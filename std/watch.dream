@@ -19,10 +19,29 @@ const WRITTEN: u8 = 2
 const FREED: u8 = 3
 const BEYOND: u8 = 4
 const FIRST: u8 = 8
+const ALIKE: usize = 16
 
 const ONES: u64 = 0x0101_0101_0101_0101
 
 fn states(at: usize, make: bool) -> usize {
+    let word = place_of(at, make, 0)
+    if word.address() == 0 { return 0 }
+    loop {
+        let piece = atomic_load(word)
+        if piece >= ALIKE * 2 { return piece + at % PIECE }
+        if piece != 0 && atomic_cas(word, piece, 0usize).1 { atomic_store(word, piece_of(piece)) }
+    }
+}
+
+@cold
+@noinline
+fn piece_of(alike: usize) -> usize {
+    let piece = map_memory(PIECE)
+    ptr_set(int_to_ptr<u8>(piece), (alike - ALIKE) as u8, PIECE)
+    piece
+}
+
+fn place_of(at: usize, make: bool, alike: usize) -> ptr<usize> {
     let table = watch_table()
     let key = at / PIECE + 1
     let first = ((key as u64 *% 0x9e37_79b9_7f4a_7c15) >> 48) as usize
@@ -30,44 +49,64 @@ fn states(at: usize, make: bool) -> usize {
         let place = table.add((first + n) % PLACES * 2)
         var found = atomic_load(place)
         if found == 0 {
-            if !make { return 0 }
+            if !make { return int_to_ptr<usize>(0) }
             let (was, mine) = atomic_cas(place, 0usize, key)
-            if mine { atomic_store(place.add(1), map_memory(PIECE)) }
+            if mine { atomic_store(place.add(1), if alike != 0 { alike } else { map_memory(PIECE) }) }
             found = if mine { key } else { was }
         }
-        if found == key {
-            loop {
-                let piece = atomic_load(place.add(1))
-                if piece != 0 { return piece + at % PIECE }
-            }
-        }
+        if found == key { return place.add(1) }
     }
-    0
+    int_to_ptr<usize>(0)
 }
 
 fn mark(at: usize, size: usize, state: u8, make: bool) {
     var (from, left) = (at, size)
     while left > 0 {
         let n = min(left, PIECE - from % PIECE)
-        let s = states(from, make)
-        if s != 0 { ptr_set(int_to_ptr<u8>(s), state, n) }
+        if n < PIECE || !mark_whole(from, state, make) {
+            let s = states(from, make)
+            if s != 0 { ptr_set(int_to_ptr<u8>(s), state, n) }
+        }
         from +%= n
         left -= n
     }
 }
 
+fn mark_whole(at: usize, state: u8, make: bool) -> bool {
+    let alike = ALIKE + state as usize
+    let word = place_of(at, make, alike)
+    if word.address() == 0 { return true }
+    let now = atomic_load(word)
+    now != 0 && now < ALIKE * 2 && atomic_cas(word, now, alike).1
+}
+
+fn seen(at: usize) -> usize {
+    let word = place_of(at, false, 0)
+    if word.address() == 0 { return ALIKE }
+    loop {
+        let piece = atomic_load(word)
+        if piece >= ALIKE * 2 { return piece + at % PIECE }
+        if piece != 0 { return piece }
+    }
+}
+
 fn state(at: usize) -> u8 {
-    let s = states(at, false)
-    if s == 0 { 0 } else { int_to_ptr<u8>(s).load() }
+    let s = seen(at)
+    if s < ALIKE * 2 { (s - ALIKE) as u8 } else { int_to_ptr<u8>(s).load() }
 }
 
 fn wrong(at: usize, size: usize, room: bool) -> u8 {
     var (from, left) = (at, size)
     while left > 0 {
         let n = min(left, PIECE - from % PIECE)
-        let s = states(from, false)
+        let s = seen(from)
         var i = 0usize
-        while s != 0 && i < n {
+        if s < ALIKE * 2 {
+            let x = (s - ALIKE) as u8 & 7
+            if x > WRITTEN || !room && x == ROOM { return x }
+            i = n
+        }
+        while i < n {
             if (s + i) % 8 == 0 && n - i >= 8 {
                 let x = int_to_ptr<u64>(s + i).load()
                 let bad = (x >> 2 | x & (x >> 1) | if room { 0 } else { x }) & ONES
@@ -90,9 +129,14 @@ fn fill(at: usize, size: usize) {
     var (from, left) = (at, size)
     while left > 0 {
         let n = min(left, PIECE - from % PIECE)
-        let s = states(from, false)
+        var s = seen(from)
         var i = 0usize
-        while s != 0 && i < n {
+        if s == ALIKE || s == ALIKE + WRITTEN as usize || n == PIECE && s == ALIKE + ROOM as usize && mark_whole(from, WRITTEN, false) {
+            i = n
+        } else if s < ALIKE * 2 {
+            s = states(from, false)
+        }
+        while i < n {
             if (s + i) % 8 == 0 && n - i >= 8 {
                 let p = int_to_ptr<u64>(s + i)
                 let x = p.load()

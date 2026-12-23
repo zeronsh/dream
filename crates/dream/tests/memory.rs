@@ -131,3 +131,17 @@ fn a_sort_that_does_not_fit_beside_the_texts_has_room_of_its_own() {
         });
     }
 }
+
+#[test]
+fn a_checked_program_reserves_much_and_keeps_little() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("reserved");
+    std::fs::create_dir_all(&folder).unwrap();
+    let (source, program) = (folder.join("reserved.dream"), folder.join("reserved"));
+    std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/reserved.dream"), &source).unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", "--debug", "--accept-assume", "--no-cache"]).arg(&source).arg("-o").arg(&program).output().unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let ran = ran_in(8 << 30, &program, &[]);
+    assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
+    let most: u64 = String::from_utf8_lossy(&ran.stdout).trim().parse().unwrap();
+    assert!(most < 40_000, "{most} KB");
+}

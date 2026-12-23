@@ -90,6 +90,18 @@ impl<T> Vec<T> {
     {
         if extra > self.cap -% self.len { self.grow_for(extra) }
     }
+    @noinline
+    pub fn shrink_to_fit(mut self)
+        needs Alloc
+        ensures self.len == old(self.len)
+    {
+        if self.cap == self.len || size_of<T>() == 0 { return }
+        var fit: Vec<T> = Vec.with_capacity(self.len)
+        fit.ptr.move_from(self.ptr, self.len)
+        fit.len = self.len
+        self.len = 0
+        self = move fit
+    }
     @inline
     pub fn push(mut self, move value: T)
         needs Alloc
@@ -540,6 +552,23 @@ impl<T: Debug> Debug for Vec<T> {
     fn debug(self, mut out: Fmt) {
         out.list("[", self, "]")
     }
+}
+
+test "shrink_to_fit" {
+    provide Alloc = Heap {}
+    var names: Vec<str> = []
+    names.shrink_to_fit()
+    for i in 0..100 { names.push("name {i}") }
+    names.truncate(3)
+    names.shrink_to_fit()
+    expect names.len == 3 && names.capacity() == 3
+    names.push("more")
+    expect names[2] == "name 2" && names[3] == "more"
+    names.clear()
+    names.shrink_to_fit()
+    expect names.capacity() == 0
+    names.push("again")
+    expect names[0] == "again"
 }
 
 test "push, pop, insert and remove" {

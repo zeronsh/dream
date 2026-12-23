@@ -1,0 +1,19 @@
+@trusted
+
+const ROOM: usize = 1 << 30
+
+fn main() needs Out, Fs, Alloc {
+    for i in 0..60usize {
+        provide Alloc = Heap {}
+        let room = Alloc.alloc(ROOM, 16)
+        for at in [i, 70_000, ROOM / 2 + i, ROOM - 1] {
+            room.add(at).store(7)
+            assert room.add(at).load() == 7
+        }
+        Alloc.free(room, ROOM, 16)
+    }
+    let status = Fs.read_text("/proc/self/status") else { "" }
+    for line in status.lines() {
+        if line.starts_with("VmHWM:") { Out.println(line["VmHWM:".len..line.len - " kB".len].trim()) }
+    }
+}

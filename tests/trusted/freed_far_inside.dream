@@ -1,0 +1,14 @@
+@trusted
+
+const ROOM: usize = 1 << 25
+
+fn main()
+    needs Out, Alloc
+{
+    let p = Alloc.alloc(ROOM, 16)
+    p.add(200_000).store(5)
+    p.add(ROOM - 1).store(6)
+    Out.println("{p.add(200_000).load() + p.add(ROOM - 1).load()}")
+    Alloc.free(p, ROOM, 16)
+    Out.println("{p.add(20_000_000).load()}")
+}
