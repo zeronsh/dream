@@ -76,7 +76,7 @@ const NOT_OFFERED: i64 = -38;
 const NO_CHILDREN: i64 = -10;
 const NOT_A_TERMINAL: i64 = -25;
 const PENDING_WORD: u64 = 7;
-const SAID_WORD: u64 = 22;
+const SAID_WORD: u64 = 227;
 const ENTRY_STACK_WORD: u64 = 10;
 const PAGE: u64 = 4096;
 const LONGEST_PATH: u64 = 4096;
@@ -105,6 +105,7 @@ struct Terminal {
     exit: Rc<Cell<Option<u8>>>,
     open_line: Rc<Cell<bool>>,
     shared: Rc<RefCell<Shared>>,
+    args: Vec<String>,
 }
 
 #[derive(Default)]
@@ -200,6 +201,22 @@ impl Terminal {
                     really(GETRANDOM, &[bytes.as_mut_ptr() as i64, bytes.len() as i64, 0]);
                     mem.write(args[0].w[0], &bytes)?;
                     vec![]
+                }
+                "wake_at" => {
+                    let at = f64::from_bits(args[0].w[0]);
+                    if at < 0.0 {
+                        return Err(Stop::Unsupported("the program waits for the page, which only a compiled program can do".into()));
+                    }
+                    let now = f64::from_bits(nanos(1)[0].w[0]);
+                    std::thread::sleep(std::time::Duration::from_secs_f64((at - now).max(0.0) / 1e3));
+                    vec![]
+                }
+                "args" => {
+                    let bytes: Vec<u8> = self.args.iter().flat_map(|a| a.bytes().chain([0])).collect();
+                    if args[1].w[0] >= bytes.len() as u64 {
+                        mem.write(args[0].w[0], &bytes)?;
+                    }
+                    vec![Val::new(dream_ir::Type::I32, bytes.len() as u64)]
                 }
                 "exit" => {
                     self.exit.set(Some(args[0].w[0] as u8));
@@ -456,7 +473,7 @@ fn run_once(module: &Module, sources: &SourceMap, args: &[OsString], shared: &Rc
     let open_line = Rc::new(Cell::new(false));
     let limits = Limits { fuel: u64::MAX, memory: 1 << 32, ..Limits::default() };
     let failed = |e: Stop| format!("cannot set up the interpreter: {e:?}");
-    let mut machine = Machine::with(module, limits, Box::new(Terminal { exit: exit.clone(), open_line: open_line.clone(), shared: shared.clone() })).map_err(failed)?;
+    let mut machine = Machine::with(module, limits, Box::new(Terminal { exit: exit.clone(), open_line: open_line.clone(), shared: shared.clone(), args: std::iter::once("program".into()).chain(args.iter().map(|a| a.to_string_lossy().into_owned())).collect() })).map_err(failed)?;
     let given = match module.decls[entry].sig.params.len() {
         0 => vec![],
         _ => vec![machine.buffer(&[0; 64], 16).map_err(failed)?],

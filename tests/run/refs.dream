@@ -125,5 +125,5 @@ fn main()
         chain(a, a)
         Out.println("{a.next == Some(a)}")
     }
-    Out.println("{size_of<Ref<Node>>()} {size_of<Ref<Node>?>()}")
+    Out.println("{size_of<Ref<Node>>() / size_of<usize>()} {size_of<Ref<Node>?>() / size_of<usize>()}")
 }

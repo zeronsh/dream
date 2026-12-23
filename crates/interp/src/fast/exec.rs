@@ -527,6 +527,11 @@ impl Vm<'_> {
                             self.thread = reg!(more.b);
                         }
                         let to = reg!(i.c);
+                        if to == 0 && self.m.narrow {
+                            reg!(i.a) = 0;
+                            pc = pc.add(2);
+                            continue;
+                        }
                         let save = reg!(i.b);
                         let token = self.park(Parked { pc: pc.add(2), r, sp, code, dst: i.a });
                         tri!(self.mem.write_word(save, token));

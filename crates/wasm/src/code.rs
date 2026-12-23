@@ -76,6 +76,7 @@ pub enum Op {
     Global(GlobalId, i32),
     Func(FuncId),
     ThreadBlock,
+    StackLimit,
     GetStack,
     SetStack,
     GetHidden(Num),

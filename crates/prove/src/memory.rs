@@ -234,7 +234,7 @@ impl<'p> Shared<'p> {
         match e.kind {
             ExprKind::Intrinsic { op: Intrinsic::PtrLoad, targs, .. } if !matches!(e.ty.kind(), TyKind::MutRef(_) | TyKind::View(_)) => values(targs[0]),
             ExprKind::Intrinsic { op: Intrinsic::PtrCopy | Intrinsic::PtrMove, targs, .. } => values(targs[0]),
-            ExprKind::Intrinsic { op: Intrinsic::Foreign | Intrinsic::ForeignWaits | Intrinsic::ForeignVariadic | Intrinsic::ForeignPointer | Intrinsic::SwitchStack | Intrinsic::SwitchTask | Intrinsic::CallAddr, .. } => Loses::Everything,
+            ExprKind::Intrinsic { op: Intrinsic::Foreign | Intrinsic::ForeignWaits | Intrinsic::ForeignVariadic | Intrinsic::ForeignPointer | Intrinsic::SwitchStack | Intrinsic::SwitchTask | Intrinsic::CallAddr | Intrinsic::CallCode, .. } => Loses::Everything,
             ExprKind::Call { callee, .. } => match callee {
                 Callee::Fn { def, args } => self.loses(def, given(args), bounds, seen),
                 Callee::Trait { method, args, .. } => {
@@ -2674,7 +2674,7 @@ impl<'p> Exec<'_, 'p> {
                 self.o.has_carried(m, v[0], before, v[1], v[2]);
                 self.o.unit()
             }
-            Foreign | ForeignWaits | ForeignVariadic | ForeignPointer | SwitchStack | SwitchTask | CallAddr => {
+            Foreign | ForeignWaits | ForeignVariadic | ForeignPointer | SwitchStack | SwitchTask | CallAddr | CallCode => {
                 self.memory_elsewhere();
                 return None;
             }

@@ -37,9 +37,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn has_no_instruction(&self, op: Intrinsic, ty: Type) -> bool {
         let arm = self.cx.opts.target.arch == Arch::A64;
         match op {
+            _ if self.cx.opts.target.arch == Arch::Wasm32 => true,
             I::ShaHash | I::ShaHashSecond | I::ShaSchedule => !arm,
             I::ShaRounds | I::ShaMessageSecond => arm,
-            _ => arm && ty.bytes() > 16,
+            I::CarrylessLow | I::CarrylessHigh => arm && ty.bytes() > 16,
+            _ => false,
         }
     }
     pub fn intrinsic(&mut self, op: Intrinsic, targs: Tys, args: &[ExprId], l: Lay, dst: Option<Addr>) -> Place {
@@ -267,7 +269,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let n = self.b.resize(v[1], ty, false);
                 self.b.bin(if op == I::Rotl { B::Rotl } else { B::Rotr }, v[0], n)
             }
-            I::ExtractBits | I::DepositBits if self.cx.opts.target.arch == Arch::A64 => {
+            I::ExtractBits | I::DepositBits if self.cx.opts.target.arch != Arch::X64 => {
                 self.b.trap(TrapCode::Unreachable);
                 return self.dead_place(l);
             }
@@ -540,11 +542,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             I::CoverTable => self.cover_table(),
             I::OrderTable => self.order_table(),
             I::CpuFeatures if self.cx.opts.target.arch == Arch::A64 && self.cx.opts.target.os.is_apple() => self.b.iconst(ty, EVERY_APPLE_PROCESSOR),
+            I::CpuFeatures if self.cx.opts.target.arch == Arch::Wasm32 => self.b.iconst(ty, 0),
             I::CpuFeatures => {
                 let t = self.b.ins(Inst::ThreadPtr);
                 self.b.load(ty, t, self.b.word_at(CPU_FEATURES_WORD), Mem::natural(ty).with(Mem::DEREF))
             }
-            I::ShaMessageSecond | I::ShaRounds | I::ShaHash | I::ShaHashSecond | I::ShaSchedule | I::CarrylessLow | I::CarrylessHigh if self.has_no_instruction(op, ty) => {
+            I::ShaMessageFirst | I::ShaMessageSecond | I::ShaRounds | I::ShaHash | I::ShaHashSecond | I::ShaSchedule | I::CarrylessLow | I::CarrylessHigh | I::Crc32cWord | I::AesRound | I::AesLastRound | I::AesUndoRound | I::AesUndoLastRound if self.has_no_instruction(op, ty) => {
                 self.b.trap(TrapCode::Unreachable);
                 return self.dead_place(l);
             }
@@ -578,8 +581,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
             I::SwitchStack | I::SwitchTask => {
                 let to = self.b.pointer_at(v[1]);
+                let arg = self.b.wide(v[2]);
                 let block = if op == I::SwitchTask { v[3] } else { Value::NONE };
-                self.b.ins(Inst::SwitchStack { save: v[0], to, arg: v[2], block })
+                let given = self.b.ins(Inst::SwitchStack { save: v[0], to, arg, block });
+                let word = self.b.word();
+                if word == Type::I64 { given } else { self.b.cast(CastOp::Trunc, word, given) }
             }
             I::CallAddr => {
                 let abi = crate::abi::plain(self.cx, &[Ty::USIZE], Ty::USIZE);
@@ -587,6 +593,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let f = self.b.pointer_at(v[0]);
                 let word = self.b.word();
                 self.b.call(dream_ir::Callee::Indirect(f, sig), &[v[1]], &[word])[0]
+            }
+            I::CallCode => {
+                let abi = crate::abi::plain(self.cx, &[Ty::USIZE], Ty::UNIT);
+                let sig = self.local_sig(&abi.sig);
+                let f = self.b.pointer_at(v[0]);
+                self.b.call(dream_ir::Callee::Indirect(f, sig), &[v[1]], &[]);
+                return Self::unit();
             }
             I::CallSystem => {
                 let word = Param::new(Type::I64);

@@ -7,7 +7,7 @@ use std.fakenet.{FakeNet, FakeNetHandler, Weather}
 use std.hash.Hash
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, int_to_ptr, on_windows,
-    ptr_copy, ptr_move, size_of, slice_ptr, thread_ptr, call_addr, fn_addr
+    ptr_copy, ptr_move, size_of, slice_ptr, thread_ptr, call_code, fn_addr
 }
 use std.rand.Random
 use std.rt.{cpu_count, env_block, exit, text_of_system, write_all, write_err}
@@ -156,7 +156,7 @@ fn until_the_end<T, E>(
     let (address, environment) = (fn_addr(run), addr_of(run).address())
     let ended = Io.race(
         || {
-            call_addr(address, environment)
+            call_code(address, environment)
             Some(())
         },
         clock

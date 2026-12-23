@@ -1,6 +1,6 @@
 @trusted
 
-use std.intrinsics.{call_addr, cpu_features, on_arm, thread_ptr}
+use std.intrinsics.{call_addr, cpu_features, on_arm, on_wasm, thread_ptr}
 pub use std.intrinsics.{likely, pause, unlikely}
 
 const CPU_FEATURES_WORD: usize = 16
@@ -27,7 +27,7 @@ fn asked() -> u64 {
 @inline
 fn all(wanted: u64) -> bool {
     let known = cpu_features()
-    let has = if known == 0 && !on_arm() { asked() } else { known }
+    let has = if known == 0 && !on_arm() && !on_wasm() { asked() } else { known }
     has & wanted == wanted
 }
 

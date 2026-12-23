@@ -39,6 +39,7 @@ pub struct Options {
     pub all_of_tested: bool,
     pub hashes: bool,
     pub for_wasm: bool,
+    pub lacks: &'static [(&'static str, &'static str)],
 }
 
 pub fn check(asts: &[Ast], sm: &SourceMap, opts: Options) -> (Program, Vec<Diag>) {
@@ -104,6 +105,7 @@ pub fn check_by_owner(known: Known, asts: &[Ast], sm: &SourceMap, opts: Options)
 pub fn check_noting(known: Known, asts: &[Ast], sm: &SourceMap, opts: Options, uses: Option<&uses::Uses>) -> (Known, Noted) {
     let mut known = known;
     known.0.for_wasm = opts.for_wasm;
+    known.0.lacks = opts.lacks;
     let (mut cx, headers) = headers(asts, sm, uses, known.0);
     let mut bodies = vec![];
     check_bodies(&mut cx, asts, opts, &mut bodies);
@@ -297,9 +299,11 @@ fn judge_main(cx: &mut Cx, main: DefId, owned: &mut Vec<collect::Owned>) {
         diags.push(Diag::error("E0260", span, "`main` cannot return a value").note("`fail` with an error to exit with status 1, or call `Proc.exit(code)`"));
     }
     for n in &sig.needs {
-        if let TyKind::Service(s, _) = n.kind()
-            && cx.p.services[&s].root_handler.is_none()
-        {
+        let TyKind::Service(s, _) = n.kind() else { continue };
+        let own = cx.p.path(s).starts_with("std.");
+        if let Some((name, why)) = cx.lacks.iter().find(|l| own && cx.p.defs[s].name.as_str() == l.0) {
+            diags.push(Diag::error("E0261", span, format!("`main` cannot need `{name}`: {why}")).note(format!("`provide` a handler for `{name}` inside `main`, or build for another target")));
+        } else if cx.p.services[&s].root_handler.is_none() {
             diags.push(Diag::error("E0261", span, format!("`main` cannot need `{}`: the system does not provide it", cx.p.ty_str(*n))).note("`provide` a handler for it inside `main`"));
         }
     }

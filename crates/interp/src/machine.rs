@@ -727,6 +727,7 @@ impl<'m> Machine<'m> {
                 Val::i64(v)
             }
             CycleCount => Val::i64(self.host.cycle_count(self.cycles)),
+            SwitchStack { to, .. } if self.m.narrow && self.get(to).w[0] == 0 => Val::i64(0),
             SwitchStack { save, to, arg, block } => {
                 if block.is_some() {
                     self.thread = Some(self.get(block));

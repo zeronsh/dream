@@ -38,6 +38,11 @@ pub struct Target {
     pub form: Form,
 }
 
+const PROC: (&str, &str) = ("Proc", "WebAssembly starts no processes");
+const SIGNALS: (&str, &str) = ("Signals", "WebAssembly has no signals");
+const USERS: (&str, &str) = ("Users", "WebAssembly knows no users");
+const CHANGES: (&str, &str) = ("Changes", "nobody tells WebAssembly about changed files");
+
 impl Target {
     pub const X64_LINUX: Target = Target { arch: Arch::X64, os: Os::Linux, form: Form::Static };
     pub const A64_LINUX: Target = Target { arch: Arch::A64, os: Os::Linux, form: Form::Static };
@@ -68,6 +73,21 @@ impl Target {
     }
     pub const fn with(self, form: Form) -> Target {
         Target { form, ..self }
+    }
+    pub const fn lacks(self) -> &'static [(&'static str, &'static str)] {
+        match self.os {
+            Os::Web => &[
+                ("Fs", "a page has no files"),
+                ("Net", "a page has no sockets of its own, `std.web` has what it offers"),
+                ("In", "a page has no standard input"),
+                PROC,
+                SIGNALS,
+                USERS,
+                CHANGES,
+            ],
+            Os::Wasi => &[("Net", "WASI preview 1 opens no connections"), PROC, SIGNALS, USERS, CHANGES],
+            _ => &[],
+        }
     }
     pub const fn is_wasm(self) -> bool {
         matches!(self.arch, Arch::Wasm32)

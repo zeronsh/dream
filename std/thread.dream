@@ -1,6 +1,6 @@
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, atomic_sub, black_box,
-    call_addr, fn_addr, int_to_ptr, is_associative, on_libc, on_macos, on_windows, publish, size_of,
+    call_addr, call_code, fn_addr, int_to_ptr, is_associative, on_libc, on_macos, on_wasm, on_windows, publish, size_of,
     slice_ptr, thread_ptr
 }
 use std.alloc.empty_cache
@@ -192,7 +192,10 @@ fn size_of_room(stack_bytes: usize, scratch_bytes: usize) -> usize {
     own_stack(stack_bytes) + SIGNAL_BYTES + scratch_bytes + 2 * sys.guard_bytes()
 }
 
-fn refuse_thread() -> never { panic("the system gives no more threads") }
+fn refuse_thread() -> never {
+    if on_wasm() { panic("a program for WebAssembly has one thread: use tasks") }
+    panic("the system gives no more threads")
+}
 
 fn take_room() -> usize {
     let first = first_block()
@@ -586,7 +589,7 @@ fn run_share(at: usize) -> usize {
         while take_front(addr_of(me.place().range), me.peek().grain) is Some((start, end)) {
             let piece = [start, end]
             thread_ptr().add(PIECE_WORD).store(slice_ptr(piece).address())
-            call_addr(body.load(), body.add(1).load())
+            call_code(body.load(), body.add(1).load())
         }
         if !steal(me.peek(), index) { return 0 }
     }
@@ -640,7 +643,7 @@ fn run_post(at: usize) -> usize {
     let body = int_to_ptr<usize>(me.peek().body)
     let piece = [index]
     thread_ptr().add(PIECE_WORD).store(slice_ptr(piece).address())
-    call_addr(body.load(), body.add(1).load())
+    call_code(body.load(), body.add(1).load())
     0
 }
 

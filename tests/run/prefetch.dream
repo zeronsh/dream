@@ -27,7 +27,7 @@ fn main()
     }
     let none: [u8] = []
     none.prefetch(0)
-    rows.prefetch(1 << 40)
+    rows.prefetch(usize.MAX / 4096)
     rows.prefetch(usize.MAX)
     if likely(order.len == 100) { Out.println("{total(rows, order)}") }
 }

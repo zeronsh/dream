@@ -1,6 +1,6 @@
 use std.intrinsics.{
     add_carry, add_overflow, bitrev, bswap, clz, ctz, deposit_bits, extract_bits, float_bits,
-    float_from_bits, is_copy, mul_overflow, mul_wide, on_arm, popcnt, prim_abs, prim_ceil,
+    float_from_bits, is_copy, mul_overflow, mul_wide, on_arm, on_wasm, popcnt, prim_abs, prim_ceil,
     prim_copysign, prim_floor, prim_fma, prim_max, prim_min, prim_round, prim_sqrt, prim_trunc, rotl,
     rotr, size_of, sub_borrow, sub_overflow
 }
@@ -65,7 +65,7 @@ pub trait Int: Num + BitAnd + BitOr + BitXor + Not + Shl<u32> + Shr<u32> {
     }
     @inline
     fn extract_bits(self, mask: Self) -> Self {
-        if on_arm() {
+        if on_arm() || on_wasm() {
             let unused = 64 -% Self.bit_width()
             Self.wrap_from(gather_bits(self.widen(), mask.widen() <<% unused >> unused))
         } else {
@@ -74,7 +74,7 @@ pub trait Int: Num + BitAnd + BitOr + BitXor + Not + Shl<u32> + Shr<u32> {
     }
     @inline
     fn deposit_bits(self, mask: Self) -> Self {
-        if on_arm() {
+        if on_arm() || on_wasm() {
             Self.wrap_from(spread_bits(self.widen(), mask.widen()))
         } else {
             deposit_bits(self, mask)

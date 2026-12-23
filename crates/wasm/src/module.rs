@@ -2,7 +2,7 @@ use crate::code::{Fun, Label, Num, Op};
 use crate::constants::hoist;
 use crate::helpers::Helper;
 use crate::locals;
-use crate::op::{memory_copy, memory_fill, unreachable_};
+use crate::op::{i32_load, memory_copy, memory_fill, unreachable_};
 use crate::prepare::{loops, prepare, unknown_to_engines};
 use crate::select::select;
 use crate::shape::Shape;
@@ -12,7 +12,7 @@ use crate::write::Bytes;
 use dream_base::par::par_map_large;
 use dream_base::{IndexVec, SourceMap, Span};
 use dream_ir::{Callee, FuncId, Function, GlobalId, Inst, Module, Sym, THREAD_BLOCK_WORDS, Term, TrapCode};
-use dream_link::LineIndex;
+use dream_link::{LineIndex, STACK_NEED_PREFIX};
 use std::collections::HashMap;
 
 pub const TRAPPED: &str = "std.rt.trapped";
@@ -50,6 +50,7 @@ struct Compiled {
     tables: Vec<Vec<Label>>,
     vectors: Vec<[u8; 16]>,
     locals: Vec<Num>,
+    frame: u32,
 }
 
 type Signature = (Vec<Num>, Vec<Num>);
@@ -84,7 +85,7 @@ fn compile(m: &Module, f: &Function, trace: bool) -> Result<Compiled, String> {
         ops.push(Op::Plain(unreachable_));
         spans.push(Span::NONE);
     }
-    Ok(Compiled { ops, spans, tables: shaped.tables, vectors: body.vectors, locals: locals.types })
+    Ok(Compiled { ops, spans, tables: shaped.tables, vectors: body.vectors, locals: locals.types, frame: body.frame })
 }
 
 struct Reached {
@@ -206,7 +207,7 @@ pub fn write(p: &Program, options: Options) -> Result<Written, String> {
             match *op {
                 Op::Call(f) | Op::ReturnCall(f) => *calls.entry(f).or_default() += 1,
                 Op::Func(f) => table.push(f),
-                Op::ThreadBlock => uses_thread = true,
+                Op::ThreadBlock | Op::StackLimit => uses_thread = true,
                 Op::TrapIf(code, span) | Op::Trap(code, span) if trapped.is_some() => spans.push((span, code)),
                 Op::GetHidden(n) if !hidden.contains(&n) => hidden.push(n),
                 _ => {}
@@ -274,7 +275,7 @@ pub fn write(p: &Program, options: Options) -> Result<Written, String> {
 
     let top = FIRST_STACK_ADDRESS.max(options.stack.next_multiple_of(16));
     let mut data = Data { base: top, bytes: vec![] };
-    let is_zero = |g: &GlobalId| m.globals[*g].data.iter().all(|b| *b == 0) && m.globals[*g].relocs.is_empty();
+    let is_zero = |g: &GlobalId| m.globals[*g].data.iter().all(|b| *b == 0) && m.globals[*g].relocs.is_empty() && !m.globals[*g].name.starts_with(STACK_NEED_PREFIX);
     let (zeroed, filled): (Vec<GlobalId>, Vec<GlobalId>) = reached.globals.iter().partition(|g| is_zero(g));
     for &g in &filled {
         let v = &m.globals[g];
@@ -308,6 +309,8 @@ pub fn write(p: &Program, options: Options) -> Result<Written, String> {
             data.write(places.globals[g] + at, &(value as u64).to_le_bytes()[..pointer]);
         }
     }
+
+    write_needs(m, &reached.globals, &code, &places, &mut data)?;
 
     let bodies: Vec<(Bytes, Vec<Mark>)> = par_map_large(code.len(), |k| body(&code[k].1, &places, options.map.is_some()));
     let mut whole = Bytes(b"\0asm\x01\0\0\0".to_vec());
@@ -442,6 +445,53 @@ fn nothing(s: &mut Bytes, n: Num) {
             s.0.extend_from_slice(&[0; 16]);
         }
     }
+}
+
+fn write_needs(m: &Module, globals: &[GlobalId], code: &[(Fun, Compiled)], places: &Places, data: &mut Data) -> Result<(), String> {
+    let asked: Vec<(GlobalId, &str)> = globals.iter().filter_map(|g| Some((*g, m.globals[*g].name.strip_prefix(STACK_NEED_PREFIX)?))).collect();
+    if asked.is_empty() {
+        return Ok(());
+    }
+    let of: HashMap<Fun, &Compiled> = code.iter().map(|(f, c)| (*f, c)).collect();
+    let names: HashMap<&str, FuncId> = m.decls.iter_enumerated().map(|(id, d)| (d.name.as_str(), id)).collect();
+    let mut known: HashMap<Fun, Option<u32>> = HashMap::new();
+    for (g, name) in asked {
+        let f = *names.get(name).ok_or_else(|| format!("the stack of the unknown function `{name}` is asked for"))?;
+        let need = need(Fun::Module(f), &of, &mut known).unwrap_or(0);
+        data.write(places.globals[g], &need.to_le_bytes());
+    }
+    Ok(())
+}
+
+fn need(root: Fun, of: &HashMap<Fun, &Compiled>, known: &mut HashMap<Fun, Option<u32>>) -> Option<u32> {
+    let calls = |f: Fun| -> Vec<Fun> { of.get(&f).map_or(vec![], |c| c.ops.iter().filter_map(|op| if let Op::Call(g) | Op::ReturnCall(g) = op { Some(*g) } else { None }).collect()) };
+    let is_open = |f: Fun| of.get(&f).is_some_and(|c| c.ops.iter().any(|op| matches!(op, Op::CallIndirect(_) | Op::ReturnCallIndirect(_))));
+    let mut work = vec![(root, calls(root), 0u32)];
+    if let Some(n) = known.get(&root) {
+        return *n;
+    }
+    known.insert(root, None);
+    while let Some((f, list, deepest)) = work.last_mut() {
+        if let Some(g) = list.pop() {
+            match known.get(&g) {
+                Some(Some(n)) => *deepest = (*deepest).max(*n),
+                Some(None) => *deepest = u32::MAX,
+                None => {
+                    known.insert(g, None);
+                    work.push((g, calls(g), 0));
+                }
+            }
+            continue;
+        }
+        let own = of.get(f).map_or(0, |c| c.frame);
+        let n = own.checked_add(*deepest).filter(|n| *n != u32::MAX && !is_open(*f));
+        known.insert(*f, n);
+        work.pop();
+        if let Some((_, _, above)) = work.last_mut() {
+            *above = (*above).max(n.unwrap_or(u32::MAX));
+        }
+    }
+    known[&root]
 }
 
 fn records(sources: &SourceMap, mut spans: Vec<(Span, TrapCode)>, data: &mut Data, places: &mut Places) {
@@ -647,6 +697,12 @@ fn body(c: &Compiled, places: &Places, trace: bool) -> (Bytes, Vec<Mark>) {
             Op::Global(g, o) => b.constant((places.globals[g] as i64 + o as i64) as i32),
             Op::Func(f) => b.constant(places.table[&f] as i32),
             Op::ThreadBlock => b.constant(places.thread as i32),
+            Op::StackLimit => {
+                b.constant(0);
+                b.code(i32_load);
+                b.0.push(2);
+                b.u32(places.thread + STACK_LIMIT_WORD * 4);
+            }
             Op::GetStack => b.0.extend_from_slice(&[0x23, 0]),
             Op::SetStack => b.0.extend_from_slice(&[0x24, 0]),
             Op::GetHidden(n) | Op::SetHidden(n) => {

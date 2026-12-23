@@ -1,5 +1,5 @@
 use std.intrinsics.{
-    addr_of, addr_of_mut, blank, call_addr, fn_addr, int_to_ptr, publish, size_of,
+    addr_of, addr_of_mut, blank, call_addr, call_code, fn_addr, int_to_ptr, publish, size_of,
     slice_ptr, on_arm, on_libc, on_macos, on_wasm, on_windows, stack_need, switch_stack, thread_ptr, unlikely
 }
 use std.cells.close_cells
@@ -23,6 +23,7 @@ use std.sync.Atomic
 use std.sys
 use std.thread.runs_beside_others
 use std.time.{Duration, Instant, seconds}
+use std.wasm
 use std.windows.{
     Clock, MOST_ARRIVALS, is_bell_at, new_packet, open_port, operation_at, tie_to_port, untie,
     wait_on_port
@@ -30,7 +31,8 @@ use std.windows.{
 
 const CURRENT_WORD: usize = 3
 const LOOP_WORD: usize = 4
-const UNKNOWN_STACK: usize = 1048576
+const LIMIT_WORD: usize = 5
+const UNKNOWN_STACK: usize = if usize.BITS == 32 { 262144 } else { 1048576 }
 const STACKS_AT_ONCE: usize = 32
 const HIGHEST_FD: usize = 1048576
 const READ_READY: u32 = sys.READABLE
@@ -92,6 +94,7 @@ pub struct Fiber {
     kept: [usize; 2]
     kept_size: [usize; 2]
     kept_class: [u32; 2]
+    floor: usize
 }
 
 const NOT_CUT: u32 = 0xffff_ffff
@@ -158,6 +161,7 @@ pub struct Loop {
     port: usize = 0
     port_number: u32 = 0
     port_clock: Clock = Clock {}
+    floor: usize = 0
 }
 
 @internal
@@ -429,6 +433,10 @@ impl Loop {
         long
     }
     fn look(mut self, limit: u64) -> bool {
+        if on_wasm() {
+            if limit != 0 { wasm.rest(limit) }
+            return self.ready.first != 0
+        }
         if self.watching == 0 {
             if self.inbox == 0 {
                 var never = 0u32
@@ -584,6 +592,7 @@ impl Loop {
     }
     @noinline
     fn choose_driver(mut self) {
+        if on_wasm() { return }
         if on_windows() {
             let (port, number) = open_port()
             if port < 0 { panic("the system has no more queues of events") }
@@ -712,6 +721,12 @@ fn active_loop() -> ptr<Loop> {
     int_to_ptr<Loop>(thread_ptr().add(LOOP_WORD).load())
 }
 
+@inline
+fn enter(at: usize) {
+    thread_ptr().add(CURRENT_WORD).store(at)
+    if on_wasm() { thread_ptr().add(LIMIT_WORD).store(fiber_at(at).peek().floor) }
+}
+
 fn keep_scratch(at: usize) {
     let f = fiber_at(at)
     for i in 0..2usize {
@@ -834,7 +849,7 @@ fn switch_to(next: usize) {
         return
     }
     addr_of(f.place().scratch_start).store(ends)
-    thread_ptr().add(CURRENT_WORD).store(next)
+    enter(next)
     switch_stack(addr_of(f.place().stack_at), fiber_at(next).peek().stack_at, 0)
     thread_ptr().add(1).store(ends[0])
     thread_ptr().add(6).store(ends[1])
@@ -843,7 +858,7 @@ fn switch_to(next: usize) {
 @noinline
 fn switch_with_scratch(me: usize, next: usize) {
     keep_scratch(me)
-    thread_ptr().add(CURRENT_WORD).store(next)
+    enter(next)
     switch_stack(addr_of(fiber_at(me).place().stack_at), fiber_at(next).peek().stack_at, 0)
     restore_scratch(me)
 }
@@ -898,6 +913,7 @@ pub fn wait_for(request: Request) -> isize {
         addr_of(f.place().asked).store(given.address())
         while f.peek().phase != COMPLETE {
             let desk = active_loop().peek().desk
+            if on_wasm() { thread_ptr().add(LIMIT_WORD).store(active_loop().peek().floor) }
             switch_stack(addr_of(f.place().stack_at), desk, me)
             restore_scratch(me)
         }
@@ -927,7 +943,7 @@ fn serve_desk(first: usize) -> usize {
         keep_scratch(me)
         l.change(|mut s| s.take_order(me))
         let next = next_ready(l)
-        thread_ptr().add(CURRENT_WORD).store(next)
+        enter(next)
         switch_stack(addr_of(l.place().desk), fiber_at(next).peek().stack_at, 0)
     }
 }
@@ -966,6 +982,7 @@ impl Loop {
             self.complete(me, request.act())
             return self.expire()
         }
+        if on_wasm() { return self.complete(me, request.act()) }
         self.start_driver()
         addr_of(errand.place().slip.owner).store(me)
         self.use_kept_text(f, errand)
@@ -1022,6 +1039,50 @@ impl Loop {
             break_off(self.inbox, errand.address())
         }
     }
+}
+
+@internal
+@lang("task.host_ticket")
+pub fn host_ticket() -> u32 { wasm.new_ticket(fn_addr(woken)) }
+
+fn woken(ticket: u32, value: u32) {
+    let at = wasm.answer(ticket, value)
+    if at != 0 {
+        let home = int_to_ptr<Loop>(fiber_at(at).peek().home)
+        home.change(|mut l| l.wake(at))
+    }
+}
+
+@internal
+@lang("task.wait_for_ticket")
+pub fn wait_for_ticket(ticket: u32) -> i32
+    needs Io
+{
+    let me = current()
+    if me == 0 {
+        while !wasm.is_answered(ticket) { wasm.rest(FOREVER) }
+        return wasm.give_back(ticket) as i32
+    }
+    let f = pausing(me)
+    let l = active_loop()
+    addr_of(l.place().watching).store(l.peek().watching + 1)
+    wasm.waits_with(ticket, me)
+    while !wasm.is_answered(ticket) && f.peek().cut == NOT_CUT { suspend() }
+    addr_of(l.place().watching).store(l.peek().watching - 1)
+    if !wasm.is_answered(ticket) {
+        wasm.give_back(ticket)
+        return sys.cancelled() as i32
+    }
+    wasm.give_back(ticket) as i32
+}
+
+@internal
+pub fn wait_for_host(begin: fn(ticket: u32)) -> i32
+    needs Io
+{
+    let ticket = host_ticket()
+    begin(ticket)
+    wait_for_ticket(ticket)
 }
 
 @internal
@@ -1088,6 +1149,7 @@ fn begin_with(
         kept: [0, 0]
         kept_size: [0, 0]
         kept_class: [0, 0]
+        floor: memory
     })
     if head != 0 { addr_of(fiber_at(head).place().group_previous).store(at) }
     if group.address() != 0 {
@@ -1103,7 +1165,7 @@ fn begin_with(
     addr_of(l.place().others).store(l.peek().others + 1)
     push_front(addr_of(l.place().ready), me)
     keep_scratch(me)
-    thread_ptr().add(CURRENT_WORD).store(at)
+    enter(at)
     switch_stack(addr_of(fiber_at(me).place().stack_at), first, at)
     restore_scratch(me)
     at
@@ -1112,7 +1174,7 @@ fn begin_with(
 fn enter_task(at: usize) -> usize {
     let f = fiber_at(at)
     let info = int_to_ptr<usize>(f.peek().outcome)
-    call_addr(info.load(), info.add(1).load())
+    call_code(info.load(), info.add(1).load())
     let l = active_loop()
     if info.add(2).load() != 0 {
         let group = int_to_ptr<Group>(info.add(2).load())
@@ -1135,7 +1197,7 @@ fn enter_task(at: usize) -> usize {
     drop_kept(f, 0)
     drop_kept(f, 1)
     l.change(|mut s| s.free_stack(f.peek().memory, f.peek().class))
-    thread_ptr().add(CURRENT_WORD).store(next_fiber)
+    enter(next_fiber)
     switch_stack(addr_of(f.place().stack_at), fiber_at(next_fiber).peek().stack_at, 0)
 }
 
@@ -2119,7 +2181,8 @@ impl TaskIo {
                 prefers_epoll: self.manner is OnEpoll,
                 is_virtual: self.manner is WithFakeTime,
                 dice: self.dice,
-                desk: sys.prepare_stack(at, block, block + DESK_BYTES, fn_addr(serve_desk))
+                desk: sys.prepare_stack(at, block, block + DESK_BYTES, fn_addr(serve_desk)),
+                floor: block
             }
             root: Fiber {
                 home: at,
@@ -2146,7 +2209,8 @@ impl TaskIo {
                 scratch_start: lent,
                 kept: [0, 0],
                 kept_size: [0, 0],
-                kept_class: [0, 0]
+                kept_class: [0, 0],
+                floor: thread_ptr().add(LIMIT_WORD).load()
             }
             before
         })

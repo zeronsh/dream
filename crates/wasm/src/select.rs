@@ -3,7 +3,7 @@ use crate::helpers::Helper;
 use crate::op::*;
 use crate::shape::Shape;
 use dream_base::{IndexVec, List, Span};
-use dream_ir::{BinOp, Block, Callee, Def, Function, Inst, InstId, Mem, Module, Sig, Slot, Term, Type, Value};
+use dream_ir::{BinOp, Block, Callee, Def, Function, Inst, InstId, Mem, Module, Sig, Slot, Term, TrapCode, Type, Value};
 
 const DEEPEST_TREE: u32 = 256;
 pub const LARGEST_FREE_OFFSET: i64 = 1 << 16;
@@ -203,6 +203,13 @@ impl<'a> Select<'a> {
         let size = size.next_multiple_of(STACK_ALIGN);
         self.body.frame = size;
         self.op(Op::GetStack);
+        self.op(Op::StackLimit);
+        self.put(i32_sub);
+        self.i32(size.saturating_add(align - STACK_ALIGN) as i32);
+        self.put(i32_lt_u);
+        let place = self.f.spans.iter().copied().find(|s| !s.is_none()).unwrap_or(Span::NONE);
+        self.op(Op::TrapIf(TrapCode::StackOverflow, place));
+        self.op(Op::GetStack);
         if align > STACK_ALIGN {
             self.before = Some(self.keep(Num::I32));
         }
@@ -388,6 +395,8 @@ impl<'a> Select<'a> {
             Some((name, Some("wasm"))) => match name {
                 "memory.size" => self.op(Op::MemorySize),
                 "memory.grow" => self.op(Op::MemoryGrow),
+                "stack.get" => self.op(Op::GetStack),
+                "stack.set" => self.op(Op::SetStack),
                 _ => self.refuse(format!("the engine has no instruction `{name}`")),
             },
             _ => self.op(Op::Call(Fun::Module(g))),

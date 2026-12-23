@@ -236,6 +236,7 @@ pub fn too_long() -> isize {
 @inline
 pub fn guard_bytes() -> usize {
     if on_windows() { return 4096 }
+    if on_wasm() { return 64 }
     if on_arm() { 65536 } else { 4096 }
 }
 
@@ -251,7 +252,7 @@ pub fn patience() -> u64 {
 @inline
 pub fn cycles() -> u64 {
     if on_wasm() {
-        let word = thread_ptr().add(27)
+        let word = thread_ptr().add(232)
         word.store(word.load() +% 1)
         return word.load() as u64
     }
@@ -605,6 +606,7 @@ pub fn core() -> usize {
 }
 
 pub fn wait_on(at: usize, expected: u32) {
+    if on_wasm() { return }
     if on_windows() { return windows.wait_on(at, expected) }
     if on_macos() {
         c_call("os_sync_wait_on_address", at, expected as usize, 4, 0, 0, 0)
@@ -620,6 +622,7 @@ pub fn wait_on_for(at: usize, expected: u32, nanos: u64) {
 }
 
 pub fn wait_among(at: usize, expected: u32, nanos: u64, processes: bool) {
+    if on_wasm() { return }
     if on_windows() {
         return if processes {
             windows.wait_beside_processes(at, expected, nanos)
@@ -742,6 +745,11 @@ pub fn nanos(which: Clocks) -> u64 {
 
 @inline
 pub fn sleep(wait: usize, left: usize) -> isize {
+    if on_wasm() {
+        let time = int_to_ptr<u64>(wait)
+        wasm.sleep(min(time.load(), 18_000_000_000) * 1_000_000_000 + time.add(1).load())
+        return 0
+    }
     if on_windows() { return windows.sleep(wait) }
     if on_macos() {
         short(c_call("nanosleep", wait, left, 0, 0, 0, 0))

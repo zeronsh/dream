@@ -192,7 +192,7 @@ fn before_moves(ops: &[Op]) -> usize {
         match ops[k - 1] {
             Op::At(_) => {}
             Op::Set(_) => wanted += 1,
-            Op::Get(_) | Op::I32(_) | Op::I64(_) | Op::F32(_) | Op::F64(_) | Op::V128(_) | Op::Global(..) | Op::Func(_) | Op::ThreadBlock if wanted > 0 => wanted -= 1,
+            Op::Get(_) | Op::I32(_) | Op::I64(_) | Op::F32(_) | Op::F64(_) | Op::V128(_) | Op::Global(..) | Op::Func(_) | Op::ThreadBlock | Op::StackLimit if wanted > 0 => wanted -= 1,
             _ => break,
         }
         k -= 1;

@@ -90,7 +90,14 @@ pub fn web_assembly(o: &Options, module: &Module, sources: &SourceMap, output: &
     let map = has_debug_info(o).then(|| output.with_added_extension("map"));
     let url = map.as_deref().and_then(Path::file_name).map(|name| name.to_string_lossy());
     let options = dream_wasm::Options { names: !o.strip, map: url.as_deref(), ..Default::default() };
-    let program = dream_wasm::Program { module, sources };
+    let pausable = timings.phase("pauses", || {
+        dream_opt::pause::may_switch_stacks(module).then(|| {
+            let mut m = module.clone();
+            dream_opt::pause::make_pausable(&mut m, o.target.os == Os::Web);
+            m
+        })
+    });
+    let program = dream_wasm::Program { module: pausable.as_ref().unwrap_or(module), sources };
     let written = timings.phase("codegen", || dream_wasm::write(&program, options))?;
     timings.work(written.module.len(), "bytes");
     let stamp = write_image(output, &written.module, timings)?;

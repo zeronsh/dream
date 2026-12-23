@@ -556,6 +556,10 @@ pub fn fn_addr<F>(f: F) -> usize
 pub fn call_addr(address: usize, arg: usize) -> usize
     requires agreed()
 
+@intrinsic("call_code")
+pub fn call_code(address: usize, environment: usize)
+    requires agreed()
+
 @intrinsic("call_system")
 pub fn call_system(address: usize, a: usize, b: usize) -> isize
     requires agreed()

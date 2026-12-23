@@ -1,8 +1,8 @@
 use std.intrinsics.{
-    addr_of_mut, host_call, int_to_ptr, on_wasm, on_web, ptr_set, size_of, slice_from_raw,
-    slice_ptr, str_bytes, thread_ptr, trap
+    addr_of, addr_of_mut, host_call, int_to_ptr, on_wasm, on_web, ptr_set, size_of, slice_from_raw,
+    slice_ptr, str_bytes, switch_stack, thread_ptr, trap
 }
-use std.rt.{c_bytes, out_of_memory, text_of_system, write_pending_output}
+use std.rt.{c_bytes, out_of_memory, panic, text_of_system, write_pending_output}
 use std.traits.{max, min}
 
 const PAGE: usize = 65536
@@ -19,13 +19,13 @@ const SCRATCH_HALF_WORD: usize = 12
 const SCRATCH_END_WORD: usize = 2
 const LIMIT_WORD: usize = 5
 const PENDING_WORD: usize = 7
-const FREE_WORD: usize = 21
-const SAID_WORD: usize = 22
+const FREE_WORD: usize = 226
+const SAID_WORD: usize = 227
 
 pub const ROOM_FOR_TEXTS: usize = 4194304
 const LAST_STACK: usize = 16384
-const TELLER_WORD: usize = 13
-const TOLD_WORD: usize = 20
+const TELLER_WORD: usize = 224
+const TOLD_WORD: usize = 225
 pub const LEFT_OVER: usize = 131072
 
 fn has_failed(at: usize) -> bool { at == usize.MAX }
@@ -182,6 +182,7 @@ pub fn start(trapped: usize) {
     if end < at + bytes { give(end, at + bytes - end, end) }
     words.add(TELLER_WORD).store(trapped)
     words.add(LIMIT_WORD).store(words.add(LIMIT_WORD).load() + LAST_STACK)
+    words.add(FLOOR_WORD).store(words.add(LIMIT_WORD).load())
     words.add(WRITE_WORD).store(scratch)
     words.add(OTHER_WORD).store(scratch + ROOM_FOR_TEXTS)
     words.add(SCRATCH_START_WORD).store(scratch)
@@ -194,6 +195,139 @@ pub fn is_for_texts(at: usize) -> bool {
     let words = thread_ptr()
     let start = words.add(SCRATCH_START_WORD).load()
     at >= start && at - start < 2 * (words.add(SCRATCH_HALF_WORD).load() - start)
+}
+
+const CURRENT_WORD: usize = 3
+const LOOP_WORD: usize = 4
+const HOST_WORD: usize = 239
+const NESTED_WORD: usize = 240
+const WOKEN_WORD: usize = 241
+const FLOOR_WORD: usize = 242
+const TICKETS_WORD: usize = 243
+const TICKETS_COUNT_WORD: usize = 244
+const UNUSED_WORD: usize = 245
+const FOREVER: u64 = 0xffff_ffff_ffff_ffff
+
+pub fn sleep(time: u64) {
+    let end = nanos(false) +| time
+    loop {
+        let left = end -| nanos(false)
+        if left == 0 { return }
+        rest(left)
+    }
+}
+
+pub fn rest(time: u64) {
+    if on_web() { wait_for_page(time) } else { doze(time) }
+}
+
+@noinline
+fn wait_for_page(time: u64) {
+    const MILLIS: f64 = 1000000.0
+    let words = thread_ptr()
+    if words.add(NESTED_WORD).load() != 0 {
+        panic("a function that the page calls cannot wait: the page stands still below it")
+    }
+    let at = if time == FOREVER { -1.0 } else { host_call<(), f64>("now@dream", ()) + time as f64 / MILLIS }
+    host_call<(f64,), ()>("wake_at@dream", (at,))
+    let limit = words.add(LIMIT_WORD).load()
+    let (current, tasks) = (words.add(CURRENT_WORD).load(), words.add(LOOP_WORD).load())
+    words.add(LIMIT_WORD).store(words.add(FLOOR_WORD).load())
+    words.add(CURRENT_WORD).store(0)
+    words.add(LOOP_WORD).store(0)
+    switch_stack(words.add(HOST_WORD), 0, 0)
+    words.add(LIMIT_WORD).store(limit)
+    words.add(CURRENT_WORD).store(current)
+    words.add(LOOP_WORD).store(tasks)
+}
+
+struct Subscription {
+    user: u64
+    kind: u64
+    clock: u64
+    time: u64
+    precision: u64
+    flags: u64
+}
+
+fn doze(time: u64) {
+    var until = Subscription { user: 0, kind: 0, clock: 1, time, precision: 1, flags: 0 }
+    var event = [0u64; 4]
+    var count = 0u32
+    host_call<(ptr<Subscription>, ptr<[u64; 4]>, u32, ptr<u32>), u32>(
+        "poll_oneoff@wasi_snapshot_preview1",
+        (addr_of_mut(mut until), addr_of_mut(mut event), 1, addr_of_mut(mut count))
+    )
+}
+
+struct Ticket {
+    state: u32
+    turn: u32
+    value: u32
+    waiter: usize
+}
+
+const FREE: u32 = 0
+const OPEN: u32 = 1
+const DONE: u32 = 2
+const MOST_TICKETS: usize = 65536
+
+fn ticket_at(i: usize) -> ptr<Ticket> {
+    int_to_ptr<Ticket>(thread_ptr().add(TICKETS_WORD).load()).add(i)
+}
+
+pub fn new_ticket(woken: usize) -> u32 {
+    let words = thread_ptr()
+    words.add(WOKEN_WORD).store(woken)
+    var i = words.add(UNUSED_WORD).load()
+    let count = words.add(TICKETS_COUNT_WORD).load()
+    while i < count && ticket_at(i).peek().state != FREE { i += 1 }
+    if i == count {
+        if count == MOST_TICKETS { panic("too many tasks wait for the page") }
+        const BYTES: usize = size_of<Ticket>()
+        let more = max(count * 2, STEP / BYTES)
+        let at = needed(more * BYTES)
+        if count > 0 {
+            let before = words.add(TICKETS_WORD).load()
+            int_to_ptr<Ticket>(at).copy_from(int_to_ptr<Ticket>(before), count)
+            unmap(before, count * BYTES)
+        }
+        words.add(TICKETS_WORD).store(at)
+        words.add(TICKETS_COUNT_WORD).store(more)
+    }
+    words.add(UNUSED_WORD).store(i + 1)
+    let t = ticket_at(i)
+    let turn = (t.peek().turn + 1) & 0x7fff
+    t.store(Ticket { state: OPEN, turn, value: 0, waiter: 0 })
+    turn << 16 | i as u32
+}
+
+pub fn answer(ticket: u32, value: u32) -> usize {
+    let i = (ticket & 0xffff) as usize
+    if i >= thread_ptr().add(TICKETS_COUNT_WORD).load() { return 0 }
+    let t = ticket_at(i)
+    let now = t.peek()
+    if now.state != OPEN || now.turn != ticket >> 16 { return 0 }
+    t.store(Ticket { state: DONE, turn: now.turn, value, waiter: 0 })
+    now.waiter
+}
+
+pub fn is_answered(ticket: u32) -> bool {
+    ticket_at((ticket & 0xffff) as usize).peek().state == DONE
+}
+
+pub fn waits_with(ticket: u32, waiter: usize) {
+    addr_of(ticket_at((ticket & 0xffff) as usize).place().waiter).store(waiter)
+}
+
+pub fn give_back(ticket: u32) -> u32 {
+    let i = (ticket & 0xffff) as usize
+    let t = ticket_at(i)
+    let now = t.peek()
+    t.store(Ticket { state: FREE, turn: now.turn, value: 0, waiter: 0 })
+    let unused = thread_ptr().add(UNUSED_WORD)
+    unused.store(min(unused.load(), i))
+    now.value
 }
 
 pub fn is_room_left(at: usize, more: usize) -> bool {
@@ -341,13 +475,19 @@ pub fn tell(at: ptr<Record>) {
     let words = thread_ptr()
     if !on_wasm() || words.add(TOLD_WORD).load() != 0 { return }
     words.add(TOLD_WORD).store(1)
-    defer {
-        words.add(TOLD_WORD).store(0)
-        words.add(PENDING_WORD).store(0)
-        words.add(LIMIT_WORD).store(words.add(LIMIT_WORD).load() + LAST_STACK)
-    }
     let was_said = words.add(PENDING_WORD).load() == 1
-    words.add(LIMIT_WORD).store(words.add(LIMIT_WORD).load() - LAST_STACK)
+    let floor = words.add(FLOOR_WORD).load()
+    words.add(LIMIT_WORD).store(floor - LAST_STACK)
+    host_call<(usize,), ()>("stack.set@wasm", (floor,))
+    tell_apart(at, was_said)
+    words.add(TOLD_WORD).store(0)
+    words.add(PENDING_WORD).store(0)
+    words.add(LIMIT_WORD).store(floor)
+}
+
+@noinline
+fn tell_apart(at: ptr<Record>, was_said: bool) {
+    let words = thread_ptr()
     write_pending_output()
     let place = at.load()
     let said = if was_said {
@@ -377,8 +517,8 @@ pub fn tell(at: ptr<Record>) {
     }
 }
 
-const LIST_WORD: usize = 24
-const BLOCK_WORD: usize = 26
+const LIST_WORD: usize = 229
+const BLOCK_WORD: usize = 231
 
 pub fn args() -> [str] {
     let kept = thread_ptr().add(LIST_WORD).cast<[str]>()

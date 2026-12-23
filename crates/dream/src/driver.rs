@@ -457,7 +457,7 @@ pub fn returning(o: &Options) -> dream_lower::Returning {
 pub fn lower_options(o: &Options, program: &dream_thir::Program) -> dream_lower::Opts {
     let target = if o.engine == Engine::Interpreter && !o.target.is_narrow() { Target::X64_LINUX } else { o.target };
     let trusts = program.trusts() || o.command == Command::Test && o.inputs.iter().any(|f| f.parent().is_some_and(is_std));
-    dream_lower::Opts { target, tests: o.command == Command::Test, check_facts: o.check_facts, returning: returning(o), laws: o.engine == Engine::Optimizing, contracts: o.engine == Engine::Optimizing, homes: debugger::watches(o), choices: o.engine == Engine::Fast && !debugger::watches(o), watched: (o.engine != Engine::Optimizing || o.fuzz) && trusts, watches_all: program.trusts(), covered: o.fuzz, orderedwidens_words: o.ordersengine == Engine::Optimizing && o.target.is_narrow(), inline: o.engine != Engine::Interpreter, ..Default::default() }
+    dream_lower::Opts { target, tests: o.command == Command::Test, check_facts: o.check_facts, returning: returning(o), laws: o.engine == Engine::Optimizing, contracts: o.engine == Engine::Optimizing, homes: debugger::watches(o), choices: o.engine == Engine::Fast && !debugger::watches(o), watched: (o.engine != Engine::Optimizing || o.fuzz) && trusts, watches_all: program.trusts(), covered: o.fuzz, ordered: o.orders, widens_words: o.engine == Engine::Optimizing && o.target.is_narrow(), inline: o.engine != Engine::Interpreter, ..Default::default() }
 }
 
 pub struct Whole<'a> {
@@ -477,7 +477,7 @@ impl Whole<'_> {
         let sources = &loaded.sources;
         let first = judge.first;
         let looks_at_files = matches!(o.command, Command::Test | Command::Check | Command::Fix);
-        let options = dream_sema::Options { check_all: o.check_all, tested_files: if looks_at_files { tested } else { 0 }, all_of_tested: o.command != Command::Test, for_wasm: o.target.is_wasm(), ..Default::default() };
+        let options = dream_sema::Options { check_all: o.check_all, tested_files: if looks_at_files { tested } else { 0 }, all_of_tested: o.command != Command::Test, for_wasm: o.target.is_wasm(), lacks: o.target.lacks(), ..Default::default() };
         let (checked, noted) = timings.phase("check", || dream_sema::check_noting(library, &loaded.asts, sources, options, listener.uses));
         (found.headers, found.checked) = (noted.headers, noted.bodies);
         let mut checked = ManuallyDrop::new(checked);

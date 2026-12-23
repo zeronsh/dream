@@ -3,7 +3,7 @@
 use std.alloc.Arena
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_load, atomic_or, atomic_publish, atomic_store,
-    call_addr, cover_table, fn_addr, int_to_ptr, mul_wide, ptr_copy, ptr_eq_bytes, ptr_move,
+    call_code, cover_table, fn_addr, int_to_ptr, mul_wide, ptr_copy, ptr_eq_bytes, ptr_move,
     ptr_set, slice_from_raw, slice_ptr, str_bytes, str_from_bytes, thread_ptr
 }
 use std.macros.{Code, MacroError, Module, Parser, Tokens}
@@ -245,7 +245,7 @@ struct Entered {
 }
 
 @noinline
-fn enter_case(e: Entered) { call_addr(e.address, e.environment) }
+fn enter_case(e: Entered) { call_code(e.address, e.environment) }
 
 struct Worker {
     shared: Shared
