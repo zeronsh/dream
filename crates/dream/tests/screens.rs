@@ -73,7 +73,7 @@ fn programs_draw_with_vulkan() {
 }
 
 struct Watched {
-    _run: Running,
+    run: Running,
     lines: Receiver<String>,
 }
 
@@ -83,7 +83,7 @@ impl Watched {
         let said = BufReader::new(run.stdout.take().unwrap());
         let (tell, lines) = channel();
         std::thread::spawn(move || said.lines().map_while(Result::ok).all(|l| tell.send(l).is_ok()));
-        Watched { _run: Running(run), lines }
+        Watched { run: Running(run), lines }
     }
     fn until(&self, wanted: &str) -> Vec<String> {
         let end = Instant::now() + Duration::from_secs(30);
@@ -159,6 +159,40 @@ fn a_window_of_x11_shows_and_hears() {
         tell(&["windowclose", &id]);
         window.until("closing");
     });
+}
+
+const BUS: &str = r#"<busconfig><type>session</type><listen>unix:dir=/tmp</listen><auth>EXTERNAL</auth><policy context="default"><allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/></policy></busconfig>"#;
+
+fn session() -> Option<Server> {
+    if !has("dbus-daemon") {
+        return None;
+    }
+    let plan = std::env::temp_dir().join(format!("dream-session-{}.conf", std::process::id()));
+    std::fs::write(&plan, BUS).unwrap();
+    let mut run = Command::new("dbus-daemon").arg("--config-file").arg(&plan).args(["--nofork", "--print-address"]).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+    let mut said = BufReader::new(run.stdout.take().unwrap());
+    let mut line = String::new();
+    said.read_line(&mut line).unwrap();
+    std::fs::remove_file(plan).unwrap();
+    Some(Server { _run: Running(run), _said: said.into_inner(), name: line.trim().into() })
+}
+
+#[test]
+fn a_window_at_rest_costs_nothing() {
+    let Some(server) = x_server() else { return };
+    let program = built("window", 6);
+    let session = session();
+    for bus in [Some("unix:path=/nowhere"), session.as_ref().map(|s| s.name.as_str())].into_iter().flatten() {
+        let mut command = on(&program, &server.name);
+        command.env("DBUS_SESSION_BUS_ADDRESS", bus);
+        let window = Watched::start(command);
+        window.until("drawn");
+        let turns = || -> u64 { std::fs::read_to_string(format!("/proc/{}/schedstat", window.run.0.id())).unwrap().split_whitespace().last().unwrap().parse().unwrap() };
+        std::thread::sleep(Duration::from_millis(500));
+        let before = turns();
+        std::thread::sleep(Duration::from_secs(1));
+        assert!(turns() - before < 3, "a window at rest woke {} times in a second, with the session {bus}", turns() - before);
+    }
 }
 
 #[test]

@@ -129,8 +129,8 @@ fn find_desktop(d: usize)
     let Some(found) = Desktop.open(!asked(d, |w| w.tells_by_itself())) else { return }
     let both = sys.create_events()
     if both < 0 { return }
-    sys.watch_file(both as usize, asked(d, |w| w.file()) as usize)
-    sys.watch_file(both as usize, found.file() as usize)
+    sys.watch_sides(both as usize, asked(d, |w| w.file()) as usize, 1)
+    sys.watch_sides(both as usize, found.file() as usize, 1)
     set(d, |mut d| {
         d.desktop = Some(move found)
         d.both = both as i32
