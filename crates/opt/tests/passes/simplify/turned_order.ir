@@ -1,0 +1,55 @@
+func @f(v0: i64, v1: i64) -> b1 {
+b0:
+  v2 = iconst.i64 -9223372036854775808
+  v3 = xor v0, v2
+  v4 = xor v1, v2
+  v5 = cmp.ult v3, v4
+  ret v5
+}
+func @g(v0: i32, v1: i32) -> b1 {
+b0:
+  v2 = iconst.i32 -2147483648
+  v3 = xor v0, v2
+  v4 = xor v1, v2
+  v6 = zext.i64 v3
+  v7 = zext.i64 v4
+  v5 = cmp.ult v6, v7
+  ret v5
+}
+func @h(v0: i64, v1: i64) -> b1 {
+b0:
+  v2 = iconst.i64 -1
+  v3 = xor v0, v2
+  v4 = xor v1, v2
+  v5 = cmp.ult v3, v4
+  ret v5
+}
+func @k(v0: i64, v1: i64) -> b1 {
+b0:
+  v2 = iconst.i64 9223372036854775807
+  v3 = xor v0, v2
+  v4 = xor v1, v2
+  v5 = cmp.ult v3, v4
+  ret v5
+}
+func @c(v0: i64, v1: i64) -> b1, b1, b1 {
+b0:
+  v2 = iconst.i64 9223372036854775807
+  v3 = xor v0, v2
+  v4 = iconst.i64 5
+  v5 = cmp.ult v3, v4
+  v6 = not v0
+  v7 = cmp.sle v6, v4
+  v8 = iconst.i64 -9223372036854775808
+  v9 = xor v0, v8
+  v10 = cmp.uge v9, v4
+  ret v5, v7, v10
+}
+func @m(v0: i8, v1: i8) -> b1 {
+b0:
+  v2 = iconst.i8 -128
+  v3 = xor v0, v2
+  v4 = not v1
+  v5 = cmp.ule v3, v4
+  ret v5
+}

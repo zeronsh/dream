@@ -165,6 +165,10 @@ impl Cc {
         use Cc::*;
         match self { Eq => Eq, Ne => Ne, Slt => Sgt, Sgt => Slt, Sle => Sge, Sge => Sle, Ult => Ugt, Ugt => Ult, Ule => Uge, Uge => Ule }
     }
+    pub fn other_sign(self) -> Cc {
+        use Cc::*;
+        match self { Eq => Eq, Ne => Ne, Slt => Ult, Ult => Slt, Sle => Ule, Ule => Sle, Sgt => Ugt, Ugt => Sgt, Sge => Uge, Uge => Sge }
+    }
 }
 ops! {
     pub enum Fcc { Eq = "oeq", Ne = "une", Lt = "olt", Le = "ole", Gt = "ogt", Ge = "oge", Ord = "ord", Uno = "uno" }

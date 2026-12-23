@@ -1,0 +1,44 @@
+
+func @f(v0: i64, v1: i64) -> b1 {
+b0:
+  v2 = cmp.slt v0, v1
+  ret v2
+}
+
+func @g(v0: i32, v1: i32) -> b1 {
+b0:
+  v2 = cmp.slt v0, v1
+  ret v2
+}
+
+func @h(v0: i64, v1: i64) -> b1 {
+b0:
+  v2 = cmp.ult v1, v0
+  ret v2
+}
+
+func @k(v0: i64, v1: i64) -> b1 {
+b0:
+  v2 = cmp.slt v1, v0
+  ret v2
+}
+
+func @c(v0: i64, v1: i64) -> b1, b1, b1 {
+b0:
+  v2 = iconst.i64 9223372036854775802
+  v3 = iconst.i64 -7
+  v4 = iconst.i64 -9223372036854775804
+  v5 = cmp.sgt v0, v2
+  v6 = cmp.sgt v0, v3
+  v7 = cmp.sgt v0, v4
+  ret v5, v6, v7
+}
+
+func @m(v0: i8, v1: i8) -> b1 {
+b0:
+  v2 = iconst.i8 -128
+  v3 = xor v0, v2
+  v4 = not v1
+  v5 = cmp.ule v3, v4
+  ret v5
+}

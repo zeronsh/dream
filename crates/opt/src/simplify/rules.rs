@@ -7,6 +7,18 @@ type Placed = Option<(Value, u8)>;
 const SHUFFLES: u32 = 6;
 const JOINED: u32 = 3;
 
+struct Turned {
+    of: Value,
+    down: bool,
+    other_sign: bool,
+}
+impl Turned {
+    fn compares(&self, cc: Cc) -> Cc {
+        let cc = if self.down { cc.swap() } else { cc };
+        if self.other_sign { cc.other_sign() } else { cc }
+    }
+}
+
 impl Simplifier<'_> {
     pub fn rules(&mut self, op: Inst, ty: Type) -> Option<Value> {
         match op {
@@ -1448,7 +1460,17 @@ impl Simplifier<'_> {
                 Cc::Ugt if k == fa.umin => return Some(self.cmp_k(Cc::Ne, a, k)),
                 _ => {}
             }
+            if !equality && let Some(turn) = self.turned(a) {
+                let k = k ^ if turn.down { m } else { 0 } ^ if turn.other_sign { 1 << (w - 1) } else { 0 };
+                return Some(self.cmp_k(turn.compares(cc), turn.of, k));
+            }
             return self.compare_constant(cc, a, k, equality, t);
+        }
+        if !equality
+            && let (Some(x), Some(y)) = (self.turned(a), self.turned(b))
+            && (x.down, x.other_sign) == (y.down, y.other_sign)
+        {
+            return Some(self.cmp(x.compares(cc), x.of, y.of));
         }
         match (self.def(a), self.def(b)) {
             (Inst::Cast(CastOp::Zext, _, x), Inst::Cast(CastOp::Zext, _, y)) if self.f.ty(x) == self.f.ty(y) => {
@@ -1472,6 +1494,18 @@ impl Simplifier<'_> {
             (_, Inst::Bin(Add, x, y)) if equality && (x == a || y == a) => Some(self.cmp_k(cc, if x == a { y } else { x }, 0)),
             (Inst::Addr { base: x, index: Value::NONE, disp: d, .. }, _) if equality && x == b => Some(self.konst(ty, ((d == 0) == (cc == Cc::Eq)) as u64)),
             (_, Inst::Addr { base: x, index: Value::NONE, disp: d, .. }) if equality && x == a => Some(self.konst(ty, ((d == 0) == (cc == Cc::Eq)) as u64)),
+            _ => None,
+        }
+    }
+    fn turned(&self, v: Value) -> Option<Turned> {
+        let w = self.f.ty(v).scalar_bits();
+        match self.def(v) {
+            Inst::Un(UnOp::Not, of) => Some(Turned { of, down: true, other_sign: false }),
+            Inst::Bin(BinOp::Xor, of, c) => {
+                let c = self.k(c)?;
+                let down = c == mask(w - 1);
+                (down || c == 1 << (w - 1)).then_some(Turned { of, down, other_sign: true })
+            }
             _ => None,
         }
     }
