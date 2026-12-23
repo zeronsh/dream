@@ -145,5 +145,5 @@ test "names made to collide are found as fast as others" {
     let first = all.find_or_add(names[0]).id
     for i in 0..names.len { expect all.find_or_add(names[i]).id == first + i as u32 }
     for i in 0..names.len { expect all.find_or_add(names[i]).id == first + i as u32 }
-    expect all.index.farthest() < 256
+    expect all.index.steps_to_all() < 16 * names.len
 }
