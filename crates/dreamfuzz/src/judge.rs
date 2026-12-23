@@ -4,6 +4,7 @@ use crate::isolate::{self, Ending};
 use crate::pipeline::{self, Rejected, Std};
 use dream::cli::Engine;
 use dream_cpu::Cpu;
+use dream_ir::Module;
 
 const FUEL: u64 = 1 << 24;
 const FUEL_OF_DAMAGED: u64 = 1 << 21;
@@ -58,6 +59,10 @@ pub enum Depth {
     Facts,
     Optimized,
 }
+fn calls_foreign_code(m: &Module) -> bool {
+    m.decls.iter().zip(m.bodies.iter()).any(|(d, b)| b.is_none() && d.name.starts_with(dream_obj::EXTERN_PREFIX))
+}
+
 impl Depth {
     pub fn showing(signature: &str) -> Depth {
         let early = ["parse", "expand", "sema", "borrow", "prove", "lower", "fmt"];
@@ -109,6 +114,9 @@ impl Trial<'_> {
         checked.check_constants()?;
         isolate::mark(isolate::PROGRAM);
         let plain = checked.lower(false, true)?;
+        if calls_foreign_code(&plain) {
+            return Ok(Verdict::Discarded);
+        }
         checked.prove(true)?;
         let assumed = checked.lower(false, false)?;
         let tested = checked.lower(true, false)?;
