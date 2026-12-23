@@ -1,4 +1,4 @@
-use crate::sha256::{Digest, sha256};
+use dream_base::sha256::{Digest, sha256};
 use dream_base::par::par_map;
 
 const PAGE_LOG2: u32 = 14;

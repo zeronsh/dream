@@ -1,0 +1,94 @@
+use crate::toml::Mistake;
+use crate::{DESCRIPTION, Manifest};
+use dream_base::content::{Kept, LISTING, Listing, hex};
+use dream_base::package::Stamp;
+use dream_base::sha256::Digest;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+#[derive(Clone, Debug)]
+pub enum Content {
+    Folder(PathBuf),
+    Kept(Arc<Kept>),
+}
+
+impl Content {
+    pub fn manifest(&self) -> Result<Option<Manifest>, String> {
+        match self {
+            Content::Folder(f) => Manifest::read(f),
+            Content::Kept(k) => match k.read(DESCRIPTION)? {
+                None => Ok(None),
+                Some(bytes) => {
+                    let place = k.path(DESCRIPTION);
+                    let text = String::from_utf8(bytes).map_err(|_| Mistake::at(1, "this is not UTF-8").within(&place))?;
+                    Manifest::parse(&text).map(Some).map_err(|m| m.within(&place))
+                }
+            },
+        }
+    }
+    pub fn stamp(&self) -> Stamp {
+        match self {
+            Content::Folder(f) => Stamp::of(&f.join(DESCRIPTION)),
+            Content::Kept(k) => k.stamp(),
+        }
+    }
+    pub fn folder(&self) -> PathBuf {
+        match self {
+            Content::Folder(f) => f.clone(),
+            Content::Kept(k) => k.path(""),
+        }
+    }
+    pub fn digest(&self) -> Option<Digest> {
+        if let Content::Kept(k) = self { Some(k.digest) } else { None }
+    }
+}
+
+pub struct Store {
+    place: PathBuf,
+}
+
+fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    std::fs::create_dir_all(path.parent().unwrap())?;
+    std::fs::write(path, bytes)?;
+    let mut rights = std::fs::metadata(path)?.permissions();
+    rights.set_readonly(true);
+    std::fs::set_permissions(path, rights)
+}
+
+impl Store {
+    pub fn at(place: PathBuf) -> Store {
+        Store { place }
+    }
+    pub fn open(&self, digest: Digest) -> Result<Option<Kept>, String> {
+        match Kept::open(&self.place, digest) {
+            Ok(k) => Ok(Some(k)),
+            Err(None) => Ok(None),
+            Err(Some(message)) => Err(message),
+        }
+    }
+    pub fn keep(&self, files: &BTreeMap<String, Vec<u8>>) -> Result<Kept, String> {
+        let mut listing = Listing::default();
+        files.iter().for_each(|(path, bytes)| listing.add(path, bytes));
+        let digest = listing.digest();
+        if let Some(found) = self.open(digest)? {
+            return Ok(found);
+        }
+        let folder = self.place.join(hex(&digest));
+        let new = folder.with_extension(std::process::id().to_string());
+        let put = || -> std::io::Result<()> {
+            let _ = std::fs::remove_dir_all(&new);
+            std::fs::create_dir_all(new.join("content"))?;
+            for (path, bytes) in files {
+                write(&new.join("content").join(path), bytes)?;
+            }
+            write(&new.join(LISTING), listing.render().as_bytes())?;
+            if std::fs::rename(&new, &folder).is_err() {
+                std::fs::remove_dir_all(&new)?;
+            }
+            Ok(())
+        };
+        put().map_err(|e| format!("cannot keep a package in {}: {e}", self.place.display()))?;
+        self.open(digest)?.ok_or_else(|| format!("a package was written to {} and is not there", folder.display()))
+    }
+}

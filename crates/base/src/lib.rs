@@ -1,4 +1,5 @@
 
+pub mod content;
 pub mod crash;
 pub mod alloc;
 pub mod diag;
@@ -15,6 +16,7 @@ pub mod map;
 pub mod package;
 pub mod packed;
 pub mod par;
+pub mod sha256;
 pub mod slots;
 pub mod source;
 pub mod symbol;

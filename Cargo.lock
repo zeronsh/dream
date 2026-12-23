@@ -203,6 +203,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "dream-package"
+version = "0.1.0"
+dependencies = [
+ "dream-base",
+]
+
+[[package]]
 name = "dream-parse"
 version = "0.1.0"
 dependencies = [

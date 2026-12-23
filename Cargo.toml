@@ -33,6 +33,7 @@ dream-link = { path = "crates/link" }
 dream-wasm = { path = "crates/wasm" }
 dream-index = { path = "crates/index" }
 dream-store = { path = "crates/store" }
+dream-package = { path = "crates/package" }
 dream-validate = { path = "crates/validate" }
 
 [workspace.lints.rust]
