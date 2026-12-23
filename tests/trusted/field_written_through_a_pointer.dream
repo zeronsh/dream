@@ -1,0 +1,53 @@
+@trusted
+
+use std.intrinsics.addr_of_mut
+use std.memory.{inside, ready}
+
+struct Buffer {
+    at: ptr<u8>
+    len: usize
+    invariant ready(at, len)
+}
+
+struct Small {
+    n: usize
+    invariant n < 4
+}
+
+fn grow(p: ptr<Buffer>)
+    requires ready(p, 1) && inside(p, 1)
+{
+    p.place().len = 100
+}
+
+fn grow_apart(p: ptr<Buffer>)
+    requires ready(p, 1) && inside(p, 1)
+{
+    addr_of_mut(mut p.place().len).store(100)
+}
+
+fn spoil(p: ptr<Small>)
+    requires ready(p, 1) && inside(p, 1)
+{
+    addr_of_mut(mut p.place().n).store(7)
+}
+
+fn last(p: ptr<Buffer>) -> u8
+    requires ready(p, 1) && inside(p, 1)
+{
+    let b = p.peek()
+    if b.len == 0 { return 0 }
+    b.at.add(b.len - 1).load()
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var small = Small { n: 1 }
+    spoil(addr_of_mut(mut small))
+    var b = Buffer { at: Alloc.alloc(1, 1), len: 0 }
+    let p = addr_of_mut(mut b)
+    grow_apart(p)
+    grow(p)
+    Out.println("{last(p)}")
+}

@@ -369,7 +369,7 @@ pub fn atomic_load<T>(p: ptr<T>) -> T
 @intrinsic("atomic_store")
 @raw
 pub fn atomic_store<T>(p: ptr<T>, x: T)
-    requires ready(p, 1)
+    requires ready(p, 1) && inside(p, 1)
 
 @intrinsic("atomic_peek")
 @raw
@@ -384,47 +384,47 @@ pub fn atomic_observe<T>(p: ptr<T>) -> T
 @intrinsic("atomic_put")
 @raw
 pub fn atomic_put<T>(p: ptr<T>, x: T)
-    requires ready(p, 1)
+    requires ready(p, 1) && inside(p, 1)
 
 @intrinsic("atomic_publish")
 @raw
 pub fn atomic_publish<T>(p: ptr<T>, x: T)
-    requires ready(p, 1)
+    requires ready(p, 1) && inside(p, 1)
 
 @intrinsic("atomic_tally")
 @raw
 pub fn atomic_tally<T>(p: ptr<T>, x: T)
-    requires ready(p, 1)
+    requires ready(p, 1) && inside(p, 1)
 
 @intrinsic("atomic_add")
 @raw
 pub fn atomic_add<T>(p: ptr<T>, x: T) -> T
-    requires ready(p, 1)
+    requires ready(p, 1) && inside(p, 1)
 
 @intrinsic("atomic_sub")
 @raw
 pub fn atomic_sub<T>(p: ptr<T>, x: T) -> T
-    requires ready(p, 1)
+    requires ready(p, 1) && inside(p, 1)
 
 @intrinsic("atomic_and")
 @raw
 pub fn atomic_and<T>(p: ptr<T>, x: T) -> T
-    requires ready(p, 1)
+    requires ready(p, 1) && inside(p, 1)
 
 @intrinsic("atomic_or")
 @raw
 pub fn atomic_or<T>(p: ptr<T>, x: T) -> T
-    requires ready(p, 1)
+    requires ready(p, 1) && inside(p, 1)
 
 @intrinsic("atomic_xchg")
 @raw
 pub fn atomic_xchg<T>(p: ptr<T>, x: T) -> T
-    requires ready(p, 1)
+    requires ready(p, 1) && inside(p, 1)
 
 @intrinsic("atomic_cas")
 @raw
 pub fn atomic_cas<T>(p: ptr<T>, expected: T, new: T) -> (T, bool)
-    requires ready(p, 1)
+    requires ready(p, 1) && inside(p, 1)
 
 @intrinsic("fence")
 pub fn fence()

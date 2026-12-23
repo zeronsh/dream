@@ -418,7 +418,9 @@ impl<'p> Ops<'p> {
     pub fn element(&mut self, s: T, i: T) -> T {
         if self.raw {
             let k = self.ar.elem_kind(s);
-            return self.ar.sym(k, sym::EMPTY);
+            let x = self.ar.sym(k, sym::EMPTY);
+            self.seen_in(x, s);
+            return x;
         }
         self.ar.sel_valid(s, i)
     }
@@ -1118,7 +1120,9 @@ impl<'p> Ops<'p> {
             return v;
         }
         if self.sh.info(def).varies {
-            return self.fresh(ret, sym::EMPTY);
+            let r = self.fresh(ret, sym::EMPTY);
+            self.takes_over(r, ret, args);
+            return r;
         }
         if sig.flavor == FnFlavor::Ghost && !sig.has_body && p.states_of_memory(def) {
             return self.state(def, targs, args);
@@ -1335,7 +1339,9 @@ impl<'p> Ops<'p> {
             return self.call(f, fargs, args, ret);
         }
         if self.sh.may_vary(method, args_ty) {
-            return self.fresh(ret, sym::EMPTY);
+            let r = self.fresh(ret, sym::EMPTY);
+            self.takes_over(r, ret, args);
+            return r;
         }
         let k = self.kind(ret);
         self.app(Key::Fn(method, args_ty), args, k)

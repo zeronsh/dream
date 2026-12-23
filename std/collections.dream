@@ -186,6 +186,7 @@ pub fn deque_dispose<T>(move d: Deque<T>)
 @internal
 pub fn deque_drop<T>(d: Deque<T>)
     needs Alloc
+    requires owned(d.ptr, d.cap)
 {
     if d.cap != 0 { Alloc.free(d.ptr.cast<u8>(), d.cap * size_of<T>(), align_of<T>()) }
 }
@@ -223,10 +224,12 @@ impl<T: Ord> MinHeap<T> {
         needs Alloc
     {
         self.items.push(move value)
-        let p = self.items.ptr
-        var i = self.items.len - 1
+        let (p, n) = (self.items.ptr, self.items.len)
+        var i = n - 1
         let held = p.add(i).load()
-        while i > 0 {
+        while i > 0
+            invariant i < n && ready(p, i) && ready(p.add(i + 1), n - i - 1)
+        {
             let parent = i / 4
             if !(held < p.add(parent).peek()) { break }
             p.add(i).copy_from(p.add(parent), 1)
@@ -265,16 +268,24 @@ impl<T: Ord> MinHeap<T> {
         items.sort_unstable()
         items
     }
-    fn sift_down(mut self, start: usize) {
+    fn sift_down(mut self, start: usize)
+        requires start < self.items.len
+        ensures self.items.len == old(self.items.len)
+    {
         let (p, n) = (self.items.ptr, self.items.len)
+        let quarter = n / 4
         let held = p.add(start).load()
         var i = start
-        loop {
+        loop
+            invariant i < n && ready(p, i) && ready(p.add(i + 1), n - i - 1)
+        {
             let first = i *% 4
-            if first +% 4 > n {
+            if i >= quarter {
                 if first >= n { break }
                 var best = first
-                for c in first +% 1..n {
+                for c in first +% 1..n
+                    invariant best < n
+                {
                     if p.add(c).peek() < p.add(best).peek() { best = c }
                 }
                 if best != i {

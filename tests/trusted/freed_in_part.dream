@@ -1,0 +1,37 @@
+@trusted
+
+use std.memory.{inside, owned}
+
+pub struct Word {
+    p: ptr<u64>
+    invariant inside(p, 1) && owned(p, 1)
+}
+
+pub struct Row {
+    p: ptr<[u64; 4]>
+    invariant inside(p, 1) && owned(p, 1)
+}
+
+impl Word {
+    fn close(move self)
+        needs Alloc
+    {
+        Alloc.free(self.p.cast<u8>(), 5, 8)
+    }
+}
+
+impl Row {
+    fn close(move self)
+        needs Alloc
+    {
+        Alloc.free(self.p.cast<u64>().cast<u8>(), 24, 8)
+    }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    Row { p: Alloc.alloc(32, 8).cast<[u64; 4]>() }.close()
+    Word { p: Alloc.alloc(8, 8).cast<u64>() }.close()
+    Out.println("freed")
+}

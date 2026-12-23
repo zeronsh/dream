@@ -20,6 +20,16 @@ pub ghost fn ready<T>(p: ptr<T>, count: usize) -> bool
 @raw
 pub ghost fn lasting<T>(p: ptr<T>, count: usize) -> bool
 
+@lang("lent")
+@internal
+@raw
+pub ghost fn lent<T>(p: ptr<T>, count: usize) -> bool
+
+@lang("room")
+@internal
+@raw
+pub ghost fn room<T>(p: ptr<T>, count: usize) -> bool
+
 @lang("apart")
 @internal
 @raw

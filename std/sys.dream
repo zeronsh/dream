@@ -2,6 +2,7 @@ use std.intrinsics.{
     addr_of_mut, atomic_load, c_call, call_addr, fn_addr, int_to_ptr, on_arm, on_libc, on_macos,
     on_windows, ptr_set, publish, slice_ptr, switch_stack, syscall, thread_ptr
 }
+use std.memory.{aligned, mine, owned, ready}
 use std.room.Space
 use std.vdso.{core_here, read_clock}
 use std.windows
@@ -348,7 +349,19 @@ pub fn close(fd: usize) -> isize {
     }
 }
 
-fn map(bytes: usize, protection: usize, here: usize, there: usize, fd: usize) -> isize {
+fn map(bytes: usize, protection: usize, here: usize, there: usize, fd: usize) -> isize
+    ensures failed(result) ||
+        protection != READ_WRITE ||
+        aligned<usize>(result as usize) &&
+            result != 0 &&
+            mine(int_to_ptr<u8>(result as usize), bytes) &&
+            ready(int_to_ptr<u8>(result as usize), bytes)
+    ensures failed(result) ||
+        protection == READ_WRITE ||
+        result != 0 &&
+            owned(int_to_ptr<u8>(result as usize), bytes) &&
+            ready(int_to_ptr<u8>(result as usize), bytes)
+{
     if on_macos() {
         long(c_call("mmap", 0, bytes, protection, there, fd, 0))
     } else {
@@ -362,13 +375,25 @@ pub fn failed(address: isize) -> bool {
 }
 
 @inline
-pub fn map_private(bytes: usize) -> isize {
+pub fn map_private(bytes: usize) -> isize
+    ensures failed(result) ||
+        aligned<usize>(result as usize) &&
+            result != 0 &&
+            mine(int_to_ptr<u8>(result as usize), bytes) &&
+            ready(int_to_ptr<u8>(result as usize), bytes)
+{
     if on_windows() { return windows.map_private(bytes) }
     map(bytes, READ_WRITE, 0x22, 0x1002, NO_FILE)
 }
 
 @inline
-pub fn map_shared(bytes: usize) -> isize {
+pub fn map_shared(bytes: usize) -> isize
+    ensures failed(result) ||
+        aligned<usize>(result as usize) &&
+            result != 0 &&
+            mine(int_to_ptr<u8>(result as usize), bytes) &&
+            ready(int_to_ptr<u8>(result as usize), bytes)
+{
     if on_windows() { return windows.map_private(bytes) }
     map(bytes, READ_WRITE, 0x21, 0x1001, NO_FILE)
 }
@@ -380,20 +405,34 @@ pub fn map_reserved(bytes: usize) -> isize {
 }
 
 @inline
-pub fn map_file(fd: usize, len: usize, whole: bool = false) -> isize {
+pub fn map_file(fd: usize, len: usize, whole: bool = false) -> isize
+    ensures failed(result) ||
+        result != 0 &&
+            owned(int_to_ptr<u8>(result as usize), len) &&
+            ready(int_to_ptr<u8>(result as usize), len)
+{
     const AT_ONCE: usize = 0x8000
     if on_windows() { return windows.map_file(fd) }
     map(len, 1, if whole { 2 | AT_ONCE } else { 2 }, 2, fd)
 }
 
 @inline
-pub fn unmap_file(at: usize, bytes: usize) -> isize {
-    if on_windows() { windows.unmap_file(at) } else { unmap(at, bytes) }
+pub fn unmap_file(at: usize, bytes: usize) -> isize
+    requires owned(int_to_ptr<u8>(at), bytes)
+{
+    if on_windows() { return windows.unmap_file(at, bytes) }
+    if on_macos() {
+        short(c_call("munmap", at, bytes, 0, 0, 0, 0))
+    } else {
+        linux(11, at, bytes, 0, 0, 0, 0)
+    }
 }
 
 @inline
-pub fn unmap(at: usize, bytes: usize) -> isize {
-    if on_windows() { return windows.unmap(at) }
+pub fn unmap(at: usize, bytes: usize) -> isize
+    requires mine(int_to_ptr<u8>(at), bytes)
+{
+    if on_windows() { return windows.unmap(at, bytes) }
     if on_macos() {
         short(c_call("munmap", at, bytes, 0, 0, 0, 0))
     } else {
@@ -442,12 +481,26 @@ pub fn choose_pages(at: usize, bytes: usize, large: bool) {
 }
 
 @inline
-pub fn move_mapping(at: usize, old: usize, new: usize) -> isize {
+pub fn move_mapping(at: usize, old: usize, new: usize) -> isize
+    requires mine(int_to_ptr<u8>(at), old)
+    ensures failed(result) ||
+        aligned<usize>(result as usize) &&
+            result != 0 &&
+            mine(int_to_ptr<u8>(result as usize), new) &&
+            ready(int_to_ptr<u8>(result as usize), new)
+{
     if on_windows() { return windows.move_mapping(at, old, new) }
     if on_macos() { move_by_copying(at, old, new) } else { linux(25, at, old, new, 1, 0, 0) }
 }
 
-fn move_by_copying(at: usize, old: usize, new: usize) -> isize {
+fn move_by_copying(at: usize, old: usize, new: usize) -> isize
+    requires mine(int_to_ptr<u8>(at), old)
+    ensures failed(result) ||
+        aligned<usize>(result as usize) &&
+            result != 0 &&
+            mine(int_to_ptr<u8>(result as usize), new) &&
+            ready(int_to_ptr<u8>(result as usize), new)
+{
     let page = 16384usize
     let (old_end, new_end) = ((old + page - 1) & ~(page - 1), (new + page - 1) & ~(page - 1))
     if new_end <= old_end {

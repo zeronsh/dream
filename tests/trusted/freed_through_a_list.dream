@@ -1,0 +1,114 @@
+@trusted
+
+use std.memory.{inside, lent, owned, ready}
+
+pub struct Two {
+    p: ptr<u64>
+    invariant inside(p, 2) && owned(p, 2) && ready(p, 2)
+}
+
+impl Two {
+    fn new() -> Two
+        needs Alloc
+    {
+        let p = Alloc.alloc(16, 8).cast<u64>()
+        p.store(1)
+        p.add(1).store(2)
+        Two { p }
+    }
+    fn close(move self)
+        needs Alloc
+    {
+        Alloc.free(self.p.cast<u8>(), 16, 8)
+    }
+}
+
+fn wipe(mut all: Vec<Two>)
+    needs Alloc
+{
+    while all.pop() is Some(x) { x.close() }
+}
+
+fn swap(mut a: Two, mut b: Two) {
+    let c = a.p
+    a.p = b.p
+    b.p = c
+}
+
+fn read_after(p: ptr<u64>, work: fn()) -> u64
+    requires lent(p, 1)
+{
+    work()
+    p.load()
+}
+
+fn wiped_by_a_call(mut all: Vec<Two>) -> u64
+    needs Alloc
+    requires all.len > 0
+{
+    let p = all[0].p
+    wipe(mut all)
+    p.load()
+}
+
+fn wiped_by_a_closure(mut all: Vec<Two>) -> u64
+    needs Alloc
+    requires all.len > 0
+{
+    let p = all[0].p
+    let work = || wipe(mut all)
+    work()
+    p.load()
+}
+
+fn wiped_while_lent(mut all: Vec<Two>) -> u64
+    needs Alloc
+    requires all.len > 0
+{
+    read_after(all[0].p, || wipe(mut all))
+}
+
+fn closed_under_another_name(mut all: Vec<Two>) -> u64
+    needs Alloc
+    requires all.len > 0
+{
+    let p = all[0].p
+    var one = Two.new()
+    swap(mut all[0], mut one)
+    one.close()
+    p.load()
+}
+
+fn not_touched(all: Vec<Two>) -> u64
+    requires all.len > 0
+{
+    let p = all[0].p
+    let n = all.len
+    p.load() + n as u64
+}
+
+fn closed_again(mut all: Vec<Two>)
+    needs Alloc
+    requires all.len > 0
+{
+    let p = all[0].p
+    wipe(mut all)
+    Alloc.free(p.cast<u8>(), 16, 8)
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var all: Vec<Two> = []
+    for _ in 0..5 { all.push(Two.new()) }
+    var seen = not_touched(all) + closed_under_another_name(mut all)
+    all.push(Two.new())
+    seen += wiped_by_a_call(mut all)
+    all.push(Two.new())
+    seen += wiped_by_a_closure(mut all)
+    all.push(Two.new())
+    seen += wiped_while_lent(mut all)
+    all.push(Two.new())
+    closed_again(mut all)
+    Out.println("{seen}")
+}

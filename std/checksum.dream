@@ -2,7 +2,8 @@ use std.cpu.{has_carryless, has_carryless_pairs, has_crc32c, has_sha256}
 use std.intrinsics.{
     bswap, carryless_high, carryless_high_pairs, carryless_low, carryless_low_pairs, crc32c_word,
     on_arm, ptr_cast, sha_hash, sha_hash_second, sha_message_first, sha_message_second, sha_rounds,
-    sha_schedule, simd_reinterpret, simd_load, simd_shuffle_bytes, simd_store, slice_from_raw, slice_ptr
+    sha_schedule, simd_reinterpret, simd_load, simd_shuffle_bytes, simd_store, slice_from_raw,
+    slice_ptr
 }
 
 comptime fn crc_tables(polynomial: u32) -> [[u32; 256]; 8] {
@@ -52,54 +53,75 @@ fn fold_pairs(x: Simd<u64, 4>, by: Simd<u64, 4>, next: Simd<u64, 4>) -> Simd<u64
     carryless_low_pairs(x, by) ^ carryless_high_pairs(x, by) ^ next
 }
 
+@inline
+fn two_at(data: [u8], i: usize) -> Simd<u64, 2>
+    requires 16 <= data.len && i <= data.len - 16
+{
+    simd_reinterpret<u8, u64, 16, 2>(simd_load<u8, 16>(slice_ptr(data).add(i)))
+}
+
+@inline
+fn four_at(data: [u8], i: usize) -> Simd<u64, 4>
+    requires 32 <= data.len && i <= data.len - 32
+{
+    simd_reinterpret<u8, u64, 32, 4>(simd_load<u8, 32>(slice_ptr(data).add(i)))
+}
+
 fn folded(distances: [[u64; 4]; 4], start: u32, data: [u8]) -> ([u64; 2], usize)
     requires data.len >= FOLDED
 {
-    let p = slice_ptr(data)
     let by = |i: usize| Simd<u64, 2>.load(distances[i])
     let by_pairs = |i: usize| Simd<u64, 4>.load(distances[i])
     var i = 0usize
     var x = Simd.splat(0u64)
     if data.len >= 256 && has_carryless_pairs() {
-        let at = |i: usize| simd_load<u64, 4>(ptr_cast(p.add(i)))
         let first = Simd.splat(0u64).with_lane(0, start as u64)
-        var (a, b, c, d) = (at(0) ^ first, at(32), at(64), at(96))
+        var (a, b, c, d) = (
+            four_at(data, 0) ^ first,
+            four_at(data, 32),
+            four_at(data, 64),
+            four_at(data, 96)
+        )
         let far = by_pairs(3)
         i = 128
         while data.len - i >= 128 {
-            a = fold_pairs(a, far, at(i))
-            b = fold_pairs(b, far, at(i + 32))
-            c = fold_pairs(c, far, at(i + 64))
-            d = fold_pairs(d, far, at(i + 96))
+            a = fold_pairs(a, far, four_at(data, i))
+            b = fold_pairs(b, far, four_at(data, i + 32))
+            c = fold_pairs(c, far, four_at(data, i + 64))
+            d = fold_pairs(d, far, four_at(data, i + 96))
             i += 128
         }
         let near = by_pairs(1)
         a = fold_pairs(fold_pairs(fold_pairs(a, near, b), near, c), near, d)
         while data.len - i >= 32 {
-            a = fold_pairs(a, near, at(i))
+            a = fold_pairs(a, near, four_at(data, i))
             i += 32
         }
         let low = Simd.splat(0u64).with_lane(0, a.lane(0)).with_lane(1, a.lane(1))
         let high = Simd.splat(0u64).with_lane(0, a.lane(2)).with_lane(1, a.lane(3))
         x = fold(low, by(0), high)
     } else {
-        let at = |i: usize| simd_load<u64, 2>(ptr_cast(p.add(i)))
         let first = Simd.splat(0u64).with_lane(0, start as u64)
-        var (a, b, c, d) = (at(0) ^ first, at(16), at(32), at(48))
+        var (a, b, c, d) = (
+            two_at(data, 0) ^ first,
+            two_at(data, 16),
+            two_at(data, 32),
+            two_at(data, 48)
+        )
         let far = by(2)
         i = 64
         while data.len - i >= 64 {
-            a = fold(a, far, at(i))
-            b = fold(b, far, at(i + 16))
-            c = fold(c, far, at(i + 32))
-            d = fold(d, far, at(i + 48))
+            a = fold(a, far, two_at(data, i))
+            b = fold(b, far, two_at(data, i + 16))
+            c = fold(c, far, two_at(data, i + 32))
+            d = fold(d, far, two_at(data, i + 48))
             i += 64
         }
         let near = by(0)
         x = fold(fold(fold(a, near, b), near, c), near, d)
     }
     while data.len - i >= 16 {
-        x = fold(x, by(0), simd_load<u64, 2>(ptr_cast(p.add(i))))
+        x = fold(x, by(0), two_at(data, i))
         i += 16
     }
     ([x.lane(0), x.lane(1)], i)
@@ -113,11 +135,10 @@ fn update(tables: [[u32; 256]; 8], distances: [[u64; 4]; 4], start: u32, data: [
 }
 
 fn by_words(start: u32, data: [u8]) -> u32 {
-    let p = slice_ptr(data)
     var c = start as u64
     var i = 0usize
     while data.len - i >= 8 {
-        c = crc32c_word(c, ptr_cast<u8, u64>(p.add(i)).load())
+        c = crc32c_word(c, data.read<u64>(i))
         i += 8
     }
     by_tables(CASTAGNOLI, c as u32, data[i..])
@@ -134,9 +155,8 @@ fn update_castagnoli(start: u32, data: [u8]) -> u32 {
 fn by_tables(tables: [[u32; 256]; 8], start: u32, data: [u8]) -> u32 {
     var c = start
     var i = 0usize
-    let p = slice_ptr(data)
     while data.len - i >= 8 {
-        let x = ptr_cast<u8, u64>(p.add(i)).load() ^ c as u64
+        let x = data.read<u64>(i) ^ c as u64
         c = tables[7][(x & 255) as usize] ^
             tables[6][(x >> 8 & 255) as usize] ^
             tables[5][(x >> 16 & 255) as usize] ^
@@ -238,24 +258,35 @@ fn four_rounds(
     state: (Simd<u32, 4>, Simd<u32, 4>),
     words: Simd<u32, 4>,
     i: usize
-) -> (Simd<u32, 4>, Simd<u32, 4>) {
+) -> (Simd<u32, 4>, Simd<u32, 4>)
+    requires i < 16
+{
     let (abef, cdgh) = state
     let sums = words + simd_load<u32, 4>(slice_ptr(ROUND).add(i * 4))
     let half = sha_rounds(cdgh, abef, sums)
     (sha_rounds(abef, half, arranged(sums, UPPER_HALF)), half)
 }
 
+@inline
+fn words_at(data: [u8], i: usize) -> Simd<u32, 4>
+    requires 16 <= data.len && i <= data.len - 16
+{
+    let bytes = simd_load<u8, 16>(slice_ptr(data).add(i))
+    arranged(simd_reinterpret<u8, u32, 16, 4>(bytes), EACH_WORD_REVERSED)
+}
+
 fn mix_by_instructions(mut state: [u32; 8], data: [u8]) {
-    let p = slice_ptr(data)
     let [a, b, c, d, e, f, g, h] = state
     var both = (Simd<u32, 4>.load([f, e, b, a]), Simd<u32, 4>.load([h, g, d, c]))
     var at = 0usize
     while data.len - at >= 64 {
         let before = both
-        let word = |i: usize| {
-            arranged(simd_load<u32, 4>(ptr_cast(p.add(at + i * 16))), EACH_WORD_REVERSED)
-        }
-        var w = [word(0), word(1), word(2), word(3)]
+        var w = [
+            words_at(data, at),
+            words_at(data, at + 16),
+            words_at(data, at + 32),
+            words_at(data, at + 48)
+        ]
         for i in 0..4usize { both = four_rounds(both, w[i], i) }
         for turn in 1..4usize {
             for i in 0..4usize {
@@ -280,16 +311,17 @@ fn mix_by_instructions(mut state: [u32; 8], data: [u8]) {
 }
 
 fn mix_by_instructions_of_arm(mut state: [u32; 8], data: [u8]) {
-    let p = slice_ptr(data)
     let [a, b, c, d, e, f, g, h] = state
     var (abcd, efgh) = (Simd<u32, 4>.load([a, b, c, d]), Simd<u32, 4>.load([e, f, g, h]))
     var at = 0usize
     while data.len - at >= 64 {
         let before = (abcd, efgh)
-        let word = |i: usize| {
-            arranged(simd_load<u32, 4>(ptr_cast(p.add(at + i * 16))), EACH_WORD_REVERSED)
-        }
-        var w = [word(0), word(1), word(2), word(3)]
+        var w = [
+            words_at(data, at),
+            words_at(data, at + 16),
+            words_at(data, at + 32),
+            words_at(data, at + 48)
+        ]
         for turn in 0..4usize {
             for i in 0..4usize {
                 if turn != 0 {
@@ -317,13 +349,18 @@ fn mix_all(mut state: [u32; 8], data: [u8]) {
         if on_arm() { return mix_by_instructions_of_arm(mut state, data) }
         return mix_by_instructions(mut state, data)
     }
-    for block in data.chunks(64) { mix(mut state, block) }
+    var at = 0usize
+    while data.len - at >= 64 {
+        mix(mut state, data[at..at + 64])
+        at += 64
+    }
 }
 
-fn mix(mut state: [u32; 8], data: [u8]) {
-    let p = slice_ptr(data)
+fn mix(mut state: [u32; 8], data: [u8])
+    requires data.len >= 64
+{
     var w = [0u32; 64]
-    for i in 0..16usize { w[i] = bswap(ptr_cast<u8, u32>(p.add(i * 4)).load()) }
+    for i in 0..16usize { w[i] = bswap(data.read<u32>(i * 4)) }
     for i in 16..64usize {
         let (x, y) = (w[i - 15], w[i - 2])
         let s0 = x.rotate_right(7) ^ x.rotate_right(18) ^ x >> 3
@@ -517,7 +554,7 @@ test "instructions and tables agree" {
             var (one, other) = (Sha256.new().state, Sha256.new().state)
             let whole = data[..len / 64 * 64]
             mix_all(mut one, whole)
-            for block in whole.chunks(64) { mix(mut other, block) }
+            for block in whole.chunks(64) { if block.len == 64 { mix(mut other, block) } }
             expect one == other
         }
     }

@@ -16,7 +16,7 @@ pub fn load(name: &str, text: &str, all: bool) -> (Program, SourceMap, Vec<Diag>
 }
 fn load_with(name: &str, text: &str, all: bool, change: impl Fn(&str, String) -> String) -> (Program, SourceMap, Vec<Diag>) {
     let mut sm = SourceMap::default();
-    let mut std: Vec<PathBuf> = std::fs::read_dir(root().join("std")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "dream")).collect();
+    let mut std: Vec<PathBuf> = std::fs::read_dir(std::env::var_os("PROVE_STD").map_or_else(|| root().join("std"), PathBuf::from)).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "dream")).collect();
     std.sort();
     let mut ids = vec![sm.add(name, "main", text)];
     for p in std {
@@ -153,7 +153,9 @@ fn show_std() {
 #[test]
 #[ignore]
 fn show_conditions() {
-    let (p, sm, diags) = load("empty", "fn main() {}", true);
+    let file = std::env::var("PROVE_FILE");
+    let text = file.as_ref().map_or("fn main() {}".into(), |f| std::fs::read_to_string(f).unwrap());
+    let (mut p, sm, diags) = load("program", &text, file.is_err());
     assert!(diags.is_empty(), "{}", diags.iter().map(|d| d.render(&sm, false)).collect::<String>());
     let only = std::env::var("PROVE_ONLY").unwrap_or_default();
     let start = std::time::Instant::now();
@@ -162,6 +164,10 @@ fn show_conditions() {
         println!("{}: {}", p.path(a.owner), a.what);
     }
     println!("stated {:?} proven {:?} assumed {} in {:?}", c.stated, c.proven, c.assumed.len(), start.elapsed());
+    if only.is_empty() {
+        let (diags, ..) = prove_all(&mut p, Options { optimize: true, ..Options::default() }, None);
+        diags.iter().for_each(|d| print!("PLAIN {}", d.render(&sm, false)));
+    }
 }
 
 #[test]

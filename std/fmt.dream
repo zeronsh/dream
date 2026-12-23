@@ -1,12 +1,17 @@
 use std.intrinsics.{
-    int_to_ptr, ptr_cast, ptr_set, slice_from_raw, slice_ptr, str_bytes, str_from_bytes, thread_ptr
+    int_to_ptr, loose_cast, ptr_set, slice_from_raw, slice_ptr, str_bytes, str_from_bytes,
+    thread_ptr
 }
+use std.memory.{inside, lasting, ready}
 use std.num.Int
 use std.string.String
 use std.vec.Vec
 
 const WRITE_WORD: usize = 1
 const OTHER_WORD: usize = 6
+const TO_THE_GUARD: usize = i64.MAX as usize
+const FAR: usize = 1 << 62
+const STEP: usize = 2048
 
 @lang("Fmt")
 @sealed
@@ -75,7 +80,9 @@ impl Spec {
         (self.bits >> 26) as u8
     }
     @inline
-    pub fn width(self) -> usize {
+    pub fn width(self) -> usize
+        ensures result <= 65535
+    {
         (self.bits >> 34 & 0xffff) as usize
     }
     @inline
@@ -88,8 +95,10 @@ impl Spec {
 impl Fmt {
     @inline
     @internal
-    pub fn tail(mut self) -> ptr<u8> {
-        int_to_ptr<u8>(thread_ptr().add(WRITE_WORD).load())
+    pub fn tail(mut self) -> ptr<u8>
+        ensures lasting(result, TO_THE_GUARD)
+    {
+        int_to_ptr<u8>(self.mark())
     }
     @inline
     @internal
@@ -98,12 +107,16 @@ impl Fmt {
     }
     @inline
     @internal
-    pub fn mark(mut self) -> usize {
+    pub fn mark(mut self) -> usize
+        ensures lasting(int_to_ptr<u8>(result), TO_THE_GUARD)
+    {
         thread_ptr().add(WRITE_WORD).load()
     }
     @inline
     @internal
-    pub fn since(mut self, mark: usize) -> str {
+    pub fn since(mut self, mark: usize) -> str
+        requires lasting(int_to_ptr<u8>(mark), TO_THE_GUARD)
+    {
         str_from_bytes(slice_from_raw(int_to_ptr<u8>(mark), self.mark() -% mark))
     }
     @lang("Fmt.write")
@@ -130,7 +143,9 @@ impl Fmt {
         for _ in 0..count { self.char(c) }
     }
     @internal
-    pub fn pad(mut self, start: usize, spec: Spec, default: Align) {
+    pub fn pad(mut self, start: usize, spec: Spec, default: Align)
+        requires lasting(int_to_ptr<u8>(start), FAR)
+    {
         let width = spec.width()
         if width == 0 { return }
         let shown = self.since(start).char_count()
@@ -146,15 +161,27 @@ impl Fmt {
         let from = int_to_ptr<u8>(start)
         let bytes = self.mark() - start
         if before > 0 {
+            if before * unit > STEP { self.reach(before * unit) }
             from.add(before * unit).move_from(from, bytes)
-            var at = from
-            for _ in 0..before { at = at.add(encode_utf8(fill, at)) }
+            for i in 0..before { encode_utf8(fill, from.add(i * unit)) }
             self.advance_to(from.add(before * unit + bytes))
         }
         self.repeat(fill, missing - before)
     }
+    @cold
+    @noinline
+    fn reach(mut self, more: usize)
+        requires more <= 1 << 40
+    {
+        let to = self.tail()
+        for k in 1..=more / STEP { to.add(k * STEP).store(0) }
+    }
     @lang("Fmt.pad_left")
-    fn pad_left(mut self, start: usize, spec: Spec) { self.pad(start, spec, Left) }
+    fn pad_left(mut self, start: usize, spec: Spec)
+        requires lasting(int_to_ptr<u8>(start), FAR)
+    {
+        self.pad(start, spec, Left)
+    }
     pub fn list<T: Debug>(mut self, open: str, items: [T], close: str) {
         self.write(open)
         var first = true
@@ -168,12 +195,18 @@ impl Fmt {
 }
 
 @inline
-pub fn utf8_len(c: char) -> usize {
+pub fn utf8_len(c: char) -> usize
+    ensures 1 <= result && result <= 4
+{
     let x = c as u32
     if x < 0x80 { 1 } else if x < 0x800 { 2 } else if x < 0x10000 { 3 } else { 4 }
 }
 
-pub fn encode_utf8(c: char, to: ptr<u8>) -> usize {
+pub fn encode_utf8(c: char, to: ptr<u8>) -> usize
+    requires inside(to, utf8_len(c))
+    ensures result == utf8_len(c)
+    ensures ready(to, result)
+{
     let x = c as u32
     if x < 0x80 {
         to.store(x as u8)
@@ -209,7 +242,9 @@ pub fn fmt_begin() -> ptr<u8> {
 
 @lang("fmt.end")
 @inline
-pub fn fmt_end(start: ptr<u8>) -> str {
+pub fn fmt_end(start: ptr<u8>) -> str
+    requires lasting(start, TO_THE_GUARD)
+{
     let t = thread_ptr()
     let end = t.add(WRITE_WORD).load()
     t.add(WRITE_WORD).store(t.add(OTHER_WORD).load())
@@ -226,6 +261,7 @@ pub fn fmt_release(start: ptr<u8>) {
 @lang("fmt.to_string")
 pub fn fmt_to_string(start: ptr<u8>) -> String
     needs Alloc
+    requires lasting(start, TO_THE_GUARD)
 {
     let s = String.from_str(fmt_end(start))
     fmt_release(start)
@@ -275,17 +311,24 @@ const POWERS: [u64; 20] = [
 ]
 
 @inline
-pub fn digit_count(x: u64) -> usize {
+pub fn digit_count(x: u64) -> usize
+    ensures result <= 20
+{
     let guess = ((64 - (x | 1).leading_zeros()) * 1233 >> 12) as usize
     guess + (x >= slice_ptr(POWERS).add(guess).load()) as usize
 }
 
 @inline
-pub fn put_pair(to: ptr<u8>, pair: u64) {
-    ptr_cast<u8, u16>(to).store(ptr_cast<u8, u16>(slice_ptr(PAIRS).add(pair as usize * 2)).load())
+pub fn put_pair(to: ptr<u8>, pair: u64)
+    requires inside(to, 2) && pair < 100
+{
+    loose_cast<u8, u16>(to)
+        .store(loose_cast<u8, u16>(slice_ptr(PAIRS).add(pair as usize * 2)).load())
 }
 
-pub fn put_digits(to: ptr<u8>, value: u64, count: usize) {
+pub fn put_digits(to: ptr<u8>, value: u64, count: usize)
+    requires inside(to, count)
+{
     var x = value
     var at = count
     while x >= 100 {
@@ -310,10 +353,14 @@ pub fn eight_places(x: u64) -> u64 {
     tens | (twos -% tens *% 10) << 8
 }
 
-pub fn put_all_digits(to: ptr<u8>, value: u64, count: usize) {
+pub fn put_all_digits(to: ptr<u8>, value: u64, count: usize)
+    requires inside(to, count)
+{
     var x = value
     var at = count
-    while at >= 2 {
+    while at >= 2
+        invariant at <= count
+    {
         let q = x / 100
         at -= 2
         put_pair(to.add(at), x -% q *% 100)
@@ -323,7 +370,11 @@ pub fn put_all_digits(to: ptr<u8>, value: u64, count: usize) {
 }
 
 @inline
-pub fn ten_to_the(count: usize) -> u64 { slice_ptr(POWERS).add(count).load() }
+pub fn ten_to_the(count: usize) -> u64
+    requires count < 20
+{
+    POWERS[count]
+}
 
 @inline
 pub fn write_u64(mut out: Fmt, x: u64) {
@@ -353,7 +404,7 @@ fn put_hex_digits(to: ptr<u8>, value: u64, count: usize, step: u16) {
     var at = count
     while at >= 2 {
         at -= 2
-        ptr_cast<u8, u16>(to.add(at)).store(hex_pair(x, step))
+        loose_cast<u8, u16>(to.add(at)).store(hex_pair(x, step))
         x >>= 8
     }
     if at == 1 { to.store((hex_pair(x, step) >> 8) as u8) }
@@ -370,7 +421,7 @@ fn write_hex(mut out: Fmt, x: u64, least: usize, step: u16) {
     let count = max(least, (67 - (x | 1).leading_zeros() as usize) / 4)
     let to = out.tail()
     if count == 2 {
-        ptr_cast<u8, u16>(to).store(hex_pair(x, step))
+        loose_cast<u8, u16>(to).store(hex_pair(x, step))
     } else {
         put_hex_digits(to, x, count, step)
     }
@@ -413,11 +464,15 @@ fn write_int_with(mut out: Fmt, magnitude: u64, wrapped: u64, negative: bool, sp
 }
 
 @internal
-pub fn zero_fill(mut out: Fmt, start: usize, digits: usize, width: usize) {
+pub fn zero_fill(mut out: Fmt, start: usize, digits: usize, width: usize)
+    requires lasting(int_to_ptr<u8>(digits), FAR)
+    requires width <= 65535
+{
     let end = out.mark()
     let shown = end - start
     if shown >= width { return }
     let missing = width - shown
+    if missing > STEP { out.reach(missing) }
     let from = int_to_ptr<u8>(digits)
     from.add(missing).move_from(from, end - digits)
     ptr_set(from, b'0', missing)

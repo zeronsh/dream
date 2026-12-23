@@ -3,7 +3,7 @@ use std.intrinsics.{
     atomic_publish, atomic_put, atomic_store, atomic_sub, atomic_tally, atomic_xchg, size_of
 }
 use std.mem.Apart
-use std.memory.{inside, ready}
+use std.memory.{inside, lasting, ready}
 use std.sys
 use std.thread.{most_workers, par_workers}
 
@@ -16,13 +16,19 @@ pub fn futex_wake(at: ptr<u32>, count: usize) {
 }
 
 @internal
-pub fn take_turn(at: ptr<u32>) {
+pub fn take_turn(at: ptr<u32>)
+    requires lasting(at, 1)
+{
     if atomic_cas(at, 0u32, 1u32).1 { return }
     while atomic_xchg(at, 2u32) != 0 { futex_wait(at, 2) }
 }
 
 @internal
-pub fn end_turn(at: ptr<u32>) { if atomic_xchg(at, 0u32) == 2 { futex_wake(at, 1) } }
+pub fn end_turn(at: ptr<u32>)
+    requires lasting(at, 1)
+{
+    if atomic_xchg(at, 0u32) == 2 { futex_wake(at, 1) }
+}
 
 @lang("Confined")
 @sealed
@@ -31,7 +37,7 @@ pub struct Confined {}
 @sealed
 pub struct Atomic<T> {
     cell: ptr<T>
-    invariant ready(cell, 1) && inside(cell, 1)
+    invariant lasting(cell, 1)
 }
 
 impl<T: Int> Atomic<T> {

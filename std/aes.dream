@@ -262,7 +262,7 @@ impl Aes {
         let given = key.len / 4
         let rounds = given + 6
         var forward = [0u32; 60]
-        for i in 0..given { forward[i] = ptr_cast<u8, u32>(slice_ptr(key).add(i * 4)).load() }
+        for i in 0..given { forward[i] = key.read<u32>(i * 4) }
         var factor = 1u32
         for i in given..(rounds + 1) * 4 {
             var x = forward[i - 1]

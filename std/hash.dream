@@ -1,4 +1,4 @@
-use std.intrinsics.{mul_wide, ptr_cast, slice_ptr}
+use std.intrinsics.{loose_cast, mul_wide, ptr_cast, slice_ptr}
 use std.memory.ready
 use std.traits.Copy
 
@@ -16,6 +16,7 @@ const K2: u64 = 0x4b33_a62e_d433_d4a3
 
 @internal
 pub const WHOLE: usize = 8
+
 pub const START: u64 = 0x9e37_79b9_7f4a_7c15
 
 @sealed
@@ -30,13 +31,17 @@ fn mix(a: u64, b: u64) -> u64 {
 }
 
 @inline
-fn read_u64(p: ptr<u8>) -> u64 {
-    ptr_cast<u8, u64>(p).load()
+fn read_u64(p: ptr<u8>) -> u64
+    requires ready(p, 8)
+{
+    loose_cast<u8, u64>(p).load()
 }
 
 @inline
-fn read_u32(p: ptr<u8>) -> u64 {
-    ptr_cast<u8, u32>(p).load() as u64
+fn read_u32(p: ptr<u8>) -> u64
+    requires ready(p, 4)
+{
+    loose_cast<u8, u32>(p).load() as u64
 }
 
 @inline
@@ -106,7 +111,9 @@ impl Hasher {
                 let k2 = K2 ^ START ^ start
                 var s1 = seed
                 var s2 = seed
-                while n -% at > 48 {
+                while n -% at > 48
+                    invariant at <= n
+                {
                     let q = p.add(at)
                     seed = mix(read_u64(q) ^ k0, read_u64(q.add(8)) ^ seed)
                     s1 = mix(read_u64(q.add(16)) ^ k1, read_u64(q.add(24)) ^ s1)
@@ -115,7 +122,9 @@ impl Hasher {
                 }
                 seed ^= s1 ^ s2
             }
-            while n -% at > 16 {
+            while n -% at > 16
+                invariant at <= n
+            {
                 let q = p.add(at)
                 seed = mix(read_u64(q) ^ k0, read_u64(q.add(8)) ^ seed)
                 at +%= 16

@@ -1,4 +1,5 @@
 use std.intrinsics.{align_of, int_to_ptr, is_copy, slice_ptr, size_of, thread_ptr}
+use std.memory.{aligned, inside, lent, mine, ready, room}
 use std.option.Option
 use std.rt.{map_memory, unmap_memory}
 use std.traits.{Copy, Ord, Ordering}
@@ -12,6 +13,10 @@ const EDGE: usize = 65536
 const MIDDLE_WORD: usize = 12
 const END_WORD: usize = 2
 
+struct Held<T> { it: T }
+
+impl<T> Copy for Held<T> {}
+
 @inline
 fn few<T>() -> usize
     ensures result == 16 || result == 32
@@ -19,60 +24,99 @@ fn few<T>() -> usize
     if size_of<T>() <= 32 { 32 } else { 16 }
 }
 
-fn borrow_space<T>(count: usize) -> (ptr<T>, usize) {
-    let thread = thread_ptr()
-    let before = thread.add(1).load()
-    let space = (before + 63) & ~63
-    let bytes = (count + SPARE) * size_of<T>()
-    let middle = thread.add(MIDDLE_WORD).load()
-    let end = if space < middle { middle - EDGE } else { thread.add(END_WORD).load() }
-    if end < space || end - space < bytes { return (int_to_ptr<T>(map_memory(bytes)), 0) }
-    thread.add(1).store(space + bytes)
-    (int_to_ptr<T>(space), before)
+struct Space<T> {
+    at: ptr<Held<T>>
+    size: usize
+    kept: usize
+    before: usize
+    invariant kept <= size && inside(at, size) && mine(at, size)
 }
 
-@inline
-fn return_space<T>(space: ptr<T>, count: usize, before: usize) {
-    if before == 0 {
-        unmap_memory(space.address(), (count + SPARE) * size_of<T>())
+fn borrow_space<T>(p: ptr<Held<T>>, n: usize, count: usize, may_leave: bool) -> Space<T>
+    requires lent(p, n)
+    ensures result.kept == if is_copy<T>() || !may_leave { 0 } else { n }
+    ensures result.size == result.kept + count + SPARE
+    ensures ready(result.at, result.kept)
+{
+    let kept = if is_copy<T>() || !may_leave { 0 } else { n }
+    let size = kept + count + SPARE
+    let thread = thread_ptr()
+    var before = thread.add(1).load()
+    var at = (before + 63) & ~63
+    let bytes = size * size_of<T>()
+    let middle = thread.add(MIDDLE_WORD).load()
+    let end = if at < middle { middle - EDGE } else { thread.add(END_WORD).load() }
+    if end < at || end - at < bytes {
+        at = map_memory(bytes)
+        before = 0
     } else {
-        thread_ptr().add(1).store(before)
+        thread.add(1).store(at + bytes)
+    }
+    let space = Space { at: int_to_ptr<Held<T>>(at), size, kept, before }
+    space.at.copy_from(p, kept)
+    space
+}
+
+impl<T> Space<T> {
+    @inline
+    fn end(move self, p: ptr<Held<T>>, finished: bool)
+        requires lent(p, self.kept) && ready(self.at, self.kept)
+    {
+        if !finished { p.copy_from(self.at, self.kept) }
+        if self.before == 0 {
+            unmap_memory(self.at.address(), self.size * size_of<T>())
+        } else {
+            thread_ptr().add(1).store(self.before)
+        }
     }
 }
 
 @inline
-fn insert_one<T>(p: ptr<T>, at: usize, less: fn(T, T) -> bool) {
-    if !less(p.add(at).peek(), p.add(at -% 1).peek()) { return }
+fn insert_one<T>(p: ptr<Held<T>>, at: usize, less: fn(T, T) -> bool)
+    requires at > 0
+    requires lent(p, at + 1)
+{
+    if !less(p.add(at).peek().it, p.add(at -% 1).peek().it) { return }
     let held = p.add(at).load()
     var j = at
-    loop {
+    loop
+        invariant 0 < j && j <= at
+    {
         p.add(j).copy_from(p.add(j -% 1), 1)
         j -%= 1
-        if j == 0 || !less(held, p.add(j -% 1).peek()) { break }
+        if j == 0 || !less(held.it, p.add(j -% 1).peek().it) { break }
     }
-    p.add(j).store(move held)
+    p.add(j).store(held)
 }
 
-fn insert_tail<T>(p: ptr<T>, sorted_len: usize, n: usize, less: fn(T, T) -> bool) {
+fn insert_tail<T>(p: ptr<Held<T>>, sorted_len: usize, n: usize, less: fn(T, T) -> bool)
+    requires lent(p, n)
+{
     for i in max(sorted_len, 1)..n { insert_one(p, i, less) }
 }
 
 @inline
-fn choose(first: bool, a: usize, b: usize) -> usize {
-    b ^ (a ^ b) & 0 -% first as usize
+fn choose(first: bool, a: usize, b: usize) -> usize
+    ensures result == if first { a } else { b }
+{
+    if first { a } else { b }
 }
 
 @inline
-fn sort_four<T>(p: ptr<T>, to: ptr<T>, less: fn(T, T) -> bool) {
-    let x = less(p.add(1).peek(), p.peek()) as usize
-    let y = less(p.add(3).peek(), p.add(2).peek()) as usize
+fn sort_four<T>(p: ptr<Held<T>>, to: ptr<Held<T>>, less: fn(T, T) -> bool)
+    requires lent(p, 4)
+    requires room(to, 4)
+    ensures ready(to, 4)
+{
+    let x = less(p.add(1).peek().it, p.peek().it) as usize
+    let y = less(p.add(3).peek().it, p.add(2).peek().it) as usize
     let (a, b) = (x, x ^ 1)
     let (c, d) = (2 +% y, 3 -% y)
-    let first = less(p.add(c).peek(), p.add(a).peek())
-    let last = less(p.add(d).peek(), p.add(b).peek())
+    let first = less(p.add(c).peek().it, p.add(a).peek().it)
+    let last = less(p.add(d).peek().it, p.add(b).peek().it)
     let left = choose(first, a, choose(last, c, b))
     let right = choose(last, d, choose(first, b, c))
-    let crossed = less(p.add(right).peek(), p.add(left).peek())
+    let crossed = less(p.add(right).peek().it, p.add(left).peek().it)
     to.copy_from(p.add(choose(first, c, a)), 1)
     to.add(1).copy_from(p.add(choose(crossed, right, left)), 1)
     to.add(2).copy_from(p.add(choose(crossed, left, right)), 1)
@@ -80,15 +124,32 @@ fn sort_four<T>(p: ptr<T>, to: ptr<T>, less: fn(T, T) -> bool) {
 }
 
 @inline
-fn merge_halves<T>(from: ptr<T>, middle: usize, n: usize, to: ptr<T>, less: fn(T, T) -> bool) {
+fn merge_halves<T>(
+    from: ptr<Held<T>>,
+    middle: usize,
+    n: usize,
+    to: ptr<Held<T>>,
+    less: fn(T, T) -> bool
+)
+    requires middle == n / 2
+    requires lent(from, n)
+    requires room(to, n)
+    ensures ready(to, n)
+{
     var (left, right) = (0usize, middle)
     var (left_end, right_end) = (middle, n)
-    for i in 0..n / 2 {
-        let take_right = less(from.add(right).peek(), from.add(left).peek())
+    for i in 0..n / 2
+        invariant left <= i && right == middle + (i - left)
+        invariant left_end <= middle &&
+            middle <= left_end + i &&
+            right_end == n - (i - (middle - left_end))
+        invariant ready(to, i) && ready(to.add(n - i), i)
+    {
+        let take_right = less(from.add(right).peek().it, from.add(left).peek().it)
         to.add(i).copy_from(from.add(choose(take_right, right, left)), 1)
         right +%= take_right as usize
         left +%= !take_right as usize
-        let take_left = less(from.add(right_end -% 1).peek(), from.add(left_end -% 1).peek())
+        let take_left = less(from.add(right_end -% 1).peek().it, from.add(left_end -% 1).peek().it)
         to.add(n -% 1 -% i).copy_from(from.add(choose(take_left, left_end, right_end) -% 1), 1)
         left_end -%= take_left as usize
         right_end -%= !take_left as usize
@@ -103,16 +164,21 @@ fn merge_halves<T>(from: ptr<T>, middle: usize, n: usize, to: ptr<T>, less: fn(T
 }
 
 @inline
-fn order_two<T>(p: ptr<T>, a: usize, b: usize, less: fn(T, T) -> bool) {
+fn order_two<T>(p: ptr<Held<T>>, a: usize, b: usize, less: fn(T, T) -> bool)
+    requires a < b
+    requires lent(p, b + 1)
+{
     let (x, y) = (p.add(a), p.add(b))
-    let swap = less(y.peek(), x.peek())
+    let swap = less(y.peek().it, x.peek().it)
     let (first, second) = (x.load(), y.load())
     let (later, sooner) = (x.load(), y.load())
     x.store(if swap { sooner } else { first })
     y.store(if swap { later } else { second })
 }
 
-fn sort_nine<T>(p: ptr<T>, less: fn(T, T) -> bool) {
+fn sort_nine<T>(p: ptr<Held<T>>, less: fn(T, T) -> bool)
+    requires lent(p, 9)
+{
     order_two(p, 0, 3, less)
     order_two(p, 1, 7, less)
     order_two(p, 2, 5, less)
@@ -140,7 +206,9 @@ fn sort_nine<T>(p: ptr<T>, less: fn(T, T) -> bool) {
     order_two(p, 5, 6, less)
 }
 
-fn sort_thirteen<T>(p: ptr<T>, less: fn(T, T) -> bool) {
+fn sort_thirteen<T>(p: ptr<Held<T>>, less: fn(T, T) -> bool)
+    requires lent(p, 13)
+{
     order_two(p, 0, 12, less)
     order_two(p, 1, 10, less)
     order_two(p, 2, 9, less)
@@ -188,7 +256,9 @@ fn sort_thirteen<T>(p: ptr<T>, less: fn(T, T) -> bool) {
     order_two(p, 5, 6, less)
 }
 
-fn sort_part<T>(p: ptr<T>, n: usize, less: fn(T, T) -> bool) {
+fn sort_part<T>(p: ptr<Held<T>>, n: usize, less: fn(T, T) -> bool)
+    requires lent(p, n)
+{
     var done = 1usize
     if n >= 13 {
         sort_thirteen(p, less)
@@ -200,7 +270,10 @@ fn sort_part<T>(p: ptr<T>, n: usize, less: fn(T, T) -> bool) {
     insert_tail(p, done, n, less)
 }
 
-fn sort_few_copied<T>(p: ptr<T>, n: usize, space: ptr<T>, less: fn(T, T) -> bool) {
+fn sort_few_copied<T>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, less: fn(T, T) -> bool)
+    requires lent(p, n)
+    requires room(space, n)
+{
     if n < 18 {
         sort_part(p, n, less)
         return
@@ -212,7 +285,10 @@ fn sort_few_copied<T>(p: ptr<T>, n: usize, space: ptr<T>, less: fn(T, T) -> bool
     p.copy_from(space, n)
 }
 
-fn sort_few<T>(p: ptr<T>, n: usize, space: ptr<T>, less: fn(T, T) -> bool) {
+fn sort_few<T>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, less: fn(T, T) -> bool)
+    requires lent(p, n)
+    requires room(space, n + SPARE)
+{
     if n < 8 || size_of<T>() > 32 {
         insert_tail(p, 1, n, less)
         return
@@ -221,11 +297,17 @@ fn sort_few<T>(p: ptr<T>, n: usize, space: ptr<T>, less: fn(T, T) -> bool) {
     var done = 4usize
     if n >= 16 {
         done = 8
-        for start in [0, middle] {
-            let part = space.add(n)
+        let part = space.add(n)
+        var start = 0usize
+        while start <= middle
+            invariant start == 0 || start == middle && ready(space, 8) || start == 2 * middle &&
+                ready(space, 8) &&
+                ready(space.add(middle), 8)
+        {
             sort_four(p.add(start), part, less)
             sort_four(p.add(start +% 4), part.add(4), less)
             merge_halves(part, 4, 8, space.add(start), less)
+            start +%= middle
         }
     } else {
         sort_four(p, space, less)
@@ -242,21 +324,22 @@ fn sort_few<T>(p: ptr<T>, n: usize, space: ptr<T>, less: fn(T, T) -> bool) {
     merge_halves(space, middle, n, p, less)
 }
 
-fn run_length<T>(p: ptr<T>, n: usize, less: fn(T, T) -> bool) -> usize
+fn run_length<T>(p: ptr<Held<T>>, n: usize, less: fn(T, T) -> bool) -> usize
+    requires lent(p, n)
     ensures result <= n
     ensures n > 0 implies result > 0
 {
     if n < 2 { return n }
     var i = 2usize
-    if less(p.add(1).peek(), p.peek()) {
-        while i < n && less(p.add(i).peek(), p.add(i -% 1).peek())
+    if less(p.add(1).peek().it, p.peek().it) {
+        while i < n && less(p.add(i).peek().it, p.add(i -% 1).peek().it)
             invariant 2 <= i && i <= n
         {
             i +%= 1
         }
         reverse_raw(p, i)
     } else {
-        while i < n && !less(p.add(i).peek(), p.add(i -% 1).peek())
+        while i < n && !less(p.add(i).peek().it, p.add(i -% 1).peek().it)
             invariant 2 <= i && i <= n
         {
             i +%= 1
@@ -265,23 +348,33 @@ fn run_length<T>(p: ptr<T>, n: usize, less: fn(T, T) -> bool) -> usize
     i
 }
 
-fn reverse_raw<T>(p: ptr<T>, n: usize) {
+fn reverse_raw<T>(p: ptr<Held<T>>, n: usize)
+    requires lent(p, n)
+{
     var (i, j) = (0usize, n)
-    while i +% 1 < j {
+    while j -% i > 1
+        invariant i <= j && j <= n
+    {
         j -%= 1
         let held = p.add(i).load()
         p.add(i).copy_from(p.add(j), 1)
-        p.add(j).store(move held)
+        p.add(j).store(held)
         i +%= 1
     }
 }
 
-fn merge<T>(p: ptr<T>, middle: usize, n: usize, space: ptr<T>, less: fn(T, T) -> bool) {
+fn merge<T>(p: ptr<Held<T>>, middle: usize, n: usize, space: ptr<Held<T>>, less: fn(T, T) -> bool)
+    requires middle <= n
+    requires lent(p, n)
+    requires room(space, n)
+{
     if middle <= n -% middle {
         space.copy_from(p, middle)
         var (i, j, k) = (0usize, middle, 0usize)
-        while i < middle && j < n {
-            let right = less(p.add(j).peek(), space.add(i).peek())
+        while i < middle && j < n
+            invariant i <= middle && middle <= j && j <= n && k == i + (j - middle)
+        {
+            let right = less(p.add(j).peek().it, space.add(i).peek().it)
             p.add(k).move_from(if right { p.add(j) } else { space.add(i) }, 1)
             j +%= right as usize
             i +%= !right as usize
@@ -292,8 +385,10 @@ fn merge<T>(p: ptr<T>, middle: usize, n: usize, space: ptr<T>, less: fn(T, T) ->
         let m = n -% middle
         space.copy_from(p.add(middle), m)
         var (i, j, k) = (middle, m, n)
-        while i > 0 && j > 0 {
-            let left = less(space.add(j -% 1).peek(), p.add(i -% 1).peek())
+        while i > 0 && j > 0
+            invariant i <= middle && j <= m && k == i + j
+        {
+            let left = less(space.add(j -% 1).peek().it, p.add(i -% 1).peek().it)
             k -%= 1
             p.add(k).move_from(if left { p.add(i -% 1) } else { space.add(j -% 1) }, 1)
             i -%= left as usize
@@ -303,14 +398,22 @@ fn merge<T>(p: ptr<T>, middle: usize, n: usize, space: ptr<T>, less: fn(T, T) ->
     }
 }
 
-fn stable_partition<T>(p: ptr<T>, n: usize, space: ptr<T>, goes_left: fn(T) -> bool) -> usize
+fn stable_partition<T>(
+    p: ptr<Held<T>>,
+    n: usize,
+    space: ptr<Held<T>>,
+    goes_left: fn(T) -> bool
+) -> usize
+    requires lent(p, n)
+    requires room(space, n)
     ensures result <= n
 {
     var left = 0usize
     for i in 0..n
         invariant left <= i
+        invariant ready(space, left) && ready(space.add(left + (n - i)), i - left)
     {
-        let to_left = goes_left(p.add(i).peek())
+        let to_left = goes_left(p.add(i).peek().it)
         space.add(left +% (n -% 1 -% i & to_left as usize -% 1)).copy_from(p.add(i), 1)
         left +%= to_left as usize
     }
@@ -319,15 +422,27 @@ fn stable_partition<T>(p: ptr<T>, n: usize, space: ptr<T>, goes_left: fn(T) -> b
     left
 }
 
-fn median<T>(a: ptr<T>, b: ptr<T>, c: ptr<T>, less: fn(T, T) -> bool) -> ptr<T> {
-    let x = less(a.peek(), b.peek())
-    let y = less(a.peek(), c.peek())
+fn median<T>(
+    a: ptr<Held<T>>,
+    b: ptr<Held<T>>,
+    c: ptr<Held<T>>,
+    less: fn(T, T) -> bool
+) -> ptr<Held<T>>
+    requires lent(a, 1) && lent(b, 1) && lent(c, 1)
+    ensures ready(result, 1)
+{
+    let x = less(a.peek().it, b.peek().it)
+    let y = less(a.peek().it, c.peek().it)
     if x != y { return a }
-    let z = less(b.peek(), c.peek())
+    let z = less(b.peek().it, c.peek().it)
     if z != x { c } else { b }
 }
 
-fn choose_pivot<T>(p: ptr<T>, n: usize, less: fn(T, T) -> bool) -> ptr<T> {
+fn choose_pivot<T>(p: ptr<Held<T>>, n: usize, less: fn(T, T) -> bool) -> ptr<Held<T>>
+    requires n > 0
+    requires lent(p, n)
+    ensures ready(result, 1)
+{
     let e = n / 8
     if n < 128 { return median(p, p.add(e * 4), p.add(e * 7), less) }
     let a = median(p, p.add(e / 2), p.add(e), less)
@@ -337,19 +452,22 @@ fn choose_pivot<T>(p: ptr<T>, n: usize, less: fn(T, T) -> bool) -> ptr<T> {
 }
 
 fn stable_quicksort<T>(
-    start: ptr<T>,
+    start: ptr<Held<T>>,
     count: usize,
-    space: ptr<T>,
+    space: ptr<Held<T>>,
     depth: u32,
     less: fn(T, T) -> bool
 )
     requires count <= i64.MAX as usize
+    requires lent(start, count)
+    requires room(space, count + SPARE)
 {
     var p = start
     var n = count
     var left_depth = depth
     while n > few<T>()
         invariant n <= count
+        invariant lent(p, n)
     {
         if left_depth == 0 {
             merge_runs<T, Stable>(p, n, space, 0, less)
@@ -357,9 +475,9 @@ fn stable_quicksort<T>(
         }
         left_depth -= 1
         let pivot = choose_pivot(p, n, less).load()
-        let smaller = stable_partition(p, n, space, |x| less(x, pivot))
+        let smaller = stable_partition(p, n, space, |x| less(x, pivot.it))
         if smaller == 0 {
-            let same = stable_partition(p, n, space, |x| !less(pivot, x))
+            let same = stable_partition(p, n, space, |x| !less(pivot.it, x))
             p = p.add(same)
             n -= same
             continue
@@ -385,13 +503,15 @@ impl Quick for InPlace {
 }
 
 fn next_run<T, Q: Quick>(
-    p: ptr<T>,
+    p: ptr<Held<T>>,
     n: usize,
-    space: ptr<T>,
+    space: ptr<Held<T>>,
     quick_depth: u32,
     less: fn(T, T) -> bool
 ) -> usize
     requires n <= i64.MAX as usize
+    requires lent(p, n)
+    requires room(space, n + SPARE)
     ensures result <= n
     ensures n > 0 implies result > 0
 {
@@ -413,13 +533,15 @@ fn next_run<T, Q: Quick>(
 }
 
 fn merge_runs<T, Q: Quick>(
-    p: ptr<T>,
+    p: ptr<Held<T>>,
     n: usize,
-    space: ptr<T>,
+    space: ptr<Held<T>>,
     quick_depth: u32,
     less: fn(T, T) -> bool
 )
     requires n <= i64.MAX as usize
+    requires lent(p, n)
+    requires room(space, n + SPARE)
 {
     var starts = [0usize; 66]
     var levels = [0u32; 66]
@@ -462,21 +584,32 @@ fn merge_runs<T, Q: Quick>(
 }
 
 @inline
-fn digit(key: u64, shift: u32, mask: u64) -> usize { (key >> shift & mask) as usize }
+fn digit(key: u64, shift: u32, mask: u64) -> usize
+    ensures result <= mask as usize
+{
+    (key >> shift & mask) as usize
+}
 
-fn differing_bits<T: Ord>(p: ptr<T>, n: usize) -> u64 {
-    let first = p.peek().sort_key()
+fn differing_bits<T: Ord>(p: ptr<Held<T>>, n: usize) -> u64
+    requires n > 0
+    requires lent(p, n)
+{
+    let first = p.peek().it.sort_key()
     var differs = 0u64
-    for i in 1..n { differs |= p.add(i).peek().sort_key() ^ first }
+    for i in 1..n { differs |= p.add(i).peek().it.sort_key() ^ first }
     differs
 }
 
 @inline
-fn width_of(bits: u64) -> u32 {
+fn width_of(bits: u64) -> u32
+    ensures result <= 64
+{
     64 - bits.leading_zeros()
 }
 
-fn starts_of_digits(counts: ptr<u32>, n: usize) {
+fn starts_of_digits(counts: ptr<u32>, n: usize)
+    requires lent(counts, n)
+{
     var sum = 0u32
     for i in 0..n {
         let here = counts.add(i).load()
@@ -485,16 +618,31 @@ fn starts_of_digits(counts: ptr<u32>, n: usize) {
     }
 }
 
-fn scatter<T: Ord>(from: ptr<T>, n: usize, to: ptr<T>, starts: ptr<u32>, shift: u32, mask: u64) {
+fn scatter<T: Ord>(
+    from: ptr<Held<T>>,
+    n: usize,
+    to: ptr<Held<T>>,
+    starts: ptr<u32>,
+    shift: u32,
+    mask: u64
+)
+    requires lent(from, n)
+    requires room(to, n)
+    requires lent(starts, mask as usize + 1)
+{
     for i in 0..n {
-        let slot = starts.add(digit(from.add(i).peek().sort_key(), shift, mask))
+        let slot = starts.add(digit(from.add(i).peek().it.sort_key(), shift, mask))
         let at = slot.load()
         slot.store(at +% 1)
         to.add(at as usize).copy_from(from.add(i), 1)
     }
 }
 
-fn sort_piece<T: Ord>(p: ptr<T>, n: usize, space: ptr<T>) {
+fn sort_piece<T: Ord>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>)
+    requires n <= i64.MAX as usize
+    requires n > 0
+    requires lent(p, n)
+{
     let differs = differing_bits(p, n)
     let width = width_of(differs)
     if width == 0 { return }
@@ -506,10 +654,10 @@ fn sort_piece<T: Ord>(p: ptr<T>, n: usize, space: ptr<T>) {
     let size = 1usize << bits
     let first = space.cast<u32>()
     let second = first.add(size)
-    let room = int_to_ptr<T>(space.address() + 2 * size * size_of<u32>())
+    let room = int_to_ptr<Held<T>>(space.address() + 2 * size * size_of<u32>())
     for i in 0..2 * size { first.add(i).store(0) }
     for i in 0..n {
-        let x = p.add(i).peek().sort_key()
+        let x = p.add(i).peek().it.sort_key()
         let a = first.add(digit(x, low, mask))
         a.store(a.load() +% 1)
         let b = second.add(digit(x, high, mask))
@@ -521,15 +669,21 @@ fn sort_piece<T: Ord>(p: ptr<T>, n: usize, space: ptr<T>) {
     scatter(room, n, p, second, high, mask)
     if low == 0 { return }
     var i = 1usize
-    while i < n {
-        let same = p.add(i).peek().sort_key() >> low
-        if same != p.add(i -% 1).peek().sort_key() >> low {
+    while i < n
+        invariant 1 <= i
+    {
+        let same = p.add(i).peek().it.sort_key() >> low
+        if same != p.add(i -% 1).peek().it.sort_key() >> low {
             i +%= 1
             continue
         }
         let start = i -% 1
         i +%= 1
-        while i < n && p.add(i).peek().sort_key() >> low == same { i +%= 1 }
+        while i < n && p.add(i).peek().it.sort_key() >> low == same
+            invariant start < i && i <= n
+        {
+            i +%= 1
+        }
         if i -% start < 40 {
             insert_tail(p.add(start), 1, i -% start, |a, b| a < b)
         } else {
@@ -539,7 +693,10 @@ fn sort_piece<T: Ord>(p: ptr<T>, n: usize, space: ptr<T>) {
     }
 }
 
-fn sort_digits<T: Ord>(p: ptr<T>, n: usize, space: ptr<T>) {
+fn sort_digits<T: Ord>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>)
+    requires n <= i64.MAX as usize
+    requires lent(p, n)
+{
     if n <= PIECE {
         if n < RADIX_SMALLEST {
             if n > 1 { unstable_quicksort(p, n, space, depth_for(n), |a, b| a < b) }
@@ -556,7 +713,7 @@ fn sort_digits<T: Ord>(p: ptr<T>, n: usize, space: ptr<T>) {
     var heads = [0u32; 256]
     var ends = [0u32; 256]
     for i in 0..n {
-        let d = digit(p.add(i).peek().sort_key(), shift, mask)
+        let d = digit(p.add(i).peek().it.sort_key(), shift, mask)
         ends[d & 255] +%= 1
     }
     var sum = 0u32
@@ -574,12 +731,12 @@ fn sort_digits<T: Ord>(p: ptr<T>, n: usize, space: ptr<T>) {
             open = true
             for i in from..to {
                 let at = p.add(i)
-                let e = digit(at.peek().sort_key(), shift, mask) & 255
+                let e = digit(at.peek().it.sort_key(), shift, mask) & 255
                 let home = p.add(heads[e] as usize)
                 heads[e] +%= 1
                 let held = at.load()
                 at.copy_from(home, 1)
-                home.store(move held)
+                home.store(held)
             }
         }
     }
@@ -597,19 +754,21 @@ fn sort_digits<T: Ord>(p: ptr<T>, n: usize, space: ptr<T>) {
 }
 
 @inline
-fn pass_one<T>(p: ptr<T>, i: usize, left: usize, goes_left: fn(T) -> bool) -> usize
+fn pass_one<T>(p: ptr<Held<T>>, i: usize, left: usize, goes_left: fn(T) -> bool) -> usize
+    requires lent(p, i + 1)
     requires left < i
     ensures result <= i
 {
     let one = p.add(i).load()
-    let to_left = goes_left(one)
+    let to_left = goes_left(one.it)
     let l = p.add(left)
     p.add(i -% 1).move_from(l, 1)
-    l.store(move one)
+    l.store(one)
     left +% to_left as usize
 }
 
-fn partition_copied<T>(p: ptr<T>, n: usize, goes_left: fn(T) -> bool) -> usize
+fn partition_copied<T>(p: ptr<Held<T>>, n: usize, goes_left: fn(T) -> bool) -> usize
+    requires lent(p, n)
     requires n > 0
     ensures result <= n
 {
@@ -625,14 +784,15 @@ fn partition_copied<T>(p: ptr<T>, n: usize, goes_left: fn(T) -> bool) -> usize
         i +%= 2
     }
     if i < n { left = pass_one(p, i, left, goes_left) }
-    let to_left = goes_left(held)
+    let to_left = goes_left(held.it)
     let l = p.add(left)
     p.add(last).move_from(l, 1)
-    l.store(move held)
+    l.store(held)
     left +% to_left as usize
 }
 
-fn unstable_partition<T>(p: ptr<T>, n: usize, goes_left: fn(T) -> bool) -> usize
+fn unstable_partition<T>(p: ptr<Held<T>>, n: usize, goes_left: fn(T) -> bool) -> usize
+    requires lent(p, n)
     requires n > 0
     ensures result <= n
 {
@@ -642,23 +802,25 @@ fn unstable_partition<T>(p: ptr<T>, n: usize, goes_left: fn(T) -> bool) -> usize
     var left = 0usize
     for i in 1..n
         invariant left < i
+        invariant lent(gap, 1)
     {
         let right = p.add(i)
-        let to_left = goes_left(right.peek())
+        let to_left = goes_left(right.peek().it)
         let l = p.add(left)
         gap.move_from(l, 1)
         l.move_from(right, 1)
         gap = right
         left +%= to_left as usize
     }
-    let to_left = goes_left(held)
+    let to_left = goes_left(held.it)
     let l = p.add(left)
     gap.move_from(l, 1)
-    l.store(move held)
+    l.store(held)
     left +% to_left as usize
 }
 
-fn heap_sort<T>(p: ptr<T>, n: usize, less: fn(T, T) -> bool)
+fn heap_sort<T>(p: ptr<Held<T>>, n: usize, less: fn(T, T) -> bool)
+    requires lent(p, n)
     requires n <= i64.MAX as usize
 {
     var i = n + n / 2
@@ -672,7 +834,7 @@ fn heap_sort<T>(p: ptr<T>, n: usize, less: fn(T, T) -> bool)
         } else {
             let held = p.load()
             p.copy_from(p.add(i), if i == 0 { 0 } else { 1 })
-            p.add(i).store(move held)
+            p.add(i).store(held)
         }
         let end = if i < n { i } else { n }
         loop
@@ -680,11 +842,13 @@ fn heap_sort<T>(p: ptr<T>, n: usize, less: fn(T, T) -> bool)
         {
             var child = 2 * at + 1
             if child >= end { break }
-            if child + 1 < end && less(p.add(child).peek(), p.add(child + 1).peek()) { child += 1 }
-            if !less(p.add(at).peek(), p.add(child).peek()) { break }
+            if child + 1 < end && less(p.add(child).peek().it, p.add(child + 1).peek().it) {
+                child += 1
+            }
+            if !less(p.add(at).peek().it, p.add(child).peek().it) { break }
             let held = p.add(at).load()
             p.add(at).copy_from(p.add(child), 1)
-            p.add(child).store(move held)
+            p.add(child).store(held)
             at = child
         }
     }
@@ -692,12 +856,14 @@ fn heap_sort<T>(p: ptr<T>, n: usize, less: fn(T, T) -> bool)
 
 @noinline
 fn unstable_quicksort<T>(
-    start: ptr<T>,
+    start: ptr<Held<T>>,
     count: usize,
-    space: ptr<T>,
+    space: ptr<Held<T>>,
     depth: u32,
     less: fn(T, T) -> bool
 )
+    requires lent(start, count)
+    requires room(space, few<T>() + SPARE)
     requires count <= i64.MAX as usize
 {
     var p = start
@@ -705,6 +871,7 @@ fn unstable_quicksort<T>(
     var left_depth = depth
     while n > few<T>()
         invariant n <= count
+        invariant lent(p, n)
     {
         if left_depth == 0 {
             heap_sort(p, n, less)
@@ -712,9 +879,9 @@ fn unstable_quicksort<T>(
         }
         left_depth -= 1
         let pivot = choose_pivot(p, n, less).load()
-        let smaller = unstable_partition(p, n, |x| less(x, pivot))
+        let smaller = unstable_partition(p, n, |x| less(x, pivot.it))
         if smaller == 0 {
-            let same = unstable_partition(p, n, |x| !less(pivot, x))
+            let same = unstable_partition(p, n, |x| !less(pivot.it, x))
             p = p.add(same)
             n -= same
             continue
@@ -735,7 +902,15 @@ fn unstable_quicksort<T>(
     }
 }
 
-fn select_with<T>(start: ptr<T>, count: usize, wanted: usize, space: ptr<T>, less: fn(T, T) -> bool)
+fn select_with<T>(
+    start: ptr<Held<T>>,
+    count: usize,
+    wanted: usize,
+    space: ptr<Held<T>>,
+    less: fn(T, T) -> bool
+)
+    requires lent(start, count)
+    requires room(space, few<T>() + SPARE)
     requires count <= i64.MAX as usize
 {
     var p = start
@@ -744,6 +919,7 @@ fn select_with<T>(start: ptr<T>, count: usize, wanted: usize, space: ptr<T>, les
     var depth = depth_for(count)
     while n > few<T>()
         invariant n <= count
+        invariant lent(p, n)
     {
         if depth == 0 {
             heap_sort(p, n, less)
@@ -751,13 +927,13 @@ fn select_with<T>(start: ptr<T>, count: usize, wanted: usize, space: ptr<T>, les
         }
         depth -= 1
         let pivot = choose_pivot(p, n, less).load()
-        let smaller = unstable_partition(p, n, |x| less(x, pivot))
+        let smaller = unstable_partition(p, n, |x| less(x, pivot.it))
         if index < smaller {
             n = smaller
             continue
         }
         if smaller == 0 {
-            let same = unstable_partition(p, n, |x| !less(pivot, x))
+            let same = unstable_partition(p, n, |x| !less(pivot.it, x))
             if index < same { return }
             p = p.add(same)
             n -= same
@@ -776,59 +952,58 @@ fn depth_for(n: usize) -> u32 {
     2 * (64 - n.leading_zeros())
 }
 
-fn with_space<T>(p: ptr<T>, n: usize, count: usize, may_leave: bool, work: fn(ptr<T>)) {
-    let kept = if is_copy<T>() || !may_leave { 0 } else { n }
-    let (block, before) = borrow_space<T>(count + kept)
-    var finished = false
-    block.copy_from(p, kept)
-    defer {
-        if !finished { p.copy_from(block, kept) }
-        return_space(block, count + kept, before)
+fn sort_with<T, Q: Quick>(p: ptr<Held<T>>, n: usize, may_leave: bool, less: fn(T, T) -> bool)
+    requires n <= i64.MAX as usize
+    requires lent(p, n)
+{
+    if n <= TINY && is_copy<T>() {
+        insert_tail(p, 1, n, less)
+        return
     }
-    work(block.add(kept))
+    let space = borrow_space(p, n, n, may_leave)
+    var finished = false
+    defer { space.end(p, finished) }
+    let free = space.at.add(space.kept)
+    if n <= few<T>() {
+        sort_few(p, n, free, less)
+    } else {
+        merge_runs<T, Q>(p, n, free, depth_for(n), less)
+    }
     finished = true
 }
 
-fn sort_with<T, Q: Quick>(p: ptr<T>, n: usize, may_leave: bool, less: fn(T, T) -> bool)
+fn sort_unstable_with<T>(p: ptr<Held<T>>, n: usize, may_leave: bool, less: fn(T, T) -> bool)
     requires n <= i64.MAX as usize
+    requires lent(p, n)
 {
     if n <= TINY && is_copy<T>() {
         insert_tail(p, 1, n, less)
         return
     }
-    with_space(p, n, n, may_leave) |space| {
-        if n <= few<T>() {
-            sort_few(p, n, space, less)
-        } else {
-            merge_runs<T, Q>(p, n, space, depth_for(n), less)
-        }
+    let space = borrow_space(p, n, few<T>(), may_leave)
+    var finished = false
+    defer { space.end(p, finished) }
+    let free = space.at.add(space.kept)
+    if n <= few<T>() {
+        sort_few(p, n, free, less)
+    } else if run_length(p, n, less) < n {
+        unstable_quicksort(p, n, free, depth_for(n), less)
     }
+    finished = true
 }
 
-fn sort_unstable_with<T>(p: ptr<T>, n: usize, may_leave: bool, less: fn(T, T) -> bool)
+fn sort_numbers<T: Ord>(p: ptr<Held<T>>, n: usize)
     requires n <= i64.MAX as usize
-{
-    if n <= TINY && is_copy<T>() {
-        insert_tail(p, 1, n, less)
-        return
-    }
-    with_space(p, n, few<T>(), may_leave) |space| {
-        if n <= few<T>() {
-            sort_few(p, n, space, less)
-        } else if run_length(p, n, less) < n {
-            unstable_quicksort(p, n, space, depth_for(n), less)
-        }
-    }
-}
-
-fn sort_numbers<T: Ord>(p: ptr<T>, n: usize)
-    requires n <= i64.MAX as usize
+    requires lent(p, n)
 {
     if n < RADIX_SMALLEST || n >= u32.MAX as usize {
         sort_unstable_with(p, n, false, |a, b| a < b)
     } else if run_length(p, n, |a, b| a < b) < n {
-        let counts = MOST_COUNTS * size_of<u32>() / size_of<T>()
-        with_space(p, n, counts + PIECE, false) |space| { sort_digits(p, n, space) }
+        let space = borrow_space(p, n, MOST_COUNTS * size_of<u32>() / size_of<T>() + PIECE, false)
+        var finished = false
+        defer { space.end(p, finished) }
+        sort_digits(p, n, space.at.add(space.kept))
+        finished = true
     }
 }
 
@@ -839,11 +1014,11 @@ impl<T> [T] {
         ensures permutation(old(self), self)
     {
         if T.key_bits() != 0 {
-            sort_numbers(slice_ptr(self), self.len)
+            sort_numbers(slice_ptr(self).cast<Held<T>>(), self.len)
         } else if T.equal_is_same() {
-            sort_with<T, InPlace>(slice_ptr(self), self.len, false, |a, b| a < b)
+            sort_with<T, InPlace>(slice_ptr(self).cast<Held<T>>(), self.len, false, |a, b| a < b)
         } else {
-            sort_with<T, Stable>(slice_ptr(self), self.len, false, |a, b| a < b)
+            sort_with<T, Stable>(slice_ptr(self).cast<Held<T>>(), self.len, false, |a, b| a < b)
         }
         assume sorted(self)
         assume permutation(old(self), self)
@@ -851,19 +1026,34 @@ impl<T> [T] {
     pub fn sort_by(mut self, order: fn(T, T) -> Ordering)
         ensures permutation(old(self), self)
     {
-        sort_with<T, Stable>(slice_ptr(self), self.len, true, |a, b| order(a, b) is Less)
+        sort_with<T, Stable>(
+            slice_ptr(self).cast<Held<T>>(),
+            self.len,
+            true,
+            |a, b| order(a, b) is Less
+        )
         assume permutation(old(self), self)
     }
     pub fn sort_by_key<K: Ord>(mut self, key: fn(T) -> K)
         ensures permutation(old(self), self)
     {
-        sort_with<T, Stable>(slice_ptr(self), self.len, true, |a, b| key(a) < key(b))
+        sort_with<T, Stable>(
+            slice_ptr(self).cast<Held<T>>(),
+            self.len,
+            true,
+            |a, b| key(a) < key(b)
+        )
         assume permutation(old(self), self)
     }
     pub fn sort_unstable_by(mut self, order: fn(T, T) -> Ordering)
         ensures permutation(old(self), self)
     {
-        sort_unstable_with(slice_ptr(self), self.len, true, |a, b| order(a, b) is Less)
+        sort_unstable_with(
+            slice_ptr(self).cast<Held<T>>(),
+            self.len,
+            true,
+            |a, b| order(a, b) is Less
+        )
         assume permutation(old(self), self)
     }
     pub fn sort_unstable(mut self)
@@ -871,9 +1061,9 @@ impl<T> [T] {
         ensures permutation(old(self), self)
     {
         if T.key_bits() != 0 {
-            sort_numbers(slice_ptr(self), self.len)
+            sort_numbers(slice_ptr(self).cast<Held<T>>(), self.len)
         } else {
-            sort_unstable_with(slice_ptr(self), self.len, false, |a, b| a < b)
+            sort_unstable_with(slice_ptr(self).cast<Held<T>>(), self.len, false, |a, b| a < b)
         }
         assume permutation(old(self), self)
     }
@@ -883,17 +1073,27 @@ impl<T> [T] {
         requires index < self.len
         ensures permutation(old(self), self)
     {
-        let (p, n) = (slice_ptr(self), self.len)
-        with_space(p, n, few<T>(), false) |space| { select_with(p, n, index, space, |a, b| a < b) }
+        let (p, n) = (slice_ptr(self).cast<Held<T>>(), self.len)
+        let space = borrow_space(p, n, few<T>(), false)
+        var finished = false
+        defer { space.end(p, finished) }
+        select_with(p, n, index, space.at.add(space.kept), |a, b| a < b)
+        finished = true
         assume permutation(old(self), self)
     }
     pub fn partition(mut self, goes_left: fn(T) -> bool) -> usize
         ensures permutation(old(self), self)
         ensures result <= self.len
     {
-        let (p, n) = (slice_ptr(self), self.len)
+        let (p, n) = (slice_ptr(self).cast<Held<T>>(), self.len)
         var left = 0usize
-        if n > 0 { with_space(p, n, 0, true) |_| { left = unstable_partition(p, n, goes_left) } }
+        if n > 0 {
+            let space = borrow_space(p, n, 0, true)
+            var finished = false
+            defer { space.end(p, finished) }
+            left = unstable_partition(p, n, goes_left)
+            finished = true
+        }
         assume permutation(old(self), self)
         if left < n { left } else { n }
     }
@@ -1240,21 +1440,21 @@ test "every sequence of answers keeps every element" {
                     0 => few[..n].sort_by(|_, _| if answers.ask() { Less } else { Greater })
                     1 => {
                         var space = [0u32; 32]
-                        sort_few(slice_ptr(few), n, slice_ptr(space), |_, _| answers.ask())
+                        sort_few(bits(few), n, bits(space), |_, _| answers.ask())
                     }
                     2 => {
                         var space = [0u32; 32]
-                        stable_partition(slice_ptr(few), n, slice_ptr(space), |_| answers.ask())
+                        stable_partition(bits(few), n, bits(space), |_| answers.ask())
                         few[..n].partition(|_| answers.ask())
                     }
                     3 => {
                         var space = [0u32; 32]
-                        merge(slice_ptr(few), n / 2, n, slice_ptr(space), |_, _| answers.ask())
-                        merge(slice_ptr(few), n / 3, n, slice_ptr(space), |_, _| answers.ask())
+                        merge(bits(few), n / 2, n, bits(space), |_, _| answers.ask())
+                        merge(bits(few), n / 3, n, bits(space), |_, _| answers.ask())
                     }
                     _ => {
                         if n > 5 { break }
-                        heap_sort(slice_ptr(few), n, |_, _| answers.ask())
+                        heap_sort(bits(few), n, |_, _| answers.ask())
                     }
                 }
                 if !is_every_index(few[..n]) { expect few[..n] == [] }
@@ -1264,13 +1464,17 @@ test "every sequence of answers keeps every element" {
     }
 }
 
-fn sorts_right(n: usize, value: fn(u32) -> u32) -> bool {
+fn bits<T>(xs: [T]) -> ptr<Held<T>> { slice_ptr(xs).cast<Held<T>>() }
+
+fn sorts_right(n: usize, value: fn(u32) -> u32) -> bool
+    requires n <= 32
+{
     var few = [(0u32, 0u32); 32]
-    var space = few
+    var space = [(0u32, 0u32); 48]
     var spare = few
     for i in 0..n { few[i] = (value(i as u32), i as u32) }
     spare[..n].copy_from(few[..n])
-    sort_few(slice_ptr(few), n, slice_ptr(space), |a, b| a.0 < b.0)
+    sort_few(bits(few), n, bits(space), |a, b| a.0 < b.0)
     let middle = spare[..n].partition(|x| x.0 == 0)
     var right = middle <= n
     for i in 0..n { right &= (spare[i].0 == 0) == (i < middle) }

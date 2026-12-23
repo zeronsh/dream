@@ -737,6 +737,12 @@ impl Arena {
         }
         self.intern(Op::Div, K::MATH, 0, &[a, b], lo, hi)
     }
+    pub fn divided_by(&self, a: T) -> Vec<T> {
+        let mut all: Vec<T> = (0..self.len()).map(|i| T(i as u32)).filter(|t| matches!(self.op(*t), Op::Div | Op::Rem) && self.arg(*t, 0) == a).map(|t| self.arg(t, 1)).collect();
+        all.sort_unstable();
+        all.dedup();
+        all
+    }
     pub fn rem(&mut self, a: T, b: T) -> T {
         let r = self.rem_of(a, b);
         if self.made.is_some() {

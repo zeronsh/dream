@@ -1,0 +1,4 @@
+== check E0714 19
+== check E0714 27
+== debug panic: freeing 24 bytes that are not what was allocated
+== interp panic: freeing 24 bytes that are not what was allocated

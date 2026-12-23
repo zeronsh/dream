@@ -18,13 +18,13 @@ impl Library {
     pub fn std() -> Result<Library, String> {
         let [types, functions] = dream_thir::ty::saved();
         let roots: [&dyn Saved; 3] = [dream_base::symbol::saved(), types, functions];
-        let Some(identity) = compiler_identity().filter(|_| dream_base::system::has_fixed_addresses()) else { return Library::build() };
+        let Some(identity) = compiler_identity().filter(|_| dream_base::system::has_fixed_addresses()) else { return Library::build(None) };
         let paths = image_paths();
         if let Some(found) = paths.iter().find_map(|p| image::load(p, identity, &roots).ok()) {
             let library = unsafe { std::ptr::read(found.first as *const Library) };
             return Ok(Library { made: Some(found.made), ..library });
         }
-        let (built, recording) = image::record(&roots, || Library::build().map(|l| Box::into_raw(Box::new(l))));
+        let (built, recording) = image::record(&roots, || Library::build(None).map(|l| Box::into_raw(Box::new(l))));
         let library = built?;
         if let Some(recording) = recording {
             let _ = paths.iter().find(|p| p.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && recording.save(p, identity, &roots, library as usize).is_ok());
@@ -32,8 +32,8 @@ impl Library {
         Ok(unsafe { std::ptr::read(library) })
     }
 
-    fn build() -> Result<Library, String> {
-        let mut loader = Loader::new(Path::new(""), None, Loaded::default());
+    pub fn build(place: Option<PathBuf>) -> Result<Library, String> {
+        let mut loader = Loader::new(Path::new(""), place, Loaded::default());
         loader.load(&[], &all_of_std())?;
         let Loaded { mut sources, mut asts, mut diags, stamps } = loader.loaded;
         diags.extend(dream_expand::expand(&mut asts, &mut sources));

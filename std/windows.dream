@@ -3,6 +3,7 @@ use std.intrinsics.{
     int_to_ptr, slice_from_raw, slice_ptr, thread_ptr, trap, windows_call, windows_call_at
 }
 use std.rt.whole_text
+use std.memory.{aligned, mine, owned, ready}
 
 const RESERVE: usize = 0x2000
 const COMMIT: usize = 0x1000
@@ -206,7 +207,13 @@ fn address_or_error(at: isize) -> isize {
 }
 
 @inline
-pub fn map_private(bytes: usize) -> isize {
+pub fn map_private(bytes: usize) -> isize
+    ensures result < 0 && result > -4096 ||
+        aligned<usize>(result as usize) &&
+            result != 0 &&
+            mine(int_to_ptr<u8>(result as usize), bytes) &&
+            ready(int_to_ptr<u8>(result as usize), bytes)
+{
     address_or_error(windows_call("VirtualAlloc@kernel32", [
         0,
         bytes,
@@ -221,7 +228,9 @@ pub fn map_reserved(bytes: usize) -> isize {
 }
 
 @inline
-pub fn unmap(at: usize) -> isize {
+pub fn unmap(at: usize, bytes: usize) -> isize
+    requires mine(int_to_ptr<u8>(at), bytes)
+{
     done(windows_call("VirtualFree@kernel32", [at, 0, RELEASE]))
 }
 
@@ -240,11 +249,18 @@ pub fn forget_pages(at: usize, bytes: usize) {
     windows_call("VirtualFree@kernel32", [at, bytes, DECOMMIT])
 }
 
-pub fn move_mapping(at: usize, old: usize, new: usize) -> isize {
+pub fn move_mapping(at: usize, old: usize, new: usize) -> isize
+    requires mine(int_to_ptr<u8>(at), old)
+    ensures result < 0 && result > -4096 ||
+        aligned<usize>(result as usize) &&
+            result != 0 &&
+            mine(int_to_ptr<u8>(result as usize), new) &&
+            ready(int_to_ptr<u8>(result as usize), new)
+{
     let fresh = map_private(new)
     if fresh < 0 { return fresh }
     int_to_ptr<u8>(fresh as usize).copy_from(int_to_ptr<u8>(at), min(old, new))
-    unmap(at)
+    unmap(at, old)
     fresh
 }
 
@@ -264,7 +280,9 @@ pub fn map_file(fd: usize) -> isize {
     at
 }
 
-pub fn unmap_file(at: usize) -> isize {
+pub fn unmap_file(at: usize, bytes: usize) -> isize
+    requires owned(int_to_ptr<u8>(at), bytes)
+{
     done(windows_call("UnmapViewOfFile@kernel32", [at]))
 }
 
@@ -495,7 +513,7 @@ pub fn prepare_thread_of_c(block: ptr<usize>, release: usize) -> bool {
 @internal
 pub fn forget_thread_of_c(block: ptr<usize>) {
     block.store(0)
-    unmap(block.add(11).load())
+    unmap(block.add(11).load(), (block.add(12).load() -% block.add(11).load()) *% 2)
 }
 
 fn runtime_of_c(name: [u8]) -> usize {
@@ -994,7 +1012,7 @@ fn facts_of_file(fd: usize) -> ptr<u32> {
     if atomic_load(table) == 0 {
         let fresh = map_reserved(HIGHEST_FILE)
         if fresh < 0 { trap() }
-        if !atomic_cas(table, 0usize, fresh as usize).1 { unmap(fresh as usize) }
+        if !atomic_cas(table, 0usize, fresh as usize).1 { unmap(fresh as usize, HIGHEST_FILE) }
     }
     int_to_ptr<u32>(atomic_load(table) + (fd & ~3))
 }
@@ -2584,7 +2602,7 @@ pub fn environment() -> ptr<usize> {
     windows_call("FreeEnvironmentStringsW@kernel32", [block])
     let (before, mine) = atomic_cas(known, 0usize, list.address())
     if mine { return list }
-    unmap(list.address())
+    unmap(list.address(), bytes)
     int_to_ptr<usize>(before)
 }
 
@@ -2769,7 +2787,7 @@ pub fn launch(start: Start) -> (isize, Failing) {
     let memory = map_private(bytes)
     if memory < 0 { return (memory, Nothing) }
     let result = launch_with(start, memory as usize, line_bytes, environment_units)
-    unmap(memory as usize)
+    unmap(memory as usize, bytes)
     result
 }
 
@@ -3760,7 +3778,7 @@ pub fn watch_signals(signals: u64) -> isize {
                 done(windows_call("SetConsoleCtrlHandler@kernel32", [handler.address(), 1]))
             if result < 0 { return result }
         } else {
-            unmap(fresh as usize)
+            unmap(fresh as usize, 4096)
         }
     }
     let event = windows_call("CreateEventW@kernel32", [0, 1, 0, 0])
@@ -3856,7 +3874,7 @@ pub fn watch_changes(path: usize, deep: bool) -> (isize, usize) {
         let error = if event == 0 { last_error() } else { room }
         close(folder as usize)
         if event != 0 { close(event as usize) }
-        if room >= 0 { unmap(room as usize) }
+        if room >= 0 { unmap(room as usize, PLACE_OF_CHANGES + ROOM_FOR_CHANGES) }
         return (error, 0)
     }
     let watch = int_to_ptr<Watch>(room as usize)
@@ -3916,7 +3934,7 @@ pub fn forget_changes(at: usize, is_listening: bool) {
         windows_call("GetOverlappedResult@kernel32", [folder, at, count, 1])
     }
     close(folder)
-    unmap(at)
+    unmap(at, PLACE_OF_CHANGES + ROOM_FOR_CHANGES)
 }
 
 @internal
@@ -3993,11 +4011,11 @@ pub fn each_interface(visit: fn([u8], [u32; 4], Option<[u8; 6]>, usize, u8)) -> 
             into.address()
         ]) as u32
         if code == TOO_LITTLE {
-            unmap(first)
+            unmap(first, bytes)
             continue
         }
         if code != 0 {
-            unmap(first)
+            unmap(first, bytes)
             return if code == NOTHING_FOUND { 0 } else { error_of(code) }
         }
         var at = first
@@ -4032,7 +4050,7 @@ pub fn each_interface(visit: fn([u8], [u32; 4], Option<[u8; 6]>, usize, u8)) -> 
             }
             at = words.add(1).load()
         }
-        unmap(first)
+        unmap(first, bytes)
         return 0
     }
 }
@@ -4121,7 +4139,7 @@ pub fn own_groups(into: ptr<u32>, most: usize) -> isize {
             into.add(i).store(number_of_account_at(account))
         }
     }
-    unmap(room as usize)
+    unmap(room as usize, ROOM)
     if result < 0 {
         result
     } else if most > 0 && count > most {

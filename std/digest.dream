@@ -1,5 +1,5 @@
 use std.checksum.{Sha256, to_hex}
-use std.intrinsics.{bswap, ptr_cast, slice_ptr}
+use std.intrinsics.{bswap, slice_ptr}
 
 const ROUND: [u64; 80] = [
     0x428a2f98d728ae22, 0x7137449123ef65cd, 0xb5c0fbcfec4d3b2f, 0xe9b5dba58189dbbc,
@@ -41,10 +41,11 @@ struct Wide {
     total: u64 = 0
 }
 
-fn mix(mut state: [u64; 8], data: [u8]) {
-    let p = slice_ptr(data)
+fn mix(mut state: [u64; 8], data: [u8])
+    requires data.len >= 128
+{
     var w = [0u64; 80]
-    for i in 0..16usize { w[i] = bswap(ptr_cast<u8, u64>(p.add(i * 8)).load()) }
+    for i in 0..16usize { w[i] = bswap(data.read<u64>(i * 8)) }
     for i in 16..80usize {
         let (x, y) = (w[i - 15], w[i - 2])
         let s0 = x.rotate_right(1) ^ x.rotate_right(8) ^ x >> 7

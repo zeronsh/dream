@@ -15,7 +15,10 @@ pub struct Checked {
 
 impl Checked {
     pub fn std() -> Result<Checked, String> {
-        let library = Library::std()?;
+        let library = match std::env::var_os("DREAM_STD") {
+            Some(place) => Library::build(Some(place.into()))?,
+            None => Library::std()?,
+        };
         let first_user_file = library.loaded.asts.len();
         let _ = ManuallyDrop::new(library.names);
         Ok(Checked { loaded: ManuallyDrop::new(library.loaded), known: ManuallyDrop::new(library.checked), first_user_file })

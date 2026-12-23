@@ -362,6 +362,7 @@ impl<T> Vec<T> {
 @internal
 pub fn vec_drop<T>(v: Vec<T>)
     needs Alloc
+    requires owned(v.ptr, v.cap)
 {
     if v.cap != 0 { Alloc.free(v.ptr.cast<u8>(), v.cap *% size_of<T>(), align_of<T>()) }
 }

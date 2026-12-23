@@ -77,6 +77,8 @@ const MEANINGS: &[(&str, &str)] = &[
     ("inside(", "the places belong to one object that is alive and may be written now: nobody holds a view of them"),
     ("ready(", "the places belong to one object that is alive, and hold values of this type"),
     ("lasting(", "the places are never given back while anything that knows them is in use, hold values of this type and may be written"),
+    ("room(", "for the time of the call the places are alive and nobody else uses them, whatever else is called; what they hold is not known"),
+    ("lent(", "for the time of the call the places are alive, hold values of this type and may be written, whatever else is called"),
     ("mine(", "nobody else has the bytes: they may be written, divided, and given to somebody"),
     ("owned(", "the memory was allocated with this size and is not freed yet"),
     ("apart(", "the two parts of memory have no place in common"),
