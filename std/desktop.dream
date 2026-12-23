@@ -1,8 +1,9 @@
-use std.bus.{Bus, Heard, Words}
+use std.bus.{Bus, FakeBus, Heard, Words}
 use std.clips.link_as_place
 use std.os.OsEnv
 use std.screen.Pick
 use std.task.now_nanos
+use std.wire.wires
 
 const PORTAL: str = "org.freedesktop.portal.Desktop"
 const PORTAL_AT: str = "/org/freedesktop/portal/desktop"
@@ -445,4 +446,130 @@ fn any_case(ending: str) -> String
         if small == large { out.push(c) } else { out.push_str("[{small}{large}]") }
     }
     out
+}
+
+fn session(has_methods: bool) -> (Desktop, FakeBus)
+    needs Alloc
+{
+    let (a, b) = wires()
+    var (d, there) = (Desktop.on(Bus.on(move a), has_methods), FakeBus.on(move b))
+    d.flush()
+    var words = Words {}
+    words.s(":1.7")
+    for h in there.hears() { if h.member == "Hello" { there.answer(h.serial, "s", words) } }
+    d.listen()
+    (move d, move there)
+}
+
+fn text_of(text: str) -> Words
+    needs Alloc
+{
+    var w = Words {}
+    w.g(r"(sa{sv}sv)")
+    w.align(8)
+    w.s("IBusText")
+    w.array(8, |_| {})
+    w.s(text)
+    w.g("s")
+    w.s("")
+    w
+}
+
+test "a session tells whether it is dark" {
+    let (a, b) = wires()
+    var (d, there) = (Desktop.on(Bus.on(move a), false), FakeBus.on(move b))
+    d.flush()
+    var dark = Words {}
+    dark.g("v")
+    dark.g("u")
+    dark.u(1)
+    for h in there.hears() { if h.member == "Read" { there.answer(h.serial, "v", dark) } }
+    expect d.listen() == [Dark(true)]
+    var words = Words {}
+    words.s(LOOKS)
+    words.s(SCHEME)
+    words.g("u")
+    words.u(2)
+    there.signal(PORTAL_AT, SETTINGS, "SettingChanged", "ssv", words)
+    expect d.listen() == [Dark(false)]
+    d.close()
+    there.close()
+}
+
+test "files are chosen by the portal" {
+    var (d, there) = session(false)
+    let wish = Pick { endings: ["c4d"], several: true }
+    let (first, second) = (d.pick("x11:1", wish, None), d.pick("", Pick {}, Some("a.txt")))
+    d.flush()
+    let asked = there.hears()
+    expect asked.iter().map(|h| h.member.clone()).collect() == ["AddMatch", "OpenFile", "SaveFile"]
+    let path = d.request(first).path.clone()
+    expect path == "/org/freedesktop/portal/desktop/request/1_7/dream1"
+    there.refuse(asked[2].serial)
+    d.listen()
+    expect !d.request(first).is_over && d.request(second).is_over
+    var words = Words {}
+    words.u(0)
+    words.array(8, |mut w| {
+        w.option("choices", "a(ss)")
+        w.array(8, |_| {})
+        w.option("uris", "as")
+        w.array(4, |mut w| {
+            w.s("file:///a%20b")
+            w.s("https://c")
+            w.s("file:///d")
+        })
+    })
+    there.signal(path, REQUEST, "Response", r"ua{sv}", words)
+    d.listen()
+    expect d.request(first).is_over
+    expect d.end(first) == ["/a b", "/d"] && d.end(second).len == 0
+    let third = d.pick("", Pick { folders: true }, None)
+    expect d.end(third).len == 0
+    d.flush()
+    expect there.hears().iter().map(|h| h.member.clone()).collect() == ["OpenFile", "Close"]
+    d.close()
+    there.close()
+}
+
+test "keys come back when the input method does not want them" {
+    var (d, there) = session(true)
+    let stroke = Stroke { window: 3, code: 30, is_down: true, held: 1, group: 0, symbol: 65 }
+    expect d.strike(stroke) == Some(Unused(stroke.clone()))
+    there.hears()
+    var place = Words {}
+    place.s("/context/1")
+    there.answer(d.asked_context, "o", place)
+    d.listen()
+    d.look_at(Some(Spot { window: 3, x: 10, y: 20, width: 2, height: 16 }))
+    expect d.strike(stroke) is None && d.strike(Stroke { code: 31, ..stroke.clone() }) is None
+    expect d.wakes_at() != NEVER
+    d.flush()
+    let asked = there.hears()
+    expect asked.iter().map(|h| h.member.clone()).collect() == [
+        "AddMatch", "SetCapabilities", "FocusIn", "SetCursorLocation", "ProcessKeyEvent",
+        "ProcessKeyEvent"
+    ]
+    var preedit = text_of("aé")
+    preedit.u(1)
+    preedit.u(1)
+    there.signal("/context/1", CONTEXT, "UpdatePreeditText", "vub", preedit)
+    there.signal("/context/1", CONTEXT, "CommitText", "v", text_of("é"))
+    var (yes, no) = (Words {}, Words {})
+    yes.u(1)
+    no.u(0)
+    there.answer(asked[5].serial, "b", no)
+    there.answer(asked[4].serial, "b", yes)
+    expect d.listen() == [
+        Composing { text: "aé", from: 1 },
+        Composing { text: "", from: 0 },
+        Text("é"),
+        Used,
+        Unused(Stroke { code: 31, ..stroke.clone() })
+    ]
+    expect d.wakes_at() == NEVER
+    expect d.strike(stroke) is None
+    there.close()
+    expect d.listen() == [Unused(stroke.clone())] && !d.has_methods()
+    d.close()
 }

@@ -1,5 +1,8 @@
 use std.intrinsics.on_windows
-use std.screen.{Area, Button, Choice, Cursor, Event, Frame, Held, Key, Menu, Place, Press, Size, State, Waiting, Wish}
+use std.screen.{
+    Area, Button, Choice, Cursor, Event, Frame, Held, Key, Menu, Place, Press, Size, State, Waiting,
+    Wish
+}
 use std.task.now_nanos
 use std.time.{Duration, Instant}
 

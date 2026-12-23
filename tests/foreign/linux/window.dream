@@ -1,6 +1,8 @@
 use std.c.Foreign
 use std.pixels.Pixels
-use std.screen.{Area, Clip, Screen, ScreenError, Size, SystemScreen, Wish}
+use std.screen.{
+    Area, Choice, Clip, Held, Menu, Press, Screen, ScreenError, Size, SystemScreen, Wish
+}
 
 const BLUE: u32 = 0xff30_5080
 
@@ -18,6 +20,9 @@ fn main(args: [str])
         Out.println("pasted {Screen.paste().text.or("nothing")}")
         return
     }
+    let press = Press { key: Char('g'), held: Held { control: true } }
+    let go = Choice { id: 7, title: "Go", shortcut: Some(press) }
+    Screen.set_menus([Menu { title: "Ways", choices: [go] }])
     Screen.take_text(window, Some(Area.of(10.0, 10.0, 2.0, 20.0)))
     Screen.ask_frame(window)
     var drawn = 0
@@ -37,6 +42,23 @@ fn main(args: [str])
             Down(press) => Out.println("down {press.key:?} {press.repeats}")
             Up(press) => Out.println("up {press.key:?}")
             Edit { what: Copy, .. } => Screen.copy(Clip { text: Some("from the program ü") })
+            Pushed { at, button: Second, .. } => {
+                Screen.pop_up(window, at, [
+                    Choice { id: 1, title: "One", is_enabled: false },
+                    Choice { id: 2, title: "Two" },
+                    Choice {},
+                    Choice { id: 3, title: "Three" }
+                ])
+                Out.println("offered")
+            }
+            Chosen(id) => {
+                Out.println("chosen {id}")
+                if id == 2 {
+                    Out.flush()
+                    let n = Screen.ask(window, "Really?", "It is far.", ["Go", "Stay", "Cancel"])?
+                    Out.println("answer {n}")
+                }
+            }
             Pushed { at, clicks, .. } => Out.println("pushed {at.x} {at.y} {clicks}")
             Closing => {
                 Out.println("closing")

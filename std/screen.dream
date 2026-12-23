@@ -426,19 +426,21 @@ pub fn end_of(move window: Window) -> usize {
 
 @sealed
 pub struct SystemScreen {
-    desk: usize = 0
+    desk: usize = new_desk()
     thread: Confined = Confined {}
 }
 
 impl SystemScreen {
-    pub fn new() -> SystemScreen {
-        if on_linux() { return SystemScreen { desk: linuxscreen.new_desk() } }
-        if on_windows() { return SystemScreen { desk: winscreen.new_desk() } }
-        let desk = map_memory(4096)
-        int_to_ptr<appkit.Desk>(desk).store(appkit.Desk {})
-        SystemScreen { desk }
-    }
+    pub fn new() -> SystemScreen { SystemScreen {} }
     fn desk(self) -> usize { self.desk }
+}
+
+fn new_desk() -> usize {
+    if on_linux() { return linuxscreen.new_desk() }
+    if on_windows() { return winscreen.new_desk() }
+    let desk = map_memory(4096)
+    int_to_ptr<appkit.Desk>(desk).store(appkit.Desk {})
+    desk
 }
 
 @cold

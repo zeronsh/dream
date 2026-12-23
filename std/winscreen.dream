@@ -11,8 +11,8 @@ use std.pane.{Pane, Shortcut, hint_of, shortcuts_in, way_out_of}
 use std.roster.in_heap
 use std.rt.{map_memory, panic}
 use std.screen.{
-    Area, Board, Button, Choice, Clip, Cursor, Edit, Event, Held, Key, Menu, Phase, Pick, Place, Press,
-    ScreenError, Size, State, Wish, take
+    Area, Board, Button, Choice, Clip, Cursor, Edit, Event, Held, Key, Menu, Phase, Pick, Place,
+    Press, ScreenError, Size, State, Wish, take
 }
 use std.sync.{end_turn, futex_wait, futex_wake, take_turn}
 use std.task.{inbox_of_loop, is_cancelled, now_nanos, rest, task_here}
@@ -656,7 +656,7 @@ fn open_there(at: usize) -> usize {
     {
         provide Alloc = in_heap(addr_of(desk(d).heap).address())
         locked(d, |mut d| {
-            s.change(|mut s| s.pane.shortcuts = d.shortcuts.clone())
+            learn(s, d.shortcuts)
             d.sheets.push(s)
         })
     }
@@ -1450,13 +1450,19 @@ fn pop_up_there(at: usize) -> usize {
     0
 }
 
+fn learn(s: ptr<Sheet>, shortcuts: [Shortcut])
+    needs Alloc
+{
+    set(s, |mut s| s.pane.shortcuts = shortcuts.to_vec())
+}
+
 @internal
 pub fn set_menus(at: usize, menus: [Menu]) {
     let d = desk_at(at)
     provide Alloc = in_heap(addr_of(desk(d).heap).address())
     locked(d, |mut d| {
         d.shortcuts = shortcuts_in(menus)
-        for s in d.sheets { s.change(|mut s| s.pane.shortcuts = d.shortcuts.clone()) }
+        for s in d.sheets { learn(s, d.shortcuts) }
     })
 }
 

@@ -11,8 +11,8 @@ use std.pane.{Pane, Rank, Shortcut, shortcuts_in}
 use std.roster.in_heap
 use std.rt.{args, map_memory, panic}
 use std.screen.{
-    Area, Board, Choice, Clip, Cursor, Event, Menu, ScreenError, Size, Pick, Place, State, Waiting, Wish,
-    take
+    Area, Board, Choice, Clip, Cursor, Event, Menu, ScreenError, Size, Pick, Place, State, Waiting,
+    Wish, take
 }
 use std.shelf.Shelf
 use std.sys
@@ -244,20 +244,39 @@ fn connect(d: usize) -> bool {
     (wayland() is Some(w) && settle(d, move w)) || (x11() is Some(x) && settle(d, move x))
 }
 
-fn settle(desk: usize, move link: Link) -> bool
+fn keep(d: usize, move link: Link)
     needs Alloc
 {
-    let d = desk
     let at = Alloc.alloc(size_of<Link>(), 64).cast<Link>()
     at.store(move link)
     set(d, |mut d| {
         d.link = Some(at)
         d.is_over = false
     })
+}
+
+fn settle(d: usize, move link: Link) -> bool
+    needs Alloc
+{
+    keep(d, move link)
+    is_useful(d)
+}
+
+fn is_useful(d: usize) -> bool
+    needs Alloc
+{
     if !await_link(d, |w| w.is_settled()) { return false }
     find_desktop(d)
     with_link(d, |mut w| w.sync())
     await_link(d, |w| w.is_settled()) && asked(d, |w| w.is_usable())
+}
+
+fn sheet_of(d: usize, number: u32) -> usize
+    needs Alloc
+{
+    let at = Alloc.alloc(size_of<Sheet>(), 16).cast<Sheet>()
+    at.store(Sheet { desk: d, number })
+    at.address()
 }
 
 @internal
@@ -277,15 +296,16 @@ fn open_as(d: usize, wish: Wish, rank: Rank) -> usize? {
     let number = with_link(d, |mut w| w.open_window(wish, name, rank))
     let is_dark = desk(d).is_dark
     let shortcuts = if rank is Main { desk(d).shortcuts.clone() } else { [] }
-    with_link(d, |mut w| w.change_pane(number, |mut p| {
-        p.waiting.state.is_dark = is_dark
-        p.shortcuts = move shortcuts
-    }))
+    with_link(
+        d,
+        |mut w| w.change_pane(number, |mut p| {
+            p.waiting.state.is_dark = is_dark
+            p.shortcuts = move shortcuts
+        })
+    )
     if !await_link(d, |w| w.is_met(number)) { return None }
     hear_desktop(d)
-    let at = Alloc.alloc(size_of<Sheet>(), 16).cast<Sheet>()
-    at.store(Sheet { desk: d, number })
-    Some(at.address())
+    Some(sheet_of(d, number))
 }
 
 @internal
@@ -304,9 +324,10 @@ pub fn next(at: usize) -> Event
     let (d, number) = (sheet(at).desk, sheet(at).number)
     loop {
         if is_cancelled() { fail Cancelled }
-        let place = waiting_in(d, number)
-        if take(int_to_ptr<Waiting>(place), heap_of(d)) is Some(event) { return event.clone() }
-        if waiting(place).waiter != 0 { panic("two tasks wait for the events of one window") }
+        if event_for(d, number) is Some(event) { return event.clone() }
+        if waiting(waiting_in(d, number)).waiter != 0 {
+            panic("two tasks wait for the events of one window")
+        }
         if desk(d).is_over {
             pause(1_000_000_000)?
         } else if desk(d).pumper == 0 {
@@ -317,6 +338,12 @@ pub fn next(at: usize) -> Event
             set_waiter(d, number, 0)
         }
     }
+}
+
+fn event_for(d: usize, number: u32) -> Event?
+    needs Alloc
+{
+    take(int_to_ptr<Waiting>(waiting_in(d, number)), heap_of(d))
 }
 
 fn pump(d: usize, number: u32) {
@@ -748,8 +775,7 @@ fn hear_list(d: usize)
 {
     loop {
         let (own, owner) = if desk(d).list is Some(l) { (l.sheet, l.owner) } else { return }
-        let place = waiting_in(d, sheet(own).number)
-        let Some(event) = take(int_to_ptr<Waiting>(place), heap_of(d)) else { return }
+        let Some(event) = event_for(d, sheet(own).number) else { return }
         let heed = set(d, |mut d| match mut d.list {
             Some(mut l) => l.card.hear(event)
             None => Nothing

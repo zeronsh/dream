@@ -2,6 +2,7 @@
 
 use std.intrinsics.{addr_of_mut, int_to_ptr, mut_slice_from_raw, slice_from_raw, slice_ptr}
 use std.room.Space
+use std.rt.panic
 use std.sys
 use std.task.{forget_fd, wait_ready, wait_ready_within}
 
@@ -210,12 +211,17 @@ impl SharedBytes {
     }
 }
 
+@internal
+pub fn wires() -> (Wire, Wire) {
+    var pair = [0i32; 2]
+    if sys.socket_pair(addr_of_mut(mut pair).address()) != 0 { panic("there are no sockets") }
+    (Wire.of(pair[0]), Wire.of(pair[1]))
+}
+
 test "bytes and files travel together" {
     let there = SharedBytes.new(100)?
     defer there.close()
-    var pair = [0i32; 2]
-    expect sys.socket_pair(addr_of_mut(mut pair).address()) == 0
-    var (a, b) = (Wire.of(pair[0]), Wire.of(pair[1]))
+    var (a, b) = wires()
     defer a.close()
     defer b.close()
     expect !b.fill()

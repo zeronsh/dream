@@ -275,24 +275,34 @@ impl Bus {
     ) -> u32
         needs Alloc
     {
+        self.send(1, 0, [(1, path), (2, interface), (3, member), (6, to), (8, kinds)], words)
+    }
+
+    fn send(mut self, kind: u8, answers: u32, fields: [(u8, str)], words: Words) -> u32
+        needs Alloc
+    {
         self.last += 1
         var head = Words {}
-        head.bytes.extend([b'l', 1, 0, 1])
+        head.bytes.extend([b'l', kind, 0, 1])
         head.u(words.bytes.len as u32)
         head.u(self.last)
         head.array(8, |mut w| {
-            for (code, kind, text) in [
-                (1u8, "o", path),
-                (2, "s", interface),
-                (3, "s", member),
-                (6, "s", to),
-                (8, "g", kinds)
-            ] {
+            for (code, text) in fields {
                 if text == "" { continue }
                 w.align(8)
                 w.bytes.push(code)
-                w.g(kind)
-                if kind == "g" { w.g(text) } else { w.s(text) }
+                w.g(match code {
+                    1 => "o"
+                    8 => "g"
+                    _ => "s"
+                })
+                if code == 8 { w.g(text) } else { w.s(text) }
+            }
+            if answers != 0 {
+                w.align(8)
+                w.bytes.push(5)
+                w.g("u")
+                w.u(answers)
             }
         })
         head.align(8)
@@ -364,4 +374,99 @@ fn message_in(bytes: [u8], end: usize, from: usize) -> Heard
         }
     }
     heard
+}
+
+@internal
+pub struct FakeBus {
+    bus: Bus
+    has_met: bool = false
+}
+
+impl FakeBus {
+    pub fn on(move wire: Wire) -> FakeBus { FakeBus { bus: Bus { move wire } } }
+
+    pub fn close(mut self) { self.bus.close() }
+
+    pub fn hears(mut self) -> Vec<Heard>
+        needs Alloc
+    {
+        if !self.has_met {
+            while self.bus.wire.fill() {}
+            let hello = b"\0AUTH EXTERNAL\r\nDATA\r\nBEGIN\r\n"
+            assert (self.bus.wire.unread().starts_with(hello))
+            self.bus.wire.take(hello.len)
+            self.bus.wire.out.extend(b"DATA\r\nOK 0123\r\n")
+            self.bus.is_let_in = true
+            self.has_met = true
+        }
+        self.bus.listen()
+    }
+
+    pub fn answer(mut self, to: u32, kinds: str, words: Words)
+        needs Alloc
+    {
+        self.bus.send(2, to, [(8, kinds)], words)
+        self.bus.flush()
+    }
+
+    pub fn refuse(mut self, to: u32)
+        needs Alloc
+    {
+        self.bus.send(3, to, [(4, "org.freedesktop.DBus.Error.Failed")], Words {})
+        self.bus.flush()
+    }
+
+    pub fn signal(mut self, path: str, interface: str, member: str, kinds: str, words: Words)
+        needs Alloc
+    {
+        self.bus.send(4, 0, [(1, path), (2, interface), (3, member), (8, kinds)], words)
+        self.bus.flush()
+    }
+}
+
+test "addresses of a bus" {
+    expect paths_in("unix:path=/run/a%20b,guid=1;tcp:host=x;unix:abstract=/tmp/c") ==
+        ["/run/a b", "@/tmp/c"]
+    expect paths_in("unix:path=/run/100%") == ["/run/100%"]
+}
+
+test "values of every kind are passed over" {
+    var w = Words {}
+    w.array(8, |mut w| {
+        w.option("a", "s")
+        w.s("text")
+        w.option("b", r"a{sv}")
+        w.array(8, |mut w| {
+            w.option("c", "(ub)")
+            w.align(8)
+            w.u(1)
+            w.u(0)
+        })
+        w.option("d", "y")
+        w.bytes.push(7)
+    })
+    w.u(42)
+    var r = Reader { bytes: w.bytes }
+    r.skip(r"a{sv}")
+    expect r.u() == 42 && r.is_over()
+    var one = Reader { bytes: w.bytes }
+    let end = one.list(8)
+    var names: Vec<String> = []
+    while one.at < end {
+        one.align(8)
+        names.push(one.s().to_string())
+        one.skip("v")
+    }
+    expect names == ["a", "b", "d"] && one.u() == 42
+}
+
+test "broken values end at their end" {
+    for kind in ["s", "v", "as", r"a{sv}", "(((((", "aaaaaaaa", "x"] {
+        for bytes in [[255u8; 3], [1; 3], [0; 3]] {
+            var r = Reader { bytes }
+            r.skip(kind)
+            r.s()
+            expect r.at <= 16
+        }
+    }
 }

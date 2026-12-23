@@ -54,7 +54,7 @@ fn built(name: &str, mode: usize) -> PathBuf {
 
 fn on(program: &Path, server: &str) -> Command {
     let mut c = Command::new(program);
-    c.env_remove("WAYLAND_DISPLAY").env_remove("XAUTHORITY").env("DISPLAY", server).current_dir(program.parent().unwrap());
+    c.env_remove("WAYLAND_DISPLAY").env_remove("XAUTHORITY").env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nowhere").env("DISPLAY", server).current_dir(program.parent().unwrap());
     c
 }
 
@@ -127,6 +127,25 @@ fn a_window_of_x11_shows_and_hears() {
         window.until("up Char('c')");
         let mut other = on(&program, &server.name);
         assert_eq!(good(other.arg("paste").output().unwrap(), "the other program"), "pasted from the program ü\n");
+        tell(&["key", "ctrl+g"]);
+        window.until("chosen 7");
+        let offer = || {
+            tell(&["mousemove", "--window", &id, "30", "30", "click", "3"]);
+            window.until("offered");
+        };
+        offer();
+        tell(&["key", "Up", "Return"]);
+        window.until("chosen 3");
+        for (keys, answer) in [(&["Return"][..], "answer 0"), (&["Tab", "Return"], "answer 1"), (&["Escape"], "answer 2")] {
+            offer();
+            tell(&["key", "Down", "Return"]);
+            window.until("chosen 2");
+            let question = tell(&["search", "--sync", "--name", "^Really[?]$"]);
+            tell(&["windowfocus", "--sync", &question]);
+            tell(&[&["key"], keys].concat());
+            window.until(answer);
+            tell(&["windowfocus", "--sync", &id]);
+        }
         tell(&["windowsize", &id, "400", "250"]);
         window.until("size 400 250");
         let end = Instant::now() + Duration::from_secs(20);
@@ -162,7 +181,7 @@ fn a_window_of_wayland_shows() {
         }
         par_map(2, 1, |mode| {
             let mut run = Command::new(built("window", 2 + mode));
-            run.arg("brief").env("XDG_RUNTIME_DIR", &place).env("WAYLAND_DISPLAY", "dream-test").env_remove("DISPLAY");
+            run.arg("brief").env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nowhere").env("XDG_RUNTIME_DIR", &place).env("WAYLAND_DISPLAY", "dream-test").env_remove("DISPLAY");
             assert!(good(run.output().unwrap(), "a window of Wayland").contains("drawn\n"));
         });
     }
