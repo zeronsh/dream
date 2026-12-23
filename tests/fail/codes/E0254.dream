@@ -1,0 +1,15 @@
+fn cut(line: str, mut out: Vec<str> from lines)
+    needs Alloc
+{
+    out.push(line)
+}
+
+fn size(text: str from text) -> usize { text.len }
+
+fn later(text: str) -> move fn() -> usize from text
+    needs Alloc
+{
+    move || text.len
+}
+
+fn main() {}

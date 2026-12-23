@@ -3,6 +3,7 @@ mod collect;
 mod crossing;
 mod cx;
 mod headers;
+mod from;
 mod infer;
 mod mentions;
 pub mod owned;

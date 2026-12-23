@@ -1,0 +1,52 @@
+@trusted
+
+use std.c.{CStr, Foreign}
+
+foreign "c" {
+    fn strstr(text: CStr, wanted: CStr) -> CStr? from text
+    fn strpbrk(text: CStr, any: CStr) -> CStr? from text
+}
+
+struct Part {
+    whole: CStr
+    found: CStr
+}
+
+pub fn found(text: CStr, k: usize) -> CStr? from text
+    needs Foreign
+{
+    strstr(text, "n{k}")
+}
+
+fn parts(text: CStr, any: Vec<String>, mut out: Vec<Part> from text)
+    needs Alloc, Foreign
+{
+    for a in any { if strpbrk(text, "{a}") is Some(p) { out.push(Part { whole: text, found: p }) } }
+}
+
+fn main()
+    needs Alloc, Out, Foreign
+{
+    let own = "a1 n2 b3, n4; the end".to_string()
+    shown("{own}")
+}
+
+fn shown(text: CStr)
+    needs Alloc, Out, Foreign
+{
+    for k in 1..5usize {
+        match found(text, k) {
+            Some(at) => Out.println("{k}: {at.to_string()}")
+            None => Out.println("{k}: nothing")
+        }
+    }
+    var out: Vec<Part> = []
+    {
+        var any: Vec<String> = [";".to_string(), "?".to_string(), ",;".to_string()]
+        parts(text, any, mut out)
+        any.clear()
+        any.push("a text that takes the place of what was there".to_string())
+        Out.println("{any.len}")
+    }
+    for p in out { Out.println("{p.whole.len()} {p.found.to_string()}") }
+}

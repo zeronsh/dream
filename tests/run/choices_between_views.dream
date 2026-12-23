@@ -1,0 +1,22 @@
+use std.collections
+
+struct Name { text: String }
+struct Two { a: Name, b: Name }
+fn size(n: Name) -> usize { n.text.len }
+fn len(n: String) -> usize { n.len }
+
+fn main()
+    needs Alloc, Out
+{
+    let two = Two { a: Name { text: "a".to_string() }, b: Name { text: "bb".to_string() } }
+    var m: Map<usize, Name> = Map.new()
+    m.insert(3, Name { text: "three".to_string() })
+    var names: Vec<Name> = []
+    names.push(Name { text: "x".to_string() })
+    for k in 0..4usize {
+        Out.println("{size(match m.get(k) { Some(v) => v, None => two.b })}")
+        Out.println("{size(if m.get(k) is Some(v) { v } else if k == 1 { two.a } else { two.b })}")
+        Out.println("{len(if m.get(k) is Some(v) { v.text } else if k == 1 { two.a.text } else { match names.first() { Some(n) => n.text, None => two.b.text } })}")
+        Out.println("{size(match m.get(k) { Some(v) => v, None => { let t = Name { text: "new".to_string() }; continue } })}")
+    }
+}

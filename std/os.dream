@@ -223,19 +223,19 @@ fn attempt(request: Request) -> isize {
 }
 
 @inline
-fn run_on(path: [u8], request: Request) -> usize
+fn run_on(request: Request) -> usize
     fails IoError
 {
     let done = attempt(request)
-    if done < 0 { fail failed_on(path, done) }
+    if done < 0 { fail failed_on(request.at, done) }
     done as usize
 }
 
 @cold
 @noinline
-fn failed_on(path: [u8], done: isize) -> IoError {
+fn failed_on(path: usize, done: isize) -> IoError {
     let error = IoError.from_errno(-done as i32)
-    keep_blame(path, error.text())
+    keep_blame(c_str(path).bytes(), error.text())
     error
 }
 
@@ -1125,7 +1125,7 @@ fn open_file(path: [u8], mode: Mode, direct: bool, permissions: u32 = 0o666) -> 
     }
     let buffer = SystemPath.of(path)?
     let flags = if on_macos() { macos | 0x100_0000 } else { linux | 0o2000000 }
-    let fd = run_on(path, Request {
+    let fd = run_on(Request {
         code: OPEN,
         fd: HERE,
         at: buffer.address(),
@@ -1263,7 +1263,7 @@ impl Fs for OsFs {
     {
         let from = SystemPath.of(path.bytes())?
         var place: Blank<u8, LONGEST_PATH> = Blank.new()
-        let size = run_on(path.bytes(), Request {
+        let size = run_on(Request {
             code: REAL_PATH,
             fd: HERE,
             at: from.address(),
@@ -1333,7 +1333,7 @@ impl Fs for OsFs {
                 at: buffer.address(),
                 len: 0o700
             }
-            match try run_on(path.bytes(), request) {
+            match try run_on(request) {
                 Ok(_) => return move path
                 Err(AlreadyExists) => {}
                 Err(e) => fail e
@@ -1523,7 +1523,7 @@ impl Fs for OsFs {
         if on_macos() && self.clone(from, to) { return }
         let (linux, macos) = (0o2000101u32, 0x100_0201u32)
         let place = SystemPath.of(to.bytes())?
-        let fd = run_on(to.bytes(), Request {
+        let fd = run_on(Request {
             code: OPEN,
             fd: HERE,
             at: place.address(),
@@ -1609,13 +1609,23 @@ impl Fs for OsFs {
     {
         self.info_raw(path.bytes())?
     }
+    fn exists(self, path: str) -> bool {
+        let buffer = SystemPath.of(path.bytes()) else { return false }
+        var stat: Blank<u64, 18> = Blank.new()
+        attempt(Request {
+            code: DESCRIBE,
+            fd: HERE,
+            at: buffer.address(),
+            extra: stat.start().address()
+        }) == 0
+    }
     fn info_raw(self, path: [u8]) -> Info
         fails IoError
     {
         let buffer = SystemPath.of(path)?
         var stat = [0u64; 18]
         let into = addr_of_mut(mut stat)
-        run_on(path, Request {
+        run_on(Request {
             code: DESCRIBE,
             fd: HERE,
             at: buffer.address(),
@@ -1634,7 +1644,7 @@ impl Fs for OsFs {
         let buffer = SystemPath.of(path)?
         var stat = [0u64; 18]
         let into = addr_of_mut(mut stat)
-        run_on(path, Request {
+        run_on(Request {
             code: DESCRIBE_LINK,
             fd: HERE,
             at: buffer.address(),
@@ -1654,7 +1664,7 @@ impl Fs for OsFs {
         fails IoError
     {
         let buffer = SystemPath.of(path.bytes())?
-        run_on(path.bytes(), Request {
+        run_on(Request {
             code: SET_MODE,
             fd: HERE,
             at: buffer.address(),
@@ -1671,7 +1681,7 @@ impl Fs for OsFs {
             modified.seconds,
             modified.nanos as i64
         ]
-        run_on(path.bytes(), Request {
+        run_on(Request {
             code: SET_TIMES,
             fd: HERE,
             at: buffer.address(),
@@ -1684,7 +1694,7 @@ impl Fs for OsFs {
     {
         let buffer = SystemPath.of(path.bytes())?
         var place: Blank<u8, LONGEST_PATH> = Blank.new()
-        let size = run_on(path.bytes(), Request {
+        let size = run_on(Request {
             code: TARGET_OF_LINK,
             fd: HERE,
             at: buffer.address(),
@@ -1758,13 +1768,13 @@ impl Fs for OsFs {
         fails IoError
     {
         let buffer = SystemPath.of(path)?
-        run_on(path, Request { code: REMOVE, fd: HERE, at: buffer.address() })?
+        run_on(Request { code: REMOVE, fd: HERE, at: buffer.address() })?
     }
     fn rename(self, from: str, to: str)
         fails IoError
     {
         let (a, b) = (SystemPath.of(from.bytes())?, SystemPath.of(to.bytes())?)
-        run_on(from.bytes(), Request {
+        run_on(Request {
             code: RENAME,
             fd: HERE,
             at: a.address(),
@@ -1776,7 +1786,7 @@ impl Fs for OsFs {
         fails IoError
     {
         let buffer = SystemPath.of(path.bytes())?
-        run_on(path.bytes(), Request {
+        run_on(Request {
             code: CREATE_FOLDER,
             fd: HERE,
             at: buffer.address(),
@@ -1792,7 +1802,7 @@ impl Fs for OsFs {
         fails IoError
     {
         let buffer = SystemPath.of(path)?
-        run_on(path, Request { code: REMOVE, fd: HERE, at: buffer.address(), flags: A_FOLDER })?
+        run_on(Request { code: REMOVE, fd: HERE, at: buffer.address(), flags: A_FOLDER })?
     }
     fn entries(self, path: str) -> Vec<DirEntry>
         needs Alloc
@@ -1809,7 +1819,7 @@ impl Fs for OsFs {
         fails IoError
     {
         let buffer = SystemPath.of(path)?
-        let fd = run_on(path, Request {
+        let fd = run_on(Request {
             code: OPEN,
             fd: HERE,
             at: buffer.address(),
@@ -1980,7 +1990,7 @@ fn remove_tree(path: [u8])
         let fd = attempt_rarely(first)
         if fd < 0 {
             if ignoring_missing(fd)? { fail failure_of(first, fd) }
-            run_on(path, Request { code: REMOVE, fd: HERE, at: whole.address() })?
+            run_on(Request { code: REMOVE, fd: HERE, at: whole.address() })?
             return
         }
         var removal = Removal { levels: [Level { fd: fd as i32 }] }
@@ -1988,7 +1998,7 @@ fn remove_tree(path: [u8])
         if done is Err(e) { removal.blame(path, e) }
         removal.close()
         done?
-        match try run_on(path, Request {
+        match try run_on(Request {
             code: REMOVE,
             fd: HERE,
             at: whole.address(),
@@ -2221,7 +2231,7 @@ impl In for TextIn {
 
 @lang("Env")
 pub service Env {
-    fn get(name: str) -> Option<str>
+    fn get(name: str) -> Option<str> from self
     fn all() -> Iter<(str, str)>
 }
 
@@ -2359,7 +2369,7 @@ impl MemFs {
             folder: false
         })
     }
-    pub fn text(self, path: str) -> Option<str> {
+    pub fn text(self, path: str) -> Option<str> from self {
         str.from_utf8(self.entries[self.place(path)?].bytes)
     }
     pub fn all_closed(self) -> bool {

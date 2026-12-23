@@ -1,0 +1,76 @@
+service Names {
+    fn of(key: str) -> Option<str> from self
+    fn either(key: str, other: str) -> str from (self, other)
+    fn each(prefix: str) -> Iter<str> from self
+}
+struct Held { all: Vec<str>, first: str }
+impl Names for Held {
+    fn of(self, key: str) -> Option<str> {
+        for a in self.all { if a.len == key.len { return Some(a) } }
+        None
+    }
+    fn either(self, key: str, other: str) -> str { if key.len > 3 { self.first } else { other } }
+    fn each(self, prefix: str) -> Iter<str> { for a in self.all { if a.len > prefix.len { yield a } } }
+}
+struct Echo {}
+impl Names for Echo {
+    fn of(self, key: str) -> Option<str> { None }
+    fn either(self, key: str, other: str) -> str { other }
+    fn each(self, prefix: str) -> Iter<str> { yield "x" }
+}
+fn found(k: usize) -> str
+needs Alloc, Names
+{
+    let key = made(k)
+    match Names.of(key) { Some(v) => v, None => "" }
+}
+fn found_of_two(k: usize, other: str) -> str
+needs Alloc, Names
+{
+    let key = made(k)
+    Names.either(key, other)
+}
+fn e0504_found_of_two(k: usize) -> str
+needs Alloc, Names
+{
+    let key = made(k)
+    Names.either("x", key)
+}
+fn made(k: usize) -> String
+needs Alloc
+{
+    "{k}"
+}
+fn found_each(k: usize, mut out: Vec<str>)
+needs Alloc, Names
+{
+    let key = made(k)
+    var seen: Vec<str> = []
+    for x in Names.each(key) { seen.push(x) }
+    let other = move key
+    out.clear()
+    let _ = seen.pop()
+}
+fn e0502_of_a_handler_that_ends(k: usize) -> usize
+needs Alloc
+{
+    var text = made(k)
+    var last = ""
+    {
+        provide Names = Held { all: [text], first: text }
+        last = found(k)
+    }
+    text.clear()
+    last.len
+}
+service One {
+    fn of(key: str) -> str from self
+}
+struct E0504Key {}
+impl One for E0504Key {
+    fn of(self, key: str) -> str { key }
+}
+struct Said { it: str }
+impl One for Said {
+    fn of(self, key: str) -> str from self { self.it }
+}

@@ -215,6 +215,7 @@ impl Parser {
                     name: Name { symbol, span: start },
                     mode: Read,
                     declared: p.type_called(symbol, start),
+                    origins: List.empty(),
                     default: ExprId.none()
                 })
                 return
@@ -228,12 +229,19 @@ impl Parser {
             if name.symbol == USER && !p.at(Colon) {
                 carrier = Some(name.span)
                 let declared = p.type_called(USER, name.span)
-                p.params.push(Param { name: shown, mode, declared, default: ExprId.none() })
+                p.params.push(Param {
+                    name: shown,
+                    mode,
+                    declared,
+                    origins: List.empty(),
+                    default: ExprId.none()
+                })
                 return
             }
             p.expect_token(Colon)?
             let is_of_c = p.at_word(FOREIGN)
             let declared = p.type_node()?
+            let origins = if is_out { List.empty() } else { p.origins()? }
             if p.ast.types.at(declared).kind is Function { params, .. } && !is_of_c {
                 let params = p.ast.fn_type_params.of(params)
                 if !params.iter().any(|q| p.is_named(q.kind, USER)) {
@@ -247,11 +255,17 @@ impl Parser {
                     )?
                 }
                 callback = Some(name.span)
-                p.params.push(Param { name: shown, mode, declared, default: ExprId.none() })
+                p.params.push(Param {
+                    name: shown,
+                    mode,
+                    declared,
+                    origins,
+                    default: ExprId.none()
+                })
                 return
             }
             let default = if p.eat(Eq) { p.expr()? } else { ExprId.none() }
-            p.params.push(Param { name: shown, mode, declared, default })
+            p.params.push(Param { name: shown, mode, declared, origins, default })
         })?
         if carrier is Some(at) && callback == None {
             self.wrong(17, at, "`user` is the pointer that C passes on to a callback")?
@@ -264,13 +278,17 @@ impl Parser {
             generics,
             params: self.ast.params.commit(mut self.params, from),
             result: TypeId.none(),
+            origins: List.empty(),
             services: List.empty(),
             errors: List.empty(),
             conditions: List.empty(),
             promises: List.empty(),
             body: ExprId.none()
         }
-        if self.eat(Arrow) { f.result = self.type_node()? }
+        if self.eat(Arrow) {
+            f.result = self.type_node()?
+            f.origins = self.origins()?
+        }
         var errors: Vec<TypeId> = []
         var failures: Vec<ExprId> = []
         var conditions: Vec<ExprId> = []

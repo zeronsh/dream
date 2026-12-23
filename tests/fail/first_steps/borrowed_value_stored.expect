@@ -3,7 +3,7 @@ error[E0505]: this stores a view from `name` in `names`, which the caller keeps
   |
 8 |     names.list.push(name)
   |     ^^^^^^^^^^^^^^^^^^^^^
-  = the caller cannot see from the signature that the two are connected
-  = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+  = the signature has to say it: `from name` after the type of `names`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+  = try: fn remember(mut names: Names from name, name: str)
 
 1 error; `dream explain E0505` tells more

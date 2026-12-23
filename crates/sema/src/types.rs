@@ -1,5 +1,6 @@
 use crate::choices::Place;
 use crate::cx::*;
+use crate::from::Stated;
 use crate::uses::{Meaning, Reader, read_by};
 use crate::vocabulary;
 use crate::infer::{Fresh, Kind};
@@ -103,7 +104,7 @@ impl Cx<'_> {
                 self.lang_adt(self.lang.option, "Option", &[e], span, s.diags)
             }
             A::Mut(e) => Ty::mut_ref(self.inner_ty(a, env, e, s, depth)),
-            A::Fn { kind, params, ret, needs, fails } => {
+            A::Fn { kind, params, ret, from, needs, fails } => {
                 let ps: Vec<(Mode, Ty)> = a.fn_ty_params[params].iter().map(|p| (mode(p.mode), self.inner_ty(a, env, p.ty, s, depth))).collect();
                 let ret = if ret.is_some() { self.callback_result(a, env, ret, s, depth) } else { Ty::UNIT };
                 if let Some(n) = a.ty_lists[needs].first() {
@@ -117,7 +118,11 @@ impl Cx<'_> {
                     ast::FnTyKind::Once => FnKind::Once,
                     ast::FnTyKind::Owned => FnKind::Owned,
                 };
-                Ty::func(kind, &ps, ret, &[], &fails)
+                let stated: Vec<Stated> = a.fn_ty_params[params].iter().zip(0..).map(|(p, into)| Stated { into, name: p.name.sym, mode: mode(p.mode), from: p.from }).collect();
+                let known = s.diags.len();
+                let from = crate::from::clauses(a, &stated, from, false, s.diags);
+                s.diags[known..].iter_mut().for_each(|d| d.notes.push("in a type `fn(..)`, `from` speaks of the parameters of that type; brackets around it end that: `(fn() -> str) from text`".to_string()));
+                Ty::func_from(kind, &ps, ret, &[], &fails, &from)
             }
         }
     }

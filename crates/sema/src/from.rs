@@ -1,0 +1,77 @@
+use crate::cx::did_you_mean;
+use dream_ast::{self as ast, Ast, Ident};
+use dream_base::similar::Closest;
+use dream_base::{Diag, List, Span, Symbol, sym};
+use dream_thir::{Origin, DefKind, ImplOf, Mode};
+use dream_thir::{DefId, Program};
+
+pub(crate) struct Stated {
+    pub into: u32,
+    pub name: Symbol,
+    pub mode: Mode,
+    pub from: List<Ident>,
+}
+
+pub(crate) fn clauses(a: &Ast, params: &[Stated], result: List<Ident>, of_service: bool, diags: &mut Vec<Diag>) -> Vec<Origin> {
+    let result = Stated { into: Origin::RESULT, name: sym::EMPTY, mode: Mode::Mut, from: result };
+    let stated = params.iter().chain([&result]).filter(|s| !s.from.is_empty());
+    let mut out = vec![];
+    for s in stated {
+        let names = &a.idents[s.from];
+        if s.mode != Mode::Mut {
+            let d = Diag::error("E0254", names[0].span.to(names[names.len() - 1].span), format!("`{}` is not a `mut` parameter, so nothing can be stored in it", s.name));
+            diags.push(d.note("`from` tells where the views in the result or in a `mut` parameter come from"));
+            continue;
+        }
+        let mut from = 0u32;
+        let is_handler = |n: &Ident| of_service && s.into == Origin::RESULT && n.sym == sym::SELF_VALUE;
+        for (i, n) in names.iter().enumerate() {
+            match params.iter().find(|p| p.name == n.sym) {
+                Some(p) if p.into == s.into => diags.push(Diag::error("E0254", n.span, format!("`{}` always keeps what it holds, `from` lists the other parameters", n.sym))),
+                Some(p) if p.into as usize >= Origin::MOST => {}
+                Some(p) if from >> p.into & 1 != 0 => diags.push(Diag::error("E0254", n.span, format!("`{}` is listed twice", n.sym))),
+                Some(p) => from |= 1 << p.into,
+                None if is_handler(n) => {
+                    if names[..i].iter().any(is_handler) {
+                        diags.push(Diag::error("E0254", n.span, "`self` is listed twice"));
+                    }
+                }
+                None => {
+                    let mut near = Closest::new(n.sym.as_str());
+                    params.iter().for_each(|p| near.offer(p.name));
+                    let d = Diag::error("E0254", n.span, format!("there is no parameter `{}`", n.sym));
+                    let d = if n.sym == sym::SELF_VALUE { d.note("only a method can name `self`, and the result of a function of a service, where it is the handler") } else { d };
+                    diags.push(did_you_mean(d, near.get()));
+                }
+            }
+        }
+        if from != 0 || names.iter().any(is_handler) {
+            out.push(Origin { into: s.into, from });
+        }
+    }
+    out.sort_unstable();
+    out
+}
+
+pub(crate) fn sink_at(a: &Ast, after: Span, from: List<Ident>) -> Span {
+    let end = Span::new(after.hi, after.hi);
+    let Some(last) = a.idents[from].last() else { return end };
+    let at = a.tokens.partition_point(|t| t.lo < last.span.lo);
+    let closed = a.idents[from].len() > 1 || at > 0 && a.tokens.get(at - 1).is_some_and(|t| t.kind == ast::TokenKind::LParen);
+    let close = a.tokens.iter().skip(at + 1).find(|t| t.kind == ast::TokenKind::RParen).filter(|_| closed);
+    end.to(close.map_or(last.span, |t| t.span()))
+}
+
+pub(crate) fn declared(p: &Program, d: DefId) -> Option<(DefId, bool)> {
+    let i = p.impls.get(&p.defs[d].parent).filter(|_| p.defs[d].kind == DefKind::Fn)?;
+    let (methods, is_service) = match i.of {
+        ImplOf::Trait(t) => (&p.traits.get(&t.def)?.methods, false),
+        ImplOf::Service(s, _) => (&p.services.get(&s)?.methods, true),
+        ImplOf::Inherent => return None,
+    };
+    methods.iter().find(|m| m.0 == p.defs[d].name).map(|m| (m.1, is_service))
+}
+
+pub(crate) fn of_handler(c: &Origin) -> Origin {
+    if c.into == Origin::RESULT { Origin { into: c.into, from: c.from << 1 | 1 } } else { Origin { into: c.into + 1, from: c.from << 1 } }
+}

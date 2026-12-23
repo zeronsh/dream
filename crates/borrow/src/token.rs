@@ -30,6 +30,7 @@ pub struct Event {
     pub span: Span,
     pub token: u32,
     pub callee: DefId,
+    pub in_content: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]

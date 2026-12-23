@@ -185,6 +185,15 @@ impl<'a> Checker<'a> {
         let d = self.remedy(ev, d);
         self.report(d);
     }
+    pub fn report_moved_with_view(&mut self, moved: &Place, token: u32, span: Span) {
+        let name = self.place_text(moved);
+        let d = Diag::error("E0502", span, format!("`{name}` points into itself, so it cannot move"));
+        let d = match self.s.tokens.all[token as usize] {
+            Token::Loan { site, .. } if !site.is_none() => d.label(site, "this view of it is stored in it"),
+            _ => d,
+        };
+        self.report(d.note("keep the owner and what points into it in two variables, or store positions instead of views"));
+    }
     pub fn report_operand(&mut self, op: &Operand) {
         let ev = self.events[op.poison as usize];
         let span = self.span(op.expr);
@@ -236,13 +245,16 @@ impl<'a> Checker<'a> {
         let _ = call;
         self.report(d);
     }
-    pub fn result_span(&self, mut e: ExprId) -> Span {
+    pub fn result_span(&self, e: ExprId) -> Span {
+        self.span(self.value_of(e))
+    }
+    fn value_of(&self, mut e: ExprId) -> ExprId {
         while let ExprKind::Block { tail, .. } | ExprKind::Coerce(_, tail) = self.b.exprs[e].kind
             && tail.is_some()
         {
             e = tail;
         }
-        self.span(e)
+        e
     }
     pub fn report_kept(&mut self, t: u32, span: Span) {
         let (from, at) = match self.s.tokens.all[t as usize] {
@@ -261,7 +273,42 @@ impl<'a> Checker<'a> {
         }
         self.report(d.note("a type with a pointer in it owns its memory or shares that of the region: nothing would stop its user from keeping it longer than the loan").note("keep a view (`view T`, `[T]`) instead of the pointer, or take the memory from `Alloc`"));
     }
+    pub fn report_error_escape(&mut self, t: u32, e: ExprId) {
+        let known = self.diags.len();
+        self.report_escape(t, self.result_span(e), "the error");
+        if let Token::Loan { .. } = self.s.tokens.all[t as usize]
+            && let Some(way) = self.owned_field(e)
+            && let [d] = &mut self.diags[known..]
+        {
+            d.notes = vec![way];
+        }
+    }
+    fn owned_field(&self, e: ExprId) -> Option<String> {
+        let e = self.value_of(e);
+        let TyKind::Adt(d, _) = self.ty(e).kind() else { return None };
+        let adt = self.p.adts.get(&d)?;
+        let owned = |t: Ty| match t.kind() {
+            TyKind::Str => Some(("String".to_string(), ".to_string()")),
+            TyKind::Slice(t) => Some((format!("Vec<{}>", self.p.ty_str(t)), ".to_vec()")),
+            _ => None,
+        };
+        let (variant, field) = match self.b.exprs[e].kind {
+            ExprKind::Adt { variant, fields, .. } => {
+                let given = &self.b.field_inits[fields];
+                let f = given.iter().find(|f| !self.is_constant(self.value_of(f.value)) && owned(adt.variants[variant as usize].fields[f.field as usize].ty).is_some())?;
+                (&adt.variants[variant as usize], f.field as usize)
+            }
+            _ => adt.variants.iter().find_map(|v| Some((v, v.fields.iter().position(|f| owned(f.ty).is_some())?)))?,
+        };
+        let (ty, copy) = owned(variant.fields[field].ty)?;
+        let place = if variant.tuple { format!("`{}({ty})`", variant.name) } else { format!("`{}: {ty}` in `{}`", variant.fields[field].name, variant.name) };
+        Some(format!("an error outlives the function, so it owns what it tells: declare {place} and fill it with a copy (`{copy}`)"))
+    }
     pub fn report_escape(&mut self, t: u32, span: Span, what: &str) {
+        let is_unlisted = |s: u32| self.source_of(t).is_some_and(|i| s >> i & 1 == 0);
+        if what == "the result" && self.flow.and_then(|f| f.sources(Origin::RESULT)).is_some_and(is_unlisted) {
+            return self.report_unlisted_result(t, span);
+        }
         let d = match self.s.tokens.all[t as usize] {
             Token::Loan { root, path, site, .. } => {
                 let owner = self.path_text(root, path);
@@ -343,10 +390,69 @@ impl<'a> Checker<'a> {
         let d = match self.s.tokens.all[t as usize] {
             Token::Region { handler } if self.ends_with_its_call(handler) => d.note(KEPT_BY_C),
             Token::Region { handler } => d.label(self.b.locals[handler].span, "freed when this block ends").note(format!("fill `{name}` outside the `provide` block, or build a local value and copy the result")),
-            _ => d.note("the caller cannot see from the signature that the two are connected").note("store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter"),
+            _ => match self.source_of(t).filter(|_| self.param_index(l).is_some()) {
+                Some(i) => self.say_from(d, self.param_index(l).unwrap_or(0) as u32, i),
+                None => d.note("the caller cannot see from the signature that the two are connected").note("store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter"),
+            },
         };
-        self.report(d);
+        self.report_unannounced(d, self.param_index(l).map_or(Origin::RESULT, |i| i as u32), t);
     }
+    fn source_of(&self, t: u32) -> Option<usize> {
+        let l = match self.s.tokens.all[t as usize] {
+            Token::Param { local, .. } => local,
+            Token::Loan { root, .. } if self.is_body_local(root) && self.kind_of(root) != Some(LocalKind::Param(Mode::Move)) => LocalId(root),
+            _ => return None,
+        };
+        self.param_index(l).filter(|i| *i < Origin::MOST)
+    }
+    fn say_from(&self, d: Diag, into: u32, source: usize) -> Diag {
+        let name = |i: usize| self.root_text(self.b.params[i].0);
+        let what = if into == Origin::RESULT { "the result".to_string() } else { format!("`{}`", name(into as usize)) };
+        let copy = "store an owned copy (`.to_string()`, `.clone()`) or an index";
+        if self.checks_contract {
+            return d.note(format!("the declaration of the method has to say that {what} may hold views of it: `from {}`; otherwise {copy}", name(source)));
+        }
+        d.note(format!("the signature has to say it: `from {}` after the type of {what}; otherwise {copy}", name(source)))
+    }
+    fn report_unannounced(&mut self, d: Diag, into: u32, t: u32) {
+        let known = self.diags.len();
+        self.report(d);
+        if self.diags.len() > known && self.source_of(t).is_some() && !self.checks_contract {
+            self.unannounced.push((known, into));
+        }
+    }
+    pub fn report_unlisted_result(&mut self, t: u32, span: Span) {
+        let Some(source) = self.source_of(t) else { return };
+        let name = self.root_text(self.b.params[source].0);
+        let d = Diag::error("E0504", span, format!("the result holds a view from `{name}`, which `from` does not list"));
+        let d = self.say_from(d, Origin::RESULT, source);
+        self.report_unannounced(d, Origin::RESULT, t);
+    }
+    pub fn report_wide_callback(&mut self, given: ExprId, into: u32, sources: u32) {
+        let nth = |i: usize| ["first", "second", "third", "fourth", "fifth", "sixth"].get(i).map_or(format!("argument {}", i + 1), |n| format!("{n} argument"));
+        let from = flow::bits(sources as u64).map(|i| format!("its {}", nth(i))).collect::<Vec<_>>().join(" and ");
+        let (code, what) = if into == Origin::RESULT { ("E0504", "return".to_string()) } else { ("E0505", format!("store in its {}", nth(into as usize))) };
+        let d = Diag::error(code, self.span(given), format!("this callback may {what} a view of {from}, which the type it is used as does not say"));
+        self.report(d.note("the type says it with `from`: `fn(line: str, mut out: Vec<str> from line)`"));
+    }
+    fn clause(&self, sources: u32) -> String {
+        let names: Vec<String> = self.b.params.iter().take(Origin::MOST).enumerate().filter(|(i, _)| sources >> i & 1 != 0).map(|(_, l)| self.b.locals[*l].name.to_string()).collect();
+        match &names[..] {
+            [] => String::new(),
+            [one] => format!(" from {one}"),
+            _ => format!(" from ({})", names.join(", ")),
+        }
+    }
+    pub fn announce(&mut self) {
+        for (k, into) in std::mem::take(&mut self.unannounced) {
+            let Some(at) = self.b.sinks.iter().find(|s| s.into == into).map(|s| s.at) else { continue };
+            let own = if into == Origin::RESULT { 0 } else { 1 << into };
+            let sources = self.flow.and_then(|f| f.sources(into)).unwrap_or(0) | Origin::of(&self.stored, into).unwrap_or(0) & !own;
+            let text = self.clause(sources);
+            self.diags[k].fix.push((at, text));
+        }
+    }
+
     fn is_constant(&self, e: ExprId) -> bool {
         e.is_some()
             && match self.b.exprs[e].kind {
@@ -693,10 +799,31 @@ impl<'a> Checker<'a> {
         })
     }
 
+    fn warn_wide_clauses(&mut self) {
+        let in_interface = matches!(self.p.defs[self.p.defs[self.def].parent].kind, DefKind::Trait | DefKind::Service);
+        if self.checks_contract || in_interface || self.b.exprs.raw.iter().any(|x| matches!(x.ty.kind(), TyKind::Ptr(_) | TyKind::Error)) {
+            return;
+        }
+        for o in self.sig.map_or(&[][..], |s| &s.from) {
+            let used = Origin::of(&self.stored, o.into).unwrap_or(0) & o.from;
+            let wide = o.from & !used;
+            let Some(at) = self.b.sinks.iter().find(|s| s.into == o.into).map(|s| s.at).filter(|_| wide != 0) else { continue };
+            if o.into == Origin::RESULT && used == 0 {
+                continue;
+            }
+            let name = |i: usize| self.root_text(self.b.params[i].0);
+            let extra = flow::bits(wide as u64).map(|i| format!("`{}`", name(i))).collect::<Vec<_>>().join(" and ");
+            let what = if o.into == Origin::RESULT { "the result never holds".to_string() } else { format!("nothing stores in `{}`", name(o.into as usize)) };
+            let d = Diag::warning("W0523", Span::new(at.lo + 1, at.hi), format!("{what} a view of {extra}")).note("callers have to keep what `from` lists unchanged as long as they use the result");
+            self.report(d.replace(at, self.clause(used)));
+        }
+    }
     pub fn warn_unused(&mut self) {
         if self.diags.iter().any(Diag::is_error) {
             return;
         }
+        self.reach = true;
+        self.warn_wide_clauses();
         self.reach = true;
         let mut raw = None;
         let in_interface = matches!(self.p.defs[self.p.defs[self.def].parent].kind, DefKind::Trait | DefKind::Service);

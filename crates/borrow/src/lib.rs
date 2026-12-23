@@ -188,6 +188,7 @@ fn check_body(p: &Program, flows: &Flows<'_>, s: &mut Shared, def: DefId, b: &Bo
         let v = c.expr(value);
         c.leave_fn(v, value, false);
     }
+    c.announce();
     c.warn_unused();
     Outcome { diags: std::mem::take(&mut c.diags), moves: std::mem::take(&mut c.moves), generator: pin::Generator { pinned: c.pinned, closes: c.closes }, skipped: c.skipped }
 }

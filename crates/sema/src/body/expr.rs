@@ -1555,14 +1555,14 @@ impl<'a> Fcx<'a> {
         let v = self.fallible(value, want);
         let t = self.shallow_ty(v);
         if let Some(set) = self.fails_of(v) {
-            let (arms, ty) = self.arms(arms, set, pat::By::Value, want, Some(v));
+            let (arms, ty) = self.arms(arms, set, pat::By::Value, want, Some(v), false);
             self.coverage.push(Coverage { kind: CoverKind::Arms(arms), span, ty: set });
             return self.push(ExprKind::Catch { value: v, arms }, ty, span);
         }
         if self.is_lang(t, self.cx.lang.result) {
             let TyKind::Adt(_, args) = t.kind() else { unreachable!() };
             let value = self.push(ExprKind::Error, args[0], span);
-            let (arms, ty) = self.arms(arms, args[1], pat::By::Value, want, Some(value));
+            let (arms, ty) = self.arms(arms, args[1], pat::By::Value, want, Some(value), false);
             self.coverage.push(Coverage { kind: CoverKind::Arms(arms), span, ty: args[1] });
             return self.push(ExprKind::CatchResult { value: v, arms }, ty, span);
         }

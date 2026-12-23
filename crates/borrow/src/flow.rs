@@ -100,11 +100,30 @@ pub struct Flow {
     pub places_as_views: bool,
     pub refs: u32,
     pub unnamed: u32,
+    pub from: Vec<Origin>,
+}
+impl Flow {
+    pub fn sources(&self, into: u32) -> Option<u32> {
+        Origin::of(&self.from, into)
+    }
+    pub fn views_from(&self, into: u32) -> u32 {
+        let sink = match self.params.get(into as usize) {
+            Some(p) => *p,
+            None if self.item != [0; 3] => self.item,
+            None => self.result,
+        };
+        (0..self.params.len().min(MAX_PARAMS)).filter(|i| (sink[TOP] | sink[DEEP]) & sources_of(1 << i) != 0).fold(0, |a, i| a | 1 << i)
+    }
 }
 #[derive(Clone, Debug)]
 pub struct Callback {
     pub params: Vec<Argument>,
     pub body: Box<Flow>,
+}
+impl Callback {
+    pub fn open(&self) -> u32 {
+        self.params.iter().enumerate().take(MAX_PARAMS).filter(|(_, q)| q.explicit & VIEWS == 0).fold(0, |a, (i, _)| a | 1 << i)
+    }
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Argument {
@@ -140,6 +159,7 @@ struct Signature<'a> {
     allocates: bool,
     keeps: bool,
     services: &'a [Ty],
+    from: Vec<Origin>,
 }
 
 pub struct Builder<'a> {
@@ -310,6 +330,9 @@ impl Builder<'_> {
             }
         }
         cx.producers.push(Producer { makes, from: Need { ambient: true, ..Need::default() } });
+        for sig in sv.methods.iter().filter_map(|(_, m)| self.p.fns.get(m)) {
+            self.producers_of_filled(cx, sig, args);
+        }
     }
     fn producers_of_bound(&mut self, cx: &mut Context, b: &Bound) {
         let Some(t) = self.p.traits.get(&b.trait_.def) else { return };
@@ -325,6 +348,23 @@ impl Builder<'_> {
                 from.generics |= s.generics();
             }
             if makes & !from.generics != 0 || makes != 0 && (from.explicit || from.ambient || from.generics & !makes != 0) {
+                cx.producers.push(Producer { makes, from });
+            }
+            self.producers_of_filled(cx, sig, &args);
+        }
+    }
+
+    fn producers_of_filled(&mut self, cx: &mut Context, sig: &FnSig, args: &[Ty]) {
+        for (i, q) in sig.params.iter().enumerate().filter(|(_, q)| q.mode == Mode::Mut) {
+            let Some(set) = Origin::of(&sig.from, i as u32) else { continue };
+            let makes = self.shape(cx, q.ty.subst(args)).generics();
+            let mut from = Need::default();
+            for j in bits(set as u64) {
+                let s = self.shape(cx, sig.params[j].ty.subst(args));
+                from.explicit |= s.explicit != 0 || sig.params[j].mode != Mode::Move && !is_scalar(sig.params[j].ty);
+                from.generics |= s.generics();
+            }
+            if makes != 0 {
                 cx.producers.push(Producer { makes, from });
             }
         }
@@ -418,7 +458,7 @@ impl Builder<'_> {
         })
     }
 
-    pub fn of_fn(&mut self, sig: &FnSig, handler: Option<&FnSig>, allocates: bool) -> Flow {
+    pub fn of_fn(&mut self, sig: &FnSig, from: &[Origin], handler: Option<&FnSig>, allocates: bool) -> Flow {
         let mut params: Vec<(Mode, Ty)> = sig.params.iter().map(|q| (q.mode, q.ty)).collect();
         let gives_task = self.gives_task(sig);
         let ambient = self.ambient(&sig.needs, gives_task) | if self.needs_alloc(sig) { ALLOC } else { 0 };
@@ -428,7 +468,7 @@ impl Builder<'_> {
             kept = Some(self.ambient(&h.needs, true) & !ambient);
         }
         let hands_out = sig.needs.iter().any(|s| self.hands_out(*s));
-        let mut flow = Flow { hands_out, ..self.of_signature(&Signature { params: &params, ret: sig.ret, item: sig.generator, fails: &sig.fails, ambient, in_callback: false, handler: kept, allocates, keeps: sig.keeps, services: &sig.needs }, &sig.generics) };
+        let mut flow = Flow { hands_out, ..self.of_signature(&Signature { params: &params, ret: sig.ret, item: sig.generator, fails: &sig.fails, ambient, in_callback: false, handler: kept, allocates, keeps: sig.keeps, services: &sig.needs, from: from.iter().map(|o| if handler.is_some() && o.into == Origin::RESULT { Origin { from: o.from | 1, ..*o } } else { *o }).collect() }, &sig.generics) };
         if kept.is_none() && sig.params.len() <= MAX_PARAMS && ambient & SERVICES != 0 && !sig.needs.iter().any(|s| self.lends_owners(*s)) {
             let given = flow.callbacks.iter_mut().flatten().flat_map(|c| &mut c.params).map(|a| &mut a.from);
             let sinks = [&mut flow.result, &mut flow.error, &mut flow.item].into_iter().chain(&mut flow.params).chain(given);
@@ -437,7 +477,7 @@ impl Builder<'_> {
         flow
     }
     pub fn of_callback(&mut self, ft: &FnTy, generics: &Generics) -> Flow {
-        self.of_signature(&Signature { params: ft.params, ret: ft.ret, item: None, fails: ft.fails, ambient: 0, in_callback: true, handler: None, allocates: false, keeps: false, services: &[] }, generics)
+        self.of_signature(&Signature { params: ft.params, ret: ft.ret, item: None, fails: ft.fails, ambient: 0, in_callback: true, handler: None, allocates: false, keeps: false, services: &[], from: ft.from.to_vec() }, generics)
     }
 
     fn unable(&self, sig: &Signature, generics: &Generics, out: Ty) -> [Sources; 3] {
@@ -474,10 +514,10 @@ impl Builder<'_> {
                 Some(Callback { params: vec![Argument { explicit: 0b111, from: open }; ft.params.len()], body: Box::new(self.of_callback(ft, generics)) })
             });
             let callbacks = callbacks.collect();
-            return Flow { result: open, error: open, item: open, params: vec![open; n], callbacks, wraps: 0, fresh: !0, built: !0, hands_out: false, places_as_views: true, refs: !0, unnamed: 0 };
+            return Flow { result: open, error: open, item: open, params: vec![open; n], callbacks, wraps: 0, fresh: !0, built: !0, hands_out: false, places_as_views: true, refs: !0, unnamed: 0, from: vec![] };
         }
         if generics.params.is_empty() && sig.handler.is_none() && self.carries_nothing(sig) {
-            return Flow { result: [0; 3], error: [0; 3], item: [0; 3], params: vec![[0; 3]; n], callbacks: vec![None; n], wraps: 0, fresh: 0, built: 0, hands_out: false, places_as_views: false, refs: 0, unnamed: 0 };
+            return Flow { result: [0; 3], error: [0; 3], item: [0; 3], params: vec![[0; 3]; n], callbacks: vec![None; n], wraps: 0, fresh: 0, built: 0, hands_out: false, places_as_views: false, refs: 0, unnamed: 0, from: vec![] };
         }
         let mut cx = self.context(generics);
         let mut told = generics.bounds.iter().any(|b| crate::shared::may_reach_channels(self.p, b.trait_.def)).then(|| self.props.within(generics.bounds.clone()));
@@ -641,6 +681,22 @@ impl Builder<'_> {
             TyKind::Opaque(f, args) => sig.item.or_else(|| Some(dream_sema::resolve::normalize(self.p, self.p.opaque.get(&f)?.item.subst(args)))),
             _ => sig.item,
         };
+        for o in sig.from.iter().filter(|o| (o.into as usize) < n) {
+            let i = o.into as usize;
+            let (content, is_slice) = match sig.params[i].1.kind() {
+                TyKind::Slice(x) => (x, true),
+                _ => (sig.params[i].1, false),
+            };
+            let s = self.shape(&cx, content);
+            let unable = if s.generics() == 0 { self.unable(sig, generics, content) } else { [0; 3] };
+            let given = sources_of(o.from) & all;
+            let owned = sink(&s, None, unable, true)[OWNED] & given;
+            let taken = |slot: usize| if s.generics() != 0 || s.explicit >> slot & 1 != 0 { given & !unable[slot] } else { 0 };
+            let own = sources_of(1 << i);
+            let kept = narrowed(params[i], o.from | 1 << i);
+            let views = if is_slice { [0, taken(TOP) | taken(DEEP)] } else { [taken(TOP), taken(DEEP)] };
+            params[i] = [kept[OWNED] | owned & !own, kept[TOP] | views[0], kept[DEEP] | views[1]];
+        }
         let mut result = sink(&ret, None, if ret.explicit & VIEWS != 0 { self.unable(sig, generics, sig.ret) } else { [0; 3] }, result_shares);
         if sig.handler.is_some() && ret.generics() != 0 {
             let held = source(0, TOP) | source(0, DEEP);
@@ -652,6 +708,14 @@ impl Builder<'_> {
             let each = self.shape(&cx, t);
             item = sink(&each, None, if each.explicit & VIEWS != 0 { self.unable(sig, generics, t) } else { [0; 3] }, true);
             result = [all & REGIONS, all, item[0] | item[1] | item[2]];
+        }
+        if let Some(set) = Origin::of(&sig.from, Origin::RESULT) {
+            if item_ty.is_some() {
+                item = narrowed(item, set);
+                result[DEEP] = item[0] | item[1] | item[2];
+            } else {
+                result = narrowed(result, set);
+            }
         }
         if self.calls_handlers(sig.ret, sig.services) {
             result = result.map(|s| s | SERVICES);
@@ -672,8 +736,16 @@ impl Builder<'_> {
             }));
         }
         let wraps = shapes.iter().enumerate().fold(0, |a, (i, s)| a | (s.wraps as u32) << i);
-        Flow { result, error, item, params, callbacks, wraps, fresh: made.fresh, built: made.built, hands_out: false, places_as_views: has_view(sig.ret) || item_ty.is_some_and(has_view), refs, unnamed }
+        Flow { result, error, item, params, callbacks, wraps, fresh: made.fresh, built: made.built, hands_out: false, places_as_views: has_view(sig.ret) || item_ty.is_some_and(has_view), refs, unnamed, from: sig.from.clone() }
     }
+}
+
+pub fn sources_of(params: u32) -> Sources {
+    bits(params as u64).filter(|i| *i < MAX_PARAMS).fold(0, |a, i| a | source(i, OWNED) | source(i, TOP) | source(i, DEEP) | source(i, PLACE))
+}
+fn narrowed(sink: Sink, params: u32) -> Sink {
+    let others = sources_of(!params);
+    [sink[OWNED], sink[TOP] & !others, sink[DEEP] & !others]
 }
 
 pub fn callback_type(t: Ty, generics: &Generics) -> Option<&'static FnTy> {
@@ -844,9 +916,9 @@ impl<'p> Flows<'p> {
             let handler = is_handler.then(|| p.sig(d));
             let allocates = p.lang.items.get(&sym::ALLOC) == Some(&p.defs[contract].parent);
             let mut builder = Builder { p, props };
-            let mut flow = builder.of_fn(p.sig(contract), handler, allocates);
+            let mut flow = builder.of_fn(p.sig(contract), &p.sig(d).from, handler, allocates);
             if contract != d {
-                let own = builder.of_fn(p.sig(d), None, false);
+                let own = builder.of_fn(p.sig(d), &p.sig(d).from, None, false);
                 (flow.fresh, flow.built) = (own.fresh, own.built);
             }
             Box::new(flow)

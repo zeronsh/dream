@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 const LIST: &str = include_str!("../../../tests/promises/list");
-const PROMISES: [&str; 7] = ["never_loses", "keeps", "overlapping", "parallel", "moves", "sealed", "checked"];
+const PROMISES: [&str; 8] = ["empties", "never_loses", "keeps", "overlapping", "parallel", "moves", "sealed", "checked"];
 
 fn differences(what: &str, found: &BTreeSet<String>, listed: &BTreeSet<String>) -> String {
     let show = |all: Vec<&String>, why: &str| all.iter().map(|x| format!("{why} {x}\n")).collect::<String>();

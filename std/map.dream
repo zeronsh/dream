@@ -198,6 +198,7 @@ impl<K, V> Map<K, V> {
             change(p.peek().key, mut p.place().value)
         }
     }
+    @empties
     pub fn clear(mut self) {
         if self.mask != 0 {
             ptr_set(self.control(), EMPTY, self.mask + 1 + GROUP)
@@ -356,7 +357,7 @@ impl<K: Hash + Eq, V> Map<K, V> {
         self.place_far(hash, move key, move value)
     }
 
-    pub fn get(self, key: view K) -> Option<view V> {
+    pub fn get(self, key: view K) -> Option<view V> from self {
         match self.find(key, self.hash_of(key)) {
             Some(i) => Some(self.slot_view(i).value)
             None => None
@@ -500,6 +501,7 @@ impl<K> Set<K> {
     pub fn iter(self) -> Iter<view K> {
         for k in self.map.keys() { yield k }
     }
+    @empties
     pub fn clear(mut self) {
         self.map.clear()
     }

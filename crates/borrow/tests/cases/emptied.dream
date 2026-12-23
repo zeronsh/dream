@@ -1,0 +1,151 @@
+use std.collections.Deque
+
+fn split(line: str, mut out: Vec<str> from line)
+needs Alloc
+{
+    for i in 0..line.len { out.push(line[i..]) }
+}
+fn one_list_for_all_lines(lines: [String]) -> usize
+needs Alloc
+{
+    var line = "".to_string()
+    var fields: Vec<str> = []
+    var n = 0
+    for l in lines {
+        fields.clear()
+        line.clear()
+        line.push_str(l)
+        split(line, mut fields)
+        n += fields.len
+    }
+    n
+}
+fn cleared_after_the_change(lines: [String]) -> usize
+needs Alloc
+{
+    var line = "".to_string()
+    var fields: Vec<str> = []
+    var n = 0
+    for l in lines {
+        line.clear()
+        line.push_str(l)
+        fields.clear()
+        split(line, mut fields)
+        n += fields.len
+    }
+    n
+}
+fn cleared_param(line: str, mut out: Vec<str> from line)
+needs Alloc
+{
+    out.clear()
+    split(line, mut out)
+}
+fn e0502_not_cleared(lines: [String])
+needs Alloc
+{
+    var line = "".to_string()
+    var fields: Vec<str> = []
+    for l in lines {
+        line.clear()
+        line.push_str(l)
+        split(line, mut fields)
+    }
+}
+fn e0502_cleared_in_one_branch(c: bool)
+needs Alloc
+{
+    var line = "ab".to_string()
+    var fields: Vec<str> = []
+    split(line, mut fields)
+    if c { fields.clear() }
+    line.clear()
+    fields.push("x")
+}
+fn e0502_filled_after_clear()
+needs Alloc
+{
+    var line = "ab".to_string()
+    var fields: Vec<str> = []
+    split(line, mut fields)
+    fields.clear()
+    split(line, mut fields)
+    line.clear()
+    fields.push("x")
+}
+fn e0502_cleared_part()
+needs Alloc
+{
+    var line = "ab".to_string()
+    var lists: Vec<Vec<str>> = [[], []]
+    split(line, mut lists[0])
+    lists[1].clear()
+    line.clear()
+    lists.push([])
+}
+fn e0502_memory_of_an_arena()
+needs Alloc
+{
+    var fields: Vec<str> = []
+    if true {
+        provide Alloc = Arena {}
+        var own: Vec<str> = ["x"]
+        fields = move own
+    }
+    fields.clear()
+}
+fn e0502_memory_of_an_arena_and_a_view()
+needs Alloc
+{
+    var line = "ab".to_string()
+    var fields: Vec<str> = []
+    if true {
+        provide Alloc = Arena {}
+        var own: Vec<str> = []
+        split(line, mut own)
+        fields = move own
+        line.clear()
+    }
+    fields.clear()
+}
+fn e0502_cleared_in_a_closure()
+needs Alloc
+{
+    var line = "ab".to_string()
+    var fields: Vec<str> = []
+    split(line, mut fields)
+    let forget = || fields.clear()
+    line.clear()
+    forget()
+    fields.push("x")
+}
+fn e0502_copied_before_clear()
+needs Alloc
+{
+    var line = "ab".to_string()
+    var fields: Vec<str> = []
+    split(line, mut fields)
+    let first = fields[0]
+    fields.clear()
+    line.clear()
+    first.len
+}
+fn maps_and_queues()
+needs Alloc
+{
+    var line = "ab".to_string()
+    var counts: Map<str, usize> = Map.new()
+    var seen: Set<str> = Set.new()
+    var next: Deque<str> = Deque.new()
+    counts.insert(line[..], 1)
+    seen.insert(line[..])
+    next.push_back(line[..])
+    line.clear()
+    counts.clear()
+    seen.clear()
+    next.clear()
+    line.push_str("b")
+    counts.insert("x", 1)
+    seen.insert("x")
+    next.push_back("x")
+}

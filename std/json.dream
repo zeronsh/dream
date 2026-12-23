@@ -788,7 +788,7 @@ impl Value {
             _ => None
         }
     }
-    pub fn get(self, name: str) -> Option<view Value> {
+    pub fn get(self, name: str) -> Option<view Value> from self {
         if self is Object(fields) {
             for (key, value) in fields {
                 if key == name { return Some(value) }

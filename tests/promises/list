@@ -107,6 +107,10 @@ checked std.vec.Vec<T>.insert_all by tests/promises/broken_requirements.dream
 checked std.vec.Vec<T>.remove by tests/promises/broken_requirements.dream
 checked std.vec.Vec<T>.split_off by tests/promises/broken_requirements.dream
 checked std.vec.Vec<T>.swap_remove by tests/promises/broken_requirements.dream
+empties std.collections.Deque<T>.clear by tests/run/promises/what_clear_forgets.dream
+empties std.map.Map<K, V>.clear by tests/run/promises/what_clear_forgets.dream
+empties std.map.Set<K>.clear by tests/run/promises/what_clear_forgets.dream
+empties std.vec.Vec<T>.clear by tests/run/promises/what_clear_forgets.dream
 hidden_type std.task.Task.E by tests/run/promises/linear_values_come_out_once.dream
 hidden_type std.task.Task.T by tests/run/promises/linear_values_come_out_once.dream
 keeps std.task.Io.spawn by tests/run/promises/linear_values_come_out_once.dream, tests/run/closures_inside_closures.dream

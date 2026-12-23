@@ -74,6 +74,21 @@ fn programs_use_libraries_of_c() {
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
+fn tests_of_a_program_beside_a_library_run_and_fail_one_by_one() {
+    let text = "@trusted\n\nuse std.c.Foreign\n\nforeign \"c\" {\n    fn abs(x: i32) -> i32\n}\n\nfn main() {}\n\ntest \"right\" { expect abs(-4) == 4 }\n\ntest \"wrong\" { expect abs(-4) == 5 }\n\ntest \"stops\" {\n    if abs(-4) == 4 { panic(\"it stopped\") }\n}\n\ntest \"right again\" { expect abs(7) == 7 }\n";
+    par_map(MODES.len(), 1, |i| {
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("foreign").join(format!("tested-{i}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.dream"), text).unwrap();
+        let o = dream(&dir, &[&["test", "--accept-assume"], MODES[i], &["a.dream"]].concat());
+        let said = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        assert!(o.status.code() == Some(1) && ["FAILED wrong", "FAILED stops", "it stopped", "2 passed, 2 failed"].iter().all(|w| said.contains(w)), "{:?} {said}", MODES[i]);
+    });
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
 fn c_and_rust_use_a_library_of_dream() {
     if !has("cc") {
         return;

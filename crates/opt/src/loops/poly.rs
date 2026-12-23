@@ -158,6 +158,9 @@ impl Poly {
     pub fn sub(&self, o: &Poly) -> Option<Poly> {
         self.add_scaled(o, -1)
     }
+    pub fn beyond(&self, o: &Poly) -> Option<i64> {
+        (self.terms() == o.terms()).then(|| self.c.wrapping_sub(o.c))
+    }
     pub fn plus(&self, c: i64) -> Poly {
         let mut r = *self;
         r.c = r.c.wrapping_add(c);

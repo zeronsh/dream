@@ -256,8 +256,7 @@ error[E0505]: this stores a view from `outer` in `inner`, which the caller keeps
     |
 201 |     inner.send(move q)?
     |     ^^^^^^^^^^^^^^^^^^
-    = the caller cannot see from the signature that the two are connected
-    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+    = the signature has to say it: `from outer` after the type of `inner`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
 
 error[E0519]: this puts memory into `outer` that is not from the `Alloc` it was made with
    --> tests/fail/answers_between_allocs.dream:210:10

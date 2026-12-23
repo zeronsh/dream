@@ -522,6 +522,10 @@ pub fn scan(
         }
         i += 32
     }
+    if i < bytes.len && bytes.len >= 32 {
+        let last = simd_mask(wide(simd_load<u8, 32>(p.add(bytes.len - 32))))
+        return min(i + ctz(last >> (32 - (bytes.len - i)) as u32) as usize, bytes.len)
+    }
     while i < bytes.len
         invariant i <= bytes.len
     {
@@ -559,5 +563,16 @@ test "scanning" {
                 if from <= n { n } else { 100 }
         }
         bytes[n] = b'a'
+    }
+    for len in 0..70usize {
+        for n in 0..=len {
+            bytes[n] = b'x'
+            for from in 0..=len {
+                let wanted: Simd<u8, 32> = Simd.splat(b'x')
+                expect scan(bytes[..len], from, |v| v.lanes_eq(wanted), |b| b == b'x') ==
+                    if from <= n { n } else { len }
+            }
+            bytes[n] = b'a'
+        }
     }
 }

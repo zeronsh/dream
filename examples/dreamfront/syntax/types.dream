@@ -1,7 +1,7 @@
 use arena.List
 use diag.{Diag, Report}
 use source.Span
-use symbol.{FOREIGN, Names, ONCE, PTR, UNDERSCORE, VIEW}
+use symbol.{COMES_FROM, EMPTY, FOREIGN, Names, ONCE, PTR, UNDERSCORE, VIEW}
 use syntax.ast.{
     Calls, FnTypeParam, Function, GenericArg, Name, Path, Segment, TypeId, TypeKind, TypeNode
 }
@@ -105,15 +105,18 @@ impl Parser {
         self.expect_token(KwFn)?
         var params: Vec<FnTypeParam> = []
         self.delimited(LParen, false, |mut p| {
+            var mode = p.mode()
+            var name = Name { symbol: EMPTY, span: p.cur.span() }
             if p.at(Ident) && p.next_kind() == Colon {
+                name = p.ident()?
                 p.bump()
-                p.bump()
+                if mode == Read { mode = p.mode() }
             }
-            let mode = p.mode()
-            params.push(FnTypeParam { mode, kind: p.type_node()? })
+            params.push(FnTypeParam { name, mode, kind: p.type_node()?, origins: p.origins()? })
         })?
         let params = self.ast.fn_type_params.add(params)
         let result = if self.eat(Arrow) { self.type_node()? } else { TypeId.none() }
+        let origins = if result.is_none() { List.empty() } else { self.origins()? }
         var services: List<TypeId> = List.empty()
         var errors: List<TypeId> = List.empty()
         while !self.line_break() {
@@ -125,7 +128,26 @@ impl Parser {
                 break
             }
         }
-        Function { calls, params, result, services, errors }
+        Function { calls, params, result, origins, services, errors }
+    }
+    pub fn origins(mut self) -> List<Name>
+        needs Alloc, Names, Report
+        fails Syntax
+    {
+        let next = self.next_kind()
+        if !self.at_word(COMES_FROM) || next != Ident && next != LParen { return List.empty() }
+        self.bump()
+        var names: Vec<Name> = []
+        if self.at(LParen) {
+            if self.next_kind() == RParen {
+                self.bump()
+                self.unexpected("the name of a parameter")?
+            }
+            self.delimited(LParen, false, |mut p| names.push(p.ident()?))?
+        } else {
+            names.push(self.ident()?)
+        }
+        self.ast.names.add(names)
     }
     pub fn type_list(mut self) -> List<TypeId>
         needs Alloc, Names, Report

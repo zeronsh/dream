@@ -139,6 +139,39 @@ fn words_of_foreign_blocks_are_keywords_only_there() {
 }
 
 #[test]
+fn where_views_come_from() {
+    check(
+        "fn f(self, a: str, mut o: S from (self, a)) -> str from a { let g = |l: str, mut o: S from l| from }",
+        "
+        fn keyword
+        f function+declaration
+        self self
+        a parameter+declaration
+        str primitive
+        mut keyword
+        o parameter+declaration+mutable
+        S type
+        from keyword
+        self self
+        a parameter
+        str primitive
+        from keyword
+        a parameter
+        let keyword
+        g variable+declaration
+        l parameter+declaration
+        str primitive
+        mut keyword
+        o parameter+declaration+mutable
+        S type
+        from keyword
+        l parameter
+        from variable
+        ",
+    );
+}
+
+#[test]
 fn printing() {
     let text = "fn f(mut a: i32) { \"<{a}>\" /* 1\n2 */ }\n";
     let found = pieces(text);

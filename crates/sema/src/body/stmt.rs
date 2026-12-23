@@ -28,6 +28,7 @@ impl<'a> Fcx<'a> {
         let mark = self.undo.len();
         let services = self.services.len();
         let scope = self.scope;
+        let lends = std::mem::take(&mut self.lends);
         if let Some(s) = self.block_scopes.get(&e) {
             self.scope = *s;
         }
@@ -48,6 +49,7 @@ impl<'a> Fcx<'a> {
             } else if exact {
                 end = self.expr_to(tail, want);
             } else {
+                self.lends = lends && self.chooses(tail);
                 end = self.expr(tail, want);
             }
             t = self.shallow_ty(end);
@@ -277,13 +279,14 @@ impl<'a> Fcx<'a> {
 
     pub fn if_expr(&mut self, cond: ast::ExprId, then: ast::ExprId, els: ast::ExprId, want: Ty, span: Span) -> ExprId {
         let mark = self.undo.len();
+        let lends = std::mem::take(&mut self.lends);
         let c = self.cond(cond);
         if els.is_none() {
             let t = self.discard(then);
             self.unbind(mark);
             return self.push(ExprKind::If { cond: c, then: t, els: ExprId::NONE }, Ty::UNIT, span);
         }
-        let mut j = Join::new(self, want);
+        let mut j = Join::new(self, want, lends);
         let a = j.add(self, then);
         self.unbind(mark);
         let b = j.add(self, els);
@@ -293,20 +296,21 @@ impl<'a> Fcx<'a> {
     }
 
     pub fn match_expr(&mut self, scrut: ast::ExprId, mode: ast::Mode, arms: List<ast::Arm>, want: Ty, span: Span) -> ExprId {
+        let lends = std::mem::take(&mut self.lends);
         let mode = if self.is_handed_over(scrut) { Mode::Move } else { crate::types::mode(mode) };
         let v = if mode == Mode::Read { self.matched(scrut) } else { self.expr(scrut, NO) };
         self.settle();
         let t = self.shallow_ty(v);
         let by = self.scrutinee(v, mode);
-        let (arms, mut ty) = self.arms(arms, t, by, want, None);
+        let (arms, mut ty) = self.arms(arms, t, by, want, None, lends);
         if t == Ty::NEVER {
             ty = Ty::NEVER;
         }
         self.coverage.push(Coverage { kind: CoverKind::Arms(arms), span: self.span_of(v), ty: t });
         self.push(ExprKind::Match { scrut: v, mode, arms }, ty, span)
     }
-    pub fn arms(&mut self, arms: List<ast::Arm>, t: Ty, by: pat::By, want: Ty, first: Option<ExprId>) -> (List<Arm>, Ty) {
-        let mut j = Join::new(self, want);
+    pub fn arms(&mut self, arms: List<ast::Arm>, t: Ty, by: pat::By, want: Ty, first: Option<ExprId>, lends: bool) -> (List<Arm>, Ty) {
+        let mut j = Join::new(self, want, lends);
         if let Some(v) = first {
             let t = self.shallow_ty(v);
             if want == NO || self.s.infer.shallow(want) != Ty::UNIT {
@@ -530,10 +534,12 @@ impl<'a> Fcx<'a> {
 pub struct Join {
     ty: Ty,
     fixed: bool,
+    lends: bool,
 }
 impl Join {
-    pub fn new(f: &Fcx, want: Ty) -> Join {
-        if want != NO && !f.s.infer.is_open(want) { Join { ty: want, fixed: true } } else { Join { ty: NO, fixed: false } }
+    pub fn new(f: &Fcx, want: Ty, lends: bool) -> Join {
+        let fixed = want != NO && !f.s.infer.is_open(want);
+        Join { ty: if fixed { want } else { NO }, fixed, lends: lends && fixed && !f.is_copy(want) }
     }
     pub fn start(&mut self, f: &Fcx, t: Ty) {
         if !self.fixed && t != Ty::NEVER {
@@ -544,7 +550,7 @@ impl Join {
         if self.ty != NO && f.s.infer.shallow(self.ty) == Ty::UNIT {
             return f.discard(e);
         }
-        let v = if self.ty == NO { f.expr(e, NO) } else { f.arm_to(e, self.ty) };
+        let v = if self.lends { f.lent_to(e, self.ty) } else if self.ty == NO { f.expr(e, NO) } else { f.arm_to(e, self.ty) };
         let t = f.shallow_ty(v);
         if self.ty == NO && t != Ty::NEVER {
             self.ty = t;
@@ -556,7 +562,7 @@ impl Join {
             return Ty::NEVER;
         }
         for i in ids.iter_mut() {
-            *i = f.coerce(*i, self.ty);
+            *i = if self.lends { f.read_as(*i, self.ty) } else { f.coerce(*i, self.ty) };
         }
         self.ty
     }

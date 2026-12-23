@@ -264,6 +264,7 @@ impl Scan<'_> {
             if self.kind() == Colon {
                 self.i += 1;
                 part.ty = self.part(|p| p.ty().is_ok());
+                self.part(|p| p.from_clause().is_ok());
             }
             if self.kind() == Eq {
                 self.i += 1;
@@ -277,6 +278,7 @@ impl Scan<'_> {
         if self.kind() == Arrow {
             self.i += 1;
             p.result = self.part(|p| p.ty().is_ok());
+            self.part(|p| p.from_clause().is_ok());
         }
         p.head_end = self.i;
         while self.i < self.end {

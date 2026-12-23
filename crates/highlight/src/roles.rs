@@ -25,6 +25,7 @@ impl<'a> Roles<'a> {
         r.items();
         r.stmts();
         r.contracts();
+        r.origins();
         r.name_kinds();
         r.scopes();
         for (i, t) in ast.tokens.iter().enumerate().filter(|(_, t)| t.kind == TokenKind::Ident) {
@@ -93,6 +94,18 @@ impl<'a> Roles<'a> {
                     _ => &mut self.named.traits,
                 };
                 named.insert(last.name.sym);
+            }
+        }
+    }
+
+    fn origins(&mut self) {
+        for from in self.ast.origins() {
+            let names = &self.ast.idents[from];
+            let Some(first) = self.at(names[0].span.lo) else { continue };
+            let before = first.checked_sub(1).map(|i| if self.ast.tokens[i].kind == TokenKind::LParen { i.saturating_sub(1) } else { i });
+            self.word_at(before, &[word::COMES_FROM], Class::Keyword);
+            for n in names.iter().filter(|n| n.sym != sym::SELF_VALUE) {
+                self.set(n.span, Class::Parameter);
             }
         }
     }

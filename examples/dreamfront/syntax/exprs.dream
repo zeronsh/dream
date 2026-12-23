@@ -457,7 +457,7 @@ impl Parser {
                 let mode = self.mode()
                 let pattern = self.single_pattern()?
                 let declared = if self.eat(Colon) { self.type_node()? } else { TypeId.none() }
-                params.push(ClosureParam { pattern, mode, declared })
+                params.push(ClosureParam { pattern, mode, declared, origins: self.origins()? })
                 if !self.eat(Comma) { break }
             }
             self.expect_token(Pipe)?

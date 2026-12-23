@@ -1,0 +1,22 @@
+error[E0254]: there is no parameter `lines`
+ --> tests/fail/codes/E0254.dream:1:42
+  |
+1 | fn cut(line: str, mut out: Vec<str> from lines)
+  |                                          ^^^^^ did you mean `line`?
+  = try: fn cut(line: str, mut out: Vec<str> from line)
+
+error[E0254]: `text` is not a `mut` parameter, so nothing can be stored in it
+ --> tests/fail/codes/E0254.dream:7:24
+  |
+7 | fn size(text: str from text) -> usize { text.len }
+  |                        ^^^^
+  = `from` tells where the views in the result or in a `mut` parameter come from
+
+error[E0254]: there is no parameter `text`
+ --> tests/fail/codes/E0254.dream:9:48
+  |
+9 | fn later(text: str) -> move fn() -> usize from text
+  |                                                ^^^^
+  = in a type `fn(..)`, `from` speaks of the parameters of that type; brackets around it end that: `(fn() -> str) from text`
+
+3 errors; `dream explain E0254` tells more

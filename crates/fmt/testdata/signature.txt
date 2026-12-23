@@ -2,6 +2,9 @@ fn short( a:i32 )->i32{a}
 pub fn a_function_with_a_long_name<T: Ord>(first: Vec<T>, second: Vec<T>, limit: usize) -> Vec<T> needs Alloc, Out fails TooLong, IoError requires limit>0 requires first.len>0 ensures result.len<=limit { first }
 trait A { fn a(self) needs X
 fn b() }
+fn cut( line:str,mark:str,mut out:Vec<str>from(line,mark) )->str from line{line}
+fn call(f:fn(a:str,mut b:Vec<str>  from a)->str from a,text:str,mut out:Vec<str> from   text)->str from(f,text) needs Alloc { let g=|l:str,mut o:Vec<str>from l|o.push(l)
+let from=(1) }
 ----
 fn short(a: i32) -> i32 { a }
 
@@ -23,4 +26,21 @@ trait A {
     fn a(self)
         needs X
     fn b()
+}
+
+fn cut(
+    line: str,
+    mark: str,
+    mut out: Vec<str> from (line, mark)
+) -> str from line { line }
+
+fn call(
+    f: fn(a: str, mut b: Vec<str> from a) -> str from a,
+    text: str,
+    mut out: Vec<str> from text
+) -> str from (f, text)
+    needs Alloc
+{
+    let g = |l: str, mut o: Vec<str> from l| o.push(l)
+    let from = (1)
 }

@@ -125,8 +125,14 @@ impl Dump<'_> {
             self.line(Some(p.name.span), &format!("param {}{}", mode(p.mode), p.name.sym));
             self.inside(|d| {
                 d.opt_ty("type", p.ty);
+                d.from(p.from);
                 d.opt_expr("default", p.default);
             });
+        }
+    }
+    fn from(&mut self, l: dream_base::List<Ident>) {
+        for name in &self.ast.idents[l] {
+            self.line(Some(name.span), &format!("from {}", name.sym));
         }
     }
     fn fields(&mut self, l: dream_base::List<FieldDecl>) {
@@ -183,6 +189,7 @@ impl Dump<'_> {
                     d.generics(f.generics);
                     d.params(f.params);
                     d.opt_ty("returns", f.ret);
+                    d.from(f.from);
                     d.tys("needs", f.needs);
                     d.tys("fails", f.fails);
                     for (name, l) in [("requires", f.requires), ("ensures", f.ensures)] {
@@ -276,11 +283,15 @@ impl Dump<'_> {
                 d.expr(n);
             }
             TyKind::Tuple(l) => d.ast.ty_lists[l].iter().for_each(|t| d.ty(*t)),
-            TyKind::Fn { params, ret, needs, fails, .. } => {
+            TyKind::Fn { params, ret, from, needs, fails, .. } => {
                 for p in &d.ast.fn_ty_params[params] {
-                    d.part(&format!("param {}", mode(p.mode)), |d| d.ty(p.ty));
+                    d.part(&format!("param {}{}", mode(p.mode), p.name.sym), |d| {
+                        d.ty(p.ty);
+                        d.from(p.from);
+                    });
                 }
                 d.opt_ty("returns", ret);
+                d.from(from);
                 d.tys("needs", needs);
                 d.tys("fails", fails);
             }
@@ -552,6 +563,7 @@ impl Dump<'_> {
                     self.part(&format!("param {}", mode(p.mode)), |d| {
                         d.pat(p.pat);
                         d.opt_ty("type", p.ty);
+                        d.from(p.from);
                     });
                 }
                 self.expr(body);

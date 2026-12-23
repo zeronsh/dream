@@ -557,7 +557,7 @@ struct Reading {
 }
 
 impl Moment {
-    pub fn read(mut self, text: [u8], pattern: [u8], zone: Zone) -> Option<[u8]> {
+    pub fn read(mut self, text: [u8], pattern: [u8], zone: Zone) -> Option<[u8]> from text {
         var from = Reading { m: self, text }
         if !from.run(pattern, zone) { return None }
         from.finish()

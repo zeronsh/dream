@@ -1,0 +1,47 @@
+error[E0504]: the error would point into `key`, which ends here
+  --> tests/fail/an_error_that_borrows.dream:10:21
+   |
+ 9 |     let key = "k{n}".to_string()
+   |         --- local variable
+10 |     if n > 3 { fail Unknown { line: 3, name: key } }
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |                                              |
+   |                                              borrowed here
+   = an error outlives the function, so it owns what it tells: declare `name: String` in `Unknown` and fill it with a copy (`.to_string()`)
+
+error[E0504]: the error would point into `key`, which ends here
+  --> tests/fail/an_error_that_borrows.dream:19:21
+   |
+18 |     let key = "k{n}".to_string()
+   |         --- local variable
+19 |     if n > 3 { fail Missing(key) }
+   |                     ^^^^^^^^^^^^
+   |                             |
+   |                             borrowed here
+   = an error outlives the function, so it owns what it tells: declare `Missing(String)` and fill it with a copy (`.to_string()`)
+
+error[E0504]: the error would point into `key.bytes`, which ends here
+  --> tests/fail/an_error_that_borrows.dream:20:21
+   |
+18 |     let key = "k{n}".to_string()
+   |         --- local variable
+19 |     if n > 3 { fail Missing(key) }
+20 |     if n > 2 { fail Odd { what: key.bytes } }
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^
+   |                                 |
+   |                                 borrowed here
+   = an error outlives the function, so it owns what it tells: declare `what: Vec<u8>` in `Odd` and fill it with a copy (`.to_vec()`)
+
+error[E0504]: the error would point into `key`, which ends here
+  --> tests/fail/an_error_that_borrows.dream:22:21
+   |
+18 |     let key = "k{n}".to_string()
+   |         --- local variable
+...
+21 |     let e: Problem = Missing(key)
+   |                              --- borrowed here
+22 |     if n > 1 { fail e }
+   |                     ^
+   = an error outlives the function, so it owns what it tells: declare `Missing(String)` and fill it with a copy (`.to_string()`)
+
+4 errors; `dream explain E0504` tells more

@@ -1,0 +1,119 @@
+struct Name { text: String, tags: Vec<String> }
+struct Two { a: Name, b: Name, spare: Name? }
+enum Side { Left, Right, Middle(usize) }
+
+impl Name {
+    fn size(self) -> usize { self.text.len + self.tags.len }
+    fn first(self) -> str { if self.tags.len > 0 { self.tags[0] } else { self.text } }
+}
+
+service Shelf {
+    fn weigh(n: Name) -> usize
+}
+
+struct Scales { weighed: usize = 0 }
+
+impl Shelf for Scales {
+    fn weigh(mut self, n: Name) -> usize {
+        self.weighed += n.size()
+        self.weighed
+    }
+}
+
+fn size(n: Name) -> usize { n.size() }
+fn tags(n: [String]) -> usize { n.len }
+
+fn shown<T: Debug>(t: T) -> String
+    needs Alloc
+{
+    "<{t:?}>"
+}
+
+fn same<T: Eq>(a: T, b: T) -> bool { a == b }
+fn longer(a: Name, b: Name) -> view Name { if a.size() > b.size() { a } else { b } }
+fn apply(n: Name, f: fn(Name) -> usize) -> usize { f(n) }
+
+fn chosen(two: Two, side: Side) -> usize {
+    size(match side {
+        Left => two.a
+        Right => two.b
+        Middle(n) if n > 5 => return n
+        Middle(_) => if two.spare is Some(s) { s } else { two.a }
+    })
+}
+
+fn nested(two: Two, i: usize) -> str
+    needs Alloc
+{
+    let text = shown(if i % 2 == 0 {
+        if i % 4 == 0 { two.a.text } else { two.b.text }
+    } else {
+        two.a.tags[i % 2]
+    })
+    if text.len > 7 { "long" } else { "short" }
+}
+
+fn generic<T: Debug + Eq>(xs: [T], flip: bool) -> bool
+    needs Alloc, Out
+{
+    Out.println(shown(if flip { xs[1] } else { xs[0] }))
+    same(if flip { xs[1] } else { xs[0] }, xs[0])
+}
+
+fn views(two: Two, c: bool) -> usize {
+    let v: view Name = if c { two.a } else { two.b }
+    let t: [String] = if c { v.tags } else { two.a.tags }
+    t.len + (if c { two.a } else { two.b }).text.len + (if c { two.a.tags } else { two.b.tags }).len
+}
+
+fn left_early(two: Two, i: usize) -> usize {
+    var n = 0
+    for k in 0..5usize {
+        n += size(match k {
+            0 => two.a
+            1 if i == 1 => continue
+            3 if i == 3 => break
+            _ => two.b
+        })
+    }
+    n
+}
+
+fn borrowed_by_pattern(o: Name?, two: Two) -> usize {
+    size(match o { Some(n) => n, None => two.a }) +
+        size(if o is Some(n) && n.size() > 2 { n } else { two.b })
+}
+
+fn main()
+    needs Alloc, Out
+{
+    let two = Two {
+        a: Name { text: "first".to_string(), tags: ["x".to_string(), "yy".to_string()] },
+        b: Name { text: "second one".to_string(), tags: [] },
+        spare: Some(Name { text: "s".to_string(), tags: ["t".to_string()] })
+    }
+    provide Shelf = Scales {}
+    for i in 0..4usize {
+        let c = i % 2 == 0
+        Out.println("{size(if c { two.a } else { two.b })} {tags(if c { two.a.tags } else { two.b.tags })}")
+        Out.println("{Shelf.weigh(if c { two.a } else { two.b })} {(if c { two.a } else { two.b }).first()}")
+        Out.println("{if c { two.a.text } else { two.b.text }} {nested(two, i)} {views(two, c)}")
+        for t in if c { two.a.tags } else { two.b.tags } { Out.print("{t} ") }
+        for t in (if c { two.a.tags } else { two.b.tags }).rev() { Out.print("{t} ") }
+        Out.println("{(if c { two.a.text } else { two.b.text }) == two.a.text}")
+        Out.println("{apply(if c { two.a } else { two.b }, |n| n.size() +% (if c { n } else { two.a }).size())}")
+    }
+    for side in [Side.Left, Right, Middle(9), Middle(2)] { Out.println("{chosen(two, side)}") }
+    Out.println("{generic(two.a.tags, true)} {generic([[1, 2], [3, 4]], false)}")
+    for i in 0..4usize { Out.println("{left_early(two, i)}") }
+    Out.println("{borrowed_by_pattern(two.spare, two)} {borrowed_by_pattern(None, two)}")
+    var held = move two
+    Out.println("{size(if held.a.size() > 3 { held.a } else { held.b })}")
+    held.a.text.push('!')
+    Out.println(
+        "{held.a.size()} {size({
+            let made = Name { text: "own".to_string(), tags: [] }
+            made
+        })}"
+    )
+}

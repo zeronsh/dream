@@ -1,0 +1,36 @@
+@trusted
+
+use std.c.{CStr, Foreign}
+use std.intrinsics.{slice_from_raw, slice_ptr}
+
+foreign "c" {
+    fn strstr(text: CStr, wanted: CStr) -> CStr? from text
+    fn strcasestr(text: CStr, wanted: CStr) -> CStr?
+    fn strchr(text: CStr, c: i32) -> CStr? from other
+}
+
+pub fn first(text: CStr, wanted: CStr) -> CStr? from wanted
+    needs Foreign
+{
+    strstr(text, wanted)
+}
+
+pub fn second(text: CStr, wanted: CStr) -> CStr? from text
+    needs Foreign
+{
+    strcasestr(text, wanted)
+}
+
+pub fn third(text: str) -> CStr?
+    needs Foreign
+{
+    strstr("{text}", "x")
+}
+
+pub fn pick(a: [u8], b: [u8]) -> [u8] from a
+    requires a.len == b.len
+{
+    slice_from_raw(slice_ptr(b), a.len)
+}
+
+fn main() {}

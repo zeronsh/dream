@@ -1,0 +1,9 @@
+warning[W0523]: the result never holds a view of `mark`
+ --> tests/fail/codes/W0523.dream:1:40
+  |
+1 | fn before(text: str, mark: str) -> str from (text, mark) {
+  |                                        ^^^^^^^^^^^^^^^^^
+  = callers have to keep what `from` lists unchanged as long as they use the result
+  = try: fn before(text: str, mark: str) -> str from text {
+
+1 warning

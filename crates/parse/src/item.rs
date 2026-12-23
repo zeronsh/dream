@@ -544,6 +544,7 @@ impl Parser<'_> {
         if self.at(Pipe) {
             self.union_type()?;
         }
+        let from = if ret.is_some() { self.from_clause()? } else { List::EMPTY };
         let (mut needs, mut fails) = (List::EMPTY, List::EMPTY);
         let (mut requires, mut ensures) = (vec![], vec![]);
         let mut groups = 0;
@@ -603,7 +604,7 @@ impl Parser<'_> {
             }
         };
         let body_tokens = TokenRange { start, end: self.i as u32 };
-        Ok((name, ItemKind::Fn(FnDecl { flavor, generics, params, ret, needs, fails, requires, ensures, body, body_tokens })))
+        Ok((name, ItemKind::Fn(FnDecl { flavor, generics, params, ret, from, needs, fails, requires, ensures, body, body_tokens })))
     }
     fn params(&mut self) -> R<List<Param>> {
         let from = self.params.len();
@@ -630,8 +631,9 @@ impl Parser<'_> {
             if p.at(Pipe) {
                 p.union_type()?;
             }
+            let from = p.from_clause()?;
             let default = if p.eat(Eq) { p.expr()? } else { ExprId::NONE };
-            Ok(Param { name, mode, ty, default })
+            Ok(Param { name, mode, ty, from, default })
         }, |p, x| p.params.push(x))?;
         Ok(self.ast.params.commit(&mut self.params, from))
     }
@@ -645,7 +647,7 @@ impl Parser<'_> {
                 loop {
                     let name = p.ident()?;
                     p.expect(Colon)?;
-                    params.push(Param { name, mode: Mode::Read, ty: p.ty()?, default: ExprId::NONE });
+                    params.push(Param { name, mode: Mode::Read, ty: p.ty()?, from: List::EMPTY, default: ExprId::NONE });
                     if !p.eat(Comma) {
                         break;
                     }

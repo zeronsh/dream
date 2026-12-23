@@ -89,7 +89,7 @@ impl<'a> Checker<'a> {
         let mut settled = sig.clone();
         settled.ret = without_views(sig.ret, &contents);
         settled.generator = sig.generator.map(|t| without_views(t, &contents));
-        let made = Arc::new(Builder { p: self.p, props: &mut self.s.props }.of_fn(&settled, None, false));
+        let made = Arc::new(Builder { p: self.p, props: &mut self.s.props }.of_fn(&settled, &sig.from, None, false));
         self.s.with_copies.insert((d, copied), made.clone());
         made
     }
@@ -103,7 +103,7 @@ impl<'a> Checker<'a> {
         let made = match (flow::callback_type(t, generics), t.kind()) {
             (Some(ft), _) => Builder { p: self.p, props: &mut self.s.props }.of_callback(ft, generics),
             (None, TyKind::Closure(_, i, _)) if (i as usize) < self.b.closures.len() => self.closure_contract(ClosureId(i)),
-            _ => return Arc::new(Flow { result: [!0; 3], error: [!0; 3], item: [!0; 3], params: vec![], callbacks: vec![], wraps: 0, fresh: !0, built: !0, hands_out: false, places_as_views: true, refs: !0, unnamed: 0 }),
+            _ => return Arc::new(Flow { result: [!0; 3], error: [!0; 3], item: [!0; 3], params: vec![], callbacks: vec![], wraps: 0, fresh: !0, built: !0, hands_out: false, places_as_views: true, refs: !0, unnamed: 0, from: vec![] }),
         };
         let made = Arc::new(made);
         self.s.callbacks.insert(t, made.clone());
@@ -112,7 +112,7 @@ impl<'a> Checker<'a> {
     fn closure_contract(&mut self, c: ClosureId) -> Flow {
         let c = &self.b.closures[c];
         let params: Vec<(Mode, Ty)> = c.params.iter().map(|q| (q.mode, self.b.locals[q.local].ty)).collect();
-        let TyKind::Fn(ft) = Ty::func(FnKind::Many, &params, c.ret, &[], &c.fails).kind() else { unreachable!() };
+        let TyKind::Fn(ft) = Ty::func_from(FnKind::Many, &params, c.ret, &[], &c.fails, &c.from).kind() else { unreachable!() };
         let none = Generics::default();
         Builder { p: self.p, props: &mut self.s.props }.of_callback(ft, self.sig.map_or(&none, |s| &s.generics))
     }
@@ -160,6 +160,9 @@ impl<'a> Checker<'a> {
         if overlap == Callbacks::Parallel {
             self.check_shared_by_threads(targs, self.span(e));
         }
+        if sig.is_some_and(|s| s.empties) {
+            self.empty(list[0].value);
+        }
         order::arguments(list, &mut |i, _, _| {
             let a = &list[i];
             let wanted = sig.and_then(|s| flow::callback_type(s.params.get(i)?.ty, &s.generics)).map(|ft| ft.kind);
@@ -168,6 +171,9 @@ impl<'a> Checker<'a> {
                 self.hold(Val::NONE, a.value);
             } else if wanted == Some(FnKind::Once) {
                 self.check_given_callback(a.value, false, overlap, entered);
+                if let Some(cb) = contract.callbacks.get(i).and_then(|c| c.as_ref()) {
+                    self.check_given_origins(a.value, &cb.body, cb.open());
+                }
                 let v = self.callee_value(a.value);
                 if self.once_params != 0 && self.always_runs(callee, i) {
                     self.ran.push(self.span(a.value));
@@ -176,6 +182,9 @@ impl<'a> Checker<'a> {
             } else {
                 if wanted.is_some() {
                     self.check_given_callback(a.value, wanted == Some(FnKind::Many), overlap, entered);
+                }
+                if let Some(cb) = contract.callbacks.get(i).and_then(|c| c.as_ref()) {
+                    self.check_given_origins(a.value, &cb.body, cb.open());
                 }
                 self.argument(a, expected.map_or(Ty::ERROR, |x| x.get(i)));
                 let op = self.pending.last_mut().unwrap();
@@ -276,6 +285,16 @@ impl<'a> Checker<'a> {
         out
     }
 
+    fn empty(&mut self, e: ExprId) {
+        let ExprKind::Local(l) = self.b.exprs[e].kind else { return };
+        let i = l.0 as usize;
+        let c = self.s.state.cells[i];
+        let is_here = self.runs.last().is_none_or(|r| self.s.state.born[i] > r.born);
+        let is_whole = c.gone.is_empty() && !self.is_sliced(l) && (c.poison == 0 || self.events[c.poison as usize].in_content);
+        if self.reach && is_here && is_whole && matches!(self.b.locals[l].kind, LocalKind::Var | LocalKind::Param(Mode::Mut | Mode::Move)) {
+            self.s.state.set(i, Cell { poison: 0, val: Val { top: Set::EMPTY, deep: Set::EMPTY, ..c.val }, ..c });
+        }
+    }
     fn services_used(&mut self, callee: Callee, sig: Option<&FnSig>, targs: Tys, span: Span) {
         if let Callee::Service { service, .. } = callee {
             self.use_service(service, span);
@@ -332,6 +351,34 @@ impl<'a> Checker<'a> {
                 if let Some(running) = entered.filter(|r| r.at == 0) {
                     self.report_callback_reentry(f, running.service);
                 }
+            }
+        }
+    }
+    pub fn check_owned_origins(&mut self, given: ExprId, wanted: &FnTy) {
+        let none = Generics::default();
+        let wanted = Builder { p: self.p, props: &mut self.s.props }.of_callback(wanted, self.sig.map_or(&none, |s| &s.generics));
+        self.check_given_origins(given, &wanted, 0);
+    }
+    fn check_given_origins(&mut self, given: ExprId, wanted: &Flow, open: u32) {
+        let is_known = matches!(self.ty(given).kind(), TyKind::Closure(d, ..) if d == self.def) || self.is_callback(self.ty(given));
+        if !self.reach || !is_known {
+            return;
+        }
+        let has = self.value_contract(given);
+        if has.from.is_empty() && wanted.from.is_empty() || has.params.len() != wanted.params.len() {
+            return;
+        }
+        for into in (0..has.params.len() as u32).chain([Origin::RESULT]) {
+            let (stated, asked) = (has.sources(into), wanted.sources(into));
+            let allowed = match asked {
+                Some(_) => wanted.views_from(into),
+                None if into == Origin::RESULT || stated.is_none() => continue,
+                None => wanted.views_from(into) | open,
+            };
+            let own = if into == Origin::RESULT { 0 } else { 1u32 << into };
+            let more = has.views_from(into) & !allowed & !own;
+            if more != 0 {
+                return self.report_wide_callback(given, into, more);
             }
         }
     }
@@ -838,11 +885,13 @@ impl<'a> Checker<'a> {
             if matches!(op.ty.kind(), TyKind::Opaque(..) | TyKind::Param(..)) && i - first < flow::MAX_PARAMS {
                 sink[DEEP] &= !source(i - first, TOP);
             }
+            let places = contract.sources((i - first) as u32).is_some() && flow::has_view(op.ty);
             let v = if op.sliced {
-                let v = self.gather_all(&sink, content_of(op.ty), &site, false);
+                let sink = [sink[OWNED], sink[TOP] | sink[DEEP], sink[DEEP]];
+                let v = self.gather_all(&sink, content_of(op.ty), &site, places);
                 Val { top: self.union(v.top, v.deep), ..v }
             } else {
-                self.gather_all(&sink, op.ty, &site, false)
+                self.gather_all(&sink, op.ty, &site, places)
             };
             let v = self.tied(v, op.ty, &site);
             let own = self.pending[i].val;
@@ -864,7 +913,7 @@ impl<'a> Checker<'a> {
         let ft = match value.kind() {
             TyKind::Closure(_, i, _) => self.b.closures.raw.get(i as usize).map(|c| {
                 let params: Vec<(Mode, Ty)> = c.params.iter().map(|q| (q.mode, self.b.locals[q.local].ty)).collect();
-                let TyKind::Fn(ft) = Ty::func(c.kind, &params, c.ret, &[], &c.fails).kind() else { unreachable!() };
+                let TyKind::Fn(ft) = Ty::func_from(c.kind, &params, c.ret, &[], &c.fails, &c.from).kind() else { unreachable!() };
                 ft
             }),
             _ => flow::callback_type(value, self.sig.map_or(&Generics::default(), |s| &s.generics)),
@@ -1283,8 +1332,53 @@ impl<'a> Checker<'a> {
         for (slot, set) in [v.owned, v.top, v.deep].into_iter().enumerate() {
             let shown = if sink[slot] & PARAMETRIC != 0 && !self.checks_contract { sink[TOP] } else { 0 };
             if let Some(t) = self.first_forbidden(set, sink[slot] | shown, false) {
-                return self.report_escape(t, self.result_span(e), if failing { "the error" } else { "the result" });
+                return if failing { self.report_error_escape(t, e) } else { self.report_escape(t, self.result_span(e), "the result") };
             }
+        }
+    }
+    fn is_unlisted(&self, t: u32, sources: u32) -> bool {
+        let of_param = |l: LocalId| self.param_index(l).is_some_and(|i| sources.checked_shr(i as u32).is_none_or(|s| s & 1 == 0));
+        match self.s.tokens.all[t as usize] {
+            Token::Param { local, .. } => of_param(local),
+            Token::Loan { root, .. } => self.is_body_local(root) && self.kind_of(root) != Some(LocalKind::MutBorrow) && of_param(LocalId(root)),
+            _ => false,
+        }
+    }
+    pub fn unlisted(&self, views: [Set; 2], sources: u32) -> Option<u32> {
+        views.into_iter().find_map(|set| self.s.sets.get(set).iter().copied().find(|t| self.is_unlisted(*t, sources)))
+    }
+    pub fn note_sources(&mut self, into: u32, views: [Set; 2]) {
+        for set in views {
+            for t in self.s.sets.get(set) {
+                let l = match self.s.tokens.all[*t as usize] {
+                    Token::Param { local, .. } => local,
+                    Token::Loan { root, .. } if self.is_body_local(root) && self.kind_of(root) != Some(LocalKind::Param(Mode::Move)) => LocalId(root),
+                    _ => continue,
+                };
+                if let Some(i) = self.param_index(l).filter(|i| *i < Origin::MOST) {
+                    match self.stored.iter_mut().find(|o| o.into == into) {
+                        Some(o) => o.from |= 1 << i,
+                        None => self.stored.push(Origin { into, from: 1 << i }),
+                    }
+                }
+            }
+        }
+    }
+    pub fn check_result_sources(&mut self, v: Val, e: ExprId, hidden: Option<Ty>) {
+        let Some(sources) = self.flow.and_then(|f| f.sources(Origin::RESULT)).filter(|_| !self.is_written_in_c()) else { return };
+        let v = match hidden {
+            Some(item) => {
+                let t = match self.b.exprs[e].kind {
+                    ExprKind::Coerce(Coercion::Reveal, x) => self.ty(x),
+                    _ => self.ty(e),
+                };
+                self.items_of(v, t, item)
+            }
+            None => v,
+        };
+        self.note_sources(Origin::RESULT, [v.top, v.deep]);
+        if let Some(t) = self.unlisted([v.top, v.deep], sources) {
+            self.report_unlisted_result(t, self.result_span(e));
         }
     }
     pub fn check_closure_exit(&mut self, v: Val, e: ExprId, failing: bool) {
@@ -1292,7 +1386,7 @@ impl<'a> Checker<'a> {
         let sink = if failing { [r.body.error[OWNED], 0, 0] } else { r.body.result };
         for (slot, set) in [v.owned, v.top, v.deep].into_iter().enumerate() {
             if let Some(t) = self.first_forbidden(set, sink[slot], true) {
-                return self.report_escape(t, self.result_span(e), if failing { "the error" } else { "the closure's result" });
+                return if failing { self.report_error_escape(t, e) } else { self.report_escape(t, self.result_span(e), "the closure's result") };
             }
         }
     }
@@ -1312,12 +1406,19 @@ impl<'a> Checker<'a> {
             let known = self.runs[r].value;
             self.runs[r].value = self.join(known, v);
         }
+        if !in_closure {
+            self.note_sources(own as u32, [v.top, v.deep]);
+        }
+        if !in_closure && let Some(sources) = self.flow.and_then(|f| f.sources(own as u32)) {
+            if let Some(t) = self.unlisted([v.top, v.deep], sources | 1 << own) {
+                return self.report_stored(t, l, span);
+            }
+        }
+        let checked_at_the_end = self.kind_of(l.0) == Some(LocalKind::Param(Mode::Mut));
         let any = (sink[TOP] | sink[DEEP]) & !PARAMETRIC | sink[TOP] & sink[DEEP] & PARAMETRIC | if own < flow::MAX_PARAMS { source(own, OWNED) } else { 0 };
         for (set, mask) in [(v.owned, sink[OWNED] | any & source(own.min(flow::MAX_PARAMS - 1), DEEP)), (v.top, any), (v.deep, any)] {
-            if let Some(t) = self.first_forbidden(set, mask, false) {
-                if in_closure && self.permitted_in_callback(t, mask) {
-                    continue;
-                }
+            let forbidden = |t: &u32| !self.permitted(*t, mask, false) && !(in_closure && (self.permitted_in_callback(*t, mask) || checked_at_the_end && self.ends_with_run(*t)));
+            if let Some(t) = self.s.sets.get(set).iter().copied().find(forbidden) {
                 return self.report_stored(t, l, span);
             }
         }
@@ -1331,6 +1432,14 @@ impl<'a> Checker<'a> {
             Token::Region { handler } => !self.born_in_run(handler.0) && mask & PRODUCED != 0,
             Token::Caller { .. } => mask & PRODUCED != 0,
             Token::Loan { root, .. } => mask & PRODUCED != 0 && (self.is_body_local(root) && !self.born_in_run(root) || !self.is_body_local(root) && !self.temp_in_run(root)),
+        }
+    }
+    fn ends_with_run(&self, t: u32) -> bool {
+        match self.s.tokens.all[t as usize] {
+            Token::Loan { root, .. } if !self.is_body_local(root) => self.temp_in_run(root),
+            Token::Loan { root, .. } => self.born_in_run(root) && !matches!(self.kind_of(root), Some(LocalKind::Param(Mode::Read | Mode::Mut) | LocalKind::MutBorrow)),
+            Token::Region { handler } => self.born_in_run(handler.0),
+            _ => false,
         }
     }
     fn mask_for_param(&mut self, v: Val, l: LocalId) -> Val {

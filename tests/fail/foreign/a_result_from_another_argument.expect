@@ -1,0 +1,40 @@
+error[E0254]: there is no parameter `other`
+ --> tests/fail/foreign/a_result_from_another_argument.dream:9:49
+  |
+9 |     fn strchr(text: CStr, c: i32) -> CStr? from other
+  |                                                 ^^^^^
+
+error[E0504]: the result holds a view from `text`, which `from` does not list
+  --> tests/fail/foreign/a_result_from_another_argument.dream:15:5
+   |
+15 |     strstr(text, wanted)
+   |     ^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from text` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: pub fn first(text: CStr, wanted: CStr) -> CStr? from (text, wanted)
+
+error[E0504]: the result holds a view from `wanted`, which `from` does not list
+  --> tests/fail/foreign/a_result_from_another_argument.dream:21:5
+   |
+21 |     strcasestr(text, wanted)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from wanted` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: pub fn second(text: CStr, wanted: CStr) -> CStr? from (text, wanted)
+
+error[E0504]: the result would point into `this temporary value`, which ends here
+  --> tests/fail/foreign/a_result_from_another_argument.dream:27:5
+   |
+27 |     strstr("{text}", "x")
+   |     ^^^^^^^^^^^^^^^^^^^^^
+   |            |
+   |            borrowed here
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result holds a view from `b`, which `from` does not list
+  --> tests/fail/foreign/a_result_from_another_argument.dream:33:5
+   |
+33 |     slice_from_raw(slice_ptr(b), a.len)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from b` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: pub fn pick(a: [u8], b: [u8]) -> [u8] from (a, b)
+
+5 errors; `dream explain E0254` tells more

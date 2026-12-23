@@ -1,0 +1,25 @@
+struct Name { text: String }
+
+fn size(n: Name) -> usize { n.text.len }
+fn take(move n: Name) {}
+
+fn found_or_new(names: Vec<Name>) -> usize
+    needs Alloc
+{
+    size(match names.first() {
+        Some(v) => v
+        None => Name { text: "new".to_string() }
+    })
+}
+
+fn found_and_given_away(names: Vec<Name>, other: Name) {
+    take(move if names.first() is Some(v) { v } else { other })
+}
+
+fn new_or_mine(mine: Name, k: usize) -> usize
+    needs Alloc
+{
+    size(if k == 0 { mine } else { Name { text: "new".to_string() } })
+}
+
+fn main() {}

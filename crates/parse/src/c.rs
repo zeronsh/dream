@@ -288,7 +288,7 @@ impl Parser<'_> {
                 p.bump();
                 variadic = Some(p.spanning(s));
                 let ty = p.made_ty(Symbol::intern(MORE), &[], s);
-                written.push(Param { name: Name { sym: Symbol::intern(MORE), span: s }, mode: Mode::Read, ty, default: ExprId::NONE });
+                written.push(Param { name: Name { sym: Symbol::intern(MORE), span: s }, mode: Mode::Read, ty, from: List::EMPTY, default: ExprId::NONE });
                 return Ok(None);
             }
             if let Some(s) = variadic {
@@ -302,7 +302,7 @@ impl Parser<'_> {
             let mode = p.mode();
             let name = p.ident()?;
             let shown = written.len();
-            written.push(Param { name: if is_out { Name { sym: name.sym, span: first } } else { name }, mode, ty: TyId::NONE, default: ExprId::NONE });
+            written.push(Param { name: if is_out { Name { sym: name.sym, span: first } } else { name }, mode, ty: TyId::NONE, from: List::EMPTY, default: ExprId::NONE });
             if name.sym == sym::USER && !p.at(Colon) {
                 given.push((name, Given::User(name)));
                 written[shown].ty = p.made_ty(name.sym, &[], name.span);
@@ -312,6 +312,8 @@ impl Parser<'_> {
             let is_of_c = p.at_word(sym::FOREIGN);
             let mut ty = p.ty()?;
             written[shown].ty = ty;
+            let from = if is_out { List::EMPTY } else { p.from_clause()? };
+            written[shown].from = from;
             if let TyKind::Fn { params, .. } = p.ast.tys[ty].kind
                 && !is_of_c
             {
@@ -322,7 +324,7 @@ impl Parser<'_> {
                 ty = rest;
                 given.push((name, Given::Callback(at)));
                 let default = ExprId::NONE;
-                return Ok(Some(Param { name, mode, ty, default }));
+                return Ok(Some(Param { name, mode, ty, from, default }));
             }
             let how = match (mode, p.ast.tys[ty].kind) {
                 _ if is_out => Given::Changed,
@@ -338,7 +340,7 @@ impl Parser<'_> {
             given.push((name, how));
             let default = if p.eat(Eq) { p.expr()? } else { ExprId::NONE };
             written[shown].default = default;
-            let param = Param { name, mode, ty, default };
+            let param = Param { name, mode, ty, from, default };
             if is_out {
                 outs.push(param);
                 return Ok(None);
@@ -364,13 +366,14 @@ impl Parser<'_> {
         {
             let more = Name { sym: Symbol::intern(MORE), span };
             let ty = self.made_ty(more.sym, &[], span);
-            self.params.push(Param { name: more, mode: Mode::Read, ty, default: ExprId::NONE });
+            self.params.push(Param { name: more, mode: Mode::Read, ty, from: List::EMPTY, default: ExprId::NONE });
             let own = GenericParam { name: more, bounds: List::EMPTY, const_ty: TyId::NONE };
             let all: Vec<GenericParam> = self.ast.generic_params[generics.params].iter().copied().chain([own]).collect();
             generics.params = self.ast.generic_params.extend(all);
         }
         let params = self.ast.params.commit(&mut self.params, from);
         let result = if self.eat(Arrow) { self.ty()? } else { TyId::NONE };
+        let from = if result.is_some() { self.from_clause()? } else { List::EMPTY };
         let mut needs = library.needs;
         let mut failures = vec![];
         let (mut requires, mut ensures) = (vec![], vec![]);
@@ -420,9 +423,10 @@ impl Parser<'_> {
             let requires = self.ast.expr_lists.extend(requires.into_iter().chain(failures.iter().map(|f| f.cond)));
             let ensures = self.ast.expr_lists.extend(ensures);
             let needs = needs.unwrap_or(List::EMPTY);
-            return Ok((name, ItemKind::Fn(FnDecl { flavor: FnFlavor::Normal, generics, params, ret: result, needs, fails, requires, ensures, body: ExprId::NONE, body_tokens: TokenRange::default() })));
+            return Ok((name, ItemKind::Fn(FnDecl { flavor: FnFlavor::Normal, generics, params, ret: result, from, needs, fails, requires, ensures, body: ExprId::NONE, body_tokens: TokenRange::default() })));
         }
         let (ret, body) = self.crossing(name, symbol, &given, variadic, waits, &outs, result, &failures);
+        let from = if ret.is_some() { from } else { List::EMPTY };
         let needs = needs.unwrap_or_else(|| {
             let t = self.made_ty(at_home("Foreign", C), &[], end);
             self.ast.ty_lists.extend([t])
@@ -430,7 +434,7 @@ impl Parser<'_> {
         let fails = self.ast.ty_lists.extend(failures.iter().map(|f| f.ty).collect::<Vec<_>>());
         let requires = self.ast.expr_lists.extend(requires);
         let ensures = self.ast.expr_lists.extend(ensures);
-        Ok((name, ItemKind::Fn(FnDecl { flavor: FnFlavor::Normal, generics, params, ret, needs, fails, requires, ensures, body, body_tokens: TokenRange::default() })))
+        Ok((name, ItemKind::Fn(FnDecl { flavor: FnFlavor::Normal, generics, params, ret, from, needs, fails, requires, ensures, body, body_tokens: TokenRange::default() })))
     }
 
     fn without_user(&mut self, ty: TyId, params: List<FnTyParam>) -> R<(u32, TyId)> {
@@ -554,7 +558,7 @@ impl Parser<'_> {
         let body = self.made_block(vec![], place, s);
         let ret = self.made_ty(sym::PTR, &[ty], s);
         let flavor = FnFlavor::Normal;
-        let decl = FnDecl { flavor, generics: Generics::default(), params: List::EMPTY, ret, needs: List::EMPTY, fails: List::EMPTY, requires: List::EMPTY, ensures: List::EMPTY, body, body_tokens: TokenRange::default() };
+        let decl = FnDecl { flavor, generics: Generics::default(), params: List::EMPTY, ret, from: List::EMPTY, needs: List::EMPTY, fails: List::EMPTY, requires: List::EMPTY, ensures: List::EMPTY, body, body_tokens: TokenRange::default() };
         Ok((name, ItemKind::Fn(decl)))
     }
 

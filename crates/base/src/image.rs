@@ -87,6 +87,9 @@ pub fn current() -> Zone {
 }
 pub(crate) fn switch(to: Zone) -> Zone {
     let before = current();
+    if before == Zone::System {
+        lock_once_outside_the_zones();
+    }
     CURRENT.store(to as usize, Ordering::SeqCst);
     enter_zone(to);
     before
@@ -130,6 +133,10 @@ struct Spare {
 }
 unsafe impl Send for Spare {}
 static SPARE: Mutex<Spare> = Mutex::new(Spare { lists: [[null_mut(); SIZE_CLASSES]; ZONES], open: [(null_mut(), 0); ZONES] });
+
+fn lock_once_outside_the_zones() {
+    drop(SPARE.lock().unwrap_or_else(|e| e.into_inner()));
+}
 
 pub(crate) fn hold_spare<T>(run: impl FnOnce() -> T) -> T {
     let _held = SPARE.lock().unwrap_or_else(|e| e.into_inner());

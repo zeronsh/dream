@@ -1813,7 +1813,7 @@ impl Machine {
                 let page = page_of(self.owned, self.own, self.main.buffer)
                 let text = show(self.texts, page, self.number_style, mut self.first, self.cells[a])
                 let utc = count > 1 && self.truth(self.cells[self.arguments[1]])
-                if utc { time_of(text, self.greenwich) } else { time_of(text, self.zone) }
+                time_of(text, if utc { self.greenwich } else { self.zone })
             }
             _ => 0.0
         }
@@ -1844,11 +1844,7 @@ impl Machine {
         }
         self.built.clear()
         let utc = count > 2 && self.truth(self.cells[self.arguments[2]])
-        if utc {
-            time.write(mut self.built, form, self.greenwich)
-        } else {
-            time.write(mut self.built, form, self.zone)
-        }
+        time.write(mut self.built, form, if utc { self.greenwich } else { self.zone })
     }
 
     @noinline

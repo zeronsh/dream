@@ -1,0 +1,149 @@
+struct Name { text: String }
+struct Two { a: Name, b: Name }
+fn size(n: Name) -> usize { n.text.len }
+fn both(n: Name, mut m: Name) { m.text.clear() }
+fn take(move n: Name) {}
+fn grown(mut n: Name) -> usize
+needs Alloc
+{
+    n.text.push('x')
+    1
+}
+fn pair(n: Name, k: usize) -> usize { n.text.len + k }
+fn made(k: usize) -> Name
+needs Alloc
+{
+    Name { text: "{k}" }
+}
+fn same(n: Name) -> view Name { n }
+
+fn lent(two: Two, c: bool) -> usize { size(if c { two.a } else { two.b }) }
+fn result(two: Two, c: bool) -> view Name { same(if c { two.a } else { two.b }) }
+fn result_of_one(two: Two, other: Name, c: bool) -> view Name from two { same(if c { two.a } else { two.b }) }
+fn e0504_result_of_other(two: Two, other: Name, c: bool) -> view Name from two { same(if c { two.a } else { other }) }
+fn e0504_result_of_a_local(two: Two, c: bool) -> view Name
+needs Alloc
+{
+    let own = made(3)
+    same(if c { two.a } else { own })
+}
+fn both_stay(c: bool) -> usize
+needs Alloc
+{
+    let two = Two { a: made(1), b: made(2) }
+    let n = size(if c { two.a } else { two.b })
+    n + size(two.a) + size(two.b)
+}
+fn e0502_changed(c: bool) -> usize
+needs Alloc
+{
+    var two = Two { a: made(1), b: made(2) }
+    let v = same(if c { two.a } else { two.b })
+    two.b.text.push('x')
+    size(v)
+}
+fn e0502_moved(c: bool) -> usize
+needs Alloc
+{
+    let two = Two { a: made(1), b: made(2) }
+    let v = same(if c { two.a } else { two.b })
+    take(move two.a)
+    size(v)
+}
+fn e0503_changed_beside(mut two: Two, c: bool) {
+    both(if c { two.a } else { two.b }, mut two.a)
+}
+fn e0503_changed_in_the_next_argument(mut two: Two, c: bool) -> usize
+needs Alloc
+{
+    pair(if c { two.a } else { two.b }, grown(mut two.b))
+}
+fn beside_another(mut two: Two, other: Name, c: bool) {
+    both(if c { two.a } else { other }, mut two.b)
+}
+fn e0503_local_of_an_arm(two: Two, c: bool) -> usize
+needs Alloc
+{
+    let v: view Name = if c {
+        two.a
+    } else {
+        let own = made(5)
+        same(own)
+    }
+    size(v)
+}
+fn e0506_beside_a_new_one(two: Two, c: bool) -> usize
+needs Alloc
+{
+    size(if c { two.a } else { made(1) })
+}
+fn e0506_given_away(two: Two, c: bool) { take(if c { two.a } else { two.b }) }
+fn local_of_an_arm_moves(c: bool) -> usize
+needs Alloc
+{
+    size(if c {
+        let own = made(5)
+        own
+    } else {
+        made(6)
+    })
+}
+fn pattern_of_a_new_one(c: bool, two: Two) -> usize
+needs Alloc
+{
+    size(match some(c) { Some(n) => n, None => made(1) })
+}
+fn some(c: bool) -> Name?
+needs Alloc
+{
+    if c { Some(made(2)) } else { None }
+}
+fn e0506_pattern_of_a_new_one(c: bool, two: Two) -> usize
+needs Alloc
+{
+    size(match some(c) { Some(n) => n, None => two.a })
+}
+fn nth(names: [Name], k: usize) -> Option<view Name> { if k < names.len { Some(names[k]) } else { None } }
+fn found_or(names: [Name], other: Name, k: usize) -> usize {
+    size(match nth(names, k) {
+        Some(v) => v
+        None => other
+    })
+}
+fn found_or_else(names: [Name], two: Two, k: usize) -> usize {
+    size(if nth(names, k) is Some(v) { v } else if k == 9 { two.a } else { same(two.b) })
+}
+fn found_result(names: [Name], other: Name, k: usize) -> view Name from (names, other) {
+    same(match nth(names, k) {
+        Some(v) => v
+        None => other
+    })
+}
+fn e0504_found_result(names: [Name], other: Name, k: usize) -> view Name from names {
+    same(match nth(names, k) {
+        Some(v) => v
+        None => other
+    })
+}
+fn e0502_found_and_changed(mut names: Vec<Name>, other: Name, k: usize) -> usize {
+    let v = same(match nth(names, k) {
+        Some(v) => v
+        None => other
+    })
+    names.clear()
+    size(v)
+}
+fn found_in_blocks(names: [Name], other: Name, k: usize) -> usize {
+    size({
+        let near = k < 4
+        if near {
+            let n = k + 1
+            match nth(names, n) {
+                Some(v) => v
+                None => { other }
+            }
+        } else {
+            other
+        }
+    })
+}

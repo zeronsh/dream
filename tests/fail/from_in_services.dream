@@ -1,0 +1,16 @@
+service One {
+    fn of(key: str) -> str from self
+    fn into(key: str, mut out: Vec<str> from self)
+    fn twice(key: str) -> str from (self, self)
+}
+
+struct Key {}
+
+impl One for Key {
+    fn of(self, key: str) -> str from key { key }
+    fn into(self, key: str, mut out: Vec<str> from key) {}
+    fn twice(self, key: str) -> str { "" }
+}
+
+fn free(key: str) -> str from self { key }
+fn main() {}

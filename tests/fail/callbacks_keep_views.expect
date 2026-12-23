@@ -3,8 +3,8 @@ error[E0505]: this stores a view from `text` in `s`, which the caller keeps
   |
 8 |     s.change() |mut v| { v = text }
   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  = the caller cannot see from the signature that the two are connected
-  = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+  = the signature has to say it: `from text` after the type of `s`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+  = try: fn escapes(mut s: Slot<str> from text, text: str) {
 
 error[E0502]: `s` points into something that has changed
   --> tests/fail/callbacks_keep_views.dream:18:5
@@ -42,14 +42,6 @@ error[E0502]: `v` points into memory that no longer exists
    |         `made` ends with this block
    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
 
-error[E0505]: this stores a view into `made` in `v`, which the caller keeps
-  --> tests/fail/callbacks_keep_views.dream:37:9
-   |
-37 |         v = made
-   |         ^^^^^^^^
-   = the caller cannot see from the signature that the two are connected
-   = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
-
 error[E0504]: the result would point into `copy`, which ends here
   --> tests/fail/callbacks_keep_views.dream:47:5
    |
@@ -61,4 +53,4 @@ error[E0504]: the result would point into `copy`, which ends here
    |     ^^^^^^
    = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
 
-6 errors; `dream explain E0505` tells more
+5 errors; `dream explain E0505` tells more

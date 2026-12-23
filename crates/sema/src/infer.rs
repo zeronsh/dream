@@ -252,6 +252,7 @@ impl<'a> Infer<'a> {
             (TyKind::ErrorSet(x), TyKind::ErrorSet(y)) => self.unify_all(x, y),
             (TyKind::Fn(f), TyKind::Fn(g)) => {
                 f.kind == g.kind
+                    && f.from == g.from
                     && f.params.len() == g.params.len()
                     && f.params.iter().zip(g.params).all(|(x, y)| x.0 == y.0 && self.unify(x.1, y.1))
                     && self.unify(f.ret, g.ret)
