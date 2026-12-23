@@ -52,7 +52,7 @@ fn many_tasks(n: usize) -> Files {
     vec![("main.dream".into(), format!("fn main()\n    needs Out, Io\n{{\n    var x = 1u32\n{start}    Out.println(\"{{x}}\")\n}}\n"))]
 }
 fn long_condition(n: usize) -> Files {
-    main_of("", &format!("    let x = seed == 9{}\n    Out.println(\"{{x}}\")\n", many(n, |i| format!(" || seed == {}", i * 3 + 11))))
+    main_of("", &format!("    let x = seed == 9{}\n    Out.println(\"{{x as u32}}\")\n", many(n, |i| format!(" || seed == {}", i * 3 + 11))))
 }
 fn long_condition_with_a_name(n: usize) -> Files {
     let more = many(n, |i| if i % 2 == 0 { format!(" && v != {i}") } else { format!(" && other(v, {i})") });
@@ -284,7 +284,7 @@ fn loops_with_proofs(n: usize) -> Files {
     main_of(&format!("fn add(xs: [u32]) -> u64 {{\n    var total = 0u64\n{loops}    total\n}}\n"), "    Out.println(\"{add([seed, 2, 3])}\")\n")
 }
 fn generic_depth(n: usize) -> Files {
-    main_of(&format!("fn deep(x: {}u32{}) -> bool {{ x is None }}\n", "Option<".repeat(n), ">".repeat(n)), "    Out.println(\"{deep(None)}\")\n")
+    main_of(&format!("fn deep(x: {}u32{}) -> bool {{ x is None }}\n", "Option<".repeat(n), ">".repeat(n)), "    Out.println(\"{deep(None) as u32}\")\n")
 }
 fn calls_through_types(n: usize) -> Files {
     let types = many(n, |i| format!("struct W{i}<T> {{ v: T }}\nimpl<T: Get> Get for W{i}<T> {{ fn get(self) -> u32 {{ self.v.get() +% {i} }} }}\n"));
