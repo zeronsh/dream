@@ -31,8 +31,8 @@ struct Hands {
     keys: u32 = 0
     fires: bool = false
     dashes: bool = false
-    touch_fires: bool = false
     second: u32 = 0
+    third: u32 = 0
 }
 
 const LEFT: u32 = 1
@@ -76,9 +76,10 @@ impl Hands {
         } else if self.steers == 0 {
             self.steers = p.id
             self.mouse = Some((p.x, p.y))
-        } else {
+        } else if self.second == 0 {
             self.second = p.id
-            self.touch_fires = true
+        } else {
+            self.third = p.id
         }
     }
     fn release(mut self, p: Pointer, button: Button) {
@@ -88,7 +89,9 @@ impl Hands {
             self.steers = 0
             self.mouse = None
         } else if p.id == self.second {
-            self.touch_fires = false
+            self.second = 0
+        } else if p.id == self.third {
+            self.third = 0
         }
     }
     fn step(self, frame: Frame, pad: Option<Gamepad>) -> Step {
@@ -102,8 +105,8 @@ impl Hands {
             let near = SLOW_WITHIN * frame.ratio
             (x, y) = ((to_x - frame.width * 0.5) / near, (to_y - frame.height * 0.5) / near)
         }
-        if self.fires || self.touch_fires || self.keys & SHOOT != 0 { acts |= FIRE }
-        if self.dashes || self.keys & RUSH != 0 { acts |= DASH }
+        if self.fires || self.second != 0 || self.keys & SHOOT != 0 { acts |= FIRE }
+        if self.dashes || self.third != 0 || self.keys & RUSH != 0 { acts |= DASH }
         if pad is Some(pad) {
             if pad.left != (0.0, 0.0) { (x, y) = pad.left }
             if pad.is_down(South) || pad.is_down(TriggerRight) { acts |= FIRE }
@@ -229,7 +232,9 @@ fn note(frame: Frame, line: u32, text: str)
 fn middle(frame: Frame, text: str)
     needs Canvas
 {
-    let size = 22.0 * frame.ratio
+    let wanted = 22.0 * frame.ratio
+    let room = frame.width - 72.0 * frame.ratio
+    let size = wanted * min(1.0, room / max(1.0, Canvas.text_width(text, wanted)))
     let wide = Canvas.text_width(text, size) + 48.0 * frame.ratio
     let (x, y) = (frame.width * 0.5, frame.height * 0.32)
     Canvas.round_rect(
