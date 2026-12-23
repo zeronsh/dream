@@ -1,4 +1,4 @@
-use std.intrinsics.on_windows
+use std.intrinsics.{on_macos, on_windows}
 use std.os.{IoError, check}
 use std.sys
 use std.task.{
@@ -6,7 +6,7 @@ use std.task.{
 }
 use std.process.OsProc
 use std.task.TaskIo
-use std.thread.par_ranges
+use std.thread.{end_later, never_mind, par_ranges}
 use std.time.{Duration, millis, seconds}
 pub use std.process.Signal
 
@@ -106,11 +106,18 @@ impl Signals for OsSignals {
         sys.answer_signals_as_usual(signals)
     }
     fn insist(self, watched: Watched, signal: Signal, grace: Duration) -> usize {
-        let timer = sys.end_by_signal_after(max(grace.nanos, 1) as u64, signal.number() as usize)
+        let (nanos, number) = (max(grace.nanos, 1) as u64, signal.number() as usize)
+        if on_macos() {
+            sys.answer_signals_as_usual(watched.signals)
+            return end_later(nanos, number)
+        }
+        let timer = sys.end_by_signal_after(nanos, number)
         sys.answer_signals_as_usual(watched.signals)
         timer
     }
-    fn relent(self, insisting: usize) { sys.stop_waiting_for_end(insisting) }
+    fn relent(self, insisting: usize) {
+        if on_macos() { never_mind(insisting) } else { sys.stop_waiting_for_end(insisting) }
+    }
 }
 
 pub struct FakeSignals {
@@ -227,7 +234,7 @@ test "threads take no signal away from whoever waits for it" {
     let watched = Signals.watch([User1, User2])?
     defer Signals.unwatch(move watched)
     for _ in 0..50 {
-        par_ranges(64, 1, |start, _| if start % 16 == 3 { tell_self(User2) })
+        par_ranges(64, 1, |start, end| for i in start..end { if i % 16 == 3 { tell_self(User2) } })
         tell_self(User1)
         let (first, second) = (Signals.next(watched)?, Signals.next(watched)?)
         expect first != second

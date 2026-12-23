@@ -94,6 +94,51 @@ pub fn end_of_thread(block: usize) {
     unmap_memory(mapped.load(), mapped.add(1).load())
 }
 
+struct End {
+    is_off: u32 = 0
+    signal: usize
+    at: u64
+    helper: usize = 0
+}
+
+@internal
+pub fn end_later(nanos: u64, signal: usize) -> usize {
+    let place = int_to_ptr<End>(map_memory(size_of<End>()))
+    place.store(End { signal, at: sys.nanos(Steady) +| nanos })
+    let helper = start_helper(fn_addr(wait_for_end), place.address())
+    if helper == 0 {
+        unmap_memory(place.address(), size_of<End>())
+        return 0
+    }
+    addr_of(place.place().helper).store(helper)
+    place.address()
+}
+
+fn wait_for_end(at: usize) -> usize {
+    let end = int_to_ptr<End>(at)
+    let is_off = addr_of(end.place().is_off)
+    while atomic_load(is_off) == 0 {
+        let left = end.peek().at -| sys.nanos(Steady)
+        if left == 0 {
+            sys.tell_process(sys.process_id() as usize, false, end.peek().signal)
+            return 0
+        }
+        sys.wait_on_for(is_off.address(), 0, left)
+    }
+    0
+}
+
+@internal
+pub fn never_mind(at: usize) {
+    if at == 0 { return }
+    let end = int_to_ptr<End>(at)
+    let is_off = addr_of(end.place().is_off)
+    atomic_store(is_off, 1u32)
+    sys.wake(is_off.address(), 1)
+    end_of_thread(end.peek().helper)
+    unmap_memory(at, size_of<End>())
+}
+
 fn own_stack(bytes: usize) -> usize {
     if on_windows() { SIGNAL_BYTES } else { bytes }
 }
