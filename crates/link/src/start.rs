@@ -32,15 +32,15 @@ const YMM_SAVED: u8 = 2;
 const ZMM_SAVED: u8 = 7;
 const END: u8 = 255;
 
-pub const SYSTEM_ON_ARM: u64 = 780;
-pub const LEAVE_ON_ARM: u64 = 1312;
+pub const SYSTEM_ON_ARM: u64 = 796;
+pub const LEAVE_ON_ARM: u64 = 1328;
 pub const CALL_WRITE_ON_ARM: u64 = 5;
 
 pub const ATTACH_IN_HOSTED: u64 = 0x2d9;
 pub const ATTACH_IN_HOSTED_ON_ARM: u64 = 496;
-pub const ATTACH_IN_HOSTED_ON_ARM_LINUX: u64 = 0x270;
+pub const ATTACH_IN_HOSTED_ON_ARM_LINUX: u64 = 0x280;
 pub const SLOTS_IN_LIBRARY: [u64; 3] = [0x153, 0x1f7, 0x36f];
-pub const SLOTS_IN_HOSTED_ON_ARM_LINUX: [u64; 2] = [0x2cc, 0x478];
+pub const SLOTS_IN_HOSTED_ON_ARM_LINUX: [u64; 2] = [0x2dc, 0x488];
 pub const SLOTS_IN_LIBRARY_ON_ARM_LINUX: [u64; 2] = [0xb4, 0x284];
 
 pub fn thread_block_size(target: Target) -> u64 {

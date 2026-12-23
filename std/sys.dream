@@ -231,7 +231,7 @@ pub fn guard_bytes() -> usize {
     if on_arm() { 65536 } else { 4096 }
 }
 
-pub const PATIENCE_WORD: usize = 216
+pub const PATIENCE_WORD: usize = 220
 
 @inline
 pub fn patience() -> u64 {
@@ -288,7 +288,21 @@ pub fn send_file(socket: usize, file: usize, from: u64, len: usize) -> isize {
     quietly(|| linux(40, socket, file, slice_ptr(place).address(), len, 0, 0))
 }
 
-const BROKEN_PIPE_IS_IGNORED_WORD: usize = 217
+pub const PAGE_WORD: usize = 219
+
+@inline
+pub fn page_bytes() -> usize {
+    if on_macos() { return 16384 }
+    if on_arm() { thread_ptr().add(PAGE_WORD).load() } else { 4096 }
+}
+
+fn whole_pages(at: usize, bytes: usize) -> (usize, usize) {
+    let page = page_bytes()
+    let first = (at + page - 1) & ~(page - 1)
+    (first, ((at + bytes) & ~(page - 1)) -| first)
+}
+
+const BROKEN_PIPE_IS_IGNORED_WORD: usize = 212
 const AS_USUAL: usize = 0
 const IGNORED: usize = 1
 
@@ -397,6 +411,8 @@ pub fn forbid(at: usize, bytes: usize) -> isize {
 @inline
 pub fn forget_pages(at: usize, bytes: usize) {
     if on_windows() { return windows.forget_pages(at, bytes) }
+    let (at, bytes) = whole_pages(at, bytes)
+    if bytes == 0 { return }
     if on_macos() {
         c_call("madvise", at, bytes, 5, 0, 0, 0)
     } else {
@@ -407,6 +423,8 @@ pub fn forget_pages(at: usize, bytes: usize) {
 @inline
 pub fn lend_pages(at: usize, bytes: usize) {
     if on_windows() { return }
+    let (at, bytes) = whole_pages(at, bytes)
+    if bytes == 0 { return }
     if on_macos() {
         c_call("madvise", at, bytes, 5, 0, 0, 0)
     } else {
@@ -3358,6 +3376,30 @@ pub fn prepare_stack(top: usize, start: usize, end: usize, code: usize) -> usize
         image.add(6).store(code)
         image.address()
     }
+}
+
+test "only whole pages are forgotten, what lies beside them stays" {
+    const ROOM: usize = 4 * 65536
+    let at = map_private(ROOM) as usize
+    for i in 0..ROOM / 8 { int_to_ptr<usize>(at).add(i).store(i + 1) }
+    let page = page_bytes()
+    expect page >= 4096 && 65536 % page == 0
+    for (from, bytes) in [(4096usize, 4096usize), (page + 8, page), (2 * 65536 - 4096, 65536 + 8192)] {
+        forget_pages(at + from, bytes)
+    }
+    let is_forgotten = |i: usize| {
+        let covers = |from: usize, bytes: usize| {
+            let first = i * 8 / page * page
+            from <= first && first + page <= from + bytes
+        }
+        covers(4096, 4096) || covers(page + 8, page) || covers(2 * 65536 - 4096, 65536 + 8192)
+    }
+    for i in 0..ROOM / 8 {
+        let found = int_to_ptr<usize>(at).add(i).load()
+        expect found == i + 1 || found == 0 && is_forgotten(i)
+    }
+    expect int_to_ptr<usize>(at + 2 * 65536).load() == 0 || on_macos() || on_windows()
+    expect unmap(at, ROOM) == 0
 }
 
 test "events are waited for with any limit" {

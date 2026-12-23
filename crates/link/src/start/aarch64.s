@@ -38,7 +38,9 @@ dream_start_begin:
 .set WORD_OTHER_SCRATCH_START, 96
 .set WORD_THREAD_STARTER, 104
 .set WORD_FEATURES, 128
-.set WORD_PATIENCE, 1728
+.set WORD_PATIENCE, 1760
+.set WORD_PAGE, 1752
+.set PAGE_SIZE, 6
 .set FEATURES, 16
 .set MORE_FEATURES, 26
 .set PATIENCE_IS_A_SECOND_BY, 10000
@@ -110,9 +112,14 @@ Lnext_auxiliary:
     cbz x10, Lfeatures_known
     cmp x10, #FEATURES
     b.eq Lfirst_features
+    cmp x10, #PAGE_SIZE
+    b.eq Lsize_of_pages
     cmp x10, #MORE_FEATURES
     b.ne Lnext_auxiliary
     bfi x11, x12, #32, #32
+    b Lnext_auxiliary
+Lsize_of_pages:
+    str x12, [x27, #WORD_PAGE]
     b Lnext_auxiliary
 Lfirst_features:
     bfxil x11, x12, #0, #32

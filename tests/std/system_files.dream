@@ -169,16 +169,16 @@ test "holes take no space and are skipped" {
         defer Fs.close(move file)
         let block = bytes_of(4096)
         for i in 0..256u64 { Fs.write_to(file, i * 4096, block)? }
-        Fs.make_hole(file, 4096, 200 * 4096)?
+        Fs.make_hole(file, 65536, 12 * 65536)?
         Fs.make_hole(file, 210 * 4096 + 10, 5)?
         expect Fs.size(file)? == 1048576
         var read = [1u8; 32]
         expect Fs.read_from(file, 210 * 4096, mut read)? == 32
         expect read[9] == 9 && read[10] == 0 && read[14] == 0 && read[15] == 15
-        expect Fs.read_from(file, 5000, mut read)? == 32 && read.iter().all(|b| b == 0)
-        if Fs.next_data(file, 4096)? is Some((start, end)) {
-            expect start <= 201 * 4096 && end <= 1048576 && start < end
-            if Fs.info_of(file)?.space() < 1048576 && !on_windows() { expect start == 201 * 4096 }
+        expect Fs.read_from(file, 65536 + 904, mut read)? == 32 && read.iter().all(|b| b == 0)
+        if Fs.next_data(file, 65536)? is Some((start, end)) {
+            expect start <= 13 * 65536 && end <= 1048576 && start < end
+            if Fs.info_of(file)?.space() < 1048576 && !on_windows() { expect start == 13 * 65536 }
         }
         expect Fs.next_data(file, 1048576)? is None
     })?

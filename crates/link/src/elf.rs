@@ -5,6 +5,7 @@ use crate::{LinkError, Options, Program, start};
 use dream_ir::Sym;
 use dream_obj::{Arch, Form};
 
+const SMALLEST_PAGE: u64 = 4 << 10;
 const BASE_ADDRESS: u64 = 0x40_0000;
 pub const EHDR_SIZE: u64 = 64;
 const PHDR_SIZE: u64 = 56;
@@ -208,8 +209,8 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
         file.add(Section { name: ".data", kind: SHT_PROGBITS, flags: SHF_ALLOC | SHF_WRITE, address: data_address, size: writable_size, align: data_align, ..Default::default() });
     }
     let zeroed_address = (data_address + writable_size).next_multiple_of(alignment);
-    let first_touched = start::thread_block_size(p.target).min(PAGE);
-    let zeroed_address = if zeroed_address % PAGE + first_touched > PAGE { zeroed_address.next_multiple_of(PAGE) } else { zeroed_address };
+    let first_touched = start::thread_block_size(p.target).min(SMALLEST_PAGE);
+    let zeroed_address = if zeroed_address % SMALLEST_PAGE + first_touched > SMALLEST_PAGE { zeroed_address.next_multiple_of(SMALLEST_PAGE) } else { zeroed_address };
     file.sections.push(Section { name: ".bss", kind: SHT_NOBITS, flags: SHF_ALLOC | SHF_WRITE, address: zeroed_address, offset: file.next, size: zeroed_size, align: alignment, ..Default::default() });
     let zeroed_end = zeroed_address + zeroed_size;
     if zeroed_end >= ADDRESS_LIMIT {

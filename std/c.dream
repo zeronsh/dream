@@ -390,7 +390,7 @@ pub fn attach() {
     for i in 0..count {
         block.add(FIRST_FREE_WORD + 2 + i).store(int_to_ptr<usize>(known).add(i).load())
     }
-    if on_arm() && !on_macos() { block.add(CPU_FEATURES_WORD).store(features_on_arm()) }
+    if on_arm() && !on_macos() { describe_the_system(block) }
     let was_used = set_block(Some(block))
     block.add(14).store(if was_used == 0 { 0 } else { 1 })
     detach_at_end(block)
@@ -405,9 +405,10 @@ fn attach_on_windows() {
     block.store(block.address())
 }
 
-fn features_on_arm() -> usize {
-    let of_kind = |kind: usize| c_call("getauxval", kind, 0, 0, 0, 0, 0) as usize
-    of_kind(16) | of_kind(26) << 32
+fn describe_the_system(block: ptr<usize>) {
+    let told = |kind: usize| c_call("getauxval", kind, 0, 0, 0, 0, 0) as usize
+    block.add(CPU_FEATURES_WORD).store(told(16) | told(26) << 32)
+    block.add(sys.PAGE_WORD).store(told(6))
 }
 
 @noinline
