@@ -394,6 +394,14 @@ fn wait_for_any(children: [isize], code: usize) -> isize {
     child
 }
 
+fn tell_how_it_ended(seed: usize, signal: i32) {
+    if signal == SIGNAL_OF_ALARM {
+        write_err("seed {seed} took longer than {LONGEST_RUN} seconds\n")
+    } else if signal != 0 {
+        write_err("seed {seed} was ended by signal {signal}\n")
+    }
+}
+
 fn wait_for(child: isize, limit: usize) -> i32 {
     var code = 0i32
     let place = addr_of_mut(mut code).address()
@@ -528,7 +536,9 @@ pub fn each_seed<E>(count: usize, body: fn(World) fails E)
             if bad == NONE { bad = w }
             atomic_store(addr_of(board.place().stop), 1usize)
         } else if code != 0 {
-            note_bad(board, board.peek().running[w])
+            let seed = board.peek().running[w]
+            tell_how_it_ended(seed, code & 127)
+            note_bad(board, seed)
         }
     }
     if job.until != 0 {
