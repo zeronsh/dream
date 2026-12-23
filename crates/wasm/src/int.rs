@@ -40,7 +40,7 @@ impl Select<'_> {
             Inst::Cast(CastOp::Zext, ..) | Inst::Load(..) | Inst::Extract(..) | Inst::AtomicLoad(..) => true,
             Inst::Cast(CastOp::Trunc, _, a) => match self.f.def_inst(a) {
                 Some(Inst::Bin(BinOp::And, _, c)) => self.f.as_iconst(c).is_some_and(|c| (0..1 << n).contains(&c)),
-                Some(Inst::Bin(BinOp::LShr, _, c)) => self.f.as_iconst(c).is_some_and(|c| bits(self.ty(a)) as i64 - c <= n as i64 && c < 64),
+                Some(Inst::Bin(BinOp::LShr, _, c)) => self.f.as_iconst(c).is_some_and(|c| bits(self.ty(a)) - (c as u32 & (bits(self.ty(a)) - 1)) <= n),
                 Some(Inst::Cast(CastOp::Zext, _, b)) => bits(self.ty(b)) <= n && self.known_zero(b, deep - 1),
                 _ => false,
             },

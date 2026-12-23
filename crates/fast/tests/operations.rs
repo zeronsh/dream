@@ -188,6 +188,33 @@ fn scalar_arithmetic() {
     });
 }
 #[test]
+fn only_the_low_bits_of_an_amount_say_what_a_shift_leaves() {
+    for from in [Type::I16, Type::I32, Type::I64] {
+        for to in [Type::I8, Type::I16, Type::I32].into_iter().filter(|t| t.bytes() < from.bytes()) {
+            for by in [0, 7, 8, 24, 31, 40, 48, 56, 63, 72, 120, -1, -8, -56, i64::MIN, i64::MIN + 56, i64::MAX] {
+                let by = by << (64 - from.scalar_bits()) >> (64 - from.scalar_bits());
+                for x in [-1i64, 0x7654_3210_fedc_ba98, 1 << 63] {
+                    let mut m = Module::default();
+                    let sig = Sig { params: vec![Param::new(Type::PTR)], rets: vec![Type::I64], errs: None, conv: Conv::Dream };
+                    let main = m.declare("main", sig.clone(), FuncAttrs::default());
+                    let mut f = Function { sig, ..Default::default() };
+                    let mut b = Builder::start(&mut f);
+                    let mem = b.param(0);
+                    let v = b.load(from, mem, 0);
+                    let by = b.iconst(from, by);
+                    let v = b.bin(BinOp::LShr, v, by);
+                    let v = b.cast(CastOp::Trunc, to, v);
+                    let v = b.cast(CastOp::Zext, Type::I64, v);
+                    b.ret(&[v]);
+                    m.define(main, f);
+                    valid(&m);
+                    assert!(agree(m, main, x.to_le_bytes().to_vec()).is_ok());
+                }
+            }
+        }
+    }
+}
+#[test]
 fn products_with_constants_at_their_limits() {
     for ty in [Type::I8, Type::I16, Type::I32, Type::I64] {
         let most = u64::MAX >> (64 - ty.bytes() * 8);
