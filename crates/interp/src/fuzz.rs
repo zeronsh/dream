@@ -214,6 +214,7 @@ struct Gen<'c> {
     writes: bool,
     me: Option<Proto>,
     depth_left: Option<Value>,
+    hands_on: bool,
     self_calls: u32,
     stacks: Option<stacks::Worker>,
     elsewhere: Option<stacks::Away>,
@@ -241,6 +242,7 @@ pub fn generate(seed: u64, c: &Config) -> Case {
         writes: false,
         me: None,
         depth_left: None,
+        hands_on: false,
         self_calls: 0,
         stacks: None,
         elsewhere: None,
@@ -1301,7 +1303,7 @@ impl Gen<'_> {
         if ok.is_empty() {
             return false;
         }
-        let k = self.r.below(ok.len());
+        let k = if self.hands_on { (0..ok.len()).max_by_key(|k| ok[*k].sig.params.len()).unwrap() } else { self.r.below(ok.len()) };
         let p = &ok[k];
         let kept = self.regions.clone();
         self.regions.retain(|r| !r.local);
@@ -1705,6 +1707,7 @@ impl Gen<'_> {
         self.writes = false;
         self.me = None;
         self.depth_left = None;
+        self.hands_on = false;
         self.self_calls = 0;
     }
     fn prologue(&mut self) {
@@ -1788,9 +1791,13 @@ impl Gen<'_> {
             sig.params.push(Param::new(Type::I64));
             regions.push(None);
         }
+        let long = if self.c.long_signatures && self.r.chance(25) { self.protos.iter().rev().find(|p| p.sig.params.len() > 10).map(|p| p.sig.clone()) } else { None };
+        let hands_on = long.is_some();
         let chained = self.r.chance(25);
         let mut count = self.r.weighted(&[5, 20, 25, 20, 10, 5, 5, 3, 3, 2, 2]);
-        if chained && self.r.chance(50) {
+        if hands_on {
+            count = self.r.range(1, 6);
+        } else if chained && self.r.chance(50) {
             count = self.r.range(8, 24);
         } else if self.c.long_signatures && self.r.chance(50) {
             count = self.r.range(6, 28);
@@ -1830,10 +1837,12 @@ impl Gen<'_> {
                 sig.errs = Some(self.many_results());
             }
         }
-        if chained && Conv::chains(&sig.params) {
+        if long.as_ref().map_or(chained, |l| l.conv == Conv::Chain) && !sig.params.iter().any(|p| p.has(Param::CTX)) && Conv::chains(&sig.params) {
             sig.conv = Conv::Chain;
         }
-        if self.r.chance(if sig.conv == Conv::Chain { 70 } else { 30 }) {
+        if let Some(long) = long {
+            (sig.rets, sig.errs) = (long.rets, long.errs);
+        } else if self.r.chance(if sig.conv == Conv::Chain { 70 } else { 30 }) {
             if let Some(p) = self.protos.iter().rev().find(|p| p.sig.conv == sig.conv).or(self.protos.last()) {
                 sig.rets = p.sig.rets.clone();
                 sig.errs = p.sig.errs.clone();
@@ -1843,6 +1852,7 @@ impl Gen<'_> {
         self.reset(sig.clone());
         let me = Proto { id, sig, regions, cost: 0, recursive, writes: false };
         self.me = Some(me.clone());
+        self.hands_on = hands_on;
         for (k, rp) in me.regions.iter().enumerate() {
             let v = self.f.blocks[Function::ENTRY].params[k];
             match rp {
@@ -1908,6 +1918,9 @@ impl Gen<'_> {
             .collect()
     }
     fn epilogue(&mut self) {
+        if self.hands_on && self.tail_call() {
+            return;
+        }
         if let (Some(errs), true) = (self.f.sig.errs.clone(), self.r.chance(60)) {
             let c = self.val(Type::B1);
             let (bad, good) = (self.f.add_block(), self.f.add_block());
