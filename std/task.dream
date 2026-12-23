@@ -1,6 +1,8 @@
 use std.memory.{lasting, lent}
 use std.intrinsics.{
-    addr_of, addr_of_mut, blank, call_addr, call_code, fn_addr, int_to_ptr, publish, size_of, slice_ptr, on_arm, on_libc, on_macos, on_wasm, on_windows, stack_need, switch_stack, thread_ptr, unlikely, cycle_count, pause as hold_on
+    addr_of, addr_of_mut, blank, call_addr, call_code, fn_addr, int_to_ptr, publish, size_of,
+    slice_ptr, on_arm, on_libc, on_macos, on_wasm, on_windows, stack_need, switch_stack, thread_ptr,
+    unlikely, cycle_count, pause as hold_on
 }
 use std.cells.close_cells
 use std.dice.{has_order_at, next_number_at, order_at, rank_of, roll_at}

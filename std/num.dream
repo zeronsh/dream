@@ -1,6 +1,8 @@
 use std.intrinsics.{
     add_carry, add_overflow, bitrev, bswap, clz, ctz, deposit_bits, extract_bits, float_bits,
-    float_from_bits, is_copy, mul_overflow, mul_wide, on_arm, on_wasm, popcnt, prim_abs, prim_ceil, prim_copysign, prim_floor, prim_fma, prim_max, prim_min, prim_round, prim_sqrt, prim_trunc, rotl, rotr, size_of, sub_borrow, sub_overflow
+    float_from_bits, is_copy, mul_overflow, mul_wide, on_arm, on_wasm, popcnt, prim_abs, prim_ceil,
+    prim_copysign, prim_floor, prim_fma, prim_max, prim_min, prim_round, prim_sqrt, prim_trunc,
+    rotl, rotr, size_of, sub_borrow, sub_overflow
 }
 use std.option.Option
 use std.traits.{
@@ -920,7 +922,8 @@ test "numbers as bytes" {
         (-2i32).to_be_bytes() == [0xff, 0xff, 0xff, 0xfe] &&
         i32.from_be_bytes([0xff, 0xff, 0xff, 0xfe]) == -2 &&
         i64.from_le_bytes(i64.MIN.to_le_bytes()) == i64.MIN &&
-        u64.from_be_bytes([0, 0, 0, 0, 0, 0, 1, 0]) == 256 && usize.from_be_bytes(256usize.to_be_bytes()) == 256
+        u64.from_be_bytes([0, 0, 0, 0, 0, 0, 1, 0]) == 256 &&
+        usize.from_be_bytes(256usize.to_be_bytes()) == 256
 }
 
 test "every float has its place" {
