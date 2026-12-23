@@ -154,3 +154,14 @@ fn a_structure_with_hundreds_of_fields_as_json() {
     let before = format!("use std.json.{{parse, Json}}\n\n@derive(Json, Default)\nstruct Many {{\n{fields}\n}}\n");
     compiles_in_time("many", &before, "    provide Alloc = Heap {}\n    let many = Many { f7: seed, ..Many.default() }\n    let again = (try parse<Many>(many.to_json())) else { panic(\"unreadable\") }\n    Out.println(\"{again.f7 + again.f599}\")\n");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_recursion_through_one_handler_in_the_interpreter() {
+    const PROGRAM: &str = "service Tell {\n    fn told(n: u64) -> u64\n}\n\nstruct Counting { base: u64 }\n\nimpl Tell for Counting {\n    fn told(self, n: u64) -> u64 { self.base + n }\n}\n\nfn deep(n: u64) -> u64\n    needs Tell\n{\n    if n == 0 { return Tell.told(1) }\n    Tell.told(n) + deep(n - 1)\n}\n\nfn main()\n    needs Out\n{\n    provide Tell = Counting { base: 1 }\n    Out.println(\"{deep(6000)}\")\n}\n";
+    let source = std::env::temp_dir().join(format!("dream-growth-{}-handler.dream", std::process::id()));
+    std::fs::write(&source, PROGRAM).unwrap();
+    let run = Command::new("sh").args(["-c", "ulimit -t $0; exec \"$@\"", PROCESSOR_SECONDS, env!("CARGO_BIN_EXE_dream"), "run", "--interp", "--no-cache"]).arg(&source).output().unwrap();
+    std::fs::remove_file(source).unwrap();
+    assert!(run.status.success() && run.stdout == b"18009002\n", "{run:?}");
+}
