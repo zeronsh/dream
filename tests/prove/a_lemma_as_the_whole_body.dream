@@ -1,0 +1,41 @@
+ghost fn sum(v: [i64], n: usize) -> i64
+    requires n <= v.len
+{
+    if n == 0 { 0 } else { sum(v, n - 1) + v[n - 1] }
+}
+
+ghost fn same_start(a: [i64], b: [i64], n: usize)
+    requires n <= a.len && n <= b.len && forall i in 0..n: a[i] == b[i]
+    ensures sum(a, n) == sum(b, n)
+{
+    if n > 0 { same_start(a, b, n - 1) }
+}
+
+struct Two {
+    a: Vec<i64>,
+    b: Vec<i64>
+
+    invariant a.len == b.len
+}
+
+ghost fn same(t: Two)
+    requires forall i in 0..t.a.len: t.a[i] == t.b[i]
+    ensures sum(t.a, t.a.len) == sum(t.b, t.b.len)
+{
+    same_start(t.a, t.b, t.a.len)
+}
+
+ghost fn too_short(t: Two)
+    requires forall i in 1..t.a.len: t.a[i] == t.b[i]
+    ensures sum(t.a, t.a.len) == sum(t.b, t.b.len)
+{
+    same_start(t.a, t.b, t.a.len)
+}
+
+ghost fn around(n: usize)
+    ensures n == 0
+{
+    around(n)
+}
+
+fn main() {}

@@ -281,7 +281,7 @@ impl<'a, 'p> Exec<'a, 'p> {
         if b.value.0.is_some() {
             (self.o.proving, self.o.in_body) = (Some(self.fr.def), true);
             self.o.family = self.o.sh.family(self.fr.def);
-            self.reasons = b.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Assert { .. } | StmtKind::Expr(_)));
+            self.reasons = b.exprs[b.value.0].ty == Ty::UNIT || b.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Assert { .. } | StmtKind::Expr(_)));
             let v = if self.reasons { self.ex(b.value.0) } else { self.state(b.value.0, ExprId::NONE) };
             self.o.in_body = false;
             self.flush();

@@ -117,7 +117,7 @@ error[E0701]: cannot prove this `ensures`
 71 | {
    | - of the value returned here
    = missing: `result.b[0] == [0, 1][0]`, which `clean(result)` asks for
-   = counterexample, as far as is known here: result.b[0] = 2, [0, 1][0] = 0, result.b.len = 2
+   = counterexample, as far as is known here: result.b[0] = 2, result.b.len = 2
 
 error[E0706]: cannot prove this `assert`, and it cannot be checked at runtime
   --> tests/fail/messages/elements.dream:78:12

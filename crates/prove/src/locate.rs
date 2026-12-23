@@ -498,7 +498,7 @@ impl<'p> Walk<'_, 'p> {
                         None => continue,
                     },
                 };
-                if name != is && !name.contains('…') && !names.contains(&name) && values.len() < VALUES {
+                if name != is && name.contains(char::is_alphabetic) && !name.contains('…') && !names.contains(&name) && values.len() < VALUES {
                     values.push(format!("{name} = {is}"));
                     names.push(name);
                 }
