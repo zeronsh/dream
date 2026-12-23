@@ -8,6 +8,7 @@ use dream_base::{FxHashMap, FxHashSet};
 
 pub type Lit = u32;
 pub const NONE: u32 = u32::MAX;
+const BY_CONGRUENCE: u32 = 1 << 31;
 const MOST_WHOLES: usize = 3;
 const HUGE_FACTOR: i128 = 1 << 48;
 #[inline]
@@ -326,7 +327,7 @@ impl Solver {
                     if self.conflicts > limits.conflicts {
                         return Verdict::Exhausted;
                     }
-                    if !self.resolve(c, step) {
+                    if !self.resolve(ar, c, step) {
                         return Verdict::Unsat;
                     }
                     continue;
@@ -904,13 +905,9 @@ impl Solver {
                     continue;
                 }
                 let p = if self.eg.nodes[k as usize].t == Arena::TRUE { l } else { neg(l) };
-                let mut c = vec![];
-                self.eg.explain(ar, n, k, &mut c);
-                c.iter_mut().for_each(|x| *x = neg(*x));
-                c.push(p);
-                let step = self.record(&c, Origin::Congruence);
-                let id = self.store(&c, step);
-                self.enqueue(p, id);
+                let is_needed_now = self.marks.is_empty() && self.log.is_some();
+                let reason = if is_needed_now { self.congruence(ar, n, p) } else { BY_CONGRUENCE | n };
+                self.enqueue(p, reason);
             }
             if self.qhead < self.trail.len() {
                 continue;
@@ -921,6 +918,24 @@ impl Solver {
                 Err(e) => return Err(self.arith_conflict(e)),
             }
         }
+    }
+    fn congruence(&mut self, ar: &Arena, n: u32, p: Lit) -> u32 {
+        let k = self.eg.of[&if p == self.eg.nodes[n as usize].lit { Arena::TRUE } else { Arena::FALSE }];
+        let mut c = vec![];
+        self.eg.explain(ar, n, k, &mut c);
+        c.iter_mut().for_each(|x| *x = neg(*x));
+        c.push(p);
+        let step = self.record(&c, Origin::Congruence);
+        self.store(&c, step)
+    }
+    fn reason_of(&mut self, ar: &Arena, p: Lit) -> u32 {
+        let reason = self.reason[var(p)];
+        if reason & BY_CONGRUENCE == 0 {
+            return reason;
+        }
+        let clause = self.congruence(ar, reason & !BY_CONGRUENCE, p);
+        self.reason[var(p)] = clause;
+        clause
     }
     fn bcp(&mut self) -> Option<u32> {
         while self.qhead < self.trail.len() {
@@ -1061,7 +1076,7 @@ impl Solver {
             self.sift_up(self.place[v] as usize);
         }
     }
-    fn resolve(&mut self, conflict: Vec<Lit>, step: u32) -> bool {
+    fn resolve(&mut self, ar: &Arena, conflict: Vec<Lit>, step: u32) -> bool {
         let top = conflict.iter().map(|&l| self.level[var(l)]).max().unwrap_or(0);
         if top == 0 {
             if let Some(log) = &mut self.log {
@@ -1107,11 +1122,13 @@ impl Solver {
                 break;
             }
             self.seen[var(p)] = false;
-            let c = self.clauses[self.reason[var(p)] as usize];
+            let reason = self.reason_of(ar, p) as usize;
+            let c = self.clauses[reason];
             if let Some(log) = &mut self.log {
-                log.used.push(log.step_of[self.reason[var(p)] as usize]);
+                log.used.push(log.step_of[reason]);
             }
-            cur = self.lits[c.start as usize..(c.start + c.len) as usize].to_vec();
+            cur.clear();
+            cur.extend_from_slice(&self.lits[c.start as usize..(c.start + c.len) as usize]);
             skip = p;
         }
         for &l in &learned {
