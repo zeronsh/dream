@@ -1,0 +1,1040 @@
+const DEEPEST: u32 = 8
+const LONGEST: usize = 100_000
+
+fn byte(b: [u8], at: usize) -> u32 { if at < b.len { b[at] as u32 } else { 0 } }
+fn two(b: [u8], at: usize) -> u32 { if at < b.len && b.len - at >= 2 { b.read_be<u16>(at) as u32 } else { 0 } }
+fn four(b: [u8], at: usize) -> u32 { if at < b.len && b.len - at >= 4 { b.read_be<u32>(at) } else { 0 } }
+fn signed(b: [u8], at: usize) -> i32 { two(b, at) as u16 as i16 as i32 }
+fn place(b: [u8], at: usize) -> usize { four(b, at) as usize }
+fn near(b: [u8], at: usize) -> usize { two(b, at) as usize }
+
+@derive(Eq, Debug)
+pub enum Step {
+    Move(f32, f32)
+    Line(f32, f32)
+    Curve(f32, f32, f32, f32)
+    Bend(f32, f32, f32, f32, f32, f32)
+}
+
+pub struct Layer {
+    id: u16
+    color: u32?
+}
+
+struct List {
+    count: usize = 0
+    size: usize = 1
+    places: usize = 0
+    data: usize = 0
+    end: usize = 0
+}
+
+struct Private {
+    subrs: List = List {}
+}
+
+pub struct Face {
+    units: f32
+    ascent: f32
+    descent: f32
+    gap: f32
+    count: u32
+    wide: u32 = 0
+    long_places: bool = false
+    glyf: usize = 0
+    loca: usize = 0
+    hmtx: usize = 0
+    map: usize = 0
+    map_kind: u32 = 0
+    kern: usize = 0
+    pairs: Vec<usize> = []
+    shapes: List = List {}
+    shared: List = List {}
+    privates: Vec<Private> = []
+    select: usize = 0
+    colr: usize = 0
+    cpal: usize = 0
+    pictures: usize = 0
+    picture_data: usize = 0
+}
+
+fn table(b: [u8], at: usize, tag: str) -> usize {
+    for i in 0..near(b, at + 4) {
+        let entry = at + 12 + i * 16
+        if entry + 16 > b.len { return 0 }
+        if b[entry..entry + 4] == tag.bytes() {
+            let found = place(b, entry + 8)
+            return if found < b.len { found } else { 0 }
+        }
+    }
+    0
+}
+
+fn list_at(b: [u8], at: usize) -> List {
+    let count = near(b, at)
+    if count == 0 { return List { end: at + 2 } }
+    let size = byte(b, at + 2) as usize
+    var l = List { count, size, places: at + 3, data: at + 2 + (count + 1) * size }
+    l.end = l.data + l.place(b, count)
+    l
+}
+
+impl List {
+    fn place(self, b: [u8], i: usize) -> usize {
+        var n = 0usize
+        for k in 0..min(self.size, 4) { n = n << 8 | byte(b, self.places + i * self.size + k) as usize }
+        n
+    }
+    fn part(self, b: [u8], i: usize) -> [u8] from b {
+        if i >= self.count { return b[..0] }
+        let from = min(self.data + self.place(b, i), b.len)
+        let to = min(self.data + self.place(b, i + 1), b.len)
+        b[from..max(from, to)]
+    }
+}
+
+struct Entry {
+    op: u32
+    numbers: [f64; 4]
+}
+
+fn next_entry(d: [u8], mut at: usize) -> Entry? {
+    var e = Entry { op: 0, numbers: [0.0; 4] }
+    while at < d.len {
+        let first = d[at] as u32
+        at += 1
+        if first <= 21 {
+            e.op = first
+            if first == 12 {
+                e.op = 1200 + byte(d, at)
+                at += 1
+            }
+            return Some(e)
+        }
+        var n = 0.0
+        if first == 28 {
+            n = signed(d, at) as f64
+            at += 2
+        } else if first == 29 {
+            n = four(d, at) as i32 as f64
+            at += 4
+        } else if first == 30 {
+            while at < d.len && d[at] & 15 != 15 { at += 1 }
+            at += 1
+        } else if first < 247 {
+            n = first as f64 - 139.0
+        } else if first < 251 {
+            n = ((first - 247) * 256 + byte(d, at) + 108) as f64
+            at += 1
+        } else {
+            n = -(((first - 251) * 256 + byte(d, at) + 108) as f64)
+            at += 1
+        }
+        e.numbers = [e.numbers[1], e.numbers[2], e.numbers[3], n]
+    }
+    None
+}
+
+impl Face {
+    pub fn read(b: [u8], index: usize = 0) -> Face?
+        needs Alloc
+    {
+        var at = 0usize
+        if b.len > 16 && b[..4] == b"ttcf" {
+            if index >= place(b, 8) { return None }
+            at = place(b, 12 + index * 4)
+        } else if index > 0 {
+            return None
+        }
+        let (head, hhea, maxp) = (table(b, at, "head"), table(b, at, "hhea"), table(b, at, "maxp"))
+        let (hmtx, cmap) = (table(b, at, "hmtx"), table(b, at, "cmap"))
+        if head == 0 || hhea == 0 || maxp == 0 || hmtx == 0 || cmap == 0 { return None }
+        var f = Face {
+            units: max(two(b, head + 18), 16) as f32,
+            ascent: signed(b, hhea + 4) as f32,
+            descent: -signed(b, hhea + 6) as f32,
+            gap: signed(b, hhea + 8) as f32,
+            count: two(b, maxp + 4),
+            wide: two(b, hhea + 34),
+            long_places: two(b, head + 50) != 0,
+            hmtx,
+            glyf: table(b, at, "glyf"),
+            loca: table(b, at, "loca"),
+            kern: table(b, at, "kern"),
+            colr: table(b, at, "COLR"),
+            cpal: table(b, at, "CPAL"),
+            pictures: table(b, at, "CBLC"),
+            picture_data: table(b, at, "CBDT")
+        }
+        let words = table(b, at, "OS/2")
+        if words != 0 && f.ascent == 0.0 {
+            f.ascent = signed(b, words + 68) as f32
+            f.descent = -signed(b, words + 70) as f32
+        }
+        f.choose_map(b, cmap)
+        if f.map == 0 { return None }
+        let gpos = table(b, at, "GPOS")
+        if gpos != 0 { f.find_pairs(b, gpos) }
+        let cff = table(b, at, "CFF ")
+        if cff != 0 { f.read_shapes(b, cff) }
+        if f.glyf == 0 && f.shapes.count == 0 && f.pictures == 0 { return None }
+        Some(move f)
+    }
+
+    fn choose_map(mut self, b: [u8], cmap: usize) {
+        for i in 0..near(b, cmap + 2) {
+            let entry = cmap + 4 + i * 8
+            let (platform, coding) = (two(b, entry), two(b, entry + 2))
+            let at = cmap +| place(b, entry + 4)
+            let kind = two(b, at)
+            let is_unicode = platform == 0 && coding != 5 || platform == 3 && (coding == 1 || coding == 10)
+            let is_symbol = platform == 3 && coding == 0
+            if (is_unicode || is_symbol && self.map == 0) && (kind == 12 || kind == 4 && self.map_kind != 12) {
+                self.map = at
+                self.map_kind = kind
+            }
+        }
+    }
+
+    fn find_pairs(mut self, b: [u8], gpos: usize)
+        needs Alloc
+    {
+        let features = gpos + near(b, gpos + 6)
+        let lookups = gpos + near(b, gpos + 8)
+        var seen: Vec<usize> = []
+        for i in 0..near(b, features) {
+            let entry = features + 2 + i * 6
+            if entry + 6 > b.len { return }
+            if b[entry..entry + 4] != b"kern" { continue }
+            let feature = features + near(b, entry + 4)
+            for k in 0..near(b, feature + 2) {
+                let which = near(b, feature + 4 + k * 2)
+                if seen.contains(which) || which >= near(b, lookups) { continue }
+                seen.push(which)
+                let lookup = lookups + near(b, lookups + 2 + which * 2)
+                let kind = two(b, lookup)
+                for s in 0..near(b, lookup + 4) {
+                    var part = lookup + near(b, lookup + 6 + s * 2)
+                    var of = kind
+                    if kind == 9 {
+                        of = two(b, part + 2)
+                        part = part +| place(b, part + 4)
+                    }
+                    if of == 2 && part < b.len { self.pairs.push(part) }
+                }
+            }
+        }
+    }
+
+    fn read_shapes(mut self, b: [u8], cff: usize)
+        needs Alloc
+    {
+        let names = list_at(b, cff + byte(b, cff + 2) as usize)
+        let tops = list_at(b, names.end)
+        let texts = list_at(b, tops.end)
+        self.shared = list_at(b, texts.end)
+        let top = tops.part(b, 0)
+        var at = 0usize
+        var (array, own) = (0usize, (0usize, 0usize))
+        while next_entry(top, mut at) is Some(e) {
+            let last = max(e.numbers[3], 0.0) as usize
+            match e.op {
+                17 => self.shapes = list_at(b, cff +| last)
+                18 => own = (max(e.numbers[2], 0.0) as usize, last)
+                1236 => array = cff +| last
+                1237 => self.select = cff +| last
+                _ => {}
+            }
+        }
+        if array == 0 {
+            self.privates.push(private_at(b, cff, own.0, own.1))
+            return
+        }
+        let all = list_at(b, array)
+        for i in 0..min(all.count, 256) {
+            let d = all.part(b, i)
+            var at = 0usize
+            var own = (0usize, 0usize)
+            while next_entry(d, mut at) is Some(e) {
+                if e.op == 18 { own = (max(e.numbers[2], 0.0) as usize, max(e.numbers[3], 0.0) as usize) }
+            }
+            self.privates.push(private_at(b, cff, own.0, own.1))
+        }
+    }
+
+    pub fn glyph_of(self, b: [u8], c: char) -> u16 {
+        let code = c as u32
+        let at = self.map
+        if self.map_kind == 12 {
+            var (low, high) = (0usize, min(place(b, at + 12), b.len / 12))
+            while low < high {
+                let middle = (low + high) / 2
+                let group = at + 16 + middle * 12
+                if code < four(b, group) {
+                    high = middle
+                } else if code > four(b, group + 4) {
+                    low = middle + 1
+                } else {
+                    return (four(b, group + 8) +% (code - four(b, group))) as u16
+                }
+            }
+            return 0
+        }
+        if code > 0xffff { return 0 }
+        let count = near(b, at + 6) / 2
+        var (low, high) = (0usize, count)
+        while low < high {
+            let middle = (low + high) / 2
+            if two(b, at + 14 + middle * 2) < code { low = middle + 1 } else { high = middle }
+        }
+        if low == count { return 0 }
+        let start = two(b, at + 16 + count * 2 + low * 2)
+        if code < start { return 0 }
+        let shift = two(b, at + 16 + count * 4 + low * 2)
+        let away_at = at + 16 + count * 6 + low * 2
+        let away = near(b, away_at)
+        if away == 0 { return (code + shift) as u16 }
+        let found = two(b, away_at + away + (code - start) as usize * 2)
+        if found == 0 { 0 } else { (found + shift) as u16 }
+    }
+
+    pub fn advance(self, b: [u8], id: u16) -> f32 {
+        if self.wide == 0 { return 0.0 }
+        two(b, self.hmtx + min(id as usize, self.wide as usize - 1) * 4) as f32
+    }
+
+    pub fn kerning(self, b: [u8], left: u16, right: u16) -> f32 {
+        for part in self.pairs {
+            let covered = covered_at(b, part + near(b, part + 2), left) else { continue }
+            let (first, second) = (two(b, part + 4), two(b, part + 6))
+            let size = (first.count_ones() + second.count_ones()) as usize * 2
+            let before = (first & 3).count_ones() as usize * 2
+            if two(b, part) == 1 {
+                let set = part + near(b, part + 10 + covered * 2)
+                let each = size + 2
+                var (low, high) = (0usize, near(b, set))
+                while low < high {
+                    let middle = (low + high) / 2
+                    let other = two(b, set + 2 + middle * each)
+                    if other == right as u32 {
+                        return if first & 4 != 0 { signed(b, set + 4 + middle * each + before) as f32 } else { 0.0 }
+                    }
+                    if other < right as u32 { low = middle + 1 } else { high = middle }
+                }
+            } else {
+                let a = class_of(b, part + near(b, part + 8), left)
+                let c = class_of(b, part + near(b, part + 10), right)
+                if a >= near(b, part + 12) || c >= near(b, part + 14) || first & 4 == 0 { continue }
+                return signed(b, part + 16 + (a * near(b, part + 14) + c) * size + before) as f32
+            }
+        }
+        if self.pairs.len > 0 || self.kern == 0 { return 0.0 }
+        let at = self.kern
+        if two(b, at) != 0 || two(b, at + 2) == 0 || two(b, at + 8) >> 8 != 0 { return 0.0 }
+        let wanted = (left as u32) << 16 | right as u32
+        var (low, high) = (0usize, near(b, at + 10))
+        while low < high {
+            let middle = (low + high) / 2
+            let pair = four(b, at + 18 + middle * 6)
+            if pair == wanted { return signed(b, at + 22 + middle * 6) as f32 }
+            if pair < wanted { low = middle + 1 } else { high = middle }
+        }
+        0.0
+    }
+
+    pub fn outline(self, b: [u8], id: u16) -> Vec<Step>
+        needs Alloc
+    {
+        var steps: Vec<Step> = []
+        if self.shapes.count > 0 {
+            self.run_shape(b, id, mut steps)
+        } else if self.glyf != 0 {
+            self.add_glyph(b, id, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], 0, mut steps)
+        }
+        steps
+    }
+
+    fn add_glyph(self, b: [u8], id: u16, m: [f32; 6], deep: u32, mut steps: Vec<Step>)
+        needs Alloc
+    {
+        if id as u32 >= self.count || deep > DEEPEST || steps.len > LONGEST { return }
+        let i = id as usize
+        let (from, to) = if self.long_places {
+            (place(b, self.loca + i * 4), place(b, self.loca + i * 4 + 4))
+        } else {
+            (near(b, self.loca + i * 2) * 2, near(b, self.loca + i * 2 + 2) * 2)
+        }
+        if to <= from { return }
+        let at = self.glyf +| from
+        let rings = signed(b, at)
+        if rings < 0 { return self.add_parts(b, at + 10, m, deep, mut steps) }
+        add_rings(b, at + 10, rings as usize, m, mut steps)
+    }
+
+    fn add_parts(self, b: [u8], from: usize, m: [f32; 6], deep: u32, mut steps: Vec<Step>)
+        needs Alloc
+    {
+        var at = from
+        for _ in 0..64 {
+            let (flags, id) = (two(b, at), two(b, at + 2) as u16)
+            at += 4
+            var (x, y) = (0.0f32, 0.0f32)
+            if flags & 1 != 0 {
+                if flags & 2 != 0 { (x, y) = (signed(b, at) as f32, signed(b, at + 2) as f32) }
+                at += 4
+            } else {
+                if flags & 2 != 0 { (x, y) = (byte(b, at) as u8 as i8 as f32, byte(b, at + 1) as u8 as i8 as f32) }
+                at += 2
+            }
+            var k = [1.0f32, 0.0, 0.0, 1.0]
+            let part = |at: usize| signed(b, at) as f32 / 16384.0
+            if flags & 8 != 0 {
+                k = [part(at), 0.0, 0.0, part(at)]
+                at += 2
+            } else if flags & 0x40 != 0 {
+                k = [part(at), 0.0, 0.0, part(at + 2)]
+                at += 4
+            } else if flags & 0x80 != 0 {
+                k = [part(at), part(at + 2), part(at + 4), part(at + 6)]
+                at += 8
+            }
+            let n = [
+                k[0] * m[0] + k[1] * m[2],
+                k[0] * m[1] + k[1] * m[3],
+                k[2] * m[0] + k[3] * m[2],
+                k[2] * m[1] + k[3] * m[3],
+                x * m[0] + y * m[2] + m[4],
+                x * m[1] + y * m[3] + m[5]
+            ]
+            self.add_glyph(b, id, n, deep + 1, mut steps)
+            if flags & 0x20 == 0 { return }
+        }
+    }
+
+    fn private_of(self, b: [u8], id: u16) -> usize {
+        if self.select == 0 { return 0 }
+        let at = self.select
+        if byte(b, at) == 0 { return byte(b, at + 1 + id as usize) as usize }
+        for i in 0..near(b, at + 1) {
+            let range = at + 3 + i * 3
+            if id as u32 >= two(b, range) && (id as u32) < two(b, range + 3) { return byte(b, range + 2) as usize }
+        }
+        0
+    }
+
+    fn run_shape(self, b: [u8], id: u16, mut steps: Vec<Step>)
+        needs Alloc
+    {
+        let which = self.private_of(b, id)
+        let own = if which < self.privates.len { self.privates[which].subrs } else { List {} }
+        var pen = Pen {}
+        pen.run(b, self.shapes.part(b, id as usize), self.shared, own, 0, mut steps)
+    }
+
+    pub fn layers(self, b: [u8], id: u16) -> Vec<Layer>
+        needs Alloc
+    {
+        var found: Vec<Layer> = []
+        if self.colr == 0 || self.cpal == 0 { return found }
+        let bases = self.colr +| place(b, self.colr + 4)
+        let layers = self.colr +| place(b, self.colr + 8)
+        var (low, high) = (0usize, near(b, self.colr + 2))
+        while low < high {
+            let middle = (low + high) / 2
+            let entry = bases + middle * 6
+            let has = two(b, entry)
+            if has == id as u32 {
+                for i in 0..near(b, entry + 4) {
+                    let layer = layers + (near(b, entry + 2) + i) * 4
+                    found.push(Layer { id: two(b, layer) as u16, color: self.color(b, two(b, layer + 2)) })
+                }
+                return found
+            }
+            if has < id as u32 { low = middle + 1 } else { high = middle }
+        }
+        found
+    }
+
+    fn color(self, b: [u8], i: u32) -> u32? {
+        if i == 0xffff { return None }
+        let first = near(b, self.cpal + 12)
+        let at = self.cpal +| place(b, self.cpal + 8) + (first + i as usize) * 4
+        Some(byte(b, at + 3) << 24 | byte(b, at + 2) << 16 | byte(b, at + 1) << 8 | byte(b, at))
+    }
+
+    pub fn has_colors(self) -> bool { self.colr != 0 && self.cpal != 0 || self.pictures != 0 }
+
+    pub fn picture(self, b: [u8], id: u16) -> Picture? {
+        if self.pictures == 0 || self.picture_data == 0 { return None }
+        let id = id as u32
+        for s in (0..min(place(b, self.pictures + 4), 64)).rev() {
+            let size = self.pictures + 8 + s * 48
+            if id < two(b, size + 40) || id > two(b, size + 42) { continue }
+            let list = self.pictures +| place(b, size)
+            for i in 0..min(place(b, size + 8), 10_000) {
+                let (first, last) = (two(b, list + i * 8), two(b, list + i * 8 + 2))
+                if id < first || id > last { continue }
+                let part = list +| place(b, list + i * 8 + 4)
+                let (kind, form) = (two(b, part), two(b, part + 2))
+                let k = (id - first) as usize
+                let (from, to) = match kind {
+                    1 => (place(b, part + 8 + k * 4), place(b, part + 12 + k * 4))
+                    3 => (near(b, part + 8 + k * 2), near(b, part + 10 + k * 2))
+                    _ => return None
+                }
+                if to <= from || form != 17 && form != 18 { return None }
+                let at = self.picture_data +| place(b, part + 4) +| from
+                let head = if form == 17 { 5 } else { 8 }
+                let from = min(at + head + 4, b.len)
+                return Some(Picture {
+                    size: byte(b, size + 45) as f32,
+                    left: byte(b, at + 2) as u8 as i8 as f32,
+                    top: byte(b, at + 3) as u8 as i8 as f32,
+                    from,
+                    to: min(from +| place(b, at + head), b.len)
+                })
+            }
+        }
+        None
+    }
+}
+
+pub struct Picture {
+    size: f32
+    left: f32
+    top: f32
+    from: usize
+    to: usize
+}
+
+fn private_at(b: [u8], cff: usize, size: usize, from: usize) -> Private {
+    let start = min(cff +| from, b.len)
+    let d = b[start..min(start +| size, b.len)]
+    var at = 0usize
+    while next_entry(d, mut at) is Some(e) {
+        if e.op == 19 { return Private { subrs: list_at(b, start +| max(e.numbers[3], 0.0) as usize) } }
+    }
+    Private {}
+}
+
+fn covered_at(b: [u8], at: usize, id: u16) -> usize? {
+    let id = id as u32
+    var (low, high) = (0usize, near(b, at + 2))
+    if two(b, at) == 1 {
+        while low < high {
+            let middle = (low + high) / 2
+            let has = two(b, at + 4 + middle * 2)
+            if has == id { return Some(middle) }
+            if has < id { low = middle + 1 } else { high = middle }
+        }
+        return None
+    }
+    while low < high {
+        let middle = (low + high) / 2
+        let range = at + 4 + middle * 6
+        if id < two(b, range) {
+            high = middle
+        } else if id > two(b, range + 2) {
+            low = middle + 1
+        } else {
+            return Some(near(b, range + 4) + (id - two(b, range)) as usize)
+        }
+    }
+    None
+}
+
+fn class_of(b: [u8], at: usize, id: u16) -> usize {
+    let id = id as u32
+    if two(b, at) == 1 {
+        let first = two(b, at + 2)
+        return if id >= first && id - first < two(b, at + 4) { near(b, at + 6 + (id - first) as usize * 2) } else { 0 }
+    }
+    var (low, high) = (0usize, near(b, at + 2))
+    while low < high {
+        let middle = (low + high) / 2
+        let range = at + 4 + middle * 6
+        if id < two(b, range) {
+            high = middle
+        } else if id > two(b, range + 2) {
+            low = middle + 1
+        } else {
+            return near(b, range + 4)
+        }
+    }
+    0
+}
+
+struct Spot {
+    x: f32
+    y: f32
+    is_on: bool
+}
+
+fn add_rings(b: [u8], from: usize, rings: usize, m: [f32; 6], mut steps: Vec<Step>)
+    needs Alloc
+{
+    if rings == 0 { return }
+    let count = near(b, from + rings * 2 - 2) + 1
+    var at = from + rings * 2 + 2 + near(b, from + rings * 2)
+    if count > LONGEST || at >= b.len { return }
+    var flags: Vec<u8> = Vec.with_capacity(count)
+    while flags.len < count {
+        let f = byte(b, at)
+        at += 1
+        var times = 1
+        if f & 8 != 0 {
+            times += byte(b, at)
+            at += 1
+        }
+        for _ in 0..times { if flags.len < count { flags.push(f as u8) } }
+        if at > b.len { return }
+    }
+    var spots: Vec<Spot> = flags.iter().map(|f| Spot { x: 0.0, y: 0.0, is_on: f & 1 != 0 }).collect()
+    for is_y in [false, true] {
+        let (short, same) = if is_y { (4u8, 32u8) } else { (2, 16) }
+        var now = 0i32
+        for i in 0..count {
+            let f = flags[i]
+            if f & short != 0 {
+                let by = byte(b, at) as i32
+                at += 1
+                now +%= if f & same != 0 { by } else { -by }
+            } else if f & same == 0 {
+                now +%= signed(b, at)
+                at += 2
+            }
+            if is_y { spots[i].y = now as f32 } else { spots[i].x = now as f32 }
+        }
+    }
+    for mut s in mut spots {
+        (s.x, s.y) = (s.x * m[0] + s.y * m[2] + m[4], s.x * m[1] + s.y * m[3] + m[5])
+    }
+    var first = 0usize
+    for r in 0..rings {
+        let last = min(near(b, from + r * 2), count - 1)
+        if last >= first { add_ring(spots[first..last + 1], mut steps) }
+        first = max(first, last + 1)
+    }
+}
+
+fn middle_of(a: Spot, b: Spot) -> Spot { Spot { x: (a.x + b.x) / 2.0, y: (a.y + b.y) / 2.0, is_on: true } }
+
+fn add_ring(ring: [Spot], mut steps: Vec<Step>)
+    needs Alloc
+{
+    let n = ring.len
+    if n < 2 { return }
+    let begin = (0..n).find(|i| ring[i].is_on)
+    let start = if begin is Some(i) { ring[i] } else { middle_of(ring[0], ring[n - 1]) }
+    let from = if begin is Some(i) { i + 1 } else { 0 }
+    steps.push(Move(start.x, start.y))
+    var control: Spot? = None
+    for k in 0..n {
+        let s = if k + 1 == n && begin is Some(_) { start } else { ring[(from + k) % n] }
+        if control is Some(c) {
+            let to = if s.is_on { s } else { middle_of(c, s) }
+            steps.push(Curve(c.x, c.y, to.x, to.y))
+            control = if s.is_on { None } else { Some(s) }
+        } else if s.is_on {
+            steps.push(Line(s.x, s.y))
+        } else {
+            control = Some(s)
+        }
+    }
+    if control is Some(c) { steps.push(Curve(c.x, c.y, start.x, start.y)) }
+}
+
+struct Pen {
+    x: f32 = 0.0
+    y: f32 = 0.0
+    stack: [f32; 64] = [0.0; 64]
+    count: usize = 0
+    hints: usize = 0
+    is_done: bool = false
+    has_width: bool = false
+}
+
+impl Pen {
+    fn push(mut self, v: f32) {
+        if self.count < 64 {
+            self.stack[self.count] = v
+            self.count += 1
+        }
+    }
+    fn get(self, i: usize) -> f32 { if i < self.count { self.stack[i] } else { 0.0 } }
+    fn drop_width(mut self, expected: usize) -> usize {
+        if self.has_width { return 0 }
+        self.has_width = true
+        if self.count > expected { self.count - expected } else { 0 }
+    }
+    fn hint(mut self) {
+        if !self.has_width {
+            self.has_width = true
+        }
+        self.hints += self.count / 2
+        self.count = 0
+    }
+    fn go(mut self, dx: f32, dy: f32, mut steps: Vec<Step>)
+        needs Alloc
+    {
+        self.x += dx
+        self.y += dy
+        steps.push(Move(self.x, self.y))
+        self.count = 0
+    }
+    fn line(mut self, dx: f32, dy: f32, mut steps: Vec<Step>)
+        needs Alloc
+    {
+        self.x += dx
+        self.y += dy
+        steps.push(Line(self.x, self.y))
+    }
+    fn bend(mut self, d: [f32; 6], mut steps: Vec<Step>)
+        needs Alloc
+    {
+        let (ax, ay) = (self.x + d[0], self.y + d[1])
+        let (bx, by) = (ax + d[2], ay + d[3])
+        self.x = bx + d[4]
+        self.y = by + d[5]
+        steps.push(Bend(ax, ay, bx, by, self.x, self.y))
+    }
+
+    fn run(mut self, b: [u8], code: [u8], shared: List, own: List, deep: u32, mut steps: Vec<Step>)
+        needs Alloc
+    {
+        if deep > 10 { return }
+        var at = 0usize
+        while at < code.len && !self.is_done && steps.len < LONGEST {
+            let op = code[at] as u32
+            at += 1
+            if op >= 32 || op == 28 {
+                if op == 28 {
+                    self.push(signed(code, at) as f32)
+                    at += 2
+                } else if op < 247 {
+                    self.push(op as f32 - 139.0)
+                } else if op < 251 {
+                    self.push(((op - 247) * 256 + byte(code, at) + 108) as f32)
+                    at += 1
+                } else if op < 255 {
+                    self.push(-(((op - 251) * 256 + byte(code, at) + 108) as f32))
+                    at += 1
+                } else {
+                    self.push(four(code, at) as i32 as f32 / 65536.0)
+                    at += 4
+                }
+                continue
+            }
+            match op {
+                1 | 3 | 18 | 23 => self.hint()
+                19 | 20 => {
+                    self.hint()
+                    at += (self.hints + 7) / 8
+                }
+                21 => {
+                    let k = self.drop_width(2)
+                    self.go(self.get(k), self.get(k + 1), mut steps)
+                }
+                22 => {
+                    let k = self.drop_width(1)
+                    self.go(self.get(k), 0.0, mut steps)
+                }
+                4 => {
+                    let k = self.drop_width(1)
+                    self.go(0.0, self.get(k), mut steps)
+                }
+                10 | 29 => {
+                    if self.count == 0 { return }
+                    self.count -= 1
+                    let list = if op == 10 { own } else { shared }
+                    let bias = if list.count < 1240 { 107 } else if list.count < 33900 { 1131 } else { 32768 }
+                    let which = self.stack[self.count] as i32 + bias
+                    if which < 0 { return }
+                    self.run(b, list.part(b, which as usize), shared, own, deep + 1, mut steps)
+                }
+                11 => return
+                14 => self.is_done = true
+                12 => {
+                    let more = byte(code, at)
+                    at += 1
+                    self.flex(more, mut steps)
+                    self.count = 0
+                }
+                _ => {
+                    self.draw(op, mut steps)
+                    self.count = 0
+                }
+            }
+        }
+    }
+
+    fn draw(mut self, op: u32, mut steps: Vec<Step>)
+        needs Alloc
+    {
+        let n = self.count
+        let s = self.stack
+        var i = 0usize
+        match op {
+            5 => while i + 2 <= n {
+                self.line(s[i], s[i + 1], mut steps)
+                i += 2
+            }
+            6 | 7 => while i < n {
+                if (op == 6) == (i % 2 == 0) { self.line(s[i], 0.0, mut steps) } else { self.line(0.0, s[i], mut steps) }
+                i += 1
+            }
+            8 | 24 => {
+                while i + 6 <= n {
+                    self.bend([s[i], s[i + 1], s[i + 2], s[i + 3], s[i + 4], s[i + 5]], mut steps)
+                    i += 6
+                }
+                if op == 24 && i + 2 <= n { self.line(s[i], s[i + 1], mut steps) }
+            }
+            25 => {
+                while i + 8 <= n {
+                    self.line(s[i], s[i + 1], mut steps)
+                    i += 2
+                }
+                if i + 6 <= n { self.bend([s[i], s[i + 1], s[i + 2], s[i + 3], s[i + 4], s[i + 5]], mut steps) }
+            }
+            26 => {
+                var dx = 0.0f32
+                if n % 4 == 1 {
+                    dx = s[0]
+                    i = 1
+                }
+                while i + 4 <= n {
+                    self.bend([dx, s[i], s[i + 1], s[i + 2], 0.0, s[i + 3]], mut steps)
+                    dx = 0.0
+                    i += 4
+                }
+            }
+            27 => {
+                var dy = 0.0f32
+                if n % 4 == 1 {
+                    dy = s[0]
+                    i = 1
+                }
+                while i + 4 <= n {
+                    self.bend([s[i], dy, s[i + 1], s[i + 2], s[i + 3], 0.0], mut steps)
+                    dy = 0.0
+                    i += 4
+                }
+            }
+            30 | 31 => {
+                var is_flat = op == 31
+                while i + 4 <= n {
+                    let last = if n - i == 5 { s[i + 4] } else { 0.0 }
+                    if is_flat {
+                        self.bend([s[i], 0.0, s[i + 1], s[i + 2], last, s[i + 3]], mut steps)
+                    } else {
+                        self.bend([0.0, s[i], s[i + 1], s[i + 2], s[i + 3], last], mut steps)
+                    }
+                    is_flat = !is_flat
+                    i += 4
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn flex(mut self, op: u32, mut steps: Vec<Step>)
+        needs Alloc
+    {
+        let s = self.stack
+        match op {
+            34 => {
+                self.bend([s[0], 0.0, s[1], s[2], s[3], 0.0], mut steps)
+                self.bend([s[4], 0.0, s[5], -s[2], s[6], 0.0], mut steps)
+            }
+            35 => {
+                self.bend([s[0], s[1], s[2], s[3], s[4], s[5]], mut steps)
+                self.bend([s[6], s[7], s[8], s[9], s[10], s[11]], mut steps)
+            }
+            36 => {
+                self.bend([s[0], s[1], s[2], s[3], s[4], 0.0], mut steps)
+                self.bend([s[5], 0.0, s[6], s[7], s[8], -(s[1] + s[3] + s[7])], mut steps)
+            }
+            37 => {
+                let dx = s[0] + s[2] + s[4] + s[6] + s[8]
+                let dy = s[1] + s[3] + s[5] + s[7] + s[9]
+                self.bend([s[0], s[1], s[2], s[3], s[4], s[5]], mut steps)
+                let is_flat = dx.abs() > dy.abs()
+                let last = if is_flat { (s[10], -dy) } else { (-dx, s[10]) }
+                self.bend([s[6], s[7], s[8], s[9], last.0, last.1], mut steps)
+            }
+            _ => {}
+        }
+    }
+}
+
+pub struct Ink {
+    width: usize
+    height: usize
+    cells: Vec<f32>
+}
+
+impl Ink {
+    pub fn new(width: usize, height: usize) -> Ink
+        needs Alloc
+    {
+        Ink { width, height, cells: [0.0; width * height + 2] }
+    }
+
+    pub fn line(mut self, x0: f32, y0: f32, x1: f32, y1: f32) {
+        if y0 == y1 { return }
+        let (way, ax, ay, bx, by) = if y0 < y1 { (1.0f32, x0, y0, x1, y1) } else { (-1.0f32, x1, y1, x0, y0) }
+        let lean = (bx - ax) / (by - ay)
+        var x = if ay < 0.0 { ax - ay * lean } else { ax }
+        let widest = self.width as f32
+        for y in max(ay, 0.0) as usize..min(self.height, max(by, 0.0).ceil() as usize) {
+            let row = y * self.width
+            let deep = min((y + 1) as f32, by) - max(y as f32, ay)
+            let next = x + lean * deep
+            let d = deep * way
+            let (left, right) = if x < next { (x, next) } else { (next, x) }
+            x = next
+            let left = left.clamp(0.0, widest - 1.0)
+            let right = right.clamp(0.0, widest - 1.0)
+            let from = left.floor()
+            let to = right.ceil()
+            let i = row + from as usize
+            if to <= from + 1.0 {
+                let middle = (left + right) * 0.5 - from
+                self.cells[i] += d - d * middle
+                self.cells[i + 1] += d * middle
+                continue
+            }
+            let s = 1.0 / (right - left)
+            let first = left - from
+            let a0 = 0.5 * s * (1.0 - first) * (1.0 - first)
+            let last = right - to + 1.0
+            let am = 0.5 * s * last * last
+            self.cells[i] += d * a0
+            let count = (to - from) as usize
+            if count == 2 {
+                self.cells[i + 1] += d * (1.0 - a0 - am)
+            } else {
+                let a1 = s * (1.5 - first)
+                self.cells[i + 1] += d * (a1 - a0)
+                for k in 2..count - 1 { self.cells[i + k] += d * s }
+                let a2 = a1 + (count as f32 - 3.0) * s
+                self.cells[i + count - 1] += d * (1.0 - a2 - am)
+            }
+            self.cells[i + count] += d * am
+        }
+    }
+
+    pub fn fill(mut self, steps: [Step], scale: f32, x: f32, y: f32) {
+        var (sx, sy, px, py) = (0.0f32, 0.0f32, 0.0f32, 0.0f32)
+        for s in steps {
+            match s {
+                Move(a, b) => {
+                    self.line(px, py, sx, sy)
+                    (px, py) = (x + a * scale, y - b * scale)
+                    (sx, sy) = (px, py)
+                }
+                Line(a, b) => {
+                    let (nx, ny) = (x + a * scale, y - b * scale)
+                    self.line(px, py, nx, ny)
+                    (px, py) = (nx, ny)
+                }
+                Curve(a, b, c, d) => {
+                    let (cx, cy, nx, ny) = (x + a * scale, y - b * scale, x + c * scale, y - d * scale)
+                    let off = (px - 2.0 * cx + nx).abs() + (py - 2.0 * cy + ny).abs()
+                    let n = min(1 + (off * 2.0).sqrt() as u32, 64)
+                    let (fx, fy) = (px, py)
+                    for i in 1..n + 1 {
+                        let t = i as f32 / n as f32
+                        let u = 1.0 - t
+                        let qx = u * u * fx + 2.0 * u * t * cx + t * t * nx
+                        let qy = u * u * fy + 2.0 * u * t * cy + t * t * ny
+                        self.line(px, py, qx, qy)
+                        (px, py) = (qx, qy)
+                    }
+                }
+                Bend(a, b, c, d, e, f) => {
+                    let (ax, ay, bx, by) = (x + a * scale, y - b * scale, x + c * scale, y - d * scale)
+                    let (nx, ny) = (x + e * scale, y - f * scale)
+                    let first = (px - 2.0 * ax + bx).abs() + (py - 2.0 * ay + by).abs()
+                    let second = (ax - 2.0 * bx + nx).abs() + (ay - 2.0 * by + ny).abs()
+                    let n = min(1 + (max(first, second) * 6.0).sqrt() as u32, 64)
+                    let (fx, fy) = (px, py)
+                    for i in 1..n + 1 {
+                        let t = i as f32 / n as f32
+                        let u = 1.0 - t
+                        let (k0, k1, k2, k3) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t)
+                        let qx = k0 * fx + k1 * ax + k2 * bx + k3 * nx
+                        let qy = k0 * fy + k1 * ay + k2 * by + k3 * ny
+                        self.line(px, py, qx, qy)
+                        (px, py) = (qx, qy)
+                    }
+                }
+            }
+        }
+        self.line(px, py, sx, sy)
+    }
+
+    pub fn join(mut self, other: Ink) {
+        var (a, b, before) = (0.0f32, 0.0f32, 0.0f32)
+        for i in 0..min(self.cells.len, other.cells.len) {
+            a += self.cells[i]
+            b += other.cells[i]
+            let most = max(a.abs(), b.abs())
+            self.cells[i] = most - before
+            before = most
+        }
+    }
+
+    pub fn coverage(self) -> Vec<u8>
+        needs Alloc
+    {
+        var out: Vec<u8> = Vec.with_capacity(self.width * self.height)
+        var sum = 0.0f32
+        for i in 0..self.width * self.height {
+            sum += self.cells[i]
+            out.push((min(sum.abs(), 1.0) * 255.0 + 0.5) as u8)
+        }
+        out
+    }
+}
+
+pub fn bounds(steps: [Step]) -> (f32, f32, f32, f32)? {
+    if steps.len == 0 { return None }
+    var (left, low, right, high) = (1.0e9f32, 1.0e9f32, -1.0e9f32, -1.0e9f32)
+    let see = |x: f32, y: f32| {
+        left = min(left, x)
+        right = max(right, x)
+        low = min(low, y)
+        high = max(high, y)
+    }
+    for s in steps {
+        match s {
+            Move(x, y) | Line(x, y) => see(x, y)
+            Curve(a, b, x, y) => {
+                see(a, b)
+                see(x, y)
+            }
+            Bend(a, b, c, d, x, y) => {
+                see(a, b)
+                see(c, d)
+                see(x, y)
+            }
+        }
+    }
+    Some((left, low, right, high))
+}
+
+test "a square covers what it covers" {
+    var ink = Ink.new(6, 6)
+    ink.fill([Move(1.0, 1.0), Line(4.5, 1.0), Line(4.5, 4.0), Line(1.0, 4.0)], 1.0, 0.0, 5.0)
+    let c = ink.coverage()
+    expect c[6 + 1] == 255 && c[6 + 3] == 255 && c[6 + 4] == 128 && c[6 + 5] == 0 && c[6] == 0
+    expect c[1] == 0 && c[5 * 6 + 2] == 0 && c[4 * 6 + 2] == 0 && c[3 * 6 + 2] == 255
+}
+
+test "damaged bytes make no face and no harm" {
+    expect Face.read([]) is None
+    expect Face.read([0xff; 64]) is None
+    expect Face.read(b"ttcf\0\0\0\0\0\0\0\x01\xff\xff\xff\xff\0\0\0\0") is None
+}
