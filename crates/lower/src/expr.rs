@@ -1743,7 +1743,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     (_, false) => (CkOp::UMul, B::Mul, B::Mul),
                 };
                 match ov {
-                    Overflow::Trap if matches!(ty.kind(), TyKind::Int(IntTy::Usize)) && !self.frames[self.fr].states => {
+                    Overflow::Trap if matches!(ty.kind(), TyKind::Int(IntTy::Usize)) && !self.frames[self.fr].states && self.frames[self.fr].beyond.is_none() => {
                         let code = self.guard(e, fact::NO_OVERFLOW, TrapCode::Overflow);
                         self.b.word_arithmetic(ck, x, y, code)
                     }
@@ -1827,6 +1827,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.b.seal(wraps);
             self.hook(self.cx.lang.beyond, vec![]);
             self.b.goto(goes_on, &[]);
+            self.b.seal(goes_on);
+            return r;
+        }
+        if let Some(beyond) = self.frames[self.fr].beyond {
+            let (r, over) = self.b.ins2(Inst::Ovf(op, x, y));
+            let goes_on = self.b.join(0);
+            self.b.branch(over, beyond, goes_on, Hint::Unlikely);
             self.b.seal(goes_on);
             return r;
         }

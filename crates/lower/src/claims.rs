@@ -12,9 +12,59 @@ enum Side {
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn claim_all(&mut self, clauses: &'a [ExprId]) {
-        if self.cx.opts.contracts && self.frames[self.fr].proven {
+        if self.cx.opts.check_facts && self.frames[self.fr].proven {
+            clauses.iter().for_each(|c| self.ask(*c, TrapCode::Unreachable, None));
+        } else if self.cx.opts.contracts && self.frames[self.fr].proven {
             clauses.iter().for_each(|c| self.claim(*c));
         }
+    }
+    fn ask(&mut self, clause: ExprId, code: TrapCode, broken: Option<&str>) {
+        let (body, def) = (self.body(), self.frames[self.fr].def);
+        if self.b.dead() || !crate::scan::can_be_asked(self.cx.p, self.cx.bodies, body, clause, def) {
+            return;
+        }
+        let beyond = self.b.join(0);
+        let before = self.frames[self.fr].beyond.replace(beyond);
+        self.require(clause, code, broken);
+        self.frames[self.fr].beyond = before;
+        self.b.goto(beyond, &[]);
+        self.b.seal(beyond);
+    }
+    pub fn ask_results(&mut self, def: DefId, args: Tys, ops: &[Operand], result: Place, lay: Lay) {
+        if self.b.dead() || self.frames[self.fr].states || matches!(result, Place::Known(_)) {
+            return;
+        }
+        let Some(body) = self.cx.bodies.contract(def).filter(|b| !b.ensures.is_empty() && b.value.0.is_some()) else { return };
+        let holds = self.cx.facts_hold(def, args);
+        if holds && !self.cx.opts.check_facts || !holds && self.cx.p.is_std(def) {
+            return;
+        }
+        let gone: Vec<LocalId> = body.params.iter().zip(ops).filter(|(_, o)| o.mode == Mode::Move && !matches!(o.place, Place::Val(_)) || matches!(o.place, Place::Known(_))).map(|(p, _)| *p).collect();
+        let (caller, span) = (self.fr, self.b.span);
+        let (env, ret, fail) = (self.frames[caller].env, self.frames[caller].ret, self.frames[caller].fail);
+        let frame = self.new_frame(def, args, env, ret, fail);
+        self.go(frame);
+        self.frames[self.fr].site = span;
+        for (p, o) in body.params.iter().zip(ops) {
+            self.set_bind(*p, o.place, o.lay);
+        }
+        if let Some(own) = body.result_local.0.some() {
+            self.set_bind(own, result, lay);
+        }
+        for clause in &body.ensures {
+            if gone.iter().any(|l| crate::scan::mentions(body, *clause, *l)) {
+                continue;
+            }
+            if holds {
+                self.ask(*clause, TrapCode::Unreachable, None);
+            } else {
+                let promised = self.cx.sources.written(body.exprs[*clause].span);
+                let why = args.iter().find(|t| !self.cx.p.is_lawful(**t)).map_or(String::new(), |t| format!(", which relies on laws that `{}` breaks", self.cx.p.ty_str(*t)));
+                self.ask(*clause, TrapCode::Assert, Some(&format!("`{}` promises `{promised}`{why}", self.cx.p.defs[def].name)));
+            }
+        }
+        self.go(caller);
+        self.b.span = span;
     }
 
     fn claim(&mut self, e: ExprId) {

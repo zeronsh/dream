@@ -483,6 +483,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.claim_results(def, args, &ops, r, l);
             r
         };
+        self.ask_results(def, args, &ops, r, l);
         if self.scopes.len() == depth {
             return r;
         }
@@ -559,7 +560,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let homes = (self.keeps_homes && !self.cx.p.is_std(def)).then(FxHashMap::default);
         let visit = self.visit(self.frames.len(), false);
         let states = self.cx.opts.tests && self.cx.p.fns.get(&def).is_some_and(|s| s.flavor == FnFlavor::Ghost);
-        self.frames.push(Frame { alive: FxHashMap::default(), visit, kept: self.frames.len() as u32, homes, site, def, body, info, args, binds: binds(body.locals.len()), mono: FxHashMap::default(), held: Default::default(), nameless: Default::default(), env, ret, fail, out: fail, proven: !states && self.cx.facts_hold(def, args), states, yields: None });
+        self.frames.push(Frame { alive: FxHashMap::default(), visit, kept: self.frames.len() as u32, homes, site, def, body, info, args, binds: binds(body.locals.len()), mono: FxHashMap::default(), held: Default::default(), nameless: Default::default(), env, ret, fail, out: fail, proven: !states && self.cx.facts_hold(def, args), states, beyond: None, yields: None });
         self.frames.len() - 1
     }
 

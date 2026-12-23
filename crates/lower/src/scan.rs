@@ -1,4 +1,4 @@
-use dream_base::{BitSet, FxHashMap};
+use dream_base::{BitSet, FxHashMap, FxHashSet};
 use dream_obj::Target;
 use dream_thir::*;
 
@@ -237,6 +237,41 @@ pub fn runs(p: &Program, bodies: &dyn crate::Bodies, b: &Body, e: ExprId, called
     };
     children(b, e, &mut |x| all = all && runs(p, bodies, b, x, called));
     all
+}
+
+pub fn can_be_asked(p: &Program, bodies: &dyn crate::Bodies, b: &Body, e: ExprId, of: DefId) -> bool {
+    runs(p, bodies, b, e, &mut vec![]) && !acts(b, e) && !leads_to(p, bodies, b, e, of, &mut FxHashSet::default())
+}
+fn acts(b: &Body, e: ExprId) -> bool {
+    let mut found = matches!(b.exprs[e].kind, ExprKind::Call { callee: Callee::Value(_) | Callee::Service { .. }, .. } | ExprKind::Return(_) | ExprKind::Propagate { .. } | ExprKind::PropagateOption(_) | ExprKind::PropagateResult { .. } | ExprKind::Assign { .. } | ExprKind::AssignOp { .. });
+    children(b, e, &mut |x| found = found || acts(b, x));
+    found
+}
+fn leads_to(p: &Program, bodies: &dyn crate::Bodies, b: &Body, e: ExprId, of: DefId, seen: &mut FxHashSet<DefId>) -> bool {
+    const MOST_FOLLOWED: usize = 300;
+    let mut to = match b.exprs[e].kind {
+        ExprKind::Call { callee: Callee::Fn { def, .. }, .. } => vec![def],
+        ExprKind::Call { callee: Callee::Trait { method, .. }, .. } => {
+            let name = p.defs[method].name;
+            p.impls.values().filter(|i| matches!(i.of, ImplOf::Trait(t) if t.def == p.defs[method].parent)).filter_map(|i| i.methods.get(&name)).copied().collect()
+        }
+        _ => vec![],
+    };
+    let mut found = to.contains(&of);
+    to.retain(|d| seen.insert(*d));
+    found = found || seen.len() > MOST_FOLLOWED;
+    for d in to {
+        let Some(b) = bodies.contract(d).filter(|_| !found) else { continue };
+        let all = b.requires.iter().chain(&b.ensures).copied().chain(Some(b.value.0).filter(|v| v.is_some()));
+        found = all.into_iter().any(|e| leads_to(p, bodies, b, e, of, seen));
+    }
+    children(b, e, &mut |x| found = found || leads_to(p, bodies, b, x, of, seen));
+    found
+}
+pub fn mentions(b: &Body, e: ExprId, l: LocalId) -> bool {
+    let mut found = matches!(b.exprs[e].kind, ExprKind::Local(x) if x == l);
+    children(b, e, &mut |x| found = found || mentions(b, x, l));
+    found
 }
 
 pub fn reads_ghosts(b: &Body, e: ExprId) -> bool {

@@ -137,6 +137,7 @@ pub struct Frame<'a> {
     pub out: usize,
     pub proven: bool,
     pub states: bool,
+    pub beyond: Option<JoinId>,
     pub site: dream_base::Span,
     pub yields: Option<YieldTo>,
     pub visit: u32,
