@@ -93,6 +93,7 @@ pub struct Isel<'a, M: Machine> {
     epoch: Vec<u32>,
     pos: Vec<u32>,
     pub done: BitSet,
+    pub zeroed: BitSet,
     pub group: Vec<MInst<M>>,
     rev: Vec<MInst<M>>,
     block_start: usize,
@@ -149,6 +150,7 @@ where
         epoch: vec![0; ni],
         pos: vec![0; ni],
         done: BitSet::new(ni),
+        zeroed: BitSet::new(nv),
         group: vec![],
         rev: Vec::with_capacity(ni * 2),
         block_start: 0,
@@ -172,6 +174,7 @@ where
     for (i, &b) in order.iter().enumerate() {
         s.mblock[b] = MBlock(i as u32);
     }
+    s.find_zeroed();
     for &b in order.iter().rev() {
         s.block(b);
     }
@@ -218,6 +221,37 @@ impl<M: Machine> Isel<'_, M>
 where
     Self: Select<M>,
 {
+    fn find_zeroed(&mut self) {
+        let f = self.f;
+        if !f.insts.raw.iter().any(|i| matches!(i.op, Inst::Cast(CastOp::Zext, _, x) if f.ty(x) == Type::I32 && f.def_inst(x).is_none())) {
+            return;
+        }
+        let mut incoming: Vec<(Value, Value)> = vec![];
+        let mut fixed: Vec<Value> = f.blocks[Function::ENTRY].params.to_vec();
+        for b in f.blocks.ids() {
+            f.blocks[b].params.iter().filter(|p| f.ty(**p) == Type::I32).for_each(|p| _ = self.zeroed.insert(p.0 as usize));
+            f.successors(b, |t| {
+                let params = &f.blocks[t.block].params;
+                let (lead, rest) = params.split_at(params.len() - t.args.len());
+                fixed.extend(lead);
+                incoming.extend(rest.iter().copied().zip(f.vals[t.args].iter().copied()).filter(|x| f.ty(x.0) == Type::I32));
+            });
+        }
+        fixed.iter().for_each(|p| _ = self.zeroed.remove(p.0 as usize));
+        loop {
+            let before = incoming.len();
+            incoming.retain(|&(p, a)| {
+                let clean = self.iconst(a).map_or_else(|| self.is_clean(a, 4), |c| c >= 0);
+                if !clean {
+                    self.zeroed.remove(p.0 as usize);
+                }
+                clean
+            });
+            if incoming.len() == before {
+                return;
+            }
+        }
+    }
     fn scan(&mut self, order: &[Block]) {
         let f = self.f;
         let mut addrs = vec![];

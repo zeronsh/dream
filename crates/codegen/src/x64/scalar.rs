@@ -594,6 +594,9 @@ impl Isel<'_, X64> {
         if self.iconst(b) == Some(0) {
             return self.cmp_zero(k, a, size);
         }
+        if self.iconst(b) == Some(-1) && matches!(k, Cc::Sgt | Cc::Sle) {
+            return self.cmp_zero(if k == Cc::Sgt { Cc::Sge } else { Cc::Slt }, a, size);
+        }
         if let Some(n) = self.imm32(b) {
             if size == 2 && n as i8 as i32 != n && !self.load_foldable(a) {
                 let signed = matches!(k, Cc::Slt | Cc::Sle | Cc::Sgt | Cc::Sge);
