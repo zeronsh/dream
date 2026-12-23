@@ -5,7 +5,9 @@ use std.checksum.crc32c_more
 use std.intrinsics.{
     addr_of, addr_of_mut, int_to_ptr, mut_slice_from_raw, size_of, slice_from_raw, slice_ptr
 }
-use std.mail.{Bell, at_bell, bell_at, hold_turn, new_bell, pass_turn, quiet_bell, rest_on, ring_bell}
+use std.mail.{
+    Bell, at_bell, bell_at, hold_turn, new_bell, pass_turn, quiet_bell, rest_on, ring_bell
+}
 use std.os.{File, IoError, Mode}
 use std.rt.{map_memory, map_plain, unmap_memory}
 use std.task.{is_cancelled, let_others_first}
@@ -71,6 +73,8 @@ struct Caller {
     previous: usize = 0
     called: bool = false
     failed: Option<IoError> = None
+    invariant next == 0 || lasting(caller_at(next), 1)
+    invariant previous == 0 || lasting(caller_at(previous), 1)
 }
 
 pub enum LogProblem {
@@ -112,6 +116,9 @@ pub struct Logbook {
     wanted: usize = 0
     stocker: usize = 0
     writes: u64 = 0
+    invariant count < MOST_SEGMENTS
+    invariant first == 0 || lasting(caller_at(first), 1)
+    invariant last == 0 || lasting(caller_at(last), 1)
     invariant writer == 0 || lasting(bell_at(writer), 1)
     invariant titler == 0 || lasting(bell_at(titler), 1)
     invariant stocker == 0 || lasting(bell_at(stocker), 1)
@@ -119,7 +126,11 @@ pub struct Logbook {
 
 @internal
 @inline
-pub fn head_at(at: usize) -> ptr<Head> { int_to_ptr<Head>(at) }
+pub fn head_at(at: usize) -> ptr<Head>
+    ensures lent(result, 1)
+{
+    int_to_ptr<Head>(at)
+}
 
 @internal
 @inline
@@ -178,8 +189,23 @@ fn call_bell(at: usize)
 
 fn caller_at(at: usize) -> ptr<Caller> { int_to_ptr<Caller>(at) }
 
+@inline
+fn at_caller(mut caller: Caller) -> usize
+    ensures result != 0 && lasting(caller_at(result), 1)
+{
+    addr_of_mut(mut caller).address()
+}
+
+fn bell_of(at: usize) -> usize
+    requires at != 0 && lasting(caller_at(at), 1)
+    ensures result != 0 && lasting(bell_at(result), 1)
+{
+    addr_of(caller_at(at).place().bell).address()
+}
+
 fn segment_at(b: ptr<Logbook>, i: usize) -> ptr<Segment>
     requires lent(b, 1)
+    ensures i >= MOST_SEGMENTS || lasting(result, 1)
 {
     int_to_ptr<Segment>(b.peek().segments).add(i)
 }
@@ -236,7 +262,7 @@ fn shrink(b: ptr<Buffer>)
 }
 
 fn line_up(b: ptr<Logbook>, at: usize)
-    requires lent(b, 1)
+    requires lent(b, 1) && at != 0 && lasting(caller_at(at), 1)
 {
     let last = b.peek().last
     addr_of(caller_at(at).place().previous).store(last)
@@ -249,7 +275,7 @@ fn line_up(b: ptr<Logbook>, at: usize)
 }
 
 fn step_out(b: ptr<Logbook>, at: usize)
-    requires lent(caller_at(at), 1)
+    requires lent(b, 1) && at != 0 && lasting(caller_at(at), 1)
 {
     let (next, previous) = (caller_at(at).peek().next, caller_at(at).peek().previous)
     if previous == 0 {
@@ -265,11 +291,11 @@ fn step_out(b: ptr<Logbook>, at: usize)
 }
 
 fn call(b: ptr<Logbook>, at: usize)
-    requires lent(caller_at(at), 1)
+    requires lent(b, 1) && at != 0 && lasting(caller_at(at), 1)
 {
     step_out(b, at)
     addr_of(caller_at(at).place().called).store(true)
-    ring_bell(addr_of(caller_at(at).place().bell).address())
+    ring_bell(bell_of(at))
 }
 
 fn call_settled(b: ptr<Logbook>)
@@ -298,13 +324,13 @@ pub fn wait_until_settled(b: ptr<Logbook>, upto: u64)
     if is_cancelled() { fail Cancelled }
     if b.peek().is_in_doubt { call_bell(b.peek().writer) }
     var caller = Caller { bell: new_bell(), upto }
-    let c = addr_of_mut(mut caller)
-    let bell = addr_of(c.place().bell).address()
-    line_up(b, c.address())
+    let me = at_caller(mut caller)
+    let (c, bell) = (caller_at(me), bell_of(me))
+    line_up(b, me)
     while !c.peek().called && !is_cancelled() { rest_beside(b, bell) }
     end_bell(b, bell)
     if !c.peek().called {
-        step_out(b, c.address())
+        step_out(b, me)
         fail Cancelled
     }
     if c.peek().failed is Some(e) { fail e }
@@ -425,6 +451,7 @@ fn open(b: ptr<Logbook>, path: str, mode: Mode) -> i32
 pub fn read_at(b: ptr<Logbook>, fd: i32, position: u64, at: usize, len: usize) -> usize
     needs Fs
     fails IoError
+    requires lent(b, 1)
 {
     let file = File { fd }
     defer { let File { .. } = move file }
@@ -600,7 +627,7 @@ pub fn count_of(b: ptr<Logbook>) -> usize
 
 @internal
 pub fn end_of_segment(b: ptr<Logbook>, i: usize) -> u64
-    requires lent(b, 1)
+    requires lent(b, 1) && i + 1 < MOST_SEGMENTS
 {
     segment_at(b, i + 1).peek().start
 }
@@ -906,7 +933,9 @@ pub fn place_of(b: ptr<Logbook>, place: u64) -> Option<Spot>
 }
 
 @internal
-pub fn is_whole(b: ptr<Logbook>, place: u64, at: usize, len: usize) -> bool {
+pub fn is_whole(b: ptr<Logbook>, place: u64, at: usize, len: usize) -> bool
+    requires lent(b, 1)
+{
     if len < HEAD { return false }
     let head = head_at(at).peek()
     whole(head.len as usize) <= len && head.sum == sum_of(b.peek().secret, place, at)
@@ -916,7 +945,7 @@ pub fn is_whole(b: ptr<Logbook>, place: u64, at: usize, len: usize) -> bool {
 pub fn length_at(at: usize) -> usize { whole(head_at(at).peek().len as usize) }
 
 fn batch_at(b: ptr<Logbook>, place: u64, at: usize, len: usize) -> usize
-    requires lent(head_at(at), 1)
+    requires lent(b, 1)
 {
     if !is_whole(b, place, at, len) { return 0 }
     let head = head_at(at).peek()
@@ -931,7 +960,9 @@ fn batch_at(b: ptr<Logbook>, place: u64, at: usize, len: usize) -> usize
     if (digest >> 32) as u32 == head.count { size } else { 0 }
 }
 
-fn later_batch(b: ptr<Logbook>, place: u64, at: usize, len: usize) -> bool {
+fn later_batch(b: ptr<Logbook>, place: u64, at: usize, len: usize) -> bool
+    requires lent(b, 1)
+{
     var i = 8usize
     while i + HEAD <= len {
         if head_at(at + i).peek().kind == BATCH && is_whole(b, place + i as u64, at + i, len - i) {

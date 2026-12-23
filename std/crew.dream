@@ -1,10 +1,10 @@
 use std.cores.deliver
 use std.intrinsics.{
     addr_of, addr_of_mut, size_of, atomic_add, atomic_cas, atomic_load, atomic_peek, atomic_store,
-    atomic_sub, atomic_xchg, fn_addr, int_to_ptr, on_cores, on_libc, on_wasm, on_windows, pause, slice_ptr,
-    str_bytes
+    atomic_sub, atomic_xchg, fn_addr, int_to_ptr, on_cores, on_libc, on_wasm, on_windows, pause,
+    slice_ptr, str_bytes
 }
-use std.memory.lasting
+use std.memory.{lasting, lent}
 use std.orders
 use std.ring.{CALL, READ, Request}
 use std.rt.{args, map_memory, refuse, unmap_memory}
@@ -118,17 +118,26 @@ struct Crew {
     count: usize = 0
     first: usize = 0
     last: usize = 0
-    threads: [usize; 16] = [0; 16]
-    doing: [usize; 16] = [0; 16]
+    threads: [usize; MOST_HELPERS] = [0; MOST_HELPERS]
+    doing: [usize; MOST_HELPERS] = [0; MOST_HELPERS]
+    invariant count <= MOST_HELPERS
 }
 
 @inline
 @internal
-pub fn errand_at(at: usize) -> ptr<Errand> { int_to_ptr<Errand>(at) }
+pub fn errand_at(at: usize) -> ptr<Errand>
+    ensures lent(result, 1)
+{
+    int_to_ptr<Errand>(at)
+}
 
 @inline
 @internal
-pub fn slip_at(at: usize) -> ptr<Slip> { int_to_ptr<Slip>(at) }
+pub fn slip_at(at: usize) -> ptr<Slip>
+    ensures lent(result, 1)
+{
+    int_to_ptr<Slip>(at)
+}
 
 fn is_of_cores(inbox: usize) -> bool {
     inbox == CORES || inbox_at(inbox).peek().bell_in == HAS_CORES
@@ -177,9 +186,15 @@ fn take_held(inbox: usize) -> usize {
     turned
 }
 
-fn crew_at(at: usize) -> ptr<Crew> { int_to_ptr<Crew>(at + CREW_PLACE) }
+fn crew_at(at: usize) -> ptr<Crew>
+    ensures lasting(result, 1)
+{
+    int_to_ptr<Crew>(at + CREW_PLACE)
+}
 
-fn append(c: ptr<Crew>, at: usize) {
+fn append(c: ptr<Crew>, at: usize)
+    requires lent(c, 1)
+{
     addr_of(errand_at(at).place().slip.next).store(0)
     if c.peek().last == 0 {
         addr_of(c.place().first).store(at)
@@ -189,7 +204,9 @@ fn append(c: ptr<Crew>, at: usize) {
     addr_of(c.place().last).store(at)
 }
 
-fn take_first(c: ptr<Crew>) -> usize {
+fn take_first(c: ptr<Crew>) -> usize
+    requires lent(c, 1)
+{
     let at = c.peek().first
     if at == 0 { return 0 }
     let next = errand_at(at).peek().slip.next
@@ -208,10 +225,11 @@ pub fn send_errand(crew: usize, at: usize) -> bool {
     append(c, at)
     end_turn(turn)
     if (waits || atomic_load(idle) == 0) && c.peek().count < MOST_HELPERS {
-        let thread = start_helper(fn_addr(help), crew + c.peek().count)
+        let helper = c.peek().count
+        let thread = start_helper(fn_addr(help), crew + helper)
         if thread != 0 {
-            addr_of(c.place().threads).cast<usize>().add(c.peek().count).store(thread)
-            addr_of(c.place().count).store(c.peek().count + 1)
+            thread_of(c, helper).store(thread)
+            addr_of(c.place().count).store(helper + 1)
         }
     }
     if c.peek().count == 0 { return !take_back(crew, at) }
@@ -245,8 +263,18 @@ pub fn take_back(crew: usize, at: usize) -> bool {
     here != 0
 }
 
-fn doing_of(c: ptr<Crew>, helper: usize) -> ptr<usize> {
-    int_to_ptr<usize>(addr_of(c.place().doing).address() + helper * 8)
+fn thread_of(c: ptr<Crew>, helper: usize) -> ptr<usize>
+    requires lasting(c, 1) && helper < MOST_HELPERS
+    ensures lasting(result, 1)
+{
+    addr_of(c.place().threads).cast<usize>().add(helper)
+}
+
+fn doing_of(c: ptr<Crew>, helper: usize) -> ptr<usize>
+    requires lasting(c, 1) && helper < MOST_HELPERS
+    ensures lasting(result, 1)
+{
+    addr_of(c.place().doing).cast<usize>().add(helper)
 }
 
 const BROKEN_OFF: usize = 1
@@ -266,7 +294,9 @@ pub fn break_off(crew: usize, at: usize) {
     }
 }
 
-fn is_over(doing: ptr<usize>, at: usize) {
+fn is_over(doing: ptr<usize>, at: usize)
+    requires lent(doing, 1)
+{
     if atomic_cas(doing, at, 0usize).1 { return }
     atomic_cas(doing, at | BROKEN_OFF, at | BROKEN_OFF | IS_OVER)
     while atomic_load(doing) != 0 { pause() }

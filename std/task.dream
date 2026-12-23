@@ -816,7 +816,7 @@ impl Loop {
         let size = 1usize << class
         if self.free_stacks[slot] != 0 {
             let memory = self.free_stacks[slot]
-            self.free_stacks[slot] = int_to_ptr<usize>(memory + size - 8).load()
+            self.free_stacks[slot] = link_in(memory + size).load()
             return (memory, class | if known { 0 } else { 64 })
         }
         if !known { return (self.new_stack(), class | 64) }
@@ -827,7 +827,7 @@ impl Loop {
         let block = start + page
         for i in 1..STACKS_AT_ONCE {
             let memory = block + i * size
-            int_to_ptr<usize>(memory + size - 8).store(self.free_stacks[slot])
+            link_in(memory + size).store(self.free_stacks[slot])
             self.free_stacks[slot] = memory
         }
         (block, class)
@@ -860,9 +860,15 @@ impl Loop {
     fn free_stack(mut self, memory: usize, tag: u32) {
         let class = tag & 63
         let slot = (class - 12 + if tag & 64 == 0 { 0 } else { 16 }) as usize
-        int_to_ptr<usize>(memory + (1usize << class) - 8).store(self.free_stacks[slot])
+        link_in(memory + (1usize << class)).store(self.free_stacks[slot])
         self.free_stacks[slot] = memory
     }
+}
+
+fn link_in(end: usize) -> ptr<usize>
+    ensures lasting(result, 1)
+{
+    int_to_ptr<usize>(end - 8)
 }
 
 impl Loop {
@@ -898,7 +904,7 @@ pub fn current() -> usize {
 
 @inline
 fn this_task() -> usize
-    ensures result != 0 && lasting(fiber_at(result), 1)
+    ensures result != 0 && lasting(fiber_at(result), 1) && lent(fiber_at(result), 1)
 {
     thread_ptr().add(CURRENT_WORD).load()
 }
@@ -951,7 +957,9 @@ fn keep_scratch(at: usize)
     }
 }
 
-fn room_to_keep(f: ptr<Fiber>, i: usize, size: usize) -> usize {
+fn room_to_keep(f: ptr<Fiber>, i: usize, size: usize) -> usize
+    requires lasting(f, 1) && lent(f, 1) && i < 2
+{
     let kept = addr_of(f.place().kept).cast<usize>().add(i)
     if size > LARGEST_KEPT {
         drop_kept(f, i)
@@ -1013,7 +1021,7 @@ pub fn next_of(f: ptr<Fiber>) -> usize
 
 @internal
 pub fn go_first(l: ptr<Loop>, at: usize)
-    requires inside_room(l, 1)
+    requires lasting(l, 1) && at != 0 && lasting(fiber_at(at), 1)
 {
     unlink(at)
     push_front(addr_of(l.place().ready), at)
@@ -1068,7 +1076,11 @@ fn switch_to(next: usize)
 
 @inline
 fn leave_for(me: usize, next: usize)
-    requires lent(fiber_at(next), 1)
+    requires me != 0 &&
+        lasting(fiber_at(me), 1) &&
+        lent(fiber_at(me), 1) &&
+        lasting(fiber_at(next), 1) &&
+        lent(fiber_at(next), 1)
 {
     let f = fiber_at(me)
     let ends = [thread_ptr().add(1).load(), thread_ptr().add(6).load()]
@@ -1085,7 +1097,9 @@ fn leave_for(me: usize, next: usize)
 }
 
 @noinline
-fn switch_with_scratch(me: usize, next: usize) {
+fn switch_with_scratch(me: usize, next: usize)
+    requires me != 0 && lasting(fiber_at(me), 1) && lasting(fiber_at(next), 1)
+{
     keep_scratch(me)
     enter(next)
     switch_stack(addr_of(fiber_at(me).place().stack_at), fiber_at(next).peek().stack_at, 0)
@@ -1283,7 +1297,9 @@ impl Loop {
             push_back(addr_of(watch.place().readers), f.address())
         }
     }
-    fn stop(mut self, me: usize, errand: ptr<Errand>) {
+    fn stop(mut self, me: usize, errand: ptr<Errand>)
+        requires lasting(fiber_at(me), 1) && lent(errand, 1)
+    {
         addr_of(fiber_at(me).place().stopping).store(true)
         let request = errand.peek().request
         if self.driver is Completion && request.fits_ring() {
@@ -1521,7 +1537,9 @@ pub fn task_here() -> usize
 }
 
 @internal
-pub fn cells_of_loop() -> ptr<usize> {
+pub fn cells_of_loop() -> ptr<usize>
+    ensures lasting(result, 1)
+{
     if moves() { return cores.cells() }
     int_to_ptr<usize>(addr_of(active_loop().place().cells).address())
 }
@@ -1906,7 +1924,9 @@ fn perform_beside_others(request: Request, after: Option<Request>) -> (isize, is
 }
 
 @inline
-fn give_way_after_long_work(l: ptr<Loop>) {
+fn give_way_after_long_work(l: ptr<Loop>)
+    requires lasting(l, 1)
+{
     if !work_on(l, |mut s| s.has_run_for_long()) { return }
     push_back(addr_of(l.place().ready), this_task())
     work_on(l, |mut s| s.streak = LONGEST_STREAK)
@@ -1940,7 +1960,7 @@ fn is_text_of_task(request: Request) -> bool {
 }
 
 fn on_port(l: ptr<Loop>, request: Request) -> isize
-    requires lent(l, 1)
+    requires lasting(l, 1)
 {
     if !is_text_of_task(request) { return operate(l, request) }
     let is_plain = request.code == RECEIVE || request.code == SEND
@@ -1965,9 +1985,9 @@ fn on_port(l: ptr<Loop>, request: Request) -> isize
 }
 
 fn operate(l: ptr<Loop>, request: Request) -> isize
-    requires lent(l, 1)
+    requires lasting(l, 1)
 {
-    let me = current()
+    let me = this_task()
     let f = fiber_at(me)
     loop {
         var operation = Operation { owner: me }
@@ -1994,7 +2014,7 @@ fn wait_for_handles(watched: usize, count: usize)
     fails IoError
 {
     let l = active_loop()
-    let me = current()
+    let me = this_task()
     let f = fiber_at(me)
     let entries = int_to_ptr<u64>(watched)
     work_on(l, |mut s| s.start_driver())
@@ -2022,7 +2042,9 @@ fn wait_for_handles(watched: usize, count: usize)
     stop_if_cancelled()?
 }
 
-fn on_ring(l: ptr<Loop>, request: Request) -> isize {
+fn on_ring(l: ptr<Loop>, request: Request) -> isize
+    requires lasting(l, 1)
+{
     let moves_away = is_scratch(request.at) || is_scratch(request.payload)
     loop {
         let result = if moves_away { request.attempt() } else { complete(l, request).0 }
@@ -2032,12 +2054,16 @@ fn on_ring(l: ptr<Loop>, request: Request) -> isize {
     }
 }
 
-fn wait_on_ring(l: ptr<Loop>, fd: i32, writing: bool) -> isize {
+fn wait_on_ring(l: ptr<Loop>, fd: i32, writing: bool) -> isize
+    requires lasting(l, 1)
+{
     min(complete(l, Request { code: POLL, fd, flags: if writing { 4 } else { 1 } }).0, 0)
 }
 
-fn complete(l: ptr<Loop>, request: Request, after: Option<Request> = None) -> (isize, isize) {
-    let me = current()
+fn complete(l: ptr<Loop>, request: Request, after: Option<Request> = None) -> (isize, isize)
+    requires lasting(l, 1)
+{
+    let me = this_task()
     let f = fiber_at(me)
     loop {
         addr_of(f.place().phase).store(UNDER_WAY)
@@ -2072,7 +2098,7 @@ fn complete(l: ptr<Loop>, request: Request, after: Option<Request> = None) -> (i
 }
 
 fn by_readiness(l: ptr<Loop>, request: Request) -> isize
-    requires lent(l, 1)
+    requires lasting(l, 1)
 {
     let watch = l.peek().watch_of(request.fd as usize)
     let state = addr_of(watch.place().state)
@@ -2103,7 +2129,9 @@ pub fn ready_marks(writing: bool) -> u32 {
     if writing { WRITE_READY } else { READ_READY | ENDED }
 }
 
-fn finish_connecting(l: ptr<Loop>, fd: i32) -> isize {
+fn finish_connecting(l: ptr<Loop>, fd: i32) -> isize
+    requires lasting(l, 1)
+{
     let waited = wait_for_edge(l, fd, true)
     if waited < 0 { return waited }
     var problem = [0u32; 2]
@@ -2868,9 +2896,16 @@ impl<T> Channel<T> {
     }
 }
 
-fn line_of(q: ptr<Queue>) -> ptr<Line> { int_to_ptr<Line>(q.address()) }
+fn line_of(q: ptr<Queue>) -> ptr<Line>
+    requires lasting(q, 1)
+    ensures lasting(result, 1)
+{
+    int_to_ptr<Line>(q.address())
+}
 
-fn wake_one(q: ptr<Queue>) {
+fn wake_one(q: ptr<Queue>)
+    requires lasting(q, 1)
+{
     let first = q.peek().first
     if first != 0 { work_on(active_loop(), |mut l| l.wake(first)) }
 }

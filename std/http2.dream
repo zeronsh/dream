@@ -1,5 +1,6 @@
 @raw
 use std.alloc.{Heap, give_bytes, take_bytes}
+
 use std.hall
 use std.hpack.{Fields, Keep, Table, read_fields, write_field, write_limit, write_status}
 use std.httpwire.{
@@ -8,6 +9,7 @@ use std.httpwire.{
 }
 use std.intrinsics.{addr_of, int_to_ptr, on_cores, size_of, slice_from_raw, slice_ptr}
 use std.mem.{replace, swap}
+use std.memory.{lasting, lent}
 use std.net.{Net, Socket}
 use std.os.IoError
 use std.roster.{InHeap, in_heap}
@@ -1129,20 +1131,20 @@ pub fn begin_line(
 ) -> usize {
     assert size_of<Heap>() <= HEAP_ROOM
     let at = take_bytes(HEAP_ROOM + size_of<Line>())
-    int_to_ptr<Heap>(at).store(Heap {})
+    heap_at(at).store(Heap {})
     provide Alloc = heap_of(at)
     var line = Line.new(serves, gathers, limits, most_streams)
     line.guest = guest
-    int_to_ptr<Line>(at + HEAP_ROOM).store(move line)
+    line_at(at).store(move line)
     at
 }
 
 @internal
 pub fn end_line(at: usize) {
-    var heap = int_to_ptr<Heap>(at).load()
+    var heap = heap_at(at).load()
     {
         provide Alloc = heap
-        let _ = int_to_ptr<Line>(at + HEAP_ROOM).load()
+        let _ = line_at(at).load()
     }
     give_bytes(at, HEAP_ROOM + size_of<Line>())
 }
@@ -1152,7 +1154,18 @@ pub fn end_line(at: usize) {
 pub fn heap_of(at: usize) -> InHeap { in_heap(at) }
 
 @inline
-fn line_at(at: usize) -> ptr<Line> { int_to_ptr<Line>(at + HEAP_ROOM) }
+fn line_at(at: usize) -> ptr<Line>
+    ensures lasting(result, 1) && lent(result, 1)
+{
+    int_to_ptr<Line>(at + HEAP_ROOM)
+}
+
+@inline
+fn heap_at(at: usize) -> ptr<Heap>
+    ensures lasting(result, 1) && lent(result, 1)
+{
+    int_to_ptr<Heap>(at)
+}
 
 @inline
 fn in_turn<R>(at: usize, f: once fn() -> R) -> R {
@@ -1175,16 +1188,14 @@ pub fn change<R>(at: usize, f: once fn(mut Line) -> R) -> R { in_turn(at, || on_
 @inline
 fn call_one(at: usize, choose: once fn(mut Line) -> usize) {
     in_turn(at, || {
-        let task = on_line(at, choose)
-        if task != 0 { call_back(task) }
+        call(on_line(at, choose))
     })
 }
 
 @inline
 fn cancel_one(at: usize, choose: once fn(mut Line) -> usize) {
     in_turn(at, || {
-        let task = on_line(at, choose)
-        if task != 0 { cancel_run(task, 0) }
+        stop(on_line(at, choose))
     })
 }
 

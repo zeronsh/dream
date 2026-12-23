@@ -179,6 +179,8 @@ pub comptime fn derive_letter(t: Type) -> Code {
 pub struct Line {
     first: usize = 0
     last: usize = 0
+    invariant first == 0 || lasting(waiter_at(first), 1)
+    invariant last == 0 || lasting(waiter_at(last), 1)
 }
 
 struct Waiter {
@@ -189,6 +191,8 @@ struct Waiter {
     home: usize
     inbox: usize
     called: bool = false
+    invariant next == 0 || lasting(waiter_at(next), 1)
+    invariant previous == 0 || lasting(waiter_at(previous), 1)
     invariant slip.owner != 1 && lasting(fiber_at(slip.owner -% 1), 1)
 }
 
@@ -214,8 +218,15 @@ struct Office<M> {
 
 fn waiter_at(at: usize) -> ptr<Waiter> { int_to_ptr<Waiter>(at) }
 
+@inline
+fn at_waiter(mut waiter: Waiter) -> usize
+    ensures result != 0 && lasting(waiter_at(result), 1)
+{
+    addr_of_mut(mut waiter).address()
+}
+
 fn line_up(line: ptr<Line>, at: usize)
-    requires lent(line, 1)
+    requires lasting(line, 1) && at != 0 && lasting(waiter_at(at), 1)
 {
     let last = line.peek().last
     let w = waiter_at(at)
@@ -230,9 +241,10 @@ fn line_up(line: ptr<Line>, at: usize)
     addr_of(line.place().last).store(at)
 }
 
-fn step_out(at: usize) {
+fn step_out(line: ptr<Line>, at: usize)
+    requires lasting(line, 1) && at != 0 && lasting(waiter_at(at), 1)
+{
     let w = waiter_at(at)
-    let line = int_to_ptr<Line>(w.peek().line)
     let (next, previous) = (w.peek().next, w.peek().previous)
     if previous == 0 {
         addr_of(line.place().first).store(next)
@@ -249,20 +261,24 @@ fn step_out(at: usize) {
 
 @internal
 pub fn first_in(line: ptr<Line>) -> usize
-    requires lent(line, 1)
+    requires lasting(line, 1)
+    ensures result == 0 || lasting(waiter_at(result), 1)
 {
     let at = line.peek().first
-    if at != 0 { step_out(at) }
+    if at != 0 { step_out(line, at) }
     at
 }
 
 @internal
 pub fn all_in(line: ptr<Line>) -> usize
-    requires lent(line, 1)
+    requires lasting(line, 1)
+    ensures result == 0 || lasting(waiter_at(result), 1)
 {
     let first = line.peek().first
     var at = first
-    while at != 0 {
+    while at != 0
+        invariant at == 0 || lasting(waiter_at(at), 1)
+    {
         addr_of(waiter_at(at).place().line).store(0)
         at = waiter_at(at).peek().next
     }
@@ -272,16 +288,19 @@ pub fn all_in(line: ptr<Line>) -> usize
 
 fn first_out(side: ptr<Side>) -> usize
     requires lasting(side, 1)
+    ensures result == 0 || lasting(waiter_at(result), 1)
 {
     let line = addr_of(side.place().line)
     let at = line.peek().first
-    if at != 0 { step_out(at) }
+    if at != 0 { step_out(line, at) }
     if line.peek().first == 0 { atomic_put(addr_of(side.place().waits.value), 0u32) }
     at
 }
 
 @internal
-pub fn call(at: usize) {
+pub fn call(at: usize)
+    requires at == 0 || lasting(waiter_at(at), 1)
+{
     if at == 0 { return }
     let w = waiter_at(at)
     if w.peek().home == loop_here() {
@@ -295,11 +314,14 @@ pub fn call(at: usize) {
 
 fn all_out(side: ptr<Side>) -> usize
     requires lasting(side, 1)
+    ensures result == 0 || lasting(waiter_at(result), 1)
 {
     let line = addr_of(side.place().line)
     let first = line.peek().first
     var at = first
-    while at != 0 {
+    while at != 0
+        invariant at == 0 || lasting(waiter_at(at), 1)
+    {
         addr_of(waiter_at(at).place().line).store(0)
         at = waiter_at(at).peek().next
     }
@@ -309,9 +331,13 @@ fn all_out(side: ptr<Side>) -> usize
 }
 
 @internal
-pub fn call_all(first: usize) {
+pub fn call_all(first: usize)
+    requires first == 0 || lasting(waiter_at(first), 1)
+{
     var at = first
-    while at != 0 {
+    while at != 0
+        invariant at == 0 || lasting(waiter_at(at), 1)
+    {
         let next = waiter_at(at).peek().next
         call(at)
         at = next
@@ -403,21 +429,22 @@ pub fn pass_turn(turn: ptr<u32>)
 @internal
 pub fn wait_in_line(line: ptr<Line>, turn: ptr<u32>) -> bool
     needs Io
-    requires lasting(turn, 1)
+    requires lasting(line, 1) && lasting(turn, 1)
 {
     var waiter = Waiter {
         slip: Slip { owner: task_here() +% 1 },
         home: loop_here(),
         inbox: inbox_of_loop()
     }
-    let w = addr_of_mut(mut waiter)
-    line_up(line, w.address())
+    let me = at_waiter(mut waiter)
+    let w = waiter_at(me)
+    line_up(line, me)
     pass_turn(turn)
     while !is_called(w) && !is_cancelled() { rest() }
     if !is_cancelled() { return true }
     hold_turn(turn)
     let was_called = w.peek().line == 0
-    if !was_called { step_out(w.address()) }
+    if !was_called { step_out(line, me) }
     let next = if was_called { first_in(line) } else { 0 }
     pass_turn(turn)
     call(next)
@@ -547,12 +574,13 @@ impl<M: Letter> Mailbox<M> {
             home: loop_here(),
             inbox: inbox_of_loop()
         }
-        let w = addr_of_mut(mut waiter)
-        line_up(addr_of(side.place().line), w.address())
+        let me = at_waiter(mut waiter)
+        let (w, line) = (waiter_at(me), addr_of(side.place().line))
+        line_up(line, me)
         atomic_store(addr_of(side.place().waits.value), 1u32)
         meet(other)
         if happened() {
-            step_out(w.address())
+            step_out(line, me)
             if side.peek().line.first == 0 { atomic_put(addr_of(side.place().waits.value), 0u32) }
             leave(side)
             return !is_cancelled()
@@ -564,7 +592,7 @@ impl<M: Letter> Mailbox<M> {
         let was_called = w.peek().line == 0
         let next = if was_called { first_out(side) } else { 0 }
         if !was_called {
-            step_out(w.address())
+            step_out(line, me)
             if side.peek().line.first == 0 { atomic_put(addr_of(side.place().waits.value), 0u32) }
         }
         leave(side)

@@ -1,7 +1,8 @@
 @raw
 use std.intrinsics.{addr_of, int_to_ptr, on_cores}
+
 use std.mem.replace
-use std.memory.lasting
+use std.memory.{lasting, lent}
 use std.net.{Listener, Net, Socket}
 use std.os.IoError
 use std.sync.{end_turn, take_turn}
@@ -36,15 +37,29 @@ pub struct Guest {
 }
 
 @inline
-fn in_hall<R>(at: usize, f: once fn(mut Hall) -> R) -> R { int_to_ptr<Hall>(at).change(f) }
+fn hall_at(at: usize) -> ptr<Hall>
+    ensures lasting(result, 1) && lent(result, 1)
+{
+    int_to_ptr<Hall>(at)
+}
 
 @inline
-fn of_guest<R>(at: usize, f: once fn(mut Guest) -> R) -> R { int_to_ptr<Guest>(at).change(f) }
+fn guest_at(at: usize) -> ptr<Guest>
+    ensures lasting(result, 1) && lent(result, 1)
+{
+    int_to_ptr<Guest>(at)
+}
+
+@inline
+fn in_hall<R>(at: usize, f: once fn(mut Hall) -> R) -> R { hall_at(at).change(f) }
+
+@inline
+fn of_guest<R>(at: usize, f: once fn(mut Guest) -> R) -> R { guest_at(at).change(f) }
 
 @inline
 fn in_turn<R>(hall: usize, f: once fn() -> R) -> R {
     if !on_cores() { return f() }
-    let turn = addr_of(int_to_ptr<Hall>(hall).place().turn)
+    let turn = addr_of(hall_at(hall).place().turn)
     take_turn(turn)
     defer end_turn(turn)
     f()
@@ -114,12 +129,13 @@ pub fn while_idle<T, E>(guest: usize, body: once fn() -> T fails E) -> Option<T>
 pub fn call(guest: usize) { in_turn(hall_of(guest), || call_in_turn(guest)) }
 
 fn call_in_turn(guest: usize) {
-    let (task, depth) = of_guest(guest, |mut g| (g.task, g.depth))
-    if task != 0 {
-        cancel_run(task, depth)
-    } else if on_cores() {
-        of_guest(guest, |mut g| g.was_called = true)
-    }
+    of_guest(guest, |mut g| {
+        if g.task != 0 {
+            cancel_run(g.task, g.depth)
+        } else if on_cores() {
+            g.was_called = true
+        }
+    })
 }
 
 fn passes(e: IoError) -> bool {
@@ -162,12 +178,11 @@ pub fn admit(hall: usize, listener: Listener) -> Option<Socket>
 pub fn close(hall: usize) { in_turn(hall, || close_in_turn(hall)) }
 
 fn close_in_turn(hall: usize) {
-    let (door, depth, first) = in_hall(hall, |mut h| {
+    var at = in_hall(hall, |mut h| {
         h.is_closing = true
-        (h.door, h.depth, h.first)
+        if h.door != 0 { cancel_run(h.door, h.depth) }
+        h.first
     })
-    if door != 0 { cancel_run(door, depth) }
-    var at = first
     while at != 0 {
         call_in_turn(at)
         at = of_guest(at, |mut g| g.next)
@@ -176,11 +191,10 @@ fn close_in_turn(hall: usize) {
 
 pub fn end(hall: usize) {
     in_turn(hall, || {
-        let host = in_hall(hall, |mut h| {
+        in_hall(hall, |mut h| {
             h.is_empty = true
-            h.host
+            if h.host != 0 { call_back(h.host) }
         })
-        if host != 0 { call_back(host) }
     })
 }
 
