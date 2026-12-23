@@ -140,8 +140,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let lanes = self.b.i64(lanes as i64);
                 if op == I::SimdLoad { self.watch_reads(v[0], t, Some(lanes)) } else { self.watch_writes(v[0], t, Some(lanes)) }
             }
-            I::AtomicStore | I::AtomicPut | I::AtomicPublish => self.watch_writes(v[0], t, None),
-            I::AtomicLoad | I::AtomicPeek | I::AtomicObserve | I::AtomicTally | I::AtomicAdd | I::AtomicSub | I::AtomicAnd | I::AtomicOr | I::AtomicXchg | I::AtomicCas => self.watch_reads(v[0], t, None),
+            I::AtomicStore | I::AtomicPut | I::AtomicPublish | I::VolatileStore => self.watch_writes(v[0], t, None),
+            I::AtomicLoad | I::AtomicPeek | I::AtomicObserve | I::AtomicTally | I::AtomicAdd | I::AtomicSub | I::AtomicAnd | I::AtomicOr | I::AtomicXchg | I::AtomicCas | I::AtomicChange | I::AtomicReplace | I::VolatileLoad => self.watch_reads(v[0], t, None),
             _ => {}
         }
     }

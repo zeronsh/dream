@@ -2587,9 +2587,9 @@ impl<'p> Exec<'_, 'p> {
         let at_once = lends && self.o.memory.at_once == e;
         let v = &[v, &[Arena::TRUE][..at_once as usize]].concat()[..];
         let written = match op {
-            PtrStore | AtomicStore | AtomicPut | AtomicPublish | AtomicXchg => Some(Some(v[1])),
-            AtomicCas => Some(Some(v[2])),
-            AtomicTally | AtomicAdd | AtomicSub | AtomicAnd | AtomicOr | PtrSet | SimdStore | PtrCopy | PtrMove => Some(None),
+            PtrStore | VolatileStore | AtomicStore | AtomicPut | AtomicPublish | AtomicXchg => Some(Some(v[1])),
+            AtomicCas | AtomicReplace => Some(Some(v[2])),
+            AtomicTally | AtomicAdd | AtomicSub | AtomicAnd | AtomicOr | AtomicChange | PtrSet | SimdStore | PtrCopy | PtrMove => Some(None),
             _ => None,
         };
         self.o.memory.written = written.is_some();

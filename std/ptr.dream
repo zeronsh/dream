@@ -20,6 +20,14 @@ impl<T> ptr<T> {
     @raw
     pub fn store(self, move value: T)
         requires inside(self, 1)
+    @intrinsic("volatile_load")
+    @raw
+    pub fn load_volatile(self) -> T
+        requires ready(self, 1)
+    @intrinsic("volatile_store")
+    @raw
+    pub fn store_volatile(self, value: T)
+        requires inside(self, 1)
     @intrinsic("ptr_add")
     @raw
     pub fn add(self, count: usize) -> ptr<T>
@@ -94,4 +102,12 @@ test "numbers behind a pointer" {
     expect p.peek() == 5
     p.change(|mut n| n += 2)
     expect n == 7
+}
+
+test "accesses that are never left out" {
+    var n = 5u32
+    let p = addr_of_mut(mut n)
+    p.store_volatile(6)
+    p.store_volatile(p.load_volatile() + 1)
+    expect p.load_volatile() == 7 && n == 7
 }

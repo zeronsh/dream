@@ -426,8 +426,31 @@ pub fn atomic_xchg<T>(p: ptr<T>, x: T) -> T
 pub fn atomic_cas<T>(p: ptr<T>, expected: T, new: T) -> (T, bool)
     requires ready(p, 1) && inside(p, 1)
 
+@intrinsic("atomic_change")
+@raw
+pub fn atomic_change<T, const WHAT: usize, const ORDER: usize>(p: ptr<T>, x: T) -> T
+    requires ready(p, 1) && inside(p, 1)
+
+@intrinsic("atomic_replace")
+@raw
+pub fn atomic_replace<T, const ORDER: usize>(p: ptr<T>, expected: T, new: T) -> (T, bool)
+    requires ready(p, 1) && inside(p, 1)
+
+@intrinsic("volatile_load")
+@raw
+pub fn volatile_load<T>(p: ptr<T>) -> T
+    requires ready(p, 1)
+
+@intrinsic("volatile_store")
+@raw
+pub fn volatile_store<T>(p: ptr<T>, x: T)
+    requires inside(p, 1)
+
 @intrinsic("fence")
 pub fn fence()
+
+@intrinsic("fence_of")
+pub fn fence_of<const ORDER: usize>()
 
 @intrinsic("publish")
 pub fn publish()

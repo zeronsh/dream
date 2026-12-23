@@ -26,6 +26,13 @@ fn lane_type(t: Ty) -> Ty {
     }
 }
 
+fn number_of(t: Ty) -> usize {
+    if let TyKind::ConstInt(n) = t.kind() { n as usize } else { unreachable!("a constant argument is known when a function is built") }
+}
+fn order_of(t: Ty) -> Order {
+    Order::ALL[number_of(t).min(Order::SeqCst as usize)]
+}
+
 impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn has_no_instruction(&self, op: Intrinsic, ty: Type) -> bool {
         let arm = self.cx.opts.target.arch == Arch::A64;
@@ -435,6 +442,35 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     _ => RmwOp::Xchg,
                 };
                 self.b.ins(Inst::AtomicRmw(o, v[0], v[1], Order::SeqCst))
+            }
+            I::AtomicChange => {
+                let what = RmwOp::ALL[number_of(targs[1]) % RmwOp::ALL.len()];
+                self.b.ins(Inst::AtomicRmw(what, v[0], v[1], order_of(targs[2])))
+            }
+            I::AtomicReplace => {
+                let (a, b) = self.b.ins2(Inst::CmpXchg(v[0], v[1], v[2], order_of(targs[1])));
+                return self.two(l, a, b);
+            }
+            I::VolatileLoad => {
+                if !l.ssa || l.comps.len() != 1 {
+                    self.unsupported("a volatile access to anything but one number or pointer");
+                    return self.dead_place(l);
+                }
+                self.b.load(ty, v[0], 0, Mem::natural(ty).with(Mem::VOLATILE))
+            }
+            I::VolatileStore => {
+                let given = self.lay_of(args[1]);
+                if !given.ssa || given.comps.len() != 1 {
+                    self.unsupported("a volatile access to anything but one number or pointer");
+                    return self.dead_place(l);
+                }
+                let mem = Mem::natural(self.b.ty(v[1])).with(Mem::VOLATILE);
+                self.b.store(v[1], v[0], 0, mem);
+                return Self::unit();
+            }
+            I::FenceOf => {
+                self.b.emit(Inst::Fence(order_of(targs[0])));
+                return Self::unit();
             }
             I::AtomicCas => {
                 let (a, b) = self.b.ins2(Inst::CmpXchg(v[0], v[1], v[2], Order::SeqCst));
