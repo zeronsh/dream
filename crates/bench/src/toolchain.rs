@@ -15,8 +15,8 @@ pub struct Toolchain {
     flags: &'static [&'static str],
 }
 
-const C_CPU: &str = if cfg!(target_arch = "aarch64") { "-mcpu=native" } else { "-march=znver3" };
-const RUST_CPU: &str = if cfg!(target_arch = "aarch64") { "-Ctarget-cpu=native" } else { "-Ctarget-cpu=znver3" };
+const C_CPU: &str = if cfg!(target_arch = "aarch64") { "-mcpu=native" } else if cfg!(target_arch = "riscv64") { "-march=rv64gc" } else { "-march=znver3" };
+const RUST_CPU: &str = if cfg!(target_arch = "aarch64") { "-Ctarget-cpu=native" } else if cfg!(target_arch = "riscv64") { "-Ctarget-cpu=generic-rv64" } else { "-Ctarget-cpu=znver3" };
 
 pub const TOOLCHAINS: [Toolchain; 7] = [
     Toolchain { name: "dream", language: Language::Dream, measured: true, flags: &["build", "--release", "--no-cache"] },

@@ -82,6 +82,18 @@ fn valid_programs_print_what_the_reference_expects() {
 }
 
 #[test]
+fn valid_programs_print_the_same_on_other_processors() {
+    for machine in ["aarch64", "riscv64"] {
+        if !Path::new("/proc/sys/fs/binfmt_misc").join(format!("qemu-{machine}")).exists() {
+            continue;
+        }
+        let words = ["run", "valid", "40", "1", "4", "1200", machine, "0"];
+        let done = Command::new(FUZZER).args(words).env("DREAM_FUZZ_TARGET", format!("{machine}-linux")).env_remove("QEMU_LD_PREFIX").current_dir(env!("CARGO_TARGET_TMPDIR")).output().unwrap();
+        assert!(done.status.success() && text(&done).contains("40 valid"), "{machine}: {}", text(&done));
+    }
+}
+
+#[test]
 fn damaged_programs_get_a_clean_error() {
     let done = fuzzer(&["run", "damaged", "1200", "1", "4", "1200", "damaged", "0"]);
     assert!(done.status.success() && text(&done).contains("1200 damaged"), "{}", text(&done));

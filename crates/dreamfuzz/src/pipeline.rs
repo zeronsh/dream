@@ -1,4 +1,5 @@
-use crate::behaviour::Behaviour;
+use crate::behaviour::{Behaviour, End};
+use crate::isolate::{self, Ending};
 use crate::{execute, interpret};
 use dream::backend;
 use dream::cli::Engine;
@@ -9,9 +10,11 @@ use dream_cpu::{Cpu, Features};
 use dream_ir::Module;
 use dream_link::{Pieces, Program};
 use dream_lower::Returning;
+use dream_obj::Target;
 use dream_thir::DefId;
 use std::mem::ManuallyDrop;
 use std::path::Path;
+use std::sync::LazyLock;
 
 pub const FILE: &str = "case.dream";
 const MODULE: &str = "case";
@@ -50,6 +53,14 @@ pub struct Checked {
     known: ManuallyDrop<dream_sema::Known>,
     loaded: ManuallyDrop<Loaded>,
     first: usize,
+}
+
+pub fn target() -> Target {
+    static TARGET: LazyLock<Target> = LazyLock::new(|| {
+        let Ok(name) = std::env::var("DREAM_FUZZ_TARGET") else { return Target::host() };
+        Target::MACHINES.into_iter().find(|t| t.name() == name).unwrap_or_else(|| panic!("`{name}` is no target of this fuzzer"))
+    });
+    *TARGET
 }
 
 fn rejects(diags: &[Diag]) -> bool {
@@ -92,7 +103,7 @@ impl Checked {
         Rejected { phase, diags, sources: std::mem::take(&mut self.loaded.sources) }
     }
     pub fn check_constants(&mut self) -> Result<(), Rejected> {
-        let diags = dream_lower::check(self.known.program(), &self.loaded.sources, dream_obj::Target::host());
+        let diags = dream_lower::check(self.known.program(), &self.loaded.sources, target());
         if rejects(&diags) { Err(self.refuse("constants", diags)) } else { Ok(()) }
     }
     pub fn prove(&mut self, optimize: bool) -> Result<(), Rejected> {
@@ -109,7 +120,7 @@ impl Checked {
             (_, true) => Returning::Everywhere,
             _ => Returning::Useful,
         };
-        let options = dream_lower::Opts { target: dream_obj::Target::host(), check_facts, choices, returning, laws: relies, contracts: relies, ..Default::default() };
+        let options = dream_lower::Opts { target: target(), check_facts, choices, returning, laws: relies, contracts: relies, ..Default::default() };
         let (module, diags) = dream_lower::lower(self.known.program(), &self.loaded.sources, options);
         if rejects(&diags) {
             return Err(self.refuse("lower", diags));
@@ -120,7 +131,7 @@ impl Checked {
         Ok(module)
     }
     pub fn run_native(&self, module: &Module, engine: Engine, Tuning { cpu, small }: Tuning, validate: bool, processor_time: u64) -> Behaviour {
-        let code = backend::compile(module, dream_obj::Target::host(), engine, dream_cpu::CpuName::of(cpu), small, None).expect("both backends generate code");
+        let code = backend::compile(module, target(), engine, dream_cpu::CpuName::of(cpu), small, None).expect("both backends generate code");
         let is_validated = validate && instructions(module) < MOST_VALIDATED;
         if is_validated {
             crate::isolate::take_time_to_validate();
@@ -128,7 +139,7 @@ impl Checked {
         if is_validated && let Err(why) = backend::validate(module, engine, cpu, &code) {
             panic!("the translation is wrong: {why}");
         }
-        let program = Program { target: dream_obj::Target::host(), module, code: &code, sources: &self.loaded.sources, needs: Default::default() };
+        let program = Program { target: target(), module, code: &code, sources: &self.loaded.sources, needs: Default::default() };
         let debug_info = engine == Engine::Fast;
         let pieces = Pieces::new(&program, debug_info);
         let options = dream_link::Options { compiled_for: &cpu.name, needs: dream_codegen::features_used(cpu.arch, cpu.features), symbols: true, debug_info, flat: false, relax: engine == Engine::Optimizing };
@@ -140,9 +151,20 @@ fn instructions(module: &Module) -> usize {
     module.bodies.iter().flatten().map(|f| f.insts.len()).sum()
 }
 
-pub fn processors() -> Vec<&'static Cpu> {
+fn runs_an_empty_program(std: &Std, cpu: &'static Cpu) -> String {
+    let ran = check(std, "fn main() {}").and_then(|mut checked| {
+        let module = checked.lower(false, true)?;
+        Ok(checked.run_native(&module, Engine::Fast, Tuning::fast(cpu), false, execute::PROCESSOR_TIME))
+    });
+    if ran.is_ok_and(|b| b.end == End::Exit(0)) { "runs".into() } else { String::new() }
+}
+
+pub fn processors(std: &Std) -> Vec<&'static Cpu> {
+    if target().arch != Target::host().arch {
+        return Cpu::all(target().arch).filter(|cpu| matches!(isolate::run(|| runs_an_empty_program(std, cpu)), Ending::Done(said) if said == "runs")).collect();
+    }
     let here = Features::of_this_machine();
-    Cpu::all(dream_obj::Target::host().arch).filter(|c| dream_codegen::features_used(c.arch, c.features).minus(here).is_empty()).collect()
+    Cpu::all(target().arch).filter(|c| dream_codegen::features_used(c.arch, c.features).minus(here).is_empty()).collect()
 }
 
 #[derive(Clone, Copy, PartialEq)]

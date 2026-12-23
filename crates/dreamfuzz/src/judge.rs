@@ -125,7 +125,7 @@ impl Trial<'_> {
         if self.depth == Depth::Compiled {
             return Ok(Verdict::Discarded);
         }
-        let baseline = Tuning::fast(dream_obj::Target::host().baseline());
+        let baseline = Tuning::fast(pipeline::target().baseline());
         let debug = checked.run_native(&plain, Engine::Fast, baseline, self.validated.is_some(), PROCESSOR_TIME);
         let by_chance = |detail: &str| self.expected.is_none() && (detail.contains(BROKEN_PIPE) || text.contains("std.time"));
         if let End::Crash(why) = &debug.end {

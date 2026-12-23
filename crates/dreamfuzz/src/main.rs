@@ -95,6 +95,7 @@ fn run() -> ExitCode {
             true
         }
         (Some(&"print"), Some(kind)) => {
+            isolate::prepare();
             print!("{}", campaign::text_of(&Bench::new(), kind, number(2, 1)));
             true
         }

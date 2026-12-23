@@ -408,7 +408,7 @@ fn generated_code_is_validated_on_request() {
 fn tests_are_built_without_running_for_every_machine() {
     let dir = fresh("tests-built");
     std::fs::write(dir.join("main.dream"), "test \"holds\" { expect 1 + 1 == 2 }\ntest \"does not\" { expect 1 + 1 == 3 }\nfn main() {}\n").unwrap();
-    for (target, machine) in [("x86_64-linux", 62), ("x86_64-freebsd", 62), ("aarch64-linux", 183), ("aarch64-freebsd", 183)] {
+    for (target, machine) in [("x86_64-linux", 62), ("x86_64-freebsd", 62), ("aarch64-linux", 183), ("aarch64-freebsd", 183), ("riscv64-linux", 243)] {
         let built = dream(&dir, &["test", "main.dream", "--no-run", "--debug", &format!("--target={target}"), "-o", target]);
         assert!(built.status.success() && built.stdout.is_empty(), "{target}: {}", String::from_utf8_lossy(&built.stderr));
         assert_eq!(std::fs::read(dir.join(target)).unwrap()[18], machine);
