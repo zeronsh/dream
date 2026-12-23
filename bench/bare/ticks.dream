@@ -1,0 +1,53 @@
+@trusted
+
+use std.alloc.Fixed
+use std.bare
+use std.bare.{Held, Image, Panic}
+use std.device.{Registers, Window, Writes}
+use std.intrinsics.cycle_count
+
+const TICKS: u32 = 100
+
+@derive(Registers)
+struct Apic {
+    @at(0xb0) done: Writes<u32>
+    @at(0xf0) spurious: Writes<u32>
+    @at(0x320) timer: Writes<u32>
+    @at(0x380) start: Writes<u32>
+    @at(0x3e0) divide: Writes<u32>
+}
+
+fn say(text: str) {
+    let serial: Writes<u8> = Window.claim_ports(0x3f8, 1).place(0)
+    for b in text.bytes() { serial.write(b) }
+}
+
+fn stop(p: Panic) -> never {
+    say("{p.text}\n")
+    bare.halt_for_ever()
+}
+
+const IMAGE: Image = Image { panic: stop }
+
+fn main() {
+    let from = cycle_count()
+    for port in [0x21u16, 0xa1] { Window.claim_ports(port, 1).place<Writes<u8>>(0).write(0xff) }
+    let apic: Apic = Window.claim(0xfee0_0000, 4096).place(0)
+    apic.divide.write(11)
+    apic.timer.write(32)
+    apic.spurious.write(0x1ff)
+    var room = [0u8; 256]
+    provide Alloc = Fixed { buffer: mut room }
+    let seen = Held.new(0u32)
+    bare.interrupts(|mut lines| {
+        lines.on<32>(|| {
+            seen.change(|mut n| { n += 1 })
+            apic.start.write(10_000)
+            apic.done.write(0)
+        })
+        apic.start.write(10_000)
+        while seen.change(|mut n| n) < TICKS { bare.wait_for_interrupt() }
+    })
+    say("{seen.change(|mut n| n)} ticks, begun at {from}\n")
+    Window.claim_ports(0x604, 2).place<Writes<u16>>(0).write(0x2000)
+}
