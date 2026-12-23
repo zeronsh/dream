@@ -162,7 +162,12 @@ pub fn linux(number: usize, a: usize, b: usize, c: usize, d: usize, e: usize, f:
 }
 
 fn last_error() -> isize {
-    int_to_ptr<i32>(c_call("__error", 0, 0, 0, 0, 0, 0) as usize).load() as isize
+    let place = if on_macos() {
+        c_call("__error", 0, 0, 0, 0, 0, 0)
+    } else {
+        c_call("__errno_location", 0, 0, 0, 0, 0, 0)
+    }
+    int_to_ptr<i32>(place as usize).load() as isize
 }
 
 fn long(result: isize) -> isize {
