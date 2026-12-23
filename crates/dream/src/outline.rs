@@ -132,7 +132,7 @@ impl Outline {
             let mut at = replaced.max(done);
             while has_site && at < start {
                 let close = ast.tokens[at as usize].kind.is_open().then(|| ast.tokens[at as usize].close_index() as u32);
-                at = close.unwrap_or(at).max(at) + 1;
+                at = close.unwrap_or(at).max(at).saturating_add(1);
             }
             replaced = at.min(ast.written as u32);
             if start < replaced {
@@ -869,6 +869,8 @@ mod tests {
             assert_eq!(edited(&wrong, &elsewhere, true).unwrap().broken, 0);
         }
         let stray = BEFORE.replace("test \"a\"", "}\ntest \"a\"");
+        let endless = "@a\nimpl A {\n    \"\n    fn a() {}\n}\nfn b() {}\n";
+        assert!(edited(endless, &endless.replace("    \"\n", ""), false).is_some());
         let paired = stray.replace("N: u32", "N{ u32");
         assert_eq!(edited(&paired, &stray, true).unwrap().broken, 1);
     }
