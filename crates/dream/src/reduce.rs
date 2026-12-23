@@ -1,5 +1,5 @@
 use crate::cli::Options;
-use crate::process::{kill_group, memory_is_short, on_its_own, status_of};
+use crate::process::{after_its_end, kill_group, memory_is_short, on_its_own, status_of};
 use dream_ast::{ExprKind, StmtKind};
 use dream_base::par::par_map;
 use dream_base::{SourceMap, Span};
@@ -271,7 +271,7 @@ pub fn run(o: &Options) -> Result<ExitCode, String> {
     }
     let scratch = std::env::temp_dir().join(format!("dream-reduce-{}", std::process::id()));
     let result = reduce(o, &text, &name, home, command, &scratch);
-    let _ = std::fs::remove_dir_all(&scratch);
+    let _ = after_its_end(|| std::fs::remove_dir_all(&scratch));
     let (best, told) = result?;
     match &o.output {
         Some(path) => std::fs::write(path, &best).map_err(|e| format!("cannot write {}: {e}", path.display()))?,

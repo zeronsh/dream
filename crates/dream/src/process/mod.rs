@@ -38,7 +38,7 @@ fn is_passing(o: &Options, program: &Path) -> bool {
 
 pub fn forget_program(o: &Options, program: &Path) {
     if is_passing(o, program) {
-        let _ = std::fs::remove_file(program);
+        let _ = after_its_end(|| std::fs::remove_file(program));
     }
 }
 
@@ -96,7 +96,7 @@ pub fn disassemble(program: &Path) -> Result<String, String> {
 
 pub fn run_once(program: &Path, args: &[OsString]) -> Result<ExitCode, String> {
     let status = command(program, args).status();
-    std::fs::remove_file(program).map_err(|e| format!("cannot remove {}: {e}", program.display()))?;
+    after_its_end(|| std::fs::remove_file(program)).map_err(|e| format!("cannot remove {}: {e}", program.display()))?;
     let status = status.map_err(|e| format!("cannot run {}: {e}", program.display()))?;
     Ok(ExitCode::from(status_of(status) as u8))
 }

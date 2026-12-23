@@ -38,6 +38,10 @@ pub fn status_of(status: ExitStatus) -> i32 {
     status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
 }
 
+pub fn after_its_end(run: impl Fn() -> Result<()>) -> Result<()> {
+    run()
+}
+
 pub fn only_for_us() -> OpenOptions {
     let mut options = File::options();
     options.mode(0o600);

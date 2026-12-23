@@ -218,7 +218,7 @@ fn leave(process: u32, watcher: &mut dyn Watcher) {
 
 pub fn watch(program: &Path, args: &[OsString], watcher: &mut dyn Watcher) -> Option<End> {
     crate::process::leave_interrupts_to_the_program();
-    let child = crate::process::command(program, args).creation_flags(WITH_ITS_CHILDREN).spawn().ok()?;
+    let mut child = crate::process::command(program, args).creation_flags(WITH_ITS_CHILDREN).spawn().ok()?;
     let main = child.id();
     let mut begun = vec![];
     while let Some(event) = next() {
@@ -235,6 +235,7 @@ pub fn watch(program: &Path, args: &[OsString], watcher: &mut dyn Watcher) -> Op
                 leave(event.process, watcher);
                 if event.process == main {
                     go_on(&event, HANDLED);
+                    let _ = child.wait();
                     return Some(End::Exit(event.code() as u8));
                 }
             }

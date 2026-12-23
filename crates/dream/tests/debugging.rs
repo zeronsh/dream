@@ -156,7 +156,7 @@ fn a_program_that_ran_without_a_cache_leaves_nothing_behind() {
     std::fs::create_dir_all(dir.join("tmp")).unwrap();
     std::fs::write(dir.join("seven.dream"), "fn main()\n    needs Proc\n{\n    Proc.exit(7)\n}\n\ntest \"seven\" { expect 3 + 4 == 7 }\n").unwrap();
     for (how, status) in [("run", 7), ("run --release", 7), ("test", 0), ("test -O", 0)] {
-        let o = Command::new(env!("CARGO_BIN_EXE_dream")).args(how.split(' ')).args(["--no-cache", "seven.dream"]).current_dir(&dir).env("TMPDIR", dir.join("tmp")).output().unwrap();
+        let o = Command::new(env!("CARGO_BIN_EXE_dream")).args(how.split(' ')).args(["--no-cache", "seven.dream"]).current_dir(&dir).env(if cfg!(windows) { "TMP" } else { "TMPDIR" }, dir.join("tmp")).output().unwrap();
         assert_eq!(o.status.code(), Some(status), "{how}: {}", String::from_utf8_lossy(&o.stderr));
         assert_eq!(std::fs::read_dir(dir.join("tmp")).unwrap().count(), 0, "{how}");
     }

@@ -1,6 +1,6 @@
 use std::ffi::{OsString, c_void};
 use std::fs::{File, OpenOptions};
-use std::io::{Error, Result};
+use std::io::{Error, ErrorKind, Result};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, IntoRawHandle};
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
@@ -62,6 +62,17 @@ pub fn become_program(command: &mut Command) -> Error {
 
 pub fn status_of(status: ExitStatus) -> i32 {
     status.code().unwrap_or(1)
+}
+
+pub fn after_its_end(run: impl Fn() -> Result<()>) -> Result<()> {
+    const TURNS: u32 = 9;
+    for turn in 0..TURNS {
+        match run() {
+            Err(e) if e.kind() != ErrorKind::NotFound => std::thread::sleep(Duration::from_millis(1 << turn)),
+            done => return done,
+        }
+    }
+    run()
 }
 
 pub fn only_for_us() -> OpenOptions {
