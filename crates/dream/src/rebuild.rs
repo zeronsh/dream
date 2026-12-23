@@ -502,6 +502,9 @@ fn pretend_an_edit(state: &State, texts: &mut Changed, what: Pretended) {
 }
 
 pub fn try_out(job: &Job, state: &mut State, what: Pretended) {
+    if state.found.proven.iter().any(|(_, d)| d.is_error()) {
+        return;
+    }
     let mut stamps = vec![];
     if let Some(mut texts) = changed_files(state, job, &mut stamps) {
         pretend_an_edit(state, &mut texts, what);
