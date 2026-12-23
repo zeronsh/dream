@@ -76,6 +76,13 @@ fn idiom(f: &Function, p: &Plan, v: Value, lane: Type) -> Option<(Idiom, Value, 
 pub fn find(pl: &mut Planner, p: &mut Plan) {
     let f = pl.function();
     let cast = |v: &Value| if let Some(Inst::Cast(CastOp::Trunc, to, a)) = f.def_inst(*v) { Some((*v, to, a)) } else { None };
+    let counted = |v: Value| f.ty(v) == Type::F64 && f.def_inst(v).is_some_and(|op| matches!(op, Inst::Cast(_, _, a) if p.polys.contains_key(&a)));
+    if p.converts_directly() {
+        let direct: Vec<Value> = p.of_i32.keys().copied().filter(|v| counted(*v)).collect();
+        direct.iter().for_each(|v| {
+            p.of_i32.remove(v);
+        });
+    }
     let mut roots: Vec<(Value, Type, Value)> = p.need.iter().filter_map(cast).chain(p.tables.values().map(|t| (t.index, Type::I8, t.index))).collect();
     let converted = |v: Value| if let Some(Inst::Cast(_, _, a)) = f.def_inst(v) { (v, Type::I32, a) } else { unreachable!() };
     roots.extend(p.of_i32.keys().map(|v| converted(*v)));

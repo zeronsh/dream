@@ -551,3 +551,19 @@ fn a_loop_of_few_turns_stays_as_it_is() {
         assert!(!f.values.iter().any(|v| v.ty.is_vector()), "{cpu}:\n{}", print::function(Some(&m), "what_is_left_of_eight", &f));
     }
 }
+
+#[test]
+fn a_place_becomes_a_number_without_a_narrower_counter_where_the_machine_can() {
+    use dream_ir::{CastOp, Inst, Type};
+    let m = parse::parse_module(include_str!("loops/few.ir")).unwrap();
+    let sources = |cpu: &str| {
+        let mut f = m.bodies[m.find("places_times_k").unwrap()].clone().unwrap();
+        dream_opt::loops::optimize_for(&mut f, &m, Cpu::named(cpu).unwrap());
+        f.compact();
+        let found: Vec<Type> = f.insts.iter().filter_map(|i| if let Inst::Cast(CastOp::UiToFp | CastOp::SiToFp, to, x) = i.op { to.is_vector().then(|| f.ty(x).scalar()) } else { None }).collect();
+        found
+    };
+    let (narrow, wide) = (sources("x86-64-v3"), sources("znver5"));
+    assert!(narrow.contains(&Type::I32), "{narrow:?}");
+    assert!(!wide.is_empty() && wide.iter().all(|t| *t == Type::I64), "{wide:?}");
+}

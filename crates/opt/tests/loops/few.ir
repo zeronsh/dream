@@ -20,3 +20,23 @@ b1(v9: i64, v10: i64):
 b2(v19: i64):
   ret v19
 }
+
+func @places_times_k(v0: ptr noalias nonnull, v1: i64, v2: f64) export {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = iconst.i64 268435455
+  v6 = and v1, v5
+  v7 = cmp.ne v6, v3
+  br v7, b1(v3), b2
+b1(v8: i64):
+  v9 = uitofp.f64 v8
+  v10 = fmul v9, v2
+  v11 = addr v0 + v8 * 8 + 0
+  store v10, v11 + 0 align 8
+  v12 = add v8, v4
+  v13 = cmp.ult v12, v6
+  br v13, b1(v12), b2
+b2:
+  ret
+}
