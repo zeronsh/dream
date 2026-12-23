@@ -13,7 +13,7 @@ fn ask_the_host(m: &mut Module) {
                 Inst::Syscall(l) => (system, l),
                 Inst::CycleCount => (clock, Default::default()),
                 Inst::SwitchStack { save, to, arg } => (switch, f.vals.extend([save, to, arg])),
-                Inst::Digest(_, a, _) | Inst::ShaRounds(a, ..) => {
+                Inst::Digest(_, a, _) | Inst::Sha(_, a, ..) => {
                     f.insts[i].op = Inst::BlackBox(a);
                     continue;
                 }
