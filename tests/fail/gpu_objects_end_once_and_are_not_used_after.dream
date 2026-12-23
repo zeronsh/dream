@@ -1,4 +1,7 @@
-use std.gpu.{Buffer, ComputePipeline, DrawPass, DrawPipeline, Drawing, Gpu, GpuError, Slot, Vertex}
+use std.gpu.{
+    Bindings, Buffer, ComputePass, ComputePipeline, DrawPass, DrawPipeline, Drawing, Gpu, GpuError,
+    Slot, Vertex
+}
 use std.gpu.{compute, render}
 use std.gpu
 
@@ -69,6 +72,17 @@ fn indices_are_u32(mut pass: DrawPass, numbers: Buffer<Point>)
     needs Gpu
 {
     pass.indices(numbers)
+}
+
+fn work_made_by_hand() -> ComputePass { ComputePass { has_pipeline: true } }
+
+fn bindings_made_by_hand() -> Bindings { Bindings { handle: 1, group: 0, of: [] } }
+
+fn a_buffer_set_after_its_end(move number: Buffer<u32>)
+    needs Gpu
+{
+    number.destroy()
+    number.set(1)
 }
 
 fn main() {}
