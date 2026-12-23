@@ -4,7 +4,7 @@ use std.curve25519.{ed25519_public, ed25519_sign, ed25519_verify}
 use std.digest.{Digest, HashKind}
 use std.nist.NistCurve
 use std.intrinsics.on_windows
-use std.os.{IoError, check}
+use std.os.{Env, FakeEnv, Fs, IoError, MemFs, check}
 use std.rand.Random
 use std.rsa.{Padding, RsaPublic, RsaSecret}
 use std.sys
@@ -598,9 +598,27 @@ impl Roots {
     pub fn new() -> Roots { Roots { bytes: [], list: [] } }
 
     pub fn of_system() -> Roots
-        needs Fs, Alloc
+        needs Fs, Env, Alloc
         fails IoError
     {
+        let file = Env.get("SSL_CERT_FILE").or("")
+        let folders = Env.get("SSL_CERT_DIR").or("")
+        if file.len + folders.len > 0 {
+            var roots = Roots.new()
+            if file.len > 0 { roots.add_pem(Fs.load(file)?) }
+            for folder in folders.split(if on_windows() { ';' } else { ':' }) {
+                if folder.len == 0 { continue }
+                var names = Fs.list(folder) catch {
+                    NotFound => continue
+                    e => fail e
+                }
+                names.sort()
+                for name in names {
+                    if (try Fs.load("{folder}/{name}")) is Ok(text) { roots.add_pem(text) }
+                }
+            }
+            return if roots.list.len > 0 { roots } else { fail NotFound }
+        }
         if on_windows() {
             var roots = Roots.new()
             check(sys.each_root(|der| roots.add(der)))?
@@ -1055,6 +1073,28 @@ fn ders(texts: [str]) -> Vec<Vec<u8>>
         found.push(move der)
     }
     found
+}
+
+test "the environment names the roots" {
+    provide Fs = MemFs {}
+    Fs.create_dirs("/more/empty")?
+    Fs.save("/one.pem", ROOT.bytes())?
+    Fs.save("/more/a.0", ROOT.bytes())?
+    Fs.save("/more/readme", b"nothing")?
+    let count = |entries: [(str, str)]| {
+        provide Env = FakeEnv { entries }
+        match try Roots.of_system() {
+            Ok(roots) => roots.list.len as i64
+            Err(NotFound) => -1
+            Err(_) => -2
+        }
+    }
+    expect count([("SSL_CERT_FILE", "/one.pem")]) == 1
+    expect count([("SSL_CERT_DIR", "/nowhere:/more")]) == 1
+    expect count([("SSL_CERT_FILE", "/one.pem"), ("SSL_CERT_DIR", "/more")]) == 2
+    expect count([("SSL_CERT_FILE", "/two.pem")]) == -1
+    expect count([("SSL_CERT_FILE", "/more/readme")]) == -1
+    expect count([("SSL_CERT_FILE", ""), ("SSL_CERT_DIR", "")]) == -1
 }
 
 test "a chain leads to a root, for a name, a use and a time" {
