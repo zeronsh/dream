@@ -315,6 +315,51 @@ test "a task that computes does not hold up those behind it" {
     expect later.load() == 1
 }
 
+test "a task that a running task wakes runs before those that stand in line" {
+    provide Io = Cores.new(1)
+    provide Alloc = SharedArena.new()
+    let (there, back) = (Channel<u32>.new(1), Channel<u32>.new(1))
+    let (begun, turns, is_over) = (Atomic.new(0u32), Atomic.new(0u32), Atomic.new(0u32))
+    var passed = 0u32
+    Io.scope(|mut tasks| {
+        tasks.spawn(|| { while there.receive()? is Some(x) { back.send(x)? } })
+        for _ in 0..50 {
+            tasks.spawn(|| {
+                begun.add(1)
+                while is_over.load() == 0 { turns.add(1); Io.yield()? }
+            })
+        }
+        while begun.load() < 50 { Io.yield()? }
+        let before = turns.load()
+        for i in 0..100 { there.send(i)?; back.receive()? }
+        passed = turns.load() - before
+        is_over.store(1)
+        there.close()
+    })?
+    expect passed > 0 && passed < 1000
+}
+
+test "two tasks that wake each other do not hold up a third" {
+    provide Io = Cores.new(1)
+    provide Alloc = SharedArena.new()
+    let (there, back) = (Channel<u32>.new(1), Channel<u32>.new(1))
+    let has_run = Atomic.new(0u32)
+    var trips = 0u32
+    Io.scope(|mut tasks| {
+        tasks.spawn(|| { while there.receive()? is Some(x) { back.send(x)? } })
+        there.send(0)?
+        back.receive()?
+        tasks.spawn(|| has_run.store(1))
+        while has_run.load() == 0 && trips < 100_000 {
+            there.send(trips)?
+            back.receive()?
+            trips += 1
+        }
+        there.close()
+    })?
+    expect has_run.load() == 1 && trips < 1000
+}
+
 test "a channel between cores loses nothing and keeps the order" {
     provide Io = Cores.new(4)
     provide Alloc = SharedArena.new()

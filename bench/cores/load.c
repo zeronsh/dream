@@ -100,7 +100,7 @@ static void show(const char *name, Part *p, int heavy) {
 }
 
 int main(int argc, char **argv) {
-    if (argc < 8) { fprintf(stderr, "load PID SECONDS LIGHTS LIGHT_RATE HEAVIES HEAVY_RATE HEAVY_MICROS\n"); return 1; }
+    if (argc < 8) { fprintf(stderr, "load PID SECONDS LIGHTS LIGHT_RATE HEAVIES HEAVY_RATE HEAVY_MICROS [ROUNDS_OF_A_MICRO]\n"); return 1; }
     int pid = atoi(argv[1]), lights = atoi(argv[3]), heavies = atoi(argv[5]), count = lights + heavies, one = 1;
     double seconds = atof(argv[2]);
     uint64_t least = -1, seed = 1;
@@ -110,8 +110,10 @@ int main(int argc, char **argv) {
         t = now() - t;
         if (t < least) least = t;
     }
-    light_rounds = 5 * 1000000000ull / least;
-    heavy_rounds = atoi(argv[7]) * 1000000000ull / least;
+    uint64_t micro = argc > 8 ? strtoull(argv[8], 0, 10) : 1000000000ull / least;
+    printf("%lu rounds in a microsecond\n", 1000000000ul / least);
+    light_rounds = 5 * micro;
+    heavy_rounds = atoi(argv[7]) * micro;
     Conn *all = calloc(count, sizeof *all);
     Part parts[SENDERS] = {0};
     int per = (count + SENDERS - 1) / SENDERS;

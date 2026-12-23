@@ -53,10 +53,12 @@ const PASSED_ON: u32 = 64
 const UNKNOWN_KIND: u32 = 31
 const HIGHEST_FD: usize = 1048576
 const LONGEST_STREAK: u32 = 32
+const MOST_HOPS: u32 = 16
 const ROUNDS_OF_SEARCH: usize = 4
 const SPINS: usize = 32
 const MOST_SPARES: usize = 128
-const SHORTEST_TICK: u64 = 200_000
+const SHORTEST_TICK: u64 = 1_000_000
+const LONGEST_HOLD: u64 = 5_000_000
 const LONGEST_TICK: u64 = 5_000_000
 const SURELY_FITS: usize = 4096
 
@@ -123,8 +125,11 @@ struct Shelf {
     runs: u64
     holder: usize
     is_awake: u32
-    padding: [usize; 6]
+    hops: u32
+    chosen: usize
+    padding: [usize; 5]
     invariant holder == 0 || lasting(worker_at(holder), 1)
+    invariant chosen == 0 || lasting(mover_at(chosen), 1)
 }
 
 struct Heap {
@@ -179,6 +184,7 @@ struct Worker {
     bell: u32
     is_searching: bool
     is_called: bool
+    has_watched: bool
     passes_on: bool
     asked_at: u64
     next: usize
@@ -409,11 +415,33 @@ fn lay(f: ptr<Floor>, i: usize, at: usize)
     requires lasting(f, 1) && i < MOST_CORES
     requires at != 0 && lasting(mover_at(at), 1)
 {
+    lay_down(f, i, at, is_called_by_task(f, i))
+}
+
+fn lay_down(f: ptr<Floor>, i: usize, at: usize, runs_next: bool)
+    requires lasting(f, 1) && i < MOST_CORES
+    requires at != 0 && lasting(mover_at(at), 1)
+{
     let s = shelf_of(f, i)
     take_turn(addr_of(s.place().turn))
-    lay_on(s, at)
+    if runs_next {
+        let before = s.peek().chosen
+        addr_of(s.place().chosen).store(at)
+        if before != 0 { lay_on(s, before) }
+    } else {
+        lay_on(s, at)
+    }
     atomic_store(addr_of(s.place().waiting), s.peek().waiting + 1)
     end_turn(addr_of(s.place().turn))
+}
+
+@inline
+fn is_called_by_task(f: ptr<Floor>, i: usize) -> bool
+    requires lasting(f, 1)
+{
+    if !moves() || floor().address() != f.address() || f.peek().is_virtual { return false }
+    let w = worker()
+    w.peek().index == i && w.peek().task != 0
 }
 
 fn take_own(f: ptr<Floor>, i: usize) -> usize
@@ -424,14 +452,21 @@ fn take_own(f: ptr<Floor>, i: usize) -> usize
     take_turn(addr_of(s.place().turn))
     let (paused, fresh) = (addr_of(s.place().paused), addr_of(s.place().fresh))
     let streak = s.peek().streak
+    let (chosen, hops) = (s.peek().chosen, s.peek().hops)
+    let is_alone = s.peek().waiting == 1
     var at = 0usize
-    if paused.peek().first != 0 && (fresh.peek().first == 0 || streak < LONGEST_STREAK) {
+    if chosen != 0 && (is_alone || hops < MOST_HOPS) {
+        at = chosen
+        addr_of(s.place().chosen).store(0)
+        addr_of(s.place().hops).store(if is_alone { 0 } else { hops + 1 })
+    } else if paused.peek().first != 0 && (fresh.peek().first == 0 || streak < LONGEST_STREAK) {
         at = take_first(paused)
         addr_of(s.place().streak).store(min(streak + 1, LONGEST_STREAK))
     } else if fresh.peek().first != 0 {
         at = take_first(fresh)
         addr_of(s.place().streak).store(0)
     }
+    if at != chosen { addr_of(s.place().hops).store(0) }
     if at != 0 { atomic_store(addr_of(s.place().waiting), s.peek().waiting - 1) }
     end_turn(addr_of(s.place().turn))
     at
@@ -448,6 +483,12 @@ fn steal(f: ptr<Floor>, from: usize, into: usize) -> usize
     take_turn(addr_of(s.place().turn))
     let half = (s.peek().waiting + 1) / 2
     while count < half {
+        if s.peek().fresh.first == 0 && s.peek().paused.first == 0 {
+            push_back(list, s.peek().chosen)
+            addr_of(s.place().chosen).store(0)
+            count += 1
+            break
+        }
         let queue = if s.peek().fresh.first != 0 {
             addr_of(s.place().fresh)
         } else {
@@ -657,6 +698,7 @@ fn new_worker(f: ptr<Floor>, index: usize) -> usize
         bell: AWAKE,
         is_searching: false,
         is_called: false,
+        has_watched: false,
         passes_on: false,
         asked_at: 0,
         next: 0,
@@ -733,6 +775,14 @@ fn work(w: ptr<Worker>, f: ptr<Floor>)
             continue
         }
         if w.peek().is_searching { stop_searching(w, f) }
+        if w.peek().has_watched {
+            addr_of(w.place().has_watched).store(false)
+            if atomic_load(addr_of(f.place().idle)) != 0 &&
+                atomic_load(addr_of(f.place().watcher)) == 0
+            {
+                call_worker(f)
+            }
+        }
         run(w, f, at)
     }
 }
@@ -1028,6 +1078,7 @@ fn wake_up(w: ptr<Worker>, f: ptr<Floor>)
     let idle = addr_of(f.place().idle)
     if f.peek().watcher == w.address() {
         atomic_store(addr_of(f.place().watcher), 0usize)
+        addr_of(w.place().has_watched).store(true)
         if !w.peek().is_called { atomic_sub(idle, 1u32) }
         addr_of(w.place().is_called).store(false)
     } else {
@@ -1812,6 +1863,7 @@ fn call_minder(f: ptr<Floor>)
 
 struct Notes {
     runs: [u64; 256]
+    since: [u64; 256]
     polled: u64
 }
 
@@ -1820,7 +1872,7 @@ fn mind(arg: usize) -> usize {
     let f = floor_at(arg)
     let minding = addr_of(f.place().minding)
     let idle = addr_of(f.place().idle)
-    var notes = Notes { runs: [0; 256], polled: 0 }
+    var notes = Notes { runs: [0; 256], since: [0; 256], polled: 0 }
     let n = addr_of_mut(mut notes)
     var tick = SHORTEST_TICK
     while !is_over(f) {
@@ -1851,6 +1903,7 @@ fn look_after(f: ptr<Floor>, n: ptr<Notes>) -> bool
     ring_alarms(f)
     let is_full = atomic_load(addr_of(f.place().idle)) == 0
     let waits = something_waits(f)
+    let now = now_nanos()
     var any = false
     for i in 0..f.peek().count {
         let s = shelf_of(f, i)
@@ -1860,10 +1913,17 @@ fn look_after(f: ptr<Floor>, n: ptr<Notes>) -> bool
         if holder == 0 { continue }
         let computes =
             seen.load() == runs && atomic_load(addr_of(worker_at(holder).place().task)) != 0
+        let since = addr_of(n.place().since).cast<u64>().add(i)
         seen.store(runs)
-        if !computes { continue }
+        if !computes {
+            since.store(now)
+            continue
+        }
         any = true
-        if is_full && waits { hand_off(f, i, holder, runs) }
+        if is_full && waits && now - since.load() >= LONGEST_HOLD {
+            hand_off(f, i, holder, runs)
+            since.store(now)
+        }
     }
     if !is_full && waits { call_worker(f) }
     any || waits
@@ -2895,6 +2955,27 @@ test "all orders of two cores while one is given a task" {
         })
         expect left.load() == 0
         m.close(1)
+    })
+}
+
+test "all orders in which tasks that run next are stolen" {
+    orders.every_order(|| {
+        let m = model(2, 3)
+        let f = m.floor
+        var runs = [0u32; 3]
+        let kept = addr_of_mut(mut runs).cast<u32>()
+        let count = |at: usize| {
+            if at != 0 { atomic_add(kept.add((at - m.movers) / 4096), 1u32) }
+        }
+        threads(|t| {
+            t.start(|| { for _ in 0..2 { count(steal(f, 0, 1)) } })
+            for i in 0..3 { lay_down(f, 0, m.task(i), true) }
+            count(take_own(f, 0))
+        })
+        for core in 0..2 { for _ in 0..3 { count(take_own(f, core)) } }
+        expect runs == [1, 1, 1]
+        expect load_of(f, 0) == 0 && load_of(f, 1) == 0
+        m.close(3)
     })
 }
 
