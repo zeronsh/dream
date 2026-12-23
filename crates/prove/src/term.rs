@@ -166,13 +166,13 @@ impl Lin {
                 (self.v[i - 1].0, self.v[i - 1].1.checked_add(o.v[j - 1].1.checked_mul(c)?)?)
             };
             if n != 0 {
-                if n.abs() > COEF_LIMIT {
+                if n.unsigned_abs() > COEF_LIMIT.unsigned_abs() {
                     return None;
                 }
                 r.v.push((t, n));
             }
         }
-        (r.k.abs() <= COEF_LIMIT << 20).then_some(r)
+        (r.k.unsigned_abs() <= COEF_LIMIT.unsigned_abs() << 20).then_some(r)
     }
     fn sum(k: i128, mut terms: Vec<(T, i128)>) -> Option<Lin> {
         terms.sort_unstable_by_key(|x| x.0);
@@ -184,7 +184,7 @@ impl Lin {
             }
         }
         v.retain(|x| x.1 != 0);
-        (k.abs() <= COEF_LIMIT << 20 && v.iter().all(|x| x.1.abs() <= COEF_LIMIT)).then_some(Lin { k, v })
+        (k.unsigned_abs() <= COEF_LIMIT.unsigned_abs() << 20 && v.iter().all(|x| x.1.unsigned_abs() <= COEF_LIMIT.unsigned_abs())).then_some(Lin { k, v })
     }
     pub fn coef(&self, t: T) -> i128 {
         self.v.iter().find(|x| x.0 == t).map_or(0, |x| x.1)
