@@ -1,11 +1,12 @@
 use crate::code::{Num, Op, Var};
 use crate::op::drop;
-use crate::select::{Body, End};
+use crate::select::{Body, End, Piece};
 use dream_base::BitSet;
 use dream_ir::Block;
 use dream_ir::cfg::{Cfg, Loops};
 use std::collections::HashMap;
 
+const NOWHERE: u32 = u32::MAX;
 const FULL_LOOKS: usize = 32;
 
 pub struct Locals {
@@ -97,6 +98,7 @@ pub fn assign(body: &mut Body, cfg: &Cfg, loops: &Loops) -> Locals {
     for piece in body.pieces.iter_mut().flatten() {
         tidy(&mut piece.ops);
     }
+    lift_moves(body, cfg);
     let ranges = ranges(body, cfg, count);
     let mut wishes: Vec<(u32, Var, Var)> = vec![];
     let mut weight = vec![0u64; count];
@@ -197,8 +199,14 @@ pub fn assign(body: &mut Body, cfg: &Cfg, loops: &Loops) -> Locals {
     Locals { of, types }
 }
 
-fn ranges(body: &mut Body, cfg: &Cfg, count: usize) -> Vec<Range> {
-    const NOWHERE: u32 = u32::MAX;
+struct Live {
+    far: Vec<u32>,
+    number: Vec<u32>,
+    before: Vec<BitSet>,
+    after: Vec<BitSet>,
+}
+
+fn live(body: &Body, cfg: &Cfg, count: usize) -> Live {
     const SEVERAL: u32 = u32::MAX - 1;
     let blocks = body.pieces.len();
     let mut home = vec![NOWHERE; count];
@@ -266,6 +274,48 @@ fn ranges(body: &mut Body, cfg: &Cfg, count: usize) -> Vec<Range> {
             live_out[b.0 as usize] = out;
         }
     }
+    Live { far, number, before: live_in, after: live_out }
+}
+
+const MOVES_AHEAD: usize = 4;
+
+pub fn lift_moves(body: &mut Body, cfg: &Cfg) {
+    let is_move = |op: &Op| matches!(op, Op::Get(_) | Op::Set(_) | Op::I32(_) | Op::I64(_) | Op::F32(_) | Op::F64(_) | Op::V128(_) | Op::Global(..) | Op::Func(_) | Op::ThreadBlock | Op::At(_));
+    let sets = |ops: &[Op]| ops.iter().filter(|op| matches!(op, Op::Set(_))).count();
+    let mut found: Vec<(Block, Block, Block)> = vec![];
+    for &b in &cfg.rpo {
+        let Some(Piece { end: End::Branch(yes, no), .. }) = &body.pieces[b] else { continue };
+        for (side, other) in [(*yes, *no), (*no, *yes)] {
+            if side != other
+                && cfg.preds[side].len() == 1
+                && let Some(Piece { ops, end: End::Jump(to) }) = &body.pieces[side]
+                && cfg.preds[*to].len() > 1
+                && (1..=MOVES_AHEAD).contains(&sets(ops))
+                && ops.iter().all(is_move)
+            {
+                found.push((b, side, other));
+            }
+        }
+    }
+    if found.is_empty() {
+        return;
+    }
+    let live = live(body, cfg, body.vars.len());
+    let mut done = BitSet::new(body.pieces.len());
+    found.sort_by_key(|(b, side, _)| matches!(body.pieces[*side], Some(Piece { end: End::Jump(to), .. }) if cfg.order[to] > cfg.order[*b]));
+    for (b, side, other) in found {
+        let needed = |op: &Op| matches!(op, Op::Set(v) if live.number[v.0 as usize] != NOWHERE && live.before[other.0 as usize].contains(live.number[v.0 as usize] as usize));
+        if done.contains(b.0 as usize) || body.pieces[side].as_ref().unwrap().ops.iter().any(needed) {
+            continue;
+        }
+        done.insert(b.0 as usize);
+        let moves = std::mem::take(&mut body.pieces[side].as_mut().unwrap().ops);
+        body.pieces[b].as_mut().unwrap().ops.extend(moves);
+    }
+}
+
+fn ranges(body: &mut Body, cfg: &Cfg, count: usize) -> Vec<Range> {
+    let Live { far, before: live_in, after: live_out, .. } = live(body, cfg, count);
     let mut ranges: Vec<Range> = vec![Range::default(); count];
     let mut end = vec![0u32; count];
     let mut at = 2u32;

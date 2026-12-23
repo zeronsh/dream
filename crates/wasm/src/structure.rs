@@ -1,7 +1,7 @@
 use crate::code::{Label, Op};
 use crate::locals::Locals;
 use crate::op::*;
-use crate::select::{Body, End};
+use crate::select::{Body, End, Piece};
 use dream_ir::cfg::{Cfg, Loops};
 use dream_ir::{Block, Function};
 use std::collections::HashSet;
@@ -124,7 +124,14 @@ impl Shaper<'_> {
         out.push(Op::Br(self.label(from, to)));
         false
     }
+    fn through(&self, from: Block, side: Block) -> Block {
+        match &self.body.pieces[side] {
+            Some(Piece { ops, end: End::Jump(to) }) if !self.has_label(from, side) && self.has_label(side, *to) && ops.iter().all(|op| matches!(op, Op::At(_))) => *to,
+            _ => side,
+        }
+    }
     fn branch(&mut self, b: Block, yes: Block, no: Block, fall: Option<Block>, out: &mut Vec<Op>) -> bool {
+        let (yes, no) = (self.through(b, yes), self.through(b, no));
         if yes == no {
             out.push(Op::Plain(drop));
             return self.go(b, yes, fall, out);
@@ -177,11 +184,23 @@ impl Shaper<'_> {
     }
 }
 
-pub fn invert(ops: &mut Vec<Op>) {
+fn before_moves(ops: &[Op]) -> usize {
     let mut k = ops.len();
-    while k > 0 && matches!(ops[k - 1], Op::At(_)) {
+    let mut wanted = 0;
+    while k > 0 {
+        match ops[k - 1] {
+            Op::At(_) => {}
+            Op::Set(_) => wanted += 1,
+            Op::Get(_) | Op::I32(_) | Op::I64(_) | Op::F32(_) | Op::F64(_) | Op::V128(_) | Op::Global(..) | Op::Func(_) | Op::ThreadBlock if wanted > 0 => wanted -= 1,
+            _ => break,
+        }
         k -= 1;
     }
+    if wanted == 0 { k } else { ops.len() }
+}
+
+pub fn invert(ops: &mut Vec<Op>) {
+    let k = before_moves(ops);
     if k == 0 {
         ops.push(Op::Plain(i32_eqz));
         return;
@@ -253,6 +272,9 @@ pub fn finish(shaped: &Shaped, locals: &Locals) -> Vec<Op> {
                 if !open.pop().unwrap() {
                     continue;
                 }
+                if out.last() == Some(&Op::Else) {
+                    out.pop();
+                }
                 op
             }
             Op::Get(v) => Op::Get(place(v)),
@@ -273,7 +295,12 @@ pub fn finish(shaped: &Shaped, locals: &Locals) -> Vec<Op> {
                 }
             }
             Op::Tee(x) if out.last() == Some(&Op::Get(x)) => continue,
-            Op::BrIf(_) | Op::If | Op::TrapIf(..) | Op::Plain(select) if matches!(out[..], [.., Op::Plain(i32_eqz), Op::Plain(i32_eqz)]) => out.truncate(out.len() - 2),
+            Op::BrIf(_) | Op::If | Op::TrapIf(..) | Op::Plain(select) => {
+                let k = before_moves(&out);
+                if matches!(out[..k], [.., Op::Plain(i32_eqz), Op::Plain(i32_eqz)]) {
+                    out.drain(k - 2..k);
+                }
+            }
             Op::Get(x) if out.last() == Some(&Op::Set(x)) => {
                 *out.last_mut().unwrap() = Op::Tee(x);
                 continue;
@@ -281,6 +308,9 @@ pub fn finish(shaped: &Shaped, locals: &Locals) -> Vec<Op> {
             _ => {}
         }
         out.push(op);
+    }
+    if out.last() == Some(&Op::Plain(return_)) {
+        out.pop();
     }
     out
 }
@@ -299,7 +329,7 @@ fn untouched(ops: &[Op], x: crate::code::Var) -> Option<usize> {
     for (k, op) in ops.iter().enumerate().rev().take(32) {
         match op {
             Op::Get(y) if depth == 0 => return (*y == x).then_some(k),
-            Op::Get(_) => depth -= 1,
+            Op::Get(_) | Op::I32(_) | Op::I64(_) | Op::F32(_) | Op::F64(_) | Op::V128(_) if depth > 0 => depth -= 1,
             Op::Set(y) if *y != x => depth += 1,
             _ => return None,
         }

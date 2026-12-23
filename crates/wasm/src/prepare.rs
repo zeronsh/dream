@@ -1,7 +1,9 @@
 use crate::lanes::expand_vectors;
 use dream_ir::cfg::{Cfg, Loops};
 use dream_ir::{BinOp, Block, Builder, CastOp, Cc, Def, Function, Hint, Inst, InstId, Target, Term, Type, Value};
+use crate::select::LARGEST_FREE_OFFSET;
 use std::borrow::Cow;
+use std::collections::HashMap;
 
 const LARGEST_VECTOR: u32 = 16;
 const FEWEST_TABLE_CASES: usize = 4;
@@ -31,6 +33,7 @@ pub fn prepare(f: &Function) -> Function {
         enter_at_one_place(&mut f, &entries);
     }
     fold_addresses(&mut f);
+    count_from_the_lowest(&mut f);
     remove_dead(&mut f);
     f.compact();
     f
@@ -391,6 +394,113 @@ fn fold_addresses(f: &mut Function) {
                 _ => {}
             }
         }
+    }
+}
+
+fn offset_of(op: &mut Inst) -> Option<(Value, &mut i32)> {
+    match op {
+        Inst::Load(_, p, o, _) | Inst::Store(_, p, o, _) => Some((*p, o)),
+        _ => None,
+    }
+}
+
+fn count_from_the_lowest(f: &mut Function) {
+    #[derive(Clone, Copy)]
+    struct Uses {
+        low: i32,
+        high: i32,
+        negative: u32,
+        elsewhere: bool,
+    }
+    const NONE: Uses = Uses { low: i32::MAX, high: i32::MIN, negative: 0, elsewhere: false };
+    let fits = |u: &Uses| u.negative > 0 && (u.high as i64 - u.low as i64) <= LARGEST_FREE_OFFSET;
+    let mut uses = vec![NONE; f.values.len()];
+    let look = |uses: &mut Vec<Uses>, op: &mut Inst| {
+        if let Some((p, o)) = offset_of(op) {
+            let u = &mut uses[p.0 as usize];
+            u.negative += (*o < 0) as u32;
+            (u.low, u.high) = (u.low.min(*o), u.high.max(*o));
+        }
+    };
+    for b in f.blocks.ids() {
+        for &i in &f.blocks[b].insts {
+            let mut op = f.insts[i].op;
+            look(&mut uses, &mut op);
+            let as_address = offset_of(&mut op).map(|a| a.0);
+            let mut skipped = false;
+            f.operands(&op, |v| {
+                if as_address != Some(v) || std::mem::replace(&mut skipped, true) {
+                    uses[v.0 as usize].elsewhere = true;
+                }
+            });
+        }
+        f.term_operands(&f.blocks[b].term, |v| uses[v.0 as usize].elsewhere = true);
+    }
+    if !uses.iter().any(|u| u.negative > 0) {
+        return;
+    }
+    let mut moved = vec![0i32; f.values.len()];
+    for b in f.blocks.ids() {
+        for k in 0..f.blocks[b].insts.len() {
+            let i = f.blocks[b].insts[k];
+            let first = f.insts[i].first;
+            if let Inst::Addr { disp, .. } = &mut f.insts[i].op
+                && let u = uses[first.0 as usize]
+                && !u.elsewhere
+                && fits(&u)
+                && let Some(to) = disp.checked_add(u.low)
+            {
+                *disp = to;
+                moved[first.0 as usize] = u.low;
+            }
+        }
+    }
+    for b in f.blocks.ids() {
+        let mut touched = vec![];
+        for k in 0..f.blocks[b].insts.len() {
+            let i = f.blocks[b].insts[k];
+            if let Some((p, o)) = offset_of(&mut f.insts[i].op) {
+                *o -= moved[p.0 as usize];
+                uses[p.0 as usize] = NONE;
+                if *o < 0 {
+                    touched.push(p);
+                }
+            }
+        }
+        if touched.len() < 2 {
+            continue;
+        }
+        for &i in &f.blocks[b].insts {
+            let mut op = f.insts[i].op;
+            look(&mut uses, &mut op);
+        }
+        let mut from: HashMap<Value, Value> = HashMap::new();
+        let insts = std::mem::take(&mut f.blocks[b].insts);
+        let mut out = Vec::with_capacity(insts.len());
+        for i in insts {
+            let mut op = f.insts[i].op;
+            if let Some((p, o)) = offset_of(&mut op)
+                && let u = uses[p.0 as usize]
+                && u.negative > 1
+                && fits(&u)
+                && !f.def_inst(p).is_some_and(|d| matches!(d, Inst::SlotAddr(..) | Inst::GlobalAddr(..)))
+            {
+                *o -= u.low;
+                let at = *from.entry(p).or_insert_with(|| {
+                    let ty = f.ty(p);
+                    let q = f.make_inst(Inst::Addr { base: p, index: Value::NONE, scale: 1, disp: u.low }, &[ty], f.spans[i]);
+                    out.push(q);
+                    f.insts[q].first
+                });
+                match &mut op {
+                    Inst::Load(_, p, ..) | Inst::Store(_, p, ..) => *p = at,
+                    _ => unreachable!(),
+                }
+                f.insts[i].op = op;
+            }
+            out.push(i);
+        }
+        f.blocks[b].insts = out;
     }
 }
 

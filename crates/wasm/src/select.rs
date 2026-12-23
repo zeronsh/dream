@@ -70,6 +70,7 @@ pub struct Select<'a> {
     slots: IndexVec<Slot, u32>,
     pub frame: Option<Var>,
     before: Option<Var>,
+    moves_stack: bool,
 }
 
 pub fn select(m: &Module, f: &Function, trace: bool) -> Result<Body, String> {
@@ -95,6 +96,7 @@ pub fn select(m: &Module, f: &Function, trace: bool) -> Result<Body, String> {
         var: IndexVec::from_elem(Var(u32::MAX), n),
         slots: IndexVec::new(),
         frame: None,
+        moves_stack: false,
         before: None,
     };
     for &p in &f.blocks[Function::ENTRY].params {
@@ -176,6 +178,9 @@ impl<'a> Select<'a> {
     pub fn helper(&mut self, h: Helper) {
         self.ops.push(Op::Call(Fun::Helper(h as u8)));
     }
+    pub fn is_again_here(&self, v: Value) -> bool {
+        self.place[v] == Place::Again
+    }
     pub fn is_inline(&self, v: Value) -> bool {
         self.place[v] == Place::Stack
     }
@@ -209,10 +214,11 @@ impl<'a> Select<'a> {
         }
         let frame = self.keep(Num::I32);
         self.frame = Some(frame);
-        self.op(Op::SetStack);
+        self.moves_stack = self.f.blocks.iter().any(|b| matches!(b.term, Term::Invoke { .. } | Term::TailCall(..)) || b.insts.iter().any(|i| matches!(self.f.insts[*i].op, Inst::Call(..))));
+        self.op(if self.moves_stack { Op::SetStack } else { Op::Plain(drop) });
     }
     fn leave(&mut self) {
-        let Some(frame) = self.frame else { return };
+        let Some(frame) = self.frame.filter(|_| self.moves_stack) else { return };
         match self.before {
             Some(before) => self.get(before),
             None => {

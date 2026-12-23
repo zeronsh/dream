@@ -63,6 +63,15 @@ impl Select<'_> {
             }
             Some(Inst::Addr { base, index, scale, disp }) if self.is_inline(p) => {
                 let disp = disp as i64 + o as i64;
+                if let Some(Inst::SlotAddr(s, d)) = self.f.def_inst(base)
+                    && index.is_some()
+                    && let at @ 0..=LARGEST_FREE_OFFSET = self.slot(s, d) + disp
+                {
+                    self.get(self.frame.unwrap());
+                    self.index(index, scale);
+                    self.put(i32_add);
+                    return Spot::Offset(at as u32);
+                }
                 if let Some(Inst::GlobalAddr(g, d)) = self.f.def_inst(base)
                     && index.is_some()
                     && self.is_natural(index)
@@ -165,14 +174,14 @@ impl Select<'_> {
             let parts = pieces(count as u32);
             let mut read: Vec<Var> = vec![];
             for (at, size) in &parts {
-                self.held(from);
-                self.op(Op::Mem([i32_load8_u, i32_load16_u, i32_load, i64_load, v128_load][size.trailing_zeros() as usize], *at, 0));
+                let near = self.near(from);
+                self.op(Op::Mem([i32_load8_u, i32_load16_u, i32_load, i64_load, v128_load][size.trailing_zeros() as usize], near + at, 0));
                 read.push(self.stash([Num::I32, Num::I32, Num::I32, Num::I64, Num::V128][size.trailing_zeros() as usize]));
             }
             for ((at, size), x) in parts.iter().zip(read) {
-                self.held(to);
+                let near = self.near(to);
                 self.get(x);
-                self.op(Op::Mem([i32_store8, i32_store16, i32_store, i64_store, v128_store][size.trailing_zeros() as usize], *at, 0));
+                self.op(Op::Mem([i32_store8, i32_store16, i32_store, i64_store, v128_store][size.trailing_zeros() as usize], near + at, 0));
             }
             return;
         }
@@ -188,13 +197,13 @@ impl Select<'_> {
             let to = self.hold_apart(d);
             let whole = u64::from_ne_bytes([byte as u8; 8]);
             for (at, size) in pieces(count as u32) {
-                self.held(to);
+                let near = self.near(to);
                 match size {
                     16 => self.vector([byte as u8; 16]),
                     8 => self.i64(whole as i64),
                     _ => self.i32(whole as u32 as i32),
                 }
-                self.op(Op::Mem([i32_store8, i32_store16, i32_store, i64_store, v128_store][size.trailing_zeros() as usize], at, 0));
+                self.op(Op::Mem([i32_store8, i32_store16, i32_store, i64_store, v128_store][size.trailing_zeros() as usize], near + at, 0));
             }
             return;
         }
@@ -204,16 +213,23 @@ impl Select<'_> {
         self.put(memory_fill);
     }
     fn hold_apart(&mut self, p: Value) -> Held {
-        match self.hold(p) {
-            Held::Var(x) => {
-                self.put(drop);
-                Held::Var(x)
-            }
-            again => {
-                self.put(drop);
-                again
-            }
+        if self.is_again_here(p) {
+            return Held::Again(p);
         }
+        let held = self.hold(p);
+        self.put(drop);
+        held
+    }
+    fn near(&mut self, h: Held) -> u32 {
+        if let Held::Again(p) = h
+            && let Some(Inst::SlotAddr(s, o)) = self.f.def_inst(p)
+            && let at @ 0..=LARGEST_FREE_OFFSET = self.slot(s, o)
+        {
+            self.get(self.frame.unwrap());
+            return at as u32;
+        }
+        self.held(h);
+        0
     }
     pub fn mem_eq(&mut self, a: Value, b: Value, n: Value) {
         if let Some(count) = self.f.as_iconst(n).filter(|n| (1..=LARGEST_INLINE_COMPARISON).contains(n)) {
@@ -222,7 +238,7 @@ impl Select<'_> {
             let wide = parts[0].1 == 8;
             for (k, (at, size)) in parts.iter().enumerate() {
                 for h in [x, y] {
-                    self.held(h);
+                    let near = self.near(h);
                     let code = match (size, wide) {
                         (1, false) => i32_load8_u,
                         (2, false) => i32_load16_u,
@@ -232,7 +248,7 @@ impl Select<'_> {
                         (4, true) => i64_load32_u,
                         _ => i64_load,
                     };
-                    self.op(Op::Mem(code, *at, 0));
+                    self.op(Op::Mem(code, near + at, 0));
                 }
                 if parts.len() == 1 {
                     self.put(if wide { i64_eq } else { i32_eq });
@@ -253,10 +269,8 @@ impl Select<'_> {
     }
 
     pub fn atomic(&mut self, op: RmwOp, ty: Type, p: Value, x: Value) {
-        let to = self.hold(p);
-        self.put(drop);
-        let with = self.hold(x);
-        self.put(drop);
+        let to = self.hold_apart(p);
+        let with = self.hold_apart(x);
         self.held(to);
         self.load_here(ty);
         let old = self.stash(Num::of(ty));
@@ -310,13 +324,11 @@ impl Select<'_> {
     pub fn exchange(&mut self, p: Value, e: Value, x: Value, results: Vec<Value>) {
         let ty = self.ty(e);
         let num = Num::of(ty);
-        let to = self.hold(p);
-        self.put(drop);
+        let to = self.hold_apart(p);
         let bits = ty.scalar_bits();
         if bits < 32 { self.emit_zero(e) } else { self.emit(e) }
         let wanted = self.stash(num);
-        let new = self.hold(x);
-        self.put(drop);
+        let new = self.hold_apart(x);
         self.held(to);
         self.held(to);
         self.load_here(ty);
