@@ -70,6 +70,7 @@ enum Phase {
     Ending
 }
 
+const LAST_YEAR_OF_C: u64 = 67767976233532799
 const DEEPEST: usize = 4000000
 const MOST_FIELDS: f64 = 50000000.0
 
@@ -1037,7 +1038,8 @@ impl Machine {
                     var spec = given
                     if spec.width == GIVEN {
                         if next >= self.arguments.len { fail FewArguments }
-                        let width = self.number(self.cells[self.arguments[next]]) as i32
+                        let width =
+                            max(self.number(self.cells[self.arguments[next]]) as i32, -i32.MAX)
                         next += 1
                         spec.minus = spec.minus || width < 0
                         spec.width = width.abs()
@@ -1843,6 +1845,7 @@ impl Machine {
             Clock.time()
         }
         self.built.clear()
+        if time.seconds.magnitude() > LAST_YEAR_OF_C { return }
         let utc = count > 2 && self.truth(self.cells[self.arguments[2]])
         time.write(mut self.built, form, if utc { self.greenwich } else { self.zone })
     }

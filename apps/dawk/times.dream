@@ -5,6 +5,7 @@ pub fn time_of(text: [u8], zone: Zone) -> f64 {
     var rest = text
     for mut part in mut parts {
         let (x, after) = rest.trim_start().first_int<i64>() else { return -1.0 }
+        if x != x as i32 as i64 { return -1.0 }
         part = x
         rest = after
     }
@@ -15,4 +16,5 @@ pub fn time_of(text: [u8], zone: Zone) -> f64 {
 test "a moment is read as mktime reads it" {
     expect time_of(b"2001 09 09 01 46 40", Zone.utc()) == 1000000000.0
     expect time_of(b"2001 09", Zone.utc()) == -1.0
+    expect time_of(b"99999999999999999 1 1 0 0 0", Zone.utc()) == -1.0
 }

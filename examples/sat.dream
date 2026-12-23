@@ -612,12 +612,12 @@ fn parse_dimacs(text: str) -> Formula
         for word in line.words() {
             let bad: DimacsError = BadLiteral { line: header.number + index + 1, text: word }
             let n = word.to_i64() else { fail bad }
-            if n.abs() as usize > formula.variables { fail bad }
+            if n.magnitude() > formula.variables as u64 { fail bad }
             if n == 0 {
                 formula.add(clause)
                 clause.clear()
             } else {
-                clause.push(Lit.new(n.abs() as usize - 1, n < 0))
+                clause.push(Lit.new(n.magnitude() as usize - 1, n < 0))
             }
         }
     }
@@ -850,6 +850,10 @@ test "dimacs" {
     expect try parse_dimacs("c nothing else\n") is Err(MissingHeader)
     expect try parse_dimacs("1 2 0") is Err(BadHeader { line: 1 })
     expect try parse_dimacs("p cnf 2 1\n1 7 0") is Err(BadLiteral { line: 2, text: "7" })
+    expect try parse_dimacs("p cnf 2 1\n-9223372036854775808 0") is Err(BadLiteral {
+        line: 2,
+        text: "-9223372036854775808"
+    })
     expect try parse_dimacs("p cnf 2 1\n1 2") is Err(UnfinishedClause)
 }
 

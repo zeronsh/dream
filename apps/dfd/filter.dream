@@ -224,10 +224,11 @@ pub fn read_moment(text: str, now: i64) -> Option<Time>
         let from = Time { seconds: now }.moment(zone)
         let count = from.year * 12 + from.month - 1 - months
         let (year, month) = (count.div_floor(12), count.rem_floor(12) + 1)
+        if year < -9999 { return None }
         var day = from.day
         while day > 28 && Date.new(year as i32, month as u32, day as u32) is None { day -= 1 }
         let start = zone.time(Moment { year, month, day, ..from })
-        return Some(Time { seconds: start.seconds - seconds })
+        return Some(Time { seconds: start.seconds.checked_sub(seconds)? })
     }
     let cut = text.find('T').or(text.find('t').or(text.find(' ').or(text.len)))
     let date = read_date(text[..cut])?
@@ -343,9 +344,17 @@ test "moments" {
     expect of("2020-09-13") == Some(12 * 3600 + 26 * 60 + 40) && of("@1599999999") == Some(1)
     expect of("2020-09-13T12:26:40Z") == Some(0) && of("2020-09-13 12:26") == Some(40)
     expect of("2020-09-13T14:26:40+02:00") == Some(0) && of("20200913") == of("2020-09-13")
-    for bad in ["", "x", "1", "1M", "1.5w", "2020-13-01", "2020-01-01 25:00:00", "@"] {
-        expect of(bad) is None
-    }
+    for bad in [
+        "",
+        "x",
+        "1",
+        "1M",
+        "1.5w",
+        "2020-13-01",
+        "2020-01-01 25:00:00",
+        "@",
+        "700000000000y"
+    ] { expect of(bad) is None }
 }
 
 test "moments of characters of several bytes" {

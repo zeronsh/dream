@@ -309,6 +309,7 @@ fn exercise_client(rounds: usize, seed: u64)
         })?
         expect fetch("http://127.0.0.1:{at.port}/flushed")?.body == b"onetwo"
         expect fetch("http://localhost:{at.port}")?.body == b"Hello, World!"
+        expect fetch("http://localhost:{at.port}?name=x")?.body == b"Hello, World!"
         expect try fetch("https://localhost:{at.port}/") is Err(IoError.NotSupported)
     })?
 }

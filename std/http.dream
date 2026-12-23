@@ -1173,8 +1173,9 @@ impl Connection {
         if !is_token(call.method) || !is_target(call.target) || call.method == "CONNECT" {
             fail BadAddress
         }
-        if !call.target.starts_with("/") && call.target != "*" { fail BadAddress }
-        out.push_str("{call.method} {call.target} HTTP/1.1\r\nHost: ")
+        let root = if call.target.starts_with("?") { "/" } else { "" }
+        if root.len == 0 && !call.target.starts_with("/") && call.target != "*" { fail BadAddress }
+        out.push_str("{call.method} {root}{call.target} HTTP/1.1\r\nHost: ")
         out.push_str(str.from_utf8(self.host.all()) else { "" })
         out.push_str("\r\n")
         for (name, value) in call.headers {

@@ -538,9 +538,10 @@ fn dawk_tells_times_of_the_zone_or_of_greenwich() {
     let program = r#"BEGIN {
         print strftime("%H %Z", 0), strftime("%H %Z", 0, 0), strftime("%H %Z", 0, ""), strftime("%H %Z", 0, 1), strftime("%H %Z", 0, "a")
         print mktime("2026 07 01 0 0 0"), mktime("2026 07 01 0 0 0", 0), mktime("2026 07 01 0 0 0", 1)
+        print mktime("99999999999999999 1 1 0 0 0"), "[" strftime("%F", 1e18) "]", "[" strftime("%F", -1e300) "]"
     }"#;
     let ran = Command::new(&dawk).arg(program).env("TZ", "EST5EDT,M3.2.0,M11.1.0").output().unwrap();
-    assert_eq!(String::from_utf8_lossy(&ran.stdout), "19 EST 19 EST 19 EST 00 GMT 00 GMT\n1782878400 1782878400 1782864000\n");
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "19 EST 19 EST 19 EST 00 GMT 00 GMT\n1782878400 1782878400 1782864000\n-1 [] []\n");
 }
 
 #[cfg(unix)]
