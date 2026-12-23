@@ -1,7 +1,6 @@
 use page.{Answer, Item, Page}
 use std.c.Foreign
-use std.metal.Gpu
-use std.objc.Problem
+use std.gpu.{Gpu, Problem}
 use std.paint.Painter
 use std.screen.{
     Board, Border, Choice, Clip, Cursor, Edit, Event, Held, Key, Menu, Press, Screen, ScreenError,
@@ -39,7 +38,7 @@ fn main()
     fails ScreenError, Problem, Cancelled
 {
     let Some(gpu) = Gpu.open() else {
-        Err.println("this machine has no GPU that Metal can use")
+        Err.println("this machine has no GPU that a window can be drawn with")
         return
     }
     defer gpu.close()

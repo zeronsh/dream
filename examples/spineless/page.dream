@@ -3,7 +3,7 @@ use layout.Layout
 use rules.{ANY, FILL, Kids, LIMIT, Span, Style, fixed}
 use std.c.Foreign
 use std.fonts.{Font, Fonts, Line}
-use std.metal.Gpu
+use std.gpu.Gpu
 use std.paint.{Color, Look, Painter}
 use std.screen.{Act, Area, Cursor, Edit, Event, Held, Node, Phase, Place, Role, Size, State}
 
