@@ -1,0 +1,5 @@
+46: E0710 cannot prove the `invariant` of the `Share` changed by the function that ends here
+50: E0710 cannot prove the `invariant` of the `Share` changed by the function that ends here
+61: E0710 cannot prove the `invariant` of the `Share` handed on here
+66: E0706 cannot prove this `assert`, and it cannot be checked at runtime
+66: open assert

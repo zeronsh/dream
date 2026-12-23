@@ -506,6 +506,9 @@ impl<'a, 'p> Exec<'a, 'p> {
         if self.o.memory.on {
             self.owe_pointers(v, t, at, when);
         }
+        self.owe_invariants(v, t, at, when, path);
+    }
+    fn owe_invariants(&mut self, v: T, t: Ty, at: Span, when: When, path: Symbol) {
         if !self.guarded || !self.o.carries(t) {
             return;
         }
@@ -1597,6 +1600,12 @@ impl<'a, 'p> Exec<'a, 'p> {
         self.fr.math = true;
         let vals: Vec<T> = b.args[args].iter().map(|a| self.o.eval(&mut self.fr, a.value)).collect();
         let span = b.exprs[by].span;
+        if let Some(taken) = self.o.sh.p.body(def) {
+            for ((v, l), a) in vals.iter().zip(&taken.params).zip(&b.args[args]) {
+                let param = &taken.locals[*l];
+                self.owe_invariants(*v, param.ty.subst(targs), b.exprs[a.value].span, When::Passed, param.name);
+            }
+        }
         if self.o.sh.p.defs[def].kind == DefKind::Law {
             if let Some(f) = crate::law::statement(self.o, def, targs, &vals) {
                 self.assume(f);

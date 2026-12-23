@@ -1,0 +1,69 @@
+struct Share {
+    of: i32
+
+    invariant 0 <= of && of <= 100
+}
+
+struct Shares {
+    n: Vec<i32>
+    ghost all: [Share; 1000]
+    ghost one: Share
+
+    invariant n.len <= 1000
+}
+
+fn a_field(s: Shares) {
+    assert 0 <= s.one.of
+}
+
+fn an_element(s: Shares, i: usize)
+    requires i < s.n.len
+{
+    assert s.all[i].of <= 100
+}
+
+fn after_a_change(mut s: Shares, i: usize)
+    requires i < s.n.len
+{
+    s.n[i] = 3
+    ghost s.all[i] = Share { of: 7 }
+    assert forall k in 0..1000: 0 <= s.all[k].of
+}
+
+ghost fn small(s: Share)
+    ensures s.of * 2 <= 200
+{}
+
+fn for_a_lemma(s: Shares, i: usize)
+    requires i < s.n.len
+{
+    ghost let here = s.all[i]
+    assert here.of * 2 <= 200 by small(here)
+}
+
+fn broken_element(mut s: Shares, i: usize)
+    requires i < s.n.len
+{
+    ghost s.all[i].of = 101
+}
+
+fn broken_field(mut s: Shares) {
+    ghost s.one.of = -1
+}
+
+fn broken_for_a_moment(mut s: Shares) {
+    ghost s.one.of = -1
+    ghost s.one.of = 1
+}
+
+fn broken_for_a_lemma(mut s: Shares) {
+    ghost s.one.of = 150
+    assert s.one.of * 2 <= 200 by small(s.one)
+    ghost s.one.of = 1
+}
+
+fn too_much(s: Shares) {
+    assert s.one.of <= 99
+}
+
+fn main() {}

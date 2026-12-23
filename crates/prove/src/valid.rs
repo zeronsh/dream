@@ -45,7 +45,7 @@ impl Shared<'_> {
         match t.kind() {
             TyKind::View(x) | TyKind::MutRef(x) | TyKind::Slice(x) | TyKind::Array(x, _) => out.push(x),
             TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => out.extend(ts),
-            TyKind::Adt(d, args) if d == self.ids.vec || self.hides_its_parts(d) => out.extend(args),
+            TyKind::Adt(d, args) if [self.ids.vec, self.ids.ghost].contains(&d) || self.hides_its_parts(d) => out.extend(args),
             TyKind::Adt(d, args) => out.extend(self.p.adts.get(&d).into_iter().flat_map(|a| &a.variants).flat_map(|v| &v.fields).map(|f| f.ty.subst(args))),
             _ => {}
         }
@@ -172,6 +172,7 @@ impl<'p> Ops<'p> {
                 let n = self.ar.seq_len(s);
                 self.valid_elements(s, n, args[0], path, out);
             }
+            TyKind::Adt(d, args) if d == self.sh.ids.ghost => self.valid_parts(v, args[0], path, out),
             TyKind::Adt(d, _) => {
                 self.own_parts(v, t, path, out);
                 let Some(adt) = self.sh.p.adts.get(&d) else { return };
