@@ -1,0 +1,106 @@
+use std.collections.Deque
+
+fn nums() -> Vec<usize>
+    needs Alloc
+{
+    [1, 2, 3]
+}
+
+fn names(n: u32) -> Vec<String>
+    needs Alloc
+{
+    var all: Vec<String> = []
+    for i in 0..n { all.push("name {i}".to_string()) }
+    all
+}
+
+fn eat(move v: Iter<String>) -> usize { var n = 0; for x in v { n += x.len }; n }
+
+test "sum" {
+    provide Alloc = Heap {}
+    expect names(3).into_iter().map(|x| x.len).sum() == 18
+}
+
+test "collect" {
+    provide Alloc = Heap {}
+    let v = names(3).into_iter().filter(|x| x.len > 2).collect()
+    expect v.len == 3
+}
+
+test "collect numbers" {
+    provide Alloc = Heap {}
+    let v = nums().into_iter().map(|x| x + 1).collect()
+    expect v.len == 3
+}
+
+test "numbers" {
+    provide Alloc = Heap {}
+    var n = 0
+    let v = nums()
+    for (i, x) in v.into_iter().enumerate() { n += x + i }
+    expect n == 9
+}
+
+test "map" {
+    provide Alloc = Heap {}
+    var m: Map<String, u32> = Map.new()
+    m.insert("a".to_string(), 1)
+    var n = 0
+    for (k, v) in m.into_iter() { n += k.len + v as usize }
+    expect n == 2
+}
+
+test "deque" {
+    provide Alloc = Heap {}
+    var m: Deque<String> = Deque.new()
+    m.push_back("a".to_string())
+    var n = 0
+    for k in m.into_iter() { n += k.len }
+    expect n == 1
+}
+
+test "set" {
+    provide Alloc = Heap {}
+    var m: Set<String> = Set.new()
+    m.insert("a".to_string())
+    var n = 0
+    for k in m.into_iter() { n += k.len }
+    expect n == 1
+}
+
+fn upto(move v: Vec<String>, most: usize) -> usize?
+    needs Alloc
+{
+    var n = 0
+    for (i, x) in v.into_iter().enumerate() {
+        if i == most { return None }
+        n += x.len
+    }
+    Some(n)
+}
+
+test "leaves" {
+    provide Alloc = Heap {}
+    expect upto(names(3), 1) == None
+    expect upto(names(3), 0) == None
+    expect upto(names(3), 7) == Some(18)
+    expect upto([], 7) == Some(0)
+}
+
+test "again" {
+    provide Alloc = Heap {}
+    var v = names(3)
+    var n = 0
+    for (i, x) in v.into_iter().enumerate() {
+        v = [x.clone()]
+        n += v.len
+    }
+    v = names(2)
+    expect n == 3 && v.len == 2
+}
+
+test "gather" {
+    provide Alloc = Heap {}
+    let [a, b] = names(2).into_iter() else { expect false; return }
+    expect a.len == b.len
+}

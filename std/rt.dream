@@ -7,6 +7,7 @@ use std.intrinsics.{
     on_bare, on_bsd, on_freebsd, on_macos, on_wasm, on_web, on_windows, simd_eq, simd_load, simd_mask,
     slice_from_raw, slice_ptr, str_bytes, str_from_bytes, thread_ptr, trap, watch_table
 }
+use std.leaks.MAKER_WORD
 use std.memory.{aligned_to, mine, ready}
 use std.room.Space
 use std.sys
@@ -553,6 +554,7 @@ fn run_waiting_tests(all: Tests, run: fn(usize), log: usize) {
         place.add(1).store(end_of_file(log))
         thread_ptr().add(TEST_WORD).store(status.address())
         thread_ptr().add(NAME_WORD).store(slice_ptr(all.names).add(i).address())
+        thread_ptr().add(MAKER_WORD).store(0)
         status.store(TEST_RUNNING)
         if on_windows() { windows.note_test(i, all.names.len) }
         run(i)
@@ -754,16 +756,34 @@ pub fn run_tests(names: [str], run: fn(usize)) -> never {
     exit(if failed == 0 { 0 } else { 1 })
 }
 
+fn this_test_fails() {
+    let status = thread_ptr().add(TEST_WORD).load()
+    if status != 0 { int_to_ptr<u8>(status).store(TEST_FAILED) }
+}
+
 @noinline
 @lang("rt.expect_failed")
 pub fn expect_failed(text: str, left: str, right: str, place: str) {
-    let status = thread_ptr().add(TEST_WORD).load()
-    if status != 0 { int_to_ptr<u8>(status).store(TEST_FAILED) }
+    this_test_fails()
     if left.len == 0 && right.len == 0 {
         write_err("  {place}: expected {text}\n")
     } else {
         write_err("  {place}: expected {text}\n    left:  {left}\n    right: {right}\n")
     }
+}
+
+@internal
+@cold
+pub fn tell_leak(place: str, count: usize, bytes: usize) {
+    this_test_fails()
+    write_err("  {place}: {count} {if count == 1 { "block" } else { "blocks" }} made here and never given back, {bytes} bytes\n")
+}
+
+@internal
+@cold
+pub fn tell_twice(place: str, before: str) {
+    this_test_fails()
+    write_err("  {place}: a block is given back here that was given back before, at {before}\n")
 }
 
 test "bytes of the system become text" {

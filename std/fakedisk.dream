@@ -1,7 +1,5 @@
-@trusted
-
 use std.dice.{chance_at, roll_at}
-use std.intrinsics.{int_to_ptr, size_of}
+use std.intrinsics.{dispose, int_to_ptr, size_of}
 use std.map.Map
 use std.memory.lasting
 use std.os.{DirEntry, File, FileKind, Info, IoError, Mode}
@@ -391,50 +389,56 @@ impl FakeDisk {
         state.store(State { wear, dice, nodes: move nodes })
         FakeDisk { state, dice }
     }
+    @gives_back
+    fn give_back(move self)
+        needs Alloc
+    {
+        dispose(self.state.peek())
+        Alloc.free(self.state.cast<u8>(), size_of<State>(), 16)
+    }
+    fn see(self) -> view State { self.state.peek() }
+    fn change<R>(self, body: once fn(mut State) -> R) -> R { self.state.change(body) }
     pub fn files(self) -> FakeFiles { FakeFiles { disk: self } }
     pub fn lose_power_at(self, moment: Instant) {
-        self.state.change(|mut s| s.ends_at = moment.nanos)
+        self.change(|mut s| s.ends_at = moment.nanos)
     }
-    pub fn stay_on(self) { self.state.change(|mut s| s.ends_at = u64.MAX) }
+    pub fn stay_on(self) { self.change(|mut s| s.ends_at = u64.MAX) }
     pub fn lose_power(self)
         needs Alloc
     {
-        if self.state.peek().is_off { return }
-        self.state.change(|mut s| s.lose_power())
+        if self.see().is_off { return }
+        self.change(|mut s| s.lose_power())
     }
     pub fn start_again(self)
         needs Alloc
     {
         self.lose_power()
-        self.state.change(|mut s| s.start_again())
+        self.change(|mut s| s.start_again())
     }
-    pub fn limit_to(self, bytes: usize) { self.state.change(|mut s| s.room = bytes) }
-    pub fn is_off(self) -> bool { self.state.peek().is_off }
-    pub fn syncs(self) -> usize { self.state.peek().syncs }
+    pub fn limit_to(self, bytes: usize) { self.change(|mut s| s.room = bytes) }
+    pub fn is_off(self) -> bool { self.see().is_off }
+    pub fn syncs(self) -> usize { self.see().syncs }
     pub fn open_files(self) -> usize {
-        let s = self.state.peek()
+        let s = self.see()
         s.handles.iter().filter(|h| h.is_open && h.life == s.life).count()
     }
 }
 
 impl FakeFiles {
-    fn state(self) -> ptr<State>
-        ensures lasting(result, 1)
-    {
-        self.disk.state
-    }
+    fn see(self) -> view State { self.disk.see() }
+    fn change<R>(self, body: once fn(mut State) -> R) -> R { self.disk.state.change(body) }
     fn begin(self)
         needs Io
         fails IoError
     {
-        let s = self.state().peek()
+        let s = self.see()
         if s.is_off || Io.now().nanos >= s.ends_at { fail IoError.Cancelled }
     }
     fn take_time(self)
         needs Io
         fails IoError
     {
-        let s = self.state().peek()
+        let s = self.see()
         let spread = max(s.wear.jitter.nanos, 0) as u64
         let more = roll_at(s.dice, spread + 1) as i64
         Io.sleep(nanos(max(s.wear.delay.nanos, 0) + more))?
@@ -443,7 +447,7 @@ impl FakeFiles {
     fn node_of(self, file: File) -> usize
         fails IoError
     {
-        let s = self.state().peek()
+        let s = self.see()
         s.handles[s.handle(file)?].node
     }
 }
@@ -469,7 +473,7 @@ impl Fs for FakeFiles {
         fails IoError
     {
         self.begin()?
-        let fd = self.state().change(|mut s| {
+        let fd = self.change(|mut s| {
             let found = s.find(path)?
             let node = match found.node {
                 Some(_) if mode is CreateNew => fail AlreadyExists
@@ -496,7 +500,7 @@ impl Fs for FakeFiles {
         })?
         self.take_time() catch {
             e => {
-                self.state().change(|mut s| s.handles[fd].is_open = false)
+                self.change(|mut s| s.handles[fd].is_open = false)
                 fail e
             }
         }
@@ -504,14 +508,14 @@ impl Fs for FakeFiles {
     }
     fn close(self, move file: File) {
         let File { fd } = move file
-        self.state().change(|mut s| s.handles[fd as usize].is_open = false)
+        self.change(|mut s| s.handles[fd as usize].is_open = false)
     }
     fn read(self, file: File, mut into: [u8]) -> usize
         needs Io
         fails IoError
     {
         self.take_time()?
-        let n = self.state().change(|mut s| {
+        let n = self.change(|mut s| {
             let i = s.handle(file)?
             if !s.handles[i].reads { fail Other(9) }
             let (node, at) = (s.handles[i].node, s.handles[i].at)
@@ -529,7 +533,7 @@ impl Fs for FakeFiles {
         fails IoError
     {
         self.take_time()?
-        let n = self.state().change(|mut s| {
+        let n = self.change(|mut s| {
             let node = s.handles[s.handle(file)?].node
             let at = min(position, s.nodes[node].seen.len as u64) as usize
             let n = min(into.len, s.nodes[node].seen.len - at)
@@ -544,7 +548,7 @@ impl Fs for FakeFiles {
         fails IoError
     {
         self.begin()?
-        let n = self.state().change(|mut s| {
+        let n = self.change(|mut s| {
             let i = s.handle(file)?
             if !s.handles[i].writes { fail Other(9) }
             if chance_at(s.dice, s.wear.failing_writes) { fail NoSpace }
@@ -569,7 +573,7 @@ impl Fs for FakeFiles {
         fails IoError
     {
         self.begin()?
-        let n = self.state().change(|mut s| {
+        let n = self.change(|mut s| {
             let i = s.handle(file)?
             if !s.handles[i].writes { fail Other(9) }
             if chance_at(s.dice, s.wear.failing_writes) { fail NoSpace }
@@ -604,7 +608,7 @@ impl Fs for FakeFiles {
         }
         let (Some(from), Some(upto)) = (position, at) else { return self.sync(file)? }
         self.take_time()?
-        let is_kept = self.state().change(|mut s| {
+        let is_kept = self.change(|mut s| {
             let node = s.handles[s.handle(file)?].node
             s.sync_part(node, from as usize, upto as usize)
         })?
@@ -615,7 +619,7 @@ impl Fs for FakeFiles {
         fails IoError
     {
         self.take_time()?
-        let is_kept = self.state().change(|mut s| {
+        let is_kept = self.change(|mut s| {
             let node = s.handles[s.handle(file)?].node
             s.sync(node)
         })?
@@ -626,7 +630,7 @@ impl Fs for FakeFiles {
         fails IoError
     {
         self.begin()?
-        self.state().change(|mut s| {
+        self.change(|mut s| {
             let node = s.handles[s.handle(file)?].node
             if s.nodes[node].seen.len < size as usize { s.change_file(node, Size(size as usize)) }
         })?
@@ -637,7 +641,7 @@ impl Fs for FakeFiles {
         fails IoError
     {
         self.begin()?
-        self.state().change(|mut s| {
+        self.change(|mut s| {
             let node = s.handles[s.handle(file)?].node
             s.change_file(node, Size(size as usize))
         })?
@@ -646,7 +650,7 @@ impl Fs for FakeFiles {
     fn seek(self, file: File, position: u64)
         fails IoError
     {
-        self.state().change(|mut s| {
+        self.change(|mut s| {
             let i = s.handle(file)?
             s.handles[i].at = position as usize
         })?
@@ -654,20 +658,20 @@ impl Fs for FakeFiles {
     fn size(self, file: File) -> u64
         fails IoError
     {
-        self.state().peek().nodes[self.node_of(file)?].seen.len as u64
+        self.see().nodes[self.node_of(file)?].seen.len as u64
     }
     fn info_of(self, file: File) -> Info
         fails IoError
     {
         let n = self.node_of(file)?
-        info(self.state().peek().nodes[n], n)
+        info(self.see().nodes[n], n)
     }
     fn info(self, path: str) -> Info
         needs Io, Alloc
         fails IoError
     {
         self.begin()?
-        let s = self.state().peek()
+        let s = self.see()
         let n = s.find(path)?.node else { fail NotFound }
         info(s.nodes[n], n)
     }
@@ -676,7 +680,7 @@ impl Fs for FakeFiles {
         fails IoError
     {
         self.begin()?
-        self.state().change(|mut s| {
+        self.change(|mut s| {
             let found = s.find(path)?
             let n = found.node else { fail NotFound }
             if s.nodes[n].is_folder { fail IsADirectory }
@@ -689,7 +693,7 @@ impl Fs for FakeFiles {
         fails IoError
     {
         self.begin()?
-        self.state().change(|mut s| {
+        self.change(|mut s| {
             let (old, new) = (s.find(from)?, s.find(to)?)
             let n = old.node else { fail NotFound }
             if old.name == "" || new.name == "" { fail PermissionDenied }
@@ -711,7 +715,7 @@ impl Fs for FakeFiles {
         fails IoError
     {
         self.begin()?
-        self.state().change(|mut s| {
+        self.change(|mut s| {
             let found = s.find(path)?
             if found.node is Some(_) { fail AlreadyExists }
             let n = s.make(true)
@@ -724,7 +728,7 @@ impl Fs for FakeFiles {
         fails IoError
     {
         self.begin()?
-        self.state().change(|mut s| {
+        self.change(|mut s| {
             let found = s.find(path)?
             let n = found.node else { fail NotFound }
             if !s.nodes[n].is_folder { fail NotADirectory }
@@ -739,7 +743,7 @@ impl Fs for FakeFiles {
         fails IoError
     {
         self.take_time()?
-        let s = self.state().peek()
+        let s = self.see()
         let n = s.find(path)?.node else { fail NotFound }
         if !s.nodes[n].is_folder { fail NotADirectory }
         var found: Vec<DirEntry> = []

@@ -278,7 +278,7 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
     let root = Stamp::of(&project.file);
     let texts = Texts::default();
     let library = if project.reads_std(o) { Library::default() } else { timings.phase("std", Library::for_a_program)? };
-    let place = library.made.zip(build_key).zip(project.cache_directory(o)).filter(|_| !o.fuzz && !o.orders && !o.of_packages && !o.target.is_wasm() && (o.engine == Engine::Fast || generate::opt_options(o).are_plain())).and_then(|((made, key), directory)| state::Place::new(&directory, key, made));
+    let place = library.made.zip(build_key).zip(project.cache_directory(o)).filter(|_| !o.fuzz && !o.orders && !o.leaks && !o.of_packages && !o.target.is_wasm() && (o.engine == Engine::Fast || generate::opt_options(o).are_plain())).and_then(|((made, key), directory)| state::Place::new(&directory, key, made));
     let ledger = project.modules_root.join("dream.assume");
     let next = refresh.as_ref().map(|_| process::input_as_file());
     let (output, ledger_kept) = match &next {
@@ -527,7 +527,7 @@ pub fn returning(o: &Options) -> dream_lower::Returning {
 pub fn lower_options(o: &Options, program: &dream_thir::Program) -> dream_lower::Opts {
     let target = if o.engine == Engine::Interpreter && !o.target.is_narrow() { Target::X64_LINUX } else { o.target };
     let trusts = program.trusts() || o.command == Command::Test && o.inputs.iter().any(|f| f.parent().is_some_and(is_std));
-    dream_lower::Opts { target, small: o.small, tests: o.command == Command::Test, check_facts: o.check_facts, returning: returning(o), laws: o.engine == Engine::Optimizing, shared_blocks: o.engine == Engine::Optimizing && !target.is_wasm(), contracts: o.engine == Engine::Optimizing, homes: debugger::watches(o), choices: o.engine == Engine::Fast && !debugger::watches(o), watched: (o.engine != Engine::Optimizing || o.fuzz) && trusts, watches_all: program.trusts(), covered: o.fuzz, ordered: o.orders, widens_words: o.engine == Engine::Optimizing && o.target.is_narrow(), inline: o.engine != Engine::Interpreter, exports_of_std: o.exports_of_std, ..Default::default() }
+    dream_lower::Opts { target, small: o.small, tests: o.command == Command::Test, check_facts: o.check_facts, returning: returning(o), laws: o.engine == Engine::Optimizing, shared_blocks: o.engine == Engine::Optimizing && !target.is_wasm(), contracts: o.engine == Engine::Optimizing, homes: debugger::watches(o), choices: o.engine == Engine::Fast && !debugger::watches(o), watched: (o.engine != Engine::Optimizing || o.fuzz) && trusts, watches_all: program.trusts(), leaks: o.command == Command::Test && o.engine != Engine::Optimizing && !o.orders, covered: o.fuzz, ordered: o.orders, widens_words: o.engine == Engine::Optimizing && o.target.is_narrow(), inline: o.engine != Engine::Interpreter, exports_of_std: o.exports_of_std, ..Default::default() }
 }
 
 pub struct Whole<'a> {
@@ -612,7 +612,7 @@ impl Whole<'_> {
         let settled = |diags: Vec<Diag>| -> Vec<Diag> { diags.into_iter().map(|d| d.settled(sources)).collect() };
         let real = sources.as_written();
         if matches!(o.command, Command::Check | Command::Fix) {
-            let (diags, kept) = timings.phase("lower", || dream_lower::check_and_keep(program, sources, o.target));
+            let (diags, kept) = timings.phase("lower", || dream_lower::check_and_keep(program, sources, o.target, o.leaks));
             let built = if diagnostics::hold(settled(diags), &real) { Built::Nothing } else { Built::Printed };
             return Ok((built, kept.map_or(Lowered::Nothing, Lowered::Checked)));
         }

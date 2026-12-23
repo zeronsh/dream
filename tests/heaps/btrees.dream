@@ -1,0 +1,66 @@
+use std.btree.BTree
+
+fn s(i: u32) -> String
+    needs Alloc
+{
+    "name {i}".to_string()
+}
+
+fn rem(mut m: Vec<String>, key: view String) -> u32?
+    needs Alloc
+{
+    if m.len > 0 { Some(1) } else { None }
+}
+
+fn rem2(mut m: Vec<String>, key: view String) -> String?
+    needs Alloc
+{
+    if m.len > 0 { m.pop() } else { None }
+}
+
+fn rem3(mut m: Vec<String>, key: view String) -> bool
+    needs Alloc
+{
+    m.len > 0
+}
+
+test "btrees: k" {
+    provide Alloc = Heap {}
+    var m: BTree<String, u32> = BTree.new()
+    m.insert(s(1), 1)
+    let k = s(1)
+    m.remove(k)
+    expect m.len == 0
+}
+
+test "btrees: t" {
+    provide Alloc = Heap {}
+    var m: BTree<String, u32> = BTree.new()
+    m.remove(s(1))
+}
+
+test "btrees: r" {
+    provide Alloc = Heap {}
+    var v: Vec<String> = [s(1)]
+    rem(mut v, s(1))
+}
+
+test "r2" {
+    provide Alloc = Heap {}
+    var v: Vec<String> = [s(1)]
+    rem2(mut v, s(1))
+}
+
+test "r3" {
+    provide Alloc = Heap {}
+    var v: Vec<String> = [s(1)]
+    rem3(mut v, s(1))
+}
+
+test "btrees: g" {
+    provide Alloc = Heap {}
+    var m: BTree<String, u32> = BTree.new()
+    m.insert(s(1), 1)
+    let x = m.get(s(1)) is Some(_)
+    let y = m.contains(s(1))
+}

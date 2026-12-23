@@ -100,6 +100,7 @@ impl<T> Vec<T> {
         fit.ptr.move_from(self.ptr, self.len)
         fit.len = self.len
         self.len = 0
+        Alloc.free(self.ptr.cast<u8>(), self.cap *% size_of<T>(), align_of<T>())
         self = move fit
     }
     @inline
@@ -557,18 +558,18 @@ impl<T: Debug> Debug for Vec<T> {
 
 test "shrink_to_fit" {
     provide Alloc = Heap {}
-    var names: Vec<str> = []
+    var names: Vec<String> = []
     names.shrink_to_fit()
-    for i in 0..100 { names.push("name {i}") }
+    for i in 0..100 { names.push("name {i}".to_string()) }
     names.truncate(3)
     names.shrink_to_fit()
     expect names.len == 3 && names.capacity() == 3
-    names.push("more")
+    names.push("more".to_string())
     expect names[2] == "name 2" && names[3] == "more"
     names.clear()
     names.shrink_to_fit()
     expect names.capacity() == 0
-    names.push("again")
+    names.push("again".to_string())
     expect names[0] == "again"
 }
 

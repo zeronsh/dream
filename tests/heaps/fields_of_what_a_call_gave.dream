@@ -1,0 +1,84 @@
+struct Found { folder: usize, name: String, node: Option<usize> }
+enum No { A, B }
+
+fn find(path: str, n: usize) -> Found
+    needs Alloc
+    fails No
+{
+    if path.is_empty() { fail A }
+    var found = Found { folder: 0, name: "", node: Some(0) }
+    for part in path.split('/') {
+        if part == "" { continue }
+        let folder = found.node else { fail B }
+        if folder > n { fail B }
+        found = Found {
+            folder,
+            name: part.to_string(),
+            node: if folder == n { None } else { Some(folder + 1) }
+        }
+    }
+    found
+}
+
+test "ok" {
+    provide Alloc = Heap {}
+    let f = find("data/xy/abc", 3) else { return }
+    assert f.name == "abc"
+}
+
+test "fails in between" {
+    provide Alloc = Heap {}
+    let f = find("data/xy/abc", 0) else { return }
+    assert f.name == "abc"
+}
+
+test "fails later" {
+    provide Alloc = Heap {}
+    let f = find("data/xy/abc", 1) else { return }
+    assert f.name == "abc"
+}
+
+fn plain(s: str) -> Found
+    needs Alloc
+{
+    Found { folder: 1, name: s.to_string(), node: Some(2) }
+}
+
+test "field of a temporary" {
+    provide Alloc = Heap {}
+    assert plain("abc").folder == 1
+}
+
+test "field of a tried temporary" {
+    provide Alloc = Heap {}
+    let n = find("data/xy", 3) else { return }
+    let k = (find("data/xy", 3) else { return }).folder
+    assert k == 1 && n.folder == 1
+}
+
+fn through(p: str) -> usize
+    needs Alloc
+    fails No
+{
+    find(p, 3)?.folder
+}
+
+fn through2(p: str) -> usize
+    needs Alloc
+    fails No
+{
+    let n = find(p, 3)?.node else { fail A }
+    n
+}
+
+test "tried" {
+    provide Alloc = Heap {}
+    let k = through("data/xy") else { return }
+    assert k == 1
+}
+
+test "tried else" {
+    provide Alloc = Heap {}
+    let k = through2("data/xy") else { return }
+    assert k == 2
+}

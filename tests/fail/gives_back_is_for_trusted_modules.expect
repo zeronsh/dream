@@ -1,0 +1,7 @@
+error[E0104]: `@gives_back` can only be used inside std
+ --> tests/fail/gives_back_is_for_trusted_modules.dream:4:6
+  |
+4 |     @gives_back
+  |      ^^^^^^^^^^
+
+1 error; `dream explain E0104` tells more

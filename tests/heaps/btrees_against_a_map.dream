@@ -1,0 +1,70 @@
+use std.btree.BTree
+use std.rand.{Rand, Random}
+
+struct Wide { text: String, room: [u64; 40] }
+
+fn key(i: u32) -> String
+    needs Alloc
+{
+    "key {i} of some length".to_string()
+}
+
+fn wide(i: u32) -> Wide
+    needs Alloc
+{
+    Wide { text: "value {i}".to_string(), room: [i as u64; 40] }
+}
+
+fn exercise(turns: u32, keys: u32, seed: u64)
+    needs Alloc
+{
+    var tree: BTree<String, Wide> = BTree.new()
+    var map: Map<String, u32> = Map.new()
+    var r = Random.new(seed)
+    for turn in 0..turns {
+        let k = key((r.next() % keys as u64) as u32)
+        let grows = turn / (keys * 2) % 2 == 0
+        match r.next() % 10 {
+            0 => {
+                let first = tree.pop_first()
+                if first is Some((gone, _)) { expect map.remove(gone) is Some(_) }
+            }
+            1 => {
+                let last = tree.pop_last()
+                if last is Some((gone, _)) { expect map.remove(gone) is Some(_) }
+            }
+            2 => {
+                tree.update(k.clone(), wide(turn), |mut w| w.room[3] += 1)
+                map.update(k.clone(), turn, |mut _| {})
+            }
+            n if n < 5 || grows => {
+                let old = tree.insert(k.clone(), wide(turn))
+                expect old.is_some() == map.insert(k.clone(), turn).is_some()
+            }
+            _ => expect tree.remove(k).is_some() == map.remove(k).is_some()
+        }
+        if turn % 97 == 0 {
+            expect tree.len == map.len()
+            var before = ""
+            for (k, w) in tree {
+                expect before < k.as_str()
+                expect "value {map.get(k).or(9)}" == w.text
+                before = k
+            }
+        }
+        if turn % 1999 == 1998 {
+            tree.clear()
+            map.clear()
+        }
+    }
+}
+
+test "btrees against a map, few keys" {
+    provide Alloc = Heap {}
+    for seed in 1..5u64 { exercise(3000, 12, seed) }
+}
+
+test "btrees against a map, many keys" {
+    provide Alloc = Heap {}
+    for seed in 1..3u64 { exercise(6000, 900, seed) }
+}

@@ -23,12 +23,12 @@ pub const ATTRIBUTES: [str; 25] = [
     "at_unload", "thread", "weak", "section", "newer_cpu", "without_vectors", "only_with"
 ]
 
-pub const STD_ATTRIBUTES: [str; 11] = [
+pub const STD_ATTRIBUTES: [str; 12] = [
     "raw", "shared", "intrinsic", "lang", "root", "native", "internal", "sealed",
-    "moves", "never_loses", "empties"
+    "moves", "never_loses", "empties", "gives_back"
 ]
 
-pub const TRUSTED_ATTRIBUTES: [str; 3] = ["sealed", "shared", "empties"]
+pub const TRUSTED_ATTRIBUTES: [str; 4] = ["sealed", "shared", "empties", "gives_back"]
 
 fn is_of_the_language(name: Symbol) -> bool
     needs Names

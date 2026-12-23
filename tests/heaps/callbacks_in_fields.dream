@@ -1,0 +1,49 @@
+struct Holder { all: Vec<move fn(u32) -> String>, one: move fn(u32) -> String }
+
+test "ignored direct" {
+    provide Alloc = Heap {}
+    let f: move fn(u32) -> String = move |n| "abc{n}".to_string()
+    f(3)
+}
+
+test "eq direct" {
+    provide Alloc = Heap {}
+    let f: move fn(u32) -> String = move |n| "abc{n}".to_string()
+    expect f(3) == "abc3"
+}
+
+test "let direct" {
+    provide Alloc = Heap {}
+    let f: move fn(u32) -> String = move |n| "abc{n}".to_string()
+    let s = f(3)
+    expect s.len == 4
+}
+
+test "indexed" {
+    provide Alloc = Heap {}
+    var all: Vec<move fn(u32) -> String> = []
+    all.push(move |n| "abc{n}".to_string())
+    let s = all[0](3)
+    expect s.len == 4
+}
+
+test "field" {
+    provide Alloc = Heap {}
+    let h = Holder { all: [], one: move |n| "abc{n}".to_string() }
+    let s = (h.one)(3)
+    expect s.len == 4
+}
+
+test "indexed ignored" {
+    provide Alloc = Heap {}
+    var all: Vec<move fn(u32) -> String> = []
+    all.push(move |n| "abc{n}".to_string())
+    all[0](3)
+}
+
+test "indexed eq" {
+    provide Alloc = Heap {}
+    var all: Vec<move fn(u32) -> String> = []
+    all.push(move |n| "abc{n}".to_string())
+    expect all[0](3) == "abc3"
+}

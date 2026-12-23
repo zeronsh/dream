@@ -26,9 +26,9 @@ Without `--release` it compiles fast; with it, the program runs fast.",
     Run "run" "compile and run a program" "[FILE | DIRECTORY] [ARGS]"
 "Everything after the file is passed to the program, apart from a `--trace` that follows it directly. The exit status is that of the program.\nA panic of a debug build shows the values involved, the calls that led there and their variables.\nWith `--target=wasm32-web` it serves the program as a page on this machine and builds it again whenever a file changes.",
     Test "test" "compile and run the `test` blocks" "[FILE | DIRECTORY] [NAME..]"
-"Runs every `test \"name\" { .. }` of the root file, or those with NAME in their name, and exits with 1 if one of them fails.\nOnly failures are shown, with the values that were compared and those of the variables used.\nA test with `sim.each_seed` names the seed that failed; `--seed` runs only that one again, `--seeds` tries more.\nA test with parameters is tried with made up values; `--fuzz` looks longer for some that fail, `--orders` goes through all orders of threads and tasks,\n`--coverage` shows what no test reaches. `dream guide testing` tells more.",
+"Runs every `test \"name\" { .. }` of the root file, or those with NAME in their name, and exits with 1 if one of them fails.\nOnly failures are shown, with the values that were compared and those of the variables used.\nA test with `sim.each_seed` names the seed that failed; `--seed` runs only that one again, `--seeds` tries more.\nA test fails too when a `Heap` it made ends with memory that was never given back; the lines that made it are named.\nA test with parameters is tried with made up values; `--fuzz` looks longer for some that fail, `--orders` goes through all orders of threads and tasks,\n`--coverage` shows what no test reaches. `dream guide testing` tells more.",
     Check "check" "report errors without generating code" "[FILE | DIRECTORY]"
-"The fastest way to see whether a program is valid.",
+"The fastest way to see whether a program is valid. With `--leaks` it also names what a `Heap` keeps until it ends.",
     Fix "fix" "apply the suggested fixes to the source files" "[FILE | DIRECTORY]"
 "Repeats checking and applying fixes until none is left, then reports the errors that remain.",
     Reduce "reduce" "shrink a program while it still fails the same way" "FILE [--says TEXT] [-o FILE] [-- COMMAND..]"
@@ -172,6 +172,7 @@ pub struct Options {
     pub fuzz: bool,
     pub orders: bool,
     pub coverage: bool,
+    pub leaks: bool,
     pub corpus: Option<PathBuf>,
     pub engine: Engine,
     pub cpu: CpuName,
@@ -286,6 +287,7 @@ const MORE_OPTIONS: &str = "more options:
   --seed=SEED[:N]   for `test`: run simulated worlds only with this seed, with chance only in the first N decisions
   --orders[=SECONDS] for `test`: only the tests with `every_order`, which go through all orders in which threads can run,
                     that long for each (default 10, 0 is without end)
+  --leaks           for `check`: name every value made with a `Heap` that is not given back before the heap ends, and why
   --coverage        for `test`: which lines and branches the tests reach, and which conditions are proven, tested or only assumed
   --fuzz[=SECONDS]  for `test`: look for values of the parameters of a test that make it fail, that long for each test
                     (default 10, 0 is without end), and keep those that reach new code in `.dream/fuzz`
@@ -409,6 +411,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
         fuzz: false,
         orders: false,
         coverage: false,
+        leaks: false,
         corpus: None,
         engine: if command == Command::Bench { Engine::Optimizing } else { Engine::Fast },
         cpu: CpuName::BASELINE,
@@ -533,6 +536,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
                 o.engine = Engine::Optimizing;
             }
             "--coverage" if command == Command::Test => o.coverage = true,
+            "--leaks" if command == Command::Check => o.leaks = true,
             "--corpus" if command == Command::Test => o.corpus = Some(value()?.into()),
             "--replay" if command == Command::Test => o.chance.push(("DREAM_REPLAY", as_programs_write_it(value()?.as_ref()))),
             "--says" => o.says = Some(value()?.to_string_lossy().into_owned()),

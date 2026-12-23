@@ -1232,7 +1232,7 @@ impl<'a> Checker<'a> {
         }
         let scope = self.runs.last().map_or(0, |r| r.scope as usize);
         let base = self.runs.last().map_or(0, |r| r.pending as usize);
-        let quiet = value.is_none() && self.iterated.is_empty() && self.sig.is_none_or(|s| s.generator.is_none()) && self.once_params == 0 && self.defers.len() == self.scopes[scope].defers as usize && self.linears.len() == self.scopes[scope].linears as usize && self.provides.len() == self.scopes[scope].provides as usize && self.runs.is_empty();
+        let quiet = value.is_none() && self.homes.is_none() && self.iterated.is_empty() && self.sig.is_none_or(|s| s.generator.is_none()) && self.once_params == 0 && self.defers.len() == self.scopes[scope].defers as usize && self.linears.len() == self.scopes[scope].linears as usize && self.provides.len() == self.scopes[scope].provides as usize && self.runs.is_empty();
         if quiet && !self.pending[base..].iter().any(|o| o.linear) {
             return;
         }

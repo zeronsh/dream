@@ -1,0 +1,298 @@
+struct Entry { number: u64, text: String }
+
+enum Message {
+    Append { term: u64, entries: Vec<Entry> }
+    Propose { number: u64, text: String }
+}
+
+fn some(n: usize, term: u64) -> Message
+    needs Alloc
+{
+    var all: Vec<Entry> = []
+    for i in 0..n { all.push(Entry { number: i as u64, text: "x{i}".to_string() }) }
+    Append { term, entries: move all }
+}
+
+fn early(move message: Message)
+    needs Alloc
+{
+    if message is Propose { number, text } { return }
+    let x = 3
+}
+
+fn matched(move message: Message)
+    needs Alloc
+{
+    match move message {
+        Append { term, entries } => {}
+        _ => {}
+    }
+}
+
+fn matched_dots(move message: Message)
+    needs Alloc
+{
+    match move message {
+        Append { term, .. } => {}
+        _ => {}
+    }
+}
+
+fn matched_return(move message: Message)
+    needs Alloc
+{
+    match move message {
+        Append { term, entries } => { if term < 100 { return } }
+        _ => {}
+    }
+}
+
+fn looped(move message: Message)
+    needs Alloc
+{
+    match move message {
+        Append { term, entries } => { for e in move entries { let x = e.number } }
+        _ => {}
+    }
+}
+
+fn looped_some(move message: Message, mut log: Vec<Entry>, n: usize)
+    needs Alloc
+{
+    match move message {
+        Append { term, entries } => {
+            var at = 0usize
+            for e in move entries {
+                if at >= n { log.push(move e) }
+                at += 1
+            }
+        }
+        _ => {}
+    }
+}
+
+fn list(n: usize) -> Vec<Entry>
+    needs Alloc
+{
+    var all: Vec<Entry> = []
+    for i in 0..n { all.push(Entry { number: i as u64, text: "x{i}".to_string() }) }
+    all
+}
+
+fn broken_off(move all: Vec<Entry>)
+    needs Alloc
+{
+    for e in move all { if e.number == 1 { break } }
+}
+
+fn returned(move all: Vec<Entry>)
+    needs Alloc
+{
+    for e in move all { if e.number == 1 { return } }
+}
+
+struct Pair { a: Vec<Entry>, b: String, c: Option<String> }
+
+fn partly(move p: Pair) -> Vec<Entry>
+    needs Alloc
+{
+    let Pair { a, .. } = move p
+    a
+}
+
+fn partly_field(move p: Pair) -> Vec<Entry>
+    needs Alloc
+{
+    move p.a
+}
+
+fn clear(mut v: Vec<Entry>) { v.clear() }
+fn truncate(mut v: Vec<Entry>) { v.truncate(1) }
+fn replace(mut p: Pair) { p.c = None }
+fn popped(mut v: Vec<Entry>) { v.pop() }
+
+fn pair() -> Pair
+    needs Alloc
+{
+    Pair { a: list(2), b: "abc".to_string(), c: Some("def".to_string()) }
+}
+
+test "early" {
+    provide Alloc = Heap {}
+    early(some(3, 4))
+}
+
+test "early2" {
+    provide Alloc = Heap {}
+    early(Propose { number: 2, text: "abc".to_string() })
+}
+
+test "matched" {
+    provide Alloc = Heap {}
+    matched(some(3, 4))
+}
+
+test "matched other" {
+    provide Alloc = Heap {}
+    matched(Propose { number: 2, text: "abc".to_string() })
+}
+
+test "matched dots" {
+    provide Alloc = Heap {}
+    matched_dots(some(3, 4))
+}
+
+test "matched return" {
+    provide Alloc = Heap {}
+    matched_return(some(3, 4))
+}
+
+test "looped" {
+    provide Alloc = Heap {}
+    looped(some(3, 4))
+}
+
+test "looped some" {
+    provide Alloc = Heap {}
+    var log: Vec<Entry> = []
+    looped_some(some(3, 4), mut log, 1)
+    expect log.len == 2
+}
+
+test "looped all" {
+    provide Alloc = Heap {}
+    var log: Vec<Entry> = []
+    looped_some(some(3, 4), mut log, 0)
+}
+
+test "looped none" {
+    provide Alloc = Heap {}
+    var log: Vec<Entry> = []
+    looped_some(some(3, 4), mut log, 10)
+}
+
+test "broken off" {
+    provide Alloc = Heap {}
+    broken_off(list(4))
+}
+
+test "returned" {
+    provide Alloc = Heap {}
+    returned(list(4))
+}
+
+test "partly" {
+    provide Alloc = Heap {}
+    expect partly(pair()).len == 2
+}
+
+test "partly field" {
+    provide Alloc = Heap {}
+    expect partly_field(pair()).len == 2
+}
+
+test "truncate direct" {
+    provide Alloc = Heap {}
+    var l = list(3)
+    l.truncate(1)
+}
+
+test "replace direct" {
+    provide Alloc = Heap {}
+    var l = pair()
+    l.c = None
+    l.a = []
+}
+
+test "popped direct" {
+    provide Alloc = Heap {}
+    var l = list(3)
+    l.pop()
+    let x = l.pop()
+}
+
+test "index" {
+    provide Alloc = Heap {}
+    var l = list(3)
+    l[1] = Entry { number: 3, text: "abc".to_string() }
+    l[1].text = "def".to_string()
+}
+
+test "once closure" {
+    provide Alloc = Heap {}
+    let l = list(3)
+    let run = || { l.len }
+    expect run() == 3
+}
+
+test "some paths" {
+    provide Alloc = Heap {}
+    let l = list(3)
+    var log: Vec<Vec<Entry>> = []
+    if log.len == 0 { log.push(move l) }
+}
+
+test "some paths no" {
+    provide Alloc = Heap {}
+    let l = list(3)
+    var log: Vec<Vec<Entry>> = []
+    if log.len == 1 { log.push(move l) }
+}
+
+test "for over temporary" {
+    provide Alloc = Heap {}
+    for e in list(3) { let x = e.number }
+}
+
+test "for over views" {
+    provide Alloc = Heap {}
+    for e in list(3).iter() { let x = e.number }
+}
+
+test "arm for" {
+    provide Alloc = Heap {}
+    let l = list(3)
+    match l.len { 3 => for e in list(2) { let x = e.number }, _ => {} }
+}
+
+test "none or" {
+    provide Alloc = Heap {}
+    let o: Option<String> = None
+    let s = o.or("d".to_string())
+    expect s == "d"
+}
+
+test "ignored" {
+    provide Alloc = Heap {}
+    list(3)
+    let _ = list(2)
+}
+
+test "map" {
+    provide Alloc = Heap {}
+    var m: Map<String, Vec<Entry>> = Map.new()
+    m.insert("a".to_string(), list(2))
+    m.insert("a".to_string(), list(3))
+    m.insert("b".to_string(), list(2))
+    m.remove("a")
+    expect m.len() == 1
+}
+
+test "text" {
+    provide Alloc = Heap {}
+    let l = list(3)
+    let t = l.iter().map(|e| e.text.to_upper()).collect().join(", ")
+    expect t.len > 3
+}
+
+test "sorted" {
+    provide Alloc = Heap {}
+    var l = list(3)
+    l.sort_by(|a, b| b.number.cmp(a.number))
+    l.reverse()
+    l.insert(0, Entry { number: 3, text: "a".to_string() })
+    l.remove(1)
+    l.retain(|e| e.number > 1)
+    let d = l.drain(0, 1)
+    expect d.len == 1
+}

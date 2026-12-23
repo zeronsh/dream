@@ -493,6 +493,7 @@ impl<K, V> Map<K, V> {
     pub fn values(self) -> Iter<view V> {
         for i in self.places() { yield self.slot_view(self.known(i)).value }
     }
+    @lang("Map.into_iter")
     pub fn into_iter(move self) -> Iter<(K, V)> {
         for i in self.places() {
             let Slot { key, value, .. } = self.entry(self.known(i)).load()
@@ -1095,6 +1096,7 @@ impl<K: Hash + Eq> Set<K> {
     pub fn contains_all(self, other: Set<K>) -> bool {
         other.len() <= self.len() && other.iter().all(|k| self.contains(k))
     }
+    @lang("Set.into_iter")
     pub fn into_iter(move self) -> Iter<K> {
         let Set { map } = move self
         for (k, _) in map.into_iter() { yield k }

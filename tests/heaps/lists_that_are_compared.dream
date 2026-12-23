@@ -1,0 +1,45 @@
+fn lines() -> Vec<String>
+    needs Alloc
+{
+    ["0".to_string()]
+}
+
+fn moved(mut a: Vec<String>) -> Vec<String> { replace(mut a, []) }
+
+test "lists that are compared: a" {
+    provide Alloc = Heap {}
+    expect lines() == ["0"]
+}
+
+test "lists that are compared: b" {
+    provide Alloc = Heap {}
+    var a = lines()
+    expect a == ["0"]
+}
+
+test "lists that are compared: c" {
+    provide Alloc = Heap {}
+    var a = lines()
+    expect moved(mut a) == ["0"]
+}
+
+test "lists that are compared: d" {
+    provide Alloc = Heap {}
+    var a = lines()
+    let ok = moved(mut a) == ["0"]
+    expect ok
+}
+
+test "lists that are compared: e" {
+    provide Alloc = Heap {}
+    var a = lines()
+    let ok = moved(mut a)
+    expect ok == ["0"]
+}
+
+test "lists that are compared: f" {
+    provide Alloc = Heap {}
+    var a = lines()
+    let ok = moved(mut a).len
+    expect ok == 1
+}

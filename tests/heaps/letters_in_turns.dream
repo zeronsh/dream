@@ -1,0 +1,71 @@
+use std.task.{Channel, TaskIo, Cancelled}
+
+struct V { tick: u32, cells: Vec<Vec<u8>> }
+struct W { tick: u32, cells: Vec<u8> }
+
+fn view_of(n: usize) -> V
+    needs Alloc
+{
+    V { tick: n as u32, cells: (0..n).iter().map(|_| [1u8, 2].to_vec()).collect() }
+}
+
+fn maybe(n: usize) -> Option<V>
+    needs Alloc
+{
+    Some(view_of(n))
+}
+
+fn maybe2(n: usize) -> Option<W>
+    needs Alloc
+{
+    Some(W { tick: 1, cells: [1, 2] })
+}
+
+test "vec" {
+    provide Alloc = Heap {}
+    let v = view_of(3)
+}
+
+test "else" {
+    provide Alloc = Heap {}
+    for i in 0..4 {
+        let real = maybe(3) else { panic("ended") }
+        expect real.cells.len == 3
+    }
+}
+
+test "else2" {
+    provide Alloc = Heap {}
+    for i in 0..4 {
+        let real = maybe2(3) else { panic("ended") }
+        expect real.cells.len == 2
+    }
+}
+
+test "channel2" {
+    provide Alloc = Heap {}
+    let c: Channel<W> = Channel.new(4)
+    let v = W { tick: 1, cells: [1, 2] }
+    c.send(move v) else {}
+    let r = c.receive_now()
+}
+
+test "channel direct" {
+    provide Alloc = Heap {}
+    let c: Channel<W> = Channel.new(4)
+    c.send(W { tick: 1, cells: [1, 2] }) else {}
+}
+
+test "channel else" {
+    provide Alloc = Heap {}
+    let c: Channel<W> = Channel.new(4)
+    c.send(W { tick: 1, cells: [1, 2] }) else {}
+    let r = c.receive_now() else { panic("no") }
+}
+
+test "channel is" {
+    provide Alloc = Heap {}
+    let c: Channel<W> = Channel.new(4)
+    c.send(W { tick: 1, cells: [1, 2] }) else {}
+    if c.receive_now() is Some(r) { expect r.tick == 1 }
+}

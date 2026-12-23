@@ -353,6 +353,14 @@ impl<M: Letter> Mailbox<M> {
         office.store(Office { senders: Side {}, receivers: Side {}, capacity, items })
         Mailbox { office }
     }
+    @gives_back
+    fn give_back(move self)
+        needs Alloc
+    {
+        let capacity = self.office.peek().capacity
+        Alloc.free(self.office.peek().items.cast<u8>(), capacity * size_of<M>(), align_of<M>())
+        Alloc.free(self.office.cast<u8>(), size_of<Office<M>>(), align_of<Office<M>>())
+    }
     @inline
     fn senders(self) -> ptr<Side>
         ensures lasting(result, 1)

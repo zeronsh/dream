@@ -110,7 +110,7 @@ pub struct Bind {
 #[derive(Clone, Debug)]
 pub enum Known {
     Closure { frame: usize, id: ClosureId, env: u32, ty: Ty },
-    Iter { def: DefId, args: Tys, params: Vec<(Bind, Mode)>, env: u32 },
+    Iter { def: DefId, args: Tys, params: Vec<(Bind, Mode)>, env: u32, ours: Option<(usize, u32)> },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -140,10 +140,19 @@ pub struct Frame<'a> {
     pub beyond: Option<JoinId>,
     pub site: dream_base::Span,
     pub yields: Option<YieldTo>,
+    pub given: Option<Var>,
     pub visit: u32,
     pub kept: u32,
     pub homes: Option<FxHashMap<LocalId, Slot>>,
     pub alive: FxHashMap<LocalId, Var>,
+    pub parts: Vec<Kept>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Kept {
+    pub local: LocalId,
+    pub path: Vec<u32>,
+    pub alive: Var,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -162,6 +171,14 @@ pub enum YieldTo {
     State,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct Loose {
+    pub frame: usize,
+    pub env: u32,
+    pub depth: usize,
+    pub until: Until,
+    pub action: Action,
+}
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Exit {
     Break(usize),
@@ -184,6 +201,7 @@ pub enum Action {
     Drop(LocalId),
     GiveBack(Bind),
     Dispose(Bind),
+    DisposeRest { list: Bind, from: Var },
     Close { ty: Ty, addr: Addr },
     EndState { frame: Value, size: u64, align: u32 },
     TakeBack { from: crate::turns::Stand, when: crate::turns::When, fails: bool },
@@ -223,6 +241,7 @@ pub struct Fx<'a, 'c> {
     pub outs: Vec<Bind>,
     pub jumps: Vec<dream_ir::Callee>,
     pub jumping: bool,
+    pub ending: bool,
     pub jumped: (ExprId, usize),
     pub errors: u32,
     pub splices: u32,
@@ -233,10 +252,8 @@ pub struct Fx<'a, 'c> {
     pub active: Vec<DefId>,
     pub sigs: Vec<Sig>,
     pub writebacks: Vec<Writeback>,
-    pub loose: Vec<(usize, Until, Action)>,
-    pub direct: (usize, ExprId),
+    pub loose: Vec<Loose>,
     pub keeps_next_ways: bool,
-    pub held: (usize, ExprId),
     pub suspends: crate::machine::Suspends,
     pub apart: u8,
     pub in_memory: bool,
@@ -267,6 +284,7 @@ where
             outs: vec![],
             jumps: vec![],
             jumping: false,
+            ending: false,
             jumped: (ExprId::NONE, 0),
             errors: 0,
             splices: 0,
@@ -278,9 +296,7 @@ where
             sigs: vec![],
             writebacks: vec![],
             loose: vec![],
-            direct: (0, ExprId::NONE),
             keeps_next_ways: false,
-            held: (0, ExprId::NONE),
             suspends: Default::default(),
             keeps_homes: cx.opts.homes,
             found: vec![],
@@ -955,7 +971,12 @@ where
             return;
         }
         let target = ex.target();
+        let stays = matches!(ex, Exit::Jump(..));
+        self.settle_loose();
         for s in (target + 1..self.scopes.len()).rev() {
+            if !stays {
+                self.leave_loose(s + 1);
+            }
             match &mut self.scopes[s] {
                 Scope::Scratch { start } => {
                     let start = *start;
@@ -979,6 +1000,9 @@ where
                 _ => {}
             }
         }
+        if !stays {
+            self.leave_loose(target + 1);
+        }
         match (ex, &self.scopes[target]) {
             (Exit::Break(_), Scope::Loop { brk: Some(j), .. }) | (Exit::Continue(_), Scope::Loop { cont: Some(j), .. }) => self.b.goto(*j, args),
             (Exit::Return(_), Scope::Body { join: Some(j), .. }) => self.b.goto(*j, args),
@@ -988,6 +1012,32 @@ where
             (Exit::Fail(_), Scope::Body { join: None, .. }) => self.leave(args, true),
             _ => panic!("exit to the wrong scope"),
         }
+    }
+    pub fn push_scope(&mut self, scope: Scope) {
+        self.settle_loose();
+        self.scopes.push(scope);
+    }
+    fn settle_loose(&mut self) {
+        let depth = self.scopes.len();
+        self.loose.iter_mut().rev().take_while(|x| x.depth > depth).for_each(|x| x.depth = depth);
+    }
+    pub fn loosen(&mut self, until: Until, action: Action) {
+        let (frame, env, depth) = (self.fr, self.frames[self.fr].env, self.scopes.len());
+        self.settle_loose();
+        self.loose.push(Loose { frame, env, depth, until, action });
+    }
+    fn leave_loose(&mut self, depth: usize) {
+        let here = self.b.span;
+        for k in (0..self.loose.len()).rev() {
+            let x = self.loose[k];
+            if x.depth < depth || self.b.dead() {
+                break;
+            }
+            if x.depth == depth && matches!(x.action, Action::Dispose(_) | Action::GiveBack(_)) {
+                self.run_action(x.frame, x.env, x.action);
+            }
+        }
+        self.b.span = here;
     }
     fn leave(&mut self, args: &[Value], fail: bool) {
         if fail {

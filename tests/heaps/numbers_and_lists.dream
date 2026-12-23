@@ -1,0 +1,19 @@
+use std.task.Channel
+
+struct V { cells: Vec<u8> }
+
+test "one" {
+    provide Alloc = Heap {}
+    let c: Channel<V> = Channel.new(16)
+}
+
+test "number" {
+    provide Alloc = Heap {}
+    let c: Channel<u32> = Channel.new(16)
+}
+
+test "list" {
+    provide Alloc = Heap {}
+    var truths: Vec<Channel<u32>> = []
+    truths.push(Channel.new(4096))
+}

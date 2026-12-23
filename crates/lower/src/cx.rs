@@ -32,6 +32,8 @@ pub struct Opts {
     pub choices: bool,
     pub watched: bool,
     pub watches_all: bool,
+    pub leaks: bool,
+    pub tells_leaks: bool,
     pub covered: bool,
     pub ordered: bool,
     pub widens_words: bool,
@@ -42,7 +44,7 @@ pub struct Opts {
 }
 impl Default for Opts {
     fn default() -> Self {
-        Opts { target: Target::X64_LINUX, small: false, tests: false, inline: true, check_facts: false, laws: false, shared_blocks: false, contracts: false, homes: false, record: false, choices: false, watched: false, watches_all: false, covered: false, ordered: false, widens_words: false, points: None, returning: Returning::Useful, card: false, exports_of_std: &[] }
+        Opts { target: Target::X64_LINUX, small: false, tests: false, inline: true, check_facts: false, laws: false, shared_blocks: false, contracts: false, homes: false, record: false, choices: false, watched: false, watches_all: false, leaks: false, tells_leaks: false, covered: false, ordered: false, widens_words: false, points: None, returning: Returning::Useful, card: false, exports_of_std: &[] }
     }
 }
 
@@ -58,7 +60,7 @@ macro_rules! lang_ids {
 }
 lang_ids! {
     option = "Option", result = "Result", vec = "Vec", string = "String", ordering = "Ordering", range_inclusive = "RangeInclusive",
-    alloc = "Alloc", heap_free = "Heap.free", heap_free_spoiled = "Heap.free_spoiled", arena = "Arena", arena_mark = "Arena.mark", arena_chunks = "Arena.chunks_so_far", arena_take_back = "Arena.take_back", arena_mark_alone = "Arena.mark_alone", arena_take_back_alone = "Arena.take_back_alone", arena_take_back_spoiled = "Arena.take_back_spoiled", shared_arena = "SharedArena", heap = "Heap", release = "Release", display = "Display", debug = "Debug", eq = "Eq", ord = "Ord", hash = "Hash", iter = "Iter", map = "Map",
+    alloc = "Alloc", heap_alloc = "Heap.alloc", heap_alloc_zeroed = "Heap.alloc_zeroed", heap_grow = "Heap.grow", heap_release = "Heap.release", leaks_made = "leaks.made", leaks_freed = "leaks.freed", leaks_ended = "leaks.ended", heap_free = "Heap.free", heap_free_spoiled = "Heap.free_spoiled", arena = "Arena", arena_mark = "Arena.mark", arena_chunks = "Arena.chunks_so_far", arena_take_back = "Arena.take_back", arena_mark_alone = "Arena.mark_alone", arena_take_back_alone = "Arena.take_back_alone", arena_take_back_spoiled = "Arena.take_back_spoiled", shared_arena = "SharedArena", heap = "Heap", release = "Release", display = "Display", debug = "Debug", eq = "Eq", ord = "Ord", hash = "Hash", iter = "Iter", map = "Map",
     float_rem = "float.rem", fmt = "Fmt", fmt_write = "Fmt.write", fmt_pad_left = "Fmt.pad_left", spec = "Spec",
     vec_with_len = "Vec.with_len", vec_zeroed = "Vec.zeroed", vec_drop = "Vec.drop", vec_dispose = "Vec.dispose", map_dispose = "Map.dispose", deque_dispose = "Deque.dispose", slice_dispose = "Slice.dispose", dispose_apart = "dispose_apart", map_drop = "Map.drop", deque = "Deque", deque_drop = "Deque.drop", vec_grow_for = "Vec.grow_for", vec_into_iter = "Vec.into_iter", vec_repeat = "Vec.repeat", vec_repeat_clones = "Vec.repeat_clones",
     fmt_to_string = "fmt.to_string", fmt_check_room = "fmt.check_room", fmt_begin_in = "fmt.begin_in", fmt_end_in = "fmt.end_in", string_push_str = "String.push_str", ghost = "Ghost",
@@ -188,6 +190,7 @@ pub struct Cx<'a> {
     pub opts: Opts,
     pub lang: LangIds,
     pub freeing: FxHashMap<DefId, DefId>,
+    pub empties_by_and_by: Vec<DefId>,
     pub manages: Vec<DefId>,
     pub shared: Arc<Shared>,
     pub t: Tables,
@@ -200,6 +203,7 @@ pub struct Cx<'a> {
     pub(crate) cards: Mutex<FxHashMap<DefId, Option<Arc<crate::card::Card>>>>,
     pub(crate) said_on_card: Mutex<FxHashMap<dream_base::Span, String>>,
     pub(crate) omits: Omits,
+    has_heaps: std::sync::OnceLock<bool>,
 }
 
 pub type Fill<'f> = dyn Fn(DefId, Tys) -> Option<Tys> + 'f;
@@ -320,7 +324,8 @@ impl<'a> Cx<'a> {
             opts,
             lang,
             freeing,
-            manages: p.lang.items.iter().filter(|(name, _)| ["_freeing", ".drop", ".dispose", "dispose_apart"].iter().any(|end| name.as_str().ends_with(end))).map(|x| *x.1).collect(),
+            empties_by_and_by: p.lang.items.iter().filter(|(name, _)| name.as_str().ends_with(".into_iter")).map(|x| *x.1).collect(),
+            manages: p.lang.items.iter().filter(|(name, _)| ["_freeing", ".drop", ".dispose", "dispose_apart"].iter().any(|end| name.as_str().ends_with(end))).map(|x| *x.1).chain(p.gives_back.values().copied()).collect(),
             shared,
             t,
             queue: Queue::default(),
@@ -332,6 +337,7 @@ impl<'a> Cx<'a> {
             cards: Mutex::default(),
             said_on_card: Mutex::default(),
             omits: Omits::default(),
+            has_heaps: std::sync::OnceLock::new(),
         }
     }
     pub fn pointer(&self) -> Type {
@@ -994,6 +1000,9 @@ impl<'a> Cx<'a> {
     pub fn heap_record(&self) -> (Ty, Ty) {
         let service = Ty::new(TyKind::Service(self.lang.alloc, &[]));
         (service, self.handler_type(service, Ty::adt(self.lang.heap, &[]), &|_| None))
+    }
+    pub fn provides_heaps(&self) -> bool {
+        *self.has_heaps.get_or_init(|| self.p.bodies.iter().flatten().any(|b| b.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Provide { value, .. } if matches!(b.exprs[value].ty.kind(), TyKind::Adt(d, _) if d == self.lang.heap)))))
     }
     pub fn is_heap(&self, record: Ty) -> bool {
         self.allocator(record) == Some(self.lang.heap)

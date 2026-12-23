@@ -1,0 +1,29 @@
+error[E0104]: `@gives_back` marks the method that ends a value
+  --> tests/fail/gives_back_marks_the_end_of_a_value.dream:10:8
+   |
+10 |     fn give_back(self)
+   |        ^^^^^^^^^
+   = it is called when the last owner of a value ends: write `fn give_back(move self) needs Alloc` in the `impl` of the type, for all of its parameters
+
+error[E0104]: `@gives_back` marks the method that ends a value
+  --> tests/fail/gives_back_marks_the_end_of_a_value.dream:19:8
+   |
+19 |     fn give_back(move self)
+   |        ^^^^^^^^^
+   = it is called when the last owner of a value ends: write `fn give_back(move self) needs Alloc` in the `impl` of the type, for all of its parameters
+
+error[E0104]: `@gives_back` marks the method that ends a value
+  --> tests/fail/gives_back_marks_the_end_of_a_value.dream:25:4
+   |
+25 | fn end_of(move room: Room)
+   |    ^^^^^^
+   = it is called when the last owner of a value ends: write `fn give_back(move self) needs Alloc` in the `impl` of the type, for all of its parameters
+
+error[E0104]: `@gives_back` marks the method that ends a value
+  --> tests/fail/gives_back_marks_the_end_of_a_value.dream:33:8
+   |
+33 |     fn give_back(move self) -> usize
+   |        ^^^^^^^^^
+   = it is called when the last owner of a value ends: write `fn give_back(move self) needs Alloc` in the `impl` of the type, for all of its parameters
+
+4 errors; `dream explain E0104` tells more

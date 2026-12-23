@@ -1,3 +1,4 @@
+use crate::scan::Until;
 use crate::call::Operand;
 use crate::cx::*;
 use crate::fx::*;
@@ -532,10 +533,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.b.emit(Inst::MemCopy(ptr, from, bytes, elem.align.trailing_zeros() as u8));
             return v;
         }
+        let loose = self.loose.len();
+        if self.is_ours(e, l) {
+            self.loosen(Until::Used, Action::GiveBack(Bind { place: v, lay: l }));
+        }
         order::turns(self.body(), e, &mut |k, _, i| {
             let at = Addr { off: if elem.zero() { 0 } else { (k as u64 * elem.size) as i32 }, ..Addr::ptr(ptr) };
-            self.eval_into(i, at);
+            self.eval_held(i, at);
         });
+        self.let_go(loose);
         v
     }
     fn vec_value(&mut self, l: Lay, ptr: Value, len: Value, cap: Value) -> Vals {

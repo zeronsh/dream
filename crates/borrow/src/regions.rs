@@ -1,5 +1,5 @@
 use crate::check::{Checker, Place};
-use crate::path::Path;
+use crate::path::{Path, Step};
 use crate::sets::Set;
 use crate::{Asks, Borrow};
 use dream_base::{BitSet, Diag, List, Symbol};
@@ -34,14 +34,10 @@ impl Borrow<'_> {
         let out = self.with_shared(|shared| crate::check_with(self.program, &self.flows, shared, def, body, Asks { homes: true, ..Asks::default() }));
         out.homes.filter(|_| !out.diags.iter().any(|d| d.is_error() && d.code != "E0519"))
     }
-    pub fn frees_what_is_outside(&self, def: DefId, block: ExprId) -> bool {
+    pub fn homes_within(&self, def: DefId, block: ExprId) -> Option<Homes> {
         let lang = &self.program.lang;
-        let (Some(body), Some(alloc), Some(arena)) = (self.flows.bodies.body(def), lang.get("Alloc"), lang.get("Arena")) else { return true };
-        let Some(whole) = self.homes_in(def, body) else { return false };
-        let Some(inside) = self.homes_in(def, &within_an_arena(body, block, alloc, arena).0) else { return true };
-        let frees = |e: ExprId| whole.is_ours(e) && !inside.is_ours(e);
-        let drops = |l: LocalId| whole.dies(l) && !inside.dies(l);
-        body.exprs.iter_enumerated().any(|(e, _)| frees(e)) || body.locals.iter_enumerated().any(|(l, _)| drops(l))
+        let (inside, _) = within_an_arena(self.flows.bodies.body(def)?, block, lang.get("Alloc")?, lang.get("Arena")?);
+        self.homes_in(def, &inside)
     }
 }
 
@@ -53,6 +49,8 @@ pub struct Homes {
     alive: BitSet,
     moved: BitSet,
     away: BitSet,
+    parted: BitSet,
+    parts: Vec<(LocalId, ExprId)>,
     unsure: BitSet,
     pub(crate) moving: bool,
 }
@@ -60,11 +58,20 @@ impl Homes {
     pub fn dies(&self, l: LocalId) -> bool {
         self.alive.contains(l.0 as usize) && !self.lasting.contains(l.0 as usize)
     }
+    pub fn is_left(&self, l: LocalId) -> bool {
+        self.alive.contains(l.0 as usize)
+    }
     pub fn may_be_away(&self, l: LocalId) -> bool {
         self.away.contains(l.0 as usize)
     }
     pub fn takes_away(&self, e: ExprId) -> bool {
         self.moved.contains(e.0 as usize)
+    }
+    pub fn takes_a_part(&self, e: ExprId) -> bool {
+        self.parted.contains(e.0 as usize)
+    }
+    pub fn parts_of(&self, l: LocalId) -> impl Iterator<Item = ExprId> {
+        self.parts.iter().filter(move |p| p.0 == l).map(|p| p.1)
     }
     pub fn is_ours_if_alive(&self, e: ExprId) -> bool {
         self.unsure.contains(e.0 as usize) && self.is_ours(e)
@@ -87,8 +94,11 @@ impl Checker<'_> {
         }
     }
     pub fn note_changed(&mut self, e: ExprId, pl: &Place) {
-        let home = if self.is_body_local(pl.root) { self.s.state.cells[pl.root as usize].val.home } else { pl.val.home };
-        self.note(e, self.is_body_local(pl.root) && !home.is_empty(), home);
+        let is_local = self.is_body_local(pl.root);
+        let home = if is_local { self.s.state.cells[pl.root as usize].val.home } else { pl.val.home };
+        if !is_local || !home.is_empty() {
+            self.note(e, is_local, home);
+        }
     }
     pub fn note_written(&mut self, e: ExprId, pl: &Place, shared: bool) {
         if shared || !self.is_body_local(pl.root) {
@@ -97,16 +107,56 @@ impl Checker<'_> {
         let c = self.s.state.cells[pl.root as usize];
         let gone: Vec<Path> = self.s.sets.get(c.gone).iter().map(|g| self.s.tokens.gone[*g as usize].path).filter(|p| p.overlaps(pl.path)).collect();
         if !gone.is_empty() && pl.path.is_root() && gone.iter().all(|p| p.is_root()) {
-            self.homes.as_mut().unwrap().unsure.insert(e.0 as usize);
+            let homes = self.homes.as_mut().unwrap();
+            homes.unsure.insert(e.0 as usize);
+            homes.away.insert(pl.root as usize);
             return self.note(e, true, c.val.home);
         }
         self.note(e, gone.is_empty(), c.val.home);
     }
     pub fn note_moving(&mut self, pl: &Place, e: ExprId) {
-        let is_whole = pl.path.is_root() && self.is_body_local(pl.root) && matches!(self.b.exprs[e].kind, ExprKind::Local(l) if l.0 == pl.root);
-        if let Some(homes) = self.homes.as_mut().filter(|_| is_whole) {
-            homes.moving = true;
+        if !self.is_body_local(pl.root) {
+            return;
+        }
+        let is_whole = pl.path.is_root() && matches!(self.b.exprs[e].kind, ExprKind::Local(l) if l.0 == pl.root);
+        let is_part = !pl.path.is_root() && pl.path.is_exact() && self.is_field_of(e, pl.root);
+        let Some(homes) = self.homes.as_mut().filter(|_| is_whole || is_part) else { return };
+        homes.moving = true;
+        if is_whole {
             homes.moved.insert(e.0 as usize);
+        } else if homes.parted.insert(e.0 as usize) {
+            homes.parts.push((LocalId(pl.root), e));
+        }
+    }
+    fn is_field_of(&self, mut e: ExprId, root: u32) -> bool {
+        while let ExprKind::Field(x, _) = self.b.exprs[e].kind {
+            e = x;
+        }
+        matches!(self.b.exprs[e].kind, ExprKind::Local(l) if l.0 == root)
+    }
+    fn is_followed(&self, l: usize, path: Path) -> bool {
+        path.is_root() || path.is_exact() && self.homes.as_ref().is_some_and(|h| h.parts_of(LocalId(l as u32)).any(|e| self.path_of(e) == path))
+    }
+    fn path_of(&self, e: ExprId) -> Path {
+        match self.b.exprs[e].kind {
+            ExprKind::Field(x, i) => self.path_of(x).push(Step::Field(i)),
+            _ => Path::ROOT,
+        }
+    }
+    fn note_end(&mut self, l: usize) {
+        let c = self.s.state.cells[l];
+        let gone: Vec<Path> = self.s.sets.get(c.gone).iter().map(|g| self.s.tokens.gone[*g as usize].path).collect();
+        let is_over = self.s.sets.get(c.done).iter().any(|d| self.s.tokens.paths[*d as usize].is_root());
+        let is_followed = gone.iter().all(|p| self.is_followed(l, *p));
+        let homes = self.homes.as_mut().unwrap();
+        if !is_followed {
+            homes.lasting.insert(l);
+        }
+        if !is_over {
+            homes.alive.insert(l);
+        }
+        if gone.iter().any(|p| p.is_root()) {
+            homes.away.insert(l);
         }
     }
     pub fn note_ending(&mut self, ending: std::ops::Range<usize>) -> Vec<Set> {
@@ -116,13 +166,10 @@ impl Checker<'_> {
                 continue;
             }
             let c = self.s.state.cells[l];
-            let is_whole = self.s.sets.get(c.gone).iter().all(|g| self.s.tokens.gone[*g as usize].path.is_root());
-            let dies = is_whole && self.is_home(c.val.home);
-            let homes = self.homes.as_mut().unwrap();
-            if !dies {
-                homes.lasting.insert(l);
+            if !self.is_home(c.val.home) {
+                self.homes.as_mut().unwrap().lasting.insert(l);
             }
-            if c.gone.is_empty() { homes.alive.insert(l) } else { homes.away.insert(l) };
+            self.note_end(l);
         }
         ending.map(|k| if self.is_body_local(self.locals[k]) { self.s.state.cells[self.locals[k] as usize].val.home } else { Set::EMPTY }).collect()
     }
@@ -133,14 +180,10 @@ impl Checker<'_> {
                 continue;
             }
             let c = self.s.state.cells[l];
-            let is_whole = self.s.sets.get(c.gone).iter().all(|g| self.s.tokens.gone[*g as usize].path.is_root());
-            let homes = self.homes.as_mut().unwrap();
-            if !is_whole || (c.gone.is_empty() && c.val.home != *before) {
-                homes.lasting.insert(l);
+            if c.val.home != *before {
+                self.homes.as_mut().unwrap().lasting.insert(l);
             }
-            if !c.gone.is_empty() {
-                homes.away.insert(l);
-            }
+            self.note_end(l);
         }
     }
 }

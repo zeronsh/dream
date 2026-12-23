@@ -25,6 +25,7 @@ mod kept;
 mod lanes;
 mod laws;
 mod layout;
+mod leaks;
 mod machine;
 mod pat;
 mod points;
@@ -167,11 +168,11 @@ fn found(cx: &Cx) -> Vec<Diag> {
 }
 
 pub fn check(p: &Program, sources: &SourceMap, target: Target) -> Vec<Diag> {
-    check_and_keep(p, sources, target).0
+    check_and_keep(p, sources, target, false).0
 }
 
-pub fn check_and_keep(p: &Program, sources: &SourceMap, target: Target) -> (Vec<Diag>, Option<Checked>) {
-    let cx = Cx::new(p, p, sources, Opts { target, ..Opts::default() });
+pub fn check_and_keep(p: &Program, sources: &SourceMap, target: Target, tells_leaks: bool) -> (Vec<Diag>, Option<Checked>) {
+    let cx = Cx::new(p, p, sources, Opts { target, tells_leaks, tests: tells_leaks, ..Opts::default() });
     check_constants(&cx, p, sources, p.defs.ids().skip(p.library.defs), &[]);
     check_lengths(&cx, p, sources);
     check_instances(&cx, p, sources, p.fns.iter_from(p.library.fns).map(|f| *f.0));

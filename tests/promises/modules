@@ -3,6 +3,7 @@ internal std.com
 internal std.dex
 internal std.dice
 internal std.dx
+internal std.leaks
 internal std.oledrop
 internal std.pow10
 internal std.tape

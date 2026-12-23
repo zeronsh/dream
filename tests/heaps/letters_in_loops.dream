@@ -1,0 +1,51 @@
+use std.task.{Channel, TaskIo}
+
+struct W { tick: u32, cells: Vec<u8> }
+struct V { tick: u32, cells: Vec<Vec<u8>> }
+
+fn view_of(n: usize) -> V
+    needs Alloc
+{
+    V { tick: n as u32, cells: (0..n).iter().map(|_| [1u8, 2].to_vec()).collect() }
+}
+
+test "letters in loops: 1" {
+    provide Alloc = Heap {}
+    let c: Channel<W> = Channel.new(4)
+    c.send(W { tick: 1, cells: [1, 2] }) else {}
+    let r = c.receive()? else { panic("no") }
+}
+
+test "letters in loops: 2" {
+    provide Alloc = Heap {}
+    let c: Channel<V> = Channel.new(4)
+    c.send(view_of(3)) else {}
+    let r = c.receive_now()
+}
+
+test "letters in loops: 3" {
+    provide Alloc = Heap {}
+    let c: Channel<V> = Channel.new(4)
+    let v = view_of(3)
+    c.send(move v) else {}
+}
+
+test "letters in loops: 4" {
+    provide Alloc = Heap {}
+    let c: Channel<V> = Channel.new(4)
+    for i in 0..3 { c.send(view_of(3)) else {} }
+}
+
+test "letters in loops: 5" {
+    provide Alloc = Heap {}
+    let c: Channel<W> = Channel.new(4)
+    for i in 0..3 { c.send(W { tick: 1, cells: [1, 2] }) else {} }
+    for i in 0..3 { let r = c.receive_now() }
+}
+
+test "letters in loops: 6" {
+    provide Alloc = Heap {}
+    let c: Channel<W> = Channel.new(4)
+    for i in 0..3 { c.send(W { tick: 1, cells: [1, 2] }) else {} }
+    for i in 0..3 { let r = c.receive_now() else { panic("no") } }
+}

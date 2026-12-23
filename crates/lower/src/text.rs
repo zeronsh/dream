@@ -55,7 +55,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return f(self);
         }
         let start = self.thread_word(OTHER_WORD);
-        self.scopes.push(Scope::Scratch { start });
+        self.push_scope(Scope::Scratch { start });
         let r = f(self);
         self.scopes.pop();
         self.release_scratch(start);
@@ -481,7 +481,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.expect(a, span);
             return if self.b.dead() { () } else { self.expect(b, span) };
         }
-        let (ok, bad) = (self.b.join(0), self.b.join(0));
+        let (ok, bad, loose) = (self.b.join(0), self.b.join(0), self.loose.len());
         self.b.set_cold(bad);
         let sides = self.sides(e);
         match &sides {
@@ -532,6 +532,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
         }
         self.b.seal(ok);
+        while self.loose.len() > loose {
+            let x = self.loose.pop().unwrap();
+            self.run_action(x.frame, x.env, x.action);
+        }
     }
     fn shown(&mut self, o: Operand) -> Vals {
         let (p, l) = self.through(o.place, o.lay);

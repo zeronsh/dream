@@ -1,0 +1,42 @@
+test "text" {
+    provide Alloc = Heap {}
+    let n = 5
+    let t = "{n} and {n}"
+    expect t.len == 7
+}
+
+test "text inside" {
+    provide Alloc = Heap {}
+    for n in 0..3 { let t = "{n} and {n}"; expect t.len == 7 }
+}
+
+test "text of a view" {
+    provide Alloc = Heap {}
+    let n = 5
+    let t = "{n} and {n}".trim()
+    expect t.len == 7
+}
+
+struct Mark { name: String, times: usize }
+
+impl Display for Mark {
+    fn fmt(self, mut out: Fmt) { out.write("{self.name}{self.times}") }
+}
+
+fn mark(n: usize) -> Mark
+    needs Alloc
+{
+    Mark { name: "m".repeat(n), times: n }
+}
+
+test "values made inside of a text" {
+    provide Alloc = Heap {}
+    let n = 3usize
+    expect "{"ab".repeat(n)}|" == "ababab|"
+    expect "{"{"ab".repeat(n)}-".to_string()}|{mark(2)}" == "ababab-|mm2"
+    let all = "{[1u32, 2].to_vec():?} and {"{n}".to_string():>4}".to_string()
+    expect all == "[1, 2] and    3"
+    var text = ""
+    for i in 0..3 { if "{"x".repeat(i)}" == "xx" { text = "found" } }
+    expect text == "found"
+}

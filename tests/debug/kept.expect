@@ -1,0 +1,12 @@
+$ check --leaks kept.dream
+kept.dream:13:26: warning W0526: the memory of what `clear` takes out, a `Vec<Entry>`, is not given back to the `Heap` before that ends
+kept.dream:14:32: warning W0526: the memory of what is replaced here, a `Option<String>`, is not given back to the `Heap` before that ends
+kept.dream:15:29: warning W0526: the memory of what is ignored here, a `Option<Entry>`, is not given back to the `Heap` before that ends
+kept.dream:26:5: warning W0526: the memory of this text is not given back to the `Heap` before that ends
+kept.dream:53:14: warning W0526: the memory of this value, a `Vec<Entry>`, is not given back to the `Heap` before that ends
+5 warnings
+--- exit status 0
+$ run kept.dream
+--- output
+0 entries 3
+--- exit status 0

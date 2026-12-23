@@ -1,0 +1,85 @@
+use std.thread.threads
+
+fn same<K: Eq>(a: u32, key: K, b: K) -> bool { a > 0 && key == b }
+
+fn names(n: u32) -> Vec<String>
+    needs Alloc
+{
+    var all: Vec<String> = []
+    for i in 0..n { all.push("name {i}".to_string()) }
+    all
+}
+
+test "both" {
+    provide Alloc = Heap {}
+    let b = "b".to_string()
+    let both = same(1, "b".to_string(), b) && b.len == 1
+    expect both
+}
+
+test "both in a closure" {
+    provide Alloc = Heap {}
+    let b = "b".to_string()
+    let f = || {
+        let both = same(1, "b".to_string(), b) && b.len == 1
+        both
+    }
+    expect f()
+}
+
+test "enumerate" {
+    provide Alloc = Heap {}
+    var n = 0
+    for (i, x) in names(3).into_iter().enumerate() { n += i + x.len }
+    expect n == 3 + 18
+}
+
+test "split" {
+    provide Alloc = Heap {}
+    var all = names(5)
+    var n = 0
+    for (i, x) in all.split_off(2).into_iter().enumerate() { n += i + x.len }
+    expect n == 3 + 18
+}
+
+test "kept" {
+    provide Alloc = Heap {}
+    var all = names(5)
+    var kept: Vec<String> = []
+    for (i, x) in all.split_off(2).into_iter().enumerate() { if i == 1 { kept.push(move x) } }
+    expect kept.len == 1
+}
+
+fn run<R>(body: once fn() -> R) -> R { body() }
+
+test "in a closure" {
+    provide Alloc = Heap {}
+    let new = names(5)
+    let n = run(|| {
+        var all = move new
+        var n = 0
+        for (i, x) in all.split_off(2).into_iter().enumerate() { n += i + x.len }
+        n
+    })
+    expect n == 21
+}
+
+test "until" {
+    provide Alloc = Heap {}
+    var n = 0
+    for (i, x) in names(5).into_iter().enumerate() { if i == 2 { break }; n += i + x.len }
+    expect n == 13
+}
+
+struct Box2 { a: Vec<String> }
+fn look(mut b: Box2) -> usize { b.a.len }
+
+test "threads" {
+    provide Alloc = Heap {}
+    var b = Box2 { a: names(2) }
+    threads(|t| {
+        t.start(|| { expect 1 == 1 })
+        for _ in 0..2 { expect look(mut b) == 2 }
+    })
+    expect look(mut b) == 2
+}

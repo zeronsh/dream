@@ -1,0 +1,48 @@
+use std.task.{Channel, TaskIo}
+
+struct W { tick: u32, cells: Vec<u8> }
+
+fn f(c: Channel<W>)
+    needs Alloc, Io
+{
+    let r = c.receive_now()
+}
+
+fn g(c: Channel<W>)
+    needs Alloc, Io
+{
+    loop {
+        let r = c.receive_now()
+        break
+    }
+}
+
+fn h(c: Channel<W>)
+    needs Alloc, Io
+{
+    if c.len() == 1 {
+        let r = c.receive_now()
+        expect r is Some(_)
+    }
+}
+
+test "letters in functions: f" {
+    provide Alloc = Heap {}
+    let c: Channel<W> = Channel.new(4)
+    c.send(W { tick: 1, cells: [1, 2] }) else {}
+    f(c)
+}
+
+test "letters in functions: g" {
+    provide Alloc = Heap {}
+    let c: Channel<W> = Channel.new(4)
+    c.send(W { tick: 1, cells: [1, 2] }) else {}
+    g(c)
+}
+
+test "letters in functions: h" {
+    provide Alloc = Heap {}
+    let c: Channel<W> = Channel.new(4)
+    c.send(W { tick: 1, cells: [1, 2] }) else {}
+    h(c)
+}

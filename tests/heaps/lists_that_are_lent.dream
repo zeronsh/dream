@@ -1,0 +1,60 @@
+fn len(v: Vec<String>) -> usize { v.len }
+
+fn eat(move s: String)
+    needs Alloc
+{
+    let _ = s.len
+}
+
+fn see(s: String) -> usize { s.len }
+
+test "lists that are lent: a" {
+    provide Alloc = Heap {}
+    let v: Vec<String> = ["0"]
+    expect v.len == 1
+}
+
+test "lists that are lent: b" {
+    provide Alloc = Heap {}
+    expect len(["0"]) == 1
+}
+
+test "lists that are lent: c" {
+    provide Alloc = Heap {}
+    let v: String = "0"
+    expect v.len == 1
+}
+
+test "lists that are lent: d" {
+    provide Alloc = Heap {}
+    eat("x")
+}
+
+test "lists that are lent: e" {
+    provide Alloc = Heap {}
+    expect see("x") == 1
+}
+
+test "lists that are lent: f" {
+    provide Alloc = Heap {}
+    let a = "x".to_string()
+    expect a == "x"
+}
+
+test "lists that are lent: g" {
+    provide Alloc = Heap {}
+    let v: Vec<String> = ["0"]
+    expect v == ["0".to_string()]
+}
+
+test "lists that are lent: h" {
+    provide Alloc = Heap {}
+    let v: Vec<String> = []
+    expect v != ["0"]
+}
+
+test "lists that are lent: i" {
+    provide Alloc = Heap {}
+    let v: Vec<Vec<u32>> = []
+    expect v != [[1]]
+}

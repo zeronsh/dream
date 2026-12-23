@@ -1,0 +1,85 @@
+fn make(n: u32) -> Vec<u32>
+    needs Alloc
+{
+    [n, n + 1, n + 2]
+}
+
+fn names(n: u32) -> Vec<String>
+    needs Alloc
+{
+    ["a{n}".to_string(), "b{n}".to_string()]
+}
+
+test "sum" {
+    provide Alloc = Heap {}
+    expect make(3).iter().sum() == 12
+}
+
+test "count" {
+    provide Alloc = Heap {}
+    expect make(3).iter().count() == 3
+}
+
+test "map sum" {
+    provide Alloc = Heap {}
+    expect make(3).iter().map(|x| x + 1).sum() == 15
+}
+
+test "all" {
+    provide Alloc = Heap {}
+    expect make(3).iter().all(|x| x > 1)
+}
+
+test "all let" {
+    provide Alloc = Heap {}
+    let r = make(3).iter().all(|x| x > 1)
+    expect r
+}
+
+test "any" {
+    provide Alloc = Heap {}
+    let w = 4
+    expect make(3).iter().any(|x| x == w)
+}
+
+test "find" {
+    provide Alloc = Heap {}
+    expect make(3).iter().find(|x| x == 4) == Some(4)
+}
+
+test "names any" {
+    provide Alloc = Heap {}
+    expect names(3).iter().any(|x| x == "b3")
+}
+
+test "names len" {
+    provide Alloc = Heap {}
+    expect names(3).iter().map(|x| x.len).sum() == 4
+}
+
+test "filter all" {
+    provide Alloc = Heap {}
+    expect make(3).iter().filter(|x| x > 3).all(|x| x > 3)
+}
+
+fn within(n: u32) -> bool
+    needs Alloc
+{
+    make(n).iter().all(|x| x > n)
+}
+
+fn within2(n: u32) -> bool
+    needs Alloc
+{
+    make(n).iter().filter(|x| x > n).all(|x| x > n)
+}
+
+test "tail" {
+    provide Alloc = Heap {}
+    expect !within(3)
+}
+
+test "tail2" {
+    provide Alloc = Heap {}
+    expect within2(3)
+}

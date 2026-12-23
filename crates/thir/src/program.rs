@@ -301,6 +301,7 @@ pub struct FnSig {
     pub callbacks: Callbacks,
     pub keeps: bool,
     pub empties: bool,
+    pub gives_back: bool,
     pub never_loses: u64,
     pub intrinsic: Option<Intrinsic>,
     pub has_body: bool,
@@ -424,6 +425,7 @@ pub struct Program {
     pub impls_of_service: DefMap<Vec<DefId>>,
     pub impl_index: FxHashMap<(DefId, u64), Vec<DefId>>,
     pub own_clone: FxHashSet<DefId>,
+    pub gives_back: DefMap<DefId>,
     pub impl_cache: ImplCache,
     pub consts: DefMap<Ty>,
     pub lengths: Vec<(DefId, i128)>,
@@ -436,6 +438,7 @@ pub struct Program {
     pub main: Option<DefId>,
     pub lang: Lang,
     pub trusting: FxHashSet<DefId>,
+    pub vouched_for: FxHashSet<DefId>,
     pub unlawful: FxHashSet<DefId>,
     pub left_out: FxHashSet<DefId>,
     pub changeable: Changeable,
@@ -587,6 +590,9 @@ impl Program {
     pub fn is_trusted(&self, d: DefId) -> bool {
         self.defs[self.module_of(d)].trusted
     }
+    pub fn frees_by_hand(&self, d: DefId) -> bool {
+        self.is_trusted(d) && !self.vouched_for.contains(&self.module_of(d))
+    }
     pub fn image(&self) -> Option<DefId> {
         let module = self.defs[self.main?].parent;
         let is_image = |d: &DefId| {
@@ -688,7 +694,12 @@ impl Program {
         self.changeable.note(d);
         self.contract(d)
     }
-    pub fn trust(&mut self, module: DefId, is_trusted: bool) {
+    pub fn trust(&mut self, module: DefId, is_trusted: bool, is_vouched_for: bool) {
+        if is_vouched_for {
+            self.vouched_for.insert(module);
+        } else {
+            self.vouched_for.remove(&module);
+        }
         self.defs[module].trusted = is_trusted;
         if is_trusted && !self.is_std(module) {
             self.trusting.insert(module);

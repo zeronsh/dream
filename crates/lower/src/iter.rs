@@ -17,31 +17,32 @@ struct Consumer {
     body: ExprId,
     invariants: dream_base::List<ExprId>,
     owned: bool,
+    rest: Option<Var>,
 }
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn for_loop(&mut self, e: ExprId) {
         let ExprKind::For { id, pat, iter, source, mode, body, invariants } = self.kind(e) else { panic!("not a loop") };
-        let c = Consumer { id, pat, body, invariants, owned: mode != Mode::Mut };
+        let c = Consumer { id, pat, body, invariants, owned: mode != Mode::Mut, rest: None };
         match source {
             IterSource::Range => self.for_range(c, iter),
             IterSource::Slice | IterSource::Array => {
                 let loose = self.loose.len();
-                if self.direct == (self.fr, e) && mode == Mode::Read {
-                    self.held = (self.fr, scan::made_by(self.body(), iter));
-                }
                 let (p, l) = match mode {
                     Mode::Mut => self.changeable_sequence(iter),
                     _ => self.sequence(iter),
                 };
-                self.held.1 = ExprId::NONE;
                 let adopts = self.adopts(iter, mode, p);
+                let depth = self.scopes.len();
+                let (c, p) = if adopts && self.is_left_to_us(iter, l, loose) { self.keep_the_rest(c, p, l) } else { (c, p) };
                 self.for_elements(c, p, l, adopts);
+                self.close_scopes(depth);
                 let unit = self.lay(Ty::UNIT);
                 self.give_back_loose(e, loose, Self::unit(), unit, None);
             }
             IterSource::Generator | IterSource::Next { .. } => {
                 let l = self.lay_of(iter);
+                let loose = self.loose.len();
                 let p = if self.is_place(iter) { self.place(iter) } else { self.eval(iter, None) };
                 if self.b.dead() {
                     return;
@@ -58,15 +59,34 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                         self.for_next(c, p, l, method);
                     }
                 }
+                let unit = self.lay(Ty::UNIT);
+                self.give_back_loose(e, loose, Self::unit(), unit, None);
             }
         }
     }
 
+    fn keep_the_rest(&mut self, c: Consumer, p: Place, l: Lay) -> (Consumer, Place) {
+        if !matches!(l.ty.kind(), TyKind::Adt(d, _) if d == self.cx.lang.vec) {
+            return (c, p);
+        }
+        let list = if l.ssa {
+            Place::Val(self.read(p, l))
+        } else {
+            let t = self.temp(l).kept();
+            self.put(t, p, l);
+            Place::Mem(t)
+        };
+        let zero = self.b.size(0);
+        let from = self.b.new_var(self.b.word(), zero);
+        self.defer(Action::DisposeRest { list: Bind { place: list, lay: l }, from });
+        (Consumer { rest: Some(from), ..c }, list)
+    }
     fn consume(&mut self, c: Consumer, item: Place, l: Lay, moved: bool, brk: Option<JoinId>, cont: JoinId) {
         self.bind(c.pat, item, l, moved, &[]);
+        self.drop_unbound(c.rest.is_some(), c.pat, item, l, &[]);
         self.claim_all(&self.body().expr_lists[c.invariants]);
         let unit = self.lay(Ty::UNIT);
-        self.scopes.push(Scope::Loop { frame: self.fr, id: c.id, brk, cont: Some(cont), dst: None, lay: unit });
+        self.push_scope(Scope::Loop { frame: self.fr, id: c.id, brk, cont: Some(cont), dst: None, lay: unit });
         let owned = self.dying(c.pat);
         self.with_scratch(c.body, |s| s.while_owned(owned, unit, None, |s, d| s.eval_turn(c.body, d)));
         self.b.goto(cont, &[]);
@@ -168,6 +188,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.b.seal(cont);
         } else {
             let a = self.elem_addr(ptr, i, el);
+            if let Some(rest) = c.rest {
+                let one = self.b.size(1);
+                let next = self.b.word_arithmetic(dream_ir::CkOp::UAdd, i, one, None);
+                self.b.set(rest, next);
+            }
             self.consume(c, Place::Mem(a), el, moved, Some(brk), cont);
         }
         if !self.b.dead() {
@@ -221,20 +246,24 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
 
     pub fn run_generator(&mut self, k: u32, to: YieldTo) {
-        let Known::Iter { def, args, params, env } = self.known[k as usize].clone() else { unreachable!() };
+        let Known::Iter { def, args, mut params, env, ours } = self.known[k as usize].clone() else { unreachable!() };
         let unit = self.lay(Ty::UNIT);
-        let brk = self.b.join(0);
+        let over = self.b.join(0);
         self.splices += 1;
         if let YieldTo::Body { frame, id, .. } = to {
-            self.scopes.push(Scope::Loop { frame, id, brk: Some(brk), cont: None, dst: None, lay: unit });
+            self.push_scope(Scope::Loop { frame, id, brk: Some(over), cont: None, dst: None, lay: unit });
         }
-        self.scopes.push(Scope::Body { join: Some(brk), dst: None, lay: unit });
+        let depth = self.scopes.len();
+        let given = ours.and_then(|of| self.keep_what_is_not_given(&mut params[0].0, of));
+        let brk = if ours.is_some() { self.b.join(0) } else { over };
+        self.push_scope(Scope::Body { join: Some(brk), dst: None, lay: unit });
         let ret = self.scopes.len() - 1;
         let (caller, span) = (self.fr, self.b.span);
         let out = self.frames[caller].out;
         let frame = self.new_frame(def, args, env, ret, out);
         self.go(frame);
         self.frames[self.fr].yields = Some(to);
+        self.frames[self.fr].given = given;
         self.active.push(def);
         let body = self.body();
         for (l, (b, mode)) in body.params.iter().zip(&params) {
@@ -246,12 +275,42 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.go(caller);
         self.b.span = span;
         self.scopes.pop();
+        if ours.is_some() {
+            self.b.seal(brk);
+            self.close_scopes(depth);
+            self.b.goto(over, &[]);
+        }
         if let YieldTo::Body { .. } = to {
             self.scopes.pop();
         }
-        self.b.seal(brk);
+        self.b.seal(over);
+    }
+    fn keep_what_is_not_given(&mut self, list: &mut Bind, (frame, env): (usize, u32)) -> Option<Var> {
+        list.place = if list.lay.ssa {
+            Place::Val(self.read(list.place, list.lay))
+        } else {
+            let t = self.temp(list.lay).kept();
+            self.put(t, list.place, list.lay);
+            Place::Mem(t)
+        };
+        let is_list = matches!(list.lay.ty.kind(), TyKind::Adt(d, _) if d == self.cx.lang.vec);
+        let zero = self.b.size(0);
+        let from = is_list.then(|| self.b.new_var(self.b.word(), zero));
+        let base = self.b.base();
+        let action = match from {
+            Some(from) => Action::DisposeRest { list: *list, from },
+            None => Action::GiveBack(*list),
+        };
+        self.push_scope(Scope::Defer { frame, env, action, base, exits: vec![] });
+        from
     }
 
+    fn count_given(&mut self) {
+        let Some(given) = self.frames[self.fr].given else { return };
+        let (n, one) = (self.b.get(given), self.b.size(1));
+        let next = self.b.bin(B::Add, n, one);
+        self.b.set(given, next);
+    }
     pub fn yield_value(&mut self, v: ExprId) {
         let to = self.frames[self.fr].yields.expect("yield outside of a generator");
         let l = self.lay_of(v);
@@ -261,11 +320,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 if self.b.dead() {
                     return;
                 }
+                self.count_given();
                 let cont = self.b.join(0);
                 let here = (self.fr, self.b.span);
                 let old = std::mem::replace(&mut self.frames[frame].env, env);
                 self.go(frame);
-                self.consume(Consumer { id, pat, body, invariants: dream_base::List::EMPTY, owned: true }, p, l, true, None, cont);
+                self.consume(Consumer { id, pat, body, invariants: dream_base::List::EMPTY, owned: true, rest: None }, p, l, true, None, cont);
                 self.frames[frame].env = old;
                 self.go(here.0);
                 self.b.span = here.1;
@@ -276,6 +336,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 if self.b.dead() {
                     return;
                 }
+                self.count_given();
                 let n = self.b.get(count);
                 let limit = self.b.size(want as i64);
                 let (room, full) = (self.b.join(0), self.b.join(0));
@@ -378,7 +439,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if let Some(k) = known
             && self.runs_in_place(k, 0)
         {
-            self.scopes.push(Scope::Loop { frame: usize::MAX, id: LoopId(0), brk: Some(over), cont: None, dst: None, lay: unit });
+            self.push_scope(Scope::Loop { frame: usize::MAX, id: LoopId(0), brk: Some(over), cont: None, dst: None, lay: unit });
             let scope = self.scopes.len() - 1;
             self.run_generator(k, YieldTo::Collect { items, stride, count, want: n, scope });
             self.scopes.pop();

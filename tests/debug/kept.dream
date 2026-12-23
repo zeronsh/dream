@@ -1,0 +1,56 @@
+use std.sync.Atomic
+
+struct Entry { name: String, number: u32 }
+struct Log { entries: Vec<Entry> = [], last: Option<String> = None }
+
+impl Log {
+    fn note(mut self, name: str)
+        needs Alloc
+    {
+        self.entries.push(Entry { name: name.to_string(), number: self.entries.len as u32 })
+        self.last = Some(name.to_string())
+    }
+    fn clear(mut self) { self.entries.clear() }
+    fn forget_last(mut self) { self.last = None }
+    fn drop_one(mut self) { self.entries.pop() }
+    fn cut(mut self, most: usize)
+        needs Alloc
+    {
+        self.entries.truncate(most)
+    }
+}
+
+fn line(n: usize) -> str
+    needs Alloc
+{
+    "{n} entries"
+}
+
+fn length(move names: Iter<String>) -> usize
+    needs Alloc
+{
+    var all = 0usize
+    for name in names { all += name.len }
+    all
+}
+
+fn grow(mut entries: Vec<Entry>)
+    needs Alloc
+{
+    entries.push(Entry { name: "last", number: 0 })
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var log = Log {}
+    for i in 0..3 { log.note("entry {i}") }
+    log.cut(2)
+    log.drop_one()
+    log.forget_last()
+    log.clear()
+    grow(mut [Entry { name: "first", number: 1 }])
+    let names: Vec<String> = ["a", "bc"]
+    Out.println("{line(log.entries.len)} {length(names.into_iter())}")
+}

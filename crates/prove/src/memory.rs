@@ -554,7 +554,7 @@ impl<'p> Shared<'p> {
         if let Some(stays) = self.staying.lock().unwrap().get(&d) {
             return *stays;
         }
-        let mut bodies = self.p.fns.iter().filter(|(f, _)| near.contains(&self.p.module_of(**f))).filter_map(|(f, _)| self.p.body(*f));
+        let mut bodies = self.p.fns.iter().filter(|(f, s)| !s.gives_back && near.contains(&self.p.module_of(**f))).filter_map(|(f, _)| self.p.body(*f));
         let stays = !bodies.any(|b| b.exprs.raw.iter().any(|e| self.may_take(b, e, d)));
         self.staying.lock().unwrap().insert(d, stays);
         stays

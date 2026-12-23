@@ -282,7 +282,8 @@ fn start(args: [str])
     defer Net.unlisten(move plain)
     say_where(wish, identities)
     provide Net = Tls { move identities }
-    let play = || rooms.run(mut Host.new(World.new()), wish.bots, |tally, humans| {
+    var host = Host.new(World.new())
+    let play = || rooms.run(mut host, wish.bots, |tally, humans| {
         if wish.stats { say_tally(tally, humans) }
     })?
     let open = || serve(plain, Settings {}, |request, mut reply| {

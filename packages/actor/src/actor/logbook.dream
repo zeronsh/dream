@@ -5,7 +5,7 @@ use std.checksum.crc32c_more
 use std.cores.{clock, has_company_here, let_in, moves}
 use std.crew.{Slip, drop_in}
 use std.intrinsics.{
-    addr_of, addr_of_mut, atomic_load, int_to_ptr, mut_slice_from_raw, prefetch, size_of,
+    addr_of, addr_of_mut, atomic_load, dispose, int_to_ptr, mut_slice_from_raw, prefetch, size_of,
     slice_from_raw, slice_ptr
 }
 use std.line.{hold_turn, pass_turn}
@@ -616,7 +616,9 @@ fn note_in_the_part_before(b: ptr<Logbook>, folder: str)
     let count = b.peek().count
     if count < 2 {
         if b.peek().has_begun { return }
-        close(b, open(b, "{folder}/begun", Write)?)
+        let path: String = "{folder}/begun"
+        defer dispose(path)
+        close(b, open(b, path, Write)?)
         sync_folder(b, folder)?
         addr_of(b.place().has_begun).store(true)
         return
@@ -669,6 +671,7 @@ fn fill(b: ptr<Logbook>, folder: str, size: usize, is_paced: bool)
 {
     let name = new_name(b)
     let path = segment_path(folder, name)
+    defer dispose(path)
     let fd = open(b, path, Mode.CreateNew)?
     fill_with_zeros(b, fd, folder, size, is_paced) catch {
         e => {
@@ -743,7 +746,9 @@ fn begin_segment(b: ptr<Logbook>, folder: str, start: u64)
         segment = take_spare(b)
     } else {
         segment.name = new_name(b)
-        segment.fd = open(b, segment_path(folder, segment.name), Mode.CreateNew)?
+        let path = segment_path(folder, segment.name)
+        defer dispose(path)
+        segment.fd = open(b, path, Mode.CreateNew)?
         sync_folder(b, folder) catch {
             e => {
                 close(b, segment.fd)
@@ -1018,6 +1023,7 @@ fn put_away(b: ptr<Logbook>, folder: str, segment: Segment)
     }
     close(b, segment.fd)
     let path = segment_path(folder, segment.name)
+    defer dispose(path)
     aside(b, || Fs.remove(path) else {})
 }
 
@@ -1235,8 +1241,13 @@ pub fn open_logbook(
     let segments = map_plain(MOST_SEGMENTS * size_of<Segment>())
     b.store(blank(secret, version, smallest, largest, segments))
     var others: Vec<Segment> = []
-    defer { for s in others { close(b, s.fd) } }
-    for entry in Fs.entries(folder)? {
+    defer {
+        for s in others { close(b, s.fd) }
+        dispose(others)
+    }
+    let entries = Fs.entries(folder)?
+    defer dispose(entries)
+    for entry in entries {
         if entry.name == "begun" { addr_of(b.place().has_begun).store(true) }
         let Some(name) = number_of(entry.name) else { continue }
         addr_of(b.place().names).store(max(b.peek().names, name + 1))
@@ -1268,6 +1279,7 @@ fn find_segments(b: ptr<Logbook>, mut others: Vec<Segment>)
     addr_of(b.place().first_turn).store(last.first)
     var (wanted, before) = (last.turn, last)
     var found: Vec<Segment> = []
+    defer dispose(found)
     loop {
         let Some(at) = others.iter().position(|s| s.turn == wanted) else {
             for s in found { others.push(s) }
@@ -1286,7 +1298,9 @@ fn open_segment(b: ptr<Logbook>, folder: str, name: u64) -> Segment
     fails IoError
     requires lent(b, 1)
 {
-    let fd = open(b, segment_path(folder, name), Mode.ReadWrite)?
+    let path = segment_path(folder, name)
+    defer dispose(path)
+    let fd = open(b, path, Mode.ReadWrite)?
     look_at_title(b, fd, name) catch {
         e => {
             close(b, fd)

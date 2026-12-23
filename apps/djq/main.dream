@@ -155,7 +155,8 @@ fn started(args: [str]) -> i32
         }
     }
     for e in program.tree.errors {
-        Err.println(if e.starts_with("error loading") { "jq: {e}" } else { "jq: error: {e}" })
+        let kind = if e.starts_with("error loading") { "" } else { "error: " }
+        Err.println("jq: {kind}{e}")
     }
     let n = program.tree.errors.len
     Err.println("jq: {n} compile error{if n == 1 { "" } else { "s" }}")

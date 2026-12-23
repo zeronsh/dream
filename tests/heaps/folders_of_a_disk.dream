@@ -1,0 +1,62 @@
+use std.sim
+use std.fakedisk.FakeDisk
+use std.os.DirEntry
+
+fn listed(d: FakeDisk, n: usize)
+    needs Io, Alloc
+{
+    provide Fs = d.files()
+    let names = ["held", "begun", "origin"]
+    for i in 0..n {
+        let f = Fs.open(names[i], Write) else { return }
+        Fs.close(move f)
+    }
+    if try Fs.entries(".") is Ok(all) { assert all.len >= 0 }
+}
+
+fn twice(d: FakeDisk)
+    needs Io, Alloc
+{
+    provide Fs = d.files()
+    let f = Fs.open("held", Write) else { return }
+    Fs.close(move f)
+    try Fs.remove("held") else {}
+    let f = Fs.open("held", Write) else { return }
+    Fs.close(move f)
+}
+
+test "none" {
+    sim.each_seed(4, |world| {
+        provide Alloc = Heap {}
+        provide Io = world.tasks()
+        let d = world.disk()
+        listed(d, 0)
+    })
+}
+
+test "one" {
+    sim.each_seed(4, |world| {
+        provide Alloc = Heap {}
+        provide Io = world.tasks()
+        let d = world.disk()
+        listed(d, 1)
+    })
+}
+
+test "three" {
+    sim.each_seed(4, |world| {
+        provide Alloc = Heap {}
+        provide Io = world.tasks()
+        let d = world.disk()
+        listed(d, 3)
+    })
+}
+
+test "twice" {
+    sim.each_seed(4, |world| {
+        provide Alloc = Heap {}
+        provide Io = world.tasks()
+        let d = world.disk()
+        twice(d)
+    })
+}

@@ -1,9 +1,9 @@
 use dream_base::{Symbol, sym};
 
-pub const FOR_STD: [Symbol; 12] = [sym::EXCLUSIVE, sym::RAW, sym::SHARED, sym::INTRINSIC, sym::LANG, sym::ROOT, sym::NATIVE, sym::INTERNAL, sym::SEALED, sym::MOVES, sym::NEVER_LOSES, sym::EMPTIES];
+pub const FOR_STD: [Symbol; 13] = [sym::EXCLUSIVE, sym::RAW, sym::SHARED, sym::INTRINSIC, sym::LANG, sym::ROOT, sym::NATIVE, sym::INTERNAL, sym::SEALED, sym::MOVES, sym::NEVER_LOSES, sym::EMPTIES, sym::GIVES_BACK];
 pub const FOR_ALL: [Symbol; 25] = [sym::WITHOUT_VECTORS, sym::FOLDED, sym::NEWER_CPU, sym::BITS, sym::AT_LOAD, sym::AT_UNLOAD, sym::THREAD, sym::WEAK, sym::SECTION, sym::LENDS, sym::PACKED, sym::OPTIONAL, sym::SYMBOL, sym::ORDERED, sym::ALIGN, sym::SAMPLED, sym::CASE, sym::INLINE, sym::COLD, sym::NOINLINE, sym::PARALLEL, sym::OVERLAPPING, sym::KEEPS, sym::CHECKED, sym::ONLY_WITH];
 
-pub const FOR_TRUSTED: [Symbol; 7] = [sym::MOVES, sym::NEVER_LOSES, sym::ROOT, sym::EXCLUSIVE, sym::SEALED, sym::SHARED, sym::EMPTIES];
+pub const FOR_TRUSTED: [Symbol; 8] = [sym::MOVES, sym::NEVER_LOSES, sym::ROOT, sym::EXCLUSIVE, sym::SEALED, sym::SHARED, sym::EMPTIES, sym::GIVES_BACK];
 
 pub const FOREIGN: Symbol = sym::FOREIGN;
 pub const C_STRUCT: Symbol = sym::C_STRUCT;
@@ -13,7 +13,7 @@ pub const C_NUMBER: Symbol = sym::C_NUMBER;
 pub const C_IMPORT: Symbol = sym::C_IMPORT;
 pub const C_OWN: Symbol = sym::C_OWN;
 
-pub const WITHOUT_ARGUMENTS: [Symbol; 18] = [sym::WITHOUT_VECTORS, sym::EXCLUSIVE, sym::FOLDED, sym::AT_LOAD, sym::AT_UNLOAD, sym::THREAD, sym::WEAK, sym::NEWER_CPU, sym::EMPTIES, sym::PACKED, sym::OPTIONAL, sym::INLINE, sym::NOINLINE, sym::COLD, sym::CHECKED, sym::PARALLEL, sym::OVERLAPPING, sym::ORDERED];
+pub const WITHOUT_ARGUMENTS: [Symbol; 19] = [sym::WITHOUT_VECTORS, sym::EXCLUSIVE, sym::FOLDED, sym::AT_LOAD, sym::AT_UNLOAD, sym::THREAD, sym::WEAK, sym::NEWER_CPU, sym::EMPTIES, sym::GIVES_BACK, sym::PACKED, sym::OPTIONAL, sym::INLINE, sym::NOINLINE, sym::COLD, sym::CHECKED, sym::PARALLEL, sym::OVERLAPPING, sym::ORDERED];
 
 pub fn is_of_the_language(name: Symbol) -> bool {
     let known = |n: Symbol| n == sym::DERIVE || FOR_ALL.contains(&n) || FOR_STD.contains(&n);

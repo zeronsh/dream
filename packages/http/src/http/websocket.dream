@@ -3,10 +3,10 @@
 use std.checksum.{from_base64, to_base64}
 use http.{Block, HttpError, Url}
 use http.httpwire.{Head, Limits, checked_text_of}
+use std.lock.Lock
 use std.net.{Net, Socket, socket_of_page}
 use std.os.IoError
 use http.page
-use std.sync.Atomic
 use std.task.{Cancelled, Channel}
 use std.time.{Duration, seconds}
 
@@ -48,19 +48,27 @@ pub enum Message {
 struct Wire {
     socket: view Socket
     turn: Channel<bool>
-    closing: Atomic<u32>
+    closing: Lock<u32>
     write_time: Duration
     masks: bool
 }
 
 impl Wire {
+    fn state(self) -> u32 { self.closing.read(|state| state) }
+    fn become(self, next: u32) -> u32 {
+        self.closing.change(|mut state| {
+            let before = state
+            state = next
+            before
+        })
+    }
     fn deliver(self, first: [u8], second: [u8] = [])
         needs Net, Io
         fails IoError
     {
         self.turn.send(true) else { fail IoError.Cancelled }
         defer self.leave()
-        if self.closing.load() == 2 { fail BrokenPipe }
+        if self.state() == 2 { fail BrokenPipe }
         let sent = try Io.within(self.write_time, || if second.len > 0 {
             Net.write_both(self.socket, first, second)?
         } else {
@@ -68,9 +76,9 @@ impl Wire {
         })
         match sent {
             Ok(Some(_)) => {}
-            Ok(None) => { self.closing.store(2); fail IoError.TimedOut }
-            Err(Cancelled.Cancelled) => { self.closing.store(2); fail IoError.Cancelled }
-            Err(e @ IoError) => { self.closing.store(2); fail e }
+            Ok(None) => { self.become(2); fail IoError.TimedOut }
+            Err(Cancelled.Cancelled) => { self.become(2); fail IoError.Cancelled }
+            Err(e @ IoError) => { self.become(2); fail e }
         }
     }
     fn leave(self)
@@ -106,18 +114,18 @@ impl Wire {
         if sent > 0 {
             match try Io.within(self.write_time, || page.wait_until_sent(self.socket.fd)?) {
                 Ok(Some(_)) => return
-                Ok(None) => { self.closing.store(1); fail IoError.TimedOut }
-                Err(Cancelled) => { self.closing.store(1); fail IoError.Cancelled }
+                Ok(None) => { self.become(1); fail IoError.TimedOut }
+                Err(Cancelled) => { self.become(1); fail IoError.Cancelled }
             }
         }
-        self.closing.store(1)
+        self.become(1)
         fail BrokenPipe
     }
     fn close(self, code: u16, why: str)
         needs Net, Io, Rand
         fails IoError
     {
-        if self.closing.swap(1) != 0 { return }
+        if self.become(1) != 0 { return }
         if Net.is_of_page() {
             return page.close_socket(self.socket.fd, code, first_whole(why, LARGEST_NOTE - 2))
         }
@@ -236,7 +244,7 @@ impl Outbox {
         if self.kept.filled == 0 { return }
         let filled = self.kept.filled
         self.kept.filled = 0
-        if self.wire.closing.load() != 0 { fail BrokenPipe }
+        if self.wire.state() != 0 { fail BrokenPipe }
         self.wire.deliver(self.kept.frames.all()[..filled])?
     }
     pub fn close(mut self, code: u16 = NORMAL, why: str = "")
@@ -246,12 +254,12 @@ impl Outbox {
         if self.is_open() { self.flush()? }
         self.wire.close(code, why)?
     }
-    pub fn is_open(self) -> bool { self.wire.closing.load() == 0 }
+    pub fn is_open(self) -> bool { self.wire.state() == 0 }
     fn add(mut self, code: u8, bytes: [u8])
         needs Net, Io, Rand
         fails IoError
     {
-        if self.wire.closing.load() != 0 { fail BrokenPipe }
+        if self.wire.state() != 0 { fail BrokenPipe }
         if Net.is_of_page() { return self.wire.send_by_page(bytes, code == TEXT)? }
         var head = [0u8; LARGEST_HEAD]
         let mask = if self.wire.masks { Some(new_mask()) } else { None }
@@ -348,7 +356,7 @@ impl Inbox {
                     continue
                 }
                 Over => {
-                    self.wire.closing.store(1)
+                    self.wire.become(1)
                     self.closed_with = page.code_of(socket)
                     if self.closed_with == 1006 { fail Ended }
                     if self.closed_with == TOO_LARGE { fail TooLarge }
@@ -358,7 +366,7 @@ impl Inbox {
                 page.Next.Binary(count) => (count, false)
             }
             if count > self.settings.message {
-                self.wire.closing.store(1)
+                self.wire.become(1)
                 page.close_socket(socket, TOO_LARGE, [])
                 fail TooLarge
             }
@@ -375,7 +383,7 @@ impl Inbox {
     {
         let filled = kept.filled
         kept.filled = 0
-        if filled == 0 || self.wire.closing.load() != 0 { return }
+        if filled == 0 || self.wire.state() != 0 { return }
         self.wire.deliver(kept.frames.all()[..filled])?
     }
     fn next_message(mut self, mut kept: Kept) -> u8
@@ -419,7 +427,7 @@ impl Inbox {
         if self.wire.masks == false { unmask(mut self.raw.part(from, frame.count), frame.mask) }
         let body = self.raw.all()[from..from + frame.count]
         if code == PING {
-            if self.wire.closing.load() == 0 { self.wire.note(PONG, body)? }
+            if self.wire.state() == 0 { self.wire.note(PONG, body)? }
             return false
         }
         if code == PONG { return false }
@@ -491,7 +499,7 @@ impl Inbox {
         fails IoError, HttpError
     {
         var (asked, sent) = (false, 0usize)
-        let filled = if self.wire.closing.load() == 0 { kept.filled } else { 0 }
+        let filled = if self.wire.state() == 0 { kept.filled } else { 0 }
         kept.filled = 0
         loop {
             let got = Io.within(self.settings.quiet, || if sent < filled {
@@ -505,7 +513,7 @@ impl Inbox {
                 Net.read(self.wire.socket, mut self.raw.after(self.end))?
             }) catch {
                 e => {
-                    if sent < filled { self.wire.closing.store(2) }
+                    if sent < filled { self.wire.become(2) }
                     match e {
                         Cancelled.Cancelled => fail IoError.Cancelled
                         e @ IoError => fail e
@@ -517,12 +525,12 @@ impl Inbox {
                 Some(n) => { self.end += n; return }
                 None => {
                     if sent < filled {
-                        self.wire.closing.store(2)
+                        self.wire.become(2)
                         fail HttpError.TimedOut
                     }
                     if asked { fail HttpError.TimedOut }
                     asked = true
-                    if self.wire.closing.load() == 0 { self.wire.note(PING, [])? }
+                    if self.wire.state() == 0 { self.wire.note(PING, [])? }
                 }
             }
         }
@@ -548,7 +556,7 @@ pub fn converse<E>(
     let wire = Wire {
         socket,
         turn: Channel.new(1),
-        closing: Atomic.new(0),
+        closing: Lock.new(0u32),
         write_time: settings.write_time,
         masks
     }

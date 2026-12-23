@@ -1,0 +1,53 @@
+fn len(v: [String]) -> usize { v.len }
+
+test "arrays and tuples: a" {
+    provide Alloc = Heap {}
+    expect len(["0"]) == 1
+}
+
+test "arrays and tuples: b" {
+    provide Alloc = Heap {}
+    let a: [String; 1] = ["0"]
+    expect a.len == 1
+}
+
+test "arrays and tuples: c" {
+    provide Alloc = Heap {}
+    let a: (String, u32) = ("0", 1)
+    expect a.1 == 1
+}
+
+fn first(v: (String, u32)) -> u32 { v.1 }
+fn arr(v: [String; 1]) -> u32 { v.len as u32 }
+
+test "arrays and tuples: d" {
+    provide Alloc = Heap {}
+    expect first(("0", 1)) == 1
+}
+
+test "arrays and tuples: e" {
+    provide Alloc = Heap {}
+    expect arr(["0"]) == 1
+}
+
+struct P { n: String, m: u32 }
+fn pp(p: P) -> u32 { p.m }
+
+test "arrays and tuples: f" {
+    provide Alloc = Heap {}
+    expect pp(P { n: "0", m: 1 }) == 1
+}
+
+fn oo(p: Option<String>) -> bool { p is Some(_) }
+
+test "arrays and tuples: g" {
+    provide Alloc = Heap {}
+    expect oo(Some("0"))
+}
+
+fn va(p: view String) -> bool { p.len == 1 }
+
+test "arrays and tuples: h" {
+    provide Alloc = Heap {}
+    expect va("0")
+}

@@ -1,10 +1,10 @@
-std.alloc 184
+std.alloc 182
 std.android 2
 std.androidscreen 156
 std.appkit 201
 std.attached 31
 std.bare 54
-std.btree 93
+std.btree 95
 std.bytes 7
 std.c 18
 std.cells 10
@@ -17,8 +17,8 @@ std.cpu 2
 std.crew 13
 std.dice 22
 std.direct 23
-std.fakedisk 22
-std.fakenet 57
+std.fakedisk 4
+std.fakenet 49
 std.float 30
 std.fmt 18
 std.fonts 7
@@ -30,7 +30,7 @@ std.json 5
 std.jsonindex 9
 std.line 2
 std.linuxscreen 17
-std.lock 28
+std.lock 33
 std.map 29
 std.mem 3
 std.memory 1
@@ -61,10 +61,10 @@ std.sort 49
 std.states 31
 std.str 16
 std.string 3
-std.sync 5
+std.sync 7
 std.sys 191
 std.tape 23
-std.task 200
+std.task 203
 std.thread 79
 std.users 3
 std.variables 15

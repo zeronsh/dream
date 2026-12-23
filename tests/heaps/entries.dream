@@ -1,0 +1,50 @@
+use std.os.{Fs, MemFs, IoError}
+
+struct E { name: String, k: u32 }
+
+fn entries(n: u32) -> Vec<E>
+    needs Alloc
+    fails IoError
+{
+    var all: Vec<E> = []
+    for i in 0..n { all.push(E { name: "name {i}".to_string(), k: i }) }
+    all
+}
+
+fn raw(n: u32) -> Vec<(Vec<u8>, u32)>
+    needs Alloc
+    fails IoError
+{
+    var all: Vec<(Vec<u8>, u32)> = []
+    for e in entries(n)?.into_iter() { all.push((e.name.bytes().to_vec(), e.k)) }
+    all
+}
+
+fn names(n: u32) -> Vec<String>
+    needs Alloc
+    fails IoError
+{
+    var all: Vec<String> = []
+    for e in entries(n)?.into_iter() { all.push(move e.name) }
+    all
+}
+
+test "entries: a" {
+    provide Alloc = Heap {}
+    let v = raw(3)?
+    expect v.len == 3 && v[2].0 == b"name 2"
+    let w = names(3)?
+    expect w.len == 3 && w[2] == "name 2"
+}
+
+test "mem" {
+    provide Alloc = Heap {}
+    provide Fs = MemFs {}
+    Fs.create_dirs("a/b")?
+    Fs.save("a/one", b"x")?
+    Fs.save("a/two", b"x")?
+    let v = Fs.entries_raw(b"a")?
+    expect v.len == 3
+    let v = Fs.entries("a")?
+    expect v.len == 3 && v[0].name == "b"
+}

@@ -1,0 +1,63 @@
+@trusted
+
+use std.intrinsics.dispose
+
+struct Shelf { names: Vec<String> = [], last: Option<String> = None }
+
+impl Shelf {
+    fn add(mut self, name: str)
+        needs Alloc
+    {
+        self.names.push(name.to_string())
+    }
+}
+
+fn forget(mut shelf: Shelf) { shelf.names.clear() }
+
+fn give_back(shelf: Shelf)
+    needs Alloc
+{
+    dispose(shelf)
+}
+
+test "everything is given back" {
+    provide Alloc = Heap {}
+    var shelf = Shelf {}
+    for i in 0..3 { shelf.add("book {i}") }
+    expect shelf.names.len == 3
+    give_back(shelf)
+}
+
+test "an arena gives all back at once" {
+    provide Alloc = Arena(64.kib)
+    var shelf = Shelf {}
+    for i in 0..3 { shelf.add("book {i}") }
+    forget(mut shelf)
+    expect shelf.names.len == 0
+}
+
+test "three names are forgotten" {
+    provide Alloc = Heap {}
+    var shelf = Shelf {}
+    for i in 0..3 { shelf.add("book {i}") }
+    forget(mut shelf)
+    give_back(shelf)
+}
+
+test "a list is given back twice" {
+    provide Alloc = Heap {}
+    let numbers: Vec<u32> = [1, 2, 3]
+    dispose(numbers)
+    dispose(numbers)
+}
+
+test "a heap that ends early takes nothing along" {
+    provide Alloc = Heap {}
+    let names: Vec<String> = ["a", "b"]
+    {
+        provide Alloc = Heap {}
+        let copy = names.clone()
+        dispose(copy)
+    }
+    dispose(names)
+}

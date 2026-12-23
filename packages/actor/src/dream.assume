@@ -98,6 +98,9 @@ actor.mail.Answer: several threads may use it at once
 actor.mail.Answer<T>.give: aligned(at)
 actor.mail.Answer<T>.give: inside(int_to_ptr(at), 1)
 actor.mail.Mailbox: several threads may use it at once
+actor.mail.Mailbox<M>.give_back: inside(ptr_cast(ptr_peek(self.office).items), capacity * size_of())
+actor.mail.Mailbox<M>.give_back: owned(ptr_cast(ptr_peek(self.office).items), capacity * size_of())
+actor.mail.Mailbox<M>.give_back: owned(ptr_cast(self.office), size_of())
 actor.mail.Mailbox<M>.send: inside(ptr_add(ptr_peek(o).items, ptr_peek(here).at), 1)
 actor.mail.Mailbox<M>.send: within(ptr_peek(o).items, ptr_peek(here).at)
 actor.mail.Mailbox<M>.take_first: ready(ptr_add(ptr_peek(o).items, ptr_peek(here).at), 1)

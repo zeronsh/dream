@@ -54,6 +54,7 @@ impl Cx<'_> {
         self.index_impls(found);
         self.pass(found, |k| matches!(k, DefKind::Fn | DefKind::Const | DefKind::Law | DefKind::Test | DefKind::Alias), false);
         self.pass(found, |k| k == DefKind::Fn, true);
+        self.index_what_gives_back(found);
         self.index_members(found);
         if again {
             self.put_in_order();
@@ -656,6 +657,7 @@ impl Cx<'_> {
                 sym::PARALLEL => sig.callbacks = Callbacks::Parallel,
                 sym::KEEPS => sig.keeps = true,
                 sym::EMPTIES => sig.empties = true,
+                sym::GIVES_BACK => sig.gives_back = true,
                 sym::NEVER_LOSES => {
                     for e in &a.expr_lists[at.args] {
                         let named = |p: &GenericParam| matches!(a.exprs[*e].kind, ExprKind::Str(s) if s == p.name);
@@ -798,6 +800,24 @@ impl Cx<'_> {
         if !own.is_empty() {
             self.p.own_clone.extend(own);
             self.p.impl_cache.forget_copyable();
+        }
+    }
+    fn index_what_gives_back(&mut self, diags: &mut Vec<Owned>) {
+        let mut found = vec![];
+        for (d, s) in self.p.fns.iter_from(self.old.fns).filter(|(_, s)| s.gives_back) {
+            let written = self.p.impls.get(&self.p.defs[*d].parent).filter(|i| i.of == ImplOf::Inherent).and_then(|i| i.ty.as_adt());
+            let is_whole = |args: Tys| args.len() == s.generics.params.len() && args.iter().enumerate().all(|(i, t)| matches!(t.kind(), TyKind::Param(k, _) if k as usize == i));
+            let is_right = s.has_self && s.params.len() == 1 && s.params[0].mode == Mode::Move && s.ret == Ty::UNIT && s.fails.is_empty() && s.needs.iter().all(|n| matches!(n.kind(), TyKind::Service(x, _) if x == self.lang.alloc));
+            match written {
+                Some((a, args)) if is_right && is_whole(args) => found.push((a, *d)),
+                _ => {
+                    let note = "it is called when the last owner of a value ends: write `fn give_back(move self) needs Alloc` in the `impl` of the type, for all of its parameters";
+                    diags.push((*d, Diag::error("E0104", self.p.defs[*d].span, "`@gives_back` marks the method that ends a value").note(note)));
+                }
+            }
+        }
+        for (a, d) in found {
+            self.p.gives_back.insert(a, d);
         }
     }
     fn outside_of_its_package(&self, d: DefId, i: &Impl) -> Option<Diag> {
@@ -1361,6 +1381,7 @@ pub fn plain_sig() -> FnSig {
         callbacks: Callbacks::InTurn,
         keeps: false,
         empties: false,
+        gives_back: false,
         never_loses: 0,
         intrinsic: None,
         has_body: true,

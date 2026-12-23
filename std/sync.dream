@@ -127,6 +127,12 @@ impl<T: Int> Atomic<T> {
         cell.store(value)
         Atomic { cell }
     }
+    @internal
+    pub fn free(self)
+        needs Alloc
+    {
+        Alloc.free(self.cell.cast<u8>(), max(size_of<T>(), 8), 8)
+    }
     pub fn apart(value: T) -> Atomic<T>
         needs Alloc
     {
