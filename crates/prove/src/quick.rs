@@ -203,7 +203,8 @@ fn without(l: &Form, t: T, c: i64, f: &Form) -> Option<Form> {
         (1, 1)
     } else {
         let g = crate::term::gcd(c as i128, d as i128) as i64;
-        ((d / g).abs(), (c / g).abs())
+        let size = |x: i64| i64::try_from((x / g).unsigned_abs()).ok();
+        (size(d)?, size(c)?)
     };
     Some(l.plus(scale, -by, f, MAX_ATOMS.min(l.len() + 1))?.more(1 - scale as i128))
 }
@@ -274,10 +275,10 @@ impl Quick {
         for (t, c) in l.items() {
             let (lo, hi) = self.range(ar, t);
             let x = times(if c > 0 { hi } else { lo }, c as i128);
-            if x == INF {
+            s = s.saturating_add(x);
+            if x == INF || s == INF {
                 return INF;
             }
-            s = s.saturating_add(x);
         }
         s
     }
@@ -290,10 +291,10 @@ impl Quick {
         for (a, c) in ar.args(t).iter().zip(ar.lin_coefs(t)) {
             let (lo, hi) = self.range(ar, *a);
             let x = times(if *c * sign > 0 { hi } else { lo }, *c * sign);
-            if x == INF {
+            s = s.saturating_add(x);
+            if x == INF || s == INF {
                 return INF;
             }
-            s = s.saturating_add(x);
         }
         s
     }
@@ -458,6 +459,9 @@ impl Quick {
                         break;
                     }
                     rest = rest.saturating_add(m);
+                    if rest == NEG_INF {
+                        break;
+                    }
                 }
             }
             let c = c as i128;

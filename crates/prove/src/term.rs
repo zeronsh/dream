@@ -228,14 +228,8 @@ impl Default for Arena {
     }
 }
 
-fn sat_add(a: i128, b: i128) -> i128 {
-    if a == NEG_INF || b == NEG_INF {
-        NEG_INF
-    } else if a == INF || b == INF {
-        INF
-    } else {
-        a.saturating_add(b)
-    }
+fn add_least(a: i128, b: i128) -> i128 {
+    if a == NEG_INF || b == NEG_INF { NEG_INF } else { a.saturating_add(b) }
 }
 fn sat_mul(a: i128, b: i128) -> i128 {
     if a == 0 || b == 0 {
@@ -575,7 +569,7 @@ impl Arena {
         for &(t, c) in &l.v {
             let (a, b) = self.range(t);
             let (a, b) = if c > 0 { (sat_mul(a, c), sat_mul(b, c)) } else { (sat_mul(b, c), sat_mul(a, c)) };
-            lo = sat_add(lo, a);
+            lo = add_least(lo, a);
             hi = if hi == INF || b == INF { INF } else { hi.saturating_add(b) };
         }
         if let Some((least, most)) = self.left_over(l) {
@@ -598,7 +592,7 @@ impl Arena {
         debug_assert!(self.sort(a) == Sort::Int && self.sort(b) == Sort::Int);
         let ((lo, hi), (x, y)) = (self.range(a), self.range(b));
         let (x, y) = if c > 0 { (sat_mul(x, c), sat_mul(y, c)) } else { (sat_mul(y, c), sat_mul(x, c)) };
-        let (least, most) = (sat_add(lo, x), if hi == INF || y == INF { INF } else { hi.saturating_add(y) });
+        let (least, most) = (add_least(lo, x), if hi == INF || y == INF { INF } else { hi.saturating_add(y) });
         match self.lin(a).add_scaled(c, &self.lin(b)) {
             Some(l) if l.v.len() <= MOST_TERMS => {
                 let t = self.mk_lin(&l);
