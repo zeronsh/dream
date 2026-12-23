@@ -1,5 +1,7 @@
-page 164 x 68
-head 144 x 28
-page 344 x 88
-head 324 x 48
-body 120 x 20
+head 150 x 128 at 10, 10
+title 120 x 120 at 26, 4
+body 300 x 300 at 10, 143
+title 120 x 120 at 210, 4
+body 300 x 300 at 10, 223
+body 300 x 300 at 10, 10
+foot 20 x 20 at 10, 315

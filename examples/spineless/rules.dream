@@ -1,0 +1,125 @@
+pub const LIMIT: i32 = 0x3fff_ffff
+
+pub const PLACES: usize = 0x0800_0000
+
+pub const BLOCKS: usize = 0x0100_0000
+
+pub const ALL_GAPS: i64 = PLACES as i64 * LIMIT as i64
+
+@derive(Eq)
+pub enum Kids { Row, Column }
+
+@derive(Eq)
+pub struct Span {
+    least: i32
+    most: i32
+
+    invariant 0 <= least && least <= most && most <= LIMIT
+}
+
+@derive(Eq)
+pub struct Style {
+    width: Span
+    height: Span
+    padding: i32
+    gap: i32
+    kids: Kids
+
+    invariant 0 <= padding && padding <= LIMIT / 2 && 0 <= gap && gap <= LIMIT
+}
+
+pub const ANY: Span = Span { least: 0, most: LIMIT }
+
+pub fn fixed(size: i32) -> Span
+    requires 0 <= size && size <= LIMIT
+{
+    Span { least: size, most: size }
+}
+
+pub fn gaps(gap: i32, kids: usize) -> i64
+    requires 0 <= gap && gap <= LIMIT && kids <= PLACES
+    ensures 0 <= result &&
+        result <= ALL_GAPS &&
+        if kids <= 1 { result == 0 } else { result == gap as i64 * (kids as i64 - 1) }
+{
+    if kids <= 1 { 0 } else { gap as i64 * (kids as i64 - 1) }
+}
+
+fn within(span: Span, v: i64) -> i32 { max(span.least as i64, min(v, span.most as i64)) as i32 }
+
+pub ghost fn together(parent: [usize], size: [i32], p: usize, boxes: usize) -> i64
+    requires boxes <= parent.len && boxes <= size.len
+{
+    if boxes == 0 {
+        0
+    } else {
+        together(parent, size, p, boxes - 1) +
+            if parent[boxes - 1] == p { size[boxes - 1] as i64 } else { 0 }
+    }
+}
+
+pub ghost fn greatest(parent: [usize], size: [i32], p: usize, boxes: usize) -> i64
+    requires boxes <= parent.len && boxes <= size.len
+{
+    if boxes == 0 {
+        0
+    } else {
+        max(
+            greatest(parent, size, p, boxes - 1),
+            if parent[boxes - 1] == p { size[boxes - 1] as i64 } else { 0 }
+        )
+    }
+}
+
+pub ghost fn width(style: Style, parent: [usize], kids: usize, x: [i32], s: usize) -> i32
+    requires x.len <= parent.len && kids <= PLACES
+{
+    let inside = if style.kids == Row {
+        gaps(style.gap, kids) + together(parent, x, s, x.len)
+    } else {
+        greatest(parent, x, s, x.len)
+    }
+    within(style.width, 2 * style.padding as i64 + inside)
+}
+
+pub ghost fn height(style: Style, parent: [usize], kids: usize, y: [i32], s: usize) -> i32
+    requires y.len <= parent.len && kids <= PLACES
+{
+    let inside = if style.kids == Column {
+        gaps(style.gap, kids) + together(parent, y, s, y.len)
+    } else {
+        greatest(parent, y, s, y.len)
+    }
+    within(style.height, 2 * style.padding as i64 + inside)
+}
+
+pub ghost fn is_laid_out(
+    parent: [usize],
+    styles: [Style],
+    count: [usize],
+    x: [i32],
+    y: [i32]
+) -> bool {
+    x.len <= parent.len &&
+        y.len == x.len &&
+        x.len <= styles.len &&
+        x.len <= count.len &&
+        forall s in 0..x.len: s == 0 || parent[s] != usize.MAX implies
+            count[s] <= PLACES &&
+                x[s] == width(styles[s], parent, count[s], x, s) &&
+                y[s] == height(styles[s], parent, count[s], y, s)
+}
+
+pub ghost fn lives(parent: [usize], s: usize) -> bool {
+    s == 0 || s < parent.len && parent[s] < s && lives(parent, parent[s])
+}
+
+pub ghost fn start(kids: [usize; 0x0800_0000], size: [i32], gap: i32, i: usize) -> i64 {
+    if i == 0 || i > PLACES {
+        0
+    } else {
+        start(kids, size, gap, i - 1) +
+            (if kids[i - 1] < size.len { size[kids[i - 1]] as i64 } else { 0 }) +
+            gap as i64
+    }
+}
