@@ -111,6 +111,11 @@ fn programs_of_one_folder_keep_the_assumptions_of_each_other() {
     std::fs::remove_file(dir.join("one.dream")).unwrap();
     ran(&["run", "safe.dream"]);
     assert_eq!(recorded(), "two.first: ready(slice_ptr(xs), 1)\n");
+    std::fs::create_dir_all(dir.join("two")).unwrap();
+    std::fs::write(dir.join("two/plain.dream"), "pub fn four() -> u32 { 4 }\n").unwrap();
+    std::fs::write(dir.join("three.dream"), "use two.plain.four\n\nfn main() { assert four() == 4 }\n").unwrap();
+    ran(&["run", "three.dream"]);
+    assert_eq!(recorded(), "two.first: ready(slice_ptr(xs), 1)\n");
     std::fs::write(dir.join("two.dream"), "fn main() {}\n").unwrap();
     ran(&["run", "two.dream"]);
     assert_eq!(recorded(), "");

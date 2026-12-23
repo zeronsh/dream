@@ -457,7 +457,10 @@ pub fn keep_ledger(ledger: Option<Recorded>, program: &dream_thir::Program, (ast
     let is_own = |a: &&dream_thir::Assumption| sources.packages.is_alone() || sources.packages.number_of(&program.path(a.owner)).is_none();
     let own: Vec<dream_thir::Assumption> = all.iter().filter(is_own).copied().collect();
     let is_whole = !of_std || o.inputs.iter().any(|i| i.is_dir());
-    let mut diags = ledger.update(program, &own, o.accept_assume, is_whole, |module| !of_std && path.with_file_name(module.replace('.', "/")).with_extension("dream").is_file());
+    let mut diags = ledger.update(program, &own, o.accept_assume, is_whole, |module| {
+        let is_a_file = !of_std && path.with_file_name(module.replace('.', "/")).with_extension("dream").is_file();
+        is_a_file.then(|| sources.files.iter().any(|f| f.module == module))
+    });
     let new = ledger.render();
     if is_kept && diags.is_empty() && new != text {
         if new.is_empty() {

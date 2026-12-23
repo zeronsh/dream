@@ -1,6 +1,6 @@
 use crate::Assumption;
 use dream_base::{Diag, FxHashSet, Symbol};
-use dream_thir::{DefKind, Program};
+use dream_thir::Program;
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
@@ -26,7 +26,7 @@ impl Ledger {
             out
         })
     }
-    pub fn update(&mut self, p: &Program, assumptions: &[Assumption], accept: bool, is_whole: bool, is_a_file: impl Fn(&str) -> bool) -> Vec<Diag> {
+    pub fn update(&mut self, p: &Program, assumptions: &[Assumption], accept: bool, is_whole: bool, was_read: impl Fn(&str) -> Option<bool>) -> Vec<Diag> {
         let mut found: BTreeMap<String, Vec<Assumption>> = BTreeMap::new();
         for a in assumptions.iter().filter(|a| p.path(a.owner).starts_with("std.") == self.of_std) {
             match a.outside.filter(|_| self.of_std) {
@@ -41,12 +41,7 @@ impl Ledger {
         }
         if is_whole && self.sites.keys().any(|site| !found.contains_key(site)) {
             let known: FxHashSet<String> = p.defs.iter_enumerated().map(|(d, _)| d).filter(|d| p.body(*d).is_none()).map(|d| p.path(d)).collect();
-            let is_of = |site: &str, module: &str| site.strip_prefix(module).is_some_and(|rest| rest.starts_with('.'));
-            let loaded: Vec<String> = p.defs.iter_enumerated().filter(|(_, d)| d.kind == DefKind::Module).map(|(d, _)| p.path(d)).filter(|m| !m.is_empty()).collect();
-            let is_of_another_program = |site: &str| {
-                let of_a_file = site.match_indices('.').map(|(i, _)| &site[..i]).any(&is_a_file);
-                of_a_file && !loaded.iter().any(|m| is_of(site, m))
-            };
+            let is_of_another_program = |site: &str| site.rmatch_indices('.').find_map(|(i, _)| was_read(&site[..i])) == Some(false);
             self.sites.retain(|site, _| found.contains_key(site) || known.contains(site) || is_of_another_program(site));
         }
         let mut diags = vec![];

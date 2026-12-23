@@ -219,7 +219,7 @@ fn std_is_proven_up_to_its_ledger() {
     let mut ledger = Ledger { of_std: true, ..Ledger::parse(&std::fs::read_to_string(path).unwrap_or_default()) };
     let before = ledger.render();
     let accept = std::env::var_os("ACCEPT_ASSUME").is_some();
-    diags.extend(ledger.update(&p, &assumptions, accept, true, |_| false));
+    diags.extend(ledger.update(&p, &assumptions, accept, true, |_| None));
     assert!(diags.is_empty(), "{}", diags.iter().map(|d| d.render(&sm, false)).collect::<String>());
     if accept {
         std::fs::write(path, ledger.render()).unwrap();
