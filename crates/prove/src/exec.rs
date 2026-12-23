@@ -1806,7 +1806,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                 }
             }
             let given: Vec<(T, Ty, Mode)> = args.iter().zip(&vals).map(|(a, v)| (*v, self.fr.ty(a.value), a.mode)).collect();
-            self.memory_after(target.map(|t| t.0), &given);
+            self.memory_after(target, &given);
         }
         let model = target.and_then(|(d, a)| self.model(d, a, &vals));
         for (i, pl, t) in &outs {

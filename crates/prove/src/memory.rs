@@ -79,6 +79,7 @@ pub enum Loses {
     Values,
     Everything,
 }
+const MOST_FOLLOWED: usize = 2000;
 const STEPS: u32 = 24;
 const LEAST_TO_SPLIT: u32 = 6;
 const WORK: u32 = 200;
@@ -107,26 +108,36 @@ fn size(t: Ty) -> Option<i128> {
 }
 
 impl<'p> Shared<'p> {
-    fn loses(&self, d: DefId, seen: &mut FxHashSet<DefId>) -> Loses {
-        if !seen.insert(d) {
+    fn loses(&self, d: DefId, targs: Tys, bounds: &[Bound], seen: &mut FxHashSet<(DefId, Tys)>) -> Loses {
+        let sig = self.p.fns.get(&d);
+        let typed = seen.len() < MOST_FOLLOWED && (!targs.is_empty() || sig.is_some_and(|s| s.generics.params.is_empty()));
+        let (targs, bounds) = if typed { (targs, bounds) } else { (&[][..], sig.map_or(&[][..], |s| &s.generics.bounds)) };
+        if !seen.insert((d, targs)) {
             return Loses::Nothing;
         }
         match self.p.body(d) {
-            Some(b) if b.value.0.is_some() => b.exprs.raw.iter().map(|e| self.loses_here(b, d, e, seen)).max().unwrap_or(Loses::Nothing),
-            _ if self.p.fns.get(&d).is_some_and(|s| s.intrinsic.is_some() || s.flavor == FnFlavor::Ghost) => Loses::Nothing,
+            Some(b) if b.value.0.is_some() => b.exprs.raw.iter().map(|e| self.loses_here(b, targs, bounds, e, seen)).max().unwrap_or(Loses::Nothing),
+            _ if sig.is_some_and(|s| s.intrinsic.is_some() || s.flavor == FnFlavor::Ghost) => Loses::Nothing,
             _ => Loses::Everything,
         }
     }
-    fn loses_here(&self, b: &Body, d: DefId, e: &Expr, seen: &mut FxHashSet<DefId>) -> Loses {
-        let bounds = self.p.fns.get(&d).map_or(&[][..], |s| &s.generics.bounds);
-        let values = |t: Ty| if resolve::is_copy_in(self.p, bounds, t) { Loses::Nothing } else { Loses::Values };
+    fn loses_here(&self, b: &Body, own: Tys, bounds: &[Bound], e: &Expr, seen: &mut FxHashSet<(DefId, Tys)>) -> Loses {
+        let whole = |t: Ty| if own.is_empty() { t } else { t.subst(own) };
+        let given = |t: Tys| if own.is_empty() { t } else { subst_tys(t, own) };
+        let values = |t: Ty| if resolve::is_copy_in(self.p, bounds, whole(t)) { Loses::Nothing } else { Loses::Values };
         match e.kind {
             ExprKind::Intrinsic { op: Intrinsic::PtrLoad, targs, .. } if !matches!(e.ty.kind(), TyKind::MutRef(_) | TyKind::View(_)) => values(targs[0]),
             ExprKind::Intrinsic { op: Intrinsic::PtrCopy | Intrinsic::PtrMove, targs, .. } => values(targs[0]),
             ExprKind::Intrinsic { op: Intrinsic::Syscall | Intrinsic::CCall | Intrinsic::WindowsCall | Intrinsic::WindowsCallAt | Intrinsic::Foreign | Intrinsic::ForeignWaits | Intrinsic::ForeignVariadic | Intrinsic::ForeignPointer | Intrinsic::SwitchStack | Intrinsic::CallAddr | Intrinsic::CallSystem, .. } => Loses::Everything,
             ExprKind::Call { callee, .. } => match callee {
-                Callee::Fn { def, .. } => self.loses(def, seen),
-                Callee::Trait { method, args, .. } => self.may_run(method, args).into_iter().map(|m| self.loses(m, seen)).max().unwrap_or(Loses::Nothing),
+                Callee::Fn { def, args } => self.loses(def, given(args), bounds, seen),
+                Callee::Trait { method, args, .. } => {
+                    let args = given(args);
+                    match Some(args).filter(|a| !a[0].has(flags::PARAM)).and_then(|a| resolve::resolve_method(self.p, method, a)) {
+                        Some((def, targs)) => self.loses(def, targs, bounds, seen),
+                        None => self.may_run(method, args).into_iter().map(|m| self.loses(m, &[], &[], seen)).max().unwrap_or(Loses::Nothing),
+                    }
+                }
                 Callee::Service { method, .. } => if self.only_allocates(method) { Loses::Nothing } else { Loses::Everything },
                 Callee::Value(f) => if b.exprs[f].ty == Ty::ERROR { Loses::Nothing } else { Loses::Everything },
             },
@@ -1091,9 +1102,9 @@ impl<'p> Exec<'_, 'p> {
             self.suppose(s, vals, Some(result), &s.body.raw_ensures);
         }
     }
-    pub fn memory_after(&mut self, target: Option<DefId>, given: &[(T, Ty, Mode)]) {
+    pub fn memory_after(&mut self, target: Option<(DefId, Tys)>, given: &[(T, Ty, Mode)]) {
         let sh = self.o.sh;
-        let loses = target.map_or(Loses::Everything, |d| if sh.only_allocates(d) { Loses::Nothing } else { sh.loses(d, &mut FxHashSet::default()) });
+        let loses = target.map_or(Loses::Everything, |(d, targs)| if sh.only_allocates(d) { Loses::Nothing } else { sh.loses(d, targs, &self.o.bounds, &mut FxHashSet::default()) });
         let mut lost = vec![];
         for (v, t, mode) in given {
             if *mode != Mode::Read || matches!(self.o.bare(*t).kind(), TyKind::Ptr(_)) {
@@ -1158,7 +1169,7 @@ impl<'p> Exec<'_, 'p> {
     }
     fn loses_here(&self, e: ExprId) -> Loses {
         let b = self.fr.body;
-        self.o.sh.loses_here(b, self.fr.def, &b.exprs[e], &mut FxHashSet::default())
+        self.o.sh.loses_here(b, self.fr.targs, &self.o.bounds, &b.exprs[e], &mut FxHashSet::default())
     }
     pub fn memory_elsewhere(&mut self) {
         if self.o.memory.on {
