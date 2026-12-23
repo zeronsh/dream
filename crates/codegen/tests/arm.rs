@@ -88,8 +88,9 @@ fn check_record(code: &Code) -> Result<(), String> {
     let all = text_of(code);
     let at = all.iter().position(|l| l.starts_with("stp x29, x30, "));
     if code.unwind >> 24 == 2 {
-        let moved: u32 = all.iter().take_while(|l| !l.starts_with("add sp, ")).filter(|l| l.starts_with("sub sp, sp, #")).map(|l| amount(l)).sum();
-        return if at.is_some() || moved != (code.unwind >> 12 & 0xfff) * 16 { Err(format!("{:#x} without a record, the stack moves by {moved}", code.unwind)) } else { Ok(()) };
+        let moved: u32 = all.iter().skip_while(|l| !l.starts_with("sub sp, ")).take_while(|l| l.starts_with("sub sp, sp, #")).map(|l| amount(l)).sum();
+        let never = moved == 0 && code.unframed.iter().map(|r| r.1 - r.0).sum::<u32>() as usize == code.bytes.len();
+        return if !never && (at.is_some() || moved != (code.unwind >> 12 & 0xfff) * 16) { Err(format!("{:#x} without a record, the stack moves by {moved}", code.unwind)) } else { Ok(()) };
     }
     let Some(at) = at else { return Err("the frame has no record".into()) };
     let saved: Vec<&str> = PAIRS.iter().filter(|p| code.unwind & p.0 != 0).map(|p| p.1).collect();

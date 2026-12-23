@@ -67,8 +67,15 @@ impl Gen<'_> {
         let id = self.m.declare("away", sig.clone(), FuncAttrs::default());
         self.reset(sig.clone());
         self.f.attrs.own_stack = true;
-        let first = self.f.blocks[Function::ENTRY].params[0];
-        self.vals.push((Type::I64, first));
+        let (first, top) = (self.f.blocks[Function::ENTRY].params[0], self.f.blocks[Function::ENTRY].params[1]);
+        if self.r.chance(50) {
+            let end = self.raw(Inst::GlobalAddr(stack, STACK as i32));
+            let same = self.raw(Inst::Cmp(Cc::Eq, top, end));
+            let other = self.iconst(Type::I64, 1);
+            self.ins(Inst::Select(same, first, other));
+        } else {
+            self.vals.push((Type::I64, first));
+        }
         self.prologue();
         let n = self.r.range(1, self.c.statements);
         if self.body(n, 1) {

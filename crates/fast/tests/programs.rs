@@ -1028,6 +1028,34 @@ fn values_survive_a_large_frame_that_is_built_late() {
 }
 
 #[test]
+fn a_function_that_brings_its_own_stack_sees_the_top_it_was_given() {
+    let text = "global $away align 64 writable x zero 65536
+func @deep(v0: i64, v1: ptr) -> i64 noinline ownstack {
+  slot s0 256 align 16
+b0:
+  v2 = global $away+65536
+  v3 = cmp.eq v1, v2
+  v4 = zext.i64 v3
+  v5 = slotaddr s0+0
+  store v0, v5 + 8 align 8 volatile
+  v6 = load.i64 v5 + 8 align 8 volatile
+  v7 = add v4, v6
+  ret v7
+}
+func @main(v0: ptr) -> i64 {
+b0:
+  v1 = iconst.i64 41
+  v2 = global $away+65536
+  v3 = call @deep(v1, v2)
+  ret v3
+}
+";
+    assert_eq!(native(text), Native::Returned(42));
+    let frameless = text.replace("  slot s0 256 align 16\n", "").replace("  v5 = slotaddr s0+0\n  store v0, v5 + 8 align 8 volatile\n  v6 = load.i64 v5 + 8 align 8 volatile\n  v7 = add v4, v6\n", "  v7 = add v4, v0\n");
+    assert_eq!(native(&frameless), Native::Returned(42));
+}
+
+#[test]
 fn a_pointer_takes_the_register_of_the_one_it_came_from() {
     for (next, value) in [(0, 8), (8, 0)] {
         for later in [false, true] {

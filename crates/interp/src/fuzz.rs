@@ -233,7 +233,7 @@ pub fn generate(seed: u64, c: &Config) -> Case {
         if g.r.chance(75) {
             g.worker();
         }
-        if cfg!(target_arch = "x86_64") && g.r.chance(60) {
+        if g.r.chance(60) {
             g.away();
         }
     }
