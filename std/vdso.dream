@@ -5,8 +5,12 @@ use std.freebsd
 use std.rt.{c_bytes, entry_is_known, env_block}
 use std.sys
 
-const CLOCK_WORD: usize = 18
-const CORE_WORD: usize = 221
+@internal
+pub const CLOCK_WORD: usize = 18
+
+@internal
+pub const CORE_WORD: usize = 221
+
 const ABSENT: usize = 1
 
 const KERNEL_LIBRARY: usize = 33

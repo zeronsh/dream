@@ -5,9 +5,8 @@ use std.intrinsics.{
 use std.memory.{aligned, inside, ready}
 use std.sys
 use std.sys.{HERE, clock, close, failed, map_private, number_at, page_bytes, unmap, value_of}
-use std.vdso.told_at_start
+use std.vdso.{CLOCK_WORD, CORE_WORD as CLOCK_OF_HOST_WORD, told_at_start}
 
-const LARGEST_NUMBER: usize = 0x7fff_ffff
 const NOT_VALID: isize = -22
 const NOT_THERE: isize = -2
 const NO_MEMORY: isize = -12
@@ -192,8 +191,6 @@ pub fn end_names_with_zero(at: usize, bytes: usize) {
     }
 }
 
-const CLOCK_WORD: usize = 18
-const CLOCK_OF_HOST_WORD: usize = 221
 const ABSENT: usize = 1
 
 const TIME_KEPT_BY_KERNEL: usize = 22

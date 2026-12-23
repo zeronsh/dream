@@ -91,6 +91,41 @@ fn outputs_have_the_new_content_and_copies_keep_theirs() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+#[cfg(unix)]
+#[test]
+fn a_running_program_is_replaced_without_a_moment_without_any() {
+    let dir = std::env::temp_dir().join(format!("dream-replaced-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("sleep");
+    std::fs::copy("/bin/sleep", &path).unwrap();
+    let is_done = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|s| {
+        let gaps = s.spawn(|| {
+            let mut gaps = 0;
+            while !is_done.load(Ordering::Relaxed) {
+                gaps += std::fs::metadata(&path).is_err() as u32;
+            }
+            gaps
+        });
+        for i in 0..200u8 {
+            let mut running = loop {
+                match Command::new(&path).arg("100").spawn() {
+                    Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {}
+                    started => break started.unwrap(),
+                }
+            };
+            let mut image = std::fs::read(&path).unwrap();
+            image.push(i);
+            write_executable(&path, &image).unwrap();
+            running.kill().unwrap();
+            running.wait().unwrap();
+        }
+        is_done.store(true, Ordering::Relaxed);
+        assert_eq!(gaps.join().unwrap(), 0);
+    });
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn a_device_takes_any_program() {
     let nowhere = Path::new(if cfg!(windows) { "NUL" } else { "/dev/null" });
