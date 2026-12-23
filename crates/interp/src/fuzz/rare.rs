@@ -105,6 +105,7 @@ impl Gen<'_> {
             }
             _ if s.is_float() => {
                 let op = self.r.pick(&[BinOp::FAdd, BinOp::FSub, BinOp::FMul, BinOp::FDiv, BinOp::FMin, BinOp::FMax, BinOp::FCopysign]);
+                let b = if op == BinOp::FCopysign { self.canon(b) } else { b };
                 self.raw(Inst::Bin(op, a, b))
             }
             0 | 1 => {
