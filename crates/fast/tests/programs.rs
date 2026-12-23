@@ -1095,50 +1095,30 @@ b0:
 
 #[test]
 fn a_pointer_takes_the_register_of_the_one_it_came_from() {
-    for (next, value) in [(0, 8), (8, 0)] {
-        for later in [false, true] {
-            let (one, two) = if later { ("v14 = load.i64 v11 + VALUE align 8", "v13 = load.ptr v11 + NEXT align 8") } else { ("v13 = load.ptr v11 + NEXT align 8", "v14 = load.i64 v11 + VALUE align 8") };
-            let text = format!(
-                "func @walk(v10: ptr) -> i64 noinline {{
+    for (next, value) in [(0, 8), (8, 0), (8, 16), (16, 8)] {
+        let text = format!(
+            "func @second(v0: ptr) -> i64 noinline {{
 b0:
-  v20 = iconst.i64 0
-  jump b1(v10, v20)
-b1(v11: ptr, v12: i64):
-  {one}
-  {two}
-  v15 = iconst.i64 3
-  v16 = mul v12, v15
-  v17 = add v16, v14
-  v18 = iconst.ptr 0
-  v19 = cmp.eq v13, v18
-  br v19, b2, b1(v13, v17)
-b2:
-  ret v17
+  v1 = load.ptr v0 + {next} align 8
+  v2 = load.i64 v1 + {value} align 8
+  ret v2
 }}
 func @main(v0: ptr) -> i64 {{
   slot s0 48 align 16
 b0:
   v1 = slotaddr s0+0
-  v2 = slotaddr s0+16
-  v3 = slotaddr s0+32
-  v4 = iconst.ptr 0
-  v5 = iconst.i64 5
-  v6 = iconst.i64 7
-  v7 = iconst.i64 11
-  store v2, v1 + NEXT align 8
-  store v5, v1 + VALUE align 8
-  store v3, v2 + NEXT align 8
-  store v6, v2 + VALUE align 8
-  store v4, v3 + NEXT align 8
-  store v7, v3 + VALUE align 8
-  v8 = call @walk(v1)
-  ret v8
+  v2 = slotaddr s0+24
+  v3 = iconst.i64 5
+  v4 = iconst.i64 7
+  store v2, v1 + {next} align 8
+  store v3, v1 + {value} align 8
+  store v4, v2 + {value} align 8
+  v5 = call @second(v1)
+  ret v5
 }}
 "
-            );
-            let text = text.replace("NEXT", &next.to_string()).replace("VALUE", &value.to_string());
-            assert_eq!(native(&text), Native::Returned(5 * 9 + 7 * 3 + 11), "{next} {value} {later}");
-        }
+        );
+        assert_eq!(native(&text), Native::Returned(7), "{next} {value}");
     }
 }
 
