@@ -72,6 +72,8 @@ const SCALAR: &[Pass] = &[
     control::CLEAN_CFG,
 ];
 
+const KNOWN: &[Pass] = &[ranges::RANGES, simplify::SIMPLIFY, control::CLEAN_CFG];
+
 const LATE: &[Pass] = &[
     calls::CALLS,
     loops::EARLY,
@@ -126,6 +128,9 @@ pub fn prepare(cx: &ModCx, id: FuncId, f: Function) -> Function {
 
 pub fn complete(cx: &ModCx, id: FuncId, f: Function, was_prepared: bool) -> Function {
     let mut b = Body::after(cx, id, f, if was_prepared { TIDY } else { SCALAR });
+    if was_prepared && !b.loops().loops.is_empty() {
+        b.run_all(KNOWN);
+    }
     if b.run(inline::UNFOLD) {
         b.run_all(SCALAR);
     }
@@ -192,7 +197,7 @@ pub fn middle(cx: &ModCx, id: FuncId, f: Function) -> (Function, Summary, Cost) 
     }
     if b.run(leaps::LEAP) | b.run(states::SPLIT_KNOWN) {
         b.run_all(TIDY);
-        b.run_all(&[ranges::RANGES, simplify::SIMPLIFY, control::CLEAN_CFG]);
+        b.run_all(KNOWN);
     }
     let (summary, cost) = summarize::finish(&mut b);
     (b.finish(), summary, cost)
