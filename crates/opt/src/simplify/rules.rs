@@ -1,4 +1,5 @@
 use super::Simplifier;
+use crate::control;
 use crate::facts::Fact;
 use crate::fold::{self, mask, sext};
 use dream_ir::*;
@@ -316,6 +317,10 @@ impl Simplifier<'_> {
         if x == y {
             let c = if o == BinOp::Add { ca.wrapping_add(cb) } else { ca.wrapping_sub(cb) };
             return Some(self.bin_k(BinOp::Mul, x, c));
+        }
+        if ca == cb && ca != 1 {
+            let both = self.bin(o, x, y);
+            return Some(self.bin_k(BinOp::Mul, both, ca));
         }
         if let (Inst::Bin(BinOp::Mul, p, q), Inst::Bin(BinOp::Mul, r, s)) = (self.def(a), self.def(b)) {
             if self.single(a) && self.single(b) && self.k(q).is_none() && self.k(s).is_none() {
@@ -969,12 +974,22 @@ impl Simplifier<'_> {
         {
             return Some(self.bin_k(And, x, if o == Shl { c << n & m } else { c >> n }));
         }
+        if let (LShr | AShr, Inst::Bin(Add, x, c)) = (o, inner) {
+            if let Some(lost) = self.k(c).map(|c| c & mask(n as u32)).filter(|c| *c != 0) {
+                if self.known(x).is_some_and(|f| 64 - lost.leading_zeros() <= f.trailing_zeros()) {
+                    let kept = self.k(c)? - lost;
+                    let x = self.bin_k(Add, x, kept);
+                    return Some(self.bin(o, x, b));
+                }
+            }
+        }
         if let Inst::Bin(p, x, c) = inner {
             if let Some(c) = self.k(c) {
                 let c = c & low;
                 match (p, o) {
                     (Shl, Shl) | (LShr, LShr) => return Some(if n + c > low { self.konst(ty, 0) } else { self.bin_k(o, x, n + c) }),
                     (AShr, AShr) => return Some(self.bin_k(AShr, x, (n + c).min(low))),
+                    (AShr, LShr) if n == low => return Some(self.bin_k(LShr, x, low)),
                     (Rotl, Rotl) => return Some(self.bin_k(Rotl, x, (n + c) & low)),
                     (LShr, Shl) | (AShr, Shl) if n == c => return Some(self.bin_k(And, x, m << n & m)),
                     (Shl, LShr) if n == c => return Some(self.bin_k(And, x, m >> n)),
@@ -1393,6 +1408,10 @@ impl Simplifier<'_> {
                     let (x, y) = (self.cast(Trunc, to, x), self.cast(Trunc, to, y));
                     Some(self.bin(p, x, y))
                 }
+                Inst::Bin(BinOp::Shl, x, n) if to.scalar_bits() >= 16 && self.single(a) && self.k(n).is_some_and(|n| n & (from.scalar_bits() as u64 - 1) < to.scalar_bits() as u64) => {
+                    let (x, n) = (self.cast(Trunc, to, x), self.k(n)? & (from.scalar_bits() as u64 - 1));
+                    Some(self.bin_k(BinOp::Shl, x, n))
+                }
                 Inst::Bin(BinOp::And, x, c) if self.k(c).is_some_and(|c| c & mask(to.scalar_bits()) == mask(to.scalar_bits())) => Some(self.cast(Trunc, to, x)),
                 Inst::Bin(BinOp::Or, x, c) if self.k(c).is_some_and(|c| c & mask(to.scalar_bits()) == 0) => Some(self.cast(Trunc, to, x)),
                 Inst::Select(c, x, y) if self.k(x).is_some() && self.k(y).is_some() && self.f.ty(c) == Type::B1 => {
@@ -1535,6 +1554,9 @@ impl Simplifier<'_> {
             && (x.down, x.other_sign) == (y.down, y.other_sign)
         {
             return Some(self.cmp(x.compares(cc), x.of, y.of));
+        }
+        if let Some(is) = control::ordered_by_parts(self.f, cc, a, b) {
+            return Some(self.konst(ty, is as u64));
         }
         match (self.def(a), self.def(b)) {
             (Inst::Cast(CastOp::Zext, _, x), Inst::Cast(CastOp::Zext, _, y)) if self.f.ty(x) == self.f.ty(y) => {
@@ -1690,6 +1712,18 @@ impl Simplifier<'_> {
                 let y = self.bin_k(And, x, m >> n);
                 Some(self.cmp_k(cc, y, k >> n))
             }
+            Inst::Bin(Shl, x, n) if self.k(n).is_some() => {
+                let (n, f, all) = (self.k(n)? & (w as u64 - 1), self.known(x)?, Fact::top(t));
+                let (holds, k) = match cc {
+                    Cc::Slt | Cc::Sgt => (f.smin >= all.smin >> n && f.smax <= all.smax >> n, sext(k, w) as i128),
+                    _ => (f.umax <= m >> n, k as i128),
+                };
+                if !holds || cc == Cc::Ult && k == 0 {
+                    return None;
+                }
+                let k = if matches!(cc, Cc::Slt | Cc::Ult) { ((k - 1) >> n) + 1 } else { k >> n };
+                Some(self.cmp_k(cc, x, k as u64 & m))
+            }
             Inst::Bin(LShr, x, n) if self.k(n).is_some() && self.single(a) => {
                 let n = self.k(n)? & (w as u64 - 1);
                 if k > m >> n {
@@ -1806,6 +1840,9 @@ impl Simplifier<'_> {
                 return Some(self.select(c, a, y));
             }
         }
+        if let Some(v) = self.chosen_twice(c, a, b) {
+            return Some(v);
+        }
         let (ka, kb) = (self.k(a), self.k(b));
         if let Inst::Cmp(cc @ (Cc::Eq | Cc::Ne), x, k) = self.def(c) {
             let (when_equal, otherwise) = if cc == Cc::Eq { (ka, b) } else { (kb, a) };
@@ -1890,6 +1927,22 @@ impl Simplifier<'_> {
             Inst::Bin(FMax, k, v) if a == x && v == y && within(k, x) => Some(self.bin(FMin, a, b)),
             _ => None,
         }
+    }
+
+    fn chosen_twice(&mut self, c: Value, a: Value, b: Value) -> Option<Value> {
+        let Inst::Cmp(_, x, y) = self.def(c) else { return None };
+        for (inner, outer, taken) in [(b, a, false), (a, b, true)] {
+            let Inst::Select(d, p, q) = self.def(inner) else { continue };
+            if p != outer && q != outer || !matches!(self.def(d), Inst::Cmp(_, z, w) if (z, w) == (x, y) || (w, z) == (x, y)) {
+                continue;
+            }
+            let c = if taken { c } else { self.un(UnOp::Not, c) };
+            let (d, other) = if q == outer { (d, p) } else { (self.un(UnOp::Not, d), q) };
+            if let Some(both) = self.join_compares(c, d, true) {
+                return Some(self.select(both, other, outer));
+            }
+        }
+        None
     }
 
     fn changed_where(&mut self, c: Value, a: Value, b: Value, ty: Type) -> Option<Value> {

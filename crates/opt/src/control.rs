@@ -436,12 +436,13 @@ impl Threader<'_> {
                     Known::Const(k) => Some(k),
                     Known::Nothing => None,
                 };
-                if let Some(k) = evaluate(self.f, &self.f.insts[i].op, get) {
+                let op = self.f.insts[i].op;
+                if let Some(k) = evaluate(self.f, &op, get) {
                     return Known::Const(k);
                 }
-                if let Inst::Cmp(cc, x, y) = self.f.insts[i].op
+                if let Inst::Cmp(cc, x, y) = op
                     && let (Some(x), Some(y)) = (self.arrives(x, b, args), self.arrives(y, b, args))
-                    && let Some(holds) = self.holds((cc, x, y), p, b, JOINS_BACK)
+                    && let Some(holds) = ordered_by_parts(self.f, cc, x, y).or_else(|| self.holds((cc, x, y), p, b, JOINS_BACK))
                 {
                     return Known::Const(holds as u64);
                 }
@@ -586,6 +587,15 @@ pub fn evaluate(f: &Function, op: &Inst, k: impl Fn(Value) -> Option<u64>) -> Op
         Inst::Select(c, a, b) if ty(c) == Type::B1 => {
             if k(c)? & 1 != 0 { k(a) } else { k(b) }
         }
+        _ => None,
+    }
+}
+
+pub fn ordered_by_parts(f: &Function, cc: Cc, x: Value, y: Value) -> Option<bool> {
+    let below = |x: Value, y: Value| matches!(f.def_inst(x), Some(Inst::Bin(BinOp::And, p, q)) if p == y || q == y) || matches!(f.def_inst(y), Some(Inst::Bin(BinOp::Or, p, q)) if p == x || q == x);
+    match cc {
+        Cc::Ule | Cc::Ugt if below(x, y) => Some(cc == Cc::Ule),
+        Cc::Uge | Cc::Ult if below(y, x) => Some(cc == Cc::Uge),
         _ => None,
     }
 }
@@ -843,6 +853,18 @@ fn counts_without_branch(f: &mut Function, cfg: &Cfg, b: Block) -> Option<Block>
     None
 }
 
+fn rest_is_chosen(f: &Function, arms: &[Block], pairs: impl Iterator<Item = (Value, Value)>) -> bool {
+    let chosen = |v: Value| arms.iter().any(|a| f.blocks[*a].insts.iter().any(|i| f.insts[*i].first == v && matches!(f.insts[*i].op, Inst::Select(..))));
+    let counted = |v: Value, from: Value| matches!(f.def_inst(v), Some(Inst::Bin(BinOp::Add, x, k)) if x == from && f.as_iconst(k).is_some());
+    let (mut ways, mut counts) = (0, true);
+    for (p, q) in pairs {
+        let here = chosen(p) || chosen(q);
+        ways += here as usize;
+        counts &= here || counted(p, q) || counted(q, p);
+    }
+    ways >= MAX_SELECTS && counts
+}
+
 const MAX_SPECULATED: u32 = 3;
 const MAX_SELECTS: usize = 2;
 
@@ -1043,6 +1065,7 @@ fn if_convert(body: &mut Body, last: bool) -> Change {
         body.invalidate(Change::Cfg);
     }
     let cfg = body.cfg();
+    let width = body.cpu().dispatch as u32;
     let f = &mut body.f;
     let mut changed = hoist_common(f, &cfg) | joined;
     let mut consumed = BitSet::new(f.blocks.len());
@@ -1115,6 +1138,9 @@ fn if_convert(body: &mut Body, last: bool) -> Change {
             } else {
                 cost <= MAX_SPECULATED && differing.len() <= MAX_SELECTS && cost + differing.len() as u32 <= MAX_SPECULATED + 1
             };
+            let work = cost + differing.len() as u32;
+            let fits = last && hint == Hint::None && !f.blocks[b].cold && !float && differing.len() == MAX_SELECTS + 1 && work <= width;
+            let allowed = allowed || fits && rest_is_chosen(f, &arms, differing.iter().map(|k| (f.vals[x.args][*k], f.vals[y.args][*k])));
             if !allowed && !(cost == 0 && differing.is_empty() && conditions.is_empty()) || float && differing.len() + cost as usize > 1 {
                 break;
             }

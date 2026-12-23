@@ -43,3 +43,67 @@ fn a_count_that_is_not_the_only_difference_keeps_its_branch() {
     optimize_with(&mut m, &Opts { verify: true, ..Opts::default() }, &[IF_CONVERT_LATE]);
     assert!(m.to_string().contains("br "), "{m}");
 }
+
+#[test]
+fn a_ladder_of_which_the_rest_is_chosen_loses_its_last_branch() {
+    let text = "func @f(v0: ptr, v1: ptr, v2: i64) -> i64 {
+b0:
+ v3 = iconst.i64 0
+ v30 = cmp.eq v2, v3
+ br v30, b7(v3), b1(v3, v3, v3)
+b1(v4: i64, v5: i64, v6: i64):
+ v7 = addr v0 + v4 * 4 + 0
+ v8 = addr v1 + v5 * 4 + 0
+ v9 = load.i32 v7 + 0 align 2
+ v10 = load.i32 v8 + 0 align 2
+ v11 = iconst.i64 1
+ v12 = cmp.eq v9, v10
+ v13 = add v4, v11
+ v14 = add v5, v11
+ br v12, b2, b3
+b2:
+ v15 = add v6, v11
+ jump b6(v13, v14, v15)
+b3:
+ v16 = cmp.slt v9, v10
+ br v16, b4, b5
+b4:
+ jump b6(v13, v5, v6)
+b5:
+ jump b6(v4, v14, v6)
+b6(v19: i64, v20: i64, v21: i64):
+ v22 = cmp.ult v19, v2
+ v23 = cmp.ult v20, v2
+ v24 = and v22, v23
+ br v24, b1(v19, v20, v21), b7(v21)
+b7(v25: i64):
+ ret v25
+}";
+    let m = parse_module(text).unwrap();
+    verify::module(&m).unwrap();
+    let branches = |cpu: &str| {
+        let mut after = m.clone();
+        optimize_with(&mut after, &Opts { verify: true, cpu: dream_cpu::Cpu::named(cpu).unwrap(), ..Opts::default() }, &[IF_CONVERT_LATE]);
+        let f = after.find("f").unwrap();
+        let mut r = dream_interp::rng::Rng::new(7);
+        for _ in 0..200 {
+            let mut sorted = || {
+                let mut v: Vec<i32> = (0..9).map(|_| r.below(20) as i32).collect();
+                v.sort();
+                v
+            };
+            let (a, b) = (sorted(), sorted());
+            let run = |m| {
+                let mut machine = Machine::new(m);
+                let bytes = |v: &[i32]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
+                let (p, q) = (machine.buffer(&bytes(&a), 4).ok().unwrap(), machine.buffer(&bytes(&b), 4).ok().unwrap());
+                machine.call(f, &[p, q, Val::i64(9)])
+            };
+            let (Outcome::Returned(x), Outcome::Returned(y)) = (run(&m), run(&after)) else { panic!("{after}") };
+            assert_eq!(x, y, "{a:?} {b:?}\n{after}");
+        }
+        after.to_string().matches("br ").count()
+    };
+    assert_eq!(branches("apple-m1"), 2);
+    assert_eq!(branches("x86-64-v3"), 3);
+}
