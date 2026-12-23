@@ -220,6 +220,24 @@ fn rows_of_three_are_loaded_apart() {
 }
 
 #[test]
+fn a_place_beside_an_index_is_one_access() {
+    let turn = |first: &str, second: &str| {
+        let text = format!(
+            "func @main(v0: ptr, v1: i64, v2: i64) {{\nb0:\n  jump b1(v1)\nb1(v3: i64):\n  v4 = addr v0 + v3 * 8\n  v5 = load.i64 v4 + -8\n  v6 = mul v5, v5\n  {first}\n  {second}\n  v7 = mul v3, v3\n  v8 = cmp.ult v7, v2\n  br v8, b1(v7), b2\nb2:\n  ret\n}}\n"
+        );
+        names("apple-m1", &text)
+    };
+    let in_the_loop = |all: &[String]| {
+        let start = all.iter().position(|l| l.starts_with("ldr ") || l.starts_with("add ") && l.ends_with("lsl #3") || l.starts_with("ldur ")).unwrap();
+        all[start..].iter().take_while(|l| !l.starts_with("b.")).map(|l| l.split(' ').next().unwrap().to_string()).collect::<Vec<_>>()
+    };
+    let same = turn("store v6, v4 + -8", "store v5, v4 + -8");
+    assert_eq!(in_the_loop(&same).iter().filter(|n| *n == "add").count(), 0, "{same:#?}");
+    let other = turn("store v6, v4 + -8", "store v5, v4 + 8");
+    assert_eq!(in_the_loop(&other).iter().filter(|n| *n == "add").count(), 1, "{other:#?}");
+}
+
+#[test]
 fn a_counter_that_only_finds_places_runs_to_zero() {
     let all = names(
         "apple-m1",
