@@ -1,6 +1,5 @@
 use std::fmt::Write;
 use std::fs::File;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
@@ -377,18 +376,15 @@ impl Compiler {
         }
         let mut command = Command::new(&self.path);
         command.args(["build", "-j1", "--no-cache", "-o"]).arg(directory.join("program")).arg(directory.join("main.dream")).stdout(Stdio::null()).stderr(File::create(directory.join("log")).unwrap());
-        let mut counter = instructions::counter();
-        let status = command.status().unwrap();
+        let (status, instructions) = instructions::counted(|| command.status().unwrap());
         if !status.success() {
             let log = std::fs::read_to_string(directory.join("log")).unwrap();
             return Err(log.lines().take(12).collect::<Vec<_>>().join("\n"));
         }
-        let mut value = [0; 8];
-        counter.as_mut().map_or(Ok(()), |c| c.read_exact(&mut value)).unwrap();
         if !self.keep {
             let _ = std::fs::remove_dir_all(&directory);
         }
-        Ok(Cost { instructions: u64::from_le_bytes(value), bytes })
+        Ok(Cost { instructions: instructions.unwrap_or(0), bytes })
     }
 }
 

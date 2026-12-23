@@ -1,11 +1,10 @@
 use std::fmt::Write;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 #[path = "common/instructions.rs"]
 mod instructions;
-use instructions::counter;
+use instructions::counted;
 
 struct Budget {
     name: &'static str,
@@ -102,12 +101,8 @@ fn build(name: &str) -> Spent {
     let passes = String::from_utf8(listed.stderr).unwrap();
     assert!(listed.status.success(), "{name} does not compile\n{passes}");
     let visits = passes.lines().filter_map(|l| l.split_whitespace().nth(5)?.parse::<u64>().ok()).sum();
-    let instructions = counter().map(|mut count| {
-        assert!(compiler().output().unwrap().status.success());
-        let mut value = [0; 8];
-        count.read_exact(&mut value).unwrap();
-        u64::from_le_bytes(value)
-    });
+    let (done, instructions) = counted(|| compiler().output().unwrap());
+    assert!(done.status.success());
     Spent { visits, size: std::fs::metadata(&program).unwrap().len(), instructions, passes }
 }
 
