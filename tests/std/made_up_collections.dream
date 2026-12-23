@@ -1,0 +1,247 @@
+use std.btree.{BTree, SortedSet}
+use std.collections.{Bits, Deque, MinHeap, Slab}
+use std.map.{Map, Set}
+use std.mem.swap
+
+@derive(Clone, Debug, Sample)
+enum Step {
+    Put(u8, u16)
+    Take(u8)
+    Look(u8)
+    First
+    Last
+    Next(u8)
+    Clear
+}
+
+@derive(Clone, Debug, Sample)
+enum End {
+    Front(u16)
+    Back(u16)
+    PopFront
+    PopBack
+    At(u8)
+    Clear
+    Extend(Vec<u16>)
+}
+
+test "a map is a table"(steps: [Step]) {
+    var map: Map<u8, u16> = Map.new()
+    var tree: BTree<u8, u16> = BTree.new()
+    let no: Option<u16> = None
+    var table = [no; 256]
+    for step in steps {
+        match step {
+            Put(k, v) => {
+                let old = table[k as usize]
+                expect map.insert(k, v) == old && tree.insert(k, v) == old
+                table[k as usize] = Some(v)
+            }
+            Take(k) => {
+                let old = table[k as usize]
+                expect map.remove(k) == old && tree.remove(k) == old
+                table[k as usize] = None
+            }
+            Look(k) => {
+                let old = table[k as usize]
+                expect map.get(k) == old && tree.get(k) == old
+                expect map.contains(k) == (old is Some(_)) && tree.contains(k) == (old is Some(_))
+            }
+            Next(k) => {
+                var wanted: Option<u8> = None
+                for i in k as usize..256 {
+                    if table[i] is Some(_) { wanted = Some(i as u8); break }
+                }
+                var got: Option<u8> = None
+                for (key, _) in tree.from(k) { got = Some(key); break }
+                expect got == wanted
+            }
+            First => {
+                var wanted: Option<u8> = None
+                for i in 0..256usize { if table[i] is Some(_) { wanted = Some(i as u8); break } }
+                let got = tree.pop_first()
+                if got is Some((k, v)) {
+                    expect wanted == Some(k) && map.remove(k) == Some(v)
+                    table[k as usize] = None
+                } else {
+                    expect wanted == None
+                }
+            }
+            Last => {
+                var wanted: Option<u8> = None
+                for i in 0..256usize { if table[i] is Some(_) { wanted = Some(i as u8) } }
+                let got = tree.pop_last()
+                if got is Some((k, v)) {
+                    expect wanted == Some(k) && map.remove(k) == Some(v)
+                    table[k as usize] = None
+                } else {
+                    expect wanted == None
+                }
+            }
+            Clear => {
+                map.clear()
+                tree.clear()
+                table = [None; 256]
+            }
+        }
+        var count = 0usize
+        for i in 0..256usize { if table[i] is Some(_) { count += 1 } }
+        expect map.len == count && tree.len == count
+    }
+    var last = -1i64
+    for (k, v) in tree.iter() {
+        expect k as i64 > last && table[k as usize] == Some(v)
+        last = k as i64
+    }
+    for (k, v) in map.iter() { expect table[k as usize] == Some(v) }
+}
+
+test "a deque is a list"(steps: [End]) {
+    var deque: Deque<u16> = Deque.new()
+    var list: Vec<u16> = []
+    for step in steps {
+        match step {
+            Front(v) => { deque.push_front(v); list.insert(0, v) }
+            Back(v) => { deque.push_back(v); list.push(v) }
+            PopFront => {
+                let wanted = if list.len > 0 { Some(list.remove(0)) } else { None }
+                expect deque.pop_front() == wanted
+            }
+            PopBack => { expect deque.pop_back() == list.pop() }
+            At(i) => {
+                if i as usize < list.len {
+                    expect deque.at(i as usize) == Some(list[i as usize])
+                } else {
+                    expect deque.at(i as usize) == None
+                }
+            }
+            Clear => { deque.clear(); list.clear() }
+            Extend(more) => { for m in more { deque.push_back(m); list.push(m) } }
+        }
+        expect deque.len == list.len
+        let (a, b) = deque.as_slices()
+        expect a.len + b.len == list.len
+        expect a == list[..a.len] && b == list[a.len..]
+    }
+}
+
+test "a heap sorts"(items: [i16]) {
+    var heap: MinHeap<i16> = MinHeap.new()
+    for x in items { heap.push(x) }
+    var all = items.to_vec()
+    all.sort()
+    var i = 0usize
+    while heap.pop() is Some(x) {
+        expect x == all[i]
+        i += 1
+    }
+    expect i == all.len
+    let made = MinHeap.from_vec(items.to_vec())
+    expect made.into_sorted() == all
+}
+
+test "sorting pairs"(items: [(u8, u32)]) {
+    var stable = items.to_vec()
+    stable.sort_by_key(|x| x.0)
+    for i in 1..stable.len { expect stable[i - 1].0 <= stable[i].0 }
+    var all = items.to_vec()
+    all.sort()
+    for i in 1..all.len { expect all[i - 1] <= all[i] }
+    expect all.len == items.len
+    for x in items {
+        expect all.binary_search(x) is Some(_)
+    }
+}
+
+test "sorting"(items: [(u8, u16)], limit: u8) {
+    let texts = items.iter().map(|p| ("{p.0}".to_string(), p.1)).collect()
+    var a = texts.clone()
+    a.sort_by_key(|p| p.0.clone())
+    for i in 1..a.len.max(1) { expect a[i - 1].0 <= a[i].0 }
+    var want: Vec<(String, u16)> = []
+    for t in texts {
+        var at = want.len;
+        while at > 0 && want[at - 1].0 > t.0 { at -= 1 };
+        want.insert(at, (t.0.to_string(), t.1))
+    }
+    expect a == want
+    var b = items.iter().map(|p| p.1).collect()
+    let plain = b.clone()
+    b.sort_unstable()
+    expect b.is_sorted()
+    var c = plain.clone()
+    c.sort()
+    expect b == c
+    if c.len > 0 {
+        let k = limit as usize % c.len
+        var d = plain.clone()
+        d.select(k)
+        expect d[k] == c[k]
+        for i in 0..k { expect d[i] <= d[k] }
+        for i in k..d.len { expect d[i] >= d[k] }
+        let cut = d.partition(|x| x < c[k])
+        for i in 0..d.len { expect (d[i] < c[k]) == (i < cut) }
+        expect c[c.binary_search(c[k]).unwrap()] == c[k]
+        expect c.lower_bound(|x| x < c[k]) == cut
+    }
+}
+
+@derive(Clone, Debug, Sample)
+enum Op { Put(u8), Take(u8), Join, Common, Less, Clear, Swap }
+
+test "sets of bits"(ops: [Op], count: u8)
+    requires count > 0
+{
+    let n = (count as usize).next_multiple_of(64)
+    var (a, b) = (Bits.new(n), Bits.new(n))
+    var (x, y) = ([false; 256], [false; 256])
+    for op in ops {
+        match op {
+            Put(i) => { let i = i as usize % n; a.insert(i); x[i] = true }
+            Take(i) => { let i = i as usize % n; a.remove(i); x[i] = false }
+            Join => {
+                var grew = false;
+                for i in 0..n { grew |= y[i] && !x[i]; x[i] |= y[i] };
+                expect a.unite(b) == grew
+            }
+            Common => { a.intersect(b); for i in 0..n { x[i] = x[i] && y[i] } }
+            Less => { a.subtract(b); for i in 0..n { x[i] = x[i] && !y[i] } }
+            Clear => { a.clear(); x = [false; 256] }
+            Swap => { swap(mut a, mut b); swap(mut x, mut y) }
+        }
+    }
+    var total = 0usize
+    var first: Option<usize> = None
+    var all = true
+    for i in 0..n {
+        expect a.has(i) == x[i];
+        total += x[i] as usize;
+        if !x[i] && first == None { first = Some(i) };
+        all = all && (x[i] || !y[i])
+    }
+    expect a.count() == total &&
+        a.is_empty() == (total == 0) &&
+        a.first_absent() == first &&
+        a.contains_all(b) == all
+    var at = 0usize
+    for i in a.iter() { while at < i { expect !x[at]; at += 1 }; expect x[i]; at = i + 1 }
+}
+
+test "slabs"(ops: [(bool, u8)]) {
+    var s: Slab<String> = Slab.new()
+    var known: Vec<(u32, String)> = []
+    for (add, k) in ops {
+        if add || known.is_empty {
+            let id = s.insert("{k}");
+            for p in known { expect p.0 != id };
+            known.push((id, "{k}"))
+        } else {
+            let (id, text) = known.swap_remove(k as usize % known.len);
+            expect s.remove(id) == Some(move text);
+            expect !s.contains(id) && s.remove(id) is None
+        }
+    }
+    var n = 0usize
+    for (id, v) in s.iter() { n += 1; expect known.iter().any(|p| p.0 == id && p.1 == v) }
+    expect n == known.len
+}

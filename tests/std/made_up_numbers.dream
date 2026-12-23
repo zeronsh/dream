@@ -1,0 +1,200 @@
+use std.big.{Integer, Natural}
+use std.wide.Wide
+
+fn made(limbs: [u64]) -> Natural
+    needs Alloc
+{
+    Natural.from_limbs(limbs.to_vec())
+}
+
+test "divide"(a: [u64], b: [u64])
+    requires a.len < 40 && b.len < 24
+{
+    let (x, y) = (made(a), made(b))
+    if y.is_zero() { return }
+    let (q, r) = x.divide(y)
+    expect r < y && q * y + r == x
+    expect x / y == q && x % y == r
+    expect y.divides(x) == r.is_zero()
+}
+
+test "sums and products"(a: [u64], b: [u64], c: [u64])
+    requires a.len < 40 && b.len < 40 && c.len < 12
+{
+    let (x, y, z) = (made(a), made(b), made(c))
+    expect (x + y) * z == x * z + y * z
+    expect x + y - y == x
+    expect x.distance(y) == y.distance(x)
+    expect x.square() == x * x
+    let s = x + y
+    let d = if x > y { x - y } else { y - x }
+    expect x.checked_sub(y) == (if x >= y { Some(d.clone()) } else { None })
+    expect s.square() == d.square() + x * y * 4u64
+    expect (x ^ y) + (x & y) * 2u64 == x + y
+    expect (x | y) + (x & y) == x + y
+}
+
+test "shifts"(a: [u64], n: u32)
+    requires a.len < 20 && n < 700
+{
+    let x = made(a)
+    expect (x << n) >> n == x
+    expect x << n == x * Natural.power_of_two(n as usize)
+    expect x >> n == x / Natural.power_of_two(n as usize)
+    if !x.is_zero() {
+        expect (x << n).bit_length() == x.bit_length() + n as usize
+        expect (x << n).trailing_zeros() == x.trailing_zeros() + n as usize
+    }
+}
+
+test "text"(a: [u64], base: u32)
+    requires a.len < 60 && base >= 2 && base <= 36
+{
+    let x = made(a)
+    expect Natural.parse(x.to_text(base), base) == Some(x.clone())
+    expect Natural.from_bytes(x.to_bytes()) == x
+    expect Natural.from_bytes_big_endian(x.to_bytes_big_endian()) == x
+}
+
+test "read any number"(text: str, base: u32)
+    requires base >= 2 && base <= 36 && text.len < 300
+{
+    if Natural.parse(text, base) is Some(x) {
+        let again = x.to_text(base)
+        expect Natural.parse(again, base) == Some(x.clone())
+        expect again.len <= text.len
+    }
+    if Integer.parse(text, base) is Some(x) {
+        expect Integer.parse(x.to_text(base), base) == Some(x.clone())
+    }
+}
+
+test "roots"(a: [u64], degree: u32)
+    requires a.len < 14 && degree >= 1 && degree < 9
+{
+    let x = made(a)
+    let r = x.root(degree)
+    expect r.pow(degree as u64) <= x && (r + 1u64).pow(degree as u64) > x
+    let s = x.sqrt()
+    expect s.square() <= x && (s + 1u64).square() > x
+    expect x.square().is_square()
+    if s.square() != x { expect !x.is_square() }
+}
+
+test "common factors"(a: [u64], b: [u64], c: [u64])
+    requires a.len < 12 && b.len < 12 && c.len < 6
+{
+    let (x, y, z) = (made(a), made(b), made(c))
+    let g = x.gcd(y)
+    if z.is_zero() { return }
+    expect (x * z).gcd(y * z) == g * z
+    if g.is_zero() { return }
+    expect g.divides(x) && g.divides(y)
+    let (h, p, q) = x.gcd_with_factors(y)
+    expect h == g &&
+        p * Integer.from(x.clone()) + q * Integer.from(y.clone()) == Integer.from(g.clone())
+}
+
+test "floats"(a: [u64], bits: u64)
+    requires a.len < 16
+{
+    let x = made(a)
+    let f = x.to_f64()
+    if f.is_finite() {
+        let back = Natural.from_f64(f).unwrap()
+        expect back.to_f64() == f
+        expect back.distance(x).bit_length() + 53 <= x.bit_length().max(53) + 0
+    }
+    let g = f64.from_bits(bits)
+    if Integer.from_f64(g) is Some(n) { expect n.to_f64() == g.trunc() }
+}
+
+test "integers"(a: i64, b: i64, c: [u64], minus: bool)
+    requires c.len < 8
+{
+    let (x, y) = (Integer.of(a), Integer.of(b))
+    let z = Integer.new(minus, made(c))
+    expect (x + z) - z == x && (x - z) + z == x
+    expect x * y == y * x && (x * y) * z == x * (y * z)
+    expect x.to_i64() == Some(a)
+    expect (x < y) == (a < b)
+    if !z.is_zero() {
+        let (q, r) = y.divide(z)
+        expect q * z + r == y
+        let (f, m) = (x * y).divide_floor(z)
+        expect f * z + m == x * y && (m.is_zero() || m.is_negative() == z.is_negative())
+    }
+}
+
+test "wide numbers are numbers"(a: [u64; 4], b: [u64; 4], c: [u64; 4], n: u32) {
+    let (x, y, m) = (Wide.from_limbs(a), Wide.from_limbs(b), Wide.from_limbs(c))
+    let (p, q, r) = (x.to_natural(), y.to_natural(), m.to_natural())
+    let (high, low) = (x.mul_full(y).1, x.mul_full(y).0)
+    expect (high.to_natural() << 256) + low.to_natural() == p * q
+    expect x.checked_add(y).map(|s| s.to_natural()) ==
+        (if (p + q).bit_length() <= 256 { Some(p + q) } else { None })
+    expect x.checked_sub(y).map(|s| s.to_natural()) == p.checked_sub(q)
+    if !y.is_zero() {
+        let (d, e) = x.divide(y)
+        expect d.to_natural() == p / q && e.to_natural() == p % q
+    }
+    if !m.is_zero() { expect x.times_modulo(y, m).to_natural() == p * q % r }
+    expect Wide<4>.parse(x.to_text(10), 10) == Some(x)
+}
+
+test "floats go through text"(bits: u64) {
+    let x = f64.from_bits(bits)
+    let text = "{x}"
+    let y = text.to_f64()
+    expect y is Some(y) && (y.to_bits() == bits || x.is_nan() && y.is_nan())
+    let z = "{x.scientific(17)}".to_f64()
+    expect z is Some(z) && (z.to_bits() == bits || x.is_nan() && z.is_nan())
+}
+
+test "small floats go through text"(bits: u32) {
+    let x = f32.from_bits(bits)
+    let y = "{x}".to_f32()
+    expect y is Some(y) && (y.to_bits() == bits || x.is_nan() && y.is_nan())
+}
+
+test "read any float"(text: str) {
+    let x = text.to_f64()
+    if x is Some(x) {
+        let y = "{x}".to_f64() else { panic("not read") }
+        expect y.to_bits() == x.to_bits() || x.is_nan()
+        let _ = "{x.with_decimals(3)} {x.scientific(5)}"
+    }
+    let _ = text.to_f32()
+    let _ = text.bytes().first_f64()
+}
+
+test "decimals"(bits: u64, count: u8) {
+    let x = f64.from_bits(bits)
+    let text = "{x.with_decimals(count as usize)}"
+    if !x.is_nan() && x.abs() < 1.0e300 {
+        let y = text.to_f64() else { panic("not read: {text}") }
+        if count > 20 && x.abs() > 1.0 { expect y == x }
+    }
+}
+
+test "whole numbers"(text: str, radix: u32)
+    requires radix >= 2 && radix <= 36
+{
+    let _ = text.to_int<i64>(radix)
+    if text.to_int<i8>(radix) is Some(a) { expect text.to_int<i64>(radix) == Some(a as i64) }
+    if text.to_int<u32>(radix) is Some(a) { expect text.to_int<u64>(radix) == Some(a as u64) }
+    if text.to_i64() is Some(a) {
+        expect "{a}".to_i64() == Some(a) && text.to_int<i64>(10) == Some(a)
+    }
+    if text.to_u8() is Some(a) { expect text.to_u64() == Some(a as u64) }
+    if text.to_i8() is Some(a) { expect text.to_i64() == Some(a as i64) }
+    expect (text.to_u64() is Some(_)) == (text.to_int<u64>(10) is Some(_))
+    let _ = text.bytes().first_int<i16>()
+}
+
+test "forms of numbers"(a: i64, b: u64) {
+    expect "{a}".to_i64() == Some(a) && "{b}".to_u64() == Some(b)
+    expect "{b:x}".to_int<u64>(16) == Some(b)
+    expect "{b:b}".to_int<u64>(2) == Some(b)
+    expect "{a:>30}".trim() == "{a}"
+}
