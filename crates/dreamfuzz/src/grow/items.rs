@@ -114,7 +114,7 @@ impl Grow {
 
     fn param(&mut self, ty: &Ty, mode: Mode) -> ParamDef {
         let l = self.declare(ty, if mode == Mode::Mut { Bind::Var } else { Bind::View }, vec![]);
-        self.f.locals[l].owned = mode == Mode::Move || self.p.copies(ty);
+        self.f.locals[l].owned = mode == Mode::Move || mode != Mode::Mut && self.p.copies(ty);
         ParamDef { local: l, mode, ty: ty.clone() }
     }
 
