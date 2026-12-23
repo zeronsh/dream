@@ -14,9 +14,9 @@ impl<'a> Fcx<'a> {
         self.run_deferred();
         self.forget_dropped();
         self.settle();
-        for (t, span) in std::mem::take(&mut self.counted) {
+        for (t, span, what) in std::mem::take(&mut self.counted) {
             let t = self.s.infer.shallow(t);
-            self.counts(t, span);
+            self.counts(t, span, what);
         }
         self.report_open();
         self.zonk_body();
@@ -361,6 +361,7 @@ impl<'a> Fcx<'a> {
                 k => k,
             };
             self.body.exprs[id] = Expr { kind, ty, span: x.span };
+            self.check_settled(kind, x.span);
         }
         for i in 0..self.body.locals.len() {
             let l = LocalId(i as u32);

@@ -1,4 +1,5 @@
 use super::exhaust::{Coverer, Gap};
+use super::expr::MEASURE;
 use super::select::Sel;
 use super::*;
 use dream_ast::{ExprKind as E, StmtKind as S};
@@ -462,9 +463,10 @@ impl<'a> Fcx<'a> {
                     let measure = self.in_spec(false, |f| f.expr(e, NO));
                     self.settle();
                     let t = self.shallow_ty(measure);
-                    if !(t.is_int() || self.is_generic_int(t) || t == Ty::ERROR || matches!(self.s.infer.kind(t), Some(Kind::Int | Kind::Any))) {
-                        self.diags.push(Diag::error("E0200", self.body.exprs[measure].span, format!("what `decreases` must be an integer, found {}", self.quoted(t))));
-                        continue;
+                    let span = self.body.exprs[measure].span;
+                    match self.s.infer.kind(t) {
+                        Some(Kind::Int | Kind::Any) => self.counted.push((t, span, MEASURE)),
+                        _ => self.counts(t, span, MEASURE),
                     }
                     dec.push(measure);
                 }

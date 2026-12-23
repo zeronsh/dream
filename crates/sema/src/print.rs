@@ -737,7 +737,7 @@ impl Printer<'_> {
         }
     }
 }
-fn binop(op: BinOp) -> &'static str {
+pub(crate) fn binop(op: BinOp) -> &'static str {
     use BinOp::*;
     match op {
         Add => "+",
@@ -758,7 +758,7 @@ fn binop(op: BinOp) -> &'static str {
         Ge => ">=",
     }
 }
-fn overflow(op: BinOp, ov: Overflow) -> &'static str {
+pub(crate) fn overflow(op: BinOp, ov: Overflow) -> &'static str {
     match (op, ov) {
         (BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Shl | BinOp::Shr, Overflow::Wrap) => "%",
         (BinOp::Add | BinOp::Sub, Overflow::Saturate) => "|",

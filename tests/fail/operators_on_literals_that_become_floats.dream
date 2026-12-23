@@ -1,0 +1,68 @@
+fn masked() -> f64 {
+    var y = 1
+    y &= 3
+    y
+}
+
+fn moved() -> f64 {
+    var y = 1
+    y <<= 3
+    y
+}
+
+fn moved_by() -> f64
+    needs Out
+{
+    let y = 1
+    let z = 5 >> y
+    Out.println("{z}")
+    y
+}
+
+fn inverted() -> f64 {
+    var y = 1
+    y = ~y
+    y
+}
+
+fn wrapped() -> f64 {
+    var y = 1
+    y +%= 3
+    y
+}
+
+fn limited() -> f32 {
+    let y = 1
+    y +| 3
+}
+
+fn mixed(all: bool) -> f64 {
+    let y = 1
+    let z = y ^ 3
+    if all { z } else { 0.5 }
+}
+
+fn negated() -> u32
+    needs Out
+{
+    let y = 1
+    let z = -y
+    Out.println("{z}")
+    y
+}
+
+fn counted() -> f64 {
+    var y = 3
+    while y > 0
+        decreases y
+    {
+        y -= 1
+    }
+    y
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{masked()} {moved()} {inverted()} {wrapped()} {limited()} {mixed(true)} {counted()}")
+}

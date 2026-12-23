@@ -145,7 +145,7 @@ pub struct Fcx<'a> {
     open_text: Vec<(ExprId, bool)>,
     yields: u32,
     deferred: Vec<expr::DeferredOp>,
-    counted: Vec<(Ty, Span)>,
+    counted: Vec<(Ty, Span, &'static str)>,
     given: Vec<(ExprId, Span)>,
     places: places::Places,
     repeated: Vec<ExprId>,

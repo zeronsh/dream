@@ -46,6 +46,9 @@ fn is_bitwise(op: BinOp) -> bool {
     matches!(op, BinOp::And | BinOp::Or | BinOp::Xor)
 }
 
+const RANGE: &str = "a range needs integers";
+pub(super) const MEASURE: &str = "what `decreases` must be an integer";
+
 impl<'a> Fcx<'a> {
     pub fn expr(&mut self, e: ast::ExprId, want: Ty) -> ExprId {
         let r = self.fallible(e, want);
@@ -445,7 +448,7 @@ impl<'a> Fcx<'a> {
                 if let TyKind::Int(i) = t.kind()
                     && !i.signed()
                 {
-                    self.diags.push(Diag::error("E0207", span, format!("an unsigned {} cannot be negated", self.quoted(t))).note("use `0 -% x` for the wrapping negation"));
+                    self.diags.push(self.negated(t, span));
                     return self.error(span);
                 }
                 (UnOp::Neg, Overflow::Trap)
@@ -474,11 +477,35 @@ impl<'a> Fcx<'a> {
                 {
                     return r;
                 }
-                self.diags.push(Diag::error("E0207", span, format!("`~` needs an integer, found {}", self.quoted(t))));
+                self.diags.push(self.inverted(t, span));
                 return self.error(span);
             }
         };
         self.push(ExprKind::Unary(op, ov, v), t, span)
+    }
+
+    fn negated(&self, t: Ty, span: Span) -> Diag {
+        Diag::error("E0207", span, format!("an unsigned {} cannot be negated", self.quoted(t))).note("use `0 -% x` for the wrapping negation")
+    }
+    fn inverted(&self, t: Ty, span: Span) -> Diag {
+        Diag::error("E0207", span, format!("`~` needs an integer, found {}", self.quoted(t)))
+    }
+    pub(super) fn check_settled(&mut self, kind: ExprKind, span: Span) {
+        let of = |v: ExprId| self.see_through(self.s.infer.zonk(self.body.exprs[v].ty));
+        let d = match kind {
+            ExprKind::Unary(UnOp::BitNot, _, v) if of(v).is_float() => self.inverted(of(v), span),
+            ExprKind::Unary(UnOp::Neg, _, v) if matches!(of(v).kind(), TyKind::Int(i) if !i.signed()) => self.negated(of(v), span),
+            ExprKind::Binary(op, ov, a, b) | ExprKind::AssignOp { op, ov, place: a, value: b } => {
+                let whole = is_shift(op) || is_bitwise(op) || matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul) && ov != Overflow::Trap;
+                if !whole || !of(a).is_float() && !of(b).is_float() {
+                    return;
+                }
+                let s = format!("{}{}", crate::print::binop(op), crate::print::overflow(op, ov));
+                Diag::error("E0207", span, format!("`{s}` cannot be applied to {} and {}", self.quoted(of(a)), self.quoted(of(b))))
+            }
+            _ => return,
+        };
+        self.diags.push(d);
     }
 
     pub fn binary(&mut self, op: ast::BinOp, l: ast::ExprId, r: ast::ExprId, want: Ty, span: Span) -> ExprId {
@@ -1096,14 +1123,14 @@ impl<'a> Fcx<'a> {
         let b = if b.is_some() { self.coerce(b, t2) } else { b };
         let t = self.s.infer.shallow(t2);
         match self.s.infer.kind(t) {
-            Some(Kind::Int) => self.counted.push((t, span)),
-            _ => self.counts(t, span),
+            Some(Kind::Int) => self.counted.push((t, span, RANGE)),
+            _ => self.counts(t, span, RANGE),
         }
         (a, b, t)
     }
-    pub(super) fn counts(&mut self, t: Ty, span: Span) {
-        if !(t.is_int() || self.is_generic_int(t) || t == Ty::CHAR || t == Ty::ERROR) {
-            self.diags.push(Diag::error("E0200", span, format!("a range needs integers, found {}", self.quoted(t))));
+    pub(super) fn counts(&mut self, t: Ty, span: Span, what: &str) {
+        if !(t.is_int() || self.is_generic_int(t) || t == Ty::CHAR && what == RANGE || t == Ty::ERROR || self.s.infer.kind(t).is_some()) {
+            self.diags.push(Diag::error("E0200", span, format!("{what}, found {}", self.quoted(t))));
         }
     }
     pub(super) fn is_generic_int(&self, t: Ty) -> bool {
