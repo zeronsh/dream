@@ -166,7 +166,8 @@ impl Check<'_> {
                 None if FORKS => place.save(state, false, try_out),
                 None => {
                     place.make_room();
-                    if let Ok(input) = process::put_aside(asked) {
+                    let is_free = place.reserve_next().is_some();
+                    if is_free && let Ok(input) = process::put_aside(asked) {
                         process::start_beside(REFRESH, state.outcome(), input);
                     }
                 }
