@@ -3,7 +3,7 @@
 use std.intrinsics.{addr_of, int_to_ptr, mul_wide, slice_from_raw, slice_ptr, thread_ptr}
 use std.rand.{Rand, Random}
 
-const TAPE_WORD: usize = 212
+const TAPE_WORD: usize = 216
 const KIND: u64 = 15
 const NUMBER: u64 = 1
 const SIGNED: u64 = 2
