@@ -260,6 +260,12 @@ fn other_std(s: &State) -> Option<String> {
     Some(format!("the standard library in {} is not the one this compiler was built with; a compiler and its library belong together: build the compiler again, or leave `DREAM_STD` out", std.display()))
 }
 
+pub fn why_nothing_is_written(panic: &str) -> Option<std::io::Error> {
+    let why = panic.strip_prefix("failed printing to std")?;
+    let code = why.rsplit_once("(os error ")?.1.strip_suffix(')')?;
+    Some(std::io::Error::from_raw_os_error(code.parse().ok()?))
+}
+
 pub fn internal_error(what: &str) {
     let told = other_std(&state()).unwrap_or("this is a bug in the compiler, not in your program".into());
     failure(&format!("internal compiler error: {what}\n\n{told}"));
