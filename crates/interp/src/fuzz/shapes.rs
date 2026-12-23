@@ -827,7 +827,7 @@ impl Gen<'_> {
     fn vector_shape(&mut self) {
         let ty = self.any_vector();
         let (s, lanes) = (ty.scalar(), ty.lanes());
-        let v = match self.r.below(16) {
+        let v = match self.r.below(18) {
             0 => {
                 let op = if s.is_float() { self.r.pick(&[BinOp::FAdd, BinOp::FSub, BinOp::FMul, BinOp::FDiv, BinOp::FMin, BinOp::FMax]) } else { self.r.pick(&BinOp::ALL[..25]) };
                 if op.is_div() {
@@ -951,6 +951,8 @@ impl Gen<'_> {
             }
             13 => return self.high_words(),
             14 => return self.thirds(),
+            15 => return self.whole_comparison(),
+            16 => return self.products_in_place(),
             _ => return self.lane_flags(),
         };
         self.keep(v);
@@ -971,6 +973,65 @@ impl Gen<'_> {
         let by = self.lanes_const(ty, |_| by);
         let op = self.r.pick(&[BinOp::LShr, BinOp::AShr, BinOp::Shl, BinOp::Rotl]);
         let v = self.bin(op, high, by);
+        self.keep(v);
+    }
+    fn whole_comparison(&mut self) {
+        let s = self.r.pick(&[Type::I8, Type::I16, Type::I32, Type::I64]);
+        let bytes = self.r.pick(if self.c.wide_vectors { &[16, 32, 64] } else { &[16, 32, 32] });
+        let ty = s.vec(bytes / s.bytes());
+        let x = self.operand(ty);
+        let mut x = if self.r.chance(30) {
+            let y = self.operand(ty);
+            self.bin(BinOp::And, x, y)
+        } else {
+            x
+        };
+        let mut y = if self.r.chance(45) { self.lanes_const(ty, |_| 0) } else { self.operand(ty) };
+        if self.r.chance(35) {
+            let (l, v) = (self.r.below(ty.lanes() as usize) as u8, self.operand(s));
+            y = self.raw(Inst::Insert(x, v, l));
+        }
+        if self.r.chance(60) {
+            let c = self.val(Type::B1);
+            if self.r.chance(50) { x = self.raw(Inst::Select(c, x, y)) } else { y = self.raw(Inst::Select(c, x, y)) }
+        }
+        let each = self.r.pick(&[Cc::Eq, Cc::Eq, Cc::Ne, Cc::Ne, Cc::Ult]);
+        let m = self.raw(Inst::Cmp(each, x, y));
+        let bits = self.raw(Inst::Un(UnOp::MoveMask, m));
+        let full = if ty.lanes() < 64 { (1 << ty.lanes()) - 1 } else { -1 };
+        let other = self.r.int(ty.lanes()) as i64;
+        let want = self.r.pick(&[0, 0, 0, full, full, full, full >> 1, other]);
+        let of = self.f.ty(bits);
+        let want = self.iconst(of, if of == Type::I32 { want as i32 as i64 } else { want });
+        let c = self.r.pick(&[Cc::Eq, Cc::Ne]);
+        let c = self.raw(Inst::Cmp(c, bits, want));
+        if self.r.chance(15) {
+            self.keep(bits);
+        }
+        let (a, b) = (self.operand(Type::I64), self.operand(Type::I64));
+        let v = self.raw(Inst::Select(c, a, b));
+        self.keep(v);
+    }
+    fn products_in_place(&mut self) {
+        let ty = Type::I64.vec(self.r.pick(if self.c.wide_vectors { &[2, 4, 8] } else { &[2, 4, 4] }));
+        let factor = |g: &mut Self| {
+            let x = g.operand(ty);
+            if g.r.chance(15) {
+                return x;
+            }
+            if g.r.chance(20) {
+                let low = g.lanes_const(ty, |_| u32::MAX as u64);
+                return g.bin(BinOp::And, x, low);
+            }
+            let up = if g.r.chance(75) { 32 } else { 24 + g.r.below(16) as u64 };
+            let down = if g.r.chance(85) { 32 } else { up };
+            let (up, down) = (g.lanes_const(ty, |_| up), g.lanes_const(ty, |_| down));
+            let x = g.bin(BinOp::Shl, x, up);
+            let op = if g.r.chance(80) { BinOp::AShr } else { BinOp::LShr };
+            g.bin(op, x, down)
+        };
+        let (x, y) = (factor(self), factor(self));
+        let v = self.bin(BinOp::Mul, x, y);
         self.keep(v);
     }
     fn thirds(&mut self) {
