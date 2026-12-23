@@ -256,6 +256,10 @@ impl<'p> Prover<'p> {
         for f in failures {
             if let Why::Raw(i) = f.obligation.why {
                 open[i as usize] = true;
+                #[cfg(test)]
+                if std::env::var_os("PROVE_OPEN").is_some() {
+                    println!("OPEN {} {}\n   {}", asked[i as usize].what, sh.p.path(def), self.ops.said(f.obligation.goal, 9));
+                }
             }
         }
         let mut sites: FxHashMap<_, usize> = FxHashMap::default();

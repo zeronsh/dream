@@ -2,6 +2,7 @@ use std.alloc.Alloc
 use std.intrinsics.{
     atomic_add, atomic_cas, atomic_load, atomic_store, int_to_ptr, ptr_set, watch_table
 }
+use std.memory.power_of_two
 use std.rt.{map_memory, report}
 
 const FARTHEST: usize = if usize.BITS == 64 { 1 << 47 } else { 1 << 31 }
@@ -214,6 +215,7 @@ fn owned(at: usize, size: usize) -> bool {
 @noinline
 fn alloc(size: usize, align: usize) -> ptr<u8>
     needs Alloc
+    requires power_of_two(align)
 {
     let p = Alloc.alloc(size + EDGE, align)
     let at = p.address()
@@ -231,6 +233,7 @@ fn alloc(size: usize, align: usize) -> ptr<u8>
 @noinline
 fn alloc_written(size: usize, align: usize) -> ptr<u8>
     needs Alloc
+    requires power_of_two(align)
 {
     let p = alloc(size, align)
     fill(p.address(), size)
@@ -241,6 +244,7 @@ fn alloc_written(size: usize, align: usize) -> ptr<u8>
 @noinline
 fn grow_written(p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8>
     needs Alloc
+    requires power_of_two(align)
 {
     let to = grow(p, old, new, align)
     fill(to.address(), new)
@@ -271,6 +275,7 @@ fn free(p: ptr<u8>, size: usize, align: usize)
 @noinline
 fn grow(p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8>
     needs Alloc
+    requires power_of_two(align)
 {
     let to = alloc(new, align)
     let (a, b) = (p.address(), to.address())

@@ -3,7 +3,7 @@ use std.intrinsics.{
     on_libc, on_macos, on_wasm, on_web, on_windows, ptr_set, publish, slice_ptr, switch_stack,
     syscall, thread_ptr
 }
-use std.memory.{aligned, mine, owned, ready}
+use std.memory.{aligned_to, mine, owned, ready}
 use std.room.Space
 use std.vdso.{core_here, read_clock}
 use std.wasi
@@ -373,7 +373,7 @@ pub fn close(fd: usize) -> isize {
 fn map(bytes: usize, protection: usize, here: usize, there: usize, fd: usize) -> isize
     ensures failed(result) ||
         protection != READ_WRITE ||
-        aligned<usize>(result as usize) &&
+        aligned_to(result as usize, 4096) &&
             result != 0 &&
             mine(int_to_ptr<u8>(result as usize), bytes) &&
             ready(int_to_ptr<u8>(result as usize), bytes)
@@ -398,7 +398,7 @@ pub fn failed(address: isize) -> bool {
 @inline
 pub fn map_private(bytes: usize) -> isize
     ensures failed(result) ||
-        aligned<usize>(result as usize) &&
+        aligned_to(result as usize, 4096) &&
             result != 0 &&
             mine(int_to_ptr<u8>(result as usize), bytes) &&
             ready(int_to_ptr<u8>(result as usize), bytes)
@@ -411,7 +411,7 @@ pub fn map_private(bytes: usize) -> isize
 @inline
 pub fn map_shared(bytes: usize) -> isize
     ensures failed(result) ||
-        aligned<usize>(result as usize) &&
+        aligned_to(result as usize, 4096) &&
             result != 0 &&
             mine(int_to_ptr<u8>(result as usize), bytes) &&
             ready(int_to_ptr<u8>(result as usize), bytes)
@@ -517,7 +517,7 @@ pub fn choose_pages(at: usize, bytes: usize, large: bool) {
 pub fn move_mapping(at: usize, old: usize, new: usize) -> isize
     requires mine(int_to_ptr<u8>(at), old)
     ensures failed(result) ||
-        aligned<usize>(result as usize) &&
+        aligned_to(result as usize, 4096) &&
             result != 0 &&
             mine(int_to_ptr<u8>(result as usize), new) &&
             ready(int_to_ptr<u8>(result as usize), new)
@@ -530,7 +530,7 @@ pub fn move_mapping(at: usize, old: usize, new: usize) -> isize
 fn move_by_copying(at: usize, old: usize, new: usize) -> isize
     requires mine(int_to_ptr<u8>(at), old)
     ensures failed(result) ||
-        aligned<usize>(result as usize) &&
+        aligned_to(result as usize, 4096) &&
             result != 0 &&
             mine(int_to_ptr<u8>(result as usize), new) &&
             ready(int_to_ptr<u8>(result as usize), new)

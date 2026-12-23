@@ -2475,12 +2475,10 @@ fn report(e: ptr<Engine>, code: i32, took: u64) {
     }
     if code == 0 { return }
     write_err("an order of the steps fails, the {runs + 1}. that was tried")
-    if e.peek().message_len > 0 {
+    let len = min(e.peek().message_len, 400)
+    if len > 0 {
         write_err(": ")
-        write_err(str_from_bytes(slice_from_raw(
-            addr_of(e.place().message).cast<u8>(),
-            e.peek().message_len
-        )))
+        write_err(str_from_bytes(slice_from_raw(addr_of(e.place().message).cast<u8>(), len)))
     }
     write_err("\n")
     show_steps(e)

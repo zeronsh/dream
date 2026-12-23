@@ -4,7 +4,7 @@ use std.intrinsics.{
     simd_mask, slice_from_raw, str_bytes, str_from_bytes, on_macos, on_wasm, on_web, on_windows,
     slice_ptr, thread_ptr, trap, watch_table
 }
-use std.memory.{aligned, mine, ready}
+use std.memory.{aligned_to, mine, ready}
 use std.room.Space
 use std.sys
 use std.traits.max
@@ -197,7 +197,7 @@ fn settled(at: isize, bytes: usize) -> usize {
 @lang("rt.map_memory")
 @internal
 pub fn map_memory(bytes: usize) -> usize
-    ensures aligned<usize>(result)
+    ensures aligned_to(result, 4096)
     ensures result != 0 && mine(int_to_ptr<u8>(result), bytes)
     ensures ready(int_to_ptr<u8>(result), bytes)
 {
@@ -206,7 +206,7 @@ pub fn map_memory(bytes: usize) -> usize
 
 @internal
 pub fn map_plain(bytes: usize) -> usize
-    ensures aligned<usize>(result)
+    ensures aligned_to(result, 4096)
     ensures result != 0 && mine(int_to_ptr<u8>(result), bytes)
     ensures ready(int_to_ptr<u8>(result), bytes)
 {
@@ -218,7 +218,7 @@ pub fn map_plain(bytes: usize) -> usize
 @internal
 pub fn remap_memory(at: usize, old: usize, new: usize) -> usize
     requires mine(int_to_ptr<u8>(at), old)
-    ensures aligned<usize>(result)
+    ensures aligned_to(result, 4096)
     ensures result != 0 && mine(int_to_ptr<u8>(result), new)
     ensures ready(int_to_ptr<u8>(result), new)
 {

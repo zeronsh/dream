@@ -29,6 +29,7 @@ pub enum State {
     Lent,
 }
 impl State {
+    const NAMED: [State; 4] = [State::Within, State::Inside, State::Ready, State::Owned];
     fn endures(self) -> bool {
         matches!(self, State::Lasting | State::Standing | State::Lent)
     }
@@ -129,8 +130,22 @@ pub struct Memory {
     carrying: FxHashMap<Ty, bool>,
     texts: FxHashMap<T, bool>,
     reaching: FxHashMap<Ty, bool>,
+    begun: FxHashMap<T, u32>,
+    parted: std::collections::BTreeSet<u32>,
+    assumed: FxHashMap<T, (u32, u32)>,
 }
 impl Memory {
+    pub fn parts_at(&mut self, node: u32) {
+        if self.on {
+            self.parted.insert(node);
+        }
+    }
+    fn surely(&self, known: T) -> T {
+        match self.assumed.get(&known) {
+            Some((from, to)) if self.parted.range(from..to).next().is_none() => Arena::TRUE,
+            _ => known,
+        }
+    }
     pub fn whose(&self) -> [FxHashSet<T>; 2] {
         [self.owned.clone(), self.held.clone()]
     }
@@ -147,10 +162,18 @@ impl Memory {
 
 impl Default for Memory {
     fn default() -> Memory {
-        Memory { on: false, now: Arena::TRUE, contents: Arena::TRUE, blind: false, earlier: Arena::TRUE, answers: FxHashMap::default(), work: 0, carried: vec![], shown_to: FxHashMap::default(), assuming: false, plain: false, at_once: ExprId::NONE, lending: false, through: false, by_parts: false, covering: false, written: false, only_bits: false, provided: Arena::TRUE, held: FxHashSet::default(), marks: vec![], mine: vec![], given: vec![], own_words: false, told: false, starts: false, repeats: false, lent: vec![], ranges: vec![], rooms: FxHashSet::default(), kin: FxHashMap::default(), sees: FxHashSet::default(), seen_first: FxHashMap::default(), loaded_from: FxHashMap::default(), looking: false, beside: vec![], gave: vec![], passes: false, owned: FxHashSet::default(), lies_at: FxHashMap::default(), carrying: FxHashMap::default(), reaching: FxHashMap::default(), texts: FxHashMap::default() }
+        Memory { on: false, now: Arena::TRUE, contents: Arena::TRUE, blind: false, earlier: Arena::TRUE, answers: FxHashMap::default(), work: 0, carried: vec![], shown_to: FxHashMap::default(), assuming: false, plain: false, at_once: ExprId::NONE, lending: false, through: false, by_parts: false, covering: false, written: false, only_bits: false, provided: Arena::TRUE, held: FxHashSet::default(), marks: vec![], mine: vec![], given: vec![], own_words: false, told: false, starts: false, repeats: false, lent: vec![], ranges: vec![], rooms: FxHashSet::default(), kin: FxHashMap::default(), sees: FxHashSet::default(), seen_first: FxHashMap::default(), loaded_from: FxHashMap::default(), looking: false, beside: vec![], gave: vec![], passes: false, owned: FxHashSet::default(), lies_at: FxHashMap::default(), carrying: FxHashMap::default(), reaching: FxHashMap::default(), texts: FxHashMap::default(), begun: FxHashMap::default(), parted: Default::default(), assumed: FxHashMap::default() }
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Use {
+    Harmless,
+    Shown,
+    Taken,
+    Changed,
+    Raw,
+}
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Loses {
     Nothing,
@@ -225,6 +248,50 @@ impl<'p> Shared<'p> {
     }
 }
 
+fn bound_in(b: &Body, p: PatId, out: &mut Vec<LocalId>) {
+    let mut open = vec![p];
+    while let Some(p) = open.pop() {
+        match b.pats[p].kind {
+            PatKind::Bind { local, sub } => {
+                out.push(local);
+                if !sub.is_none() {
+                    open.push(sub);
+                }
+            }
+            PatKind::Variant { fields, .. } | PatKind::Struct { fields } => open.extend(b.field_pats[fields].iter().map(|f| f.1)),
+            PatKind::Tuple(all) | PatKind::Or(all) | PatKind::IterSeq { items: all, .. } => open.extend(&b.pat_lists[all]),
+            PatKind::ErrorCase { pat, .. } => open.push(pat),
+            PatKind::Seq { before, rest, after, .. } => {
+                open.extend(b.pat_lists[before].iter().chain(&b.pat_lists[after]));
+                if !rest.is_none() {
+                    open.push(rest);
+                }
+            }
+            PatKind::Error | PatKind::Wild | PatKind::Lit(_) | PatKind::Range { .. } => {}
+        }
+    }
+}
+fn root_of(b: &Body, mut e: ExprId) -> Option<LocalId> {
+    loop {
+        match b.exprs[e].kind {
+            ExprKind::Field(x, _) | ExprKind::Index(x, _) | ExprKind::Coerce(_, x) | ExprKind::Slice { base: x, .. } => e = x,
+            ExprKind::Local(l) => return Some(l),
+            _ => return None,
+        }
+    }
+}
+fn mentioned(b: &Body, e: ExprId, out: &mut Vec<LocalId>) {
+    if let ExprKind::Local(l) = b.exprs[e].kind {
+        out.push(l);
+    }
+    children(b, e, &mut |c| mentioned(b, c, out));
+}
+fn captured_within(b: &Body, e: ExprId, out: &mut Vec<(LocalId, Mode)>) {
+    if let ExprKind::Closure(c) = b.exprs[e].kind {
+        out.extend(b.closures[c].captures.iter().map(|x| (x.local, x.mode)));
+    }
+    children(b, e, &mut |c| captured_within(b, c, out));
+}
 fn runs_at(p: &Program, b: &Body) -> Option<(ExprId, Option<(DefId, Tys)>)> {
     let does = b.params[1];
     let is_given = |e: ExprId| matches!(b.exprs[e].kind, ExprKind::Local(x) if x == does);
@@ -481,6 +548,30 @@ impl<'p> Shared<'p> {
         }
         found
     }
+    fn is_kept_to_itself(&self, t: Ty, lent: bool, seen: &mut FxHashSet<Ty>) -> bool {
+        if !seen.insert(t) {
+            return true;
+        }
+        match t.kind() {
+            TyKind::Ptr(_) | TyKind::Fn(..) | TyKind::Closure(..) | TyKind::Opaque(..) | TyKind::MutRef(_) => false,
+            TyKind::View(x) | TyKind::Slice(x) => lent && self.is_kept_to_itself(x, lent, seen),
+            TyKind::Array(x, _) => self.is_kept_to_itself(x, lent, seen),
+            TyKind::Tuple(ts) => ts.iter().all(|x| self.is_kept_to_itself(*x, lent, seen)),
+            TyKind::Adt(d, args) => {
+                let (promised, shares) = (self.raw_promises(d).is_some(), self.p.defs[d].shared || self.hands_out(d));
+                if lent && shares {
+                    return false;
+                }
+                let Some(a) = self.p.adts.get(&d) else { return false };
+                args.iter().all(|x| self.is_kept_to_itself(*x, lent, seen))
+                    && a.variants.iter().flat_map(|v| &v.fields).enumerate().all(|(i, f)| {
+                        let own = promised && matches!(f.ty.kind(), TyKind::Ptr(_)) && (lent || self.owns_what_lies_at(t, i as u32));
+                        own || self.is_kept_to_itself(f.ty.subst(args), lent, seen)
+                    })
+            }
+            _ => true,
+        }
+    }
     pub fn raw_promises(&self, d: DefId) -> Option<DefId> {
         self.p.adts.get(&d)?.invariant.filter(|i| self.p.contract(*i).is_some_and(|b| !b.raw_requires.is_empty()))
     }
@@ -493,6 +584,20 @@ impl<'p> Shared<'p> {
         let Some(def) = t.as_adt().and_then(|(d, _)| self.p.adts.get(&d)?.invariant) else { return vec![] };
         let Some(b) = self.p.contract(def) else { return vec![] };
         b.raw_requires.iter().chain(&b.requires).filter(|c| self.speaks_of(b, **c, i)).map(|c| (def, *c)).collect()
+    }
+    fn owns_what_lies_at(&self, t: Ty, i: u32) -> bool {
+        self.promises_about(t, i).into_iter().any(|(def, c)| {
+            let b = self.p.contract(def).unwrap();
+            let mut open = vec![c];
+            while let Some(e) = open.pop() {
+                match b.exprs[e].kind {
+                    ExprKind::Logic(LogicOp::And, x, y) => open.extend([x, y]),
+                    ExprKind::Call { callee: Callee::Fn { def, .. }, .. } if self.p.states_of_memory(def) && matches!(self.p.defs[def].name.as_str(), "mine" | "owned") && self.speaks_of(b, e, i) => return true,
+                    _ => {}
+                }
+            }
+            false
+        })
     }
     fn says_what_is_mine(&self, b: &Body) -> bool {
         b.raw_requires.iter().chain(&b.raw_ensures).any(|c| self.mine_in(b, *c).is_some())
@@ -551,7 +656,7 @@ impl<'p> Ops<'p> {
     }
 
     #[cfg(test)]
-    fn said(&self, t: T, depth: u32) -> String {
+    pub fn said(&self, t: T, depth: u32) -> String {
         if depth == 0 {
             return "..".into();
         }
@@ -708,7 +813,7 @@ impl<'p> Ops<'p> {
         let when = self.memory.provided;
         self.after("given", &[m, base, count, when])
     }
-    pub fn at_a_loop(&mut self, m: T, loses: Loses) -> T {
+    pub fn at_a_loop(&mut self, m: T, loses: Loses, among: Option<(Vec<T>, Vec<T>)>) -> T {
         let id = Ty::const_int(self.ar.len() as i128);
         let name = match loses {
             Loses::Nothing => "loop",
@@ -716,7 +821,16 @@ impl<'p> Ops<'p> {
             Loses::Values => "loop takes",
             Loses::Everything => "loop frees",
         };
-        self.prim(name, id, &[m], K::VAL)
+        let mut args = vec![m];
+        if loses >= Loses::Values
+            && let Some((lost, taken)) = among
+        {
+            args.extend(lost);
+            args.push(Arena::TRUE);
+            args.extend(taken);
+            args.push(Arena::TRUE);
+        }
+        self.prim(name, id, &args, K::VAL)
     }
     pub fn called(&mut self, m: T, loses: Loses, lost: &[T], taken: &[T], kept: &[T]) -> T {
         let id = Ty::const_int(self.ar.len() as i128);
@@ -791,11 +905,16 @@ impl<'p> Ops<'p> {
         let mut seen = FxHashSet::default();
         while let Some(x) = open.pop() {
             if seen.insert(x) {
-                if self.ar.op(x) == Op::Sym {
+                if self.is_a_path(x) {
                     out.push(x);
-                    open.extend(self.memory.kin.get(&x).into_iter().flatten());
+                    let mut root = x;
+                    while self.ar.op(root) != Op::Sym {
+                        root = self.ar.arg(root, 0);
+                    }
+                    open.extend(self.memory.kin.get(&root).into_iter().flatten());
+                } else {
+                    open.extend(self.ar.args(x));
                 }
-                open.extend(self.ar.args(x));
             }
         }
     }
@@ -843,6 +962,32 @@ impl<'p> Ops<'p> {
         };
         self.memory.reaching.insert(t, c);
         c
+    }
+    pub fn is_sure_of(&mut self, f: T, node: u32) {
+        if !self.memory.on {
+            return;
+        }
+        let mut open = vec![f];
+        while let Some(t) = open.pop() {
+            if self.ar.op(t) == Op::And {
+                open.extend_from_slice(self.ar.args(t));
+                continue;
+            }
+            let Some((name, _)) = self.prim_of(t) else { continue };
+            if (name == "mine" || State::NAMED.iter().any(|s| s.name() == name))
+                && let Some(from) = self.memory.begun.get(&self.ar.arg(t, 0))
+                && self.memory.surely(t) != Arena::TRUE
+            {
+                self.memory.assumed.insert(t, (*from, node));
+                self.memory.answers.clear();
+            }
+        }
+    }
+    pub fn is_only_shown(&self, t: Ty, mode: Mode) -> bool {
+        mode == Mode::Read && self.sh.is_kept_to_itself(self.bare(t), true, &mut FxHashSet::default())
+    }
+    pub fn may_keep_what_it_is_shown(&self, t: Ty) -> bool {
+        !self.sh.is_kept_to_itself(self.bare(t), false, &mut FxHashSet::default())
     }
     pub fn takes_over(&mut self, new: T, t: Ty, from: &[T]) {
         if !self.memory.on || from.is_empty() || !self.reaches(t) {
@@ -1147,6 +1292,8 @@ impl<'p> Ops<'p> {
                 Arena::TRUE
             }
             "aligned" => self.aligned(a[0], targs[0]),
+            "power_of_two" => self.is_power_of_two(a[0]),
+            "aligned_to" => self.aligned_to(a[0], a[1], DEEPEST_VALUE),
             "is_text" if self.memory.assuming => {
                 self.memory.texts.insert(a[0], true);
                 Arena::TRUE
@@ -1230,7 +1377,7 @@ impl<'p> Ops<'p> {
         let mut ways = vec![];
         for (i, given) in &have {
             let x = self.memory.mine[*i];
-            let way = [x.known, self.ar.le(x.from, from), self.ar.le(to, x.to)];
+            let way = [self.memory.surely(x.known), self.ar.le(x.from, from), self.ar.le(to, x.to)];
             let way = self.ar.and(&[&way, &given[..]].concat());
             ways.push(([*i; 2], way));
         }
@@ -1240,7 +1387,7 @@ impl<'p> Ops<'p> {
         for (i, a) in &have {
             for (j, b) in have.iter().filter(|x| x.0 != *i) {
                 let (x, y) = (self.memory.mine[*i], self.memory.mine[*j]);
-                let way = [x.known, y.known, self.ar.le(x.from, from), self.ar.eq(x.to, y.from), self.ar.le(to, y.to)];
+                let way = [self.memory.surely(x.known), self.memory.surely(y.known), self.ar.le(x.from, from), self.ar.eq(x.to, y.from), self.ar.le(to, y.to)];
                 let way = self.ar.and(&[&way, &a[..], &b[..]].concat());
                 ways.push(([*i, *j], way));
             }
@@ -1348,6 +1495,118 @@ impl<'p> Ops<'p> {
         let each = self.ar.and(&each);
         self.ar.or(&[known, each])
     }
+    fn is_power_of_two(&mut self, n: T) -> T {
+        if self.is_a_power(n, DEEPEST_VALUE) {
+            return Arena::TRUE;
+        }
+        if self.ar.as_int(n).is_some() {
+            return Arena::FALSE;
+        }
+        if self.ar.op(n) == Op::Ite {
+            let [c, x, y] = [0, 1, 2].map(|i| self.ar.arg(n, i));
+            let (x, y) = (self.is_power_of_two(x), self.is_power_of_two(y));
+            return self.ar.ite(c, x, y);
+        }
+        let known = self.prim("power_of_two", Ty::UNIT, &[n], K::BOOL);
+        if !self.memory.assuming {
+            return known;
+        }
+        let one = self.ar.int(1);
+        let real = self.ar.le(one, n);
+        self.ar.and(&[known, real])
+    }
+    fn aligned_to(&mut self, address: T, by: T, depth: u32) -> T {
+        if let Some(("ptr_to_int", from)) = self.prim_of(address)
+            && let from = self.inner(from)
+            && (self.align_of(from) == by || self.sh.alignment(from).zip(self.ar.as_int(by)).is_some_and(|(have, want)| want > 0 && have % want == 0))
+        {
+            return Arena::TRUE;
+        }
+        let known = self.is_multiple(address, by);
+        if known == Arena::TRUE || self.memory.assuming {
+            return known;
+        }
+        if let Some(depth) = depth.checked_sub(1)
+            && self.ar.op(address) == Op::Ite
+        {
+            let [c, x, y] = [0, 1, 2].map(|i| self.ar.arg(address, i));
+            let (x, y) = (self.aligned_to(x, by, depth), self.aligned_to(y, by, depth));
+            return self.ar.ite(c, x, y);
+        }
+        let power = self.is_power_of_two(by);
+        if power == Arena::FALSE {
+            return known;
+        }
+        let parts = match self.ar.op(address) {
+            Op::Lin => {
+                let lin = self.ar.lin(address);
+                let k = (lin.k != 0).then(|| self.ar.int(lin.k));
+                lin.v.iter().map(|x| x.0).chain(k).collect()
+            }
+            _ => vec![address],
+        };
+        let mut each: Vec<T> = parts.into_iter().map(|x| self.is_divided(x, by)).collect();
+        each.push(power);
+        let each = self.ar.and(&each);
+        self.ar.or(&[known, each])
+    }
+    fn is_divided(&mut self, x: T, by: T) -> T {
+        let mut ways = vec![self.is_multiple(x, by)];
+        for t in self.ar.divided_by(x).into_iter().chain([x]).filter(|t| *t != by) {
+            let power = self.is_power_of_two(t);
+            if power != Arena::FALSE && (t != x || power == Arena::TRUE || self.ar.op(t) == Op::Ite) {
+                let way = [self.is_multiple(x, t), self.ar.le(by, t), power];
+                ways.push(self.ar.and(&way));
+            }
+        }
+        self.ar.or(&ways)
+    }
+    pub fn rounds_by_a_mask(&mut self, r: T, a: T, b: T) {
+        if !self.memory.on || self.ar.as_int(r).is_some() {
+            return;
+        }
+        let all = self.ar.int(crate::term::int_bounds(IntTy::Usize).1);
+        let masks = |s: &Self, x: T| {
+            let (mut open, mut found) = (vec![x], vec![]);
+            while let Some(x) = open.pop() {
+                match s.ar.op(x) {
+                    Op::BitOr => open.extend(s.ar.args(x)),
+                    Op::Wrap => open.push(s.ar.arg(x, 0)),
+                    Op::Lin if s.ar.lin(x).k == -1 && s.ar.lin(x).v.len() == 1 && s.ar.lin(x).v[0].1 == 1 => found.push(s.ar.lin(x).v[0].0),
+                    _ => {}
+                }
+            }
+            found
+        };
+        let (one, zero) = (self.ar.int(1), self.ar.int(0));
+        if self.ar.op(r) == Op::BitOr {
+            for n in masks(self, r) {
+                let power = self.is_power_of_two(n);
+                let next = self.ar.add(r, one);
+                let left = self.ar.rem(next, n);
+                let whole = self.ar.eq(left, zero);
+                let f = self.ar.implies(power, whole);
+                self.fact(f);
+            }
+            return;
+        }
+        for (y, m) in [(a, b), (b, a)] {
+            let away = self.ar.sub(all, m);
+            for n in masks(self, away) {
+                let power = self.is_power_of_two(n);
+                let left = self.ar.rem(r, n);
+                let whole = self.ar.eq(left, zero);
+                let mut then = vec![whole];
+                if self.ar.op(away) == Op::Lin {
+                    let end = self.ar.add(r, n);
+                    then.extend([self.ar.le(r, y), self.ar.lt(y, end)]);
+                }
+                let then = self.ar.and(&then);
+                let f = self.ar.implies(power, then);
+                self.fact(f);
+            }
+        }
+    }
     fn is_multiple(&mut self, x: T, by: T) -> T {
         let (left, zero) = (self.ar.rem(x, by), self.ar.int(0));
         self.ar.eq(left, zero)
@@ -1357,6 +1616,7 @@ impl<'p> Ops<'p> {
         match self.ar.as_int(t) {
             Some(n) => n > 0 && n & (n - 1) == 0,
             None if self.ar.op(t) == Op::Ite => [1, 2].iter().all(|i| self.is_a_power(self.ar.arg(t, *i), depth)),
+            None if self.ar.op(t) == Op::Shl => self.ar.as_int(self.ar.arg(t, 0)) == Some(1),
             None => matches!(self.prim_of(t), Some(("align_of", _))),
         }
     }
@@ -1555,7 +1815,20 @@ impl<'p> Ops<'p> {
         if !self.memory.assuming {
             self.memory.work = WORK;
             let m = if state.endures() { Arena::TRUE } else { m };
-            return self.holds(state, m, p, zero, count, None, STEPS);
+            let r = self.holds(state, m, p, zero, count, None, STEPS);
+            #[cfg(test)]
+            if std::env::var("PROVE_WHY").is_ok_and(|x| x == "1") && r != Arena::TRUE {
+                let (o, h, w) = (self.is_owned(p), self.is_held(p), self.memory.work);
+                let mut chain = vec![];
+                let mut at = m;
+                while let Some((name, _)) = self.prim_of(at) {
+                    chain.push(name);
+                    at = self.ar.arg(at, 0);
+                }
+                let chain = format!("{chain:?} from {}", self.said(at, 2));
+                eprintln!("WHY {} m={} p={} owned={o} held={h} work={w} marks={}", state.name(), chain, self.said(p, 8), self.memory.marks.iter().filter(|x| x.base == p).count());
+            }
+            return r;
         }
         self.memory.answers.clear();
         let (base, from) = self.split(p);
@@ -1945,6 +2218,9 @@ impl<'p> Ops<'p> {
                 _ => false,
             });
         }
+        for x in &mut found {
+            x.known = self.memory.surely(x.known);
+        }
         let end = self.ar.add(from, count);
         for x in &found {
             let stop = self.ar.add(x.from, x.count);
@@ -1967,7 +2243,7 @@ impl<'p> Ops<'p> {
             return;
         }
         for x in &found {
-            for y in found.iter().filter(|y| y.known != x.known) {
+            for y in found.iter().filter(|y| (y.known, y.from, y.count) != (x.known, x.from, x.count)) {
                 let (first, last) = (self.ar.add(x.from, x.count), self.ar.add(y.from, y.count));
                 let way = [x.known, y.known, self.ar.le(x.from, from), self.ar.le(y.from, first), self.ar.le(end, last)];
                 ways.push(self.ar.and(&way));
@@ -2012,13 +2288,13 @@ impl<'p> Ops<'p> {
         let same = |s: &mut Self| s.holds(state, old, base, from, count, by, steps);
         match name {
             "loop" | "call" => same(self),
-            "loop takes" if state == State::Ready => Arena::FALSE,
-            "loop takes" => same(self),
+            "loop takes" if state != State::Ready => same(self),
+            "loop takes" | "loop frees" if self.ar.args(m).len() == 1 => Arena::FALSE,
             "loop calls" => {
                 if self.is_owned(base) || self.is_held(base) { same(self) } else { Arena::FALSE }
             }
             "call takes" if state != State::Ready => same(self),
-            "call takes" | "call frees" => {
+            "call takes" | "call frees" | "loop takes" | "loop frees" => {
                 let all = self.ar.args(m)[1..].to_vec();
                 let mut parts = all.split(|x| *x == Arena::TRUE);
                 let [lost, taken, kept] = [(); 3].map(|_| parts.next().unwrap_or_default());
@@ -2029,7 +2305,11 @@ impl<'p> Ops<'p> {
                 if !lost.contains(&here) && (kept.contains(&here) || !self.is_among(here, taken)) {
                     return same(self);
                 }
-                if name == "call frees" {
+                if name.ends_with("frees") {
+                    #[cfg(test)]
+                    if std::env::var("PROVE_WHY").is_ok_and(|x| x == "2") {
+                        eprintln!("LOST {name} {} lost={} taken={:?}", self.said(here, 6), lost.contains(&here), taken.iter().map(|x| self.said(*x, 5)).collect::<Vec<_>>());
+                    }
                     return Arena::FALSE;
                 }
                 let before = std::mem::replace(&mut self.memory.only_bits, true);
@@ -2314,6 +2594,7 @@ impl<'p> Exec<'_, 'p> {
             let contents = self.o.ar.sym(K::VAL, sym::EMPTY);
             self.fr.env.extend([m, contents]);
             (self.o.memory.now, self.o.memory.contents) = (m, contents);
+            self.o.memory.begun.insert(m, self.at);
         }
     }
     pub fn memory_slot(&self) -> LocalId {
@@ -2323,6 +2604,9 @@ impl<'p> Exec<'_, 'p> {
         let slot = self.memory_slot();
         self.fr.set(slot, m);
         self.o.memory.now = m;
+        if self.o.prim_of(m).is_some_and(|(name, _)| name.starts_with("loop") || name.starts_with("call")) {
+            self.o.memory.begun.entry(m).or_insert(self.at);
+        }
     }
     pub fn contents_slot(&self) -> LocalId {
         LocalId(self.fr.body.locals.len() as u32 + 1)
@@ -2849,7 +3133,8 @@ impl<'p> Exec<'_, 'p> {
         let mut loses = None;
         self.lost_within(e, &mut loses);
         if let Some(loses) = loses {
-            let m = self.o.at_a_loop(self.o.memory.now, loses);
+            let among = (loses >= Loses::Values).then(|| self.taken_within(e));
+            let m = self.o.at_a_loop(self.o.memory.now, loses, among);
             self.set_memory(m);
         }
         if stirs || loses.is_some() {
@@ -2914,6 +3199,345 @@ impl<'p> Exec<'_, 'p> {
         let mut below = vec![];
         children(b, e, &mut |c| below.push(c));
         below.into_iter().for_each(|c| self.lost_within(c, loses));
+    }
+    pub fn flows_within(&mut self, e: ExprId) -> Vec<(LocalId, LocalId)> {
+        let b = self.fr.body;
+        let (mut flows, mut open) = (vec![], vec![e]);
+        let mut by_number = false;
+        while let Some(e) = open.pop() {
+            children(b, e, &mut |c| open.push(c));
+            by_number |= match b.exprs[e].kind {
+                ExprKind::Intrinsic { op, .. } => op == Intrinsic::IntToPtr,
+                ExprKind::Call { args, .. } => {
+                    let made = self.fr.ty(e);
+                    self.o.reaches(made) && !b.args[args].iter().any(|a| self.may_carry(self.fr.ty(a.value)))
+                }
+                _ => false,
+            };
+            let mut bound = vec![];
+            let mut from = ExprId::NONE;
+            match b.exprs[e].kind {
+                ExprKind::Is(x, p) => {
+                    from = x;
+                    bound_in(b, p, &mut bound);
+                }
+                ExprKind::Match { scrut: x, arms, .. } | ExprKind::Catch { value: x, arms } | ExprKind::CatchResult { value: x, arms } => {
+                    from = x;
+                    b.arms[arms].iter().for_each(|a| bound_in(b, a.pat, &mut bound));
+                }
+                ExprKind::For { pat, iter, .. } => {
+                    from = iter;
+                    bound_in(b, pat, &mut bound);
+                }
+                ExprKind::Assign { place, value } => {
+                    from = value;
+                    bound.extend(root_of(b, place));
+                }
+                ExprKind::Block { stmts, .. } => {
+                    for s in &b.stmts[stmts] {
+                        let (x, mut into) = match s.kind {
+                            StmtKind::Let { pat, init, .. } if !init.is_none() => {
+                                let mut into = vec![];
+                                bound_in(b, pat, &mut into);
+                                (init, into)
+                            }
+                            StmtKind::Provide { handler, value, .. } => (value, vec![handler]),
+                            _ => continue,
+                        };
+                        if let StmtKind::Provide { handler, .. } = s.kind {
+                            mentioned(b, x, &mut into);
+                            flows.extend(into.iter().map(|l| (handler, *l)));
+                            into = vec![handler];
+                        }
+                        let mut all = vec![];
+                        mentioned(b, x, &mut all);
+                        flows.extend(into.iter().flat_map(|l| all.iter().map(|m| (*m, *l))));
+                    }
+                }
+                ExprKind::Intrinsic { args, .. } => {
+                    for x in &b.expr_lists[args] {
+                        if let Some(l) = root_of(b, *x)
+                            && !matches!(self.o.bare(self.fr.ty(*x)).kind(), TyKind::Ptr(_) | TyKind::Slice(_))
+                            && self.loses_here(e) != Loses::Nothing
+                        {
+                            flows.push((LocalId::NONE, l));
+                        }
+                    }
+                }
+                ExprKind::Call { callee, args, .. } => {
+                    let args = &b.args[args];
+                    let sig = match callee {
+                        Callee::Fn { def, .. } | Callee::Trait { method: def, .. } => self.o.sh.p.fns.get(&def),
+                        _ => None,
+                    };
+                    let mut caught = vec![];
+                    for a in args {
+                        captured_within(b, a.value, &mut caught);
+                    }
+                    if let Callee::Value(f) = callee {
+                        captured_within(b, f, &mut caught);
+                    }
+                    for (i, into) in args.iter().enumerate().filter(|x| x.1.mode == Mode::Mut) {
+                        let Some(l) = root_of(b, into.value) else { continue };
+                        let t = self.fr.local_ty(l);
+                        let keeps = self.o.may_keep_what_it_is_shown(t);
+                        for (k, a) in args.iter().enumerate().filter(|x| x.0 != i) {
+                            let stated = sig.and_then(|s| Some((s, s.params.get(k)?)));
+                            if stated.is_none_or(|(s, p)| Origin::of(&s.from, i as u32).is_some() || self.gives_content(a, p.ty, keeps)) {
+                                let mut all = vec![];
+                                mentioned(b, a.value, &mut all);
+                                flows.extend(all.into_iter().map(|m| (m, l)));
+                            }
+                        }
+                        flows.extend(caught.iter().map(|m| (m.0, l)));
+                    }
+                    for (l, _) in caught.iter().filter(|x| x.1 != Mode::Read) {
+                        let mut all = vec![];
+                        args.iter().for_each(|a| mentioned(b, a.value, &mut all));
+                        flows.extend(all.into_iter().map(|m| (m, *l)));
+                    }
+                }
+                _ => {}
+            }
+            if !from.is_none() {
+                let mut all = vec![];
+                mentioned(b, from, &mut all);
+                flows.extend(bound.iter().flat_map(|l| all.iter().map(|m| (*m, *l))));
+            }
+        }
+        if !by_number {
+            flows.retain(|x| x.0 == LocalId::NONE || self.may_carry(self.fr.local_ty(x.0)));
+        }
+        flows.sort_unstable();
+        flows.dedup();
+        flows
+    }
+    fn may_carry(&mut self, t: Ty) -> bool {
+        self.o.reaches(t) || t.any(&mut |x| matches!(x.kind(), TyKind::Slice(_) | TyKind::Str | TyKind::View(_) | TyKind::MutRef(_)))
+    }
+    fn gives_content(&mut self, a: &Arg, stated: Ty, keeps: bool) -> bool {
+        let (mut t, mut stated) = (self.fr.ty(a.value), stated);
+        while let (TyKind::Slice(x) | TyKind::View(x) | TyKind::MutRef(x), TyKind::Slice(y) | TyKind::View(y) | TyKind::MutRef(y)) = (t.kind(), stated.kind()) {
+            (t, stated) = (x, y);
+        }
+        if !self.may_carry(t) {
+            return false;
+        }
+        let named = stated.any(&mut |x| matches!(x.kind(), TyKind::Param(..)));
+        a.mode != Mode::Read || keeps && named || !self.o.is_only_shown(t, a.mode)
+    }
+    pub fn flown_into(&mut self, l: LocalId, flows: &[(LocalId, LocalId)]) -> Vec<T> {
+        let mut from: Vec<LocalId> = flows.iter().filter(|x| x.1 == l).flat_map(|x| self.flown_from(x.0, flows)).collect();
+        from.sort_unstable();
+        from.dedup();
+        from.into_iter().map(|l| self.o.local(&self.fr, l)).collect()
+    }
+    fn flown_from(&mut self, l: LocalId, flows: &[(LocalId, LocalId)]) -> Vec<LocalId> {
+        let (mut open, mut seen, mut out) = (vec![l], FxHashSet::default(), vec![]);
+        while let Some(l) = open.pop() {
+            if !seen.insert(l) {
+                continue;
+            }
+            if l == LocalId::NONE {
+                open.extend((0..self.fr.body.locals.len()).map(|l| LocalId(l as u32)));
+                continue;
+            }
+            let live = self.fr.env[l.0 as usize].is_some() || self.fr.alias.contains_key(&l);
+            let t = self.fr.local_ty(l);
+            if live && self.o.reaches(t) {
+                out.push(l);
+            }
+            open.extend(flows.iter().filter(|x| x.1 == l).map(|x| x.0));
+        }
+        out
+    }
+    fn used_within(&mut self, e: ExprId) -> Vec<(T, Ty)> {
+        let mut uses = vec![];
+        self.uses_within(e, Use::Taken, &mut uses);
+        let b = self.fr.body;
+        let mut used = vec![];
+        let mut flows = None;
+        for (l, path) in uses {
+            let t = self.fr.local_ty(l);
+            let new = self.fr.env[l.0 as usize].is_none() && !self.fr.alias.contains_key(&l);
+            if new {
+                if self.o.may_keep_what_it_is_shown(t) {
+                    if flows.is_none() {
+                        flows = Some(self.flows_within(e));
+                    }
+                    let locals = self.flown_from(l, flows.as_ref().unwrap());
+                    for l in locals {
+                        let t = self.fr.local_ty(l);
+                        used.push((self.o.local(&self.fr, l), t));
+                    }
+                }
+                continue;
+            }
+            let (mut v, mut of) = (self.o.local(&self.fr, l), t);
+            for x in path {
+                let ExprKind::Field(from, i) = b.exprs[x].kind else { break };
+                let step = self.o.field_proj(self.fr.ty(from), 0, i);
+                v = self.o.get(v, step);
+                of = self.fr.ty(x);
+            }
+            used.push((v, of));
+        }
+        used
+    }
+    fn taken_within(&mut self, e: ExprId) -> (Vec<T>, Vec<T>) {
+        let (mut lost, mut taken) = (vec![], vec![]);
+        for (v, of) in self.used_within(e) {
+            let mut all = vec![];
+            self.o.pointers_in(v, of, 0, &mut all);
+            for p in all {
+                let from = self.o.origin(p);
+                lost.push(from);
+            }
+            self.o.within_reach(v, of, &mut taken);
+        }
+        for all in [&mut lost, &mut taken] {
+            all.sort_unstable();
+            all.dedup();
+        }
+        (lost, taken)
+    }
+    fn is_used(&mut self, mut e: ExprId, how: Use, uses: &mut Vec<(LocalId, Vec<ExprId>)>) {
+        let b = self.fr.body;
+        let t = self.fr.ty(e);
+        let whole = e;
+        let mut path = vec![];
+        loop {
+            match b.exprs[e].kind {
+                ExprKind::Field(x, _) => {
+                    path.push(e);
+                    e = x;
+                }
+                ExprKind::Index(x, i) => {
+                    self.uses_within(i, Use::Taken, uses);
+                    path.clear();
+                    e = x;
+                }
+                ExprKind::Local(l) => {
+                    if self.takes(t, how) {
+                        path.reverse();
+                        uses.push((l, path));
+                    }
+                    return;
+                }
+                _ => {
+                    let how = if e == whole || self.takes(t, how) { Use::Taken } else { Use::Shown };
+                    return self.uses_within(e, how, uses);
+                }
+            }
+        }
+    }
+    fn takes(&mut self, t: Ty, how: Use) -> bool {
+        let seen = t.any(&mut |x| matches!(x.kind(), TyKind::Slice(_) | TyKind::Str | TyKind::View(_) | TyKind::MutRef(_)));
+        match how {
+            Use::Harmless => false,
+            _ if !seen && !self.o.reaches(t) => false,
+            Use::Raw | Use::Changed => true,
+            Use::Taken if self.o.moves(t) => true,
+            Use::Taken | Use::Shown => !self.o.is_only_shown(t, Mode::Read),
+        }
+    }
+    fn use_of_bound(&self, value: ExprId, how: Use) -> Use {
+        if matches!(self.o.bare(self.fr.ty(value)).kind(), TyKind::Ptr(_)) && matches!(self.fr.body.exprs[value].kind, ExprKind::Intrinsic { .. }) { Use::Harmless } else { how }
+    }
+    fn uses_within(&mut self, e: ExprId, how: Use, uses: &mut Vec<(LocalId, Vec<ExprId>)>) {
+        let b = self.fr.body;
+        let by = |m: Mode| match m {
+            Mode::Read => Use::Shown,
+            Mode::Mut => Use::Changed,
+            Mode::Move => Use::Taken,
+        };
+        match b.exprs[e].kind {
+            ExprKind::Local(_) | ExprKind::Field(..) | ExprKind::Index(..) => self.is_used(e, how, uses),
+            ExprKind::Len(x) => self.uses_within(x, Use::Harmless, uses),
+            ExprKind::Coerce(_, x) | ExprKind::PropagateOption(x) => self.uses_within(x, how, uses),
+            ExprKind::Slice { base, lo, hi, .. } => {
+                self.uses_within(base, if how == Use::Taken { Use::Shown } else { how }, uses);
+                [lo, hi].into_iter().filter(|x| !x.is_none()).for_each(|x| self.uses_within(x, Use::Taken, uses));
+            }
+            ExprKind::Is(x, p) => self.uses_within(x, if matches!(b.pats[p].kind, PatKind::IterSeq { .. }) { Use::Changed } else { Use::Shown }, uses),
+            ExprKind::Assign { place, value } => {
+                let how = if root_of(b, place).is_some() { self.use_of_bound(value, Use::Taken) } else { Use::Taken };
+                self.uses_within(place, Use::Changed, uses);
+                self.uses_within(value, how, uses);
+            }
+            ExprKind::AssignOp { place, value, .. } => {
+                self.uses_within(place, Use::Changed, uses);
+                self.uses_within(value, Use::Taken, uses);
+            }
+            ExprKind::Closure(c) => {
+                for x in &b.closures[c].captures {
+                    let t = self.fr.local_ty(x.local);
+                    if self.takes(t, by(x.mode)) {
+                        uses.push((x.local, vec![]));
+                    }
+                }
+                self.uses_within(b.closures[c].body, Use::Taken, uses);
+            }
+            ExprKind::Intrinsic { args, .. } => {
+                let ty = self.fr.ty(e);
+                let how = match self.loses_here(e) {
+                    Loses::Nothing if !matches!(self.o.bare(ty).kind(), TyKind::Ptr(_) | TyKind::Slice(_) | TyKind::Str) && !self.o.reaches(ty) => Use::Harmless,
+                    Loses::Nothing if how == Use::Harmless => how,
+                    _ => Use::Raw,
+                };
+                b.expr_lists[args].iter().for_each(|x| self.uses_within(*x, how, uses));
+            }
+            ExprKind::Call { callee, args, .. } => {
+                let ty = self.fr.ty(e);
+                let quiet = self.loses_here(e) <= Loses::Foreign && !self.o.may_keep_what_it_is_shown(ty);
+                if let Callee::Value(f) = callee {
+                    self.uses_within(f, Use::Changed, uses);
+                }
+                for a in &b.args[args] {
+                    self.uses_within(a.value, if quiet && a.mode != Mode::Move { Use::Harmless } else { by(a.mode) }, uses);
+                }
+            }
+            ExprKind::Block { stmts, tail } => {
+                for s in &b.stmts[stmts] {
+                    match s.kind {
+                        StmtKind::Let { init, els, mode, .. } => {
+                            if !init.is_none() {
+                                let how = self.use_of_bound(init, by(mode));
+                                self.uses_within(init, how, uses);
+                            }
+                            if !els.is_none() {
+                                self.uses_within(els, Use::Taken, uses);
+                            }
+                        }
+                        StmtKind::Provide { value, .. } => self.uses_within(value, Use::Changed, uses),
+                        StmtKind::Expr(x) | StmtKind::Defer(x) => self.uses_within(x, Use::Taken, uses),
+                        StmtKind::Ghost(_) | StmtKind::Assert { .. } | StmtKind::Assume(_) | StmtKind::Expect(_) => {}
+                    }
+                }
+                if !tail.is_none() {
+                    self.uses_within(tail, how, uses);
+                }
+            }
+            ExprKind::Match { scrut, mode, .. } => {
+                self.uses_within(scrut, by(mode), uses);
+                let mut below = vec![];
+                children(b, e, &mut |c| below.push(c));
+                below.into_iter().filter(|x| *x != scrut).for_each(|x| self.uses_within(x, Use::Taken, uses));
+            }
+            ExprKind::For { iter, source, mode, .. } => {
+                let changes = matches!(source, IterSource::Next { .. } | IterSource::Generator);
+                self.uses_within(iter, if changes { Use::Changed } else { by(mode) }, uses);
+                let mut below = vec![];
+                children(b, e, &mut |c| below.push(c));
+                below.into_iter().filter(|x| *x != iter).for_each(|x| self.uses_within(x, Use::Taken, uses));
+            }
+            kind => {
+                let how = if matches!(kind, ExprKind::Binary(..) | ExprKind::Interp { .. }) { Use::Shown } else { Use::Taken };
+                let mut below = vec![];
+                children(b, e, &mut |c| below.push(c));
+                below.into_iter().for_each(|x| self.uses_within(x, how, uses));
+            }
+        }
     }
     fn lent_to(&self, e: ExprId) -> Vec<usize> {
         let ExprKind::Call { callee: Callee::Fn { def, .. }, args, .. } = self.fr.body.exprs[e].kind else { return vec![] };

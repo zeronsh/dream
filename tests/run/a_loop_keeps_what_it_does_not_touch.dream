@@ -1,0 +1,71 @@
+@trusted
+
+use std.intrinsics.int_to_ptr
+use std.memory.{aligned, inside, owned, ready}
+
+struct Own {
+    p: ptr<u32>
+
+    invariant owned(p, 1) && inside(p, 1) && ready(p, 1)
+}
+
+fn first_of(o: Own) -> ptr<u32>
+    ensures result.address() == o.p.address()
+{
+    o.p
+}
+
+@noinline
+fn drops(p: ptr<u32>)
+    needs Alloc
+    requires inside(p, 1) && owned(p, 1)
+{
+    Alloc.free(p.cast(), 4, 4)
+}
+
+@noinline
+fn odd(i: usize) -> bool { i % 2 == 1 }
+
+struct Pair {
+    first: Own
+    others: Vec<u32>
+}
+
+impl Pair {
+    fn grow(mut self, x: u32)
+        needs Alloc
+    {
+        self.others.push(x)
+    }
+}
+
+fn untouched(o: Own, n: usize) -> u32
+    needs Alloc
+{
+    for i in 0..n {
+        let q = Alloc.alloc(4, 4).cast<u32>()
+        if odd(i) { q.store(1) }
+        drops(q)
+    }
+    o.p.load()
+}
+
+fn beside(mut p: Pair, n: usize) -> u32
+    needs Alloc
+{
+    var sum = 0u32
+    for i in 0..n {
+        p.grow(i as u32)
+        sum += p.first.p.load()
+    }
+    sum + p.first.p.load()
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let p = Alloc.alloc(4, 4).cast<u32>()
+    p.store(7)
+    var pair = Pair { first: Own { p }, others: [] }
+    Out.println("{untouched(pair.first, 5)} {beside(mut pair, 9)} {pair.others.len}")
+}

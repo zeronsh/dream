@@ -2,7 +2,7 @@ use std.intrinsics.{
     addr_of, addr_of_mut, host_call, int_to_ptr, memory_grow, memory_size, on_wasm, on_web, ptr_set,
     size_of, slice_from_raw, slice_ptr, str_bytes, thread_ptr, trap
 }
-use std.memory.{aligned, mine, ready}
+use std.memory.{aligned_to, mine, ready}
 use std.rt.{c_bytes, is_testing, out_of_memory, panic, refuse, text_of_system, write_pending_output}
 use std.traits.{max, min}
 
@@ -177,7 +177,7 @@ fn take(size: usize, wipes: bool) -> usize {
 @internal
 pub fn map(bytes: usize, wipes: bool) -> isize
     ensures result < 0 && result > -4096 ||
-        aligned<usize>(result as usize) &&
+        aligned_to(result as usize, 4096) &&
             result != 0 &&
             mine(int_to_ptr<u8>(result as usize), bytes) &&
             ready(int_to_ptr<u8>(result as usize), bytes)
@@ -215,7 +215,7 @@ fn grow_in_place(at: usize, more: usize) -> bool {
 @internal
 pub fn move_mapping(at: usize, old: usize, new: usize) -> isize
     ensures result < 0 && result > -4096 ||
-        aligned<usize>(result as usize) &&
+        aligned_to(result as usize, 4096) &&
             result != 0 &&
             mine(int_to_ptr<u8>(result as usize), new) &&
             ready(int_to_ptr<u8>(result as usize), new)

@@ -1,0 +1,29 @@
+@trusted
+
+use std.memory.{aligned, inside, owned}
+
+fn even_places(at: usize) -> usize
+    requires aligned<u64>(at)
+{
+    at / 8
+}
+
+fn asked(align: usize) -> usize
+    needs Alloc
+    requires align < 100
+{
+    let p = Alloc.alloc(96, align)
+    p.address()
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let a = Alloc.alloc(96, 8)
+    Out.println("{even_places(a.address()) > 0}")
+    let b = Alloc.alloc(96, 3)
+    Alloc.free(b, 96, 3)
+    let c = Alloc.alloc(96, 4)
+    Out.println("{even_places(c.address()) > 0}")
+    Out.println("{asked(12)}")
+}

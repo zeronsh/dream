@@ -86,7 +86,7 @@ pub struct Exec<'a, 'p> {
     pub scenes: Vec<Scene<'p>>,
     pub expected: Vec<(ExprId, u8)>,
     pub assumptions: Vec<Assumption>,
-    changes: Option<Changes>,
+    pub changes: Option<Changes>,
     targets: Vec<Target>,
     deferred: Vec<Deferred>,
     sources: Vec<Source<'p>>,
@@ -190,7 +190,7 @@ impl<'a, 'p> Exec<'a, 'p> {
             for (c, e) in clauses {
                 self.oblige_clause(c, Why::Inherited { clause: own.body.exprs[e].span, promised: promised.def }, &from, e, Named::Alike);
             }
-            self.at = start;
+            self.goes_on_at(start);
         }
         for s in &sources {
             if s.requires {
@@ -328,9 +328,19 @@ impl<'a, 'p> Exec<'a, 'p> {
         }
         self.o.side.clear();
     }
+    fn goes_on_at(&mut self, node: u32) {
+        self.o.memory.parts_at(self.at);
+        self.o.memory.parts_at(node);
+        self.at = node;
+    }
+    fn leaves_from(&mut self) -> u32 {
+        self.o.memory.parts_at(self.at);
+        self.at
+    }
     pub fn assume(&mut self, f: T) {
         self.flush();
         self.at = self.tree.push(self.at, NodeKind::Fact(f));
+        self.o.is_sure_of(f, self.at);
     }
     pub fn oblige(&mut self, goal: T, why: Why) {
         self.owes(goal, why, |_| None);
@@ -383,17 +393,17 @@ impl<'a, 'p> Exec<'a, 'p> {
     }
     fn branch(&mut self, base: u32, cond: T, exits: &mut Vec<Exit>, f: impl FnOnce(&mut Self) -> T) {
         let mark = self.fr.log.len();
-        self.at = base;
+        self.goes_on_at(base);
         self.assume(cond);
         let start = self.at;
         let value = f(self);
         self.flush();
         let delta = self.undo(mark);
         if !self.dead {
-            exits.push(Exit { cond, at: self.at, delta, value, plain: self.at == start });
+            exits.push(Exit { cond, at: self.leaves_from(), delta, value, plain: self.at == start });
         }
         self.dead = false;
-        self.at = base;
+        self.goes_on_at(base);
     }
     fn merge(&mut self, base: u32, mut exits: Vec<Exit>) -> T {
         let Some(mut last) = exits.pop() else {
@@ -401,7 +411,7 @@ impl<'a, 'p> Exec<'a, 'p> {
             return JUNK;
         };
         if exits.is_empty() {
-            self.at = last.at;
+            self.goes_on_at(last.at);
             for (l, v) in last.delta {
                 self.fr.set(l, v);
             }
@@ -436,7 +446,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                 last.at = self.tree.push(base, NodeKind::Join { cond: e.cond, a: e.at, b: last.at });
             }
         }
-        self.at = if plain { base } else { last.at };
+        self.goes_on_at(if plain { base } else { last.at });
         self.sync_memory();
         last.value
     }
@@ -615,7 +625,7 @@ impl<'a, 'p> Exec<'a, 'p> {
         }
         self.fr.math = math;
         self.undo(mark);
-        self.at = at;
+        self.goes_on_at(at);
     }
     fn asks_when_it_runs(&mut self, cond: ExprId) -> bool {
         fn asks(x: &mut Exec, e: ExprId) -> bool {
@@ -676,17 +686,18 @@ impl<'a, 'p> Exec<'a, 'p> {
         if !self.guarded {
             return;
         }
-        let at = std::mem::replace(&mut self.at, failing.at);
+        let at = self.leaves_from();
+        self.goes_on_at(failing.at);
         let env = std::mem::replace(&mut self.fr.env, failing.env);
         self.sync_memory();
         self.fail_out();
         self.fr.env = env;
         self.sync_memory();
-        self.at = at;
+        self.goes_on_at(at);
     }
 
     fn leaves_by_a_callback(&mut self, e: ExprId) {
-        let left = Failing { at: self.at, env: self.fr.env.clone() };
+        let left = Failing { at: self.leaves_from(), env: self.fr.env.clone() };
         let leaving = std::mem::replace(&mut self.leaving, self.fr.body.exprs[e].span);
         self.propagate(left);
         self.leaving = leaving;
@@ -912,22 +923,22 @@ impl<'a, 'p> Exec<'a, 'p> {
                     LogicOp::Implies => self.o.ar.implies(u, v),
                 };
                 if !self.dead && self.at == start {
-                    self.at = base;
+                    self.goes_on_at(base);
                     if !self.fr.log[mark..].iter().any(|x| x.1.is_some()) {
                         return r;
                     }
                 }
                 let dead = std::mem::take(&mut self.dead);
-                let (end, delta) = (self.at, self.undo(mark));
+                let (end, delta) = (self.leaves_from(), self.undo(mark));
                 let other = self.o.ar.not(given);
-                self.at = base;
+                self.goes_on_at(base);
                 self.assume(other);
                 let mut exits = vec![];
                 if !dead {
                     exits.push(Exit { cond: given, at: end, delta, value: v, plain: end == start || end == base });
                 }
                 let skipped = Arena::boolean(op != LogicOp::And);
-                exits.push(Exit { cond: other, at: self.at, delta: vec![], value: skipped, plain: true });
+                exits.push(Exit { cond: other, at: self.leaves_from(), delta: vec![], value: skipped, plain: true });
                 let m = self.merge(base, exits);
                 if dead { m } else { r }
             }
@@ -1219,7 +1230,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                 self.leaving = x.span;
                 self.exit_function(r);
                 self.dead = false;
-                self.at = base;
+                self.goes_on_at(base);
                 self.assume(some);
                 let p = self.o.field_proj(t, 1, 0);
                 self.o.get(v, p)
@@ -1237,7 +1248,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                     self.owe(err, self.o.field_ty(t, 1, 0), x.span, When::Failed, sym::EMPTY);
                     self.leaving = x.span;
                     self.fail_out();
-                    self.at = at;
+                    self.goes_on_at(at);
                 }
                 self.assume(ok);
                 let p = self.o.field_proj(self.fr.ty(value), 0, 0);
@@ -1252,11 +1263,13 @@ impl<'a, 'p> Exec<'a, 'p> {
                 let et = self.o.field_ty(ty, 1, 0);
                 let why = self.o.fresh(et, sym::EMPTY);
                 let err = self.o.ar.mk(1, 2, &[why]);
-                let ran = std::mem::replace(&mut self.at, failed);
+                let ran = self.at;
+                self.goes_on_at(failed);
                 self.trust(why, et);
-                let failed = std::mem::replace(&mut self.at, ran);
+                let failed = self.at;
+                self.goes_on_at(ran);
                 if dead {
-                    self.at = failed;
+                    self.goes_on_at(failed);
                     return err;
                 }
                 let ok = self.o.ar.mk(0, 2, &[v]);
@@ -1272,7 +1285,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                 let sel = self.o.ar.sym(K::BOOL, sym::EMPTY);
                 let mut exits = vec![];
                 if !std::mem::take(&mut self.dead) {
-                    exits.push(Exit { cond: sel, at: self.at, delta: vec![], value: v, plain: false });
+                    exits.push(Exit { cond: sel, at: self.leaves_from(), delta: vec![], value: v, plain: false });
                 }
                 let n = self.o.ar.not(sel);
                 self.branch(failed, n, &mut exits, |s| match x.kind {
@@ -1419,7 +1432,7 @@ impl<'a, 'p> Exec<'a, 'p> {
         for (i, a) in arms.iter().enumerate() {
             let last = exhaustive && i + 1 == arms.len() && a.guard.is_none();
             let mark = self.fr.log.len();
-            self.at = at;
+            self.goes_on_at(at);
             let from = self.values_of(&stale);
             for &(l, c) in &stale {
                 self.havoc(l, c, &from);
@@ -1452,16 +1465,16 @@ impl<'a, 'p> Exec<'a, 'p> {
             self.flush();
             let delta = self.undo(mark);
             if !std::mem::take(&mut self.dead) {
-                exits.push(Exit { cond, at: self.at, delta, value, plain: self.at == from && (a.guard.is_none() || from == start) });
+                exits.push(Exit { cond, at: self.leaves_from(), delta, value, plain: self.at == from && (a.guard.is_none() || from == start) });
             }
             if !last {
-                self.at = at;
+                self.goes_on_at(at);
                 let n = self.o.ar.not(cond);
                 self.assume(n);
                 at = self.at;
             }
         }
-        self.at = base;
+        self.goes_on_at(base);
     }
 
     pub fn stmt(&mut self, s: &Stmt) {
@@ -1546,7 +1559,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                 }
                 self.dead = false;
                 self.undo(mark);
-                self.at = base;
+                self.goes_on_at(base);
                 self.deferred.push(Deferred { does: e, changes: changed, relies_on, at: s.span });
             }
             StmtKind::Assert { cond, by } => {
@@ -1602,7 +1615,7 @@ impl<'a, 'p> Exec<'a, 'p> {
         let c = self.state(rest, cond);
         self.expected.push((cond, fact::HOLDS));
         self.oblige_own(c, Why::Assert(cond), rest);
-        self.at = base;
+        self.goes_on_at(base);
         let c = self.o.eval(&mut self.fr, cond);
         self.assume(c);
         self.fr.math = math;
@@ -1664,7 +1677,8 @@ impl<'a, 'p> Exec<'a, 'p> {
             return;
         }
         self.flush();
-        let here = std::mem::replace(&mut self.at, ROOT);
+        let here = self.leaves_from();
+        self.at = ROOT;
         let sig = &self.o.sh.p.fns[&def];
         let mut vals: Vec<T> = sig.params.iter().map(|p| self.o.fresh(p.ty.subst(targs), p.name)).collect();
         for (v, p) in vals.iter().zip(&sig.params) {
@@ -1709,7 +1723,7 @@ impl<'a, 'p> Exec<'a, 'p> {
             }
         }
         self.flush();
-        self.at = here;
+        self.goes_on_at(here);
     }
     fn promises(&mut self, s: &Source<'p>, old: &[T], now: &[T], result: T) -> (Rc<Frame<'p>>, Vec<(T, ExprId)>) {
         let mut fr = self.o.frame(s, now);
@@ -1849,7 +1863,7 @@ impl<'a, 'p> Exec<'a, 'p> {
         self.closures.pop();
         self.dead = false;
         self.undo(mark);
-        self.at = base;
+        self.goes_on_at(base);
         let from = self.values_of(&captured);
         for (l, c) in captured {
             self.havoc(l, c, &from);
@@ -1942,7 +1956,7 @@ impl<'a, 'p> Exec<'a, 'p> {
             }
         }
         let old = vals.clone();
-        let mut into: Vec<T> = vec![];
+        let (mut into, mut kept): (Vec<T>, Vec<T>) = (vec![], vec![]);
         let stated = if self.o.memory.on { target.map_or(vec![], |(d, a)| self.o.sh.raw_contracts(d, a)) } else { vec![] };
         if self.o.memory.on {
             let mut given: Vec<ExprId> = args.iter().map(|a| a.value).collect();
@@ -1959,7 +1973,9 @@ impl<'a, 'p> Exec<'a, 'p> {
                 }
             }
             self.memory_after(target, &passed);
-            into.extend(passed.iter().filter(|x| self.o.reaches(x.1)).map(|x| x.0));
+            passed.retain(|x| self.o.reaches(x.1));
+            into.extend(passed.iter().map(|x| x.0));
+            kept.extend(passed.iter().filter(|x| !self.o.is_only_shown(x.1, x.2)).map(|x| x.0));
         }
         let model = target.and_then(|(d, a)| self.model(d, a, &vals));
         for (i, pl, t) in &outs {
@@ -1968,7 +1984,8 @@ impl<'a, 'p> Exec<'a, 'p> {
                 _ => self.changed(vals[*i], *t, self.lent(*t), self.o.ar.hint(vals[*i]).unwrap_or(sym::EMPTY)),
             };
             vals[*i] = n;
-            self.o.takes_over(n, *t, &into);
+            let from = if self.o.memory.on && self.o.may_keep_what_it_is_shown(*t) { &into } else { &kept };
+            self.o.takes_over(n, *t, from);
             self.trust(n, *t);
             self.write(pl, n, span);
         }
@@ -1984,7 +2001,7 @@ impl<'a, 'p> Exec<'a, 'p> {
         self.flush();
         let failable = !matches!(fails.kind(), TyKind::ErrorSet(l) if l.is_empty());
         if failable {
-            self.fail_at = Some(Failing { at: self.at, env: if self.guarded { self.fr.env.clone() } else { vec![] } });
+            self.fail_at = Some(Failing { at: self.leaves_from(), env: if self.guarded { self.fr.env.clone() } else { vec![] } });
         }
         if self.guarded && self.o.sh.fails_unseen(self.fr.def, b, e) {
             self.leaves_by_a_callback(e);
@@ -2000,7 +2017,8 @@ impl<'a, 'p> Exec<'a, 'p> {
             _ => self.o.fresh(ty, sym::EMPTY),
         };
         self.flush();
-        self.o.takes_over(result, ty, &into);
+        let from = if self.o.memory.on && self.o.may_keep_what_it_is_shown(ty) { &into } else { &kept };
+        self.o.takes_over(result, ty, from);
         self.told_after(&stated, &vals, result);
         self.trust(result, ty);
         if let Some((def, targs)) = promised
@@ -2316,7 +2334,7 @@ impl<'a, 'p> Exec<'a, 'p> {
             delta.push((self.memory_slot(), self.o.memory.now));
             delta.push((self.contents_slot(), self.o.memory.contents));
         }
-        Exit { cond, at: self.at, delta, value, plain: false }
+        Exit { cond, at: self.leaves_from(), delta, value, plain: false }
     }
     fn cell(&mut self, c: Cell) -> T {
         let v = self.fr.env[c.local.0 as usize];
@@ -2488,8 +2506,8 @@ impl<'a, 'p> Exec<'a, 'p> {
             let some = self.o.ar.not(none);
             if none != Arena::FALSE {
                 self.assume(none);
-                skipped = Some(self.at);
-                self.at = base;
+                skipped = Some(self.leaves_from());
+                self.goes_on_at(base);
             }
             self.assume(some);
         }
@@ -2527,10 +2545,14 @@ impl<'a, 'p> Exec<'a, 'p> {
         let entry: Vec<T> = cells.iter().map(|c| self.cell(c.0)).collect();
         self.at = self.tree.push(self.at, NodeKind::Head(index as u32));
         let first = T(self.o.ar.len() as u32);
-        for (cell, c, t) in &cells {
+        let flows = if self.o.memory.on { self.flows_within(e) } else { vec![] };
+        for ((cell, c, t), old) in cells.iter().zip(&entry) {
             let cur = self.fr.env[cell.local.0 as usize];
             let v = self.changed(cur, *t, *c, self.fr.body.locals[cell.local].name);
-            self.o.takes_over(v, *t, &entry);
+            if self.o.memory.on && self.o.reaches(*t) {
+                let from = self.flown_into(cell.local, &flows);
+                self.o.takes_over(v, *t, &[&from[..], &[*old]].concat());
+            }
             self.fr.set(cell.local, v);
         }
         let mut heads: Vec<T> = cells.iter().map(|c| self.cell(c.0)).collect();
@@ -2602,7 +2624,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                     let (at, n) = (self.at, self.o.ar.not(c));
                     self.assume(n);
                     done = Some(self.exit(&cells, JUNK));
-                    self.at = at;
+                    self.goes_on_at(at);
                     self.assume(c);
                 }
             }
@@ -2615,7 +2637,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                         let over = self.o.ar.le(hi, i);
                         self.assume(over);
                         done = Some(self.exit(&cells, JUNK));
-                        self.at = at;
+                        self.goes_on_at(at);
                         let more = self.o.ar.not(over);
                         self.assume(more);
                         if named.is_none() {
@@ -2692,13 +2714,13 @@ impl<'a, 'p> Exec<'a, 'p> {
             d.value = self.o.unit();
             exits.push(d);
         }
-        self.at = top;
+        self.goes_on_at(top);
         let Some(at) = skipped else { return self.merge(top, exits) };
         let mut both = vec![];
         let ran = self.merge(top, exits);
         let delta = self.undo(outer);
         if !std::mem::take(&mut self.dead) {
-            both.push(Exit { cond: self.o.ar.sym(K::BOOL, sym::EMPTY), at: self.at, delta, value: ran, plain: false });
+            both.push(Exit { cond: self.o.ar.sym(K::BOOL, sym::EMPTY), at: self.leaves_from(), delta, value: ran, plain: false });
         }
         let value = self.o.unit();
         both.push(Exit { cond: Arena::TRUE, at, delta: vec![], value, plain: false });

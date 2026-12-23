@@ -3,7 +3,7 @@ use std.intrinsics.{
     int_to_ptr, slice_from_raw, slice_ptr, thread_ptr, trap, windows_call, windows_call_at
 }
 use std.rt.whole_text
-use std.memory.{aligned, mine, owned, ready}
+use std.memory.{aligned_to, mine, owned, ready}
 
 const RESERVE: usize = 0x2000
 const COMMIT: usize = 0x1000
@@ -211,7 +211,7 @@ fn address_or_error(at: isize) -> isize {
 @inline
 pub fn map_private(bytes: usize) -> isize
     ensures result < 0 && result > -4096 ||
-        aligned<usize>(result as usize) &&
+        aligned_to(result as usize, 4096) &&
             result != 0 &&
             mine(int_to_ptr<u8>(result as usize), bytes) &&
             ready(int_to_ptr<u8>(result as usize), bytes)
@@ -254,7 +254,7 @@ pub fn forget_pages(at: usize, bytes: usize) {
 pub fn move_mapping(at: usize, old: usize, new: usize) -> isize
     requires mine(int_to_ptr<u8>(at), old)
     ensures result < 0 && result > -4096 ||
-        aligned<usize>(result as usize) &&
+        aligned_to(result as usize, 4096) &&
             result != 0 &&
             mine(int_to_ptr<u8>(result as usize), new) &&
             ready(int_to_ptr<u8>(result as usize), new)

@@ -3,7 +3,9 @@ use std.intrinsics.{
     ptr_set, slice_ptr, thread_ptr, watch_table
 }
 use std.rt.{forget_memory, map_memory, map_plain, out_of_memory, remap_memory, unmap_memory}
-use std.memory.{aligned, carried, inside, lasting, mine, owned, ready, within}
+use std.memory.{
+    aligned, aligned_to, carried, inside, lasting, mine, owned, power_of_two, ready, within
+}
 use std.rt.panic
 use std.sys
 use std.task.has_company
@@ -15,24 +17,27 @@ use std.watch.forget
 @sealed
 pub service Alloc {
     fn alloc(size: usize, align: usize) -> ptr<u8>
+        requires power_of_two(align)
         ensures owned(result, size)
         ensures inside(result, size)
-        ensures align == 0 || result.address() % align == 0 && within(result, 0)
+        ensures aligned_to(result.address(), align) && within(result, 0)
     fn grow(p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8>
         requires owned(p, old)
         requires inside(p, old)
         requires new >= old && within(p, 0)
+        requires power_of_two(align) && aligned_to(p.address(), align)
         ensures owned(result, new)
         ensures inside(result, new)
-        ensures align == 0 || result.address() % align == 0 && within(result, 0)
+        ensures aligned_to(result.address(), align) && within(result, 0)
         ensures carried(result, p, old)
     fn free(p: ptr<u8>, size: usize, align: usize)
         requires owned(p, size)
         requires inside(p, size)
     @internal
     fn alloc_zeroed(size: usize, align: usize) -> ptr<u8>
+        requires power_of_two(align)
         ensures owned(result, size)
-        ensures inside(result, size) && result.address() % align == 0
+        ensures inside(result, size) && aligned_to(result.address(), align)
     @internal
     fn forget(from: usize, to: usize) -> usize { from }
 }
@@ -64,7 +69,7 @@ const REST_SLOT: usize = 64
 struct Chunk {
     at: usize = 0
     invariant at == 0 || lasting(int_to_ptr<Header>(at), 1)
-    invariant aligned<Header>(at)
+    invariant aligned_to(at, CHUNK_HEADER)
 }
 
 impl Copy for Chunk {}
@@ -72,33 +77,33 @@ impl Copy for Chunk {}
 impl Chunk {
     @inline
     fn link(self) -> ptr<Chunk>
-        requires self.at != 0 && aligned<Header>(self.at)
+        requires self.at != 0 && aligned_to(self.at, CHUNK_HEADER)
         ensures lasting(result, 1)
     {
         int_to_ptr<Chunk>(addr_of(int_to_ptr<Header>(self.at).place().next).address())
     }
     @inline
     fn kept(self) -> ptr<Kept>
-        requires self.at != 0 && aligned<Header>(self.at)
+        requires self.at != 0 && aligned_to(self.at, CHUNK_HEADER)
         ensures lasting(result, 1)
     {
         int_to_ptr<Header>(self.at).add(1).cast<Kept>()
     }
     @inline
     fn next(self) -> Chunk
-        requires self.at != 0 && aligned<Header>(self.at)
+        requires self.at != 0 && aligned_to(self.at, CHUNK_HEADER)
     {
         addr_of(int_to_ptr<Header>(self.at).place().next).load()
     }
     @inline
     fn bytes(self) -> usize
-        requires self.at != 0 && aligned<Header>(self.at)
+        requires self.at != 0 && aligned_to(self.at, CHUNK_HEADER)
     {
         addr_of(int_to_ptr<Header>(self.at).place().bytes).load()
     }
     @inline
     fn kind(self) -> usize
-        requires self.at != 0 && aligned<Header>(self.at)
+        requires self.at != 0 && aligned_to(self.at, CHUNK_HEADER)
     {
         addr_of(int_to_ptr<Header>(self.at).place().kind).load()
     }
@@ -131,13 +136,13 @@ struct Linked {
     chunk: Chunk
     invariant lasting(int_to_ptr<Chunk>(link), 1)
     invariant aligned<Chunk>(link)
-    invariant chunk.at != 0 && aligned<Header>(chunk.at)
+    invariant chunk.at != 0 && aligned_to(chunk.at, CHUNK_HEADER)
 }
 
 impl Copy for Linked {}
 
 fn write_header(at: usize, next: Chunk, bytes: usize, kind: usize, added: usize) -> Chunk
-    requires aligned<Header>(at)
+    requires aligned_to(at, CHUNK_HEADER)
     requires at != 0 && mine(int_to_ptr<Header>(at), 1)
     ensures result.at == at
 {
@@ -157,10 +162,12 @@ fn add_dedicated(
     added: usize
 ) -> ptr<u8>
     requires lasting(first, 1)
+    requires power_of_two(align)
     requires needed >= CHUNK_HEADER + align &&
         needed <= MOST_NEEDED &&
         extra <= SMALL_PAGE &&
         within(first, 1)
+    ensures aligned_to(result.address(), align) && within(result, 0)
 {
     let bytes = dedicated_size_for(needed) + extra
     let (at, _) = take_chunk(bytes, needed, false)
@@ -190,7 +197,9 @@ fn find_dedicated(first: ptr<Chunk>, p: ptr<u8>) -> Option<Linked>
 
 @cold
 @noinline
-fn grow_dedicated(found: Linked, new: usize) -> ptr<u8> {
+fn grow_dedicated(found: Linked, new: usize) -> ptr<u8>
+    ensures aligned_to(result.address(), CHUNK_HEADER) && within(result, 0)
+{
     let chunk = found.chunk
     let had = chunk.bytes()
     if new <= had - CHUNK_HEADER { return int_to_ptr<u8>(chunk.at + CHUNK_HEADER) }
@@ -209,6 +218,8 @@ fn drop_dedicated(found: Linked) {
 fn take_dedicated(first: ptr<Chunk>, needed: usize, align: usize) -> ptr<u8>
     requires lasting(first, 1)
     requires needed >= CHUNK_HEADER + align && needed <= MOST_NEEDED && within(first, 1)
+    requires power_of_two(align)
+    ensures aligned_to(result.address(), align) && within(result, 0)
 {
     if align <= CHUNK_HEADER && find_spare(first) is Some(found) {
         addr_of(int_to_ptr<Header>(found.chunk.at).place().kind).store(1)
@@ -266,6 +277,8 @@ impl Arena {
     @cold
     @noinline
     fn refill(mut self, size: usize, align: usize) -> ptr<u8>
+        requires power_of_two(align)
+        ensures aligned_to(result.address(), align) && within(result, 0)
         ensures mine(result, room_for(size)) && result.address() % 8 == 0
     {
         if size > LARGEST || align > 4096 { out_of_memory(size) }
@@ -383,7 +396,7 @@ impl Arena {
         self.enter(oldest, bytes)
     }
     fn enter(mut self, chunk: Chunk, bytes: usize)
-        requires chunk.at != 0 && aligned<Header>(chunk.at)
+        requires chunk.at != 0 && aligned_to(chunk.at, CHUNK_HEADER)
     {
         let kept = chunk.kept()
         addr_of(kept.place().hole).store(self.hole)
@@ -407,7 +420,8 @@ impl Arena {
         requires new >= old && within(p, 0)
         requires mine(p, room_for(old)) && p.address() % 8 == 0
         ensures mine(result, room_for(new)) && result.address() % 8 == 0
-        ensures align == 0 || result.address() % align == 0 && within(result, 0)
+        requires power_of_two(align) && aligned_to(p.address(), align)
+        ensures aligned_to(result.address(), align) && within(result, 0)
         ensures carried(result, p, old)
     {
         if old >= DEDICATED && align <= CHUNK_HEADER && self.find_dedicated(p) is Some(found) {
@@ -602,7 +616,7 @@ struct Rest {
     at: usize
     bytes: usize
     invariant at == 0 || mine(int_to_ptr<u8>(at), bytes)
-    invariant aligned<usize>(at)
+    invariant aligned_to(at, CHUNK_HEADER)
 }
 
 impl Cache {
@@ -627,7 +641,7 @@ fn cache_or_new() -> Cache
 @cold
 @noinline
 fn take_chunk(bytes: usize, used: usize, wide: bool) -> (usize, usize)
-    ensures aligned<usize>(result.0) && result.1 >= bytes
+    ensures aligned_to(result.0, CHUNK_HEADER) && result.1 >= bytes
     ensures result.0 != 0 && mine(int_to_ptr<u8>(result.0), result.1)
 {
     if bytes.is_power_of_two() {
@@ -652,7 +666,7 @@ fn take_chunk(bytes: usize, used: usize, wide: bool) -> (usize, usize)
 @noinline
 fn cached_chunk(class: usize) -> usize
     requires class < CACHED_CLASSES
-    ensures aligned<usize>(result)
+    ensures aligned_to(result, CHUNK_HEADER)
     ensures result == 0 || mine(int_to_ptr<u8>(result), FIRST_CHUNK << class)
 {
     let table = cache_here().at
@@ -668,7 +682,7 @@ fn can_rest(bytes: usize) -> bool {
 }
 
 fn wake_rest(bytes: usize) -> usize
-    ensures aligned<usize>(result)
+    ensures aligned_to(result, CHUNK_HEADER)
     ensures result == 0 || mine(int_to_ptr<u8>(result), bytes)
 {
     let cache = cache_here()
@@ -702,7 +716,7 @@ fn end_rest() {
 @cold
 @noinline
 fn lay_to_rest(chunk: usize, bytes: usize)
-    requires chunk != 0 && mine(int_to_ptr<u8>(chunk), bytes) && aligned<usize>(chunk)
+    requires chunk != 0 && mine(int_to_ptr<u8>(chunk), bytes) && aligned_to(chunk, CHUNK_HEADER)
 {
     if !can_rest(bytes) { return unmap_memory(chunk, bytes) }
     if watch_table().address() != 0 { forget(chunk, bytes) }
@@ -720,14 +734,14 @@ fn has_chunk(bytes: usize) -> bool {
 
 fn give_large(chunk: usize, bytes: usize)
     requires chunk != 0 && mine(int_to_ptr<u8>(chunk), bytes) && bytes >= FIRST_CHUNK
-    requires aligned<usize>(chunk)
+    requires aligned_to(chunk, CHUNK_HEADER)
 {
     if bytes <= LARGEST_KEPT { give_chunk(chunk, bytes) } else { lay_to_rest(chunk, bytes) }
 }
 
 fn keep_chunk(chunk: usize, bytes: usize)
     requires chunk != 0 && mine(int_to_ptr<u8>(chunk), bytes) && bytes >= FIRST_CHUNK
-    requires aligned<usize>(chunk)
+    requires aligned_to(chunk, CHUNK_HEADER)
 {
     if bytes > LARGEST_KEPT && has_chunk(bytes) {
         unmap_memory(chunk, bytes)
@@ -737,7 +751,7 @@ fn keep_chunk(chunk: usize, bytes: usize)
 }
 
 fn begins_new(chunk: usize, p: ptr<u8>) -> bool
-    requires chunk != 0 && lasting(int_to_ptr<Header>(chunk), 2) && aligned<usize>(chunk)
+    requires chunk != 0 && lasting(int_to_ptr<Header>(chunk), 2) && aligned_to(chunk, CHUNK_HEADER)
 {
     p.address() == chunk + CHUNK_HEADER && int_to_ptr<usize>(chunk).add(USED_MARK).load() == 0
 }
@@ -752,7 +766,7 @@ fn wipe_bytes(from: usize, to: usize, spoils: bool)
 
 fn give_chunk(chunk: usize, bytes: usize)
     requires chunk != 0 && mine(int_to_ptr<u8>(chunk), bytes) && bytes >= FIRST_CHUNK
-    requires aligned<usize>(chunk)
+    requires aligned_to(chunk, CHUNK_HEADER)
 {
     if watch_table().address() != 0 { forget(chunk, bytes) }
     let class = cache_slot(bytes)
@@ -843,6 +857,8 @@ impl SharedArena {
     @noinline
     fn refill(self, slot: ptr<Slot>, size: usize, align: usize) -> ptr<u8>
         requires lasting(slot, 1)
+        requires power_of_two(align)
+        ensures aligned_to(result.address(), align) && within(result, 0)
     {
         if size > LARGEST || align > 4096 { out_of_memory(size) }
         let needed = size + align + CHUNK_HEADER
@@ -882,7 +898,8 @@ impl SharedArena {
         requires inside(p, old)
         ensures owned(result, new)
         ensures inside(result, new)
-        ensures align == 0 || result.address() % align == 0 && within(result, 0)
+        requires power_of_two(align) && aligned_to(p.address(), align)
+        ensures aligned_to(result.address(), align) && within(result, 0)
         ensures carried(result, p, old)
     {
         if old >= DEDICATED &&

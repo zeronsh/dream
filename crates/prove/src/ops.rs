@@ -720,8 +720,13 @@ impl<'p> Ops<'p> {
                     self.ar.bit(Op::Shr, a, n)
                 }
             }
-            BinOp::And => self.ar.bit(Op::BitAnd, a, b),
-            BinOp::Or => self.ar.bit(Op::BitOr, a, b),
+            BinOp::And | BinOp::Or => {
+                let r = self.ar.bit(if op == BinOp::And { Op::BitAnd } else { Op::BitOr }, a, b);
+                if i == IntTy::Usize {
+                    self.rounds_by_a_mask(r, a, b);
+                }
+                r
+            }
             BinOp::Xor => self.ar.bit(Op::BitXor, a, b),
             _ => unreachable!(),
         }

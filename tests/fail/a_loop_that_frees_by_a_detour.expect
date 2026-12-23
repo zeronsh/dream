@@ -1,0 +1,158 @@
+error[E0714]: `a_loop_that_frees_by_a_detour.by_a_local` needs `what a turn of this loop gives away is owned again in the next`, which is not proven
+  --> tests/fail/a_loop_that_frees_by_a_detour.dream:44:5
+   |
+44 |     for i in 0..n {
+   |     ^^^^^^^^^^^^^^^
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_loop_that_frees_by_a_detour.by_a_local` needs `inside(q, 1) && owned(q, 1)`, which is not proven
+  --> tests/fail/a_loop_that_frees_by_a_detour.dream:46:21
+   |
+46 |         if odd(i) { drops(q) }
+   |                     ^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_loop_that_frees_by_a_detour.by_a_local` needs `ready(o.p, 1)`, which is not proven
+  --> tests/fail/a_loop_that_frees_by_a_detour.dream:48:5
+   |
+48 |     o.p.load()
+   |     ^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_loop_that_frees_by_a_detour.by_a_result` needs `what a turn of this loop gives away is owned again in the next`, which is not proven
+  --> tests/fail/a_loop_that_frees_by_a_detour.dream:54:5
+   |
+54 |     for i in 0..n {
+   |     ^^^^^^^^^^^^^^^
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_loop_that_frees_by_a_detour.by_a_result` needs `Own keeps `owned(p, 1) && inside(p, 1) && ready(p, 1)` when passed`, which is not proven
+  --> tests/fail/a_loop_that_frees_by_a_detour.dream:55:26
+   |
+55 |         let q = first_of(o)
+   |                          ^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_loop_that_frees_by_a_detour.by_a_result` needs `inside(q, 1) && owned(q, 1)`, which is not proven
+  --> tests/fail/a_loop_that_frees_by_a_detour.dream:56:21
+   |
+56 |         if odd(i) { drops(q) }
+   |                     ^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_loop_that_frees_by_a_detour.by_a_result` needs `ready(o.p, 1)`, which is not proven
+  --> tests/fail/a_loop_that_frees_by_a_detour.dream:58:5
+   |
+58 |     o.p.load()
+   |     ^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_loop_that_frees_by_a_detour.by_a_variable` needs `inside(r, 1) && owned(r, 1)`, which is not proven
+  --> tests/fail/a_loop_that_frees_by_a_detour.dream:66:21
+   |
+66 |         if odd(i) { drops(r) }
+   |                     ^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_loop_that_frees_by_a_detour.by_a_variable` needs `ready(o.p, 1)`, which is not proven
+  --> tests/fail/a_loop_that_frees_by_a_detour.dream:69:5
+   |
+69 |     o.p.load()
+   |     ^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_loop_that_frees_by_a_detour.by_a_closure` needs `inside(o.p, 1) && owned(o.p, 1)`, which is not proven
+  --> tests/fail/a_loop_that_frees_by_a_detour.dream:76:16
+   |
+76 |         run(|| drops(o.p))
+   |                ^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_loop_that_frees_by_a_detour.by_a_closure` needs `ready(o.p, 1)`, which is not proven
+  --> tests/fail/a_loop_that_frees_by_a_detour.dream:78:5
+   |
+78 |     o.p.load()
+   |     ^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_loop_that_frees_by_a_detour.by_a_number` needs `what a turn of this loop gives away is owned again in the next`, which is not proven
+  --> tests/fail/a_loop_that_frees_by_a_detour.dream:85:5
+   |
+85 |     for i in 0..n {
+   |     ^^^^^^^^^^^^^^^
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_loop_that_frees_by_a_detour.by_a_number` needs `inside(int_to_ptr(a), 1) && owned(int_to_ptr(a), 1)`, which is not proven
+  --> tests/fail/a_loop_that_frees_by_a_detour.dream:86:21
+   |
+86 |         if odd(i) { drops(int_to_ptr(a)) }
+   |                     ^^^^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_loop_that_frees_by_a_detour.by_a_number` needs `ready(o.p, 1)`, which is not proven
+  --> tests/fail/a_loop_that_frees_by_a_detour.dream:88:5
+   |
+88 |     o.p.load()
+   |     ^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_loop_that_frees_by_a_detour.by_a_value` needs `inside(k.q, 1) && owned(k.q, 1)`, which is not proven
+  --> tests/fail/a_loop_that_frees_by_a_detour.dream:96:21
+   |
+96 |         if odd(i) { drops(k.q) }
+   |                     ^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_loop_that_frees_by_a_detour.by_a_value` needs `ready(o.p, 1)`, which is not proven
+  --> tests/fail/a_loop_that_frees_by_a_detour.dream:99:5
+   |
+99 |     o.p.load()
+   |     ^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_loop_that_frees_by_a_detour.known_on_one_way` needs `ready(r.0, 1)`, which is not proven
+   --> tests/fail/a_loop_that_frees_by_a_detour.dream:108:9
+    |
+108 |     n + r.0.load()
+    |         ^^^^^^^^^^
+    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_loop_that_frees_by_a_detour.known_before_a_join` needs `ready(r.0, 1)`, which is not proven
+   --> tests/fail/a_loop_that_frees_by_a_detour.dream:119:5
+    |
+119 |     r.0.load()
+    |     ^^^^^^^^^^
+    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_loop_that_frees_by_a_detour.known_when_left` needs `ready(r.0, 1)`, which is not proven
+   --> tests/fail/a_loop_that_frees_by_a_detour.dream:131:5
+    |
+131 |     r.0.load()
+    |     ^^^^^^^^^^
+    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+19 errors; `dream explain E0714` tells more

@@ -65,6 +65,16 @@ pub ghost fn carried<T>(to: ptr<T>, from: ptr<T>, count: usize) -> bool
 @raw
 pub ghost fn aligned<T>(address: usize) -> bool
 
+@lang("power_of_two")
+@internal
+@raw
+pub ghost fn power_of_two(n: usize) -> bool
+
+@lang("aligned_to")
+@internal
+@raw
+pub ghost fn aligned_to(address: usize, align: usize) -> bool
+
 @lang("is_text")
 @internal
 @raw

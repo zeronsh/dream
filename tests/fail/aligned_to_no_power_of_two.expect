@@ -1,0 +1,15 @@
+error[E0714]: `aligned_to_no_power_of_two.asked` needs `power_of_two(align)`, which is not proven
+  --> tests/fail/aligned_to_no_power_of_two.dream:15:13
+   |
+15 |     let p = Alloc.alloc(96, align)
+   |             ^^^^^^^^^^^^^^^^^^^^^^
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `aligned_to_no_power_of_two.main` needs `power_of_two(3)`, which is not proven
+  --> tests/fail/aligned_to_no_power_of_two.dream:24:13
+   |
+24 |     let b = Alloc.alloc(96, 3)
+   |             ^^^^^^^^^^^^^^^^^^
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+2 errors; `dream explain E0714` tells more

@@ -1,0 +1,134 @@
+@trusted
+
+use std.intrinsics.int_to_ptr
+use std.memory.{aligned, inside, owned, ready}
+
+struct Own {
+    p: ptr<u32>
+
+    invariant owned(p, 1) && inside(p, 1) && ready(p, 1)
+}
+
+fn first_of(o: Own) -> ptr<u32>
+    ensures result.address() == o.p.address()
+{
+    o.p
+}
+
+@noinline
+fn drops(p: ptr<u32>)
+    needs Alloc
+    requires inside(p, 1) && owned(p, 1)
+{
+    Alloc.free(p.cast(), 4, 4)
+}
+
+@noinline
+fn odd(i: usize) -> bool { i % 2 == 1 }
+
+@noinline
+fn run(f: fn()) { f() }
+
+fn maybe(at: usize) -> (ptr<u32>, bool)
+    requires aligned<u32>(at)
+    ensures result.1 implies ready(result.0, 1)
+{
+    (int_to_ptr(at), false)
+}
+
+struct Keep { q: ptr<u32> }
+
+fn by_a_local(o: Own, n: usize) -> u32
+    needs Alloc
+{
+    for i in 0..n {
+        let q = o.p
+        if odd(i) { drops(q) }
+    }
+    o.p.load()
+}
+
+fn by_a_result(o: Own, n: usize) -> u32
+    needs Alloc
+{
+    for i in 0..n {
+        let q = first_of(o)
+        if odd(i) { drops(q) }
+    }
+    o.p.load()
+}
+
+fn by_a_variable(o: Own, other: Own, n: usize) -> u32
+    needs Alloc
+{
+    var r = other.p
+    for i in 0..n {
+        if odd(i) { drops(r) }
+        r = o.p
+    }
+    o.p.load()
+}
+
+fn by_a_closure(o: Own, n: usize) -> u32
+    needs Alloc
+{
+    for i in 0..n {
+        run(|| drops(o.p))
+    }
+    o.p.load()
+}
+
+fn by_a_number(o: Own, n: usize) -> u32
+    needs Alloc
+{
+    let a = o.p.address()
+    for i in 0..n {
+        if odd(i) { drops(int_to_ptr(a)) }
+    }
+    o.p.load()
+}
+
+fn by_a_value(o: Own, other: Own, n: usize) -> u32
+    needs Alloc
+{
+    var k = Keep { q: other.p }
+    for i in 0..n {
+        if odd(i) { drops(k.q) }
+        k = Keep { q: if i == 3 { o.p } else { k.q } }
+    }
+    o.p.load()
+}
+
+fn known_on_one_way(at: usize) -> u32
+    requires aligned<u32>(at)
+{
+    let r = maybe(at)
+    var n = 0u32
+    if r.1 { n = r.0.load() }
+    n + r.0.load()
+}
+
+fn known_before_a_join(at: usize) -> u32
+    requires aligned<u32>(at)
+{
+    var r: (ptr<u32>, bool) = (int_to_ptr(at), false)
+    if odd(at) {
+        r = maybe(at)
+        if r.1 { r = maybe(at + 4) }
+    }
+    r.0.load()
+}
+
+fn known_when_left(at: usize, n: usize) -> u32
+    requires aligned<u32>(at)
+{
+    var r: (ptr<u32>, bool) = (int_to_ptr(at), false)
+    for i in 0..n {
+        r = maybe(i * 4)
+        if r.1 { continue }
+        if odd(i) { break }
+    }
+    r.0.load()
+}
+
+fn main() {}
