@@ -30,8 +30,8 @@ fn texts(whole: usize) -> usize {
 fn main() {
     let whole = bare.lend_all()
     for size in [1000, 4096, 30000, 100000] {
-        say("blocks of {size}: {many(size, whole) / 100 * 100}")
+        say("blocks of {size}, more than three times all memory: {many(size, whole) > 3000}")
     }
-    say("texts: {texts(whole) / 100 * 100}")
+    say("texts, more than all memory: {texts(whole) > 1000}")
     power_off()
 }

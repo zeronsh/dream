@@ -1,5 +1,5 @@
-blocks of 1000: 4000
-blocks of 4096: 4000
-blocks of 30000: 3900
-blocks of 100000: 3900
-texts: 1500
+blocks of 1000, more than three times all memory: true
+blocks of 4096, more than three times all memory: true
+blocks of 30000, more than three times all memory: true
+blocks of 100000, more than three times all memory: true
+texts, more than all memory: true
