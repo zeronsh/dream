@@ -109,6 +109,12 @@ pub fn system_seed() -> u64 {
     x
 }
 
+@cold
+@noinline
+fn seed_if_new(mut inner: Random) {
+    if inner.b | inner.c | inner.d == 0 { inner = Random.new(system_seed()) }
+}
+
 pub struct OsRand {
     inner: Random = Random {}
 }
@@ -116,9 +122,7 @@ pub struct OsRand {
 @root
 impl Rand for OsRand {
     fn next(mut self) -> u64 {
-        if self.inner.a | self.inner.b | self.inner.c | self.inner.d == 0 {
-            self.inner = Random.new(system_seed())
-        }
+        if self.inner.a == 0 { seed_if_new(mut self.inner) }
         self.inner.next()
     }
 }
