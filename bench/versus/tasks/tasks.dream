@@ -1,0 +1,142 @@
+use std.lock.Lock
+use std.mail.{Letter, Mailbox}
+use std.task.{Cancelled, Channel, SendError, TaskIo}
+use std.thread.threads
+use std.time.Instant
+
+@derive(Letter)
+struct Number { value: u64 }
+
+fn mix(start: u64, turns: usize) -> u64 {
+    var x = start
+    for _ in 0..turns {
+        x = x *% 6364136223846793005 +% 1442695040888963407
+        x ^= x >> 29
+    }
+    x
+}
+
+fn collatz(start: u64) -> u64 {
+    var (x, steps) = (start, 0u64)
+    while x != 1 {
+        x = if x & 1 == 1 { 3 *% x +% 1 } else { x >> 1 }
+        steps +%= 1
+    }
+    steps
+}
+
+fn line(name: str, count: f64, from: Instant, unit: str)
+    needs Out, Clock
+{
+    Out.println("{name} {Clock.now().since(from).nanos as f64 / count:.3} {unit}")
+}
+
+fn alone(what: str)
+    needs Alloc, Out, Err, Clock, Io
+    fails Cancelled, SendError
+{
+    let from = Clock.now()
+    var total = 0u64
+    if what == "spawn_and_wait" {
+        for i in 0..1_000_000u64 { total += Io.wait(Io.spawn(|| i)) }
+        line(what, 1e6, from, "ns")
+    } else if what == "a_thousand_tasks" {
+        for _ in 0..200 {
+            Io.scope(|mut tasks| { for _ in 0..1000 { tasks.spawn(|| Io.yield()?) } })?
+        }
+        line(what, 2e5, from, "ns")
+    } else {
+        let pipe: Channel<u64> = Channel.new(64)
+        Io.both(
+            || {
+                for i in 0..2_000_000u64 { pipe.send(i)? }
+                pipe.close()
+            },
+            || { while pipe.receive()? is Some(x) { total += x } }
+        )?
+        line(what, 2e6, from, "ns")
+    }
+    Err.println("{total}")
+}
+
+fn spread(what: str)
+    needs Alloc, Out, Err, Clock
+{
+    let n = if what == "spread_small" {
+        64
+    } else if what == "spread_big" {
+        16_000_000
+    } else {
+        2_000_000usize
+    }
+    var items: Vec<u64> = (0..n).map(|i| i as u64 + 1).collect()
+    var total = items.par_reduce(|x| mix(x, 32), |a, b| a +% b) else { 0 }
+    let turns = if n == 64 { 20000 } else { 5usize }
+    let from = Clock.now()
+    for i in 0..turns {
+        items[0] = i as u64 + 1
+        total +%= if n == 64 {
+            items.par_reduce(|x| mix(x, 32), |a, b| a +% b) else { 0 }
+        } else if n == 16_000_000 {
+            items.par_reduce(|x| mix(x, 4), |a, b| a +% b) else { 0 }
+        } else {
+            items.par_reduce(|x| collatz(x), |a, b| a +% b) else { 0 }
+        }
+    }
+    if n == 64 { line(what, 2e7, from, "us") } else { line(what, 5e6, from, "ms") }
+    Err.println("{total}")
+}
+
+fn main(args: [str])
+    needs Alloc, Out, Err, Clock
+    fails Cancelled, SendError
+{
+    let what = args.at(1) else { "" }
+    let from = Clock.now()
+    match what {
+        "thread_start" => {
+            for _ in 0..10000 { threads(|mut all| all.start(|| {})) }
+            line(what, 1e7, from, "us")
+        }
+        "spawn_and_wait" | "a_thousand_tasks" | "channel" => {
+            provide Io = TaskIo.new()
+            alone(what)?
+        }
+        "channel_of_threads" => {
+            let pipe: Mailbox<Number> = Mailbox.new(64)
+            let total: Lock<u64> = Lock.new(0)
+            threads(|mut all| {
+                all.start(|| {
+                    provide Io = TaskIo.new()
+                    for i in 0..1_000_000u64 { pipe.send(Number { value: i }) catch { _ => break } }
+                    pipe.close()
+                })
+                all.start(|| {
+                    provide Io = TaskIo.new()
+                    var sum = 0u64
+                    while (pipe.receive() catch { _ => None }) is Some(x) { sum += x.value }
+                    total.change(|mut t| { t += sum })
+                })
+            })
+            line(what, 1e6, from, "ns")
+            Err.println("{total.read(|t| t)}")
+        }
+        "lock_alone" => {
+            let count: Lock<u64> = Lock.new(0)
+            for _ in 0..20_000_000 { count.change(|mut n| { n += 1 }) }
+            line(what, 2e7, from, "ns")
+            Err.println("{count.read(|n| n)}")
+        }
+        "lock_crowd" => {
+            let count: Lock<u64> = Lock.new(0)
+            threads(|mut all| {
+                for _ in 0..8 {
+                    all.start(|| { for _ in 0..500_000 { count.change(|mut n| { n += 1 }) } })
+                }
+            })
+            line(what, 4e6, from, "ns")
+            Err.println("{count.read(|n| n)}")
+        }
+        _ => spread(what)
+    }
+}

@@ -1,0 +1,478 @@
+namespace app
+
+struct Dice { state: u64 }
+
+@inline(always) @overflow(wrap)
+fn Dice.next(mut d: Dice) -> u64 {
+    d.state = d.state * 6364136223846793005 + 1442695040888963407
+    d.state
+}
+
+@inline(always)
+fn Dice.roll(mut d: Dice, sides: u64) -> u64 { (d.next() >> 33) % sides }
+
+@derive(Copy)
+enum Op { Movi, Mov, Jeqi, Andi, Jz, Muli, Addi, Jmp, Shri, Jlt, Xor, Add, Halt }
+
+@derive(Copy)
+struct Ins { op: Op, a: u8, b: u8, c: u8 }
+
+const CODE: [Ins; 16] = [
+    Ins { op: .Movi, a: 1, b: 1, c: 0 }, Ins { op: .Mov, a: 2, b: 1, c: 0 }, Ins { op: .Jeqi, a: 2, b: 1, c: 9 },
+    Ins { op: .Andi, a: 3, b: 2, c: 1 }, Ins { op: .Jz, a: 3, b: 0, c: 3 }, Ins { op: .Muli, a: 2, b: 2, c: 3 },
+    Ins { op: .Addi, a: 2, b: 2, c: 1 }, Ins { op: .Jmp, a: 0, b: 0, c: 1 }, Ins { op: .Shri, a: 2, b: 2, c: 1 },
+    Ins { op: .Addi, a: 4, b: 4, c: 1 }, Ins { op: .Xor, a: 5, b: 5, c: 2 }, Ins { op: .Jmp, a: 0, b: 0, c: 246 },
+    Ins { op: .Addi, a: 1, b: 1, c: 1 }, Ins { op: .Add, a: 6, b: 6, c: 5 }, Ins { op: .Jlt, a: 1, b: 0, c: 242 },
+    Ins { op: .Halt, a: 0, b: 0, c: 0 },
+]
+
+@inline(always) @overflow(wrap)
+fn jump(at: u64, c: u8) -> u64 { at + c.to_u64() - (if c > 127 { 256 } else { 0 }) }
+
+@inline(never) @overflow(wrap)
+fn run_code(code: [Ins], limit: u64) -> u64 {
+    let r: [u64; 256] = [0; 256]
+    r[0] = limit
+    let at: u64 = 0
+    while true {
+        let Ins { op, a, b, c } = code[at]
+        at += 1
+        let a = a.to_u64()
+        let b = b.to_u64()
+        let low = c.to_u64()
+        match op {
+            .Movi => { r[a] = b }
+            .Mov => { r[a] = r[b] }
+            .Jeqi => { if r[a] == b { at = jump(at, c) } }
+            .Andi => { r[a] = r[b] & low }
+            .Jz => { if r[a] == 0 { at = jump(at, c) } }
+            .Muli => { r[a] = r[b] * low }
+            .Addi => { r[a] = r[b] + low }
+            .Jmp => { at = jump(at, c) }
+            .Shri => { r[a] = r[b] >> (low & 63) }
+            .Jlt => { if r[a] < r[b] { at = jump(at, c) } }
+            .Xor => { r[a] = r[b] ^ r[low] }
+            .Add => { r[a] = r[b] + r[low] }
+            .Halt => { return r[4] ^ r[6] }
+        }
+    }
+    0
+}
+
+@derive(Copy)
+enum Action { Plus(u64), Flip(u64), Times(u64), Turn(u64) }
+
+@overflow(wrap)
+fn Action.call(t: Action, x: u64) -> u64 {
+    match t {
+        .Plus(a) => x + a
+        .Flip(a) => x ^ a
+        .Times(a) => x * (a | 1)
+        .Turn(a) => { let y = x - a; y << 7 | y >> 57 }
+    }
+}
+
+@overflow(wrap)
+fn callbacks() -> u64 {
+    let dice = Dice { state: 9 }
+    let table: Vec<Action> = Vec.with_capacity(64)
+    for i in 0..64u64 {
+        let a = dice.next()
+        table.push(if i % 4 == 0 { .Plus(a) } else if i % 4 == 1 { .Flip(a) } else if i % 4 == 2 { .Times(a) } else { .Turn(a) })
+    }
+    let x: u64 = 1
+    for i in 0..20000000u64 { x = table[x >> 58].call(x) + i }
+    x
+}
+
+@derive(Copy)
+enum Shape { Circle(u32), Square(u32), Rect { w: u32, h: u32 }, Triangle { base: u32, height: u32 } }
+
+@inline(always)
+fn Shape.area(s: Shape) -> u64 {
+    match s {
+        .Circle(r) => 3 * r.to_u64() * r.to_u64()
+        .Square(a) => a.to_u64() * a.to_u64()
+        .Rect { w, h } => w.to_u64() * h.to_u64()
+        .Triangle { base, height } => base.to_u64() * height.to_u64() / 2
+    }
+}
+
+@overflow(wrap)
+fn shapes() -> u64 {
+    let dice = Dice { state: 4 }
+    let all: Vec<Shape> = Vec.with_capacity(1000000)
+    for _ in 0..1000000u64 {
+        let kind = dice.roll(4)
+        let w = dice.roll(100).to_u32() + 1
+        let h = dice.roll(100).to_u32() + 1
+        all.push(if kind == 0 { .Circle(w) } else if kind == 1 { .Square(w) } else if kind == 2 { .Rect { w, h } } else { .Triangle { base: w, height: h } })
+    }
+    let total: u64 = 0
+    for round in 0..20u64 { for s in all { total += s.area() ^ round } }
+    total
+}
+
+const NONE: u32 = 4294967295
+
+@derive(Copy)
+struct Node { key: u64, value: u64, left: u32, right: u32 }
+
+@overflow(wrap)
+fn tree() -> u64 {
+    let dice = Dice { state: 11 }
+    let nodes: Vec<Node> = Vec.new()
+    nodes.push(Node { key: 1 << 63, value: 0, left: NONE, right: NONE })
+    for i in 0..300000u64 {
+        let key = dice.next()
+        let at: u64 = 0
+        while true {
+            let n = nodes[at]
+            if n.key == key { break }
+            let next = if key < n.key { n.left } else { n.right }
+            if next != NONE { at = next.to_u64(); continue }
+            let fresh = nodes.len().to_u32()
+            if key < n.key { nodes[at].left = fresh } else { nodes[at].right = fresh }
+            nodes.push(Node { key, value: i, left: NONE, right: NONE })
+            break
+        }
+    }
+    dice.state = 11
+    let sum: u64 = 0
+    for round in 0..600000u64 {
+        let key = dice.next() ^ (round & 1)
+        let at: u32 = 0
+        while at != NONE {
+            let n = nodes[at.to_u64()]
+            if n.key == key { sum += n.value; break }
+            at = if key < n.key { n.left } else { n.right }
+        }
+    }
+    sum
+}
+
+@derive(Copy)
+struct Expr { kind: u32, left: u32, right: u32, value: u64 }
+
+fn grow(mut all: Vec<Expr>, mut dice: Dice, depth: u64) -> u32 {
+    let bits = dice.next() >> 40
+    let e = Expr { kind: 0, left: 0, right: 0, value: bits }
+    if depth != 0 {
+        let left = grow(mut all, mut dice, depth - 1)
+        let right = grow(mut all, mut dice, depth - 1)
+        e = Expr { kind: (1 + bits % 3).to_u32(), left, right, value: 0 }
+    }
+    all.push(e)
+    all.len().to_u32() - 1
+}
+
+@overflow(wrap)
+fn eval(all: [Expr], at: u32) -> u64 {
+    let e = all[at.to_u64()]
+    if e.kind == 0 { return e.value }
+    let a = eval(all, e.left)
+    let b = eval(all, e.right)
+    if e.kind == 1 { a + b } else if e.kind == 2 { a * b } else { a ^ b }
+}
+
+@overflow(wrap)
+fn arena() -> u64 {
+    let dice = Dice { state: 5 }
+    let all: Vec<Expr> = Vec.with_capacity(32768)
+    let sum: u64 = 0
+    for _ in 0..100u64 {
+        let root = grow(mut all, mut dice, 14)
+        sum += eval(all, root)
+        all.clear()
+    }
+    sum
+}
+
+@derive(Copy)
+struct Cell { left: u32, right: u32, marked: bool, live: bool }
+
+struct Memory { cells: Vec<Cell>, free: Vec<u32>, stack: Vec<u32>, collected: u64 }
+
+@inline(always)
+fn Memory.reach(mut m: Memory, at: u32) {
+    if at == NONE || m.cells[at.to_u64()].marked { return }
+    m.cells[at.to_u64()].marked = true
+    m.stack.push(at)
+}
+
+@inline(never)
+fn Memory.collect(mut m: Memory, roots: [u32]) {
+    for r in roots { m.reach(r) }
+    while m.stack.len() > 0 {
+        let at = m.stack.pop() ?? 0
+        let c = m.cells[at.to_u64()]
+        m.reach(c.left)
+        m.reach(c.right)
+    }
+    for i in 0..m.cells.len() {
+        if m.cells[i].marked {
+            m.cells[i].marked = false
+        } else {
+            if m.cells[i].live {
+                m.collected += 1
+                m.cells[i].live = false
+            }
+            m.free.push(i.to_u32())
+        }
+    }
+}
+
+fn collector() -> u64 {
+    let m = Memory { cells: Vec.filled(200000, Cell { left: NONE, right: NONE, marked: false, live: false }), free: Vec.with_capacity(200000), stack: Vec.with_capacity(200000), collected: 0 }
+    let roots: Vec<u32> = Vec.filled(1000, NONE)
+    let dice = Dice { state: 6 }
+    for _ in 0..5000000u64 {
+        if m.free.len() == 0 { m.collect(roots) }
+        let at = m.free.pop() ?? 0
+        let left = roots[dice.roll(1000)]
+        let right = if dice.roll(4) == 0 { roots[dice.roll(1000)] } else { NONE }
+        if dice.roll(16) == 0 { left = NONE }
+        m.cells[at.to_u64()] = Cell { left, right, marked: false, live: true }
+        roots[dice.roll(1000)] = at
+        if dice.roll(3) == 0 { roots[dice.roll(1000)] = NONE }
+    }
+    m.collected
+}
+
+struct World { x: Vec<f32>, y: Vec<f32>, vx: Vec<f32>, vy: Vec<f32>, id: Vec<u32> }
+
+fn World.place(mut w: World, mut dice: Dice, id: u32) {
+    w.x.push(dice.roll(1000).to_f32())
+    w.y.push(dice.roll(1000).to_f32())
+    w.vx.push((dice.roll(64).to_f32() - 32.0) / 16.0)
+    w.vy.push((dice.roll(64).to_f32() - 32.0) / 16.0)
+    w.id.push(id)
+}
+
+@inline(never)
+fn bounce(mut at: [f32], mut speed: [f32]) requires at.len() == speed.len() {
+    for i in 0..at.len() {
+        let p = at[i] + speed[i]
+        speed[i] = if p < 0.0 || p > 1000.0 { -speed[i] } else { speed[i] }
+        at[i] = p
+    }
+}
+
+@overflow(wrap)
+fn entities() -> u64 {
+    let w = World { x: Vec.new(), y: Vec.new(), vx: Vec.new(), vy: Vec.new(), id: Vec.new() }
+    let dice = Dice { state: 8 }
+    for i in 0..100000u32 { w.place(mut dice, i) }
+    let fresh: u32 = 100000
+    for _ in 0..1000u64 {
+        bounce(mut w.x, mut w.vx)
+        bounce(mut w.y, mut w.vy)
+        for _ in 0..100u64 {
+            let at = dice.roll(w.id.len())
+            let _ = w.x.swap_remove(at) ?? 0.0
+            let _ = w.y.swap_remove(at) ?? 0.0
+            let _ = w.vx.swap_remove(at) ?? 0.0
+            let _ = w.vy.swap_remove(at) ?? 0.0
+            let _ = w.id.swap_remove(at) ?? 0
+            w.place(mut dice, fresh)
+            fresh += 1
+        }
+    }
+    let sum: u64 = 0
+    for i in 0..w.id.len() { sum += (w.x[i] + 2000.0).to_u64() * w.id[i].to_u64() + (w.y[i] + 2000.0).to_u64() }
+    sum
+}
+
+fn write_sum(mut out: std.bytes.Bytes, mut dice: Dice, depth: u64) {
+    if depth == 0 || dice.roll(8) == 0 {
+        out.push_u64(dice.roll(100000))
+        return
+    }
+    out.push_byte('(')
+    write_sum(mut out, mut dice, depth - 1)
+    let sign = dice.roll(3)
+    out.push_str(if sign == 0 { " + " } else if sign == 1 { " - " } else { " * " })
+    write_sum(mut out, mut dice, depth - 1)
+    out.push_byte(')')
+}
+
+@inline(always)
+fn peek(text: [u8], at: u64) -> u8 { if at < text.len() { text[at] } else { 0 } }
+
+@inline(always)
+fn read_blank(text: [u8], mut at: u64) { while peek(text, at) == ' ' { at += 1 } }
+
+@overflow(wrap)
+fn read_sum(text: [u8], mut at: u64) -> u64 {
+    let a = read_product(text, mut at)
+    while true {
+        read_blank(text, mut at)
+        let c = peek(text, at)
+        if c == '+' { at += 1; a += read_product(text, mut at) } else if c == '-' { at += 1; a -= read_product(text, mut at) } else { break }
+    }
+    a
+}
+
+@overflow(wrap)
+fn read_product(text: [u8], mut at: u64) -> u64 {
+    let a = read_atom(text, mut at)
+    while true {
+        read_blank(text, mut at)
+        if peek(text, at) != '*' { break }
+        at += 1
+        a *= read_atom(text, mut at)
+    }
+    a
+}
+
+@overflow(wrap)
+fn read_atom(text: [u8], mut at: u64) -> u64 {
+    read_blank(text, mut at)
+    if peek(text, at) == '(' {
+        at += 1
+        let a = read_sum(text, mut at)
+        read_blank(text, mut at)
+        at += 1
+        return a
+    }
+    let n: u64 = 0
+    while true {
+        let c = peek(text, at)
+        if c < '0' || c > '9' { break }
+        n = n * 10 + (c - '0').to_u64()
+        at += 1
+    }
+    n
+}
+
+@overflow(wrap)
+fn parser(mut from: u64) -> u64 {
+    let text = std.bytes.Bytes.new()
+    let dice = Dice { state: 3 }
+    for _ in 0..40u64 {
+        write_sum(mut text, mut dice, 14)
+        text.push_byte('+')
+    }
+    text.push_byte('0')
+    from = std.perf.now_ns()
+    let sum: u64 = 0
+    for _ in 0..10u64 {
+        let at: u64 = 0
+        sum = sum * 31 + read_sum(text.view_of(), mut at)
+    }
+    sum
+}
+
+@derive(Copy)
+enum Where { Plain, Quoted, Closing }
+
+@derive(Copy)
+struct Rows { now: Where, column: u64, number: u64, total: u64, fields: u64, rows: u64 }
+
+@inline(always) @overflow(wrap)
+fn Rows.end_field(mut r: Rows) {
+    if r.column == 2 { r.total += r.number }
+    r.number = 0
+    r.fields += 1
+    r.column += 1
+    r.now = .Plain
+}
+
+@overflow(wrap)
+fn Rows.feed(mut to: Rows, piece: [u8]) {
+    let r = to
+    for b in piece {
+        if r.now is .Quoted {
+            if b == '"' { r.now = .Closing }
+        } else if b == '"' {
+            r.now = .Quoted
+        } else if b == ',' {
+            r.end_field()
+        } else if b == '\n' {
+            r.end_field()
+            r.column = 0
+            r.rows += 1
+        } else if r.column == 2 {
+            r.number = r.number * 10 + (b - '0').to_u64()
+        }
+    }
+    to = r
+}
+
+@overflow(wrap)
+fn stream(mut from: u64) -> u64 {
+    let text = std.bytes.Bytes.new()
+    let dice = Dice { state: 2 }
+    while text.len() < 16000000 {
+        let a = dice.roll(1000)
+        let b = dice.roll(100000)
+        let c = dice.roll(1000000)
+        let d = dice.roll(10)
+        text.push_str("name$a,\"a, \"\"quoted\"\" one $b\",$c,$d\n")
+    }
+    from = std.perf.now_ns()
+    let rows = Rows { now: .Plain, column: 0, number: 0, total: 0, fields: 0, rows: 0 }
+    let all = text.view_of()
+    for _ in 0..4u64 {
+        let at: u64 = 0
+        while at < all.len() {
+            let to = std.num.min(all.len(), at + 65536)
+            rows.feed(all[at..to])
+            at = to
+        }
+    }
+    rows.total + rows.fields * 1000 + rows.rows
+}
+
+@derive(Copy, Eq)
+struct Timer { at: u64, id: u64 }
+
+impl std.Ord for Timer {
+    fn cmp(a: Timer, b: Timer) -> std.Ordering { if a.at == b.at { b.id.cmp(a.id) } else { b.at.cmp(a.at) } }
+    fn unordered(_a: Timer) -> bool { false }
+}
+
+@overflow(wrap)
+fn events() -> u64 {
+    let timers: std.BinaryHeap<Timer> = std.BinaryHeap.new()
+    let dice = Dice { state: 12 }
+    for id in 0..10000u64 { timers.push(Timer { at: dice.roll(1000), id }) }
+    let count: u64 = 0
+    let sum: u64 = 0
+    for _ in 0..3000000u64 {
+        let .Some(t) = timers.pop() else { break }
+        let wait: u64 = 1
+        if t.id % 3 == 0 {
+            count += 1
+            wait += dice.roll(1000)
+        } else if t.id % 3 == 1 {
+            sum += t.at
+            wait += dice.roll(100)
+        } else {
+            sum = sum ^ (t.at * t.id)
+            wait += dice.roll(5000)
+        }
+        timers.push(Timer { at: t.at + wait, id: t.id })
+    }
+    sum + count
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let args = std.os.args()
+    let what = if args.len() == 0 { "" } else { args[0] }
+    let from = std.perf.now_ns()
+    let sum: u64 = if what == "interpreter" { run_code(CODE, 100000) }
+        else if what == "callbacks" { callbacks() }
+        else if what == "shapes" { shapes() }
+        else if what == "tree" { tree() }
+        else if what == "arena" { arena() }
+        else if what == "collector" { collector() }
+        else if what == "entities" { entities() }
+        else if what == "parser" { parser(mut from) }
+        else if what == "stream" { stream(mut from) }
+        else { events() }
+    let millis = (std.perf.now_ns() - from).to_f64() / 1000000.0
+    try { std.sys.Stdio.write_out("$what $millis ms\n")? } catch { std.sys.IoError { .. } => {} }
+    std.sys.Stdio.eprintln("$sum")
+    0
+}

@@ -10,7 +10,7 @@ LLVM, GCC, RUST = TOOLS / "llvm/bin", TOOLS / "gcc/bin", TOOLS / "rust/bin"
 CARGO = PLACE / "cargo"
 ENV = {
     **os.environ, "PATH": f"{LLVM}:{GCC}:{RUST}:{os.environ['PATH']}", "LD_LIBRARY_PATH": f"{TOOLS}/gcc/lib64",
-    "CARGO_HOME": str(CARGO), "RUSTUP_HOME": "/nonexistent",
+    "CARGO_HOME": str(CARGO), "RUSTUP_HOME": "/nonexistent", "RUSTFLAGS": "-Ctarget-cpu=native",
 }
 ENDINGS = {"dream": ".dream", "rust": ".rs", "zig": ".zig", "odin": ".odin", "blood": ".blood", "clang": ".c", "gcc": ".c"}
 RIVALS = ["rust", "zig", "odin", "blood", "clang", "gcc"]
@@ -28,7 +28,7 @@ def rust(source, out, mode, extra):
         profile = [] if mode == "debug" else ["--release"]
         name = source.stem
         return [
-            ["cargo", "build", "--quiet", *profile, "--manifest-path", HERE / extra["crate"] / "Cargo.toml", "--target-dir", folder, "--bin", name],
+            ["cargo", "build", "--quiet", *profile, "--manifest-path", HERE / extra["crate"] / "Cargo.toml", "--target-dir", folder, "--locked", "--bin", name],
             ["cp", folder / ("debug" if mode == "debug" else "release") / name, out],
         ]
     how = ["-Cdebuginfo=2"] if mode == "debug" else ["-Copt-level=3", "-Ccodegen-units=1", "-Clto=fat", "-Ctarget-cpu=native", "-Cstrip=symbols"]
@@ -101,7 +101,7 @@ def make(job):
     mark.unlink(missing_ok=True)
     out.unlink(missing_ok=True)
     for one in commands:
-        done = subprocess.run(one, capture_output=True, text=True, env=env, cwd=f"{out}.package" if who == "blood" else source.parent)
+        done = subprocess.run(one, capture_output=True, text=True, env=env, cwd=f"{out}.package" if who == "blood" else out.parent)
         if done.returncode:
             return f"{who}: {source.name} is not built\n{(done.stdout + done.stderr)[:1500]}"
     mark.write_text(key)

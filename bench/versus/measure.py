@@ -1,4 +1,4 @@
-import os, pathlib, re, statistics, subprocess
+import pathlib, re, statistics, subprocess
 
 from build import BUILT, ENV, HERE
 
@@ -72,7 +72,8 @@ class Row:
         return {"unit": self.unit, "felt": self.felt, "touch": self.touch, "typical": self.typical, "samples": self.samples}
 
 
-def meters(row_of, contenders, rounds, limit=300):
+def meters(row_of, contenders, rounds, limit=300, agree=False):
+    said = {}
     for r in range(rounds):
         turn = contenders[r % len(contenders):] + contenders[:r % len(contenders)]
         for who, command, more in turn:
@@ -81,10 +82,10 @@ def meters(row_of, contenders, rounds, limit=300):
             if done.returncode:
                 print(f"{who} {pathlib.Path(command[0]).parent.name}: ended with {done.returncode}: {done.stderr[-300:]}")
                 continue
+            if agree and said.setdefault(who, done.stderr) != next(iter(said.values())):
+                print(f"{who} {' '.join(map(str, command[1:]))}: {done.stderr.strip()[:80]!r} is not {next(iter(said.values())).strip()[:80]!r}")
+                continue
             for line in done.stdout.splitlines():
                 name, value, unit = line.rsplit(" ", 2)
                 row_of(name, unit).add(who, float(value))
 
-
-def cores(n=None):
-    return n or os.cpu_count()

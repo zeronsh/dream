@@ -1,9 +1,9 @@
 import argparse, sys, time
 
-import living, programs, report
+import kits, programs, report
 from build import RIVALS
 
-GROUPS = {"programs": programs.run, "debug": programs.debug, "tails": living.run("tails"), "change": living.run("change")}
+GROUPS = {"programs": programs.run, "debug": programs.debug, **kits.GROUPS}
 
 
 def main():

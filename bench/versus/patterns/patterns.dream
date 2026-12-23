@@ -1,0 +1,531 @@
+use std.collections.MinHeap
+use std.refs.Ref
+use std.time.Instant
+
+struct Dice { state: u64 }
+
+impl Dice {
+    @inline
+    fn next(mut self) -> u64 {
+        self.state = self.state *% 6364136223846793005 +% 1442695040888963407
+        self.state
+    }
+    @inline
+    fn roll(mut self, sides: u64) -> u64
+        requires sides > 0
+    {
+        (self.next() >> 33) % sides
+    }
+}
+
+enum Op { Movi, Mov, Jeqi, Andi, Jz, Muli, Addi, Jmp, Shri, Jlt, Xor, Add, Halt }
+
+struct Ins { op: Op, a: u8, b: u8, c: u8 }
+
+fn code() -> [Ins; 16] {
+    [
+        Ins { op: Movi, a: 1, b: 1, c: 0 },
+        Ins { op: Mov, a: 2, b: 1, c: 0 },
+        Ins { op: Jeqi, a: 2, b: 1, c: 9 },
+        Ins { op: Andi, a: 3, b: 2, c: 1 },
+        Ins { op: Jz, a: 3, b: 0, c: 3 },
+        Ins { op: Muli, a: 2, b: 2, c: 3 },
+        Ins { op: Addi, a: 2, b: 2, c: 1 },
+        Ins { op: Jmp, a: 0, b: 0, c: 1 },
+        Ins { op: Shri, a: 2, b: 2, c: 1 },
+        Ins { op: Addi, a: 4, b: 4, c: 1 },
+        Ins { op: Xor, a: 5, b: 5, c: 2 },
+        Ins { op: Jmp, a: 0, b: 0, c: 246 },
+        Ins { op: Addi, a: 1, b: 1, c: 1 },
+        Ins { op: Add, a: 6, b: 6, c: 5 },
+        Ins { op: Jlt, a: 1, b: 0, c: 242 },
+        Ins { op: Halt, a: 0, b: 0, c: 0 },
+    ]
+}
+
+@noinline
+fn run_code(code: [Ins], limit: u64) -> u64 {
+    var r = [0u64; 256]
+    r[0] = limit
+    var at = 0usize
+    loop {
+        let i = code[at]
+        at +%= 1
+        let far = i.c as i8 as i64 as usize
+        match i.op {
+            Movi => r[i.a as usize] = i.b as u64
+            Mov => r[i.a as usize] = r[i.b as usize]
+            Jeqi => if r[i.a as usize] == i.b as u64 { at +%= far }
+            Andi => r[i.a as usize] = r[i.b as usize] & i.c as u64
+            Jz => if r[i.a as usize] == 0 { at +%= far }
+            Muli => r[i.a as usize] = r[i.b as usize] *% i.c as u64
+            Addi => r[i.a as usize] = r[i.b as usize] +% i.c as u64
+            Jmp => at +%= far
+            Shri => r[i.a as usize] = r[i.b as usize] >> (i.c as u32 & 63)
+            Jlt => if r[i.a as usize] < r[i.b as usize] { at +%= far }
+            Xor => r[i.a as usize] = r[i.b as usize] ^ r[i.c as usize]
+            Add => r[i.a as usize] = r[i.b as usize] +% r[i.c as usize]
+            Halt => return r[4] ^ r[6]
+        }
+    }
+}
+
+type Action = move fn(u64) -> u64
+
+fn action(kind: usize, a: u64) -> Action
+    needs Alloc
+{
+    match kind {
+        0 => move |x| x +% a
+        1 => move |x| x ^ a
+        2 => move |x| x *% (a | 1)
+        _ => move |x| (x -% a).rotate_left(7)
+    }
+}
+
+fn callbacks() -> u64
+    needs Alloc
+{
+    var dice = Dice { state: 9 }
+    let table: Vec<Action> = (0..64).map(|i| action(i % 4, dice.next())).collect()
+    var x = 1u64
+    for i in 0..20_000_000u64 {
+        let act = table[(x >> 58) as usize]
+        x = act(x) +% i
+    }
+    x
+}
+
+@derive(Clone)
+enum Shape {
+    Circle(u32)
+    Square(u32)
+    Rect { w: u32, h: u32 }
+    Triangle { base: u32, height: u32 }
+}
+
+fn area(s: Shape) -> u64 {
+    match s {
+        Circle(r) => 3 * r as u64 * r as u64
+        Square(a) => a as u64 * a as u64
+        Rect { w, h } => w as u64 * h as u64
+        Triangle { base, height } => base as u64 * height as u64 / 2
+    }
+}
+
+fn shapes() -> u64
+    needs Alloc
+{
+    var dice = Dice { state: 4 }
+    let all: Vec<Shape> = (0..1_000_000)
+        .map(|_| {
+            let (kind, w, h) = (dice.roll(4), dice.roll(100) as u32 + 1, dice.roll(100) as u32 + 1)
+            match kind {
+                0 => Circle(w)
+                1 => Square(w)
+                2 => Rect { w, h }
+                _ => Triangle { base: w, height: h }
+            }
+        })
+        .collect()
+    var total = 0u64
+    for round in 0..20u64 {
+        for s in all { total +%= area(s) ^ round }
+    }
+    total
+}
+
+@derive(Clone)
+struct Node {
+    key: u64
+    value: u64
+    left: Ref<Node>? = None
+    right: Ref<Node>? = None
+}
+
+fn tree() -> u64
+    needs Alloc
+{
+    var dice = Dice { state: 11 }
+    let root: Ref<Node> = Ref.new(Node { key: 1 << 63, value: 0 })
+    for i in 0..300_000u64 {
+        let key = dice.next()
+        var at = root
+        loop {
+            if at.key == key { break }
+            let next = if key < at.key { at.left } else { at.right }
+            if next is Some(n) { at = n; continue }
+            let fresh = Some(Ref.new(Node { key, value: i }))
+            if key < at.key { at.left = fresh } else { at.right = fresh }
+            break
+        }
+    }
+    dice.state = 11
+    var sum = 0u64
+    for round in 0..600_000 {
+        let key = dice.next() ^ (round & 1) as u64
+        var at = Some(root)
+        while at is Some(n) {
+            if n.key == key { sum +%= n.value; break }
+            at = if key < n.key { n.left } else { n.right }
+        }
+    }
+    sum
+}
+
+@derive(Clone)
+struct Expr {
+    kind: u64
+    value: u64
+    left: Ref<Expr>? = None
+    right: Ref<Expr>? = None
+}
+
+fn grow(mut dice: Dice, depth: usize) -> Ref<Expr>
+    needs Alloc
+{
+    let bits = dice.next() >> 40
+    if depth == 0 { return Ref.new(Expr { kind: 0, value: bits }) }
+    let left = grow(mut dice, depth - 1)
+    let right = grow(mut dice, depth - 1)
+    Ref.new(Expr { kind: 1 + bits % 3, value: 0, left: Some(left), right: Some(right) })
+}
+
+fn eval(e: Ref<Expr>) -> u64 {
+    let left = e.left else { return e.value }
+    let right = e.right else { return e.value }
+    let (a, b) = (eval(left), eval(right))
+    match e.kind {
+        1 => a +% b
+        2 => a *% b
+        _ => a ^ b
+    }
+}
+
+fn arena() -> u64
+    needs Alloc
+{
+    var dice = Dice { state: 5 }
+    var sum = 0u64
+    provide Alloc = Arena.new(1 << 20)
+    for _ in 0..100 { sum +%= eval(grow(mut dice, 14)) }
+    sum
+}
+
+struct Cell { left: u32, right: u32, marked: bool, live: bool }
+
+const NONE: u32 = 0xffff_ffff
+
+struct Memory {
+    cells: Vec<Cell>
+    free: Vec<u32>
+    stack: Vec<u32>
+    collected: u64 = 0
+}
+
+impl Memory {
+    @inline
+    fn reach(mut self, at: u32)
+        needs Alloc
+    {
+        if at == NONE || self.cells[at as usize].marked { return }
+        self.cells[at as usize].marked = true
+        self.stack.push(at)
+    }
+    @noinline
+    fn collect(mut self, roots: [u32])
+        needs Alloc
+    {
+        for r in roots { self.reach(r) }
+        while self.stack.pop() is Some(at) {
+            let c = self.cells[at as usize]
+            self.reach(c.left)
+            self.reach(c.right)
+        }
+        for i in 0..self.cells.len {
+            if self.cells[i].marked {
+                self.cells[i].marked = false
+            } else {
+                if self.cells[i].live {
+                    self.collected += 1
+                    self.cells[i].live = false
+                }
+                self.free.push(i as u32)
+            }
+        }
+    }
+}
+
+fn collector() -> u64
+    needs Alloc
+{
+    let empty = Cell { left: NONE, right: NONE, marked: false, live: false }
+    var memory = Memory {
+        cells: [empty; 200_000],
+        free: Vec.with_capacity(200_000),
+        stack: Vec.with_capacity(200_000)
+    }
+    var roots: Vec<u32> = [NONE; 1000]
+    var dice = Dice { state: 6 }
+    for _ in 0..5_000_000 {
+        let at = memory.free.pop() else {
+            memory.collect(roots)
+            memory.free.pop() else { panic("full") }
+        }
+        let left = roots[dice.roll(1000) as usize]
+        let right = if dice.roll(4) == 0 { roots[dice.roll(1000) as usize] } else { NONE }
+        memory.cells[at as usize] = Cell {
+            left: if dice.roll(16) == 0 { NONE } else { left },
+            right,
+            marked: false,
+            live: true
+        }
+        roots[dice.roll(1000) as usize] = at
+        if dice.roll(3) == 0 { roots[dice.roll(1000) as usize] = NONE }
+    }
+    memory.collected
+}
+
+struct World {
+    x: Vec<f32>
+    y: Vec<f32>
+    vx: Vec<f32>
+    vy: Vec<f32>
+    id: Vec<u32>
+}
+
+fn bounce(mut at: [f32], mut speed: [f32]) {
+    if speed.len != at.len { return }
+    for i in 0..at.len {
+        let p = at[i] + speed[i]
+        speed[i] = if p < 0.0 || p > 1000.0 { -speed[i] } else { speed[i] }
+        at[i] = p
+    }
+}
+
+fn entities() -> u64
+    needs Alloc
+{
+    var w = World { x: [], y: [], vx: [], vy: [], id: [] }
+    var dice = Dice { state: 8 }
+    for i in 0..100_000u32 { spawn(mut w, mut dice, i) }
+    var next = 100_000u32
+    for _ in 0..1000 {
+        bounce(mut w.x, mut w.vx)
+        bounce(mut w.y, mut w.vy)
+        for _ in 0..100 {
+            let at = dice.roll(max(w.id.len as u64, 1)) as usize
+            w.x.swap_remove(at)
+            w.y.swap_remove(at)
+            w.vx.swap_remove(at)
+            w.vy.swap_remove(at)
+            w.id.swap_remove(at)
+            spawn(mut w, mut dice, next)
+            next += 1
+        }
+    }
+    var sum = 0u64
+    for i in 0..w.id.len {
+        sum +%= (w.x[i] + 2000.0) as u64 *% w.id[i] as u64 +% (w.y[i] + 2000.0) as u64
+    }
+    sum
+}
+
+fn spawn(mut w: World, mut dice: Dice, id: u32)
+    needs Alloc
+{
+    w.x.push(dice.roll(1000) as f32)
+    w.y.push(dice.roll(1000) as f32)
+    w.vx.push((dice.roll(64) as f32 - 32.0) / 16.0)
+    w.vy.push((dice.roll(64) as f32 - 32.0) / 16.0)
+    w.id.push(id)
+}
+
+fn write_sum(mut out: Vec<u8>, mut dice: Dice, depth: usize)
+    needs Alloc
+{
+    if depth == 0 || dice.roll(8) == 0 {
+        out.extend("{dice.roll(100000)}".bytes())
+        return
+    }
+    out.push(b'(')
+    write_sum(mut out, mut dice, depth - 1)
+    out.push(b' ')
+    out.push(b"+-*"[dice.roll(3) as usize])
+    out.push(b' ')
+    write_sum(mut out, mut dice, depth - 1)
+    out.push(b')')
+}
+
+struct Reader {
+    text: [u8]
+    at: usize = 0
+}
+
+impl Reader {
+    @inline
+    fn peek(self) -> u8 { self.text.at(self.at) else { 0 } }
+    @inline
+    fn blank(mut self) {
+        while self.peek() == b' ' { self.at += 1 }
+    }
+    fn sum(mut self) -> u64 {
+        var a = self.product()
+        loop {
+            self.blank()
+            match self.peek() {
+                b'+' => { self.at += 1; a +%= self.product() }
+                b'-' => { self.at += 1; a -%= self.product() }
+                _ => return a
+            }
+        }
+    }
+    fn product(mut self) -> u64 {
+        var a = self.atom()
+        loop {
+            self.blank()
+            if self.peek() != b'*' { return a }
+            self.at += 1
+            a *%= self.atom()
+        }
+    }
+    fn atom(mut self) -> u64 {
+        self.blank()
+        if self.peek() == b'(' {
+            self.at += 1
+            let a = self.sum()
+            self.blank()
+            self.at += 1
+            return a
+        }
+        var n = 0u64
+        while self.peek().is_digit() {
+            n = n *% 10 +% (self.peek() - b'0') as u64
+            self.at += 1
+        }
+        n
+    }
+}
+
+fn parser(mut from: Instant) -> u64
+    needs Alloc, Clock
+{
+    var text: Vec<u8> = []
+    var dice = Dice { state: 3 }
+    for _ in 0..40 {
+        write_sum(mut text, mut dice, 14)
+        text.push(b'+')
+    }
+    text.push(b'0')
+    from = Clock.now()
+    var sum = 0u64
+    for _ in 0..10 {
+        var r = Reader { text }
+        sum = sum *% 31 +% r.sum()
+    }
+    sum
+}
+
+enum Where { Plain, Quoted, Closing }
+
+struct Rows {
+    now: Where = Plain
+    column: usize = 0
+    number: u64 = 0
+    total: u64 = 0
+    fields: u64 = 0
+    rows: u64 = 0
+}
+
+impl Rows {
+    @inline
+    fn end_field(mut self) {
+        if self.column == 2 { self.total +%= self.number }
+        self.number = 0
+        self.fields += 1
+        self.column += 1
+    }
+    fn feed(mut self, piece: [u8]) {
+        for b in piece {
+            match self.now {
+                Quoted => if b == b'"' { self.now = Closing }
+                _ => match b {
+                    b'"' => self.now = Quoted
+                    b',' => { self.end_field(); self.now = Plain }
+                    b'\n' => {
+                        self.end_field()
+                        self.column = 0
+                        self.rows += 1
+                        self.now = Plain
+                    }
+                    _ => if self.column == 2 {
+                        self.number = self.number *% 10 +% (b -% b'0') as u64
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn stream(mut from: Instant) -> u64
+    needs Alloc, Clock
+{
+    var text: Vec<u8> = []
+    var dice = Dice { state: 2 }
+    while text.len < 16_000_000 {
+        text.extend(
+            "name{dice.roll(1000)},\"a, \"\"quoted\"\" one {dice.roll(100000)}\",{dice.roll(1000000)},{dice.roll(10)}\n".bytes()
+        )
+    }
+    from = Clock.now()
+    var rows = Rows {}
+    for _ in 0..4 {
+        for piece in text.chunks(65536) { rows.feed(piece) }
+    }
+    rows.total +% rows.fields *% 1000 +% rows.rows
+}
+
+@derive(Eq, Ord)
+struct Timer { at: u64, id: u64 }
+
+struct Desk { count: u64 = 0, sum: u64 = 0 }
+
+fn events() -> u64
+    needs Alloc
+{
+    var timers: MinHeap<Timer> = MinHeap.new()
+    var dice = Dice { state: 12 }
+    for id in 0..10_000u64 { timers.push(Timer { at: dice.roll(1000), id }) }
+    var desk = Desk {}
+    for _ in 0..3_000_000 {
+        let now = timers.pop() else { break }
+        let wait = match now.id % 3 {
+            0 => { desk.count += 1; dice.roll(1000) + 1 }
+            1 => { desk.sum +%= now.at; dice.roll(100) + 1 }
+            _ => { desk.sum ^= now.at *% now.id; dice.roll(5000) + 1 }
+        }
+        timers.push(Timer { at: now.at + wait, id: now.id })
+    }
+    desk.sum +% desk.count
+}
+
+fn main(args: [str])
+    needs Alloc, Out, Err, Clock
+{
+    let what = args.at(1) else { "" }
+    var from = Clock.now()
+    let sum = match what {
+        "interpreter" => run_code(code(), 100_000)
+        "callbacks" => callbacks()
+        "shapes" => shapes()
+        "tree" => tree()
+        "arena" => arena()
+        "collector" => collector()
+        "entities" => entities()
+        "parser" => parser(mut from)
+        "stream" => stream(mut from)
+        _ => events()
+    }
+    Out.println("{what} {Clock.now().since(from).nanos as f64 / 1e6:.3} ms")
+    Err.println("{sum}")
+}

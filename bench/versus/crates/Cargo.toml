@@ -1,0 +1,19 @@
+[workspace]
+
+[package]
+name = "versus"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+bumpalo = "3"
+crossbeam-channel = "0.5"
+rayon = "1"
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "net", "io-util", "time"] }
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+lto = "fat"
+strip = "symbols"

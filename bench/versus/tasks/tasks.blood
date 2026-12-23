@@ -1,0 +1,132 @@
+namespace app
+
+@overflow(wrap)
+fn mix(start: u64, turns: u64) -> u64 {
+    let x = start
+    for _ in 0..turns {
+        x = x * 6364136223846793005 + 1442695040888963407
+        x = x ^ (x >> 29)
+    }
+    x
+}
+
+@overflow(wrap)
+fn collatz(start: u64) -> u64 {
+    let x = start
+    let steps: u64 = 0
+    while x != 1 {
+        x = if x & 1 == 1 { 3 * x + 1 } else { x >> 1 }
+        steps += 1
+    }
+    steps
+}
+
+fn line(name: str, count: f64, from: u64, unit: str) needs { std.sys.Stdio } {
+    try { std.sys.Stdio.write_out("$name ${(std.perf.now_ns() - from).to_f64() / count} $unit\n")? } catch { std.sys.IoError { .. } => {} }
+}
+
+fn note(total: u64) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("$total")
+}
+
+@overflow(wrap)
+fn total_of(items: [u64], chunk: u64, kind: u64) -> u64 needs { std.tasks.Tasks } {
+    let total = std.sync.Atomic.new<u64>(0)
+    let count = (items.len() + chunk - 1) / chunk
+    std.tasks.parallel_for(count) { at =>
+        let sum: u64 = 0
+        for x in items[at * chunk..std.num.min(items.len(), (at + 1) * chunk)] { sum += if kind == 0 { mix(x, 32) } else if kind == 1 { mix(x, 4) } else { collatz(x) } }
+        let _ = total.fetch_add(sum, .Relaxed)
+    }
+    total.load(.Relaxed)
+}
+
+@overflow(wrap)
+fn spread(what: str) needs { std.sys.Stdio, std.tasks.Tasks } {
+    let n: u64 = if what == "spread_small" { 64 } else if what == "spread_big" { 16000000 } else { 2000000 }
+    let items: Vec<u64> = Vec.with_capacity(n)
+    for i in 0..n { items.push(i + 1) }
+    let total = total_of(items, std.num.max(n / 8, 1), 0)
+    let turns: u64 = if n == 64 { 20000 } else { 5 }
+    let from = std.perf.now_ns()
+    for i in 0..turns {
+        items[0] = i + 1
+        let sum = if n == 64 { total_of(items, 8, 0) } else if n == 16000000 { total_of(items, 65536, 1) } else { total_of(items, 1024, 2) }
+        total += sum
+    }
+    if n == 64 { line(what, 20000000.0, from, "us") } else { line(what, 5000000.0, from, "ms") }
+    note(total)
+}
+
+fn spawning() needs { std.sys.Stdio, std.tasks.Tasks } {
+    let total: u64 = 0
+    let from = std.perf.now_ns()
+    scope {
+        for i in 0..200000u64 {
+            let task = fork { i }
+            total += std.tasks.Task.join_ok(move task)
+        }
+    }
+    line("spawn_and_wait", 200000.0, from, "ns")
+    note(total)
+}
+
+fn crowd() needs { std.sys.Stdio, std.tasks.Tasks } {
+    let from = std.perf.now_ns()
+    let done = std.sync.Atomic.new<u64>(0)
+    for _ in 0..200u64 {
+        scope {
+            let all: Vec<std.tasks.Task<u64, std.tasks.NoError>> = Vec.with_capacity(1000)
+            for _ in 0..1000u64 { all.push(fork { done.fetch_add(1, .Relaxed) }) }
+            for one in move all { let _ = std.tasks.Task.join_ok(move one) }
+        }
+    }
+    line("a_thousand_tasks", 200000.0, from, "ns")
+    note(done.load(.Relaxed))
+}
+
+fn feed(ch: std.sync.Channel<u64>, n: u64) {
+    for i in 0..n { ch.send(i) }
+    std.sync.Channel.close(ch)
+}
+
+fn pipe(what: str, n: u64) needs { std.sys.Stdio, std.tasks.Tasks } {
+    let from = std.perf.now_ns()
+    let ch: std.sync.Channel<u64> = std.sync.Channel.new(64)
+    let total: u64 = 0
+    scope {
+        let feeder = fork { feed(ch, n) }
+        try { while true { total += ch.recv()? } } catch { std.sync.ChannelClosed => {} }
+        std.tasks.Task.join_ok(move feeder)
+    }
+    std.sync.Channel.release(move ch)
+    line(what, n.to_f64(), from, "ns")
+    note(total)
+}
+
+fn locks(what: str, workers: u64, each: u64) needs { std.sys.Stdio, std.tasks.Tasks } {
+    let from = std.perf.now_ns()
+    let count = std.sync.Mutex.new<u64>(0)
+    if workers == 1 {
+        for _ in 0..each { count.with { mut n => n += 1 } }
+    } else {
+        std.tasks.parallel_for(workers) { _ => for _ in 0..each { count.with { mut n => n += 1 } } }
+    }
+    line(what, (workers * each).to_f64(), from, "ns")
+    note(std.sync.Mutex.into_inner(move count))
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let args = std.os.args()
+    let what = if args.len() == 0 { "" } else { args[0] }
+    provide { std.tasks.PoolTasks } {
+        if what == "spawn_and_wait" { spawning() }
+        else if what == "a_thousand_tasks" { crowd() }
+        else if what == "channel" { pipe(what, 2000000) }
+        else if what == "channel_of_threads" { pipe(what, 1000000) }
+        else if what == "lock_alone" { locks(what, 1, 20000000) }
+        else if what == "lock_crowd" { locks(what, 8, 500000) }
+        else { spread(what) }
+    }
+    0
+}
