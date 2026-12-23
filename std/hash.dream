@@ -8,6 +8,11 @@ pub trait Hash {
     @inline
     @internal
     fn text(self) -> str { "" }
+    @inline
+    @internal
+    fn hash_all(items: [Self], mut h: Hasher) {
+        for x in items { x.hash(mut h) }
+    }
 }
 
 const K0: u64 = 0x2d35_8dcc_aa6c_78a5
@@ -175,4 +180,19 @@ test "no part of a key hides the seed" {
         expect hash_from(START, a[..]) == hash_from(START, b[..])
         expect hash_from(12345, a[..]) != hash_from(12345, b[..])
     }
+}
+
+test "slices of numbers are hashed as bytes" {
+    let bytes: Vec<u8> = (0..300usize).iter().map(|i| (i *% 7) as u8).collect()
+    var seen: Set<u64> = Set.new()
+    for n in 0..bytes.len { expect seen.insert(hash_of(bytes[..n])) }
+    for i in 0..bytes.len {
+        var other = bytes.clone()
+        other[i] ^= 1
+        expect seen.insert(hash_of(other))
+    }
+    let words = [1u32, 2, 3]
+    expect hash_of(words[..]) == hash_of(words.to_vec()) &&
+        hash_of(words[..2]) != hash_of(words[..])
+    expect hash_of([[1u16, 2], [3, 4]]) != hash_of([[1u16, 2], [3, 5]])
 }

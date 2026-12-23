@@ -374,7 +374,7 @@ impl<T: Ord> Ord for [T] {
 impl<T: Hash> Hash for [T] {
     fn hash(self, mut h: Hasher) {
         h.word(self.len as u64)
-        for x in self { x.hash(mut h) }
+        T.hash_all(self, mut h)
     }
 }
 
@@ -399,7 +399,11 @@ impl<T: Ord, const N: usize> Ord for [T; N] {
 
 impl<T: Hash, const N: usize> Hash for [T; N] {
     fn hash(self, mut h: Hasher) {
-        for x in self { x.hash(mut h) }
+        if N * size_of<T>() <= 16 {
+            for x in self { x.hash(mut h) }
+        } else {
+            T.hash_all(self, mut h)
+        }
     }
 }
 

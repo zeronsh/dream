@@ -7,10 +7,11 @@ use std.traits.{Clone, Copy, Default, Eq, Ord, Ordering}
 const CAPACITY: usize = 15
 const LEAST: usize = 7
 const DEEPEST: usize = 24
+const LINE: usize = 64
 
 struct Layout {
+    keys: usize
     values: usize
-    count: usize
     children: usize
     leaf: usize
     branch: usize
@@ -40,7 +41,7 @@ impl<K, V> Node<K, V> {
         let shape = layout<K, V>()
         let at = Alloc.alloc(
             if leaf { shape.leaf } else { shape.branch },
-            max(max(align_of<K>(), align_of<V>()), 8)
+            max(max(align_of<K>(), align_of<V>()), LINE)
         ).address()
         let node = Node { at }
         node.set_count(0)
@@ -53,14 +54,14 @@ impl<K, V> Node<K, V> {
         Alloc.free(
             int_to_ptr<u8>(self.at),
             if leaf { shape.leaf } else { shape.branch },
-            max(max(align_of<K>(), align_of<V>()), 8)
+            max(max(align_of<K>(), align_of<V>()), LINE)
         )
     }
     @inline
     fn keys(self) -> ptr<K>
         ensures inside(result, CAPACITY)
     {
-        int_to_ptr<K>(self.at)
+        int_to_ptr<u8>(self.at).add(layout<K, V>().keys).cast<K>()
     }
     @inline
     fn values(self) -> ptr<V>
@@ -72,7 +73,7 @@ impl<K, V> Node<K, V> {
     fn count_at(self) -> ptr<usize>
         ensures inside(result, 1)
     {
-        int_to_ptr<u8>(self.at).add(layout<K, V>().count).cast<usize>()
+        int_to_ptr<usize>(self.at)
     }
     @inline
     fn children(self) -> ptr<Node<K, V>>
@@ -244,14 +245,15 @@ impl<K, V> BTree<K, V> {
 
 @inline
 fn layout<K, V>() -> Layout {
-    let values = round_up(size_of<K>() * CAPACITY, align_of<V>())
-    let count = round_up(values + size_of<V>() * CAPACITY, 8)
+    let keys = round_up(8, align_of<K>())
+    let values = round_up(keys + size_of<K>() * CAPACITY, align_of<V>())
+    let children = round_up(values + size_of<V>() * CAPACITY, 8)
     Layout {
+        keys,
         values,
-        count,
-        children: count + 8,
-        leaf: count + 8,
-        branch: count + 8 + 8 * (CAPACITY + 1)
+        children,
+        leaf: round_up(children, LINE),
+        branch: round_up(children + 8 * (CAPACITY + 1), LINE)
     }
 }
 

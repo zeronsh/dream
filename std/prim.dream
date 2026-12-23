@@ -44,7 +44,14 @@ impl BitXor for i8 { @inline fn bit_xor(self, other: i8) -> i8 { self ^ other } 
 impl Shl<u32> for i8 { @inline fn shl(self, count: u32) -> i8 { self << count } }
 impl Shr<u32> for i8 { @inline fn shr(self, count: u32) -> i8 { self >> count } }
 impl Not for i8 { @inline fn not(self) -> i8 { ~self } }
-impl Hash for i8 { @inline fn hash(self, mut h: Hasher) { h.word(self as u64) } }
+
+impl Hash for i8 {
+    @inline
+    fn hash(self, mut h: Hasher) { h.word(self as u64) }
+    @inline
+    fn hash_all(items: [i8], mut h: Hasher) { h.bytes(items.as_bytes()) }
+}
+
 impl Neg for i8 { @inline fn neg(self) -> i8 { -self } }
 impl Default for i8 { @inline fn default() -> i8 { 0 } }
 
@@ -94,7 +101,14 @@ impl BitXor for i16 { @inline fn bit_xor(self, other: i16) -> i16 { self ^ other
 impl Shl<u32> for i16 { @inline fn shl(self, count: u32) -> i16 { self << count } }
 impl Shr<u32> for i16 { @inline fn shr(self, count: u32) -> i16 { self >> count } }
 impl Not for i16 { @inline fn not(self) -> i16 { ~self } }
-impl Hash for i16 { @inline fn hash(self, mut h: Hasher) { h.word(self as u64) } }
+
+impl Hash for i16 {
+    @inline
+    fn hash(self, mut h: Hasher) { h.word(self as u64) }
+    @inline
+    fn hash_all(items: [i16], mut h: Hasher) { h.bytes(items.as_bytes()) }
+}
+
 impl Neg for i16 { @inline fn neg(self) -> i16 { -self } }
 impl Default for i16 { @inline fn default() -> i16 { 0 } }
 
@@ -144,7 +158,14 @@ impl BitXor for i32 { @inline fn bit_xor(self, other: i32) -> i32 { self ^ other
 impl Shl<u32> for i32 { @inline fn shl(self, count: u32) -> i32 { self << count } }
 impl Shr<u32> for i32 { @inline fn shr(self, count: u32) -> i32 { self >> count } }
 impl Not for i32 { @inline fn not(self) -> i32 { ~self } }
-impl Hash for i32 { @inline fn hash(self, mut h: Hasher) { h.word(self as u64) } }
+
+impl Hash for i32 {
+    @inline
+    fn hash(self, mut h: Hasher) { h.word(self as u64) }
+    @inline
+    fn hash_all(items: [i32], mut h: Hasher) { h.bytes(items.as_bytes()) }
+}
+
 impl Neg for i32 { @inline fn neg(self) -> i32 { -self } }
 impl Default for i32 { @inline fn default() -> i32 { 0 } }
 
@@ -194,7 +215,14 @@ impl BitXor for i64 { @inline fn bit_xor(self, other: i64) -> i64 { self ^ other
 impl Shl<u32> for i64 { @inline fn shl(self, count: u32) -> i64 { self << count } }
 impl Shr<u32> for i64 { @inline fn shr(self, count: u32) -> i64 { self >> count } }
 impl Not for i64 { @inline fn not(self) -> i64 { ~self } }
-impl Hash for i64 { @inline fn hash(self, mut h: Hasher) { h.word(self as u64) } }
+
+impl Hash for i64 {
+    @inline
+    fn hash(self, mut h: Hasher) { h.word(self as u64) }
+    @inline
+    fn hash_all(items: [i64], mut h: Hasher) { h.bytes(items.as_bytes()) }
+}
+
 impl Neg for i64 { @inline fn neg(self) -> i64 { -self } }
 impl Default for i64 { @inline fn default() -> i64 { 0 } }
 
@@ -244,7 +272,14 @@ impl BitXor for isize { @inline fn bit_xor(self, other: isize) -> isize { self ^
 impl Shl<u32> for isize { @inline fn shl(self, count: u32) -> isize { self << count } }
 impl Shr<u32> for isize { @inline fn shr(self, count: u32) -> isize { self >> count } }
 impl Not for isize { @inline fn not(self) -> isize { ~self } }
-impl Hash for isize { @inline fn hash(self, mut h: Hasher) { h.word(self as u64) } }
+
+impl Hash for isize {
+    @inline
+    fn hash(self, mut h: Hasher) { h.word(self as u64) }
+    @inline
+    fn hash_all(items: [isize], mut h: Hasher) { h.bytes(items.as_bytes()) }
+}
+
 impl Neg for isize { @inline fn neg(self) -> isize { -self } }
 impl Default for isize { @inline fn default() -> isize { 0 } }
 
@@ -302,7 +337,14 @@ impl BitXor for u8 { @inline fn bit_xor(self, other: u8) -> u8 { self ^ other } 
 impl Shl<u32> for u8 { @inline fn shl(self, count: u32) -> u8 { self << count } }
 impl Shr<u32> for u8 { @inline fn shr(self, count: u32) -> u8 { self >> count } }
 impl Not for u8 { @inline fn not(self) -> u8 { ~self } }
-impl Hash for u8 { @inline fn hash(self, mut h: Hasher) { h.word(self as u64) } }
+
+impl Hash for u8 {
+    @inline
+    fn hash(self, mut h: Hasher) { h.word(self as u64) }
+    @inline
+    fn hash_all(items: [u8], mut h: Hasher) { h.bytes(items.as_bytes()) }
+}
+
 impl Default for u8 { @inline fn default() -> u8 { 0 } }
 
 impl Clone for u8 {
@@ -351,7 +393,14 @@ impl BitXor for u16 { @inline fn bit_xor(self, other: u16) -> u16 { self ^ other
 impl Shl<u32> for u16 { @inline fn shl(self, count: u32) -> u16 { self << count } }
 impl Shr<u32> for u16 { @inline fn shr(self, count: u32) -> u16 { self >> count } }
 impl Not for u16 { @inline fn not(self) -> u16 { ~self } }
-impl Hash for u16 { @inline fn hash(self, mut h: Hasher) { h.word(self as u64) } }
+
+impl Hash for u16 {
+    @inline
+    fn hash(self, mut h: Hasher) { h.word(self as u64) }
+    @inline
+    fn hash_all(items: [u16], mut h: Hasher) { h.bytes(items.as_bytes()) }
+}
+
 impl Default for u16 { @inline fn default() -> u16 { 0 } }
 
 impl Clone for u16 {
@@ -400,7 +449,14 @@ impl BitXor for u32 { @inline fn bit_xor(self, other: u32) -> u32 { self ^ other
 impl Shl<u32> for u32 { @inline fn shl(self, count: u32) -> u32 { self << count } }
 impl Shr<u32> for u32 { @inline fn shr(self, count: u32) -> u32 { self >> count } }
 impl Not for u32 { @inline fn not(self) -> u32 { ~self } }
-impl Hash for u32 { @inline fn hash(self, mut h: Hasher) { h.word(self as u64) } }
+
+impl Hash for u32 {
+    @inline
+    fn hash(self, mut h: Hasher) { h.word(self as u64) }
+    @inline
+    fn hash_all(items: [u32], mut h: Hasher) { h.bytes(items.as_bytes()) }
+}
+
 impl Default for u32 { @inline fn default() -> u32 { 0 } }
 
 impl Clone for u32 {
@@ -449,7 +505,14 @@ impl BitXor for u64 { @inline fn bit_xor(self, other: u64) -> u64 { self ^ other
 impl Shl<u32> for u64 { @inline fn shl(self, count: u32) -> u64 { self << count } }
 impl Shr<u32> for u64 { @inline fn shr(self, count: u32) -> u64 { self >> count } }
 impl Not for u64 { @inline fn not(self) -> u64 { ~self } }
-impl Hash for u64 { @inline fn hash(self, mut h: Hasher) { h.word(self as u64) } }
+
+impl Hash for u64 {
+    @inline
+    fn hash(self, mut h: Hasher) { h.word(self as u64) }
+    @inline
+    fn hash_all(items: [u64], mut h: Hasher) { h.bytes(items.as_bytes()) }
+}
+
 impl Default for u64 { @inline fn default() -> u64 { 0 } }
 
 impl Clone for u64 {
@@ -498,7 +561,14 @@ impl BitXor for usize { @inline fn bit_xor(self, other: usize) -> usize { self ^
 impl Shl<u32> for usize { @inline fn shl(self, count: u32) -> usize { self << count } }
 impl Shr<u32> for usize { @inline fn shr(self, count: u32) -> usize { self >> count } }
 impl Not for usize { @inline fn not(self) -> usize { ~self } }
-impl Hash for usize { @inline fn hash(self, mut h: Hasher) { h.word(self as u64) } }
+
+impl Hash for usize {
+    @inline
+    fn hash(self, mut h: Hasher) { h.word(self as u64) }
+    @inline
+    fn hash_all(items: [usize], mut h: Hasher) { h.bytes(items.as_bytes()) }
+}
+
 impl Default for usize { @inline fn default() -> usize { 0 } }
 
 impl Clone for usize {

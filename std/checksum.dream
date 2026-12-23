@@ -1,4 +1,4 @@
-use std.cpu.{has_carryless, has_carryless_pairs, has_crc32c, has_sha256}
+use std.cpu.{has_carryless, has_carryless_pairs, has_crc32c, has_newer_cpu_for, has_sha256}
 use std.intrinsics.{
     bswap, carryless_high, carryless_high_pairs, carryless_low, carryless_low_pairs, crc32c_word,
     on_arm, ptr_cast, sha_hash, sha_hash_second, sha_message_first, sha_message_second, sha_rounds,
@@ -470,22 +470,174 @@ fn hex_digit(b: u8) -> Option<u8> {
 
 const LETTERS: [u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 
+comptime fn thirds<const N: usize>(apart: usize) -> [u8; N] {
+    var places = [0u8; N]
+    for i in 0..N / 4 {
+        let first = i % (apart / 4) * 3
+        places[i * 4] = first as u8 + 1
+        places[i * 4 + 1] = first as u8
+        places[i * 4 + 2] = first as u8 + 2
+        places[i * 4 + 3] = first as u8 + 1
+    }
+    places
+}
+
+comptime fn closed_up<const N: usize>(apart: usize) -> [u8; N] {
+    var places = [0x7fu8; N]
+    for i in 0..N / 4 {
+        let first = i / (apart / 4) * apart + i % (apart / 4) * 3
+        for k in 0..3usize {
+            places[first + k] =
+                (if apart == N { i * 4 } else { i % (apart / 4) * 4 }) as u8 + 2 - k as u8
+        }
+    }
+    places
+}
+
+comptime fn values_of_letters() -> [u8; 128] {
+    var values = [0x80u8; 128]
+    for i in 0..64usize { values[LETTERS[i] as usize] = i as u8 }
+    values
+}
+
+const THIRDS: [u8; 64] = thirds(64)
+const THIRDS_OF_HALF: [u8; 32] = thirds(16)
+const CLOSED_UP: [u8; 64] = closed_up(64)
+const CLOSED_UP_HALF: [u8; 32] = closed_up(16)
+const VALUES: [u8; 128] = values_of_letters()
+
+const TO_LETTER: [u8; 16] = [
+    71, 252, 252, 252, 252, 252, 252, 252, 252, 252, 252, 237, 240, 65, 0, 0
+]
+
+const WRONG_BY_LOW: [u8; 16] = [
+    0x15, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x13, 0x1a, 0x1b, 0x1b, 0x1b, 0x1a
+]
+
+const WRONG_BY_HIGH: [u8; 16] = [
+    0x10, 0x10, 0x01, 0x02, 0x04, 0x08, 0x04, 0x08, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10
+]
+
+const TO_VALUE: [u8; 16] = [0, 16, 19, 4, 191, 191, 185, 185, 0, 0, 0, 0, 0, 0, 0, 0]
+
+@inline
+fn twice(table: [u8; 16]) -> Simd<u8, 32> {
+    let half: Simd<u8, 16> = Simd.load(table)
+    half.join(half)
+}
+
+@inline
+fn sixes<const N: usize, const W: usize>(thirds: Simd<u8, N>) -> Simd<u8, N> {
+    let x: Simd<u32, W> = thirds.view_as()
+    let first = x >> 10 & Simd.splat(0x3fu32)
+    let second = x << 4 & Simd.splat(0x3f00u32)
+    let third = x >> 6 & Simd.splat(0x3f_0000u32)
+    let fourth = x << 8 & Simd.splat(0x3f00_0000u32)
+    (first | second | third | fourth).view_as()
+}
+
+@inline
+fn joined_sixes<const N: usize, const W: usize>(values: Simd<u8, N>) -> Simd<u8, N> {
+    let x: Simd<u32, W> = values.view_as()
+    let first = x << 18 & Simd.splat(0xfc_0000u32)
+    let second = x << 4 & Simd.splat(0x3_f000u32)
+    let third = x >> 10 & Simd.splat(0xfc0u32)
+    (first | second | third | x >> 24).view_as()
+}
+
+fn write_letters(data: [u8], mut out: [u8]) -> usize {
+    let (low, high) = (Simd<u8, 32>.splat(26), Simd<u8, 32>.splat(51))
+    let (places, letters) = (Simd<u8, 32>.load(THIRDS_OF_HALF), twice(TO_LETTER))
+    var (at, to) = (0usize, 0usize)
+    while data.len - at >= 28 && out.len - to >= 32
+        invariant at <= data.len && to <= out.len
+    {
+        let from: Simd<u8, 16> = Simd.load(data[at..])
+        let both = from.join<32>(Simd.load(data[at + 12..]))
+        let v = sixes<32, 8>(both.lookup(places))
+        let row = v.sub_saturating(high) | v.lanes_lt(low) & Simd.splat(13)
+        (v + letters.lookup(row)).store(mut out[to..])
+        at += 24
+        to += 32
+    }
+    at
+}
+
+@newer_cpu
+@noinline
+fn write_letters_wide(data: [u8], mut out: [u8]) -> usize {
+    let (places, letters) = (Simd<u8, 64>.load(THIRDS), Simd<u8, 64>.load(LETTERS))
+    var (at, to) = (0usize, 0usize)
+    while data.len - at >= 64 && out.len - to >= 64
+        invariant at <= data.len && to <= out.len
+    {
+        let v = sixes<64, 16>(Simd<u8, 64>.load(data[at..]).permute(places))
+        letters.permute(v).store(mut out[to..])
+        at += 48
+        to += 64
+    }
+    at
+}
+
+fn read_letters(text: [u8], mut out: [u8]) -> usize {
+    let (by_low, by_high) = (twice(WRONG_BY_LOW), twice(WRONG_BY_HIGH))
+    let (values, places) = (twice(TO_VALUE), Simd<u8, 32>.load(CLOSED_UP_HALF))
+    var (at, to) = (0usize, 0usize)
+    while text.len - at > 32 && out.len - to >= 28
+        invariant at <= text.len && to <= out.len
+    {
+        let v: Simd<u8, 32> = Simd.load(text[at..])
+        let (low, high) = (v & Simd.splat(15), v >> 4)
+        if (by_low.lookup(low) & by_high.lookup(high)).lanes_ne(Simd.splat(0)).any() { break }
+        let six = v + values.lookup(high + v.lanes_eq(Simd.splat(b'/')))
+        let bytes = joined_sixes<32, 8>(six).lookup(places)
+        bytes.low<16>().store(mut out[to..])
+        bytes.high<16>().store(mut out[to + 12..])
+        at += 32
+        to += 24
+    }
+    at
+}
+
+@newer_cpu
+@noinline
+fn read_letters_wide(text: [u8], mut out: [u8]) -> usize {
+    let (first, second) = (Simd<u8, 64>.load(VALUES), Simd<u8, 64>.load(VALUES[64..]))
+    let places: Simd<u8, 64> = Simd.load(CLOSED_UP)
+    var (at, to) = (0usize, 0usize)
+    while text.len - at > 64 && out.len - to >= 64
+        invariant at <= text.len && to <= out.len
+    {
+        let v: Simd<u8, 64> = Simd.load(text[at..])
+        let six = first.pick(second, v & Simd.splat(127))
+        if ((six | v) & Simd.splat(128)).lanes_ne(Simd.splat(0)).any() { break }
+        joined_sixes<64, 16>(six).permute(places).store(mut out[to..])
+        at += 64
+        to += 48
+    }
+    at
+}
+
 pub fn to_base64(data: [u8]) -> String
     needs Alloc
 {
-    var text = String.with_capacity(data.len.div_ceil(3) * 4)
-    for three in data.chunks(3) {
+    var text: Vec<u8> = [0; data.len.div_ceil(3) * 4]
+    var at = 0usize
+    if has_newer_cpu_for(data.len) { at = write_letters_wide(data, mut text) }
+    if data.len - at >= 28 { at += write_letters(data[at..], mut text[at / 3 * 4..]) }
+    text.truncate(at / 3 * 4)
+    for three in data[at..].chunks(3) {
         var x = 0u32
         for i in 0..3usize { x = x << 8 | if i < three.len { three[i] as u32 } else { 0 } }
         for i in 0..4usize {
-            text.push_byte(if i <= three.len {
+            text.push(if i <= three.len {
                 LETTERS[(x >> (18 - i * 6) as u32 & 63) as usize]
             } else {
                 b'='
             })
         }
     }
-    text
+    String.from_utf8(move text).or("")
 }
 
 pub fn from_base64(text: str) -> Option<Vec<u8>>
@@ -493,9 +645,14 @@ pub fn from_base64(text: str) -> Option<Vec<u8>>
 {
     let b = text.bytes()
     if b.len % 4 != 0 { return None }
-    var bytes: Vec<u8> = Vec.with_capacity(b.len / 4 * 3)
-    for (at, four) in b.chunks(4).enumerate() {
-        let missing = if (at + 1) * 4 < b.len || four[3] != b'=' {
+    var bytes: Vec<u8> = [0; b.len / 4 * 3]
+    var start = 0usize
+    if has_newer_cpu_for(b.len) { start = read_letters_wide(b, mut bytes) }
+    if b.len - start > 32 { start += read_letters(b[start..], mut bytes[start / 4 * 3..]) }
+    bytes.truncate(start / 4 * 3)
+    for at in (start..b.len).step_by(4) {
+        let four = b[at..at + 4]
+        let missing = if at + 4 < b.len || four[3] != b'=' {
             0usize
         } else if four[2] == b'=' {
             2
@@ -503,7 +660,11 @@ pub fn from_base64(text: str) -> Option<Vec<u8>>
             1
         }
         var x = 0u32
-        for i in 0..4 - missing { x = x << 6 | LETTERS.find(four[i])? as u32 }
+        for i in 0..4 - missing {
+            let v = VALUES[(four[i] & 127) as usize]
+            if (v | four[i]) & 128 != 0 { return None }
+            x = x << 6 | v as u32
+        }
         x = x << (missing * 6) as u32
         for i in 0..3 - missing { bytes.push((x >> (16 - i * 8) as u32) as u8) }
     }
@@ -576,4 +737,53 @@ test "hex and base64" {
         expect from_base64(coded) == Some(plain.bytes().to_vec())
     }
     expect from_base64("Zg=") == None && from_base64("Z!==") == None
+}
+
+fn slow_base64(data: [u8]) -> String
+    needs Alloc
+{
+    var text = String.new()
+    for three in data.chunks(3) { text.push_str(to_base64(three)) }
+    text
+}
+
+test "base64 with vectors" {
+    var data: Vec<u8> = []
+    var x = 7u32
+    for _ in 0..400 {
+        x = x *% 1664525 +% 1013904223
+        data.push((x >> 24) as u8)
+    }
+    for len in 0..data.len {
+        let text = to_base64(data[..len])
+        expect text == slow_base64(data[..len]) && from_base64(text) == Some(data[..len].to_vec())
+        if !has_newer_cpu_for(1 << 20) { continue }
+        var out = [0u8; 600]
+        let done = write_letters_wide(data[..len], mut out)
+        expect done % 48 == 0 &&
+            done + 64 > len &&
+            out[..done / 3 * 4] == text.bytes()[..done / 3 * 4]
+        var back = [0u8; 600]
+        let read = read_letters_wide(text.bytes(), mut back)
+        expect read % 64 == 0 &&
+            read + 65 > text.len &&
+            back[..read / 4 * 3] == data[..read / 4 * 3]
+    }
+    let text = to_base64(data[..300])
+    for at in 0..text.len {
+        for wrong in 0..256usize {
+            let is_letter = LETTERS.contains(wrong as u8)
+            var bytes = text.bytes().to_vec()
+            bytes[at] = wrong as u8
+            if has_newer_cpu_for(1 << 20) {
+                var out = [0u8; 600]
+                let whole = read_letters_wide(bytes, mut out) >= 384
+                expect at >= 384 || whole == is_letter
+            }
+            if wrong >= 128 { continue }
+            let changed = String.from_utf8(move bytes) else { panic("ASCII") }
+            let read = from_base64(changed)
+            expect read.is_some() == (is_letter || wrong == b'=' as usize && at == text.len - 1)
+        }
+    }
 }
