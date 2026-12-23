@@ -8,6 +8,7 @@ use dream_base::{Diag, FileId, SourceMap};
 use dream_cpu::{Cpu, Features};
 use dream_ir::Module;
 use dream_link::{Pieces, Program};
+use dream_lower::Returning;
 use dream_thir::DefId;
 use std::mem::ManuallyDrop;
 use std::path::Path;
@@ -103,7 +104,12 @@ impl Checked {
     }
     pub fn lower(&mut self, check_facts: bool, choices: bool) -> Result<Module, Rejected> {
         let relies = !choices;
-        let options = dream_lower::Opts { check_facts, choices, laws: relies, contracts: relies, ..Default::default() };
+        let returning = match (choices, check_facts) {
+            (true, _) => Returning::Never,
+            (_, true) => Returning::Everywhere,
+            _ => Returning::Useful,
+        };
+        let options = dream_lower::Opts { check_facts, choices, returning, laws: relies, contracts: relies, ..Default::default() };
         let (module, diags) = dream_lower::lower(self.known.program(), &self.loaded.sources, options);
         if rejects(&diags) {
             return Err(self.refuse("lower", diags));

@@ -182,6 +182,8 @@ pub enum Action {
     GiveBack(Bind),
     Close { ty: Ty, addr: Addr },
     EndState { frame: Value, size: u64, align: u32 },
+    TakeBack { from: crate::turns::Stand, when: crate::turns::When, fails: bool },
+    EndTurn { at: Value, own: Addr, ty: Ty },
 }
 
 pub enum Scope {
@@ -931,7 +933,7 @@ where
                     let start = *start;
                     self.release_scratch(start);
                 }
-                Scope::Defer { action: Action::Drop(_), .. } if matches!(ex, Exit::Fail(_)) => {}
+                Scope::Defer { action: Action::TakeBack { fails: true, .. }, .. } if !matches!(ex, Exit::Fail(_)) => {}
                 Scope::Defer { base, exits, .. } => {
                     let j = match exits.iter().find(|x| x.0 == ex) {
                         Some(x) => x.1,

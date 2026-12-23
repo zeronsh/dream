@@ -591,7 +591,7 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
     if program.main != had_main {
         return whole.lower(program, sources, first, timings).map(|b| Some(b.0));
     }
-    let mut reads: Vec<Read> = changed.iter().map(|d| Read::body(*d)).collect();
+    let mut reads: Vec<Read> = changed.iter().map(|d| Read::body(*d)).chain(around.iter().map(|d| Read::around(*d))).collect();
     if program.tests != had_tests {
         reads.push(Read::tests());
     }

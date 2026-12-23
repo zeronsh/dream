@@ -793,6 +793,13 @@ pub fn works_alone() -> bool {
 
 @internal
 @inline
+pub fn has_company() -> bool {
+    let at = thread_ptr().add(LOOP_WORD).load()
+    at != 0 && int_to_ptr<Loop>(at).peek().others != 0
+}
+
+@internal
+@inline
 pub fn runs_beside_others() -> bool { thread_ptr().add(POOL_WORD).load() == 1 }
 
 @internal

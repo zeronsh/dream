@@ -25,9 +25,10 @@ mod scan;
 mod show;
 mod ssa;
 mod text;
+mod turns;
 mod watch;
 
-pub use cx::Opts;
+pub use cx::{Opts, Returning};
 use cx::{Cx, InstKey, Part, StackNeeds};
 pub use homes::{Home, Inside, Mark, Record, scopes};
 pub use kept::{Checked, Kept};

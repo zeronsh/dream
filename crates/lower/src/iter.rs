@@ -63,7 +63,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.claim_all(&self.body().expr_lists[c.invariants]);
         let unit = self.lay(Ty::UNIT);
         self.scopes.push(Scope::Loop { frame: self.fr, id: c.id, brk, cont: Some(cont), dst: None, lay: unit });
-        self.with_scratch(c.body, |s| s.eval(c.body, None));
+        self.with_scratch(c.body, |s| s.eval_turn(c.body, None));
         self.b.goto(cont, &[]);
         self.scopes.pop();
         self.b.seal(cont);

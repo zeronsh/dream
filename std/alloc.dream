@@ -5,6 +5,7 @@ use std.intrinsics.{
 use std.rt.{map_memory, out_of_memory, remap_memory, unmap_memory}
 use std.memory.{carried, inside, owned}
 use std.rt.panic
+use std.task.has_company
 use std.traits.{Release, max, min}
 use std.vec.Vec
 use std.watch.forget
@@ -32,6 +33,7 @@ const LARGEST_KEPT: usize = 4194304
 const LARGE_PAGE: usize = 2097152
 const SMALL_PAGE: usize = 16384
 const SMALLEST_HOLE: usize = 16
+const SPOILED: u8 = 0xa5
 const MOST_PASSED: usize = 4
 const CACHED_CLASSES: usize = 11
 const CACHE_WORD: usize = 8
@@ -126,6 +128,7 @@ pub struct Arena {
     chunk: usize = 0
     step: usize = 65536
     hole: Hole = Hole { from: 0, to: 0 }
+    added: usize = 0
 }
 
 impl Arena {
@@ -151,7 +154,10 @@ impl Arena {
         }
         let needed = size + align + CHUNK_HEADER
         if needed >= DEDICATED && self.chunk != 0 {
-            return add_dedicated(int_to_ptr<usize>(self.chunk), needed, align, self.extra())
+            let first = int_to_ptr<usize>(self.chunk)
+            let p = add_dedicated(first, needed, align, self.extra())
+            self.count(first.load())
+            return p
         }
         let step = self.step & ~1
         let bytes = if needed > step { chunk_size_for(needed) + self.extra() } else { step }
@@ -160,13 +166,115 @@ impl Arena {
         header.store(self.chunk)
         header.add(1).store(bytes)
         header.add(2).store(0)
-        self.chunk = chunk
-        self.end = chunk + bytes
-        self.hole = Hole { from: 0, to: 0 }
-        if step < LARGEST_STEP { self.step += step }
+        self.enter(chunk, bytes)
         let p = (chunk + CHUNK_HEADER + align - 1) & ~(align - 1)
         self.pos = p + taken
         int_to_ptr<u8>(p)
+    }
+    fn count(mut self, chunk: usize) {
+        self.added += 1
+        int_to_ptr<usize>(chunk).add(3).store(self.added)
+    }
+    @lang("Arena.mark")
+    @internal
+    @inline
+    pub fn mark(self) -> usize { self.pos }
+    @lang("Arena.mark_alone")
+    @internal
+    pub fn mark_alone(self) -> usize { if has_company() { 0 } else { self.pos } }
+    @lang("Arena.chunks_so_far")
+    @internal
+    @inline
+    pub fn chunks_so_far(self) -> usize { self.added }
+    @lang("Arena.take_back")
+    @internal
+    @inline
+    pub fn take_back(mut self, at: usize, added: usize) {
+        if watch_table().address() != 0 { return self.take_back_wiped(at, added, false) }
+        if self.added != added { return self.drop_added(at, added, false) }
+        if self.hole.from >= at { self.drop_holes(at) }
+        self.pos = at
+    }
+    @lang("Arena.take_back_alone")
+    @internal
+    pub fn take_back_alone(mut self, at: usize, added: usize) {
+        if at != 0 && !has_company() { self.take_back(at, added) }
+    }
+    @lang("Arena.take_back_spoiled")
+    @internal
+    @noinline
+    pub fn take_back_spoiled(mut self, at: usize, added: usize, whenever: bool) {
+        if at == 0 || !whenever && has_company() { return }
+        self.take_back_wiped(at, added, true)
+    }
+    @cold
+    @noinline
+    fn take_back_wiped(mut self, at: usize, added: usize, spoils: bool) {
+        if self.added != added { return self.drop_added(at, added, spoils) }
+        if self.hole.from >= at { self.drop_holes(at) }
+        wipe_bytes(at, self.pos, spoils)
+        self.pos = at
+    }
+    @cold
+    @noinline
+    fn drop_holes(mut self, at: usize) {
+        while self.hole.from >= at { self.hole = int_to_ptr<Hole>(self.hole.from).load() }
+    }
+    @cold
+    @noinline
+    fn drop_added(mut self, at: usize, added: usize, spoils: bool) {
+        var link = addr_of_mut(mut self.chunk)
+        var passed = 0
+        var oldest = 0usize
+        while link.load() != 0 && passed < 2 {
+            let chunk = link.load()
+            let header = int_to_ptr<usize>(chunk)
+            if header.add(3).load() <= added {
+                link = header
+                passed += 1
+                continue
+            }
+            link.store(header.load())
+            wipe_bytes(chunk + CHUNK_HEADER, chunk + header.add(1).load(), spoils)
+            if header.add(2).load() == 0 {
+                if oldest != 0 { give_large(oldest, int_to_ptr<usize>(oldest).add(1).load()) }
+                oldest = chunk
+            } else {
+                give_large(chunk, header.add(1).load())
+            }
+        }
+        self.added = added
+        self.end = if self.chunk == 0 {
+            64
+        } else {
+            self.chunk + int_to_ptr<usize>(self.chunk).add(1).load()
+        }
+        let header = int_to_ptr<usize>(oldest)
+        if oldest != 0 {
+            self.hole = Hole { from: header.add(4).load(), to: header.add(5).load() }
+            self.step = header.add(6).load()
+        }
+        if self.hole.from >= at { self.drop_holes(at) }
+        wipe_bytes(at, self.end, spoils)
+        self.pos = at
+        if oldest == 0 { return }
+        let bytes = header.add(1).load()
+        if bytes > DEDICATED { return give_large(oldest, bytes) }
+        header.store(self.chunk)
+        self.enter(oldest, bytes)
+    }
+    fn enter(mut self, chunk: usize, bytes: usize) {
+        let header = int_to_ptr<usize>(chunk)
+        header.add(4).store(self.hole.from)
+        header.add(5).store(self.hole.to)
+        header.add(6).store(self.step)
+        self.count(chunk)
+        self.chunk = chunk
+        self.end = chunk + bytes
+        self.pos = chunk + CHUNK_HEADER
+        self.hole = Hole { from: 0, to: 0 }
+        let step = self.step & ~1
+        if step < LARGEST_STEP { self.step += step }
     }
     fn before_dedicated(self, p: ptr<u8>) -> Option<ptr<usize>> {
         if self.chunk == 0 { None } else { before_dedicated(self.chunk, p) }
@@ -246,6 +354,7 @@ impl Arena {
             chunk = next
         }
         self.chunk = 0
+        self.added = 0
         self.pos = 64
         self.end = 64
         self.hole = Hole { from: 0, to: 0 }
@@ -346,6 +455,12 @@ fn keep_chunk(chunk: usize, bytes: usize) {
     } else {
         give_chunk(chunk, bytes)
     }
+}
+
+fn wipe_bytes(from: usize, to: usize, spoils: bool) {
+    if to <= from { return }
+    if spoils { ptr_set(int_to_ptr<u8>(from), SPOILED, to - from) }
+    if watch_table().address() != 0 { forget(from, to - from) }
 }
 
 fn give_chunk(chunk: usize, bytes: usize) {
@@ -1082,4 +1197,87 @@ pub fn give_up_chunks() {
     }
     unmap_memory(table, 4096)
     word.store(0)
+}
+
+fn filled(arena: ptr<Arena>, size: usize, with: u8) -> ptr<u8> {
+    let p = arena.change(|mut a| a.alloc(size, 8))
+    ptr_set(p, with, size)
+    p
+}
+
+fn holds(p: ptr<u8>, size: usize, what: u8) -> bool {
+    for i in 0..size { if p.add(i).load() != what { return false } }
+    true
+}
+
+fn size_of_chunks(arena: ptr<Arena>) -> usize {
+    var sum = 0usize
+    var chunk = arena.peek().chunk
+    while chunk != 0 {
+        let header = int_to_ptr<usize>(chunk)
+        sum += header.add(1).load()
+        chunk = header.load()
+    }
+    sum
+}
+
+test "an arena goes back to a mark, whatever was added behind it" {
+    var arena = Arena(1.kib)
+    let a = addr_of_mut(mut arena)
+    let before = filled(a, 100, 1)
+    let gone = filled(a, 64, 2)
+    let kept = filled(a, 40, 3)
+    a.change(|mut a| a.free(gone, 64, 8))
+    for round in 0..50usize {
+        let state = [
+            a.peek().pos, a.peek().end, a.peek().chunk, a.peek().hole.from, a.peek().hole.to
+        ]
+        let at = (a.peek().mark(), a.peek().chunks_so_far())
+        var last = filled(a, 24, 4)
+        for i in 0..round * 3 {
+            let size = 16 << (i % 14)
+            let p = filled(a, size, 5)
+            if i % 3 == 0 { a.change(|mut a| a.free(last, 24, 8)) }
+            let q = a.change(|mut a| a.grow(p, size, size * 3, 8))
+            expect holds(q, size, 5)
+            last = filled(a, 24, 6)
+        }
+        if round % 2 == 0 {
+            a.change(|mut a| a.take_back_spoiled(at.0, at.1, true))
+        } else {
+            a.change(|mut a| a.take_back(at.0, at.1))
+        }
+        let now = [a.peek().pos, a.peek().end, a.peek().chunk, a.peek().hole.from, a.peek().hole.to]
+        let is_empty = now[0] == now[2] + CHUNK_HEADER && now[3] == 0
+        expect now == state || is_empty && now[2] != state[2]
+        expect size_of_chunks(a) <= 4.mib
+    }
+    expect holds(before, 100, 1) && holds(kept, 40, 3)
+}
+
+test "marks lie inside of each other and at the end of a chunk" {
+    var arena = Arena(1.kib)
+    let a = addr_of_mut(mut arena)
+    let empty = (a.peek().mark(), a.peek().chunks_so_far())
+    filled(a, 5000, 1)
+    a.change(|mut a| a.take_back(empty.0, empty.1))
+    for room in 0..12usize {
+        let first = filled(a, 8, 7)
+        let left = a.peek().end - a.peek().pos
+        if left > room * 8 { filled(a, left - room * 8, 1) }
+        let outer = (a.peek().mark(), a.peek().chunks_so_far())
+        let own = filled(a, 48, 8)
+        for _ in 0..3 {
+            let inner = (a.peek().mark(), a.peek().chunks_so_far())
+            filled(a, 3000, 2)
+            filled(a, 200000, 2)
+            let deepest = (a.peek().mark(), a.peek().chunks_so_far())
+            filled(a, 70000, 3)
+            a.change(|mut a| a.take_back(deepest.0, deepest.1))
+            a.change(|mut a| a.take_back(inner.0, inner.1))
+        }
+        expect holds(own, 48, 8)
+        a.change(|mut a| a.take_back(outer.0, outer.1))
+        expect holds(first, 8, 7)
+    }
 }

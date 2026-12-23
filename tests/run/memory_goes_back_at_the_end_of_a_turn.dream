@@ -1,0 +1,196 @@
+struct Tree { name: String, kids: Vec<Tree> }
+
+enum Shape { Dot, Word(String), Many(Vec<Shape>) }
+
+fn grow(depth: usize, at: usize) -> Tree
+    needs Alloc
+{
+    var kids: Vec<Tree> = []
+    if depth > 0 {
+        for i in 0..3 { kids.push(grow(depth - 1, at * 3 + i)) }
+    }
+    Tree { name: "node {at}", move kids }
+}
+
+fn weigh(t: Tree) -> usize {
+    var n = t.name.len
+    for k in t.kids { n += weigh(k) }
+    n
+}
+
+fn keeps_last(n: usize) -> usize
+    needs Alloc
+{
+    var last: Vec<String> = []
+    for i in 0..n {
+        let words: Vec<String> = ["a{i}", "bb{i}"]
+        if i % 7 == 3 { last = move words }
+    }
+    var sum = 0
+    for w in last { sum += w.len }
+    sum
+}
+
+fn never_read(n: usize) -> usize
+    needs Alloc
+{
+    var last: Vec<String> = []
+    for i in 0..n {
+        let words: Vec<String> = ["a{i}", "bb{i}"]
+        last = move words
+    }
+    n
+}
+
+fn breaks_out(n: usize) -> usize
+    needs Alloc
+{
+    var i = 0
+    let found = loop {
+        let words: Vec<String> = ["word {i}", "other {i * i}"]
+        i += 1
+        if i == n { break move words }
+    }
+    let after: Vec<String> = ["xxxxxxxxxxx", "yyyyyyyyyyyy"]
+    found[0].len * 100 + found[1].len + after.len
+}
+
+fn breaks_unread(n: usize) -> usize
+    needs Alloc
+{
+    var i = 0
+    let found = loop {
+        let words = "word {i} and more of it"
+        let many: Vec<String> = ["q{i}"]
+        i += many.len
+        if i == n { break move words }
+    }
+    let after = "zzzzzzzzzzzzzzzzzzzzzzzz {n}"
+    after.len
+}
+
+fn returns_early(n: usize) -> Option<String>
+    needs Alloc
+{
+    for i in 0..n {
+        let words: Vec<String> = ["w {i}", "v {i * 3}"]
+        if i == n - 2 { return Some(words[1].to_string()) }
+    }
+    None
+}
+
+fn fails_with(n: usize) -> usize
+    needs Alloc
+    fails String
+{
+    for i in 0..n {
+        let words: Vec<String> = ["w {i}", "v {i * 3}"]
+        if i == n - 1 { fail "bad {words[1]}" }
+    }
+    0
+}
+
+fn grows_outer(n: usize) -> usize
+    needs Alloc
+{
+    var all: Vec<usize> = []
+    for i in 0..n {
+        let words: Vec<String> = ["w {i}", "v {i * 3}"]
+        all.push(words[1].len)
+    }
+    var sum = 0
+    for x in all { sum += x }
+    sum
+}
+
+fn grows_by_closure(n: usize) -> usize
+    needs Alloc
+{
+    var all: Vec<usize> = []
+    let add = |x: usize| all.push(x)
+    for i in 0..n {
+        let words: Vec<String> = ["w {i}", "v {i * 3}"]
+        add(words[1].len)
+    }
+    var sum = 0
+    for x in all { sum += x }
+    sum
+}
+
+fn into_map(n: usize) -> usize
+    needs Alloc
+{
+    var seen: Map<String, usize> = Map.new()
+    for i in 0..n {
+        let words: Vec<String> = ["w {i % 10}", "v {i * 3}"]
+        for w in words { if !seen.contains(w) { seen.insert(w.to_string(), i) } }
+    }
+    seen.len
+}
+
+fn shapes(n: usize) -> usize
+    needs Alloc
+{
+    var total = 0
+    for i in 0..n {
+        let s = if i % 3 == 0 {
+            Shape.Dot
+        } else if i % 3 == 1 {
+            Shape.Word("it is {i}")
+        } else {
+            Shape.Many([Shape.Word("x{i}"), Shape.Dot])
+        }
+        total += match s {
+            Dot => 1
+            Word(w) => w.len
+            Many(v) => v.len * 10
+        }
+    }
+    total
+}
+
+fn rows(n: usize) -> usize
+    needs Alloc
+{
+    var best = 0usize
+    var i = 0
+    while i < n {
+        i += 1
+        let t = grow(2, i)
+        if i % 5 == 0 { continue }
+        best = max(best, weigh(t))
+        if i > 90 { break }
+    }
+    best
+}
+
+fn count(text: str) -> usize
+    needs Alloc
+{
+    var by: Map<String, Vec<String>> = Map.new()
+    for w in text.split(' ') {
+        by.insert(w.to_string(), [w.to_string(), "{w}!"])
+    }
+    by.len
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let n = 100
+    Out.println("{keeps_last(n)} {never_read(n)} {breaks_out(n)} {breaks_unread(n)}")
+    Out.println("{returns_early(n):?}")
+    match try fails_with(n) { Ok(x) => Out.println("{x}"), Err(e) => Out.println(e) }
+    Out.println("{grows_outer(n)} {grows_by_closure(n)} {into_map(n)} {shapes(n)} {rows(n)}")
+    var last = ""
+    for i in 0..n {
+        let j = "one two {i} three"
+        if count(j) != 4 { Out.println("wrong {i}") }
+    }
+    var text = "start"
+    for i in 0..20 {
+        let extra: Vec<String> = ["{i}", "{text.len}"]
+        text = "{extra[0]}-{extra[1]}"
+    }
+    Out.println(text)
+}

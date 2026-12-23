@@ -3,6 +3,7 @@ use crate::flow::{self, Viewed, contains};
 use crate::path::Path;
 use crate::place::content_of;
 use crate::props::{self, is_scalar};
+use crate::regions::Leaving;
 use crate::sets::Set;
 use crate::state::{Cell, Delta, Mark, Val};
 use crate::token::{Death, NOWHERE, Token};
@@ -1189,6 +1190,7 @@ impl<'a> Checker<'a> {
             return;
         }
         let span = self.span(e);
+        let was = std::mem::replace(&mut self.fails, failing);
         match self.runs.last() {
             None => {
                 self.hold(v, e);
@@ -1197,7 +1199,9 @@ impl<'a> Checker<'a> {
                 self.leave_with_value(0, 0, n, span);
                 self.note_skipped_callbacks();
                 self.check_handed_by_handler(v, e);
-                if let Some(f) = self.flow {
+                if let Some(f) = self.flow
+                    && (failing || self.when == Leaving::Anyhow)
+                {
                     self.check_sink(v, if failing { f.error } else { f.result }, e, failing);
                     if !failing && self.sig.is_some_and(|s| s.generator.is_none()) {
                         let item = match self.sig.map(|s| s.ret.kind()) {
@@ -1227,6 +1231,7 @@ impl<'a> Checker<'a> {
                 }
             }
         }
+        self.fails = was;
         self.reach = false;
     }
     fn note_filled_params(&mut self) {

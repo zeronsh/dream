@@ -1,0 +1,707 @@
+use crate::call::Operand;
+use crate::cx::{Cx, Returning};
+use crate::fx::*;
+use crate::scan;
+use crate::ssa::*;
+use dream_base::{BitSet, FxHashMap};
+use dream_borrow::Leaving;
+use dream_ir::{Cc, Hint, Type, Value};
+use dream_thir::reads::{Reads, replay, tracked};
+use dream_thir::*;
+use std::sync::{Arc, Mutex, OnceLock};
+
+const MOST_TYPES: usize = 60;
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Owns {
+    Nothing,
+    Buffers,
+    Nested,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Holds {
+    arena: bool,
+    code: bool,
+    service: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum When {
+    Always,
+    Alone,
+    Apart,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Stand {
+    at: Value,
+    chunks: Value,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct Turn {
+    when: When,
+    fails: bool,
+}
+
+type Cached<K, V> = Mutex<FxHashMap<K, (V, Arc<Reads>)>>;
+
+pub trait Regions: Send + Sync {
+    fn ends_with(&self, def: DefId, block: ExprId, when: Leaving) -> bool;
+}
+struct Lazily<'a> {
+    p: &'a Program,
+    bodies: &'a dyn Bodies,
+    borrow: OnceLock<dream_borrow::Borrow<'a>>,
+}
+impl Regions for Lazily<'_> {
+    fn ends_with(&self, def: DefId, block: ExprId, when: Leaving) -> bool {
+        self.borrow.get_or_init(|| dream_borrow::Borrow::with(self.p, self.bodies)).ends_with(def, block, when).is_ok()
+    }
+}
+
+pub struct Turns<'a> {
+    regions: Box<dyn Regions + 'a>,
+    ends: Cached<(DefId, ExprId, Leaving), bool>,
+    tidy: Cached<(DefId, bool), bool>,
+    habits: Mutex<FxHashMap<DefId, (Arc<Habits>, Arc<Reads>)>>,
+}
+
+#[derive(Default)]
+struct Habits {
+    leaves: bool,
+    calls: Vec<DefId>,
+}
+impl<'a> Turns<'a> {
+    pub fn new(p: &'a Program, bodies: &'a dyn Bodies) -> Turns<'a> {
+        Turns { regions: Box::new(Lazily { p, bodies, borrow: OnceLock::new() }), ends: Mutex::default(), tidy: Mutex::default(), habits: Mutex::default() }
+    }
+}
+
+trait Instance {
+    fn ty(&mut self, t: Ty) -> Ty;
+    fn callee(&mut self, c: Callee) -> Option<DefId>;
+}
+struct AsWritten;
+impl Instance for AsWritten {
+    fn ty(&mut self, t: Ty) -> Ty {
+        t
+    }
+    fn callee(&mut self, c: Callee) -> Option<DefId> {
+        match c {
+            Callee::Fn { def, .. } | Callee::Trait { method: def, .. } => Some(def),
+            _ => None,
+        }
+    }
+}
+
+fn cached<K: Copy + Eq + std::hash::Hash, V: Copy>(of: &Cached<K, V>, k: K, make: impl FnOnce() -> V) -> V {
+    if let Some((v, reads)) = of.lock().unwrap().get(&k) {
+        replay(reads);
+        return *v;
+    }
+    let (v, reads) = tracked(make);
+    of.lock().unwrap().insert(k, (v, Arc::new(reads)));
+    v
+}
+
+fn within(b: &Body, e: ExprId, each: &mut dyn FnMut(ExprId)) {
+    each(e);
+    scan::children(b, e, &mut |x| within(b, x, each));
+}
+
+fn bound_in(b: &Body, block: ExprId) -> BitSet {
+    let mut found = BitSet::default();
+    let stmts = |b: &Body, e: ExprId, found: &mut BitSet| {
+        let mut pats = vec![];
+        match b.exprs[e].kind {
+            ExprKind::Block { stmts, .. } => {
+                for s in &b.stmts[stmts] {
+                    match s.kind {
+                        StmtKind::Let { pat, .. } => pats.push(pat),
+                        StmtKind::Provide { handler, .. } => _ = found.insert(handler.0 as usize),
+                        _ => {}
+                    }
+                }
+            }
+            ExprKind::Match { arms, .. } | ExprKind::Catch { arms, .. } | ExprKind::CatchResult { arms, .. } => pats.extend(b.arms[arms].iter().map(|a| a.pat)),
+            ExprKind::For { pat, .. } | ExprKind::Is(_, pat) => pats.push(pat),
+            ExprKind::Closure(c) => {
+                for p in &b.closures[c].params {
+                    found.insert(p.local.0 as usize);
+                    pats.push(p.pat);
+                }
+            }
+            _ => {}
+        }
+        let mut locals = vec![];
+        pats.into_iter().filter(|p| p.is_some()).for_each(|p| crate::pat::locals_of(b, p, &mut locals));
+        locals.into_iter().for_each(|l| _ = found.insert(l.0 as usize));
+    };
+    within(b, block, &mut |e| stmts(b, e, &mut found));
+    found
+}
+
+fn has_pointers(b: &Body) -> bool {
+    b.exprs.iter().any(|x| matches!(x.ty.kind(), TyKind::Ptr(_)))
+}
+
+impl<'a> Cx<'a> {
+    fn ends_with(&self, def: DefId, e: ExprId, when: Leaving) -> bool {
+        cached(&self.turns.ends, (def, e, when), || self.turns.regions.ends_with(def, e, when))
+    }
+
+    pub fn owns(&self, t: Ty) -> Owns {
+        self.owned_by(t, &mut vec![])
+    }
+    fn owned_by(&self, t: Ty, open: &mut Vec<Ty>) -> Owns {
+        let nested = |o: Owns| if o == Owns::Nothing { o } else { Owns::Nested };
+        match t.kind() {
+            TyKind::Array(x, _) => nested(self.owned_by(x, open)),
+            TyKind::Tuple(ts) => nested(self.most(ts, open)),
+            TyKind::ErrorSet(ts) => nested(self.most(ts, open)),
+            TyKind::Fn(f) if f.kind == FnKind::Owned => Owns::Nested,
+            TyKind::Opaque(..) => Owns::Nested,
+            TyKind::Adt(d, args) => {
+                let l = &self.lang;
+                if d == l.string {
+                    return Owns::Buffers;
+                }
+                if d == l.vec || d == l.map || d == l.deque {
+                    return if self.most(args, open) == Owns::Nothing { Owns::Buffers } else { Owns::Nested };
+                }
+                if open.contains(&t) || open.len() > MOST_TYPES {
+                    return Owns::Nested;
+                }
+                let Some(a) = self.p.adts.get(&d) else { return Owns::Nested };
+                open.push(t);
+                let mut most = Owns::Nothing;
+                for f in a.variants.iter().flat_map(|v| &v.fields) {
+                    most = most.max(if matches!(f.ty.kind(), TyKind::Ptr(_)) { Owns::Nested } else { self.owned_by(self.mono(f.ty, args), open) });
+                }
+                if a.is_enum || a.linear { nested(most) } else { most }
+            }
+            _ => Owns::Nothing,
+        }
+    }
+    fn most(&self, ts: Tys, open: &mut Vec<Ty>) -> Owns {
+        ts.iter().map(|t| self.owned_by(*t, open)).max().unwrap_or(Owns::Nothing)
+    }
+
+    fn held_by(&self, t: Ty, open: &mut Vec<Ty>, h: &mut Holds) {
+        if h.arena || h.code {
+            return;
+        }
+        match t.kind() {
+            TyKind::Never | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Simd(..) | TyKind::ConstInt(_) | TyKind::Str => {}
+            TyKind::Slice(x) | TyKind::Array(x, _) | TyKind::MutRef(x) | TyKind::View(x) | TyKind::Ptr(x) => self.held_by(x, open, h),
+            TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => ts.iter().for_each(|t| self.held_by(*t, open, h)),
+            _ if open.contains(&t) => {}
+            _ if open.len() > MOST_TYPES => h.code = true,
+            TyKind::Adt(d, args) => {
+                if d == self.lang.arena {
+                    h.arena = true;
+                    return;
+                }
+                let Some(a) = self.p.adts.get(&d) else { return h.code = true };
+                open.push(t);
+                args.iter().for_each(|t| self.held_by(*t, open, h));
+                a.variants.iter().flat_map(|v| &v.fields).for_each(|f| self.held_by(self.mono(f.ty, args), open, h));
+            }
+            TyKind::Closure(d, _, parts) if d.is_none() => {
+                h.service |= !parts.first().is_some_and(|t| matches!(t.kind(), TyKind::Adt(d, _) if d == self.lang.arena || d == self.lang.shared_arena || d == self.lang.heap));
+                open.push(t);
+                parts.iter().for_each(|t| self.held_by(*t, open, h));
+            }
+            TyKind::Closure(d, id, args) => {
+                open.push(t);
+                self.closure_fields(d, id, args).into_iter().for_each(|t| self.held_by(t, open, h));
+                self.closure_handlers(d, id, args).into_iter().for_each(|t| self.held_by(t, open, h));
+            }
+            TyKind::Opaque(_, args) => {
+                open.push(t);
+                args.iter().for_each(|t| self.held_by(*t, open, h));
+            }
+            _ => h.code = true,
+        }
+    }
+
+    fn runs_code(&self, t: Ty, open: &mut Vec<Ty>) -> bool {
+        match t.kind() {
+            TyKind::Never | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Simd(..) | TyKind::ConstInt(_) | TyKind::Str => false,
+            TyKind::Slice(x) | TyKind::Array(x, _) | TyKind::MutRef(x) | TyKind::View(x) | TyKind::Ptr(x) => self.runs_code(x, open),
+            TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => ts.iter().any(|t| self.runs_code(*t, open)),
+            _ if open.contains(&t) => false,
+            TyKind::Adt(d, args) if open.len() <= MOST_TYPES => {
+                open.push(t);
+                let fields = |a: &Adt| a.variants.iter().flat_map(|v| &v.fields).map(|f| self.mono(f.ty, args)).collect::<Vec<_>>();
+                args.iter().any(|t| self.runs_code(*t, open)) || self.p.adts.get(&d).is_none_or(|a| fields(a).into_iter().any(|t| self.runs_code(t, open)))
+            }
+            _ => true,
+        }
+    }
+    fn is_alloc(&self, service: Ty) -> bool {
+        matches!(service.kind(), TyKind::Service(d, _) if d == self.lang.alloc)
+    }
+
+    fn habits(&self, d: DefId) -> Arc<Habits> {
+        if let Some((h, reads)) = self.turns.habits.lock().unwrap().get(&d) {
+            replay(reads);
+            return h.clone();
+        }
+        let (h, reads) = tracked(|| {
+            let needs_alloc = self.p.fns.get(&d).is_some_and(|sig| sig.needs.iter().any(|n| self.is_alloc(*n)));
+            match self.bodies.body(d).filter(|b| needs_alloc && b.value.0.is_some() && !has_pointers(b)) {
+                Some(b) => self.leaves(b, self.info(d), b.value.0, true, &mut AsWritten),
+                None => Habits::default(),
+            }
+        });
+        let h = Arc::new(h);
+        self.turns.habits.lock().unwrap().insert(d, (h.clone(), Arc::new(reads)));
+        h
+    }
+    fn cleans_up(&self, d: DefId) -> bool {
+        let Some(b) = self.bodies.body(d) else { return true };
+        self.owns(self.p.sig(d).ret) == Owns::Nothing && self.info(d).yields == 0 && self.ends_with(d, b.value.0, Leaving::Anyhow)
+    }
+    fn is_tidy(&self, d: DefId, marks: bool) -> bool {
+        cached(&self.turns.tidy, (d, marks), || {
+            let (mut seen, mut work) = (vec![d], vec![d]);
+            while let Some(d) = work.pop() {
+                let h = self.habits(d);
+                if (h.leaves || !h.calls.is_empty()) && !(marks && self.cleans_up(d)) {
+                    if h.leaves {
+                        return false;
+                    }
+                    for c in &h.calls {
+                        if !seen.contains(c) {
+                            seen.push(*c);
+                            work.push(*c);
+                        }
+                    }
+                }
+            }
+            true
+        })
+    }
+
+    fn leaves(&self, b: &Body, info: &scan::Info, block: ExprId, returns: bool, at: &mut dyn Instance) -> Habits {
+        let mut kept = BitSet::default();
+        if returns {
+            handed_out(b, block, &mut kept);
+        }
+        let mut found = Habits::default();
+        self.leaves_at(b, info, block, &mut kept, at, &mut found);
+        found
+    }
+    fn leaves_at(&self, b: &Body, info: &scan::Info, e: ExprId, kept: &mut BitSet, at: &mut dyn Instance, found: &mut Habits) {
+        if found.leaves {
+            return;
+        }
+        let x = &b.exprs[e];
+        let makes = match x.kind {
+            ExprKind::Call { callee: c, args, .. } => {
+                let to = at.callee(c);
+                let sig = to.and_then(|d| self.p.fns.get(&d));
+                if let Some(d) = to
+                    && !found.calls.contains(&d)
+                    && sig.is_some_and(|sig| sig.needs.iter().any(|n| self.is_alloc(*n)))
+                {
+                    found.calls.push(d);
+                }
+                sig.is_none_or(|sig| !sig.needs.is_empty()) || b.args[args].iter().any(|a| self.runs_code(at.ty(b.exprs[a.value].ty), &mut vec![]))
+            }
+            ExprKind::VecLit(l) => !b.expr_lists[l].is_empty(),
+            ExprKind::VecRepeat(..) | ExprKind::Interp { scratch: false, .. } | ExprKind::Coerce(Coercion::StrToString | Coercion::SliceToVec, _) => true,
+            ExprKind::Coerce(Coercion::Closure, _) => matches!(x.ty.kind(), TyKind::Fn(f) if f.kind == FnKind::Owned),
+            _ => false,
+        };
+        if makes && !kept.contains(e.0 as usize) {
+            found.leaves = match self.owns(at.ty(x.ty)) {
+                Owns::Nothing => false,
+                Owns::Buffers => !info.loose.contains_key(&e),
+                Owns::Nested => true,
+            };
+        }
+        match x.kind {
+            ExprKind::Closure(_) => {}
+            ExprKind::Block { stmts, tail } => {
+                for s in &b.stmts[stmts] {
+                    if let StmtKind::Let { pat, init, .. } = s.kind
+                        && init.is_some()
+                        && let PatKind::Bind { local, .. } = b.pats[pat].kind
+                        && (info.released.contains(local.0 as usize) || info.freed.contains(local.0 as usize))
+                        && self.owns(at.ty(b.exprs[init].ty)) <= Owns::Buffers
+                    {
+                        whole(b, init, kept);
+                    }
+                    scan::stmt_children(s, &mut |x| self.leaves_at(b, info, x, kept, at, found));
+                    if matches!(s.kind, StmtKind::Provide { service, .. } if self.is_alloc(service)) {
+                        return;
+                    }
+                }
+                if tail.is_some() {
+                    self.leaves_at(b, info, tail, kept, at, found);
+                }
+            }
+            ExprKind::Assign { place, value } => {
+                if matches!(b.exprs[place].kind, ExprKind::Local(l) if info.released.contains(l.0 as usize) || info.freed.contains(l.0 as usize)) && self.owns(at.ty(b.exprs[value].ty)) <= Owns::Buffers {
+                    whole(b, value, kept);
+                }
+                self.leaves_at(b, info, place, kept, at, found);
+                self.leaves_at(b, info, value, kept, at, found);
+            }
+            _ => scan::children(b, e, &mut |x| self.leaves_at(b, info, x, kept, at, found)),
+        }
+    }
+}
+
+#[derive(Default)]
+struct Course {
+    made: bool,
+    fails: bool,
+    late: bool,
+}
+impl Course {
+    fn may_fail(&mut self) {
+        self.fails = true;
+        self.late |= self.made;
+    }
+}
+impl<'a> Cx<'a> {
+    fn follow(&self, b: &Body, e: ExprId, at: &mut dyn Instance, c: &mut Course) {
+        let mut inside = |of: ExprId, c: &mut Course| scan::children(b, of, &mut |x| self.follow(b, x, at, c));
+        match b.exprs[e].kind {
+            ExprKind::Closure(_) => return,
+            ExprKind::Propagate { call, .. } => {
+                inside(call, c);
+                c.may_fail();
+            }
+            ExprKind::PropagateResult { .. } | ExprKind::Fail { .. } => {
+                inside(e, c);
+                c.may_fail();
+            }
+            ExprKind::Loop { .. } | ExprKind::While { .. } | ExprKind::For { .. } => {
+                let failed = std::mem::take(&mut c.fails);
+                inside(e, c);
+                c.late |= c.fails && c.made;
+                c.fails |= failed;
+            }
+            _ => inside(e, c),
+        }
+        c.made |= self.owns(at.ty(b.exprs[e].ty)) != Owns::Nothing && !matches!(b.exprs[e].kind, ExprKind::Local(_) | ExprKind::Field(..) | ExprKind::Index(..));
+    }
+}
+
+fn whole(b: &Body, e: ExprId, kept: &mut BitSet) {
+    kept.insert(e.0 as usize);
+    match b.exprs[e].kind {
+        ExprKind::Coerce(_, x) | ExprKind::Propagate { call: x, .. } | ExprKind::PropagateOption(x) => whole(b, x, kept),
+        ExprKind::Adt { fields, .. } => b.field_inits[fields].iter().for_each(|i| whole(b, i.value, kept)),
+        ExprKind::Tuple(l) | ExprKind::Array(l) | ExprKind::VecLit(l) => b.expr_lists[l].iter().for_each(|x| whole(b, *x, kept)),
+        ExprKind::Block { tail, .. } if tail.is_some() => whole(b, tail, kept),
+        ExprKind::If { then, els, .. } => {
+            whole(b, then, kept);
+            if els.is_some() {
+                whole(b, els, kept);
+            }
+        }
+        ExprKind::Match { arms, .. } => b.arms[arms].iter().for_each(|a| whole(b, a.body, kept)),
+        _ => {}
+    }
+}
+
+fn handed_out(b: &Body, block: ExprId, kept: &mut BitSet) {
+    let mut out = vec![block];
+    within(b, block, &mut |e| if let ExprKind::Return(v) | ExprKind::Fail { value: v, .. } = b.exprs[e].kind && v.is_some() { out.push(v) });
+    let mut given = BitSet::default();
+    for e in out {
+        whole(b, e, kept);
+        gives(b, e, &mut given);
+    }
+    let mut changed = true;
+    while changed {
+        changed = false;
+        within(b, block, &mut |e| {
+            let mut hand = |x: ExprId, l: LocalId, changed: &mut bool| {
+                if given.contains(l.0 as usize) && !kept.contains(x.0 as usize) {
+                    whole(b, x, kept);
+                    gives(b, x, &mut given);
+                    *changed = true;
+                }
+            };
+            match b.exprs[e].kind {
+                ExprKind::Block { stmts, .. } => {
+                    for s in &b.stmts[stmts] {
+                        if let StmtKind::Let { pat, init, .. } = s.kind
+                            && init.is_some()
+                            && let PatKind::Bind { local, .. } = b.pats[pat].kind
+                        {
+                            hand(init, local, &mut changed);
+                        }
+                    }
+                }
+                ExprKind::Assign { place, value } => {
+                    if let Some(l) = scan::root_local(b, place) {
+                        hand(value, l, &mut changed);
+                    }
+                }
+                ExprKind::Call { args, .. } if b.args[args].first().is_some_and(|a| a.mode == Mode::Mut) => {
+                    let args = &b.args[args];
+                    if let Some(l) = scan::root_local(b, args[0].value) {
+                        args[1..].iter().filter(|a| a.mode == Mode::Move).for_each(|a| hand(a.value, l, &mut changed));
+                    }
+                }
+                _ => {}
+            }
+        });
+    }
+}
+fn gives(b: &Body, e: ExprId, out: &mut BitSet) {
+    match b.exprs[e].kind {
+        ExprKind::Local(l) => _ = out.insert(l.0 as usize),
+        ExprKind::Coerce(_, x) => gives(b, x, out),
+        ExprKind::Adt { fields, .. } => b.field_inits[fields].iter().for_each(|i| gives(b, i.value, out)),
+        ExprKind::Tuple(l) | ExprKind::Array(l) | ExprKind::VecLit(l) => b.expr_lists[l].iter().for_each(|x| gives(b, *x, out)),
+        ExprKind::Call { args, .. } => b.args[args].iter().filter(|a| a.mode == Mode::Move).for_each(|a| gives(b, a.value, out)),
+        ExprKind::Block { tail, .. } if tail.is_some() => gives(b, tail, out),
+        ExprKind::If { then, els, .. } => {
+            gives(b, then, out);
+            if els.is_some() {
+                gives(b, els, out);
+            }
+        }
+        ExprKind::Match { arms, .. } => b.arms[arms].iter().for_each(|a| gives(b, a.body, out)),
+        _ => {}
+    }
+}
+
+impl<'a, 'c: 'a> Instance for Fx<'a, 'c> {
+    fn ty(&mut self, t: Ty) -> Ty {
+        self.mono(t)
+    }
+    fn callee(&mut self, c: Callee) -> Option<DefId> {
+        match c {
+            Callee::Fn { def, .. } => Some(def),
+            Callee::Trait { method, args, .. } => {
+                let args = self.mono_list(args);
+                Some(self.resolve_trait(method, args).map_or(method, |r| r.0))
+            }
+            _ => None,
+        }
+    }
+}
+
+impl<'a, 'c: 'a> Fx<'a, 'c> {
+    pub fn eval_turn(&mut self, e: ExprId, dst: Option<Addr>) -> Place {
+        if self.b.dead() {
+            return self.eval(e, dst);
+        }
+        let Some(turn) = self.takes_back(e) else { return self.eval(e, dst) };
+        let l = self.lay_of(e);
+        let (depth, env) = (self.scopes.len(), self.frames[self.fr].env);
+        if turn.fails {
+            let from = self.mark_arena(turn.when);
+            self.defer(Action::TakeBack { from, when: turn.when, fails: true });
+            let r = self.eval(e, dst);
+            self.close_scopes(depth);
+            return r;
+        }
+        let d = self.error_dst(l, dst);
+        self.begin_turn(turn.when, self.is_turn_of_a_loop(e));
+        let mut r = self.eval(e, d);
+        self.frames[self.fr].env = env;
+        if !self.b.dead() {
+            r = self.settle(r, l);
+            if l.ssa && !matches!(r, Place::Mem(_)) {
+                r = Place::Val(self.read(r, l));
+            }
+        }
+        self.close_scopes(depth);
+        if self.b.dead() { self.dead_place(l) } else { r }
+    }
+
+    fn begin_turn(&mut self, when: When, is_loop: bool) {
+        let service = Ty::new(TyKind::Service(self.cx.lang.alloc, &[]));
+        let node = self.env_find(service);
+        if when == When::Apart {
+            let addr = self.make_record(service, node.ty, |s, at| s.default_handler(node.ty, at));
+            self.frames[self.fr].env = self.env_push(self.frames[self.fr].env, service, node.ty, addr);
+            return;
+        }
+        let from = self.mark_arena(when);
+        let at = from.at;
+        self.defer(Action::TakeBack { from, when, fails: false });
+        let (When::Alone, true, Some(outer)) = (when, is_loop, node.addr) else { return };
+        let lay = self.lay(node.ty);
+        let own = self.temp(lay).kept();
+        let used = self.b.join(1);
+        let (marked, apart) = (self.b.join(0), self.b.join(0));
+        let nothing = self.b.i64(0);
+        let is_apart = self.b.cmp(Cc::Eq, at, nothing);
+        self.b.branch(is_apart, apart, marked, Hint::Unlikely);
+        self.b.seal(marked);
+        let p = self.pointer(outer);
+        self.b.goto(used, &[p]);
+        self.b.seal(apart);
+        self.default_handler(node.ty, Some(own));
+        let p = self.pointer(own);
+        self.b.goto(used, &[p]);
+        let p = self.b.seal(used);
+        self.defer(Action::EndTurn { at, own, ty: node.ty });
+        self.frames[self.fr].env = self.env_push(self.frames[self.fr].env, service, node.ty, Some(Addr::ptr(p[0])));
+    }
+    fn default_handler(&mut self, record: Ty, at: Option<Addr>) {
+        let TyKind::Closure(_, _, parts) = record.kind() else { unreachable!() };
+        self.default_value(parts[0], at);
+    }
+    pub fn end_turn(&mut self, at: Value, own: Addr, record: Ty) {
+        let (after, apart) = (self.b.join(0), self.b.join(0));
+        let nothing = self.b.i64(0);
+        let is_apart = self.b.cmp(Cc::Eq, at, nothing);
+        self.b.branch(is_apart, apart, after, Hint::Unlikely);
+        self.b.seal(apart);
+        self.release_handler(Ty::tuple(&[Ty::new(TyKind::Service(self.cx.lang.alloc, &[])), record]), own);
+        self.b.goto(after, &[]);
+        self.b.seal(after);
+    }
+
+    fn arena_operand(&mut self) -> Operand {
+        let node = self.env_find(Ty::new(TyKind::Service(self.cx.lang.alloc, &[])));
+        let (place, lay) = self.handler_value(node);
+        Operand { place, lay, mode: Mode::Mut }
+    }
+    fn mark_arena(&mut self, when: When) -> Stand {
+        let lang = &self.cx.lang;
+        let mark = if when == When::Always { lang.arena_mark } else { lang.arena_mark_alone };
+        Stand { at: self.ask_arena(mark), chunks: self.ask_arena(self.cx.lang.arena_chunks) }
+    }
+    fn ask_arena(&mut self, def: DefId) -> Value {
+        let (arena, word, out) = (Operand { mode: Mode::Read, ..self.arena_operand() }, self.lay(Ty::USIZE), self.frames[self.fr].out);
+        let apart = std::mem::take(&mut self.apart);
+        let at = self.call_def(def, &[], vec![arena], word, None, out);
+        self.apart = apart;
+        self.read(at, word)[0]
+    }
+    pub fn take_back(&mut self, from: Stand, when: When) {
+        let lang = &self.cx.lang;
+        let spoils = self.cx.opts.returning == Returning::Everywhere;
+        let def = if spoils { lang.arena_take_back_spoiled } else if when == When::Always { lang.arena_take_back } else { lang.arena_take_back_alone };
+        let (arena, word, unit, out) = (self.arena_operand(), self.lay(Ty::USIZE), self.lay(Ty::UNIT), self.frames[self.fr].out);
+        let mut ops = vec![arena];
+        ops.extend([from.at, from.chunks].map(|v| Operand { place: Place::Val(Vals::of(&[v])), lay: word, mode: Mode::Read }));
+        if spoils {
+            let whenever = self.b.iconst(Type::B1, (when == When::Always) as i64);
+            ops.push(Operand { place: Place::Val(Vals::of(&[whenever])), lay: self.lay(Ty::BOOL), mode: Mode::Read });
+        }
+        let apart = std::mem::take(&mut self.apart);
+        self.call_def(def, &[], ops, unit, None, out);
+        self.apart = apart;
+    }
+
+    fn takes_back(&mut self, e: ExprId) -> Option<Turn> {
+        let returning = self.cx.opts.returning;
+        if returning == Returning::Never || self.cx.lang.arena_mark.is_none() {
+            return None;
+        }
+        let record = self.env_type(Ty::new(TyKind::Service(self.cx.lang.alloc, &[])))?;
+        let is_arena = self.cx.is_own_arena(record);
+        if !is_arena && !self.cx.is_heap(record) {
+            return None;
+        }
+        let def = self.frames[self.fr].def;
+        let b = self.body();
+        if has_pointers(b) || self.cx.p.is_trusted(def) {
+            return None;
+        }
+        let is_body = e == b.value.0;
+        if is_body && self.cx.p.main == Some(def) {
+            return None;
+        }
+        if returning == Returning::Useful && !self.leaves_garbage(e, is_arena) {
+            return None;
+        }
+        let is_loop = self.is_turn_of_a_loop(e);
+        let when = match self.runs_quietly(e)? {
+            When::Apart if !is_loop => return None,
+            _ if !is_arena && !is_loop => return None,
+            _ if !is_arena => When::Apart,
+            when => when,
+        };
+        if !(is_body && self.cx.owns(self.type_of(e)) != Owns::Nothing) && self.cx.ends_with(def, e, Leaving::Anyhow) {
+            return Some(Turn { when, fails: false });
+        }
+        let fails = is_body && (returning == Returning::Everywhere || self.fails_late(e)) && self.cx.ends_with(def, e, Leaving::ByFailing);
+        fails.then_some(Turn { when, fails })
+    }
+    fn fails_late(&mut self, e: ExprId) -> bool {
+        let (cx, b) = (self.cx, self.body());
+        let mut course = Course::default();
+        cx.follow(b, e, self, &mut course);
+        course.late
+    }
+
+    fn is_turn_of_a_loop(&self, e: ExprId) -> bool {
+        self.frames[self.fr].info.turns.contains(e.0 as usize)
+    }
+    fn leaves_garbage(&mut self, e: ExprId, marks: bool) -> bool {
+        let (cx, b, info) = (self.cx, self.body(), self.frames[self.fr].info);
+        let found = cx.leaves(b, info, e, false, self);
+        found.leaves || found.calls.iter().any(|d| !cx.is_tidy(*d, marks))
+    }
+
+    fn runs_quietly(&mut self, e: ExprId) -> Option<When> {
+        let b = self.body();
+        let mine = bound_in(b, e);
+        let mut nodes = vec![];
+        within(b, e, &mut |x| nodes.push(x));
+        let mut holds = Holds::default();
+        let mut open = vec![];
+        let mut used: Vec<Ty> = vec![];
+        let mut seen = BitSet::default();
+        for x in nodes {
+            let mut needs = vec![];
+            match b.exprs[x].kind {
+                ExprKind::Yield(_) => return None,
+                ExprKind::Local(l) if !mine.contains(l.0 as usize) && seen.insert(l.0 as usize) => {
+                    let t = match self.frames[self.fr].binds.get(l) {
+                        Some(bind) => bind.lay.ty,
+                        None => self.mono(b.locals[l].ty),
+                    };
+                    self.cx.held_by(t, &mut open, &mut holds);
+                }
+                ExprKind::Call { callee, .. } => match callee {
+                    Callee::Fn { def, args } => needs = self.cx.needs(def, self.mono_list(args)),
+                    Callee::Trait { method, args, .. } => {
+                        let args = self.mono_list(args);
+                        needs = match self.resolve_trait(method, args) {
+                            Some((d, a)) => self.cx.needs(d, a),
+                            None => self.cx.needs(method, args),
+                        };
+                    }
+                    Callee::Service { service, method, args } => {
+                        needs = self.cx.needs(method, self.mono_list(args));
+                        needs.push(self.mono(service));
+                        let t = self.type_of(x);
+                        self.cx.held_by(t, &mut open, &mut holds);
+                    }
+                    Callee::Value(_) => {}
+                },
+                ExprKind::FnItem(def, args) => needs = self.cx.needs(def, self.mono_list(args)),
+                _ => {}
+            }
+            needs.into_iter().for_each(|n| if !used.contains(&n) { used.push(n) });
+        }
+        used.retain(|s| !self.cx.is_alloc(*s));
+        for s in &used {
+            if let Some(record) = self.env_type(*s) {
+                self.cx.held_by(record, &mut open, &mut holds);
+            }
+        }
+        if holds.arena || holds.code {
+            return Some(When::Apart);
+        }
+        Some(if used.is_empty() && !holds.service { When::Always } else { When::Alone })
+    }
+}

@@ -33,6 +33,8 @@ pub struct Info {
     pub steady: BitSet,
     pub thins: bool,
     pub refilled: BitSet,
+    pub turns: BitSet,
+    pub freed: BitSet,
 }
 
 pub fn children(b: &Body, e: ExprId, f: &mut dyn FnMut(ExprId)) {
@@ -738,6 +740,12 @@ impl Scan<'_> {
                     if sig.is_some_and(|s| s.intrinsic == Some(Intrinsic::AddrOf)) {
                         b.args[args].iter().for_each(|a| self.pin(a.value));
                     }
+                    if let Some(&Arg { value, mode: Mode::Move }) = b.args[args].first()
+                        && let ExprKind::Local(l) = b.exprs[value].kind
+                        && (self.is_lang(def, "Vec.free") || self.is_lang(def, "String.free"))
+                    {
+                        self.info.freed.insert(l.0 as usize);
+                    }
                     if def == self.writer
                         && let ExprKind::Interp { .. } = b.exprs[b.args[args][1].value].kind
                     {
@@ -763,18 +771,26 @@ impl Scan<'_> {
                     self.keep_arguments(args);
                 }
             }
-            ExprKind::Loop { .. } | ExprKind::Quant { .. } => {
+            ExprKind::Loop { body, .. } => {
+                self.info.turns.insert(body.0 as usize);
                 self.info.loops += 1;
                 self.all(e);
                 return false;
             }
-            ExprKind::While { .. } => {
+            ExprKind::Quant { .. } => {
+                self.info.loops += 1;
+                self.all(e);
+                return false;
+            }
+            ExprKind::While { body, .. } => {
+                self.info.turns.insert(body.0 as usize);
                 self.info.loops += 1;
                 self.all(e);
                 return false;
             }
             ExprKind::For { iter, body, .. } => {
                 self.lend(iter);
+                self.info.turns.insert(body.0 as usize);
                 self.info.loops += 1;
                 self.expr(body);
                 return self.expr(iter);

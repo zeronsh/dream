@@ -140,6 +140,7 @@ impl String {
         let String { bytes } = move self
         bytes
     }
+    @lang("String.free")
     pub fn free(move self)
         needs Alloc
     {

@@ -1,0 +1,132 @@
+fn texts(i: usize) -> Vec<String>
+    needs Alloc
+{
+    ["text {i}", "more of it {i * i}", "x"]
+}
+
+struct Both { view_: str, own: Vec<usize>, more: Vec<String> }
+
+fn filled_and_left(n: usize) -> usize
+    needs Alloc
+{
+    var all: Vec<usize> = []
+    loop {
+        let t = texts(n)
+        all.push(t.len)
+        break
+    }
+    let other = texts(n + 1)
+    other[1].len
+}
+
+fn whole_and_left(n: usize) -> usize
+    needs Alloc
+{
+    var both = Both { view_: "", own: [], more: [] }
+    for i in 0..n {
+        let t = texts(i)
+        both.own.push(t.len)
+        both.more = move t
+    }
+    let other = texts(n + 1)
+    other[1].len
+}
+
+fn poisoned_before(n: usize) -> usize
+    needs Alloc
+{
+    var both = Both { view_: "", own: [], more: [] }
+    var k = 0
+    while k < n {
+        let t = texts(k)
+        both.own = [k, k + 1]
+        both.view_ = "{k}"
+        both.view_ = ""
+        k += t.len
+    }
+    let other = texts(n + 1)
+    other[1].len + k
+}
+
+fn an_option(n: usize) -> usize
+    needs Alloc
+{
+    var kept: Option<Vec<String>> = None
+    for i in 0..n {
+        let t = texts(i)
+        let k = t.len
+        if i == 5 { kept = Some(move t) }
+        if k == 9 { break }
+    }
+    let other = texts(n + 1)
+    other[1].len
+}
+
+fn by_pattern(n: usize) -> usize
+    needs Alloc
+{
+    var (a, b) = (texts(1), texts(2))
+    for i in 0..n {
+        (a, b) = (texts(i), move a)
+    }
+    let other = texts(n + 1)
+    other[1].len
+}
+
+fn captured(n: usize) -> usize
+    needs Alloc
+{
+    var all: Vec<String> = []
+    for i in 0..n {
+        let t = texts(i)
+        let keep = || all.push(t[0].to_string())
+        keep()
+    }
+    let other = texts(n + 1)
+    other[1].len
+}
+
+fn inner_loops(n: usize) -> usize
+    needs Alloc
+{
+    var sum = 0
+    for i in 0..n {
+        var rows: Vec<Vec<String>> = []
+        for k in 0..5usize {
+            rows.push(texts(i + k))
+            let gone = texts(k)
+            sum += gone[0].len
+        }
+        for r in rows { sum += r[1].len }
+    }
+    sum
+}
+
+fn moved_through(n: usize) -> usize
+    needs Alloc
+{
+    fn same(move t: Vec<String>) -> Vec<String> { move t }
+    var held = texts(0)
+    for i in 0..n {
+        held = same(same(texts(i)))
+    }
+    held[1].len
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let n = 40
+    var sum = 0
+    for _ in 0..3 {
+        sum += filled_and_left(n) +
+            whole_and_left(n) +
+            poisoned_before(n) +
+            an_option(n) +
+            by_pattern(n) +
+            captured(n) +
+            inner_loops(n) +
+            moved_through(n)
+    }
+    Out.println("{sum}")
+}

@@ -16,6 +16,7 @@ mod pin;
 mod place;
 mod props;
 mod refs;
+mod regions;
 mod report;
 mod runs;
 mod sets;
@@ -33,6 +34,8 @@ use flow::Flows;
 use state::Cell;
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicU64, Ordering};
+
+pub use regions::{Leaving, Outlives};
 
 pub struct Borrow<'p> {
     id: u64,
@@ -60,12 +63,7 @@ impl<'p> Borrow<'p> {
     }
     pub fn check(&self, def: DefId) -> Checked {
         let Some(body) = self.flows.bodies.body(def) else { return Checked::default() };
-        SHARED.with_borrow_mut(|(owner, shared)| {
-            if *owner != self.id {
-                *owner = self.id;
-                *shared = Shared::default();
-            }
-            shared.callbacks.clear();
+        self.with_shared(|shared| {
             let Outcome { mut diags, moves, .. } = check_body(self.program, &self.flows, shared, def, body);
             if !body.asks.is_empty() && !diags.iter().any(Diag::is_error) {
                 self.warn_unneeded(shared, def, body, &mut diags);
@@ -74,6 +72,16 @@ impl<'p> Borrow<'p> {
                 self.advise_owned(shared, def, body, &mut diags);
             }
             Checked { diags, moves }
+        })
+    }
+    fn with_shared<R>(&self, f: impl FnOnce(&mut Shared) -> R) -> R {
+        SHARED.with_borrow_mut(|(owner, shared)| {
+            if *owner != self.id {
+                *owner = self.id;
+                *shared = Shared::default();
+            }
+            shared.callbacks.clear();
+            f(shared)
         })
     }
     pub fn check_all(&self) -> Vec<Diag> {
@@ -159,13 +167,20 @@ struct Outcome {
     moves: Vec<Span>,
     generator: pin::Generator,
     skipped: u64,
+    outlived: Option<u32>,
 }
 
 fn check_body(p: &Program, flows: &Flows<'_>, s: &mut Shared, def: DefId, b: &Body) -> Outcome {
+    check_with(p, flows, s, def, b, None)
+}
+fn check_with(p: &Program, flows: &Flows<'_>, s: &mut Shared, def: DefId, b: &Body, region: Option<(LocalId, Leaving)>) -> Outcome {
     if p.fns.get(&def).is_some_and(|f| f.flavor == FnFlavor::Ghost) || p.defs[def].kind == DefKind::Law {
         return Outcome::default();
     }
     let mut c = Checker::new(p, flows, s, def, b);
+    if let Some((region, when)) = region {
+        (c.region, c.when) = (region, when);
+    }
     c.open();
     for (i, l) in b.params.iter().enumerate() {
         c.params[l.0 as usize] = i.min(254) as u8;
@@ -190,5 +205,5 @@ fn check_body(p: &Program, flows: &Flows<'_>, s: &mut Shared, def: DefId, b: &Bo
     }
     c.announce();
     c.warn_unused();
-    Outcome { diags: std::mem::take(&mut c.diags), moves: std::mem::take(&mut c.moves), generator: pin::Generator { pinned: c.pinned, closes: c.closes }, skipped: c.skipped }
+    Outcome { diags: std::mem::take(&mut c.diags), moves: std::mem::take(&mut c.moves), generator: pin::Generator { pinned: c.pinned, closes: c.closes }, skipped: c.skipped, outlived: c.outlived }
 }

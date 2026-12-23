@@ -2,6 +2,7 @@ use crate::call::Entered;
 use crate::flow::{self, Flow, Flows, Sources};
 use crate::path::{Path, Step};
 use crate::props::{self, LENDS, Props, is_scalar};
+use crate::regions::Leaving;
 use crate::runs::once_params;
 use crate::sets::{Set, Sets};
 use crate::state::{Cell, Delta, Mark, State, Val};
@@ -177,6 +178,10 @@ pub struct Checker<'a> {
     pub stored: Vec<Origin>,
     pub unannounced: Vec<(usize, u32)>,
     pub reported: FxHashSet<(&'static str, Span)>,
+    pub region: LocalId,
+    pub when: Leaving,
+    pub fails: bool,
+    pub outlived: Option<u32>,
 }
 
 pub const NOT_A_PARAM: u8 = u8::MAX;
@@ -260,6 +265,10 @@ impl<'a> Checker<'a> {
             stored: vec![],
             unannounced: vec![],
             reported: FxHashSet::default(),
+            region: LocalId::NONE,
+            when: Leaving::Anyhow,
+            fails: false,
+            outlived: None,
         }
     }
 
@@ -496,7 +505,7 @@ impl<'a> Checker<'a> {
     }
 
     pub fn kill(&mut self, root: u32, path: Path, death: Death, span: Span) {
-        if !self.reach {
+        if !self.reach || root == self.region.0 && self.when == Leaving::ByFailing && !self.fails {
             return;
         }
         let b = self.b;
@@ -515,6 +524,15 @@ impl<'a> Checker<'a> {
             }
             *event
         };
+        if self.region.is_some() && root == self.region.0 && death == Death::ScopeEnd {
+            let begun = s.state.born[root as usize];
+            self.outlived = self.outlived.or_else(|| {
+                self.holders[..holders].iter().copied().find(|h| {
+                    let c = s.state.cells[*h as usize];
+                    s.state.born[*h as usize] < begun && [c.place, c.val.top, c.val.deep, c.val.owned, c.val.home].into_iter().any(|x| s.tokens.hit(&s.sets, x, root, path, death).is_some())
+                })
+            });
+        }
         for i in 0..holders {
             let h = self.holders[i];
             if self.bound.get(self.apart..).is_some_and(|b| b.contains(&h)) {
