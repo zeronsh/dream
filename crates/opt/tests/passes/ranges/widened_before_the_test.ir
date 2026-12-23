@@ -1,0 +1,33 @@
+func @main(v0: ptr) -> i32 export {
+b0:
+  v1 = iconst.i8 0
+  v2 = iconst.i64 0
+  v3 = iconst.i32 0
+  v4 = iconst.i32 1
+  v5 = iconst.i64 1
+  v10 = load.i8 v0 + 0 align 1
+  v12 = zext.i64 v10
+  v11 = cmp.eq v10, v1
+  br v11, b9(v3), b1
+b1:
+  jump b2(v3, v12, v10)
+b2(v13: i32, v14: i64, v15: i8):
+  v16 = cmp.ne v14, v2
+  br v16, b3, b4(v15)
+b3:
+  v17 = addr v0 + v14 * 1 + 0
+  v18 = load.i8 v17 + 0 align 1
+  store v18, v0 + 0 align 1
+  store v15, v17 + 0 align 1
+  v19 = load.i8 v0 + 0 align 1
+  jump b4(v19)
+b4(v20: i8):
+  v21 = add v13, v4
+  v23 = zext.i64 v20
+  v22 = cmp.eq v20, v1
+  br v22, b9(v21), b5
+b5:
+  jump b2(v21, v23, v20)
+b9(v24: i32):
+  ret v24
+}

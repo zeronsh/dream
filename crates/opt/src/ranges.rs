@@ -503,6 +503,16 @@ impl Ranges<'_> {
     fn fact(&self, v: Value) -> Fact {
         self.at[v.0 as usize]
     }
+    fn fact_of_cast(&self, v: Value) -> Fact {
+        let (ty, held) = (self.f.ty(v), self.fact(v));
+        match self.f.def_inst(v) {
+            Some(op @ Inst::Cast(CastOp::Zext | CastOp::Sext | CastOp::Trunc, _, x)) if Fact::tracks(self.f.ty(x)) => {
+                let both = held.meet(&transfer(self.f, &op, ty, |v| self.at[v.0 as usize]), ty);
+                if both.is_empty() { held } else { both }
+            }
+            _ => held,
+        }
+    }
     fn set(&mut self, v: Value, f: Fact) {
         self.undo.push((v, self.at[v.0 as usize]));
         self.at[v.0 as usize] = f;
@@ -738,7 +748,7 @@ impl Ranges<'_> {
                 continue;
             }
             let a = self.f.vals[t.args][k - lead];
-            let fact = self.fact(a);
+            let fact = self.fact_of_cast(a);
             let into = if again { &mut self.joined[i].back } else { &mut self.joined[i].forward };
             *into = into.join(&fact);
             if !again {
