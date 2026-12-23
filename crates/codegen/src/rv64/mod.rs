@@ -5,9 +5,12 @@ pub mod emit;
 mod expand;
 mod float;
 mod int;
+mod lanes;
 pub mod memory;
 pub mod timing;
+mod vector;
 
+use crate::Ctx;
 use crate::frame::Frame;
 use crate::isel::Isel;
 use crate::machine::{Assignment, Effects, Machine, Operation, Place, Reg, RegSet};
@@ -15,7 +18,7 @@ use crate::mir::{CLASSES, MFunc, Opnd, Remat, VReg};
 pub use crate::words::Code;
 use crate::words::layout;
 use dream_cpu::{Cost, Cpu, Feature};
-use dream_ir::{Conv, Function, Inst, Param, Type};
+use dream_ir::{BlockData, Conv, Function, Inst, InstNode, Module, Param, Term, Type};
 use dream_rv64::Asm;
 use dream_rv64::abi::{self, Assigner, Reg as R};
 use dream_rv64::op::{Amo, Rr, Rri, Rrr, Rrrr, Shift};
@@ -36,6 +39,9 @@ impl From<R> for Reg {
 pub enum Op {
     Copy,
     Plain,
+    Vector,
+    VLoad,
+    VStore,
     Carry,
     Load,
     Store,
@@ -81,12 +87,19 @@ impl Operation for Op {
     const CARRY: Op = Op::Carry;
     const UNREACHABLE: Op = Op::Unreachable;
     fn is_plain(self) -> bool {
-        self == Op::Plain
+        matches!(self, Op::Plain | Op::Vector)
     }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct Rv64;
+
+pub const SOME_VECTORS: u64 = 1;
+
+pub fn keeps_vectors(f: &Function, cx: &Ctx, calls_with_vectors: bool) -> bool {
+    let digests = |n: &InstNode| matches!(n.op, Inst::Digest(..) | Inst::Sha(..));
+    f.has_vectors() && cx.cpu.has_vectors() && !(cx.scalar_calls && (f.sig.has_vectors() || calls_with_vectors)) && !f.insts.iter().any(digests)
+}
 
 pub const EVERYTHING: u8 = MInst::EFFECT | MInst::READS | MInst::WRITES;
 pub const RESULT_FIRST: i32 = layout([7, 15, 20, 27]);
@@ -104,6 +117,12 @@ fn place(p: abi::Place) -> Place {
         abi::Place::Stack(at) => Place::Stack(at),
     }
 }
+fn parts_of(ty: Type) -> usize {
+    if ty.is_vector() { ty.bytes().div_ceil(abi::VECTOR) as usize } else { 1 }
+}
+fn part_type(ty: Type) -> Type {
+    if ty.is_vector() && ty.bytes() > abi::VECTOR { ty.scalar().vec(abi::VECTOR / ty.scalar_bytes()) } else { ty }
+}
 const fn numbered<const N: usize>(rs: [u8; N]) -> [Reg; N] {
     let mut out = [Reg(0); N];
     let mut i = 0;
@@ -118,36 +137,37 @@ pub const FAR: R = R::T5;
 pub const FREE: R = R::T6;
 pub const F31: R = abi::FLOAT_SCRATCH;
 const SCRATCH: RegSet = RegSet(1 << R::RA.0 | 1 << FAR.0 | 1 << FREE.0 | 1 << F31.0);
+const VECTORS: RegSet = RegSet(0xffff_ffff << 64);
 const THREAD: RegSet = RegSet(1 << abi::THREAD.0);
 
 impl Machine for Rv64 {
     type Op = Op;
     type Vop = Code;
     type Asm = Asm;
-    type Notes = ();
+    type Notes = lanes::Lanes;
     const GPRS: RegSet = RegSet(0xffff_ffff);
     const VECS: RegSet = RegSet(0xffff_ffff << 32);
-    const CALLER_SAVED: RegSet = RegSet(abi::CALLER_SAVED.0 & !SCRATCH.0);
-    const CALLEE_SAVED: RegSet = RegSet((abi::CALLEE_SAVED_INTS.0 | abi::CALLEE_SAVED_FLOATS.0) & !THREAD.0);
+    const CALLER_SAVED: RegSet = RegSet(abi::CALLER_SAVED.0 as u128 & !SCRATCH.0 | VECTORS.0);
+    const CALLEE_SAVED: RegSet = RegSet((abi::CALLEE_SAVED_INTS.0 | abi::CALLEE_SAVED_FLOATS.0) as u128 & !THREAD.0);
     const HALF_SAVED: RegSet = RegSet(0);
-    const CHAINED: RegSet = RegSet(abi::CHAINED.0);
+    const CHAINED: RegSet = RegSet(abi::CHAINED.0 as u128);
     const CALLEE_ORDER: &'static [Reg] = &numbered([8, 9, 18, 19, 20, 21, 22, 23, 24, 25]);
     const SAVE_ORDER: &'static [Reg] = &numbered([8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 40, 41, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59]);
     const ORDER: &'static [u8] = &[
         10, 11, 12, 13, 14, 15, 16, 17, 5, 6, 7, 28, 29, 8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 42, 43, 44, 45, 46, 47, 48, 49, 32, 33, 34, 35, 36, 37, 38, 39, 60, 61, 62, 40, 41, 50, 51,
-        52, 53, 54, 55, 56, 57, 58, 59,
+        52, 53, 54, 55, 56, 57, 58, 59, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 65, 66, 67, 68, 69, 70, 71, 64,
     ];
     const CTX: Reg = Reg(abi::CTX.0);
     const STACK: Reg = Reg(R::SP.0);
     const COPY_TEMP: Reg = Reg(F31.0);
     const TAIL_TARGET: Reg = Reg(FREE.0);
-    const PRESSURE: [u32; CLASSES] = [22, 30, 0];
+    const PRESSURE: [u32; CLASSES] = [22, 30, 28];
     const HIGH_VECS: RegSet = RegSet(0);
-    const MASK_REGS: RegSet = RegSet(0);
-    const MASK_TEMP: RegSet = RegSet(0);
+    const MASK_REGS: RegSet = VECTORS;
+    const MASK_TEMP: RegSet = RegSet(1 << lanes::V31.0);
     const RETURN_ADDRESS: u32 = 0;
     const EXCHANGES_VECTORS: bool = true;
-    const VECTORS: bool = false;
+    const VECTORS_APART: bool = true;
     const LOADS_SIGNED: bool = true;
     const CHAIN_STACK: u32 = abi::CHAIN_STACK;
     const MASKS: bool = false;
@@ -157,8 +177,19 @@ impl Machine for Rv64 {
     const SET_ON_ENTRY: RegSet = THREAD;
     const FAILED: Option<Reg> = Some(Reg(abi::FAILED.0));
     const SIGNED_WORDS: bool = true;
-    fn expand(f: &Function, cpu: &Cpu) -> Option<Function> {
-        expand::expand(f, cpu)
+    fn expand(f: &Function, cpu: &Cpu, wide: bool) -> Option<Function> {
+        expand::expand(f, cpu, wide)
+    }
+    fn wide(m: &Module, f: &Function, cx: &Ctx) -> bool {
+        let given = |i: &InstNode| matches!(i.op, Inst::Call(c, _) if m.callee_sig(c).has_vectors());
+        let ends = |b: &BlockData| matches!(b.term, Term::Invoke { callee, .. } | Term::TailCall(callee, _) if m.callee_sig(callee).has_vectors());
+        keeps_vectors(f, cx, cx.scalar_calls && (f.insts.iter().any(given) || f.blocks.iter().any(ends)))
+    }
+    fn told(r: RegSet) -> u64 {
+        r.0 as u64 | if r.inter(VECTORS).is_empty() { 0 } else { SOME_VECTORS }
+    }
+    fn heard(bits: u64) -> RegSet {
+        RegSet((bits & !SOME_VECTORS) as u128 | if bits & SOME_VECTORS != 0 { VECTORS.0 } else { 0 })
     }
     fn needs_expansion(f: &Function, cpu: &Cpu, _: bool, _: bool, op: &Inst) -> bool {
         expand::needed(f, cpu, op)
@@ -192,21 +223,28 @@ impl Machine for Rv64 {
         format!("{:?}", R(r.0))
     }
     fn parts(tys: &[Type]) -> Cow<'_, [Type]> {
-        Cow::Borrowed(tys)
+        if tys.iter().all(|t| t.bytes() <= abi::VECTOR) {
+            return Cow::Borrowed(tys);
+        }
+        tys.iter().flat_map(|t| std::iter::repeat_n(part_type(*t), parts_of(*t))).collect()
     }
     fn args(conv: Conv, params: &[Param]) -> Assignment {
         let mut a = Assigner::of(conv);
-        let places = params.iter().map(|p| place(a.arg(p))).collect();
+        let mut places = Vec::with_capacity(params.len());
+        for p in params {
+            let part = Param { ty: part_type(p.ty), ..*p };
+            places.extend((0..parts_of(p.ty)).map(|_| place(a.arg(&part))));
+        }
         Assignment { places, stack: a.stack_bytes() }
     }
     fn rets(conv: Conv, tys: &[Type]) -> Assignment {
         let mut a = Assigner::of(conv);
-        let places = tys.iter().map(|t| place(a.ret(*t))).collect();
+        let places = Self::parts(tys).iter().map(|t| place(a.ret(*t))).collect();
         assert_eq!(a.stack, 0, "too many results for registers");
         Assignment { places, stack: 0 }
     }
     fn clobbered_by(conv: Conv) -> RegSet {
-        RegSet(abi::clobbers(conv).0 & !SCRATCH.0)
+        RegSet(abi::clobbers(conv).0 as u128 & !SCRATCH.0 | VECTORS.0)
     }
     fn also_saved(conv: Conv) -> RegSet {
         if abi::is_entered_by_c(conv) { THREAD } else { RegSet(0) }
@@ -238,6 +276,7 @@ impl Machine for Rv64 {
     fn clobbers(i: &MInst) -> RegSet {
         match i.op {
             Op::SwitchStack => Self::CALLER_SAVED,
+            Op::Syscall => VECTORS,
             _ => RegSet::default(),
         }
     }
@@ -268,7 +307,7 @@ impl Machine for Rv64 {
         timing::is_vector_access(i)
     }
     fn accesses_memory(i: &MInst) -> bool {
-        matches!(i.op, Op::Load | Op::Store)
+        matches!(i.op, Op::Load | Op::Store | Op::VLoad | Op::VStore)
     }
 }
 

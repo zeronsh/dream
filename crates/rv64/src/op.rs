@@ -11,7 +11,7 @@ macro_rules! kinds {
         pub struct $name(pub u32);
     )* };
 }
-kinds! { Rrr Rrrr Rr Rri Shift Load Store Branch Amo Fence }
+kinds! { Rrr Rrrr Rr Rri Shift Load Store Branch Amo Fence V }
 
 macro_rules! ops {
     ($($kind:ident $args:literal $mask:literal { $($name:ident $text:literal $bits:literal;)* })*) => {
@@ -282,6 +282,278 @@ ops! {
         FNMADD_S "fnmadd.s" 0x0000_704f;
         FNMADD_D "fnmadd.d" 0x0200_704f;
     }
+    V "v,w,x,M" 0xfc00_707f {
+        VADD_VV "vadd.vv" 0x0200_0057;
+        VANDN_VV "vandn.vv" 0x0600_0057;
+        VSUB_VV "vsub.vv" 0x0a00_0057;
+        VMINU_VV "vminu.vv" 0x1200_0057;
+        VMIN_VV "vmin.vv" 0x1600_0057;
+        VMAXU_VV "vmaxu.vv" 0x1a00_0057;
+        VMAX_VV "vmax.vv" 0x1e00_0057;
+        VAND_VV "vand.vv" 0x2600_0057;
+        VOR_VV "vor.vv" 0x2a00_0057;
+        VXOR_VV "vxor.vv" 0x2e00_0057;
+        VRGATHER_VV "vrgather.vv" 0x3200_0057;
+        VROR_VV "vror.vv" 0x5200_0057;
+        VROL_VV "vrol.vv" 0x5600_0057;
+        VSADDU_VV "vsaddu.vv" 0x8200_0057;
+        VSADD_VV "vsadd.vv" 0x8600_0057;
+        VSSUBU_VV "vssubu.vv" 0x8a00_0057;
+        VSSUB_VV "vssub.vv" 0x8e00_0057;
+        VSLL_VV "vsll.vv" 0x9600_0057;
+        VSRL_VV "vsrl.vv" 0xa200_0057;
+        VSRA_VV "vsra.vv" 0xa600_0057;
+        VWSLL_VV "vwsll.vv" 0xd600_0057;
+        VMSEQ_VV "vmseq.vv" 0x6200_0057;
+        VMSNE_VV "vmsne.vv" 0x6600_0057;
+        VMSLTU_VV "vmsltu.vv" 0x6a00_0057;
+        VMSLT_VV "vmslt.vv" 0x6e00_0057;
+        VMSLEU_VV "vmsleu.vv" 0x7200_0057;
+        VMSLE_VV "vmsle.vv" 0x7600_0057;
+    }
+    V "v,w,s,M" 0xfc00_707f {
+        VADD_VX "vadd.vx" 0x0200_4057;
+        VANDN_VX "vandn.vx" 0x0600_4057;
+        VSUB_VX "vsub.vx" 0x0a00_4057;
+        VRSUB_VX "vrsub.vx" 0x0e00_4057;
+        VMINU_VX "vminu.vx" 0x1200_4057;
+        VMIN_VX "vmin.vx" 0x1600_4057;
+        VMAXU_VX "vmaxu.vx" 0x1a00_4057;
+        VMAX_VX "vmax.vx" 0x1e00_4057;
+        VAND_VX "vand.vx" 0x2600_4057;
+        VOR_VX "vor.vx" 0x2a00_4057;
+        VXOR_VX "vxor.vx" 0x2e00_4057;
+        VROR_VX "vror.vx" 0x5200_4057;
+        VROL_VX "vrol.vx" 0x5600_4057;
+        VSADDU_VX "vsaddu.vx" 0x8200_4057;
+        VSADD_VX "vsadd.vx" 0x8600_4057;
+        VSSUBU_VX "vssubu.vx" 0x8a00_4057;
+        VSSUB_VX "vssub.vx" 0x8e00_4057;
+        VSLL_VX "vsll.vx" 0x9600_4057;
+        VWSLL_VX "vwsll.vx" 0xd600_4057;
+        VSRL_VX "vsrl.vx" 0xa200_4057;
+        VSRA_VX "vsra.vx" 0xa600_4057;
+        VMSEQ_VX "vmseq.vx" 0x6200_4057;
+        VMSNE_VX "vmsne.vx" 0x6600_4057;
+        VMSLTU_VX "vmsltu.vx" 0x6a00_4057;
+        VMSLT_VX "vmslt.vx" 0x6e00_4057;
+        VMSLEU_VX "vmsleu.vx" 0x7200_4057;
+        VMSLE_VX "vmsle.vx" 0x7600_4057;
+        VMSGTU_VX "vmsgtu.vx" 0x7a00_4057;
+        VMSGT_VX "vmsgt.vx" 0x7e00_4057;
+    }
+    V "v,w,y,M" 0xfc00_707f {
+        VADD_VI "vadd.vi" 0x0200_3057;
+        VRSUB_VI "vrsub.vi" 0x0e00_3057;
+        VAND_VI "vand.vi" 0x2600_3057;
+        VOR_VI "vor.vi" 0x2a00_3057;
+        VXOR_VI "vxor.vi" 0x2e00_3057;
+        VSADDU_VI "vsaddu.vi" 0x8200_3057;
+        VSADD_VI "vsadd.vi" 0x8600_3057;
+        VMSEQ_VI "vmseq.vi" 0x6200_3057;
+        VMSNE_VI "vmsne.vi" 0x6600_3057;
+        VMSLEU_VI "vmsleu.vi" 0x7200_3057;
+        VMSLE_VI "vmsle.vi" 0x7600_3057;
+        VMSGTU_VI "vmsgtu.vi" 0x7a00_3057;
+        VMSGT_VI "vmsgt.vi" 0x7e00_3057;
+    }
+    V "v,w,z,M" 0xfc00_707f {
+        VRGATHER_VI "vrgather.vi" 0x3200_3057;
+        VSLIDEUP_VI "vslideup.vi" 0x3a00_3057;
+        VSLIDEDOWN_VI "vslidedown.vi" 0x3e00_3057;
+        VSLL_VI "vsll.vi" 0x9600_3057;
+        VSRL_VI "vsrl.vi" 0xa200_3057;
+        VSRA_VI "vsra.vi" 0xa600_3057;
+        VWSLL_VI "vwsll.vi" 0xd600_3057;
+        VNSRL_WI "vnsrl.wi" 0xb200_3057;
+        VNSRL_WX "vnsrl.wx" 0xb200_4057;
+        VNSRA_WI "vnsra.wi" 0xb600_3057;
+        VNCLIPU_WI "vnclipu.wi" 0xba00_3057;
+        VNCLIP_WI "vnclip.wi" 0xbe00_3057;
+    }
+    V "v,w,r,M" 0xf800_707f {
+        VROR_VI "vror.vi" 0x5200_3057;
+    }
+    V "v,w,x,N" 0xfe00_707f {
+        VMERGE_VVM "vmerge.vvm" 0x5c00_0057;
+    }
+    V "v,w,s,N" 0xfe00_707f {
+        VMERGE_VXM "vmerge.vxm" 0x5c00_4057;
+    }
+    V "v,w,y,N" 0xfe00_707f {
+        VMERGE_VIM "vmerge.vim" 0x5c00_3057;
+    }
+    V "v,x" 0xfff0_707f {
+        VMV_V_V "vmv.v.v" 0x5e00_0057;
+    }
+    V "v,s" 0xfff0_707f {
+        VMV_V_X "vmv.v.x" 0x5e00_4057;
+        VMV_S_X "vmv.s.x" 0x4200_6057;
+    }
+    V "v,y" 0xfff0_707f {
+        VMV_V_I "vmv.v.i" 0x5e00_3057;
+    }
+    V "v,w" 0xfe0f_f07f {
+        VMV1R_V "vmv1r.v" 0x9e00_3057;
+    }
+    V "v,w,x,M" 0xfc00_707f {
+        VDIVU_VV "vdivu.vv" 0x8200_2057;
+        VDIV_VV "vdiv.vv" 0x8600_2057;
+        VREMU_VV "vremu.vv" 0x8a00_2057;
+        VREM_VV "vrem.vv" 0x8e00_2057;
+        VMULHU_VV "vmulhu.vv" 0x9200_2057;
+        VMUL_VV "vmul.vv" 0x9600_2057;
+        VMULHSU_VV "vmulhsu.vv" 0x9a00_2057;
+        VMULH_VV "vmulh.vv" 0x9e00_2057;
+        VWADDU_VV "vwaddu.vv" 0xc200_2057;
+        VWADD_VV "vwadd.vv" 0xc600_2057;
+        VWSUBU_VV "vwsubu.vv" 0xca00_2057;
+        VWSUB_VV "vwsub.vv" 0xce00_2057;
+        VWMULU_VV "vwmulu.vv" 0xe200_2057;
+        VWMUL_VV "vwmul.vv" 0xee00_2057;
+        VWADDU_WV "vwaddu.wv" 0xd200_2057;
+        VWADD_WV "vwadd.wv" 0xd600_2057;
+        VREDSUM_VS "vredsum.vs" 0x0200_2057;
+        VREDAND_VS "vredand.vs" 0x0600_2057;
+        VREDOR_VS "vredor.vs" 0x0a00_2057;
+        VREDXOR_VS "vredxor.vs" 0x0e00_2057;
+        VREDMINU_VS "vredminu.vs" 0x1200_2057;
+        VREDMIN_VS "vredmin.vs" 0x1600_2057;
+        VREDMAXU_VS "vredmaxu.vs" 0x1a00_2057;
+        VREDMAX_VS "vredmax.vs" 0x1e00_2057;
+    }
+    V "v,w,s,M" 0xfc00_707f {
+        VMUL_VX "vmul.vx" 0x9600_6057;
+        VSLIDE1DOWN_VX "vslide1down.vx" 0x3e00_6057;
+        VSLIDE1UP_VX "vslide1up.vx" 0x3a00_6057;
+    }
+    V "v,x,w,M" 0xfc00_707f {
+        VMACC_VV "vmacc.vv" 0xb600_2057;
+        VNMSAC_VV "vnmsac.vv" 0xbe00_2057;
+        VWMACCU_VV "vwmaccu.vv" 0xf200_2057;
+        VWMACC_VV "vwmacc.vv" 0xf600_2057;
+    }
+    V "d,w" 0xfe0f_f07f {
+        VMV_X_S "vmv.x.s" 0x4200_2057;
+    }
+    V "d,w,M" 0xfc0f_f07f {
+        VCPOP_M "vcpop.m" 0x4208_2057;
+        VFIRST_M "vfirst.m" 0x4208_a057;
+    }
+    V "v,w,M" 0xfc0f_f07f {
+        VZEXT_VF8 "vzext.vf8" 0x4a01_2057;
+        VSEXT_VF8 "vsext.vf8" 0x4a01_a057;
+        VZEXT_VF4 "vzext.vf4" 0x4a02_2057;
+        VSEXT_VF4 "vsext.vf4" 0x4a02_a057;
+        VZEXT_VF2 "vzext.vf2" 0x4a03_2057;
+        VSEXT_VF2 "vsext.vf2" 0x4a03_a057;
+        VBREV8_V "vbrev8.v" 0x4a04_2057;
+        VREV8_V "vrev8.v" 0x4a04_a057;
+        VBREV_V "vbrev.v" 0x4a05_2057;
+        VCLZ_V "vclz.v" 0x4a06_2057;
+        VCTZ_V "vctz.v" 0x4a06_a057;
+        VCPOP_V "vcpop.v" 0x4a07_2057;
+    }
+    V "v,M" 0xfdff_f07f {
+        VID_V "vid.v" 0x5208_a057;
+    }
+    V "v,w,x" 0xfe00_707f {
+        VMANDN_MM "vmandn.mm" 0x6200_2057;
+        VMAND_MM "vmand.mm" 0x6600_2057;
+        VMOR_MM "vmor.mm" 0x6a00_2057;
+        VMXOR_MM "vmxor.mm" 0x6e00_2057;
+        VMNAND_MM "vmnand.mm" 0x7600_2057;
+    }
+    V "v,w,x,M" 0xfc00_707f {
+        VFADD_VV "vfadd.vv" 0x0200_1057;
+        VFSUB_VV "vfsub.vv" 0x0a00_1057;
+        VFSGNJ_VV "vfsgnj.vv" 0x2200_1057;
+        VFSGNJN_VV "vfsgnjn.vv" 0x2600_1057;
+        VFSGNJX_VV "vfsgnjx.vv" 0x2a00_1057;
+        VFDIV_VV "vfdiv.vv" 0x8200_1057;
+        VFMUL_VV "vfmul.vv" 0x9200_1057;
+        VMFEQ_VV "vmfeq.vv" 0x6200_1057;
+        VMFLE_VV "vmfle.vv" 0x6600_1057;
+        VMFLT_VV "vmflt.vv" 0x6e00_1057;
+        VMFNE_VV "vmfne.vv" 0x7200_1057;
+        VFREDUSUM_VS "vfredusum.vs" 0x0600_1057;
+        VFREDOSUM_VS "vfredosum.vs" 0x0e00_1057;
+    }
+    V "v,w,S,M" 0xfc00_707f {
+        VFADD_VF "vfadd.vf" 0x0200_5057;
+        VFSUB_VF "vfsub.vf" 0x0a00_5057;
+        VFSGNJ_VF "vfsgnj.vf" 0x2200_5057;
+        VFDIV_VF "vfdiv.vf" 0x8200_5057;
+        VFRDIV_VF "vfrdiv.vf" 0x8600_5057;
+        VFMUL_VF "vfmul.vf" 0x9200_5057;
+        VFRSUB_VF "vfrsub.vf" 0x9e00_5057;
+        VFSLIDE1DOWN_VF "vfslide1down.vf" 0x3e00_5057;
+        VMFEQ_VF "vmfeq.vf" 0x6200_5057;
+        VMFLE_VF "vmfle.vf" 0x6600_5057;
+        VMFLT_VF "vmflt.vf" 0x6e00_5057;
+        VMFNE_VF "vmfne.vf" 0x7200_5057;
+        VMFGT_VF "vmfgt.vf" 0x7600_5057;
+        VMFGE_VF "vmfge.vf" 0x7e00_5057;
+    }
+    V "v,x,w,M" 0xfc00_707f {
+        VFMACC_VV "vfmacc.vv" 0xb200_1057;
+        VFNMACC_VV "vfnmacc.vv" 0xb600_1057;
+        VFMSAC_VV "vfmsac.vv" 0xba00_1057;
+        VFNMSAC_VV "vfnmsac.vv" 0xbe00_1057;
+    }
+    V "v,S,w,M" 0xfc00_707f {
+        VFMACC_VF "vfmacc.vf" 0xb200_5057;
+        VFNMACC_VF "vfnmacc.vf" 0xb600_5057;
+        VFMSAC_VF "vfmsac.vf" 0xba00_5057;
+        VFNMSAC_VF "vfnmsac.vf" 0xbe00_5057;
+    }
+    V "v,S" 0xfff0_707f {
+        VFMV_V_F "vfmv.v.f" 0x5e00_5057;
+        VFMV_S_F "vfmv.s.f" 0x4200_5057;
+    }
+    V "v,w,S,N" 0xfe00_707f {
+        VFMERGE_VFM "vfmerge.vfm" 0x5c00_5057;
+    }
+    V "D,w" 0xfe0f_f07f {
+        VFMV_F_S "vfmv.f.s" 0x4200_1057;
+    }
+    V "v,w,M" 0xfc0f_f07f {
+        VFCVT_X_F_V "vfcvt.x.f.v" 0x4a00_9057;
+        VFCVT_F_XU_V "vfcvt.f.xu.v" 0x4a01_1057;
+        VFCVT_F_X_V "vfcvt.f.x.v" 0x4a01_9057;
+        VFCVT_RTZ_XU_F_V "vfcvt.rtz.xu.f.v" 0x4a03_1057;
+        VFCVT_RTZ_X_F_V "vfcvt.rtz.x.f.v" 0x4a03_9057;
+        VFWCVT_F_XU_V "vfwcvt.f.xu.v" 0x4a05_1057;
+        VFWCVT_F_X_V "vfwcvt.f.x.v" 0x4a05_9057;
+        VFWCVT_F_F_V "vfwcvt.f.f.v" 0x4a06_1057;
+        VFWCVT_RTZ_XU_F_V "vfwcvt.rtz.xu.f.v" 0x4a07_1057;
+        VFWCVT_RTZ_X_F_V "vfwcvt.rtz.x.f.v" 0x4a07_9057;
+        VFNCVT_F_XU_W "vfncvt.f.xu.w" 0x4a09_1057;
+        VFNCVT_F_X_W "vfncvt.f.x.w" 0x4a09_9057;
+        VFNCVT_F_F_W "vfncvt.f.f.w" 0x4a0a_1057;
+        VFNCVT_RTZ_XU_F_W "vfncvt.rtz.xu.f.w" 0x4a0b_1057;
+        VFNCVT_RTZ_X_F_W "vfncvt.rtz.x.f.w" 0x4a0b_9057;
+        VFSQRT_V "vfsqrt.v" 0x4e00_1057;
+    }
+    V "v,b,M" 0xfdf0_707f {
+        VLE8_V "vle8.v" 0x0200_0007;
+        VLE16_V "vle16.v" 0x0200_5007;
+        VLE32_V "vle32.v" 0x0200_6007;
+        VLE64_V "vle64.v" 0x0200_7007;
+        VSE8_V "vse8.v" 0x0200_0027;
+        VSE16_V "vse16.v" 0x0200_5027;
+        VSE32_V "vse32.v" 0x0200_6027;
+        VSE64_V "vse64.v" 0x0200_7027;
+    }
+    V "v,b,t,M" 0xfc00_707f {
+        VLSE8_V "vlse8.v" 0x0a00_0007;
+        VLSE16_V "vlse16.v" 0x0a00_5007;
+        VLSE32_V "vlse32.v" 0x0a00_6007;
+        VLSE64_V "vlse64.v" 0x0a00_7007;
+    }
+    V "d,z,k" 0xc000_707f {
+        VSETIVLI "vsetivli" 0xc000_7057;
+    }
 }
 
 pub const NEAREST: u32 = 0;
@@ -313,3 +585,19 @@ impl Branch {
 pub const FENCE_RW_RW: Fence = Fence(0x0330_000f);
 pub const FENCE_R_RW: Fence = Fence(0x0230_000f);
 pub const FENCE_RW_W: Fence = Fence(0x0310_000f);
+
+pub const VARIES: u32 = 1 << 25;
+impl V {
+    pub const fn masked(self) -> V {
+        V(self.0 & !VARIES)
+    }
+}
+
+pub const TAIL_KEPT: u8 = 0;
+pub const TAIL_FREE: u8 = 0xc0;
+pub const HALF: u8 = 7;
+pub const QUARTER: u8 = 6;
+pub const EIGHTH: u8 = 5;
+pub const fn lanes_of(size_log2: u32) -> u8 {
+    (size_log2 << 3) as u8 | TAIL_FREE
+}

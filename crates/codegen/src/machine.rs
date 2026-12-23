@@ -1,8 +1,9 @@
+use crate::Ctx;
 use crate::emit::Assembler;
 use crate::frame::Frame;
 use crate::mir::{CLASSES, Class, MFunc, MInst, Remat};
 use dream_cpu::{Cost, Cpu};
-use dream_ir::{Conv, Function, Inst, Param, Type};
+use dream_ir::{Conv, Function, Inst, Module, Param, Type};
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::fmt::Debug;
@@ -12,7 +13,8 @@ use std::thread::LocalKey;
 pub struct Reg(pub u8);
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug, Hash)]
-pub struct RegSet(pub u64);
+pub struct RegSet(pub Bits);
+pub type Bits = u128;
 impl RegSet {
     pub const fn of<const N: usize>(rs: [Reg; N]) -> RegSet {
         let mut b = 0;
@@ -49,7 +51,7 @@ impl RegSet {
         std::iter::from_fn(move || {
             let r = Reg(left.trailing_zeros() as u8);
             left &= left.wrapping_sub(1);
-            (r.0 < 64).then_some(r)
+            (r.0 < Bits::BITS as u8).then_some(r)
         })
     }
 }
@@ -134,7 +136,6 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     const WIDE_PRESSURE: [u32; CLASSES] = Self::PRESSURE;
     const RETURN_ADDRESS: u32;
     const EXCHANGES_VECTORS: bool;
-    const VECTORS: bool = true;
     const LOADS_SIGNED: bool = false;
     const CHAIN_STACK: u32 = Conv::CHAIN_STACK;
     const MASKS: bool;
@@ -150,7 +151,23 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     fn registers(c: Class) -> RegSet {
         [Self::GPRS, Self::VECS, Self::MASK_REGS][c as usize]
     }
-    fn wide(_: &Function, _: &Cpu) -> bool {
+    fn told(r: RegSet) -> u64 {
+        r.0 as u64
+    }
+    fn heard(bits: u64) -> RegSet {
+        RegSet(bits as Bits)
+    }
+    const VECTORS_APART: bool = false;
+    fn class_of(ty: Type) -> Class {
+        if ty.is_gpr() {
+            Class::Gpr
+        } else if Self::VECTORS_APART && ty.is_vector() {
+            Class::Mask
+        } else {
+            Class::Vec
+        }
+    }
+    fn wide(_: &Module, _: &Function, _: &Ctx) -> bool {
         false
     }
     fn moves_whole_lines(_: &Cpu) -> bool {
@@ -159,7 +176,7 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     fn reaches_high_registers(_: &MInst<Self>) -> bool {
         true
     }
-    fn expand(f: &Function, cpu: &Cpu) -> Option<Function>;
+    fn expand(f: &Function, cpu: &Cpu, wide: bool) -> Option<Function>;
     fn needs_expansion(f: &Function, cpu: &Cpu, wide: bool, cold: bool, op: &Inst) -> bool;
     fn share(f: &mut MFunc<Self>);
     fn worth_keeping(r: Remat) -> bool;

@@ -58,7 +58,7 @@ pub fn share<M: Machine<Vop = Code>>(f: &mut MFunc<M>) {
             if place.0 == b as u32 {
                 let j = &f.insts[place.1 as usize];
                 let before = f.opnds(j);
-                let equal = j.vop == i.vop && j.disp == i.disp && j.imm == i.imm && before.len() == ops.len() && before[1..].iter().zip(&ops[1..]).all(|(x, y)| x.v == y.v);
+                let equal = j.vop == i.vop && j.disp == i.disp && j.imm == i.imm && j.sub == i.sub && before.len() == ops.len() && before[1..].iter().zip(&ops[1..]).all(|(x, y)| x.v == y.v);
                 if equal && f.vregs[before[0].v].bytes == f.vregs[ops[0].v].bytes {
                     same.push((ops[0].v, before[0].v));
                     gone.push(k);

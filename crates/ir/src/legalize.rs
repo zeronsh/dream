@@ -29,6 +29,9 @@ impl Function {
         }
         vectors && self.insts.iter().any(|n| matches!(n.op, Inst::MaskLoad(..) | Inst::MaskStore(..)))
     }
+    pub fn has_wider(&self, part: u32) -> bool {
+        self.values.iter().any(|v| v.ty.bytes() > part)
+    }
     pub fn halved(&self, split: bool, masked: &dyn Fn(Type) -> bool) -> Function {
         self.halved_to(LARGEST, split, masked)
     }

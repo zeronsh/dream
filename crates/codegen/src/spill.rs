@@ -1,6 +1,7 @@
 use crate::flow::Flow;
 use crate::homes::Homes;
 use crate::live::{CALL, LOOP_EXIT, Live, NEVER};
+use crate::machine::Bits;
 use crate::mir::*;
 
 pub const MEM: u32 = u32::MAX;
@@ -105,7 +106,7 @@ pub struct Pressure {
     across: Vec<Option<u32>>,
 }
 
-fn class_mask<M: Machine>(c: usize) -> u64 {
+fn class_mask<M: Machine>(c: usize) -> Bits {
     M::registers(Class::ALL[c]).0
 }
 
@@ -637,11 +638,11 @@ impl<M: Machine> Spiller<'_, M> {
         let base = ins.ops as usize;
         let ops = f.opnds(ins);
         let nd = ins.ndefs as usize;
-        let mut fixed_early = 0u64;
+        let mut fixed_early: Bits = 0;
         let clobbers = f.clobbers(ins);
         let halves_lost = clobbers.inter(M::HALF_SAVED);
         let mut fixed_late = clobbers.minus(M::HALF_SAVED).0;
-        let mut passing = 0u64;
+        let mut passing: Bits = 0;
         let mut early = [0u32; CLASSES];
         let mut late = [0u32; CLASSES];
         for o in &ops[..nd] {

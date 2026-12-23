@@ -29,6 +29,15 @@ fn random(form: &Form, r: &mut Rng) -> u32 {
         if form.args.ends_with('u') && w >> 12 == 0 {
             continue;
         }
+        if form.args.ends_with(['M', 'N']) && w >> 25 & 1 == 0 && w >> 7 & 31 == 0 {
+            continue;
+        }
+        if form.args.ends_with('k') {
+            w &= !(1 << 25 | 3 << 28);
+            if w >> 20 & 7 == 4 {
+                continue;
+            }
+        }
         if std::ptr::eq(find(w).unwrap(), form) {
             return w;
         }

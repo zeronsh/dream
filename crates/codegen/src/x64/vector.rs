@@ -1,4 +1,4 @@
-use crate::expand::splat_bits;
+use crate::expand::{b1_op, splat_bits};
 use crate::isel::*;
 use crate::mir::*;
 use super::{MInst, Op, X64};
@@ -28,16 +28,6 @@ fn float_op(o: BinOp, ty: Type) -> Vop {
         BinOp::FMax => [vop::VMAXPS, vop::VMAXPD, vop::VMAXSS, vop::VMAXSD][k],
         _ => unreachable!(),
     }
-}
-pub fn b1_op(o: BinOp) -> Option<BinOp> {
-    use BinOp::*;
-    Some(match o {
-        Add | Sub | Xor => Xor,
-        And | Mul | UMin | SMax => And,
-        Or | UMax | SMin | UAddSat | SAddSat => Or,
-        AndNot | USubSat | SSubSat => AndNot,
-        _ => return None,
-    })
 }
 fn int_op(o: BinOp, sb: u32) -> Option<Vop> {
     use BinOp::*;

@@ -1,14 +1,22 @@
 use super::Rv64;
 use super::memory::{INLINE_COPY, INLINE_EQUAL};
 use crate::expand::expand_ops;
+use dream_rv64::abi::VECTOR;
 use crate::walks::{Reach, walked};
 use dream_cpu::{Cpu, Feature};
 use dream_ir::*;
 
-pub fn expand(f: &Function, cpu: &Cpu) -> Option<Function> {
-    let scalar = f.has_vectors().then(|| f.without_vectors());
-    let expanded = expand_ops::<Rv64>(scalar.as_ref().unwrap_or(f), cpu, false);
-    let expanded = expanded.map(|f| if f.has_vectors() { f.without_vectors() } else { f }).or(scalar);
+pub fn expand(f: &Function, cpu: &Cpu, wide: bool) -> Option<Function> {
+    let fitting = |f: &Function| match wide {
+        true => f.has_wider(VECTOR).then(|| {
+            let halves = f.has_wider(2 * VECTOR).then(|| f.halved_to(2 * VECTOR, true, &|_| true));
+            halves.as_ref().unwrap_or(f).halved_to(VECTOR, true, &|_| true)
+        }),
+        false => f.has_vectors().then(|| f.without_vectors()),
+    };
+    let first = fitting(f);
+    let expanded = expand_ops::<Rv64>(first.as_ref().unwrap_or(f), cpu, wide);
+    let expanded = expanded.map(|f| fitting(&f).unwrap_or(f)).or(first);
     walked(expanded.as_ref().unwrap_or(f), Reach { scales: cpu.features.has(Feature::Zba), farthest: 2047 }).or(expanded)
 }
 
@@ -18,6 +26,6 @@ pub fn needed(f: &Function, cpu: &Cpu, op: &Inst) -> bool {
         Inst::MemCopy(_, _, n, _) | Inst::MemMove(_, _, n, _) | Inst::MemSet(_, _, n, _) => !known(n, INLINE_COPY),
         Inst::MemEq(_, _, n) => !known(n, INLINE_EQUAL),
         Inst::MemCmp(_, _, n) => !f.as_iconst(n).is_some_and(|k| matches!(k, 0 | 1) || matches!(k, 2 | 4 | 8) && cpu.features.has(Feature::Zbb)),
-        _ => false,
+        _ => super::vector::needed(f, op),
     }
 }

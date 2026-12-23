@@ -11,7 +11,16 @@ const STEP: i64 = 2032;
 impl Select<Rv64> for Isel<'_, Rv64> {
     const SPLITS: bool = true;
     fn inst(&mut self, i: InstId) {
-        self.instruction(i);
+        if self.wide { self.wide_inst(i) } else { self.instruction(i) }
+    }
+    fn mask_values(f: &Function) -> dream_base::BitSet {
+        super::vector::mask_values(f)
+    }
+    fn mask_params(&mut self, b: Block) {
+        self.masks_of_params(b);
+    }
+    fn mask_of(&mut self, v: Value) -> VReg {
+        self.mask(v)
     }
     fn jump_on(&mut self, v: Value, _: bool) -> Jump {
         let c = self.cond(v);
@@ -58,7 +67,12 @@ impl Select<Rv64> for Isel<'_, Rv64> {
     }
     fn store_out(&mut self, v: VReg, at: u32, _: Option<Type>) {
         let am = Am { sym: MSym::Out, disp: at as i32, ..Am::NONE };
-        self.store_as(if self.out.class(v) == Class::Gpr { SD } else { FSD }, v, am, MInst::WRITES | MInst::EFFECT);
+        let form = match self.out.class(v) {
+            Class::Gpr => SD,
+            Class::Vec => FSD,
+            Class::Mask => return self.store_vector(v, super::lanes::shape(Type::I64.vec(2)), am),
+        };
+        self.store_as(form, v, am, MInst::WRITES | MInst::EFFECT);
     }
     fn callee(&mut self, v: Value, _: bool) -> Src {
         Src::R(self.reg(v))
@@ -130,6 +144,14 @@ impl Isel<'_, Rv64> {
         if ty.is_gpr() { self.gpr() } else { self.vec(ty.bytes() as u8) }
     }
     pub fn store(&mut self, v: Value, p: Value, off: i32, m: dream_ir::Mem) {
+        if let Some(Inst::Cast(CastOp::Bitcast, _, x)) = self.def(v)
+            && self.ty(x).is_vector()
+            && self.takes(v).is_some()
+        {
+            let x = (self.reg(x), super::lanes::shape(self.ty(x)));
+            let am = self.amode(p, off, 1).within(m);
+            return self.store_vector(x.0, x.1, am);
+        }
         let (form, x) = self.stored(v);
         let am = self.amode(p, off, 1).within(m);
         self.store_as(form, x, am, MInst::WRITES);
@@ -158,6 +180,7 @@ impl Isel<'_, Rv64> {
         }
         if let Some(Inst::Cast(CastOp::Bitcast, _, x)) = self.takes(v)
             && !self.ty(x).is_gpr()
+            && !self.ty(x).is_vector()
         {
             return (store_form(true, ty.bytes()), self.reg(x));
         }

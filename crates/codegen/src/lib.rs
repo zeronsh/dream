@@ -41,10 +41,11 @@ pub struct Ctx<'a> {
     pub small: bool,
     pub withheld_registers: u32,
     pub target: Target,
+    pub scalar_calls: bool,
 }
 impl Default for Ctx<'_> {
     fn default() -> Self {
-        Ctx { clobbers: &|_| None, check: cfg!(debug_assertions), cpu: Cpu::baseline(), small: false, withheld_registers: 0, target: Target::X64_LINUX }
+        Ctx { clobbers: &|_| None, check: cfg!(debug_assertions), cpu: Cpu::baseline(), small: false, withheld_registers: 0, target: Target::X64_LINUX, scalar_calls: false }
     }
 }
 
@@ -52,7 +53,7 @@ const SHRINK_LIMIT: u32 = 6;
 
 impl<'a> Ctx<'a> {
     fn of(&self, f: &Function) -> Ctx<'a> {
-        Ctx { cpu: if f.attrs.newer { self.cpu.newer() } else { self.cpu }, ..*self }
+        Ctx { cpu: if f.attrs.newer { self.cpu.newer() } else { self.cpu }, scalar_calls: self.scalar_calls || !self.cpu.has_vectors(), ..*self }
     }
     pub fn native() -> Self {
         Ctx::for_target(Target::host())
@@ -65,17 +66,18 @@ impl<'a> Ctx<'a> {
 pub fn vectors_of(arch: Arch) -> u64 {
     match arch {
         Arch::A64 => dream_a64::abi::VECTORS.0,
-        Arch::Rv64 => dream_rv64::abi::FLOATS.0,
+        Arch::Rv64 => dream_rv64::abi::FLOATS.0 | rv64::SOME_VECTORS,
         _ => dream_x64::RegSet::VECTORS.0 | dream_x64::RegSet::MASKS.0,
     }
 }
 
 pub fn expand(f: &Function, cx: &Ctx) -> Option<Function> {
-    let cpu = cx.of(f).cpu;
+    let cx = &cx.of(f);
+    let cpu = cx.cpu;
     match cx.target.arch {
-        Arch::X64 => x64::X64::expand(f, cpu),
-        Arch::A64 => a64::A64::expand(f, cpu),
-        Arch::Rv64 => rv64::Rv64::expand(f, cpu),
+        Arch::X64 => x64::X64::expand(f, cpu, false),
+        Arch::A64 => a64::A64::expand(f, cpu, false),
+        Arch::Rv64 => rv64::Rv64::expand(f, cpu, rv64::keeps_vectors(f, cx, false)),
         Arch::Wasm32 => None,
     }
 }
@@ -128,10 +130,10 @@ fn select<M: Machine>(m: &Module, f: &Function, cx: &Ctx) -> Selected<M>
 where
     for<'a> isel::Isel<'a, M>: isel::Select<M>,
 {
-    let wide = M::wide(f, cx.cpu);
+    let wide = M::wide(m, f, cx);
     let in_words = f.attrs.scalar.then(|| plain::in_words(f)).flatten();
     let f = in_words.as_ref().unwrap_or(f);
-    let expanded = M::expand(f, cx.cpu);
+    let expanded = M::expand(f, cx.cpu, wide);
     let mut f = isel::select(m, expanded.as_ref().unwrap_or(f), wide, cx);
     M::share(&mut f);
     let fl = flow::Flow::compute(&mut f);

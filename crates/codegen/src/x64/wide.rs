@@ -1,3 +1,4 @@
+use crate::expand::b1_op;
 use crate::isel::*;
 use super::{MInst, Op, X64};
 use crate::x64::vector::*;

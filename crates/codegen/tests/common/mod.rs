@@ -39,11 +39,12 @@ pub fn compile_all(m: &Module, cpu: &Cpu, withheld_registers: u32) -> Vec<Option
 pub fn compile_mixed(m: &Module, cpu: &Cpu, withheld_registers: u32, debug: &dyn Fn(FuncId) -> bool) -> Vec<Option<Code>> {
     let mut done: Vec<Option<Code>> = vec![None; m.bodies.len()];
     let target = Target::host();
+    let scalar_calls = cfg!(target_arch = "riscv64") && m.bodies.ids().any(debug);
     let components = CallGraph::build(m).components();
     for &id in (0..components.len()).flat_map(|c| components.members(c)) {
         let clobbers = |f: FuncId| done.get(f.0 as usize).and_then(|c| c.as_ref()).map(|c| c.clobbers);
         let body = m.bodies[id].as_ref().unwrap();
-        let code = if debug(id) { dream_fast::compile_for(target, m, id, body) } else { compile(m, id, body, &Ctx { small: id.0 % 4 == 3, clobbers: &clobbers, check: true, cpu, withheld_registers, target }) };
+        let code = if debug(id) { dream_fast::compile_for(target, m, id, body) } else { compile(m, id, body, &Ctx { small: id.0 % 4 == 3, clobbers: &clobbers, check: true, cpu, withheld_registers, target, scalar_calls }) };
         done[id.0 as usize] = Some(code);
     }
     done

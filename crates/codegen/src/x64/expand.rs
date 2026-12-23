@@ -1,9 +1,8 @@
 use super::X64;
 use super::memory::{INLINE_COPY, INLINE_EQ};
 use super::timing::feature;
-use super::vector::b1_op;
 use super::wide::has_masks;
-use crate::expand::{expand_ops, splat_bits};
+use crate::expand::{b1_op, expand_ops, splat_bits};
 use dream_base::FxHashSet;
 use dream_cpu::{Cpu, Feature};
 use dream_ir::build::Builder;

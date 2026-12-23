@@ -66,6 +66,9 @@ pub trait Emit<M: Machine> {
     fn jump_from(&mut self, x: Reg, table: Reg);
     fn lay_table(&mut self, at: Label, targets: Vec<Label>);
     fn finish(&mut self) -> Code;
+    fn plan(&mut self, _: &Layout) {}
+    fn enter(&mut self, _: u32) {}
+    fn leave(&mut self, _: u32, _: &Node, _: &Layout) {}
 }
 
 pub fn emit<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, cpu: &Cpu, small: bool, asm: &mut M::Asm) -> Code
@@ -114,7 +117,7 @@ where
     c.callees.dedup();
     c.has_indirect_calls = e.indirect;
     c.asks_system = e.asks_system;
-    c.clobbers = if e.f.chained() { M::clobbered_by(dream_ir::Conv::Chain).0 } else { written.union(halves_lost).inter(M::CALLER_SAVED).0 };
+    c.clobbers = if e.f.chained() { M::told(M::clobbered_by(dream_ir::Conv::Chain)) } else { M::told(written.union(halves_lost).inter(M::CALLER_SAVED)) };
     c
 }
 
@@ -162,6 +165,7 @@ where
         *(if to_system { &mut self.asks_system } else { &mut self.indirect }) = true;
     }
     fn run(&mut self, lay: &Layout) {
+        self.plan(lay);
         let mut ends: Vec<(u32, Label)> = vec![];
         let mut unframed = false;
         for k in 0..lay.order.len() {
@@ -192,7 +196,8 @@ where
                 self.prologue();
                 self.framed = true;
             }
-            self.node(node, next, lay);
+            self.enter(n);
+            self.node(n, next, lay);
             for (_, end) in ends.extract_if(.., |x| x.0 == k as u32) {
                 self.asm.bind(end);
             }
@@ -235,8 +240,8 @@ where
         self.trap_labels[self.trap_of[place] as usize]
     }
 
-    fn node(&mut self, node: &Node, next: Option<u32>, lay: &Layout) {
-        let (f, a) = (self.f, self.a);
+    fn node(&mut self, n: u32, next: Option<u32>, lay: &Layout) {
+        let (f, a, node) = (self.f, self.a, &lay.nodes[n as usize]);
         if let Some(e) = node.enter {
             self.steps(a.edge(e), false);
         }
@@ -271,10 +276,11 @@ where
         if let Some(e) = node.leave {
             self.steps(a.edge(e), false);
         }
+        self.leave(n, node, lay);
         let last = || &f.insts[f.blocks[node.block.unwrap()].insts.end as usize - 1];
         match node.term {
             Terminal::None => {}
-            Terminal::Jump(t) if next != Some(t) && self.only_returns(&lay.nodes[t as usize]) => self.node(&lay.nodes[t as usize], None, lay),
+            Terminal::Jump(t) if next != Some(t) && self.only_returns(&lay.nodes[t as usize]) => self.node(t, None, lay),
             Terminal::Jump(t) => {
                 self.tails.push(Tail { target: t, end: self.asm.here(), jumps: next != Some(t), rare: self.small || node.freq <= RARE });
                 self.jump(t, next);

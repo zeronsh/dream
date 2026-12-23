@@ -13,6 +13,7 @@ pub fn decode(w: u32, at: u64) -> Option<String> {
     let form = find(w)?;
     let x = |at: u32| format!("x{}", w >> at & 31);
     let f = |at: u32| format!("f{}", w >> at & 31);
+    let v = |at: u32| format!("v{}", w >> at & 31);
     let to = |d: i32| format!("{:#x}", at.wrapping_add(d as i64 as u64));
     let mut name = form.name.to_owned();
     if w & 0x7f == 0x2f {
@@ -41,11 +42,25 @@ pub fn decode(w: u32, at: u64) -> Option<String> {
             b'm' if w >> 12 & 7 == 7 => continue,
             b'm' => ROUNDINGS[(w >> 12 & 7) as usize].into(),
             b'f' => format!("{}, {}", ordering(w >> 24), ordering(w >> 20)),
+            b'v' => v(7),
+            b'w' => v(20),
+            b'x' => v(15),
+            b'y' => ((w >> 15 << 27) as i32 >> 27).to_string(),
+            b'z' => (w >> 15 & 31).to_string(),
+            b'r' => (w >> 15 & 31 | w >> 21 & 32).to_string(),
+            b'M' if w >> 25 & 1 != 0 => continue,
+            b'M' => "v0.t".into(),
+            b'N' => "v0".into(),
+            b'k' => shape(w >> 20 & 0x3ff),
             b'c' => CONTROLS.iter().find(|c| c.0 == w >> 20).map_or_else(|| (w >> 20).to_string(), |c| c.1.into()),
             c => unreachable!("no operand is written {}", c as char),
         });
     }
     Some(if args.is_empty() { name } else { format!("{name} {}", args.join(", ")) })
+}
+fn shape(kind: u32) -> String {
+    let parts = ["m1", "m2", "m4", "m8", "", "mf8", "mf4", "mf2"][(kind & 7) as usize];
+    format!("e{}, {parts}, {}, {}", 8 << (kind >> 3 & 7), if kind & 64 != 0 { "ta" } else { "tu" }, if kind & 128 != 0 { "ma" } else { "mu" })
 }
 fn ordering(bits: u32) -> String {
     ['w', 'r', 'o', 'i'].iter().enumerate().rev().filter(|(k, _)| bits >> k & 1 != 0).map(|(_, c)| c).collect()

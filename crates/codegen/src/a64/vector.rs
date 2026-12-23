@@ -3,6 +3,7 @@ use super::bytes::third;
 use super::compare::is_signed;
 use super::masks::leaves;
 use super::{*, MInst};
+use crate::expand::b1_op;
 use crate::mir::*;
 use dream_a64::Encode;
 use dream_a64::op::*;
@@ -20,16 +21,6 @@ pub fn arr(ty: Type) -> Arr {
 }
 fn bytes_of(arr: Arr) -> Arr {
     Arr::new(0, arr.q() != 0)
-}
-pub fn b1_op(o: BinOp) -> Option<BinOp> {
-    use BinOp::*;
-    Some(match o {
-        Add | Sub | Xor => Xor,
-        And | Mul | UMin | SMax => And,
-        Or | UMax | SMin | UAddSat | SAddSat => Or,
-        AndNot | USubSat | SSubSat => AndNot,
-        _ => return None,
-    })
 }
 fn same(o: BinOp, size: u32) -> Option<(Kind, Vec3)> {
     let wide = size == 3;

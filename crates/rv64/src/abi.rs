@@ -12,8 +12,14 @@ impl Reg {
     pub const fn f(n: u8) -> Reg {
         Reg(32 + n)
     }
+    pub const fn v(n: u8) -> Reg {
+        Reg(64 + n)
+    }
     pub const fn is_float(self) -> bool {
-        self.0 >= 32
+        self.0 >> 5 == 1
+    }
+    pub const fn is_vector(self) -> bool {
+        self.0 >= 64
     }
     pub const fn enc(self) -> u32 {
         self.0 as u32 & 31
@@ -21,7 +27,7 @@ impl Reg {
 }
 impl std::fmt::Debug for Reg {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}{}", if self.is_float() { 'f' } else { 'x' }, self.enc())
+        write!(f, "{}{}", ['x', 'f', 'v'][self.0 as usize / 32], self.enc())
     }
 }
 
@@ -57,6 +63,15 @@ const fn floats<const N: usize>(numbers: [u8; N]) -> [Reg; N] {
     }
     out
 }
+const fn vectors() -> [Reg; 16] {
+    let mut out = [Reg(0); 16];
+    let mut i = 0;
+    while i < 16 {
+        out[i] = Reg::v(8 + i as u8);
+        i += 1;
+    }
+    out
+}
 
 pub const FAILED: Reg = Reg::A5;
 pub const INT_ARGS: [Reg; 8] = [Reg::A0, Reg::A1, Reg::A2, Reg::A3, Reg::A4, Reg::A6, Reg::A7, Reg::A5];
@@ -65,6 +80,8 @@ pub const C_INT_ARGS: [Reg; 8] = [Reg::A0, Reg::A1, Reg::A2, Reg::A3, Reg::A4, R
 pub const CHAIN_STACK: u32 = (Conv::CHAIN_STACK + 32 * Conv::CHAIN_VECTORS as u32 + 8).next_multiple_of(16);
 pub const CHAIN_INT_ARGS: [Reg; Conv::CHAIN_WORDS] = [Reg::S1, Reg::S2, Reg::S3, Reg::S4, Reg::S5, Reg::S6, Reg::S7, Reg::S8, Reg::A0, Reg::A1, Reg::A2];
 pub const FLOAT_ARGS: [Reg; 16] = floats([10, 11, 12, 13, 14, 15, 16, 17, 0, 1, 2, 3, 4, 5, 6, 7]);
+pub const VECTOR: u32 = 16;
+pub const VECTOR_ARGS: [Reg; 16] = vectors();
 pub const CTX: Reg = Reg::S10;
 pub const THREAD: Reg = Reg::S11;
 pub const FRAME: Reg = Reg::S0;
@@ -98,6 +115,7 @@ pub enum Place {
 pub struct Assigner {
     ints: usize,
     floats: usize,
+    vectors: usize,
     pub stack: u32,
     conv: Conv,
 }
@@ -108,12 +126,25 @@ impl Assigner {
     }
     #[inline]
     fn next(&mut self, ty: Type, ints: &[Reg]) -> Place {
+        if ty.is_vector() {
+            return self.vector(ty.bytes());
+        }
         let (pool, n): (&[Reg], _) = if ty.is_gpr() { (ints, &mut self.ints) } else { (&FLOAT_ARGS, &mut self.floats) };
         if *n < pool.len() {
             *n += 1;
             return Place::Reg(pool[*n - 1]);
         }
         self.on_stack()
+    }
+    #[cold]
+    fn vector(&mut self, bytes: u32) -> Place {
+        debug_assert!(bytes <= VECTOR, "a vector of {bytes} bytes was not split");
+        if self.vectors < VECTOR_ARGS.len() {
+            self.vectors += 1;
+            return Place::Reg(VECTOR_ARGS[self.vectors - 1]);
+        }
+        self.stack = self.stack.next_multiple_of(VECTOR) + VECTOR;
+        Place::Stack(self.stack - VECTOR)
     }
     fn on_stack(&mut self) -> Place {
         self.stack += 8;

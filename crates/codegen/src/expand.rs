@@ -151,6 +151,16 @@ pub fn splat_bits(f: &Function, v: Value) -> Option<u64> {
         _ => None,
     }
 }
+pub fn b1_op(o: BinOp) -> Option<BinOp> {
+    use BinOp::*;
+    Some(match o {
+        Add | Sub | Xor => Xor,
+        And | Mul | UMin | SMax => And,
+        Or | UMax | SMin | UAddSat | SAddSat => Or,
+        AndNot | USubSat | SSubSat => AndNot,
+        _ => return None,
+    })
+}
 struct Expander<'a, M> {
     b: Builder<'a>,
     cpu: &'a Cpu,

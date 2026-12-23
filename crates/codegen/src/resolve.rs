@@ -1,5 +1,6 @@
 use crate::color::Coloring;
 use crate::live::Live;
+use crate::machine::Bits;
 use crate::mir::*;
 use crate::spill::{MEM, Plan, StoreAt};
 use std::cmp::Reverse;
@@ -36,7 +37,7 @@ struct EdgeMoves {
     wanted: Vec<Step>,
 }
 impl EdgeMoves {
-    fn needs(&self, moved: &[Step]) -> u64 {
+    fn needs(&self, moved: &[Step]) -> Bits {
         let place = |s: &Step| if moved.iter().any(|m| m.dst == s.dst) { s.dst } else { s.src };
         let places = self.wanted.iter().map(place).chain(self.steps.iter().map(|s| s.src));
         places.fold(0, |m, l| if let Loc::Reg(r) = l { m | 1 << r.0 } else { m })
@@ -362,7 +363,7 @@ impl<M: Machine> Resolver<'_, M> {
         EdgeMoves { succ: k, steps: self.out.steps.split_off(from), wanted: group }
     }
 
-    fn restored(&self, r: Loc, steps: &[Step], other: &EdgeMoves, needed: u64) -> Option<Step> {
+    fn restored(&self, r: Loc, steps: &[Step], other: &EdgeMoves, needed: Bits) -> Option<Step> {
         let bytes = other.wanted.iter().chain(&other.steps).filter(|s| s.src == r || s.dst == r).map(|s| s.bytes).max()?;
         let lost = steps.iter().position(|s| s.dst == r)?;
         let kept = steps[..lost].iter().find(|s| s.src == r && s.bytes >= bytes)?;
@@ -378,7 +379,7 @@ impl<M: Machine> Resolver<'_, M> {
         if f.insts[branch as usize].op != M::Op::JCC {
             return;
         }
-        let read = f.insts[branch as usize].range().fold(0u64, |m, j| if let Loc::Reg(r) = self.out.loc[j] { m | 1 << r.0 } else { m });
+        let read = f.insts[branch as usize].range().fold(0 as Bits, |m, j| if let Loc::Reg(r) = self.out.loc[j] { m | 1 << r.0 } else { m });
         let reads = |l: Loc| matches!(l, Loc::Reg(r) if read >> r.0 & 1 != 0);
         let mut moved = vec![];
         while let (Some(a), Some(b)) = (edges[0].steps.first(), edges[1].steps.first()) {
@@ -392,7 +393,7 @@ impl<M: Machine> Resolver<'_, M> {
         if !moved.iter().any(|s: &Step| s.swap) {
             let likely = if f.succs.raw[edges[0].succ].prob >= f.succs.raw[edges[1].succ].prob { 0 } else { 1 };
             let needed_elsewhere = edges[1 - likely].needs(&moved);
-            let taken = |l: Loc, by: u64| matches!(l, Loc::Reg(r) if by >> r.0 & 1 != 0);
+            let taken = |l: Loc, by: Bits| matches!(l, Loc::Reg(r) if by >> r.0 & 1 != 0);
             let steps = &edges[likely].steps;
             let calm = |x: MBlock| self.c.quiet.as_ref().is_some_and(|q| q[x.0 as usize]);
             let saved = |l: Loc| matches!(l, Loc::Reg(r) if self.f.kept().has(r));
@@ -412,7 +413,7 @@ impl<M: Machine> Resolver<'_, M> {
         let first = d.insts.start;
         if branch > first && self.out.before.binary_search_by_key(&branch, |b| b.0).is_err() {
             let test = &f.insts[branch as usize - 1];
-            let touched = test.range().fold(0u64, |m, j| if let Loc::Reg(r) = self.out.loc[j] { m | 1 << r.0 } else { m });
+            let touched = test.range().fold(0 as Bits, |m, j| if let Loc::Reg(r) = self.out.loc[j] { m | 1 << r.0 } else { m });
             let clash = moved.iter().any(|s| matches!(s.dst, Loc::Reg(r) if touched >> r.0 & 1 != 0) || s.swap);
             if test.ndefs == 0 && M::only_compares(test) && !clash {
                 at = branch - 1;
@@ -421,7 +422,7 @@ impl<M: Machine> Resolver<'_, M> {
         out.push((at, moved));
     }
 
-    fn sequence(&mut self, mut m: Vec<Step>, busy: u64) {
+    fn sequence(&mut self, mut m: Vec<Step>, busy: Bits) {
         let touched = m.iter().flat_map(|s| [s.dst, s.src]).fold(0, |s, l| if let Loc::Reg(r) = l { s | 1 << r.0 } else { s });
         let unused = self.p.avail.0 & !busy & !touched;
         m.retain(|s| s.dst != s.src);

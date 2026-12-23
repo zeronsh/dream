@@ -3,7 +3,7 @@ use crate::mir::Operation;
 use dream_cpu::{Cost, Cpu, Feature, Features, Kind, Width};
 use dream_rv64::op::*;
 
-pub const USED: Features = Features::of(&[Feature::Zba, Feature::Zbb, Feature::Zbs, Feature::Zfa, Feature::Zicond, Feature::Zcb]);
+pub const USED: Features = Features::of(&[Feature::Zba, Feature::Zbb, Feature::Zbs, Feature::Zfa, Feature::Zicond, Feature::Zcb, Feature::Rvv, Feature::Zvbb]);
 const SERIAL: u32 = 24;
 
 fn kind_of(w: u32) -> Kind {
@@ -61,10 +61,70 @@ fn kind_of(w: u32) -> Kind {
     }
 }
 
+fn vector_kind(w: u32, sub: u8) -> Kind {
+    let long = sub >> 3 & 3 == 3;
+    let (six, three) = (w >> 26, w >> 12 & 7);
+    if matches!(three, 1 | 5) {
+        return match six {
+            0x18..=0x1f => Kind::FCmp,
+            0x20 | 0x21 => if long { Kind::FDiv64 } else { Kind::FDiv32 },
+            0x24 => Kind::FMul,
+            0x28..=0x2f => Kind::Fma,
+            0x13 => if long { Kind::FSqrt64 } else { Kind::FSqrt32 },
+            0x12 => match w >> 15 & 31 {
+                12 => Kind::FConvertWiden,
+                20 => Kind::FConvertNarrow,
+                k if k & 6 == 2 => Kind::IntToFloat,
+                _ => Kind::FloatToInt,
+            },
+            0x10 if three == 1 => Kind::VToGpr,
+            0x08..=0x0a => Kind::FLogic,
+            0x10 | 0x17 => Kind::VBroadcast,
+            0x0e | 0x0f => Kind::VShuffle,
+            _ => Kind::FAdd,
+        };
+    }
+    if matches!(three, 2 | 6) {
+        return match six {
+            0x20..=0x23 => if long { Kind::FDiv64 } else { Kind::FDiv32 },
+            0x24..=0x27 | 0x29 | 0x2b | 0x2d | 0x2f => if long { Kind::VMul64 } else { Kind::VMul32 },
+            0x30..=0x37 => Kind::VAdd,
+            0x38..=0x3f => Kind::VMulWide,
+            0x10 if three == 2 && w >> 15 & 31 == 0 => Kind::VToGpr,
+            0x10 if three == 2 => Kind::VMoveMask,
+            0x10 => Kind::GprToV,
+            0x12 => match w >> 15 & 31 {
+                2..=7 => Kind::VExtend,
+                12 | 13 => Kind::VLzcnt,
+                14 => Kind::VPopcntB,
+                _ => Kind::VShufB,
+            },
+            0x18..=0x1f => Kind::VLogic,
+            0x0e | 0x0f => Kind::VShuffle,
+            _ => Kind::VAdd,
+        };
+    }
+    match six {
+        0x09..=0x0b => Kind::VLogic,
+        0x04..=0x07 => Kind::VMinMax,
+        0x0c => if three == 0 { Kind::VShufB } else { Kind::VShuffle },
+        0x0e | 0x0f => Kind::VShuffle,
+        0x14 | 0x15 => Kind::VShiftVar,
+        0x17 if w >> 25 & 1 != 0 => if three == 4 { Kind::VBroadcastGpr } else { Kind::VBroadcast },
+        0x17 => Kind::VBlendVar,
+        0x18..=0x1f => Kind::VCmpEq,
+        0x20..=0x23 => Kind::VAddSat,
+        0x25 | 0x28 | 0x29 | 0x35 => if three == 0 { Kind::VShiftVar } else { Kind::VShiftImm },
+        0x2c..=0x2f => Kind::VTrunc,
+        _ => Kind::VAdd,
+    }
+}
+
 fn kind(i: &MInst) -> Option<Kind> {
     Some(match i.op {
         Op::Copy => Kind::Move,
         Op::Plain => kind_of(i.vop.0),
+        Op::Vector => vector_kind(i.vop.0, i.sub),
         Op::Choose => Kind::Cmov,
         Op::Round => Kind::FRound,
         Op::Exclusive => Kind::Xchg,
@@ -74,16 +134,16 @@ fn kind(i: &MInst) -> Option<Kind> {
     })
 }
 pub fn is_vector_access(i: &MInst) -> bool {
-    matches!(i.op, Op::Load | Op::Store) && i.vop.0 >> 2 & 1 != 0
+    matches!(i.op, Op::VLoad | Op::VStore) || matches!(i.op, Op::Load | Op::Store) && i.vop.0 >> 2 & 1 != 0
 }
 pub fn cost(i: &MInst, cpu: &Cpu) -> Option<Cost> {
     kind(i).map(|k| cpu.cost(k, Width::B16))
 }
 pub fn load(i: &MInst, cpu: &Cpu) -> Option<(Cost, u32)> {
-    (i.op == Op::Load && i.ndefs > 0).then(|| cpu.load(is_vector_access(i).then_some(Width::B16)))
+    (matches!(i.op, Op::Load | Op::VLoad) && i.ndefs > 0).then(|| cpu.load(is_vector_access(i).then_some(Width::B16)))
 }
 pub fn store(i: &MInst, cpu: &Cpu) -> Option<Cost> {
-    (i.op == Op::Store).then(|| cpu.cost(if is_vector_access(i) { Kind::VStore } else { Kind::Store }, Width::B16))
+    matches!(i.op, Op::Store | Op::VStore).then(|| cpu.cost(if is_vector_access(i) { Kind::VStore } else { Kind::Store }, Width::B16))
 }
 pub fn latency(i: &MInst, cpu: &Cpu) -> u32 {
     let serial = i.op.is_call() || matches!(i.op, Op::Syscall | Op::SwitchStack);

@@ -166,10 +166,10 @@ impl Machine for A64 {
     type Notes = emit::Stored;
     const GPRS: RegSet = RegSet(0xffff_ffff);
     const VECS: RegSet = RegSet(0xffff_ffff << 32);
-    const CALLER_SAVED: RegSet = RegSet(abi::CALLER_SAVED.0 & !SCRATCH.0);
-    const CALLEE_SAVED: RegSet = RegSet(0xff << 19 | 1 << 28 | abi::CALLEE_SAVED_LOW_HALVES.0);
-    const HALF_SAVED: RegSet = RegSet(abi::CALLEE_SAVED_LOW_HALVES.0);
-    const CHAINED: RegSet = RegSet(abi::CHAINED.0);
+    const CALLER_SAVED: RegSet = RegSet(abi::CALLER_SAVED.0 as u128 & !SCRATCH.0);
+    const CALLEE_SAVED: RegSet = RegSet(0xff << 19 | 1 << 28 | abi::CALLEE_SAVED_LOW_HALVES.0 as u128);
+    const HALF_SAVED: RegSet = RegSet(abi::CALLEE_SAVED_LOW_HALVES.0 as u128);
+    const CHAINED: RegSet = RegSet(abi::CHAINED.0 as u128);
     const CALLEE_ORDER: &'static [Reg] = &numbered([19, 20, 21, 22, 23, 24, 25, 26]);
     const SAVE_ORDER: &'static [Reg] = &numbered([19, 20, 21, 22, 23, 24, 25, 26, 28, 40, 41, 42, 43, 44, 45, 46, 47]);
     const ORDER: &'static [u8] = &[
@@ -192,7 +192,7 @@ impl Machine for A64 {
     const FILLS: Option<i64> = Some(64);
     const COPIES: Option<i64> = Some(64);
     const SET_ON_ENTRY: RegSet = RegSet(1 << abi::THREAD.0);
-    fn expand(f: &Function, cpu: &Cpu) -> Option<Function> {
+    fn expand(f: &Function, cpu: &Cpu, _: bool) -> Option<Function> {
         expand::expand(f, cpu)
     }
     fn needs_expansion(f: &Function, _: &Cpu, _: bool, _: bool, op: &Inst) -> bool {
@@ -254,10 +254,10 @@ impl Machine for A64 {
         Assignment { places, stack: 0 }
     }
     fn clobbered_by(conv: Conv) -> RegSet {
-        RegSet(abi::clobbers(conv).0 & !SCRATCH.0)
+        RegSet(abi::clobbers(conv).0 as u128 & !SCRATCH.0)
     }
     fn also_saved(conv: Conv) -> RegSet {
-        RegSet((abi::is_entered_by_c(conv) as u64) << abi::THREAD.0)
+        RegSet((abi::is_entered_by_c(conv) as u128) << abi::THREAD.0)
     }
     fn of_machine(r: dream_asm::Reg) -> Reg {
         Reg(r.n + if r.file == dream_asm::File::Vector { 32 } else { 0 })

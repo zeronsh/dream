@@ -159,7 +159,7 @@ where
         kmap: if wide { vec![VReg::NONE; nv] } else { vec![] },
         masks: if wide { Isel::<M>::mask_values(f) } else { BitSet::new(0) },
         wide,
-        chunk: if wide { 64 } else { 32 },
+        chunk: if wide && M::MASKS { 64 } else { 32 },
         uses: vec![0; nv],
         local_use: vec![0; nv],
         foldable: BitSet::new(nv),
@@ -228,9 +228,6 @@ fn contiguous_order(cfg: &Cfg, loops: &Loops, n: usize) -> Vec<Block> {
     out
 }
 
-pub fn class_of(ty: Type) -> Class {
-    if ty.is_gpr() { Class::Gpr } else { Class::Vec }
-}
 pub fn near(offset: i32) -> bool {
     (-(1 << 20)..1 << 24).contains(&offset)
 }
@@ -518,6 +515,16 @@ where
         self.constant(Remat::Rodata { off, load }, n as u8)
     }
 
+    pub fn vector_rodata(&mut self, data: &[u8]) -> VReg {
+        if !M::VECTORS_APART {
+            return self.rodata(data);
+        }
+        let mut full = [0u8; 16];
+        full[..data.len()].copy_from_slice(data);
+        let off = self.out.rodata.add(&full);
+        self.constant(Remat::Rodata { off, load: ConstLoad::Mask }, 16)
+    }
+
     pub fn constant_bytes(&self, v: Value) -> Option<[u8; 8]> {
         match self.def(v)? {
             Inst::Iconst(Type::B1, c) => Some((c & 1).to_le_bytes()),
@@ -542,7 +549,7 @@ where
                 let data = &self.f.consts[c];
                 let step = self.part_bytes(ty) as usize;
                 if self.parts_of(ty) == 1 {
-                    self.rodata(data)
+                    self.vector_rodata(data)
                 } else {
                     let vs: Vec<VReg> = data.chunks(step).map(|d| self.rodata(d)).collect();
                     let first = self.out.vregs.next_id();
@@ -558,7 +565,7 @@ where
                 let bytes = self.part_bytes(ty) as usize;
                 let lane = &lane[..ty.scalar_bytes() as usize];
                 let data: Vec<u8> = lane.iter().copied().cycle().take(bytes.min(ty.bytes() as usize)).collect();
-                let r = self.rodata(&data);
+                let r = self.vector_rodata(&data);
                 if self.parts_of(ty) == 1 {
                     return Some(r);
                 }
@@ -586,7 +593,7 @@ where
                 let ty = self.ty(v);
                 let first = self.out.vregs.next_id();
                 for _ in 0..self.parts_of(ty) {
-                    self.out.vreg(class_of(ty), self.part_bytes(ty));
+                    self.out.vreg(M::class_of(ty), self.part_bytes(ty));
                 }
                 first
             }
@@ -610,7 +617,11 @@ where
         if ty.is_gpr() { 1 } else { ty.bytes().div_ceil(self.chunk).max(1) }
     }
     pub fn part_bytes(&self, ty: Type) -> u8 {
-        if ty.is_gpr() { 8 } else { ty.bytes().clamp(4, self.chunk) as u8 }
+        match M::class_of(ty) {
+            Class::Gpr => 8,
+            Class::Vec => ty.bytes().clamp(4, self.chunk) as u8,
+            Class::Mask => 16,
+        }
     }
     pub fn part_bytes_exact(&self, ty: Type) -> u32 {
         ty.bytes().min(self.chunk)
@@ -1057,7 +1068,7 @@ where
                                 v
                             }
                             None => {
-                                let v = s.out.vreg(class_of(ty), s.part_bytes(ty));
+                                let v = s.out.vreg(M::class_of(ty), s.part_bytes(ty));
                                 defs.push(Opnd::fixed(v, r));
                                 v
                             }
@@ -1159,7 +1170,7 @@ where
     fn callee_sig(&self, callee: Callee) -> Cow<'a, Sig> {
         let m = self.m;
         let sig = m.callee_sig(callee);
-        if !M::VECTORS && sig.has_vectors() { Cow::Owned(sig.without_vectors()) } else { Cow::Borrowed(sig) }
+        if self.cx.scalar_calls && sig.has_vectors() { Cow::Owned(sig.without_vectors()) } else { Cow::Borrowed(sig) }
     }
     fn call_uses(&mut self, callee: Callee, args: List<Value>) -> (Vec<Opnd>, MInst<M>, Option<Src>, Vec<(VReg, u32, Option<Type>)>, u32) {
         let f = self.f;
@@ -1176,7 +1187,7 @@ where
             }
         }
         let clobbers = match callee {
-            Callee::Func(id) => (self.cx.clobbers)(id).map_or(M::clobbered_by(sig.conv), RegSet),
+            Callee::Func(id) => (self.cx.clobbers)(id).map_or(M::clobbered_by(sig.conv), M::heard),
             Callee::Indirect(..) => M::clobbered_by(sig.conv),
         };
         self.out.calls.push(CallInfo { target: if let Callee::Func(id) = callee { Some(id) } else { None }, clobbers, asks_system: sig.conv == Conv::System, enters_c: !(sig.conv.is_own() || sig.conv == Conv::System) && sig.params.iter().all(|p| p.ty.bytes() <= 16), through_slot: matches!(callee, Callee::Func(id) if self.is_import(id)) });
@@ -1256,7 +1267,7 @@ where
                         self.out.vregs[v].bytes = self.out.vregs[v].bytes.max(self.part_bytes(ty));
                     }
                     None => {
-                        let v = self.out.vreg(class_of(ty), self.part_bytes(ty));
+                        let v = self.out.vreg(M::class_of(ty), self.part_bytes(ty));
                         defs.push(Opnd::fixed(v, r));
                     }
                 }
@@ -1325,7 +1336,7 @@ where
         for (k, v) in inputs.iter().zip(&f.vals[args]) {
             let mut x = self.reg(*v);
             if uses.iter().any(|u: &Opnd| u.v == x) {
-                let again = self.out.vreg(class_of(self.ty(*v)), self.part_bytes(self.ty(*v)));
+                let again = self.out.vreg(M::class_of(self.ty(*v)), self.part_bytes(self.ty(*v)));
                 self.copy(again, x);
                 x = again;
             }
@@ -1340,7 +1351,7 @@ where
         }
         for (n, k) in outputs.iter().enumerate() {
             let (o, v) = (&template.operands[*k], results[n]);
-            let x = if self.needed(v) { self.reg(v) } else { self.out.vreg(class_of(self.ty(v)), self.part_bytes(self.ty(v))) };
+            let x = if self.needed(v) { self.reg(v) } else { self.out.vreg(M::class_of(self.ty(v)), self.part_bytes(self.ty(v))) };
             let from = inputs.iter().position(|i| i == k);
             places[*k] = n as u8;
             defs.push(match (own(o.reg), from) {

@@ -1,7 +1,6 @@
 use super::A64;
 use super::memory::{INLINE_EQ, INLINE_MOVE};
-use super::vector::b1_op;
-use crate::expand::expand_ops;
+use crate::expand::{b1_op, expand_ops};
 use dream_a64::abi::PART;
 use dream_cpu::Cpu;
 use dream_ir::*;

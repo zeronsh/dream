@@ -10,11 +10,12 @@ pub mod timing;
 pub mod vector;
 pub mod wide;
 
+use crate::Ctx;
 use crate::frame::Frame;
 use crate::machine::{Assignment, Effects, Machine, Operation, Place, Reg, RegSet, places_are_registers};
 use crate::mir::CLASSES;
 use dream_cpu::{Cost, Cpu};
-use dream_ir::{Conv, Function, Inst, Param, Type};
+use dream_ir::{Conv, Function, Inst, Module, Param, Type};
 use dream_x64::abi::{self, Reg as R};
 use dream_x64::asm::{Asm, Vop, vop};
 use std::borrow::Cow;
@@ -164,12 +165,12 @@ impl Machine for X64 {
     type Asm = Asm;
     type Notes = ();
     const GPRS: RegSet = RegSet(0xffff);
-    const VECS: RegSet = RegSet(abi::RegSet::VECTORS.bits());
-    const HIGH_VECS: RegSet = RegSet(abi::RegSet::HIGH_VECTORS.bits());
-    const MASK_REGS: RegSet = RegSet(abi::RegSet::MASKS.bits());
+    const VECS: RegSet = RegSet(abi::RegSet::VECTORS.bits() as u128);
+    const HIGH_VECS: RegSet = RegSet(abi::RegSet::HIGH_VECTORS.bits() as u128);
+    const MASK_REGS: RegSet = RegSet(abi::RegSet::MASKS.bits() as u128);
     const MASK_TEMP: RegSet = RegSet::of(regs([MASK_TEMP]));
-    const CALLER_SAVED: RegSet = RegSet(abi::CALLER_SAVED.bits());
-    const CALLEE_SAVED: RegSet = RegSet(abi::CALLEE_SAVED.bits());
+    const CALLER_SAVED: RegSet = RegSet(abi::CALLER_SAVED.bits() as u128);
+    const CALLEE_SAVED: RegSet = RegSet(abi::CALLEE_SAVED.bits() as u128);
     const HALF_SAVED: RegSet = RegSet(0);
     const CHAINED: RegSet = Self::CALLEE_SAVED;
     const CALLEE_ORDER: &'static [Reg] = &regs([R::RBX, R::RBP, R::R14, R::R12, R::R13, R::R15]);
@@ -187,14 +188,14 @@ impl Machine for X64 {
     const FILLS: Option<i64> = Some(1 << 20);
     const COPIES: Option<i64> = None;
     const JUMPS_THROUGH_MEMORY: bool = true;
-    fn expand(f: &Function, cpu: &Cpu) -> Option<Function> {
+    fn expand(f: &Function, cpu: &Cpu, _: bool) -> Option<Function> {
         expand::expand(f, cpu)
     }
     fn needs_expansion(f: &Function, cpu: &Cpu, wide: bool, cold: bool, op: &Inst) -> bool {
         expand::needed(f, cpu, wide, cold, op)
     }
-    fn wide(f: &Function, cpu: &Cpu) -> bool {
-        f.has_wide_or_masked() && wide::has_masks(cpu)
+    fn wide(_: &Module, f: &Function, cx: &Ctx) -> bool {
+        f.has_wide_or_masked() && wide::has_masks(cx.cpu)
     }
     fn moves_whole_lines(cpu: &Cpu) -> bool {
         cpu.vector_bytes() == 64 && wide::has_masks(cpu)
@@ -249,10 +250,10 @@ impl Machine for X64 {
         Assignment { places, stack: 0 }
     }
     fn also_saved(conv: Conv) -> RegSet {
-        RegSet(abi::also_saved(conv).bits())
+        RegSet(abi::also_saved(conv).bits() as u128)
     }
     fn clobbered_by(conv: Conv) -> RegSet {
-        RegSet(abi::clobbers(conv).bits())
+        RegSet(abi::clobbers(conv).bits() as u128)
     }
     fn reads_flags(i: &MInst) -> bool {
         matches!(i.op, Op::TrapIf | Op::Setcc | Op::Cmov | Op::VCmov | Op::Jcc) || matches!(i.op, Op::Alu | Op::MAlu | Op::MAluImm) && matches!(i.sub, 2 | 3) || i.op == Op::Ret && i.sub == 3
@@ -285,7 +286,7 @@ impl Machine for X64 {
     fn clobbers(i: &MInst) -> RegSet {
         match i.op {
             Op::Syscall => RegSet::of(regs([R::RCX, R::R11])),
-            Op::Privileged => RegSet(dream_x64::abi::MACHINE_CLOBBERS.bits()).minus(RegSet::of(regs([R::RAX]))),
+            Op::Privileged => RegSet(dream_x64::abi::MACHINE_CLOBBERS.bits() as u128).minus(RegSet::of(regs([R::RAX]))),
             Op::SwitchStack => Self::CALLER_SAVED,
             _ => RegSet::default(),
         }
