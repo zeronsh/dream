@@ -16,6 +16,9 @@ pub const KINDS: usize = 8
 const MOST_STEPS: usize = 4_000_000
 const LARGEST_SHARED: usize = 65536
 const DEEPEST: usize = 256
+const BACK: u32 = 0x8000_0000
+const LONGEST_TRAIL: usize = 2048
+const MOST_VISITED: usize = 32768
 
 @derive(Eq, Debug, Clone)
 pub enum Step {
@@ -742,11 +745,18 @@ struct Pending {
     value: usize
 }
 
+struct Way {
+    target: u32
+    at: u32
+}
+
 pub struct Walker {
     now: Threads
     later: Threads
     pending: Vec<Pending>
     held: Vec<usize>
+    visited: Vec<u64>
+    ways: Vec<Way>
 }
 
 impl Threads {
@@ -767,6 +777,8 @@ impl Walker {
         self.later.free()
         self.pending.free()
         self.held.free()
+        self.visited.free()
+        self.ways.free()
     }
     pub fn new(program: Program) -> Walker
         needs Alloc
@@ -779,6 +791,12 @@ impl Walker {
                 2 * states +
                 2]
             held: [UNSET; program.slots]
+            visited: if program.marks {
+                [0; max(256, min(program.forks.len * 16, MOST_VISITED))]
+            } else {
+                []
+            }
+            ways: if program.marks { [Way { target: 0, at: 0 }; LONGEST_TRAIL] } else { [] }
         }
     }
 
@@ -881,6 +899,97 @@ impl Walker {
         end: usize,
         mut slots: [usize]
     ) -> bool {
+        let found = self.one_by_one(program, bytes, start, end) else {
+            return self.side_by_side(program, bytes, start, end, mut slots)
+        }
+        if found { tell(self.held, start, end, mut slots) }
+        found
+    }
+
+    fn one_by_one(
+        mut self,
+        program: Program,
+        bytes: [u8],
+        start: usize,
+        end: usize
+    ) -> Option<bool> {
+        let row = end - start + 1
+        if row > self.visited.len * 64 { return None }
+        let used = (program.forks.len * row).div_ceil(64)
+        if used > self.visited.len { return None }
+        self.visited[..used].fill(0)
+        self.held.fill(UNSET)
+        var waiting = 0usize
+        var (state, at) = (program.start, start)
+        loop {
+            var next: Option<u32> = None
+            match program.steps[state as usize] {
+                Accept => if at == end { return Some(true) }
+                Never => {}
+                Range { .. } | Table { .. } => if at < end {
+                    next = program.step(state, bytes[at])
+                    at += 1
+                }
+                Fork { first, count } => {
+                    let cell = first as usize * row + (at - start)
+                    let (word, bit) = (self.visited[cell / 64], 1u64 << (cell % 64) as u32)
+                    if word & bit == 0 && count > 0 {
+                        self.visited[cell / 64] = word | bit
+                        let ways = program.ways(first, count)
+                        if waiting + ways.len > self.ways.len { return None }
+                        for way in ways[1..].rev() {
+                            self.ways[waiting] = Way { target: way, at: (at - start) as u32 }
+                            waiting += 1
+                        }
+                        next = Some(ways[0])
+                    }
+                }
+                Look { look, unicode, next: to } => {
+                    let (left, right) = (
+                        program.kind_before(bytes, at),
+                        program.kind_after(bytes, at)
+                    )
+                    if holds(look, unicode, left, right) { next = Some(to) }
+                }
+                Mark { slot, next: to } => {
+                    if waiting == self.ways.len { return None }
+                    let before = self.held[slot as usize]
+                    self.ways[waiting] = Way {
+                        target: slot | BACK
+                        at: if before == UNSET { u32.MAX } else { (before - start) as u32 }
+                    }
+                    waiting += 1
+                    self.held[slot as usize] = at
+                    next = Some(to)
+                }
+            }
+            while next is None {
+                if waiting == 0 { return Some(false) }
+                waiting -= 1
+                let way = self.ways[waiting]
+                if way.target & BACK == 0 {
+                    at = start + way.at as usize
+                    next = Some(way.target)
+                } else {
+                    self.held[(way.target ^ BACK) as usize] = if way.at == u32.MAX {
+                        UNSET
+                    } else {
+                        start + way.at as usize
+                    }
+                }
+            }
+            if next is Some(to) { state = to }
+        }
+    }
+
+    fn side_by_side(
+        mut self,
+        program: Program,
+        bytes: [u8],
+        start: usize,
+        end: usize,
+        mut slots: [usize]
+    ) -> bool {
         self.now.seen.fill(u32.MAX)
         self.later.seen.fill(u32.MAX)
         self.later.count = 0
@@ -909,17 +1018,35 @@ impl Walker {
         }
         for i in 0..self.now.count {
             if self.now.states[i] != 0 { continue }
-            let known = self.now.slots[i * n..i * n + n]
-            slots.fill(UNSET)
-            for k in 0..min(n, slots.len) { slots[k] = known[k] }
-            if slots.len > 1 {
-                slots[0] = start
-                slots[1] = end
-            }
+            tell(self.now.slots[i * n..i * n + n], start, end, mut slots)
             return true
         }
         false
     }
+}
+
+fn tell(known: [usize], start: usize, end: usize, mut slots: [usize]) {
+    slots.fill(UNSET)
+    for k in 0..min(known.len, slots.len) { slots[k] = known[k] }
+    if slots.len > 1 {
+        slots[0] = start
+        slots[1] = end
+    }
+}
+
+pub fn same_both_ways(
+    program: Program,
+    mut walker: Walker,
+    bytes: [u8],
+    start: usize,
+    end: usize
+) -> bool
+    needs Alloc
+{
+    var (one, all): (Vec<usize>, Vec<usize>) = ([7; program.slots], [7; program.slots])
+    let found = walker.one_by_one(program, bytes, start, end) else { return true }
+    if found { tell(walker.held, start, end, mut one) }
+    walker.side_by_side(program, bytes, start, end, mut all) == found && one == all
 }
 
 fn accepts(text: str, input: [u8], backward: bool) -> bool
@@ -965,6 +1092,18 @@ test "groups are remembered" {
     expect slots == [0, 6, 0, 2, 3, 4, 3, 4, 4, 6]
     expect walker.fill(program, b"_-", 0, 2, mut slots)
     expect slots == [0, 2, 0, 1, UNSET, UNSET, UNSET, UNSET, 2, 2]
+}
+
+test "groups of a match that is too long to remember where it was" {
+    let program = program_of(parse([r"(?:(a)|(b))*(c)"], Options {})?, false, true)?
+    var walker = Walker.new(program)
+    var input: Vec<u8> = [b'a'; 50001]
+    input[7] = b'b'
+    input[50000] = b'c'
+    expect walker.one_by_one(program, input, 0, input.len) is None
+    var slots = [0usize; 8]
+    expect walker.fill(program, input, 0, input.len, mut slots)
+    expect slots == [0, 50001, 49999, 50000, 7, 8, 50000, 50001]
 }
 
 test "characters before and after a place" {

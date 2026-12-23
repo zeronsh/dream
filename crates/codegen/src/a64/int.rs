@@ -305,7 +305,7 @@ impl Isel<'_, A64> {
                 let d = self.reg(r);
                 if self.upper_zero(a) {
                     let x = self.reg(a);
-                    return self.copy(d, x);
+                    return self.as_one(d, x);
                 }
                 if from == Type::B1 && !self.needed(a) && self.single(a) {
                     let c = self.cond(a);
@@ -343,17 +343,17 @@ impl Isel<'_, A64> {
                     return self.set_from(Cnd::Bit { reg: x, bit: 0, set: true }, d);
                 }
                 let x = self.reg(a);
-                self.copy(d, x);
+                self.as_one(d, x);
             }
             CastOp::PtrToInt | CastOp::IntToPtr => {
                 let d = self.reg(r);
                 let x = self.reg(a);
-                self.copy(d, x);
+                self.as_one(d, x);
             }
             CastOp::Bitcast if from.is_gpr() && to.is_gpr() => {
                 let d = self.reg(r);
                 let x = self.reg(a);
-                self.copy(d, x);
+                self.as_one(d, x);
             }
             _ => self.float_cast(r, o, from, to, a),
         }

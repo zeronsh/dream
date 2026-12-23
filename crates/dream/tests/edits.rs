@@ -841,6 +841,31 @@ fn whether_a_branch_is_on_one_line_does_not_depend_on_which_function_was_edited(
     }
 }
 
+#[test]
+fn a_bracket_that_closes_nothing_silences_the_end_of_the_file_after_any_edit() {
+    let dir = fresh("edits-end");
+    let (first, second, foreign) = ("fn first() {}\n\n", "fn second() {}\n\n", "foreign \"c\" {\n    fn f(a: i32)\n}\n\n");
+    let (stray, unclosed) = ("    }\n", "fn third() {\n    (1\n}\n\n");
+    let mut texts = vec![];
+    for end in ["", "@inline\n", "@trusted\n", "use std.\n"] {
+        for damage in ["", stray, unclosed] {
+            texts.push(format!("{first}{damage}{second}{end}"));
+            texts.push(format!("{first}{second}{damage}{end}"));
+            texts.push(format!("use std.absent\n{foreign}{damage}{end}"));
+        }
+    }
+    let count = texts.len();
+    for start in 0..count {
+        let to = [1, 3, 5, 9, 11, 12, 18, 27].map(|step| (start + step) % count);
+        for text in to.into_iter().flat_map(|to| [start, to]) {
+            save(&dir, &vec![("main.dream".into(), texts[text].clone())]);
+            let (reused, clean) = (build(&dir, MODES[2], "--cache=store", "program"), build(&dir, MODES[2], "--no-cache", "clean"));
+            assert!(reused == clean, "after {:?}\n{:?}\nincremental: {}\nclean: {}", texts[start], texts[text], reused.describe(), clean.describe());
+        }
+    }
+    remove(&dir);
+}
+
 fn write_next(r: &mut Rng, dir: &Path, sources: &mut Sources) {
     let n = r.below(100_000);
     let text = &mut sources.iter_mut().find(|s| s.0 == "accounts.dream").unwrap().1;

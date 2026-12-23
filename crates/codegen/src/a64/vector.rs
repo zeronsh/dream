@@ -269,6 +269,14 @@ impl Isel<'_, A64> {
     pub fn insert(&mut self, r: Value, a: Value, b: Value, lane: u32) {
         let size = lane_log2(self.ty(a));
         let d = self.reg(r);
+        if let Some(Inst::Extract(v, k)) = self.takes(b)
+            && self.ty(b).is_gpr()
+            && self.ty(v).bytes() <= 16
+            && !(self.is_zero_vector(a) && lane == 0 && size >= 2)
+        {
+            let (y, from) = (self.reg(v), self.reg(a));
+            return self.change(Kind::VShuffle, word(|e| e.ins_lane(size, V, lane, V, k as u32)), d, from, &[y]);
+        }
         let x = self.reg(b);
         if self.is_zero_vector(a) && lane == 0 && size >= 2 {
             if self.out.class(x) == Class::Gpr {
@@ -288,12 +296,6 @@ impl Isel<'_, A64> {
         }
         let from = self.reg(a);
         if self.out.class(x) == Class::Gpr {
-            if let Some(Inst::Extract(v, k)) = self.takes(b)
-                && self.ty(v).bytes() <= 16
-            {
-                let y = self.reg(v);
-                return self.change(Kind::VShuffle, word(|e| e.ins_lane(size, V, lane, V, k as u32)), d, from, &[y]);
-            }
             return self.change(Kind::VInsertLane, word(|e| e.ins(size, V, lane, O)), d, from, &[x]);
         }
         self.change(Kind::VShuffle, word(|e| e.ins_lane(size, V, lane, V, 0)), d, from, &[x]);
@@ -304,17 +306,19 @@ impl Isel<'_, A64> {
         let (from, ty) = (self.ty(a), self.ty(r));
         let size = ty.scalar_bytes();
         let wanted = self.moved_bytes(ty, a, b, mask);
-        let mask = &f.consts[mask];
         let n = ty.bytes();
         let d = self.reg(r);
+        if from.bytes() > n
+            && !self.needed(a)
+            && let Some((p, off)) = self.loaded_part(&Inst::Shuffle(a, b, mask))
+        {
+            let from = self.memory_behind(a);
+            let am = self.amode(p, off, n.ilog2()).within(from);
+            return self.load_as(load_form(true, n), d, am, MInst::READS);
+        }
+        let mask = &f.consts[mask];
         for side in 0..2 {
             if wanted.iter().enumerate().all(|(k, w)| *w == (side, k as u32)) {
-                if from.bytes() > n
-                    && let Some((_, p, off)) = self.load_source(r)
-                {
-                    let am = self.amode(p, off, n.ilog2());
-                    return self.load_as(load_form(true, n), d, am, MInst::READS);
-                }
                 let x = self.reg(if side == 0 { a } else { b });
                 return self.copy(d, x);
             }

@@ -412,7 +412,7 @@ pub fn choose(pl: &mut Planner, p: &Plan, max_vf: u32) -> Option<(f64, u32, u32)
         let r = vector_cost(cpu, f, p, vf, bytes);
         let regs: f64 = p.reds.iter().map(|x| r.split(vf, f.ty(x.param).scalar_bytes())).sum::<f64>();
         if regs <= cpu.registers_of_a_loop().1 as f64 * 0.8 {
-            let mut cycles = r.cycles().max(slowest(cpu, p, r.width)) + LOOP_OVERHEAD;
+            let mut cycles = if p.disappears_at(vf) { r.cycles() } else { r.cycles().max(slowest(cpu, p, r.width)) + LOOP_OVERHEAD };
             if let Some(k) = p.trip.known {
                 let whole = k / vf as u64;
                 let left = k - whole * vf as u64;
@@ -457,8 +457,10 @@ fn computed(f: &Function, mut v: Value) -> bool {
 
 fn vector_cost<'a>(cpu: &'a Cpu, f: &Function, p: &Plan, vf: u32, bytes: u32) -> Work<'a> {
     let mut r = Work::new(cpu, bytes);
-    r.scalar(Kind::AluImm, 1.0);
-    r.scalar(Kind::Jcc, 1.0);
+    if !p.disappears_at(vf) {
+        r.scalar(Kind::AluImm, 1.0);
+        r.scalar(Kind::Jcc, 1.0);
+    }
     for m in p.mem.values() {
         let used = m.store.is_some() || p.need.contains(&f.insts[m.inst].first);
         if !used {
@@ -556,6 +558,11 @@ fn vector_cost<'a>(cpu: &'a Cpu, f: &Function, p: &Plan, vf: u32, bytes: u32) ->
     for x in &p.reds {
         let n = r.split(vf, f.ty(x.param).scalar_bytes());
         match (x.count, x.overflow) {
+            (Some(CountSrc::Cond(c, _)), _) if x.bits.is_some() => {
+                let n = r.split(vf, compared(f, c));
+                r.vector(Kind::VMoveMask, n);
+                r.scalar(Kind::Alu, 2.0 * n - 1.0);
+            }
             (Some(_), _) => r.alu(r.split(vf, 4)),
             (_, Overflow::Magnitude) => r.alu((1.0 + x.signed as u32 as f64) * n * x.terms.len() as f64),
             (_, Overflow::AbsSum) => {
@@ -569,8 +576,17 @@ fn vector_cost<'a>(cpu: &'a Cpu, f: &Function, p: &Plan, vf: u32, bytes: u32) ->
     if bails > 0.0 || !p.deferred && !p.flagged.is_empty() {
         r.alu(3.0);
         r.alu(bails * r.split(vf, 1).max(1.0));
+        r.alu(p.bails.iter().filter_map(|b| b.bound).map(|b| r.split(vf, f.ty(b.index).scalar_bytes())).sum());
     }
     r
+}
+
+fn compared(f: &Function, c: Value) -> u32 {
+    match f.def_inst(c) {
+        Some(Inst::Cmp(_, a, _) | Inst::Fcmp(_, a, _)) if f.ty(a) != Type::B1 => f.ty(a).scalar_bytes(),
+        Some(Inst::Bin(_, a, _) | Inst::Un(_, a) | Inst::Select(_, a, _) | Inst::Cmp(_, a, _)) => compared(f, a),
+        _ => 1,
+    }
 }
 
 const LANE_FROM_MEMORY: f64 = 1.4;

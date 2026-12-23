@@ -1,0 +1,33 @@
+@noinline
+fn picked(at: [u32], a: [i32]) -> i64 {
+    var s = 0i64
+    for i in at { s = s +% a[i as usize] as i64 }
+    s
+}
+
+@noinline
+fn moved(a: [f32], at: [u32], mut b: [f32])
+    requires at.len == b.len
+{
+    for i in 0..at.len { b[i] = a[at[i] as usize] }
+}
+
+@noinline
+fn one(at: [u32], k: usize, a: [i64]) -> i64 { a[at[k] as usize] }
+
+fn main(args: [str])
+    needs Out
+{
+    let more = args.len
+    let n = 90 + more
+    var d = [7i64; 200]
+    var (at, a, b, c) = ([0u32; 200], [0i32; 200], [0.0f32; 200], [0.0f32; 200])
+    for i in 0..200usize {
+        at[i] = (i * 7 % n) as u32
+        a[i] = (i + args.len) as i32
+        b[i] = i as f32
+        d[i] = i as i64
+    }
+    moved(b[..n], at, mut c)
+    Out.println("{picked(at, a[..n])} {c[n]} {one(at[..n], more, d[..n])}")
+}

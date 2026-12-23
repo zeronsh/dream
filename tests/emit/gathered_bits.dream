@@ -1,0 +1,35 @@
+@noinline
+fn equal_bytes(a: [u8; 16], h: u8) -> u32 {
+    var m = 0u32
+    for j in 0..16usize { m |= (a[j] == h) as u32 << j as u32 }
+    m
+}
+
+@noinline
+fn nulls(a: [i64], mut b: [u8]) {
+    for i in 0..a.len / 8 {
+        var x = 0u8
+        for j in 0..8usize { if a[i * 8 + j] == 0 { x |= 1 << j as u32 } }
+        b[i] = x
+    }
+}
+
+@noinline
+fn below(a: [f32], limit: f32) -> u64 {
+    var x = 0u64
+    for (j, v) in a[..64].iter().enumerate() { x |= (v < limit) as u64 << j as u32 }
+    x
+}
+
+fn main(args: [str])
+    needs Out
+{
+    let more = args.len
+    var (small, long, floats) = ([0u8; 16], [0i64; 80], [0.0f32; 64])
+    for i in 0..16usize { small[i] = ((i + more) % 3) as u8 }
+    for i in 0..80usize { long[i] = ((i * 7 + more) % 3) as i64 }
+    for i in 0..64usize { floats[i] = ((i * 37 + more) % 100) as f32 }
+    var bits = [0u8; 10]
+    nulls(long, mut bits)
+    Out.println("{equal_bytes(small, 1)} {bits:?} {below(floats, 50.0)}")
+}

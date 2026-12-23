@@ -225,6 +225,19 @@ impl Isel<'_, X64> {
         self.vextract(vop::VEXTRACTI128_ST, 32, d, s, 1);
         d
     }
+    fn joined(&self, v: Value) -> Option<(Value, Value)> {
+        let Some(Inst::Shuffle(a, b, m)) = self.def(v) else { return None };
+        let (ty, half) = (self.ty(v), self.ty(a));
+        let whole = ty.bytes() >= 32 && self.is_whole(ty) && half.lanes() * 2 == ty.lanes();
+        let in_order = |m: &[u8]| m.iter().enumerate().all(|(k, l)| *l as usize == k);
+        let mut first = a;
+        while let Some(Inst::Shuffle(x, ..)) = self.def(first) {
+            first = x;
+        }
+        let by_lanes = matches!(self.def(first), Some(Inst::Insert(..)));
+        (whole && !by_lanes && self.single(v) && !self.needed(v) && in_order(&self.f.consts[m])).then_some((a, b))
+    }
+
     pub fn vec_store(&mut self, v: Value, p: Value, off: i32, m: Mem) {
         let ty = self.ty(v);
         if !m.has(Mem::VOLATILE)
@@ -234,6 +247,17 @@ impl Isel<'_, X64> {
             let s = self.reg(x);
             let am = self.amode(p, off).within(m);
             return self.vstore_bytes(s, ty.bytes() as u8, am);
+        }
+        if !m.has(Mem::VOLATILE | Mem::NONTEMPORAL)
+            && let Some((a, b)) = self.joined(v)
+        {
+            let halves = [self.reg(a), self.reg(b)];
+            let am = self.amode(p, off).within(m);
+            let n = ty.bytes() / 2;
+            for (k, r) in halves.into_iter().enumerate() {
+                self.vstore_bytes(r, n as u8, am.offset((n * k as u32) as i32));
+            }
+            return;
         }
         let regs: Vec<VReg> = (0..self.parts_of(ty)).map(|k| self.part(v, k)).collect();
         let am = self.amode(p, off).within(m);
@@ -834,7 +858,7 @@ impl Isel<'_, X64> {
     pub fn convert_or_least(&mut self, r: Value, x: Value) {
         let (from, to) = (self.ty(x), self.ty(r));
         if from.scalar() == Type::F64 {
-            return self.narrow_halves(r, to, x, |s, w, d, x| s.v2(vop::VCVTTPD2DQ, w, d, x));
+            return self.narrow(r, to, x, vop::VCVTTPD2DQ);
         }
         for k in 0..self.parts_of(from) {
             let (d, x) = (self.part(r, k), self.part(x, k));
@@ -1459,7 +1483,7 @@ impl Isel<'_, X64> {
                     }
                 }
             }
-            CastOp::FpTrunc => self.narrow_halves(r, to, a, |s, w, d, x| s.v2(vop::VCVTPD2PS, w, d, x)),
+            CastOp::FpTrunc => self.narrow(r, to, a, vop::VCVTPD2PS),
             CastOp::FpToSi if from.scalar() == Type::F32 && to.scalar() == Type::I32 => {
                 let lim = self.splat_bytes(&2147483648f32.to_le_bytes(), w);
                 for k in 0..parts {
@@ -1484,6 +1508,14 @@ impl Isel<'_, X64> {
             _ => panic!("vector {o} {from} to {to} must be expanded"),
         }
     }
+    fn narrow(&mut self, r: Value, to: Type, a: Value, op: Vop) {
+        if self.is_whole(self.ty(a)) {
+            let (d, x) = (self.reg(r), self.rm(a));
+            return self.v2m(op, self.width(self.ty(a)), d, x);
+        }
+        self.narrow_halves(r, to, a, |s, w, d, x| s.v2(op, w, d, x));
+    }
+
     fn narrow_halves(&mut self, r: Value, to: Type, a: Value, f: impl Fn(&mut Self, u8, VReg, VReg)) {
         let from = self.ty(a);
         if self.parts_of(from) == 1 {

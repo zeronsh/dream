@@ -352,7 +352,7 @@ impl Campaign {
             }
             let seed = self.first + i as u64;
             let c = self.case(seed);
-            let r = guarded("the test", || test(&c)).and_then(|r| r);
+            let r = verify::module(&c.module).and_then(|_| guarded("the test", || test(&c)).and_then(|r| r));
             if let Err(message) = r {
                 if count.fetch_add(1, Ordering::Relaxed) >= self.max_failures as u64 {
                     return;

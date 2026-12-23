@@ -499,7 +499,20 @@ impl Gen<'_> {
         let (x, y) = (self.raw(Inst::Cast(widen, big, a)), self.raw(Inst::Cast(CastOp::Zext, big, b)));
         let top = (1u64 << to.scalar_bits()) - 1;
         let near = |g: &mut Self, k: u64| if g.r.chance(85) { k } else { k.wrapping_add(g.r.pick(&[1, u64::MAX])) };
-        let wide = match self.r.below(4) {
+        let wide = match self.r.below(5) {
+            4 => {
+                let by = from.scalar_bits() - to.scalar_bits() + self.r.below(3) as u32;
+                let by = self.lanes_const(big, |_| by as u64);
+                let small = |g: &mut Self| {
+                    let v = g.val(big);
+                    g.raw(Inst::Bin(BinOp::AShr, v, by))
+                };
+                let p = small(self);
+                let q = if self.r.chance(50) { small(self) } else { self.val(big) };
+                let op = self.r.pick(&[BinOp::And, BinOp::UMin, BinOp::SMin, BinOp::SMax, BinOp::Or, BinOp::Xor, BinOp::Add, BinOp::Sub]);
+                let (p, q) = if self.r.chance(50) { (p, q) } else { (q, p) };
+                self.raw(Inst::Bin(op, p, q))
+            }
             0 => {
                 let (one, by) = (near(self, 1), near(self, 1).max(1));
                 let (one, by) = (self.lanes_const(big, |_| one), self.lanes_const(big, |_| by));

@@ -23,6 +23,12 @@ pub enum CountSrc {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bits {
+    pub at: Value,
+    pub down: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Overflow {
     Impossible,
     Bounded,
@@ -39,9 +45,11 @@ pub struct Red {
     pub op: RedOp,
     pub signed: bool,
     pub count: Option<CountSrc>,
+    pub bits: Option<Bits>,
     pub overflow: Overflow,
     pub chain: Vec<Value>,
     pub terms: Vec<(Value, bool)>,
+    pub late: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -91,6 +99,14 @@ pub struct Bail {
     pub block: Block,
     pub cond: Value,
     pub when: bool,
+    pub bound: Option<Bound>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Bound {
+    pub index: Value,
+    pub cc: Cc,
+    pub limit: Value,
 }
 
 pub struct Plan {
@@ -137,6 +153,11 @@ pub struct Plan {
 }
 
 impl Plan {
+    pub fn disappears_at(&self, vf: u32) -> bool {
+        self.trip.known == Some(vf as u64)
+            && !(self.leave_one || self.gap)
+            && (self.bails.is_empty() && self.conflicts.is_empty() && self.start_checks.is_empty() && self.flagged.is_empty())
+    }
     pub fn covers_whole_trips(&self) -> bool {
         let steady = |h: &Header| matches!(h, Header::Iv(s) if s.as_const().is_some());
         self.repeatable
@@ -320,7 +341,7 @@ impl<'a> Planner<'a, '_> {
                 continue;
             }
             let Term::Br { cond, then, .. } = f.blocks[b].term else { no!("exit without a branch") };
-            p.bails.push(Bail { block: b, cond, when: then.block == e });
+            p.bails.push(self.bail(b, cond, then.block == e));
         }
         self.control(&mut p);
         self.find_minmax(&mut p);
@@ -343,6 +364,19 @@ impl<'a> Planner<'a, '_> {
         p.masked = self.most_left.filter(|_| p.may_be_masked());
         (p.cycles, p.vf, p.vector) = cost::choose(self, &p, max_vf.min(self.max_vf))?;
         Some(p)
+    }
+
+    fn bail(&self, block: Block, cond: Value, when: bool) -> Bail {
+        Bail { block, cond, when, bound: self.bound(cond, when) }
+    }
+
+    fn bound(&self, cond: Value, when: bool) -> Option<Bound> {
+        let f = self.f();
+        let Some(Inst::Cmp(cc, a, b)) = f.def_inst(cond) else { return None };
+        let cc = if when { cc } else { cc.negate() };
+        let (cc, a, limit) = if self.inside(a) { (cc, a, b) } else { (cc.swap(), b, a) };
+        let Some(Inst::Cast(CastOp::Zext, _, index)) = f.def_inst(a) else { return None };
+        (matches!(cc, Cc::Uge | Cc::Ugt) && self.inside(a) && !self.inside(limit) && f.ty(index) != Type::B1).then_some(Bound { index, cc, limit })
     }
 
     fn behind_bails(&self, p: &mut Plan, guarded: &[MemOp]) -> Option<()> {
@@ -375,7 +409,10 @@ impl<'a> Planner<'a, '_> {
             }
         }
         let branches = p.blocks.iter().any(|b| matches!(f.blocks[*b].term, Term::Br { cond, .. } if after.contains(&cond))) || p.bails.iter().any(|b| after.contains(&b.cond));
-        let carried = edge_args(f, p.shape.latch, p.shape.header).iter().any(|x| after.contains(x));
+        for r in &mut p.reds {
+            r.late = after.contains(&r.next);
+        }
+        let carried = edge_args(f, p.shape.latch, p.shape.header).iter().zip(&p.headers).any(|(x, h)| after.contains(x) && !matches!(h, Header::Red(_)));
         let fails = p.flagged.iter().any(|i| f.insts[*i].results().any(|x| after.contains(&x)));
         let left = p.live_out.iter().any(|x| matches!(x.1, LiveOut::Last(v) if after.contains(&v)));
         let decides = p.bails.iter().any(|b| after.contains(&b.cond));
@@ -502,6 +539,11 @@ impl<'a> Planner<'a, '_> {
             }
             p.headers.push(Header::Rec(next));
         }
+        for k in 0..p.reds.len() {
+            if p.reds[k].bits.is_some_and(|b| !self.replicable(p, b.at)) {
+                (p.reds[k].bits, p.reds[k].count) = (None, None);
+            }
+        }
         Some(())
     }
 
@@ -626,12 +668,14 @@ impl<'a> Planner<'a, '_> {
             }
         }
         let op = kind?;
-        let count = self.count_source(p, v, next, &chain);
-        let mut r = Red { param: v, index, next, start, op, signed: ck.is_some_and(signed_ck), count, overflow: Overflow::Impossible, chain, terms };
+        let gathered = if ck.is_none() { self.gathered_bits(op, v, next, &terms, &chain) } else { None };
+        let bits = gathered.map(|g| g.1);
+        let count = gathered.map(|g| g.0).or_else(|| self.count_source(p, v, next, &chain));
+        let mut r = Red { param: v, index, next, start, op, signed: ck.is_some_and(signed_ck), count, bits, overflow: Overflow::Impossible, chain, terms, late: false };
         if let Some(c) = ck {
             r.overflow = self.reduction_overflow(p, &r, c)?;
         }
-        if r.count.is_some() {
+        if r.count.is_some() && r.bits.is_none() {
             p.clamp = Some(p.clamp.unwrap_or(TRIP_CLAMP).min(TRIP_CLAMP));
             if ty.scalar_bits() < 32 {
                 r.count = None;
@@ -683,6 +727,44 @@ impl<'a> Planner<'a, '_> {
             return Some(Overflow::AbsSum);
         }
         None
+    }
+
+    fn gathered_bits(&mut self, op: RedOp, v: Value, next: Value, terms: &[(Value, bool)], chain: &[Value]) -> Option<(CountSrc, Bits)> {
+        let f = self.f();
+        let &[(term, false)] = terms else { return None };
+        if !matches!(op, RedOp::Or | RedOp::Add | RedOp::Xor) || !matches!(f.values[next].def, Def::Inst(..)) {
+            return None;
+        }
+        let one = |x: Value| f.as_iconst(x) == Some(1);
+        let none = |x: Value| f.as_iconst(x) == Some(0);
+        let (cond, when, set) = match f.def_inst(next)? {
+            Inst::Bin(..) if chain.len() == 2 => match f.def_inst(term)? {
+                Inst::Bin(BinOp::Shl, ..) => (None, true, term),
+                Inst::Select(c, a, b) if none(b) => (Some(c), true, a),
+                Inst::Select(c, a, b) if none(a) => (Some(c), false, b),
+                _ => return None,
+            },
+            Inst::Select(c, a, b) if chain.len() == 3 && (a == v || b == v) => (Some(c), b == v, term),
+            _ => return None,
+        };
+        let Inst::Bin(BinOp::Shl, bit, at) = f.def_inst(set)? else { return None };
+        let cond = match (cond, f.def_inst(bit)) {
+            (Some(c), _) if one(bit) => c,
+            (None, Some(Inst::Cast(CastOp::Zext, _, c))) if f.ty(c) == Type::B1 => c,
+            _ => return None,
+        };
+        let mut from = at;
+        while let Some(Inst::Cast(CastOp::Zext | CastOp::Trunc, _, x)) = f.def_inst(from) {
+            from = x;
+        }
+        let last = self.s.range(from, false).1;
+        if !self.inside(cond) || last >= f.ty(v).scalar_bits() as i128 {
+            return None;
+        }
+        let poly = self.s.poly(from);
+        let (rest, step) = poly.split_iter(self.l)?;
+        let step = step.as_const().filter(|s| matches!(s, 1 | -1) && self.s.n.invariant(self.l, &rest))?;
+        Some((CountSrc::Cond(cond, when), Bits { at, down: step < 0 }))
     }
 
     fn count_source(&self, p: &Plan, v: Value, next: Value, chain: &[Value]) -> Option<CountSrc> {
@@ -895,7 +977,7 @@ impl<'a> Planner<'a, '_> {
                         match safe.limit() {
                             Some(t) => p.limits.push(t),
                             None if matches!(safe, Safe::Always) => {}
-                            None => p.bails.push(Bail { block: b, cond: c, when: false }),
+                            None => p.bails.push(self.bail(b, c, false)),
                         }
                     }
                     Inst::Ck(op, x, y) => {
@@ -974,7 +1056,7 @@ impl<'a> Planner<'a, '_> {
             work.push(p.mem[&i].store.unwrap());
         }
         for b in &p.bails {
-            work.push(b.cond);
+            work.push(b.bound.map_or(b.cond, |x| x.index));
         }
         for &i in &p.flagged {
             work.push(f.insts[i].first);

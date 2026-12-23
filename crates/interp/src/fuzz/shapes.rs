@@ -47,7 +47,16 @@ impl Gen<'_> {
     }
     fn compared(&mut self) -> Value {
         let cc = self.r.pick(Cc::ALL);
-        match self.r.below(8) {
+        match self.r.below(9) {
+            8 => {
+                let ty = if self.r.chance(60) { Type::I64 } else { self.int_ty() };
+                let k = self.r.pick(&[0x7f, 0x80, 0xff, 0x8000, 0xffff, 0x7fff_ffff, 0x8000_0000, 0x8000_0001, 0xffff_ffff, -0x8000_0000]);
+                let (x, k) = (self.operand(ty), self.iconst(ty, k));
+                let op = self.r.pick(&[BinOp::And, BinOp::And, BinOp::And, BinOp::Or, BinOp::Xor, BinOp::Add]);
+                let v = self.bin(op, x, k);
+                let (z, cc) = (self.iconst(ty, 0), self.r.pick(&[Cc::Slt, Cc::Sge, Cc::Sgt, Cc::Sle]));
+                self.raw(Inst::Cmp(cc, v, z))
+            }
             0 => {
                 let (a, b) = (self.val(Type::B1), self.val(Type::B1));
                 self.raw(Inst::Cmp(cc, a, b))
@@ -304,9 +313,12 @@ impl Gen<'_> {
             }
             7 => {
                 let (x, n) = (self.operand(ty), self.operand(ty));
-                let one = self.iconst(ty, 1);
+                let near = self.r.chance(25);
+                let mut other = |k: i64, wrong: &[i64]| if near && self.r.chance(50) { self.r.pick(wrong) } else { k };
+                let (one, less, more) = (other(1, &[2, 3, 0]), other(1, &[-1, -1, 2]), other(-1, &[1, 1, -2]));
+                let one = self.iconst(ty, one);
                 let s = self.bin(BinOp::Shl, one, n);
-                let m = if self.r.chance(50) { self.bin(BinOp::Sub, s, one) } else { let m = self.iconst(ty, -1); self.bin(BinOp::Add, s, m) };
+                let m = if self.r.chance(50) { let m = self.iconst(ty, less); self.bin(BinOp::Sub, s, m) } else { let m = self.iconst(ty, more); self.bin(BinOp::Add, s, m) };
                 if self.r.chance(50) { self.bin(BinOp::And, x, m) } else { self.bin(BinOp::And, m, x) }
             }
             8 => {
@@ -379,18 +391,22 @@ impl Gen<'_> {
         self.wrote(r);
     }
     fn converted_store(&mut self) {
-        let (from, to) = (self.int_ty(), self.int_ty());
+        let (from, to) = (self.int_ty(), if self.r.chance(20) { Type::B1 } else { self.int_ty() });
         if from == to {
             return;
         }
         let Some(r) = self.region(true, to.bytes()) else { return };
         let x = self.operand(from);
-        let op = if from.bytes() > to.bytes() { CastOp::Trunc } else { self.r.pick(&[CastOp::Zext, CastOp::Sext]) };
+        let op = if from.scalar_bits() > to.scalar_bits() { CastOp::Trunc } else { self.r.pick(&[CastOp::Zext, CastOp::Sext]) };
         let v = self.raw(Inst::Cast(op, to, x));
         let (p, off, align, valid) = self.place(r, to.bytes(), to.bytes());
         let m = self.mem_attr(r, align, valid, false);
         self.eff(Inst::Store(v, p, off, m));
         self.wrote(r);
+        if to == Type::B1 {
+            let m = self.mem_attr(r, align, valid, true);
+            self.ins(Inst::Load(Type::I8, p, off, m));
+        }
     }
 
     fn long_address(&mut self) {
