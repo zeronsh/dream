@@ -4,6 +4,7 @@ use crate::{corners, edges, kernels, lawful};
 use crate::machine::{Event, Host, Machine, NoHost};
 use crate::memory::HostMem;
 use crate::mutate::mutate;
+use crate::narrow::narrowed;
 use crate::reduce::reduce;
 use crate::rng::Rng;
 use crate::val::*;
@@ -303,10 +304,11 @@ pub struct Campaign {
     pub config: Option<Config>,
     pub source: Source,
     pub known: Vec<Case>,
+    pub narrow: bool,
 }
 impl Campaign {
     pub fn new(first: u64, count: u64) -> Campaign {
-        Campaign { first, count, max_failures: 5, reduce: true, config: None, source: Source::Programs, known: vec![] }
+        Campaign { first, count, max_failures: 5, reduce: true, config: None, source: Source::Programs, known: vec![], narrow: false }
     }
     pub fn kernels(first: u64, count: u64) -> Campaign {
         Campaign { source: Source::Kernels, ..Campaign::new(first, count) }
@@ -326,7 +328,17 @@ impl Campaign {
     pub fn native(first: u64, count: u64) -> Campaign {
         Campaign { source: Source::Native, ..Campaign::new(first, count) }
     }
+    pub fn narrow(self) -> Campaign {
+        Campaign { narrow: true, ..self }
+    }
     pub fn case(&self, seed: u64) -> Case {
+        let mut case = self.wide_case(seed);
+        if self.narrow {
+            case.module = narrowed(case.module);
+        }
+        case
+    }
+    fn wide_case(&self, seed: u64) -> Case {
         match self.source {
             Source::Programs => generate(seed, &self.config.clone().unwrap_or_else(|| Config::varied(seed))),
             Source::Kernels => kernels::generate(seed),

@@ -1,5 +1,6 @@
 mod common;
 use common::{BACKENDS, can_run};
+use dream_cpu::CpuName;
 use dream_interp::diff::{Campaign, check_natives, check_natives_after};
 use dream_interp::fuzz::Case;
 use dream_ir::Module;
@@ -18,7 +19,7 @@ fn plain(c: &Case) -> Result<(), String> {
     if can_run(c) { check_natives(c, BACKENDS) } else { Ok(()) }
 }
 fn optimized(c: &Case) -> Result<(), String> {
-    let better = |m: &mut Module| _ = optimize(m, &Opts::default());
+    let better = |m: &mut Module| _ = optimize(m, &Opts { cpu: CpuName::WASM.get(), ..Opts::default() });
     if can_run(c) { check_natives_after(c, &better, BACKENDS) } else { Ok(()) }
 }
 
@@ -53,6 +54,19 @@ fn native_programs() {
 #[test]
 fn optimized_native_programs() {
     Campaign::native(first(), count(500)).expect_clean(&optimized);
+}
+
+#[test]
+fn programs_with_short_pointers() {
+    for all in [Campaign::new, Campaign::kernels, Campaign::edges, Campaign::native] {
+        all(first(), count(500)).narrow().expect_clean(&plain);
+    }
+}
+#[test]
+fn optimized_programs_with_short_pointers() {
+    for all in [Campaign::new, Campaign::kernels, Campaign::edges, Campaign::native] {
+        all(first(), count(300)).narrow().expect_clean(&optimized);
+    }
 }
 
 #[test]

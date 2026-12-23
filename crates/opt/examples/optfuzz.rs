@@ -14,6 +14,7 @@ const USAGE: &str = "usage: optfuzz whole|loops|passes|all programs|kernels|edge
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    let narrow = std::env::var_os("NARROW").is_some();
     let word = |i: usize| args.get(i).map_or("all", |s| s.as_str());
     let number = |i: usize, d: u64| args.get(i).map_or(d, |s| s.parse().unwrap_or_else(|_| usage()));
     let (count, first) = (number(2, 100_000), number(3, 0));
@@ -33,7 +34,7 @@ fn main() {
             let mut at = first;
             while at < first + share {
                 let n = (CHUNK - at % CHUNK).min(first + share - at);
-                let c = Campaign { source: *kind, known: known.clone(), ..Campaign::new(at, n) };
+                let c = Campaign { source: *kind, known: known.clone(), narrow, ..Campaign::new(at, n) };
                 let turn = at / CHUNK;
                 for f in c.run(&|c| test(*kind, way, turn, c, &defined)) {
                     bad += 1;

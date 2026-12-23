@@ -12,6 +12,7 @@ dream-ir.workspace = true
 dream-link.workspace = true
 dream-obj.workspace = true
 [dev-dependencies]
+dream-cpu.workspace = true
 dream-interp.workspace = true
 dream-opt.workspace = true
 [lints]

@@ -267,6 +267,7 @@ name = "dream-wasm"
 version = "0.1.0"
 dependencies = [
  "dream-base",
+ "dream-cpu",
  "dream-interp",
  "dream-ir",
  "dream-link",
