@@ -357,6 +357,10 @@ fn numbers_take_the_shortest_form_with_the_same_meaning() {
     assert_eq!(of("mov rax, -1"), [0x48, 0xc7, 0xc0, 0xff, 0xff, 0xff, 0xff]);
     assert_eq!(of("a: dec ecx\njnz a\njmp b\n.byte 1, 2\nb:"), [0xff, 0xc9, 0x75, 0xfc, 0xeb, 2, 1, 2]);
     assert_eq!(of("lea rax, [b]\nb: nop"), [0x48, 0x8d, 0x05, 0, 0, 0, 0, 0x90]);
+    assert_eq!(of("lea rax, [b + 8]\nb: nop"), [0x48, 0x8d, 0x05, 8, 0, 0, 0, 0x90]);
+    assert_eq!(of("b: cmp dword ptr [b - 4], 7"), [0x83, 0x3d, 0xf5, 0xff, 0xff, 0xff, 7]);
+    assert_eq!(of("sha256rnds2 xmm1, xmm2, xmm0"), of("sha256rnds2 xmm1, xmm2"));
+    assert!(template(Arch::X64, "sha256rnds2 xmm1, xmm2, xmm3").encode(&[]).is_err());
     let far = format!("jz b\n{}b:", "nop\n".repeat(200));
     assert_eq!(of(&far)[..6], [0x0f, 0x84, 200, 0, 0, 0]);
     let arm = |text: &str| template(Arch::A64, text).encode(&[]).unwrap();

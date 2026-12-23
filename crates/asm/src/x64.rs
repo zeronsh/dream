@@ -623,10 +623,10 @@ fn encode(f: &Form, args: &[Arg], d: &Decor) -> Option<(Vec<u8>, Option<usize>)>
     let low = (x.reg & 7) << 3;
     match &x.rm {
         Arg::Reg { reg, .. } => o.push(0xc0 | low | reg.n & 7),
-        Arg::Mem(Mem { label: Some(_), .. }) => {
+        Arg::Mem(Mem { label: Some(_), disp, .. }) => {
             o.push(low | 5);
             link = Some(o.len());
-            o.extend([0; 4]);
+            o.extend((*disp as i32).to_le_bytes());
         }
         Arg::Mem(m) => {
             let scale = match (is_evex, d.broadcast) {
@@ -832,6 +832,11 @@ pub(crate) fn assemble(text: &str, operands: &[Operand], regs: &[Reg], consts: &
         if !l.over() {
             return bad(l.at(), "expected `,` or the end of the line");
         }
+        if let ("blendvps" | "blendvpd" | "pblendvb" | "sha256rnds2", [_, _, Arg::Reg { reg, .. }]) = (name, &args[..])
+            && *reg == Reg::vector(0)
+        {
+            args.pop();
+        }
         let direct = match (name, &args[..]) {
             ("jmp", [_]) => return bad(at, "a jump goes to a label of the same text"),
             ("call", [Arg::Reg { reg: Reg { file: File::General, n }, size: 8, .. }]) => Some(if *n >= 8 { vec![0x41, 0xff, 0xd0 | n & 7] } else { vec![0xff, 0xd0 | n] }),
@@ -935,8 +940,10 @@ fn settle(out: &[Piece]) -> R<Vec<u8>> {
                     let from = o.len();
                     o.extend_from_slice(b);
                     if let Some((spot, l, _)) = link {
+                        let spot = &mut o[from + spot..from + spot + 4];
+                        let beyond = i32::from_le_bytes(spot.try_into().unwrap());
                         let by = (place(l).unwrap() - (from + b.len()) as i64) as i32;
-                        o[from + spot..from + spot + 4].copy_from_slice(&by.to_le_bytes());
+                        spot.copy_from_slice(&by.wrapping_add(beyond).to_le_bytes());
                     }
                 }
                 Piece::Jump { short, near, to, .. } => {
