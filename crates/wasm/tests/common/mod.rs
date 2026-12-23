@@ -3,16 +3,20 @@ use dream_base::SourceMap;
 use dream_interp::diff::{Execute, FUZZ_LIMITS, Native, check_native, run, well_defined};
 use dream_interp::fuzz::{Case, MEM_ALIGN};
 use dream_ir::parse::parse_module;
-use dream_ir::{BinOp, CastOp, FuncId, Function, Inst, Module, TrapCode, Type, Value};
+use dream_ir::{BinOp, Callee, CastOp, FuncId, Function, Inst, Module, TrapCode, Type, Value};
 use dream_wasm::{Options, Program, TRAPPED, write};
 use std::cell::RefCell;
 use std::io::{Read, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::LazyLock;
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
 pub const BACKEND: &str = "wasm";
-pub const BACKENDS: &[Execute<'static>] = &[&baseline, &optimizing];
+const IN_NODE: &[Execute<'static>] = &[&baseline, &optimizing];
+const IN_WASMTIME: &[Execute<'static>] = &[&alone];
 const LIMIT: Duration = Duration::from_secs(20);
 const TIERS: [&[&str]; 2] = [&["--liftoff-only"], &["--no-liftoff", "--no-wasm-lazy-compilation"]];
 
@@ -54,29 +58,136 @@ impl Engine {
     }
 }
 
+fn wasmtime() -> Option<&'static str> {
+    static PATH: LazyLock<Option<String>> = LazyLock::new(|| std::env::var("DREAM_WASMTIME").ok());
+    PATH.as_deref()
+}
+pub fn backends() -> &'static [Execute<'static>] {
+    if wasmtime().is_some() { IN_WASMTIME } else { IN_NODE }
+}
+
 thread_local! {
     static ENGINES: RefCell<[Option<Engine>; 2]> = const { RefCell::new([None, None]) };
 }
 
-pub fn assembled(m: &Module, entry: FuncId) -> Result<Vec<u8>, String> {
-    let mut m = m.clone();
-    m.decls[entry].name = format!("{}main", dream_obj::EXPORT_PREFIX);
-    if m.narrow {
-        dream_opt::pause::make_pausable(&mut m, false);
+fn joined(m: &Module, entry: FuncId, frame: &str) -> Module {
+    let (mut m, head) = (m.clone(), if m.narrow { "narrow\n" } else { "" });
+    let ptr = if m.narrow { "ptr32" } else { "ptr" };
+    let answer = if m.decls[entry].sig.rets.is_empty() { "" } else { " -> i64" };
+    let mut frame = parse_module(&format!("{head}declare @tried({ptr}){answer}\n{}", frame.replace("PTR", ptr))).unwrap();
+    let (functions, globals) = (m.decls.next_id().0 - 1, m.globals.next_id().0);
+    let moved = |f: FuncId| if f.0 == 0 { entry } else { FuncId(functions + f.0) };
+    for g in frame.globals.iter() {
+        m.globals.push(g.clone());
     }
-    let (head, ptr) = if m.narrow { ("narrow\n", "ptr32") } else { ("", "ptr") };
-    let told = parse_module(&format!("{head}declare @\"extern.trapped@dream\"({ptr})\nfunc @{TRAPPED}(v0: {ptr}) {{\nb0:\n  call @\"extern.trapped@dream\"(v0)\n  ret\n}}\n")).unwrap();
-    let first = m.decls.next_id();
-    for (d, b) in told.decls.iter().zip(told.bodies.iter()) {
+    for (f, d) in frame.decls.iter_enumerated().skip(1) {
         m.decls.push(d.clone());
-        m.bodies.push(b.clone());
+        m.bodies.push(frame.bodies[f].take().map(|mut b| {
+            for n in b.insts.iter_mut() {
+                match &mut n.op {
+                    Inst::Call(Callee::Func(f), _) => *f = moved(*f),
+                    Inst::GlobalAddr(g, _) => g.0 += globals,
+                    _ => {}
+                }
+            }
+            b
+        }));
     }
-    for n in m.bodies[FuncId(first.0 + 1)].as_mut().unwrap().insts.iter_mut() {
-        if let dream_ir::Inst::Call(dream_ir::Callee::Func(f), _) = &mut n.op {
-            *f = first;
+    m.entry = frame.entry.map(moved);
+    m
+}
+
+fn finished(m: &mut Module) -> Result<Vec<u8>, String> {
+    if m.narrow {
+        dream_opt::pause::make_pausable(m, false);
+    }
+    write(&Program { module: m, sources: &SourceMap::default() }, Options::default()).map(|w| w.module)
+}
+
+pub fn assembled(m: &Module, entry: FuncId) -> Result<Vec<u8>, String> {
+    let frame = format!("declare @\"extern.trapped@dream\"(PTR)\nfunc @{TRAPPED}(v0: PTR) {{\nb0:\n  call @\"extern.trapped@dream\"(v0)\n  ret\n}}\n");
+    let mut m = joined(m, entry, &frame);
+    m.decls[entry].name = format!("{}main", dream_obj::EXPORT_PREFIX);
+    finished(&mut m)
+}
+
+const FIRST_TRAP: i32 = 64;
+
+fn assembled_alone(m: &Module, entry: FuncId, mem: &[u8]) -> Result<Vec<u8>, String> {
+    let call = if m.decls[entry].sig.rets.is_empty() { "call @tried(v0)\n  v17 = iconst.i64 0" } else { "v17 = call @tried(v0)" };
+    let (room, bytes) = (mem.len(), mem.iter().map(|b| format!("{b:02x}")).collect::<String>());
+    let frame = format!(
+        r#"global $room align {MEM_ALIGN} writable x{bytes}
+global $answer align 8 writable x zero 8
+global $parts align 8 writable x zero 24
+declare @"extern.fd_write@wasi_snapshot_preview1"(i32, PTR, i32, PTR) wasm -> i32
+declare @"extern.proc_exit@wasi_snapshot_preview1"(i32) wasm
+
+func @{TRAPPED}(v0: PTR) {{
+b0:
+  v1 = load.i32 v0 + 12 align 4
+  v2 = iconst.i32 24
+  v3 = lshr v1, v2
+  v4 = iconst.i32 {FIRST_TRAP}
+  v5 = add v3, v4
+  call @"extern.proc_exit@wasi_snapshot_preview1"(v5)
+  ret
+}}
+
+func @alone() export {{
+b0:
+  v0 = global $room+0
+  v1 = global $answer+0
+  v2 = global $parts+0
+  v3 = ptrtoint.i64 v0
+  v4 = trunc.i32 v3
+  v5 = ptrtoint.i64 v1
+  v6 = trunc.i32 v5
+  v7 = iconst.i32 {room}
+  v8 = iconst.i32 8
+  v10 = iconst.i32 1
+  store v4, v2 + 8 align 4
+  store v7, v2 + 12 align 4
+  v12 = global $parts+8
+  v13 = global $parts+16
+  {call}
+  store v17, v1 + 0 align 8
+  store v6, v2 + 0 align 4
+  store v8, v2 + 4 align 4
+  v11 = call @"extern.fd_write@wasi_snapshot_preview1"(v10, v2, v10, v13)
+  v18 = call @"extern.fd_write@wasi_snapshot_preview1"(v10, v12, v10, v13)
+  ret
+}}
+entry @alone
+"#
+    );
+    finished(&mut joined(m, entry, &frame))
+}
+
+pub fn alone(m: &Module, entry: FuncId, mem: &mut [u8]) -> Native {
+    let bytes = match assembled_alone(m, entry, mem) {
+        Ok(bytes) => bytes,
+        Err(why) => return Native::Crashed(why),
+    };
+    static COUNT: AtomicUsize = AtomicUsize::new(0);
+    let name = format!("dream-wasm-{}-{}.wasm", std::process::id(), COUNT.fetch_add(1, Relaxed));
+    let module = std::env::temp_dir().join(name);
+    std::fs::write(&module, bytes).unwrap();
+    let out = Command::new(wasmtime().unwrap())
+        .args(["run", "-C", "cache=n", "-C", "parallel-compilation=n", "-W", "timeout=20s", "--invoke", "start"])
+        .arg(&module)
+        .stdin(Stdio::null())
+        .output()
+        .expect("wasmtime runs the tests of WebAssembly");
+    let _ = std::fs::remove_file(&module);
+    match out.status.code() {
+        Some(0) if out.stdout.len() == 8 + mem.len() => {
+            mem.copy_from_slice(&out.stdout[8..]);
+            Native::Returned(i64::from_le_bytes(out.stdout[..8].try_into().unwrap()))
         }
+        Some(code) if code >= FIRST_TRAP && ((code - FIRST_TRAP) as usize) < TrapCode::ALL.len() => Native::Trapped(Some(TrapCode::ALL[(code - FIRST_TRAP) as usize])),
+        code => Native::Crashed(format!("{code:?}: {}", String::from_utf8_lossy(&out.stderr))),
     }
-    write(&Program { module: &m, sources: &SourceMap::default() }, Options::default()).map(|w| w.module)
 }
 
 pub fn is_refused(why: &str) -> bool {
@@ -153,7 +264,7 @@ pub fn can_run(c: &Case) -> bool {
 pub fn agree(module: Module, entry: FuncId, mem: Vec<u8>) -> Result<(), String> {
     let c = Case { module, entry, mem };
     if can_run(&c) {
-        for backend in BACKENDS {
+        for backend in backends() {
             if let Err(e) = check_native(&c, backend) {
                 let r = run(&c.module, c.entry, &c.mem, FUZZ_LIMITS);
                 panic!("{}\n{e}\ninputs {:02x?}\nexpected {:02x?}", c.module, &c.mem[..96], r.mem.get(256..352));

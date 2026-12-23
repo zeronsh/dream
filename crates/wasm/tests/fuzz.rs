@@ -1,5 +1,5 @@
 mod common;
-use common::{BACKENDS, can_run};
+use common::{backends, can_run};
 use dream_cpu::CpuName;
 use dream_interp::diff::{Campaign, check_natives, check_natives_after, well_defined};
 use dream_interp::fuzz::Case;
@@ -16,11 +16,11 @@ fn count(default: u64) -> u64 {
     setting("FUZZ_COUNT", default)
 }
 fn plain(c: &Case) -> Result<(), String> {
-    if can_run(c) { check_natives(c, BACKENDS) } else { Ok(()) }
+    if can_run(c) { check_natives(c, backends()) } else { Ok(()) }
 }
 fn optimized(c: &Case) -> Result<(), String> {
     let better = |m: &mut Module| _ = optimize(m, &Opts { cpu: CpuName::WASM.get(), ..Opts::default() });
-    if can_run(c) { check_natives_after(c, &better, BACKENDS) } else { Ok(()) }
+    if can_run(c) { check_natives_after(c, &better, backends()) } else { Ok(()) }
 }
 
 #[test]
