@@ -1,0 +1,110 @@
+use page.Font
+use rules.{LIMIT, WIDEST}
+
+pub struct Print {
+    words: Vec<Vec<i32>>
+    space: i32
+    line: i32
+
+    invariant 0 <= space && space <= WIDEST && 0 <= line && line <= WIDEST
+    invariant forall t in 0..words.len: all_fit(words[t])
+}
+
+pub ghost fn all_fit(words: [i32]) -> bool {
+    forall k in 0..words.len: 0 <= words[k] && words[k] <= WIDEST
+}
+
+@derive(Eq)
+struct Lines { used: i32, tall: i32 }
+
+ghost fn in_one_line(words: [i32], space: i32, n: usize) -> i32
+    requires n <= words.len
+{
+    if n == 0 {
+        0
+    } else if n == 1 {
+        words[0]
+    } else {
+        min(in_one_line(words, space, n - 1) + space + words[n - 1], WIDEST)
+    }
+}
+
+ghost fn set(words: [i32], space: i32, line: i32, room: i32, n: usize) -> Lines
+    requires n <= words.len
+{
+    if n == 0 {
+        Lines { used: 0, tall: 0 }
+    } else if n == 1 {
+        Lines { used: words[0], tall: line }
+    } else {
+        let before = set(words, space, line, room, n - 1)
+        let next = before.used + space + words[n - 1]
+        if next <= room {
+            Lines { used: next, tall: before.tall }
+        } else {
+            Lines { used: words[n - 1], tall: min(before.tall + line, WIDEST) }
+        }
+    }
+}
+
+impl Font for Print {
+    ghost fn wide_of(self, text: usize) -> i32 {
+        if text < self.words.len {
+            in_one_line(self.words[text], self.space, self.words[text].len)
+        } else {
+            0
+        }
+    }
+
+    ghost fn tall_of(self, text: usize, room: i32) -> i32 {
+        if text < self.words.len {
+            set(self.words[text], self.space, self.line, room, self.words[text].len).tall
+        } else {
+            0
+        }
+    }
+
+    fn wide(self, text: usize) -> i32 {
+        if text >= self.words.len || self.words[text].len == 0 { return 0 }
+        assert all_fit(self.words[text])
+        var used = self.words[text][0]
+        for k in 1..self.words[text].len
+            invariant used == in_one_line(self.words[text], self.space, k) &&
+                0 <= used &&
+                used <= WIDEST
+        {
+            used = min(
+                used as i64 + self.space as i64 + self.words[text][k] as i64,
+                WIDEST as i64
+            ) as i32
+        }
+        used
+    }
+
+    fn tall(self, text: usize, room: i32) -> i32 {
+        if text >= self.words.len || self.words[text].len == 0 { return 0 }
+        assert all_fit(self.words[text])
+        var used = self.words[text][0]
+        var tall = self.line
+        for k in 1..self.words[text].len
+            invariant used == set(self.words[text], self.space, self.line, room, k).used &&
+                tall == set(self.words[text], self.space, self.line, room, k).tall &&
+                0 <= used &&
+                used <= LIMIT &&
+                0 <= tall &&
+                tall <= WIDEST
+        {
+            let word = self.words[text][k]
+            let next = used as i64 + self.space as i64 + word as i64
+            if next <= room as i64 {
+                used = next as i32
+            } else {
+                used = word
+                tall = min(tall + self.line, WIDEST)
+            }
+        }
+        tall
+    }
+}
+
+fn main() {}

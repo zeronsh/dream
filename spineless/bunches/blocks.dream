@@ -1,0 +1,218 @@
+use rules.{ALL_EDGES, LIMIT, PLACES, Style, edges, greatest, is_line, span, together}
+
+@derive(Eq)
+pub struct Rule {
+    own: i64
+    least: i32
+    most: i32
+    along: bool
+
+    invariant 0 <= own && own <= ALL_EDGES && 0 <= least && least <= most && most <= LIMIT
+}
+
+pub const GONE: Rule = Rule { own: 0, least: 0, most: 0, along: false }
+
+pub fn rule_of(style: Style, wide: bool, kids: usize) -> Rule
+    requires kids <= PLACES
+    ensures result.own == edges(style, wide, kids) && result.along == is_line(style, wide)
+    ensures result.least == span(style, wide).least && result.most == span(style, wide).most
+{
+    let one = span(style, wide)
+    Rule {
+        own: edges(style, wide, kids),
+        least: one.least,
+        most: one.most,
+        along: is_line(style, wide)
+    }
+}
+
+pub fn is_same(a: Rule, b: Rule) -> bool
+    ensures result == identical(a, b)
+{
+    a.own == b.own && a.least == b.least && a.most == b.most && a.along == b.along
+}
+
+pub fn held(content: i64, rule: Rule) -> i32
+    ensures 0 <= result && result <= LIMIT
+{
+    max(rule.least as i64, min(content, rule.most as i64)) as i32
+}
+
+pub fn sum(size: [i32], b: usize) -> i64
+    requires 8 * b + 8 <= size.len
+{
+    size[8 * b] as i64 +
+        size[8 * b + 1] as i64 +
+        size[8 * b + 2] as i64 +
+        size[8 * b + 3] as i64 +
+        size[8 * b + 4] as i64 +
+        size[8 * b + 5] as i64 +
+        size[8 * b + 6] as i64 +
+        size[8 * b + 7] as i64
+}
+
+pub fn largest(size: [i32], b: usize) -> i64
+    requires 8 * b + 8 <= size.len
+{
+    max(
+        max(max(size[8 * b], size[8 * b + 1]), max(size[8 * b + 2], size[8 * b + 3])),
+        max(max(size[8 * b + 4], size[8 * b + 5]), max(size[8 * b + 6], size[8 * b + 7]))
+    ) as i64
+}
+
+pub ghost fn line(owner: [usize], size: [i32], box: usize, blocks: usize) -> i64
+    requires blocks <= owner.len && size.len == 8 * owner.len
+{
+    if blocks == 0 {
+        0
+    } else if owner[blocks - 1] == box {
+        line(owner, size, box, blocks - 1) + sum(size, blocks - 1)
+    } else {
+        line(owner, size, box, blocks - 1)
+    }
+}
+
+pub ghost fn pile(owner: [usize], size: [i32], box: usize, blocks: usize) -> i64
+    requires blocks <= owner.len && size.len == 8 * owner.len
+{
+    if blocks == 0 {
+        0
+    } else if owner[blocks - 1] == box {
+        max(pile(owner, size, box, blocks - 1), largest(size, blocks - 1))
+    } else {
+        pile(owner, size, box, blocks - 1)
+    }
+}
+
+pub ghost fn content(rule: Rule, owner: [usize], size: [i32], box: usize) -> i64
+    requires size.len == 8 * owner.len
+{
+    rule.own + if rule.along {
+        line(owner, size, box, owner.len)
+    } else {
+        pile(owner, size, box, owner.len)
+    }
+}
+
+pub ghost fn right(rules: [Rule], owner: [usize], size: [i32], box: usize) -> bool
+    requires size.len == 8 * owner.len && box < size.len && box < rules.len
+{
+    size[box] == held(content(rules[box], owner, size, box), rules[box])
+}
+
+pub ghost fn laid_out(rules: [Rule], owner: [usize], size: [i32]) -> bool {
+    size.len == 8 * owner.len &&
+        rules.len == size.len &&
+        forall box in 0..size.len: right(rules, owner, size, box)
+}
+
+pub ghost fn only_boxes_have_sizes(parent: [usize], owner: [usize], size: [i32]) -> bool {
+    size.len == 8 * owner.len &&
+        size.len <= parent.len &&
+        forall s in 0..size.len: 0 <= size[s] && if s == 0 || parent[s] == usize.MAX {
+            s == 0 || size[s] == 0
+        } else {
+            parent[s] == owner[s / 8]
+        }
+}
+
+ghost fn eight_kids_more(parent: [usize], size: [i32], p: usize, b: usize)
+    requires 8 * b + 8 <= parent.len && 8 * b + 8 <= size.len
+    requires forall s in 8 * b..8 * b + 8: 0 <= size[s] && (parent[s] != p implies size[s] == 0)
+    ensures together(parent, size, p, 8 * b + 8) == together(parent, size, p, 8 * b) + sum(size, b)
+    ensures 0 <= greatest(parent, size, p, 8 * b) implies
+        greatest(parent, size, p, 8 * b + 8) ==
+            max(greatest(parent, size, p, 8 * b), largest(size, b))
+{
+    let n = 8 * b
+    assert together(parent, size, p, n + 4) ==
+        together(parent, size, p, n) +
+            size[n] as i64 +
+            size[n + 1] as i64 +
+            size[n + 2] as i64 +
+            size[n + 3] as i64
+    assert 0 <= greatest(parent, size, p, n) implies
+        greatest(parent, size, p, n + 4) ==
+            max(
+                greatest(parent, size, p, n),
+                max(max(size[n], size[n + 1]), max(size[n + 2], size[n + 3])) as i64
+            )
+}
+
+ghost fn eight_others(parent: [usize], size: [i32], p: usize, b: usize)
+    requires 8 * b + 8 <= parent.len && 8 * b + 8 <= size.len
+    requires forall s in 8 * b..8 * b + 8: parent[s] != p
+    ensures together(parent, size, p, 8 * b + 8) == together(parent, size, p, 8 * b)
+    ensures 0 <= greatest(parent, size, p, 8 * b) implies
+        greatest(parent, size, p, 8 * b + 8) == greatest(parent, size, p, 8 * b)
+{
+    let n = 8 * b
+    assert together(parent, size, p, n + 4) == together(parent, size, p, n)
+    assert 0 <= greatest(parent, size, p, n) implies
+        greatest(parent, size, p, n + 4) == greatest(parent, size, p, n)
+}
+
+pub ghost fn blocks_hold_the_kids(
+    parent: [usize],
+    owner: [usize],
+    size: [i32],
+    p: usize,
+    blocks: usize
+)
+    requires only_boxes_have_sizes(parent, owner, size) && blocks <= owner.len && p < size.len
+    requires parent[0] == usize.MAX && owner[0] >= size.len
+    ensures line(owner, size, p, blocks) == together(parent, size, p, 8 * blocks)
+    ensures pile(owner, size, p, blocks) == greatest(parent, size, p, 8 * blocks) &&
+        0 <= greatest(parent, size, p, 8 * blocks)
+{
+    if blocks > 0 {
+        let b = blocks - 1
+        blocks_hold_the_kids(parent, owner, size, p, b)
+        if owner[b] == p {
+            eight_kids_more(parent, size, p, b)
+        } else {
+            eight_others(parent, size, p, b)
+        }
+    }
+}
+
+pub ghost fn a_line_is_no_less(owner: [usize], size: [i32], p: usize, blocks: usize)
+    requires blocks <= owner.len &&
+        size.len == 8 * owner.len &&
+        forall s in 0..size.len: 0 <= size[s] && size[s] <= LIMIT
+    ensures 0 <= line(owner, size, p, blocks) &&
+        line(owner, size, p, blocks) <= 8 * blocks as i64 * LIMIT as i64
+{
+    if blocks > 0 { a_line_is_no_less(owner, size, p, blocks - 1) }
+}
+
+pub ghost fn a_line_follows_a_size(
+    owner: [usize],
+    was: [i32],
+    size: [i32],
+    box: usize,
+    p: usize,
+    blocks: usize
+)
+    requires blocks <= owner.len &&
+        was.len == 8 * owner.len &&
+        size.len == was.len &&
+        box < size.len
+    requires forall s in 0..size.len: s != box implies size[s] == was[s]
+    ensures line(owner, size, p, blocks) ==
+        line(owner, was, p, blocks) + if box / 8 < blocks && owner[box / 8] == p {
+            size[box] as i64 - was[box] as i64
+        } else {
+            0
+        }
+{
+    if blocks > 0 { a_line_follows_a_size(owner, was, size, box, p, blocks - 1) }
+}
+
+pub ghost fn a_line_ends(owner: [usize], size: [i32], p: usize, from: usize, blocks: usize)
+    requires from <= blocks && blocks <= owner.len && size.len == 8 * owner.len
+    requires forall b in from..blocks: owner[b] != p
+    ensures line(owner, size, p, blocks) == line(owner, size, p, from)
+{
+    if from < blocks { a_line_ends(owner, size, p, from, blocks - 1) }
+}

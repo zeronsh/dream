@@ -1,0 +1,35 @@
+use rules.BLOCKS
+
+pub struct Trace {
+    turns: usize
+    seen: [bool; BLOCKS]
+    why: [usize; BLOCKS]
+}
+
+pub const NEVER: Trace = Trace { turns: 0, seen: [false; BLOCKS], why: [0; BLOCKS] }
+
+pub ghost fn how_many(seen: [bool], blocks: usize) -> usize
+    requires blocks <= seen.len
+    ensures result <= blocks
+{
+    if blocks == 0 { 0 } else { how_many(seen, blocks - 1) + if seen[blocks - 1] { 1 } else { 0 } }
+}
+
+pub ghost fn one_more_is_seen(a: [bool], b: [bool], block: usize, blocks: usize)
+    requires blocks <= a.len &&
+        a.len == b.len &&
+        block < a.len &&
+        !a[block] &&
+        b[block] &&
+        forall i in 0..a.len: i != block implies a[i] == b[i]
+    ensures how_many(b, blocks) == how_many(a, blocks) + if block < blocks { 1 } else { 0 }
+{
+    if blocks > 0 { one_more_is_seen(a, b, block, blocks - 1) }
+}
+
+pub ghost fn none_is_seen(seen: [bool], blocks: usize)
+    requires blocks <= seen.len && forall b in 0..blocks: !seen[b]
+    ensures how_many(seen, blocks) == 0
+{
+    if blocks > 0 { none_is_seen(seen, blocks - 1) }
+}

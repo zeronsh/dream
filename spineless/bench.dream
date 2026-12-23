@@ -1,0 +1,232 @@
+use layout.Layout
+use rules.{ANY, FILL, Kids, NOTHING, Place, Span, Style, fixed}
+
+const ROOT: Style = Style { width: Span { least: 1000, most: 1000, pull: 0 }, height: Span { least: 1000, most: 1000, pull: 0 }, words: NOTHING,
+    margin: 0, padding: 0, gap: 0, kids: Column, along: Start, across: Start }
+const ROW: Style = Style { width: ANY, height: ANY, words: NOTHING, margin: 0, padding: 0, gap: 1, kids: Row, along: Start, across: Start }
+const COLUMN: Style = Style { width: ANY, height: ANY, words: NOTHING, margin: 0, padding: 0, gap: 1, kids: Column, along: Start, across: Start }
+const FULL: Style = Style { width: FILL, height: ANY, words: NOTHING, margin: 0, padding: 0, gap: 0, kids: Row, along: Start, across: Start }
+const PULLS: Style = Style { width: FILL, height: Span { least: 5, most: 5, pull: 0 }, words: NOTHING, margin: 0, padding: 0, gap: 0, kids: Row, along: Start, across: Start }
+
+fn block(w: i32, h: i32) -> Style
+    requires 0 <= w && w <= 1000 && 0 <= h && h <= 1000
+{
+    Style { width: fixed(w), height: fixed(h), words: NOTHING, margin: 0, padding: 0, gap: 0, kids: Row, along: Start, across: Start }
+}
+
+const LABEL: Style = Style { width: FILL, height: Span { least: 20, most: 20, pull: 0 }, words: NOTHING, margin: 0, padding: 0, gap: 0, kids: Row, along: Start, across: Start }
+struct Tree { layout: Layout, list: usize, leaf: usize, all: Vec<usize> }
+
+fn wide(n: usize, kid: Style, holder: Style) -> Option<Tree>
+    needs Alloc
+{
+    var l = Layout.new(ROOT)
+    let list = l.add(0, 0, holder)?
+    var leaf = l.add(list, 0, kid)?
+    var all: Vec<usize> = [leaf]
+    for _ in 1..n
+        invariant l.has(list) && l.has(leaf) && list != 0 && leaf != 0
+    {
+        let last = all[all.len - 1]
+        assume l.has(last) && l.boxes.order.parent[last] == list
+        let next = l.add(list, last, kid)?
+        all.push(next)
+        if all.len == n / 2 + 1 { leaf = next }
+    }
+    Some(Tree { layout: move l, list: list, leaf: leaf, all: move all })
+}
+
+fn deep(n: usize) -> Option<Tree>
+    needs Alloc
+{
+    var l = Layout.new(ROOT)
+    var at = l.add(0, 0, ROW)?
+    var before = at
+    for _ in 1..n
+        invariant l.has(at) && at != 0 && l.has(before)
+    {
+        before = at
+        at = l.add(at, 0, ROW)?
+    }
+    let leaf = l.add(at, 0, block(10, 10))?
+    Some(Tree { layout: move l, list: at, leaf: leaf, all: [leaf] })
+}
+
+fn bushy(n: usize) -> Option<Tree>
+    needs Alloc
+{
+    var l = Layout.new(ROOT)
+    let top = l.add(0, 0, ROW)?
+    var all: Vec<usize> = [top]
+    var k: usize = 0
+    var leaf = top
+    while all.len < n
+        invariant all.len > 0 && l.has(leaf) && leaf != 0 && forall i in 0..all.len: l.has(all[i]) && all[i] != 0
+    {
+        if k >= all.len { return None }
+        let up = all[k]
+        var last: usize = 0
+        for i in 0..8
+            invariant all.len > 0 && l.has(leaf) && leaf != 0 && l.has(up) && up != 0 && forall i in 0..all.len: l.has(all[i]) && all[i] != 0
+        {
+            assume last == 0 || l.has(last) && l.boxes.order.parent[last] == up
+            let s = l.add(up, last, if k % 2 == 0 { COLUMN } else { ROW })?
+            all.push(s)
+            last = s
+            leaf = s
+        }
+        k += 1
+    }
+    var leaves: Vec<usize> = []
+    for i in k..all.len
+        invariant all.len > 0 && l.has(leaf) && leaf != 0 && forall i in 0..all.len: l.has(all[i]) && all[i] != 0
+    {
+        l.style(all[i], block(10, 10))
+        leaves.push(all[i])
+    }
+    let up = l.parent(leaf)
+    Some(Tree { layout: move l, list: up, leaf: leaf, all: move leaves })
+}
+
+fn page(n: usize) -> Option<Tree>
+    needs Alloc
+{
+    var l = Layout.new(ROOT)
+    var all: Vec<usize> = []
+    var before: usize = 0
+    for _ in 0..max(n / 10, 1)
+        invariant l.has(0)
+    {
+        assume before == 0 || l.has(before) && l.boxes.order.parent[before] == 0
+        let row = l.add(0, before, FULL)?
+        assume row != 0 && l.has(row)
+        before = row
+        var last: usize = 0
+        for i in 0..9
+            invariant l.has(row) && row != 0 && l.has(0)
+        {
+            assume last == 0 || l.has(last) && l.boxes.order.parent[last] == row
+            let s = l.add(row, last, if i == 1 { LABEL } else { block(16, 10) })?
+            last = s
+            if i != 1 { all.push(s) }
+        }
+        assume l.has(0)
+    }
+    if all.len == 0 { return None }
+    Some(Tree { layout: move l, list: 0, leaf: all[all.len / 2], all: move all })
+}
+
+fn number(args: [str], k: usize) -> usize {
+    if k < args.len { args[k].to_u64().or(0) as usize } else { 0 }
+}
+
+fn steps(op: str, mut t: Tree, times: usize) -> i64
+    needs Alloc
+{
+    var sum: i64 = 0
+    let leaf = t.leaf
+    let list = t.list
+    assume t.layout.has(leaf) && t.layout.has(list) && leaf != 0
+    for i in 0..times
+        invariant t.layout.has(leaf) && t.layout.has(list) && leaf != 0
+    {
+        let big = if i % 2 == 0 { 20 } else { 16 }
+        match op {
+            "style" => { t.layout.style(leaf, block(big, 10))
+ t.layout.relayout() }
+            "both" => { t.layout.style(leaf, block(big, big))
+ t.layout.relayout() }
+            "some" => {
+                var k: usize = 0
+                while k < t.all.len
+                    decreases t.all.len - min(k, t.all.len)
+                {
+                    let s = t.all[k]
+                    assume t.layout.has(s)
+                    t.layout.style(s, block(big, 10))
+                    k += 100
+                    assume k <= t.all.len + 100
+                }
+                t.layout.relayout()
+            }
+            "edit" => t.layout.style(leaf, block(big, 10))
+            "same" => { t.layout.style(leaf, block(16, 10))
+ t.layout.relayout() }
+            "pull" => { t.layout.style(leaf, if i % 2 == 0 { PULLS } else { FULL })
+ t.layout.relayout() }
+            "resize" => { t.layout.resize(big * 40, big * 40)
+ t.layout.relayout() }
+            "nothing" => t.layout.relayout()
+            "position" => { let (x, y) = t.layout.position(leaf)
+ sum +%= x +% y }
+            "add" => {
+                let Some(s) = t.layout.add(list, 0, block(16, 10)) else { return 0 }
+                t.layout.relayout()
+                assume s != 0 && t.layout.has(s)
+                t.layout.remove(s)
+                t.layout.relayout()
+            }
+            "insert" => {
+                let Some(s) = t.layout.add(list, 0, block(16, 10)) else { return 0 }
+                assume s != 0 && t.layout.has(s)
+                t.layout.remove(s)
+            }
+            _ => {}
+        }
+        assume t.layout.has(leaf) && t.layout.has(list)
+    }
+    sum
+}
+
+fn make(shape: str, n: usize) -> Option<Tree>
+    needs Alloc
+{
+    match shape {
+        "wide" => wide(n, block(16, 10), ROW)
+        "pull" => wide(n, PULLS, FULL)
+        "deep" => deep(n)
+        "page" => page(n)
+        _ => bushy(n)
+    }
+}
+
+fn main(args: [str])
+    needs Out, Clock, Alloc
+{
+    if args.len < 5 { return }
+    let op = args[1]
+    let n = number(args, 3)
+    let times = number(args, 4)
+    if op == "build" || op == "first" {
+        var spent: i64 = 0
+        for _ in 0..times {
+            let from = Clock.now()
+            var made = make(args[2], n)
+            let built = Clock.now()
+            match mut made {
+                Some(mut t) => t.layout.relayout()
+                None => {}
+            }
+            let more = Clock.now().since(if op == "first" { built } else { from }).as_nanos()
+            spent +%= more
+        }
+        Out.println("{if times == 0 { 0.0 } else { spent as f64 / times as f64 }} 0")
+        return
+    }
+    var made = make(args[2], n)
+    match mut made {
+        Some(mut t) => {
+            t.layout.relayout()
+            let from = Clock.now()
+            let sum = steps(op, mut t, times)
+            let spent = Clock.now().since(from).as_nanos()
+            assume t.layout.has(t.leaf) && t.leaf != 0
+            let at = t.layout.size(t.leaf)
+            let place = t.layout.position(t.leaf)
+            let x = at.0 as i64 +% place.0
+            let left = if op == "position" { sum } else { x }
+            Out.println("{if times == 0 { 0.0 } else { spent as f64 / times as f64 }} {left}")
+        }
+        None => Out.println("no room")
+    }
+}

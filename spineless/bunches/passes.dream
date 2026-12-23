@@ -1,0 +1,730 @@
+use bunches.Bunches
+use order.Order
+use side.small
+use telling.{can_be_told, is_kept, it_is_known_after, tell, what_is_known_is_low}
+use axis.{
+    its_top_moved, is_beside, tops_only_moved, is_beside, tops_only_moved, all_are_based,
+    only_handed, only_this_block, share_block, stays_handed, Axis, all_heard, as_roomy, heard_twice,
+    in_order, is_heard, is_near, more_is_low, others_are_the_same, turn
+}
+use blocks.laid_out
+use side.all_is_laid_out
+use marks.Marks
+use rules.{BLOCKS, LIMIT}
+use share.{
+    gets_its_share, shared, who_is_handed_gets_its_share, fitting, is_based, is_handed, set_base
+}
+use trace.{NEVER, Trace, how_many, none_is_seen, one_more_is_seen}
+use tree.Tree
+
+pub ghost fn is_new(was: [i32], now: [i32], i: usize) -> bool {
+    i < was.len && i < now.len && now[i] != was[i]
+}
+
+pub ghost fn needs_to_rise<S: Marks>(
+    was: Axis<S>,
+    now: Axis<S>,
+    t: Tree,
+    b: usize,
+    why: usize
+) -> bool {
+    was.side.late.has(b) ||
+        is_beside(t, why, b) && is_new(was.side.size, now.side.size, why) ||
+        why < t.above.len && t.above[why] == b && its_top_moved(was.side, now.side, t, why)
+}
+
+pub ghost fn base_moved<S: Marks>(was: Axis<S>, now: Axis<S>, t: Tree, b: usize) -> bool {
+    b < t.owner.len &&
+        t.owner[b] < t.first.len &&
+        is_new(was.share.base, now.share.base, t.first[t.owner[b]])
+}
+
+pub ghost fn its_room_moved<S: Marks>(was: Axis<S>, now: Axis<S>, t: Tree, b: usize) -> bool {
+    b < t.owner.len &&
+        t.owner[b] < t.first.len &&
+        t.first[t.owner[b]] == b &&
+        is_new(was.share.given, now.share.given, t.owner[b])
+}
+
+pub ghost fn needs_to_fall<S: Marks>(
+    was: Axis<S>,
+    now: Axis<S>,
+    t: Tree,
+    b: usize,
+    why: usize
+) -> bool {
+    was.share.low.has(b) ||
+        is_near(t, why, b) && is_new(was.side.size, now.side.size, why) ||
+        its_room_moved(was, now, t, b) ||
+        base_moved(was, now, t, b)
+}
+
+pub ghost fn is_only_measured<S: Marks>(was: Axis<S>, now: Axis<S>) -> bool {
+    identical(now.side.rules, was.side.rules) &&
+        identical(now.share.pull, was.share.pull) &&
+        identical(now.share.bends, was.share.bends) &&
+        identical(now.share.asks, was.share.asks) &&
+        now.side.late.end() == was.side.late.end() &&
+        now.share.low.end() == was.share.low.end()
+}
+
+ghost fn only_seen_ones_changed<S: Marks>(
+    was: Axis<S>,
+    now: Axis<S>,
+    t: Tree,
+    seen: [bool; BLOCKS]
+) -> bool {
+    now.side.up.len == was.side.up.len &&
+        now.side.size.len == was.side.size.len &&
+        now.side.up.len <= BLOCKS &&
+        t.first.len == now.side.size.len &&
+        (forall b in 0..now.side.up.len: its_top_moved(was.side, now.side, t, b) implies seen[b]) &&
+        forall s in 0..now.side.size.len: now.side.size[s] != was.side.size[s] implies
+            t.first[s] < BLOCKS && seen[t.first[s]]
+}
+
+pub ghost fn all_rise_for_a_reason<S: Marks>(
+    was: Axis<S>,
+    now: Axis<S>,
+    t: Tree,
+    rise: Trace
+) -> bool {
+    forall b in 0..t.owner.len: now.side.late.has(b) || rise.seen[b] implies
+        needs_to_rise(was, now, t, b, rise.why[b])
+}
+
+pub ghost fn all_fall_for_a_reason<S: Marks>(
+    was: Axis<S>,
+    now: Axis<S>,
+    t: Tree,
+    fall: Trace
+) -> bool {
+    forall b in 0..t.owner.len: now.share.low.has(b) || fall.seen[b] implies
+        needs_to_fall(was, now, t, b, fall.why[b])
+}
+
+ghost fn a_reason_to_fall_stays<S: Marks>(
+    was: Axis<S>,
+    mid: Axis<S>,
+    now: Axis<S>,
+    t: Tree,
+    box: usize,
+    why: usize,
+    after: usize,
+    seen: bool,
+    b: usize
+)
+    requires b < t.owner.len &&
+        t.owner.len <= now.share.low.end() &&
+        (now.share.low.has(b) || seen) &&
+        (mid.share.low.has(b) || seen implies needs_to_fall(was, mid, t, b, why))
+    requires more_is_low(
+        mid.share.low,
+        now.share.low,
+        t,
+        is_new(mid.side.size, now.side.size, box),
+        box
+    ) &&
+        others_are_the_same(mid.side.size, now.side.size, box) &&
+        identical(now.share.given, mid.share.given) &&
+        identical(now.share.base, mid.share.base)
+    requires is_new(mid.side.size, now.side.size, box) implies
+        is_new(was.side.size, now.side.size, box)
+    requires after ==
+        if is_new(mid.side.size, now.side.size, box) && is_near(t, box, b) { box } else { why }
+    ensures needs_to_fall(was, now, t, b, after)
+{}
+
+ghost fn a_reason_to_rise_stays<S: Marks>(
+    was: Axis<S>,
+    mid: Axis<S>,
+    now: Axis<S>,
+    t: Tree,
+    b: usize,
+    why: usize,
+    after: usize,
+    k: usize
+)
+    requires 1 <= b &&
+        b < t.owner.len &&
+        k < t.owner.len &&
+        identical(now.side.rules, mid.side.rules) &&
+        was.side.up.len == t.owner.len &&
+        tops_only_moved(mid.side, now.side, t, b) &&
+        others_are_the_same(mid.side.size, now.side.size, t.owner[b])
+    requires its_top_moved(mid.side, now.side, t, b) implies its_top_moved(was.side, now.side, t, b)
+    requires is_new(mid.side.size, now.side.size, t.owner[b]) implies
+        is_new(was.side.size, now.side.size, t.owner[b])
+    requires needs_to_rise(was, mid, t, k, why) ||
+        k == t.above[b] && its_top_moved(mid.side, now.side, t, b) ||
+        is_beside(t, t.owner[b], k) && is_new(mid.side.size, now.side.size, t.owner[b])
+    requires after == if is_beside(t, t.owner[b], k) &&
+        is_new(mid.side.size, now.side.size, t.owner[b])
+    {
+        t.owner[b]
+    } else if k == t.above[b] && its_top_moved(mid.side, now.side, t, b) {
+        b
+    } else {
+        why
+    }
+    ensures needs_to_rise(was, now, t, k, after)
+{}
+
+@noinline
+ghost fn a_turn_is_seen<S: Marks>(
+    was: Axis<S>,
+    mid: Axis<S>,
+    now: Axis<S>,
+    t: Tree,
+    b: usize,
+    had: [bool; BLOCKS],
+    seen: [bool; BLOCKS]
+)
+    requires only_seen_ones_changed(was, mid, t, had) &&
+        1 <= b &&
+        b < BLOCKS &&
+        b < t.owner.len &&
+        t.owner[b] < t.first.len &&
+        in_order(mid, t)
+    requires tops_only_moved(mid.side, now.side, t, b) &&
+        others_are_the_same(mid.side.size, now.side.size, t.owner[b]) &&
+        identical(now.side.rules, mid.side.rules) &&
+        (t.above[b] != 0 implies identical(now.side.size, mid.side.size))
+    requires seen[b] && forall k in 0..BLOCKS: k != b implies seen[k] == had[k]
+    ensures only_seen_ones_changed(was, now, t, seen)
+{
+    assert forall k in 0..now.side.up.len: k != b && its_top_moved(was.side, now.side, t, k) implies
+        its_top_moved(was.side, mid.side, t, k) && had[k]
+    assert t.first[t.owner[b]] != b implies identical(now.side.size, mid.side.size)
+}
+
+fn rise<S: Marks>(mut a: Axis<S>, t: Tree, mut total: [i64], g: Bunches, o: Order)
+    requires in_order(a, t) && is_kept(g, o, a.side.size, total)
+    ensures is_kept(g, o, a.side.size, total)
+    ensures in_order(a, t) &&
+        is_only_measured(old(a), a) &&
+        identical(a.share.given, old(a).share.given) &&
+        identical(a.share.base, old(a).share.base) &&
+        all_heard(old(a), a, t.first.len)
+    ensures forall b in 0..a.side.late.end(): !a.side.late.has(b)
+    ensures a.rise.turns == how_many(a.rise.seen, t.owner.len) &&
+        all_rise_for_a_reason(old(a), a, t, a.rise)
+    ensures a.fall.turns == 0 &&
+        (forall b in 0..BLOCKS: !a.fall.seen[b]) &&
+        all_fall_for_a_reason(old(a), a, t, a.fall)
+{
+    ghost var rise = NEVER
+    ghost var fall = NEVER
+    ghost var top = a.side.late.end()
+    assert rise.turns == how_many(rise.seen, t.owner.len) by none_is_seen(rise.seen, t.owner.len)
+    while a.side.late.last() is Some(b)
+        invariant in_order(a, t) &&
+            is_only_measured(old(a), a) &&
+            identical(a.share.given, old(a).share.given) &&
+            identical(a.share.base, old(a).share.base) &&
+            all_heard(old(a), a, t.first.len)
+        invariant is_kept(g, o, a.side.size, total)
+        invariant forall k in top..a.side.late.end(): !a.side.late.has(k)
+        invariant forall k in 0..top: k < BLOCKS implies !rise.seen[k]
+        invariant rise.turns == how_many(rise.seen, t.owner.len) &&
+            only_seen_ones_changed(old(a), a, t, rise.seen) &&
+            all_rise_for_a_reason(old(a), a, t, rise)
+        invariant fall.turns == 0 &&
+            (forall k in 0..BLOCKS: !fall.seen[k]) &&
+            all_fall_for_a_reason(old(a), a, t, fall)
+        decreases top
+    {
+        ghost top = b
+        ghost let mid = a
+        ghost let had = rise
+        ghost let told = fall
+        assert b < t.owner.len
+        let box = t.owner[b]
+        assert only_seen_ones_changed(old(a), mid, t, had.seen) && !had.seen[b]
+        assert forall s in 0..mid.side.size.len: mid.side.size[s] != old(a).side.size[s] implies
+            t.first[s] < BLOCKS && had.seen[t.first[s]]
+        assert !its_top_moved(old(a).side, mid.side, t, b)
+        assert t.first[box] == b implies mid.side.size[box] == old(a).side.size[box]
+        assert 8 <= box implies
+            t.owner[box / 8] < t.first.len && t.first[t.owner[box / 8]] <= box / 8 && box / 8 < b
+        assert small(a.side.size) && box < a.side.size.len
+        let was = a.side.size[box]
+        assert 0 <= was && was <= LIMIT
+        ghost let before = total
+        assert can_be_told(g, o, total) by what_is_known_is_low(g, o, a.side.size, total)
+        turn(mut a, t, b)
+        assert more_is_low(
+            mid.share.low,
+            a.share.low,
+            t,
+            is_new(mid.side.size, a.side.size, box),
+            box
+        ) && others_are_the_same(mid.side.size, a.side.size, box)
+        assert small(a.side.size) && 0 <= a.side.size[box] && a.side.size[box] <= LIMIT
+        tell(mut total, g, o, box, a.side.size[box], was)
+        assert is_kept(g, o, a.side.size, total) by it_is_known_after(
+            g,
+            o,
+            mid.side.size,
+            a.side.size,
+            before,
+            total,
+            box
+        )
+        assert forall k in 0..a.side.late.end(): a.side.late.has(k) implies k < b
+        assert all_heard(old(a), a, t.first.len) by heard_twice(old(a), mid, a, t.first.len)
+        ghost rise.seen[b] = true
+        ghost rise.turns = had.turns + 1
+        ghost let rose = its_top_moved(mid.side, a.side, t, b)
+        ghost let grew = a.side.size[box] != mid.side.size[box]
+        ghost let list = if box < 8 { t.first[box] } else { t.first[t.owner[box / 8]] }
+        ghost rise.why[t.above[b]] = if rose { b } else { had.why[t.above[b]] }
+        ghost rise.why[box / 8] = if grew && 8 <= box { box } else { rise.why[box / 8] }
+        ghost rise.why[list] = if grew && 8 <= box { box } else { rise.why[list] }
+        ghost fall.why[box / 8] = if grew { box } else { fall.why[box / 8] }
+        ghost fall.why[t.first[box]] = if grew { box } else { fall.why[t.first[box]] }
+        ghost fall.why[list] = if grew { box } else { fall.why[list] }
+        assert only_seen_ones_changed(old(a), a, t, rise.seen) by a_turn_is_seen(
+            old(a),
+            mid,
+            a,
+            t,
+            b,
+            had.seen,
+            rise.seen
+        )
+        assert forall k in 0..t.owner.len: a.side.late.has(k) || rise.seen[k] implies
+            needs_to_rise(old(a), a, t, k, rise.why[k]) by a_reason_to_rise_stays(
+                old(a),
+                mid,
+                a,
+                t,
+                b,
+                had.why[k],
+                rise.why[k],
+                k
+            )
+        assert !had.seen[b] && mid.side.size.len == t.first.len
+        assert t.first[box] == b implies mid.side.size[box] == old(a).side.size[box]
+        assert is_new(mid.side.size, a.side.size, box) implies
+            is_new(old(a).side.size, a.side.size, box)
+        assert forall k in 0..t.owner.len: a.share.low.has(k) || fall.seen[k] implies
+            needs_to_fall(old(a), a, t, k, fall.why[k]) by a_reason_to_fall_stays(
+                old(a),
+                mid,
+                a,
+                t,
+                box,
+                told.why[k],
+                fall.why[k],
+                fall.seen[k],
+                k
+            )
+        assert how_many(rise.seen, t.owner.len) ==
+            how_many(had.seen, t.owner.len) + 1 by one_more_is_seen(
+                had.seen,
+                rise.seen,
+                b,
+                t.owner.len
+            )
+    }
+    ghost let done = a
+    ghost a.rise = rise
+    ghost a.fall = fall
+    assert forall s in 0..t.first.len: is_heard(old(a), done, s) implies is_heard(old(a), a, s)
+}
+
+@inline
+pub fn settle<S: Marks>(mut a: Axis<S>, t: Tree, mut total: [i64], g: Bunches, o: Order)
+    requires in_order(a, t) && is_kept(g, o, a.side.size, total)
+    ensures is_kept(g, o, a.side.size, total)
+    ensures in_order(a, t) &&
+        is_only_measured(old(a), a) &&
+        identical(a.share.given, old(a).share.given) &&
+        identical(a.share.base, old(a).share.base) &&
+        all_heard(old(a), a, t.first.len)
+    ensures forall b in 0..a.side.late.end(): !a.side.late.has(b)
+    ensures a.rise.turns == how_many(a.rise.seen, t.owner.len) &&
+        all_rise_for_a_reason(old(a), a, t, a.rise)
+    ensures a.fall.turns == 0 &&
+        (forall b in 0..BLOCKS: !a.fall.seen[b]) &&
+        all_fall_for_a_reason(old(a), a, t, a.fall)
+{
+    if a.side.late.last() is None {
+        ghost a.rise = NEVER
+        ghost a.fall = NEVER
+        assert a.rise.turns == how_many(a.rise.seen, t.owner.len) by none_is_seen(
+            a.rise.seen,
+            t.owner.len
+        )
+        assert forall s in 0..t.first.len: is_heard(old(a), a, s)
+    } else {
+        rise(mut a, t, mut total, g, o)
+    }
+}
+
+pub ghost fn falls_from_here<S: Marks>(was: Axis<S>, now: Axis<S>, t: Tree, b: usize) -> bool {
+    was.share.low.has(b) || its_room_moved(was, now, t, b) || base_moved(was, now, t, b)
+}
+
+ghost fn waits<S: Marks>(a: Axis<S>, t: Tree, rest: usize, b: usize) -> bool {
+    a.share.low.has(b) ||
+        rest != 0 &&
+            rest <= b &&
+            rest < t.owner.len &&
+            b < t.owner.len &&
+            t.owner[b] == t.owner[rest]
+}
+
+ghost fn all_but_the_rest_is_handed<S: Marks>(a: Axis<S>, t: Tree, rest: usize) -> bool {
+    all_are_based(a, t) &&
+        forall s in 0..t.first.len: is_handed(a.share, t, a.side.rules, a.side.size, s) ||
+            waits(a, t, rest, s / 8)
+}
+
+ghost fn all_fall_from_here<S: Marks>(
+    was: Axis<S>,
+    now: Axis<S>,
+    t: Tree,
+    rest: usize,
+    fall: Trace
+) -> bool {
+    forall b in 0..t.owner.len: waits(now, t, rest, b) || fall.seen[b] implies
+        falls_from_here(was, now, t, b)
+}
+
+ghost fn is_open(t: Tree, bottom: usize, rest: usize) -> bool {
+    rest != 0 implies rest < t.owner.len && bottom <= rest && t.first[t.owner[rest]] < bottom
+}
+
+ghost fn was_opened(t: Tree, bottom: usize, b: usize) -> bool {
+    1 <= b && b < t.owner.len && t.first[t.owner[b]] < bottom
+}
+
+ghost fn only_seen_ones_are_new<S: Marks>(
+    was: Axis<S>,
+    now: Axis<S>,
+    t: Tree,
+    seen: [bool; BLOCKS]
+) -> bool {
+    t.first.len == 8 * t.owner.len &&
+        t.owner.len <= BLOCKS &&
+        now.share.given.len == t.first.len &&
+        was.share.given.len == t.first.len &&
+        now.share.base.len == t.owner.len &&
+        was.share.base.len == t.owner.len &&
+        (forall s in 0..t.first.len: now.share.given[s] != was.share.given[s] implies
+            seen[s / 8]) &&
+        forall b in 0..t.owner.len: now.share.base[b] != was.share.base[b] implies seen[b]
+}
+
+ghost fn waits_for_a_reason<S: Marks>(
+    was: Axis<S>,
+    now: Axis<S>,
+    t: Tree,
+    had: usize,
+    b: usize,
+    k: usize
+) -> bool {
+    k != b && waits(was, t, had, k) ||
+        base_moved(was, now, t, k) ||
+        its_room_moved(was, now, t, k) && t.owner[k] / 8 == b
+}
+
+fn open_block<S: Marks>(mut a: Axis<S>, t: Tree, had: usize, b: usize) -> usize
+    requires all_but_the_rest_is_handed(a, t, had) && 1 <= b && b < t.owner.len
+    requires had == 0 || had == b && t.first[t.owner[b]] != b
+    ensures all_but_the_rest_is_handed(a, t, result) && !waits(a, t, result, b)
+    ensures result < t.owner.len &&
+        (result != 0 implies b < result && t.owner[result] == t.owner[b])
+    ensures forall k in 0..t.owner.len: waits(a, t, result, k) implies
+        waits_for_a_reason(old(a), a, t, had, b, k)
+    ensures only_this_block(old(a), a, b) &&
+        a.share.base.len == old(a).share.base.len &&
+        (forall k in 0..a.share.base.len: k != b implies a.share.base[k] == old(a).share.base[k]) &&
+        (a.share.base[b] != old(a).share.base[b] implies t.first[t.owner[b]] == b)
+    ensures identical(a.rise, old(a).rise) && identical(a.fall, old(a).fall)
+    ensures is_only_measured(old(a), a) &&
+        identical(a.side, old(a).side) &&
+        all_heard(old(a), a, t.first.len)
+{
+    let p = t.owner[b]
+    var rest: usize = 0
+    a.share.low.clear(b)
+    assert fitting(a.share, t, a.side.rules, a.side.size)
+    assert forall q in 0..t.first.len: q != p || t.first[p] != b || !a.share.bends[p] implies
+        is_based(a.share, t, a.side.rules, a.side.size, q)
+    assert forall s in 0..t.first.len: is_handed(a.share, t, a.side.rules, a.side.size, s) ||
+        s / 8 == b ||
+        waits(a, t, had, s / 8)
+    if a.share.bends[p] {
+        if t.first[p] == b {
+            if set_base(mut a.share, t, a.side.rules, a.side.size, p) { rest = t.after(b) }
+        } else if had != 0 {
+            rest = t.after(b)
+        }
+        assert all_are_based(a, t)
+        ghost let mid = a
+        assert forall s in 0..t.first.len: is_handed(a.share, t, a.side.rules, a.side.size, s) ||
+            s / 8 == b ||
+            waits(a, t, rest, s / 8)
+        assert forall s in 0..t.first.len: is_heard(old(a), mid, s)
+        share_block(mut a, t, b)
+        assert forall s in 0..t.first.len: s / 8 != b implies stays_handed(mid, a, t, s)
+        assert forall s in 0..t.first.len: is_handed(a.share, t, a.side.rules, a.side.size, s) ||
+            waits(a, t, rest, s / 8)
+        assert forall s in 0..t.first.len: is_heard(mid, a, s) && is_heard(old(a), a, s)
+    } else {
+        assert forall s in 0..t.first.len: is_heard(old(a), a, s)
+        assert forall s in 0..t.first.len: is_handed(a.share, t, a.side.rules, a.side.size, s) ||
+            waits(a, t, rest, s / 8)
+    }
+    rest
+}
+
+ghost fn a_reason_to_fall_from_here_stays<S: Marks>(
+    was: Axis<S>,
+    mid: Axis<S>,
+    now: Axis<S>,
+    t: Tree,
+    had: usize,
+    rest: usize,
+    b: usize,
+    k: usize,
+    seen: bool
+)
+    requires k < t.owner.len &&
+        1 <= b &&
+        b < t.owner.len &&
+        now.share.base.len == t.owner.len &&
+        mid.share.base.len == t.owner.len &&
+        was.share.base.len == t.owner.len &&
+        now.share.given.len == t.first.len &&
+        mid.share.given.len == t.first.len &&
+        was.share.given.len == t.first.len
+    requires waits(now, t, rest, k) || seen
+    requires waits(now, t, rest, k) implies waits_for_a_reason(mid, now, t, had, b, k)
+    requires waits(mid, t, had, k) || seen implies falls_from_here(was, mid, t, k)
+    requires only_this_block(mid, now, b) &&
+        forall s in 8 * b..8 * b + 8: mid.share.given[s] == was.share.given[s]
+    requires (forall i in 0..t.owner.len: i != b implies now.share.base[i] == mid.share.base[i]) &&
+        mid.share.base[b] == was.share.base[b]
+    ensures falls_from_here(was, now, t, k)
+{}
+
+fn next_block<S: Marks>(low: S, rest: usize) -> Option<usize>
+    ensures match result {
+        Some(b) => if rest == 0 { b < low.end() && low.has(b) } else { b == rest }
+        None => rest == 0 && forall k in 0..low.end(): !low.has(k)
+    }
+    ensures rest == 0 && result is Some(b) implies forall k in 0..b: !low.has(k)
+{
+    if rest == 0 { low.first() } else { Some(rest) }
+}
+
+ghost fn who_is_told_comes_later<S: Marks>(
+    mid: Axis<S>,
+    now: Axis<S>,
+    t: Tree,
+    had: usize,
+    rest: usize,
+    b: usize,
+    k: usize
+)
+    requires all_are_based(now, t) &&
+        1 <= b &&
+        b < t.owner.len &&
+        k < t.owner.len &&
+        now.share.base.len == t.owner.len &&
+        mid.share.base.len == t.owner.len
+    requires forall i in 0..t.owner.len: i != b implies now.share.base[i] == mid.share.base[i]
+    requires waits(now, t, rest, k) &&
+        !waits(now, t, rest, b) &&
+        waits_for_a_reason(mid, now, t, had, b, k)
+    ensures k != b &&
+        1 <= k &&
+        (waits(mid, t, had, k) || b < k && t.owner[k] < t.first.len && b <= t.first[t.owner[k]])
+{}
+
+@noinline
+fn fall<S: Marks>(mut a: Axis<S>, t: Tree)
+    requires in_order(a, t) && a.fall.turns == 0 && forall b in 0..BLOCKS: !a.fall.seen[b]
+    ensures in_order(a, t) && forall b in 0..a.share.low.end(): !a.share.low.has(b)
+    ensures is_only_measured(old(a), a) &&
+        identical(a.side, old(a).side) &&
+        identical(a.rise, old(a).rise) &&
+        all_heard(old(a), a, t.first.len)
+    ensures a.fall.turns == how_many(a.fall.seen, t.owner.len) &&
+        identical(a.fall.why, old(a).fall.why) &&
+        forall b in 0..t.owner.len: a.fall.seen[b] implies
+            falls_from_here(old(a), a, t, b) && a.fall.why[b] == old(a).fall.why[b]
+{
+    ghost var fall = a.fall
+    ghost var bottom: usize = 1
+    var rest: usize = 0
+    assert fall.turns == how_many(fall.seen, t.owner.len) by none_is_seen(fall.seen, t.owner.len)
+    while next_block(a.share.low, rest) is Some(b)
+        invariant all_but_the_rest_is_handed(a, t, rest) && is_open(t, bottom, rest)
+        invariant 1 <= bottom &&
+            forall k in 0..t.owner.len: fall.seen[k] implies was_opened(t, bottom, k)
+        invariant is_only_measured(old(a), a) &&
+            identical(a.side, old(a).side) &&
+            identical(a.rise, old(a).rise) &&
+            all_heard(old(a), a, t.first.len)
+        invariant forall k in 0..bottom: k < a.share.low.end() implies !a.share.low.has(k)
+        invariant forall k in 0..t.owner.len: fall.seen[k] implies !waits(a, t, rest, k)
+        invariant only_seen_ones_are_new(old(a), a, t, fall.seen) &&
+            all_fall_from_here(old(a), a, t, rest, fall)
+        invariant fall.turns == how_many(fall.seen, t.owner.len) &&
+            identical(fall.why, old(a).fall.why)
+        decreases t.owner.len - fall.turns
+    {
+        ghost let mid = a
+        ghost let had = fall
+        ghost let before = rest
+        assert rest == 0 implies a.share.low.has(b) && b < t.owner.len && 1 <= b
+        assert rest == 0 implies bottom <= b
+        assert 1 <= b && b < t.owner.len && bottom <= b
+        ghost let floor = bottom
+        ghost bottom = if rest == 0 { b + 1 } else { bottom }
+        rest = open_block(mut a, t, rest, b)
+        assert forall k in 0..t.owner.len: waits(a, t, rest, k) implies
+            k != b &&
+                1 <= k &&
+                (waits(mid, t, before, k) ||
+                    b < k &&
+                        t.owner[k] < t.first.len &&
+                        b <= t.first[t.owner[k]]) by who_is_told_comes_later(
+                            mid,
+                            a,
+                            t,
+                            before,
+                            rest,
+                            b,
+                            k
+                        )
+        assert bottom <= b + 1
+        assert forall k in 0..bottom: k < t.owner.len && k != b implies !waits(mid, t, before, k)
+        assert forall k in 0..bottom: k < t.owner.len implies !waits(a, t, rest, k)
+        assert forall k in 0..t.owner.len: had.seen[k] implies
+            was_opened(t, floor, k) && !waits(mid, t, before, k)
+        assert forall k in 0..t.owner.len: had.seen[k] implies !waits(a, t, rest, k)
+        assert is_open(t, bottom, rest)
+        assert forall s in 0..t.first.len: a.share.given[s] != old(a).share.given[s] implies
+            s / 8 == b || had.seen[s / 8]
+        assert forall k in 0..t.owner.len: a.share.base[k] != old(a).share.base[k] implies
+            k == b || had.seen[k]
+        ghost fall.seen[b] = true
+        ghost fall.turns = had.turns + 1
+        assert how_many(fall.seen, t.owner.len) ==
+            how_many(had.seen, t.owner.len) + 1 by one_more_is_seen(
+                had.seen,
+                fall.seen,
+                b,
+                t.owner.len
+            )
+        assert forall k in 0..t.owner.len: waits(a, t, rest, k) || fall.seen[k] implies
+            falls_from_here(old(a), a, t, k) by a_reason_to_fall_from_here_stays(
+                old(a),
+                mid,
+                a,
+                t,
+                before,
+                rest,
+                b,
+                k,
+                fall.seen[k]
+            )
+        assert all_heard(old(a), a, t.first.len) by heard_twice(old(a), mid, a, t.first.len)
+        assert only_seen_ones_are_new(old(a), a, t, fall.seen)
+    }
+    ghost let done = a
+    ghost a.fall = fall
+    assert forall s in 0..t.first.len: is_heard(old(a), done, s) implies is_heard(old(a), a, s)
+}
+
+@inline
+pub fn share<S: Marks>(mut a: Axis<S>, t: Tree)
+    requires in_order(a, t) && a.fall.turns == 0 && forall b in 0..BLOCKS: !a.fall.seen[b]
+    ensures in_order(a, t) && forall b in 0..a.share.low.end(): !a.share.low.has(b)
+    ensures is_only_measured(old(a), a) &&
+        identical(a.side, old(a).side) &&
+        identical(a.rise, old(a).rise) &&
+        all_heard(old(a), a, t.first.len)
+    ensures a.fall.turns == how_many(a.fall.seen, t.owner.len) &&
+        identical(a.fall.why, old(a).fall.why) &&
+        forall b in 0..t.owner.len: a.fall.seen[b] implies
+            falls_from_here(old(a), a, t, b) && a.fall.why[b] == old(a).fall.why[b]
+{
+    if next_block(a.share.low, 0) is None {
+        assert a.fall.turns == how_many(a.fall.seen, t.owner.len) by none_is_seen(
+            a.fall.seen,
+            t.owner.len
+        )
+        assert forall s in 0..t.first.len: is_heard(old(a), a, s)
+    } else {
+        fall(mut a, t)
+    }
+}
+
+pub ghost fn looked_only_where_needed<S: Marks>(was: Axis<S>, now: Axis<S>, t: Tree) -> bool {
+    t.owner.len <= BLOCKS &&
+        now.rise.turns == how_many(now.rise.seen, t.owner.len) &&
+        now.fall.turns == how_many(now.fall.seen, t.owner.len) &&
+        forall b in 0..t.owner.len: (now.rise.seen[b] implies
+                needs_to_rise(was, now, t, b, now.rise.why[b])) &&
+            (now.fall.seen[b] implies needs_to_fall(was, now, t, b, now.fall.why[b]))
+}
+
+@inline
+pub fn lay_out<S: Marks>(mut a: Axis<S>, t: Tree, mut total: [i64], g: Bunches, o: Order)
+    requires in_order(a, t) && is_kept(g, o, a.side.size, total)
+    ensures is_kept(g, o, a.side.size, total)
+    ensures in_order(a, t) && is_only_measured(old(a), a) && all_heard(old(a), a, t.first.len)
+    ensures laid_out(a.side.rules, t.owner, a.side.size) && looked_only_where_needed(old(a), a, t)
+    ensures shared(
+        t.owner,
+        a.side.rules,
+        a.side.size,
+        a.share.pull,
+        a.share.given,
+        a.share.bends,
+        a.share.level
+    )
+{
+    settle(mut a, t, mut total, g, o)
+    ghost let mid = a
+    share(mut a, t)
+    assert laid_out(a.side.rules, t.owner, a.side.size) by all_is_laid_out(a.side, t)
+    assert forall s in 0..t.first.len: a.share.pull[s] != 0 && a.share.bends[t.owner[s / 8]] implies
+        gets_its_share(
+            t.owner,
+            a.side.rules,
+            a.side.size,
+            a.share.pull,
+            a.share.given,
+            a.share.level,
+            s
+        ) by who_is_handed_gets_its_share(a.share, t, a.side.rules, a.side.size, s)
+    assert shared(
+        t.owner,
+        a.side.rules,
+        a.side.size,
+        a.share.pull,
+        a.share.given,
+        a.share.bends,
+        a.share.level
+    )
+    assert forall b in 0..t.owner.len: a.rise.seen[b] implies
+        needs_to_rise(old(a), mid, t, b, a.rise.why[b])
+    assert forall b in 0..t.owner.len: a.fall.seen[b] implies
+        falls_from_here(mid, a, t, b) &&
+            (mid.share.low.has(b) implies needs_to_fall(old(a), mid, t, b, a.fall.why[b]))
+    assert forall b in 0..t.owner.len: a.rise.seen[b] implies
+        needs_to_rise(old(a), a, t, b, a.rise.why[b])
+    assert forall b in 0..t.owner.len: a.fall.seen[b] implies
+        needs_to_fall(old(a), a, t, b, a.fall.why[b])
+    assert t.owner.len <= BLOCKS && a.rise.turns == how_many(a.rise.seen, t.owner.len)
+    assert a.fall.turns == how_many(a.fall.seen, t.owner.len)
+    assert all_heard(old(a), a, t.first.len) by heard_twice(old(a), mid, a, t.first.len)
+}

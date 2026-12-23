@@ -1,0 +1,1205 @@
+blocks.dream seven lanes in the sum
+--
+        size[8 * b + 7] as i64
+--
+        0
+%%
+blocks.dream largest forgets two lanes
+--
+max(size[8 * b + 6], size[8 * b + 7])
+--
+size[8 * b + 6]
+%%
+blocks.dream held without the most
+--
+max(rule.least as i64, min(content, rule.most as i64)) as i32
+--
+max(rule.least as i64, content) as i32
+%%
+rules.dream one gap too many
+--
+{ gap as i64 * (kids as i64 - 1) }
+--
+{ gap as i64 * kids as i64 }
+%%
+tree.dream block full at nine
+--
+self.used[self.last[box]] == 8
+--
+self.used[self.last[box]] == 9
+%%
+tree.dream wrong lane
+--
+        8 * b + lane
+--
+        8 * b + 7 - lane
+%%
+tree.dream lane not taken
+--
+        self.used[b] = lane + 1
+--
+        self.used[b] = lane
+%%
+tree.dream block without owner
+--
+        self.owner.push(box)
+--
+        self.owner.push(0)
+%%
+marks.dream lowest instead of highest
+--
+(63 - w.leading_zeros()) as usize
+--
+w.trailing_zeros() as usize
+%%
+marks.dream above not told of a new word
+--
+        if old_bits == 0 { self.above.mark(w) }
+--
+
+%%
+marks.dream above not told of an empty word
+--
+        if left == 0 { self.above.clear(w) }
+--
+
+%%
+marks.dream near forgets the lower one
+--
+            self.rest.mark(t)
+            self.top = Some(i)
+--
+            self.top = Some(i)
+%%
+marks.dream near forgets a lower mark
+--
+        } else if i < t {
+            self.rest.mark(i)
+        }
+--
+        }
+%%
+order.dream insert forgets the left link
+--
+if left == 0 { self.head[p] = s } else { self.after[left] = s }
+--
+if left == 0 { self.head[p] = s }
+%%
+order.dream insert forgets the tail
+--
+if right == 0 { self.tail[p] = s } else { self.before[right] = s }
+--
+if right != 0 { self.before[right] = s }
+%%
+order.dream insert always first
+--
+let right = if left == 0 { self.head[p] } else { self.after[left] }
+--
+let right = self.head[p]
+%%
+order.dream insert does not count
+--
+        self.count[p] = many + 1
+--
+
+%%
+order.dream remove leaves the head
+--
+if left == 0 { self.head[p] = right } else
+--
+if left == 0 {} else
+%%
+order.dream remove keeps the back link
+--
+if right == 0 { self.tail[p] = left } else { self.before[right] = left }
+--
+if right == 0 { self.tail[p] = left }
+%%
+spare.dream spare chain lost
+--
+        self.below[s] = self.top[p]
+--
+
+%%
+spare.dream spare given twice
+--
+        self.top[p] = self.below[s]
+        s
+--
+        s
+%%
+layout.dream old kids stay
+--
+        self.clear_out(s)
+--
+
+%%
+layout.dream the last old kid goes as if it were the first
+--
+            let s = self.boxes.order.head[p]
+            assert self.boxes.order.holds(s)
+--
+            let s = self.boxes.order.tail[p]
+            assert self.boxes.order.holds(s)
+%%
+layout.dream room beyond the end
+--
+        if self.boxes.tree.owner.len == BLOCKS { return None }
+--
+
+%%
+blocks.dream column taken for a row
+--
+        along: is_line(style, wide)
+--
+        along: !is_line(style, wide)
+%%
+blocks.dream most taken for least
+--
+        least: one.least,
+        most: one.most,
+--
+        least: one.most,
+        most: one.most,
+%%
+blocks.dream padding on one side only
+--
+        own: edges(style, wide, kids),
+--
+        own: edges(style, wide, kids) - style.padding as i64,
+%%
+layout.dream vanished box keeps its width
+--
+        take_off(mut self.x, self.boxes.tree, mut self.wide, self.bunches, self.boxes.order, s)
+--
+
+%%
+layout.dream vanished box keeps its height
+--
+        take_off(mut self.y, self.boxes.tree, mut self.tall, self.bunches, self.boxes.order, s)
+--
+
+%%
+layout.dream parent told nothing of its new kid
+--
+        take_a_kid(
+            mut self.x,
+            self.boxes.tree,
+            mut self.wide,
+            self.bunches,
+            self.boxes.order,
+            p,
+            s,
+            gap,
+            kids,
+            style,
+            true
+        )
+--
+        take_a_kid(
+            mut self.x,
+            self.boxes.tree,
+            mut self.wide,
+            self.bunches,
+            self.boxes.order,
+            p,
+            s,
+            gap,
+            0,
+            style,
+            true
+        )
+%%
+layout.dream new kid lies on its side
+--
+        take_a_kid(
+            mut self.x,
+            self.boxes.tree,
+            mut self.wide,
+            self.bunches,
+            self.boxes.order,
+            p,
+            s,
+            gap,
+            kids,
+            style,
+            true
+        )
+--
+        take_a_kid(
+            mut self.x,
+            self.boxes.tree,
+            mut self.wide,
+            self.bunches,
+            self.boxes.order,
+            p,
+            s,
+            gap,
+            kids,
+            style,
+            false
+        )
+%%
+layout.dream style counts no kids
+--
+        put_on(
+            mut self.y,
+            self.boxes.tree,
+            mut self.tall,
+            self.bunches,
+            self.boxes.order,
+            s,
+            style,
+            false,
+            kids
+        )
+--
+        put_on(
+            mut self.y,
+            self.boxes.tree,
+            mut self.tall,
+            self.bunches,
+            self.boxes.order,
+            s,
+            style,
+            false,
+            0
+        )
+%%
+layout.dream style only across
+--
+        put_on(
+            mut self.y,
+            self.boxes.tree,
+            mut self.tall,
+            self.bunches,
+            self.boxes.order,
+            s,
+            style,
+            false,
+            kids
+        )
+--
+
+%%
+layout.dream heights never laid out
+--
+        lay_out(mut self.y, self.boxes.tree, mut self.tall, self.bunches, self.boxes.order)
+--
+
+%%
+layout.dream widened by nothing
+--
+        widen_axis(mut self.x, self.boxes.tree.owner.len + 1)
+--
+        widen_axis(mut self.x, self.boxes.tree.owner.len)
+%%
+layout.dream removing leaves the parent as it was
+--
+        drop_a_kid(
+            mut self.x,
+            self.boxes.tree,
+            mut self.wide,
+            self.bunches,
+            self.boxes.order,
+            p,
+            s,
+            gap,
+            kids
+        )
+--
+        take_off(mut self.x, self.boxes.tree, mut self.wide, self.bunches, self.boxes.order, s)
+%%
+places.dream offset forgets the gap
+--
+sum += whole(size, pull, given, at) as i64 + gap as i64
+--
+sum += whole(size, pull, given, at) as i64
+%%
+places.dream offset takes the natural size
+--
+sum += whole(size, pull, given, at) as i64 + gap as i64
+--
+sum += size[at] as i64 + gap as i64
+%%
+styling.dream first kid brings a gap
+--
+    if kids == 0 || !a.side.rules[p].along { return }
+--
+    if !a.side.rules[p].along { return }
+%%
+styling.dream last kid takes a gap along
+--
+    if kids <= 1 || !a.side.rules[p].along { return }
+--
+    if !a.side.rules[p].along { return }
+%%
+styling.dream gap goes across
+--
+    if kids == 0 || !a.side.rules[p].along { return }
+--
+    if kids == 0 || a.side.rules[p].along { return }
+%%
+styling.dream pull never worn
+--
+        if s < 8 { 0 } else { span(style, wide).pull }
+    )
+    assert only_these
+--
+        0
+    )
+    assert only_these
+%%
+styling.dream a removed box still pulls
+--
+    dress_and_tell(mut a, t, mut total, b, o, s, GONE, 0)
+--
+    let pull = a.share.pull[s]
+    dress_and_tell(mut a, t, mut total, b, o, s, GONE, pull)
+%%
+styling.dream a removed box still bends
+--
+    let_go(mut a, t, s)
+--
+
+%%
+level.dream one level too low
+--
+        if used <= room { low = t } else { high = t }
+--
+        if used < room { low = t } else { high = t }
+%%
+level.dream the first level that does not fit
+--
+    }
+    low
+}
+--
+    }
+    min(high, LIMIT as i64)
+}
+%%
+level.dream search from zero
+--
+    var low = -(LIMIT as i64)
+--
+    var low: i64 = 0
+%%
+level.dream four lanes twice
+--
+sum_of_four(size, pull, rules, t, 8 * b + 4)
+        let
+--
+sum_of_four(size, pull, rules, t, 8 * b)
+        let
+%%
+level.dream search stands still
+--
+    max(low + 1, min(guess, high - 1))
+--
+    max(low, min(guess, high - 1))
+%%
+rules.dream pulled beyond the most
+--
+    max(least as i64, min(size as i64 + pull as i64 * level, most as i64)) as i32
+--
+    max(least as i64, size as i64 + pull as i64 * level) as i32
+%%
+marks.dream highest instead of lowest
+--
+    w.trailing_zeros() as usize
+--
+    (63 - w.leading_zeros()) as usize
+%%
+marks.dream first forgets the top one
+--
+            None => self.top
+        }
+    }
+    fn mark
+--
+            None => None
+        }
+    }
+    fn mark
+%%
+widening.dream bends not widened
+--
+        r.bends.push(false)
+--
+
+%%
+widening.dream new places pull
+--
+        r.pull.push(0)
+--
+        r.pull.push(1)
+%%
+layout.dream look list not widened
+--
+            self.looks.push(PLAIN)
+--
+
+%%
+layout.dream new look not stored
+--
+        self.looks[s] = look_of(style)
+        ghost
+--
+        ghost
+%%
+layout.dream words not kept in the look
+--
+        self.looks[s] = Look {
+            words: words,
+--
+        self.looks[s] = Look {
+            words: self.looks[s].words,
+%%
+layout.dream old words not taken out
+--
+                own: rule.own + v as i64 - self.looks[s].words.width as i64,
+                least: rule.least,
+                most: rule.most,
+                along: rule.along
+            },
+            pull
+--
+                own: rule.own + v as i64,
+                least: rule.least,
+                most: rule.most,
+                along: rule.along
+            },
+            pull
+%%
+layout.dream margin of the parent for the kid
+--
+        let margin = self.looks[s].margin
+--
+        let margin = look.margin
+%%
+layout.dream both places in the same direction
+--
+            look.kids != Row,
+--
+            look.kids == Row,
+%%
+layout.dream words of the wrong axis
+--
+            look.words.height,
+--
+            look.words.width,
+%%
+places.dream margin only once
+--
+as i64 - 2 * (look.margin + look.padding) as i64 - words as i64
+--
+as i64 - (look.margin + 2 * look.padding) as i64 - words as i64
+%%
+places.dream place without its margin
+--
+    look.padding as i64 + margin as i64 + at
+}
+--
+    look.padding as i64 + at
+}
+%%
+places.dream alignment across taken for along
+--
+        shift(look.across, room - whole(size, pull, given, s) as i64)
+    }
+    assert
+--
+        shift(look.along, room - whole(size, pull, given, s) as i64)
+    }
+    assert
+%%
+places.dream one gap too many in the line
+--
+        sum += whole(size, pull, given, at) as i64 + gap as i64
+--
+        sum += whole(size, pull, given, at) as i64 + 2 * gap as i64
+%%
+page.dream old measure kept for a new text
+--
+        self.seen[s] = -1
+--
+
+%%
+page.dream text not stored
+--
+        self.text[s] = text
+        self.seen
+--
+        self.seen
+%%
+page.dream width of the text forgotten
+--
+        self.layout.fill_width(s, self.font.wide(text))
+--
+        self.layout.fill_width(s, 0)
+%%
+page.dream frame not taken off
+--
+        let room = max(0, width - 2 * (look.margin + look.padding))
+--
+        let room = max(0, width - 2 * look.padding)
+%%
+page.dream room below nothing
+--
+        let room = max(0, width - 2 * (look.margin + look.padding))
+--
+        let room = width - 2 * (look.margin + look.padding)
+%%
+page.dream measured but not noted
+--
+        self.seen[s] = room
+--
+
+%%
+page.dream seven lanes measured
+--
+            for lane in 0..8
+--
+            for lane in 0..7
+%%
+page.dream heights before widths
+--
+        self.layout.across()
+--
+        self.layout.down()
+%%
+page.dream texts not measured
+--
+        self.measure()
+--
+
+%%
+page.dream heights left as they were
+--
+        self.layout.down()
+--
+
+%%
+page.dream one block of texts and no more
+--
+            end = b
+        }
+--
+            return
+        }
+%%
+page.dream not heard
+--
+        self.layout.heard(b)
+--
+
+%%
+page.dream new place without a text of its own
+--
+            self.text.push(0)
+--
+
+%%
+page.dream style throws the words away
+--
+            words: self.layout.looks[s].words,
+--
+            words: style.words,
+%%
+print.dream space forgotten in a line
+--
+            let next = used as i64 + self.space as i64 + word as i64
+--
+            let next = used as i64 + word as i64
+%%
+print.dream broken one word too early
+--
+            if next <= room as i64 {
+--
+            if next < room as i64 {
+%%
+print.dream new line keeps the old width
+--
+                used = word
+--
+                used = next as i32
+%%
+print.dream first word not counted
+--
+        var used = self.words[text][0]
+        for k
+--
+        var used = 0
+        for k
+%%
+tree.dream second block not linked
+--
+            self.next[last] = b
+
+--
+
+%%
+tree.dream child under the wrong father
+--
+} else if n % 8 == 0 {
+                self.next[self.above[last]]
+--
+} else if n % 8 == 0 {
+                self.above[last]
+%%
+tree.dream first child not told to its father
+--
+            if self.below[up] == 0 { self.below[up] = b }
+
+--
+
+%%
+tree.dream ordinal not raised
+--
+self.nth.push(n + 1)
+--
+self.nth.push(n)
+%%
+tree.dream last not moved
+--
+        self.last[box] = b
+
+--
+
+%%
+side.dream next child of another father
+--
+if next != 0 && t.above[next] == b { next }
+--
+if next != 0 { next }
+%%
+axis.dream size changes, list not marked for its level
+--
+            r.low.mark(t.first[p])
+            if r.pull[box] != 0 { r.low.mark(box / 8) }
+--
+            if r.pull[box] != 0 { r.low.mark(box / 8) }
+%%
+axis.dream size changes, own share not marked
+--
+            if r.pull[box] != 0 { r.low.mark(box / 8) }
+
+--
+
+%%
+axis.dream size changes, kids not told of the room
+--
+        if r.bends[box] { r.low.mark(t.first[box]) }
+
+--
+
+%%
+axis.dream size changes, text not told
+--
+        if r.asks[box] { r.asked.mark(box / 8) }
+
+--
+
+%%
+axis.dream equal size marks anyway
+--
+    if v != a.side.size[box] {
+--
+    a.side.late.mark(0)
+    if v != a.side.size[box] {
+%%
+axis.dream top not stored
+--
+        a.up[b] = v
+
+--
+
+%%
+axis.dream mark of the block stays
+--
+    a.late.clear(b)
+
+--
+
+%%
+axis.dream owner not recomputed
+--
+    if t.above[b] == 0 {
+--
+    if t.above[b] != 0 {
+%%
+axis.dream own size forgets its frame
+--
+held(a.side.rules[p].own + top_of(
+--
+held(top_of(
+%%
+axis.dream given not stored
+--
+        a.share.given[s] = v
+
+--
+
+%%
+axis.dream kids not told of new room
+--
+        if a.share.bends[s] { a.share.low.mark(t.first[s]) }
+
+--
+
+%%
+axis.dream text not told of new room
+--
+        if a.share.asks[s] { a.share.asked.mark(s / 8) }
+
+--
+
+%%
+axis.dream seven lanes handed out
+--
+    for lane in 0..8
+
+--
+    for lane in 0..7
+
+%%
+share.dream base not stored
+--
+    if news { r.base[t.first[p]] = v }
+
+--
+
+%%
+share.dream new base not reported
+--
+    news
+}
+--
+    false
+}
+%%
+share.dream rows get the room itself
+--
+if rules[p].along { level(
+--
+if !rules[p].along { level(
+%%
+passes.dream the rest of the list not visited
+--
+{ rest = t.after(b) }
+--
+{ rest = 0 }
+%%
+passes.dream the list is left after its second block
+--
+        } else if had != 0 {
+            rest = t.after(b)
+
+--
+        } else if had != 0 {
+            rest = 0
+
+%%
+passes.dream mark of the block stays on the way down
+--
+    a.share.low.clear(b)
+
+--
+
+%%
+passes.dream nothing settled
+--
+    settle(mut a, t, mut total, g, o)
+    ghost let mid
+--
+    ghost let mid
+%%
+passes.dream a turn is not counted
+--
+        ghost rise.turns = had.turns + 1
+
+--
+
+%%
+passes.dream every block is opened again
+--
+    if t.first[p] == b {
+
+--
+    if true {
+
+%%
+dressing.dream the whole list marked but its end
+--
+        set.mark(b)
+        b = t.after(b)
+--
+        b = t.after(b)
+%%
+dressing.dream new pull not told
+--
+        r.bends[p] = true
+
+--
+
+%%
+dressing.dream list that starts to pull not marked
+--
+        r.bends[p] = true
+        mark_list(mut r.low, t, p)
+
+--
+        r.bends[p] = true
+
+%%
+dressing.dream new limits not told to the list
+--
+        if along { r.low.mark(t.first[p]) }
+
+--
+
+%%
+dressing.dream turned box marks only its first block
+--
+if turned { mark_list(mut r.low, t, box) } else { r.low.mark(t.first[box]) }
+--
+r.low.mark(t.first[box])
+%%
+dressing.dream least forgotten in what is the same
+--
+rule.least != was.least || 
+--
+
+%%
+dressing.dream own size not recomputed
+--
+    if !turned || t.first[box] == 0 {
+--
+    if turned {
+%%
+dressing.dream text not asked again
+--
+    if r.asks[box] { r.asked.mark(box / 8) }
+
+--
+
+%%
+dressing.dream who goes still bends
+--
+    a.share.bends[box] = false
+
+--
+
+%%
+widening.dream new block without a base
+--
+    r.base.push(0)
+
+--
+
+%%
+axis.dream difference has the wrong sign
+--
+    a.up[first] = a.up[first] + (v as i64 - was as i64)
+--
+    a.up[first] = a.up[first] + (was as i64 - v as i64)
+%%
+axis.dream difference not added
+--
+    a.up[first] = a.up[first] + (v as i64 - was as i64)
+    tell
+--
+    tell
+%%
+axis.dream sum moves, box not told
+--
+    tell(mut a.late, t.owner.len, first)
+    assert forall s in
+--
+    assert forall s in
+%%
+axis.dream father not told
+--
+                tell(mut a.late, t.owner.len, above)
+
+--
+
+%%
+axis.dream father told only of more
+--
+(v > a.up[above] || was >= a.up[above])
+--
+v > a.up[above]
+%%
+axis.dream father told only of less
+--
+(v > a.up[above] || was >= a.up[above])
+--
+was >= a.up[above]
+%%
+axis.dream father of the largest not told
+--
+was >= a.up[above]
+--
+was > a.up[above]
+%%
+axis.dream top not stored
+--
+            a.up[b] = v
+
+--
+
+%%
+axis.dream mark not taken away
+--
+    a.late.clear(b)
+    if !a.rules[p].along
+--
+    if !a.rules[p].along
+%%
+side.dream maximum forgets the children
+--
+        all = max(all, up[c])
+
+--
+
+%%
+side.dream only the last child counts
+--
+        all = max(all, up[c])
+--
+        all = up[c]
+%%
+side.dream length forgets the first block
+--
+    var b = t.first[p]
+--
+    var b = t.after(t.first[p])
+%%
+side.dream length of the last block alone
+--
+        all += sum(size, b)
+--
+        all = sum(size, b)
+%%
+passes.dream nothing shared
+--
+    share(mut a, t)
+    assert laid_out
+--
+    assert laid_out
+%%
+dressing.dream turned list keeps its largest
+--
+            a.up[first] = length(t, a.size, box)
+
+--
+
+%%
+dressing.dream turned list, box not told
+--
+            tell(mut a.late, t.owner.len, first)
+
+--
+
+%%
+dressing.dream turned list does not look again
+--
+            mark_list(mut a.late, t, box)
+
+--
+            tell(mut a.late, t.owner.len, first)
+
+%%
+dressing.dream length measured across
+--
+        if rule.along {
+            a.up[first]
+--
+        if !rule.along {
+            a.up[first]
+%%
+dressing.dream rule not stored
+--
+    a.rules[box] = rule
+    if turned
+--
+    if turned
+%%
+wider.dream new block has a top
+--
+    a.up.push(0)
+--
+    a.up.push(1)
+%%
+axis.dream only a larger one is told
+--
+    if was as i64 >= a.up[b] || v as i64 > a.up[b] { tell
+--
+    if v as i64 > a.up[b] { tell
+%%
+axis.dream only the largest is told
+--
+    if was as i64 >= a.up[b] || v as i64 > a.up[b] { tell
+--
+    if was as i64 >= a.up[b] { tell
+%%
+axis.dream largest not told when it shrinks
+--
+    if was as i64 >= a.up[b] || v as i64 > a.up[b] { tell
+--
+    if was as i64 > a.up[b] || v as i64 > a.up[b] { tell
+
+%%
+sums.dream a change told to one bunch only
+--
+        total[k] += d
+        k = b.up[k]
+--
+        total[k] += d
+        k = 0
+%%
+sums.dream a change told with the wrong sign
+--
+        total[k] += d
+--
+        total[k] -= d
+%%
+sums.dream who stands before in the bunch is forgotten
+--
+        sum += told[at] as i64
+        n += 1
+--
+        n += 1
+%%
+sums.dream who stands before in the bunch is not counted
+--
+        sum += told[at] as i64
+        n += 1
+--
+        sum += told[at] as i64
+%%
+telling.dream nothing told when only the size changed
+--
+    if now == was || b.over[s] == 0 { return }
+--
+    if now != was || b.over[s] == 0 { return }
+%%
+telling.dream old size instead of new
+--
+    tell_them(mut total, b, o, s, now as i64 - was as i64)
+--
+    tell_them(mut total, b, o, s, now as i64)
+%%
+telling.dream dressed without telling
+--
+    tell(mut total, b, o, box, a.side.size[box], was)
+--
+
+%%
+telling.dream who leaves stays in the width
+--
+    lighten(mut wide, b, o, x, s)
+--
+
+%%
+telling.dream who comes is missing in the height
+--
+    catch_up(mut tall, b, o, y, s, 0)
+--
+
+%%
+telling.dream width told as height
+--
+    catch_up(mut tall, b, o, y, s, 0)
+--
+    catch_up(mut tall, b, o, x, s, 0)
+%%
+growing.dream first bunch without its sum
+--
+    wide[n] = sum_boxes(b, o, x, n, first)
+--
+
+%%
+growing.dream crown without its sum
+--
+    tall[n] = tall[g]
+--
+
+%%
+growing.dream half a bunch summed
+--
+        if next == 0 || b.over[next] != n {
+--
+        if next != 0 || b.over[at] == n {
+%%
+growing.dream totals not as long as the bunches
+--
+        wide.push(0)
+        tall.push(0)
+--
+        wide.push(0)
+%%
+leaving.dream left neighbour not told
+--
+    if l != 0 { b.after[l] = r }
+--
+
+%%
+leaving.dream right neighbour not told
+--
+    if r != 0 { b.before[r] = l }
+--
+
+%%
+leaving.dream one too many still there
+--
+        b.many[k] -= 1
+        k = b.up[k]
+--
+        k = b.up[k]
+%%
+leaving.dream an empty bunch stays
+--
+    while k != 0 && b.many[k] == 0
+--
+    while k != 0 && b.many[k] == 1
+%%
+bunches.dream one more is not counted
+--
+            self.many[k] += 1
+--
+
+%%
+bunches.dream wrong bunch for who comes
+--
+        self.over[s] = g
+--
+        self.over[s] = 0
+%%
+places.dream gaps forgotten
+--
+    sum + n as i64 * gap as i64
+--
+    sum
+%%
+places.dream one gap too many
+--
+    sum + n as i64 * gap as i64
+--
+    sum + (n + 1) as i64 * gap as i64
+%%
+places.dream sizes used although a kid pulls
+--
+    if pulls || b.over[s] == 0 { return walk_back
+--
+    if b.over[s] == 0 { return walk_back
+%%
+layout.dream widths answer for heights
+--
+            self.tall,
+            self.y.share.bends[p],
+--
+            self.wide,
+            self.y.share.bends[p],
