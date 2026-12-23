@@ -344,7 +344,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     let t = self.temp(b.lay);
                     self.put(t, src, b.lay);
                     if *mode == Mode::Mut {
-                        self.writebacks.push(Writeback { from: t, to: src, lay: b.lay });
+                        self.write_later(t, src, b.lay);
                     }
                     self.pointer(t)
                 }

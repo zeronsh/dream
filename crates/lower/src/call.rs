@@ -789,7 +789,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                             let t = self.temp(p.lay);
                             self.put(t, place, p.lay);
                             if p.mode == Mode::Mut {
-                                self.writebacks.push(Writeback { from: t, to: place, lay: p.lay });
+                                self.write_later(t, place, p.lay);
                             }
                             t
                         }
@@ -840,6 +840,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         for (p, l) in outs {
             self.write(*p, l, &v[..l.n()]);
             v = &v[l.n()..];
+        }
+    }
+    pub fn write_later(&mut self, from: Addr, to: Place, lay: Lay) {
+        if !lay.zero() {
+            self.writebacks.push(Writeback { from, to, lay });
         }
     }
     fn write_back(&mut self, backs: &[Writeback]) {
@@ -914,7 +919,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     let t = self.temp(b.lay);
                     self.put(t, p, b.lay);
                     if cap.mode == Mode::Mut && matches!(p, Place::Vars(_) | Place::Packed(..)) {
-                        self.writebacks.push(Writeback { from: t, to: p, lay: b.lay });
+                        self.write_later(t, p, b.lay);
                     }
                     t
                 }

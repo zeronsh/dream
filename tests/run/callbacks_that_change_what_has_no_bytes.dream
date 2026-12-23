@@ -1,0 +1,39 @@
+enum Only { One }
+
+struct Nothing
+
+fn stepped(xs: [u8]) -> u64 {
+    xs.iter()
+        .scan(
+            [Only.One],
+            |mut kept, x| ({
+                let next: Option<(u8, usize)> = {
+                    var set = || {
+                        kept = [Only.One]
+                        Some((x, 2))
+                    }
+                    set()
+                }
+                next
+            })
+        )
+        .flat_map(|v| (6u64..8).iter().map(|n| n * v.1 as u64 + v.0 as u64))
+        .fold(0, |a, b| a + b)
+}
+
+fn twice(body: fn(u64) -> u64) -> u64 { body(1) + body(2) }
+
+fn main()
+    needs Out
+{
+    Out.println("{stepped([1, 2, 3])}")
+    var nothing = Nothing {}
+    var sum = 0
+    let r = twice(|x| {
+        nothing = Nothing {}
+        sum += x
+        sum
+    })
+    let Nothing {} = nothing
+    Out.println("{r} {sum}")
+}
