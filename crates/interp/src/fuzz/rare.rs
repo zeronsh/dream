@@ -3,7 +3,7 @@ use super::*;
 impl Gen<'_> {
     pub(super) fn rare(&mut self, depth: usize) -> bool {
         let nest = depth < 4 && self.f.blocks.len() < 120;
-        match self.r.below(17) {
+        match self.r.below(20) {
             0..=2 if nest => return self.exhaustive_switch(depth),
             3..=5 if self.c.vectors && self.c.masks => self.merged(),
             6 if self.c.vectors => self.constant_flags(),
@@ -12,6 +12,7 @@ impl Gen<'_> {
             10 | 11 if self.c.vectors => self.widened_lanes(),
             12 | 13 if self.c.vectors => self.placed_lane(),
             14 | 15 if self.c.memory => return self.changed_after_the_test(depth, nest),
+            16..=18 => return self.long_number(depth, nest),
             _ => self.awkward_factor(),
         }
         true
@@ -212,6 +213,85 @@ impl Gen<'_> {
             self.vals.push((ty, w));
         }
     }
+    fn long_number(&mut self, depth: usize, nest: bool) -> bool {
+        let words = self.r.range(2, 6);
+        let subtracts = self.r.chance(50);
+        let place = if self.c.memory && self.r.chance(65) {
+            let slot = self.b().slot(8 * words as u32, 8);
+            let p = self.raw(Inst::SlotAddr(slot, 0));
+            for k in 0..words {
+                let v = self.operand(Type::I64);
+                self.eff(Inst::Store(v, p, 8 * k as i32, Mem::align(8)));
+            }
+            Some(p)
+        } else {
+            None
+        };
+        let mut carry = if self.r.chance(60) { None } else if self.r.chance(40) { Some(self.iconst(Type::B1, 1)) } else { Some(self.val(Type::B1)) };
+        for k in 0..words {
+            let at = 8 * k as i32;
+            let a = match place {
+                Some(p) => self.raw(Inst::Load(Type::I64, p, at, Mem::align(8))),
+                None => self.operand(Type::I64),
+            };
+            let b = if self.r.chance(30) {
+                let c = self.r.pick(&[0, 1, -1, 128, -128, 1 << 40, i64::MIN]);
+                self.iconst(Type::I64, c)
+            } else {
+                self.operand(Type::I64)
+            };
+            let (a, b) = if self.r.chance(20) { (b, a) } else { (a, b) };
+            let turns = self.r.chance(8);
+            let (v, out) = match carry {
+                None => self.b().ins2(Inst::Ovf(if subtracts != turns { CkOp::USub } else { CkOp::UAdd }, a, b)),
+                Some(c) => self.b().ins2(Inst::Carry(subtracts != turns, a, b, c)),
+            };
+            match place {
+                Some(p) if self.r.chance(85) => self.eff(Inst::Store(v, p, at, Mem::align(8))),
+                _ => self.keep(v),
+            }
+            if self.r.chance(25) {
+                let (x, y) = (self.val(Type::I64), self.val(Type::I64));
+                let (op, by) = (self.r.pick(&[BinOp::Add, BinOp::Mul, BinOp::Shl, BinOp::Xor]), self.r.pick(&[0, 0, 1, 3]));
+                let between = match self.r.below(3) {
+                    0 => {
+                        let by = self.iconst(Type::I64, by);
+                        let y = self.raw(Inst::Bin(BinOp::Shl, y, by));
+                        self.raw(Inst::Bin(BinOp::Add, x, y))
+                    }
+                    1 => self.iconst(Type::I64, 0),
+                    _ => self.raw(Inst::Bin(op, x, y)),
+                };
+                self.keep(between);
+            }
+            if self.r.chance(15) {
+                self.keep(out);
+            }
+            carry = Some(out);
+        }
+        let last = carry.unwrap();
+        match self.r.below(4) {
+            0 if nest => {
+                let (t, e) = (self.f.add_block(), self.f.add_block());
+                let (then, els) = (self.target(t, &[]), self.target(e, &[]));
+                self.b().term(Term::Br { cond: last, then, els, hint: Hint::None });
+                return self.arms(&[t, e], depth, |_, _| true);
+            }
+            1 => {
+                let (x, y) = (self.operand(Type::I64), self.operand(Type::I64));
+                self.ins(Inst::Select(last, x, y));
+            }
+            2 => {
+                let one = self.raw(Inst::Cast(CastOp::Zext, Type::I64, last));
+                let x = self.operand(Type::I64);
+                let op = self.r.pick(&[BinOp::Add, BinOp::Sub]);
+                self.ins(Inst::Bin(op, x, one));
+            }
+            _ => self.keep(last),
+        }
+        true
+    }
+
     fn changed_after_the_test(&mut self, depth: usize, nest: bool) -> bool {
         let ty = self.r.pick(&[Type::I32, Type::I64]);
         let size = self.r.pick(&[8u32, 16, 16, 24, 32, 48]);
