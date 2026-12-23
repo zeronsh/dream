@@ -1,12 +1,11 @@
 use super::text::{Lines, Units};
-use crate::analysis::Analysis;
+use crate::analysis::Seen;
 use crate::modules;
 use dream_ast::ItemKind;
 use dream_base::json::Json;
 use dream_base::source::is_made;
-use dream_base::{FxHashSet, SourceMap, Span};
+use dream_base::{FxHashSet, SourceFile, SourceMap, Span};
 use dream_index::{Index, Thing};
-use dream_parse::comments::comments;
 use dream_sema::uses::Meaning;
 use dream_thir::{DefId, DefKind, ImplOf, Local, Program};
 use std::path::Path;
@@ -24,22 +23,28 @@ pub fn word_around(text: &str, at: usize) -> std::ops::Range<usize> {
 }
 
 pub struct Answers<'a> {
-    a: &'a Analysis,
+    seen: &'a Seen<'a>,
     ix: Index<'a>,
     p: &'a Program,
     sources: &'a SourceMap,
 }
 
 impl<'a> Answers<'a> {
-    pub fn new(a: &'a Analysis) -> Answers<'a> {
-        Answers { a, ix: a.index(), p: a.program(), sources: a.sources() }
+    pub fn new(seen: &'a Seen<'a>) -> Answers<'a> {
+        Answers { seen, ix: seen.index(), p: seen.known.program(), sources: seen.sources }
+    }
+    fn file_at(&self, at: u32) -> Option<&'a SourceFile> {
+        self.sources.file_at(at).map(|f| self.sources.file(f))
+    }
+    fn in_program<T>(&self, at: u32, find: impl FnMut(u32) -> Option<T>) -> Option<T> {
+        self.sources.unsettled_all(at).find_map(find)
     }
     fn meanings(&self, at: u32) -> Vec<Meaning> {
-        let names = self.a.names();
+        let names = &self.seen.names;
         let from = names.partition_point(|n| n.0 < at);
         let mut found: Vec<Meaning> = names[from..].iter().take_while(|n| n.0 == at).map(|n| n.1).collect();
         if found.is_empty() {
-            found.extend(self.declared_part(at));
+            found.extend(self.in_program(at, |at| self.declared_part(at)));
         }
         found
     }
@@ -57,11 +62,11 @@ impl<'a> Answers<'a> {
         }
     }
     fn local(&self, at: u32, declared: u32) -> Option<&'a Local> {
-        let owner = self.ix.owner_at(at)?;
-        self.p.body(owner)?.locals.iter().find(|l| l.span.lo == declared)
+        let find = |at| self.p.body(self.ix.owner_at(at)?)?.locals.iter().find(|l| l.span.lo == declared);
+        self.in_program(at, find)
     }
     fn word(&self, at: u32) -> Option<Span> {
-        let file = self.sources.file(self.sources.file_of(at)?);
+        let file = self.file_at(at)?;
         let word = word_around(&file.text, (at - file.base) as usize);
         Some(Span::new(file.base + word.start as u32, file.base + word.end as u32))
     }
@@ -71,15 +76,15 @@ impl<'a> Answers<'a> {
             Meaning::Def(d) if self.p.defs[d].kind == DefKind::Module => {
                 let path = self.p.path(d);
                 let file = self.sources.files.iter().find(|f| f.module == path)?;
-                Span::new(file.base, file.base)
+                return Some(Span::new(file.base, file.base));
             }
             Meaning::Def(d) => self.p.defs[d].span,
             Meaning::Variant(d, i) => self.variant(d, i)?.1.name.span,
             Meaning::Field(d, v, i) => self.field(d, v, i)?.1.name.span,
-            Meaning::Local { declared, .. } => self.word(declared)?,
+            Meaning::Local { declared, .. } => return self.word(self.sources.settled(declared)),
             Meaning::TypeParam => return None,
         };
-        (!span.is_none()).then_some(span)
+        (!span.is_none()).then(|| self.sources.settled_span(span))
     }
     fn variant(&self, d: DefId, i: u32) -> Option<(&'a dream_ast::Ast, &'a dream_ast::VariantDecl)> {
         let (ast, item) = self.ix.item(d)?;
@@ -119,11 +124,13 @@ impl<'a> Answers<'a> {
         around.join(" in ")
     }
     fn dedented(&self, span: Span) -> String {
-        let column = self.sources.loc(span.lo).map_or(0, |l| {
-            let line = l.file.text.lines().nth(l.line as usize - 1).unwrap_or("");
+        let span = self.sources.settled_span(span);
+        let column = self.file_at(span.lo).map_or(0, |f| {
+            let before = &f.text[..(span.lo - f.base) as usize];
+            let line = &before[before.rfind('\n').map_or(0, |n| n + 1)..];
             line.len() - line.trim_start().len()
         });
-        let text = self.sources.text(span);
+        let text = self.sources.text_at(span);
         let strip = |l: &str| l[l.bytes().take(column).take_while(|b| *b == b' ').count()..].trim_end().to_owned();
         let mut lines: Vec<String> = text.lines().map(strip).collect();
         if lines.len() > MOST_LINES {
@@ -162,19 +169,12 @@ impl<'a> Answers<'a> {
         if is_made(start) {
             return String::new();
         }
-        let Some(file) = self.sources.file_of(start).map(|f| self.sources.file(f)) else { return String::new() };
-        let from = if first == 0 { file.base } else { ast.tokens[first - 1].hi };
-        if from < file.base || from > start {
-            return String::new();
-        }
-        let gap = &file.text[(from - file.base) as usize..(start - file.base) as usize];
-        let mut found = vec![];
-        if comments(gap, &mut found) > 1 {
-            return String::new();
-        }
-        let from = found.iter().rposition(|c| c.blank_before || !c.is_line()).map_or(0, |i| if found[i].is_line() { i } else { i + 1 });
-        let lines = found[from..].iter().filter(|c| c.own_line || gap.len() == c.at + c.text.len() + 1);
-        lines.map(|c| c.text.trim_start_matches('/').trim()).collect::<Vec<_>>().join("\n")
+        let start = self.sources.settled(start);
+        let Some(file) = self.file_at(start) else { return String::new() };
+        let Some((above, _)) = file.text[..(start - file.base) as usize].rsplit_once('\n') else { return String::new() };
+        let mut lines: Vec<&str> = above.lines().rev().map_while(|l| l.trim().strip_prefix("//")).map(|l| l.trim_start_matches('/').trim()).collect();
+        lines.reverse();
+        lines.join("\n")
     }
 
     fn describe(&self, meaning: Meaning, at: u32) -> Option<(String, String)> {
@@ -192,7 +192,7 @@ impl<'a> Answers<'a> {
                 (self.p.name_and_type(f.name.as_str(), f.ty), format!("a field of `{owner}`"))
             }
             Meaning::Local { declared, mutable, param } => {
-                let name = self.word(declared).map_or("", |s| self.sources.text(s));
+                let name = self.word(self.sources.settled(declared)).map_or("", |s| self.sources.text_at(s));
                 let typed = self.local(at, declared).map_or(name.to_owned(), |l| self.p.name_and_type(name, l.ty));
                 let how = match (param, mutable) {
                     (true, true) => "mut ",
@@ -205,7 +205,7 @@ impl<'a> Answers<'a> {
                     None => format!("{how}{typed}"),
                 }, if param { "a parameter".to_owned() } else { String::new() })
             }
-            Meaning::TypeParam => (self.word(at).map(|s| self.sources.text(s).to_owned())?, "a type parameter".to_owned()),
+            Meaning::TypeParam => (self.word(at).map(|s| self.sources.text_at(s).to_owned())?, "a type parameter".to_owned()),
         })
     }
 
@@ -221,22 +221,23 @@ impl<'a> Answers<'a> {
         parts.dedup();
         let shown: Vec<String> = parts.iter().map(|(code, more)| format!("```dream\n{code}\n```{}{more}", if more.is_empty() { "" } else { "\n\n" })).collect();
         let contents = Json::object([("kind", "markdown".into()), ("value", shown.join("\n\n---\n\n").into())]);
-        let file = self.sources.file(self.sources.file_of(span.lo).unwrap());
+        let Some(file) = self.file_at(span.lo) else { return Json::Null };
         let range = Lines::new(&file.text, units).range((span.lo - file.base) as usize..(span.hi - file.base) as usize);
         Json::object([("contents", contents), ("range", range)])
     }
     fn unnamed(&self, span: Span) -> Option<(String, String)> {
-        let found = self.ix.at(span.lo)?;
-        let name = self.sources.text(span);
+        let found = self.in_program(span.lo, |at| self.ix.at(at))?;
+        let name = self.sources.text_at(span);
+        let whole = self.sources.settled_span(found.span);
         match found.thing {
             Thing::Local { owner, local } => Some((format!("{name}: {}", self.p.ty_str(self.p.body(owner)?.locals[local].ty)), String::new())),
-            Thing::Value { ty } if found.span == span || found.span.hi == span.hi => Some((format!("{name}: {}", self.p.ty_str(ty)), String::new())),
+            Thing::Value { ty } if whole.hi == span.hi => Some((format!("{name}: {}", self.p.ty_str(ty)), String::new())),
             _ => None,
         }
     }
 
     fn location(&self, span: Span, units: Units) -> Option<Json> {
-        let file = self.sources.file(self.sources.file_of(span.lo)?);
+        let file = self.file_at(span.lo)?;
         let path = if file.path.is_absolute() { file.path.clone() } else { modules::on_disk(&file.path)? };
         let range = Lines::new(&file.text, units).range((span.lo - file.base) as usize..(span.hi - file.base) as usize);
         Some(Json::object([("path", (*path.to_string_lossy()).into()), ("range", range)]))
@@ -245,9 +246,9 @@ impl<'a> Answers<'a> {
         let Some(span) = self.word(at) else { return Json::Null };
         let mut places: Vec<Span> = self.meanings(span.lo).into_iter().filter_map(|m| self.place_of(m)).collect();
         if places.is_empty()
-            && let Some(Thing::Local { owner, local }) = self.ix.at(span.lo).map(|f| f.thing)
+            && let Some(Thing::Local { owner, local }) = self.in_program(span.lo, |at| self.ix.at(at)).map(|f| f.thing)
         {
-            places.extend(self.p.body(owner).map(|b| b.locals[local].span));
+            places.extend(self.p.body(owner).map(|b| self.sources.settled_span(b.locals[local].span)));
         }
         places.dedup();
         places.into_iter().filter_map(|s| self.location(s, units)).collect::<Vec<_>>().into()
@@ -262,14 +263,15 @@ impl<'a> Answers<'a> {
                 _ => w == m && *m != Meaning::TypeParam,
             })
         };
-        found.extend(self.a.names().iter().filter(|n| same(&n.1)).filter_map(|n| self.word(n.0)));
+        found.extend(self.seen.names.iter().filter(|n| same(&n.1)).filter_map(|n| self.word(n.0)));
         for m in &wanted {
             let place = self.place_of(*m);
             if let Meaning::Def(d) = *m
                 && self.p.defs[d].kind == DefKind::Fn
+                && self.p.impls.get(&self.p.defs[d].parent).is_some_and(|i| i.of != ImplOf::Inherent)
             {
                 let name = self.p.defs[d].name;
-                found.extend(self.ix.uses_of(d).iter().map(|u| u.span).filter(|s| self.sources.text(*s) == name.as_str()));
+                found.extend(self.ix.uses_of(d).iter().filter(|u| !u.span.is_made()).map(|u| self.sources.settled_span(u.span)).filter(|s| self.sources.text_at(*s) == name.as_str()));
             }
             match place {
                 Some(p) if with_declaration && !matches!(m, Meaning::Def(d) if self.p.defs[*d].kind == DefKind::Module) => _ = found.insert(p),
@@ -277,7 +279,7 @@ impl<'a> Answers<'a> {
                 None => {}
             }
         }
-        let user = |s: &Span| self.sources.file_of(s.lo).is_some_and(|f| self.a.files().any(|x| x == f) && only.is_none_or(|p| self.sources.file(f).path == p));
+        let user = |s: &Span| self.sources.file_at(s.lo).is_some_and(|f| f.0 as usize >= self.seen.first_file && only.is_none_or(|p| self.sources.file(f).path == p));
         let mut found: Vec<Span> = found.into_iter().filter(user).collect();
         found.sort();
         found.into_iter().filter_map(|s| self.location(s, units)).collect::<Vec<_>>().into()

@@ -264,11 +264,13 @@ impl<W: Write> Server<W> {
         let document = path.as_ref().and_then(|p| self.documents.get(p));
         let question = QUESTIONS.iter().find(|q| q.0 == method);
         if let (Some((_, task, kind)), Some(d)) = (question, document) {
-            let others = self.documents.values().filter(|o| o.path != d.path).map(shown).collect();
+            let (same, others): (Vec<&Document>, Vec<&Document>) = self.documents.values().filter(|o| o.path != d.path).partition(|o| o.program == d.program);
+            let documents = std::iter::once(d).chain(same).map(shown).collect();
+            let others = others.into_iter().map(shown).collect();
             let fields = [
                 ("task", (*task).into()),
                 ("units", self.units_name().into()),
-                ("documents", vec![shown(d)].into()),
+                ("documents", Json::List(documents)),
                 ("others", Json::List(others)),
                 ("position", params.get("position").clone()),
                 ("declaration", params.at("context.includeDeclaration").clone()),

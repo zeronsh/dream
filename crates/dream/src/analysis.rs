@@ -3,7 +3,9 @@ use crate::damage::{Damage, Stage};
 use crate::driver::Project;
 use crate::library::Library;
 use crate::modules::{Loaded, Loader};
-use dream_base::{Diag, FileId, FxHashMap, SourceMap, Span};
+use dream_ast::Ast;
+use dream_base::source::is_made;
+use dream_base::{Diag, FileId, FxHashMap, SourceFile, SourceMap, Span};
 use crate::packages::Access;
 use dream_highlight::{Meanings, Piece};
 use dream_index::Index;
@@ -32,6 +34,23 @@ pub struct Analysis {
     main: usize,
     loaded: ManuallyDrop<Loaded>,
     checked: ManuallyDrop<dream_sema::Known>,
+}
+
+pub struct Seen<'a> {
+    pub known: &'a dream_sema::Known,
+    pub asts: &'a [Ast],
+    pub sources: &'a SourceMap,
+    pub first_file: usize,
+    pub names: Vec<(u32, Meaning)>,
+    pub choices: Option<Choices>,
+}
+impl<'a> Seen<'a> {
+    pub fn index(&self) -> Index<'a> {
+        Index::new(self.known, self.asts, self.sources, self.first_file)
+    }
+    pub fn file(&self, path: &Path) -> Option<&'a SourceFile> {
+        self.sources.files[self.first_file..].iter().rfind(|f| f.path == path)
+    }
 }
 
 const MAIN: &str = "main.dream";
@@ -128,11 +147,11 @@ impl Analysis {
 
         let program = checked.program_mut();
         let users: Vec<DefId> = program.defs.ids().skip(first).collect();
-        if !damage.is_empty() {
-            damage.leave_out(program, first, None, &loaded.sources);
-        }
         let mut moves = vec![];
         if let Look::Everything = look {
+            if !damage.is_empty() {
+                damage.leave_out(program, first, None, &loaded.sources);
+            }
             let found = dream_borrow::check_places(program, &users);
             judge(Stage::Expanded, found.diags.clone(), &found.diags, &loaded, &mut damage);
             moves = found.moves;
@@ -151,8 +170,11 @@ impl Analysis {
     pub fn program(&self) -> &Program {
         self.checked.program()
     }
-    pub fn index(&self) -> Index<'_> {
-        Index::new(&self.checked, &self.loaded.asts, &self.loaded.sources, self.main)
+    pub fn seen(self) -> Seen<'static> {
+        let a: &'static mut Analysis = Box::leak(Box::new(self));
+        let (mut names, choices) = (std::mem::take(&mut a.names), a.choices.take());
+        names.retain(|n| !is_made(n.0));
+        Seen { known: &a.checked, asts: &a.loaded.asts, sources: &a.loaded.sources, first_file: a.main, names, choices }
     }
     pub fn names(&self) -> &[(u32, Meaning)] {
         &self.names

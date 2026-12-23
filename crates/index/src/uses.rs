@@ -97,20 +97,20 @@ struct Types<'i, 'a> {
 impl Types<'_, '_> {
     fn find(&self, file: usize, name: Symbol) -> Option<DefId> {
         let all = self.named.get(&name)?;
-        let here = |d: &&DefId| self.ix.items.get(d).is_some_and(|i| i.0 == file);
+        let here = |d: &&DefId| self.ix.items().get(d).is_some_and(|i| i.0 == file);
         all.iter().find(here).or_else(|| all.iter().find(|d| self.ix.is_user(**d))).or_else(|| all.iter().find(|d| self.ix.is_public(**d))).copied()
     }
 }
 
 fn owners(ast: &Ast, ix: &Index, file: usize) -> Vec<(Span, DefId)> {
-    let mut out: Vec<(Span, DefId)> = ix.items.iter().filter(|(_, i)| i.0 == file).filter(|(d, _)| ix.program.defs[**d].kind != DefKind::Import).flat_map(|(d, (_, item))| ast.extents(ast.items[*item].tokens).map(|s| (s, *d))).collect();
+    let mut out: Vec<(Span, DefId)> = ix.items().iter().filter(|(_, i)| i.0 == file).filter(|(d, _)| ix.program.defs[**d].kind != DefKind::Import).flat_map(|(d, (_, item))| ast.extents(ast.items[*item].tokens).map(|s| (s, *d))).collect();
     out.sort_by_key(|(s, d)| (s.hi - s.lo, *d));
     out
 }
 
 pub fn collect(ix: &Index) -> Vec<Use> {
     let mut out = vec![];
-    for (d, (file, _)) in &ix.items {
+    for (d, (file, _)) in ix.items() {
         if *file >= ix.first_user_file
             && let Some(b) = ix.program.body(*d)
         {

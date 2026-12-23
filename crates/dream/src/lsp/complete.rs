@@ -1,18 +1,19 @@
 use dream_base::Text;
 use super::answers::{Answers, is_word, word_around};
-use crate::analysis::{Analysis, Look, Texts, program_around};
+use crate::analysis::{Texts, program_around};
 use dream_ast::token::TokenKind::{self, *};
-use crate::library::Library;
+use crate::live::{self, Wanted};
+use crate::process;
 use dream_ast::Token;
 use dream_base::json::Json;
 use dream_highlight::Class;
 use dream_sema::choices::{Choice, Choices, EVERYWHERE, HERE, NEAR, Place};
 use dream_sema::uses::Meaning;
 use dream_thir::{DefId, DefKind, FnFlavor, Program};
-use std::mem::ManuallyDrop;
 use std::path::{Path, PathBuf};
 
 const CURSOR: &str = "cursor__";
+const NAME_ONLY: &str = "DREAM_NAME_ONLY";
 
 const ATTRIBUTES: [&str; 8] = ["derive", "folded", "inline", "noinline", "cold", "ordered", "align", "lends"];
 const ITEMS: [&str; 15] = ["fn", "struct", "enum", "trait", "service", "impl", "const", "type", "use", "pub", "test", "law", "macro", "comptime", "linear"];
@@ -245,8 +246,9 @@ fn hidden(text: &str, word: std::ops::Range<usize>, path: &Path) -> bool {
     pieces.iter().find(|p| p.range.start < word.end && word.start < p.range.end).is_some_and(|p| matches!(p.class, Class::Comment | Class::String | Class::Char | Class::Number | Class::Escape))
 }
 
-pub fn complete(path: &Path, texts: Texts, at: usize, snippets: bool) -> Result<Json, String> {
-    let mut std = ManuallyDrop::new(Some(ManuallyDrop::new(Library::std()?)));
+pub fn complete(files: &[PathBuf], texts: Texts, at: usize, snippets: bool, keeps: bool, asked: &str) -> Result<Json, String> {
+    let ready = live::ready(files, &texts, keeps, asked)?;
+    let path = files[0].as_path();
     let text = texts.get(path).cloned().ok_or("no text")?;
     let word = word_around(&text, at);
     if text.as_bytes().get(word.start).is_some_and(|b| b.is_ascii_digit() && word.start < at) {
@@ -258,16 +260,15 @@ pub fn complete(path: &Path, texts: Texts, at: usize, snippets: bool) -> Result<
         return Ok(Json::List(vec![]));
     }
     let spot = spot_at(&marked, word.start);
-    let mut ask = |text: String| {
+    let ask = |text: String| {
         let mut texts = texts.clone();
         texts.insert(path.to_owned(), Text::from(text));
-        let std = std.take().map_or_else(|| Library::std().map(ManuallyDrop::new), Ok)?;
-        Analysis::after(std, &[PathBuf::from(path)], texts, Look::Choices(path, word.start))
+        ready.look(&texts, Wanted::Choices(path, word.start))
     };
     let named = text[word.clone()].starts_with(|c: char| c.is_ascii_uppercase());
     if spot == Spot::Attribute {
-        let a = ask(marked.clone())?;
-        let mut own = own_attributes(a.program());
+        let seen = ask(marked)?;
+        let mut own = own_attributes(seen.known.program());
         own.sort_unstable();
         own.dedup();
         return Ok(plain(ATTRIBUTES.iter().copied().chain(own), 14));
@@ -275,26 +276,29 @@ pub fn complete(path: &Path, texts: Texts, at: usize, snippets: bool) -> Result<
     if spot == Spot::Name && !named {
         return Ok(Json::List(vec![]));
     }
-    let mut a = match spot {
-        Spot::Arm => ask(format!("{before}{CURSOR} => {{}}{after}"))?,
-        Spot::Open => ask(format!("{before}{CURSOR} {{}}{after}"))?,
-        _ => ask(marked.clone())?,
+    let is_plain = std::env::var_os(NAME_ONLY).is_some();
+    let guess = match spot {
+        Spot::Arm if !is_plain => Some(" => {}"),
+        Spot::Open if !is_plain => Some(" {}"),
+        _ => None,
     };
-    if a.choices.is_none() && matches!(spot, Spot::Arm | Spot::Open) {
-        a = ask(marked)?;
+    let mut seen = ask(guess.map_or(marked, |more| format!("{before}{CURSOR}{more}{after}")))?;
+    if seen.choices.is_none() && guess.is_some() {
+        process::read_again(asked).map_err(|e| e.to_string())?;
+        return Err(process::start_over(NAME_ONLY));
     }
-    let found = a.choices.take();
+    let found = seen.choices.take();
     let place = found.as_ref().map(|f| f.place);
     let mut words = keywords(spot, place);
     if spot == Spot::Head && place.is_some() {
         words = CLAUSES.to_vec();
     }
     let Choices { place, mut all } = match found {
-        _ if spot == Spot::Derive => Choices { place: Place::Type, all: derives(a.program()) },
+        _ if spot == Spot::Derive => Choices { place: Place::Type, all: derives(seen.known.program()) },
         Some(f) => f,
         None => Choices { place: Place::Value, all: vec![] },
     };
-    let p = a.program();
+    let p = seen.known.program();
     let clause = marked_clause(&text[..word.start]);
     all.retain(|c| match c.meaning {
         Some(Meaning::Def(d)) => match p.defs[d].kind {
@@ -309,7 +313,7 @@ pub fn complete(path: &Path, texts: Texts, at: usize, snippets: bool) -> Result<
         let file = path.file_stem().and_then(|n| n.to_str());
         all.retain(|c| !matches!(c.meaning, Some(Meaning::Def(d)) if p.defs[d].kind == DefKind::Module && Some(c.name.as_str()) == file));
     }
-    let w = Writer { answers: Answers::new(&a), p, place, snippets, follows: after.trim_start_matches(' ').bytes().next() };
+    let w = Writer { answers: Answers::new(&seen), p, place, snippets, follows: after.trim_start_matches(' ').bytes().next() };
     let mut out: Vec<Json> = words.iter().map(|k| Json::object([("label", (*k).into()), ("kind", 14u32.into()), ("sortText", format!("{}{k}", if spot == Spot::Head { NEAR } else { EVERYWHERE }).into())])).collect();
     out.extend(all.iter().map(|c| w.item(c)));
     if place == Place::Import {

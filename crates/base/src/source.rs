@@ -226,6 +226,10 @@ impl SourceMap {
         let mut places = self.moves.iter().filter(|m| m.to <= pos).map(|m| m.from + (pos - m.to));
         places.find(|p| self.moved(*p) == pos).unwrap_or(pos)
     }
+    pub fn unsettled_all(&self, pos: u32) -> impl Iterator<Item = u32> {
+        let places = self.moves.iter().rev().filter(move |m| m.to <= pos).map(move |m| m.from + (pos - m.to));
+        places.filter(move |p| self.moved(*p) == pos).chain((self.moved(pos) == pos).then_some(pos))
+    }
     pub fn settled_span(&self, s: Span) -> Span {
         let s = self.called(s);
         if s.is_none() {

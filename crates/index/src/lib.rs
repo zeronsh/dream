@@ -16,7 +16,8 @@ pub struct Index<'a> {
     pub asts: &'a [Ast],
     pub sources: &'a SourceMap,
     pub first_user_file: usize,
-    items: FxHashMap<DefId, (usize, ItemId)>,
+    known: &'a Known,
+    items: OnceLock<FxHashMap<DefId, (usize, ItemId)>>,
     uses: OnceLock<Vec<Use>>,
 }
 
@@ -50,24 +51,30 @@ pub fn members(kind: ItemKind) -> dream_base::List<ItemId> {
 
 impl<'a> Index<'a> {
     pub fn new(known: &'a Known, asts: &'a [Ast], sources: &'a SourceMap, first_user_file: usize) -> Index<'a> {
-        let mut items = FxHashMap::default();
-        for (file, ast) in asts.iter().enumerate() {
-            let within = |i: &ItemId| ast.item_lists[members(ast.items[*i].kind)].iter();
-            for item in ast.root.iter().flat_map(|i| std::iter::once(i).chain(within(i).flat_map(|m| std::iter::once(m).chain(within(m))))) {
-                if let Some(d) = known.def_of(file, *item) {
-                    items.insert(d, (file, *item));
-                }
-            }
-        }
-        Index { program: known.program(), asts, sources, first_user_file, items, uses: OnceLock::new() }
+        Index { program: known.program(), asts, sources, first_user_file, known, items: OnceLock::new(), uses: OnceLock::new() }
+    }
+
+    fn place_of(&self, d: DefId) -> Option<(usize, ItemId)> {
+        self.known.written_as(d).filter(|(file, item)| self.known.def_of(*file, *item) == Some(d))
+    }
+
+    fn items(&self) -> &FxHashMap<DefId, (usize, ItemId)> {
+        self.items.get_or_init(|| self.program.defs.ids().filter_map(|d| Some((d, self.place_of(d)?))).collect())
     }
 
     pub fn item(&self, d: DefId) -> Option<(&'a Ast, ItemId)> {
-        self.items.get(&d).map(|(file, item)| (&self.asts[*file], *item))
+        self.place_of(d).map(|(file, item)| (&self.asts[file], item))
     }
 
     pub fn is_user(&self, d: DefId) -> bool {
-        self.items.get(&d).is_some_and(|i| i.0 >= self.first_user_file)
+        self.place_of(d).is_some_and(|i| i.0 >= self.first_user_file)
+    }
+
+    fn items_around(&self, position: u32) -> impl Iterator<Item = (DefId, &'a Ast, ItemId)> {
+        let file = self.sources.file_of(position);
+        let here = move |a: &Ast| Some(a.file.0) == file && a.written_tokens().first().zip(a.written_tokens().last()).is_some_and(|(first, last)| first.lo <= position && position <= last.hi);
+        let asts = self.asts.iter().enumerate().filter(move |(_, a)| here(a));
+        asts.flat_map(move |(i, a)| a.items.ids().filter_map(move |item| Some((self.known.def_of(i, item)?, a, item))))
     }
 
     pub fn uses(&self) -> &[Use] {
@@ -112,7 +119,7 @@ impl<'a> Index<'a> {
         let parts: Vec<&str> = path.split('.').filter(|s| !s.is_empty()).collect();
         let Some(last) = parts.last() else { return vec![] };
         let name = Symbol::intern(last);
-        let mut out: Vec<DefId> = self.program.defs.iter_enumerated().filter(|(d, def)| def.name == name && self.items.contains_key(d) && self.lies_in(*d, &parts[..parts.len() - 1])).map(|(d, _)| d).collect();
+        let mut out: Vec<DefId> = self.program.defs.iter_enumerated().filter(|(d, def)| def.name == name && self.items().contains_key(d) && self.lies_in(*d, &parts[..parts.len() - 1])).map(|(d, _)| d).collect();
         if let Some(module) = self.module(path) {
             out.push(module);
         }
@@ -158,12 +165,14 @@ impl<'a> Index<'a> {
     }
 
     pub fn at(&self, position: u32) -> Option<Found> {
-        let ast = self.asts.iter().find(|a| self.sources.file_of(position) == Some(a.file.0))?;
-        let tokens = ast.written_tokens();
-        let token = tokens[..tokens.partition_point(|t| t.lo <= position)].last().filter(|t| position < t.hi)?;
+        let file = self.sources.file_of(position);
+        let token = self.asts.iter().filter(|a| Some(a.file.0) == file).find_map(|a| {
+            let tokens = a.written_tokens();
+            tokens[..tokens.partition_point(|t| t.lo <= position)].last().filter(|t| position < t.hi)
+        })?;
         let here = |s: Span| s.lo <= position && position < s.hi;
         if token.kind == TokenKind::Ident || token.kind.is_keyword() {
-            let declared = self.items.keys().copied().filter(|d| here(self.program.defs[*d].span) && self.sources.text(self.program.defs[*d].span) == self.program.defs[*d].name.as_str()).min();
+            let declared = self.items_around(position).map(|i| i.0).filter(|d| here(self.program.defs[*d].span) && self.sources.text(self.program.defs[*d].span) == self.program.defs[*d].name.as_str()).min();
             if let Some(d) = declared {
                 return Some(Found { thing: Thing::Def(d), span: token.span() });
             }
@@ -178,8 +187,8 @@ impl<'a> Index<'a> {
     }
 
     pub fn owner_at(&self, position: u32) -> Option<DefId> {
-        let extent = |(file, item): (usize, ItemId)| self.asts[file].extents(self.asts[file].items[item].tokens).find(|s| s.lo <= position && position < s.hi);
-        let around = self.items.iter().filter_map(|(d, i)| Some((*d, extent(*i)?)));
+        let extent = |ast: &Ast, item: ItemId| ast.extents(ast.items[item].tokens).find(|s| s.lo <= position && position < s.hi);
+        let around = self.items_around(position).filter_map(|(d, ast, item)| Some((d, extent(ast, item)?)));
         around.min_by_key(|(d, s)| (s.hi - s.lo, *d)).map(|(d, _)| d)
     }
 

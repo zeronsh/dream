@@ -529,13 +529,22 @@ fn build_with(mut compiler: Command, dir: &Path, how: &[&str], cache: &str, outp
 
 const EDITOR: &[&str] = &["lsp-worker"];
 
-fn seen_in_the_editor(mut compiler: Command, dir: &Path, sources: &Sources, is_kept: bool) -> Built {
-    let shown = |(name, text): &(String, String)| Json::object([("path", (*dir.join(name).to_string_lossy()).into()), ("text", text[..].into())]);
-    let open: Vec<Json> = sources.iter().enumerate().filter(|(i, s)| *i == 0 || s.1.len() % 3 == 0).map(|s| shown(s.1)).collect();
-    let job = Json::object([("task", "analyze".into()), ("units", "utf-8".into()), ("documents", open.into()), ("others", Json::List(vec![])), ("cache", is_kept.into())]);
+fn ask_the_worker(mut compiler: Command, job: &Json) -> Output {
     let mut child = compiler.args(EDITOR).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     child.stdin.take().unwrap().write_all(job.to_string().as_bytes()).unwrap();
-    let Output { status, stdout, stderr } = child.wait_with_output().unwrap();
+    child.wait_with_output().unwrap()
+}
+
+const QUESTIONS: [&str; 5] = ["hover", "definition", "references", "highlight", "completion"];
+
+fn seen_in_the_editor(compiler: impl Fn() -> Command, dir: &Path, sources: &Sources, is_kept: bool, seed: u64) -> Built {
+    let shown = |(name, text): &(String, String)| Json::object([("path", (*dir.join(name).to_string_lossy()).into()), ("text", text[..].into())]);
+    let open: Vec<&(String, String)> = sources.iter().enumerate().filter(|(i, s)| *i == 0 || s.1.len() % 3 == 0).map(|s| s.1).collect();
+    let job = |task: &str, position: Json| {
+        let documents = open.iter().map(|s| shown(s)).collect();
+        Json::object([("task", task.into()), ("units", "utf-8".into()), ("documents", Json::List(documents)), ("others", Json::List(vec![])), ("cache", is_kept.into()), ("position", position)])
+    };
+    let Output { status, stdout, stderr } = ask_the_worker(compiler(), &job("analyze", Json::Null));
     if cfg!(windows) {
         wait_for_new_states(dir);
     }
@@ -544,7 +553,18 @@ fn seen_in_the_editor(mut compiler: Command, dir: &Path, sources: &Sources, is_k
     lines.retain(|l| !l.ends_with("\"done\":false}"));
     let quick = lines.len() == count;
     lines.sort();
-    Built { quick, code: status.code(), diagnostics: lines.join("\n") + std::str::from_utf8(&stderr).unwrap(), program: None }
+    let mut diagnostics = lines.join("\n") + std::str::from_utf8(&stderr).unwrap();
+    let mut r = Rng::new(seed);
+    let text = &open[0].1;
+    let mut words = words(text);
+    words.retain(|w| text[w.0..].starts_with(|c: char| c.is_alphabetic() || c == '.'));
+    let task = r.pick(&QUESTIONS);
+    let at = if words.is_empty() { 0 } else { r.pick(&words).1 };
+    let before = &text[..at];
+    let position = Json::object([("line", (before.matches('\n').count() as u32).into()), ("character", ((at - before.rfind('\n').map_or(0, |n| n + 1)) as u32).into())]);
+    let answer = ask_the_worker(compiler(), &job(task, position));
+    diagnostics += &format!("\n{task} at {at}: {}{}", String::from_utf8_lossy(&answer.stdout), String::from_utf8_lossy(&answer.stderr));
+    Built { quick, code: status.code(), diagnostics, program: None }
 }
 
 const MODES: [&[&str]; 3] = [&["build", "--debug"], &["build", "--release", "--target=x86_64-linux"], &["check"]];
@@ -586,15 +606,19 @@ fn campaign(name: &str, cases: usize, steps: usize, modes: &[&[&str]], edit: imp
                 save(&copy, &now);
                 std::fs::write(copy.join("how"), how.join(" ")).unwrap();
             }
+            let asked = (seed * steps + step) as u64;
             let incremental = || {
-                let mut compiler = command(&COMPILER, &dir, &[]);
-                compiler.env("DREAM_SHOW_EVERY_CRASH", "1");
-                match seed % 4 {
-                    1 => _ = compiler.env("DREAM_REFRESH", "always"),
-                    3 => _ = compiler.env("DREAM_UNPACKED_AT_ONCE", "1"),
-                    _ => {}
-                }
-                let built = if how == EDITOR { seen_in_the_editor(compiler, &dir, &now, true) } else { build_with(compiler, &dir, how, "--cache=store", "program") };
+                let compiler = || {
+                    let mut compiler = command(&COMPILER, &dir, &[]);
+                    compiler.env("DREAM_SHOW_EVERY_CRASH", "1");
+                    match seed % 4 {
+                        1 => _ = compiler.env("DREAM_REFRESH", "always"),
+                        3 => _ = compiler.env("DREAM_UNPACKED_AT_ONCE", "1"),
+                        _ => {}
+                    }
+                    compiler
+                };
+                let built = if how == EDITOR { seen_in_the_editor(compiler, &dir, &now, true, asked) } else { build_with(compiler(), &dir, how, "--cache=store", "program") };
                 if seed % 4 == 1 || cfg!(windows) && seed % 4 != 2 {
                     wait_for_new_states(&dir);
                 }
@@ -602,7 +626,7 @@ fn campaign(name: &str, cases: usize, steps: usize, modes: &[&[&str]], edit: imp
             };
             let (clean, first) = std::thread::scope(|s| {
                 let first = s.spawn(incremental);
-                let clean = if how == EDITOR { seen_in_the_editor(command(&COMPILER, &dir, &[]), &dir, &now, false) } else { build(&dir, how, "--no-cache", "clean") };
+                let clean = if how == EDITOR { seen_in_the_editor(|| command(&COMPILER, &dir, &[]), &dir, &now, false, asked) } else { build(&dir, how, "--no-cache", "clean") };
                 (clean, first.join().unwrap())
             });
             let mut first = Some(first);
@@ -1781,7 +1805,7 @@ fn edits_that_once_differed_equal_clean_builds() {
         let [before, after] = [before, after].map(|text| vec![("main.dream".to_owned(), text.to_owned())]);
         for sources in [&before, &after] {
             save(&root, sources);
-            let look = |is_kept| seen_in_the_editor(command(&COMPILER, &root, &[]), &root, sources, is_kept);
+            let look = |is_kept| seen_in_the_editor(|| command(&COMPILER, &root, &[]), &root, sources, is_kept, 0);
             let (clean, reused) = (look(false), look(true));
             assert!(reused == clean, "{what}, in an editor\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
         }

@@ -21,6 +21,7 @@ use dream_base::{Diag, FileId, FxHashMap, FxHashSet, Move, SourceFile, SourceMap
 use dream_ir::FuncId;
 use dream_link::{Edit, Program};
 use dream_obj::Form;
+use dream_sema::choices::Choices;
 use dream_sema::uses::Uses;
 use dream_sema::{Noted, Reshaped, Rewritten, Shape, Unit, Was};
 use dream_store::Store;
@@ -398,7 +399,7 @@ fn take_files(state: &mut State, taken: &mut Taken, listed: Listed, first_piece:
     Some(count)
 }
 
-fn front(job: &Job, state: &mut State, stamps: &mut Vec<Stamp>, texts: &Changed, timings: &mut Timings) -> Option<(Remade, Taken)> {
+fn front(job: &Job, state: &mut State, stamps: &mut Vec<Stamp>, texts: &Changed, timings: &mut Timings, asking: &mut Asking) -> Option<(Remade, Taken)> {
     let first_piece = state.loaded.asts.len();
     let mut made = std::mem::take(&mut state.loaded.sources.made);
     let before = std::mem::take(&mut state.loaded.sources);
@@ -441,7 +442,7 @@ fn front(job: &Job, state: &mut State, stamps: &mut Vec<Stamp>, texts: &Changed,
         taken.sources.made = std::mem::take(&mut made);
         timings.phase("expand", || expand(state, &mut taken.sources, old, &mut taken.shape))?;
         state.loaded.sources = std::mem::take(&mut taken.sources);
-        let noting = state.read.is_some().then(Uses::default);
+        let noting = state.read.is_some().then(|| asking.uses(&state.loaded.sources));
         let State { loaded, checked, left_out, first_file, found, .. } = &mut *state;
         let (asts, sources) = (&loaded.asts, &loaded.sources);
         let (mut lost, mut around) = (vec![], vec![]);
@@ -475,6 +476,7 @@ fn front(job: &Job, state: &mut State, stamps: &mut Vec<Stamp>, texts: &Changed,
         found.parsed.retain(|d| !in_region(d));
         found.parsed.extend(std::mem::take(&mut taken.parsed));
         if let (Some(read), Some(new)) = (&mut state.read, noting) {
+            asking.choices = new.take_choices();
             read.renewed = Renewed { names: new.take_names(), gone: lost, changed: changed.clone(), headers: headers.clone(), regions: if is_reshaped { std::mem::take(&mut taken.regions) } else { vec![] }, ..Renewed::default() };
         }
         return Some((Remade { changed, reads_names: headers, around, is_reshaped }, taken));
@@ -536,6 +538,35 @@ pub fn try_out(job: &Job, state: &mut State, what: Pretended) {
     }
 }
 
+#[derive(Default)]
+struct Asking<'a> {
+    cursor: Option<(&'a Path, usize)>,
+    choices: Option<Choices>,
+}
+impl Asking<'_> {
+    fn uses(&self, sources: &SourceMap) -> Uses {
+        let place = self.cursor.and_then(|(path, at)| Some(sources.files.iter().rfind(|f| f.path == path)?.base + at as u32));
+        place.map_or_else(Uses::default, |at| Uses::asking(sources.unsettled_all(at).next().unwrap_or(at)))
+    }
+}
+
+pub fn look(job: &Job, state: &mut State, cursor: Option<(&Path, usize)>) -> Option<Option<Choices>> {
+    let (mut stamps, mut timings) = (vec![], Timings::start(false));
+    let texts = changed_files(state, job, &mut stamps)?;
+    let form = foreign::form(job.o, &state.loaded.asts[state.first_file..]);
+    let is_same = texts.changed.is_empty() && texts.vanished.is_empty() && !texts.others_changed;
+    if form == Form::Library || !state.left_out.is_empty() || !is_same && state.found.expanded.iter().any(Diag::is_error) {
+        return None;
+    }
+    dream_thir::ty::rank_from(state.checked.program().changeable.first, state.ranks.clone());
+    if is_same {
+        return Some(None);
+    }
+    let mut asking = Asking { cursor, choices: None };
+    front(job, state, &mut stamps, &texts, &mut timings, &mut asking)?;
+    Some(asking.choices)
+}
+
 pub fn rebuild(job: &Job, state: &mut State, timings: &mut Timings, stamps: &mut Vec<Stamp>) -> Result<Option<Built>, String> {
     let Some(texts) = timings.phase("compare", || changed_files(state, job, stamps)) else { return Ok(None) };
     rebuild_with(job, state, texts, timings, stamps)
@@ -556,7 +587,7 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
     let first_piece = state.loaded.asts.len();
     dream_thir::ty::rank_from(state.checked.program().changeable.first, state.ranks.clone());
     let (had_main, defs_before, had_tests) = (state.checked.program().main, state.checked.program().defs.len(), state.checked.program().tests.clone());
-    let Some((Remade { mut changed, reads_names: headers, around, is_reshaped }, Taken { edits, numbers, shape, .. })) = front(job, state, stamps, &texts, timings) else { return Ok(None) };
+    let Some((Remade { mut changed, reads_names: headers, around, is_reshaped }, Taken { edits, numbers, shape, .. })) = front(job, state, stamps, &texts, timings, &mut Asking::default()) else { return Ok(None) };
     if foreign::form(job.o, &state.loaded.asts[state.first_file..]) != form || form == Form::Hosted && !speaks_c(state, &texts, &shape, first_piece) {
         return Ok(None);
     }

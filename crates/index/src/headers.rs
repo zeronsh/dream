@@ -124,10 +124,10 @@ impl Index<'_> {
 
     pub fn members_of(&self, d: DefId) -> Vec<DefId> {
         let p = self.program;
-        let mut out: Vec<DefId> = p.defs.iter_enumerated().filter(|(m, def)| def.parent == d && matches!(def.kind, DefKind::Fn | DefKind::Const) && self.items.contains_key(m)).map(|(m, _)| m).collect();
+        let mut out: Vec<DefId> = p.defs.iter_enumerated().filter(|(m, def)| def.parent == d && matches!(def.kind, DefKind::Fn | DefKind::Const) && self.items().contains_key(m)).map(|(m, _)| m).collect();
         if matches!(p.defs[d].kind, DefKind::Struct | DefKind::Enum | DefKind::Alias | DefKind::Module) {
             for i in self.impls_on(d).into_iter().filter(|i| p.impls[i].of == ImplOf::Inherent) {
-                out.extend(p.defs.iter_enumerated().filter(|(m, def)| def.parent == i && self.items.contains_key(m)).map(|(m, _)| m));
+                out.extend(p.defs.iter_enumerated().filter(|(m, def)| def.parent == i && self.items().contains_key(m)).map(|(m, _)| m));
             }
         }
         out
@@ -151,9 +151,9 @@ impl Index<'_> {
 
     pub fn methods_in(&self, i: DefId) -> Vec<DefId> {
         let Some((ast, item)) = self.item(i) else { return vec![] };
-        let file = self.items[&i].0;
+        let file = self.items()[&i].0;
         let by_item: Vec<ItemId> = ast.item_lists[members(ast.items[item].kind)].to_vec();
-        let mut out: Vec<DefId> = self.program.defs.iter_enumerated().filter(|(d, def)| def.parent == i && self.items.get(d).is_some_and(|x| x.0 == file && by_item.contains(&x.1))).map(|(d, _)| d).collect();
+        let mut out: Vec<DefId> = self.program.defs.iter_enumerated().filter(|(d, def)| def.parent == i && self.items().get(d).is_some_and(|x| x.0 == file && by_item.contains(&x.1))).map(|(d, _)| d).collect();
         out.sort();
         out
     }

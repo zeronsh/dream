@@ -3,9 +3,9 @@ use super::answers::Answers;
 use super::complete::complete;
 use super::outline::outline;
 use super::text::{Lines, Units, position_of, range_of};
-use crate::analysis::{Analysis, Look, Texts};
+use crate::analysis::Texts;
 use crate::diagnostics;
-use crate::live::{self, Reports};
+use crate::live::{self, Reports, Wanted};
 use dream_base::json::Json;
 use dream_base::{Diag, FxHashMap, SourceFile, SourceMap, Span};
 use dream_highlight::{Class, Piece};
@@ -118,16 +118,27 @@ impl Reports for Answer<'_> {
     }
 }
 
-fn answer(task: &str, job: &Json, path: &Path, texts: Texts, units: Units) -> Result<Json, String> {
+struct Question<'a> {
+    task: &'a str,
+    job: &'a Json,
+    asked: &'a str,
+    files: &'a [PathBuf],
+    units: Units,
+}
+
+fn answer(q: Question, texts: Texts) -> Result<Json, String> {
+    let Question { task, job, asked, files, units } = q;
+    let path = files[0].as_path();
+    let keeps = job.get("cache") != &Json::Bool(false);
     let text = texts.get(path).cloned().unwrap_or_default();
     let at = position_of(job.get("position")).map_or(0, |p| Lines::new(&text, units).offset(p));
     if task == "completion" {
-        return complete(path, texts, at, job.get("snippets") == &Json::Bool(true));
+        return complete(files, texts, at, job.get("snippets") == &Json::Bool(true), keeps, asked);
     }
-    let a = Analysis::of(&[path.to_owned()], texts, Look::Names)?;
-    let file = a.file(path).ok_or("the file is not part of the program")?;
-    let at = a.sources().file(file).base + at as u32;
-    let answers = Answers::new(&a);
+    let wanted = if task == "references" { Wanted::Names } else { Wanted::NamesIn(path) };
+    let seen = live::ready(files, &texts, keeps, asked)?.look(&texts, wanted)?;
+    let at = seen.file(path).ok_or("the file is not part of the program")?.base + at as u32;
+    let answers = Answers::new(&seen);
     Ok(match task {
         "hover" => answers.hover(at, units),
         "definition" => answers.definition(at, units),
@@ -161,7 +172,7 @@ pub fn run() -> ExitCode {
     let texts: Texts = documents.into_iter().chain(others).collect();
     let failed = match job.get("task").text() {
         Some("analyze") => live::check(&files, &texts, job.get("cache") != &Json::Bool(false), &input, &Answer { units, main: &files[0] }).err(),
-        Some(task @ ("hover" | "definition" | "references" | "highlight" | "completion")) => answer(task, &job, &path, texts, units).map(|a| send(&a.to_string())).err(),
+        Some(task @ ("hover" | "definition" | "references" | "highlight" | "completion")) => answer(Question { task, job: &job, asked: &input, files: &files, units }, texts).map(|a| send(&a.to_string())).err(),
         Some("outline") => {
             send(&outline(&path, text, units).to_string());
             None
