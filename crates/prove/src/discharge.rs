@@ -93,6 +93,7 @@ const SOLVER_CHECKS: u32 = 48;
 const MOST_CASES: u32 = 5;
 const SPLIT_AFTER: u64 = 100_000;
 const SOLVER_MISSES: u32 = 12;
+const LITTLE: usize = 120;
 
 impl Engine {
     pub fn reset(&mut self) {
@@ -484,7 +485,14 @@ impl Engine {
         first
     }
     pub fn solve(&mut self, o: &mut Ops, facts: &[T], limits: Limits) -> Verdict {
+        if limits.depth > Limits::NEAR.depth && self.follows_from_little(o, facts) {
+            return Verdict::Unsat;
+        }
         self.by_cases(o, facts, limits, MOST_CASES)
+    }
+    fn follows_from_little(&mut self, o: &mut Ops, facts: &[T]) -> bool {
+        let little: Vec<T> = facts.iter().enumerate().filter(|(i, f)| i + 1 == facts.len() || has_at_most(&o.ar, **f, LITTLE)).map(|(_, f)| *f).collect();
+        little.len() < facts.len() && matches!(self.attempt(o, &little, Limits::LITTLE), Verdict::Unsat)
     }
     fn by_cases(&mut self, o: &mut Ops, facts: &[T], limits: Limits, more: u32) -> Verdict {
         let (deeper, layered) = (limits.depth > Limits::NEAR.depth, o.layered);
@@ -618,6 +626,19 @@ fn given(ar: &mut Arena, facts: &[T], c: T) -> Vec<T> {
         }
     }
     out
+}
+
+fn has_at_most(ar: &Arena, t: T, parts: usize) -> bool {
+    let (mut stack, mut seen) = (vec![t], FxHashSet::default());
+    while let Some(t) = stack.pop() {
+        if seen.insert(t) {
+            if seen.len() > parts {
+                return false;
+            }
+            stack.extend_from_slice(ar.args(t));
+        }
+    }
+    true
 }
 
 fn mentions(ar: &Arena, t: T, op: Op) -> bool {

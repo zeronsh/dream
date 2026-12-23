@@ -307,6 +307,11 @@ ghost fn one_more_is_told<S: Marks>(
         )
 }
 
+ghost fn the_last_one_is_right<S: Marks>(a: Side<S>, t: Tree, box: usize)
+    requires ready_but(a, t, box) && box < t.first.len && right(a.rules, t.owner, a.size, box)
+    ensures ready(a, t)
+{}
+
 fn turn<S: Marks>(mut a: Side<S>, t: Tree, list: usize)
     requires ready(a, t) &&
         list < a.late.end() &&
@@ -328,6 +333,7 @@ fn turn<S: Marks>(mut a: Side<S>, t: Tree, list: usize)
     a.late.clear(list)
     let box = t.owner[list]
     change(mut a, t, box, wanted(a.rules[box], t, a.size, box))
+    assert ready(a, t) by the_last_one_is_right(a, t, box)
 }
 
 ghost fn who_was_computed_is_seen(

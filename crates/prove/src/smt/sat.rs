@@ -55,6 +55,7 @@ impl Limits {
     pub const NEAR: Limits = Limits { conflicts: 1500, rounds: 120, instances: 300, work: 400_000, nodes: 4_000, depth: 1, large: false, alike: false };
     pub const LIKE: Limits = Limits { alike: true, ..Limits::NEAR };
     pub const BARE: Limits = Limits { conflicts: 400, rounds: 60, instances: 200, work: 100_000, nodes: 3_000, depth: 0, large: false, alike: false };
+    pub const LITTLE: Limits = Limits { depth: 2, large: true, ..Limits::BARE };
     pub const SHORT: Limits = Limits { conflicts: 100, rounds: 40, instances: 120, work: 20_000, nodes: 2_500, depth: 1, large: true, alike: false };
 }
 
