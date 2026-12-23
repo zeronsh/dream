@@ -17,13 +17,13 @@ impl<'a> Checker<'a> {
             }
             PatKind::Bind { local, sub } => {
                 self.bind_local(pat, local, &pl, owned);
-                if sub.is_none() {
-                    self.bound.push(local.0);
-                } else {
+                if sub.is_some() {
+                    self.bound.iter_mut().filter(|b| **b == local.0).for_each(|b| *b = NOWHERE);
                     let taken = owned && !self.is_copy(q.ty) && self.b.locals[local].kind == LocalKind::Var;
                     let from = if taken { self.capture_place(local) } else { pl };
                     self.bind(sub, from, owned && !taken);
                 }
+                self.bound.push(local.0);
             }
             PatKind::Variant { variant, fields } => {
                 let inner = self.opened(pl, q.ty);
@@ -84,12 +84,13 @@ impl<'a> Checker<'a> {
                 }
             }
             PatKind::Or(l) => {
-                for (i, x) in self.b.pat_lists[l].iter().enumerate() {
-                    let outer = self.joining;
-                    self.joining |= i > 0;
+                let (joining, apart, first) = (self.joining, self.apart, self.bound.len());
+                for x in &self.b.pat_lists[l] {
                     self.bind(*x, pl, owned);
-                    self.joining = outer;
+                    self.joining = true;
+                    self.apart = apart.min(first);
                 }
+                (self.joining, self.apart) = (joining, apart);
             }
         }
     }

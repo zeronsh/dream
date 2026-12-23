@@ -1,0 +1,47 @@
+fn through_an_iterator()
+    needs Out, Alloc
+{
+    var s: Vec<i64> = [1, 2]
+    var it = (0..3i64).iter().map(|x| {
+        s.push(x)
+        x
+    })
+    var next = || it.next()
+    let v = s[..]
+    let r = next()
+    Out.println("{v:?} {r:?}")
+}
+
+fn read_in_between()
+    needs Out, Alloc
+{
+    var all: (Vec<i64>, Vec<i64>) = ([1], [2])
+    match mut all {
+        (mut a, _) => {
+            var add = || { a.push(1) }
+            let w = all.0[..]
+            add()
+            Out.println("{w:?}")
+        }
+    }
+}
+
+fn through_two()
+    needs Out, Alloc
+{
+    var all: [Vec<i64>; 2] = [[1], [2]]
+    match mut all {
+        [mut a, mut b] => {
+            var add = || { a.push(1) }
+            var both = || {
+                b.push(1)
+                add()
+            }
+            let v = a[..]
+            both()
+            Out.println("{v:?}")
+        }
+    }
+}
+
+fn main() {}

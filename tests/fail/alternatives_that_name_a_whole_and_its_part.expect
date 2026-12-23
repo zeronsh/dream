@@ -1,0 +1,35 @@
+error[E0502]: `a` points into something that has changed
+  --> tests/fail/alternatives_that_name_a_whole_and_its_part.dream:11:13
+   |
+ 9 |     match mut e {
+   |               - `a` borrows `e` exclusively here
+10 |         A(mut a @ Some(mut b), _) | B(mut a, mut b) => {
+   |                        ----- `e` is borrowed as `mut` here
+11 |             a = None
+   |             ^^^^^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `a` points into something that has changed
+  --> tests/fail/alternatives_that_name_a_whole_and_its_part.dream:23:13
+   |
+21 |     match mut e {
+   |               - `a` borrows `e` exclusively here
+22 |         B(mut a, mut b) | A(mut a @ Some(mut b), _) => {
+   |                                          ----- `e` is borrowed as `mut` here
+23 |             a = None
+   |             ^^^^^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `a` points into something that has changed
+  --> tests/fail/alternatives_that_name_a_whole_and_its_part.dream:37:13
+   |
+33 |     match mut e {
+   |               - `a` borrows `e[0]` exclusively here
+34 |         [mut a @ Some(mut b), mut c] | [mut c, mut a @ Some(mut b)] => {
+   |                       ----- `e[0]` is borrowed as `mut` here
+...
+37 |             a = None
+   |             ^^^^^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+3 errors; `dream explain E0502` tells more

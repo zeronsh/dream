@@ -1,0 +1,56 @@
+enum E {
+    A { x: Vec<i64>, y: Vec<i64> }
+    B { x: Vec<i64>, y: Vec<i64> }
+}
+
+fn swapped(mut e: E, more: bool)
+    needs Alloc
+{
+    match mut e {
+        A { x: mut a, y: mut b } | B { x: mut b, y: mut a } => {
+            a.push(1)
+            b.push(2)
+            a.push(3)
+            if more { a.push(b.len as i64) }
+        }
+    }
+}
+
+fn at(mut e: [i64; 4]) -> i64 {
+    match mut e {
+        [mut a, b @ 2..=7, .., mut c] => {
+            a += 1
+            c += b
+            a + b + c
+        }
+        _ => 0
+    }
+}
+
+fn at2(mut e: [Option<i64>; 4]) -> i64 {
+    match mut e {
+        [mut a, mut b @ Some(3..=5), .., mut c] => {
+            a = b
+            b = None
+            c = a
+            1
+        }
+        _ => 0
+    }
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var e = E.A { x: [], y: [] }
+    swapped(mut e, true)
+    match e { A { x, y } | B { x, y } => Out.println("{x:?} {y:?}") }
+    e = E.B { x: [], y: [] }
+    swapped(mut e, false)
+    match e { A { x, y } | B { x, y } => Out.println("{x:?} {y:?}") }
+    var l = [1i64, 2, 3, 4]
+    Out.println("{at(mut l)} {l:?}")
+    var o: [Option<i64>; 4] = [None, Some(4), None, None]
+    Out.println("{at2(mut o)} {o:?}")
+}

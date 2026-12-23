@@ -1,0 +1,39 @@
+fn within(mut all: [Vec<i64>; 3])
+    needs Alloc
+{
+    match mut all {
+        [mut a, .., mut b] => {
+            b.push({
+                var take = || a.remove(0)
+                take()
+            })
+        }
+    }
+}
+
+fn between(mut all: Vec<Vec<i64>>)
+    needs Alloc
+{
+    match mut all {
+        [mut a, mut b, ..] => {
+            var take = || a.remove(0)
+            b.push(1)
+            let x = take()
+            b.push(x)
+            b.push(take())
+        }
+        _ => {}
+    }
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var three: [Vec<i64>; 3] = [[1, 2], [3], [4]]
+    within(mut three)
+    Out.println("{three:?}")
+    var some: Vec<Vec<i64>> = [[5, 6, 7], [8]]
+    between(mut some)
+    Out.println("{some:?}")
+}

@@ -345,6 +345,7 @@ impl<'a> Checker<'a> {
             let old = self.s.state.cells[i];
             c.val = self.join(c.val, old.val);
             c.place = self.union(c.place, old.place);
+            c.poison = if c.poison == 0 { old.poison } else { c.poison };
             self.s.state.set(i, c);
             return;
         }
@@ -449,7 +450,7 @@ impl<'a> Checker<'a> {
     }
     fn run_kept(&mut self, closure: u32, span: Span) {
         let mut ran = vec![closure];
-        let mut changed = vec![];
+        let mut changed: Vec<(u32, u32, Path)> = vec![];
         let mut through = vec![];
         let mut k = 0;
         while k < ran.len() {
@@ -457,8 +458,8 @@ impl<'a> Checker<'a> {
             for t in [c.place, c.val.top, c.val.deep, c.val.owned].into_iter().flat_map(|s| self.s.sets.get(s)) {
                 let Token::Loan { root, path, exclusive: true, .. } = self.s.tokens.all[*t as usize] else { continue };
                 through.push(*t);
-                if !changed.contains(&(root, path)) {
-                    changed.push((root, path));
+                if !changed.iter().any(|c| c.0 == *t) {
+                    changed.push((*t, root, path));
                     if is_closure(self.b, root) && !ran.contains(&root) {
                         ran.push(root);
                     }
@@ -467,10 +468,19 @@ impl<'a> Checker<'a> {
             k += 1;
         }
         let captured: Vec<u32> = ran.iter().filter_map(|c| closure_of(self.b, *c)).flat_map(|c| &c.captures).map(|q| q.local.0).collect();
+        let mut behind = vec![];
+        for l in captured.iter().filter(|l| !is_closure(self.b, **l)) {
+            let c = self.s.state.cells[*l as usize];
+            if c.poison != 0 {
+                continue;
+            }
+            behind.extend([c.place, c.val.top, c.val.deep, c.val.owned].into_iter().flat_map(|s| self.s.sets.get(s)));
+        }
+        changed.retain(|(t, root, _)| captured.contains(root) || !behind.contains(t));
         through.retain(|t| !captured.contains(&self.s.tokens.root(*t)));
         self.ran_now = ran;
         self.ran_through = through;
-        for (root, path) in changed {
+        for (_, root, path) in changed {
             self.kill(root, path, Death::Ran, span);
         }
         self.ran_now.clear();

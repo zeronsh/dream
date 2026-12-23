@@ -1,0 +1,43 @@
+enum E {
+    A(Option<Vec<i64>>, i64)
+    B(Option<Vec<i64>>, Vec<i64>)
+}
+
+fn first(mut e: E)
+    needs Alloc
+{
+    match mut e {
+        A(mut a @ Some(mut b), _) | B(mut a, mut b) => {
+            a = None
+            b.push(1)
+        }
+        _ => {}
+    }
+}
+
+fn last(mut e: E)
+    needs Alloc
+{
+    match mut e {
+        B(mut a, mut b) | A(mut a @ Some(mut b), _) => {
+            a = None
+            b.push(1)
+        }
+        _ => {}
+    }
+}
+
+fn both(mut e: [Option<Vec<i64>>; 2])
+    needs Alloc
+{
+    match mut e {
+        [mut a @ Some(mut b), mut c] | [mut c, mut a @ Some(mut b)] => {
+            c = None
+            b.push(1)
+            a = None
+        }
+        _ => {}
+    }
+}
+
+fn main() {}
