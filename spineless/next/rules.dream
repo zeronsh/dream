@@ -105,10 +105,10 @@ pub fn pulled(size: i32, pull: i32, least: i32, most: i32, level: i64) -> i32
 
 pub ghost fn all_sizes(size: [i32]) -> bool { forall s in 0..size.len: 0 <= size[s] && size[s] <= LIMIT }
 
-pub ghost fn is_level(level: i64) -> bool { -(LIMIT as i64) <= level && level <= LIMIT as i64 }
+pub ghost fn in_reach(level: i64) -> bool { -(LIMIT as i64) <= level && level <= LIMIT as i64 }
 
 pub ghost fn handed_out(parent: [usize], styles: [Style], wide: bool, size: [i32], p: usize, level: i64, boxes: usize) -> i64
-    requires boxes <= parent.len && boxes <= size.len && boxes <= styles.len && all_sizes(size) && is_level(level)
+    requires boxes <= parent.len && boxes <= size.len && boxes <= styles.len && all_sizes(size) && in_reach(level)
 {
     if boxes == 0 {
         0
@@ -123,7 +123,7 @@ pub ghost fn handed_out(parent: [usize], styles: [Style], wide: bool, size: [i32
 pub ghost fn is_highest(parent: [usize], styles: [Style], wide: bool, size: [i32], p: usize, room: i64, level: i64) -> bool
     requires size.len <= parent.len && size.len <= styles.len && all_sizes(size)
 {
-    is_level(level) &&
+    in_reach(level) &&
         (level == -(LIMIT as i64) || handed_out(parent, styles, wide, size, p, level, size.len) <= room) &&
         (level == LIMIT as i64 || handed_out(parent, styles, wide, size, p, level + 1, size.len) > room)
 }
@@ -168,12 +168,15 @@ pub ghost fn lives(parent: [usize], s: usize) -> bool {
     s == 0 || s < parent.len && parent[s] < s && lives(parent, parent[s])
 }
 
-pub ghost fn start(kids: [usize; 0x0800_0000], size: [i32], gap: i32, i: usize) -> i64 {
+pub ghost fn start(kids: [usize; 0x0800_0000], styles: [Style], wide: bool, natural: [i32], given: [i32], gap: i32, i: usize) -> i64
+    requires natural.len <= styles.len && given.len == natural.len
+{
     if i == 0 || i > PLACES {
         0
     } else {
-        start(kids, size, gap, i - 1) +
-            (if kids[i - 1] < size.len { size[kids[i - 1]] as i64 } else { 0 }) +
+        let s = kids[i - 1]
+        start(kids, styles, wide, natural, given, gap, i - 1) +
+            (if s < natural.len { final_size(styles, wide, natural, given, s) as i64 } else { 0 }) +
             gap as i64
     }
 }
