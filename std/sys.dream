@@ -493,6 +493,33 @@ pub fn unmap(at: usize, bytes: usize) -> isize
     }
 }
 
+pub const NOT_ASKED: u32 = 0
+const ALL_IN_ONE_CALL: u32 = 1
+const ONE_BY_ONE: u32 = 2
+const ONLY_FORBIDS: u32 = 3
+
+pub fn guard_all(pieces: [usize], before: u32) -> u32 {
+    const INSTALLS_A_GUARD: usize = 102
+    const THIS_PROCESS: isize = -10000
+    var way = if on_macos() || on_windows() || on_wasm() { ONLY_FORBIDS } else { before }
+    if way <= ALL_IN_ONE_CALL {
+        var wanted = 0usize
+        for i in 0..pieces.len / 2 { wanted +%= pieces[2 * i + 1] }
+        let list = slice_ptr(pieces).address()
+        let done = linux(440, THIS_PROCESS as usize, list, pieces.len / 2, INSTALLS_A_GUARD, 0, 0)
+        if done == wanted as isize { return ALL_IN_ONE_CALL }
+        way = ONE_BY_ONE
+    }
+    for i in 0..pieces.len / 2 {
+        let (at, bytes) = (pieces[2 * i], pieces[2 * i + 1])
+        if way == ONE_BY_ONE && linux(28, at, bytes, INSTALLS_A_GUARD, 0, 0, 0) < 0 {
+            way = ONLY_FORBIDS
+        }
+        if way == ONLY_FORBIDS { forbid(at, bytes) }
+    }
+    way
+}
+
 pub fn guard(at: usize, bytes: usize) {
     const INSTALLS_A_GUARD: usize = 102
     if on_macos() || on_windows() || linux(28, at, bytes, INSTALLS_A_GUARD, 0, 0, 0) < 0 {

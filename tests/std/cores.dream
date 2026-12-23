@@ -315,6 +315,99 @@ test "a task that computes does not hold up those behind it" {
     expect later.load() == 1
 }
 
+test "a half that has not begun knows that the other one failed" {
+    provide Io = Cores.new(1)
+    var seen = 0
+    let outcome = try Io.both(|| {
+        let paused = try Io.yield()
+        seen = if paused is Err(_) { 1 } else { 2 }
+        paused?
+    }, || broken()?)
+    expect outcome is Err(Broken) && seen == 1
+    Io.yield()?
+    let first = try Io.both(|| broken()?, || 7)
+    expect first is Err(Broken)
+    Io.yield()?
+}
+
+test "a side of a race that has not begun ends at its first pause" {
+    provide Io = Cores.new(1)
+    var seen = 0
+    let won = Io.race(|| {
+        let slept = try Io.sleep(seconds(60))
+        if slept is Err(_) { seen += 1 }
+        slept?
+        1
+    }, || 2)?
+    expect won == 2 && seen == 1
+    Io.yield()?
+}
+
+fn leaves(depth: u32) -> u32
+    needs Io
+{
+    if depth == 0 { return 1 }
+    let (a, b) = Io.both(|| leaves(depth - 1), || leaves(depth - 1))
+    a + b
+}
+
+fn pages_in_memory() -> u64 {
+    provide Alloc = SharedArena.new()
+    provide Fs = OsFs {}
+    let told = Fs.read_text("/proc/self/statm") else { return 0 }
+    match told.split(" ").nth(1) { Some(pages) => pages.to_u64().or(0), None => 0 }
+}
+
+test "a tree of tasks takes memory for its depth and not for its leaves" {
+    let before = pages_in_memory()
+    for cores in 1..5usize {
+        provide Io = Cores.new(cores)
+        for _ in 0..3 { expect leaves(15) == 1 << 15 }
+    }
+    expect pages_in_memory() < before + 2048
+}
+
+fn nest(depth: u32) -> u32
+    needs Io
+{
+    if depth == 0 { return 0 }
+    let (a, b) = Io.both(|| 1u32, || nest(depth - 1))
+    a + b
+}
+
+test "halves nest deeper than a core keeps at hand" {
+    for cores in 1..4usize {
+        provide Io = Cores.new(cores)
+        expect nest(1000) == 1000
+    }
+}
+
+test "both halves run at once while each waits for the other without a pause" {
+    provide Alloc = SharedArena.new()
+    for cores in 1..4usize {
+        provide Io = Cores.new(cores)
+        for _ in 0..20 {
+            let begun = Atomic.new(0u32)
+            let meet = || { begun.add(1); while begun.load() < 2 { pause() } }
+            Io.both(|| meet(), || meet())
+            expect begun.load() == 2
+        }
+    }
+}
+
+test "a result of a task outlives the stack it was made on" {
+    provide Io = Cores.new(3)
+    provide Alloc = SharedArena.new()
+    for round in 0..200u64 {
+        let first = Io.spawn(|| [round; 40])
+        let second = Io.spawn(|| { Io.yield()?; [round + 1; 40] })
+        let many = Io.map((0..20u64).iter().collect(), 4, |i| i + round)?
+        expect Io.wait(move second)? == [round + 1; 40]
+        expect Io.wait(move first) == [round; 40]
+        expect many[19] == round + 19
+    }
+}
+
 test "a task that a running task wakes runs before those that stand in line" {
     provide Io = Cores.new(1)
     provide Alloc = SharedArena.new()

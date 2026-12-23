@@ -2,14 +2,27 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::*};
 use std::time::{Duration, Instant};
 
-const CROWDS: usize = 500;
+const ROUNDS: usize = 10;
+const CROWDS: usize = 50;
 const CROWD: usize = 1000;
-const TURNS: usize = 200_000;
-const TRIPS: usize = 200_000;
-const MIXED: usize = 40_000;
+const TURNS: usize = 20_000;
+const TRIPS: usize = 20_000;
+const MIXED: usize = 5_000;
+const NUMBERS: u64 = 2_000_000;
 
-fn report(name: &str, count: usize, d: Duration) {
-    println!("{name:<28}{:>10.1} ns", d.as_nanos() as f64 / count as f64);
+async fn measure<F: Future<Output = ()>>(name: &str, count: usize, mut body: impl FnMut() -> F) {
+    let (mut first, mut best) = (Duration::ZERO, Duration::MAX);
+    for round in 0..ROUNDS {
+        let start = Instant::now();
+        body().await;
+        let d = start.elapsed();
+        if round == 0 {
+            first = d;
+        }
+        best = best.min(d);
+    }
+    let each = |d: Duration| d.as_nanos() as f64 / count as f64;
+    println!("{name:<28}first {:>10.1}  best {:>10.1} ns", each(first), each(best));
 }
 
 #[inline(never)]
@@ -32,6 +45,18 @@ fn tree(depth: u32) -> std::pin::Pin<Box<dyn Future<Output = u64> + Send>> {
     })
 }
 
+fn halves(from: u64, to: u64) -> std::pin::Pin<Box<dyn Future<Output = u64> + Send>> {
+    Box::pin(async move {
+        if to - from <= 64 {
+            return (from..to).fold(0u64, |sum, i| sum.wrapping_mul(6364136223846793005).wrapping_add(i));
+        }
+        let middle = from + (to - from) / 2;
+        let a = tokio::spawn(halves(from, middle));
+        let b = halves(middle, to).await;
+        a.await.unwrap().wrapping_add(b)
+    })
+}
+
 fn main() {
     let cores = std::env::args().nth(1).and_then(|a| a.parse().ok()).unwrap_or(4);
     let mut least = u128::MAX;
@@ -45,8 +70,7 @@ fn main() {
     run.block_on(async move { tokio::spawn(all(cores, micro)).await.unwrap() });
 }
 
-async fn all(cores: usize, micro: u64) {
-    let start = Instant::now();
+async fn crowds() {
     let mut set = Vec::with_capacity(CROWD);
     for _ in 0..CROWDS {
         for _ in 0..CROWD {
@@ -56,12 +80,10 @@ async fn all(cores: usize, micro: u64) {
             t.await.unwrap();
         }
     }
-    report("spawn from one task", CROWDS * CROWD, start.elapsed());
-    let start = Instant::now();
-    assert_eq!(tree(20).await, 1 << 20);
-    report("spawn as a tree", 1 << 20, start.elapsed());
+}
 
-    let start = Instant::now();
+async fn turns(cores: usize) {
+    let mut set = Vec::new();
     for _ in 0..4 * cores {
         set.push(tokio::spawn(async {
             for _ in 0..TURNS {
@@ -69,14 +91,14 @@ async fn all(cores: usize, micro: u64) {
             }
         }));
     }
-    for t in set.drain(..) {
+    for t in set {
         t.await.unwrap();
     }
-    report("switch, times cores", 4 * TURNS, start.elapsed());
+}
 
+async fn trip() {
     let (there, mut comes) = tokio::sync::mpsc::channel::<u64>(1);
     let (back, mut answers) = tokio::sync::mpsc::channel::<u64>(1);
-    let start = Instant::now();
     let other = tokio::spawn(async move {
         while let Some(x) = comes.recv().await {
             back.send(x).await.unwrap();
@@ -88,10 +110,11 @@ async fn all(cores: usize, micro: u64) {
     }
     drop(there);
     other.await.unwrap();
-    report("round trip of two tasks", TRIPS, start.elapsed());
+}
 
+async fn uneven(micro: u64) {
     let limit = Arc::new(tokio::sync::Semaphore::new(1000));
-    let start = Instant::now();
+    let mut set = Vec::with_capacity(MIXED);
     for i in 0..MIXED {
         let may = limit.clone().acquire_owned().await.unwrap();
         set.push(tokio::spawn(async move {
@@ -99,11 +122,36 @@ async fn all(cores: usize, micro: u64) {
             drop(may);
         }));
     }
-    for t in set.drain(..) {
+    for t in set {
         t.await.unwrap();
     }
-    report("few long and many short", 1000, start.elapsed());
+}
 
+async fn all(cores: usize, micro: u64) {
+    let part = std::env::args().nth(2).unwrap_or_default();
+    let wants = |name: &str| part.is_empty() || part == name;
+    if wants("crowd") {
+        measure("spawn from one task", CROWDS * CROWD, crowds).await;
+    }
+    if wants("tree") {
+        measure("spawn as a tree", 1 << 16, || async { assert_eq!(tree(16).await, 1 << 16) }).await;
+    }
+    if wants("halves") {
+        measure("halves down to 64 numbers", 1 << 15, || async { assert_ne!(halves(0, NUMBERS).await, 0) }).await;
+    }
+    if wants("switch") {
+        measure("switch, times cores", 4 * TURNS, || turns(cores)).await;
+    }
+    if wants("trip") {
+        measure("round trip of two tasks", TRIPS, trip).await;
+    }
+    if wants("mixed") {
+        measure("few long and many short", 1000, || uneven(micro)).await;
+    }
+    if !wants("late") {
+        return;
+    }
+    let mut set = Vec::new();
     let waited: Arc<Vec<AtomicU64>> = Arc::new((0..5000).map(|_| AtomicU64::new(0)).collect());
     let over = Arc::new(AtomicBool::new(false));
     for _ in 0..2 * cores {
