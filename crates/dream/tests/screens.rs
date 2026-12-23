@@ -58,6 +58,20 @@ fn on(program: &Path, server: &str) -> Command {
     c
 }
 
+#[test]
+fn programs_draw_with_vulkan() {
+    let Some(server) = x_server() else { return };
+    par_map(2, 1, |i| {
+        let name = "vulkan";
+        let program = built(name, i);
+        let said = good(on(&program, &server.name).output().unwrap(), name);
+        if said.starts_with("skipped") {
+            return println!("{name}: {said}");
+        }
+        assert_eq!(said, std::fs::read_to_string(program.with_file_name(format!("{name}.expect"))).unwrap(), "{name} {:?}", MODES[i]);
+    });
+}
+
 struct Watched {
     run: Running,
     lines: Receiver<String>,
@@ -215,6 +229,27 @@ fn without_a_screen_there_is_an_error() {
     let program = built("window", 4);
     let o = on(&program, "").output().unwrap();
     assert!(o.status.code() == Some(1), "{o:?}");
+}
+
+#[test]
+fn shaders_of_std_are_their_sources() {
+    let from = repository().join("tests/shaders");
+    let std = std::fs::read_to_string(repository().join("std/paint.dream")).unwrap();
+    assert!(std.contains(&std::fs::read_to_string(from.join("paint.hlsl")).unwrap()), "std.paint holds other HLSL than tests/shaders/paint.hlsl");
+    let version = |c: &str| Command::new(c).arg("--version").output().is_ok_and(|o| o.status.success());
+    let same = Command::new("glslangValidator").arg("--version").output().is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("11:15.1.0"));
+    if !same || !version("spirv-opt") {
+        return println!("skipped: this system has no glslang 15.1 with spirv-opt");
+    }
+    let dir = folder("shaders", &from);
+    for (file, name) in [("paint.vert", "CORNER"), ("paint.frag", "PAINT")] {
+        good(Command::new("glslangValidator").args(["-V", "--target-env", "vulkan1.3", "-g0", "-o", "made", file]).current_dir(&dir).output().unwrap(), file);
+        good(Command::new("spirv-opt").args(["-O", "made", "-o", "small"]).current_dir(&dir).output().unwrap(), file);
+        let made: Vec<u32> = std::fs::read(dir.join("small")).unwrap().chunks(4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect();
+        let text = std.split_once(&format!("const {name}: [u32; {}] = [", made.len())).and_then(|t| t.1.split_once(']')).unwrap_or_else(|| panic!("std.paint has no {name} of {} words", made.len())).0;
+        let held: Vec<u32> = text.split(',').map(|w| w.trim().replace('_', "")).filter(|w| !w.is_empty()).map(|w| w.strip_prefix("0x").map_or_else(|| w.parse(), |h| u32::from_str_radix(h, 16)).unwrap()).collect();
+        assert!(made == held, "{name} of std.paint is not what {file} becomes");
+    }
 }
 
 #[test]

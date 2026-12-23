@@ -33,6 +33,11 @@ outside std.c: std.c.foreign fn(..) -> R.at
 outside std.c: thrown@dream
 outside std.com: std.c.foreign fn(..) -> R.at
 outside std.cpu: call_addr
+outside std.direct: CloseHandle@kernel32
+outside std.direct: CreateEventW@kernel32
+outside std.direct: WaitForSingleObject@kernel32
+outside std.direct: std.c.Library.function
+outside std.direct: std.c.foreign fn(..) -> R.at
 outside std.fonts: CFArrayGetCount@CoreFoundation.framework
 outside std.fonts: CFArrayGetValueAtIndex@CoreFoundation.framework
 outside std.fonts: CFAttributedStringCreate@CoreFoundation.framework
@@ -364,6 +369,9 @@ outside std.task: switch_stack
 outside std.thread: call_addr
 outside std.thread: call_code
 outside std.vdso: call_system
+outside std.vk: std.c.foreign fn(..) -> R.at
+outside std.vulkan: ioctl@c
+outside std.vulkan: std.c.Library.function
 outside std.wasi: fd_allocate@wasi_snapshot_preview1
 outside std.wasi: fd_close@wasi_snapshot_preview1
 outside std.wasi: fd_datasync@wasi_snapshot_preview1
@@ -1458,6 +1466,29 @@ std.dice.turn_to_next: inside(addr_of(ptr_load(s).6), 1)
 std.dice.turn_to_next: inside(addr_of(ptr_load(s).7), 1)
 std.dice.turn_to_next: ready(int_to_ptr(ptr_peek(s).next), 1)
 std.dice.turn_to_next: ready(s, 1)
+std.direct.Commands.put: aligned(chunk.at + from)
+std.direct.Commands.put: apart(int_to_ptr(chunk.at + from), slice_ptr(items), items.len)
+std.direct.Commands.put: inside(int_to_ptr(chunk.at + from), items.len)
+std.direct.Gpu.buffer: aligned(chunk.at)
+std.direct.Gpu.buffer: apart(int_to_ptr(chunk.at), slice_ptr(items), items.len)
+std.direct.Gpu.buffer: inside(int_to_ptr(chunk.at), items.len)
+std.direct.Gpu.open: aligned(at)
+std.direct.Gpu.read: aligned(buffer.chunk.at)
+std.direct.Gpu.read: ready(int_to_ptr(buffer.chunk.at), buffer.len)
+std.direct.Gpu.read_texture: ready(int_to_ptr(chunk.at + pitch * y), row)
+std.direct.Gpu.write: aligned(buffer.chunk.at)
+std.direct.Gpu.write: apart(int_to_ptr(buffer.chunk.at), slice_ptr(items), items.len)
+std.direct.Gpu.write: inside(int_to_ptr(buffer.chunk.at), items.len)
+std.direct.bytes_of: ready(int_to_ptr(blob_get_buffer_pointer(blob)), blob_get_buffer_size(blob))
+std.direct.change: aligned(core)
+std.direct.change: alone(int_to_ptr(core), 1)
+std.direct.change: ready(int_to_ptr(core), 1)
+std.direct.look: aligned(core)
+std.direct.look: ready(int_to_ptr(core), 1)
+std.direct.put_uploads: apart(ptr_add(into, pitch * y), slice_ptr(look(c).staged[u.from + row * y..]), row)
+std.direct.put_uploads: inside(ptr_add(into, pitch * y), row)
+std.direct.put_uploads: ready(slice_ptr(look(c).staged[u.from + row * y..]), row)
+std.direct.put_uploads: within(into, pitch * y)
 std.fakedisk.FakeDisk.driven_by: aligned(ptr_to_int(alloc(size_of(), 16)))
 std.fakedisk.FakeDisk.limit_to: alone(self.state, 1)
 std.fakedisk.FakeDisk.lose_power: alone(self.state, 1)
@@ -1610,19 +1641,19 @@ std.fmt.put_hex_digits: within(to, at)
 std.fmt.write_hex: within(to, count)
 std.fmt.zero_fill: inside(ptr_add(from, missing), end - digits)
 std.fmt.zero_fill: ready(from, end - digits)
-std.fonts.Fonts.keep: Vec keeps `inside(ptr, cap) && len <= cap` when left
-std.fonts.Fonts.keep: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.fonts.Fonts.keep: Vec keeps `owned(ptr, cap)` when left
-std.fonts.Fonts.keep: Vec keeps `owned(ptr, cap)` when passed
-std.fonts.Fonts.keep: Vec keeps `ready(ptr, len)` when left
-std.fonts.Fonts.keep: Vec keeps `ready(ptr, len)` when passed
-std.fonts.Fonts.line: Vec keeps `inside(ptr, cap) && len <= cap` when left
-std.fonts.Fonts.line: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.fonts.Fonts.line: Vec keeps `owned(ptr, cap)` when left
-std.fonts.Fonts.line: Vec keeps `owned(ptr, cap)` when passed
-std.fonts.Fonts.line: Vec keeps `ready(ptr, len)` when left
-std.fonts.Fonts.line: Vec keeps `ready(ptr, len)` when passed
-std.fonts.Fonts.line: ready(kCTFontAttributeName(), 1)
+std.fonts.Faces.keep: Vec keeps `inside(ptr, cap) && len <= cap` when left
+std.fonts.Faces.keep: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.fonts.Faces.keep: Vec keeps `owned(ptr, cap)` when left
+std.fonts.Faces.keep: Vec keeps `owned(ptr, cap)` when passed
+std.fonts.Faces.keep: Vec keeps `ready(ptr, len)` when left
+std.fonts.Faces.keep: Vec keeps `ready(ptr, len)` when passed
+std.fonts.Faces.line: Vec keeps `inside(ptr, cap) && len <= cap` when left
+std.fonts.Faces.line: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.fonts.Faces.line: Vec keeps `owned(ptr, cap)` when left
+std.fonts.Faces.line: Vec keeps `owned(ptr, cap)` when passed
+std.fonts.Faces.line: Vec keeps `ready(ptr, len)` when left
+std.fonts.Faces.line: Vec keeps `ready(ptr, len)` when passed
+std.fonts.Faces.line: ready(kCTFontAttributeName(), 1)
 std.fuzz.Shared.add: within(self.board(), 1)
 std.fuzz.Shared.board: aligned(self.table)
 std.fuzz.Shared.count: within(self.board(), 1)
@@ -2062,33 +2093,15 @@ std.json.Reader.unescaped: is_text(part)
 std.json.Reader.unescaped: is_text(part[..from])
 std.json.Reader.unescaped: is_text(part[min(end, from)..from])
 std.json.Writer.string_with_escapes: is_text(b[at..end])
-std.linuxscreen.asked: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.linuxscreen.asked: Vec keeps `owned(ptr, cap)` when passed
-std.linuxscreen.asked: Vec keeps `ready(ptr, len)` when passed
-std.linuxscreen.asked: ready(place_of_link(d), 1)
-std.linuxscreen.desk: aligned(at)
-std.linuxscreen.desk: ready(int_to_ptr(at), 1)
 std.linuxscreen.event_for: aligned(waiting_in(d, number))
-std.linuxscreen.fetch_one: Vec keeps `inside(ptr, cap) && len <= cap` when left
-std.linuxscreen.fetch_one: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.linuxscreen.fetch_one: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.linuxscreen.fetch_one: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.linuxscreen.fetch_one: Vec keeps `owned(ptr, cap)` when left
-std.linuxscreen.fetch_one: Vec keeps `owned(ptr, cap)` when passed
-std.linuxscreen.fetch_one: Vec keeps `owned(ptr, cap)` when passed
-std.linuxscreen.fetch_one: Vec keeps `owned(ptr, cap)` when passed
-std.linuxscreen.fetch_one: Vec keeps `ready(ptr, len)` when left
-std.linuxscreen.fetch_one: Vec keeps `ready(ptr, len)` when passed
-std.linuxscreen.fetch_one: Vec keeps `ready(ptr, len)` when passed
-std.linuxscreen.fetch_one: Vec keeps `ready(ptr, len)` when passed
-std.linuxscreen.keep: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.linuxscreen.keep: Vec keeps `owned(ptr, cap)` when passed
-std.linuxscreen.keep: Vec keeps `ready(ptr, len)` when passed
+std.linuxscreen.hub: Hub keeps `lasting(int_to_ptr(address), 1)` when built
 std.linuxscreen.keep: aligned(ptr_to_int(alloc(size_of(), 64)))
 std.linuxscreen.new_desk: aligned(at)
-std.linuxscreen.set: aligned(at)
-std.linuxscreen.set: alone(int_to_ptr(at), 1)
-std.linuxscreen.set: ready(int_to_ptr(at), 1)
+std.linuxscreen.nudge: pumper != 0 && lasting(fiber_at(pumper), 1)
+std.linuxscreen.place_of: aligned(d.address)
+std.linuxscreen.pump: waiter != 0 && lasting(fiber_at(waiter), 1)
+std.linuxscreen.pump: waits != 0 && lasting(fiber_at(waits), 1)
+std.linuxscreen.set: alone(place_of(d), 1)
 std.linuxscreen.set_waiter: aligned(waiting_in(d, number))
 std.linuxscreen.set_waiter: alone(int_to_ptr(waiting_in(d, number)), 1)
 std.linuxscreen.set_waiter: ready(int_to_ptr(waiting_in(d, number)), 1)
@@ -2096,8 +2109,11 @@ std.linuxscreen.sheet: aligned(at)
 std.linuxscreen.sheet: ready(int_to_ptr(at), 1)
 std.linuxscreen.waiting: aligned(at)
 std.linuxscreen.waiting: ready(int_to_ptr(at), 1)
+std.linuxscreen.with_link: Map keeps `mask != 0 implies inside(ptr_cast(tags), mask + 1 + GROUP)` when passed
+std.linuxscreen.with_link: Map keeps `mask != 0 implies inside(slots, mask + 1)` when passed
+std.linuxscreen.with_link: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.linuxscreen.with_link: Vec keeps `owned(ptr, cap)` when passed
 std.linuxscreen.with_link: alone(place_of_link(d), 1)
-std.linuxscreen.with_link: ready(place_of_link(d), 1)
 std.lock.Cradle: several threads may use it at once
 std.lock.Gate: several threads may use it at once
 std.lock.Lock: several threads may use it at once
@@ -2911,7 +2927,6 @@ std.pattern.Matcher.run_forward: Vec keeps `inside(ptr, cap) && len <= cap` when
 std.pattern.Matcher.run_forward: Vec keeps `inside(ptr, cap) && len <= cap` when passed
 std.pattern.Matcher.run_forward: Vec keeps `inside(ptr, cap) && len <= cap` when passed
 std.pattern.Matcher.run_forward: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.pattern.Matcher.run_forward: Vec keeps `inside(ptr, cap) && len <= cap` when passed
 std.pattern.Matcher.run_forward: Vec keeps `owned(ptr, cap)` when left
 std.pattern.Matcher.run_forward: Vec keeps `owned(ptr, cap)` when passed
 std.pattern.Matcher.run_forward: Vec keeps `owned(ptr, cap)` when passed
@@ -2921,9 +2936,7 @@ std.pattern.Matcher.run_forward: Vec keeps `owned(ptr, cap)` when passed
 std.pattern.Matcher.run_forward: Vec keeps `owned(ptr, cap)` when passed
 std.pattern.Matcher.run_forward: Vec keeps `owned(ptr, cap)` when passed
 std.pattern.Matcher.run_forward: Vec keeps `owned(ptr, cap)` when passed
-std.pattern.Matcher.run_forward: Vec keeps `owned(ptr, cap)` when passed
 std.pattern.Matcher.run_forward: Vec keeps `ready(ptr, len)` when left
-std.pattern.Matcher.run_forward: Vec keeps `ready(ptr, len)` when passed
 std.pattern.Matcher.run_forward: Vec keeps `ready(ptr, len)` when passed
 std.pattern.Matcher.run_forward: Vec keeps `ready(ptr, len)` when passed
 std.pattern.Matcher.run_forward: Vec keeps `ready(ptr, len)` when passed
@@ -4240,6 +4253,42 @@ std.vec.Vec<T>.swap_remove: ready(ptr_add(self.ptr, self.len), 1)
 std.vec.vec_with_len: Vec keeps `ready(ptr, len)` when built
 std.vec.vec_zeroed: Vec keeps `ready(ptr, len)` when built
 std.vec.vec_zeroed: Vec keeps `ready(ptr, len)` when returned
+std.vulkan.Commands.put: aligned(ptr_to_int(at))
+std.vulkan.Commands.put: apart(ptr_cast(at), slice_ptr(items), items.len)
+std.vulkan.Commands.put: inside(ptr_cast(at), items.len)
+std.vulkan.Commands.show: apart(int_to_ptr(shared.at + bytes * face), int_to_ptr(seen), bytes)
+std.vulkan.Commands.show: inside(int_to_ptr(shared.at + bytes * face), bytes)
+std.vulkan.Commands.show: ready(int_to_ptr(seen), bytes)
+std.vulkan.Gpu.buffer: aligned(chunk.at)
+std.vulkan.Gpu.buffer: apart(int_to_ptr(chunk.at), slice_ptr(items), items.len)
+std.vulkan.Gpu.buffer: inside(int_to_ptr(chunk.at), items.len)
+std.vulkan.Gpu.open: aligned(c)
+std.vulkan.Gpu.open: inside(int_to_ptr(c), 1)
+std.vulkan.Gpu.read: aligned(buffer.chunk.at)
+std.vulkan.Gpu.read: ready(int_to_ptr(buffer.chunk.at), buffer.len)
+std.vulkan.Gpu.read_texture: ready(int_to_ptr(chunk.at), bytes)
+std.vulkan.Gpu.write: aligned(buffer.chunk.at)
+std.vulkan.Gpu.write: apart(int_to_ptr(buffer.chunk.at), slice_ptr(items), items.len)
+std.vulkan.Gpu.write: inside(int_to_ptr(buffer.chunk.at), items.len)
+std.vulkan.change: aligned(core)
+std.vulkan.change: alone(int_to_ptr(core), 1)
+std.vulkan.change: ready(int_to_ptr(core), 1)
+std.vulkan.look: aligned(core)
+std.vulkan.look: ready(int_to_ptr(core), 1)
+std.vulkan.make_chunk: aligned(ptr_to_int(addr_of(at)))
+std.vulkan.put_uploads: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.vulkan.put_uploads: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.vulkan.put_uploads: Vec keeps `owned(ptr, cap)` when passed
+std.vulkan.put_uploads: Vec keeps `owned(ptr, cap)` when passed
+std.vulkan.put_uploads: apart(at, slice_ptr(look(c).staged), bytes)
+std.vulkan.put_uploads: inside(at, bytes)
+std.vulkan.put_uploads: ready(slice_ptr(look(c).staged), bytes)
+std.vulkan.room_of: Vec keeps `inside(ptr, cap) && len <= cap` when left
+std.vulkan.room_of: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.vulkan.room_of: Vec keeps `owned(ptr, cap)` when left
+std.vulkan.room_of: Vec keeps `owned(ptr, cap)` when passed
+std.vulkan.room_of: Vec keeps `ready(ptr, len)` when left
+std.vulkan.room_of: Vec keeps `ready(ptr, len)` when passed
 std.walk.Bytes.free: mine(int_to_ptr(self.at), self.room)
 std.walk.Bytes.put: apart(to, slice_ptr(name), name.len)
 std.walk.Bytes.put: inside(ptr_add(to, name.len), 1)
@@ -4299,13 +4348,7 @@ std.walk.Walk.root: ready(int_to_ptr(at), 1)
 std.walk.Walk.root: ready(int_to_ptr(root.top), 1)
 std.walk.Walk.root: ready(level, 1)
 std.walk.Walk.run: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.walk.Walk.run: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.walk.Walk.run: Vec keeps `inside(ptr, cap) && len <= cap` when passed
 std.walk.Walk.run: Vec keeps `owned(ptr, cap)` when passed
-std.walk.Walk.run: Vec keeps `owned(ptr, cap)` when passed
-std.walk.Walk.run: Vec keeps `owned(ptr, cap)` when passed
-std.walk.Walk.run: Vec keeps `ready(ptr, len)` when passed
-std.walk.Walk.run: Vec keeps `ready(ptr, len)` when passed
 std.walk.Walk.run: Vec keeps `ready(ptr, len)` when passed
 std.walk.Walk.run: alone(ptr_add(state_at, i), 1)
 std.walk.Walk.run: alone(ptr_add(worker_at, i), 1)
@@ -4440,11 +4483,8 @@ std.walk.has_work: ready(s, 1)
 std.walk.has_work: within(ptr_peek(s).queue(i), 1)
 std.walk.judge: Vec keeps `inside(ptr, cap) && len <= cap` when passed
 std.walk.judge: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.walk.judge: Vec keeps `inside(ptr, cap) && len <= cap` when passed
 std.walk.judge: Vec keeps `owned(ptr, cap)` when passed
 std.walk.judge: Vec keeps `owned(ptr, cap)` when passed
-std.walk.judge: Vec keeps `owned(ptr, cap)` when passed
-std.walk.judge: Vec keeps `ready(ptr, len)` when passed
 std.walk.judge: Vec keeps `ready(ptr, len)` when passed
 std.walk.judge: Vec keeps `ready(ptr, len)` when passed
 std.walk.judge: aligned(at)
@@ -5268,7 +5308,6 @@ std.winscreen.ask: ready(own, 1)
 std.winscreen.ask_there: aligned(at)
 std.winscreen.ask_there: ready(q, 1)
 std.winscreen.ask_there: within(q, 1)
-std.winscreen.begin: inside(addr_of(desk(d).inbox), 1)
 std.winscreen.begin: ready(begun, 1)
 std.winscreen.change_at: Vec keeps `inside(ptr, cap) && len <= cap` when passed
 std.winscreen.change_at: Vec keeps `owned(ptr, cap)` when passed
@@ -5307,11 +5346,7 @@ std.winscreen.locked: lasting(turn, 1)
 std.winscreen.locked: ready(d, 1)
 std.winscreen.memory_with: apart(int_to_ptr(GlobalLock(memory)), slice_ptr(bytes), bytes.len)
 std.winscreen.memory_with: inside(int_to_ptr(GlobalLock(memory)), bytes.len)
-std.winscreen.next: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.winscreen.next: Vec keeps `owned(ptr, cap)` when passed
-std.winscreen.next: Vec keeps `ready(ptr, len)` when passed
 std.winscreen.next: lasting(turn, 1)
-std.winscreen.next: ready(own, 1)
 std.winscreen.open: ready(own, 1)
 std.winscreen.open_there: Vec keeps `inside(ptr, cap) && len <= cap` when passed
 std.winscreen.open_there: Vec keeps `owned(ptr, cap)` when passed

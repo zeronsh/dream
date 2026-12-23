@@ -1,9 +1,10 @@
 @trusted
 
 use std.c.Foreign
-use std.intrinsics.{addr_of, int_to_ptr, slice_ptr}
+use std.intrinsics.{addr_of, int_to_ptr, on_macos, slice_ptr}
 use std.objc.{NSString, Object, Own, objc}
 use std.rt.panic
+use std.shelf.Shelf
 
 foreign struct Point { x: f64, y: f64 }
 foreign struct Rect { x: f64, y: f64, width: f64, height: f64 }
@@ -104,6 +105,14 @@ pub enum Weight {
 }
 
 impl Weight {
+    fn step(self) -> u32 {
+        match self {
+            Regular => 0
+            Medium => 1
+            Strong => 2
+            Bold => 3
+        }
+    }
     fn number(self) -> f64 {
         match self {
             Regular => 0.0
@@ -155,64 +164,26 @@ struct Face {
     has_colors: bool
 }
 
-@sealed
-pub linear struct Fonts {
-    faces: Vec<Face>
-}
+struct Faces { all: Vec<Face> }
 
-impl Fonts {
-    pub fn new() -> Fonts { Fonts { faces: [] } }
+impl Faces {
     fn keep(mut self, font: ptr<u8>) -> Font
         needs Foreign, Alloc
     {
-        for (i, f) in self.faces.iter().enumerate() {
+        for (i, f) in self.all.iter().enumerate() {
             if f.at == font.address() || CFEqual(int_to_ptr<u8>(f.at), font) {
                 return Font { number: i as u32 }
             }
         }
         CFRetain(font)
-        self.faces.push(Face {
+        self.all.push(Face {
             at: font.address(),
             has_colors: CTFontGetSymbolicTraits(font) & HAS_COLORS != 0
         })
-        Font { number: self.faces.len as u32 - 1 }
+        Font { number: self.all.len as u32 - 1 }
     }
-    pub fn system(mut self, size: f64, weight: Weight = Regular) -> Font
-        needs Foreign, Alloc
-    {
-        let made = NSFont.systemFontOfSize(size, weight.number())
-        defer made.release()
-        self.keep(addr_of(made.get()).cast<u8>())
-    }
-    pub fn fixed(mut self, size: f64, weight: Weight = Regular) -> Font
-        needs Foreign, Alloc
-    {
-        let made = NSFont.monospacedSystemFontOfSize(size, weight.number())
-        defer made.release()
-        self.keep(addr_of(made.get()).cast<u8>())
-    }
-    pub fn named(mut self, name: str, size: f64) -> Font?
-        needs Foreign, Alloc
-    {
-        let text = NSString.of(name)
-        defer text.release()
-        let made = NSFont.fontWithName(text.get(), size)?
-        defer made.release()
-        Some(self.keep(addr_of(made.get()).cast<u8>()))
-    }
-    fn face(self, font: Font) -> ptr<u8> { int_to_ptr<u8>(self.faces[font.number as usize].at) }
-    pub fn has_colors(self, font: Font) -> bool { self.faces[font.number as usize].has_colors }
-    pub fn metrics(self, font: Font) -> Metrics
-        needs Foreign
-    {
-        let f = self.face(font)
-        Metrics {
-            ascent: CTFontGetAscent(f),
-            descent: CTFontGetDescent(f),
-            leading: CTFontGetLeading(f)
-        }
-    }
-    pub fn line(mut self, font: Font, text: str) -> Line
+    fn at(self, font: Font) -> ptr<u8> { int_to_ptr<u8>(self.all[font.number as usize].at) }
+    fn line(mut self, font: Font, text: str) -> Line
         needs Foreign, Alloc
     {
         let words = NSString.of(text)
@@ -221,7 +192,7 @@ impl Fonts {
         let looks = CFDictionaryCreate(
             None,
             key,
-            self.face(font),
+            self.at(font),
             1,
             kCFTypeDictionaryKeyCallBacks(),
             kCFTypeDictionaryValueCallBacks()
@@ -263,10 +234,97 @@ impl Fonts {
         }
         Line { glyphs: move glyphs, width, ascent, descent, len: text.len }
     }
+}
+
+@sealed
+pub linear struct Fonts {
+    faces: Faces
+    shelf: Shelf
+}
+
+impl Fonts {
+    pub fn new() -> Fonts { Fonts { faces: Faces { all: [] }, shelf: Shelf {} } }
+    pub fn system(mut self, size: f64, weight: Weight = Regular) -> Font
+        needs Foreign, Alloc
+    {
+        if !on_macos() { return Font { number: self.shelf.system(size, weight.step(), false) } }
+        let made = NSFont.systemFontOfSize(size, weight.number())
+        defer made.release()
+        self.faces.keep(addr_of(made.get()).cast<u8>())
+    }
+    pub fn fixed(mut self, size: f64, weight: Weight = Regular) -> Font
+        needs Foreign, Alloc
+    {
+        if !on_macos() { return Font { number: self.shelf.system(size, weight.step(), true) } }
+        let made = NSFont.monospacedSystemFontOfSize(size, weight.number())
+        defer made.release()
+        self.faces.keep(addr_of(made.get()).cast<u8>())
+    }
+    pub fn named(mut self, name: str, size: f64) -> Font?
+        needs Foreign, Alloc
+    {
+        if !on_macos() { return Some(Font { number: self.shelf.named(name, size)? }) }
+        let text = NSString.of(name)
+        defer text.release()
+        let made = NSFont.fontWithName(text.get(), size)?
+        defer made.release()
+        Some(self.faces.keep(addr_of(made.get()).cast<u8>()))
+    }
+    pub fn has_colors(self, font: Font) -> bool {
+        if !on_macos() { return self.shelf.has_colors(font.number) }
+        self.faces.all[font.number as usize].has_colors
+    }
+    pub fn metrics(self, font: Font) -> Metrics
+        needs Foreign
+    {
+        if !on_macos() {
+            let (ascent, descent, leading) = self.shelf.metrics(font.number)
+            return Metrics { ascent, descent, leading }
+        }
+        let f = self.faces.at(font)
+        Metrics {
+            ascent: CTFontGetAscent(f),
+            descent: CTFontGetDescent(f),
+            leading: CTFontGetLeading(f)
+        }
+    }
+    pub fn line(mut self, font: Font, text: str) -> Line
+        needs Foreign, Alloc
+    {
+        if !on_macos() {
+            let (placed, width) = self.shelf.line(font.number, text)
+            let (ascent, descent, _) = self.shelf.metrics(font.number)
+            let glyphs = placed
+                .iter()
+                .map(
+                    |p| Glyph {
+                        font: Font { number: p.cut },
+                        id: p.id,
+                        x: p.x as f32,
+                        y: 0.0,
+                        at: p.at
+                    }
+                )
+                .collect()
+            return Line { move glyphs, width, ascent, descent, len: text.len }
+        }
+        self.faces.line(font, text)
+    }
     pub fn draw(self, font: Font, id: u16, scale: f64, shift: f64 = 0.0) -> Drawn
         needs Foreign, Alloc
     {
-        let f = self.face(font)
+        if !on_macos() {
+            let drawn = self.shelf.draw(font.number, id, scale, shift)
+            return Drawn {
+                left: drawn.left,
+                top: drawn.top,
+                width: drawn.width,
+                height: drawn.height,
+                has_colors: self.has_colors(font),
+                bytes: move drawn.bytes
+            }
+        }
+        let f = self.faces.at(font)
         let has_colors = self.has_colors(font)
         var area = Rect { x: 0.0, y: 0.0, width: 0.0, height: 0.0 }
         CTFontGetBoundingRectsForGlyphs(f, 0, id, mut area, 1)
@@ -302,8 +360,9 @@ impl Fonts {
     pub fn close(move self)
         needs Foreign
     {
-        let Fonts { faces } = move self
-        for f in faces { CFRelease(int_to_ptr<u8>(f.at)) }
+        let Fonts { faces, shelf } = move self
+        if !on_macos() { return shelf.close() }
+        for f in faces.all { CFRelease(int_to_ptr<u8>(f.at)) }
     }
 }
 

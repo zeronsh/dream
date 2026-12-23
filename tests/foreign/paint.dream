@@ -1,7 +1,6 @@
 use std.c.Foreign
 use std.fonts.Fonts
-use std.metal.Gpu
-use std.objc.Problem
+use std.graphics.{Gpu, Problem}
 use std.paint.{Color, Look, Painter}
 use std.screen.{Area, Place, Size}
 
@@ -18,7 +17,7 @@ fn main()
     fails Problem
 {
     let gpu = Gpu.open() else {
-        Out.println("this machine has no GPU that Metal can use")
+        Out.println("skipped: this machine has no GPU")
         return
     }
     defer gpu.close()
@@ -30,6 +29,11 @@ fn main()
     defer into.close()
     let font = fonts.system(20.0)
     let line = fonts.line(font, "ink 日本 🎨")
+    if line.glyphs.len == 0 {
+        Out.println("skipped: this machine has no fonts")
+        return
+    }
+    let is_gray = !line.glyphs.iter().any(|g| fonts.has_colors(g.font))
     Out.println("{line.nearest(0.0)} {line.nearest(1000.0)} {line.x_of(3) > line.x_of(1)}")
 
     painter.begin(gpu, Size { width: 100.0, height: 50.0 }, 2.0)
@@ -60,5 +64,5 @@ fn main()
             if p[0] != p[1] || p[1] != p[2] { colored += 1 }
         }
     }
-    Out.println("{bright > 200} {colored > 200}")
+    Out.println("{bright > 200} {colored > 200 || is_gray}")
 }
