@@ -1337,7 +1337,7 @@ where
             self.jump_compared(y, size, Cc::Ugt, span as i64);
             return self.out.succs.extend([Succ { prob: beyond, ..d }, Succ { block: inner, args: List::EMPTY, prob: 1.0 - beyond }]);
         }
-        if self.cx.target.has_tables() && span < 2 * n as u128 + 8 {
+        if self.cx.target.has_tables() && n >= M::CASES_OF_A_TABLE && span < 2 * n as u128 + 8 {
             let y = self.gpr();
             let mut ts: Vec<Succ> = vec![];
             let mut k = 0;

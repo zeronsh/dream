@@ -951,6 +951,13 @@ impl Isel<'_, A64> {
             }
         }
         for (p, q) in [(a, b), (b, a)] {
+            if let Some(Inst::Cast(CastOp::Sext, _, c)) = self.takes(q)
+                && self.ty(c) == Type::B1
+            {
+                return self.kept_under(d, p, c, w);
+            }
+        }
+        for (p, q) in [(a, b), (b, a)] {
             if bits >= 32
                 && let Some(n) = self.low_ones(q)
             {
@@ -961,6 +968,17 @@ impl Isel<'_, A64> {
             }
         }
         self.combine(AND, w, d, a, b, false, true);
+    }
+    fn kept_under(&mut self, d: VReg, x: Value, c: Value, w: Width) {
+        let x = self.reg(x);
+        let c = self.cond(c);
+        if let Cnd::Known(yes) = c {
+            let from = if yes { x } else { self.int(0) };
+            return self.same(w.bits() as u8 / 8, d, from);
+        }
+        let Cnd::Is(c) = self.in_flags(c) else { unreachable!() };
+        let zero = self.int(0);
+        self.put_if(Kind::Cmov, word(|e| e.sel(CSEL, w, O, O, O, c)), d, &[x, zero]);
     }
     fn low_ones(&self, v: Value) -> Option<Value> {
         let (one, by) = match self.takes(v)? {

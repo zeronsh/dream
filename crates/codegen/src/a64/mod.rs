@@ -193,6 +193,7 @@ impl Machine for A64 {
     const RETURN_ADDRESS: u32 = 0;
     const EXCHANGES_VECTORS: bool = true;
     const MASKS: bool = false;
+    const CASES_OF_A_TABLE: usize = 7;
     const FILLS: Option<i64> = Some(64);
     const COPIES: Option<i64> = Some(64);
     const SET_ON_ENTRY: RegSet = RegSet(1 << abi::THREAD.0);

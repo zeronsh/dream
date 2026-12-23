@@ -335,3 +335,22 @@ fn what_is_prepared_for_this_machine_is_sound() {
     }
     assert!(changed > 1000, "{changed}");
 }
+
+#[test]
+fn a_number_kept_while_a_condition_holds_is_one_select() {
+    let all = names("apple-m1", "func @main(v0: i64, v1: i64, v2: i64) -> i64 {\nb0:\n  v3 = cmp.ult v0, v1\n  v4 = sext.i64 v3\n  v5 = and v2, v4\n  ret v5\n}\n");
+    assert_eq!(all, ["cmp x0, x1", "csel x0, x2, xzr, lo", "ret"]);
+}
+
+#[test]
+fn a_switch_of_few_cases_compares_and_one_of_many_reads_a_table() {
+    let of = |n: usize| {
+        let cases: Vec<String> = (0..n).map(|k| format!("{k}: b{},", k + 1)).collect();
+        let blocks: String = (1..=n + 1).map(|k| format!("b{k}:\n  store v1, v0+{}\n  ret\n", k * 8)).collect();
+        names("apple-m1", &format!("func @main(v0: ptr, v1: i64) {{\nb0:\n  switch v1 [{} else b{}]\n{blocks}}}\n", cases.join(" "), n + 1))
+    };
+    for (n, table) in [(4, false), (6, false), (7, true), (30, true)] {
+        let all = of(n);
+        assert_eq!(all.iter().any(|l| l.starts_with("br x")), table, "{n}: {all:#?}");
+    }
+}

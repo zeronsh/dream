@@ -454,6 +454,21 @@ fn differences_that_stop_at_zero() {
     }
 }
 #[test]
+fn numbers_kept_while_a_condition_holds() {
+    for ty in [Type::I8, Type::I16, Type::I32, Type::I64] {
+        patterns("kept numbers", 60, ty, 3, &|b, v, r| {
+            let c = match r.below(4) {
+                0 => b.iconst(Type::B1, r.below(2) as i64),
+                _ => b.cmp(Cc::ALL[r.below(Cc::ALL.len())], v[0], v[1]),
+            };
+            let c = if r.chance(30) { b.un(UnOp::Not, c) } else { c };
+            let all = b.cast(CastOp::Sext, ty, c);
+            let (p, q) = if r.chance(50) { (all, v[2]) } else { (v[2], all) };
+            b.bin(BinOp::And, p, q)
+        });
+    }
+}
+#[test]
 fn distances() {
     for ty in integers(16).into_iter().chain(integers(8)) {
         patterns("distances", 60, ty, 3, &|b, v, r| {

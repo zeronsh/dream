@@ -130,6 +130,7 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     const FILLS: Option<i64>;
     const COPIES: Option<i64>;
     const JUMPS_THROUGH_MEMORY: bool = false;
+    const CASES_OF_A_TABLE: usize = 4;
     const SET_ON_ENTRY: RegSet = RegSet(0);
     fn registers(c: Class) -> RegSet {
         [Self::GPRS, Self::VECS, Self::MASK_REGS][c as usize]
