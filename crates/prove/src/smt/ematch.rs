@@ -1,5 +1,5 @@
 use super::sat::Solver;
-use crate::term::{Arena, Op, Sort, T};
+use crate::term::{Arena, Op, Sort, T, int_bounds, int_ty_of};
 
 const MATCH_LIMIT: usize = 400;
 
@@ -38,8 +38,12 @@ fn has_inner(ar: &Arena, t: T, base: u32) -> bool {
     }
 }
 
+fn fits(ar: &Arena, ty: u64, t: T) -> bool {
+    let ((lo, hi), (low, high)) = (int_bounds(int_ty_of(ty)), ar.range(t));
+    lo <= low && high <= hi
+}
 fn is_trigger(op: Op) -> bool {
-    matches!(op, Op::Sel | Op::App | Op::Cnt | Op::Idx | Op::Fld | Op::Tag | Op::Len | Op::Sorted | Op::Perm | Op::Rank | Op::Div | Op::Mul)
+    matches!(op, Op::Sel | Op::App | Op::Cnt | Op::Idx | Op::Fld | Op::Tag | Op::Len | Op::Sorted | Op::Perm | Op::Rank | Op::Div | Op::Mul | Op::Shr)
 }
 
 fn matchable(ar: &Arena, t: T, base: u32) -> bool {
@@ -194,6 +198,9 @@ impl Matcher<'_> {
         }
         let Some(&t) = self.s.eg.of.get(&target) else { return vec![] };
         let members: Vec<u32> = self.s.eg.members(t).filter(|&m| self.shape(ar, pat, self.s.eg.nodes[m as usize].t)).collect();
+        if members.is_empty() && nd.op == Op::Wrap && fits(ar, nd.payload, target) {
+            return self.unify(ar, ar.arg(pat, 0), target, envs);
+        }
         let mut out = vec![];
         for m in &members {
             let mt = self.s.eg.nodes[*m as usize].t;

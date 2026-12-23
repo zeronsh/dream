@@ -1,0 +1,21 @@
+ghost fn has(w: u64, i: usize) -> bool { i < 64 && w >> i as u32 & 1 == 1 }
+
+ghost fn holds(w: u64, i: u32) -> bool { i < 64 && w >> i & 1 == 1 }
+
+ghost fn is_left(left: u64, who: u64, past: usize, k: usize)
+    requires k < 64 && has(left, k)
+    requires forall j in 0..64: has(left, j) == (past <= j && has(who, j))
+    ensures past <= k && has(who, k)
+{}
+
+ghost fn is_held(left: u64, who: u64, past: u32, k: u32)
+    requires k < 64 && holds(left, k)
+    requires forall j in 0..64: holds(left, j) == (past <= j && holds(who, j))
+    ensures past <= k && holds(who, k)
+{}
+
+fn main()
+    needs Out
+{
+    Out.println("{0b1000u64 >> 3u32 & 1}")
+}
