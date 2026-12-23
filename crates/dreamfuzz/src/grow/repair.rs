@@ -55,6 +55,7 @@ impl Visit for Repair<'_> {
         let place = match s {
             Stmt::Assign { place, .. } => Some(place),
             Stmt::For { over: Over::Exclusive(place), .. } => Some(place),
+            Stmt::Expr(Expr { kind: Kind::MatchMut(place, _), .. }) => Some(&mut **place),
             _ => None,
         };
         if !self.done && place.is_some_and(|p| empty_index(p, self.at)) {

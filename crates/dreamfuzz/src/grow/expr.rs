@@ -395,11 +395,16 @@ impl Grow {
     }
 
     pub fn arms(&mut self, subject: &Ty, origins: &[usize], body: &mut dyn FnMut(&mut Self) -> Block) -> Vec<Arm> {
+        self.arms_of(subject, origins, false, body)
+    }
+    pub fn arms_of(&mut self, subject: &Ty, origins: &[usize], changing: bool, body: &mut dyn FnMut(&mut Self) -> Block) -> Vec<Arm> {
         let mut arms = vec![];
         let mut open = true;
         let mut arm = |g: &mut Self, make: &mut dyn FnMut(&mut Self) -> (Pat, bool)| -> bool {
             g.scoped(|g| {
+                let before = std::mem::replace(&mut g.changing, changing);
                 let (pat, full) = make(g);
+                g.changing = before;
                 let guard = if g.d.chance(12) { Some(g.calmly(|g| g.condition(1))) } else { None };
                 let full = full && guard.is_none();
                 let body = body(g);
@@ -419,10 +424,13 @@ impl Grow {
             let mut left: Vec<usize> = (0..choices).collect();
             let keep = if self.d.chance(75) { choices } else { self.d.between(1, choices) };
             let mut covered = 0;
-            for _ in 0..keep {
-                let k = self.d.below(left.len());
-                let n = left.swap_remove(k);
-                covered += arm(self, &mut |g| g.variant_pattern(subject, n, origins)) as usize;
+            let mut kept = 0;
+            while kept < keep {
+                let together = if self.d.chance(25) { self.d.between(1, 3).min(keep - kept) } else { 1 };
+                let ns: Vec<usize> = (0..together).map(|_| left.swap_remove(self.d.below(left.len()))).collect();
+                kept += together;
+                let full = arm(self, &mut |g| if let [n] = ns[..] { g.variant_pattern(subject, n, origins) } else { (g.variants_together(subject, &ns, origins), true) });
+                covered += if full { together } else { 0 };
             }
             open = covered < choices;
         } else if let Some(many) = if self.d.chance(18) { self.many_patterns(subject) } else { None } {
@@ -440,7 +448,9 @@ impl Grow {
         }
         if open {
             self.scoped(|g| {
-                let pat = if g.d.chance(70) { Pat::Wild } else { Pat::Bind(g.declare(subject, Bind::View, origins.to_vec())) };
+                let before = std::mem::replace(&mut g.changing, changing);
+                let pat = if g.d.chance(70) { Pat::Wild } else { g.bound(subject, origins) };
+                g.changing = before;
                 let body = body(g);
                 arms.push(Arm { pat, guard: None, body: g.outliving_the_arm(body) });
             });
@@ -530,7 +540,13 @@ impl Grow {
 
     pub fn pattern(&mut self, ty: &Ty, origins: &[usize], refutable: bool, d: usize) -> (Pat, bool) {
         if d == 0 || self.d.chance(45) {
-            return if self.d.chance(20) { (Pat::Wild, true) } else { (Pat::Bind(self.declare(ty, Bind::View, origins.to_vec())), true) };
+            return if self.d.chance(20) { (Pat::Wild, true) } else { (self.bound(ty, origins), true) };
+        }
+        if refutable
+            && self.d.chance(12)
+            && let Some(p) = self.alternatives(ty, origins)
+        {
+            return (p, false);
         }
         match ty {
             Ty::Tuple(ts) => {
@@ -558,7 +574,7 @@ impl Grow {
                 let n = self.d.below(variants.len());
                 (self.variant_pattern(ty, n, origins).0, false)
             }
-            _ if !refutable => (Pat::Bind(self.declare(ty, Bind::View, origins.to_vec())), true),
+            _ if !refutable => (self.bound(ty, origins), true),
             Ty::Option(_) | Ty::Result(..) | Ty::Bool => {
                 let n = self.d.below(2);
                 (self.variant_pattern(ty, n, origins).0, false)
@@ -586,7 +602,7 @@ impl Grow {
                 let rest = if head + back < most || matches!(ty, Ty::Slice(_)) && self.d.chance(70) { Some(self.d.chance(50)) } else { None };
                 let front: Vec<Pat> = (0..head).map(|_| self.pattern(t, origins, refutable, d - 1).0).collect();
                 let slice = Ty::Slice(t.clone());
-                let exclusive = origins.iter().any(|l| self.f.locals[*l].writable || *l == 0 && self.f.state.is_some());
+                let exclusive = self.changing || origins.iter().any(|l| self.f.locals[*l].writable || *l == 0 && self.f.state.is_some());
                 let rest = rest.map(|named| {
                     (named && !exclusive).then(|| {
                         let l = self.declare(&slice, Bind::View, origins.to_vec());
@@ -597,7 +613,7 @@ impl Grow {
                 let last: Vec<Pat> = (0..back).map(|_| self.pattern(t, origins, refutable, d - 1).0).collect();
                 (Pat::Sequence(front, rest, last), false)
             }
-            _ => (Pat::Bind(self.declare(ty, Bind::View, origins.to_vec())), true),
+            _ => (self.bound(ty, origins), true),
         }
     }
 
@@ -665,7 +681,7 @@ impl Grow {
         let mut taken: Vec<usize> = uses.named.iter().copied().filter(|l| *l < around).collect();
         taken.sort();
         taken.dedup();
-        let goes_along = |g: &Self, l: usize| !uses.changed.contains(&l) && (movable[l] && !pointed_into.contains(&l) || g.f.state.is_none() && g.p.copies(&g.f.locals[l].ty));
+        let goes_along = |g: &Self, l: usize| !uses.changed.contains(&l) && !g.f.locals[l].part_of_array && (movable[l] && !pointed_into.contains(&l) || g.f.state.is_none() && g.p.copies(&g.f.locals[l].ty));
         let moves = self.f.effects.alloc && taken.iter().all(|l| goes_along(self, *l)) && self.d.chance(70);
         let takes: Vec<usize> = taken.into_iter().filter(|l| moves && movable[*l]).collect();
         takes.iter().for_each(|l| _ = self.taken(*l));

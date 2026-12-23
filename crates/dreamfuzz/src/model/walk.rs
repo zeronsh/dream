@@ -161,7 +161,7 @@ pub fn expr(e: &mut Expr, v: &mut dyn Visit) {
             block(a, v);
             b.iter_mut().for_each(|b| block(b, v));
         }
-        Kind::Match(a, all) => {
+        Kind::Match(a, all) | Kind::MatchMut(a, all) => {
             expr(a, v);
             arms(all, v);
         }
@@ -317,7 +317,7 @@ pub fn departs(s: &Stmt) -> bool {
 pub fn never(e: &Expr) -> bool {
     match &e.kind {
         Kind::If(c, a, b) => never(c) || leaves(a) && b.as_ref().is_some_and(leaves),
-        Kind::Match(e, arms) => never(e) || arms.iter().all(|a| leaves(&a.body)),
+        Kind::Match(e, arms) | Kind::MatchMut(e, arms) => never(e) || arms.iter().all(|a| leaves(&a.body)),
         Kind::Block(b) => leaves(b),
         _ => false,
     }
@@ -332,6 +332,7 @@ impl Visit for Uses {
                 self.moved.push(*l);
             }
             Kind::Called { takes, .. } => self.moved.extend(takes),
+            Kind::MatchMut(place, _) => self.changed.extend(root(place)),
             Kind::Call(_, args, _) | Kind::Std(_, args) => self.changed_by(args),
             _ => {}
         }

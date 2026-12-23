@@ -310,6 +310,7 @@ pub enum Spec {
 pub enum Pat {
     Wild,
     Bind(usize),
+    Mut(usize),
     Int(i128),
     Range(i128, i128),
     Bool(bool),
@@ -592,6 +593,7 @@ pub enum Kind {
     Cast(Box<Expr>),
     If(Box<Expr>, Block, Option<Block>),
     Match(Box<Expr>, Vec<Arm>),
+    MatchMut(Box<Expr>, Vec<Arm>),
     Block(Block),
     Is(Box<Expr>, Pat),
     Tuple(Vec<Expr>),

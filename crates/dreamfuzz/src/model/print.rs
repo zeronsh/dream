@@ -647,6 +647,9 @@ impl Printer<'_> {
         match p {
             Pat::Wild => self.out.push('_'),
             Pat::Bind(l) => self.out.push_str(&self.name(*l)),
+            Pat::Mut(l) => {
+                let _ = write!(self.out, "mut {}", self.name(*l));
+            }
             Pat::Int(x) => {
                 let _ = write!(self.out, "{x}");
             }
@@ -893,7 +896,7 @@ impl Printer<'_> {
             Kind::Binary(op, ..) => op.level(),
             Kind::Cast(_) => CAST,
             Kind::Is(..) => COMPARISON,
-            Kind::If(..) | Kind::Match(..) | Kind::Block(_) | Kind::Spawned(..) | Kind::Called { .. } => 0,
+            Kind::If(..) | Kind::Match(..) | Kind::MatchMut(..) | Kind::Block(_) | Kind::Spawned(..) | Kind::Called { .. } => 0,
             Kind::ElseValue(..) | Kind::MapTasks(..) => HANDLED,
             Kind::Struct(..) | Kind::Variant(..) if self.head => 0,
             Kind::Call(callee, args, handle) => match handle {
@@ -909,7 +912,7 @@ impl Printer<'_> {
 
     fn expr(&mut self, e: &Expr, least: u8) {
         let level = self.level(e);
-        let bare = level >= least && !(self.head && matches!(level, HANDLED)) && !(self.head && matches!(e.kind, Kind::Struct(..) | Kind::Variant(..) | Kind::If(..) | Kind::Match(..) | Kind::Block(_) | Kind::Spawned(..)));
+        let bare = level >= least && !(self.head && matches!(level, HANDLED)) && !(self.head && matches!(e.kind, Kind::Struct(..) | Kind::Variant(..) | Kind::If(..) | Kind::Match(..) | Kind::MatchMut(..) | Kind::Block(_) | Kind::Spawned(..)));
         if !bare {
             return self.free("(", ")", |p| p.expr(e, 0));
         }
@@ -998,9 +1001,10 @@ impl Printer<'_> {
                     }
                 }
             }
-            Kind::Match(e, arms) => {
-                self.out.push_str("match ");
-                self.in_head(|p| p.expr(e, 0));
+            Kind::Match(from, arms) | Kind::MatchMut(from, arms) => {
+                let changes = matches!(e.kind, Kind::MatchMut(..));
+                self.out.push_str(if changes { "match mut " } else { "match " });
+                self.in_head(|p| p.expr(from, if changes { POSTFIX } else { 0 }));
                 self.out.push(' ');
                 self.arms(arms);
             }

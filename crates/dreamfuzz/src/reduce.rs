@@ -104,7 +104,7 @@ fn hoisted(e: &Expr) -> Vec<Expr> {
     let blocks = |bs: Vec<&Block>| bs.into_iter().filter(|b| b.stmts.is_empty()).filter_map(|b| b.tail.as_deref().cloned()).collect::<Vec<_>>();
     let all = match &e.kind {
         Kind::If(_, a, b) => blocks(std::iter::once(a).chain(b).collect()),
-        Kind::Match(_, arms) => blocks(arms.iter().map(|a| &a.body).collect()),
+        Kind::Match(_, arms) | Kind::MatchMut(_, arms) => blocks(arms.iter().map(|a| &a.body).collect()),
         Kind::Block(b) | Kind::ElseValue(_, b) => blocks(vec![b]),
         Kind::Called { held, .. } => vec![Expr { ty: e.ty.clone(), kind: Kind::Block(held.body.clone()) }],
         Kind::Binary(_, a, b) => vec![(**a).clone(), (**b).clone()],
@@ -125,7 +125,7 @@ impl Visit for Fine<'_> {
             let inner = match &b.stmts[i] {
                 Stmt::While { body, .. } | Stmt::Loop { body, .. } | Stmt::For { body, .. } | Stmt::Scope(body) => vec![body.clone()],
                 Stmt::Expr(Expr { kind: Kind::If(_, x, y), .. }) => std::iter::once(x).chain(y).cloned().collect(),
-                Stmt::Expr(Expr { kind: Kind::Match(_, arms), .. }) => arms.iter().map(|a| a.body.clone()).collect(),
+                Stmt::Expr(Expr { kind: Kind::Match(_, arms) | Kind::MatchMut(_, arms), .. }) => arms.iter().map(|a| a.body.clone()).collect(),
                 Stmt::Expr(Expr { kind: Kind::Block(x), .. }) => vec![x.clone()],
                 _ => continue,
             };

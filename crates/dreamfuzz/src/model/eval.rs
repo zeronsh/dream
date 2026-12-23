@@ -574,7 +574,7 @@ impl<'p> Eval<'p> {
         let all = |s: &mut Self, ps: &[Pat], vs: &[Value]| ps.iter().zip(vs).all(|(p, v)| s.matches(p, v));
         match p {
             Pat::Wild => true,
-            Pat::Bind(l) => {
+            Pat::Bind(l) | Pat::Mut(l) => {
                 *self.local(*l) = v.clone();
                 true
             }
@@ -618,7 +618,15 @@ impl<'p> Eval<'p> {
 
     fn select(&mut self, arms: &[Arm], v: &Value) -> Res<Value> {
         for a in arms {
-            if !self.matches(&a.pat, v) {
+            if self.chosen(a, v)?.is_some() {
+                return self.plain_block(&a.body);
+            }
+        }
+        panic!("the generator made a match which is not exhaustive")
+    }
+    fn chosen(&mut self, a: &Arm, v: &Value) -> Res<Option<Pat>> {
+        for way in ways(&a.pat) {
+            if !self.matches(&way, v) {
                 continue;
             }
             if let Some(g) = &a.guard
@@ -626,9 +634,39 @@ impl<'p> Eval<'p> {
             {
                 continue;
             }
-            return self.plain_block(&a.body);
+            return Ok(Some(way));
+        }
+        Ok(None)
+    }
+    fn select_and_change(&mut self, place: &Expr, arms: &[Arm]) -> Res<Value> {
+        let place = self.place(place)?;
+        let v = self.read(&place);
+        for a in arms {
+            if let Some(way) = self.chosen(a, &v)? {
+                let r = self.plain_block(&a.body);
+                let mut new = v;
+                self.put_back(&way, &mut new);
+                self.write(&place, new);
+                return r;
+            }
         }
         panic!("the generator made a match which is not exhaustive")
+    }
+    fn put_back(&mut self, p: &Pat, v: &mut Value) {
+        let mut all = |ps: &[Pat], vs: &mut [Value]| ps.iter().zip(vs).for_each(|(p, v)| self.put_back(p, v));
+        match p {
+            Pat::Mut(l) => *v = self.local(*l).clone(),
+            Pat::Tuple(ps) | Pat::Variant(_, _, ps) => all(ps, v.items_mut()),
+            Pat::Struct(_, ps) => ps.iter().for_each(|(i, p)| self.put_back(p, &mut v.items_mut()[*i])),
+            Pat::Some(p) | Pat::Ok(p) | Pat::Err(p) => self.put_back(p, &mut v.items_mut()[0]),
+            Pat::Sequence(head, _, tail) => {
+                let items = v.items_mut();
+                let end = items.len() - tail.len();
+                all(head, items);
+                all(tail, &mut items[end..]);
+            }
+            _ => {}
+        }
     }
 
     fn pieces(&mut self, pieces: &[Piece]) -> Res<String> {
@@ -776,6 +814,7 @@ impl<'p> Eval<'p> {
                 let v = self.expr(e)?;
                 self.select(arms, &v)?
             }
+            Kind::MatchMut(e, arms) => self.select_and_change(e, arms)?,
             Kind::Block(b) => self.plain_block(b)?,
             Kind::Is(e, p) => {
                 let v = self.expr(e)?;
@@ -1284,5 +1323,33 @@ pub fn head(ty: &Ty) -> Ty {
     match ty {
         Ty::Named(n, _) => Ty::Named(*n, vec![]),
         t => t.clone(),
+    }
+}
+
+fn ways(p: &Pat) -> Vec<Pat> {
+    let each = |ps: &[Pat]| {
+        ps.iter().fold(vec![vec![]], |all: Vec<Vec<Pat>>, p| {
+            let last = ways(p);
+            all.iter().flat_map(|front| last.iter().map(|p| front.iter().chain([p]).cloned().collect())).collect()
+        })
+    };
+    let boxed = |p: &Pat, wrap: fn(Box<Pat>) -> Pat| ways(p).into_iter().map(|p| wrap(Box::new(p))).collect();
+    match p {
+        Pat::Or(ps) => ps.iter().flat_map(ways).collect(),
+        Pat::Tuple(ps) => each(ps).into_iter().map(Pat::Tuple).collect(),
+        Pat::Variant(id, n, ps) => each(ps).into_iter().map(|ps| Pat::Variant(*id, *n, ps)).collect(),
+        Pat::Struct(id, ps) => {
+            let (at, ps): (Vec<usize>, Vec<Pat>) = ps.iter().cloned().unzip();
+            each(&ps).into_iter().map(|ps| Pat::Struct(*id, at.iter().copied().zip(ps).collect())).collect()
+        }
+        Pat::Some(p) => boxed(p, Pat::Some),
+        Pat::Ok(p) => boxed(p, Pat::Ok),
+        Pat::Err(p) => boxed(p, Pat::Err),
+        Pat::At(l, p) => ways(p).into_iter().map(|p| Pat::At(*l, Box::new(p))).collect(),
+        Pat::Sequence(head, rest, tail) => {
+            let all: Vec<Pat> = head.iter().chain(tail).cloned().collect();
+            each(&all).into_iter().map(|ps| Pat::Sequence(ps[..head.len()].to_vec(), *rest, ps[head.len()..].to_vec())).collect()
+        }
+        _ => vec![p.clone()],
     }
 }

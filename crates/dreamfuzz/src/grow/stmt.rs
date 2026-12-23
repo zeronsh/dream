@@ -81,6 +81,11 @@ impl Grow {
             3 if self.f.effects.out && !calm => Some(Stmt::Print(self.pieces(d.min(2)))),
             4 => Some(self.if_stmt(d)),
             5 if d > 0 => {
+                if self.d.chance(40)
+                    && let Some(s) = self.match_and_change(d)
+                {
+                    return out.push(s);
+                }
                 let (e, origins, _) = self.subject(1);
                 let subject = e.ty.clone();
                 let arms = self.arms(&subject, &origins, &mut |g| g.body(1, d - 1));
@@ -206,8 +211,37 @@ impl Grow {
         Stmt::Assign { place: node(&ty, Kind::Local(l)), op: None, value }
     }
 
+    fn match_and_change(&mut self, d: usize) -> Option<Stmt> {
+        let wanted = |t: &Ty| matches!(t, Ty::Option(_) | Ty::Result(..) | Ty::Named(..) | Ty::Tuple(_) | Ty::Array(..) | Ty::Int(_)) && !matches!(t, Ty::Named(id, _) if *id >= super::scope::HANDLER_STATE) && !self.p.views(t);
+        let places = self.paths(true, &wanted);
+        let rich: Vec<_> = places.iter().filter(|p| matches!(p.ty, Ty::Option(_) | Ty::Result(..) | Ty::Named(..))).cloned().collect();
+        let p = if !rich.is_empty() && self.d.chance(80) { self.d.maybe(&rich)? } else { self.d.maybe(&places)? };
+        let e = self.calmly(|g| g.place(&p));
+        let subject = e.ty.clone();
+        self.changed(p.root);
+        self.f.locals[p.root].hidden += 1;
+        let arms = self.arms_of(&subject, &[], true, &mut |g| {
+            let block = g.f.block;
+            g.scoped(|g| {
+                let mut stmts = vec![];
+                let bound = |g: &Self, l: usize| g.f.locals[l].block == block;
+                if g.d.chance(70) {
+                    stmts.extend(g.assign_among(1, &bound));
+                }
+                let n = g.d.between(1, 2);
+                g.stmts(&mut stmts, n, d - 1);
+                Block { stmts, tail: None }
+            })
+        });
+        self.f.locals[p.root].hidden -= 1;
+        Some(Stmt::Expr(unit(Kind::MatchMut(Box::new(e), arms))))
+    }
     fn assign(&mut self, d: usize) -> Option<Stmt> {
-        let places = self.paths(true, &|t| !matches!(t, Ty::Slice(_) | Ty::Param(_)) && self.heapless(t));
+        self.assign_among(d, &|_, _| true)
+    }
+    fn assign_among(&mut self, d: usize, among: &dyn Fn(&Self, usize) -> bool) -> Option<Stmt> {
+        let mut places = self.paths(true, &|t| !matches!(t, Ty::Slice(_) | Ty::Param(_)) && self.heapless(t));
+        places.retain(|p| among(self, p.root));
         let whole = self.d.chance(50);
         let places: Vec<_> = places.into_iter().filter(|p| !whole || p.steps.is_empty() || p.root == 0).collect();
         let p = self.d.maybe(&places)?;
