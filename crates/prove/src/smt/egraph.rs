@@ -44,6 +44,8 @@ pub struct EGraph {
     queue: Vec<(u32, u32, Reason)>,
     pub truths: Vec<u32>,
     seen: Vec<u32>,
+    walk: u32,
+    explained: Vec<(u32, u32)>,
     stamp: u32,
 }
 
@@ -71,6 +73,7 @@ impl EGraph {
         self.queue.clear();
         self.truths.clear();
         self.seen.clear();
+        self.explained.clear();
     }
     #[inline]
     pub fn root(&self, n: u32) -> u32 {
@@ -284,53 +287,73 @@ impl EGraph {
             }
         }
     }
+    fn unexplained(&mut self, from: u32) -> u32 {
+        let mut end = from;
+        while let (up, at) = self.explained[end as usize]
+            && at == self.stamp
+        {
+            end = up;
+        }
+        let mut c = from;
+        while c != end {
+            c = std::mem::replace(&mut self.explained[c as usize].0, end);
+        }
+        end
+    }
     pub fn explain(&mut self, ar: &Arena, a: u32, b: u32, out: &mut Vec<u32>) {
         let mut work = vec![(a, b)];
-        let mut done = dream_base::FxHashSet::default();
+        self.stamp += 1;
+        self.explained.resize(self.nodes.len(), (NONE, 0));
         while let Some((a, b)) = work.pop() {
+            let (a, b) = (self.unexplained(a), self.unexplained(b));
             if a == b {
                 continue;
             }
-            self.stamp += 1;
-            let mut c = a;
-            while c != NONE {
-                self.seen[c as usize] = self.stamp;
-                c = self.nodes[c as usize].up;
-            }
-            let mut lca = b;
-            while self.seen[lca as usize] != self.stamp {
-                lca = self.nodes[lca as usize].up;
+            self.walk += 1;
+            let mut ends = [a, b];
+            let mut lca = NONE;
+            while lca == NONE {
+                for c in &mut ends {
+                    if *c == NONE {
+                        continue;
+                    }
+                    if std::mem::replace(&mut self.seen[*c as usize], self.walk) == self.walk {
+                        lca = *c;
+                        break;
+                    }
+                    let up = self.nodes[*c as usize].up;
+                    *c = if up == NONE { NONE } else { self.unexplained(up) };
+                }
             }
             for s in [a, b] {
                 let mut c = s;
                 while c != lca {
                     let (up, why) = (self.nodes[c as usize].up, self.nodes[c as usize].why);
-                    if done.insert(c) {
-                        match why {
-                            Reason::Lit(l) => out.push(l),
-                            Reason::Congruence => {
-                                let n = ar.args(self.nodes[c as usize].t).len();
-                                work.extend((0..n).map(|i| (self.node_arg(c, i), self.node_arg(up, i))));
-                            }
-                            Reason::Swapped => {
-                                work.push((self.node_arg(c, 0), self.node_arg(up, 1)));
-                                work.push((self.node_arg(c, 1), self.node_arg(up, 0)));
-                            }
-                            Reason::SameSides | Reason::DistinctSides => {
-                                let e = if ar.op(self.nodes[c as usize].t) == Op::Eq { c } else { up };
-                                let (x, y) = (self.node_arg(e, 0), self.node_arg(e, 1));
-                                if why == Reason::SameSides {
-                                    work.push((x, y));
-                                } else {
-                                    let k = |s: &Self, n: u32| s.nodes[s.root(n) as usize].konst;
-                                    work.push((x, k(self, x)));
-                                    work.push((y, k(self, y)));
-                                }
-                            }
-                            Reason::None => unreachable!(),
+                    self.explained[c as usize] = (up, self.stamp);
+                    match why {
+                        Reason::Lit(l) => out.push(l),
+                        Reason::Congruence => {
+                            let n = ar.args(self.nodes[c as usize].t).len();
+                            work.extend((0..n).map(|i| (self.node_arg(c, i), self.node_arg(up, i))));
                         }
+                        Reason::Swapped => {
+                            work.push((self.node_arg(c, 0), self.node_arg(up, 1)));
+                            work.push((self.node_arg(c, 1), self.node_arg(up, 0)));
+                        }
+                        Reason::SameSides | Reason::DistinctSides => {
+                            let e = if ar.op(self.nodes[c as usize].t) == Op::Eq { c } else { up };
+                            let (x, y) = (self.node_arg(e, 0), self.node_arg(e, 1));
+                            if why == Reason::SameSides {
+                                work.push((x, y));
+                            } else {
+                                let k = |n: u32| self.nodes[self.root(n) as usize].konst;
+                                work.push((x, k(x)));
+                                work.push((y, k(y)));
+                            }
+                        }
+                        Reason::None => unreachable!(),
                     }
-                    c = up;
+                    c = self.unexplained(up);
                 }
             }
         }
