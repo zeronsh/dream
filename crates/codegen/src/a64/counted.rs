@@ -3,6 +3,8 @@ use dream_ir::build::Builder;
 use dream_ir::*;
 
 const MOST_PLACES: usize = 8;
+const LONGEST_STEP: u64 = 1 << 12;
+const FARTHEST: u64 = 1 << 48;
 
 struct Counted {
     block: Block,
@@ -14,6 +16,8 @@ struct Counted {
     cmp: InstId,
     places: Vec<(Value, u32)>,
     fine: bool,
+    ends_by_count: bool,
+    is_direct: bool,
 }
 
 pub fn up_to_zero(f: &Function) -> Option<Function> {
@@ -64,8 +68,37 @@ fn counted(f: &Function, block: Block) -> Option<Counted> {
         let Some(Inst::Bin(BinOp::Add, counter, by)) = f.def_inst(next) else { return None };
         let at = f.blocks[block].params.iter().position(|p| *p == counter)?;
         let steps = f.ty(next) == Type::I64 && f.vals[again.args][at] == next && f.as_iconst(by).is_some_and(|k| k != 0);
-        (steps && defined_in(f, block, next) && !defined_in(f, block, end) && f.as_iconst(end) != Some(0)).then(|| Counted { block, before: Block::NONE, at, counter, next, end, cmp, places: vec![], fine: true })
+        (steps && defined_in(f, block, next) && !defined_in(f, block, end) && f.as_iconst(end) != Some(0)).then(|| Counted { block, before: Block::NONE, at, counter, next, end, cmp, places: vec![], fine: true, ends_by_count: ends_by_count(f, block, counter), is_direct: is_direct(f, block, counter) })
     })
+}
+
+fn walks_with(f: &Function, p: Value, counter: Value) -> Option<u32> {
+    match f.def_inst(p)? {
+        Inst::Addr { index, scale, .. } if index == counter => Some(scale),
+        _ => None,
+    }
+}
+fn ends_by_count(f: &Function, block: Block, counter: Value) -> bool {
+    let ops = || f.blocks[block].insts.iter().map(|i| &f.insts[*i].op);
+    let leaves = |op: &Inst| op.may_trap() || matches!(op, Inst::Call(..) | Inst::Syscall(_) | Inst::SwitchStack { .. });
+    ops().any(|op| matches!(op, Inst::Load(_, p, ..) | Inst::Store(_, p, ..) if walks_with(f, *p, counter).is_some())) && !ops().any(leaves)
+}
+fn is_direct(f: &Function, block: Block, counter: Value) -> bool {
+    f.blocks[block].insts.iter().all(|i| match f.insts[*i].op {
+        Inst::Load(ty, p, ..) => walks_with(f, p, counter).is_none_or(|scale| scale == ty.bytes()),
+        Inst::Store(v, p, ..) => walks_with(f, p, counter).is_none_or(|scale| scale == f.ty(v).bytes()),
+        _ => true,
+    })
+}
+fn no_farther(e: &mut Builder, start: Value, end: Value, step: i64, unit: u32) -> Value {
+    let (low, high) = if step > 0 { (start, end) } else { (end, start) };
+    let distance = e.bin(BinOp::Sub, high, low);
+    let most = 1i64 << (63 - unit.trailing_zeros());
+    let limit = e.i64(most);
+    let near = e.cmp(Cc::Ult, distance, limit);
+    let far = e.i64(if step > 0 { most } else { -most });
+    let far = e.bin(BinOp::Add, start, far);
+    e.ins(Inst::Select(near, end, far))
 }
 
 fn look_around(f: &Function, found: &mut [Counted]) {
@@ -124,18 +157,24 @@ fn rewrite(f: &mut Function, c: &Counted, end: Value) {
     let Term::Jump(to) = term else { unreachable!() };
     let mut e = Builder::at(f, c.before);
     let start = e.f.vals[to.args][c.at];
+    let step = match e.f.def_inst(c.next) {
+        Some(Inst::Bin(_, _, by)) => e.f.as_iconst(by).unwrap(),
+        _ => unreachable!(),
+    };
+    let unit = c.places.iter().map(|p| p.1).min().filter(|unit| unit.is_power_of_two() && c.places.iter().all(|p| p.1 % unit == 0)).unwrap_or(1);
+    let unit = if step.unsigned_abs() < LONGEST_STEP { unit } else { 1 };
+    let (unit, end) = match (e.f.as_iconst(start), e.f.as_iconst(end)) {
+        (Some(x), Some(y)) if y.wrapping_sub(x).unsigned_abs() < FARTHEST => (unit, end),
+        _ if unit == 1 || c.ends_by_count => (unit, end),
+        _ if c.is_direct => (1, end),
+        _ => (unit, no_farther(&mut e, start, end, step, unit)),
+    };
     let from = match (e.f.as_iconst(start), e.f.as_iconst(end)) {
         (Some(x), Some(y)) => e.i64(x.wrapping_sub(y)),
         _ => e.bin(BinOp::Sub, start, end),
     };
     let ends: Vec<Value> = c.places.iter().map(|(base, scale)| e.addr(*base, end, *scale, 0)).collect();
     let zero = e.i64(0);
-    let unit = c.places.iter().map(|p| p.1).min().filter(|unit| unit.is_power_of_two() && c.places.iter().all(|p| p.1 % unit == 0)).unwrap_or(1);
-    let step = match e.f.def_inst(c.next) {
-        Some(Inst::Bin(_, _, by)) => e.f.as_iconst(by).unwrap(),
-        _ => unreachable!(),
-    };
-    let unit = if step.checked_mul(unit as i64).is_some() { unit } else { 1 };
     let from = if unit > 1 { times(&mut e, from, unit as i64) } else { from };
     let step = e.i64(step * unit as i64);
     e.f.vals[to.args][c.at] = from;

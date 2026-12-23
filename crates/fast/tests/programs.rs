@@ -1734,6 +1734,45 @@ b0:
     }
 }
 #[test]
+fn a_loop_that_ends_in_a_trap_long_before_its_count_does_not_end_by_it() {
+    for (ty, first, step) in [("i32", 0i64, 1i64), ("i32x4", 0, 1), ("i32x4", 100, -1), ("i64x2", 0, 2), ("i16", 3, 1)] {
+        let one = &ty[..ty.find('x').unwrap_or(ty.len())];
+        let size: i64 = one[1..].parse::<i64>().unwrap() / 8;
+        for away in [3 * step, 4 * step, 1 << 40] {
+            let end = first + step.signum() * (1i64 << (64 - size.trailing_zeros()) >> 1) * 2 + away;
+            let sum = if ty == one { "  v8 = zext.i64 v7\n".to_string() } else { format!("  v20 = extract v7, 0\n  v8 = {}\n", if one == "i64" { "or v20, v20" } else { "zext.i64 v20" }) };
+            agrees(&format!(
+                "func @main(v0: ptr) -> i64 export {{
+b0:
+  v1 = iconst.i64 {first}
+  v2 = iconst.i64 {end}
+  v3 = blackbox v2
+  v15 = iconst.i64 0
+  jump b1(v1, v15)
+b1(v4: i64, v5: i64):
+  v6 = addr v0 + v4 * {size} + 0
+  v7 = load.{ty} v6 + 0 align 1
+{sum}  v16 = iconst.i64 7
+  v17 = and v8, v16
+  v18 = iconst.i64 10
+  v19 = add v17, v18
+  v9 = add v5, v19
+  v10 = iconst.i64 100
+  v11 = cmp.ult v9, v10
+  check.assert v11
+  v12 = iconst.i64 {step}
+  v13 = add v4, v12
+  v14 = cmp.eq v13, v3
+  br v14, b2, b1(v13, v9)
+b2:
+  ret v9
+}}
+"
+            ));
+        }
+    }
+}
+#[test]
 fn walks_over_the_bits_of_a_mask() {
     let masks = [
         ("i8x16", 16, "cmp.eq v4, v5"),
