@@ -114,6 +114,27 @@ mod proofs {
     }
 
     #[test]
+    fn a_volatile_store_that_never_runs_is_no_other_store() {
+        let text = "func @f(v0: ptr nonnull deref 64 align 8, v1: b1) -> i64 {
+b0:
+  v2 = iconst.i8 -1
+  store v2, v0 + 40 align 1
+  v3 = iconst.b1 1
+  br v3, b1, b2
+b1:
+  v4 = iconst.i64 7
+  ret v4
+b2:
+  store v1, v0 + 15 align 1 volatile
+  v5 = iconst.i64 9
+  ret v5
+}
+";
+        let m = dream_ir::parse::parse_module(text).unwrap();
+        validate(&m, &Report::default()).unwrap();
+    }
+
+    #[test]
     fn what_a_pointer_leads_to_does_not_move_arguments_of_c() {
         for (conv, one, last) in [("win64", "ptr align 16", 48), ("sysv", "ptr align 16", 32), ("sysv", "i64 onstack align 16", 40)] {
             let text = format!(

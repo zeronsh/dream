@@ -341,13 +341,17 @@ fn check_with(t: &Target, sites: &Sites) -> Verdict {
     let ours = special(&before);
     let marked = ours.iter().any(|o| o.2.is_some());
     let mut fits = true;
+    let mut unpaired = None;
     let result = lift_with(t, sites, &Marks::default()).and_then(|l| {
         if !marked {
             return Ok(l);
         }
-        let marks = matched(&ours, &l.accesses);
-        fits = marks.is_some();
-        marks.map_or(Ok(l), |m| lift_with(t, sites, &m))
+        let Some(marks) = matched(&ours, &l.accesses) else {
+            fits = false;
+            return Ok(l);
+        };
+        unpaired = Some(l.f);
+        lift_with(t, sites, &marks)
     });
     let strays = lift::strays(t.f);
     let Lifted { f: after, guessed, .. } = match result {
@@ -361,7 +365,7 @@ fn check_with(t: &Target, sites: &Sites) -> Verdict {
         if fits && passes::prove_same_slots(t.m, &before, &after).is_ok() {
             return Verdict::Proven;
         }
-        return match passes::test(t.m, t.id, &unmarked(&before), &unmarked(&after)) {
+        return match passes::test(t.m, t.id, &unmarked(&before), &unmarked(unpaired.as_ref().unwrap_or(&after))) {
             passes::Verdict::Failed(e) if !guessed => Verdict::Failed(e),
             _ => Verdict::Inconclusive("volatile or atomic accesses".into()),
         };
