@@ -1,18 +1,26 @@
 use arena.List
 use diag.{Diag, Report}
 use source.Span
-use symbol.{EMPTY, FOREIGN, IO, Names, OUT, Symbol, UNION, USER, WHEN}
+use symbol.{EMPTY, FOREIGN, HAS_THROWN, IO, Names, OUT, Symbol, THROWN, UNION, USER, WHEN}
 use syntax.exprs
 use syntax.items
 use syntax.types
 use syntax.ast.{
-    Attribute, ExprId, Field, Function, Generics, Item, ItemId, ItemKind, Name, Param, Path,
+    Expr, Attribute, ExprId, Field, Function, Generics, Item, ItemId, ItemKind, Name, Param, Path,
     Segment, TypeId, TypeNode, Variant
 }
 use syntax.parser.{Parser, Syntax}
 use syntax.token.TokenRange
 
 impl Parser {
+    fn has_thrown(mut self, span: Span) -> ExprId
+        needs Alloc
+    {
+        let segment = Segment { name: Name { symbol: HAS_THROWN, span }, args: List.empty() }
+        let path = Path { segments: self.ast.segments.one(segment), span }
+        let callee = self.ast.exprs.push(Expr { kind: Named(path), span })
+        self.ast.exprs.push(Expr { kind: Call { callee, args: List.empty() }, span })
+    }
     pub fn at_foreign(self, i: usize) -> bool {
         let t = self.token_at(i)
         let next = self.token_at(i + 1)
@@ -309,6 +317,11 @@ impl Parser {
                 KwFails => {
                     self.bump()
                     let error = self.type_node()?
+                    if !self.at_word(WHEN) && self.is_named(error, THROWN) {
+                        errors.push(error)
+                        failures.push(self.has_thrown(self.ast.types.at(error).span))
+                        continue
+                    }
                     if !self.at_word(WHEN) {
                         self.wrong(
                             17,
