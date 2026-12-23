@@ -9,6 +9,9 @@ use std.memory.agreed
 use std.roster.in_heap
 use std.rt.{map_memory, panic}
 use std.screen.{Screen, Window, pane_of}
+use std.shader.{
+    Colors, Held, Kept, Place, Points, Run, Shader, Shown, bytes_at, trouble_of, word_at
+}
 use std.sync.Confined
 use std.vk.{
     Calls, Finder, VK_ACCESS_2_HOST_READ_BIT, VK_ACCESS_2_MEMORY_READ_BIT,
@@ -58,18 +61,18 @@ use std.vk.{
     VkMemoryBarrier2, VkMemoryDedicatedAllocateInfo, VkMemoryGetFdInfoKHR,
     VkMemoryHostPointerPropertiesEXT, VkMemoryRequirements, VkOffset2D, VkOffset3D,
     VkPhysicalDevice, VkPhysicalDeviceExternalMemoryHostPropertiesEXT,
-    VkPhysicalDeviceMemoryProperties, VkPhysicalDeviceProperties, VkPhysicalDeviceProperties2,
-    VkPhysicalDeviceVulkan13Features, VkPipeline, VkPipelineCache,
-    VkPipelineColorBlendAttachmentState, VkPipelineColorBlendStateCreateInfo,
-    VkPipelineDynamicStateCreateInfo, VkPipelineInputAssemblyStateCreateInfo, VkPipelineLayout,
-    VkPipelineLayoutCreateInfo, VkPipelineMultisampleStateCreateInfo,
-    VkPipelineRasterizationStateCreateInfo, VkPipelineRenderingCreateInfo,
-    VkPipelineShaderStageCreateInfo, VkPipelineVertexInputStateCreateInfo,
-    VkPipelineViewportStateCreateInfo, VkPushConstantRange, VkQueue, VkQueueFamilyProperties,
-    VkRect2D, VkRenderingAttachmentInfo, VkRenderingInfo, VkSampler, VkSamplerCreateInfo,
-    VkSemaphore, VkSemaphoreCreateInfo, VkSemaphoreGetFdInfoKHR, VkSemaphoreSubmitInfo,
-    VkShaderModule, VkShaderModuleCreateInfo, VkSubmitInfo2, VkSubresourceLayout, VkViewport,
-    VkWriteDescriptorSet
+    VkPhysicalDeviceFloatControlsProperties, VkPhysicalDeviceMemoryProperties,
+    VkPhysicalDeviceProperties, VkPhysicalDeviceProperties2, VkPhysicalDeviceVulkan13Features,
+    VkPipeline, VkPipelineCache, VkPipelineColorBlendAttachmentState,
+    VkPipelineColorBlendStateCreateInfo, VkPipelineDynamicStateCreateInfo,
+    VkPipelineInputAssemblyStateCreateInfo, VkPipelineLayout, VkPipelineLayoutCreateInfo,
+    VkPipelineMultisampleStateCreateInfo, VkPipelineRasterizationStateCreateInfo,
+    VkPipelineRenderingCreateInfo, VkPipelineShaderStageCreateInfo,
+    VkPipelineVertexInputStateCreateInfo, VkPipelineViewportStateCreateInfo, VkPushConstantRange,
+    VkQueue, VkQueueFamilyProperties, VkRect2D, VkRenderingAttachmentInfo, VkRenderingInfo,
+    VkSampler, VkSamplerCreateInfo, VkSemaphore, VkSemaphoreCreateInfo, VkSemaphoreGetFdInfoKHR,
+    VkSemaphoreSubmitInfo, VkShaderModule, VkShaderModuleCreateInfo, VkSubmitInfo2,
+    VkSubresourceLayout, VkViewport, VkWriteDescriptorSet
 }
 use std.wire.{SharedBytes, close_file, copy_of_file}
 
@@ -77,6 +80,15 @@ const IN_FLIGHT: usize = 3
 const FIRST_ROOM: usize = 1 << 18
 const ALIGNED: usize = 256
 const PLACES: usize = 8
+const ROOMS: usize = 10
+const PUSHED: usize = 128
+const TROUBLE: usize = 7
+const WATCHED: usize = 128
+const MOST_GROUPS: usize = 65535
+
+const STAGES: u32 =
+    VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT
+
 const DRAWN_PLACES: usize = 4
 const SETS: u32 = 64
 const FACES: usize = 4
@@ -139,6 +151,21 @@ struct Chunk {
     bytes: usize = 0
 }
 
+struct Watched {
+    key: usize = 0
+    at: usize = 0
+    room: VkDescriptorBufferInfo = VkDescriptorBufferInfo {}
+    troubles: str = ""
+}
+
+struct Made {
+    first: usize
+    second: usize
+    format: Format
+    blends: bool
+    at: VkPipeline
+}
+
 struct Slot {
     pool: VkCommandPool = VkCommandPool {}
     commands: VkCommandBuffer = VkCommandBuffer {}
@@ -149,6 +176,8 @@ struct Slot {
     sets: Vec<VkDescriptorPool> = []
     set_pool: usize = 0
     set_count: u32 = 0
+    watched: [Watched; WATCHED] = [Watched {}; WATCHED]
+    watches: usize = 0
     serial: u64 = 0
     is_sent: bool = false
     is_open: bool = false
@@ -213,6 +242,7 @@ struct Can {
     choose_layouts: bool = false
     share_host_memory: bool = false
     pass_fences: bool = false
+    keep_nan: bool = false
     host_alignment: u64 = 4096
 }
 
@@ -235,6 +265,7 @@ struct Core {
     at: usize = 0
     serial: u64 = 0
     dying: Vec<Dying> = []
+    made: Vec<Made> = []
     uploads: Vec<Upload> = []
     staged: Vec<u8> = []
     fronts: Vec<Front> = []
@@ -286,8 +317,9 @@ pub linear struct Commands {
 }
 
 struct Given {
-    buffers: [VkDescriptorBufferInfo; PLACES] = [VkDescriptorBufferInfo {}; PLACES]
+    buffers: [VkDescriptorBufferInfo; ROOMS] = [VkDescriptorBufferInfo {}; ROOMS]
     images: [VkImageView; PLACES] = [VkImageView {}; PLACES]
+    stores: bool = false
     is_changed: bool = true
 }
 
@@ -297,6 +329,7 @@ pub linear struct Pass {
     given: Given
     height: u32
     width: u32
+    format: Format
 }
 
 @sealed
@@ -441,6 +474,10 @@ fn start(core: usize) -> bool
         calls.vkGetPhysicalDeviceProperties2.call((look(c).physical, addr_of_mut(mut all)))
         can.host_alignment = limits.minImportedHostPointerAlignment
     }
+    var floats = VkPhysicalDeviceFloatControlsProperties {}
+    var all = VkPhysicalDeviceProperties2 { pNext: addr_of_mut(mut floats).address() }
+    calls.vkGetPhysicalDeviceProperties2.call((look(c).physical, addr_of_mut(mut all)))
+    can.keep_nan = floats.shaderSignedZeroInfNanPreserveFloat32 != 0
     let modern = VkPhysicalDeviceVulkan13Features { dynamicRendering: 1, synchronization2: 1 }
     let weight = 1.0f32
     let queues = VkDeviceQueueCreateInfo {
@@ -504,8 +541,7 @@ fn make_layouts(c: usize)
             "a sampler"
         )
     }
-    let stages =
-        VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT
+    let stages = STAGES
     var places: Vec<VkDescriptorSetLayoutBinding> = []
     for i in 0..PLACES as u32 {
         places.push(VkDescriptorSetLayoutBinding {
@@ -530,6 +566,14 @@ fn make_layouts(c: usize)
             pImmutableSamplers: addr_of(samplers[i as usize]).address()
         })
     }
+    for i in PLACES as u32..ROOMS as u32 {
+        places.push(VkDescriptorSetLayoutBinding {
+            binding: ROOMS as u32 + i,
+            descriptorType: VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+            descriptorCount: 1,
+            stageFlags: stages
+        })
+    }
     for i in 0..DRAWN_PLACES as u32 {
         places.push(VkDescriptorSetLayoutBinding {
             binding: PLACES as u32 * 3 + i,
@@ -552,7 +596,7 @@ fn make_layouts(c: usize)
         )),
         "a layout"
     )
-    let count = VkPushConstantRange { stageFlags: VK_SHADER_STAGE_COMPUTE_BIT, offset: 0, size: 16 }
+    let count = VkPushConstantRange { stageFlags: STAGES, offset: 0, size: PUSHED as u32 }
     let plan = VkPipelineLayoutCreateInfo {
         setLayoutCount: 1,
         pSetLayouts: addr_of(set_layout).address(),
@@ -708,6 +752,16 @@ fn finish(c: usize, i: usize)
     )
     must(calls.vkResetFences.call((device, 1u32, addr_of(fence))), "a fence")
     change(c, |mut c| c.slots[i].is_sent = false)
+    let count = change(c, |mut c| {
+        let count = c.slots[i].watches
+        c.slots[i].watches = 0
+        count
+    })
+    for k in 0..count {
+        let w = look(c).slots[i].watched[k]
+        let trouble = word_at(w.at)
+        if trouble != 0 { trouble_of(w.troubles, trouble) }
+    }
 }
 
 fn room_of(core: usize, slot: usize, bytes: usize) -> (VkBuffer, usize, ptr<u8>)
@@ -990,6 +1044,7 @@ impl Gpu {
         let c = core
         bury(c)
         let (calls, device) = (look(c).calls, look(c).device)
+        for m in look(c).made { destroy(c, Pipeline(m.at)) }
         for s in look(c).slots {
             for chunk in s.chunks {
                 destroy(c, Buffer(chunk.buffer))
@@ -1011,130 +1066,26 @@ impl Gpu {
         needs Foreign
         fails Problem
     {
-        let c = self.core
-        let plan = VkShaderModuleCreateInfo { codeSize: words.len * 4, pCode: first(words) }
-        var module_ = VkShaderModule {}
-        checked(
-            look(c).calls.vkCreateShaderModule.call((
-                look(c).device,
-                addr_of(plan),
-                0usize,
-                addr_of_mut(mut module_)
-            )),
-            Shaders
-        )?
-        Shaders { module_, core: self.core, group: group_in(words) }
+        Shaders { module_: module_of(self.core, words)?, core: self.core, group: group_in(words) }
     }
     pub fn pipeline(self, vertex: Shaders, fragment: Shaders, plan: Plan = Plan {}) -> Pipeline
         needs Foreign
         fails Problem
     {
-        let c = self.core
-        let stages = [
-            VkPipelineShaderStageCreateInfo {
-                stage: VK_SHADER_STAGE_VERTEX_BIT,
-                module: vertex.module_,
-                pName: plan.vertex.address()
-            },
-            VkPipelineShaderStageCreateInfo {
-                stage: VK_SHADER_STAGE_FRAGMENT_BIT,
-                module: fragment.module_,
-                pName: plan.fragment.address()
-            }
-        ]
-        let format = plan.format.number()
-        let target = VkPipelineRenderingCreateInfo {
-            colorAttachmentCount: 1,
-            pColorAttachmentFormats: addr_of(format).address()
-        }
-        let nothing = VkPipelineVertexInputStateCreateInfo {}
-        let shape = VkPipelineInputAssemblyStateCreateInfo {
-            topology: VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
-        }
-        let area = VkPipelineViewportStateCreateInfo { viewportCount: 1, scissorCount: 1 }
-        let faces = VkPipelineRasterizationStateCreateInfo { lineWidth: 1.0 }
-        let samples = VkPipelineMultisampleStateCreateInfo {
-            rasterizationSamples: VK_SAMPLE_COUNT_1_BIT
-        }
-        let blend = VkPipelineColorBlendAttachmentState {
-            blendEnable: if plan.blends { 1 } else { 0 },
-            srcColorBlendFactor: VK_BLEND_FACTOR_ONE,
-            dstColorBlendFactor: VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
-            srcAlphaBlendFactor: VK_BLEND_FACTOR_ONE,
-            dstAlphaBlendFactor: VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
-            colorWriteMask: 15
-        }
-        let blends = VkPipelineColorBlendStateCreateInfo {
-            attachmentCount: 1,
-            pAttachments: addr_of(blend).address()
-        }
-        let changing = [
-            VK_DYNAMIC_STATE_VIEWPORT,
-            VK_DYNAMIC_STATE_SCISSOR,
-            VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY
-        ]
-        let changes = VkPipelineDynamicStateCreateInfo {
-            dynamicStateCount: 3,
-            pDynamicStates: first(changing)
-        }
-        let whole = VkGraphicsPipelineCreateInfo {
-            pNext: addr_of(target).address(),
-            stageCount: 2,
-            pStages: first(stages),
-            pVertexInputState: addr_of(nothing).address(),
-            pInputAssemblyState: addr_of(shape).address(),
-            pViewportState: addr_of(area).address(),
-            pRasterizationState: addr_of(faces).address(),
-            pMultisampleState: addr_of(samples).address(),
-            pColorBlendState: addr_of(blends).address(),
-            pDynamicState: addr_of(changes).address(),
-            layout: look(c).layout
-        }
-        var at = VkPipeline {}
-        checked(
-            look(c).calls.vkCreateGraphicsPipelines.call((
-                look(c).device,
-                VkPipelineCache {},
-                1u32,
-                addr_of(whole),
-                0usize,
-                addr_of_mut(mut at)
-            )),
-            Pipeline
-        )?
+        let at = pipeline_from(self.core, vertex.module_, fragment.module_, plan)?
         Pipeline { at, core: self.core }
     }
     pub fn kernel(self, shaders: Shaders, name: CStr = "main") -> Kernel
         needs Foreign
         fails Problem
     {
-        let c = self.core
-        let plan = VkComputePipelineCreateInfo {
-            stage: VkPipelineShaderStageCreateInfo {
-                stage: VK_SHADER_STAGE_COMPUTE_BIT,
-                module: shaders.module_,
-                pName: name.address()
-            },
-            layout: look(c).layout
-        }
-        var at = VkPipeline {}
-        checked(
-            look(c).calls.vkCreateComputePipelines.call((
-                look(c).device,
-                VkPipelineCache {},
-                1u32,
-                addr_of(plan),
-                0usize,
-                addr_of_mut(mut at)
-            )),
-            Kernel
-        )?
+        let at = kernel_from(self.core, shaders.module_, name)?
         Kernel { at, core: self.core, group: shaders.group }
     }
     pub fn buffer<T: Plain>(self, items: [T]) -> Buffer<T>
         needs Foreign
     {
-        let chunk = make_chunk(self.core, max(items.len * size_of<T>(), 4))
+        let chunk = make_chunk(self.core, max(items.len * size_of<T>() + 3 & ~3, 4))
         int_to_ptr<T>(chunk.at).copy_from(slice_ptr(items), items.len)
         Buffer { chunk, core: self.core, len: items.len, of: [] }
     }
@@ -1240,6 +1191,138 @@ impl Gpu {
         begin_list(c, look(c).slots[at].commands)
         Commands { gpu: self, slot: at, picture: None }
     }
+}
+
+fn module_of(core: usize, words: [u32]) -> VkShaderModule
+    needs Foreign
+    fails Problem
+{
+    let c = core
+    let plan = VkShaderModuleCreateInfo { codeSize: words.len * 4, pCode: first(words) }
+    var module_ = VkShaderModule {}
+    checked(
+        look(c).calls.vkCreateShaderModule.call((
+            look(c).device,
+            addr_of(plan),
+            0usize,
+            addr_of_mut(mut module_)
+        )),
+        Shaders
+    )?
+    module_
+}
+
+fn pipeline_from(
+    core: usize,
+    vertex: VkShaderModule,
+    fragment: VkShaderModule,
+    plan: Plan
+) -> VkPipeline
+    needs Foreign
+    fails Problem
+{
+    let c = core
+    let stages = [
+        VkPipelineShaderStageCreateInfo {
+            stage: VK_SHADER_STAGE_VERTEX_BIT,
+            module: vertex,
+            pName: plan.vertex.address()
+        },
+        VkPipelineShaderStageCreateInfo {
+            stage: VK_SHADER_STAGE_FRAGMENT_BIT,
+            module: fragment,
+            pName: plan.fragment.address()
+        }
+    ]
+    let format = plan.format.number()
+    let target = VkPipelineRenderingCreateInfo {
+        colorAttachmentCount: 1,
+        pColorAttachmentFormats: addr_of(format).address()
+    }
+    let nothing = VkPipelineVertexInputStateCreateInfo {}
+    let shape = VkPipelineInputAssemblyStateCreateInfo {
+        topology: VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
+    }
+    let area = VkPipelineViewportStateCreateInfo { viewportCount: 1, scissorCount: 1 }
+    let faces = VkPipelineRasterizationStateCreateInfo { lineWidth: 1.0 }
+    let samples = VkPipelineMultisampleStateCreateInfo {
+        rasterizationSamples: VK_SAMPLE_COUNT_1_BIT
+    }
+    let blend = VkPipelineColorBlendAttachmentState {
+        blendEnable: if plan.blends { 1 } else { 0 },
+        srcColorBlendFactor: VK_BLEND_FACTOR_ONE,
+        dstColorBlendFactor: VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+        srcAlphaBlendFactor: VK_BLEND_FACTOR_ONE,
+        dstAlphaBlendFactor: VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+        colorWriteMask: 15
+    }
+    let blends = VkPipelineColorBlendStateCreateInfo {
+        attachmentCount: 1,
+        pAttachments: addr_of(blend).address()
+    }
+    let changing = [
+        VK_DYNAMIC_STATE_VIEWPORT,
+        VK_DYNAMIC_STATE_SCISSOR,
+        VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY
+    ]
+    let changes = VkPipelineDynamicStateCreateInfo {
+        dynamicStateCount: 3,
+        pDynamicStates: first(changing)
+    }
+    let whole = VkGraphicsPipelineCreateInfo {
+        pNext: addr_of(target).address(),
+        stageCount: 2,
+        pStages: first(stages),
+        pVertexInputState: addr_of(nothing).address(),
+        pInputAssemblyState: addr_of(shape).address(),
+        pViewportState: addr_of(area).address(),
+        pRasterizationState: addr_of(faces).address(),
+        pMultisampleState: addr_of(samples).address(),
+        pColorBlendState: addr_of(blends).address(),
+        pDynamicState: addr_of(changes).address(),
+        layout: look(c).layout
+    }
+    var at = VkPipeline {}
+    checked(
+        look(c).calls.vkCreateGraphicsPipelines.call((
+            look(c).device,
+            VkPipelineCache {},
+            1u32,
+            addr_of(whole),
+            0usize,
+            addr_of_mut(mut at)
+        )),
+        Pipeline
+    )?
+    at
+}
+
+fn kernel_from(core: usize, module_: VkShaderModule, name: CStr) -> VkPipeline
+    needs Foreign
+    fails Problem
+{
+    let c = core
+    let plan = VkComputePipelineCreateInfo {
+        stage: VkPipelineShaderStageCreateInfo {
+            stage: VK_SHADER_STAGE_COMPUTE_BIT,
+            module: module_,
+            pName: name.address()
+        },
+        layout: look(c).layout
+    }
+    var at = VkPipeline {}
+    checked(
+        look(c).calls.vkCreateComputePipelines.call((
+            look(c).device,
+            VkPipelineCache {},
+            1u32,
+            addr_of(plan),
+            0usize,
+            addr_of_mut(mut at)
+        )),
+        Kernel
+    )?
+    at
 }
 
 fn group_in(words: [u32]) -> u32 {
@@ -1712,19 +1795,17 @@ impl Layer {
 
 impl Commands {
     fn list(self) -> VkCommandBuffer { look(self.gpu.core).slots[self.slot].commands }
-    fn put<T: Plain>(mut self, items: [T]) -> VkDescriptorBufferInfo
+    fn put<T: Plain>(self, items: [T]) -> VkDescriptorBufferInfo
         needs Foreign
     {
-        let bytes = items.len * size_of<T>()
-        let (buffer, from, at) = room_of(self.gpu.core, self.slot, bytes)
-        at.cast<T>().copy_from(slice_ptr(items), items.len)
-        VkDescriptorBufferInfo { buffer, offset: from as u64, range: bytes as u64 }
+        put_bytes(self.gpu.core, self.slot, items.as_bytes()).0
     }
     fn draw_into(
         move self,
         into: VkImageView,
         width: usize,
         height: usize,
+        format: Format,
         clear: [f64; 4]?
     ) -> Pass
         needs Foreign
@@ -1759,13 +1840,13 @@ impl Commands {
         }
         calls.vkCmdSetViewport.call((list, 0u32, 1u32, addr_of(frame)))
         calls.vkCmdSetScissor.call((list, 0u32, 1u32, addr_of(area)))
-        Pass { commands: move self, given: Given {}, width, height }
+        Pass { commands: move self, given: Given {}, width, height, format }
     }
     pub fn draw(move self, into: Texture, clear: [f64; 4]? = None) -> Pass
         needs Foreign
     {
         fence_all(self.gpu.core, self.list(), [])
-        (move self).draw_into(into.view_of, into.width, into.height, clear)
+        (move self).draw_into(into.view_of, into.width, into.height, into.format, clear)
     }
     pub fn draw_picture(move self, into: Picture, clear: [f64; 4]? = None) -> Pass
         needs Foreign
@@ -1783,13 +1864,14 @@ impl Commands {
             face.view_of,
             width,
             height,
+            Color,
             if keeps { None } else { Some(clear.or([0.0; 4])) }
         )
     }
     pub fn compute(move self) -> Work
         needs Foreign
     {
-        Work { commands: move self, given: Given {} }
+        Work { commands: move self, given: Given { stores: true } }
     }
     pub fn send(move self)
         needs Foreign
@@ -1909,7 +1991,7 @@ fn new_set(core: usize, slot: usize) -> VkDescriptorSet
         let sizes = [
             VkDescriptorPoolSize {
                 kind: VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                descriptorCount: SETS * PLACES as u32
+                descriptorCount: SETS * ROOMS as u32
             },
             VkDescriptorPoolSize {
                 kind: VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
@@ -1962,26 +2044,28 @@ fn bind(core: usize, slot: usize, mut given: Given, is_work: bool)
     let c = core
     let (calls, device) = (look(c).calls, look(c).device)
     let made = new_set(core, slot)
-    var writes = [VkWriteDescriptorSet {}; PLACES * 2]
+    var writes = [VkWriteDescriptorSet {}; ROOMS + PLACES]
     var images = [VkDescriptorImageInfo {}; PLACES]
     var count = 0
-    let drawn = if is_work {
+    let drawn = if given.stores {
         VK_DESCRIPTOR_TYPE_STORAGE_IMAGE
     } else {
         VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE
     }
-    let from = PLACES as u32 * if is_work { 3 } else { 1 }
-    for i in 0..PLACES {
+    let from = PLACES as u32 * if given.stores { 3 } else { 1 }
+    for i in 0..ROOMS {
         if given.buffers[i].buffer.at != 0 {
             writes[count] = VkWriteDescriptorSet {
                 dstSet: made,
-                dstBinding: i as u32,
+                dstBinding: (if i < PLACES { i } else { i + ROOMS }) as u32,
                 descriptorCount: 1,
                 descriptorType: VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
                 pBufferInfo: addr_of(given.buffers[i]).address()
             }
             count += 1
         }
+    }
+    for i in 0..PLACES {
         if given.images[i].at != 0 {
             images[i] = VkDescriptorImageInfo {
                 imageView: given.images[i],
@@ -2014,6 +2098,159 @@ fn bind(core: usize, slot: usize, mut given: Given, is_work: bool)
         0u32,
         0usize
     ))
+}
+
+fn put_bytes(core: usize, slot: usize, items: [u8]) -> (VkDescriptorBufferInfo, usize)
+    needs Foreign
+{
+    let whole = max(items.len + 3 & ~3, 4)
+    let (buffer, offset, at) = room_of(core, slot, whole)
+    at.copy_from(slice_ptr(items), items.len)
+    (VkDescriptorBufferInfo { buffer, offset: offset as u64, range: whole as u64 }, at.address())
+}
+
+fn give_all<G>(
+    core: usize,
+    slot: usize,
+    mut given: Given,
+    mut pushed: [u8],
+    shader: Shader,
+    places: [Place; PLACES],
+    values: G,
+    side: usize
+)
+    needs Foreign
+{
+    let facts = shader.facts
+    let (buffers, pictures) = (facts[3] as usize, facts[4] as usize)
+    for i in 0..buffers {
+        if facts[5 + i] == 0 { continue }
+        given.buffers[side * 4 + i] = match places[i].holder {
+            Card => VkDescriptorBufferInfo {
+                buffer: VkBuffer { at: places[i].first as u64 },
+                range: places[i].bytes as u64
+            }
+            _ => put_bytes(core, slot, places[i].items).0
+        }
+    }
+    for i in 0..pictures {
+        given.images[side * 4 + i] = VkImageView { at: places[buffers + i].first as u64 }
+    }
+    if facts[1] == 255 { return }
+    let bytes = bytes_at(addr_of(values))
+    if facts[0] == 1 {
+        let from = side * PUSHED / 2
+        pushed[from..from + bytes.len].copy_from(bytes)
+    } else {
+        given.buffers[PLACES + side] = put_bytes(core, slot, bytes).0
+    }
+}
+
+fn watch(core: usize, slot: usize, shader: Shader) -> VkDescriptorBufferInfo
+    needs Foreign
+{
+    let count = look(core).slots[slot].watches
+    for i in 0..count {
+        let w = look(core).slots[slot].watched[i]
+        if w.key == shader.key() && w.troubles == shader.troubles { return w.room }
+    }
+    if count == WATCHED {
+        panic("more than {WATCHED} kernels in one list of commands: send the first of them before")
+    }
+    let (room, at) = put_bytes(core, slot, [0; 16])
+    let watched = Watched { key: shader.key(), at, room, troubles: shader.troubles }
+    change(core, |mut c| {
+        c.slots[slot].watched[count] = watched
+        c.slots[slot].watches = count + 1
+    })
+    room
+}
+
+fn push(core: usize, list: VkCommandBuffer, pushed: [u8])
+    needs Foreign
+{
+    look(core).calls.vkCmdPushConstants.call((
+        list,
+        look(core).layout,
+        STAGES,
+        0u32,
+        PUSHED as u32,
+        slice_ptr(pushed)
+    ))
+}
+
+fn known(core: usize, first: usize, second: usize, format: Format, blends: bool) -> VkPipeline? {
+    for m in look(core).made {
+        if m.first == first && m.second == second && m.format == format && m.blends == blends {
+            return Some(m.at)
+        }
+    }
+    None
+}
+
+fn keep(core: usize, made: Made) {
+    provide Alloc = in_heap(heap_of(core))
+    change(core, |mut c| c.made.push(made))
+}
+
+fn made_for(core: usize, shader: Shader) -> VkShaderModule
+    needs Foreign
+{
+    if !look(core).can.keep_nan {
+        panic("this graphics card may lose NaN, infinity and the sign of zero, functions of Dream need them")
+    }
+    let Ok(at) = try module_of(core, shader.words()) else { refused() }
+    at
+}
+
+fn kernel_of(core: usize, shader: Shader) -> VkPipeline
+    needs Foreign
+{
+    let first = shader.key()
+    if known(core, first, 0, Color, false) is Some(at) { return at }
+    let module_ = made_for(core, shader)
+    let made = try kernel_from(core, module_, "main")
+    look(core).calls.vkDestroyShaderModule.call((look(core).device, module_, 0usize))
+    let Ok(at) = made else { refused() }
+    keep(core, Made { first, second: 0, format: Color, blends: false, at })
+    at
+}
+
+fn pipeline_of(
+    core: usize,
+    points: Shader,
+    colors: Shader,
+    format: Format,
+    blends: bool
+) -> VkPipeline
+    needs Foreign
+{
+    let (first, second) = (points.key(), colors.key())
+    if known(core, first, second, format, blends) is Some(at) { return at }
+    let (vertex, fragment) = (made_for(core, points), made_for(core, colors))
+    let made = try pipeline_from(core, vertex, fragment, Plan { format, blends })
+    look(core).calls.vkDestroyShaderModule.call((look(core).device, vertex, 0usize))
+    look(core).calls.vkDestroyShaderModule.call((look(core).device, fragment, 0usize))
+    let Ok(at) = made else { refused() }
+    keep(core, Made { first, second, format, blends, at })
+    at
+}
+
+fn refused() -> never { panic("this graphics card refuses a function made for it") }
+
+impl<T> Held<T> for Buffer<T> {
+    fn read_on_card(self) -> Place {
+        Place { holder: Card, first: self.chunk.buffer.at as usize, bytes: self.chunk.bytes }
+    }
+    fn count_on_card(self) -> usize { self.len }
+}
+
+impl<T> Kept<T> for Buffer<T> {
+    fn changed_on_card(mut self) -> Place { self.read_on_card() }
+}
+
+impl Shown for Texture {
+    fn picture_on_card(self) -> Place { Place { holder: Card, first: self.view_of.at as usize } }
 }
 
 fn check_place(at: usize, count: usize) {
@@ -2067,7 +2304,7 @@ impl Pass {
         let calls = look(self.commands.gpu.core).calls
         calls.vkCmdSetScissor.call((self.commands.list(), 0u32, 1u32, addr_of(area)))
     }
-    fn paint(mut self, shape: i32, vertices: usize, copies: usize)
+    fn send_drawn(mut self, shape: i32, vertices: usize, copies: usize)
         needs Foreign
     {
         if vertices == 0 || copies == 0 { return }
@@ -2077,15 +2314,65 @@ impl Pass {
         calls.vkCmdSetPrimitiveTopology.call((list, shape))
         calls.vkCmdDraw.call((list, vertices as u32, copies as u32, 0u32, 0u32))
     }
+    fn show<S, G, F>(
+        mut self,
+        shape: i32,
+        points: Points<S, G>,
+        colors: Colors<S, F>,
+        vertices: usize,
+        copies: usize,
+        blends: bool
+    )
+        needs Foreign
+    {
+        if vertices == 0 || copies == 0 { return }
+        self.given.is_changed = true
+        let (c, slot, list) = (self.commands.gpu.core, self.commands.slot, self.commands.list())
+        let calls = look(c).calls
+        let pipeline = pipeline_of(c, points.shader, colors.shader, self.format, blends)
+        calls.vkCmdBindPipeline.call((list, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline))
+        var given = Given {}
+        var pushed = [0u8; PUSHED]
+        give_all(c, slot, mut given, mut pushed, points.shader, points.places, points.given, 0)
+        give_all(c, slot, mut given, mut pushed, colors.shader, colors.places, colors.given, 1)
+        bind(c, slot, mut given, false)
+        push(c, list, pushed)
+        calls.vkCmdSetPrimitiveTopology.call((list, shape))
+        calls.vkCmdDraw.call((list, vertices as u32, copies as u32, 0u32, 0u32))
+    }
+    pub fn paint<S, G, F>(
+        mut self,
+        points: Points<S, G>,
+        colors: Colors<S, F>,
+        vertices: usize,
+        copies: usize = 1,
+        blends: bool = true
+    )
+        needs Foreign
+    {
+        self.show(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, points, colors, vertices, copies, blends)
+    }
+    pub fn paint_strip<S, G, F>(
+        mut self,
+        points: Points<S, G>,
+        colors: Colors<S, F>,
+        vertices: usize,
+        copies: usize = 1,
+        blends: bool = true
+    )
+        needs Foreign
+    {
+        self.show(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP, points, colors, vertices, copies, blends)
+    }
     pub fn triangles(mut self, vertices: usize, copies: usize = 1)
         needs Foreign
     {
-        self.paint(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, vertices, copies)
+        self.send_drawn(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, vertices, copies)
     }
     pub fn strip(mut self, vertices: usize, copies: usize = 1)
         needs Foreign
     {
-        self.paint(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP, vertices, copies)
+        self.send_drawn(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP, vertices, copies)
     }
     pub fn end(move self) -> Commands
         needs Foreign
@@ -2118,7 +2405,27 @@ impl Work {
         self.given.images[at] = texture.view_of
         self.given.is_changed = true
     }
-    pub fn run(mut self, kernel: Kernel, count: usize)
+    pub fn run<G>(mut self, what: Run<G>)
+        needs Foreign
+    {
+        if what.count == 0 { return }
+        self.given.is_changed = true
+        let (c, slot, list) = (self.commands.gpu.core, self.commands.slot, self.commands.list())
+        let calls = look(c).calls
+        let kernel = kernel_of(c, what.shader)
+        fence_all(c, list, [])
+        calls.vkCmdBindPipeline.call((list, VK_PIPELINE_BIND_POINT_COMPUTE, kernel))
+        var given = Given {}
+        var pushed = [0u8; PUSHED]
+        give_all(c, slot, mut given, mut pushed, what.shader, what.places, what.given, 0)
+        if what.shader.facts[2] != 255 { given.buffers[TROUBLE] = watch(c, slot, what.shader) }
+        bind(c, slot, mut given, true)
+        push(c, list, pushed)
+        let groups = what.count.div_ceil(what.shader.group as usize)
+        let wide = min(groups, MOST_GROUPS)
+        calls.vkCmdDispatch.call((list, wide as u32, groups.div_ceil(wide) as u32, 1u32))
+    }
+    pub fn dispatch(mut self, kernel: Kernel, count: usize)
         needs Foreign
     {
         if count == 0 { return }
@@ -2130,14 +2437,7 @@ impl Work {
         bind(self.commands.gpu.core, self.commands.slot, mut self.given, true)
         let told = [count as u32, 0, 0, 0]
         let bytes = slice_ptr(told).cast<u8>()
-        calls.vkCmdPushConstants.call((
-            list,
-            look(c).layout,
-            VK_SHADER_STAGE_COMPUTE_BIT,
-            0u32,
-            16u32,
-            bytes
-        ))
+        calls.vkCmdPushConstants.call((list, look(c).layout, STAGES, 0u32, 16u32, bytes))
         calls.vkCmdDispatch.call((
             list,
             (count as u32 + kernel.group - 1) / kernel.group,

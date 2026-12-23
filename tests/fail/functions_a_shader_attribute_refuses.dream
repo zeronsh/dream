@@ -1,0 +1,35 @@
+use std.shader
+use std.shader.{At, Placed}
+
+@shader.kernel
+fn sizeless(at: At, mut here: u32) { here = at.index }
+
+@shader.kernel(1000)
+fn large(at: At, mut here: u32) { here = at.index }
+
+@shader.kernel(64)
+fn general<T: Int>(at: At, mut here: T) { here = here +% here }
+
+@shader.kernel(64)
+fn talks(at: At, mut here: u32)
+    needs Out
+{
+    here = at.index
+}
+
+@shader.kernel(64)
+fn gives(at: At) -> u32 { at.index }
+
+@shader.vertex
+fn writes(c: shader.Corner, mut all: [u32]) -> Placed<f32> {
+    all[0] = c.vertex
+    Placed { at: [0.0; 4], seen: 0.0 }
+}
+
+@shader.vertex
+fn nowhere(c: shader.Corner) -> f32 { c.vertex as f32 }
+
+@shader.fragment
+fn blind(pixel: shader.Pixel) -> [f32; 4] { [pixel.x, 0.0, 0.0, 1.0] }
+
+fn main() {}

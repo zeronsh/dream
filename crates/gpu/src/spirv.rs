@@ -197,7 +197,7 @@ pub struct Vulkan {
 }
 impl Default for Vulkan {
     fn default() -> Vulkan {
-        Vulkan { given_is_pushed: true, given_offset: 0, near: 16, smooth: 17, exact: false, keeps_nan: true }
+        Vulkan { given_is_pushed: true, given_offset: 0, near: crate::text::NEAR, smooth: crate::text::SMOOTH, exact: false, keeps_nan: true }
     }
 }
 
@@ -1142,7 +1142,9 @@ impl Writer<'_> {
         let picture = self.make(op::LOAD, image, &[self.pictures[&place]]);
         let (all, one) = match &name[..] {
             "sample" => {
-                let smooth = s.f.as_iconst(args[3]) != Some(0);
+                let Some(smooth) = s.f.as_iconst(args[3]).map(|k| k & 1 != 0) else {
+                    return Err(Refusal { message: "chooses while it runs how a picture is read".into(), span: s.f.spans[i] });
+                };
                 let kind = self.global(op::TYPE_SAMPLER, &[]);
                 let sampler = match self.samplers.get(&smooth) {
                     Some(id) => *id,

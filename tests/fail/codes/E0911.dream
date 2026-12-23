@@ -1,0 +1,13 @@
+use std.shader
+use std.shader.At
+
+@shader.kernel(64)
+fn halves(at: At, mut here: f32, exact: [f64]) {
+    here = (exact[at.index as usize] / 2.0) as f32
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{Halves.code().code.len}")
+}

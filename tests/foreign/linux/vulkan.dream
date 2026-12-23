@@ -124,7 +124,7 @@ fn main()
     var work = gpu.begin().compute()
     work.give_buffer(0, numbers)
     work.give(1, [100u32])
-    work.run(doubled, 4)
+    work.dispatch(doubled, 4)
     work.end().send()
     var back = [0u32; 5]
     gpu.read(numbers, mut back)

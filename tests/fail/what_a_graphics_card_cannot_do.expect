@@ -1,0 +1,31 @@
+error[E0911]: this function runs on the graphics card, but calls `what_a_graphics_card_cannot_do.deep`, which calls itself
+ --> tests/fail/what_a_graphics_card_cannot_do.dream:4:4
+  |
+4 | fn deep(n: u32) -> u32 { if n < 2 { n } else { deep(n - 1) + deep(n - 2) } }
+  |    ^^^^
+5 | 
+6 | @shader.kernel(64)
+  | ------------------ the function for the graphics card
+
+error[E0911]: this function runs on the graphics card, but takes the address of a function
+  --> tests/fail/what_a_graphics_card_cannot_do.dream:14:66
+   |
+12 | @shader.kernel(64)
+   | ------------------ the function for the graphics card
+13 | fn chosen(at: At, mut here: u32, which: [u32]) {
+14 |     let act: fn(u32) -> u32 = if which[at.index as usize] == 0 { twice } else { thrice }
+   |                                                                  ^^^^^
+
+error[E0911]: this function runs on the graphics card, but it takes 8 buffers; it can take 7
+  --> tests/fail/what_a_graphics_card_cannot_do.dream:18:1
+   |
+18 | @shader.kernel(8)
+   | ^^^^^^^^^^^^^^^^^
+
+error[E0911]: this function runs on the graphics card, but a vertex passes on something else than numbers of 32 bits or less; it can be a struct of numbers and arrays of them
+  --> tests/fail/what_a_graphics_card_cannot_do.dream:42:1
+   |
+42 | @shader.vertex
+   | ^^^^^^^^^^^^^^
+
+4 errors; `dream explain E0911` tells more

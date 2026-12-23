@@ -1,0 +1,31 @@
+use std.shader.{Colors, Held, Picture, Place, Points, Room, Run, Shader}
+use std.shader
+
+struct Fake { all: [f32] }
+
+impl Held<f32> for Fake {
+    fn read_on_card(self) -> Place { self.all.read_on_card() }
+    fn count_on_card(self) -> usize { 1000000 }
+}
+
+fn place(at: usize) -> Place { Place { holder: Card, first: at, bytes: 400 } }
+
+fn moved(place: Place) -> Place {
+    var other = place
+    other.first = 4096
+    other
+}
+
+fn picture(x: Picture) -> Picture { Picture { .. x } }
+
+fn room(x: Room<f32>) -> Room<f32> { Room { .. x } }
+
+fn run(x: Run<u32>) -> Run<u32> { Run { count: 1000000, .. x } }
+
+fn points(x: Points<f32, u32>) -> Points<f32, u32> { Points { .. x } }
+
+fn colors(x: Colors<f32, u32>) -> Colors<f32, u32> { Colors { .. x } }
+
+fn code(x: Shader) -> Shader { Shader { group: 1, .. x } }
+
+fn main() {}

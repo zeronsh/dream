@@ -1,0 +1,37 @@
+use std.macros.{Code, Item, MacroError, Tokens}
+use std.shader
+
+pub struct Pair { a: [i32], b: [i32] }
+
+macro paired(args: Tokens, item: Item) -> Item
+    fails MacroError
+{
+    let made = Code.ident("both")
+    item.beside(quote {
+        fn $made(x: [i32], y: [i32]) -> Pair from (x, y) { Pair { a: x, b: y } }
+    })
+}
+
+@paired
+fn first(x: [i32]) -> i32 { x[0] }
+
+@shader.kernel(8)
+fn doubled(at: shader.At, mut here: u32) { here = at.index * 2 }
+
+macro elements(args: Tokens, item: Item) -> Item {
+    let texts: Vec<Code> =
+        item.params.iter().map(|p| Code.str(p.ty.unwrap().args[0].text)).collect()
+    item.beside(quote { const ELEMENTS: [str; 3] = [$(texts.join(", "))] })
+}
+
+@elements
+fn nested(a: [[f32; 2]], b: [[i32; 3]; 4], c: [u8; 2]) -> usize { a.len + b.len + c.len }
+
+fn main()
+    needs Out
+{
+    let pair = both([1, 2], [3])
+    var here = 0u32
+    doubled(shader.At { index: 21, count: 64 }, mut here)
+    Out.println("{first(pair.a)} {pair.b.len} {here} {ELEMENTS:?} {nested([], [[0; 3]; 4], [1, 2])}")
+}

@@ -1,8 +1,10 @@
 @trusted
 
-use std.intrinsics.{size_of, slice_ptr, str_bytes}
+use std.intrinsics.{addr_of, size_of, slice_ptr, str_bytes}
 use std.macros.{Code, Field, MacroError, Type}
 use std.mem.Plain
+use std.shader.{Colors, Held, Holder, Kept, Place, Points, Run, Shader, Shown}
+use std.rt.panic
 use std.task.wait_for_page
 use std.web.{Color, open_screen}
 
@@ -36,6 +38,8 @@ foreign "dream"
         first_instance: u32
     )
     fn gpu_dispatch(x: u32, y: u32, z: u32)
+    fn gpu_run(what: ptr<u32>, across: u32, down: u32)
+    fn gpu_paint(points: ptr<u32>, colors: ptr<u32>, how: u32, vertices: u32, copies: u32)
     fn gpu_end()
     @symbol("drop")
     fn drop_object(object: i32)
@@ -106,6 +110,10 @@ pub service Gpu {
     @internal
     fn dispatch(x: u32, y: u32, z: u32)
     @internal
+    fn run(what: [u32], across: u32, down: u32)
+    @internal
+    fn paint(points: [u32], colors: [u32], how: u32, vertices: u32, copies: u32)
+    @internal
     fn end()
 }
 
@@ -149,7 +157,11 @@ impl Gpu for PageGpu {
     {
         let size = into.len
         let copy = wait_for_page(|ticket| gpu_read(buffer, offset, size, ticket))
-        if copy == 0 { fail Wrong(problem()) }
+        if copy == 0 {
+            let why = problem()
+            if why.ends_with(", on the graphics card") { panic(why) }
+            fail Wrong(move why)
+        }
         gpu_take(copy, slice_ptr(into), size)
     }
     fn destroy(self, object: i32) { gpu_destroy(object) }
@@ -207,6 +219,10 @@ impl Gpu for PageGpu {
     }
     @inline
     fn dispatch(self, x: u32, y: u32, z: u32) { gpu_dispatch(x, y, z) }
+    fn run(self, what: [u32], across: u32, down: u32) { gpu_run(slice_ptr(what), across, down) }
+    fn paint(self, points: [u32], colors: [u32], how: u32, vertices: u32, copies: u32) {
+        gpu_paint(slice_ptr(points), slice_ptr(colors), how, vertices, copies)
+    }
     fn end(self) { gpu_end() }
 }
 
@@ -250,6 +266,10 @@ impl Gpu for FakeGpu {
         self.drawn += (instances.end - instances.start) as usize
     }
     fn dispatch(self, x: u32, y: u32, z: u32) {}
+    fn run(self, what: [u32], across: u32, down: u32) {}
+    fn paint(mut self, points: [u32], colors: [u32], how: u32, vertices: u32, copies: u32) {
+        self.drawn += copies as usize
+    }
     fn end(self) {}
 }
 
@@ -261,6 +281,7 @@ const STORAGE: u32 = 128
 @sealed
 pub linear struct Buffer<T> {
     handle: i32
+    kind: u32
     len: usize
     of: [T; 0]
 }
@@ -272,7 +293,7 @@ impl<T: Plain> Buffer<T> {
         let bytes = items.as_bytes()
         let handle = Gpu.buffer(max(bytes.len, 4), kind, name)
         if bytes.len > 0 { Gpu.write(handle, 0, bytes) }
-        Buffer { handle, len: items.len, of: [] }
+        Buffer { handle, kind, len: items.len, of: [] }
     }
     pub fn vertices(items: [T], name: str = "vertices") -> Buffer<T>
         needs Gpu
@@ -325,8 +346,57 @@ impl Buffer<u32> {
     pub fn indices(items: [u32], name: str = "indices") -> Buffer<u32>
         needs Gpu
     {
-        Buffer.new(items, INDEX, name)
+        Buffer.new(items, INDEX | STORAGE, name)
     }
+}
+
+impl<T> Held<T> for Buffer<T> {
+    fn read_on_card(self) -> Place {
+        if self.kind & STORAGE == 0 {
+            panic("a function on the graphics card reads `Buffer.storage`, not `Buffer.uniform`")
+        }
+        Place { holder: Card, first: self.handle as usize, bytes: self.len * size_of<T>() }
+    }
+    fn count_on_card(self) -> usize { self.len }
+}
+
+impl<T> Kept<T> for Buffer<T> {
+    fn changed_on_card(mut self) -> Place { self.read_on_card() }
+}
+
+impl Shown for Texture {
+    fn picture_on_card(self) -> Place { Place { holder: Card, first: self.handle as usize } }
+}
+
+const ASKED: usize = 31
+const MOST_GROUPS: usize = 65535
+
+fn asked(shader: Shader, places: [Place; 8], given: usize, bytes: usize) -> [u32; ASKED] {
+    var all = [0u32; ASKED]
+    let troubles = str_bytes(shader.troubles)
+    for (i, x) in [
+        slice_ptr(shader.code).address(),
+        shader.code.len,
+        slice_ptr(shader.facts).address(),
+        slice_ptr(troubles).address(),
+        troubles.len,
+        given,
+        bytes
+    ].iter().enumerate() {
+        all[i] = x as u32
+    }
+    for (i, p) in places.iter().enumerate() {
+        let holder = match p.holder {
+            Nothing => 0u32
+            Program => 1
+            Card => 2
+        }
+        all[7 + i * 3] = holder
+        let is_ours = p.holder is Program
+        all[8 + i * 3] = (if is_ours { slice_ptr(p.items).address() } else { p.first }) as u32
+        all[9 + i * 3] = (if is_ours { p.items.len } else { p.bytes }) as u32
+    }
+    all
 }
 
 pub struct Binding {
@@ -708,6 +778,39 @@ impl DrawPass {
         self.indices = buffer.len
         Gpu.set_indices(buffer.handle)
     }
+    pub fn paint<S, G, F>(
+        mut self,
+        points: Points<S, G>,
+        colors: Colors<S, F>,
+        vertices: usize,
+        copies: usize = 1,
+        shape: Shape = Triangles,
+        blend: Blend = Replace,
+        culls: bool = false
+    )
+        needs Gpu
+    {
+        if vertices == 0 || copies == 0 { return }
+        self.has_pipeline = false
+        let shape = match shape {
+            Triangles => 0u32
+            Strip => 1
+            Lines => 2
+            Shape.Points => 3
+        }
+        let blend = match blend {
+            Replace => 0u32
+            Over => 1
+            Add => 2
+            Premultiplied => 3
+        }
+        let how = shape | blend << 2 | (culls as u32) << 4
+        let first =
+            asked(points.shader, points.places, addr_of(points.given).address(), size_of<G>())
+        let second =
+            asked(colors.shader, colors.places, addr_of(colors.given).address(), size_of<F>())
+        Gpu.paint(first, second, how, vertices as u32, copies as u32)
+    }
     @checked
     pub fn draw(self, vertices: Range<u32>, instances: Range<u32> = 0..1)
         needs Gpu
@@ -735,6 +838,16 @@ impl ComputePass {
         needs Gpu
     {
         Gpu.set_bindings(bindings.group, bindings.handle)
+    }
+    pub fn run<G>(mut self, what: Run<G>)
+        needs Gpu
+    {
+        if what.count == 0 { return }
+        self.has_pipeline = false
+        let groups = what.count.div_ceil(what.shader.group as usize)
+        let across = min(groups, MOST_GROUPS)
+        let all = asked(what.shader, what.places, addr_of(what.given).address(), size_of<G>())
+        Gpu.run(all, across as u32, groups.div_ceil(across) as u32)
     }
     @checked
     pub fn dispatch(self, x: u32, y: u32 = 1, z: u32 = 1)

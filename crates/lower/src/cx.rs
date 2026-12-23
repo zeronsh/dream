@@ -36,10 +36,11 @@ pub struct Opts {
     pub widens_words: bool,
     pub points: Option<&'static crate::Points>,
     pub returning: Returning,
+    pub card: bool,
 }
 impl Default for Opts {
     fn default() -> Self {
-        Opts { target: Target::X64_LINUX, tests: false, inline: true, check_facts: false, laws: false, shared_blocks: false, contracts: false, homes: false, record: false, choices: false, watched: false, watches_all: false, covered: false, ordered: false, widens_words: false, points: None, returning: Returning::Useful }
+        Opts { target: Target::X64_LINUX, tests: false, inline: true, check_facts: false, laws: false, shared_blocks: false, contracts: false, homes: false, record: false, choices: false, watched: false, watches_all: false, covered: false, ordered: false, widens_words: false, points: None, returning: Returning::Useful, card: false }
     }
 }
 
@@ -62,7 +63,7 @@ lang_ids! {
     rt_args = "rt.args", bare_begin = "bare.begin", rt_trapped = "rt.trapped", attach = "c.attach", detach = "c.detach", through = "c.through", free_stack = "c.free_stack", beside = "c.beside", rt_exit = "rt.exit", report = "rt.report", cut_inside = "str.cut_inside", fail_display = "rt.fail_display", fail_debug = "rt.fail_debug", fail_name = "rt.fail_name",
     host_ticket = "task.host_ticket", wait_for_ticket = "task.wait_for_ticket", has_thrown = "c.has_thrown",
     page_told_display = "c.page_told_display", page_told_debug = "c.page_told_debug", page_told_name = "c.page_told_name", c_region = "c.region",
-    run_tests = "rt.run_tests", refuse_test = "rt.refuse_test", tests_place = "rt.tests_place", expect_failed = "rt.expect_failed", runs_code = "sample.runs_code", says_nothing = "sample.says_nothing", beyond = "sample.beyond",
+    rt_panic = "rt.panic", run_tests = "rt.run_tests", refuse_test = "rt.refuse_test", tests_place = "rt.tests_place", expect_failed = "rt.expect_failed", runs_code = "sample.runs_code", says_nothing = "sample.says_nothing", beyond = "sample.beyond",
     watch_reads = "watch.reads", watch_writes = "watch.writes", watch_within = "watch.within", watch_aligned = "watch.aligned", watch_apart = "watch.apart", watch_below = "watch.below", watch_owned = "watch.owned",
     watch_alloc = "watch.alloc", watch_grow = "watch.grow", watch_free = "watch.free", watch_alloc_written = "watch.alloc_written", watch_grow_written = "watch.grow_written",
 }
@@ -192,6 +193,8 @@ pub struct Cx<'a> {
     pub only_names: bool,
     pub is_child: bool,
     pub built_for: Target,
+    pub(crate) cards: Mutex<FxHashMap<DefId, Option<Arc<crate::card::Card>>>>,
+    pub(crate) said_on_card: Mutex<FxHashMap<dream_base::Span, String>>,
 }
 
 pub type Fill<'f> = dyn Fn(DefId, Tys) -> Option<Tys> + 'f;
@@ -249,7 +252,7 @@ impl Shared {
 
 impl<'a> Cx<'a> {
     pub fn settled(&self, of: DefId, body: &Body, e: ExprId, deeper: u32) -> Option<bool> {
-        let of_system = |op: Intrinsic| crate::expr::on_target(op, self.target_of(of));
+        let of_system = |op: Intrinsic| crate::expr::on_target(op, self.target_of(of), self.opts.card);
         match body.exprs[e].kind {
             ExprKind::Unary(UnOp::Not, _, a) => Some(!self.settled(of, body, a, deeper)?),
             ExprKind::Logic(op, a, b) => match (op, self.settled(of, body, a, deeper)?) {
@@ -305,6 +308,8 @@ impl<'a> Cx<'a> {
             only_names: false,
             is_child: false,
             built_for: opts.target,
+            cards: Mutex::default(),
+            said_on_card: Mutex::default(),
         }
     }
     pub fn pointer(&self) -> Type {
@@ -439,7 +444,7 @@ impl<'a> Cx<'a> {
     }
     fn scanned(&self, d: DefId) -> &crate::scan::Info {
         let infos = if self.runs_while_compiling(d) { &self.shared.infos_while_compiling } else { &self.shared.infos };
-        infos.get_or_init(d.0 as usize, || separately(|| crate::scan::scan(self.p, self.bodies, self.target_of(d), d)).0)
+        infos.get_or_init(d.0 as usize, || separately(|| crate::scan::scan(self.p, self.bodies, self.target_of(d), self.opts.card, d)).0)
     }
     fn runs_while_compiling(&self, d: DefId) -> bool {
         self.is_child && (d.is_none() || self.p.is_std(d) && self.p.fns.contains_key(&d) && !self.is_default(d))
@@ -1022,6 +1027,7 @@ impl<'a> Cx<'a> {
             Part::Attaches(Some((user, by_address))) => s = format!("{}.served{user}.{by_address}.first", self.p.ty_str(k.args[0])),
             Part::Served { user, by_address } => s = format!("{}.served{user}.{by_address}", self.p.ty_str(k.args[0])),
             Part::Import(name, _) if dream_asm::Template::is_name(name.as_str()) => s = name.to_string(),
+            Part::Import(name, _) if self.opts.card => s = name.to_string(),
             Part::Import(name, _) => s = format!("{EXTERN_PREFIX}{name}"),
             Part::Extern(name, _) => s = format!("{EXTERN_PREFIX}{name}"),
         }

@@ -8,20 +8,8 @@ use std::io::{Read, Write};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{LazyLock, Mutex};
-use dream_opt::{Opts, Pass, control, ipo::inline, memory, optimize_with, promote, ranges, simplify, words};
-
-pub const BEFORE: &[Pass] = &[
-    promote::PROMOTE,
-    simplify::SIMPLIFY,
-    control::CLEAN_CFG,
-    memory::MEMORY,
-    ranges::RANGES,
-    simplify::SIMPLIFY,
-    control::CLEAN_CFG,
-    promote::PROMOTE,
-    words::SHORTEN_WORDS,
-    simplify::SIMPLIFY,
-];
+use dream_gpu::BEFORE;
+use dream_opt::{Opts, ipo::inline, optimize_with};
 
 pub const NAME: &str = "main";
 
@@ -235,7 +223,7 @@ pub fn wrapped(m: &Module, entry: FuncId) -> Result<Module, String> {
     }
     b.ret(&[]);
     m.define(id, f);
-    let mut f = inline::joined(&m, id).map_err(|_| "calls itself".to_string())?;
+    let mut f = inline::joined(&m, id, &|_| true).map_err(|_| "calls itself".to_string())?;
     at_home(&m, &mut f);
     m.define(id, f);
     for g in m.decls.ids() {

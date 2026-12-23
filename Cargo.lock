@@ -193,6 +193,7 @@ dependencies = [
  "dream-ast",
  "dream-base",
  "dream-borrow",
+ "dream-gpu",
  "dream-interp",
  "dream-ir",
  "dream-obj",

@@ -1,0 +1,19 @@
+use std.c.Foreign
+use std.shader
+use std.shader.At
+use std.vulkan.Gpu
+
+@shader.kernel(64)
+fn blurred(at: At, mut here: f32, all: [f32]) { here = all[(at.index as usize + 1) % all.len] }
+
+fn main()
+    needs Foreign
+{
+    let gpu = Gpu.open() else { return }
+    var line = gpu.buffer([1.0f32, 2.0, 3.0])
+    var work = gpu.begin().compute()
+    work.run(Blurred.with(3, mut line, line))
+    work.end().send()
+    line.close()
+    gpu.close()
+}

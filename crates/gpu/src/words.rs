@@ -545,7 +545,25 @@ impl Words<'_> {
                 let r = self.or(size, sign);
                 self.b.cast(CastOp::Bitcast, Type::F32, r)
             }
+            BinOp::FDiv if self.zero_bits(a).is_some() => {
+                let own = self.zero_bits(a).unwrap();
+                let bits = self.bits(b);
+                let size = self.with(BinOp::And, bits, i32::MAX as i64);
+                let below = self.with(BinOp::Sub, size, 1);
+                let bad = self.is(Cc::Uge, below, 0x7f80_0000);
+                let sign = self.with(BinOp::And, bits, i32::MIN as i64);
+                let sign = self.with(BinOp::Xor, sign, own);
+                let nan = self.int(0x7fc0_0000);
+                let r = self.select(bad, nan, sign);
+                self.b.cast(CastOp::Bitcast, Type::F32, r)
+            }
             _ => self.bin(op, a, b),
+        }
+    }
+    fn zero_bits(&self, x: Value) -> Option<i64> {
+        match self.b.f.def_inst(x) {
+            Some(Inst::Fconst(_, bits)) if bits as u32 & i32::MAX as u32 == 0 => Some(bits as u32 as i32 as i64),
+            _ => None,
         }
     }
     pub fn bits(&mut self, x: Value) -> Value {

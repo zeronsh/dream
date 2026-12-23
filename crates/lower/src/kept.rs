@@ -69,7 +69,7 @@ fn with_summaries(shared: &mut Arc<Shared>, p: &Program, target: Target, changed
             if let What::Body(d) = r.what()
                 && let Some(old) = summaries.get(d.0 as usize)
             {
-                let new = crate::scan::scan(p, p, target, d);
+                let new = crate::scan::scan(p, p, target, false, d);
                 if !old.looks_like(&new) {
                     all.push(Read::summary(d));
                 }

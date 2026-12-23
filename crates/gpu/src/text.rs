@@ -25,6 +25,9 @@ struct Writer<'a> {
     depth: usize,
 }
 
+pub const NEAR: u32 = 16;
+pub const SMOOTH: u32 = 17;
+
 pub fn repeats(op: &Inst) -> bool {
     matches!(op, Inst::Bin(BinOp::FMin | BinOp::FMax | BinOp::Rotl | BinOp::Rotr, ..) | Inst::Cast(CastOp::FpToSi | CastOp::FpToUi, ..) | Inst::CmpXchg(..))
 }
@@ -108,12 +111,18 @@ impl Writer<'_> {
                 };
             }
         }
+        if to == Wgsl && s.f.insts.ids().any(|i| matches!(s.called(&s.f.insts[i].op), Some("dfdx" | "dfdy"))) {
+            o.insert_str(0, "diagnostic(off, derivative_uniformity);\n");
+        }
         if self.needs_odd && to == Wgsl {
             o.push_str("var<private> odd: u32 = 2139095040u;\n");
         }
         if self.needs_product && to == Wgsl {
             o.push_str("fn high(a: u32, b: u32) -> u32 {\n  let p = (a & 65535u) * (b & 65535u);\n  let q = (a >> 16u) * (b & 65535u) + (p >> 16u);\n  let r = (a & 65535u) * (b >> 16u) + (q & 65535u);\n  return (a >> 16u) * (b >> 16u) + (q >> 16u) + (r >> 16u);\n}\n");
             o.push_str("fn signed_high(a: u32, b: u32) -> u32 {\n  return high(a, b) - select(0u, b, (a >> 31u) != 0u) - select(0u, a, (b >> 31u) != 0u);\n}\n");
+        }
+        if to == Wgsl {
+            o.push_str(&self.samplers());
         }
         let mut entry: Vec<String> = vec![];
         let group = s.face.group;
@@ -243,7 +252,8 @@ impl Writer<'_> {
 
     fn number(&mut self, bits: u32, constant: bool) -> String {
         let x = f32::from_bits(bits);
-        if x.is_finite() && !(self.hides_numbers && !constant) {
+        let is_lost = self.to == Wgsl && bits == 1 << 31;
+        if x.is_finite() && (constant || !self.hides_numbers && !is_lost) {
             let text = if x == 0.0 || (1e-4..1e9).contains(&x.abs()) { format!("{x:?}") } else { format!("{x:e}") };
             return match self.to {
                 Wgsl if text.contains(['.', 'e']) => format!("{text}f"),
@@ -254,7 +264,7 @@ impl Writer<'_> {
         }
         match self.to {
             Metal => format!("as_type<float>({bits}u)"),
-            Wgsl if constant => "0.0f".into(),
+            Wgsl if constant => unreachable!("a table of numbers holds {bits:x}"),
             Wgsl => {
                 self.needs_odd = true;
                 format!("bitcast<f32>(odd ^ {}u)", bits ^ 0x7f80_0000)
@@ -884,10 +894,22 @@ impl Writer<'_> {
             (Some("fetch"), Metal) => format!("{}.read(uint2({}, {}))", a[0], a[1], a[2]),
             (Some("size"), Wgsl) => format!("textureDimensions({})", a[0]),
             (Some("size"), Metal) => format!("uint2({0}.get_width(), {0}.get_height())", a[0]),
+            (Some("sample"), _) if s.f.as_iconst(args[3]).is_none() => return Err(Refusal { message: "chooses while it runs how a picture is read".into(), span: s.f.spans[i] }),
             (Some("sample"), Wgsl) => format!("textureSampleLevel({}, {}, vec2<f32>({}, {}), 0.0)", a[0], self.sampler(args[3]), a[1], a[2]),
             (Some("sample"), Metal) => format!("{}.sample({}, float2({}, {}))", a[0], self.sampler(args[3]), a[1], a[2]),
             _ => return Err(no_such(&op)),
         })
+    }
+    fn samplers(&self) -> String {
+        let f = self.s.f;
+        let mut out = String::new();
+        for (kind, place, name) in [(0, NEAR, "near"), (1, SMOOTH, "smooth")] {
+            let uses = |i: &InstId| matches!(self.s.called(&f.insts[*i].op), Some("sample")) && matches!(f.insts[*i].op, Inst::Call(_, args) if f.as_iconst(f.vals[args][3]).map(|k| k & 1) == Some(kind));
+            if f.blocks.iter().flat_map(|b| &b.insts).any(uses) {
+                _ = writeln!(out, "@group({}) @binding({place}) var {name}: sampler;", self.s.face.group);
+            }
+        }
+        out
     }
     fn sampler(&self, smooth: Value) -> &'static str {
         match (self.s.f.as_iconst(smooth), self.to) {

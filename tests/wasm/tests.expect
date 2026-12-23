@@ -1,3 +1,4 @@
+wasi examples/web/stars.dream: a graphics card
 wasi std/cells.dream: a program for WebAssembly has one thread: use tasks
 wasi std/changes.dream: it asks the system for something WebAssembly has no way to do
 wasi std/cores.dream: a program for WebAssembly has one thread: use tasks

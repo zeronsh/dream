@@ -12,8 +12,9 @@ use dream_thir::*;
 
 const WORTH_BUILDING_IN_PLACE: u64 = 128;
 
-pub fn on_target(op: Intrinsic, target: Target) -> Option<bool> {
+pub fn on_target(op: Intrinsic, target: Target, card: bool) -> Option<bool> {
     match op {
+        Intrinsic::OnCard => Some(card),
         Intrinsic::OnWindows => Some(target.os == Os::Windows),
         Intrinsic::OnX64 => Some(target.arch == Arch::X64 && !target.is_wasm()),
         Intrinsic::OnMacos => Some(target.os.is_apple()),

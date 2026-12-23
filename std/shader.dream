@@ -1,0 +1,642 @@
+@trusted
+
+use std.intrinsics.{
+    addr_of, card_call, card_made, int_to_ptr, mut_slice_from_raw, on_card, size_of, slice_from_raw,
+    slice_ptr
+}
+use std.macros.{Code, Item, MacroError, Param, Span, Tokens, Type}
+use std.mem.Plain
+use std.rt.panic
+pub use std.sync.Atomics
+use std.sync.{Cells, atomics_at}
+use std.vec.Vec
+
+pub const MOST_PLACES: usize = 8
+
+pub struct At { index: u32, count: u32 }
+
+pub struct Corner { vertex: u32, instance: u32 }
+
+pub struct Pixel { x: f32, y: f32, is_front: bool }
+
+@ordered
+pub struct Placed<T> { at: [f32; 4], seen: T }
+
+@sealed
+pub struct Picture { place: ptr<u8> }
+
+impl Picture {
+    @inline
+    pub fn sample(self, at: [f32; 2]) -> [f32; 4] {
+        card_call<(ptr<u8>, f32, f32, i32), [f32; 4]>("gpu.sample", (self.place, at[0], at[1], 1))
+    }
+    @inline
+    pub fn sample_nearest(self, at: [f32; 2]) -> [f32; 4] {
+        card_call<(ptr<u8>, f32, f32, i32), [f32; 4]>("gpu.sample", (self.place, at[0], at[1], 0))
+    }
+    @inline
+    pub fn texel(self, x: u32, y: u32) -> [f32; 4] {
+        let size = self.size()
+        if x >= size[0] || y >= size[1] { return [0.0; 4] }
+        card_call<(ptr<u8>, u32, u32), [f32; 4]>("gpu.fetch", (self.place, x, y))
+    }
+    @inline
+    pub fn size(self) -> [u32; 2] {
+        card_call<(ptr<u8>,), [u32; 2]>("gpu.size", (self.place,))
+    }
+}
+
+@inline
+pub fn slope_x(value: f32) -> f32 { card_call<(f32,), f32>("gpu.dfdx", (value,)) }
+
+@inline
+pub fn slope_y(value: f32) -> f32 { card_call<(f32,), f32>("gpu.dfdy", (value,)) }
+
+@sealed
+pub struct Room<T> { first: ptr<T> }
+
+@internal
+@inline
+pub fn whole<T>(room: Room<T>) -> view T from room { room.first.peek() }
+
+@internal
+@inline
+pub fn mine<T>(room: Room<T>, index: u32) -> mut T from room {
+    room.first.add(index as usize).place()
+}
+
+@internal
+@inline
+pub fn my_share<T>(room: Room<T>, index: u32, len: u32) -> mut [T] from room {
+    mut_slice_from_raw(room.first.add(index as usize * len as usize), len as usize)
+}
+
+@internal
+@inline
+pub fn all_of<T>(room: Room<T>, len: u32) -> [T] from room {
+    slice_from_raw(room.first, len as usize)
+}
+
+@internal
+@inline
+pub fn shared<T>(room: Room<T>, len: u32) -> Atomics<T> {
+    atomics_at(Cells { first: room.first, len: len as usize })
+}
+
+@internal
+@inline
+pub fn put<T>(room: Room<T>, move value: T) { room.first.store(move value) }
+
+@internal
+@inline
+pub fn picture_at(room: Room<u8>) -> Picture { Picture { place: room.first } }
+
+@internal
+@inline
+pub fn own_at(index: u32, count: u32) -> At { At { index, count } }
+
+@internal
+@inline
+pub fn own_corner(vertex: u32, instance: u32) -> Corner { Corner { vertex, instance } }
+
+@internal
+@inline
+pub fn own_pixel(x: f32, y: f32, is_front: bool) -> Pixel { Pixel { x, y, is_front } }
+
+pub trait Color {
+    @internal
+    fn paint(self, to: Room<[f32; 4]>) -> bool
+}
+
+@internal
+@inline
+pub fn painted<C: Color>(color: C, to: Room<[f32; 4]>) -> bool { color.paint(to) }
+
+impl Color for [f32; 4] {
+    @inline
+    fn paint(self, to: Room<[f32; 4]>) -> bool {
+        put(to, self)
+        true
+    }
+}
+
+impl Color for Option<[f32; 4]> {
+    @inline
+    fn paint(self, to: Room<[f32; 4]>) -> bool {
+        match self {
+            Some(color) => {
+                put(to, color)
+                true
+            }
+            None => {
+                put(to, [0.0; 4])
+                false
+            }
+        }
+    }
+}
+
+type OwnRoom<T> = Room<T>
+type OwnShader = Shader
+type OwnPlace = Place
+type OwnRun<G> = Run<G>
+type OwnPoints<S, G> = Points<S, G>
+type OwnColors<S, G> = Colors<S, G>
+
+@sealed
+pub struct Shader {
+    code: [u8]
+    facts: [u8]
+    troubles: str
+    group: u32
+}
+
+pub enum Holder {
+    Nothing
+    Program
+    Card
+}
+
+@sealed
+pub struct Place {
+    holder: Holder = Nothing
+    items: [u8] = []
+    first: usize = 0
+    bytes: usize = 0
+}
+
+@internal
+pub fn bytes_at<G>(given: ptr<G>) -> [u8] { slice_from_raw(given.cast<u8>(), size_of<G>()) }
+
+@internal
+pub fn word_at(address: usize) -> u32 { int_to_ptr<u32>(address).load() }
+
+@internal
+pub fn put_word(address: usize, word: u32) { int_to_ptr<u32>(address).store(word) }
+
+@internal
+pub fn trouble_of(troubles: str, number: u32) -> never {
+    let line = troubles.lines().nth(number as usize - 1) else { "a panic" }
+    panic("{line}, on the graphics card")
+}
+
+impl Shader {
+    @internal
+    pub fn words(self) -> [u32] {
+        slice_from_raw(slice_ptr(self.code).cast<u32>(), self.code.len / 4)
+    }
+    @internal
+    pub fn key(self) -> usize { slice_ptr(self.code).address() }
+}
+
+pub trait Held<T> {
+    @internal
+    fn read_on_card(self) -> Place
+    @internal
+    fn count_on_card(self) -> usize
+}
+
+pub trait Kept<T>: Held<T> {
+    @internal
+    fn changed_on_card(mut self) -> Place
+}
+
+pub trait Shown {
+    @internal
+    fn picture_on_card(self) -> Place
+}
+
+@internal
+pub fn held_by<T, H: Held<T>>(held: H) -> Place from held { held.read_on_card() }
+
+@internal
+pub fn count_in<T, H: Held<T>>(held: H) -> usize { held.count_on_card() }
+
+@internal
+pub fn changed_by<T, H: Kept<T>>(mut held: H) -> Place from held { held.changed_on_card() }
+
+@internal
+pub fn picture_in<H: Shown>(shown: H) -> Place from shown { shown.picture_on_card() }
+
+impl<T: Plain> Held<T> for [T] {
+    fn read_on_card(self) -> Place { Place { holder: Program, items: self.as_bytes() } }
+    fn count_on_card(self) -> usize { self.len }
+}
+
+impl<T: Plain, const N: usize> Held<T> for [T; N] {
+    fn read_on_card(self) -> Place { self[..].read_on_card() }
+    fn count_on_card(self) -> usize { N }
+}
+
+impl<T: Plain> Held<T> for Vec<T> {
+    fn read_on_card(self) -> Place { self[..].read_on_card() }
+    fn count_on_card(self) -> usize { self.len }
+}
+
+@sealed
+pub struct Run<G> {
+    shader: Shader
+    count: usize
+    places: [Place; 8]
+    given: G
+}
+
+@sealed
+pub struct Points<S, G> {
+    shader: Shader
+    places: [Place; 8]
+    given: G
+    seen: [S; 0] = []
+}
+
+@sealed
+pub struct Colors<S, G> {
+    shader: Shader
+    places: [Place; 8]
+    given: G
+    seen: [S; 0] = []
+}
+
+@internal
+@inline
+pub fn text_of(bytes: [u8]) -> str { str.from_utf8_prefix(bytes) }
+
+@internal
+pub fn length(count: usize) -> u32 {
+    if count > u32.MAX as usize { panic("{count} elements are more than a graphics card counts") }
+    count as u32
+}
+
+@internal
+pub fn enough(held: usize, count: usize) {
+    if held < count { panic("a buffer of {held} elements for {count} runs") }
+}
+
+@internal
+pub fn share_of(held: usize, count: usize) -> u32 {
+    if count == 0 { return 0 }
+    if held % count != 0 { panic("{held} elements cannot be shared by {count} runs") }
+    length(held / count)
+}
+
+@internal
+pub fn only_plain<T: Plain>(value: T) -> T { value }
+
+comptime fn wrong(msg: str, span: Span) -> MacroError { MacroError { msg, span } }
+
+comptime fn upper(name: str) -> String {
+    var out: String = ""
+    var next = true
+    for c in name.chars() {
+        if c == '_' {
+            next = true
+        } else {
+            if next { out.push(c.to_ascii_upper()) } else { out.push(c) }
+            next = false
+        }
+    }
+    out
+}
+
+struct Part {
+    room: Code
+    passed: Code
+    field: Code
+    value: Code
+    generic: Code
+    param: Code
+    place: Code
+    is_picture: bool
+    from: Code
+    has: Code
+}
+
+comptime fn is_slice(t: Type) -> bool {
+    if !t.text.starts_with("[") { return false }
+    var depth = 0
+    for c in t.text.chars() {
+        if c == '[' || c == '(' { depth += 1 }
+        if c == ']' || c == ')' { depth -= 1 }
+        if c == ';' && depth == 1 { return false }
+    }
+    true
+}
+
+comptime fn is_ours(t: Type, name: str) -> bool { t.name == name && t.module == "std.shader" }
+
+comptime fn part_of(p: Param, number: usize, is_kernel: bool) -> Part
+    fails MacroError
+{
+    let ty = p.ty.unwrap()
+    let name = Code.ident(p.name)
+    let nothing = Code.empty()
+    let len = Code.ident("n{number}")
+    let holds = Code.ident("H{number}")
+    if is_ours(ty, "Picture") {
+        if !(p.mode is Read) { fail wrong("a picture can only be read", p.span) }
+        let room = Code.ident("picture{number}")
+        return Part {
+            room: quote { $room: OwnRoom<u8>, },
+            passed: quote { picture_at($room) },
+            field: nothing,
+            value: nothing,
+            generic: quote { $holds: Shown },
+            param: quote { $name: $holds, },
+            place: quote { picture_in<$holds>($name) },
+            is_picture: true,
+            from: name,
+            has: nothing
+        }
+    }
+    let room = Code.ident("b{number}")
+    if p.mode is Move {
+        fail wrong("a function of the graphics card cannot take over `{p.name}`", p.span)
+    }
+    if is_ours(ty, "Atomics") || ty.name == "Atomics" && ty.module == "std.sync" {
+        if !(p.mode is Read) {
+            fail wrong(
+                "`Atomics` are changed through their methods: take them without `mut`",
+                p.span
+            )
+        }
+        if !is_kernel { fail wrong("only a `@shader.kernel` changes what lies in buffers", p.span) }
+        let of = ty.args[0]
+        return Part {
+            room: quote { $room: OwnRoom<$of>, },
+            passed: quote { shared($room, g.$len) },
+            field: quote { $len: u32, },
+            value: quote { $len: length(count_in<$of, $holds>($name)), },
+            generic: quote { $holds: Kept<$of> },
+            param: quote { mut $name: $holds, },
+            place: quote { changed_by<$of, $holds>(mut $name) },
+            is_picture: false,
+            from: name,
+            has: nothing
+        }
+    }
+    if p.mode is Mut && !is_kernel {
+        fail wrong("only a `@shader.kernel` changes what lies in buffers", p.span)
+    }
+    if is_slice(ty) {
+        let of = ty.args[0]
+        if p.mode is Mut {
+            return Part {
+                room: quote { $room: OwnRoom<$of>, },
+                passed: quote { mut my_share($room, index, g.$len) },
+                field: quote { $len: u32, },
+                value: quote { $len: share_of(count_in<$of, $holds>($name), count), },
+                generic: quote { $holds: Kept<$of> },
+                param: quote { mut $name: $holds, },
+                place: quote { changed_by<$of, $holds>(mut $name) },
+                is_picture: false,
+                from: name,
+                has: nothing
+            }
+        }
+        return Part {
+            room: quote { $room: OwnRoom<$of>, },
+            passed: quote { all_of($room, g.$len) },
+            field: quote { $len: u32, },
+            value: quote { $len: length(count_in<$of, $holds>($name)), },
+            generic: quote { $holds: Held<$of> },
+            param: quote { $name: $holds, },
+            place: quote { held_by<$of, $holds>($name) },
+            is_picture: false,
+            from: name,
+            has: nothing
+        }
+    }
+    if p.mode is Mut {
+        return Part {
+            room: quote { $room: OwnRoom<$ty>, },
+            passed: quote { mut mine($room, index) },
+            field: nothing,
+            value: nothing,
+            generic: quote { $holds: Kept<$ty> },
+            param: quote { mut $name: $holds, },
+            place: quote { changed_by<$ty, $holds>(mut $name) },
+            is_picture: false,
+            from: name,
+            has: quote { count_in<$ty, $holds>($name) }
+        }
+    }
+    Part {
+        room: nothing,
+        passed: quote { g.$len },
+        field: quote { $len: $ty, },
+        value: quote { $len: only_plain($name), },
+        generic: nothing,
+        param: quote { $name: $ty, },
+        place: nothing,
+        is_picture: false,
+        from: nothing,
+        has: nothing
+    }
+}
+
+comptime fn check_function(item: Item, what: str)
+    fails MacroError
+{
+    if !(item.kind is Fn) || item.is_method {
+        fail wrong("`@shader.{what}` stands above a function", item.span)
+    }
+    if item.generics.len > 0 {
+        fail wrong(
+            "a function of the graphics card is made for fixed types: it cannot be generic",
+            item.span
+        )
+    }
+    if item.services.len > 0 {
+        fail wrong(
+            "there is no `{item.services[0].text}` on a graphics card: a function that runs there needs nothing",
+            item.services[0].span
+        )
+    }
+    if item.errors.len > 0 {
+        fail wrong(
+            "nobody on a graphics card handles a failure: write what went wrong into a buffer",
+            item.errors[0].span
+        )
+    }
+}
+
+comptime fn places(parts: [Part]) -> Code {
+    var all: Vec<Code> = []
+    for p in parts { if !p.is_picture && !p.place.is_empty() { all.push(p.place) } }
+    for p in parts { if p.is_picture { all.push(p.place) } }
+    let used = all.len
+    for _ in used..8 { all.push(quote { OwnPlace {} }) }
+    quote { [$(all.join(", "))] }
+}
+
+comptime fn made(item: Item, glue: Code, stage: str, group: i64) -> Code {
+    quote {
+        OwnShader {
+            code: card_made($glue, $stage, $(Code.int(group)), "code"),
+            facts: card_made($glue, $stage, $(Code.int(group)), "facts"),
+            troubles: text_of(card_made($glue, $stage, $(Code.int(group)), "troubles")),
+            group: $(Code.int(group))
+        }
+    }
+}
+
+comptime fn joined(parts: [Part], of: fn(Part) -> Code) -> Code {
+    let all: Vec<Code> = parts.iter().map(|p| of(p)).filter(|c| !c.is_empty()).collect()
+    all.join(" ")
+}
+
+comptime fn generics(parts: [Part]) -> Code {
+    let all: Vec<Code> = parts.iter().map(|p| p.generic).filter(|c| !c.is_empty()).collect()
+    if all.len == 0 { return Code.empty() }
+    quote { <$(all.join(", "))> }
+}
+
+comptime fn borrowed(parts: [Part]) -> Code {
+    let all: Vec<Code> = parts.iter().map(|p| p.from).filter(|c| !c.is_empty()).collect()
+    if all.len == 0 { return Code.empty() }
+    quote { from ($(all.join(", "))) }
+}
+
+pub macro kernel(args: Tokens, item: Item) -> Item
+    fails MacroError
+{
+    check_function(item, "kernel")?
+    let how = "write `@shader.kernel(64)`: how many runs a graphics card starts together, 1 to 256"
+    let [size] = args else { fail wrong(how, item.span) }
+    let group = size.text.to_u64() else { fail wrong(how, size.span) }
+    if group == 0 || group > 256 { fail wrong(how, size.span) }
+    if item.result is Some(r) {
+        fail wrong("a kernel returns nothing: it changes what it takes as `mut`", r.span)
+    }
+    let name = upper(item.name)
+    let (thing, given) = (Code.ident(name), Code.ident("{name}Given"))
+    let glue = Code.ident("{item.name}_on_card")
+    var parts: Vec<Part> = []
+    var passed: Vec<Code> = []
+    for (i, p) in item.params.iter().enumerate() {
+        if is_ours(p.ty.unwrap(), "At") {
+            passed.push(quote { own_at(index, g.count) })
+            continue
+        }
+        let part = part_of(p, i, true)?
+        passed.push(part.passed)
+        parts.push(part)
+    }
+    let beside = quote {
+        @ordered
+        pub struct $given { count: u32, $(joined(parts, |p| p.field)) }
+        fn $glue(given: OwnRoom<$given>, $(joined(parts, |p| p.room)) index: u32) {
+            let g = whole(given)
+            if index >= g.count { return }
+            $(Code.ident(item.name))($(passed.join(", ")))
+        }
+        pub struct $thing {}
+        impl $thing {
+            pub fn code() -> OwnShader { $(made(item, glue, "kernel", group as i64)) }
+            pub fn with$(generics(parts))(count: usize, $(joined(parts, |p| p.param))) -> OwnRun<$given> $(borrowed(parts)) {
+                $for p in parts { $if !p.has.is_empty() { enough($(p.has), count) } }
+                OwnRun {
+                    shader: $thing.code(),
+                    count,
+                    places: $(places(parts)),
+                    given: $given { count: length(count), $(joined(parts, |p| p.value)) }
+                }
+            }
+        }
+    }
+    item.beside(beside)
+}
+
+pub macro vertex(args: Tokens, item: Item) -> Item
+    fails MacroError
+{
+    check_function(item, "vertex")?
+    let how = "a vertex returns where it is and what it passes on: `-> shader.Placed<Seen>`"
+    let Some(result) = item.result else { fail wrong(how, item.span) }
+    if !is_ours(result, "Placed") || result.args.len != 1 { fail wrong(how, result.span) }
+    let seen = result.args[0]
+    let name = upper(item.name)
+    let (thing, given) = (Code.ident(name), Code.ident("{name}Given"))
+    let glue = Code.ident("{item.name}_on_card")
+    var parts: Vec<Part> = []
+    var passed: Vec<Code> = []
+    for (i, p) in item.params.iter().enumerate() {
+        if is_ours(p.ty.unwrap(), "Corner") {
+            passed.push(quote { own_corner(vertex, instance) })
+            continue
+        }
+        let part = part_of(p, i, false)?
+        passed.push(part.passed)
+        parts.push(part)
+    }
+    let beside = quote {
+        @ordered
+        pub struct $given { $(joined(parts, |p| p.field)) }
+        fn $glue(given: OwnRoom<$given>, $(joined(parts, |p| p.room)) to: OwnRoom<$result>, vertex: u32, instance: u32) {
+            let g = whole(given)
+            put(to, $(Code.ident(item.name))($(passed.join(", "))))
+        }
+        pub struct $thing {}
+        impl $thing {
+            pub fn code() -> OwnShader { $(made(item, glue, "vertex", 1)) }
+            pub fn with$(generics(parts))($(joined(parts, |p| p.param))) -> OwnPoints<$seen, $given> $(borrowed(parts)) {
+                OwnPoints {
+                    shader: $thing.code(),
+                    places: $(places(parts)),
+                    given: $given { $(joined(parts, |p| p.value)) }
+                }
+            }
+        }
+    }
+    item.beside(beside)
+}
+
+pub macro fragment(args: Tokens, item: Item) -> Item
+    fails MacroError
+{
+    check_function(item, "fragment")?
+    let how =
+        "a fragment returns its color, `-> [f32; 4]`, or `-> [f32; 4]?` where `None` leaves the pixel as it is"
+    if item.result is None { fail wrong(how, item.span) }
+    let first = "the first parameter of a fragment is what its vertex passed on"
+    if item.params.len == 0 { fail wrong(first, item.span) }
+    let seen = item.params[0].ty.unwrap()
+    if !(item.params[0].mode is Read) || seen.module == "std.shader" {
+        fail wrong(first, item.params[0].span)
+    }
+    let name = upper(item.name)
+    let (thing, given) = (Code.ident(name), Code.ident("{name}Given"))
+    let glue = Code.ident("{item.name}_on_card")
+    var parts: Vec<Part> = []
+    var passed: Vec<Code> = [quote { whole(seen) }]
+    for (i, p) in item.params.iter().enumerate() {
+        if i == 0 { continue }
+        if is_ours(p.ty.unwrap(), "Pixel") {
+            passed.push(quote { own_pixel(x, y, front) })
+            continue
+        }
+        let part = part_of(p, i, false)?
+        passed.push(part.passed)
+        parts.push(part)
+    }
+    let beside = quote {
+        @ordered
+        pub struct $given { $(joined(parts, |p| p.field)) }
+        fn $glue(given: OwnRoom<$given>, $(joined(parts, |p| p.room)) seen: OwnRoom<$seen>, to: OwnRoom<[f32; 4]>, x: f32, y: f32, front: bool) -> bool {
+            let g = whole(given)
+            painted($(Code.ident(item.name))($(passed.join(", "))), to)
+        }
+        pub struct $thing {}
+        impl $thing {
+            pub fn code() -> OwnShader { $(made(item, glue, "fragment", 1)) }
+            pub fn with$(generics(parts))($(joined(parts, |p| p.param))) -> OwnColors<$seen, $given> $(borrowed(parts)) {
+                OwnColors {
+                    shader: $thing.code(),
+                    places: $(places(parts)),
+                    given: $given { $(joined(parts, |p| p.value)) }
+                }
+            }
+        }
+    }
+    item.beside(beside)
+}

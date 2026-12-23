@@ -3,6 +3,7 @@ mod asm;
 mod boxed;
 mod c;
 mod call;
+mod card;
 mod choose;
 mod claims;
 mod compare;
@@ -94,7 +95,7 @@ pub fn lower_and_keep(p: &Program, bodies: &dyn Bodies, sources: &SourceMap, opt
     if cx.opts.target.is_bare() {
         module.image = consts::image_shape(&cx);
     }
-    let kept = (diags.is_empty() && !cx.opts.target.os.is_ios() && !cx.opts.target.is_bare()).then(|| Kept::new(cx, numbering));
+    let kept = (diags.is_empty() && !cx.opts.target.os.is_ios() && !cx.opts.target.is_bare() && cx.cards.lock().unwrap().is_empty()).then(|| Kept::new(cx, numbering));
     (module, kept, diags)
 }
 
@@ -175,7 +176,7 @@ pub fn check_and_keep(p: &Program, sources: &SourceMap, target: Target) -> (Vec<
     forbidden::check(&cx, &bodies, sources);
     let units = bodies.into_iter().map(|(f, c)| (f, c.reads)).collect();
     let diags = found(&cx);
-    let kept = (diags.is_empty() && !target.os.is_ios()).then(|| Checked::new(cx, units));
+    let kept = (diags.is_empty() && !target.os.is_ios() && cx.cards.lock().unwrap().is_empty()).then(|| Checked::new(cx, units));
     (diags, kept)
 }
 

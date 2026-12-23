@@ -68,6 +68,21 @@ fn the_gpu_counts_paints_and_names_mistakes() {
 }
 
 #[test]
+fn functions_of_dream_run_on_the_card_as_on_the_processor() {
+    says("shaders", "[100, 50, 33, 25, 20]");
+}
+
+#[test]
+fn a_panic_on_the_card_ends_the_program() {
+    let Some(_held) = chrome() else { return };
+    let dir = scratch("shader_trouble");
+    let site = Site::start(&dir, &repository().join("tests/web/shader_trouble.dream"));
+    node("shader_trouble.mjs", &[Path::new(&site.address)]);
+    drop(site);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn a_page_shows_why_its_program_ended() {
     let Some(_held) = chrome() else { return };
     let dir = scratch("problem");

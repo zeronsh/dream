@@ -10,6 +10,7 @@ dream-thir.workspace = true
 dream-ir.workspace = true
 dream-obj.workspace = true
 dream-interp.workspace = true
+dream-gpu.workspace = true
 dream-sema = { path = "../sema" }
 dream-borrow.workspace = true
 

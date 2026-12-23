@@ -112,9 +112,11 @@ outside std.gpu: gpu_drawing@dream
 outside std.gpu: gpu_end@dream
 outside std.gpu: gpu_indices@dream
 outside std.gpu: gpu_open@dream
+outside std.gpu: gpu_paint@dream
 outside std.gpu: gpu_pipeline@dream
 outside std.gpu: gpu_problem@dream
 outside std.gpu: gpu_read@dream
+outside std.gpu: gpu_run@dream
 outside std.gpu: gpu_sampler@dream
 outside std.gpu: gpu_take@dream
 outside std.gpu: gpu_texture@dream
@@ -130,6 +132,7 @@ outside std.landing: std.c.Callback<T>.lend
 outside std.metal: MTLCreateSystemDefaultDevice@Metal.framework
 outside std.metal: calloc@c
 outside std.metal: free@c
+outside std.metal: malloc@c
 outside std.metal: objc_msgSend@objc
 outside std.metal: std.objc.Own<T>.of
 outside std.objc: _Block_release@c
@@ -2539,28 +2542,13 @@ std.mem.Loose<T>.get: ready(loose_cast(addr_of(self)), 1)
 std.mem.Loose<T>.of: ready(loose_cast(addr_of(value)), 1)
 std.mem.Loose<T>.set: inside(loose_cast(addr_of(self)), 1)
 std.memory.Keeps<T>.at: aligned(address)
-std.metal.Commands.put: aligned(ptr_to_int(ptr_add(ptr_peek(room).contents(), at)))
-std.metal.Commands.put: apart(ptr_cast(ptr_add(ptr_peek(room).contents(), at)), slice_ptr(items), items.len)
-std.metal.Commands.put: inside(ptr_cast(ptr_add(ptr_peek(room).contents(), at)), items.len)
-std.metal.Commands.put: ready(room, 1)
-std.metal.Commands.put: ready(room, 1)
-std.metal.Commands.put: ready(slot(self.gpu.ring, self.slot), 1)
-std.metal.Commands.put: within(ptr_peek(room).contents(), at)
-std.metal.Commands.room: alone(s, 1)
-std.metal.Commands.room: ready(s, 1)
-std.metal.Commands.room: ready(s, 1)
-std.metal.Commands.room: ready(s, 1)
-std.metal.Gpu.begin: aligned(self.ring)
-std.metal.Gpu.begin: alone(ring, 1)
-std.metal.Gpu.begin: alone(s, 1)
-std.metal.Gpu.begin: ready(ring, 1)
-std.metal.Gpu.begin: ready(s, 1)
-std.metal.Gpu.begin: ready(s, 1)
+std.metal.Commands.put: apart(ptr_add(room.contents(), at), slice_ptr(items), items.len)
+std.metal.Commands.put: inside(ptr_add(room.contents(), at), items.len)
+std.metal.Commands.put: within(room.contents(), at)
 std.metal.Gpu.buffer: aligned(ptr_to_int(own.get().contents()))
 std.metal.Gpu.buffer: apart(ptr_cast(own.get().contents()), slice_ptr(items), items.len)
 std.metal.Gpu.buffer: inside(ptr_cast(own.get().contents()), items.len)
 std.metal.Gpu.close: aligned(ring)
-std.metal.Gpu.close: ready(slot(ring, i), 1)
 std.metal.Gpu.layer: aligned(ptr_to_int(surface(window)))
 std.metal.Gpu.layer: ready(ptr_cast(surface(window)), 1)
 std.metal.Gpu.open: inside(ring, 1)
@@ -2569,15 +2557,16 @@ std.metal.Gpu.read: ready(ptr_cast(buffer.own.get().contents()), buffer.len)
 std.metal.Gpu.write: aligned(ptr_to_int(buffer.own.get().contents()))
 std.metal.Gpu.write: apart(ptr_cast(buffer.own.get().contents()), slice_ptr(items), items.len)
 std.metal.Gpu.write: inside(ptr_cast(buffer.own.get().contents()), items.len)
-std.metal.finish: alone(s, 1)
-std.metal.finish: ready(s, 1)
-std.metal.finish: ready(s, 1)
-std.metal.finish: ready(sent, 1)
-std.metal.finish: ready(sent, 1)
-std.metal.slot: aligned(ring)
-std.metal.slot: within(int_to_ptr(ring), 1)
-std.metal.was_sent: alone(slot(gpu.ring, at), 1)
-std.metal.was_sent: ready(slot(gpu.ring, at), 1)
+std.metal.change: aligned(ring)
+std.metal.change: alone(int_to_ptr(ring), 1)
+std.metal.change: ready(int_to_ptr(ring), 1)
+std.metal.drop_object: aligned(at)
+std.metal.look: aligned(ring)
+std.metal.look: ready(int_to_ptr(ring), 1)
+std.metal.made_at: ready(at, 1)
+std.metal.object: aligned(at)
+std.metal.object: ready(int_to_ptr(at), 1)
+std.metal.remember: inside(at, 1)
 std.net.look_up_on_windows: aligned(address)
 std.net.look_up_on_windows: apart(ptr_cast(addr_of(words)), int_to_ptr(address), size)
 std.net.look_up_on_windows: ready(at, 1)
@@ -3598,6 +3587,23 @@ std.seal.Counted.encipher: inside(ptr_add(p, at + i * BLOCK), N)
 std.seal.Counted.encipher: within(p, at + i * BLOCK)
 std.seal.read_block: ready(ptr_add(p, at), N)
 std.seal.read_block: within(p, at)
+std.shader.Shader.words: aligned(ptr_to_int(slice_ptr(self.code)))
+std.shader.all_of: ready(room.first, len as usize)
+std.shader.bytes_at: ready(ptr_cast(given), size_of())
+std.shader.mine: alone(ptr_add(room.first, index as usize), 1)
+std.shader.mine: ready(ptr_add(room.first, index as usize), 1)
+std.shader.mine: within(room.first, index as usize)
+std.shader.my_share: alone(ptr_add(room.first, index as usize * len as usize), len as usize)
+std.shader.my_share: ready(ptr_add(room.first, index as usize * len as usize), len as usize)
+std.shader.my_share: within(room.first, index as usize * len as usize)
+std.shader.put: inside(room.first, 1)
+std.shader.put_word: aligned(address)
+std.shader.put_word: inside(int_to_ptr(address), 1)
+std.shader.shared: inside(Cells { first: room.first, len: len as usize }.first, Cells { first: room.first, len: len as usize }.len)
+std.shader.shared: ready(Cells { first: room.first, len: len as usize }.first, Cells { first: room.first, len: len as usize }.len)
+std.shader.whole: ready(room.first, 1)
+std.shader.word_at: aligned(address)
+std.shader.word_at: ready(int_to_ptr(address), 1)
 std.shared.Shared: several threads may use it at once
 std.shared.Shared<T>.attach: aligned(at)
 std.shared.Shared<T>.attach: owned(int_to_ptr(at), whole)
@@ -4366,9 +4372,6 @@ std.vec.Vec<T>.swap_remove: ready(ptr_add(self.ptr, self.len), 1)
 std.vec.vec_with_len: Vec keeps `ready(ptr, len)` when built
 std.vec.vec_zeroed: Vec keeps `ready(ptr, len)` when built
 std.vec.vec_zeroed: Vec keeps `ready(ptr, len)` when returned
-std.vulkan.Commands.put: aligned(ptr_to_int(at))
-std.vulkan.Commands.put: apart(ptr_cast(at), slice_ptr(items), items.len)
-std.vulkan.Commands.put: inside(ptr_cast(at), items.len)
 std.vulkan.Commands.show: apart(int_to_ptr(shared.at + bytes * face), int_to_ptr(seen), bytes)
 std.vulkan.Commands.show: inside(int_to_ptr(shared.at + bytes * face), bytes)
 std.vulkan.Commands.show: ready(int_to_ptr(seen), bytes)
@@ -4389,6 +4392,8 @@ std.vulkan.change: ready(int_to_ptr(core), 1)
 std.vulkan.look: aligned(core)
 std.vulkan.look: ready(int_to_ptr(core), 1)
 std.vulkan.make_chunk: aligned(ptr_to_int(addr_of(at)))
+std.vulkan.put_bytes: apart(at, slice_ptr(items), items.len)
+std.vulkan.put_bytes: inside(at, items.len)
 std.vulkan.put_uploads: Vec keeps `inside(ptr, cap) && len <= cap` when passed
 std.vulkan.put_uploads: Vec keeps `inside(ptr, cap) && len <= cap` when passed
 std.vulkan.put_uploads: Vec keeps `owned(ptr, cap)` when passed

@@ -79,7 +79,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     return Place::Val(Vals::of(&[p]));
                 }
                 if l.ssa {
-                    return Place::Val(l.comps.iter().map(|c| self.b.load(c.ty, p, c.off as i32, Mem::align(1).with(self.apart))).collect());
+                    return Place::Val(l.comps.iter().map(|c| self.b.load(c.ty, p, c.off as i32, self.loosely(c.ty).with(self.apart))).collect());
                 }
                 let d = dst.unwrap_or_else(|| self.temp(l));
                 self.copy_as(d, Addr::ptr(p), l, 1, false);
@@ -143,7 +143,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     let typed = self.body().exprs[args[0]].ty.has(flags::PARAM);
                     for (c, v) in vl.comps.iter().zip(parts.iter()) {
                         let plain = if typed && c.holds == Holds::Plain { Mem::PLAIN } else { 0 };
-                        self.b.store(*v, p, c.off as i32, Mem::align(1).with(self.apart | plain));
+                        self.b.store(*v, p, c.off as i32, self.loosely(c.ty).with(self.apart | plain));
                     }
                 } else if let Place::Mem(from) = v {
                     self.copy_as(Addr::ptr(p), from, vl, 1, false);
@@ -210,6 +210,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             I::HostCall => return self.call_host(args, l),
             I::Privileged => return self.privileged(args, l),
             I::InterruptAddr => return self.entry_of_interrupt(args, l),
+            I::CardCall => return self.call_card(args, l),
+            I::CardMade => return self.made_for_card(args, l),
             I::MemoryGrow | I::MemorySize => return self.ask_engine(op, args, l),
             I::WindowsCall | I::WindowsCallAt => return self.call_windows(op, args, l),
             I::BlackBox if !l.ssa || l.n() != 1 => {
@@ -561,7 +563,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let is = self.cx.target_of(self.frames[self.fr].def).form != Form::Static;
                 self.b.iconst(Type::B1, is as i64)
             }
-            I::OnMacos | I::OnIos | I::OnArm | I::OnX64 | I::OnWindows | I::OnWasm | I::OnWeb | I::OnCores | I::OnBare => {
+            I::OnMacos | I::OnIos | I::OnArm | I::OnX64 | I::OnWindows | I::OnWasm | I::OnWeb | I::OnCores | I::OnBare | I::OnCard => {
                 let target = self.cx.target_of(self.frames[self.fr].def);
                 let is = match op {
                     I::OnMacos => target.os.is_apple(),
@@ -572,6 +574,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     I::OnCores => target.moves_tasks,
                     I::OnX64 => target.arch == Arch::X64 && !target.is_wasm(),
                     I::OnBare => target.is_bare(),
+                    I::OnCard => self.cx.opts.card,
                     _ => target.arch == Arch::A64,
                 };
                 self.b.iconst(Type::B1, is as i64)
@@ -693,7 +696,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.unsupported("a compile-time operation in running code");
                 return self.dead_place(l);
             }
-            I::Zeroed | I::Blank | I::OrderNumber | I::RefPlace | I::RefLoad | I::PtrLoad | I::PtrPeek | I::PtrStore | I::AddrOf | I::SpentBuffer | I::Dispose | I::FnAddr | I::StackNeed | I::CrossesCores | I::WaitsElsewhere | I::Machine | I::MachinePure | I::Privileged | I::InterruptAddr | I::CCall | I::WindowsCall | I::WindowsCallAt | I::HostCall | I::MemoryGrow | I::MemorySize | I::Foreign | I::ForeignWaits | I::ForeignVariadic | I::ForeignPointer | I::ForeignPlace | I::OwnPlace | I::OwnPlaceOfThread | I::OwnPlacesOfThreads | I::ForeignEntry | I::ForeignClosure => unreachable!(),
+            I::Zeroed | I::Blank | I::OrderNumber | I::RefPlace | I::RefLoad | I::PtrLoad | I::PtrPeek | I::PtrStore | I::AddrOf | I::SpentBuffer | I::Dispose | I::FnAddr | I::StackNeed | I::CrossesCores | I::WaitsElsewhere | I::Machine | I::MachinePure | I::Privileged | I::InterruptAddr | I::CCall | I::WindowsCall | I::WindowsCallAt | I::HostCall | I::CardCall | I::CardMade | I::MemoryGrow | I::MemorySize | I::Foreign | I::ForeignWaits | I::ForeignVariadic | I::ForeignPointer | I::ForeignPlace | I::OwnPlace | I::OwnPlaceOfThread | I::OwnPlacesOfThreads | I::ForeignEntry | I::ForeignClosure => unreachable!(),
         };
         one(r)
     }
@@ -947,6 +950,68 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return Place::Val(Vals::of(&[]));
         }
         self.call_import(name, &given, l)
+    }
+    fn loosely(&self, ty: Type) -> Mem {
+        if self.cx.opts.card { Mem::natural(ty) } else { Mem::align(1) }
+    }
+    fn words_of(&self, e: ExprId) -> Vec<ExprId> {
+        match self.kind(e) {
+            ExprKind::Tuple(words) => self.body().expr_lists[words].to_vec(),
+            _ => vec![e],
+        }
+    }
+    fn call_card(&mut self, args: &[ExprId], l: Lay) -> Place {
+        if !self.cx.opts.card {
+            self.b.trap(TrapCode::Unreachable);
+            return self.dead_place(l);
+        }
+        let ExprKind::Str(name) = self.kind(args[0]) else {
+            self.unsupported("a function of the graphics card whose name is not written out");
+            return self.dead_place(l);
+        };
+        let words = self.words_of(args[1]);
+        let given: Vec<Value> = words.iter().flat_map(|w| self.value(*w).to_vec()).collect();
+        if self.b.dead() {
+            return self.dead_place(l);
+        }
+        let mut parts = vec![];
+        if crate::card::leaves(l, 0, &mut parts).is_err() {
+            self.unsupported("a function of the graphics card that returns something else than numbers");
+            return self.dead_place(l);
+        }
+        let rets: Vec<Type> = parts.iter().map(|p| p.ty).collect();
+        let f = self.cx.card_call(name, given.iter().map(|v| self.b.f.ty(*v)).collect(), &rets);
+        let made = self.b.call(dream_ir::Callee::Func(f), &given, &rets);
+        if l.ssa {
+            return Place::Val(Vals::of(&made));
+        }
+        let to = self.temp(l);
+        for (p, v) in parts.iter().zip(made.to_vec()) {
+            self.store_as(to.add(p.at), v, Holds::Plain);
+        }
+        Place::Mem(to)
+    }
+    fn made_for_card(&mut self, args: &[ExprId], l: Lay) -> Place {
+        let (ExprKind::FnItem(def, []), ExprKind::Str(stage), ExprKind::Int(group), ExprKind::Str(what)) = (self.kind(args[0]), self.kind(args[1]), self.kind(args[2]), self.kind(args[3])) else {
+            self.unsupported("a function for the graphics card that is not written out");
+            return self.dead_place(l);
+        };
+        let span = self.cx.sources.called(self.body().exprs[args[0]].span);
+        let Some(card) = self.cx.card(def, stage.as_str(), group as u32, span) else {
+            self.b.trap(TrapCode::Unreachable);
+            return self.dead_place(l);
+        };
+        Place::Val(match what.as_str() {
+            "code" => self.aligned_bytes_value(&card.code),
+            "facts" => self.bytes_value(&card.facts),
+            _ => self.bytes_value(card.troubles.as_bytes()),
+        })
+    }
+    fn aligned_bytes_value(&mut self, b: &[u8]) -> Vals {
+        let g = self.cx.global(dream_ir::Global { data: b.to_vec(), align_log2: 2, ..dream_ir::Global::default() });
+        let ptr = self.b.ins(Inst::GlobalAddr(g, 0));
+        let n = self.b.size(b.len() as i64);
+        self.pair(ptr, n)
     }
     fn ask_engine(&mut self, op: Intrinsic, args: &[ExprId], l: Lay) -> Place {
         if self.cx.opts.target.arch != Arch::Wasm32 {

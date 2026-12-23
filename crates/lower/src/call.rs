@@ -192,6 +192,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let ids: Vec<ExprId> = args.iter().map(|a| a.value).collect();
             return self.intrinsic(op, targs, &ids, l, dst);
         }
+        if self.cx.opts.card && def == self.cx.lang.rt_panic {
+            let text = self.cx.sources.text(self.body().exprs[args[0].value].span).trim_matches('"').to_string();
+            self.cx.said_on_card.lock().unwrap().insert(self.b.span, text);
+            self.b.trap(TrapCode::Panic);
+            return self.dead_place(l);
+        }
         if !jumps
             && def == self.cx.lang.fmt_write
             && let ExprKind::Interp { parts, .. } = self.kind(args[1].value)

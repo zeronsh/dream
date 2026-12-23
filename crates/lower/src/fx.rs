@@ -487,7 +487,7 @@ where
     pub fn store(&mut self, a: Addr, v: Value) {
         self.store_as(a, v, Holds::Anything);
     }
-    fn store_as(&mut self, a: Addr, v: Value, holds: Holds) {
+    pub fn store_as(&mut self, a: Addr, v: Value, holds: Holds) {
         if self.b.dead() {
             return;
         }

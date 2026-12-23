@@ -1,0 +1,114 @@
+use std.c.Foreign
+use std.shader
+use std.shader.At
+use std.vulkan.Gpu
+
+const NAMES: [str; 30] = [
+    "exp", "exp2", "sin", "cos", "tan", "atan", "sinh", "cosh", "tanh", "asinh", "ln", "log2",
+    "asin", "acos", "atanh", "acosh", "log10", "exp10", "cbrt", "exp_m1", "ln_1p", "round", "floor",
+    "ceil", "trunc", "sqrt", "abs", "pow", "atan2", "hypot"
+]
+
+@shader.kernel(64)
+fn all_of_math(at: At, mut out: [f32], from: [f32]) {
+    let x = from[at.index as usize]
+    let y = from[(at.index as usize * 7 + 3) % from.len]
+    out[0] = x.exp()
+    out[1] = x.exp2()
+    out[2] = x.sin()
+    out[3] = x.cos()
+    out[4] = x.tan()
+    out[5] = x.atan()
+    out[6] = x.sinh()
+    out[7] = x.cosh()
+    out[8] = x.tanh()
+    out[9] = x.asinh()
+    out[10] = x.ln()
+    out[11] = x.log2()
+    out[12] = x.asin()
+    out[13] = x.acos()
+    out[14] = x.atanh()
+    out[15] = x.acosh()
+    out[16] = x.log10()
+    out[17] = x.exp10()
+    out[18] = x.cbrt()
+    out[19] = x.exp_m1()
+    out[20] = x.ln_1p()
+    out[21] = x.round()
+    out[22] = x.floor()
+    out[23] = x.ceil()
+    out[24] = x.trunc()
+    out[25] = x.sqrt()
+    out[26] = x.abs()
+    out[27] = x.pow(y)
+    out[28] = x.atan2(y)
+    out[29] = x.hypot(y)
+}
+
+@shader.kernel(1)
+fn of_two(at: At, mut out: [f32], from: [f32]) {
+    let x = from[at.index as usize % from.len]
+    let y = from[at.index as usize / from.len % from.len]
+    out[0] = x.pow(y)
+    out[1] = x.atan2(y)
+    out[2] = x.hypot(y)
+}
+
+fn is_close(a: f32, b: f32) -> bool {
+    if a == b || a.is_nan() && b.is_nan() { return true }
+    if b.abs() < 1e-30 { return a.abs() < 1e-30 }
+    if b.abs() > 1e37 { return a.abs() > 1e37 && (a > 0.0) == (b > 0.0) }
+    (a - b).abs() <= b.abs() * 0.0005 || (a - b).abs() <= 0.0005
+}
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else {
+        Out.println("skipped: this machine has no GPU")
+        return
+    }
+    defer gpu.close()
+    var from: Vec<f32> = [
+        0.0, -0.0, 1.0, -1.0, 0.5, -0.5, 2.0, -2.0, 3.0, -3.0, 1e-6, -1e-6, 100.0, 8.0,
+        50.0, f32.INFINITY, -f32.INFINITY, f32.NAN
+    ]
+    for i in 0..200 { from.push((i - 100) as f32 * 0.037) }
+    let wide = NAMES.len
+    var wanted: Vec<f32> = [0.0; from.len * wide]
+    var out = gpu.buffer(wanted)
+    defer out.close()
+    var work = gpu.begin().compute()
+    work.run(AllOfMath.with(from.len, mut out, from))
+    work.end().send()
+    var got = wanted.clone()
+    gpu.read(out, mut got)
+    for i in 0..from.len {
+        let at = At { index: i as u32, count: from.len as u32 }
+        all_of_math(at, mut wanted[i * wide..i * wide + wide], from)
+    }
+    for i in 0..got.len {
+        if !is_close(got[i], wanted[i]) {
+            Out.println("{NAMES[i % wide]} of {from[i / wide]}: {got[i]} instead of {wanted[i]}")
+        }
+    }
+    Out.println("{got.len} compared")
+    let edges: [f32; 9] = [0.0, -0.0, 1.0, -1.0, 2.5, -2.5, f32.INFINITY, -f32.INFINITY, f32.NAN]
+    var known = [0.0f32; 243]
+    var two = gpu.buffer(known)
+    defer two.close()
+    var next = gpu.begin().compute()
+    next.run(OfTwo.with(81, mut two, edges))
+    next.end().send()
+    var seen = known
+    gpu.read(two, mut seen)
+    for i in 0..81 {
+        of_two(At { index: i as u32, count: 81 }, mut known[i * 3..i * 3 + 3], edges)
+        for k in 0..3 {
+            let (a, b) = (seen[i * 3 + k], known[i * 3 + k])
+            if !is_close(a, b) || a == 0.0 && a.to_bits() != b.to_bits() {
+                Out.println("{NAMES[27 + k]} of {edges[i % 9]} and {edges[i / 9]}: {a} instead of {b}")
+            }
+        }
+    }
+}

@@ -32,6 +32,28 @@ pub const MAIN: Pass = Pass { name: "loops", run: |b| with_loops(b, |b, k| {
         let cpu = b.cpu();
         main(&mut b.f, k, b.cx.m, cpu)
     }) };
+pub const WRITE_OUT: Pass = Pass { name: "write-out-loops", run: |b| with_loops(b, |b, k| write_out(&mut b.f, k, b.cx.m)) };
+
+fn write_out(f: &mut Function, k: &mut Known, m: &Module) -> bool {
+    let mut c = early(f, k, m);
+    for _ in 0..CHECKS_IN_A_ROW {
+        if !bounds::hoist(f, k) {
+            break;
+        }
+        c = true;
+        licm::run(f, k, m);
+        canon::simplify(f, k);
+    }
+    for _ in 0..LEVELS_UNROLLED {
+        if !unroll::full(f, k, &FxHashSet::default()) {
+            break;
+        }
+        c = true;
+        canon::run(f, k);
+        licm::run(f, k, m);
+    }
+    c
+}
 
 fn with_loops(b: &mut Body, run: impl Fn(&mut Body, &mut Known) -> bool) -> Change {
     let loops = b.loops();

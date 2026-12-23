@@ -24,6 +24,9 @@ fn lacking(said: &str) -> Option<String> {
     if said.contains("this is assembly of") {
         return Some("instructions of another processor".into());
     }
+    if said.contains("error[E0911]") {
+        return Some("a graphics card".into());
+    }
     (!all.is_empty() && said.lines().all(|l| !l.starts_with("error[") || l.starts_with("error[E0261]"))).then(|| all.join(", "))
 }
 
@@ -57,6 +60,9 @@ fn tests_run(path: &Path, (system, mode): (&str, &str)) -> Result<Option<String>
     let _ = std::fs::remove_file(&output);
     if ran.exit != 0 && ran.stderr.contains("tasks cannot move between the cores of wasm32") {
         return Ok(Some("tasks that move between cores".into()));
+    }
+    if ran.exit != 0 && ran.stderr.contains("error[E0911]") {
+        return Ok(Some("a graphics card".into()));
     }
     if ran.exit != 0 {
         return Err(format!("{relative} on {system} {mode}: exit status {}\n{}{}", ran.exit, ran.stdout, ran.stderr));

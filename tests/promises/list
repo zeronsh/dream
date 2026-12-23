@@ -57,7 +57,6 @@ address std.logbook.Buffer.at by std/logbook.dream
 address std.logbook.Buffer.len by std/logbook.dream
 address std.logbook.Logbook.segments by std/logbook.dream
 address std.mail.Waiter.line by std/mail.dream
-address std.metal.Gpu.ring by tests/fail/on_aarch64-macos/pictures_made_by_hand.dream
 address std.objc.First.begins by std/objc.dream
 address std.orders.Engine.bottom by std/orders.dream
 address std.orders.Engine.exchange by std/orders.dream
@@ -461,6 +460,13 @@ sealed std.screen.FakeScreen by std/screen.dream
 sealed std.screen.FakeScreenHandler by std/screen.dream
 sealed std.screen.SystemScreen by std/screen.dream
 sealed std.screen.Window by tests/foreign/macos/windows.dream
+sealed std.shader.Colors by tests/fail/places_on_a_graphics_card_made_by_hand.dream
+sealed std.shader.Picture by tests/fail/places_on_a_graphics_card_made_by_hand.dream
+sealed std.shader.Place by tests/fail/places_on_a_graphics_card_made_by_hand.dream
+sealed std.shader.Points by tests/fail/places_on_a_graphics_card_made_by_hand.dream
+sealed std.shader.Room by tests/fail/places_on_a_graphics_card_made_by_hand.dream
+sealed std.shader.Run by tests/fail/places_on_a_graphics_card_made_by_hand.dream
+sealed std.shader.Shader by tests/fail/places_on_a_graphics_card_made_by_hand.dream
 sealed std.shared.Shared by std/shared.dream
 sealed std.signal.Watched by std/signal.dream
 sealed std.sim.World by tests/std/sim.dream

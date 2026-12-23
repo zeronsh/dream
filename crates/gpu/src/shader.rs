@@ -158,11 +158,15 @@ impl<'a> Shader<'a> {
         }
         votes.sort_by_key(|v| v.0);
         let shared = |h: Home| self.is_shared(h);
-        self.homes = votes.into_iter().map(|(h, floats, words)| (h, if floats > 0 && words == 0 && !shared(h) && h != Home::Given { Type::F32 } else { Type::I32 })).collect();
+        self.homes = votes.into_iter().map(|(h, floats, words)| (h, if floats > 0 && words == 0 && !shared(h) && h != Home::Given && self.is_plain(h) { Type::F32 } else { Type::I32 })).collect();
         Ok(())
     }
     pub fn is_shared(&self, h: Home) -> bool {
         matches!(h, Home::Buffer(place) if self.face.inputs.contains(&Input::Buffer { place, access: Access::Shares }))
+    }
+    fn is_plain(&self, h: Home) -> bool {
+        let Home::Global(g) = h else { return true };
+        self.table(g).iter().all(|w| f32::from_bits(*w).is_finite() && *w != 1 << 31)
     }
     pub fn kind(&self, h: Home) -> Type {
         self.homes.iter().find(|x| x.0 == h).map_or(Type::I32, |x| x.1)

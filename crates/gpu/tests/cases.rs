@@ -61,3 +61,62 @@ b0:
 ",
     );
 }
+
+#[test]
+fn zero_divided_by_what_is_no_number_is_no_number() {
+    for zero in ["0x0", "0x80000000"] {
+        for by in ["0x7fc00000", "0x7f800000", "0xff800000", "0x0", "0x80000000", "0xc0a00000", "0x40a00000"] {
+            agrees(&format!(
+                "func @main(v0: ptr) -> i64 export {{
+b0:
+  v1 = fconst.f32 {by}
+  store v1, v0 + 8 align 4
+  v2 = load.i32 v0 + 0 align 4
+  v3 = iconst.i32 0
+  v4 = and v2, v3
+  v5 = zext.i64 v4
+  v6 = addr v0 + v5 * 1 + 8
+  v7 = load.f32 v6 + 0 align 4
+  v8 = fconst.f32 {zero}
+  v9 = fdiv v8, v7
+  v10 = bitcast.i32 v9
+  v11 = fcmp.oeq v9, v9
+  v12 = iconst.i32 7
+  v13 = select v11, v10, v12
+  v14 = zext.i64 v13
+  ret v14
+}}
+"
+            ));
+        }
+    }
+}
+
+#[test]
+fn a_table_keeps_what_is_no_plain_number() {
+    for at in 0..5 {
+        agrees(&format!(
+            "global $numbers align 4 x0000c07f0000807f000080ff0000008000006040
+
+func @main(v0: ptr) -> i64 export {{
+b0:
+  v1 = iconst.i32 {at}
+  store v1, v0 + 8 align 4
+  v2 = load.i32 v0 + 0 align 4
+  v3 = iconst.i32 0
+  v4 = and v2, v3
+  v5 = zext.i64 v4
+  v6 = addr v0 + v5 * 1 + 8
+  v7 = load.i32 v6 + 0 align 4
+  v8 = zext.i64 v7
+  v9 = global $numbers+0
+  v10 = addr v9 + v8 * 4 + 0
+  v11 = load.f32 v10 + 0 align 4
+  store v11, v0 + 16 align 4
+  v12 = iconst.i64 0
+  ret v12
+}}
+"
+        ));
+    }
+}

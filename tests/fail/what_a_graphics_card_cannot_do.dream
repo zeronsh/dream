@@ -1,0 +1,52 @@
+use std.shader
+use std.shader.At
+
+fn deep(n: u32) -> u32 { if n < 2 { n } else { deep(n - 1) + deep(n - 2) } }
+
+@shader.kernel(64)
+fn recursive(at: At, mut here: u32) { here = deep(at.index) }
+
+fn twice(x: u32) -> u32 { x * 2 }
+fn thrice(x: u32) -> u32 { x * 3 }
+
+@shader.kernel(64)
+fn chosen(at: At, mut here: u32, which: [u32]) {
+    let act: fn(u32) -> u32 = if which[at.index as usize] == 0 { twice } else { thrice }
+    here = act(at.index)
+}
+
+@shader.kernel(8)
+fn crowded(
+    at: At,
+    mut a: u32,
+    mut b: u32,
+    mut c: u32,
+    mut d: u32,
+    mut e: u32,
+    mut f: u32,
+    mut g: u32,
+    mut h: u32
+) {
+    a = at.index
+    b = at.index
+    c = at.index
+    d = at.index
+    e = at.index
+    f = at.index
+    g = at.index
+    h = at.index
+}
+
+struct Passed { name: u32?, at: f32 }
+
+@shader.vertex
+fn odd(c: shader.Corner) -> shader.Placed<Passed> {
+    shader.Placed { at: [0.0; 4], seen: Passed { name: None, at: c.vertex as f32 } }
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{Recursive.code().code.len + Chosen.code().code.len}")
+    Out.println("{Crowded.code().code.len + Odd.code().code.len}")
+}

@@ -38,7 +38,7 @@ std.mail 32
 std.map 34
 std.mem 3
 std.memory 1
-std.metal 39
+std.metal 25
 std.net 5
 std.objc 38
 std.oledrop 39
@@ -61,6 +61,7 @@ std.runloop 14
 std.sample 9
 std.screen 71
 std.seal 4
+std.shader 17
 std.shared 34
 std.sim 17
 std.simd 4
@@ -80,7 +81,7 @@ std.users 3
 std.variables 15
 std.vdso 6
 std.vec 8
-std.vulkan 33
+std.vulkan 32
 std.walk 224
 std.wasi 61
 std.wasm 87

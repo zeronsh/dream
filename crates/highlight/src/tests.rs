@@ -172,6 +172,29 @@ fn where_views_come_from() {
 }
 
 #[test]
+fn where_views_of_quoted_code_come_from() {
+    check(
+        "comptime fn f() -> Code { quote { fn g(a: str) -> str from (a) { from(a) } } }",
+        "
+        comptime keyword
+        fn keyword
+        f function+declaration
+        Code type
+        quote keyword
+        fn keyword
+        g function+declaration
+        a variable
+        str primitive
+        str primitive
+        from keyword
+        a variable
+        from function
+        a variable
+        ",
+    );
+}
+
+#[test]
 fn printing() {
     let text = "fn f(mut a: i32) { \"<{a}>\" /* 1\n2 */ }\n";
     let found = pieces(text);

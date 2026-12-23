@@ -576,6 +576,15 @@ pub fn on_wasm() -> bool
 @intrinsic("on_web")
 pub fn on_web() -> bool
 
+@intrinsic("on_card")
+pub fn on_card() -> bool
+
+@intrinsic("card_call")
+pub fn card_call<A, R>(name: str, args: A) -> R
+
+@intrinsic("card_made")
+pub fn card_made<F>(function: F, stage: str, group: i32, what: str) -> [u8]
+
 @intrinsic("memory_grow")
 pub fn memory_grow(pages: usize) -> usize
 

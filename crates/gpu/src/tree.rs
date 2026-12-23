@@ -10,6 +10,16 @@ pub enum Cond {
     Went(u32, u32),
 }
 
+impl Cond {
+    fn turned(self) -> Option<Cond> {
+        match self {
+            Cond::Is(v) => Some(Cond::Not(v)),
+            Cond::Not(v) => Some(Cond::Is(v)),
+            Cond::Went(..) => None,
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub enum Step {
     Run(Block),
@@ -104,18 +114,73 @@ pub fn tree(f: &Function) -> Tree {
     let mut out = Out::default();
     nest(Plan::new(&cfg, &loops, |_| vec![]), &mut Writer { f }, &mut out);
     let mut s = Shaper { ways: 0, inside: vec![] };
-    let steps = s.steps(out.items);
+    let steps = flat(s.steps(out.items));
     Tree { steps, ways: s.ways }
 }
 
+fn leaves(steps: &[Step]) -> bool {
+    match steps.last() {
+        Some(Step::Leave | Step::Return(_) | Step::Never) => true,
+        Some(Step::If(_, yes, no)) => leaves(yes) && leaves(no),
+        _ => false,
+    }
+}
+
+fn flat(steps: Vec<Step>) -> Vec<Step> {
+    let mut out = vec![];
+    for s in steps {
+        match s {
+            Step::Loop(inside) => out.push(Step::Loop(flat(inside))),
+            Step::If(c, yes, no) => {
+                let (yes, no) = (flat(yes), flat(no));
+                if leaves(&yes) && !no.is_empty() {
+                    out.push(Step::If(c, yes, vec![]));
+                    out.extend(no);
+                } else if leaves(&no) && !yes.is_empty() && let Some(other) = c.turned() {
+                    out.push(Step::If(other, no, vec![]));
+                    out.extend(yes);
+                } else {
+                    out.push(Step::If(c, yes, no));
+                }
+            }
+            s => out.push(s),
+        }
+        if leaves(&out) {
+            break;
+        }
+    }
+    out
+}
+
+pub fn depth(steps: &[Step]) -> usize {
+    let of = |s: &Step| match s {
+        Step::Loop(inside) => 1 + depth(inside),
+        Step::If(_, yes, no) => 1 + depth(yes).max(depth(no)),
+        _ => 0,
+    };
+    steps.iter().map(of).max().unwrap_or(0)
+}
+
+const DEEP: usize = 24;
+
 struct Region {
     own: Label,
+    is_left: bool,
     exits: Vec<Label>,
     way: Option<u32>,
 }
 struct Shaper {
     ways: u32,
     inside: Vec<Region>,
+}
+
+fn levels(items: &[Item]) -> usize {
+    let of = |i: &Item| match i {
+        Item::If(_, yes, no) => 1 + levels(yes).max(levels(no)),
+        Item::Held(_, inside) => levels(inside),
+        _ => 0,
+    };
+    items.iter().map(of).max().unwrap_or(0)
 }
 
 fn exits(items: &[Item], out: &mut Vec<Label>) {
@@ -143,17 +208,14 @@ fn exits(items: &[Item], out: &mut Vec<Label>) {
 impl Shaper {
     fn go(&mut self, to: Label, out: &mut Vec<Step>) {
         let r = self.inside.last().expect("a jump goes to a place around it");
-        if let Label::Loop(_) = r.own {
-            if to == r.own {
-                return;
-            }
-            if let Some(way) = r.way {
-                out.push(Step::Go(way, r.exits.iter().position(|x| *x == to).unwrap() as u32));
-            }
-            return out.push(Step::Leave);
+        if matches!(r.own, Label::Loop(_)) && to == r.own {
+            return;
         }
         if let Some(way) = r.way {
             out.push(Step::Go(way, r.exits.iter().position(|x| *x == to).unwrap() as u32));
+        }
+        if r.is_left {
+            out.push(Step::Leave);
         }
     }
 
@@ -185,10 +247,11 @@ impl Shaper {
                         self.ways += 1;
                         self.ways - 1
                     });
-                    self.inside.push(Region { own, exits: all.clone(), way });
+                    let is_left = matches!(own, Label::Loop(_)) || levels(&inside) > DEEP;
+                    self.inside.push(Region { own, is_left, exits: all.clone(), way });
                     let inner = self.steps(inside);
                     self.inside.pop();
-                    if let Label::Loop(_) = own {
+                    if is_left {
                         out.push(Step::Loop(inner));
                     } else {
                         out.extend(inner);

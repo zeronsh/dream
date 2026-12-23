@@ -968,6 +968,28 @@ pub foreign struct VkPhysicalDeviceProperties2 {
     properties: VkPhysicalDeviceProperties = VkPhysicalDeviceProperties {}
 }
 
+pub foreign struct VkPhysicalDeviceFloatControlsProperties {
+    sType: i32 = 1000197000
+    pNext: usize = 0
+    denormBehaviorIndependence: i32 = 0
+    roundingModeIndependence: i32 = 0
+    shaderSignedZeroInfNanPreserveFloat16: u32 = 0
+    shaderSignedZeroInfNanPreserveFloat32: u32 = 0
+    shaderSignedZeroInfNanPreserveFloat64: u32 = 0
+    shaderDenormPreserveFloat16: u32 = 0
+    shaderDenormPreserveFloat32: u32 = 0
+    shaderDenormPreserveFloat64: u32 = 0
+    shaderDenormFlushToZeroFloat16: u32 = 0
+    shaderDenormFlushToZeroFloat32: u32 = 0
+    shaderDenormFlushToZeroFloat64: u32 = 0
+    shaderRoundingModeRTEFloat16: u32 = 0
+    shaderRoundingModeRTEFloat32: u32 = 0
+    shaderRoundingModeRTEFloat64: u32 = 0
+    shaderRoundingModeRTZFloat16: u32 = 0
+    shaderRoundingModeRTZFloat32: u32 = 0
+    shaderRoundingModeRTZFloat64: u32 = 0
+}
+
 pub foreign struct VkPhysicalDeviceVulkan13Features {
     sType: i32 = 53
     pNext: usize = 0

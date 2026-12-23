@@ -1,0 +1,342 @@
+use crate::cx::*;
+use crate::layout::*;
+use crate::{Opts, Returning};
+use dream_base::written::base_name;
+use dream_base::{Diag, Span, Symbol};
+use dream_gpu::{Access, Code, Input, Interface, Output, Refusal, Stage, Tongue, Vulkan};
+use dream_ir::{Builder, Callee, CastOp, FuncAttrs, FuncId, Function, Inst, Module, Param, Sig, TrapCode, Type, Value};
+use dream_obj::{Arch, Os};
+use dream_thir::{DefId, Ty, TyKind};
+use std::sync::Arc;
+
+pub struct Card {
+    pub code: Vec<u8>,
+    pub facts: Vec<u8>,
+    pub troubles: String,
+}
+
+const REFUSED: &str = "E0911";
+const PICTURES: u32 = 8;
+const GIVEN: u32 = 18;
+const TROUBLE: u32 = 7;
+const NOWHERE: u8 = 255;
+const MOST_BUFFERS: [u32; 3] = [7, 4, 4];
+const MOST_PICTURES: [u32; 3] = [4, 4, 4];
+const MOST_PUSHED: [u32; 3] = [128, 64, 64];
+const MOST_GIVEN: u64 = 4096;
+const MOST_LEAVES: usize = 60;
+
+#[derive(Clone, Copy)]
+pub(crate) struct Leaf {
+    pub ty: Type,
+    pub at: u32,
+}
+
+#[derive(Clone, Copy)]
+enum Sort {
+    Kernel,
+    Vertex,
+    Fragment,
+}
+
+fn told(code: TrapCode) -> &'static str {
+    match code {
+        TrapCode::Bounds => "index out of bounds",
+        TrapCode::Overflow => "integer overflow",
+        TrapCode::DivZero => "division by zero",
+        TrapCode::Assert => "assertion failed",
+        TrapCode::Shift => "shift amount out of range",
+        TrapCode::Cast => "value does not fit the target type",
+        TrapCode::Expect => "expected a value",
+        _ => "panic",
+    }
+}
+
+pub(crate) fn leaves(l: Lay, at: u32, out: &mut Vec<Leaf>) -> Result<(), String> {
+    if out.len() > MOST_LEAVES {
+        return Err("more numbers than a vertex can pass on".into());
+    }
+    match &l.kind {
+        _ if l.zero() => {}
+        Kind::Scalar if l.n() == 1 && !l.comps[0].ty.is_vector() && !l.comps[0].ty.is_ptr() && l.comps[0].ty.scalar_bits() <= 32 => out.push(Leaf { ty: l.comps[0].ty, at }),
+        Kind::Struct(fields) => {
+            for f in fields {
+                leaves(f.lay, at + f.off, out)?;
+            }
+        }
+        Kind::Array { elem, count } => {
+            for k in 0..*count {
+                leaves(elem, at + k as u32 * elem.size as u32, out)?;
+            }
+        }
+        _ => return Err("something else than numbers of 32 bits or less".into()),
+    }
+    Ok(())
+}
+
+fn seats(all: &[Leaf]) -> Vec<(u32, u8)> {
+    let (mut location, mut part, mut old) = (0, 0, None);
+    let place = |l: &Leaf| {
+        let kind = l.ty == Type::F32;
+        if old.is_some_and(|o| o != kind) || part == 4 {
+            (location, part) = (location + 1, 0);
+        }
+        old = Some(kind);
+        part += 1;
+        (location, part - 1)
+    };
+    all.iter().map(place).collect()
+}
+
+impl<'a> Cx<'a> {
+    pub(crate) fn card(&self, glue: DefId, stage: &str, group: u32, span: Span) -> Option<Arc<Card>> {
+        let known = self.cards.lock().unwrap().get(&glue).cloned();
+        if let Some(known) = known {
+            return known;
+        }
+        let made = self.make_card(glue, stage, group, span).map(Arc::new);
+        self.cards.lock().unwrap().entry(glue).or_insert(made).clone()
+    }
+
+    fn make_card(&self, glue: DefId, stage: &str, group: u32, span: Span) -> Option<Card> {
+        let target = self.opts.target;
+        let tongue = match target.os {
+            Os::Web => Some(Tongue::Wgsl),
+            os if os.is_apple() => Some(Tongue::Metal),
+            Os::Linux if target.arch != Arch::Wasm32 => None,
+            _ => {
+                self.error(REFUSED, span, format!("functions for graphics cards are not made for {target} yet"));
+                return None;
+            }
+        };
+        let opts = Opts { target, laws: self.opts.laws, contracts: self.opts.contracts, inline: self.opts.inline, card: true, returning: Returning::Never, ..Opts::default() };
+        let child = Cx::new(self.p, self.bodies, self.sources, opts);
+        let (root, _) = child.inst(InstKey { def: glue, part: Part::Fn, args: &[] });
+        let bodies = crate::run_queue(&child);
+        let found = std::mem::take(&mut *child.diags.lock().unwrap());
+        if !found.is_empty() {
+            self.diags.lock().unwrap().extend(found);
+            return None;
+        }
+        let module = crate::assemble(&child, bodies, root).module;
+        let sort = match stage {
+            "vertex" => Sort::Vertex,
+            "fragment" => Sort::Fragment,
+            _ => Sort::Kernel,
+        };
+        child.translated(module, glue, sort, group, tongue).map_err(|r| self.refuse(span, r)).ok()
+    }
+
+    fn refuse(&self, span: Span, r: Refusal) {
+        let at = if r.span.is_none() { span } else { self.sources.called(r.span) };
+        let d = Diag::error(REFUSED, at, format!("this function runs on the graphics card, but {}", r.message));
+        self.warn_once(if at == span { d } else { d.label(span, "the function for the graphics card") });
+    }
+
+    fn is_told(&self, span: Span) -> bool {
+        !span.is_none() && !self.sources.file_of(span.lo).is_some_and(|f| self.sources.file(f).module.starts_with("std."))
+    }
+
+    fn translated(&self, mut module: Module, glue: DefId, sort: Sort, group: u32, tongue: Option<Tongue>) -> Result<Card, Refusal> {
+        let wrong = |message: String| Refusal { message, span: Span::NONE };
+        let own = module.entry.unwrap();
+        let k = sort as usize;
+        let first = if matches!(sort, Sort::Fragment) { MOST_BUFFERS[1] } else { 0 };
+        let first_picture = PICTURES + if matches!(sort, Sort::Fragment) { MOST_PICTURES[1] } else { 0 };
+        let (mut buffers, mut pictures, mut given) = (0, 0, 0u64);
+        let mut inputs = vec![];
+        let mut sig = Sig::default();
+        let (mut seen, mut to) = (vec![], None);
+        let pointee = |t: Ty| match t.kind() {
+            TyKind::Adt(_, [t]) => self.layout(*t),
+            _ => self.layout(Ty::UNIT),
+        };
+        let params = &self.p.sig(glue).params;
+        for p in params {
+            let name = base_name(p.name);
+            let pointer = Param { flags: Param::NOALIAS | Param::NONNULL, ..Param::new(self.pointer()) };
+            match name {
+                "given" => {
+                    given = pointee(p.ty).size;
+                    inputs.push(Input::Given);
+                    sig.params.push(pointer);
+                }
+                "vertex" | "instance" | "index" => {
+                    inputs.push(match name {
+                        "vertex" => Input::Vertex,
+                        "instance" => Input::Instance,
+                        _ => Input::Index,
+                    });
+                    sig.params.push(Param::new(Type::I32));
+                }
+                "x" | "y" => {
+                    inputs.push(Input::Pixel((name == "y") as u8));
+                    sig.params.push(Param::new(Type::F32));
+                }
+                "front" => {
+                    inputs.push(Input::Front);
+                    sig.params.push(Param::new(Type::B1));
+                }
+                "seen" => {
+                    leaves(pointee(p.ty), 0, &mut seen).map_err(|e| wrong(format!("a vertex passes on {e}; it can be a struct of numbers and arrays of them")))?;
+                    for ((location, part), l) in seats(&seen).into_iter().zip(&seen) {
+                        inputs.push(Input::Seen { location, part });
+                        sig.params.push(Param::new(if l.ty == Type::F32 { l.ty } else { Type::I32 }));
+                    }
+                }
+                "to" => to = Some(pointee(p.ty)),
+                _ if name.starts_with("picture") => {
+                    inputs.push(Input::Picture { place: first_picture + pictures });
+                    sig.params.push(pointer);
+                    pictures += 1;
+                }
+                _ => {
+                    inputs.push(Input::Buffer { place: first + buffers, access: Access::Reads });
+                    sig.params.push(pointer);
+                    buffers += 1;
+                }
+            }
+        }
+        if buffers > MOST_BUFFERS[k] {
+            return Err(wrong(format!("it takes {buffers} buffers; it can take {}", MOST_BUFFERS[k])));
+        }
+        if pictures > MOST_PICTURES[k] {
+            return Err(wrong(format!("it takes {pictures} pictures; it can take {}", MOST_PICTURES[k])));
+        }
+        if given > MOST_GIVEN {
+            return Err(wrong(format!("the values given to it take {given} bytes; it can take {MOST_GIVEN}, and more in a slice")));
+        }
+        let mut outputs = vec![];
+        let mut made = vec![];
+        if let Some(l) = to {
+            match sort {
+                Sort::Vertex => {
+                    let [at, rest] = l.fields() else { return Err(wrong("a vertex has no place".into())) };
+                    leaves(at.lay, at.off, &mut made).map_err(wrong)?;
+                    outputs.extend((0..4).map(Output::Position));
+                    let mut passed = vec![];
+                    leaves(rest.lay, rest.off, &mut passed).map_err(|e| wrong(format!("a vertex passes on {e}; it can be a struct of numbers and arrays of them")))?;
+                    outputs.extend(seats(&passed).into_iter().map(|(location, part)| Output::Seen { location, part }));
+                    made.extend(passed);
+                }
+                _ => {
+                    leaves(l, 0, &mut made).map_err(wrong)?;
+                    outputs.push(Output::Keeps);
+                    outputs.extend((0..4).map(Output::Color));
+                }
+            }
+            sig.rets = made.iter().map(|l| if l.ty == Type::F32 { l.ty } else { Type::I32 }).collect();
+            if !matches!(sort, Sort::Vertex) {
+                sig.rets.insert(0, Type::B1);
+            }
+        }
+        let shader = self.entry(&mut module, own, sig, params, &seen, to, &made, sort);
+        let joined = dream_gpu::joined(&module, shader, &|s| self.is_told(s))?;
+        let ready = dream_gpu::ready(&joined, shader)?;
+        let uses = ready.uses();
+        let mut facts = vec![0, NOWHERE, NOWHERE, buffers as u8, pictures as u8];
+        for (i, used) in inputs.iter_mut().zip(&uses) {
+            if let Input::Buffer { access, .. } = i {
+                *access = used.unwrap_or(Access::Reads);
+                facts.push(match used {
+                    None => 0,
+                    Some(Access::Reads) => 1,
+                    Some(Access::Writes) => 2,
+                    Some(Access::Shares) => 3,
+                });
+            }
+        }
+        let pushed = given as u32 <= MOST_PUSHED[k];
+        let given_at = GIVEN + matches!(sort, Sort::Fragment) as u32;
+        let stops = matches!(sort, Sort::Kernel) && !ready.troubles.is_empty();
+        facts[0] = pushed as u8;
+        facts[1] = if given == 0 { NOWHERE } else { given_at as u8 };
+        facts[2] = if stops { TROUBLE as u8 } else { NOWHERE };
+        let face = Interface {
+            stage: match sort {
+                Sort::Kernel => Stage::Kernel(group),
+                Sort::Vertex => Stage::Vertex,
+                Sort::Fragment => Stage::Fragment,
+            },
+            group: 0,
+            inputs,
+            outputs,
+            given: given as u32,
+            given_at,
+            trouble: stops.then_some(TROUBLE),
+        };
+        let to = match tongue {
+            Some(t) => dream_gpu::Target::Text(t),
+            None => dream_gpu::Target::Vulkan(Vulkan { given_is_pushed: pushed, given_offset: if matches!(sort, Sort::Fragment) { MOST_PUSHED[1] } else { 0 }, ..Vulkan::default() }),
+        };
+        let name = if tongue == Some(Tongue::Metal) { "shader" } else { "main" };
+        let code = match ready.write(&face, name, &to)? {
+            Code::Text(t) => t.into_bytes(),
+            Code::Words(w) => w.iter().flat_map(|w| w.to_le_bytes()).collect(),
+        };
+        let troubles: Vec<String> = ready
+            .troubles
+            .iter()
+            .map(|t| {
+                let place = self.place_of(self.sources.called(t.span));
+                let said = self.said_on_card.lock().unwrap().get(&t.span).map(|s| s.replace('\n', " "));
+                let what = said.unwrap_or_else(|| told(t.code).to_string());
+                if place.is_empty() { what } else { format!("{place}: {what}") }
+            })
+            .collect();
+        Ok(Card { code, facts, troubles: troubles.join("\n") })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn entry(&self, module: &mut Module, own: FuncId, sig: Sig, params: &[dream_thir::Param], seen: &[Leaf], to: Option<Lay>, made: &[Leaf], sort: Sort) -> FuncId {
+        let id = module.declare("shader", sig.clone(), FuncAttrs::default());
+        let narrow = module.narrow;
+        let rets = module.decls[own].sig.rets.clone();
+        let mut f = Function { sig, attrs: FuncAttrs { narrow, ..FuncAttrs::default() }, ..Function::default() };
+        let mut b = Builder::start(&mut f);
+        let room = |b: &mut Builder, l: Lay| {
+            let s = b.slot((l.size as u32).max(4), l.align.max(4));
+            b.ins(Inst::SlotAddr(s, 0))
+        };
+        let (mut at, mut args, mut result) = (0, vec![], Value::NONE);
+        for p in params {
+            match base_name(p.name) {
+                "seen" => {
+                    let TyKind::Adt(_, [t]) = p.ty.kind() else { unreachable!() };
+                    let place = room(&mut b, self.layout(*t));
+                    for l in seen {
+                        let v = b.param(at);
+                        at += 1;
+                        let v = if l.ty.is_int() && l.ty != Type::I32 { b.cast(CastOp::Trunc, l.ty, v) } else { v };
+                        b.store(v, place, l.at as i32);
+                    }
+                    args.push(place);
+                }
+                "to" => {
+                    result = room(&mut b, to.unwrap());
+                    args.push(result);
+                }
+                _ => {
+                    args.push(b.param(at));
+                    at += 1;
+                }
+            }
+        }
+        let mut given = b.call(Callee::Func(own), &rets, &args);
+        for l in made {
+            let v = b.load(l.ty, result, l.at as i32);
+            given.push(if l.ty.is_int() && l.ty != Type::I32 { b.cast(CastOp::Zext, Type::I32, v) } else { v });
+        }
+        if matches!(sort, Sort::Kernel) {
+            given.clear();
+        }
+        b.ret(&given);
+        module.define(id, f);
+        id
+    }
+
+    pub(crate) fn card_call(&self, name: Symbol, params: Vec<Type>, rets: &[Type]) -> FuncId {
+        let sig = Sig { params: params.into_iter().map(Param::new).collect(), rets: rets.to_vec(), ..Sig::default() };
+        self.inst(InstKey { def: DefId::NONE, part: Part::Import(name, crate::c::kept(sig)), args: &[] }).0
+    }
+}

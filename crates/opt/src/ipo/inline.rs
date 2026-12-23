@@ -2,7 +2,7 @@ use super::heads;
 use super::summarize::{Cost, Gain};
 use super::ways::Ways;
 use crate::pm::{Body, Change, Pass, Read};
-use dream_base::FxHashMap;
+use dream_base::{FxHashMap, Span};
 use dream_ir::*;
 
 pub const INLINE: Pass = Pass { name: "inline", run: |b| run(b, false) };
@@ -244,13 +244,13 @@ fn worthwhile(f: &Function, cx: &crate::pm::ModCx, g: FuncId, cost: &Cost, args:
 
 pub struct Endless(pub FuncId);
 
-pub fn joined(m: &Module, root: FuncId) -> Result<Function, Endless> {
+pub fn joined(m: &Module, root: FuncId, tells: &dyn Fn(Span) -> bool) -> Result<Function, Endless> {
     let mut all = FxHashMap::default();
-    join_into(m, root, &mut vec![], &mut all)?;
+    join_into(m, root, tells, &mut vec![], &mut all)?;
     Ok(all.remove(&root).unwrap())
 }
 
-fn join_into(m: &Module, id: FuncId, above: &mut Vec<FuncId>, done: &mut FxHashMap<FuncId, Function>) -> Result<(), Endless> {
+fn join_into(m: &Module, id: FuncId, tells: &dyn Fn(Span) -> bool, above: &mut Vec<FuncId>, done: &mut FxHashMap<FuncId, Function>) -> Result<(), Endless> {
     if above.contains(&id) {
         return Err(Endless(id));
     }
@@ -283,11 +283,16 @@ fn join_into(m: &Module, id: FuncId, above: &mut Vec<FuncId>, done: &mut FxHashM
     }
     above.push(id);
     for s in &sites {
-        join_into(m, s.callee, above, done)?;
+        join_into(m, s.callee, tells, above, done)?;
     }
     above.pop();
     for s in sites.iter().rev() {
-        splice(&mut f, &done[&s.callee], s, claims_hold);
+        let site = f.blocks[s.block].insts.get(s.at).map_or(f.blocks[s.block].term_span, |i| f.spans[*i]);
+        let g = done.get_mut(&s.callee).unwrap();
+        let own = g.clone();
+        g.spans.iter_mut().chain(g.blocks.iter_mut().map(|b| &mut b.term_span)).filter(|x| !tells(**x)).for_each(|x| *x = site);
+        splice(&mut f, g, s, claims_hold);
+        *g = own;
     }
     done.insert(id, f);
     Ok(())

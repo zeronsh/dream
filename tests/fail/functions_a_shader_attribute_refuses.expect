@@ -1,0 +1,49 @@
+error[E0311]: write `@shader.kernel(64)`: how many runs a graphics card starts together, 1 to 256
+ --> tests/fail/functions_a_shader_attribute_refuses.dream:5:4
+  |
+5 | fn sizeless(at: At, mut here: u32) { here = at.index }
+  |    ^^^^^^^^
+
+error[E0311]: write `@shader.kernel(64)`: how many runs a graphics card starts together, 1 to 256
+ --> tests/fail/functions_a_shader_attribute_refuses.dream:7:16
+  |
+7 | @shader.kernel(1000)
+  |                ^^^^
+
+error[E0311]: a function of the graphics card is made for fixed types: it cannot be generic
+  --> tests/fail/functions_a_shader_attribute_refuses.dream:11:4
+   |
+11 | fn general<T: Int>(at: At, mut here: T) { here = here +% here }
+   |    ^^^^^^^
+
+error[E0311]: there is no `Out` on a graphics card: a function that runs there needs nothing
+  --> tests/fail/functions_a_shader_attribute_refuses.dream:15:11
+   |
+15 |     needs Out
+   |           ^^^
+
+error[E0311]: a kernel returns nothing: it changes what it takes as `mut`
+  --> tests/fail/functions_a_shader_attribute_refuses.dream:21:21
+   |
+21 | fn gives(at: At) -> u32 { at.index }
+   |                     ^^^
+
+error[E0311]: only a `@shader.kernel` changes what lies in buffers
+  --> tests/fail/functions_a_shader_attribute_refuses.dream:24:33
+   |
+24 | fn writes(c: shader.Corner, mut all: [u32]) -> Placed<f32> {
+   |                                 ^^^
+
+error[E0311]: a vertex returns where it is and what it passes on: `-> shader.Placed<Seen>`
+  --> tests/fail/functions_a_shader_attribute_refuses.dream:30:33
+   |
+30 | fn nowhere(c: shader.Corner) -> f32 { c.vertex as f32 }
+   |                                 ^^^
+
+error[E0311]: the first parameter of a fragment is what its vertex passed on
+  --> tests/fail/functions_a_shader_attribute_refuses.dream:33:10
+   |
+33 | fn blind(pixel: shader.Pixel) -> [f32; 4] { [pixel.x, 0.0, 0.0, 1.0] }
+   |          ^^^^^
+
+8 errors; `dream explain E0311` tells more
