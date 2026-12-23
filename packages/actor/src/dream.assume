@@ -219,9 +219,7 @@ actor.roster.new_chunk: ready(d, 1)
 actor.roster.new_span: aligned(empty)
 actor.roster.new_span: lent(given_back_at(r, kind), 1)
 actor.roster.new_span: ready(span_at(empty), 1)
-actor.roster.put_alarm: Alarms keeps `aligned(at) && len <= room && (room == 0 || ready(int_to_ptr(at), room) && mine(int_to_ptr(at), room))` when a field is written
 actor.roster.put_alarm: Alarms keeps `aligned(at) && len <= room && (room == 0 || ready(int_to_ptr(at), room) && mine(int_to_ptr(at), room))` when built
-actor.roster.put_alarm: invariant i < ptr_peek(a).room && aligned(ptr_peek(a).at)
 actor.roster.put_on: Pile keeps `aligned(at) && len <= room && (room == 0 || ready(int_to_ptr(at), room) && mine(int_to_ptr(at), room))` when a field is written
 actor.roster.put_on: Pile keeps `aligned(at) && len <= room && (room == 0 || ready(int_to_ptr(at), room) && mine(int_to_ptr(at), room))` when built
 actor.roster.rooms_at: ensures lasting(result, 1)
