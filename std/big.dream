@@ -4,6 +4,7 @@ use std.fmt.Align.Right
 use std.intrinsics.{add_carry, mul_wide, sub_borrow}
 use std.limbs
 use std.limbs.Divisor
+use std.vec.vec_with_len
 
 pub struct Natural {
     near: [u64; 1]
@@ -581,7 +582,7 @@ impl Add<Natural> for Natural {
         }
         let (a, b) = if self.far.len >= other.far.len { (self.limbs(), other.limbs()) } else { (other.limbs(), self.limbs()) }
         let (n, m) = (a.len, b.len)
-        var r: Vec<u64> = [0; n + 1]
+        var r: Vec<u64> = vec_with_len(n + 1)
         let c = limbs.add(mut r[..m], a[..m], b)
         r[m..n].copy_from(a[m..])
         r[n] = limbs.carry_on(mut r[..n], m, c) as u64
@@ -608,7 +609,7 @@ impl Sub<Natural> for Natural {
         let (a, b) = (self.limbs(), other.limbs())
         let (n, m) = (a.len, b.len)
         if n < m { below_zero() }
-        var r: Vec<u64> = [0; n]
+        var r: Vec<u64> = vec_with_len(n)
         let c = limbs.sub(mut r[..m], a[..m], b)
         r[m..n].copy_from(a[m..])
         if limbs.borrow_on(mut r, m, c) { below_zero() }
