@@ -1,3 +1,5 @@
+@small
+
 use std.keysyms.NAMES
 use std.unicode.{is_uppercase, lowercase_of, uppercase_of}
 

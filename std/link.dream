@@ -1,3 +1,5 @@
+@small
+
 use std.desktop.{Spot, Stroke}
 use std.pane.{Pane, Rank}
 use std.screen.{Area, Board, Clip, Cursor, Place, Size, Wish}

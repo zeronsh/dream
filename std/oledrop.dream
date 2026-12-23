@@ -1,4 +1,5 @@
 @trusted
+@small
 
 use std.alloc.Arena
 use std.c.{Foreign, Function}
@@ -9,7 +10,9 @@ use std.intrinsics.{
 use std.screen.{Clip, Event}
 use std.utf16.to_wide
 use std.windows
-use std.winscreen.{does_take_drops, memory_of, place_on_screen, png_of, put_memory, tell}
+use std.winscreen.{
+    take_drops, does_take_drops, memory_of, place_on_screen, png_of, put_memory, tell
+}
 
 @ordered
 struct Format { kind: u16, target: usize = 0, aspect: u32 = 1, index: i32 = -1, medium: u32 = 1 }
@@ -209,6 +212,7 @@ foreign fn drop(own: ptr<Target>, data: usize, keys: u32, at: u64, effect: ptr<u
 }
 
 @internal
+@only_with(take_drops)
 pub fn watch(window: usize, sheet: usize)
     needs Foreign
 {
@@ -233,6 +237,7 @@ pub fn watch(window: usize, sheet: usize)
 }
 
 @internal
+@only_with(take_drops)
 pub fn forget(window: usize)
     needs Foreign
 {

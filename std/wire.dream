@@ -1,4 +1,5 @@
 @trusted
+@small
 
 use std.intrinsics.{
     addr_of_mut, int_to_ptr, mut_slice_from_raw, on_windows, slice_from_raw, slice_ptr

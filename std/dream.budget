@@ -1,7 +1,7 @@
 std.alloc 184
 std.android 2
 std.androidscreen 156
-std.appkit 203
+std.appkit 201
 std.attached 31
 std.bare 54
 std.btree 93

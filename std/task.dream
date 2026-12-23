@@ -399,12 +399,6 @@ impl Loop {
         }
         self.clock
     }
-    fn add_timer(mut self, at: usize)
-        requires lasting(timer_at(at), 1) && at != 0
-    {
-        self.timers = meld(self.timers, at)
-        addr_of(timer_at(self.timers).place().up).store(0)
-    }
     fn drop_timer(mut self, at: usize)
         requires lasting(timer_at(at), 1)
     {
@@ -460,17 +454,6 @@ impl Loop {
         if at != current() && self.is_waiting(at) { self.wake(at) }
     }
     fn first_deadline(self) -> u64 { timer_at(self.timers).peek().deadline }
-    fn expire(mut self) {
-        if self.timers == 0 { return }
-        let now = self.soon()
-        while self.timers != 0 && self.first_deadline() <= now {
-            let t = timer_at(self.timers)
-            let (fiber, depth) = (t.peek().fiber, t.peek().depth)
-            self.drop_timer(self.timers)
-            if depth != NOT_CUT { self.cut(fiber, depth) }
-            if self.is_waiting(fiber) { self.wake(fiber) }
-        }
-    }
     @noinline
     fn wait_for_work(mut self) {
         while self.ready.first == 0 && self.later.first == 0 {
@@ -482,20 +465,7 @@ impl Loop {
         if self.timers == 0 && self.watching == 0 && (self.resting == 0 || !runs_beside_others()) {
             panic("every task is waiting for another one")
         }
-        if self.timers == 0 {
-            self.look(FOREVER)
-            return
-        }
-        let deadline = self.first_deadline()
-        if self.is_virtual {
-            let arrived = self.watching > 0 && self.look(deadline -| self.virtual_nanos)
-            if !arrived { self.virtual_nanos = max(self.virtual_nanos, deadline) }
-        } else {
-            let wait = deadline -| now_nanos()
-            if wait > 0 || self.watching > 0 { self.look(wait) }
-            self.clock_cycles = 0
-        }
-        self.expire()
+        if self.timers == 0 { self.look(FOREVER) } else { wait_for_first_timer(mut self) }
     }
     fn pick_by_rank(mut self) -> usize {
         let order = order_at(self.dice)
@@ -548,13 +518,13 @@ impl Loop {
         at
     }
     fn glance(mut self) {
-        if self.inbox != 0 { self.collect() }
+        if self.inbox != 0 { hear_others(mut self) }
         if self.ready.first == 0 && self.later.first == 0 { return }
         let cycles = sys.cycles()
         if cycles -% self.looked_at <= sys.patience() { return }
         self.looked_at = cycles
         if self.watching > 0 { self.look(0) }
-        self.expire()
+        expire(mut self)
     }
     @inline
     fn has_run_for_long(mut self) -> bool {
@@ -578,10 +548,15 @@ impl Loop {
                 sys.wait_on_for(addr_of_mut(mut never).address(), 0, limit)
                 return false
             }
-            if self.collect() || limit != 0 && self.listen() { return true }
-            self.rest_for(limit)
-            return self.collect()
+            var any = false
+            wait_for_others(mut self, limit, mut any)
+            return any
         }
+        var any = false
+        wait_for_files(mut self, limit, mut any)
+        any
+    }
+    fn look_at_files(mut self, limit: u64) -> bool {
         self.start_driver()
         if self.inbox != 0 {
             if self.collect() { return true }
@@ -756,30 +731,7 @@ impl Loop {
     }
     @inline
     fn start_driver(mut self) {
-        if self.driver is Undecided { self.choose_driver() }
-    }
-    @noinline
-    fn choose_driver(mut self) {
-        if on_wasm() { return }
-        if on_windows() {
-            let (port, number) = open_port()
-            if port < 0 { panic("the system has no more queues of events") }
-            self.port = port as usize
-            self.port_number = number
-            self.driver = Completion
-            return
-        }
-        if !on_bsd() {
-            if !self.prefers_epoll && !epoll_is_wanted() && self.ring.open() {
-                self.driver = Completion
-                return
-            }
-        }
-        let fd = sys.create_events()
-        if fd < 0 { panic("the system has no more queues of events") }
-        self.events = fd as usize + 1
-        self.watches = reserve(HIGHEST_FD * 64)
-        self.driver = Readiness
+        if self.driver is Undecided { choose_driver(mut self) }
     }
     fn watch_of(self, fd: usize) -> ptr<Watch>
         ensures lasting(result, 1)
@@ -790,23 +742,11 @@ impl Loop {
         int_to_ptr<Watch>(self.watches + fd * 64)
     }
     fn release(mut self) {
-        if self.inbox != 0 { close_inbox(self.inbox) }
+        leave_others(mut self)
         close_cells(self.cells)
-        self.inbox = 0
         self.cells = 0
         self.bell_is_heard = false
-        if self.events != 0 {
-            sys.close(self.events - 1)
-            unmap_memory(self.watches, HIGHEST_FD * 64)
-            self.events = 0
-            self.watches = 0
-        }
-        if self.driver is Completion && !on_windows() { self.ring.close() }
-        if on_windows() && self.port != 0 {
-            self.port_clock.end()
-            sys.close(self.port)
-            self.port = 0
-        }
+        close_driver(mut self)
         self.driver = Undecided
         self.guest = 0
         while self.blocks != 0 {
@@ -881,6 +821,105 @@ fn link_in(end: usize) -> ptr<usize>
 {
     int_to_ptr<usize>(end - 8)
 }
+
+@only_with(add_timer)
+fn expire(mut me: Loop) {
+    if me.timers == 0 { return }
+    let now = me.soon()
+    while me.timers != 0 && me.first_deadline() <= now {
+        let t = timer_at(me.timers)
+        let (fiber, depth) = (t.peek().fiber, t.peek().depth)
+        me.drop_timer(me.timers)
+        if depth != NOT_CUT { me.cut(fiber, depth) }
+        if me.is_waiting(fiber) { me.wake(fiber) }
+    }
+}
+
+fn add_timer(mut me: Loop, at: usize)
+    requires lasting(timer_at(at), 1) && at != 0
+{
+    me.timers = meld(me.timers, at)
+    addr_of(timer_at(me.timers).place().up).store(0)
+}
+
+@only_with(add_timer)
+fn wait_for_first_timer(mut me: Loop) {
+    let deadline = me.first_deadline()
+    if me.is_virtual {
+        let arrived = me.watching > 0 && me.look(deadline -| me.virtual_nanos)
+        if !arrived { me.virtual_nanos = max(me.virtual_nanos, deadline) }
+    } else {
+        let wait = deadline -| now_nanos()
+        if wait > 0 || me.watching > 0 { me.look(wait) }
+        me.clock_cycles = 0
+    }
+    expire(mut me)
+}
+
+@only_with(new_inbox)
+fn hear_others(mut me: Loop) { me.collect() }
+
+@only_with(new_inbox)
+fn wait_for_others(mut me: Loop, limit: u64, mut any: bool) {
+    any = me.collect() || limit != 0 && me.listen()
+    if any { return }
+    me.rest_for(limit)
+    any = me.collect()
+}
+
+@only_with(new_inbox)
+fn leave_others(mut me: Loop) {
+    if me.inbox != 0 { close_inbox(me.inbox) }
+    me.inbox = 0
+}
+
+@only_with(choose_driver)
+fn wait_for_files(mut me: Loop, limit: u64, mut any: bool) { any = me.look_at_files(limit) }
+
+@noinline
+fn choose_driver(mut me: Loop) {
+    if on_wasm() { return }
+    if on_windows() {
+        let (port, number) = open_port()
+        if port < 0 { panic("the system has no more queues of events") }
+        me.port = port as usize
+        me.port_number = number
+        me.driver = Completion
+        return
+    }
+    if !on_bsd() {
+        if !me.prefers_epoll && !epoll_is_wanted() && me.ring.open() {
+            me.driver = Completion
+            return
+        }
+    }
+    let fd = sys.create_events()
+    if fd < 0 { panic("the system has no more queues of events") }
+    me.events = fd as usize + 1
+    me.watches = reserve(HIGHEST_FD * 64)
+    me.driver = Readiness
+}
+
+@only_with(choose_driver)
+fn close_driver(mut me: Loop) {
+    if me.events != 0 {
+        sys.close(me.events - 1)
+        unmap_memory(me.watches, HIGHEST_FD * 64)
+        me.events = 0
+        me.watches = 0
+    }
+    if me.driver is Completion && !on_windows() { me.ring.close() }
+    if on_windows() && me.port != 0 {
+        me.port_clock.end()
+        sys.close(me.port)
+        me.port = 0
+    }
+}
+
+fn by_dice(dice: usize) -> usize { dice }
+
+@only_with(by_dice)
+fn pick_by_chance(mut me: Loop, mut found: usize) { found = me.pick() }
 
 impl Loop {
     @inline
@@ -1067,11 +1106,15 @@ pub fn next_ready(l: ptr<Loop>) -> usize
         if me.watching != 0 || me.timers != 0 || me.dice != 0 {
             me.glance()
         } else if me.inbox != 0 {
-            me.collect()
+            hear_others(mut me)
         }
         if on_macos() && me.guest != 0 && me.owes_guest() { return me.guest }
         if me.ready.first == 0 && me.later.first == 0 { me.wait_for_work() }
-        if me.dice != 0 { return me.pick() }
+        if me.dice != 0 {
+            var found = 0usize
+            pick_by_chance(mut me, mut found)
+            if found != 0 { return found }
+        }
         if me.later.first == 0 { return take_first(addr_of_mut(mut me.ready)) }
         if me.ready.first != 0 && me.streak < LONGEST_STREAK {
             me.streak += 1
@@ -1213,6 +1256,11 @@ fn go_to_desk(f: ptr<Fiber>, l: ptr<Loop>) -> usize
     switch_stack(addr_of(f.place().stack_at), l.peek().desk, 0)
 }
 
+@only_with(go_to_desk)
+fn set_up_desk(mut desk: usize, at: usize, block: usize) {
+    desk = sys.prepare_stack(at, block, block + DESK_BYTES, fn_addr(serve_desk))
+}
+
 fn serve_desk(first: usize) -> usize {
     loop {
         let me = this_task()
@@ -1245,6 +1293,13 @@ pub fn has_an_end(request: Request) -> bool {
     kind != 1 && kind != 2 && kind != 12
 }
 
+@only_with(wait_for)
+fn carry_out(mut l: Loop, me: usize)
+    requires me != 0 && lasting(fiber_at(me), 1)
+{
+    l.carry_out(me)
+}
+
 impl Loop {
     fn take_order(mut self, me: usize)
         requires me != 0 && lasting(fiber_at(me), 1)
@@ -1253,6 +1308,12 @@ impl Loop {
         if f.peek().phase == LEFT_ITS_STACK {
             return self.free_stack(f.peek().memory, f.peek().class)
         }
+        carry_out(mut self, me)
+    }
+    fn carry_out(mut self, me: usize)
+        requires me != 0 && lasting(fiber_at(me), 1)
+    {
+        let f = fiber_at(me)
         let errand = errand_at(f.peek().asked)
         let cut = f.peek().cut != NOT_CUT
         if f.peek().phase == UNDER_WAY {
@@ -1265,7 +1326,7 @@ impl Loop {
         addr_of(f.place().phase).store(UNDER_WAY)
         if self.others == 0 && has_an_end(request) {
             self.complete(me, request.act())
-            return self.expire()
+            return expire(mut self)
         }
         if on_wasm() { return self.complete(me, request.act()) }
         self.start_driver()
@@ -1785,7 +1846,7 @@ fn within_limit(limit: u64, wait: once fn() fails IoError) -> bool
     let deadline = l.peek().now() +| max(limit, 1)
     var timer = Timer { deadline, fiber: this_task(), depth }
     let at = until_it_rings(mut timer)
-    work_on(l, |mut s| s.add_timer(at))
+    work_on(l, |mut s| add_timer(mut s, at))
     let outcome = try wait()
     work_on(l, |mut s| s.drop_timer(at))
     let late = leave_scope(depth)
@@ -1866,7 +1927,7 @@ pub fn pause(wait: u64)
     }
     var timer = Timer { deadline: l.peek().now() +| max(wait, 1), fiber: this_task() }
     let at = until_it_rings(mut timer)
-    work_on(l, |mut s| s.add_timer(at))
+    work_on(l, |mut s| add_timer(mut s, at))
     while timer_at(at).peek().deadline != 0 && !is_cancelled() { suspend() }
     work_on(l, |mut s| s.drop_timer(at))
     stop_if_cancelled()?
@@ -2448,7 +2509,7 @@ pub service Io {
             depth
         }
         let at = until_it_rings(mut timer)
-        work_on(l, |mut s| s.add_timer(at))
+        work_on(l, |mut s| add_timer(mut s, at))
         let outcome = try body()
         work_on(l, |mut s| s.drop_timer(at))
         let late = leave_scope(depth)
@@ -2630,7 +2691,7 @@ impl TaskIo {
     }
     @internal
     pub fn by_chance(dice: usize) -> TaskIo {
-        TaskIo { manner: WithFakeTime, dice }
+        TaskIo { manner: WithFakeTime, dice: by_dice(dice) }
     }
 }
 
@@ -2652,6 +2713,8 @@ impl TaskIo {
         let at = block + DESK_BYTES - ((size_of<Scheduler>() + 63) & ~63)
         self.at = at
         let s = int_to_ptr<Scheduler>(at)
+        var desk = 0usize
+        set_up_desk(mut desk, at, block)
         let before = [thread_ptr().add(LOOP_WORD).load(), thread_ptr().add(CURRENT_WORD).load()]
         let lent = if before[0] == 0 {
             [thread_ptr().add(11).load(), thread_ptr().add(12).load()]
@@ -2664,7 +2727,7 @@ impl TaskIo {
                 prefers_epoll: self.manner is OnEpoll,
                 is_virtual: self.manner is WithFakeTime,
                 dice: self.dice,
-                desk: sys.prepare_stack(at, block, block + DESK_BYTES, fn_addr(serve_desk)),
+                desk,
                 floor: block
             }
             root: Fiber {
@@ -3577,30 +3640,25 @@ impl Loop {
         self.soon() -% self.turns_began > TURNS_AT_ONCE
     }
     fn begin_turns(mut self, events_came: bool) {
-        if self.inbox != 0 {
-            wakes_up(self.inbox)
-            self.collect()
-        }
+        if self.inbox != 0 { wake_for_others(mut self) }
         if events_came && self.watching > 0 { self.look(0) }
         self.clock_cycles = 0
-        self.expire()
+        expire(mut self)
         self.turns_began = self.soon()
     }
     fn may_rest(mut self) -> bool {
         if self.ready.first != 0 || self.later.first != 0 { return false }
-        if self.inbox == 0 { return true }
-        self.start_driver()
-        self.hear_bell()
-        if falls_asleep(self.inbox, HEARS_BELL) { return true }
-        self.collect()
-        false
+        var rests = true
+        if self.inbox != 0 { sleep_beside_others(mut self, mut rests) }
+        rests
     }
     fn rest_or_go_on(mut self) -> Rest? {
         if !self.may_rest() {
             if self.soon() -% self.turns_began <= TURNS_AT_ONCE { return None }
             return Some(Rest { wait: 0, events: -1 })
         }
-        let wait = if self.timers == 0 { FOREVER } else { self.first_deadline() -| now_nanos() }
+        var wait = FOREVER
+        if self.timers != 0 { until_first_timer(self, mut wait) }
         let watches = self.watching > 0 || self.bell_is_heard
         Some(Rest { wait, events: if watches { self.events as isize - 1 } else { -1 } })
     }
@@ -3611,6 +3669,24 @@ impl Loop {
         self.others += 1
     }
 }
+
+@only_with(new_inbox)
+fn wake_for_others(mut me: Loop) {
+    wakes_up(me.inbox)
+    me.collect()
+}
+
+@only_with(new_inbox)
+fn sleep_beside_others(mut me: Loop, mut rests: bool) {
+    me.start_driver()
+    me.hear_bell()
+    if falls_asleep(me.inbox, HEARS_BELL) { return }
+    me.collect()
+    rests = false
+}
+
+@only_with(add_timer)
+fn until_first_timer(me: Loop, mut wait: u64) { wait = me.first_deadline() -| now_nanos() }
 
 fn not_in_a_task() -> never { panic("the loop of the system starts in `main`, not in a task") }
 

@@ -201,7 +201,7 @@ impl NSString {
         needs Foreign, Alloc
     {
         match self.UTF8String() {
-            Some(text) => text.to_string()
+            Some(text) => str.from_utf8_prefix(text.as_bytes()).to_string()
             None => String.new()
         }
     }

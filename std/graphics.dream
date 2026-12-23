@@ -1,3 +1,5 @@
+@small
+
 use std.c.Foreign
 use std.direct
 use std.intrinsics.{on_macos, on_windows}

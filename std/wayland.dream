@@ -1,6 +1,9 @@
+@small
+
 use std.cursors.{picture_of, size_of_cursors}
 use std.bar.{Look, TALL, Zone, cells_in, paint, parts_of, zone_at}
 use std.clips.{best_of, bytes_of, kind_at, kinds_in}
+use std.linuxscreen.{copy, drag, paste, pop_up, take_drops, take_text}
 use std.pane.{Pane, Rank}
 use std.shelf.Shelf
 use std.screen.{Area, Board, Button, Clip, Cursor, Event, Phase, Place, Size, State, Wish}
@@ -483,21 +486,9 @@ impl Wayland {
             Touch => self.hear_touch(op, mut args)
             Output(i) => self.hear_output(id, op, mut args)
             Device => self.hear_device(op, mut args)
-            Picked => if op == 0 {
-                self.offers.push(Offer { id: args.u() })
-            } else {
-                self.forget_offer(self.choice)
-                self.choice = args.u()
-            }
+            Picked => self.hear_picked(op, mut args)
             Source => self.hear_source(id, op, mut args)
-            PickedSource => if op == 0 {
-                let word = args.s().to_string()
-                let file = self.wire.take_file()
-                self.hand_over(id, word, file)
-            } else {
-                self.drop(id, 1)
-                if self.chosen_source == id { self.chosen_source = 0 }
-            }
+            PickedSource => self.hear_picked_source(id, op, mut args)
             Words => self.hear_words(op, mut args)
             Pinch => self.hear_pinch(op, mut args)
             Formats => if op == 1 {
@@ -550,18 +541,9 @@ impl Wayland {
             }
             "wl_subcompositor" => self.globals.nested = self.bind(name, word, 1, Quiet)
             "zxdg_decoration_manager_v1" => self.globals.bars = self.bind(name, word, 1, Quiet)
-            "wl_data_device_manager" => {
-                self.globals.devices = self.bind(name, word, min(version, 3), Quiet)
-                self.meet_seat()
-            }
-            "zwp_primary_selection_device_manager_v1" => {
-                self.globals.picked = self.bind(name, word, 1, Quiet)
-                self.meet_seat()
-            }
-            "zwp_text_input_manager_v3" => {
-                self.globals.words = self.bind(name, word, 1, Quiet)
-                self.meet_seat()
-            }
+            "wl_data_device_manager" => self.find_devices(name, word, version)
+            "zwp_primary_selection_device_manager_v1" => self.find_picker(name, word)
+            "zwp_text_input_manager_v3" => self.find_words(name, word)
             "zwp_linux_dmabuf_v1" => if version >= 3 {
                 self.globals.dmabuf = self.bind(name, word, 3, Formats)
             }
@@ -573,23 +555,63 @@ impl Wayland {
         }
     }
 
+    @only_with(copy, drag, paste, take_drops)
+    fn find_devices(mut self, name: u32, word: str, version: u32)
+        needs Alloc
+    {
+        self.globals.devices = self.bind(name, word, min(version, 3), Quiet)
+        self.meet_devices()
+    }
+
+    @only_with(copy, paste)
+    fn find_picker(mut self, name: u32, word: str)
+        needs Alloc
+    {
+        self.globals.picked = self.bind(name, word, 1, Quiet)
+        self.meet_picker()
+    }
+
+    @only_with(take_text)
+    fn find_words(mut self, name: u32, word: str)
+        needs Alloc
+    {
+        self.globals.words = self.bind(name, word, 1, Quiet)
+        self.meet_words()
+    }
+
     fn meet_seat(mut self)
         needs Alloc
     {
-        let seat = self.globals.seat
-        if seat == 0 { return }
-        if self.globals.devices != 0 && self.device == 0 {
-            self.device = self.make(Device)
-            self.send(self.globals.devices, 1, [self.device, seat])
-        }
-        if self.globals.picked != 0 && self.picker == 0 {
-            self.picker = self.make(Picked)
-            self.send(self.globals.picked, 1, [self.picker, seat])
-        }
-        if self.globals.words != 0 && self.words == 0 {
-            self.words = self.make(Words)
-            self.send(self.globals.words, 1, [self.words, seat])
-        }
+        self.meet_devices()
+        self.meet_picker()
+        self.meet_words()
+    }
+
+    @only_with(copy, drag, paste, take_drops)
+    fn meet_devices(mut self)
+        needs Alloc
+    {
+        if self.globals.seat == 0 || self.globals.devices == 0 || self.device != 0 { return }
+        self.device = self.make(Device)
+        self.send(self.globals.devices, 1, [self.device, self.globals.seat])
+    }
+
+    @only_with(copy, paste)
+    fn meet_picker(mut self)
+        needs Alloc
+    {
+        if self.globals.seat == 0 || self.globals.picked == 0 || self.picker != 0 { return }
+        self.picker = self.make(Picked)
+        self.send(self.globals.picked, 1, [self.picker, self.globals.seat])
+    }
+
+    @only_with(take_text)
+    fn meet_words(mut self)
+        needs Alloc
+    {
+        if self.globals.seat == 0 || self.globals.words == 0 || self.words != 0 { return }
+        self.words = self.make(Words)
+        self.send(self.globals.words, 1, [self.words, self.globals.seat])
     }
 
     fn meet_pointer(mut self)
@@ -845,6 +867,7 @@ impl Wayland {
         }
     }
 
+    @only_with(pop_up)
     fn place_list(mut self, owner: u32, at: Place, size: Size, shell: u32, top: u32)
         needs Alloc
     {
@@ -1600,6 +1623,7 @@ impl Wayland {
         self.words_count +%= 1
     }
 
+    @only_with(take_text)
     fn hear_words(mut self, op: u32, mut args: Args)
         needs Alloc
     {
@@ -1653,6 +1677,19 @@ impl Wayland {
         }
     }
 
+    @only_with(copy, drag, paste, take_drops)
+    fn hear_picked(mut self, op: u32, mut args: Args)
+        needs Alloc
+    {
+        if op == 0 {
+            self.offers.push(Offer { id: args.u() })
+        } else {
+            self.forget_offer(self.choice)
+            self.choice = args.u()
+        }
+    }
+
+    @only_with(copy, drag, paste, take_drops)
     fn hear_offer(mut self, id: u32, op: u32, mut args: Args)
         needs Alloc
     {
@@ -1670,6 +1707,7 @@ impl Wayland {
         self.send(id, if is_choice { 1 } else { 2 }, [])
     }
 
+    @only_with(copy, drag, paste, take_drops)
     fn hear_device(mut self, op: u32, mut args: Args)
         needs Alloc
     {
@@ -1703,16 +1741,24 @@ impl Wayland {
     {
         let n = self.drop_over else { return }
         if self.drop == 0 { return }
-        let kind = self.best_kind(self.drop)
-        let takes = self.pane(n).takes_drops
-        let Some(kind) = (if takes { kind } else { None }) else {
+        var takes = false
+        self.welcome_drop(n, mut takes)
+        if !takes {
             self.send(self.drop, 0, [self.drop_serial, 0])
             self.send(self.drop, 4, [0, 0])
-            return
         }
+    }
+
+    @only_with(take_drops)
+    fn welcome_drop(mut self, n: u32, mut takes: bool)
+        needs Alloc
+    {
+        if !self.pane(n).takes_drops { return }
+        let kind = self.best_kind(self.drop) else { return }
         self.send_text(self.drop, 0, [self.drop_serial], kind_at(kind))
         self.send(self.drop, 4, [COPIES, COPIES])
         self.tell(n, DragOver { at: self.drop_at })
+        takes = true
     }
 
     fn leave_drop(mut self)
@@ -1740,6 +1786,21 @@ impl Wayland {
         None
     }
 
+    @only_with(copy, drag)
+    fn hear_picked_source(mut self, id: u32, op: u32, mut args: Args)
+        needs Alloc
+    {
+        if op == 0 {
+            let word = args.s().to_string()
+            let file = self.wire.take_file()
+            self.hand_over(id, word, file)
+        } else {
+            self.drop(id, 1)
+            if self.chosen_source == id { self.chosen_source = 0 }
+        }
+    }
+
+    @only_with(copy, drag)
     fn hear_source(mut self, id: u32, op: u32, mut args: Args)
         needs Alloc
     {

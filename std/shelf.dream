@@ -1,3 +1,5 @@
+@small
+
 use std.intrinsics.{on_android, on_windows}
 use std.os.{File, FileKind, Mapped, OsEnv, OsFs}
 use std.png.read_png

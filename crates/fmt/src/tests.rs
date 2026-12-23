@@ -169,7 +169,7 @@ fn a_range_changes_only_what_it_touches() {
 #[test]
 fn large_files_are_formatted_in_pieces_like_whole_ones() {
     let files = dream_files();
-    let std: String = files.iter().filter(|(p, _)| p.components().any(|c| c.as_os_str() == "std")).map(|(_, t)| t.strip_prefix("@trusted\n").unwrap_or(t)).filter(|t| tokens(t).1).collect();
+    let std: String = files.iter().filter(|(p, _)| p.components().any(|c| c.as_os_str() == "std")).map(|(_, t)| ["@trusted\n", "@small\n"].iter().fold(&t[..], |t, mark| t.strip_prefix(mark).unwrap_or(t))).filter(|t| tokens(t).1).collect();
     let mut sources = SourceMap::default();
     let id = sources.add("a.dream", "a", &std[..]);
     assert!(crate::pieces(sources.file(id)).len() > 3);

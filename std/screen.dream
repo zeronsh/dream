@@ -1,4 +1,5 @@
 @trusted
+@small
 
 use std.alloc.{Arena, Heap}
 use std.androidscreen
@@ -413,7 +414,7 @@ pub fn wait_for(at: ptr<Waiting>, heap: usize) -> Event
 {
     loop {
         if is_cancelled() { fail Cancelled }
-        if take(at, heap) is Some(event) { return event.clone() }
+        if take(at, heap) is Some(move event) { return event }
         if at.peek().waiter != 0 { panic("two tasks wait for the events of one window") }
         at.change(|mut w| w.waiter = this_run())
         rest()

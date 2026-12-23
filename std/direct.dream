@@ -1,4 +1,5 @@
 @trusted
+@small
 
 use std.alloc.Heap
 use std.c.{CStr, Foreign, Function, Library}

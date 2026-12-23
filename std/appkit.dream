@@ -1,5 +1,7 @@
 @trusted
 
+@small
+
 use std.c.{CStr, Foreign}
 use std.intrinsics.{addr_of, fn_addr, int_to_ptr, size_of, slice_from_raw}
 use std.objc.{NSString, Object, Own, Selector, code_at, objc, seen_as}
@@ -374,89 +376,149 @@ fn view_class() -> ptr<Class>
     let Some(c) = objc_allocateClassPair(class_named("NSView"), "DreamView{mark}", 0) else {
         panic("no memory for a class")
     }
-    let methods: [(str, usize, str)] = [
-        ("isFlipped", code_at(yes), r"B@:"),
-        ("acceptsFirstResponder", code_at(yes), r"B@:"),
-        ("acceptsFirstMouse:", code_at(yes_to_one), r"B@:@"),
-        ("isOpaque", code_at(yes), r"B@:"),
-        ("wantsUpdateLayer", code_at(yes), r"B@:"),
-        ("keyDown:", code_at(key_down), r"v@:@"),
-        ("keyUp:", code_at(key_up), r"v@:@"),
-        ("flagsChanged:", code_at(flags_changed), r"v@:@"),
-        ("mouseDown:", code_at(mouse_down), r"v@:@"),
-        ("rightMouseDown:", code_at(mouse_down), r"v@:@"),
-        ("otherMouseDown:", code_at(mouse_down), r"v@:@"),
-        ("mouseUp:", code_at(mouse_up), r"v@:@"),
-        ("rightMouseUp:", code_at(mouse_up), r"v@:@"),
-        ("otherMouseUp:", code_at(mouse_up), r"v@:@"),
-        ("mouseMoved:", code_at(mouse_moved), r"v@:@"),
-        ("mouseDragged:", code_at(mouse_moved), r"v@:@"),
-        ("rightMouseDragged:", code_at(mouse_moved), r"v@:@"),
-        ("otherMouseDragged:", code_at(mouse_moved), r"v@:@"),
-        ("mouseExited:", code_at(mouse_left), r"v@:@"),
-        ("cursorUpdate:", code_at(cursor_update), r"v@:@"),
-        ("scrollWheel:", code_at(scrolled), r"v@:@"),
-        ("magnifyWithEvent:", code_at(pinched), r"v@:@"),
-        ("rotateWithEvent:", code_at(turned), r"v@:@"),
-        ("tick:", code_at(tick), r"v@:@"),
-        ("popUp:", code_at(pops_up), r"v@:@"),
-        ("chosen:", code_at(chosen), r"v@:@"),
-        ("insertText:replacementRange:", code_at(insert_text), r"v@:@{_NSRange=QQ}"),
-        ("doCommandBySelector:", code_at(do_command), r"v@::"),
-        (
-            "setMarkedText:selectedRange:replacementRange:",
-            code_at(set_marked),
-            r"v@:@{_NSRange=QQ}{_NSRange=QQ}"
-        ),
-        ("unmarkText", code_at(unmark), r"v@:"),
-        ("hasMarkedText", code_at(has_marked), r"B@:"),
-        ("markedRange", code_at(marked_range), r"{_NSRange=QQ}@:"),
-        ("selectedRange", code_at(selected_range), r"{_NSRange=QQ}@:"),
-        ("validAttributesForMarkedText", code_at(no_attributes), r"@@:"),
-        (
-            "attributedSubstringForProposedRange:actualRange:",
-            code_at(no_text_there),
-            r"@@:{_NSRange=QQ}^{_NSRange=QQ}"
-        ),
-        ("characterIndexForPoint:", code_at(no_index), r"Q@:{CGPoint=dd}"),
-        (
-            "firstRectForCharacterRange:actualRange:",
-            code_at(caret_on_screen),
-            r"{CGRect={CGPoint=dd}{CGSize=dd}}@:{_NSRange=QQ}^{_NSRange=QQ}"
-        ),
-        ("windowShouldClose:", code_at(should_close), r"B@:@"),
-        ("windowDidResize:", code_at(window_changed), r"v@:@"),
-        ("windowDidBecomeKey:", code_at(window_changed), r"v@:@"),
-        ("windowDidResignKey:", code_at(window_changed), r"v@:@"),
-        ("windowDidEnterFullScreen:", code_at(window_changed), r"v@:@"),
-        ("windowDidExitFullScreen:", code_at(window_changed), r"v@:@"),
-        ("windowDidChangeOcclusionState:", code_at(window_changed), r"v@:@"),
-        ("windowDidChangeBackingProperties:", code_at(window_changed), r"v@:@"),
-        ("viewDidChangeEffectiveAppearance", code_at(looks_changed), r"v@:"),
-        ("applicationShouldTerminate:", code_at(should_quit), r"Q@:@"),
-        ("draggingEntered:", code_at(drag_over), r"Q@:@"),
-        ("draggingUpdated:", code_at(drag_over), r"Q@:@"),
-        ("draggingExited:", code_at(drag_left), r"v@:@"),
-        ("performDragOperation:", code_at(dropped), r"B@:@"),
-        ("draggingSession:sourceOperationMaskForDraggingContext:", code_at(copies), r"Q@:@q"),
-        ("isAccessibilityElement", code_at(no), r"B@:"),
-        ("accessibilityChildren", code_at(children), r"@@:"),
-        ("accessibilityHitTest:", code_at(hit_test), r"@@:{CGPoint=dd}"),
-        ("accessibilityFocusedUIElement", code_at(focused_node), r"@@:")
-    ]
-    for (name, code, types) in methods {
-        class_addMethod(c, sel_registerName("{name}"), int_to_ptr<u8>(code), "{types}")
-    }
-    for name in [
-        "NSTextInputClient",
-        "NSWindowDelegate",
-        "NSApplicationDelegate",
-        "NSDraggingSource"
-    ] {
-        if objc_getProtocol("{name}") is Some(p) { class_addProtocol(c, p) }
-    }
+    answer_to(c, r"B@:", [
+        ("isFlipped", code_at(yes)),
+        ("acceptsFirstResponder", code_at(yes)),
+        ("isOpaque", code_at(yes)),
+        ("wantsUpdateLayer", code_at(yes))
+    ])
+    answer_to(c, r"B@:@", [
+        ("acceptsFirstMouse:", code_at(yes_to_one)),
+        ("windowShouldClose:", code_at(should_close))
+    ])
+    answer_to(c, r"Q@:@", [("applicationShouldTerminate:", code_at(should_quit))])
+    answer_to(c, r"v@:", [("viewDidChangeEffectiveAppearance", code_at(looks_changed))])
+    let (down, up, moved, changed) = (
+        code_at(mouse_down),
+        code_at(mouse_up),
+        code_at(mouse_moved),
+        code_at(window_changed)
+    )
+    answer_to(c, r"v@:@", [
+        ("keyDown:", code_at(key_down)),
+        ("keyUp:", code_at(key_up)),
+        ("flagsChanged:", code_at(flags_changed)),
+        ("mouseDown:", down),
+        ("rightMouseDown:", down),
+        ("otherMouseDown:", down),
+        ("mouseUp:", up),
+        ("rightMouseUp:", up),
+        ("otherMouseUp:", up),
+        ("mouseMoved:", moved),
+        ("mouseDragged:", moved),
+        ("rightMouseDragged:", moved),
+        ("otherMouseDragged:", moved),
+        ("mouseExited:", code_at(mouse_left)),
+        ("scrollWheel:", code_at(scrolled)),
+        ("magnifyWithEvent:", code_at(pinched)),
+        ("rotateWithEvent:", code_at(turned)),
+        ("tick:", code_at(tick)),
+        ("windowDidResize:", changed),
+        ("windowDidBecomeKey:", changed),
+        ("windowDidResignKey:", changed),
+        ("windowDidEnterFullScreen:", changed),
+        ("windowDidExitFullScreen:", changed),
+        ("windowDidChangeOcclusionState:", changed),
+        ("windowDidChangeBackingProperties:", changed)
+    ])
+    keep_to(c, "NSWindowDelegate")
+    keep_to(c, "NSApplicationDelegate")
+    hear_text(c)
+    hear_menus(c)
+    hear_cursor(c)
+    hear_drops(c)
+    hear_drags(c)
+    hear_readers(c)
     objc_registerClassPair(c)
     c
+}
+
+fn answer_to(c: ptr<Class>, types: str, methods: [(str, usize)])
+    needs Foreign
+{
+    for (name, code) in methods {
+        class_addMethod(c, sel_registerName("{name}"), int_to_ptr<u8>(code), "{types}")
+    }
+}
+
+fn keep_to(c: ptr<Class>, name: str)
+    needs Foreign
+{
+    if objc_getProtocol("{name}") is Some(p) { class_addProtocol(c, p) }
+}
+
+@only_with(take_text)
+fn hear_text(c: ptr<Class>)
+    needs Foreign
+{
+    answer_to(c, r"v@:@{_NSRange=QQ}", [("insertText:replacementRange:", code_at(insert_text))])
+    answer_to(c, r"v@::", [("doCommandBySelector:", code_at(do_command))])
+    answer_to(c, r"v@:@{_NSRange=QQ}{_NSRange=QQ}", [(
+        "setMarkedText:selectedRange:replacementRange:",
+        code_at(set_marked)
+    )])
+    answer_to(c, r"v@:", [("unmarkText", code_at(unmark))])
+    answer_to(c, r"B@:", [("hasMarkedText", code_at(has_marked))])
+    answer_to(c, r"{_NSRange=QQ}@:", [
+        ("markedRange", code_at(marked_range)),
+        ("selectedRange", code_at(selected_range))
+    ])
+    answer_to(c, r"@@:", [("validAttributesForMarkedText", code_at(no_attributes))])
+    answer_to(c, r"@@:{_NSRange=QQ}^{_NSRange=QQ}", [(
+        "attributedSubstringForProposedRange:actualRange:",
+        code_at(no_text_there)
+    )])
+    answer_to(c, r"Q@:{CGPoint=dd}", [("characterIndexForPoint:", code_at(no_index))])
+    answer_to(c, r"{CGRect={CGPoint=dd}{CGSize=dd}}@:{_NSRange=QQ}^{_NSRange=QQ}", [(
+        "firstRectForCharacterRange:actualRange:",
+        code_at(caret_on_screen)
+    )])
+    keep_to(c, "NSTextInputClient")
+}
+
+@only_with(pop_up, set_menus)
+fn hear_menus(c: ptr<Class>)
+    needs Foreign
+{
+    answer_to(c, r"v@:@", [("popUp:", code_at(pops_up)), ("chosen:", code_at(chosen))])
+}
+
+@only_with(set_cursor)
+fn hear_cursor(c: ptr<Class>)
+    needs Foreign
+{
+    answer_to(c, r"v@:@", [("cursorUpdate:", code_at(cursor_update))])
+}
+
+@only_with(take_drops)
+fn hear_drops(c: ptr<Class>)
+    needs Foreign
+{
+    answer_to(c, r"Q@:@", [
+        ("draggingEntered:", code_at(drag_over)),
+        ("draggingUpdated:", code_at(drag_over))
+    ])
+    answer_to(c, r"v@:@", [("draggingExited:", code_at(drag_left))])
+    answer_to(c, r"B@:@", [("performDragOperation:", code_at(dropped))])
+}
+
+@only_with(drag)
+fn hear_drags(c: ptr<Class>)
+    needs Foreign
+{
+    keep_to(c, "NSDraggingSource")
+}
+
+@only_with(describe)
+fn hear_readers(c: ptr<Class>)
+    needs Foreign
+{
+    answer_to(c, r"B@:", [("isAccessibilityElement", code_at(no))])
+    answer_to(c, r"@@:", [
+        ("accessibilityChildren", code_at(children)),
+        ("accessibilityFocusedUIElement", code_at(focused_node))
+    ])
+    answer_to(c, r"@@:{CGPoint=dd}", [("accessibilityHitTest:", code_at(hit_test))])
 }
 
 foreign fn yes(me: view View, name: ptr<Selector>) -> bool { true }
@@ -550,14 +612,20 @@ foreign fn key_down(me: view View, name: ptr<Selector>, event: view NSEvent)
         tell(p, Down(press))
         return
     }
+    hear_letters(me, event, press)
+}
+
+@only_with(take_text)
+fn hear_letters(me: view View, event: view NSEvent, press: Press)
+    needs Foreign
+{
+    let p = pane_of(me)
+    let was_composing = p.peek().marked.len > 0
+    if press.held.command || !was_composing { tell(p, Down(press)) }
     if press.held.command {
-        tell(p, Down(press))
         if shortcut(press) is Some(what) { tell(p, Edit { what, selects: false }) }
         return
     }
-    let was_composing = p.peek().marked.len > 0
-    let before = p.peek().waiting.events.len
-    if !was_composing { tell(p, Down(press)) }
     let list = NSMutableArray.new()
     defer list.release()
     list.add(addr_of(event).cast<Object>())
@@ -1093,7 +1161,7 @@ pub fn open(desk: usize, wish: Wish) -> usize
     }
     if !wish.is_hidden {
         give_screen_a_program(p, d)
-        if !d.peek().has_menus { set_menus(desk, []) }
+        if !d.peek().has_menus { show_menus(desk, own_menus()) }
         w.makeKeyAndOrderFront(None)
         NSApplication.sharedApplication().activate()
     }
@@ -1140,7 +1208,7 @@ pub fn close(at: usize)
         link.peek().invalidate()
         objc_release(link.cast<Object>())
     }
-    describe(at, [])
+    forget_nodes(at)
     if p.peek().window is Some(window) {
         window.peek().setDelegate(None)
         window.peek().orderOut(None)
@@ -1149,6 +1217,13 @@ pub fn close(at: usize)
     }
     p.change(|mut p| p.heap.release())
     objc_release(p.peek().view.cast<Object>())
+}
+
+@only_with(describe)
+fn forget_nodes(at: usize)
+    needs Foreign
+{
+    describe(at, [])
 }
 
 @internal
@@ -1314,13 +1389,20 @@ fn entry(title: str, action: str, letter: str) -> Own<NSMenuItem>
     NSMenuItem.initWithTitle(text.get(), run, key.get()) else { panic("no memory for a menu") }
 }
 
-fn menu_of(title: str, choices: [Choice], target: ptr<View>?) -> Own<NSMenu>
+fn menu_named(title: str) -> Own<NSMenu>
     needs Foreign
 {
     let text = NSString.of(title)
     defer text.release()
     let menu = NSMenu.initWithTitle(text.get()) else { panic("no memory for a menu") }
     menu.setAutoenablesItems(false)
+    menu
+}
+
+fn menu_of(title: str, choices: [Choice], target: ptr<View>?) -> Own<NSMenu>
+    needs Foreign
+{
+    let menu = menu_named(title)
     for c in choices {
         if c.title == "" {
             let line = NSMenuItem.separatorItem()
@@ -1354,23 +1436,35 @@ fn hang(menu: view NSMenu, title: str, move below: Own<NSMenu>)
     below.release()
 }
 
-@internal
-pub fn set_menus(desk: usize, menus: [Menu])
+fn own_menus() -> Own<NSMenu>
     needs Foreign
 {
-    let d = int_to_ptr<Desk>(desk)
-    let bar = menu_of("", [], None)
-    defer bar.release()
-    let own = menu_of("", [], None)
+    let bar = menu_named("")
+    let own = menu_named("")
     for (title, action, letter) in [("Hide", "hide:", "h"), ("Quit", "terminate:", "q")] {
         let item = entry(title, action, letter)
         own.addItem(item.get())
         item.release()
     }
     hang(bar.get(), "", move own)
-    for m in menus { hang(bar.get(), m.title, menu_of(m.title, m.choices, None)) }
+    bar
+}
+
+fn show_menus(desk: usize, move bar: Own<NSMenu>)
+    needs Foreign
+{
     NSApplication.sharedApplication().setMainMenu(bar.get())
-    d.change(|mut d| d.has_menus = true)
+    bar.release()
+    int_to_ptr<Desk>(desk).change(|mut d| d.has_menus = true)
+}
+
+@internal
+pub fn set_menus(desk: usize, menus: [Menu])
+    needs Foreign
+{
+    let bar = own_menus()
+    for m in menus { hang(bar.get(), m.title, menu_of(m.title, m.choices, None)) }
+    show_menus(desk, move bar)
 }
 
 foreign fn chosen(me: view View, name: ptr<Selector>, item: view NSMenuItem)
@@ -1756,25 +1850,27 @@ fn node_class() -> ptr<Class>
     let Some(c) = objc_allocateClassPair(base, "DreamNode{mark}", 0) else {
         panic("no memory for a class")
     }
-    let methods: [(str, usize, str)] = [
-        ("isAccessibilityElement", code_at(node_is_one), r"B@:"),
-        ("isAccessibilityEnabled", code_at(node_is_enabled), r"B@:"),
-        ("isAccessibilityFocused", code_at(node_is_focused), r"B@:"),
-        ("setAccessibilityFocused:", code_at(node_focus), r"v@:B"),
-        ("accessibilityRole", code_at(node_role), r"@@:"),
-        ("accessibilityLabel", code_at(node_label), r"@@:"),
-        ("accessibilityValue", code_at(node_value), r"@@:"),
-        ("setAccessibilityValue:", code_at(node_set_value), r"v@:@"),
-        ("accessibilityFrame", code_at(node_frame), r"{CGRect={CGPoint=dd}{CGSize=dd}}@:"),
-        ("accessibilityParent", code_at(node_parent), r"@@:"),
-        ("accessibilityWindow", code_at(node_window), r"@@:"),
-        ("accessibilityTopLevelUIElement", code_at(node_window), r"@@:"),
-        ("accessibilityChildren", code_at(node_children), r"@@:"),
-        ("accessibilityPerformPress", code_at(node_press), r"B@:")
-    ]
-    for (name, code, types) in methods {
-        class_addMethod(c, sel_registerName("{name}"), int_to_ptr<u8>(code), "{types}")
-    }
+    answer_to(c, r"B@:", [
+        ("isAccessibilityElement", code_at(node_is_one)),
+        ("isAccessibilityEnabled", code_at(node_is_enabled)),
+        ("isAccessibilityFocused", code_at(node_is_focused)),
+        ("accessibilityPerformPress", code_at(node_press))
+    ])
+    answer_to(c, r"v@:B", [("setAccessibilityFocused:", code_at(node_focus))])
+    answer_to(c, r"@@:", [
+        ("accessibilityRole", code_at(node_role)),
+        ("accessibilityLabel", code_at(node_label)),
+        ("accessibilityValue", code_at(node_value)),
+        ("accessibilityParent", code_at(node_parent)),
+        ("accessibilityWindow", code_at(node_window)),
+        ("accessibilityTopLevelUIElement", code_at(node_window)),
+        ("accessibilityChildren", code_at(node_children))
+    ])
+    answer_to(c, r"v@:@", [("setAccessibilityValue:", code_at(node_set_value))])
+    answer_to(c, r"{CGRect={CGPoint=dd}{CGSize=dd}}@:", [(
+        "accessibilityFrame",
+        code_at(node_frame)
+    )])
     objc_registerClassPair(c)
     c
 }

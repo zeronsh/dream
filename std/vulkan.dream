@@ -1,4 +1,5 @@
 @trusted
+@small
 
 use std.alloc.Heap
 use std.androidscreen

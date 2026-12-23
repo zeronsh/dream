@@ -1,3 +1,5 @@
+@small
+
 use std.bus.{Bus, FakeBus, Heard, Words}
 use std.clips.link_as_place
 use std.os.OsEnv
@@ -123,6 +125,20 @@ fn is_dark_in(heard: Heard, skipped: str) -> bool {
     }
 }
 
+fn begin_text(mut d: Desktop)
+    needs Alloc
+{
+    d.tell("FocusIn", "", Words {})
+}
+
+fn hear_choices(mut d: Desktop)
+    needs Alloc
+{
+    if d.hears_requests { return }
+    d.hears_requests = true
+    d.bus.hear_about("type='signal',interface='{REQUEST}',member='Response'")
+}
+
 impl Desktop {
     pub fn open(may_have_methods: bool) -> Desktop?
         needs Alloc
@@ -145,19 +161,24 @@ impl Desktop {
         words.s(LOOKS)
         words.s(SCHEME)
         d.asked_dark = d.bus.call(PORTAL, PORTAL_AT, SETTINGS, "Read", "ss", words)
-        if has_methods {
-            var words = Words {}
-            words.s("dream")
-            d.asked_context = d.bus.call(
-                METHODS,
-                METHODS_AT,
-                "org.freedesktop.IBus.Portal",
-                "CreateInputContext",
-                "s",
-                words
-            )
-        }
+        if has_methods { d.ask_for_context() }
         d
+    }
+
+    @only_with(begin_text)
+    fn ask_for_context(mut self)
+        needs Alloc
+    {
+        var words = Words {}
+        words.s("dream")
+        self.asked_context = self.bus.call(
+            METHODS,
+            METHODS_AT,
+            "org.freedesktop.IBus.Portal",
+            "CreateInputContext",
+            "s",
+            words
+        )
     }
 
     pub fn is_gone(self) -> bool { self.bus.is_gone() }
@@ -181,6 +202,7 @@ impl Desktop {
         told
     }
 
+    @only_with(begin_text)
     fn lose_methods(mut self, mut told: Vec<Told>)
         needs Alloc
     {
@@ -202,32 +224,37 @@ impl Desktop {
         needs Alloc
     {
         if heard.is_answer() { return self.hear_answer(heard, mut told) }
-        if heard.path == self.context && self.context != "" {
+        if self.context != "" && heard.path == self.context {
             return self.hear_method(heard, mut told)
         }
         if heard.member == "SettingChanged" {
             var r = heard.read()
             if r.s() == LOOKS && r.s() == SCHEME { told.push(Dark(is_dark_in(heard, "ss"))) }
         }
-        if heard.member == "Response" {
-            for mut request in mut self.requests {
-                if request.path != heard.path { continue }
-                request.is_over = true
-                var r = heard.read()
-                if r.u() != 0 { continue }
-                let end = r.list(8)
-                while r.at < end {
-                    r.align(8)
-                    let is_files = r.s() == "uris"
-                    let kind = r.g().to_string()
-                    if !is_files || kind != "as" {
-                        r.skip(kind)
-                        continue
-                    }
-                    let last = r.list(4)
-                    while r.at < last {
-                        if link_as_place(r.s()) is Some(p) { request.files.push(p.to_string()) }
-                    }
+        if heard.member == "Response" { self.hear_choice(heard) }
+    }
+
+    @only_with(hear_choices)
+    fn hear_choice(mut self, heard: Heard)
+        needs Alloc
+    {
+        for mut request in mut self.requests {
+            if request.path != heard.path { continue }
+            request.is_over = true
+            var r = heard.read()
+            if r.u() != 0 { continue }
+            let end = r.list(8)
+            while r.at < end {
+                r.align(8)
+                let is_files = r.s() == "uris"
+                let kind = r.g().to_string()
+                if !is_files || kind != "as" {
+                    r.skip(kind)
+                    continue
+                }
+                let last = r.list(4)
+                while r.at < last {
+                    if link_as_place(r.s()) is Some(p) { request.files.push(p.to_string()) }
                 }
             }
         }
@@ -236,10 +263,18 @@ impl Desktop {
     fn hear_answer(mut self, heard: Heard, mut told: Vec<Told>)
         needs Alloc
     {
-        if heard.answers == 1 { self.own_name = heard.read().s().to_string() }
         if heard.answers == self.asked_dark && heard.is_good() {
             told.push(Dark(is_dark_in(heard, "")))
         }
+        self.hear_request(heard)
+        self.hear_context(heard)
+        self.hear_stroke(heard, mut told)
+    }
+
+    @only_with(begin_text)
+    fn hear_context(mut self, heard: Heard)
+        needs Alloc
+    {
         if heard.answers == self.asked_context && heard.is_good() && heard.signature == "o" {
             self.context = heard.read().s().to_string()
             self.bus.hear_about("type='signal',interface='{CONTEXT}',path='{self.context.replace("'", "")}'")
@@ -247,6 +282,13 @@ impl Desktop {
             words.u(SHOWS_WORDS)
             self.tell("SetCapabilities", "u", words)
         }
+    }
+
+    @only_with(hear_choices)
+    fn hear_request(mut self, heard: Heard)
+        needs Alloc
+    {
+        if heard.answers == 1 { self.own_name = heard.read().s().to_string() }
         for mut r in mut self.requests {
             if r.serial != heard.answers { continue }
             if heard.is_good() && heard.signature == "o" {
@@ -255,6 +297,12 @@ impl Desktop {
                 r.is_over = true
             }
         }
+    }
+
+    @only_with(begin_text)
+    fn hear_stroke(mut self, heard: Heard, mut told: Vec<Told>)
+        needs Alloc
+    {
         for mut w in mut self.waiting {
             if w.serial != heard.answers || w.serial == 0 { continue }
             w.serial = 0
@@ -272,6 +320,7 @@ impl Desktop {
         }
     }
 
+    @only_with(begin_text)
     fn hear_method(mut self, heard: Heard, mut told: Vec<Told>)
         needs Alloc
     {
@@ -339,7 +388,7 @@ impl Desktop {
         let had = self.spot
         self.spot = spot
         if spot is Some(s) {
-            if had is None { self.tell("FocusIn", "", Words {}) }
+            if had is None { begin_text(mut self) }
             if had is Some(h) && h.window != s.window { self.tell("Reset", "", Words {}) }
             var words = Words {}
             for v in [s.x, s.y, s.width, s.height] { words.i(v) }
@@ -353,10 +402,7 @@ impl Desktop {
     pub fn pick(mut self, parent: str, wish: Pick, saves: str?) -> u32
         needs Alloc
     {
-        if !self.hears_requests {
-            self.hears_requests = true
-            self.bus.hear_about("type='signal',interface='{REQUEST}',member='Response'")
-        }
+        hear_choices(mut self)
         self.last_request += 1
         let number = self.last_request
         var words = Words {}
