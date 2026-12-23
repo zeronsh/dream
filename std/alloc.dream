@@ -195,7 +195,7 @@ impl Arena {
     pub fn take_back(mut self, at: usize, added: usize) {
         if watch_table().address() != 0 { return self.take_back_wiped(at, added, false) }
         if self.added != added { return self.drop_added(at, added, false) }
-        if self.hole.from >= at { self.drop_holes(at) }
+        if self.hole.to > at { self.drop_holes(at) }
         self.pos = at
     }
     @lang("Arena.take_back_alone")
@@ -214,7 +214,7 @@ impl Arena {
     @noinline
     fn take_back_wiped(mut self, at: usize, added: usize, spoils: bool) {
         if self.added != added { return self.drop_added(at, added, spoils) }
-        if self.hole.from >= at { self.drop_holes(at) }
+        if self.hole.to > at { self.drop_holes(at) }
         wipe_bytes(at, self.pos, spoils)
         self.pos = at
     }
@@ -222,6 +222,7 @@ impl Arena {
     @noinline
     fn drop_holes(mut self, at: usize) {
         while self.hole.from >= at { self.hole = int_to_ptr<Hole>(self.hole.from).load() }
+        if self.hole.to > at { self.hole.to = at }
     }
     @cold
     @noinline
@@ -257,7 +258,7 @@ impl Arena {
             self.hole = Hole { from: header.add(4).load(), to: header.add(5).load() }
             self.step = header.add(6).load()
         }
-        if self.hole.from >= at { self.drop_holes(at) }
+        if self.hole.to > at { self.drop_holes(at) }
         wipe_bytes(at, self.end, spoils)
         self.pos = at
         if oldest == 0 { return }
@@ -1335,6 +1336,62 @@ test "an arena goes back to a mark, whatever was added behind it" {
         expect size_of_chunks(a) <= 4.mib
     }
     expect holds(before, 100, 1) && holds(kept, 40, 3)
+}
+
+test "what was there before a mark may be freed behind it" {
+    var arena = Arena(1.kib)
+    let a = addr_of_mut(mut arena)
+    let old = filled(a, 64, 1)
+    let at = (a.peek().mark(), a.peek().chunks_so_far())
+    let young = filled(a, 64, 2)
+    filled(a, 64, 3)
+    a.change(|mut a| a.free(old, 64, 8))
+    a.change(|mut a| a.free(young, 64, 8))
+    a.change(|mut a| a.take_back(at.0, at.1))
+    let first = filled(a, 64, 4)
+    let second = filled(a, 16, 5)
+    a.change(|mut a| a.free(second, 16, 8))
+    let third = filled(a, 64, 6)
+    filled(a, 256, 7)
+    expect holds(first, 64, 4) && holds(third, 64, 6)
+}
+
+test "blocks never overlap, whatever is freed between marks" {
+    var state = 7u64
+    var checked = 0usize
+    for round in 0..200usize {
+        var arena = Arena(1.kib)
+        let a = addr_of_mut(mut arena)
+        var live: Vec<(usize, usize, u8, usize)> = []
+        var marks: Vec<(usize, usize)> = []
+        for step in 0..200usize {
+            state = state *% 6364136223846793005 +% 1442695040888963407
+            let what = (state >> 33) as usize
+            let with = (step % 251) as u8
+            if what % 20 < 8 || live.len == 0 {
+                let size = if what % 53 == 0 { 30000 } else { 1 + what / 20 % 90 }
+                live.push((filled(a, size, with).address(), size, with, marks.len))
+            } else if what % 20 < 14 {
+                let (at, size, held, _) = live.remove(what / 20 % live.len)
+                expect holds(int_to_ptr<u8>(at), size, held)
+                a.change(|mut a| a.free(int_to_ptr<u8>(at), size, 8))
+            } else if what % 20 < 16 {
+                let (at, size, held, _) = live.remove(what / 20 % live.len)
+                let bigger = a.change(|mut a| a.grow(int_to_ptr<u8>(at), size, size * 2, 8))
+                expect holds(bigger, size, held)
+                ptr_set(bigger, with, size * 2)
+                live.push((bigger.address(), size * 2, with, marks.len))
+            } else if what % 20 < 18 {
+                marks.push((a.peek().mark(), a.peek().chunks_so_far()))
+            } else if marks.pop() is Some((at, added)) {
+                a.change(|mut a| a.take_back(at, added))
+                live.retain(|(_, _, _, depth)| depth <= marks.len)
+                for (at, size, held, _) in live { expect holds(int_to_ptr<u8>(at), size, held) }
+                checked += live.len
+            }
+        }
+    }
+    expect checked > 1000
 }
 
 test "marks lie inside of each other and at the end of a chunk" {
