@@ -1,0 +1,93 @@
+use std.c.Foreign
+use std.metal.{Commands, Format, Gpu, Plan}
+use std.objc.Problem
+use std.screen.{Screen, ScreenError, Size, Wish}
+
+const SOURCE: str = r"
+#include <metal_stdlib>
+using namespace metal;
+struct Corner { float2 at; float2 unused; float4 color; };
+struct Out { float4 at [[position]]; float4 color; };
+vertex Out corner(const device Corner *all [[buffer(0)]], uint i [[vertex_id]]) {
+    return { float4(all[i].at, 0, 1), all[i].color };
+}
+fragment float4 plain(Out in [[stage_in]]) { return in.color; }
+kernel void doubled(device uint *all [[buffer(0)]], constant uint &by [[buffer(1)]], uint i [[thread_position_in_grid]]) {
+    all[i] = all[i] * 2 + by;
+}
+"
+
+@ordered
+struct Corner { at: [f32; 2], unused: [f32; 2] = [0.0; 2], color: [f32; 4] }
+
+fn main()
+    needs Foreign, Out, Alloc, Screen
+    fails Problem, ScreenError
+{
+    let gpu = Gpu.open() else {
+        Out.println("this machine has no GPU that Metal can use")
+        return
+    }
+    defer gpu.close()
+    let shaders = gpu.shaders(SOURCE)?
+    defer shaders.close()
+    let plain = gpu.pipeline(shaders, Plan { vertex: "corner", fragment: "plain" })?
+    defer plain.close()
+    let doubled = gpu.kernel(shaders, "doubled")?
+    defer doubled.close()
+
+    let left = [1.0f32, 0.0, 0.0, 1.0]
+    let corners = [
+        Corner { at: [-1.0, -1.0], color: left },
+        Corner { at: [0.0, -1.0], color: left },
+        Corner { at: [-1.0, 1.0], color: left },
+        Corner { at: [0.0, 1.0], color: left }
+    ]
+    let picture = gpu.texture(4, 2)
+    defer picture.close()
+    var pass = gpu.begin().draw(picture, Some([0.0, 0.0, 1.0, 1.0]))
+    pass.use_pipeline(plain)
+    pass.give(0, corners)
+    pass.strip(4)
+    pass.end().send()
+    Out.println("{gpu.read_texture(picture):?}")
+
+    var many: Vec<Corner> = []
+    for i in 0..3000 { many.push(corners[i % 4]) }
+    for turn in 0..10 {
+        var pass = gpu.begin().draw(picture)
+        pass.use_pipeline(plain)
+        pass.give(0, many)
+        pass.strip(3000)
+        pass.end().send()
+    }
+    Out.println("{gpu.read_texture(picture)[0..8]:?}")
+
+    let numbers = gpu.buffer([1u32, 2, 3, 4, 5])
+    defer numbers.close()
+    var work = gpu.begin().compute()
+    work.give_buffer(0, numbers)
+    work.give(1, [100u32])
+    work.run(doubled, 4)
+    work.end().send()
+    var back = [0u32; 5]
+    gpu.read(numbers, mut back)
+    Out.println("{back:?}")
+
+    var small = gpu.texture(3, 3, Coverage)
+    defer small.close()
+    small.write(1, 1, 2, 2, [1, 2, 3, 4])
+    Out.println("{gpu.read_texture(small):?}")
+
+    let window = Screen.open(Wish { size: Size { width: 200.0, height: 100.0 }, is_hidden: true })?
+    defer Screen.close(move window)
+    var layer = gpu.layer(window)
+    defer layer.close()
+    var shown = 0
+    for i in 0..6 {
+        let Some(next) = layer.next(400 + i, 200, 2.0) else { continue }
+        gpu.begin().draw_picture(next, Some([0.0, 1.0, 0.0, 1.0])).end().show(move next)
+        shown += 1
+    }
+    Out.println("{shown}")
+}

@@ -1,0 +1,56 @@
+false false 2 Size { width: 300.0, height: 200.0 }
+- keys
+Down Char('a') 0 false false
+Up Char('a')
+Down Enter 36 false false
+Up Enter
+- text
+Down Char('e') 14 false false
+Text("é")
+Up Char('e')
+Down Left 123 true false
+Edit { what: Left, selects: true }
+Up Left
+Down Enter 36 false false
+Edit { what: NewLine, selects: false }
+Up Enter
+Down Char('c') 8 false true
+Edit { what: Copy, selects: false }
+Up Char('c')
+Composing { text: "にほ", from: 3, to: 6 }
+Composing { text: "", from: 0, to: 0 }
+Text("日本")
+- pointer, frame, size
+Pushed Place { x: 40.0, y: 50.0 } Main 1
+Released Place { x: 40.0, y: 50.0 }
+Changed Size { width: 320.0, height: 200.0 } false
+Frame true
+- menus
+0 Hide "h"
+0 Quit "q"
+1 Remove "\u{8}"
+1 Other ""
+Chosen(7)
+- closing
+false
+Closing
+0
+Closing
+Closing
+- read aloud
+0
+Read
+AXGroup form
+  AXStaticText = Name
+  AXTextField Name = Ann
+AXButton Save
+focus: AXTextField Name = Ann
+Act { node: 4, what: Press }
+- clipboard
+Clip { text: Some("Grüße"), png: None, files: ["/tmp/a b", "/tmp/ü"] }
+0
+1 true
+DragOver { at: Place { x: 30.0, y: 50.0 } }
+Dropped { at: Place { x: 30.0, y: 50.0 }, clip: Clip { text: Some("Grüße"), png: None, files: ["/tmp/a b", "/tmp/ü"] } }
+Clip { text: None, png: None, files: [] }
+false false

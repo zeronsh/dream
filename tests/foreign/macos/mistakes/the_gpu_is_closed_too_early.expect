@@ -1,0 +1,6 @@
+the_gpu_is_closed_too_early.dream:9:5: error E0502: `pass` points into a value that has moved
+    pass.end().send()
+  line 7: `pass` points into `gpu` since here
+  line 8: `gpu` is moved away here
+  finish using the view before the move, or keep an owned copy
+1 error; `dream explain E0502` tells more

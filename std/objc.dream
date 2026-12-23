@@ -1,4 +1,4 @@
-use std.alloc.Alloc
+use std.alloc.{Alloc, Heap}
 use std.c.{CStr, Foreign, Function}
 use std.fmt.{Debug, Display, Fmt}
 use std.intrinsics.{
@@ -9,6 +9,7 @@ use std.macros.{Code, MacroError, Module, Parser, Span, Token, TokenKind, Tokens
 use std.mem.Plain
 use std.memory.agreed
 use std.option.Option
+use std.roster.in_heap
 use std.rt.panic
 use std.string.String
 use std.task.{hold_still, move_again}
@@ -18,7 +19,8 @@ foreign "objc" {
     pub type Selector
     type Class
     type Protocol
-    type Super
+    @symbol("objc_msgSendSuper")
+    fn to_the_base(to: ptr<Super>, selector: ptr<Selector>)
     fn objc_retain(object: ptr<Object>) -> ptr<Object>
     fn objc_release(object: ptr<Object>)
     fn objc_claimAutoreleasedReturnValue(object: ptr<Object>?) -> ptr<Object>?
@@ -329,6 +331,8 @@ pub fn run_later<A: Copy, R: Copy>(at: ptr<Later>, args: A) -> R
     run.call(args)
 }
 
+foreign struct Super { object: ptr<Object>, class: ptr<Class> }
+
 struct Room {
     owner: usize
     depth: usize
@@ -336,25 +340,26 @@ struct Room {
 
 const HOLDS_STILL: usize = 1 << 32
 
+const AFTER_THE_ROOT: usize = 16
+
 @inline
-fn room_of(object: ptr<Object>) -> ptr<Room>
+fn room_of(object: ptr<Object>, after_root: bool = false) -> ptr<Room>
     needs Foreign
 {
+    if after_root { return int_to_ptr<Room>(object.address() + AFTER_THE_ROOT) }
     int_to_ptr<Room>(object_getIndexedIvars(object).address() + 15 & ~15)
 }
 
 @inline
-fn enter(object: ptr<Object>, more: usize) -> ptr<Room>
+fn enter(object: ptr<Object>, more: usize, after_root: bool) -> ptr<Room>
     needs Foreign
 {
-    let at = room_of(object)
+    let at = room_of(object, after_root)
     let owner = at.cast<usize>()
     let me = thread_ptr().address()
     if atomic_load(owner) == me {
         let held = at.load()
-        if held.depth >= HOLDS_STILL || more >= HOLDS_STILL {
-            panic("a method changes the state of an object while another method of it still runs")
-        }
+        if held.depth >= HOLDS_STILL || more >= HOLDS_STILL { still_runs() }
         at.store(Room { owner: me, depth: held.depth + 1 })
         return at
     }
@@ -377,36 +382,171 @@ fn leave(at: ptr<Room>) {
     }
 }
 
+@cold
+@noinline
+fn still_runs() -> never {
+    panic("a method changes the state of an object while another method of it still runs")
+}
+
+@cold
+@noinline
+fn belongs_elsewhere() -> never {
+    panic("an object that belongs to one thread got a message on another one")
+}
+
 @internal
 @inline
-pub fn reading<S, R>(object: ptr<Object>, run: once fn(S) -> R) -> R
+pub fn reading<S, R>(
+    object: ptr<Object>,
+    after_root: bool,
+    is_confined: bool,
+    run: once fn(S) -> R
+) -> R
     needs Foreign
 {
-    let at = enter(object, 1)
+    if is_confined {
+        let depth = enter_alone(object, 1, HOLDS_STILL, after_root)
+        defer depth.store(depth.load() - 1)
+        return run(int_to_ptr<S>(depth.address() + 8).peek())
+    }
+    let at = enter(object, 1, after_root)
     defer leave(at)
     run(at.add(1).cast<S>().peek())
 }
 
 @internal
 @inline
-pub fn changing<S, R>(object: ptr<Object>, run: once fn(mut S) -> R) -> R
+pub fn changing<S, R>(
+    object: ptr<Object>,
+    after_root: bool,
+    is_confined: bool,
+    run: once fn(mut S) -> R
+) -> R
     needs Foreign
 {
-    let at = enter(object, HOLDS_STILL + 1)
+    if is_confined {
+        let depth = enter_alone(object, HOLDS_STILL, 1, after_root)
+        defer depth.store(0)
+        return run(mut int_to_ptr<S>(depth.address() + 8).place())
+    }
+    let at = enter(object, HOLDS_STILL + 1, after_root)
     defer leave(at)
     run(mut at.add(1).cast<S>().place())
 }
 
-@internal
-pub fn state_of<T, S: Plain>(object: view T) -> S
+@inline
+fn enter_alone(object: ptr<Object>, more: usize, limit: usize, after_root: bool) -> ptr<usize>
     needs Foreign
 {
-    reading(addr_of(object).cast<Object>(), |s: S| s)
+    let at = room_of(object, after_root)
+    let held = at.load()
+    if held.owner != thread_ptr().address() { belongs_elsewhere() }
+    if held.depth >= limit { still_runs() }
+    let depth = at.cast<usize>().add(1)
+    depth.store(held.depth + more)
+    depth
+}
+
+@internal
+@ordered
+pub struct Kept<S> {
+    heap: Heap
+    state: S
+}
+
+@internal
+@inline
+pub fn kept_at<S>(at: usize) -> ptr<Kept<S>> { int_to_ptr<Kept<S>>(at) }
+
+@internal
+@inline
+pub fn opened(object: ptr<Object>, after_root: bool, is_confined: bool, changes: bool) -> usize
+    needs Foreign
+{
+    if is_confined {
+        let more = if changes { HOLDS_STILL } else { 1 }
+        let limit = if changes { 1 } else { HOLDS_STILL }
+        return enter_alone(object, more, limit, after_root).address() + 8
+    }
+    enter(object, if changes { HOLDS_STILL + 1 } else { 1 }, after_root).add(1).address()
+}
+
+@internal
+@inline
+pub fn closed(kept: usize, is_confined: bool, changes: bool) {
+    let at = int_to_ptr<Room>(kept - size_of<Room>())
+    if is_confined {
+        let depth = at.cast<usize>().add(1)
+        depth.store(if changes { 0 } else { depth.load() - 1 })
+    } else {
+        leave(at)
+    }
+}
+
+@internal
+pub fn new_kept(
+    base: ptr<Object>,
+    name: str,
+    mark: usize,
+    methods: [(ptr<Selector>, usize, str)],
+    protocols: [str],
+    is_confined: bool,
+    size: usize
+) -> (ptr<Object>, usize)
+    needs Foreign
+{
+    let class = registered(base, name, mark, methods, protocols)
+    let Some(object) = with_room(class, size) else {
+        panic("no memory for an object")
+    }
+    let at = room_of(object)
+    if is_confined { at.store(Room { owner: thread_ptr().address(), depth: 0 }) }
+    let kept = at.add(1)
+    kept.cast<Heap>().store(Heap {})
+    (object, kept.address())
+}
+
+@internal
+pub fn ready<T>(object: ptr<Object>) -> Own<T>
+    needs Foreign
+{
+    let Some(ready) = init(object, sel_registerName("init")) else { panic("`init` gave no object") }
+    if ready != object { panic("`init` gave another object") }
+    Own { at: object }
+}
+
+@internal
+pub fn last_state(object: ptr<Object>, is_confined: bool) -> usize
+    needs Foreign
+{
+    let at = room_of(object)
+    let held = at.load()
+    if is_confined && held.owner != thread_ptr().address() { belongs_elsewhere() }
+    if if is_confined { held.depth != 0 } else { held.owner != 0 } { still_runs() }
+    at.add(1).address()
+}
+
+@internal
+pub fn ends(object: ptr<Object>, base: ptr<Object>, kept: usize)
+    needs Foreign
+{
+    int_to_ptr<Heap>(kept).place().release()
+    let to = Super { object, class: itself(base, sel_registerName("class")).cast<Class>() }
+    to_the_base(addr_of(to), sel_registerName("dealloc"))
+}
+
+@internal
+pub fn state_of<T, S: Plain>(object: view T, after_root: bool, is_confined: bool) -> S
+    needs Foreign
+{
+    reading(addr_of(object).cast<Object>(), after_root, is_confined, |s: S| s)
 }
 
 struct First {
     size: usize
-    unused: usize
+    begins: usize
+    is_confined: bool
+    unused: usize = 0
 }
 
 fn registered(
@@ -457,7 +597,8 @@ pub fn defined<T, S: Plain>(
     mark: usize,
     state: S,
     methods: [(ptr<Selector>, usize, str)],
-    protocols: [str]
+    protocols: [str],
+    is_confined: bool
 ) -> Own<T>
     needs Foreign
 {
@@ -466,9 +607,8 @@ pub fn defined<T, S: Plain>(
             panic("no memory for an object")
         }
     room_of(object).add(1).cast<S>().store(state)
-    let Some(ready) = init(object, sel_registerName("init")) else { panic("`init` gave no object") }
-    if ready != object { panic("`init` gave another object") }
-    Own { at: object }
+    if is_confined { room_of(object).store(Room { owner: thread_ptr().address(), depth: 0 }) }
+    ready(object)
 }
 
 @internal
@@ -478,7 +618,8 @@ pub fn given_to_the_system<S: Plain>(
     mark: usize,
     state: S,
     methods: [(ptr<Selector>, usize, str)],
-    protocols: [str]
+    protocols: [str],
+    is_confined: bool
 ) -> ptr<Object>
     needs Foreign
 {
@@ -487,8 +628,29 @@ pub fn given_to_the_system<S: Plain>(
         panic("no memory for a class")
     }
     let first = memory.cast<First>()
-    first.store(First { size: size_of<S>(), unused: 0 })
+    first.store(First { size: size_of<S>(), begins: 0, is_confined })
     first.add(1).cast<S>().store(state)
+    objc_setAssociatedObject(class, int_to_ptr<u8>(code_at(made_by_the_system)), first, 0)
+    class.cast<Object>()
+}
+
+@internal
+pub fn begun_by_the_system(
+    base: ptr<Object>,
+    name: str,
+    mark: usize,
+    methods: [(ptr<Selector>, usize, str)],
+    protocols: [str],
+    is_confined: bool,
+    size: usize,
+    begins: usize
+) -> ptr<Object>
+    needs Foreign
+{
+    let class = registered(base, name, mark, methods, protocols)
+    let Some(memory) = malloc(size_of<First>()) else { panic("no memory for a class") }
+    let first = memory.cast<First>()
+    first.store(First { size, begins, is_confined })
     objc_setAssociatedObject(class, int_to_ptr<u8>(code_at(made_by_the_system)), first, 0)
     class.cast<Object>()
 }
@@ -501,9 +663,16 @@ foreign fn made_by_the_system(
     needs Foreign
 {
     let first = objc_getAssociatedObject(class, int_to_ptr<u8>(code_at(made_by_the_system)))?
-    let size = first.load().size
-    let object = with_room(class, size)?
-    memcpy(room_of(object).add(1).cast<u8>(), first.add(1).cast<u8>(), size)
+    let about = first.load()
+    let object = with_room(class, about.size)?
+    let at = room_of(object)
+    if about.is_confined { at.store(Room { owner: thread_ptr().address(), depth: 0 }) }
+    if about.begins != 0 {
+        let begin: Function<(ptr<u8>,), ()> = Function.at(int_to_ptr<u8>(about.begins))
+        begin.call((at.add(1).cast<u8>(),))
+    } else {
+        memcpy(at.add(1).cast<u8>(), first.add(1).cast<u8>(), about.size)
+    }
     Some(object)
 }
 
@@ -520,6 +689,13 @@ foreign "objc"
 {
     @symbol("OBJC_CLASS_$_NSObject")
     let ns_object: Object
+}
+
+@internal
+pub fn selector_of_the_end() -> ptr<Selector>
+    needs Foreign
+{
+    sel_registerName("dealloc")
 }
 
 @internal
@@ -577,6 +753,10 @@ struct Method {
     selector: str
     has_self: bool
     changes: bool
+    sees_itself: bool
+    ends: bool
+    takes: Option<Code>
+    names: Vec<Token>
     params: Vec<Given>
     result: Option<Ty>
     services: Code
@@ -592,6 +772,8 @@ struct Declared {
     state: Option<Code>
     protocols: Vec<str>
     methods: Vec<Method>
+    owns: bool
+    is_confined: bool
 }
 
 comptime fn after_question(code: Code, is_optional: bool) -> Code {
@@ -713,15 +895,47 @@ comptime fn method_of(mut p: Parser) -> Method
         selector: "",
         has_self: false,
         changes: false,
+        sees_itself: false,
+        ends: false,
+        takes: None,
+        names: [],
         params: [],
         result: None,
         services: Code.empty(),
         failure: None
     }
     var colons = 0usize
-    for (i, part) in p.group()?.parts(",").iter().enumerate() {
+    let given = p.group()?
+    if name.text == "new" && !p.at("->") {
+        method.takes = Some(given.code())
+        for part in given.parts(",") {
+            if part.is_empty() { continue }
+            var each = Parser(part)
+            if each.at("move") || each.at("mut") {
+                fail each.error("the state copies what it keeps into the memory of the object: `new` only looks at what it is given")
+            }
+            method.names.push(each.ident()?)
+        }
+        if p.eat("needs") {
+            var all: Vec<Code> = [p.ty()?]
+            while p.eat(",") { all.push(p.ty()?) }
+            method.services = quote { , $(all.join(",")) }
+        }
+        return method
+    }
+    for (i, part) in given.parts(",").iter().enumerate() {
         if part.is_empty() { continue }
         var each = Parser(part)
+        if i == 0 && each.eat("move") {
+            each.expect("self")?
+            method.has_self = true
+            method.ends = true
+            continue
+        }
+        if i == 1 && each.at("this") && each.peek_at(1) is None {
+            method.sees_itself = true
+            continue
+        }
         let is_mut = each.eat("mut")
         if i == 0 && each.eat("self") {
             method.has_self = true
@@ -766,6 +980,11 @@ comptime fn method_of(mut p: Parser) -> Method
 comptime fn class_of(mut p: Parser, library: str) -> Declared
     fails MacroError
 {
+    var is_confined = false
+    if p.eat("@") {
+        p.expect("confined")?
+        is_confined = true
+    }
     let is_pub = p.eat("pub")
     let is_protocol = p.eat("protocol")
     if !is_protocol { p.expect("class")? }
@@ -777,10 +996,13 @@ comptime fn class_of(mut p: Parser, library: str) -> Declared
         library,
         state: None,
         protocols: [],
-        methods: []
+        methods: [],
+        owns: false,
+        is_confined
     }
     if p.eat(":") { class.base = Some(p.ident()?) }
-    if p.eat("with") {
+    class.owns = p.eat("owns")
+    if class.owns || p.eat("with") {
         class.state = Some(p.ty()?)
         while p.eat(",") { class.protocols.push(p.ident()?.text) }
     }
@@ -1017,11 +1239,44 @@ comptime fn definition(class: Declared, state: Code) -> Code
         Some(b) => quote { $b.class_object() }
         None => quote { root_class() }
     }
+    let after_root = match class.base {
+        Some(b) => if b.text == "NSObject" { quote { true } } else { quote { false } }
+        None => quote { true }
+    }
+    let confined = if class.is_confined { quote { true } } else { quote { false } }
+    let kept = if class.owns { quote { Kept<$state> } } else { state }
+    var maker: Option<usize> = None
+    var last_services = Code.empty()
+    let mark = Code.ident("objc_{class.name.text}_mark")
+    let last = Code.ident("objc_{class.name.text}_last")
+    let begins = Code.ident("objc_{class.name.text}_begins")
     var out = Code.empty()
     var rows = Code.empty()
+    var end = quote { let state: $state = addr_of(kept_at<$state>(kept).place().state).load() }
     for (i, m) in class.methods.iter().enumerate() {
+        if m.ends {
+            if !class.owns || m.name.text != "dealloc" || !m.params.is_empty() {
+                fail MacroError {
+                    msg: "only `fn dealloc(move self)` of a class that `owns` its state takes the state away",
+                    span: m.name.span
+                }
+            }
+            last_services = m.services
+            end = quote {
+                let state: $state = addr_of(kept_at<$state>(kept).place().state).load()
+                (move state).dealloc()
+            }
+            continue
+        }
         if !m.has_self {
-            fail MacroError { msg: "a class made here has methods with `self`", span: m.name.span }
+            if m.takes is None || !class.owns {
+                fail MacroError {
+                    msg: "a class made here has methods with `self`; one that `owns` its state also has the `new` of the state",
+                    span: m.name.span
+                }
+            }
+            maker = Some(i)
+            continue
         }
         let n = names(class, m, i)
         var types = String.new()
@@ -1047,40 +1302,115 @@ comptime fn definition(class: Declared, state: Code) -> Code
             }
             types.push_str(encoding(g.ty))
         }
-        let state_word = if m.changes {
-            quote { mut state: $state }
-        } else {
-            quote { state: $state }
-        }
+        let kept_word = if m.changes { quote { mut kept: $kept } } else { quote { kept: $kept } }
         let runs = if m.changes { quote { changing } } else { quote { reading } }
+        let this = if m.sees_itself {
+            quote { object.cast<$own>().peek(), }
+        } else {
+            Code.empty()
+        }
+        let given = quote { $(m.name)($this$for g in m.params { $(g.name), }) }
+        let body = if class.owns {
+            let changes = if m.changes { quote { true } } else { quote { false } }
+            quote {
+                let kept = opened(object, $after_root, $confined, $changes)
+                defer closed(kept, $confined, $changes)
+                provide Alloc = in_heap(kept)
+                kept_at<$state>(kept).place().state.$given
+            }
+        } else {
+            quote { $runs(object, $after_root, $confined, |$kept_word| kept.$given) }
+        }
         out = out + quote {
             foreign fn $(n.called)(object: ptr<Object>, selector: ptr<Selector>$for g in m.params { , $(g.name): $(g.ty.written) }) $result
                 needs Foreign$(m.services)
             {
-                $runs(object, |$state_word| state.$(m.name)($for g in m.params { $(g.name), }))
+                $body
             }
         }
         rows = rows + quote { (known($(n.selector)()), code_at($(n.called)), $(Code.str(types))), }
     }
     let protocols = class.protocols.iter().map(|p| Code.str(p)).collect()
-    let shown = "{Module.here().name.replace(".", "_")}_{class.name.text}"
+    let shown = Code.str("{Module.here().name.replace(".", "_")}_{class.name.text}")
+    if !class.owns {
+        return out + quote {
+            foreign fn $mark() {}
+            impl $own {
+                $vis fn new(state: $state) -> Own<$own>
+                    needs Foreign
+                {
+                    defined($base, $shown, code_at($mark), state, [$rows], [$(protocols.join(","))], $confined)
+                }
+                $vis fn class_with(state: $state) -> ptr<Object>
+                    needs Foreign
+                {
+                    given_to_the_system($base, $shown, code_at($mark), state, [$rows], [$(protocols.join(","))], $confined)
+                }
+                $vis fn state(self) -> $state
+                    needs Foreign
+                {
+                    state_of(self, $after_root, $confined)
+                }
+            }
+        }
+    }
+    rows = rows + quote { (selector_of_the_end(), code_at($last), "v@:"), }
+    var begin = Code.empty()
+    var system_makes_it = false
+    if maker is Some(at) && class.methods[at].takes is Some(takes) {
+        let m = class.methods[at]
+        system_makes_it = m.names.is_empty()
+        begin = quote {
+            $vis fn new($takes) -> Own<$own>
+                needs Foreign$(m.services)
+            {
+                let (object, kept) = new_kept($base, $shown, code_at($mark), [$rows], [$(protocols.join(","))], $confined, size_of<$kept>())
+                {
+                    provide Alloc = in_heap(kept)
+                    addr_of(kept_at<$state>(kept).place().state).store($state.new($for n in m.names { $n, }))
+                }
+                ready(object)
+            }
+        }
+    }
+    if system_makes_it {
+        out = out + quote {
+            foreign fn $begins(kept: usize)
+                needs Foreign
+            {
+                int_to_ptr<Heap>(kept).store(Heap {})
+                provide Alloc = in_heap(kept)
+                addr_of(kept_at<$state>(kept).place().state).store($state.new())
+            }
+            impl $own {
+                $vis fn class_itself() -> ptr<Object>
+                    needs Foreign
+                {
+                    begun_by_the_system($base, $shown, code_at($mark), [$rows], [$(protocols.join(","))], $confined, size_of<$kept>(), code_at($begins))
+                }
+            }
+        }
+    }
     out + quote {
-        foreign fn $(Code.ident("objc_{class.name.text}_mark"))() {}
+        foreign fn $mark() {}
+        foreign fn $last(object: ptr<Object>, selector: ptr<Selector>)
+            needs Foreign$last_services
+        {
+            let kept = last_state(object, $confined)
+            {
+                provide Alloc = in_heap(kept)
+                $end
+            }
+            ends(object, $base, kept)
+        }
         impl $own {
-            $vis fn new(state: $state) -> Own<$own>
+            $begin
+            $vis fn look<R>(self, run: once fn($state) -> R) -> R
                 needs Foreign
             {
-                defined($base, $(Code.str(shown)), code_at($(Code.ident("objc_{class.name.text}_mark"))), state, [$rows], [$(protocols.join(","))])
-            }
-            $vis fn class_with(state: $state) -> ptr<Object>
-                needs Foreign
-            {
-                given_to_the_system($base, $(Code.str(shown)), code_at($(Code.ident("objc_{class.name.text}_mark"))), state, [$rows], [$(protocols.join(","))])
-            }
-            $vis fn state(self) -> $state
-                needs Foreign
-            {
-                state_of(self)
+                let kept = opened(addr_of(self).cast<Object>(), $after_root, $confined, false)
+                defer closed(kept, $confined, false)
+                run(kept_at<$state>(kept).peek().state)
             }
         }
     }
@@ -1118,6 +1448,7 @@ comptime fn class_code(class: Declared) -> Code
         }
     }
     for (i, m) in class.methods.iter().enumerate() {
+        if m.ends || m.takes is Some(_) { continue }
         out = out +
             quote {
                 foreign "objc selector" {

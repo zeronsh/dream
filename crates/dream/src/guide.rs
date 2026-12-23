@@ -259,7 +259,8 @@ Objective-C on macOS: `objc!` of `std.objc` declares classes, each method is a d
 `objc! { from \"Foundation.framework\" class NSFileManager { fn defaultManager() -> Own<NSFileManager>  @selector(\"removeItemAtPath:error:\") fn remove(self, path: view NSString) fails Problem } }`.
 A method without `self` belongs to the class; without `@selector` the name and the names of the parameters after the first make the selector, and `fails Problem` adds `error:`. An object in hand is `Own<T>`, linear: `.get()` is a view of it for calls,
 `.release()` ends it, `keep(view)` makes another one. `-> view T` is an object that `self` keeps alive. `fn(..)` is a block that runs during the call; `later fn(..)` one that runs after it: pass an object and a `foreign fn` that gets it first.
-`protocol N { .. }` declares the methods of a delegate; `class N with State, Protocol { .. }` is a class made here, its methods are those of the struct `State` (`@ordered`, plain numbers), `N.new(State { .. })` makes an object. `pool(|| ..)` is an autorelease pool.", [
+`protocol N { .. }` declares the methods of a delegate; `class N with State, Protocol { .. }` is a class made here, its methods are those of the struct `State` (`@ordered`, plain numbers), `N.new(State { .. })` makes an object.
+`class N owns State { fn new(..) .. }` calls `State.new` instead and may keep lists, texts and `Own<T>`, given up with the object; a second parameter `this` is the object itself; `@confined` before it: no lock, only the thread that made it. `pool(|| ..)` is an autorelease pool.", [
         ("type Stream\n", ""),
         ("-> ptr<Stream>?", "None is the null pointer"),
         ("when result < 0", "then fails with what errno says"),
@@ -277,6 +278,16 @@ An app starts no processes and has no executable memory: E0907 names the call. `
 UIKit is used through `std.objc` (`dream guide foreign`). It makes some objects itself, as the delegates of `UIApplicationMain`: `Name.class_with(State { .. })` gives such a class, and its objects begin with that state.
 examples/marbles is an app with touch, Metal and sound.", [
         ("on_ios()", "false here"),
+    ]),
+    topic!("windows", "windows, keyboard, clipboard, drawing", "\
+`std.screen` is one service for windows of the system. A window is linear and belongs to the thread that opened it; a task waits in `Screen.next` while other tasks go on with files, timers and the network.
+Nothing runs and nothing is drawn while nothing changes: a `Frame` comes only after `Screen.ask_frame`, when the screen takes it; asking again in each one makes a film. `Down` and `Up` are keys, `Text`, `Composing` and `Edit` are what the layout,
+dead keys and input methods make of them; they come after `Screen.take_text(window, Some(caret))`. `Closing` is a wish: go on, `Screen.ask` first, or leave the loop. `Screen.describe` tells a screen reader what there is; it answers with `Act`.
+`Screen.copy`, `paste`, `set_menus`, `pick_files`, `take_drops` and `drag` are what they are called. `FakeScreen` stands in for all of it in tests.
+On macOS `std.metal` draws: `gpu.begin().draw_picture(..)` gives a pass, and commands, passes and pictures are linear, so a pass that is not ended does not compile. `std.fonts` lays out text in the fonts of the system,
+`std.paint` puts boxes, shadows and text into one pass. Other systems have no windows yet: `Screen.open` fails with `NoScreen`. examples/spineless/planner.dream uses all of it.", [
+        ("provide Screen = fake.handler()", "without this line it is a real window"),
+        ("Closing => return count", "`defer` closes the window"),
     ]),
     topic!("macros", "derive, JSON, compile-time code, macros", "\
 `comptime f(x)` and `const` run ordinary functions while compiling. A macro gets the tokens between its braces and returns code; `quote` builds it and `$name` or `$(expr)`

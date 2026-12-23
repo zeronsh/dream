@@ -271,6 +271,28 @@ fn the_gpu_counts_what_the_processor_counts() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn work_for_the_gpu_that_is_left_open_is_refused() {
+    let from = repository().join("tests/foreign/macos/mistakes");
+    let dir = folder("mistakes", &from);
+    for file in std::fs::read_dir(&from).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "dream")) {
+        let o = dream(&dir, &["check", file.file_name().unwrap().to_str().unwrap()]);
+        assert_eq!(o.status.code(), Some(1), "{file:?}");
+        assert_eq!(String::from_utf8_lossy(&o.stderr), std::fs::read_to_string(file.with_extension("expect")).unwrap(), "{file:?}");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_program_with_a_window_is_tested_without_a_screen() {
+    let dir = folder("planner", &repository().join("examples/spineless"));
+    par_map(2, 1, |i| match i {
+        0 => good(dream(&dir, &["test", "page.dream"]), "the tests of the page"),
+        _ => good(dream(&dir, &["build", "-O", "planner.dream", "-o", "planner"]), "the planner"),
+    });
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn objective_c_uses_classes_of_dream() {
     if !has("cc") {
         return;
@@ -292,7 +314,7 @@ fn what_an_object_must_not_do_stops_the_program() {
     par_map(MODES.len(), 1, |i| {
         let dir = folder(&format!("stops-{i}"), &from);
         good(dream(&dir, &[&["build", "--accept-assume", "stops.dream", "-o", "a"], MODES[i]].concat()), "the program");
-        for (args, printed, wanted) in [(&[][..], "before\n", "panic: a method changes the state of an object while another method of it still runs"), (&["in tasks"], "before\n2\n", "panic: a task cannot wait for others inside of an autorelease pool")] {
+        for (args, printed, wanted) in [(&[][..], "before\n", "panic: a method changes the state of an object while another method of it still runs"), (&["in tasks"], "before\n2\n", "panic: a task cannot wait for others inside of an autorelease pool"), (&["on", "another", "thread"], "before\n5\n", "panic: an object that belongs to one thread got a message on another one")] {
             let o = run("./a", args, &dir);
             let said = String::from_utf8_lossy(&o.stderr);
             assert!(o.status.code() == Some(101) && o.stdout == printed.as_bytes() && said.starts_with(wanted), "{args:?} {:?} {said}", o.status);

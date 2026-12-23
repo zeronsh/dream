@@ -1,0 +1,14 @@
+use std.c.Foreign
+use std.metal.{Gpu, Texture}
+
+fn paint(gpu: Gpu, one: Texture, two: Texture)
+    needs Foreign
+{
+    let commands = gpu.begin()
+    let first = commands.draw(one, None)
+    let second = commands.draw(two, None)
+    first.end().send()
+    second.end().send()
+}
+
+fn main() {}

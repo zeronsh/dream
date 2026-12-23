@@ -1,0 +1,46 @@
+use std.screen.{FakeScreen, Node, Place, Screen, ScreenError, Size, Window, Wish}
+
+fn show(window: Window, count: u32)
+    needs Screen, Alloc
+{
+    Screen.set_title(window, "Clicked {count} times")
+    Screen.describe(window, [Node { id: 1, role: Button, name: "Count", value: "{count}" }])
+    Screen.ask_frame(window)
+}
+
+fn clicks() -> u32
+    needs Screen, Alloc
+    fails ScreenError, Cancelled
+{
+    let window = Screen.open(Wish { title: "Clicks", size: Size { width: 320.0, height: 200.0 } })?
+    defer Screen.close(move window)
+    var count = 0u32
+    show(window, count)
+    loop {
+        match Screen.next(window)? {
+            Pushed { .. } | Act { node: 1, what: Press } => {
+                count += 1
+                show(window, count)
+            }
+            Closing => return count
+            _ => {}
+        }
+    }
+}
+
+fn main()
+    needs Out, Alloc, Io
+    fails ScreenError, Cancelled
+{
+    let fake = FakeScreen.new()
+    provide Screen = fake.handler()
+    let (count, _) = Io.both(|| clicks()?, || {
+        Io.yield()?
+        fake.click(1, Place { x: 20.0, y: 20.0 })
+        fake.send(1, Act { node: 1, what: Press })
+        Io.yield()?
+        Out.println("{fake.title(1)}, a frame was asked for: {fake.tick(1)}")
+        fake.send(1, Closing)
+    })?
+    Out.println("{count}")
+}

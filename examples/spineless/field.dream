@@ -1,0 +1,162 @@
+use std.screen.{Edit, Event}
+use std.unicode.is_word
+
+pub struct Field {
+    text: String = String.new()
+    from: usize = 0
+    to: usize = 0
+    composing: String = String.new()
+    caret_in: usize = 0
+}
+
+@derive(Eq, Debug)
+pub enum Change {
+    Nothing
+    Looks
+    Words
+    Done
+    GivenUp
+    Wants(Edit)
+}
+
+fn before(text: str, at: usize) -> usize {
+    match text[..at].last_char() {
+        Some(c) => at - c.utf8_len()
+        None => 0
+    }
+}
+
+fn after(text: str, at: usize) -> usize {
+    match text[at..].first_char() {
+        Some(c) => at + c.utf8_len()
+        None => text.len
+    }
+}
+
+fn word_before(text: str, at: usize) -> usize {
+    var start = at
+    var seen = false
+    for (i, c) in text[..at].char_indices_rev() {
+        if seen && !is_word(c as u32) { break }
+        seen = seen || is_word(c as u32)
+        start = i
+    }
+    start
+}
+
+fn word_after(text: str, at: usize) -> usize {
+    var seen = false
+    for (i, c) in text[at..].char_indices() {
+        if seen && !is_word(c as u32) { return at + i }
+        seen = seen || is_word(c as u32)
+    }
+    text.len
+}
+
+impl Field {
+    pub fn low(self) -> usize { min(self.from, self.to) }
+    pub fn high(self) -> usize { max(self.from, self.to) }
+    pub fn selected(self) -> str { self.text[self.low()..self.high()] }
+    pub fn shown(self) -> String
+        needs Alloc
+    {
+        if self.composing.is_empty() { return self.text.clone() }
+        "{self.text[..self.low()]}{self.composing}{self.text[self.high()..]}"
+    }
+    pub fn caret(self) -> usize {
+        if self.composing.is_empty() { self.to } else { self.low() + self.caret_in }
+    }
+    pub fn put(mut self, words: str)
+        needs Alloc
+    {
+        let at = self.low()
+        self.text.replace_range(at, self.high(), words)
+        self.from = at + words.len
+        self.to = self.from
+        self.composing.clear()
+        self.caret_in = 0
+    }
+    pub fn set(mut self, words: str)
+        needs Alloc
+    {
+        self.from = 0
+        self.to = self.text.len
+        self.put(words)
+    }
+    fn go(mut self, at: usize, selects: bool) -> Change {
+        self.to = at
+        if !selects { self.from = at }
+        Looks
+    }
+    fn delete_to(mut self, at: usize) -> Change
+        needs Alloc
+    {
+        if self.from == self.to { self.to = at }
+        if self.from == self.to { return Nothing }
+        self.put("")
+        Words
+    }
+    fn edit(mut self, what: Edit, selects: bool) -> Change
+        needs Alloc
+    {
+        let (text, at) = (self.text.as_str(), self.to)
+        let is_range = self.from != self.to && !selects
+        match what {
+            Left => self.go(if is_range { self.low() } else { before(text, at) }, selects)
+            Right => self.go(if is_range { self.high() } else { after(text, at) }, selects)
+            WordLeft => self.go(word_before(text, at), selects)
+            WordRight => self.go(word_after(text, at), selects)
+            LineStart | TextStart | Up | PageUp => self.go(0, selects)
+            LineEnd | TextEnd | Down | PageDown => self.go(text.len, selects)
+            DeleteBack => self.delete_to(before(text, at))
+            DeleteForward => self.delete_to(after(text, at))
+            DeleteWordBack => self.delete_to(word_before(text, at))
+            DeleteWordForward => self.delete_to(word_after(text, at))
+            DeleteToLineStart => self.delete_to(0)
+            DeleteToLineEnd => self.delete_to(text.len)
+            SelectAll => {
+                self.from = 0
+                self.to = text.len
+                Looks
+            }
+            NewLine => Done
+            Cancel => GivenUp
+            Tab | BackTab | Copy | Cut | Paste | Undo | Redo => Wants(what)
+        }
+    }
+    pub fn take(mut self, event: Event) -> Change
+        needs Alloc
+    {
+        match event {
+            Text(words) => {
+                self.put(words)
+                Words
+            }
+            Composing { text, from, to } => {
+                self.composing = text.clone()
+                self.caret_in = to
+                Looks
+            }
+            Edit { what, selects } => self.edit(what, selects)
+            _ => Nothing
+        }
+    }
+}
+
+test "a field edits by characters and words, and keeps what is composed apart" {
+    var f = Field {}
+    f.take(Text("Größe messen"))
+    expect f.take(Edit { what: DeleteWordBack, selects: false }) == Words
+    expect f.text == "Größe "
+    f.take(Edit { what: WordLeft, selects: true })
+    expect f.selected() == "Größe "
+    f.take(Composing { text: "´", from: 0, to: 2 })
+    expect f.shown() == "´"
+    expect f.text == "Größe "
+    f.take(Text("é"))
+    expect f.text == "é"
+    f.take(Edit { what: Left, selects: false })
+    f.take(Edit { what: DeleteForward, selects: false })
+    expect f.text == ""
+    expect f.take(Edit { what: NewLine, selects: false }) == Done
+}

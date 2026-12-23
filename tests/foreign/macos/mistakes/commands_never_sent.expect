@@ -1,0 +1,4 @@
+commands_never_sent.dream:7:9: error E0508: `commands` is linear and is not consumed on every path
+    let commands = gpu.begin()
+  consume `commands` on this path too, or right after creating it write `defer` with the call that consumes it
+1 error; `dream explain E0508` tells more

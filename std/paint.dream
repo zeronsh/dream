@@ -1,0 +1,335 @@
+use std.c.Foreign
+use std.fonts.{Fonts, Line}
+use std.metal.{Gpu, Pass, Pipeline, Plan, Texture}
+use std.objc.Problem
+use std.screen.{Area, Place, Size}
+
+const SHADERS: str = r"
+#include <metal_stdlib>
+using namespace metal;
+struct Quad {
+    packed_float2 at; packed_float2 size; packed_float4 from; packed_float4 fill; packed_float4 edge_color;
+    float round; float edge; float soft; float kind;
+};
+struct Out {
+    float4 at [[position]];
+    float2 inside; float2 where;
+    uint i [[flat]];
+};
+vertex Out corner(const device Quad *all [[buffer(0)]], constant float2 &screen [[buffer(1)]],
+                  uint v [[vertex_id]], uint i [[instance_id]]) {
+    const device Quad &q = all[i];
+    float2 unit = float2(v & 1, v >> 1);
+    float grow = q.kind == 0 ? 1 + q.soft : 0;
+    float2 size = float2(q.size) + 2 * grow;
+    float2 at = float2(q.at) - grow + unit * size;
+    Out o;
+    o.at = float4(at.x / screen.x * 2 - 1, 1 - at.y / screen.y * 2, 0, 1);
+    o.inside = unit * size - size / 2;
+    o.where = q.from.xy + unit * q.from.zw;
+    o.i = i;
+    return o;
+}
+fragment float4 paint(Out in [[stage_in]], const device Quad *all [[buffer(0)]],
+                      texture2d<float> letters [[texture(0)]], texture2d<float> pictures [[texture(1)]]) {
+    const device Quad &q = all[in.i];
+    if (q.kind == 1) {
+        constexpr sampler near(coord::pixel, filter::nearest);
+        return float4(q.fill) * letters.sample(near, in.where).r;
+    }
+    if (q.kind == 2) {
+        constexpr sampler smooth(coord::pixel, filter::linear);
+        return pictures.sample(smooth, in.where) * q.fill[3];
+    }
+    float2 half_size = float2(q.size) / 2;
+    float round = min(q.round, min(half_size.x, half_size.y));
+    float2 d = abs(in.inside) - half_size + round;
+    float away = length(max(d, 0)) + min(max(d.x, d.y), 0.0) - round;
+    if (q.soft > 0) return float4(q.fill) * (1 - smoothstep(-q.soft, q.soft, away));
+    float cover = saturate(0.5 - away);
+    float inner = q.edge > 0 ? saturate(0.5 - away - q.edge) : 1;
+    return mix(float4(q.edge_color), float4(q.fill), inner) * cover;
+}
+"
+
+@derive(Eq, Debug)
+pub struct Color {
+    red: f32 = 0.0
+    green: f32 = 0.0
+    blue: f32 = 0.0
+    alpha: f32 = 1.0
+}
+
+impl Color {
+    pub fn of(hex: u32, alpha: f32 = 1.0) -> Color {
+        Color {
+            red: (hex >> 16 & 255) as f32 / 255.0,
+            green: (hex >> 8 & 255) as f32 / 255.0,
+            blue: (hex & 255) as f32 / 255.0,
+            alpha
+        }
+    }
+    pub fn fade(self, by: f32) -> Color { Color { alpha: self.alpha * by, ..self } }
+    fn numbers(self) -> [f32; 4] {
+        [self.red * self.alpha, self.green * self.alpha, self.blue * self.alpha, self.alpha]
+    }
+}
+
+pub struct Look {
+    fill: Color = Color { alpha: 0.0 }
+    round: f64 = 0.0
+    edge: f64 = 0.0
+    edge_color: Color = Color { alpha: 0.0 }
+    soft: f64 = 0.0
+}
+
+@ordered
+struct Quad {
+    at: [f32; 2]
+    size: [f32; 2]
+    from: [f32; 4] = [0.0; 4]
+    fill: [f32; 4]
+    edge_color: [f32; 4] = [0.0; 4]
+    round: f32 = 0.0
+    edge: f32 = 0.0
+    soft: f32 = 0.0
+    kind: f32 = 0.0
+}
+
+struct Spot {
+    x: u32 = 0
+    y: u32 = 0
+    width: u32 = 0
+    height: u32 = 0
+    left: i32 = 0
+    top: i32 = 0
+}
+
+linear struct Sheet {
+    texture: Texture
+    side: usize
+    x: usize
+    y: usize
+    row: usize
+    is_full: bool
+}
+
+struct Batch {
+    from: usize
+    area: Area?
+}
+
+pub linear struct Painter {
+    pipeline: Pipeline
+    letters: Sheet
+    pictures: Sheet
+    spots: Map<(u32, u16, u8), Spot>
+    quads: Vec<Quad>
+    batches: Vec<Batch>
+    size: Size
+    scale: f64
+}
+
+const FIRST_SIDE: usize = 512
+const LARGEST_SIDE: usize = 8192
+const SHIFTS: f64 = 4.0
+
+fn new_sheet(gpu: Gpu, side: usize, has_colors: bool) -> Sheet
+    needs Foreign
+{
+    let texture = if has_colors {
+        gpu.texture(side, side, Color)
+    } else {
+        gpu.texture(side, side, Coverage)
+    }
+    Sheet { texture: move texture, side, x: 0, y: 0, row: 0, is_full: false }
+}
+
+impl Sheet {
+    fn place(mut self, width: usize, height: usize) -> (usize, usize)? {
+        if self.x + width + 1 > self.side {
+            self.x = 0
+            self.y += self.row
+            self.row = 0
+        }
+        if width + 1 > self.side || self.y + height + 1 > self.side {
+            self.is_full = true
+            return None
+        }
+        let at = (self.x, self.y)
+        self.x += width + 1
+        self.row = max(self.row, height + 1)
+        Some(at)
+    }
+    fn can_grow(self) -> bool { self.is_full && self.side < LARGEST_SIDE }
+    fn close(move self)
+        needs Foreign
+    {
+        let Sheet { texture, side, x, y, row, is_full } = move self
+        texture.close()
+    }
+}
+
+impl Painter {
+    pub fn new(gpu: Gpu) -> Painter
+        needs Foreign, Alloc
+        fails Problem
+    {
+        let shaders = gpu.shaders(SHADERS)?
+        defer shaders.close()
+        let pipeline = gpu.pipeline(shaders, Plan { vertex: "corner", fragment: "paint" })?
+        Painter {
+            pipeline: move pipeline,
+            letters: new_sheet(gpu, FIRST_SIDE, false),
+            pictures: new_sheet(gpu, FIRST_SIDE, true),
+            spots: Map.new(),
+            quads: [],
+            batches: [],
+            size: Size {},
+            scale: 1.0
+        }
+    }
+    pub fn close(move self)
+        needs Foreign
+    {
+        let Painter { pipeline, letters, pictures, spots, quads, batches, size, scale } = move self
+        pipeline.close()
+        letters.close()
+        pictures.close()
+    }
+    pub fn begin(mut self, gpu: Gpu, size: Size, scale: f64)
+        needs Foreign, Alloc
+    {
+        if self.letters.is_full || self.pictures.is_full || scale != self.scale {
+            let small =
+                min(self.letters.side * if self.letters.is_full { 2 } else { 1 }, LARGEST_SIDE)
+            let large =
+                min(self.pictures.side * if self.pictures.is_full { 2 } else { 1 }, LARGEST_SIDE)
+            let old = replace(mut self.letters, new_sheet(gpu, small, false))
+            old.close()
+            let older = replace(mut self.pictures, new_sheet(gpu, large, true))
+            older.close()
+            self.spots.clear()
+        }
+        self.size = size
+        self.scale = scale
+        self.quads.clear()
+        self.batches.clear()
+        self.batches.push(Batch { from: 0, area: None })
+    }
+    pub fn clip(mut self, area: Area?)
+        needs Alloc
+    {
+        self.batches.push(Batch { from: self.quads.len, area })
+    }
+    pub fn fill(mut self, area: Area, look: Look)
+        needs Alloc
+    {
+        let k = self.scale
+        self.quads.push(Quad {
+            at: [(area.at.x * k) as f32, (area.at.y * k) as f32],
+            size: [(area.size.width * k) as f32, (area.size.height * k) as f32],
+            fill: look.fill.numbers(),
+            edge_color: look.edge_color.numbers(),
+            round: (look.round * k) as f32,
+            edge: (look.edge * k) as f32,
+            soft: (look.soft * k) as f32
+        })
+    }
+    pub fn text(mut self, fonts: Fonts, line: Line, at: Place, color: Color)
+        needs Foreign, Alloc
+    {
+        let k = self.scale
+        let base = (at.y * k).round()
+        for g in line.glyphs {
+            let x = (at.x + g.x as f64) * k
+            let shift = ((x - x.floor()) * SHIFTS) as u8
+            let key = (g.font.number, g.id, shift)
+            let has_colors = fonts.has_colors(g.font)
+            let spot = match self.spots.get(key) {
+                Some(s) => s
+                None => {
+                    let drawn = fonts.draw(g.font, g.id, k, shift as f64 / SHIFTS)
+                    var s = Spot {}
+                    if drawn.width > 0 {
+                        let found = if has_colors {
+                            self.pictures.place(drawn.width, drawn.height)
+                        } else {
+                            self.letters.place(drawn.width, drawn.height)
+                        }
+                        let Some((sx, sy)) = found else { continue }
+                        if has_colors {
+                            self.pictures.texture.write(
+                                sx,
+                                sy,
+                                drawn.width,
+                                drawn.height,
+                                drawn.bytes
+                            )
+                        } else {
+                            self.letters.texture.write(
+                                sx,
+                                sy,
+                                drawn.width,
+                                drawn.height,
+                                drawn.bytes
+                            )
+                        }
+                        s = Spot {
+                            x: sx as u32,
+                            y: sy as u32,
+                            width: drawn.width as u32,
+                            height: drawn.height as u32,
+                            left: drawn.left,
+                            top: drawn.top
+                        }
+                    }
+                    self.spots.insert(key, s)
+                    s
+                }
+            }
+            if spot.width == 0 { continue }
+            self.quads.push(Quad {
+                at: [
+                    (x.floor() + spot.left as f64) as f32,
+                    (base - (g.y as f64 * k).round() - spot.top as f64) as f32
+                ],
+                size: [spot.width as f32, spot.height as f32],
+                from: [spot.x as f32, spot.y as f32, spot.width as f32, spot.height as f32],
+                fill: color.numbers(),
+                kind: if has_colors { 2.0 } else { 1.0 }
+            })
+        }
+    }
+    pub fn finish(self, mut pass: Pass) -> bool
+        needs Foreign
+    {
+        let (width, height) = (self.size.width * self.scale, self.size.height * self.scale)
+        if self.quads.len == 0 || width < 1.0 || height < 1.0 { return true }
+        pass.use_pipeline(self.pipeline)
+        pass.give(1, [width as f32, height as f32])
+        pass.give_texture(0, self.letters.texture)
+        pass.give_texture(1, self.pictures.texture)
+        for i in 0..self.batches.len {
+            let batch = self.batches[i]
+            let to = if i + 1 < self.batches.len {
+                self.batches[i + 1].from
+            } else {
+                self.quads.len
+            }
+            if batch.from == to { continue }
+            var (left, top, right, low) = (0.0, 0.0, width, height)
+            if batch.area is Some(a) {
+                left = (a.at.x * self.scale).round().clamp(0.0, width)
+                top = (a.at.y * self.scale).round().clamp(0.0, height)
+                right = ((a.at.x + a.size.width) * self.scale).round().clamp(left, width)
+                low = ((a.at.y + a.size.height) * self.scale).round().clamp(top, height)
+                if right - left < 1.0 || low - top < 1.0 { continue }
+            }
+            pass.only_in(left as usize, top as usize, (right - left) as usize, (low - top) as usize)
+            pass.give(0, self.quads[batch.from..to])
+            pass.strip(4, to - batch.from)
+        }
+        !(self.letters.can_grow() || self.pictures.can_grow())
+    }
+}

@@ -1,0 +1,829 @@
+@trusted
+
+use std.alloc.{Arena, Heap}
+use std.appkit
+use std.c.Foreign
+use std.intrinsics.{addr_of, int_to_ptr, on_ios, on_macos, size_of}
+use std.roster.in_heap
+use std.rt.{map_memory, panic}
+use std.sync.Confined
+use std.task.{call_back, is_cancelled, rest, this_run}
+use std.time.{Duration, Instant, millis}
+
+@derive(Eq, Debug)
+pub struct Size {
+    width: f64 = 0.0
+    height: f64 = 0.0
+}
+
+@derive(Eq, Debug)
+pub struct Place {
+    x: f64 = 0.0
+    y: f64 = 0.0
+}
+
+@derive(Eq, Debug)
+pub struct Area {
+    at: Place = Place {}
+    size: Size = Size {}
+}
+
+impl Area {
+    pub fn of(x: f64, y: f64, width: f64, height: f64) -> Area {
+        Area { at: Place { x, y }, size: Size { width, height } }
+    }
+    pub fn has(self, p: Place) -> bool {
+        p.x >= self.at.x &&
+            p.y >= self.at.y &&
+            p.x < self.at.x + self.size.width &&
+            p.y < self.at.y + self.size.height
+    }
+}
+
+@derive(Eq, Debug)
+pub enum Border {
+    Usual
+    ContentToTheTop
+    None
+}
+
+pub struct Wish {
+    title: str = ""
+    size: Size = Size { width: 800.0, height: 600.0 }
+    least: Size = Size { width: 120.0, height: 80.0 }
+    at: Place? = None
+    border: Border = Usual
+    is_resizable: bool = true
+    is_hidden: bool = false
+}
+
+@derive(Eq, Debug)
+pub struct State {
+    size: Size = Size {}
+    scale: f64 = 1.0
+    is_dark: bool = false
+    is_focused: bool = false
+    is_visible: bool = false
+    is_full: bool = false
+}
+
+@derive(Eq, Debug)
+pub struct Frame {
+    shown_at: Instant
+    every: Duration
+}
+
+@derive(Eq, Debug)
+pub struct Held {
+    shift: bool = false
+    control: bool = false
+    option: bool = false
+    command: bool = false
+}
+
+impl Held {
+    pub fn is_shortcut(self) -> bool { if on_macos() { self.command } else { self.control } }
+}
+
+@derive(Eq, Debug)
+pub enum Key {
+    Char(char)
+    Enter
+    Tab
+    Escape
+    Backspace
+    Delete
+    Insert
+    Left
+    Right
+    Up
+    Down
+    Home
+    End
+    PageUp
+    PageDown
+    F(u8)
+    Shift
+    Control
+    Option
+    Command
+    CapsLock
+    Menu
+    Unknown
+}
+
+@derive(Eq, Debug)
+pub struct Press {
+    key: Key
+    held: Held = Held {}
+    code: u16 = 0
+    repeats: bool = false
+}
+
+@derive(Eq, Debug)
+pub enum Button {
+    Main
+    Second
+    Middle
+    Other(u8)
+}
+
+@derive(Eq, Debug)
+pub enum Phase {
+    Only
+    Starts
+    Goes
+    Ends
+    Coasts
+}
+
+@derive(Eq, Debug)
+pub enum Edit {
+    Left
+    Right
+    Up
+    Down
+    WordLeft
+    WordRight
+    LineStart
+    LineEnd
+    PageUp
+    PageDown
+    TextStart
+    TextEnd
+    NewLine
+    Tab
+    BackTab
+    Cancel
+    DeleteBack
+    DeleteForward
+    DeleteWordBack
+    DeleteWordForward
+    DeleteToLineStart
+    DeleteToLineEnd
+    SelectAll
+    Copy
+    Cut
+    Paste
+    Undo
+    Redo
+}
+
+@derive(Eq, Debug)
+pub enum Cursor {
+    Arrow
+    Text
+    Hand
+    Cross
+    Grab
+    Grabbing
+    LeftRight
+    UpDown
+    Forbidden
+    Hidden
+}
+
+@derive(Clone, Eq, Debug)
+pub struct Clip {
+    text: String? = None
+    png: Vec<u8>? = None
+    files: Vec<String> = []
+}
+
+@derive(Eq, Debug)
+pub enum Board {
+    Shared
+    Selected
+    Named(str)
+}
+
+@derive(Clone, Eq, Debug)
+pub enum Event {
+    Frame(Frame)
+    Changed(State)
+    Down(Press)
+    Up(Press)
+    Text(String)
+    Composing { text: String, from: usize, to: usize }
+    Edit { what: Edit, selects: bool }
+    Moved { at: Place, held: Held }
+    PointerLeft
+    Pushed { at: Place, button: Button, clicks: u32, held: Held }
+    Released { at: Place, button: Button, held: Held }
+    Scrolled { at: Place, x: f64, y: f64, is_smooth: bool, phase: Phase, held: Held }
+    Pinched { at: Place, by: f64, phase: Phase }
+    Turned { at: Place, by: f64, phase: Phase }
+    DragOver { at: Place }
+    DragLeft
+    Dropped { at: Place, clip: Clip }
+    Chosen(u32)
+    Read
+    Act { node: u32, what: Act }
+    Closing
+}
+
+@derive(Clone, Eq, Debug)
+pub enum Act {
+    Press
+    Focus
+    SetText(String)
+}
+
+@derive(Eq, Debug)
+pub enum Role {
+    Group
+    Label
+    Button
+    TextField
+    CheckBox
+    Link
+    Image
+    List
+    Heading
+}
+
+pub struct Node {
+    id: u32
+    parent: u32 = 0
+    role: Role = Group
+    name: str = ""
+    value: str = ""
+    area: Area = Area {}
+    is_on: bool = false
+    is_enabled: bool = true
+    is_focused: bool = false
+}
+
+pub struct Choice {
+    id: u32 = 0
+    title: str = ""
+    shortcut: Press? = None
+    is_enabled: bool = true
+    is_on: bool = false
+}
+
+pub struct Menu {
+    title: str
+    choices: [Choice]
+}
+
+pub struct Pick {
+    title: str = ""
+    endings: [str] = []
+    folders: bool = false
+    several: bool = false
+}
+
+@derive(Eq, Debug)
+pub enum ScreenError {
+    NoScreen
+    Refused
+}
+
+impl Display for ScreenError {
+    fn fmt(self, mut out: Fmt) {
+        match self {
+            NoScreen => out.write("there is no screen that windows could be on")
+            Refused => out.write("the system gave no window")
+        }
+    }
+}
+
+@sealed
+pub linear struct Window {
+    pane: usize
+    thread: Confined = Confined {}
+}
+
+pub service Screen {
+    fn open(wish: Wish = Wish {}) -> Window
+        fails ScreenError
+    fn close(move window: Window)
+    fn next(window: Window) -> Event
+        needs Alloc
+        fails Cancelled
+    fn state(window: Window) -> State
+    fn ask_frame(window: Window)
+    fn set_title(window: Window, title: str)
+    fn set_size(window: Window, size: Size)
+    fn set_full(window: Window, full: bool)
+    fn set_unsaved(window: Window, unsaved: bool)
+    fn set_cursor(window: Window, cursor: Cursor)
+    fn take_text(window: Window, caret: Area?)
+    fn set_menus(menus: [Menu])
+    fn pop_up(window: Window, at: Place, choices: [Choice])
+    fn describe(window: Window, nodes: [Node])
+    fn copy(clip: Clip, to: Board = Shared)
+    fn paste(from: Board = Shared) -> Clip
+        needs Alloc
+    fn take_drops(window: Window, takes: bool)
+    fn drag(window: Window, clip: Clip)
+    fn ask(window: Window, question: str, about: str, answers: [str]) -> usize
+        fails Cancelled
+    fn pick_files(window: Window, pick: Pick = Pick {}) -> Vec<String>
+        needs Alloc
+        fails Cancelled
+    fn pick_place(window: Window, name: str = "") -> String?
+        needs Alloc
+        fails Cancelled
+    @raw
+    fn surface(window: Window) -> ptr<u8>
+}
+
+@internal
+pub struct Waiting {
+    events: Vec<Event> = []
+    taken: usize = 0
+    frame: Frame? = None
+    state: State = State {}
+    waiter: usize = 0
+}
+
+impl Waiting {
+    fn is_empty(self) -> bool { self.taken == self.events.len && self.frame is None }
+    pub fn add(mut self, move event: Event)
+        needs Alloc
+    {
+        if self.taken == self.events.len {
+            self.events.clear()
+            self.taken = 0
+        }
+        if event is Frame(f) {
+            self.frame = Some(f)
+        } else if event is Changed(s) {
+            if self.state == s { return }
+            self.state = s
+            for i in self.taken..self.events.len {
+                if self.events[i] is Changed(_) {
+                    self.events[i] = Changed(s)
+                    return
+                }
+            }
+            self.events.push(Changed(s))
+        } else if event is Moved { at, held } &&
+            self.taken < self.events.len &&
+            self.events[self.events.len - 1] is Moved { .. }
+        {
+            self.events[self.events.len - 1] = Moved { at, held }
+        } else {
+            self.events.push(move event)
+        }
+        if self.waiter != 0 { call_back(self.waiter) }
+    }
+}
+
+@internal
+pub fn take(from: ptr<Waiting>, heap: usize) -> Event?
+    needs Alloc
+{
+    let w = from.peek()
+    if w.taken < w.events.len {
+        let event = w.events[w.taken].clone()
+        provide Alloc = in_heap(heap)
+        from.change(|mut w| {
+            w.events[w.taken] = PointerLeft
+            w.taken += 1
+        })
+        return Some(move event)
+    }
+    let frame = w.frame?
+    from.change(|mut w| w.frame = None)
+    Some(Frame(frame))
+}
+
+@internal
+pub fn wait_for(at: ptr<Waiting>, heap: usize) -> Event
+    needs Alloc
+    fails Cancelled
+{
+    loop {
+        if is_cancelled() { fail Cancelled }
+        if take(at, heap) is Some(event) { return event.clone() }
+        if at.peek().waiter != 0 { panic("two tasks wait for the events of one window") }
+        at.change(|mut w| w.waiter = this_run())
+        rest()
+        at.change(|mut w| w.waiter = 0)
+    }
+}
+
+@internal
+pub fn window_at(pane: usize) -> Window { Window { pane } }
+
+@internal
+@inline
+pub fn pane_of(window: Window) -> usize { window.pane }
+
+@internal
+pub fn end_of(move window: Window) -> usize {
+    let Window { pane, thread } = move window
+    pane
+}
+
+@sealed
+pub struct SystemScreen {
+    desk: usize = 0
+    thread: Confined = Confined {}
+}
+
+impl SystemScreen {
+    pub fn new() -> SystemScreen { SystemScreen {} }
+    fn desk(mut self) -> usize {
+        if self.desk == 0 {
+            self.desk = map_memory(4096)
+            int_to_ptr<appkit.Desk>(self.desk).store(appkit.Desk {})
+        }
+        self.desk
+    }
+}
+
+@cold
+fn has_appkit() -> bool { on_macos() && !on_ios() }
+
+@noinline
+fn no_screen() -> never { panic("there is no window here: this system gave none") }
+
+@root
+impl Screen for SystemScreen {
+    fn open(mut self, wish: Wish) -> Window
+        needs Foreign, Io
+        fails ScreenError
+    {
+        if has_appkit() { return window_at(appkit.open(self.desk(), wish)?) }
+        fail NoScreen
+    }
+    fn close(self, move window: Window)
+        needs Foreign
+    {
+        let pane = end_of(move window)
+        if has_appkit() { appkit.close(pane) } else { no_screen() }
+    }
+    fn next(self, window: Window) -> Event
+        needs Alloc
+        fails Cancelled
+    {
+        if has_appkit() {
+            let (waiting, heap) = appkit.waiting_at(pane_of(window))
+            return wait_for(int_to_ptr<Waiting>(waiting), heap)?
+        }
+        no_screen()
+    }
+    fn state(self, window: Window) -> State
+        needs Foreign
+    {
+        if has_appkit() { appkit.state(pane_of(window)) } else { no_screen() }
+    }
+    fn ask_frame(self, window: Window)
+        needs Foreign
+    {
+        if has_appkit() { appkit.ask_frame(pane_of(window)) } else { no_screen() }
+    }
+    fn set_title(self, window: Window, title: str)
+        needs Foreign
+    {
+        if has_appkit() { appkit.set_title(pane_of(window), title) } else { no_screen() }
+    }
+    fn set_size(self, window: Window, size: Size)
+        needs Foreign
+    {
+        if has_appkit() { appkit.set_size(pane_of(window), size) } else { no_screen() }
+    }
+    fn set_full(self, window: Window, full: bool)
+        needs Foreign
+    {
+        if has_appkit() { appkit.set_full(pane_of(window), full) } else { no_screen() }
+    }
+    fn set_unsaved(self, window: Window, unsaved: bool)
+        needs Foreign
+    {
+        if has_appkit() { appkit.set_unsaved(pane_of(window), unsaved) } else { no_screen() }
+    }
+    fn set_cursor(self, window: Window, cursor: Cursor)
+        needs Foreign
+    {
+        if has_appkit() { appkit.set_cursor(pane_of(window), cursor) } else { no_screen() }
+    }
+    fn take_text(self, window: Window, caret: Area?)
+        needs Foreign
+    {
+        if has_appkit() { appkit.take_text(pane_of(window), caret) } else { no_screen() }
+    }
+    fn set_menus(mut self, menus: [Menu])
+        needs Foreign
+    {
+        if has_appkit() { appkit.set_menus(self.desk(), menus) } else { no_screen() }
+    }
+    fn pop_up(self, window: Window, at: Place, choices: [Choice])
+        needs Foreign
+    {
+        if has_appkit() { appkit.pop_up(pane_of(window), at, choices) } else { no_screen() }
+    }
+    fn describe(self, window: Window, nodes: [Node])
+        needs Foreign
+    {
+        if has_appkit() { appkit.describe(pane_of(window), nodes) } else { no_screen() }
+    }
+    fn copy(self, clip: Clip, to: Board)
+        needs Foreign
+    {
+        if has_appkit() { appkit.copy(clip, to) } else { no_screen() }
+    }
+    fn paste(self, from: Board) -> Clip
+        needs Alloc, Foreign
+    {
+        if has_appkit() { appkit.paste(from) } else { no_screen() }
+    }
+    fn take_drops(self, window: Window, takes: bool)
+        needs Foreign
+    {
+        if has_appkit() { appkit.take_drops(pane_of(window), takes) } else { no_screen() }
+    }
+    fn drag(self, window: Window, clip: Clip)
+        needs Foreign
+    {
+        if has_appkit() { appkit.drag(pane_of(window), clip) } else { no_screen() }
+    }
+    fn ask(self, window: Window, question: str, about: str, answers: [str]) -> usize
+        needs Foreign
+        fails Cancelled
+    {
+        if has_appkit() { return appkit.ask(pane_of(window), question, about, answers)? }
+        no_screen()
+    }
+    fn pick_files(self, window: Window, pick: Pick) -> Vec<String>
+        needs Alloc, Foreign
+        fails Cancelled
+    {
+        if has_appkit() { return appkit.pick_files(pane_of(window), pick)? }
+        no_screen()
+    }
+    fn pick_place(self, window: Window, name: str) -> String?
+        needs Alloc, Foreign
+        fails Cancelled
+    {
+        if has_appkit() { return appkit.pick_place(pane_of(window), name)? }
+        no_screen()
+    }
+    fn surface(self, window: Window) -> ptr<u8> {
+        if has_appkit() { appkit.surface(pane_of(window)) } else { no_screen() }
+    }
+}
+
+struct Sheet {
+    waiting: Waiting
+    title: String
+    is_open: bool = true
+    wants_frame: bool = false
+    takes_text: bool = false
+    is_unsaved: bool = false
+    cursor: Cursor = Arrow
+    told: Vec<String> = []
+}
+
+struct Room {
+    heap: Heap = Heap {}
+    sheets: Vec<ptr<Sheet>> = []
+    clip: Clip = Clip {}
+    answers: Vec<usize> = []
+    files: Vec<String> = []
+}
+
+@sealed
+pub struct FakeScreen {
+    room: ptr<Room>
+    thread: Confined = Confined {}
+}
+
+@sealed
+pub struct FakeScreenHandler { screen: view FakeScreen }
+
+impl FakeScreen {
+    pub fn new() -> FakeScreen
+        needs Alloc
+    {
+        let room = Alloc.alloc(size_of<Room>(), 64).cast<Room>()
+        room.store(Room {})
+        FakeScreen { room }
+    }
+    pub fn handler(self) -> FakeScreenHandler { FakeScreenHandler { screen: self } }
+    fn heap(self) -> usize { addr_of(self.room.place().heap).address() }
+    fn sheet(self, number: usize) -> ptr<Sheet> {
+        let all = self.room.peek().sheets
+        if number == 0 || number > all.len { panic("there is no window {number}") }
+        all[number - 1]
+    }
+    pub fn count(self) -> usize {
+        self.room.peek().sheets.iter().filter(|s| s.peek().is_open).count()
+    }
+    pub fn send(self, number: usize, event: Event) {
+        let sheet = self.sheet(number)
+        if !sheet.peek().is_open { return }
+        provide Alloc = in_heap(self.heap())
+        sheet.change(|mut s| s.waiting.add(event.clone()))
+    }
+    pub fn type_text(self, number: usize, text: str) {
+        provide Alloc = Arena {}
+        for c in text.chars() {
+            self.send(number, Down(Press { key: Char(c) }))
+            if self.sheet(number).peek().takes_text { self.send(number, Text("{c}")) }
+            self.send(number, Up(Press { key: Char(c) }))
+        }
+    }
+    pub fn click(self, number: usize, at: Place) {
+        self.send(number, Moved { at, held: Held {} })
+        self.send(number, Pushed { at, button: Main, clicks: 1, held: Held {} })
+        self.send(number, Released { at, button: Main, held: Held {} })
+    }
+    pub fn resize(self, number: usize, size: Size) {
+        let state = State { size, ..self.sheet(number).peek().waiting.state }
+        self.send(number, Changed(state))
+    }
+    pub fn tick(self, number: usize) -> bool
+        needs Io
+    {
+        let sheet = self.sheet(number)
+        if !sheet.peek().wants_frame { return false }
+        sheet.change(|mut s| s.wants_frame = false)
+        let every = millis(16)
+        self.send(number, Frame(Frame { shown_at: Io.now().after(every), every }))
+        true
+    }
+    pub fn will_answer(self, answer: usize) {
+        provide Alloc = in_heap(self.heap())
+        self.room.change(|mut r| r.answers.push(answer))
+    }
+    pub fn will_pick(self, files: [str]) {
+        provide Alloc = in_heap(self.heap())
+        self.room.change(|mut r| r.files = files.iter().map(|f| f.to_string()).collect())
+    }
+    pub fn title(self, number: usize) -> String
+        needs Alloc
+    {
+        self.sheet(number).peek().title.to_string()
+    }
+    pub fn takes_text(self, number: usize) -> bool { self.sheet(number).peek().takes_text }
+    pub fn is_unsaved(self, number: usize) -> bool { self.sheet(number).peek().is_unsaved }
+    pub fn cursor(self, number: usize) -> Cursor { self.sheet(number).peek().cursor }
+    pub fn told(self, number: usize) -> Vec<String>
+        needs Alloc
+    {
+        self.sheet(number).peek().told.clone()
+    }
+}
+
+impl Screen for FakeScreenHandler {
+    fn open(self, wish: Wish) -> Window
+        fails ScreenError
+    {
+        provide Alloc = in_heap(self.screen.heap())
+        let state = State {
+            size: wish.size,
+            scale: 2.0,
+            is_focused: true,
+            is_visible: !wish.is_hidden
+        }
+        let at = Alloc.alloc(size_of<Sheet>(), 16).cast<Sheet>()
+        at.store(Sheet { waiting: Waiting { state }, title: wish.title.to_string() })
+        self.screen.room.change(|mut r| r.sheets.push(at))
+        window_at(at.address())
+    }
+    fn close(self, move window: Window) {
+        int_to_ptr<Sheet>(end_of(move window)).change(|mut s| s.is_open = false)
+    }
+    fn next(self, window: Window) -> Event
+        needs Alloc, Io
+        fails Cancelled
+    {
+        Io.start()
+        let waiting = int_to_ptr<Waiting>(addr_of(sheet_of(window).place().waiting).address())
+        wait_for(waiting, self.screen.heap())?
+    }
+    fn state(self, window: Window) -> State { sheet_of(window).peek().waiting.state }
+    fn ask_frame(self, window: Window) { sheet_of(window).change(|mut s| s.wants_frame = true) }
+    fn set_title(self, window: Window, title: str) {
+        provide Alloc = in_heap(self.screen.heap())
+        sheet_of(window).change(|mut s| s.title = title.to_string())
+    }
+    fn set_size(self, window: Window, size: Size) {
+        provide Alloc = in_heap(self.screen.heap())
+        sheet_of(window).change(|mut s| s.waiting.add(Changed(State { size, ..s.waiting.state })))
+    }
+    fn set_full(self, window: Window, full: bool) {
+        provide Alloc = in_heap(self.screen.heap())
+        sheet_of(window)
+            .change(|mut s| s.waiting.add(Changed(State { is_full: full, ..s.waiting.state })))
+    }
+    fn set_unsaved(self, window: Window, unsaved: bool) {
+        sheet_of(window).change(|mut s| s.is_unsaved = unsaved)
+    }
+    fn set_cursor(self, window: Window, cursor: Cursor) {
+        sheet_of(window).change(|mut s| s.cursor = cursor)
+    }
+    fn take_text(self, window: Window, caret: Area?) {
+        sheet_of(window).change(|mut s| s.takes_text = caret is Some(_))
+    }
+    fn set_menus(self, menus: [Menu]) {}
+    fn pop_up(self, window: Window, at: Place, choices: [Choice]) {}
+    fn describe(self, window: Window, nodes: [Node]) {
+        provide Alloc = in_heap(self.screen.heap())
+        sheet_of(window).change(|mut s| s.told = nodes.iter().map(|n| told(n)).collect())
+    }
+    fn copy(self, clip: Clip, to: Board) {
+        provide Alloc = in_heap(self.screen.heap())
+        self.screen.room.change(|mut r| r.clip = clip.clone())
+    }
+    fn paste(self, from: Board) -> Clip
+        needs Alloc
+    {
+        self.screen.room.peek().clip.clone()
+    }
+    fn take_drops(self, window: Window, takes: bool) {}
+    fn drag(self, window: Window, clip: Clip) {}
+    fn ask(self, window: Window, question: str, about: str, answers: [str]) -> usize
+        fails Cancelled
+    {
+        let known = self.screen.room.peek().answers.len
+        if known == 0 { panic("nobody answers the question {question:?}") }
+        self.screen.room.change(|mut r| r.answers.remove(0))
+    }
+    fn pick_files(self, window: Window, pick: Pick) -> Vec<String>
+        needs Alloc
+        fails Cancelled
+    {
+        self.screen.room.peek().files.clone()
+    }
+    fn pick_place(self, window: Window, name: str) -> String?
+        needs Alloc
+        fails Cancelled
+    {
+        match self.screen.room.peek().files.first() {
+            Some(f) => Some(f.to_string())
+            None => None
+        }
+    }
+    fn surface(self, window: Window) -> ptr<u8> { panic("a made up window has no surface") }
+}
+
+fn sheet_of(window: Window) -> ptr<Sheet> { int_to_ptr<Sheet>(pane_of(window)) }
+
+fn told(n: Node) -> String
+    needs Alloc
+{
+    let on = if n.is_on { " on" } else { "" }
+    "{n.role:?} {n.name:?} {n.value:?}{on}"
+}
+
+test "a program with a window runs without a screen" {
+    let fake = FakeScreen.new()
+    provide Screen = fake.handler()
+    var words = String.new()
+    var frames = 0
+    Io.both(
+        || {
+            let window = Screen.open(Wish { title: "Notes" })?
+            defer Screen.close(move window)
+            Screen.take_text(window, Some(Area.of(0.0, 0.0, 1.0, 20.0)))
+            Screen.ask_frame(window)
+            loop {
+                match Screen.next(window)? {
+                    Text(t) => words.push_str(t)
+                    Frame(_) => frames += 1
+                    Closing => if Screen.ask(window, "Save?", "", ["Save", "Stay"])? == 0 { break }
+                    _ => {}
+                }
+            }
+        },
+        || {
+            Io.yield()?
+            fake.type_text(1, "ab")
+            expect fake.tick(1)
+            expect !fake.tick(1)
+            fake.will_answer(1)
+            fake.will_answer(0)
+            fake.send(1, Closing)
+            Io.yield()?
+            expect fake.count() == 1
+            fake.type_text(1, "c")
+            fake.send(1, Closing)
+        }
+    )?
+    expect words == "abc"
+    expect frames == 1
+    expect fake.count() == 0
+}
+
+test "moves are told once, sizes as they are at last, frames after what came before" {
+    let fake = FakeScreen.new()
+    provide Screen = fake.handler()
+    let window = Screen.open()?
+    defer Screen.close(move window)
+    fake.send(1, Moved { at: Place { x: 1.0, y: 1.0 }, held: Held {} })
+    fake.send(1, Moved { at: Place { x: 2.0, y: 1.0 }, held: Held {} })
+    fake.resize(1, Size { width: 10.0, height: 10.0 })
+    Screen.ask_frame(window)
+    fake.tick(1)
+    fake.resize(1, Size { width: 20.0, height: 10.0 })
+    expect Screen.next(window)? == Moved { at: Place { x: 2.0, y: 1.0 }, held: Held {} }
+    let Changed(state) = Screen.next(window)? else { panic("no size") }
+    expect state.size == Size { width: 20.0, height: 10.0 }
+    expect Screen.next(window)? is Frame(_)
+}
