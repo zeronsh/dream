@@ -1,6 +1,6 @@
 @trusted
 
-use std.intrinsics.{call_addr, cpu_features, on_wasm, thread_ptr}
+use std.intrinsics.{call_addr, cpu_features, on_riscv, on_x64, thread_ptr}
 pub use std.intrinsics.{likely, on_arm, pause, unlikely}
 
 const CPU_FEATURES_WORD: usize = 16
@@ -27,8 +27,9 @@ fn asked() -> u64 {
 
 @inline
 fn all(wanted: u64) -> bool {
+    if on_riscv() { return false }
     let known = cpu_features()
-    let has = if known == 0 && !on_arm() && !on_wasm() { asked() } else { known }
+    let has = if known == 0 && on_x64() { asked() } else { known }
     has & wanted == wanted
 }
 
@@ -36,7 +37,7 @@ fn all(wanted: u64) -> bool {
 pub fn has_carryless() -> bool { all(CARRYLESS) }
 
 @inline
-pub fn has_carryless_pairs() -> bool { !on_arm() && all(CARRYLESS | CARRYLESS_PAIRS) }
+pub fn has_carryless_pairs() -> bool { on_x64() && all(CARRYLESS | CARRYLESS_PAIRS) }
 
 @inline
 pub fn has_crc32c() -> bool { all(CRC32C) }
@@ -54,7 +55,7 @@ pub ghost fn on_newer_cpu() -> bool
 pub fn has_newer_cpu() -> bool
     ensures result implies on_newer_cpu()
 {
-    let has = !on_arm() && all(NEWER)
+    let has = on_x64() && all(NEWER)
     assume has implies on_newer_cpu()
     has
 }
@@ -79,7 +80,7 @@ pub fn has_newer_cpu_for(bytes: usize) -> bool
 pub fn is_known_newer_cpu() -> bool
     ensures result implies on_newer_cpu()
 {
-    let is_known = !on_arm() && cpu_features() & NEWER == NEWER
+    let is_known = on_x64() && cpu_features() & NEWER == NEWER
     assume is_known implies on_newer_cpu()
     is_known
 }

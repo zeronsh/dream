@@ -573,6 +573,9 @@ pub fn on_android() -> bool
 @intrinsic("on_arm")
 pub fn on_arm() -> bool
 
+@intrinsic("on_riscv")
+pub fn on_riscv() -> bool
+
 @intrinsic("on_wasm")
 pub fn on_wasm() -> bool
 

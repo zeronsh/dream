@@ -1,7 +1,7 @@
 use std.intrinsics.{
     addr_of_mut, atomic_load, c_call, call_addr, cycle_count, fn_addr, int_to_ptr, on_android,
-    on_arm, on_bare, on_ios, on_libc, on_macos, on_wasm, on_web, on_windows, ptr_set, publish,
-    slice_ptr, switch_stack, syscall, thread_ptr
+    on_arm, on_bare, on_ios, on_libc, on_macos, on_riscv, on_wasm, on_web, on_windows, on_x64,
+    ptr_set, publish, slice_ptr, switch_stack, syscall, thread_ptr
 }
 use std.bare
 use std.memory.{aligned, aligned_to, inside, lasting, mine, owned, ready}
@@ -36,7 +36,7 @@ const NOT_OFFERED: isize = -38
 const NO_SUCH_CALL: usize = 100_000
 const FIRST_COMMON_NUMBER: usize = 424
 
-fn number_on_arm(number: usize) -> usize {
+fn common_number(number: usize) -> usize {
     match number {
         0 => 63
         1 => 64
@@ -138,7 +138,7 @@ fn number_on_arm(number: usize) -> usize {
         260 => 54
         262 => 79
         263 => 35
-        264 => 38
+        264 => if on_riscv() { 276 } else { 38 }
         265 => 37
         266 => 36
         267 => 78
@@ -177,10 +177,10 @@ pub fn linux(number: usize, a: usize, b: usize, c: usize, d: usize, e: usize, f:
     if on_bare() { return NOT_OFFERED }
     if on_wasm() { return wasi.call(number, a, b, c, d, e, f) }
     if android.refuses(number) { return UNKNOWN_CALL }
-    if on_arm() {
-        syscall(number_on_arm(number), a, b, c, d, e, f)
-    } else {
+    if on_x64() {
         syscall(number, a, b, c, d, e, f)
+    } else {
+        syscall(common_number(number), a, b, c, d, e, f)
     }
 }
 
@@ -247,7 +247,7 @@ pub fn too_long() -> isize {
 pub fn guard_bytes() -> usize {
     if on_windows() { return 4096 }
     if on_wasm() { return 64 }
-    if on_arm() && !on_bare() { 65536 } else { 4096 }
+    if on_x64() || on_bare() { 4096 } else { 65536 }
 }
 
 pub const PATIENCE_WORD: usize = 220
@@ -255,7 +255,7 @@ pub const PATIENCE_WORD: usize = 220
 @inline
 pub fn patience() -> u64 {
     if on_wasm() { return 64 }
-    if !on_arm() { return 300_000 }
+    if on_x64() { return 300_000 }
     if on_macos() { 2400 } else { thread_ptr().add(PATIENCE_WORD).load() as u64 }
 }
 
@@ -341,7 +341,7 @@ pub const PAGE_WORD: usize = 219
 @inline
 pub fn page_bytes() -> usize {
     if on_macos() { return 16384 }
-    if on_arm() { thread_ptr().add(PAGE_WORD).load() } else { 4096 }
+    if on_x64() || on_wasm() { 4096 } else { thread_ptr().add(PAGE_WORD).load() }
 }
 
 fn whole_pages(at: usize, bytes: usize) -> (usize, usize) {
@@ -537,6 +537,9 @@ pub fn make_executable(at: usize, bytes: usize) -> isize {
     if on_arm() {
         let sizes = cache_lines_on_arm()
         renew_on_arm(at as u64, bytes as u64, 4 << (sizes & 15), 4 << (sizes >> 16 & 15))
+    } else if on_riscv() {
+        const RENEW_CODE: usize = 259
+        syscall(RENEW_CODE, at, at + bytes, 0, 0, 0, 0)
     }
     linux(10, at, bytes, 5, 0, 0, 0)
 }
@@ -670,10 +673,10 @@ pub fn fork() -> isize {
     if on_windows() { return NOT_SUPPORTED }
     if on_macos() || on_libc() {
         short(c_call("fork", 0, 0, 0, 0, 0, 0))
-    } else if on_arm() {
-        syscall(220, 17, 0, 0, 0, 0, 0)
-    } else {
+    } else if on_x64() {
         syscall(57, 0, 0, 0, 0, 0, 0)
+    } else {
+        syscall(220, 17, 0, 0, 0, 0, 0)
     }
 }
 
@@ -1958,10 +1961,10 @@ pub fn give_way() {
 pub fn mode_of(stat: [u64; 18]) -> u32 {
     if on_macos() {
         (stat[0] >> 32) as u32 & 0xffff
-    } else if on_arm() {
-        stat[2] as u32
-    } else {
+    } else if on_x64() || on_wasm() {
         stat[3] as u32
+    } else {
+        stat[2] as u32
     }
 }
 
@@ -2006,10 +2009,10 @@ pub fn facts_in(stat: [u64; 18]) -> Facts {
     }
     let (links, owners) = if on_macos() {
         (stat[0] >> 48, stat[2])
-    } else if on_arm() {
-        (stat[2] >> 32, stat[3])
-    } else {
+    } else if on_x64() || on_wasm() {
         (stat[2], stat[3] >> 32 | stat[4] << 32)
+    } else {
+        (stat[2] >> 32, stat[3])
     }
     Facts {
         mode: mode_of(stat),
@@ -2310,10 +2313,10 @@ pub fn remove(path: usize) -> isize {
     if on_macos() {
         let result = short(c_call("unlink", path, 0, 0, 0, 0, 0))
         if result == NOT_PERMITTED && is_folder(path) { IS_A_FOLDER } else { result }
-    } else if on_arm() || on_android() {
-        linux(263, HERE, path, 0, 0, 0, 0)
-    } else {
+    } else if on_x64() && !on_android() {
         syscall(87, path, 0, 0, 0, 0, 0)
+    } else {
+        linux(263, HERE, path, 0, 0, 0, 0)
     }
 }
 
@@ -2323,10 +2326,10 @@ pub fn rename(from: usize, to: usize) -> isize {
     if on_windows() { return windows.rename(from, to) }
     if on_macos() {
         short(c_call("rename", from, to, 0, 0, 0, 0))
-    } else if on_arm() || on_android() {
-        linux(264, HERE, from, HERE, to, 0, 0)
-    } else {
+    } else if on_x64() && !on_android() {
         syscall(82, from, to, 0, 0, 0, 0)
+    } else {
+        linux(264, HERE, from, HERE, to, 0, 0)
     }
 }
 
@@ -2336,10 +2339,10 @@ pub fn create_folder(path: usize, mode: usize) -> isize {
     if on_windows() { return windows.create_folder(path) }
     if on_macos() {
         short(c_call("mkdir", path, mode, 0, 0, 0, 0))
-    } else if on_arm() || on_android() {
-        linux(258, HERE, path, mode, 0, 0, 0)
-    } else {
+    } else if on_x64() && !on_android() {
         syscall(83, path, mode, 0, 0, 0, 0)
+    } else {
+        linux(258, HERE, path, mode, 0, 0, 0)
     }
 }
 
@@ -2349,10 +2352,10 @@ pub fn remove_folder(path: usize) -> isize {
     if on_windows() { return windows.remove_folder(path) }
     if on_macos() {
         short(c_call("rmdir", path, 0, 0, 0, 0, 0))
-    } else if on_arm() || on_android() {
-        linux(263, HERE, path, 0x200, 0, 0, 0)
-    } else {
+    } else if on_x64() && !on_android() {
         syscall(84, path, 0, 0, 0, 0, 0)
+    } else {
+        linux(263, HERE, path, 0x200, 0, 0, 0)
     }
 }
 
@@ -2633,7 +2636,7 @@ fn be_child(at: usize) -> usize {
 fn part(launch: ptr<Launch>, stack: usize) -> isize {
     if on_wasm() { return wasm.lacks_call() }
     const SHARES_MEMORY_AND_WAITS: usize = 0x4111
-    let child = syscall(if on_arm() { 220 } else { 56 }, SHARES_MEMORY_AND_WAITS, 0, 0, 0, 0, 0)
+    let child = syscall(if on_x64() { 56 } else { 220 }, SHARES_MEMORY_AND_WAITS, 0, 0, 0, 0, 0)
     if child == 0 {
         switch_stack(addr_of_mut(mut launch.place().parent_stack), stack, launch.address())
     }
@@ -3021,12 +3024,12 @@ pub fn watch_file(events: usize, fd: usize) -> isize {
         if to_read != 0 { return -(to_read as isize) }
         if to_write == HAS_NO_SUCH_SIDE { return 0 }
         -(to_write as isize)
-    } else if on_arm() {
-        let event = [0x8000_2005u64, fd as u32 as u64]
-        syscall(21, events, 1, fd, slice_ptr(event).address(), 0, 0)
-    } else {
+    } else if on_x64() {
         let event = [(fd as u32 as u64) << 32 | 0x8000_2005, 0]
         syscall(233, events, 1, fd, slice_ptr(event).address(), 0, 0)
+    } else {
+        let event = [0x8000_2005u64, fd as u32 as u64]
+        syscall(21, events, 1, fd, slice_ptr(event).address(), 0, 0)
     }
 }
 
@@ -3043,12 +3046,12 @@ pub fn watch_sides(events: usize, fd: usize, sides: u32) -> isize {
             if change[2] != 0 { return -(change[2] as isize) }
         }
         0
-    } else if on_arm() {
-        let event = [sides as u64, fd as u32 as u64]
-        syscall(21, events, 1, fd, slice_ptr(event).address(), 0, 0)
-    } else {
+    } else if on_x64() {
         let event = [(fd as u32 as u64) << 32 | sides as u64, 0]
         syscall(233, events, 1, fd, slice_ptr(event).address(), 0, 0)
+    } else {
+        let event = [sides as u64, fd as u32 as u64]
+        syscall(21, events, 1, fd, slice_ptr(event).address(), 0, 0)
     }
 }
 
@@ -3061,7 +3064,7 @@ pub fn wait_for_events(events: usize, into: usize, limit: u64) -> isize {
     if on_macos() {
         short(c_call("kevent", events, 0, 0, into, EVENTS_BYTES / 32, bound))
     } else {
-        let room = if on_arm() { EVENTS_BYTES / 16 } else { EVENTS_BYTES / 12 }
+        let room = if on_x64() { EVENTS_BYTES / 12 } else { EVENTS_BYTES / 16 }
         let answers = if on_android() {
             UNKNOWN_CALL
         } else {
@@ -3087,7 +3090,7 @@ pub fn event_at(base: usize, i: usize) -> (usize, u32) {
         let ended = if filter >> 31 != 0 { FINISHED } else { 0 }
         (int_to_ptr<usize>(at).load(), if filter & 1 != 0 { READABLE | ended } else { WRITABLE })
     } else {
-        let (stride, number) = if on_arm() { (16usize, 8usize) } else { (12, 4) }
+        let (stride, number) = if on_x64() || on_wasm() { (12usize, 4usize) } else { (16, 8) }
         let kinds = int_to_ptr<u32>(base + i * stride).load()
         let ended = if kinds & 0x2018 != 0 { FINISHED } else { 0 }
         let reads = if kinds & 0x2019 != 0 { READABLE | ended } else { 0 }
@@ -3731,7 +3734,7 @@ pub fn connect_at_once(fd: usize, name: usize, len: usize) -> isize {
 
 @inline
 pub fn prepare_stack(top: usize, start: usize, end: usize, code: usize) -> usize
-    requires aligned_to(top, 16) && inside(int_to_ptr<usize>(top - 160), 20)
+    requires aligned_to(top, 16) && inside(int_to_ptr<usize>(top - 192), 24)
 {
     if on_windows() {
         let image = int_to_ptr<usize>(top - 88)
@@ -3744,6 +3747,11 @@ pub fn prepare_stack(top: usize, start: usize, end: usize, code: usize) -> usize
     } else if on_arm() {
         let image = int_to_ptr<usize>(top - 160)
         ptr_set(image.cast<u8>(), 0, 160)
+        image.add(1).store(code)
+        image.address()
+    } else if on_riscv() {
+        let image = int_to_ptr<usize>(top - 192)
+        ptr_set(image.cast<u8>(), 0, 192)
         image.add(1).store(code)
         image.address()
     } else {
@@ -3783,7 +3791,7 @@ test "only whole pages are forgotten, what lies beside them stays" {
 }
 
 test "a call that a filter of the system refuses is one the system does not have" {
-    if on_arm() && !on_macos() && !on_libc() {
+    if (on_arm() || on_riscv()) && !on_macos() && !on_libc() {
         const NUMBER_IS_WAIT: u64 = 0x01b9_0100_0015
         let filter: [u64; 4] = [0x20, NUMBER_IS_WAIT, 0x0003_0000 << 32 | 6, 0x7fff_0000 << 32 | 6]
         let program: [usize; 2] = [4, slice_ptr(filter).address()]

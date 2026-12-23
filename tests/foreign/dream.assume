@@ -1,0 +1,12 @@
+code_made_at_run_time.made: agreed()
+code_made_at_run_time.made: agreed()
+code_made_at_run_time.made: agreed()
+landing._longjmp: agreed()
+landing.asked: agreed()
+landing.bsearch: agreed()
+landing.main: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+landing.main: Vec keeps `owned(ptr, cap)` when passed
+landing.main: Vec keeps `ready(ptr, len)` when passed
+landing.main: agreed()
+landing.strcmp: agreed()
+landing.strlen: agreed()

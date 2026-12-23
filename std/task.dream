@@ -1,8 +1,8 @@
 use std.memory.{lasting, lent}
 use std.intrinsics.{
     addr_of, addr_of_mut, blank, by_cores, call_addr, call_code, crosses_cores, cycle_count,
-    fn_addr, int_to_ptr, pause as hold_on, publish, size_of, slice_ptr, on_arm, on_bare, on_cores,
-    on_libc, on_macos, on_wasm, on_windows, stack_need, switch_stack, thread_ptr, unlikely,
+    fn_addr, int_to_ptr, pause as hold_on, publish, size_of, slice_ptr, on_bare, on_cores, on_libc,
+    on_macos, on_wasm, on_windows, on_x64, stack_need, switch_stack, thread_ptr, unlikely,
     waits_elsewhere
 }
 use std.bare
@@ -893,7 +893,7 @@ impl Fiber {
 @inline
 pub fn room_beyond_need() -> usize {
     const FOR_REPORTS_OF_FAULTS: usize = 12288
-    if on_windows() { FOR_REPORTS_OF_FAULTS } else if on_arm() { 1024 } else { 512 }
+    if on_windows() { FOR_REPORTS_OF_FAULTS } else if on_x64() { 512 } else { 1024 }
 }
 
 @internal

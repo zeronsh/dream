@@ -4,7 +4,7 @@ use std.alloc.empty_cache
 use std.c.dismiss_helpers
 use std.intrinsics.{
     atomic_cas, atomic_load, atomic_store, atomic_xchg, c_call, int_to_ptr, on_arm, on_macos,
-    on_windows, ptr_set, thread_ptr, trap
+    on_windows, on_x64, ptr_set, thread_ptr, trap
 }
 use std.memory.lent
 use std.sys
@@ -58,7 +58,7 @@ pub fn attach(for_this_call: bool) -> bool {
     for i in 0..count {
         block.add(FIRST_FREE_WORD + 2 + i).store(int_to_ptr<usize>(known).add(i).load())
     }
-    if on_arm() && !on_macos() { describe_the_system(block) }
+    if !on_x64() && !on_macos() { describe_the_system(block) }
     let is_short = set_block(Some(block)) & 2 != 0 || for_this_call
     if !is_short { detach_at_end(block) }
     if !on_macos() { tell_where_the_clock_is(block.add(FIRST_FREE_WORD + 3 + count)) }

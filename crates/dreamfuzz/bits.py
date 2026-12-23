@@ -10,9 +10,9 @@ import sys
 DREAM = os.environ.get("DREAM") or sys.exit("DREAM must name the compiler")
 KEEP = pathlib.Path(os.environ.get("DREAM_FUZZ_KEEP") or sys.exit("DREAM_FUZZ_KEEP must name a directory for the programs"))
 STRUCTS = 60
-ARM = platform.machine() in ("aarch64", "arm64") or os.environ.get("DREAM_FUZZ_TARGET") == "aarch64-linux"
-FOR_OTHER = ["--target=aarch64-linux"] if ARM and platform.machine() not in ("aarch64", "arm64") else []
-COMPILER = "aarch64-linux-gnu-gcc" if FOR_OTHER else "cc"
+OTHER = os.environ.get("DREAM_FUZZ_TARGET", "")
+FOR_OTHER = [f"--target={OTHER}"] if OTHER and not OTHER.startswith(platform.machine()) else []
+COMPILER = f"{OTHER}-gnu-gcc" if FOR_OTHER else "cc"
 SHARED = "dylib" if sys.platform == "darwin" else "so"
 HERE = "@loader_path" if sys.platform == "darwin" else "$ORIGIN"
 WHOLE = {"u8": ("uint8_t", 1), "u16": ("uint16_t", 2), "u32": ("uint32_t", 4), "u64": ("uint64_t", 8), "i8": ("int8_t", 1), "i16": ("int16_t", 2), "i32": ("int32_t", 4), "i64": ("int64_t", 8)}

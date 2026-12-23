@@ -133,6 +133,7 @@ outside std.intrinsics: own_place ensures lasting(result, 1)
 outside std.intrinsics: thread_ptr ensures lasting(result, 256)
 outside std.landing: _setjmp@c
 outside std.landing: asm landed_on_arm 976b467f
+outside std.landing: asm landed_on_riscv aa7d3ba2
 outside std.landing: asm landed_on_windows 45c87ba3
 outside std.landing: asm landed_on_x64 4d3e8db7
 outside std.landing: std.c.Callback<T>.lend
@@ -399,9 +400,10 @@ outside std.sys: syscall 82
 outside std.sys: syscall 83
 outside std.sys: syscall 84
 outside std.sys: syscall 87
-outside std.sys: syscall if on_arm() { 220 } else { 56 }
+outside std.sys: syscall RENEW_CODE
+outside std.sys: syscall common_number(number)
+outside std.sys: syscall if on_x64() { 56 } else { 220 }
 outside std.sys: syscall number
-outside std.sys: syscall number_on_arm(number)
 outside std.sys: sysconf
 outside std.sys: sysctlbyname
 outside std.sys: task_info
@@ -1452,7 +1454,7 @@ std.com.method: ready(int_to_ptr(object), 1)
 std.com.method: ready(ptr_add(table, index), 1)
 std.com.method: within(table, index)
 std.context.Room.begin: aligned(texts - HEAD)
-std.context.Room.begin: aligned_to(texts - HEAD, 16) && inside(int_to_ptr(texts - HEAD - 160), 20)
+std.context.Room.begin: aligned_to(texts - HEAD, 16) && inside(int_to_ptr(texts - HEAD - 192), 24)
 std.context.Room.begin: inside(int_to_ptr(texts - HEAD), 1)
 std.context.Room.free: mine(int_to_ptr(self.base), guard_bytes() + self.stack + FOR_TEXTS)
 std.context.Room.new: mine(int_to_ptr(base), bytes)
@@ -1544,7 +1546,7 @@ std.cores.floor_of: ensures lasting(result, 1)
 std.cores.forget_in: within(f, 1)
 std.cores.fresh_record: ensures result != 0 && lasting(mover_at(result), 1)
 std.cores.fresh_stack: ensures result != 0 && lasting(block_at(result), 256)
-std.cores.give_stack: aligned_to(block - 32, 16) && inside(int_to_ptr(block - 32 - 160), 20)
+std.cores.give_stack: aligned_to(block - 32, 16) && inside(int_to_ptr(block - 32 - 192), 24)
 std.cores.hand_off: within(w, 1)
 std.cores.hand_over: aligned(ptr_peek(here()).fiber.outcome)
 std.cores.hand_over: inside(int_to_ptr(ptr_peek(here()).fiber.outcome), 1)
@@ -1594,7 +1596,7 @@ std.cores.prepare_block: inside(ptr_add(block, i), 1)
 std.cores.prepare_block: ready(ptr_add(mine, i), 1)
 std.cores.prepare_block: within(block, i)
 std.cores.prepare_block: within(mine, i)
-std.cores.prepare_desk: aligned_to(top - 64, 16) && inside(int_to_ptr(top - 64 - 160), 20)
+std.cores.prepare_desk: aligned_to(top - 64, 16) && inside(int_to_ptr(top - 64 - 192), 24)
 std.cores.prepare_desk: inside(ptr_add(block, i), 1)
 std.cores.prepare_desk: ready(ptr_add(thread_ptr(), i), 1)
 std.cores.prepare_desk: within(block, i)
@@ -2714,7 +2716,7 @@ std.orders.look_at_all: ready(e, 1)
 std.orders.look_at_all: ready(int_to_ptr(from), len)
 std.orders.look_at_all: within(exchange(e), 1)
 std.orders.look_at_all: within(table, 1)
-std.orders.make_thread: aligned_to(top, 16) && inside(int_to_ptr(top - 160), 20)
+std.orders.make_thread: aligned_to(top, 16) && inside(int_to_ptr(top - 192), 24)
 std.orders.make_thread: inside(t, 1)
 std.orders.make_thread: ready(t, 1)
 std.orders.mark: within(c, 1)
@@ -3699,7 +3701,7 @@ std.sys.kind_of_entry: ready(int_to_ptr(entry + (if on_macos() { 20 } else { 18 
 std.sys.last_error: aligned(place as usize)
 std.sys.last_error: ready(int_to_ptr(place as usize), 1)
 std.sys.launch: ready(plan, 1)
-std.sys.launch_on_linux: aligned_to(top &% ~15, 16) && inside(int_to_ptr((top &% ~15) - 160), 20)
+std.sys.launch_on_linux: aligned_to(top &% ~15, 16) && inside(int_to_ptr((top &% ~15) - 192), 24)
 std.sys.launch_on_linux: ready(launch, 1)
 std.sys.launch_on_macos: aligned(plan.files)
 std.sys.launch_on_macos: inside(step, 1)
@@ -3940,7 +3942,7 @@ std.task.Loop.watch_of: ensures lasting(result, 1)
 std.task.TaskIo.activate: Fiber keeps `lasting(int_to_ptr(home), 1)` when built
 std.task.TaskIo.activate: aligned(at)
 std.task.TaskIo.activate: aligned(block)
-std.task.TaskIo.activate: aligned_to(at, 16) && inside(int_to_ptr(at - 160), 20)
+std.task.TaskIo.activate: aligned_to(at, 16) && inside(int_to_ptr(at - 192), 24)
 std.task.TaskIo.activate: inside(int_to_ptr(block), 1)
 std.task.TaskIo.activate: inside(s, 1)
 std.task.TaskIo.activate: ready(fiber_at(before[1]), 1)
@@ -3973,7 +3975,7 @@ std.task.answer_to: ready(f, 1)
 std.task.begin_with: Fiber keeps `(group_next == 0 || lasting(fiber_at(group_next), 1)) && (group_previous == 0 || lasting(fiber_at(group_previous), 1))` when a field is written
 std.task.begin_with: Group keeps `first == 0 || lasting(fiber_at(first), 1)` when left
 std.task.begin_with: aligned(info_at)
-std.task.begin_with: aligned_to(info_at, 16) && inside(int_to_ptr(info_at - 160), 20)
+std.task.begin_with: aligned_to(info_at, 16) && inside(int_to_ptr(info_at - 192), 24)
 std.task.begin_with: alone(group, 1)
 std.task.begin_with: apart(int_to_ptr(at - room), int_to_ptr(kept), kept_len)
 std.task.begin_with: inside(f, 1)
@@ -4005,7 +4007,7 @@ std.task.hand_over: lasting(fiber_at(ptr_peek(f).waiter), 1) && ptr_peek(f).wait
 std.task.has_own_stack: ready(fiber_at(at), 1)
 std.task.hold_cancelling: inside(addr_of(ptr_load(fiber_at(at)).9), 1)
 std.task.hold_cancelling: ready(fiber_at(at), 1)
-std.task.invite: aligned_to(at, 16) && inside(int_to_ptr(at - 160), 20)
+std.task.invite: aligned_to(at, 16) && inside(int_to_ptr(at - 192), 24)
 std.task.invite: alone(active_loop(), 1)
 std.task.invite: inside(fiber_at(at), 1)
 std.task.is_below_c: ready(fiber_at(me), 1)
@@ -4021,7 +4023,7 @@ std.task.next_ready: ensures result != 0 && lasting(fiber_at(result), 1)
 std.task.next_ready: lent(addr_of(me.later), 1) && ready(addr_of(me.later), 1) && ptr_peek(addr_of(me.later)).first != 0
 std.task.next_ready: lent(addr_of(me.ready), 1) && ready(addr_of(me.ready), 1) && ptr_peek(addr_of(me.ready)).first != 0
 std.task.next_ready: lent(addr_of(me.ready), 1) && ready(addr_of(me.ready), 1) && ptr_peek(addr_of(me.ready)).first != 0
-std.task.on_own_stack: aligned_to(top, 16) && inside(int_to_ptr(top - 160), 20)
+std.task.on_own_stack: aligned_to(top, 16) && inside(int_to_ptr(top - 192), 24)
 std.task.on_own_stack: ready(fiber_at(owner), 1)
 std.task.on_own_stack: ready(fiber_at(owner), 1)
 std.task.on_own_stack: ready(fiber_at(owner), 1)

@@ -1,5 +1,5 @@
 use std.c.{Callback, Foreign}
-use std.intrinsics.{addr_of_mut, on_arm, on_windows, thread_ptr}
+use std.intrinsics.{addr_of_mut, on_arm, on_riscv, on_windows, thread_ptr}
 use std.memory.agreed
 use std.rt.panic
 
@@ -84,6 +84,26 @@ asm arm64 fn landed_on_arm(
 landed:
 }
 
+asm riscv64 fn landed_on_riscv(
+    buffer: ptr<u8> in a0,
+    mark: usize in a1,
+    run: usize in s2,
+    result: ptr<u8> in s3,
+    user: ptr<u8> in s4
+) -> (jumped: i32 in a0)
+    stack 32768
+    changes mark, ra, a2, a3, a4, a5, a6, a7, t0, t1, t2, t3, t4, t5, t6, ft0, ft1, ft2, ft3, ft4,
+        ft5, ft6, ft7, ft8, ft9, ft10, ft11, fa0, fa1, fa2, fa3, fa4, fa5, fa6, fa7
+{
+    jalr mark
+    bnez a0, landed
+    mv a0, result
+    mv a1, user
+    jalr run
+    li a0, 0
+landed:
+}
+
 @raw
 pub fn landing<R>(buffer: ptr<u8>, during: fn() -> R) -> Result<R, i32>
     needs Foreign
@@ -98,6 +118,8 @@ pub fn landing<R>(buffer: ptr<u8>, during: fn() -> R) -> Result<R, i32>
         let to = addr_of_mut(mut result).cast<u8>()
         if on_arm() {
             landed_on_arm(buffer, mark.address(), run, to, c.user)
+        } else if on_riscv() {
+            landed_on_riscv(buffer, mark.address(), run, to, c.user)
         } else if on_windows() {
             landed_on_windows(buffer, mark.address(), run, to, c.user)
         } else {
