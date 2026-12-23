@@ -4,7 +4,7 @@ use std.screen.{Area, Board, Button, Clip, Cursor, Event, Phase, Place, Size, St
 use std.task.now_nanos
 use std.time.Duration
 use std.typing.Typist
-use std.wire.{SharedBytes, Wire, close_file, copy_of_file}
+use std.wire.{Gift, SharedBytes, Wire, close_file, copy_of_file, give_on}
 
 const DISPLAY: u32 = 1
 const FROM_SERVER: u32 = 0xff00_0000
@@ -1447,32 +1447,6 @@ impl Wayland {
         self.flush()
     }
 
-    pub fn give(mut self, write: fn(i32, [u8]) -> isize) {
-        var i = 0
-        while i < self.gifts.len {
-            if self.gifts[i].goes_on(write) {
-                i += 1
-            } else {
-                close_file(self.gifts[i].file)
-                self.gifts.remove(i)
-            }
-        }
-    }
+    pub fn give(mut self, write: fn(i32, [u8]) -> isize) { give_on(mut self.gifts, write) }
 }
 
-pub struct Gift {
-    file: i32
-    bytes: Vec<u8>
-    sent: usize = 0
-}
-
-impl Gift {
-    fn goes_on(mut self, write: fn(i32, [u8]) -> isize) -> bool {
-        while self.sent < self.bytes.len {
-            let n = write(self.file, self.bytes[self.sent..])
-            if n <= 0 { return n == 0 }
-            self.sent += n as usize
-        }
-        false
-    }
-}

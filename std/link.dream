@@ -1,0 +1,348 @@
+use std.pane.Pane
+use std.screen.{Area, Board, Clip, Cursor, Place, Size, Wish}
+use std.wayland.Wayland
+use std.wire.Gift
+use std.x11.X11
+
+pub enum Link {
+    Wayland(Wayland)
+    X11(X11)
+}
+
+impl Link {
+    pub fn is_gone(self) -> bool
+    {
+        match self {
+            Wayland(w) => w.is_gone()
+            X11(x) => x.is_gone()
+        }
+    }
+
+    pub fn sync(mut self)
+        needs Alloc
+    {
+        match mut self {
+            Wayland(mut w) => w.sync()
+            X11(mut x) => x.sync()
+        }
+    }
+
+    pub fn is_settled(self) -> bool
+    {
+        match self {
+            Wayland(w) => w.is_settled()
+            X11(x) => x.is_settled()
+        }
+    }
+
+    pub fn is_usable(self) -> bool
+    {
+        match self {
+            Wayland(w) => w.is_usable()
+            X11(x) => x.is_usable()
+        }
+    }
+
+    pub fn file(self) -> i32
+    {
+        match self {
+            Wayland(w) => w.file()
+            X11(x) => x.file()
+        }
+    }
+
+    pub fn flush(mut self)
+    {
+        match mut self {
+            Wayland(mut w) => w.flush()
+            X11(mut x) => x.flush()
+        }
+    }
+
+    pub fn listen(mut self)
+        needs Alloc
+    {
+        match mut self {
+            Wayland(mut w) => w.listen()
+            X11(mut x) => x.listen()
+        }
+    }
+
+    pub fn wakes_at(self) -> u64
+    {
+        match self {
+            Wayland(w) => w.wakes_at()
+            X11(x) => x.wakes_at()
+        }
+    }
+
+    pub fn pane(self, number: u32) -> view Pane
+    {
+        match self {
+            Wayland(w) => w.pane(number)
+            X11(x) => x.pane(number)
+        }
+    }
+
+    pub fn change_pane<R>(mut self, number: u32, act: once fn(mut Pane) -> R) -> R
+    {
+        match mut self {
+            Wayland(mut w) => w.change_pane(number, act)
+            X11(mut x) => x.change_pane(number, act)
+        }
+    }
+
+    pub fn windows(self) -> usize
+    {
+        match self {
+            Wayland(w) => w.windows()
+            X11(x) => x.windows()
+        }
+    }
+
+    pub fn has_window(self, number: usize) -> bool
+    {
+        match self {
+            Wayland(w) => w.has_window(number)
+            X11(x) => x.has_window(number)
+        }
+    }
+
+    pub fn is_met(self, number: u32) -> bool
+    {
+        match self {
+            Wayland(w) => w.is_met(number)
+            X11(x) => x.is_met(number)
+        }
+    }
+
+    pub fn open_window(mut self, wish: Wish, id: str) -> u32
+        needs Alloc
+    {
+        match mut self {
+            Wayland(mut w) => w.open_window(wish, id)
+            X11(mut x) => x.open_window(wish, id)
+        }
+    }
+
+    pub fn close_window(mut self, number: u32)
+        needs Alloc
+    {
+        match mut self {
+            Wayland(mut w) => w.close_window(number)
+            X11(mut x) => x.close_window(number)
+        }
+    }
+
+    pub fn ask_frame(mut self, number: u32)
+        needs Alloc
+    {
+        match mut self {
+            Wayland(mut w) => w.ask_frame(number)
+            X11(mut x) => x.ask_frame(number)
+        }
+    }
+
+    pub fn show(mut self, number: u32, buffer: u32, width: u32, height: u32)
+        needs Alloc
+    {
+        match mut self {
+            Wayland(mut w) => w.show(number, buffer, width, height)
+            X11(mut x) => x.show(number, buffer, width, height)
+        }
+    }
+
+    pub fn is_busy(self, buffer: u32) -> bool
+    {
+        match self {
+            Wayland(w) => w.is_busy(buffer)
+            X11(x) => x.is_busy(buffer)
+        }
+    }
+
+    pub fn plain_buffer(mut self, file: i32, bytes: usize, from: usize, width: u32, height: u32, row: u32) -> u32
+        needs Alloc
+    {
+        match mut self {
+            Wayland(mut w) => w.plain_buffer(file, bytes, from, width, height, row)
+            X11(mut x) => x.plain_buffer(file, bytes, from, width, height, row)
+        }
+    }
+
+    pub fn gpu_buffer(mut self, planes: [(i32, u32, u32)], width: u32, height: u32, format: u32, layout: u64) -> u32
+        needs Alloc
+    {
+        match mut self {
+            Wayland(mut w) => w.gpu_buffer(planes, width, height, format, layout)
+            X11(mut x) => x.gpu_buffer(planes, width, height, format, layout)
+        }
+    }
+
+    pub fn has_layout(self, format: u32, layout: u64) -> bool
+    {
+        match self {
+            Wayland(w) => w.has_layout(format, layout)
+            X11(x) => x.has_layout(format, layout)
+        }
+    }
+
+    pub fn drop_buffer(mut self, buffer: u32)
+        needs Alloc
+    {
+        match mut self {
+            Wayland(mut w) => w.drop_buffer(buffer)
+            X11(mut x) => x.drop_buffer(buffer)
+        }
+    }
+
+    pub fn set_title(mut self, number: u32, title: str)
+        needs Alloc
+    {
+        match mut self {
+            Wayland(mut w) => w.set_title(number, title)
+            X11(mut x) => x.set_title(number, title)
+        }
+    }
+
+    pub fn set_size(mut self, number: u32, size: Size)
+        needs Alloc
+    {
+        match mut self {
+            Wayland(mut w) => w.set_size(number, size)
+            X11(mut x) => x.set_size(number, size)
+        }
+    }
+
+    pub fn set_full(mut self, number: u32, full: bool)
+        needs Alloc
+    {
+        match mut self {
+            Wayland(mut w) => w.set_full(number, full)
+            X11(mut x) => x.set_full(number, full)
+        }
+    }
+
+    pub fn set_cursor(mut self, number: u32, cursor: Cursor)
+        needs Alloc
+    {
+        match mut self {
+            Wayland(mut w) => w.set_cursor(number, cursor)
+            X11(mut x) => x.set_cursor(number, cursor)
+        }
+    }
+
+    pub fn take_text(mut self, number: u32, caret: Area?)
+        needs Alloc
+    {
+        match mut self {
+            Wayland(mut w) => w.take_text(number, caret)
+            X11(mut x) => x.take_text(number, caret)
+        }
+    }
+
+    pub fn start_drag(mut self, number: u32, clip: Clip)
+        needs Alloc
+    {
+        match mut self {
+            Wayland(mut w) => w.start_drag(number, clip)
+            X11(mut x) => x.start_drag(number, clip)
+        }
+    }
+
+    pub fn own_drag(self) -> Clip?
+        needs Alloc
+    {
+        match self {
+            Wayland(w) => w.own_drag()
+            X11(x) => x.own_drag()
+        }
+    }
+
+    pub fn copy(mut self, clip: Clip, to: Board)
+        needs Alloc
+    {
+        match mut self {
+            Wayland(mut w) => w.copy(clip, to)
+            X11(mut x) => x.copy(clip, to)
+        }
+    }
+
+    pub fn held_clip(self, from: Board) -> Clip?
+        needs Alloc
+    {
+        match self {
+            Wayland(w) => w.held_clip(from)
+            X11(x) => x.held_clip(from)
+        }
+    }
+
+    pub fn offered(self, from: Board) -> (u32, Vec<String>)
+        needs Alloc
+    {
+        match self {
+            Wayland(w) => w.offered(from)
+            X11(x) => x.offered(from)
+        }
+    }
+
+    pub fn ask_for(mut self, offer: u32, kind: str, into: i32)
+        needs Alloc
+    {
+        match mut self {
+            Wayland(mut w) => w.ask_for(offer, kind, into)
+            X11(mut x) => x.ask_for(offer, kind, into)
+        }
+    }
+
+    pub fn kinds_of(self, offer: u32) -> Vec<String>
+        needs Alloc
+    {
+        match self {
+            Wayland(w) => w.kinds_of(offer)
+            X11(x) => x.kinds_of(offer)
+        }
+    }
+
+    pub fn take_dropped(mut self) -> (u32, Place, u32)?
+        needs Alloc
+    {
+        match mut self {
+            Wayland(mut w) => w.take_dropped()
+            X11(mut x) => x.take_dropped()
+        }
+    }
+
+    pub fn finish_drop(mut self, offer: u32, number: u32, at: Place, move clip: Clip)
+        needs Alloc
+    {
+        match mut self {
+            Wayland(mut w) => w.finish_drop(offer, number, at, move clip)
+            X11(mut x) => x.finish_drop(offer, number, at, move clip)
+        }
+    }
+
+    pub fn give(mut self, write: fn(i32, [u8]) -> isize)
+    {
+        match mut self {
+            Wayland(mut w) => w.give(write)
+            X11(mut x) => x.give(write)
+        }
+    }
+
+    pub fn gifts(self) -> [Gift] {
+        match self {
+            Wayland(w) => w.gifts
+            X11(x) => x.gifts
+        }
+    }
+
+    pub fn tells_by_itself(self) -> bool { self is Wayland(_) }
+
+    pub fn progress(self) -> u32 { if self is X11(x) { x.progress() } else { 0 } }
+
+    pub fn kinds_named(self, atoms: [u8]) -> Vec<String>
+        needs Alloc
+    {
+        if self is X11(x) { x.kinds_named(atoms) } else { [] }
+    }
+}

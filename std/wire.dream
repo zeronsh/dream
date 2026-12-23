@@ -217,3 +217,32 @@ test "bytes and files travel together" {
     a.close()
     expect !b.fill() && b.is_cut
 }
+
+pub struct Gift {
+    file: i32
+    bytes: Vec<u8>
+    sent: usize = 0
+}
+
+impl Gift {
+    fn goes_on(mut self, write: fn(i32, [u8]) -> isize) -> bool {
+        while self.sent < self.bytes.len {
+            let n = write(self.file, self.bytes[self.sent..])
+            if n <= 0 { return n == 0 }
+            self.sent += n as usize
+        }
+        false
+    }
+}
+
+pub fn give_on(mut gifts: Vec<Gift>, write: fn(i32, [u8]) -> isize) {
+    var i = 0usize
+    while i < gifts.len {
+        if gifts[i].goes_on(write) {
+            i += 1
+        } else {
+            close_file(gifts[i].file)
+            gifts.remove(i)
+        }
+    }
+}

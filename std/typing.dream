@@ -159,11 +159,12 @@ impl Typist {
         let held = self.held()
         let plain = self.symbol(code, self.held & 0xf0 & ~self.alt & ~self.logo, self.group)
         var key = key_of(plain)
-        if key is None && key_of(self.symbol(code, 0, 0)) is Some(k) { key = Some(k) }
+        if key is None && char_of(plain) is None && key_of(self.symbol(code, 0, 0)) is Some(k) { key = Some(k) }
         let key = match key {
             Some(k) => k
             None => {
                 var c = char_of(self.symbol(code, 0, self.group))
+                if c is None { c = char_of(plain) }
                 if (held.control || held.command) && !(c is Some(l) && l.is_ascii()) {
                     c = place_of(code)
                     for g in (0..4u32).rev() {
@@ -190,6 +191,12 @@ impl Typist {
             self.stop_repeating()
         }
         self.strike(code, false, tell)
+    }
+
+    pub fn press_again(mut self, code: u32, tell: fn(Event))
+        needs Alloc
+    {
+        self.strike(code, true, tell)
     }
 
     pub fn release(mut self, code: u32, tell: fn(Event))

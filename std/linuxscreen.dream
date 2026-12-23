@@ -3,6 +3,7 @@
 use std.alloc.{Arena, Heap}
 use std.clips.{PNG, FILES, has_kind, kinds_in, put_into, text_kind}
 use std.intrinsics.{addr_of, addr_of_mut, int_to_ptr, size_of, slice_ptr}
+use std.link.Link
 use std.os.OsEnv
 use std.pane.Pane
 use std.roster.in_heap
@@ -25,6 +26,7 @@ use std.task.{
 }
 use std.wayland.Wayland
 use std.wire.close_file
+use std.x11.X11
 
 const PATIENCE: u64 = 5_000_000_000
 const PIPE: usize = 4096
@@ -33,7 +35,7 @@ const NEVER: u64 = 0xffff_ffff_ffff_ffff
 
 struct Desk {
     heap: Heap = Heap {}
-    link: ptr<Wayland>? = None
+    link: ptr<Link>? = None
     pumper: usize = 0
     depth: u32 = 0
     pumped: u32 = 0
@@ -59,25 +61,25 @@ pub fn new_desk() -> usize {
     at
 }
 
-fn with_link<R>(desk: usize, act: once fn(mut Wayland) -> R) -> R {
+fn with_link<R>(desk: usize, act: once fn(mut Link) -> R) -> R {
     let d = desk_at(desk)
     let result = place_of_link(d).change(|mut w| act(mut w))
     nudge(d)
     result
 }
 
-fn change<R>(at: usize, act: once fn(mut Wayland, u32) -> R) -> R {
+fn change<R>(at: usize, act: once fn(mut Link, u32) -> R) -> R {
     let (d, number) = (sheet_at(at).peek().desk, sheet_at(at).peek().number)
     with_link(d.address(), |mut w| act(mut w, number))
 }
 
 fn home_of(at: usize) -> usize { heap_of(sheet_at(at).peek().desk) }
 
-fn place_of_link(d: ptr<Desk>) -> ptr<Wayland> {
+fn place_of_link(d: ptr<Desk>) -> ptr<Link> {
     d.peek().link else { panic("there is no window and no screen") }
 }
 
-fn link_of(d: ptr<Desk>) -> view Wayland { place_of_link(d).peek() }
+fn link_of(d: ptr<Desk>) -> view Link { place_of_link(d).peek() }
 
 fn waiting_in(d: ptr<Desk>, number: u32) -> ptr<Waiting> {
     let waiting = addr_of(link_of(d).pane(number).waiting)
@@ -92,22 +94,30 @@ fn nudge(d: ptr<Desk>) {
     cancel_run(pumper, d.peek().depth)
 }
 
-fn place_of_wayland() -> String?
+fn wayland() -> Link?
     needs Alloc
 {
     provide Env = OsEnv {}
     let name = Env.get("WAYLAND_DISPLAY")?
-    if name.starts_with("/") { return Some(name.to_string()) }
-    Some("{Env.get("XDG_RUNTIME_DIR")?}/{name}")
+    if name.starts_with("/") { return Some(Wayland(Wayland.open(name)?)) }
+    Some(Wayland(Wayland.open("{Env.get("XDG_RUNTIME_DIR")?}/{name}")?))
 }
 
-fn await_link(d: ptr<Desk>, is_done: fn(view Wayland) -> bool) -> bool {
+fn x11() -> Link?
+    needs Alloc
+{
+    provide Env = OsEnv {}
+    Some(X11(X11.open(Env.get("DISPLAY")?)?))
+}
+
+fn await_link(d: ptr<Desk>, is_done: fn(view Link) -> bool) -> bool {
     let end = now_nanos() + PATIENCE
     provide Alloc = in_heap(heap_of(d))
     loop {
         with_link(d.address(), |mut w| {
             w.flush()
             w.listen()
+            w.flush()
         })
         let w = link_of(d)
         if w.is_gone() { return false }
@@ -120,12 +130,17 @@ fn await_link(d: ptr<Desk>, is_done: fn(view Wayland) -> bool) -> bool {
 }
 
 fn connect(d: ptr<Desk>) -> bool {
-    provide Alloc = in_heap(heap_of(d))
     if d.peek().link is Some(w) && !w.peek().is_gone() { return true }
-    let Some(path) = place_of_wayland() else { return false }
-    let Some(w) = Wayland.open(path) else { return false }
-    let at = Alloc.alloc(size_of<Wayland>(), 64).cast<Wayland>()
-    at.store(move w)
+    provide Alloc = in_heap(heap_of(d))
+    (wayland() is Some(w) && settle(d.address(), move w)) || (x11() is Some(x) && settle(d.address(), move x))
+}
+
+fn settle(desk: usize, move link: Link) -> bool
+    needs Alloc
+{
+    let d = desk_at(desk)
+    let at = Alloc.alloc(size_of<Link>(), 64).cast<Link>()
+    at.store(move link)
     d.change(|mut d| {
         d.link = Some(at)
         d.is_over = false
@@ -185,7 +200,7 @@ pub fn next(at: usize) -> Event
 fn pump(d: ptr<Desk>, number: u32) {
     provide Alloc = in_heap(heap_of(d))
     with_link(d.address(), |mut w| w.flush())
-    if link_of(d).gifts.len > 0 { with_link(d.address(), |mut w| w.give(give_part)) }
+    if link_of(d).gifts().len > 0 { with_link(d.address(), |mut w| w.give(give_part)) }
     let depth = enter_scope()
     d.change(|mut d| {
         d.pumper = this_run()
@@ -223,12 +238,12 @@ fn wait(desk: usize)
     let w = link_of(desk_at(desk))
     let (file, wakes_at) = (w.file(), w.wakes_at())
     let limit = if wakes_at == NEVER { NEVER } else { max(wakes_at -| now_nanos(), 1) }
-    if w.gifts.len == 0 {
+    if w.gifts().len == 0 {
         wait_ready_within(file, false, limit)?
         return
     }
     var watched: Vec<u64> = [file as u32 as u64 | 1 << 32]
-    for g in w.gifts { watched.push(g.file as u32 as u64 | 4 << 32) }
+    for g in w.gifts() { watched.push(g.file as u32 as u64 | 4 << 32) }
     wait_for_any(slice_ptr(watched).address(), watched.len, limit)?
 }
 
@@ -262,6 +277,28 @@ fn fetch(d: ptr<Desk>, offer: u32, kinds: [String]) -> Clip
     clip
 }
 
+fn await_part(d: ptr<Desk>, from: i32) -> bool
+    fails IoError
+{
+    if link_of(d).tells_by_itself() || d.peek().pumper != 0 { return wait_ready_within(from, false, SILENCE)? }
+    let end = now_nanos() + SILENCE
+    provide Alloc = in_heap(heap_of(d))
+    loop {
+        with_link(d.address(), |mut w| {
+            w.flush()
+            w.listen()
+            w.flush()
+            w.give(give_part)
+        })
+        let own = [from as u32 as u64 | 1 << 32]
+        if sys.wait_for_files(slice_ptr(own).address(), 1, 0) != 0 { return true }
+        let left = end -| now_nanos()
+        if left == 0 || link_of(d).is_gone() { return false }
+        let watched = [own[0], link_of(d).file() as u32 as u64 | 1 << 32]
+        wait_for_any(slice_ptr(watched).address(), 2, left)?
+    }
+}
+
 fn fetch_one(d: ptr<Desk>, offer: u32, kind: str) -> Vec<u8>
     needs Alloc
 {
@@ -274,9 +311,13 @@ fn fetch_one(d: ptr<Desk>, offer: u32, kind: str) -> Vec<u8>
     }
     var bytes: Vec<u8> = []
     var room = [0u8; PIPE]
+    var seen = link_of(d).progress()
     loop {
-        let Ok(is_ready) = try wait_ready_within(from, false, SILENCE) else { break }
-        if !is_ready { break }
+        let Ok(is_ready) = try await_part(d, from) else { break }
+        if !is_ready {
+            if replace(mut seen, link_of(d).progress()) == seen { break }
+            continue
+        }
         let n = sys.read(from as usize, addr_of_mut(mut room).address(), PIPE)
         if n == sys.INTERRUPTED { continue }
         if n <= 0 { break }
@@ -359,7 +400,9 @@ pub fn paste(desk: usize, from: Board) -> Clip
     if d.peek().link is None { return Clip {} }
     if link_of(d).held_clip(from) is Some(own) { return own.clone() }
     let (offer, kinds) = link_of(d).offered(from)
-    fetch(d, offer, kinds)
+    if link_of(d).tells_by_itself() { return fetch(d, offer, kinds) }
+    let named = link_of(d).kinds_named(fetch_one(d, offer, "TARGETS"))
+    fetch(d, offer, named)
 }
 
 @internal
