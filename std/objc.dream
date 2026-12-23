@@ -2,7 +2,7 @@ use std.alloc.{Alloc, Heap}
 use std.c.{CStr, Foreign, Function}
 use std.fmt.{Debug, Display, Fmt}
 use std.intrinsics.{
-    addr_of, addr_of_mut, foreign_closure, atomic_cas, atomic_load, atomic_store, int_to_ptr,
+    addr_of, addr_of_mut, foreign_closure, atomic_publish, atomic_replace, int_to_ptr,
     size_of, thread_ptr
 }
 use std.macros.{Code, MacroError, Module, Parser, Span, Token, TokenKind, Tokens}
@@ -350,23 +350,30 @@ const AFTER_THE_ROOT: usize = 16
 fn room_of(object: ptr<Object>, after_root: bool = false) -> ptr<Room>
     needs Foreign
 {
-    if after_root { return int_to_ptr<Room>(object.address() + AFTER_THE_ROOT) }
-    int_to_ptr<Room>(object_getIndexedIvars(object).address() + 15 & ~15)
+    if after_root { return int_to_ptr<Room>(object.address() +% AFTER_THE_ROOT) }
+    int_to_ptr<Room>(object_getIndexedIvars(object).address() +% 15 & ~15)
 }
+
+@inline
+fn depth_of(at: ptr<Room>) -> ptr<usize> { at.cast<usize>().add(1) }
 
 @inline
 fn enter(at: ptr<Room>, more: usize) {
     let owner = at.cast<usize>()
     let me = thread_ptr().address()
-    var depth = more
-    if atomic_load(owner) == me {
-        let held = at.load()
-        if held.depth >= HOLDS_STILL || more >= HOLDS_STILL { still_runs() }
-        depth = held.depth + 1
-    } else {
-        while !atomic_cas(owner, 0, me).1 { sched_yield() }
+    let depth = depth_of(at)
+    var (before, free) = atomic_replace<usize, 1>(owner, 0, me)
+    while !free {
+        if before == me {
+            let held = depth.load()
+            if held >= HOLDS_STILL || more >= HOLDS_STILL { still_runs() }
+            depth.store(held + 1)
+            return
+        }
+        sched_yield()
+        (before, free) = atomic_replace<usize, 1>(owner, 0, me)
     }
-    at.store(Room { owner: me, depth })
+    depth.store(more)
 }
 
 @inline
@@ -374,7 +381,7 @@ fn enter_alone(at: ptr<Room>, more: usize, limit: usize) {
     let held = at.load()
     if held.owner != thread_ptr().address() { belongs_elsewhere() }
     if held.depth >= limit { still_runs() }
-    at.store(Room { owner: held.owner, depth: held.depth + more })
+    depth_of(at).store(held.depth + more)
 }
 
 @cold
@@ -448,19 +455,18 @@ pub fn opened(object: ptr<Object>, after_root: bool, is_confined: bool, changes:
     } else {
         enter(at, if changes { HOLDS_STILL + 1 } else { 1 })
     }
-    at.address() + size_of<Room>()
+    at.address() +% size_of<Room>()
 }
 
 @internal
 @inline
 pub fn closed(state: usize, is_confined: bool, changes: bool) {
-    let at = int_to_ptr<Room>(state - size_of<Room>())
-    let held = at.load()
-    if !is_confined && held.depth % HOLDS_STILL == 1 {
-        atomic_store(at.cast<usize>(), 0)
+    let at = int_to_ptr<Room>(state -% size_of<Room>())
+    let depth = depth_of(at)
+    if !is_confined && (changes || depth.load() == 1) {
+        atomic_publish(at.cast<usize>(), 0)
     } else {
-        let depth = if is_confined && changes { 0 } else { held.depth - 1 }
-        at.store(Room { owner: held.owner, depth })
+        depth.store(if changes { 0 } else { depth.load() - 1 })
     }
 }
 
