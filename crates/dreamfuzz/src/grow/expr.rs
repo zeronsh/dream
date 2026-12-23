@@ -720,11 +720,17 @@ impl Grow {
         all
     }
 
+    fn roots_of(&self, a: &Arg, u: &Uses) -> Vec<usize> {
+        match a {
+            Arg::Read(e) if !matches!(e.ty, Ty::Int(_) | Ty::Bool | Ty::Char | Ty::Float | Ty::Single | Ty::Unit) => self.origins_of(u),
+            _ => u.named.iter().copied().collect(),
+        }
+    }
     fn untangled(&mut self, args: &mut [Arg]) {
         let uses: Vec<Uses> = args.iter().map(Uses::of_arg).collect();
         for i in 0..args.len() {
             let clash = |l: &usize| (0..args.len()).any(|j| j != i && uses[j].takes(*l));
-            if !uses[i].named.iter().any(clash) {
+            if !self.roots_of(&args[i], &uses[i]).iter().any(clash) {
                 continue;
             }
             match &args[i] {
@@ -745,7 +751,7 @@ impl Grow {
     }
     fn tangled(&self, args: &[Arg]) -> bool {
         let uses: Vec<Uses> = args.iter().map(Uses::of_arg).collect();
-        (0..args.len()).any(|i| (0..args.len()).any(|j| i != j && uses[i].named.iter().any(|l| uses[j].takes(*l))))
+        (0..args.len()).any(|i| (0..args.len()).any(|j| i != j && self.roots_of(&args[i], &uses[i]).iter().any(|l| uses[j].takes(*l))))
     }
 
     pub fn args(&mut self, params: &[(Mode, Ty)], method: bool, d: usize) -> Option<Vec<Arg>> {
