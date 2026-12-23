@@ -57,6 +57,7 @@ fn check(src: &str) {
 fn invariants(src: &str, ast: &Ast, diags: &[Diag], base: u32) {
     let end = base + src.len() as u32;
     let mut at = base;
+    assert!(ast.tokens.iter().filter(|t| t.kind.is_open()).all(|t| t.close_index() <= ast.tokens.len()), "a bracket is closed behind the end");
     for t in &ast.tokens {
         assert!(t.lo >= at && t.hi <= end && t.lo <= t.hi, "token {t:?}");
         assert!(src.is_char_boundary((t.lo - base) as usize) && src.is_char_boundary((t.hi - base) as usize));

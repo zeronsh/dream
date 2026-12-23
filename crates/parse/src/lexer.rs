@@ -125,6 +125,8 @@ pub fn lex(src: &str, base: u32) -> Lexed {
     l.i = src.len();
     l.push(Eof, src.len(), sym::EMPTY);
     let (damaged, strays, resumes) = if let Some(at) = l.endless {
+        let n = l.out.len();
+        token::link_and_count(&mut l.out, 0..n);
         (Span::new(at, u32::MAX), 0, None)
     } else if l.unbalanced || !l.open.is_empty() {
         l.explain_brackets()
