@@ -1,0 +1,98 @@
+main.dream forgets to mark the next
+--
+            a.late.mark(s / 8)
+--
+%%
+main.dream marks the family below
+--
+a.late.mark(s / 8)
+--
+a.late.mark(f)
+%%
+main.dream compares the wrong way
+--
+if v != a.natural[s] {
+--
+if v > a.natural[s] {
+%%
+main.dream stops after one
+--
+if f == 0 { break }
+--
+if f <= 1 { break }
+%%
+main.dream never clears
+--
+        a.late.clear(f)
+--
+%%
+main.dream clears the next
+--
+a.late.clear(f)
+--
+a.late.clear(f / 2)
+%%
+main.dream writes one too much
+--
+put(mut a.natural, t, a.rules, f, v)
+--
+put(mut a.natural, t, a.rules, f, v / 2)
+%%
+main.dream sums lane 6 twice
+--
+n[8 * f + 6] as i64 + n[8 * f + 7] as i64
+}
+--
+n[8 * f + 6] as i64 + n[8 * f + 6] as i64
+}
+%%
+main.dream swaps least and most
+--
+max(r.least[s] as i64, min(content, r.most[s] as i64)) as i32
+--
+min(r.most[s] as i64, max(content, r.most[s] as i64)) as i32
+%%
+main.dream takes the limits of another slot
+--
+let v = wanted(a.rules, a.natural, f, s)
+--
+let v = wanted(a.rules, a.natural, f, s / 8)
+%%
+main.dream from scratch starts one too low
+--
+    var f = t.owner.len
+    while
+--
+    var f = t.owner.len - 1
+    while
+%%
+main.dream from scratch ends too early
+--
+    while f > 1
+--
+    while f > 2
+%%
+main.dream put writes elsewhere
+--
+natural[t.owner[f]] = v
+--
+natural[t.owner[f] / 8 * 8] = v
+%%
+main.dream content without its base
+--
+let content = r.base[f] as i64 + if
+--
+let content = r.base[f] as i64 - if
+%%
+main.dream the queue is empty too early
+--
+while a.late.last() is Some(f)
+        invariant identical
+--
+while a.late.last() is Some(f) && f > 3
+        invariant identical
+%%
+main.dream lemma without its step
+--
+        only_one_layout(r, t, a, b, from + 1)
+--

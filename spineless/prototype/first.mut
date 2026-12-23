@@ -1,0 +1,239 @@
+rules.dream swaps order of blocks
+--
+line(owner, size, box, blocks - 1) + sum(size, blocks - 1)
+--
+line(owner, size, box, blocks - 1) + sum(size, 0)
+%%
+rules.dream seven lanes in the sum
+--
+ + size[8 * b + 6] as i64 + size[8 * b + 7] as i64
+--
+ + size[8 * b + 6] as i64
+%%
+rules.dream held without the most
+--
+max(rule.least as i64, min(content, rule.most as i64)) as i32
+--
+max(rule.least as i64, content) as i32
+%%
+tree.dream second block not linked
+--
+else { self.next[self.last[box]] = b }
+--
+else {}
+%%
+tree.dream last not moved
+--
+        self.last[box] = b
+    }
+--
+    }
+%%
+tree.dream block full at seven
+--
+self.used[self.last[box]] == 8
+--
+self.used[self.last[box]] == 9
+%%
+tree.dream wrong lane
+--
+        8 * b + lane
+--
+        8 * b + 7 - lane
+%%
+tree.dream lane not taken
+--
+        self.used[b] = lane + 1
+--
+        self.used[b] = lane
+%%
+tree.dream block without owner
+--
+        self.owner.push(box)
+--
+        self.owner.push(0)
+%%
+side.dream list ends early
+--
+        b = t.next[b]
+        ghost seen = if b == 0 { t.owner.len } else { b }
+        assert all == line
+--
+        b = 0
+        ghost seen = if b == 0 { t.owner.len } else { b }
+        assert all == line
+%%
+side.dream pile starts with one
+--
+    var all: i64 = 0
+    var b = t.first[box]
+    ghost var seen = if b == 0 { t.owner.len } else { b }
+    assert 0 == pile
+--
+    var all: i64 = 1
+    var b = t.first[box]
+    ghost var seen = if b == 0 { t.owner.len } else { b }
+    assert 0 == pile
+%%
+side.dream line and pile swapped
+--
+if rule.along { line_of(t, size, box) } else { pile_of(t, size, box) }
+--
+if rule.along { pile_of(t, size, box) } else { line_of(t, size, box) }
+%%
+side.dream own size forgotten
+--
+held(rule.own as i64 + if
+--
+held(if
+%%
+side.dream nobody marked
+--
+        if box >= 8 { a.late.mark(t.first[t.owner[box / 8]]) }
+--
+%%
+side.dream wrong list marked
+--
+a.late.mark(t.first[t.owner[box / 8]])
+--
+a.late.mark(box / 8)
+%%
+side.dream change not stored
+--
+        put(mut a.size, t, box, v)
+--
+%%
+side.dream mark not cleared
+--
+        a.late.clear(list)
+        ghost top = list
+--
+        ghost top = list
+%%
+side.dream children of the root never marked
+--
+        if box >= 8 {
+--
+        if box >= 16 {
+%%
+side.dream restyle marks nothing
+--
+else { a.late.mark(t.first[box]) }
+}
+--
+else {}
+}
+%%
+side.dream restyle forgets the rule
+--
+    a.rules[box] = rule
+--
+%%
+side.dream leaf keeps its size
+--
+    if t.first[box] == 0 { change(mut a, t, box, wanted(rule, t, a.size, box)) } else
+--
+    if t.first[box] == 0 {} else
+%%
+side.dream set not grown
+--
+    if a.late.size() < blocks { a.late.grow() }
+--
+%%
+side.dream new lanes of size one
+--
+        a.size.push(0)
+--
+        a.size.push(1)
+%%
+side.dream one side not widened
+--
+    widen(mut y, t.owner.len)
+--
+%%
+main.dream height is not laid out
+--
+        settle(mut self.y, self.tree)
+--
+%%
+main.dream box styled only across
+--
+        restyle(mut self.x, self.tree, box, across(style))
+        restyle(mut self.y, self.tree, box, down(style))
+        Some(box)
+--
+        restyle(mut self.x, self.tree, box, across(style))
+        Some(box)
+%%
+main.dream add gives the parent back
+--
+        Some(box)
+    }
+--
+        Some(parent)
+    }
+%%
+main.dream add ignores a full tree
+--
+            if self.tree.owner.len == BLOCKS { return None }
+--
+%%
+main.dream add gives up
+--
+        var box = 0
+--
+        if parent == 0 { return None }
+        var box = 0
+%%
+main.dream size mixes the sides
+--
+        (self.x.size[box], self.y.size[box])
+--
+        (self.y.size[box], self.y.size[box])
+%%
+main.dream padding only once
+--
+Rule { own: 2 * s.padding, least: s.width.least
+--
+Rule { own: 4 * s.padding, least: s.width.least
+%%
+marks.dream greatest mark lost
+--
+            self.rest.mark(t)
+            self.top = Some(i)
+--
+            self.top = Some(i)
+%%
+marks.dream smaller mark lost
+--
+            self.rest.mark(i)
+        }
+--
+        }
+%%
+marks.dream next taken but not removed
+--
+            if self.top is Some(t) { self.rest.clear(t) }
+--
+%%
+marks.dream summary not set
+--
+        if old_bits == 0 { self.above.mark(w) }
+--
+%%
+marks.dream summary cleared too early
+--
+        if left == 0 { self.above.clear(w) }
+--
+        self.above.clear(w)
+%%
+marks.dream lowest instead of greatest
+--
+    (63 - w.leading_zeros()) as usize
+--
+    w.trailing_zeros() as usize
+%%
+marks.dream top layer not grown
+--
+        if self.words.len == self.above.size() { self.above.grow() }
+--

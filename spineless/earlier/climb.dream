@@ -1,0 +1,104 @@
+use marks.{Marks, Set}
+
+pub const LIMIT: i32 = 0x3fff_ffff
+
+pub struct Tree {
+    owner: Vec<usize>
+    below: Vec<usize>
+
+    invariant owner.len >= 1 && owner.len <= 0x0800_0000 && below.len == 8 * owner.len
+    invariant forall f in 1..owner.len: owner[f] < 8 * f && below[owner[f]] == f
+    invariant forall s in 0..below.len: below[s] < owner.len && (below[s] != 0 implies owner[below[s]] == s)
+}
+
+pub struct Side {
+    natural: Vec<i32>
+    least: Vec<i32>
+    most: Vec<i32>
+    hop: Vec<i32>
+    base: Vec<i32>
+    along: Vec<bool>
+    late: Set
+    ghost plain: Vec<bool>
+
+    invariant forall s in 0..natural.len: 0 <= natural[s]
+    invariant forall f in 0..base.len: 0 <= base[f] && base[f] <= LIMIT
+}
+
+ghost fn sum(n: [i32], f: usize) -> i64
+    requires 8 * f + 8 <= n.len
+{
+    n[8 * f] as i64 + n[8 * f + 1] as i64 + n[8 * f + 2] as i64 + n[8 * f + 3] as i64 +
+        n[8 * f + 4] as i64 + n[8 * f + 5] as i64 + n[8 * f + 6] as i64 + n[8 * f + 7] as i64
+}
+
+ghost fn largest(n: [i32], f: usize) -> i64
+    requires 8 * f + 8 <= n.len
+{
+    max(max(max(n[8 * f], n[8 * f + 1]), max(n[8 * f + 2], n[8 * f + 3])),
+        max(max(n[8 * f + 4], n[8 * f + 5]), max(n[8 * f + 6], n[8 * f + 7]))) as i64
+}
+
+ghost fn sized(a: Side, t: Tree) -> bool {
+    a.natural.len == t.below.len && a.least.len == t.below.len && a.most.len == t.below.len && a.hop.len == t.below.len &&
+        a.base.len == t.owner.len && a.along.len == t.owner.len && a.plain.len == t.owner.len && t.owner.len <= a.late.end()
+}
+
+ghost fn owes(a: Side, t: Tree, f: usize) -> i64
+    requires sized(a, t) && 1 <= f && f < t.owner.len
+{
+    a.base[f] as i64 + sum(a.natural, f) - a.natural[t.owner[f]] as i64
+}
+
+ghost fn linked(hop: [i32], plain: [bool], owner: [usize]) -> bool {
+    hop.len == 8 * owner.len && plain.len == owner.len && forall s in 0..hop.len: {
+        let next = s as i64 + hop[s] as i64
+        if next >= 0 { s >= 8 && next == owner[s / 8] as i64 && plain[s / 8] } else { -1 - next == (s / 8) as i64 }
+    }
+}
+
+ghost fn same_rules(a: Side, b: Side) -> bool {
+    a.least == b.least && a.most == b.most && a.hop == b.hop && a.base == b.base && a.along == b.along && a.plain == b.plain && identical(a.late, b.late)
+}
+
+ghost fn fits(a: Side, t: Tree) -> bool {
+    sized(a, t) && linked(a.hop, a.plain, t.owner)
+}
+
+@inline
+fn raise(mut a: Side, t: Tree, s: usize, by: i32)
+    requires fits(a, t) && s < t.below.len
+    requires 0 <= a.natural[s] as i64 + by as i64 && a.natural[s] as i64 + by as i64 <= 0x7fff_ffff
+    ensures fits(a, t) && same_rules(a, old(a))
+    ensures forall i in 0..t.below.len: a.natural[i] as i64 == old(a).natural[i] as i64 + if i == s { by as i64 } else { 0 }
+    ensures forall f in 1..t.owner.len: owes(a, t, f) == owes(old(a), t, f) - (if f == t.below[s] { by as i64 } else { 0 }) + (if f == s / 8 { by as i64 } else { 0 })
+{
+    a.natural[s] += by
+}
+
+fn climb(mut a: Side, t: Tree, s: usize, by: i32, stop: i32) -> i32
+    requires fits(a, t) && s < t.below.len && stop >= 0
+    requires forall i in 0..t.below.len: a.natural[i] <= LIMIT
+    requires -a.natural[s] <= by && by <= LIMIT
+    requires forall f in 1..t.owner.len: 8 * f + 8 > stop as usize implies owes(a, t, f) == if f == t.below[s] { by as i64 } else { 0 }
+    ensures fits(a, t) && same_rules(a, old(a))
+{
+    raise(mut a, t, s, by)
+    var x = s as i32 + a.hop[s]
+    ghost var f = s / 8
+    while x >= stop
+        invariant f < t.owner.len
+        invariant fits(a, t) && same_rules(a, old(a))
+        invariant if x >= 0 { f >= 1 && x as i64 == t.owner[f] as i64 && a.plain[f] } else { -1 - x as i64 == f as i64 }
+        invariant forall g in 1..t.owner.len: 8 * g + 8 > stop as usize implies owes(a, t, g) == if g == f { by as i64 } else { 0 }
+        invariant forall i in 0..8 * f: a.natural[i] <= LIMIT
+    {
+        assert owes(a, t, f) == by as i64
+        raise(mut a, t, x as usize, by)
+        ghost f = x as usize / 8
+        x += a.hop[x as usize]
+    }
+    x
+}
+
+fn main() {}

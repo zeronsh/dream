@@ -1,0 +1,166 @@
+use marks.{Marks, Set}
+
+pub const LIMIT: i32 = 0x3fff_ffff
+
+pub struct Tree {
+    owner: Vec<usize>
+    below: Vec<usize>
+
+    invariant owner.len >= 1 && owner.len <= 0x0100_0000 && below.len == 8 * owner.len
+    invariant forall f in 1..owner.len: owner[f] < 8 * f && below[owner[f]] == f
+    invariant forall s in 0..below.len: below[s] < owner.len && (below[s] != 0 implies owner[below[s]] == s)
+}
+
+pub struct Rules {
+    least: Vec<i32>
+    most: Vec<i32>
+    base: Vec<i32>
+    along: Vec<bool>
+
+    invariant most.len == least.len && along.len == base.len
+    invariant forall s in 0..least.len: 0 <= least[s] && least[s] <= most[s] && most[s] <= LIMIT
+    invariant forall f in 0..base.len: 0 <= base[f] && base[f] <= LIMIT
+}
+
+fn sum(n: [i32], f: usize) -> i64
+    requires 8 * f + 8 <= n.len
+{
+    n[8 * f] as i64 + n[8 * f + 1] as i64 + n[8 * f + 2] as i64 + n[8 * f + 3] as i64 +
+        n[8 * f + 4] as i64 + n[8 * f + 5] as i64 + n[8 * f + 6] as i64 + n[8 * f + 7] as i64
+}
+
+fn largest(n: [i32], f: usize) -> i64
+    requires 8 * f + 8 <= n.len
+{
+    max(max(max(n[8 * f], n[8 * f + 1]), max(n[8 * f + 2], n[8 * f + 3])),
+        max(max(n[8 * f + 4], n[8 * f + 5]), max(n[8 * f + 6], n[8 * f + 7]))) as i64
+}
+
+fn wanted(r: Rules, natural: [i32], f: usize, s: usize) -> i32
+    requires f < r.base.len && 8 * f + 8 <= natural.len && s < r.least.len
+{
+    let content = r.base[f] as i64 + if r.along[f] { sum(natural, f) } else { largest(natural, f) }
+    max(r.least[s] as i64, min(content, r.most[s] as i64)) as i32
+}
+
+ghost fn sized(r: Rules, t: Tree, natural: [i32]) -> bool {
+    natural.len == t.below.len && r.least.len == t.below.len && r.base.len == t.owner.len
+}
+
+ghost fn right(r: Rules, t: Tree, natural: [i32], f: usize) -> bool
+    requires sized(r, t, natural) && 1 <= f && f < t.owner.len
+{
+    natural[t.owner[f]] == wanted(r, natural, f, t.owner[f])
+}
+
+ghost fn all_right(r: Rules, t: Tree, natural: [i32]) -> bool {
+    sized(r, t, natural) && forall f in 1..t.owner.len: right(r, t, natural, f)
+}
+
+ghost fn same_leaves(t: Tree, a: [i32], b: [i32]) -> bool {
+    a.len == t.below.len && b.len == t.below.len && forall s in 0..t.below.len: t.below[s] == 0 implies a[s] == b[s]
+}
+
+ghost fn same_lanes_same_value(r: Rules, t: Tree, a: [i32], b: [i32], f: usize)
+    requires sized(r, t, a) && sized(r, t, b) && 1 <= f && f < t.owner.len
+    requires right(r, t, a, f) && right(r, t, b, f)
+    requires forall s in 8 * f..8 * f + 8: a[s] == b[s]
+    ensures a[t.owner[f]] == b[t.owner[f]]
+{
+    assert sum(a, f) == sum(b, f) && largest(a, f) == largest(b, f)
+}
+
+ghost fn only_one_layout(r: Rules, t: Tree, a: [i32], b: [i32], from: usize)
+    requires all_right(r, t, a) && all_right(r, t, b) && same_leaves(t, a, b)
+    ensures forall s in 8 * from..t.below.len: a[s] == b[s]
+{
+    if from < t.owner.len {
+        only_one_layout(r, t, a, b, from + 1)
+        assert forall g in from + 1..t.owner.len: a[t.owner[g]] == b[t.owner[g]] by same_lanes_same_value(r, t, a, b, g)
+    }
+}
+
+fn from_scratch(r: Rules, t: Tree, mut natural: Vec<i32>)
+    requires sized(r, t, natural)
+    requires forall s in 0..natural.len: 0 <= natural[s] && natural[s] <= LIMIT
+    ensures all_right(r, t, natural) && same_leaves(t, natural, old(natural))
+{
+    var f = t.owner.len
+    while f > 1
+        invariant 1 <= f && f <= t.owner.len
+        invariant sized(r, t, natural) && same_leaves(t, natural, old(natural))
+        invariant forall s in 0..natural.len: 0 <= natural[s] && natural[s] <= LIMIT
+        invariant forall g in f..t.owner.len: right(r, t, natural, g)
+        decreases f
+    {
+        f -= 1
+        let v = wanted(r, natural, f, t.owner[f])
+        put(mut natural, t, r, f, v)
+        assert right(r, t, natural, f)
+    }
+}
+
+pub struct Side<S: Marks> {
+    natural: Vec<i32>
+    rules: Rules
+    late: S
+
+    invariant forall s in 0..natural.len: 0 <= natural[s] && natural[s] <= LIMIT
+}
+
+ghost fn ready<S: Marks>(a: Side<S>, t: Tree) -> bool {
+    sized(a.rules, t, a.natural) && t.owner.len <= a.late.end() &&
+        (forall f in t.owner.len..a.late.end(): !a.late.has(f)) &&
+        (forall f in 1..t.owner.len: a.late.has(f) || right(a.rules, t, a.natural, f))
+}
+
+@inline
+fn put(mut natural: Vec<i32>, t: Tree, r: Rules, f: usize, v: i32)
+    requires sized(r, t, natural) && 1 <= f && f < t.owner.len
+    ensures natural.len == old(natural).len && natural[t.owner[f]] == v
+    ensures forall i in 0..natural.len: i != t.owner[f] implies natural[i] == old(natural)[i]
+    ensures wanted(r, natural, f, t.owner[f]) == wanted(r, old(natural), f, t.owner[f])
+    ensures forall g in 1..t.owner.len: g != f && g != t.owner[f] / 8 implies right(r, t, natural, g) == right(r, t, old(natural), g)
+{
+    natural[t.owner[f]] = v
+}
+
+fn settle<S: Marks>(mut a: Side<S>, t: Tree)
+    requires ready(a, t)
+    ensures ready(a, t) && identical(a.rules, old(a).rules)
+    ensures all_right(a.rules, t, a.natural) && same_leaves(t, a.natural, old(a).natural)
+{
+    ghost var top = a.late.end()
+    while a.late.last() is Some(f)
+        invariant identical(a.rules, old(a).rules)
+        invariant sized(a.rules, t, a.natural) && t.owner.len <= a.late.end()
+        invariant forall g in t.owner.len..a.late.end(): !a.late.has(g)
+        invariant forall g in 1..t.owner.len: a.late.has(g) || right(a.rules, t, a.natural, g)
+        invariant same_leaves(t, a.natural, old(a).natural)
+        invariant a.late.end() == old(a).late.end()
+        invariant forall g in top..a.late.end(): !a.late.has(g)
+        decreases top
+    {
+        a.late.clear(f)
+        ghost top = f
+        if f == 0 { break }
+        let s = t.owner[f]
+        let v = wanted(a.rules, a.natural, f, s)
+        if v != a.natural[s] {
+            put(mut a.natural, t, a.rules, f, v)
+            a.late.mark(s / 8)
+        }
+        assert right(a.rules, t, a.natural, f)
+    }
+}
+
+fn same_as_from_scratch<S: Marks>(mut a: Side<S>, t: Tree, mut whole: Vec<i32>)
+    requires ready(a, t) && whole == a.natural
+    ensures a.natural == whole
+{
+    from_scratch(a.rules, t, mut whole)
+    settle(mut a, t)
+    assert a.natural == whole by only_one_layout(a.rules, t, a.natural, whole, 0)
+}
+
+fn main() {}

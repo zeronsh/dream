@@ -1,0 +1,252 @@
+use marks.{Marks, Set}
+
+pub const LIMIT: i32 = 0x3fff_ffff
+
+pub struct Tree {
+    owner: Vec<usize>
+    first: Vec<usize>
+    next: Vec<usize>
+
+    invariant 1 <= owner.len && owner.len <= 0x0100_0000 && first.len == 8 * owner.len && next.len == owner.len
+    invariant forall b in 0..owner.len: owner[b] < 8 * b || b == 0 && owner[b] == first.len
+    invariant forall s in 0..first.len: first[s] < owner.len && (first[s] != 0 implies owner[first[s]] == s)
+    invariant forall b in 1..owner.len: first[owner[b]] != 0 && first[owner[b]] <= b
+    invariant forall b in 0..owner.len: next[b] < owner.len && (next[b] != 0 implies b < next[b] && owner[next[b]] == owner[b])
+    invariant forall b in 0..owner.len, c in b + 1..owner.len: owner[c] == owner[b] implies next[b] != 0 && next[b] <= c
+}
+
+pub struct Rules {
+    own: Vec<i32>
+    least: Vec<i32>
+    most: Vec<i32>
+    along: Vec<bool>
+
+    invariant own.len == least.len && most.len == least.len && along.len == least.len
+    invariant forall s in 0..least.len: 0 <= least[s] && least[s] <= most[s] && most[s] <= LIMIT
+    invariant forall s in 0..own.len: 0 <= own[s] && own[s] <= LIMIT
+}
+
+fn sum(n: [i32], b: usize) -> i64
+    requires 8 * b + 8 <= n.len
+{
+    n[8 * b] as i64 + n[8 * b + 1] as i64 + n[8 * b + 2] as i64 + n[8 * b + 3] as i64 +
+        n[8 * b + 4] as i64 + n[8 * b + 5] as i64 + n[8 * b + 6] as i64 + n[8 * b + 7] as i64
+}
+
+fn largest(n: [i32], b: usize) -> i64
+    requires 8 * b + 8 <= n.len
+{
+    max(max(max(n[8 * b], n[8 * b + 1]), max(n[8 * b + 2], n[8 * b + 3])),
+        max(max(n[8 * b + 4], n[8 * b + 5]), max(n[8 * b + 6], n[8 * b + 7]))) as i64
+}
+
+ghost fn line(owner: [usize], n: [i32], s: usize, blocks: usize) -> i64
+    requires blocks <= owner.len && 8 * owner.len == n.len
+{
+    if blocks == 0 { 0 }
+    else if owner[blocks - 1] == s { line(owner, n, s, blocks - 1) + sum(n, blocks - 1) }
+    else { line(owner, n, s, blocks - 1) }
+}
+
+ghost fn pile(owner: [usize], n: [i32], s: usize, blocks: usize) -> i64
+    requires blocks <= owner.len && 8 * owner.len == n.len
+{
+    if blocks == 0 { 0 }
+    else if owner[blocks - 1] == s { max(pile(owner, n, s, blocks - 1), largest(n, blocks - 1)) }
+    else { pile(owner, n, s, blocks - 1) }
+}
+
+ghost fn content(r: Rules, owner: [usize], n: [i32], s: usize) -> i64
+    requires 8 * owner.len == n.len && s < r.own.len
+{
+    r.own[s] as i64 + if r.along[s] { line(owner, n, s, owner.len) } else { pile(owner, n, s, owner.len) }
+}
+
+fn held(content: i64, least: i32, most: i32) -> i32
+    requires least <= most
+{
+    max(least as i64, min(content, most as i64)) as i32
+}
+
+ghost fn right(r: Rules, owner: [usize], n: [i32], s: usize) -> bool
+    requires 8 * owner.len == n.len && s < n.len && s < r.own.len
+{
+    n[s] == held(content(r, owner, n, s), r.least[s], r.most[s])
+}
+
+ghost fn one_block_changes(owner: [usize], a: [i32], b: [i32], at: usize, blocks: usize)
+    requires blocks <= owner.len && 8 * owner.len == a.len && 8 * owner.len == b.len && at < a.len
+    requires forall i in 0..a.len: i != at implies a[i] == b[i]
+    ensures forall s in 0..a.len: s != owner[at / 8] implies line(owner, a, s, blocks) == line(owner, b, s, blocks) && pile(owner, a, s, blocks) == pile(owner, b, s, blocks)
+{
+    if blocks > 0 { one_block_changes(owner, a, b, at, blocks - 1) }
+}
+
+ghost fn others_between(owner: [usize], n: [i32], s: usize, from: usize, blocks: usize)
+    requires from <= blocks && blocks <= owner.len && 8 * owner.len == n.len
+    requires forall b in from..blocks: owner[b] != s
+    ensures line(owner, n, s, blocks) == line(owner, n, s, from)
+    ensures pile(owner, n, s, blocks) == pile(owner, n, s, from)
+{
+    if from < blocks { others_between(owner, n, s, from, blocks - 1) }
+}
+
+ghost fn bounded(n: [i32]) -> bool { forall s in 0..n.len: 0 <= n[s] && n[s] <= LIMIT }
+
+fn line_of(t: Tree, n: [i32], s: usize) -> i64
+    requires n.len == t.first.len && s < n.len && bounded(n)
+    ensures result == line(t.owner, n, s, t.owner.len) && 0 <= result && result <= 0x0100_0000 * 8 * LIMIT as i64
+{
+    var all: i64 = 0
+    var b = t.first[s]
+    ghost var seen = if b == 0 { t.owner.len } else { b }
+    assert 0 == line(t.owner, n, s, seen) by others_between(t.owner, n, s, 0, seen)
+    while b != 0
+        invariant b < t.owner.len && seen <= t.owner.len && if b == 0 { seen == t.owner.len } else { seen == b && t.owner[b] == s }
+        invariant all == line(t.owner, n, s, seen) && 0 <= all && all <= seen as i64 * 8 * LIMIT as i64
+        decreases t.owner.len - seen
+    {
+        assert 0 <= sum(n, b) && sum(n, b) <= 8 * LIMIT as i64
+        all += sum(n, b)
+        let last = b
+        b = t.next[b]
+        ghost seen = if b == 0 { t.owner.len } else { b }
+        assert all == line(t.owner, n, s, seen) by others_between(t.owner, n, s, last + 1, seen)
+    }
+    all
+}
+
+fn pile_of(t: Tree, n: [i32], s: usize) -> i64
+    requires n.len == t.first.len && s < n.len && bounded(n)
+    ensures result == pile(t.owner, n, s, t.owner.len) && 0 <= result && result <= LIMIT as i64
+{
+    var all: i64 = 0
+    var b = t.first[s]
+    ghost var seen = if b == 0 { t.owner.len } else { b }
+    assert 0 == pile(t.owner, n, s, seen) by others_between(t.owner, n, s, 0, seen)
+    while b != 0
+        invariant b < t.owner.len && seen <= t.owner.len && if b == 0 { seen == t.owner.len } else { seen == b && t.owner[b] == s }
+        invariant all == pile(t.owner, n, s, seen) && 0 <= all && all <= LIMIT as i64
+        decreases t.owner.len - seen
+    {
+        all = max(all, largest(n, b))
+        let last = b
+        b = t.next[b]
+        ghost seen = if b == 0 { t.owner.len } else { b }
+        assert all == pile(t.owner, n, s, seen) by others_between(t.owner, n, s, last + 1, seen)
+    }
+    all
+}
+
+ghost fn fits(r: Rules, t: Tree, n: [i32]) -> bool {
+    n.len == t.first.len && r.own.len == t.first.len && bounded(n)
+}
+
+fn wanted(r: Rules, t: Tree, n: [i32], s: usize) -> i32
+    requires fits(r, t, n) && s < n.len
+    ensures result == held(content(r, t.owner, n, s), r.least[s], r.most[s]) && 0 <= result && result <= LIMIT
+{
+    held(r.own[s] as i64 + if r.along[s] { line_of(t, n, s) } else { pile_of(t, n, s) }, r.least[s], r.most[s])
+}
+
+ghost fn all_right(r: Rules, t: Tree, n: [i32]) -> bool {
+    fits(r, t, n) && forall s in 0..n.len: right(r, t.owner, n, s)
+}
+
+@inline
+fn put(mut n: Vec<i32>, r: Rules, t: Tree, s: usize, v: i32)
+    requires fits(r, t, n) && s < n.len && 0 <= v && v <= LIMIT
+    ensures fits(r, t, n) && n[s] == v
+    ensures forall i in 0..n.len: i != s implies n[i] == old(n)[i]
+    ensures forall i in 0..n.len: i != t.owner[s / 8] implies content(r, t.owner, n, i) == content(r, t.owner, old(n), i)
+{
+    n[s] = v
+    assert forall i in 0..n.len: i != t.owner[s / 8] implies content(r, t.owner, n, i) == content(r, t.owner, old(n), i) by one_block_changes(t.owner, n, old(n), s, t.owner.len)
+}
+
+pub struct Side<S: Marks> {
+    natural: Vec<i32>
+    rules: Rules
+    late: S
+}
+
+ghost fn waits<S: Marks>(late: S, t: Tree, s: usize) -> bool
+    requires s < t.first.len
+{
+    t.first[s] != 0 && late.has(t.first[s])
+}
+
+ghost fn only_lists<S: Marks>(late: S, t: Tree) -> bool {
+    forall b in 0..late.end(): late.has(b) implies 1 <= b && b < t.owner.len && t.first[t.owner[b]] == b
+}
+
+ghost fn ready<S: Marks>(a: Side<S>, t: Tree) -> bool {
+    fits(a.rules, t, a.natural) && t.owner.len <= a.late.end() &&
+        only_lists(a.late, t) &&
+        (forall s in 0..a.natural.len: waits(a.late, t, s) || right(a.rules, t.owner, a.natural, s))
+}
+
+ghost fn ready_but<S: Marks>(a: Side<S>, t: Tree, but: usize) -> bool {
+    fits(a.rules, t, a.natural) && t.owner.len <= a.late.end() && only_lists(a.late, t) &&
+        (forall s in 0..t.first.len: s != but implies waits(a.late, t, s) || right(a.rules, t.owner, a.natural, s))
+}
+
+ghost fn still_right<S: Marks>(a: Side<S>, before: Side<S>, t: Tree, s: usize, i: usize)
+    requires fits(a.rules, t, a.natural) && fits(before.rules, t, before.natural) && identical(a.rules, before.rules)
+    requires t.owner.len <= a.late.end() && a.late.end() == before.late.end()
+    requires s < t.first.len && i < t.first.len && i != s && a.natural[i] == before.natural[i]
+    requires waits(before.late, t, i) || right(before.rules, t.owner, before.natural, i)
+    requires i == t.owner[s / 8] || content(a.rules, t.owner, a.natural, i) == content(a.rules, t.owner, before.natural, i)
+    requires i == t.owner[s / 8] implies waits(a.late, t, i)
+    requires waits(before.late, t, i) implies waits(a.late, t, i)
+    ensures waits(a.late, t, i) || right(a.rules, t.owner, a.natural, i)
+{}
+
+@inline
+fn change<S: Marks>(mut a: Side<S>, t: Tree, s: usize, v: i32)
+    requires s < t.first.len && 0 <= v && v <= LIMIT && ready_but(a, t, s)
+    ensures ready_but(a, t, s) && identical(a.rules, old(a).rules) && a.natural[s] == v
+    ensures content(a.rules, t.owner, a.natural, s) == content(a.rules, t.owner, old(a).natural, s)
+    ensures a.late.end() == old(a).late.end()
+    ensures forall b in s / 8 + 1..a.late.end(): a.late.has(b) == old(a).late.has(b)
+{
+    if v != a.natural[s] {
+        put(mut a.natural, a.rules, t, s, v)
+        if s >= 8 { a.late.mark(t.first[t.owner[s / 8]]) }
+        assert forall i in 0..t.first.len: i != s implies waits(a.late, t, i) || right(a.rules, t.owner, a.natural, i) by still_right(a, old(a), t, s, i)
+    }
+}
+
+@inline
+fn recompute<S: Marks>(mut a: Side<S>, t: Tree, f: usize)
+    requires 1 <= f && f < t.owner.len && t.first[t.owner[f]] == f && !a.late.has(f)
+    requires ready_but(a, t, t.owner[f])
+    ensures ready_but(a, t, t.owner[f]) && identical(a.rules, old(a).rules)
+    ensures right(a.rules, t.owner, a.natural, t.owner[f])
+    ensures a.late.end() == old(a).late.end() && !a.late.has(f)
+    ensures forall b in f..a.late.end(): a.late.has(b) == old(a).late.has(b)
+{
+    let s = t.owner[f]
+    let v = wanted(a.rules, t, a.natural, s)
+    change(mut a, t, s, v)
+}
+
+fn settle<S: Marks>(mut a: Side<S>, t: Tree)
+    requires ready(a, t)
+    ensures identical(a.rules, old(a).rules) && all_right(a.rules, t, a.natural)
+    ensures forall b in 0..a.late.end(): !a.late.has(b)
+{
+    ghost var top = a.late.end()
+    while a.late.last() is Some(f)
+        invariant identical(a.rules, old(a).rules) && ready_but(a, t, t.first.len)
+        invariant a.late.end() == old(a).late.end()
+        invariant forall b in top..a.late.end(): !a.late.has(b)
+        decreases top
+    {
+        a.late.clear(f)
+        ghost top = f
+        recompute(mut a, t, f)
+    }
+}
+
+fn main() {}

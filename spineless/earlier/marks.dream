@@ -1,0 +1,87 @@
+trait Marks {
+    ghost fn has(self, i: usize) -> bool
+    ghost fn end(self) -> usize
+
+    fn last(self) -> Option<usize>
+        ensures match result {
+            Some(i) => i < self.end() && self.has(i) && forall j in i + 1..self.end(): !self.has(j)
+            None => forall j in 0..self.end(): !self.has(j)
+        }
+
+    fn mark(mut self, i: usize)
+        requires i < self.end()
+        ensures self.end() == old(self).end()
+        ensures forall j in 0..self.end(): self.has(j) == (j == i || old(self).has(j))
+
+    fn clear(mut self, i: usize)
+        requires i < self.end()
+        ensures self.end() == old(self).end()
+        ensures forall j in 0..self.end(): self.has(j) == (j != i && old(self).has(j))
+}
+
+ghost fn set(w: u64, i: usize) -> bool { i < 64 && w >> i as u32 & 1 == 1 }
+
+fn last_of(w: u64) -> usize
+    requires w != 0
+    ensures result < 64 && set(w, result)
+    ensures forall i in result + 1..64: !set(w, i)
+{
+    (63 - w.leading_zeros()) as usize
+}
+
+struct Word { bits: u64 }
+
+impl Marks for Word {
+    ghost fn has(self, i: usize) -> bool { set(self.bits, i) }
+    ghost fn end(self) -> usize { 64 }
+
+    fn last(self) -> Option<usize> { if self.bits == 0 { None } else { Some(last_of(self.bits)) } }
+    fn mark(mut self, i: usize) { self.bits |= 1 << i as u32 }
+    fn clear(mut self, i: usize) { self.bits &= ~(1u64 << i as u32) }
+}
+
+struct Layer<A: Marks> {
+    words: Vec<u64>
+    above: A
+
+    invariant words.len == above.end() && words.len <= 0x0100_0000
+    invariant forall w in 0..words.len: above.has(w) == (words[w] != 0)
+}
+
+impl<A: Marks> Marks for Layer<A> {
+    ghost fn has(self, i: usize) -> bool { i / 64 < self.words.len && set(self.words[i / 64], i % 64) }
+    ghost fn end(self) -> usize { 64 * self.words.len }
+
+    fn last(self) -> Option<usize> {
+        let w = self.above.last()?
+        Some(64 * w + last_of(self.words[w]))
+    }
+    fn mark(mut self, i: usize) {
+        let w = i / 64
+        let old_bits = self.words[w]
+        self.words[w] = old_bits | 1 << (i % 64) as u32
+        if old_bits == 0 { self.above.mark(w) }
+    }
+    fn clear(mut self, i: usize) {
+        let w = i / 64
+        let left = self.words[w] & ~(1u64 << (i % 64) as u32)
+        self.words[w] = left
+        if left == 0 { self.above.clear(w) }
+    }
+}
+
+type Set = Layer<Layer<Layer<Word>>>
+
+@noinline
+fn take(mut s: Set) -> usize {
+    let Some(i) = s.last() else { return 0 }
+    s.clear(i)
+    i
+}
+
+@noinline
+fn put(mut s: Set, i: usize)
+    requires i < s.end()
+{ s.mark(i) }
+
+fn main() {}
