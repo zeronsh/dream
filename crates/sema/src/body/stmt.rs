@@ -470,8 +470,8 @@ impl<'a> Fcx<'a> {
                     let t = self.shallow_ty(measure);
                     let span = self.body.exprs[measure].span;
                     match self.s.infer.kind(t) {
-                        Some(Kind::Int | Kind::Any) => self.counted.push((t, span, MEASURE)),
-                        _ => self.counts(t, span, MEASURE),
+                        Some(_) => self.counted.push((t, span, MEASURE)),
+                        None => self.counts(t, span, MEASURE),
                     }
                     dec.push(measure);
                 }

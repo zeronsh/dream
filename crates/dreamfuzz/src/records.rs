@@ -48,7 +48,7 @@ impl Kernel {
         let summed = if d.chance(35) { width } else { 0 };
         let model = Term::drawn(d, width, summed, 2);
         let alike = d.chance(75);
-        let mut each = |d: &mut Dice, k: usize| match () {
+        let each = |d: &mut Dice, k: usize| match () {
             _ if alike && d.chance(60) => model.turned(k, width),
             _ if alike => model.mixed(d, width, summed),
             _ => Term::drawn(d, width, summed, 2),

@@ -1,0 +1,13 @@
+error[E0200]: what `decreases` must be an integer, found `f64`
+ --> tests/fail/loops_that_count_a_float_down.dream:4:19
+  |
+4 |         decreases x
+  |                   ^
+
+error[E0200]: what `decreases` must be an integer, found `f64`
+  --> tests/fail/loops_that_count_a_float_down.dream:16:19
+   |
+16 |         decreases i
+   |                   ^
+
+2 errors; `dream explain E0200` tells more

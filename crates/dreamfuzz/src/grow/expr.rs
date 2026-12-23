@@ -349,7 +349,7 @@ impl Grow {
     fn choose(&mut self, ty: &Ty, demand: bool, d: usize) -> Expr {
         let c = self.condition(d.min(2));
         let left = self.d.below(16);
-        let mut way = |g: &mut Self, leaves: bool| match if leaves { g.scoped(|g| g.departure()) } else { None } {
+        let way = |g: &mut Self, leaves: bool| match if leaves { g.scoped(|g| g.departure()) } else { None } {
             Some(s) => Block { stmts: vec![s], tail: None },
             None => g.value_block(ty, demand, d),
         };
