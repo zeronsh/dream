@@ -582,6 +582,12 @@ Lmemory_fault:
     sub x9, x20, x9
     cmp x9, #16, lsl #12
     b.lo Llong_text
+.if FORM == 1
+    sub x9, x22, x25
+    ldr w10, [x26, #TEXT_SIZE]
+    cmp x9, x10
+    b.hs Lnot_stack_overflow
+.endif
     ldr w9, [x22]
     ldr w10, Lprobe_of_loops
     cmp w9, w10
