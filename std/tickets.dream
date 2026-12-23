@@ -4,7 +4,7 @@ use std.option.Option
 use std.sync.{end_turn, take_turn}
 use std.thread.first_block
 
-const SHELF_WORD: usize = 255
+const SHELF_WORD: usize = 199
 const ROOM: usize = 65536 - 8192
 const PLACES: usize = 32
 const TURN_BYTES: usize = 64
