@@ -50,6 +50,8 @@ pub struct Tracks {
     ways: Vec<Way>
     held: Vec<usize>
     cleared: u32
+    gave_up: bool = false
+    reached_end: bool = false
 }
 
 fn put<T: Copy>(mut into: Vec<T>, value: T) {
@@ -252,11 +254,17 @@ impl Tracks {
         bytes: [u8],
         start: usize,
         end: usize
-    ) -> bool {
-        if self.cleared >= MOST_CLEARED || end - start >= u32.MAX as usize { return false }
-        if self.walk(program, classes, samples, bytes, start, end) is Some(found) { return found }
-        self.clear()
-        false
+    ) -> Option<bool> {
+        if self.cleared >= MOST_CLEARED || end - start >= u32.MAX as usize { return None }
+        self.gave_up = false
+        self.reached_end = false
+        match self.walk(program, classes, samples, bytes, start, end) {
+            Some(found) => if self.gave_up { None } else { Some(found) }
+            None => {
+                self.clear()
+                None
+            }
+        }
     }
 
     fn walk(
@@ -295,7 +303,13 @@ impl Tracks {
                     entry = table
                         .add(row as usize + class.add(text.add(at).load() as usize).load() as usize)
                         .load()
-                    if entry.note != 0 { break }
+                    if entry.note != 0 {
+                        if entry.note > PLACE || waiting > 0 { break }
+                        let note = entry.note as usize
+                        for slot in self.lists[note + 1..note + 1 + self.lists[note] as usize] {
+                            self.held[slot as usize] = at
+                        }
+                    }
                     row = entry.next
                     at += 1
                 }
@@ -303,7 +317,10 @@ impl Tracks {
                 entry = self.table[row as usize + program.class_of(classes, bytes, at)]
             }
             var ends = at == end
-            if ends { entry = self.table[row as usize + half + last] }
+            if ends {
+                self.reached_end = true
+                entry = self.table[row as usize + half + last]
+            }
             if entry.note & UNKNOWN != 0 {
                 entry = if ends {
                     let sample = if end < bytes.len { Some(samples[last]) } else { None }
@@ -320,7 +337,7 @@ impl Tracks {
                     let way = self.ways[waiting]
                     if way.target & BACK == 0 {
                         let back = at - (start + way.at as usize)
-                        if back >= effort { return Some(false) }
+                        if back >= effort { return self.give_up() }
                         effort -= back + 1
                         at = start + way.at as usize
                         ends = false
@@ -338,7 +355,7 @@ impl Tracks {
                 let place = (entry.note & PLACE) as usize
                 entry = Entry { next: self.lists[place], note: self.lists[place + 1] }
                 if self.lists[place + 2] != END {
-                    if waiting == self.ways.len { return Some(false) }
+                    if waiting == self.ways.len { return self.give_up() }
                     self.ways[waiting] = Way {
                         target: place as u32 + 2
                         at: (at - start) as u32
@@ -346,11 +363,16 @@ impl Tracks {
                     waiting += 1
                 }
             }
-            if !self.mark(entry.note, at, start, mut waiting) { return Some(false) }
+            if !self.mark(entry.note, at, start, mut waiting) { return self.give_up() }
             if ends { return Some(true) }
             row = entry.next
             at += 1
         }
+    }
+
+    fn give_up(mut self) -> Option<bool> {
+        self.gave_up = true
+        Some(false)
     }
 
     pub fn found(self) -> [usize] { self.held }

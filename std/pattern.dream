@@ -11,7 +11,7 @@ use std.patternsteps.{
     holds, program_of, same_both_ways, tell
 }
 pub use std.patternsyntax.{Options, PatternError, Trouble, Whole}
-use std.patternsyntax.{FOREVER, Part, Tree, parse}
+use std.patternsyntax.{FOREVER, Look, Part, Tree, parse}
 use std.patterntracks.Tracks
 use std.rand.{Rand, Random}
 
@@ -46,6 +46,7 @@ pub struct Matcher {
     exact: bool
     settled: bool
     anchored: bool
+    whole: bool
     stretch: Option<Stretch>
     row: Option<Row>
     always: bool
@@ -248,7 +249,8 @@ impl Matcher {
         let backward = program_of(tree, true, false, line_end)?
         let (least, most) = lengths(tree, tree.root)
         let always = least == 0 && !forward.looks
-        let anchored = is_anchored(forward)
+        let anchored = begins_with(forward, Look.Start)
+        let whole = anchored && begins_with(backward, Look.End)
         var literals = literals_of(tree, forward.looks)
         let alphabet = alphabet_of(forward)
         let first = if literals.prefix is None { first_bytes(forward) } else { None }
@@ -273,6 +275,7 @@ impl Matcher {
             exact: literals.exact
             settled: literals.exact && (!options.longest || literals.apart)
             anchored
+            whole
             stretch: stretch_of(tree)
             lead: if literals.inner is Some(_) &&
                 literals.lead.is_useful() &&
@@ -413,7 +416,7 @@ fn slots_for(states: usize) -> usize {
 
 fn clamp(x: usize, low: usize, high: usize) -> usize { max(low, min(x, high)) }
 
-fn is_anchored(program: Program) -> bool
+fn begins_with(program: Program, wanted: Look) -> bool
     needs Alloc
 {
     if !program.looks { return false }
@@ -425,7 +428,7 @@ fn is_anchored(program: Program) -> bool
             Accept | Range { .. } | Table { .. } => return false
             Never => {}
             Fork { first, count } => pending.extend(program.ways(first, count))
-            Look { look, next, .. } => if look is Start { continue } else { pending.push(next) }
+            Look { look, next, .. } => if look != wanted { pending.push(next) }
             Mark { next, .. } => pending.push(next)
         }
     }
@@ -1173,6 +1176,20 @@ impl Matcher {
         from: usize,
         mut slots: [usize]
     ) -> bool {
+        if self.whole && self.groups is Some(program) && cache.tracks.len > 0 {
+            if from > 0 {
+                cache.reached_end = false
+                return false
+            }
+            let found =
+                cache.tracks[0].fill(program, cache.classes, self.samples, bytes, 0, bytes.len)
+            cache.reached_end = cache.tracks[0].reached_end
+            if found == Some(false) { return false }
+            if found == Some(true) {
+                tell(cache.tracks[0].found(), 0, bytes.len, mut slots)
+                return true
+            }
+        }
         let Some((start, end)) = self.find(mut cache, bytes, from) else { return false }
         if self.perl is Some(_) {
             slots.fill(usize.MAX)
@@ -1181,7 +1198,8 @@ impl Matcher {
         }
         if self.groups is Some(program) {
             if cache.tracks.len > 0 &&
-                cache.tracks[0].fill(program, cache.classes, self.samples, bytes, start, end)
+                cache.tracks[0].fill(program, cache.classes, self.samples, bytes, start, end) ==
+                    Some(true)
             {
                 tell(cache.tracks[0].found(), start, end, mut slots)
                 return true
@@ -1369,10 +1387,21 @@ fn same_as_tracks(
     needs Alloc
 {
     let (classes, samples) = (cache.classes.clone(), matcher.samples.clone())
-    if !cache.tracks[0].fill(program, classes, samples, bytes, start, end) { return true }
+    if cache.tracks[0].fill(program, classes, samples, bytes, start, end) is None { return true }
     var (one, all): (Vec<usize>, Vec<usize>) = ([7; program.slots], [7; program.slots])
     tell(cache.tracks[0].found(), start, end, mut one)
     cache.walkers[0].fill(program, bytes, start, end, mut all) && one == all
+}
+
+fn same_groups(matcher: Matcher, program: Program, mut cache: Cache, bytes: [u8]) -> bool
+    needs Alloc
+{
+    var (one, all): (Vec<usize>, Vec<usize>) = ([7; program.slots], [7; program.slots])
+    let is_found = matcher.find_groups(mut cache, bytes, 0, mut one)
+    let right = all_slowly(matcher, bytes)
+    if right.len == 0 { return !is_found }
+    let (start, end) = right[0]
+    cache.walkers[0].fill(program, bytes, start, end, mut all) && is_found && one == all
 }
 
 fn all_found(matcher: Matcher, mut cache: Cache, input: [u8]) -> Vec<(usize, usize)>
@@ -1494,11 +1523,15 @@ fn compare_at_random(seed: u64, rounds: usize) {
             groups: Rand.below(2) == 0
             whole: match Rand.below(10) { 0 => Words, 1 => Lines, _ => Anywhere }
         }
+        if Rand.below(8) == 0 { text = "^(?:{text})$" }
         let matcher = Matcher.new(text, options) else { continue }
         var cache = matcher.cache()
         if matcher.groups is Some(program) {
             for _ in 0..6 {
                 let input = random_text(if Rand.below(4) == 0 { 200 } else { 30 })
+                if !same_groups(matcher, program, mut cache, input.bytes()) {
+                    panic("the groups of {text} in {input:?}")
+                }
                 for (start, end) in all_found(matcher, mut cache, input.bytes()) {
                     if !same_both_ways(program, mut cache.walkers[0], input.bytes(), start, end) ||
                         !same_as_tracks(matcher, program, mut cache, input.bytes(), start, end)
