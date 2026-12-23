@@ -751,3 +751,16 @@ comptime fn string_tail(raw: str) -> usize {
     while i < b.len && b[i] != b'"' { i += if b[i] == b'\\' { 2 } else { 1 } }
     i + 1
 }
+
+test "escaped text"(text: str) {
+    var h = Html.new()
+    h.escape(text)
+    let t = h.as_str()
+    expect !t.contains("<") && !t.contains(">") && !t.contains("\"")
+    let back = t.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&amp;", "&")
+    expect back == text
+}

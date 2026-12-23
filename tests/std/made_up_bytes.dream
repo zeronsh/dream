@@ -8,7 +8,6 @@ use std.checksum.{
 use std.digest.{HashKind, Hasher, Hmac, hmac}
 use std.dns.{Resolver, encode_question, is_name, read_reply}
 use std.gzip.{GunzipStream, gunzip}
-use std.html.Html
 use std.http.{Url, decode_text, encode_text}
 use std.httpwire.{Body, Head, Kind, Limits, Refused}
 use std.seal.{Cipher, SealKey}
@@ -206,19 +205,6 @@ test "sums in pieces"(data: [u8], cuts: [u8], key: [u8]) {
     var (x, y) = (1u32, 0u32)
     for b in data { x = (x + b as u32) % 65521; y = (y + x) % 65521 }
     expect adler32(data) == (y << 16 | x)
-}
-
-test "escaped text"(text: str) {
-    var h = Html.new()
-    h.escape(text)
-    let t = h.as_str()
-    expect !t.contains("<") && !t.contains(">") && !t.contains("\"")
-    let back = t.replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&amp;", "&")
-    expect back == text
 }
 
 test "addresses"(text: str) {
