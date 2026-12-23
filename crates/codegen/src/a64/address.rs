@@ -118,6 +118,11 @@ pub fn add_field(size: u8, c: i64) -> Option<(Alu, u32)> {
     imm::arithmetic(c.wrapping_neg() as u64).map(|field| (SUB, field))
 }
 
+pub fn needs_a_register(size: u8, c: i64) -> bool {
+    let c = if size == 4 { c as i32 as i64 } else { c };
+    c.unsigned_abs() >= 1 << 24 && add_field(size, c).is_none()
+}
+
 pub struct Extended {
     pub reg: VReg,
     pub extend: Extend,

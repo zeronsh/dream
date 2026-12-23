@@ -34,10 +34,11 @@ fn sides(o: Order) -> (bool, bool) {
 }
 
 impl Isel<'_, A64> {
-    fn near_enough(&mut self, p: Value, n: u32) -> Am {
-        let am = self.amode(p, 0, super::address::NO_INDEX);
+    fn near_enough(&mut self, p: Value, n: u32, widest: u32) -> Am {
+        let at_once = n.is_power_of_two() && n <= widest;
+        let am = self.amode(p, 0, if at_once { n.ilog2() } else { super::address::NO_INDEX });
         let size = 1i32 << n.min(WHOLE).ilog2();
-        if am.sym == MSym::Slot || am.disp & (size - 1) == 0 && am.disp >= -256 && (am.disp as i64) < 4096 - 256 {
+        if am.index.is_some() || am.sym != MSym::None || am.disp & (size - 1) == 0 && am.disp >= -256 && (am.disp as i64) < 4096 - 256 {
             return am;
         }
         let (b, off) = self.base_and_offset(am);
@@ -73,7 +74,7 @@ impl Isel<'_, A64> {
         if n == 0 {
             return;
         }
-        let (to, from) = (self.near_enough(d, n), self.near_enough(s, n));
+        let (to, from) = (self.near_enough(d, n, WHOLE), self.near_enough(s, n, WHOLE));
         for group in chunks(n).chunks(at_once) {
             let held: Vec<VReg> = group.iter().map(|&(at, size)| self.load_chunk(from.offset(at as i32), size, size == WHOLE)).collect();
             for (&(at, size), v) in group.iter().zip(held) {
@@ -101,7 +102,7 @@ impl Isel<'_, A64> {
         if n == 0 {
             return;
         }
-        let to = self.near_enough(d, n);
+        let to = self.near_enough(d, n, WHOLE);
         let v = if n < WHOLE && self.iconst(b).is_some_and(|c| c as u8 == 0) { self.int(0) } else { self.sixteen_of(b) };
         for (at, size) in chunks(n) {
             self.store_chunk(v, to.offset(at as i32), size);
@@ -112,7 +113,7 @@ impl Isel<'_, A64> {
         if n == 0 {
             return Cnd::Known(true);
         }
-        let (p, q) = (self.near_enough(a, n), self.near_enough(b, n));
+        let (p, q) = (self.near_enough(a, n, 8), self.near_enough(b, n, 8));
         if n <= 16 {
             let size = 1 << n.min(8).ilog2();
             let w = if size == 8 { Width::X } else { Width::W };

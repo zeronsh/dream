@@ -1,4 +1,4 @@
-use super::address::load_form;
+use super::address::{load_form, needs_a_register};
 use super::compare::{Cnd, masked};
 use super::{*, MInst};
 use crate::isel::{Am, alu_size, near};
@@ -823,6 +823,12 @@ impl Isel<'_, A64> {
     fn add(&mut self, d: VReg, a: Value, b: Value, size: u8) {
         let w = width_of(size);
         if let Some(c) = self.iconst(b) {
+            if needs_a_register(size, c)
+                && let Some(m) = self.product(a, size)
+            {
+                let base = self.int(if size == 4 { c as u32 as i64 } else { c });
+                return self.multiply_into(d, base, m, false, size);
+            }
             let x = self.reg(a);
             return self.add_imm(size, d, x, c);
         }
