@@ -254,7 +254,7 @@ where
     pub fn new(cx: &'c Cx<'a>, cache: &'c mut Cache, abi: &'static FnAbi) -> Self {
         Fx {
             cx,
-            b: Ssa::new(abi.sig.clone(), abi.attrs),
+            b: Ssa::new(abi.sig.clone(), abi.attrs).widening_words(cx.opts.widens_words),
             cache,
             frames: vec![],
             fr: 0,

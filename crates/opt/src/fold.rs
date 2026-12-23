@@ -150,7 +150,7 @@ pub fn cast(op: CastOp, from: Type, to: Type, a: u64) -> Option<u64> {
     Some(match op {
         Zext | PtrToInt | Bitcast => a,
         Sext => sext(a, fw) as u64 & mask(tw),
-        Trunc | IntToPtr => a & mask(tw),
+        Trunc | Exact | IntToPtr => a & mask(tw),
         FpToSi => {
             let (lo, hi) = (sext(1 << (tw - 1), tw), (mask(tw) >> 1) as i64);
             (wide(a) as i64).clamp(lo, hi) as u64 & mask(tw)

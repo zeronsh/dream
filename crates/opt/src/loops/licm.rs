@@ -138,7 +138,7 @@ fn hoist(f: &mut Function, n: &mut Nest, alias: &Alias, l: LoopId) -> bool {
                         }
                         Inst::CycleCount => false,
                         Inst::Digest(..) | Inst::Sha(..) => must && ub_ok,
-                        _ => op.is_pure(),
+                        _ => op.is_pure() && (must && ub_ok || !op.may_ub()),
                     };
                 if ok {
                     for r in f.insts[i].results() {

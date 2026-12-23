@@ -508,7 +508,7 @@ impl Select<'_> {
                     self.put(if op == CastOp::Zext { EXTEND_U[k] } else { EXTEND_S[k] });
                 }
             }
-            CastOp::Trunc => {
+            CastOp::Trunc | CastOp::Exact => {
                 self.emit(a);
                 if f > t {
                     self.narrowed(f, t);

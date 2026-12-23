@@ -138,6 +138,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
             let one = self.b.iconst(ty, 1);
             let next = match hi {
+                _ if matches!(tl.ty.kind(), TyKind::Int(IntTy::Usize)) => self.b.word_arithmetic(dream_ir::CkOp::UAdd, i, one, hi.is_none().then_some(TrapCode::Overflow)),
                 Some(_) => self.b.bin(B::Add, i, one),
                 None => self.b.checked(if signed { dream_ir::CkOp::SAdd } else { dream_ir::CkOp::UAdd }, i, one, TrapCode::Overflow),
             };
@@ -171,7 +172,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         if !self.b.dead() {
             let one = self.b.size(1);
-            let next = self.b.bin(B::Add, i, one);
+            let next = self.b.word_arithmetic(dream_ir::CkOp::UAdd, i, one, None);
             self.b.set(iv, next);
         }
         self.b.loop_end();

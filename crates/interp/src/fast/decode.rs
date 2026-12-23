@@ -991,7 +991,7 @@ impl Dec<'_> {
                 } else {
                     match o {
                         CastOp::Zext | CastOp::Bitcast | CastOp::PtrToInt | CastOp::IntToPtr if bits >= from.scalar_bits() => self.op(Opc::Mov, 0, d, r, 0),
-                        CastOp::Trunc | CastOp::IntToPtr if bits == 32 => self.op(Opc::Trunc32, 0, d, r, 0),
+                        CastOp::Trunc | CastOp::Exact | CastOp::IntToPtr if bits == 32 => self.op(Opc::Trunc32, 0, d, r, 0),
                         CastOp::Trunc => self.op(Opc::AndI, 0, d, r, sem::mask(bits) as u32),
                         CastOp::Sext => self.op(Opc::Sext, 64 - from.scalar_bits() as u16, d, r, 64 - bits),
                         _ => self.op(Opc::Cast, o as u16, d, r, from.0 as u32 | (to.0 as u32) << 8),

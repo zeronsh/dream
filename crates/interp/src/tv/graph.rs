@@ -699,6 +699,13 @@ impl Run<'_, '_> {
                 self.need(divides);
                 self.t.from_inst(f, &n.op, ty, 0, a)
             }
+            Cast(CastOp::Exact, ..) => {
+                let most = self.t.int(Type::I64, u32::MAX as u64);
+                let more = self.t.ult(most, a[0]);
+                let fits = self.t.not(more);
+                self.need(fits);
+                self.t.from_inst(f, &n.op, ty, 0, a)
+            }
             Cast(CastOp::IntToPtr, ..) => {
                 self.t.made_from_number(a[0]);
                 a[0]

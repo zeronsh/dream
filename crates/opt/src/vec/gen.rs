@@ -1674,7 +1674,7 @@ pub fn build(f: &mut Function, n: &Nest, p: &Plan, follows: Option<Block>) -> Do
     for (a, b) in &p.conflicts {
         let mut ends = |s: &Span32| {
             let extent = e.bini(BinOp::Mul, last, s.stride);
-            let base = emit_int(&mut e, &s.base);
+            let (base, first, end) = emit_start(&mut e, &s.base, s.lo, s.hi);
             let (lo, hi) = if s.stride >= 0 {
                 let far = e.bin(BinOp::Add, base, extent);
                 (base, far)
@@ -1682,13 +1682,10 @@ pub fn build(f: &mut Function, n: &Nest, p: &Plan, follows: Option<Block>) -> Do
                 let far = e.bin(BinOp::Add, base, extent);
                 (far, base)
             };
-            (e.bini(BinOp::Add, lo, s.lo), e.bini(BinOp::Add, hi, s.hi))
+            (e.bini(BinOp::Add, lo, first), e.bini(BinOp::Add, hi, end))
         };
-        let (alo, ahi) = ends(a);
-        let (blo, bhi) = ends(b);
-        let x = e.cmp(Cc::Sle, ahi, blo);
-        let y = e.cmp(Cc::Sle, bhi, alo);
-        let c = e.ins(Inst::Bin(BinOp::Or, x, y));
+        let (a, b) = (ends(a), ends(b));
+        let c = emit_apart(&mut e, a, b);
         ok = e.and(ok, c);
     }
     e.append_to(sh.pre);

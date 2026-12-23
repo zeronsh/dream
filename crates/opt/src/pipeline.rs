@@ -2,7 +2,7 @@ use crate::ipo::summarize::Cost;
 use crate::ipo::{inline, summarize, tail};
 use crate::pm::{Body, ModCx, Pass};
 use crate::summary::Summary;
-use crate::{abreast, balance, bits, bytes, calls, carries, control, dce, entries, guards, laws, leaps, loops, memory, nests, orders, pack, promote, ranges, settle, simplify, sink, states, steps};
+use crate::{abreast, balance, bits, bytes, calls, carries, control, dce, entries, guards, laws, leaps, loops, memory, nests, orders, pack, promote, ranges, settle, simplify, sink, states, steps, words};
 use dream_ir::*;
 
 pub const ALL: &[Pass] = &[
@@ -47,12 +47,16 @@ pub const ALL: &[Pass] = &[
     orders::JOIN_ORDERS,
     entries::FREE_ENTRIES,
     carries::JOIN_CARRIES,
+    words::WIDEN_WORDS,
+    words::FORGET_EXACT,
+    words::NARROW_WORDS,
 ];
 
-const TIDY: &[Pass] = &[promote::PROMOTE, simplify::SIMPLIFY, control::CLEAN_CFG];
+const TIDY: &[Pass] = &[promote::PROMOTE, words::WIDEN_WORDS, simplify::SIMPLIFY, control::CLEAN_CFG];
 
 const SCALAR: &[Pass] = &[
     promote::PROMOTE,
+    words::WIDEN_WORDS,
     simplify::SIMPLIFY,
     control::CLEAN_CFG,
     control::THREAD,
@@ -124,6 +128,8 @@ pub fn complete(cx: &ModCx, id: FuncId, f: Function, was_prepared: bool) -> Func
     if b.run(leaps::LEAP) | b.run(states::SPLIT_STATES) {
         b.run_all(TIDY);
     }
+    b.run(words::FORGET_EXACT);
+    b.run(words::NARROW_WORDS);
     b.run_all(LATE);
     if !b.f.sig.conv.is_own() {
         b.run(entries::FREE_ENTRIES);

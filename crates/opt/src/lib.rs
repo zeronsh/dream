@@ -40,6 +40,7 @@ pub mod summary;
 pub mod tables;
 pub mod vec;
 pub mod versions;
+pub mod words;
 
 pub use ipo::graph::Order;
 pub use kept::Kept;

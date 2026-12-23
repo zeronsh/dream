@@ -383,7 +383,7 @@ impl<'a> Blaster<'a> {
             Inst::Cast(o, ..) => match o {
                 CastOp::Bitcast if from.scalar() == Type::B1 || ty.scalar() == Type::B1 => self.app("b1cast".into(), a[0].clone(), (w * lanes) as u32),
                 CastOp::Bitcast => a[0].clone(),
-                CastOp::Zext | CastOp::Sext | CastOp::Trunc => (0..lanes).flat_map(|l| Self::extend(&of(&a[0], l, fw), w, o == CastOp::Sext)).collect(),
+                CastOp::Zext | CastOp::Sext | CastOp::Trunc | CastOp::Exact => (0..lanes).flat_map(|l| Self::extend(&of(&a[0], l, fw), w, o == CastOp::Sext)).collect(),
                 _ => uniform(self, format!("{o}{}.{}", from.scalar().0, ty.scalar().0), vec![fw]),
             },
             Inst::Cmp(Cc::Eq, ..) if !from.is_vector() && from != Type::B1 => vec![self.balanced(args[0], args[1], fw)],

@@ -234,6 +234,7 @@ fn inst(m: &Module, f: &Function, i: InstId) -> Result<(), String> {
                 match o {
                     CastOp::Zext | CastOp::Sext => fr.is_int() && to.is_int() && fb < tb,
                     CastOp::Trunc => fr.is_int() && to.is_int() && fb > tb,
+                    CastOp::Exact => fr == Type::I64 && to == Type::I32,
                     CastOp::FpToSi | CastOp::FpToUi => fr.is_float() && to.is_int(),
                     CastOp::SiToFp | CastOp::UiToFp => fr.is_int() && to.is_float(),
                     CastOp::FpExt => fr.scalar() == Type::F32 && to.scalar() == Type::F64,

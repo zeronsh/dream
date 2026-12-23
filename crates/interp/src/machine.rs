@@ -595,6 +595,9 @@ impl<'m> Machine<'m> {
                 }
                 return Ok(Flow::Next);
             }
+            Cast(CastOp::Exact, _, x) if !self.get(x).is_undef() && self.get(x).w[0] > u32::MAX as u64 => {
+                return ub("a value of more than 32 bits taken for exactly 32");
+            }
             Valid(p, n, size) => {
                 let (p, n) = (self.get(p), self.get(n));
                 if n.is_undef() {

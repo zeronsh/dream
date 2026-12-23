@@ -1,0 +1,38 @@
+narrow
+
+func @count(v0: ptr32 readonly nonnull, v1: i32, v2: i32, v3: i64) -> i32 {
+b0:
+  v4 = iconst.i64 0
+  v5 = iconst.i64 1
+  v6 = zext.i64 v1
+  jump b1(v4, v3)
+b1(v7: i64, v8: i64):
+  v9 = cmp.ult v7, v6
+  br v9, b2, b3
+b2:
+  v10 = addr v0 + v7 * 4 + 0
+  v11 = load.i32 v10 + 0 align 4
+  v12 = cmp.sgt v11, v2
+  v13 = add v8, v5
+  v14 = select v12, v13, v8
+  v15 = add v7, v5
+  jump b1(v15, v14)
+b3:
+  v16 = trunc.i32 v8
+  ret v16
+}
+
+func @the_whole_is_read(v0: i64, v1: i32) -> i64, i32 {
+b0:
+  v2 = iconst.i64 1
+  v3 = zext.i64 v1
+  jump b1(v0)
+b1(v4: i64):
+  v5 = add v4, v3
+  v6 = cmp.ult v5, v0
+  br v6, b1(v5), b2
+b2:
+  v7 = shl v5, v2
+  v8 = trunc.i32 v7
+  ret v5, v8
+}

@@ -1,5 +1,6 @@
-use super::checks::{Safe, stays_exact};
+use super::checks::{Safe, check_holds, stays_exact};
 use super::edit::*;
+use super::fits::{Most, all_fit, bounds_of, checked_word};
 use super::known::Known;
 use super::poly::{Fac, FacKind};
 use super::scev::*;
@@ -21,6 +22,8 @@ struct World {
     small: Vec<Value>,
     lengths: Vec<Value>,
     limit: i128,
+    bounds: Vec<Most>,
+    fitting: Vec<InstId>,
 }
 
 pub fn run(f: &mut Function, k: &mut Known) -> bool {
@@ -30,7 +33,7 @@ pub fn run(f: &mut Function, k: &mut Known) -> bool {
     for l in n.loops.loops.ids() {
         let parent = n.loops.loops[l].parent;
         let nested = n.loops.loops.iter().any(|x| x.parent == l);
-        if parent.is_some() && (taken.iter().any(|t| n.within(l, *t)) || !nested) {
+        if parent.is_some() && (taken.iter().any(|t| n.within(l, *t)) || !nested && !f.attrs.narrow) {
             continue;
         }
         if let Some(w) = world(f, &n, l) {
@@ -59,6 +62,8 @@ fn world(f: &Function, n: &Nest, top: LoopId) -> Option<World> {
     let mut checked: Vec<(LoopId, InstId)> = vec![];
     let mut lengths: Vec<Value> = vec![];
     let mut indices: Vec<Value> = vec![];
+    let mut words: Vec<(LoopId, InstId, Value)> = vec![];
+    let mut others: Vec<(LoopId, Block, Value)> = vec![];
     let mut limit = LIMIT;
     for &b in blocks {
         let l = n.loops.of[b];
@@ -69,7 +74,11 @@ fn world(f: &Function, n: &Nest, top: LoopId) -> Option<World> {
         for &i in &f.blocks[b].insts {
             match f.insts[i].op {
                 Inst::Ck(_, a, _) if f.ty(a) == Type::I64 => checked.push((l, i)),
-                Inst::Check(c, _) => {
+                op @ Inst::Check(c, _) => {
+                    match checked_word(f, op) {
+                        Some(x) => words.push((l, i, x)),
+                        None => others.push((l, b, c)),
+                    }
                     if let Some(Inst::Cmp(Cc::Ult | Cc::Ule | Cc::Ugt | Cc::Uge, a, b)) = f.def_inst(c) {
                         indices.extend([a, b].iter().filter(|v| f.ty(**v) == Type::I64 && n.defined_in(top, **v)));
                         lengths.extend([a, b].iter().filter(|v| f.ty(**v) == Type::I64 && f.as_iconst(**v).is_none() && !n.defined_in(top, **v)));
@@ -80,6 +89,9 @@ fn world(f: &Function, n: &Nest, top: LoopId) -> Option<World> {
                 _ => {}
             }
         }
+    }
+    if let Some(w) = fitting(f, n, top, limit, words, &others) {
+        return checked.is_empty().then_some(w);
     }
     let rows = grids(f, n, top, &indices);
     if checked.is_empty() && rows.is_empty() {
@@ -122,7 +134,42 @@ fn world(f: &Function, n: &Nest, top: LoopId) -> Option<World> {
     lengths.sort();
     lengths.dedup();
     lengths.retain(|v| !small.contains(v));
-    Some(World { l: top, small, lengths, limit })
+    Some(World { l: top, small, lengths, limit, bounds: vec![], fitting: vec![] })
+}
+
+fn fitting(f: &Function, n: &Nest, top: LoopId, limit: i128, mut words: Vec<(LoopId, InstId, Value)>, others: &[(LoopId, Block, Value)]) -> Option<World> {
+    if !f.attrs.narrow || words.is_empty() || others.is_empty() {
+        return None;
+    }
+    let latch = |l: LoopId| n.shape[l].as_ref().unwrap().latch;
+    let holds = |s: &mut Scev, l: LoopId, c: Value| {
+        s.focus(l);
+        let trip = s.exit_trip(l, latch(l));
+        (check_holds(s, l, c, true, trip.as_ref()), trip.is_some())
+    };
+    let mut s = Scev::new(f, n);
+    words.retain(|&(l, i, _)| match f.insts[i].op {
+        Inst::Check(c, _) => !matches!(holds(&mut s, l, c).0, Safe::Always),
+        _ => false,
+    });
+    if words.is_empty() {
+        return None;
+    }
+    s.focus_nest(top);
+    let steady = |s: &mut Scev, v: Value| s.poly(v).all_factors(|x| matches!(x.kind(), FacKind::Iter(_)) || x.value().is_some_and(|v| !n.defined_in(top, v)));
+    let regular = others.iter().all(|&(l, b, c)| match f.def_inst(c) {
+        Some(Inst::Cmp(_, x, y)) => n.cfg.dominates(b, latch(l)) && steady(&mut s, x) && steady(&mut s, y),
+        _ => false,
+    });
+    if !regular {
+        return None;
+    }
+    s = Scev::new(f, n);
+    s.small = Some(Small { among: symbols(f, n, top), limit, used: vec![] });
+    others.iter().for_each(|o| _ = holds(&mut s, o.0, o.2));
+    let bounds = bounds_of(&mut s, top, words.iter().map(|w| w.2))?;
+    let small = s.small.map_or(vec![], |x| x.used);
+    (small.len() <= MAX_SYMBOLS).then(|| World { l: top, small, lengths: vec![], limit, bounds, fitting: words.iter().map(|w| w.1).collect() })
 }
 
 fn symbols(f: &Function, n: &Nest, top: LoopId) -> Rc<FxHashSet<Value>> {
@@ -158,10 +205,28 @@ fn grids(f: &Function, n: &Nest, top: LoopId, indices: &[Value]) -> Vec<Value> {
     indices.iter().copied().filter(|v| far(&mut s, *v)).collect()
 }
 
+pub fn in_two_versions(f: &mut Function, n: &Nest, l: LoopId, fits: Value) -> Block {
+    let shape = n.shape[l].clone().unwrap();
+    let span = f.blocks[shape.latch].term_span;
+    let entry = edge_args(f, shape.pre, shape.header).to_vec();
+    let mut twin = Cloner::default();
+    twin.region(f, &n.loops.loops[l].blocks);
+    let slow = f.add_block();
+    let fast = f.add_block();
+    f.blocks[slow].cold = true;
+    for (b, header) in [(slow, twin.block(shape.header)), (fast, shape.header)] {
+        let args = f.vals.extend(entry.iter().copied());
+        f.blocks[b].term = Term::Jump(Target { block: header, args });
+        f.blocks[b].term_span = span;
+    }
+    let to = |block| Target { block, args: dream_base::List::EMPTY };
+    f.blocks[shape.pre].term = Term::Br { cond: fits, then: to(fast), els: to(slow), hint: Hint::Likely };
+    fast
+}
+
 fn enter(f: &mut Function, n: &Nest, w: &World) {
     let shape = n.shape[w.l].clone().unwrap();
     let span = f.blocks[shape.latch].term_span;
-    let entry = edge_args(f, shape.pre, shape.header).to_vec();
     let mut e = Emit::new(f, span);
     let mut fits = None;
     for (v, top) in w.small.iter().map(|v| (*v, w.limit as i64)).chain(w.lengths.iter().map(|v| (*v, 1i64 << LENGTH_BITS))) {
@@ -169,11 +234,11 @@ fn enter(f: &mut Function, n: &Nest, w: &World) {
         let c = e.cmp(Cc::Ult, v, top);
         fits = Some(fits.map_or(c, |x| e.and(x, c)));
     }
+    if let Some(c) = all_fit(&mut e, &w.bounds) {
+        fits = Some(fits.map_or(c, |x| e.and(x, c)));
+    }
     e.append_to(shape.pre);
-    let mut twin = Cloner::default();
-    twin.region(f, &n.loops.loops[w.l].blocks);
-    let slow = f.add_block();
-    let fast = f.add_block();
+    let fast = in_two_versions(f, n, w.l, fits.unwrap());
     let mut e = Emit::new(f, span);
     let mut known = Subst::default();
     for (v, mask) in w.small.iter().map(|v| (*v, w.limit as i64 - 1)).chain(w.lengths.iter().map(|v| (*v, (1i64 << LENGTH_BITS) - 1))) {
@@ -199,15 +264,11 @@ fn enter(f: &mut Function, n: &Nest, w: &World) {
         known.insert(cond, same);
     }
     e.append_to(fast);
-    let args = f.vals.extend(entry.iter().copied());
-    f.blocks[slow].term = Term::Jump(Target { block: twin.block(shape.header), args });
-    f.blocks[slow].cold = true;
-    let args = f.vals.extend(entry.iter().map(|v| get(&known, *v)));
-    f.blocks[fast].term = Term::Jump(Target { block: shape.header, args });
-    for b in [slow, fast] {
-        f.blocks[b].term_span = span;
-    }
-    let to = |block| Target { block, args: dream_base::List::EMPTY };
-    f.blocks[shape.pre].term = Term::Br { cond: fits.unwrap(), then: to(fast), els: to(slow), hint: Hint::Likely };
+    f.map_term_operands(fast, |v| get(&known, v));
     replace_uses(f, n.loops.loops[w.l].blocks.clone(), &known);
+    for i in &w.fitting {
+        if let Inst::Check(c, _) = f.insts[*i].op {
+            f.insts[*i].op = Inst::Assume(c);
+        }
+    }
 }

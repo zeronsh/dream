@@ -615,7 +615,7 @@ impl Select<'_> {
                     self.put(i64_extend_i32_s);
                 }
             }
-            CastOp::Trunc => {
+            CastOp::Trunc | CastOp::Exact => {
                 if is_wide(from) { self.emit_low(a) } else { self.emit(a) }
                 self.cut(to);
             }

@@ -107,7 +107,7 @@ pub struct Ssa {
     pub span: Span,
     pub site: u32,
     pub sites: Option<Sites>,
-    pub keeps_ways: bool,
+    pub keeps_wayswidens_words: bool,
     homes: Vec<Option<(Slot, i32)>>,
     state: Vec<Value>,
     types: Vec<Type>,
@@ -149,7 +149,7 @@ impl Ssa {
             span: Span::NONE,
             site: 0,
             sites: None,
-            keeps_ways: false,
+            keeps_wayswidens_words: false,
             homes: vec![],
             state: vec![],
             types: vec![],
@@ -1022,6 +1022,25 @@ impl Ssa {
                 self.emit(Inst::Check(c, code));
             }
         }
+    }
+    pub fn widening_words(self, widens_words: bool) -> Ssa {
+        Ssa { widens_words, ..self }
+    }
+    pub fn word_arithmetic(&mut self, op: CkOp, a: Value, b: Value, code: Option<TrapCode>) -> Value {
+        if !self.widens_words {
+            return match code {
+                Some(code) => self.checked(op, a, b, code),
+                None => self.bin(op.wrapping(), a, b),
+            };
+        }
+        let (a, b) = (self.wide(a), self.wide(b));
+        let exact = self.bin(op.wrapping(), a, b);
+        if let Some(code) = code {
+            let beyond = self.i64(1 << 32);
+            let fits = self.cmp(Cc::Ult, exact, beyond);
+            self.check(fits, code);
+        }
+        self.cast(CastOp::Exact, Type::I32, exact)
     }
     pub fn checked(&mut self, op: CkOp, a: Value, b: Value, code: TrapCode) -> Value {
         if self.dead() {

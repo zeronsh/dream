@@ -151,6 +151,7 @@ ops! {
     pub enum CastOp {
         Zext = "zext", Sext = "sext", Trunc = "trunc", FpToSi = "fptosi", FpToUi = "fptoui", SiToFp = "sitofp", UiToFp = "uitofp",
         FpExt = "fpext", FpTrunc = "fptrunc", Bitcast = "bitcast", PtrToInt = "ptrtoint", IntToPtr = "inttoptr",
+        Exact = "exact",
     }
 }
 ops! {
@@ -610,7 +611,7 @@ impl Inst {
         matches!(self, Inst::Check(..) | Inst::Ck(..))
     }
     pub fn may_ub(&self) -> bool {
-        matches!(self, Inst::Bin(op, ..) if op.is_div()) || matches!(self, Inst::Load(.., m) | Inst::MaskLoad(.., m) if !m.has(Mem::DEREF)) || matches!(self, Inst::MemEq(..) | Inst::MemCmp(..) | Inst::Digest(..) | Inst::Sha(..))
+        matches!(self, Inst::Bin(op, ..) if op.is_div()) || matches!(self, Inst::Cast(CastOp::Exact, ..)) || matches!(self, Inst::Load(.., m) | Inst::MaskLoad(.., m) if !m.has(Mem::DEREF)) || matches!(self, Inst::MemEq(..) | Inst::MemCmp(..) | Inst::Digest(..) | Inst::Sha(..))
     }
     pub fn reads_mem(&self) -> bool {
         use Inst::*;

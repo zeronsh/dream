@@ -328,7 +328,7 @@ impl<'a> Scev<'a> {
             }
             Inst::SlotAddr(s, d) => Some(Poly::atom(FacKind::Slot(s)).plus(d as i64)),
             Inst::GlobalAddr(g, d) => Some(Poly::atom(FacKind::Global(g)).plus(d as i64)),
-            Inst::Cast(CastOp::PtrToInt, _, a) => Some(self.poly(a)),
+            Inst::Cast(CastOp::PtrToInt, _, a) => Some(self.ext(a, false)),
             Inst::Cast(CastOp::IntToPtr, Type::PTR, a) => {
                 let p = self.poly(a);
                 p.all_factors(|x| !x.is_ptr(self.f)).then_some(p)
@@ -1535,6 +1535,27 @@ pub fn emit_int(e: &mut Emit, p: &Poly) -> Value {
     let v = emit_terms(e, p, !e.f.attrs.narrow);
     e.cast(CastOp::PtrToInt, Type::I64, v)
 }
+pub fn emit_start(e: &mut Emit, p: &Poly, lo: i64, hi: i64) -> (Value, i64, i64) {
+    if !e.f.attrs.narrow {
+        return (emit_int(e, p), lo, hi);
+    }
+    let first = emit_int(e, &p.plus(lo));
+    (e.bini(BinOp::And, first, u32::MAX as i64), 0, hi - lo)
+}
+pub fn emit_apart(e: &mut Emit, (alo, ahi): (Value, Value), (blo, bhi): (Value, Value)) -> Value {
+    let x = e.cmp(Cc::Sle, ahi, blo);
+    let y = e.cmp(Cc::Sle, bhi, alo);
+    let apart = e.ins(Inst::Bin(BinOp::Or, x, y));
+    if !e.f.attrs.narrow {
+        return apart;
+    }
+    let lows = e.bin(BinOp::Or, alo, blo);
+    let highs = e.bin(BinOp::Or, ahi, bhi);
+    let all = e.bin(BinOp::Or, lows, highs);
+    let end = e.iconst(Type::I64, 1 << 32);
+    let addresses = e.cmp(Cc::Ult, all, end);
+    e.and(apart, addresses)
+}
 pub fn emit_ptr(e: &mut Emit, p: &Poly) -> Value {
     let v = emit_poly(e, p);
     e.cast(CastOp::IntToPtr, e.f.pointer(), v)
@@ -1542,6 +1563,7 @@ pub fn emit_ptr(e: &mut Emit, p: &Poly) -> Value {
 fn emit_fac(e: &mut Emit, x: Fac) -> Value {
     match x.kind() {
         FacKind::Val(v) => v,
+        FacKind::Zext(v) if e.f.ty(v).is_ptr() => e.cast(CastOp::PtrToInt, Type::I64, v),
         FacKind::Zext(v) => e.cast(CastOp::Zext, Type::I64, v),
         FacKind::Sext(v) => e.cast(CastOp::Sext, Type::I64, v),
         FacKind::Slot(s) => e.ins(Inst::SlotAddr(s, 0)),

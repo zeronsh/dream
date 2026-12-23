@@ -1692,6 +1692,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     (_, false) => (CkOp::UMul, B::Mul, B::Mul),
                 };
                 match ov {
+                    Overflow::Trap if matches!(ty.kind(), TyKind::Int(IntTy::Usize)) && !self.frames[self.fr].states => {
+                        let code = self.guard(e, fact::NO_OVERFLOW, TrapCode::Overflow);
+                        self.b.word_arithmetic(ck, x, y, code)
+                    }
                     Overflow::Trap => self.trapping(e, ck, x, y),
                     Overflow::Saturate => self.b.bin(sat, x, y),
                     _ => self.b.bin(plain, x, y),

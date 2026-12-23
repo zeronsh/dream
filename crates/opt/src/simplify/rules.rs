@@ -191,6 +191,11 @@ impl Simplifier<'_> {
                 if a == b {
                     return Some(a);
                 }
+                if matches!(o, UMin | UMax) && (self.exact(a).is_some() || self.exact(b).is_some()) {
+                    let (a, b) = (self.whole(a), self.whole(b));
+                    let v = self.bin(o, a, b);
+                    return Some(self.cast(CastOp::Exact, ty, v));
+                }
                 if let (Some(fa), Some(fb)) = (self.known(a), self.known(b))
                     && let Some(less) = Fact::compare(if matches!(o, SMin | SMax) { Cc::Sle } else { Cc::Ule }, &fa, &fb)
                 {
@@ -1283,7 +1288,17 @@ impl Simplifier<'_> {
         }
         let inner = self.def(a);
         match o {
+            Exact => match inner {
+                Inst::Cast(Zext, _, x) if self.f.ty(x) == to => Some(x),
+                Inst::Cast(Zext, _, x) => Some(self.cast(Zext, to, x)),
+                _ => None,
+            },
             Zext => match inner {
+                Inst::Cast(Exact, _, x) => Some(x),
+                Inst::Bin(p @ (BinOp::LShr | BinOp::And), x, c) if self.k(c).is_some() && self.exact(x).is_some() => {
+                    let (x, c) = (self.exact(x)?, self.k(c)?);
+                    Some(self.bin_k(p, x, if p == BinOp::LShr { c & 31 } else { c }))
+                }
                 Inst::Cast(Zext, _, x) => Some(self.cast(Zext, to, x)),
                 Inst::Cast(Trunc, _, x) => {
                     let xt = self.f.ty(x);
@@ -1326,6 +1341,7 @@ impl Simplifier<'_> {
                 }
             }
             Trunc => match inner {
+                Inst::Cast(Exact, _, x) => Some(self.cast(Trunc, to, x)),
                 Inst::Cast(p @ (Zext | Sext), _, x) => {
                     let (xb, tb) = (self.f.ty(x).scalar_bits(), to.scalar_bits());
                     Some(match xb.cmp(&tb) {
@@ -1436,6 +1452,10 @@ impl Simplifier<'_> {
                 _ => None,
             };
         }
+        if !matches!(cc, Cc::Slt | Cc::Sle | Cc::Sgt | Cc::Sge) && (self.exact(a).is_some() || self.exact(b).is_some()) {
+            let (a, b) = (self.whole(a), self.whole(b));
+            return Some(self.cmp(cc, a, b));
+        }
         let (fa, fb) = (self.fact(a), self.fact(b));
         if let Some(r) = Fact::compare(cc, &fa, &fb).or_else(|| self.known_relation(cc, a, b)) {
             return Some(self.konst(ty, r as u64));
@@ -1512,6 +1532,15 @@ impl Simplifier<'_> {
             }
             _ => None,
         }
+    }
+    fn exact(&self, v: Value) -> Option<Value> {
+        match self.def(v) {
+            Inst::Cast(CastOp::Exact, _, x) => Some(x),
+            _ => None,
+        }
+    }
+    fn whole(&mut self, v: Value) -> Value {
+        self.exact(v).unwrap_or_else(|| self.cast(CastOp::Zext, Type::I64, v))
     }
     fn cmp_k(&mut self, cc: Cc, a: Value, k: u64) -> Value {
         let k = self.konst(self.f.ty(a), k);
@@ -1754,6 +1783,11 @@ impl Simplifier<'_> {
                 _ if b == c => Some(self.bin(And, c, a)),
                 _ => None,
             };
+        }
+        if self.exact(a).is_some() && (kb.is_some() || self.exact(b).is_some()) || self.exact(b).is_some() && ka.is_some() {
+            let (a, b) = (self.whole(a), self.whole(b));
+            let v = self.select(c, a, b);
+            return Some(self.cast(CastOp::Exact, ty, v));
         }
         if ty.is_int() && !ty.is_vector() {
             let m = mask(ty.scalar_bits());

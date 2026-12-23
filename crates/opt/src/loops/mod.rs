@@ -4,6 +4,7 @@ pub mod canon;
 pub mod carry;
 pub mod checks;
 pub mod edit;
+pub mod fits;
 pub mod forms;
 pub mod ivs;
 pub mod known;

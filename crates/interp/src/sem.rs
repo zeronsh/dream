@@ -155,7 +155,7 @@ pub fn cast(op: CastOp, from: Type, to: Type, a: u64) -> u64 {
     match op {
         CastOp::Zext | CastOp::Bitcast | CastOp::PtrToInt => a,
         CastOp::Sext => sx(a, fb) as u64 & mask(tb),
-        CastOp::Trunc | CastOp::IntToPtr => a & mask(tb),
+        CastOp::Trunc | CastOp::Exact | CastOp::IntToPtr => a & mask(tb),
         CastOp::FpToSi => {
             let v = if from.scalar() == Type::F32 { f32_of(a) as i64 } else { f64_of(a) as i64 };
             v.clamp(smin(tb), smax(tb)) as u64 & mask(tb)
@@ -289,7 +289,7 @@ pub fn un_undef(op: UnOp, ty: Type, ua: u64) -> u64 {
 }
 pub fn cast_undef(op: CastOp, from: Type, to: Type, ua: u64) -> u64 {
     match op {
-        CastOp::Zext | CastOp::Sext | CastOp::Trunc | CastOp::Bitcast | CastOp::PtrToInt | CastOp::IntToPtr => cast(op, from, to, ua),
+        CastOp::Zext | CastOp::Sext | CastOp::Trunc | CastOp::Exact | CastOp::Bitcast | CastOp::PtrToInt | CastOp::IntToPtr => cast(op, from, to, ua),
         _ => all(ua, mask(to.scalar_bits())),
     }
 }

@@ -185,7 +185,8 @@ fn round(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu, out: &mut Vecto
         let mut alias = Alias::new(f, &n, m);
         let mut s = Scev::new(f, &n);
         for l in n.loops.loops.ids() {
-            let Some(shape) = n.shape[l].as_ref().filter(|x| x.innermost) else { continue };
+            let rare = |h: Block| f.attrs.narrow && only.is_none() && n.cold.contains(h.0 as usize);
+            let Some(shape) = n.shape[l].as_ref().filter(|x| x.innermost && !rare(x.header)) else { continue };
             let max_vf = match only {
                 Some(o) => match o.get(&shape.header) {
                     Some(k) => k.vf,

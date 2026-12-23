@@ -622,7 +622,7 @@ fn kept_apart(conflicts: &mut Vec<(Reach, Reach)>, a: Reach, b: Reach) -> bool {
 }
 
 fn emit_ends(e: &mut Emit, r: &Reach, ok: &mut Value) -> (Value, Value) {
-    let base = emit_int(e, &r.base);
+    let (base, first, end) = emit_start(e, &r.base, r.lo, r.hi);
     let (mut lo, mut hi) = (base, base);
     for (step, _, trip) in &r.steps {
         let turns = emit_trip(e, trip);
@@ -648,7 +648,7 @@ fn emit_ends(e: &mut Emit, r: &Reach, ok: &mut Value) -> (Value, Value) {
             }
         }
     }
-    (e.bini(BinOp::Add, lo, r.lo), e.bini(BinOp::Add, hi, r.hi))
+    (e.bini(BinOp::Add, lo, first), e.bini(BinOp::Add, hi, end))
 }
 
 fn separate(s: &mut Scev, alias: &Alias, l: LoopId, blocks: &[Block], trip: &Trip, inner: &[(LoopId, Trip)], sums: &[Sum]) -> Option<(FxHashSet<InstId>, FxHashSet<InstId>, Vec<(Reach, Reach)>)> {
@@ -708,10 +708,8 @@ fn link(f: &mut Function, x: &Nested, vf: u32, b: &Built) {
     let few = e.iconst(Type::I64, vf as i64);
     let mut ok = e.cmp(Cc::Uge, trip, few);
     for (a, b) in &x.conflicts {
-        let (alo, ahi) = emit_ends(&mut e, a, &mut ok);
-        let (blo, bhi) = emit_ends(&mut e, b, &mut ok);
-        let (before, after) = (e.cmp(Cc::Sle, ahi, blo), e.cmp(Cc::Sle, bhi, alo));
-        let apart = e.bin(BinOp::Or, before, after);
+        let (a, b) = (emit_ends(&mut e, a, &mut ok), emit_ends(&mut e, b, &mut ok));
+        let apart = emit_apart(&mut e, a, b);
         ok = e.and(ok, apart);
     }
     let (go, skip) = (e.target(b.pre, &[]), e.target(rest, &entry));
