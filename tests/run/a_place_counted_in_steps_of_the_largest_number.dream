@@ -1,0 +1,14 @@
+@noinline
+fn turns(mut xs: [i32], n: usize, m: usize) {
+    for i in 0usize..=n {
+        xs[((i * 9223372036854775807usize) % 13usize)] = xs[((i * 9223372036854775807usize) % 13usize)] +% xs[m]
+    }
+}
+
+fn main()
+    needs Out
+{
+    var xs = [1i32, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+    turns(mut xs[..], 1, 2)
+    Out.println("{xs:?}")
+}

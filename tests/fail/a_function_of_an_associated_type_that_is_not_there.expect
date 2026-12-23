@@ -1,0 +1,21 @@
+error[E0112]: `T.Place` has nothing called `new`
+  --> tests/fail/a_function_of_an_associated_type_that_is_not_there.dream:14:13
+   |
+14 |     T.Place.new()
+   |             ^^^
+   = `dream api T.Place` lists what it has
+
+error[E0112]: `Count` has nothing called `of`
+  --> tests/fail/a_function_of_an_associated_type_that_is_not_there.dream:18:26
+   |
+18 |     let a = Number.Place.of(3)
+   |                          ^^
+   = a `String` is made with `text.to_string()` or `"{x}"`, a list with `[a, b]`, a `Map` or `Set` with `.new()` and `insert`, a number with `x as T`
+
+error[E0112]: `Number` has nothing called `Other`
+  --> tests/fail/a_function_of_an_associated_type_that_is_not_there.dream:19:20
+   |
+19 |     let b = Number.Other.of(3)
+   |                    ^^^^^
+
+3 errors; `dream explain E0112` tells more
