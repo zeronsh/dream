@@ -44,9 +44,10 @@ impl Lock {
                 true => Some(digest_of(text(&s, "content")?).ok_or_else(|| Mistake::at(s.line, "its `content` is no digest"))?),
                 false => None,
             };
-            if content.is_none() != matches!(source, Source::Path(_)) {
+            if content.is_none() && matches!(source, Source::Git { .. }) || content.is_some() && matches!(source, Source::Path(_)) {
                 return Err(Mistake::at(s.line, "a package from `git` has a `content`, one with a `path` has none"));
             }
+            let content = content.filter(|_| matches!(source, Source::Git { .. }));
             let mut accepted = BTreeSet::new();
             if let Some(Entry { value, line, .. }) = s.entries.iter().find(|e| e.key == "accepted") {
                 let Value::List(all) = value else { return Err(Mistake::at(*line, "`accepted` is a list of texts")) };
@@ -54,6 +55,9 @@ impl Lock {
                     let Value::Text(t) = v else { return Err(Mistake::at(*line, "`accepted` is a list of texts")) };
                     accepted.insert(t.clone());
                 }
+            }
+            if matches!(source, Source::Official(_)) {
+                accepted.clear();
             }
             let list = if s.name == "package" { &mut lock.packages } else { &mut lock.replaced };
             list.push(Locked { name, version, source, content, accepted });
@@ -106,7 +110,7 @@ mod tests {
         let git = |commit: &str| Source::Git { address: Address::parse("https://a.b/json").unwrap(), commit: Commit::parse(&commit.repeat(40)).unwrap(), folder: "x/y".into() };
         let entry = |name: &str, source: Source, content| Locked { name: name.into(), version: Version::new(1, 2, 3), source, content, accepted: ["assume json.raw.f: \"x\" \\ y".to_owned(), "trusted json.raw".into()].into() };
         let lock = Lock {
-            packages: vec![entry("json", git("a"), Some([7; 32])), Locked { accepted: BTreeSet::new(), ..entry("web", Source::Path("../web".into()), None) }, entry("actor", Source::Official(Version::new(1, 2, 3)), Some([1; 32]))],
+            packages: vec![entry("json", git("a"), Some([7; 32])), Locked { accepted: BTreeSet::new(), ..entry("web", Source::Path("../web".into()), None) }, Locked { accepted: BTreeSet::new(), ..entry("actor", Source::Official(Version::new(1, 2, 3)), None) }],
             replaced: vec![entry("json", git("b"), Some([8; 32]))],
         };
         assert_eq!(Lock::parse(&lock.render()).unwrap(), lock);
@@ -115,7 +119,7 @@ mod tests {
         assert!(lock.held("json", &git("c")).is_none());
         assert_eq!(lock.accepted("json", Version::new(1, 9, 0), &git("c")).len(), 2);
         assert!(lock.accepted("json", Version::new(1, 2, 3), &Source::Path("json".into())).is_empty());
-        for (wrong, says) in [("a = \"b\"", "only"), ("[[package]]\nname = \"a\"", "version"), ("[[package]]\nname = \"a\"\nversion = \"1.0.0\"\nfrom = \"1.0.0\"\n", "content"), ("[[package]]\nname = \"../a\"\nversion = \"1.0.0\"", "no name")] {
+        for (wrong, says) in [("a = \"b\"", "only"), ("[[package]]\nname = \"a\"", "version"), (&format!("[[package]]\nname = \"a\"\nversion = \"1.0.0\"\nfrom = {{ git = \"https://a.b/c\", commit = \"{}\" }}\n", "0".repeat(40)), "content"), ("[[package]]\nname = \"../a\"\nversion = \"1.0.0\"", "no name")] {
             assert!(Lock::parse(wrong).unwrap_err().text.contains(says), "{wrong}");
         }
     }

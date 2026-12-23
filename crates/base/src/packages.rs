@@ -4,8 +4,11 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-pub const MOVED: &[(&str, &str)] = &[("std.html", "html"), ("std.sql", "sql")];
-pub const MACROS_OF_PACKAGES: &[(&str, &str)] = &[("html", "html.html"), ("sql", "sql.sql")];
+pub struct Known {
+    pub name: &'static str,
+    pub moved: &'static [(&'static str, &'static str)],
+    pub brings: &'static [(&'static str, &'static str)],
+}
 
 #[derive(Default)]
 pub struct Packages {
@@ -14,7 +17,7 @@ pub struct Packages {
     pub uses: Vec<(String, u32)>,
     pub name: String,
     pub stamps: Vec<Stamp>,
-    pub official: Vec<String>,
+    pub official: Vec<Known>,
     pub tested: bool,
     by_global: BTreeMap<String, u32>,
 }
@@ -29,6 +32,7 @@ pub struct Member {
     pub uses: Vec<(String, u32)>,
     pub public: Vec<String>,
     pub accepted: Vec<String>,
+    pub is_vouched_for: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -51,6 +55,12 @@ impl Packages {
     pub fn new(own: Package, name: String, members: Vec<Member>, uses: Vec<(String, u32)>, stamps: Vec<Stamp>) -> Packages {
         let by_global = members.iter().zip(0..).map(|(m, i)| (m.global.clone(), i)).collect();
         Packages { own, members, uses, name, stamps, official: vec![], tested: false, by_global }
+    }
+    pub fn moved(&self, old: &str) -> Option<(&'static str, &'static str)> {
+        self.official.iter().find_map(|o| o.moved.iter().find(|m| m.0 == old).map(|m| (o.name, m.1)))
+    }
+    pub fn bringing(&self, what: &str) -> Option<(&'static str, &'static str)> {
+        self.official.iter().find_map(|o| o.brings.iter().find(|b| b.0 == what).map(|b| (o.name, b.1)))
     }
     pub fn with_tests(self, tested: bool) -> Packages {
         Packages { tested, ..self }
@@ -151,7 +161,7 @@ mod tests {
 
     fn member(name: &str, global: &str, uses: &[(&str, u32)], public: &[&str]) -> Member {
         let uses = uses.iter().map(|u| (u.0.to_owned(), u.1)).collect();
-        Member { name: name.into(), global: global.into(), version: "1.0.0".into(), from: String::new(), files: Package::default(), sources: "src/", uses, public: public.iter().map(|p| p.to_string()).collect(), accepted: vec![] }
+        Member { name: name.into(), global: global.into(), version: "1.0.0".into(), from: String::new(), files: Package::default(), sources: "src/", uses, public: public.iter().map(|p| p.to_string()).collect(), accepted: vec![], is_vouched_for: false }
     }
 
     #[test]

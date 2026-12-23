@@ -201,13 +201,13 @@ impl Resolver<'_> {
             let n = nodes.remove(&key).unwrap();
             stamps.push(n.content.stamp());
             let accepted = self.lock.accepted(&key.0, n.version, &key.1);
-            lock.packages.push(Locked { name: key.0.clone(), version: n.version, source: key.1.clone(), content: n.content.digest(), accepted: accepted.clone() });
+            lock.packages.push(Locked { name: key.0.clone(), version: n.version, source: key.1.clone(), content: n.content.digest().filter(|_| matches!(key.1, Source::Git { .. })), accepted: accepted.clone() });
             let global = if is_plain { key.0.clone() } else { n.version.line().in_name(&key.0) };
             packages.push(Chosen { name: key.0, global, version: n.version, source: key.1, content: n.content, manifest: n.manifest, uses, accepted });
         }
         for (key, n) in nodes {
             stamps.push(n.content.stamp());
-            lock.replaced.push(Locked { name: key.0, version: n.version, source: key.1, content: n.content.digest(), accepted: BTreeSet::new() });
+            lock.replaced.push(Locked { name: key.0, version: n.version, content: n.content.digest().filter(|_| matches!(key.1, Source::Git { .. })), source: key.1, accepted: BTreeSet::new() });
         }
         Ok((Graph { packages, uses: own_uses, stamps }, lock))
     }

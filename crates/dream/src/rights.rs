@@ -269,7 +269,7 @@ fn found(p: &Program, sources: &SourceMap, asts: &[Ast], raw: &[Assumption], kno
 
 pub fn unaccepted(p: &Program, sources: &SourceMap, asts: &[Ast], raw: &[Assumption], runs_tests: bool, known: &mut Option<Known>, changed: Option<&[DefId]>) -> Vec<Diag> {
     let mut diags = vec![];
-    for (m, rights) in sources.packages.members.iter().zip(found(p, sources, asts, raw, known, changed)) {
+    for (m, rights) in sources.packages.members.iter().zip(found(p, sources, asts, raw, known, changed)).filter(|m| !m.0.is_vouched_for) {
         let new: Vec<(&String, &Span)> = rights.iter().filter(|(line, _)| (runs_tests || !line.starts_with(OF_TESTS)) && !m.accepted.iter().any(|a| a == *line)).collect();
         let Some((_, at)) = new.first() else { continue };
         let things = if new.len() == 1 { "a right".to_owned() } else { format!("{} rights", new.len()) };

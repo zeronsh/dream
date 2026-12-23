@@ -208,6 +208,12 @@ impl<'a> World<'a> {
     pub fn module_named(&self, name: &str) -> Option<ModId> {
         self.old.by_name.get(name).or_else(|| self.new.by_name.get(name)).copied()
     }
+    pub fn module_that_derives(&self, from: ModId, derive: Symbol, shown: Symbol) -> Option<String> {
+        let (packages, home) = (&self.sm.packages, &self.module(from).name[..]);
+        let mut all: Vec<&str> = self.old.modules.iter().chain(&self.new.modules).filter(|m| m.items.contains_key(&shown) && m.items.get(&derive).is_some_and(|r| self.item(*r).is_pub)).map(|m| &m.name[..]).collect();
+        all.retain(|m| packages.is_alone() || packages.sees(home, m));
+        all.into_iter().min().map(|m| packages.called_from(home, m))
+    }
     pub fn adt(&self, a: AdtId) -> &Adt {
         let i = a.0 as usize;
         self.old.adts.get(i).unwrap_or_else(|| &self.new.adts[i - self.old.adts.len()])

@@ -647,23 +647,3 @@ fn damaged_types_are_read_as_far_as_they_go() {
         }
     }
 }
-
-#[test]
-fn every_derive_of_std_is_in_scope_or_named_by_the_error() {
-    let std = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
-    let prelude = std::fs::read_to_string(std.join("prelude.dream")).unwrap();
-    let mut found = vec![];
-    for file in std::fs::read_dir(std).unwrap().map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "dream")) {
-        let module = file.file_stem().unwrap().to_string_lossy().into_owned();
-        for rest in std::fs::read_to_string(&file).unwrap().split("pub comptime fn derive_").skip(1) {
-            let name = rest.split('(').next().unwrap();
-            let shown = name[..1].to_uppercase() + &name[1..];
-            if module != "derive" && !prelude.contains(&format!("std.{module}.")) {
-                found.push((shown, format!("std.{module}")));
-            }
-        }
-    }
-    found.sort();
-    let listed: Vec<(String, String)> = crate::apply::DERIVES_TO_BRING.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
-    assert_eq!(found, listed);
-}

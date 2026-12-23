@@ -28,6 +28,24 @@ fn all_below(folder: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+fn camel(name: &str) -> String {
+    name.split('_').map(|w| w[..1].to_uppercase() + &w[1..]).collect()
+}
+
+fn brought(folder: &Path, public: &str, out: &mut Vec<(String, String)>) {
+    let text = std::fs::read_to_string(folder.join("src").join(public.replace('.', "/")).with_extension("dream")).unwrap_or_else(|e| panic!("{public}: {e}"));
+    let name_after = |line: &str, start: &str| line.strip_prefix(start).and_then(|l| l.split('(').next()).map(str::to_owned);
+    for line in text.lines() {
+        if let Some(name) = name_after(line, "pub macro ") {
+            let is_attribute = line.contains(": Item)");
+            out.push((if is_attribute { format!("@{name}") } else { format!("{name}!") }, format!("{public}.{name}")));
+        }
+        if let Some(name) = name_after(line, "pub comptime fn derive_") {
+            out.push((format!("derive_{name}"), format!("{public}.{}", camel(&name))));
+        }
+    }
+}
+
 fn official(packages: &Path) -> String {
     println!("cargo::rerun-if-changed={}", packages.display());
     let mut folders: Vec<PathBuf> = std::fs::read_dir(packages).unwrap().map(|e| e.unwrap().path()).filter(|p| p.join("dream.toml").is_file()).collect();
@@ -36,7 +54,12 @@ fn official(packages: &Path) -> String {
     for folder in folders {
         let description = std::fs::read_to_string(folder.join("dream.toml")).unwrap();
         let of = |key: &str| description.lines().find_map(|l| l.strip_prefix(key)?.trim().strip_prefix('=')?.trim().strip_prefix('"')?.strip_suffix('"').map(str::to_owned)).unwrap_or_else(|| panic!("{} has no {key}", folder.display()));
-        writeln!(table, "Official {{ name: {:?}, version: {:?}, files: &[", of("name"), of("version")).unwrap();
+        let below = |head: &str| description.split_once(&format!("[{head}]\n")).map_or("", |d| d.1.split("\n[").next().unwrap()).to_owned();
+        let moved: Vec<(String, String)> = below("from_std").lines().filter_map(|l| l.split_once('=')).map(|(old, new)| (format!("std.{}", old.trim()), new.trim().trim_matches('"').into())).collect();
+        let public = description.lines().find_map(|l| l.strip_prefix("public = [")).map_or(vec![of("name")], |l| l.trim_end_matches(']').split(',').map(|m| m.trim().trim_matches('"').to_owned()).collect());
+        let mut brings = vec![];
+        public.iter().for_each(|m| brought(&folder, m, &mut brings));
+        writeln!(table, "Official {{ name: {:?}, version: {:?}, moved: &{moved:?}, brings: &{brings:?}, files: &[", of("name"), of("version")).unwrap();
         let mut files = vec![];
         all_below(&folder, &mut files);
         for file in files {

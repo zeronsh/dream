@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 pub struct Official {
     pub name: &'static str,
     pub version: &'static str,
+    pub moved: &'static [(&'static str, &'static str)],
+    pub brings: &'static [(&'static str, &'static str)],
     pub files: &'static [(&'static str, &'static [u8])],
 }
 

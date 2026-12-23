@@ -144,7 +144,15 @@ impl Manifest {
                 }
                 ("package", false) => m.describe(&section.entries)?,
                 ("dependencies", false) => m.dependencies = section.entries.iter().map(Dependency::parse).collect::<Result<_, _>>()?,
-                (other, _) => return Err(unknown(other, section.line, &["package", "dependencies"], DESCRIPTION)),
+                ("from_std", false) => {
+                    for e in &section.entries {
+                        let to = text(e)?;
+                        if !m.public.iter().any(|p| p == to) {
+                            return Err(Mistake::at(e.line, format!("`std.{}` became `{to}`, which is no public module of this package", e.key)));
+                        }
+                    }
+                }
+                (other, _) => return Err(unknown(other, section.line, &["package", "dependencies", "from_std"], DESCRIPTION)),
             }
         }
         for (i, d) in m.dependencies.iter().enumerate() {
@@ -277,6 +285,7 @@ mod tests {
             ("[dependencies]\njson = { git = \"https://a.b/c\", commit = \"main\" }", 2, "40 digits"),
             ("[dependencies]\njson = { path = \"x\", commit = \"main\" }", 2, "belongs to `git`"),
             ("[dependencies]\njson = {}", 2, "where it is"),
+            ("[package]\nname = \"web\"\n[from_std]\nweb = \"net\"", 4, "no public module"),
             ("[dependencies]\njson = { path = \"a\" }\njs0n = { path = \"b\" }", 3, "look alike"),
         ] {
             let e = Manifest::parse(text).unwrap_err();

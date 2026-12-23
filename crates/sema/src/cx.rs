@@ -250,7 +250,7 @@ impl<'a> Cx<'a> {
         let packages = &self.sm.packages;
         match packages.member_of(self.module_name_of(home)) {
             Some(m) if self.modules.contains_key(&first) => d.note(format!("the package `{}` sees only itself, std and the packages below `[dependencies]` in its `dream.toml`", m.name)),
-            _ if packages.official.iter().any(|o| o == first.as_str()) => d.note(format!("it is a package that comes with the compiler: `dream add {first}`")),
+            _ if packages.official.iter().any(|o| o.name == first.as_str()) => d.note(format!("it is a package that comes with the compiler: `dream add {first}`")),
             _ => d,
         }
     }

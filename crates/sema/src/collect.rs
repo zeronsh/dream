@@ -117,6 +117,8 @@ impl<'a> Collector<'a> {
             let same = self.cx.lookup(scope, name.sym, VAL).val;
             if same.is_some() && self.cx.p.defs[same].kind == DefKind::Fn && matches!(self.cx.item(same).kind, ItemKind::Fn(f) if f.flavor == ast::FnFlavor::Macro) {
                 d = d.note(format!("the macro `{0}` is called as `{0}! {{ .. }}`; an attribute takes its arguments and the item, `macro {0}(args: Tokens, item: Item) -> Code`", name.sym));
+            } else if let Some((package, path)) = self.cx.sm.packages.bringing(&format!("@{}", name.sym)) {
+                d = self.cx.sm.with_use(d.note(format!("the package `{package}` has it: `dream add {package}` and `use {path}`")), path);
             } else if let Some(n) = closest.get() {
                 d = d.note(format!("did you mean `@{n}`?")).replace(name.span, n.as_str());
             } else if let [path, ..] = &self.macros_elsewhere(name.sym)[..] {
@@ -588,12 +590,12 @@ impl<'a> Collector<'a> {
                 return Err(Some(if at.is_some() { d.label(cx.p.defs[at].span, "add `pub` here to use it from other modules") } else { d }));
             }
             if path == "std"
-                && let Some((old, new)) = dream_base::packages::MOVED.iter().find(|m| m.0[4..] == *seg.sym.as_str())
+                && let old = format!("std.{}", seg.sym)
+                && let Some((name, new)) = cx.sm.packages.moved(&old)
             {
-                let name = new.split('.').next().unwrap_or(new);
                 let whole = u.prefix[i - 1].span.to(seg.span);
                 let d = Diag::error("E0101", whole, format!("`{old}` is no longer part of std: it is the package `{name}`, which comes with the compiler")).note(format!("`dream add {name}` puts it into `dream.toml`, and its name is `{new}`"));
-                return Err(Some(if cx.sm.text(whole) == *old { d.replace(whole, *new) } else { d }));
+                return Err(Some(if cx.sm.text(whole) == old { d.replace(whole, new) } else { d }));
             }
             let mut c = Closest::new(seg.sym.as_str());
             cx.scopes[scope].names.iter().filter(|(_, n)| n.exported != 0).for_each(|(k, _)| c.offer(*k));

@@ -219,8 +219,12 @@ impl Whole {
         let mut accepted: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
         for (m, rights) in self.members().iter().zip(&self.rights).filter(|(m, _)| names.is_empty() || names.contains(&m.name)) {
             println!("{} from {}", m.title(), m.from);
+            if m.is_vouched_for {
+                println!("  it is tested with the compiler and trusted like std: nothing has to be accepted");
+            }
             for (line, at) in rights {
                 let state = match m.accepted.contains(line) {
+                    _ if m.is_vouched_for => "vouched for",
                     true => "accepted",
                     false if accept => "accepted now",
                     false if line.starts_with(rights::OF_TESTS) => "for tests",
@@ -237,10 +241,12 @@ impl Whole {
             }
             if !is_known {
                 println!("  what else it asks for is not known before the errors are gone");
-            } else if rights.is_empty() {
+            } else if rights.is_empty() && !m.is_vouched_for {
                 println!("  it asks for nothing: no trusted module, no C, no service of the system");
             }
-            accepted.insert((m.name.clone(), m.version.clone()), rights.keys().cloned().collect());
+            if !m.is_vouched_for {
+                accepted.insert((m.name.clone(), m.version.clone()), rights.keys().cloned().collect());
+            }
         }
         if accept {
             let folder = &self.checked.folder;

@@ -408,8 +408,8 @@ pub fn evaluate(ev: &mut Evaluator, state: &FileState, range: std::ops::Range<us
                 let shown = base_name(name);
                 let Some(r) = found else {
                     let d = Diag::error("E0314", path.span, format!("there is no macro `{shown}` in scope")).note(format!("macros are declared with `macro {shown}(input: Tokens) -> Code` and imported with `use`"));
-                    let d = match dream_base::packages::MACROS_OF_PACKAGES.iter().find(|m| m.0 == shown).and_then(|m| Some((m.1, m.1.split_once('.')?.0))) {
-                        Some((path, name)) => world.sm.with_use(d.note(format!("the package `{name}` has one: `dream add {name}` and `use {path}`")), path),
+                    let d = match world.sm.packages.bringing(&format!("{shown}!")) {
+                        Some((name, path)) => world.sm.with_use(d.note(format!("the package `{name}` has one: `dream add {name}` and `use {path}`")), path),
                         None => d,
                     };
                     unknown.push((site, Some(d)));
@@ -493,9 +493,10 @@ pub fn evaluate(ev: &mut Evaluator, state: &FileState, range: std::ops::Range<us
                         continue;
                     }
                     let d = Diag::error("E0314", span, format!("`{shown}` cannot be derived: there is no `{name}` in scope"));
-                    let d = match DERIVES_TO_BRING.iter().find(|(trait_, _)| *trait_ == shown) {
-                        Some((_, module)) => with_use(old, d, &format!("{module}.{shown}")),
-                        None => d.note(format!("a derive is a function `comptime fn {name}(t: Type) -> Code`, found in scope or next to the trait")),
+                    let d = match (world.module_that_derives(here, name, Symbol::intern(shown)), world.sm.packages.bringing(name.as_str())) {
+                        (Some(module), _) => with_use(old, d, &format!("{module}.{shown}")),
+                        (None, Some((package, path))) => with_use(old, d.note(format!("the package `{package}` has it: `dream add {package}`")), path),
+                        (None, None) => d.note(format!("a derive is a function `comptime fn {name}(t: Type) -> Code`, found in scope or next to the trait")),
                     };
                     unknown.push((site, Some(d)));
                     continue;
@@ -826,8 +827,6 @@ impl Builder<'_, '_> {
         self.ast.stmts.extend(out)
     }
 }
-
-pub(crate) const DERIVES_TO_BRING: [(&str, &str); 6] = [("Letter", "std.mail"), ("Pack", "std.pack"), ("Registers", "std.device"), ("Vertex", "std.gpu"), ("Wgsl", "std.gpu"), ("Word", "std.device")];
 
 fn with_use(ast: &Ast, d: Diag, path: &str) -> Diag {
     let d = d.note(format!("bring it into scope with `use {path}`"));

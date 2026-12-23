@@ -1,10 +1,10 @@
 use crate::library::cache_directory;
 use dream_base::package::{Package, Stamp};
-use dream_base::packages::{Member, Packages};
+use dream_base::packages::{Known, Member, Packages};
 use dream_package::fetch::Fetcher;
 use dream_package::official::Official;
 use dream_package::resolve::Resolver;
-use dream_package::{Chosen, Content, DESCRIPTION, Graph, LOCK, Lock, Manifest};
+use dream_package::{Chosen, Content, DESCRIPTION, Graph, LOCK, Lock, Manifest, Source};
 use std::path::{Path, PathBuf};
 
 include!(concat!(env!("OUT_DIR"), "/official.rs"));
@@ -72,13 +72,12 @@ fn member(c: Chosen, global: String) -> Member {
         Content::Folder(f) => Package::new(&f, std::iter::empty()),
         Content::Kept(k) => Package::of_kept(k),
     };
-    Member { name: c.name, global, version: c.version.to_string(), from: c.source.to_string(), files, sources, uses: c.uses.into_iter().map(|(n, i)| (n, i as u32)).collect(), public: c.manifest.public, accepted: c.accepted.into_iter().collect() }
+    Member { name: c.name, global, version: c.version.to_string(), from: c.source.to_string(), files, sources, uses: c.uses.into_iter().map(|(n, i)| (n, i as u32)).collect(), public: c.manifest.public, accepted: c.accepted.into_iter().collect(), is_vouched_for: matches!(c.source, Source::Official(_)) }
 }
 
 pub fn open(folder: &Path, modules_root: &Path, own: Package, access: Access) -> Result<Packages, String> {
-    let official = OFFICIAL.iter().map(|o| o.name.to_owned()).collect();
     let mut packages = found(folder, modules_root, own, access)?;
-    packages.official = official;
+    packages.official = OFFICIAL.iter().map(|o| Known { name: o.name, moved: o.moved, brings: o.brings }).collect();
     Ok(packages)
 }
 fn found(folder: &Path, modules_root: &Path, own: Package, access: Access) -> Result<Packages, String> {
