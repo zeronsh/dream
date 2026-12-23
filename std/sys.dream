@@ -284,9 +284,26 @@ pub fn send_file(socket: usize, file: usize, from: u64, len: usize) -> isize {
     quietly(|| linux(40, socket, file, slice_ptr(place).address(), len, 0, 0))
 }
 
+const BROKEN_PIPE_IS_IGNORED_WORD: usize = 212
+const AS_USUAL: usize = 0
+const IGNORED: usize = 1
+
+fn answer_broken_pipes(how: usize, before: usize) {
+    let answer = [how, 0, 0, 0]
+    linux(13, 13, slice_ptr(answer).address(), before, 8, 0, 0)
+}
+
 fn quietly(act: fn() -> isize) -> isize {
     const BROKEN_PIPE_BIT: u64 = 1 << 12
-    if on_macos() { return act() }
+    if on_macos() || on_windows() { return act() }
+    if !on_libc() {
+        let is_ignored = thread_ptr().add(BROKEN_PIPE_IS_IGNORED_WORD)
+        if is_ignored.load() == 0 {
+            answer_broken_pipes(IGNORED, 0)
+            is_ignored.store(1)
+        }
+        return act()
+    }
     let pipe_signal = [BROKEN_PIPE_BIT]
     var before = [0u64]
     let mask = slice_ptr(pipe_signal).address()
@@ -2133,6 +2150,7 @@ fn prepare_child(launch: ptr<Launch>) -> isize {
         let entered = linux(80, plan.folder, 0, 0, 0, 0, 0)
         if entered < 0 { return entered }
     }
+    answer_broken_pipes(AS_USUAL, 0)
     let nothing = [0u64]
     linux(14, 2, slice_ptr(nothing).address(), 0, 8, 0, 0)
     addr_of_mut(mut launch.place().step).store(Running)
@@ -2440,9 +2458,13 @@ pub fn replace_process(plan: ptr<Launch>) -> isize {
     let nothing = [0u64]
     var before = [0u64]
     let kept = addr_of_mut(mut before).address()
+    var answer = [0usize; 4]
+    let answered = addr_of_mut(mut answer).address()
+    answer_broken_pipes(AS_USUAL, answered)
     linux(14, 2, slice_ptr(nothing).address(), kept, 8, 0, 0)
     let error = run_first(plan.peek().programs, plan.peek().words, plan.peek().environment)
     linux(14, 2, kept, 0, 8, 0, 0)
+    linux(13, 13, answered, 0, 8, 0, 0)
     error
 }
 

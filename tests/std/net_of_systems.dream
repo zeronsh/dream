@@ -223,6 +223,9 @@ test "a file goes nowhere when nobody listens any more" {
     let sent = try Net.send_file(near, file, 0, 100000)
     Net.close(move near)
     expect sent is Err(BrokenPipe)
+    provide Proc = OsProc {}
+    let child = Proc.run(["sh", "-c", "kill -PIPE $$; echo no"])?
+    expect child.ending is Signal(13) && child.out == ""
 }
 
 fn leave_politely(socket: Socket)
