@@ -1,0 +1,842 @@
+use maps
+use natives
+use ops
+use slow
+use texts
+use cells.{ARRAY, OBJECT, At, Cell, Epoch, FUNCTION, INT, NATIVE, Native, OTHER, Outcome, Registers, Run, Text, Value}
+use convert.{is_truthy, wrap_near}
+use engine.{ARRAY_PROTOTYPE, FIELDS_NAME, FRESH_NAME, Args, Engine, Thrown}
+use ops.{
+    NEW_ARRAY, TO_TEXT, TYPE_OF, DEFINE_NEW, RETURN_DERIVED, MADE, ITEM, ITERATE, NEXT, ADD, ADD_TEXT, ALL, AND, ARITH_END, BIT_NOT, CALL, CALL_BUILTIN, CALL_FILLED, CALL_KNOWN, CALL_OPEN, CHECK, CLOSE, COMPARE_END, COMPARE_WHOLE, DIFFERENT, DIVIDE, EQUAL, FAULT, GET_ARRAY_LENGTH, GET_BOX, GET_CAPTURE, GET_CAPTURED_BOX, GET_GLOBAL_OPEN, GET_EITHER, GET_HELD, GET_PROTOTYPE, GET_INLINE, GET_ITEM, GET_MANY, GET_SIZE, GET_STORED, GET_TEXT_LENGTH, GET_TYPED_LENGTH, GET_TYPED, GET_UNIT, INSTANCE_OF, GREATER, GREATER_EQUAL, IF, IF_NOT, JUMP, JUMP_DEFINED, JUMP_FALSE, JUMP_IS, JUMP_IS_NOT, JUMP_NOTHING, JUMP_SOMETHING, JUMP_TRUE, JUMP_UNDEFINED, LEFT, LESS, LESS_EQUAL, LOAD, METHOD_BUILTIN, METHOD_MANY, METHOD_FILLED, METHOD_KNOWN, MOVE, MULTIPLY, NEGATE, NEW_BOX, NEW_KNOWN, NEW_OBJECT, NOT, OR, OUT, POWER, PUSH, RECORD, REMAINDER, RETURN, RETURN_THIS, RETURN_UNDEFINED, RIGHT, SAME, SET_BOX, SET_CAPTURED_BOX, SET_EITHER, SET_GLOBAL, SET_INLINE, SET_ITEM, SET_MANY, SET_NEW, SET_STORED, SET_TYPED, START_GLOBAL, SUBTRACT, TO_KEY, TO_NUMBER, UNEQUAL, WHOLE, WITH_REAL, WITH_WHOLE, XOR, width
+}
+use natives.{APPLIES, CALLS, run_of}
+use slow.{again_after_collection, closure, rare, slow, unwind}
+
+@inline
+pub fn go(at: At, r: Registers, mut en: Engine, int: u64, other: u64, mut e: Epoch) -> Outcome {
+    let run = at.step().run
+    become run(at, r, mut en, int, other, mut e)
+}
+
+@inline
+pub fn calc(OP: usize, x: Value, y: Value, whole: bool, int: u64) -> Value? from x {
+    if if whole { x.is_int(int) } else { Value.both_int(x, y, int) } {
+        let (a, b) = (x.to_int(), y.to_int())
+        return match OP {
+            ADD => Some(Value.whole(a.checked_add(b) else { return Some(Value.real(a as f64 + b as f64, int)) }, int))
+            SUBTRACT => Some(Value.whole(a.checked_sub(b) else { return Some(Value.real(a as f64 - b as f64, int)) }, int))
+            MULTIPLY => {
+                let p = a as i64 * b as i64
+                if p as i32 as i64 == p && (p != 0 || a | b >= 0) { Some(Value.whole(p as i32, int)) } else { Some(Value.real(a as f64 * b as f64, int)) }
+            }
+            DIVIDE => Some(Value.number(a as f64 / b as f64))
+            REMAINDER => if a >= 0 && b > 0 { Some(Value.whole((a as u32 % b as u32) as i32, int)) } else { None }
+            _ => bits(OP, a, b, int)
+        }
+    }
+    if !whole && Value.both_double(x, y, int) {
+        let (a, b) = (x.to_real(int), y.to_real(int))
+        match OP {
+            ADD => return Some(Value.real(a + b, int))
+            SUBTRACT => return Some(Value.real(a - b, int))
+            MULTIPLY => return Some(Value.real(a * b, int))
+            DIVIDE => return Some(Value.real(a / b, int))
+            _ => {}
+        }
+    }
+    if x.is_number(int) && (whole || y.is_number(int)) && OP != REMAINDER && OP != POWER {
+        let (a, b) = (x.to_number(int), if whole { y.to_int() as f64 } else { y.to_number(int) })
+        return match OP {
+            ADD => Some(Value.real(a + b, int))
+            SUBTRACT => Some(Value.real(a - b, int))
+            MULTIPLY => Some(Value.real(a * b, int))
+            DIVIDE => Some(Value.real(a / b, int))
+            _ => bits(OP, wrap_near(a)?, wrap_near(b)?, int)
+        }
+    }
+    None
+}
+
+@inline
+fn bits(OP: usize, a: i32, b: i32, int: u64) -> Value? {
+    let by = b as u32 & 31
+    match OP {
+        AND => Some(Value.whole(a & b, int))
+        OR => Some(Value.whole(a | b, int))
+        XOR => Some(Value.whole(a ^ b, int))
+        LEFT => Some(Value.whole((a as u32 <<% by) as i32, int))
+        RIGHT => Some(Value.whole(a >> by, int))
+        OUT => {
+            let x = a as u32 >> by
+            Some(if x as i32 >= 0 { Value.whole(x as i32, int) } else { Value.real(x as f64, int) })
+        }
+        _ => None
+    }
+}
+
+@inline
+fn holds<T: Ord>(OP: usize, a: T, b: T) -> bool {
+    match OP {
+        LESS => a < b
+        LESS_EQUAL => a <= b
+        GREATER => a > b
+        GREATER_EQUAL => a >= b
+        SAME | EQUAL => a == b
+        _ => a != b
+    }
+}
+
+@inline
+fn holds_real(OP: usize, a: f64, b: f64) -> bool {
+    match OP {
+        LESS => a < b
+        LESS_EQUAL => a <= b
+        GREATER => a > b
+        GREATER_EQUAL => a >= b
+        SAME | EQUAL => a == b
+        _ => a != b
+    }
+}
+
+@inline
+pub fn test(OP: usize, x: Value, y: Value, whole: bool, int: u64, other: u64) -> bool? {
+    if x.is_number(int) && (whole || y.is_number(int)) { return Some(holds_real(OP, x.to_number(int), if whole { y.to_int() as f64 } else { y.to_number(int) })) }
+    match OP {
+        SAME | DIFFERENT => {
+            let want = OP == SAME
+            if !whole && x.same(y) { return Some(want) }
+            if !whole && x.text_by(other) is Some(a) && y.text_by(other) is Some(b) && !(a.is_atom() && b.is_atom()) && a.len() == b.len() { return Some(texts.are_same(a, b)? == want) }
+            Some(!want)
+        }
+        EQUAL | UNEQUAL => {
+            let want = OP == EQUAL
+            if whole { return if x.is_nothing() { Some(!want) } else { None } }
+            if x.is_nothing() || y.is_nothing() { return Some((x.is_nothing() && y.is_nothing()) == want) }
+            if x.same(y) { return Some(want) }
+            if x.cell(other) is Some(a) && y.cell(other) is Some(b) && (a.is_atom() && b.is_atom() || a.kind() >= OBJECT && b.kind() >= OBJECT) { return Some(!want) }
+            None
+        }
+        _ => {
+            if whole { return None }
+            let c = texts.order_of(x.text_by(other)?, y.text_by(other)?)?
+            Some(match OP {
+                LESS => c == Less
+                LESS_EQUAL => c != Greater
+                GREATER => c == Greater
+                _ => c != Less
+            })
+        }
+    }
+}
+
+@inline
+fn pick(K: usize, BIT: usize, held: Value, r: Registers, i: u8, e: Epoch) -> Value from (held, e) { if K & BIT != 0 { held } else { r.get(i, e) } }
+
+pub fn makes(op: usize) -> bool {
+    op >= ADD && op < ARITH_END || op >= LESS && op < LESS + IF || op == MOVE || op == LOAD || op == WHOLE || op >= NOT && op <= TO_NUMBER || op == GET_GLOBAL_OPEN || op == GET_CAPTURE || op == GET_CAPTURED_BOX || op == GET_BOX || op == GET_EITHER || op == GET_HELD || op == GET_PROTOTYPE || op >= GET_INLINE && op <= GET_TEXT_LENGTH || op >= GET_ITEM && op <= GET_UNIT || op == GET_SIZE || op == TO_TEXT || op == TO_KEY || op == TYPE_OF || op == INSTANCE_OF || op == NEW_ARRAY || op == RECORD || op == NEW_OBJECT || op == NEW_BOX || op == ADD_TEXT
+}
+
+@inline
+fn as_text(move v: Value, mut en: Engine, int: u64, other: u64, e: Epoch) -> Text? from (v, e) {
+    if v.is_int(int) { return Some(texts.whole_text(mut en.heap, v.to_int(), e)) }
+    v.text_by(other)
+}
+
+@inline
+fn joined(mut en: Engine, move a: Text, move b: Text, e: Epoch) -> Value from (a, b, e) { if texts.is_roped(a, b) { en.heap.rope(a, b, e).value() } else { joined_slowly(mut en, a, b, e) } }
+
+@noinline
+fn joined_slowly(mut en: Engine, move a: Text, move b: Text, e: Epoch) -> Value from (a, b, e) { texts.join(mut en.heap, a, b, e).value() }
+
+@inline
+fn make<const OP: usize, const K: usize>(at: At, r: Registers, mut en: Engine, int: u64, other: u64, held: Value, e: Epoch) -> Value? from (held, e) {
+    let s = at.step()
+    if OP >= ADD && OP < ARITH_END {
+        let kind = (OP - ADD) % WITH_WHOLE + ADD
+        let from = (OP - ADD) / WITH_WHOLE
+        let x = pick(K, 2, held, r, s.b, e)
+        let y = if from == 0 { pick(K, 4, held, r, s.c, e) } else if from == 1 { Value.whole(s.k, int) } else { at.constant(e) }
+        return calc(kind, x, y, from == 1, int)
+    }
+    if OP >= LESS && OP < LESS + IF {
+        let kind = (OP - LESS) % 8 + LESS
+        let whole = OP >= LESS + COMPARE_WHOLE
+        let x = pick(K, 2, held, r, s.b, e)
+        let y = if whole { Value.whole(s.k, int) } else { pick(K, 4, held, r, s.c, e) }
+        if if whole { x.is_int(int) } else { Value.both_int(x, y, int) } { return Some(Value.truth(holds<i32>(kind, x.to_int(), y.to_int()))) }
+        return Some(Value.truth(test(kind, x, y, whole, int, other)?))
+    }
+    match OP {
+        LOAD => return Some(at.constant(e))
+        WHOLE => return Some(Value.whole(s.k, int))
+        GET_GLOBAL_OPEN => {
+            let v = en.heap.rooted(s.k as u32, e)
+            return if v.is_hole() { None } else { Some(v) }
+        }
+        GET_CAPTURE => {
+            let v = r.captured(s.b, e)
+            return if v.is_hole() { None } else { Some(v) }
+        }
+        GET_CAPTURED_BOX => {
+            let v = r.captured(s.b, e).boxed_by(other)?.get()
+            return if v.is_hole() { None } else { Some(v) }
+        }
+        RECORD => {
+            if !en.heap.has_room((s.d as usize + 1) * 8) { return None }
+            return Some(en.heap.record(s.k as u32, s.d, r, s.c, s.b, e))
+        }
+        NEW_OBJECT => {
+            if !en.heap.has_room((s.b as usize + 1) * 8) { return None }
+            return Some(en.heap.record(s.k as u32, s.b, r, 0, 0, e))
+        }
+        NEW_ARRAY => {
+            let room = max(s.k as usize, s.b as usize)
+            if room > 14 || en.heap.is_due() || !en.heap.has_room((max(room, 2) + 3) / 2 * 16) { return None }
+            let items = en.heap.list(max(room, 2), r, s.c, s.b, e)
+            return Some(en.heap.array(en.shape_for(ARRAY_PROTOTYPE), items, s.b as usize, e).value())
+        }
+        NEW_BOX => {
+            if !en.heap.has_room(16) { return None }
+            return Some(en.heap.boxed(if s.c != 0 { r.get(s.b, e) } else { Value.hole() }, e).value())
+        }
+        ADD_TEXT => {
+            if Value.both_int(pick(K, 2, held, r, s.b, e), pick(K, 4, held, r, s.c, e), int) { return None }
+            let (a, b) = (as_text(pick(K, 2, held, r, s.b, e), mut en, int, other, e)?, as_text(pick(K, 4, held, r, s.c, e), mut en, int, other, e)?)
+            if en.heap.is_due() || a.len() + b.len() >= 0x1fff_ffff { return None }
+            return Some(joined(mut en, a, b, e))
+        }
+        _ => {}
+    }
+    let x = pick(K, 2, held, r, s.b, e)
+    match OP {
+        MOVE => Some(x)
+        TO_TEXT => {
+            if s.c != 0 && x.is_int(int) { return Some(x) }
+            if x.is_int(int) && en.heap.is_due() { return None }
+            Some(as_text(x, mut en, int, other, e)?.value())
+        }
+        TO_KEY => if x.is_int(int) && x.to_int() >= 0 { Some(x) } else if x.text_by(other)?.is_name() { Some(x) } else { None }
+        NOT => Some(Value.truth(!(if x.is_truth() { x.is_true() } else { is_truthy(x) })))
+        NEGATE => if x.is_int(int) && x.to_int() != 0 && x.to_int() != i32.MIN { Some(Value.whole(-x.to_int(), int)) } else if x.is_number(int) { Some(Value.real(-x.to_number(int), int)) } else { None }
+        BIT_NOT => if x.is_int(int) { Some(Value.whole(~x.to_int(), int)) } else if x.is_number(int) { Some(Value.whole(~wrap_near(x.to_real(int))?, int)) } else { None }
+        TO_NUMBER => if x.is_number(int) { Some(x) } else { None }
+        GET_BOX => {
+            let v = x.boxed_by(other)?.get()
+            if v.is_hole() { None } else { Some(v) }
+        }
+        GET_INLINE => x.cell(other)?.at_slot(at.slot())
+        GET_STORED => x.cell(other)?.at_stored(at.slot())
+        GET_EITHER => x.cell(other)?.at_either(at.slot())
+        GET_HELD => {
+            if !x.has_shape(s.k as u32, other) { return None }
+            Some(en.heap.rooted(s.c as u32 << 8 | s.d as u32, e))
+        }
+        GET_PROTOTYPE => {
+            let p = x.function_by(other)?.prototype()
+            if p.object_by(other) is None { return None }
+            Some(p)
+        }
+        GET_MANY => en.many(x.cell(other)?, s.k as u32, e)
+        GET_ARRAY_LENGTH => Some(x.array_by(other)?.length())
+        GET_TEXT_LENGTH => Some(Value.whole(x.text_by(other)?.len() as i32, int))
+        GET_SIZE => {
+            if !x.has_shape(s.k as u32, other) { return None }
+            Some(Value.whole(x.mapping()?.size() as i32, int))
+        }
+        GET_TYPED_LENGTH => Some(Value.whole(x.typed_by(other)?.len() as i32, int))
+        TYPE_OF => Some(en.type_name(x, int, other, e)),
+        INSTANCE_OF => {
+            let p = pick(K, 4, held, r, s.c, e).function_by(other)?.prototype()
+            if p.object_by(other) is None { return None }
+            let Some(o) = x.object_by(other) else { return Some(Value.truth(false)) }
+            var at = en.prototype_of_shape(o.shape(), e)
+            loop {
+                if at.same(p) { return Some(Value.truth(true)) }
+                let Some(q) = at.object_by(other) else { return Some(Value.truth(false)) }
+                at = en.prototype_of_shape(q.shape(), e)
+            }
+        }
+        GET_UNIT => Some(en.single_byte(x.text_by(other)?.unit_fast(pick(K, 4, held, r, s.c, e), int)?, e))
+        GET_ITEM => x.array_by(other)?.at_index(pick(K, 4, held, r, s.c, e), int)
+        GET_TYPED => x.typed_by(other)?.load(pick(K, 4, held, r, s.c, e), int)
+        _ => panic("an operation without a meaning")
+    }
+}
+
+@inline
+fn does<const OP: usize, const K: usize>(at: At, r: Registers, mut en: Engine, int: u64, other: u64, held: Value, e: Epoch) -> bool {
+    let s = at.step()
+    let x = pick(K, 1, held, r, s.a, e)
+    match OP {
+        SET_GLOBAL => {
+            if s.c != 0 && en.heap.rooted(s.k as u32, e).is_hole() { return false }
+            en.heap.set_root(s.k as u32, x)
+        }
+        START_GLOBAL => en.heap.set_root(s.k as u32, x)
+        SET_CAPTURED_BOX => {
+            let Some(b) = r.captured(s.b, e).boxed_by(other) else { return false }
+            if s.c != 0 && b.get().is_hole() { return false }
+            b.set(x, mut en.heap)
+        }
+        SET_BOX => {
+            let Some(b) = r.get(s.b, e).boxed_by(other) else { return false }
+            if s.c != 0 && b.get().is_hole() { return false }
+            b.set(x, mut en.heap)
+        }
+        CHECK => if r.get(s.b, e).is_hole() { return false }
+        MADE => if r.get(s.b, e).object_by(other) is None { r.set(s.b, r.window(s.a).get(0, e)) }
+        RETURN_DERIVED => {
+            if x.object_by(other) is Some(_) { return true }
+            let this = r.get(s.b, e)
+            if this.is_hole() { return false }
+            r.set(s.a, this)
+        }
+        CLOSE => return r.get(s.a +% 1, e).is_int(int)
+        ITERATE => {
+            let v = r.get(s.b, e)
+            if v.array_by(other) is None && v.typed_by(other) is None { return false }
+            r.set(s.a, v)
+            r.set(s.a +% 1, Value.whole(0, int))
+        }
+        DEFINE_NEW => {
+            let Some(c) = x.cell(other) else { return false }
+            return c.put_new(at.slot(), at.next(), pick(K, 2, held, r, s.b, e), mut en.heap)
+        }
+        FAULT => return s.k == 1 && !x.is_nothing() || s.k == 2 && x.is_hole()
+        SET_MANY => {
+            let Some(o) = x.object_by(other) else { return false }
+            return en.set_many(o, s.k as u32, pick(K, 2, held, r, s.b, e), e)
+        }
+        PUSH => {
+            let Some(a) = x.array_by(other) else { return false }
+            return a.push_fast(pick(K, 2, held, r, s.b, e), mut en.heap)
+        }
+        SET_INLINE => {
+            let Some(c) = x.cell(other) else { return false }
+            return c.put_slot(at.slot(), pick(K, 2, held, r, s.b, e), mut en.heap)
+        }
+        SET_EITHER => {
+            let Some(c) = x.cell(other) else { return false }
+            return c.put_either(at.slot(), pick(K, 2, held, r, s.b, e), mut en.heap)
+        }
+        SET_STORED => {
+            let Some(c) = x.cell(other) else { return false }
+            return c.put_stored(at.slot(), pick(K, 2, held, r, s.b, e), mut en.heap)
+        }
+        SET_NEW => {
+            let Some(c) = x.cell(other) else { return false }
+            return c.put_new(at.slot(), at.next(), pick(K, 2, held, r, s.b, e), mut en.heap)
+        }
+        SET_ITEM => {
+            let Some(a) = x.open_array(other) else { return false }
+            let i = pick(K, 2, held, r, s.b, e)
+            let v = pick(K, 4, held, r, s.c, e)
+            if !a.put_at_index(i, v, int, mut en.heap) {
+                if !i.is_int(int) || i.to_int() < 0 || i.to_int() as usize != a.len() { return false }
+                return a.push_fast(v, mut en.heap)
+            }
+        }
+        SET_TYPED => {
+            let Some(a) = x.typed_by(other) else { return false }
+            let i = pick(K, 2, held, r, s.b, e)
+            let v = pick(K, 4, held, r, s.c, e)
+            return if a.is_real() { if v.is_number(int) { a.save(i, v.to_number(int), 0, int) } else { false } } else if v.is_int(int) { a.save(i, v.to_int() as f64, v.to_int(), int) } else if v.is_number(int) { if wrap_near(v.to_real(int)) is Some(n) { a.save(i, v.to_real(int), n, int) } else { false } } else { false }
+        }
+        _ => panic("an operation without a meaning")
+    }
+    true
+}
+
+pub fn is_jump(op: usize) -> bool { op >= LESS + IF && op < COMPARE_END || op >= JUMP_TRUE && op <= JUMP_IS_NOT }
+
+@inline
+fn decide<const OP: usize, const K: usize>(at: At, r: Registers, int: u64, other: u64, held: Value, e: Epoch) -> bool? {
+    let s = at.step()
+    let x = pick(K, 1, held, r, s.a, e)
+    if OP < COMPARE_END {
+        let kind = (OP - LESS) % 8 + LESS
+        let with = (OP - LESS) / 8 % 2 == 1
+        let negated = OP >= LESS + IF_NOT
+        let y = if with { Value.whole((s.c as u32 | (s.d as u32) << 8) as i16 as i32, int) } else { pick(K, 2, held, r, s.b, e) }
+        if if with { x.is_int(int) } else { Value.both_int(x, y, int) } { return Some(if holds<i32>(kind, x.to_int(), y.to_int()) { !negated } else { negated }) }
+        return Some(if test(kind, x, y, with, int, other)? { !negated } else { negated })
+    }
+    Some(match OP {
+        JUMP_TRUE => if x.is_truth() { x.is_true() } else { is_truthy(x) }
+        JUMP_FALSE => !(if x.is_truth() { x.is_true() } else { is_truthy(x) })
+        JUMP_NOTHING => x.is_nothing()
+        JUMP_SOMETHING => !x.is_nothing()
+        JUMP_UNDEFINED => x.is_undefined()
+        JUMP_DEFINED => !x.is_undefined()
+        JUMP_IS => x.is_simple(s.c)
+        _ => !x.is_simple(s.c)
+    })
+}
+
+fn is_real_op(op: usize) -> bool { op >= ADD && op < ARITH_END && (op - ADD) % WITH_WHOLE < 4 }
+
+@inline
+fn real_result(OP: usize, a: f64, b: f64) -> f64 {
+    match (OP - ADD) % WITH_WHOLE + ADD {
+        ADD => a + b
+        SUBTRACT => a - b
+        MULTIPLY => a * b
+        _ => a / b
+    }
+}
+
+@inline
+fn right_side<const OP: usize>(at: At, r: Registers, int: u64, e: Epoch) -> f64? {
+    let s = at.step()
+    let from = (OP - ADD) / WITH_WHOLE
+    if from == 1 { return Some(s.k as f64) }
+    let y = if from == 0 { r.get(s.c, e) } else { at.constant(e) }
+    if y.is_double(int) { Some(y.to_real(int)) } else { None }
+}
+
+@inline
+fn real_start<const OP: usize>(at: At, r: Registers, int: u64, e: Epoch) -> f64? {
+    let x = r.get(at.step().b, e)
+    if x.is_int(int) || !x.is_number(int) { return None }
+    let b = right_side<OP>(at, r, int, e)?
+    Some(real_result(OP, x.to_real(int), b))
+}
+
+@inline
+fn real_next<const OP: usize, const K: usize>(at: At, r: Registers, held: f64, int: u64, e: Epoch) -> f64? {
+    if K == 2 { return Some(real_result(OP, held, right_side<OP>(at, r, int, e)?)) }
+    if K == 6 { return Some(real_result(OP, held, held)) }
+    let x = r.get(at.step().b, e)
+    if x.is_double(int) { Some(real_result(OP, x.to_real(int), held)) } else { None }
+}
+
+@inline
+fn real_test<const OP: usize, const K: usize>(at: At, r: Registers, held: f64, int: u64, e: Epoch) -> bool? {
+    let s = at.step()
+    let kind = (OP - LESS) % 8 + LESS
+    let negated = OP >= LESS + IF_NOT
+    if (OP - LESS) / 8 % 2 == 1 { return Some(holds_real(kind, held, (s.c as u32 | (s.d as u32) << 8) as i16 as f64) != negated) }
+    let y = r.get(if K == 1 { s.b } else { s.a }, e)
+    if !y.is_double(int) { return None }
+    Some(if K == 1 { holds_real(kind, held, y.to_real(int)) } else { holds_real(kind, y.to_real(int), held) } != negated)
+}
+
+pub fn run<const A: usize, const B: usize, const C: usize, const K: usize, const KEEP: bool, const M: usize, const HOLD: bool>(at: At, r: Registers, mut en: Engine, int: u64, other: u64, mut e: Epoch) -> Outcome {
+    var held = Value.undefined()
+    var first = at
+    if A != 0 && is_real_op(A) && is_real_op(B) && (K == 2 || K == 4 || K == 6) && real_start<A>(at, r, int, e) is Some(x) {
+        let second = at.next()
+        if KEEP { r.set(at.step().a, Value.real(x, int)) }
+        let Some(y) = real_next<B, K>(second, r, x, int, e) else {
+            if !KEEP { r.set(at.step().a, Value.real(x, int)) }
+            become go(second, r, mut en, int, other, mut e)
+        }
+        let third = second.next()
+        if HOLD { r.set(second.step().a, Value.real(y, int)) }
+        if is_real_op(C) && (M == 2 || M == 4 || M == 6) && real_next<C, M>(third, r, y, int, e) is Some(z) {
+            r.set(third.step().a, Value.real(z, int))
+            become go(third.next(), r, mut en, int, other, mut e)
+        }
+        if C >= LESS + IF && C < COMPARE_END && (M == 1 || M == 2) && real_test<C, M>(third, r, y, int, e) is Some(yes) {
+            if yes { become go(third.jump(), r, mut en, int, other, mut e) }
+            become go(third.next(), r, mut en, int, other, mut e)
+        }
+        if !HOLD { r.set(second.step().a, Value.real(y, int)) }
+        become go(third, r, mut en, int, other, mut e)
+    }
+    if A == 0 && B != 0 && is_real_op(B) && (is_real_op(C) && (M == 2 || M == 4 || M == 6) || C >= LESS + IF && C < COMPARE_END && (M == 1 || M == 2)) && real_start<B>(at, r, int, e) is Some(x) {
+        let second = at.next()
+        if HOLD { r.set(at.step().a, Value.real(x, int)) }
+        if is_real_op(C) {
+            if real_next<C, M>(second, r, x, int, e) is Some(z) {
+                r.set(second.step().a, Value.real(z, int))
+                become go(second.next(), r, mut en, int, other, mut e)
+            }
+        } else if real_test<C, M>(second, r, x, int, e) is Some(yes) {
+            if yes { become go(second.jump(), r, mut en, int, other, mut e) }
+            become go(second.next(), r, mut en, int, other, mut e)
+        }
+        if !HOLD { r.set(at.step().a, Value.real(x, int)) }
+        become go(second, r, mut en, int, other, mut e)
+    }
+    var held = Value.undefined()
+    var first = at
+    if A != 0 {
+        if makes(A) {
+            held = make<A, 0>(first, r, mut en, int, other, held, e) else { become slow(first, r, mut en, int, other, mut e) }
+            if KEEP { r.set(first.step().a, held) }
+        } else if !does<A, 0>(first, r, mut en, int, other, held, e) {
+            become slow(first, r, mut en, int, other, mut e)
+        }
+        first = if width(A) == 2 { first.skip() } else { first.next() }
+    }
+    if B != 0 {
+        if makes(B) {
+            let Some(v) = make<B, K>(first, r, mut en, int, other, held, e) else {
+                if A != 0 && !KEEP { r.set(at.step().a, held) }
+                become slow(first, r, mut en, int, other, mut e)
+            }
+            held = v
+            if HOLD { r.set(first.step().a, held) }
+        } else if !does<B, K>(first, r, mut en, int, other, held, e) {
+            if A != 0 && !KEEP { r.set(at.step().a, held) }
+            become slow(first, r, mut en, int, other, mut e)
+        }
+    }
+    let last = if B == 0 { first } else if width(B) == 2 { first.skip() } else { first.next() }
+    if makes(C) {
+        let Some(v) = make<C, M>(last, r, mut en, int, other, held, e) else {
+            if B != 0 && !HOLD { r.set(first.step().a, held) }
+            become slow(last, r, mut en, int, other, mut e)
+        }
+        r.set(last.step().a, v)
+        become go(if width(C) == 2 { last.skip() } else { last.next() }, r, mut en, int, other, mut e)
+    }
+    if C >= LESS + IF && C < COMPARE_END {
+        let s = last.step()
+        let kind = (C - LESS) % 8 + LESS
+        let with = (C - LESS) / 8 % 2 == 1
+        let negated = C >= LESS + IF_NOT
+        let x = pick(M, 1, held, r, s.a, e)
+        let k = (s.c as u32 | (s.d as u32) << 8) as i16 as i32
+        let y = if with { Value.whole(k, int) } else { pick(M, 2, held, r, s.b, e) }
+        if if with { x.is_int(int) } else { Value.both_int(x, y, int) } {
+            if holds<i32>(kind, x.to_int(), if with { k } else { y.to_int() }) != negated { become go(last.jump(), r, mut en, int, other, mut e) }
+            become go(last.next(), r, mut en, int, other, mut e)
+        }
+        if x.is_double(int) && (with || y.is_double(int)) {
+            if holds_real(kind, x.to_real(int), if with { k as f64 } else { y.to_real(int) }) != negated { become go(last.jump(), r, mut en, int, other, mut e) }
+            become go(last.next(), r, mut en, int, other, mut e)
+        }
+        if kind >= SAME && !with && same_cells(x, y, kind == SAME || kind == DIFFERENT, int, other) is Some(yes) {
+            if (yes == (kind == SAME || kind == EQUAL)) != negated { become go(last.jump(), r, mut en, int, other, mut e) }
+            become go(last.next(), r, mut en, int, other, mut e)
+        }
+        if B != 0 && !HOLD { r.set(first.step().a, held) }
+        become compared<C>(last, r, mut en, int, other, mut e)
+    }
+    if C == JUMP { become go(last.jump(), r, mut en, int, other, mut e) }
+    if is_jump(C) {
+        let Some(yes) = decide<C, M>(last, r, int, other, held, e) else {
+            if B != 0 && !HOLD { r.set(first.step().a, held) }
+            become slow(last, r, mut en, int, other, mut e)
+        }
+        if yes { become go(last.jump(), r, mut en, int, other, mut e) }
+        become go(last.next(), r, mut en, int, other, mut e)
+    }
+    if C == RETURN || C == RETURN_UNDEFINED || C == RETURN_THIS {
+        let v = if C == RETURN { pick(M, 1, held, r, last.step().a, e) } else if C == RETURN_UNDEFINED { Value.undefined() } else { r.get(0, e) }
+        let back = r.back()
+        let under = r.under()
+        under.set(back.step().d, v)
+        let after = back.skip()
+        become go(if C == RETURN_THIS { after.next() } else { after }, under, mut en, int, other, mut e)
+    }
+    if C == CALL_KNOWN {
+        let s = last.step()
+        let w = r.window(s.a)
+        let callee = pick(M, 1, held, r, s.a, e)
+        if !last.aims_at(callee, other) || w.is_deep(en.heap) {
+            if B != 0 && !HOLD { r.set(first.step().a, held) }
+            become slow(last, r, mut en, int, other, mut e)
+        }
+        w.open(callee, last, r)
+        become go(last.enter(), w, mut en, int, other, mut e)
+    }
+    if C == METHOD_KNOWN {
+        let s = last.step()
+        let w = r.window(s.a)
+        if !w.get(0, e).has_shape(s.k as u32, other) || w.is_deep(en.heap) {
+            if B != 0 && !HOLD { r.set(first.step().a, held) }
+            become slow(last, r, mut en, int, other, mut e)
+        }
+        w.open(last.word(e), last, r)
+        become go(last.enter(), w, mut en, int, other, mut e)
+    }
+    if !does<C, M>(last, r, mut en, int, other, held, e) {
+        if B != 0 && !HOLD { r.set(first.step().a, held) }
+        become slow(last, r, mut en, int, other, mut e)
+    }
+    become go(if width(C) == 2 { last.skip() } else { last.next() }, r, mut en, int, other, mut e)
+}
+
+@inline
+fn same_cells(x: Value, y: Value, strict: bool, int: u64, other: u64) -> bool? {
+    if x.is_number(int) || y.is_number(int) { return None }
+    if x.same(y) { return Some(true) }
+    let (Some(a), Some(b)) = (x.cell(other), y.cell(other)) else { return if strict { Some(false) } else { None } }
+    if a.is_atom() && b.is_atom() || a.kind() >= OBJECT && b.kind() >= OBJECT { Some(false) } else { None }
+}
+
+fn compared<const C: usize>(at: At, r: Registers, mut en: Engine, int: u64, other: u64, mut e: Epoch) -> Outcome {
+    let Some(yes) = decide<C, 0>(at, r, int, other, Value.undefined(), e) else { become slow(at, r, mut en, int, other, mut e) }
+    if yes { become go(at.jump(), r, mut en, int, other, mut e) }
+    become go(at.next(), r, mut en, int, other, mut e)
+}
+
+pub fn halt(_at: At, _r: Registers, mut _en: Engine, _int: u64, _other: u64, mut _e: Epoch) -> Outcome { Done }
+
+pub fn enter<const FILL: bool>(at: At, r: Registers, mut en: Engine, int: u64, other: u64, mut e: Epoch) -> Outcome {
+    let s = at.step()
+    let callee = r.get(s.a, e)
+    if !at.aims_at(callee, other) { become slow(at, r, mut en, int, other, mut e) }
+    let w = r.window(s.a)
+    if w.is_deep(en.heap) { become slow(at, r, mut en, int, other, mut e) }
+    if FILL { for i in s.b + 1..=s.c { w.set(i, Value.undefined()) } }
+    w.open(callee, at, r)
+    become go(at.enter(), w, mut en, int, other, mut e)
+}
+
+pub fn enter_method<const FILL: bool>(at: At, r: Registers, mut en: Engine, int: u64, other: u64, mut e: Epoch) -> Outcome {
+    let s = at.step()
+    let w = r.window(s.a)
+    if !(w.get(0, e).has_shape(s.k as u32, other)) || w.is_deep(en.heap) { become slow(at, r, mut en, int, other, mut e) }
+    if FILL { for i in s.b + 1..=s.c { w.set(i, Value.undefined()) } }
+    let callee = at.word(e)
+    w.open(callee, at, r)
+    become go(at.enter(), w, mut en, int, other, mut e)
+}
+
+pub fn enter_new(at: At, r: Registers, mut en: Engine, int: u64, other: u64, mut e: Epoch) -> Outcome {
+    let s = at.step()
+    let callee = r.get(s.a, e)
+    if !callee.same(at.word(e)) || !en.heap.has_room((s.c as usize + 1) * 8) { become slow(at, r, mut en, int, other, mut e) }
+    let w = r.window(s.a)
+    if w.is_deep(en.heap) { become slow(at, r, mut en, int, other, mut e) }
+    let o = en.heap.object(s.k as u32, s.c, e)
+    w.set(0, o.value())
+    w.open(callee, at, r)
+    become go(at.enter(), w, mut en, int, other, mut e)
+}
+
+pub fn enter_derived(at: At, r: Registers, mut en: Engine, int: u64, other: u64, mut e: Epoch) -> Outcome {
+    let s = at.step()
+    let callee = r.get(s.a, e)
+    if !callee.same(at.word(e)) { become slow(at, r, mut en, int, other, mut e) }
+    let w = r.window(s.a)
+    if w.is_deep(en.heap) { become slow(at, r, mut en, int, other, mut e) }
+    w.set(0, callee)
+    w.open(callee, at, r)
+    become go(at.enter(), w, mut en, int, other, mut e)
+}
+
+pub fn enter_super(at: At, r: Registers, mut en: Engine, int: u64, other: u64, mut e: Epoch) -> Outcome {
+    let s = at.step()
+    let callee = en.prototype_of_shape(r.callee(e).object().shape(), e)
+    let target = r.get(s.c, e)
+    let w = r.window(s.a)
+    if !callee.same(at.word(e)) || w.is_deep(en.heap) { become slow(at, r, mut en, int, other, mut e) }
+    if s.k == 0 {
+        w.set(0, target)
+    } else {
+        let Some(t) = target.function_by(other) else { become slow(at, r, mut en, int, other, mut e) }
+        let p = t.prototype()
+        let shape = if en.prototype_of_shape(s.k as u32, e).same(p) { s.k as u32 } else {
+            let Some(v) = en.many(t.object().cell(), FRESH_NAME, e) else { become slow(at, r, mut en, int, other, mut e) }
+            v.to_int() as u32
+        }
+        let room = en.shapes.get(shape).room
+        if !en.prototype_of_shape(shape, e).same(p) || !en.heap.has_room((room as usize + 1) * 8) { become slow(at, r, mut en, int, other, mut e) }
+        let o = en.heap.object(shape, room, e)
+        w.set(0, o.value())
+    }
+    r.set(s.a, callee)
+    w.open(callee, at, r)
+    become go(at.enter(), w, mut en, int, other, mut e)
+}
+
+pub fn enter_fields(at: At, r: Registers, mut en: Engine, int: u64, other: u64, mut e: Epoch) -> Outcome {
+    let s = at.step()
+    let c = r.callee(e).object().cell()
+    let Some(v) = en.many(c, FIELDS_NAME, e) else { become slow(at, r, mut en, int, other, mut e) }
+    if v.is_undefined() { become go(at.skip(), r, mut en, int, other, mut e) }
+    let w = r.window(s.a)
+    let Some(f) = v.function_by(other) else { become slow(at, r, mut en, int, other, mut e) }
+    if w.is_deep(en.heap) { become slow(at, r, mut en, int, other, mut e) }
+    w.set(0, r.get(s.b, e))
+    r.set(s.a, v)
+    en.given = 0
+    w.open(v, at, r)
+    become go(at.enter_function(f), w, mut en, int, other, mut e)
+}
+
+pub fn builtin<const METHOD: bool>(at: At, r: Registers, mut en: Engine, int: u64, other: u64, mut e: Epoch) -> Outcome {
+    let s = at.step()
+    let w = r.window(s.a)
+    if METHOD {
+        if !w.get(0, e).has_shape(s.k as u32, other) { become slow(at, r, mut en, int, other, mut e) }
+    } else if !r.get(s.a, e).same(at.word(e)) {
+        become slow(at, r, mut en, int, other, mut e)
+    }
+    if en.heap.is_due() { become again_after_collection(at, r, mut en, int, other, mut e) }
+    let which = if at.word(e).native() is Some(n) { n.which() } else { 0 }
+    let f = run_of(which as usize)
+    f(mut en, Args { r: w, count: s.b as u32 }, mut e) catch { _ => become unwind(at, r, mut en, int, other, mut e) }
+    r.set(at.step().d, w.get(0, e))
+    become go(at.skip(), r, mut en, int, other, mut e)
+}
+
+pub fn close_over(at: At, r: Registers, mut en: Engine, int: u64, other: u64, mut e: Epoch) -> Outcome {
+    let s = at.step()
+    let code = en.codes.get(s.k as usize)
+    if code.captured > 24 || en.heap.is_due() || !en.heap.has_room((code.captured as usize + 6) * 8) { become slow(at, r, mut en, int, other, mut e) }
+    r.set(s.a, closure(s.k as u32, r, mut en, e))
+    become go(at.next(), r, mut en, int, other, mut e)
+}
+
+pub fn collect_given<const REST: bool>(at: At, r: Registers, mut en: Engine, int: u64, other: u64, mut e: Epoch) -> Outcome {
+    let s = at.step()
+    let first = if REST { s.b as u32 } else { 0 }
+    let n = en.given_to(r) -| first
+    if n > 14 || first > 200 || en.heap.is_due() || !en.heap.has_room((max(n as usize, 2) + 3) / 2 * 16) { become slow(at, r, mut en, int, other, mut e) }
+    let items = en.heap.list(max(n as usize, 2), r, first as u8 + 1, n as u8, e)
+    r.set(s.a, en.heap.array(en.shape_for(ARRAY_PROTOTYPE), items, n as usize, e).value())
+    become go(at.next(), r, mut en, int, other, mut e)
+}
+
+pub fn forward(at: At, r: Registers, mut en: Engine, int: u64, other: u64, mut e: Epoch) -> Outcome {
+    let s = at.step()
+    let w = r.window(s.a)
+    let to = w.get(0, e)
+    if !to.has_shape(s.k as u32, other) || w.is_deep(en.heap) { become slow(at, r, mut en, int, other, mut e) }
+    let Some(f) = to.function_by(other) else { become slow(at, r, mut en, int, other, mut e) }
+    let code = en.codes.get(f.code() as usize)
+    if code.is_class { become slow(at, r, mut en, int, other, mut e) }
+    let this = if s.b == 0 { Value.undefined() } else { w.get(1, e) }
+    var n = 0u8
+    if s.c == APPLIES && s.b == 2 {
+        let given = w.get(2, e)
+        if given.array_by(other) is Some(a) {
+            if a.len() > 100 { become slow(at, r, mut en, int, other, mut e) }
+            n = a.len() as u8
+            for i in 0..n {
+                let x = a.get(i as usize)
+                w.set(i + 1, if x.is_hole() { Value.undefined() } else { x })
+            }
+        } else if !given.is_nothing() {
+            become slow(at, r, mut en, int, other, mut e)
+        }
+    } else if s.c == CALLS && s.b >= 2 {
+        n = s.b - 1
+        for i in 1..=n { w.set(i, w.get(i + 1, e)) }
+    }
+    w.set(0, this)
+    r.set(s.a, to)
+    for i in n + 1..=code.params { w.set(i, Value.undefined()) }
+    en.given = n as u32
+    w.open(to, at, r)
+    become go(at.enter_function(f), w, mut en, int, other, mut e)
+}
+
+pub fn enter_any<const MANY: bool>(at: At, r: Registers, mut en: Engine, int: u64, other: u64, mut e: Epoch) -> Outcome {
+    let s = at.step()
+    let callee = if MANY {
+        let Some(c) = r.window(s.a).get(0, e).cell(other) else { become slow(at, r, mut en, int, other, mut e) }
+        en.many(c, s.k as u32, e) else { become slow(at, r, mut en, int, other, mut e) }
+    } else {
+        r.get(s.a, e)
+    }
+    let w = r.window(s.a)
+    let Some(f) = callee.function_by(other) else { become slow(at, r, mut en, int, other, mut e) }
+    let code = en.codes.get(f.code() as usize)
+    if code.is_class || w.is_deep(en.heap) { become slow(at, r, mut en, int, other, mut e) }
+    if s.b < code.params { for i in s.b + 1..=code.params { w.set(i, Value.undefined()) } }
+    w.open(callee, at, r)
+    become go(at.enter_function(f), w, mut en, int, other, mut e)
+}
+
+pub fn choose(at: At, r: Registers, mut en: Engine, int: u64, other: u64, mut e: Epoch) -> Outcome {
+    let s = at.step()
+    let v = r.get(s.a, e)
+    if !v.is_int(int) { become slow(at, r, mut en, int, other, mut e) }
+    let table = s.k as usize
+    let i = (v.to_int() -% en.offsets.get(table)) as u32
+    let to = en.offsets.get(if i < en.offsets.get(table + 1) as u32 { table + 3 + i as usize } else { table + 2 })
+    become go(en.heap.step_at(to as usize), r, mut en, int, other, mut e)
+}
+
+@inline
+fn item_of(v: Value, i: Value, mut en: Engine, int: u64, other: u64, e: Epoch) -> Value? from (v, i, e) {
+    if v.array_by(other) is Some(a) { return a.at_index(i, int) }
+    if v.typed_by(other) is Some(t) { return t.load(i, int) }
+    if v.text_by(other) is Some(t) { return Some(en.single_byte(t.unit_fast(i, int)?, e)) }
+    None
+}
+
+pub fn walk_on<const JUMPS: bool>(at: At, r: Registers, mut en: Engine, int: u64, other: u64, mut e: Epoch) -> Outcome {
+    let s = at.step()
+    let i = r.get(s.a +% 1, e)
+    let of = r.get(s.a, e)
+    let Some(v) = item_of(of, i, mut en, int, other, e) else {
+        if !JUMPS || !i.is_int(int) || (if of.array_by(other) is Some(a) { i.to_int() as usize < a.len() } else if of.typed_by(other) is Some(t) { i.to_int() as usize < t.len() } else { true }) {
+            if JUMPS { become rare<NEXT>(at, r, mut en, int, other, mut e) }
+            become rare<ITEM>(at, r, mut en, int, other, mut e)
+        }
+        become go(at.next(), r, mut en, int, other, mut e)
+    }
+    r.set(s.d, v)
+    r.set(s.a +% 1, Value.whole(i.to_int() +% 1, int))
+    become go(if JUMPS { at.jump() } else { at.next() }, r, mut en, int, other, mut e)
+}
+
+pub fn quick<const WHICH: usize, const METHOD: bool>(at: At, r: Registers, mut en: Engine, int: u64, other: u64, mut e: Epoch) -> Outcome {
+    let s = at.step()
+    let w = r.window(s.a)
+    let this = w.get(0, e)
+    if !(if METHOD { this.has_shape(s.k as u32, other) } else { r.get(s.a, e).same(at.word(e)) }) { become slow(at, r, mut en, int, other, mut e) }
+    let Some(v) = quickly<WHICH>(this, w.get(1, e), w.get(2, e), mut en, int, other, e) else { become builtin<METHOD>(at, r, mut en, int, other, mut e) }
+    r.set(s.d, v)
+    become go(at.skip(), r, mut en, int, other, mut e)
+}
+
+@inline
+fn quickly<const WHICH: usize>(this: Value, x: Value, y: Value, mut en: Engine, int: u64, other: u64, e: Epoch) -> Value? from (this, x, y, e) {
+    match WHICH {
+        0 => {
+            let t = this.text_by(other)?
+            Some(Value.whole(t.unit_fast(x, int)? as i32, int))
+        }
+        1 => {
+            let a = this.open_array(other)?
+            if !a.push_fast(x, mut en.heap) { return None }
+            Some(a.length())
+        }
+        2 | 11 | 12 => {
+            if x.is_int(int) { return Some(x) }
+            if !x.is_number(int) { return None }
+            let v = x.to_real(int)
+            Some(Value.number(if WHICH == 2 { v.floor() } else if WHICH == 11 { v.ceil() } else { v.trunc() }))
+        }
+        3 => {
+            if x.is_int(int) && x.to_int() != i32.MIN { return Some(Value.whole(x.to_int().abs(), int)) }
+            if x.is_number(int) { Some(Value.real(x.to_number(int).abs(), int)) } else { None }
+        }
+        4 => {
+            if !x.is_number(int) { return None }
+            let v = x.to_number(int).sqrt()
+            Some(if v == v { Value.real(v, int) } else { Value.real(f64.NAN, int) })
+        }
+        5 => {
+            if !Value.both_int(x, y, int) { return None }
+            Some(Value.whole(x.to_int() *% y.to_int(), int))
+        }
+        6 | 7 => {
+            if Value.both_int(x, y, int) { return Some(if (x.to_int() < y.to_int()) == (WHICH == 6) { x } else { y }) }
+            if !x.is_number(int) || !y.is_number(int) { return None }
+            let (a, b) = (x.to_number(int), y.to_number(int))
+            if a < b { return Some(if WHICH == 6 { x } else { y }) }
+            if b < a { return Some(if WHICH == 6 { y } else { x }) }
+            None
+        }
+        8 => {
+            let m = this.mapping()?
+            let i = maps.find(mut en.heap, m, x, e)
+            Some(if i == maps.NONE { Value.undefined() } else { maps.value_at(m, i) })
+        }
+        9 | 10 => Some(Value.truth(maps.find(mut en.heap, this.mapping()?, x, e) != maps.NONE))
+        _ => {
+            if !x.is_int(int) || x.to_int() as u32 >= 256 { return None }
+            Some(en.single_byte(x.to_int() as u8, e))
+        }
+    }
+}

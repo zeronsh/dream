@@ -1,0 +1,14 @@
+2
+5 7 8 2 6 f,z,g,y
+6 8 false {"f":7,"z":1,"g":8,"y":2}
+1 undefined
+4,5,6 ,1,,2 17
+1,2,3
+<-5> <s> <1.5> <null> <1,2> <o>
+1,undefined,3, 4,5, h,é,l,l,o, a,b,c, 1,2,  
+true,true,false,false false,false,true,true false,true,false,true false,false,true,true false,false,false,false true,true,false,false true,true,false,false false,false,true,true
+50 121 NaN
+1
+9
+780
+2 undefined 2 1 1

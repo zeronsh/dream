@@ -1,0 +1,12 @@
+function pad(){ let s="0123456789".slice(2,5); return s } print(pad());
+const K=[0x428a2f98,0x71374491,0xb5c0fbcf]; let a=0x6a09e667|0, h=[1779033703,3144134277];
+print(K[2]|0, K[2]+a|0, (K[2]+a)>>>0);
+function rot(x,n){return (x>>>n)|(x<<(32-n))} print(rot(0x12345678,7), rot(a,2)^rot(a,13)^rot(a,22));
+h[0]=(h[0]+K[0])|0; print(h[0]); print((h[0]>>>0).toString(16).padStart(8,"0"));
+let w=new Uint32Array(4); w[0]=-1; w[1]=5; print(w[0],w[1],w); let b=new Uint8Array([1,2,300]); print(b);
+let s=0; for(let i=0;i<10;i++){ s=(s*31+"hello world".charCodeAt(i))|0 } print(s);
+print("hello"[1], "hello".at(-1), "abc" < "abd", "a"+1+2, 1+2+"a", "x".codePointAt(0));
+const st=[]; st[st.length]=3; st[st.length]=4; print(st.pop(), st.pop(), st.length, st.pop());
+let sp=0; const stack=[]; stack[sp++]=7; stack[sp++]=8; const top=stack[--sp]; stack[sp-1]=stack[sp-1]+top; print(stack[0], sp);
+let o={}; o["k"+1]=2; o[5]=1; print(JSON.stringify(o), o.k1, "k1" in o, delete o.k1, o.k1);
+let i=0; const z=[10,20,30]; print(z[i++], z[i++], i, z[++i-1]); let c=[0,0]; c[0]++; c[1]+=c[0]++; print(c);

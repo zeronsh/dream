@@ -1,0 +1,2053 @@
+use checks.check
+use convert
+use fusing
+use objects
+use ops
+use texts
+use cells.{At, Epoch, Step, Value}
+use flow.{Caught, Plain, dying}
+use engine.{Capture, Code, Engine, Guard, OBJECT_PROTOTYPE}
+use names.{Names, SUPER, THIS}
+use objects.room_for
+use ops.{
+    ADD, ADD_TEXT, AND, ARGUMENTS, BIT_NOT, CALL, CALL_METHOD, CALL_SPREAD, CHECK, CLASS, CLASS_FIELDS, CLOSE, CLOSURE, COMPARE_WHOLE, COPY_FIELDS, DEFINE, DEFINE_ACCESS, DEFINE_AT, DEFINE_METHOD, DELETE_FIELD, DELETE_INDEX, DIFFERENT, DIVIDE, EQUAL, EXTRA, FAULT, FIELDS, GET_BOX, GET_CAPTURE, GET_CAPTURED_BOX, GET_FIELD, GET_GLOBAL, GET_INDEX, GREATER, GREATER_EQUAL, IF, IF_NOT, IN, INSTANCE_OF, ITEM, ITEMS, ITERATE, JOIN, JUMP, JUMP_DEFINED, JUMP_FALSE, JUMP_IS, JUMP_IS_NOT, JUMP_NOTHING, JUMP_SOMETHING, JUMP_TRUE, JUMP_UNDEFINED, KEYS, LEFT, LESS, LESS_EQUAL, LOAD, MADE, MOVE, MULTIPLY, NEGATE, NEW, NEW_ARRAY, NEW_BOX, NEW_OBJECT, NEW_SPREAD, NEXT, NOT, OR, OUT, POWER, PUSH, PUSH_ALL, RECORD, REMAINDER, REST, REST_FIELDS, RETURN, RETURN_DERIVED, RETURN_THIS, RETURN_UNDEFINED, RIGHT, SAME, SET_BOX, SET_CAPTURED_BOX, SET_FIELD, SET_GLOBAL, SET_INDEX, SET_SUPER, START_GLOBAL, SUBTRACT, SUPER_CALL, SUPER_FIELD, SUPER_SPREAD, SWITCH, THROW, TO_KEY, TO_NUMBER, TO_TEXT, TYPE_OF, TYPE_OF_GLOBAL, UNEQUAL, WHOLE, WITH_REAL, WITH_WHOLE, XOR, holds_word, width
+}
+use tree.{Form, List, Member, NONE, Node, Operator, Prefix, Role, Tree}
+
+pub struct CompileError {
+    pub at: u32
+    pub what: String
+}
+
+struct Raw {
+    op: u8
+    a: u8 = 0
+    b: u8 = 0
+    c: u8 = 0
+    d: u8 = 0
+    k: i32 = 0
+    name: u32 = 0
+    place: u32 = 0
+}
+
+@derive(Eq)
+enum Constant { Real(f64), Name(u32), Whole(i32), Undefined, Null, True, False, Hole }
+
+@derive(Eq)
+enum Home { Nowhere, Register(u8), Box(u8), Global(u32) }
+
+struct Exit {
+    label: u32
+    depth: usize
+    returns: bool
+}
+
+struct Frame {
+    name: u32 = 0xffff_ffff
+    leave: u32 = 0xffff_ffff
+    again: u32 = 0xffff_ffff
+    state: u8? = None
+    last: u32 = 0xffff_ffff
+    kind: u8 = 0
+    exits: Vec<Exit> = []
+    plain: bool = false
+    chained: bool = false
+}
+
+struct Ready {
+    from: u32
+    to: u32
+    label: u32
+    register: u8
+}
+
+const LABEL: u8 = 1
+const POOL: u8 = 2
+
+pub struct Emitter {
+    tree: Tree
+    base: u32
+    raws: Vec<Raw> = []
+    forms: Vec<u8> = []
+    pool: Vec<Constant> = []
+    labels: Vec<u32> = []
+    guards: Vec<Ready> = []
+    tables: Vec<(u32, u32)> = []
+    homes: Vec<Home> = []
+    steady: Vec<bool> = []
+    captures: Vec<Vec<u32>> = []
+    with_fields: Vec<bool> = []
+    changes: Vec<u32> = []
+    written: Vec<bool> = []
+    frames: Vec<Frame> = []
+    fields: Vec<u32> = []
+    exits: Vec<u32> = []
+    waiting: Vec<u32> = []
+    f: u32 = 0
+    top: u32 = 0
+    most: u32 = 0
+    place: u32 = 0
+    loops: u32 = 0
+    supers: u32 = 0
+    names: Names
+    code_base: u32 = 0
+    label_next: u32 = 0xffff_ffff
+}
+
+pub fn emit(mut en: Engine, move tree: Tree, move names: Names, e: Epoch) -> u32
+    needs Alloc
+    fails CompileError
+{
+    let base = en.keys.len() as u32
+    for id in 0..names.len() {
+        let key = en.name(names.text(id), e)
+        if !en.keys.push(key) { fail CompileError { at: 0, what: "too many names".to_string() } }
+    }
+    let count = tree.functions.len
+    let variables = tree.variables.len
+    var m = Emitter { move tree, base, names: move names, code_base: en.codes.len() as u32 }
+    m.homes = [Nowhere; variables]
+    m.steady = [false; variables]
+    m.with_fields = [false; count]
+    for _ in 0..count { m.captures.push([]) }
+    m.written = [false; m.names.len() as usize]
+    for r in m.tree.references { if r.variable == NONE && r.writes { m.written[r.name as usize] = true } }
+    m.name_literals()
+    for (i, n) in m.tree.nodes.iter().enumerate() {
+        match n {
+            Assign { .. } | Change { .. } | Update { .. } => m.changes.push(i as u32)
+            _ => {}
+        }
+    }
+    for id in 0..count as u32 {
+        let f = m.tree.function(id)
+        let _ = en.codes.push(Code {
+            entry: en.start
+            name: en.keys.get((base + f.shown) as usize)
+            registers: 0
+            params: 0
+            length: 0
+            form: match f.form {
+                Derived => 2
+                Plain | Script => 0
+                Constructor => 3
+                Arrow => 4
+                _ => 1
+            }
+            is_class: f.is_class
+            captures: 0
+            captured: 0
+            guards: 0
+            guarded: 0
+            steps: 0
+            hint: 0
+        })
+    }
+    m.waiting.push(0)
+    var i = 0usize
+    while i < m.waiting.len {
+        m.function(mut en, m.waiting[i], e)?
+        i += 1
+    }
+    for id in 0..count as u32 {
+        let start = en.captures.len() as u32
+        let owner = m.tree.function(id).parent
+        for v in m.captures[id as usize] {
+            let own = m.tree.variable(v).function == owner
+            let place = if own {
+                match m.homes[v as usize] {
+                    Register(r) | Box(r) => r
+                    _ => 0
+                }
+            } else {
+                m.index_of_capture(owner, v) else { 0 }
+            }
+            let _ = en.captures.push(Capture { outer: !own, place })
+        }
+        var c = en.codes.get((m.code_base + id) as usize)
+        c.captures = start
+        c.captured = m.captures[id as usize].len as u8
+        en.codes.set((m.code_base + id) as usize, c)
+    }
+    m.code_base
+}
+
+fn small(n: Node) -> i32? {
+    if n is Number(x) && x as i32 as f64 == x && (x != 0.0 || x.to_bits() == 0) { Some(x as i32) } else { None }
+}
+
+fn arithmetic(op: Operator) -> usize? {
+    Some(match op {
+        Add => ADD
+        Subtract => SUBTRACT
+        Multiply => MULTIPLY
+        Divide => DIVIDE
+        Remainder => REMAINDER
+        Power => POWER
+        BitAnd => AND
+        BitOr => OR
+        BitXor => XOR
+        ShiftLeft => LEFT
+        ShiftRight => RIGHT
+        ShiftOut => OUT
+        _ => return None
+    })
+}
+
+fn comparison(op: Operator) -> usize? {
+    Some(match op {
+        Less => LESS
+        LessEqual => LESS_EQUAL
+        Greater => GREATER
+        GreaterEqual => GREATER_EQUAL
+        Same => SAME
+        Different => DIFFERENT
+        Equal => EQUAL
+        Unequal => UNEQUAL
+        _ => return None
+    })
+}
+
+fn turned(op: usize) -> usize {
+    match op {
+        LESS => GREATER
+        LESS_EQUAL => GREATER_EQUAL
+        GREATER => LESS
+        GREATER_EQUAL => LESS_EQUAL
+        _ => op
+    }
+}
+
+impl Emitter {
+    fn wrong(self, what: str) -> never
+        needs Alloc
+        fails CompileError
+    {
+        fail CompileError { at: self.place, what: what.to_string() }
+    }
+    fn node(self, id: u32) -> Node { self.tree.node(id) }
+    fn calm(self) -> Vec<u32>
+        needs Alloc
+    {
+        var out: Vec<u32> = []
+        for s in self.tree.list(self.tree.function(0).body) {
+            match self.tree.node(s) {
+                Empty => {}
+                Declare { all, .. } => {
+                    for b in self.tree.list(all) {
+                        let Bind { target, value } = self.tree.node(b) else { return out }
+                        if !(self.tree.node(target) is Name(_)) || value != NONE && !(self.tree.node(value) is Number(_) | Text(_) | True | False | Null | Closure(_)) { return out }
+                    }
+                    out.push(s)
+                }
+                _ => return out
+            }
+        }
+        out
+    }
+    fn name_literals(mut self)
+        needs Alloc
+    {
+        var literals: Vec<u32> = [NONE; self.tree.variables.len]
+        var targets: Vec<bool> = [false; self.tree.nodes.len]
+        var settled: Vec<bool> = [false; self.tree.variables.len]
+        let calm = self.calm()
+        for (i, n) in self.tree.nodes.iter().enumerate() {
+            let Declare { kind: Const, all } = n else { continue }
+            for b in self.tree.list(all) {
+                let Bind { target, value } = self.tree.node(b) else { continue }
+                let Name(r) = self.tree.node(target) else { continue }
+                let v = self.tree.references[r as usize].variable
+                if v == NONE || value == NONE { continue }
+                let x = self.tree.variable(v)
+                if x.writes != 0 { continue }
+                if calm.contains(i as u32) { settled[v as usize] = true }
+                if self.tree.node(value) is Number(_) | Text(_) | True | False {
+                    literals[v as usize] = value
+                    targets[target as usize] = true
+                }
+            }
+        }
+        for i in 0..self.tree.nodes.len {
+            let Name(r) = self.tree.nodes[i] else { continue }
+            let ref = self.tree.references[r as usize]
+            let v = ref.variable
+            if v == NONE || ref.before || ref.loose && !settled[v as usize] || targets[i] || literals[v as usize] == NONE { continue }
+            self.tree.nodes[i] = self.tree.node(literals[v as usize])
+        }
+    }
+    fn list(self, l: List) -> Vec<u32>
+        needs Alloc
+    {
+        self.tree.list(l).to_vec()
+    }
+    fn raw(mut self, r: Raw, form: u8)
+        needs Alloc
+    {
+        var x = r
+        x.place = self.place
+        self.raws.push(x)
+        self.forms.push(form)
+        if width(r.op as usize) == 2 {
+            self.raws.push(Raw { op: EXTRA as u8, place: self.place })
+            self.forms.push(0)
+        }
+    }
+    fn op(mut self, op: usize, a: u8, b: u8, c: u8)
+        needs Alloc
+    {
+        self.raw(Raw { op: op as u8, a, b, c }, 0)
+    }
+    fn named(mut self, op: usize, a: u8, b: u8, c: u8, name: u32)
+        needs Alloc
+    {
+        self.raw(Raw { op: op as u8, a, b, c, name: self.base + name }, 0)
+    }
+    fn constant(mut self, c: Constant) -> i32
+        needs Alloc
+    {
+        for (i, x) in self.pool.iter().enumerate() { if x == c && !(c is Whole(_)) { return i as i32 } }
+        self.pool.push(c)
+        self.pool.len as i32 - 1
+    }
+    fn load(mut self, a: u8, c: Constant)
+        needs Alloc
+    {
+        if c is Real(x) && x as i32 as f64 == x && (x != 0.0 || x.to_bits() == 0) { return self.raw(Raw { op: WHOLE as u8, a, k: x as i32 }, 0) }
+        let k = if c is Real(x) && x == 0.0 { self.fresh(c) } else { self.constant(c) }
+        self.raw(Raw { op: LOAD as u8, a, k }, POOL)
+    }
+    fn fresh(mut self, c: Constant) -> i32
+        needs Alloc
+    {
+        self.pool.push(c)
+        self.pool.len as i32 - 1
+    }
+    fn label(mut self) -> u32
+        needs Alloc
+    {
+        self.labels.push(NONE)
+        self.labels.len as u32 - 1
+    }
+    fn mark(mut self, label: u32) { self.labels[label as usize] = self.raws.len as u32 }
+    fn jump(mut self, op: usize, a: u8, label: u32)
+        needs Alloc
+    {
+        self.raw(Raw { op: op as u8, a, k: label as i32 }, LABEL)
+    }
+    fn temp(mut self) -> u8
+        needs Alloc
+        fails CompileError
+    {
+        self.temps(1)?
+    }
+    fn temps(mut self, n: u32) -> u8
+        needs Alloc
+        fails CompileError
+    {
+        let r = self.top
+        self.top += n
+        if self.top > 246 { self.wrong("a function needs too many registers")? }
+        self.most = max(self.most, self.top)
+        r as u8
+    }
+
+    fn is_global(self, v: u32) -> bool {
+        let x = self.tree.variable(v)
+        x.scope == 0 && (x.captured || self.tree.function(0).shown == 1)
+    }
+    fn is_boxed(self, v: u32) -> bool {
+        let x = self.tree.variable(v)
+        x.captured && !self.is_global(v) && (x.changed || x.early || x.role == Function || self.is_late_this(v))
+    }
+    fn is_late_this(self, v: u32) -> bool {
+        let x = self.tree.variable(v)
+        x.role == This && self.tree.function(x.function).form == Derived
+    }
+    fn is_checked(self, v: u32) -> bool {
+        let x = self.tree.variable(v)
+        x.early && x.is_lexical() || self.is_late_this(v)
+    }
+    fn index_of_capture(self, f: u32, v: u32) -> u8? {
+        for (i, x) in self.captures[f as usize].iter().enumerate() { if x == v { return Some(i as u8) } }
+        None
+    }
+    fn capture(mut self, f: u32, v: u32) -> u8
+        needs Alloc
+        fails CompileError
+    {
+        if self.index_of_capture(f, v) is Some(i) { return i }
+        let parent = self.tree.function(f).parent
+        if parent != self.tree.variable(v).function { let _ = self.capture(parent, v)? }
+        if self.captures[f as usize].len >= 240 { self.wrong("a function captures too many variables")? }
+        self.captures[f as usize].push(v)
+        self.captures[f as usize].len as u8 - 1
+    }
+
+    fn function(mut self, mut en: Engine, id: u32, e: Epoch)
+        needs Alloc
+        fails CompileError
+    {
+        let f = self.tree.function(id)
+        self.f = id
+        self.raws.clear()
+        self.forms.clear()
+        self.pool.clear()
+        self.labels.clear()
+        self.guards.clear()
+        self.tables.clear()
+        self.frames.clear()
+        self.fields.clear()
+        self.loops = 0
+        self.supers = 0
+        self.place = f.at
+        let params = self.list(f.params)
+        if params.len > 200 { self.wrong("a function has too many parameters")? }
+        self.top = params.len as u32 + 1
+        self.most = self.top
+        var length = 0u8
+        var counting = true
+        for p in params {
+            match self.node(p) {
+                Standard { .. } | Rest(_) => counting = false
+                _ => if counting { length += 1 }
+            }
+        }
+        for (i, p) in params.iter().enumerate() {
+            let inside = if self.node(p) is Standard { target, .. } { target } else { p }
+            if self.node(inside) is Name(r) { self.homes[self.tree.references[r as usize].variable as usize] = Register(i as u8 + 1) }
+        }
+        let fixed = params.iter().filter(|p| !(self.node(p) is Rest(_))).count()
+        if id == 0 { self.globals(mut en, f.scope) }
+        for (i, p) in params.iter().enumerate() { if self.node(p) is Rest(_) { self.op(REST, i as u8 + 1, i as u8, 0) } }
+        self.begin(mut en, f.scope, true)?
+        for (i, p) in params.iter().enumerate() {
+            let r = i as u8 + 1
+            match self.node(p) {
+                Rest(target) => {
+                    if !(self.node(target) is Name(_)) || !self.is_at(target, r) { self.bind(mut en, target, r, e)? }
+                }
+                Standard { target, value } => {
+                    let l = self.label()
+                    self.jump(JUMP_DEFINED, r, l)
+                    self.into(mut en, value, r, e)?
+                    self.mark(l)
+                    if !self.is_at(target, r) { self.bind(mut en, target, r, e)? }
+                }
+                Name(_) => {}
+                _ => self.bind(mut en, p, r, e)?
+            }
+        }
+        for (i, p) in params.iter().enumerate() {
+            let inside = match self.node(p) {
+                Standard { target, .. } => target
+                Rest(target) => target
+                _ => p
+            }
+            if self.node(inside) is Name(r) {
+                let v = self.tree.references[r as usize].variable
+                if self.is_boxed(v) && self.homes[v as usize] == Register(i as u8 + 1) {
+                    self.op(NEW_BOX, i as u8 + 1, i as u8 + 1, 1)
+                    self.homes[v as usize] = Box(i as u8 + 1)
+                }
+            }
+        }
+        self.functions_of(mut en, f.scope, e)?
+        if self.with_fields[id as usize] && f.form == Constructor { self.initialize(0)? }
+        for s in self.list(f.body) { self.statement(mut en, s, e)? }
+        self.finish_return()?
+        var c = en.codes.get((self.code_base + id) as usize)
+        c.params = fixed as u8
+        c.length = length
+        en.codes.set((self.code_base + id) as usize, c)
+        self.done(mut en, id, e)
+    }
+    fn is_at(self, target: u32, r: u8) -> bool {
+        if self.node(target) is Name(x) { self.homes[self.tree.references[x as usize].variable as usize] == Register(r) } else { false }
+    }
+    fn finish_return(mut self)
+        needs Alloc
+        fails CompileError
+    {
+        match self.tree.function(self.f).form {
+            Constructor => self.op(RETURN_THIS, 0, 0, 0)
+            Derived => {
+                let t = self.temp()?
+                self.load(t, Undefined)
+                self.derived_return(t)?
+            }
+            _ => self.op(RETURN_UNDEFINED, 0, 0, 0)
+        }
+    }
+    fn derived_return(mut self, t: u8)
+        needs Alloc
+        fails CompileError
+    {
+        let this = self.this_register(false)?
+        self.op(RETURN_DERIVED, t, this, 0)
+        self.op(RETURN, t, 0, 0)
+    }
+    fn initialize(mut self, this: u8)
+        needs Alloc
+        fails CompileError
+    {
+        let mark = self.top
+        let a = self.temps(4)?
+        self.raw(Raw { op: FIELDS as u8, a, b: this, d: a }, 0)
+        self.top = mark
+    }
+    fn this_register(mut self, _check: bool) -> u8
+        needs Alloc
+        fails CompileError
+    {
+        let scope = self.tree.function(self.f).scope
+        let v = self.tree.find(scope, THIS) else { self.wrong("a constructor does not call super")? }
+        match self.homes[v as usize] {
+            Register(r) => r
+            Box(r) => {
+                let t = self.temp()?
+                self.op(GET_BOX, t, r, 0)
+                t
+            }
+            _ => 0
+        }
+    }
+    fn done(mut self, mut en: Engine, id: u32, e: Epoch)
+        needs Alloc
+    {
+        let first = en.heap.steps() as u32
+        let n = self.raws.len as i32
+        var steps: Vec<Step> = Vec.with_capacity(self.raws.len)
+        for i in 0..self.raws.len {
+            let x = self.raws[i]
+            let k = match self.forms[i] {
+                LABEL => (self.labels[x.k as usize] as i32 - i as i32) * 16
+                POOL => (n - i as i32) * 16 + x.k * 8
+                _ => x.k
+            }
+            steps.push(Step { run: fusing.single(x.op as usize), a: x.a, b: x.b, c: x.c, d: x.d, k })
+        }
+        var values: Vec<Value> = Vec.with_capacity(self.pool.len)
+        for c in self.pool {
+            values.push(match c {
+                Real(x) => Value.number(x)
+                Name(i) => {
+                    let k = en.keys.get((self.base + i) as usize)
+                    if k.is_index() { convert.shown(mut en, k.value(), e).value() } else { objects.again(k.value(), e) }
+                }
+                Whole(i) => Value.int(i)
+                Undefined => Value.undefined()
+                Null => Value.null()
+                True => Value.truth(true)
+                False => Value.truth(false)
+                Hole => Value.hole()
+            })
+        }
+        var ops: Vec<u8> = Vec.with_capacity(self.raws.len)
+        for x in self.raws { ops.push(x.op) }
+        let captured = self.captures[self.f as usize].len
+        if ops.is_empty || captured > 249 || !check(ops, steps, values.len, captured) { panic("steps that do not fit together") }
+        let at = en.heap.add_steps(steps, ops, values, captured)
+        for i in 0..self.raws.len {
+            let x = self.raws[i]
+            en.note(x.op as usize, x.name, x.place)
+        }
+        var plain: Vec<Plain> = Vec.with_capacity(self.raws.len)
+        for i in 0..self.raws.len {
+            let x = self.raws[i]
+            plain.push(Plain { op: x.op as usize, a: x.a, b: x.b, c: x.c, d: x.d, to: if self.forms[i] == LABEL { self.labels[x.k as usize] as usize } else { 0 } })
+        }
+        var caught: Vec<Caught> = []
+        for g in self.guards { caught.push(Caught { from: self.labels[g.from as usize] as usize, to: self.labels[g.to as usize] as usize, target: self.labels[g.label as usize] as usize }) }
+        for d in dying(plain, caught) { let _ = en.fates.push(d as u8) }
+        while en.ops.len() < en.heap.steps() { en.note(0, 0, 0) }
+        while en.fates.len() < en.heap.steps() { let _ = en.fates.push(0) }
+        for (table, count) in self.tables {
+            for i in 2..count + 3 {
+                let label = en.offsets.get((table + i) as usize)
+                en.offsets.set((table + i) as usize, (first + self.labels[label as usize]) as i32)
+            }
+        }
+        var c = en.codes.get((self.code_base + id) as usize)
+        c.entry = at
+        c.registers = self.most as u8
+        c.hint = min(self.fields.len, 28) as u8
+        c.steps = self.raws.len as u32
+        c.guards = en.guards.len() as u32
+        c.guarded = self.guards.len as u32
+        for g in self.guards {
+            let _ = en.guards.push(Guard { from: first + self.labels[g.from as usize], to: first + self.labels[g.to as usize], target: first + self.labels[g.label as usize], register: g.register })
+        }
+        en.codes.set((self.code_base + id) as usize, c)
+        fusing.settle_all(mut en, first as usize, self.raws.len)
+    }
+
+    fn globals(mut self, mut en: Engine, scope: u32) {
+        var v = self.tree.scope(scope).variables
+        var count = 0
+        while v != NONE {
+            count += 1
+            v = self.tree.variable(v).next
+        }
+        if count > 90 { self.tree.functions[0].shown = 1 }
+        v = self.tree.scope(scope).variables
+        while v != NONE {
+            let x = self.tree.variable(v)
+            if self.is_global(v) {
+                let root = en.global(en.keys.get((self.base + x.name) as usize))
+                self.homes[v as usize] = Global(root)
+                if x.is_lexical() { en.heap.set_root(root, Value.hole()) } else { en.heap.set_root(root, Value.undefined()) }
+            }
+            v = x.next
+        }
+    }
+    fn begin(mut self, mut en: Engine, scope: u32, whole: bool)
+        needs Alloc
+        fails CompileError
+    {
+        let _ = en.depth
+        var v = self.tree.scope(scope).variables
+        let form = self.tree.function(self.f).form
+        while v != NONE {
+            let x = self.tree.variable(v)
+            if x.role == Arguments && self.homes[v as usize] == Nowhere {
+                let params = self.list(self.tree.function(self.f).params)
+                if params.iter().any(|p| self.node(p) is Rest(_)) { self.wrong("'arguments' beside a rest parameter is not supported")? }
+                let r = self.temp()?
+                self.op(ARGUMENTS, r, 0, 0)
+                if self.is_boxed(v) { self.op(NEW_BOX, r, r, 1) }
+                self.homes[v as usize] = if self.is_boxed(v) { Box(r) } else { Register(r) }
+            }
+            v = x.next
+        }
+        v = self.tree.scope(scope).variables
+        while v != NONE {
+            let x = self.tree.variable(v)
+            let id = v
+            v = x.next
+            if self.homes[id as usize] != Nowhere && (whole || x.scope == 0) { continue }
+            match x.role {
+                This => {
+                    if form != Derived { self.homes[id as usize] = Register(0); continue }
+                    let r = self.temp()?
+                    if self.is_boxed(id) {
+                        self.op(NEW_BOX, r, 0, 0)
+                        self.homes[id as usize] = Box(r)
+                    } else {
+                        self.load(r, Hole)
+                        self.homes[id as usize] = Register(r)
+                    }
+                    continue
+                }
+                Target => {
+                    if form != Derived { self.wrong("new.target is only supported in constructors of derived classes")? }
+                    self.homes[id as usize] = Register(0)
+                    continue
+                }
+                Home => {
+                    self.homes[id as usize] = Register(0)
+                    continue
+                }
+                _ => {}
+            }
+            let r = self.temp()?
+            let boxed = self.is_boxed(id)
+            self.homes[id as usize] = if boxed { Box(r) } else { Register(r) }
+            if x.is_lexical() {
+                if boxed { self.op(NEW_BOX, r, 0, 0) } else if x.early { self.load(r, Hole) }
+            } else {
+                self.load(r, Undefined)
+                if boxed { self.op(NEW_BOX, r, r, 1) }
+            }
+        }
+    }
+    fn functions_of(mut self, mut en: Engine, scope: u32, e: Epoch)
+        needs Alloc
+        fails CompileError
+    {
+        for from in self.list(self.tree.scope(scope).functions) {
+            let (f, target) = (self.tree.kids[from as usize], self.tree.kids[from as usize + 1])
+            let mark = self.top
+            let r = self.any(mut en, f, e)?
+            self.bind(mut en, target, r, e)?
+            self.top = mark
+        }
+    }
+    fn variable_of(self, r: u32) -> u32 { self.tree.references[r as usize].variable }
+
+    fn read(mut self, mut en: Engine, r: u32, want: u8?, e: Epoch) -> u8
+        needs Alloc
+        fails CompileError
+    {
+        let ref = self.tree.references[r as usize]
+        let v = ref.variable
+        if v == NONE {
+            let to = if want is Some(w) { w } else { self.temp()? }
+            let text = self.names.text(ref.name)
+            let known = if text == b"undefined" { 1 } else if text == b"NaN" { 2 } else if text == b"Infinity" { 3 } else { 0 }
+            if known == 1 {
+                self.load(to, Undefined)
+            } else if known == 2 {
+                let k = self.fresh(Real(f64.NAN))
+                self.raw(Raw { op: LOAD as u8, a: to, k }, POOL)
+            } else if known == 3 {
+                self.load(to, Real(f64.INFINITY))
+            } else {
+                let root = en.global(en.keys.get((self.base + ref.name) as usize))
+                self.global_read(to, root, !self.written[ref.name as usize], ref.name)
+            }
+            return to
+        }
+        let x = self.tree.variable(v)
+        if x.function != self.f && !self.is_global(v) {
+            let to = if want is Some(w) { w } else { self.temp()? }
+            let i = self.capture(self.f, v)?
+            self.named(if self.is_boxed(v) { GET_CAPTURED_BOX } else { GET_CAPTURE }, to, i, 0, x.name)
+            return to
+        }
+        match self.homes[v as usize] {
+            Global(root) => {
+                let to = if want is Some(w) { w } else { self.temp()? }
+                let steady = !x.changed && x.role != Var || self.steady[v as usize] && self.f != 0
+                self.global_read(to, root, steady, x.name)
+                to
+            }
+            Register(at) => {
+                if self.is_checked(v) { self.named(CHECK, 0, at, 0, x.name) }
+                if want is Some(w) {
+                    if w != at { self.op(MOVE, w, at, 0) }
+                    return w
+                }
+                at
+            }
+            Box(at) => {
+                let to = if want is Some(w) { w } else { self.temp()? }
+                self.named(GET_BOX, to, at, 0, x.name)
+                to
+            }
+            Nowhere => self.wrong("a variable without a place")?
+        }
+    }
+    fn global_read(mut self, to: u8, root: u32, steady: bool, name: u32)
+        needs Alloc
+    {
+        let k = self.fresh(Whole(root as i32))
+        self.raw(Raw { op: GET_GLOBAL as u8, a: to, c: steady as u8, k, name: self.base + name }, POOL)
+    }
+    fn write(mut self, mut en: Engine, r: u32, value: u8, first: bool)
+        needs Alloc
+        fails CompileError
+    {
+        let ref = self.tree.references[r as usize]
+        let v = ref.variable
+        if v == NONE {
+            let root = en.global(en.keys.get((self.base + ref.name) as usize))
+            return self.raw(Raw { op: START_GLOBAL as u8, a: value, k: root as i32, name: self.base + ref.name }, 0)
+        }
+        let x = self.tree.variable(v)
+        if x.role == Const && !first { return self.op(FAULT, 0, 0, 0) }
+        let check = if self.is_checked(v) && !first && x.role != This { 1u8 } else { 0 }
+        if x.function != self.f && !self.is_global(v) {
+            let i = self.capture(self.f, v)?
+            return self.named(SET_CAPTURED_BOX, value, i, check, x.name)
+        }
+        match self.homes[v as usize] {
+            Global(root) => {
+                if self.f == 0 && self.loops == 0 && first && x.writes <= if x.role == Var { 1 } else { 0 } { self.steady[v as usize] = true }
+                self.raw(Raw { op: if first { START_GLOBAL } else { SET_GLOBAL } as u8, a: value, c: check, k: root as i32, name: self.base + x.name }, 0)
+            }
+            Register(at) => {
+                if check != 0 { self.named(CHECK, 0, at, 0, x.name) }
+                if at != value { self.op(MOVE, at, value, 0) }
+            }
+            Box(at) => self.named(SET_BOX, value, at, check, x.name)
+            Nowhere => self.wrong("a variable without a place")?
+        }
+    }
+
+    pub fn any(mut self, mut en: Engine, n: u32, e: Epoch) -> u8
+        needs Alloc
+        fails CompileError
+    {
+        if self.node(n) is Name(r) { return self.read(mut en, r, None, e)? }
+        if self.node(n) is Update { by, before: true, of } && self.local(of) is Some(r) {
+            self.update(mut en, by, true, of, r, false, e)?
+            return r
+        }
+        if self.node(n) is Assign { target, value } && self.is_place(target) {
+            let mark = self.top
+            let v = self.assign(mut en, target, value, e)?
+            self.top = mark
+            if (v as u32) < mark { return v }
+            let t = self.temp()?
+            if t != v { self.op(MOVE, t, v, 0) }
+            return t
+        }
+        self.expression(mut en, n, None, e)?
+    }
+    fn is_this(self, n: u32) -> bool { if self.node(n) is Name(r) { self.tree.references[r as usize].name == THIS } else { false } }
+    fn is_place(self, n: u32) -> bool {
+        match self.node(n) {
+            Name(_) => self.local(n) is Some(_)
+            Field { .. } | Index { .. } => true
+            _ => false
+        }
+    }
+    fn is_lent(self, n: u32) -> bool {
+        match self.node(n) {
+            Name(_) => true
+            Update { before, .. } => before
+            Assign { .. } => true
+            _ => false
+        }
+    }
+    fn into(mut self, mut en: Engine, n: u32, to: u8, e: Epoch)
+        needs Alloc
+        fails CompileError
+    {
+        let r = self.expression(mut en, n, Some(to), e)?
+        if r != to { self.op(MOVE, to, r, 0) }
+    }
+    fn held(mut self, mut en: Engine, n: u32, until: u32, e: Epoch) -> u8
+        needs Alloc
+        fails CompileError
+    {
+        let r = self.any(mut en, n, e)?
+        if self.is_lent(n) && until != NONE && self.changes_between(n, until) {
+            let t = self.temp()?
+            if t != r { self.op(MOVE, t, r, 0) }
+            return t
+        }
+        r
+    }
+    fn changes_between(self, a: u32, b: u32) -> bool {
+        var (low, high) = (0usize, self.changes.len)
+        while low < high {
+            let m = (low + high) / 2
+            if self.changes[m] <= a { low = m + 1 } else { high = m }
+        }
+        low < self.changes.len && self.changes[low] <= b
+    }
+    fn is_quiet(self, n: u32) -> bool {
+        match self.node(n) {
+            Number(_) | Text(_) | True | False | Null | Closure(_) => true
+            Name(r) => {
+                let v = self.variable_of(r)
+                v != NONE && !self.is_checked(v)
+            }
+            Binary { op, a, b } => !(op is In) && !(op is InstanceOf) && self.is_plain(a) && self.is_plain(b)
+            Unary { op: Not, of } => self.is_quiet(of)
+            _ => false
+        }
+    }
+    fn is_plain(self, n: u32) -> bool {
+        match self.node(n) {
+            Number(_) => true
+            Binary { op, a, b } => (op is Subtract || op is Multiply || op is BitAnd) && self.is_plain(a) && self.is_plain(b)
+            _ => false
+        }
+    }
+    fn is_direct(self, n: u32) -> bool {
+        match self.node(n) {
+            Number(_) | Text(_) | True | False | Null | Closure(_) | Unary { .. } | Field { .. } | Index { .. } | Call { .. } | New { .. } | Name(_) => true
+            Binary { op, .. } => !(op is And) && !(op is Or) && !(op is Coalesce)
+            _ => false
+        }
+    }
+
+    fn expression(mut self, mut en: Engine, n: u32, want: u8?, e: Epoch) -> u8
+        needs Alloc
+        fails CompileError
+    {
+        let outer = self.place
+        self.place = self.tree.at(n)
+        let to = if want is Some(w) { w } else { self.temp()? }
+        let mark = self.top
+        self.value(mut en, n, to, e)?
+        self.top = mark
+        self.place = outer
+        to
+    }
+    fn value(mut self, mut en: Engine, n: u32, to: u8, e: Epoch)
+        needs Alloc
+        fails CompileError
+    {
+        match self.node(n) {
+            Number(x) => self.load(to, Real(x))
+            Text(i) => self.load(to, Name(i))
+            True => self.load(to, True)
+            False => self.load(to, False)
+            Null => self.load(to, Null)
+            Hole => self.load(to, Hole)
+            Name(r) => { let _ = self.read(mut en, r, Some(to), e)? }
+            Template(l) => self.template(mut en, self.list(l), to, e)?
+            Array(l) => self.array(mut en, self.list(l), to, e)?
+            Object(l) => self.object(mut en, self.list(l), to, e)?
+            Closure(f) => {
+                self.waiting.push(f)
+                if self.tree.function(f).form == Arrow { let _ = self.capture_all(f) }
+                self.raw(Raw { op: CLOSURE as u8, a: to, k: (self.code_base + f) as i32 }, 0)
+            }
+            Class { .. } => self.class(mut en, n, to, e)?
+            Unary { op, of } => self.unary(mut en, op, of, to, e)?
+            Update { by, before, of } => self.update(mut en, by, before, of, to, true, e)?
+            Binary { op, a, b } => self.binary(mut en, op, a, b, to, n, e)?
+            Assign { target, value } => {
+                let r = self.assign(mut en, target, value, e)?
+                if r != to { self.op(MOVE, to, r, 0) }
+            }
+            Change { op, target, value } => {
+                let r = self.change(mut en, op, target, value, e)?
+                if r != to { self.op(MOVE, to, r, 0) }
+            }
+            Choose { test, then, other } => {
+                let (no, end) = (self.label(), self.label())
+                self.branch(mut en, test, no, false, e)?
+                self.into(mut en, then, to, e)?
+                self.jump(JUMP, 0, end)
+                self.mark(no)
+                self.into(mut en, other, to, e)?
+                self.mark(end)
+            }
+            Call { callee, args, maybe } => self.call(mut en, callee, self.list(args), maybe, to, e)?
+            New { callee, args } => self.creation(mut en, callee, self.list(args), to, e)?
+            Field { of, name, maybe } => {
+                let o = self.any(mut en, of, e)?
+                if maybe { self.leave_chain(o) }
+                self.named(GET_FIELD, to, o, 0, name)
+            }
+            Index { of, at, maybe } => {
+                let o = self.held(mut en, of, at, e)?
+                if maybe { self.leave_chain(o) }
+                let i = self.any(mut en, at, e)?
+                self.op(GET_INDEX, to, o, i)
+            }
+            SuperField { name, this, .. } => {
+                let t = self.any(mut en, this, e)?
+                self.named(SUPER_FIELD, to, 0, t, name)
+            }
+            SuperCall { args, this, target, .. } => self.super_call(mut en, self.list(args), this, target, to, e)?
+            Chain(of) => {
+                let (out, end) = (self.label(), self.label())
+                self.exits.push(out)
+                self.into(mut en, of, to, e)?
+                let _ = self.exits.pop()
+                self.jump(JUMP, 0, end)
+                self.mark(out)
+                self.load(to, Undefined)
+                self.mark(end)
+            }
+            Both { a, b } => {
+                self.discard(mut en, a, e)?
+                self.into(mut en, b, to, e)?
+            }
+            Block { scope, body } => {
+                self.begin(mut en, scope, false)?
+                for s in self.list(body) {
+                    if self.node(s) is Bind { target, value } {
+                        self.into(mut en, value, to, e)?
+                        self.bind(mut en, target, to, e)?
+                    } else {
+                        self.into(mut en, s, to, e)?
+                    }
+                }
+            }
+            _ => self.wrong("this is no expression")?
+        }
+    }
+    fn capture_all(mut self, _f: u32) -> bool { true }
+    fn leave_chain(mut self, o: u8)
+        needs Alloc
+    {
+        let l = self.exits.last() else { 0 }
+        self.jump(JUMP_NOTHING, o, l)
+    }
+
+    fn discard(mut self, mut en: Engine, n: u32, e: Epoch)
+        needs Alloc
+        fails CompileError
+    {
+        let mark = self.top
+        let outer = self.place
+        self.place = self.tree.at(n)
+        match self.node(n) {
+            Update { by, before, of } => {
+                let t = self.temp()?
+                self.update(mut en, by, before, of, t, false, e)?
+            }
+            Assign { target, value } => { let _ = self.assign(mut en, target, value, e)? }
+            Change { op, target, value } => { let _ = self.change(mut en, op, target, value, e)? }
+            Both { a, b } => {
+                self.discard(mut en, a, e)?
+                self.discard(mut en, b, e)?
+            }
+            _ => { let _ = self.any(mut en, n, e)? }
+        }
+        self.place = outer
+        self.top = mark
+    }
+
+    fn template(mut self, mut en: Engine, parts: Vec<u32>, to: u8, e: Epoch)
+        needs Alloc
+        fails CompileError
+    {
+        if parts.is_empty { return self.load(to, Name(0)) }
+        let joined = parts.len > 2 && parts.len <= 32
+        let all = if joined { self.temps(parts.len as u32)? } else { self.temp()? }
+        for (i, p) in parts.iter().enumerate() {
+            let mark = self.top
+            let r = if joined { all + i as u8 } else if i == 0 { all } else { self.temp()? }
+            if self.node(p) is Text(_) {
+                self.into(mut en, p, r, e)?
+            } else {
+                let x = self.any(mut en, p, e)?
+                self.op(TO_TEXT, r, x, joined as u8)
+            }
+            if i > 0 && !joined { self.op(ADD, all, all, r) }
+            self.top = mark
+        }
+        if joined { self.op(JOIN, to, parts.len as u8, all) } else { self.op(MOVE, to, all, 0) }
+    }
+    fn array(mut self, mut en: Engine, items: Vec<u32>, to: u8, e: Epoch)
+        needs Alloc
+        fails CompileError
+    {
+        let out = self.temp()?
+        let mark = self.top
+        var plain = 0usize
+        while plain < items.len && plain < 32 && !(self.node(items[plain]) is Spread(_)) { plain += 1 }
+        let first = self.temps(max(plain as u32, 1))?
+        for i in 0..plain { self.into(mut en, items[i], first + i as u8, e)? }
+        self.raw(Raw { op: NEW_ARRAY as u8, a: out, b: plain as u8, c: first, k: items.len as i32 }, 0)
+        self.top = mark
+        for i in plain..items.len {
+            if self.node(items[i]) is Spread(of) {
+                let r = self.any(mut en, of, e)?
+                self.op(PUSH_ALL, out, r, 0)
+            } else {
+                let r = self.any(mut en, items[i], e)?
+                self.op(PUSH, out, r, 0)
+            }
+            self.top = mark
+        }
+        self.op(MOVE, to, out, 0)
+    }
+    fn is_record(self, items: Vec<u32>) -> bool {
+        if items.len > 24 { return false }
+        for (i, p) in items.iter().enumerate() {
+            let Property { key, value, kind, fixed } = self.node(p) else { return false }
+            if !fixed || kind != Value && kind != Method { return false }
+            let Text(name) = self.node(key) else { return false }
+            if self.names.text(name) == b"__proto__" || texts.as_index(Narrow(self.names.text(name))) is Some(_) { return false }
+            for j in 0..i { if self.node(items[j]) is Property { key: other, .. } && self.node(other) is Text(o) && o == name { return false } }
+            if self.node(value) is Closure(f) && kind == Method && self.tree.find(self.tree.function(f).scope, SUPER) is Some(_) { return false }
+        }
+        true
+    }
+    fn object(mut self, mut en: Engine, items: Vec<u32>, to: u8, e: Epoch)
+        needs Alloc
+        fails CompileError
+    {
+        let out = self.temp()?
+        let mark = self.top
+        if self.is_record(items) {
+            let room = room_for(if items.len == 0 { 4 } else { items.len })
+            let first = self.temps(max(items.len as u32, 1))?
+            var shape = en.shapes.root(mut en.heap, en.prototype_id(en.prototype(OBJECT_PROTOTYPE, e), e), room)
+            for (i, p) in items.iter().enumerate() {
+                let Property { key, value, .. } = self.node(p) else { continue }
+                let Text(name) = self.node(key) else { continue }
+                shape = en.shapes.after(mut en.heap, shape, en.keys.get((self.base + name) as usize), 0) else { self.wrong("an object that is too large")? }
+                self.into(mut en, value, first + i as u8, e)?
+            }
+            self.raw(Raw { op: RECORD as u8, a: to, b: items.len as u8, c: first, d: room, k: shape as i32 }, 0)
+            return
+        }
+        let spreads = items.iter().filter(|p| self.node(p) is Property { kind: Spread, .. }).count()
+        let room = room_for(items.len + spreads * 5)
+        let shape = en.shapes.root(mut en.heap, en.prototype_id(en.prototype(OBJECT_PROTOTYPE, e), e), room)
+        self.raw(Raw { op: NEW_OBJECT as u8, a: out, b: room, k: shape as i32 }, 0)
+        for p in items {
+            self.member(mut en, p, out, 0, e)?
+            self.top = mark
+        }
+        self.op(MOVE, to, out, 0)
+    }
+    fn member(mut self, mut en: Engine, p: u32, out: u8, flags: u8, e: Epoch)
+        needs Alloc
+        fails CompileError
+    {
+        let Property { key, value, kind, fixed } = self.node(p) else { return }
+        match kind {
+            Spread => {
+                let r = self.any(mut en, value, e)?
+                self.op(COPY_FIELDS, out, r, 0)
+            }
+            Getter | Setter => {
+                let k = self.temp()?
+                self.into(mut en, key, k, e)?
+                self.op(TO_KEY, k, k, 0)
+                let r = self.any(mut en, value, e)?
+                self.raw(Raw { op: DEFINE_ACCESS as u8, a: out, b: r, c: flags << 1 | if kind == Setter { 1 } else { 0 }, d: k }, 0)
+            }
+            _ => {
+                if fixed && self.node(key) is Text(name) {
+                    if value == NONE {
+                        let t = self.temp()?
+                        self.load(t, Undefined)
+                        return self.named(DEFINE, out, t, flags, name)
+                    }
+                    let r = self.any(mut en, value, e)?
+                    return self.named(if kind == Method { DEFINE_METHOD } else { DEFINE }, out, r, flags, name)
+                }
+                let k = self.temp()?
+                self.into(mut en, key, k, e)?
+                self.op(TO_KEY, k, k, 0)
+                let r = self.any(mut en, value, e)?
+                self.raw(Raw { op: DEFINE_AT as u8, a: out, b: r, c: k, d: flags | if kind == Method { 2 } else { 0 } }, 0)
+            }
+        }
+    }
+    fn class(mut self, mut en: Engine, n: u32, to: u8, e: Epoch)
+        needs Alloc
+        fails CompileError
+    {
+        let Class { parent, make, members, fields, own, .. } = self.node(n) else { return }
+        let first = self.temps(3)?
+        let (c, p, proto) = (first, first + 1, first + 2)
+        if parent != NONE { self.into(mut en, parent, p, e)? }
+        self.waiting.push(make)
+        self.with_fields[make as usize] = fields != NONE
+        self.raw(Raw { op: CLOSURE as u8, a: c, k: (self.code_base + make) as i32 }, 0)
+        self.raw(Raw { op: CLASS as u8, a: c, b: p, c: if parent != NONE { 1 } else { 0 }, d: proto }, 0)
+        let mark = self.top
+        for m in self.list(members) {
+            match self.node(m) {
+                Rest(p) => self.member(mut en, p, c, 1, e)?
+                Closure(_) => {}
+                _ => self.member(mut en, m, proto, 1, e)?
+            }
+            self.top = mark
+        }
+        if fields != NONE {
+            let r = self.any(mut en, fields, e)?
+            self.op(CLASS_FIELDS, c, r, proto)
+            self.top = mark
+        }
+        if own != NONE { self.bind(mut en, own, c, e)? }
+        for m in self.list(members) {
+            if self.node(m) is Closure(_) {
+                let w = self.temps(4)?
+                self.into(mut en, m, w, e)?
+                self.op(MOVE, w + 3, c, 0)
+                self.raw(Raw { op: CALL as u8, a: w, d: w, k: 1 }, 0)
+                self.top = mark
+            }
+        }
+        self.op(MOVE, to, c, 0)
+    }
+
+    fn unary(mut self, mut en: Engine, op: Prefix, of: u32, to: u8, e: Epoch)
+        needs Alloc
+        fails CompileError
+    {
+        match op {
+            Void => {
+                self.discard(mut en, of, e)?
+                self.load(to, Undefined)
+            }
+            Delete => match self.node(of) {
+                Field { of: o, name, .. } => {
+                    let r = self.any(mut en, o, e)?
+                    self.named(DELETE_FIELD, to, r, 0, name)
+                }
+                Index { of: o, at, .. } => {
+                    let r = self.held(mut en, o, at, e)?
+                    let i = self.any(mut en, at, e)?
+                    self.op(DELETE_INDEX, to, r, i)
+                }
+                _ => {
+                    self.discard(mut en, of, e)?
+                    self.load(to, True)
+                }
+            }
+            TypeOf => {
+                if self.node(of) is Name(r) && self.variable_of(r) == NONE {
+                    let name = self.tree.references[r as usize].name
+                    let word = self.names.text(name)
+                    if word != b"undefined" && word != b"NaN" && word != b"Infinity" {
+                        let root = en.global(en.keys.get((self.base + name) as usize))
+                        return self.raw(Raw { op: TYPE_OF_GLOBAL as u8, a: to, k: root as i32 }, 0)
+                    }
+                }
+                let r = self.any(mut en, of, e)?
+                self.op(TYPE_OF, to, r, 0)
+            }
+            _ => {
+                let r = self.any(mut en, of, e)?
+                self.op(match op {
+                    Minus => NEGATE
+                    Plus => TO_NUMBER
+                    Not => NOT
+                    _ => BIT_NOT
+                }, to, r, 0)
+            }
+        }
+    }
+    fn local(self, n: u32) -> u8? {
+        let Name(r) = self.node(n) else { return None }
+        let v = self.variable_of(r)
+        if v == NONE || self.tree.variable(v).function != self.f || self.is_checked(v) || self.tree.variable(v).role == Const { return None }
+        if self.homes[v as usize] is Register(at) { Some(at) } else { None }
+    }
+    fn update(mut self, mut en: Engine, by: i32, before: bool, of: u32, to: u8, used: bool, e: Epoch)
+        needs Alloc
+        fails CompileError
+    {
+        if self.local(of) is Some(r) {
+            if used && !before { self.op(TO_NUMBER, to, r, 0) }
+            let from = if used && !before { to } else { r }
+            self.raw(Raw { op: (SUBTRACT + WITH_WHOLE) as u8, a: r, b: from, k: -by }, 0)
+            if used && before { self.op(MOVE, to, r, 0) }
+            return
+        }
+        let p = self.place_of(mut en, of, NONE, e)?
+        let t = self.temp()?
+        self.fetch(mut en, of, p, t, e)?
+        if used && !before {
+            self.op(TO_NUMBER, to, t, 0)
+            self.raw(Raw { op: (SUBTRACT + WITH_WHOLE) as u8, a: t, b: to, k: -by }, 0)
+        } else {
+            self.raw(Raw { op: (SUBTRACT + WITH_WHOLE) as u8, a: t, b: t, k: -by }, 0)
+        }
+        self.keep(mut en, of, p, t, e)?
+        if used && before { self.op(MOVE, to, t, 0) }
+    }
+    fn place_of(mut self, mut en: Engine, target: u32, until: u32, e: Epoch) -> (u8, u8)
+        needs Alloc
+        fails CompileError
+    {
+        match self.node(target) {
+            Field { of, .. } => {
+                let o = self.held(mut en, of, until, e)?
+                (o, 0)
+            }
+            Index { of, at, .. } => {
+                let o = self.held(mut en, of, if until == NONE { at } else { until }, e)?
+                let i = self.held(mut en, at, until, e)?
+                (o, i)
+            }
+            SuperField { this, .. } => (self.any(mut en, this, e)?, 0)
+            _ => (0, 0)
+        }
+    }
+    fn fetch(mut self, mut en: Engine, target: u32, p: (u8, u8), to: u8, e: Epoch)
+        needs Alloc
+        fails CompileError
+    {
+        match self.node(target) {
+            Name(r) => { let _ = self.read(mut en, r, Some(to), e)? }
+            Field { name, .. } => self.named(GET_FIELD, to, p.0, 0, name)
+            Index { .. } => self.op(GET_INDEX, to, p.0, p.1)
+            SuperField { name, .. } => self.named(SUPER_FIELD, to, 0, p.0, name)
+            _ => self.wrong("this cannot be assigned to")?
+        }
+    }
+    fn keep(mut self, mut en: Engine, target: u32, p: (u8, u8), value: u8, e: Epoch)
+        needs Alloc
+        fails CompileError
+    {
+        match self.node(target) {
+            Name(r) => self.write(mut en, r, value, false)?
+            Field { of, name, .. } => {
+                if self.is_this(of) && !self.fields.contains(name) { self.fields.push(name) }
+                self.named(SET_FIELD, p.0, value, 0, name)
+            }
+            Index { .. } => self.op(SET_INDEX, p.0, p.1, value)
+            SuperField { name, .. } => self.named(SET_SUPER, p.0, value, 0, name)
+            _ => self.pattern(mut en, target, value, false, e)?
+        }
+    }
+    fn assign(mut self, mut en: Engine, target: u32, value: u32, e: Epoch) -> u8
+        needs Alloc
+        fails CompileError
+    {
+        if self.local(target) is Some(r) && self.is_direct(value) {
+            self.into(mut en, value, r, e)?
+            return r
+        }
+        let p = self.place_of(mut en, target, value, e)?
+        if self.node(target) is Name(r) && self.variable_of(r) != NONE && self.is_late_this(self.variable_of(r)) { return self.any(mut en, value, e)? }
+        if self.node(target) is Name(r) && self.tree.function(self.f).form == Fields && self.tree.references[r as usize].name == THIS {
+            let Object(l) = self.node(value) else { return 0 }
+            let mark = self.top
+            let this = self.any(mut en, target, e)?
+            for m in self.list(l) { self.member(mut en, m, this, 0, e)? }
+            self.top = mark
+            return this
+        }
+        let v = self.any(mut en, value, e)?
+        self.keep(mut en, target, p, v, e)?
+        v
+    }
+    fn change(mut self, mut en: Engine, op: Operator, target: u32, value: u32, e: Epoch) -> u8
+        needs Alloc
+        fails CompileError
+    {
+        let p = self.place_of(mut en, target, value, e)?
+        let Some(kind) = arithmetic(op) else {
+            let t = self.temp()?
+            let end = self.label()
+            self.fetch(mut en, target, p, t, e)?
+            self.jump(if op is And { JUMP_FALSE } else if op is Or { JUMP_TRUE } else { JUMP_SOMETHING }, t, end)
+            self.into(mut en, value, t, e)?
+            self.keep(mut en, target, p, t, e)?
+            self.mark(end)
+            return t
+        }
+        if self.local(target) is Some(r) {
+            let mark = self.top
+            let left = if self.changes_between(target, value) {
+                let t = self.temp()?
+                self.op(MOVE, t, r, 0)
+                t
+            } else {
+                r
+            }
+            self.combine(mut en, kind, r, left, value, e)?
+            self.top = mark
+            return r
+        }
+        let t = self.temp()?
+        self.fetch(mut en, target, p, t, e)?
+        let mark = self.top
+        self.combine(mut en, kind, t, t, value, e)?
+        self.top = mark
+        self.keep(mut en, target, p, t, e)?
+        t
+    }
+    fn combine(mut self, mut en: Engine, kind: usize, to: u8, left: u8, b: u32, e: Epoch)
+        needs Alloc
+        fails CompileError
+    {
+        if small(self.node(b)) is Some(k) && kind != POWER { return self.raw(Raw { op: (kind + WITH_WHOLE) as u8, a: to, b: left, k }, 0) }
+        if self.node(b) is Number(x) && kind != POWER {
+            let k = self.fresh(Real(x))
+            return self.raw(Raw { op: (kind + WITH_REAL) as u8, a: to, b: left, k }, POOL)
+        }
+        let r = self.any(mut en, b, e)?
+        self.op(kind, to, left, r)
+    }
+    fn folded(self, n: u32) -> f64? {
+        match self.node(n) {
+            Number(x) => Some(x)
+            Binary { op, a, b } => {
+                let x = self.folded(a)?
+                let y = self.folded(b)?
+                match op {
+                    Add => Some(x + y)
+                    Subtract => Some(x - y)
+                    Multiply => Some(x * y)
+                    Divide => Some(x / y)
+                    _ => None
+                }
+            }
+            _ => None
+        }
+    }
+    fn simple(self, n: u32) -> u8 {
+        match self.node(n) {
+            Null => Value.null().simple()
+            True => Value.truth(true).simple()
+            False => Value.truth(false).simple()
+            Name(r) => if self.variable_of(r) == NONE && self.names.text(self.tree.references[r as usize].name) == b"undefined" { Value.undefined().simple() } else { 0 }
+            _ => 0
+        }
+    }
+    fn binary(mut self, mut en: Engine, op: Operator, a: u32, b: u32, to: u8, n: u32, e: Epoch)
+        needs Alloc
+        fails CompileError
+    {
+        if self.folded(n) is Some(x) && x == x { return self.load(to, Real(x)) }
+        if arithmetic(op) is Some(kind) {
+            if kind == MULTIPLY && self.node(a) is Number(_) && !(self.node(b) is Number(_)) {
+                let r = self.any(mut en, b, e)?
+                return self.combine(mut en, kind, to, r, a, e)?
+            }
+            let left = self.held(mut en, a, b, e)?
+            return self.combine(mut en, kind, to, left, b, e)?
+        }
+        if comparison(op) is Some(kind) {
+            if small(self.node(b)) is Some(k) {
+                let r = self.any(mut en, a, e)?
+                return self.raw(Raw { op: (kind + COMPARE_WHOLE) as u8, a: to, b: r, k }, 0)
+            }
+            let x = self.held(mut en, a, b, e)?
+            let y = self.any(mut en, b, e)?
+            return self.op(kind, to, x, y)
+        }
+        match op {
+            In | InstanceOf => {
+                let x = self.held(mut en, a, b, e)?
+                let y = self.any(mut en, b, e)?
+                self.op(if op is In { IN } else { INSTANCE_OF }, to, x, y)
+            }
+            _ => {
+                let t = self.temp()?
+                let end = self.label()
+                self.into(mut en, a, t, e)?
+                self.jump(if op is And { JUMP_FALSE } else if op is Or { JUMP_TRUE } else { JUMP_SOMETHING }, t, end)
+                self.into(mut en, b, t, e)?
+                self.mark(end)
+                self.op(MOVE, to, t, 0)
+            }
+        }
+    }
+    fn branch(mut self, mut en: Engine, n: u32, to: u32, when: bool, e: Epoch)
+        needs Alloc
+        fails CompileError
+    {
+        let mark = self.top
+        self.place = self.tree.at(n)
+        match self.node(n) {
+            True => if when { self.jump(JUMP, 0, to) }
+            False => if !when { self.jump(JUMP, 0, to) }
+            Unary { op: Not, of } => self.branch(mut en, of, to, !when, e)?
+            Binary { op: And, a, b } => {
+                if when {
+                    let skip = self.label()
+                    self.branch(mut en, a, skip, false, e)?
+                    self.branch(mut en, b, to, true, e)?
+                    self.mark(skip)
+                } else {
+                    self.branch(mut en, a, to, false, e)?
+                    self.branch(mut en, b, to, false, e)?
+                }
+            }
+            Binary { op: Or, a, b } => {
+                if when {
+                    self.branch(mut en, a, to, true, e)?
+                    self.branch(mut en, b, to, true, e)?
+                } else {
+                    let skip = self.label()
+                    self.branch(mut en, a, skip, true, e)?
+                    self.branch(mut en, b, to, false, e)?
+                    self.mark(skip)
+                }
+            }
+            Binary { op, a, b } if comparison(op) is Some(_) => {
+                var kind = comparison(op) else { LESS }
+                var form = if when { IF } else { IF_NOT }
+                if !when && kind >= SAME {
+                    kind = SAME + ((kind - SAME) ^ 1)
+                    form = IF
+                }
+                var (x, y) = (a, b)
+                if self.simple(a) != 0 && self.simple(b) == 0 && kind >= SAME {
+                    x = b
+                    y = a
+                }
+                let strict = kind == SAME || kind == DIFFERENT
+                let c = self.simple(y)
+                if c != 0 && kind >= SAME && (strict || c == Value.null().simple() || c == Value.undefined().simple()) {
+                    let r = self.any(mut en, x, e)?
+                    if strict {
+                        self.raw(Raw { op: if kind == SAME { JUMP_IS } else { JUMP_IS_NOT } as u8, a: r, c, k: to as i32 }, LABEL)
+                    } else {
+                        self.jump(if kind == EQUAL { JUMP_NOTHING } else { JUMP_SOMETHING }, r, to)
+                    }
+                    self.top = mark
+                    return
+                }
+                if small(self.node(a)) is Some(_) && small(self.node(b)) is None {
+                    x = b
+                    y = a
+                    kind = turned(kind)
+                }
+                if small(self.node(y)) is Some(k) && k as i16 as i32 == k {
+                    let r = self.any(mut en, x, e)?
+                    let u = k as i16 as u16
+                    self.raw(Raw { op: (kind + form + COMPARE_WHOLE) as u8, a: r, c: u as u8, d: (u >> 8) as u8, k: to as i32 }, LABEL)
+                } else {
+                    let p = self.held(mut en, x, y, e)?
+                    let q = self.any(mut en, y, e)?
+                    self.raw(Raw { op: (kind + form) as u8, a: p, b: q, k: to as i32 }, LABEL)
+                }
+            }
+            _ => {
+                let r = self.any(mut en, n, e)?
+                self.jump(if when { JUMP_TRUE } else { JUMP_FALSE }, r, to)
+            }
+        }
+        self.top = mark
+    }
+
+    fn arguments(mut self, mut en: Engine, a: u8, args: Vec<u32>, e: Epoch) -> u8?
+        needs Alloc
+        fails CompileError
+    {
+        let spread = args.iter().any(|x| self.node(x) is Spread(_)) || args.len as u32 + a as u32 > 200
+        if spread {
+            let r = self.temp()?
+            self.array(mut en, args, r, e)?
+            return Some(r)
+        }
+        for x in args {
+            let r = self.temp()?
+            self.into(mut en, x, r, e)?
+        }
+        None
+    }
+    fn call(mut self, mut en: Engine, callee: u32, args: Vec<u32>, maybe: bool, to: u8, e: Epoch)
+        needs Alloc
+        fails CompileError
+    {
+        let a = self.temps(4)?
+        var with = 1
+        var name = 0u32
+        match self.node(callee) {
+            Field { of, name: n, maybe: optional } => {
+                self.into(mut en, of, a + 3, e)?
+                if optional { self.leave_chain(a + 3) }
+                name = self.base + n
+                if !maybe && args.iter().all(|x| self.is_quiet(x)) && args.len as u32 + a as u32 <= 200 {
+                    let _ = self.arguments(mut en, a, args, e)?
+                    return self.raw(Raw { op: CALL_METHOD as u8, a, b: args.len as u8, d: to, name }, 0)
+                }
+                self.raw(Raw { op: GET_FIELD as u8, a, b: a + 3, name }, 0)
+            }
+            Index { of, at, maybe: optional } => {
+                self.into(mut en, of, a + 3, e)?
+                if optional { self.leave_chain(a + 3) }
+                let mark = self.top
+                let i = self.any(mut en, at, e)?
+                self.op(GET_INDEX, a, a + 3, i)
+                self.top = mark
+            }
+            SuperField { name: n, this, .. } => {
+                self.into(mut en, this, a + 3, e)?
+                self.named(SUPER_FIELD, a, 0, a + 3, n)
+            }
+            _ => {
+                self.into(mut en, callee, a, e)?
+                with = 0
+                if self.node(callee) is Name(r) { name = self.base + self.tree.references[r as usize].name }
+            }
+        }
+        if maybe { self.leave_chain(a) }
+        if self.arguments(mut en, a, args, e)? is Some(r) {
+            if with == 0 { self.load(a + 3, Undefined) }
+            return self.raw(Raw { op: CALL_SPREAD as u8, a, b: 255, c: r, d: to, k: with, name }, 0)
+        }
+        self.raw(Raw { op: CALL as u8, a, b: args.len as u8, d: to, k: with, name }, 0)
+    }
+    fn creation(mut self, mut en: Engine, callee: u32, args: Vec<u32>, to: u8, e: Epoch)
+        needs Alloc
+        fails CompileError
+    {
+        let a = self.temps(4)?
+        self.into(mut en, callee, a, e)?
+        if self.arguments(mut en, a, args, e)? is Some(r) {
+            self.raw(Raw { op: NEW_SPREAD as u8, a, b: 255, c: r, d: to }, 0)
+        } else {
+            self.raw(Raw { op: NEW as u8, a, b: args.len as u8, d: to }, 0)
+        }
+        self.op(MADE, a, to, 0)
+    }
+    fn super_call(mut self, mut en: Engine, args: Vec<u32>, this: u32, target: u32, to: u8, e: Epoch)
+        needs Alloc
+        fails CompileError
+    {
+        if self.tree.function(self.f).form != Derived { self.wrong("super is only supported in a constructor itself")? }
+        let a = self.temps(4)?
+        let t = self.any(mut en, target, e)?
+        let out = self.temp()?
+        if self.arguments(mut en, a, args, e)? is Some(r) {
+            self.raw(Raw { op: SUPER_SPREAD as u8, a, b: r, c: t, d: out }, 0)
+        } else {
+            if args.len > 0 && self.top as usize != a as usize + 4 + 1 + args.len { self.wrong("arguments that are not in a row")? }
+            for i in 0..args.len { self.op(MOVE, a + 4 + i as u8, out + 1 + i as u8, 0) }
+            self.raw(Raw { op: SUPER_CALL as u8, a, b: args.len as u8, c: t, d: out }, 0)
+        }
+        self.op(MADE, a, out, 0)
+        if self.supers > 0 || self.loops > 0 {
+            let old = self.this_register(false)?
+            self.raw(Raw { op: FAULT as u8, a: old, k: 2 }, 0)
+        }
+        self.supers += 1
+        if self.node(this) is Name(r) { self.write(mut en, r, out, true)? }
+        if self.with_fields[self.f as usize] { self.initialize(out)? }
+        self.op(MOVE, to, out, 0)
+    }
+
+    fn bind(mut self, mut en: Engine, target: u32, value: u8, e: Epoch)
+        needs Alloc
+        fails CompileError
+    {
+        if self.node(target) is Name(r) { return self.write(mut en, r, value, true)? }
+        self.pattern(mut en, target, value, true, e)?
+    }
+    fn put(mut self, mut en: Engine, target: u32, value: u8, first: bool, e: Epoch)
+        needs Alloc
+        fails CompileError
+    {
+        match self.node(target) {
+            Standard { target: inside, value: other } => {
+                let end = self.label()
+                self.jump(JUMP_DEFINED, value, end)
+                self.into(mut en, other, value, e)?
+                self.mark(end)
+                self.put(mut en, inside, value, first, e)?
+            }
+            _ => if first {
+                self.bind(mut en, target, value, e)?
+            } else {
+                let p = self.place_of(mut en, target, NONE, e)?
+                self.keep(mut en, target, p, value, e)?
+            }
+        }
+    }
+    fn pattern(mut self, mut en: Engine, target: u32, value: u8, first: bool, e: Epoch)
+        needs Alloc
+        fails CompileError
+    {
+        let outer = self.top
+        match self.node(target) {
+            Items(l) => {
+                let state = self.temps(2)?
+                self.op(ITERATE, state, value, 0)
+                let mark = self.top
+                for x in self.list(l) {
+                    let t = self.temp()?
+                    match self.node(x) {
+                        Hole => self.raw(Raw { op: ITEM as u8, a: state, d: t }, 0)
+                        Rest(inside) => {
+                            let s = self.temp()?
+                            self.raw(Raw { op: ITEMS as u8, a: state, b: s, d: t }, 0)
+                            self.put(mut en, inside, t, first, e)?
+                        }
+                        _ => {
+                            self.raw(Raw { op: ITEM as u8, a: state, d: t }, 0)
+                            self.put(mut en, x, t, first, e)?
+                        }
+                    }
+                    self.top = mark
+                }
+                if !self.list(l).iter().any(|x| self.node(x) is Rest(_)) { self.op(CLOSE, state, 0, 0) }
+            }
+            Parts(l) => {
+                self.raw(Raw { op: FAULT as u8, a: value, k: 1 }, 0)
+                let all = self.list(l)
+                let has_rest = all.iter().any(|x| self.node(x) is Rest(_))
+                let keys = if has_rest { self.temps(all.len as u32)? } else { 0 }
+                let mark = self.top
+                for (i, x) in all.iter().enumerate() {
+                    let t = self.temp()?
+                    match self.node(x) {
+                        Rest(inside) => {
+                            self.raw(Raw { op: NEW_ARRAY as u8, a: t, b: i as u8, c: keys, k: i as i32 }, 0)
+                            let o = self.temp()?
+                            self.op(REST_FIELDS, o, value, t)
+                            self.put(mut en, inside, o, first, e)?
+                        }
+                        Property { key, value: inside, fixed, .. } => {
+                            if fixed && !has_rest && self.node(key) is Text(name) {
+                                self.named(GET_FIELD, t, value, 0, name)
+                            } else if fixed && self.node(key) is Text(name) {
+                                self.into(mut en, key, keys + i as u8, e)?
+                                self.named(GET_FIELD, t, value, 0, name)
+                            } else {
+                                let k = if has_rest { keys + i as u8 } else { self.temp()? }
+                                self.into(mut en, key, k, e)?
+                                self.op(TO_KEY, k, k, 0)
+                                self.op(GET_INDEX, t, value, k)
+                            }
+                            self.put(mut en, inside, t, first, e)?
+                        }
+                        _ => {}
+                    }
+                    self.top = mark
+                }
+            }
+            _ => self.wrong("this cannot be assigned to")?
+        }
+        self.top = outer
+    }
+
+    fn statement(mut self, mut en: Engine, n: u32, e: Epoch)
+        needs Alloc
+        fails CompileError
+    {
+        self.place = self.tree.at(n)
+        let mark = self.top
+        match self.node(n) {
+            Empty => {}
+            Do(x) => self.discard(mut en, x, e)?
+            Declare { kind, all } => for b in self.list(all) {
+                if self.node(b) is Bind { target, value } { self.declare(mut en, target, value, kind is Var, e)? }
+            }
+            Block { scope, body } => {
+                self.begin(mut en, scope, false)?
+                self.functions_of(mut en, scope, e)?
+                for s in self.list(body) { self.statement(mut en, s, e)? }
+                self.top = mark
+            }
+            If { test, then, other } => {
+                let no = self.label()
+                self.branch(mut en, test, no, false, e)?
+                self.statement(mut en, then, e)?
+                if other != NONE {
+                    let end = self.label()
+                    self.jump(JUMP, 0, end)
+                    self.mark(no)
+                    self.statement(mut en, other, e)?
+                    self.mark(end)
+                } else {
+                    self.mark(no)
+                }
+            }
+            While { test, body } => {
+                let (start, check, end) = (self.label(), self.label(), self.label())
+                self.jump(JUMP, 0, check)
+                self.mark(start)
+                self.repeated(mut en, body, end, check, e)?
+                self.mark(check)
+                self.branch(mut en, test, start, true, e)?
+                self.mark(end)
+            }
+            Repeat { body, test } => {
+                let (start, check, end) = (self.label(), self.label(), self.label())
+                self.mark(start)
+                self.repeated(mut en, body, end, check, e)?
+                self.mark(check)
+                self.branch(mut en, test, start, true, e)?
+                self.mark(end)
+            }
+            For { scope, start, test, step, body } => {
+                self.begin(mut en, scope, false)?
+                if start != NONE { self.statement(mut en, start, e)? }
+                let (again, next, check, end) = (self.label(), self.label(), self.label(), self.label())
+                if test != NONE { self.jump(JUMP, 0, check) }
+                self.mark(again)
+                self.repeated(mut en, body, end, next, e)?
+                self.mark(next)
+                self.renew(scope)?
+                if step != NONE { self.discard(mut en, step, e)? }
+                self.mark(check)
+                if test != NONE { self.branch(mut en, test, again, true, e)? } else { self.jump(JUMP, 0, again) }
+                self.mark(end)
+                self.top = mark
+            }
+            Each { scope, target, declares, of, body, keys } => {
+                let state = self.temps(2)?
+                let inner = self.top
+                let r = self.any(mut en, of, e)?
+                self.op(if keys { KEYS } else { ITERATE }, state, r, 0)
+                self.top = inner
+                let (again, next, end) = (self.label(), self.label(), self.label())
+                let name = self.taken_name()
+                self.jump(JUMP, 0, next)
+                self.mark(again)
+                self.begin(mut en, scope, false)?
+                let direct = if declares && self.node(target) is Name(x) && self.homes[self.variable_of(x) as usize] is Register(at) && !self.is_checked(self.variable_of(x)) { Some(at) } else { None }
+                let item = if direct is Some(at) { at } else { self.temp()? }
+                if !(direct is Some(_)) { self.put(mut en, target, item, declares, e)? }
+                self.loops += 1
+                self.frames.push(Frame { name, leave: end, again: next, state: if keys { None } else { Some(state) } })
+                self.statement(mut en, body, e)?
+                let _ = self.frames.pop()
+                self.loops -= 1
+                self.mark(next)
+                self.raw(Raw { op: NEXT as u8, a: state, d: item, k: again as i32 }, LABEL)
+                self.mark(end)
+                self.top = mark
+            }
+            Return(x) => {
+                let form = self.tree.function(self.f).form
+                if x == NONE && form != Derived && !self.has_last() {
+                    self.close_all(0)
+                    self.finish_return()?
+                } else {
+                    var r = 0u8
+                    if x != NONE && form != Derived { r = self.any(mut en, x, e)? } else {
+                        r = self.temp()?
+                        if x == NONE { self.load(r, Undefined) } else { self.into(mut en, x, r, e)? }
+                        if form == Constructor && x == NONE { self.op(MOVE, r, 0, 0) }
+                    }
+                    self.go_out(mut en, NONE, 0, true, r, e)?
+                }
+            }
+            Break(name) => {
+                let (label, depth) = self.target_of(name, false)?
+                self.go_out(mut en, label, depth, false, 0, e)?
+            }
+            Continue(name) => {
+                let (label, depth) = self.target_of(name, true)?
+                self.go_out(mut en, label, depth, false, 0, e)?
+            }
+            Throw(x) => {
+                let r = self.any(mut en, x, e)?
+                self.op(THROW, r, 0, 0)
+            }
+            Try { .. } => self.attempt(mut en, n, e)?
+            Switch { .. } => self.choice(mut en, n, e)?
+            Label { name, body } => {
+                match self.node(body) {
+                    For { .. } | While { .. } | Repeat { .. } | Each { .. } => {
+                        self.label_next = name
+                        self.statement(mut en, body, e)?
+                    }
+                    _ => {
+                        let end = self.label()
+                        self.frames.push(Frame { name, leave: end, plain: true, chained: self.node(body) is Label { .. } })
+                        self.statement(mut en, body, e)?
+                        let _ = self.frames.pop()
+                        self.mark(end)
+                    }
+                }
+            }
+            _ => self.discard(mut en, n, e)?
+        }
+        self.top = max(mark, if self.node(n) is Declare { .. } { mark } else { mark })
+    }
+    fn taken_name(mut self) -> u32 {
+        let name = self.label_next
+        self.label_next = NONE
+        name
+    }
+    fn declare(mut self, mut en: Engine, target: u32, value: u32, is_var: bool, e: Epoch)
+        needs Alloc
+        fails CompileError
+    {
+        let mark = self.top
+        if value == NONE {
+            if is_var { return }
+            let t = self.temp()?
+            self.load(t, Undefined)
+            self.bind(mut en, target, t, e)?
+            self.top = mark
+            return
+        }
+        if self.node(target) is Name(r) && self.is_direct(value) {
+            let v = self.variable_of(r)
+            if self.homes[v as usize] is Register(at) {
+                self.into(mut en, value, at, e)?
+                self.top = mark
+                return
+            }
+        }
+        let r = self.any(mut en, value, e)?
+        self.bind(mut en, target, r, e)?
+        self.top = mark
+    }
+    fn repeated(mut self, mut en: Engine, body: u32, leave: u32, again: u32, e: Epoch)
+        needs Alloc
+        fails CompileError
+    {
+        self.loops += 1
+        let name = self.taken_name()
+        self.frames.push(Frame { name, leave, again })
+        self.statement(mut en, body, e)?
+        let _ = self.frames.pop()
+        self.loops -= 1
+    }
+    fn renew(mut self, scope: u32)
+        needs Alloc
+        fails CompileError
+    {
+        var v = self.tree.scope(scope).variables
+        while v != NONE {
+            if self.homes[v as usize] is Box(at) {
+                let t = self.temp()?
+                self.op(GET_BOX, t, at, 0)
+                self.op(NEW_BOX, at, t, 1)
+                self.top -= 1
+            }
+            v = self.tree.variable(v).next
+        }
+    }
+    fn has_last(self) -> bool { self.frames.iter().any(|f| f.last != NONE || f.state is Some(_)) }
+    fn close_all(mut self, _depth: usize) {}
+    fn target_of(self, name: u32, again: bool) -> (u32, usize)
+        needs Alloc
+        fails CompileError
+    {
+        var i = self.frames.len
+        while i > 0 {
+            i -= 1
+            let f = self.frames[i]
+            if f.last != NONE { continue }
+            let label = if again { f.again } else { f.leave }
+            if name == NONE {
+                if !f.plain && label != NONE { return (label, i) }
+            } else if f.name == name {
+                if !again { return (label, i) }
+                while i + 1 < self.frames.len && self.frames[i].chained { i += 1 }
+                if self.frames[i].again == NONE { self.wrong("continue names no loop")? }
+                return (self.frames[i].again, i)
+            }
+        }
+        self.wrong("there is nothing to leave here")?
+    }
+    fn go_out(mut self, mut en: Engine, label: u32, depth: usize, returns: bool, value: u8, e: Epoch)
+        needs Alloc
+        fails CompileError
+    {
+        self.go_out_from(mut en, self.frames.len, label, depth, returns, value, e)?
+    }
+    fn go_out_from(mut self, mut en: Engine, from: usize, label: u32, depth: usize, returns: bool, value: u8, e: Epoch)
+        needs Alloc
+        fails CompileError
+    {
+        var i = from
+        while i > depth {
+            i -= 1
+            let (state, leave, last, kind) = (self.frames[i].state, self.frames[i].leave, self.frames[i].last, self.frames[i].kind)
+            if state is Some(s) && (returns || i != depth || label == leave) { self.op(CLOSE, s, 0, 0) }
+            if last != NONE {
+                var which = 0usize
+                while which < self.frames[i].exits.len && !(self.frames[i].exits[which].label == label && self.frames[i].exits[which].returns == returns) { which += 1 }
+                if which == self.frames[i].exits.len { self.frames[i].exits.push(Exit { label, depth, returns }) }
+                if returns && value != kind + 1 { self.op(MOVE, kind + 1, value, 0) }
+                self.raw(Raw { op: WHOLE as u8, a: kind, k: which as i32 + 2 }, 0)
+                self.jump(JUMP, 0, last)
+                return
+            }
+        }
+        if !returns {
+            if depth < self.frames.len && self.frames[depth].state is Some(s) && label == self.frames[depth].leave && from > depth { let _ = s }
+            return self.jump(JUMP, 0, label)
+        }
+        if self.tree.function(self.f).form == Derived { return self.derived_return(value)? }
+        self.op(RETURN, value, 0, 0)
+    }
+    fn attempt(mut self, mut en: Engine, n: u32, e: Epoch)
+        needs Alloc
+        fails CompileError
+    {
+        let Try { body, scope, caught, handler, last } = self.node(n) else { return }
+        let done = self.label()
+        var kind = 0u8
+        var finally = NONE
+        if last != NONE {
+            kind = self.temps(2)?
+            finally = self.label()
+            self.frames.push(Frame { last: finally, kind })
+        }
+        let outer_from = self.label()
+        self.mark(outer_from)
+        let (from, to) = (self.label(), self.label())
+        self.mark(from)
+        self.statement(mut en, body, e)?
+        self.mark(to)
+        if handler != NONE {
+            self.jump(JUMP, 0, done)
+            let mark = self.top
+            let x = self.temp()?
+            let entry = self.label()
+            self.mark(entry)
+            self.guards.push(Ready { from, to, label: entry, register: x })
+            self.begin(mut en, scope, false)?
+            if caught != NONE { self.bind(mut en, caught, x, e)? }
+            self.statement(mut en, handler, e)?
+            self.top = mark
+        }
+        self.mark(done)
+        if last != NONE {
+            let to_end = self.label()
+            self.raw(Raw { op: WHOLE as u8, a: kind, k: 0 }, 0)
+            self.jump(JUMP, 0, finally)
+            self.mark(to_end)
+            let entry = self.label()
+            self.mark(entry)
+            self.guards.push(Ready { from: outer_from, to: to_end, label: entry, register: kind + 1 })
+            self.raw(Raw { op: WHOLE as u8, a: kind, k: 1 }, 0)
+            self.mark(finally)
+            let frame = self.frames.pop() else { return }
+            self.statement(mut en, last, e)?
+            let after = self.label()
+            self.raw(Raw { op: (SAME + IF + COMPARE_WHOLE) as u8, a: kind, c: 0, d: 0, k: after as i32 }, LABEL)
+            let next = self.label()
+            self.raw(Raw { op: (DIFFERENT + IF + COMPARE_WHOLE) as u8, a: kind, c: 1, d: 0, k: next as i32 }, LABEL)
+            self.op(THROW, kind + 1, 0, 0)
+            self.mark(next)
+            for (i, x) in frame.exits.iter().enumerate() {
+                let skip = self.label()
+                self.raw(Raw { op: (DIFFERENT + IF + COMPARE_WHOLE) as u8, a: kind, c: i as u8 + 2, d: 0, k: skip as i32 }, LABEL)
+                self.go_out(mut en, x.label, x.depth, x.returns, kind + 1, e)?
+                self.mark(skip)
+            }
+            self.mark(after)
+        }
+    }
+    fn choice(mut self, mut en: Engine, n: u32, e: Epoch)
+        needs Alloc
+        fails CompileError
+    {
+        let Switch { scope, on, cases } = self.node(n) else { return }
+        let all = self.list(cases)
+        let v = self.temp()?
+        let r = self.any(mut en, on, e)?
+        let on_register = if self.is_lent(on) && !self.changes_between(on, n) { r } else {
+            if r != v { self.op(MOVE, v, r, 0) }
+            v
+        }
+        self.begin(mut en, scope, false)?
+        self.functions_of(mut en, scope, e)?
+        let end = self.label()
+        var other = end
+        var labels: Vec<u32> = []
+        var (low, high, whole, count) = (i32.MAX, i32.MIN, true, 0i64)
+        for c in all {
+            let l = self.label()
+            labels.push(l)
+            let Case { test, .. } = self.node(c) else { continue }
+            if test == NONE {
+                other = l
+            } else if small(self.node(test)) is Some(k) {
+                low = min(low, k)
+                high = max(high, k)
+                count += 1
+            } else {
+                whole = false
+            }
+        }
+        if whole && count >= 4 && high as i64 - low as i64 <= count * 4 + 8 {
+            let table = en.offsets.len() as u32
+            let size = (high as i64 - low as i64 + 1) as u32
+            let _ = en.offsets.push(low)
+            let _ = en.offsets.push(size as i32)
+            for _ in 0..size + 1 { let _ = en.offsets.push(other as i32) }
+            var i = all.len
+            while i > 0 {
+                i -= 1
+                if self.node(all[i]) is Case { test, .. } && test != NONE && small(self.node(test)) is Some(k) { en.offsets.set(table as usize + 3 + (k as i64 - low as i64) as usize, labels[i] as i32) }
+            }
+            self.tables.push((table, size))
+            self.raw(Raw { op: SWITCH as u8, a: on_register, k: table as i32 }, 0)
+        } else {
+            for (i, c) in all.iter().enumerate() {
+                let Case { test, .. } = self.node(c) else { continue }
+                if test == NONE { continue }
+                let mark = self.top
+                if small(self.node(test)) is Some(k) && k as i16 as i32 == k {
+                    let u = k as i16 as u16
+                    self.raw(Raw { op: (SAME + IF + COMPARE_WHOLE) as u8, a: on_register, c: u as u8, d: (u >> 8) as u8, k: labels[i] as i32 }, LABEL)
+                } else {
+                    let t = self.any(mut en, test, e)?
+                    self.raw(Raw { op: (SAME + IF) as u8, a: on_register, b: t, k: labels[i] as i32 }, LABEL)
+                }
+                self.top = mark
+            }
+            self.jump(JUMP, 0, other)
+        }
+        self.frames.push(Frame { leave: end })
+        for (i, c) in all.iter().enumerate() {
+            self.mark(labels[i])
+            let Case { body, .. } = self.node(c) else { continue }
+            for s in self.list(body) { self.statement(mut en, s, e)? }
+        }
+        let _ = self.frames.pop()
+        self.mark(end)
+    }
+}

@@ -1,0 +1,56 @@
+326650
+0,false,, 0,false,, 0,false,, 1,false,1, 6,false,1,6 2,false,, 2,false,9, 0,false,,
+0,false,, 0,false,, 0,false,, 1,false,1, 6,false,1,6 2,false,, 2,false,9, 0,false,,
+0,false,, 0,false,, 0,false,, 1,false,1, 6,false,1,6 2,false,, 2,false,9, 0,false,,
+0,false,, 0,false,, 0,false,, 1,false,1, 6,false,1,6 2,false,, 2,false,9, 0,false,,
+3:3 4851:99 4950:100 5050:101 11175:150 3:3
+3,false,4,
+3,false,4,
+3,false,4,
+true
+true
+true
+9
+9
+9
+3,false,4,
+3,false,4,
+3,false,4,
+true
+true
+true
+own3
+own3
+own3
+3,false,4,
+3,false,4,
+3,false,4,
+true
+true
+true
+9
+9
+9
+4,false,7,
+4,false,7,
+4,false,7,
+true
+true
+true
+t0
+t0
+t0
+t1
+t6
+true true
+2 7 6
+4 8 6
+6 9 6
+8 10 6
+0|1,2 0| 0|5,6,7
+1|1,2 1| 1|5,6,7
+2|1,2 2| 2|5,6,7
+3|1,2 3| 3|5,6,7
+1,false,1, 1,false,1,
+mine mine 2
+1,false,1, 2

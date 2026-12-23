@@ -1,0 +1,36 @@
+100 300 400 10
+500 30
+true
+500
+9 148 1998
+462
+20,19 48,49,47
+number falsefalsefalse;number falsefalsefalse;string truetruefalse;string truetruefalse;boolean falsetruefalse;boolean falsetruefalse;undefined falsetruetrue;object falsetruefalse;object falsetruefalse;object falsetruefalse;function falsetruefalse;function falsetruefalse;function falsetruefalse;function falsetruefalse;symbol falsetruefalse;number falsefalsefalse;object falsetruefalse;number falsefalsefalse;number falsefalsefalse;number falsefalsefalse;string truetruefalse;string truetruefalse;boolean falsetruefalse;boolean falsetruefalse;undefined falsetruetrue;object falsetruefalse;object falsetruefalse;object falsetruefalse;function falsetruefalse;function falsetruefalse;function falsetruefalse;function falsetruefalse;symbol falsetruefalse;number falsefalsefalse;object falsetruefalse;number falsefalsefalse;number falsefalsefalse;number falsefalsefalse;string truetruefalse;string truetruefalse;boolean falsetruefalse;boolean falsetruefalse;undefined falsetruetrue;object falsetruefalse;object falsetruefalse;object falsetruefalse;function falsetruefalse;function falsetruefalse;function falsetruefalse;function falsetruefalse;symbol falsetruefalse;number falsefalsefalse;object falsetruefalse;number falsefalsefalse;number falsefalsefalse;number falsefalsefalse;string truetruefalse;string truetruefalse;boolean falsetruefalse;boolean falsetruefalse;undefined falsetruetrue;object falsetruefalse;object falsetruefalse;object falsetruefalse;function falsetruefalse;function falsetruefalse;function falsetruefalse;function falsetruefalse;symbol falsetruefalse;number falsefalsefalse;object falsetruefalse;number falsefalsefalse;number falsefalsefalse;number falsefalsefalse;string truetruefalse;string truetruefalse;boolean falsetruefalse;boolean falsetruefalse;undefined falsetruetrue;object falsetruefalse;object falsetruefalse;object falsetruefalse;function falsetruefalse;function falsetruefalse;function falsetruefalse;function falsetruefalse;symbol falsetruefalse;number falsefalsefalse;object falsetruefalse;number falsefalsefalse;
+true undefined object true
+110000000010000
+010000000010000
+001000000000000
+000000000000100
+111110000011111
+000010000000000
+000000000001000
+000000000000011
+000000000000001
+110000000010000
+true
+false true
+true
+true
+true
+true
+true
+true
+true
+Float64Array 2.5,300.7,-4.5,10000000000,NaN,Infinity,1,-1
+Float32Array 2.5,300.70001220703125,-4.5,10000000000,NaN,Infinity,1,-1
+Int32Array 2,300,-4,1410065408,0,0,1,-1
+Uint8Array 2,44,252,0,0,0,1,255
+Uint8ClampedArray 2,255,0,255,0,255,1,0
+Int16Array 2,300,-4,-7168,0,0,1,-1
+Uint32Array 2,300,4294967292,1410065408,0,0,1,4294967295
+30111200

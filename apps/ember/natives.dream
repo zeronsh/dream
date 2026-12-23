@@ -1,0 +1,2351 @@
+use cells
+use convert
+use json
+use maps
+use numbers
+use objects
+use slow
+use texts
+use cells.{ARRAY, Array, CLOSED, Epoch, FROZEN, Heap, INT, Key, Mapping, Object, Registers, SIZES, Text, Typed, Value, Walk}
+use convert.{is_same, is_truthy, number_at, number_plain, place_of, plain_key, primitive_at, read, shown, text_at, text_plain, whole_of, wrap}
+use engine.{
+    Ready,
+    ARRAY_PROTOTYPE, Args, BOOLEAN_PROTOTYPE, BUFFER_PROTOTYPE, DATE_PROTOTYPE, ERROR_PROTOTYPE, Engine, FUNCTION_PROTOTYPE, MAP_PROTOTYPE, NUMBER_PROTOTYPE, OBJECT_PROTOTYPE, PROTOTYPES, RANGE_ERROR, SET_PROTOTYPE, SYMBOL_PROTOTYPE, TEXT_PROTOTYPE, TYPED_PROTOTYPE, TYPE_ERROR, Thrown, WALK_PROTOTYPE
+}
+use maps.{advance, key_at as map_key, new_map, put, value_at}
+use ops.{RETURN, SUBTRACT}
+use objects.{define, define_access, own, own_keys, plain, raw, set_length, set_prototype, shape_with}
+use shapes.{HIDDEN, NO_PROTOTYPE}
+use std.alloc.Heap as Pages
+use std.room.Room
+use texts.{Digits, Units, compare, equal, flat, join, narrow_text, number_of, number_text, part, text_of, trimmed, units, write_number, write_radix}
+
+pub struct Builtin {
+    pub on: u8
+    pub length: u8
+    pub name: str
+    pub run: static fn(mut Engine, Args, mut Epoch) fails Thrown
+}
+
+const GLOBAL: u8 = 100
+const MATH: u8 = 101
+const CONSOLE: u8 = 102
+const JSON: u8 = 103
+const TIME: u8 = 104
+const MAKER: u8 = 60
+const OF: u8 = 120
+
+fn b(on: u8, name: str, length: u8, run: static fn(mut Engine, Args, mut Epoch) fails Thrown) -> Builtin { Builtin { on, length, name, run } }
+
+struct Maker {
+    name: str
+    prototype: u8
+    run: static fn(mut Engine, Args, mut Epoch) fails Thrown
+}
+
+const MAKERS: [Maker; 25] = [
+    Maker { name: "Object", prototype: 0, run: make_object },
+    Maker { name: "Function", prototype: 1, run: make_function },
+    Maker { name: "Array", prototype: 2, run: make_array },
+    Maker { name: "String", prototype: 3, run: make_text },
+    Maker { name: "Number", prototype: 4, run: make_number },
+    Maker { name: "Boolean", prototype: 5, run: make_boolean },
+    Maker { name: "Map", prototype: 6, run: make_map },
+    Maker { name: "Set", prototype: 7, run: make_set },
+    Maker { name: "Error", prototype: 8, run: make_error_8 },
+    Maker { name: "TypeError", prototype: 9, run: make_error_9 },
+    Maker { name: "RangeError", prototype: 10, run: make_error_10 },
+    Maker { name: "ReferenceError", prototype: 11, run: make_error_11 },
+    Maker { name: "SyntaxError", prototype: 12, run: make_error_12 },
+    Maker { name: "ArrayBuffer", prototype: 14, run: make_buffer },
+    Maker { name: "Int8Array", prototype: 15, run: make_typed_0 },
+    Maker { name: "Uint8Array", prototype: 16, run: make_typed_1 },
+    Maker { name: "Uint8ClampedArray", prototype: 17, run: make_typed_2 },
+    Maker { name: "Int16Array", prototype: 18, run: make_typed_3 },
+    Maker { name: "Uint16Array", prototype: 19, run: make_typed_4 },
+    Maker { name: "Int32Array", prototype: 20, run: make_typed_5 },
+    Maker { name: "Uint32Array", prototype: 21, run: make_typed_6 },
+    Maker { name: "Float32Array", prototype: 22, run: make_typed_7 },
+    Maker { name: "Float64Array", prototype: 23, run: make_typed_8 },
+    Maker { name: "Symbol", prototype: 25, run: make_symbol },
+    Maker { name: "Date", prototype: 26, run: make_date },
+]
+
+pub const COUNT: usize = 256
+const LISTED: usize = 184
+const BUILTINS: [Builtin; LISTED] = [
+    b(GLOBAL, "print", 1, print),
+    b(CONSOLE, "log", 1, print),
+    b(CONSOLE, "error", 1, print),
+    b(CONSOLE, "warn", 1, print),
+    b(TIME, "now", 0, now),
+    b(OF + 26, "now", 0, wall),
+    b(26, "getTime", 0, time_of_date),
+    b(26, "valueOf", 0, time_of_date),
+    b(26, "toString", 0, date_text),
+    b(26, "toISOString", 0, date_text),
+    b(26, "toJSON", 1, date_text),
+    b(GLOBAL, "parseInt", 2, parse_int),
+    b(GLOBAL, "parseFloat", 1, parse_float),
+    b(GLOBAL, "isNaN", 1, number_test<0>),
+    b(GLOBAL, "isFinite", 1, number_test<1>),
+    b(OF + 4, "isNaN", 1, number_kind<0>),
+    b(OF + 4, "isFinite", 1, number_kind<1>),
+    b(OF + 4, "isInteger", 1, number_kind<2>),
+    b(OF + 4, "isSafeInteger", 1, number_kind<3>),
+    b(OF + 4, "parseInt", 2, parse_int),
+    b(OF + 4, "parseFloat", 1, parse_float),
+    b(MATH, "abs", 1, math<0>),
+    b(MATH, "floor", 1, math<1>),
+    b(MATH, "ceil", 1, math<2>),
+    b(MATH, "round", 1, math<3>),
+    b(MATH, "trunc", 1, math<4>),
+    b(MATH, "sqrt", 1, math<5>),
+    b(MATH, "sin", 1, math<6>),
+    b(MATH, "cos", 1, math<7>),
+    b(MATH, "tan", 1, math<8>),
+    b(MATH, "asin", 1, math<9>),
+    b(MATH, "acos", 1, math<10>),
+    b(MATH, "atan", 1, math<11>),
+    b(MATH, "exp", 1, math<12>),
+    b(MATH, "log", 1, math<13>),
+    b(MATH, "log2", 1, math<14>),
+    b(MATH, "log10", 1, math<15>),
+    b(MATH, "sign", 1, math<16>),
+    b(MATH, "cbrt", 1, math<17>),
+    b(MATH, "fround", 1, math<18>),
+    b(MATH, "clz32", 1, math<19>),
+    b(MATH, "expm1", 1, math<20>),
+    b(MATH, "log1p", 1, math<21>),
+    b(MATH, "sinh", 1, math<22>),
+    b(MATH, "cosh", 1, math<23>),
+    b(MATH, "tanh", 1, math<24>),
+    b(MATH, "pow", 2, math_two<0>),
+    b(MATH, "atan2", 2, math_two<1>),
+    b(MATH, "imul", 2, math_two<2>),
+    b(MATH, "max", 2, extreme<true>),
+    b(MATH, "min", 2, extreme<false>),
+    b(MATH, "hypot", 2, hypot),
+    b(MATH, "random", 0, random),
+    b(OF, "keys", 1, listing<0>),
+    b(OF, "values", 1, listing<1>),
+    b(OF, "entries", 1, listing<2>),
+    b(OF, "getOwnPropertyNames", 1, listing<3>),
+    b(OF, "assign", 2, assign),
+    b(OF, "freeze", 1, freeze),
+    b(OF, "isFrozen", 1, is_frozen),
+    b(OF, "seal", 1, seal),
+    b(OF, "preventExtensions", 1, seal),
+    b(OF, "create", 2, create),
+    b(OF, "getPrototypeOf", 1, get_prototype),
+    b(OF, "setPrototypeOf", 2, put_prototype),
+    b(OF, "defineProperty", 3, define_property),
+    b(OF, "fromEntries", 1, from_entries),
+    b(OF, "hasOwn", 2, has_own<1>),
+    b(OF, "is", 2, is_value),
+    b(0, "hasOwnProperty", 1, has_own<0>),
+    b(0, "isPrototypeOf", 1, is_prototype),
+    b(0, "toString", 0, object_text),
+    b(0, "toLocaleString", 0, object_text),
+    b(0, "valueOf", 0, itself),
+    b(1, "call", 1, call),
+    b(1, "apply", 2, apply),
+    b(1, "bind", 1, bind),
+    b(1, "toString", 0, function_text),
+    b(OF + 2, "isArray", 1, is_array),
+    b(OF + 2, "from", 1, from),
+    b(OF + 2, "of", 0, array_of),
+    b(2, "push", 1, push),
+    b(2, "pop", 0, pop),
+    b(2, "shift", 0, shift),
+    b(2, "unshift", 1, unshift),
+    b(2, "slice", 2, slice),
+    b(2, "splice", 2, splice),
+    b(2, "concat", 1, concat),
+    b(2, "join", 1, join_all),
+    b(2, "toString", 0, array_text),
+    b(2, "reverse", 0, reverse),
+    b(2, "indexOf", 1, index_of<0>),
+    b(2, "lastIndexOf", 1, index_of<1>),
+    b(2, "includes", 1, index_of<2>),
+    b(2, "fill", 1, fill),
+    b(2, "sort", 1, sort<false>),
+    b(2, "toSorted", 1, sort<true>),
+    b(2, "forEach", 1, each<0>),
+    b(2, "map", 1, each<1>),
+    b(2, "filter", 1, each<2>),
+    b(2, "some", 1, each<3>),
+    b(2, "every", 1, each<4>),
+    b(2, "find", 1, each<5>),
+    b(2, "findIndex", 1, each<6>),
+    b(2, "flatMap", 1, each<7>),
+    b(2, "findLast", 1, each<8>),
+    b(2, "findLastIndex", 1, each<9>),
+    b(2, "reduce", 1, reduce<false>),
+    b(2, "reduceRight", 1, reduce<true>),
+    b(2, "flat", 0, flatten),
+    b(2, "at", 1, at),
+    b(2, "keys", 0, walker<0>),
+    b(2, "values", 0, walker<1>),
+    b(2, "entries", 0, walker<2>),
+    b(3, "charCodeAt", 1, char_code),
+    b(3, "codePointAt", 1, code_point),
+    b(3, "charAt", 1, char),
+    b(3, "at", 1, text_place),
+    b(3, "indexOf", 1, find_text<0>),
+    b(3, "lastIndexOf", 1, find_text<1>),
+    b(3, "includes", 1, find_text<2>),
+    b(3, "startsWith", 1, find_text<3>),
+    b(3, "endsWith", 1, find_text<4>),
+    b(3, "slice", 2, cut<0>),
+    b(3, "substring", 2, cut<1>),
+    b(3, "substr", 2, cut<2>),
+    b(3, "split", 2, split),
+    b(3, "trim", 0, trim<3>),
+    b(3, "trimStart", 0, trim<1>),
+    b(3, "trimEnd", 0, trim<2>),
+    b(3, "toUpperCase", 0, letters<true>),
+    b(3, "toLowerCase", 0, letters<false>),
+    b(3, "repeat", 1, repeat),
+    b(3, "padStart", 1, pad<true>),
+    b(3, "padEnd", 1, pad<false>),
+    b(3, "concat", 1, text_concat),
+    b(3, "replace", 2, replace<false>),
+    b(3, "replaceAll", 2, replace<true>),
+    b(3, "localeCompare", 1, locale_compare),
+    b(3, "toString", 0, itself),
+    b(3, "valueOf", 0, itself),
+    b(OF + 3, "fromCharCode", 1, from_char_code),
+    b(OF + 3, "fromCodePoint", 1, from_code_point),
+    b(4, "toString", 1, number_to_text),
+    b(4, "toFixed", 1, to_fixed),
+    b(4, "toPrecision", 1, to_precision),
+    b(4, "toExponential", 1, to_scaled),
+    b(4, "valueOf", 0, itself),
+    b(5, "toString", 0, plain_text),
+    b(5, "valueOf", 0, itself),
+    b(6, "get", 1, map_get),
+    b(6, "set", 2, map_set),
+    b(6, "has", 1, map_has),
+    b(6, "delete", 1, map_delete),
+    b(6, "clear", 0, map_clear),
+    b(6, "forEach", 1, map_each),
+    b(6, "keys", 0, walker<0>),
+    b(6, "values", 0, walker<1>),
+    b(6, "entries", 0, walker<2>),
+    b(7, "add", 1, set_add),
+    b(7, "has", 1, map_has),
+    b(7, "delete", 1, map_delete),
+    b(7, "clear", 0, map_clear),
+    b(7, "forEach", 1, map_each),
+    b(7, "keys", 0, walker<0>),
+    b(7, "values", 0, walker<0>),
+    b(7, "entries", 0, walker<2>),
+    b(8, "toString", 0, error_text),
+    b(13, "next", 0, walk_on),
+    b(24, "set", 1, typed_set),
+    b(24, "subarray", 2, typed_part<true>),
+    b(24, "slice", 2, typed_part<false>),
+    b(24, "fill", 1, typed_fill),
+    b(24, "join", 1, join_all),
+    b(24, "forEach", 1, each<0>),
+    b(24, "reduce", 1, reduce<false>),
+    b(24, "indexOf", 1, index_of<0>),
+    b(24, "includes", 1, index_of<2>),
+    b(24, "keys", 0, walker<0>),
+    b(24, "values", 0, walker<1>),
+    b(24, "entries", 0, walker<2>),
+    b(24, "toString", 0, array_text),
+    b(JSON, "stringify", 3, stringify),
+    b(JSON, "parse", 2, parse_json),
+]
+
+pub const FIRST_MAKER: usize = 210
+
+pub fn is_size(which: u32) -> bool { which == SIZE }
+fn is_adder(which: u32) -> bool { (which as usize) < BUILTINS.len && (BUILTINS[which as usize].on == 6 && BUILTINS[which as usize].name == "set" || BUILTINS[which as usize].on == 7 && BUILTINS[which as usize].name == "add") }
+
+const QUICK: [(u8, str); 14] = [(3, "charCodeAt"), (2, "push"), (MATH, "floor"), (MATH, "abs"), (MATH, "sqrt"), (MATH, "imul"), (MATH, "min"), (MATH, "max"), (6, "get"), (6, "has"), (7, "has"), (MATH, "ceil"), (MATH, "trunc"), (OF + 3, "fromCharCode")]
+
+fn quick_of(x: Builtin) -> u8 {
+    for (i, (on, name)) in QUICK.iter().enumerate() { if on == x.on && name == x.name { return i as u8 + 1 } }
+    if x.on == 1 && x.name == "apply" { return APPLIES }
+    if x.on == 1 && x.name == "call" { return CALLS }
+    0
+}
+
+pub const APPLIES: u8 = 32
+pub const CALLS: u8 = 33
+
+fn lone(mut en: Engine, e: Epoch) -> Object from e {
+    let id = en.prototype_id(en.prototype(0, e), e)
+    let shape = en.shapes.lone(mut en.heap, id, 31)
+    let o = en.heap.object(shape, 31, e)
+    o.mark(cells.IS_PROTOTYPE)
+    o
+}
+
+pub fn install(mut en: Engine, e: Epoch) {
+    let bare = en.shapes.root(mut en.heap, NO_PROTOTYPE, 31)
+    let object = en.heap.object(bare, 31, e)
+    en.prototypes[0] = en.heap.root(object.value())
+    let id = en.prototype_id(object.value(), e)
+    en.roots_of[0] = en.shapes.root(mut en.heap, id, 4)
+    for i in 1..PROTOTYPES {
+        let parent = if i >= TYPE_ERROR && i <= 12 { ERROR_PROTOTYPE } else if i >= 15 && i <= 23 { 24 } else { 0 }
+        en.prototypes[i] = en.heap.root(Value.undefined())
+        let _ = parent
+    }
+    for i in 1..PROTOTYPES {
+        let above = if i >= TYPE_ERROR && i <= 12 { ERROR_PROTOTYPE } else { 0 }
+        if i >= 15 && i <= 23 { continue }
+        let up = en.heap.rooted(en.prototypes[above], e)
+        let shape = shape_with(mut en, up, 31, e)
+        let p = en.heap.object(shape, 31, e)
+        en.heap.set_root(en.prototypes[i], p.value())
+    }
+    for i in 15..24 {
+        let up = en.heap.rooted(en.prototypes[24], e)
+        let shape = shape_with(mut en, up, 4, e)
+        let p = en.heap.object(shape, 4, e)
+        en.heap.set_root(en.prototypes[i], p.value())
+    }
+    for i in 1..PROTOTYPES {
+        let p = en.heap.rooted(en.prototypes[i], e)
+        let exotic = !(i >= ERROR_PROTOTYPE && i <= 12 || i == DATE_PROTOTYPE)
+        en.roots_of[i] = shape_with(mut en, p, if exotic { 0 } else { 4 }, e)
+    }
+    for (i, m) in MAKERS.iter().enumerate() {
+        let f = en.heap.native(en.shape_for(FUNCTION_PROTOTYPE), (FIRST_MAKER + i) as u32, e)
+        let p = en.heap.rooted(en.prototypes[m.prototype as usize], e)
+        f.set_prototype(p, mut en.heap)
+        name_it(mut en, f.object(), m.name, 1, e)
+        let c = en.known.constructor
+        if p.object() is Some(o) {
+            define(mut en, o, c, f.value(), HIDDEN, e)
+            if m.prototype >= 8 && m.prototype <= 12 {
+                let t = text_of(mut en.heap, m.name.bytes(), e)
+                let (n, message) = (en.known.name, en.known.message)
+                define(mut en, o, n, t.value(), HIDDEN, e)
+                let empty = en.empty_text(e)
+                define(mut en, o, message, empty, HIDDEN, e)
+            }
+        }
+        set_global(mut en, m.name, f.value(), e)
+    }
+    let math = lone(mut en, e)
+    let console = lone(mut en, e)
+    let json = lone(mut en, e)
+    let time = lone(mut en, e)
+    let world = plain(mut en, e)
+    objects.to_dictionary(mut en, world, e)
+    world.mark(cells.WORLD)
+    set_global(mut en, "Math", math.value(), e)
+    set_global(mut en, "console", console.value(), e)
+    set_global(mut en, "JSON", json.value(), e)
+    set_global(mut en, "performance", time.value(), e)
+    set_global(mut en, "globalThis", world.value(), e)
+    for (name, x) in [("PI", f64.PI), ("E", f64.E), ("LN2", 0.6931471805599453), ("LN10", 2.302585092994046), ("SQRT2", 1.4142135623730951), ("SQRT1_2", 0.7071067811865476), ("LOG2E", 1.4426950408889634), ("LOG10E", 0.4342944819032518)] { set_on(mut en, math, name, Value.double(x), e) }
+    for (i, x) in BUILTINS.iter().enumerate() {
+        if x.name.is_empty { break }
+        let f = en.heap.native(en.shape_for(FUNCTION_PROTOTYPE), i as u32, e)
+        name_it(mut en, f.object(), x.name, x.length, e)
+        let _ = en.quick.push(quick_of(x))
+        match x.on {
+            GLOBAL => set_global(mut en, x.name, f.value(), e)
+            MATH => set_on(mut en, math, x.name, f.value(), e)
+            CONSOLE => set_on(mut en, console, x.name, f.value(), e)
+            JSON => set_on(mut en, json, x.name, f.value(), e)
+            TIME => set_on(mut en, time, x.name, f.value(), e)
+            _ => {
+                let p = en.heap.rooted(en.prototypes[(if x.on >= OF { x.on - OF } else { x.on }) as usize % PROTOTYPES], e)
+                let on = if x.on >= OF {
+                    let c = en.known.constructor
+                    raw(mut en, p, c, e)
+                } else {
+                    p
+                }
+                if on.object() is Some(o) { set_on(mut en, o, x.name, f.value(), e) }
+            }
+        }
+    }
+    let number = global_value(mut en, "Number", e)
+    if number.object() is Some(o) {
+        for (name, x) in [("MAX_SAFE_INTEGER", 9007199254740991.0), ("MIN_SAFE_INTEGER", -9007199254740991.0), ("EPSILON", f64.EPSILON), ("MAX_VALUE", f64.MAX), ("MIN_VALUE", 5e-324), ("POSITIVE_INFINITY", f64.INFINITY), ("NEGATIVE_INFINITY", -f64.INFINITY), ("NaN", f64.NAN)] { set_on(mut en, o, name, Value.number(x), e) }
+    }
+    let symbol = global_value(mut en, "Symbol", e)
+    if symbol.object() is Some(o) { set_on(mut en, o, "iterator", objects.again(en.known.iterator.value(), e), e) }
+    for (i, m) in MAKERS.iter().enumerate() {
+        if m.prototype < 15 || m.prototype > 23 { continue }
+        let v = global_value(mut en, m.name, e)
+        let size = SIZES[(m.prototype - 15) as usize % 9] as i32
+        if v.object() is Some(o) { set_on(mut en, o, "BYTES_PER_ELEMENT", Value.int(size), e) }
+        let _ = i
+    }
+    let key = en.known.iterator
+    for (which, name) in [(2usize, "values"), (6, "entries"), (7, "values"), (24, "values"), (13, "")] {
+        let p = en.heap.rooted(en.prototypes[which], e)
+        let Some(o) = p.object() else { continue }
+        let f = if name.is_empty { en.heap.native(en.shape_for(FUNCTION_PROTOTYPE), ITSELF, e).value() } else {
+            let k = en.name(name.bytes(), e)
+            raw(mut en, p, k, e)
+        }
+        define(mut en, o, key, f, HIDDEN, e)
+    }
+    for (which, name) in [(6usize, "size"), (7, "size"), (24, "buffer"), (24, "byteLength"), (24, "byteOffset"), (14, "byteLength")] {
+        let p = en.heap.rooted(en.prototypes[which], e)
+        let Some(o) = p.object() else { continue }
+        let f = en.heap.native(en.shape_for(FUNCTION_PROTOTYPE), if name == "size" { SIZE } else if name == "buffer" { SIZE + 1 } else if name == "byteLength" { SIZE + 2 } else { SIZE + 3 }, e)
+        let k = en.name(name.bytes(), e)
+        define_access(mut en, o, k, f.value(), Value.undefined(), HIDDEN, e)
+    }
+}
+
+const ITSELF: u32 = 240
+const SIZE: u32 = 241
+
+pub fn run_of(i: usize) -> static fn(mut Engine, Args, mut Epoch) fails Thrown {
+    if i >= FIRST_MAKER && i < FIRST_MAKER + MAKERS.len { return MAKERS[i - FIRST_MAKER].run }
+    match i {
+        240 => itself
+        241 => size
+        242 => about_buffer
+        243 => about_size
+        244 => about_offset
+        _ => if i < LISTED { BUILTINS[i].run } else { itself }
+    }
+}
+
+fn name_it(mut en: Engine, o: Object, name: str, length: u8, e: Epoch) {
+    let t = text_of(mut en.heap, name.bytes(), e)
+    let (n, l) = (en.known.name, en.known.length)
+    define(mut en, o, n, t.value(), HIDDEN, e)
+    define(mut en, o, l, Value.int(length as i32), HIDDEN, e)
+}
+
+fn set_on(mut en: Engine, o: Object, name: str, v: Value, e: Epoch) {
+    let k = en.name(name.bytes(), e)
+    define(mut en, o, k, v, HIDDEN, e)
+}
+
+fn set_global(mut en: Engine, name: str, v: Value, e: Epoch) {
+    let k = en.name(name.bytes(), e)
+    let root = en.global(k)
+    en.heap.set_root(root, v)
+}
+
+fn global_value(mut en: Engine, name: str, e: Epoch) -> Value from e {
+    let k = en.name(name.bytes(), e)
+    let root = en.global(k)
+    en.heap.rooted(root, e)
+}
+
+fn real(mut en: Engine, a: Args, i: u8, mut e: Epoch) -> f64
+    fails Thrown
+{
+    if i > 0 && i as u32 > a.count { return f64.NAN }
+    let v = a.r.get(i, e)
+    if v.is_number(INT) { return v.to_number(INT) }
+    let w = a.room(en.heap)
+    number_at(mut en, a.r, i, w, mut e)?
+}
+
+fn whole(mut en: Engine, a: Args, i: u8, other: f64, mut e: Epoch) -> f64
+    fails Thrown
+{
+    if i as u32 > a.count || a.r.get(i, e).is_undefined() { return other }
+    let x = real(mut en, a, i, mut e)?
+    whole_of(x)
+}
+
+fn as_text(mut en: Engine, a: Args, i: u8, mut e: Epoch)
+    fails Thrown
+{
+    if i as u32 > a.count { a.r.set(i, Value.undefined()) }
+    if a.r.get(i, e).is_text() { return }
+    if i == 0 && a.r.get(0, e).is_nothing() { en.type_error("String.prototype method called on null or undefined", e)? }
+    let w = a.room(en.heap)
+    let t = text_at(mut en, a.r, i, w, mut e)?
+    a.r.set(i, t.value())
+}
+
+fn text_in(mut en: Engine, a: Args, i: u8, e: Epoch) -> Text from e {
+    if a.r.get(i, e).text() is Some(t) { return flat(mut en.heap, t, e) }
+    narrow_text(mut en.heap, b"", e)
+}
+
+fn itself(mut _en: Engine, _a: Args, mut _e: Epoch) fails Thrown {}
+
+fn print(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    for i in 0..a.count {
+        if i > 0 { en.print(b" ") }
+        if i < 200 && a.r.get(i as u8 + 1, e).is_object() && !a.r.get(i as u8 + 1, e).is_text() {
+            let w = a.room(en.heap)
+            let t = text_at(mut en, a.r, i as u8 + 1, w, mut e)?
+            en.print_text(t, e)
+        } else {
+            let t = shown(mut en, a.any(i, en.heap, e), e)
+            en.print_text(t, e)
+        }
+    }
+    en.print(b"\n")
+    a.give(Value.undefined())
+}
+
+fn now(mut _en: Engine, a: Args, mut _e: Epoch) fails Thrown { a.give(Value.number(cells.steady_nanos() as f64 / 1e6)) }
+
+fn wall_time() -> f64 { (cells.wall_nanos() as f64 / 1e6).floor() }
+fn wall(mut _en: Engine, a: Args, mut _e: Epoch) fails Thrown { a.give(Value.number(wall_time())) }
+fn make_date(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    if !a.this(e).is_hole() { en.type_error("Date without 'new' is not supported", e)? }
+    if a.count > 1 || a.count == 1 && a.get(0, e).is_text() { en.type_error("a Date from parts or from text is not supported", e)? }
+    let x = if a.count == 0 { wall_time() } else { real(mut en, a, 1, mut e)?.trunc() }
+    let shape = en.shape_for(DATE_PROTOTYPE)
+    let o = objects.new_object(mut en, shape, e)
+    let k = en.known.time
+    define(mut en, o, k, Value.number(if x.abs() <= 8.64e15 { x + 0.0 } else { f64.NAN }), HIDDEN, e)
+    a.give(o.value())
+}
+fn time_of_date(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    let x = raw(mut en, a.this(e), en.known.time, e)
+    if !x.is_number(INT) { en.type_error("this is not a Date", e)? }
+    a.give(x)
+}
+
+fn date_text(mut en: Engine, _a: Args, mut e: Epoch) fails Thrown { en.type_error("the text of a Date is not supported", e)? }
+
+fn math<const OP: u8>(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    let x = real(mut en, a, 1, mut e)?
+    let y = match OP {
+        0 => x.abs()
+        1 => x.floor()
+        2 => x.ceil()
+        3 => if x.abs() < 4503599627370496.0 { let f = x.floor(); if x - f >= 0.5 { f + 1.0 } else if f == 0.0 && x < 0.0 { -0.0 } else { f } } else { x }
+        4 => x.trunc()
+        5 => x.sqrt()
+        6 => x.sin()
+        7 => x.cos()
+        8 => x.tan()
+        9 => x.asin()
+        10 => x.acos()
+        11 => x.atan()
+        12 => x.exp()
+        13 => x.ln()
+        14 => x.log2()
+        15 => x.log10()
+        16 => if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { x }
+        17 => x.cbrt()
+        18 => x as f32 as f64
+        19 => (wrap(x) as u32).leading_zeros() as f64
+        20 => x.exp_m1()
+        21 => x.ln_1p()
+        22 => x.sinh()
+        23 => x.cosh()
+        _ => x.tanh()
+    }
+    a.give(Value.number(y))
+}
+
+fn math_two<const OP: u8>(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    let x = real(mut en, a, 1, mut e)?
+    let y = real(mut en, a, 2, mut e)?
+    a.give(match OP {
+        0 => Value.number(slow.power(x, y))
+        1 => Value.number(x.atan2(y))
+        _ => Value.int(wrap(x) *% wrap(y))
+    })
+}
+
+fn extreme<const MOST: bool>(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    var best = if MOST { -f64.INFINITY } else { f64.INFINITY }
+    for i in 0..a.count {
+        let v = a.any(i, en.heap, e)
+        let x = if v.is_number(INT) { v.to_number(INT) } else {
+            let r = a.r.beyond(i as usize + 1, en.heap)
+            let w = a.room(en.heap)
+            number_at(mut en, r, 0, w, mut e)?
+        }
+        if x != x || best != best { best = f64.NAN } else if if MOST { x > best || x == 0.0 && best == 0.0 && best.to_bits() != 0 } else { x < best || x == 0.0 && best == 0.0 && x.to_bits() != 0 } { best = x }
+    }
+    a.give(Value.number(best))
+}
+
+fn hypot(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    var sum = 0.0
+    if a.count == 2 {
+        let x = real(mut en, a, 1, mut e)?
+        let y = real(mut en, a, 2, mut e)?
+        return a.give(Value.number(x.hypot(y)))
+    }
+    for i in 0..min(a.count, 200) {
+        let x = real(mut en, a, i as u8 + 1, mut e)?
+        sum += x * x
+    }
+    a.give(Value.number(sum.sqrt()))
+}
+
+fn random(mut en: Engine, a: Args, mut _e: Epoch) fails Thrown {
+    var x = en.dice
+    x = x ^ (x <<% 13)
+    x = x ^ (x >> 7)
+    x = x ^ (x <<% 17)
+    en.dice = x
+    a.give(Value.double((x >> 11) as f64 / 9007199254740992.0))
+}
+
+fn number_test<const FINITE: u8>(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    let x = real(mut en, a, 1, mut e)?
+    a.give(Value.truth(if FINITE == 1 { x.is_finite() } else { x != x }))
+}
+
+fn number_kind<const KIND: u8>(mut _en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    let v = a.get(0, e)
+    if !v.is_number(INT) { return a.give(Value.truth(false)) }
+    let x = v.to_number(INT)
+    a.give(Value.truth(match KIND {
+        0 => x != x
+        1 => x.is_finite()
+        2 => x.is_finite() && x.trunc() == x
+        _ => x.is_finite() && x.trunc() == x && x.abs() <= 9007199254740991.0
+    }))
+}
+
+fn parse_int(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    as_text(mut en, a, 1, mut e)?
+    let r = whole(mut en, a, 2, 0.0, mut e)?
+    let u = units(text_in(mut en, a, 1, e))
+    let (from, to) = trimmed(u, true, true)
+    var i = from
+    var negative = false
+    if i < to && (u.at(i) == 45 || u.at(i) == 43) {
+        negative = u.at(i) == 45
+        i += 1
+    }
+    var radix = wrap(r)
+    if radix != 0 && (radix < 2 || radix > 36) { return a.give(Value.double(f64.NAN)) }
+    if (radix == 0 || radix == 16) && i + 1 < to && u.at(i) == 48 && u.at(i + 1) | 32 == 120 {
+        i += 2
+        radix = 16
+    }
+    if radix == 0 { radix = 10 }
+    var x = 0.0
+    var any = false
+    while i < to && u.at(i) < 128 && (u.at(i) as u8).digit(radix as u32) is Some(d) {
+        x = x * radix as f64 + d as f64
+        any = true
+        i += 1
+    }
+    a.give(if any { Value.number(if negative { -x } else { x }) } else { Value.double(f64.NAN) })
+}
+
+fn parse_float(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    as_text(mut en, a, 1, mut e)?
+    let u = units(text_in(mut en, a, 1, e))
+    let (from, to) = trimmed(u, true, true)
+    var held: Digits = Room.new()
+    var i = from
+    var (dot, exp, digits) = (false, false, false)
+    if u.matches(i, Narrow(b"Infinity")) || u.matches(i, Narrow(b"+Infinity")) { return a.give(Value.double(f64.INFINITY)) }
+    if u.matches(i, Narrow(b"-Infinity")) { return a.give(Value.double(-f64.INFINITY)) }
+    while i < to && held.left() > 0 && u.at(i) < 128 {
+        let c = u.at(i) as u8
+        if c.is_digit() { digits = true } else if (c == b'-' || c == b'+') && (i == from || u.at(i - 1) | 32 == 101) {} else if c == b'.' && !dot && !exp { dot = true } else if c | 32 == b'e' && digits && !exp && i + 1 < to && (u.at(i + 1) >= 48 && u.at(i + 1) <= 57 || i + 2 < to && (u.at(i + 1) == 45 || u.at(i + 1) == 43) && u.at(i + 2) >= 48 && u.at(i + 2) <= 57) { exp = true } else { break }
+        held.push(c)
+        i += 1
+    }
+    a.give(if digits { Value.number(number_of(Narrow(held.as_slice()))) } else { Value.double(f64.NAN) })
+}
+
+fn listing<const KIND: u8>(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    if a.get(0, e).is_nothing() { en.type_error("Cannot convert undefined or null to object", e)? }
+    let keys = own_keys(mut en, a.get(0, e), KIND == 3, e)
+    let s = a.state(en.heap)
+    let n = keys.len()
+    if KIND == 0 || KIND == 3 {
+        for i in 0..n {
+            let t = text_plain(mut en, keys.get(i), e) else { continue }
+            keys.set(i, t.value(), mut en.heap)
+        }
+        return a.give(keys.value())
+    }
+    s.set(0, keys.value())
+    let out = en.array(0, n, e)
+    s.set(1, out.value())
+    for i in 0..n {
+        let Some(k) = s.get(0, e).array() else { return }
+        let Some(key) = k.get(i).key() else { continue }
+        let v = read(mut en, a.r, 1, key, a.room(en.heap), mut e)?
+        s.set(2, v)
+        let Some(o) = s.get(1, e).array() else { return }
+        if KIND == 1 { en.push(o, s.get(2, e), e) } else {
+            let t = text_plain(mut en, key.value(), e) else { continue }
+            let p = pair_of(mut en, t.value(), s.get(2, e), e)
+            en.push(o, p, e)
+        }
+    }
+    a.give(s.get(1, e))
+}
+
+fn pair_of(mut en: Engine, x: Value, y: Value, e: Epoch) -> Value from e {
+    let p = en.array(2, 2, e)
+    p.items().set(0, x, mut en.heap)
+    p.items().set(1, y, mut en.heap)
+    p.value()
+}
+
+fn assign(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    let s = a.state(en.heap)
+    for i in 1..min(a.count, 200) as u8 {
+        let keys = own_keys(mut en, a.get(i as u32, e), false, e)
+        s.set(0, keys.value())
+        for j in 0..keys.len() {
+            let Some(k) = s.get(0, e).array() else { return }
+            let Some(key) = k.get(j).key() else { continue }
+            let v = read(mut en, a.r, i + 1, key, a.room(en.heap), mut e)?
+            s.set(1, v)
+            if a.get(0, e).object() is Some(o) { let _ = objects.store(mut en, o, key, s.get(1, e), false, e) }
+        }
+    }
+    a.give(a.get(0, e))
+}
+
+fn freeze(mut en: Engine, a: Args, mut e: Epoch) fails Thrown {
+    if a.get(0, e).object() is Some(o) { objects.close(mut en, o, true, e) }
+    a.give(a.get(0, e))
+}
+fn seal(mut en: Engine, a: Args, mut e: Epoch) fails Thrown {
+    if a.get(0, e).object() is Some(o) { objects.close(mut en, o, false, e) }
+    a.give(a.get(0, e))
+}
+fn is_frozen(mut _en: Engine, a: Args, mut e: Epoch) fails Thrown { a.give(Value.truth(if a.get(0, e).object() is Some(o) { o.has(FROZEN) } else { true })) }
+
+fn create(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    let p = a.get(0, e)
+    if !p.is_object() && !p.is_null() { en.type_error("Object prototype may only be an Object or null", e)? }
+    let shape = shape_with(mut en, p, 4, e)
+    let o = en.heap.object(shape, 4, e)
+    a.give(o.value())
+}
+
+fn get_prototype(mut en: Engine, a: Args, mut e: Epoch) fails Thrown { a.give(objects.prototype_of(en, a.get(0, e), e)) }
+
+fn put_prototype(mut en: Engine, a: Args, mut e: Epoch) fails Thrown {
+    if a.get(0, e).object() is Some(o) { set_prototype(mut en, o, a.get(1, e), e) }
+    a.give(a.get(0, e))
+}
+
+fn define_property(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    let key = convert.key_at(mut en, a.r, 2, a.room(en.heap), mut e)?
+    let Some(o) = a.get(0, e).object() else { en.type_error("Object.defineProperty called on non-object", e)? }
+    let d = a.get(2, e)
+    let (g, s, v) = (en.name(b"get", e), en.name(b"set", e), en.known.value)
+    let (shown, writes) = (en.name(b"enumerable", e), en.name(b"writable", e))
+    let w = a.room(en.heap)
+    let q = a.state(en.heap)
+    q.set(0, if key.is_index() { Value.int(0) } else { key.value() })
+    if !d.is_object() { en.type_error("Property description must be an object", e)? }
+    let hidden = if is_truthy(read(mut en, a.r, 3, shown, w, mut e)?) { 0 } else { HIDDEN }
+    let locked = if is_truthy(read(mut en, a.r, 3, writes, w, mut e)?) { 0 } else { 4 }
+    let x = read(mut en, a.r, 3, g, w, mut e)?
+    q.set(1, x)
+    let y = read(mut en, a.r, 3, s, w, mut e)?
+    q.set(2, y)
+    let z = read(mut en, a.r, 3, v, w, mut e)?
+    let Some(to) = a.get(0, e).object() else { return }
+    let (getter, setter) = (q.get(1, e), q.get(2, e))
+    if !getter.is_undefined() || !setter.is_undefined() {
+        if key.is_index() && to.kind() != cells.OBJECT { en.type_error("accessors for elements of arrays are not supported", e)? }
+        define_access(mut en, to, key, getter, setter, hidden, e)
+    } else {
+        if to.kind() == ARRAY && key == en.known.length && !z.is_undefined() {
+            let n = number_plain(mut en, z, e) else { -1.0 }
+            if !(n >= 0.0 && n <= 4294967295.0 && n.trunc() == n) { en.fault(RANGE_ERROR, "Invalid array length", e)? }
+            if n > 134217728.0 { en.fault(RANGE_ERROR, "an array of this length is not supported", e)? }
+            objects.set_length(mut en, to.value().array() else { return }, n as usize, e)
+            return a.give(a.get(0, e))
+        }
+        define(mut en, to, key, z, hidden | locked, e)
+    }
+    a.give(a.get(0, e))
+}
+
+fn entry_of(mut en: Engine, s: Registers, w: Registers, mut e: Epoch)
+    fails Thrown
+{
+    if !s.get(3, e).is_object() {
+        slow.stop(s, 1, w, mut en, mut e)?
+        en.type_error("Iterator value is not an entry object", e)?
+    }
+    for i in 0..2u8 {
+        let x = read(mut en, s, 3, Key.index(i as u32), w, mut e) catch { _ => slow.stop_and_fail(s, 1, w, mut en, mut e)? }
+        s.set(5 + i, x)
+    }
+}
+
+fn from_entries(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    let s = a.state(en.heap)
+    let out = plain(mut en, e)
+    s.set(0, out.value())
+    let w = a.room(en.heap)
+    slow.iterate(a.r, s, 1, 1, w, mut en, mut e)?
+    while slow.step_on(s, 1, 3, w, mut en, mut e)? {
+        entry_of(mut en, s, w, mut e)?
+        if plain_key(mut en, s.get(5, e), e) is Some(key) && s.get(0, e).object() is Some(o) { define(mut en, o, key, s.get(6, e), 0, e) }
+    }
+    a.give(s.get(0, e))
+}
+
+fn has_own<const FROM: u8>(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    let key = convert.key_at(mut en, a.r, FROM + 1, a.room(en.heap), mut e)?
+    let v = a.r.get(FROM, e)
+    let found = if v.object() is Some(o) { !(own(mut en, o, key, e) is Missing) } else { false }
+    a.give(Value.truth(found))
+}
+
+fn is_value(mut en: Engine, a: Args, mut e: Epoch) fails Thrown {
+    let (x, y) = (a.get(0, e), a.get(1, e))
+    a.give(Value.truth(if x.is_number(INT) && y.is_number(INT) { let (p, q) = (x.to_number(INT), y.to_number(INT)); p != p && q != q || p.to_bits() == q.to_bits() } else { is_same(mut en, x, y, e) }))
+}
+
+fn is_prototype(mut en: Engine, a: Args, mut e: Epoch) fails Thrown {
+    var at = objects.prototype_of(en, a.get(0, e), e)
+    while at.object() is Some(o) {
+        if at.same(a.this(e)) { return a.give(Value.truth(true)) }
+        at = en.prototype_of_shape(o.shape(), e)
+    }
+    a.give(Value.truth(false))
+}
+
+fn object_text(mut en: Engine, a: Args, mut e: Epoch) fails Thrown {
+    let v = a.this(e)
+    let name = if v.object() is Some(o) { objects.class_name(o) } else if v.is_null() { "Null" } else if v.is_undefined() { "Undefined" } else if v.is_text() { "String" } else if v.is_truth() { "Boolean" } else { "Number" }
+    let t = texts.between(mut en.heap, b"[object ", name, b"]", e)
+    a.give(t.value())
+}
+
+fn call(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    let w = a.room(en.heap)
+    w.set(253, a.this(e))
+    let n = min(a.count, 200)
+    for i in 0..max(n, 1) as u8 { w.set(i, a.get(i as u32, e)) }
+    let v = en.call_value(w, 253, if n == 0 { 0 } else { n - 1 }, mut e)?
+    a.give(v)
+}
+
+fn apply(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    let w = a.room(en.heap)
+    w.set(253, a.this(e))
+    w.set(0, a.get(0, e))
+    let n = if a.get(1, e).array() is Some(l) { l.len() } else if a.get(1, e).typed() is Some(t) { t.len() } else { 0 }
+    if n > 100000 || !w.has_room(n + 1000, en.heap) || !en.heap.deepen_for(w, n + 1000) { en.fault(RANGE_ERROR, "Maximum call stack size exceeded", e)? }
+    if n > 200 {
+        s_apply(mut en, a, w, n, mut e)?
+        return
+    }
+    for i in 0..n {
+        let x = item(a.get(1, e), i)
+        w.set(i as u8 + 1, if x.is_hole() { Value.undefined() } else { x })
+    }
+    let v = en.call_value(w, 253, n as u32, mut e)?
+    a.give(v)
+}
+
+fn s_apply(mut en: Engine, a: Args, w: Registers, n: usize, mut e: Epoch)
+    fails Thrown
+{
+    for i in 0..n {
+        let x = item(a.get(1, e), i)
+        w.beyond(i + 1, en.heap).set(0, if x.is_hole() { Value.undefined() } else { x })
+    }
+    let Some(f) = a.this(e).native() else { en.fault(RANGE_ERROR, "too many arguments", e)? }
+    let run = run_of(f.which() as usize)
+    run(mut en, Args { r: w, count: n as u32 }, mut e)?
+    a.give(w.get(0, e))
+}
+
+fn bind(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    if !en.is_callable(a.this(e)) { en.type_error("Bind must be called on a function", e)? }
+    let n = if a.count > 1 { a.count as usize - 1 } else { 0 }
+    let given = en.array(n, n, e)
+    for i in 0..n { given.items().set(i, a.any(i as u32 + 1, en.heap, e), mut en.heap) }
+    let v = en.heap.bound(en.shape_for(FUNCTION_PROTOTYPE), a.this(e), a.get(0, e), given.value(), e)
+    a.give(v)
+}
+
+fn function_text(mut en: Engine, a: Args, mut e: Epoch) fails Thrown {
+    let k = en.known.name
+    let name = raw(mut en, a.this(e), k, e)
+    let t = shown(mut en, name, e)
+    let head = text_of(mut en.heap, b"function ", e)
+    let tail = text_of(mut en.heap, b"() { [native code] }", e)
+    let x = join(mut en.heap, head, t, e)
+    let y = join(mut en.heap, x, tail, e)
+    a.give(y.value())
+}
+
+fn item(move v: Value, i: usize) -> Value from v {
+    if v.array() is Some(a) { return a.get(i) }
+    if v.typed() is Some(t) { return t.load(Value.int(i as i32), INT) else { Value.hole() } }
+    Value.hole()
+}
+
+fn length(v: Value) -> usize { if v.array() is Some(a) { a.len() } else if v.typed() is Some(t) { t.len() } else { 0 } }
+
+fn this_list(mut en: Engine, a: Args, e: Epoch) -> usize
+    fails Thrown
+{
+    let v = a.this(e)
+    if v.array() is None && v.typed() is None { en.type_error("this method needs an array", e)? }
+    length(v)
+}
+
+fn this_array(mut en: Engine, a: Args, e: Epoch) -> Array from e
+    fails Thrown
+{
+    if a.this(e).open_array(cells.OTHER) is Some(x) { return x }
+    if a.this(e).array() is Some(x) && !x.object().has(CLOSED) { return x }
+    en.type_error("this method needs an array that can be changed", e)?
+}
+
+fn is_array(mut _en: Engine, a: Args, mut e: Epoch) fails Thrown { a.give(Value.truth(a.get(0, e).array() is Some(_))) }
+
+fn from(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    let s = a.state(en.heap)
+    let w = a.room(en.heap)
+    let out = en.array(0, 8, e)
+    s.set(0, out.value())
+    let mapped = en.is_callable(a.get(1, e))
+    let v = a.get(0, e)
+    if v.is_nothing() { en.type_error("undefined is not iterable", e)? }
+    let k = en.known.iterator
+    let method = read(mut en, a.r, 1, k, w, mut e)?
+    s.set(4, method)
+    let v = a.get(0, e)
+    let iterable = v.is_text() || v.walk() is Some(_) || v.mapping() is Some(_) || v.array() is Some(_) || v.typed() is Some(_) || en.is_callable(s.get(4, e))
+    var n = 0usize
+    var i = 0usize
+    if iterable { slow.iterate(a.r, s, 1, 1, w, mut en, mut e)? } else {
+        let l = en.known.length
+        let x = read(mut en, a.r, 1, l, w, mut e)?
+        n = max(number_plain(mut en, x, e) else { 0.0 }, 0.0) as usize
+    }
+    let c = en.ready(w, a.get(1, e), 2)
+    loop {
+        if iterable {
+            if !slow.step_on(s, 1, 3, w, mut en, mut e)? { break }
+        } else {
+            if i >= n { break }
+            let x = read(mut en, a.r, 1, Key.index(i as u32 & 0x7fff_ffff), w, mut e)?
+            s.set(3, x)
+        }
+        if mapped {
+            w.set(0, Value.undefined())
+            w.set(1, s.get(3, e))
+            w.set(2, Value.int(i as i32))
+            let y = en.call_ready(c, w, a.r, 2, 2, mut e)?
+            s.set(3, y)
+        }
+        if s.get(0, e).array() is Some(o) { en.push(o, s.get(3, e), e) }
+        i += 1
+    }
+    a.give(s.get(0, e))
+}
+
+fn array_of(mut en: Engine, a: Args, mut e: Epoch) fails Thrown {
+    let out = en.array(a.count as usize, a.count as usize, e)
+    for i in 0..a.count { out.items().set(i as usize, a.any(i, en.heap, e), mut en.heap) }
+    a.give(out.value())
+}
+
+fn push(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    let x = this_array(mut en, a, e)?
+    if a.count == 1 {
+        en.push(x, a.r.get(1, e), e)
+        return a.give(x.length())
+    }
+    for i in 0..a.count { en.push(x, a.any(i, en.heap, e), e) }
+    a.give(x.length())
+}
+
+fn pop(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    let x = this_array(mut en, a, e)?
+    let n = x.len()
+    if n == 0 { return a.give(Value.undefined()) }
+    let v = x.get(n - 1)
+    x.set(n - 1, Value.hole(), mut en.heap)
+    x.set_len(n - 1)
+    a.give(if v.is_hole() { Value.undefined() } else { v })
+}
+
+fn shift(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    let x = this_array(mut en, a, e)?
+    let n = x.len()
+    if n == 0 { return a.give(Value.undefined()) }
+    let v = x.get(0)
+    let items = x.items()
+    items.copy(0, items, 1, n - 1, mut en.heap)
+    items.set(n - 1, Value.hole(), mut en.heap)
+    x.set_len(n - 1)
+    a.give(if v.is_hole() { Value.undefined() } else { v })
+}
+
+fn unshift(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    let x = this_array(mut en, a, e)?
+    let n = x.len()
+    let c = a.count as usize
+    en.reserve(x, n + c, e)
+    let items = x.items()
+    items.copy(c, items, 0, n, mut en.heap)
+    for i in 0..c { items.set(i, a.any(i as u32, en.heap, e), mut en.heap) }
+    x.set_len(n + c)
+    a.give(x.length())
+}
+
+fn slice(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    let n = this_list(mut en, a, e)?
+    let p = whole(mut en, a, 1, 0.0, mut e)?
+    let q = whole(mut en, a, 2, n as f64, mut e)?
+    let (from, to) = (place_of(p, n), place_of(q, n))
+    let count = if to > from { to - from } else { 0 }
+    let out = en.array(count, count, e)
+    if a.this(e).array() is Some(x) && x.len() >= to && count > 0 { out.items().copy(0, x.items(), from, count, mut en.heap) }
+    a.give(out.value())
+}
+
+fn splice(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    let n = this_list(mut en, a, e)?
+    let p = whole(mut en, a, 1, 0.0, mut e)?
+    let from = place_of(p, n)
+    let q = whole(mut en, a, 2, (n - from) as f64, mut e)?
+    let gone = if a.count == 0 { 0 } else { max(min(q, (n - from) as f64), 0.0) as usize }
+    let fresh = if a.count > 2 { a.count as usize - 2 } else { 0 }
+    let x = this_array(mut en, a, e)?
+    let out = en.array(gone, gone, e)
+    if gone > 0 { out.items().copy(0, x.items(), from, gone, mut en.heap) }
+    let after = n - gone + fresh
+    en.reserve(x, after, e)
+    let items = x.items()
+    items.copy(from + fresh, items, from + gone, n - from - gone, mut en.heap)
+    for i in 0..fresh { items.set(from + i, a.any(i as u32 + 2, en.heap, e), mut en.heap) }
+    if after < n { items.fill(after, n, Value.hole(), mut en.heap) }
+    x.set_len(after)
+    a.give(out.value())
+}
+
+fn concat(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    let n = this_list(mut en, a, e)?
+    let out = en.array(n, n, e)
+    if a.this(e).array() is Some(x) && n > 0 { out.items().copy(0, x.items(), 0, n, mut en.heap) }
+    for i in 0..a.count {
+        let v = a.any(i, en.heap, e)
+        if v.array() is Some(y) {
+            let m = out.len()
+            en.reserve(out, m + y.len(), e)
+            out.items().copy(m, y.items(), 0, y.len(), mut en.heap)
+            out.set_len(m + y.len())
+        } else {
+            en.push(out, v, e)
+        }
+    }
+    a.give(out.value())
+}
+
+fn join_all(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    if a.count == 0 || a.get(0, e).is_undefined() {
+        let comma = narrow_text(mut en.heap, b",", e)
+        a.r.set(1, comma.value())
+        joined(mut en, Args { r: a.r, count: max(a.count, 1) }, mut e)?
+        return
+    }
+    as_text(mut en, a, 1, mut e)?
+    joined(mut en, a, mut e)?
+}
+
+fn joined(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    let n = this_list(mut en, a, e)?
+    let s = a.state(en.heap)
+    let list = en.array(n, n, e)
+    s.set(0, list.value())
+    en.nested += 1
+    if en.nested > 1000 {
+        en.nested = 0
+        en.fault(RANGE_ERROR, "Maximum call stack size exceeded", e)?
+    }
+    for i in 0..n {
+        let v = item(a.this(e), i)
+        let t = if v.is_nothing() || v.is_hole() { en.empty_text(e) } else if text_plain(mut en, v, e) is Some(t) { t.value() } else {
+            s.set(1, v)
+            text_at(mut en, s, 1, a.room(en.heap), mut e)?.value()
+        }
+        if s.get(0, e).array() is Some(l) { l.items().set(i, t, mut en.heap) }
+    }
+    en.nested -|= 1
+    let Some(l) = s.get(0, e).array() else { return }
+    let between = text_in(mut en, a, 1, e)
+    var total = if n > 1 { between.len() * (n - 1) } else { 0 }
+    var wide = texts.is_wide(between)
+    for i in 0..n {
+        if l.get(i).text() is Some(t) {
+            total += t.len()
+            wide = wide || texts.is_wide(t)
+        }
+    }
+    if total > 0x1fff_ffff { en.fault(RANGE_ERROR, "Invalid string length", e)? }
+    let out = if wide { en.heap.wide(total, e) } else { en.heap.narrow(total, e) }
+    var at = 0usize
+    for i in 0..n {
+        if i > 0 {
+            texts.fill(between, at, out)
+            at += between.len()
+        }
+        if l.get(i).text() is Some(t) {
+            texts.fill(t, at, out)
+            at += t.len()
+        }
+    }
+    a.give(out.value())
+}
+
+fn array_text(mut en: Engine, a: Args, mut e: Epoch) fails Thrown { join_all(mut en, Args { r: a.r, count: 0 }, mut e)? }
+
+fn reverse(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    let x = this_array(mut en, a, e)?
+    let n = x.len()
+    for i in 0..n / 2 {
+        let (p, q) = (x.get(i), x.get(n - 1 - i))
+        x.set(i, q, mut en.heap)
+        x.set(n - 1 - i, p, mut en.heap)
+    }
+    a.give(x.value())
+}
+
+fn index_of<const KIND: u8>(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    let n = this_list(mut en, a, e)?
+    let p = whole(mut en, a, 2, 0.0, mut e)?
+    let from = place_of(p, n)
+    let v = a.get(0, e)
+    for j in from..n {
+        let i = if KIND == 1 { n - 1 - (j - from) } else { j }
+        let x = item(a.this(e), i)
+        if is_same(mut en, x, v, e) || KIND == 2 && (x.is_number(INT) && x.to_number(INT) != x.to_number(INT) && v.is_number(INT) && v.to_number(INT) != v.to_number(INT) || x.is_hole() && v.is_undefined()) { return a.give(if KIND == 2 { Value.truth(true) } else { Value.int(i as i32) }) }
+    }
+    a.give(if KIND == 2 { Value.truth(false) } else { Value.int(-1) })
+}
+
+fn fill(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    let n = this_list(mut en, a, e)?
+    let p = whole(mut en, a, 2, 0.0, mut e)?
+    let q = whole(mut en, a, 3, n as f64, mut e)?
+    let (from, to) = (place_of(p, n), place_of(q, n))
+    let x = this_array(mut en, a, e)?
+    if from < to && to <= x.len() { x.items().fill(from, to, a.get(0, e), mut en.heap) }
+    a.give(x.value())
+}
+
+fn before(mut en: Engine, c: Ready, a: Args, s: Registers, x: u8, y: u8, mut e: Epoch) -> bool
+    fails Thrown
+{
+    if s.get(x, e).is_undefined() || s.get(x, e).is_hole() { return s.get(y, e).is_undefined() || s.get(y, e).is_hole() }
+    if s.get(y, e).is_undefined() || s.get(y, e).is_hole() { return true }
+    let w = a.room(en.heap)
+    w.set(0, Value.undefined())
+    w.set(1, s.get(x, e))
+    w.set(2, s.get(y, e))
+    let v = en.call_ready(c, w, a.r, 1, 2, mut e)?
+    if v.is_number(INT) { return !(v.to_number(INT) > 0.0) }
+    w.set(1, v)
+    let order = number_at(mut en, w, 1, w.window(2), mut e)?
+    !(order > 0.0)
+}
+
+fn sort<const COPY: bool>(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    let x = if COPY { a.this(e).array() else { return } } else { this_array(mut en, a, e)? }
+    let n = x.len()
+    let s = a.state(en.heap)
+    let (p, q) = (en.array(n, n, e), en.array(n, n, e))
+    p.items().copy(0, x.items(), 0, n, mut en.heap)
+    s.set(0, p.value())
+    s.set(1, q.value())
+    if a.count == 0 || a.r.get(1, e).is_undefined() {
+        sort_texts(mut en, a, s, n, mut e)?
+        return sorted<COPY>(mut en, a, s.get(1, e), n, e)
+    }
+    if by_difference(en, a.r.get(1, e)) is Some(down) && sort_numbers(p, down, mut en.heap) { return sorted<COPY>(mut en, a, p.value(), n, e) }
+    let c = en.ready(a.room(en.heap), a.r.get(1, e), 2)
+    var from = 0usize
+    while from < n {
+        let to = min(from + 8, n)
+        for i in from + 1..to {
+            let Some(l) = s.get(0, e).array() else { return }
+            s.set(2, l.get(i))
+            var j = i
+            while j > from {
+                let Some(l) = s.get(0, e).array() else { return }
+                s.set(3, l.get(j - 1))
+                if before(mut en, c, a, s, 3, 2, mut e)? { break }
+                let Some(l) = s.get(0, e).array() else { return }
+                l.set(j, s.get(3, e), mut en.heap)
+                j -= 1
+            }
+            let Some(l) = s.get(0, e).array() else { return }
+            l.set(j, s.get(2, e), mut en.heap)
+        }
+        from = to
+    }
+    var width = 8usize
+    var (source, target) = (0u8, 1u8)
+    while width < n {
+        var from = 0usize
+        while from < n {
+            let middle = min(from + width, n)
+            let end = min(from + width * 2, n)
+            var (i, j, k) = (from, middle, from)
+            while k < end {
+                let Some(l) = s.get(source, e).array() else { return }
+                var left = j >= end
+                if i < middle && j < end {
+                    s.set(2, l.get(i))
+                    s.set(3, l.get(j))
+                    left = before(mut en, c, a, s, 2, 3, mut e)?
+                }
+                let Some(l) = s.get(source, e).array() else { return }
+                let Some(o) = s.get(target, e).array() else { return }
+                if left {
+                    o.set(k, l.get(i), mut en.heap)
+                    i += 1
+                } else {
+                    o.set(k, l.get(j), mut en.heap)
+                    j += 1
+                }
+                k += 1
+            }
+            from = end
+        }
+        width *= 2
+        let t = source
+        source = target
+        target = t
+    }
+    sorted<COPY>(mut en, a, s.get(source, e), n, e)
+}
+
+fn sorted<const COPY: bool>(mut en: Engine, a: Args, v: Value, n: usize, e: Epoch) {
+    let Some(l) = v.array() else { return }
+    if COPY { return a.give(v) }
+    let Some(x) = a.this(e).array() else { return }
+    if x.len() >= n { x.items().copy(0, l.items(), 0, n, mut en.heap) }
+}
+
+fn by_difference(en: Engine, v: Value) -> bool? {
+    let f = v.function()?
+    let code = en.codes.get(f.code() as usize)
+    let at = en.start.enter_function(f)
+    let pc = en.index_of(at)
+    if code.params != 2 || code.is_class || en.ops.get(pc) as usize != SUBTRACT || en.ops.get(pc + 1) as usize != RETURN { return None }
+    let (s, r) = (at.step(), at.next().step())
+    if r.a != s.a { return None }
+    if s.b == 1 && s.c == 2 { Some(false) } else if s.b == 2 && s.c == 1 { Some(true) } else { None }
+}
+
+fn sort_numbers(l: Array, down: bool, mut h: Heap) -> bool {
+    let n = l.len()
+    var whole = true
+    for i in 0..n {
+        let v = l.get(i)
+        if v.is_int(INT) { continue }
+        if !v.is_number(INT) { return false }
+        let x = v.to_number(INT)
+        if x != x || x == 0.0 && x.to_bits() != 0 { return false }
+        whole = false
+    }
+    provide Alloc = Pages {}
+    if whole {
+        var all: Vec<i32> = []
+        for i in 0..n { all.push(l.get(i).to_int()) }
+        all.sort_unstable()
+        for i in 0..n { l.set(if down { n - 1 - i } else { i }, Value.int(all[i]), mut h) }
+    } else {
+        var all: Vec<i64> = []
+        for i in 0..n {
+            let x = l.get(i).to_number(INT).to_bits() as i64
+            all.push(if x < 0 { x ^ 0x7fff_ffff_ffff_ffff } else { x })
+        }
+        all.sort_unstable()
+        for i in 0..n {
+            let x = all[i]
+            l.set(if down { n - 1 - i } else { i }, Value.number(f64.from_bits((if x < 0 { x ^ 0x7fff_ffff_ffff_ffff } else { x }) as u64)), mut h)
+        }
+    }
+    true
+}
+
+struct Place {
+    first: u64
+    at: u32
+}
+
+fn first_units(u: Units) -> u64 {
+    var x = 0u64
+    let n = u.len()
+    for i in 0..4 { x = x << 16 | if i < n { u.at(i) as u64 } else { 0 } }
+    x
+}
+
+fn sort_texts(mut en: Engine, a: Args, s: Registers, n: usize, mut e: Epoch)
+    fails Thrown
+{
+    let w = a.room(en.heap)
+    provide Alloc = Pages {}
+    var all: Vec<Place> = []
+    var late = 0usize
+    for i in 0..n {
+        let Some(l) = s.get(0, e).array() else { return }
+        let v = l.get(i)
+        if v.is_hole() || v.is_undefined() {
+            late += 1
+            continue
+        }
+        s.set(2, v)
+        let t = text_at(mut en, s, 2, w, mut e)?
+        let f = texts.flat(mut en.heap, t, e)
+        let Some(o) = s.get(1, e).array() else { return }
+        o.set(i, f.value(), mut en.heap)
+        all.push(Place { first: first_units(units(f)), at: i as u32 })
+    }
+    let Some(o) = s.get(1, e).array() else { return }
+    let Some(l) = s.get(0, e).array() else { return }
+    all.sort_by(|x, y| {
+        if x.first != y.first { return x.first.cmp(y.first) }
+        if o.get(x.at as usize).text() is Some(t) && o.get(y.at as usize).text() is Some(u) { texts.compare_flat(units(t), units(u)) } else { Equal }
+    })
+    for i in 0..n { o.set(i, Value.undefined(), mut en.heap) }
+    for (i, x) in all.iter().enumerate() { o.set(i, l.get(x.at as usize), mut en.heap) }
+}
+
+fn need_function(mut en: Engine, a: Args, e: Epoch)
+    fails Thrown
+{
+    if !en.is_callable(a.get(0, e)) { en.type_error("the callback is not a function", e)? }
+}
+
+fn each<const KIND: u8>(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    let n = this_list(mut en, a, e)?
+    need_function(mut en, a, e)?
+    let s = a.state(en.heap)
+    let w = a.room(en.heap)
+    if KIND == 1 || KIND == 2 || KIND == 7 {
+        let out = en.array(if KIND == 1 { n } else { 0 }, if KIND == 1 { n } else { 4 }, e)
+        s.set(0, out.value())
+    }
+    let c = en.ready(w, a.r.get(1, e), 3)
+    for j in 0..n {
+        let i = if KIND >= 8 { n - 1 - j } else { j }
+        let x = item(a.this(e), i)
+        if x.is_hole() && KIND < 5 { continue }
+        s.set(1, if x.is_hole() { Value.undefined() } else { x })
+        w.set(0, a.get(1, e))
+        w.set(1, s.get(1, e))
+        w.set(2, Value.int(i as i32))
+        w.set(3, a.this(e))
+        let v = en.call_ready(c, w, a.r, 1, 3, mut e)?
+        match KIND {
+            0 => {}
+            1 => if s.get(0, e).array() is Some(o) { o.items().set(i, v, mut en.heap) }
+            2 => if is_truthy(v) && s.get(0, e).array() is Some(o) { en.push(o, s.get(1, e), e) }
+            3 => if is_truthy(v) { return a.give(Value.truth(true)) }
+            4 => if !is_truthy(v) { return a.give(Value.truth(false)) }
+            5 | 8 => if is_truthy(v) { return a.give(s.get(1, e)) }
+            6 | 9 => if is_truthy(v) { return a.give(Value.int(i as i32)) }
+            _ => if s.get(0, e).array() is Some(o) {
+                if v.array() is Some(y) { for k in 0..y.len() { en.push(o, y.get(k), e) } } else { en.push(o, v, e) }
+            }
+        }
+    }
+    a.give(match KIND {
+        1 | 2 | 7 => s.get(0, e)
+        3 => Value.truth(false)
+        4 => Value.truth(true)
+        6 | 9 => Value.int(-1)
+        _ => Value.undefined()
+    })
+}
+
+fn reduce<const BACK: bool>(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    let n = this_list(mut en, a, e)?
+    need_function(mut en, a, e)?
+    let s = a.state(en.heap)
+    let w = a.room(en.heap)
+    var j = 0usize
+    if a.count >= 2 { s.set(0, a.get(1, e)) } else {
+        while j < n && item(a.this(e), if BACK { n - 1 - j } else { j }).is_hole() { j += 1 }
+        if j >= n { en.type_error("Reduce of empty array with no initial value", e)? }
+        s.set(0, item(a.this(e), if BACK { n - 1 - j } else { j }))
+        j += 1
+    }
+    let c = en.ready(w, a.r.get(1, e), 4)
+    while j < n {
+        let i = if BACK { n - 1 - j } else { j }
+        j += 1
+        let x = item(a.this(e), i)
+        if x.is_hole() { continue }
+        w.set(0, Value.undefined())
+        w.set(1, s.get(0, e))
+        w.set(2, x)
+        w.set(3, Value.int(i as i32))
+        w.set(4, a.this(e))
+        let v = en.call_ready(c, w, a.r, 1, 4, mut e)?
+        s.set(0, v)
+    }
+    a.give(s.get(0, e))
+}
+
+fn flatten(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    let depth = whole(mut en, a, 1, 1.0, mut e)?
+    let out = en.array(0, 8, e)
+    if a.this(e).array() is Some(x) { flatten_into(mut en, x, out, min(depth, 5000.0) as i32, e) }
+    a.give(out.value())
+}
+
+fn flatten_into(mut en: Engine, x: Array, out: Array, depth: i32, e: Epoch) {
+    for i in 0..x.len() {
+        let v = x.get(i)
+        if v.is_hole() { continue }
+        if v.array() is Some(y) && depth > 0 { flatten_into(mut en, y, out, depth - 1, e) } else { en.push(out, v, e) }
+    }
+}
+
+fn at(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    let n = this_list(mut en, a, e)?
+    let p = whole(mut en, a, 1, 0.0, mut e)?
+    let i = if p < 0.0 { p + n as f64 } else { p }
+    if i < 0.0 || i >= n as f64 { return a.give(Value.undefined()) }
+    let v = item(a.this(e), i as usize)
+    a.give(if v.is_hole() { Value.undefined() } else { v })
+}
+
+fn walker<const WAY: u32>(mut en: Engine, a: Args, mut e: Epoch) fails Thrown {
+    let w = en.heap.walk(en.shape_for(WALK_PROTOTYPE), a.this(e), WAY, e)
+    a.give(w.value())
+}
+
+pub fn walk_next(mut en: Engine, move w: Walk, e: Epoch) -> Value? from (w, e) {
+    let v = w.source()
+    if v.mapping() is Some(m) {
+        let i = advance(mut en.heap, w, m)?
+        let k = again(map_key(m, i), e)
+        if w.way() == 0 { return Some(k) }
+        let x = if v.kind() == cells.SET { k } else { again(value_at(m, i), e) }
+        if w.way() == 1 { return Some(x) }
+        return Some(pair_of(mut en, k, x, e))
+    }
+    if v.is_undefined() { return None }
+    let i = w.at()
+    if i >= length(v) {
+        w.end(mut en.heap)
+        return None
+    }
+    w.set_at(i + 1)
+    if w.way() == 0 { return Some(Value.int(i as i32)) }
+    let x = item(v, i)
+    let y = again(if x.is_hole() { Value.undefined() } else { x }, e)
+    if w.way() == 1 { return Some(y) }
+    Some(pair_of(mut en, Value.int(i as i32), y, e))
+}
+
+fn again(move v: Value, e: Epoch) -> Value from (v, e) { objects.again(v, e) }
+
+fn walk_on(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    let Some(w) = a.this(e).walk() else { en.type_error("next was called on something else", e)? }
+    let v = walk_next(mut en, w, e)
+    let o = plain(mut en, e)
+    let (k, d) = (en.known.value, en.known.done)
+    define(mut en, o, k, v else { Value.undefined() }, 0, e)
+    define(mut en, o, d, Value.truth(v is None), 0, e)
+    a.give(o.value())
+}
+
+fn char_code(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    as_text(mut en, a, 0, mut e)?
+    let p = whole(mut en, a, 1, 0.0, mut e)?
+    let u = units(text_in(mut en, a, 0, e))
+    a.give(if p >= 0.0 && p < u.len() as f64 { Value.int(u.at(p as usize) as i32) } else { Value.double(f64.NAN) })
+}
+
+fn code_at(u: Units, i: usize) -> (u32, usize) {
+    let c = u.at(i) as u32
+    if c & 0xfc00 == 0xd800 && i + 1 < u.len() && u.at(i + 1) & 0xfc00 == 0xdc00 { return (0x10000 + ((c & 0x3ff) << 10) + (u.at(i + 1) & 0x3ff) as u32, 2) }
+    (c, 1)
+}
+
+fn code_point(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    as_text(mut en, a, 0, mut e)?
+    let p = whole(mut en, a, 1, 0.0, mut e)?
+    let u = units(text_in(mut en, a, 0, e))
+    a.give(if p >= 0.0 && p < u.len() as f64 { Value.int(code_at(u, p as usize).0 as i32) } else { Value.undefined() })
+}
+
+fn char(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    as_text(mut en, a, 0, mut e)?
+    let p = whole(mut en, a, 1, 0.0, mut e)?
+    let t = text_in(mut en, a, 0, e)
+    a.give(if p >= 0.0 && p < t.len() as f64 { objects.char_at(mut en, t, p as usize, e) } else { en.empty_text(e) })
+}
+
+fn text_place(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    as_text(mut en, a, 0, mut e)?
+    let p = whole(mut en, a, 1, 0.0, mut e)?
+    let t = text_in(mut en, a, 0, e)
+    let i = if p < 0.0 { p + t.len() as f64 } else { p }
+    a.give(if i >= 0.0 && i < t.len() as f64 { objects.char_at(mut en, t, i as usize, e) } else { Value.undefined() })
+}
+
+fn find_text<const KIND: u8>(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    as_text(mut en, a, 0, mut e)?
+    let p = whole(mut en, a, 2, if KIND == 1 || KIND == 4 { f64.INFINITY } else { 0.0 }, mut e)?
+    as_text(mut en, a, 1, mut e)?
+    let (u, v) = (units(text_in(mut en, a, 0, e)), units(text_in(mut en, a, 1, e)))
+    let n = u.len()
+    let from = min(max(p, 0.0), n as f64) as usize
+    a.give(match KIND {
+        0 => if u.find(v, from) is Some(i) { Value.int(i as i32) } else { Value.int(-1) }
+        1 => {
+            var i = if v.len() > n { 0 } else { min(from, n - v.len()) + 1 }
+            var found = -1i32
+            while i > 0 {
+                i -= 1
+                if u.matches(i, v) { found = i as i32; break }
+            }
+            Value.int(found)
+        }
+        2 => Value.truth(u.find(v, from) is Some(_))
+        3 => Value.truth(u.matches(from, v))
+        _ => Value.truth(from >= v.len() && u.matches(from - v.len(), v))
+    })
+}
+
+fn cut<const KIND: u8>(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    as_text(mut en, a, 0, mut e)?
+    let n = text_in(mut en, a, 0, e).len()
+    let p = whole(mut en, a, 1, 0.0, mut e)?
+    let q = whole(mut en, a, 2, if KIND == 2 { f64.INFINITY } else { n as f64 }, mut e)?
+    let t = text_in(mut en, a, 0, e)
+    let (from, to) = match KIND {
+        0 => (place_of(p, n), place_of(q, n))
+        1 => {
+            let (x, y) = (min(max(p, 0.0), n as f64) as usize, min(max(q, 0.0), n as f64) as usize)
+            (min(x, y), max(x, y))
+        }
+        _ => {
+            let x = place_of(p, n)
+            (x, x + min(max(q, 0.0), (n - x) as f64) as usize)
+        }
+    }
+    a.give(piece(mut en, t, from, to, e))
+}
+
+fn piece(mut en: Engine, move t: Text, from: usize, to: usize, e: Epoch) -> Value from (t, e) {
+    if to <= from { return en.empty_text(e) }
+    if to == from + 1 { return objects.char_at(mut en, t, from, e) }
+    part(mut en.heap, t, from, to, e).value()
+}
+
+fn split(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    as_text(mut en, a, 0, mut e)?
+    let limit = whole(mut en, a, 2, 4294967295.0, mut e)?
+    let out = en.array(0, 4, e)
+    let t = text_in(mut en, a, 0, e)
+    if a.get(0, e).is_undefined() {
+        en.push(out, t.value(), e)
+        return a.give(out.value())
+    }
+    a.state(en.heap).set(0, out.value())
+    as_text(mut en, a, 1, mut e)?
+    let Some(out) = a.state(en.heap).get(0, e).array() else { return }
+    let (t, by) = (text_in(mut en, a, 0, e), units(text_in(mut en, a, 1, e)))
+    let u = units(t)
+    if by.len() == 0 {
+        for i in 0..min(u.len() as f64, limit) as usize {
+            let c = objects.char_at(mut en, t, i, e)
+            en.push(out, c, e)
+        }
+        return a.give(out.value())
+    }
+    var from = 0usize
+    while u.find(by, from) is Some(i) {
+        if out.len() as f64 >= limit { return a.give(out.value()) }
+        let p = piece(mut en, t, from, i, e)
+        en.push(out, p, e)
+        from = i + by.len()
+    }
+    if (out.len() as f64) < limit {
+        let p = piece(mut en, t, from, u.len(), e)
+        en.push(out, p, e)
+    }
+    a.give(out.value())
+}
+
+fn trim<const SIDES: u8>(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    as_text(mut en, a, 0, mut e)?
+    let t = text_in(mut en, a, 0, e)
+    let (from, to) = trimmed(units(t), SIDES & 1 != 0, SIDES & 2 != 0)
+    a.give(piece(mut en, t, from, to, e))
+}
+
+fn letters<const UP: bool>(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    as_text(mut en, a, 0, mut e)?
+    let u = units(text_in(mut en, a, 0, e))
+    if u is Narrow(bytes) && bytes.iter().all(|c| c < 128) {
+        let out = en.heap.narrow(bytes.len, e)
+        out.change_narrow(|mut all| {
+            for i in 0..bytes.len {
+                let c = bytes[i]
+                all[i] = if UP && c >= b'a' && c <= b'z' { c - 32 } else if !UP && c >= b'A' && c <= b'Z' { c + 32 } else { c }
+            }
+        })
+        return a.give(out.value())
+    }
+    en.scratch.cut(0)
+    for i in 0..u.len() {
+        let c = u.at(i) as u32
+        if UP && c == 0xdf {
+            let _ = en.scratch.push(83)
+            let _ = en.scratch.push(83)
+            continue
+        }
+        let _ = en.scratch.push(letter(c, UP))
+    }
+    a.give(scratch_text(mut en, e))
+}
+
+fn letter(c: u32, up: bool) -> u16 {
+    if c < 0x100 {
+        let small = c >= 0xe0 && c <= 0xfe && c != 0xf7
+        let large = c >= 0xc0 && c <= 0xde && c != 0xd7
+        if up { return (if small || c >= 97 && c <= 122 { c - 32 } else if c == 0xff { 0x178 } else if c == 0xb5 { 0x39c } else { c }) as u16 }
+        return (if large || c >= 65 && c <= 90 { c + 32 } else { c }) as u16
+    }
+    if up {
+        if c >= 0x3b1 && c <= 0x3c9 && c != 0x3c2 || c >= 0x430 && c <= 0x44f { return (c - 32) as u16 }
+        if c >= 0x450 && c <= 0x45f { return (c - 80) as u16 }
+        if (c >= 0x100 && c <= 0x137 || c >= 0x14a && c <= 0x177 || c >= 0x460 && c <= 0x4ff) && c & 1 == 1 && c != 0x131 { return (c - 1) as u16 }
+        return c as u16
+    }
+    if c >= 0x391 && c <= 0x3a9 && c != 0x3a2 || c >= 0x410 && c <= 0x42f { return (c + 32) as u16 }
+    if c >= 0x400 && c <= 0x40f { return (c + 80) as u16 }
+    if (c >= 0x100 && c <= 0x137 || c >= 0x14a && c <= 0x177 || c >= 0x460 && c <= 0x4ff) && c & 1 == 0 && c != 0x130 { return (c + 1) as u16 }
+    c as u16
+}
+
+fn scratch_text(mut en: Engine, e: Epoch) -> Value from e { texts.wide_text(mut en.heap, en.scratch.all(), e).value() }
+
+fn repeat(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    as_text(mut en, a, 0, mut e)?
+    let n = whole(mut en, a, 1, 0.0, mut e)?
+    let t = text_in(mut en, a, 0, e)
+    if n < 0.0 || n * t.len() as f64 > 536870911.0 { en.fault(RANGE_ERROR, "Invalid count value", e)? }
+    let count = if t.len() == 0 { 0 } else { n as usize }
+    let out = if texts.is_wide(t) { en.heap.wide(t.len() * count, e) } else { en.heap.narrow(t.len() * count, e) }
+    for i in 0..count { texts.fill(t, i * t.len(), out) }
+    a.give(out.value())
+}
+
+fn pad<const START: bool>(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    as_text(mut en, a, 0, mut e)?
+    let n = whole(mut en, a, 1, 0.0, mut e)?
+    if a.count < 2 || a.get(1, e).is_undefined() {
+        let blank = narrow_text(mut en.heap, b" ", e)
+        a.r.set(2, blank.value())
+    } else {
+        as_text(mut en, a, 2, mut e)?
+    }
+    let (t, by) = (text_in(mut en, a, 0, e), text_in(mut en, a, 2, e))
+    if n <= t.len() as f64 || by.len() == 0 { return a.give(t.value()) }
+    if n > 536870911.0 { en.fault(RANGE_ERROR, "Invalid string length", e)? }
+    let total = n as usize
+    let count = total - t.len()
+    let out = if texts.is_wide(t) || texts.is_wide(by) { en.heap.wide(total, e) } else { en.heap.narrow(total, e) }
+    texts.fill(t, if START { count } else { 0 }, out)
+    let base = if START { 0 } else { t.len() }
+    var i = 0usize
+    while i < count {
+        let m = min(by.len(), count - i)
+        let p = part(mut en.heap, by, 0, m, e)
+        texts.fill(p, base + i, out)
+        i += m
+    }
+    a.give(out.value())
+}
+
+fn text_concat(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    as_text(mut en, a, 0, mut e)?
+    for i in 1..=min(a.count, 200) as u8 {
+        as_text(mut en, a, i, mut e)?
+        let t = join(mut en.heap, text_in(mut en, a, 0, e), text_in(mut en, a, i, e), e)
+        a.give(t.value())
+    }
+}
+
+fn replace<const ALL: bool>(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    as_text(mut en, a, 0, mut e)?
+    as_text(mut en, a, 1, mut e)?
+    let called = en.is_callable(a.get(1, e))
+    if !called { as_text(mut en, a, 2, mut e)? }
+    let s = a.state(en.heap)
+    s.set(0, en.empty_text(e))
+    var from = 0usize
+    var search = 0usize
+    loop {
+        let (u, v) = (units(text_in(mut en, a, 0, e)), units(text_in(mut en, a, 1, e)))
+        let Some(i) = (if search > u.len() { None } else { u.find(v, search) }) else { break }
+        let n = v.len()
+        if called {
+            let w = a.room(en.heap)
+            w.set(253, a.get(1, e))
+            w.set(0, Value.undefined())
+            w.set(1, a.r.get(1, e))
+            w.set(2, Value.int(i as i32))
+            w.set(3, a.r.get(0, e))
+            let x = en.call_value(w, 253, 3, mut e)?
+            w.set(1, x)
+            let y = text_at(mut en, w, 1, w.window(2), mut e)?
+            s.set(1, y.value())
+        } else {
+            let y = expanded(mut en, text_in(mut en, a, 2, e), text_in(mut en, a, 0, e), i, n, e)
+            s.set(1, y.value())
+        }
+        let t = text_in(mut en, a, 0, e)
+        let before = part(mut en.heap, t, from, i, e)
+        if s.get(0, e).text() is Some(done) && s.get(1, e).text() is Some(y) {
+            let x = join(mut en.heap, done, before, e)
+            let z = join(mut en.heap, x, y, e)
+            s.set(0, z.value())
+        }
+        from = i + n
+        search = if n == 0 { i + 1 } else { from }
+        if !ALL { break }
+    }
+    let t = text_in(mut en, a, 0, e)
+    let rest = part(mut en.heap, t, from, t.len(), e)
+    if s.get(0, e).text() is Some(done) {
+        let x = join(mut en.heap, done, rest, e)
+        a.give(x.value())
+    }
+}
+
+fn expanded(mut en: Engine, move by: Text, whole: Text, at: usize, n: usize, e: Epoch) -> Text from (by, e) {
+    let u = units(by)
+    if u.find(Narrow(b"$"), 0) is None { return by }
+    let t = units(whole)
+    en.scratch.cut(0)
+    var i = 0usize
+    while i < u.len() {
+        let next = if i + 1 < u.len() { u.at(i + 1) } else { 0 }
+        let (from, to) = if u.at(i) != 36 { (0usize, 0usize) } else if next == 38 { (at, at + n) } else if next == 96 { (0, at) } else if next == 39 { (at + n, t.len()) } else { (0, 0) }
+        if u.at(i) == 36 && (next == 38 || next == 96 || next == 39 || next == 36) {
+            if next == 36 { let _ = en.scratch.push(36) }
+            for j in from..to { let _ = en.scratch.push(t.at(j)) }
+            i += 2
+        } else {
+            let _ = en.scratch.push(u.at(i))
+            i += 1
+        }
+    }
+    texts.wide_text(mut en.heap, en.scratch.all(), e)
+}
+
+fn locale_compare(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    as_text(mut en, a, 0, mut e)?
+    as_text(mut en, a, 1, mut e)?
+    let (x, y) = (text_in(mut en, a, 0, e), text_in(mut en, a, 1, e))
+    a.give(Value.int(match compare(mut en.heap, x, y, e) {
+        Less => -1
+        Equal => 0
+        Greater => 1
+    }))
+}
+
+fn from_char_code(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    if a.count == 1 {
+        let x = real(mut en, a, 1, mut e)?
+        if en.single(wrap(x) as u16, e) is Some(v) { return a.give(v) }
+    }
+    en.scratch.cut(0)
+    for i in 0..a.count {
+        let v = a.any(i, en.heap, e)
+        let x = number_plain(mut en, v, e) else { 0.0 }
+        let _ = en.scratch.push(wrap(x) as u16)
+    }
+    a.give(scratch_text(mut en, e))
+}
+
+fn from_code_point(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    en.scratch.cut(0)
+    for i in 0..a.count {
+        let v = a.any(i, en.heap, e)
+        let x = number_plain(mut en, v, e) else { f64.NAN }
+        if !(x >= 0.0 && x <= 1114111.0 && x.trunc() == x) { en.fault(RANGE_ERROR, "Invalid code point", e)? }
+        let c = x as u32
+        if c < 0x10000 { let _ = en.scratch.push(c as u16) } else {
+            let _ = en.scratch.push((0xd800 + (c - 0x10000 >> 10)) as u16)
+            let _ = en.scratch.push((0xdc00 | c & 0x3ff) as u16)
+        }
+    }
+    a.give(scratch_text(mut en, e))
+}
+
+fn number_of_this(mut en: Engine, a: Args, e: Epoch) -> f64
+    fails Thrown
+{
+    let x = a.this(e)
+    if !x.is_number(INT) { en.type_error("this is not a number", e)? }
+    x.to_number(INT)
+}
+fn number_to_text(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    let x = number_of_this(mut en, a, e)?
+    let radix = whole(mut en, a, 1, 10.0, mut e)?
+    if radix < 2.0 || radix > 36.0 { en.fault(RANGE_ERROR, "toString() radix must be between 2 and 36", e)? }
+    if radix == 10.0 {
+        let t = number_text(mut en.heap, x, e)
+        return a.give(t.value())
+    }
+    var out: Digits = Room.new()
+    write_radix(mut out, x, radix as u32)
+    let t = narrow_text(mut en.heap, out.as_slice(), e)
+    a.give(t.value())
+}
+
+fn to_fixed(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    let x = number_of_this(mut en, a, e)?
+    let n = whole(mut en, a, 1, 0.0, mut e)?
+    if n < 0.0 || n > 100.0 { en.fault(RANGE_ERROR, "toFixed() digits argument must be between 0 and 100", e)? }
+    var out: Digits = Room.new()
+    if x.abs() < 1e21 { numbers.write_fixed(mut out, x, n as u32) } else { write_number(mut out, x) }
+    let t = narrow_text(mut en.heap, out.as_slice(), e)
+    a.give(t.value())
+}
+
+fn to_scaled(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    let x = number_of_this(mut en, a, e)?
+    let n = whole(mut en, a, 1, 0.0, mut e)?
+    var out: Digits = Room.new()
+    if !x.is_finite() { write_number(mut out, x) } else {
+        if n < 0.0 || n > 100.0 { en.fault(RANGE_ERROR, "toExponential() argument must be between 0 and 100", e)? }
+        if a.get(0, e).is_undefined() {
+            for count in 1..=17 {
+                out.clear()
+                numbers.write_scaled(mut out, x, count)
+                if number_of(Narrow(out.as_slice())) == x { break }
+            }
+        } else {
+            numbers.write_scaled(mut out, x, n as u32 + 1)
+        }
+    }
+    let t = narrow_text(mut en.heap, out.as_slice(), e)
+    a.give(t.value())
+}
+
+fn to_precision(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    let x = number_of_this(mut en, a, e)?
+    var out: Digits = Room.new()
+    if a.get(0, e).is_undefined() || !x.is_finite() { write_number(mut out, x) } else {
+        let n = whole(mut en, a, 1, 0.0, mut e)?
+        if n < 1.0 || n > 100.0 { en.fault(RANGE_ERROR, "toPrecision() argument must be between 1 and 100", e)? }
+        numbers.write_precise(mut out, x, n as u32)
+    }
+    let t = narrow_text(mut en.heap, out.as_slice(), e)
+    a.give(t.value())
+}
+
+fn plain_text(mut en: Engine, a: Args, mut e: Epoch) fails Thrown {
+    let t = shown(mut en, a.this(e), e)
+    a.give(t.value())
+}
+
+fn this_map(mut en: Engine, a: Args, e: Epoch) -> Mapping from e
+    fails Thrown
+{
+    if a.this(e).mapping() is Some(m) { return m }
+    en.type_error("this method needs a Map or a Set", e)?
+}
+
+fn map_get(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    let m = this_map(mut en, a, e)?
+    let i = maps.find(mut en.heap, m, a.get(0, e), e)
+    a.give(if i == maps.NONE { Value.undefined() } else { value_at(m, i) })
+}
+fn map_set(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    let m = this_map(mut en, a, e)?
+    put(mut en.heap, m, a.get(0, e), a.get(1, e), e)
+}
+fn set_add(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    let m = this_map(mut en, a, e)?
+    put(mut en.heap, m, a.get(0, e), Value.undefined(), e)
+}
+fn map_has(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    let m = this_map(mut en, a, e)?
+    a.give(Value.truth(maps.find(mut en.heap, m, a.get(0, e), e) != maps.NONE))
+}
+fn map_delete(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    let m = this_map(mut en, a, e)?
+    a.give(Value.truth(maps.remove(mut en.heap, m, a.get(0, e), e)))
+}
+fn map_clear(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    let m = this_map(mut en, a, e)?
+    maps.clear(mut en.heap, m, e)
+    a.give(Value.undefined())
+}
+fn map_each(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    let _ = this_map(mut en, a, e)?
+    need_function(mut en, a, e)?
+    let s = a.state(en.heap)
+    let w = a.room(en.heap)
+    let walk = en.heap.walk(en.shape_for(WALK_PROTOTYPE), a.this(e), 2, e)
+    s.set(0, walk.value())
+    loop {
+        let Some(at) = s.get(0, e).walk() else { return }
+        let Some(m) = a.this(e).mapping() else { return }
+        let Some(i) = advance(mut en.heap, at, m) else { break }
+        w.set(253, a.r.get(1, e))
+        w.set(0, a.get(1, e))
+        w.set(1, if a.this(e).kind() == cells.SET { map_key(m, i) } else { value_at(m, i) })
+        w.set(2, map_key(m, i))
+        w.set(3, a.this(e))
+        let _ = en.call_value(w, 253, 3, mut e)?
+    }
+    a.give(Value.undefined())
+}
+fn size(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    let m = this_map(mut en, a, e)?
+    a.give(Value.int(m.size() as i32))
+}
+
+fn fill_map<const SET: bool>(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    if !a.this(e).is_hole() { en.type_error("Constructor requires 'new'", e)? }
+    let shape = en.shape_for(if SET { SET_PROTOTYPE } else { MAP_PROTOTYPE })
+    let m = new_map(mut en, shape, if SET { cells.SET } else { cells.MAP }, e)
+    let p = en.heap.rooted(en.fresh, e)
+    if p.is_object() { set_prototype(mut en, m.object(), p, e) }
+    a.give(m.value())
+    if a.get(0, e).is_nothing() { return }
+    let s = a.state(en.heap)
+    let w = a.room(en.heap)
+    let name = en.name(if SET { b"add" } else { b"set" }, e)
+    let adder = read(mut en, a.r, 0, name, w, mut e)?
+    if !en.is_callable(adder) { en.type_error("the method that adds is not a function", e)? }
+    s.set(4, adder)
+    let own_adder = adder.native() is Some(n) && is_adder(n.which())
+    slow.iterate(a.r, s, 1, 1, w, mut en, mut e)?
+    while slow.step_on(s, 1, 3, w, mut en, mut e)? {
+        if SET {
+            s.set(5, s.get(3, e))
+            s.set(6, Value.undefined())
+        } else {
+            entry_of(mut en, s, w, mut e)?
+        }
+        if own_adder {
+            let Some(m) = a.this(e).mapping() else { return }
+            put(mut en.heap, m, s.get(5, e), s.get(6, e), e)
+        } else {
+            w.set(253, s.get(4, e))
+            w.set(0, a.this(e))
+            w.set(1, s.get(5, e))
+            w.set(2, s.get(6, e))
+            let _ = en.call_value(w, 253, if SET { 1 } else { 2 }, mut e) catch { _ => slow.stop_and_fail(s, 1, w, mut en, mut e)? }
+        }
+    }
+}
+fn make_map(mut en: Engine, a: Args, mut e: Epoch) fails Thrown { fill_map<false>(mut en, a, mut e)? }
+fn make_set(mut en: Engine, a: Args, mut e: Epoch) fails Thrown { fill_map<true>(mut en, a, mut e)? }
+
+fn make_object(mut en: Engine, a: Args, mut e: Epoch) fails Thrown {
+    if a.get(0, e).is_object() { return a.give(a.get(0, e)) }
+    let o = plain(mut en, e)
+    a.give(o.value())
+}
+fn make_function(mut en: Engine, _a: Args, mut e: Epoch) fails Thrown { en.type_error("functions cannot be made from text", e)? }
+fn make_array(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    if a.count == 1 && a.get(0, e).is_number(INT) {
+        let x = a.get(0, e).to_number(INT)
+        if x < 0.0 || x > 100000000.0 || x.trunc() != x { en.fault(RANGE_ERROR, "Invalid array length", e)? }
+        let out = en.array(x as usize, x as usize, e)
+        return a.give(out.value())
+    }
+    array_of(mut en, a, mut e)?
+}
+fn make_text(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    if a.count == 0 { return a.give(en.empty_text(e)) }
+    as_text(mut en, a, 1, mut e)?
+    a.give(a.get(0, e))
+}
+fn make_number(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    if a.count == 0 { return a.give(Value.int(0)) }
+    let x = real(mut en, a, 1, mut e)?
+    a.give(Value.number(x))
+}
+fn make_boolean(mut _en: Engine, a: Args, mut e: Epoch) fails Thrown { a.give(Value.truth(is_truthy(a.get(0, e)))) }
+fn make_symbol(mut en: Engine, a: Args, mut e: Epoch) fails Thrown {
+    let t = shown(mut en, a.get(0, e), e)
+    let v = en.heap.symbol(t, e)
+    a.give(v)
+}
+fn make_error<const WHICH: usize>(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    if a.count > 0 && !a.get(0, e).is_undefined() { as_text(mut en, a, 1, mut e)? }
+    let v = en.error(WHICH % PROTOTYPES, a.get(0, e), e)
+    a.give(v)
+}
+fn error_text(mut en: Engine, a: Args, mut e: Epoch) fails Thrown {
+    let (n, m) = (en.known.name, en.known.message)
+    let s = a.state(en.heap)
+    let w = a.room(en.heap)
+    let name = read(mut en, a.r, 0, n, w, mut e)?
+    s.set(1, name)
+    let message = read(mut en, a.r, 0, m, w, mut e)?
+    s.set(2, message)
+    let (x, y) = (shown(mut en, s.get(1, e), e), shown(mut en, s.get(2, e), e))
+    if y.len() == 0 { return a.give(x.value()) }
+    let colon = text_of(mut en.heap, b": ", e)
+    let head = join(mut en.heap, x, colon, e)
+    let all = join(mut en.heap, head, y, e)
+    a.give(all.value())
+}
+
+fn make_buffer(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    let n = whole(mut en, a, 1, 0.0, mut e)?
+    if n < 0.0 || n > 2000000000.0 { en.fault(RANGE_ERROR, "Array buffer allocation failed", e)? }
+    let bytes = en.heap.bytes(n as usize, 0, e)
+    let buffer = en.heap.buffer(en.shape_for(BUFFER_PROTOTYPE), bytes, e)
+    a.give(buffer.value())
+}
+
+fn new_typed(mut en: Engine, items: u8, n: usize, e: Epoch) -> Typed from e {
+    let kind = min(items, 8)
+    let bytes = en.heap.bytes(n * SIZES[kind as usize] as usize, 0, e)
+    let buffer = en.heap.buffer(en.shape_for(BUFFER_PROTOTYPE), bytes, e)
+    en.heap.typed(en.shape_for(TYPED_PROTOTYPE + kind as usize), kind, buffer, 0, n, e) else { panic("a buffer that is too small") }
+}
+
+fn put_into(t: Typed, i: usize, x: f64) { let _ = t.save(Value.int(i as i32), x, wrap(x), INT) }
+
+fn make_typed<const KIND: u8>(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    if !a.this(e).is_hole() { en.type_error("Constructor requires 'new'", e)? }
+    if a.get(0, e).buffer() is Some(_) {
+        let size = SIZES[KIND as usize % 9] as f64
+        let from = whole(mut en, a, 2, 0.0, mut e)?
+        let Some(b) = a.get(0, e).buffer() else { return }
+        let n = whole(mut en, a, 3, ((b.len() as f64 - from) / size).floor(), mut e)?
+        let Some(b) = a.get(0, e).buffer() else { return }
+        if from < 0.0 || n < 0.0 { en.fault(RANGE_ERROR, "Invalid typed array length", e)? }
+        let Some(t) = en.heap.typed(en.shape_for(TYPED_PROTOTYPE + min(KIND, 8) as usize), min(KIND, 8), b, from as usize, n as usize, e) else { en.fault(RANGE_ERROR, "Invalid typed array length", e)? }
+        return a.give(t.value())
+    }
+    if a.get(0, e).is_object() {
+        let v = a.get(0, e)
+        if v.array() is None && v.typed() is None {
+            from(mut en, Args { r: a.r, count: 1 }, mut e)?
+            a.r.set(1, a.r.get(0, e))
+        }
+        let n = length(a.r.get(1, e))
+        let t = new_typed(mut en, KIND, n, e)
+        for i in 0..n {
+            let x = item(a.r.get(1, e), i)
+            put_into(t, i, number_plain(mut en, x, e) else { f64.NAN })
+        }
+        return a.give(t.value())
+    }
+    let n = whole(mut en, a, 1, 0.0, mut e)?
+    if n < 0.0 || n > 200000000.0 { en.fault(RANGE_ERROR, "Invalid typed array length", e)? }
+    let t = new_typed(mut en, KIND, n as usize, e)
+    a.give(t.value())
+}
+
+fn this_typed(mut en: Engine, a: Args, e: Epoch) -> Typed from e
+    fails Thrown
+{
+    if a.this(e).typed() is Some(t) { return t }
+    en.type_error("this method needs a typed array", e)?
+}
+
+fn typed_about<const WHAT: u8>(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    if a.this(e).buffer() is Some(b) { return a.give(Value.int(b.len() as i32)) }
+    let t = this_typed(mut en, a, e)?
+    a.give(match WHAT {
+        0 => t.buffer()
+        1 => Value.int((t.len() * SIZES[t.items() as usize % 9] as usize) as i32)
+        _ => Value.int(t.offset() as i32)
+    })
+}
+
+fn about_buffer(mut en: Engine, a: Args, mut e: Epoch) fails Thrown { typed_about<0>(mut en, a, mut e)? }
+fn about_size(mut en: Engine, a: Args, mut e: Epoch) fails Thrown { typed_about<1>(mut en, a, mut e)? }
+fn about_offset(mut en: Engine, a: Args, mut e: Epoch) fails Thrown { typed_about<2>(mut en, a, mut e)? }
+
+fn typed_set(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    let from = whole(mut en, a, 2, 0.0, mut e)?
+    let t = this_typed(mut en, a, e)?
+    let n = length(a.get(0, e))
+    if from < 0.0 || from + n as f64 > t.len() as f64 { en.fault(RANGE_ERROR, "offset is out of bounds", e)? }
+    let copy = new_typed(mut en, t.items(), n, e)
+    for i in 0..n {
+        let x = item(a.get(0, e), i)
+        put_into(copy, i, number_plain(mut en, x, e) else { f64.NAN })
+    }
+    for i in 0..n { put_into(t, from as usize + i, item(copy.value(), i).to_number(INT)) }
+    a.give(Value.undefined())
+}
+
+fn typed_part<const SHARED: bool>(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    let n = this_typed(mut en, a, e)?.len()
+    let p = whole(mut en, a, 1, 0.0, mut e)?
+    let q = whole(mut en, a, 2, n as f64, mut e)?
+    let (from, to) = (place_of(p, n), place_of(q, n))
+    let count = if to > from { to - from } else { 0 }
+    let t = this_typed(mut en, a, e)?
+    if SHARED {
+        let Some(b) = t.buffer().buffer() else { return }
+        let kind = min(t.items(), 8)
+        let size = SIZES[kind as usize] as usize
+        if en.heap.typed(en.shape_for(TYPED_PROTOTYPE + kind as usize), kind, b, t.offset() + from * size, count, e) is Some(x) { a.give(x.value()) }
+        return
+    }
+    let out = new_typed(mut en, t.items(), count, e)
+    for i in 0..count { put_into(out, i, item(t.value(), from + i).to_number(INT)) }
+    a.give(out.value())
+}
+
+fn typed_fill(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    let n = this_typed(mut en, a, e)?.len()
+    let x = real(mut en, a, 1, mut e)?
+    let p = whole(mut en, a, 2, 0.0, mut e)?
+    let q = whole(mut en, a, 3, n as f64, mut e)?
+    let t = this_typed(mut en, a, e)?
+    for i in place_of(p, n)..max(place_of(q, n), place_of(p, n)) { put_into(t, i, x) }
+}
+
+fn stringify(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    let gap = if a.get(2, e).is_number(INT) { min(max(a.get(2, e).to_number(INT), 0.0), 10.0) as usize } else { 0 }
+    en.scratch.cut(0)
+    if a.get(1, e).is_object() { en.type_error("a replacer is not supported", e)? }
+    let found = json.write(mut en, a.r, 1, a.room(en.heap), gap, 0, mut e)?
+    a.give(if found { scratch_text(mut en, e) } else { Value.undefined() })
+}
+
+fn parse_json(mut en: Engine, a: Args, mut e: Epoch)
+    fails Thrown
+{
+    as_text(mut en, a, 1, mut e)?
+    let t = text_in(mut en, a, 1, e)
+    let v = json.parse(mut en, t, e)?
+    if !en.is_callable(a.get(1, e)) { return a.give(v) }
+    let w = a.room(en.heap)
+    w.set(4, v)
+    let o = plain(mut en, e)
+    w.set(2, o.value())
+    let k = en.known.empty_key
+    define(mut en, o, k, w.get(4, e), 0, e)
+    w.set(3, k.value())
+    let last = revive(mut en, a, w, 0, mut e)?
+    a.give(last)
+}
+
+fn revive(mut en: Engine, a: Args, w: Registers, depth: usize, mut e: Epoch) -> Value from e
+    fails Thrown
+{
+    if depth > 500 || !w.has_room(1000, en.heap) || !en.heap.deepen_for(w, 1000) { en.fault(RANGE_ERROR, "Maximum call stack size exceeded", e)? }
+    let q = w.window(8)
+    let Some(key) = w.get(3, e).key() else { return Value.undefined() }
+    let v = read(mut en, w, 2, key, q, mut e)?
+    w.set(4, v)
+    if w.get(4, e).is_object() {
+        let keys = own_keys(mut en, w.get(4, e), false, e)
+        w.set(5, keys.value())
+        for i in 0..keys.len() {
+            let Some(l) = w.get(5, e).array() else { break }
+            q.set(2, w.get(4, e))
+            q.set(3, l.get(i))
+            let x = revive(mut en, a, q, depth + 1, mut e)?
+            q.set(4, x)
+            if q.get(3, e).key() is Some(k) && w.get(4, e).object() is Some(o) {
+                if q.get(4, e).is_undefined() { let _ = objects.delete(mut en, o, k, e) } else { define(mut en, o, k, q.get(4, e), 0, e) }
+            }
+        }
+    }
+    let name = shown(mut en, w.get(3, e), e)
+    q.set(1, name.value())
+    q.set(253, a.get(1, e))
+    q.set(0, w.get(2, e))
+    q.set(2, w.get(4, e))
+    en.call_value(q, 253, 2, mut e)?
+}
+
+fn make_typed_0(mut en: Engine, a: Args, mut e: Epoch) fails Thrown { make_typed<0>(mut en, a, mut e)? }
+fn make_typed_1(mut en: Engine, a: Args, mut e: Epoch) fails Thrown { make_typed<1>(mut en, a, mut e)? }
+fn make_typed_2(mut en: Engine, a: Args, mut e: Epoch) fails Thrown { make_typed<2>(mut en, a, mut e)? }
+fn make_typed_3(mut en: Engine, a: Args, mut e: Epoch) fails Thrown { make_typed<3>(mut en, a, mut e)? }
+fn make_typed_4(mut en: Engine, a: Args, mut e: Epoch) fails Thrown { make_typed<4>(mut en, a, mut e)? }
+fn make_typed_5(mut en: Engine, a: Args, mut e: Epoch) fails Thrown { make_typed<5>(mut en, a, mut e)? }
+fn make_typed_6(mut en: Engine, a: Args, mut e: Epoch) fails Thrown { make_typed<6>(mut en, a, mut e)? }
+fn make_typed_7(mut en: Engine, a: Args, mut e: Epoch) fails Thrown { make_typed<7>(mut en, a, mut e)? }
+fn make_typed_8(mut en: Engine, a: Args, mut e: Epoch) fails Thrown { make_typed<8>(mut en, a, mut e)? }
+fn make_error_8(mut en: Engine, a: Args, mut e: Epoch) fails Thrown { make_error<8>(mut en, a, mut e)? }
+fn make_error_9(mut en: Engine, a: Args, mut e: Epoch) fails Thrown { make_error<9>(mut en, a, mut e)? }
+fn make_error_10(mut en: Engine, a: Args, mut e: Epoch) fails Thrown { make_error<10>(mut en, a, mut e)? }
+fn make_error_11(mut en: Engine, a: Args, mut e: Epoch) fails Thrown { make_error<11>(mut en, a, mut e)? }
+fn make_error_12(mut en: Engine, a: Args, mut e: Epoch) fails Thrown { make_error<12>(mut en, a, mut e)? }

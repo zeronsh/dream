@@ -1,0 +1,9 @@
+object1,object1,object1,object1,object1,
+object1,object,u,object,u,number,u,u,object1,object,u,object,u,number,u,u,
+object3,object3,object3,
+number,number,number,
+object,u,object,u,
+true true true
+4507500
+121567500
+falsetrue falsetrue falsetrue truefalse truefalse truefalse falsetrue falsetrue falsetrue falsetrue falsetrue falsetrue falsetrue falsetrue falsetrue falsetrue falsetrue falsetrue truefalse truefalse truefalse truefalse truefalse truefalse truefalse truefalse truefalse falsetrue falsetrue falsetrue truefalse truefalse truefalse truefalse truefalse truefalse truefalse truefalse truefalse 

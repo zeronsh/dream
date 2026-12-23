@@ -1,0 +1,374 @@
+use convert
+use texts
+use cells.{Epoch, INT, Registers, Text, Value}
+use engine.{Engine, SYNTAX_ERROR, Thrown}
+use objects.{define, is_private, own_keys, plain, slot_value}
+use cells
+use std.room.Room
+use texts.{Digits, Units, units, write_number}
+
+fn put(mut en: Engine, b: [u8]) {
+    if !en.scratch.widen(b) { panic("a text that is too large") }
+}
+
+fn is_plain(b: [u8]) -> bool {
+    var good = true
+    for x in b { good &= x >= 32 && x != 34 && x != 92 }
+    good
+}
+
+fn line(mut en: Engine, gap: usize, depth: usize) {
+    if gap == 0 { return }
+    put(mut en, b"\n")
+    for _ in 0..gap * depth { put(mut en, b" ") }
+}
+
+fn quoted(mut en: Engine, t: Text) {
+    let u = units(t)
+    put(mut en, b"\"")
+    if u is Narrow(b) && is_plain(b) {
+        put(mut en, b)
+        put(mut en, b"\"")
+        return
+    }
+    for i in 0..u.len() {
+        let c = u.at(i)
+        match c {
+            34 => put(mut en, b"\\\"")
+            92 => put(mut en, b"\\\\")
+            10 => put(mut en, b"\\n")
+            13 => put(mut en, b"\\r")
+            9 => put(mut en, b"\\t")
+            8 => put(mut en, b"\\b")
+            12 => put(mut en, b"\\f")
+            _ => if c < 32 {
+                put(mut en, b"\\u00")
+                let (h, l) = ((c >> 4) as u8, (c & 15) as u8)
+                put(mut en, [b'0' + h, if l < 10 { b'0' + l } else { b'a' + (l - 10) }])
+            } else {
+                let _ = en.scratch.push(c)
+            }
+        }
+    }
+    put(mut en, b"\"")
+}
+
+pub fn write(mut en: Engine, r: Registers, i: u8, w: Registers, gap: usize, depth: usize, mut e: Epoch) -> bool
+    fails Thrown
+{
+    if depth > 500 { en.type_error("Converting circular structure to JSON", e)? }
+    let k = en.known.to_json
+    if r.get(i, e).is_object() {
+        let f = convert.read(mut en, r, i, k, w, mut e)?
+        if en.is_callable(f) {
+            w.set(253, f)
+            w.set(0, r.get(i, e))
+            let v = en.call_value(w, 253, 0, mut e)?
+            w.set(0, v)
+            return write(mut en, w, 0, w.window(8), gap, depth + 1, mut e)?
+        }
+    }
+    let v = r.get(i, e)
+    if v.is_null() || v.is_truth() {
+        put(mut en, if v.is_null() { b"null" } else if v.is_true() { b"true" } else { b"false" })
+        return true
+    }
+    if v.is_number(INT) {
+        if v.is_int(INT) {
+            let n = texts.whole_len(v.to_int())
+            var digits = [0u8; 12]
+            texts.digits_of(v.to_int(), mut digits[..n])
+            put(mut en, digits[..n])
+            return true
+        }
+        let x = v.to_number(INT)
+        var out: Digits = Room.new()
+        if x.is_finite() { write_number(mut out, x) } else { for b in b"null" { out.push(b) } }
+        put(mut en, out.as_slice())
+        return true
+    }
+    if v.text() is Some(t) {
+        quoted(mut en, texts.flat(mut en.heap, t, e))
+        return true
+    }
+    if !v.is_object() || en.is_callable(v) { return false }
+    if !w.has_room(2000, en.heap) || !en.heap.deepen_for(w, 2000) { en.type_error("Converting circular structure to JSON", e)? }
+    if v.array() is Some(a) {
+        let n = a.len()
+        put(mut en, b"[")
+        for j in 0..n {
+            if j > 0 { put(mut en, b",") }
+            line(mut en, gap, depth + 1)
+            let Some(a) = r.get(i, e).array() else { return false }
+            w.set(0, a.get(j))
+            if !write(mut en, w, 0, w.window(8), gap, depth + 1, mut e)? { put(mut en, b"null") }
+        }
+        if n > 0 { line(mut en, gap, depth) }
+        put(mut en, b"]")
+        return true
+    }
+    if v.object() is Some(o) && o.kind() == cells.OBJECT && !o.has(cells.DICTIONARY) && en.shapes.get(o.shape()).kinds == 0 && no_index(en, o.shape()) {
+        let shape = o.shape()
+        put(mut en, b"\{")
+        var any = false
+        for j in 0..en.shapes.get(shape).count {
+            let Some(o) = r.get(i, e).object() else { break }
+            let key = en.shapes.property(shape, j).key
+            if o.shape() == shape { w.set(0, slot_value(en, o, j)) } else {
+                let x = convert.read(mut en, r, i, key, w.window(8), mut e)?
+                w.set(0, x)
+            }
+            let mark = en.scratch.len()
+            if any { put(mut en, b",") }
+            line(mut en, gap, depth + 1)
+            let Some(t) = key.value().text() else { continue }
+            quoted(mut en, t)
+            put(mut en, if gap > 0 { b": " } else { b":" })
+            if write(mut en, w, 0, w.window(8), gap, depth + 1, mut e)? { any = true } else { en.scratch.cut(mark) }
+        }
+        if any { line(mut en, gap, depth) }
+        put(mut en, b"\}")
+        return true
+    }
+    let keys = own_keys(mut en, v, false, e)
+    w.set(1, keys.value())
+    let n = keys.len()
+    put(mut en, b"\{")
+    var any = false
+    for j in 0..n {
+        let Some(a) = w.get(1, e).array() else { return false }
+        let Some(key) = a.get(j).key() else { continue }
+        let x = convert.read(mut en, r, i, key, w.window(8), mut e)?
+        w.set(0, x)
+        let mark = en.scratch.len()
+        if any { put(mut en, b",") }
+        line(mut en, gap, depth + 1)
+        if convert.text_plain(mut en, key.value(), e) is Some(t) { quoted(mut en, t) }
+        put(mut en, if gap > 0 { b": " } else { b":" })
+        if write(mut en, w, 0, w.window(8), gap, depth + 1, mut e)? { any = true } else { en.scratch.cut(mark) }
+    }
+    if any { line(mut en, gap, depth) }
+    put(mut en, b"\}")
+    true
+}
+
+fn no_index(en: Engine, shape: u32) -> bool {
+    for i in 0..en.shapes.get(shape).count {
+        let k = en.shapes.property(shape, i).key
+        if k.is_index() || !k.value().is_text() || is_private(k.value()) { return false }
+    }
+    true
+}
+
+struct Reader {
+    at: usize = 0
+    depth: usize = 0
+}
+
+pub fn parse(mut en: Engine, move t: Text, e: Epoch) -> Value from (t, e)
+    fails Thrown
+{
+    var r = Reader {}
+    let u = units(t)
+    let v = value(mut en, mut r, t, u, e)?
+    blanks(mut r, u)
+    if r.at < u.len() { wrong(mut en, r, u, e)? }
+    v
+}
+
+fn wrong(mut en: Engine, r: Reader, u: Units, e: Epoch) -> never
+    fails Thrown
+{
+    en.fault(SYNTAX_ERROR, if r.at >= u.len() { "Unexpected end of JSON input" } else { "Unexpected token in JSON" }, e)?
+}
+
+fn blanks(mut r: Reader, u: Units) { while r.at < u.len() && (u.at(r.at) == 32 || u.at(r.at) == 10 || u.at(r.at) == 13 || u.at(r.at) == 9) { r.at += 1 } }
+
+fn now(r: Reader, u: Units) -> u16 { if r.at < u.len() { u.at(r.at) } else { 0 } }
+
+fn value(mut en: Engine, mut r: Reader, move t: Text, u: Units, e: Epoch) -> Value from (t, e)
+    fails Thrown
+{
+    blanks(mut r, u)
+    r.depth += 1
+    if r.depth > 2000 { wrong(mut en, r, u, e)? }
+    let v = match now(r, u) {
+        123 => {
+            let o = plain(mut en, e)
+            r.at += 1
+            blanks(mut r, u)
+            if now(r, u) == 125 { r.at += 1 } else {
+                loop {
+                    blanks(mut r, u)
+                    if now(r, u) != 34 { wrong(mut en, r, u, e)? }
+                    let key = if name_at(r, u) is Some(n) && u is Narrow(b) {
+                        let from = r.at + 1
+                        r.at += n + 2
+                        en.name_of(b[from..from + n], e)
+                    } else {
+                        let k = text(mut en, mut r, t, u, e)?
+                        texts.key_of(mut en, k, e)
+                    }
+                    blanks(mut r, u)
+                    if now(r, u) != 58 { wrong(mut en, r, u, e)? }
+                    r.at += 1
+                    let x = value(mut en, mut r, t, u, e)?
+                    define(mut en, o, key, x, 0, e)
+                    blanks(mut r, u)
+                    let c = now(r, u)
+                    if c != 44 && c != 125 { wrong(mut en, r, u, e)? }
+                    r.at += 1
+                    if c == 125 { break }
+                }
+            }
+            o.value()
+        }
+        91 => {
+            let a = en.array(0, 4, e)
+            r.at += 1
+            blanks(mut r, u)
+            if now(r, u) == 93 { r.at += 1 } else {
+                loop {
+                    let x = value(mut en, mut r, t, u, e)?
+                    en.push(a, x, e)
+                    blanks(mut r, u)
+                    let c = now(r, u)
+                    if c != 44 && c != 93 { wrong(mut en, r, u, e)? }
+                    r.at += 1
+                    if c == 93 { break }
+                }
+            }
+            a.value()
+        }
+        34 => text(mut en, mut r, t, u, e)?.value()
+        116 if u.matches(r.at, Narrow(b"true")) => { r.at += 4; Value.truth(true) }
+        102 if u.matches(r.at, Narrow(b"false")) => { r.at += 5; Value.truth(false) }
+        110 if u.matches(r.at, Narrow(b"null")) => { r.at += 4; Value.null() }
+        _ => {
+            if whole(r, u) is Some((x, n)) {
+                r.at += n
+                r.depth -= 1
+                return Value.int(x)
+            }
+            let from = r.at
+            var held: Digits = Room.new()
+            while r.at < u.len() && held.left() > 0 && (u.at(r.at) >= 48 && u.at(r.at) <= 57 || u.at(r.at) == 45 || u.at(r.at) == 43 || u.at(r.at) == 46 || u.at(r.at) | 32 == 101) {
+                held.push(u.at(r.at) as u8)
+                r.at += 1
+            }
+            if r.at == from { wrong(mut en, r, u, e)? }
+            if !is_number(held.as_slice()) { wrong(mut en, r, u, e)? }
+            let x = held.as_slice().to_f64() else { wrong(mut en, r, u, e)? }
+            Value.number(x)
+        }
+    }
+    r.depth -= 1
+    v
+}
+
+fn whole(r: Reader, u: Units) -> (i32, usize)? {
+    let Narrow(all) = u else { return None }
+    let b = all[r.at..]
+    var x = 0i32
+    var n = 0usize
+    while n < b.len && n < 9 && b[n] -% 48 < 10 {
+        x = x *% 10 +% (b[n] - 48) as i32
+        n += 1
+    }
+    if n == 0 || n > 1 && b[0] == 48 { return None }
+    if n < b.len && (b[n] -% 48 < 10 || b[n] == 46 || b[n] | 32 == 101) { return None }
+    Some((x, n))
+}
+
+fn digits(b: [u8], from: usize) -> usize {
+    var i = from
+    while i < b.len && b[i] -% 48 < 10 { i += 1 }
+    i
+}
+
+fn is_number(b: [u8]) -> bool {
+    var i = 0usize
+    if b.len > 0 && b[0] == 45 { i = 1 }
+    if i >= b.len { return false }
+    if b[i] == 48 { i += 1 } else {
+        let to = digits(b, i)
+        if to == i { return false }
+        i = to
+    }
+    if i < b.len && b[i] == 46 {
+        let to = digits(b, i + 1)
+        if to == i + 1 { return false }
+        i = to
+    }
+    if i < b.len && b[i] | 32 == 101 {
+        i += 1
+        if i < b.len && (b[i] == 43 || b[i] == 45) { i += 1 }
+        let to = digits(b, i)
+        if to == i { return false }
+        i = to
+    }
+    i == b.len
+}
+
+fn name_at(r: Reader, u: Units) -> usize? {
+    let Narrow(all) = u else { return None }
+    let b = all[r.at + 1..]
+    var n = 0usize
+    while n < b.len && b[n] != 34 {
+        if b[n] == 92 || b[n] < 32 || n > 40 { return None }
+        n += 1
+    }
+    if n == 0 || n == b.len || b[0] -% 48 < 10 { return None }
+    Some(n)
+}
+
+fn text(mut en: Engine, mut r: Reader, move t: Text, u: Units, e: Epoch) -> Text from (t, e)
+    fails Thrown
+{
+    r.at += 1
+    let from = r.at
+    while r.at < u.len() && u.at(r.at) != 34 && u.at(r.at) != 92 && u.at(r.at) >= 32 { r.at += 1 }
+    if now(r, u) == 34 {
+        let v = texts.part(mut en.heap, t, from, r.at, e)
+        r.at += 1
+        return v
+    }
+    let mark = en.scratch.len()
+    for i in from..r.at { let _ = en.scratch.push(u.at(i)) }
+    loop {
+        let c = now(r, u)
+        if c < 32 { wrong(mut en, r, u, e)? }
+        r.at += 1
+        if c == 34 { break }
+        if c != 92 {
+            let _ = en.scratch.push(c)
+            continue
+        }
+        let x = now(r, u)
+        r.at += 1
+        let y = match x {
+            34 | 92 | 47 => x
+            98 => 8
+            102 => 12
+            110 => 10
+            114 => 13
+            116 => 9
+            117 => {
+                var code = 0u32
+                for _ in 0..4 {
+                    let h = now(r, u)
+                    let d = if h < 128 { (h as u8).digit(16) } else { None }
+                    let Some(n) = d else { wrong(mut en, r, u, e)? }
+                    code = code * 16 + n as u32
+                    r.at += 1
+                }
+                code as u16
+            }
+            _ => wrong(mut en, r, u, e)?
+        }
+        let _ = en.scratch.push(y)
+    }
+    let v = texts.wide_text(mut en.heap, en.scratch.all()[mark..], e)
+    en.scratch.cut(mark)
+    v
+}

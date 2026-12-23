@@ -1,0 +1,526 @@
+use cells
+use convert
+use maps
+use slow
+use texts
+use cells.{ARRAY, Array, CLOSED, DICTIONARY, Epoch, FUNCTION, Heap, IS_PROTOTYPE, LOOSE, ONLY, Key, Long, MAP, Mapping, NATIVE, OBJECT, Object, SET, SIZES, Text, TYPED, Value, WORLD}
+use lexer.PRIVATE
+use engine.{HELD, OWN, OWN_STORED, ARRAY_PROTOTYPE, BOOLEAN_PROTOTYPE, Engine, FUNCTION_PROTOTYPE, MAP_PROTOTYPE, NUMBER_PROTOTYPE, OBJECT_PROTOTYPE, SYMBOL_PROTOTYPE, TEXT_PROTOTYPE}
+use maps.{NONE, find, new_map, put, remove}
+use shapes.{ACCESSOR, HIDDEN, LOCKED, NO_PROTOTYPE}
+use texts.{part, units}
+
+pub const HIDDEN_PROPERTY: u8 = 1
+const MANY: u32 = 24
+
+pub enum Found {
+    Missing
+    Slot { holder: Object, slot: u32, flags: u8 }
+    Entry { holder: Object, value: Value }
+    Made(Value)
+}
+
+pub fn new_object(mut en: Engine, shape: u32, e: Epoch) -> Object from e {
+    let room = en.shapes.get(shape).room
+    en.heap.object(shape, if room == 0 || room >= LOOSE { 4 } else { room }, e)
+}
+
+pub fn plain(mut en: Engine, e: Epoch) -> Object from e { new_object(mut en, en.shape_for(OBJECT_PROTOTYPE), e) }
+
+pub fn room_for(count: usize) -> u8 {
+    if count >= 31 { return 31 }
+    max(count, 1) as u8
+}
+
+fn storage(move o: Object) -> Long? from o { o.inline_slot(o.room() - 1).long() }
+
+pub fn is_inline(o: Object, count: u32, slot: u32) -> bool {
+    let c = o.room() as u32
+    count <= c && o.kind() == OBJECT || slot + 1 < c
+}
+
+pub fn slot_value(en: Engine, move o: Object, slot: u32) -> Value from o {
+    let count = en.shapes.get(o.shape()).count
+    if is_inline(o, count, slot) { return o.inline_slot(slot as usize) }
+    let s = storage(o) else { return Value.undefined() }
+    s.get(slot as usize + 1 - o.room())
+}
+
+pub fn set_slot_value(mut en: Engine, o: Object, slot: u32, v: Value) {
+    let count = en.shapes.get(o.shape()).count
+    if is_inline(o, count, slot) { return o.set_inline_slot(slot as usize, v, mut en.heap) }
+    let s = storage(o) else { return }
+    s.set(slot as usize + 1 - o.room(), v, mut en.heap)
+}
+
+fn dictionary(move o: Object) -> Mapping? from o { o.inline_slot(0).mapping() }
+
+pub fn own(mut en: Engine, move o: Object, key: Key, e: Epoch) -> Found from (o, e) {
+    match o.kind() {
+        ARRAY => if o.value().array() is Some(a) {
+            if key.is_index() {
+                let v = a.get(key.to_index() as usize)
+                return if v.is_hole() { Missing } else { Made(v) }
+            }
+            if key == en.known.length { return Made(a.length()) }
+        }
+        TYPED => if o.value().typed() is Some(t) {
+            if key.is_index() { return if t.load(key.value(), cells.INT) is Some(v) { Made(v) } else { Missing } }
+            if key == en.known.length { return Made(Value.int(t.len() as i32)) }
+        }
+        FUNCTION => if o.value().function() is Some(f) {
+            if key == en.known.prototype {
+                let p = function_prototype(mut en, o, e)
+                if !p.is_undefined() { return Made(p) }
+            }
+            if key == en.known.name || key == en.known.length {
+                if shaped(en, o, key) is Slot { holder, slot, flags } { return Slot { holder, slot, flags } }
+                let code = en.codes.get(f.code() as usize)
+                if key == en.known.length { return Made(Value.int(code.length as i32)) }
+                return Made(if code.name.is_index() { en.empty_text(e) } else { again(code.name.value(), e) })
+            }
+        }
+        NATIVE => if o.value().native() is Some(f) {
+            if key == en.known.prototype && !f.prototype().is_undefined() { return Made(f.prototype()) }
+        }
+        _ => {}
+    }
+    if o.has(WORLD) {
+        let Some(root) = en.known_global(key) else { return Missing }
+        let v = en.heap.rooted(root, e)
+        return if v.is_hole() { Missing } else { Entry { holder: o, value: v } }
+    }
+    if o.has(DICTIONARY) {
+        let Some(m) = dictionary(o) else { return Missing }
+        let i = find(mut en.heap, m, key.value(), e)
+        if i == NONE { return Missing }
+        return Entry { holder: o, value: maps.value_at(m, i) }
+    }
+    shaped(en, o, key)
+}
+
+pub fn again(move v: Value, _e: Epoch) -> Value from (v, _e) { v }
+
+@inline
+fn shaped(en: Engine, move o: Object, key: Key) -> Found from o {
+    if en.shapes.slot(o.shape(), key) is Some(slot) {
+        return Slot { holder: o, slot, flags: en.shapes.property(o.shape(), slot).flags }
+    }
+    Missing
+}
+
+pub fn function_prototype(mut en: Engine, move o: Object, e: Epoch) -> Value from (o, e) {
+    if o.value().native() is Some(n) { return n.prototype() }
+    let Some(f) = o.value().function() else { return Value.undefined() }
+    let old = f.prototype()
+    if !old.is_undefined() { return old }
+    if en.codes.get(f.code() as usize).form != 0 { return old }
+    let p = plain(mut en, e)
+    define(mut en, p, en.known.constructor, o.value(), HIDDEN, e)
+    f.set_prototype(p.value(), mut en.heap)
+    p.value()
+}
+
+pub fn prototype_of(en: Engine, v: Value, e: Epoch) -> Value from e {
+    if v.object() is Some(o) { return en.prototype_of_shape(o.shape(), e) }
+    if v.is_text() { return en.prototype(TEXT_PROTOTYPE, e) }
+    if v.is_number(cells.INT) { return en.prototype(NUMBER_PROTOTYPE, e) }
+    if v.is_truth() { return en.prototype(BOOLEAN_PROTOTYPE, e) }
+    if v.kind() == cells.SYMBOL { return en.prototype(SYMBOL_PROTOTYPE, e) }
+    Value.null()
+}
+
+pub fn search(mut en: Engine, move v: Value, key: Key, e: Epoch) -> Found from (v, e) {
+    var at = v
+    if v.text() is Some(t) {
+        if key == en.known.length { return Made(Value.int(t.len() as i32)) }
+        if key.is_index() {
+            let i = key.to_index() as usize
+            return if i < t.len() { Made(char_at(mut en, t, i, e)) } else { Missing }
+        }
+        at = en.prototype(TEXT_PROTOTYPE, e)
+    } else if !v.is_object() {
+        at = prototype_of(en, v, e)
+    }
+    while at.object() is Some(o) {
+        let f = own(mut en, o, key, e)
+        if !(f is Missing) { return f }
+        at = en.prototype_of_shape(o.shape(), e)
+    }
+    Missing
+}
+
+pub fn char_at(mut en: Engine, move t: Text, i: usize, e: Epoch) -> Value from (t, e) {
+    let f = texts.flat(mut en.heap, t, e)
+    let u = units(f).at(i)
+    if en.single(u, e) is Some(v) { return v }
+    part(mut en.heap, f, i, i + 1, e).value()
+}
+
+@inline
+pub fn raw(mut en: Engine, move v: Value, key: Key, e: Epoch) -> Value from (v, e) {
+    if v.object() is Some(o) && en.met(o, key, e) is Some(x) { return x }
+    raw_first(mut en, v, key, e)
+}
+
+@noinline
+fn raw_first(mut en: Engine, move v: Value, key: Key, e: Epoch) -> Value from (v, e) {
+    match search(mut en, v, key, e) {
+        Missing => Value.undefined()
+        Slot { holder, slot, .. } => {
+            let value = slot_value(en, holder, slot)
+            if v.object() is Some(o) && !o.has(DICTIONARY) && !holder.has(DICTIONARY) && !key.is_index() {
+                if holder.value().same(v) {
+                    let count = en.shapes.get(o.shape()).count
+                    if is_inline(o, count, slot) { en.meet(o.shape(), key, OWN, slot as u8 + 1, 0, Value.undefined()) } else { en.meet(o.shape(), key, OWN_STORED, o.room() as u8, (slot as usize + 1 - o.room()) as u8, Value.undefined()) }
+                } else {
+                    en.watch(key)
+                    en.meet(o.shape(), key, HELD, 0, 0, value)
+                }
+            }
+            value
+        }
+        Entry { value, .. } => value
+        Made(value) => value
+    }
+}
+
+fn changed(mut en: Engine, o: Object, key: Key) { if o.has(IS_PROTOTYPE) && en.is_watched(key) { slow.forget(mut en) } }
+
+pub fn define(mut en: Engine, o: Object, key: Key, v: Value, flags: u8, e: Epoch) {
+    changed(mut en, o, key)
+    if key.is_index() || key == en.known.length || key == en.known.prototype {
+        if o.value().array() is Some(a) {
+            if key.is_index() { let _ = set_item(mut en, a, key.to_index() as usize, v, e) } else if key == en.known.length && v.is_int(cells.INT) { set_length(mut en, a, v.to_int() as usize, e) }
+            if key.is_index() || key == en.known.length { return }
+        }
+        if o.value().typed() is Some(t) && key.is_index() {
+            let x = if v.is_number(cells.INT) { v.to_number(cells.INT) } else { f64.NAN }
+            let _ = t.save(key.value(), x, convert.wrap(x), cells.INT)
+            return
+        }
+        if key == en.known.prototype {
+            slow.forget(mut en)
+            if o.value().function() is Some(f) { return f.set_prototype(v, mut en.heap) }
+            if o.value().native() is Some(f) { return f.set_prototype(v, mut en.heap) }
+        }
+    }
+    if o.has(WORLD) {
+        let root = en.global(key)
+        slow.unsettle(mut en, key, root)
+        return en.heap.set_root(root, v)
+    }
+    if o.has(DICTIONARY) {
+        if dictionary(o) is Some(m) { put(mut en.heap, m, key.value(), v, e) }
+        return
+    }
+    if en.shapes.slot(o.shape(), key) is Some(slot) {
+        let p = en.shapes.property(o.shape(), slot)
+        if p.flags != flags { change_flags(mut en, o, key, flags) }
+        return set_slot_value(mut en, o, slot, v)
+    }
+    append(mut en, o, key, v, flags, false, e)
+}
+
+fn change_flags(mut en: Engine, o: Object, key: Key, flags: u8) {
+    let old = o.shape()
+    let s = en.shapes.get(old)
+    var to = en.shapes.root(mut en.heap, s.prototype, s.room)
+    for i in 0..s.count {
+        let p = en.shapes.property(old, i)
+        to = en.shapes.after(mut en.heap, to, p.key, if p.key == key { flags } else { p.flags }) else { panic("an object that is too large") }
+    }
+    o.set_shape(to, en.heap)
+}
+
+pub fn append(mut en: Engine, o: Object, key: Key, v: Value, flags: u8, loose: bool, e: Epoch) {
+    let count = en.shapes.get(o.shape()).count
+    if loose && count >= MANY && flags == 0 {
+        to_dictionary(mut en, o, e)
+    }
+    let to = if o.has(DICTIONARY) { None } else { en.shapes.after(mut en.heap, o.shape(), key, flags) }
+    let Some(shape) = to else {
+        if !o.has(DICTIONARY) { to_dictionary(mut en, o, e) }
+        if dictionary(o) is Some(m) { put(mut en.heap, m, key.value(), v, e) }
+        return
+    }
+    let c = o.room()
+    let n = count as usize
+    if n < c && o.kind() == OBJECT {
+        o.set_inline_slot(n, v, mut en.heap)
+        o.set_shape(shape, en.heap)
+        return
+    }
+    if o.kind() == OBJECT { en.wish(o.shape(), n + 1) }
+    let at = n + 1 - c
+    let held = if n == c && o.kind() == OBJECT || at == 0 { None } else { storage(o) }
+    if held is Some(s) && at < s.room() {
+        s.set(at, v, mut en.heap)
+        o.set_shape(shape, en.heap)
+        return
+    }
+    let bigger = en.heap.long(if at < 3 { 4 } else { at * 2 }, Value.undefined(), e)
+    if held is Some(s) { bigger.copy(0, s, 0, at, mut en.heap) } else if at == 1 { bigger.set(0, o.inline_slot(c - 1), mut en.heap) }
+    bigger.set(at, v, mut en.heap)
+    o.set_inline_slot(c - 1, bigger.value(), mut en.heap)
+    o.set_shape(shape, en.heap)
+}
+
+pub fn to_dictionary(mut en: Engine, o: Object, e: Epoch) {
+    if o.has(DICTIONARY) { return }
+    let m = new_map(mut en, cells.HIDDEN_SHAPE, MAP, e)
+    let s = en.shapes.get(o.shape())
+    for i in 0..s.count {
+        let p = en.shapes.property(o.shape(), i)
+        put(mut en.heap, m, p.key.value(), slot_value(en, o, i), e)
+    }
+    for i in 0..o.room() { o.set_inline_slot(i, Value.undefined(), mut en.heap) }
+    o.set_shape(en.shapes.root(mut en.heap, s.prototype, LOOSE), en.heap)
+    o.set_inline_slot(0, m.value(), mut en.heap)
+    o.mark(DICTIONARY)
+}
+
+pub fn delete(mut en: Engine, o: Object, key: Key, e: Epoch) -> bool {
+    changed(mut en, o, key)
+    if o.value().array() is Some(a) && key.is_index() {
+        if o.has(CLOSED) { return false }
+        if (key.to_index() as usize) < a.len() { a.set(key.to_index() as usize, Value.hole(), mut en.heap) }
+        return true
+    }
+    if o.has(WORLD) {
+        if en.known_global(key) is Some(root) {
+            slow.unsettle(mut en, key, root)
+            en.heap.set_root(root, Value.hole())
+        }
+        return true
+    }
+    if !o.has(DICTIONARY) {
+        let Some(slot) = en.shapes.slot(o.shape(), key) else { return true }
+        if en.shapes.property(o.shape(), slot).flags & LOCKED != 0 { return false }
+        let s = en.shapes.get(o.shape())
+        if slot + 1 == s.count && is_inline(o, s.count, slot) && o.kind() == OBJECT {
+            o.set_inline_slot(slot as usize, Value.undefined(), mut en.heap)
+            o.set_shape(s.parent, en.heap)
+            return true
+        }
+        to_dictionary(mut en, o, e)
+    }
+    if dictionary(o) is Some(m) { let _ = remove(mut en.heap, m, key.value(), e) }
+    true
+}
+
+pub enum Stored { Done, Refused, Setter(Value) }
+
+pub fn store(mut en: Engine, move o: Object, key: Key, v: Value, loose: bool, e: Epoch) -> Stored from (o, e) {
+    match own(mut en, o, key, e) {
+        Slot { slot, flags, .. } => {
+            if flags & ACCESSOR != 0 { return setter(slot_value(en, o, slot)) }
+            if flags & LOCKED != 0 { return Refused }
+            changed(mut en, o, key)
+            set_slot_value(mut en, o, slot, v)
+            return Done
+        }
+        Entry { value, .. } => {
+            if value.long() is Some(_) { return setter(value) }
+            define(mut en, o, key, v, 0, e)
+            return Done
+        }
+        Made(_) => {
+            if o.has(CLOSED) || key == en.known.name || o.kind() != ARRAY && key == en.known.length { return Refused }
+            define(mut en, o, key, v, 0, e)
+            return Done
+        }
+        Missing => {}
+    }
+    if o.has(CLOSED) || o.kind() == TYPED && key.is_index() { return Refused }
+    var at = en.prototype_of_shape(o.shape(), e)
+    while at.object() is Some(p) {
+        match own(mut en, p, key, e) {
+            Slot { slot, flags, .. } => {
+                if flags & ACCESSOR != 0 { return setter(slot_value(en, p, slot)) }
+                if flags & LOCKED != 0 { return Refused }
+                break
+            }
+            Entry { value, .. } => {
+                if value.long() is Some(_) { return setter(value) }
+                break
+            }
+            Made(_) => break
+            Missing => {}
+        }
+        at = en.prototype_of_shape(p.shape(), e)
+    }
+    changed(mut en, o, key)
+    if o.has(WORLD) {
+        define(mut en, o, key, v, 0, e)
+        return Done
+    }
+    if o.value().array() is Some(a) && key.is_index() { return if set_item(mut en, a, key.to_index() as usize, v, e) { Done } else { Refused } }
+    append(mut en, o, key, v, 0, loose || key.is_index(), e)
+    Done
+}
+
+fn setter(move pair: Value) -> Stored from pair {
+    let Some(l) = pair.long() else { return Refused }
+    let s = l.get(1)
+    if s.is_undefined() { Refused } else { Setter(s) }
+}
+
+pub fn set_item(mut en: Engine, a: Array, i: usize, v: Value, e: Epoch) -> bool {
+    if i < a.len() {
+        a.set(i, v, mut en.heap)
+        return true
+    }
+    if i > 0x800_0000 { return false }
+    en.reserve(a, i + 1, e)
+    let items = a.items()
+    items.fill(a.len(), i, Value.hole(), mut en.heap)
+    a.set_len(i + 1)
+    a.set(i, v, mut en.heap)
+    true
+}
+
+pub fn set_length(mut en: Engine, a: Array, n: usize, e: Epoch) {
+    let old = a.len()
+    if n <= old {
+        a.items().fill(n, old, Value.hole(), mut en.heap)
+        a.set_len(n)
+        return
+    }
+    if n > 0x800_0000 { panic("an array that is too long") }
+    en.reserve(a, n, e)
+    a.items().fill(old, n, Value.hole(), mut en.heap)
+    a.set_len(n)
+}
+
+pub fn set_prototype(mut en: Engine, o: Object, prototype: Value, e: Epoch) {
+    slow.forget(mut en)
+    let id = if prototype.is_object() { en.prototype_id(prototype, e) } else { NO_PROTOTYPE }
+    if o.has(DICTIONARY) { return o.set_shape(en.shapes.root(mut en.heap, id, LOOSE), en.heap) }
+    o.set_shape(en.shapes.moved(mut en.heap, o.shape(), id), en.heap)
+}
+
+pub fn pair(mut en: Engine, getter: Value, set: Value, e: Epoch) -> Value from e {
+    let l = en.heap.long(2, Value.undefined(), e)
+    l.set(0, getter, mut en.heap)
+    l.set(1, set, mut en.heap)
+    l.value()
+}
+
+pub fn define_access(mut en: Engine, o: Object, key: Key, getter: Value, set: Value, flags: u8, e: Epoch) {
+    var (g, s) = (getter, set)
+    let old = match own(mut en, o, key, e) {
+        Slot { slot, flags: ACCESSOR.., .. } => slot_value(en, o, slot)
+        Entry { value, .. } => value
+        _ => Value.undefined()
+    }
+    if old.long() is Some(l) {
+        if g.is_undefined() { g = l.get(0) }
+        if s.is_undefined() { s = l.get(1) }
+    }
+    let p = pair(mut en, g, s, e)
+    define(mut en, o, key, p, flags | ACCESSOR, e)
+}
+
+pub fn close(mut en: Engine, o: Object, lock: bool, e: Epoch) {
+    slow.forget(mut en)
+    if o.kind() == OBJECT && !o.has(DICTIONARY) || o.kind() != OBJECT {
+        let old = o.shape()
+        let s = en.shapes.get(old)
+        var to = en.shapes.root(mut en.heap, s.prototype, ONLY)
+        for i in 0..s.count {
+            let p = en.shapes.property(old, i)
+            to = en.shapes.after(mut en.heap, to, p.key, if lock { p.flags | LOCKED } else { p.flags }) else { panic("an object that is too large") }
+        }
+        o.set_shape(to, en.heap)
+    }
+    if !o.has(DICTIONARY) { o.set_shape(en.shapes.apart(mut en.heap, o.shape()), en.heap) }
+    o.mark(CLOSED)
+    if lock { o.mark(cells.FROZEN) }
+    let _ = e
+}
+
+pub enum Which { Shown, Own }
+
+pub fn is_private(v: Value) -> bool { if v.text() is Some(t) && t.len() > 1 && t.narrow() is Some(b) { b[0] == PRIVATE } else { false } }
+
+pub fn own_keys(mut en: Engine, v: Value, hidden: bool, e: Epoch) -> Array from e {
+    let out = en.array(0, 8, e)
+    if v.text() is Some(t) {
+        for i in 0..t.len() { en.push(out, Value.int(i as i32), e) }
+        return out
+    }
+    let Some(o) = v.object() else { return out }
+    if v.array() is Some(a) {
+        for i in 0..a.len() { if !a.get(i).is_hole() { en.push(out, Value.int(i as i32), e) } }
+        if hidden { en.push(out, en.known.length.value(), e) }
+    }
+    if v.typed() is Some(t) { for i in 0..t.len() { en.push(out, Value.int(i as i32), e) } }
+    let start = out.len()
+    if o.has(WORLD) {
+        for i in (if hidden { 0 } else { en.built_in })..en.globals.len() {
+            let g = en.globals.get(i)
+            if !en.heap.rooted(g.root, e).is_hole() { en.push(out, again(g.key.value(), e), e) }
+        }
+        return out
+    }
+    if o.has(DICTIONARY) {
+        let Some(m) = dictionary(o) else { return out }
+        for i in 0..m.used() {
+            let k = maps.key_at(m, i)
+            if k.is_int(cells.INT) { en.push(out, k, e) }
+        }
+        sort_whole(mut en.heap, out, start)
+        for i in 0..m.used() {
+            let k = maps.key_at(m, i)
+            if k.is_text() && !is_private(k) { en.push(out, k, e) }
+        }
+        return out
+    }
+    let s = en.shapes.get(o.shape())
+    for i in 0..s.count {
+        let p = en.shapes.property(o.shape(), i)
+        if p.key.is_index() && (hidden || p.flags & HIDDEN == 0) { en.push(out, p.key.value(), e) }
+    }
+    sort_whole(mut en.heap, out, start)
+    for i in 0..s.count {
+        let p = en.shapes.property(o.shape(), i)
+        if p.key.value().is_text() && !is_private(p.key.value()) && (hidden || p.flags & HIDDEN == 0) { en.push(out, p.key.value(), e) }
+    }
+    out
+}
+
+fn sort_whole(mut h: Heap, a: Array, from: usize) {
+    var step = 1usize
+    while step * 3 < a.len() - from { step = step * 3 + 1 }
+    while step > 0 {
+        for i in from + step..a.len() {
+            let v = a.get(i)
+            var j = i
+            while j >= from + step && a.get(j - step).to_int() > v.to_int() {
+                a.set(j, a.get(j - step), mut h)
+                j -= step
+            }
+            a.set(j, v, mut h)
+        }
+        step /= 3
+    }
+}
+
+pub fn class_name(o: Object) -> str {
+    match o.kind() {
+        ARRAY => "Array"
+        FUNCTION | NATIVE => "Function"
+        MAP => "Map"
+        SET => "Set"
+        _ => if o.has(cells.IS_ERROR) { "Error" } else { "Object" }
+    }
+}
+
+pub fn shape_with(mut en: Engine, prototype: Value, room: u8, e: Epoch) -> u32 {
+    let id = if prototype.is_object() { en.prototype_id(prototype, e) } else { NO_PROTOTYPE }
+    en.shapes.root(mut en.heap, id, room)
+}
+
+pub const DEFAULTS: [usize; 4] = [OBJECT_PROTOTYPE, FUNCTION_PROTOTYPE, ARRAY_PROTOTYPE, MAP_PROTOTYPE]
+pub const ITEM_SIZES: [u8; 9] = SIZES

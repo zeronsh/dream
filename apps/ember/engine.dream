@@ -1,0 +1,650 @@
+use checks.check
+use convert
+use convert.{TYPE_NAMES, type_of}
+use cells
+use natives
+use slow
+use texts
+use cells.{Array, At, Cell, Epoch, Heap, Key, NOT_NUMBER, Object, Outcome, Registers, Sizes, Step, Table, Text, Value}
+
+use natives.run_of
+use objects.{HIDDEN_PROPERTY, define, new_object}
+use ops.{CALL_SPREAD, EXTRA, FORWARD, HALT}
+use run.{go, halt}
+
+use shapes.{Index, NO_PROTOTYPE, Shapes}
+use texts.{equal_units, hash_text, narrow_text, text_of, units}
+
+pub struct Thrown {}
+
+pub const OBJECT_PROTOTYPE: usize = 0
+pub const FUNCTION_PROTOTYPE: usize = 1
+pub const ARRAY_PROTOTYPE: usize = 2
+pub const TEXT_PROTOTYPE: usize = 3
+pub const NUMBER_PROTOTYPE: usize = 4
+pub const BOOLEAN_PROTOTYPE: usize = 5
+pub const MAP_PROTOTYPE: usize = 6
+pub const SET_PROTOTYPE: usize = 7
+pub const ERROR_PROTOTYPE: usize = 8
+pub const TYPE_ERROR: usize = 9
+pub const RANGE_ERROR: usize = 10
+pub const REFERENCE_ERROR: usize = 11
+pub const SYNTAX_ERROR: usize = 12
+pub const WALK_PROTOTYPE: usize = 13
+pub const BUFFER_PROTOTYPE: usize = 14
+pub const TYPED_PROTOTYPE: usize = 15
+pub const SYMBOL_PROTOTYPE: usize = 25
+pub const DATE_PROTOTYPE: usize = 26
+pub const PROTOTYPES: usize = 27
+const MOST_TRIES: u8 = 8
+const MOST_NESTED: u32 = 1200
+
+pub struct Capture {
+    pub outer: bool
+    pub place: u8
+}
+
+pub struct Guard {
+    pub from: u32
+    pub to: u32
+    pub target: u32
+    pub register: u8
+}
+
+pub struct Code {
+    pub entry: At
+    pub name: Key
+    pub registers: u8
+    pub params: u8
+    pub length: u8
+    pub form: u8
+    pub is_class: bool
+    pub captures: u32
+    pub captured: u8
+    pub guards: u32
+    pub guarded: u32
+    pub steps: u32
+    pub hint: u8
+}
+
+pub struct Ready {
+    pub at: At
+    pub direct: bool
+}
+
+pub struct Many {
+    pub key: u64 = 0
+    pub kind: u8 = 0
+    pub d: u8 = 0
+    pub c: u8 = 0
+}
+
+pub struct Met {
+    pub key: u64 = 0
+    pub shape: u32 = 0
+    pub turn: u32 = 0
+    pub kind: u8 = 0
+    pub d: u8 = 0
+    pub c: u8 = 0
+}
+
+pub const MANY: usize = 1024
+pub const METS: usize = 256
+pub const FIELDS_NAME: u32 = 0x4000_0000
+pub const FRESH_NAME: u32 = 0x4000_0001
+pub const DEFINED: u32 = 0x8000_0000
+pub const OWN: u8 = 0
+pub const OWN_STORED: u8 = 1
+pub const HELD: u8 = 2
+pub const ADDED: u8 = 3
+
+pub struct Global {
+    pub key: Key
+    pub root: u32
+}
+
+pub struct Known {
+    pub length: Key
+    pub name: Key
+    pub prototype: Key
+    pub constructor: Key
+    pub message: Key
+    pub iterator: Key
+    pub next: Key
+    pub done: Key
+    pub value: Key
+    pub to_text: Key
+    pub empty_key: Key
+    pub to_json: Key
+    pub value_of: Key
+    pub time: Key
+    pub empty: u32
+    pub single: u32
+    pub types: u32
+}
+
+pub struct Engine {
+    pub heap: Heap
+    pub shapes: Shapes
+    pub names: Index
+    pub codes: Table<Code>
+    pub captures: Table<Capture>
+    pub guards: Table<Guard>
+    pub notes: Table<u32>
+    pub tries: Table<u8>
+    pub places: Table<u32>
+    pub keys: Table<Key>
+    pub offsets: Table<i32>
+    pub globals: Table<Global>
+    pub built_in: usize = 0
+    pub global_index: Index
+    pub prototypes: [u32; PROTOTYPES]
+    pub roots_of: [u32; PROTOTYPES]
+    pub known: Known
+    pub thrown: u32
+    pub fresh: u32
+    pub out: Table<u8>
+    pub protos: Table<u32>
+    pub proto_index: Index
+    pub proto_epoch: u32 = 1
+    pub depth: u32 = 0
+    pub ops: Table<u8>
+    pub fates: Table<u8>
+    pub costs: Table<i8>
+    pub quick: Table<u8>
+    pub watched: Table<u8>
+    pub sites: Table<u32>
+    pub manys: Table<Many>
+    pub many_roots: u32 = 0
+    pub mets: Table<Met>
+    pub met_roots: u32 = 0
+    pub turn: u32 = 1
+    pub used: bool = false
+    pub wishes: Table<u8>
+    pub start: At
+    pub dice: u64 = 88172645463325252
+    pub nested: u32 = 0
+    pub scratch: Table<u16>
+    pub fields_key: Key
+    pub given: u32 = 0
+}
+
+pub struct Args {
+    pub r: Registers
+    pub count: u32
+}
+
+impl Args {
+    pub fn state(self, h: Heap) -> Registers { self.r.beyond(self.count as usize + 1, h) }
+    @inline
+    pub fn get(self, i: u32, e: Epoch) -> Value from e {
+        if i >= self.count || i >= 250 { return Value.undefined() }
+        self.r.get(i as u8 + 1, e)
+    }
+    pub fn any(self, i: u32, h: Heap, e: Epoch) -> Value from e {
+        if i >= self.count { return Value.undefined() }
+        self.r.beyond(i as usize + 1, h).get(0, e)
+    }
+    pub fn give(self, v: Value) { self.r.set(0, v) }
+    @inline
+    pub fn this(self, e: Epoch) -> Value from e { self.r.get(0, e) }
+    pub fn room(self, h: Heap) -> Registers { self.r.beyond(self.count as usize + 13, h) }
+}
+
+fn key_hash(atoms: Heap, i: u32, e: Epoch) -> u32 { hash_text(atoms.atom(i as usize, e)) }
+
+impl Engine {
+    pub fn new(sizes: Sizes, e: Epoch) -> Engine
+        needs Alloc
+    {
+        let nowhere = Key.index(0)
+        var heap = Heap.new(sizes)
+        let halts: [Step; 16] = [Step { run: halt, a: 0, b: 0, c: 0, d: 0, k: 0 }; 16]
+        let ops = [HALT as u8; 16]
+        if !check(ops, halts, 0, 0) { panic("steps that do not fit together") }
+        let start = heap.add_steps(halts, ops, [], 0)
+        let known = Known { length: nowhere, name: nowhere, prototype: nowhere, constructor: nowhere, message: nowhere, iterator: nowhere, next: nowhere, done: nowhere, value: nowhere, to_text: nowhere, empty_key: nowhere, to_json: nowhere, value_of: nowhere, time: nowhere, empty: 0, single: 0, types: 0 }
+        let shapes = Shapes.new(mut heap)
+        var en = Engine {
+            heap: move heap
+            shapes: move shapes
+            names: Index.new(0x40_0000)
+            codes: Table.new(0x10_0000)
+            captures: Table.new(0x10_0000)
+            guards: Table.new(0x10_0000)
+            notes: Table.new(sizes.code)
+            tries: Table.new(sizes.code)
+            places: Table.new(sizes.code)
+            keys: Table.new(0x40_0000)
+            offsets: Table.new(0x10_0000)
+            globals: Table.new(0x1_0000)
+            global_index: Index.new(0x4_0000)
+            prototypes: [0; PROTOTYPES]
+            roots_of: [0; PROTOTYPES]
+            known
+            thrown: 0
+            fresh: 0
+            out: Table.new(0x1_0000)
+            protos: Table.new(0x10_0000)
+            proto_index: Index.new(0x40_0000)
+            ops: Table.new(sizes.code)
+            fates: Table.new(sizes.code)
+            costs: Table.new(sizes.code)
+            quick: Table.new(4096)
+            watched: Table.new(4096)
+            sites: Table.new(0x10_0000)
+            manys: Table.new(MANY)
+            mets: Table.new(METS)
+            wishes: Table.new(0x10_0000)
+            scratch: Table.new(0x1000_0000)
+            fields_key: nowhere
+            start
+        }
+        for _ in 0..4096 { let _ = en.watched.push(0) }
+        en.thrown = en.heap.root(Value.undefined())
+        en.fresh = en.heap.root(Value.undefined())
+        for _ in 0..16 {
+            en.note(HALT, 0, 0)
+            let _ = en.fates.push(0)
+        }
+        for i in 0..MANY {
+            let _ = en.manys.push(Many {})
+            let id = en.heap.root(Value.undefined())
+            if i == 0 { en.many_roots = id }
+        }
+        for i in 0..METS {
+            let _ = en.mets.push(Met {})
+            let id = en.heap.root(Value.undefined())
+            if i == 0 { en.met_roots = id }
+        }
+        en.known.empty = en.heap.root(narrow_text(mut en.heap, b"", e).value())
+        for i in 0..256 {
+            let t = narrow_text(mut en.heap, [i as u8], e)
+            let _ = texts.hash_text(t)
+            if i < 48 || i > 57 { let _ = en.atom_of(t, e) } else { t.mark(cells.ATOM) }
+            let id = en.heap.root(t.value())
+            if i == 0 { en.known.single = id }
+        }
+        for i in 0..TYPE_NAMES.len() {
+            let name = en.name(TYPE_NAMES[i].bytes(), e)
+            let id = en.heap.root(name.value())
+            if i == 0 { en.known.types = id }
+        }
+        en.fields_key = en.name(b"\x01#fields", e)
+        en.known.length = en.name(b"length", e)
+        en.known.name = en.name(b"name", e)
+        en.known.prototype = en.name(b"prototype", e)
+        en.known.constructor = en.name(b"constructor", e)
+        en.known.message = en.name(b"message", e)
+        en.known.next = en.name(b"next", e)
+        en.known.done = en.name(b"done", e)
+        en.known.value = en.name(b"value", e)
+        en.known.to_text = en.name(b"toString", e)
+        en.known.to_json = en.name(b"toJSON", e)
+        en.known.empty_key = en.name(b"", e)
+        en.known.value_of = en.name(b"valueOf", e)
+        let label = narrow_text(mut en.heap, b"Symbol.iterator", e)
+        let symbol = en.heap.symbol(label, e)
+        let _ = en.heap.root(symbol)
+        if symbol.key() is Some(k) { en.known.iterator = k }
+        let clock = narrow_text(mut en.heap, b"time", e)
+        let hidden = en.heap.symbol(clock, e)
+        let _ = en.heap.root(hidden)
+        if hidden.key() is Some(k) { en.known.time = k }
+        natives.install(mut en, e)
+        en.built_in = en.globals.len()
+        en
+    }
+    pub fn name(mut self, bytes: [u8], e: Epoch) -> Key {
+        let t = text_of(mut self.heap, bytes, e)
+        texts.key_of(mut self, t, e)
+    }
+    pub fn name_of(mut self, b: [u8], e: Epoch) -> Key {
+        let hash = texts.hash_units(Narrow(b))
+        let found = self.names.find(hash, |i| {
+            let a = self.heap.atom(i as usize, e)
+            a.hash() == hash && equal_units(units(a), Narrow(b))
+        })
+        if found is Some(i) && self.heap.atom(i as usize, e).value().key() is Some(k) { return k }
+        self.atom_of(narrow_text(mut self.heap, b, e), e)
+    }
+    pub fn atom_of(mut self, t: Text, e: Epoch) -> Key {
+        let hash = hash_text(t)
+        let mine = units(t)
+        let found = self.names.find(hash, |i| {
+            let a = self.heap.atom(i as usize, e)
+            a.len() == t.len() && a.hash() == hash && equal_units(units(a), mine)
+        })
+        let id = if found is Some(i) {
+            i
+        } else {
+            let own = if t.source() is Some(_) {
+                match units(t) {
+                    Narrow(b) => narrow_text(mut self.heap, b, e)
+                    Wide(u) => texts.wide_text(mut self.heap, u, e)
+                }
+            } else {
+                t
+            }
+            let _ = hash_text(own)
+            own.mark(NOT_NUMBER)
+            self.heap.add_atom(own)
+            let n = self.heap.atom_count() as u32 - 1
+            self.names.add(hash, n, |i| key_hash(self.heap, i, e))
+            n
+        }
+        self.heap.atom(id as usize, e).value().key() else { panic("a name is no key") }
+    }
+    @inline
+    pub fn empty_text(self, e: Epoch) -> Value from e { self.heap.rooted(self.known.empty, e) }
+    @inline
+    @inline
+    pub fn single_byte(self, unit: u8, e: Epoch) -> Value from e { self.heap.rooted(self.known.single + unit as u32, e) }
+    pub fn single(self, unit: u16, e: Epoch) -> Value? from e {
+        if unit >= 256 { return None }
+        Some(self.heap.rooted(self.known.single + unit as u32, e))
+    }
+    @inline
+    pub fn prototype(self, which: usize, e: Epoch) -> Value from e
+        requires which < PROTOTYPES
+    {
+        self.heap.rooted(self.prototypes[which], e)
+    }
+    pub fn prototype_id(mut self, v: Value, e: Epoch) -> u32 {
+        let Some(o) = v.object() else { return NO_PROTOTYPE }
+        let hash = v.fingerprint()
+        let found = self.proto_index.find(hash, |i| self.heap.rooted(self.protos.get(i as usize), e).same(v))
+        if found is Some(i) { return i }
+        o.mark(cells.IS_PROTOTYPE)
+        if !o.has(cells.DICTIONARY) { o.set_shape(self.shapes.apart(mut self.heap, o.shape()), self.heap) }
+        let id = self.protos.len() as u32
+        let root = self.heap.root(v)
+        if !self.protos.push(root) { panic("too many prototypes") }
+        let _ = self.wishes.push(0)
+        self.proto_index.add(hash, id, |i| self.heap.rooted(self.protos.get(i as usize), e).fingerprint())
+        id
+    }
+    @inline
+    pub fn prototype_of_shape(self, shape: u32, e: Epoch) -> Value from e {
+        let p = self.shapes.get(shape).prototype
+        if p == NO_PROTOTYPE { return Value.null() }
+        self.heap.rooted(self.protos.get(p as usize), e)
+    }
+    @inline
+    pub fn shape_for(self, which: usize) -> u32
+        requires which < PROTOTYPES
+    {
+        self.roots_of[which]
+    }
+    pub fn known_global(self, key: Key) -> u32? {
+        let found = self.global_index.find(key.value().fingerprint(), |i| self.globals.get(i as usize).key == key)
+        if found is Some(i) { Some(self.globals.get(i as usize).root) } else { None }
+    }
+    pub fn global(mut self, key: Key) -> u32 {
+        let hash = key.value().fingerprint()
+        let found = self.global_index.find(hash, |i| self.globals.get(i as usize).key == key)
+        if found is Some(i) { return self.globals.get(i as usize).root }
+        let id = self.globals.len() as u32
+        let root = self.heap.root(Value.hole())
+        if !self.globals.push(Global { key, root }) { panic("too many global names") }
+        self.global_index.add(hash, id, |i| self.globals.get(i as usize).key.value().fingerprint())
+        root
+    }
+    pub fn array(mut self, len: usize, room: usize, e: Epoch) -> Array from e {
+        let items = self.heap.long(max(len, room), Value.hole(), e)
+        let shape = self.shape_for(ARRAY_PROTOTYPE)
+        self.heap.array(shape, items, len, e)
+    }
+    pub fn given_to(self, r: Registers) -> u32 {
+        let back = r.back()
+        let op = self.ops.get(self.index_of(back)) as usize
+        if self.index_of(back) == 0 || op == CALL_SPREAD || op == FORWARD || back.step().b == 255 { self.given } else { back.step().b as u32 }
+    }
+    @inline
+    pub fn push(mut self, a: Array, v: Value, e: Epoch) {
+        if !a.push_fast(v, mut self.heap) { self.push_slow(a, v, e) }
+    }
+    @noinline
+    fn push_slow(mut self, a: Array, v: Value, e: Epoch) {
+        self.reserve(a, a.len() + 1, e)
+        let _ = a.push_fast(v, mut self.heap)
+    }
+    pub fn reserve(mut self, a: Array, wanted: usize, e: Epoch) {
+        if a.items().room() >= wanted { return }
+        let n = a.len()
+        let room = max(wanted, if n < 6 { 6 } else { n + n / 2 + 2 })
+        let items = self.heap.long(room, Value.hole(), e)
+        items.copy(0, a.items(), 0, n, mut self.heap)
+        a.set_items(items, mut self.heap)
+    }
+    pub fn print(mut self, bytes: [u8]) { for b in bytes { let _ = self.out.push(b) } }
+    pub fn print_text(mut self, t: Text, e: Epoch) {
+        let u = units(texts.flat(mut self.heap, t, e))
+        var i = 0
+        while i < u.len() {
+            var code = u.at(i) as u32
+            i += 1
+            if code & 0xfc00 == 0xd800 && i < u.len() && u.at(i) & 0xfc00 == 0xdc00 {
+                code = 0x10000 + ((code & 0x3ff) << 10) + (u.at(i) & 0x3ff) as u32
+                i += 1
+            }
+            if code < 0x80 {
+                self.print([code as u8])
+            } else if code < 0x800 {
+                self.print([0xc0 | (code >> 6) as u8, 0x80 | (code & 63) as u8])
+            } else if code < 0x10000 {
+                self.print([0xe0 | (code >> 12) as u8, 0x80 | (code >> 6 & 63) as u8, 0x80 | (code & 63) as u8])
+            } else {
+                self.print([0xf0 | (code >> 18) as u8, 0x80 | (code >> 12 & 63) as u8, 0x80 | (code >> 6 & 63) as u8, 0x80 | (code & 63) as u8])
+            }
+        }
+    }
+
+    pub fn throw(mut self, v: Value) -> never
+        fails Thrown
+    {
+        self.heap.set_root(self.thrown, v)
+        fail Thrown {}
+    }
+    pub fn fault(mut self, which: usize, what: str, e: Epoch) -> never
+        fails Thrown
+        requires which < PROTOTYPES
+    {
+        let t = text_of(mut self.heap, what.bytes(), e)
+        let o = self.error(which, t.value(), e)
+        self.throw(o)?
+    }
+    pub fn error(mut self, which: usize, message: Value, e: Epoch) -> Value from e
+        requires which < PROTOTYPES
+    {
+        let o = new_object(mut self, self.shape_for(which), e)
+        o.mark(cells.IS_ERROR)
+        if !message.is_undefined() { define(mut self, o, self.known.message, message, HIDDEN_PROPERTY, e) }
+        o.value()
+    }
+    pub fn type_error(mut self, what: str, e: Epoch) -> never
+        fails Thrown
+    {
+        self.fault(TYPE_ERROR, what, e)?
+    }
+    pub fn note(mut self, op: usize, name: u32, place: u32) {
+        let _ = self.ops.push(op as u8)
+        let _ = self.notes.push(name)
+        let _ = self.tries.push(0)
+        let _ = self.places.push(place)
+    }
+    pub fn tries_again(mut self, at: At) -> bool {
+        let pc = self.index_of(at)
+        let n = self.tries.get(pc)
+        if n >= MOST_TRIES { return false }
+        self.tries.set(pc, n + 1)
+        true
+    }
+    @inline
+    pub fn index_of(self, at: At) -> usize { at.since(self.start) as usize }
+    @inline
+    fn many_place(self, shape: u32, name: u32) -> (Many, usize)? {
+        let key = (shape as u64) << 32 | name as u64
+        let i = many_index(shape, name)
+        let one = self.manys.get(i)
+        if one.key == key { return Some((one, i)) }
+        let two = self.manys.get(i ^ 1)
+        if two.key == key { Some((two, i ^ 1)) } else { None }
+    }
+    @inline
+    pub fn many(self, move c: Cell, name: u32, e: Epoch) -> Value? from (c, e) {
+        let shape = c.shape()
+        let (m, i) = self.many_place(shape, name)?
+        self.of_many(c, shape, m, i, e)
+    }
+    @inline
+    fn of_many(self, move c: Cell, shape: u32, m: Many, i: usize, e: Epoch) -> Value? from (c, e) {
+        if m.kind == OWN { return c.own_field(m.d) }
+        if m.kind == OWN_STORED { return c.stored(shape, m.d, m.c) }
+        if m.kind == HELD { return Some(self.heap.rooted(self.many_roots + i as u32, e)) }
+        None
+    }
+    @inline
+    pub fn set_many(mut self, o: Object, name: u32, v: Value, e: Epoch) -> bool {
+        let shape = o.shape()
+        let Some((m, i)) = self.many_place(shape, name) else { return false }
+        self.set_by_many(o, shape, m, i, v, e)
+    }
+    @inline
+    fn set_by_many(mut self, o: Object, shape: u32, m: Many, i: usize, v: Value, e: Epoch) -> bool {
+        if m.kind == OWN { return o.cell().set_field(shape, m.d, v, mut self.heap) }
+        if m.kind == OWN_STORED { return o.cell().set_stored(shape, m.d, m.c, v, mut self.heap) }
+        if m.kind == ADDED { return o.cell().set_new_field(shape, m.d, self.heap.rooted(self.many_roots + i as u32, e).to_int() as u32, v, mut self.heap) }
+        false
+    }
+    @inline
+    pub fn type_name(self, v: Value, int: u64, other: u64, e: Epoch) -> Value from e { self.heap.rooted(self.known.types + type_of(v, int, other), e) }
+    pub fn unlearn(mut self) {
+        self.turn += 1
+        for i in 0..self.manys.len() { self.manys.set(i, Many {}) }
+    }
+    pub fn learn(mut self, shape: u32, name: u32, how: Many, v: Value, e: Epoch) {
+        let key = (shape as u64) << 32 | name as u64
+        let i = many_index(shape, name)
+        let old = self.manys.get(i)
+        if old.key != 0 && old.key != key {
+            self.manys.set(i ^ 1, old)
+            self.heap.set_root(self.many_roots + (i ^ 1) as u32, self.heap.rooted(self.many_roots + i as u32, e))
+        }
+        self.manys.set(i, Many { key, kind: how.kind, d: how.d, c: how.c })
+        self.heap.set_root(self.many_roots + i as u32, v)
+        self.used = true
+    }
+    pub fn is_watched(self, key: Key) -> bool { self.watched.get((key.number() *% 0x9e37_79b9_7f4a_7c15 >> 52) as usize) != 0 }
+    pub fn watch(mut self, key: Key) { self.watched.set((key.number() *% 0x9e37_79b9_7f4a_7c15 >> 52) as usize, 1) }
+    @inline
+    pub fn met(self, o: Object, key: Key, e: Epoch) -> Value? from (o, e) {
+        let shape = o.shape()
+        let i = met_index(shape, key)
+        let m = self.mets.get(i)
+        if m.key != key.number() || m.shape != shape || m.turn != self.turn { return None }
+        match m.kind {
+            OWN => o.cell().field(shape, m.d)
+            OWN_STORED => o.cell().stored(shape, m.d, m.c)
+            _ => Some(self.heap.rooted(self.met_roots + i as u32, e))
+        }
+    }
+    pub fn meet(mut self, shape: u32, key: Key, kind: u8, d: u8, c: u8, v: Value) {
+        let i = met_index(shape, key)
+        self.mets.set(i, Met { key: key.number(), shape, turn: self.turn, kind, d, c })
+        self.heap.set_root(self.met_roots + i as u32, v)
+        self.used = true
+    }
+    pub fn wish(mut self, shape: u32, count: usize) {
+        let p = self.shapes.get(shape).prototype
+        if p == NO_PROTOTYPE || p as usize >= self.wishes.len() { return }
+        let old = self.wishes.get(p as usize)
+        if old as usize >= count || count > 28 { return }
+        self.wishes.set(p as usize, count as u8)
+        slow.forget(mut self)
+    }
+    pub fn is_callable(self, v: Value) -> bool { v.kind() == cells.FUNCTION || v.kind() == cells.NATIVE || v.kind() == cells.BOUND }
+    pub fn call_value(mut self, w: Registers, callee: u8, count: u32, mut e: Epoch) -> Value from e
+        fails Thrown
+    {
+        if w.get(callee, e).bound() is Some(b) {
+            let given = b.given().array() else { return Value.undefined() }
+            let n = given.len()
+            if n + count as usize > 200 { self.fault(RANGE_ERROR, "too many arguments", e)? }
+            for i in 0..count as usize { w.set((count as usize + n - i) as u8, w.get((count as usize - i) as u8, e)) }
+            for i in 0..n { w.set(i as u8 + 1, given.get(i)) }
+            w.set(0, b.this())
+            w.set(callee, b.target())
+            return self.call_value(w, callee, count + n as u32, mut e)?
+        }
+        if w.get(callee, e).native() is Some(n) {
+            let f = run_of(n.which() as usize)
+            f(mut self, Args { r: w, count }, mut e)?
+            return w.get(0, e)
+        }
+        let Some(f) = w.get(callee, e).function() else { self.type_error("this is not a function", e)? }
+        let code = self.codes.get(f.code() as usize)
+        if code.is_class { self.type_error("Class constructor cannot be invoked without 'new'", e)? }
+        self.run_function(w, callee, count, mut e)?
+    }
+    pub fn ready(mut self, w: Registers, callee: Value, count: u32) -> Ready {
+        if callee.function() is Some(f) && self.depth <= 300 && (!w.is_deep(self.heap) || self.heap.deepen(w)) {
+            let code = self.codes.get(f.code() as usize)
+            if !code.is_class && code.params as u32 <= count { return Ready { at: self.start.enter_function(f), direct: true } }
+        }
+        Ready { at: self.start, direct: false }
+    }
+    @inline
+    pub fn call_ready(mut self, c: Ready, w: Registers, from: Registers, callee: u8, count: u32, mut e: Epoch) -> Value from e
+        fails Thrown
+    {
+        if !c.direct {
+            w.set(253, from.get(callee, e))
+            return self.call_value(w, 253, count, mut e)?
+        }
+        self.given = count
+        w.open(from.get(callee, e), self.start, w)
+        self.depth += 1
+        let end = go(c.at, w, mut self, cells.INT, cells.OTHER, mut e)
+        self.depth -= 1
+        if end == Thrown { fail Thrown {} }
+        w.get(0, e)
+    }
+    pub fn run_script(mut self, id: u32, mut e: Epoch) -> bool {
+        let w = self.heap.first_registers()
+        let code = self.codes.get(id as usize)
+        let f = self.heap.function(self.shape_for(FUNCTION_PROTOTYPE), id, cells.Entry.of(code.entry), 0, e)
+        w.set(253, f.value())
+        w.set(0, Value.undefined())
+        let _ = self.run_function(w, 253, 0, mut e) catch { _ => return false }
+        true
+    }
+    pub fn print_thrown(mut self, mut e: Epoch) {
+        let w = self.heap.first_registers()
+        w.set(1, self.heap.rooted(self.thrown, e))
+        let t = convert.text_at(mut self, w, 1, w.window(4), mut e) catch { _ => return }
+        self.print_text(t, e)
+        self.print(b"\n")
+    }
+    pub fn run_function(mut self, w: Registers, callee: u8, count: u32, mut e: Epoch) -> Value from e
+        fails Thrown
+    {
+        let Some(f) = w.get(callee, e).function() else { self.type_error("this is not a function", e)? }
+        if self.depth > MOST_NESTED || w.is_deep(self.heap) && !self.heap.deepen(w) { self.fault(RANGE_ERROR, "Maximum call stack size exceeded", e)? }
+        let code = self.codes.get(f.code() as usize)
+        for i in count + 1..code.params as u32 + 1 { w.set(i as u8, Value.undefined()) }
+        self.given = count
+        w.open(f.value(), self.start, w)
+        self.depth += 1
+        let end = go(self.start.enter_function(f), w, mut self, cells.INT, cells.OTHER, mut e)
+        self.depth -= 1
+        if end == Thrown { fail Thrown {} }
+        w.get(0, e)
+    }
+}
+
+@inline
+fn met_index(shape: u32, key: Key) -> usize { ((key.number() ^ (shape as u64) << 32) *% 0x9e37_79b9_7f4a_7c15 >> 56) as usize }
+
+@inline
+pub fn many_index(shape: u32, name: u32) -> usize { ((shape *% 0x9e37_79b1 +% name *% 0x85eb_ca6b) >> 22) as usize }

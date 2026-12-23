@@ -1,0 +1,163 @@
+use cells.{Heap, Key, Table}
+
+pub const HIDDEN: u8 = 1
+pub const ACCESSOR: u8 = 2
+pub const LOCKED: u8 = 4
+pub const NO_PROTOTYPE: u32 = 0xffff_ffff
+const LARGEST_SHAPE: u32 = 128
+
+pub struct Index {
+    slots: Table<u32>
+    used: usize = 0
+}
+
+impl Index {
+    pub fn new(room: usize) -> Index
+        needs Alloc
+    {
+        var slots: Table<u32> = Table.new(room)
+        slots.reach(64, 0)
+        Index { move slots }
+    }
+    @inline
+    pub fn find(self, hash: u32, good: fn(u32) -> bool) -> u32? {
+        let mask = self.slots.len() - 1
+        var i = hash as usize & mask
+        loop {
+            let id = self.slots.get(i)
+            if id == 0 { return None }
+            if good(id - 1) { return Some(id - 1) }
+            i = (i + 1) & mask
+        }
+    }
+    pub fn add(mut self, hash: u32, id: u32, hash_of: fn(u32) -> u32) {
+        self.used += 1
+        let size = self.slots.len()
+        if self.used * 2 > size {
+            self.slots.cut(0)
+            self.slots.reach(size * 2, 0)
+            for other in 0..id { self.place(hash_of(other), other) }
+        }
+        self.place(hash, id)
+    }
+    fn place(mut self, hash: u32, id: u32) {
+        let mask = self.slots.len() - 1
+        var i = hash as usize & mask
+        while self.slots.get(i) != 0 { i = (i + 1) & mask }
+        self.slots.set(i, id + 1)
+    }
+}
+
+pub struct Shape {
+    pub prototype: u32
+    pub count: u32
+    pub parent: u32
+    pub first: u32
+    pub key: Key
+    pub flags: u8
+    pub room: u8
+    pub kinds: u8
+}
+
+pub struct Property {
+    pub key: Key
+    pub flags: u8
+}
+
+pub struct Shapes {
+    pub all: Table<Shape>
+    properties: Table<Property>
+    ways: Index
+}
+
+fn way_hash(parent: u32, key: Key, flags: u8, room: u8) -> u32 {
+    let h = (key.number() ^ (parent as u64) << 36 ^ flags as u64 << 1 ^ room as u64 << 28) *% 0x9e37_79b9_7f4a_7c15
+    (h >> 32) as u32
+}
+
+const ROOT: u32 = 0xffff_fffe
+const LONE: u32 = 0xffff_fffd
+
+fn hash_of_shape(all: Table<Shape>, id: u32) -> u32 {
+    let s = all.get(id as usize)
+    if s.parent == LONE { return way_hash(s.prototype, Key.index(1), 0x80, s.room) +% id }
+    if s.parent == ROOT { return way_hash(s.prototype, Key.index(1), 0x80, s.room) }
+    way_hash(s.parent, s.key, s.flags, s.room)
+}
+
+impl Shapes {
+    pub fn new(mut h: Heap) -> Shapes
+        needs Alloc
+    {
+        var s = Shapes { all: Table.new(0x10_0000), properties: Table.new(0x40_0000), ways: Index.new(0x40_0000) }
+        for _ in 0..2 { let _ = s.root(mut h, NO_PROTOTYPE, 255) }
+        s
+    }
+    @inline
+    pub fn get(self, id: u32) -> Shape { self.all.get(id as usize) }
+    pub fn root(mut self, mut h: Heap, prototype: u32, room: u8) -> u32 {
+        let hash = way_hash(prototype, Key.index(1), 0x80, room)
+        let found = self.ways.find(hash, |id| {
+            let s = self.all.get(id as usize)
+            s.parent == ROOT && s.prototype == prototype && s.room == room && room != 255
+        })
+        if found is Some(id) { return id }
+        self.add_shape(mut h, hash, Shape { prototype, count: 0, parent: ROOT, first: 0, key: Key.index(1), flags: 0, room, kinds: 0 })
+    }
+    pub fn lone(mut self, mut h: Heap, prototype: u32, room: u8) -> u32 {
+        let id = self.all.len() as u32
+        self.add_shape(mut h, way_hash(prototype, Key.index(1), 0x80, room) +% id, Shape { prototype, count: 0, parent: LONE, first: 0, key: Key.index(1), flags: 0, room, kinds: 0 })
+    }
+    pub fn apart(mut self, mut h: Heap, id: u32) -> u32 {
+        let s = self.get(id)
+        self.copied(mut h, id, self.lone(mut h, s.prototype, s.room))
+    }
+    fn copied(mut self, mut h: Heap, id: u32, root: u32) -> u32 {
+        var to = root
+        for i in 0..self.get(id).count {
+            let p = self.property(id, i)
+            to = self.after(mut h, to, p.key, p.flags) else { panic("an object that is too large") }
+        }
+        to
+    }
+    fn add_shape(mut self, mut h: Heap, hash: u32, s: Shape) -> u32 {
+        let id = self.all.len() as u32
+        if !self.all.push(s) { panic("too many shapes") }
+        h.knows(id, s.room)
+        self.ways.add(hash, id, |other| hash_of_shape(self.all, other))
+        id
+    }
+    pub fn after(mut self, mut h: Heap, from: u32, key: Key, flags: u8) -> u32? {
+        let old = self.get(from)
+        let hash = way_hash(from, key, flags, old.room)
+        let found = self.ways.find(hash, |id| {
+            let s = self.all.get(id as usize)
+            s.parent == from && s.key == key && s.flags == flags
+        })
+        if found is Some(id) { return Some(id) }
+        if old.count >= LARGEST_SHAPE && flags == 0 { return None }
+        var first = old.first
+        if first + old.count != self.properties.len() as u32 || old.count == 0 {
+            first = self.properties.len() as u32
+            for i in 0..old.count { self.add_property(self.properties.get((old.first + i) as usize)) }
+        }
+        self.add_property(Property { key, flags })
+        Some(self.add_shape(mut h, hash, Shape { prototype: old.prototype, count: old.count + 1, parent: from, first, key, flags, room: old.room, kinds: old.kinds | flags }))
+    }
+    fn add_property(mut self, p: Property) { if !self.properties.push(p) { panic("too many properties") } }
+    pub fn slot(self, id: u32, key: Key) -> u32? {
+        let s = self.get(id)
+        let all = self.properties.all()[s.first as usize..(s.first + s.count) as usize]
+        for i in 0..all.len { if all[i].key == key { return Some(i as u32) } }
+        None
+    }
+    pub fn property(self, id: u32, slot: u32) -> Property {
+        let s = self.get(id)
+        if slot >= s.count { panic("a slot that the shape does not have") }
+        self.properties.get((s.first + slot) as usize)
+    }
+    pub fn moved(mut self, mut h: Heap, id: u32, prototype: u32) -> u32 {
+        let root = self.root(mut h, prototype, self.get(id).room)
+        self.copied(mut h, id, root)
+    }
+}

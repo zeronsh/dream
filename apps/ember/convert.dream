@@ -1,0 +1,235 @@
+use cells
+use engine
+use texts
+use cells.{Epoch, INT, Registers, Text, Value}
+use engine.{Engine, Thrown}
+use objects.{class_name, raw}
+use std.room.Room
+use texts.{compare, equal, join, number_of, number_text, text_of, units}
+
+@derive(Eq)
+pub enum Hint { Any, Number, Text }
+
+pub fn wrap(x: f64) -> i32 {
+    wrap_near(x) else { wrap_large(x) }
+}
+
+@inline
+pub fn wrap_near(x: f64) -> i32? {
+    let n = x as i64
+    if n > i64.MIN / 2 && n < i64.MAX / 2 { Some(n as i32) } else { None }
+}
+
+@noinline
+fn wrap_large(x: f64) -> i32 {
+    if x != x || x.abs() == f64.INFINITY { return 0 }
+    let t = x.trunc()
+    if t.abs() < 9.2e18 { return t as i64 as i32 }
+    let bits = t.to_bits()
+    let exponent = (bits >> 52 & 0x7ff) as i32 - 1075
+    if exponent >= 32 { return 0 }
+    let low = ((bits & 0xf_ffff_ffff_ffff | 0x10_0000_0000_0000) << exponent as u32) as i64
+    if x < 0.0 { (0 -% low) as i32 } else { low as i32 }
+}
+
+pub fn whole_of(x: f64) -> f64 { if x != x { 0.0 } else { x.trunc() } }
+
+pub fn place_of(x: f64, len: usize) -> usize {
+    let w = whole_of(x)
+    if w < 0.0 { return max(len as f64 + w, 0.0) as usize }
+    min(w, len as f64) as usize
+}
+
+pub fn is_truthy(v: Value) -> bool {
+    if v.is_truth() { return v.is_true() }
+    if v.is_int(INT) { return v.to_int() != 0 }
+    if v.is_number(INT) {
+        let x = v.to_double()
+        return x == x && x != 0.0
+    }
+    if v.text() is Some(t) { return t.len() != 0 }
+    !v.is_nothing() && !v.is_hole()
+}
+
+pub fn number_plain(mut en: Engine, v: Value, e: Epoch) -> f64? {
+    if v.is_number(INT) { return Some(v.to_number(INT)) }
+    if v.is_undefined() || v.is_hole() { return Some(f64.NAN) }
+    if v.is_null() { return Some(0.0) }
+    if v.is_truth() { return Some(if v.is_true() { 1.0 } else { 0.0 }) }
+    if v.text() is Some(t) { return Some(number_of(units(texts.flat(mut en.heap, t, e)))) }
+    None
+}
+
+pub fn text_plain(mut en: Engine, move v: Value, e: Epoch) -> Text? from (v, e) {
+    if v.text() is Some(t) { return Some(t) }
+    if v.is_int(INT) && v.to_int() >= 0 && v.to_int() < 10 { return en.single(48 + v.to_int() as u16, e)?.text() }
+    if v.is_int(INT) { return Some(texts.whole_text(mut en.heap, v.to_int(), e)) }
+    if v.is_number(INT) { return Some(number_text(mut en.heap, v.to_number(INT), e)) }
+    let word = if v.is_null() { "null" } else if v.is_true() { "true" } else if v.is_truth() { "false" } else if v.is_undefined() || v.is_hole() { "undefined" } else { return None }
+    Some(text_of(mut en.heap, word.bytes(), e))
+}
+
+pub fn read(mut en: Engine, r: Registers, i: u8, key: cells.Key, w: Registers, mut e: Epoch) -> Value from e
+    fails Thrown
+{
+    let v = raw(mut en, r.get(i, e), key, e)
+    let Some(pair) = v.long() else { return v }
+    let getter = pair.get(0)
+    if getter.is_undefined() { return getter }
+    w.set(253, getter)
+    w.set(0, r.get(i, e))
+    en.call_value(w, 253, 0, mut e)?
+}
+
+pub fn primitive_at(mut en: Engine, r: Registers, i: u8, hint: Hint, w: Registers, mut e: Epoch) -> Value from e
+    fails Thrown
+{
+    if !r.get(i, e).is_object() { return r.get(i, e) }
+    let dated = hint == Any && r.get(i, e).object() is Some(o) && !raw(mut en, o.value(), en.known.time, e).is_undefined()
+    let names = if hint == Text || dated { [en.known.to_text, en.known.value_of] } else { [en.known.value_of, en.known.to_text] }
+    for name in names {
+        let f = read(mut en, r, i, name, w, mut e)?
+        if !en.is_callable(f) { continue }
+        w.set(253, f)
+        w.set(0, r.get(i, e))
+        let v = en.call_value(w, 253, 0, mut e)?
+        if !v.is_object() { return again_at(mut en, w, e) }
+    }
+    en.type_error("Cannot convert object to primitive value", e)?
+}
+
+fn again_at(mut en: Engine, w: Registers, e: Epoch) -> Value from e {
+    let _ = en
+    w.get(0, e)
+}
+
+pub fn number_at(mut en: Engine, r: Registers, i: u8, w: Registers, mut e: Epoch) -> f64
+    fails Thrown
+{
+    if number_plain(mut en, r.get(i, e), e) is Some(x) { return x }
+    let v = primitive_at(mut en, r, i, Number, w, mut e)?
+    if number_plain(mut en, v, e) is Some(x) { return x }
+    en.type_error("Cannot convert a Symbol value to a number", e)?
+}
+
+pub fn text_at(mut en: Engine, r: Registers, i: u8, w: Registers, mut e: Epoch) -> Text from e
+    fails Thrown
+{
+    if r.get(i, e).is_object() {
+        let v = primitive_at(mut en, r, i, Text, w, mut e)?
+        w.set(0, v)
+        if text_plain(mut en, w.get(0, e), e) is Some(t) { return t }
+    }
+    if text_plain(mut en, r.get(i, e), e) is Some(t) { return t }
+    en.type_error("Cannot convert a Symbol value to a string", e)?
+}
+
+pub fn key_at(mut en: Engine, r: Registers, i: u8, w: Registers, mut e: Epoch) -> cells.Key
+    fails Thrown
+{
+    if plain_key(mut en, r.get(i, e), e) is Some(k) { return k }
+    let v = primitive_at(mut en, r, i, Text, w, mut e)?
+    if plain_key(mut en, v, e) is Some(k) { return k }
+    en.type_error("this is no name of a property", e)?
+}
+
+pub fn plain_key(mut en: Engine, v: Value, e: Epoch) -> cells.Key? {
+    if v.key() is Some(k) && (k.is_index() || v.kind() == cells.SYMBOL) { return Some(k) }
+    let t = text_plain(mut en, v, e)?
+    Some(texts.key_of(mut en, t, e))
+}
+
+pub fn add_at(mut en: Engine, r: Registers, b: u8, x: Value, c: u8, w: Registers, mut e: Epoch) -> Value from e
+    fails Thrown
+{
+    let _ = x
+    if r.get(b, e).is_object() || r.get(c, e).is_object() {
+        let p = primitive_at(mut en, r, b, Any, w, mut e)?
+        w.set(1, p)
+        let q = primitive_at(mut en, r, c, Any, w.window(1), mut e)?
+        w.set(2, q)
+        return add_plain(mut en, w.get(1, e), w.get(2, e), e)?
+    }
+    add_plain(mut en, r.get(b, e), r.get(c, e), e)?
+}
+
+pub fn add_plain(mut en: Engine, move x: Value, move y: Value, e: Epoch) -> Value from (x, y, e)
+    fails Thrown
+{
+    if x.is_text() || y.is_text() {
+        if text_plain(mut en, x, e) is Some(s) && text_plain(mut en, y, e) is Some(t) {
+            if s.len() + t.len() > 0x1fff_ffff { en.fault(engine.RANGE_ERROR, "Invalid string length", e)? }
+            return join(mut en.heap, s, t, e).value()
+        }
+    } else if number_plain(mut en, x, e) is Some(p) && number_plain(mut en, y, e) is Some(q) {
+        return Value.number(p + q)
+    }
+    en.type_error("Cannot convert a Symbol value to a string", e)?
+}
+
+pub fn is_same(mut en: Engine, a: Value, b: Value, e: Epoch) -> bool {
+    if a.is_number(INT) && b.is_number(INT) { return a.to_number(INT) == b.to_number(INT) }
+    if a.same(b) { return true }
+    if a.text() is Some(s) && b.text() is Some(t) { return equal(mut en.heap, s, t, e) }
+    false
+}
+
+pub fn is_equal_at(mut en: Engine, r: Registers, b: u8, c: u8, w: Registers, mut e: Epoch) -> bool
+    fails Thrown
+{
+    let (p, q) = (r.get(b, e).is_object(), r.get(c, e).is_object())
+    if p == q || p && r.get(c, e).is_nothing() || q && r.get(b, e).is_nothing() { return is_equal(mut en, r.get(b, e), r.get(c, e), e) }
+    if p {
+        let v = primitive_at(mut en, r, b, Any, w, mut e)?
+        w.set(1, v)
+        return is_equal(mut en, w.get(1, e), r.get(c, e), e)
+    }
+    let v = primitive_at(mut en, r, c, Any, w, mut e)?
+    w.set(1, v)
+    is_equal(mut en, r.get(b, e), w.get(1, e), e)
+}
+
+pub fn is_equal(mut en: Engine, a: Value, b: Value, e: Epoch) -> bool {
+    if a.is_nothing() || b.is_nothing() { return a.is_nothing() && b.is_nothing() }
+    if a.is_object() || b.is_object() || a.is_text() && b.is_text() { return is_same(mut en, a, b, e) }
+    if number_plain(mut en, a, e) is Some(x) && number_plain(mut en, b, e) is Some(y) { return x == y }
+    a.same(b)
+}
+
+pub fn order_at(mut en: Engine, r: Registers, b: u8, c: u8, w: Registers, mut e: Epoch) -> Ordering?
+    fails Thrown
+{
+    let p = primitive_at(mut en, r, b, Number, w, mut e)?
+    w.set(1, p)
+    let q = primitive_at(mut en, r, c, Number, w.window(1), mut e)?
+    w.set(2, q)
+    let (x, y) = (w.get(1, e), w.get(2, e))
+    if x.text() is Some(s) && y.text() is Some(t) { return Some(compare(mut en.heap, s, t, e)) }
+    if number_plain(mut en, x, e) is Some(m) && number_plain(mut en, y, e) is Some(n) {
+        return if m < n { Some(Less) } else if m > n { Some(Greater) } else if m == n { Some(Equal) } else { None }
+    }
+    en.type_error("Cannot convert a Symbol value to a number", e)?
+}
+
+pub const TYPE_NAMES: [str; 7] = ["object", "undefined", "boolean", "number", "string", "symbol", "function"]
+
+@inline
+pub fn type_of(v: Value, int: u64, other: u64) -> u32 {
+    if v.is_number(int) { return 3 }
+    if v.cell(other) is Some(c) {
+        if c.is_text() { return 4 }
+        let kind = c.kind()
+        if kind == cells.SYMBOL { return 5 }
+        return if kind == cells.FUNCTION || kind == cells.NATIVE || kind == cells.BOUND { 6 } else { 0 }
+    }
+    if v.is_truth() { 2 } else if v.is_null() { 0 } else { 1 }
+}
+
+pub fn shown(mut en: Engine, move v: Value, e: Epoch) -> Text from (v, e) {
+    if text_plain(mut en, v, e) is Some(t) { return t }
+    if v.object() is Some(o) {
+        let name = class_name(o)
+        return texts.between(mut en.heap, b"#<", name, b">", e)
+    }
+    text_of(mut en.heap, b"Symbol()", e)
+}

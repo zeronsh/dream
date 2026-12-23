@@ -1,0 +1,1299 @@
+use lexer
+use lexer.{Kind, Lexer, SyntaxError, Token}
+use names.{
+    Names, is_reserved, BREAK, CASE, CATCH, CLASS, CONST, CONTINUE, DEBUGGER, DEFAULT, DELETE, DO, ELSE, EXTENDS, FINALLY, FOR, FUNCTION, IF, IN, INSTANCEOF, NEW, RETURN, SUPER, SWITCH, THIS, THROW, TRY, TYPEOF, VAR, VOID, WHILE, NULL, TRUE, FALSE, LET, STATIC, OF, GET, SET, ARGUMENTS, CONSTRUCTOR, ASYNC
+}
+use tree.{Declares, Form, Function, List, Member, NONE, Node, Operator, Prefix, Reference, Role, Scope, Tree}
+
+const DEEPEST: u32 = 1500
+const LOWEST: u8 = 1
+
+pub struct Parser {
+    tokens: Vec<Token>
+    i: usize = 0
+    pub tree: Tree = Tree {}
+    names: Names
+    held: Vec<u32> = []
+    scope: u32 = 0
+    function: u32 = 0
+    depth: u32 = 0
+    hoisted: Vec<(u32, u32)> = []
+}
+
+struct Binding {
+    op: Operator
+    strength: u8
+}
+
+fn binding(t: Token, no_in: bool) -> Binding? {
+    let (op, strength): (Operator, u8) = match t.kind {
+        Coalesce => (Coalesce, 1)
+        Or => (Or, 2)
+        And => (And, 3)
+        BitOr => (BitOr, 4)
+        BitXor => (BitXor, 5)
+        BitAnd => (BitAnd, 6)
+        Equal => (Equal, 7)
+        Unequal => (Unequal, 7)
+        Same => (Same, 7)
+        Different => (Different, 7)
+        Less => (Less, 8)
+        LessEqual => (LessEqual, 8)
+        Greater => (Greater, 8)
+        GreaterEqual => (GreaterEqual, 8)
+        ShiftLeft => (ShiftLeft, 9)
+        ShiftRight => (ShiftRight, 9)
+        ShiftOut => (ShiftOut, 9)
+        Plus => (Add, 10)
+        Minus => (Subtract, 10)
+        Star => (Multiply, 11)
+        Slash => (Divide, 11)
+        Percent => (Remainder, 11)
+        Power => (Power, 13)
+        Name if t.id == INSTANCEOF => (InstanceOf, 8)
+        Name if t.id == IN && !no_in => (In, 8)
+        _ => return None
+    }
+    Some(Binding { op, strength })
+}
+
+fn changes(kind: Kind) -> Operator? {
+    Some(match kind {
+        AssignPlus => Add
+        AssignMinus => Subtract
+        AssignStar => Multiply
+        AssignSlash => Divide
+        AssignPercent => Remainder
+        AssignPower => Power
+        AssignShiftLeft => ShiftLeft
+        AssignShiftRight => ShiftRight
+        AssignShiftOut => ShiftOut
+        AssignAnd => BitAnd
+        AssignOr => BitOr
+        AssignXor => BitXor
+        AssignBothAnd => And
+        AssignBothOr => Or
+        AssignCoalesce => Coalesce
+        _ => return None
+    })
+}
+
+pub fn parse(text: [u8], move names: Names) -> (Tree, Names)
+    needs Alloc
+    fails SyntaxError
+{
+    var known = move names
+    var lexer = Lexer { text }
+    lexer.run(mut known)?
+    let Lexer { tokens, .. } = move lexer
+    var p = Parser { move tokens, names: move known }
+    p.tree.scopes.push(Scope { parent: NONE, function: 0 })
+    p.tree.functions.push(Function { name: EMPTY, form: Script, parent: NONE, scope: 0, at: 0, end: text.len as u32 })
+    let from = p.held.len
+    while p.peek() != End { p.statement(true)? }
+    p.tree.functions[0].body = p.taken(from)
+    p.close_scope(0, 0)
+    p.tree.resolve(THIS, SUPER, NEW, ARGUMENTS)
+    let Parser { tree, names: used, .. } = move p
+    (move tree, move used)
+}
+
+const EMPTY: u32 = 0
+
+impl Parser {
+    fn peek(self) -> Kind { self.tokens[self.i].kind }
+    fn now(self) -> Token { self.tokens[self.i] }
+    fn after(self, by: usize) -> Token {
+        self.tokens[min(self.i + by, self.tokens.len - 1)]
+    }
+    fn step(mut self) -> Token {
+        let t = self.tokens[self.i]
+        if self.i + 1 < self.tokens.len { self.i += 1 }
+        t
+    }
+    fn wrong(self, what: str) -> never
+        needs Alloc
+        fails SyntaxError
+    {
+        fail SyntaxError { at: self.now().at, what: what.to_string() }
+    }
+    fn is_word(self, id: u32) -> bool { self.now().kind == Name && self.now().id == id }
+    fn eat(mut self, kind: Kind) -> bool {
+        let found = self.peek() == kind
+        if found { let _ = self.step() }
+        found
+    }
+    fn eat_word(mut self, id: u32) -> bool {
+        let found = self.is_word(id)
+        if found { let _ = self.step() }
+        found
+    }
+    fn expect_kind(mut self, kind: Kind)
+        needs Alloc
+        fails SyntaxError
+    {
+        if !self.eat(kind) { self.wrong("expected {kind:?}")? }
+    }
+    fn identifier(mut self) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        let t = self.now()
+        if t.kind != Name || is_reserved(t.id) { self.wrong("expected a name")? }
+        let _ = self.step()
+        t.id
+    }
+    fn end_statement(mut self)
+        needs Alloc
+        fails SyntaxError
+    {
+        if self.eat(Semicolon) || self.peek() == RBrace || self.peek() == End || self.now().after_line { return }
+        self.wrong("expected a semicolon")?
+    }
+    fn add(mut self, move node: Node, at: u32) -> u32
+        needs Alloc
+    {
+        self.tree.add(move node, at)
+    }
+    fn taken(mut self, from: usize) -> List
+        needs Alloc
+    {
+        let list = self.tree.keep(self.held[from..])
+        self.held.truncate(from)
+        list
+    }
+    fn open_scope(mut self) -> u32
+        needs Alloc
+    {
+        self.tree.scopes.push(Scope { parent: self.scope, function: self.function })
+        self.scope = self.tree.scopes.len as u32 - 1
+        self.scope
+    }
+    fn close_scope(mut self, id: u32, outer: u32)
+        needs Alloc
+    {
+        var mine: Vec<u32> = []
+        while self.hoisted.last() is Some((scope, f)) && scope == id {
+            mine.push(f)
+            let _ = self.hoisted.pop()
+        }
+        mine.reverse()
+        self.tree.scopes[id as usize].functions = self.tree.keep(mine)
+        self.scope = outer
+    }
+    fn refer(mut self, name: u32, at: u32, writes: bool) -> u32
+        needs Alloc
+    {
+        self.tree.references.push(Reference { name, scope: self.scope, at, writes })
+        let id = self.tree.references.len as u32 - 1
+        self.add(Name(id), at)
+    }
+    fn declare(mut self, name: u32, role: Role, at: u32) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        let scope = if role == Var { self.tree.functions[self.function as usize].scope } else { self.scope }
+        if self.tree.find(scope, name) is Some(v) {
+            let old = self.tree.variable(v).role
+            let new_lexical = role == Let || role == Const || role == Class
+            let old_lexical = old == Let || old == Const || old == Class
+            if new_lexical || old_lexical { self.wrong("a name is declared twice")? }
+            if role == Function || role == Parameter { self.tree.variables[v as usize].changed = true }
+            return v
+        }
+        self.tree.declare(scope, name, role, at)
+    }
+
+    fn statement(mut self, listed: bool)
+        needs Alloc
+        fails SyntaxError
+    {
+        self.depth += 1
+        if self.depth > DEEPEST { self.wrong("nested too deeply")? }
+        let t = self.now()
+        let at = t.at
+        let node = match t.kind {
+            LBrace => self.block()?
+            Semicolon => {
+                let _ = self.step()
+                self.add(Empty, at)
+            }
+            Name => self.word_statement(t, listed)?
+            _ => self.expression_statement()?
+        }
+        self.held.push(node)
+        self.depth -= 1
+    }
+    fn one(mut self) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        self.statement(false)?
+        self.held.pop() else { NONE }
+    }
+    fn expression_statement(mut self) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        let at = self.now().at
+        let e = self.expression(false)?
+        self.end_statement()?
+        self.add(Do(e), at)
+    }
+    fn block(mut self) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        let at = self.now().at
+        let outer = self.scope
+        let scope = self.open_scope()
+        let body = self.braces()?
+        self.close_scope(scope, outer)
+        self.add(Block { scope, body }, at)
+    }
+    fn braces(mut self) -> List
+        needs Alloc
+        fails SyntaxError
+    {
+        self.expect_kind(LBrace)?
+        let from = self.held.len
+        while self.peek() != RBrace {
+            if self.peek() == End { self.wrong("expected a closing brace")? }
+            self.statement(true)?
+        }
+        let _ = self.step()
+        self.taken(from)
+    }
+    fn word_statement(mut self, t: Token, listed: bool) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        let at = t.at
+        let next = self.after(1)
+        match t.id {
+            VAR => {
+                let _ = self.step()
+                let d = self.declarations(Var, false)?
+                self.end_statement()?
+                d
+            }
+            CONST => {
+                let _ = self.step()
+                if !listed { self.wrong("a declaration needs a block")? }
+                let d = self.declarations(Const, false)?
+                self.end_statement()?
+                d
+            }
+            LET if next.kind == Name && !(is_reserved(next.id)) || next.kind == LBracket || next.kind == LBrace => {
+                let _ = self.step()
+                if !listed { self.wrong("a declaration needs a block")? }
+                let d = self.declarations(Let, false)?
+                self.end_statement()?
+                d
+            }
+            FUNCTION => {
+                let _ = self.step()
+                if self.peek() == Star { self.wrong("generators are not supported")? }
+                let name = self.identifier()?
+                let _ = self.declare(name, Function, 0)?
+                let f = self.function_rest(name, Plain, at)?
+                if self.tree.node(f) is Closure(id) { self.tree.functions[id as usize].hoisted = true }
+                let target = self.refer(name, at, false)
+                self.held.push(f)
+                self.held.push(target)
+                let pair = self.taken(self.held.len - 2)
+                self.hoisted.push((self.scope, pair.from))
+                self.add(Empty, at)
+            }
+            CLASS => {
+                let _ = self.step()
+                let name = self.identifier()?
+                let _ = self.declare(name, Class, at)?
+                let c = self.class_rest(name, at)?
+                let target = self.refer(name, self.now().at, false)
+                let bind = self.add(Bind { target, value: c }, at)
+                let all = self.tree.keep([bind])
+                self.add(Declare { kind: Let, all }, at)
+            }
+            IF => {
+                let _ = self.step()
+                let test = self.head()?
+                let then = self.one()?
+                let other = if self.eat_word(ELSE) { self.one()? } else { NONE }
+                self.add(If { test, then, other }, at)
+            }
+            FOR => self.for_statement(at)?
+            WHILE => {
+                let _ = self.step()
+                let test = self.head()?
+                let body = self.one()?
+                self.add(While { test, body }, at)
+            }
+            DO => {
+                let _ = self.step()
+                let body = self.one()?
+                if !self.eat_word(WHILE) { self.wrong("expected while")? }
+                let test = self.head()?
+                let _ = self.eat(Semicolon)
+                self.add(Repeat { body, test }, at)
+            }
+            RETURN => {
+                let _ = self.step()
+                if self.function == 0 { self.wrong("return outside of a function")? }
+                let ends = self.peek() == Semicolon || self.peek() == RBrace || self.peek() == End || self.now().after_line
+                let value = if ends { NONE } else { self.expression(false)? }
+                self.end_statement()?
+                self.add(Return(value), at)
+            }
+            BREAK | CONTINUE => {
+                let _ = self.step()
+                let named = self.peek() == Name && !self.now().after_line && !is_reserved(self.now().id)
+                let label = if named { self.identifier()? } else { NONE }
+                self.end_statement()?
+                if t.id == BREAK { self.add(Break(label), at) } else { self.add(Continue(label), at) }
+            }
+            THROW => {
+                let _ = self.step()
+                if self.now().after_line { self.wrong("a line ends behind throw")? }
+                let value = self.expression(false)?
+                self.end_statement()?
+                self.add(Throw(value), at)
+            }
+            TRY => self.try_statement(at)?
+            SWITCH => self.switch_statement(at)?
+            DEBUGGER => {
+                let _ = self.step()
+                self.end_statement()?
+                self.add(Empty, at)
+            }
+            ASYNC if next.kind == Name && next.id == FUNCTION && !next.after_line => self.wrong("async functions are not supported")?
+            _ => {
+                if next.kind == Colon && !is_reserved(t.id) {
+                    self.i += 2
+                    let body = self.one()?
+                    return self.add(Label { name: t.id, body }, at)
+                }
+                self.expression_statement()?
+            }
+        }
+    }
+    fn head(mut self) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        self.expect_kind(LParen)?
+        let e = self.expression(false)?
+        self.expect_kind(RParen)?
+        e
+    }
+    fn declarations(mut self, kind: Declares, no_in: bool) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        let at = self.now().at
+        let role: Role = match kind {
+            Var => Var
+            Let => Let
+            Const => Const
+        }
+        let from = self.held.len
+        loop {
+            let here = self.now().at
+            let first = self.tree.references.len
+            let target = self.target(Some(role))?
+            var value = NONE
+            if self.eat(Assign) {
+                value = self.assignment(no_in)?
+                self.name_value(target, value)
+                if role != Var { self.starts_after(first, target, self.now().at) }
+            } else if kind == Const && !(self.peek() == Name) {
+                self.wrong("a constant needs a value")?
+            }
+            if role == Var && value != NONE { self.mark_written(first, target) }
+            self.held.push(self.add(Bind { target, value }, here))
+            if !self.eat(Comma) { break }
+        }
+        let all = self.taken(from)
+        self.add(Declare { kind, all }, at)
+    }
+    fn starts_after(mut self, first: usize, target: u32, at: u32) {
+        if self.tree.node(target) is Name(r) {
+            let name = self.tree.references[r as usize].name
+            if self.tree.find(self.scope, name) is Some(v) { self.tree.variables[v as usize].at = at }
+            self.tree.references[r as usize].at = at
+        }
+        let _ = first
+    }
+    fn mark_written(mut self, first: usize, target: u32) {
+        let _ = target
+        for i in first..self.tree.references.len {
+            let r = self.tree.references[i]
+            if r.writes { continue }
+            if self.tree.node(target) is Name(own) && own as usize != i { continue }
+            self.tree.references[i].writes = true
+        }
+    }
+    fn name_value(mut self, target: u32, value: u32) {
+        let name = match self.tree.node(target) {
+            Name(r) => self.tree.references[r as usize].name
+            _ => return
+        }
+        self.name_as(name, value)
+    }
+    fn name_as(mut self, name: u32, value: u32) {
+        let id = match self.tree.node(value) {
+            Closure(f) => f
+            Class { name: own, make, .. } if own == EMPTY => make
+            _ => return
+        }
+        if self.tree.functions[id as usize].shown == EMPTY { self.tree.functions[id as usize].shown = name }
+    }
+    fn target(mut self, role: Role?) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        let t = self.now()
+        match t.kind {
+            LBracket => {
+                let _ = self.step()
+                let from = self.held.len
+                while self.peek() != RBracket {
+                    if self.peek() == Comma {
+                        self.held.push(self.add(Hole, t.at))
+                    } else if self.eat(Ellipsis) {
+                        let rest = self.target(role)?
+                        self.held.push(self.add(Rest(rest), t.at))
+                    } else {
+                        self.held.push(self.target_with_standard(role)?)
+                    }
+                    if self.peek() != RBracket { self.expect_kind(Comma)? }
+                }
+                let _ = self.step()
+                let list = self.taken(from)
+                self.add(Items(list), t.at)
+            }
+            LBrace => {
+                let _ = self.step()
+                let from = self.held.len
+                while self.peek() != RBrace {
+                    let at = self.now().at
+                    if self.eat(Ellipsis) {
+                        let rest = self.target(role)?
+                        self.held.push(self.add(Rest(rest), at))
+                    } else {
+                        let k = self.now()
+                        let (key, fixed) = self.key()?
+                        let value = if self.eat(Colon) {
+                            self.target_with_standard(role)?
+                        } else {
+                            if k.kind != Name || is_reserved(k.id) { self.wrong("expected a name")? }
+                            let target = self.named_target(k.id, k.at, role)?
+                            self.standard(target)?
+                        }
+                        self.held.push(self.add(Property { key, value, kind: Value, fixed }, at))
+                    }
+                    if self.peek() != RBrace { self.expect_kind(Comma)? }
+                }
+                let _ = self.step()
+                let list = self.taken(from)
+                self.add(Parts(list), t.at)
+            }
+            _ => {
+                if role is Some(_) {
+                    let name = self.identifier()?
+                    return self.named_target(name, t.at, role)?
+                }
+                let e = self.postfix()?
+                self.assignable(e)?
+                e
+            }
+        }
+    }
+    fn named_target(mut self, name: u32, at: u32, role: Role?) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        if role is Some(r) {
+            let _ = self.declare(name, r, if r == Var || r == Parameter { 0 } else { at })?
+            return self.refer(name, at, false)
+        }
+        self.refer(name, at, true)
+    }
+    fn target_with_standard(mut self, role: Role?) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        let target = self.target(role)?
+        self.standard(target)?
+    }
+    fn standard(mut self, target: u32) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        let at = self.now().at
+        if !self.eat(Assign) { return target }
+        let value = self.assignment(false)?
+        self.name_value(target, value)
+        self.add(Standard { target, value }, at)
+    }
+    fn assignable(mut self, e: u32)
+        needs Alloc
+        fails SyntaxError
+    {
+        match self.tree.node(e) {
+            Name(r) => self.tree.references[r as usize].writes = true
+            Field { maybe: false, .. } | Index { maybe: false, .. } | SuperField { .. } => {}
+            _ => self.wrong("this cannot be assigned to")?
+        }
+    }
+    fn for_statement(mut self, at: u32) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        let _ = self.step()
+        self.expect_kind(LParen)?
+        let outer = self.scope
+        let scope = self.open_scope()
+        self.tree.scopes[scope as usize].loops = true
+        let t = self.now()
+        let next = self.after(1)
+        let kind: Declares? = if t.kind != Name {
+            None
+        } else if t.id == VAR {
+            Some(Var)
+        } else if t.id == CONST {
+            Some(Const)
+        } else if t.id == LET && (next.kind == Name || next.kind == LBracket || next.kind == LBrace) {
+            Some(Let)
+        } else {
+            None
+        }
+        var start = NONE
+        if kind is Some(k) {
+            let _ = self.step()
+            let role: Role = match k {
+                Var => Var
+                Let => Let
+                Const => Const
+            }
+            let here = self.i
+            let begins = self.now()
+            let behind = if begins.kind == Name { here + 1 } else { begins.id as usize + 1 }
+            let b = self.tokens[min(behind, self.tokens.len - 1)]
+            if b.kind == Name && (b.id == OF || b.id == IN) {
+                let first = self.tree.references.len
+                let target = self.target(Some(role))?
+                self.mark_written(first, target)
+                if role != Var {
+                    for i in first..self.tree.references.len { self.tree.references[i].writes = false }
+                }
+                return self.each(at, scope, outer, target, true)?
+            }
+            start = self.declarations(k, true)?
+        } else if t.kind != Semicolon {
+            let pattern = (t.kind == LBracket || t.kind == LBrace) && self.tokens[min(t.id as usize + 1, self.tokens.len - 1)].kind == Name
+            let first = if pattern { self.target(None)? } else { self.expression(true)? }
+            if self.is_word(OF) || self.is_word(IN) {
+                if !pattern { self.assignable(first)? }
+                return self.each(at, scope, outer, first, false)?
+            }
+            start = self.add(Do(first), t.at)
+        }
+        self.expect_kind(Semicolon)?
+        let test = if self.peek() == Semicolon { NONE } else { self.expression(false)? }
+        self.expect_kind(Semicolon)?
+        let step = if self.peek() == RParen { NONE } else { self.expression(false)? }
+        self.expect_kind(RParen)?
+        let body = self.one()?
+        self.close_scope(scope, outer)
+        self.add(For { scope, start, test, step, body }, at)
+    }
+    fn each(mut self, at: u32, scope: u32, outer: u32, target: u32, declares: bool) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        let keys = self.step().id == IN
+        self.scope = outer
+        let of = if keys { self.expression(false)? } else { self.assignment(false)? }
+        self.scope = scope
+        self.expect_kind(RParen)?
+        let body = self.one()?
+        self.close_scope(scope, outer)
+        self.add(Each { scope, target, declares, of, body, keys }, at)
+    }
+    fn try_statement(mut self, at: u32) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        let _ = self.step()
+        let body = self.block()?
+        var (scope, caught, handler, last) = (NONE, NONE, NONE, NONE)
+        if self.eat_word(CATCH) {
+            let outer = self.scope
+            scope = self.open_scope()
+            if self.eat(LParen) {
+                caught = self.target(Some(Let))?
+                self.expect_kind(RParen)?
+            }
+            handler = self.block()?
+            self.close_scope(scope, outer)
+        }
+        if self.eat_word(FINALLY) { last = self.block()? }
+        if handler == NONE && last == NONE { self.wrong("expected catch or finally")? }
+        self.add(Try { body, scope, caught, handler, last }, at)
+    }
+    fn switch_statement(mut self, at: u32) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        let _ = self.step()
+        let on = self.head()?
+        self.expect_kind(LBrace)?
+        let outer = self.scope
+        let scope = self.open_scope()
+        self.tree.scopes[scope as usize].cases = true
+        let from = self.held.len
+        while !self.eat(RBrace) {
+            let here = self.now().at
+            let test = if self.eat_word(CASE) {
+                self.expression(false)?
+            } else if self.eat_word(DEFAULT) {
+                NONE
+            } else {
+                self.wrong("expected case or default")?
+            }
+            self.expect_kind(Colon)?
+            let inner = self.held.len
+            while !self.is_word(CASE) && !self.is_word(DEFAULT) && self.peek() != RBrace { self.statement(true)? }
+            let body = self.taken(inner)
+            self.held.push(self.add(Case { test, body }, here))
+        }
+        let cases = self.taken(from)
+        self.close_scope(scope, outer)
+        self.add(Switch { scope, on, cases }, at)
+    }
+
+    pub fn expression(mut self, no_in: bool) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        var e = self.assignment(no_in)?
+        while self.peek() == Comma {
+            let at = self.step().at
+            let b = self.assignment(no_in)?
+            e = self.add(Both { a: e, b }, at)
+        }
+        e
+    }
+    fn assignment(mut self, no_in: bool) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        self.depth += 1
+        if self.depth > DEEPEST { self.wrong("nested too deeply")? }
+        let e = self.assignment_inside(no_in)?
+        self.depth -= 1
+        e
+    }
+    fn assignment_inside(mut self, no_in: bool) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        let t = self.now()
+        if t.kind == LParen && self.tokens[min(t.id as usize + 1, self.tokens.len - 1)].kind == Arrow ||
+            t.kind == Name && !is_reserved(t.id) && self.after(1).kind == Arrow
+        {
+            return self.arrow(no_in)?
+        }
+        if t.kind == Name && t.id == ASYNC && !self.after(1).after_line && self.after(1).kind == Name && self.after(1).id == FUNCTION {
+            self.wrong("async functions are not supported")?
+        }
+        if (t.kind == LBracket || t.kind == LBrace) && self.tokens[min(t.id as usize + 1, self.tokens.len - 1)].kind == Assign {
+            let target = self.target(None)?
+            let at = self.step().at
+            let value = self.assignment(no_in)?
+            return self.add(Assign { target, value }, at)
+        }
+        let test = self.binary(LOWEST, no_in)?
+        let sign = self.now()
+        if sign.kind == Question {
+            let _ = self.step()
+            let then = self.assignment(false)?
+            self.expect_kind(Colon)?
+            let other = self.assignment(no_in)?
+            return self.add(Choose { test, then, other }, sign.at)
+        }
+        if sign.kind == Assign {
+            self.assignable(test)?
+            let _ = self.step()
+            let value = self.assignment(no_in)?
+            self.name_value(test, value)
+            return self.add(Assign { target: test, value }, sign.at)
+        }
+        if changes(sign.kind) is Some(op) {
+            self.assignable(test)?
+            let _ = self.step()
+            let value = self.assignment(no_in)?
+            return self.add(Change { op, target: test, value }, sign.at)
+        }
+        test
+    }
+    fn binary(mut self, least: u8, no_in: bool) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        var a = self.unary()?
+        loop {
+            let t = self.now()
+            let Some(b) = binding(t, no_in) else { break }
+            if b.strength < least { break }
+            let _ = self.step()
+            let right = self.binary(if b.op == Power { b.strength } else { b.strength + 1 }, no_in)?
+            a = self.add(Binary { op: b.op, a, b: right }, t.at)
+        }
+        a
+    }
+    fn unary(mut self) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        let t = self.now()
+        let op: Prefix = match t.kind {
+            Minus => Minus
+            Plus => Plus
+            Not => Not
+            Tilde => BitNot
+            Name if t.id == TYPEOF => TypeOf
+            Name if t.id == VOID => Void
+            Name if t.id == DELETE => Delete
+            Increment | Decrement => {
+                let _ = self.step()
+                let of = self.unary()?
+                self.assignable(of)?
+                return self.add(Update { by: if t.kind == Increment { 1 } else { -1 }, before: true, of }, t.at)
+            }
+            _ => return self.postfix()?
+        }
+        let _ = self.step()
+        self.depth += 1
+        if self.depth > DEEPEST { self.wrong("nested too deeply")? }
+        let of = self.unary()?
+        self.depth -= 1
+        if op == Minus && self.tree.node(of) is Number(n) { return self.add(Number(-n), t.at) }
+        self.add(Unary { op, of }, t.at)
+    }
+    fn postfix(mut self) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        let e = self.chain()?
+        let t = self.now()
+        if (t.kind == Increment || t.kind == Decrement) && !t.after_line {
+            self.assignable(e)?
+            let _ = self.step()
+            return self.add(Update { by: if t.kind == Increment { 1 } else { -1 }, before: false, of: e }, t.at)
+        }
+        e
+    }
+    fn arguments(mut self) -> List
+        needs Alloc
+        fails SyntaxError
+    {
+        self.expect_kind(LParen)?
+        let from = self.held.len
+        while self.peek() != RParen {
+            let at = self.now().at
+            if self.eat(Ellipsis) {
+                let e = self.assignment(false)?
+                self.held.push(self.add(Spread(e), at))
+            } else {
+                self.held.push(self.assignment(false)?)
+            }
+            if self.peek() != RParen { self.expect_kind(Comma)? }
+        }
+        let _ = self.step()
+        self.taken(from)
+    }
+    fn chain(mut self) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        let at = self.now().at
+        var e = if self.is_word(NEW) { self.creation()? } else { self.primary()? }
+        var optional = false
+        loop {
+            let t = self.now()
+            match t.kind {
+                Dot => {
+                    let _ = self.step()
+                    e = self.member(e, false)?
+                }
+                Optional => {
+                    let _ = self.step()
+                    optional = true
+                    match self.peek() {
+                        LParen => {
+                            let args = self.arguments()?
+                            e = self.add(Call { callee: e, args, maybe: true }, t.at)
+                        }
+                        LBracket => {
+                            let _ = self.step()
+                            let i = self.expression(false)?
+                            self.expect_kind(RBracket)?
+                            e = self.add(Index { of: e, at: i, maybe: true }, t.at)
+                        }
+                        _ => e = self.member(e, true)?
+                    }
+                }
+                LBracket => {
+                    let _ = self.step()
+                    let i = self.expression(false)?
+                    self.expect_kind(RBracket)?
+                    e = self.index(e, i, t.at)
+                }
+                LParen => {
+                    let args = self.arguments()?
+                    e = self.add(Call { callee: e, args, maybe: false }, t.at)
+                }
+                Template if t.escaped => self.wrong("tagged templates are not supported")?
+                _ => break
+            }
+        }
+        if optional { self.add(Chain(e), at) } else { e }
+    }
+    fn index(mut self, of: u32, at: u32, place: u32) -> u32
+        needs Alloc
+    {
+        if self.tree.node(at) is Text(name) {
+            let text = self.names.text(name)
+            if text.len > 0 && !text[0].is_digit() && text[0] != b'-' && text[0] != b'#' { return self.add(Field { of, name, maybe: false }, place) }
+        }
+        self.add(Index { of, at, maybe: false }, place)
+    }
+    fn member(mut self, of: u32, maybe: bool) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        let t = self.now()
+        if t.kind != Name && t.kind != Private { self.wrong("expected the name of a property")? }
+        let _ = self.step()
+        self.add(Field { of, name: t.id, maybe }, t.at)
+    }
+    fn creation(mut self) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        let at = self.step().at
+        if self.eat(Dot) {
+            let t = self.step()
+            if t.kind != Name || self.names.text(t.id) != b"target" { self.wrong("expected target")? }
+            return self.refer(NEW, at, false)
+        }
+        var callee = if self.is_word(NEW) { self.creation()? } else { self.primary()? }
+        loop {
+            let t = self.now()
+            if t.kind == Dot {
+                let _ = self.step()
+                callee = self.member(callee, false)?
+            } else if t.kind == LBracket {
+                let _ = self.step()
+                let i = self.expression(false)?
+                self.expect_kind(RBracket)?
+                callee = self.index(callee, i, t.at)
+            } else {
+                break
+            }
+        }
+        let args = if self.peek() == LParen { self.arguments()? } else { List {} }
+        self.add(New { callee, args }, at)
+    }
+    fn primary(mut self) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        let t = self.now()
+        let at = t.at
+        match t.kind {
+            Number => {
+                let _ = self.step()
+                self.add(Number(t.number), at)
+            }
+            Text => {
+                let _ = self.step()
+                self.add(Text(t.id), at)
+            }
+            Template => self.template()?
+            LParen => {
+                let _ = self.step()
+                let e = self.expression(false)?
+                self.expect_kind(RParen)?
+                e
+            }
+            LBracket => {
+                let _ = self.step()
+                let from = self.held.len
+                while self.peek() != RBracket {
+                    let here = self.now().at
+                    if self.peek() == Comma {
+                        self.held.push(self.add(Hole, here))
+                    } else if self.eat(Ellipsis) {
+                        let e = self.assignment(false)?
+                        self.held.push(self.add(Spread(e), here))
+                    } else {
+                        self.held.push(self.assignment(false)?)
+                    }
+                    if self.peek() != RBracket { self.expect_kind(Comma)? }
+                }
+                let _ = self.step()
+                let list = self.taken(from)
+                self.add(Array(list), at)
+            }
+            LBrace => self.object()?
+            Name => {
+                let _ = self.step()
+                match t.id {
+                    NULL => self.add(Null, at)
+                    TRUE => self.add(True, at)
+                    FALSE => self.add(False, at)
+                    THIS => self.refer(THIS, at, false)
+                    FUNCTION => {
+                        if self.peek() == Star { self.wrong("generators are not supported")? }
+                        let named = self.peek() == Name
+                        if !named { return self.function_rest(EMPTY, Plain, at)? }
+                        let name = self.identifier()?
+                        let outer = self.scope
+                        let scope = self.open_scope()
+                        let own = self.declare(name, Const, 0)?
+                        let f = self.function_rest(name, Plain, at)?
+                        self.tree.variables[own as usize].at = self.now().at
+                        let target = self.refer(name, at, false)
+                        self.close_scope(scope, outer)
+                        let bind = self.add(Bind { target, value: f }, at)
+                        let body = self.tree.keep([bind])
+                        self.add(Block { scope, body }, at)
+                    }
+                    CLASS => {
+                        let name = if self.peek() == Name && !is_reserved(self.now().id) { self.identifier()? } else { EMPTY }
+                        self.class_rest(name, at)?
+                    }
+                    SUPER => self.super_expression(at)?
+                    _ => {
+                        if is_reserved(t.id) {
+                            self.i -= 1
+                            self.wrong("an expression is missing")?
+                        }
+                        self.refer(t.id, at, false)
+                    }
+                }
+            }
+            _ => self.wrong("an expression is missing")?
+        }
+    }
+    fn super_expression(mut self, at: u32) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        let home = self.refer(SUPER, at, false)
+        if self.peek() == LParen {
+            let args = self.arguments()?
+            let this = self.refer(THIS, at, true)
+            let target = self.refer(NEW, at, false)
+            return self.add(SuperCall { args, home, this, target }, at)
+        }
+        let this = self.refer(THIS, at, false)
+        self.expect_kind(Dot)?
+        let t = self.step()
+        if t.kind != Name { self.wrong("expected the name of a property")? }
+        self.add(SuperField { name: t.id, home, this }, at)
+    }
+    fn template(mut self) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        let at = self.now().at
+        let from = self.held.len
+        loop {
+            let t = self.now()
+            if t.kind != Template { self.wrong("expected the rest of a template")? }
+            let _ = self.step()
+            if t.id != EMPTY || t.escaped { self.held.push(self.add(Text(t.id), t.at)) }
+            if t.number == 0.0 { break }
+            self.held.push(self.expression(false)?)
+        }
+        let list = self.taken(from)
+        self.add(Template(list), at)
+    }
+    fn key(mut self) -> (u32, bool)
+        needs Alloc
+        fails SyntaxError
+    {
+        let t = self.step()
+        match t.kind {
+            Name | Text | Private => (self.add(Text(t.id), t.at), true)
+            Number => (self.add(Number(t.number), t.at), false)
+            LBracket => {
+                let e = self.assignment(false)?
+                self.expect_kind(RBracket)?
+                (e, false)
+            }
+            _ => self.wrong("expected the name of a property")?
+        }
+    }
+    fn object(mut self) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        let at = self.step().at
+        let from = self.held.len
+        while self.peek() != RBrace {
+            let here = self.now()
+            if self.eat(Ellipsis) {
+                let value = self.assignment(false)?
+                self.held.push(self.add(Property { key: NONE, value, kind: Spread, fixed: true }, here.at))
+            } else {
+                self.held.push(self.property(here)?)
+            }
+            if self.peek() != RBrace { self.expect_kind(Comma)? }
+        }
+        let _ = self.step()
+        let list = self.taken(from)
+        self.add(Object(list), at)
+    }
+    fn is_name_of_property(self, t: Token) -> bool {
+        t.kind == Name || t.kind == Text || t.kind == Number || t.kind == LBracket || t.kind == Private
+    }
+    fn property(mut self, t: Token) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        let next = self.after(1)
+        if t.kind == Star { self.wrong("generators are not supported")? }
+        if t.kind == Name && t.id == ASYNC && self.is_name_of_property(next) { self.wrong("async functions are not supported")? }
+        if t.kind == Name && (t.id == GET || t.id == SET) && self.is_name_of_property(next) {
+            let _ = self.step()
+            let (key, fixed) = self.key()?
+            let value = self.method(key, Method, t.at)?
+            return self.add(Property { key, value, kind: if t.id == GET { Getter } else { Setter }, fixed }, t.at)
+        }
+        let (key, fixed) = self.key()?
+        if self.peek() == LParen {
+            let value = self.method(key, Method, t.at)?
+            return self.add(Property { key, value, kind: Method, fixed }, t.at)
+        }
+        if self.eat(Colon) {
+            let value = self.assignment(false)?
+            if self.tree.node(key) is Text(name) { self.name_as(name, value) }
+            return self.add(Property { key, value, kind: Value, fixed }, t.at)
+        }
+        if t.kind != Name || is_reserved(t.id) { self.wrong("expected a colon")? }
+        let value = self.refer(t.id, t.at, false)
+        self.add(Property { key, value, kind: Value, fixed }, t.at)
+    }
+    fn method(mut self, key: u32, form: Form, at: u32) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        let name = if self.tree.node(key) is Text(name) { name } else { EMPTY }
+        let f = self.function_rest(EMPTY, form, at)?
+        self.name_as(name, f)
+        f
+    }
+    fn begin(mut self, name: u32, form: Form, at: u32) -> (u32, u32, u32)
+        needs Alloc
+    {
+        let (outer, parent) = (self.scope, self.function)
+        let id = self.tree.functions.len as u32
+        self.function = id
+        self.tree.scopes.push(Scope { parent: outer, function: id })
+        self.scope = self.tree.scopes.len as u32 - 1
+        self.tree.functions.push(Function { name, form, parent, scope: self.scope, at, shown: name })
+        (id, outer, parent)
+    }
+    fn finish(mut self, begun: (u32, u32, u32), params: List, body: List) -> u32
+        needs Alloc
+    {
+        let (id, outer, parent) = begun
+        self.close_scope(self.scope, outer)
+        self.function = parent
+        let at = self.tree.functions[id as usize].at
+        self.tree.functions[id as usize].params = params
+        self.tree.functions[id as usize].body = body
+        self.tree.functions[id as usize].end = self.tokens[self.i - 1].end
+        self.add(Closure(id), at)
+    }
+    fn parameters(mut self) -> List
+        needs Alloc
+        fails SyntaxError
+    {
+        self.expect_kind(LParen)?
+        let from = self.held.len
+        while self.peek() != RParen {
+            let at = self.now().at
+            if self.eat(Ellipsis) {
+                let rest = self.target(Some(Parameter))?
+                self.held.push(self.add(Rest(rest), at))
+            } else {
+                self.held.push(self.target_with_standard(Some(Parameter))?)
+            }
+            if self.peek() != RParen { self.expect_kind(Comma)? }
+        }
+        let _ = self.step()
+        self.taken(from)
+    }
+    fn function_rest(mut self, name: u32, form: Form, at: u32) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        let begun = self.begin(name, form, at)
+        let params = self.parameters()?
+        let body = self.braces()?
+        self.finish(begun, params, body)
+    }
+    fn arrow(mut self, no_in: bool) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        let t = self.now()
+        let begun = self.begin(EMPTY, Arrow, t.at)
+        let params = if t.kind == Name {
+            let target = self.target(Some(Parameter))?
+            self.tree.keep([target])
+        } else {
+            self.parameters()?
+        }
+        if self.now().after_line { self.wrong("a line ends before the arrow")? }
+        self.expect_kind(Arrow)?
+        let body = if self.peek() == LBrace {
+            self.braces()?
+        } else {
+            let at = self.now().at
+            let value = self.assignment(no_in)?
+            let result = self.add(Return(value), at)
+            self.tree.keep([result])
+        }
+        self.finish(begun, params, body)
+    }
+    fn class_rest(mut self, name: u32, at: u32) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        let outer = self.scope
+        let scope = self.open_scope()
+        var own = NONE
+        if name != EMPTY {
+            let _ = self.declare(name, Const, 0)?
+        }
+        let parent = if self.eat_word(EXTENDS) { self.chain()? } else { NONE }
+        self.expect_kind(LBrace)?
+        let from = self.held.len
+        var make = NONE
+        var fields: Vec<(u32, u32, bool, u32)> = []
+        var starts: Vec<(usize, u32)> = []
+        while !self.eat(RBrace) {
+            if self.eat(Semicolon) { continue }
+            let t = self.now()
+            let next = self.after(1)
+            let is_static = t.kind == Name && t.id == STATIC && self.is_name_of_property(next)
+            if is_static { let _ = self.step() }
+            let k = self.now()
+            let behind = self.after(1)
+            if !is_static && k.kind == Name && k.id == CONSTRUCTOR && behind.kind == LParen {
+                let _ = self.step()
+                let f = self.function_rest(name, if parent == NONE { Constructor } else { Derived }, at)?
+                if self.tree.node(f) is Closure(id) { make = id }
+                continue
+            }
+            let is_access = k.kind == Name && (k.id == GET || k.id == SET) && self.is_name_of_property(behind)
+            let is_method = is_access || behind.kind == LParen || k.kind == LBracket && self.tokens[min(k.id as usize + 1, self.tokens.len - 1)].kind == LParen || k.kind == Star || k.kind == Name && k.id == ASYNC && self.is_name_of_property(behind)
+            if is_method {
+                let p = self.property(k)?
+                self.held.push(if is_static { self.add(Rest(p), k.at) } else { p })
+                continue
+            }
+            starts.push((self.i, if is_static { 1 } else { 0 }))
+            let (key, fixed) = self.key()?
+            if !fixed { self.wrong("computed names of fields are not supported")? }
+            if self.eat(Assign) {
+                while !(self.peek() == Semicolon || self.peek() == RBrace || self.now().after_line && self.peek() == Name) {
+                    let t = self.now()
+                    self.i = if (t.kind == LParen || t.kind == LBrace || t.kind == LBracket) && t.id != 0 { t.id as usize + 1 } else { self.i + 1 }
+                }
+            }
+            let _ = key
+        }
+        let after = self.i
+        let initial = self.field_function(starts, false, at)?
+        let fixed = self.field_function(starts, true, at)?
+        self.i = after
+        if fixed != NONE { self.held.push(fixed) }
+        let _ = fields.pop()
+        let members = self.taken(from)
+        if make == NONE {
+            make = self.standard_constructor(name, parent != NONE, at)
+        }
+        self.tree.functions[make as usize].is_class = true
+        if self.tree.find(scope, name) is Some(v) && name != EMPTY {
+            own = self.refer(name, self.now().at, false)
+            self.tree.variables[v as usize].at = self.now().at
+        }
+        self.close_scope(scope, outer)
+        let c = self.add(Class { name, parent, make, members, fields: initial, own }, at)
+        let body = self.tree.keep([c])
+        self.add(Block { scope, body }, at)
+    }
+    fn field_function(mut self, starts: Vec<(usize, u32)>, fixed: bool, at: u32) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        let wanted = if fixed { 1u32 } else { 0 }
+        if !starts.iter().any(|s| s.1 == wanted) { return NONE }
+        let begun = self.begin(EMPTY, Fields, at)
+        let from = self.held.len
+        for (start, kind) in starts {
+            if kind != wanted { continue }
+            self.i = start
+            let here = self.now().at
+            let (key, _) = self.key()?
+            let value = if self.eat(Assign) { self.assignment(false)? } else { NONE }
+            if self.tree.node(key) is Text(name) && value != NONE { self.name_as(name, value) }
+            let this = self.refer(THIS, here, false)
+            let p = self.add(Property { key, value, kind: Value, fixed: true }, here)
+            let list = self.tree.keep([p])
+            let set = self.add(Object(list), here)
+            self.held.push(self.add(Assign { target: this, value: set }, here))
+        }
+        let body = self.taken(from)
+        self.finish(begun, List {}, body)
+    }
+    fn standard_constructor(mut self, name: u32, derived: bool, at: u32) -> u32
+        needs Alloc
+    {
+        let begun = self.begin(name, if derived { Derived } else { Constructor }, at)
+        var (params, body) = (List {}, List {})
+        if derived {
+            let all = self.tree.declare(self.scope, EMPTY, Parameter, 0)
+            let _ = all
+            let target = self.refer(EMPTY, at, false)
+            let rest = self.add(Rest(target), at)
+            params = self.tree.keep([rest])
+            let given = self.refer(EMPTY, at, false)
+            let spread = self.add(Spread(given), at)
+            let args = self.tree.keep([spread])
+            let home = self.refer(SUPER, at, false)
+            let this = self.refer(THIS, at, true)
+            let made = self.refer(NEW, at, false)
+            let call = self.add(SuperCall { args, home, this, target: made }, at)
+            let statement = self.add(Do(call), at)
+            body = self.tree.keep([statement])
+        }
+        let _ = self.finish(begun, params, body)
+        begun.0
+    }
+}
+
+test "a program is parsed" {
+    let text = "class A extends B \{ constructor(x) \{ super(x); this.y = 1 \} get z() \{ return 2 \} n = 3 \}\nconst f = (a, \{b, c = 1\}, ...r) => a?.[b] ?? r;\nfor (const [k, v] of m) \{ [k, v] = [v, k] \}\nfunction g() \{ return () => this \}"
+    let (tree, names) = parse(text.bytes(), Names.new()) catch { e => panic("{e.at} {e.what}") }
+    expect tree.functions.len == 7
+    let _ = names
+}

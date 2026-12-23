@@ -1,0 +1,295 @@
+pub const NONE: u32 = 0xffff_ffff
+
+pub struct List {
+    from: u32 = 0
+    len: u32 = 0
+}
+
+@derive(Eq, Debug)
+pub enum Operator {
+    Add
+    Subtract
+    Multiply
+    Divide
+    Remainder
+    Power
+    BitAnd
+    BitOr
+    BitXor
+    ShiftLeft
+    ShiftRight
+    ShiftOut
+    Less
+    LessEqual
+    Greater
+    GreaterEqual
+    Equal
+    Unequal
+    Same
+    Different
+    InstanceOf
+    In
+    And
+    Or
+    Coalesce
+}
+
+@derive(Eq)
+pub enum Prefix {
+    Minus
+    Plus
+    Not
+    BitNot
+    TypeOf
+    Void
+    Delete
+}
+
+@derive(Eq)
+pub enum Declares {
+    Var
+    Let
+    Const
+}
+
+@derive(Eq)
+pub enum Member {
+    Value
+    Getter
+    Setter
+    Method
+    Spread
+}
+
+pub enum Node {
+    Number(f64)
+    Text(u32)
+    Name(u32)
+    True
+    False
+    Null
+    Hole
+    Template(List)
+    Array(List)
+    Object(List)
+    Property { key: u32, value: u32, kind: Member, fixed: bool }
+    Closure(u32)
+    Class { name: u32, parent: u32, make: u32, members: List, fields: u32, own: u32 }
+    Unary { op: Prefix, of: u32 }
+    Update { by: i32, before: bool, of: u32 }
+    Binary { op: Operator, a: u32, b: u32 }
+    Assign { target: u32, value: u32 }
+    Change { op: Operator, target: u32, value: u32 }
+    Choose { test: u32, then: u32, other: u32 }
+    Call { callee: u32, args: List, maybe: bool }
+    New { callee: u32, args: List }
+    Field { of: u32, name: u32, maybe: bool }
+    Index { of: u32, at: u32, maybe: bool }
+    SuperField { name: u32, home: u32, this: u32 }
+    SuperCall { args: List, home: u32, this: u32, target: u32 }
+    Chain(u32)
+    Spread(u32)
+    Both { a: u32, b: u32 }
+    Items(List)
+    Parts(List)
+    Standard { target: u32, value: u32 }
+    Rest(u32)
+    Block { scope: u32, body: List }
+    Declare { kind: Declares, all: List }
+    Bind { target: u32, value: u32 }
+    Do(u32)
+    If { test: u32, then: u32, other: u32 }
+    For { scope: u32, start: u32, test: u32, step: u32, body: u32 }
+    Each { scope: u32, target: u32, declares: bool, of: u32, body: u32, keys: bool }
+    While { test: u32, body: u32 }
+    Repeat { body: u32, test: u32 }
+    Return(u32)
+    Break(u32)
+    Continue(u32)
+    Throw(u32)
+    Try { body: u32, scope: u32, caught: u32, handler: u32, last: u32 }
+    Switch { scope: u32, on: u32, cases: List }
+    Case { test: u32, body: List }
+    Label { name: u32, body: u32 }
+    Empty
+}
+
+@derive(Eq)
+pub enum Role {
+    Var
+    Let
+    Const
+    Parameter
+    Function
+    Class
+    This
+    Home
+    Target
+    Arguments
+}
+
+pub struct Variable {
+    name: u32
+    scope: u32
+    function: u32
+    role: Role
+    at: u32
+    next: u32
+    captured: bool = false
+    changed: bool = false
+    early: bool = false
+    writes: u8 = 0
+}
+
+impl Variable {
+    pub fn is_lexical(self) -> bool { self.role == Let || self.role == Const || self.role == Class }
+}
+
+pub struct Scope {
+    parent: u32
+    function: u32
+    variables: u32 = 0xffff_ffff
+    last: u32 = 0xffff_ffff
+    loops: bool = false
+    cases: bool = false
+    functions: List = List {}
+}
+
+pub struct Reference {
+    name: u32
+    scope: u32
+    at: u32
+    writes: bool = false
+    before: bool = false
+    loose: bool = false
+    variable: u32 = 0xffff_ffff
+}
+
+@derive(Eq)
+pub enum Form {
+    Script
+    Plain
+    Arrow
+    Method
+    Constructor
+    Derived
+    Fields
+}
+
+pub struct Function {
+    name: u32
+    form: Form
+    parent: u32
+    scope: u32
+    params: List = List {}
+    body: List = List {}
+    shown: u32 = 0
+    at: u32
+    end: u32 = 0
+    is_class: bool = false
+    hoisted: bool = false
+}
+
+pub struct Tree {
+    nodes: Vec<Node> = []
+    places: Vec<u32> = []
+    kids: Vec<u32> = []
+    functions: Vec<Function> = []
+    scopes: Vec<Scope> = []
+    variables: Vec<Variable> = []
+    references: Vec<Reference> = []
+}
+
+impl Tree {
+    pub fn add(mut self, move node: Node, at: u32) -> u32
+        needs Alloc
+    {
+        self.nodes.push(move node)
+        self.places.push(at)
+        self.nodes.len as u32 - 1
+    }
+    pub fn node(self, id: u32) -> Node { self.nodes[id as usize] }
+    pub fn at(self, id: u32) -> u32 { self.places[id as usize] }
+    pub fn list(self, l: List) -> [u32] { self.kids[l.from as usize..(l.from + l.len) as usize] }
+    pub fn keep(mut self, items: [u32]) -> List
+        needs Alloc
+    {
+        let from = self.kids.len as u32
+        self.kids.extend(items)
+        List { from, len: items.len as u32 }
+    }
+    pub fn function(self, id: u32) -> Function { self.functions[id as usize] }
+    pub fn scope(self, id: u32) -> Scope { self.scopes[id as usize] }
+    pub fn variable(self, id: u32) -> Variable { self.variables[id as usize] }
+    pub fn find(self, scope: u32, name: u32) -> u32? {
+        var v = self.scopes[scope as usize].variables
+        while v != NONE {
+            if self.variables[v as usize].name == name { return Some(v) }
+            v = self.variables[v as usize].next
+        }
+        None
+    }
+    pub fn declare(mut self, scope: u32, name: u32, role: Role, at: u32) -> u32
+        needs Alloc
+    {
+        let id = self.variables.len as u32
+        let function = self.scopes[scope as usize].function
+        self.variables.push(Variable { name, scope, function, role, at, next: NONE })
+        let last = self.scopes[scope as usize].last
+        if last == NONE { self.scopes[scope as usize].variables = id } else { self.variables[last as usize].next = id }
+        self.scopes[scope as usize].last = id
+        id
+    }
+    fn own(mut self, scope: u32, name: u32, role: Role, at: u32) -> u32
+        needs Alloc
+    {
+        if self.find(scope, name) is Some(v) { return v }
+        self.declare(scope, name, role, at)
+    }
+    pub fn resolve(mut self, this: u32, home: u32, target: u32, arguments: u32)
+        needs Alloc
+    {
+        for i in 0..self.references.len {
+            let r = self.references[i]
+            let from = self.scopes[r.scope as usize].function
+            var scope = r.scope
+            var found = NONE
+            while scope != NONE {
+                if self.find(scope, r.name) is Some(v) { found = v; break }
+                let s = self.scopes[scope as usize]
+                let f = self.functions[s.function as usize]
+                if f.scope == scope && f.form != Arrow {
+                    let special: Role? = if r.name == this { Some(This) } else if r.name == home { Some(Home) } else if r.name == target { Some(Target) } else if r.name == arguments && f.form != Script { Some(Arguments) } else { None }
+                    if special is Some(role) {
+                        found = self.own(scope, r.name, role, f.at)
+                        break
+                    }
+                }
+                scope = s.parent
+            }
+            if found == NONE { continue }
+            self.references[i].variable = found
+            let v = found as usize
+            let owner = self.variables[v].function
+            if r.writes {
+                self.variables[v].changed = true
+                self.variables[v].writes +|= 1
+            }
+            if owner == from {
+                if r.at < self.variables[v].at {
+                    self.variables[v].early = true
+                    self.references[i].before = true
+                }
+                continue
+            }
+            self.variables[v].captured = true
+            var child = from
+            while self.functions[child as usize].parent != owner { child = self.functions[child as usize].parent }
+            let f = self.functions[child as usize]
+            if f.hoisted || f.at < self.variables[v].at || self.scopes[self.variables[v].scope as usize].cases {
+                self.variables[v].early = true
+                if f.hoisted { self.references[i].loose = true } else { self.references[i].before = true }
+            }
+        }
+    }
+}

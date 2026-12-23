@@ -1,0 +1,410 @@
+use names
+use names.{Names, SUPER, THIS, is_reserved}
+
+pub struct SyntaxError {
+    at: u32
+    what: String
+}
+
+@derive(Eq, Debug)
+pub enum Kind {
+    End
+    Name
+    Number
+    Text
+    Template
+    Private
+    LParen
+    RParen
+    LBracket
+    RBracket
+    LBrace
+    RBrace
+    Dot
+    Ellipsis
+    Semicolon
+    Comma
+    Question
+    Optional
+    Colon
+    Arrow
+    Not
+    Tilde
+    Increment
+    Decrement
+    Assign
+    Coalesce
+    Or
+    And
+    BitOr
+    BitXor
+    BitAnd
+    Equal
+    Unequal
+    Same
+    Different
+    Less
+    LessEqual
+    Greater
+    GreaterEqual
+    ShiftLeft
+    ShiftRight
+    ShiftOut
+    Plus
+    Minus
+    Star
+    Slash
+    Percent
+    Power
+    AssignPlus
+    AssignMinus
+    AssignStar
+    AssignSlash
+    AssignPercent
+    AssignPower
+    AssignShiftLeft
+    AssignShiftRight
+    AssignShiftOut
+    AssignAnd
+    AssignOr
+    AssignXor
+    AssignBothAnd
+    AssignBothOr
+    AssignCoalesce
+}
+
+pub struct Token {
+    kind: Kind
+    after_line: bool = false
+    escaped: bool = false
+    at: u32
+    end: u32
+    id: u32 = 0
+    number: f64 = 0.0
+}
+
+const SIGNS: [(str, Kind); 57] = [
+    (">>>=", AssignShiftOut), ("...", Ellipsis), ("===", Same), ("!==", Different), ("**=", AssignPower), ("<<=", AssignShiftLeft),
+    (">>=", AssignShiftRight), (">>>", ShiftOut), ("&&=", AssignBothAnd), ("||=", AssignBothOr), ("??=", AssignCoalesce),
+    ("=>", Arrow), ("==", Equal), ("!=", Unequal), ("<=", LessEqual), (">=", GreaterEqual), ("&&", And), ("||", Or), ("??", Coalesce),
+    ("?.", Optional), ("++", Increment), ("--", Decrement), ("+=", AssignPlus), ("-=", AssignMinus), ("*=", AssignStar),
+    ("/=", AssignSlash), ("%=", AssignPercent), ("&=", AssignAnd), ("|=", AssignOr), ("^=", AssignXor), ("<<", ShiftLeft),
+    (">>", ShiftRight), ("**", Power), ("(", LParen), (")", RParen), ("[", LBracket), ("]", RBracket), ("\{", LBrace),
+    ("\}", RBrace), (".", Dot), (";", Semicolon), (",", Comma), ("?", Question), (":", Colon), ("!", Not), ("~", Tilde),
+    ("=", Assign), ("|", BitOr), ("^", BitXor), ("&", BitAnd), ("<", Less), (">", Greater), ("+", Plus), ("-", Minus),
+    ("*", Star), ("/", Slash), ("%", Percent)
+]
+
+pub const PRIVATE: u8 = 1
+
+pub struct Lexer {
+    text: [u8]
+    at: usize = 0
+    line: bool = false
+    pub tokens: Vec<Token> = []
+    open: Vec<u32> = []
+    held: Vec<u8> = []
+}
+
+fn is_letter(b: u8) -> bool { b.is_alpha() || b == b'_' || b == b'$' || b >= 0x80 }
+
+pub fn push_code(mut out: Vec<u8>, code: u32)
+    needs Alloc
+{
+    if code < 0x80 {
+        out.push(code as u8)
+    } else if code < 0x800 {
+        out.push(0xc0 | (code >> 6) as u8)
+        out.push(0x80 | (code & 63) as u8)
+    } else if code < 0x10000 {
+        out.push(0xe0 | (code >> 12) as u8)
+        out.push(0x80 | (code >> 6 & 63) as u8)
+        out.push(0x80 | (code & 63) as u8)
+    } else {
+        out.push(0xf0 | (code >> 18 & 7) as u8)
+        out.push(0x80 | (code >> 12 & 63) as u8)
+        out.push(0x80 | (code >> 6 & 63) as u8)
+        out.push(0x80 | (code & 63) as u8)
+    }
+}
+
+impl Lexer {
+    fn peek(self, by: usize) -> u8 { self.text.at(self.at + by) else { 0 } }
+    fn wrong(self, what: str) -> never
+        needs Alloc
+        fails SyntaxError
+    {
+        fail SyntaxError { at: self.at as u32, what: what.to_string() }
+    }
+    fn blanks(mut self)
+        needs Alloc
+        fails SyntaxError
+    {
+        while self.at < self.text.len {
+            let b = self.text[self.at]
+            if b == b'\n' || b == b'\r' {
+                self.line = true
+                self.at += 1
+            } else if b == b' ' || b == b'\t' || b == 0x0b || b == 0x0c {
+                self.at += 1
+            } else if b == 0xc2 && self.peek(1) == 0xa0 {
+                self.at += 2
+            } else if b == 0xef && self.peek(1) == 0xbb && self.peek(2) == 0xbf {
+                self.at += 3
+            } else if b == b'/' && self.peek(1) == b'/' || b == b'#' && self.peek(1) == b'!' && self.at == 0 {
+                while self.at < self.text.len && self.text[self.at] != b'\n' { self.at += 1 }
+            } else if b == b'/' && self.peek(1) == b'*' {
+                self.at += 2
+                while !(self.peek(0) == b'*' && self.peek(1) == b'/') {
+                    if self.at >= self.text.len { self.wrong("a comment without end")? }
+                    if self.text[self.at] == b'\n' { self.line = true }
+                    self.at += 1
+                }
+                self.at += 2
+            } else {
+                break
+            }
+        }
+    }
+    fn add(mut self, kind: Kind, from: usize, id: u32, number: f64)
+        needs Alloc
+    {
+        self.tokens.push(Token { kind, after_line: self.line, at: from as u32, end: self.at as u32, id, number })
+        self.line = false
+    }
+    pub fn run(mut self, mut names: Names)
+        needs Alloc
+        fails SyntaxError
+    {
+        loop {
+            self.blanks()?
+            if self.at >= self.text.len { break }
+            self.token(mut names)?
+        }
+        if self.open.len > 0 { self.wrong("a bracket is not closed")? }
+        self.add(End, self.at, 0, 0.0)
+    }
+    fn token(mut self, mut names: Names)
+        needs Alloc
+        fails SyntaxError
+    {
+        let from = self.at
+        let b = self.text[from]
+        if is_letter(b) || b == b'#' {
+            self.at += 1
+            while is_letter(self.peek(0)) || self.peek(0).is_digit() { self.at += 1 }
+            if b == b'#' {
+                var own: Vec<u8> = [PRIVATE]
+                for c in self.text[from..self.at] { own.push(c) }
+                return self.add(Private, from, names.intern(own), 0.0)
+            }
+            let id = names.intern(self.text[from..self.at])
+            return self.add(Name, from, id, 0.0)
+        }
+        if b.is_digit() || b == b'.' && self.peek(1).is_digit() { return self.number()? }
+        if b == b'"' || b == b'\'' { return self.quoted(b, mut names)? }
+        if b == b'`' { return self.template(mut names, true)? }
+        if b == b'\}' && self.open.last() is Some(o) && self.tokens[o as usize].kind == Template {
+            let _ = self.open.pop()
+            return self.template(mut names, false)?
+        }
+        if b == b'/' && self.is_pattern() { self.wrong("regular expressions are not supported")? }
+        for (sign, kind) in SIGNS {
+            if self.text[from..].starts_with(sign.bytes()) {
+                if kind == Optional && self.peek(2).is_digit() { continue }
+                self.at += sign.len
+                return self.sign(kind, from)?
+            }
+        }
+        self.wrong("an unexpected character")?
+    }
+    fn is_pattern(self) -> bool {
+        let Some(last) = self.tokens.last() else { return true }
+        match last.kind {
+            Number | Text | Template | Private | RParen | RBracket | RBrace | Increment | Decrement => false
+            Name => is_reserved(last.id) && last.id != THIS && last.id != SUPER && last.id < 33
+            _ => true
+        }
+    }
+    fn sign(mut self, kind: Kind, from: usize)
+        needs Alloc
+        fails SyntaxError
+    {
+        let here = self.tokens.len as u32
+        match kind {
+            LParen | LBracket | LBrace => self.open.push(here)
+            RParen | RBracket | RBrace => {
+                let Some(o) = self.open.pop() else { self.wrong("a bracket that was not opened")? }
+                let wanted: Kind = match self.tokens[o as usize].kind {
+                    LParen => RParen
+                    LBracket => RBracket
+                    _ => RBrace
+                }
+                if wanted != kind { self.wrong("another bracket is open")? }
+                self.tokens[o as usize].id = here
+            }
+            _ => {}
+        }
+        self.add(kind, from, 0, 0.0)
+    }
+    fn number(mut self)
+        needs Alloc
+        fails SyntaxError
+    {
+        let from = self.at
+        let radix = match self.peek(1) | 32 {
+            b'x' => 16u32
+            b'o' => 8
+            b'b' => 2
+            _ => 10
+        }
+        var value = 0.0
+        if self.peek(0) == b'0' && radix != 10 {
+            self.at += 2
+            let start = self.at
+            while true {
+                let b = self.peek(0)
+                if b == b'_' { self.at += 1; continue }
+                let Some(d) = b.digit(radix) else { break }
+                value = value * radix as f64 + d as f64
+                self.at += 1
+            }
+            if self.at == start { self.wrong("a number without digits")? }
+        } else {
+            self.held.clear()
+            var seen = false
+            loop {
+                let b = self.peek(0)
+                if b.is_digit() {
+                    self.held.push(b)
+                } else if b == b'.' && !seen {
+                    seen = true
+                    self.held.push(b)
+                } else if b | 32 == b'e' && self.held.len > 0 {
+                    seen = true
+                    self.held.push(b'e')
+                    if self.peek(1) == b'-' || self.peek(1) == b'+' {
+                        self.held.push(self.peek(1))
+                        self.at += 1
+                    }
+                    if !self.peek(1).is_digit() { self.wrong("an exponent without digits")? }
+                } else if b != b'_' {
+                    break
+                }
+                self.at += 1
+            }
+            if self.held.last() is Some(b'.') { self.held.push(b'0') }
+            let Some(read) = self.held.to_f64() else { self.wrong("a number that cannot be read")? }
+            value = read
+        }
+        if is_letter(self.peek(0)) { self.wrong("a letter behind a number")? }
+        self.add(Number, from, 0, value)
+    }
+    fn escape(mut self)
+        needs Alloc
+        fails SyntaxError
+    {
+        let b = self.peek(0)
+        self.at += 1
+        let code = match b {
+            b'n' => 10u32
+            b't' => 9
+            b'r' => 13
+            b'b' => 8
+            b'v' => 11
+            b'f' => 12
+            b'0' if !self.peek(0).is_digit() => 0
+            b'\r' => {
+                if self.peek(0) == b'\n' { self.at += 1 }
+                return
+            }
+            b'\n' => return
+            b'x' => self.hexadecimal(2)?
+            b'u' => {
+                if self.peek(0) == b'\{' {
+                    self.at += 1
+                    var code = 0u32
+                    while self.peek(0) != b'\}' { code = code * 16 + self.hexadecimal(1)?; if code > 0x10ffff { self.wrong("a character that does not exist")? } }
+                    self.at += 1
+                    code
+                } else {
+                    let high = self.hexadecimal(4)?
+                    if high & 0xfc00 == 0xd800 && self.peek(0) == b'\\' && self.peek(1) == b'u' && self.peek(2) != b'\{' {
+                        let here = self.at
+                        self.at += 2
+                        let low = self.hexadecimal(4)?
+                        if low & 0xfc00 == 0xdc00 { 0x10000 + ((high & 0x3ff) << 10) + (low & 0x3ff) } else { self.at = here; high }
+                    } else {
+                        high
+                    }
+                }
+            }
+            _ => { self.held.push(b); return }
+        }
+        push_code(mut self.held, code)
+    }
+    fn hexadecimal(mut self, digits: usize) -> u32
+        needs Alloc
+        fails SyntaxError
+    {
+        var code = 0u32
+        for _ in 0..digits {
+            let Some(d) = self.peek(0).digit(16) else { self.wrong("a digit is missing")? }
+            code = code * 16 + d as u32
+            self.at += 1
+        }
+        code
+    }
+    fn quoted(mut self, mark: u8, mut names: Names)
+        needs Alloc
+        fails SyntaxError
+    {
+        let from = self.at
+        self.at += 1
+        self.held.clear()
+        loop {
+            if self.at >= self.text.len || self.peek(0) == b'\n' { self.wrong("a text without end")? }
+            let b = self.text[self.at]
+            self.at += 1
+            if b == mark { break }
+            if b == b'\\' { self.escape()? } else { self.held.push(b) }
+        }
+        let id = names.intern(self.held)
+        self.add(Text, from, id, 0.0)
+    }
+    fn template(mut self, mut names: Names, first: bool)
+        needs Alloc
+        fails SyntaxError
+    {
+        let from = self.at
+        self.at += 1
+        self.held.clear()
+        var more = false
+        loop {
+            if self.at >= self.text.len { self.wrong("a template without end")? }
+            let b = self.text[self.at]
+            self.at += 1
+            if b == b'`' { break }
+            if b == b'$' && self.peek(0) == b'\{' {
+                self.at += 1
+                more = true
+                break
+            }
+            if b == b'\\' { self.escape()? } else if b != b'\r' { self.held.push(b) }
+        }
+        let id = names.intern(self.held)
+        if more { self.open.push(self.tokens.len as u32) }
+        self.add(Template, from, id, if more { 1.0 } else { 0.0 })
+        self.tokens[self.tokens.len - 1].escaped = first
+    }
+}
+
+test "tokens know their bracket" {
+    var names = Names.new()
+    var lexer = Lexer { text: "let f = (a, b) => `x$\{a[0]\}y` / 0x1F + .5e-3 ?? 'q\\u0041'".bytes() }
+    try lexer.run(mut names) is Ok(_)
+    expect lexer.tokens[3].kind == LParen && lexer.tokens[3].id == 7
+    expect lexer.tokens.iter().filter(|t| t.kind == Number).map(|t| t.number).sum() == 31.0005
+    let last = lexer.tokens[lexer.tokens.len - 2].id
+    expect names.text(last) == b"qA"
+}

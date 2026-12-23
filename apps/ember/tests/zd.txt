@@ -1,0 +1,16 @@
+242 16170000
+true true true {"x":1,"y":2,"z":3,"w":2}
+ReferenceError
+ReferenceError
+ReferenceError
+ReferenceError
+1176 3
+J m0 true true
+J m1 true true
+J m2 true true
+{"zz":7,"z":3} {"zz":7,"z":3,"w":6} {"zz":8,"z":3}
+2800
+TypeError
+1
+441 NaN
+102170

@@ -1,0 +1,112 @@
+pub const WHITE: u8 = 0
+pub const GREY: u8 = 1
+pub const BLACK: u8 = 2
+
+pub struct Marks {
+    pub to: Vec<u32>
+    pub other: Vec<u32>
+    pub color: Vec<u8>
+    place: Vec<usize>
+    pending: Vec<u32>
+    invariant to.len == color.len && other.len == color.len && place.len == color.len
+    invariant color.len < 0x8000_0000
+    invariant forall i in 0..to.len: (to[i] as usize) < to.len
+    invariant forall i in 0..other.len: (other[i] as usize) < other.len
+    invariant forall j in 0..pending.len: (pending[j] as usize) < color.len
+    invariant forall i in 0..color.len: color[i] <= BLACK
+    invariant forall i in 0..color.len: color[i] == GREY implies place[i] < pending.len && pending[place[i]] as usize == i
+    invariant forall i in 0..color.len: color[i] == BLACK implies color[to[i] as usize] != WHITE && color[other[i] as usize] != WHITE
+}
+
+ghost fn is_path(to: [u32], other: [u32], path: [u32]) -> bool {
+    to.len == other.len && path.len > 0
+        && (forall k in 0..path.len: (path[k] as usize) < to.len)
+        && (forall k in 1..path.len: path[k] == to[path[k - 1] as usize] || path[k] == other[path[k - 1] as usize])
+}
+
+ghost fn all_on_a_path_are_kept(m: Marks, path: [u32], n: usize)
+    requires is_path(m.to, m.other, path) && n < path.len
+    requires m.color.len == m.to.len && m.other.len == m.to.len
+    requires m.color[path[0] as usize] != WHITE
+    requires forall k in 0..m.color.len: m.color[k] == WHITE || m.color[k] == BLACK
+    requires forall k in 0..m.color.len: m.color[k] == BLACK implies m.color[m.to[k] as usize] != WHITE && m.color[m.other[k] as usize] != WHITE
+    ensures m.color[path[n] as usize] == BLACK
+{
+    if n > 0 {
+        assert m.color[path[n - 1] as usize] == BLACK by all_on_a_path_are_kept(m, path, n - 1)
+    }
+}
+
+impl Marks {
+    pub fn shade(mut self, i: usize)
+        needs Alloc
+        requires i < self.color.len
+        ensures self.color.len == old(self.color.len)
+        ensures self.color[i] != WHITE
+        ensures self.to == old(self.to) && self.other == old(self.other)
+        ensures forall k in 0..self.color.len: old(self.color)[k] != WHITE implies self.color[k] == old(self.color)[k]
+    {
+        if self.color[i] != WHITE { return }
+        let last = self.pending.len
+        self.pending.push(i as u32)
+        self.place[i] = last
+        self.color[i] = GREY
+    }
+
+    pub fn store(mut self, from: usize, target: u32)
+        needs Alloc
+        requires from < self.color.len && (target as usize) < self.color.len
+        ensures self.to[from] == target
+    {
+        if self.color[from] == BLACK { self.shade(target as usize) }
+        self.to[from] = target
+    }
+
+    pub fn step(mut self) -> bool
+        needs Alloc
+        ensures self.to == old(self.to) && self.other == old(self.other) && self.color.len == old(self.color.len)
+        ensures forall k in 0..self.color.len: old(self.color)[k] != WHITE implies self.color[k] != WHITE
+        ensures !result implies forall k in 0..self.color.len: self.color[k] == WHITE || self.color[k] == BLACK
+    {
+        let last = self.pending.len
+        if last == 0 { return false }
+        let i = self.pending[last - 1] as usize
+        if self.color[i] != GREY || self.place[i] != last - 1 {
+            self.pending.truncate(last - 1)
+            return true
+        }
+        let a = self.to[i] as usize
+        let b = self.other[i] as usize
+        self.shade(a)
+        self.shade(b)
+        self.color[i] = BLACK
+        true
+    }
+
+    pub fn finish(mut self)
+        needs Alloc
+        ensures self.to == old(self.to) && self.other == old(self.other) && self.color.len == old(self.color.len)
+        ensures forall k in 0..self.color.len: old(self.color)[k] != WHITE implies self.color[k] != WHITE
+        ensures forall k in 0..self.color.len: self.color[k] == WHITE || self.color[k] == BLACK
+    {
+        loop
+            invariant self.to == old(self.to) && self.other == old(self.other) && self.color.len == old(self.color.len)
+            invariant forall k in 0..self.color.len: old(self.color)[k] != WHITE implies self.color[k] != WHITE
+        {
+            if !self.step() { return }
+        }
+    }
+}
+
+pub fn collect(mut m: Marks, root: u32, path: [u32])
+    needs Alloc
+    requires (root as usize) < m.color.len
+    requires is_path(m.to, m.other, path) && path[0] == root
+    ensures forall n in 0..path.len: m.color[path[n] as usize] == BLACK
+{
+    m.shade(root as usize)
+    m.finish()
+    assert forall n in 0..path.len: m.color[path[n] as usize] == BLACK by all_on_a_path_are_kept(m, path, n)
+}
+
+fn main() {}

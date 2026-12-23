@@ -1,0 +1,41 @@
+use cells.Step
+use ops.{
+    COMPARE_END, EXTRA, HALT, GET_CAPTURE, GET_CAPTURED_BOX, GET_GLOBAL, IF, JUMP, JUMP_IS_NOT, JUMP_TRUE, LESS, LOAD, NEXT, RETURN, RETURN_THIS, RETURN_UNDEFINED, SET_CAPTURED_BOX, SWITCH, THROW, WITH_REAL, ADD, ARITH_END, width
+}
+
+pub fn leaps(op: usize) -> bool { op >= LESS + IF && op < COMPARE_END || op == JUMP || op >= JUMP_TRUE && op <= JUMP_IS_NOT || op == NEXT }
+pub fn takes_constant(op: usize) -> bool { op == LOAD || op == GET_GLOBAL || op >= ADD + WITH_REAL && op < ARITH_END }
+pub fn takes_captured(op: usize) -> bool { op == GET_CAPTURE || op == GET_CAPTURED_BOX || op == SET_CAPTURED_BOX }
+pub fn stops(op: usize) -> bool { op == JUMP || op == RETURN || op == RETURN_THIS || op == RETURN_UNDEFINED || op == THROW || op == SWITCH || op == HALT }
+
+pub fn goes_to(at: usize, k: i32) -> usize { (at as i64 + (k / 16) as i64) as usize }
+
+pub fn is_good(ops: [u8], at: usize, k: i32, b: u8, constants: usize, captured: usize) -> bool
+    requires at < ops.len
+{
+    let op = ops[at] as usize
+    let n = ops.len
+    if op == EXTRA { return at > 0 && width(ops[at - 1] as usize) == 2 && ops[at - 1] as usize != EXTRA }
+    if !stops(op) && at + width(op) >= n { return false }
+    if width(op) == 2 && (at + 1 >= n || ops[at + 1] as usize != EXTRA) { return false }
+    if leaps(op) {
+        let to = goes_to(at, k)
+        return k % 16 == 0 && to < n && ops[to] as usize != EXTRA
+    }
+    if takes_constant(op) { return k % 8 == 0 && k as i64 >= (n - at) as i64 * 16 && (k as i64) < (n - at) as i64 * 16 + constants as i64 * 8 }
+    !takes_captured(op) || (b as usize) < captured
+}
+
+pub fn check(ops: [u8], steps: [Step], constants: usize, captured: usize) -> bool
+    ensures result implies steps.len == ops.len
+    ensures result implies forall i in 0..ops.len: is_good(ops, i, steps[i].k, steps[i].b, constants, captured)
+{
+    if steps.len != ops.len { return false }
+    for i in 0..ops.len
+        invariant steps.len == ops.len
+        invariant forall j in 0..i: is_good(ops, j, steps[j].k, steps[j].b, constants, captured)
+    {
+        if !is_good(ops, i, steps[i].k, steps[i].b, constants, captured) { return false }
+    }
+    true
+}

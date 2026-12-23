@@ -1,0 +1,1653 @@
+@trusted
+
+use checks.is_good
+use ops.{EXTRA, holds_word}
+use engine.Engine
+use std.intrinsics.{align_of, mut_slice_from_raw, prefetch, size_of, slice_from_raw}
+use std.memory.{Keeps, inside, ready}
+use std.room.Room
+use std.sys.{choose_pages, failed, map_reserved, nanos}
+
+pub const INT: u64 = 0xfffe_0000_0000_0000
+pub const OTHER: u64 = 0xfffe_0000_0000_0002
+const SHIFT: u64 = 0x0002_0000_0000_0000
+const NULL: u64 = 0x02
+const FALSE: u64 = 0x06
+const TRUE: u64 = 0x07
+const UNDEFINED: u64 = 0x0a
+const HOLE: u64 = 0x12
+
+pub const BYTES: u8 = 1
+pub const NARROW: u8 = 2
+pub const WIDE: u8 = 3
+pub const SYMBOL: u8 = 4
+const LONG: u8 = 8
+pub const ROPE: u8 = 9
+pub const SLICE: u8 = 10
+const BOX: u8 = 11
+pub const OBJECT: u8 = 16
+pub const ARRAY: u8 = 17
+pub const FUNCTION: u8 = 18
+pub const NATIVE: u8 = 19
+pub const MAP: u8 = 20
+pub const SET: u8 = 21
+pub const TYPED: u8 = 22
+pub const BUFFER: u8 = 23
+pub const BOUND: u8 = 24
+pub const WALK: u8 = 25
+
+pub const TEXT_SHAPE: u32 = 1
+pub const HIDDEN_SHAPE: u32 = 0
+
+pub const ATOM: u8 = 1
+pub const NOT_NUMBER: u8 = 2
+const GROWS: u8 = 8
+pub const PIECE: usize = 48
+pub const IS_PROTOTYPE: u8 = 1
+pub const IS_ERROR: u8 = 2
+pub const DICTIONARY: u8 = 4
+pub const FROZEN: u8 = 8
+pub const CLOSED: u8 = 16
+pub const WORLD: u8 = 32
+
+const BLACK: u8 = 1
+
+pub type Run = static fn(At, Registers, mut Engine, u64, u64, mut Epoch) -> Outcome
+
+@derive(Eq)
+pub enum Outcome { Done, Thrown }
+
+@ordered
+pub struct Step {
+    pub run: Run
+    pub a: u8
+    pub b: u8
+    pub c: u8
+    pub d: u8
+    pub k: i32
+}
+
+@sealed
+pub struct Epoch {
+    turns: u64
+    only: [Room<u8, 1>; 0]
+}
+
+@sealed
+pub struct Value {
+    bits: u64
+    alive: [view Epoch; 0]
+}
+
+impl Copy for Value {}
+
+@sealed
+pub struct Key {
+    bits: u64
+}
+
+impl Copy for Key {}
+
+@sealed
+pub struct Cell {
+    at: usize
+    alive: [view Epoch; 0]
+}
+
+impl Copy for Cell {}
+
+pub struct Table<T> {
+    at: ptr<T>
+    len: usize
+    room: usize
+}
+
+impl<T: Copy> Table<T> {
+    pub fn new(room: usize) -> Table<T>
+        needs Alloc
+    {
+        if room == 0 || room > 0x1_0000_0000 || size_of<T>() > 64 { panic("a table of a wrong size") }
+        let at = region<T>(room)
+        Table { at, len: 0, room }
+    }
+    @inline
+    pub fn len(self) -> usize { self.len }
+    @inline
+    pub fn push(mut self, value: T) -> bool {
+        if self.len >= self.room { return false }
+        self.at.add(self.len).store(value)
+        self.len += 1
+        true
+    }
+    @inline
+    pub fn pop(mut self) -> T? {
+        if self.len == 0 { return None }
+        self.len -= 1
+        Some(self.at.add(self.len).load())
+    }
+    @inline
+    pub fn get(self, i: usize) -> T {
+        if i >= self.len { panic("a place outside of a table") }
+        self.at.add(i).load()
+    }
+    @inline
+    pub fn set(mut self, i: usize, value: T) {
+        if i >= self.len { panic("a place outside of a table") }
+        self.at.add(i).store(value)
+    }
+    pub fn reach(mut self, len: usize, value: T) {
+        while self.len < len {
+            if !self.push(value) { panic("a table is full") }
+        }
+    }
+    pub fn cut(mut self, len: usize) { if len < self.len { self.len = len } }
+    @inline
+    pub fn all(self) -> [T] { slice_from_raw(self.at, self.len) }
+}
+
+fn widened(mut to: [u16], b: [u8]) { for i in 0..min(to.len, b.len) { to[i] = b[i] as u16 } }
+
+impl Table<u16> {
+    pub fn widen(mut self, b: [u8]) -> bool {
+        if b.len > self.room - self.len { return false }
+        var to = mut_slice_from_raw(self.at.add(self.len), b.len)
+        widened(mut to, b)
+        self.len += b.len
+        true
+    }
+}
+
+@inline
+fn place(at: usize) -> ptr<u64> {
+    let all: Keeps<u64> = Keeps {}
+    all.at(at)
+}
+
+@inline
+fn step_place(at: usize) -> ptr<Step> {
+    let all: Keeps<Step> = Keeps {}
+    all.at(at)
+}
+
+pub fn steady_nanos() -> u64 { nanos(Steady) }
+pub fn wall_nanos() -> u64 { nanos(Wall) }
+
+impl Epoch {
+    pub fn new() -> Epoch { Epoch { turns: 0, only: [] } }
+}
+
+impl Value {
+    @inline
+    fn of(bits: u64) -> Value { Value { bits, alive: [] } }
+    @inline
+    pub fn int(x: i32) -> Value { Value.of(INT | x as u32 as u64) }
+    @inline
+    pub fn double(x: f64) -> Value { Value.of(x.to_bits() +% SHIFT) }
+    @inline
+    pub fn number(x: f64) -> Value {
+        let n = x as i32
+        if n as f64 == x && (n != 0 || x.to_bits() == 0) { return Value.int(n) }
+        Value.double(if x != x { f64.NAN } else { x })
+    }
+    @inline
+    pub fn truth(x: bool) -> Value { Value.of(FALSE | x as u64) }
+    @inline
+    pub fn is_simple(move self, bits: u8) -> bool { self.bits == bits as u64 }
+    pub fn simple(move self) -> u8 { if self.bits <= UNDEFINED { self.bits as u8 } else { 0 } }
+    @inline
+    pub fn undefined() -> Value { Value.of(UNDEFINED) }
+    @inline
+    pub fn null() -> Value { Value.of(NULL) }
+    @inline
+    pub fn hole() -> Value { Value.of(HOLE) }
+    @inline
+    pub fn both_int(a: Value, b: Value, int: u64) -> bool { a.bits & b.bits >= int }
+    @inline
+    pub fn is_int(move self, int: u64) -> bool { self.bits >= int }
+    @inline
+    pub fn is_number(move self, int: u64) -> bool { self.bits & int != 0 }
+    @inline
+    pub fn both_double(a: Value, b: Value, int: u64) -> bool { a.bits +% int < int +% int && b.bits +% int < int +% int }
+    @inline
+    pub fn whole(x: i32, int: u64) -> Value { Value.of(int | x as u32 as u64) }
+    @inline
+    pub fn real(x: f64, int: u64) -> Value { Value.of(x.to_bits() -% int) }
+    @inline
+    pub fn to_real(move self, int: u64) -> f64 { f64.from_bits(self.bits +% int) }
+    @inline
+    pub fn is_double(move self, int: u64) -> bool { self.bits & int != 0 && self.bits < int }
+    @inline
+    pub fn to_int(move self) -> i32 { self.bits as u32 as i32 }
+    @inline
+    pub fn to_double(move self) -> f64 { f64.from_bits(self.bits -% SHIFT) }
+    @inline
+    pub fn to_number(move self, int: u64) -> f64 { if self.bits >= int { self.to_int() as f64 } else { self.to_real(int) } }
+    @inline
+    pub fn same(move self, other: Value) -> bool { self.bits == other.bits }
+    @inline
+    pub fn is_undefined(move self) -> bool { self.bits == UNDEFINED }
+    @inline
+    pub fn is_null(move self) -> bool { self.bits == NULL }
+    @inline
+    pub fn is_nothing(move self) -> bool { self.bits & ~8 == NULL }
+    @inline
+    pub fn is_hole(move self) -> bool { self.bits == HOLE }
+    @inline
+    pub fn is_true(move self) -> bool { self.bits == TRUE }
+    @inline
+    pub fn is_truth(move self) -> bool { self.bits & ~1 == FALSE }
+    @inline
+    pub fn is_cell(move self, other: u64) -> bool { self.bits & other == 0 }
+    @inline
+    pub fn cell(move self, other: u64) -> Cell? {
+        if self.bits & other != 0 { return None }
+        Some(Cell { at: self.bits as usize, alive: [] })
+    }
+    @inline
+    pub fn kind(move self) -> u8 { if self.cell(OTHER) is Some(c) { c.kind() } else { 0 } }
+    pub fn is_text(move self) -> bool { if self.cell(OTHER) is Some(c) { c.is_text() } else { false } }
+    pub fn is_object(move self) -> bool { self.kind() >= OBJECT }
+    pub fn text(move self) -> Text? { if self.cell(OTHER) is Some(c) && c.is_text() { Some(Text { cell: c }) } else { None } }
+    @inline
+    pub fn object(move self) -> Object? { if self.cell(OTHER) is Some(c) && c.kind() >= OBJECT { Some(Object { cell: c }) } else { None } }
+    @inline
+    pub fn array(move self) -> Array? { if self.cell(OTHER) is Some(c) && c.kind() == ARRAY { Some(Array { cell: c }) } else { None } }
+    pub fn function(move self) -> Function? { if self.kind() == FUNCTION { Some(Function { cell: self.cell(OTHER)? }) } else { None } }
+    pub fn native(move self) -> Native? { if self.kind() == NATIVE { Some(Native { cell: self.cell(OTHER)? }) } else { None } }
+    pub fn boxed(move self) -> Boxed? { if self.kind() == BOX { Some(Boxed { cell: self.cell(OTHER)? }) } else { None } }
+    pub fn mapping(move self) -> Mapping? { if self.kind() == MAP || self.kind() == SET { Some(Mapping { cell: self.cell(OTHER)? }) } else { None } }
+    @inline
+    pub fn typed(move self) -> Typed? { if self.cell(OTHER) is Some(c) && c.kind() == TYPED { Some(Typed { cell: c }) } else { None } }
+    pub fn buffer(move self) -> Buffer? { if self.kind() == BUFFER { Some(Buffer { cell: self.cell(OTHER)? }) } else { None } }
+    pub fn bound(move self) -> Bound? { if self.kind() == BOUND { Some(Bound { cell: self.cell(OTHER)? }) } else { None } }
+    pub fn walk(move self) -> Walk? { if self.kind() == WALK { Some(Walk { cell: self.cell(OTHER)? }) } else { None } }
+    @inline
+    fn long_fast(move self) -> Long? { if self.cell(OTHER) is Some(c) && c.kind() == LONG { Some(Long { cell: c }) } else { None } }
+    @inline
+    pub fn object_by(move self, other: u64) -> Object? { if self.cell(other) is Some(c) && c.kind() >= OBJECT { Some(Object { cell: c }) } else { None } }
+    @inline
+    pub fn array_by(move self, other: u64) -> Array? { if self.cell(other) is Some(c) && c.kind() == ARRAY { Some(Array { cell: c }) } else { None } }
+    @inline
+    pub fn typed_by(move self, other: u64) -> Typed? { if self.cell(other) is Some(c) && c.kind() == TYPED { Some(Typed { cell: c }) } else { None } }
+    @inline
+    pub fn text_by(move self, other: u64) -> Text? { if self.cell(other) is Some(c) && c.is_text() { Some(Text { cell: c }) } else { None } }
+    @inline
+    pub fn boxed_by(move self, other: u64) -> Boxed? { if self.cell(other) is Some(c) && c.kind() == BOX { Some(Boxed { cell: c }) } else { None } }
+    @inline
+    pub fn function_by(move self, other: u64) -> Function? { if self.cell(other) is Some(c) && c.kind() == FUNCTION { Some(Function { cell: c }) } else { None } }
+    @inline
+    pub fn has_shape(move self, shape: u32, other: u64) -> bool { if self.cell(other) is Some(c) { c.shape() == shape } else { false } }
+    @inline
+    pub fn open_array(move self, other: u64) -> Array? { if self.cell(other) is Some(c) && place(c.at).cast<u16>().add(2).load() == ARRAY as u16 { Some(Array { cell: c }) } else { None } }
+    pub fn long(move self) -> Long? { if self.kind() == LONG { Some(Long { cell: self.cell(OTHER)? }) } else { None } }
+    pub fn fingerprint(move self) -> u32 {
+        let h = self.bits *% 0x9e37_79b9_7f4a_7c15
+        (h >> 32) as u32
+    }
+    pub fn key(move self) -> Key? {
+        if self.bits >= INT { return if self.to_int() >= 0 { Some(Key { bits: self.bits }) } else { None } }
+        let c = self.cell(OTHER)?
+        if c.kind() == SYMBOL || c.kind() <= WIDE && c.kind() >= NARROW && c.flags() & ATOM != 0 {
+            return Some(Key { bits: self.bits })
+        }
+        None
+    }
+}
+
+impl Key {
+    pub fn value(move self) -> Value { Value.of(self.bits) }
+    pub fn index(i: u32) -> Key
+        requires i < 0x8000_0000
+    {
+        Key { bits: INT | i as u64 }
+    }
+    pub fn is_index(move self) -> bool { self.bits >= INT }
+    pub fn to_index(move self) -> u32 { self.bits as u32 }
+    pub fn number(move self) -> u64 { self.bits }
+}
+
+impl Eq for Key {
+    fn eq(self, other: Key) -> bool { self.bits == other.bits }
+}
+
+impl Cell {
+    @inline
+    fn word(move self, i: usize) -> u64 { place(self.at).add(i).load() }
+    @inline
+    fn put(move self, i: usize, bits: u64) { place(self.at).add(i).store(bits) }
+    @inline
+    fn byte(move self, i: usize) -> u8 { place(self.at).cast<u8>().add(i).load() }
+    @inline
+    fn put_byte(move self, i: usize, x: u8) { place(self.at).cast<u8>().add(i).store(x) }
+    @inline
+    fn half(move self, i: usize) -> u32 { place(self.at).cast<u32>().add(i).load() }
+    @inline
+    fn put_half(move self, i: usize, x: u32) { place(self.at).cast<u32>().add(i).store(x) }
+    @inline
+    fn get(move self, i: usize) -> Value { Value.of(self.word(i)) }
+    @inline
+    pub fn field(move self, shape: u32, d: u8) -> Value? {
+        let head = self.word(0)
+        if head as u32 != shape || head >> 56 <= (d -% 1) as u64 { return None }
+        Some(self.get(d as usize))
+    }
+    @inline
+    pub fn at_slot(move self, s: Slot) -> Value? { if self.half(0) == s.shape { Some(self.get(s.d as usize)) } else { None } }
+    @inline
+    pub fn at_either(move self, s: Slot) -> Value? {
+        let shape = self.half(0)
+        if shape == s.shape & 0xffff { return Some(self.get(s.d as usize)) }
+        if shape == s.shape >> 16 { Some(self.get(s.c as usize)) } else { None }
+    }
+    @inline
+    pub fn at_stored(move self, s: Slot) -> Value? {
+        let long = self.at_slot(s)?.long_fast()?
+        if s.c as usize >= long.room() { return None }
+        Some(long.cell.get(s.c as usize + 2))
+    }
+    @inline
+    pub fn put_slot(move self, s: Slot, v: Value, mut h: Heap) -> bool {
+        let head = self.word(0)
+        if head as u32 != s.shape { return false }
+        self.put(s.d as usize, v.bits)
+        if head >> 48 & BLACK as u64 != 0 { h.remember(self) }
+        true
+    }
+    @inline
+    pub fn put_either(move self, s: Slot, v: Value, mut h: Heap) -> bool {
+        let head = self.word(0)
+        let at = if head as u32 == s.shape & 0xffff { s.d } else if head as u32 == s.shape >> 16 { s.c } else { return false }
+        self.put(at as usize, v.bits)
+        if head >> 48 & BLACK as u64 != 0 { h.remember(self) }
+        true
+    }
+    @inline
+    pub fn put_stored(move self, s: Slot, v: Value, mut h: Heap) -> bool {
+        let Some(at) = self.at_slot(s) else { return false }
+        let Some(long) = at.long_fast() else { return false }
+        if s.c as usize >= long.room() { return false }
+        long.cell.set(s.c as usize + 2, v, mut h)
+        true
+    }
+    @inline
+    pub fn put_new(move self, s: Slot, to: At, v: Value, mut h: Heap) -> bool {
+        if !self.put_slot(s, v, mut h) { return false }
+        self.put(0, self.word(0) >> 32 << 32 | to.step().k as u32 as u64)
+        true
+    }
+    @inline
+    fn either(move self, shapes: u32, d: u8, c: u8) -> usize? {
+        let head = self.word(0)
+        let at = if head as u32 == shapes & 0xffff { d } else if head as u32 == shapes >> 16 { c } else { return None }
+        if head >> 56 <= (at -% 1) as u64 { None } else { Some(at as usize) }
+    }
+    @inline
+    pub fn field_of_either(move self, shapes: u32, d: u8, c: u8) -> Value? { Some(self.get(self.either(shapes, d, c)?)) }
+    @inline
+    pub fn set_field_of_either(move self, shapes: u32, d: u8, c: u8, v: Value, mut h: Heap) -> bool {
+        let Some(at) = self.either(shapes, d, c) else { return false }
+        self.set(at, v, mut h)
+        true
+    }
+    @inline
+    pub fn own_field(move self, d: u8) -> Value? { if self.word(0) >> 56 <= (d -% 1) as u64 { None } else { Some(self.get(d as usize)) } }
+    @inline
+    pub fn stored(move self, shape: u32, d: u8, c: u8) -> Value? {
+        let long = self.field(shape, d)?.long_fast()?
+        if c as usize >= long.room() { return None }
+        Some(long.cell.get(c as usize + 2))
+    }
+    @inline
+    pub fn set_field(move self, shape: u32, d: u8, v: Value, mut h: Heap) -> bool {
+        let head = self.word(0)
+        if head as u32 != shape || head >> 56 <= (d -% 1) as u64 { return false }
+        self.put(d as usize, v.bits)
+        if head >> 48 & BLACK as u64 != 0 { h.remember(self) }
+        true
+    }
+    @inline
+    pub fn set_stored(move self, shape: u32, d: u8, c: u8, v: Value, mut h: Heap) -> bool {
+        let Some(at) = self.field(shape, d) else { return false }
+        let Some(long) = at.long_fast() else { return false }
+        if c as usize >= long.room() { return false }
+        long.cell.set(c as usize + 2, v, mut h)
+        true
+    }
+    @inline
+    pub fn set_new_field(move self, shape: u32, d: u8, to: u32, v: Value, mut h: Heap) -> bool {
+        if !h.goes_over(shape, to) || !self.set_field(shape, d, v, mut h) { return false }
+        self.put(0, self.word(0) >> 32 << 32 | to as u64)
+        true
+    }
+    @inline
+    fn set(move self, i: usize, v: Value, mut h: Heap) {
+        self.put(i, v.bits)
+        if self.byte(6) & BLACK != 0 { h.remember(self) }
+    }
+    @inline
+    pub fn shape(move self) -> u32 { self.half(0) }
+    @inline
+    pub fn kind(move self) -> u8 { self.byte(4) }
+    @inline
+    pub fn flags(move self) -> u8 { self.byte(5) }
+    pub fn add_flag(move self, flag: u8) { self.put_byte(5, self.flags() | flag) }
+    pub fn take_flag(move self, flag: u8) { self.put_byte(5, self.flags() & ~flag) }
+    @inline
+    fn last(move self) -> u8 { self.byte(7) }
+    pub fn is_text(move self) -> bool { self.shape() == TEXT_SHAPE }
+    @inline
+    pub fn is_atom(move self) -> bool { self.word(0) & (0xffff_ffff | (ATOM as u64) << 40) == TEXT_SHAPE as u64 | (ATOM as u64) << 40 }
+    @inline
+    pub fn is_plain_text(move self) -> bool { self.word(0) as u32 == TEXT_SHAPE && self.kind() == NARROW }
+    @inline
+    pub fn value(move self) -> Value { Value { bits: self.at as u64, alive: [] } }
+}
+
+@sealed
+pub struct Text { cell: Cell }
+impl Copy for Text {}
+@sealed
+pub struct Object { cell: Cell }
+impl Copy for Object {}
+@sealed
+pub struct Array { cell: Cell }
+impl Copy for Array {}
+@sealed
+pub struct Long { cell: Cell }
+impl Copy for Long {}
+@sealed
+pub struct Function { cell: Cell }
+impl Copy for Function {}
+@sealed
+pub struct Native { cell: Cell }
+impl Copy for Native {}
+@sealed
+pub struct Boxed { cell: Cell }
+impl Copy for Boxed {}
+@sealed
+pub struct Mapping { cell: Cell }
+impl Copy for Mapping {}
+@sealed
+pub struct Typed { cell: Cell }
+impl Copy for Typed {}
+@sealed
+pub struct Buffer { cell: Cell }
+impl Copy for Buffer {}
+@sealed
+pub struct Bound { cell: Cell }
+impl Copy for Bound {}
+@sealed
+pub struct Walk { cell: Cell }
+impl Copy for Walk {}
+@sealed
+pub struct Bytes { cell: Cell }
+impl Copy for Bytes {}
+
+impl Text {
+    @inline
+    pub fn len(move self) -> usize { self.cell.half(2) as usize }
+    @inline
+    pub fn value(move self) -> Value { self.cell.value() }
+    pub fn kind(move self) -> u8 { self.cell.kind() }
+    @inline
+    pub fn unit_fast(move self, i: Value, int: u64) -> u8? {
+        let n = (i.bits -% int) as usize
+        if n >= self.len() { return None }
+        if self.cell.kind() == NARROW { return Some(place(self.cell.at + 16).cast<u8>().add(n).load()) }
+        if self.cell.kind() != SLICE { return None }
+        let whole = self.cell.word(2) as usize
+        let of = Cell { at: whole, alive: [] }
+        if of.kind() != NARROW { return None }
+        Some(place(whole + 16).cast<u8>().add(self.cell.half(6) as usize + n).load())
+    }
+    @inline
+    pub fn is_atom(move self) -> bool { self.cell.kind() < ROPE && self.cell.flags() & ATOM != 0 }
+    @inline
+    pub fn is_name(move self) -> bool { self.cell.kind() < ROPE && self.cell.flags() & (ATOM | NOT_NUMBER) == ATOM | NOT_NUMBER }
+    pub fn mark(move self, flag: u8) { self.cell.add_flag(flag) }
+    pub fn has(move self, flag: u8) -> bool { self.cell.kind() < ROPE && self.cell.flags() & flag != 0 }
+    @inline
+    pub fn is_narrow_kind(move self) -> bool { self.cell.kind() == NARROW || self.cell.kind() == ROPE && self.cell.flags() & 4 == 0 }
+    pub fn has_wide(move self) -> bool { self.cell.flags() & 4 != 0 }
+    pub fn set_wide(move self) { self.cell.add_flag(4) }
+    pub fn hash(move self) -> u32 { self.cell.half(3) }
+    pub fn set_hash(move self, hash: u32) { self.cell.put_half(3, hash) }
+    pub fn narrow(move self) -> [u8]? {
+        match self.cell.kind() {
+            NARROW => Some(slice_from_raw(place(self.cell.at).cast<u8>().add(16), self.len()))
+            SLICE => {
+                let whole = Text { cell: self.cell.get(2).cell(OTHER)? }
+                let bytes = whole.narrow()?
+                let from = self.cell.get(3).to_int() as usize
+                Some(bytes[from..from + self.len()])
+            }
+            _ => None
+        }
+    }
+    pub fn wide(move self) -> [u16]? {
+        match self.cell.kind() {
+            WIDE => Some(slice_from_raw(place(self.cell.at).cast<u16>().add(8), self.len()))
+            SLICE => {
+                let whole = Text { cell: self.cell.get(2).cell(OTHER)? }
+                let units = whole.wide()?
+                let from = self.cell.get(3).to_int() as usize
+                Some(units[from..from + self.len()])
+            }
+            _ => None
+        }
+    }
+    pub fn grow(move self, end: usize, by: [u8]) -> bool {
+        if self.cell.kind() != NARROW || self.cell.flags() & GROWS == 0 || self.len() != end || by.len > PIECE -% end { return false }
+        let to = place(self.cell.at + 16 +% end).cast<u8>()
+        for i in 0..by.len { to.add(i).store(by[i]) }
+        self.cell.put(1, (end + by.len) as u64)
+        true
+    }
+    pub fn halves(move self) -> (Text, Text)? {
+        if self.cell.kind() != ROPE { return None }
+        Some((Text { cell: self.cell.get(2).cell(OTHER)? }, Text { cell: self.cell.get(3).cell(OTHER)? }))
+    }
+    pub fn source(move self) -> (Text, usize)? {
+        if self.cell.kind() != SLICE { return None }
+        Some((Text { cell: self.cell.get(2).cell(OTHER)? }, self.cell.get(3).to_int() as usize))
+    }
+    pub fn change_narrow(move self, f: once fn(mut [u8])) {
+        if self.cell.kind() != NARROW { panic("no text of bytes") }
+        var all = mut_slice_from_raw(place(self.cell.at).cast<u8>().add(16), self.len())
+        f(mut all)
+    }
+    pub fn change_wide(move self, f: once fn(mut [u16])) {
+        if self.cell.kind() != WIDE { panic("no text of pairs of bytes") }
+        var all = mut_slice_from_raw(place(self.cell.at).cast<u16>().add(8), self.len())
+        f(mut all)
+    }
+    pub fn becomes_slice(move self, of: Text, mut h: Heap) {
+        self.cell.put(3, INT)
+        self.cell.set(2, of.value(), mut h)
+        self.cell.put_byte(4, SLICE)
+    }
+}
+
+impl Object {
+    @inline
+    pub fn cell(move self) -> Cell { self.cell }
+    @inline
+    pub fn value(move self) -> Value { self.cell.value() }
+    @inline
+    pub fn kind(move self) -> u8 { self.cell.kind() }
+    @inline
+    pub fn shape(move self) -> u32 { self.cell.shape() }
+    pub fn set_shape(move self, shape: u32, h: Heap) {
+        if !h.fits(shape, self.cell.last()) { panic("a shape for larger objects") }
+        self.cell.put(0, self.cell.word(0) >> 32 << 32 | shape as u64) }
+    pub fn has(move self, flag: u8) -> bool { self.cell.flags() & flag != 0 }
+    pub fn mark(move self, flag: u8) { self.cell.add_flag(flag) }
+    pub fn unmark(move self, flag: u8) { self.cell.take_flag(flag) }
+    pub fn room(move self) -> usize { if self.cell.kind() == OBJECT { self.cell.last() as usize } else { 1 } }
+    pub fn inline_slot(move self, i: usize) -> Value {
+        if i >= self.room() { panic("a slot outside of an object") }
+        self.cell.get(i + 1)
+    }
+    pub fn set_inline_slot(move self, i: usize, v: Value, mut h: Heap) {
+        if i >= self.room() { panic("a slot outside of an object") }
+        self.cell.set(i + 1, v, mut h)
+    }
+}
+
+impl Long {
+    @inline
+    pub fn value(move self) -> Value { self.cell.value() }
+    @inline
+    pub fn room(move self) -> usize { self.cell.half(2) as usize }
+    @inline
+    pub fn get(move self, i: usize) -> Value {
+        if i >= self.room() { panic("a place outside of a list") }
+        self.cell.get(i + 2)
+    }
+    @inline
+    pub fn set(move self, i: usize, v: Value, mut h: Heap) {
+        if i >= self.room() { panic("a place outside of a list") }
+        self.cell.set(i + 2, v, mut h)
+    }
+    pub fn move_within(move self, to: usize, from: usize, count: usize) {
+        if to + count > self.room() || from + count > self.room() { panic("a place outside of a list") }
+        place(self.cell.at).add(to + 2).move_from(place(self.cell.at).add(from + 2), count)
+    }
+    pub fn copy(move self, to: usize, other: Long, from: usize, count: usize, mut h: Heap) {
+        if to + count > self.room() || from + count > other.room() { panic("a place outside of a list") }
+        place(self.cell.at).add(to + 2).move_from(place(other.cell.at).add(from + 2), count)
+        if self.cell.byte(6) & BLACK != 0 { h.remember(self.cell) }
+    }
+    pub fn fill(move self, from: usize, to: usize, v: Value, mut h: Heap) {
+        if to > self.room() { panic("a place outside of a list") }
+        for i in from..to { self.cell.put(i + 2, v.bits) }
+        if self.cell.byte(6) & BLACK != 0 { h.remember(self.cell) }
+    }
+}
+
+impl Array {
+    @inline
+    pub fn value(move self) -> Value { self.cell.value() }
+    @inline
+    pub fn object(move self) -> Object { Object { cell: self.cell } }
+    @inline
+    pub fn len(move self) -> usize { self.cell.half(6) as usize }
+    @inline
+    pub fn length(move self) -> Value { self.cell.get(3) }
+    @inline
+    pub fn items(move self) -> Long { Long { cell: Cell { at: self.cell.word(2) as usize, alive: [] } } }
+    @inline
+    pub fn at_index(move self, i: Value, int: u64) -> Value? {
+        let n = i.bits -% int
+        if n >= self.len() as u64 { return None }
+        let v = self.items().cell.get(n as usize + 2)
+        if v.is_hole() { return None }
+        Some(v)
+    }
+    @inline
+    pub fn put_at_index(move self, i: Value, v: Value, int: u64, mut h: Heap) -> bool {
+        let n = i.bits -% int
+        if n >= self.len() as u64 { return false }
+        self.items().cell.set(n as usize + 2, v, mut h)
+        true
+    }
+    @inline
+    pub fn get(move self, i: usize) -> Value {
+        if i >= self.len() { return Value.hole() }
+        self.items().cell.get(i + 2)
+    }
+    pub fn set(move self, i: usize, v: Value, mut h: Heap) {
+        if i >= self.len() { panic("a place outside of an array") }
+        self.items().cell.set(i + 2, v, mut h)
+    }
+    pub fn set_len(move self, len: usize) {
+        if len > self.items().room() { panic("more than an array has room for") }
+        self.cell.put(3, INT | len as u32 as u64)
+    }
+    pub fn set_items(move self, items: Long, mut h: Heap) { self.cell.set(2, items.value(), mut h) }
+    @inline
+    pub fn push_fast(move self, v: Value, mut h: Heap) -> bool {
+        let n = self.len()
+        let items = self.items()
+        if n >= items.room() { return false }
+        items.cell.set(n + 2, v, mut h)
+        self.cell.put(3, INT | (n + 1) as u64)
+        true
+    }
+}
+
+impl Function {
+    @inline
+    pub fn value(move self) -> Value { self.cell.value() }
+    pub fn object(move self) -> Object { Object { cell: self.cell } }
+    @inline
+    pub fn code(move self) -> u32 { self.cell.half(6) }
+    @inline
+    fn entry(move self) -> u64 { self.cell.word(2) }
+    pub fn prototype(move self) -> Value { self.cell.get(4) }
+    pub fn set_prototype(move self, v: Value, mut h: Heap) { self.cell.set(4, v, mut h) }
+    @inline
+    pub fn home(move self) -> Value { self.cell.get(5) }
+    pub fn set_home(move self, v: Value, mut h: Heap) { self.cell.set(5, v, mut h) }
+    pub fn held(move self, i: usize) -> Value {
+        if i + 6 > self.cell.last() as usize { panic("a capture that is not there") }
+        self.cell.get(i + 6)
+    }
+    pub fn hold(move self, i: usize, v: Value, mut h: Heap) {
+        if i + 6 > self.cell.last() as usize { panic("a capture that is not there") }
+        self.cell.set(i + 6, v, mut h)
+    }
+}
+
+impl Native {
+    pub fn value(move self) -> Value { self.cell.value() }
+    pub fn object(move self) -> Object { Object { cell: self.cell } }
+    pub fn which(move self) -> u32 { self.cell.half(4) }
+    pub fn prototype(move self) -> Value { self.cell.get(3) }
+    pub fn set_prototype(move self, v: Value, mut h: Heap) { self.cell.set(3, v, mut h) }
+}
+
+impl Boxed {
+    @inline
+    pub fn value(move self) -> Value { self.cell.value() }
+    @inline
+    pub fn get(move self) -> Value { self.cell.get(1) }
+    @inline
+    pub fn set(move self, v: Value, mut h: Heap) { self.cell.set(1, v, mut h) }
+}
+
+impl Bytes {
+    fn is_index(move self) -> bool {
+        let n = self.cell.half(2)
+        n >= 4 && n.is_power_of_two()
+    }
+    pub fn all(move self) -> [u8] { slice_from_raw(place(self.cell.at).cast<u8>().add(16), self.cell.half(2) as usize) }
+    pub fn value(move self) -> Value { self.cell.value() }
+}
+
+impl Mapping {
+    pub fn value(move self) -> Value { self.cell.value() }
+    pub fn object(move self) -> Object { Object { cell: self.cell } }
+    @inline
+    pub fn entries(move self) -> Long { Long { cell: Cell { at: self.cell.word(2) as usize, alive: [] } } }
+    @inline
+    pub fn used(move self) -> usize { self.cell.half(8) as usize }
+    pub fn set_used(move self, n: usize) { self.cell.put(4, INT | n as u32 as u64) }
+    pub fn size(move self) -> usize { self.cell.half(10) as usize }
+    pub fn set_size(move self, n: usize) { self.cell.put(5, INT | n as u32 as u64) }
+    @inline
+    fn index(move self) -> Cell { Cell { at: self.cell.word(3) as usize, alive: [] } }
+    @inline
+    pub fn slots(move self) -> usize { (self.index().half(2) / 4) as usize }
+    @inline
+    pub fn slot(move self, i: usize) -> u32 { self.index().half(4 + (i & (self.slots() -% 1))) }
+    @inline
+    pub fn set_slot(move self, i: usize, x: u32) { self.index().put_half(4 + (i & (self.slots() -% 1)), x) }
+    pub fn set_storage(move self, entries: Long, index: Bytes, mut h: Heap) {
+        if !index.is_index() { panic("an index of a size that is no power of two") }
+        self.cell.set(2, entries.value(), mut h)
+        self.cell.set(3, index.value(), mut h)
+    }
+}
+
+pub const I8: u8 = 0
+pub const U8: u8 = 1
+pub const CLAMPED: u8 = 2
+pub const I16: u8 = 3
+pub const U16: u8 = 4
+pub const I32: u8 = 5
+pub const U32: u8 = 6
+pub const F32: u8 = 7
+pub const F64: u8 = 8
+pub const SIZES: [u8; 9] = [1, 1, 1, 2, 2, 4, 4, 4, 8]
+
+impl Typed {
+    pub fn value(move self) -> Value { self.cell.value() }
+    pub fn object(move self) -> Object { Object { cell: self.cell } }
+    @inline
+    pub fn items(move self) -> u8 { self.cell.byte(37) }
+    @inline
+    pub fn len(move self) -> usize { self.cell.half(8) as usize }
+    pub fn offset(move self) -> usize { self.cell.half(6) as usize }
+    pub fn buffer(move self) -> Value { self.cell.get(5) }
+    @inline
+    fn data(move self) -> ptr<u8> { place(self.cell.word(2) as usize).cast<u8>().add(16 + self.offset()) }
+    @inline
+    pub fn load(move self, i: Value, int: u64) -> Value? {
+        let n = (i.bits -% int) as usize
+        if n >= self.len() { return None }
+        let p = self.data()
+        Some(match self.items() {
+            I8 => Value.int(p.cast<i8>().add(n).load() as i32)
+            U8 | CLAMPED => Value.int(p.add(n).load() as i32)
+            I16 => Value.int(p.cast<i16>().add(n).load() as i32)
+            U16 => Value.int(p.cast<u16>().add(n).load() as i32)
+            I32 => Value.int(p.cast<i32>().add(n).load())
+            U32 => {
+                let x = p.cast<u32>().add(n).load()
+                if x as i32 >= 0 { Value.int(x as i32) } else { Value.double(x as f64) }
+            }
+            F32 => Value.number(p.cast<f32>().add(n).load() as f64)
+            _ => {
+                let x = p.cast<f64>().add(n).load()
+                Value.double(if x == x { x } else { f64.NAN })
+            }
+        })
+    }
+    @inline
+    pub fn is_real(move self) -> bool { self.items() >= F32 }
+    @inline
+    pub fn save(move self, i: Value, x: f64, whole: i32, int: u64) -> bool {
+        let n = (i.bits -% int) as usize
+        if n >= self.len() { return false }
+        let p = self.data()
+        match self.items() {
+            I8 | U8 => p.add(n).store(whole as u8)
+            CLAMPED => p.add(n).store(if x > 0.0 { x.min(255.0).round_even() as u8 } else { 0 })
+            I16 | U16 => p.cast<u16>().add(n).store(whole as u16)
+            I32 | U32 => p.cast<i32>().add(n).store(whole)
+            F32 => p.cast<f32>().add(n).store(x as f32)
+            _ => p.cast<f64>().add(n).store(x)
+        }
+        true
+    }
+}
+
+impl Buffer {
+    pub fn value(move self) -> Value { self.cell.value() }
+    pub fn len(move self) -> usize { if self.cell.get(2).cell(OTHER) is Some(c) { c.half(2) as usize } else { 0 } }
+}
+
+impl Bound {
+    pub fn target(move self) -> Value { self.cell.get(2) }
+    pub fn this(move self) -> Value { self.cell.get(3) }
+    pub fn given(move self) -> Value { self.cell.get(4) }
+}
+
+impl Walk {
+    pub fn value(move self) -> Value { self.cell.value() }
+    pub fn source(move self) -> Value { self.cell.get(2) }
+    pub fn end(move self, mut h: Heap) { self.cell.set(2, Value.undefined(), mut h) }
+    pub fn at(move self) -> usize { self.cell.half(6) as usize }
+    pub fn set_at(move self, at: usize) { self.cell.put(3, INT | at as u32 as u64) }
+    pub fn way(move self) -> u32 { self.cell.half(8) }
+    pub fn trail(move self) -> Value { self.cell.get(5) }
+    pub fn set_trail(move self, v: Value, mut h: Heap) { self.cell.set(5, v, mut h) }
+    pub fn object(move self) -> Object { Object { cell: self.cell } }
+}
+
+@sealed
+pub struct Slot {
+    shape: u32
+    d: u8
+    c: u8
+}
+
+impl Copy for Slot {}
+
+@sealed
+pub struct At {
+    at: usize
+}
+
+impl Copy for At {}
+
+impl At {
+    @inline
+    fn of(p: ptr<Step>) -> At { At { at: p.address() } }
+    @inline
+    fn p(move self) -> ptr<Step> { step_place(self.at) }
+    @inline
+    pub fn step(move self) -> Step { self.p().load() }
+    @inline
+    pub fn next(move self) -> At { At { at: self.at +% 16 } }
+    @inline
+    pub fn skip(move self) -> At { At { at: self.at +% 32 } }
+    @inline
+    fn far(move self) -> usize { self.at +% (self.p().peek().k as i64 as usize) }
+    @inline
+    pub fn jump(move self) -> At { At { at: self.far() } }
+    @inline
+    pub fn constant(move self, _e: Epoch) -> Value from _e { Value.of(place(self.far()).load()) }
+    pub fn set_constant(move self, v: Value) { place(self.far()).store(v.bits) }
+    pub fn becomes(move self, run: Run) { self.p().place().run = run }
+    pub fn remember(move self, k: u32, d: u8) {
+        self.p().place().k = k as i32
+        self.p().place().d = d
+    }
+    pub fn remember_all(move self, k: u32, d: u8, c: u8) {
+        self.remember(k, d)
+        self.p().place().c = c
+    }
+    pub fn remember_slot(move self, h: Heap, shape: u32, d: u8, c: u8) -> bool {
+        if !h.has_slot(shape, d) { return false }
+        self.remember_all(shape, d, c)
+        true
+    }
+    pub fn remember_either(move self, h: Heap, shapes: u32, d: u8, c: u8) -> bool {
+        if !h.has_slot(shapes & 0xffff, d) || !h.has_slot(shapes >> 16, c) { return false }
+        self.remember_all(shapes, d, c)
+        true
+    }
+    pub fn remember_new(move self, h: Heap, shape: u32, d: u8, c: u8, to: u32) -> bool {
+        if !h.has_slot(shape, d) || !h.goes_over(shape, to) { return false }
+        self.remember_all(shape, d, c)
+        self.next().remember_all(to, 0, 0)
+        true
+    }
+    @inline
+    pub fn slot(move self) -> Slot {
+        let s = self.step()
+        Slot { shape: s.k as u32, d: s.d, c: s.c }
+    }
+    pub fn keep_word(move self, v: Value) { place(self.at +% 24).store(v.bits) }
+    @inline
+    pub fn word(move self, _e: Epoch) -> Value from _e { Value.of(place(self.at +% 24).load()) }
+    @inline
+    fn target(move self) -> u64 { place(self.at +% 16).load() }
+    fn aim(move self, entry: u64) { place(self.at +% 16).store(entry) }
+    pub fn since(move self, start: At) -> u32 { ((self.at -% start.at) / 16) as u32 }
+}
+
+const HEAD: usize = 3
+const WITHIN: u8 = 255
+
+@sealed
+pub struct Registers {
+    at: usize
+}
+
+impl Copy for Registers {}
+
+impl Registers {
+    @inline
+    pub fn get(move self, i: u8, _e: Epoch) -> Value from _e { Value.of(place(self.at).add(i as usize).load()) }
+    @inline
+    pub fn set(move self, i: u8, v: Value) { place(self.at).add(i as usize).store(v.bits) }
+    @inline
+    pub fn callee(move self, _e: Epoch) -> Function from _e { Function { cell: Cell { at: self.before(3) as usize, alive: [] } } }
+    @inline
+    fn before(move self, n: usize) -> u64 { place(self.at -% n * 8).load() }
+    @inline
+    pub fn captured(move self, i: u8, _e: Epoch) -> Value from _e { Value.of(place(self.before(3) as usize).add(i as usize + 6).load()) }
+    @inline
+    pub fn window(move self, a: u8) -> Registers { Registers { at: self.at +% (a as usize + HEAD) * 8 } }
+    @inline
+    pub fn is_deep(move self, h: Heap) -> bool { self.at > h.deepest }
+    @inline
+    pub fn open(move self, callee: Value, back: At, under: Registers) {
+        let head = place(self.at -% HEAD * 8)
+        head.store(callee.bits)
+        head.add(1).store((back.at +% 2) as u64)
+        head.add(2).store((under.at +% 2) as u64)
+    }
+    @inline
+    pub fn back(move self) -> At { At { at: (self.before(2) -% 2) as usize } }
+    @inline
+    pub fn under(move self) -> Registers { Registers { at: (self.before(1) -% 2) as usize } }
+    pub fn beyond(move self, n: usize, h: Heap) -> Registers {
+        let at = self.at +% n * 8
+        if n > 0x10_0000 || at +% 2048 > h.stack_end { panic("the stack is full") }
+        Registers { at }
+    }
+    pub fn has_room(move self, n: usize, h: Heap) -> bool { n < 0x10_0000 && self.at + n * 8 + 8192 < h.stack_end }
+}
+
+const BLOCK: usize = 32768
+const CLASSES: usize = 47
+const LARGEST: usize = 8184
+const BIG: u8 = 255
+const TAIL: u8 = 254
+const BIGGER: [u16; 14] = [320, 384, 448, 512, 640, 768, 1024, 1280, 1536, 2048, 2720, 4096, 5456, 8184]
+const FAR: u32 = 0xffff_ffff
+
+struct Block {
+    class: u8 = 0
+    touched: bool = false
+    live: u16 = 0
+    link: u32 = 0
+}
+
+pub struct Heap {
+    from: [usize; 47]
+    to: [usize; 47]
+    pub deepest: usize
+    space: ptr<u64>
+    stack: ptr<u64>
+    stack_end: usize
+    marks: ptr<u64>
+    next: ptr<u64>
+    blocks: Table<Block>
+    most: usize
+    place: [u32; 47]
+    index: [u32; 47]
+    avail: [u32; 47]
+    lowest: usize
+    pending: Table<usize>
+    remembered: Table<usize>
+    roots: Table<u64>
+    atoms: Table<u64>
+    atoms_done: usize
+    pools: Table<(usize, u32)>
+    rooms: Table<u8>
+    code: Table<Step>
+    begins: Table<u8>
+    pub young: usize
+    pub limit: usize
+    live: usize
+    last_live: usize
+    marking: bool
+    pub minor: u32
+    pub major: u32
+    pub peak: usize
+    invariant inside(space, 1) && inside(stack, 1) && inside(marks, 1) && inside(next, 1)
+}
+
+pub struct Sizes {
+    heap: usize = 0x1_0000_0000
+    stack: usize = 0x80_0000
+    code: usize = 0x40_0000
+}
+
+const SOFT: usize = 65536
+pub const LOOSE: u8 = 254
+pub const ONLY: u8 = 255
+const RING: usize = 32
+const YOUNG_LEAST: usize = 1 << 20
+const SMALL: usize = 8 << 20
+
+@inline
+fn class_of(bytes: usize) -> usize {
+    if bytes <= 256 { return bytes >> 3 }
+    class_above(bytes)
+}
+
+@noinline
+fn class_above(bytes: usize) -> usize {
+    for (i, size) in BIGGER.iter().enumerate() {
+        if size as usize >= bytes { return 33 + i }
+    }
+    CLASSES
+}
+
+@inline
+fn size_of_class(class: usize) -> usize {
+    if class <= 32 { class * 8 } else { BIGGER[min(class - 33, 13)] as usize }
+}
+
+fn region<T>(count: usize) -> ptr<T>
+    needs Alloc
+{
+    if count == 0 || count > 0x1_0000_0000 || size_of<T>() > 64 || align_of<T>() > 4096 { panic("a region of a wrong size") }
+    let at = map_reserved(count * size_of<T>())
+    if failed(at) { panic("the system has no room for the engine") }
+    let all: Keeps<T> = Keeps {}
+    all.at(at as usize)
+}
+
+impl Heap {
+    pub fn new(sizes: Sizes) -> Heap
+        needs Alloc
+    {
+        let words = sizes.heap / 8
+        let raw = region<u64>(words)
+        let stack = region<u64>(sizes.stack / 8)
+        let count = sizes.heap / BLOCK
+        var h = Heap {
+            from: [0; 47]
+            to: [0; 47]
+            deepest: 0
+            space: raw
+            stack
+            stack_end: stack.address() + sizes.stack
+            marks: region(words / 64)
+            next: region(words / 64)
+            blocks: Table.new(count)
+            most: count
+            place: [FAR; 47]
+            index: [0; 47]
+            avail: [FAR; 47]
+            lowest: 0
+            pending: Table.new(sizes.heap / 16)
+            remembered: Table.new(0x40_0000)
+            roots: Table.new(0x40_0000)
+            atoms: Table.new(0x40_0000)
+            atoms_done: 0
+            pools: Table.new(0x10_0000)
+            rooms: Table.new(0x10_0000)
+            code: Table.new(sizes.code)
+            begins: Table.new(sizes.code)
+            young: 0
+            limit: YOUNG_LEAST
+            live: 0
+            last_live: YOUNG_LEAST
+            marking: false
+            minor: 0
+            major: 0
+            peak: 0
+        }
+        h.deepest = stack.address() + SOFT
+        h.clear_stack(stack.address(), h.deepest + 4096)
+        h
+    }
+    fn clear_stack(mut self, from: usize, to: usize) {
+        var p = from
+        let end = min(to, self.stack_end)
+        while p < end {
+            self.stack.at(p).store(UNDEFINED)
+            p += 8
+        }
+    }
+    pub fn deepen(mut self, r: Registers) -> bool {
+        let now = r.at
+        if now + 8192 + SOFT > self.stack_end { return false }
+        let old = self.deepest + 4096
+        self.deepest = now + SOFT
+        self.clear_stack(old, self.deepest + 4096)
+        true
+    }
+    pub fn deepen_for(mut self, r: Registers, n: usize) -> bool { r.beyond(n, self).is_deep(self) == false || self.deepen(r.beyond(n, self)) }
+    pub fn first_registers(self) -> Registers { Registers { at: self.stack.add(HEAD).address() } }
+    pub fn add_steps(mut self, steps: [Step], ops: [u8], constants: [Value], captured: usize) -> At
+        requires steps.len == ops.len
+        requires steps.len > 0
+        requires captured <= 249
+        requires forall i in 0..ops.len: is_good(ops, i, steps[i].k, steps[i].b, constants.len, captured)
+    {
+        let start = self.code.len()
+        for i in 0..steps.len { if !self.code.push(steps[i]) || !self.begins.push(if i == 0 { captured as u8 + 1 } else if ops[i] as usize == EXTRA { 0 } else { WITHIN }) { panic("too much code") } }
+        let room = (constants.len + 1) / 2
+        let filler = steps[0]
+        for _ in 0..room { if !self.code.push(filler) || !self.begins.push(0) { panic("too much code") } }
+        let first = self.code.at.add(start)
+        let pool = first.add(steps.len).cast<u64>()
+        for (i, v) in constants.iter().enumerate() { pool.add(i).store(v.bits) }
+        if constants.len % 2 == 1 { pool.add(constants.len).store(UNDEFINED) }
+        if !self.pools.push((pool.address(), (room * 2) as u32)) { panic("too much code") }
+        for i in 0..ops.len {
+            if !holds_word(ops[i] as usize) { continue }
+            let at = At.of(first.add(i))
+            at.keep_word(Value.undefined())
+            at.aim(0)
+            if !self.pools.push((at.at + 24, 1)) { panic("too much code") }
+        }
+        At.of(first)
+    }
+    pub fn steps(self) -> usize { self.begins.len() }
+    @inline
+    pub fn step_at(self, i: usize) -> At {
+        if self.begins.get(i) == 0 { panic("a place in the code where no step begins") }
+        At.of(self.code.at.add(i))
+    }
+    pub fn knows(mut self, shape: u32, room: u8) {
+        while self.rooms.len() <= shape as usize { if !self.rooms.push(0) { panic("too many shapes") } }
+        if self.rooms.get(shape as usize) != 0 { panic("a shape has one room") }
+        self.rooms.set(shape as usize, if room == 0 { ONLY } else { room })
+    }
+    fn fits(self, shape: u32, last: u8) -> bool {
+        let room = self.rooms.get(shape as usize)
+        room != 0 && (room <= last || room >= LOOSE && last > 0)
+    }
+    fn has_slot(self, shape: u32, d: u8) -> bool {
+        if shape as usize >= self.rooms.len() || shape <= TEXT_SHAPE { return false }
+        let room = self.rooms.get(shape as usize)
+        d > 0 && (d <= room && room < LOOSE || room == ONLY && d == 1)
+    }
+    fn goes_over(self, from: u32, to: u32) -> bool { self.rooms.get(from as usize) == self.rooms.get(to as usize) && self.rooms.get(from as usize) != 0 }
+    pub fn root(mut self, v: Value) -> u32 {
+        if !self.roots.push(v.bits) { panic("too many roots") }
+        self.roots.len() as u32 - 1
+    }
+    @inline
+    pub fn rooted(self, i: u32, _e: Epoch) -> Value from _e { Value.of(self.roots.get(i as usize)) }
+    pub fn set_root(mut self, i: u32, v: Value) { self.roots.set(i as usize, v.bits) }
+    pub fn add_atom(mut self, t: Text) {
+        t.mark(ATOM)
+        if !self.atoms.push(t.value().bits) { panic("too many names") }
+    }
+    pub fn atom(self, i: usize, _e: Epoch) -> Text from _e { Text { cell: Cell { at: self.atoms.get(i) as usize, alive: [] } } }
+    pub fn atom_count(self) -> usize { self.atoms.len() }
+
+    @cold
+    @noinline
+    fn remember(mut self, c: Cell) {
+        c.put_byte(6, c.byte(6) & ~BLACK)
+        if !self.remembered.push(c.at) { panic("too many changes between collections") }
+    }
+
+    @inline
+    pub fn has_room(mut self, bytes: usize) -> bool {
+        let c = bytes >> 3
+        c < CLASSES && (self.from[c] + bytes <= self.to[c] || self.finds_room(bytes))
+    }
+    @cold
+    @noinline
+    fn finds_room(mut self, bytes: usize) -> bool {
+        let c = class_of(bytes)
+        if self.is_due() || c >= CLASSES { return false }
+        self.from[c] = self.refill(bytes)
+        true
+    }
+    @inline
+    fn take(mut self, bytes: usize) -> usize {
+        let c = class_of(bytes)
+        if c < CLASSES {
+            let size = size_of_class(c)
+            let p = self.from[c]
+            if p +% size <= self.to[c] {
+                self.from[c] = p +% size
+                return p
+            }
+        }
+        self.refill(bytes)
+    }
+    @cold
+    @noinline
+    fn refill(mut self, bytes: usize) -> usize {
+        let c = class_of(bytes)
+        if c >= CLASSES { return self.large(bytes) }
+        let size = size_of_class(c)
+        let count = BLOCK / size
+        loop {
+            let b = self.place[c]
+            if b != FAR {
+                let words = self.marks.add(b as usize * 64)
+                let step = size / 8
+                var i = self.index[c] as usize
+                while i < count && is_marked(words, i * step) { i += 1 }
+                if i < count {
+                    let start = i
+                    while i < count && !is_marked(words, i * step) { i += 1 }
+                    self.index[c] = i as u32
+                    let first = self.space.address() + b as usize * BLOCK
+                    self.from[c] = first + start * size
+                    self.to[c] = first + i * size
+                    self.young += (i - start) * size
+                    self.touch(b as usize)
+                    let p = self.from[c]
+                    self.from[c] = p + size
+                    return p
+                }
+            }
+            let next = self.avail[c]
+            if next != FAR {
+                self.avail[c] = self.blocks.get(next as usize).link
+                self.place[c] = next
+            } else {
+                self.place[c] = self.blank(1) as u32
+                self.set_class(self.place[c] as usize, c as u8)
+            }
+            self.index[c] = 0
+        }
+    }
+    fn touch(mut self, b: usize) {
+        var x = self.blocks.get(b)
+        x.touched = true
+        self.blocks.set(b, x)
+    }
+    fn set_class(mut self, b: usize, class: u8) { self.blocks.set(b, Block { class, touched: true }) }
+    fn blank(mut self, count: usize) -> usize {
+        var b = self.lowest
+        var run = 0usize
+        var first = true
+        while b < self.blocks.len() {
+            if self.blocks.get(b).class == 0 {
+                if first {
+                    self.lowest = b
+                    first = false
+                }
+                run += 1
+                if run == count { return b + 1 - count }
+            } else {
+                run = 0
+            }
+            b += 1
+        }
+        let start = b - run
+        if start + count > self.most { panic("the heap is full") }
+        while self.blocks.len() < start + count {
+            let n = self.blocks.len()
+            for i in 0..64 {
+                self.marks.add(n * 64 + i).store(0)
+                self.next.add(n * 64 + i).store(0)
+            }
+            let _ = self.blocks.push(Block {})
+        }
+        if self.blocks.len() * BLOCK > SMALL && self.peak <= SMALL { choose_pages(self.space.address() + SMALL, self.most * BLOCK - SMALL, true) }
+        self.peak = max(self.peak, self.blocks.len() * BLOCK)
+        if first { self.lowest = start }
+        start
+    }
+    fn large(mut self, bytes: usize) -> usize {
+        let count = (bytes + BLOCK - 1) / BLOCK
+        let b = self.blank(count)
+        self.blocks.set(b, Block { class: BIG, touched: true, link: count as u32 })
+        for i in 1..count { self.blocks.set(b + i, Block { class: TAIL }) }
+        self.young += count * BLOCK
+        self.space.add(b * BLOCK / 8).address()
+    }
+
+    @inline
+    fn cell(mut self, bytes: usize, shape: u32, kind: u8, flags: u8, last: u8) -> usize {
+        let at = self.take(bytes)
+        place(at).store(shape as u64 | kind as u64 << 32 | flags as u64 << 40 | last as u64 << 56)
+        at
+    }
+    @inline
+    pub fn object(mut self, shape: u32, room: u8, _e: Epoch) -> Object from _e {
+        if !self.fits(shape, room) { panic("a shape for larger objects") }
+        let c = Cell { at: self.cell((room as usize + 1) * 8, shape, OBJECT, 0, room), alive: [] }
+        for i in 1..=room as usize { c.put(i, UNDEFINED) }
+        Object { cell: c }
+    }
+    @inline
+    pub fn record(mut self, shape: u32, room: u8, r: Registers, from: u8, n: u8, _e: Epoch) -> Value from _e {
+        if !self.fits(shape, room) { panic("a shape for larger objects") }
+        let c = Cell { at: self.cell((room as usize + 1) * 8, shape, OBJECT, 0, room), alive: [] }
+        for i in 0..room as usize { c.put(i + 1, if i < n as usize { place(r.at).add(from as usize + i).load() } else { UNDEFINED }) }
+        c.value()
+    }
+    @inline
+    pub fn boxed(mut self, v: Value, _e: Epoch) -> Boxed from _e {
+        let c = Cell { at: self.cell(16, HIDDEN_SHAPE, BOX, 0, 1), alive: [] }
+        c.put(1, v.bits)
+        Boxed { cell: c }
+    }
+    pub fn long(mut self, room: usize, v: Value, _e: Epoch) -> Long from _e {
+        if room > 0x1000_0000 { panic("a list that is too long") }
+        let bytes = 16 + room * 8
+        let full = if bytes <= LARGEST { size_of_class(class_of(bytes)) } else { (bytes + BLOCK - 1) / BLOCK * BLOCK }
+        let room = (full - 16) / 8
+        let c = Cell { at: self.cell(full, HIDDEN_SHAPE, LONG, 0, 0), alive: [] }
+        c.put(1, INT | room as u64)
+        for i in 0..room { c.put(i + 2, v.bits) }
+        Long { cell: c }
+    }
+    @inline
+    pub fn list(mut self, room: usize, r: Registers, from: u8, n: u8, _e: Epoch) -> Long from _e
+        requires room >= n as usize && room <= 14
+    {
+        let full = (room + 3) / 2 * 2
+        let c = Cell { at: self.cell(full * 8, HIDDEN_SHAPE, LONG, 0, 0), alive: [] }
+        c.put(1, INT | (full - 2) as u64)
+        for i in 0..full - 2 { c.put(i + 2, if i < n as usize { place(r.at).add(from as usize + i).load() } else { HOLE }) }
+        Long { cell: c }
+    }
+    @inline
+    pub fn array(mut self, shape: u32, items: Long, len: usize, _e: Epoch) -> Array from _e {
+        if !self.fits(shape, 3) { panic("a shape for larger objects") }
+        let c = Cell { at: self.cell(32, shape, ARRAY, 0, 3), alive: [] }
+        c.put(1, UNDEFINED)
+        c.put(2, items.value().bits)
+        c.put(3, INT)
+        let a = Array { cell: c }
+        a.set_len(len)
+        a
+    }
+    pub fn function(mut self, shape: u32, code: u32, entry: Entry, held: u8, _e: Epoch) -> Function from _e
+        requires held <= 249
+    {
+        let least = self.begins.get(entry.at().since(At.of(self.code.at)) as usize)
+        if least == 0 || least == WITHIN || held +% 1 < least { panic("a function that lacks what its code captures") }
+        let last = held + 5
+        if !self.fits(shape, last) { panic("a shape for larger objects") }
+        let c = Cell { at: self.cell((last as usize + 1) * 8, shape, FUNCTION, 0, last), alive: [] }
+        c.put(1, UNDEFINED)
+        c.put(2, entry.bits)
+        c.put(3, INT | code as u64)
+        for i in 4..=last as usize { c.put(i, UNDEFINED) }
+        Function { cell: c }
+    }
+    pub fn native(mut self, shape: u32, which: u32, _e: Epoch) -> Native from _e {
+        if !self.fits(shape, 3) { panic("a shape for larger objects") }
+        let c = Cell { at: self.cell(32, shape, NATIVE, 0, 3), alive: [] }
+        c.put(1, UNDEFINED)
+        c.put(2, INT | which as u64)
+        c.put(3, UNDEFINED)
+        Native { cell: c }
+    }
+    pub fn symbol(mut self, name: Text, _e: Epoch) -> Value from _e {
+        let c = Cell { at: self.cell(16, HIDDEN_SHAPE, SYMBOL, 0, 0), alive: [] }
+        c.put(1, name.value().bits)
+        c.value()
+    }
+    pub fn bytes(mut self, len: usize, fill: u8, _e: Epoch) -> Bytes from _e {
+        if len > 0x7fff_0000 { panic("too many bytes") }
+        let words = (len + 7) / 8
+        let c = Cell { at: self.cell(16 + words * 8, HIDDEN_SHAPE, BYTES, 0, 0), alive: [] }
+        c.put(1, INT | len as u64)
+        for i in 0..words { c.put(i + 2, fill as u64 * 0x0101_0101_0101_0101) }
+        Bytes { cell: c }
+    }
+    fn text(mut self, len: usize, bytes: usize, kind: u8) -> usize {
+        if len > 0x1fff_ffff { panic("a text that is too long") }
+        let words = (bytes + 7) / 8
+        let c = Cell { at: self.cell(max(16 + words * 8, 32), TEXT_SHAPE, kind, 0, 0), alive: [] }
+        c.put(1, len as u64)
+        c.put(2, 0)
+        c.put(3, 0)
+        for i in 2..words { c.put(i + 2, 0) }
+        c.at
+    }
+    pub fn narrow(mut self, len: usize, _e: Epoch) -> Text from _e { Text { cell: Cell { at: self.text(len, len, NARROW), alive: [] } } }
+    pub fn open_text(mut self, _e: Epoch) -> Text from _e {
+        let c = Cell { at: self.text(0, PIECE, NARROW), alive: [] }
+        c.add_flag(GROWS)
+        Text { cell: c }
+    }
+    pub fn wide(mut self, len: usize, _e: Epoch) -> Text from _e { Text { cell: Cell { at: self.text(len, len * 2, WIDE), alive: [] } } }
+    @inline
+    pub fn rope(mut self, a: Text, b: Text, _e: Epoch) -> Text from _e {
+        let c = Cell { at: self.cell(32, TEXT_SHAPE, ROPE, 0, 3), alive: [] }
+        c.put(1, (a.len() + b.len()) as u64)
+        c.put(2, a.value().bits)
+        c.put(3, b.value().bits)
+        Text { cell: c }
+    }
+    pub fn slice(mut self, of: Text, from: usize, len: usize, _e: Epoch) -> Text from _e {
+        let c = Cell { at: self.cell(32, TEXT_SHAPE, SLICE, 0, 3), alive: [] }
+        c.put(1, len as u64)
+        c.put(2, of.value().bits)
+        c.put(3, INT | from as u64)
+        Text { cell: c }
+    }
+    pub fn mapping(mut self, shape: u32, kind: u8, entries: Long, index: Bytes, _e: Epoch) -> Mapping from _e {
+        if !index.is_index() { panic("an index of a size that is no power of two") }
+        if !self.fits(shape, 5) { panic("a shape for larger objects") }
+        let c = Cell { at: self.cell(48, shape, kind, 0, 5), alive: [] }
+        c.put(1, UNDEFINED)
+        c.put(2, entries.value().bits)
+        c.put(3, index.value().bits)
+        c.put(4, INT)
+        c.put(5, INT)
+        Mapping { cell: c }
+    }
+    pub fn buffer(mut self, shape: u32, bytes: Bytes, _e: Epoch) -> Buffer from _e {
+        if !self.fits(shape, 2) { panic("a shape for larger objects") }
+        let c = Cell { at: self.cell(32, shape, BUFFER, 0, 2), alive: [] }
+        c.put(1, UNDEFINED)
+        c.put(2, bytes.value().bits)
+        Buffer { cell: c }
+    }
+    pub fn typed(mut self, shape: u32, items: u8, buffer: Buffer, offset: usize, len: usize, _e: Epoch) -> Typed? from _e
+        requires items <= 8
+    {
+        let size = SIZES[items as usize] as usize
+        if offset % size != 0 || offset > buffer.len() || len > (buffer.len() - offset) / size { return None }
+        if !self.fits(shape, 5) { panic("a shape for larger objects") }
+        let c = Cell { at: self.cell(48, shape, TYPED, 0, 5), alive: [] }
+        c.put(1, UNDEFINED)
+        c.put(2, buffer.cell.word(2))
+        c.put(3, INT | offset as u64)
+        c.put(4, INT | (items as u64) << 40 | len as u64)
+        c.put(5, buffer.value().bits)
+        Some(Typed { cell: c })
+    }
+    pub fn bound(mut self, shape: u32, target: Value, this: Value, given: Value, _e: Epoch) -> Value from _e {
+        if !self.fits(shape, 4) { panic("a shape for larger objects") }
+        let c = Cell { at: self.cell(40, shape, BOUND, 0, 4), alive: [] }
+        c.put(1, UNDEFINED)
+        c.put(2, target.bits)
+        c.put(3, this.bits)
+        c.put(4, given.bits)
+        c.value()
+    }
+    pub fn walk(mut self, shape: u32, source: Value, way: u32, _e: Epoch) -> Walk from _e {
+        if !self.fits(shape, 5) { panic("a shape for larger objects") }
+        let c = Cell { at: self.cell(48, shape, WALK, 0, 5), alive: [] }
+        c.put(1, UNDEFINED)
+        c.put(2, source.bits)
+        c.put(3, INT)
+        c.put(4, INT | way as u64)
+        c.put(5, UNDEFINED)
+        Walk { cell: c }
+    }
+
+    @inline
+    pub fn is_due(self) -> bool { self.young >= self.limit }
+    pub fn collect(mut self, r: Registers, mut e: Epoch) {
+        e.turns += 1
+        if self.marking {
+            self.drain(true, 2 * YOUNG_LEAST)
+            if self.pending.len() == 0 { self.finish_major(r) } else { self.limit = self.young + YOUNG_LEAST / 4 }
+            return
+        }
+        if self.live > self.last_live / 2 * 3 + 2 * YOUNG_LEAST {
+            self.start_major(r)
+            return
+        }
+        self.minor += 1
+        self.mark_roots(r, false)
+        self.drain(false, usize.MAX)
+        self.sweep(false)
+    }
+    fn start_major(mut self, r: Registers) {
+        for i in 0..self.blocks.len() * 64 { self.next.add(i).store(0) }
+        self.marking = true
+        self.atoms_done = 0
+        self.mark_roots(r, true)
+        self.limit = self.young + YOUNG_LEAST / 4
+    }
+    fn finish_major(mut self, r: Registers) {
+        self.major += 1
+        self.atoms_done = 0
+        self.mark_roots(r, true)
+        self.drain(true, usize.MAX)
+        let old = self.marks
+        self.marks = self.next
+        self.next = old
+        self.marking = false
+        self.sweep(true)
+        self.last_live = max(self.live, YOUNG_LEAST)
+    }
+    fn mark_roots(mut self, r: Registers, major: bool) {
+        let words = if major { self.next } else { self.marks }
+        let top = min(r.at + 2048, self.deepest + 4096)
+        var p = self.stack.address()
+        while p < top {
+            self.mark(words, self.stack.at(p).load())
+            p += 8
+        }
+        self.clear_stack(top, self.deepest + 4096)
+        for i in 0..self.roots.len() { self.mark(words, self.roots.get(i)) }
+        for i in self.atoms_done..self.atoms.len() { self.mark(words, self.atoms.get(i)) }
+        self.atoms_done = self.atoms.len()
+        for i in 0..self.pools.len() {
+            let (at, count) = self.pools.get(i)
+            for j in 0..count as usize { self.mark(words, self.stack.at(at + j * 8).load()) }
+        }
+        while self.remembered.pop() is Some(at) {
+            if is_marked(words, (at - self.space.address()) / 8) {
+                let c = Cell { at, alive: [] }
+                c.put_byte(6, BLACK)
+                self.trace(words, c)
+            }
+        }
+    }
+    @inline
+    fn mark(mut self, words: ptr<u64>, bits: u64) {
+        if bits & OTHER != 0 { return }
+        let n = (bits as usize -% self.space.address()) / 8
+        let w = words.add(n >> 6)
+        let bit = 1u64 << (n & 63) as u32
+        let old = w.load()
+        if old & bit != 0 { return }
+        w.store(old | bit)
+        if !self.pending.push(bits as usize) { panic("too much to mark") }
+    }
+    fn trace(mut self, words: ptr<u64>, c: Cell) {
+        let kind = c.kind()
+        if kind < SYMBOL { return }
+        c.put_byte(6, BLACK)
+        let (first, last) = match kind {
+            LONG => (2usize, c.half(2) as usize + 1)
+            ROPE | SLICE => (2, 3)
+            SYMBOL => (1, 1)
+            _ => (1, c.last() as usize)
+        }
+        for i in first..=last { self.mark(words, c.word(i)) }
+    }
+    fn drain(mut self, major: bool, budget: usize) {
+        let words = if major { self.next } else { self.marks }
+        var left = budget
+        var ring = [0usize; RING]
+        var i = 0usize
+        var idle = 0usize
+        while idle < RING {
+            var at = 0usize
+            if left > 0 {
+                if self.pending.pop() is Some(p) {
+                    at = p
+                    prefetch(place(p))
+                    prefetch(place(p +% 64))
+                }
+            }
+            let old = ring[i]
+            ring[i] = at
+            i = (i + 1) % RING
+            if old == 0 {
+                idle = if at == 0 { idle + 1 } else { 0 }
+                continue
+            }
+            idle = 0
+            self.trace(words, Cell { at: old, alive: [] })
+            left -|= 64
+        }
+    }
+    fn sweep(mut self, all: bool) {
+        for c in 0..CLASSES {
+            self.from[c] = 0
+            self.to[c] = 0
+            self.avail[c] = FAR
+            self.place[c] = FAR
+        }
+        self.live = 0
+        self.lowest = self.blocks.len()
+        var b = self.blocks.len()
+        while b > 0 {
+            b -= 1
+            var x = self.blocks.get(b)
+            if x.class == 0 || x.class == TAIL {
+                if x.class == 0 { self.lowest = b }
+                continue
+            }
+            let words = self.marks.add(b * 64)
+            if x.class == BIG {
+                let count = x.link as usize
+                if words.load() & 1 != 0 {
+                    self.live += count * BLOCK
+                } else {
+                    for i in 0..count { self.blocks.set(b + i, Block {}) }
+                    self.lowest = b
+                }
+                continue
+            }
+            if all || x.touched {
+                var n = 0u32
+                for i in 0..64 { n += words.add(i).load().count_ones() }
+                x.live = n as u16
+                x.touched = false
+            }
+            let size = size_of_class(x.class as usize)
+            if x.live == 0 {
+                x = Block {}
+                self.lowest = b
+            } else {
+                self.live += x.live as usize * size
+                if x.live as usize * size < BLOCK / 4 * 3 {
+                    x.link = self.avail[x.class as usize]
+                    self.avail[x.class as usize] = b as u32
+                }
+            }
+            self.blocks.set(b, x)
+        }
+        self.young = 0
+        self.limit = clamp(self.live / 3, YOUNG_LEAST, 4 * YOUNG_LEAST)
+    }
+}
+
+fn clamp(x: usize, low: usize, high: usize) -> usize { max(low, min(x, high)) }
+
+@inline
+fn is_marked(words: ptr<u64>, n: usize) -> bool { words.add(n >> 6).load() >> (n & 63) as u32 & 1 != 0 }
+
+@sealed
+pub struct Entry {
+    bits: u64
+}
+
+impl Entry {
+    fn at(self) -> At { At { at: (self.bits -% 2) as usize } }
+    pub fn of(at: At) -> Entry { Entry { bits: (at.at + 2) as u64 } }
+}
+
+impl At {
+    @inline
+    pub fn aims_at(move self, callee: Value, other: u64) -> bool {
+        if callee.cell(other) is Some(c) { c.kind() == FUNCTION && c.word(2) == self.target() } else { false }
+    }
+    @inline
+    pub fn enter(move self) -> At { At { at: (self.target() -% 2) as usize } }
+    pub fn aim_at(move self, f: Function) { self.aim(f.entry()) }
+    pub fn enter_function(move self, f: Function) -> At { At { at: (f.entry() -% 2) as usize } }
+}

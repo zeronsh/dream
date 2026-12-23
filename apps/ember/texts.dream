@@ -1,0 +1,469 @@
+use cells.{Epoch, Heap, Key, NARROW, NOT_NUMBER, PIECE, ROPE, Text, WIDE}
+use engine.Engine
+use std.float.shortest_decimal
+use std.room.Room
+
+pub const HAS_WIDE: u8 = 4
+const SHORT: usize = 24
+const LONG: usize = 256
+
+pub enum Units { Narrow([u8]), Wide([u16]) }
+
+impl Units {
+    @inline
+    pub fn len(self) -> usize {
+        match self {
+            Narrow(b) => b.len
+            Wide(u) => u.len
+        }
+    }
+    @inline
+    pub fn at(self, i: usize) -> u16 {
+        match self {
+            Narrow(b) => b[i] as u16
+            Wide(u) => u[i]
+        }
+    }
+    pub fn find(self, other: Units, from: usize) -> usize? {
+        let n = other.len()
+        if n > self.len() { return None }
+        if self is Narrow(a) && other is Narrow(b) {
+            if from > a.len { return None }
+            let at = a[from..].find_bytes(b)?
+            return Some(at + from)
+        }
+        var i = from
+        while i + n <= self.len() {
+            if self.matches(i, other) { return Some(i) }
+            i += 1
+        }
+        None
+    }
+    pub fn matches(self, at: usize, other: Units) -> bool {
+        if at + other.len() > self.len() { return false }
+        for i in 0..other.len() { if self.at(at + i) != other.at(i) { return false } }
+        true
+    }
+}
+
+pub fn units(move t: Text) -> Units from t {
+    if t.narrow() is Some(b) { return Units.Narrow(b) }
+    if t.wide() is Some(u) { return Units.Wide(u) }
+    Units.Narrow([])
+}
+
+pub fn is_wide(t: Text) -> bool {
+    match t.kind() {
+        NARROW => false
+        WIDE => true
+        ROPE => t.has_wide()
+        _ => t.wide() is Some(_)
+    }
+}
+
+pub fn fill(t: Text, from: usize, out: Text) { if t.kind() == ROPE { fill_part(t, t.len(), from, out) } else { copy_units(units(t), t.len(), from, out) } }
+
+fn fill_part(t: Text, len: usize, from: usize, out: Text) {
+    var (node, n, at) = (t, len, from)
+    loop {
+        let Some((a, b)) = node.halves() else { break }
+        let left = a.len()
+        let right = n - left
+        if left < right {
+            fill_part(a, left, at, out)
+            node = b
+            n = right
+            at += left
+        } else {
+            fill_part(b, right, at + left, out)
+            node = a
+            n = left
+        }
+    }
+    copy_units(units(node), n, at, out)
+}
+
+fn copy_units(from: Units, n: usize, at: usize, out: Text) {
+    match from {
+        Narrow(b) if out.kind() == NARROW => out.change_narrow(|mut all| all[at..at + n].copy_from(b[..n]))
+        Narrow(b) => out.change_wide(|mut all| { for i in 0..n { all[at + i] = b[i] as u16 } })
+        Wide(u) => out.change_wide(|mut all| all[at..at + n].copy_from(u[..n]))
+    }
+}
+
+pub fn flat(mut h: Heap, move t: Text, e: Epoch) -> Text from (t, e) {
+    if t.kind() != ROPE { return t }
+    let out = if t.has_wide() { h.wide(t.len(), e) } else { h.narrow(t.len(), e) }
+    fill(t, 0, out)
+    t.becomes_slice(out, mut h)
+    out
+}
+
+@noinline
+pub fn are_same(a: Text, b: Text) -> bool? {
+    if a.kind() == ROPE || b.kind() == ROPE { return None }
+    Some(equal_units(units(a), units(b)))
+}
+
+@noinline
+pub fn order_of(a: Text, b: Text) -> Ordering? {
+    let (Some(p), Some(q)) = (a.narrow(), b.narrow()) else { return None }
+    Some(p.cmp(q))
+}
+
+@inline
+pub fn is_roped(a: Text, b: Text) -> bool { a.is_narrow_kind() && b.is_narrow_kind() && a.len() != 0 && b.len() != 0 && a.len() + b.len() > SHORT && (a.len() < LONG || b.len() > PIECE / 2) }
+
+pub fn join(mut h: Heap, move a: Text, move b: Text, e: Epoch) -> Text from (a, b, e) {
+    if a.len() == 0 { return b }
+    if b.len() == 0 { return a }
+    let n = a.len() + b.len()
+    let wide = is_wide(a) || is_wide(b)
+    if n <= SHORT {
+        let out = if wide { h.wide(n, e) } else { h.narrow(n, e) }
+        fill(a, 0, out)
+        fill(b, a.len(), out)
+        return out
+    }
+    if b.narrow() is Some(bytes) && bytes.len <= PIECE / 2 && a.len() >= LONG && a.halves() is Some((head, end)) {
+        let r = if end.grow(a.len() - head.len(), bytes) { h.rope(head, end, e) } else {
+            let open = h.open_text(e)
+            let _ = open.grow(0, bytes)
+            h.rope(a, open, e)
+        }
+        if wide { r.set_wide() }
+        return r
+    }
+    let r = h.rope(a, b, e)
+    if wide { r.set_wide() }
+    r
+}
+
+pub fn part(mut h: Heap, move whole: Text, from: usize, to: usize, e: Epoch) -> Text from (whole, e) {
+    let t = flat(mut h, whole, e)
+    let len = to - from
+    if from == 0 && len == t.len() { return t }
+    if len <= SHORT || is_wide(t) && len <= SHORT / 2 {
+        return match units(t) {
+            Narrow(b) => narrow_text(mut h, b[from..to], e)
+            Wide(u) => wide_text(mut h, u[from..to], e)
+        }
+    }
+    if t.source() is Some((of, start)) { return h.slice(of, start + from, len, e) }
+    h.slice(t, from, len, e)
+}
+
+pub fn narrow_text(mut h: Heap, bytes: [u8], e: Epoch) -> Text from e {
+    let t = h.narrow(bytes.len, e)
+    t.change_narrow(|mut all| all.copy_from(bytes))
+    t
+}
+
+@noinline
+pub fn whole_len(x: i32) -> usize {
+    let left = x.magnitude()
+    var n = 1usize
+    var limit = 10u64
+    while n < 10 && left >= limit {
+        n += 1
+        limit = limit *% 10
+    }
+    n + (x < 0) as usize
+}
+
+pub fn digits_of(x: i32, mut all: [u8]) {
+    var left = x.magnitude()
+    var i = all.len
+    while i > 0 {
+        i -= 1
+        all[i] = b'0' + (left % 10) as u8
+        left /= 10
+    }
+    if x < 0 && all.len > 0 { all[0] = b'-' }
+}
+
+pub fn fill_whole(x: i32, at: usize, len: usize, out: Text) { out.change_narrow(|mut all| digits_of(x, mut all[at..at + len])) }
+
+pub fn whole_text(mut h: Heap, x: i32, e: Epoch) -> Text from e {
+    let n = whole_len(x)
+    let t = h.narrow(n, e)
+    fill_whole(x, 0, n, t)
+    t
+}
+
+pub fn wide_text(mut h: Heap, units: [u16], e: Epoch) -> Text from e {
+    if units.iter().all(|u| u < 256) {
+        let t = h.narrow(units.len, e)
+        t.change_narrow(|mut all| { for i in 0..units.len { all[i] = units[i] as u8 } })
+        return t
+    }
+    let t = h.wide(units.len, e)
+    t.change_wide(|mut all| all.copy_from(units))
+    t
+}
+
+struct Decoder {
+    bytes: [u8]
+    at: usize = 0
+    low: u16 = 0
+}
+
+impl Decoder {
+    fn next(mut self) -> u16? {
+        if self.low != 0 {
+            let low = self.low
+            self.low = 0
+            return Some(low)
+        }
+        let b = self.bytes.at(self.at)? as u32
+        let more = if b < 0x80 { 0usize } else if b < 0xe0 { 1 } else if b < 0xf0 { 2 } else { 3 }
+        var code = if more == 0 { b } else { b & (0x3f >> more as u32) }
+        for i in 1..=more { code = code << 6 | (self.bytes.at(self.at + i) else { 0x80 }) as u32 & 0x3f }
+        self.at += more + 1
+        if code < 0x10000 { return Some(code as u16) }
+        self.low = (0xdc00 | code & 0x3ff) as u16
+        Some((0xd800 +% (code -% 0x10000 >> 10)) as u16)
+    }
+}
+
+pub fn text_of(mut h: Heap, bytes: [u8], e: Epoch) -> Text from e {
+    if bytes.iter().all(|b| b < 0x80) { return narrow_text(mut h, bytes, e) }
+    var (count, most) = (0usize, 0u16)
+    var d = Decoder { bytes }
+    while d.next() is Some(u) {
+        count += 1
+        most = max(most, u)
+    }
+    var again = Decoder { bytes }
+    if most < 256 {
+        let t = h.narrow(count, e)
+        t.change_narrow(|mut all| { for i in 0..all.len { all[i] = (again.next() else { 0 }) as u8 } })
+        return t
+    }
+    let t = h.wide(count, e)
+    t.change_wide(|mut all| { for i in 0..all.len { all[i] = again.next() else { 0 } } })
+    t
+}
+
+pub fn hash_units(u: Units) -> u32 {
+    var h = 0x811c_9dc5u32
+    match u {
+        Narrow(b) => for x in b { h = (h ^ x as u32) *% 0x0100_0193 }
+        Wide(w) => for x in w { h = (h ^ x as u32) *% 0x0100_0193 }
+    }
+    h = h ^ (h >>% 15)
+    if h == 0 { 1 } else { h }
+}
+
+pub fn hash_text(t: Text) -> u32 {
+    let old = t.hash()
+    if old != 0 { return old }
+    let h = hash_units(units(t))
+    t.set_hash(h)
+    h
+}
+
+pub fn equal_units(a: Units, b: Units) -> bool {
+    match (a, b) {
+        (Narrow(x), Narrow(y)) => x == y
+        (Wide(x), Wide(y)) => x == y
+        _ => a.len() == b.len() && a.matches(0, b)
+    }
+}
+
+pub fn equal(mut h: Heap, a: Text, b: Text, e: Epoch) -> bool {
+    if a.value().same(b.value()) { return true }
+    if a.len() != b.len() || a.is_atom() && b.is_atom() { return false }
+    equal_units(units(flat(mut h, a, e)), units(flat(mut h, b, e)))
+}
+
+pub fn compare(mut h: Heap, a: Text, b: Text, e: Epoch) -> Ordering {
+    compare_flat(units(flat(mut h, a, e)), units(flat(mut h, b, e)))
+}
+
+pub fn compare_flat(x: Units, y: Units) -> Ordering {
+    if x is Narrow(p) && y is Narrow(q) { return p.cmp(q) }
+    for i in 0..min(x.len(), y.len()) {
+        let c = x.at(i).cmp(y.at(i))
+        if c != Equal { return c }
+    }
+    x.len().cmp(y.len())
+}
+
+pub fn as_index(u: Units) -> u32? {
+    let n = u.len()
+    if n == 0 || n > 10 { return None }
+    if u.at(0) == b'0' as u16 && n > 1 { return None }
+    var x = 0u64
+    for i in 0..n {
+        let d = u.at(i) -% b'0' as u16
+        if d > 9 { return None }
+        x = x * 10 + d as u64
+    }
+    if x < 0x7fff_ffff { Some(x as u32) } else { None }
+}
+
+pub fn is_blank(u: u16) -> bool { u == 32 || u >= 9 && u <= 13 || u == 0xa0 || u == 0xfeff || u == 0x2028 || u == 0x2029 || u == 0x1680 || u >= 0x2000 && u <= 0x200a || u == 0x202f || u == 0x205f || u == 0x3000 }
+
+pub fn trimmed(u: Units, front: bool, back: bool) -> (usize, usize) {
+    var (a, b) = (0usize, u.len())
+    while front && a < b && is_blank(u.at(a)) { a += 1 }
+    while back && b > a && is_blank(u.at(b - 1)) { b -= 1 }
+    (a, b)
+}
+
+pub fn number_of(u: Units) -> f64 {
+    let (from, to) = trimmed(u, true, true)
+    if from == to { return 0.0 }
+    let Narrow(all) = u else { return f64.NAN }
+    let b = all[from..to]
+    if b.len > 2 && b[0] == b'0' {
+        let radix = match b[1] | 32 {
+            b'x' => 16u32
+            b'o' => 8
+            b'b' => 2
+            _ => 0
+        }
+        if radix != 0 {
+            var x = 0.0
+            for c in b[2..] {
+                let Some(d) = c.digit(radix) else { return f64.NAN }
+                x = x * radix as f64 + d as f64
+            }
+            return x
+        }
+    }
+    let (sign, rest) = match b[0] {
+        b'-' => (-1.0, b[1..])
+        b'+' => (1.0, b[1..])
+        _ => (1.0, b)
+    }
+    if rest == b"Infinity" { return sign * f64.INFINITY }
+    if rest.is_empty || !(rest[0].is_digit() || rest[0] == b'.') || rest.iter().any(|c| !(c.is_digit() || c == b'.' || c | 32 == b'e' || c == b'-' || c == b'+')) { return f64.NAN }
+    if rest.to_f64() is Some(x) { return sign * x }
+    if rest[rest.len - 1] == b'.' && rest.len > 1 && rest[..rest.len - 1].to_f64() is Some(x) { return sign * x }
+    f64.NAN
+}
+
+pub type Digits = Room<u8, 400>
+
+fn put(mut out: Digits, b: u8) { if out.left() > 0 { out.push(b) } }
+fn put_all(mut out: Digits, b: [u8]) { for x in b { put(mut out, x) } }
+
+pub fn write_whole(mut out: Digits, x: u64) {
+    var small: Room<u8, 20> = Room.new()
+    var n = x
+    loop {
+        if small.left() > 0 { small.push(b'0' + (n % 10) as u8) }
+        n /= 10
+        if n == 0 { break }
+    }
+    while small.pop() is Some(d) { put(mut out, d) }
+}
+
+pub fn write_number(mut out: Digits, x: f64) {
+    if x != x { return put_all(mut out, b"NaN") }
+    if x == 0.0 { return put(mut out, b'0') }
+    if x < 0.0 { put(mut out, b'-') }
+    let a = x.abs()
+    if a == f64.INFINITY { return put_all(mut out, b"Infinity") }
+    if a < 1e15 && a.floor() == a { return write_whole(mut out, a as u64) }
+    let (digits, exponent) = shortest_decimal(a)
+    var held: Digits = Room.new()
+    write_whole(mut held, digits)
+    let d = held.as_slice()
+    let k = d.len as i32
+    let n = k + exponent
+    if k <= n && n <= 21 {
+        put_all(mut out, d)
+        for _ in k..n { put(mut out, b'0') }
+    } else if n > 0 && n <= 21 {
+        put_all(mut out, d[..n as usize])
+        put(mut out, b'.')
+        put_all(mut out, d[n as usize..])
+    } else if n > -6 && n <= 0 {
+        put_all(mut out, b"0.")
+        for _ in n..0 { put(mut out, b'0') }
+        put_all(mut out, d)
+    } else {
+        put(mut out, d[0])
+        if k > 1 {
+            put(mut out, b'.')
+            put_all(mut out, d[1..])
+        }
+        put(mut out, b'e')
+        put(mut out, if n - 1 < 0 { b'-' } else { b'+' })
+        write_whole(mut out, (n - 1).abs() as u64)
+    }
+}
+
+pub fn write_radix(mut out: Digits, value: f64, radix: u32) {
+    if value != value { return put_all(mut out, b"NaN") }
+    if value.abs() == f64.INFINITY { return put_all(mut out, if value < 0.0 { b"-Infinity" } else { b"Infinity" }) }
+    if value < 0.0 { put(mut out, b'-') }
+    let x = value.abs()
+    var whole = x.floor()
+    var fraction = x - whole
+    var back: Digits = Room.new()
+    loop {
+        let q = (whole / radix as f64).floor()
+        put(mut back, digit(((whole - q * radix as f64) as u32) % 36))
+        whole = q
+        if whole == 0.0 { break }
+    }
+    while back.pop() is Some(d) { put(mut out, d) }
+    if fraction == 0.0 { return }
+    put(mut out, b'.')
+    var delta = max(0.5 * (x.next_up() - x), 5e-324)
+    loop {
+        fraction *= radix as f64
+        delta *= radix as f64
+        let d = fraction as u32
+        fraction -= d as f64
+        if fraction > 0.5 || fraction == 0.5 && d & 1 != 0 {
+            if fraction + delta > 1.0 {
+                var up = d + 1
+                while up == radix {
+                    let last = out.pop() else { b'.' }
+                    if last == b'.' {
+                        out.clear()
+                        if value < 0.0 { put(mut out, b'-') }
+                        return write_radix(mut out, x.floor() + 1.0, radix)
+                    }
+                    up = (last.digit(36) else { 0 }) as u32 + 1
+                }
+                put(mut out, digit(up % 36))
+                return
+            }
+        }
+        put(mut out, digit(d % 36))
+        if fraction < delta || out.left() == 0 { return }
+    }
+}
+
+fn digit(d: u32) -> u8 { if d < 10 { b'0' + d as u8 } else { b'a' + (d as u8 - 10) } }
+
+pub fn number_text(mut h: Heap, x: f64, e: Epoch) -> Text from e {
+    var out: Digits = Room.new()
+    write_number(mut out, x)
+    narrow_text(mut h, out.as_slice(), e)
+}
+
+pub fn key_of(mut en: Engine, t: Text, e: Epoch) -> Key {
+    if t.is_atom() && t.has(NOT_NUMBER) && t.value().key() is Some(k) { return k }
+    let f = flat(mut en.heap, t, e)
+    let u = units(f)
+    if as_index(u) is Some(i) && i < 0x7fff_ffff { return Key.index(i) }
+    en.atom_of(f, e)
+}
+
+pub fn between(mut h: Heap, head: [u8], middle: str, tail: [u8], e: Epoch) -> Text from e {
+    let (a, b) = (head.len, head.len + middle.len)
+    let t = h.narrow(b + tail.len, e)
+    t.change_narrow(|mut all| {
+        all[..a].copy_from(head)
+        all[a..b].copy_from(middle.bytes())
+        all[b..].copy_from(tail)
+    })
+    t
+}

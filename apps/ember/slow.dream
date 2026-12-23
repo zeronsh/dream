@@ -1,0 +1,1296 @@
+use cells
+use convert
+use engine
+use fusing
+use natives
+use ops
+use objects
+use texts
+use cells.{Array, At, CLOSED, Epoch, INT, OTHER, IS_PROTOTYPE, Key, Object, Outcome, Registers, Run, Text, Value}
+use convert.{add_at, is_equal_at, is_same, key_at, number_at, order_at, plain_key, shown, text_at, text_plain, wrap}
+use engine.{DEFINED, FIELDS_NAME, FRESH_NAME, ADDED, ARRAY_PROTOTYPE, Args, Code, Engine, FUNCTION_PROTOTYPE, HELD, Many, OBJECT_PROTOTYPE, OWN, OWN_STORED, REFERENCE_ERROR, Thrown, WALK_PROTOTYPE}
+use natives.{APPLIES, CALLS, run_of}
+use objects.{Found, Stored, define, define_access, function_prototype, is_inline, own, own_keys, plain, prototype_of, raw, room_for, search, set_prototype, shape_with, slot_value, store}
+use ops.{
+    ADD, ADD_TEXT, AND, ARGUMENTS, ARITH_END, BIT_NOT, CALL, CALL_BUILTIN, CALL_FILLED, CALL_KNOWN, CALL_METHOD, CALL_OPEN, CALL_SPREAD, CHECK, CLASS, CLASS_FIELDS, CLOSE, CLOSURE, COMPARE_WHOLE, COPY_FIELDS, DEFINE, DEFINE_ACCESS, DEFINE_AT, DEFINE_METHOD, DEFINE_NEW, DELETE_FIELD, DELETE_INDEX, DIFFERENT, DIVIDE, EQUAL, EXTRA, FAULT, FIELDS, GET_ARRAY_LENGTH, GET_BOX, GET_CAPTURE, GET_CAPTURED_BOX, GET_FIELD, GET_GLOBAL, GET_PROTOTYPE, GET_EITHER, GET_GLOBAL_OPEN, GET_HELD, GET_INDEX, GET_INLINE, GET_ITEM, GET_MANY, GET_SIZE, GET_STORED, GET_TEXT_LENGTH, GET_TYPED_LENGTH, GET_TYPED, GET_UNIT, GREATER, GREATER_EQUAL, IF, IF_NOT, IN, INSTANCE_OF, ITEM, ITEMS, ITERATE, JOIN, KEYS, LEFT, LESS, LESS_EQUAL, LOAD, MADE, METHOD_BUILTIN, METHOD_FILLED, METHOD_KNOWN, METHOD_MANY, MULTIPLY, NEGATE, NEW, NEW_ARRAY, NEW_BOX, NEW_KNOWN, NEW_DERIVED, SUPER_KNOWN, NEW_OBJECT, NEW_SPREAD, NEXT, NEXT_ITEM, OR, OUT, POWER, PUSH, PUSH_ALL, RECORD, REMAINDER, REST, REST_FIELDS, RETURN_DERIVED, RIGHT, SAME, SET_BOX, SET_CAPTURED_BOX, SET_EITHER, SET_FIELD, SET_GLOBAL, SET_INDEX, SET_INLINE, SET_ITEM, SET_MANY, SET_NEW, SET_STORED, SET_SUPER, SET_TYPED, SUBTRACT, SUPER_CALL, SUPER_FIELD, SUPER_SPREAD, SWITCH, THROW, TO_KEY, TO_NUMBER, TO_TEXT, TYPE_OF, TYPE_OF_GLOBAL, UNEQUAL, WITH_REAL, WITH_WHOLE, XOR, width
+}
+use run.go
+use shapes.{ACCESSOR, HIDDEN, LOCKED}
+use texts.{join, number_of, units}
+
+pub enum After {
+    Next
+    Jump
+    Again
+    Turn
+    Enter { at: At, w: Registers }
+}
+
+pub fn forget(mut en: Engine) {
+    if !en.used { return }
+    en.used = false
+    en.unlearn()
+    while en.sites.pop() is Some(pc) {
+        let op = match en.ops.get(pc as usize) as usize {
+            METHOD_KNOWN | METHOD_FILLED | METHOD_BUILTIN | 224..=239 => CALL_METHOD
+            GET_SIZE | GET_HELD => GET_FIELD
+            NEW_KNOWN => NEW
+            SUPER_KNOWN => SUPER_CALL
+            SET_NEW => SET_FIELD
+            _ => continue
+        }
+        fusing.turn_at(mut en, pc as usize, op)
+    }
+}
+
+fn site(mut en: Engine, at: At) {
+    let _ = en.sites.push(en.index_of(at) as u32)
+    en.used = true
+}
+
+pub fn turn(mut en: Engine, at: At, op: usize) {
+    let pc = en.index_of(at)
+    if en.ops.get(pc) as usize != op { fusing.turn_at(mut en, pc, op) }
+}
+
+pub fn unsettle(mut en: Engine, key: Key, root: u32) {
+    for pc in 0..en.ops.len() {
+        if en.ops.get(pc) as usize != LOAD || en.keys.get(en.notes.get(pc) as usize) != key { continue }
+        en.heap.step_at(pc).set_constant(Value.int(root as i32))
+        fusing.turn_at(mut en, pc, GET_GLOBAL)
+    }
+}
+
+pub fn again_after_collection(at: At, r: Registers, mut en: Engine, int: u64, other: u64, mut e: Epoch) -> Outcome {
+    en.heap.collect(r, mut e)
+    become go(at, r, mut en, int, other, mut e)
+}
+
+pub fn unwind(at: At, r: Registers, mut en: Engine, int: u64, other: u64, mut e: Epoch) -> Outcome {
+    var place = at
+    var frame = r
+    loop {
+        let pc = en.index_of(place) as u32
+        if pc == 0 { return Thrown }
+        let code = en.codes.get(frame.callee(e).code() as usize)
+        for i in code.guards..code.guards + code.guarded {
+            let g = en.guards.get(i as usize)
+            if pc >= g.from && pc < g.to {
+                frame.set(g.register, en.heap.rooted(en.thrown, e))
+                become go(en.heap.step_at(g.target as usize), frame, mut en, int, other, mut e)
+            }
+        }
+        place = frame.back()
+        frame = frame.under()
+    }
+}
+
+pub fn slow(at: At, r: Registers, mut en: Engine, int: u64, other: u64, mut e: Epoch) -> Outcome {
+    let op = en.ops.get(en.index_of(at)) as usize
+    let after = work(op, at, r, mut en, mut e) catch { _ => become unwind(at, r, mut en, int, other, mut e) }
+    match after {
+        Next => become go(if width(op) == 2 { at.skip() } else { at.next() }, r, mut en, int, other, mut e)
+        Jump => become go(at.jump(), r, mut en, int, other, mut e)
+        Again => become go(at, r, mut en, int, other, mut e)
+        Turn => become go(en.heap.step_at(en.given as usize), r, mut en, int, other, mut e)
+        Enter { at: to, w } => become go(to, w, mut en, int, other, mut e)
+    }
+}
+
+pub fn scratch(en: Engine, r: Registers, e: Epoch) -> Registers { r.window(en.codes.get(r.callee(e).code() as usize).registers) }
+
+fn key_of_step(en: Engine, at: At) -> Key { en.keys.get(en.notes.get(en.index_of(at)) as usize) }
+
+fn fields_of(mut en: Engine, o: Object, e: Epoch) -> Value from (o, e) {
+    let shape = o.shape()
+    let Slot { holder, slot, .. } = own(mut en, o, en.fields_key, e) else {
+        if !o.has(cells.DICTIONARY) { en.learn(shape, FIELDS_NAME, Many { kind: HELD }, Value.undefined(), e) }
+        return Value.undefined()
+    }
+    let count = en.shapes.get(shape).count
+    if is_inline(o, count, slot) { en.learn(shape, FIELDS_NAME, Many { kind: OWN, d: slot as u8 + 1 }, Value.undefined(), e) } else { en.learn(shape, FIELDS_NAME, Many { kind: OWN_STORED, d: o.room() as u8, c: (slot as usize + 1 - o.room()) as u8 }, Value.undefined(), e) }
+    slot_value(en, holder, slot)
+}
+
+pub fn rare<const OP: usize>(at: At, r: Registers, mut en: Engine, int: u64, other: u64, mut e: Epoch) -> Outcome {
+    let after = work(OP, at, r, mut en, mut e) catch { _ => become unwind(at, r, mut en, int, other, mut e) }
+    match after {
+        Next => become go(if width(OP) == 2 { at.skip() } else { at.next() }, r, mut en, int, other, mut e)
+        Jump => become go(at.jump(), r, mut en, int, other, mut e)
+        Again => become go(at, r, mut en, int, other, mut e)
+        Turn => become go(en.heap.step_at(en.given as usize), r, mut en, int, other, mut e)
+        Enter { at: to, w } => become go(to, w, mut en, int, other, mut e)
+    }
+}
+
+@inline
+fn work(op: usize, at: At, r: Registers, mut en: Engine, mut e: Epoch) -> After
+    fails Thrown
+{
+    let s = at.step()
+    if en.heap.is_due() && op >= ADD_TEXT { en.heap.collect(r, mut e) }
+    let w = scratch(en, r, e)
+    if op >= ADD && op < ARITH_END {
+        arithmetic((op - ADD) % WITH_WHOLE + ADD, (op - ADD) / WITH_WHOLE, at, r, w, mut en, mut e)?
+        return Next
+    }
+    if op >= LESS && op < LESS + 48 {
+        let kind = (op - LESS) % 8 + LESS
+        let form = (op - LESS) / 8
+        let (b, c) = if form >= 2 { (s.a, s.b) } else { (s.b, s.c) }
+        var second = c
+        var held = r
+        if form % 2 == 1 {
+            let k = if form >= 2 { (s.c as u32 | (s.d as u32) << 8) as i16 as i32 } else { s.k }
+            w.set(250, Value.int(k))
+            second = 250
+            held = w
+        }
+        let v = compare(kind, r, b, held, second, w, mut en, mut e)?
+        if form < 2 {
+            r.set(s.a, Value.truth(v))
+            return Next
+        }
+        return if v == (form < 4) { Jump } else { Next }
+    }
+    match op {
+        NEGATE => {
+            let x = number_at(mut en, r, s.b, w, mut e)?
+            r.set(s.a, Value.number(-x))
+        }
+        BIT_NOT => {
+            let x = number_at(mut en, r, s.b, w, mut e)?
+            r.set(s.a, Value.int(~wrap(x)))
+        }
+        TO_NUMBER => {
+            let x = number_at(mut en, r, s.b, w, mut e)?
+            r.set(s.a, Value.number(x))
+        }
+        TYPE_OF => r.set(s.a, en.type_name(r.get(s.b, e), INT, OTHER, e))
+        TYPE_OF_GLOBAL => r.set(s.a, en.type_name(en.heap.rooted(s.k as u32, e), INT, OTHER, e))
+        TO_TEXT => if s.c != 0 && r.get(s.b, e).is_number(INT) { r.set(s.a, r.get(s.b, e)) } else {
+            let t = text_at(mut en, r, s.b, w, mut e)?
+            r.set(s.a, t.value())
+        }
+        TO_KEY => {
+            let k = key_at(mut en, r, s.b, w, mut e)?
+            r.set(s.a, k.value())
+        }
+        GET_GLOBAL => {
+            let root = at.constant(e).to_int() as u32
+            let v = en.heap.rooted(root, e)
+            if v.is_hole() { missing(mut en, at, e)? }
+            if s.c != 0 && !v.is_undefined() {
+                at.set_constant(v)
+                turn(mut en, at, LOAD)
+            } else {
+                at.remember(root, 0)
+                turn(mut en, at, GET_GLOBAL_OPEN)
+            }
+            return Again
+        }
+        GET_GLOBAL_OPEN | SET_GLOBAL | GET_CAPTURE | GET_CAPTURED_BOX | SET_CAPTURED_BOX | GET_BOX | SET_BOX | CHECK => missing(mut en, at, e)?
+        NEW_BOX => {
+            let b = en.heap.boxed(if s.c != 0 { r.get(s.b, e) } else { Value.hole() }, e)
+            r.set(s.a, b.value())
+        }
+        SWITCH => return switch(at, r, mut en, e)
+        GET_FIELD | GET_PROTOTYPE | GET_INLINE | GET_EITHER | GET_HELD | GET_STORED | GET_MANY | GET_ARRAY_LENGTH | GET_TEXT_LENGTH | GET_TYPED_LENGTH | GET_SIZE => {
+            let v = get_field(op, at, r, w, mut en, mut e)?
+            r.set(s.a, v)
+        }
+        SET_FIELD | SET_INLINE | SET_EITHER | SET_STORED | SET_NEW | SET_MANY => set_field(op, at, r, w, mut en, mut e)?
+        GET_INDEX | GET_ITEM | GET_TYPED | GET_UNIT => {
+            let v = get_index(op, at, r, w, mut en, mut e)?
+            r.set(s.a, v)
+        }
+        SET_INDEX | SET_ITEM | SET_TYPED => set_index(op, at, r, w, mut en, mut e)?
+        CALL | CALL_KNOWN | CALL_FILLED | CALL_BUILTIN | CALL_OPEN | 240..=255 => return call(op, at, r, mut en, mut e)?
+        CALL_METHOD | METHOD_KNOWN | METHOD_FILLED | METHOD_BUILTIN | METHOD_MANY | 224..=239 => return call_method(op, at, r, w, mut en, mut e)?
+        NEW | NEW_KNOWN | NEW_DERIVED => return make(at, r, s.b as u32, mut en, mut e)?
+        CALL_SPREAD => {
+            let n = lay_out(at, r, mut en, e)?
+            return invoke(at, r.window(s.a), s.a, r, n, mut en, mut e)?
+        }
+        NEW_SPREAD => {
+            let n = lay_out(at, r, mut en, e)?
+            return make(at, r, n, mut en, mut e)?
+        }
+        SUPER_CALL | SUPER_KNOWN | SUPER_SPREAD => {
+            let n = if op == SUPER_SPREAD { lay_out(at, r, mut en, e)? } else { s.b as u32 }
+            let parent = en.prototype_of_shape(r.callee(e).object().shape(), e)
+            r.set(s.a, parent)
+            return construct(at, r, n, s.c, false, mut en, mut e)?
+        }
+        MADE => {
+            if !r.get(s.b, e).is_object() { r.set(s.b, r.window(s.a).get(0, e)) }
+            return Next
+        }
+        RETURN_DERIVED => {
+            if !r.get(s.a, e).is_object() {
+                if r.get(s.b, e).is_hole() { en.fault(REFERENCE_ERROR, "Must call super constructor in derived class before accessing 'this' or returning from derived constructor", e)? }
+                r.set(s.a, r.get(s.b, e))
+            }
+        }
+        CLOSURE => {
+            let v = closure(s.k as u32, r, mut en, e)
+            r.set(s.a, v)
+        }
+        NEW_OBJECT => {
+            let o = en.heap.object(s.k as u32, s.b, e)
+            r.set(s.a, o.value())
+        }
+        RECORD => {
+            let o = en.heap.object(s.k as u32, s.d, e)
+            for i in 0..s.b { o.set_inline_slot(i as usize, r.get(s.c + i, e), mut en.heap) }
+            r.set(s.a, o.value())
+        }
+        NEW_ARRAY => {
+            let n = s.b as usize
+            let a = en.array(n, max(s.k as usize, n), e)
+            let items = a.items()
+            for i in 0..n { items.set(i, r.get(s.c + i as u8, e), mut en.heap) }
+            r.set(s.a, a.value())
+        }
+        PUSH => if r.get(s.a, e).array() is Some(a) { en.push(a, r.get(s.b, e), e) }
+        JOIN => return join_all(at, r, w, mut en, mut e)?
+        PUSH_ALL => push_all(r, s.a, s.b, w, mut en, mut e)?
+        DEFINE | DEFINE_NEW => define_step(op, at, r, mut en, e)
+        SET_MANY if s.k < 0 => define_step(op, at, r, mut en, e)
+        DEFINE_METHOD => {
+            let key = key_of_step(en, at)
+            if r.get(s.a, e).object() is Some(o) {
+                if r.get(s.b, e).function() is Some(f) { f.set_home(o.value(), mut en.heap) }
+                define(mut en, o, key, r.get(s.b, e), s.c, e)
+            }
+        }
+        DEFINE_ACCESS => {
+            let Some(key) = r.get(s.d, e).key() else { return Next }
+            if r.get(s.a, e).object() is Some(o) {
+                if r.get(s.b, e).function() is Some(f) { f.set_home(o.value(), mut en.heap) }
+                let u = Value.undefined()
+                let (g, t) = if s.c & 1 == 0 { (r.get(s.b, e), u) } else { (u, r.get(s.b, e)) }
+                define_access(mut en, o, key, g, t, s.c >> 1, e)
+            }
+        }
+        DEFINE_AT => {
+            let key = key_at(mut en, r, s.c, w, mut e)?
+            if r.get(s.a, e).object() is Some(o) {
+                if s.d & 2 != 0 && r.get(s.b, e).function() is Some(f) { f.set_home(o.value(), mut en.heap) }
+                define(mut en, o, key, r.get(s.b, e), s.d & 1, e)
+            }
+        }
+        COPY_FIELDS => copy_fields(r, s.a, s.b, 255, w, mut en, mut e)?
+        REST_FIELDS => {
+            let o = plain(mut en, e)
+            r.set(s.a, o.value())
+            copy_fields(r, s.a, s.b, s.c, w, mut en, mut e)?
+        }
+        CLASS => class(at, r, w, mut en, mut e)?
+        CLASS_FIELDS => if r.get(s.a, e).function() is Some(f) && r.get(s.b, e).function() is Some(g) {
+            g.set_home(r.get(s.c, e), mut en.heap)
+            let k = en.fields_key
+            define(mut en, f.object(), k, g.value(), HIDDEN, e)
+        }
+        FIELDS => {
+            let v = if en.many(r.callee(e).object().cell(), FIELDS_NAME, e) is Some(v) { v } else { fields_of(mut en, r.callee(e).object(), e) }
+            if v.is_undefined() { return Next }
+            let q = r.window(s.a)
+            q.set(0, r.get(s.b, e))
+            r.set(s.a, v)
+            return invoke(at, q, s.a, r, 0, mut en, mut e)?
+        }
+        ARGUMENTS | REST => {
+            let from = if op == REST { s.b as u32 } else { 0 }
+            let n = en.given_to(r)
+            let count = if n > from { n - from } else { 0 }
+            let a = en.array(count as usize, count as usize, e)
+            for i in 0..count { a.items().set(i as usize, r.beyond((from + i) as usize + 1, en.heap).get(0, e), mut en.heap) }
+            w.set(0, a.value())
+            r.set(s.a, w.get(0, e))
+        }
+        SUPER_FIELD => {
+            let home = r.callee(e).home()
+            let key = key_of_step(en, at)
+            w.set(249, r.get(s.c, e))
+            let from = prototype_of(en, home, e)
+            let v = raw(mut en, from, key, e)
+            if v.long() is Some(pair) {
+                w.set(253, pair.get(0))
+                w.set(0, r.get(s.c, e))
+                if w.get(253, e).is_undefined() {
+                    r.set(s.a, Value.undefined())
+                    return Next
+                }
+                let got = en.call_value(w, 253, 0, mut e)?
+                r.set(s.a, got)
+                return Next
+            }
+            r.set(s.a, v)
+        }
+        SET_SUPER => {
+            let key = key_of_step(en, at)
+            if r.get(s.a, e).object() is Some(o) { let _ = store(mut en, o, key, r.get(s.b, e), false, e) }
+        }
+        THROW => en.throw(r.get(s.a, e))?
+        FAULT => if s.k == 2 {
+            if !r.get(s.a, e).is_hole() { en.fault(REFERENCE_ERROR, "Super constructor may only be called once", e)? }
+        } else {
+            let text = if s.k == 0 { "Assignment to constant variable." } else { "Cannot destructure a value that is null or undefined" }
+            if s.k == 0 || r.get(s.a, e).is_nothing() { en.type_error(text, e)? }
+        }
+        DELETE_FIELD => {
+            let key = key_of_step(en, at)
+            let done = if r.get(s.b, e).object() is Some(o) { objects.delete(mut en, o, key, e) } else { true }
+            r.set(s.a, Value.truth(done))
+        }
+        DELETE_INDEX => {
+            let key = key_at(mut en, r, s.c, w, mut e)?
+            let done = if r.get(s.b, e).object() is Some(o) { objects.delete(mut en, o, key, e) } else { true }
+            r.set(s.a, Value.truth(done))
+        }
+        IN => {
+            let key = key_at(mut en, r, s.b, w, mut e)?
+            if !r.get(s.c, e).is_object() { en.type_error("Cannot use 'in' operator to search for a key in a primitive value", e)? }
+            let found = search(mut en, r.get(s.c, e), key, e)
+            r.set(s.a, Value.truth(!(found is Missing)))
+        }
+        INSTANCE_OF => {
+            let v = instance_of(r.get(s.b, e), r.get(s.c, e), mut en, e)?
+            r.set(s.a, Value.truth(v))
+        }
+        KEYS => {
+            let a = all_keys(mut en, r.get(s.b, e), e)
+            r.set(s.a, a.value())
+            r.set(s.a + 1, Value.int(0))
+        }
+        ITERATE => iterate(r, r, s.a, s.b, w, mut en, mut e)?
+        NEXT | ITEM => {
+            let more = step_on(r, s.a, s.d, w, mut en, mut e)?
+            if op == NEXT { return if more { Jump } else { Next } }
+            if !more { r.set(s.d, Value.undefined()) }
+        }
+        ITEMS => {
+            let out = en.array(0, 4, e)
+            r.set(s.d, out.value())
+            while step_on(r, s.a, s.b, w, mut en, mut e)? {
+                if r.get(s.d, e).array() is Some(a) { en.push(a, r.get(s.b, e), e) }
+            }
+        }
+        CLOSE => stop(r, s.a, w, mut en, mut e)?
+        ADD_TEXT => {
+            let (p, q) = (r.get(s.b, e), r.get(s.c, e))
+            if (p.is_text() || p.is_int(INT)) && (q.is_text() || q.is_int(INT)) && !(p.is_int(INT) && q.is_int(INT)) && text_plain(mut en, p, e) is Some(x) && text_plain(mut en, q, e) is Some(y) && x.len() + y.len() < 0x1fff_ffff {
+                let t = join(mut en.heap, x, y, e)
+                r.set(s.a, t.value())
+            } else {
+                turn(mut en, at, ADD)
+                return Again
+            }
+        }
+        _ => panic("an instruction without a meaning: {op}")
+    }
+    Next
+}
+
+fn missing(mut en: Engine, at: At, e: Epoch) -> never
+    fails Thrown
+{
+    let key = key_of_step(en, at)
+    let name = shown(mut en, key.value(), e)
+    let tail = texts.text_of(mut en.heap, b" is not defined", e)
+    let all = join(mut en.heap, name, tail, e)
+    let o = en.error(REFERENCE_ERROR, all.value(), e)
+    en.throw(o)?
+}
+
+fn arithmetic(kind: usize, from: usize, at: At, r: Registers, w: Registers, mut en: Engine, mut e: Epoch)
+    fails Thrown
+{
+    let s = at.step()
+    if from == 1 { w.set(250, Value.int(s.k)) } else if from == 2 { w.set(250, at.constant(e)) } else { w.set(250, r.get(s.c, e)) }
+    if kind == ADD {
+        let (p, q) = (r.get(s.b, e), r.get(s.c, e))
+        if from == 0 && (p.is_text() && (q.is_text() || q.is_int(INT)) || p.is_int(INT) && q.is_text()) { turn(mut en, at, ADD_TEXT) }
+        w.set(249, r.get(s.b, e))
+        let v = add_at(mut en, w, 249, Value.undefined(), 250, w, mut e)?
+        r.set(s.a, v)
+        return
+    }
+    let x = number_at(mut en, r, s.b, w, mut e)?
+    let y = number_at(mut en, w, 250, w, mut e)?
+    let (a, b) = (wrap(x), wrap(y))
+    let by = b as u32 & 31
+    r.set(s.a, match kind {
+        SUBTRACT => Value.number(x - y)
+        MULTIPLY => Value.number(x * y)
+        DIVIDE => Value.number(x / y)
+        REMAINDER => Value.number(remainder(x, y))
+        POWER => Value.number(power(x, y))
+        AND => Value.int(a & b)
+        OR => Value.int(a | b)
+        XOR => Value.int(a ^ b)
+        LEFT => Value.int((a as u32 <<% by) as i32)
+        RIGHT => Value.int(a >> by)
+        _ => Value.number((a as u32 >> by) as f64)
+    })
+}
+
+pub fn power(x: f64, y: f64) -> f64 {
+    if y != y { return f64.NAN }
+    if y == 0.0 { return 1.0 }
+    if x.abs() == 1.0 && y.abs() == f64.INFINITY { return f64.NAN }
+    x.pow(y)
+}
+
+pub fn remainder(x: f64, y: f64) -> f64 {
+    if x != x || y != y || x.abs() == f64.INFINITY || y == 0.0 { return f64.NAN }
+    if y.abs() == f64.INFINITY || x == 0.0 { return x }
+    x % y
+}
+
+fn compare(kind: usize, r: Registers, b: u8, q: Registers, c: u8, w: Registers, mut en: Engine, mut e: Epoch) -> bool
+    fails Thrown
+{
+    w.set(248, r.get(b, e))
+    w.set(247, q.get(c, e))
+    match kind {
+        SAME => is_same(mut en, w.get(248, e), w.get(247, e), e)
+        DIFFERENT => !is_same(mut en, w.get(248, e), w.get(247, e), e)
+        EQUAL => is_equal_at(mut en, w, 248, 247, w, mut e)?
+        UNEQUAL => !is_equal_at(mut en, w, 248, 247, w, mut e)?
+        _ => {
+            let o = order_at(mut en, w, 248, 247, w, mut e)?
+            match kind {
+                LESS => o == Some(Less)
+                LESS_EQUAL => o == Some(Less) || o == Some(Equal)
+                GREATER => o == Some(Greater)
+                _ => o == Some(Greater) || o == Some(Equal)
+            }
+        }
+    }
+}
+
+fn switch(at: At, r: Registers, mut en: Engine, e: Epoch) -> After {
+    let s = at.step()
+    let table = s.k as usize
+    let v = r.get(s.a, e)
+    var i = -1i32
+    if v.is_number(INT) {
+        let x = v.to_number(INT)
+        if x as i32 as f64 == x { i = x as i32 -% en.offsets.get(table) }
+    }
+    let count = en.offsets.get(table + 1)
+    en.given = en.offsets.get(table + if i >= 0 && i < count { 3 + i as usize } else { 2 }) as u32
+    Turn
+}
+
+fn hold(mut en: Engine, at: At, op: usize, shape: u32, v: Value, e: Epoch) {
+    let s = at.step()
+    let known = s.c as u32 << 8 | s.d as u32
+    if op == GET_FIELD || en.tries_again(at) {
+        let root = if op == GET_HELD { known } else { en.heap.root(v) }
+        if root < 0x1_0000 {
+            en.heap.set_root(root, v)
+            at.remember_all(shape, root as u8, (root >> 8) as u8)
+            if op != GET_HELD { site(mut en, at) }
+            return turn(mut en, at, GET_HELD)
+        }
+    }
+    let name = en.notes.get(en.index_of(at))
+    en.learn(shape, name, Many { kind: HELD }, v, e)
+    at.remember_all(name, 0, 0)
+    turn(mut en, at, GET_MANY)
+}
+
+fn get_field(op: usize, at: At, r: Registers, w: Registers, mut en: Engine, mut e: Epoch) -> Value from e
+    fails Thrown
+{
+    let s = at.step()
+    let name = en.notes.get(en.index_of(at))
+    let key = en.keys.get(name as usize)
+    let v = r.get(s.b, e)
+    if v.is_nothing() { no_field(mut en, v, key, e)? }
+    if key == en.known.length && op == GET_FIELD {
+        if v.array() is Some(a) {
+            turn(mut en, at, GET_ARRAY_LENGTH)
+            return a.length()
+        }
+        if v.is_text() { turn(mut en, at, GET_TEXT_LENGTH) }
+        if v.typed() is Some(t) {
+            turn(mut en, at, GET_TYPED_LENGTH)
+            return Value.int(t.len() as i32)
+        }
+    }
+    if key == en.known.prototype && op == GET_FIELD && v.function() is Some(f) {
+        turn(mut en, at, GET_PROTOTYPE)
+        if f.prototype().object() is Some(_) { return f.prototype() }
+    }
+    if v.object() is Some(o) && en.met(o, key, e) is Some(x) && x.long() is Some(pair) && !pair.get(0).is_undefined() {
+        w.set(253, pair.get(0))
+        w.set(0, v)
+        let c = en.ready(w, pair.get(0), 0)
+        return en.call_ready(c, w, w, 253, 0, mut e)?
+    }
+    let found = search(mut en, v, key, e)
+    if v.object() is Some(o) && !o.has(cells.DICTIONARY) && found is Slot { holder, slot, flags } && flags & ACCESSOR == 0 {
+        let own = holder.value().same(v)
+        if own {
+            let count = en.shapes.get(o.shape()).count
+            let inline = is_inline(o, count, slot)
+            let (d, c) = if inline { (slot as u8 + 1, 0u8) } else { (o.room() as u8, (slot as usize + 1 - o.room()) as u8) }
+            let small = (s.k as u32 | o.shape()) < 0x1_0000
+            let done = if op == GET_INLINE && inline && small && at.remember_either(en.heap, s.k as u32 | o.shape() << 16, s.d, d) {
+                turn(mut en, at, GET_EITHER)
+                true
+            } else if op != GET_FIELD && !en.tries_again(at) { false } else if op == GET_EITHER && inline && o.shape() < 0x1_0000 && at.remember_either(en.heap, s.k as u32 >> 16 | o.shape() << 16, s.c, d) { true } else if at.remember_slot(en.heap, o.shape(), d, c) {
+                turn(mut en, at, if inline { GET_INLINE } else { GET_STORED })
+                true
+            } else { false }
+            if !done {
+                en.learn(o.shape(), name, Many { kind: if inline { OWN } else { OWN_STORED }, d, c }, Value.undefined(), e)
+                at.remember_all(name, 0, 0)
+                turn(mut en, at, GET_MANY)
+            }
+        } else if !holder.has(cells.DICTIONARY) {
+            en.watch(key)
+            hold(mut en, at, op, o.shape(), slot_value(en, holder, slot), e)
+        }
+        return slot_value(en, holder, slot)
+    }
+    if v.is_text() && found is Slot { holder, slot, flags } && flags & ACCESSOR == 0 {
+        en.watch(key)
+        hold(mut en, at, op, cells.TEXT_SHAPE, slot_value(en, holder, slot), e)
+    }
+    let value = match found {
+        Missing => {
+            if v.object() is Some(o) && o.kind() == cells.OBJECT && !o.has(cells.DICTIONARY) && !key.is_index() {
+                en.watch(key)
+                hold(mut en, at, op, o.shape(), Value.undefined(), e)
+            }
+            return Value.undefined()
+        }
+        Slot { holder, slot, .. } => slot_value(en, holder, slot)
+        Entry { value, .. } => value
+        Made(value) => value
+    }
+    let Some(pair) = value.long() else { return value }
+    let getter = pair.get(0)
+    if getter.is_undefined() { return getter }
+    if getter.function() is Some(_) { let _ = raw(mut en, v, key, e) }
+    if op == GET_FIELD && getter.native() is Some(n) && natives.is_size(n.which()) && v.mapping() is Some(_) && v.object() is Some(o) {
+        at.remember_all(o.shape(), 0, 0)
+        en.watch(key)
+        site(mut en, at)
+        turn(mut en, at, GET_SIZE)
+    }
+    w.set(253, getter)
+    w.set(0, v)
+    en.call_value(w, 253, 0, mut e)?
+}
+
+fn no_field(mut en: Engine, v: Value, key: Key, e: Epoch) -> never
+    fails Thrown
+{
+    let name = shown(mut en, key.value(), e)
+    let head = texts.text_of(mut en.heap, if v.is_null() { "Cannot read properties of null (reading '".bytes() } else { "Cannot read properties of undefined (reading '".bytes() }, e)
+    let start = join(mut en.heap, head, name, e)
+    let tail = texts.text_of(mut en.heap, b"')", e)
+    let all = join(mut en.heap, start, tail, e)
+    let o = en.error(engine.TYPE_ERROR, all.value(), e)
+    en.throw(o)?
+}
+
+fn set_field(op: usize, at: At, r: Registers, w: Registers, mut en: Engine, mut e: Epoch)
+    fails Thrown
+{
+    let s = at.step()
+    let name = en.notes.get(en.index_of(at))
+    let key = en.keys.get(name as usize)
+    let v = r.get(s.b, e)
+    let Some(o) = r.get(s.a, e).object() else {
+        if r.get(s.a, e).is_nothing() { no_field(mut en, r.get(s.a, e), key, e)? }
+        return
+    }
+    if en.met(o, key, e) is Some(x) && x.long() is Some(pair) && pair.get(1).function() is Some(f) {
+        w.set(253, f.value())
+        w.set(0, r.get(s.a, e))
+        w.set(1, r.get(s.b, e))
+        let c = en.ready(w, f.value(), 1)
+        let _ = en.call_ready(c, w, w, 253, 1, mut e)?
+        return
+    }
+    let old = o.shape()
+    let cacheable = o.kind() == cells.OBJECT && !o.has(cells.DICTIONARY) && !o.has(IS_PROTOTYPE) && !key.is_index()
+    if op == SET_MANY && cacheable && en.set_many(o, name, v, e) { return }
+    let had = if cacheable { en.shapes.slot(old, key) } else { None }
+    match store(mut en, o, key, v, false, e) {
+        Refused => return
+        Setter(f) => {
+            let _ = raw(mut en, o.value(), key, e)
+            w.set(253, f)
+            w.set(0, r.get(s.a, e))
+            w.set(1, r.get(s.b, e))
+            let _ = en.call_value(w, 253, 1, mut e)?
+            return
+        }
+        Done => {}
+    }
+    if !cacheable || o.has(cells.DICTIONARY) { return }
+    let slot = if had is Some(i) { i } else { en.shapes.get(o.shape()).count - 1 }
+    let count = en.shapes.get(o.shape()).count
+    let inline = is_inline(o, count, slot)
+    let (d, c) = if inline { (slot as u8 + 1, 0u8) } else { (o.room() as u8, (slot as usize + 1 - o.room()) as u8) }
+    if op == SET_INLINE && inline && had is Some(_) && (s.k as u32 | old) < 0x1_0000 {
+        if at.remember_either(en.heap, s.k as u32 | old << 16, s.d, d) { return turn(mut en, at, SET_EITHER) }
+    }
+    if op == SET_EITHER && inline && had is Some(_) && old < 0x1_0000 && en.tries_again(at) {
+        if at.remember_either(en.heap, s.k as u32 >> 16 | old << 16, s.c, d) { return }
+    }
+    if had is None { en.watch(key) }
+    let many = op != SET_FIELD && !en.tries_again(at)
+    if !many && had is Some(_) && at.remember_slot(en.heap, old, d, c) { return turn(mut en, at, if inline { SET_INLINE } else { SET_STORED }) }
+    if !many && had is None && inline && old != o.shape() && at.remember_new(en.heap, old, d, 0, o.shape()) {
+        site(mut en, at)
+        return turn(mut en, at, SET_NEW)
+    }
+    if many || had is Some(_) {
+        at.remember_all(name, 0, 0)
+        if had is Some(_) { en.learn(old, name, Many { kind: if inline { OWN } else { OWN_STORED }, d, c }, Value.undefined(), e) } else if inline { en.learn(old, name, Many { kind: ADDED, d }, Value.int(o.shape() as i32), e) }
+        turn(mut en, at, SET_MANY)
+    }
+}
+
+fn get_index(op: usize, at: At, r: Registers, w: Registers, mut en: Engine, mut e: Epoch) -> Value from e
+    fails Thrown
+{
+    let s = at.step()
+    let v = r.get(s.b, e)
+    let i = r.get(s.c, e)
+    if v.is_nothing() {
+        let key = plain_key(mut en, i, e) else { en.known.value }
+        no_field(mut en, v, key, e)?
+    }
+    if op == GET_INDEX && i.is_int(INT) {
+        if v.array() is Some(_) { turn(mut en, at, GET_ITEM) } else if v.typed() is Some(_) { turn(mut en, at, GET_TYPED) } else if v.is_text() { turn(mut en, at, GET_UNIT) }
+    }
+    let k = if plain_key(mut en, i, e) is Some(k) { k } else { key_at(mut en, r, s.c, w, mut e)? }
+    let value = raw(mut en, r.get(s.b, e), k, e)
+    let Some(pair) = value.long() else { return value }
+    let getter = pair.get(0)
+    if getter.is_undefined() { return getter }
+    w.set(253, getter)
+    w.set(0, r.get(s.b, e))
+    en.call_value(w, 253, 0, mut e)?
+}
+
+fn set_index(op: usize, at: At, r: Registers, w: Registers, mut en: Engine, mut e: Epoch)
+    fails Thrown
+{
+    let s = at.step()
+    let v = r.get(s.a, e)
+    let i = r.get(s.b, e)
+    if v.is_nothing() {
+        let key = plain_key(mut en, i, e) else { en.known.value }
+        no_field(mut en, v, key, e)?
+    }
+    if op == SET_INDEX && i.is_int(INT) {
+        if v.array() is Some(_) { turn(mut en, at, SET_ITEM) } else if v.typed() is Some(_) { turn(mut en, at, SET_TYPED) }
+    }
+    if v.typed() is Some(_) && !r.get(s.c, e).is_number(INT) {
+        let x = number_at(mut en, r, s.c, w, mut e)?
+        w.set(246, Value.number(x))
+    } else {
+        w.set(246, r.get(s.c, e))
+    }
+    let k = if plain_key(mut en, r.get(s.b, e), e) is Some(k) { k } else { key_at(mut en, r, s.b, w, mut e)? }
+    let Some(o) = r.get(s.a, e).object() else { return }
+    if store(mut en, o, k, w.get(246, e), true, e) is Setter(f) {
+        w.set(253, f)
+        w.set(0, r.get(s.a, e))
+        w.set(1, r.get(s.c, e))
+        let _ = en.call_value(w, 253, 1, mut e)?
+    }
+}
+
+fn not_callable(mut en: Engine, name: u32, e: Epoch) -> never
+    fails Thrown
+{
+    if name != 0 {
+        let key = en.keys.get(name as usize)
+        let t = shown(mut en, key.value(), e)
+        let tail = texts.text_of(mut en.heap, b" is not a function", e)
+        let all = join(mut en.heap, t, tail, e)
+        let o = en.error(engine.TYPE_ERROR, all.value(), e)
+        en.throw(o)?
+    }
+    en.type_error("this is not a function", e)?
+}
+
+fn builtin_op(en: Engine, callee: Value, count: u8, usual: usize, first: usize) -> usize {
+    let Some(n) = callee.native() else { return usual }
+    if n.which() as usize >= en.quick.len() { return usual }
+    let q = en.quick.get(n.which() as usize) as usize
+    let wanted = if q == 6 || q == 7 || q == 8 { 2u8 } else { 1 }
+    if q == 0 || q > ops.QUICKS || count != wanted { usual } else { first + q - 1 }
+}
+
+fn way_on(en: Engine, callee: Value) -> u8 {
+    let Some(n) = callee.native() else { return 0 }
+    if n.which() as usize >= en.quick.len() { return 0 }
+    let q = en.quick.get(n.which() as usize)
+    if q == APPLIES || q == CALLS { q } else { 0 }
+}
+
+fn call(op: usize, at: At, r: Registers, mut en: Engine, mut e: Epoch) -> After
+    fails Thrown
+{
+    let s = at.step()
+    let v = r.get(s.a, e)
+    if op != CALL && op != CALL_OPEN { turn(mut en, at, CALL_OPEN) }
+    if op == CALL {
+        if v.function() is Some(f) {
+            let code = en.codes.get(f.code() as usize)
+            if !code.is_class {
+                at.aim_at(f)
+                at.keep_word(v)
+                at.remember_all(0, s.d, code.params)
+                turn(mut en, at, if s.b >= code.params { CALL_KNOWN } else { CALL_FILLED })
+            }
+        } else if v.native() is Some(_) {
+            at.keep_word(v)
+            turn(mut en, at, builtin_op(en, v, s.b, CALL_BUILTIN, ops.QUICK_CALL))
+        }
+    }
+    invoke(at, r.window(s.a), s.a, r, s.b as u32, mut en, mut e)?
+}
+
+fn invoke(at: At, w: Registers, a: u8, r: Registers, count: u32, mut en: Engine, mut e: Epoch) -> After
+    fails Thrown
+{
+    let s = at.step()
+    if w.is_deep(en.heap) && !en.heap.deepen(w) { en.fault(engine.RANGE_ERROR, "Maximum call stack size exceeded", e)? }
+    if r.get(a, e).function() is Some(f) {
+        let code = en.codes.get(f.code() as usize)
+        if code.is_class { en.type_error("Class constructor cannot be invoked without 'new'", e)? }
+        if count < code.params as u32 { for i in count + 1..=code.params as u32 { w.set(i as u8, Value.undefined()) } }
+        en.given = count
+        w.open(f.value(), at, r)
+        return Enter { at: at.enter_function(f), w }
+    }
+    if !en.is_callable(r.get(a, e)) { not_callable(mut en, en.notes.get(en.index_of(at)), e)? }
+    if r.get(a, e).native() is Some(n) {
+        let f = run_of(n.which() as usize)
+        f(mut en, Args { r: w, count }, mut e)?
+        r.set(s.d, w.get(0, e))
+        return Next
+    }
+    let far = w.beyond(count as usize + 5, en.heap)
+    for i in 0..count as usize + 1 { far.beyond(i, en.heap).set(0, w.beyond(i, en.heap).get(0, e)) }
+    far.set(253, r.get(a, e))
+    let v = en.call_value(far, 253, count, mut e)?
+    r.set(s.d, v)
+    Next
+}
+
+fn call_method(op: usize, at: At, r: Registers, w: Registers, mut en: Engine, mut e: Epoch) -> After
+    fails Thrown
+{
+    let s = at.step()
+    let own = r.window(s.a)
+    let name = en.notes.get(en.index_of(at))
+    let key = en.keys.get(name as usize)
+    let v = own.get(0, e)
+    if v.is_nothing() { no_field(mut en, v, key, e)? }
+    let found = search(mut en, v, key, e)
+    if found is Slot { holder, slot, flags } && flags & ACCESSOR == 0 {
+        let callee = slot_value(en, holder, slot)
+        r.set(s.a, callee)
+        let shape = if v.is_text() { cells.TEXT_SHAPE } else if v.object() is Some(o) && !o.has(cells.DICTIONARY) { o.shape() } else { 0 }
+        let mine = holder.value().same(v) && !holder.has(IS_PROTOTYPE)
+        if shape != 0 && !holder.has(cells.DICTIONARY) && !mine {
+            en.watch(key)
+            if op == CALL_METHOD || en.tries_again(at) {
+                if callee.function() is Some(f) && !en.codes.get(f.code() as usize).is_class {
+                    let code = en.codes.get(f.code() as usize)
+                    at.aim_at(f)
+                    at.keep_word(callee)
+                    at.remember_all(shape, s.d, code.params)
+                    site(mut en, at)
+                    turn(mut en, at, if s.b >= code.params { METHOD_KNOWN } else { METHOD_FILLED })
+                } else if callee.native() is Some(_) {
+                    at.keep_word(callee)
+                    let way = way_on(en, callee)
+                    at.remember_all(shape, s.d, way)
+                    site(mut en, at)
+                    turn(mut en, at, if way == CALLS && s.b <= 100 || way == APPLIES && s.b <= 2 { ops.FORWARD } else { builtin_op(en, callee, s.b, METHOD_BUILTIN, ops.QUICK_METHOD) })
+                }
+            } else if v.is_object() && callee.function() is Some(_) {
+                en.learn(shape, name, Many { kind: HELD }, callee, e)
+                at.remember_all(name, s.d, 0)
+                turn(mut en, at, METHOD_MANY)
+            }
+        } else if mine && v.object() is Some(o) && !o.has(cells.DICTIONARY) && callee.function() is Some(_) {
+            let count = en.shapes.get(shape).count
+            let inline = is_inline(o, count, slot)
+            let (d, c) = if inline { (slot as u8 + 1, 0u8) } else { (o.room() as u8, (slot as usize + 1 - o.room()) as u8) }
+            en.learn(shape, name, Many { kind: if inline { OWN } else { OWN_STORED }, d, c }, Value.undefined(), e)
+            at.remember_all(name, s.d, 0)
+            turn(mut en, at, METHOD_MANY)
+        }
+    } else {
+        let value = match found {
+            Missing => Value.undefined()
+            Slot { holder, slot, .. } => slot_value(en, holder, slot)
+            Entry { value, .. } => value
+            Made(value) => value
+        }
+        if value.long() is Some(pair) {
+            w.set(253, pair.get(0))
+            w.set(0, v)
+            let f = en.call_value(w, 253, 0, mut e)?
+            r.set(s.a, f)
+        } else {
+            r.set(s.a, value)
+        }
+    }
+    invoke(at, own, s.a, r, s.b as u32, mut en, mut e)?
+}
+
+fn lay_out(at: At, r: Registers, mut en: Engine, e: Epoch) -> u32
+    fails Thrown
+{
+    let s = at.step()
+    let Some(a) = r.get(if en.ops.get(en.index_of(at)) as usize == SUPER_SPREAD { s.b } else { s.c }, e).array() else { return 0 }
+    let n = a.len()
+    let w = r.window(s.a)
+    if !w.has_room(n + 1000, en.heap) || !en.heap.deepen_for(w, n + 1000) { en.fault(engine.RANGE_ERROR, "Maximum call stack size exceeded", e)? }
+    for i in 0..n {
+        let v = a.get(i)
+        w.beyond(i + 1, en.heap).set(0, if v.is_hole() { Value.undefined() } else { v })
+    }
+    n as u32
+}
+
+fn make(at: At, r: Registers, count: u32, mut en: Engine, mut e: Epoch) -> After
+    fails Thrown
+{
+    let s = at.step()
+    let v = r.get(s.a, e)
+    if v.bound() is Some(b) {
+        if b.given().array() is Some(g) && g.len() == 0 {
+            r.set(s.a, b.target())
+            return make(at, r, count, mut en, mut e)?
+        }
+    }
+    let good = if v.function() is Some(f) { let form = en.codes.get(f.code() as usize).form; form == 0 || en.codes.get(f.code() as usize).is_class } else { v.native() is Some(_) }
+    if !good { en.type_error("this is not a constructor", e)? }
+    construct(at, r, count, s.a, en.ops.get(en.index_of(at)) as usize == NEW, mut en, mut e)?
+}
+
+fn construct(at: At, r: Registers, count: u32, target_at: u8, cached: bool, mut en: Engine, mut e: Epoch) -> After
+    fails Thrown
+{
+    let s = at.step()
+    let w = r.window(s.a)
+    if w.is_deep(en.heap) && !en.heap.deepen(w) { en.fault(engine.RANGE_ERROR, "Maximum call stack size exceeded", e)? }
+    let callee = r.get(s.a, e)
+    let target = r.get(target_at, e)
+    en.given = count
+    let op = en.ops.get(en.index_of(at)) as usize
+    if callee.function() is Some(f) {
+        let code = en.codes.get(f.code() as usize)
+        if count < code.params as u32 { for i in count + 1..=code.params as u32 { w.set(i as u8, Value.undefined()) } }
+        if code.form == DERIVED {
+            w.set(0, target)
+            if s.b >= code.params && target_at == s.a && cached || s.b >= code.params && op == SUPER_CALL && en.tries_again(at) {
+                at.aim_at(f)
+                at.keep_word(callee)
+                if op == SUPER_CALL {
+                    at.remember_all(0, s.d, s.c)
+                    site(mut en, at)
+                }
+                turn(mut en, at, if op == SUPER_CALL { SUPER_KNOWN } else { NEW_DERIVED })
+            }
+        } else {
+            let Some(t) = target.object() else { return Next }
+            let p = if t.value().native() is Some(n) { n.prototype() } else { function_prototype(mut en, t, e) }
+            let id = if p.is_object() { en.prototype_id(p, e) } else { en.prototype_id(en.prototype(OBJECT_PROTOTYPE, e), e) }
+            if en.wishes.get(id as usize) == 0 {
+                let n = hinted(en, t.value(), e)
+                en.wishes.set(id as usize, max(n, 1))
+            }
+            let room = max(en.wishes.get(id as usize), 4)
+            let shape = en.shapes.root(mut en.heap, id, room)
+            let o = en.heap.object(shape, room, e)
+            w.set(0, o.value())
+            if op == SUPER_KNOWN && !t.has(cells.DICTIONARY) && t.value().function() is Some(_) { en.learn(t.shape(), FRESH_NAME, Many { kind: HELD }, Value.int(shape as i32), e) }
+            if cached && s.b >= code.params {
+                at.aim_at(f)
+                at.keep_word(callee)
+                at.remember_all(shape, s.d, room)
+                site(mut en, at)
+                turn(mut en, at, NEW_KNOWN)
+            } else if (op == SUPER_CALL || op == SUPER_KNOWN && !callee.same(at.word(e))) && s.b >= code.params && t.value().function() is Some(_) && en.tries_again(at) {
+                at.aim_at(f)
+                at.keep_word(callee)
+                at.remember_all(shape, s.d, s.c)
+                site(mut en, at)
+                turn(mut en, at, SUPER_KNOWN)
+            }
+        }
+        w.open(callee, at, r)
+        return Enter { at: at.enter_function(f), w }
+    }
+    if callee.native() is Some(n) {
+        let same = callee.same(target)
+        let p = if !same && target.object() is Some(t) { function_prototype(mut en, t, e) } else { Value.undefined() }
+        en.heap.set_root(en.fresh, p)
+        w.set(0, Value.hole())
+        let f = run_of(n.which() as usize)
+        f(mut en, Args { r: w, count }, mut e)?
+        r.set(s.d, w.get(0, e))
+        if !same && (en.ops.get(en.index_of(at)) as usize == SUPER_CALL || en.ops.get(en.index_of(at)) as usize == SUPER_SPREAD) {
+            if r.get(s.d, e).object() is Some(o) && r.get(s.c, e).object() is Some(t) {
+                let p = function_prototype(mut en, t, e)
+                set_prototype(mut en, o, p, e)
+            }
+        }
+        return Next
+    }
+    en.type_error("Super constructor is not a constructor", e)?
+}
+
+const DERIVED: u8 = 2
+
+fn hinted(en: Engine, target: Value, e: Epoch) -> u8 {
+    var at = target
+    var n = 0usize
+    while at.function() is Some(f) {
+        let code = en.codes.get(f.code() as usize)
+        n += code.hint as usize
+        if code.form != DERIVED { break }
+        at = prototype_of(en, at, e)
+    }
+    min(n, 28) as u8
+}
+
+@inline
+pub fn closure(id: u32, r: Registers, mut en: Engine, e: Epoch) -> Value from e {
+    let code = en.codes.get(id as usize)
+    let f = en.heap.function(en.shape_for(FUNCTION_PROTOTYPE), id, cells.Entry.of(code.entry), min(code.captured, 249), e)
+    for i in 0..min(code.captured, 249) {
+        let c = en.captures.get((code.captures + i as u32) as usize)
+        let v = if c.outer { r.captured(c.place, e) } else { r.get(c.place, e) }
+        f.hold(i as usize, v, mut en.heap)
+    }
+    f.value()
+}
+
+fn class(at: At, r: Registers, w: Registers, mut en: Engine, mut e: Epoch)
+    fails Thrown
+{
+    let s = at.step()
+    if s.c != 0 && !r.get(s.b, e).is_null() {
+        if !en.is_callable(r.get(s.b, e)) { en.type_error("Class extends value is not a constructor or null", e)? }
+        let k = en.known.prototype
+        let v = convert.read(mut en, r, s.b, k, w, mut e)?
+        w.set(1, v)
+    } else if s.c != 0 {
+        w.set(1, Value.null())
+    } else {
+        w.set(1, en.prototype(OBJECT_PROTOTYPE, e))
+    }
+    let shape = shape_with(mut en, w.get(1, e), room_for(4), e)
+    let p = en.heap.object(shape, room_for(4), e)
+    let Some(f) = r.get(s.a, e).function() else { return }
+    f.set_prototype(p.value(), mut en.heap)
+    f.set_home(p.value(), mut en.heap)
+    define(mut en, p, en.known.constructor, f.value(), HIDDEN, e)
+    if s.c != 0 && !r.get(s.b, e).is_null() { set_prototype(mut en, f.object(), r.get(s.b, e), e) }
+    r.set(s.d, p.value())
+}
+
+fn copy_plain(to: Value, from: Value, mut en: Engine, e: Epoch) -> bool {
+    let (Some(o), Some(p)) = (to.object(), from.object()) else { return false }
+    if p.kind() != cells.OBJECT || p.has(cells.DICTIONARY) || o.kind() != cells.OBJECT || o.has(cells.DICTIONARY) || o.has(IS_PROTOTYPE) || o.value().same(p.value()) { return false }
+    let shape = p.shape()
+    let s = en.shapes.get(shape)
+    if s.count > 24 || s.kinds & ACCESSOR != 0 { return false }
+    for i in 0..s.count { if en.shapes.property(shape, i).key.is_index() { return false } }
+    for i in 0..s.count {
+        let x = en.shapes.property(shape, i)
+        if x.flags & HIDDEN != 0 || objects.is_private(x.key.value()) { continue }
+        let v = slot_value(en, p, i)
+        if o.has(cells.DICTIONARY) || en.shapes.slot(o.shape(), x.key) is Some(_) { define(mut en, o, x.key, v, 0, e) } else { objects.append(mut en, o, x.key, v, 0, false, e) }
+    }
+    true
+}
+
+fn copy_fields(r: Registers, to: u8, from: u8, except: u8, w: Registers, mut en: Engine, mut e: Epoch)
+    fails Thrown
+{
+    if except == 255 && copy_plain(r.get(to, e), r.get(from, e), mut en, e) { return }
+    let keys = own_keys(mut en, r.get(from, e), false, e)
+    w.set(240, keys.value())
+    let count = keys.len()
+    for i in 0..count {
+        let Some(k) = w.get(240, e).array() else { return }
+        let Some(key) = k.get(i).key() else { continue }
+        if except != 255 && r.get(except, e).array() is Some(not) {
+            var skip = false
+            for j in 0..not.len() { if not.get(j).same(key.value()) { skip = true } }
+            if skip { continue }
+        }
+        let v = convert.read(mut en, r, from, key, w, mut e)?
+        w.set(241, v)
+        if r.get(to, e).object() is Some(o) { define(mut en, o, key, w.get(241, e), 0, e) }
+    }
+}
+
+fn instance_of(v: Value, f: Value, mut en: Engine, e: Epoch) -> bool
+    fails Thrown
+{
+    if !en.is_callable(f) { en.type_error("Right-hand side of 'instanceof' is not callable", e)? }
+    if f.bound() is Some(b) { return instance_of(v, b.target(), mut en, e)? }
+    let Some(o) = v.object() else { return false }
+    let Some(g) = f.object() else { return false }
+    let p = function_prototype(mut en, g, e)
+    if p.object() is None { en.type_error("instanceof needs a prototype that is an object", e)? }
+    var at = en.prototype_of_shape(o.shape(), e)
+    while at.object() is Some(x) {
+        if at.same(p) { return true }
+        at = en.prototype_of_shape(x.shape(), e)
+    }
+    false
+}
+
+fn all_keys(mut en: Engine, v: Value, e: Epoch) -> Array from e {
+    let out = own_keys(mut en, v, false, e)
+    let own = out.len()
+    for i in 0..own {
+        let k = out.get(i)
+        if k.is_int(INT) {
+            let t = texts.number_text(mut en.heap, k.to_int() as f64, e)
+            out.set(i, t.value(), mut en.heap)
+        }
+    }
+    var at = prototype_of(en, v, e)
+    while at.object() is Some(o) {
+        let more = own_keys(mut en, at, false, e)
+        for i in 0..more.len() {
+            let k = more.get(i)
+            var seen = false
+            for j in 0..out.len() { if out.get(j).same(k) { seen = true } }
+            if !seen { en.push(out, k, e) }
+        }
+        at = en.prototype_of_shape(o.shape(), e)
+    }
+    out
+}
+
+pub fn iterate(q: Registers, r: Registers, to: u8, from: u8, w: Registers, mut en: Engine, mut e: Epoch)
+    fails Thrown
+{
+    let v = q.get(from, e)
+    if v.array() is Some(_) || v.typed() is Some(_) {
+        r.set(to, v)
+        r.set(to + 1, Value.int(0))
+        return
+    }
+    if v.text() is Some(t) {
+        let f = texts.flat(mut en.heap, t, e)
+        r.set(to, f.value())
+        r.set(to + 1, Value.int(0))
+        return
+    }
+    if v.walk() is Some(_) {
+        r.set(to, v)
+        r.set(to + 1, Value.undefined())
+        return
+    }
+    if v.mapping() is Some(m) {
+        let walk = en.heap.walk(en.shape_for(WALK_PROTOTYPE), v, if v.kind() == cells.MAP { 2 } else { 0 }, e)
+        let _ = m
+        r.set(to, walk.value())
+        r.set(to + 1, Value.undefined())
+        return
+    }
+    if v.is_nothing() { en.type_error("undefined is not iterable", e)? }
+    let k = en.known.iterator
+    let f = convert.read(mut en, q, from, k, w, mut e)?
+    if !en.is_callable(f) { en.type_error("this value is not iterable", e)? }
+    w.set(253, f)
+    w.set(0, q.get(from, e))
+    let i = en.call_value(w, 253, 0, mut e)?
+    r.set(to, i)
+    r.set(to + 1, Value.undefined())
+}
+
+pub fn stop(r: Registers, state: u8, w: Registers, mut en: Engine, mut e: Epoch)
+    fails Thrown
+{
+    if r.get(state + 1, e).is_undefined() && r.get(state, e).is_object() && r.get(state, e).walk() is None {
+        let k = en.name(b"return", e)
+        let f = convert.read(mut en, r, state, k, w, mut e)?
+        if en.is_callable(f) {
+            w.set(253, f)
+            w.set(0, r.get(state, e))
+            let _ = en.call_value(w, 253, 0, mut e)?
+        }
+    }
+}
+
+pub fn stop_and_fail(r: Registers, state: u8, w: Registers, mut en: Engine, mut e: Epoch) -> never
+    fails Thrown
+{
+    let v = en.heap.rooted(en.thrown, e)
+    r.set(state + 2, v)
+    stop(r, state, w, mut en, mut e) catch { _ => {} }
+    en.throw(r.get(state + 2, e))?
+}
+
+pub fn step_on(r: Registers, state: u8, to: u8, w: Registers, mut en: Engine, mut e: Epoch) -> bool
+    fails Thrown
+{
+    let v = r.get(state, e)
+    let at = r.get(state + 1, e)
+    if at.is_int(INT) {
+        let i = at.to_int() as usize
+        if v.array() is Some(a) {
+            if i >= a.len() { return false }
+            let x = a.get(i)
+            r.set(to, if x.is_hole() { Value.undefined() } else { x })
+            r.set(state + 1, Value.int(i as i32 + 1))
+            return true
+        }
+        if v.typed() is Some(t) {
+            let Some(x) = t.load(at, INT) else { return false }
+            r.set(to, x)
+            r.set(state + 1, Value.int(i as i32 + 1))
+            return true
+        }
+        let Some(t) = v.text() else { return false }
+        if i >= t.len() { return false }
+        let u = units(t)
+        let pair = u.at(i) & 0xfc00 == 0xd800 && i + 1 < u.len() && u.at(i + 1) & 0xfc00 == 0xdc00
+        let n = if pair { 2usize } else { 1 }
+        let x = if pair { texts.part(mut en.heap, t, i, i + 2, e).value() } else { objects.char_at(mut en, t, i, e) }
+        r.set(to, x)
+        r.set(state + 1, Value.int((i + n) as i32))
+        return true
+    }
+    if at.is_truth() { return false }
+    if v.walk() is Some(walk) {
+        let Some(x) = natives.walk_next(mut en, walk, e) else { return false }
+        r.set(to, x)
+        return true
+    }
+    if !v.is_object() { en.type_error("this value is not an iterator", e)? }
+    let k = en.known.next
+    let f = convert.read(mut en, r, state, k, w, mut e)?
+    if !en.is_callable(f) { en.type_error("next of an iterator is not a function", e)? }
+    w.set(253, f)
+    w.set(0, r.get(state, e))
+    let c = en.ready(w, f, 0)
+    let x = en.call_ready(c, w, w, 253, 0, mut e)?
+    w.set(240, x)
+    if !w.get(240, e).is_object() { en.type_error("Iterator result is not an object", e)? }
+    let d = en.known.done
+    let done = convert.read(mut en, w, 240, d, w.window(240), mut e)?
+    if convert.is_truthy(done) {
+        r.set(state + 1, Value.truth(true))
+        return false
+    }
+    let n = en.known.value
+    let value = convert.read(mut en, w, 240, n, w.window(240), mut e)?
+    r.set(to, value)
+    true
+}
+
+fn push_all(r: Registers, to: u8, from: u8, w: Registers, mut en: Engine, mut e: Epoch)
+    fails Thrown
+{
+    if r.get(from, e).array() is Some(x) && r.get(to, e).array() is Some(a) {
+        let (n, room) = (x.len(), a.items().room())
+        if a.len() + n > room { en.reserve(a, max(a.len() + n, room + room / 2), e) }
+        for i in 0..n {
+            let v = x.get(i)
+            en.push(a, if v.is_hole() { Value.undefined() } else { v }, e)
+        }
+        return
+    }
+    iterate(r, w, 242, from, w, mut en, mut e)?
+    while step_on(w, 242, 245, w.window(245), mut en, mut e)? { if r.get(to, e).array() is Some(a) { en.push(a, w.get(245, e), e) } }
+}
+
+fn define_step(op: usize, at: At, r: Registers, mut en: Engine, e: Epoch) {
+    let s = at.step()
+    let key = key_of_step(en, at)
+    if r.get(s.a, e).object() is Some(o) {
+        let old = o.shape()
+        define(mut en, o, key, r.get(s.b, e), s.c, e)
+        let count = en.shapes.get(o.shape()).count
+        if o.kind() == cells.OBJECT && !o.has(cells.DICTIONARY) && !o.has(IS_PROTOTYPE) && !key.is_index() && count == en.shapes.get(old).count + 1 && is_inline(o, count, count - 1) {
+            if op == DEFINE {
+                if at.remember_new(en.heap, old, count as u8, s.c, o.shape()) { turn(mut en, at, DEFINE_NEW) }
+            } else if s.c == 0 {
+                let name = en.notes.get(en.index_of(at)) | DEFINED
+                en.learn(old, name, Many { kind: ADDED, d: count as u8 }, Value.int(o.shape() as i32), e)
+                at.remember_all(name, 0, 0)
+                turn(mut en, at, SET_MANY)
+            }
+        }
+    }
+}
+
+fn join_all(at: At, r: Registers, w: Registers, mut en: Engine, mut e: Epoch) -> After
+    fails Thrown
+{
+    let s = at.step()
+    var len = 0usize
+    var wide = false
+    for i in 0..s.b {
+        let x = r.get(s.c + i, e)
+        if x.is_int(INT) {
+            len += texts.whole_len(x.to_int())
+            continue
+        }
+        if !x.is_text() {
+            let t = text_at(mut en, r, s.c + i, w, mut e)?
+            r.set(s.c + i, t.value())
+        }
+        if r.get(s.c + i, e).text() is Some(t) {
+            len += t.len()
+            if !t.is_narrow_kind() && texts.is_wide(t) { wide = true }
+        }
+    }
+    if len > 250 || wide {
+        if len > 0x1fff_ffff { en.fault(engine.RANGE_ERROR, "Invalid string length", e)? }
+        for i in 0..s.b {
+            let t = text_at(mut en, r, s.c + i, w, mut e)?
+            r.set(s.c + i, t.value())
+            if i > 0 && r.get(s.c, e).text() is Some(x) && r.get(s.c + i, e).text() is Some(y) {
+                let all = join(mut en.heap, x, y, e)
+                r.set(s.c, all.value())
+            }
+        }
+        r.set(s.a, r.get(s.c, e))
+        return Next
+    }
+    let out = en.heap.narrow(len, e)
+    var place = 0usize
+    for i in 0..s.b {
+        let x = r.get(s.c + i, e)
+        if x.is_int(INT) {
+            let n = texts.whole_len(x.to_int())
+            texts.fill_whole(x.to_int(), place, n, out)
+            place += n
+        } else if x.text() is Some(t) {
+            texts.fill(t, place, out)
+            place += t.len()
+        }
+    }
+    r.set(s.a, out.value())
+    Next
+}

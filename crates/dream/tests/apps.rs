@@ -741,6 +741,27 @@ fn ddu_counts_blocks_and_reads_what_it_writes() {
 }
 
 #[test]
+fn ember_runs_scripts_as_recorded() {
+    let folder = repository().join("apps/ember/tests");
+    let scripts: Vec<PathBuf> = std::fs::read_dir(&folder).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "js")).collect();
+    assert!(!scripts.is_empty());
+    for mode in &modes(&["--debug", "--release"]) {
+        let ember = scratch().join(format!("ember{mode}"));
+        dream(&["build", mode, "apps/ember/main.dream", "-o", ember.to_str().unwrap()]);
+        let wrong = Mutex::new(Vec::new());
+        par_for(scripts.len(), 1, |i| {
+            let ran = alone(&ember).arg(&scripts[i]).output().unwrap();
+            let wanted = std::fs::read(scripts[i].with_extension("txt")).unwrap();
+            if !ran.status.success() || ran.stdout != wanted {
+                wrong.lock().unwrap().push(format!("{} {:?}\n{}{}", scripts[i].display(), ran.status.code(), String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr)));
+            }
+        });
+        let wrong = wrong.into_inner().unwrap();
+        assert!(wrong.is_empty(), "{mode}\n{}", wrong.join("\n"));
+    }
+}
+
+#[test]
 fn modules_of_apps() {
     let mut modules = Vec::new();
     for app in std::fs::read_dir(repository().join("apps")).unwrap().flatten() {

@@ -1,0 +1,169 @@
+use engine.Engine
+use ops.{
+    ADD, ADD_TEXT, ARITH_END, BIT_NOT, CALL, CALL_BUILTIN, CALL_FILLED, CALL_KNOWN, CALL_METHOD, CALL_OPEN, CHECK, COMPARE_END, COMPARE_WHOLE, DEFINE, DEFINE_METHOD, DEFINE_NEW, GET_ARRAY_LENGTH, GET_BOX, GET_EITHER, GET_HELD, SET_EITHER, GET_CAPTURE, GET_CAPTURED_BOX, GET_FIELD, GET_GLOBAL, GET_PROTOTYPE, GET_GLOBAL_OPEN, GET_INDEX, GET_INLINE, GET_ITEM, GET_MANY, GET_SIZE, GET_STORED, GET_TEXT_LENGTH, GET_TYPED, GET_UNIT, INSTANCE_OF, IF, JOIN, JUMP, JUMP_IS_NOT, JUMP_TRUE, LESS, LOAD, METHOD_BUILTIN, METHOD_FILLED, METHOD_KNOWN, METHOD_MANY, MADE, MOVE, NEGATE, NEW, NEW_ARRAY, NEW_BOX, NEW_KNOWN, NEW_OBJECT, NOT, PUSH, RECORD, RETURN, RETURN_THIS, RETURN_UNDEFINED, SET_BOX, SET_CAPTURED_BOX, SET_FIELD, SET_GLOBAL, SET_INDEX, SET_INLINE, SET_ITEM, SET_MANY, SET_NEW, SET_STORED, SET_TYPED, START_GLOBAL, TO_KEY, TO_NUMBER, TO_TEXT, TYPE_OF, WHOLE, WITH_WHOLE, width
+}
+
+pub const IN_A: usize = 1
+pub const IN_B: usize = 2
+pub const IN_C: usize = 4
+
+enum Hidden { Nothing, Everything, Window, Listed, First, Second }
+
+struct Meaning {
+    reads: usize
+    writes: bool
+    hidden: Hidden
+}
+
+fn meaning(op: usize) -> Meaning {
+    if op >= ADD && op < ARITH_END { return Meaning { reads: if op < ADD + WITH_WHOLE { IN_B | IN_C } else { IN_B }, writes: true, hidden: Nothing } }
+    if op >= LESS && op < COMPARE_END {
+        let whole = (op - LESS) / COMPARE_WHOLE % 2 == 1
+        if op < LESS + IF { return Meaning { reads: if whole { IN_B } else { IN_B | IN_C }, writes: true, hidden: Nothing } }
+        return Meaning { reads: if whole { IN_A } else { IN_A | IN_B }, writes: false, hidden: Nothing }
+    }
+    match op {
+        MOVE | NOT | NEGATE | BIT_NOT | TO_NUMBER | TYPE_OF | TO_TEXT | TO_KEY | GET_BOX | GET_SIZE | GET_EITHER | GET_HELD | GET_PROTOTYPE | GET_FIELD..=GET_TEXT_LENGTH => Meaning { reads: IN_B, writes: true, hidden: Nothing }
+        ADD_TEXT | INSTANCE_OF | GET_INDEX | GET_ITEM | GET_TYPED | GET_UNIT => Meaning { reads: IN_B | IN_C, writes: true, hidden: Nothing }
+        LOAD | WHOLE | GET_GLOBAL | GET_GLOBAL_OPEN | GET_CAPTURE | GET_CAPTURED_BOX | NEW_OBJECT => Meaning { reads: 0, writes: true, hidden: Nothing }
+        RECORD | NEW_ARRAY | JOIN => Meaning { reads: 0, writes: true, hidden: Listed }
+        NEW_BOX => Meaning { reads: 0, writes: true, hidden: Second }
+        SET_GLOBAL | START_GLOBAL | SET_CAPTURED_BOX | RETURN | JUMP_TRUE..=JUMP_IS_NOT => Meaning { reads: IN_A, writes: false, hidden: Nothing }
+        SET_BOX => Meaning { reads: IN_A, writes: false, hidden: Second }
+        CHECK => Meaning { reads: 0, writes: false, hidden: Second }
+        SET_FIELD | SET_INLINE | SET_EITHER | SET_STORED | SET_NEW | SET_MANY | PUSH | DEFINE | DEFINE_NEW | DEFINE_METHOD => Meaning { reads: IN_A | IN_B, writes: false, hidden: Nothing }
+        SET_INDEX | SET_ITEM | SET_TYPED => Meaning { reads: IN_A | IN_B | IN_C, writes: false, hidden: Nothing }
+        JUMP | RETURN_UNDEFINED => Meaning { reads: 0, writes: false, hidden: Nothing }
+        MADE => Meaning { reads: IN_B, writes: false, hidden: Everything }
+        RETURN_THIS => Meaning { reads: 0, writes: false, hidden: First }
+        CALL | CALL_KNOWN | CALL_FILLED | CALL_BUILTIN | CALL_OPEN | NEW | NEW_KNOWN => Meaning { reads: IN_A, writes: false, hidden: Window }
+        CALL_METHOD | METHOD_KNOWN | METHOD_FILLED | METHOD_BUILTIN | METHOD_MANY | 224..=255 => Meaning { reads: 0, writes: false, hidden: Window }
+        _ => Meaning { reads: 7, writes: false, hidden: Everything }
+    }
+}
+
+pub fn links(op: usize, a: u8, b: u8, c: u8, held: u8) -> usize {
+    let all = meaning(op).reads
+    var out = 0
+    if all & IN_A != 0 && a == held { out |= IN_A }
+    if all & IN_B != 0 && b == held { out |= IN_B }
+    if all & IN_C != 0 && c == held { out |= IN_C }
+    out
+}
+
+@derive(Eq)
+struct Set { words: [u64; 4] }
+
+impl Set {
+    fn none() -> Set { Set { words: [0; 4] } }
+    fn all() -> Set { Set { words: [~0; 4] } }
+    fn has(self, r: u8) -> bool { self.words[r as usize >> 6] >> (r as u32 & 63) & 1 == 1 }
+    fn with(self, r: u8) -> Set {
+        var w = self.words
+        w[r as usize >> 6] |= 1 << (r as u32 & 63)
+        Set { words: w }
+    }
+    fn without(self, r: u8) -> Set {
+        var w = self.words
+        w[r as usize >> 6] &= ~(1 << (r as u32 & 63))
+        Set { words: w }
+    }
+    fn or(self, other: Set) -> Set {
+        var w = self.words
+        for i in 0..4 { w[i] |= other.words[i] }
+        Set { words: w }
+    }
+}
+
+pub struct Plain {
+    pub op: usize
+    pub a: u8
+    pub b: u8
+    pub c: u8
+    pub d: u8
+    pub to: usize
+}
+
+pub struct Caught {
+    pub from: usize
+    pub to: usize
+    pub target: usize
+}
+
+fn hidden(x: Plain, m: Meaning) -> Set {
+    match m.hidden {
+        Nothing => Set.none()
+        Everything => Set.all()
+        First => Set.none().with(0)
+        Second => Set.none().with(x.b)
+        Listed => {
+            var s = Set.none()
+            for i in 0..x.b { s = s.with(x.c +% i) }
+            s
+        }
+        Window => {
+            var s = Set.none()
+            for i in 0..x.b as u32 + 1 { if x.a as u32 + 3 + i < 256 { s = s.with((x.a as u32 + 3 + i) as u8) } }
+            s
+        }
+    }
+}
+
+fn is_call(op: usize) -> bool { op >= CALL && op <= NEW_KNOWN }
+
+pub fn dying(steps: [Plain], guards: [Caught]) -> Vec<bool>
+    needs Alloc
+{
+    let n = steps.len
+    var live: Vec<Set> = [Set.none(); n + 2]
+    var out: Vec<bool> = [false; n]
+    var again = true
+    var turns = 0
+    while again {
+        again = false
+        turns += 1
+        if turns > 40 { return [false; n] }
+        for i in (0..n).rev() {
+            let x = steps[i]
+            let after = after_step(steps, live, i)
+            let m = meaning(x.op)
+            var s = after
+            if m.writes { s = s.without(x.a) }
+            if is_call(x.op) { s = s.without(x.d) }
+            if m.reads & IN_A != 0 { s = s.with(x.a) }
+            if m.reads & IN_B != 0 { s = s.with(x.b) }
+            if m.reads & IN_C != 0 { s = s.with(x.c) }
+            s = s.or(hidden(x, m))
+            for g in guards { if i >= g.from && i < g.to { s = s.or(live[g.target]) } }
+            if live[i] != s {
+                live[i] = s
+                again = true
+            }
+        }
+    }
+    for i in 0..n {
+        let x = steps[i]
+        if !meaning(x.op).writes { continue }
+        let j = i + width(x.op)
+        if j >= n { continue }
+        let y = steps[j]
+        let m = meaning(y.op)
+        var rest = after_step(steps, live, j)
+        if m.writes { rest = rest.without(y.a) }
+        if is_call(y.op) { rest = rest.without(y.d) }
+        rest = rest.or(hidden(y, m))
+        for g in guards { if j >= g.from && j < g.to { rest = rest.or(live[g.target]) } }
+        out[i] = !rest.has(x.a)
+    }
+    out
+}
+
+fn after_step(steps: [Plain], live: [Set], i: usize) -> Set {
+    let x = steps[i]
+    if x.op == RETURN || x.op == RETURN_UNDEFINED || x.op == RETURN_THIS { return Set.none() }
+    let next = i + width(x.op)
+    let on = if next < live.len { live[next] } else { Set.all() }
+    if x.op == JUMP { return if x.to < live.len { live[x.to] } else { Set.all() } }
+    if x.op >= LESS + IF && x.op < COMPARE_END || x.op >= JUMP_TRUE && x.op <= JUMP_IS_NOT { return on.or(if x.to < live.len { live[x.to] } else { Set.all() }) }
+    on
+}

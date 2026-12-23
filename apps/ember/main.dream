@@ -1,0 +1,41 @@
+use cells.{Epoch, Sizes}
+use emit
+use engine.Engine
+use names.Names
+use parser
+
+fn main(args: [str])
+    needs Fs, Proc, Out, Err, Alloc
+{
+    let path = args.at(1) else {
+        Err.println("usage: ember FILE")
+        Proc.exit(2)
+    }
+    let file = Fs.open(path) catch { e => {
+        Err.println("{path}: {e}")
+        Proc.exit(2)
+    } }
+    let text = Fs.read_bytes(file) catch { e => {
+        Err.println("{path}: {e}")
+        Proc.exit(2)
+    } }
+    Fs.close(move file)
+    var e = Epoch.new()
+    var en = Engine.new(Sizes {}, e)
+    let (tree, names) = parser.parse(text, Names.new()) catch { x => {
+        Err.println("SyntaxError at {x.at}: {x.what}")
+        Proc.exit(1)
+    } }
+    let id = emit.emit(mut en, move tree, move names, e) catch { x => {
+        Err.println("SyntaxError at {x.at}: {x.what}")
+        Proc.exit(1)
+    } }
+    let good = en.run_script(id, mut e)
+    Out.write(en.out.all())
+    if !good {
+        en.out.cut(0)
+        en.print_thrown(mut e)
+        Err.write(en.out.all())
+        Proc.exit(1)
+    }
+}
