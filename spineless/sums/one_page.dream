@@ -1,0 +1,493 @@
+use layout.Layout
+use one_layout.{same_tree, there_is_one_layout, it_lives_in_both}
+use places.{is_as_large, is_set_alike, it_has_the_same_place}
+use page.{Font, Page, room_inside}
+use rules.{NOTHING, Style, filled, final_size, frame, is_alike, lives}
+
+ghost fn is_alike_in(a: Layout, b: Layout, wide: bool) -> bool {
+    a.boxes.tree.first.len == b.boxes.tree.first.len &&
+        same_tree(
+            a.boxes.order.parent,
+            b.boxes.order.parent,
+            a.styles,
+            b.styles,
+            a.boxes.order.count,
+            b.boxes.order.count,
+            wide,
+            a.boxes.tree.first.len
+        )
+}
+
+ghost fn is_its_final_size(a: Layout, s: usize)
+    requires a.has(s)
+    ensures a.width(s) == final_size(a.styles, true, a.x.side.size, a.x.share.given, s)
+    ensures a.height(s) == final_size(a.styles, false, a.y.side.size, a.y.share.given, s)
+{}
+
+ghost fn it_is_as_wide(a: Layout, b: Layout, s: usize)
+    requires is_alike_in(a, b, true) && a.is_right(true) && b.is_right(true)
+    requires a.has(s)
+    ensures b.has(s) && a.width(s) == b.width(s)
+{
+    let boxes = a.boxes.tree.first.len
+    assert a.x.side.size.len == boxes && b.x.side.size.len == boxes
+    there_is_one_layout(
+        a.boxes.order.parent,
+        b.boxes.order.parent,
+        a.styles,
+        b.styles,
+        a.boxes.order.count,
+        b.boxes.order.count,
+        true,
+        a.x.side.size,
+        b.x.side.size,
+        a.x.share.given,
+        b.x.share.given,
+        a.x.share.level,
+        b.x.share.level
+    )
+    it_lives_in_both(
+        a.boxes.order.parent,
+        b.boxes.order.parent,
+        a.styles,
+        b.styles,
+        a.boxes.order.count,
+        b.boxes.order.count,
+        true,
+        boxes,
+        s
+    )
+    is_its_final_size(a, s)
+    is_its_final_size(b, s)
+}
+
+ghost fn it_is_as_tall(a: Layout, b: Layout, s: usize)
+    requires is_alike_in(a, b, false) && a.is_right(false) && b.is_right(false)
+    requires a.has(s)
+    ensures b.has(s) && a.height(s) == b.height(s)
+{
+    let boxes = a.boxes.tree.first.len
+    assert a.y.side.size.len == boxes && b.y.side.size.len == boxes
+    there_is_one_layout(
+        a.boxes.order.parent,
+        b.boxes.order.parent,
+        a.styles,
+        b.styles,
+        a.boxes.order.count,
+        b.boxes.order.count,
+        false,
+        a.y.side.size,
+        b.y.side.size,
+        a.y.share.given,
+        b.y.share.given,
+        a.y.share.level,
+        b.y.share.level
+    )
+    it_lives_in_both(
+        a.boxes.order.parent,
+        b.boxes.order.parent,
+        a.styles,
+        b.styles,
+        a.boxes.order.count,
+        b.boxes.order.count,
+        false,
+        boxes,
+        s
+    )
+    is_its_final_size(a, s)
+    is_its_final_size(b, s)
+}
+
+ghost fn is_as_wide_as(a: Layout, b: Layout, s: usize)
+    requires s < a.boxes.tree.first.len && s < b.boxes.tree.first.len && a.width(s) == b.width(s)
+    ensures is_as_large(
+        a.styles,
+        true,
+        a.x.side.size,
+        a.x.share.given,
+        b.styles,
+        b.x.side.size,
+        b.x.share.given,
+        s
+    )
+{}
+
+ghost fn it_is_as_far_right(a: Layout, b: Layout, s: usize)
+    requires s != 0 &&
+        a.has(s) &&
+        b.has(s) &&
+        a.boxes.tree.first.len == b.boxes.tree.first.len &&
+        a.boxes.order.parent[s] == b.boxes.order.parent[s] &&
+        a.boxes.order.index[s] == b.boxes.order.index[s] &&
+        a.boxes.order.parent[s] < a.boxes.tree.first.len &&
+        a.boxes.order.count[a.boxes.order.parent[s]] == b.boxes.order.count[a.boxes.order.parent[s]]
+    requires forall k in 1..a.boxes.tree.first.len: a.boxes.order.parent[k] ==
+        a.boxes.order.parent[s] implies
+        b.boxes.order.parent[k] == a.boxes.order.parent[s] &&
+            b.boxes.order.index[k] == a.boxes.order.index[k] &&
+            a.width(k) == b.width(k)
+    requires a.width(a.boxes.order.parent[s]) == b.width(a.boxes.order.parent[s])
+    requires a.styles[s].margin == b.styles[s].margin &&
+        is_set_alike(a.styles[a.boxes.order.parent[s]], b.styles[a.boxes.order.parent[s]], true)
+    ensures a.left(s) == b.left(s)
+{
+    assert forall k in 0..a.boxes.tree.first.len: a.width(k) == b.width(k) implies
+        is_as_large(
+            a.styles,
+            true,
+            a.x.side.size,
+            a.x.share.given,
+            b.styles,
+            b.x.side.size,
+            b.x.share.given,
+            k
+        ) by is_as_wide_as(a, b, k)
+    it_has_the_same_place(
+        a.boxes.order,
+        b.boxes.order,
+        a.styles,
+        true,
+        a.x.side.size,
+        a.x.share.given,
+        b.styles,
+        b.x.side.size,
+        b.x.share.given,
+        s
+    )
+}
+
+ghost fn is_as_tall_as(a: Layout, b: Layout, s: usize)
+    requires s < a.boxes.tree.first.len && s < b.boxes.tree.first.len && a.height(s) == b.height(s)
+    ensures is_as_large(
+        a.styles,
+        false,
+        a.y.side.size,
+        a.y.share.given,
+        b.styles,
+        b.y.side.size,
+        b.y.share.given,
+        s
+    )
+{}
+
+ghost fn it_is_as_far_down(a: Layout, b: Layout, s: usize)
+    requires s != 0 &&
+        a.has(s) &&
+        b.has(s) &&
+        a.boxes.tree.first.len == b.boxes.tree.first.len &&
+        a.boxes.order.parent[s] == b.boxes.order.parent[s] &&
+        a.boxes.order.index[s] == b.boxes.order.index[s] &&
+        a.boxes.order.parent[s] < a.boxes.tree.first.len &&
+        a.boxes.order.count[a.boxes.order.parent[s]] == b.boxes.order.count[a.boxes.order.parent[s]]
+    requires forall k in 1..a.boxes.tree.first.len: a.boxes.order.parent[k] ==
+        a.boxes.order.parent[s] implies
+        b.boxes.order.parent[k] == a.boxes.order.parent[s] &&
+            b.boxes.order.index[k] == a.boxes.order.index[k] &&
+            a.height(k) == b.height(k)
+    requires a.height(a.boxes.order.parent[s]) == b.height(a.boxes.order.parent[s])
+    requires a.styles[s].margin == b.styles[s].margin &&
+        is_set_alike(a.styles[a.boxes.order.parent[s]], b.styles[a.boxes.order.parent[s]], false)
+    ensures a.top(s) == b.top(s)
+{
+    assert forall k in 0..a.boxes.tree.first.len: a.height(k) == b.height(k) implies
+        is_as_large(
+            a.styles,
+            false,
+            a.y.side.size,
+            a.y.share.given,
+            b.styles,
+            b.y.side.size,
+            b.y.share.given,
+            k
+        ) by is_as_tall_as(a, b, k)
+    it_has_the_same_place(
+        a.boxes.order,
+        b.boxes.order,
+        a.styles,
+        false,
+        a.y.side.size,
+        a.y.share.given,
+        b.styles,
+        b.y.side.size,
+        b.y.share.given,
+        s
+    )
+}
+
+pub ghost fn is_the_same_box<F: Font>(a: Page<F>, b: Page<F>, s: usize) -> bool {
+    s < a.text.len &&
+        s < b.text.len &&
+        s < a.layout.styles.len &&
+        s < b.layout.styles.len &&
+        s < a.layout.boxes.order.parent.len &&
+        s < b.layout.boxes.order.parent.len &&
+        s < a.layout.boxes.order.count.len &&
+        s < b.layout.boxes.order.count.len &&
+        s < a.layout.boxes.order.index.len &&
+        s < b.layout.boxes.order.index.len &&
+        a.layout.has(s) == b.layout.has(s) &&
+        (a.layout.has(s) implies
+            a.layout.boxes.order.parent[s] == b.layout.boxes.order.parent[s] &&
+                a.layout.boxes.order.index[s] == b.layout.boxes.order.index[s] &&
+                a.layout.boxes.order.count[s] == b.layout.boxes.order.count[s] &&
+                a.has_text(s) == b.has_text(s) &&
+                a.text[s] == b.text[s] &&
+                identical(
+                    filled(a.layout.styles[s], NOTHING),
+                    filled(b.layout.styles[s], NOTHING)
+                ) &&
+                (!a.has_text(s) implies identical(a.layout.styles[s], b.layout.styles[s])))
+}
+
+pub ghost fn is_the_same_page<F: Font>(a: Page<F>, b: Page<F>) -> bool {
+    a.text.len == b.text.len &&
+        identical(a.font, b.font) &&
+        forall s in 0..a.text.len: is_the_same_box(a, b, s)
+}
+
+pub ghost fn is_done<F: Font>(p: Page<F>) -> bool {
+    p.layout.is_right(true) &&
+        p.layout.is_right(false) &&
+        forall s in 0..p.text.len: p.layout.has(s) && p.has_text(s) implies p.is_written(s)
+}
+
+ghost fn who_is_done_is_written<F: Font>(p: Page<F>, s: usize)
+    requires is_done(p) && s < p.text.len && p.layout.has(s) && p.has_text(s)
+    ensures s < p.layout.boxes.tree.first.len && p.is_written(s)
+{}
+
+ghost fn it_is_the_same_tree(
+    a: [usize],
+    b: [usize],
+    styles: [Style],
+    others: [Style],
+    count: [usize],
+    counts: [usize],
+    wide: bool,
+    places: usize
+)
+    requires places <= a.len &&
+        places <= b.len &&
+        places <= styles.len &&
+        places <= others.len &&
+        places <= count.len &&
+        places <= counts.len
+    requires forall s in 0..places: a[s] == usize.MAX || a[s] < s
+    requires forall s in 0..places: b[s] == usize.MAX || b[s] < s
+    requires forall s in 0..places: lives(a, s) == lives(b, s) &&
+        (lives(a, s) implies a[s] == b[s] && count[s] == counts[s])
+    requires forall s in 0..places: lives(a, s) implies is_alike(styles[s], others[s], wide)
+    ensures same_tree(a, b, styles, others, count, counts, wide, places)
+{}
+
+ghost fn only_words_differ(a: Style, b: Style)
+    requires identical(filled(a, NOTHING), filled(b, NOTHING))
+    ensures frame(a) == frame(b)
+    ensures a.words.width == b.words.width implies is_alike(a, b, true)
+    ensures a.words.height == b.words.height implies is_alike(a, b, false)
+{
+    assert identical(a.width, b.width) &&
+        identical(a.height, b.height) &&
+        a.margin == b.margin &&
+        a.padding == b.padding &&
+        a.gap == b.gap &&
+        a.kids == b.kids
+}
+
+ghost fn the_same_is_written<F: Font>(a: Page<F>, b: Page<F>, s: usize)
+    requires is_the_same_page(a, b) && s < a.text.len && a.layout.has(s) && is_done(a) && is_done(b)
+    ensures s < b.text.len &&
+        s < b.layout.boxes.tree.first.len &&
+        identical(filled(a.layout.styles[s], NOTHING), filled(b.layout.styles[s], NOTHING)) &&
+        a.layout.styles[s].words.width == b.layout.styles[s].words.width
+    ensures a.layout.width(s) == b.layout.width(s) implies
+        a.layout.styles[s].words.height == b.layout.styles[s].words.height
+{
+    assert is_the_same_box(a, b, s)
+    assert a.has_text(s) == b.has_text(s) &&
+        a.layout.has(s) &&
+        b.layout.has(s) &&
+        a.text[s] == b.text[s]
+    only_words_differ(a.layout.styles[s], b.layout.styles[s])
+    if a.has_text(s) {
+        who_is_done_is_written(a, s)
+        who_is_done_is_written(b, s)
+        assert a.layout.styles[s].words.width == a.font.wide_of(a.text[s]) &&
+            b.layout.styles[s].words.width == b.font.wide_of(b.text[s])
+        assert a.layout.styles[s].words.height ==
+            a.font.tall_of(a.text[s], room_inside(a.layout.styles[s], a.layout.width(s)) as i32)
+        assert b.layout.styles[s].words.height ==
+            b.font.tall_of(b.text[s], room_inside(b.layout.styles[s], b.layout.width(s)) as i32)
+        assert a.layout.width(s) == b.layout.width(s) implies
+            room_inside(a.layout.styles[s], a.layout.width(s)) ==
+                room_inside(b.layout.styles[s], b.layout.width(s))
+    }
+}
+
+ghost fn is_alike_in_width<F: Font>(a: Page<F>, b: Page<F>, s: usize)
+    requires is_the_same_page(a, b) && s < a.text.len && a.layout.has(s) && is_done(a) && is_done(b)
+    ensures is_alike(a.layout.styles[s], b.layout.styles[s], true)
+{
+    the_same_is_written(a, b, s)
+    only_words_differ(a.layout.styles[s], b.layout.styles[s])
+}
+
+ghost fn is_alike_in_height<F: Font>(a: Page<F>, b: Page<F>, s: usize)
+    requires is_the_same_page(a, b) && s < a.text.len && a.layout.has(s) && is_done(a) && is_done(b)
+    requires a.layout.width(s) == b.layout.width(s)
+    ensures is_alike(a.layout.styles[s], b.layout.styles[s], false)
+{
+    the_same_is_written(a, b, s)
+    only_words_differ(a.layout.styles[s], b.layout.styles[s])
+}
+
+ghost fn it_is_there_in_both<F: Font>(a: Page<F>, b: Page<F>, s: usize)
+    requires is_the_same_page(a, b) && s < a.text.len
+    ensures lives(a.layout.boxes.order.parent, s) == lives(b.layout.boxes.order.parent, s) &&
+        (lives(a.layout.boxes.order.parent, s) implies
+            a.layout.has(s) &&
+                a.layout.boxes.order.parent[s] == b.layout.boxes.order.parent[s] &&
+                a.layout.boxes.order.count[s] == b.layout.boxes.order.count[s])
+{
+    assert is_the_same_box(a, b, s)
+    assert a.layout.has(s) == lives(a.layout.boxes.order.parent, s)
+    assert b.layout.has(s) == lives(b.layout.boxes.order.parent, s)
+}
+
+ghost fn who_lives_is_alike<F: Font>(a: Page<F>, b: Page<F>, wide: bool)
+    requires is_the_same_page(a, b)
+    requires forall s in 0..a.text.len: a.layout.has(s) implies
+        is_alike(a.layout.styles[s], b.layout.styles[s], wide)
+    ensures is_alike_in(a.layout, b.layout, wide)
+{
+    let n = a.text.len
+    assert a.layout.boxes.tree.first.len == n && b.layout.boxes.tree.first.len == n
+    assert forall s in 0..n: a.layout.boxes.order.parent[s] == usize.MAX ||
+        a.layout.boxes.order.parent[s] < s by a.layout.boxes.a_parent_comes_first(s)
+    assert forall s in 0..n: b.layout.boxes.order.parent[s] == usize.MAX ||
+        b.layout.boxes.order.parent[s] < s by b.layout.boxes.a_parent_comes_first(s)
+    assert forall s in 0..n: lives(a.layout.boxes.order.parent, s) ==
+        lives(b.layout.boxes.order.parent, s) &&
+        (lives(a.layout.boxes.order.parent, s) implies
+            a.layout.has(s) &&
+                a.layout.boxes.order.parent[s] == b.layout.boxes.order.parent[s] &&
+                a.layout.boxes.order.count[s] ==
+                    b.layout.boxes.order.count[s]) by it_is_there_in_both(a, b, s)
+    assert forall s in 0..n: lives(a.layout.boxes.order.parent, s) implies
+        is_alike(a.layout.styles[s], b.layout.styles[s], wide)
+    it_is_the_same_tree(
+        a.layout.boxes.order.parent,
+        b.layout.boxes.order.parent,
+        a.layout.styles,
+        b.layout.styles,
+        a.layout.boxes.order.count,
+        b.layout.boxes.order.count,
+        wide,
+        n
+    )
+}
+
+ghost fn the_same_page_has_the_same_sizes<F: Font>(a: Page<F>, b: Page<F>)
+    requires is_the_same_page(a, b) && is_done(a) && is_done(b)
+    ensures forall s in 0..a.text.len: a.layout.has(s) implies
+        b.layout.has(s) &&
+            a.layout.width(s) == b.layout.width(s) &&
+            a.layout.height(s) == b.layout.height(s)
+{
+    assert forall s in 0..a.text.len: a.layout.has(s) implies
+        is_alike(a.layout.styles[s], b.layout.styles[s], true) by is_alike_in_width(a, b, s)
+    who_lives_is_alike(a, b, true)
+    assert forall s in 0..a.text.len: a.layout.has(s) implies
+        b.layout.has(s) && a.layout.width(s) == b.layout.width(s) by it_is_as_wide(
+            a.layout,
+            b.layout,
+            s
+        )
+    assert forall s in 0..a.text.len: a.layout.has(s) implies
+        is_alike(a.layout.styles[s], b.layout.styles[s], false) by is_alike_in_height(a, b, s)
+    who_lives_is_alike(a, b, false)
+    assert forall s in 0..a.text.len: a.layout.has(s) implies
+        b.layout.has(s) && a.layout.height(s) == b.layout.height(s) by it_is_as_tall(
+            a.layout,
+            b.layout,
+            s
+        )
+}
+
+ghost fn a_kid_lives<F: Font>(a: Page<F>, p: usize, k: usize)
+    requires a.layout.has(p) && 1 <= k && k < a.text.len && a.layout.boxes.order.parent[k] == p
+    ensures a.layout.has(k)
+{
+    a.layout.boxes.a_parent_comes_first(k)
+}
+
+ghost fn the_parent_lives<F: Font>(a: Page<F>, s: usize)
+    requires s != 0 && a.layout.has(s)
+    ensures a.layout.boxes.order.holds(s) &&
+        a.layout.boxes.order.parent[s] < a.text.len &&
+        a.layout.has(a.layout.boxes.order.parent[s])
+{
+    a.layout.boxes.a_parent_comes_first(s)
+}
+
+ghost fn they_are_set_alike(a: Style, b: Style, wide: bool)
+    requires identical(filled(a, NOTHING), filled(b, NOTHING)) && is_alike(a, b, wide)
+    ensures is_set_alike(a, b, wide) && a.margin == b.margin
+{
+    assert a.margin == b.margin &&
+        a.padding == b.padding &&
+        identical(a.along, b.along) &&
+        identical(a.across, b.across)
+}
+
+ghost fn a_kid_is_the_same<F: Font>(a: Page<F>, b: Page<F>, s: usize, k: usize)
+    requires is_the_same_page(a, b) && is_done(a) && is_done(b)
+    requires s != 0 && a.layout.has(s) && 1 <= k && k < a.text.len
+    requires a.layout.boxes.order.parent[k] == a.layout.boxes.order.parent[s]
+    ensures a.layout.has(k) &&
+        b.layout.has(k) &&
+        b.layout.boxes.order.parent[k] == a.layout.boxes.order.parent[s] &&
+        b.layout.boxes.order.index[k] == a.layout.boxes.order.index[k]
+{
+    the_parent_lives(a, s)
+    a_kid_lives(a, a.layout.boxes.order.parent[s], k)
+    assert is_the_same_box(a, b, k)
+}
+
+pub ghost fn the_same_page_looks_the_same<F: Font>(a: Page<F>, b: Page<F>, s: usize)
+    requires is_the_same_page(a, b) && is_done(a) && is_done(b)
+    requires a.layout.has(s)
+    ensures b.layout.has(s) &&
+        a.layout.width(s) == b.layout.width(s) &&
+        a.layout.height(s) == b.layout.height(s)
+    ensures s != 0 implies
+        a.layout.left(s) == b.layout.left(s) && a.layout.top(s) == b.layout.top(s)
+{
+    the_same_page_has_the_same_sizes(a, b)
+    if s != 0 {
+        let p = a.layout.boxes.order.parent[s]
+        the_parent_lives(a, s)
+        the_same_is_written(a, b, s)
+        the_same_is_written(a, b, p)
+        is_alike_in_width(a, b, s)
+        is_alike_in_height(a, b, s)
+        is_alike_in_width(a, b, p)
+        is_alike_in_height(a, b, p)
+        they_are_set_alike(a.layout.styles[s], b.layout.styles[s], true)
+        they_are_set_alike(a.layout.styles[p], b.layout.styles[p], true)
+        they_are_set_alike(a.layout.styles[p], b.layout.styles[p], false)
+        assert is_the_same_box(a, b, s) && is_the_same_box(a, b, p)
+        assert forall k in 1..a.text.len: a.layout.boxes.order.parent[k] == p implies
+            a.layout.has(k) &&
+                b.layout.has(k) &&
+                b.layout.boxes.order.parent[k] == p &&
+                b.layout.boxes.order.index[k] == a.layout.boxes.order.index[k] by a_kid_is_the_same(
+                    a,
+                    b,
+                    s,
+                    k
+                )
+        it_is_as_far_right(a.layout, b.layout, s)
+        it_is_as_far_down(a.layout, b.layout, s)
+    }
+}
