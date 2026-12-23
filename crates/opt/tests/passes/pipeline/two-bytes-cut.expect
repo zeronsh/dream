@@ -21,10 +21,10 @@ b0:
   br v24, b1, b9(v11)
 b1:
   v25 = umin v4, v16
-  v26 = and v25, v17
-  v27 = cmp.ugt v25, v12
-  br v27, b2, b6(v10, v11)
+  v26 = cmp.ugt v25, v12
+  br v26, b2, b6(v10, v11)
 b2:
+  v27 = and v25, v17
   jump b3(v19, v10)
 b3(v28: i16x2, v29: i64):
   v30 = addr v1 + v29 * 2 + 0
@@ -40,11 +40,11 @@ b3(v28: i16x2, v29: i64):
   v40 = add v28, v39
   store v31, v30 + 6 align 2 alias a1
   v41 = add v29, v18
-  v42 = cmp.ne v26, v41
+  v42 = cmp.ne v27, v41
   br v42, b3(v40, v41), b4
 b4:
   v43 = reduce.add v40
-  v44 = cmp.eq v4, v26
+  v44 = cmp.eq v4, v27
   br v44, b5, b6(v41, v43)
 b5:
   jump b9(v43)

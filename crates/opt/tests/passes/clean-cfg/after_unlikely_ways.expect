@@ -1,0 +1,92 @@
+
+func @slow(v0: i64) -> i64 noinline cold {
+b0:
+  ret v0
+}
+
+func @every_way_meets_again(v0: i64) -> i64 export {
+b0:
+  v1 = iconst.i64 10
+  v2 = cmp.ult v0, v1
+  br v2, b1, b2
+b1 cold:
+  v3 = call @slow(v0)
+  jump b3(v3)
+b2 cold:
+  v4 = call @slow(v1)
+  jump b3(v4)
+b3(v5: i64):
+  v6 = mul v5, v5
+  ret v6
+}
+
+func @the_usual_way_ends_before(v0: i64) -> i64 export {
+b0:
+  v1 = iconst.i64 10
+  v2 = cmp.ult v0, v1
+  br v2, b1, b2 unlikely
+b1 cold:
+  v3 = call @slow(v0)
+  jump b4(v3)
+b2:
+  v4 = iconst.i64 20
+  v5 = cmp.ult v0, v4
+  br v5, b3, b5 unlikely
+b3 cold:
+  v6 = call @slow(v1)
+  jump b4(v6)
+b4(v7: i64) cold:
+  v8 = mul v7, v7
+  ret v8
+b5:
+  ret v0
+}
+
+func @a_rare_call_on_the_only_way(v0: i64) -> i64 export {
+b0:
+  v1 = iconst.i64 10
+  v2 = iconst.i64 1
+  v3 = cmp.ult v0, v1
+  br v3, b1, b2
+b1:
+  jump b3(v0)
+b2:
+  jump b3(v1)
+b3(v4: i64):
+  v5 = call @slow(v4)
+  v6 = cmp.eq v5, v1
+  br v6, b4, b5
+b4:
+  ret v5
+b5:
+  v7 = add v5, v2
+  ret v7
+}
+
+func @a_rare_call_beside_the_way(v0: i64) -> i64 export {
+b0:
+  v1 = iconst.i64 10
+  v2 = cmp.ult v0, v1
+  br v2, b1, b2 likely
+b1:
+  ret v0
+b2 cold:
+  v3 = call @slow(v0)
+  ret v3
+}
+
+func @the_branch_before_is_gone(v0: i64) -> i64 export {
+b0:
+  v1 = call @slow(v0)
+  v2 = iconst.i64 10
+  v3 = cmp.ult v1, v2
+  br v3, b1, b2
+b1 cold:
+  v4 = call @slow(v1)
+  jump b3(v4)
+b2 cold:
+  jump b3(v2)
+b3(v5: i64):
+  v6 = mul v5, v5
+  ret v6
+}

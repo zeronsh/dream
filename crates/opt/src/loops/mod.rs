@@ -9,6 +9,7 @@ pub mod forms;
 pub mod ivs;
 pub mod known;
 pub mod licm;
+pub mod limits;
 pub mod poly;
 pub mod records;
 pub mod room;
@@ -126,6 +127,7 @@ pub fn main(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu) -> bool {
     c |= canon::simplify(f, k);
     c |= records::branches(f, k, &done);
     c |= carry::run(f, k, m, &done);
+    c |= limits::run(f, k);
     if bounds::split(f, k, &mut done, cpu) {
         c = true;
         canon::simplify(f, k);

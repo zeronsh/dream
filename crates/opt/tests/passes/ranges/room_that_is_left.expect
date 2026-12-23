@@ -1,0 +1,64 @@
+
+func @both_ways_are_inside(v0: i64, v1: i32, v2: b1) -> i64, i64 export {
+b0:
+  v3 = iconst.b1 1
+  v4 = iconst.i64 2097152
+  br v2, b1, b4
+b1:
+  v5 = ck.usub v4, v0
+  v6 = iconst.i64 2
+  v7 = cmp.uge v5, v6
+  br v7, b2, b3
+b2:
+  v8 = trunc.i32 v0
+  jump b5(v8)
+b3:
+  unreachable
+b4:
+  v9 = zext.i64 v1
+  v10 = cmp.ult v9, v4
+  check.bounds v10
+  jump b5(v1)
+b5(v11: i32):
+  v12 = zext.i64 v11
+  v13 = cmp.ult v12, v4
+  v14 = iconst.i64 2097151
+  v15 = cmp.ult v12, v14
+  check.bounds v15
+  ret v12, v12
+}
+
+func @what_was_added(v0: i64) -> i64 export {
+b0:
+  v1 = iconst.b1 1
+  v2 = iconst.i64 8
+  v3 = ck.uadd v0, v2
+  v4 = iconst.i64 100
+  v5 = cmp.ule v3, v4
+  br v5, b1, b2
+b1:
+  v6 = iconst.i64 93
+  v7 = cmp.ult v0, v6
+  v8 = iconst.i64 92
+  v9 = cmp.ult v0, v8
+  check.bounds v9
+  ret v0
+b2:
+  ret v2
+}
+
+func @a_sum_that_may_wrap(v0: i64) -> i64 export {
+b0:
+  v1 = iconst.i64 8
+  v2 = add v0, v1
+  v3 = iconst.i64 100
+  v4 = cmp.ule v2, v3
+  br v4, b1, b2
+b1:
+  v5 = iconst.i64 93
+  v6 = cmp.ult v0, v5
+  check.bounds v6
+  ret v0
+b2:
+  ret v1
+}

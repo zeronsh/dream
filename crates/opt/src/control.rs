@@ -323,10 +323,35 @@ fn bind_params(f: &mut Function, p: Block, b: Block, repl: &mut FxHashMap<Value,
     true
 }
 
+const LONGEST_WAY: usize = 256;
+
+fn all_ways_lead_to(f: &Function, cfg: &Cfg, from: Block, to: Block) -> bool {
+    let (mut seen, mut way, mut k) = (BitSet::new(f.blocks.len()), vec![from], 0);
+    seen.insert(from.0 as usize);
+    seen.insert(to.0 as usize);
+    while k < way.len() {
+        if way.len() > LONGEST_WAY || matches!(f.blocks[way[k]].term, Term::Ret(_) | Term::Fail(_) | Term::TailCall(..)) {
+            return false;
+        }
+        let mut stays = true;
+        f.successors(way[k], |t| {
+            stays &= t.block == to || t.block != from && cfg.dominates(from, t.block);
+            if stays && seen.insert(t.block.0 as usize) {
+                way.push(t.block);
+            }
+        });
+        if !stays {
+            return false;
+        }
+        k += 1;
+    }
+    true
+}
+
 fn mark_cold(f: &mut Function, cx: &ModCx, cfg: &Cfg) -> bool {
-    let mut changed = false;
     let cold_call = |c: Callee| matches!(c, Callee::Func(g) if cx.m.decls[g].attrs.cold);
     let grows_for_many = |f: &Function, c: Callee, args: List<Value>| matches!(c, Callee::Func(g) if cx.m.decls[g].attrs.grows != 0) && f.vals[args].last().is_some_and(|v| f.as_iconst(*v) != Some(1));
+    let before: Vec<bool> = cfg.rpo.iter().map(|b| f.blocks[*b].cold).collect();
     for &b in cfg.rpo.iter().rev() {
         let bd = &f.blocks[b];
         if bd.cold {
@@ -339,17 +364,14 @@ fn mark_cold(f: &mut Function, cx: &ModCx, cfg: &Cfg) -> bool {
         });
         let calls = bd.insts.iter().any(|i| matches!(f.insts[*i].op, Inst::Call(c, args) if cold_call(c) && !grows_for_many(f, c, args)));
         let ends = b != Function::ENTRY && matches!(bd.term, Term::Trap(_) | Term::Unreachable | Term::Fail(_)) || matches!(bd.term, Term::Invoke { callee: c, .. } | Term::TailCall(c, _) if cold_call(c));
-        if b != Function::ENTRY && (calls || n > 0 && all) || ends {
-            f.blocks[b].cold = true;
-            changed = true;
-        }
+        f.blocks[b].cold = b != Function::ENTRY && (n > 0 && all || calls && !all_ways_lead_to(f, cfg, Function::ENTRY, b)) || ends;
     }
     for &b in &cfg.rpo[1..] {
-        if !f.blocks[b].cold && cfg.preds[b].iter().all(|p| f.blocks[*p].cold) {
-            f.blocks[b].cold = true;
-            changed = true;
+        if f.blocks[b].cold || cfg.preds[b].iter().all(|p| f.blocks[*p].cold) {
+            f.blocks[b].cold = f.blocks[cfg.idom[b]].cold || !all_ways_lead_to(f, cfg, cfg.idom[b], b);
         }
     }
+    let mut changed = cfg.rpo.iter().zip(before).any(|(b, was)| f.blocks[*b].cold != was);
     for &b in &cfg.rpo {
         if let Term::Br { then, els, hint, .. } = &f.blocks[b].term {
             let want = match (f.blocks[then.block].cold, f.blocks[els.block].cold) {

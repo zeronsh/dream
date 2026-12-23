@@ -433,7 +433,7 @@ pub fn choose(pl: &mut Planner, p: &Plan, max_vf: u32) -> Option<(f64, u32, u32)
     let chain = chain.chain(p.scans.values().map(|s| s.terms.len())).max().unwrap_or(0) as f64;
     let scalar_cycles = scalar.cycles().max(chain * cpu.latency(Kind::Alu, Width::B16) as f64).max(added_in_order(cpu, p)).max(1.0) + branches;
     let (small, big) = widths(f, p);
-    let most = pl.most_turns(&p.trip);
+    let most = pl.most_turns(&p.trip).min(pl.s.most_turns_in_a_slot(p.l).unwrap_or(u64::MAX));
     let search = p.trip.known.is_none() && pl.searches(p);
     if search && most <= SHORT_SEARCH {
         if std::env::var_os("DREAM_VEC_DEBUG").is_some() {

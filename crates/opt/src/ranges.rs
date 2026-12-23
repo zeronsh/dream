@@ -858,8 +858,26 @@ impl Ranges<'_> {
                     }
                 }
             }
+            return self.refine_operands(v, &new);
         }
         true
+    }
+
+    fn refine_operands(&mut self, v: Value, of_v: &Fact) -> bool {
+        let Some(op @ (Inst::Bin(BinOp::Add | BinOp::Sub, ..) | Inst::Ck(CkOp::UAdd | CkOp::USub, ..))) = self.f.def_inst(v) else { return true };
+        let ty = self.f.ty(v);
+        let Some((o, a, b)) = self.exact(&op, false, 0) else { return true };
+        let (of_a, of_b) = (self.fact(a), self.fact(b));
+        let ((least_a, most_a), (least_b, most_b)) = if o == BinOp::Sub {
+            let least = of_a.umin.saturating_sub(of_v.umax);
+            ((of_v.umin.saturating_add(of_b.umin), of_v.umax.saturating_add(of_b.umax)), (least, of_a.umax.saturating_sub(of_v.umin)))
+        } else {
+            let left = |other: &Fact| (of_v.umin.saturating_sub(other.umax), of_v.umax.saturating_sub(other.umin));
+            (left(&of_b), left(&of_a))
+        };
+        [(a, of_a, least_a, most_a), (b, of_b, least_b, most_b)].into_iter().all(|(x, held, least, most)| {
+            least <= held.umin && most >= held.umax || self.refine(x, Cc::Uge, &Fact::constant(ty, least)) && self.refine(x, Cc::Ule, &Fact::constant(ty, most))
+        })
     }
 
     fn learn(&mut self, c: Value, truth: bool) -> bool {

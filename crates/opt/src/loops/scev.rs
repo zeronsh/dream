@@ -642,6 +642,31 @@ impl<'a> Scev<'a> {
         let (rest, d) = self.poly(p).split_iter(l)?;
         d.as_const().filter(|_| self.n.invariant(l, &rest))
     }
+    pub fn most_turns_in_a_slot(&mut self, l: LoopId) -> Option<u64> {
+        let (f, n) = (self.f, self.n);
+        let shape = n.shape[l].as_ref()?;
+        let always = n.loops.loops[l].blocks.iter().filter(|b| n.loops.of[**b] == l && n.cfg.dominates(**b, shape.latch));
+        always
+            .flat_map(|b| &f.blocks[*b].insts)
+            .filter_map(|i| {
+                let (ty, p, m) = match f.insts[*i].op {
+                    Inst::Load(ty, p, _, m) => (ty, p, m),
+                    Inst::Store(v, p, _, m) => (f.ty(v), p, m),
+                    _ => return None,
+                };
+                let (start, step) = self.poly(p).split_iter(l).filter(|_| !m.has(Mem::AHEAD))?;
+                let step = step.as_const().filter(|d| *d != 0 && n.invariant(l, &start))?.unsigned_abs();
+                let mut objects = start.terms().iter().filter(|t| t.a.is_ptr(f) || t.b.is_ptr(f));
+                let object = objects.next().filter(|t| t.k == 1 && t.b == Fac::ONE)?;
+                let FacKind::Slot(slot) = object.a.kind() else { return None };
+                if objects.next().is_some() {
+                    return None;
+                }
+                let size = f.slots[slot].size as u64;
+                Some(size.checked_sub(ty.bytes() as u64)? / step + 1)
+            })
+            .min()
+    }
     pub fn most_turns(&mut self, l: LoopId, from: Block, wanted: u64) -> Option<u64> {
         let s = self.n.shape[l].clone()?;
         if !self.n.cfg.dominates(from, s.latch) || self.n.loops.of[from] != l {
