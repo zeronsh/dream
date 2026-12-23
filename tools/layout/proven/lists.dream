@@ -15,7 +15,9 @@ use sense.{
     is_shifted_out, is_started, it_is_sensible, it_is_within, it_makes_sense, no_gap, nth, start_of,
     the_cells_tell, turn_of
 }
-use store.{BATCHES, Store, is_new_run, is_seat_of}
+use edit.only_this
+use respace.same_head
+use store.{BATCHES, Store, is_new_run, is_seat_of, only_batch, only_owner, same_tops}
 use tree.{
     GROUP, NONE, Tree, is_begun, is_dropped, is_hung, is_open, is_right_seat, is_unhung, named,
     same_frame, same_names
@@ -262,6 +264,18 @@ impl Kids {
             identical(self.gap, old(self).gap)
         ensures forall m in 0..self.tree.store.batches.len: self.tree.loose[m] ==
             (old(self).tree.loose[m] && m != l)
+        ensures is_seat_of(old(self).tree.store, n, turn_of(old(self).tree.store.batches[n], r)) &&
+            (forall m in 0..self.tree.store.batches.len: m != l && m != n implies
+                identical(self.tree.store.batches[m], old(self).tree.store.batches[m])) &&
+            only_this(
+                old(self).tree.store.batches[n],
+                self.tree.store.batches[n],
+                LINK,
+                turn_of(old(self).tree.store.batches[n], r)
+            ) &&
+            same_head(old(self).tree.store.batches[n], self.tree.store.batches[n]) &&
+            same_tops(old(self).tree.store.batches[n], self.tree.store.batches[n]) &&
+            only_owner(old(self).tree.store.batches[l], self.tree.store.batches[l])
     {
         ghost let before = self
         ghost let s = self.count.s
@@ -315,6 +329,16 @@ impl Kids {
             identical(self.gap, old(self).gap)
         ensures forall m in 0..self.tree.store.batches.len: self.tree.loose[m] ==
             (old(self).tree.loose[m] || m == result)
+        ensures is_seat_of(old(self).tree.store, n, turn_of(old(self).tree.store.batches[n], r)) &&
+            only_batch(old(self).tree.store, self.tree.store, n) &&
+            only_this(
+                old(self).tree.store.batches[n],
+                self.tree.store.batches[n],
+                LINK,
+                turn_of(old(self).tree.store.batches[n], r)
+            ) &&
+            same_head(old(self).tree.store.batches[n], self.tree.store.batches[n]) &&
+            same_tops(old(self).tree.store.batches[n], self.tree.store.batches[n])
     {
         ghost let before = self
         ghost let s = self.count.s
@@ -386,6 +410,10 @@ impl Kids {
             (old(self).tree.out[x] && x != e.name as usize)
         ensures forall x in 0..old(self).tree.store.batches.len: x != result implies
             self.tree.loose[x] == old(self).tree.loose[x]
+        ensures self.tree.store.batches[result].gap == gap &&
+            self.tree.store.batches[result].row == row &&
+            self.tree.store.batches[result].known == known &&
+            self.tree.store.batches[result].bent == bent
         ensures is_begun(old(self).tree.store, self.tree.store, result, result) &&
             self.tree.loose[result] &&
             is_new_run(self.tree.store.batches[result], e, 1)
@@ -507,6 +535,10 @@ impl Kids {
                         x >= self.tree.store.batches[result].name as usize + count))
         ensures forall x in 0..old(self).tree.store.batches.len: x != result implies
             self.tree.loose[x] == old(self).tree.loose[x]
+        ensures self.tree.store.batches[result].gap == gap &&
+            self.tree.store.batches[result].row == row &&
+            self.tree.store.batches[result].known == known &&
+            self.tree.store.batches[result].bent == bent
         ensures is_begun(old(self).tree.store, self.tree.store, result, result) &&
             self.tree.loose[result] &&
             is_new_run(

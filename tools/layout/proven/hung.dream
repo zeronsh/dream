@@ -1,0 +1,347 @@
+use batch.{Batch, FULL, LINK, NAME, SHAPE}
+use change.told
+use dressed.{is_dressed, is_dressed_in, still_dressed_in_line, when_it_is_dressed}
+use edit.only_this
+use kids.Kids
+use landed.is_in_line
+use ledger.{
+    Ledger, home_of, is_level_right, is_noted, is_paid, link_of, list_of, name_at, what_is_noted
+}
+use lists
+use page.Page
+use values.only_values
+use respace.same_head
+use sense.{IDS, is_sensible, it_is_sensible, it_makes_sense, nth, turn_of}
+use sizes.LARGE
+use store.{BATCHES, Store, is_seat_of, only_batch, only_owner, same_tops}
+use tree.{GROUP, Tree, is_hung, is_open, is_unhung, same_frame}
+use worth.{Font, seen}
+
+pub ghost fn only_dressed(x: Ledger, y: Ledger, z: usize) -> bool
+    requires z < 0x8000_0000
+{
+    is_dressed_in(x, y, z) && y.askew == x.askew
+}
+
+impl<F: Font> Page<F> {
+    pub fn hang(mut self, n: usize, r: usize, l: usize)
+        needs Alloc
+        requires n < self.kids.tree.store.batches.len &&
+            self.kids.tree.store.batches[n].count as usize <= FULL &&
+            r < self.kids.tree.store.batches[n].count as usize &&
+            nth(self.kids.tree.store.batches[n], LINK, r) == 0 &&
+            self.kids.gap.m != n as i64
+        requires 0 < l &&
+            l < self.kids.tree.store.batches.len &&
+            l != n &&
+            self.kids.tree.store.batches[l].count > 0 &&
+            self.kids.tree.loose[l] &&
+            self.kids.tree.depth[l] > self.kids.tree.depth[n]
+        requires 0 < nth(self.kids.tree.store.batches[n], SHAPE, r) &&
+            nth(self.kids.tree.store.batches[n], SHAPE, r) < self.kids.tree.open.len as i64 &&
+            self.kids.tree.open[nth(self.kids.tree.store.batches[n], SHAPE, r) as usize]
+        requires 0 <= self.kids.count.s.list[l] &&
+            self.kids.count.s.list[l] < IDS as i64 &&
+            self.kids.count.s.base[l] == 0 &&
+            self.kids.count.s.holder[self.kids.count.s.list[l] as usize] ==
+                nth(self.kids.tree.store.batches[n], NAME, r)
+        ensures is_hung(
+            old(self).kids.tree.store,
+            self.kids.tree.store,
+            n,
+            turn_of(old(self).kids.tree.store.batches[n], r),
+            l
+        ) &&
+            self.kids.tree.out == old(self).kids.tree.out &&
+            same_frame(old(self).kids.tree, self.kids.tree) &&
+            identical(self.kids.tree.names, old(self).kids.tree.names) &&
+            identical(self.kids.count, old(self).kids.count) &&
+            identical(self.kids.gap, old(self).kids.gap)
+        ensures forall m in 0..self.kids.tree.store.batches.len: self.kids.tree.loose[m] ==
+            (old(self).kids.tree.loose[m] && m != l)
+        ensures is_seat_of(
+            old(self).kids.tree.store,
+            n,
+            turn_of(old(self).kids.tree.store.batches[n], r)
+        ) &&
+            (forall m in 0..self.kids.tree.store.batches.len: m != l && m != n implies
+                identical(self.kids.tree.store.batches[m], old(self).kids.tree.store.batches[m])) &&
+            only_this(
+                old(self).kids.tree.store.batches[n],
+                self.kids.tree.store.batches[n],
+                LINK,
+                turn_of(old(self).kids.tree.store.batches[n], r)
+            ) &&
+            same_head(old(self).kids.tree.store.batches[n], self.kids.tree.store.batches[n]) &&
+            same_tops(old(self).kids.tree.store.batches[n], self.kids.tree.store.batches[n]) &&
+            only_owner(old(self).kids.tree.store.batches[l], self.kids.tree.store.batches[l])
+        ensures is_dressed_in(
+            old(self).a,
+            self.a,
+            name_at(
+                old(self).kids.tree.store.batches[n],
+                turn_of(old(self).kids.tree.store.batches[n], r)
+            )
+        ) &&
+            self.a.askew[list_of(self.kids.count.s, l)] &&
+            forall d in 0..0x4000_0000_0000_0000: d != list_of(self.kids.count.s, l) implies
+                self.a.askew[d] == old(self).a.askew[d]
+    {
+        ghost let before = self
+        ghost let was = before.kids.tree.store
+        ghost let s = self.kids.count.s
+        ghost let j = turn_of(self.kids.tree.store.batches[n], r)
+        ghost let id = list_of(s, n)
+        ghost let z = name_at(was.batches[n], j)
+        assert is_sensible(s) by it_is_sensible(self.kids.count)
+        self.kids.hang(n, r, l)
+        ghost let now = self.kids.tree.store
+        ghost let far = l
+        assert is_seat_of(was, n, j)
+        ghost self.a.stale[z] = true
+        ghost self.a.note[z] = seen(now.batches[n], j)
+        ghost self.a.askew[list_of(s, l)] = true
+        assert is_dressed(was, now, n, j, far)
+        assert before.a.home[z] == home_of(was.batches[n], s, n) by what_is_noted(
+            was,
+            s,
+            before.a,
+            n,
+            j
+        )
+        assert is_dressed_in(before.a, self.a, z)
+        assert forall v in 0..now.batches.len, i in 0..64: is_seat_of(now, v, i) implies
+            is_paid(self.font, self.shapes, now, self.kids.tree.open, s, self.a, v, i) &&
+                is_level_right(self.shapes, now, self.kids.tree.open, s, self.a, v, i) &&
+                is_noted(now, s, self.a, v, i) by when_it_is_dressed(
+                    self.font,
+                    self.shapes,
+                    before.kids.tree,
+                    now,
+                    s,
+                    before.a,
+                    self.a,
+                    n,
+                    j,
+                    far,
+                    z,
+                    id,
+                    v,
+                    i
+                )
+        assert forall v in 0..now.batches.len: now.batches[v].count > 0 implies
+            s.list[v] >= 0 &&
+                s.list[v] < IDS as i64 &&
+                now.batches[v].count as usize <= LARGE &&
+                now.batches[v].row == self.a.line[s.list[v] as usize] by still_dressed_in_line(
+                    was,
+                    now,
+                    s,
+                    before.a,
+                    self.a,
+                    n,
+                    j,
+                    far,
+                    v
+                )
+    }
+
+    pub fn unhang(mut self, n: usize, r: usize) -> usize
+        needs Alloc
+        requires n < self.kids.tree.store.batches.len &&
+            self.kids.tree.store.batches[n].count as usize <= FULL &&
+            r < self.kids.tree.store.batches[n].count as usize &&
+            self.kids.gap.m != n as i64
+        requires 0 < nth(self.kids.tree.store.batches[n], SHAPE, r) &&
+            nth(self.kids.tree.store.batches[n], SHAPE, r) < self.kids.tree.open.len as i64 &&
+            self.kids.tree.open[nth(self.kids.tree.store.batches[n], SHAPE, r) as usize] &&
+            nth(self.kids.tree.store.batches[n], LINK, r) != 0
+        ensures is_unhung(
+            old(self).kids.tree.store,
+            self.kids.tree.store,
+            n,
+            turn_of(old(self).kids.tree.store.batches[n], r)
+        ) &&
+            result as i64 == nth(old(self).kids.tree.store.batches[n], LINK, r) &&
+            0 < result &&
+            result < self.kids.tree.store.batches.len &&
+            self.kids.tree.store.batches[result].count > 0 &&
+            result != n
+        ensures self.kids.tree.out == old(self).kids.tree.out &&
+            same_frame(old(self).kids.tree, self.kids.tree) &&
+            identical(self.kids.tree.names, old(self).kids.tree.names) &&
+            identical(self.kids.count, old(self).kids.count) &&
+            identical(self.kids.gap, old(self).kids.gap)
+        ensures forall m in 0..self.kids.tree.store.batches.len: self.kids.tree.loose[m] ==
+            (old(self).kids.tree.loose[m] || m == result)
+        ensures is_seat_of(
+            old(self).kids.tree.store,
+            n,
+            turn_of(old(self).kids.tree.store.batches[n], r)
+        ) &&
+            only_batch(old(self).kids.tree.store, self.kids.tree.store, n) &&
+            only_this(
+                old(self).kids.tree.store.batches[n],
+                self.kids.tree.store.batches[n],
+                LINK,
+                turn_of(old(self).kids.tree.store.batches[n], r)
+            ) &&
+            same_head(old(self).kids.tree.store.batches[n], self.kids.tree.store.batches[n]) &&
+            same_tops(old(self).kids.tree.store.batches[n], self.kids.tree.store.batches[n])
+        ensures only_dressed(
+            old(self).a,
+            self.a,
+            name_at(
+                old(self).kids.tree.store.batches[n],
+                turn_of(old(self).kids.tree.store.batches[n], r)
+            )
+        )
+    {
+        ghost let before = self
+        ghost let was = before.kids.tree.store
+        ghost let s = self.kids.count.s
+        ghost let j = turn_of(self.kids.tree.store.batches[n], r)
+        ghost let id = list_of(s, n)
+        ghost let z = name_at(was.batches[n], j)
+        assert is_sensible(s) by it_is_sensible(self.kids.count)
+        let w = self.kids.unhang(n, r)
+        ghost let now = self.kids.tree.store
+        ghost let far = BATCHES
+        assert is_seat_of(was, n, j)
+        ghost self.a.stale[z] = true
+        ghost self.a.note[z] = seen(now.batches[n], j)
+        assert is_dressed(was, now, n, j, far)
+        assert before.a.home[z] == home_of(was.batches[n], s, n) by what_is_noted(
+            was,
+            s,
+            before.a,
+            n,
+            j
+        )
+        assert is_dressed_in(before.a, self.a, z)
+        assert forall v in 0..now.batches.len, i in 0..64: is_seat_of(now, v, i) implies
+            is_paid(self.font, self.shapes, now, self.kids.tree.open, s, self.a, v, i) &&
+                is_level_right(self.shapes, now, self.kids.tree.open, s, self.a, v, i) &&
+                is_noted(now, s, self.a, v, i) by when_it_is_dressed(
+                    self.font,
+                    self.shapes,
+                    before.kids.tree,
+                    now,
+                    s,
+                    before.a,
+                    self.a,
+                    n,
+                    j,
+                    far,
+                    z,
+                    id,
+                    v,
+                    i
+                )
+        assert forall v in 0..now.batches.len: now.batches[v].count > 0 implies
+            s.list[v] >= 0 &&
+                s.list[v] < IDS as i64 &&
+                now.batches[v].count as usize <= LARGE &&
+                now.batches[v].row == self.a.line[s.list[v] as usize] by still_dressed_in_line(
+                    was,
+                    now,
+                    s,
+                    before.a,
+                    self.a,
+                    n,
+                    j,
+                    far,
+                    v
+                )
+        w
+    }
+
+    pub fn restyle(mut self, n: usize, j: usize, s: u32)
+        needs Alloc
+        requires is_seat_of(self.kids.tree.store, n, j) &&
+            self.kids.tree.store.batches[n].count as usize <= FULL &&
+            (s as usize) < self.kids.tree.open.len &&
+            s != GROUP &&
+            told(self.kids.tree.store.batches[n], SHAPE, j) != 0
+        requires told(self.kids.tree.store.batches[n], LINK, j) == 0 ||
+            self.kids.tree.open[s as usize] ==
+                is_open(self.kids.tree.open, self.kids.tree.store.batches[n], j)
+        ensures only_batch(old(self).kids.tree.store, self.kids.tree.store, n) &&
+            self.kids.tree.out == old(self).kids.tree.out &&
+            self.kids.tree.loose == old(self).kids.tree.loose &&
+            same_frame(old(self).kids.tree, self.kids.tree) &&
+            identical(old(self).kids.tree.names, self.kids.tree.names) &&
+            identical(old(self).kids.count, self.kids.count) &&
+            identical(old(self).kids.gap, self.kids.gap)
+        ensures only_this(
+            old(self).kids.tree.store.batches[n],
+            self.kids.tree.store.batches[n],
+            SHAPE,
+            j
+        ) &&
+            same_head(old(self).kids.tree.store.batches[n], self.kids.tree.store.batches[n]) &&
+            same_tops(old(self).kids.tree.store.batches[n], self.kids.tree.store.batches[n]) &&
+            self.kids.tree.store.batches[n].cell[SHAPE][j] == s as i64
+        ensures is_dressed_in(old(self).a, self.a, name_at(old(self).kids.tree.store.batches[n], j))
+    {
+        ghost let before = self
+        ghost let was = before.kids.tree.store
+        ghost let t = self.kids.count.s
+        ghost let id = list_of(t, n)
+        ghost let z = name_at(was.batches[n], j)
+        assert is_sensible(t) by it_is_sensible(self.kids.count)
+        self.kids.restyle(n, j, s)
+        ghost let now = self.kids.tree.store
+        ghost let far = BATCHES
+        assert is_seat_of(was, n, j)
+        ghost self.a.stale[z] = true
+        ghost self.a.note[z] = seen(now.batches[n], j)
+        ghost let k = link_of(now, self.kids.tree.open, n, j)
+        ghost let tilt = list_of(t, k)
+        ghost self.a.askew[tilt] = before.a.askew[tilt] || k > 0
+        ghost self.a.askew[id] = self.a.askew[id] || was.batches[n].row
+        assert is_dressed(was, now, n, j, far)
+        assert before.a.home[z] == home_of(was.batches[n], t, n) by what_is_noted(
+            was,
+            t,
+            before.a,
+            n,
+            j
+        )
+        assert is_dressed_in(before.a, self.a, z)
+        assert forall v in 0..now.batches.len, i in 0..64: is_seat_of(now, v, i) implies
+            is_paid(self.font, self.shapes, now, self.kids.tree.open, t, self.a, v, i) &&
+                is_level_right(self.shapes, now, self.kids.tree.open, t, self.a, v, i) &&
+                is_noted(now, t, self.a, v, i) by when_it_is_dressed(
+                    self.font,
+                    self.shapes,
+                    before.kids.tree,
+                    now,
+                    t,
+                    before.a,
+                    self.a,
+                    n,
+                    j,
+                    far,
+                    z,
+                    id,
+                    v,
+                    i
+                )
+        assert forall v in 0..now.batches.len: now.batches[v].count > 0 implies
+            t.list[v] >= 0 &&
+                t.list[v] < IDS as i64 &&
+                now.batches[v].count as usize <= LARGE &&
+                now.batches[v].row == self.a.line[t.list[v] as usize] by still_dressed_in_line(
+                    was,
+                    now,
+                    t,
+                    before.a,
+                    self.a,
+                    n,
+                    j,
+                    far,
+                    v
+                )
+    }
+}

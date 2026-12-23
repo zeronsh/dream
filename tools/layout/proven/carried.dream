@@ -253,17 +253,19 @@ pub ghost fn it_stays_carried<F: Font>(
     n: usize,
     id: i64,
     z: i64,
+    u: i64,
     at: Spot,
     pitch: i64,
     gap: i64,
     e: Entry,
     l: usize
 )
-    requires is_step(tr.store, b, s, t, x, y, n, id, z) &&
+    requires is_step(tr.store, b, s, t, x, y, n, id, z, u) &&
         is_sensible(s) &&
         is_carried(font, shapes, tr.store, s, x, at, pitch, gap, e, l) &&
         (n < BATCHES implies y.owed[n])
-    requires e.name as i64 != z ||
+    requires (e.name as i64) < z ||
+        e.name as i64 >= u ||
         y.stale[e.name as usize % 0x8000_0000] == x.stale[e.name as usize % 0x8000_0000] &&
             identical(y.work[e.name as usize % 0x8000_0000], x.work[e.name as usize % 0x8000_0000])
     requires l > 0 implies
@@ -274,16 +276,17 @@ pub ghost fn it_stays_carried<F: Font>(
             l < b.batches.len &&
             (0 <= id && id < IDS as i64 && s.list[l] == id implies
                 y.askew[id as usize] || !b.batches[l].row)
-    requires 0 <= z && z < 0x8000_0000 implies x.home[z as usize] == -1 || x.home[z as usize] == id
+    requires forall v in 0..0x8000_0000: z <= v as i64 && v as i64 < u implies
+        x.home[v] == -1 || x.home[v] == id
     ensures is_carried(font, shapes, b, t, y, at, pitch, gap, e, l)
 {
     let v = e.name as usize
     if l > 0 {
-        a_link_is_like(tr.store, b, s, t, x, y, n, id, z, l)
-        a_list_is_like(tr.store, b, s, t, x, y, n, id, z, l)
+        a_link_is_like(tr.store, b, s, t, x, y, n, id, z, u, l)
+        a_list_is_like(tr.store, b, s, t, x, y, n, id, z, u, l)
         it_makes_sense(s, l)
     }
-    if v as i64 != z { another_name(tr.store, s, x, y, n, id, z, v) }
+    if (v as i64) < z || v as i64 >= u { another_name(tr.store, s, x, y, n, id, z, u, v) }
     if !y.stale[v] && !(l > 0 && y.owed[l]) {
         assert pitch_of(y, l) == pitch_of(x, l) &&
             held_of(t, y, l) == held_of(s, x, l) &&

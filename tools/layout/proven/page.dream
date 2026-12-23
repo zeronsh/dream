@@ -32,6 +32,7 @@ pub struct Page<F: Font> {
 
     invariant shapes.len == kids.tree.open.len &&
         forall s in 1..shapes.len: kids.tree.open[s] == (shapes[s].open != NO_PART)
+    invariant kids.tree.store.batches.len > 0 && kids.tree.store.batches[0].count > 0
     invariant forall m in 0..kids.tree.store.batches.len, j in 0..64: is_seat_of(
         kids.tree.store,
         m,

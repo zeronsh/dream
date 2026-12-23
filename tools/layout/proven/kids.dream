@@ -673,6 +673,10 @@ impl Kids {
             self.tree.loose[x] ==
                 (old(self).tree.loose[x] &&
                     !(self.tree.open[e.shape as usize] && e.link != NONE && x == e.link as usize))
+        ensures self.tree.store.batches[result].gap == gap &&
+            self.tree.store.batches[result].row == row &&
+            self.tree.store.batches[result].known == known &&
+            self.tree.store.batches[result].bent == bent
         ensures is_begun(
             old(self).tree.store,
             self.tree.store,

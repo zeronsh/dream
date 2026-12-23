@@ -148,6 +148,7 @@ pub ghost fn when_one_came<F: Font>(
             n,
             id as i64,
             z as i64,
+            z as i64 + 1,
             spot(tr.store.batches[n], n),
             x.pitch[n],
             tr.store.batches[n].gap as i64,
@@ -175,7 +176,7 @@ pub ghost fn when_one_came<F: Font>(
             (m != n implies b.batches[m].count == tr.store.batches[m].count)
         assert forall v in 0..tr.store.batches.len: tr.store.batches[v].count > 0 implies
             s.list[v] >= 0
-        it_moves(font, shapes, tr, b, s, t, x, y, n, id as i64, z as i64, m, i, m, i)
+        it_moves(font, shapes, tr, b, s, t, x, y, n, id as i64, z as i64, z as i64 + 1, m, i, m, i)
     }
 }
 

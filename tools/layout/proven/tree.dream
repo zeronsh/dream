@@ -2305,6 +2305,10 @@ impl Tree {
             self.loose[m] ==
                 (old(self).loose[m] &&
                     !(self.open[e.shape as usize] && e.link != NONE && m == e.link as usize))
+        ensures self.store.batches[result].gap == gap &&
+            self.store.batches[result].row == row &&
+            self.store.batches[result].known == known &&
+            self.store.batches[result].bent == bent
         ensures is_begun(
             old(self).store,
             self.store,
@@ -2474,6 +2478,10 @@ impl Tree {
                         x >= self.store.batches[result].name as usize + count))
         ensures forall m in 0..old(self).store.batches.len: m != result implies
             self.loose[m] == old(self).loose[m]
+        ensures self.store.batches[result].gap == gap &&
+            self.store.batches[result].row == row &&
+            self.store.batches[result].known == known &&
+            self.store.batches[result].bent == bent
         ensures is_begun(old(self).store, self.store, result, result) && self.loose[result]
         ensures is_new_run(
             self.store.batches[result],
