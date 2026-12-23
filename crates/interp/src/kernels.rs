@@ -33,6 +33,7 @@ struct Kernel<'a> {
     size: usize,
     tables: Vec<(GlobalId, usize, Type)>,
     gathers: bool,
+    bit: Option<Value>,
 }
 
 pub fn generate(seed: u64) -> Case {
@@ -107,7 +108,7 @@ pub fn generate(seed: u64) -> Case {
         let fixed: Vec<(Type, Value)> = extra.iter().enumerate().map(|(k, t)| (*t, b.param(REGIONS + 2 + k))).collect();
         let writes = std::array::from_fn(|k| !readonly[k] || overlap && k == 1);
         let traps = r.chance(if looks_up { 10 } else { 45 });
-        let mut g = Kernel { r: Rng::new(seed), b, ptrs, tys, n, len, vals: vec![], i: Value::NONE, top: n, fixed, writes, exit_block: Block::NONE, traps, size: 0, tables, gathers: false };
+        let mut g = Kernel { r: Rng::new(seed), b, ptrs, tys, n, len, vals: vec![], i: Value::NONE, top: n, fixed, writes, exit_block: Block::NONE, traps, size: 0, tables, gathers: false, bit: None };
         g.kernel()
     };
     f.sig.rets = rets.clone();
@@ -343,7 +344,7 @@ impl Kernel<'_> {
             return self.b.cast(op, ty, v);
         }
         if ty.is_float() && self.r.chance(30) {
-            let from = self.r.pick(&[Type::I32, Type::I32, Type::I16, Type::I8]);
+            let from = self.r.pick(&[Type::I32, Type::I32, Type::I16, Type::I8, Type::I64]);
             let x = self.val(from);
             let op = self.r.pick(&[CastOp::SiToFp, CastOp::SiToFp, CastOp::UiToFp]);
             return self.b.cast(op, ty, x);
@@ -488,6 +489,48 @@ impl Kernel<'_> {
         let v = self.val(ty);
         self.b.store(v, p, off);
     }
+    fn members(&mut self) {
+        let ks: Vec<usize> = (0..REGIONS).filter(|k| self.writes[*k] && self.tys[*k] != Type::B1).collect();
+        if ks.is_empty() {
+            return self.load();
+        }
+        let k = self.r.pick(&ks);
+        let (ty, w) = (self.tys[k], self.tys[k].bytes() as i32);
+        let count = self.r.range(2, 4) as i64;
+        let by = self.b.i64(count);
+        let at = self.b.bin(BinOp::Mul, self.i, by);
+        let p = self.b.addr(self.ptrs[k], at, w as u32, 0);
+        for m in 0..count as i32 {
+            if self.r.chance(85) {
+                let v = self.b.load(ty, p, m * w);
+                self.vals.push((ty, v));
+            }
+        }
+        self.arith();
+        for _ in 0..self.r.range(1, 2) {
+            let c = self.cond();
+            let (then, after) = (self.b.block(), self.b.block());
+            let els = if self.r.chance(40) { self.b.block() } else { after };
+            let mark = self.vals.len();
+            self.b.br(c, then, &[], els, &[]);
+            for b in [then, els] {
+                if b == after {
+                    continue;
+                }
+                self.b.switch_to(b);
+                self.arith();
+                for m in 0..count as i32 {
+                    if self.r.chance(60) {
+                        let v = self.val(ty);
+                        self.b.store(v, p, m * w);
+                    }
+                }
+                self.b.jump(after, &[]);
+                self.vals.truncate(mark);
+            }
+            self.b.switch_to(after);
+        }
+    }
     fn recur(&mut self) {
         let ks: Vec<usize> = (0..REGIONS).filter(|k| self.writes[*k] && self.tys[*k] != Type::B1).collect();
         if ks.is_empty() {
@@ -630,6 +673,12 @@ impl Kernel<'_> {
                     let step = self.b.i64(step);
                     let sum = self.b.ins(Inst::Ck(CkOp::UAdd, at, step));
                     if ty == Type::I64 { sum } else { self.b.cast(CastOp::Trunc, ty, sum) }
+                }
+                4 if self.traps && ty != Type::B1 && self.r.chance(35) => {
+                    let by = if self.r.chance(70) { self.r.pick(&[1i64, 2, 3, 5, 7, 10, 100, -1, -3]) } else { 1 << self.r.below(ty.scalar_bits() as usize - 1) };
+                    let by = if self.r.chance(80) { self.b.iconst(ty, by) } else { y };
+                    let op = self.r.pick(&[CkOp::SMul, CkOp::UMul]);
+                    self.b.ins(Inst::Ck(op, x, by))
                 }
                 4 if self.traps && ty != Type::B1 => {
                     let op = self.r.pick(&[CkOp::SAdd, CkOp::UAdd, CkOp::SSub, CkOp::USub]);
@@ -851,6 +900,7 @@ impl Kernel<'_> {
             4 if self.r.chance(60) => self.squeezed(),
             5 if self.r.chance(50) => self.recur(),
             6 if self.r.chance(50) => self.side_by_side(),
+            7 if self.r.chance(25) => self.members(),
             4..=8 => self.arith(),
             9 | 10 => self.branch(),
             11 | 12 => self.store(),
@@ -884,8 +934,41 @@ impl Kernel<'_> {
         let cc = self.r.pick(&[Cc::Eq, Cc::Ne, Cc::Ne, Cc::Slt, Cc::Ule]);
         self.b.cmp(cc, x, c)
     }
+    fn push(&mut self, acc: Value, ty: Type, c: Value) -> Value {
+        let below = self.r.chance(60);
+        let (one, none) = (self.b.iconst(ty, 1), self.b.iconst(ty, 0));
+        let moved = self.b.bin(if below { BinOp::Shl } else { BinOp::LShr }, acc, one);
+        let bit = self.b.iconst(ty, if below { 1 } else { i64::MIN >> (64 - ty.scalar_bits()) });
+        let op = self.r.pick(&[BinOp::Or, BinOp::Or, BinOp::Add, BinOp::Xor]);
+        match self.r.below(3) {
+            0 => {
+                let set = self.b.bin(op, moved, bit);
+                self.b.ins(if self.r.chance(70) { Inst::Select(c, set, moved) } else { Inst::Select(c, moved, set) })
+            }
+            1 if below => {
+                let bit = self.b.cast(CastOp::Zext, ty, c);
+                self.b.bin(op, moved, bit)
+            }
+            _ => {
+                let bit = self.b.ins(Inst::Select(c, bit, none));
+                self.b.bin(op, moved, bit)
+            }
+        }
+    }
     fn gather(&mut self, acc: Value, ty: Type) -> Value {
         let c = self.cond();
+        if self.r.chance(40) {
+            return self.push(acc, ty, c);
+        }
+        if let Some(bit) = self.bit.filter(|b| self.b.f.ty(*b) == ty && *b != acc) {
+            let none = self.b.iconst(ty, 0);
+            if self.r.chance(50) {
+                let set = self.b.bin(BinOp::Or, acc, bit);
+                return self.b.ins(Inst::Select(c, set, acc));
+            }
+            let bit = self.b.ins(Inst::Select(c, bit, none));
+            return self.b.bin(BinOp::Or, acc, bit);
+        }
         let mut at = self.i;
         if self.r.chance(35) {
             let last = self.b.i64(ty.scalar_bits() as i64 - 1);
@@ -935,8 +1018,19 @@ impl Kernel<'_> {
         }
         let x = self.val(ty);
         if ty.is_float() {
-            let op = self.r.pick(&[BinOp::FAdd, BinOp::FMul, BinOp::FMin]);
-            return self.b.bin(op, acc, x);
+            let op = self.r.pick(&[BinOp::FAdd, BinOp::FAdd, BinOp::FSub, BinOp::FMul, BinOp::FMin]);
+            let more = self.b.bin(op, acc, x);
+            return match self.r.below(4) {
+                0 => {
+                    let c = self.cond();
+                    self.b.ins(if self.r.chance(70) { Inst::Select(c, more, acc) } else { Inst::Select(c, acc, more) })
+                }
+                1 => {
+                    let y = self.val(ty);
+                    self.b.bin(if op == BinOp::FSub { BinOp::FAdd } else { op }, more, y)
+                }
+                _ => more,
+            };
         }
         match self.r.below(10) {
             0 => {
@@ -1029,12 +1123,20 @@ impl Kernel<'_> {
             let k = self.r.below(REGIONS);
             tys.push(if self.gathers && self.r.chance(60) || self.tys[k].is_float() && self.r.chance(60) { self.r.pick(&[Type::I64, Type::I32]) } else { self.tys[k] });
         }
+        let moving = self.gathers && tys.get(1).is_some_and(|t| t.is_int()) && self.r.chance(35);
+        if moving {
+            tys.push(tys[1]);
+        }
         let narrow = self.r.chance(12) && step == Step::Up(1);
         let zero = self.b.i64(0);
         let mut init = vec![if step == Step::Down { self.n } else { zero }];
         for t in tys[1..].to_vec() {
             let v = self.constant(t);
             init.push(v);
+        }
+        if moving {
+            let first = self.r.pick(&[1i64, 1, 1, 2, 16, 64, 3]);
+            *init.last_mut().unwrap() = self.b.iconst(tys[1], first);
         }
         let one = self.b.i64(match step {
             Step::Up(d) => d,
@@ -1079,8 +1181,9 @@ impl Kernel<'_> {
         if self.r.chance(30) {
             self.vals.push((Type::I64, self.i));
         }
+        self.bit = if moving { ps.last().copied() } else { None };
         for p in &ps[1..] {
-            if self.r.chance(35) {
+            if self.r.chance(if Some(*p) == self.bit { 5 } else { 35 }) {
                 self.vals.push((self.b.f.ty(*p), *p));
             }
         }
@@ -1099,6 +1202,11 @@ impl Kernel<'_> {
         }
         let mut next = vec![];
         for (k, p) in ps[1..].iter().enumerate() {
+            if Some(*p) == self.bit {
+                let one = self.b.iconst(self.b.f.ty(*p), 1);
+                next.push(self.b.bin(BinOp::Shl, *p, one));
+                continue;
+            }
             let v = match ps.get(k + 2) {
                 Some(q) if turned && self.r.chance(80) => *q,
                 None if turned && self.r.chance(20) => ps[1],
