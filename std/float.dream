@@ -799,6 +799,23 @@ pub fn digits_in(x: u64) -> Option<u64> {
     Some((fours *% 42949672960001) >> 32)
 }
 
+const TENS: [u64; 9] = [1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000]
+
+@inline
+fn leading_digits(x: u64) -> (u64, usize)
+    ensures result.1 <= 8
+{
+    let digits = x ^ 0x3030_3030_3030_3030
+    let others =
+        ((digits & 0x7f7f_7f7f_7f7f_7f7f) + 0x7676_7676_7676_7676 | digits) & 0x8080_8080_8080_8080
+    let bits = min(others.trailing_zeros() & ~7, 64)
+    let half = (64 - bits) / 2
+    let ones = digits << half << half
+    let pairs = (ones *% 2561) >> 8 & 0x00ff_00ff_00ff_00ff
+    let fours = (pairs *% 6553601) >> 16 & 0x0000_ffff_0000_ffff
+    ((fours *% 42949672960001) >> 32, bits as usize / 8)
+}
+
 @inline
 pub fn more_digits(b: [u8], from: usize, start: u64) -> (u64, usize)
     requires from <= b.len
@@ -809,9 +826,10 @@ pub fn more_digits(b: [u8], from: usize, start: u64) -> (u64, usize)
     while b.len - i >= 8
         invariant from <= i && i <= b.len
     {
-        let eight = eight_digits(b, i) else { break }
-        x = x *% 100000000 +% eight
-        i += 8
+        let (value, count) = leading_digits(b.read<u64>(i))
+        x = x *% TENS[count] +% value
+        i += count
+        if count < 8 { return (x, i) }
     }
     digits(b, i, x)
 }
@@ -985,7 +1003,7 @@ pub fn parse_f64_prefix(b: [u8], from: usize) -> Option<(f64, usize)>
 
 pub fn f64_from_decimal(digits: u64, exponent: i64, negative: bool) -> f64 {
     if digits <= 1 << 53 && exponent >= -22 && exponent <= 22 {
-        let x = digits as f64
+        let x = digits as i64 as f64
         let y = if exponent < 0 {
             x / EXACT_POWERS[-exponent as usize]
         } else {

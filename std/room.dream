@@ -25,10 +25,16 @@ impl<T, const N: usize> Space<T, N> {
     pub fn start(mut self) -> ptr<T> { loose_cast<Blank<T, N>, T>(addr_of_mut(mut self.held)) }
     @internal
     @inline
-    pub fn spare(mut self) -> mut [T] { mut_slice_from_raw(self.start(), N) }
+    pub fn spare(mut self) -> mut [T]
+        ensures result.len == N
+    {
+        mut_slice_from_raw(self.start(), N)
+    }
     @internal
     @inline
-    pub fn filled(self, count: usize) -> [T] {
+    pub fn filled(self, count: usize) -> [T]
+        ensures result.len == min(count, N)
+    {
         slice_from_raw(loose_cast<Blank<T, N>, T>(addr_of(self.held)), min(count, N))
     }
 }
