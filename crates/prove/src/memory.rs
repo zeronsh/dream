@@ -3022,7 +3022,8 @@ impl<'p> Exec<'_, 'p> {
         let shows = |l: LocalId| {
             let t = self.fr.local_ty(l);
             match self.o.bare(t).kind() {
-                TyKind::Slice(_) | TyKind::Str => b.locals[l].kind != LocalKind::Param(Mode::Read),
+                _ if b.locals[l].kind == LocalKind::Param(Mode::Read) => false,
+                TyKind::Slice(_) | TyKind::Str => true,
                 _ => self.is_seen(l) && holds_elements(self.o.sh.p, t),
             }
         };

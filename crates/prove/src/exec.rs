@@ -1559,7 +1559,9 @@ impl<'a, 'p> Exec<'a, 'p> {
             let mut cond = c;
             let start = self.at;
             if a.guard.is_some() {
-                for (l, c) in Changes::within(self.fr.body, a.guard).into_iter().chain(self.stirred_by(a.guard)) {
+                let mut changed = Changes::within(self.fr.body, a.guard);
+                self.adds_what_is_stirred(a.guard, &mut changed);
+                for (l, c) in changed {
                     match self.fr.alias.get(&l) {
                         Some(p) => stale.push((p.root, Change::Whole)),
                         None if self.fr.env[l.0 as usize].is_some() => stale.push((l, c)),
@@ -1661,7 +1663,7 @@ impl<'a, 'p> Exec<'a, 'p> {
             StmtKind::Defer(e) if self.o.memory.on => self.deferred.push(Deferred { does: e, changes: vec![], relies_on: vec![], at: s.span }),
             StmtKind::Defer(e) => {
                 let mut changed = Changes::within(b, e);
-                changed.extend(self.stirred_by(e));
+                self.adds_what_is_stirred(e, &mut changed);
                 let (base, mark) = (self.at, self.fr.log.len());
                 let live: Vec<LocalId> = (0..b.locals.len()).filter(|i| self.fr.env[*i].is_some() && b.locals.raw[*i].mutable).map(|i| LocalId(i as u32)).collect();
                 let relies_on: Vec<LocalId> = if self.guarded { self.relied_on(e, &live) } else { vec![] };
@@ -1669,7 +1671,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                 for l in live {
                     self.havoc(l, Change::Whole, &from);
                 }
-                self.contents_go();
+                self.contents_go(&[]);
                 for l in &relies_on {
                     self.trust_local(*l);
                 }
@@ -1965,7 +1967,7 @@ impl<'a, 'p> Exec<'a, 'p> {
         }
         self.settles();
         self.memory_elsewhere();
-        self.contents_go();
+        self.contents_go(&[]);
         let first = T(self.o.ar.len() as u32);
         if self.o.memory.on && cl.kind != FnKind::Once {
             self.memory_in_a_loop(cl.body, first);
@@ -2032,17 +2034,31 @@ impl<'a, 'p> Exec<'a, 'p> {
             self.dead = true;
         }
         if crate::shared::changes_contents(op) {
-            self.contents_go();
+            self.contents_go(&[]);
         }
         r
     }
-    fn contents_go(&mut self) {
+    fn contents_go(&mut self, given: &[LocalId]) {
         for (l, c) in self.stirrable() {
-            self.havoc(l, c, &[]);
+            if !given.contains(&l) {
+                self.havoc(l, c, &[]);
+            }
         }
     }
-    fn stirred_by(&mut self, e: ExprId) -> Vec<(LocalId, Change)> {
-        if self.o.raw && !self.o.memory.on && e.is_some() && self.stirs_within(e) { self.stirrable() } else { vec![] }
+    fn adds_what_is_stirred(&mut self, e: ExprId, changed: &mut Vec<(LocalId, Change)>) {
+        if !self.o.raw || self.o.memory.on || e.is_none() || !self.stirs_within(e) {
+            return;
+        }
+        for (l, c) in self.stirrable() {
+            let t = self.fr.local_ty(l);
+            let mut known = changed.iter().filter(|x| x.0 == l).peekable();
+            if known.peek().is_some() && known.all(|x| matches!(x.1, Change::Field(_))) && !self.o.is_vec(t) && self.o.is_one_shape(t) {
+                let fields = (0..self.o.field_count(t, 0)).filter(|i| crate::shared::holds_elements(self.o.sh.p, self.o.field_ty(t, 0, *i)));
+                changed.extend(fields.map(|i| (l, Change::Field(i))));
+            } else {
+                changed.push((l, c));
+            }
+        }
     }
 
     fn call(&mut self, e: ExprId, callee: Callee, args: &[Arg], fails: Ty, ty: Ty) -> T {
@@ -2129,7 +2145,8 @@ impl<'a, 'p> Exec<'a, 'p> {
             kept.extend(passed.iter().filter(|x| !self.o.is_only_shown(x.1, x.2)).map(|x| x.0));
         }
         if self.o.raw && !target.is_some_and(|(d, targs)| self.is_still(d, targs)) {
-            self.contents_go();
+            let given: Vec<LocalId> = outs.iter().filter(|x| x.1.proj.is_empty()).map(|x| x.1.root).collect();
+            self.contents_go(&given);
         }
         let model = target.and_then(|(d, a)| self.model(d, a, &vals));
         for (i, pl, t) in &outs {
@@ -2616,7 +2633,8 @@ impl<'a, 'p> Exec<'a, 'p> {
         };
         let mut changed: Vec<(LocalId, Change)> = changes.of(e).into_iter().map(|(l, c)| self.fr.alias.get(&l).map_or((l, c), |p| (p.root, Change::Whole))).collect();
         self.changes = Some(changes);
-        changed.extend(self.stirred_by(e));
+        let own = distinct(changed.iter().copied());
+        self.adds_what_is_stirred(e, &mut changed);
         let mut spec;
         let mut iter = None;
         match b.exprs[e].kind {
@@ -2738,12 +2756,18 @@ impl<'a, 'p> Exec<'a, 'p> {
             }
         }
         let mut leaves = vec![];
-        for ((_, c, t), h) in cells.iter().zip(&heads) {
-            let t = match *c {
-                Change::Field(i) => self.o.field_ty(*t, 0, i),
-                _ => *t,
-            };
-            self.leaves(*h, t, 0, &mut leaves);
+        for (l, c) in own {
+            for ((_, wider, t), h) in cells.iter().zip(&heads).filter(|x| x.0.0.local == l && (x.0.1 == c || x.0.1 == Change::Whole)) {
+                let (v, t) = match c {
+                    Change::Field(i) if *wider == c => (*h, self.o.field_ty(*t, 0, i)),
+                    Change::Field(i) => {
+                        let p = self.o.field_proj(*t, 0, i);
+                        (self.o.get(*h, p), self.o.field_ty(*t, 0, i))
+                    }
+                    _ => (*h, *t),
+                };
+                self.leaves(v, t, 0, &mut leaves);
+            }
         }
         leaves.truncate(8 - index_term.is_some() as usize);
         leaves.extend(index_term);
