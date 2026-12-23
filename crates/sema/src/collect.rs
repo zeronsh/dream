@@ -291,6 +291,9 @@ impl<'a> Collector<'a> {
             if [sym::ORDERED, sym::ALIGN, sym::LENDS].contains(&name) && !matches!(it.kind, ItemKind::Struct { .. }) {
                 self.complain(d, Diag::error("E0104", at.name.span, format!("only a `struct` can be `@{name}`")));
             }
+            if name == sym::FOLDED && !matches!(it.kind, ItemKind::Fn(f) if f.flavor == ast::FnFlavor::Ghost) {
+                self.complain(d, Diag::error("E0104", at.name.span, "only a `ghost fn` can be `@folded`").note("it hides what the function says from the proofs of other files"));
+            }
             if name == sym::PACKED && !of_c(sym::C_STRUCT) {
                 self.complain(d, Diag::error("E0104", at.name.span, "only a `struct` in a `foreign` block can be `@packed`"));
             }

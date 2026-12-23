@@ -1124,7 +1124,7 @@ impl<'p> Ops<'p> {
                 return v;
             }
             let info = self.sh.info(def);
-            if info.inline && info.deterministic && !info.recursive && !info.heavy {
+            if info.inline && info.deterministic && !info.recursive && !info.heavy && !info.folded {
                 let (v, ok) = self.open(def, targs, args);
                 self.fact(ok);
                 return v;
@@ -1258,6 +1258,15 @@ impl<'p> Ops<'p> {
         let found = resolve::find_impl_in(p, &self.bounds, parent, self.bare(targs[0]), intern_tys(&targs[1..n]), 0);
         found.is_some_and(|(im, _)| !p.impls[&im].methods.contains_key(&name))
     }
+    fn is_shut(&self, def: DefId) -> bool {
+        self.sh.info(def).folded && self.home != Some(self.sh.p.module_of(def))
+    }
+    pub fn folded_call(&self, ar: &Arena, t: T) -> Option<DefId> {
+        match self.keys.get((ar.payload(t) as usize).checked_sub(16)?)? {
+            Key::Fn(def, _) if ar.op(t) == Op::App && self.is_shut(*def) => Some(*def),
+            _ => None,
+        }
+    }
     pub fn ran(&mut self, def: DefId, targs: Tys, args: &[T]) -> T {
         self.layered = true;
         self.app(Key::Ran(def, targs), args, K::BOOL)
@@ -1282,7 +1291,7 @@ impl<'p> Ops<'p> {
     }
     pub fn inline(&mut self, def: DefId, targs: Tys, args: &[T]) -> Option<T> {
         let info = self.sh.info(def);
-        if !info.inline || info.recursive || info.heavy || self.depth >= INLINE_DEPTH || !self.runs(def, targs) {
+        if !info.inline || info.recursive || info.heavy || info.folded || self.depth >= INLINE_DEPTH || !self.runs(def, targs) {
             return None;
         }
         let in_math = self.in_math;
@@ -1375,7 +1384,7 @@ impl Unfold for Unfolder<'_, '_> {
     fn large(&self, ar: &Arena, app: T) -> bool {
         let key = (ar.payload(app) as usize).checked_sub(16).and_then(|i| self.ops.keys.get(i));
         match key {
-            Some(Key::Fn(def, _)) => self.sh.info(*def).heavy,
+            Some(Key::Fn(def, _)) => self.sh.info(*def).heavy || self.sh.info(*def).folded,
             Some(Key::Prim(name, _)) => *name == "valid",
             Some(Key::Ran(..)) | None => false,
         }
@@ -1391,7 +1400,7 @@ impl Unfold for Unfolder<'_, '_> {
         if let Some(known) = self.ops.unfolded.get(&app) {
             return Some(*known);
         }
-        if !info.recursive && !info.heavy || !info.inline || info.recursive && !crate::law::terminates(self.sh, def) || !self.ops.runs(def, targs) {
+        if self.ops.is_shut(def) || !info.recursive && !info.heavy && !info.folded || !info.inline || info.recursive && !crate::law::terminates(self.sh, def) || !self.ops.runs(def, targs) {
             return None;
         }
         let args = ar.args(app).to_vec();

@@ -581,6 +581,7 @@ impl Cx<'_> {
                 sym::INLINE => sig.inline = InlineHint::Always,
                 sym::NOINLINE => sig.inline = InlineHint::Never,
                 sym::COLD => sig.cold = true,
+                sym::FOLDED => sig.folded = true,
                 sym::NEWER_CPU => sig.newer = true,
                 sym::CHECKED => sig.checked = true,
                 sym::FOREIGN if at.applied => {
@@ -1249,6 +1250,7 @@ pub fn plain_sig() -> FnSig {
         from: vec![],
         inline: InlineHint::Auto,
         cold: false,
+        folded: false,
         newer: false,
         callbacks: Callbacks::InTurn,
         keeps: false,

@@ -33,6 +33,7 @@ pub struct FnInfo {
     pub inline: bool,
     pub recursive: bool,
     pub heavy: bool,
+    pub folded: bool,
     pub cost: u32,
     pub acts: bool,
     pub varies: bool,
@@ -168,9 +169,10 @@ impl<'p> Shared<'p> {
         let deterministic = shape && reach.deterministic;
         let inline = deterministic && !self.p.laws.contains_key(&d) && b.value.0.is_some() && (sig.flavor == FnFlavor::Ghost || b.exprs.len() <= INLINE_LIMIT) && sig.fails.is_empty() && simple(b, b.value.0, sig.flavor == FnFlavor::Ghost);
         let cost = if inline && !reach.recursive { self.cost(b) } else { 0 };
-        let heavy = cost > HEAVY && self.comparison_impl(d).is_none();
+        let folded = sig.folded && sig.flavor == FnFlavor::Ghost;
+        let heavy = !folded && cost > HEAVY && self.comparison_impl(d).is_none();
         let acts = reach.acts || reach.shared && reach.writes;
-        FnInfo { deterministic, inline, recursive: reach.recursive, heavy, cost: if heavy { 1 } else { cost as u32 }, acts, varies: acts || reach.varies || reach.shared && reach.reads }
+        FnInfo { deterministic, inline, recursive: reach.recursive, heavy, folded, cost: if heavy || folded { 1 } else { cost as u32 }, acts, varies: acts || reach.varies || reach.shared && reach.reads }
     }
     fn cost(&self, b: &Body) -> usize {
         let called = |e: &Expr| match e.kind {

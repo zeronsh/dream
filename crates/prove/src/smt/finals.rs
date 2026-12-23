@@ -23,8 +23,8 @@ fn is_builder(op: Op) -> bool {
 
 impl Solver {
     pub(super) fn final_check(&mut self, ar: &mut Arena) -> Option<bool> {
-        let stages: [fn(&mut Solver, &mut Arena) -> Option<Vec<Lemma>>; 11] =
-            [|s, ar| s.integrality(ar, SPLITS_AT_FIRST), Solver::cuts_of_joined, Solver::equalities, Solver::observers, Solver::parts, Solver::sequences, Solver::factors, Solver::scaled, Solver::quantifiers, Solver::nonlinear, |s, ar| s.integrality(ar, u32::MAX)];
+        let stages: [fn(&mut Solver, &mut Arena) -> Option<Vec<Lemma>>; 12] =
+            [|s, ar| s.integrality(ar, SPLITS_AT_FIRST), Solver::cuts_of_joined, Solver::equalities, Solver::observers, Solver::parts, Solver::sequences, Solver::factors, Solver::scaled, Solver::quantifiers, Solver::casts, Solver::nonlinear, |s, ar| s.integrality(ar, u32::MAX)];
         for stage in stages {
             let mut ls = stage(self, ar)?;
             ls.retain(|l| if let Lemma::Rule(r, _) = l { !self.done.contains(&Task::Rule(*r)) } else { true });
@@ -458,6 +458,33 @@ impl Solver {
         }
         out.truncate(12);
         out
+    }
+
+    fn casts(&mut self, ar: &mut Arena) -> Option<Vec<Lemma>> {
+        let mut out = vec![];
+        for &m in &self.eg.by_op[Op::Mul as usize] {
+            let (t, g) = (self.eg.nodes[m as usize].t, self.node_gen[m as usize]);
+            if g > 2 {
+                continue;
+            }
+            let have = self.arith_value(ar, t)?;
+            for f in ar.args(t).to_vec() {
+                if ar.op(f) != Op::Wrap || ar.op(ar.arg(f, 0)) != Op::Lin {
+                    continue;
+                }
+                let whole = ar.arg(f, 0);
+                let r = Rule::Factor(t, f, whole);
+                if self.done.contains(&Task::Rule(r)) || self.arith_value(ar, f) != self.poly_value(ar, whole) {
+                    continue;
+                }
+                let result = super::rules::clause(ar, r).last().copied().unwrap_or(Arena::TRUE);
+                let known = ar.op(result) == Op::Eq && [0, 1].iter().all(|&k| self.poly_value(ar, ar.arg(result, k)) == Some(have));
+                if !known && out.len() < NONLINEAR_PER_ROUND {
+                    out.push(Lemma::Rule(r, g));
+                }
+            }
+        }
+        Some(out)
     }
 
     fn factors(&mut self, ar: &mut Arena) -> Option<Vec<Lemma>> {

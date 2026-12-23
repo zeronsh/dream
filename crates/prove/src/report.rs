@@ -249,7 +249,30 @@ fn related(ar: &Arena, goal: T, known: &[T]) -> Vec<T> {
     out
 }
 
+fn folded_in(o: &Ops, goal: T) -> Option<DefId> {
+    let (mut stack, mut seen) = (vec![goal], FxHashSet::default());
+    while let Some(t) = stack.pop() {
+        if seen.insert(t) {
+            if let Some(def) = o.folded_call(&o.ar, t) {
+                return Some(def);
+            }
+            stack.extend_from_slice(o.ar.args(t));
+        }
+    }
+    None
+}
+
 pub fn diagnose<'p>(o: &mut Ops<'p>, engine: &mut Engine, ground: &mut Ground, body: &Body, f: &Failure, scenes: &[Scene<'p>]) -> Diag {
+    let d = what_is_missing(o, engine, ground, body, f, scenes);
+    match folded_in(o, f.part) {
+        Some(def) => {
+            let name = o.sh.p.defs[def].name;
+            d.note(format!("`{name}` is `@folded`: what it says is seen by the proofs of its own file only, where a `ghost fn` can state what follows from it"))
+        }
+        None => d,
+    }
+}
+fn what_is_missing<'p>(o: &mut Ops<'p>, engine: &mut Engine, ground: &mut Ground, body: &Body, f: &Failure, scenes: &[Scene<'p>]) -> Diag {
     let p = o.sh.p;
     let scene = &scenes[f.obligation.scene as usize];
     let def = scene.own.def;

@@ -1,0 +1,16 @@
+error[E0104]: only a `ghost fn` can be `@folded`
+ --> tests/fail/attributes/folded.dream:1:2
+  |
+1 | @folded
+  |  ^^^^^^
+  = it hides what the function says from the proofs of other files
+
+error[E0104]: `@folded` takes no arguments
+ --> tests/fail/attributes/folded.dream:4:1
+  |
+4 | @folded(true)
+  | ^^^^^^^^^^^^^
+  = write `@folded`
+  = try: @folded
+
+2 errors; `dream explain E0104` tells more

@@ -2128,7 +2128,7 @@ impl<'a, 'p> Exec<'a, 'p> {
             self.assume(ran);
             return r;
         }
-        if info.inline && !info.recursive {
+        if info.inline && !info.recursive && !info.folded {
             let (v, ok) = self.o.open(def, targs, vals);
             self.assume(ok);
             return v;

@@ -1,0 +1,13 @@
+@folded
+fn one() -> i32 { 1 }
+
+@folded(true)
+ghost fn is_small(n: i32) -> bool { n < 9 }
+
+fn main()
+    needs Out
+{
+    let n = one()
+    assert is_small(n)
+    Out.println("{n}")
+}

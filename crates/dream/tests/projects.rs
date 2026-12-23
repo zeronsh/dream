@@ -67,6 +67,37 @@ fn a_project_of_several_modules_is_rebuilt_exactly_when_it_changed() {
 }
 
 #[test]
+fn what_a_folded_function_says_is_known_in_its_own_file_only() {
+    let dir = fresh("folded");
+    let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+    let heap = "@folded\npub ghost fn is_low(v: [i32], top: i32) -> bool { forall i in 0..v.len: v[i] <= top }\n\npub fn raise(mut v: Vec<i32>, top: i32)\n    needs Alloc\n    requires is_low(v, top)\n    ensures is_low(v, top)\n{\n    v.push(top)\n}\n\npub ghost fn it_is_low(v: [i32], top: i32)\n    requires is_low(v, top)\n    ensures forall i in 0..v.len: v[i] <= top\n{}\n\n@folded\npub ghost fn is_high(v: [i32], at: usize) -> bool\n    requires at < v.len\n{\n    v[at] > 0\n}\n";
+    let main = |f: &str| format!("use heap.{{is_high, is_low, it_is_low, raise}}\n\nfn twice(mut v: Vec<i32>)\n    needs Alloc\n    requires is_low(v, 10)\n    ensures is_low(v, 10)\n{{\n    raise(mut v, 10)\n    raise(mut v, 10)\n}}\n\nghost fn all_are_low(v: [i32])\n    requires is_low(v, 10)\n    ensures forall i in 0..v.len: v[i] <= 10\n{{\n    it_is_low(v, 10)\n}}\n\n{f}\n\nfn main() {{}}\n");
+    let opened = "ghost fn opened(v: [i32])\n    requires is_low(v, 10) && v.len > 3\n    ensures v[2] <= 10\n{}";
+    let closed = "ghost fn closed(v: [i32])\n    requires forall i in 0..v.len: v[i] <= 10\n    ensures is_low(v, 10)\n{}";
+    let asked = "ghost fn asked(v: [i32], i: usize)\n    requires is_high(v, i)\n    ensures i == i\n{}";
+    let refused = |code: &str| {
+        let o = dream(&dir, &["check", "main.dream"]);
+        let told = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert!(!o.status.success() && told.matches("error[").count() == 1 && told.contains(code), "{told}");
+        told
+    };
+    write("heap.dream", heap);
+    write("main.dream", &main(""));
+    succeeds(&dir, &["check", "main.dream"]);
+    for (f, hint) in [(opened, false), (closed, true)] {
+        write("heap.dream", heap);
+        write("main.dream", &main(f));
+        assert_eq!(refused("E0701").contains("`is_low` is `@folded`"), hint);
+        write("heap.dream", &heap.replace("@folded\n", ""));
+        succeeds(&dir, &["check", "main.dream"]);
+        write("heap.dream", heap);
+        refused("E0701");
+    }
+    write("main.dream", &main(asked));
+    refused("E0700");
+}
+
+#[test]
 fn a_table_of_marked_functions_follows_every_change_of_the_modules_it_lists() {
     let dir = fresh("marked");
     let write = |name: &str, text: &str| {

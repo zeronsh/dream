@@ -284,6 +284,7 @@ pub struct FnSig {
     pub from: Vec<Origin>,
     pub inline: InlineHint,
     pub cold: bool,
+    pub folded: bool,
     pub newer: bool,
     pub callbacks: Callbacks,
     pub keeps: bool,

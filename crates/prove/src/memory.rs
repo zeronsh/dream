@@ -1928,7 +1928,7 @@ impl<'p> Ops<'p> {
         }
         if !self.points(body.ty(body.value.0).subst(targs)) {
             let info = self.sh.info(def);
-            return (depth < 4 && info.inline && info.deterministic && !info.recursive).then(|| self.open(def, targs, args).0);
+            return (depth < 4 && info.inline && info.deterministic && !info.recursive && !info.folded).then(|| self.open(def, targs, args).0);
         }
         self.followed(body, targs, args, body.value.0, depth)
     }

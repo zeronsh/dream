@@ -1,0 +1,21 @@
+ghost fn one_more(i: usize, gap: i32)
+    requires 1 <= i && i <= 1000
+    ensures (i - 1) as i64 * gap as i64 + gap as i64 == i as i64 * gap as i64
+{}
+
+ghost fn two_more(i: u32, j: u32, gap: i32)
+    requires i <= 1000 && j <= 1000
+    ensures (i + j) as i64 * gap as i64 == i as i64 * gap as i64 + j as i64 * gap as i64
+{}
+
+ghost fn one_more_that_may_wrap(i: u32, gap: u64)
+    requires gap <= 1000
+    ensures (i as u64 + 1) as u8 as u64 * gap == i as u8 as u64 * gap + gap
+{}
+
+ghost fn one_too_many(i: usize, gap: i32)
+    requires 1 <= i && i <= 1000 && gap > 0
+    ensures (i - 1) as i64 * gap as i64 == i as i64 * gap as i64
+{}
+
+fn main() {}
