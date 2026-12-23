@@ -111,3 +111,81 @@ b2:
 b3:
   ret v6
 }
+
+func @largest(v0: ptr, v1: i64) -> f32 {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  v4 = fconst.f32 0x0
+  jump b1(v2, v4)
+b1(v5: i64, v6: f32):
+  v8 = cmp.ult v5, v1
+  br v8, b2, b3
+b2:
+  v9 = addr v0 + v5 * 4 + 0
+  v10 = load.f32 v9 + 0 align 4
+  v11 = fmax v10, v6
+  v14 = add v5, v3
+  jump b1(v14, v11)
+b3:
+  ret v6
+}
+
+func @smallest(v0: ptr, v1: i64) -> f32 {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  v4 = fconst.f32 0x0
+  jump b1(v2, v4)
+b1(v5: i64, v6: f32):
+  v8 = cmp.ult v5, v1
+  br v8, b2, b3
+b2:
+  v9 = addr v0 + v5 * 4 + 0
+  v10 = load.f32 v9 + 0 align 4
+  v11 = fmin v10, v6
+  v14 = add v5, v3
+  jump b1(v14, v11)
+b3:
+  ret v6
+}
+
+func @place_of_the_largest(v0: ptr, v1: i64) -> f32, i64 {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  v4 = fconst.f32 0x0
+  jump b1(v2, v4, v2)
+b1(v5: i64, v6: f32, v7: i64):
+  v8 = cmp.ult v5, v1
+  br v8, b2, b3
+b2:
+  v9 = addr v0 + v5 * 4 + 0
+  v10 = load.f32 v9 + 0 align 4
+  v11 = fmax v10, v6
+  v12 = fcmp.olt v6, v10
+  v13 = select v12, v5, v7
+  v14 = add v5, v3
+  jump b1(v14, v11, v13)
+b3:
+  ret v6, v7
+}
+
+func @largest_or_not_a_number(v0: ptr, v1: i64) -> f32 {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  v4 = fconst.f32 0x0
+  jump b1(v2, v4)
+b1(v5: i64, v6: f32):
+  v8 = cmp.ult v5, v1
+  br v8, b2, b3
+b2:
+  v9 = addr v0 + v5 * 4 + 0
+  v10 = load.f32 v9 + 0 align 4
+  v11 = fmax v6, v10
+  v14 = add v5, v3
+  jump b1(v14, v11)
+b3:
+  ret v6
+}

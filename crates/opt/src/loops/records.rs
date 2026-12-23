@@ -32,7 +32,33 @@ struct Records {
 #[derive(Clone, Copy, PartialEq)]
 enum Happens {
     When(Value, bool),
-    Exceeds(Cc, Value, Value),
+    Exceeds(Than, Value, Value),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Than {
+    Number(Cc),
+    Float(Fcc),
+}
+impl Than {
+    fn compare(self, x: Value, y: Value) -> Inst {
+        match self {
+            Than::Number(cc) => Inst::Cmp(cc, x, y),
+            Than::Float(cc) => Inst::Fcmp(cc, x, y),
+        }
+    }
+    fn swap(self) -> Than {
+        match self {
+            Than::Number(cc) => Than::Number(cc.swap()),
+            Than::Float(cc) => Than::Float(match cc {
+                Fcc::Lt => Fcc::Gt,
+                Fcc::Le => Fcc::Ge,
+                Fcc::Gt => Fcc::Lt,
+                Fcc::Ge => Fcc::Le,
+                cc => cc,
+            }),
+        }
+    }
 }
 
 fn compared(op: Inst) -> Option<(Value, Value)> {
@@ -126,8 +152,10 @@ impl Look<'_> {
                             BinOp::UMax => Cc::Ugt,
                             _ => Cc::Ult,
                         };
-                        (Happens::Exceeds(cc, x, p), x)
+                        (Happens::Exceeds(Than::Number(cc), x, p), x)
                     }
+                    Inst::Bin(BinOp::FMax, x, b) if b == p => (Happens::Exceeds(Than::Float(Fcc::Gt), x, p), x),
+                    Inst::Bin(BinOp::FMin, x, b) if b == p => (Happens::Exceeds(Than::Float(Fcc::Lt), x, p), x),
                     _ => continue,
                 },
                 Def::Param(b, k) if b != self.n.loops.loops[self.l].header => match self.chosen(b, k as usize, p) {
@@ -180,7 +208,8 @@ impl Look<'_> {
     fn agrees(&self, a: Happens, b: Happens) -> bool {
         let compares = |h: Happens| match h {
             Happens::When(c, true) => match self.f.def_inst(c) {
-                Some(Inst::Cmp(cc, x, y)) => Some((cc, x, y)),
+                Some(Inst::Cmp(cc, x, y)) => Some((Than::Number(cc), x, y)),
+                Some(Inst::Fcmp(cc, x, y)) => Some((Than::Float(cc), x, y)),
                 _ => None,
             },
             Happens::When(_, false) => None,
@@ -404,7 +433,7 @@ fn build(f: &mut Function, n: &Nest, p: &Plan) -> Block {
             if truth { hit } else { e.bini(BinOp::Xor, hit, -1) }
         }
         Happens::Exceeds(cc, x, y) => {
-            let hit = e.ins(Inst::Cmp(cc, c.vals.get(x), c.vals.get(y)));
+            let hit = e.ins(cc.compare(c.vals.get(x), c.vals.get(y)));
             e.cast(CastOp::Sext, wide, hit)
         }
     };
@@ -541,7 +570,7 @@ fn branch(f: &mut Function, n: &Nest, r: &Records, olds: &[Value]) -> bool {
     let term = match r.happens {
         Happens::When(cond, true) => Term::Br { cond, then: renew, els: keep, hint: Hint::Unlikely },
         Happens::When(cond, false) => Term::Br { cond, then: keep, els: renew, hint: Hint::Likely },
-        Happens::Exceeds(cc, x, y) => Term::Br { cond: e.ins(Inst::Cmp(cc, x, y)), then: renew, els: keep, hint: Hint::Unlikely },
+        Happens::Exceeds(cc, x, y) => Term::Br { cond: e.ins(cc.compare(x, y)), then: renew, els: keep, hint: Hint::Unlikely },
     };
     e.append_to(b);
     f.blocks[b].term = term;
