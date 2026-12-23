@@ -242,7 +242,6 @@ fn every_call_of_linux_by_number_has_a_number_on_other_machines() {
 
 #[test]
 fn every_word_of_a_thread_has_one_name() {
-    let std = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
     let mut names: BTreeMap<usize, String> = BTreeMap::new();
     for file in modules_of_std_and_packages() {
         for line in std::fs::read_to_string(&file).unwrap().lines() {

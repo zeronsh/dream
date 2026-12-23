@@ -67,14 +67,26 @@ fn place_of(at: usize, make: bool, alike: usize) -> ptr<usize>
     int_to_ptr<usize>(0)
 }
 
-fn mark(at: usize, size: usize, state: u8, make: bool) {
+fn mark(at: usize, size: usize, state: u8, make: bool) -> bool {
     var (from, left) = (at, size)
     while left > 0 {
         let n = min(left, PIECE - from % PIECE)
         if n < PIECE || !mark_whole(from, state, make) {
             let s = states(from, make)
-            if s != 0 { ptr_set(int_to_ptr<u8>(s), state, n) }
+            if s == 0 { return false }
+            ptr_set(int_to_ptr<u8>(s), state, n)
         }
+        from +%= n
+        left -= n
+    }
+    true
+}
+
+fn unmark(at: usize, size: usize) {
+    var (from, left) = (at, size)
+    while left > 0 {
+        let n = min(left, PIECE - from % PIECE)
+        mark(from, n, 0, false)
         from +%= n
         left -= n
     }
@@ -83,7 +95,7 @@ fn mark(at: usize, size: usize, state: u8, make: bool) {
 fn mark_whole(at: usize, state: u8, make: bool) -> bool {
     let alike = ALIKE + state as usize
     let word = place_of(at, make, alike)
-    if word.address() == 0 { return true }
+    if word.address() == 0 { return false }
     let now = atomic_load(word)
     now != 0 && now < ALIKE * 2 && atomic_cas(word, now, alike).1
 }
@@ -274,13 +286,15 @@ fn alloc(size: usize, align: usize) -> ptr<u8>
 {
     let p = Alloc.alloc(size + EDGE, align)
     let at = p.address()
-    mark(at, size, ROOM, true)
-    mark(at + size, EDGE, BEYOND, true)
-    let first = states(at, false)
-    if first != 0 {
-        let s = int_to_ptr<u8>(first)
-        s.store(s.load() | FIRST)
+    let marked = mark(at, size, ROOM, true) && mark(at + size, EDGE, BEYOND, true)
+    let first = if marked { states(at, false) } else { 0 }
+    if first == 0 {
+        unmark(at, size + EDGE)
+        Alloc.free(p, size + EDGE, align)
+        return Alloc.alloc(size, align)
     }
+    let s = int_to_ptr<u8>(first)
+    s.store(s.load() | FIRST)
     p
 }
 
@@ -337,7 +351,7 @@ fn free(p: ptr<u8>, size: usize, align: usize)
         atomic_add(kept, size + EDGE)
         mark(at, size + EDGE, FREED, false)
     } else {
-        mark(at, size + EDGE, 0, false)
+        unmark(at, size + EDGE)
         Alloc.free(p, size + EDGE, align)
     }
 }
@@ -352,7 +366,8 @@ fn grow(p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8>
     let (a, b) = (p.address(), to.address())
     let n = min(old, new)
     to.copy_from(p, n)
-    for i in 0..n {
+    let watched = if state(b) == 0 { 0 } else { n }
+    for i in 0..watched {
         let (from, onto) = (state(a + i), states(b + i, false))
         if onto != 0 {
             let s = int_to_ptr<u8>(onto)
@@ -366,5 +381,5 @@ fn grow(p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8>
 @internal
 @noinline
 pub fn forget(at: usize, size: usize) {
-    mark(at, size, 0, false)
+    unmark(at, size)
 }
