@@ -1,5 +1,5 @@
 mod common;
-use common::{baseline, optimizing};
+use common::{agree, assembled, baseline, optimizing};
 use dream_base::{SourceMap, Span};
 use dream_interp::diff::Native;
 use dream_ir::parse::parse_module;
@@ -133,4 +133,41 @@ b2:
     let map = mapped.map.unwrap();
     assert!(plain.map.is_none() && map.starts_with(r#"{"version":3,"sources":["a \"b\".dream"],"sourcesContent":["first\n  second\nthird\n"],"names":[],"mappings":""#), "{map}");
     assert!(map.contains(",") && map.ends_with("\"}"));
+}
+
+#[test]
+fn vector_constants_are_made_before_the_loop() {
+    let text = r#"
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = iconst.i64 0
+  v2 = load.i32x4 v0 + 0 align 4
+  jump b1(v1, v2)
+b1(v3: i64, v4: i32x4):
+  v5 = vconst.i32x4 x01000000020000000300000004000000
+  v6 = add v4, v5
+  v7 = bitcast.i8x16 v6
+  v8 = shuffle v7, v7, x03020100070605040b0a09080f0e0d0c
+  v9 = load.i8x16 v0 + 16 align 1
+  v10 = shuffle v8, v9, x00110314051607180900110b1c0d1e0f
+  v11 = bitcast.i32x4 v10
+  v12 = iconst.i64 1
+  v13 = add v3, v12
+  v14 = iconst.i64 9
+  v15 = cmp.ult v13, v14
+  br v15, b1(v13, v11), b2
+b2:
+  v16 = extract v11, 2
+  v17 = zext.i64 v16
+  ret v17
+}
+"#;
+    let m = parse_module(text).unwrap();
+    let main = m.find("main").unwrap();
+    agree(m.clone(), main, (0..64).map(|i| (i * 37 + 11) as u8).collect()).unwrap();
+    let bytes = assembled(&m, main).unwrap();
+    let start = bytes.windows(2).position(|w| w == [0x03, 0x40]).expect("a loop");
+    for built_in_place in [0x0c, 0x0d] {
+        assert!(!bytes[start..].windows(2).any(|w| w == [0xfd, built_in_place]));
+    }
 }

@@ -256,11 +256,15 @@ pub struct Finished {
     pub spans: Vec<Span>,
 }
 impl Finished {
-    fn remove(&mut self, k: usize) {
+    pub fn extend(&mut self, from: &Finished, part: std::ops::Range<usize>) {
+        self.ops.extend_from_slice(&from.ops[part.clone()]);
+        self.spans.extend_from_slice(&from.spans[part]);
+    }
+    pub fn remove(&mut self, k: usize) {
         self.ops.remove(k);
         self.spans.remove(k);
     }
-    fn push(&mut self, op: Op, span: Span) {
+    pub fn push(&mut self, op: Op, span: Span) {
         self.ops.push(op);
         self.spans.push(span);
     }

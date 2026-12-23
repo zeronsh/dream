@@ -1,4 +1,5 @@
 use crate::code::{Fun, Label, Num, Op};
+use crate::constants::hoist;
 use crate::helpers::Helper;
 use crate::locals;
 use crate::op::{memory_copy, memory_fill, unreachable_};
@@ -48,7 +49,6 @@ struct Compiled {
     spans: Vec<Span>,
     tables: Vec<Vec<Label>>,
     vectors: Vec<[u8; 16]>,
-    params: usize,
     locals: Vec<Num>,
 }
 
@@ -75,14 +75,16 @@ fn compile(m: &Module, f: &Function, trace: bool) -> Result<Compiled, String> {
     let f = prepare(f);
     let mut body = select(m, &f, trace)?;
     let (cfg, loops) = loops(&f);
-    let locals = locals::assign(&mut body, &cfg, &loops);
+    let mut locals = locals::assign(&mut body, &cfg, &loops);
     let shaped = shape(&mut body, &cfg, &loops);
-    let Finished { mut ops, mut spans } = finish(&shaped, &locals);
+    let mut finished = finish(&shaped, &locals);
+    hoist(&mut finished, &mut body.vectors, body.params, &mut locals.types);
+    let Finished { mut ops, mut spans } = finished;
     if ops.last() == Some(&Op::End) && Shape::of(&f.sig).signature().1 != [] {
         ops.push(Op::Plain(unreachable_));
         spans.push(Span::NONE);
     }
-    Ok(Compiled { ops, spans, tables: shaped.tables, vectors: body.vectors, params: body.params, locals: locals.types })
+    Ok(Compiled { ops, spans, tables: shaped.tables, vectors: body.vectors, locals: locals.types })
 }
 
 struct Reached {
@@ -513,7 +515,6 @@ fn body(c: &Compiled, places: &Places, trace: bool) -> (Bytes, Vec<Mark>) {
         b.u32(count);
         b.byte(n as u8);
     }
-    let _ = c.params;
     let mut open: Vec<Option<Label>> = vec![];
     let depth = |open: &[Option<Label>], l: Label| open.iter().rev().position(|o| *o == Some(l)).expect("a label that is open") as u32;
     let trap = |b: &mut Bytes, span: Span, code: TrapCode| {

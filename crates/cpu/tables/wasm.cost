@@ -48,7 +48,7 @@ Div32 10 1 alu3+div~8
 Div64 14 1 alu3+div~12
 IDiv32 10 1 alu3+div~8
 IDiv64 14 1 alu3+div~12
-Popcnt 9 4 2*alu3+3*fp
+Popcnt 5 2 alu3+fp
 Lzcnt 1 1 alu
 Tzcnt 2 2 2*alu
 Bls 2 2 2*alu
@@ -113,8 +113,8 @@ VToGpr 2 1 fp0
 GprToV 3 1 alu3
 VExtractLane 2 1 fp0
 VInsertLane 5 2 alu3+fp
-VPopcnt 8 3 3*fp / 8 6 6*fp / none
-VPopcntB 2 1 fp / 2 2 2*fp / none
+VPopcnt 12 8 8*fp / 12 16 16*fp / none
+VPopcntB 6 4 4*fp / 6 8 8*fp / none
 VLzcnt 2 1 fp / 2 2 2*fp / none
 VTernary 2 1 fp / 2 2 2*fp / none
 VDot 3 1 fp / 3 2 2*fp / none

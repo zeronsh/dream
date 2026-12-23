@@ -1,7 +1,7 @@
 use dream_base::SourceMap;
 use dream_ir::parse::parse_module;
 use dream_ir::{Builder, Callee, Conv, FuncAttrs, Function, Inst, Module, Param, Sig, Term, Type};
-use dream_wasm::{Options, Program, write};
+use dream_wasm::{Options, Program, TRAPPED, write};
 
 fn ask_the_host(m: &mut Module) {
     let (long, ptr) = (Param::new(Type::I64), Param::new(Type::PTR));
@@ -35,15 +35,30 @@ fn ask_the_host(m: &mut Module) {
     }
 }
 
+fn tell_of_traps(m: &mut Module) {
+    let sig = Sig { params: vec![Param::new(m.pointer())], ..Sig::default() };
+    let host = m.declare("extern.trapped@linux", Sig { conv: Conv::System, ..sig.clone() }, FuncAttrs::default());
+    let mut f = Function { sig: sig.clone(), ..Function::default() };
+    let mut b = Builder::start(&mut f);
+    let record = b.param(0);
+    b.call(Callee::Func(host), &[], &[record]);
+    b.ret(&[]);
+    let id = m.declare(TRAPPED, sig, FuncAttrs { cold: true, ..FuncAttrs::default() });
+    m.bodies[id] = Some(f);
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [from, to, rest @ ..] = &args[..] else { panic!("assemble FROM.ir TO.wasm [opt] [linux]") };
+    let [from, to, rest @ ..] = &args[..] else { panic!("assemble FROM.ir TO.wasm [opt] [linux] [traps]") };
     let mut m = parse_module(&std::fs::read_to_string(from).unwrap()).unwrap();
     if rest.iter().any(|a| a == "opt") {
         dream_opt::optimize(&mut m, &dream_opt::Opts::default());
     }
     if rest.iter().any(|a| a == "linux") {
         ask_the_host(&mut m);
+    }
+    if rest.iter().any(|a| a == "traps") {
+        tell_of_traps(&mut m);
     }
     if let Some(start) = m.entry.take().or(m.find("main")) {
         m.decls[start].name = format!("{}main", dream_obj::EXPORT_PREFIX);

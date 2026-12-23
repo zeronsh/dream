@@ -1,4 +1,4 @@
-use dream_ir::{BinOp, Builder, CastOp, Function, Inst, InstId, Type, UnOp, Value};
+use dream_ir::{BinOp, Builder, CastOp, Function, Inst, InstId, Type, Value};
 
 pub fn expand_vectors(f: &mut Function) {
     if !f.values.iter().any(|v| v.ty.is_vector()) {
@@ -75,7 +75,6 @@ fn is_lanewise(f: &Function, op: &Inst) -> bool {
                 _ => false,
             }
         }
-        Inst::Un(o, a) => f.ty(a).is_vector() && matches!(o, UnOp::Clz | UnOp::Ctz | UnOp::Bitrev) && f.ty(a).scalar_bits() > 1,
         Inst::Fma(a, ..) => f.ty(a).is_vector(),
         Inst::Cast(o, to, a) if to.is_vector() => {
             let from = f.ty(a);
@@ -124,7 +123,6 @@ fn expanded(x: &mut Builder, op: Inst, ty: Type) -> Inst {
                 let p: Vec<Value> = parts.iter().map(|v| x.ins(Inst::Extract(*v, lane))).collect();
                 let one = x.ins(match op {
                     Inst::Bin(o, ..) => Inst::Bin(o, p[0], p[1]),
-                    Inst::Un(o, _) => Inst::Un(o, p[0]),
                     Inst::Fma(..) => Inst::Fma(p[0], p[1], p[2]),
                     Inst::Cast(o, ..) => Inst::Cast(o, ty.scalar(), p[0]),
                     _ => unreachable!(),

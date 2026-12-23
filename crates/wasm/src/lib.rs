@@ -1,5 +1,6 @@
 #![allow(non_upper_case_globals)]
 mod code;
+mod constants;
 mod float;
 mod helpers;
 mod int;

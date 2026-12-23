@@ -367,6 +367,55 @@ impl Select<'_> {
         }
     }
 
+    fn ones(&mut self, ty: Type) {
+        let k = size(ty);
+        self.put(i8x16_popcnt);
+        if k > 0 {
+            self.put(i16x8_extadd_pairwise_i8x16_u);
+        }
+        if k > 1 {
+            self.put(i32x4_extadd_pairwise_i16x8_u);
+        }
+        if k > 2 {
+            let x = self.keep(Num::V128);
+            self.shifted(i64x2_shr_u, 32);
+            self.get(x);
+            self.lanes(ty, 0xffff_ffff);
+            self.put(v128_and);
+            self.put(i64x2_add);
+        }
+    }
+    fn zeros_below(&mut self, ty: Type) {
+        let k = size(ty);
+        let x = self.stash(Num::V128);
+        self.get(x);
+        self.lanes(ty, 1);
+        self.put(BY_SIZE_SUB[k]);
+        self.get(x);
+        self.put(v128_andnot);
+        self.ones(ty);
+    }
+    fn reversed(&mut self, k: usize) {
+        let n = 1 << k;
+        if n > 1 {
+            let x = self.keep(Num::V128);
+            self.get(x);
+            self.shuffle(std::array::from_fn(|i| (i / n * n + n - 1 - i % n) as u8));
+        }
+        let x = self.stash(Num::V128);
+        for (table, high) in [(std::array::from_fn(|i| (i as u8).reverse_bits()), false), (std::array::from_fn(|i| (i as u8).reverse_bits() >> 4), true)] {
+            self.vector(table);
+            self.get(x);
+            if high {
+                self.shifted(i16x8_shr_u, 4);
+            }
+            self.vector([15; 16]);
+            self.put(v128_and);
+            self.put(i8x16_swizzle);
+        }
+        self.put(v128_or);
+    }
+
     fn vector_un(&mut self, op: UnOp, ty: Type, a: Value) {
         use UnOp::*;
         let k = size(ty);
@@ -382,22 +431,38 @@ impl Select<'_> {
             Neg => self.put(BY_SIZE_NEG[k]),
             Not => self.put(v128_not),
             Abs => self.put(BY_SIZE_ABS[k]),
-            Popcnt => {
-                self.put(i8x16_popcnt);
-                if k > 0 {
-                    self.put(i16x8_extadd_pairwise_i8x16_u);
-                }
-                if k > 1 {
-                    self.put(i32x4_extadd_pairwise_i16x8_u);
-                }
-                if k > 2 {
-                    let x = self.keep(Num::V128);
-                    self.shifted(i64x2_shr_u, 32);
-                    self.get(x);
-                    self.lanes(ty, 0xffff_ffff);
-                    self.put(v128_and);
-                    self.put(i64x2_add);
-                }
+            Popcnt => self.ones(ty),
+            Bitrev => self.reversed(k),
+            Ctz if k == 2 => {
+                let x = self.keep(Num::V128);
+                self.get(x);
+                self.put(i32x4_neg);
+                self.put(v128_and);
+                self.put(f32x4_convert_i32x4_s);
+                self.put(f32x4_abs);
+                self.shifted(i32x4_shr_u, 23);
+                self.lanes(ty, 127);
+                self.put(i32x4_sub);
+                self.lanes(ty, 32);
+                self.put(i32x4_min_u);
+            }
+            Ctz => self.zeros_below(ty),
+            Clz if k == 2 => {
+                let x = self.stash(Num::V128);
+                self.lanes(ty, 158);
+                self.get(x);
+                self.get(x);
+                self.shifted(i32x4_shr_u, 1);
+                self.put(v128_andnot);
+                self.put(f32x4_convert_i32x4_u);
+                self.shifted(i32x4_shr_u, 23);
+                self.put(i32x4_sub);
+                self.lanes(ty, 32);
+                self.put(i32x4_min_u);
+            }
+            Clz => {
+                self.reversed(k);
+                self.zeros_below(ty);
             }
             Bswap if k == 0 => {}
             Bswap => {
@@ -413,7 +478,7 @@ impl Select<'_> {
             FCeil => self.put(if single(ty) { f32x4_ceil } else { f64x2_ceil }),
             FTrunc => self.put(if single(ty) { f32x4_trunc } else { f64x2_trunc }),
             FRound => self.put(if single(ty) { f32x4_nearest } else { f64x2_nearest }),
-            Clz | Ctz | Bitrev | MoveMask => self.refuse(format!("no code for {op} of {ty}")),
+            MoveMask => self.refuse(format!("no code for {op} of {ty}")),
         }
     }
 

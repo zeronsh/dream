@@ -227,7 +227,7 @@ impl Cpu {
         if self.arch == Arch::X64 { Width::B32 } else { Width::B16 }
     }
     pub fn registers_of_a_loop(&self) -> (usize, usize) {
-        if self.arch == Arch::X64 { (13, 15) } else { (24, 30) }
+        if self.arch == Arch::A64 { (24, 30) } else { (13, 15) }
     }
     pub fn latency(&self, k: Kind, w: Width) -> u32 {
         self.cost(k, w).latency as u32
