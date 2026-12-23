@@ -1,4 +1,5 @@
 use crate::words::{keywords_of, primitives};
+use dream_base::json::Json;
 use dream_highlight::Class::{self, *};
 
 pub struct Row {
@@ -65,8 +66,10 @@ pub fn rows() -> Vec<Row> {
         within("method_call", "name", "identifier", Method),
         within("method_call", "name", "type_identifier", Variant),
     ];
+    let grammar = crate::tree_sitter::grammar();
+    let rules = grammar.get("rules");
     for (parent, class) in DECLARED {
-        out.extend(NAMES.iter().filter(|n| parent != "law_declaration" || **n == "identifier").map(|n| within(parent, "name", n, class)));
+        out.extend(NAMES.iter().filter(|n| can_hold(rules, parent, "name", n)).map(|n| within(parent, "name", n, class)));
     }
     for class in [Keyword, Contract, Literal] {
         out.extend(keywords_of(class).into_iter().map(|k| row(k, class)));
@@ -108,6 +111,29 @@ pub fn rows() -> Vec<Row> {
     out.push(row("://", Punctuation));
     out.extend([",", ";", ":", ".", "(", ")", "[", "]", "{", "}"].map(|p| row(p, Punctuation)));
     out
+}
+
+fn can_hold(rules: &Json, parent: &str, field: &str, node: &str) -> bool {
+    fn holds(rules: &Json, rule: &Json, field: &str, node: &str) -> bool {
+        let inner = |field| holds(rules, rule.get("content"), field, node);
+        let name = rule.get("name").text().unwrap_or("");
+        match rule.get("type").text().unwrap_or("") {
+            "SYMBOL" if name.starts_with('_') => holds(rules, rules.get(name), field, node),
+            "SYMBOL" => field.is_empty() && name == node,
+            "STRING" | "ALIAS" => field.is_empty() && rule.get("value").text() == Some(node),
+            "FIELD" => inner(if name == field { "" } else { field }),
+            _ => rule.get("members").list().iter().any(|m| holds(rules, m, field, node)) || !rule.get("content").is_null() && inner(field),
+        }
+    }
+    holds(rules, rules.get(parent), field, node)
+}
+
+#[test]
+fn every_row_can_match() {
+    let grammar = crate::tree_sitter::grammar();
+    let rules = grammar.get("rules");
+    let never: Vec<_> = rows().iter().filter(|r| !r.parent.is_empty() && !can_hold(rules, r.parent, r.field, r.node)).map(|r| format!("({} {}: {})", r.parent, r.field, r.node)).collect();
+    assert!(never.is_empty(), "an editor refuses the whole file for {}", never.join(", "));
 }
 
 pub fn is_constant(text: &str) -> bool {

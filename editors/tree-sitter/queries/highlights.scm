@@ -42,7 +42,7 @@
 (function_declaration name: [(identifier) (type_identifier)] @function)
 (struct_declaration name: [(identifier) (type_identifier)] @type)
 (enum_declaration name: [(identifier) (type_identifier)] @type)
-(union_declaration name: [(identifier) (type_identifier)] @type)
+(union_declaration name: (type_identifier) @type)
 (type_declaration name: [(identifier) (type_identifier)] @type)
 (trait_declaration name: [(identifier) (type_identifier)] @type.interface)
 (service_declaration name: [(identifier) (type_identifier)] @type.effect)
