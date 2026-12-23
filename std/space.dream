@@ -1,4 +1,4 @@
-use std.intrinsics.{addr_of, slice_ptr}
+use std.intrinsics.addr_of
 use std.os.{IoError, blame}
 use std.rt.c_bytes
 use std.room.Space
@@ -15,24 +15,62 @@ const LOW: u64 = 0x0101_0101_0101_0101
 const HIGH: u64 = 0x8080_8080_8080_8080
 
 @inline
-fn has_zero(text: [u8]) -> bool {
+fn has_zero(a: u64, b: u64) -> bool { ((a -% LOW) & ~a | (b -% LOW) & ~b) & HIGH != 0 }
+
+@inline
+fn ends_it(text: [u8], mut into: [u8]) -> bool
+    requires text.len < into.len
+{
     let n = text.len
+    if n < 8 || n >= 16 { return ends_far(text, mut into) }
+    into[n] = 0
+    let (first, last) = (text.read<u64>(0), text.read<u64>(n - 8))
+    into.write(0, first)
+    into.write(n - 8, last)
+    !has_zero(first, last)
+}
+
+@noinline
+fn ends_far(text: [u8], mut into: [u8]) -> bool
+    requires text.len < into.len
+{
+    let n = text.len
+    into[n] = 0
     if n >= 32 {
         let none: Simd<u8, 32> = Simd.splat(0)
-        var found = Simd.load(text[n - 32..]).lanes_eq(none)
-        for at in (0..n - 32).step_by(32) { found = found | Simd.load(text[at..]).lanes_eq(none) }
-        return found.any()
+        let last = Simd.load(text[n - 32..])
+        var found = last.lanes_eq(none)
+        for at in (0..n - 32).step_by(32) {
+            let part = Simd.load(text[at..])
+            part.store(mut into[at..])
+            found = found | part.lanes_eq(none)
+        }
+        last.store(mut into[n - 32..])
+        return !found.any()
     }
     if n >= 16 {
         let none: Simd<u8, 16> = Simd.splat(0)
-        return (Simd.load(text).lanes_eq(none) | Simd.load(text[n - 16..]).lanes_eq(none)).any()
+        let (first, last) = (Simd.load(text), Simd.load(text[n - 16..]))
+        first.store(mut into)
+        last.store(mut into[n - 16..])
+        return !(first.lanes_eq(none) | last.lanes_eq(none)).any()
     }
-    if n >= 8 {
-        let (first, last) = (text.read<u64>(0), text.read<u64>(n - 8))
-        return ((first -% LOW) & ~first | (last -% LOW) & ~last) & HIGH != 0
+    var holds = false
+    for i in 0..n {
+        into[i] = text[i]
+        if text[i] == 0 { holds = true }
     }
-    for b in text { if b == 0 { return true } }
-    false
+    !holds
+}
+
+fn joins(first: [u8], between: [u8], last: [u8], mut into: [u8]) -> bool
+    requires first.len < into.len && between.len <= into.len - first.len
+    requires last.len < into.len - first.len - between.len
+{
+    let len = first.len + between.len
+    let first_ends = ends_it(first, mut into)
+    into[first.len..len].copy_from(between)
+    ends_it(last, mut into[len..]) && first_ends
 }
 
 @cold
@@ -48,11 +86,9 @@ impl SystemPath {
     pub fn of(path: [u8]) -> SystemPath
         fails IoError
     {
-        if path.len >= LONGEST_PATH || has_zero(path) { fail refused(path) }
+        if path.len >= LONGEST_PATH { fail refused(path) }
         var p = SystemPath { space: Space.new() }
-        let start = p.space.start()
-        start.copy_from(slice_ptr(path), path.len)
-        start.add(path.len).store(0)
+        if !ends_it(path, mut p.space.spare()) { fail refused(path) }
         p
     }
     @internal
@@ -67,13 +103,9 @@ impl SystemPath {
     {
         if first.len >= LONGEST_PATH || between.len >= LONGEST_PATH - first.len { fail BadPath }
         let len = first.len + between.len
-        if last.len >= LONGEST_PATH - len || has_zero(first) || has_zero(last) { fail BadPath }
+        if last.len >= LONGEST_PATH - len { fail BadPath }
         var p = SystemPath { space: Space.new() }
-        let start = p.space.start()
-        start.copy_from(slice_ptr(first), first.len)
-        start.add(first.len).copy_from(slice_ptr(between), between.len)
-        start.add(len).copy_from(slice_ptr(last), last.len)
-        start.add(len + last.len).store(0)
+        if !joins(first, between, last, mut p.space.spare()) { fail BadPath }
         p
     }
     @internal
