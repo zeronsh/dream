@@ -1,4 +1,5 @@
-use axis.{Axis, all_but, all_heard, dress, heard_twice, in_order, is_roomy, let_go}
+use axis.{Axis, all_heard, heard_twice, in_order, is_roomy}
+use dressing.{all_but, dress, is_worn_by as wears_it, let_go, only_box_changed, same_limits}
 use blocks.{GONE, Rule, rule_of}
 use marks.Set
 use order.Order

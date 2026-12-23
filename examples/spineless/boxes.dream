@@ -1,8 +1,8 @@
 use order.{Order, adopted}
 use rules.{BLOCKS, PLACES}
-use side.{grown, same_lists}
 use spare.Spare
 use tree.{Tree, is_box}
+use wider.{grown, same_lists}
 
 pub struct Boxes {
     tree: Tree
@@ -299,6 +299,7 @@ impl Boxes {
         requires self.has(p) && !self.tree.needs_block(p)
         ensures identical(self.tree.owner, old(self).tree.owner) &&
             identical(self.tree.first, old(self).tree.first) &&
+            identical(self.tree.above, old(self).tree.above) &&
             identical(self.order, old(self).order)
         ensures self.is_free(result, p)
     {
@@ -335,6 +336,7 @@ impl Boxes {
     {
         let n = self.tree.first.len
         self.tree.add_block(p)
+        assert same_lists(old(self).tree, self.tree)
         for k in 0..8
             invariant self.order.count.len == n + k && self.spare.top.len == n + k
             invariant forall i in 0..n: as_before(self.order, old(self).order, i) &&

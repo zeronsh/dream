@@ -142,7 +142,7 @@ fn spread_of(tree: Tree, size: [i32], pull: [i32], rules: [Rule], box: usize, t:
         all +=
             sum_of_four(size, pull, rules, t, 8 * b) + sum_of_four(size, pull, rules, t, 8 * b + 4)
         let last = b
-        b = tree.next[b]
+        b = tree.after(b)
         ghost seen = if b == 0 { tree.owner.len } else { b }
         assert all == spread(tree.owner, size, pull, rules, box, t, seen) by no_kids_between(
             tree.owner,
@@ -194,7 +194,7 @@ fn slope(tree: Tree, pull: [i32], box: usize) -> i64
         {
             all += pull[8 * b + k] as i64
         }
-        b = tree.next[b]
+        b = tree.after(b)
     }
     all
 }

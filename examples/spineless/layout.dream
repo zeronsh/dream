@@ -1,10 +1,8 @@
 use one_layout.it_is_laid_out_still
-use axis.who_heard_is_in_order
+use axis.{Axis, in_order, is_heard, is_roomy, texts_stay, texts_stay_twice, what_is_heard_stays}
+use dressing.{ask, dress, only_box_changed, who_heard_is_in_order}
+use passes.{lay_out, looked_only_where_needed}
 use rules.is_alike
-use axis.{
-    all_but, ask, dress, is_heard, Axis, in_order, is_roomy, lay_out, looked_only_where_needed,
-    texts_stay, texts_stay_twice, what_is_heard_stays
-}
 use blocks.Rule
 use boxes.{Boxes, as_before}
 use living.{
@@ -21,7 +19,8 @@ use rules.{
     is_laid_out, lives, resized
 }
 use share.whole
-use side.{small, widened}
+use side.small
+use wider.widened
 use styling.{
     a_first_box, a_gain_is_worn, a_gap_fits, a_gap_is_there, a_wider_one_is_worn,
     an_edit_keeps_it_worn, can_gain, can_lose, drop_a_kid, is_held, is_untouched, is_worn,
@@ -45,6 +44,7 @@ pub struct Layout {
     invariant looks_are_known(boxes.order, looks, styles)
     invariant is_worn(x, boxes.order, styles, true)
     invariant is_worn(y, boxes.order, styles, false)
+    invariant who_asks_is_held(x, boxes.order)
 }
 
 ghost fn looks_are_known(o: Order, looks: [Look], styles: [Style]) -> bool {
@@ -231,7 +231,9 @@ ghost fn one_is_filled(
         a.side.rules.len == o.count.len &&
         a.share.pull.len == o.count.len &&
         a.share.bends.len == o.count.len
-    requires all_but(s, b.side.rules, a.side.rules) &&
+    requires b.side.rules.len == a.side.rules.len &&
+        (forall i in 0..a.side.rules.len: i != s implies
+            identical(b.side.rules[i], a.side.rules[i])) &&
         b.share.pull.len == a.share.pull.len &&
         b.share.bends.len == a.share.bends.len
     requires forall i in 0..o.count.len: b.share.pull[i] == a.share.pull[i] &&
@@ -248,29 +250,37 @@ ghost fn one_is_filled(
         is_worn_by(b, o, styles, wide, i) by a_box_stays_worn(a, b, o, old_styles, styles, wide, i)
 }
 
-ghost fn one_bends(a: Axis<Set>, b: Axis<Set>, o: Order, styles: [Style], wide: bool, s: usize)
-    requires is_worn(a, o, styles, wide) &&
-        s < o.count.len &&
-        is_held(o.parent, s) &&
-        o.count.len <= styles.len &&
-        a.side.rules.len == o.count.len &&
-        a.share.pull.len == o.count.len &&
-        a.share.bends.len == o.count.len
+ghost fn who_asks_is_held(a: Axis<Set>, o: Order) -> bool {
+    a.share.asks.len == o.count.len &&
+        forall s in 0..a.share.asks.len: a.share.asks[s] implies is_held(o.parent, s)
+}
+
+ghost fn who_wears_the_same_is_worn(
+    a: Axis<Set>,
+    b: Axis<Set>,
+    o: Order,
+    styles: [Style],
+    wide: bool
+)
+    requires is_worn(a, o, styles, wide)
     requires identical(b.side.rules, a.side.rules) &&
         identical(b.share.pull, a.share.pull) &&
-        b.share.bends.len == a.share.bends.len
-    requires forall i in 0..o.count.len: b.share.bends[i] == (i == s || a.share.bends[i])
+        identical(b.share.bends, a.share.bends)
     ensures is_worn(b, o, styles, wide)
+{}
+
+ghost fn who_still_asks_is_held(a: Axis<Set>, b: Axis<Set>, was: Order, now: Order)
+    requires who_asks_is_held(a, was) &&
+        b.share.asks.len == now.count.len &&
+        was.count.len <= now.count.len
+    requires forall i in 0..b.share.asks.len: b.share.asks[i] implies
+        i < a.share.asks.len && a.share.asks[i]
+    requires forall i in 0..was.count.len: b.share.asks[i] && is_held(was.parent, i) implies
+        is_held(now.parent, i)
+    ensures who_asks_is_held(b, now)
 {
-    assert forall i in 0..o.count.len: is_worn_by(b, o, styles, wide, i) by a_box_stays_worn(
-        a,
-        b,
-        o,
-        styles,
-        styles,
-        wide,
-        i
-    )
+    assert forall i in 0..b.share.asks.len: b.share.asks[i] implies
+        is_held(was.parent, i) && is_held(now.parent, i)
 }
 
 impl Layout {
@@ -411,6 +421,12 @@ impl Layout {
             old(self).x,
             self.x,
             self.boxes.tree.first.len
+        )
+        assert who_asks_is_held(self.x, self.boxes.order) by who_still_asks_is_held(
+            old(self).x,
+            self.x,
+            old(self).boxes.order,
+            self.boxes.order
         )
     }
 
@@ -577,6 +593,12 @@ impl Layout {
             s
         )
         assert texts_stay(old(self).x, self.x) by texts_stay_when_widened(old(self).x, self.x)
+        assert who_asks_is_held(self.x, self.boxes.order) by who_still_asks_is_held(
+            old(self).x,
+            self.x,
+            old(self).boxes.order,
+            self.boxes.order
+        )
         s
     }
 
@@ -830,6 +852,12 @@ impl Layout {
             self.x,
             self.boxes.tree.first.len
         )
+        assert who_asks_is_held(self.x, self.boxes.order) by who_still_asks_is_held(
+            old(self).x,
+            self.x,
+            old(self).boxes.order,
+            self.boxes.order
+        )
     }
 
     pub fn add(mut self, p: usize, left: usize, style: Style) -> Option<usize>
@@ -1064,6 +1092,20 @@ impl Layout {
             self.x,
             self.boxes.tree.first.len
         )
+        assert forall i in 0..self.boxes.tree.first.len: i != s implies
+            self.boxes.order.parent[i] == old(self).boxes.order.parent[i]
+        assert forall i in 0..self.x.share.asks.len: self.x.share.asks[i] implies
+            i != s && old(self).x.share.asks[i]
+        assert forall i in 0..self.boxes.order.count.len: i != s &&
+            is_held(old(self).boxes.order.parent, i) implies is_held(self.boxes.order.parent, i)
+        assert self.x.share.asks.len == self.boxes.order.count.len
+        assert who_asks_is_held(self.x, self.boxes.order) by who_still_asks_is_held(
+            old(self).x,
+            self.x,
+            old(self).boxes.order,
+            self.boxes.order
+        )
+        assert forall i in 0..self.boxes.tree.first.len: self.has(i) implies i != s
     }
 
     pub fn style(mut self, s: usize, style: Style)
@@ -1152,6 +1194,12 @@ impl Layout {
             old(self).x,
             self.x,
             self.boxes.tree.first.len
+        )
+        assert who_asks_is_held(self.x, self.boxes.order) by who_still_asks_is_held(
+            old(self).x,
+            self.x,
+            old(self).boxes.order,
+            self.boxes.order
         )
     }
 
@@ -1415,7 +1463,7 @@ impl Layout {
         requires s < self.x.share.asks.len && self.x.share.asks[s]
         ensures self.boxes.has(s) && identical(self.looks[s], look_of(self.styles[s]))
     {
-        assert is_worn_by(self.x, self.boxes.order, self.styles, true, s) && self.x.share.bends[s]
+        assert is_worn_by(self.x, self.boxes.order, self.styles, true, s)
         assert is_held(self.boxes.order.parent, s)
     }
 
@@ -1432,13 +1480,12 @@ impl Layout {
             i < old(self).x.share.asks.len && is_heard(old(self).x, self.x, i)
     {
         ask(mut self.x, self.boxes.tree, s)
-        assert is_worn(self.x, self.boxes.order, self.styles, true) by one_bends(
+        assert is_worn(self.x, self.boxes.order, self.styles, true) by who_wears_the_same_is_worn(
             old(self).x,
             self.x,
             self.boxes.order,
             self.styles,
-            true,
-            s
+            true
         )
     }
 
@@ -1551,6 +1598,12 @@ impl Layout {
             old(self).x,
             self.x,
             self.boxes.tree.first.len
+        )
+        assert who_asks_is_held(self.x, self.boxes.order) by who_still_asks_is_held(
+            old(self).x,
+            self.x,
+            old(self).boxes.order,
+            self.boxes.order
         )
     }
 

@@ -7,7 +7,7 @@ use axis.{Axis, in_order, is_heard, texts_stay}
 use layout.Layout
 use marks.{Marks, Set}
 use rules.{BLOCKS, LIMIT, Size, Style, WIDEST, filled, frame, resized}
-use share.whole
+use share.{fitting, whole}
 
 pub trait Font {
     ghost fn wide_of(self, text: usize) -> i32
@@ -327,6 +327,16 @@ impl<F: Font> Page<F> {
         assert self.layout.styles[s].words.width == self.font.wide_of(text) && self.seen[s] < 0
         assert is_read(self.font, self.layout.styles[s], self.text[s], self.seen[s])
         assert is_measured(self.font, self.layout.x, self.layout.styles, self.text, self.seen, s)
+        assert forall i in 0..self.text.len: self.layout.x.share.asks[i] ==
+            (i == s || old(self).layout.x.share.asks[i])
+        assert forall i in 0..self.text.len: is_there(self.layout.x, i) by every_place_is_there(
+            self.layout,
+            i
+        )
+        assert forall i in 0..self.text.len: i != s && self.layout.x.share.asks[i] implies
+            is_heard(old(self).layout.x, x, i) && is_heard(x, self.layout.x, i)
+        assert forall i in 0..self.text.len: i != s && self.layout.x.share.asks[i] implies
+            is_heard(old(self).layout.x, self.layout.x, i)
         assert forall i in 0..self.text.len: i != s implies
             is_as_measured(
                 old(self).layout.x,
@@ -669,6 +679,15 @@ impl<F: Font> Page<F> {
             self.seen,
             s
         )
+        assert forall j in 0..self.layout.x.share.asked.end(): !self.layout.x.share.asked.has(j)
+        assert fitting(
+            self.layout.x.share,
+            self.layout.boxes.tree,
+            self.layout.x.side.rules,
+            self.layout.x.side.size
+        ) && self.layout.boxes.tree.owner.len <= self.layout.x.share.asked.end()
+        assert forall s in 0..self.text.len: s / 8 < self.layout.x.share.asked.end() &&
+            !self.layout.x.share.asked.has(s / 8)
         assert forall s in 0..self.text.len: self.layout.has(s) && self.has_text(s) implies
             self.is_written(s) by self.who_is_measured_is_written(s)
         assert all_live_on(old(self).layout, self.layout) by the_same_boxes_live_on(

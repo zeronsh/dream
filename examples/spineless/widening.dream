@@ -6,14 +6,13 @@ use level.{all_pull, eight, four, is_level, spread}
 use marks.Marks
 use rules.{BLOCKS, LIMIT}
 use share.{
-    Share, all_known, eight_alike, fitting, gets_its_share, is_fine, is_fine_or_late, is_same_kid,
+    Share, all_known, eight_alike, fitting, has_base, is_based, is_fine, is_handed, is_same_kid,
     whole
 }
-use side.{
-    NEVER, Side, a_side_stays_ready, grown, lists_only, one_box, ready, same_lists, small,
-    still_lists_only, widen, widened
-}
+use side.{Side, blocks_only, fits, is_sized, is_stacked, ready, small}
+use trace.NEVER
 use tree.Tree
+use wider.{a_side_stays_ready, grown, one_box, same_lists, widen, widened}
 
 ghost fn all_same_kids(
     a: [i32],
@@ -115,7 +114,7 @@ ghost fn one_block_more_spreads_the_same(
     nobody_takes_nothing(b, pulls, more, at, owner.len)
 }
 
-ghost fn a_share_stays(
+ghost fn a_level_stays(
     owner: [usize],
     wide: [usize],
     a: [i32],
@@ -124,33 +123,23 @@ ghost fn a_share_stays(
     pulls: [i32],
     rules: [Rule],
     more: [Rule],
-    given: [i32],
-    gives: [i32],
-    level: [i64; 0x0800_0000],
-    s: usize
+    p: usize,
+    room: i64,
+    at: i64
 )
     requires grown(owner, wide) &&
-        all_known(owner, rules, a, pull, given) &&
-        all_known(wide, more, b, pulls, gives) &&
+        is_level(owner, a, pull, rules, p, room, at) &&
+        all_pull(b, pulls, more) &&
         b.len == a.len + 8
     requires all_same_kids(a, b, pull, pulls, rules, more) &&
         forall i in a.len..b.len: is_nobody(b, pulls, more, i)
-    requires forall i in 0..a.len: gives[i] == given[i] && identical(more[i], rules[i])
-    requires s < a.len && gets_its_share(owner, rules, a, pull, given, level, s)
-    ensures gets_its_share(wide, more, b, pulls, gives, level, s)
+    ensures is_level(wide, b, pulls, more, p, room, at)
 {
-    let p = owner[s / 8]
-    assert is_same_kid(a, b, pull, pulls, rules, more, p) &&
-        is_same_kid(a, b, pull, pulls, rules, more, s)
-    assert wide[s / 8] == p && whole(a, pull, given, p) == whole(b, pulls, gives, p)
-    if rules[p].along {
-        let at = level[p]
-        if at != -(LIMIT as i64) {
-            one_block_more_spreads_the_same(owner, wide, a, b, pull, pulls, rules, more, p, at)
-        }
-        if at != LIMIT as i64 {
-            one_block_more_spreads_the_same(owner, wide, a, b, pull, pulls, rules, more, p, at + 1)
-        }
+    if at != -(LIMIT as i64) {
+        one_block_more_spreads_the_same(owner, wide, a, b, pull, pulls, rules, more, p, at)
+    }
+    if at != LIMIT as i64 {
+        one_block_more_spreads_the_same(owner, wide, a, b, pull, pulls, rules, more, p, at + 1)
     }
 }
 
@@ -160,6 +149,9 @@ pub ghost fn share_widened<S: Marks>(from: Share<S>, to: Share<S>) -> bool {
         to.bends.len == from.bends.len + 8 &&
         to.asks.len == from.asks.len + 8 &&
         identical(to.level, from.level) &&
+        to.base.len == from.base.len + 1 &&
+        (forall b in 0..to.base.len: to.base[b] ==
+            if b < from.base.len { from.base[b] } else { 0 }) &&
         (forall s in 0..to.pull.len: to.pull[s] ==
             if s < from.pull.len { from.pull[s] } else { 0 }) &&
         (forall s in 0..to.given.len: to.given[s] ==
@@ -191,6 +183,7 @@ fn widen_share<S: Marks>(mut r: Share<S>, blocks: usize)
             r.asks.len == old(r).asks.len + n
         invariant identical(r.low, old(r).low) &&
             identical(r.asked, old(r).asked) &&
+            identical(r.base, old(r).base) &&
             identical(r.level, old(r).level)
         invariant forall s in 0..r.pull.len: r.pull[s] ==
             if s < old(r).pull.len { old(r).pull[s] } else { 0 }
@@ -205,6 +198,7 @@ fn widen_share<S: Marks>(mut r: Share<S>, blocks: usize)
         r.bends.push(false)
         r.asks.push(false)
     }
+    r.base.push(0)
     if r.low.size() < blocks { r.low.grow() }
     if r.asked.size() < blocks { r.asked.grow() }
 }
@@ -252,18 +246,13 @@ ghost fn a_wide_axis_fits<S: Marks>(from: Tree, to: Tree, a: Axis<S>, b: Axis<S>
         i
     )
 {
-    still_lists_only(a.share.low, b.share.low, from, to)
+    assert blocks_only(b.share.low, to.owner.len)
     assert forall s in 0..b.side.size.len: 0 <= b.side.size[s] &&
         b.side.size[s] <= LIMIT &&
         0 <= b.share.pull[s]
     assert small(b.side.size) && small(b.share.given)
     assert all_pull(b.side.size, b.share.pull, b.side.rules)
 }
-
-ghost fn a_mark_is_kept<S: Marks>(a: Share<S>, b: Share<S>, list: usize)
-    requires share_widened(a, b) && list < a.low.end()
-    ensures list < b.low.end() && (a.low.has(list) implies b.low.has(list))
-{}
 
 ghost fn its_owner_stays(from: Tree, to: Tree, s: usize)
     requires grown(from.owner, to.owner) && same_lists(from, to) && 8 <= s && s < from.first.len
@@ -275,7 +264,7 @@ ghost fn its_owner_stays(from: Tree, to: Tree, s: usize)
     assert p < 8 * (s / 8) && from.first[p] != 0
 }
 
-ghost fn a_wide_box_is_fine<S: Marks>(from: Tree, to: Tree, a: Axis<S>, b: Axis<S>, s: usize)
+ghost fn a_wide_box_is_based<S: Marks>(from: Tree, to: Tree, a: Axis<S>, b: Axis<S>, s: usize)
     requires grown(from.owner, to.owner) &&
         same_lists(from, to) &&
         widened(a.side, b.side) &&
@@ -297,32 +286,20 @@ ghost fn a_wide_box_is_fine<S: Marks>(from: Tree, to: Tree, a: Axis<S>, b: Axis<
         b.side.rules,
         i
     )
-    requires from.owner.len <= a.side.late.end() &&
-        from.owner.len <= a.share.low.end() &&
-        is_fine_or_late(a.share, a.side.late, from, a.side.rules, a.side.size, s)
-    ensures is_fine_or_late(b.share, b.side.late, to, b.side.rules, b.side.size, s)
+    requires is_based(a.share, from, a.side.rules, a.side.size, s)
+    ensures is_based(b.share, to, b.side.rules, b.side.size, s)
 {
-    if b.share.pull[s] != 0 && b.share.bends[to.owner[s / 8]] {
-        let p = from.owner[s / 8]
-        assert s >= 8 && a.share.pull[s] != 0
-        its_owner_stays(from, to, s)
-        assert a.share.bends[p]
-        assert forall i in 0..a.side.size.len: b.share.given[i] == a.share.given[i] &&
-            identical(b.side.rules[i], a.side.rules[i])
-        assert a.side.late.has(from.first[p]) implies b.side.late.has(to.first[p])
-        assert a.share.low.has(from.first[p]) implies
-            b.share.low.has(to.first[p]) by a_mark_is_kept(a.share, b.share, from.first[p])
-        assert is_fine_or_late(a.share, a.side.late, from, a.side.rules, a.side.size, s)
-        if gets_its_share(
-            from.owner,
-            a.side.rules,
-            a.side.size,
-            a.share.pull,
-            a.share.given,
-            a.share.level,
-            s
-        ) {
-            a_share_stays(
+    if b.share.bends[s] && !b.share.low.has(to.first[s]) {
+        assert a.share.bends[s] && from.first[s] != 0 && to.first[s] == from.first[s]
+        assert from.first[s] < from.owner.len && !a.share.low.has(from.first[s])
+        assert b.share.base[to.first[s]] == a.share.base[from.first[s]] &&
+            b.share.level[s] == a.share.level[s]
+        assert has_base(a.share, from, a.side.rules, a.side.size, s)
+        assert identical(b.side.rules[s], a.side.rules[s]) &&
+            whole(b.side.size, b.share.pull, b.share.given, s) ==
+                whole(a.side.size, a.share.pull, a.share.given, s)
+        if a.side.rules[s].along {
+            a_level_stays(
                 from.owner,
                 to.owner,
                 a.side.size,
@@ -331,17 +308,36 @@ ghost fn a_wide_box_is_fine<S: Marks>(from: Tree, to: Tree, a: Axis<S>, b: Axis<
                 b.share.pull,
                 a.side.rules,
                 b.side.rules,
-                a.share.given,
-                b.share.given,
-                a.share.level,
-                s
+                s,
+                whole(a.side.size, a.share.pull, a.share.given, s) as i64 - a.side.rules[s].own,
+                a.share.base[from.first[s]] as i64
             )
-            assert is_fine(b.share, to, b.side.rules, b.side.size, s)
-        } else {
-            assert b.side.late.has(to.first[p]) || b.share.low.has(to.first[p])
         }
-    } else {
-        assert is_fine(b.share, to, b.side.rules, b.side.size, s)
+        assert has_base(b.share, to, b.side.rules, b.side.size, s)
+    }
+}
+
+ghost fn a_wide_box_is_handed<S: Marks>(from: Tree, to: Tree, a: Axis<S>, b: Axis<S>, s: usize)
+    requires grown(from.owner, to.owner) &&
+        same_lists(from, to) &&
+        widened(a.side, b.side) &&
+        share_widened(a.share, b.share)
+    requires fitting(a.share, from, a.side.rules, a.side.size) &&
+        fitting(b.share, to, b.side.rules, b.side.size) &&
+        s < from.first.len
+    requires is_handed(a.share, from, a.side.rules, a.side.size, s)
+    ensures is_handed(b.share, to, b.side.rules, b.side.size, s)
+{
+    if b.share.pull[s] != 0 && b.share.bends[to.owner[s / 8]] {
+        its_owner_stays(from, to, s)
+        let p = from.owner[s / 8]
+        assert a.share.bends[p] && a.share.pull[s] == b.share.pull[s]
+        assert identical(b.side.rules[p], a.side.rules[p]) &&
+            identical(b.side.rules[s], a.side.rules[s])
+        assert b.share.base[to.first[p]] == a.share.base[from.first[p]] &&
+            b.share.given[s] == a.share.given[s] &&
+            b.side.size[s] == a.side.size[s]
+        assert a.share.low.has(s / 8) implies b.share.low.has(s / 8)
     }
 }
 
@@ -358,30 +354,57 @@ pub ghost fn an_axis_stays_in_order<S: Marks>(from: Tree, to: Tree, a: Axis<S>, 
 {
     a_side_stays_ready(from, to, a.side, b.side)
     a_wide_axis_fits(from, to, a, b)
-    assert forall s in 0..from.first.len: is_fine_or_late(
+    assert forall s in 0..from.first.len: is_based(
         b.share,
-        b.side.late,
         to,
         b.side.rules,
         b.side.size,
         s
-    ) by a_wide_box_is_fine(from, to, a, b, s)
+    ) by a_wide_box_is_based(from, to, a, b, s)
+    assert forall s in 0..from.first.len: is_handed(
+        b.share,
+        to,
+        b.side.rules,
+        b.side.size,
+        s
+    ) by a_wide_box_is_handed(from, to, a, b, s)
+    assert forall s in 0..to.first.len: is_based(b.share, to, b.side.rules, b.side.size, s)
+    assert forall s in 0..to.first.len: is_handed(b.share, to, b.side.rules, b.side.size, s)
 }
 
 pub ghost fn same_lists_same_order<S: Marks>(a: Axis<S>, from: Tree, to: Tree)
-    requires in_order(a, from) && identical(from.owner, to.owner) && identical(from.first, to.first)
+    requires in_order(a, from) &&
+        identical(from.owner, to.owner) &&
+        identical(from.first, to.first) &&
+        identical(from.above, to.above)
     ensures in_order(a, to)
 {
+    assert fits(a.side, to)
+    assert forall b in 1..to.owner.len: a.side.late.has(b) ||
+        is_stacked(a.side.rules, from, a.side.size, a.side.up, b)
+    assert forall b in 1..to.owner.len: is_stacked(
+        a.side.rules,
+        from,
+        a.side.size,
+        a.side.up,
+        b
+    ) implies is_stacked(a.side.rules, to, a.side.size, a.side.up, b)
     assert ready(a.side, to)
     assert fitting(a.share, to, a.side.rules, a.side.size)
-    assert forall s in 0..from.first.len: is_fine_or_late(
+    assert forall s in 0..from.first.len: is_based(
         a.share,
-        a.side.late,
         from,
         a.side.rules,
         a.side.size,
         s
-    ) implies is_fine_or_late(a.share, a.side.late, to, a.side.rules, a.side.size, s)
+    ) implies is_based(a.share, to, a.side.rules, a.side.size, s)
+    assert forall s in 0..from.first.len: is_handed(
+        a.share,
+        from,
+        a.side.rules,
+        a.side.size,
+        s
+    ) implies is_handed(a.share, to, a.side.rules, a.side.size, s)
 }
 
 pub fn one_axis<S: Marks>(t: Tree) -> Axis<S>
@@ -403,9 +426,11 @@ pub fn one_axis<S: Marks>(t: Tree) -> Axis<S>
             asks: [false; 8],
             asked: S.none(),
             low: S.none(),
-            level: [0; 0x0800_0000],
-            trace: NEVER
-        }
+            base: [0],
+            level: [0; 0x0800_0000]
+        },
+        rise: NEVER,
+        fall: NEVER
     }
     assert fitting(a.share, t, a.side.rules, a.side.size)
     a

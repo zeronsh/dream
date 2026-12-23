@@ -6,6 +6,9 @@ pub struct Tree {
     next: Vec<usize>
     first: Vec<usize>
     last: Vec<usize>
+    above: Vec<usize>
+    below: Vec<usize>
+    nth: Vec<usize>
 
     invariant 1 <= owner.len &&
         owner.len <= BLOCKS &&
@@ -30,8 +33,31 @@ pub struct Tree {
         (first[s] == 0) == (last[s] == 0)
     invariant forall s in 0..first.len: first[s] != 0 implies
         owner[first[s]] == s && owner[last[s]] == s
-    invariant forall b in 1..owner.len, c in b + 1..owner.len: owner[c] == owner[b] implies
-        next[b] != 0 && next[b] <= c
+    invariant above.len == owner.len && below.len == owner.len && nth.len == owner.len
+    invariant above[0] == 0 && below[0] == 0
+    invariant forall b in 1..owner.len: if first[owner[b]] == b {
+        above[b] == 0 && nth[b] == 0
+    } else {
+        1 <= above[b] &&
+            above[b] < b &&
+            owner[above[b]] == owner[b] &&
+            1 <= nth[b] &&
+            nth[b] <= b &&
+            nth[above[b]] == (nth[b] - 1) / 8
+    }
+    invariant forall b in 1..owner.len: next[b] != 0 implies nth[next[b]] == nth[b] + 1
+    invariant forall b in 1..owner.len, c in b + 1..owner.len: is_followed(
+        owner,
+        next,
+        above,
+        nth,
+        b,
+        c
+    )
+    invariant forall b in 1..owner.len: below[b] < owner.len &&
+        (below[b] != 0 implies above[below[b]] == b)
+    invariant forall c in 1..owner.len: above[c] != 0 implies
+        below[above[c]] != 0 && below[above[c]] <= c
 }
 
 pub ghost fn is_box(used: [usize], s: usize) -> bool { s / 8 < used.len && s % 8 < used[s / 8] }
@@ -51,7 +77,123 @@ fn eight_more(mut list: Vec<usize>)
     }
 }
 
+ghost fn is_followed(
+    owner: [usize],
+    next: [usize],
+    above: [usize],
+    nth: [usize],
+    b: usize,
+    c: usize
+) -> bool {
+    b < owner.len &&
+        c < owner.len &&
+        b < next.len &&
+        b < above.len &&
+        c < above.len &&
+        b < nth.len &&
+        c < nth.len &&
+        (owner[c] == owner[b] implies
+            next[b] != 0 && next[b] <= c && above[b] <= above[c] && nth[b] < nth[c])
+}
+
+ghost fn one_more_follows(
+    owner: [usize],
+    next: [usize],
+    above: [usize],
+    nth: [usize],
+    last: usize,
+    b: usize,
+    c: usize
+)
+    requires last < owner.len &&
+        next.len == owner.len &&
+        above.len == owner.len &&
+        nth.len == owner.len &&
+        b < last &&
+        c <= last
+    requires c < last implies is_followed(owner, next, above, nth, b, c)
+    requires owner[b] == owner[last] implies
+        next[b] != 0 && next[b] <= last && above[b] <= above[last] && nth[b] < nth[last]
+    ensures is_followed(owner, next, above, nth, b, c)
+{}
+
 impl Tree {
+    pub ghost fn the_order_holds(self, b: usize, c: usize)
+        requires 1 <= b && b < c && c < self.owner.len && self.owner[c] == self.owner[b]
+        ensures self.next[b] != 0 &&
+            self.next[b] <= c &&
+            self.above[b] <= self.above[c] &&
+            self.nth[b] < self.nth[c]
+    {
+        assert is_followed(self.owner, self.next, self.above, self.nth, b, c)
+    }
+
+    ghost fn the_last_one_is_followed_by_none(self, b: usize)
+        requires 1 <= b && b < self.owner.len
+        ensures self.last[self.owner[b]] != 0 &&
+            b <= self.last[self.owner[b]] &&
+            self.above[b] <= self.above[self.last[self.owner[b]]] &&
+            self.nth[b] <= self.nth[self.last[self.owner[b]]]
+    {
+        let last = self.last[self.owner[b]]
+        assert self.owner[last] == self.owner[b]
+        assert b < last implies is_followed(self.owner, self.next, self.above, self.nth, b, last)
+    }
+
+    ghost fn it_is_still_followed(
+        self,
+        owner: [usize],
+        next: [usize],
+        above: [usize],
+        nth: [usize],
+        b: usize,
+        c: usize
+    )
+        requires 1 <= b &&
+            b < c &&
+            c < self.owner.len &&
+            self.owner.len <= owner.len &&
+            self.owner.len <= next.len &&
+            self.owner.len <= above.len &&
+            self.owner.len <= nth.len
+        requires owner[b] == self.owner[b] &&
+            owner[c] == self.owner[c] &&
+            above[b] == self.above[b] &&
+            above[c] == self.above[c] &&
+            nth[b] == self.nth[b] &&
+            nth[c] == self.nth[c]
+        requires b != self.last[self.owner[b]] implies next[b] == self.next[b]
+        ensures is_followed(owner, next, above, nth, b, c)
+    {
+        assert is_followed(self.owner, self.next, self.above, self.nth, b, c)
+        assert self.owner[c] == self.owner[b] implies c <= self.last[self.owner[b]]
+    }
+
+    ghost fn none_comes_between(self, b: usize, c: usize)
+        requires 1 <= b && b < c && c < self.owner.len
+        requires self.next[b] == 0 || c < self.next[b]
+        ensures self.owner[c] != self.owner[b]
+    {
+        if self.owner[c] == self.owner[b] { self.the_order_holds(b, c) }
+    }
+
+    pub fn after(self, b: usize) -> usize
+        requires 1 <= b && b < self.owner.len
+        ensures result == self.next[b] &&
+            result < self.owner.len &&
+            (result != 0 implies b < result && self.owner[result] == self.owner[b])
+        ensures forall c in b + 1.. if result == 0 {
+            self.owner.len
+        } else {
+            result
+        }: self.owner[c] != self.owner[b]
+    {
+        let next = self.next[b]
+        assert forall c in b + 1.. if next == 0 { self.owner.len } else { next }: self.owner[c] !=
+            self.owner[b] by self.none_comes_between(b, c)
+        next
+    }
+
     pub fn new() -> Tree
         needs Alloc
         ensures result.owner.len == 1 &&
@@ -62,7 +204,16 @@ impl Tree {
         var last: Vec<usize> = []
         eight_more(mut first)
         eight_more(mut last)
-        Tree { owner: [usize.MAX], used: [1], next: [0], first: move first, last: move last }
+        Tree {
+            owner: [usize.MAX],
+            used: [1],
+            next: [0],
+            first: move first,
+            last: move last,
+            above: [0],
+            below: [0],
+            nth: [0]
+        }
     }
 
     pub fn needs_block(self, box: usize) -> bool
@@ -83,15 +234,68 @@ impl Tree {
         ensures forall s in 0..old(self).first.len: s != box || old(self).first[box] != 0 implies
             self.first[s] == old(self).first[s]
         ensures forall s in old(self).first.len..self.first.len: self.first[s] == 0
+        ensures old(self).first[box] == 0 implies self.first[box] == old(self).owner.len
+        ensures forall b in 0..old(self).owner.len: self.above[b] == old(self).above[b]
     {
         let b = self.owner.len
+        let last = self.last[box]
+        assert forall i in 1..b: self.owner[i] == box implies
+            last != 0 &&
+                i <= last &&
+                self.above[i] <= self.above[last] &&
+                self.nth[i] <= self.nth[last] by self.the_last_one_is_followed_by_none(i)
         self.owner.push(box)
         self.used.push(1)
         self.next.push(0)
         eight_more(mut self.first)
         eight_more(mut self.last)
-        if self.last[box] == 0 { self.first[box] = b } else { self.next[self.last[box]] = b }
+        if last == 0 {
+            self.first[box] = b
+            self.above.push(0)
+            self.nth.push(0)
+        } else {
+            self.next[last] = b
+            let n = self.nth[last]
+            let up = if n == 0 {
+                last
+            } else if n % 8 == 0 {
+                self.next[self.above[last]]
+            } else {
+                self.above[last]
+            }
+            assert self.above[last] <= up && 1 <= up && up <= last && self.owner[up] == box
+            self.above.push(up)
+            self.nth.push(n + 1)
+            if self.below[up] == 0 { self.below[up] = b }
+        }
+        self.below.push(0)
         self.last[box] = b
+        assert forall i in 1..b: self.owner[i] == old(self).owner[i] &&
+            self.above[i] == old(self).above[i] &&
+            self.nth[i] == old(self).nth[i] &&
+            (i != last implies self.next[i] == old(self).next[i])
+        assert forall i in 1..b, c in i + 1..b: is_followed(
+            self.owner,
+            self.next,
+            self.above,
+            self.nth,
+            i,
+            c
+        ) by old(self).it_is_still_followed(self.owner, self.next, self.above, self.nth, i, c)
+        assert forall i in 1..b: self.owner[i] == box implies
+            self.above[i] <= self.above[b] &&
+                self.nth[i] < self.nth[b] &&
+                self.next[i] != 0 &&
+                self.next[i] <= b
+        assert self.owner.len == b + 1
+        assert forall i in 1..b, c in i + 1..b + 1: is_followed(
+            self.owner,
+            self.next,
+            self.above,
+            self.nth,
+            i,
+            c
+        ) by one_more_follows(self.owner, self.next, self.above, self.nth, b, i, c)
     }
 
     pub fn add_lane(mut self, box: usize) -> usize
@@ -102,7 +306,10 @@ impl Tree {
         ensures identical(self.owner, old(self).owner) &&
             identical(self.first, old(self).first) &&
             identical(self.last, old(self).last) &&
-            identical(self.next, old(self).next)
+            identical(self.next, old(self).next) &&
+            identical(self.above, old(self).above) &&
+            identical(self.below, old(self).below) &&
+            identical(self.nth, old(self).nth)
         ensures self.used.len == old(self).used.len
         ensures forall b in 0..self.used.len: self.used[b] ==
             old(self).used[b] + if b == self.last[box] { 1 } else { 0 }
