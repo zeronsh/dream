@@ -282,6 +282,8 @@ impl<M: Machine> Resolver<'_, M> {
             if (at as usize) < n {
                 busy |= self.c.occ[2 * at as usize];
             }
+            let fixed = |i: usize| f.opnds(&f.insts[i]).iter().filter(|o| o.con == Con::Fixed).fold(0, |s, o| s | 1 << o.preg().0);
+            busy |= if at > 0 { fixed(at as usize - 1) } else { 0 } | if (at as usize) < n { fixed(at as usize) } else { 0 };
             let from = self.out.steps.len() as u32;
             self.sequence(group, busy);
             let to = self.out.steps.len() as u32;
@@ -420,6 +422,8 @@ impl<M: Machine> Resolver<'_, M> {
     }
 
     fn sequence(&mut self, mut m: Vec<Step>, busy: u64) {
+        let touched = m.iter().flat_map(|s| [s.dst, s.src]).fold(0, |s, l| if let Loc::Reg(r) = l { s | 1 << r.0 } else { s });
+        let unused = self.p.avail.0 & !busy & !touched;
         m.retain(|s| s.dst != s.src);
         while !m.is_empty() {
             let mut progress = false;
@@ -438,6 +442,7 @@ impl<M: Machine> Resolver<'_, M> {
                 continue;
             }
             let s = m[0];
+            let mut length = 1;
             let all_regs = {
                 let mut at = s.src;
                 let mut ok = s.dst.is_reg() && s.src.is_reg();
@@ -445,11 +450,16 @@ impl<M: Machine> Resolver<'_, M> {
                     let n = m.iter().find(|x| x.dst == at).unwrap();
                     at = n.src;
                     ok &= n.src.is_reg();
+                    length += 1;
                 }
                 ok
             };
-            let free = self.p.avail.inter(M::VECS).0 & !busy;
-            if all_regs && (s.class != Class::Vec || free == 0) {
+            let free = match s.class {
+                Class::Vec => unused & M::VECS.0,
+                Class::Gpr if length > 2 => unused & M::GPRS.0 & M::CALLER_SAVED.0,
+                _ => 0,
+            };
+            if all_regs && free == 0 {
                 let bytes = m.iter().map(|s| s.bytes).max().unwrap().max(32);
                 self.out.steps.push(Step { swap: true, bytes, ..s });
                 m.remove(0);
