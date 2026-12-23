@@ -1,0 +1,11 @@
+[package]
+name = "tls"
+version = "0.1.0"
+public = ["tls", "tls.certificates", "tls.kem", "tls.nist", "tls.rsa"]
+
+[from_std]
+tls = "tls"
+certificates = "tls.certificates"
+kem = "tls.kem"
+nist = "tls.nist"
+rsa = "tls.rsa"

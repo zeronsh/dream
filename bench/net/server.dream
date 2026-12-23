@@ -1,12 +1,12 @@
 use std.address.Address
-use std.certificates.Identity
+use tls.certificates.Identity
 use http.{HttpError, Reply, Request, Settings, serve}
 use http.httpwire.Limits
 use std.json.Json
 use std.net.{Listener, Net, Socket}
 use std.os.IoError
 use std.task.Cancelled
-use std.tls.Tls
+use tls.Tls
 use http.websocket.{Inbox, Message as Said, Outbox, SocketSettings}
 
 @derive(Json)

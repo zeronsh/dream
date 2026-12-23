@@ -1,3 +1,5 @@
+@trusted
+
 use std.alloc.{give_bytes, take_bytes}
 use std.intrinsics.{atomic_cas, atomic_load, int_to_ptr, mut_slice_from_raw, size_of}
 use std.option.Option

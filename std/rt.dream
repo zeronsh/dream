@@ -94,7 +94,7 @@ pub fn write_pending_output() {
 const BLAME_WORD: usize = 32
 const MOST_BLAME: usize = 128 * (usize.BITS as usize / 8)
 
-@internal
+@raw
 @cold
 @noinline
 pub fn keep_blame(path: [u8], problem: str) {

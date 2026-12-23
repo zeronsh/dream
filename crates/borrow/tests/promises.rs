@@ -20,7 +20,8 @@ fn listed(kind: &str) -> BTreeSet<String> {
 
 #[test]
 fn every_promise_of_std_has_its_test() {
-    let (p, _, _, asts) = common::compile(&[]);
+    let (p, sources, diags, asts) = common::compile_with_packages();
+    assert!(diags.is_empty(), "{}", diags.iter().map(|d| d.render(&sources, false)).collect::<String>());
     let mut wrong = String::new();
     let mut found: BTreeSet<String> = BTreeSet::new();
     for a in &asts {
@@ -37,7 +38,7 @@ fn every_promise_of_std_has_its_test() {
         }
     }
     let all: BTreeSet<String> = PROMISES.iter().flat_map(|k| listed(k).into_iter().map(move |x| format!("{k} {x}"))).collect();
-    wrong += &differences("attributes of std", &found, &all);
+    wrong += &differences("attributes of std and the packages", &found, &all);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     for line in LIST.lines() {
         let Some((what, by)) = line.split_once(" by ") else {
@@ -77,8 +78,8 @@ fn is_callback(sig: &FnSig, b: &Body, e: ExprId) -> bool {
 }
 fn holds_callback(sig: &FnSig, b: &Body, t: Ty) -> bool {
     t.any(&mut |x| match x.kind() {
-        TyKind::Fn(_) => true,
-        TyKind::Param(i, _) => sig.generics.params.get(i as usize).is_some_and(|g| matches!(g.kind, GenericKind::Implicit(_))),
+        TyKind::Fn(f) => f.kind.is_borrowed(),
+        TyKind::Param(i, _) => sig.generics.params.get(i as usize).is_some_and(|g| matches!(g.kind, GenericKind::Implicit(t) if holds_callback(sig, b, t))),
         TyKind::Closure(_, c, _) => (c as usize) < b.closures.len() && b.closures[ClosureId(c)].captures.iter().any(|k| holds_callback(sig, b, b.locals[k.local].ty)),
         _ => false,
     })
@@ -86,7 +87,7 @@ fn holds_callback(sig: &FnSig, b: &Body, t: Ty) -> bool {
 
 #[test]
 fn callbacks_that_outlive_a_call_are_announced() {
-    let (p, ..) = common::compile(&[]);
+    let (p, ..) = common::compile_with_packages();
     let (mut silent, mut found) = (BTreeSet::new(), BTreeSet::new());
     each_expr(&p, |d, b, e| {
         let Some((Intrinsic::AddrOf | Intrinsic::FnAddr | Intrinsic::PtrStore, args)) = operands(&p, b, e) else { return };
@@ -104,7 +105,7 @@ fn callbacks_that_outlive_a_call_are_announced() {
 
 #[test]
 fn sealed_types_show_what_they_hold() {
-    let (p, ..) = common::compile(&[]);
+    let (p, ..) = common::compile_with_packages();
     let mut hidden = BTreeSet::new();
     for (d, a) in p.adts.iter() {
         if !p.defs[*d].sealed {

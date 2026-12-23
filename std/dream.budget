@@ -71,8 +71,6 @@ std.sys 203
 std.tape 23
 std.task 196
 std.thread 79
-std.tickets 10
-std.tls 24
 std.users 3
 std.variables 15
 std.vdso 6

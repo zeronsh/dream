@@ -1,5 +1,5 @@
 use std.address.{Address, Ip}
-use std.certificates.{Identity, Roots}
+use tls.certificates.{Identity, Roots}
 use std.checksum.from_base64
 use std.fakenet.{FakeNet, Weather}
 use http.{Call, ClientSettings, Connection, HttpError, Settings, fetch, serve}
@@ -8,7 +8,7 @@ use std.os.{FakeClock, IoError, MemFs, Reason}
 use std.rand.Random
 use std.task.{Cancelled, Task, TaskIo}
 use std.time.{Duration, Time, millis, seconds}
-use std.tls.{Tls, TlsError}
+use tls.{Tls, TlsError}
 
 const ROOT: str =
     "\n-----BEGIN CERTIFICATE-----\nMIIBSDCB76ADAgECAhRIVCzrlSVkNSnt3GvFgMPQ3m+TojAKBggqhkjOPQQDAjAZMRcwFQYDVQQDDA5yb290IG9mIGEgdGVzdDAgFw0yMDAxMDEwMDAwMDBaGA8yMTIwMDEwMTAwMDAwMFowGTEXMBUGA1UEAwwOcm9vdCBvZiBhIHRlc3QwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAASbPmV5z8jjxndzb6oeioNJ9OHMpwmXSi2ckYu+18gBURK67FcD4EotsNFf77rwxurpYbTBnbtHmewBVdUfmQp7oxMwETAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0gAMEUCIQDQAADIATQ5lTmr8gVQNJHEejdKS2JZsR88gHYbjl/QCAIgPgoIePaicAnbuvvq61fW93Wekec/2O8UXVbnbKpT9/Q=\n-----END CERTIFICATE-----\n"

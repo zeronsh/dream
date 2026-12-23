@@ -1,3 +1,5 @@
+@trusted
+
 use std.cpu.{has_newer_cpu, on_newer_cpu}
 use std.intrinsics.{mul_wide, multiply_high_52, multiply_low_52}
 use std.modular.{is_same, mask_of}

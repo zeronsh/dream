@@ -289,7 +289,7 @@ fn what_std_rests_on_is_recorded() {
     }
     let recorded = || std::fs::read_to_string(copy.join("dream.assume")).unwrap();
     let before = recorded();
-    for part in ["tls.dream", "vec.dream", ""] {
+    for part in ["net.dream", "vec.dream", ""] {
         let checked = compiler(&["check", "--release", "--check-proofs", copy.join(part).to_str().unwrap()]);
         assert!(checked.exit == 0, "std/{part}\n{}", checked.stderr);
         assert!(recorded() == before, "`dream check --release --check-proofs std/{part}` changed std/dream.assume");

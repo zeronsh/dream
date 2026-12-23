@@ -21,6 +21,7 @@ const CLOSE_ON_EXEC: u32 = 0o2000000
 const NO_SIGNAL: u32 = 0x4000
 const MOST_INHERITED: usize = 1024
 const MOST_AT_ONCE: usize = 65536
+const NOWHERE: i32 = 1048575
 
 @sealed
 pub linear struct Socket {
@@ -28,6 +29,12 @@ pub linear struct Socket {
     session: usize = 0
     thread: OfTasks = OfTasks {}
 }
+
+@raw
+pub fn socket_of_session(session: usize) -> Socket { Socket { fd: NOWHERE, session } }
+
+@raw
+pub fn say_secure(mut listener: Listener) { listener.secure = true }
 
 @raw
 pub fn forget_socket(move socket: Socket) {

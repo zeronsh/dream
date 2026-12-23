@@ -1,3 +1,5 @@
+@trusted
+
 use std.rand.system_random
 use std.checksum.to_base64
 use std.address.Ip
@@ -5,11 +7,11 @@ use std.calendar.seconds_of
 use std.curve25519.{ed25519_public, ed25519_sign, ed25519_verify}
 use std.digest.{Digest, HashKind}
 use std.hash.hash_with
-use std.nist.NistCurve
+use tls.nist.NistCurve
 use std.intrinsics.{on_android, on_windows}
 use std.os.{Env, FakeEnv, Fs, IoError, MemFs, check}
 use std.rand.Random
-use std.rsa.{Padding, RsaPublic, RsaSecret}
+use tls.rsa.{Padding, RsaPublic, RsaSecret}
 use std.sys
 use std.time.{Date, Time}
 

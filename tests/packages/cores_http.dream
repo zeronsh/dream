@@ -1,6 +1,6 @@
 use std.address.Address
 use std.alloc.SharedArena
-use std.certificates.{Identity, Roots}
+use tls.certificates.{Identity, Roots}
 use std.cores.{Cores, FakeCores}
 use std.fakenet.Weather
 use http.hpack.{Keep, Table, write_field}
@@ -11,7 +11,7 @@ use std.sim.each_seed
 use std.sync.Atomic
 use std.task.{Cancelled, Task}
 use std.time.{Duration, millis, seconds}
-use std.tls.Tls
+use tls.Tls
 
 const ROOT: str =
     "\n-----BEGIN CERTIFICATE-----\nMIIBSDCB76ADAgECAhRIVCzrlSVkNSnt3GvFgMPQ3m+TojAKBggqhkjOPQQDAjAZMRcwFQYDVQQDDA5yb290IG9mIGEgdGVzdDAgFw0yMDAxMDEwMDAwMDBaGA8yMTIwMDEwMTAwMDAwMFowGTEXMBUGA1UEAwwOcm9vdCBvZiBhIHRlc3QwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAASbPmV5z8jjxndzb6oeioNJ9OHMpwmXSi2ckYu+18gBURK67FcD4EotsNFf77rwxurpYbTBnbtHmewBVdUfmQp7oxMwETAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0gAMEUCIQDQAADIATQ5lTmr8gVQNJHEejdKS2JZsR88gHYbjl/QCAIgPgoIePaicAnbuvvq61fW93Wekec/2O8UXVbnbKpT9/Q=\n-----END CERTIFICATE-----\n"

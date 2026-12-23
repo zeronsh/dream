@@ -1,3 +1,5 @@
+@trusted
+
 use std.keccak.{permute, sha3_256, sha3_512, shake128, shake256, word_from}
 use std.modular.mask_of
 use std.option.Option

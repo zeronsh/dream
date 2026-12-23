@@ -1,3 +1,5 @@
+@trusted
+
 use std.checksum.from_hex
 use std.digest.{HashKind, Hmac}
 use std.intrinsics.{black_box, mul_wide}

@@ -1,7 +1,9 @@
+@trusted
+
 use std.address.{Address, Ip}
 use std.alloc.{Heap, give_bytes, take_bytes}
 use std.checksum.from_hex
-use std.certificates.{
+use tls.certificates.{
     Certificate, CertificateError, Identity, KeyParts, Purpose, Roots, Signing, check_chain,
     is_signed
 }
@@ -12,14 +14,14 @@ use std.dns.{Record, RecordKind}
 use std.fmt.Fmt
 use std.hash.hash_with
 use std.intrinsics.{fn_addr, int_to_ptr, mut_slice_from_raw, on_cores, size_of, slice_from_raw}
-use std.kem.{KemSecret, PUBLIC, SEALED, seal_with}
+use tls.kem.{KemSecret, PUBLIC, SEALED, seal_with}
 use std.mem.replace
 use std.memory.lasting
 use std.net.{
     Handle, Interface, Letters, Listener, Net, OsNet, Peer, Post, Security, Setting, Socket,
-    read_part
+    forget_socket, read_part, say_secure, socket_of_session
 }
-use std.nist.NistCurve
+use tls.nist.NistCurve
 use std.os.{File, Fs, IoError, Reason}
 use std.rand.{Random, system_random}
 use std.room.Space
@@ -27,7 +29,7 @@ use std.rt.keep_blame
 use std.seal.{Cipher, SealKey, is_equal_in_constant_time}
 use std.sync.{end_turn, take_turn}
 use std.task.{Cancelled, Io}
-use std.tickets.{Saved, Terms, keep_ticket, take_ticket}
+use tls.tickets.{Saved, Terms, keep_ticket, take_ticket}
 use std.time.{Date, Duration, Time, millis, seconds}
 
 const CHANGE: u8 = 20
@@ -370,7 +372,6 @@ struct Session {
     resumed: bool = false
 }
 
-const NOWHERE: i32 = 1048575
 const SOCKET: usize = 4096 - 64
 const TURN: usize = SOCKET - 64
 const WHOLE: usize = 4096 + IN_ROOM + OUT_ROOM
@@ -403,7 +404,7 @@ fn begin(move socket: Socket, serves: bool, host: str) -> Socket {
     session_at(at).store(Session { serves, host_at, host_len })
     turn_at(at).store(0)
     socket_at(at).store(move socket)
-    Socket { fd: NOWHERE, session: at }
+    socket_of_session(at)
 }
 
 @inline
@@ -472,7 +473,8 @@ fn outgoing(at: usize) -> mut [u8]
 }
 
 fn end(move socket: Socket) -> Socket {
-    let Socket { session: at, .. } = move socket
+    let at = socket.session
+    forget_socket(move socket)
     let (host_at, host_len) = ask(at, |s| (s.host_at, s.host_len))
     let (notes_at, notes_len) = ask(at, |s| (s.notes_at, s.notes_len))
     drop_kept(host_at, host_len)
@@ -2380,7 +2382,7 @@ impl Net for Tls {
     {
         if self.identities.len == 0 { fail NotSupported }
         var listener = Net.listen(at, shared)?
-        listener.secure = true
+        say_secure(mut listener)
         listener
     }
     fn security(self, socket: Socket) -> Option<Security>
@@ -2742,8 +2744,8 @@ fn hand_over(from: usize, to: usize, size: usize) {
 
 test "new keys after many records, and when the other side asks" {
     provide Net = OsNet {}
-    let first = begin(Socket { fd: NOWHERE }, true, "")
-    let second = begin(Socket { fd: NOWHERE }, false, "")
+    let first = begin(socket_of_session(0), true, "")
+    let second = begin(socket_of_session(0), false, "")
     let (a, b) = (first.session, second.session)
     let flow = Flow.of(Aes128, Secret.first(HashKind.Sha256))
     for at in [a, b] {
@@ -2771,8 +2773,8 @@ test "new keys after many records, and when the other side asks" {
     })
     hand_over(b, a, asks)
     expect try tls.read_some(a, mut into) is Err(_) && ask(a, |s| s.answers)
-    let Socket { .. } = end(move first)
-    let Socket { .. } = end(move second)
+    forget_socket(end(move first))
+    forget_socket(end(move second))
 }
 
 test "the connection of RFC 8448" {

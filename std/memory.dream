@@ -90,7 +90,7 @@ pub ghost fn agreed() -> bool
 pub struct Keeps<T> {}
 
 impl<T> Keeps<T> {
-    @internal
+    @raw
     @raw
     @inline
     pub fn of(p: ptr<T>) -> Keeps<T> { Keeps {} }

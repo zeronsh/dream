@@ -1,6 +1,6 @@
 use std.path
 use std.address.{Address, Ip, split_port}
-use std.certificates.{Certificate, Identity, Roots, SecretKey}
+use tls.certificates.{Certificate, Identity, Roots, SecretKey}
 use std.checksum.{
     Sha256, adler32, crc32, crc32_more, crc32c, crc32c_more, from_base64, from_hex, sha256,
     to_base64, to_hex

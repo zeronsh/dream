@@ -73,12 +73,12 @@ pub struct Reason { code: u32 }
 impl Copy for Reason {}
 
 impl Reason {
-    @internal
+    @raw
     pub fn of(code: u32, tell: usize) -> Reason {
         thread_ptr().add(TELLER_WORD).store(tell)
         Reason { code }
     }
-    @internal
+    @raw
     pub fn code(self) -> u32 { self.code }
 
     fn tell(self) -> bool {

@@ -1,3 +1,5 @@
+@trusted
+
 use std.checksum.from_hex
 use std.cpu.on_newer_cpu
 use std.digest.{Digest, HashKind, Hasher}
@@ -5,7 +7,7 @@ use std.intrinsics.mul_wide
 use std.limbs.add_times
 use std.modular.{is_nothing, is_same, mask_of}
 use std.option.Option
-use std.powers.{Powers, both_powers}
+use tls.powers.{Powers, both_powers}
 
 const MOST: usize = 128
 const MOST_BYTES: usize = 1024
