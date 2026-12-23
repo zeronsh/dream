@@ -76,7 +76,7 @@ impl Terms {
             }
             _ => 0,
         };
-        let most = parts.iter().filter(|p| p.0 != r).fold(off as u128, |n, (a, k)| n + self.bound(*a) as u128 * *k as u128);
+        let most = parts.iter().filter(|p| p.0 != r).fold(off as u128, |n, (a, k)| n.saturating_add(self.bound(*a) as u128 * *k as u128));
         parts.contains(&(r, 1)) && most < size as u128
     }
     pub fn accessed(&mut self, p: T, classes: Vec<(u32, u32)>, apart: bool) {
