@@ -360,6 +360,7 @@ pub fn ask<S: Marks>(mut a: Axis<S>, t: Tree, box: usize)
         as_roomy(old(a), a)
     ensures a.share.bends.len == t.first.len &&
         forall p in 0..t.first.len: a.share.bends[p] == (p == box || old(a).share.bends[p])
+    ensures forall s in 0..t.first.len: a.share.asks[s] == (s == box || old(a).share.asks[s])
     ensures a.share.asks.len == t.first.len && a.share.asks[box] && a.share.asked.has(box / 8)
     ensures forall s in 0..t.first.len: s != box implies is_heard(old(a), a, s)
 {

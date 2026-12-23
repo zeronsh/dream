@@ -100,6 +100,24 @@ ghost fn it_stays_measured<F: Font>(
     ensures is_measured(font, now, styles, text, seen, s)
 {}
 
+ghost fn another_is_measured<F: Font>(
+    font: F,
+    x: Axis<Set>,
+    before: [Style],
+    styles: [Style],
+    text: [usize],
+    old_seen: [i32],
+    seen: [i32],
+    s: usize
+)
+    requires is_measured(font, x, before, text, old_seen, s) &&
+        s < seen.len &&
+        s < styles.len &&
+        seen[s] == old_seen[s] &&
+        identical(styles[s], before[s])
+    ensures is_measured(font, x, styles, text, seen, s)
+{}
+
 ghost fn keeps_its_words(now: Axis<Set>, before: [Style], styles: [Style], s: usize) -> bool {
     s < now.share.asks.len &&
         s < before.len &&
@@ -198,6 +216,63 @@ ghost fn who_is_up_to_date_need_not_ask<F: Font>(
     ensures is_measured(font, now, styles, text, seen, s)
 {}
 
+pub ghost fn is_the_same_but_for_words(a: Style, b: Style) -> bool {
+    identical(a, filled(b, a.words))
+}
+
+pub ghost fn is_untouched<F: Font>(was: Page<F>, now: Page<F>, s: usize) -> bool {
+    s < was.text.len &&
+        s < now.text.len &&
+        s < was.layout.styles.len &&
+        s < now.layout.styles.len &&
+        now.text[s] == was.text[s] &&
+        now.has_text(s) == was.has_text(s) &&
+        identical(now.layout.styles[s], was.layout.styles[s])
+}
+
+ghost fn it_is_untouched<F: Font>(was: Page<F>, now: Page<F>, s: usize)
+    requires s < was.text.len &&
+        s < now.text.len &&
+        now.text[s] == was.text[s] &&
+        now.layout.x.share.asks[s] == was.layout.x.share.asks[s] &&
+        identical(now.layout.styles[s], was.layout.styles[s])
+    ensures is_untouched(was, now, s)
+{}
+
+ghost fn only_texts_changed(asks: [bool], was: [Style], now: [Style], places: usize) -> bool {
+    places <= asks.len &&
+        places <= was.len &&
+        places <= now.len &&
+        forall s in 0..places: is_the_same_but_for_words(now[s], was[s]) &&
+            (!asks[s] implies identical(now[s], was[s]))
+}
+
+ghost fn one_text_changed(asks: [bool], was: [Style], now: [Style], places: usize, s: usize)
+    requires places <= asks.len && places <= was.len && places <= now.len && s < places
+    requires forall i in 0..places: i != s implies identical(now[i], was[i])
+    requires is_the_same_but_for_words(now[s], was[s])
+    requires !asks[s] implies identical(now[s], was[s])
+    ensures only_texts_changed(asks, was, now, places)
+{
+    assert forall i in 0..places: identical(was[i], filled(was[i], was[i].words))
+}
+
+ghost fn only_texts_changed_twice(
+    asks: [bool],
+    was: [Style],
+    mid: [Style],
+    now: [Style],
+    places: usize
+)
+    requires only_texts_changed(asks, was, mid, places) &&
+        only_texts_changed(asks, mid, now, places)
+    ensures only_texts_changed(asks, was, now, places)
+{
+    assert forall s in 0..places: is_the_same_but_for_words(mid[s], was[s]) &&
+        is_the_same_but_for_words(now[s], mid[s]) &&
+        (!asks[s] implies identical(mid[s], was[s]) && identical(now[s], mid[s]))
+}
+
 pub ghost fn all_live_on(was: Layout, now: Layout) -> bool {
     forall s in 0..was.boxes.tree.first.len: was.has(s) implies now.has(s)
 }
@@ -235,11 +310,9 @@ impl<F: Font> Page<F> {
         requires self.layout.has(s)
         ensures all_live_on(old(self).layout, self.layout)
         ensures identical(self.layout.boxes, old(self).layout.boxes) &&
-            self.layout.x.share.asks[s] &&
+            self.has_text(s) &&
             self.text[s] == text
-        ensures forall i in 0..self.text.len: i != s implies
-            self.text[i] == old(self).text[i] &&
-                identical(self.layout.styles[i], old(self).layout.styles[i])
+        ensures forall i in 0..self.text.len: i != s implies is_untouched(old(self), self, i)
         ensures identical(
             self.layout.styles[s],
             filled(old(self).layout.styles[s], self.layout.styles[s].words)
@@ -286,6 +359,8 @@ impl<F: Font> Page<F> {
             old(self).layout,
             self.layout
         )
+        assert forall i in 0..self.text.len: i != s implies
+            is_untouched(old(self), self, i) by it_is_untouched(old(self), self, i)
     }
 
     fn catch_up(mut self, s: usize)
@@ -295,6 +370,12 @@ impl<F: Font> Page<F> {
             identical(self.layout.x, old(self).layout.x) &&
             identical(self.text, old(self).text) &&
             self.layout.is_right(true)
+        ensures only_texts_changed(
+            self.layout.x.share.asks,
+            old(self).layout.styles,
+            self.layout.styles,
+            self.text.len
+        )
         ensures is_up_to_date(self.layout.x, self.layout.styles, self.seen, s)
         ensures forall i in 0..self.text.len: i != s implies
             self.seen[i] == old(self).seen[i] &&
@@ -303,7 +384,19 @@ impl<F: Font> Page<F> {
             is_up_to_date(self.layout.x, old(self).layout.styles, old(self).seen, i) implies
             is_up_to_date(self.layout.x, self.layout.styles, self.seen, i)
     {
-        assert is_there(self.layout.x, s)
+        assert is_there(self.layout.x, s) && self.layout.x.share.asks.len == self.text.len
+        assert only_texts_changed(
+            self.layout.x.share.asks,
+            old(self).layout.styles,
+            self.layout.styles,
+            self.text.len
+        ) by one_text_changed(
+            self.layout.x.share.asks,
+            old(self).layout.styles,
+            self.layout.styles,
+            self.text.len,
+            s
+        )
         if !self.layout.x.share.asks[s] { return }
         assert self.layout.boxes.has(s) &&
             identical(
@@ -329,6 +422,19 @@ impl<F: Font> Page<F> {
         let height = self.font.tall(self.text[s], room)
         self.seen[s] = room
         self.layout.fill_height(s, height)
+        assert is_the_same_but_for_words(self.layout.styles[s], old(self).layout.styles[s])
+        assert only_texts_changed(
+            self.layout.x.share.asks,
+            old(self).layout.styles,
+            self.layout.styles,
+            self.text.len
+        ) by one_text_changed(
+            self.layout.x.share.asks,
+            old(self).layout.styles,
+            self.layout.styles,
+            self.text.len,
+            s
+        )
         assert self.layout.styles[s].words.width == self.font.wide_of(self.text[s]) &&
             self.layout.styles[s].words.height == self.font.tall_of(self.text[s], room)
         assert is_read(self.font, self.layout.styles[s], self.text[s], self.seen[s])
@@ -340,13 +446,11 @@ impl<F: Font> Page<F> {
                 self.text,
                 self.seen,
                 i
-            ) by it_stays_measured(
+            ) by another_is_measured(
                 self.font,
-                old(self).layout.x,
                 self.layout.x,
                 old(self).layout.styles,
                 self.layout.styles,
-                old(self).text,
                 self.text,
                 old(self).seen,
                 self.seen,
@@ -373,6 +477,12 @@ impl<F: Font> Page<F> {
             identical(self.layout.x.share.asks, old(self).layout.x.share.asks) &&
             identical(self.text, old(self).text) &&
             self.layout.is_right(true)
+        ensures only_texts_changed(
+            self.layout.x.share.asks,
+            old(self).layout.styles,
+            self.layout.styles,
+            self.text.len
+        )
         ensures self.layout.x.share.asked.end() == old(self).layout.x.share.asked.end() &&
             forall j in 0..self.layout.x.share.asked.end(): self.layout.x.share.asked.has(j) ==
                 (j != b && old(self).layout.x.share.asked.has(j))
@@ -383,6 +493,12 @@ impl<F: Font> Page<F> {
                     identical(self.layout.x, old(self).layout.x) &&
                     identical(self.text, old(self).text) &&
                     self.layout.is_right(true)
+                invariant only_texts_changed(
+                    self.layout.x.share.asks,
+                    old(self).layout.styles,
+                    self.layout.styles,
+                    self.text.len
+                )
                 invariant forall i in 8 * b..8 * b + lane: is_up_to_date(
                     self.layout.x,
                     self.layout.styles,
@@ -392,7 +508,20 @@ impl<F: Font> Page<F> {
             {
                 assert 8 * b + lane < self.text.len && (8 * b + lane) / 8 == b
                 assert forall i in 8 * b..8 * b + lane: i < self.text.len
+                ghost let before = self.layout.styles
                 self.catch_up(8 * b + lane)
+                assert only_texts_changed(
+                    self.layout.x.share.asks,
+                    old(self).layout.styles,
+                    self.layout.styles,
+                    self.text.len
+                ) by only_texts_changed_twice(
+                    self.layout.x.share.asks,
+                    old(self).layout.styles,
+                    before,
+                    self.layout.styles,
+                    self.text.len
+                )
                 assert forall i in 8 * b..8 * b + lane: is_up_to_date(
                     self.layout.x,
                     self.layout.styles,
@@ -437,6 +566,12 @@ impl<F: Font> Page<F> {
             identical(self.layout.x.share.asks, old(self).layout.x.share.asks) &&
             identical(self.text, old(self).text) &&
             self.layout.is_right(true)
+        ensures only_texts_changed(
+            self.layout.x.share.asks,
+            old(self).layout.styles,
+            self.layout.styles,
+            self.text.len
+        )
         ensures forall j in 0..self.layout.x.share.asked.end(): !self.layout.x.share.asked.has(j)
     {
         var end = self.layout.x.share.asked.size()
@@ -445,13 +580,32 @@ impl<F: Font> Page<F> {
                 identical(self.layout.x.share.asks, old(self).layout.x.share.asks) &&
                 identical(self.text, old(self).text) &&
                 self.layout.is_right(true)
+            invariant only_texts_changed(
+                self.layout.x.share.asks,
+                old(self).layout.styles,
+                self.layout.styles,
+                self.text.len
+            )
             invariant end <= self.layout.x.share.asked.end() &&
                 forall j in end..self.layout.x.share.asked.end(): !self.layout.x.share.asked.has(j)
             decreases end
         {
             let Some(b) = self.layout.x.share.asked.last() else { return }
             assert b < end
+            ghost let before = self.layout.styles
             self.catch_up_block(b)
+            assert only_texts_changed(
+                self.layout.x.share.asks,
+                old(self).layout.styles,
+                self.layout.styles,
+                self.text.len
+            ) by only_texts_changed_twice(
+                self.layout.x.share.asks,
+                old(self).layout.styles,
+                before,
+                self.layout.styles,
+                self.text.len
+            )
             end = b
         }
     }
@@ -476,6 +630,11 @@ impl<F: Font> Page<F> {
         ensures identical(self.layout.boxes, old(self).layout.boxes) &&
             identical(self.layout.x.share.asks, old(self).layout.x.share.asks) &&
             identical(self.text, old(self).text)
+        ensures forall s in 0..self.text.len: is_the_same_but_for_words(
+            self.layout.styles[s],
+            old(self).layout.styles[s]
+        ) &&
+            (!self.has_text(s) implies identical(self.layout.styles[s], old(self).layout.styles[s]))
         ensures self.layout.is_right(true) && self.layout.is_right(false)
         ensures forall s in 0..self.text.len: self.layout.has(s) && self.has_text(s) implies
             self.is_written(s)
@@ -538,8 +697,7 @@ impl<F: Font> Page<F> {
             identical(self.text, old(self).text) &&
             identical(self.layout.x.share.asks, old(self).layout.x.share.asks)
         ensures identical(self.layout.styles[s], filled(style, old(self).layout.styles[s].words)) &&
-            forall i in 0..self.text.len: i != s implies
-                identical(self.layout.styles[i], old(self).layout.styles[i])
+            forall i in 0..self.text.len: i != s implies is_untouched(old(self), self, i)
     {
         assert is_held(self.layout.boxes.order.parent, s) &&
             identical(self.layout.looks[s], look_of(self.layout.styles[s]))
@@ -595,6 +753,8 @@ impl<F: Font> Page<F> {
             old(self).layout,
             self.layout
         )
+        assert forall i in 0..self.text.len: i != s implies
+            is_untouched(old(self), self, i) by it_is_untouched(old(self), self, i)
     }
 
     pub fn resize(mut self, width: i32, height: i32)
@@ -665,7 +825,21 @@ impl<F: Font> Page<F> {
         ensures forall i in 0..self.text.len: self.layout.has(i) ==
             (old(self).layout.has(i) && !is_inside(old(self).layout.boxes.order.parent, i, s))
         ensures forall i in 0..self.text.len: self.layout.has(i) implies
-            self.layout.boxes.order.parent[i] == old(self).layout.boxes.order.parent[i]
+            is_untouched(old(self), self, i) &&
+                self.layout.boxes.order.parent[i] == old(self).layout.boxes.order.parent[i]
+        ensures forall i in 0..self.text.len: self.layout.boxes.order.count[i] ==
+            old(self).layout.boxes.order.count[i] -
+                if i == old(self).layout.boxes.order.parent[s] { 1 } else { 0 }
+        ensures forall i in 1..self.text.len: i != s implies
+            self.layout.boxes.order.index[i] ==
+                old(self).layout.boxes.order.index[i] - if self.layout.boxes.order.parent[i] ==
+                    old(self).layout.boxes.order.parent[s] &&
+                    old(self).layout.boxes.order.index[i] > old(self).layout.boxes.order.index[s]
+                {
+                    1
+                } else {
+                    0
+                }
     {
         self.layout.remove(s)
         assert forall i in 0..self.text.len: is_there(self.layout.x, i) by every_place_is_there(
@@ -718,7 +892,7 @@ impl<F: Font> Page<F> {
                     identical(self.layout.styles[i], old(self).layout.styles[i])) &&
                 forall i in 0..old(self).text.len: old(self).layout.has(i) implies
                     self.layout.has(i) &&
-                        self.text[i] == old(self).text[i] &&
+                        is_untouched(old(self), self, i) &&
                         self.layout.boxes.order.parent[i] == old(self).layout.boxes.order.parent[i]
         }
     {

@@ -92,6 +92,39 @@ ghost fn wider_looks_are_known(was: Order, now: Order, looks: [Look], more: [Loo
         is_held(was.parent, i) && identical(more[i], look_of(styles[i]))
 }
 
+ghost fn texts_are_kept(o: Order, was: [bool], now: [bool], places: usize) -> bool {
+    places <= was.len &&
+        places <= now.len &&
+        forall s in 0..places: is_held(o.parent, s) implies now[s] == was[s]
+}
+
+ghost fn texts_are_kept_twice(
+    mid: Order,
+    now: Order,
+    was: [bool],
+    between: [bool],
+    after: [bool],
+    places: usize
+)
+    requires texts_are_kept(mid, was, between, places) &&
+        texts_are_kept(now, between, after, places)
+    requires forall s in 0..places: is_held(now.parent, s) implies is_held(mid.parent, s)
+    ensures texts_are_kept(now, was, after, places)
+{}
+
+ghost fn who_is_held_was_held(now: Order, mid: Order, p: usize, places: usize, s: usize)
+    requires cleared(now, mid, p, places) && p != 0 && !now.holds(p) && s < places
+    requires is_held(now.parent, s)
+    ensures is_held(mid.parent, s)
+{
+    assert s != 0 implies now.holds(s) && s != p && mid.parent[s] != p && as_before(now, mid, s)
+}
+
+ghost fn who_is_held_keeps_its_text(o: Order, was: [bool], now: [bool], places: usize, s: usize)
+    requires texts_are_kept(o, was, now, places) && s < places && is_held(o.parent, s)
+    ensures now[s] == was[s]
+{}
+
 const PLAIN: Look = Look {
     words: NOTHING,
     margin: 0,
@@ -311,6 +344,12 @@ impl Layout {
             self.boxes.order.parent[i] == old(self).boxes.order.parent[i] &&
                 self.boxes.spare.of[i] == old(self).boxes.spare.of[i]
         ensures texts_stay(old(self).x, self.x)
+        ensures texts_are_kept(
+            self.boxes.order,
+            old(self).x.share.asks,
+            self.x.share.asks,
+            old(self).boxes.tree.first.len
+        )
     {
         self.boxes.give_up(p, s)
         assert forall i in 0..self.boxes.tree.first.len: i != s &&
@@ -385,6 +424,12 @@ impl Layout {
             self.boxes.spare.of[p] == old(self).boxes.spare.of[p]
         ensures cleared(self.boxes.order, old(self).boxes.order, p, self.boxes.tree.first.len)
         ensures texts_stay(old(self).x, self.x)
+        ensures texts_are_kept(
+            self.boxes.order,
+            old(self).x.share.asks,
+            self.x.share.asks,
+            old(self).boxes.tree.first.len
+        )
     {
         while self.boxes.order.head[p] != 0
             invariant identical(self.boxes.tree, old(self).boxes.tree) &&
@@ -400,6 +445,12 @@ impl Layout {
                 self.boxes.tree.first.len
             )
             invariant texts_stay(old(self).x, self.x)
+            invariant texts_are_kept(
+                self.boxes.order,
+                old(self).x.share.asks,
+                self.x.share.asks,
+                old(self).boxes.tree.first.len
+            )
             decreases self.boxes.order.count[p]
         {
             let s = self.boxes.order.head[p]
@@ -408,6 +459,23 @@ impl Layout {
             ghost let mid = self.boxes.order
             ghost let x = self.x
             self.vanish(p, s)
+            assert forall i in 0..self.boxes.tree.first.len: is_held(
+                self.boxes.order.parent,
+                i
+            ) implies is_held(mid.parent, i)
+            assert texts_are_kept(
+                self.boxes.order,
+                old(self).x.share.asks,
+                self.x.share.asks,
+                old(self).boxes.tree.first.len
+            ) by texts_are_kept_twice(
+                mid,
+                self.boxes.order,
+                old(self).x.share.asks,
+                x.share.asks,
+                self.x.share.asks,
+                old(self).boxes.tree.first.len
+            )
             assert texts_stay(old(self).x, self.x) by texts_stay_twice(old(self).x, x, self.x)
             assert half_cleared(
                 self.boxes.order,
@@ -449,6 +517,12 @@ impl Layout {
             self.boxes.tree.first.len
         )
         ensures texts_stay(old(self).x, self.x)
+        ensures texts_are_kept(
+            self.boxes.order,
+            old(self).x.share.asks,
+            self.x.share.asks,
+            old(self).boxes.tree.first.len
+        )
     {
         widen_axis(mut self.x, self.boxes.tree.owner.len + 1)
         widen_axis(mut self.y, self.boxes.tree.owner.len + 1)
@@ -521,6 +595,12 @@ impl Layout {
                 )
         }
         ensures texts_stay(old(self).x, self.x)
+        ensures texts_are_kept(
+            self.boxes.order,
+            old(self).x.share.asks,
+            self.x.share.asks,
+            old(self).boxes.tree.first.len
+        )
     {
         if self.boxes.spare.top[p] != 0 { return Some(self.boxes.take_spare(p)) }
         if !self.boxes.tree.needs_block(p) {
@@ -553,12 +633,39 @@ impl Layout {
                 took_place(self.boxes.order, old(self).boxes.order, s)
         }
         ensures texts_stay(old(self).x, self.x)
+        ensures texts_are_kept(
+            self.boxes.order,
+            old(self).x.share.asks,
+            self.x.share.asks,
+            old(self).boxes.tree.first.len
+        )
     {
         let s = self.find(p)?
         ghost let mid = self.boxes.order
         assert !old(self).boxes.order.holds(s) by was_free(mid, old(self).boxes.order, s)
         ghost let x = self.x
         self.clear_out(s)
+        assert forall i in 0..self.boxes.tree.first.len: is_held(self.boxes.order.parent, i) implies
+            is_held(mid.parent, i) by who_is_held_was_held(
+                self.boxes.order,
+                mid,
+                s,
+                self.boxes.tree.first.len,
+                i
+            )
+        assert texts_are_kept(
+            self.boxes.order,
+            old(self).x.share.asks,
+            self.x.share.asks,
+            old(self).boxes.tree.first.len
+        ) by texts_are_kept_twice(
+            mid,
+            self.boxes.order,
+            old(self).x.share.asks,
+            x.share.asks,
+            self.x.share.asks,
+            old(self).boxes.tree.first.len
+        )
         assert texts_stay(old(self).x, self.x) by texts_stay_twice(old(self).x, x, self.x)
         assert took_place(self.boxes.order, old(self).boxes.order, s) by first_room_then_order(
             self.boxes.order,
@@ -578,7 +685,9 @@ impl Layout {
         ensures forall i in 0..self.styles.len: i != s implies
             identical(self.styles[i], old(self).styles[i])
         ensures texts_stay(old(self).x, self.x)
-        ensures !self.x.share.asks[s]
+        ensures !self.x.share.asks[s] &&
+            forall i in 0..self.boxes.tree.first.len: i != s implies
+                self.x.share.asks[i] == old(self).x.share.asks[i]
     {
         let kids = self.boxes.order.count[p]
         let gap = self.looks[p].gap
@@ -742,7 +851,9 @@ impl Layout {
             old(self).boxes.tree.first.len <= self.boxes.tree.first.len
         ensures match result {
             None => true
-            Some(s) => !self.x.share.asks[s]
+            Some(s) => !self.x.share.asks[s] &&
+                forall i in 0..old(self).boxes.tree.first.len: old(self).has(i) implies
+                    self.x.share.asks[i] == old(self).x.share.asks[i]
         }
     {
         assert self.boxes.has(p)
@@ -754,6 +865,16 @@ impl Layout {
                 mid,
                 was,
                 s,
+                i
+            )
+        assert forall i in 0..was.count.len: lives(was.parent, i) implies is_held(mid.parent, i)
+        ghost let x = self.x
+        assert forall i in 0..old(self).boxes.tree.first.len: lives(was.parent, i) implies
+            x.share.asks[i] == old(self).x.share.asks[i] by who_is_held_keeps_its_text(
+                mid,
+                old(self).x.share.asks,
+                x.share.asks,
+                old(self).boxes.tree.first.len,
                 i
             )
         assert lives(mid.parent, p) &&
@@ -830,6 +951,8 @@ impl Layout {
                     0
                 }
         ensures texts_stay(old(self).x, self.x)
+        ensures forall i in 0..self.boxes.tree.first.len: self.has(i) implies
+            self.x.share.asks[i] == old(self).x.share.asks[i]
     {
         let p = self.parent(s)
         let kids = self.boxes.order.count[p]
@@ -1302,6 +1425,8 @@ impl Layout {
             identical(self.styles, old(self).styles) &&
             identical(self.looks, old(self).looks) &&
             identical(self.y, old(self).y)
+        ensures forall i in 0..self.boxes.tree.first.len: self.x.share.asks[i] ==
+            (i == s || old(self).x.share.asks[i])
         ensures self.x.share.asks[s] && self.x.share.asked.has(s / 8)
         ensures forall i in 0..self.x.share.asks.len: i != s && self.x.share.asks[i] implies
             i < old(self).x.share.asks.len && is_heard(old(self).x, self.x, i)
