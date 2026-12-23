@@ -150,9 +150,9 @@ fn outermost(ast: &Ast, stage: Stage) -> impl Iterator<Item = ItemId> {
 
 fn piece_with(asts: &[Ast], sources: &SourceMap, at: u32) -> Option<usize> {
     let file = sources.file_of(at)?;
-    let mut pieces = asts.iter().enumerate().filter(|(_, a)| a.file.0 == file);
-    let last = pieces.clone().rev().find(|(_, a)| a.tokens.first().is_some_and(|t| t.lo <= at));
-    last.or_else(|| pieces.next()).map(|(i, _)| i)
+    let pieces = asts.iter().enumerate().filter(|(_, a)| a.file.0 == file && a.written > 0);
+    let reaches = |a: &Ast| a.tokens[a.written - 1].hi >= at;
+    pieces.clone().find(|(_, a)| reaches(a)).or_else(|| pieces.last()).map(|(i, _)| i)
 }
 
 fn names_in<'t>(text: &'t str) -> impl Iterator<Item = &'t str> {
