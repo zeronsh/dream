@@ -1,0 +1,398 @@
+use std.cpu.has_newer_cpu
+use std.intrinsics.{mul_wide, multiply_high_52, multiply_low_52}
+use std.modular.{is_same, mask_of}
+use std.option.Option
+
+type Eight = Simd<u64, 8>
+type Digits = [u64; 80]
+
+const BITS: usize = 52
+const LOW: u64 = (1 << 52) - 1
+const MOST_WORDS: usize = 64
+const WINDOW: usize = 5
+const CHOICES: usize = 32
+
+@internal
+pub struct Powers {
+    n: Digits
+    square: Digits
+    factor: u64
+    words: usize
+    invariant words <= MOST_WORDS
+}
+
+fn digits_in(words: usize) -> usize { (words * 64 + 2 + BITS - 1) / BITS }
+
+fn digits_of(x: [u64], from: usize, count: usize) -> Digits {
+    assert from <= 80 && count <= 80
+    var digits: Digits = [0; 80]
+    for i in 0..count {
+        let place = (from + i) * BITS
+        let (word, shift) = (place / 64, (place % 64) as u32)
+        var digit = if word < x.len { x[word] >> shift } else { 0 }
+        if shift > 12 && word + 1 < x.len { digit |= x[word + 1] << 64 - shift }
+        digits[i] = digit & LOW
+    }
+    digits
+}
+
+fn carried(mut digits: Digits) {
+    var over = 0u64
+    for i in 0..80usize {
+        let sum = digits[i] +% over
+        digits[i] = sum & LOW
+        over = sum >> 52
+    }
+}
+
+fn words_of(digits: Digits, mut into: [u64]) -> u64 {
+    var (held, bits, at) = (0u64, 0u32, 0usize)
+    for i in 0..80usize {
+        held |= digits[i] << bits
+        bits += BITS as u32
+        if bits >= 64 {
+            if at == into.len { return held }
+            into[at] = held
+            at += 1
+            bits -= 64
+            held = digits[i] >> BITS as u32 - bits
+        }
+    }
+    0
+}
+
+@inline
+fn eights<const V: usize>(digits: Digits) -> [Eight; V] {
+    assert V <= 10
+    var all = [Eight.splat(0); V]
+    for i in 0..V { all[i] = Eight.load(digits[i * 8..i * 8 + 8]) }
+    all
+}
+
+@inline
+fn put_eights<const V: usize>(x: [Eight; V], mut into: Digits) {
+    assert V <= 10
+    for i in 0..V { x[i].store(mut into[i * 8..i * 8 + 8]) }
+}
+
+@inline
+fn step<const V: usize>(
+    mut r: [Eight; V],
+    lowest: (u64, u64),
+    a: [Eight; V],
+    n: [Eight; V],
+    firsts: (u64, u64),
+    digit: u64,
+    n_firsts: (u64, u64),
+    factor: u64
+) -> (u64, u64) {
+    let (low, high) = mul_wide(firsts.0, digit)
+    let (start, carry) = low.overflowing_add(lowest.0)
+    let times = start *% factor & LOW
+    let (more, over) = mul_wide(n_firsts.0, times)
+    let (_, last) = start.overflowing_add(more)
+    let top = high +% over +% carry as u64 +% last as u64
+    let rest = (start +% more) >> 52 | top << 12
+    let next = rest +% lowest.1 +% (firsts.1 *% digit & LOW) +% (n_firsts.1 *% times & LOW)
+    let (b, m) = (Eight.splat(digit), Eight.splat(times))
+    for i in 0..V { r[i] = r[i] + multiply_low_52(a[i], b) + multiply_low_52(n[i], m) }
+    for i in 0..V { r[i] = r[i].slide(if i + 1 < V { r[i + 1] } else { Eight.splat(0) }, 1) }
+    for i in 0..V { r[i] = r[i] + multiply_high_52(a[i], b) + multiply_high_52(n[i], m) }
+    (next, r[0].lane(1))
+}
+
+@inline
+fn settled<const V: usize>(mut x: [Eight; V]) {
+    let low = Eight.splat(LOW)
+    let places = Eight.load([1u64, 2, 4, 8, 16, 32, 64, 128])
+    var before = Eight.splat(0)
+    var (over, full) = ((0u64, 0u64), (0u64, 0u64))
+    for i in 0..V {
+        let up = x[i] >> 52
+        let sum = (x[i] & low) + before.slide(up, 7)
+        before = up
+        x[i] = sum
+        let place = (i % 8 * 8) as u32
+        let (above, equal) = (
+            (sum.lanes_gt(low).mask() as u64) << place,
+            (sum.lanes_eq(low).mask() as u64) << place
+        )
+        if i < 8 {
+            over.0 |= above
+            full.0 |= equal
+        } else {
+            over.1 |= above
+            full.1 |= equal
+        }
+    }
+    let (first, carry) = (over.0 << 1).overflowing_add(full.0)
+    let second = (over.1 << 1 | over.0 >> 63) +% full.1 +% carry as u64
+    for i in 0..V {
+        let all = if i < 8 { first ^ full.0 } else { second ^ full.1 }
+        let more = (Eight.splat(all >> (i % 8 * 8) as u32) & places).lanes_ne(Eight.splat(0))
+        x[i] = (x[i] - more) & low
+    }
+}
+
+@newer_cpu
+@noinline
+fn raise<const V: usize>(ring: Powers, mut x: [Eight; V], squarings: usize, by: [Eight; V]) {
+    let n: [Eight; V] = eights(ring.n)
+    let digits = digits_in(ring.words)
+    var a = x
+    var over = [0u64; 80]
+    for turn in 0..=squarings {
+        if turn < squarings { put_eights(a, mut over) } else { put_eights(by, mut over) }
+        var r = [Eight.splat(0); V]
+        var lowest = (0u64, 0u64)
+        let firsts = (a[0].lane(0), a[0].lane(1))
+        for i in 0..digits {
+            lowest = step(mut r, lowest, a, n, firsts, over[i], (ring.n[0], ring.n[1]), ring.factor)
+        }
+        r[0] = r[0].with_lane(0, lowest.0)
+        settled(mut r)
+        for i in 0..V { a[i] = r[i] }
+    }
+    x = a
+}
+
+@newer_cpu
+@noinline
+fn raise_two<const V: usize>(
+    rings: [Powers; 2],
+    mut x: [[Eight; V]; 2],
+    squarings: usize,
+    by: [[Eight; V]; 2]
+) {
+    let (n, m): ([Eight; V], [Eight; V]) = (eights(rings[0].n), eights(rings[1].n))
+    let (n_firsts, m_firsts) = ((rings[0].n[0], rings[0].n[1]), (rings[1].n[0], rings[1].n[1]))
+    let (n_factor, m_factor) = (rings[0].factor, rings[1].factor)
+    var (a, b) = (x[0], x[1])
+    let digits = digits_in(rings[0].words)
+    var (over_a, over_b) = ([0u64; 80], [0u64; 80])
+    for turn in 0..=squarings {
+        if turn < squarings {
+            put_eights(a, mut over_a)
+            put_eights(b, mut over_b)
+        } else {
+            put_eights(by[0], mut over_a)
+            put_eights(by[1], mut over_b)
+        }
+        var (r, t) = ([Eight.splat(0); V], [Eight.splat(0); V])
+        var (r_lowest, t_lowest) = ((0u64, 0u64), (0u64, 0u64))
+        let (a_firsts, b_firsts) = ((a[0].lane(0), a[0].lane(1)), (b[0].lane(0), b[0].lane(1)))
+        for i in 0..digits {
+            r_lowest = step(mut r, r_lowest, a, n, a_firsts, over_a[i], n_firsts, n_factor)
+            t_lowest = step(mut t, t_lowest, b, m, b_firsts, over_b[i], m_firsts, m_factor)
+        }
+        r[0] = r[0].with_lane(0, r_lowest.0)
+        t[0] = t[0].with_lane(0, t_lowest.0)
+        settled(mut r)
+        settled(mut t)
+        for i in 0..V {
+            a[i] = r[i]
+            b[i] = t[i]
+        }
+    }
+    x[0] = a
+    x[1] = b
+}
+
+@newer_cpu
+@inline
+fn chosen<const V: usize>(table: [[Eight; V]; 32], at: u64) -> [Eight; V] {
+    var one = [Eight.splat(0); V]
+    for i in 0..CHOICES {
+        let mask = Eight.splat(mask_of(is_same(i as u64, at)))
+        for k in 0..V { one[k] = one[k] | mask & table[i][k] }
+    }
+    one
+}
+
+fn window_of(x: [u64], at: usize) -> u64 {
+    let (word, shift) = (at / 64, (at % 64) as u32)
+    var bits = if word < x.len { x[word] >> shift } else { 0 }
+    if shift > 64 - WINDOW as u32 && word + 1 < x.len { bits |= x[word + 1] << 64 - shift }
+    bits & CHOICES as u64 - 1
+}
+
+fn plain_one() -> Digits {
+    var one: Digits = [0; 80]
+    one[0] = 1
+    one
+}
+
+@newer_cpu
+@noinline
+fn secret_powers<const V: usize>(
+    rings: [Powers; 2],
+    mut x: [Digits; 2],
+    exponents: [[u64; 64]; 2]
+) {
+    var unit = [[Eight.splat(0); V]; 2]
+    var base = unit
+    var result = unit
+    for s in 0..2usize {
+        unit[s] = eights(plain_one())
+        base[s] = eights(x[s])
+        result[s] = eights(rings[s].square)
+    }
+    raise_two(rings, mut result, 0, unit)
+    var tables = [[[Eight.splat(0); V]; 32]; 2]
+    var power = result
+    for i in 0..CHOICES {
+        for s in 0..2usize { tables[s][i] = power[s] }
+        raise_two(rings, mut power, 0, base)
+    }
+    var at = (rings[0].words * 64 + WINDOW - 1) / WINDOW
+    while at > 0 {
+        at -= 1
+        var by = unit
+        for s in 0..2usize { by[s] = chosen(tables[s], window_of(exponents[s], at * WINDOW)) }
+        raise_two(rings, mut result, WINDOW, by)
+    }
+    raise_two(rings, mut result, 0, unit)
+    for s in 0..2usize { put_eights(result[s], mut x[s]) }
+}
+
+@newer_cpu
+@noinline
+fn public_power<const V: usize>(ring: Powers, mut x: Digits, exponent: u64) {
+    let unit: [Eight; V] = eights(plain_one())
+    var base = eights(x)
+    raise(ring, mut base, 0, eights(ring.square))
+    var result = base
+    assert exponent & 1 == 1
+    var at = 63 - exponent.leading_zeros()
+    while at > 0 {
+        at -= 1
+        var turns = 1usize
+        while exponent >> at & 1 == 0 {
+            at -= 1
+            turns += 1
+        }
+        raise(ring, mut result, turns, base)
+    }
+    raise(ring, mut result, 0, unit)
+    put_eights(result, mut x)
+}
+
+@newer_cpu
+@noinline
+fn product<const V: usize>(ring: Powers, mut x: Digits, by: Digits) {
+    var a: [Eight; V] = eights(x)
+    raise(ring, mut a, 0, eights(by))
+    put_eights(a, mut x)
+}
+
+fn double(mut x: Digits) {
+    for i in 0..80usize { x[i] *= 2 }
+    carried(mut x)
+}
+
+fn below(mut x: [u64], extra: u64, n: [u64]) {
+    var (less, borrow) = ([0u64; 64], false)
+    for i in 0..n.len { (less[i], borrow) = x[i].borrowing_sub(n[i], borrow) }
+    let keep = mask_of(borrow as u64 & (extra ^ 1))
+    for i in 0..n.len { x[i] = less[i] ^ keep & (less[i] ^ x[i]) }
+}
+
+impl Powers {
+    @internal
+    pub fn new(n: [u64], unit: [u64], inverse: u64) -> Option<Powers> {
+        if !(n.len is 16 | 24 | 32 | 48 | 64) || unit.len != n.len || !has_newer_cpu() {
+            return None
+        }
+        var one = [0u64; 64]
+        one[..n.len].copy_from(unit)
+        let bits = digits_in(n.len) * BITS
+        for _ in n.len * 64..bits {
+            var over = 0u64
+            for i in 0..n.len {
+                let word = one[i]
+                one[i] = word << 1 | over
+                over = word >> 63
+            }
+            below(mut one[..n.len], over, n)
+        }
+        let ring = Powers {
+            n: digits_of(n, 0, 80),
+            square: digits_of(one[..n.len], 0, 80),
+            factor: inverse,
+            words: n.len
+        }
+        var square = ring.square
+        double(mut square)
+        var at = 63 - (bits as u64).leading_zeros()
+        while at > 0 {
+            at -= 1
+            let by = square
+            ring.multiply(mut square, by)
+            if bits >> at & 1 == 1 { double(mut square) }
+        }
+        Some(Powers { square: square, ..ring })
+    }
+
+    fn multiply(self, mut x: Digits, by: Digits) {
+        match self.words {
+            16 => product<3>(self, mut x, by)
+            24 => product<4>(self, mut x, by)
+            32 => product<5>(self, mut x, by)
+            48 => product<8>(self, mut x, by)
+            _ => product<10>(self, mut x, by)
+        }
+    }
+    fn reduced(self, x: Digits, n: [u64], mut into: [u64]) {
+        let over = words_of(x, mut into)
+        below(mut into, over, n)
+    }
+
+    @internal
+    pub fn public_power(self, x: [u64], exponent: u64, n: [u64], mut into: [u64]) {
+        var y = digits_of(x, 0, 80)
+        match self.words {
+            16 => public_power<3>(self, mut y, exponent)
+            24 => public_power<4>(self, mut y, exponent)
+            32 => public_power<5>(self, mut y, exponent)
+            48 => public_power<8>(self, mut y, exponent)
+            _ => public_power<10>(self, mut y, exponent)
+        }
+        self.reduced(y, n, mut into)
+    }
+    @internal
+    pub fn entered(self, x: [u64]) -> Digits {
+        var y = digits_of(x, 0, 80)
+        self.multiply(mut y, self.square)
+        y
+    }
+    @internal
+    pub fn times(self, x: [u64], by: Digits, n: [u64], mut into: [u64]) {
+        var y = digits_of(x, 0, 80)
+        self.multiply(mut y, by)
+        self.reduced(y, n, mut into)
+    }
+}
+
+@internal
+pub fn both_powers(rings: [Powers; 2], x: [u64], mut exponents: [[u64; 64]; 2], n: [[u64]; 2]) {
+    let words = rings[0].words
+    assert rings[1].words == words
+    assert words <= 32
+    let count = digits_in(words)
+    let (low, high) = (digits_of(x, 0, count), digits_of(x, count, count))
+    var rest = [low, low]
+    for s in 0..2usize {
+        var more = high
+        rings[s].multiply(mut rest[s], rings[s].square)
+        rings[s].multiply(mut more, rings[s].square)
+        rings[s].multiply(mut more, rings[s].square)
+        for i in 0..80usize { rest[s][i] += more[i] }
+        carried(mut rest[s])
+    }
+    match words {
+        16 => secret_powers<3>(rings, mut rest, exponents)
+        24 => secret_powers<4>(rings, mut rest, exponents)
+        _ => secret_powers<5>(rings, mut rest, exponents)
+    }
+    for s in 0..2usize { rings[s].reduced(rest[s], n[s], mut exponents[s][..words]) }
+}

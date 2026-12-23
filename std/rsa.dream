@@ -1,8 +1,10 @@
 use std.checksum.from_hex
 use std.digest.{Digest, HashKind, Hasher}
+use std.intrinsics.mul_wide
 use std.limbs.add_times
 use std.modular.{is_nothing, is_same, mask_of}
 use std.option.Option
+use std.powers.{Powers, both_powers}
 
 const MOST: usize = 128
 const MOST_BYTES: usize = 1024
@@ -14,6 +16,7 @@ struct Ring {
     size: usize
     inverse: u64
     square: Number
+    powers: Option<Powers>
     invariant size >= 1 && size <= MOST
 }
 
@@ -40,22 +43,27 @@ fn put_number(x: Number, mut into: [u8]) {
 }
 
 impl Ring {
-    fn of(n: Number, size: usize) -> Option<Ring> {
+    fn of(n: Number, size: usize) -> Option<Ring> { Ring.made(n, size, true) }
+    fn made(n: Number, size: usize, fast: bool) -> Option<Ring> {
         if size == 0 || size > MOST || n[0] & 1 == 0 || n[size - 1] == 0 { return None }
         var inverse = 1u64
         for _ in 0..6 { inverse = inverse *% (2 -% n[0] *% inverse) }
-        var ring = Ring { n, size, inverse: 0 -% inverse, square: [0; MOST] }
+        var ring = Ring { n, size, inverse: 0 -% inverse, square: [0; MOST], powers: None }
         let top = n[size - 1].leading_zeros() as usize
         var x: Number = [0; MOST]
         x[size - 1] = 1 << 63 - top as u32
         for _ in 0..=top { x = ring.doubled(x) }
+        if fast && size <= 64 && Powers.new(n[..size], x[..size], ring.inverse) is Some(powers) {
+            ring.powers = Some(powers)
+            return Some(ring)
+        }
         var (bits, halvings) = (size * 64, 0u32)
         while bits % 2 == 0 && bits > 64 {
             bits /= 2
             halvings += 1
         }
         for _ in 0..bits { x = ring.doubled(x) }
-        for _ in 0..halvings { x = ring.times(x, x) }
+        for _ in 0..halvings { ring.square_in_place(mut x) }
         ring.square = x
         Some(ring)
     }
@@ -83,21 +91,44 @@ impl Ring {
         rest
     }
     fn times(self, a: Number, b: Number) -> Number {
+        var x = a
+        self.multiply(mut x, b)
+        x
+    }
+    fn multiply(self, mut x: Number, by: Number) {
         let size = self.size
         var t = [0u64; MOST * 2]
-        var top = 0u64
+        for i in 0..size { t[i + size] = add_times(mut t[i..i + size], by[..size], x[i]) }
+        self.reduce(mut t, mut x)
+    }
+    fn square_in_place(self, mut x: Number) {
+        let size = self.size
+        var t = [0u64; MOST * 2]
+        for i in 0..size - 1 {
+            t[i + size] = add_times(mut t[i * 2 + 1..i + size], x[i + 1..size], x[i])
+        }
+        var (last, carry) = (0u64, false)
         for i in 0..size {
-            let carry = add_times(mut t[i..i + size], b[..size], a[i])
+            let (low, high) = mul_wide(x[i], x[i])
+            let (even, odd) = (t[i * 2], t[i * 2 + 1])
+            (t[i * 2], carry) = (even << 1 | last >> 63).carrying_add(low, carry)
+            (t[i * 2 + 1], carry) = (odd << 1 | even >> 63).carrying_add(high, carry)
+            last = odd
+        }
+        self.reduce(mut t, mut x)
+    }
+    fn reduce(self, mut t: [u64; 256], mut into: Number) {
+        let size = self.size
+        var top = false
+        for i in 0..size {
             let factor = t[i] *% self.inverse
             let passed = add_times(mut t[i..i + size], self.n[..size], factor)
-            let (high, over) = top.overflowing_add(carry)
-            let (last, more) = high.overflowing_add(passed)
-            t[i + size] = last
-            top = over as u64 +% more as u64
+            (t[i + size], top) = t[i + size].carrying_add(passed, top)
         }
-        var rest: Number = [0; MOST]
-        rest[..size].copy_from(t[size..size * 2])
-        self.below(rest, top)
+        var borrow = false
+        for i in 0..size { (into[i], borrow) = t[size + i].borrowing_sub(self.n[i], borrow) }
+        let keep = mask_of(borrow as u64 & (top as u64 ^ 1))
+        for i in 0..size { into[i] ^= keep & (into[i] ^ t[size + i]) }
     }
     fn enter(self, x: Number) -> Number { self.times(x, self.square) }
     fn leave(self, x: Number) -> Number {
@@ -111,52 +142,66 @@ impl Ring {
         borrow && is_nothing(x[self.size..])
     }
     fn public_power(self, x: Number, exponent: u64) -> Number {
+        if self.powers is Some(powers) {
+            var result: Number = [0; MOST]
+            powers.public_power(
+                x[..self.size],
+                exponent,
+                self.n[..self.size],
+                mut result[..self.size]
+            )
+            return result
+        }
         let base = self.enter(x)
         var result = base
         var at = 63 - exponent.leading_zeros()
         while at > 0 {
             at -= 1
-            result = self.times(result, result)
-            if exponent >> at & 1 == 1 { result = self.times(result, base) }
+            self.square_in_place(mut result)
+            if exponent >> at & 1 == 1 { self.multiply(mut result, base) }
         }
         self.leave(result)
     }
     fn secret_power(self, x: Number, exponent: Number) -> Number {
+        let size = self.size
+        let base = self.enter(x)
         let one = self.leave(self.square)
-        var table = [one; 16]
-        table[1] = self.enter(x)
-        for i in 2..16usize { table[i] = self.times(table[i - 1], table[1]) }
+        var table = [0u64; MOST * 32]
+        var power = one
+        for i in 0..32usize {
+            table[i * size..(i + 1) * size].copy_from(power[..size])
+            self.multiply(mut power, base)
+        }
         var result = one
-        var at = self.size * 16
+        var at = (size * 64 + 4) / 5
         while at > 0 {
             at -= 1
-            for _ in 0..4 { result = self.times(result, result) }
-            let digit = exponent[at / 16] >> (at % 16 * 4) as u32 & 15
+            for _ in 0..5 { self.square_in_place(mut result) }
+            let (word, shift) = (at * 5 / 64, (at * 5 % 64) as u32)
+            var digit = exponent[word] >> shift
+            if shift > 59 && word + 1 < size { digit |= exponent[word + 1] << 64 - shift }
             var factor: Number = [0; MOST]
-            for i in 0..16usize {
-                let mask = mask_of(is_same(i as u64, digit))
-                for k in 0..self.size { factor[k] |= mask & table[i][k] }
+            for i in 0..32usize {
+                let mask = mask_of(is_same(i as u64, digit & 31))
+                let from = table[i * size..(i + 1) * size]
+                for k in 0..size { factor[k] |= mask & from[k] }
             }
-            result = self.times(result, factor)
+            self.multiply(mut result, factor)
         }
         self.leave(result)
     }
     fn rest_of(self, x: Number, size: usize) -> Number {
-        var result: Number = [0; MOST]
-        var at = size
+        let nothing: Number = [0; MOST]
+        var result = nothing
+        var at = (size + self.size - 1) / self.size
         while at > 0 {
             at -= 1
-            var bit = 64u32
-            while bit > 0 {
-                bit -= 1
-                var twice: Number = [0; MOST]
-                var carry = false
-                for i in 0..self.size {
-                    (twice[i], carry) = result[i].carrying_add(result[i], carry)
-                }
-                twice[0] |= x[at] >> bit & 1
-                result = self.below(twice, carry as u64)
-            }
+            let from = at * self.size
+            let count = min(self.size, MOST - from)
+            var part = nothing
+            part[..count].copy_from(x[from..from + count])
+            let small = self.leave(self.enter(part))
+            result = self.sub(self.enter(result), self.sub(nothing, small))
         }
         result
     }
@@ -287,6 +332,12 @@ pub struct RsaSecret {
     dp: Number
     dq: Number
     q_inverse: Number
+    fast: Option<Fast>
+}
+
+struct Fast {
+    rings: [Powers; 2]
+    q_inverse: [u64; 80]
 }
 
 impl RsaSecret {
@@ -303,14 +354,20 @@ impl RsaSecret {
         let (p, p_size) = number_from(p)?
         let (q, q_size) = number_from(q)?
         if p_size + q_size > MOST { return None }
-        let (p, q) = (Ring.of(p, p_size)?, Ring.of(q, q_size)?)
+        let alike = p_size == q_size && p_size <= 32 && public.ring.size <= p_size * 2
+        let (p, q) = (Ring.made(p, p_size, alike)?, Ring.made(q, q_size, alike)?)
         let (dp, dq, q_inverse) = (
             number_from(dp)?.0,
             number_from(dq)?.0,
             number_from(q_inverse)?.0
         )
         if !p.is_below(dp) || !q.is_below(dq) || !p.is_below(q_inverse) { return None }
-        Some(RsaSecret { public, p, q, dp, dq, q_inverse })
+        let fast = if p.powers is Some(first) && q.powers is Some(second) {
+            Some(Fast { rings: [first, second], q_inverse: first.entered(q_inverse[..p_size]) })
+        } else {
+            None
+        }
+        Some(RsaSecret { public, p, q, dp, dq, q_inverse, fast })
     }
     pub fn size(self) -> usize { self.public.size() }
     pub fn is_for(self, n: [u8]) -> bool {
@@ -320,9 +377,23 @@ impl RsaSecret {
     fn raw_power(self, x: Number) -> Option<Number> {
         let size = self.public.ring.size
         let (p, q) = (self.p, self.q)
-        let a = p.secret_power(p.rest_of(x, size), self.dp)
-        let b = q.secret_power(q.rest_of(x, size), self.dq)
-        let h = p.times(p.enter(p.sub(a, p.rest_of(b, q.size))), self.q_inverse)
+        let (b, h) = if self.fast is Some(fast) {
+            let ns = [p.n[..p.size], q.n[..p.size]]
+            var both = [[0u64; 64]; 2]
+            both[0][..p.size].copy_from(self.dp[..p.size])
+            both[1][..p.size].copy_from(self.dq[..p.size])
+            both_powers(fast.rings, x[..size], mut both, ns)
+            var (a, less): (Number, Number) = ([0; MOST], [0; MOST])
+            fast.rings[0].times(both[0][..p.size], fast.q_inverse, ns[0], mut a[..p.size])
+            fast.rings[0].times(both[1][..p.size], fast.q_inverse, ns[0], mut less[..p.size])
+            var b: Number = [0; MOST]
+            b[..p.size].copy_from(both[1][..p.size])
+            (b, p.sub(a, less))
+        } else {
+            let a = p.secret_power(p.rest_of(x, size), self.dp)
+            let b = q.secret_power(q.rest_of(x, size), self.dq)
+            (b, p.times(p.enter(p.sub(a, p.rest_of(b, q.size))), self.q_inverse))
+        }
         var sum: Number = [0; MOST]
         sum[..q.size].copy_from(b[..q.size])
         for i in 0..p.size {
@@ -387,6 +458,14 @@ test "signatures of others and of ourselves" {
     expect !public.verify(Pkcs1, Sha384, second.bytes(), salted)
     var made = [0u8; 256]
     expect secret.sign(Pkcs1, HashKind.Sha256, first.bytes(), [], mut made) && made == simple[..]
+    let slowly = RsaSecret {
+        p: Ring.made(secret.p.n, secret.p.size, false).unwrap(),
+        q: Ring.made(secret.q.n, secret.q.size, false).unwrap(),
+        fast: None,
+        ..secret
+    }
+    made = [0u8; 256]
+    expect slowly.sign(Pkcs1, HashKind.Sha256, first.bytes(), [], mut made) && made == simple[..]
     expect secret.sign(Pss, Sha384, second.bytes(), [7u8; 48], mut made)
     expect public.verify(Pss, Sha384, second.bytes(), made)
     made[100] ^= 1
@@ -395,4 +474,67 @@ test "signatures of others and of ourselves" {
     expect !public.verify(Pkcs1, HashKind.Sha256, first.bytes(), [255u8; 256])
     expect !public.verify(Pkcs1, HashKind.Sha256, first.bytes(), [0u8; 256])
     expect RsaPublic.new(part(2), part(1)) is None && RsaPublic.new(part(0), [2u8]) is None
+}
+
+fn next_word(mut state: u64) -> u64 {
+    state = state +% 0x9e37_79b9_7f4a_7c15
+    let x = (state ^ state >> 30) *% 0xbf58_476d_1ce4_e5b9
+    let y = (x ^ x >> 27) *% 0x94d0_49bb_1331_11eb
+    y ^ y >> 31
+}
+
+test "powers on every kind of processor are the same" {
+    var state = 7u64
+    for size in [2usize, 16, 24, 32, 48, 64] {
+        for kind in 0..3usize {
+            var rings = [None, None]
+            var plain = [None, None]
+            for k in 0..2usize {
+                var n: Number = [0; MOST]
+                for i in 0..size {
+                    n[i] = match kind { 0 => next_word(mut state), 1 => u64.MAX, _ => 0 }
+                }
+                n[0] |= 1
+                n[k] |= 1
+                n[size - 1] |= 1 << 63
+                rings[k] = Ring.of(n, size)
+                plain[k] = Ring.made(n, size, false)
+            }
+            let (one, two) = (rings[0].unwrap(), rings[1].unwrap())
+            let (first, second) = (plain[0].unwrap(), plain[1].unwrap())
+            let least: Number = [0; MOST]
+            var tiny = least
+            tiny[0] = 1
+            var random = least
+            for i in 0..size { random[i] = next_word(mut state) }
+            random[size - 1] = random[size - 1] >> 1
+            for x in [least, tiny, random, one.sub(least, tiny)] {
+                for e in [3u64, 65537, 1 << 32 | 1] {
+                    expect one.public_power(x, e) == first.public_power(x, e)
+                }
+            }
+            if one.powers is Some(fast) && two.powers is Some(other) && size <= 32 {
+                var wide: Number = [0; MOST]
+                for i in 0..size * 2 { wide[i] = next_word(mut state) }
+                var exponents = [[0u64; 64]; 2]
+                for i in 0..size {
+                    for k in 0..2usize {
+                        exponents[k][i] = next_word(mut state) >> (i + 1) as u32 % 64
+                    }
+                }
+                for x in [wide, least, one.sub(least, tiny)] {
+                    var both = exponents
+                    let ns = [one.n[..size], two.n[..size]]
+                    both_powers([fast, other], x[..size * 2], mut both, ns)
+                    for k in 0..2usize {
+                        let ring = [first, second][k]
+                        var exponent = least
+                        exponent[..64].copy_from(exponents[k])
+                        expect ring.secret_power(ring.rest_of(x, size * 2), exponent)[..64] ==
+                            both[k]
+                    }
+                }
+            }
+        }
+    }
 }
