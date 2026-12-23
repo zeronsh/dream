@@ -409,7 +409,7 @@ pub fn converse<E>(
     var inbox = Inbox {
         wire,
         settings,
-        raw,
+        move raw,
         at: 0,
         end: early.len,
         message: 0,

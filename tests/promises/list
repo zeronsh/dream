@@ -104,6 +104,7 @@ callback std.thread.par_workers by std/walk.dream
 checked std.bytes.copy_back by tests/promises/broken_requirements.dream
 checked std.bytes.copy_over by tests/promises/broken_requirements.dream
 checked std.http.Block.after by std/http.dream
+checked std.http.Block.part by std/http.dream
 checked std.http.Block.put_at by std/http.dream
 checked std.http.Reply.status by tests/std/http.dream
 checked std.iter.Iter.chunks by tests/promises/broken_requirements.dream
@@ -275,6 +276,7 @@ sealed std.fakenet.FakeNetHandler by std/fakenet.dream
 sealed std.fmt.Fmt by tests/run/formatting.dream
 sealed std.fmt.Spec by std/fmt.dream
 sealed std.hash.Hasher by std/hash.dream
+sealed std.http.Block by std/http.dream
 sealed std.http.Connection by tests/std/http.dream
 sealed std.http.Reply by tests/std/http.dream
 sealed std.index.Index by std/index.dream
@@ -291,6 +293,7 @@ sealed std.mail.Answer by std/mail.dream
 sealed std.mail.Mailbox by std/mail.dream
 sealed std.map.Map by std/map.dream
 sealed std.mem.Loose by tests/run/plain_bytes.dream
+sealed std.net.Letters by tests/std/net.dream
 sealed std.net.Listener by tests/std/net.dream
 sealed std.net.Post by tests/std/dns.dream
 sealed std.net.Socket by tests/std/net.dream
