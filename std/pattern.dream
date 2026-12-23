@@ -7,7 +7,7 @@ use std.patternliterals.{
 use std.patternexact.{Exact, Trail, exact_of}
 use std.patternsteps.{
     BROKEN, EDGE, KINDS, NEWLINE, OTHER, Program, RETURN, Step, WIDE_OTHER, WIDE_WORD, WORD, Walker,
-    holds, program_of
+    holds, program_of, same_both_ways
 }
 pub use std.patternsyntax.{Options, PatternError, Trouble, Whole}
 use std.patternsyntax.{FOREVER, Part, Tree, parse}
@@ -1262,10 +1262,21 @@ fn compare_at_random(seed: u64, rounds: usize) {
             unicode: Rand.below(5) != 0
             multi_line: Rand.below(4) == 0
             crlf: Rand.below(6) == 0
+            groups: Rand.below(2) == 0
             whole: match Rand.below(10) { 0 => Words, 1 => Lines, _ => Anywhere }
         }
         let matcher = Matcher.new(text, options) else { continue }
         var cache = matcher.cache()
+        if matcher.groups is Some(program) {
+            for _ in 0..6 {
+                let input = random_text(if Rand.below(4) == 0 { 200 } else { 30 })
+                for (start, end) in all_found(matcher, mut cache, input.bytes()) {
+                    if !same_both_ways(program, mut cache.walkers[0], input.bytes(), start, end) {
+                        panic("the groups of {text} in {input:?} from {start} to {end}")
+                    }
+                }
+            }
+        }
         for _ in 0..12 {
             let input = random_text(if Rand.below(4) == 0 { 200 } else { 30 })
             agree(text, options, input.bytes(), matcher, mut cache)
