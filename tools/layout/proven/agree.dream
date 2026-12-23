@@ -136,13 +136,13 @@ ghost fn a_list_begins(t: Tree, s: Sense, a: Ledger, m: usize, i: usize, l: usiz
     its_list_begins(t.store, t.open, s, m, r, l)
 }
 
-ghost fn rank_of(b: Batch, i: usize) -> usize
+pub ghost fn rank_of(b: Batch, i: usize) -> usize
     requires i < 64
 {
     if 0 <= b.cell[RANK][i] && b.cell[RANK][i] < 64 { b.cell[RANK][i] as usize } else { 0 }
 }
 
-ghost fn its_turn_is(store: Store, m: usize, i: usize)
+pub ghost fn its_turn_is(store: Store, m: usize, i: usize)
     requires is_seat_of(store, m, i) && store.batches[m].count as usize <= FULL
     ensures rank_of(store.batches[m], i) < store.batches[m].count as usize &&
         turn_of(store.batches[m], rank_of(store.batches[m], i)) == i

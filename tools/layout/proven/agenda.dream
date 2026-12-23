@@ -1,0 +1,93 @@
+use batch.{Batch, FULL, LINK, NAME, SHAPE, MOST, sealed}
+use change.told
+use ledger.{Ledger, link_of, list_of, name_at}
+use page.Page
+use sense.{IDS, Sense, is_sensible, it_is_sensible, no_gap}
+use store.{BATCHES, Store, is_seat_of, only_batch}
+use summed.{is_calm, is_even_there}
+use tree.{Tree, is_right_name}
+use worth.{Font, head}
+use written.{a_link_leads_down, is_written}
+
+pub ghost fn is_witness(store: Store, s: Sense, dirty: [u32], q: i64, d: usize) -> bool {
+    0 <= q &&
+        q < dirty.len as i64 &&
+        dirty[q as usize] != 0 &&
+        (dirty[q as usize] as usize) < store.batches.len &&
+        (dirty[q as usize] as usize) < BATCHES &&
+        store.batches[dirty[q as usize] as usize].count > 0 &&
+        s.list[dirty[q as usize] as usize] == d as i64
+}
+
+pub ghost fn is_on(dirty: [u32], q: i64, m: usize) -> bool {
+    0 <= q && q < dirty.len as i64 && dirty[q as usize] as usize == m
+}
+
+@folded
+pub ghost fn is_listed(
+    store: Store,
+    s: Sense,
+    a: Ledger,
+    dirty: [u32],
+    pos: [i64; 0x01ff_0000],
+    spot: [i64; 0x4000_0000_0000_0000],
+    m: usize
+) -> bool
+    requires m < store.batches.len && m < BATCHES
+{
+    m != 0 && store.batches[m].count > 0 implies
+        (a.owed[m] implies is_on(dirty, pos[m], m)) &&
+            (store.batches[m].row && a.askew[list_of(s, m)] implies
+                is_witness(store, s, dirty, spot[list_of(s, m)], list_of(s, m)))
+}
+
+pub struct Layout<F: Font> {
+    page: Page<F>
+    dirty: Vec<u32>
+    width: i64
+    height: i64
+    ghost pos: [i64; 0x01ff_0000]
+    ghost spot: [i64; 0x4000_0000_0000_0000]
+    ghost sick: [bool; 0x8000_0000]
+
+    invariant forall m in 0..page.kids.tree.store.batches.len: is_listed(
+        page.kids.tree.store,
+        page.kids.count.s,
+        page.a,
+        dirty,
+        pos,
+        spot,
+        m
+    )
+    invariant forall z in 0..0x8000_0000: page.a.stale[z] &&
+        page.kids.tree.names.used[z] &&
+        !page.kids.tree.out[z] implies sick[z]
+}
+
+ghost fn nothing_is_listed(
+    store: Store,
+    s: Sense,
+    a: Ledger,
+    dirty: [u32],
+    pos: [i64; 0x01ff_0000],
+    spot: [i64; 0x4000_0000_0000_0000],
+    m: usize
+)
+    requires m < store.batches.len &&
+        m < BATCHES &&
+        is_listed(store, s, a, dirty, pos, spot, m) &&
+        dirty.len == 0
+    ensures m != 0 && store.batches[m].count > 0 implies
+        !a.owed[m] && !(store.batches[m].row && a.askew[list_of(s, m)])
+{}
+
+ghost fn it_is_quiet<F: Font>(font: F, t: Tree, s: Sense, a: Ledger, m: usize, i: usize)
+    requires is_seat_of(t.store, m, i) &&
+        forall m in 0..t.store.batches.len: m != 0 && t.store.batches[m].count > 0 implies
+            !(t.store.batches[m].row && a.askew[list_of(s, m)])
+    requires forall z in 0..0x8000_0000: a.stale[z] implies !t.names.used[z] || t.out[z]
+    ensures !a.stale[name_at(t.store.batches[m], i)] && is_even_there(t, s, a, m, i)
+{
+    a_link_leads_down(t, m, i)
+    assert is_right_name(t.store.batches[m], t.names, t.out, m, i)
+}

@@ -177,7 +177,9 @@ impl Kids {
             self.tree.store.batches[n].cell[LOW][j] == low as i64 &&
             self.tree.store.batches[n].cell[HIGH][j] == sealed(high as i64)
         ensures !result implies
-            self.tree.store.batches[n].sum == old(self).tree.store.batches[n].sum &&
+            self.tree.store.batches[n].cell[LONG][j] ==
+                old(self).tree.store.batches[n].cell[LONG][j] &&
+                self.tree.store.batches[n].sum == old(self).tree.store.batches[n].sum &&
                 self.tree.store.batches[n].peak == old(self).tree.store.batches[n].peak &&
                 self.tree.store.batches[n].low == old(self).tree.store.batches[n].low &&
                 self.tree.store.batches[n].high == old(self).tree.store.batches[n].high

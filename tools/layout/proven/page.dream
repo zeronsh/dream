@@ -2,8 +2,9 @@ use batch.{Batch, DEEP, FULL, HIGH, LINK, LONG, LOW, NAME, SHAPE, sealed}
 use change.told
 use kids.Kids
 use ledger.{
-    Ledger, Work, bare, held_of, home_of, is_entry_right, is_level_right, is_noted, is_paid,
-    it_is_noted, it_is_paid, link_of, list_of, name_at, nobody, pitch_of, under, what_is_noted
+    Ledger, Work, a_group_entry, an_entry_is_flagged, bare, held_of, home_of, is_entry_right,
+    is_level_right, is_noted, is_paid, it_is_noted, it_is_paid, link_of, list_of, name_at, nobody,
+    pitch_of, under, what_is_noted
 }
 use moves.{
     are_kids_alike, is_link_alike, is_list_alike, is_twin, is_work_alike, it_stays_level,
@@ -17,10 +18,12 @@ use sense.{IDS, Sense, is_sensible, it_is_sensible, turn_of}
 use shape.{NO_PART, Shape}
 use store.{BATCHES, Store, is_seat_of, only_batch}
 use sizes.LARGE
-use tree.{Tree, is_open, is_right_name, is_right_seat}
+use tree.{Tree, is_open, is_right_name, is_right_seat, same_frame}
 use values.only_values
-use written.{is_written, when_it_is_written}
-use worth.{Font, Head, Seen, Spot, head, is_free, seen, spot}
+use written.{a_link_leads_down, is_written, when_it_is_written}
+use worth.{
+    Font, Head, Seen, Spot, a_group_says, head, is_free, lies_along, seen, spot, what_is_flagged
+}
 
 pub struct Page<F: Font> {
     kids: Kids
@@ -29,6 +32,8 @@ pub struct Page<F: Font> {
     font: F
     ghost a: Ledger
     ghost draft: Work
+    ghost room: i64
+    ghost level: i64
 
     invariant shapes.len == kids.tree.open.len &&
         forall s in 1..shapes.len: kids.tree.open[s] == (shapes[s].open != NO_PART)
@@ -72,6 +77,70 @@ pub ghost fn as_told(b: Batch, j: usize, long: i64, deep: i64, low: i64, high: i
     }
 }
 
+ghost fn the_same_top(a: Batch, b: Batch)
+    requires same_head(a, b) &&
+        b.sum == a.sum &&
+        b.peak == a.peak &&
+        b.low == a.low &&
+        b.high == a.high
+    ensures identical(head(b), head(a))
+{}
+
+ghost fn a_plain_row_is_free<F: Font>(
+    font: F,
+    shapes: [Shape],
+    b: Batch,
+    n: usize,
+    e: Seen,
+    h: Head,
+    opened: bool,
+    pitch: i64,
+    under: i64,
+    held: i64,
+    x: Work
+)
+    requires is_entry_right(
+        font,
+        shapes,
+        spot(b, n),
+        e,
+        h,
+        opened,
+        pitch,
+        b.gap as i64,
+        under,
+        held,
+        x
+    )
+    ensures b.row && !b.bent && n != 0 implies e.low == 0 && e.high == 0
+{
+    if e.shape == 0 {
+        a_group_entry(font, shapes, spot(b, n), e, h, opened, pitch, b.gap as i64, under, held, x)
+        a_group_says(spot(b, n), bare(e), h)
+    } else {
+        an_entry_is_flagged(
+            font,
+            shapes,
+            spot(b, n),
+            e,
+            h,
+            opened,
+            pitch,
+            b.gap as i64,
+            under,
+            held,
+            x
+        )
+        what_is_flagged(shapes[e.shape as usize], spot(b, n), bare(e), h)
+        if b.row { a_row_lies_wide(shapes[e.shape as usize], b.row) }
+    }
+}
+
+ghost fn a_row_lies_wide(s: Shape, row: bool)
+    requires row
+    ensures identical(lies_along(s, row), lies_along(s, true))
+{}
+
 impl<F: Font> Page<F> {
     @inline
     pub fn write(mut self, n: usize, j: usize, long: i64, deep: u32, low: u32, high: u32) -> bool
@@ -103,6 +172,35 @@ impl<F: Font> Page<F> {
                 link_of(self.kids.tree.store, self.kids.tree.open, n, j)
             ),
             self.draft
+        )
+        ensures is_written(
+            old(self).a,
+            self.a,
+            n,
+            name_at(old(self).kids.tree.store.batches[n], j),
+            list_of(self.kids.count.s, n),
+            link_of(old(self).kids.tree.store, self.kids.tree.open, n, j)
+        ) && identical(old(self).draft, self.draft)
+        ensures !result implies
+            self.a.owed[n] == old(self).a.owed[n] &&
+                (self.kids.tree.store.batches[n].row &&
+                        (self.kids.tree.store.batches[n].bent || n == 0) ||
+                    self.a.askew[list_of(self.kids.count.s, n)] ==
+                        old(self).a.askew[list_of(self.kids.count.s, n)])
+        ensures self.kids.tree.out == old(self).kids.tree.out &&
+            self.kids.tree.loose == old(self).kids.tree.loose &&
+            same_frame(old(self).kids.tree, self.kids.tree) &&
+            identical(old(self).kids.tree.names, self.kids.tree.names)
+        ensures identical(
+            seen(self.kids.tree.store.batches[n], j),
+            as_told(
+                old(self).kids.tree.store.batches[n],
+                j,
+                long,
+                deep as i64,
+                low as i64,
+                sealed(high as i64)
+            )
         )
         ensures identical(old(self).kids.count, self.kids.count) &&
             identical(old(self).kids.gap, self.kids.gap) &&
@@ -146,12 +244,35 @@ impl<F: Font> Page<F> {
                 (!is_like(was, now) ||
                     self.kids.tree.store.batches[n].low != before.kids.tree.store.batches[n].low ||
                     self.kids.tree.store.batches[n].high != before.kids.tree.store.batches[n].high)
+        ghost self.a.owed[k] = if k == 0 { before.a.owed[k] } else { false }
         ghost self.a.owed[n] = before.a.owed[n] ||
             !identical(
                 head(self.kids.tree.store.batches[n]),
                 head(before.kids.tree.store.batches[n])
             )
-        assert is_written(before.a, self.a, n, z, id)
+        assert k != n || k == 0 by a_link_leads_down(before.kids.tree, n, j)
+        assert is_written(before.a, self.a, n, z, id, k)
+        if !news {
+            assert identical(
+                head(self.kids.tree.store.batches[n]),
+                head(before.kids.tree.store.batches[n])
+            ) by the_same_top(before.kids.tree.store.batches[n], self.kids.tree.store.batches[n])
+            assert before.kids.tree.store.batches[n].row &&
+                !before.kids.tree.store.batches[n].bent &&
+                n != 0 implies e.low == 0 && e.high == 0 by a_plain_row_is_free(
+                    self.font,
+                    self.shapes,
+                    before.kids.tree.store.batches[n],
+                    n,
+                    e,
+                    under(before.kids.tree.store, k),
+                    k > 0,
+                    before.a.pitch[n],
+                    pitch_of(before.a, k),
+                    held_of(before.kids.count.s, before.a, k),
+                    w
+                )
+        }
         assert is_sensible(self.kids.count.s) by it_is_sensible(self.kids.count)
         ghost let s = self.kids.count.s
         assert is_noted(before.kids.tree.store, s, before.a, n, j)

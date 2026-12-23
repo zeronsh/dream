@@ -16,8 +16,8 @@ use tree.{Tree, is_open, is_holding, is_right_name, is_right_seat}
 use values.only_values
 use worth.{Font, Head, Seen, Spot, head, is_free, seen, spot}
 
-pub ghost fn is_written(x: Ledger, y: Ledger, n: usize, z: usize, id: usize) -> bool
-    requires n < BATCHES && z < 0x8000_0000 && id < IDS
+pub ghost fn is_written(x: Ledger, y: Ledger, n: usize, z: usize, id: usize, k: usize) -> bool
+    requires n < BATCHES && k < BATCHES && z < 0x8000_0000 && id < IDS
 {
     y.line == x.line &&
         y.held == x.held &&
@@ -29,7 +29,8 @@ pub ghost fn is_written(x: Ledger, y: Ledger, n: usize, z: usize, id: usize) -> 
             y.stale[v] == x.stale[v] &&
                 identical(y.work[v], x.work[v]) &&
                 identical(y.note[v], x.note[v])) &&
-        (forall v in 0..0x01ff_0000: v != n implies y.owed[v] == x.owed[v]) &&
+        (forall v in 0..0x01ff_0000: v != n && (v != k || k == 0) implies y.owed[v] == x.owed[v]) &&
+        (k > 0 implies !y.owed[k]) &&
         (x.owed[n] implies y.owed[n]) &&
         (x.askew[id] implies y.askew[id]) &&
         forall v in 0..0x4000_0000_0000_0000: v != id implies y.askew[v] == x.askew[v]
@@ -67,11 +68,20 @@ pub ghost fn no_two_names(t: Tree, n: usize, j: usize, m: usize, i: usize)
     assert t.names.seat[z] == 64 * n as i64 + j as i64 && t.names.seat[z] / 64 == n as i64
 }
 
-ghost fn the_kids_are_alike(x: Ledger, y: Ledger, n: usize, z: usize, id: usize, other: i64)
+ghost fn the_kids_are_alike(
+    x: Ledger,
+    y: Ledger,
+    n: usize,
+    z: usize,
+    id: usize,
+    k: usize,
+    other: i64
+)
     requires n < BATCHES &&
+        k < BATCHES &&
         z < 0x8000_0000 &&
         id < IDS &&
-        is_written(x, y, n, z, id) &&
+        is_written(x, y, n, z, id, k) &&
         (x.home[z] != other || is_like(x.note[z], y.note[z]))
     ensures are_kids_alike(x, y, other)
 {}
@@ -109,9 +119,10 @@ pub ghost fn when_it_is_written<F: Font>(
         n < BATCHES &&
         only_batch(t.store, b, n) &&
         only_values(t.store.batches[n], b.batches[n], j)
-    requires z == name_at(t.store.batches[n], j) &&
+    requires k < BATCHES &&
+        z == name_at(t.store.batches[n], j) &&
         id == list_of(s, n) &&
-        is_written(x, y, n, z, id) &&
+        is_written(x, y, n, z, id, k) &&
         identical(y.note[z], seen(b.batches[n], j)) &&
         y.home[z] == home_of(t.store.batches[n], s, n)
     requires y.askew[id] ||
@@ -157,15 +168,16 @@ pub ghost fn when_it_is_written<F: Font>(
     assert link_of(b, t.open, m, i) == l &&
         name_at(b.batches[m], i) == name_at(t.store.batches[m], i)
     below_it(t.store, b, n, l)
-    assert l != n implies y.owed[l] == x.owed[l]
-    assert is_link_alike(t.store, b, s, s, x, y, l)
+    if m != n || i != j { one_holder(t, n, j, m, i, k) }
+    assert l != n && (l != k || l == 0) implies y.owed[l] == x.owed[l]
+    assert m != n || i != j implies is_link_alike(t.store, b, s, s, x, y, l)
     it_makes_sense(s, n)
     it_makes_sense(s, l)
     if l > 0 && !y.askew[list_of(s, l)] && under(b, l).row {
         assert s.list[l] >= 0
         assert list_of(s, l) as i64 == s.list[l]
         if s.list[l] == s.list[n] { assert list_of(s, l) == id }
-        the_kids_are_alike(x, y, n, z, id, s.list[l])
+        the_kids_are_alike(x, y, n, z, id, k, s.list[l])
         assert l == n implies t.store.batches[n].row
     }
     it_stays_level(shapes, shapes, t.store, b, t.open, t.open, s, s, x, y, m, i, m, i)
@@ -204,4 +216,15 @@ pub ghost fn when_it_is_written<F: Font>(
             a_run_is_noted(b, s, y, m, i)
         }
     }
+}
+
+ghost fn one_holder(t: Tree, n: usize, j: usize, m: usize, i: usize, k: usize)
+    requires is_seat_of(t.store, n, j) &&
+        is_seat_of(t.store, m, i) &&
+        (m != n || i != j) &&
+        k == link_of(t.store, t.open, n, j)
+    ensures k == 0 || link_of(t.store, t.open, m, i) != k
+{
+    assert is_right_seat(t.store, t.open, t.level, t.depth, t.loose, n, j)
+    assert is_right_seat(t.store, t.open, t.level, t.depth, t.loose, m, i)
 }

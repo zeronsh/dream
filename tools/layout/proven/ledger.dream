@@ -523,3 +523,20 @@ pub ghost fn an_entry_is_flagged<F: Font>(
         is_meant(shapes[e.shape as usize], at, bare(e), h, held, x.wide, x.gr) &&
         is_stretched(shapes[e.shape as usize], x.wide, x.gr)
 {}
+
+pub ghost fn a_group_is_right<F: Font>(
+    font: F,
+    shapes: [Shape],
+    at: Spot,
+    e: Seen,
+    h: Head,
+    opened: bool,
+    pitch: i64,
+    gap: i64,
+    under: i64,
+    held: i64,
+    x: Work
+)
+    requires e.shape == 0 && gap == 0 && under == pitch && is_group_worth(at, bare(e), h)
+    ensures is_entry_right(font, shapes, at, e, h, opened, pitch, gap, under, held, x)
+{}

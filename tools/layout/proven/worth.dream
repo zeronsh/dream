@@ -383,7 +383,8 @@ pub ghost fn a_group_says(at: Spot, e: Seen, h: Head)
         e.low == h.low &&
         e.high == h.high &&
         h.row == at.row &&
-        (at.bent || !h.bent)
+        (at.bent || !h.bent) &&
+        (at.row && !at.bent implies e.low == 0 && e.high == 0)
 {}
 
 pub ghost fn what_is_broad<F: Font>(

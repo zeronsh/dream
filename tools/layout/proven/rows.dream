@@ -139,7 +139,9 @@ pub ghost fn the_same_is_taken(
 }
 
 pub ghost fn is_like(e: Seen, f: Seen) -> bool {
-    e.shape == f.shape && e.long == f.long && e.low == f.low && e.high == f.high
+    e.shape == f.shape &&
+        e.long == f.long &&
+        (e.low == f.low && e.high == f.high || f.low == 0 && f.high == 0)
 }
 
 pub ghost fn a_row_stays(

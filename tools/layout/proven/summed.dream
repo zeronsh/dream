@@ -196,7 +196,8 @@ pub ghost fn is_calm<F: Font>(font: F, shapes: [Shape], t: Tree, s: Sense, a: Le
         is_sensible(s) &&
         is_in_line(t.store, s, a) &&
         t.open[0] &&
-        (forall m in 0..t.store.batches.len: t.store.batches[m].count > 0 implies !a.owed[m]) &&
+        (forall m in 0..t.store.batches.len: m != 0 && t.store.batches[m].count > 0 implies
+            !a.owed[m]) &&
         forall m in 0..t.store.batches.len, i in 0..64: is_seat_of(t.store, m, i) implies
             !a.stale[name_at(t.store.batches[m], i)] &&
                 is_paid(font, shapes, t.store, t.open, s, a, m, i) &&

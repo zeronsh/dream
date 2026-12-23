@@ -2115,5 +2115,7 @@ pub ghost fn a_leaf_says(
         0 < shape &&
         shape < open.len as i64 &&
         open[shape as usize]
-    ensures s.list[l] >= 0 && s.base[l] == 0
+    ensures s.list[l] >= 0 &&
+        s.base[l] == 0 &&
+        s.holder[s.list[l] as usize % 0x4000_0000_0000_0000] == name
 {}
