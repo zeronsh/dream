@@ -1,8 +1,8 @@
 use std.calendar.{Moment, Zone, seconds_of}
-use std.glob.{Glob, GlobOptions}
+use regex.glob.{Glob, GlobOptions}
 use std.json.{Value, parse, parse_bytes}
-use std.pattern.{Cache, Matcher}
-use std.patternsyntax.Options
+use regex.pattern.{Cache, Matcher}
+use regex.pattern.Options
 use std.time.{Date, Duration, Time, civil_from_days, day_of_days, days_from_civil, days_of}
 
 test "json text"(text: str) {

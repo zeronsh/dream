@@ -1,3 +1,5 @@
+use regex.regex
+
 struct Dice { state: u64 }
 
 impl Dice {

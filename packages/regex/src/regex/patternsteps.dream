@@ -1,6 +1,8 @@
+@trusted
+
 use std.hash.{Hasher, START}
 use std.option.Option
-use std.patternsyntax.{FOREVER, Look, Options, Part, PatternError, Tree, parse}
+use regex.patternsyntax.{FOREVER, Look, Options, Part, PatternError, Tree, parse}
 use std.unicode.word_ranges
 
 pub const EDGE: u8 = 0

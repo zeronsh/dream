@@ -839,14 +839,14 @@ fn run_post(at: usize) -> usize {
     0
 }
 
-@internal
+@raw
 pub fn most_workers() -> usize {
     let word = thread_ptr().add(POOL_WORD).load()
     if word == 0 { return min(cpu_count(), MOST_WORKERS) }
     if word == 1 { 1 } else { pool_at(word).peek().workers }
 }
 
-@internal
+@raw
 @parallel
 pub fn par_workers(limit: usize, body: fn(usize)) {
     if limit <= 1 || thread_ptr().add(POOL_WORD).load() == 1 {

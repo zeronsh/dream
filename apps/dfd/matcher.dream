@@ -1,6 +1,6 @@
-use std.glob.{Glob, GlobError, GlobOptions}
-use std.pattern
-use std.pattern.{Cache, PatternError}
+use regex.glob.{Glob, GlobError, GlobOptions}
+use regex.pattern
+use regex.pattern.{Cache, PatternError}
 use options.{Case, Mode}
 
 pub enum Matcher {

@@ -206,7 +206,7 @@ fn settled(at: isize, bytes: usize) -> usize {
 }
 
 @lang("rt.map_memory")
-@internal
+@raw
 pub fn map_memory(bytes: usize) -> usize
     ensures aligned_to(result, 4096)
     ensures result != 0 && mine(int_to_ptr<u8>(result), bytes)
@@ -246,7 +246,7 @@ pub fn forget_memory(from: usize, to: usize) -> usize {
 }
 
 @lang("rt.unmap_memory")
-@internal
+@raw
 pub fn unmap_memory(at: usize, bytes: usize)
     requires mine(int_to_ptr<u8>(at), bytes)
 {
@@ -446,7 +446,7 @@ pub fn write_json(name: str, text: str) {
     write_all(1, "\"")
 }
 
-@internal
+@raw
 @inline
 pub fn patience(turns: u32) -> u32 { turns }
 

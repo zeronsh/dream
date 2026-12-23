@@ -1,4 +1,4 @@
-use std.pattern.Matcher
+use regex.pattern.Matcher
 
 fn main()
     needs Out, Alloc

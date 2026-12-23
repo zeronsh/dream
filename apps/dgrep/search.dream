@@ -7,7 +7,7 @@ use std.gzip.Gunzip
 use std.zstd.Unzstd
 use printer.{Line, Look, Printer, end_of}
 use std.os.{File, IoError}
-use std.pattern.{Cache, Matcher}
+use regex.pattern.{Cache, Matcher}
 use std.str.{count_byte, find_byte}
 use std.time.{Instant, micros}
 

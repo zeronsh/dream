@@ -1,5 +1,5 @@
 use std.json.{Value, parse}
-use std.pattern.Matcher
+use regex.pattern.Matcher
 use std.time.Instant
 
 @derive(Json)

@@ -1,3 +1,5 @@
+use regex.regex
+
 fn words(text: str) -> usize {
     let word = regex! { \w+ }
     word.find_all(text).count()

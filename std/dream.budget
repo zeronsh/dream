@@ -41,14 +41,10 @@ std.oledrop 39
 std.orders 471
 std.os 27
 std.paging 17
-std.pattern 23
-std.patternliterals 12
-std.patterntracks 7
 std.pixels 8
 std.port 18
 std.process 27
 std.ptr 2
-std.regex 5
 std.ring 27
 std.room 11
 std.roster 81
@@ -76,7 +72,6 @@ std.variables 15
 std.vdso 6
 std.vec 8
 std.vulkan 32
-std.walk 224
 std.wasi 61
 std.wasm 87
 std.watch 31

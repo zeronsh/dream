@@ -1,5 +1,5 @@
-use std.pattern.{Cache, Matcher}
-use std.patternsyntax.Options
+use regex.pattern.{Cache, Matcher}
+use regex.pattern.Options
 
 struct Benchmark {
     model: str = ""

@@ -1,4 +1,6 @@
-use std.glob.{Glob, GlobError, GlobOptions, GlobSet}
+@trusted
+
+use regex.glob.{Glob, GlobError, GlobOptions, GlobSet}
 use std.option.Option
 use std.os.{Env, FakeEnv, Fs, MemFs}
 use std.string.String

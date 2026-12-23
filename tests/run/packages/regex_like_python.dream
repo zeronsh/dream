@@ -1,4 +1,4 @@
-use std.regex.{regex, Regex}
+use regex.{regex, Regex}
 
 fn texts() -> Vec<str>
     needs Alloc

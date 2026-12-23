@@ -104,6 +104,7 @@ pub fn str_bytes(s: str) -> [u8]
 @intrinsic("clz")
 pub fn clz<T>(x: T) -> u32
 
+@raw
 @intrinsic("ctz")
 pub fn ctz<T>(x: T) -> u32
 
@@ -183,6 +184,7 @@ pub fn float_bits<F, U>(x: F) -> U
 @intrinsic("float_from_bits")
 pub fn float_from_bits<U, F>(bits: U) -> F
 
+@raw
 @intrinsic("simd_splat")
 pub fn simd_splat<T, const N: usize>(x: T) -> Simd<T, N>
 
@@ -208,9 +210,11 @@ pub fn simd_mul<T, const N: usize>(a: Simd<T, N>, b: Simd<T, N>) -> Simd<T, N>
 @intrinsic("simd_div")
 pub fn simd_div<T, const N: usize>(a: Simd<T, N>, b: Simd<T, N>) -> Simd<T, N>
 
+@raw
 @intrinsic("simd_and")
 pub fn simd_and<T, const N: usize>(a: Simd<T, N>, b: Simd<T, N>) -> Simd<T, N>
 
+@raw
 @intrinsic("simd_or")
 pub fn simd_or<T, const N: usize>(a: Simd<T, N>, b: Simd<T, N>) -> Simd<T, N>
 
@@ -223,9 +227,11 @@ pub fn simd_andnot<T, const N: usize>(a: Simd<T, N>, b: Simd<T, N>) -> Simd<T, N
 @intrinsic("simd_shl")
 pub fn simd_shl<T, const N: usize>(a: Simd<T, N>, count: u32) -> Simd<T, N>
 
+@raw
 @intrinsic("simd_shr")
 pub fn simd_shr<T, const N: usize>(a: Simd<T, N>, count: u32) -> Simd<T, N>
 
+@raw
 @intrinsic("simd_eq")
 pub fn simd_eq<T, const N: usize>(a: Simd<T, N>, b: Simd<T, N>) -> Simd<T, N>
 
@@ -244,12 +250,14 @@ pub fn simd_max<T, const N: usize>(a: Simd<T, N>, b: Simd<T, N>) -> Simd<T, N>
 @intrinsic("simd_select")
 pub fn simd_select<T, const N: usize>(mask: Simd<T, N>, a: Simd<T, N>, b: Simd<T, N>) -> Simd<T, N>
 
+@raw
 @intrinsic("simd_mask")
 pub fn simd_mask<T, const N: usize>(a: Simd<T, N>) -> u32
 
 @intrinsic("simd_mask_wide")
 pub fn simd_mask_wide<T, const N: usize>(a: Simd<T, N>) -> u64
 
+@raw
 @intrinsic("simd_shuffle_bytes")
 pub fn simd_shuffle_bytes<const N: usize>(table: Simd<u8, N>, index: Simd<u8, N>) -> Simd<u8, N>
 
@@ -493,6 +501,7 @@ pub fn volatile_load<T>(p: ptr<T>) -> T
 pub fn volatile_store<T>(p: ptr<T>, x: T)
     requires inside(p, 1)
 
+@raw
 @intrinsic("fence")
 pub fn fence()
 

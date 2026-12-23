@@ -1,18 +1,20 @@
+@trusted
+
 use std.hash.{Hasher, START, hash_with}
 use std.intrinsics.{ctz, simd_eq, simd_load, simd_mask, simd_splat, ptr_to_int, slice_ptr}
 use std.option.Option
-use std.patternliterals.{
+use regex.patternliterals.{
     ByteSet, Finder, Lead, Row, SHORT_LEAD, Stretch, finder_of_first, literals_of, row_of,
     stretch_of
 }
-use std.patternexact.{Exact, Trail, exact_of}
-use std.patternsteps.{
+use regex.patternexact.{Exact, Trail, exact_of}
+use regex.patternsteps.{
     BROKEN, EDGE, KINDS, NEWLINE, OTHER, Program, RETURN, Step, WIDE_OTHER, WIDE_WORD, WORD, Walker,
     holds, program_of, same_both_ways, tell
 }
-pub use std.patternsyntax.{Options, PatternError, Trouble, Whole}
-use std.patternsyntax.{FOREVER, Look, Part, Tree, parse}
-use std.patterntracks.Tracks
+pub use regex.patternsyntax.{Options, PatternError, Trouble, Whole}
+use regex.patternsyntax.{FOREVER, Look, Part, Tree, parse}
+use regex.patterntracks.Tracks
 use std.rand.{Rand, Random}
 
 const UNKNOWN: u32 = 0x8000_0000

@@ -1,3 +1,5 @@
+use regex.regex
+
 fn main() {
     let a = regex! { [z-a] }
     let b = regex! { "(ab" }

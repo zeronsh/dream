@@ -9,18 +9,18 @@ use printer.{Look, Printer, Styles}
 use decode.form_of
 use search.{FIRST_BLOCK, Job, PARTS_EACH, SHARE, Task, Worker}
 use std.collections.Deque
-use std.glob.GlobError
-use std.ignore.{Rules, git_excludes_file}
+use regex.glob.GlobError
+use walk.ignore.{Rules, git_excludes_file}
 use std.lock.Lock
 use std.option.Option
 use std.os.{File, IoError, Mapped}
-use std.pattern.{Matcher, Options, PatternError}
+use regex.pattern.{Matcher, Options, PatternError}
 use std.sync.Atomic
 use std.rt.cpu_count
 use std.io.SharedOut
 use std.thread
 use std.time.Time
-use std.walk.{Entry, Kind, Stat, Step, usual_workers, Walk}
+use walk.{Entry, Kind, Stat, Step, usual_workers, Walk}
 
 const HUGE: u64 = 64 << 20
 const GROUP: usize = 16

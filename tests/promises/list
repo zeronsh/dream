@@ -112,28 +112,28 @@ address std.vulkan.Core.slots by std/vulkan.dream
 address std.vulkan.Shared.at by std/vulkan.dream
 address std.vulkan.Slot.chunks by std/vulkan.dream
 address std.vulkan.Slot.used by std/vulkan.dream
-address std.walk.Bytes.at by std/walk.dream
-address std.walk.Entry.facts by std/walk.dream
-address std.walk.Entry.held by std/walk.dream
-address std.walk.Kept.arena by std/walk.dream
-address std.walk.Level.above by std/walk.dream
-address std.walk.Node.parent by std/walk.dream
-address std.walk.Queue.buffer by std/walk.dream
-address std.walk.Rest.node by std/walk.dream
-address std.walk.Root.top by std/walk.dream
-address std.walk.Shared.explicit by std/walk.dream
-address std.walk.Shared.global by std/walk.dream
-address std.walk.Shared.queues by std/walk.dream
-address std.walk.Shared.roots by std/walk.dream
-address std.walk.Worker.block by std/walk.dream
-address std.walk.Worker.here by std/walk.dream
-address std.walk.Worker.shared by std/walk.dream
 address std.windows.Place.attributes by std/windows.dream
 address std.windows.Start.programs by std/windows.dream
 address std.winscreen.Dragging.clip by std/winscreen.dream
 address std.winscreen.Opening.wish by std/winscreen.dream
 address std.winscreen.PopUp.choices by std/winscreen.dream
 address std.wire.SharedBytes.at by std/wire.dream
+address walk.Bytes.at by packages/walk/src/walk.dream
+address walk.Entry.facts by packages/walk/src/walk.dream
+address walk.Entry.held by packages/walk/src/walk.dream
+address walk.Kept.arena by packages/walk/src/walk.dream
+address walk.Level.above by packages/walk/src/walk.dream
+address walk.Node.parent by packages/walk/src/walk.dream
+address walk.Queue.buffer by packages/walk/src/walk.dream
+address walk.Rest.node by packages/walk/src/walk.dream
+address walk.Root.top by packages/walk/src/walk.dream
+address walk.Shared.explicit by packages/walk/src/walk.dream
+address walk.Shared.global by packages/walk/src/walk.dream
+address walk.Shared.queues by packages/walk/src/walk.dream
+address walk.Shared.roots by packages/walk/src/walk.dream
+address walk.Worker.block by packages/walk/src/walk.dream
+address walk.Worker.here by packages/walk/src/walk.dream
+address walk.Worker.shared by packages/walk/src/walk.dream
 callback std.bare.Lines.on by tests/bare/handlers.dream, tests/fail/on_x86_64-none/handlers_of_a_block.dream
 callback std.bare.answer by std/bare.dream
 callback std.bare.keep_time by examples/kernel/main.dream, tests/fail/on_x86_64-none/clocks.dream
@@ -155,7 +155,7 @@ callback std.task.Tasks<E>.spawn by std/task.dream
 callback std.thread.Threads<E>.start by tests/std/threads_and_locks.dream
 callback std.thread.outside by tests/std/threads_and_locks.dream
 callback std.thread.par_ranges by std/thread.dream
-callback std.thread.par_workers by std/walk.dream
+callback std.thread.par_workers by packages/walk/src/walk.dream
 checked http.Block.after by packages/http/src/http.dream
 checked http.Block.part by packages/http/src/http.dream
 checked http.Block.put_at by packages/http/src/http.dream
@@ -335,11 +335,17 @@ parallel std.thread.[T].par_map by std/thread.dream
 parallel std.thread.[T].par_reduce by tests/run/parallel_reduce.dream
 parallel std.thread.outside by tests/std/threads_and_locks.dream
 parallel std.thread.par_ranges by std/thread.dream
-parallel std.thread.par_workers by std/walk.dream
-parallel std.walk.Walk.run by std/walk.dream
+parallel std.thread.par_workers by packages/walk/src/walk.dream
+parallel walk.Walk.run by packages/walk/src/walk.dream
 sealed http.Block by packages/http/src/http.dream
 sealed http.Connection by tests/packages/serving.dream
 sealed http.Reply by tests/packages/serving.dream
+sealed regex.Dfa by packages/regex/src/regex.dream
+sealed regex.Regex by tests/run/packages/regex_like_python.dream
+sealed regex.Skip by packages/regex/src/regex.dream
+sealed regex.pattern.Cache by packages/regex/src/regex/pattern.dream
+sealed regex.pattern.Matcher by packages/regex/src/regex/pattern.dream
+sealed regex.patternliterals.Finder by packages/regex/src/regex/patternliterals.dream
 sealed std.actor.Actors by tests/std/actors.dream
 sealed std.actor.Door by std/actor.dream
 sealed std.actor.One by tests/std/actors.dream
@@ -453,9 +459,6 @@ sealed std.os.Reader by tests/run/buffers_a_handler_may_read.dream
 sealed std.os.Reason by tests/packages/tls_sessions.dream
 sealed std.os.Writer by std/os.dream
 sealed std.paging.Mapped by tests/bare/places.dream, tests/fail/on_x86_64-none/mappings.dream
-sealed std.pattern.Cache by std/pattern.dream
-sealed std.pattern.Matcher by std/pattern.dream
-sealed std.patternliterals.Finder by std/patternliterals.dream
 sealed std.peer.Peer by tests/web/services.dream
 sealed std.pixels.Pixels by tests/fail/on_x86_64-linux/gpus_made_by_hand.dream
 sealed std.port.Operation by std/port.dream
@@ -463,9 +466,6 @@ sealed std.process.Child by std/process.dream
 sealed std.process.Children by std/process.dream
 sealed std.refs.Cells by std/refs.dream
 sealed std.refs.Ref by tests/run/refs.dream, tests/fail/refs.dream
-sealed std.regex.Dfa by std/regex.dream
-sealed std.regex.Regex by tests/run/regex_like_python.dream
-sealed std.regex.Skip by std/regex.dream
 sealed std.ring.Request by std/ring.dream
 sealed std.ring.Ring by std/ring.dream
 sealed std.room.Blank by tests/fail/room_made_by_hand.dream
@@ -525,7 +525,7 @@ sealed std.vulkan.Pipeline by tests/fail/on_x86_64-linux/gpus_made_by_hand.dream
 sealed std.vulkan.Shaders by tests/fail/on_x86_64-linux/gpus_made_by_hand.dream
 sealed std.vulkan.Texture by tests/fail/on_x86_64-linux/gpus_made_by_hand.dream
 sealed std.vulkan.Work by tests/fail/on_x86_64-linux/gpus_made_by_hand.dream
-sealed std.walk.Entry by std/walk.dream
 sealed std.windows.Lookup by std/windows.dream
 sealed std.windows.Start by std/windows.dream
 sealed std.wire.SharedBytes by std/wire.dream
+sealed walk.Entry by packages/walk/src/walk.dream

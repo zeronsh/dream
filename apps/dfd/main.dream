@@ -1,10 +1,10 @@
-use std.ignore.{Rules, git_excludes_file}
+use walk.ignore.{Rules, git_excludes_file}
 use std.io.{OsErr, SharedOut}
 use std.os.{OsClock, OsEnv, OsFs}
 use std.path
 use std.process.OsProc
 use std.sync.Atomic
-use std.walk.{usual_workers, Walk}
+use walk.{usual_workers, Walk}
 use colors.Colors
 use command.{Command, Template}
 use matcher.{make_matchers, only_hidden}

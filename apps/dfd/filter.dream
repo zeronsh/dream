@@ -1,7 +1,7 @@
 use std.calendar.{Moment, Zone}
 use std.os.{FakeEnv, MemFs, number_of_account}
 use std.time.{Date, Time}
-use std.walk.{Entry, Kind, Stat}
+use walk.{Entry, Kind, Stat}
 
 pub struct Types {
     files: bool = false

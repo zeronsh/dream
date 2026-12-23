@@ -1,0 +1,9 @@
+[package]
+name = "regex"
+version = "0.1.0"
+public = ["regex", "regex.glob", "regex.pattern"]
+
+[from_std]
+regex = "regex"
+glob = "regex.glob"
+pattern = "regex.pattern"

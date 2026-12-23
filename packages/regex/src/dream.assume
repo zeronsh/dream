@@ -1,0 +1,46 @@
+regex.class_of: ready(ptr_add(slice_ptr(classes), byte as usize), 1)
+regex.class_of: within(slice_ptr(classes), byte as usize)
+regex.entry: ready(ptr_add(ptr_cast(slice_ptr(table)), index), 1)
+regex.entry: within(ptr_cast(slice_ptr(table)), index)
+regex.pattern.Matcher.run_backward: Vec keeps `owned(ptr, cap)` when left
+regex.pattern.Matcher.run_backward: Vec keeps `owned(ptr, cap)` when passed
+regex.pattern.Matcher.run_backward: Vec keeps `owned(ptr, cap)` when passed
+regex.pattern.Matcher.run_backward: ready(ptr_add(classes, ptr_load(ptr_add(text, i - 1)) as usize), 1)
+regex.pattern.Matcher.run_backward: ready(ptr_add(table, state as usize + ptr_load(ptr_add(classes, ptr_load(ptr_add(text, i - 1)) as usize)) as usize), 1)
+regex.pattern.Matcher.run_backward: ready(ptr_add(text, i - 1), 1)
+regex.pattern.Matcher.run_backward: within(classes, ptr_load(ptr_add(text, i - 1)) as usize)
+regex.pattern.Matcher.run_backward: within(table, state as usize + ptr_load(ptr_add(classes, ptr_load(ptr_add(text, i - 1)) as usize)) as usize)
+regex.pattern.Matcher.run_backward: within(text, i - 1)
+regex.pattern.Matcher.run_forward: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+regex.pattern.Matcher.run_forward: Vec keeps `owned(ptr, cap)` when left
+regex.pattern.Matcher.run_forward: Vec keeps `owned(ptr, cap)` when passed
+regex.pattern.Matcher.run_forward: Vec keeps `owned(ptr, cap)` when passed
+regex.pattern.Matcher.run_forward: Vec keeps `owned(ptr, cap)` when passed
+regex.pattern.Matcher.run_forward: Vec keeps `ready(ptr, len)` when passed
+regex.pattern.Matcher.run_forward: ready(ptr_add(classes, ptr_load(ptr_add(text, i)) as usize), 1)
+regex.pattern.Matcher.run_forward: ready(ptr_add(classes, ptr_load(ptr_add(text, i)) as usize), 1)
+regex.pattern.Matcher.run_forward: ready(ptr_add(table, state as usize + ptr_load(ptr_add(classes, ptr_load(ptr_add(text, i)) as usize)) as usize), 1)
+regex.pattern.Matcher.run_forward: ready(ptr_add(table, state as usize + ptr_load(ptr_add(classes, ptr_load(ptr_add(text, i)) as usize)) as usize), 1)
+regex.pattern.Matcher.run_forward: within(classes, ptr_load(ptr_add(text, i)) as usize)
+regex.pattern.Matcher.run_forward: within(classes, ptr_load(ptr_add(text, i)) as usize)
+regex.pattern.Matcher.run_forward: within(table, state as usize + ptr_load(ptr_add(classes, ptr_load(ptr_add(text, i)) as usize)) as usize)
+regex.pattern.Matcher.run_forward: within(table, state as usize + ptr_load(ptr_add(classes, ptr_load(ptr_add(text, i)) as usize)) as usize)
+regex.patternliterals.Finder.next_masked: ready(ptr_add(p, at), N)
+regex.patternliterals.Finder.next_masked: within(p, at)
+regex.patternliterals.Finder.next_pair: ready(ptr_add(p, at + pair.first_at), N)
+regex.patternliterals.Finder.next_pair: ready(ptr_add(p, at + pair.second_at), N)
+regex.patternliterals.Finder.next_pair: within(p, at + pair.first_at)
+regex.patternliterals.Finder.next_pair: within(p, at + pair.second_at)
+regex.patternliterals.Row.next: ready(ptr_add(p, at), N)
+regex.patternliterals.Row.next: within(p, at)
+regex.patternliterals.Stretch.back: ready(ptr_add(p, at), N)
+regex.patternliterals.Stretch.back: within(p, at)
+regex.patternliterals.Stretch.next: ready(ptr_add(p, at), N)
+regex.patternliterals.Stretch.next: within(p, at)
+regex.patterntracks.Tracks.walk: Vec keeps `owned(ptr, cap)` when passed
+regex.patterntracks.Tracks.walk: ready(ptr_add(class, ptr_load(ptr_add(text, at)) as usize), 1)
+regex.patterntracks.Tracks.walk: ready(ptr_add(table, row as usize + ptr_load(ptr_add(class, ptr_load(ptr_add(text, at)) as usize)) as usize), 1)
+regex.patterntracks.Tracks.walk: ready(ptr_add(text, at), 1)
+regex.patterntracks.Tracks.walk: within(class, ptr_load(ptr_add(text, at)) as usize)
+regex.patterntracks.Tracks.walk: within(table, row as usize + ptr_load(ptr_add(class, ptr_load(ptr_add(text, at)) as usize)) as usize)
+regex.patterntracks.Tracks.walk: within(text, at)

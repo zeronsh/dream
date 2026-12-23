@@ -1,6 +1,8 @@
+@trusted
+
 use std.alloc.{Alloc, Arena, Heap, SharedArena}
 use std.fmt.{Debug, Display, Fmt}
-use std.ignore.{Rules, Verdict}
+use walk.ignore.{Rules, Verdict}
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, atomic_sub, fence,
     int_to_ptr, on_android, on_macos, on_windows, size_of, slice_from_raw, slice_ptr
@@ -214,7 +216,7 @@ impl Entry {
         let fd = sys.open_inside(self.at as usize, self.place, 0o2000000, 0o2000000)
         leave_gate(self.gate)
         if fd < 0 { fail IoError.from_errno(-fd as i32) }
-        File { fd: fd as i32 }
+        File.of_number(fd as i32)
     }
 
     pub fn load(self, mut into: Vec<u8>)

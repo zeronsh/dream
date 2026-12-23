@@ -1,3 +1,5 @@
+@trusted
+
 use std.intrinsics.{simd_load, slice_ptr, str_bytes}
 use std.macros.{Code, MacroError, Span, TokenKind, Tokens}
 use std.simd.scan
@@ -37,7 +39,8 @@ fn class_of(classes: [u8], byte: u8) -> usize {
 
 @inline
 fn entry(table: [u8], index: usize) -> usize {
-    slice_ptr(table).cast<u16>().add(index).load() as usize
+    let [low, high] = slice_ptr(table).cast<[u8; 2]>().add(index).load()
+    low as usize | (high as usize) << 8
 }
 
 @inline
@@ -51,14 +54,10 @@ fn skip_ahead(skip: Skip, bytes: [u8], from: usize) -> usize
     let width_a: Simd<u8, 32> = Simd.splat(skip.width[0])
     let width_b: Simd<u8, 32> = Simd.splat(skip.width[1])
     let width_c: Simd<u8, 32> = Simd.splat(skip.width[2])
-    scan(
-        bytes,
-        from,
-        |v| {
-            let (a, b, c) = (v - low_a, v - low_b, v - low_c)
-            a.min(width_a).lanes_eq(a) | b.min(width_b).lanes_eq(b) | c.min(width_c).lanes_eq(c)
-        }
-    )
+    scan(bytes, from, |v| {
+        let (a, b, c) = (v - low_a, v - low_b, v - low_c)
+        a.min(width_a).lanes_eq(a) | b.min(width_b).lanes_eq(b) | c.min(width_c).lanes_eq(c)
+    })
 }
 
 impl Regex {
@@ -205,8 +204,7 @@ impl Pattern for Regex {
 
 @inline
 fn whole(text: str, found: (usize, usize)) -> Option<(usize, usize)>
-    ensures result is Some(r) implies
-        r.0 <= r.1 && text.is_boundary(r.0) && text.is_boundary(r.1)
+    ensures result is Some(r) implies r.0 <= r.1 && text.is_boundary(r.0) && text.is_boundary(r.1)
 {
     assert found.0 <= found.1 && text.is_boundary(found.0) && text.is_boundary(found.1)
     Some(found)
@@ -214,7 +212,13 @@ fn whole(text: str, found: (usize, usize)) -> Option<(usize, usize)>
 
 test "matches lie between characters" {
     for text in ["\u{e9}", "a\u{e9}\u{65e5}", "\u{65e5}\nx"] {
-        for r in [regex! { "" }, regex! { "x*" }, regex! { "." }, regex! { "\\W?" }, regex! { "\\B" }] {
+        for r in [
+            regex! { "" },
+            regex! { "x*" },
+            regex! { "." },
+            regex! { "\\W?" },
+            regex! { "\\B" }
+        ] {
             for (from, to) in r.matches_in(text) {
                 expect text.is_boundary(from) && text.is_boundary(to)
             }

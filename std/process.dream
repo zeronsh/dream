@@ -1201,7 +1201,7 @@ test "what this program used" {
     expect after.peak_memory + 4_000_000 >= memory
 }
 
-@internal
+@raw
 pub fn no_shell() -> bool
     needs Alloc
 {

@@ -6,7 +6,7 @@ use std.intrinsics.int_to_ptr
 pub ghost fn within<T>(p: ptr<T>, count: usize) -> bool
 
 @lang("inside")
-@internal
+@raw
 @raw
 pub ghost fn inside<T>(p: ptr<T>, count: usize) -> bool
 

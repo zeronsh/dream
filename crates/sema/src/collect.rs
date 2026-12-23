@@ -563,7 +563,7 @@ impl<'a> Collector<'a> {
                 return Err(Some(d));
             }
             if i + 1 == u.prefix.len() {
-                if !Cx::written_in_std(u.tree.alias.sym)
+                if ![n.ty, n.val].iter().any(|d| d.is_some() && cx.is_written_at_home(u.tree.alias.sym, *d))
                     && let Some(d) = cx.internal_name(n, home, *seg)
                 {
                     return Err(Some(d));

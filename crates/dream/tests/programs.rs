@@ -435,7 +435,7 @@ fn emitted_code() {
 #[test]
 fn programs_for_macos_have_no_system_calls_by_number() {
     let source = scratch().join("walks.dream");
-    std::fs::write(&source, "use std.walk.Walk\n\nfn main() needs Fs, Out {\n    var states = [0usize; 2]\n    Walk { roots: [\".\"] }.run(mut states, |mut n, f| {}) |mut n, entry| {\n        n += 1\n        Continue\n    }\n    Out.println(\"{states[0]}\")\n}\n").unwrap();
+    std::fs::write(&source, "use walk.Walk\n\nfn main() needs Fs, Out {\n    var states = [0usize; 2]\n    Walk { roots: [\".\"] }.run(mut states, |mut n, f| {}) |mut n, entry| {\n        n += 1\n        Continue\n    }\n    Out.println(\"{states[0]}\")\n}\n").unwrap();
     for (target, calls) in [("aarch64-linux", true), ("aarch64-macos", false)] {
         let ran = compiler(&["build", source.to_str().unwrap(), "--debug", &format!("--target={target}"), "--no-cache", "--emit=ir", "-o", scratch().join("walks").to_str().unwrap()]);
         assert_eq!(ran.exit, 0, "{}", ran.stderr);

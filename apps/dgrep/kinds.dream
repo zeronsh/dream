@@ -1,7 +1,7 @@
-use std.ignore.Rules
+use walk.ignore.Rules
 use flags.TypeRule
 use std.unicode.is_word
-use std.glob.{Glob, GlobOptions, GlobSet}
+use regex.glob.{Glob, GlobOptions, GlobSet}
 
 pub enum TypeProblem {
     Missing { name: String }

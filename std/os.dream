@@ -311,6 +311,13 @@ pub linear struct File {
     fd: i32
 }
 
+impl File {
+    @raw
+    pub fn of_number(fd: i32) -> File { File { fd } }
+    @raw
+    pub fn number(self) -> i32 { self.fd }
+}
+
 pub enum Mode {
     Read
     Write
@@ -746,7 +753,7 @@ pub service Fs {
     }
     @raw
     fn only_fills() -> bool { false }
-    @internal
+    @raw
     fn on_disk() -> bool { false }
     fn real_path(path: str) -> String
         needs Alloc
@@ -2723,7 +2730,7 @@ pub fn temporary_folder() -> String
     }
 }
 
-@internal
+@raw
 pub fn place_for_test(name: str) -> String
     needs Alloc
 {
@@ -3451,7 +3458,7 @@ test "folders on disk" {
     exercise_folders(place_for_test("std-folders"))?
 }
 
-@internal
+@raw
 pub fn no_links(path: str) -> bool
     needs Alloc
 {

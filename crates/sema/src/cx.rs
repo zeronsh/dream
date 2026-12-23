@@ -311,12 +311,14 @@ impl<'a> Cx<'a> {
         }
         if self.in_std(d) || self.in_package(d) { format!("only {}", self.home_shown(d)) } else { format!("only the module `{}`", self.p.path(self.module_of(d))) }
     }
-    pub fn written_in_std(name: Symbol) -> bool {
-        name.as_str().split_once('#').is_some_and(|(_, home)| home.starts_with("std."))
+    pub fn is_written_at_home(&self, name: Symbol, d: DefId) -> bool {
+        let Some((_, home)) = name.as_str().split_once('#') else { return false };
+        let packages = &self.sm.packages;
+        home.starts_with("std.") || packages.package_of(home).is_some_and(|p| packages.package_of(self.module_name_of(d)) == Some(p))
     }
     pub fn internal_name(&self, n: Names, from: DefId, name: dream_ast::Ident) -> Option<Diag> {
         let hidden = [n.ty, n.val].into_iter().find(|d| d.is_some() && !self.may_use(*d, from));
-        hidden.filter(|_| !Cx::written_in_std(name.sym)).map(|d| self.internal(d, name))
+        hidden.filter(|d| !self.is_written_at_home(name.sym, *d)).map(|d| self.internal(d, name))
     }
     pub fn makes_system_calls(&self, module: DefId) -> bool {
         MODULES_OF_SYSTEM_CALLS.contains(&self.p.defs[module].name.as_str()) && self.in_std(module)

@@ -1,6 +1,8 @@
+@trusted
+
 use std.option.Option
-use std.patternsteps.{Program, free_rows, decode, decode_before, holds, width_of, word_map}
-use std.patternsyntax.{FOREVER, Look, Options, Part, PatternError, Tree, parse}
+use regex.patternsteps.{Program, free_rows, decode, decode_before, holds, width_of, word_map}
+use regex.patternsyntax.{FOREVER, Look, Options, Part, PatternError, Tree, parse}
 use std.unicode.{fold_table, letter_in}
 use std.vec.Vec
 

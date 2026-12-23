@@ -1481,7 +1481,7 @@ impl<'a> Fcx<'a> {
             self.diags.push(e.note("its name is all that is known of it here; a function of its library gives its address"));
             return;
         }
-        let expanded = self.ast.segs[path.segs].iter().any(|s| Cx::written_in_std(s.name.sym));
+        let expanded = self.ast.segs[path.segs].iter().any(|s| self.cx.is_written_at_home(s.name.sym, d));
         if !expanded && !by_defaults && !self.cx.unsealed_for(d, self.owner) {
             self.diags.push(Diag::error("E0103", span, format!("{} can build `{}` from its fields", self.cx.who_may(d), def.name)).note("use one of its functions, such as `new`"));
         }

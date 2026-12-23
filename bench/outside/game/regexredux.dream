@@ -1,4 +1,4 @@
-use std.pattern.{Cache, Matcher}
+use regex.pattern.{Cache, Matcher}
 
 const VARIANTS: [str; 9] = [
     "agggtaaa|tttaccct",

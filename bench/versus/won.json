@@ -5,7 +5,7 @@
 "arm/errors": ["rust", 0.97],
 "arm/matmul": ["clang", 0.82],
 "arm/nqueens": ["odin", 0.91],
-"arm/regex": ["clang", 0.81],
+"arm/regexes": ["clang", 0.81],
 "arm/sha256": ["zig", 0.73],
 "arm/sieve": ["clang", 0.78],
 "arm/sort_strings": ["zig", 0.47],

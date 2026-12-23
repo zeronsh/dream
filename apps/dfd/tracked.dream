@@ -1,8 +1,8 @@
-use std.ignore.Rules
+use walk.ignore.Rules
 use std.intrinsics.size_of
 use std.mem.Plain
 use std.path
-use std.walk.{Entry, Kind}
+use walk.{Entry, Kind}
 use options.Options
 use search.{Search, Worker}
 

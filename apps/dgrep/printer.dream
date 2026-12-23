@@ -3,7 +3,7 @@ use json
 use link.Link
 use pieces.{Piece, Pieces}
 use std.collections.Deque
-use std.pattern.{Cache, Matcher}
+use regex.pattern.{Cache, Matcher}
 use std.str.count_byte
 
 pub const FULL: usize = 32768

@@ -1,5 +1,5 @@
 use std.hash.hash_of
-use std.pattern.{Cache, Matcher, Options}
+use regex.pattern.{Cache, Matcher, Options}
 use translate.translate
 
 const KEPT: usize = 256

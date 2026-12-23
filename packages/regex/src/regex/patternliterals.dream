@@ -1,11 +1,13 @@
+@trusted
+
 use std.cpu.has_newer_cpu_for
 use std.intrinsics.{
     ctz, simd_and, simd_eq, simd_load, simd_mask, simd_or, simd_shr, simd_shuffle_bytes, simd_splat,
     slice_ptr
 }
 use std.option.Option
-use std.patternsteps.{free_rows, utf8_byte, width_of}
-use std.patternsyntax.{FOREVER, Options, Part, PatternError, Tree, parse}
+use regex.patternsteps.{free_rows, utf8_byte, width_of}
+use regex.patternsyntax.{FOREVER, Options, Part, PatternError, Tree, parse}
 use std.rand.{Rand, Random}
 
 const SHARE: [u16; 256] = [
