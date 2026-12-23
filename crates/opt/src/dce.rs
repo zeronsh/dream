@@ -7,7 +7,7 @@ pub const DCE: Pass = Pass { name: "dce", run: |b| sweep(b) };
 
 pub const DROP_FACTS: Pass = Pass { name: "drop-facts", run: drop_facts };
 
-fn drop_facts(b: &mut Body) -> Change {
+pub fn drop_facts(b: &mut Body) -> Change {
     let mut changed = false;
     let Function { blocks, insts, .. } = &mut b.f;
     for bd in blocks.iter_mut() {

@@ -1,8 +1,10 @@
+use crate::dce::drop_facts;
 use crate::edit::rename_all;
 use crate::loops::edit::{append, for_targets};
 use crate::loops::poly::{Fac, Poly};
 use crate::loops::scev::{Nest, Scev};
 use crate::pm::{Body, Change, Pass};
+use crate::ranges;
 use dream_base::{BitSet, FxHashMap, Span};
 use dream_ir::cfg::LoopId;
 use dream_ir::*;
@@ -144,7 +146,7 @@ fn low_half_suffices(op: &Inst, f: &Function, below: &BitSet) -> bool {
         Inst::Bin(LShr, x, by) => below(x) && f.as_iconst(by).is_some_and(|by| (0..32).contains(&by)),
         Inst::Bin(Add | Sub | Mul | And | Or | Xor, ..) | Inst::Select(..) => true,
         Inst::Bin(Shl, _, by) => f.as_iconst(by).is_some_and(|by| (0..32).contains(&by)),
-        Inst::Cast(CastOp::Zext | CastOp::Sext, _, x) => f.ty(x) != Type::B1,
+        Inst::Cast(CastOp::Zext | CastOp::Sext, ..) => true,
         _ => false,
     }
 }
@@ -294,18 +296,21 @@ fn narrow(body: &mut Body, below: &BitSet) -> Change {
 }
 
 fn shorten(body: &mut Body) -> Change {
+    let (tidied, highest) = ranges::run_and_tell_highest(body);
+    body.invalidate(tidied);
     let (cfg, loops) = (body.cfg(), body.loops());
-    let below = below_a_word(&body.f, &Nest::with(&body.f, cfg, loops));
-    narrow(body, &below)
+    let below = below_a_word(&body.f, &Nest::with(&body.f, cfg, loops), &highest);
+    let without_facts = drop_facts(body);
+    narrow(body, &below).max(without_facts).max(tidied)
 }
 
-fn below_a_word(f: &Function, n: &Nest) -> BitSet {
+fn below_a_word(f: &Function, n: &Nest, highest: &[u64]) -> BitSet {
     let mut below = BitSet::new(f.values.len());
     let mut s = Scev::new(f, n);
     for &b in &n.cfg.rpo {
         let results = f.blocks[b].insts.iter().filter(|i| f.insts[**i].count == 1).map(|i| f.insts[*i].first);
         for v in f.blocks[b].params.iter().copied().chain(results) {
-            if f.ty(v) == Type::I64 && (s.range(v, false).1 < WORD || stays_below(&mut s, b, &below, v)) {
+            if f.ty(v) == Type::I64 && (highest.get(v.0 as usize).is_some_and(|h| (*h as i128) < WORD) || s.range(v, false).1 < WORD || stays_below(&mut s, b, &below, v)) {
                 below.insert(v.0 as usize);
             }
         }

@@ -29,6 +29,16 @@ fn has_facts(f: &Function) -> bool {
 }
 
 fn run(body: &mut Body) -> Change {
+    sweep(body, &mut None)
+}
+
+pub fn run_and_tell_highest(body: &mut Body) -> (Change, Vec<u64>) {
+    let mut highest = Some(vec![u64::MAX; body.f.values.len()]);
+    let change = sweep(body, &mut highest);
+    (change, highest.unwrap())
+}
+
+fn sweep(body: &mut Body, highest: &mut Option<Vec<u64>>) -> Change {
     let f = &body.f;
     let (mut traps, mut compares) = (false, 0);
     for bd in f.blocks.iter() {
@@ -96,9 +106,11 @@ fn run(body: &mut Body) -> Change {
         changed: false,
         cfg_changed: false,
         steps: Steps::default(),
+        highest: highest.take(),
     };
     r.parameters();
     r.sweep(&sequence, &loops);
+    *highest = r.highest.take();
     r.finish()
 }
 
@@ -167,6 +179,7 @@ struct Ranges<'a> {
     changed: bool,
     cfg_changed: bool,
     steps: Steps,
+    highest: Option<Vec<u64>>,
 }
 
 #[derive(Default)]
@@ -430,9 +443,14 @@ impl Ranges<'_> {
             }
             return;
         }
+        for k in 0..self.f.blocks[b].params.len() {
+            self.tell(self.f.blocks[b].params[k]);
+        }
         for k in 0..self.f.blocks[b].insts.len() {
             let i = self.f.blocks[b].insts[k];
-            if !self.inst(i) {
+            let goes_on = self.inst(i);
+            self.tell(self.f.insts[i].first);
+            if !goes_on {
                 if !(k + 1 == self.f.blocks[b].insts.len() && self.f.blocks[b].term == Term::Unreachable) {
                     self.f.blocks[b].insts.truncate(k + 1);
                     self.f.blocks[b].term = Term::Unreachable;
@@ -500,6 +518,11 @@ impl Ranges<'_> {
         outside.next().is_none().then_some(p)
     }
 
+    fn tell(&mut self, v: Value) {
+        if let Some(of_v) = self.highest.as_mut().and_then(|h| h.get_mut(v.0 as usize)) {
+            *of_v = self.at[v.0 as usize].umax;
+        }
+    }
     fn fact(&self, v: Value) -> Fact {
         self.at[v.0 as usize]
     }

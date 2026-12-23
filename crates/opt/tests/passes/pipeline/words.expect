@@ -2,85 +2,83 @@ narrow
 
 func @bytes_joined(v0: ptr32 readonly nonnull, v1: i32) -> i8 {
 b0:
-  v2 = iconst.i64 0
-  v3 = iconst.i64 1
-  v4 = iconst.i8 0
-  v5 = iconst.i32 0
-  v6 = iconst.i64 128
-  v7 = iconst.i32 127
-  v8 = vconst.i8x32 x0000000000000000000000000000000000000000000000000000000000000000
-  v9 = iconst.i64 16
-  v10 = vconst.i8x16 x00000000000000000000000000000000
-  v11 = iconst.i32 -128
-  v12 = iconst.i32 -16
-  v13 = iconst.i32 15
-  v14 = zext.i64 v1
-  v15 = cmp.ne v1, v5
-  br v15, b1, b14(v4)
+  v2 = iconst.i8 0
+  v3 = iconst.i32 0
+  v4 = iconst.i32 127
+  v5 = vconst.i8x32 x0000000000000000000000000000000000000000000000000000000000000000
+  v6 = vconst.i8x16 x00000000000000000000000000000000
+  v7 = iconst.i32 -128
+  v8 = iconst.i32 128
+  v9 = iconst.i32 -16
+  v10 = iconst.i32 15
+  v11 = iconst.i32 16
+  v12 = iconst.i32 1
+  v13 = cmp.ne v1, v3
+  br v13, b1, b14(v2)
 b1:
-  v16 = and v1, v11
-  v17 = cmp.ugt v1, v7
-  br v17, b2, b6(v2, v4)
+  v14 = and v1, v7
+  v15 = cmp.ugt v1, v4
+  br v15, b2, b6(v3, v2)
 b2:
-  jump b3(v8, v8, v8, v8, v2)
-b3(v18: i8x32, v19: i8x32, v20: i8x32, v21: i8x32, v22: i64):
-  v23 = addr v0 + v22 * 1 + 0
-  v24 = load.i8x32 v23 + 0 align 1
-  v25 = load.i8x32 v23 + 32 align 1
-  v26 = load.i8x32 v23 + 64 align 1
-  v27 = load.i8x32 v23 + 96 align 1
-  v28 = or v18, v24
-  v29 = or v19, v25
-  v30 = or v20, v26
-  v31 = or v21, v27
-  v32 = add v22, v6
-  v33 = trunc.i32 v32
-  v34 = cmp.ne v16, v33
-  br v34, b3(v28, v29, v30, v31, v32), b4
+  jump b3(v5, v5, v5, v5, v3)
+b3(v16: i8x32, v17: i8x32, v18: i8x32, v19: i8x32, v20: i32):
+  v21 = zext.i64 v20
+  v22 = addr v0 + v21 * 1 + 0
+  v23 = load.i8x32 v22 + 0 align 1
+  v24 = load.i8x32 v22 + 32 align 1
+  v25 = load.i8x32 v22 + 64 align 1
+  v26 = load.i8x32 v22 + 96 align 1
+  v27 = or v16, v23
+  v28 = or v17, v24
+  v29 = or v18, v25
+  v30 = or v19, v26
+  v31 = add v20, v8
+  v32 = cmp.ne v14, v31
+  br v32, b3(v27, v28, v29, v30, v31), b4
 b4:
-  v35 = or v28, v29
-  v36 = or v30, v31
-  v37 = or v35, v36
-  v38 = reduce.or v37
-  v39 = cmp.eq v1, v16
-  br v39, b5, b6(v32, v38)
+  v33 = or v27, v28
+  v34 = or v29, v30
+  v35 = or v33, v34
+  v36 = reduce.or v35
+  v37 = cmp.eq v1, v14
+  br v37, b5, b6(v31, v36)
 b5:
-  jump b14(v38)
-b6(v40: i64, v41: i8):
-  v42 = trunc.i32 v40
-  v43 = sub v1, v42
-  v44 = and v43, v12
-  v45 = cmp.ugt v43, v13
-  br v45, b7, b11(v40, v41)
+  jump b14(v36)
+b6(v38: i32, v39: i8):
+  v40 = sub v1, v38
+  v41 = and v40, v9
+  v42 = cmp.ugt v40, v10
+  br v42, b7, b11(v38, v39)
 b7:
-  v46 = add v44, v42
-  jump b8(v10, v40)
-b8(v47: i8x16, v48: i64):
-  v49 = addr v0 + v48 * 1 + 0
-  v50 = load.i8x16 v49 + 0 align 1
-  v51 = or v47, v50
-  v52 = add v48, v9
-  v53 = trunc.i32 v52
-  v54 = cmp.ne v46, v53
-  br v54, b8(v51, v52), b9
+  v43 = add v38, v41
+  jump b8(v6, v38)
+b8(v44: i8x16, v45: i32):
+  v46 = zext.i64 v45
+  v47 = addr v0 + v46 * 1 + 0
+  v48 = load.i8x16 v47 + 0 align 1
+  v49 = or v44, v48
+  v50 = add v45, v11
+  v51 = cmp.ne v50, v43
+  br v51, b8(v49, v50), b9
 b9:
-  v55 = reduce.or v51
-  v56 = or v41, v55
-  v57 = cmp.eq v44, v43
-  br v57, b10, b11(v52, v56)
+  v52 = reduce.or v49
+  v53 = or v39, v52
+  v54 = cmp.eq v41, v40
+  br v54, b10, b11(v50, v53)
 b10:
-  jump b14(v56)
-b11(v58: i64, v59: i8):
-  jump b12(v58, v59)
-b12(v60: i64, v61: i8):
-  v62 = addr v0 + v60 * 1 + 0
-  v63 = load.i8 v62 + 0 align 1
-  v64 = or v63, v61
-  v65 = add v60, v3
-  v66 = cmp.ult v65, v14
-  br v66, b12(v65, v64), b13
+  jump b14(v53)
+b11(v55: i32, v56: i8):
+  jump b12(v55, v56)
+b12(v57: i32, v58: i8):
+  v59 = zext.i64 v57
+  v60 = addr v0 + v59 * 1 + 0
+  v61 = load.i8 v60 + 0 align 1
+  v62 = or v61, v58
+  v63 = add v57, v12
+  v64 = cmp.ult v63, v1
+  br v64, b12(v63, v62), b13
 b13:
-  jump b14(v64)
-b14(v67: i8):
-  ret v67
+  jump b14(v62)
+b14(v65: i8):
+  ret v65
 }

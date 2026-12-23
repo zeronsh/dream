@@ -360,8 +360,9 @@ fn fold_addresses(f: &mut Function) {
     let cfg = Cfg::compute(f);
     let near = |v: i64| (v as i32 as i64 == v).then_some(v as i32);
     for b in cfg.rpo {
-        for k in 0..f.blocks[b].insts.len() {
-            let i = f.blocks[b].insts[k];
+        let mut k = 0;
+        while let Some(&i) = f.blocks[b].insts.get(k) {
+            k += 1;
             match f.insts[i].op {
                 Inst::Addr { base, index, scale, disp } => {
                     let from = Index { value: index, scale: scale as i64, disp: disp as i64 };
@@ -372,6 +373,15 @@ fn fold_addresses(f: &mut Function) {
                     {
                         base = b2;
                         to.disp = to.disp.wrapping_add(d2 as i64);
+                    }
+                    if to.value.is_some()
+                        && let Some(extended @ Inst::Cast(CastOp::Zext | CastOp::Sext, ty, a)) = f.def_inst(to.value)
+                        && f.ty(a) == Type::I32
+                    {
+                        let own = f.make_inst(extended, &[ty], f.spans[i]);
+                        f.blocks[b].insts.insert(k - 1, own);
+                        to.value = f.insts[own].first;
+                        k += 1;
                     }
                     let disp = to.disp as i32;
                     let whole = |old: i32| near(old as i64 + disp as i64);
