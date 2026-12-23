@@ -469,7 +469,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
 
     fn should_splice(&self, def: DefId, args: Tys, ops: &[Operand]) -> bool {
         let sig = self.cx.p.sig(def);
-        if !self.cx.opts.inline || self.cx.bodies.contract(def).is_none() || sig.inline == InlineHint::Never || sig.cold || self.splices > MAX_SPLICES {
+        if !self.cx.opts.inline || self.cx.bodies.contract(def).is_none() || sig.inline == InlineHint::Never || sig.cold || sig.newer || self.splices > MAX_SPLICES {
             return false;
         }
         if self.cx.shared.laws.lawful(def) {

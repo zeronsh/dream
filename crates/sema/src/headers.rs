@@ -581,6 +581,7 @@ impl Cx<'_> {
                 sym::INLINE => sig.inline = InlineHint::Always,
                 sym::NOINLINE => sig.inline = InlineHint::Never,
                 sym::COLD => sig.cold = true,
+                sym::NEWER_CPU => sig.newer = true,
                 sym::CHECKED => sig.checked = true,
                 sym::FOREIGN if at.applied => {
                     let given = a.attrs[it.attrs].iter().find(|x| x.name.sym == sym::SYMBOL).and_then(|x| match a.expr_lists[x.args] {
@@ -1248,6 +1249,7 @@ pub fn plain_sig() -> FnSig {
         from: vec![],
         inline: InlineHint::Auto,
         cold: false,
+        newer: false,
         callbacks: Callbacks::InTurn,
         keeps: false,
         empties: false,

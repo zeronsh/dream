@@ -351,6 +351,8 @@ impl P {
                 a.task_entry = true
             } else if self.eat_id("ownstack") {
                 a.own_stack = true
+            } else if self.eat_id("newer") {
+                a.newer = true
             } else if self.eat_id("export") {
                 a.export = true
             } else if self.eat_id("grows") {

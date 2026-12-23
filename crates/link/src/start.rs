@@ -36,10 +36,10 @@ pub const SYSTEM_ON_ARM: u64 = 832;
 pub const LEAVE_ON_ARM: u64 = 1388;
 pub const CALL_WRITE_ON_ARM: u64 = 5;
 
-pub const ATTACH_IN_HOSTED: u64 = 0x2d9;
+pub const ATTACH_IN_HOSTED: u64 = 0x2ea;
 pub const ATTACH_IN_HOSTED_ON_ARM: u64 = 496;
 pub const ATTACH_IN_HOSTED_ON_ARM_LINUX: u64 = 0x280;
-pub const SLOTS_IN_LIBRARY: [u64; 3] = [0x153, 0x1f7, 0x36f];
+pub const SLOTS_IN_LIBRARY: [u64; 3] = [0x164, 0x208, 0x380];
 pub const SLOTS_IN_HOSTED_ON_ARM_LINUX: [u64; 2] = [0x2dc, 0x488];
 pub const SLOTS_IN_LIBRARY_ON_ARM_LINUX: [u64; 2] = [0xb4, 0x284];
 

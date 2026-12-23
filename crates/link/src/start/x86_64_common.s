@@ -79,6 +79,12 @@
     mov ecx, dword ptr [rsp + 8]
     and eax, 0x20000000
     and ecx, 0xdfffffff
+    mov edx, dword ptr [rsp + 24]
+    not edx
+    test dl, 0xe6
+    jz .Lwide_registers_saved
+    and ecx, 0xffffa7bd
+.Lwide_registers_saved:
     or eax, ecx
     shl rax, 32
     or r13, rax

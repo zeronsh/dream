@@ -185,7 +185,7 @@ fn attrs(a: &FuncAttrs) -> String {
         Inline::Always => " inline",
         Inline::Never => " noinline",
     };
-    for (b, n) in [(a.pure_, " pure"), (a.cold, " cold"), (a.task_entry, " task"), (a.own_stack, " ownstack"), (a.export, " export")] {
+    for (b, n) in [(a.pure_, " pure"), (a.cold, " cold"), (a.task_entry, " task"), (a.own_stack, " ownstack"), (a.newer, " newer"), (a.export, " export")] {
         if b {
             s += n;
         }

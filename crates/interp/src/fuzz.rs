@@ -31,6 +31,7 @@ pub struct Config {
     pub wide_vectors: bool,
     pub masks: bool,
     pub digests: bool,
+    pub newer: bool,
     pub stacks: bool,
     pub rare: bool,
 }
@@ -43,6 +44,16 @@ pub fn machine_digests() -> bool {
 pub fn machine_digests() -> bool {
     use std::arch::is_aarch64_feature_detected as has;
     has!("pmull") && has!("crc") && has!("aes") && has!("sha2")
+}
+#[cfg(target_arch = "x86_64")]
+fn machine_is_newer() -> bool {
+    use std::arch::is_x86_feature_detected as has;
+    let first = has!("avx512f") && has!("avx512dq") && has!("avx512cd") && has!("avx512bw") && has!("avx512vl");
+    first && has!("avx512ifma") && has!("avx512vbmi") && has!("avx512vbmi2") && has!("avx512vnni") && has!("avx512bitalg") && has!("avx512vpopcntdq") && has!("gfni") && machine_digests()
+}
+#[cfg(target_arch = "aarch64")]
+fn machine_is_newer() -> bool {
+    true
 }
 pub fn machine_knows(op: DigestOp, ty: Type) -> bool {
     use DigestOp::*;
@@ -80,6 +91,7 @@ impl Default for Config {
             wide_vectors: false,
             masks: false,
             digests: machine_digests(),
+            newer: machine_is_newer(),
             stacks: false,
             rare: false,
         }
@@ -1932,6 +1944,7 @@ impl Gen<'_> {
             cold: self.r.chance(8),
             task_entry: false,
             own_stack,
+            newer: self.c.newer && self.r.chance(12),
             narrow: self.f.attrs.narrow,
             grows: 0,
             export: false,

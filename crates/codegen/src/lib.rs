@@ -44,7 +44,10 @@ impl Default for Ctx<'_> {
 
 const SHRINK_LIMIT: u32 = 6;
 
-impl Ctx<'_> {
+impl<'a> Ctx<'a> {
+    fn of(&self, f: &Function) -> Ctx<'a> {
+        Ctx { cpu: if f.attrs.newer { self.cpu.newer() } else { self.cpu }, ..*self }
+    }
     pub fn native() -> Self {
         Ctx::for_target(Target::host())
     }
@@ -54,9 +57,10 @@ impl Ctx<'_> {
 }
 
 pub fn expand(f: &Function, cx: &Ctx) -> Option<Function> {
+    let cpu = cx.of(f).cpu;
     match cx.target.arch {
-        Arch::X64 => x64::X64::expand(f, cx.cpu),
-        Arch::A64 => a64::A64::expand(f, cx.cpu),
+        Arch::X64 => x64::X64::expand(f, cpu),
+        Arch::A64 => a64::A64::expand(f, cpu),
         Arch::Wasm32 => None,
     }
 }
@@ -75,6 +79,7 @@ where
     for<'a> isel::Isel<'a, M>: isel::Select<M>,
     for<'a> emit::Emitter<'a, M>: emit::Emit<M>,
 {
+    let cx = &cx.of(f);
     if f.frame_never_fits() {
         return compile_with::<M>(m, id, &f.overflowing(), cx);
     }
@@ -135,6 +140,7 @@ fn estimate<M: Machine>(m: &Module, f: &Function, cx: &Ctx) -> Vec<LoopEstimate>
 where
     for<'a> isel::Isel<'a, M>: isel::Select<M>,
 {
+    let cx = &cx.of(f);
     let s = select::<M>(m, f, cx);
     timing::estimate(&s.f, &s.fl, cx.cpu)
 }

@@ -29,7 +29,7 @@ fn instructions_have_costs_exactly_where_the_cpu_has_them() {
             assert_eq!(cpu.supports(k, Width::B32), cpu.features.has(f), "{name} {k:?}");
         }
         assert_eq!(cpu.supports(Kind::VAdd, Width::B64), cpu.features.has(Avx512f), "{name}");
-        let wide = matches!(name, "znver4" | "znver5" | "sapphirerapids");
+        let wide = matches!(name, "znver4" | "znver5" | "icelake" | "sapphirerapids");
         assert_eq!(cpu.vector_bytes(), if wide { 64 } else { 32 }, "{name}");
         assert!(!wide || [Avx512f, Avx512bw, Avx512dq, Avx512vl].iter().all(|f| cpu.features.has(*f)), "{name}");
     }
@@ -40,7 +40,7 @@ fn models_are_recognized() {
     let amd = |family: u32, model: u32| detect::named(b"AuthenticAMD", 15 << 8 | (family - 15) << 20 | (model & 15) << 4 | model >> 4 << 16);
     let intel = |model: u32, stepping: u32| detect::named(b"GenuineIntel", 6 << 8 | (model & 15) << 4 | model >> 4 << 16 | stepping);
     assert_eq!([amd(0x19, 0x21), amd(0x19, 0x61), amd(0x19, 0xa0), amd(0x1a, 0x44), amd(0x17, 0x71)], ["znver3", "znver4", "znver4", "znver5", "x86-64-v3"]);
-    assert_eq!([intel(0x5e, 3), intel(0x55, 4), intel(0x55, 7), intel(0x97, 2), intel(0x8f, 8), intel(0x3c, 3)], ["skylake", "skylake", "cascadelake", "alderlake", "sapphirerapids", "x86-64-v3"]);
+    assert_eq!([intel(0x5e, 3), intel(0x55, 4), intel(0x55, 7), intel(0x97, 2), intel(0x8f, 8), intel(0x3c, 3), intel(0x6a, 6), intel(0x7e, 5)], ["skylake", "skylake", "cascadelake", "alderlake", "sapphirerapids", "x86-64-v3", "icelake", "icelake"]);
 }
 
 #[test]

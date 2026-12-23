@@ -338,7 +338,15 @@ dream_start_other_slot:
     cpuid
     and ebx, 0x20000000
     and ecx, 0xdfffffff
-    or ebx, ecx
+    mov edi, ecx
+    xor ecx, ecx
+    xgetbv
+    not eax
+    test al, 0xe6
+    jz .Lwide_registers_are_saved
+    and edi, 0xffffa7bd
+.Lwide_registers_are_saved:
+    or ebx, edi
     shl rbx, 32
     mov eax, esi
     or rax, rbx

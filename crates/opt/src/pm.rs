@@ -4,6 +4,7 @@ use crate::ipo::graph::CallGraph;
 use crate::ipo::summarize::Cost;
 use crate::summary::{Summaries, Summary};
 use dream_base::{FxHashMap, FxHashSet, par};
+use dream_cpu::Cpu;
 use dream_ir::cfg::{Cfg, Loops};
 use dream_ir::{Block, FuncId, Function, Global, GlobalId, Module, print, verify};
 use std::cell::RefCell;
@@ -107,6 +108,10 @@ impl<'a> Body<'a> {
 
     pub fn after(cx: &'a ModCx<'a>, id: FuncId, f: Function, done: &[Pass]) -> Self {
         Body { ran: done.iter().map(|p| (p.name, 0)).collect(), ..Body::new(cx, id, f) }
+    }
+
+    pub fn cpu(&self) -> &'a Cpu {
+        if self.f.attrs.newer { self.cx.opts.cpu.newer() } else { self.cx.opts.cpu }
     }
 
     pub fn cfg(&mut self) -> Rc<Cfg> {

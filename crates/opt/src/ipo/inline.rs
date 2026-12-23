@@ -93,6 +93,9 @@ pub fn is_too_large(m: &Module, g: FuncId, cost: &Cost) -> bool {
 #[allow(clippy::too_many_arguments)]
 fn worthwhile(f: &Function, cx: &crate::pm::ModCx, g: FuncId, cost: &Cost, args: dream_base::List<Value>, cold: bool, depth: u32, full: bool) -> bool {
     let attrs = &cx.m.decls[g].attrs;
+    if attrs.newer && !f.attrs.newer {
+        return false;
+    }
     match attrs.inline {
         Inline::Never => return false,
         Inline::Always => return true,

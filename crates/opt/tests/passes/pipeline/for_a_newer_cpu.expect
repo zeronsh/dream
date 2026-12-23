@@ -1,0 +1,24 @@
+
+func @twice(v0: i64) -> i64 newer {
+b0:
+  v1 = iconst.i64 1
+  v2 = shl v0, v1
+  ret v2
+}
+
+func @older(v0: i64) -> i64 export {
+b0:
+  v1 = iconst.i64 3
+  v2 = call @twice(v0)
+  v3 = mul v2, v1
+  ret v3
+}
+
+declare @thrice(i64) -> i64
+
+func @newer(v0: i64) -> i64 newer export {
+b0:
+  v1 = iconst.i64 6
+  v2 = mul v0, v1
+  ret v2
+}

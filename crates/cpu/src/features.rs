@@ -115,7 +115,7 @@ impl Features {
         })
     }
 
-    pub const TOLD_AT_THE_START: Features = Features::of(&[Feature::Pclmul, Feature::Sse42, Feature::Aes, Feature::Sha, Feature::Vaes, Feature::Vpclmul]);
+    pub const TOLD_AT_THE_START: Features = Features::of(&[Feature::Pclmul, Feature::Sse42, Feature::Aes, Feature::Sha, Feature::Vaes, Feature::Vpclmul, Feature::Vbmi, Feature::Vbmi2, Feature::Vnni, Feature::Bitalg, Feature::Vpopcntdq]);
     pub fn start_word(self) -> u64 {
         self.iter().fold(0, |word, f| {
             let (leaf, bit) = f.place();

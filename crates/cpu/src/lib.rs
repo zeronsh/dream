@@ -133,7 +133,7 @@ pub struct Cpu {
     costs: Vec<[Option<Cost>; 3]>,
 }
 
-const TABLES: [(&str, &str); 16] = [
+const TABLES: [(&str, &str); 17] = [
     ("x86-64-v3", include_str!("../tables/x86-64-v3.cost")),
     (WASM, include_str!("../tables/wasm.cost")),
     ("znver3", include_str!("../tables/znver3.cost")),
@@ -150,7 +150,9 @@ const TABLES: [(&str, &str); 16] = [
     ("neoverse-n1", include_str!("../tables/neoverse-n1.cost")),
     ("neoverse-v1", include_str!("../tables/neoverse-v1.cost")),
     ("neoverse-v2", include_str!("../tables/neoverse-v2.cost")),
+    (ICELAKE, include_str!("../tables/icelake.cost")),
 ];
+const ICELAKE: &str = "icelake";
 pub const ARMV8: &str = "armv8-a";
 pub const WASM: &str = "wasm";
 pub const APPLE_M1: &str = "apple-m1";
@@ -217,6 +219,11 @@ impl Cpu {
         }
         let cpu = Cpu::named(model).unwrap();
         Ok(if cpu.features.minus(have).is_empty() { cpu } else { base })
+    }
+
+    pub fn newer(&self) -> &Cpu {
+        let newer = Cpu::named(ICELAKE).unwrap();
+        if self.arch != newer.arch || newer.features.minus(self.features).is_empty() { self } else { newer }
     }
 
     pub fn vector_bytes(&self) -> u32 {

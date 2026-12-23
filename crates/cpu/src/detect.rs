@@ -94,6 +94,7 @@ pub fn named(vendor: &[u8], signature: u32) -> &'static str {
         (b"GenuineIntel", 6, 0x55) if stepping >= 5 => "cascadelake",
         (b"GenuineIntel", 6, 0x4e | 0x5e | 0x55 | 0x8e | 0x9e | 0xa5 | 0xa6) => "skylake",
         (b"GenuineIntel", 6, 0x97 | 0x9a | 0xb7 | 0xba | 0xbf) => "alderlake",
+        (b"GenuineIntel", 6, 0x6a | 0x6c | 0x7d | 0x7e | 0x8c | 0x8d | 0xa7) => "icelake",
         (b"GenuineIntel", 6, 0x8f | 0xcf) => "sapphirerapids",
         _ => "x86-64-v3",
     }

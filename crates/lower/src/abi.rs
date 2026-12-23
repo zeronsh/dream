@@ -224,6 +224,7 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
                     InlineHint::Never => Inline::Never,
                 },
                 cold: sig.cold,
+                newer: sig.newer,
                 grows: if k.def == cx.lang.vec_grow_for && needs.iter().all(|n| cx.is_arena(n.1)) { cx.layout(k.args[0]).size.min(u32::MAX as u64) as u32 } else { 0 },
                 laws: crate::laws::of(cx, k),
                 ..FuncAttrs::default()
@@ -236,7 +237,7 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
             let mut params = vec![(Mode::Read, env, Role::Plain)];
             let locals = &cx.bodies.body(k.def).unwrap().locals;
             params.extend(c.params.iter().map(|p| (p.mode, cx.mono_in_closure(k.def, id, locals[p.local].ty, k.args), role(cx, k.def, locals[p.local].ty, Some(&p.local)))));
-            let attrs = FuncAttrs { inline: Inline::Auto, ..FuncAttrs::default() };
+            let attrs = FuncAttrs { inline: Inline::Auto, newer: cx.p.fns.get(&k.def).is_some_and(|s| s.newer), ..FuncAttrs::default() };
             build(cx, Shape { params: &params, ret: cx.mono_in_closure(k.def, id, c.ret, k.args), errs: Ty::error_set(&closure_errors(cx, env)), needs: &[] }, attrs)
         }
         Part::OwnedCode(id) => {

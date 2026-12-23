@@ -447,6 +447,7 @@ pub struct FuncAttrs {
     pub cold: bool,
     pub task_entry: bool,
     pub own_stack: bool,
+    pub newer: bool,
     pub export: bool,
     pub narrow: bool,
     pub grows: u32,
