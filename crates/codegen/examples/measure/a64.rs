@@ -74,6 +74,31 @@ fn vector() -> Vec<(Kind, Emit)> {
     ]
 }
 
+fn across() -> Vec<(&'static [Kind], Emit)> {
+    vec![
+        (&[Kind::GprToV, Kind::VToGpr], |a, d, _| {
+            a.fmov(Width::X, Reg::v(d.0), d);
+            a.fmov(Width::X, d, Reg::v(d.0));
+        }),
+        (&[Kind::VInsertLane, Kind::VToGpr], |a, d, _| {
+            a.ins(2, Reg::v(d.0), 1, d);
+            a.fmov(Width::X, d, Reg::v(d.0));
+        }),
+        (&[Kind::VBroadcastGpr, Kind::VToGpr], |a, d, _| {
+            a.dup(Arr::S4, Reg::v(d.0), d);
+            a.fmov(Width::X, d, Reg::v(d.0));
+        }),
+        (&[Kind::GprToV, Kind::VExtractLane], |a, d, _| {
+            a.fmov(Width::X, Reg::v(d.0), d);
+            a.umov(2, d, Reg::v(d.0), 1);
+        }),
+        (&[Kind::IntToFloat, Kind::FloatToInt], |a, d, _| {
+            a.from_int(SCVTF_G, Width::X, true, Reg::v(d.0), d);
+            a.to_int(FCVTZS_G, Width::X, true, d, Reg::v(d.0));
+        }),
+    ]
+}
+
 fn cycles(counter: &mut Cycles, cells: &[u64; 512], body: impl Fn(&mut Asm, usize)) -> f64 {
     let mut a = Asm::new();
     for k in 0..16 {
@@ -97,6 +122,21 @@ fn cycles(counter: &mut Cycles, cells: &[u64; 512], body: impl Fn(&mut Asm, usiz
     counter.fewest(20, || run(cells.as_ptr())) as f64 / (ROUNDS as usize * COPIES) as f64
 }
 
+fn placed() -> Vec<(Kind, fn(&mut Asm, usize))> {
+    vec![
+        (Kind::GprToV, |a, i| a.fmov(Width::X, Reg::v(i as u8 % 15), Reg::X15)),
+        (Kind::VInsertLane, |a, i| a.ins(2, Reg::v(i as u8 % 15), 1, Reg::X15)),
+        (Kind::VBroadcastGpr, |a, i| a.dup(Arr::S4, Reg::v(i as u8 % 15), Reg::X15)),
+        (Kind::VToGpr, |a, i| a.fmov(Width::X, Reg(i as u8 % 15), Reg::v(15))),
+        (Kind::VExtractLane, |a, i| a.umov(2, Reg(i as u8 % 15), Reg::v(15), 1)),
+        (Kind::IntToFloat, |a, i| a.from_int(SCVTF_G, Width::X, true, Reg::v(i as u8 % 15), Reg::X15)),
+        (Kind::FloatToInt, |a, i| a.to_int(FCVTZS_G, Width::X, true, Reg(i as u8 % 15), Reg::v(15))),
+        (Kind::Store, |a, i| a.store(STR_X, Reg::ZR, Mem::Off(Reg::X15, 256 + 8 * (i as i32 % 16)))),
+        (Kind::VLoad, |a, i| a.load(LDR_Q, Reg::v(i as u8 % 15), Mem::Off(Reg::X15, 256 + 16 * (i as i32 % 16)))),
+        (Kind::VStore, |a, i| a.store(STR_Q, Reg::v(i as u8 % 15), Mem::Off(Reg::X15, 256 + 16 * (i as i32 % 16)))),
+    ]
+}
+
 pub fn timings(counter: &mut Cycles) -> Vec<Timing> {
     let mut cells = [0u64; 512];
     cells[2..4].fill(0x3f80_0000_3f80_0000);
@@ -107,7 +147,16 @@ pub fn timings(counter: &mut Cycles) -> Vec<Timing> {
         let reg = |i: usize| if is_vector { Reg::v((i % chains) as u8) } else { Reg((i % chains) as u8) };
         let latency = cycles(counter, &cells, |a, _| emit(a, reg(0), other));
         let rate = cycles(counter, &cells, |a, i| emit(a, reg(i), other));
-        Timing { kind, width: Bytes::B16, latency, rate, chains }
+        Timing { kinds: vec![kind], width: Bytes::B16, latency: Some(latency), rate, chains }
     });
-    measured.collect()
+    let mut all: Vec<Timing> = measured.collect();
+    for (kinds, emit) in across() {
+        let latency = cycles(counter, &cells, |a, _| emit(a, Reg(0), Reg::X15));
+        let rate = cycles(counter, &cells, |a, i| emit(a, Reg((i % 15) as u8), Reg::X15));
+        all.push(Timing { kinds: kinds.to_vec(), width: Bytes::B16, latency: Some(latency), rate, chains: 15 });
+    }
+    for (kind, emit) in placed() {
+        all.push(Timing { kinds: vec![kind], width: Bytes::B16, latency: None, rate: cycles(counter, &cells, emit), chains: 1 });
+    }
+    all
 }

@@ -292,8 +292,15 @@ impl Isel<'_, A64> {
             let (y, from) = (self.reg(v), self.reg(a));
             return self.change(Kind::VShuffle, word(|e| e.ins_lane(size, V, lane, V, k as u32)), d, from, &[y]);
         }
+        let alone = self.is_zero_vector(a) && lane == 0 && size >= 2;
+        if self.ty(b).is_gpr() && self.ty(b) != Type::B1 && !alone && self.load_foldable(b) {
+            let (am, t) = (self.fold_load(b, size).unwrap(), self.vec(16));
+            self.load_as(load_form(true, 1 << size), t, am, MInst::READS);
+            let from = self.reg(a);
+            return self.change(Kind::VShuffle, word(|e| e.ins_lane(size, V, lane, V, 0)), d, from, &[t]);
+        }
         let x = self.reg(b);
-        if self.is_zero_vector(a) && lane == 0 && size >= 2 {
+        if alone {
             if self.out.class(x) == Class::Gpr {
                 let w = if size == 3 { Width::X } else { Width::W };
                 return self.put(Kind::GprToV, word(|e| e.fmov(w, V, O)), d, &[x]);
@@ -793,6 +800,24 @@ impl Isel<'_, A64> {
                 }
             }
             if ty.bytes() == 16 {
+                if let (Some((s, x)), Some((t, y))) = (self.widened(a).filter(|_| self.single(a)), self.widened(b).filter(|_| self.single(b)))
+                    && s == t
+                    && a != b
+                {
+                    let narrow = super::vector::arr(self.ty(x));
+                    let (narrow, x, y) = match (self.high_half(x), self.high_half(y)) {
+                        (Some(p), Some(q)) => (narrow.full(), p, q),
+                        _ => (narrow, x, y),
+                    };
+                    let long = match (o, s) {
+                        (Add, true) => SADDL,
+                        (Add, false) => UADDL,
+                        (_, true) => SSUBL,
+                        _ => USUBL,
+                    };
+                    let (x, y) = (self.reg(x), self.reg(y));
+                    return self.put(Kind::VAdd, word(|e| e.long3(long, narrow, V, V, V)), d, &[x, y]);
+                }
                 let sides = if o == Add { [(a, b), (b, a)] } else { [(a, b), (a, b)] };
                 for (p, q) in sides {
                     if let Some((signed, x)) = self.widened(q).filter(|_| self.single(q)) {

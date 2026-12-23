@@ -1,4 +1,5 @@
 mod address;
+mod bases;
 mod bytes;
 mod compare;
 mod counted;

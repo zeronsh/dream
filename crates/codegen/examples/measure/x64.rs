@@ -116,7 +116,7 @@ pub fn timings(counter: &mut Cycles) -> Vec<Timing> {
         let other = if is_vector { Reg::v(15) } else { Reg::R11 };
         let latency = cycles(counter, &ones, |a, _| emit(a, l, reg(0), other));
         let rate = cycles(counter, &ones, |a, i| emit(a, l, reg(i), other));
-        Timing { kind, width: if l == L::Y { Width::B32 } else { Width::B16 }, latency, rate, chains: if is_vector { 12 } else { regs.len() } }
+        Timing { kinds: vec![kind], width: if l == L::Y { Width::B32 } else { Width::B16 }, latency: Some(latency), rate, chains: if is_vector { 12 } else { regs.len() } }
     });
     measured.collect()
 }

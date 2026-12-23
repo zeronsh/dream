@@ -627,10 +627,11 @@ impl<M: Machine> Expander<'_, M> {
         self.b.jump(done, &[equal]);
 
         self.b.switch_to(small);
-        let (zero, eight) = (self.b.i64(0), self.b.i64(8));
+        let zero = self.b.i64(0);
         self.b.jump(top, &[zero]);
         self.b.switch_to(top);
         let i = self.b.f.add_param(top, Type::I64);
+        let eight = self.b.i64(8);
         let end = self.b.bin(BinOp::Add, i, eight);
         let c = self.b.cmp(Cc::Ule, end, n);
         self.b.br(c, words, &[], bytes, &[i]);

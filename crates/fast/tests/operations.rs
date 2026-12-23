@@ -743,3 +743,90 @@ fn sums_of_widened_lanes() {
     }
     assert!(agreed > 1400, "{agreed}");
 }
+
+#[test]
+fn places_in_rows() {
+    let mut r = Rng::new(79);
+    let mut agreed = 0;
+    for _ in 0..1500 {
+        let mut m = Module::default();
+        let sig = Sig { params: vec![Param::new(Type::PTR)], rets: vec![Type::I64], errs: None, conv: Conv::Dream };
+        let main = m.declare("main", sig.clone(), FuncAttrs::default());
+        let mut f = Function { sig, ..Default::default() };
+        let mut b = Builder::start(&mut f);
+        let mem = b.param(0);
+        let (zero, one) = (b.i64(0), b.i64(1));
+        let depth = 1 + r.below(3);
+        let mut places = vec![b.load(Type::I64, mem, 0), zero];
+        let mut sum = zero;
+        let mut open: Vec<(Block, Value, Block)> = vec![];
+        for _ in 0..depth {
+            let (body, after) = (b.block(), b.block());
+            b.jump(body, &[zero, sum]);
+            let i = b.f.add_param(body, Type::I64);
+            sum = b.f.add_param(body, Type::I64);
+            b.switch_to(body);
+            open.push((body, i, after));
+            let row = b.i64([1, 5, 8, 16][r.below(4)]);
+            places.push(i);
+            let row = b.bin(BinOp::Mul, i, row);
+            places.push(row);
+        }
+        for left in (0..depth).rev() {
+            let inside = 2 + 2 * (left + 1);
+            for _ in 0..1 + r.below(4) {
+                let (x, y) = (places[r.below(inside)], places[r.below(inside)]);
+                let index = b.bin(BinOp::Add, x, y);
+                let scale = [1, 2, 4][r.below(3)];
+                let base = if r.chance(70) { mem } else { b.addr(mem, places[r.below(inside)], 1, 8) };
+                let p = b.addr(base, index, scale, 8 + r.below(9) as i32);
+                let v = b.load(Type::I8, p, r.below(3) as i32);
+                let v = b.cast(CastOp::Zext, Type::I64, v);
+                sum = b.bin(BinOp::Add, sum, v);
+                if r.chance(20) {
+                    sum = b.bin(BinOp::Xor, sum, index);
+                }
+                if r.chance(20) {
+                    let low = b.cast(CastOp::Trunc, Type::I8, sum);
+                    let q = b.addr(mem, index, scale, 500);
+                    b.store(low, q, 0);
+                }
+            }
+            let (body, i, after) = open.pop().unwrap();
+            let next = b.bin(BinOp::Add, i, one);
+            let end = b.i64(1 + r.below(5) as i64);
+            let more = b.cmp(if r.chance(50) { Cc::Ne } else { Cc::Ult }, next, end);
+            b.br(more, body, &[next, sum], after, &[]);
+            b.switch_to(after);
+        }
+        b.ret(&[sum]);
+        m.define(main, f);
+        verify::module(&m).unwrap();
+        let mut data: Vec<u8> = (0..1024).map(|_| r.next() as u8).collect();
+        data[..8].copy_from_slice(&(r.below(40) as u64).to_le_bytes());
+        agreed += agree(m, main, data).is_ok() as usize;
+    }
+    assert!(agreed > 1200, "{agreed}");
+}
+
+#[test]
+fn constants_that_look_like_system_calls() {
+    for call in ["010000d4", "011000d4"] {
+        let text = format!(
+            "func @main(v0: ptr) -> i64 export {{
+b0:
+  v1 = load.i64x2 v0
+  v2 = vconst.i64x2 x08082056{call}{call}7f0040ff
+  v3 = xor v1, v2
+  v4 = extract v3, 0
+  v5 = extract v3, 1
+  v6 = xor v4, v5
+  ret v6
+}}
+"
+        );
+        let m = parse::parse_module(&text).unwrap();
+        let main = m.find("main").unwrap();
+        agree(m, main, vec![7; 1024]).unwrap();
+    }
+}

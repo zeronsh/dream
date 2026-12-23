@@ -1,6 +1,7 @@
 use dream_a64::decode::decode;
-use dream_codegen::{Ctx, compile};
+use dream_codegen::{Ctx, compile, expand};
 use dream_cpu::{Cpu, Feature};
+use dream_interp::diff::Campaign;
 use dream_interp::fuzz::{Config, generate};
 use dream_ir::parse::parse_module;
 use dream_ir::{Sym, verify};
@@ -187,7 +188,9 @@ fn what_one_instruction_does_takes_one() {
     let words = "v1 = load.i32x4 v0 + 0; v2 = load.i32x4 v0 + 16; ";
     let longs = "v1 = load.i64x2 v0 + 0; v2 = load.i64x2 v0 + 16; ";
     let halves = "v1 = load.i16x8 v0 + 0; v2 = load.i16x8 v0 + 16; ";
-    let cases: [(&str, &str, &[&str]); 9] = [
+    let cases: [(&str, &str, &[&str]); 11] = [
+        (halves, "v3 = shuffle v1, v1, x04050607; v4 = shuffle v2, v2, x04050607; v5 = zext.i32x4 v3; v6 = zext.i32x4 v4; v7 = add v5, v6; store v7, v0 + 32", &["uaddl2"]),
+        (halves, "v3 = shuffle v1, v1, x00010203; v4 = shuffle v2, v2, x00010203; v5 = sext.i32x4 v3; v6 = sext.i32x4 v4; v7 = sub v5, v6; store v7, v0 + 32", &["ssubl"]),
         (bytes, "v3 = cmp.ult v1, v2; v4 = sub v2, v1; v5 = vconst.i8x16 x00000000000000000000000000000000; v6 = select v3, v4, v5; store v6, v0 + 32", &["uqsub"]),
         (bytes, "v3 = umax v1, v2; v4 = umin v2, v1; v5 = sub v3, v4; store v5, v0 + 32", &["uabd"]),
         (words, "v3 = smax v1, v2; v4 = smin v1, v2; v5 = sub v3, v4; store v5, v0 + 32", &["sabd"]),
@@ -232,4 +235,27 @@ b2:
     let names: Vec<&str> = all[from..].iter().map(|l| l.split(' ').next().unwrap()).take(6).collect();
     assert_eq!(names, ["add", "ldp", "add", "stp", "adds", "b.ne"], "{all:#?}");
     assert!(!all[from].contains("lsl"), "{all:#?}");
+}
+
+#[test]
+fn what_is_prepared_for_this_machine_is_sound() {
+    let mut changed = 0;
+    for seed in 0..3000 {
+        let campaign = if seed % 3 == 0 { Campaign::native(seed, 1) } else { Campaign::kernels(seed, 1) };
+        let mut m = campaign.case(seed).module;
+        let in_halves = |t: &dream_ir::Type| t.bytes() > 16;
+        if m.decls.iter().any(|d| d.sig.rets.iter().chain(d.sig.errs.iter().flatten()).any(in_halves) || d.sig.params.iter().any(|p| in_halves(&p.ty))) {
+            continue;
+        }
+        let cpu = Cpu::named(["apple-m1", "armv8-a"][seed as usize % 2]).unwrap();
+        if seed % 4 != 0 {
+            dream_opt::optimize(&mut m, &dream_opt::Opts { cpu, ..dream_opt::Opts::default() });
+        }
+        for f in m.bodies.iter().flatten() {
+            let Some(e) = expand(f, &Ctx { cpu, target: Target::A64_LINUX, ..Ctx::default() }) else { continue };
+            verify::function(&m, &e).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
+            changed += 1;
+        }
+    }
+    assert!(changed > 1000, "{changed}");
 }

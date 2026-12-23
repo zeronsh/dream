@@ -10,26 +10,29 @@ const COPIES: usize = 48;
 const ROUNDS: i64 = 20000;
 
 struct Timing {
-    kind: Kind,
+    kinds: Vec<Kind>,
     width: Width,
-    latency: f64,
+    latency: Option<f64>,
     rate: f64,
     chains: usize,
 }
 
 fn main() {
     let cpu = Cpu::native().expect("this machine cannot run the generated code");
-    println!("{:14} {:>5} {:>9} {:>9} {:>9} {:>9}", cpu.name, "width", "latency", "measured", "1/rate", "measured");
+    println!("{:25} {:>5} {:>9} {:>9} {:>9} {:>9}", cpu.name, "width", "latency", "measured", "1/rate", "measured");
     let timings = instructions::timings(&mut Cycles::open());
     let mut off = 0;
     for t in &timings {
-        let c = cpu.cost(t.kind, t.width);
+        let latency: f64 = t.kinds.iter().map(|k| cpu.cost(*k, t.width).latency as f64).sum();
         let mut p = Pressure::default();
-        p.add(&c, 1.0);
-        let bound = p.cycles(cpu).max(c.latency as f64 / t.chains as f64);
-        let wrong = (t.latency - c.latency as f64).abs() > 0.3 + 0.1 * c.latency as f64 || (t.rate - bound).abs() > 0.12 + 0.12 * bound;
+        t.kinds.iter().for_each(|k| p.add(&cpu.cost(*k, t.width), 1.0));
+        let bound = p.cycles(cpu).max(t.latency.map_or(0.0, |_| latency / t.chains as f64));
+        let slow = t.latency.is_some_and(|l| (l - latency).abs() > 0.3 + 0.1 * latency);
+        let wrong = slow || (t.rate - bound).abs() > 0.12 + 0.12 * bound;
         off += wrong as u32;
-        println!("{:14} {:>5} {:9} {:9.2} {:9.2} {:9.2}{}", format!("{:?}", t.kind), if t.width == Width::B32 { 32 } else { 16 }, c.latency, t.latency, bound, t.rate, if wrong { "  differs" } else { "" });
+        let name = t.kinds.iter().map(|k| format!("{k:?}")).collect::<Vec<_>>().join("+");
+        let measured = t.latency.map_or("-".into(), |l| format!("{l:.2}"));
+        println!("{name:25} {:>5} {latency:9} {measured:>9} {bound:9.2} {:9.2}{}", if t.width == Width::B32 { 32 } else { 16 }, t.rate, if wrong { "  differs" } else { "" });
     }
     println!("{} checked, {off} differ", timings.len());
 }

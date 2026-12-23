@@ -46,7 +46,7 @@ Div32 7 1 alu5+div~2
 Div64 7 1 alu5+div~2
 IDiv32 7 1 alu5+div~2
 IDiv64 7 1 alu5+div~2
-Popcnt 9 4 mem1+alu3+3*fp
+Popcnt 15 4 mem123+2*fp+fp01
 Lzcnt 1 1 alu
 Tzcnt 2 2 2*alu
 Bls 2 2 2*alu
@@ -100,17 +100,17 @@ VInsert128 0 1 - / 0 2 - / none
 VExtract128 0 1 - / 0 2 - / none
 VBroadcast 2 1 fp / 2 2 2*fp / none
 VBroadcastB 2 1 fp / 2 2 2*fp / none
-VBroadcastGpr 7 2 mem1+fp / 7 4 2*mem1+2*fp / none
+VBroadcastGpr 7 2 mem123+fp / 7 4 2*mem123+2*fp / none
 VBlendImm 2 1 fp01 / 2 2 2*fp01 / none
 VBlendVar 2 1 fp / 2 2 2*fp / none
 VBlendMask 2 1 fp / 2 2 2*fp / none
 VExtend 2 1 fp / 2 2 2*fp / none
 VTrunc 2 1 fp / 2 2 2*fp / none
-VMoveMask 9 5 4*fp+alu3 / 9 10 8*fp+2*alu3 / none
-VToGpr 5 1 mem1
-GprToV 5 1 mem1
-VExtractLane 5 1 mem1
-VInsertLane 5 1 mem1
+VMoveMask 10 4 3*fp+fp01 / 10 8 6*fp+2*fp01 / none
+VToGpr 5 1 fp01
+GprToV 5 1 mem123
+VExtractLane 5 1 fp01
+VInsertLane 7 2 mem123+fp
 VPopcnt 8 3 3*fp / 8 6 6*fp / none
 VPopcntB 2 1 fp / 2 2 2*fp / none
 VLzcnt 2 1 fp / 2 2 2*fp / none
@@ -133,8 +133,8 @@ FRound 3 1 fp / 3 2 2*fp / none
 FConvert 3 1 fp / 3 2 2*fp / none
 FConvertWiden 3 1 fp / 3 2 2*fp / none
 FConvertNarrow 3 1 fp / 3 2 2*fp / none
-IntToFloat 8 2 mem1+fp
-FloatToInt 8 2 fp+mem1
+IntToFloat 8 2 mem123+fp
+FloatToInt 8 2 fp+fp01
 VCmpMask none
 FCmpMask none
 VTestMask none
