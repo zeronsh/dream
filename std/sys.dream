@@ -486,6 +486,9 @@ pub fn wait_among(at: usize, expected: u32, nanos: u64, processes: bool) {
 }
 
 @inline
+pub fn wakes_in_order() -> bool { !on_macos() }
+
+@inline
 pub fn wake(at: usize, count: usize) { wake_among(at, count, false) }
 
 @inline

@@ -279,10 +279,11 @@ fn open_after_change(g: ptr<Gate>) {
 @noinline
 fn leave_and_ask(g: ptr<Gate>, how_many: u32) {
     let changes = addr_of(g.place().changes)
-    addr_of(g.place().to_ask).store(how_many)
+    let one_by_one = sys.wakes_in_order()
+    addr_of(g.place().to_ask).store(if one_by_one { how_many } else { 0 })
     atomic_store(changes, changes.load() +% 1)
     open_after_change(g)
-    futex_wake(changes, 1)
+    futex_wake(changes, if one_by_one { 1 } else { EVERYONE })
 }
 
 @inline
