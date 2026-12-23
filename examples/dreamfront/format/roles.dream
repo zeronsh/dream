@@ -33,33 +33,59 @@ pub fn keyword_as_name(tokens: [Token], i: usize) -> bool {
         (tokens[i - 1].kind == Dot || tokens[i - 1].kind == KwFn)
 }
 
-pub fn token_at(tokens: [Token], position: u32) -> usize {
-    var low = 0usize
-    var high = tokens.len
-    while low < high {
-        let middle = (low + high) / 2
-        if tokens[middle].lo < position { low = middle + 1 } else { high = middle }
+pub struct Finger {
+    near: usize = 0
+}
+
+impl Finger {
+    pub fn find(mut self, tokens: [Token], position: u32) -> usize {
+        var low = self.near
+        var high = self.near
+        var step = 1usize
+        if tokens[low].lo < position {
+            while high < tokens.len && tokens[high].lo < position {
+                low = high
+                high += step
+                step *= 2
+            }
+        } else {
+            while low > 0 && tokens[low].lo >= position {
+                high = low
+                low -= min(step, low)
+                step *= 2
+            }
+        }
+        high = min(high, tokens.len)
+        while low < high {
+            let middle = (low + high) / 2
+            if tokens[middle].lo < position { low = middle + 1 } else { high = middle }
+        }
+        self.near = min(low, tokens.len - 1)
+        self.near
     }
-    min(low, tokens.len - 1)
 }
 
 struct Roles {
     tokens: [Token]
+    finger: Finger
     of: Vec<Role>
 }
 
 pub fn roles_of(ast: Ast) -> Vec<Role>
     needs Alloc
 {
-    var r = Roles { tokens: ast.tokens, of: [Role.Plain; ast.tokens.len] }
+    var r = Roles { tokens: ast.tokens, finger: Finger {}, of: [Role.Plain; ast.tokens.len] }
     r.prefixes()
     for s in ast.segments.rows { if !s.args.is_empty() { r.angles_after(s.name) } }
     for e in ast.exprs.rows {
         match e.kind {
             Method { name, type_args, .. } if !type_args.is_empty() => r.angles_after(name)
-            Closure { .. } => r.pipes(token_at(r.tokens, e.span.lo))
+            Closure { .. } => {
+                let at = r.at(e.span.lo)
+                r.pipes(at)
+            }
             Binary(Subtract, _, right) => {
-                let at = token_at(r.tokens, ast.exprs.at(right).span.lo)
+                let at = r.at(ast.exprs.at(right).span.lo)
                 if at > 0 && r.tokens[at - 1].kind == Minus { r.of[at - 1] = Plain }
             }
             Quote(tokens) => for i in tokens.start as usize..tokens.end as usize {
@@ -70,7 +96,8 @@ pub fn roles_of(ast: Ast) -> Vec<Role>
     }
     for p in ast.patterns.rows {
         if p.kind is Bind { name, inner, .. } && inner.is_some() {
-            r.of[token_at(r.tokens, name.span.lo) + 1] = Word
+            let at = r.at(name.span.lo) + 1
+            r.of[at] = Word
         }
     }
     for t in ast.types.rows {
@@ -106,23 +133,28 @@ pub fn roles_of(ast: Ast) -> Vec<Role>
 }
 
 impl Roles {
+    fn at(mut self, position: u32) -> usize {
+        self.finger.find(self.tokens, position)
+    }
     fn word(mut self, span: Span) {
-        self.of[token_at(self.tokens, span.lo)] = Word
+        let at = self.at(span.lo)
+        self.of[at] = Word
     }
     fn inner_clause(mut self, ast: Ast, types: List<TypeId>) {
         if ast.type_lists.of(types).first() is Some(first) {
-            self.of[token_at(self.tokens, ast.types.at(first).span.lo) - 1] = InnerClause
+            let at = self.at(ast.types.at(first).span.lo) - 1
+            self.of[at] = InnerClause
         }
     }
     fn origins(mut self, ast: Ast, list: List<Name>) {
         let first = ast.names.of(list).first() else { return }
-        let before = token_at(self.tokens, first.span.lo) - 1
+        let before = self.at(first.span.lo) - 1
         self.of[if self.tokens[before].kind == LParen { before - 1 } else { before }] = Word
     }
     fn import(mut self, ast: Ast, tree: UseTree) {
         if !tree.braced { return }
         let last = ast.names.of(tree.path).last() else { return }
-        let open = token_at(self.tokens, last.span.hi) + 1
+        let open = self.at(last.span.hi) + 1
         if self.tokens[open].kind == LBrace {
             self.of[open] = TightBrace
             self.of[self.tokens[open].closing()] = TightBrace
@@ -144,7 +176,9 @@ impl Roles {
         i > 0 && (ends_operand(self.tokens[i - 1].kind) || keyword_as_name(self.tokens, i - 1))
     }
     fn angles_after(mut self, name: Name) {
-        if !name.is_none() { self.angles(token_at(self.tokens, name.span.lo) + 1) }
+        if name.is_none() { return }
+        let at = self.at(name.span.lo) + 1
+        self.angles(at)
     }
     fn angles(mut self, open: usize) -> usize {
         if self.tokens[open].kind != Lt { return open }

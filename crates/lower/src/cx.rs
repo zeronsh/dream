@@ -417,8 +417,7 @@ impl<'a> Cx<'a> {
         self.t.table.read().unwrap().len()
     }
     pub fn whole(&self, def: DefId, args: Tys) -> InstKey {
-        let jumps = self.bodies.body(def).is_some() && self.info(def).jumps > 0;
-        InstKey { def, part: if jumps { Part::Chained } else { Part::Fn }, args }
+        InstKey { def, part: if self.info(def).jumps > 0 { Part::Chained } else { Part::Fn }, args }
     }
     pub fn info(&self, d: DefId) -> &crate::scan::Info {
         self.p.changeable.note_summary(d);

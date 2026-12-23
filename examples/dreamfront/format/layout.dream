@@ -59,6 +59,7 @@ struct Layout {
     joined_until: usize
     holes: usize
     trailing: Vec<Trailing>
+    all_ascii: bool
 }
 
 fn columns(indentation: str) -> usize {
@@ -113,6 +114,7 @@ pub fn lay_out(file: Source, ast: Ast, limit: usize) -> String
         joined_until: 0
         holes: 0
         trailing: []
+        all_ascii: file.text().bytes().iter().all(|b| b < 128)
     }
     l.mode[ROOT] = Broken
     l.measure()
@@ -140,10 +142,16 @@ impl Layout {
         }
     }
 
+    fn chars(self, text: str) -> usize {
+        if self.all_ascii { text.len } else { text.char_count() }
+    }
+
     fn measure(mut self)
         needs Alloc
     {
         let count = self.tokens.len
+        self.width.reserve(count + 1)
+        self.hard.reserve(2 * count + 1)
         var total = 0usize
         var breaks = 0usize
         var inside_macro = 0usize
@@ -157,7 +165,7 @@ impl Layout {
             }
             if flags & COMMENT != 0 {
                 for c in comments(within(self.text, self.gap_place(i))).all {
-                    total += c.text.char_count() + 1
+                    total += self.chars(c.text) + 1
                 }
             }
             if flags & SPACE != 0 { total += 1 }
@@ -168,12 +176,16 @@ impl Layout {
                 inside_macro = self.tokens[i].closing() + 1
                 place.end = self.token_place(inside_macro - 1).end
             }
+            if self.all_ascii && flags & (TALL | MACRO) == 0 {
+                total += place.end - place.start
+                continue
+            }
             var text = within(self.text, place)
             if text.find('\n') is Some(end) {
                 breaks += 1
                 text = text[..end]
             }
-            total += text.char_count()
+            total += self.chars(text)
         }
         self.width.push(total)
         self.hard.push(breaks)
@@ -202,7 +214,7 @@ impl Layout {
         self.width[self.next_break(end)] - self.width[end]
     }
     fn column(self) -> usize {
-        self.out[self.line_start..].char_count()
+        self.chars(self.out[self.line_start..])
     }
     fn fits(self, width: usize) -> bool {
         self.holes > 0 || width <= self.limit
@@ -520,7 +532,8 @@ impl Layout {
         if t.kind == StrHead { self.holes += 1 }
         if t.kind == StrTail { self.holes -= 1 }
         let text = self.text
-        self.copy(within(text, self.token_place(i)))
+        let written = within(text, self.token_place(i))
+        if self.plan.flags[i] & TALL != 0 { self.copy(written) } else { self.out.push_str(written) }
         i + 1
     }
     fn macro_input(mut self, open: usize, close: usize)

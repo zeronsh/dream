@@ -221,7 +221,7 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
             }
             let sig = cx.p.sig(k.def);
             let handles = sig.has_self && cx.handles_service(cx.mono(sig.params[0].ty, k.args));
-            let locals = cx.bodies.body(k.def).map_or(&[][..], |b| &b.params);
+            let locals = &cx.info(k.def).params;
             let chained = k.part != Part::Fn;
             let params: Vec<_> = sig
                 .params

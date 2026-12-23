@@ -1,6 +1,6 @@
 use arena.{Id, List}
 use format.comments.comments
-use format.roles.{Role, roles_of, spaced, token_at}
+use format.roles.{Finger, Role, roles_of, spaced}
 use source.{Source, Span}
 use syntax.ast.{
     Arg, Arm, Ast, Attribute, ExprId, Field, FieldValue, Item, Pattern, Statement, UseTree
@@ -72,6 +72,7 @@ struct Planner {
     text: str
     base: u32
     tokens: [Token]
+    finger: Finger
     roles: Vec<Role>
     plan: Plan
     given: Vec<usize>
@@ -105,6 +106,7 @@ pub fn plan(ast: Ast, file: Source) -> Plan
         text: file.text()
         base: file.base
         tokens: ast.tokens
+        finger: Finger {}
         roles: roles_of(ast)
         plan: Plan {
             flags: [0; count],
@@ -130,10 +132,10 @@ impl Planner {
     fn kind(self, i: usize) -> Kind {
         self.tokens[i].kind
     }
-    fn at(self, position: u32) -> usize {
-        token_at(self.tokens, position)
+    fn at(mut self, position: u32) -> usize {
+        self.finger.find(self.tokens, position)
     }
-    fn first_of(self, e: ExprId) -> usize {
+    fn first_of(mut self, e: ExprId) -> usize {
         let node = self.ast.exprs.at(e)
         let at = self.at(node.span.lo)
         let after_move = node.kind is Closure { owned: true, .. } &&
@@ -142,7 +144,7 @@ impl Planner {
             self.kind(at - 1) == KwMove
         if after_move { at - 1 } else { at }
     }
-    fn end_of(self, e: ExprId) -> usize {
+    fn end_of(mut self, e: ExprId) -> usize {
         self.at(self.ast.exprs.at(e).span.hi)
     }
     fn set(mut self, i: usize, flag: u16) {
@@ -170,7 +172,7 @@ impl Planner {
         self.set(start, OPENS)
         id
     }
-    fn element(self, position: u32) -> usize {
+    fn element(mut self, position: u32) -> usize {
         var i = self.at(position)
         while i > 0 &&
             self.kind(i - 1) != Comma &&
@@ -401,7 +403,8 @@ impl Planner {
             Law { params, body } => {
                 self.block(body, NONE)
                 self.given[body.index as usize] = HANDLED
-                let group = self.plan.owner[self.first_of(body) + 1]
+                let open = self.first_of(body)
+                let group = self.plan.owner[open + 1]
                 for p in ast.params.of(params) {
                     let at = self.at(p.name.span.lo) - 1
                     if self.kind(at) == Ident { self.own(at, group) }
@@ -478,7 +481,7 @@ impl Planner {
         self.plan.groups[group].hugs = self.hangs(value)
         self.own(start, group)
     }
-    fn hangs(self, e: ExprId) -> bool {
+    fn hangs(mut self, e: ExprId) -> bool {
         match self.ast.exprs.at(e).kind {
             Comptime(inner) | Move(inner) | ToResult(inner) => self.hangs(inner)
             Return(inner) | Become(inner) | Fail(inner) | Yield(inner) if inner.is_some() =>
@@ -487,7 +490,7 @@ impl Planner {
             _ => self.huggable(e)
         }
     }
-    fn huggable(self, e: ExprId) -> bool {
+    fn huggable(mut self, e: ExprId) -> bool {
         let node = self.ast.exprs.at(unwrapped(self.ast, e))
         match node.kind {
             Closure { body, .. } =>
@@ -500,11 +503,11 @@ impl Planner {
             _ => false
         }
     }
-    fn start_of_field(self, f: FieldValue) -> usize {
+    fn start_of_field(mut self, f: FieldValue) -> usize {
         let name = self.at(f.name.span.lo)
         if self.kind(name - 1) == KwMove { name - 1 } else { name }
     }
-    fn spans_lines(self, span: Span) -> bool {
+    fn spans_lines(mut self, span: Span) -> bool {
         var i = self.at(span.lo)
         while self.kind(i) != Eof && self.tokens[i].lo < span.hi {
             if self.is_tall(self.tokens[i]) { return true }
@@ -516,7 +519,7 @@ impl Planner {
         t.kind is Str | StrHead | StrMid | StrTail | ByteStr &&
             self.text[(t.lo - self.base) as usize..(t.hi - self.base) as usize].contains('\n')
     }
-    fn ends_huggable(self, e: ExprId) -> bool {
+    fn ends_huggable(mut self, e: ExprId) -> bool {
         match self.ast.exprs.at(e).kind {
             Call { args, .. } | Method { args, .. } => match self.ast.args.of(args).last() {
                 Some(a) => self.huggable(a.value)
@@ -714,10 +717,11 @@ impl Planner {
         let first = self.plan.groups[group].first
         if first == 0 || first > at { self.plan.groups[group].first = at }
         for side in [left, right] {
-            if self.ast.exprs.at(side).kind is Binary(_, _, inner) &&
-                binding_strength(self.kind(self.first_of(inner) - 1)) == level
-            {
-                self.given[side.index as usize] = group
+            if self.ast.exprs.at(side).kind is Binary(_, _, inner) {
+                let sign = self.first_of(inner) - 1
+                if binding_strength(self.kind(sign)) == level {
+                    self.given[side.index as usize] = group
+                }
             }
         }
     }
@@ -816,14 +820,21 @@ impl Planner {
             let t = self.tokens[i]
             let start = if t.kind == Eof { self.text.len } else { (t.lo - self.base) as usize }
             var flags = self.plan.flags[i]
-            if start > end {
+            if start > end + 1 || start > end && self.text.bytes()[end] != b' ' {
                 let gap = self.text[end..start]
-                let found = comments(gap)
-                if !found.all.is_empty() {
+                var newlines = 0usize
+                var commented = false
+                for b in gap.bytes() {
+                    if b == b'\n' { newlines += 1 }
+                    if b == b'/' { commented = true }
+                }
+                if commented {
+                    let found = comments(gap)
+                    newlines = found.newlines
                     flags |= COMMENT
                     if found.all.iter().any(|c| c.ends_line()) { flags |= HARD }
                 }
-                if found.newlines > 1 { flags |= BLANK }
+                if newlines > 1 { flags |= BLANK }
             }
             end = (t.hi - self.base) as usize
             if i > 0 && spaced(self.tokens, self.roles, i) { flags |= SPACE }
