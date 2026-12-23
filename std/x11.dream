@@ -1,3 +1,4 @@
+use std.cursors.{picture_of, size_of_cursors}
 use std.clips.{FILES, PNG, TEXTS, bytes_of, has_kind, kinds_in}
 use std.os.{File, IoError, OsEnv, OsFs}
 use std.pane.Pane
@@ -13,6 +14,7 @@ const ESCAPE: u32 = 1
 const NOTCH: f64 = 40.0
 const PATIENCE: u64 = 2_000_000_000
 const LARGEST_PART: usize = 200_000
+const LARGEST_CURSOR: usize = 50_000
 const POINTERS: u32 = 1
 const CORE_KEYBOARD: u32 = 0x100
 const WINDOW: u32 = 33
@@ -70,6 +72,7 @@ const XI: usize = 2
 const PRESENT: usize = 3
 const DRI3: usize = 4
 const SYNCS: usize = 5
+const RENDER: usize = 6
 
 @derive(Eq, Debug)
 enum What {
@@ -78,6 +81,7 @@ enum What {
     Settled
     Map
     Devices
+    Formats
     Resources
     Version(usize)
     States(u32)
@@ -182,6 +186,9 @@ pub struct X11 {
     helper: u32 = 0
     pencil: u32 = 0
     font: u32 = 0
+    colors: u32 = 0
+    theme: String = String.new()
+    cursor_size: u32 = 0
     shown: Vec<Option<Shown>> = []
     sheets: Vec<Sheet> = []
     layouts: Vec<u64> = []
@@ -477,7 +484,7 @@ impl X11 {
                 DRI3 => (0, [1, 2])
                 _ => (0, [0, 11])
             }
-            let count = if i == SHM { 0 } else if i == PRESENT || i == DRI3 || i == 6 { 2 } else { 1 }
+            let count = if i == SHM { 0 } else if i == PRESENT || i == DRI3 || i == RENDER { 2 } else { 1 }
             self.to(i, minor, words[..count])
             self.expect_reply(Version(i))
         }
@@ -490,6 +497,10 @@ impl X11 {
         if self.extensions[XI].major != 0 {
             self.to(XI, 48, [POINTERS])
             self.expect_reply(Devices)
+        }
+        if self.extensions[RENDER].major != 0 {
+            self.to(RENDER, 1, [])
+            self.expect_reply(Formats)
         }
         self.helper = self.id()
         self.send(1, 0, [self.helper, self.root, 0, 1 | 1 << 16, 2 << 16, 0, 1 << 11, 1 << 22])
@@ -541,7 +552,7 @@ impl X11 {
             }
             Version(i) => {
                 let own = match i {
-                    PRESENT | DRI3 | 6 => (four(b, 8), four(b, 12))
+                    PRESENT | DRI3 | RENDER => (four(b, 8), four(b, 12))
                     SYNCS => (b[8] as u32, b[9] as u32)
                     _ => (two(b, 8), two(b, 10))
                 }
@@ -557,6 +568,11 @@ impl X11 {
                     at += 12 + (name + 3) / 4 * 4
                     if use_ == 1 { at = self.read_classes(b, at, classes) }
                 }
+            }
+            Formats => for i in 0..four(b, 8) as usize {
+                let at = 32 + i * 28
+                let is_whole = b[at + 5] == 32 && four(b, at + 8) == 0xff_0010 && four(b, at + 12) == 0xff_0008
+                if is_whole && four(b, at + 16) == 0xff_0000 && four(b, at + 20) == 0xff_0018 { self.colors = four(b, at) }
             }
             Settled => self.finish_stage()
             States(n) => self.read_states(n, b)
@@ -588,10 +604,18 @@ impl X11 {
         }
     }
 
-    fn read_resources(mut self, b: [u8]) {
+    fn read_resources(mut self, b: [u8])
+        needs Alloc
+    {
         for line in str.from_utf8_prefix(b).lines() {
-            let rest = line.strip_prefix("Xft.dpi:") else { continue }
-            if rest.trim().to_f64() is Some(dots) && dots >= 48.0 && dots <= 960.0 { self.scale = dots / 96.0 }
+            let colon = line.find(":") else { continue }
+            let value = line[colon + 1..].trim()
+            match line[..colon] {
+                "Xft.dpi" => if value.to_f64() is Some(dots) && dots >= 48.0 && dots <= 960.0 { self.scale = dots / 96.0 }
+                "Xcursor.theme" => self.theme = value.to_string()
+                "Xcursor.size" => if value.to_int<u32>(10) is Some(n) && n >= 8 && n <= 128 { self.cursor_size = n }
+                _ => {}
+            }
         }
     }
 
@@ -1271,6 +1295,23 @@ impl X11 {
             self.send(93, 0, [made, nothing, nothing, 0, 0, 0, 0])
             self.send(54, 0, [nothing])
             return made
+        }
+        if self.colors != 0 {
+            let size = if self.cursor_size != 0 { self.cursor_size } else { (size_of_cursors() as f64 * self.scale) as u32 }
+            let own = picture_of(cursor, size, self.theme)
+            if own.colors.len <= LARGEST_CURSOR {
+                let (drawing, pencil, picture) = (self.id(), self.id(), self.id())
+                self.send(53, 32, [drawing, self.root, own.width | own.height << 16])
+                self.send(55, 0, [pencil, drawing, 0])
+                let words = [drawing, pencil, own.width | own.height << 16, 0, 32 << 8]
+                self.send_bytes(72, 2, words, own.colors[..].as_bytes())
+                self.to(RENDER, 4, [picture, drawing, self.colors, 0])
+                self.to(RENDER, 27, [made, picture, own.x | own.y << 16])
+                self.to(RENDER, 7, [picture])
+                self.send(60, 0, [pencil])
+                self.send(54, 0, [drawing])
+                return made
+            }
         }
         if self.font == 0 {
             self.font = self.id()

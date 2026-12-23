@@ -1,3 +1,4 @@
+use std.cursors.{picture_of, size_of_cursors}
 use std.clips.{best_of, bytes_of, kind_at, kinds_in}
 use std.pane.Pane
 use std.screen.{Area, Board, Button, Clip, Cursor, Event, Phase, Place, Size, State, Wish}
@@ -120,6 +121,14 @@ struct Finger {
     at: Place
 }
 
+struct Drawn {
+    cursor: Cursor
+    scale: u32
+    buffer: u32
+    x: u32
+    y: u32
+}
+
 struct Globals {
     compositor: u32 = 0
     compositor_version: u32 = 0
@@ -152,6 +161,8 @@ pub struct Wayland {
     keyboard: u32 = 0
     touch: u32 = 0
     shaper: u32 = 0
+    cursor: u32 = 0
+    cursors: Vec<Drawn> = []
     over: u32? = None
     at: Place = Place {}
     entered: u32 = 0
@@ -902,7 +913,42 @@ impl Wayland {
             self.send(self.pointer, 0, [self.entered, 0, 0, 0])
         } else if self.shaper != 0 {
             self.send(self.shaper, 1, [self.entered, word_of(cursor)])
+        } else {
+            self.show_drawn(cursor)
         }
+    }
+
+    fn show_drawn(mut self, cursor: Cursor)
+        needs Alloc
+    {
+        let n = self.over else { return }
+        let scale = if self.globals.compositor_version < 3 { 1 } else { max(self.pane(n).state().scale.ceil() as u32, 1) }
+        let i = (0..self.cursors.len).find(|i| self.cursors[i].cursor == cursor && self.cursors[i].scale == scale) else {
+            let own = picture_of(cursor, size_of_cursors() * scale)
+            var bytes = SharedBytes.new(own.colors.len * 4) else { return }
+            bytes.change(|mut b| b[..own.colors.len * 4].copy_from(own.colors[..].as_bytes()))
+            let buffer = self.plain_buffer(bytes.file(), own.colors.len * 4, 0, own.width, own.height, own.width * 4)
+            bytes.close()
+            let is_fit = own.width % scale == 0 && own.height % scale == 0
+            self.cursors.push(Drawn {
+                cursor,
+                scale,
+                buffer,
+                x: own.x / scale | (if is_fit { scale } else { 1 }) << 16,
+                y: own.y / scale
+            })
+            self.cursors.len - 1
+        }
+        let d = self.cursors[i]
+        if self.cursor == 0 {
+            self.cursor = self.make(Quiet)
+            self.send(self.globals.compositor, 0, [self.cursor])
+        }
+        if scale > 1 || self.globals.compositor_version >= 3 { self.send(self.cursor, 8, [d.x >> 16]) }
+        self.send(self.cursor, 1, [d.buffer, 0, 0])
+        self.send(self.cursor, 2, [0, 0, 0x7fff_ffff, 0x7fff_ffff])
+        self.send(self.cursor, 6, [])
+        self.send(self.pointer, 0, [self.entered, self.cursor, d.x & 0xffff, d.y])
     }
 
     fn hear_pointer(mut self, op: u32, mut args: Args)
