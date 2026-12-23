@@ -14,6 +14,8 @@ const FULL_NEST_SIZE: usize = 480;
 const MAX_COPIES: u64 = 64;
 const MOST_TURNS: u64 = 8;
 const MOST_TURNS_SIZE: usize = 80;
+const LOOP_WEIGHT: usize = 2;
+const SMALL_TURN: usize = 16;
 const PARTIAL_FACTOR: usize = 4;
 const TURNED_FACTOR: usize = 8;
 const TURNED_SIZE: usize = 400;
@@ -287,6 +289,7 @@ fn latency(f: &Function, i: InstId, cpu: &Cpu) -> usize {
         Inst::Bin(BinOp::FMul, ..) => Kind::FMul,
         Inst::Bin(BinOp::FMin | BinOp::FMax, ..) => Kind::FMinMax,
         Inst::Bin(o, ..) if o.is_float() => Kind::FAdd,
+        Inst::Bin(BinOp::SMin | BinOp::SMax | BinOp::UMin | BinOp::UMax | BinOp::SAddSat | BinOp::SSubSat | BinOp::UAddSat | BinOp::USubSat, a, _) if f.ty(a).is_gpr() => return 2,
         Inst::Fma(..) => Kind::Fma,
         Inst::Un(UnOp::FSqrt, a) => if f.ty(a).bytes() == 8 { Kind::FSqrtS64 } else { Kind::FSqrt32 },
         Inst::Un(UnOp::Popcnt, _) => Kind::Popcnt,
@@ -296,36 +299,44 @@ fn latency(f: &Function, i: InstId, cpu: &Cpu) -> usize {
     cpu.latency(k, Width::B16) as usize
 }
 
-pub fn is_bound_by_latency(f: &Function, n: &Nest, l: LoopId, cpu: &Cpu) -> bool {
-    let lp = &n.loops.loops[l];
+fn growth_per_turn(f: &Function, n: &Nest, l: LoopId, cpu: &Cpu, least: usize) -> usize {
     let shape = n.shape[l].as_ref().unwrap();
     let next = edge_args(f, shape.latch, shape.header);
-    let params = &f.blocks[shape.header].params;
-    let counts = |p: Value, v: Value| matches!(f.def_inst(v), Some(Inst::Bin(BinOp::Add | BinOp::Sub, a, c)) if a == p && f.as_iconst(c).is_some());
-    let mut depth: FxHashMap<Value, usize> = params.iter().zip(next).filter(|(p, v)| !counts(**p, **v)).map(|(p, _)| (*p, 0)).collect();
-    let mut size = 0;
-    for b in n.cfg.rpo.iter().filter(|b| n.loops.contains(l, **b)) {
-        for i in &f.blocks[*b].insts {
-            size += weight(f, *i);
-            let mut d: Option<usize> = None;
-            f.operands(&f.insts[*i].op, |v| d = d.max(depth.get(&v).copied()));
-            if let Some(d) = d {
-                let latency = latency(f, *i, cpu);
-                f.insts[*i].results().for_each(|r| _ = depth.insert(r, d + latency));
-            }
-        }
-        f.successors(*b, |t| {
-            for (k, v) in f.vals[t.args].iter().enumerate() {
-                if let (true, Some(d)) = (t.block != shape.header && n.loops.contains(l, t.block), depth.get(v).copied()) {
-                    let p = f.blocks[t.block].params[k];
-                    let known = depth.get(&p).copied().unwrap_or(0);
-                    depth.insert(p, known.max(d));
+    let turn = |first: &[usize]| -> Vec<usize> {
+        let mut depth: FxHashMap<Value, usize> = f.blocks[shape.header].params.iter().copied().zip(first.iter().copied()).collect();
+        for b in n.cfg.rpo.iter().filter(|b| n.loops.contains(l, **b)) {
+            for i in &f.blocks[*b].insts {
+                let mut d: Option<usize> = None;
+                f.operands(&f.insts[*i].op, |v| d = d.max(depth.get(&v).copied()));
+                if let Some(d) = d {
+                    let latency = latency(f, *i, cpu);
+                    f.insts[*i].results().for_each(|r| _ = depth.insert(r, d + latency));
                 }
             }
-        });
+            f.successors(*b, |t| {
+                for (k, v) in f.vals[t.args].iter().enumerate() {
+                    if let (true, Some(d)) = (t.block != shape.header && n.loops.contains(l, t.block), depth.get(v).copied()) {
+                        let p = f.blocks[t.block].params[k];
+                        let known = depth.get(&p).copied().unwrap_or(0);
+                        depth.insert(p, known.max(d));
+                    }
+                }
+            });
+        }
+        next.iter().map(|v| depth.get(v).copied().unwrap_or(0)).collect()
+    };
+    let one = turn(&vec![0; next.len()]);
+    if one.iter().all(|d| *d < least) {
+        return 0;
     }
-    let critical = next.iter().filter_map(|v| depth.get(v).copied()).max().unwrap_or(0);
-    critical * 2 >= size.div_ceil(cpu.dispatch as usize).max(1) * 3 && critical > 1 && !lp.blocks.iter().any(|b| f.blocks[*b].insts.iter().any(|i| matches!(f.insts[*i].op, Inst::Call(..))))
+    turn(&one).iter().zip(&one).map(|(two, one)| two.saturating_sub(*one)).max().unwrap_or(0)
+}
+
+pub fn is_bound_by_latency(f: &Function, n: &Nest, l: LoopId, cpu: &Cpu) -> bool {
+    let insts = || n.loops.loops[l].blocks.iter().flat_map(|b| f.blocks[*b].insts.iter().copied());
+    let size: usize = insts().map(|i| weight(f, i)).sum();
+    let critical = growth_per_turn(f, n, l, cpu, 2);
+    critical * 2 >= size.div_ceil(cpu.dispatch as usize).max(1) * 3 && critical > 1 && !insts().any(|i| matches!(f.insts[i].op, Inst::Call(..)))
 }
 
 fn turns_until_new(f: &Function, shape: &LoopShape, size: usize) -> usize {
@@ -363,30 +374,10 @@ pub fn factor(f: &Function, n: &Nest, l: LoopId, removed: &[InstId], cpu: &Cpu) 
         return 1;
     }
     let size: usize = insts.iter().map(|i| weight(f, *i)).sum();
-    let mut depth: FxHashMap<Value, usize> = FxHashMap::default();
-    let next = edge_args(f, shape.latch, shape.header);
-    let params = &f.blocks[shape.header].params;
-    params.iter().for_each(|p| {
-        depth.insert(*p, 0);
-    });
-    for i in &insts {
-        let mut d: Option<usize> = None;
-        f.operands(&f.insts[*i].op, |v| {
-            if let Some(x) = depth.get(&v) {
-                d = Some(d.map_or(*x, |d| d.max(*x)));
-            }
-        });
-        let latency = latency(f, *i, cpu);
-        if let Some(d) = d {
-            f.insts[*i].results().for_each(|r| {
-                depth.insert(r, d + latency);
-            });
-        }
-    }
-    let critical = next.iter().map(|v| depth.get(v).copied().unwrap_or(0)).max().unwrap_or(0);
     let issue = cpu.dispatch as usize;
-    let cycles = (size + issue).div_ceil(issue);
-    if critical >= cycles.max(2) {
+    let cycles = (size + issue).div_ceil(issue).max(2);
+    let growth = growth_per_turn(f, n, l, cpu, cycles);
+    if growth > 0 && (size > SMALL_TURN || growth * issue * 5 > (size + LOOP_WEIGHT) * 4) {
         return turns_until_new(f, shape, size);
     }
     let mut u = PARTIAL_FACTOR;

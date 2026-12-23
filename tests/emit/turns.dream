@@ -1,0 +1,22 @@
+@noinline
+fn positive(a: [i32], mut b: [i32]) -> usize
+    requires a.len == b.len
+{
+    var o = 0usize
+    for i in 0..a.len
+        invariant o <= i
+    {
+        b[o] = a[i]
+        o += (a[i] > 0) as usize
+    }
+    o
+}
+
+fn main(args: [str])
+    needs Out, Alloc
+{
+    let a: Vec<i32> = args[0].bytes().iter().map(|b| b as i32 - 60).collect()
+    var b: Vec<i32> = a.iter().collect()
+    if a.len != b.len { return }
+    Out.println("{positive(a, mut b)}")
+}
