@@ -1226,6 +1226,32 @@ test "memory asked for as zeros is zero, new or used before" {
     expect is_zero(Alloc.alloc_zeroed(4000, 8), 4000)
 }
 
+fn exercise_large_zeroed()
+    needs Alloc
+{
+    for size in [20.mib, 20.mib, 9.mib, 33.mib, 5.mib, 7.mib] {
+        let p = Alloc.alloc_zeroed(size + 100, 8)
+        expect is_zero(p, size + 100)
+        ptr_set(p, 0x77, size + 100)
+        Alloc.free(p, size + 100, 8)
+    }
+}
+
+test "a large block that rested is zero when zeros are asked for" {
+    for _ in 0..3 {
+        {
+            provide Alloc = Arena(1.kib)
+            exercise_large_zeroed()
+        }
+        {
+            provide Alloc = Heap {}
+            exercise_large_zeroed()
+        }
+        provide Alloc = SharedArena.new()
+        exercise_large_zeroed()
+    }
+}
+
 test "an arena uses a longer chunk that another left behind" {
     empty_cache()
     let left = leaves_a_long_chunk()

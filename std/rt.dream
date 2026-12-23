@@ -281,7 +281,7 @@ const LANES: usize = 32
 
 @internal
 pub fn text_of_system(at: usize) -> str {
-    let (none, high): (Simd<u8, 32>, Simd<u8, 32>) = (Simd.splat(0), Simd.splat(0x80))
+    let none: Simd<u8, 32> = Simd.splat(0)
     let into = at % LANES
     var block = at -% into
     var here = simd_load<u8, 32>(int_to_ptr<u8>(block))
@@ -297,7 +297,7 @@ pub fn text_of_system(at: usize) -> str {
     }
     let n = before +% ctz(ends) as usize
     let bytes = slice_from_raw(int_to_ptr<u8>(at), n)
-    if simd_mask(simd_eq(all & high, none)) == 0xffff_ffff { str_from_bytes(bytes) } else { whole_text(bytes) }
+    if simd_mask(all) == 0 { str_from_bytes(bytes) } else { whole_text(bytes) }
 }
 
 @internal
