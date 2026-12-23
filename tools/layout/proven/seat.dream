@@ -1,0 +1,32 @@
+use batch.{Batch, LONG, MOST, even, is_filled, it_is_no_more_than, kind, shown}
+use pool.{FAR, from, is_plan}
+
+@folded
+pub ghost fn opened(b: Batch, a: [u8], d: usize, j: usize) -> i64
+    requires d < 8 && j < 64
+    ensures 0 <= result && result < FAR
+{
+    let v = if kind(b, d) == 0 {
+        even(b, d, j)
+    } else if is_filled(d) {
+        0
+    } else {
+        shown(b, a, d, j)
+    }
+    if 0 <= v && v < FAR { v } else { 0 }
+}
+
+pub ghost fn opened_is(b: Batch, a: [u8], d: usize, j: usize)
+    requires d < 8 && j < 64 && is_plan(b.plan)
+    ensures opened(b, a, d, j) ==
+        if kind(b, d) == 0 { even(b, d, j) } else if is_filled(d) { 0 } else { shown(b, a, d, j) }
+{
+    if kind(b, d) != 0 && !is_filled(d) {
+        assert 0 <= shown(b, a, d, j) && shown(b, a, d, j) <= MOST as i64 by it_is_no_more_than(
+            a,
+            b.at as usize + from(b.plan, b.room as usize, d),
+            kind(b, d),
+            j
+        )
+    }
+}

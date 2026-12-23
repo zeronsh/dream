@@ -1,0 +1,491 @@
+use batch.{
+    Batch, DEEP, FULL, HIGH, LINK, LONG, LOW, MOST, NAME, ORDER, RANK, SHAPE, a_column_is_written,
+    even, has_empty_holes, in_order, is_batch, is_filled, is_in_order, is_in_range, is_live,
+    is_ordered, is_room, is_shown, kind, kinds_of, sealed, shown, shown_at, size
+}
+use change.{
+    a_live_one_is_in_the_room, deep_of, high_of, is_seat, link_of, long_of, low_of, name_of,
+    rank_of, shape_of, slot_of, told
+}
+use edit.{it_fits_wider, only_this, write}
+use heap.{is_apart_from_spare, is_spare}
+use pool.{FAR, REACH, a_place_fits, column_fits, from, is_fit, is_plan, seen, total, width}
+use respace.{can_be, is_home, new_sums, respace, same_head, same_place, same_sums}
+use safe.{is_safe, it_stays_there, nothing_moved, one_after_another}
+use sums.{is_bottom, is_top, unsealed}
+use tally.{an_even_top, is_summed, lowest, picked, reached, top}
+use turn.{
+    a_rank_turns_out, is_turned_out, it_is_turned_out, shift_out, the_order_is_closed, turn_out
+}
+
+pub ghost fn is_one_less(b: Batch, now: Batch, r: usize, j: usize) -> bool
+    requires j < 64
+{
+    now.count as i64 == b.count as i64 - 1 &&
+        r < b.count as usize &&
+        b.count <= 64 &&
+        b.cell[RANK][j] == r as i64 &&
+        is_turned_out(
+            b.cell[ORDER],
+            b.cell[RANK],
+            now.cell[ORDER],
+            now.cell[RANK],
+            r,
+            b.count as usize - 1
+        ) &&
+        (forall c in 0..8: c != ORDER implies
+            now.cell[c][j] == if is_filled(c) { 0 } else { b.cell[c][j] }) &&
+        forall c in 0..8, i in 0..64: c != ORDER && i != j implies now.cell[c][i] == b.cell[c][i]
+}
+
+pub ghost fn who_is_left(b: Batch, now: Batch, r: usize, j: usize, i: usize)
+    requires is_in_order(b) &&
+        b.count <= 64 &&
+        r < b.count as usize &&
+        j < 64 &&
+        i < 64 &&
+        is_one_less(b, now, r, j)
+    ensures is_live(now, i) == (i != j && is_live(b, i)) && is_live(b, j)
+{
+    assert is_ordered(b) by in_order(b)
+    assert b.cell[ORDER][b.cell[RANK][j] as usize] == j as i64
+    assert b.cell[ORDER][b.cell[RANK][i] as usize] == i as i64
+    let (q, last) = (b.cell[RANK][i], b.count as i64 - 1)
+    assert q == r as i64 implies i == j
+    assert now.cell[RANK][i] == if q == r as i64 {
+        last
+    } else if (r as i64) < q && q <= last {
+        q - 1
+    } else {
+        q
+    } by a_rank_turns_out(
+        b.cell[ORDER],
+        b.cell[RANK],
+        now.cell[ORDER],
+        now.cell[RANK],
+        r,
+        b.count as usize - 1,
+        i
+    )
+}
+
+ghost fn it_closed(b: Batch, now: Batch, a: [u8], cells: [u8], j: usize, d: usize, i: usize)
+    requires is_batch(b, a) &&
+        b.count as usize <= FULL &&
+        j < 64 &&
+        d < 8 &&
+        i < 64 &&
+        same_place(b, now) &&
+        same_sums(b, now) &&
+        b.name == now.name &&
+        a.len == cells.len
+    requires is_live(now, i) == (i != j && is_live(b, i)) && is_live(b, j)
+    requires d != ORDER && i != j implies now.cell[d][i] == b.cell[d][i]
+    requires is_filled(d) implies now.cell[d][j] == 0
+    requires is_filled(d) && kind(b, d) != 0 implies b.cell[d][j] == 0
+    requires i < b.room as usize && d != ORDER implies shown(b, a, d, i) == shown(b, cells, d, i)
+    requires i < b.room as usize && kind(b, ORDER) != 0 implies
+        now.cell[ORDER][i] == shown(b, cells, ORDER, i)
+    ensures d != ORDER && kind(now, d) == 0 && is_live(now, i) implies
+        now.cell[d][i] == even(now, d, i)
+    ensures kind(now, d) != 0 &&
+        i < now.room as usize &&
+        (d == ORDER || is_filled(d) || is_live(now, i)) implies
+        now.cell[d][i] == shown(now, cells, d, i)
+    ensures !is_live(now, i) && is_filled(d) implies now.cell[d][i] == 0
+{
+    assert shown(now, cells, d, i) == shown(b, cells, d, i)
+    assert kind(now, d) == kind(b, d) && even(now, d, i) == even(b, d, i)
+}
+
+ghost fn it_stays_small(b: Batch, now: Batch, a: [u8], r: usize, j: usize, d: usize, i: usize)
+    requires is_batch(b, a) &&
+        b.count as usize <= FULL &&
+        j < 64 &&
+        is_one_less(b, now, r, j) &&
+        is_in_order(now) &&
+        d < 8 &&
+        i < 64
+    ensures 0 <= now.cell[d][i] &&
+        now.cell[d][i] < FAR &&
+        (d != LONG implies now.cell[d][i] <= MOST as i64)
+{
+    assert is_ordered(now) by in_order(now)
+    assert is_in_range(b)
+}
+
+ghost fn it_is_closed(b: Batch, now: Batch, a: [u8], cells: [u8], r: usize, j: usize)
+    requires is_batch(b, a) &&
+        b.count as usize <= FULL &&
+        r < b.count as usize &&
+        j < 64 &&
+        is_one_less(b, now, r, j) &&
+        same_place(b, now) &&
+        same_sums(b, now) &&
+        b.name == now.name &&
+        a.len == cells.len
+    requires is_in_order(now)
+    requires forall d in 0..8: is_filled(d) && kind(b, d) != 0 implies b.cell[d][j] == 0
+    requires forall d in 0..8, i in 0..64: i < b.room as usize && d != ORDER implies
+        shown(b, a, d, i) == shown(b, cells, d, i)
+    requires forall i in 0..64: i < b.room as usize && kind(b, ORDER) != 0 implies
+        now.cell[ORDER][i] == shown(b, cells, ORDER, i)
+    ensures is_batch(now, cells)
+{
+    assert forall i in 0..64: is_live(now, i) == (i != j && is_live(b, i)) &&
+        is_live(b, j) by who_is_left(b, now, r, j, i)
+    assert forall d in 0..8, i in 0..64: (d != ORDER && kind(now, d) == 0 && is_live(now, i) implies
+            now.cell[d][i] == even(now, d, i)) &&
+        (kind(now, d) != 0 &&
+                i < now.room as usize &&
+                (d == ORDER || is_filled(d) || is_live(now, i)) implies
+            now.cell[d][i] == shown(now, cells, d, i)) &&
+        (!is_live(now, i) && is_filled(d) implies now.cell[d][i] == 0) by it_closed(
+            b,
+            now,
+            a,
+            cells,
+            j,
+            d,
+            i
+        )
+    assert is_shown(now, cells)
+    assert has_empty_holes(now)
+    assert is_ordered(now) by in_order(now)
+    assert forall d in 0..8, i in 0..64: 0 <= now.cell[d][i] &&
+        now.cell[d][i] < FAR &&
+        (d != LONG implies now.cell[d][i] <= MOST as i64) by it_stays_small(b, now, a, r, j, d, i)
+    assert is_in_range(now)
+}
+
+fn close_seat(mut b: Batch, mut cells: Vec<u8>, r: usize, j: usize)
+    requires is_batch(b, cells) &&
+        cells.len < REACH &&
+        b.count as usize <= FULL &&
+        r < b.count as usize &&
+        j < 64 &&
+        j as i64 == b.cell[ORDER][r] &&
+        (kind(b, ORDER) == 0 implies r + 1 == b.count as usize)
+    requires forall d in 0..8: is_filled(d) && kind(b, d) != 0 implies b.cell[d][j] == 0
+    ensures is_batch(b, cells) && cells.len == old(cells).len && is_one_less(old(b), b, r, j)
+    ensures b.owner == old(b).owner &&
+        b.gap == old(b).gap &&
+        b.row == old(b).row &&
+        b.known == old(b).known &&
+        b.bent == old(b).bent &&
+        b.name == old(b).name
+    ensures same_sums(old(b), b) && same_place(old(b), b)
+    ensures forall x in 0..cells.len: x < b.at as usize || x >= b.at as usize + size(b) implies
+        cells[x] == old(cells)[x]
+{
+    ghost let first = b
+    ghost let start = cells
+    let (c, room) = (b.count as usize, b.room as usize)
+    assert is_batch(first, start) &&
+        is_plan(first.plan) &&
+        is_room(room) &&
+        first.at as usize + total(first.plan) * room <= start.len
+    let p = b.plan[ORDER] as usize
+    let s = b.at as usize + p / 8 * room
+    assert from(b.plan, room, ORDER) + width(p % 8) * room <= size(b) by column_fits(
+        b.plan,
+        room,
+        ORDER
+    )
+    assert is_ordered(b) by in_order(b)
+    assert j < 64 && b.cell[RANK][j] == r as i64
+    turn_out(mut b, r, c - 1)
+    ghost b.cell[DEEP][j] = 0
+    ghost b.cell[LOW][j] = 0
+    ghost b.cell[HIGH][j] = 0
+    ghost b.cell[LONG][j] = 0
+    assert p % 8 != 0 implies width(p % 8) * room == room
+    if p % 8 != 0 { shift_out(mut cells, s, r, c - 1, j as u8) }
+    b.count = (c - 1) as u32
+    assert is_in_order(b) by it_is_turned_out(first, b, r, c - 1)
+    assert forall d in 0..8, i in 0..64: i < room && d != ORDER implies
+        shown(first, start, d, i) == shown(first, cells, d, i) by a_column_is_written(
+            first.plan,
+            room,
+            first.at as usize,
+            start,
+            cells,
+            ORDER,
+            d,
+            i
+        )
+    if p % 8 != 0 {
+        assert forall i in 0..64: i < room implies
+            b.cell[ORDER][i] == shown(first, cells, ORDER, i) by the_order_is_closed(
+                first,
+                b,
+                start,
+                cells,
+                s,
+                r,
+                c - 1,
+                i
+            )
+    }
+    assert is_batch(b, cells) by it_is_closed(first, b, start, cells, r, j)
+}
+
+pub ghost fn it_moved_down(b: Batch, now: Batch, r: usize, j: usize, q: usize)
+    requires is_in_order(b) &&
+        b.count <= 64 &&
+        r < b.count as usize &&
+        j < 64 &&
+        is_one_less(b, now, r, j) &&
+        q < b.count as usize
+    ensures reached(now, q) ==
+        if q <= r { reached(b, q) } else { reached(b, q + 1) - b.cell[LONG][j] }
+{
+    assert is_ordered(b) by in_order(b)
+    assert b.cell[ORDER][b.cell[RANK][j] as usize] == j as i64
+    if q > 0 {
+        assert reached(now, q - 1) == if q - 1 <= r {
+            reached(b, q - 1)
+        } else {
+            reached(b, q) - b.cell[LONG][j]
+        } by it_moved_down(b, now, r, j, q - 1)
+        let p = q - 1
+        assert now.cell[ORDER][p] == if r <= p { b.cell[ORDER][p + 1] } else { b.cell[ORDER][p] }
+        assert b.cell[RANK][b.cell[ORDER][p] as usize] == p as i64 &&
+            b.cell[RANK][b.cell[ORDER][p + 1] as usize] == p as i64 + 1
+        assert picked(now, p) == if r <= p { picked(b, p + 1) } else { picked(b, p) }
+        assert reached(b, q + 1) == reached(b, q) + picked(b, q)
+    }
+}
+
+ghost fn a_new_hole(a: [i64], b: [i64], j: usize, v: i64, less: bool)
+    requires a.len == b.len &&
+        j < a.len &&
+        is_top(a, v) &&
+        b[j] == 0 &&
+        less == (a[j] < v) &&
+        forall i in 0..a.len: i != j implies a[i] == b[i]
+    ensures less implies is_top(b, v)
+{}
+
+ghost fn a_new_high_hole(a: [i64], b: [i64], j: usize, v: i64, more: bool)
+    requires a.len == b.len &&
+        j < a.len &&
+        is_bottom(a, v) &&
+        b[j] == 0 &&
+        more == (unsealed(a[j]) > v) &&
+        forall i in 0..a.len: i != j implies a[i] == b[i]
+    ensures more implies is_bottom(b, v)
+{}
+
+pub ghost fn holds_without(b: Batch, deep: u32, low: u32, high: u32) -> bool {
+    (deep < b.peak implies is_top(b.cell[DEEP], b.peak as i64)) &&
+        (low < b.low implies is_top(b.cell[LOW], b.low as i64)) &&
+        (high > b.high implies is_bottom(b.cell[HIGH], b.high as i64)) &&
+        deep <= b.peak &&
+        low <= b.low &&
+        high >= b.high
+}
+
+ghost fn the_rest_holds(b: Batch, now: Batch, r: usize, j: usize, deep: u32, low: u32, high: u32)
+    requires j < 64 &&
+        b.count as usize <= FULL &&
+        is_summed(b) &&
+        is_one_less(b, now, r, j) &&
+        b.peak == now.peak &&
+        b.low == now.low &&
+        b.high == now.high
+    requires deep as i64 == b.cell[DEEP][j] &&
+        low as i64 == b.cell[LOW][j] &&
+        sealed(high as i64) == b.cell[HIGH][j]
+    ensures holds_without(now, deep, low, high)
+{
+    assert deep < b.peak implies is_top(now.cell[DEEP], b.peak as i64) by a_new_hole(
+        b.cell[DEEP],
+        now.cell[DEEP],
+        j,
+        b.peak as i64,
+        deep < b.peak
+    )
+    assert low < b.low implies is_top(now.cell[LOW], b.low as i64) by a_new_hole(
+        b.cell[LOW],
+        now.cell[LOW],
+        j,
+        b.low as i64,
+        low < b.low
+    )
+    assert unsealed(b.cell[HIGH][j]) == high as i64
+    assert high > b.high implies is_bottom(now.cell[HIGH], b.high as i64) by a_new_high_hole(
+        b.cell[HIGH],
+        now.cell[HIGH],
+        j,
+        b.high as i64,
+        high > b.high
+    )
+}
+
+fn find_tops(mut b: Batch, cells: [u8], deep: u32, low: u32, high: u32, sum: i64)
+    requires is_batch(b, cells) &&
+        1 <= b.count &&
+        b.count as usize <= FULL &&
+        holds_without(b, deep, low, high)
+    ensures is_batch(b, cells) &&
+        b.cell == old(b).cell &&
+        same_place(old(b), b) &&
+        same_head(old(b), b) &&
+        b.sum == sum
+    ensures is_top(b.cell[DEEP], b.peak as i64) &&
+        is_top(b.cell[LOW], b.low as i64) &&
+        is_bottom(b.cell[HIGH], b.high as i64)
+{
+    ghost let first = b
+    assert is_ordered(b) by in_order(b)
+    ghost let some = b.cell[ORDER][0] as usize
+    assert is_live(b, some)
+    assert (kind(b, DEEP) == 0 implies is_top(b.cell[DEEP], b.peak as i64)) &&
+        (kind(b, LOW) == 0 implies is_top(b.cell[LOW], b.low as i64)) &&
+        (kind(b, HIGH) == 0 implies is_bottom(b.cell[HIGH], b.high as i64)) by an_even_top(
+            b,
+            cells,
+            some
+        )
+    let deepest = if b.plan[DEEP] % 8 != 0 && deep == b.peak { top(b, cells, DEEP) } else { b.peak }
+    let widest = if b.plan[LOW] % 8 != 0 && low == b.low { top(b, cells, LOW) } else { b.low }
+    let least = if b.plan[HIGH] % 8 != 0 && high == b.high { lowest(b, cells) } else { b.high }
+    b.sum = sum
+    b.peak = deepest
+    b.low = widest
+    b.high = least
+    assert is_batch(b, cells) by new_sums(first, b, cells)
+}
+
+pub ghost fn it_is_out(b: Batch, now: Batch, r: usize, j: usize) -> bool
+    requires j < 64
+{
+    is_one_less(b, now, r, j) &&
+        now.sum == b.sum - b.cell[LONG][j] &&
+        now.owner == b.owner &&
+        now.gap == b.gap &&
+        now.row == b.row &&
+        now.known == b.known &&
+        now.bent == b.bent &&
+        now.name == b.name
+}
+
+pub fn remove(mut b: Batch, mut cells: Vec<u8>, mut spare: Vec<Vec<u32>>, r: usize) -> usize
+    needs Alloc
+    requires is_home(b, cells, spare) &&
+        2 <= b.count &&
+        b.count as usize <= FULL &&
+        r < b.count as usize &&
+        is_summed(b)
+    ensures is_home(b, cells, spare) &&
+        is_summed(b) &&
+        result < 64 &&
+        it_is_out(old(b), b, r, result) &&
+        result as i64 == old(b).cell[ORDER][r]
+    ensures is_safe(old(spare), spare, old(cells), cells, old(b), b)
+{
+    ghost let first = b
+    ghost let c0 = cells
+    ghost let s0 = spare
+    let c = b.count as usize
+    if r + 1 < c && b.plan[ORDER] % 8 == 0 {
+        var kinds = kinds_of(b.plan)
+        kinds[ORDER] = 1
+        assert forall d in 0..8, i in 0..64: kinds[d] != 0 && is_live(b, i) implies
+            is_fit(b.cell[d][i], kinds[d] as usize) by it_fits_with_an_order(b, cells, kinds, d, i)
+        assert can_be(b, kinds)
+        let room = b.room as usize
+        respace(mut b, mut cells, mut spare, room, kinds)
+    } else {
+        assert is_safe(spare, spare, cells, cells, b, b) by nothing_moved(spare, cells, cells, b, b)
+    }
+    ghost let wide = b
+    ghost let c1 = cells
+    ghost let s1 = spare
+    assert is_spare(spare, cells.len) && is_apart_from_spare(spare, wide.at as usize, size(wide))
+    assert is_ordered(b) by in_order(b)
+    let j = slot_of(b, cells, r)
+    assert is_live(b, j)
+    let (deep, low, high, long) = (
+        deep_of(b, cells, j),
+        low_of(b, cells, j),
+        high_of(b, cells, j),
+        long_of(b, cells, j)
+    )
+    for d in 0..8usize
+        invariant is_batch(b, cells) &&
+            cells.len == c1.len &&
+            is_live(b, j) &&
+            same_head(wide, b) &&
+            same_sums(wide, b) &&
+            same_place(wide, b)
+        invariant forall k in 0..9, i in 0..64: !is_filled(k) || i != j || k >= d implies
+            b.cell[k][i] == wide.cell[k][i]
+        invariant forall k in 0..8: k < d && is_filled(k) && kind(b, k) != 0 implies
+            b.cell[k][j] == 0
+        invariant forall x in 0..cells.len: x < b.at as usize ||
+            x >= b.at as usize + size(b) implies cells[x] == c1[x]
+    {
+        if (d == DEEP || d == LOW || d == HIGH || d == LONG) && b.plan[d] % 8 != 0 {
+            write(mut b, mut cells, d, j, 0)
+        }
+    }
+    ghost let cleared = b
+    close_seat(mut b, mut cells, r, j)
+    ghost let closed = b
+    assert is_one_less(first, b, r, j) by one_less_too(first, cleared, b, r, j)
+    assert holds_without(b, deep, low, high) by the_rest_holds(first, b, r, j, deep, low, high)
+    find_tops(mut b, cells, deep, low, high, b.sum - long)
+    assert is_one_less(first, b, r, j)
+    assert reached(b, c - 1) == reached(first, c) - long by it_moved_down(first, b, r, j, c - 1)
+    assert is_safe(s1, spare, c1, cells, wide, b) by nothing_moved(spare, c1, cells, wide, b)
+    assert is_safe(s0, spare, c0, cells, first, b) by one_after_another(
+        s0,
+        s1,
+        spare,
+        c0,
+        c1,
+        cells,
+        first,
+        wide,
+        b
+    )
+    assert b.at == wide.at && size(b) == size(wide)
+    assert is_home(b, cells, spare)
+    assert is_summed(b)
+    assert it_is_out(first, b, r, j)
+    j
+}
+
+ghost fn it_fits_with_an_order(b: Batch, cells: [u8], kinds: [u32; 8], d: usize, i: usize)
+    requires is_batch(b, cells) &&
+        b.count as usize <= FULL &&
+        d < 8 &&
+        i < 64 &&
+        if d == ORDER { kinds[d] == 1 } else { kinds[d] as usize == kind(b, d) }
+    ensures kinds[d] != 0 && is_live(b, i) implies is_fit(b.cell[d][i], kinds[d] as usize)
+{
+    if kinds[d] != 0 && is_live(b, i) {
+        if d == ORDER {
+            assert is_ordered(b) by in_order(b)
+        } else {
+            assert is_fit(b.cell[d][i], kinds[d] as usize) by it_fits_wider(
+                b,
+                cells,
+                d,
+                i,
+                kinds[d] as usize
+            )
+        }
+    }
+}
+
+ghost fn one_less_too(first: Batch, cleared: Batch, b: Batch, r: usize, j: usize)
+    requires j < 64 && is_one_less(cleared, b, r, j) && first.count == cleared.count
+    requires forall k in 0..9, i in 0..64: !is_filled(k) || i != j implies
+        cleared.cell[k][i] == first.cell[k][i]
+    ensures is_one_less(first, b, r, j)
+{
+    assert cleared.cell[ORDER] == first.cell[ORDER] && cleared.cell[RANK] == first.cell[RANK]
+}

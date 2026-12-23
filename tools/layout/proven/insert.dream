@@ -1,0 +1,707 @@
+use batch.{
+    Batch, DEEP, FULL, HIGH, LINK, LONG, LOW, MOST, NAME, ORDER, RANK, SHAPE, a_column_is_written,
+    even, has_empty_holes, in_order, is_batch, is_filled, is_in_order, is_in_range, is_live,
+    is_ordered, is_room, is_shown, it_is_no_more_than, kind, kinds_of, roomy, sealed, shown,
+    shown_at, size
+}
+use change.{
+    a_live_one_is_in_the_room, deep_of, high_of, is_seat, link_of, long_of, low_of, name_of,
+    rank_of, shape_of, slot_of, told
+}
+use edit.{it_fits_wider, fits, need, only_this, write}
+use heap.is_apart_from_spare
+use pool.{FAR, REACH, a_place_fits, column_fits, from, is_fit, is_plan, seen, total, width}
+use respace.{can_be, is_home, new_sums, respace, same_head, same_place, same_sums, value_of}
+use safe.{is_safe, it_stays_there, nothing_moved, one_after_another}
+use sums.{a_filled_hole, a_filled_low_hole, is_bottom, is_top, unsealed}
+use tally.{is_summed, picked, reached}
+use seat.{opened, opened_is}
+use turn.{
+    a_rank_turns_in, the_order_is_written, is_turned_in, is_turned_out, it_is_turned_in,
+    it_is_turned_out, shift_in, shift_out, turn_in, turn_out
+}
+
+pub ghost fn is_one_more(b: Batch, now: Batch, r: usize, j: usize) -> bool
+    requires j < 64
+{
+    now.count as i64 == b.count as i64 + 1 &&
+        r < 64 &&
+        b.count < 64 &&
+        now.cell[RANK][j] == r as i64 &&
+        b.cell[RANK][j] == b.count as i64 &&
+        is_turned_in(
+            b.cell[ORDER],
+            b.cell[RANK],
+            now.cell[ORDER],
+            now.cell[RANK],
+            r,
+            b.count as usize
+        ) &&
+        forall c in 0..8, i in 0..64: c != ORDER && i != j implies now.cell[c][i] == b.cell[c][i]
+}
+
+pub ghost fn who_is_live(b: Batch, now: Batch, r: usize, j: usize, i: usize)
+    requires is_in_order(b) &&
+        b.count < 64 &&
+        r <= b.count as usize &&
+        j < 64 &&
+        i < 64 &&
+        is_one_more(b, now, r, j)
+    ensures is_live(now, i) == (i == j || is_live(b, i)) && !is_live(b, j)
+{
+    assert is_ordered(b) by in_order(b)
+    assert b.cell[ORDER][b.cell[RANK][j] as usize] == j as i64
+    assert b.cell[ORDER][b.cell[RANK][i] as usize] == i as i64
+    let q = b.cell[RANK][i]
+    assert q == b.count as i64 implies i == j
+    assert now.cell[RANK][i] == if q == b.count as i64 {
+        r as i64
+    } else if r as i64 <= q && q < b.count as i64 {
+        q + 1
+    } else {
+        q
+    } by a_rank_turns_in(
+        b.cell[ORDER],
+        b.cell[RANK],
+        now.cell[ORDER],
+        now.cell[RANK],
+        r,
+        b.count as usize,
+        i
+    )
+}
+
+ghost fn it_opened(b: Batch, now: Batch, a: [u8], cells: [u8], j: usize, d: usize, i: usize)
+    requires is_batch(b, a) &&
+        b.count as usize <= FULL &&
+        j < 64 &&
+        d < 8 &&
+        i < 64 &&
+        same_place(b, now) &&
+        same_sums(b, now) &&
+        b.name == now.name &&
+        a.len == cells.len
+    requires is_live(now, i) == (i == j || is_live(b, i)) && !is_live(b, j)
+    requires d != ORDER && i != j implies now.cell[d][i] == b.cell[d][i]
+    requires d != ORDER implies now.cell[d][j] == opened(b, a, d, j)
+    requires i < b.room as usize && d != ORDER implies shown(b, a, d, i) == shown(b, cells, d, i)
+    requires i < b.room as usize && kind(b, ORDER) != 0 implies
+        now.cell[ORDER][i] == shown(b, cells, ORDER, i)
+    ensures d != ORDER && kind(now, d) == 0 && is_live(now, i) implies
+        now.cell[d][i] == even(now, d, i)
+    ensures kind(now, d) != 0 &&
+        i < now.room as usize &&
+        (d == ORDER || is_filled(d) || is_live(now, i)) implies
+        now.cell[d][i] == shown(now, cells, d, i)
+    ensures !is_live(now, i) && is_filled(d) implies now.cell[d][i] == 0
+{
+    assert opened(b, a, d, j) == if kind(b, d) == 0 {
+        even(b, d, j)
+    } else if is_filled(d) {
+        0
+    } else {
+        shown(b, a, d, j)
+    } by opened_is(b, a, d, j)
+    assert shown(now, cells, d, i) == shown(b, cells, d, i)
+    assert kind(now, d) == kind(b, d) && even(now, d, i) == even(b, d, i)
+    if i == j && d != ORDER {
+        assert is_filled(d) implies b.cell[d][j] == 0
+    }
+}
+
+ghost fn it_is_small_enough(b: Batch, now: Batch, a: [u8], j: usize, d: usize, i: usize)
+    requires is_batch(b, a) && b.count as usize <= FULL && j < 64 && d < 8 && d != ORDER && i < 64
+    requires i != j implies now.cell[d][i] == b.cell[d][i]
+    requires now.cell[d][j] == opened(b, a, d, j)
+    ensures 0 <= now.cell[d][i] &&
+        now.cell[d][i] < FAR &&
+        (d != LONG implies now.cell[d][i] <= MOST as i64)
+{
+    assert opened(b, a, d, j) == if kind(b, d) == 0 {
+        even(b, d, j)
+    } else if is_filled(d) {
+        0
+    } else {
+        shown(b, a, d, j)
+    } by opened_is(b, a, d, j)
+    if i == j && kind(b, d) != 0 && !is_filled(d) {
+        assert 0 <= shown(b, a, d, j) && shown(b, a, d, j) <= MOST as i64 by it_is_no_more_than(
+            a,
+            b.at as usize + from(b.plan, b.room as usize, d),
+            kind(b, d),
+            j
+        )
+    }
+}
+
+ghost fn it_is_open(b: Batch, now: Batch, a: [u8], cells: [u8], r: usize, j: usize)
+    requires is_batch(b, a) &&
+        b.count < b.room as u32 &&
+        r <= b.count as usize &&
+        j < 64 &&
+        is_one_more(b, now, r, j) &&
+        same_place(b, now) &&
+        same_sums(b, now) &&
+        b.name == now.name &&
+        a.len == cells.len
+    requires is_in_order(now)
+    requires forall d in 0..8: d != ORDER implies now.cell[d][j] == opened(b, a, d, j)
+    requires forall d in 0..8, i in 0..64: i < b.room as usize && d != ORDER implies
+        shown(b, a, d, i) == shown(b, cells, d, i)
+    requires forall i in 0..64: i < b.room as usize && kind(b, ORDER) != 0 implies
+        now.cell[ORDER][i] == shown(b, cells, ORDER, i)
+    ensures is_batch(now, cells)
+{
+    assert forall i in 0..64: is_live(now, i) == (i == j || is_live(b, i)) &&
+        !is_live(b, j) by who_is_live(b, now, r, j, i)
+    assert forall d in 0..8, i in 0..64: (d != ORDER && kind(now, d) == 0 && is_live(now, i) implies
+            now.cell[d][i] == even(now, d, i)) &&
+        (kind(now, d) != 0 &&
+                i < now.room as usize &&
+                (d == ORDER || is_filled(d) || is_live(now, i)) implies
+            now.cell[d][i] == shown(now, cells, d, i)) &&
+        (!is_live(now, i) && is_filled(d) implies now.cell[d][i] == 0) by it_opened(
+            b,
+            now,
+            a,
+            cells,
+            j,
+            d,
+            i
+        )
+    assert forall d in 0..8, i in 0..64: d != ORDER implies
+        0 <= now.cell[d][i] &&
+            now.cell[d][i] < FAR &&
+            (d != LONG implies now.cell[d][i] <= MOST as i64) by it_is_small_enough(
+                b,
+                now,
+                a,
+                j,
+                d,
+                i
+            )
+    assert is_shown(now, cells)
+    assert has_empty_holes(now)
+    assert is_ordered(now) by in_order(now)
+    assert is_in_range(now)
+}
+
+ghost fn it_opens_the_same(b: Batch, now: Batch, a: [u8], d: usize, j: usize)
+    requires d < 8 &&
+        j < 64 &&
+        is_plan(b.plan) &&
+        same_place(b, now) &&
+        same_sums(b, now) &&
+        b.name == now.name
+    ensures opened(b, a, d, j) == opened(now, a, d, j)
+{
+    assert opened(b, a, d, j) == if kind(b, d) == 0 {
+        even(b, d, j)
+    } else if is_filled(d) {
+        0
+    } else {
+        shown(b, a, d, j)
+    } by opened_is(b, a, d, j)
+    assert opened(now, a, d, j) == if kind(now, d) == 0 {
+        even(now, d, j)
+    } else if is_filled(d) {
+        0
+    } else {
+        shown(now, a, d, j)
+    } by opened_is(now, a, d, j)
+}
+
+fn fill_seat(mut b: Batch, cells: [u8], j: usize)
+    requires j < 64
+    ensures same_head(old(b), b) && same_sums(old(b), b) && same_place(old(b), b)
+    ensures forall k in 0..9, i in 0..64: i != j || k == ORDER || k == RANK implies
+        b.cell[k][i] == old(b).cell[k][i]
+    ensures forall k in 0..8: k != ORDER implies b.cell[k][j] == opened(old(b), cells, k, j)
+{
+    ghost let first = b
+    for d in 0..8usize
+        invariant same_head(first, b) && same_sums(first, b) && same_place(first, b)
+        invariant forall k in 0..9, i in 0..64: i != j || k >= d || k == ORDER implies
+            b.cell[k][i] == first.cell[k][i]
+        invariant forall k in 0..8: k < d && k != ORDER implies
+            b.cell[k][j] == opened(first, cells, k, j)
+    {
+        if d != ORDER { ghost b.cell[d][j] = opened(first, cells, d, j) }
+    }
+}
+
+fn open_seat(mut b: Batch, mut cells: Vec<u8>, r: usize) -> usize
+    requires is_batch(b, cells) &&
+        cells.len < REACH &&
+        r <= b.count as usize &&
+        b.count < b.room as u32 &&
+        (kind(b, ORDER) == 0 implies r == b.count as usize)
+    ensures is_batch(b, cells) &&
+        cells.len == old(cells).len &&
+        is_live(b, result) &&
+        is_one_more(old(b), b, r, result)
+    ensures b.owner == old(b).owner &&
+        b.gap == old(b).gap &&
+        b.row == old(b).row &&
+        b.known == old(b).known &&
+        b.bent == old(b).bent &&
+        b.name == old(b).name
+    ensures same_sums(old(b), b) && same_place(old(b), b)
+    ensures result as i64 == old(b).cell[ORDER][old(b).count as usize]
+    ensures forall x in 0..cells.len: x < b.at as usize || x >= b.at as usize + size(b) implies
+        cells[x] == old(cells)[x]
+{
+    ghost let first = b
+    ghost let start = cells
+    let (c, room) = (b.count as usize, b.room as usize)
+    assert is_batch(first, start) &&
+        is_plan(first.plan) &&
+        is_room(room) &&
+        first.at as usize + total(first.plan) * room <= start.len
+    let j = slot_of(b, cells, c)
+    let p = b.plan[ORDER] as usize
+    let s = b.at as usize + p / 8 * room
+    assert from(b.plan, room, ORDER) + width(p % 8) * room <= size(b) by column_fits(
+        b.plan,
+        room,
+        ORDER
+    )
+    assert is_ordered(b) by in_order(b)
+    assert j < 64 && b.cell[RANK][j] == c as i64
+    turn_in(mut b, r, c)
+    ghost let turned = b
+    fill_seat(mut b, cells, j)
+    assert forall d in 0..8: opened(turned, start, d, j) ==
+        opened(first, start, d, j) by it_opens_the_same(turned, first, start, d, j)
+    assert b.cell[ORDER] == turned.cell[ORDER] && b.cell[RANK] == turned.cell[RANK]
+    assert p % 8 != 0 implies width(p % 8) * room == room
+    if p % 8 != 0 { shift_in(mut cells, s, r, c, j as u8) }
+    b.count = (c + 1) as u32
+    assert is_in_order(b) by it_is_turned_in(first, b, r)
+    assert forall d in 0..8, i in 0..64: i < room && d != ORDER implies
+        shown(first, start, d, i) == shown(first, cells, d, i) by a_column_is_written(
+            first.plan,
+            room,
+            first.at as usize,
+            start,
+            cells,
+            ORDER,
+            d,
+            i
+        )
+    if p % 8 != 0 {
+        assert forall i in 0..64: i < room implies
+            b.cell[ORDER][i] == shown(first, cells, ORDER, i) by the_order_is_written(
+                first,
+                b,
+                start,
+                cells,
+                s,
+                r,
+                c,
+                i
+            )
+    }
+    assert is_batch(b, cells) by it_is_open(first, b, start, cells, r, j)
+    j
+}
+
+@derive(Clone, Eq)
+pub struct Entry { shape: u32, name: u32, link: u32, deep: u32, low: u32, high: u32, long: i64 }
+
+pub ghost fn entered(e: Entry, c: usize) -> i64 {
+    if c == SHAPE {
+        e.shape as i64
+    } else if c == NAME {
+        e.name as i64
+    } else if c == LINK {
+        e.link as i64
+    } else if c == DEEP {
+        e.deep as i64
+    } else if c == LOW {
+        e.low as i64
+    } else if c == HIGH {
+        sealed(e.high as i64)
+    } else if c == LONG {
+        e.long
+    } else {
+        0
+    }
+}
+
+@inline
+fn cell(e: Entry, c: usize) -> i64
+    requires c < 8
+    ensures result == entered(e, c)
+{
+    match c {
+        0 => e.shape as i64
+        1 => e.name as i64
+        2 => e.link as i64
+        3 => e.deep as i64
+        4 => e.low as i64
+        5 => if e.high == MOST { 0 } else { e.high as i64 + 1 }
+        6 => 0
+        _ => e.long
+    }
+}
+
+@inline
+fn constant(b: Batch, c: usize, j: usize) -> i64
+    requires c < 8 && j < 64
+    ensures result == even(b, c, j)
+{
+    match c {
+        0 => b.shape as i64
+        1 => b.name as i64 + j as i64
+        2 => b.link as i64
+        3 => b.peak as i64
+        4 => b.low as i64
+        5 => if b.high == MOST { 0 } else { b.high as i64 + 1 }
+        6 => j as i64
+        _ => b.long as i64
+    }
+}
+
+pub ghost fn is_sound(e: Entry) -> bool { 0 <= e.long && e.long < FAR && e.name < 0x7fff_ff00 }
+
+ghost fn suits(b: Batch, e: Entry, d: usize, next: usize, k: u32) -> bool
+    requires d < 8
+{
+    k <= 4 &&
+        (d != LONG implies k <= 3) &&
+        k as usize >= kind(b, d) &&
+        (k == 0 implies even(b, d, next) == entered(e, d)) &&
+        (k != 0 implies is_fit(entered(e, d), k as usize)) &&
+        (k != 0 && kind(b, d) == 0 implies forall i in 0..64: is_fit(even(b, d, i), k as usize))
+}
+
+ghost fn one_kind_fits(
+    b: Batch,
+    cells: [u8],
+    e: Entry,
+    next: usize,
+    kinds: [u32; 8],
+    d: usize,
+    i: usize
+)
+    requires is_batch(b, cells) && b.count as usize <= FULL && d < 8 && i < 64
+    requires if d == ORDER {
+        kinds[d] as usize >= kind(b, d) && kinds[d] <= 1
+    } else {
+        suits(b, e, d, next, kinds[d])
+    }
+    ensures kinds[d] != 0 && is_live(b, i) implies is_fit(b.cell[d][i], kinds[d] as usize)
+{
+    if kinds[d] != 0 && is_live(b, i) {
+        if d == ORDER {
+            assert is_ordered(b) by in_order(b)
+        } else if kind(b, d) == 0 {
+            assert b.cell[d][i] == even(b, d, i)
+        } else {
+            assert is_fit(b.cell[d][i], kinds[d] as usize) by it_fits_wider(
+                b,
+                cells,
+                d,
+                i,
+                kinds[d] as usize
+            )
+        }
+    }
+}
+
+fn wider(b: Batch, e: Entry, next: usize) -> ([u32; 8], bool)
+    requires is_plan(b.plan) && b.name < 0x7fff_ff00 && next < 64 && is_sound(e)
+    ensures forall d in 0..8: if d == ORDER {
+        result.0[d] as usize == kind(b, d)
+    } else {
+        suits(b, e, d, next, result.0[d])
+    }
+    ensures !result.1 implies forall d in 0..8: result.0[d] as usize == kind(b, d)
+{
+    var kinds = kinds_of(b.plan)
+    var other = false
+    for d in 0..8usize
+        invariant forall q in 0..8: q >= d || q == ORDER implies kinds[q] as usize == kind(b, q)
+        invariant forall q in 0..8: q < d && q != ORDER implies suits(b, e, q, next, kinds[q])
+        invariant !other implies forall q in 0..8: kinds[q] as usize == kind(b, q)
+    {
+        if d == ORDER { continue }
+        let (k, v) = (kinds[d], cell(e, d))
+        if k == 0 {
+            let own = constant(b, d, next)
+            if own != v {
+                let w = max(need(v), need(constant(b, d, 63)))
+                assert forall i in 0..64: is_fit(
+                    even(b, d, i),
+                    w as usize
+                ) by no_wider_than_the_last(b, d, i, w as usize)
+                kinds[d] = w
+                other = true
+            }
+        } else if !fits(v, k) {
+            kinds[d] = need(v)
+            other = true
+        }
+    }
+    (kinds, other)
+}
+
+ghost fn no_wider_than_the_last(b: Batch, d: usize, i: usize, k: usize)
+    requires d < 8 && d != ORDER && i < 64 && 1 <= k && k <= 4 && is_fit(even(b, d, 63), k)
+    ensures is_fit(even(b, d, i), k)
+{
+    assert even(b, d, i) <= even(b, d, 63)
+}
+
+pub ghost fn it_is_all_in(b: Batch, now: Batch, e: Entry, r: usize, j: usize) -> bool
+    requires j < 64
+{
+    is_one_more(b, now, r, j) &&
+        forall c in 0..8: c != ORDER implies now.cell[c][j] == entered(e, c)
+}
+
+pub ghost fn it_moved_up(b: Batch, now: Batch, r: usize, j: usize, q: usize)
+    requires is_in_order(b) &&
+        b.count < 64 &&
+        r <= b.count as usize &&
+        j < 64 &&
+        is_one_more(b, now, r, j) &&
+        q <= b.count as usize + 1
+    ensures reached(now, q) ==
+        if q <= r { reached(b, q) } else { reached(b, q - 1) + now.cell[LONG][j] }
+{
+    if q > 0 {
+        assert reached(now, q - 1) == if q - 1 <= r {
+            reached(b, q - 1)
+        } else {
+            reached(b, q - 2) + now.cell[LONG][j]
+        } by it_moved_up(b, now, r, j, q - 1)
+        assert is_ordered(b) by in_order(b)
+        let p = q - 1
+        assert now.cell[ORDER][p] == if p == r {
+            b.cell[ORDER][b.count as usize]
+        } else if r < p {
+            b.cell[ORDER][p - 1]
+        } else {
+            b.cell[ORDER][p]
+        }
+        assert b.cell[ORDER][b.count as usize] == j as i64 by the_free_one(b, j)
+        assert picked(now, p) ==
+            if p == r { now.cell[LONG][j] } else if r < p { picked(b, p - 1) } else { picked(b, p) }
+    }
+}
+
+ghost fn the_free_one(b: Batch, j: usize)
+    requires is_in_order(b) && b.count < 64 && j < 64 && b.cell[RANK][j] == b.count as i64
+    ensures b.cell[ORDER][b.count as usize] == j as i64
+{
+    assert is_ordered(b) by in_order(b)
+    assert b.cell[ORDER][b.cell[RANK][j] as usize] == j as i64
+}
+
+ghost fn it_suits(b: Batch, now: Batch, e: Entry, d: usize, next: usize, k: u32)
+    requires d < 8 &&
+        (d != ORDER implies suits(b, e, d, next, k)) &&
+        kind(now, d) as u32 == k &&
+        same_sums(b, now) &&
+        b.name == now.name
+    ensures d != ORDER implies if kind(now, d) == 0 {
+        even(now, d, next) == entered(e, d)
+    } else {
+        is_fit(entered(e, d), kind(now, d))
+    }
+{
+    assert even(now, d, next) == even(b, d, next)
+}
+
+fn make_room(
+    mut b: Batch,
+    mut cells: Vec<u8>,
+    mut spare: Vec<Vec<u32>>,
+    e: Entry,
+    r: usize
+) -> usize
+    needs Alloc
+    requires is_home(b, cells, spare) &&
+        1 <= b.count &&
+        b.count < 64 &&
+        r <= b.count as usize &&
+        is_sound(e)
+    ensures is_home(b, cells, spare) &&
+        same_head(old(b), b) &&
+        same_sums(old(b), b) &&
+        b.cell == old(b).cell &&
+        old(b).count < b.room as u32
+    ensures kind(b, ORDER) == 0 implies r == b.count as usize
+    ensures result < 64 && result as i64 == b.cell[ORDER][b.count as usize]
+    ensures forall d in 0..8: d != ORDER implies if kind(b, d) == 0 {
+        even(b, d, result) == entered(e, d)
+    } else {
+        is_fit(entered(e, d), kind(b, d))
+    }
+    ensures is_safe(old(spare), spare, old(cells), cells, old(b), b)
+{
+    let (c, had) = (b.count as usize, b.room as usize)
+    ghost let first = b
+    assert is_ordered(b) by in_order(b)
+    let next = if c < had { slot_of(b, cells, c) } else { c }
+    var (kinds, other) = wider(b, e, next)
+    if r < c && kinds[ORDER] == 0 {
+        kinds[ORDER] = 1
+        other = true
+    }
+    let room = max(had, roomy(c + 1))
+    if other || room != had {
+        assert forall d in 0..8, i in 0..64: kinds[d] != 0 && is_live(b, i) implies
+            is_fit(b.cell[d][i], kinds[d] as usize) by one_kind_fits(b, cells, e, next, kinds, d, i)
+        assert can_be(b, kinds)
+        respace(mut b, mut cells, mut spare, room, kinds)
+    } else {
+        assert is_safe(spare, spare, cells, cells, b, b) by nothing_moved(spare, cells, cells, b, b)
+    }
+    assert forall d in 0..8: d != ORDER implies if kind(b, d) == 0 {
+        even(b, d, next) == entered(e, d)
+    } else {
+        is_fit(entered(e, d), kind(b, d))
+    } by it_suits(first, b, e, d, next, kinds[d])
+    next
+}
+
+ghost fn it_is_summed_up(b: Batch, now: Batch, e: Entry, r: usize, j: usize)
+    requires is_in_order(b) &&
+        has_empty_holes(b) &&
+        is_summed(b) &&
+        b.count < 64 &&
+        r <= b.count as usize &&
+        j < 64 &&
+        it_is_all_in(b, now, e, r, j) &&
+        is_sound(e)
+    requires now.sum == b.sum + e.long &&
+        now.peak == max(b.peak, e.deep) &&
+        now.low == max(b.low, e.low) &&
+        now.high == min(b.high, e.high)
+    ensures is_summed(now)
+{
+    assert !is_live(b, j) by who_is_live(b, now, r, j, j)
+    assert reached(now, b.count as usize + 1) ==
+        reached(b, b.count as usize) + now.cell[LONG][j] by it_moved_up(
+            b,
+            now,
+            r,
+            j,
+            b.count as usize + 1
+        )
+    assert is_top(now.cell[DEEP], now.peak as i64) by a_filled_hole(
+        b.cell[DEEP],
+        now.cell[DEEP],
+        j,
+        b.peak as i64
+    )
+    assert is_top(now.cell[LOW], now.low as i64) by a_filled_hole(
+        b.cell[LOW],
+        now.cell[LOW],
+        j,
+        b.low as i64
+    )
+    assert is_bottom(now.cell[HIGH], now.high as i64) by a_filled_low_hole(
+        b.cell[HIGH],
+        now.cell[HIGH],
+        j,
+        b.high as i64
+    )
+}
+
+ghost fn one_more_too(first: Batch, wide: Batch, open: Batch, b: Batch, r: usize, j: usize)
+    requires j < 64 &&
+        is_one_more(wide, open, r, j) &&
+        first.cell == wide.cell &&
+        first.count == wide.count &&
+        open.count == b.count
+    requires forall k in 0..9, i in 0..64: k == ORDER || k == RANK || i != j implies
+        b.cell[k][i] == open.cell[k][i]
+    ensures is_one_more(first, b, r, j)
+{
+    assert b.cell[ORDER] == open.cell[ORDER] && b.cell[RANK] == open.cell[RANK]
+}
+
+pub fn insert(
+    mut b: Batch,
+    mut cells: Vec<u8>,
+    mut spare: Vec<Vec<u32>>,
+    r: usize,
+    e: Entry
+) -> usize
+    needs Alloc
+    requires is_home(b, cells, spare) &&
+        1 <= b.count &&
+        b.count < 64 &&
+        r <= b.count as usize &&
+        is_sound(e) &&
+        is_summed(b)
+    ensures is_home(b, cells, spare) &&
+        is_summed(b) &&
+        is_live(b, result) &&
+        it_is_all_in(old(b), b, e, r, result)
+    ensures b.sum == old(b).sum + e.long &&
+        b.peak == max(old(b).peak, e.deep) &&
+        b.low == max(old(b).low, e.low) &&
+        b.high == min(old(b).high, e.high)
+    ensures b.owner == old(b).owner &&
+        b.gap == old(b).gap &&
+        b.row == old(b).row &&
+        b.known == old(b).known &&
+        b.bent == old(b).bent &&
+        b.name == old(b).name
+    ensures is_safe(old(spare), spare, old(cells), cells, old(b), b)
+{
+    ghost let first = b
+    ghost let c0 = cells
+    ghost let s0 = spare
+    let next = make_room(mut b, mut cells, mut spare, e, r)
+    ghost let wide = b
+    ghost let c1 = cells
+    ghost let s1 = spare
+    let j = open_seat(mut b, mut cells, r)
+    ghost let open = b
+    for d in 0..8usize
+        invariant is_batch(b, cells) &&
+            cells.len == c1.len &&
+            is_live(b, j) &&
+            same_head(open, b) &&
+            same_sums(open, b) &&
+            same_place(open, b)
+        invariant forall k in 0..9, i in 0..64: k == ORDER || k == RANK || i != j || k >= d implies
+            b.cell[k][i] == open.cell[k][i]
+        invariant forall k in 0..8: k < d && k != ORDER && kind(b, k) != 0 implies
+            b.cell[k][j] == entered(e, k)
+        invariant forall x in 0..cells.len: x < b.at as usize ||
+            x >= b.at as usize + size(b) implies cells[x] == c1[x]
+    {
+        if d != ORDER && b.plan[d] % 8 != 0 { write(mut b, mut cells, d, j, cell(e, d)) }
+    }
+    assert forall k in 0..8: k != ORDER && kind(b, k) == 0 implies b.cell[k][j] == even(b, k, j)
+    assert forall k in 0..8: k != ORDER implies b.cell[k][j] == entered(e, k)
+    ghost let full = b
+    let (peak, low, high) = (max(b.peak, e.deep), max(b.low, e.low), min(b.high, e.high))
+    b.sum += e.long
+    b.peak = peak
+    b.low = low
+    b.high = high
+    assert is_batch(b, cells) by new_sums(full, b, cells)
+    assert is_one_more(first, b, r, j) by one_more_too(first, wide, open, b, r, j)
+    assert is_safe(s1, spare, c1, cells, wide, b) by nothing_moved(spare, c1, cells, wide, b)
+    assert is_safe(s0, spare, c0, cells, first, b) by one_after_another(
+        s0,
+        s1,
+        spare,
+        c0,
+        c1,
+        cells,
+        first,
+        wide,
+        b
+    )
+    assert is_summed(b) by it_is_summed_up(first, b, e, r, j)
+    j
+}
