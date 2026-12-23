@@ -21,6 +21,9 @@ fn lacking(said: &str) -> Option<String> {
     if said.contains("is from the C library of a system") {
         return Some("functions of C".into());
     }
+    if said.contains("tasks cannot move between the cores of wasm32") {
+        return Some("tasks that move between cores".into());
+    }
     if said.contains("this is assembly of") {
         return Some("instructions of another processor".into());
     }
@@ -47,7 +50,7 @@ fn runs(path: &Path, (system, mode): (&str, &str)) -> Result<Option<String>, Str
     if ran.exit == 101 && ran.stderr.contains("panic: a program for WebAssembly has one thread") {
         return Ok(Some("threads".into()));
     }
-    if ran.exit == 1 && ran.stderr.lines().any(|l| l == "error: not supported here") {
+    if ran.exit == 1 && ran.stderr.lines().any(|l| l.starts_with("error: ") && l.ends_with("not supported here")) {
         return Ok(Some("what a page cannot do".into()));
     }
     compare(&what, &ran, &e).map(|()| None)

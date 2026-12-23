@@ -32,17 +32,15 @@ fn work(path: str, who: usize) -> bool
 
 fn main()
     needs Out
+    fails IoError
 {
     provide Alloc = Arena(1.mib)
     provide Io = TaskIo.new()
     provide Fs = OsFs {}
-    let done = try Fs.with_temporary_dir(|root| {
+    let all = Fs.with_temporary_dir(|root| {
         let path: String = "{root}/some"
         Fs.save("{path}.0", b"twelve")?
         Io.map([1usize, 2, 3, 4, 5, 6], 6, |who| work(path, who))?
-    })
-    match done {
-        Ok(all) => Out.println("{all:?}")
-        Err(_) => Out.println("failed")
-    }
+    })?
+    Out.println("{all:?}")
 }

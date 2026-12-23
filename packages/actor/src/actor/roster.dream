@@ -368,10 +368,10 @@ fn put_on(pile: ptr<Pile>, value: usize)
     let (at, room, len) = (pile.peek().at, pile.peek().room, pile.peek().len)
     if len == room {
         let wanted = max(room * 2, 512)
-        let fresh = map_memory(wanted * 8)
+        let fresh = map_memory(wanted * size_of<usize>())
         if room > 0 {
             int_to_ptr<usize>(fresh).copy_from(int_to_ptr<usize>(at), len)
-            unmap_memory(at, room * 8)
+            unmap_memory(at, room * size_of<usize>())
         }
         pile.store(Pile { at: fresh, room: wanted, len })
     }
@@ -391,7 +391,7 @@ fn take_from(pile: ptr<Pile>) -> usize
 fn drop_pile(pile: ptr<Pile>)
     requires lent(pile, 1)
 {
-    if pile.peek().room > 0 { unmap_memory(pile.peek().at, pile.peek().room * 8) }
+    if pile.peek().room > 0 { unmap_memory(pile.peek().at, pile.peek().room * size_of<usize>()) }
     pile.store(Pile {})
 }
 
