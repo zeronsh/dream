@@ -1,6 +1,6 @@
 use std.address.{Address, Ip}
 use std.dns.{Failure, Record, RecordKind, Resolver, is_name, reverse_name}
-use std.intrinsics.{addr_of, addr_of_mut, int_to_ptr, on_macos, on_windows, slice_ptr}
+use std.intrinsics.{addr_of, addr_of_mut, int_to_ptr, on_macos, on_web, on_windows, slice_ptr}
 use std.os.{File, Fs, IoError, OsEnv, blame}
 use std.ring.{ACCEPT, CONNECT, RECEIVE, RECEIVE_MESSAGE, Request, SEND, SEND_MESSAGE}
 use std.room.Space
@@ -27,7 +27,16 @@ pub linear struct Socket {
     thread: Confined = Confined {}
 }
 
+@internal
+pub fn socket_of_page(handle: i32) -> Socket { Socket { fd: handle } }
+
 impl Socket {
+    @internal
+    pub fn to_page(move self) -> i32 {
+        let Socket { fd, .. } = move self
+        fd
+    }
+
     @internal
     pub fn same(self) -> Socket { Socket { fd: self.fd, session: self.session } }
 }
@@ -331,6 +340,8 @@ pub service Net {
 
     @internal
     fn only_fills() -> bool { false }
+    @internal
+    fn is_of_page() -> bool { false }
     @internal
     fn speaks(socket: Socket) -> Option<str>
         fails IoError
@@ -726,6 +737,7 @@ fn look_up_on_windows(name: str) -> Vec<Ip>
 @root
 impl Net for OsNet {
     fn only_fills(self) -> bool { true }
+    fn is_of_page(self) -> bool { on_web() }
     fn listen(self, at: Address, shared: bool) -> Listener
         fails IoError
     {

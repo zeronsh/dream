@@ -6,9 +6,23 @@
 <style>
 html, body { margin: 0; height: 100%; background: #101014; color: #e8e8ee; font: 16px system-ui, sans-serif }
 canvas { display: block; width: 100vw; height: 100vh; touch-action: none; outline: none }
+p { position: fixed; inset: 0; margin: 0; padding: 32px; line-height: 1.5; white-space: pre-wrap; background: #101014 }
 </style>
 <body>
 <script type="module">
 import { start } from "./NAME.js"
-start()
+
+let problem = ""
+const show = text => document.body.append(Object.assign(document.createElement("p"), { textContent: text }))
+const say = (text, is_error) => {
+  if (is_error) problem = text
+  ;(is_error ? console.error : console.log)(text)
+}
+try {
+  const app = await start({ say })
+  if (await app.done !== 0) show(problem)
+} catch (stopped) {
+  show(stopped.message)
+  throw stopped
+}
 </script>

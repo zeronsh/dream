@@ -1,0 +1,8 @@
+use std.gpu.GpuError
+
+fn main()
+    needs Alloc
+    fails GpuError
+{
+    fail Missing("nothing here draws".to_string())
+}

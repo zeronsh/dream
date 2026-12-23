@@ -1,0 +1,24 @@
+later 1.5 9007199254740993 4000000000
+fast
+slow
+both 1 2 5
+late true
+stays true
+throws zu spät
+slept true
+kept true
+kept true
+kept true
+fetched 200 text/javascript true
+fetched 404 0
+refused true
+slow true
+no socket true
+no peer true
+frames end
+peer 0
+peer 1
+peer 2
+peer back
+NotASound
+done

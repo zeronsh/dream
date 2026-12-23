@@ -78,7 +78,6 @@ impl Target {
         match self.os {
             Os::Web => &[
                 ("Fs", "a page has no files"),
-                ("Net", "a page has no sockets of its own, `std.web` has what it offers"),
                 ("In", "a page has no standard input"),
                 PROC,
                 SIGNALS,

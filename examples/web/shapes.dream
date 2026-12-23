@@ -1,0 +1,182 @@
+use std.task.TaskIo
+use std.web.{Canvas, Color, Disc, DrawInto, Drawn, Event, FakeScreen, Frame, Pointer, Screen}
+
+const BUBBLES: usize = 420
+const TRAIL: usize = 48
+const TURN: f32 = 6.2831855
+const BACKGROUND: Color = Color.hex(0x0b0d17)
+
+struct Bubble {
+    x: f32
+    y: f32
+    dx: f32
+    dy: f32
+    radius: f32
+    hue: f32
+}
+
+struct Ring {
+    x: f32
+    y: f32
+    age: f32
+}
+
+struct Scene {
+    bubbles: Vec<Bubble>
+    rings: Vec<Ring> = []
+    trail: Vec<(f32, f32)> = []
+    mouse: Option<(f32, f32)> = None
+    is_down: bool = false
+}
+
+impl Scene {
+    fn new(frame: Frame) -> Scene
+        needs Alloc, Rand
+    {
+        var bubbles: Vec<Bubble> = []
+        for i in 0..BUBBLES {
+            let small = Rand.float() as f32
+            bubbles.push(Bubble {
+                x: Rand.float() as f32 * frame.width
+                y: Rand.float() as f32 * frame.height
+                dx: (Rand.float() as f32 - 0.5) * 120.0
+                dy: (Rand.float() as f32 - 0.5) * 120.0
+                radius: (3.0 + 17.0 * small * small * small) * frame.ratio
+                hue: 0.52 + 0.42 * i as f32 / BUBBLES as f32
+            })
+        }
+        Scene { move bubbles }
+    }
+    fn hear(mut self, event: Event)
+        needs Alloc
+    {
+        match event {
+            Moved(p) => {
+                self.mouse = Some((p.x, p.y))
+                if self.trail.len == TRAIL { self.trail.remove(0) }
+                self.trail.push((p.x, p.y))
+            }
+            Pressed(p, _) => {
+                self.mouse = Some((p.x, p.y))
+                self.is_down = true
+                self.rings.push(Ring { x: p.x, y: p.y, age: 0.0 })
+            }
+            Released(_, _) => self.is_down = false
+            Event.Left(_) => self.mouse = None
+            _ => {}
+        }
+    }
+    fn step(mut self, frame: Frame) {
+        let dt = frame.step
+        let calm = 1.0 - min(1.0, 0.35 * dt)
+        for mut b in mut self.bubbles {
+            if self.mouse is Some((x, y)) {
+                let (to_x, to_y) = (x - b.x, y - b.y)
+                let near = 90000.0 * frame.ratio / (to_x * to_x + to_y * to_y + 2500.0)
+                let pull = if self.is_down { -28.0 * near } else { 4.0 * near }
+                b.dx += to_x * pull * dt
+                b.dy += to_y * pull * dt
+            }
+            b.dx *= calm
+            b.dy *= calm
+            b.x += b.dx * dt
+            b.y += b.dy * dt
+            if b.x < b.radius { b.x = b.radius; b.dx = b.dx.abs() }
+            if b.y < b.radius { b.y = b.radius; b.dy = b.dy.abs() }
+            if b.x > frame.width - b.radius { b.x = frame.width - b.radius; b.dx = -b.dx.abs() }
+            if b.y > frame.height - b.radius { b.y = frame.height - b.radius; b.dy = -b.dy.abs() }
+        }
+        for mut r in mut self.rings { r.age += dt }
+        self.rings.retain(|r| r.age < 0.9)
+        if frame.number % 2 == 0 && self.trail.len > 0 { self.trail.remove(0) }
+    }
+    fn draw(self, frame: Frame)
+        needs Canvas, Alloc
+    {
+        Canvas.clear(BACKGROUND)
+        var discs: Vec<Disc> = Vec.with_capacity(2 * self.bubbles.len)
+        for b in self.bubbles {
+            let fast = min(1.0, (b.dx * b.dx + b.dy * b.dy).sqrt() / 500.0)
+            let color = Color.hsl(b.hue, 0.85, 0.55 + 0.3 * fast)
+            discs.push(Disc { x: b.x, y: b.y, radius: b.radius * 2.2, color: color.alpha(0.10) })
+            discs.push(Disc { x: b.x, y: b.y, radius: b.radius, color: color.alpha(0.85) })
+        }
+        Canvas.discs(discs)
+        for r in self.rings {
+            let left = 1.0 - r.age / 0.9
+            var points: Vec<(f32, f32)> = []
+            let size = (20.0 + 340.0 * r.age) * frame.ratio
+            for i in 0..=64 {
+                let turn = i as f32 / 64.0 * TURN
+                points.push((r.x + turn.cos() * size, r.y + turn.sin() * size))
+            }
+            Canvas.path(points, 3.0 * left * frame.ratio, Color.WHITE.alpha(left * 0.8))
+        }
+        if self.trail.len > 1 {
+            Canvas.path(self.trail, 2.5 * frame.ratio, Color.hex(0xffd479).alpha(0.7))
+        }
+        let size = 44.0 * frame.ratio
+        Canvas.text("Dream", 28.0 * frame.ratio, 64.0 * frame.ratio, size, Color.WHITE)
+        Canvas.text(
+            "move the mouse, press to push",
+            30.0 * frame.ratio,
+            92.0 * frame.ratio,
+            size * 0.36,
+            Color.WHITE.alpha(0.6)
+        )
+    }
+}
+
+fn play()
+    needs Screen, Canvas, Alloc, Rand, Io, Clock
+{
+    let Some(first) = Screen.next_frame() else { return }
+    var scene = Scene.new(first)
+    while Screen.next_frame() is Some(frame) {
+        while Screen.next_event() is Some(event) { scene.hear(event) }
+        scene.step(frame)
+        scene.draw(frame)
+    }
+}
+
+fn main()
+    needs Screen, Canvas, Alloc, Rand, Io, Clock
+{
+    Screen.set_title("Shapes")
+    play()
+}
+
+test "bubbles come to the mouse and flee when it is pressed" {
+    let frame = Frame { number: 1, time: 0.0, step: 0.016, width: 800.0, height: 600.0, ratio: 1.0 }
+    let distance = |scene: Scene| scene.bubbles
+        .iter()
+        .map(|b| ((b.x - 400.0) * (b.x - 400.0) + (b.y - 300.0) * (b.y - 300.0)).sqrt())
+        .sum()
+    var scene = Scene.new(frame)
+    let start = distance(scene)
+    scene.hear(Moved(Pointer { x: 400.0, y: 300.0 }))
+    for _ in 0..120 { scene.step(frame) }
+    let near = distance(scene)
+    expect near < start
+    scene.hear(Pressed(Pointer { x: 400.0, y: 300.0 }, Left))
+    for _ in 0..120 { scene.step(frame) }
+    expect distance(scene) > near
+}
+
+test "a whole game runs without a browser" {
+    provide Io = TaskIo.with_fake_time()
+    var drawn: Vec<Drawn> = []
+    provide Screen = FakeScreen {
+        frames: 100
+        script: [
+            (3, Moved(Pointer { x: 10.0, y: 10.0 })),
+            (90, Pressed(Pointer { x: 50.0, y: 60.0 }, Left))
+        ]
+    }
+    {
+        provide Canvas = DrawInto { into: mut drawn }
+        play()
+    }
+    expect drawn.iter().filter(|d| d is Disc(_)).count() == 2 * BUBBLES
+    expect drawn.iter().any(|d| d is Path { points, .. } && points.len == 65)
+}

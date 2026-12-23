@@ -1,0 +1,132 @@
+@trusted
+
+use std.intrinsics.{int_to_ptr, slice_ptr, str_bytes}
+use std.task.{wait_for_host, wait_for_page}
+
+foreign "dream"
+    needs ()
+{
+    fn peer_open(servers: ptr<u8>, len: usize) -> i32
+    fn peer_reach(address: ptr<u8>, len: usize, hash: ptr<u8>, hash_len: usize) -> i32
+    fn peer_offer(peer: i32, ticket: u32)
+    fn peer_answer(peer: i32, offer: ptr<u8>, len: usize, ticket: u32)
+    fn peer_accept(peer: i32, answer: ptr<u8>, len: usize, ticket: u32)
+    fn peer_text(peer: i32, into: ptr<u8>) -> usize
+    fn peer_wait(peer: i32, asks_state: i32, ticket: u32)
+    fn peer_state(peer: i32) -> i32
+    fn peer_next(peer: i32) -> i32
+    fn peer_take(peer: i32, into: ptr<u8>)
+    fn peer_send(peer: i32, channel: i32, at: ptr<u8>, len: usize) -> i32
+    fn peer_drop(peer: i32)
+}
+
+pub enum PeerError {
+    Refused(String)
+    Closed
+    Cancelled
+}
+
+impl Display for PeerError {
+    fn fmt(self, mut out: Fmt) {
+        match self {
+            Refused(why) => out.write("the browser refuses the other side: {why}")
+            Closed => out.write("the other side is gone")
+            PeerError.Cancelled => out.write("cancelled")
+        }
+    }
+}
+
+impl Debug for PeerError { fn debug(self, mut out: Fmt) { self.fmt(mut out) } }
+
+@derive(Eq, Debug)
+pub enum Way {
+    Sure
+    Fast
+}
+
+@sealed
+pub linear struct Peer {
+    handle: i32
+    kept: Vec<u8>
+}
+
+fn start(text: str) -> ptr<u8> { slice_ptr(str_bytes(text)) }
+
+impl Peer {
+    pub fn new(servers: str = "") -> Peer {
+        Peer { handle: peer_open(start(servers), servers.len), kept: [] }
+    }
+    pub fn reach(address: str, hash: [u8] = []) -> Peer {
+        Peer {
+            handle: peer_reach(start(address), address.len, slice_ptr(hash), hash.len),
+            kept: []
+        }
+    }
+    pub fn offer(self) -> String
+        needs Io, Alloc
+        fails PeerError
+    {
+        self.told(wait_for_page(|ticket| peer_offer(self.handle, ticket)))?
+    }
+    pub fn answer(self, offer: str) -> String
+        needs Io, Alloc
+        fails PeerError
+    {
+        self.told(wait_for_page(
+            |ticket| peer_answer(self.handle, start(offer), offer.len, ticket)
+        ))?
+    }
+    pub fn accept(self, answer: str)
+        needs Io, Alloc
+        fails PeerError
+    {
+        self.told(wait_for_page(
+            |ticket| peer_accept(self.handle, start(answer), answer.len, ticket)
+        ))?
+    }
+    fn told(self, done: i32) -> String
+        needs Alloc
+        fails PeerError
+    {
+        var bytes: Vec<u8> = [0; peer_text(self.handle, int_to_ptr<u8>(0))]
+        _ = peer_text(self.handle, slice_ptr(bytes))
+        let text = str.from_utf8(bytes) else { "" }
+        if done <= 0 { fail Refused(text.to_string()) }
+        text.to_string()
+    }
+    pub fn open(self)
+        needs Io
+        fails PeerError
+    {
+        while peer_state(self.handle) == 0 {
+            try wait_for_host(|ticket| peer_wait(self.handle, 1, ticket)) else {
+                fail PeerError.Cancelled
+            }
+        }
+        if peer_state(self.handle) == 2 { fail Closed }
+    }
+    pub fn send(self, bytes: [u8], way: Way = Sure) -> bool {
+        peer_send(self.handle, way as i32, slice_ptr(bytes), bytes.len) != 0
+    }
+    pub fn next(mut self) -> Option<[u8]> from self
+        needs Alloc
+    {
+        let size = peer_next(self.handle)
+        if size < 0 { return None }
+        self.kept.resize(size as usize, 0)
+        peer_take(self.handle, slice_ptr(self.kept))
+        Some(self.kept)
+    }
+    pub fn receive(mut self) -> Option<[u8]> from self
+        needs Io, Alloc
+    {
+        while peer_next(self.handle) == -1 {
+            try wait_for_host(|ticket| peer_wait(self.handle, 0, ticket)) else { return None }
+        }
+        self.next()
+    }
+    pub fn close(move self) {
+        let Peer { handle, .. } = move self
+        peer_drop(handle)
+    }
+}

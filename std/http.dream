@@ -12,6 +12,7 @@ use std.intrinsics.{addr_of_mut, int_to_ptr, mut_slice_from_raw, slice_from_raw,
 use std.json.{Json, JsonError, parse}
 use std.net.{Listener, Net, Socket, read_part}
 use std.os.{File, Fs, IoError}
+use std.page
 use std.task.{Cancelled, Channel, hold_cancelling, resume_cancelling, task_here}
 use std.time.{Duration, Weekday, millis, seconds}
 use std.websocket.{Inbox, Outbox, SocketSettings, accept_key, converse as converse_by_frames}
@@ -1834,10 +1835,44 @@ pub fn fetch(
     needs Net, Io, Alloc
     fails IoError, HttpError
 {
+    if Net.is_of_page() { return fetch_by_page(url, call, settings)? }
     let at = Url.parse(url)?
     var connection = Connection.open(at.host, at.port, settings, at.secure)?
     defer connection.close()
     connection.exchange(Call { target: at.target, ..call })?
+}
+
+fn fetch_by_page(url: str, call: Call, settings: ClientSettings) -> Response
+    needs Io, Alloc
+    fails IoError, HttpError
+{
+    if !is_token(call.method) { fail BadAddress }
+    var ask: String = call.method.to_string()
+    for (name, value) in call.headers {
+        if !is_token(name) || !is_value(value.bytes()) { fail BadHeader }
+        ask.push_str("\n{name}:{value}")
+    }
+    let answer = page.start_fetch(url, ask, call.body, settings.limits.body as usize)
+    defer answer.drop()
+    let done = Io.within(settings.time, || answer.wait()?) catch {
+        Cancelled.Cancelled => fail IoError.Cancelled
+    }
+    if done is None { fail IoError.TimedOut }
+    match answer.state() {
+        1 => {}
+        3 => fail TooLarge
+        _ => fail Unreachable
+    }
+    let bytes = answer.head()
+    var head = Head {}
+    head.begin(Response)
+    head.read(bytes, settings.limits) catch { e => fail refusal(e) }
+    Response {
+        status: head.status,
+        fields: head.fields.clone_all(),
+        bytes: move bytes,
+        body: answer.body()
+    }
 }
 
 pub fn get(url: str) -> Response

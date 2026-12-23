@@ -1,0 +1,63 @@
+#[path = "common/page.rs"]
+mod page;
+
+use page::{Site, build, node, repository, scratch};
+use std::path::Path;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+const PAGE: &str = include_str!("../src/web/page.html");
+
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+fn chrome() -> Option<MutexGuard<'static, ()>> {
+    let name = std::env::var("DREAM_CHROME").unwrap_or("google-chrome".into());
+    if std::process::Command::new(&name).arg("--version").output().is_err() {
+        eprintln!("no {name} here, and DREAM_CHROME names no other");
+        return None;
+    }
+    Some(ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner))
+}
+
+fn looks_as_before(name: &str, source: &str) {
+    let Some(_held) = chrome() else { return };
+    let dir = scratch(name);
+    let site = Site::start(&dir, &repository().join("examples/web").join(source));
+    node("examples.mjs", &[&dir, Path::new(name), &repository().join(format!("tests/web/pictures/{name}.png")), Path::new(&site.address)]);
+    drop(site);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_page_asks_a_program_to_read_a_large_file() {
+    looks_as_before("rides", "rides/main.dream");
+}
+
+#[test]
+fn moving_shapes_follow_the_mouse() {
+    looks_as_before("shapes", "shapes.dream");
+}
+
+fn says(name: &str, last: &str) {
+    let Some(_held) = chrome() else { return };
+    let (dir, own) = (scratch(name), repository().join("tests/web"));
+    build(&own.join(format!("{name}.dream")), &dir.join(format!("{name}.wasm")), &["-O"]);
+    std::fs::write(dir.join("index.html"), PAGE.replace("NAME", name)).unwrap();
+    std::fs::copy(own.join("later.js"), dir.join("later.js")).unwrap();
+    node("services.mjs", &[&dir, &own.join(format!("{name}.expect")), Path::new(last)]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_program_reaches_what_a_page_offers() {
+    says("services", "done");
+}
+
+#[test]
+fn a_page_shows_why_its_program_ended() {
+    let Some(_held) = chrome() else { return };
+    let dir = scratch("problem");
+    let site = Site::start(&dir, &repository().join("tests/web/problem.dream"));
+    node("problem.mjs", &[Path::new(&site.address)]);
+    drop(site);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

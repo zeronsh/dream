@@ -1,0 +1,154 @@
+@trusted
+
+use std.intrinsics.slice_ptr
+use std.task.wait_for_page
+
+foreign "dream"
+    needs ()
+{
+    fn sound_volume(volume: f32)
+    fn sound_tone(wave: i32, from: f32, to: f32, seconds: f32, attack: f32, volume: f32, pan: f32)
+    fn sound_clip(at: ptr<f32>, count: usize, rate: i32) -> i32
+    fn sound_decode(at: ptr<u8>, count: usize, ticket: u32)
+    fn sound_play(clip: i32, volume: f32, pan: f32, speed: f32, repeats: i32) -> i32
+    fn sound_stop(playing: i32)
+}
+
+@derive(Eq, Debug)
+pub enum Wave {
+    Sine
+    Triangle
+    Square
+    Saw
+    Noise
+}
+
+@derive(Eq, Debug)
+pub struct Tone {
+    from: f32
+    to: Option<f32> = None
+    seconds: f32 = 0.2
+    attack: f32 = 0.005
+    volume: f32 = 0.3
+    pan: f32 = 0.0
+    wave: Wave = Sine
+}
+
+@derive(Eq, Debug)
+pub struct Clip {
+    id: i32
+}
+
+@derive(Eq, Debug)
+pub struct Playing {
+    id: i32
+}
+
+@derive(Eq, Debug)
+pub struct Manner {
+    volume: f32 = 1.0
+    pan: f32 = 0.0
+    speed: f32 = 1.0
+    repeats: bool = false
+}
+
+@derive(Eq, Debug)
+pub enum SoundError {
+    NotASound
+}
+
+pub service Sound {
+    fn tone(tone: Tone)
+    fn clip(samples: [f32], rate: u32) -> Clip
+    fn decode(file: [u8]) -> Clip
+        needs Io
+        fails SoundError
+    fn play(clip: Clip, manner: Manner = Manner {}) -> Playing
+    fn stop(playing: Playing)
+    fn set_volume(volume: f32)
+}
+
+pub struct PageSound {}
+
+@root
+impl Sound for PageSound {
+    fn tone(self, tone: Tone) {
+        let wave = match tone.wave {
+            Sine => 0
+            Triangle => 1
+            Square => 2
+            Saw => 3
+            Noise => 4
+        }
+        sound_tone(
+            wave,
+            tone.from,
+            tone.to.or(tone.from),
+            tone.seconds,
+            tone.attack,
+            tone.volume,
+            tone.pan
+        )
+    }
+    fn clip(self, samples: [f32], rate: u32) -> Clip {
+        Clip { id: sound_clip(slice_ptr(samples), samples.len, rate as i32) }
+    }
+    fn decode(self, file: [u8]) -> Clip
+        needs Io
+        fails SoundError
+    {
+        let id = wait_for_page(|ticket| sound_decode(slice_ptr(file), file.len, ticket))
+        if id == 0 { fail NotASound }
+        Clip { id }
+    }
+    fn play(self, clip: Clip, manner: Manner) -> Playing {
+        let repeats = if manner.repeats { 1 } else { 0 }
+        Playing { id: sound_play(clip.id, manner.volume, manner.pan, manner.speed, repeats) }
+    }
+    fn stop(self, playing: Playing) { sound_stop(playing.id) }
+    fn set_volume(self, volume: f32) { sound_volume(volume) }
+}
+
+@derive(Eq, Debug)
+pub enum Heard {
+    Tone(Tone)
+    Clip(Clip, Manner)
+    Stopped(Playing)
+}
+
+pub struct SoundInto {
+    into: mut Vec<Heard>
+    clips: i32 = 0
+}
+
+impl Sound for SoundInto {
+    fn tone(mut self, tone: Tone)
+        needs Alloc
+    {
+        self.into.push(Heard.Tone(tone))
+    }
+    fn clip(mut self, samples: [f32], rate: u32) -> Clip {
+        self.clips += 1
+        Clip { id: self.clips }
+    }
+    fn decode(mut self, file: [u8]) -> Clip
+        needs Io
+        fails SoundError
+    {
+        if file.len == 0 { fail NotASound }
+        self.clips += 1
+        Clip { id: self.clips }
+    }
+    fn play(mut self, clip: Clip, manner: Manner) -> Playing
+        needs Alloc
+    {
+        self.into.push(Heard.Clip(clip, manner))
+        Playing { id: self.into.len as i32 }
+    }
+    fn stop(mut self, playing: Playing)
+        needs Alloc
+    {
+        self.into.push(Stopped(playing))
+    }
+    fn set_volume(self, volume: f32) {}
+}

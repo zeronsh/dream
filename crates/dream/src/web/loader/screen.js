@@ -52,7 +52,10 @@ const screen = d => {
       if (opened) return opened
       let canvas = d.canvas ?? document.querySelector("canvas")
       if (!canvas) document.body.append(canvas = document.createElement("canvas"))
-      if (!canvas.hasAttribute("tabindex")) canvas.tabIndex = 0
+      if (!canvas.hasAttribute("tabindex")) {
+        canvas.tabIndex = 0
+        canvas.style.outline = "none"
+      }
       fit(canvas)
       listen(canvas)
       canvas.focus({ preventScroll: true })
@@ -70,6 +73,16 @@ const screen = d => {
       f64[i] = canvas.width
       f64[i + 1] = canvas.height
       f64[i + 2] = ratio
+    },
+    screen_pad(player, at) {
+      const pad = navigator.getGamepads?.()[player]
+      if (!pad) return 0
+      const f64 = d.see().f64, i = at >>> 3
+      for (let k = 0; k < 4; k++) f64[i + k] = Math.abs(pad.axes[k] ?? 0) < 0.08 ? 0 : pad.axes[k]
+      f64[i + 4] = pad.buttons[6]?.value ?? 0
+      f64[i + 5] = pad.buttons[7]?.value ?? 0
+      f64[i + 6] = pad.buttons.slice(0, 16).reduce((all, b, k) => all + (b.pressed ? 2 ** k : 0), 0)
+      return 1
     },
     screen_events(at, most) {
       const given = Math.min(count, most)

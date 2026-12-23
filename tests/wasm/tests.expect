@@ -46,7 +46,7 @@ web std/tls.dream: it asks the system for something WebAssembly has no way to do
 web std/users.dream: it asks the system for something WebAssembly has no way to do
 web std/walk.dream: a program for WebAssembly has one thread: use tasks; it asks the system for something WebAssembly has no way to do
 web std/wire.dream: it asks the system for something WebAssembly has no way to do
-web tests/std/dns.dream: it asks the system for something WebAssembly has no way to do; it needs `Net`: a page has no sockets of its own, `std.web` has what it offers
+web tests/std/dns.dream: it asks the system for something WebAssembly has no way to do
 web tests/std/fairness.dream: it asks the system for something WebAssembly has no way to do
 web tests/std/files.dream: it asks the system for something WebAssembly has no way to do
 web tests/std/http.dream: it asks the system for something WebAssembly has no way to do
@@ -57,4 +57,4 @@ web tests/std/sparse_memory.dream: it asks the system for something WebAssembly 
 web tests/std/system_files.dream: it asks the system for something WebAssembly has no way to do
 web tests/std/threads_and_locks.dream: a program for WebAssembly has one thread: use tasks
 web tests/std/tls.dream: it asks the system for something WebAssembly has no way to do
-web tests/std/websocket.dream: it needs `Net`: a page has no sockets of its own, `std.web` has what it offers
+web tests/std/websocket.dream: it asks the system for something WebAssembly has no way to do

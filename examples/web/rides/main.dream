@@ -1,0 +1,11 @@
+@trusted
+
+use count.report
+use std.json.JsonError
+
+pub foreign fn look(file: [u8], from: u32, to: u32) -> String
+    needs Alloc
+    fails JsonError
+{
+    report(file, from, to)?
+}

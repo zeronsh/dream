@@ -41,6 +41,9 @@ fn runs(path: &Path, (system, mode): (&str, &str)) -> Result<Option<String>, Str
     if ran.exit == 101 && ran.stderr.contains("panic: a program for WebAssembly has one thread") {
         return Ok(Some("threads".into()));
     }
+    if ran.exit == 1 && ran.stderr.lines().any(|l| l == "error: not supported here") {
+        return Ok(Some("what a page cannot do".into()));
+    }
     compare(&what, &ran, &e).map(|()| None)
 }
 

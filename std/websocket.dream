@@ -1,8 +1,9 @@
 use std.checksum.{from_base64, to_base64}
 use std.http.{Block, HttpError, Url}
 use std.httpwire.{Head, Limits, checked_text_of}
-use std.net.{Net, Socket}
+use std.net.{Net, Socket, socket_of_page}
 use std.os.IoError
+use std.page
 use std.sync.Atomic
 use std.task.{Cancelled, Channel}
 use std.time.{Duration, seconds}
@@ -87,11 +88,30 @@ impl Wire {
         }
         self.deliver(frame[..at + count])?
     }
+    fn send_by_page(self, bytes: [u8], is_text: bool)
+        needs Io
+        fails IoError
+    {
+        let sent = page.send(self.socket.fd, bytes, is_text)
+        if sent == 0 { return }
+        if sent > 0 {
+            match try Io.within(self.write_time, || page.wait_until_sent(self.socket.fd)?) {
+                Ok(Some(_)) => return
+                Ok(None) => { self.closing.store(1); fail IoError.TimedOut }
+                Err(Cancelled) => { self.closing.store(1); fail IoError.Cancelled }
+            }
+        }
+        self.closing.store(1)
+        fail BrokenPipe
+    }
     fn close(self, code: u16, why: str)
         needs Net, Io, Rand
         fails IoError
     {
         if self.closing.swap(1) != 0 { return }
+        if Net.is_of_page() {
+            return page.close_socket(self.socket.fd, code, first_whole(why, LARGEST_NOTE - 2))
+        }
         var body = [0u8; LARGEST_NOTE]
         if code == NO_CODE {
             self.note(CLOSE, [])?
@@ -185,6 +205,7 @@ impl Outbox {
         fails IoError
     {
         if self.wire.closing.load() != 0 { fail BrokenPipe }
+        if Net.is_of_page() { return self.wire.send_by_page(bytes, code == TEXT)? }
         var head = [0u8; LARGEST_HEAD]
         let mask = if self.wire.masks { Some(new_mask()) } else { None }
         let at = write_head(mut head, code | LAST, bytes.len, mask)
@@ -225,6 +246,7 @@ impl Inbox {
         needs Net, Io, Rand
         fails IoError, HttpError
     {
+        if Net.is_of_page() { return self.receive_from_page()? }
         let code = self.next_message() catch {
             Malformed => {
                 try self.wire.close(WRONG_PROTOCOL, "")
@@ -247,6 +269,39 @@ impl Inbox {
         let bytes = self.raw.all()[self.message..self.message + self.filled]
         if code == BINARY { return Some(Binary(bytes)) }
         Some(Text(str.from_utf8(bytes) else { "" }))
+    }
+    fn receive_from_page(mut self) -> Option<Message> from self
+        needs Io
+        fails IoError, HttpError
+    {
+        let socket = self.wire.socket.fd
+        loop {
+            let (count, is_text) = match page.next_of(socket) {
+                Waits => {
+                    try page.wait_for_socket(socket) else { fail IoError.Cancelled }
+                    continue
+                }
+                Over => {
+                    self.wire.closing.store(1)
+                    self.closed_with = page.code_of(socket)
+                    if self.closed_with == 1006 { fail Ended }
+                    if self.closed_with == TOO_LARGE { fail TooLarge }
+                    return None
+                }
+                page.Next.Text(count) => (count, true)
+                page.Next.Binary(count) => (count, false)
+            }
+            if count > self.settings.message {
+                self.wire.closing.store(1)
+                page.close_socket(socket, TOO_LARGE, [])
+                fail TooLarge
+            }
+            if self.raw.size < count { self.raw.grow(max(count, count.next_power_of_two())) }
+            page.take_next(socket, mut self.raw.part(0, count))
+            let bytes = self.raw.all()[..count]
+            if !is_text { return Some(Binary(bytes)) }
+            return Some(Text(str.from_utf8(bytes) else { "" }))
+        }
     }
     fn next_message(mut self) -> u8
         needs Net, Io, Rand
@@ -485,6 +540,7 @@ pub fn connect<E: Owned>(
     needs Net, Io, Alloc, Rand
     fails E, IoError, HttpError
 {
+    if Net.is_of_page() { return connect_by_page(url, settings, body)? }
     let (secure, rest) = if url.strip_prefix("wss://") is Some(rest) {
         (true, rest)
     } else if url.strip_prefix("ws://") is Some(rest) {
@@ -520,6 +576,24 @@ pub fn connect<E: Owned>(
     }
     let Some(early) = move early else { fail HttpError.TimedOut }
     converse(socket, settings, true, early, body)?
+}
+
+fn connect_by_page<E>(
+    url: str,
+    settings: SocketSettings,
+    body: once fn(mut Inbox, mut Outbox) fails E
+)
+    needs Net, Io, Alloc, Rand
+    fails E, IoError
+{
+    let socket = socket_of_page(page.open_socket(url, settings.protocol))
+    defer page.drop_socket((move socket).to_page())
+    let opened = Io.within(settings.write_time, || {
+        while page.is_opening(socket.fd) { page.wait_for_socket(socket.fd)? }
+    }) catch { Cancelled.Cancelled => fail IoError.Cancelled }
+    if opened is None { fail IoError.TimedOut }
+    if !page.is_open(socket.fd) { fail ConnectionRefused }
+    converse(socket, settings, true, [], body)?
 }
 
 fn read_answer(socket: Socket, key: str) -> Vec<u8>

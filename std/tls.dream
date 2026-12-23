@@ -1814,6 +1814,11 @@ fn plain(socket: Socket) -> view Socket {
 }
 
 impl Net for Tls {
+    fn is_of_page(self) -> bool
+        needs Net
+    {
+        Net.is_of_page()
+    }
     fn speaks(self, socket: Socket) -> Option<str>
         needs Net, Io, Clock
         fails IoError

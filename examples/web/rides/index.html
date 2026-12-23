@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rides</title>
+<style>
+:root { --ink: #e9ecf5; --quiet: #8d95ad; --line: #232840; --ground: #0b0d17; --card: #121627; --bar: #2d3557; --lit: #ffb454; --cool: #6ea8ff }
+* { box-sizing: border-box }
+body { margin: 0; background: var(--ground); color: var(--ink); font: 15px/1.5 system-ui, sans-serif }
+main { max-width: 900px; margin: 0 auto; padding: 32px 20px }
+h1 { margin: 0; font-size: 26px; font-weight: 650; letter-spacing: -.01em }
+p { margin: 4px 0 24px; color: var(--quiet) }
+section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; margin-bottom: 16px }
+.numbers { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 16px }
+.numbers b { display: block; font-size: 24px; font-weight: 620; font-variant-numeric: tabular-nums }
+.numbers span, .hours { color: var(--quiet); font-size: 13px }
+.chart { position: relative; height: 150px; display: flex; align-items: flex-end; gap: 2px; touch-action: none; cursor: ew-resize; user-select: none }
+.chart i { flex: 1; background: var(--bar); border-radius: 2px 2px 0 0; pointer-events: none }
+.chart i.lit { background: var(--lit) }
+.hours { display: flex; justify-content: space-between; margin-top: 8px; font-variant-numeric: tabular-nums }
+.place { display: grid; grid-template-columns: 120px 1fr 64px; gap: 12px; align-items: center; padding: 4px 0 }
+.place div { height: 10px; border-radius: 5px; background: var(--cool) }
+.place span { text-align: right; font-variant-numeric: tabular-nums; color: var(--quiet) }
+.time { display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: center; color: var(--quiet); font-variant-numeric: tabular-nums }
+.time b { color: var(--ink) }
+button { margin-left: auto; font: inherit; color: var(--ink); background: none; border: 1px solid var(--bar); border-radius: 8px; padding: 5px 12px; cursor: pointer }
+button:hover { border-color: var(--cool) }
+</style>
+<body>
+<main>
+<h1>A day of rides</h1>
+<p>Drag over the chart to choose the hours. Dream reads the whole file again at every move.</p>
+<section class="numbers">
+<div><b id="count">–</b><span>rides</span></div>
+<div><b id="km">–</b><span>kilometres</span></div>
+<div><b id="minutes">–</b><span>minutes each</span></div>
+<div><b id="members">–</b><span>by members</span></div>
+</section>
+<section>
+<div class="chart" id="chart"></div>
+<div class="hours"><span>0:00</span><span>6:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div>
+</section>
+<section id="places"></section>
+<section class="time"><span id="size"></span><span>Dream <b id="dream">–</b></span><span id="other" hidden>JavaScript <b id="js">–</b></span><button id="compare">Compare with JavaScript</button></section>
+</main>
+<script type="module">
+import { start } from "./rides.js"
+
+const SLOTS = 96, RIDES = 200000
+const NAMES = ["Harbour", "Museum", "Old Town", "North Station", "University", "Market", "Lakeside", "Stadium", "Airport", "Zoo"]
+const $ = id => document.getElementById(id)
+
+const made = () => {
+  let seed = 7
+  const random = () => {
+    seed = seed + 0x6d2b79f5 | 0
+    let t = Math.imul(seed ^ seed >>> 15, 1 | seed)
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t
+    return ((t ^ t >>> 14) >>> 0) / 2 ** 32
+  }
+  const near = (hour, wide) => (hour + (random() + random() + random() - 1.5) * wide) * 60
+  const rides = Array.from({ length: RIDES }, () => {
+    const kind = random()
+    const start = kind < .3 ? near(8.2, 2.4) : kind < .65 ? near(17.4, 3.4) : near(13, 14)
+    const minutes = 4 + random() * random() * 50
+    return { from: NAMES[Math.floor(random() ** 1.7 * NAMES.length)], start: Math.floor((start + 1440) % 1440), minutes: +minutes.toFixed(1), km: +(minutes * (.15 + random() * .12)).toFixed(2), member: random() < .7 }
+  })
+  return new TextEncoder().encode(JSON.stringify(rides))
+}
+
+const in_js = (file, from, to) => {
+  const all = JSON.parse(new TextDecoder().decode(file))
+  const by_time = new Array(SLOTS).fill(0), by_place = new Map()
+  let rides = 0, members = 0, km = 0, minutes = 0
+  for (const ride of all) {
+    by_time[Math.floor(ride.start * SLOTS / 1440)]++
+    if (ride.start < from || ride.start >= to) continue
+    rides++
+    members += ride.member
+    km += ride.km
+    minutes += ride.minutes
+    let place = by_place.get(ride.from)
+    if (!place) by_place.set(ride.from, place = { name: ride.from, rides: 0, km: 0 })
+    place.rides++
+    place.km += ride.km
+  }
+  return { all: all.length, rides, members, km, minutes, by_time, places: [...by_place.values()].sort((a, b) => b.rides - a.rides).slice(0, 8) }
+}
+
+const app = await start()
+const file = made()
+const chart = $("chart"), bars = Array.from({ length: SLOTS }, () => chart.appendChild(document.createElement("i")))
+let from = 7 * 60, to = 10 * 60, compares = false, asked = false
+
+const timed = (place, work) => {
+  const begun = performance.now(), answer = work()
+  $(place).textContent = `${(performance.now() - begun).toFixed(0)} ms`
+  return answer
+}
+const whole = n => Math.round(n).toLocaleString("en")
+
+const show = () => {
+  asked = false
+  const now = timed("dream", () => JSON.parse(app.look(file, from, to)))
+  if (compares) timed("js", () => in_js(file, from, to))
+  $("count").textContent = whole(now.rides)
+  $("km").textContent = whole(now.km)
+  $("minutes").textContent = now.rides ? (now.minutes / now.rides).toFixed(1) : "–"
+  $("members").textContent = now.rides ? `${Math.round(100 * now.members / now.rides)} %` : "–"
+  const most = Math.max(...now.by_time)
+  bars.forEach((bar, i) => {
+    bar.style.height = `${100 * now.by_time[i] / most}%`
+    bar.className = i * 1440 / SLOTS >= from && i * 1440 / SLOTS < to ? "lit" : ""
+  })
+  const top = now.places[0]?.rides ?? 1
+  $("places").replaceChildren(...now.places.map(({ name, rides }) => {
+    const row = document.createElement("div"), bar = document.createElement("div"), count = document.createElement("span")
+    row.className = "place"
+    bar.style.width = `${100 * rides / top}%`
+    count.textContent = whole(rides)
+    row.append(name, bar, count)
+    return row
+  }))
+}
+const ask = () => {
+  if (!asked) requestAnimationFrame(show)
+  asked = true
+}
+
+let first = null
+const slot = e => {
+  const { left, width } = chart.getBoundingClientRect()
+  return Math.max(0, Math.min(SLOTS - 1, Math.floor((e.clientX - left) / width * SLOTS)))
+}
+const choose = e => {
+  const now = slot(e)
+  from = Math.min(first, now) * 1440 / SLOTS
+  to = (Math.max(first, now) + 1) * 1440 / SLOTS
+  ask()
+}
+chart.onpointerdown = e => {
+  chart.setPointerCapture(e.pointerId)
+  first = slot(e)
+  choose(e)
+}
+chart.onpointermove = e => first !== null && choose(e)
+chart.onpointerup = chart.onpointercancel = () => first = null
+$("compare").onclick = () => {
+  compares = !compares
+  $("other").hidden = !compares
+  ask()
+}
+$("size").textContent = `${(file.length / 1e6).toFixed(1)} MB of JSON, ${whole(RIDES)} rides`
+show()
+globalThis.shown = true
+globalThis.same_as_js = () => {
+  const one = JSON.parse(app.look(file, from, to)), other = in_js(file, from, to)
+  return one.rides === other.rides && Math.abs(one.km - other.km) < 1e-6 && JSON.stringify(one.places.map(p => p.name)) === JSON.stringify(other.places.map(p => p.name))
+}
+</script>

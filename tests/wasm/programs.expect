@@ -17,7 +17,7 @@ web examples/archive/main.dream: Fs
 web examples/bytecode_vm.dream: Fs
 web examples/dreamfront/main.dream: Fs
 web examples/kv/main.dream: Fs, In
-web examples/library/main.dream: Net
+web examples/library/main.dream: what a page cannot do
 web examples/log_stats.dream: Fs
 web examples/lz4.dream: Fs
 web examples/path_tracer.dream: Fs

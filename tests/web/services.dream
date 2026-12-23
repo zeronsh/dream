@@ -1,0 +1,152 @@
+@trusted
+
+use std.c.Thrown
+use std.http.{Call, ClientSettings, HttpError, fetch}
+use std.os.IoError
+use std.page
+use std.peer.{Peer, PeerError}
+use std.sound.{Manner, Sound, SoundError, Tone}
+use std.store.Store
+use std.task.Cancelled
+use std.time.{millis, seconds}
+use std.web.Screen
+use std.websocket.{SocketSettings, connect}
+
+foreign "./later.js" {
+    fn later(ms: i32, answer: f64) -> f64
+        needs Io
+    fn wide_later(ms: i32, answer: i64) -> i64
+        needs Io
+    fn unsigned_later(answer: u32) -> u32
+        needs Io
+    fn nothing_later(ms: i32)
+        needs Io
+    fn fails_later(ms: i32) -> i32
+        needs Io
+        fails Thrown
+    fn text_later(text: str) -> i32
+        needs Io
+}
+
+fn waits()
+    needs Io, Out
+    fails Cancelled
+{
+    Out.println("later {later(5, 1.5)} {wide_later(1, 9007199254740993)} {unsigned_later(4000000000)}")
+    nothing_later(1)
+    let (slow, fast) = Io.both(|| { let x = later(60, 1.0); Out.println("slow"); x }, || {
+        let x = later(5, 2.0);
+        Out.println("fast");
+        x
+    })
+    Out.println("both {slow} {fast} {text_later("Grüße")}")
+    let late = try Io.within(millis(20), || fails_later(200)?)
+    Out.println("late {late is Ok(None)}")
+    let stays = Io.within(millis(20), || later(60, 7.0))?
+    Out.println("stays {stays == Some(7.0)}")
+    match try fails_later(1) {
+        Ok(n) => Out.println("answers {n}"),
+        Err(e) => Out.println("throws {e}")
+    }
+    let begun = Io.now()
+    Io.sleep(millis(30))?
+    let slept = Io.now().since(begun)
+    Out.println("slept {slept >= millis(30) && slept < seconds(5)}")
+}
+
+fn keeps()
+    needs Store, Out, Alloc
+{
+    Out.println("kept {Store.get("key") is None}")
+    let long = "ß".repeat(3000)
+    match try Store.set("key", long) { Ok(_) => {}, Err(e) => Out.println("{e:?}") }
+    let kept = Store.get("key") else { "" }
+    Out.println("kept {kept == long}")
+    Store.remove("key")
+    Out.println("kept {Store.get("key") is None}")
+}
+
+fn asks()
+    needs Net, Io, Alloc, Out
+    fails IoError, HttpError
+{
+    let found = fetch("/later.js")?
+    let kind = found.header("content-type") else { "" }
+    Out.println("fetched {found.status} {kind} {found.text()?.contains("wide_later")}")
+    let missing = fetch("{page.address()}/missing", Call {
+        method: "POST",
+        headers: [("x-a", "b")],
+        body: b"abc"
+    })?
+    Out.println("fetched {missing.status} {missing.body.len}")
+    let refused = try fetch("http://127.0.0.1:1/")
+    Out.println("refused {refused is Err(IoError.Unreachable)}")
+}
+
+fn gives_up()
+    needs Net, Io, Alloc, Out, Rand, Screen, Clock
+    fails Cancelled
+{
+    let slow = try fetch("/never", Call {}, ClientSettings { time: millis(40) })
+    Out.println("slow {slow is Err(IoError.TimedOut)}")
+    let refused = try connect(
+        "{page.address().replace("http", "ws")}/later.js",
+        SocketSettings {},
+        |mut _inbox, mut _outbox| {}
+    )
+    Out.println("no socket {refused is Err(IoError.ConnectionRefused)}")
+    let alone = Peer.new()
+    defer alone.close()
+    let met = try Io.within(millis(20), || alone.open()?)
+    Out.println("no peer {met is Ok(None)}")
+    Io.within(millis(100), || { while Screen.next_frame() is Some(_) {} })?
+    Out.println("frames end")
+}
+
+fn meets()
+    needs Io, Alloc, Out
+    fails PeerError
+{
+    var one = Peer.new()
+    var other = Peer.new()
+    defer { one.close(); other.close() }
+    one.accept(other.answer(one.offer()?)?)?
+    one.open()?
+    other.open()?
+    for i in 0..3 { one.send("{i}".bytes()) }
+    for _ in 0..3 {
+        let got = other.receive() else { return }
+        Out.println("peer {str.from_utf8(got) else { "?" }}")
+    }
+    other.send(b"back", Fast)
+    let got = one.receive() else { return }
+    Out.println("peer {str.from_utf8(got) else { "?" }}")
+}
+
+fn sounds()
+    needs Sound, Io, Out, Alloc
+{
+    Sound.set_volume(0.8)
+    let wave: Vec<f32> = (0..4800).map(|i| (i as f32 * 0.0576).sin()).collect()
+    let clip = Sound.clip(wave, 48000)
+    let playing = Sound.play(clip, Manner { volume: 0.5, repeats: true })
+    Sound.stop(playing)
+    Sound.tone(Tone { from: 440.0 })
+    match try Sound.decode(b"no sound") {
+        Ok(_) => Out.println("a sound"),
+        Err(e) => Out.println("{e:?}")
+    }
+}
+
+fn main()
+    needs Io, Out, Store, Net, Sound, Clock, Alloc, Rand, Screen
+    fails Cancelled, IoError, HttpError, PeerError
+{
+    waits()?
+    keeps()
+    asks()?
+    gives_up()?
+    meets()?
+    sounds()
+    Out.println("done")
+}

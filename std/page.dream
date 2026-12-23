@@ -1,0 +1,168 @@
+@trusted
+
+use std.intrinsics.{int_to_ptr, slice_ptr, str_bytes}
+use std.task.{Cancelled, wait_for_host}
+
+foreign "dream"
+    needs ()
+{
+    fn net_socket(at: ptr<u8>, len: usize, protocol: ptr<u8>, protocol_len: usize) -> i32
+    fn net_state(socket: i32) -> i32
+    fn net_code(socket: i32) -> i32
+    fn net_next(socket: i32) -> i32
+    fn net_wait(socket: i32, ticket: u32)
+    fn net_take(socket: i32, into: ptr<u8>)
+    fn net_send(socket: i32, at: ptr<u8>, len: usize, is_text: i32) -> i32
+    fn net_sent(socket: i32, ticket: u32)
+    fn net_close(socket: i32, code: i32, at: ptr<u8>, len: usize)
+    fn net_drop(socket: i32)
+    fn net_fetch(
+        at: ptr<u8>,
+        len: usize,
+        head: ptr<u8>,
+        head_len: usize,
+        body: ptr<u8>,
+        body_len: usize,
+        most: usize
+    ) -> i32
+    fn net_answer_wait(answer: i32, ticket: u32)
+    fn net_answer(answer: i32, which: i32) -> i32
+    fn net_answer_take(answer: i32, which: i32, into: ptr<u8>)
+    fn net_answer_drop(answer: i32)
+    fn net_address(into: ptr<u8>, most: usize) -> usize
+}
+
+@internal
+pub enum Next {
+    Waits
+    Over
+    Text(usize)
+    Binary(usize)
+}
+
+fn start(text: str) -> ptr<u8> { slice_ptr(str_bytes(text)) }
+
+@internal
+pub fn open_socket(url: str, protocol: str) -> i32 {
+    net_socket(start(url), url.len, start(protocol), protocol.len)
+}
+
+@internal
+pub fn is_open(socket: i32) -> bool { net_state(socket) == 1 }
+
+@internal
+pub fn is_opening(socket: i32) -> bool { net_state(socket) == 0 }
+
+@internal
+pub fn wait_for_socket(socket: i32)
+    needs Io
+    fails Cancelled
+{
+    wait_for_host(|ticket| net_wait(socket, ticket))?
+}
+
+@internal
+pub fn next_of(socket: i32) -> Next {
+    match net_next(socket) {
+        -1 => Waits
+        -2 => Over
+        n if n & 1 == 1 => Text((n >> 1) as usize)
+        n => Binary((n >> 1) as usize)
+    }
+}
+
+@internal
+pub fn take_next(socket: i32, mut into: [u8]) {
+    let size = net_next(socket) >> 1
+    if size < 0 || size as usize != into.len { panic("a message has another size") }
+    net_take(socket, slice_ptr(into))
+}
+
+@internal
+pub fn code_of(socket: i32) -> u16 { net_code(socket) as u16 }
+
+@internal
+pub fn send(socket: i32, bytes: [u8], is_text: bool) -> i32 {
+    net_send(socket, slice_ptr(bytes), bytes.len, is_text as i32)
+}
+
+@internal
+pub fn wait_until_sent(socket: i32)
+    needs Io
+    fails Cancelled
+{
+    wait_for_host(|ticket| net_sent(socket, ticket))?
+}
+
+@internal
+pub fn close_socket(socket: i32, code: u16, why: [u8]) {
+    net_close(socket, code as i32, slice_ptr(why), why.len)
+}
+
+@internal
+pub fn drop_socket(socket: i32) { net_drop(socket) }
+
+@internal
+pub linear struct Answer {
+    handle: i32
+}
+
+impl Answer {
+    pub fn wait(self)
+        needs Io
+        fails Cancelled
+    {
+        while net_answer(self.handle, 0) == 0 {
+            wait_for_host(|ticket| net_answer_wait(self.handle, ticket))?
+        }
+    }
+    pub fn state(self) -> i32 { net_answer(self.handle, 0) }
+    pub fn head(self) -> Vec<u8>
+        needs Alloc
+    {
+        self.part(1)
+    }
+    pub fn body(self) -> Vec<u8>
+        needs Alloc
+    {
+        self.part(2)
+    }
+    fn part(self, which: i32) -> Vec<u8>
+        needs Alloc
+    {
+        var bytes: Vec<u8> = [0; net_answer(self.handle, which) as usize]
+        net_answer_take(self.handle, which, addr_of_all(mut bytes))
+        bytes
+    }
+    pub fn drop(move self) {
+        let Answer { handle } = move self
+        net_answer_drop(handle)
+    }
+}
+
+fn addr_of_all(mut bytes: [u8]) -> ptr<u8> { slice_ptr(bytes) }
+
+@internal
+pub fn start_fetch(url: str, head: str, body: [u8], most: usize) -> Answer {
+    Answer {
+        handle: net_fetch(
+            start(url),
+            url.len,
+            start(head),
+            head.len,
+            slice_ptr(body),
+            body.len,
+            most
+        )
+    }
+}
+
+pub fn address() -> String
+    needs Alloc
+{
+    var bytes: Vec<u8> = [0; net_address(int_to_ptr<u8>(0), 0)]
+    let len = bytes.len
+    net_address(addr_of_all(mut bytes), len)
+    let text = str.from_utf8(bytes) else { "" }
+    text.to_string()
+}

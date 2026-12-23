@@ -1,0 +1,561 @@
+@trusted
+
+use std.intrinsics.{addr_of_mut, slice_ptr, str_bytes}
+use std.task.wait_for_host
+use std.time.Duration
+
+foreign "dream"
+    needs ()
+{
+    fn screen_open() -> i32
+    fn screen_frame(screen: i32, ticket: u32)
+    fn screen_size(screen: i32, into: ptr<f64>)
+    fn screen_events(into: ptr<f64>, most: i32) -> i32
+    fn screen_pad(player: i32, into: ptr<f64>) -> i32
+    fn screen_title(at: ptr<u8>, len: usize)
+    fn screen_cursor(screen: i32, at: ptr<u8>, len: usize)
+    fn canvas_open(screen: i32) -> i32
+    fn canvas_clear(canvas: i32, color: u32)
+    fn canvas_rect(canvas: i32, x: f32, y: f32, width: f32, height: f32, color: u32)
+    fn canvas_round(canvas: i32, x: f32, y: f32, width: f32, height: f32, radius: f32, color: u32)
+    fn canvas_disc(canvas: i32, x: f32, y: f32, radius: f32, color: u32)
+    fn canvas_discs(canvas: i32, at: ptr<Disc>, count: usize)
+    fn canvas_line(canvas: i32, x: f32, y: f32, to_x: f32, to_y: f32, width: f32, color: u32)
+    fn canvas_shape(canvas: i32, at: ptr<(f32, f32)>, count: usize, color: u32, width: f32)
+    fn canvas_text(
+        canvas: i32,
+        at: ptr<u8>,
+        len: usize,
+        x: f32,
+        y: f32,
+        size: f32,
+        color: u32,
+        align: i32
+    )
+    fn canvas_text_width(canvas: i32, at: ptr<u8>, len: usize, size: f32) -> f32
+}
+
+@derive(Eq, Debug)
+@ordered
+pub struct Color {
+    bits: u32
+}
+
+fn part(x: f32) -> u32 { (max(0.0, min(1.0, x)) * 255.0 + 0.5) as u32 }
+
+impl Color {
+    pub const WHITE: Color = Color { bits: 0xffffffff }
+    pub const BLACK: Color = Color { bits: 0x000000ff }
+    pub const CLEAR: Color = Color { bits: 0 }
+    pub fn hex(rgb: u32) -> Color { Color { bits: rgb << 8 | 0xff } }
+    pub fn rgb(red: f32, green: f32, blue: f32) -> Color {
+        Color { bits: part(red) << 24 | part(green) << 16 | part(blue) << 8 | 0xff }
+    }
+    pub fn hsl(hue: f32, saturation: f32, lightness: f32) -> Color {
+        let turn = hue - hue.floor()
+        let reach = saturation * min(lightness, 1.0 - lightness)
+        let at = |n: f32| {
+            let k = (n + turn * 12.0) % 12.0
+            lightness - reach * max(-1.0, min(min(k - 3.0, 9.0 - k), 1.0))
+        }
+        Color.rgb(at(0.0), at(8.0), at(4.0))
+    }
+    pub fn parts(self) -> (f32, f32, f32, f32) {
+        let at = |shift: u32| (self.bits >> shift & 0xff) as f32 / 255.0
+        (at(24), at(16), at(8), at(0))
+    }
+    pub fn alpha(self, alpha: f32) -> Color { Color { bits: self.bits & 0xffffff00 | part(alpha) } }
+}
+
+@derive(Eq, Debug)
+pub enum Key {
+    Unknown
+    Escape
+    Backspace
+    Tab
+    Enter
+    Space
+    ArrowLeft
+    ArrowRight
+    ArrowUp
+    ArrowDown
+    ShiftLeft
+    ShiftRight
+    ControlLeft
+    ControlRight
+    AltLeft
+    AltRight
+    MetaLeft
+    MetaRight
+    A
+    B
+    C
+    D
+    E
+    F
+    G
+    H
+    I
+    J
+    K
+    L
+    M
+    N
+    O
+    P
+    Q
+    R
+    S
+    T
+    U
+    V
+    W
+    X
+    Y
+    Z
+    Digit0
+    Digit1
+    Digit2
+    Digit3
+    Digit4
+    Digit5
+    Digit6
+    Digit7
+    Digit8
+    Digit9
+    F1
+    F2
+    F3
+    F4
+    F5
+    F6
+    F7
+    F8
+    F9
+    F10
+    F11
+    F12
+    Insert
+    Delete
+    Home
+    End
+    PageUp
+    PageDown
+    CapsLock
+    Minus
+    Equals
+    BracketLeft
+    BracketRight
+    Backslash
+    Semicolon
+    Quote
+    Backquote
+    Comma
+    Period
+    Slash
+}
+
+const KEYS: [Key; 84] = [
+    Unknown, Escape, Backspace, Tab, Enter, Space, ArrowLeft, ArrowRight, ArrowUp, ArrowDown,
+    ShiftLeft, ShiftRight, ControlLeft, ControlRight, AltLeft, AltRight, MetaLeft, MetaRight, A, B,
+    C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z, Digit0, Digit1, Digit2,
+    Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9, F1, F2, F3, F4, F5, F6, F7, F8, F9, F10,
+    F11, F12, Insert, Delete, Home, End, PageUp, PageDown, CapsLock, Minus, Equals, BracketLeft,
+    BracketRight, Backslash, Semicolon, Quote, Backquote, Comma, Period, Slash
+]
+
+impl Key {
+    fn numbered(n: f64) -> Key { KEYS.at(n as usize).or(Unknown) }
+}
+
+@derive(Eq, Debug)
+pub enum Tool {
+    Mouse
+    Finger
+    Pen
+}
+
+@derive(Eq, Debug)
+pub enum Button {
+    Left
+    Middle
+    Right
+    Other
+}
+
+@derive(Eq, Debug)
+pub struct Pointer {
+    id: u32 = 1
+    tool: Tool = Mouse
+    x: f32 = 0.0
+    y: f32 = 0.0
+    pressure: f32 = 0.0
+}
+
+@derive(Eq, Debug)
+pub enum Event {
+    Moved(Pointer)
+    Pressed(Pointer, Button)
+    Released(Pointer, Button)
+    Left(Pointer)
+    Scrolled { x: f32, y: f32 }
+    KeyDown(Key)
+    KeyRepeated(Key)
+    KeyUp(Key)
+    Typed(char)
+    FocusLost
+}
+
+@derive(Eq, Debug)
+pub struct Frame {
+    number: u64
+    time: f64
+    step: f32
+    width: f32
+    height: f32
+    ratio: f32
+}
+
+@derive(Eq, Debug)
+pub enum PadButton {
+    South
+    East
+    West
+    North
+    ShoulderLeft
+    ShoulderRight
+    TriggerLeft
+    TriggerRight
+    Back
+    Start
+    StickLeft
+    StickRight
+    Up
+    Down
+    PadLeft
+    PadRight
+}
+
+@derive(Eq, Debug)
+pub struct Gamepad {
+    left: (f32, f32) = (0.0, 0.0)
+    right: (f32, f32) = (0.0, 0.0)
+    triggers: (f32, f32) = (0.0, 0.0)
+    buttons: u32 = 0
+}
+
+impl Gamepad {
+    pub fn is_down(self, button: PadButton) -> bool { self.buttons >> (button as u32) & 1 != 0 }
+}
+
+pub service Screen {
+    fn next_frame() -> Option<Frame>
+        needs Io
+    fn next_event() -> Option<Event>
+    fn gamepad(player: u32) -> Option<Gamepad>
+    fn set_title(text: str)
+    fn set_cursor(name: str)
+}
+
+@derive(Eq, Debug)
+@ordered
+pub struct Disc {
+    x: f32
+    y: f32
+    radius: f32
+    color: Color
+}
+
+@derive(Eq, Debug)
+pub enum Align {
+    Start
+    Center
+    End
+}
+
+pub service Canvas {
+    fn clear(color: Color)
+    fn rect(x: f32, y: f32, width: f32, height: f32, color: Color)
+    fn round_rect(x: f32, y: f32, width: f32, height: f32, radius: f32, color: Color)
+    fn disc(x: f32, y: f32, radius: f32, color: Color)
+    fn discs(all: [Disc]) {
+        for d in all { Canvas.disc(d.x, d.y, d.radius, d.color) }
+    }
+    fn line(from: (f32, f32), to: (f32, f32), width: f32, color: Color)
+    fn polygon(corners: [(f32, f32)], color: Color)
+    fn path(points: [(f32, f32)], width: f32, color: Color)
+    fn text(text: str, x: f32, y: f32, size: f32, color: Color, align: Align = Start)
+    fn text_width(text: str, size: f32) -> f32
+}
+
+@internal
+pub fn open_screen() -> i32 { screen_open() }
+
+const EVENT_WORDS: usize = 8
+const EVENTS_AT_ONCE: usize = 32
+const LONGEST_STEP: f64 = 0.1
+
+pub struct PageScreen {
+    handle: i32 = 0
+    frames: u64 = 0
+    last: f64 = 0.0
+    waiting: [f64; 256] = [0.0; 256]
+    at: usize = 0
+    end: usize = 0
+}
+
+fn button(n: u32) -> Button {
+    match n {
+        0 => Button.Left
+        1 => Middle
+        2 => Right
+        _ => Other
+    }
+}
+
+fn event_of(w: [f64]) -> Option<Event>
+    requires w.len == EVENT_WORDS
+{
+    let detail = w[2] as u32
+    let pointer = Pointer {
+        id: w[1] as u32
+        tool: match detail >> 8 {
+            0 => Mouse
+            1 => Finger
+            _ => Pen
+        }
+        x: w[3] as f32
+        y: w[4] as f32
+        pressure: w[5] as f32
+    }
+    Some(match w[0] as u32 {
+        1 => Moved(pointer)
+        2 => Pressed(pointer, button(detail & 0xff))
+        3 => Released(pointer, button(detail & 0xff))
+        4 => Event.Left(pointer)
+        5 => Scrolled { x: w[3] as f32, y: w[4] as f32 }
+        6 => if detail == 1 { KeyRepeated(Key.numbered(w[1])) } else { KeyDown(Key.numbered(w[1])) }
+        7 => KeyUp(Key.numbered(w[1]))
+        8 => Typed(char.from_u32(w[1] as u32)?)
+        9 => FocusLost
+        _ => return None
+    })
+}
+
+impl PageScreen {
+    fn screen(mut self) -> i32 {
+        if self.handle == 0 { self.handle = screen_open() }
+        self.handle
+    }
+}
+
+@root
+impl Screen for PageScreen {
+    fn next_frame(mut self) -> Option<Frame>
+        needs Io, Clock
+    {
+        let screen = self.screen()
+        try wait_for_host(|ticket| screen_frame(screen, ticket)) else { return None }
+        var size = [0.0f64; 3]
+        screen_size(screen, addr_of_mut(mut size).cast<f64>())
+        let time = Clock.now().nanos as f64 / 1e9
+        let step = if self.frames == 0 { 0.0 } else { min(time - self.last, LONGEST_STEP) }
+        self.last = time
+        self.frames += 1
+        Some(Frame {
+            number: self.frames
+            time
+            step: step as f32
+            width: size[0] as f32
+            height: size[1] as f32
+            ratio: size[2] as f32
+        })
+    }
+    fn next_event(mut self) -> Option<Event> {
+        loop {
+            if self.at == self.end {
+                self.at = 0
+                self.end = min(
+                    screen_events(
+                        addr_of_mut(mut self.waiting).cast<f64>(),
+                        EVENTS_AT_ONCE as i32
+                    ) as usize,
+                    EVENTS_AT_ONCE
+                )
+                if self.end == 0 { return None }
+            }
+            let from = self.at * EVENT_WORDS
+            self.at += 1
+            if event_of(self.waiting[from..from + EVENT_WORDS]) is Some(event) {
+                return Some(event)
+            }
+        }
+    }
+    fn gamepad(self, player: u32) -> Option<Gamepad> {
+        var seen = [0.0f64; 7]
+        if screen_pad(player as i32, addr_of_mut(mut seen).cast<f64>()) == 0 { return None }
+        Some(Gamepad {
+            left: (seen[0] as f32, seen[1] as f32)
+            right: (seen[2] as f32, seen[3] as f32)
+            triggers: (seen[4] as f32, seen[5] as f32)
+            buttons: seen[6] as u32
+        })
+    }
+    fn set_title(self, text: str) { screen_title(slice_ptr(str_bytes(text)), text.len) }
+    fn set_cursor(mut self, name: str) {
+        screen_cursor(self.screen(), slice_ptr(str_bytes(name)), name.len)
+    }
+}
+
+pub struct PageCanvas {
+    handle: i32 = 0
+}
+
+impl PageCanvas {
+    @inline
+    fn canvas(mut self) -> i32 {
+        if self.handle == 0 { self.handle = canvas_open(screen_open()) }
+        self.handle
+    }
+}
+
+@root
+impl Canvas for PageCanvas {
+    fn clear(mut self, color: Color) { canvas_clear(self.canvas(), color.bits) }
+    fn rect(mut self, x: f32, y: f32, width: f32, height: f32, color: Color) {
+        canvas_rect(self.canvas(), x, y, width, height, color.bits)
+    }
+    fn round_rect(mut self, x: f32, y: f32, width: f32, height: f32, radius: f32, color: Color) {
+        canvas_round(self.canvas(), x, y, width, height, radius, color.bits)
+    }
+    fn disc(mut self, x: f32, y: f32, radius: f32, color: Color) {
+        canvas_disc(self.canvas(), x, y, radius, color.bits)
+    }
+    fn discs(mut self, all: [Disc]) { canvas_discs(self.canvas(), slice_ptr(all), all.len) }
+    fn line(mut self, from: (f32, f32), to: (f32, f32), width: f32, color: Color) {
+        canvas_line(self.canvas(), from.0, from.1, to.0, to.1, width, color.bits)
+    }
+    fn polygon(mut self, corners: [(f32, f32)], color: Color) {
+        canvas_shape(self.canvas(), slice_ptr(corners), corners.len, color.bits, 0.0)
+    }
+    fn path(mut self, points: [(f32, f32)], width: f32, color: Color) {
+        canvas_shape(self.canvas(), slice_ptr(points), points.len, color.bits, max(width, 0.01))
+    }
+    fn text(mut self, text: str, x: f32, y: f32, size: f32, color: Color, align: Align) {
+        let side = match align {
+            Start => 0
+            Center => 1
+            Align.End => 2
+        }
+        canvas_text(
+            self.canvas(),
+            slice_ptr(str_bytes(text)),
+            text.len,
+            x,
+            y,
+            size,
+            color.bits,
+            side
+        )
+    }
+    fn text_width(mut self, text: str, size: f32) -> f32 {
+        canvas_text_width(self.canvas(), slice_ptr(str_bytes(text)), text.len, size)
+    }
+}
+
+pub struct FakeScreen {
+    frames: u64
+    script: [(u64, Event)] = []
+    pads: [Gamepad] = []
+    width: f32 = 800.0
+    height: f32 = 600.0
+    number: u64 = 0
+    given: usize = 0
+}
+
+impl Screen for FakeScreen {
+    fn next_frame(mut self) -> Option<Frame>
+        needs Io
+    {
+        if self.number == self.frames { return None }
+        Io.sleep(Duration { nanos: 16_666_667 }) else { return None }
+        self.number += 1
+        Some(Frame {
+            number: self.number
+            time: self.number as f64 / 60.0
+            step: if self.number == 1 { 0.0 } else { 1.0 / 60.0 }
+            width: self.width
+            height: self.height
+            ratio: 1.0
+        })
+    }
+    fn next_event(mut self) -> Option<Event> {
+        let (frame, event) = self.script.at(self.given)?
+        if frame > self.number { return None }
+        self.given += 1
+        Some(event)
+    }
+    fn gamepad(self, player: u32) -> Option<Gamepad> { self.pads.at(player as usize) }
+    fn set_title(self, text: str) {}
+    fn set_cursor(self, name: str) {}
+}
+
+@derive(Eq, Debug)
+pub enum Drawn {
+    Clear(Color)
+    Rect { x: f32, y: f32, width: f32, height: f32, radius: f32, color: Color }
+    Disc(Disc)
+    Line { from: (f32, f32), to: (f32, f32), width: f32, color: Color }
+    Polygon { corners: Vec<(f32, f32)>, color: Color }
+    Path { points: Vec<(f32, f32)>, width: f32, color: Color }
+    Text { text: String, x: f32, y: f32, size: f32, color: Color }
+}
+
+pub struct DrawInto {
+    into: mut Vec<Drawn>
+}
+
+impl Canvas for DrawInto {
+    fn clear(mut self, color: Color)
+        needs Alloc
+    {
+        self.into.clear()
+        self.into.push(Clear(color))
+    }
+    fn rect(mut self, x: f32, y: f32, width: f32, height: f32, color: Color)
+        needs Alloc
+    {
+        self.into.push(Rect { x, y, width, height, radius: 0.0, color })
+    }
+    fn round_rect(mut self, x: f32, y: f32, width: f32, height: f32, radius: f32, color: Color)
+        needs Alloc
+    {
+        self.into.push(Rect { x, y, width, height, radius, color })
+    }
+    fn disc(mut self, x: f32, y: f32, radius: f32, color: Color)
+        needs Alloc
+    {
+        self.into.push(Drawn.Disc(Disc { x, y, radius, color }))
+    }
+    fn line(mut self, from: (f32, f32), to: (f32, f32), width: f32, color: Color)
+        needs Alloc
+    {
+        self.into.push(Line { from, to, width, color })
+    }
+    fn polygon(mut self, corners: [(f32, f32)], color: Color)
+        needs Alloc
+    {
+        self.into.push(Polygon { corners: corners.to_vec(), color })
+    }
+    fn path(mut self, points: [(f32, f32)], width: f32, color: Color)
+        needs Alloc
+    {
+        self.into.push(Path { points: points.to_vec(), width, color })
+    }
+    fn text(mut self, text: str, x: f32, y: f32, size: f32, color: Color, align: Align)
+        needs Alloc
+    {
+        self.into.push(Text { text: text.to_string(), x, y, size, color })
+    }
+    fn text_width(self, text: str, size: f32) -> f32 { text.char_count() as f32 * size * 0.5 }
+}

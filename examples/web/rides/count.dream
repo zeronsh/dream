@@ -1,0 +1,79 @@
+use std.json.{Json, JsonError, parse_bytes}
+
+const SLOTS: usize = 96
+const MOST_PLACES: usize = 8
+
+@derive(Json)
+struct Ride {
+    from: str
+    start: u32
+    minutes: f64
+    km: f64
+    member: bool
+}
+
+@derive(Json, Eq, Debug)
+struct Place {
+    name: str
+    rides: u32
+    km: f64
+}
+
+@derive(Json)
+struct Report {
+    all: usize
+    rides: u32
+    members: u32
+    km: f64
+    minutes: f64
+    by_time: Vec<u32>
+    places: Vec<Place>
+}
+
+pub fn report(file: [u8], from: u32, to: u32) -> String
+    needs Alloc
+    fails JsonError
+{
+    let rides: Vec<Ride> = parse_bytes(file)?
+    var by_time: Vec<u32> = [0; SLOTS]
+    var by_place: Map<str, Place> = Map.new()
+    var (count, members) = (0u32, 0u32)
+    var (km, minutes) = (0.0f64, 0.0f64)
+    for ride in rides {
+        by_time[ride.start as usize * SLOTS / 1440 % SLOTS] += 1
+        if ride.start < from || ride.start >= to { continue }
+        count += 1
+        members += ride.member as u32
+        km += ride.km
+        minutes += ride.minutes
+        let so_far = by_place.get(ride.from) else { Place { name: ride.from, rides: 0, km: 0.0 } }
+        by_place.insert(ride.from, Place {
+            rides: so_far.rides + 1,
+            km: so_far.km + ride.km,
+            ..so_far
+        })
+    }
+    var places: Vec<Place> = by_place.values().map(|p| Place { ..p }).collect()
+    places.sort_by(|a, b| b.rides.cmp(a.rides).then(a.name.cmp(b.name)))
+    places.truncate(MOST_PLACES)
+    Report {
+        all: rides.len
+        rides: count
+        members
+        km
+        minutes
+        by_time: move by_time
+        places: move places
+    }.to_json()
+}
+
+test "only rides that start in time are counted, places with more rides come first" {
+    let file = "[
+        \{\"from\":\"Harbour\",\"start\":480,\"minutes\":10,\"km\":2.5,\"member\":true\},
+        \{\"from\":\"Museum\",\"start\":500,\"minutes\":20,\"km\":4,\"member\":false\},
+        \{\"from\":\"Museum\",\"start\":510,\"minutes\":5,\"km\":1,\"member\":true\},
+        \{\"from\":\"Harbour\",\"start\":900,\"minutes\":7,\"km\":2,\"member\":true\}]"
+    let text = report(file.bytes(), 480, 600) catch { e => panic("{e}") }
+    expect text.contains("\"all\":4,\"rides\":3,\"members\":2,\"km\":7.5,\"minutes\":35.0")
+    expect text.contains("[\{\"name\":\"Museum\",\"rides\":2,\"km\":5.0\},\{\"name\":\"Harbour\"")
+}
