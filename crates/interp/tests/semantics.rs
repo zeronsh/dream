@@ -270,6 +270,50 @@ fn a_parameter_without_other_ways_to_its_memory_owns_it() {
 }
 
 #[test]
+fn a_large_place_that_is_claimed_again_and_again_costs_its_size_once() {
+    let src = |claims: &str, last: &str| {
+        format!(
+            "func @g(v0: ptr noalias, v1: ptr) noinline {{
+b0:
+  v2 = iconst.i64 1000000
+  v3 = iconst.i64 8
+  v4 = iconst.i64 0
+  jump b1(v4)
+b1(v5: i64):
+  {claims}
+  v6 = iconst.i64 1
+  v7 = add v5, v6
+  v8 = cmp.ult v7, v2
+  br v8, b1(v7), b2
+b2:
+  {last}
+  ret
+}}
+func @f() {{
+  slot s0 1000000 align 8
+b0:
+  v0 = slotaddr s0+0
+  call @g(v0, v0)
+  ret
+}}"
+        )
+    };
+    let run = |claims: &str, last: &str| run(&src(claims, last), &[]);
+    let whole = "valid v0, v2 * 1";
+    let two = "valid v0, v3 * 1\n  v9 = addr v0 + 800\n  valid v9, v3 * 2";
+    let at = |o: u32| format!("store v3, v1 + {o} align 8");
+    assert_eq!(run(whole, ""), Outcome::Returned(vec![]));
+    is_ub(run(whole, &at(999992)), "noalias");
+    is_ub(run(whole, &at(0)), "noalias");
+    for claimed in [0, 800, 808] {
+        is_ub(run(two, &at(claimed)), "noalias");
+    }
+    for free in [8, 792, 816] {
+        assert_eq!(run(two, &at(free)), Outcome::Returned(vec![]));
+    }
+}
+
+#[test]
 fn a_load_made_ahead_of_a_forbidden_write_has_no_value() {
     let src = |first: &str, used: &str| {
         format!(

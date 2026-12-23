@@ -2,6 +2,7 @@ use crate::val::*;
 use dream_base::FxHashMap;
 use dream_ir::{FuncId, GlobalId, Param, Type};
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 pub const INPUT_BASE: u32 = 0x4000_0000;
 pub const FUNC_BASE: u32 = 0x8000_0000;
@@ -82,6 +83,7 @@ struct Guard {
     kind: GuardKind,
     base: usize,
     state: Vec<u8>,
+    claimed: Range<usize>,
 }
 const CHILD_READ: u8 = 1;
 const CHILD_WRITE: u8 = 2;
@@ -102,6 +104,16 @@ impl Guard {
             self.state.resize(from + len, 0);
         }
         &mut self.state[from..from + len]
+    }
+    fn has_claimed(&self, at: usize, len: usize) -> bool {
+        self.claimed.start <= at && at + len <= self.claimed.end
+    }
+    fn remember_claimed(&mut self, at: usize, len: usize) {
+        if at <= self.claimed.end && self.claimed.start <= at + len {
+            self.claimed = self.claimed.start.min(at)..self.claimed.end.max(at + len);
+        } else if len > self.claimed.len() {
+            self.claimed = at..at + len;
+        }
     }
 }
 
@@ -426,7 +438,7 @@ impl Memory {
         for (on, kind) in [(alone, GuardKind::Exclusive), (has(Param::NOALIAS) && !alone, GuardKind::NoAlias), (has(Param::READONLY), GuardKind::ReadOnly), (has(Param::CTX), GuardKind::Context)] {
             if on {
                 let state = vec![if alone { CHILD_WRITE } else { CHILD_READ }; deref as usize];
-                a.guards.push(Guard { frame, fiber: self.fiber, kept: FxHashMap::default(), tag, kind, base: at, state });
+                a.guards.push(Guard { frame, fiber: self.fiber, kept: FxHashMap::default(), tag, kind, base: at, state, claimed: at..at + if alone { deref as usize } else { 0 } });
             }
         }
         Ok(Some(id))
@@ -445,12 +457,16 @@ impl Memory {
             if !a.writable {
                 return ub("a noalias parameter that is not readonly leads to read-only memory");
             }
+            if g.has_claimed(at, len as usize) {
+                continue;
+            }
             for s in g.window(at, len as usize) {
                 *s |= CHILD_WRITE;
                 if *s & (FOREIGN_READ | FOREIGN_WRITE) != 0 {
                     return ub("noalias violated: memory of a noalias parameter is accessed through another pointer during the call");
                 }
             }
+            g.remember_claimed(at, len as usize);
         }
         Ok(())
     }
@@ -468,7 +484,7 @@ impl Memory {
         let k = match a.guards.iter().position(|g| g.frame == frame && g.kind == GuardKind::Invariant) {
             Some(k) => k,
             None => {
-                a.guards.push(Guard { frame, fiber: self.fiber, kept: FxHashMap::default(), tag: 0, kind: GuardKind::Invariant, base: at, state: vec![] });
+                a.guards.push(Guard { frame, fiber: self.fiber, kept: FxHashMap::default(), tag: 0, kind: GuardKind::Invariant, base: at, state: vec![], claimed: at..at });
                 a.guards.len() - 1
             }
         };
