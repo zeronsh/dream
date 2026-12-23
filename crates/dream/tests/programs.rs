@@ -195,6 +195,23 @@ fn std_modules() {
 }
 
 #[test]
+fn what_std_rests_on_is_recorded() {
+    let copy = scratch().join("recorded/std");
+    let _ = std::fs::remove_dir_all(&copy);
+    std::fs::create_dir_all(&copy).unwrap();
+    for file in std::fs::read_dir(repository().join("std")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.is_file()) {
+        std::fs::copy(&file, copy.join(file.file_name().unwrap())).unwrap();
+    }
+    let recorded = || std::fs::read_to_string(copy.join("dream.assume")).unwrap();
+    let before = recorded();
+    for part in ["tls.dream", "vec.dream", ""] {
+        let checked = compiler(&["check", "--release", "--check-proofs", copy.join(part).to_str().unwrap()]);
+        assert!(checked.exit == 0, "std/{part}\n{}", checked.stderr);
+        assert!(recorded() == before, "`dream check --release --check-proofs std/{part}` changed std/dream.assume");
+    }
+}
+
+#[test]
 fn example_tests() {
     let has_tests = |path: &PathBuf| std::fs::read_to_string(path).unwrap().lines().any(|l| l.starts_with("test \""));
     let is_run_by_its_program = |path: &PathBuf| belongs_to_a_program(path) && path.ancestors().skip(1).map(|d| d.join("main.dream")).any(|main| main.exists() && has_tests(&main));

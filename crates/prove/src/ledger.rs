@@ -26,7 +26,7 @@ impl Ledger {
             out
         })
     }
-    pub fn update(&mut self, p: &Program, assumptions: &[Assumption], accept: bool, is_a_file: impl Fn(&str) -> bool) -> Vec<Diag> {
+    pub fn update(&mut self, p: &Program, assumptions: &[Assumption], accept: bool, is_whole: bool, is_a_file: impl Fn(&str) -> bool) -> Vec<Diag> {
         let mut found: BTreeMap<String, Vec<Assumption>> = BTreeMap::new();
         for a in assumptions.iter().filter(|a| p.path(a.owner).starts_with("std.") == self.of_std) {
             match a.outside.filter(|_| self.of_std) {
@@ -39,7 +39,7 @@ impl Ledger {
                 }
             }
         }
-        if self.sites.keys().any(|site| !found.contains_key(site)) {
+        if is_whole && self.sites.keys().any(|site| !found.contains_key(site)) {
             let known: FxHashSet<String> = p.defs.iter_enumerated().map(|(d, _)| d).filter(|d| p.body(*d).is_none()).map(|d| p.path(d)).collect();
             let is_of = |site: &str, module: &str| site.strip_prefix(module).is_some_and(|rest| rest.starts_with('.'));
             let loaded: Vec<String> = p.defs.iter_enumerated().filter(|(_, d)| d.kind == DefKind::Module).map(|(d, _)| p.path(d)).filter(|m| !m.is_empty()).collect();
@@ -63,7 +63,8 @@ impl Ledger {
                     d.note(format!("`{site}` assumes `{}`{instead}: prove it, or run with `--accept-assume` to record it", a.what))
                 }));
             } else {
-                let mut all: Vec<Symbol> = all.iter().map(|a| a.what).collect();
+                let not_seen = if is_whole { vec![] } else { left };
+                let mut all: Vec<Symbol> = all.iter().map(|a| a.what).chain(not_seen).collect();
                 all.sort_by_key(|x| x.as_str());
                 self.sites.insert(site, all);
             }
