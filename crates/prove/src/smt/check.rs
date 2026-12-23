@@ -8,85 +8,51 @@ pub struct Checked {
     pub unfoldings: Vec<(T, T)>,
 }
 
-struct Propagator {
-    clauses: Vec<Vec<Lit>>,
-    occurs: Vec<Vec<u32>>,
+struct Follower {
     val: Vec<i8>,
     trail: Vec<Lit>,
-    refuted: bool,
 }
 
-impl Propagator {
-    fn new(vars: usize) -> Propagator {
-        Propagator { clauses: vec![], occurs: vec![vec![]; vars * 2], val: vec![0; vars], trail: vec![], refuted: false }
-    }
+impl Follower {
     fn value(&self, l: Lit) -> i8 {
         if l & 1 == 1 { -self.val[var(l)] } else { self.val[var(l)] }
     }
-    fn assume(&mut self, l: Lit) -> bool {
-        match self.value(l) {
-            1 => true,
-            -1 => false,
-            _ => {
-                self.val[var(l)] = if l & 1 == 1 { -1 } else { 1 };
-                self.trail.push(l);
-                true
-            }
-        }
+    fn assume(&mut self, l: Lit) {
+        self.val[var(l)] = if l & 1 == 1 { -1 } else { 1 };
+        self.trail.push(l);
     }
-    fn visit(&mut self, c: usize) -> bool {
-        let mut open = None;
-        for &l in &self.clauses[c] {
+    fn follows(&mut self, clause: &[Lit], earlier: &[&[Lit]]) -> bool {
+        let mut refuted = false;
+        for &l in clause {
             match self.value(l) {
-                1 => return true,
-                0 if open.is_some() => return true,
-                0 => open = Some(l),
+                0 => self.assume(neg(l)),
+                1 => refuted = true,
                 _ => {}
             }
         }
-        open.is_some_and(|l| self.assume(l))
-    }
-    fn run(&mut self, mut head: usize) -> bool {
-        while head < self.trail.len() {
-            let f = neg(self.trail[head]) as usize;
-            head += 1;
-            for i in 0..self.occurs[f].len() {
-                if !self.visit(self.occurs[f][i] as usize) {
-                    return false;
-                }
+        for e in earlier {
+            if refuted {
+                break;
+            }
+            let mut left = e.iter().copied().filter(|l| self.value(*l) >= 0);
+            match (left.next(), left.next()) {
+                (None, _) => refuted = true,
+                (Some(l), None) if self.value(l) == 0 => self.assume(l),
+                _ => {}
             }
         }
-        true
-    }
-    fn add(&mut self, mut c: Vec<Lit>) {
-        c.sort();
-        c.dedup();
-        let id = self.clauses.len();
-        for &l in &c {
-            self.occurs[l as usize].push(id as u32);
-        }
-        self.clauses.push(c);
-        let head = self.trail.len();
-        if !self.refuted && !(self.visit(id) && self.run(head)) {
-            self.refuted = true;
-        }
-    }
-    fn implied(&mut self, c: &[Lit]) -> bool {
-        if self.refuted {
-            return true;
-        }
-        let mark = self.trail.len();
-        let consistent = c.iter().all(|&l| self.assume(neg(l))) && self.run(mark);
-        for l in self.trail.drain(mark..) {
+        for l in self.trail.drain(..) {
             self.val[var(l)] = 0;
         }
-        !consistent
+        refuted
     }
 }
 
 pub fn check(ar: &mut Arena, inputs: &[T], p: &Proof) -> Result<Checked, String> {
     let index: FxHashMap<T, u32> = p.atoms.iter().enumerate().map(|(i, t)| (*t, i as u32)).collect();
-    let mut prop = Propagator::new(p.atoms.len());
+    let inputs: FxHashSet<T> = inputs.iter().copied().collect();
+    let mut follower = Follower { val: vec![0; p.atoms.len()], trail: vec![] };
+    let mut definitions: FxHashMap<T, FxHashSet<Vec<Lit>>> = FxHashMap::default();
     let mut unfoldings = vec![];
     let lits_of = |ar: &mut Arena, c: &[T]| -> Option<Vec<Lit>> {
         let mut v = vec![];
@@ -103,7 +69,7 @@ pub fn check(ar: &mut Arena, inputs: &[T], p: &Proof) -> Result<Checked, String>
         Some(v)
     };
     for (n, s) in p.steps.iter().enumerate() {
-        let mut want = s.clause.clone();
+        let mut want = p.clause(s).to_vec();
         want.sort();
         want.dedup();
         let expect = |got: Option<Vec<Lit>>| if got.as_ref() == Some(&want) { Ok(()) } else { Err(format!("step {n}: {:?} gives {got:?}, not {want:?}", s.origin)) };
@@ -115,8 +81,11 @@ pub fn check(ar: &mut Arena, inputs: &[T], p: &Proof) -> Result<Checked, String>
                 expect(lits_of(ar, &[*t]))?;
             }
             Origin::Definition(t) => {
-                let ok = rules::definition(ar, *t).iter().any(|c| lits_of(ar, c).as_ref() == Some(&want));
-                if !ok {
+                if !definitions.contains_key(t) {
+                    let all = rules::definition(ar, *t);
+                    definitions.insert(*t, all.iter().filter_map(|c| lits_of(ar, c)).collect());
+                }
+                if !definitions[t].contains(&want) {
                     return Err(format!("step {n}: not a definition of {t:?}"));
                 }
             }
@@ -148,23 +117,28 @@ pub fn check(ar: &mut Arena, inputs: &[T], p: &Proof) -> Result<Checked, String>
                     return Err(format!("step {n}: congruence does not imply {want:?}"));
                 }
             }
-            Origin::Arithmetic(items) => {
+            Origin::Arithmetic => {
+                let items = p.items(s);
                 if !farkas_refutes(ar, &p.atoms, &want, items) {
                     return Err(format!("step {n}: bad arithmetic certificate {items:?}"));
                 }
             }
             Origin::Learned => {
-                if !prop.implied(&want) {
-                    return Err(format!("step {n}: learned clause {want:?} is not implied by propagation"));
+                let earlier = p.earlier(s);
+                if earlier.iter().any(|e| *e as usize >= n) {
+                    return Err(format!("step {n}: follows from what comes later"));
+                }
+                let earlier: Vec<&[Lit]> = earlier.iter().map(|e| p.clause(&p.steps[*e as usize])).collect();
+                if !follower.follows(&want, &earlier) {
+                    return Err(format!("step {n}: learned clause {want:?} does not follow from {earlier:?}"));
                 }
             }
         }
-        prop.add(want);
-        if prop.refuted {
-            return Ok(Checked { unfoldings });
-        }
     }
-    Err("the proof does not reach a contradiction".into())
+    if !p.steps.iter().any(|s| p.clause(s).is_empty()) {
+        return Err("the proof does not reach a contradiction".into());
+    }
+    Ok(Checked { unfoldings })
 }
 
 fn by_range(ar: &mut Arena, atom: T) -> Option<bool> {

@@ -1,3 +1,5 @@
+use crate::rat::Rat;
+use crate::smt::sat::{Lit, Origin, Origin2, Proof};
 use crate::smt::{Limits, Solver, Verdict, check::check};
 use crate::term::{Arena, K, T};
 use dream_base::{Symbol, sym};
@@ -28,7 +30,7 @@ impl Q {
         let (v, p) = s.solve_with_proof(&mut self.ar, &f, &mut (), Limits::FULL);
         match v {
             Verdict::Unsat => {
-                check(&mut self.ar, &f, &p).unwrap_or_else(|e| panic!("{e}"));
+                check(&mut self.ar, &f, &p.needed()).unwrap_or_else(|e| panic!("{e}"));
                 true
             }
             Verdict::Unknown(_) => false,
@@ -360,4 +362,77 @@ fn a_quotient_of_two_numbers_is_a_number() {
         let (quotient, rest) = (q.ar.div(x, y), q.ar.rem(x, y));
         assert_eq!((q.ar.as_int(quotient), q.ar.as_int(rest)), (Some(a / b), Some(a % b)), "{a} {b}");
     }
+}
+
+struct Parts {
+    origin: Origin,
+    clause: Vec<Lit>,
+    items: Vec<(Origin2, Rat)>,
+    earlier: Vec<u32>,
+}
+
+fn changed(p: &Proof, at: usize, change: impl Fn(&mut Parts)) -> Proof {
+    let mut out = Proof::default();
+    out.atoms = p.atoms.clone();
+    for (i, s) in p.steps.iter().enumerate() {
+        let mut parts = Parts { origin: s.origin.clone(), clause: p.clause(s).to_vec(), items: p.items(s).to_vec(), earlier: p.earlier(s).to_vec() };
+        if i == at {
+            change(&mut parts);
+        }
+        match parts.origin {
+            Origin::Learned => out.follow(&parts.clause, parts.earlier),
+            Origin::Arithmetic => out.add_up(&parts.clause, parts.items),
+            o => out.state(o, &parts.clause),
+        };
+    }
+    out
+}
+
+#[test]
+fn a_proof_with_a_mistake_is_refused() {
+    let mut q = Q::new();
+    let k = q.ar.seq_kind(K::int(IntTy::I64));
+    let s = q.var(k, "s");
+    let (i, j, n) = (q.usize("i"), q.usize("j"), q.usize("n"));
+    let len = q.ar.seq_len(s);
+    let (two, one) = (q.ar.int(2), q.ar.int(1));
+    let half = q.ar.div(n, two);
+    let (at_i, at_j) = (q.ar.sel(s, i), q.ar.sel(s, j));
+    let (same, small, far) = (q.ar.eq(i, j), q.ar.le(n, one), q.ar.le(len, half));
+    let either = q.ar.or(&[same, small]);
+    let below = q.ar.lt(i, half);
+    let beyond = q.ar.not(far);
+    let same_there = q.ar.eq(at_i, at_j);
+    let differs = q.ar.not(same_there);
+    let inside = q.ar.lt(i, len);
+    let outside = q.ar.not(inside);
+    let wrong = q.ar.or(&[differs, outside]);
+    let facts = [either, below, beyond, wrong];
+    let (v, p) = Solver::default().solve_with_proof(&mut q.ar, &facts, &mut (), Limits::FULL);
+    assert!(matches!(v, Verdict::Unsat));
+    let p = p.needed();
+    check(&mut q.ar, &facts, &p).unwrap();
+    let mut refused = [0; 6];
+    for at in 0..p.steps.len() {
+        let step = &p.steps[at];
+        let mut refuse = |kind: usize, wrong: Proof| {
+            assert!(check(&mut q.ar, &facts, &wrong).is_err(), "step {at} of kind {kind} is believed: {:?} {:?} from {:?}", step.origin, wrong.clause(&wrong.steps[at]), wrong.earlier(&wrong.steps[at]));
+            refused[kind] += 1;
+        };
+        for i in 0..p.earlier(step).len() {
+            refuse(0, changed(&p, at, |s| _ = s.earlier.remove(i)));
+            refuse(1, changed(&p, at, |s| s.earlier[i] = at as u32));
+        }
+        for i in 0..p.items(step).len() {
+            refuse(2, changed(&p, at, |s| _ = s.items.remove(i)));
+        }
+        for i in 0..p.clause(step).len() {
+            refuse(3, changed(&p, at, |s| _ = s.clause.remove(i)));
+            refuse(4, changed(&p, at, |s| s.clause[i] ^= 1));
+        }
+        if p.clause(step).is_empty() {
+            refuse(5, changed(&p, at, |s| s.clause.push(0)));
+        }
+    }
+    assert!(refused.iter().all(|n| *n > 0), "{refused:?}");
 }

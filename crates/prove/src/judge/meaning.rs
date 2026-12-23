@@ -5,6 +5,7 @@ use dream_base::{FxHashMap, Symbol};
 const DEEPEST: u32 = 3;
 const FUEL: u32 = 30_000;
 const ROUNDS: usize = 6;
+const FEW: usize = 4;
 pub const DOMAIN: [i128; 9] = [0, 1, 2, 3, 4, -1, 5, 6, 9];
 
 fn bits(ty: u64) -> u32 {
@@ -22,7 +23,9 @@ pub struct Model<'a> {
     pub salt: u64,
     pub style: u8,
     pub vals: Vec<Option<V>>,
+    told: &'a [bool],
     results: FxHashMap<(u64, Vec<V>), V>,
+    given: Given,
     fuel: u32,
 }
 
@@ -32,29 +35,42 @@ pub struct Unfolded {
     pub unless: Vec<T>,
 }
 
+#[derive(Default)]
 pub struct Local {
-    pub given: FxHashMap<T, V>,
-    lowest: T,
+    lowest: Option<T>,
     bound: Vec<(u32, V)>,
 }
 impl Local {
-    pub fn new(given: FxHashMap<T, V>) -> Local {
-        Local { lowest: given.keys().min().copied().unwrap_or(T(u32::MAX)), given, bound: vec![] }
-    }
     pub fn bound(first: u32, vals: Vec<V>) -> Local {
-        Local { bound: vals.into_iter().enumerate().map(|(i, v)| (first + i as u32, v)).collect(), ..Local::new(FxHashMap::default()) }
+        Local { bound: vals.into_iter().enumerate().map(|(i, v)| (first + i as u32, v)).collect(), lowest: None }
     }
 }
 
+struct Given {
+    turn: u32,
+    at: Vec<(u32, Option<V>)>,
+}
+
 impl<'a> Model<'a> {
-    pub fn new(ar: &'a Arena, salt: u64, unfolded: &[Unfolded]) -> Option<Model<'a>> {
-        let mut m = Model { ar, salt, style: (salt % 5) as u8, vals: vec![], results: FxHashMap::default(), fuel: FUEL };
-        for _ in 0..ROUNDS {
-            m.vals.clear();
-            for i in 0..ar.len() {
+    pub fn new(ar: &'a Arena, salt: u64, told: &'a [bool], unfolded: &[Unfolded]) -> Option<Model<'a>> {
+        let mut m = Model { ar, salt, style: (salt % 5) as u8, vals: vec![], told, results: FxHashMap::default(), given: Given { turn: 0, at: vec![(0, None); ar.len()] }, fuel: FUEL };
+        for round in 0..ROUNDS {
+            let mut touched = vec![false; ar.len()];
+            for (i, told) in told.iter().enumerate() {
+                let t = T(i as u32);
+                let nd = ar.node(t);
+                let stays = round > 0 && nd.op != Op::App && !ar.args(t).iter().any(|a| touched[a.0 as usize]);
+                if stays {
+                    continue;
+                }
                 m.fuel = FUEL;
-                let v = m.node(T(i as u32), &mut Local::new(FxHashMap::default()));
-                m.vals.push(v);
+                let v = if *told { m.node(t, &mut Local::default()) } else { None };
+                if round == 0 {
+                    m.vals.push(v);
+                    continue;
+                }
+                touched[i] = nd.free > 0 || matches!(nd.op, Op::Forall | Op::Perm) || v != m.vals[i];
+                m.vals[i] = v;
             }
             let mut results = FxHashMap::default();
             for u in unfolded {
@@ -65,14 +81,30 @@ impl<'a> Model<'a> {
                 }
             }
             if results == m.results {
+                assert!(!cfg!(test) || !salt.is_multiple_of(8) || m.is_settled(told));
                 return Some(m);
             }
             m.results = results;
         }
         None
     }
+    fn is_settled(&mut self, told: &[bool]) -> bool {
+        (0..told.len()).filter(|i| told[*i]).all(|i| {
+            self.fuel = FUEL;
+            self.node(T(i as u32), &mut Local::default()) == self.vals[i]
+        })
+    }
     pub fn value(&self, t: T) -> Option<&V> {
+        assert!(self.told[t.0 as usize]);
         self.vals[t.0 as usize].as_ref()
+    }
+    pub fn values<R>(&self, ts: &[T], run: impl FnOnce(&[Option<&V>]) -> R) -> R {
+        let mut few = [None; FEW];
+        if ts.len() > FEW {
+            return run(&ts.iter().map(|t| self.value(*t)).collect::<Vec<_>>());
+        }
+        few.iter_mut().zip(ts).for_each(|(v, t)| *v = self.value(*t));
+        run(&few[..ts.len()])
     }
     pub fn holds(&self, t: T) -> Option<bool> {
         self.value(t)?.truth()
@@ -160,31 +192,62 @@ impl<'a> Model<'a> {
             }
             _ => {}
         }
-        let vals: Vec<Option<V>> = (0..nd_len(ar, t)).map(|i| self.eval(ar.arg(t, i), l)).collect();
-        if nd.op == Op::Lin {
-            return self.sum(ar.lin_const(t), ar.lin_coefs(t), &vals);
+        let apply = |m: &Model, vals: &[Option<&V>]| if nd.op == Op::Lin { m.sum(ar.lin_const(t), ar.lin_coefs(t), vals) } else { m.apply(nd.op, nd.k, nd.payload, vals) };
+        if l.bound.is_empty() && l.lowest.is_none() {
+            return self.values(ar.args(t), |vals| apply(self, vals));
         }
-        self.apply(nd.op, nd.k, nd.payload, &vals)
+        match nd.op {
+            Op::And | Op::Or => {
+                let unit = nd.op == Op::And;
+                return all(ar.args(t).iter().map(|a| Some(self.eval(*a, l)?.truth()? == unit))).map(|r| V::Bool(r == unit));
+            }
+            Op::Ite => {
+                let c = self.eval(ar.arg(t, 0), l)?.truth()?;
+                return self.eval(ar.arg(t, if c { 1 } else { 2 }), l);
+            }
+            _ => {}
+        }
+        if ar.args(t).len() > FEW {
+            let vals: Vec<Option<V>> = ar.args(t).iter().map(|a| self.eval(*a, l)).collect();
+            return apply(self, &vals.iter().map(|v| v.as_ref()).collect::<Vec<_>>());
+        }
+        let mut vals = [const { None }; FEW];
+        for (v, a) in vals.iter_mut().zip(ar.args(t)) {
+            *v = self.eval(*a, l);
+        }
+        apply(self, &vals.each_ref().map(|v| v.as_ref())[..ar.args(t).len()])
     }
-    pub fn sum(&self, k: i128, coefs: &[i128], vals: &[Option<V>]) -> Option<V> {
-        coefs.iter().zip(vals).try_fold(k, |s, (c, v)| s.checked_add(c.checked_mul(v.as_ref()?.int()?)?)).map(V::Int)
+    pub fn sum(&self, k: i128, coefs: &[i128], vals: &[Option<&V>]) -> Option<V> {
+        coefs.iter().zip(vals).try_fold(k, |s, (c, v)| s.checked_add(c.checked_mul((*v)?.int()?)?)).map(V::Int)
     }
 
     pub fn eval(&mut self, t: T, l: &mut Local) -> Option<V> {
-        if let Some(v) = l.given.get(&t) {
+        if l.lowest.is_some()
+            && let (turn, Some(v)) = &self.given.at[t.0 as usize]
+            && *turn == self.given.turn
+        {
             return Some(v.clone());
         }
         let free = self.ar.node(t).free as u32;
         let inside = l.bound.iter().any(|b| b.0 < free);
-        if !inside && t < l.lowest && (t.0 as usize) < self.vals.len() {
-            return self.vals[t.0 as usize].clone();
+        if !inside && l.lowest.is_none_or(|low| t < low) && (t.0 as usize) < self.vals.len() {
+            return self.value(t).cloned();
         }
         self.fuel = self.fuel.checked_sub(1)?;
         let v = self.node(t, l)?;
-        if !inside && l.lowest != T(u32::MAX) {
-            l.given.insert(t, v.clone());
+        if !inside && l.lowest.is_some() {
+            self.given.at[t.0 as usize] = (self.given.turn, Some(v.clone()));
         }
         Some(v)
+    }
+    pub fn given(&mut self, of: impl IntoIterator<Item = (T, V)>) -> Local {
+        self.given.turn += 1;
+        let mut lowest = T(u32::MAX);
+        for (t, v) in of {
+            lowest = lowest.min(t);
+            self.given.at[t.0 as usize] = (self.given.turn, Some(v));
+        }
+        Local { lowest: Some(lowest), bound: vec![] }
     }
     pub fn afresh(&mut self, t: T, l: &mut Local) -> Option<V> {
         self.fuel = FUEL;
@@ -198,13 +261,14 @@ impl<'a> Model<'a> {
             Sort::Val => (0..3).map(|i| self.sample(k, i, 0)).collect(),
         }
     }
-    pub fn tuples(&self, kinds: &[K]) -> Vec<Vec<V>> {
-        let mut out: Vec<Vec<V>> = vec![vec![]];
-        for k in kinds {
-            let all = self.domain(*k);
-            out = out.into_iter().flat_map(|t| all.iter().map(move |v| [&t[..], &[v.clone()]].concat())).collect();
-        }
-        out
+    pub fn tuples(&self, kinds: &[K]) -> impl Iterator<Item = Vec<V>> + use<> {
+        let all: Vec<Vec<V>> = kinds.iter().map(|k| self.domain(*k)).collect();
+        let many = all.iter().map(|d| d.len()).product();
+        (0..many).map(move |mut i| {
+            let mut t: Vec<V> = all.iter().rev().map(|d| (d[i % d.len()].clone(), i /= d.len()).0).collect();
+            t.reverse();
+            t
+        })
     }
     fn counterexample(&mut self, f: T, l: &mut Local) -> Option<Option<Vec<V>>> {
         let (first, _) = self.ar.forall_shape(f);
@@ -239,20 +303,29 @@ impl<'a> Model<'a> {
         Some(self.sample(k, mix((self.salt, of)), 0))
     }
 
-    pub fn apply(&self, op: Op, k: K, payload: u64, a: &[Option<V>]) -> Option<V> {
+    pub fn apply(&self, op: Op, k: K, payload: u64, a: &[Option<&V>]) -> Option<V> {
         match op {
             Op::And | Op::Or => {
                 let unit = op == Op::And;
-                let r = all(a.iter().map(|x| Some(x.as_ref()?.truth()? == unit)))?;
+                let r = all(a.iter().map(|x| Some((*x)?.truth()? == unit)))?;
                 return Some(V::Bool(r == unit));
             }
             Op::Ite => {
-                let c = a[0].as_ref()?.truth()?;
-                return a[if c { 1 } else { 2 }].clone();
+                let c = a[0]?.truth()?;
+                return a[if c { 1 } else { 2 }].cloned();
             }
             _ => {}
         }
-        let a: Vec<&V> = a.iter().map(|x| x.as_ref()).collect::<Option<_>>()?;
+        let (mut few, mut many) = ([&V::Bool(false); FEW], vec![]);
+        let a: &[&V] = if a.len() > FEW {
+            many.extend(a.iter().copied().collect::<Option<Vec<_>>>()?);
+            &many
+        } else {
+            for (v, x) in few.iter_mut().zip(a) {
+                *v = (*x)?;
+            }
+            &few[..a.len()]
+        };
         let int = |i: usize| a[i].int();
         let seq = |i: usize| a[i].seq();
         let odd = |k: K| Some(V::Seq(Seq::of([(self.sample(self.ar.kind(k).elem, mix((self.salt, &a)), 1), 3)])));
@@ -291,7 +364,7 @@ impl<'a> Model<'a> {
                 _ if payload <= 1 => 0,
                 x => (mix((self.salt, x, 5u8)) % payload) as i128,
             }),
-            Op::Mk => V::Mk((payload >> 32) as u32, a.into_iter().cloned().collect()),
+            Op::Mk => V::Mk((payload >> 32) as u32, a.iter().copied().cloned().collect()),
             Op::Fld => match a[0] {
                 V::Mk(v, f) if *v as u64 == payload >> 32 => f[payload as u32 as usize].clone(),
                 V::Mk(..) => return self.anything(k, payload),
@@ -337,7 +410,7 @@ impl<'a> Model<'a> {
                 n if !(0..=longest()).contains(&n) => V::Seq(Seq::of([(a[0].clone(), (mix((self.salt, n)) % 4) as i128)])),
                 n => V::Seq(Seq::of([(a[0].clone(), n)])),
             },
-            Op::Lit => V::Seq(Seq::of(a.into_iter().map(|v| (v.clone(), 1)))),
+            Op::Lit => V::Seq(Seq::of(a.iter().map(|v| ((*v).clone(), 1)))),
             Op::Str => V::Seq(Seq::of(Symbol(payload as u32).as_str().bytes().map(|b| (V::Int(b as i128), 1)))),
             Op::Diff => {
                 let (x, y) = (seq(0)?, seq(1)?);
@@ -369,7 +442,7 @@ impl<'a> Model<'a> {
                 V::Int((x - wrapped(ty, x)) >> bits(ty))
             }
             Op::App => {
-                let args: Vec<V> = a.into_iter().cloned().collect();
+                let args: Vec<V> = a.iter().copied().cloned().collect();
                 return match self.results.get(&(payload, args.clone())) {
                     Some(v) => Some(v.clone()),
                     None => self.anything(k, (payload, args)),
@@ -378,8 +451,4 @@ impl<'a> Model<'a> {
             _ => return None,
         })
     }
-}
-
-fn nd_len(ar: &Arena, t: T) -> usize {
-    ar.args(t).len()
 }

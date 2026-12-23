@@ -3,8 +3,8 @@ mod value;
 
 use crate::show::raw;
 use crate::smt::rules::{self, Rule};
-use crate::smt::sat::{Origin, Proof, var};
-use crate::term::{Arena, K, Made, Op, Sort, T};
+use crate::smt::sat::{Origin, Origin2, Proof, var};
+use crate::term::{Arena, K, Lin, Made, Op, Sort, T};
 use dream_base::{FxHashMap, FxHashSet};
 use meaning::{Local, Model, Unfolded};
 use value::V;
@@ -61,13 +61,15 @@ pub struct Judge {
     claims: Vec<Claim>,
     known: FxHashSet<Claim>,
     unfolded: Vec<Unfolded>,
+    bounded: Vec<T>,
     pub tally: Tally,
 }
 
 impl Judge {
     pub fn hear(&mut self, ar: &mut Arena, p: &Proof) {
         for s in &p.steps {
-            let c: Vec<T> = s.clause.iter().map(|&l| if l & 1 == 0 { p.atoms[var(l)] } else { ar.not(p.atoms[var(l)]) }).collect();
+            self.bounded.extend(p.items(s).iter().filter_map(|i| if let Origin2::Low(t) | Origin2::High(t) = i.0 { Some(t) } else { None }));
+            let c: Vec<T> = p.clause(s).iter().map(|&l| if l & 1 == 0 { p.atoms[var(l)] } else { ar.not(p.atoms[var(l)]) }).collect();
             let claim = match &s.origin {
                 Origin::Unfold(app, fact) => {
                     self.unfolded.extend(result_of(ar, *app, *fact, &[]));
@@ -82,7 +84,7 @@ impl Judge {
                 }
                 Origin::Definition(_) => Claim::Clause("Definition".into(), c),
                 Origin::Congruence => Claim::Clause("Congruence".into(), c),
-                Origin::Arithmetic(_) => Claim::Clause("Arithmetic".into(), c),
+                Origin::Arithmetic => Claim::Clause("Arithmetic".into(), c),
             };
             self.claim(claim);
         }
@@ -101,19 +103,22 @@ impl Judge {
 
     pub fn decide(&mut self, ar: &mut Arena, seed: u64) -> Result<(), String> {
         let made = ar.made.as_mut().map(std::mem::take).unwrap_or_default();
+        let mut made: Vec<(Made, T)> = made.into_iter().filter(|(how, r)| !says_the_same(ar, how, *r)).collect();
+        made.sort_by_key(|m| m.1);
         let claims = std::mem::take(&mut self.claims);
         self.known.clear();
         let mut unfolded = std::mem::take(&mut self.unfolded);
         unfolded.sort_unstable_by_key(|u| u.app);
         unfolded.dedup_by_key(|u| u.app);
-        self.tally.terms += ar.len() as u64;
+        let told = told(ar, &made, &claims, &unfolded, std::mem::take(&mut self.bounded));
+        self.tally.terms += told.iter().filter(|t| **t).count() as u64;
         for i in 0..MODELS {
-            let Some(mut m) = Model::new(ar, value::mix((seed, i)) / 5 * 5 + i as u64 % 5, &unfolded) else {
+            let Some(mut m) = Model::new(ar, value::mix((seed, i)) / 5 * 5 + i as u64 % 5, &told, &unfolded) else {
                 self.tally.unstable += 1;
                 continue;
             };
             self.tally.models += 1;
-            for t in 0..ar.len() {
+            for t in (0..ar.len()).filter(|t| told[*t]) {
                 let t = T(t as u32);
                 if let Some(V::Int(v)) = m.value(t) {
                     let (lo, hi) = ar.range(t);
@@ -165,11 +170,45 @@ impl Judge {
     }
 }
 
+fn says_the_same(ar: &Arena, how: &Made, r: T) -> bool {
+    let nd = ar.node(r);
+    let sum = |t: T, l: &Lin| ar.op(t) == Op::Lin && ar.lin_const(t) == l.k && l.v.iter().map(|x| x.0).eq(ar.args(t).iter().copied()) && l.v.iter().map(|x| x.1).eq(ar.lin_coefs(t).iter().copied());
+    match how {
+        Made::Of(op, k, payload, a) => nd.op == *op && (nd.k == *k || *op == Op::Ite) && nd.payload == *payload && ar.args(r) == a,
+        Made::Lin(l) => sum(r, l),
+        Made::Below(l) => nd.op == Op::Le && sum(ar.arg(r, 0), l),
+        Made::Again(t, a) => {
+            let of = ar.node(*t);
+            let said = || if of.op == Op::Lin { ar.lin_const(*t) == ar.lin_const(r) && ar.lin_coefs(*t) == ar.lin_coefs(r) } else { of.payload == nd.payload };
+            of.op == nd.op && of.k == nd.k && ar.args(r) == a && said()
+        }
+        _ => false,
+    }
+}
+
+fn told(ar: &Arena, made: &[(Made, T)], claims: &[Claim], unfolded: &[Unfolded], mut open: Vec<T>) -> Vec<bool> {
+    let mut told = vec![false; ar.len()];
+    made.iter().for_each(|(how, r)| open.extend(parts(how, *r)));
+    for c in claims {
+        match c {
+            Claim::Clause(_, c) => open.extend(c),
+            Claim::Instance(f, args, got) => open.extend(args.iter().chain([f, got])),
+        }
+    }
+    unfolded.iter().for_each(|u| open.extend(u.unless.iter().chain([&u.app, &u.is])));
+    while let Some(t) = open.pop() {
+        if !std::mem::replace(&mut told[t.0 as usize], true) {
+            open.extend(ar.args(t));
+        }
+    }
+    told
+}
+
 fn longer_than_tried(m: &mut Model, sorted: T) -> bool {
     if m.ar.op(sorted) != Op::Sorted {
         return false;
     }
-    let tried: FxHashSet<i128> = m.tuples(&[K::MATH]).iter().filter_map(|t| t[0].int()).collect();
+    let tried: FxHashSet<i128> = m.tuples(&[K::MATH]).filter_map(|t| t[0].int()).collect();
     let steps = m.value(m.ar.arg(sorted, 0)).and_then(|s| Some(s.seq()?.len() - 1));
     steps.is_some_and(|n| (0..n).any(|i| !tried.contains(&i)))
 }
@@ -246,56 +285,52 @@ fn shown(m: &Model, ts: &[T]) -> String {
 }
 
 fn accepts(m: &mut Model, how: &Made, r: T, local: bool) -> Option<bool> {
-    let got = m.value(r).cloned();
-    let val = |m: &Model, t: T| m.value(t).cloned();
+    let int = |m: &Model, t: T| m.value(t)?.int();
     let want = match how {
         Made::Of(op, k, payload, a) => {
             let k = if *op == Op::Upd { m.ar.node(r).k } else { *k };
-            let vals: Vec<Option<V>> = a.iter().map(|t| val(m, *t)).collect();
-            m.apply(*op, k, *payload, &vals)
+            m.values(a, |vals| m.apply(*op, k, *payload, vals))
         }
         Made::Lin(l) | Made::Below(l) => {
             let (terms, coefs): (Vec<T>, Vec<i128>) = l.v.iter().copied().unzip();
-            let vals: Vec<Option<V>> = terms.iter().map(|t| val(m, *t)).collect();
-            let sum = m.sum(l.k, &coefs, &vals)?;
+            let sum = m.values(&terms, |vals| m.sum(l.k, &coefs, vals))?;
             Some(if matches!(how, Made::Lin(_)) { sum } else { V::Bool(sum.int()? <= 0) })
         }
-        Made::Sum(a, c, b) => Some(V::Int(val(m, *a)?.int()?.checked_add(c.checked_mul(val(m, *b)?.int()?)?)?)),
-        Made::Le(a, b) => Some(V::Bool(val(m, *a)?.int()? <= val(m, *b)?.int()?)),
+        Made::Sum(a, c, b) => Some(V::Int(int(m, *a)?.checked_add(c.checked_mul(int(m, *b)?)?)?)),
+        Made::Le(a, b) => Some(V::Bool(int(m, *a)? <= int(m, *b)?)),
         Made::LenValid(s) => {
             if !sound(m, *s)? {
                 return None;
             }
-            m.apply(Op::Len, K::LEN, 0, &[val(m, *s)])
+            m.apply(Op::Len, K::LEN, 0, &[m.value(*s)])
         }
         Made::SelValid(s, i) => {
-            let at = val(m, *i)?.int()?;
-            if !sound(m, *s)? || at < 0 || at >= val(m, *s)?.seq()?.len() {
+            let at = int(m, *i)?;
+            if !sound(m, *s)? || at < 0 || at >= m.value(*s)?.seq()?.len() {
                 return None;
             }
-            m.apply(Op::Sel, m.ar.elem_kind(*s), 0, &[val(m, *s), val(m, *i)])
+            m.apply(Op::Sel, m.ar.elem_kind(*s), 0, &[m.value(*s), m.value(*i)])
         }
         Made::Again(t, a) => {
             if *t == r {
                 return None;
             }
-            let vals: Vec<Option<V>> = a.iter().map(|t| val(m, *t)).collect();
             let nd = m.ar.node(*t);
             match nd.op {
-                Op::Lin => m.sum(m.ar.lin_const(*t), m.ar.lin_coefs(*t), &vals),
+                Op::Lin => m.values(a, |vals| m.sum(m.ar.lin_const(*t), m.ar.lin_coefs(*t), vals)),
                 Op::Forall | Op::Choice | Op::Wit => return None,
-                _ => m.apply(nd.op, nd.k, nd.payload, &vals),
+                _ => m.values(a, |vals| m.apply(nd.op, nd.k, nd.payload, vals)),
             }
         }
         Made::Instance(f, a) => {
-            let vals: Vec<V> = a.iter().map(|t| val(m, *t)).collect::<Option<_>>()?;
+            let vals: Vec<V> = a.iter().map(|t| m.value(*t).cloned()).collect::<Option<_>>()?;
             local.then(|| m.afresh(m.ar.arg(*f, 0), &mut Local::bound(m.ar.forall_shape(*f).0, vals)))?
         }
         Made::Swap(t, map) => {
             if !local || *t == r {
                 return None;
             }
-            let given: Option<FxHashMap<T, V>> = map.iter().map(|(from, to)| Some((*from, val(m, *to)?))).collect();
+            let given: Option<Vec<(T, V)>> = map.iter().map(|(from, to)| Some((*from, m.value(*to)?.clone()))).collect();
             let given = given?;
             if map.iter().any(|(from, _)| !matches!(m.ar.op(*from), Op::Sym | Op::BVar)) {
                 for (from, v) in &given {
@@ -303,9 +338,10 @@ fn accepts(m: &mut Model, how: &Made, r: T, local: bool) -> Option<bool> {
                         return None;
                     }
                 }
-                val(m, *t)
+                m.value(*t).cloned()
             } else {
-                m.afresh(*t, &mut Local::new(given))
+                let mut given = m.given(given);
+                m.afresh(*t, &mut given)
             }
         }
         Made::ForAll(vars, body) => {
@@ -317,14 +353,14 @@ fn accepts(m: &mut Model, how: &Made, r: T, local: bool) -> Option<bool> {
             for t in m.tuples(&kinds) {
                 let fits = |(v, x): (&T, &V)| m.ar.sort(*v) != Sort::Int || (m.ar.range(*v).0..=m.ar.range(*v).1).contains(&x.int().unwrap());
                 if vars.iter().zip(&t).all(fits) {
-                    let given = vars.iter().copied().zip(t).collect();
-                    truth &= m.afresh(*body, &mut Local::new(given))?.truth()?;
+                    let mut given = m.given(vars.iter().copied().zip(t));
+                    truth &= m.afresh(*body, &mut given)?.truth()?;
                 }
             }
             Some(V::Bool(truth))
         }
     };
-    want?.same(&got?)
+    want?.same(m.value(r)?)
 }
 
 fn sound(m: &Model, s: T) -> Option<bool> {

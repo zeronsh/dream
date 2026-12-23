@@ -4,8 +4,8 @@ use crate::infer::{candidates, pairs, wanted_places};
 use crate::judge::Judge;
 use crate::ops::{Ops, Unfolder};
 use crate::quick::{Mark, Quick};
-use crate::smt::{Limits, Model, Solver, Verdict, check::check};
-use crate::term::{Arena, Op, T};
+use crate::smt::{Limits, Model, Solver, Unfold, Verdict, check::check};
+use crate::term::{Arena, Made, Op, T};
 use dream_base::{FxHashMap, FxHashSet};
 use dream_thir::{ExprId, fact};
 
@@ -55,6 +55,7 @@ pub struct Engine {
     pub stats: Stats,
     pub certify: bool,
     pub judge: Judge,
+    certain: FxHashMap<T, Vec<u32>>,
     pub thorough: bool,
     pub budget: Limits,
     pub testable: FxHashSet<ExprId>,
@@ -183,6 +184,7 @@ impl Engine {
         }
     }
     fn recheck(&mut self, o: &mut Ops, tree: &Tree, loops: &[Loop]) {
+        self.certain.clear();
         for (node, goal) in std::mem::take(&mut self.claimed) {
             self.again(o, tree, loops, node, goal, "a condition");
         }
@@ -203,6 +205,10 @@ impl Engine {
     fn again(&mut self, o: &mut Ops, tree: &Tree, loops: &[Loop], node: u32, goal: T, what: &'static str) {
         self.judge.tally.again += 1;
         for part in parts(&mut o.ar, goal) {
+            if self.is_certain(tree, node, part) {
+                continue;
+            }
+            self.certain.entry(part).or_default().push(node);
             let tries = [Limits::BARE, Limits::SHORT, Limits::FULL];
             if o.ar.again(part) == Arena::TRUE || part != Arena::FALSE && tries.into_iter().any(|limits| matches!(self.prove(o, tree, loops, node, part, limits), Verdict::Unsat)) {
                 continue;
@@ -224,6 +230,16 @@ impl Engine {
             }
             self.trusted.push(Trusted { what, facts, goal: part });
         }
+    }
+    fn is_certain(&self, tree: &Tree, mut node: u32, goal: T) -> bool {
+        let Some(at) = self.certain.get(&goal) else { return false };
+        while !at.contains(&node) {
+            if node == ROOT {
+                return false;
+            }
+            node = tree.nodes[node as usize].prev;
+        }
+        true
     }
 
     fn first_pass(&mut self, o: &mut Ops, tree: &Tree, loops: &mut [Loop], obligations: &[Obligation], facts: &mut [u8]) -> Vec<usize> {
@@ -552,8 +568,11 @@ impl Engine {
         let mut ar = std::mem::take(&mut o.ar);
         let sh = o.sh;
         let verdict = if self.certify {
-            let (v, p) = self.solver.solve_with_proof(&mut ar, facts, &mut Unfolder { sh, ops: o }, limits);
+            let mut noting = Noting { made: ar.made.take(), of: Unfolder { sh, ops: o } };
+            let (v, p) = self.solver.solve_with_proof(&mut ar, facts, &mut noting, limits);
+            ar.made = noting.made;
             if matches!(v, Verdict::Unsat) {
+                let p = p.needed();
                 let checked = check(&mut ar, facts, &p).unwrap_or_else(|e| panic!("proof rejected: {e}"));
                 self.judge.hear(&mut ar, &p);
                 for (app, eq) in checked.unfoldings {
@@ -622,6 +641,22 @@ impl Engine {
             }
             out
         })
+    }
+}
+
+struct Noting<'a, 'p> {
+    made: Option<FxHashSet<(Made, T)>>,
+    of: Unfolder<'a, 'p>,
+}
+impl Unfold for Noting<'_, '_> {
+    fn large(&self, ar: &Arena, app: T) -> bool {
+        self.of.large(ar, app)
+    }
+    fn unfold(&mut self, ar: &mut Arena, app: T) -> Option<T> {
+        ar.made = self.made.take();
+        let r = self.of.unfold(ar, app);
+        self.made = ar.made.take();
+        r
     }
 }
 

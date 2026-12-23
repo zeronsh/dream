@@ -79,7 +79,7 @@ pub enum Origin {
     Instance(T, Vec<T>),
     Unfold(T, T),
     Congruence,
-    Arithmetic(Vec<(Origin2, Rat)>),
+    Arithmetic,
     Learned,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -91,12 +91,77 @@ pub enum Origin2 {
 #[derive(Clone, Debug)]
 pub struct Step {
     pub origin: Origin,
-    pub clause: Vec<Lit>,
+    clause: (u32, u32),
+    from: (u32, u32),
 }
 #[derive(Clone, Debug, Default)]
 pub struct Proof {
     pub atoms: Vec<T>,
     pub steps: Vec<Step>,
+    lits: Vec<Lit>,
+    items: Vec<(Origin2, Rat)>,
+    earlier: Vec<u32>,
+}
+
+impl Proof {
+    pub fn clause(&self, s: &Step) -> &[Lit] {
+        &self.lits[s.clause.0 as usize..s.clause.1 as usize]
+    }
+    pub fn items(&self, s: &Step) -> &[(Origin2, Rat)] {
+        if matches!(s.origin, Origin::Arithmetic) { &self.items[s.from.0 as usize..s.from.1 as usize] } else { &[] }
+    }
+    pub fn earlier(&self, s: &Step) -> &[u32] {
+        if matches!(s.origin, Origin::Learned) { &self.earlier[s.from.0 as usize..s.from.1 as usize] } else { &[] }
+    }
+    fn push(&mut self, origin: Origin, clause: &[Lit], from: (u32, u32)) -> u32 {
+        let start = self.lits.len() as u32;
+        self.lits.extend_from_slice(clause);
+        self.steps.push(Step { origin, clause: (start, self.lits.len() as u32), from });
+        self.steps.len() as u32 - 1
+    }
+    pub fn state(&mut self, origin: Origin, clause: &[Lit]) -> u32 {
+        self.push(origin, clause, (0, 0))
+    }
+    pub fn add_up(&mut self, clause: &[Lit], items: impl IntoIterator<Item = (Origin2, Rat)>) -> u32 {
+        let start = self.items.len() as u32;
+        self.items.extend(items);
+        self.push(Origin::Arithmetic, clause, (start, self.items.len() as u32))
+    }
+    pub fn follow(&mut self, clause: &[Lit], earlier: impl IntoIterator<Item = u32>) -> u32 {
+        let start = self.earlier.len() as u32;
+        self.earlier.extend(earlier);
+        self.push(Origin::Learned, clause, (start, self.earlier.len() as u32))
+    }
+    pub fn needed(&self) -> Proof {
+        let mut place = vec![NONE; self.steps.len()];
+        self.steps.iter().position(|s| self.clause(s).is_empty()).into_iter().for_each(|i| place[i] = 0);
+        for (i, s) in self.steps.iter().enumerate().rev() {
+            if place[i] != NONE {
+                self.earlier(s).iter().for_each(|e| place[*e as usize] = 0);
+            }
+        }
+        let mut out = Proof { atoms: self.atoms.clone(), ..Proof::default() };
+        for (i, s) in self.steps.iter().enumerate() {
+            if place[i] == NONE {
+                continue;
+            }
+            let c = self.clause(s);
+            place[i] = match &s.origin {
+                Origin::Learned => out.follow(c, self.earlier(s).iter().map(|e| place[*e as usize])),
+                Origin::Arithmetic => out.add_up(c, self.items(s).iter().copied()),
+                o => out.state(o.clone(), c),
+            };
+        }
+        out
+    }
+}
+
+#[derive(Default)]
+struct Log {
+    proof: Proof,
+    step_of: Vec<u32>,
+    alone: Vec<u32>,
+    used: Vec<u32>,
 }
 
 #[derive(Clone, Copy)]
@@ -124,7 +189,7 @@ enum Cut {
 }
 
 pub(super) enum Stop {
-    Conflict(Vec<Lit>),
+    Conflict(Vec<Lit>, u32),
     Exhausted,
 }
 
@@ -173,7 +238,7 @@ pub struct Solver {
     pub(super) limits: Option<Limits>,
     pub conflicts: u32,
     pub rounds: u32,
-    log: Option<Proof>,
+    log: Option<Log>,
 }
 
 impl Solver {
@@ -227,9 +292,9 @@ impl Solver {
         self.run(ar, facts, unfold, limits)
     }
     pub fn solve_with_proof(&mut self, ar: &mut Arena, facts: &[T], unfold: &mut dyn Unfold, limits: Limits) -> (Verdict, Proof) {
-        self.log = Some(Proof::default());
+        self.log = Some(Log::default());
         let v = self.run(ar, facts, unfold, limits);
-        let mut p = self.log.take().unwrap();
+        let mut p = self.log.take().unwrap().proof;
         p.atoms = std::mem::take(&mut self.atoms);
         (v, p)
     }
@@ -255,12 +320,12 @@ impl Solver {
             }
             match self.propagate(ar) {
                 Err(Stop::Exhausted) => return Verdict::Exhausted,
-                Err(Stop::Conflict(c)) => {
+                Err(Stop::Conflict(c, step)) => {
                     self.conflicts += 1;
                     if self.conflicts > limits.conflicts {
                         return Verdict::Exhausted;
                     }
-                    if !self.resolve(c) {
+                    if !self.resolve(c, step) {
                         return Verdict::Unsat;
                     }
                     continue;
@@ -347,31 +412,53 @@ impl Solver {
         }
         self.add_clause(ls, origin);
     }
-    fn record(&mut self, clause: &[Lit], origin: Origin) {
-        if let Some(p) = &mut self.log {
-            p.steps.push(Step { origin, clause: clause.to_vec() });
+    fn record(&mut self, clause: &[Lit], origin: Origin) -> u32 {
+        self.log.as_mut().map_or(NONE, |p| p.proof.state(origin, clause))
+    }
+    #[cold]
+    fn settle(&mut self, l: Lit, reason: u32) {
+        let log = self.log.as_mut().unwrap();
+        let (c, step) = (self.clauses[reason as usize], log.step_of[reason as usize]);
+        let others = self.lits[c.start as usize..(c.start + c.len) as usize].iter().filter(|x| **x != l);
+        let step = if c.len == 1 { step } else { log.proof.follow(&[l], others.map(|x| log.alone[var(*x)]).chain([step])) };
+        if log.alone.len() <= var(l) {
+            log.alone.resize(self.atoms.len(), NONE);
         }
+        log.alone[var(l)] = step;
     }
     fn add_clause(&mut self, mut ls: Vec<Lit>, origin: Origin) {
         debug_assert!(self.marks.is_empty());
-        self.record(&ls, origin);
+        let mut step = self.record(&ls, origin);
         if ls.iter().any(|&l| self.value(l) > 0) {
             return;
         }
-        ls.retain(|&l| self.value(l) == 0);
+        let mut false_ones = vec![];
+        ls.retain(|&l| {
+            let open = self.value(l) == 0;
+            if !open {
+                false_ones.push(l);
+            }
+            open
+        });
+        if let (Some(log), false) = (&mut self.log, false_ones.is_empty()) {
+            step = log.proof.follow(&ls, false_ones.iter().map(|l| log.alone[var(*l)]).chain([step]));
+        }
         match ls[..] {
             [] => self.unsat = true,
             [l] => {
-                let c = self.store(&[l]);
+                let c = self.store(&[l], step);
                 self.enqueue(l, c);
             }
             _ => {
-                let c = self.store(&ls);
+                let c = self.store(&ls, step);
                 self.watch(c);
             }
         }
     }
-    fn store(&mut self, ls: &[Lit]) -> u32 {
+    fn store(&mut self, ls: &[Lit], step: u32) -> u32 {
+        if let Some(log) = &mut self.log {
+            log.step_of.push(step);
+        }
         self.clauses.push(Clause { start: self.lits.len() as u32, len: ls.len() as u32 });
         self.lits.extend_from_slice(ls);
         self.clauses.len() as u32 - 1
@@ -395,6 +482,9 @@ impl Solver {
         self.reason[v] = reason;
         self.phase[v] = l & 1 == 0;
         self.trail.push(l);
+        if self.marks.is_empty() && self.log.is_some() {
+            self.settle(l, reason);
+        }
     }
 
     pub(super) fn lit(&mut self, ar: &mut Arena, t: T) -> Lit {
@@ -761,43 +851,37 @@ impl Solver {
                 continue;
             };
             let c = [neg(l), p];
-            let id = self.store(&c);
-            self.record(&c, Origin::Arithmetic(vec![(Origin2::Lit(l), w), (Origin2::Lit(neg(p)), Rat::ONE)]));
+            let step = self.log.as_mut().map_or(NONE, |log| log.proof.add_up(&c, [(Origin2::Lit(l), w), (Origin2::Lit(neg(p)), Rat::ONE)]));
+            let id = self.store(&c, step);
             self.enqueue(p, id);
         }
         Ok(())
     }
     fn arith_conflict(&mut self, e: Failure) -> Stop {
         let Failure::Conflict(f) = e else { return Stop::Exhausted };
-        let c = self.farkas_clause(&f);
-        Stop::Conflict(c)
+        let (c, step) = self.farkas_clause(&f);
+        Stop::Conflict(c, step)
     }
-    fn farkas_clause(&mut self, f: &Farkas) -> Vec<Lit> {
+    fn farkas_clause(&mut self, f: &Farkas) -> (Vec<Lit>, u32) {
         let mut c: Vec<Lit> = f.iter().filter_map(|x| if let Source::Lit(l) = x.0 { Some(neg(l)) } else { None }).collect();
         c.sort();
         c.dedup();
-        if self.log.is_some() {
-            let items = f
-                .iter()
-                .map(|(s, r)| {
-                    let o = match *s {
-                        Source::Lit(l) => Origin2::Lit(l),
-                        Source::Low(v) => Origin2::Low(self.aterm[v as usize]),
-                        Source::High(v) => Origin2::High(self.aterm[v as usize]),
-                    };
-                    (o, *r)
-                })
-                .collect();
-            self.record(&c, Origin::Arithmetic(items));
-        }
-        c
+        let Some(log) = &mut self.log else { return (c, NONE) };
+        let of = |s: Source| match s {
+            Source::Lit(l) => Origin2::Lit(l),
+            Source::Low(v) => Origin2::Low(self.aterm[v as usize]),
+            Source::High(v) => Origin2::High(self.aterm[v as usize]),
+        };
+        let step = log.proof.add_up(&c, f.iter().map(|(s, r)| (of(*s), *r)));
+        (c, step)
     }
 
     fn propagate(&mut self, ar: &mut Arena) -> Result<(), Stop> {
         loop {
             if let Some(c) = self.bcp() {
                 let s = self.clauses[c as usize];
-                return Err(Stop::Conflict(self.lits[s.start as usize..(s.start + s.len) as usize].to_vec()));
+                let step = self.log.as_ref().map_or(NONE, |log| log.step_of[c as usize]);
+                return Err(Stop::Conflict(self.lits[s.start as usize..(s.start + s.len) as usize].to_vec(), step));
             }
             if self.thead < self.trail.len() {
                 let l = self.trail[self.thead];
@@ -808,8 +892,8 @@ impl Solver {
             }
             if let Err(ants) = self.eg.propagate(ar) {
                 let c: Vec<Lit> = ants.into_iter().map(neg).collect();
-                self.record(&c, Origin::Congruence);
-                return Err(Stop::Conflict(c));
+                let step = self.record(&c, Origin::Congruence);
+                return Err(Stop::Conflict(c, step));
             }
             let truths = std::mem::take(&mut self.eg.truths);
             for n in truths {
@@ -823,8 +907,8 @@ impl Solver {
                 self.eg.explain(ar, n, k, &mut c);
                 c.iter_mut().for_each(|x| *x = neg(*x));
                 c.push(p);
-                self.record(&c, Origin::Congruence);
-                let id = self.store(&c);
+                let step = self.record(&c, Origin::Congruence);
+                let id = self.store(&c, step);
                 self.enqueue(p, id);
             }
             if self.qhead < self.trail.len() {
@@ -976,10 +1060,12 @@ impl Solver {
             self.sift_up(self.place[v] as usize);
         }
     }
-    fn resolve(&mut self, conflict: Vec<Lit>) -> bool {
+    fn resolve(&mut self, conflict: Vec<Lit>, step: u32) -> bool {
         let top = conflict.iter().map(|&l| self.level[var(l)]).max().unwrap_or(0);
         if top == 0 {
-            self.record(&[], Origin::Learned);
+            if let Some(log) = &mut self.log {
+                log.proof.follow(&[], conflict.iter().map(|l| log.alone[var(*l)]).chain([step]));
+            }
             return false;
         }
         self.backtrack(top as usize);
@@ -989,6 +1075,11 @@ impl Solver {
         let mut at = self.trail.len();
         let mut cur = conflict;
         let mut skip = NONE;
+        let mut alone = vec![];
+        if let Some(log) = &mut self.log {
+            log.used.clear();
+            log.used.push(step);
+        }
         loop {
             for &l in &cur {
                 let v = var(l);
@@ -996,6 +1087,10 @@ impl Solver {
                     self.seen[v] = true;
                     self.touch(v);
                     if self.level[v] == top { open += 1 } else { learned.push(l) }
+                } else if self.level[v] == 0
+                    && let Some(log) = &self.log
+                {
+                    alone.push(log.alone[v]);
                 }
             }
             loop {
@@ -1012,6 +1107,9 @@ impl Solver {
             }
             self.seen[var(p)] = false;
             let c = self.clauses[self.reason[var(p)] as usize];
+            if let Some(log) = &mut self.log {
+                log.used.push(log.step_of[self.reason[var(p)] as usize]);
+            }
             cur = self.lits[c.start as usize..(c.start + c.len) as usize].to_vec();
             skip = p;
         }
@@ -1029,9 +1127,11 @@ impl Solver {
                 learned.swap(1, i);
             }
         }
-        self.record(&learned, Origin::Learned);
+        alone.sort_unstable();
+        alone.dedup();
+        let step = self.log.as_mut().map_or(NONE, |log| log.proof.follow(&learned, alone.into_iter().chain(log.used.iter().rev().copied())));
         self.backtrack(back as usize);
-        let c = self.store(&learned);
+        let c = self.store(&learned, step);
         if n > 1 {
             self.watch(c);
         }

@@ -402,17 +402,19 @@ pub fn round(seed: u64) -> (bool, bool) {
         let salt = g.r.next();
         let mut e = Eval::new(&g.ar, m, salt);
         for s in p.steps.iter().filter(|s| !matches!(s.origin, Origin::Input(_) | Origin::Learned)) {
-            let values: Option<Vec<bool>> = s.clause.iter().map(|&l| Some(e.eval(p.atoms[l as usize / 2])?.bool() == (l & 1 == 0))).collect();
+            let values: Option<Vec<bool>> = p.clause(s).iter().map(|&l| Some(e.eval(p.atoms[l as usize / 2])?.bool() == (l & 1 == 0))).collect();
             if values.is_some_and(|v| v.iter().all(|b| !b)) {
-                let shown: Vec<String> = s.clause.iter().map(|&l| format!("{}{}", if l & 1 == 1 { "!" } else { "" }, crate::show::raw(&g.ar, p.atoms[l as usize / 2]))).collect();
+                let shown: Vec<String> = p.clause(s).iter().map(|&l| format!("{}{}", if l & 1 == 1 { "!" } else { "" }, crate::show::raw(&g.ar, p.atoms[l as usize / 2]))).collect();
                 panic!("seed {seed}: {:?} is false: {shown:?} in {:?}", s.origin, e.env);
             }
         }
     }
     if unsat {
         assert!(found.is_none(), "seed {seed}: refuted a satisfiable set, model {found:?}");
-        if let Err(e) = check(&mut g.ar, &facts, &p) {
-            panic!("seed {seed}: {e}");
+        for p in [&p, &p.needed()] {
+            if let Err(e) = check(&mut g.ar, &facts, p) {
+                panic!("seed {seed}: {e}");
+            }
         }
     }
     (unsat, found.is_some())
