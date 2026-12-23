@@ -21,6 +21,7 @@ struct Hooks {
     reads: FuncId,
     writes: FuncId,
     cycles: FuncId,
+    here: FuncId,
     table: GlobalId,
     instead: HashMap<FuncId, FuncId>,
 }
@@ -44,6 +45,7 @@ pub fn insert(m: &mut Module, sources: &SourceMap) -> Result<(), String> {
         reads: hook("reads")?,
         writes: hook("writes")?,
         cycles: hook("cycles")?,
+        here: hook("here")?,
         table,
         instead,
     };
@@ -209,6 +211,14 @@ impl<'a, 'b> Watch<'a, 'b> {
         let to = if writes { self.hooks.writes } else { self.hooks.reads };
         self.call(to, &[at, bytes, site]);
     }
+    fn may_pause(&self, c: Callee) -> bool {
+        self.is_shared && matches!(c, Callee::Func(f) if starts_with_any(&self.m.decls[f].name, &["std.task."]))
+    }
+    fn say_place(&mut self) {
+        let site = self.sites.of(self.span);
+        let site = self.number(site);
+        self.call(self.hooks.here, &[site]);
+    }
     fn is_constant(&self, v: Value) -> bool {
         match self.f.def_inst(v) {
             Some(Inst::GlobalAddr(g, _)) => !self.m.globals[g].writable,
@@ -240,7 +250,15 @@ impl<'a, 'b> Watch<'a, 'b> {
     }
     fn everything(&mut self) -> Result<(), String> {
         let turns = turns_with_pauses(self.f);
+        let after_calls: HashMap<Block, Span> = self.f.blocks.iter().filter_map(|b| match b.term {
+            Term::Invoke { callee, ok, .. } if self.may_pause(callee) => Some((ok.block, b.term_span)),
+            _ => None,
+        }).collect();
         for b in self.f.blocks.ids() {
+            if let Some(span) = after_calls.get(&b) {
+                self.span = *span;
+                self.say_place();
+            }
             let old = std::mem::take(&mut self.f.blocks[b].insts);
             let counts = is_waiting(self.f, &old) && {
                 self.f.blocks[b].insts = old.clone();
@@ -282,9 +300,14 @@ impl<'a, 'b> Watch<'a, 'b> {
         let node = self.f.insts[i];
         match node.op {
             Inst::Call(mut c, args) => {
+                let may_pause = self.may_pause(c);
                 self.instead(&mut c);
                 self.f.insts[i].op = Inst::Call(c, args);
-                return Ok(true);
+                if may_pause {
+                    self.made.push(i);
+                    self.say_place();
+                }
+                return Ok(!may_pause);
             }
             Inst::FuncAddr(f) => {
                 if let Some(t) = self.hooks.instead.get(&f) {

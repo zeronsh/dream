@@ -519,10 +519,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
 
     fn is_of_the_system(&self, def: DefId) -> bool {
         let path = self.cx.p.path(def);
-        path.starts_with("std.sys.")
-            || path.starts_with("std.rt.")
-            || path == "std.task.next_ready"
-            || path == "std.task.note"
+        ["std.sys.", "std.rt.", "std.task.", "std.alloc."].iter().any(|m| path.starts_with(m))
     }
 
     fn changes_homeless(&self, p: Place) -> bool {

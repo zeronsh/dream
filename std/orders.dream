@@ -1433,6 +1433,11 @@ pub fn task_next_ready(l: ptr<Loop>) -> usize {
 }
 
 @internal
+pub fn here(site: usize) {
+    if is_active() { note_site(engine(), site as u32) }
+}
+
+@internal
 pub fn reads(at: usize, bytes: usize, site: usize) {
     if is_active() { touch(at, bytes, false, site as u32) }
 }
@@ -2178,6 +2183,7 @@ fn hooks() -> [usize; 46] {
         fn_addr(replace),
         fn_addr(order_all),
         fn_addr(wait_a_little),
+        fn_addr(here),
         fn_addr(reads),
         fn_addr(writes),
         fn_addr(cycles),
@@ -2213,7 +2219,6 @@ fn hooks() -> [usize; 46] {
         fn_addr(rt_patience),
         fn_addr(task_next_ready),
         fn_addr(task_note),
-        0,
         0,
         0,
         0,
