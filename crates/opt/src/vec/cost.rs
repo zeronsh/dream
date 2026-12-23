@@ -592,7 +592,11 @@ fn vector_cost<'a>(cpu: &'a Cpu, f: &Function, p: &Plan, vf: u32, bytes: u32) ->
             Shape::Gather if p.grouped && m.store.is_none() && m.stride != 0 => r.scalar(Kind::Load, vf as f64),
             Shape::Strided { factor, group, .. } => {
                 let at_once = factor == 3 && cpu.arch == Arch::A64 && vf * m.ty.bytes() >= bytes && (m.store.is_some() || p.whole_group(group, factor));
-                r.vector(access, n * if m.store.is_some() || at_once { 1.0 } else { 0.7 * factor as f64 });
+                r.vector(access, n * match (m.store.is_some(), at_once) {
+                    (true, true) => 2.0,
+                    (true, false) | (_, true) => 1.0,
+                    _ => 0.7 * factor as f64,
+                });
                 let stages = super::weave::stages(factor, m.ty.bytes(), (vf * m.ty.bytes()).min(bytes), m.store.is_none()).filter(|_| if m.store.is_some() { p.weaves(factor) } else { p.woven(group, factor) });
                 r.shuffle(if at_once { n } else { stages.map_or(1.5 * (factor - 1) as f64, |s| s as f64) * n });
             }
