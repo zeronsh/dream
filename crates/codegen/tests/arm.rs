@@ -5,7 +5,7 @@ use dream_interp::diff::Campaign;
 use dream_interp::fuzz::{Config, generate};
 use dream_ir::parse::parse_module;
 use dream_ir::{Function, Inst, Sym, verify};
-use dream_obj::{Code, RelocKind, RelocTarget, Target};
+use dream_obj::{Code, Form, RelocKind, RelocTarget, Target};
 
 const SIZES: [(&str, &str); 4] = [("i8", "b"), ("i16", "h"), ("i32", ""), ("i64", "")];
 const ORDERS: [&str; 5] = ["relaxed", "acquire", "release", "acqrel", "seqcst"];
@@ -174,6 +174,20 @@ fn what_c_calls_looks_for_its_thread_before_it_asks_it() {
         let found = all.iter().position(|l| l.starts_with("ldr x27, ")).unwrap();
         assert!(asks(&all).unwrap() > found, "{all:#?}");
     }
+}
+
+#[test]
+fn a_switch_of_tasks_finds_the_slot_of_the_thread_as_its_system_keeps_it() {
+    let text = "func @main(v0: ptr, v1: ptr, v2: i64, v3: ptr) -> i64 {\nb0:\n  v4 = switchtask v0, v1, v2, v3\n  ret v4\n}\n";
+    let m = parse_module(text).unwrap();
+    let main = m.find("main").unwrap();
+    let from = |target: Target| {
+        let code = compile(&m, main, m.bodies[main].as_ref().unwrap(), &Ctx { cpu: Cpu::named("apple-m1").unwrap(), check: true, target, ..Ctx::default() });
+        text_of(&code).into_iter().find(|l| l.starts_with("mrs ")).unwrap()
+    };
+    let mac = from(Target::A64_MACOS);
+    assert_ne!(mac, from(Target { form: Form::Library, ..Target::A64_LINUX }));
+    assert_eq!([from(Target::A64_IOS), from(Target::A64_IOS_SIMULATOR)], [mac.clone(), mac]);
 }
 
 fn body(cpu: &str, params: &str, lines: &str) -> Vec<String> {
