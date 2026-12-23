@@ -124,3 +124,20 @@ fn a_text_that_a_derive_takes_apart_token_by_token() {
     let before = format!("@derive(Display)\n@display(\"{text}\")\nstruct Told {{ x: u32 }}\n");
     compiles_in_time("told", &before, "    Out.println(\"{Told { x: seed }.x}\")\n");
 }
+
+#[test]
+fn a_thousand_arms_that_change_a_value_with_an_invariant() {
+    let arms: String = (0..1000).map(|k| format!("            {k} => c.step()\n")).collect();
+    let before = format!(
+        "struct Cursor {{ at: u32, len: u32, invariant at <= len }}\nimpl Cursor {{\n    @noinline\n    fn step(mut self) {{ if self.at < self.len {{ self.at += 1 }} }}\n}}\n\
+         fn walk(mut c: Cursor, k: u32) -> u32 {{\n    for i in 0..k {{\n        match k + i {{\n{arms}            _ => {{}}\n        }}\n    }}\n    c.len - c.at\n}}\n"
+    );
+    compiles_in_time("arms", &before, "    var c = Cursor { at: 0, len: 9 }\n    Out.println(\"{walk(mut c, seed)}\")\n");
+}
+
+#[test]
+fn a_structure_with_hundreds_of_fields_as_json() {
+    let fields = (0..600).map(|k| format!("    f{k}: u32")).collect::<Vec<_>>().join("\n");
+    let before = format!("use std.json.{{parse, Json}}\n\n@derive(Json, Default)\nstruct Many {{\n{fields}\n}}\n");
+    compiles_in_time("many", &before, "    provide Alloc = Heap {}\n    let many = Many { f7: seed, ..Many.default() }\n    let again = (try parse<Many>(many.to_json())) else { panic(\"unreadable\") }\n    Out.println(\"{again.f7 + again.f599}\")\n");
+}

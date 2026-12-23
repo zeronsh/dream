@@ -86,6 +86,9 @@ const ROUNDS: usize = 16;
 const SETTLES: usize = 64;
 const SETTLES_PER_LOOP: usize = 4;
 const MOST_PARTS: usize = 64;
+const MOST_SIDES: usize = 4096;
+const JOINS_LOOKED_AT: usize = 64;
+const JOINS_IN_JOINS: usize = 32;
 const SOLVER_CHECKS: u32 = 48;
 const MOST_CASES: u32 = 5;
 const SPLIT_AFTER: u64 = 100_000;
@@ -130,6 +133,14 @@ impl Engine {
                 if self.quick.proves(&mut o.ar, part) {
                     self.stats.quick += 1;
                     self.claim(ob.node, part);
+                    continue;
+                }
+                if (contract || assertion)
+                    && !raw
+                    && let Some(shown) = self.on_each_side(o, tree, loops, ob.node, part)
+                {
+                    self.stats.quick += 1;
+                    shown.into_iter().for_each(|(at, part)| self.claim(at, part));
                     continue;
                 }
                 let attempt = contract || self.thorough && *tries < SOLVER_CHECKS && *misses < SOLVER_MISSES && !matches!(ob.why, Why::Exact(_));
@@ -202,6 +213,10 @@ impl Engine {
             let near = |f: &T| *f == *and_not_the_goal.last().unwrap() || compared_in(&o.ar, *f).iter().any(|t| compared.contains(t));
             let close: Vec<T> = and_not_the_goal.iter().copied().filter(near).collect();
             if tries.into_iter().any(|limits| matches!(self.solve(o, &close, limits), Verdict::Unsat)) {
+                continue;
+            }
+            if let Some(both) = sides(&mut o.ar, tree, node, part) {
+                both.into_iter().filter(|s| s.1 != Arena::TRUE).for_each(|(at, side)| self.again(o, tree, loops, at, side, what));
                 continue;
             }
             self.trusted.push(Trusted { what, facts, goal: part });
@@ -298,7 +313,7 @@ impl Engine {
             }
             at = tree.nodes[at as usize].prev;
         }
-        let open = if self.hasty { None } else { todo.iter().rev().find_map(|&id| unsettled(tree, loops, id)) };
+        let open = if self.hasty || loops.iter().all(|l| l.settled) { None } else { todo.iter().rev().find_map(|&id| unsettled(tree, loops, id)) };
         if let Some(l) = open {
             let before = loops[l].before;
             if self.goto(o, tree, loops, before) {
@@ -402,10 +417,34 @@ impl Engine {
         }
     }
 
-    fn holds(&mut self, o: &mut Ops, tree: &Tree, loops: &[Loop], node: u32, goal: T, wanted: bool) -> bool {
+    fn on_each_side(&mut self, o: &mut Ops, tree: &Tree, loops: &mut [Loop], node: u32, goal: T) -> Option<Vec<(u32, T)>> {
+        let first = sides(&mut o.ar, tree, node, goal)?;
+        let (mut todo, mut shown) = (Vec::from(first), vec![]);
+        while shown.len() < MOST_SIDES
+            && let Some((at, part)) = todo.pop()
+        {
+            if part != Arena::TRUE && !self.goto(o, tree, loops, at) && !self.quick.proves(&mut o.ar, part) {
+                if let Some(further) = sides(&mut o.ar, tree, at, part) {
+                    todo.extend(further);
+                    continue;
+                }
+                if part == Arena::FALSE || !matches!(self.prove(o, tree, loops, at, part, Limits::SHORT), Verdict::Unsat) {
+                    todo.push((at, part));
+                    break;
+                }
+            }
+            shown.push((at, part));
+        }
+        self.goto(o, tree, loops, node);
+        todo.is_empty().then_some(shown)
+    }
+    fn holds(&mut self, o: &mut Ops, tree: &Tree, loops: &mut [Loop], node: u32, goal: T, wanted: bool) -> bool {
+        if self.quick.supports(&mut o.ar, goal) || wanted && self.on_each_side(o, tree, loops, node, goal).is_some() {
+            return true;
+        }
         let hard = wanted || self.quick.quantified > 0 && self.thorough && mentions(&o.ar, goal, Op::Sel);
         let whole = o.sh.any_invariant && loops.iter().any(|l| !l.whole.is_empty());
-        self.quick.supports(&mut o.ar, goal) || hard && [Limits::BARE, Limits::SHORT].into_iter().filter(|l| l.depth > 0 || wanted && whole).any(|l| matches!(self.prove(o, tree, loops, node, goal, l), Verdict::Unsat))
+        hard && [Limits::BARE, Limits::SHORT].into_iter().filter(|l| l.depth > 0 || wanted && whole).any(|l| matches!(self.prove(o, tree, loops, node, goal, l), Verdict::Unsat))
     }
     fn prove(&mut self, o: &mut Ops, tree: &Tree, loops: &[Loop], node: u32, goal: T, limits: Limits) -> Verdict {
         let facts = self.known_at(o, tree, loops, node, 60);
@@ -631,6 +670,25 @@ pub fn parts(ar: &mut Arena, g: T) -> Vec<T> {
     if left == 0 { vec![g] } else { out }
 }
 
+fn sides(ar: &mut Arena, tree: &Tree, mut node: u32, goal: T) -> Option<[(u32, T); 2]> {
+    for _ in 0..JOINS_LOOKED_AT {
+        while !matches!(tree.nodes[node as usize].kind, NodeKind::Join { .. }) {
+            if node == ROOT {
+                return None;
+            }
+            node = tree.nodes[node as usize].prev;
+        }
+        let NodeKind::Join { cond, a, b } = tree.nodes[node as usize].kind else { return None };
+        let not = ar.not(cond);
+        let there = ar.replace(goal, &[(cond, Arena::FALSE), (not, Arena::TRUE)]);
+        if there != goal {
+            return Some([(b, there), (a, ar.replace(goal, &[(cond, Arena::TRUE), (not, Arena::FALSE)]))]);
+        }
+        node = tree.nodes[node as usize].prev;
+    }
+    None
+}
+
 fn unsettled(tree: &Tree, loops: &[Loop], join: u32) -> Option<usize> {
     let NodeKind::Join { a, b, .. } = tree.nodes[join as usize].kind else { return None };
     let base = tree.nodes[join as usize].prev;
@@ -641,6 +699,9 @@ fn unsettled(tree: &Tree, loops: &[Loop], join: u32) -> Option<usize> {
 }
 
 fn joined(ar: &mut Arena, tree: &Tree, loops: &[Loop], join: u32, limit: usize, out: &mut Vec<T>) {
+    joined_within(ar, tree, loops, join, limit, JOINS_IN_JOINS, out)
+}
+fn joined_within(ar: &mut Arena, tree: &Tree, loops: &[Loop], join: u32, limit: usize, deeper: usize, out: &mut Vec<T>) {
     let n = tree.nodes[join as usize];
     let NodeKind::Join { cond, a, b } = n.kind else { return };
     let not = ar.not(cond);
@@ -650,8 +711,8 @@ fn joined(ar: &mut Arena, tree: &Tree, loops: &[Loop], join: u32, limit: usize, 
             match tree.nodes[id as usize].kind {
                 NodeKind::Fact(f) => list.push(f),
                 NodeKind::Head(l) => list.extend(&loops[l as usize].kept),
-                NodeKind::Join { .. } => joined(ar, tree, loops, id, limit, &mut list),
-                NodeKind::Root => {}
+                NodeKind::Join { .. } if deeper > 0 => joined_within(ar, tree, loops, id, limit, deeper - 1, &mut list),
+                NodeKind::Join { .. } | NodeKind::Root => {}
             }
         }
         let skip = list.len().saturating_sub(limit);
