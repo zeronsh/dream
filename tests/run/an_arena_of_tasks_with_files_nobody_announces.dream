@@ -1,0 +1,48 @@
+use std.os.OsFs
+use std.task.TaskIo
+
+fn length_of(path: str) -> usize
+    needs Alloc
+{
+    provide Fs = OsFs {}
+    (Fs.load(path) else { [] }).len
+}
+
+fn round(path: str, turn: usize) -> usize
+    needs Alloc
+{
+    var names: Vec<String> = []
+    for i in 0..4 { names.push("{path}.{(turn + i) % 1}") }
+    var sum = 0
+    for name in names { sum += length_of(name) }
+    sum
+}
+
+fn work(path: str, who: usize) -> bool
+    needs Alloc
+{
+    var kept: Vec<String> = []
+    var sum = 0
+    for i in 0..200 {
+        sum += round(path, i)
+        if i % 3 == 0 { kept.push("{who} keeps {i}") }
+    }
+    sum == 200 * 24 && (0..kept.len).all(|i| kept[i] == "{who} keeps {i * 3}")
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Arena(1.mib)
+    provide Io = TaskIo.new()
+    provide Fs = OsFs {}
+    let done = try Fs.with_temporary_dir(|root| {
+        let path: String = "{root}/some"
+        Fs.save("{path}.0", b"twelve")?
+        Io.map([1usize, 2, 3, 4, 5, 6], 6, |who| work(path, who))?
+    })
+    match done {
+        Ok(all) => Out.println("{all:?}")
+        Err(_) => Out.println("failed")
+    }
+}

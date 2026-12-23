@@ -3,7 +3,7 @@ use crate::cx::{Cx, Returning};
 use crate::fx::*;
 use crate::scan;
 use crate::ssa::*;
-use dream_base::{BitSet, Diag, FxHashMap, Span};
+use dream_base::{BitSet, Diag, FxHashMap, FxHashSet, Span};
 use dream_borrow::{Homes, Leaving, Outlives};
 use dream_ir::{Cc, Hint, Type, Value};
 use dream_thir::reads::{Reads, replay, tracked};
@@ -24,6 +24,13 @@ struct Holds {
     arena: bool,
     code: bool,
     service: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Waits {
+    Never,
+    AsItsTypes,
+    Perhaps,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -82,6 +89,7 @@ pub struct Turns<'a> {
     regions: Box<dyn Regions + 'a>,
     ends: Cached<(DefId, ExprId, Leaving), bool>,
     tidy: Cached<(DefId, bool), bool>,
+    waits: Cached<DefId, Waits>,
     habits: Kept<Habits>,
     homes: Kept<Option<Homes>>,
 }
@@ -93,7 +101,7 @@ struct Habits {
 }
 impl<'a> Turns<'a> {
     pub fn new(p: &'a Program, bodies: &'a dyn Bodies) -> Turns<'a> {
-        Turns { regions: Box::new(Lazily { p, bodies, borrow: OnceLock::new() }), ends: Mutex::default(), tidy: Mutex::default(), habits: Mutex::default(), homes: Mutex::default() }
+        Turns { regions: Box::new(Lazily { p, bodies, borrow: OnceLock::new() }), ends: Mutex::default(), tidy: Mutex::default(), waits: Mutex::default(), habits: Mutex::default(), homes: Mutex::default() }
     }
 }
 
@@ -340,6 +348,46 @@ impl<'a> Cx<'a> {
             }
             true
         })
+    }
+    fn waits(&self, d: DefId, args: Tys) -> bool {
+        if !self.p.is_std(d) {
+            return true;
+        }
+        match cached(&self.turns.waits, d, || self.patience(d)) {
+            Waits::Never => false,
+            Waits::AsItsTypes => args.iter().any(|t| t.any(&mut |x| matches!(x.kind(), TyKind::Adt(d, _) if !self.p.is_std(d)) || matches!(x.kind(), TyKind::Fn(_) | TyKind::Param(..)))),
+            Waits::Perhaps => true,
+        }
+    }
+    fn patience(&self, d: DefId) -> Waits {
+        let switches = |op: Intrinsic| matches!(op, Intrinsic::SwitchStack | Intrinsic::SwitchTask | Intrinsic::ForeignWaits);
+        let (mut seen, mut work, mut found) = (FxHashSet::from_iter([d]), vec![d], Waits::Never);
+        while let Some(d) = work.pop() {
+            if let Some(op) = self.p.fns.get(&d).and_then(|s| s.intrinsic) {
+                if switches(op) {
+                    return Waits::Perhaps;
+                }
+                continue;
+            }
+            let Some(b) = self.bodies.body(d) else { continue };
+            for x in &b.exprs.raw {
+                let to = match x.kind {
+                    ExprKind::Intrinsic { op, .. } if switches(op) => return Waits::Perhaps,
+                    ExprKind::Call { callee: Callee::Service { service, .. }, .. } if !self.is_alloc(service) => return Waits::Perhaps,
+                    ExprKind::Call { callee: Callee::Fn { def, .. }, .. } | ExprKind::FnItem(def, _) => def,
+                    ExprKind::Call { callee: Callee::Trait { method: def, .. }, .. } => {
+                        found = Waits::AsItsTypes;
+                        def
+                    }
+                    _ => continue,
+                };
+                let ends = self.p.fns.get(&to).is_some_and(|s| matches!(s.ret.kind(), TyKind::Never));
+                if !ends && seen.insert(to) {
+                    work.push(to);
+                }
+            }
+        }
+        found
     }
 
     fn leaves(&self, b: &Body, info: &scan::Info, block: ExprId, returns: bool, at: &mut dyn Instance) -> Habits {
@@ -731,6 +779,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let mut holds = Holds::default();
         let mut open = vec![];
         let mut used: Vec<Ty> = vec![];
+        let mut called: Vec<(DefId, Tys)> = vec![];
         let mut seen = BitSet::default();
         for x in nodes {
             let mut needs = vec![];
@@ -744,12 +793,22 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     self.cx.held_by(t, &mut open, &mut holds);
                 }
                 ExprKind::Call { callee, .. } => match callee {
-                    Callee::Fn { def, args } => needs = self.cx.needs(def, self.mono_list(args)),
+                    Callee::Fn { def, args } => {
+                        let args = self.mono_list(args);
+                        called.push((def, args));
+                        needs = self.cx.needs(def, args);
+                    }
                     Callee::Trait { method, args, .. } => {
                         let args = self.mono_list(args);
                         needs = match self.resolve_trait(method, args) {
-                            Some((d, a)) => self.cx.needs(d, a),
-                            None => self.cx.needs(method, args),
+                            Some((d, a)) => {
+                                called.push((d, a));
+                                self.cx.needs(d, a)
+                            }
+                            None => {
+                                called.push((method, args));
+                                self.cx.needs(method, args)
+                            }
                         };
                     }
                     Callee::Service { service, method, args } => {
@@ -774,6 +833,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if holds.arena || holds.code {
             return Some(When::Apart);
         }
-        Some(if used.is_empty() && !holds.service { When::Always } else { When::Alone })
+        let may_wait = !used.is_empty() || holds.service || called.into_iter().any(|(d, args)| self.cx.waits(d, args));
+        Some(if may_wait { When::Alone } else { When::Always })
     }
 }
