@@ -1015,7 +1015,8 @@ impl Gen<'_> {
         } else {
             s
         };
-        let v = match self.r.below(5) {
+        let v = match self.r.below(8) {
+            5.. => return self.clamped(),
             0 | 1 => {
                 let part = |g: &mut Self| {
                     let v = g.operand(ty);
@@ -1044,6 +1045,39 @@ impl Gen<'_> {
             }
         };
         self.keep(v);
+    }
+
+    fn clamped(&mut self) {
+        let mut s = self.r.pick(&[Type::F32, Type::F64]);
+        let to = self.r.pick(&[Type::I8, Type::I16, Type::I32, Type::I32, Type::I32, Type::I64, Type::I64]);
+        let signed = self.r.chance(60);
+        let lanes = if self.c.vectors && signed && to == Type::I32 && self.r.chance(50) { self.r.pick(&[2, 4]) } else { 1 };
+        let mut v = self.operand(s.vec(lanes));
+        for _ in 0..1 + self.r.below(5) {
+            let ty = s.vec(lanes);
+            v = match self.r.below(12) {
+                0 => {
+                    let op = self.r.pick(&[UnOp::FNeg, UnOp::FAbs, UnOp::FFloor, UnOp::FCeil, UnOp::FTrunc, UnOp::FRound]);
+                    self.raw(Inst::Un(op, v))
+                }
+                1 => {
+                    let (op, to) = if s == Type::F32 { (CastOp::FpExt, Type::F64) } else { (CastOp::FpTrunc, Type::F32) };
+                    s = to;
+                    self.raw(Inst::Cast(op, to.vec(lanes), v))
+                }
+                k => {
+                    let top = 2f64.powi(self.r.pick(&[to.scalar_bits() as i32 - signed as i32, to.scalar_bits() as i32 - 1, 31, 7, 3, 0]));
+                    let near = self.r.pick(&[top, -top, top - 1.0, top - 0.5, 1.0 - top, -1.0 - top, 0.0, -0.75, 2.5, top * 1.0001, 1e30, -1e30]);
+                    let bits = if s == Type::F32 { (near as f32).to_bits() as u64 } else { near.to_bits() };
+                    let c = if lanes > 1 { self.lanes_const(ty, |_| bits) } else { self.b().ins(Inst::Fconst(s, bits)) };
+                    let op = if k < 4 { self.r.pick(&[BinOp::FAdd, BinOp::FSub, BinOp::FMul]) } else { self.r.pick(&[BinOp::FMin, BinOp::FMax]) };
+                    let (a, b) = if self.r.chance(50) { (v, c) } else { (c, v) };
+                    self.raw(Inst::Bin(op, a, b))
+                }
+            };
+        }
+        let r = self.raw(Inst::Cast(if signed { CastOp::FpToSi } else { CastOp::FpToUi }, to.vec(lanes), v));
+        self.keep(r);
     }
 
     pub(super) fn shape(&mut self, depth: usize) -> bool {
