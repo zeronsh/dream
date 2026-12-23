@@ -6,7 +6,7 @@ use super::*;
 use files::*;
 use std::collections::BTreeMap;
 use std::ffi::{CStr, OsStr};
-use std::fs::{File, ReadDir};
+use std::fs::{File, FileTimes, ReadDir};
 use std::io::{Error, ErrorKind, Read as _, Result, Seek as _, SeekFrom, Write as _};
 use std::iter::Peekable;
 use std::mem::ManuallyDrop;
@@ -74,8 +74,21 @@ fn with_file(fd: i64, act: impl FnOnce(&mut File) -> Result<u64>) -> i64 {
     if fd as i32 >= 0 { number(act(&mut ManuallyDrop::new(from_number(fd as i32)))) } else { BAD_FILE }
 }
 
+fn text_at<'t>(at: i64) -> &'t [u8] {
+    unsafe { CStr::from_ptr(at as *const _) }.to_bytes()
+}
+
+fn set_times(path: &Path, [seen, seen_nanos, made, made_nanos]: [i64; 4]) -> Result<()> {
+    let time = |seconds: i64, nanos: i64| {
+        let whole = Duration::from_secs(seconds.unsigned_abs());
+        let start = if seconds < 0 { SystemTime::UNIX_EPOCH - whole } else { SystemTime::UNIX_EPOCH + whole };
+        start + Duration::from_nanos(nanos as u64)
+    };
+    File::open(path)?.set_times(FileTimes::new().set_accessed(time(seen, seen_nanos)).set_modified(time(made, made_nanos)))
+}
+
 fn path_at(folder: i64, at: i64) -> Option<PathBuf> {
-    let name = path_of(unsafe { CStr::from_ptr(at as *const _) }.to_bytes());
+    let name = path_of(text_at(at));
     if folder as i32 as i64 == HERE || name.is_absolute() {
         return Some(name);
     }
@@ -207,6 +220,19 @@ pub fn really(n: i64, [a, b, c, d]: [i64; 4]) -> i64 {
                 _ => number(std::fs::rename(&from, to).map(|()| 0)),
             })
         }),
+        LINK => there(HERE, a, &|from| there(HERE, b, &|to| number(std::fs::hard_link(&from, to).map(|()| 0)))),
+        SYMLINKAT => there(b, c, &|p| number(make_link(&path_of(text_at(a)), &p).map(|()| 0))),
+        READLINKAT => there(a, b, &|p| match std::fs::read_link(p) {
+            Ok(target) => {
+                let target = target.as_os_str().as_encoded_bytes();
+                let size = target.len().min(d as usize);
+                filled(c, d)[..size].copy_from_slice(&target[..size]);
+                size as i64
+            }
+            Err(e) => on_linux(e),
+        }),
+        FCHMODAT => there(a, b, &|p| number(set_mode(&p, c).map(|()| 0))),
+        UTIMENSAT => there(a, b, &|p| number(set_times(&p, unsafe { (c as *const [i64; 4]).read_unaligned() }).map(|()| 0))),
         GETDENTS => entries(a, b, c as usize),
         GETCWD => {
             let Ok(here) = std::env::current_dir() else { return NOT_FOUND };

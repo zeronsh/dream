@@ -1,7 +1,7 @@
 use dream_base::system::Facts;
 use std::ffi::c_void;
 use std::fs::{DirEntry, File, FileType, OpenOptions};
-use std::io::{Error, Result};
+use std::io::{Error, ErrorKind, Result};
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::{FromRawHandle, IntoRawHandle};
 use std::path::{Path, PathBuf};
@@ -44,6 +44,12 @@ pub fn options(_: i64) -> OpenOptions {
 }
 pub fn make_folder(path: &Path, _: i64) -> Result<()> {
     std::fs::create_dir(path)
+}
+pub fn make_link(_: &Path, _: &Path) -> Result<()> {
+    Err(ErrorKind::Unsupported.into())
+}
+pub fn set_mode(_: &Path, _: i64) -> Result<()> {
+    Err(ErrorKind::Unsupported.into())
 }
 pub fn random(into: &mut [u8]) -> Result<usize> {
     unsafe { ProcessPrng(into.as_mut_ptr(), into.len()) };
