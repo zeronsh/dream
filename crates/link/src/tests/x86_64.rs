@@ -25,7 +25,7 @@ fn a_cpu_without_what_the_program_needs_is_named_at_the_start() {
     let mut c = Case::default();
     c.function("main", &[&mov_edi(42), &EXIT]);
     let have = Features::of_this_machine();
-    let every = Feature::ALL.iter().copied().filter(|f| !matches!(f.place().0, Leaf::Extended1 | Leaf::Arm | Leaf::Riscv));
+    let every = Feature::ALL.iter().copied().filter(|f| !matches!(f.place().0, Leaf::Extended1 | Leaf::Arm | Leaf::Riscv | Leaf::Wasm));
     let with = |f: Feature| Options { compiled_for: "a test", needs: Features::V3.union(Features::of(&[f])), ..Options::default() };
     let mut missing = vec![];
     for f in every {

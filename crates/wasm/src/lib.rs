@@ -14,6 +14,7 @@ mod prepare;
 mod select;
 mod shape;
 mod structure;
+mod thin;
 mod vector;
 mod write;
 

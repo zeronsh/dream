@@ -618,7 +618,13 @@ impl Whole<'_> {
             verify(|| dream_ir::verify::module(&module))?;
         }
         let words = if o.fuzz { crate::cover::words(&module) } else { vec![] };
-        let optimized = image::within(apart, || generate::optimize(o, &mut module, timings, keep));
+        let chosen;
+        let (o, optimized) = if o.small && o.engine == Engine::Optimizing {
+            chosen = generate::optimize_for_size(o, &mut module, sources, output, timings)?;
+            (&chosen, None)
+        } else {
+            (o, image::within(apart, || generate::optimize(o, &mut module, timings, keep)))
+        };
         if o.fuzz {
             timings.phase("cover", || crate::cover::insert(&mut module, words, sources));
             verify(|| dream_ir::verify::module(&module))?;
@@ -637,7 +643,7 @@ impl Whole<'_> {
         }
         if o.target.is_wasm() {
             if o.target.os == Os::Web {
-                web::write_beside(program, &module, output)?;
+                web::write_beside(program, &module, output, o.cpu)?;
             }
             let made = generate::web_assembly(o, &module, sources, output, timings)?;
             return Ok((Built::Program(made), Lowered::Nothing));

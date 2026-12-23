@@ -20,6 +20,7 @@ use dream_base::{IndexVec, List, Pool, Span, newtype_index};
 
 pub const THREAD_BLOCK_WORDS: usize = 256;
 pub const RESUMED: &str = ".resumed";
+pub const FOR_SIZE: &str = "rt.for_size";
 
 newtype_index!(pub struct FuncId, "@");
 newtype_index!(pub struct GlobalId, "g");
@@ -250,7 +251,7 @@ ops! { pub enum Order { Relaxed = "relaxed", Acquire = "acquire", Release = "rel
 ops! {
     pub enum TrapCode {
         Bounds = "bounds", Overflow = "overflow", DivZero = "divzero", Assert = "assert", Unreachable = "unreachable",
-        Shift = "shift", Cast = "cast", StackOverflow = "stackoverflow", OutOfMemory = "oom", Expect = "expect", Panic = "panic",
+        Shift = "shift", Cast = "cast", StackOverflow = "stackoverflow", OutOfMemory = "oom", Expect = "expect", Panic = "panic", Unfit = "unfit",
     }
 }
 ops! { pub enum Conv { Dream = "dream", SysV = "sysv", Win64 = "win64", Aapcs = "aapcs", Apple = "apple", Lp64d = "lp64d", System = "system", Wasm = "wasm", Chain = "chain", Interrupt = "interrupt" } }

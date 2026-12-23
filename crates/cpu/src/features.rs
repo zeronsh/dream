@@ -12,8 +12,9 @@ pub enum Leaf {
     Amd,
     Arm,
     Riscv,
+    Wasm,
 }
-pub const LEAVES: usize = 7;
+pub const LEAVES: usize = 9;
 
 macro_rules! features {
     ($($name:ident $text:literal $key:literal $leaf:ident $bit:literal;)*) => {
@@ -79,6 +80,8 @@ features! {
     Zfa "Zfa" "zfa" Riscv 32;
     Zicond "Zicond" "zicond" Riscv 35;
     Zcb "Zcb" "zcb" Riscv 44;
+    RelaxedSimd "relaxed SIMD" "relaxed" Wasm 0;
+    WideArithmetic "wide arithmetic" "wide" Wasm 1;
 }
 
 const YMM_STATE: u32 = 0b110;
@@ -146,7 +149,7 @@ impl Features {
     pub fn from_words(words: [u32; LEAVES], saved: u32) -> Features {
         let (ymm, zmm) = (saved & YMM_STATE == YMM_STATE, saved & ZMM_STATE == ZMM_STATE);
         let usable = |f: Feature| {
-            if f.place().0 == Leaf::Arm {
+            if matches!(f.place().0, Leaf::Arm | Leaf::Wasm) {
                 return true;
             }
             if f as u8 >= Feature::Avx512f as u8 {

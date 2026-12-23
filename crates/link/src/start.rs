@@ -303,7 +303,7 @@ fn needs(arch: Arch, options: &Options) -> Vec<u8> {
     for f in features.iter() {
         let (leaf, bit) = f.place();
         match arch {
-            Arch::X64 => assert!(!matches!(leaf, Leaf::Extended1 | Leaf::Arm | Leaf::Riscv), "the start-up code does not read this leaf"),
+            Arch::X64 => assert!(!matches!(leaf, Leaf::Extended1 | Leaf::Arm | Leaf::Riscv | Leaf::Wasm), "the start-up code does not read this leaf"),
             Arch::A64 if leaf != Leaf::Arm => continue,
             Arch::Rv64 if leaf != Leaf::Riscv => continue,
             Arch::A64 | Arch::Rv64 | Arch::Wasm32 => {}

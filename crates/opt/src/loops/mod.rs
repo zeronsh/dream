@@ -77,7 +77,6 @@ const LEVELS_UNROLLED: usize = 3;
 
 fn small(f: &mut Function, k: &mut Known, m: &Module) -> bool {
     let mut c = canon::run(f, k);
-    c |= small::run(f, k);
     c |= licm::run(f, k, m);
     c |= forms::run(f, k, m);
     c | canon::simplify(f, k)

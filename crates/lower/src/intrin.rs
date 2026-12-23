@@ -611,6 +611,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 };
                 self.b.iconst(Type::B1, is as i64)
             }
+            I::ForSize => {
+                let g = self.cx.global(dream_ir::Global { name: dream_ir::FOR_SIZE.into(), data: vec![0], writable: true, ..Default::default() });
+                let at = self.b.ins(Inst::GlobalAddr(g, 0));
+                let is = self.b.ins(Inst::Load(Type::I8, at, 0, Mem::natural(Type::I8)));
+                let no = self.b.iconst(Type::I8, 0);
+                self.b.ins(Inst::Cmp(Cc::Ne, is, no))
+            }
             I::ThreadPtr => self.b.ins(Inst::ThreadPtr),
             I::WatchTable => self.watch_table(),
             I::CoverTable => self.cover_table(),

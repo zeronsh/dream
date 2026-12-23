@@ -59,10 +59,11 @@ impl Select<'_> {
                 self.emit(c);
                 let mask = self.ty(c);
                 if mask.is_vector() {
-                    if mask.scalar() == Type::B1 {
+                    let is_whole = mask.scalar() != Type::B1;
+                    if !is_whole {
                         self.put(i8x16_neg);
                     }
-                    self.put(v128_bitselect);
+                    self.put(if self.relaxed { i8x16_relaxed_laneselect } else { v128_bitselect });
                 } else {
                     self.put(select);
                 }
@@ -115,6 +116,7 @@ impl Select<'_> {
                     self.shuffle(lanes);
                 }
             }
+            Inst::Fma(a, b, c) => self.fused(a, b, c, single(ty), |s, v| s.emit(v)),
             Inst::ShuffleBytes(a, x) => {
                 self.emit(a);
                 self.emit(x);
@@ -122,7 +124,7 @@ impl Select<'_> {
                     self.lanes(ty, 0x8f);
                     self.put(v128_and);
                 }
-                self.put(i8x16_swizzle);
+                self.put(if self.relaxed { i8x16_relaxed_swizzle } else { i8x16_swizzle });
             }
             Inst::AtomicLoad(ty, p, _) => self.load(v128_load, p, 0, Mem::natural(ty), 16),
             _ => self.refuse(format!("no code for {op:?}")),

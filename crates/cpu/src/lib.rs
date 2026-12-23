@@ -145,7 +145,7 @@ pub struct Cpu {
     costs: Vec<[Option<Cost>; 3]>,
 }
 
-const TABLES: [(&str, &str); 20] = [
+const TABLES: [(&str, &str); 22] = [
     ("x86-64-v3", include_str!("../tables/x86-64-v3.cost")),
     (WASM, include_str!("../tables/wasm.cost")),
     ("znver3", include_str!("../tables/znver3.cost")),
@@ -162,6 +162,8 @@ const TABLES: [(&str, &str); 20] = [
     ("neoverse-n1", include_str!("../tables/neoverse-n1.cost")),
     ("neoverse-v1", include_str!("../tables/neoverse-v1.cost")),
     ("neoverse-v2", include_str!("../tables/neoverse-v2.cost")),
+    ("wasm-relaxed", include_str!("../tables/wasm-relaxed.cost")),
+    ("wasm-wide", include_str!("../tables/wasm-wide.cost")),
     (ICELAKE, include_str!("../tables/icelake.cost")),
     (APPLE_A12, include_str!("../tables/apple-a12.cost")),
     (RV64GC, include_str!("../tables/rv64gc.cost")),
@@ -176,16 +178,31 @@ pub const RV64GC: &str = "rv64gc";
 pub const RVA23: &str = "rva23";
 static PARSED: [OnceLock<Cpu>; TABLES.len()] = [const { OnceLock::new() }; TABLES.len()];
 
+const fn are_equal(a: &[u8], b: &[u8]) -> bool {
+    match (a, b) {
+        ([], []) => true,
+        ([x, a @ ..], [y, b @ ..]) => *x == *y && are_equal(a, b),
+        _ => false,
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct CpuName(u8);
 impl CpuName {
-    pub const BASELINE: CpuName = CpuName(0);
-    pub const WASM: CpuName = CpuName(1);
-    pub const ARMV8: CpuName = CpuName(9);
-    pub const APPLE_M1: CpuName = CpuName(10);
-    pub const APPLE_A12: CpuName = CpuName(17);
-    pub const RV64GC: CpuName = CpuName(18);
-    pub const RVA23: CpuName = CpuName(19);
+    pub const BASELINE: CpuName = CpuName::at("x86-64-v3");
+    pub const WASM: CpuName = CpuName::at(WASM);
+    pub const ARMV8: CpuName = CpuName::at(ARMV8);
+    pub const APPLE_M1: CpuName = CpuName::at(APPLE_M1);
+    pub const APPLE_A12: CpuName = CpuName::at(APPLE_A12);
+    pub const RV64GC: CpuName = CpuName::at(RV64GC);
+    pub const RVA23: CpuName = CpuName::at(RVA23);
+    const fn at(name: &str) -> CpuName {
+        let mut i = 0;
+        while !are_equal(TABLES[i].0.as_bytes(), name.as_bytes()) {
+            i += 1;
+        }
+        CpuName(i as u8)
+    }
     pub fn of(cpu: &Cpu) -> CpuName {
         CpuName(TABLES.iter().position(|t| t.0 == cpu.name).unwrap() as u8)
     }

@@ -16,6 +16,7 @@ const UNFOLDED_LEVELS: usize = 3;
 const SMALL: i64 = 45;
 const IN_LOOP: i64 = 90;
 const AS_A_CALL: i64 = 8;
+const CALL_IF_SMALL: i64 = 4;
 const ONE_COMPARISON: i64 = 12;
 const OFTEN: i64 = 20;
 const OFTEN_IN_LOOP: i64 = 20;
@@ -194,7 +195,8 @@ fn worthwhile(f: &Function, cx: &crate::pm::ModCx, g: FuncId, cost: &Cost, args:
     if attrs.newer && !f.attrs.newer || attrs.scalar && !f.attrs.scalar {
         return false;
     }
-    if attrs.inline == Inline::Never || cost.recursive {
+    let joins = cx.opts.small && cx.opts.cpu.arch.is_narrow() && !attrs.own_stack && copies_of(cx, g) == 1;
+    if attrs.inline == Inline::Never && !joins || cost.recursive {
         return attrs.inline == Inline::Always;
     }
     let gain = |(v, g): (&Value, &Gain)| match f.def_inst(*v) {
@@ -207,11 +209,13 @@ fn worthwhile(f: &Function, cx: &crate::pm::ModCx, g: FuncId, cost: &Cost, args:
     let args = &f.vals[args];
     let mut size = fixed_size(cx.m, g, cost.size) - args.iter().zip(&cost.gains).map(gain).sum::<i64>();
     let mut most = OFTEN;
+    let mut takes_one_way = false;
     if attrs.inline == Inline::Always
         && let Some(w) = &cost.ways
         && let Some(k) = known(f, w, args[w.param as usize])
     {
         size = size.min(fixed_size(cx.m, g, w.size(k)));
+        takes_one_way = true;
         most = if at.depth > 0 { IN_LOOP } else { SMALL };
     }
     if size <= 0 {
@@ -219,7 +223,9 @@ fn worthwhile(f: &Function, cx: &crate::pm::ModCx, g: FuncId, cost: &Cost, args:
     }
     let copies = copies_of(cx, g);
     if cx.opts.small {
-        return size <= if copies == 1 && cost.slot_bytes <= MAX_SLOT_BYTES && !at.full { ONLY_SITE } else { AS_A_CALL };
+        let is_only_site = copies == 1 && cost.slot_bytes <= MAX_SLOT_BYTES && !at.full;
+        let saved = if takes_one_way { cost.size as i64 / copies.max(1) } else { 0 };
+        return size <= if is_only_site { ONLY_SITE } else { CALL_IF_SMALL + saved };
     }
     let grows = size.saturating_mul(copies - 1);
     if attrs.inline == Inline::Always {

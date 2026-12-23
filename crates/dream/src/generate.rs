@@ -78,6 +78,36 @@ pub fn optimize(o: &Options, module: &mut Module, timings: &mut Timings, keep: b
     kept
 }
 
+pub fn optimize_for_size(o: &Options, module: &mut Module, sources: &SourceMap, output: &Path, timings: &mut Timings) -> Result<Options, String> {
+    let mut best: Option<(usize, Options, Module)> = None;
+    for small in [true, false] {
+        let way = Options { small, emit: vec![], ..o.clone() };
+        let mut m = module.clone();
+        optimize(&way, &mut m, timings, false);
+        let size = size(&way, &m, sources, output, timings)?;
+        if best.as_ref().is_none_or(|b| size < b.0) {
+            best = Some((size, way, m));
+        }
+    }
+    let (_, way, m) = best.expect("there are several ways");
+    *module = m;
+    if o.emit.contains(&Emit::Ir) {
+        print!("{module}");
+    }
+    Ok(Options { emit: o.emit.clone(), ..way })
+}
+
+fn size(o: &Options, module: &Module, sources: &SourceMap, output: &Path, timings: &mut Timings) -> Result<usize, String> {
+    if o.target.is_wasm() {
+        return Ok(web_module(o, module, sources, None, timings)?.module.len());
+    }
+    let linked = Linked::of(o, module, output)?;
+    let code = timings.phase("codegen", || backend::compile(module, o.target, o.engine, o.cpu, o.small, None))?;
+    let program = Program { target: o.target, module, code: &code, sources, needs: linked.needs() };
+    let pieces = timings.phase("index", || Pieces::new(&program, has_debug_info(o)));
+    Ok(image(o, &program, &pieces, output, timings)?.len())
+}
+
 pub fn executable(o: &Options, module: &Module, sources: &SourceMap, store: Option<&Store>, output: &Path, timings: &mut Timings) -> Result<(Stamp, Vec<Option<Code>>, Pieces), String> {
     let linked = Linked::of(o, module, output)?;
     let code = timings.phase("codegen", || backend::compile(module, o.target, o.engine, o.cpu, o.small, store.filter(|_| !o.validate)))?;
@@ -95,8 +125,17 @@ pub fn executable(o: &Options, module: &Module, sources: &SourceMap, store: Opti
 
 pub fn web_assembly(o: &Options, module: &Module, sources: &SourceMap, output: &Path, timings: &mut Timings) -> Result<Stamp, String> {
     let map = has_debug_info(o).then(|| output.with_added_extension("map"));
-    let url = map.as_deref().and_then(Path::file_name).map(|name| name.to_string_lossy());
-    let options = dream_wasm::Options { names: !o.strip, map: url.as_deref(), is_command: o.target.os == Os::Wasi, small: o.small, ..Default::default() };
+    let written = web_module(o, module, sources, map.as_deref(), timings)?;
+    let stamp = write_image(output, &written.module, timings)?;
+    if let (Some(path), Some(map)) = (map, written.map) {
+        std::fs::write(&path, map).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    }
+    Ok(stamp)
+}
+
+fn web_module(o: &Options, module: &Module, sources: &SourceMap, map: Option<&Path>, timings: &mut Timings) -> Result<dream_wasm::Written, String> {
+    let url = map.and_then(Path::file_name).map(|name| name.to_string_lossy());
+    let options = dream_wasm::Options { names: !o.strip, map: url.as_deref(), is_command: o.target.os == Os::Wasi, small: o.small, features: o.cpu.features(), ..Default::default() };
     let pausable = timings.phase("pauses", || {
         dream_opt::pause::may_switch_stacks(module).then(|| {
             let mut m = module.clone();
@@ -107,11 +146,7 @@ pub fn web_assembly(o: &Options, module: &Module, sources: &SourceMap, output: &
     let program = dream_wasm::Program { module: pausable.as_ref().unwrap_or(module), sources };
     let written = timings.phase("codegen", || dream_wasm::write(&program, options))?;
     timings.work(written.module.len(), "bytes");
-    let stamp = write_image(output, &written.module, timings)?;
-    if let (Some(path), Some(map)) = (map, written.map) {
-        std::fs::write(&path, map).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
-    }
-    Ok(stamp)
+    Ok(written)
 }
 
 fn has_debug_info(o: &Options) -> bool {
@@ -119,15 +154,20 @@ fn has_debug_info(o: &Options) -> bool {
 }
 
 pub fn link(o: &Options, program: &Program<'_>, pieces: &Pieces, output: &Path, timings: &mut Timings) -> Result<Stamp, String> {
-    let cpu = if o.engine == Engine::Optimizing { o.cpu } else { o.target.baseline_name() };
-    let options = dream_link::Options { compiled_for: cpu.as_str(), needs: dream_codegen::features_used(o.target.arch, cpu.features()), symbols: !o.strip, debug_info: has_debug_info(o), flat: o.target.is_bare() && output.extension().is_some_and(|e| e == "bin"), relax: o.engine == Engine::Optimizing };
-    let image = timings.phase("link", || if is_archive(output) { dream_link::link_archive(program, pieces, options) } else { dream_link::link_pieces(program, pieces, options) }).map_err(|e| e.to_string())?;
-    timings.work(image.len(), "bytes");
+    let image = image(o, program, pieces, output, timings)?;
     let stamp = write_image(output, &image, timings)?;
     if o.emit.contains(&Emit::Asm) {
         print!("{}", process::disassemble(output)?);
     }
     Ok(stamp)
+}
+
+fn image(o: &Options, program: &Program<'_>, pieces: &Pieces, output: &Path, timings: &mut Timings) -> Result<Vec<u8>, String> {
+    let cpu = if o.engine == Engine::Optimizing { o.cpu } else { o.target.baseline_name() };
+    let options = dream_link::Options { compiled_for: cpu.as_str(), needs: dream_codegen::features_used(o.target.arch, cpu.features()), symbols: !o.strip, debug_info: has_debug_info(o), flat: o.target.is_bare() && output.extension().is_some_and(|e| e == "bin"), relax: o.engine == Engine::Optimizing };
+    let image = timings.phase("link", || if is_archive(output) { dream_link::link_archive(program, pieces, options) } else { dream_link::link_pieces(program, pieces, options) }).map_err(|e| e.to_string())?;
+    timings.work(image.len(), "bytes");
+    Ok(image)
 }
 
 fn is_module(output: &Path) -> bool {

@@ -123,6 +123,10 @@ pub fn optimize_and_keep(m: &mut Module, opts: &Opts, keep: bool) -> (Stats, Opt
     if !opts.cpu.has_vectors() {
         m.without_vectors();
     }
+    for g in m.globals.iter_mut().filter(|g| g.name == dream_ir::FOR_SIZE) {
+        g.data = vec![opts.small as u8];
+        g.writable = false;
+    }
     let kept = if opts.level > 0 { kept::run(m, opts, &mut stats.timing, keep && opts.are_plain()) } else { None };
     (stats, kept)
 }

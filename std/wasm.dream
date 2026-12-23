@@ -567,6 +567,7 @@ fn reason(code: u32) -> str {
         7 => "stack overflow"
         8 => "out of memory"
         9 => "expected a value"
+        11 => "this processor has no fused multiply-add, which the program was compiled for"
         _ => "explicit panic"
     }
 }
@@ -594,9 +595,32 @@ impl Letters {
 
 @internal
 pub struct Record {
-    file: str
+    place: u32
+    file: u32
+}
+
+struct LongRecord {
     line: u32
     column: u32
+    file: u32
+    code: u32
+}
+
+const LINE_AT: u32 = 12
+const CODE_AT: u32 = 28
+const LONG_RECORD: u32 = 15
+
+fn opened(at: ptr<Record>) -> LongRecord
+    requires ready(at, 1)
+{
+    let r = at.load()
+    if r.file >> CODE_AT == LONG_RECORD { return int_to_ptr<LongRecord>(r.place as usize).load() }
+    LongRecord {
+        line: r.place >> LINE_AT,
+        column: r.place & ((1 << LINE_AT) - 1),
+        file: r.file & ((1 << CODE_AT) - 1),
+        code: r.file >> CODE_AT
+    }
 }
 
 @internal
@@ -620,23 +644,23 @@ pub fn tell(at: ptr<Record>) {
 fn tell_apart(at: ptr<Record>, was_said: bool) {
     let words = thread_ptr()
     write_pending_output()
-    let place = at.load()
+    let place = opened(at)
     let said = if was_said {
         words.add(SAID_WORD).cast<str>().load()
     } else {
-        reason(place.column >> 24)
+        reason(place.code)
     }
     let memory = int_to_ptr<u8>(words.add(MESSAGE_WORD).load())
     var all = Letters { at: memory, len: 0, room: ROOM_FOR_MESSAGES }
     all.text("panic: ")
     all.text(said)
-    if place.file.len > 0 {
+    if place.file != 0 {
         all.text(" at ")
-        all.text(place.file)
+        all.put(bytes_at(place.file as usize +% 4, int_to_ptr<u32>(place.file as usize).load() as usize))
         all.text(":")
         all.number(place.line)
         all.text(":")
-        all.number(place.column & 0xff_ffff)
+        all.number(place.column)
     }
     if on_web() {
         host_call<(usize, usize), ()>("panic@dream", (all.at.address(), all.len))

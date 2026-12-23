@@ -1,4 +1,5 @@
 use crate::lanes::expand_vectors;
+use dream_cpu::{Feature, Features};
 use dream_ir::cfg::{Cfg, Loops};
 use dream_ir::entries::{block_that_jumps, enter_loops_at_one_place};
 use dream_ir::{BinOp, Block, Builder, CastOp, Cc, Def, Function, Hint, Inst, InstId, Target, Term, Type, Value};
@@ -18,7 +19,7 @@ pub fn unknown_to_engines(f: &Function) -> Option<String> {
     })
 }
 
-pub fn prepare(f: &Function) -> Function {
+pub fn prepare(f: &Function, features: Features) -> Function {
     let mut f = Cow::Borrowed(f);
     let mut part = Type::MAX_BYTES / 2;
     while f.has_wider_or_masked(LARGEST_VECTOR) {
@@ -27,7 +28,7 @@ pub fn prepare(f: &Function) -> Function {
     }
     let mut f = f.into_owned();
     f.compact();
-    expand_vectors(&mut f);
+    expand_vectors(&mut f, features.has(Feature::RelaxedSimd));
     lower_switches(&mut f);
     settle_edges(&mut f);
     enter_loops_at_one_place(&mut f);

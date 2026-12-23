@@ -72,5 +72,8 @@ codes! {
     f32x4_abs = FD | 224, f32x4_neg = FD | 225, f32x4_sqrt = FD | 227, f32x4_add = FD | 228, f32x4_sub = FD | 229, f32x4_mul = FD | 230, f32x4_div = FD | 231, f32x4_min = FD | 232, f32x4_max = FD | 233, f32x4_pmin = FD | 234, f32x4_pmax = FD | 235,
     f64x2_abs = FD | 236, f64x2_neg = FD | 237, f64x2_sqrt = FD | 239, f64x2_add = FD | 240, f64x2_sub = FD | 241, f64x2_mul = FD | 242, f64x2_div = FD | 243, f64x2_min = FD | 244, f64x2_max = FD | 245, f64x2_pmin = FD | 246, f64x2_pmax = FD | 247,
     i32x4_trunc_sat_f32x4_s = FD | 248, i32x4_trunc_sat_f32x4_u = FD | 249, f32x4_convert_i32x4_s = FD | 250, f32x4_convert_i32x4_u = FD | 251,
+    i8x16_relaxed_swizzle = FD | 0x100, f32x4_relaxed_madd = FD | 0x105, f32x4_relaxed_nmadd = FD | 0x106, f64x2_relaxed_madd = FD | 0x107, f64x2_relaxed_nmadd = FD | 0x108,
+    i8x16_relaxed_laneselect = FD | 0x109, i32x4_relaxed_dot_i8x16_i7x16_add_s = FD | 0x113,
+    i64_mul_wide_s = FC | 21, i64_mul_wide_u = FC | 22,
     i32x4_trunc_sat_f64x2_s_zero = FD | 252, i32x4_trunc_sat_f64x2_u_zero = FD | 253, f64x2_convert_low_i32x4_s = FD | 254, f64x2_convert_low_i32x4_u = FD | 255,
 }

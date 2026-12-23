@@ -227,7 +227,7 @@ impl Select<'_> {
             SMulHi | UMulHi if n == 64 => {
                 self.emit(a);
                 self.emit(b);
-                self.helper(if op == SMulHi { Helper::SMulHigh } else { Helper::UMulHigh });
+                self.high_product(op == SMulHi);
             }
             SMulHi | UMulHi if n == 32 => {
                 let (extend, shift) = if op == SMulHi { (i64_extend_i32_s, i64_shr_s) } else { (i64_extend_i32_u, i64_shr_u) };
@@ -787,6 +787,14 @@ impl Select<'_> {
                 }
                 self.put(select);
             }
+            Inst::Fma(a, b, c) if self.relaxed => {
+                let (splat, extract) = if ty == Type::F64 { (f64x2_splat, f64x2_extract_lane) } else { (f32x4_splat, f32x4_extract_lane) };
+                self.fused(a, b, c, ty == Type::F32, |s, v| {
+                    s.emit(v);
+                    s.put(splat);
+                });
+                self.op(Op::Lane(extract, 0));
+            }
             Inst::Fma(a, b, c) => {
                 self.emit(a);
                 self.emit(b);
@@ -839,6 +847,28 @@ impl Select<'_> {
             _ => self.refuse(format!("no code for {op:?}")),
         }
     }
+    fn high_product(&mut self, signed: bool) {
+        if self.wide {
+            self.put(if signed { i64_mul_wide_s } else { i64_mul_wide_u });
+            let high = self.stash(Num::I64);
+            self.put(drop);
+            self.get(high);
+        } else {
+            self.helper(if signed { Helper::SMulHigh } else { Helper::UMulHigh });
+        }
+    }
+    pub fn fused(&mut self, a: Value, b: Value, c: Value, is_single: bool, each: impl Fn(&mut Self, Value)) {
+        let negated = [a, b].map(|v| if let Some(Inst::Un(UnOp::FNeg, x)) = self.inlined(v) { Some(x) } else { None });
+        each(self, negated[0].unwrap_or(a));
+        each(self, negated[1].unwrap_or(b));
+        each(self, c);
+        self.put(match (is_single, negated[0].is_some() != negated[1].is_some()) {
+            (true, false) => f32x4_relaxed_madd,
+            (true, true) => f32x4_relaxed_nmadd,
+            (false, false) => f64x2_relaxed_madd,
+            (false, true) => f64x2_relaxed_nmadd,
+        });
+    }
     pub fn several(&mut self, op: &Inst, results: Vec<Value>) {
         match *op {
             Inst::Call(callee, args) => {
@@ -849,6 +879,13 @@ impl Select<'_> {
                 let r = self.overflow(o, self.ty(a), a, b);
                 self.result(results[1]);
                 self.get(r);
+                self.result(results[0]);
+            }
+            Inst::MulWide(signed, a, b) if self.wide => {
+                self.emit(a);
+                self.emit(b);
+                self.put(if signed { i64_mul_wide_s } else { i64_mul_wide_u });
+                self.result(results[1]);
                 self.result(results[0]);
             }
             Inst::MulWide(signed, a, b) => {

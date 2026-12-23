@@ -1,5 +1,5 @@
 use std.intrinsics.{
-    align_of, int_to_ptr, is_copy, order_number, order_text, orders_by_number, orders_by_text, orders_numbers, prefetch, slice_ptr,
+    align_of, for_size, int_to_ptr, is_copy, order_number, order_text, orders_by_number, orders_by_text, orders_numbers, prefetch, slice_ptr,
     size_of, slice_from_raw, thread_ptr, unlikely
 }
 use std.mem.dangling
@@ -271,10 +271,10 @@ fn sort_part<T>(p: ptr<Held<T>>, n: usize, less: fn(T, T) -> bool)
     requires lent(p, n)
 {
     var done = 1usize
-    if n >= 13 {
+    if n >= 13 && !for_size() {
         sort_thirteen(p, less)
         done = 13
-    } else if n >= 9 {
+    } else if n >= 9 && !for_size() {
         sort_nine(p, less)
         done = 9
     }
@@ -285,7 +285,7 @@ fn sort_few_copied<T>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, less: fn(T
     requires lent(p, n)
     requires room(space, n)
 {
-    if n < 18 {
+    if n < 18 || for_size() {
         sort_part(p, n, less)
         return
     }
@@ -321,7 +321,7 @@ fn sort_few<T>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, less: fn(T, T) ->
     requires lent(p, n)
     requires room(space, n + SPARE)
 {
-    if n < 8 || size_of<T>() > 32 {
+    if n < 8 || size_of<T>() > 32 || for_size() {
         insert_tail(p, 1, n, less)
         return
     }
@@ -541,6 +541,11 @@ fn next_run<T, Q: Quick>(
     ensures result <= n
     ensures n > 0 implies result > 0
 {
+    if for_size() {
+        let piece = if n < few<T>() { n } else { few<T>() }
+        insert_tail(p, 1, piece, less)
+        return piece
+    }
     let found = run_length(p, n, less)
     let wanted = if quick_depth > 0 { max((n as f64).sqrt() as usize, 256) } else { few<T>() }
     if found >= wanted || found == n { return found }
@@ -1089,7 +1094,7 @@ fn sort_with<T, Q: Quick>(p: ptr<Held<T>>, n: usize, may_leave: bool, less: fn(T
     requires n <= isize.MAX as usize
     requires lent(p, n)
 {
-    if n <= TINY && is_copy<T>() {
+    if n <= TINY && is_copy<T>() && !for_size() {
         insert_tail(p, 1, n, less)
         return
     }
@@ -1097,7 +1102,7 @@ fn sort_with<T, Q: Quick>(p: ptr<Held<T>>, n: usize, may_leave: bool, less: fn(T
     var finished = false
     defer { space.end(p, finished) }
     let free = space.at.add(space.kept)
-    if n <= few<T>() {
+    if n <= few<T>() && !for_size() {
         sort_few(p, n, free, less)
     } else {
         merge_runs<T, Q>(p, n, free, depth_for(n), less)
@@ -1109,7 +1114,7 @@ fn sort_unstable_with<T>(p: ptr<Held<T>>, n: usize, may_leave: bool, less: fn(T,
     requires n <= isize.MAX as usize
     requires lent(p, n)
 {
-    if n <= TINY && is_copy<T>() {
+    if n <= TINY && is_copy<T>() && !for_size() {
         insert_tail(p, 1, n, less)
         return
     }
@@ -1117,7 +1122,9 @@ fn sort_unstable_with<T>(p: ptr<Held<T>>, n: usize, may_leave: bool, less: fn(T,
     var finished = false
     defer { space.end(p, finished) }
     let free = space.at.add(space.kept)
-    if n <= few<T>() {
+    if for_size() {
+        heap_sort(p, n, less)
+    } else if n <= few<T>() {
         sort_few(p, n, free, less)
     } else if run_length(p, n, less) < n {
         unstable_quicksort(p, n, free, depth_for(n), less)
@@ -1142,7 +1149,7 @@ fn sort_numbers<T, F>(p: ptr<Held<T>>, n: usize, order: F)
     requires n <= isize.MAX as usize
     requires lent(p, n)
 {
-    if n < RADIX_SMALLEST || n >= u32.MAX as usize {
+    if n < RADIX_SMALLEST || n >= u32.MAX as usize || for_size() {
         sort_unstable_with(p, n, false, |a, b| order_number(a, order) < order_number(b, order))
     } else if is_far_from_order(p, n, order) {
         let space =
@@ -1158,7 +1165,7 @@ fn sort_by_numbers<T, F>(p: ptr<Held<T>>, n: usize, order: F)
     requires n <= isize.MAX as usize
     requires lent(p, n)
 {
-    if n < RADIX_SMALLEST_STABLE || n >= u32.MAX as usize {
+    if n < RADIX_SMALLEST_STABLE || n >= u32.MAX as usize || for_size() {
         sort_with<T, Stable>(p, n, false, |a, b| order_number(a, order) < order_number(b, order))
     } else if is_far_from_order(p, n, order) {
         let space = borrow_space(p, n, n + MOST_COUNTS * size_of<u32>() / size_of<T>(), false)
@@ -1465,6 +1472,7 @@ fn sort_texts<T, F>(p: ptr<Held<T>>, n: usize, order: F)
 {
     let less = |a: T, b: T| order_text(a, order) < order_text(b, order)
     if n <= TINY { return sort_tiny(p, n, less) }
+    if for_size() { return sort_long_texts(p, n, less) }
     if runs_up_to(p, n, 1, less) <= 1 { return }
     if n < u32.MAX as usize && sort_beside(p, n, order) { return }
     sort_long_texts(p, n, less)
@@ -1477,6 +1485,7 @@ fn sort_whole_texts<T: Ord>(p: ptr<Held<T>>, n: usize)
     if size_of<T>() != 16 && size_of<T>() != 24 { return sort_texts(p, n, |a: T, b: T| a.cmp(b)) }
     let less = |a: T, b: T| a < b
     if n <= TINY { return sort_tiny(p, n, less) }
+    if for_size() { return sort_long_texts(p, n, less) }
     if runs_up_to(p, n, 1, less) <= 1 { return }
     if n < u32.MAX as usize && (sort_in_place<T, ()>(p, n) || sort_in_place<T, u64>(p, n)) { return }
     sort_long_texts(p, n, less)

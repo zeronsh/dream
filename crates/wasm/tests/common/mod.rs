@@ -125,8 +125,8 @@ declare @"extern.proc_exit@wasi_snapshot_preview1"(i32) wasm
 
 func @{TRAPPED}(v0: PTR) {{
 b0:
-  v1 = load.i32 v0 + 12 align 4
-  v2 = iconst.i32 24
+  v1 = load.i32 v0 + 4 align 4
+  v2 = iconst.i32 28
   v3 = lshr v1, v2
   v4 = iconst.i32 {FIRST_TRAP}
   v5 = add v3, v4

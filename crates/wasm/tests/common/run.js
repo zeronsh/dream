@@ -30,7 +30,7 @@ for (;;) {
   let code = -1
   try {
     let memory
-    const trapped = at => { code = new DataView(memory.buffer).getUint32(at + 12, true) >>> 24 }
+    const trapped = at => { code = new DataView(memory.buffer).getUint32(at + 4, true) >>> 28 }
     const instance = new WebAssembly.Instance(new WebAssembly.Module(module), { dream: { trapped } })
     memory = instance.exports.memory
     const pages = Math.ceil((length + align) / PAGE)
