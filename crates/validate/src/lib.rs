@@ -149,9 +149,15 @@ fn sites(f: &Function, code: &Code) -> Vec<Sites> {
             }
         }
         let (indirect, guessed) = signatures(&calls, &unknown, &all);
-        let s = Sites { kept: false, garbage: None, indirect, guessed, syscalls: lens, syscalls_at: syscalls.clone() };
-        if !out.contains(&s) {
-            out.push(s);
+        let is_certain = (0..3).all(|shape| calls.iter().filter(|c| c.0 == shape).count() == all.iter().filter(|s| s.0 == shape).count());
+        let others = 0..if is_certain || calls.is_empty() { 0 } else { (all.len() + 1).saturating_sub(calls.len()) };
+        let others = others.map(|first| (calls.iter().map(|c| c.1).zip(all[first..].iter().map(|s| s.1)).collect(), true));
+        let varies = all.windows(2).any(|w| w[0].1 != w[1].1);
+        for (indirect, guessed) in std::iter::once((indirect, guessed || varies && !is_certain && !calls.is_empty())).chain(others) {
+            let s = Sites { kept: false, garbage: None, indirect, guessed, syscalls: lens.clone(), syscalls_at: syscalls.clone() };
+            if !out.iter().any(|o: &Sites| (&o.indirect, &o.syscalls) == (&s.indirect, &s.syscalls)) {
+                out.push(s);
+            }
         }
     }
     out

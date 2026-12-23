@@ -113,4 +113,56 @@ mod proofs {
     fn proven_native_programs() {
         proven(Campaign::native(first(), count(60)), false, 25);
     }
+
+    #[test]
+    fn a_call_whose_exits_meet_is_not_taken_for_one_that_is_gone() {
+        let text = "sig 0 (i64) -> i64
+sig 1 (i16) -> i16 fails ()
+global $p0 align 8 x0000000000000000 reloc 0 @f+0
+global $p1 align 8 x0000000000000000 reloc 0 @g+0
+
+func @f(v0: i64) -> i64 noinline {
+b0:
+  v1 = add v0, v0
+  ret v1
+}
+func @g(v0: i16) -> i16 fails () noinline {
+b0:
+  v1 = iconst.i16 7
+  v2 = cmp.ult v0, v1
+  br v2, b1, b2
+b1:
+  ret v0
+b2:
+  fail
+}
+func @main(v0: ptr nonnull deref 1024 align 32) -> i64 noinline export {
+b0:
+  v1 = load.i16 v0 + 0 align 2
+  v2 = global $p1+0
+  v3 = load.ptr v2 + 0 align 8 invariant
+  invoke v3:sig1(v1) ok b1(v0) err b2
+b1(v4: i16, v5: ptr):
+  jump b3
+b2:
+  jump b3
+b3:
+  v6 = load.i64 v0 + 8 align 8
+  v7 = iconst.i64 0
+  v8 = cmp.ult v6, v7
+  br v8, b4, b5
+b4:
+  v9 = global $p0+0
+  v10 = load.ptr v9 + 0 align 8 invariant
+  v11 = call v10:sig0(v6)
+  ret v11
+b5:
+  ret v7
+}
+";
+        let m = dream_ir::parse::parse_module(text).unwrap();
+        let report = Report::default();
+        validate(&m, &report).unwrap();
+        assert_eq!(report.counts(BACKEND).failed, 0);
+    }
 }
