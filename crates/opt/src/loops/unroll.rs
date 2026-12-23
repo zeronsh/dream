@@ -237,6 +237,7 @@ fn full_within(f: &mut Function, known: &mut Known, wanted: impl Fn(Block) -> bo
             if !shape.innermost || !wanted(shape.header) {
                 continue;
             }
+            let is_rare = f.attrs.cold || n.cold.contains(shape.header.0 as usize);
             let insts = || n.loops.loops[l].blocks.iter().flat_map(|b| &f.blocks[*b].insts);
             let size: usize = insts().map(|i| weight(f, *i)).sum();
             if size > FULL_VECTOR_SIZE && !matches!(f.blocks[shape.latch].term, Term::Br { .. }) {
@@ -245,7 +246,7 @@ fn full_within(f: &mut Function, known: &mut Known, wanted: impl Fn(Block) -> bo
             s.focus(l);
             let trips = shape.exits.iter().filter_map(|e| Some((e.0, s.exit_trip(l, e.0)?.known?)));
             let Some((at, k)) = trips.min_by_key(|t| t.1) else {
-                if size * 2 <= MOST_TURNS_SIZE && may_be_short(shape.header) && !n.cold.contains(shape.header.0 as usize) && is_plain(f, &n.loops.loops[l].blocks) {
+                if size * 2 <= MOST_TURNS_SIZE && may_be_short(shape.header) && !is_rare && is_plain(f, &n.loops.loops[l].blocks) {
                     let turns = shape.exits.iter().filter_map(|e| Some((e.0, s.most_turns(l, e.0, MOST_TURNS)?)));
                     let few = turns.min_by_key(|t| t.1).filter(|(_, k)| (2..=MOST_TURNS).contains(k) && size * *k as usize <= MOST_TURNS_SIZE);
                     work.extend(few.map(|(at, k)| (l, at, k as usize, false)));
@@ -254,7 +255,7 @@ fn full_within(f: &mut Function, known: &mut Known, wanted: impl Fn(Block) -> bo
             };
             let vector = insts().any(|i| f.insts[*i].first.is_some() && f.ty(f.insts[*i].first).is_vector());
             let calls = insts().any(|i| matches!(f.insts[*i].op, Inst::Call(..) | Inst::Syscall(_))) || n.loops.loops[l].blocks.iter().any(|b| matches!(f.blocks[*b].term, Term::Invoke { .. }));
-            let limit = if n.cold.contains(shape.header.0 as usize) {
+            let limit = if is_rare {
                 0
             } else if calls {
                 FULL_CALL_SIZE
