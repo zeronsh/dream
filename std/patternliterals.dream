@@ -92,11 +92,63 @@ impl ByteSet {
 
 pub type Sequence = Vec<ByteSet>
 
+const ANY_WIDTH: usize = usize.MAX
+pub const SHORT_LEAD: usize = 64
+
+@derive(Clone)
+pub struct Lead {
+    most: usize = 0
+    set: ByteSet = ByteSet {}
+}
+
+impl Lead {
+    fn anything() -> Lead {
+        var all = Lead { most: ANY_WIDTH }
+        all.set.words = [u64.MAX; 4]
+        all
+    }
+
+    fn after(self, before: Lead) -> Lead {
+        var both = Lead { most: self.most +| before.most, set: self.set }
+        both.set.unite(before.set)
+        both
+    }
+
+    fn or_else(self, other: Lead) -> Lead {
+        var both = Lead { most: max(self.most, other.most), set: self.set }
+        both.set.unite(other.set)
+        both
+    }
+
+    fn times(self, most: u32) -> Lead {
+        if self.most == 0 { return Lead {} }
+        let times = if most == FOREVER { ANY_WIDTH } else { most as usize }
+        Lead { most: self.most.checked_mul(times) else { ANY_WIDTH }, set: self.set }
+    }
+
+    pub fn is_useful(self) -> bool {
+        self.most <= SHORT_LEAD || !self.set.has(10) || self.set.share() < 0.5
+    }
+
+    pub fn start(self, bytes: [u8], from: usize, at: usize) -> usize {
+        let least = if at - from <= self.most { from } else { at - self.most }
+        var i = at
+        while i > least && self.set.has(bytes[i - 1]) { i -= 1 }
+        i
+    }
+}
+
+struct Inside {
+    all: Vec<Vec<ByteSet>>
+    lead: Lead
+}
+
 struct Found {
     exact: Option<Vec<Vec<ByteSet>>>
     prefix: Vec<Vec<ByteSet>>
-    suffix: Vec<Vec<ByteSet>>
-    inner: Option<Vec<Vec<ByteSet>>>
+    suffix: Inside
+    inner: Option<Inside>
+    whole: Lead
 }
 
 fn nothing() -> Vec<Vec<ByteSet>>
@@ -105,16 +157,37 @@ fn nothing() -> Vec<Vec<ByteSet>>
     [[]]
 }
 
-fn unknown() -> Found
+fn unknown(whole: Lead) -> Found
     needs Alloc
 {
-    Found { exact: None, prefix: nothing(), suffix: nothing(), inner: None }
+    Found {
+        exact: None
+        prefix: nothing()
+        suffix: Inside { all: nothing(), lead: whole.clone() }
+        inner: None
+        whole
+    }
 }
 
 fn exactly(move all: Vec<Vec<ByteSet>>) -> Found
     needs Alloc
 {
-    Found { prefix: all.clone(), suffix: all.clone(), exact: Some(move all), inner: None }
+    Found {
+        prefix: all.clone()
+        suffix: Inside { all: all.clone(), lead: Lead {} }
+        whole: lead_of(all)
+        exact: Some(move all)
+        inner: None
+    }
+}
+
+fn lead_of(all: [Vec<ByteSet>]) -> Lead {
+    var lead = Lead {}
+    for s in all {
+        lead.most = max(lead.most, s.len)
+        for set in s { lead.set.unite(set) }
+    }
+    lead
 }
 
 fn cells(all: [Vec<ByteSet>]) -> usize {
@@ -170,12 +243,12 @@ pub fn share_of(all: [Vec<ByteSet>]) -> f64 {
     total
 }
 
-fn better(move best: Option<Vec<Vec<ByteSet>>>, other: [Vec<ByteSet>]) -> Option<Vec<Vec<ByteSet>>>
+fn better(move best: Option<Inside>, other: [Vec<ByteSet>], lead: Lead) -> Option<Inside>
     needs Alloc
 {
     let score = share_of(other)
-    if score >= 1.0 || best is Some(b) && share_of(b) <= score { return best }
-    Some(other.clone_all())
+    if score >= 1.0 || best is Some(b) && share_of(b.all) <= score { return best }
+    Some(Inside { all: other.clone_all(), lead })
 }
 
 struct Extractor {
@@ -183,12 +256,57 @@ struct Extractor {
 }
 
 impl Extractor {
+    fn span(self, index: u32) -> Lead {
+        match self.tree.parts[index as usize] {
+            Empty | Look(_, _) | Around { .. } | Never => Lead {}
+            Back { .. } | Keep => Lead.anything()
+            Byte(b) => Lead { most: 1, set: ByteSet.of(b) }
+            Char(c) => {
+                let n = width_of(c)
+                var lead = Lead { most: n }
+                for i in 0..n { lead.set.add(utf8_byte(c, n, i)) }
+                lead
+            }
+            Bytes(set) => {
+                var lead = Lead { most: 1 }
+                for (a, b) in self.tree.sets[set as usize] {
+                    for c in a..=b { lead.set.add(c as u8) }
+                }
+                lead
+            }
+            Chars(set) => {
+                var lead = Lead { most: 1 }
+                for (a, b) in self.tree.sets[set as usize] {
+                    if a < 128 {
+                        for c in a..=min(b, 127) { lead.set.add(c as u8) }
+                    }
+                    if b < 128 { continue }
+                    lead.most = max(lead.most, width_of(b))
+                    for c in 128..256u32 { lead.set.add(c as u8) }
+                }
+                lead
+            }
+            Sequence(first, count) => {
+                var lead = Lead {}
+                for item in self.tree.items(first, count) { lead = self.span(item).after(lead) }
+                lead
+            }
+            Choice(first, count) => {
+                var lead = Lead {}
+                for item in self.tree.items(first, count) { lead = self.span(item).or_else(lead) }
+                lead
+            }
+            Repeat { inner, most, .. } => self.span(inner).times(most)
+            Group(inner, _) | Atomic(inner) => self.span(inner)
+        }
+    }
+
     fn of(self, index: u32) -> Found
         needs Alloc
     {
         match self.tree.parts[index as usize] {
             Empty | Look(_, _) => exactly(nothing())
-            Never => unknown()
+            Never => unknown(Lead {})
             Byte(b) => exactly([[ByteSet.of(b)]])
             Char(c) => exactly([encoded(c)])
             Bytes(set) => {
@@ -196,12 +314,16 @@ impl Extractor {
                 for (a, b) in self.tree.sets[set as usize] {
                     for c in a..=b { all.add(c as u8) }
                 }
-                if all.count() > 128 { unknown() } else { exactly([[all]]) }
+                if all.count() > 128 {
+                    unknown(Lead { most: 1, set: all })
+                } else {
+                    exactly([[all]])
+                }
             }
             Chars(set) => {
                 match of_chars(self.tree.sets[set as usize]) {
                     Some(all) => exactly(all.clone())
-                    None => unknown()
+                    None => unknown(self.span(index))
                 }
             }
             Sequence(first, count) => {
@@ -210,7 +332,7 @@ impl Extractor {
                 chain.end()
             }
             Choice(first, count) => {
-                if count as usize > MOST_SEQUENCES { return unknown() }
+                if count as usize > MOST_SEQUENCES { return unknown(self.span(index)) }
                 var whole: Option<Found> = None
                 for item in self.tree.items(first, count) {
                     let next = self.of(item)
@@ -221,7 +343,7 @@ impl Extractor {
                 }
                 match move whole {
                     Some(f) => f
-                    None => unknown()
+                    None => unknown(Lead {})
                 }
             }
             Repeat { inner, least, most, lazy } => {
@@ -233,7 +355,7 @@ impl Extractor {
                             return exactly(if lazy { joined(none, all) } else { joined(all, none) })
                         }
                     }
-                    return unknown()
+                    return unknown(self.span(index))
                 }
                 let item = self.of(inner)
                 var chain = Chain.new()
@@ -241,10 +363,12 @@ impl Extractor {
                 if least == most && least <= MOST_COPIES { return chain.end() }
                 var whole = chain.end()
                 whole.exact = None
+                whole.whole = item.whole.times(most)
+                whole.suffix.lead = whole.whole.clone()
                 whole
             }
             Group(inner, _) | Atomic(inner) => self.of(inner)
-            Around { .. } | Back { .. } | Keep => unknown()
+            Around { .. } | Back { .. } | Keep => unknown(self.span(index))
         }
     }
 }
@@ -316,21 +440,28 @@ fn either(a: Found, b: Found) -> Found
     Found {
         exact: move exact
         prefix: union(a.prefix, b.prefix)
-        suffix: union(a.suffix, b.suffix)
-        inner: Some(union(left, right))
+        suffix: Inside {
+            all: union(a.suffix.all, b.suffix.all)
+            lead: a.suffix.lead.or_else(b.suffix.lead)
+        }
+        inner: Some(Inside {
+            all: union(left.all, right.all)
+            lead: left.lead.or_else(right.lead)
+        })
+        whole: a.whole.or_else(b.whole)
     }
 }
 
 impl Found {
-    fn best(self) -> Vec<Vec<ByteSet>>
+    fn best(self) -> Inside
         needs Alloc
     {
-        var best = better(None, self.prefix)
-        best = better(move best, self.suffix)
-        if self.inner is Some(all) { best = better(move best, all) }
+        var best = better(None, self.prefix, Lead {})
+        best = better(move best, self.suffix.all, self.suffix.lead)
+        if self.inner is Some(inside) { best = better(move best, inside.all, inside.lead) }
         match move best {
-            Some(all) => all
-            None => nothing()
+            Some(inside) => inside
+            None => Inside { all: nothing(), lead: Lead {} }
         }
     }
 }
@@ -338,47 +469,55 @@ impl Found {
 struct Chain {
     head: Vec<Vec<ByteSet>>
     tail: Vec<Vec<ByteSet>>
-    inner: Option<Vec<Vec<ByteSet>>>
-    exact: bool
-    open: bool
+    lead: Lead = Lead {}
+    whole: Lead = Lead {}
+    inner: Option<Inside> = None
+    exact: bool = true
+    open: bool = true
 }
 
 impl Chain {
     fn new() -> Chain
         needs Alloc
     {
-        Chain { head: nothing(), tail: nothing(), inner: None, exact: true, open: true }
+        Chain { head: nothing(), tail: nothing() }
     }
 
     fn add(mut self, item: Found)
         needs Alloc
     {
+        let before = self.whole.clone()
+        self.whole = item.whole.after(before)
         if item.exact is Some(all) {
             if crossed(self.tail, all) is Some(both) {
                 self.tail = both.clone()
             } else {
                 self.cut()
                 self.tail = all.clone()
+                self.lead = before
             }
             return
         }
         if crossed(self.tail, item.prefix) is Some(both) {
-            self.inner = better(take(mut self.inner), both)
+            self.inner = better(take(mut self.inner), both, self.lead)
             if self.open { self.head = both.clone() }
         } else {
-            self.inner = better(take(mut self.inner), self.tail)
+            self.inner = better(take(mut self.inner), self.tail, self.lead)
             if self.open { self.head = self.tail.clone() }
         }
-        if item.inner is Some(all) { self.inner = better(take(mut self.inner), all) }
+        if item.inner is Some(inside) {
+            self.inner = better(take(mut self.inner), inside.all, inside.lead.after(before))
+        }
         self.open = false
         self.exact = false
-        self.tail = item.suffix.clone()
+        self.tail = item.suffix.all.clone()
+        self.lead = item.suffix.lead.after(before)
     }
 
     fn cut(mut self)
         needs Alloc
     {
-        self.inner = better(take(mut self.inner), self.tail)
+        self.inner = better(take(mut self.inner), self.tail, self.lead)
         if self.open { self.head = self.tail.clone() }
         self.open = false
         self.exact = false
@@ -391,8 +530,9 @@ impl Chain {
         Found {
             exact: None
             prefix: self.head.clone()
-            suffix: self.tail.clone()
-            inner: better(take(mut self.inner), self.tail)
+            suffix: Inside { all: self.tail.clone(), lead: self.lead.clone() }
+            inner: better(take(mut self.inner), self.tail, self.lead)
+            whole: self.whole.clone()
         }
     }
 }
@@ -402,6 +542,7 @@ pub struct Literals {
     apart: bool
     prefix: Option<Finder>
     inner: Option<Finder>
+    lead: Lead
 }
 
 const TOO_COMMON: f64 = 0.008
@@ -427,9 +568,19 @@ pub fn literals_of(tree: Tree, looks: bool) -> Literals
     let exact = found.exact is Some(_) && !looks
     let prefix = finder_of(found.prefix, exact)
     let best = found.best()
-    let inner = if share_of(best) < share_of(found.prefix) { finder_of(best, false) } else { None }
+    let inner = if share_of(best.all) < share_of(found.prefix) {
+        finder_of(best.all, false)
+    } else {
+        None
+    }
     let apart = found.exact is Some(all) && none_starts_another(all)
-    Literals { exact: exact && prefix is Some(_), apart, prefix: move prefix, inner: move inner }
+    Literals {
+        exact: exact && prefix is Some(_),
+        apart,
+        prefix: move prefix,
+        inner: move inner,
+        lead: best.lead
+    }
 }
 
 fn none_starts_another(all: [Vec<ByteSet>]) -> bool {

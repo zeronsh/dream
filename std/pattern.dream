@@ -2,7 +2,8 @@ use std.hash.{Hasher, START, hash_with}
 use std.intrinsics.{ctz, simd_eq, simd_load, simd_mask, simd_splat, ptr_to_int, slice_ptr}
 use std.option.Option
 use std.patternliterals.{
-    ByteSet, Finder, Row, Stretch, finder_of_first, literals_of, row_of, stretch_of
+    ByteSet, Finder, Lead, Row, SHORT_LEAD, Stretch, finder_of_first, literals_of, row_of,
+    stretch_of
 }
 use std.patternexact.{Exact, Trail, exact_of}
 use std.patternsteps.{
@@ -39,6 +40,7 @@ pub struct Matcher {
     prefix: Option<Finder>
     inner: Option<Finder>
     first: Option<Finder>
+    lead: Option<Lead>
     exact: bool
     settled: bool
     stretch: Option<Stretch>
@@ -258,6 +260,14 @@ impl Matcher {
             exact: literals.exact
             settled: literals.exact && (!options.longest || literals.apart)
             stretch: stretch_of(tree)
+            lead: if literals.inner is Some(_) &&
+                literals.lead.is_useful() &&
+                (literals.prefix is None || literals.lead.most <= SHORT_LEAD)
+            {
+                Some(literals.lead.clone())
+            } else {
+                None
+            }
             row: if literals.prefix is None && literals.inner is None {
                 row_of(tree, line_end)
             } else {
@@ -752,6 +762,7 @@ impl Matcher {
     }
 
     fn filter(self) -> Option<view Finder> {
+        if self.lead is Some(_) && self.inner is Some(f) { return Some(f) }
         if self.prefix is Some(f) { return Some(f) }
         if self.first is Some(f) { return Some(f) }
         None
@@ -780,6 +791,7 @@ impl Matcher {
         )
         var last: Option<usize> = None
         var (jumps, skipped) = (0usize, 0usize)
+        var (ahead, ahead_from) = (from, from)
         let wide = program.wide_looks
         loop {
             if entry >= SPECIAL {
@@ -790,8 +802,20 @@ impl Matcher {
                 if entry & DEAD != 0 { return last }
                 if filtering && entry & RESTING != 0 && last is None {
                     if filter is Some(finder) {
-                        let Some((at, _)) = finder.next(bytes, i) else { return None }
-                        jumps += 1
+                        var at = i
+                        if self.lead is Some(lead) {
+                            if jumps == 0 || i > ahead {
+                                let Some((place, _)) = finder.next(bytes, i) else { return None }
+                                ahead = place
+                                ahead_from = lead.start(bytes, i, place)
+                                jumps += 1
+                            }
+                            at = max(i, ahead_from)
+                        } else {
+                            let Some((place, _)) = finder.next(bytes, i) else { return None }
+                            at = place
+                            jumps += 1
+                        }
                         skipped += at - i
                         if jumps >= 40 && skipped < jumps * 16 { filtering = false }
                         if at > i {
@@ -923,7 +947,9 @@ impl Matcher {
         if self.perl is Some(exact) { return self.find_exactly(exact, mut cache, bytes, from) }
         if self.stretch is Some(s) && s.grows() { return s.first(bytes, from) is Some(_) }
         if self.exact && self.prefix is Some(f) { return f.next(bytes, from) is Some(_) }
-        if self.inner is Some(f) && f.next(bytes, from) is None { return false }
+        if self.lead is None && self.inner is Some(f) && f.next(bytes, from) is None {
+            return false
+        }
         self.run_forward(mut cache, bytes, from, Run {
             searching: true,
             earliest: true,
@@ -1224,7 +1250,12 @@ fn random_pattern(depth: u32, mut out: String)
         5 => out.push_str(
             ["^", "$", "\\b", "\\B", "\\<", "\\>", "(?m:^)", "(?m:$)"][Rand.below(8) as usize]
         )
-        6 => out.push_str(["ab", "abc", "ca", "bb", " a"][Rand.below(5) as usize])
+        6 => out.push_str(
+            [
+                "ab", "abc", "ca", "bb", " a", r"[ab]{0,3}bc", "(?:a|bb)? A", r"\w*_b", "[^c]+bcé",
+                r"\s*a\n"
+            ][Rand.below(10) as usize]
+        )
         7 => out.push_str("()")
         8 | 9 => {
             out.push_str("(?:")
@@ -1471,11 +1502,13 @@ test "words are found as if each was tried in its turn" {
 }
 
 test "a small cache is emptied and goes on" {
-    let matcher = Matcher.new(r"[ab]*a[ab]{12}c", Options { memory: 65536 })?
+    let matcher = Matcher.new(r"[ab]*a(?:[ab]|xyz){12}c", Options { memory: 65536 })?
     var cache = matcher.cache()
     provide Rand = Random.new(3)
     var input: Vec<u8> = []
     for _ in 0..100000 { input.push(b'a' + Rand.below(2) as u8) }
+    input[99986] = b'b'
+    input[99999] = b'c'
     expect matcher.find(mut cache, input, 0) is None
     expect cache.flushes() > 3
     input[90000] = b'a'
