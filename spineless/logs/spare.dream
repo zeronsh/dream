@@ -1,0 +1,170 @@
+use members.{members, nobody, one_moves, two_are_not}
+use rules.PLACES
+
+pub struct Spare {
+    top: Vec<usize>
+    below: Vec<usize>
+    ghost many: [usize; 0x0800_0000]
+    ghost pile: [[usize; 0x0800_0000]; 0x0800_0000]
+    ghost of: [usize; 0x0800_0000]
+    ghost index: [usize; 0x0800_0000]
+
+    invariant top.len <= PLACES && below.len == top.len
+    invariant of[0] == usize.MAX
+    invariant forall s in 0..top.len: of[s] < top.len || of[s] == usize.MAX
+    invariant forall p in 0..top.len: many[p] == members(of, p, top.len)
+    invariant forall p in 0..top.len: many[p] < PLACES && top[p] == under(pile[p], many[p])
+    invariant forall p in 0..top.len: forall i in 0..many[p]: is_spare(
+        pile,
+        of,
+        index,
+        top.len,
+        p,
+        i
+    )
+    invariant forall s in 0..top.len: of[s] < top.len implies
+        of[s] < PLACES && in_pile(pile[of[s]], many[of[s]], index[s], s, below[s])
+}
+
+ghost fn under(pile: [usize; 0x0800_0000], i: usize) -> usize {
+    if 0 < i && i < PLACES { pile[i - 1] } else { 0 }
+}
+
+ghost fn in_pile(
+    pile: [usize; 0x0800_0000],
+    many: usize,
+    i: usize,
+    s: usize,
+    below: usize
+) -> bool {
+    i < many && i < PLACES && pile[i] == s && below == under(pile, i)
+}
+
+ghost fn is_spare(
+    pile: [[usize; 0x0800_0000]; 0x0800_0000],
+    of: [usize; 0x0800_0000],
+    index: [usize; 0x0800_0000],
+    places: usize,
+    p: usize,
+    i: usize
+) -> bool {
+    p < PLACES &&
+        i < PLACES &&
+        1 <= pile[p][i] &&
+        pile[p][i] < min(places, PLACES) &&
+        of[pile[p][i]] == p &&
+        index[pile[p][i]] == i
+}
+
+ghost fn was_spare(s: Spare, p: usize, i: usize) -> bool {
+    is_spare(s.pile, s.of, s.index, s.top.len, p, i)
+}
+
+impl Spare {
+    pub fn new() -> Spare
+        needs Alloc
+        ensures result.top.len == 1 && !result.has(0)
+    {
+        Spare {
+            top: [0],
+            below: [0],
+            many: [0; 0x0800_0000],
+            pile: [[0; 0x0800_0000]; 0x0800_0000],
+            of: [usize.MAX; 0x0800_0000],
+            index: [0; 0x0800_0000]
+        }
+    }
+
+    pub ghost fn has(self, s: usize) -> bool { s < self.top.len && self.of[s] != usize.MAX }
+
+    pub fn put(mut self, p: usize, s: usize)
+        requires p < self.top.len && 1 <= s && s < self.top.len && !self.has(s)
+        ensures self.top.len == old(self).top.len &&
+            self.has(s) &&
+            self.of[s] == p &&
+            self.many[p] == old(self).many[p] + 1
+        ensures forall i in 0..self.top.len: i != s implies self.of[i] == old(self).of[i]
+        ensures forall i in 0..self.top.len: i != p implies self.many[i] == old(self).many[i]
+    {
+        let n = self.top.len
+        assert self.many[p] + 2 <= n by two_are_not(self.of, p, s, n)
+        ghost self.pile[p][self.many[p]] = s
+        ghost self.index[s] = self.many[p]
+        ghost self.of[s] = p
+        assert forall q in 0..n: members(self.of, q, n) ==
+            members(old(self).of, q, n) + if q == p { 1 } else { 0 } by one_moves(
+                old(self).of,
+                self.of,
+                s,
+                n
+            )
+        ghost self.many[p] = self.many[p] + 1
+        assert forall q in 0..n: forall i in 0..old(self).many[q]: was_spare(old(self), q, i) &&
+            is_spare(self.pile, self.of, self.index, n, q, i)
+        self.below[s] = self.top[p]
+        self.top[p] = s
+    }
+
+    pub fn take(mut self, p: usize) -> usize
+        requires p < self.top.len && self.top[p] != 0
+        ensures result == old(self).top[p] &&
+            self.top.len == old(self).top.len &&
+            old(self).has(result) &&
+            old(self).of[result] == p &&
+            !self.has(result)
+        ensures forall i in 0..self.top.len: i != result implies self.of[i] == old(self).of[i]
+        ensures forall i in 0..self.top.len: self.many[i] ==
+            old(self).many[i] - if i == p { 1 } else { 0 }
+    {
+        let n = self.top.len
+        let s = self.top[p]
+        assert was_spare(old(self), p, self.many[p] - 1)
+        ghost self.many[p] = self.many[p] - 1
+        ghost self.of[s] = usize.MAX
+        assert forall q in 0..n: members(self.of, q, n) + (if q == p { 1 } else { 0 }) ==
+            members(old(self).of, q, n) by one_moves(old(self).of, self.of, s, n)
+        assert forall q in 0..n: forall i in 0..self.many[q]: was_spare(old(self), q, i) &&
+            is_spare(self.pile, self.of, self.index, n, q, i)
+        assert forall i in 0..n: self.of[i] < n implies
+            in_pile(
+                old(self).pile[self.of[i]],
+                old(self).many[self.of[i]],
+                self.index[i],
+                i,
+                self.below[i]
+            ) &&
+                in_pile(
+                    self.pile[self.of[i]],
+                    self.many[self.of[i]],
+                    self.index[i],
+                    i,
+                    self.below[i]
+                )
+        self.top[p] = self.below[s]
+        s
+    }
+
+    pub fn grow(mut self)
+        needs Alloc
+        requires 1 <= self.top.len && self.top.len < PLACES
+        ensures self.top.len == old(self).top.len + 1 &&
+            !self.has(old(self).top.len) &&
+            self.many[old(self).top.len] == 0 &&
+            self.top[old(self).top.len] == 0
+        ensures forall i in 0..old(self).top.len: self.of[i] == old(self).of[i] &&
+            self.many[i] == old(self).many[i]
+    {
+        let n = self.top.len
+        ghost self.of[n] = usize.MAX
+        ghost self.many[n] = 0
+        assert forall q in 0..n: forall i in 0..self.many[q]: was_spare(old(self), q, i) &&
+            is_spare(self.pile, self.of, self.index, n + 1, q, i)
+        assert forall i in 0..n: self.of[i] < n + 1 implies
+            in_pile(self.pile[self.of[i]], self.many[self.of[i]], self.index[i], i, self.below[i])
+        assert forall q in 0..n: members(self.of, q, n + 1) ==
+            members(old(self).of, q, n) by one_moves(old(self).of, self.of, n, n)
+        assert members(self.of, n, n + 1) == 0 by nobody(self.of, n, n + 1)
+        self.top.push(0)
+        self.below.push(0)
+    }
+}

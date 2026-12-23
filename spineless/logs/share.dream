@@ -1,0 +1,458 @@
+use blocks.{Rule, held}
+use level.{all_pull, eight, four, is_level, level, spread}
+use marks.Marks
+use rules.{BLOCKS, LIMIT, PULL, pulled}
+use side.{blocks_only, small}
+use tree.Tree
+
+pub struct Share<S: Marks> {
+    pull: Vec<i32>
+    given: Vec<i32>
+    base: Vec<i32>
+    bends: Vec<bool>
+    asks: Vec<bool>
+    low: S
+    asked: S
+    ghost level: [i64; 0x0800_0000]
+}
+
+pub fn whole(size: [i32], pull: [i32], given: [i32], s: usize) -> i32
+    requires s < size.len && s < pull.len && s < given.len
+{
+    if pull[s] == 0 { size[s] } else { given[s] }
+}
+
+pub ghost fn all_known(
+    owner: [usize],
+    rules: [Rule],
+    size: [i32],
+    pull: [i32],
+    given: [i32]
+) -> bool {
+    all_pull(size, pull, rules) &&
+        given.len == size.len &&
+        size.len == 8 * owner.len &&
+        small(size) &&
+        small(given)
+}
+
+pub ghost fn gets_its_share(
+    owner: [usize],
+    rules: [Rule],
+    size: [i32],
+    pull: [i32],
+    given: [i32],
+    level: [i64; 0x0800_0000],
+    s: usize
+) -> bool
+    requires all_known(owner, rules, size, pull, given) && s < size.len
+{
+    owner[s / 8] < min(size.len, level.len) && {
+        let p = owner[s / 8]
+        let room = whole(size, pull, given, p) as i64 - rules[p].own
+        if rules[p].along {
+            is_level(owner, size, pull, rules, p, room, level[p]) &&
+                given[s] == pulled(size[s], pull[s], rules[s].least, rules[s].most, level[p])
+        } else {
+            given[s] == held(room, rules[s])
+        }
+    }
+}
+
+pub fn clamped(room: i64) -> i32
+    ensures 0 <= result && result <= LIMIT
+{
+    max(0, min(room, LIMIT as i64)) as i32
+}
+
+ghost fn a_clamped_room_is_enough(rule: Rule, room: i64)
+    ensures held(clamped(room) as i64, rule) == held(room, rule)
+{}
+
+pub fn share_of(along: bool, size: i32, pull: i32, rule: Rule, base: i32) -> i32
+    requires 0 <= size &&
+        size <= LIMIT &&
+        0 <= pull &&
+        pull <= PULL &&
+        -LIMIT <= base &&
+        base <= LIMIT
+    ensures 0 <= result && result <= LIMIT
+{
+    if along {
+        pulled(size, pull, rule.least, rule.most, base as i64)
+    } else {
+        held(base as i64, rule)
+    }
+}
+
+pub ghost fn fitting<S: Marks>(r: Share<S>, t: Tree, rules: [Rule], size: [i32]) -> bool {
+    size.len == t.first.len &&
+        all_known(t.owner, rules, size, r.pull, r.given) &&
+        r.bends.len == size.len &&
+        r.asks.len == size.len &&
+        r.base.len == t.owner.len &&
+        (forall b in 0..r.base.len: -LIMIT <= r.base[b] && r.base[b] <= LIMIT) &&
+        t.owner.len <= r.asked.end() &&
+        blocks_only(r.low, t.owner.len) &&
+        (forall s in 0..size.len: r.pull[s] != 0 implies s >= 8) &&
+        forall p in 0..size.len: r.bends[p] implies t.first[p] != 0
+}
+
+pub ghost fn has_base<S: Marks>(r: Share<S>, t: Tree, rules: [Rule], size: [i32], p: usize) -> bool
+    requires fitting(r, t, rules, size) && p < size.len && t.first[p] != 0
+{
+    let room = whole(size, r.pull, r.given, p) as i64 - rules[p].own
+    let base = r.base[t.first[p]]
+    if rules[p].along {
+        is_level(t.owner, size, r.pull, rules, p, room, base as i64) && r.level[p] == base as i64
+    } else {
+        base == clamped(room)
+    }
+}
+
+pub ghost fn is_based<S: Marks>(r: Share<S>, t: Tree, rules: [Rule], size: [i32], p: usize) -> bool
+    requires fitting(r, t, rules, size) && p < size.len
+{
+    r.bends[p] implies r.low.has(t.first[p]) || has_base(r, t, rules, size, p)
+}
+
+pub ghost fn is_handed<S: Marks>(r: Share<S>, t: Tree, rules: [Rule], size: [i32], s: usize) -> bool
+    requires fitting(r, t, rules, size) && s < size.len
+{
+    r.pull[s] != 0 && r.bends[t.owner[s / 8]] implies
+        r.low.has(s / 8) ||
+            r.given[s] ==
+                share_of(
+                    rules[t.owner[s / 8]].along,
+                    size[s],
+                    r.pull[s],
+                    rules[s],
+                    r.base[t.first[t.owner[s / 8]]]
+                )
+}
+
+pub ghost fn is_fine<S: Marks>(r: Share<S>, t: Tree, rules: [Rule], size: [i32]) -> bool {
+    fitting(r, t, rules, size) &&
+        (forall p in 0..size.len: is_based(r, t, rules, size, p)) &&
+        forall s in 0..size.len: is_handed(r, t, rules, size, s)
+}
+
+pub ghost fn who_is_handed_gets_its_share<S: Marks>(
+    r: Share<S>,
+    t: Tree,
+    rules: [Rule],
+    size: [i32],
+    s: usize
+)
+    requires fitting(r, t, rules, size) &&
+        s < size.len &&
+        r.pull[s] != 0 &&
+        r.bends[t.owner[s / 8]] &&
+        is_based(r, t, rules, size, t.owner[s / 8]) &&
+        is_handed(r, t, rules, size, s) &&
+        !r.low.has(s / 8) &&
+        !r.low.has(t.first[t.owner[s / 8]])
+    ensures gets_its_share(t.owner, rules, size, r.pull, r.given, r.level, s)
+{
+    let p = t.owner[s / 8]
+    a_clamped_room_is_enough(rules[s], whole(size, r.pull, r.given, p) as i64 - rules[p].own)
+}
+
+pub ghost fn is_same_kid(
+    a: [i32],
+    b: [i32],
+    pull: [i32],
+    pulls: [i32],
+    rules: [Rule],
+    more: [Rule],
+    s: usize
+) -> bool {
+    s < a.len &&
+        s < b.len &&
+        s < pull.len &&
+        s < pulls.len &&
+        s < rules.len &&
+        s < more.len &&
+        a[s] == b[s] &&
+        pull[s] == pulls[s] &&
+        rules[s].least == more[s].least &&
+        rules[s].most == more[s].most
+}
+
+ghost fn four_alike(
+    a: [i32],
+    b: [i32],
+    pull: [i32],
+    pulls: [i32],
+    rules: [Rule],
+    more: [Rule],
+    at: i64,
+    s: usize
+)
+    requires all_pull(a, pull, rules) &&
+        all_pull(b, pulls, more) &&
+        s + 4 <= a.len &&
+        s + 4 <= b.len &&
+        -(LIMIT as i64) <= at &&
+        at <= LIMIT as i64
+    requires forall i in s..s + 4: is_same_kid(a, b, pull, pulls, rules, more, i)
+    ensures four(a, pull, rules, at, s) == four(b, pulls, more, at, s)
+{
+    assert is_same_kid(a, b, pull, pulls, rules, more, s) &&
+        is_same_kid(a, b, pull, pulls, rules, more, s + 1)
+    assert is_same_kid(a, b, pull, pulls, rules, more, s + 2) &&
+        is_same_kid(a, b, pull, pulls, rules, more, s + 3)
+}
+
+pub ghost fn eight_alike(
+    a: [i32],
+    b: [i32],
+    pull: [i32],
+    pulls: [i32],
+    rules: [Rule],
+    more: [Rule],
+    at: i64,
+    block: usize
+)
+    requires all_pull(a, pull, rules) &&
+        all_pull(b, pulls, more) &&
+        8 * block + 8 <= a.len &&
+        8 * block + 8 <= b.len &&
+        -(LIMIT as i64) <= at &&
+        at <= LIMIT as i64
+    requires forall i in 8 * block..8 * block + 8: is_same_kid(a, b, pull, pulls, rules, more, i)
+    ensures eight(a, pull, rules, at, block) == eight(b, pulls, more, at, block)
+{
+    four_alike(a, b, pull, pulls, rules, more, at, 8 * block)
+    four_alike(a, b, pull, pulls, rules, more, at, 8 * block + 4)
+}
+
+ghost fn same_kids_same_spread(
+    owner: [usize],
+    a: [i32],
+    b: [i32],
+    pull: [i32],
+    pulls: [i32],
+    rules: [Rule],
+    more: [Rule],
+    p: usize,
+    at: i64,
+    blocks: usize
+)
+    requires all_pull(a, pull, rules) &&
+        all_pull(b, pulls, more) &&
+        blocks <= owner.len &&
+        a.len == 8 * owner.len &&
+        b.len == a.len &&
+        -(LIMIT as i64) <= at &&
+        at <= LIMIT as i64
+    requires forall s in 0..a.len: owner[s / 8] == p implies
+        is_same_kid(a, b, pull, pulls, rules, more, s)
+    ensures spread(owner, a, pull, rules, p, at, blocks) ==
+        spread(owner, b, pulls, more, p, at, blocks)
+{
+    if blocks > 0 {
+        same_kids_same_spread(owner, a, b, pull, pulls, rules, more, p, at, blocks - 1)
+        let n = 8 * (blocks - 1)
+        if owner[blocks - 1] == p {
+            assert forall s in n..n + 8: owner[s / 8] == p &&
+                is_same_kid(a, b, pull, pulls, rules, more, s)
+            eight_alike(a, b, pull, pulls, rules, more, at, blocks - 1)
+        }
+    }
+}
+
+ghost fn same_kids_same_level(
+    owner: [usize],
+    a: [i32],
+    b: [i32],
+    pull: [i32],
+    pulls: [i32],
+    rules: [Rule],
+    more: [Rule],
+    p: usize,
+    room: i64,
+    at: i64
+)
+    requires all_pull(b, pulls, more) &&
+        b.len == a.len &&
+        is_level(owner, a, pull, rules, p, room, at)
+    requires forall s in 0..a.len: owner[s / 8] == p implies
+        is_same_kid(a, b, pull, pulls, rules, more, s)
+    ensures is_level(owner, b, pulls, more, p, room, at)
+{
+    if at != -(LIMIT as i64) {
+        same_kids_same_spread(owner, a, b, pull, pulls, rules, more, p, at, owner.len)
+    }
+    if at != LIMIT as i64 {
+        same_kids_same_spread(owner, a, b, pull, pulls, rules, more, p, at + 1, owner.len)
+    }
+}
+
+pub ghost fn only_one_differs(
+    a: [i32],
+    b: [i32],
+    pull: [i32],
+    pulls: [i32],
+    rules: [Rule],
+    more: [Rule],
+    box: usize
+) -> bool {
+    a.len == b.len &&
+        rules.len == a.len &&
+        more.len == a.len &&
+        forall i in 0..a.len: i != box implies
+            is_same_kid(a, b, pull, pulls, rules, more, i) && identical(rules[i], more[i])
+}
+
+pub ghost fn kept<S: Marks>(was: Share<S>, now: Share<S>) -> bool {
+    identical(now.given, was.given) &&
+        identical(now.base, was.base) &&
+        identical(now.level, was.level) &&
+        now.low.end() == was.low.end() &&
+        forall b in 0..now.low.end(): was.low.has(b) implies now.low.has(b)
+}
+
+pub ghost fn a_base_stays<S: Marks>(
+    was: Share<S>,
+    now: Share<S>,
+    t: Tree,
+    rules: [Rule],
+    more: [Rule],
+    before: [i32],
+    size: [i32],
+    box: usize,
+    p: usize
+)
+    requires fitting(was, t, rules, before) &&
+        fitting(now, t, more, size) &&
+        kept(was, now) &&
+        only_one_differs(before, size, was.pull, now.pull, rules, more, box) &&
+        p < size.len &&
+        box < size.len
+    requires is_based(was, t, rules, before, p)
+    requires now.bends[p] && !now.low.has(t.first[p]) implies
+        was.bends[p] &&
+            (p != box ||
+                more[p].own == rules[p].own &&
+                    more[p].along == rules[p].along &&
+                    whole(size, now.pull, now.given, p) == whole(before, was.pull, was.given, p)) &&
+            (box < 8 ||
+                p != t.owner[box / 8] ||
+                !more[p].along ||
+                is_same_kid(before, size, was.pull, now.pull, rules, more, box))
+    ensures is_based(now, t, more, size, p)
+{
+    if now.bends[p] && !now.low.has(t.first[p]) && more[p].along {
+        assert has_base(was, t, rules, before, p) && t.owner[0] == usize.MAX
+        assert forall i in 0..size.len: t.owner[i / 8] == p implies
+            is_same_kid(before, size, was.pull, now.pull, rules, more, i)
+        same_kids_same_level(
+            t.owner,
+            before,
+            size,
+            was.pull,
+            now.pull,
+            rules,
+            more,
+            p,
+            whole(size, now.pull, now.given, p) as i64 - more[p].own,
+            now.base[t.first[p]] as i64
+        )
+    }
+}
+
+pub ghost fn a_share_stays<S: Marks>(
+    was: Share<S>,
+    now: Share<S>,
+    t: Tree,
+    rules: [Rule],
+    more: [Rule],
+    before: [i32],
+    size: [i32],
+    box: usize,
+    s: usize
+)
+    requires fitting(was, t, rules, before) &&
+        fitting(now, t, more, size) &&
+        kept(was, now) &&
+        only_one_differs(before, size, was.pull, now.pull, rules, more, box) &&
+        s < size.len &&
+        box < size.len
+    requires is_handed(was, t, rules, before, s)
+    requires now.pull[s] != 0 && now.bends[t.owner[s / 8]] && !now.low.has(s / 8) implies
+        was.bends[t.owner[s / 8]] &&
+            more[t.owner[s / 8]].along == rules[t.owner[s / 8]].along &&
+            (s != box ||
+                now.pull[s] == was.pull[s] &&
+                    more[s].least == rules[s].least &&
+                    more[s].most == rules[s].most &&
+                    (more[t.owner[s / 8]].along implies size[s] == before[s]))
+    ensures is_handed(now, t, more, size, s)
+{
+    if s != box { assert is_same_kid(before, size, was.pull, now.pull, rules, more, s) }
+}
+
+fn base_of<S: Marks>(r: Share<S>, t: Tree, rules: [Rule], size: [i32], p: usize) -> i32
+    requires fitting(r, t, rules, size) && p < size.len && t.first[p] != 0
+    ensures -LIMIT <= result && result <= LIMIT
+    ensures if rules[p].along {
+        is_level(
+            t.owner,
+            size,
+            r.pull,
+            rules,
+            p,
+            whole(size, r.pull, r.given, p) as i64 - rules[p].own,
+            result as i64
+        )
+    } else {
+        result == clamped(whole(size, r.pull, r.given, p) as i64 - rules[p].own)
+    }
+{
+    assert rules.len == t.first.len
+    let room = whole(size, r.pull, r.given, p) as i64 - rules[p].own
+    if rules[p].along { level(t, size, r.pull, rules, p, room) as i32 } else { clamped(room) }
+}
+
+pub fn set_base<S: Marks>(mut r: Share<S>, t: Tree, rules: [Rule], size: [i32], p: usize) -> bool
+    requires fitting(r, t, rules, size) && p < size.len && t.first[p] != 0
+    ensures fitting(r, t, rules, size) && has_base(r, t, rules, size, p)
+    ensures forall q in 0..size.len: q != p && is_based(old(r), t, rules, size, q) implies
+        is_based(r, t, rules, size, q)
+    ensures forall s in 0..size.len: (t.owner[s / 8] != p || !result) &&
+        is_handed(old(r), t, rules, size, s) implies is_handed(r, t, rules, size, s)
+    ensures result == (r.base[t.first[p]] != old(r).base[t.first[p]]) &&
+        forall b in 0..r.base.len: b != t.first[p] implies r.base[b] == old(r).base[b]
+    ensures identical(r.pull, old(r).pull) &&
+        identical(r.given, old(r).given) &&
+        identical(r.bends, old(r).bends) &&
+        identical(r.asks, old(r).asks) &&
+        identical(r.low, old(r).low) &&
+        identical(r.asked, old(r).asked)
+{
+    let v = base_of(r, t, rules, size, p)
+    let news = v != r.base[t.first[p]]
+    if news { r.base[t.first[p]] = v }
+    ghost r.level[p] = v as i64
+    assert fitting(r, t, rules, size)
+    news
+}
+
+pub ghost fn shared(
+    owner: [usize],
+    rules: [Rule],
+    size: [i32],
+    pull: [i32],
+    given: [i32],
+    bends: [bool],
+    level: [i64; 0x0800_0000]
+) -> bool {
+    all_known(owner, rules, size, pull, given) &&
+        bends.len == size.len &&
+        forall s in 0..size.len: pull[s] != 0 implies
+            s >= 8 &&
+                owner[s / 8] < size.len &&
+                (bends[owner[s / 8]] implies
+                    gets_its_share(owner, rules, size, pull, given, level, s))
+}

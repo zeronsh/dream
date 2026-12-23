@@ -1,0 +1,299 @@
+use members.{members, nobody, one_moves, two_are_not}
+use rules.PLACES
+
+pub struct Order {
+    count: Vec<usize>
+    head: Vec<usize>
+    tail: Vec<usize>
+    before: Vec<usize>
+    after: Vec<usize>
+    ghost kid: [[usize; 0x0800_0000]; 0x0800_0000]
+    ghost parent: [usize; 0x0800_0000]
+    ghost index: [usize; 0x0800_0000]
+
+    invariant 1 <= count.len &&
+        count.len <= PLACES &&
+        before.len == count.len &&
+        after.len == count.len &&
+        head.len == count.len &&
+        tail.len == count.len
+    invariant parent[0] == usize.MAX
+    invariant count.len <= PLACES &&
+        before.len == count.len &&
+        after.len == count.len &&
+        head.len == count.len &&
+        tail.len == count.len
+    invariant forall s in 0..count.len: parent[s] < count.len || parent[s] == usize.MAX
+    invariant forall p in 0..count.len: count[p] < PLACES &&
+        count[p] == members(parent, p, count.len)
+    invariant forall p in 0..count.len: head[p] == at(kid[p], count[p], 0) &&
+        tail[p] == if count[p] == 0 { 0 } else { kid[p][count[p] - 1] }
+    invariant forall s in 1..count.len: parent[s] < count.len implies
+        in_place(kid[parent[s]], count[parent[s]], index[s], s)
+    invariant forall s in 1..count.len: parent[s] < count.len implies
+        linked(kid[parent[s]], count[parent[s]], index[s], before[s], after[s])
+    invariant forall p in 0..count.len: forall i in 0..count[p]: is_kid(
+        kid,
+        parent,
+        index,
+        count.len,
+        p,
+        i
+    )
+}
+
+ghost fn at(kids: [usize; 0x0800_0000], count: usize, i: usize) -> usize {
+    if i < min(count, PLACES) { kids[i] } else { 0 }
+}
+
+pub ghost fn in_place(kids: [usize; 0x0800_0000], count: usize, i: usize, s: usize) -> bool {
+    i < min(count, PLACES) && kids[i] == s
+}
+
+ghost fn linked(
+    kids: [usize; 0x0800_0000],
+    count: usize,
+    i: usize,
+    before: usize,
+    after: usize
+) -> bool {
+    i < PLACES &&
+        before == (if i == 0 { 0 } else { kids[i - 1] }) &&
+        after == at(kids, count, i + 1)
+}
+
+pub ghost fn was_kid(k: Order, p: usize, i: usize) -> bool {
+    is_kid(k.kid, k.parent, k.index, k.count.len, p, i)
+}
+
+ghost fn is_kid(
+    kid: [[usize; 0x0800_0000]; 0x0800_0000],
+    parent: [usize; 0x0800_0000],
+    index: [usize; 0x0800_0000],
+    slots: usize,
+    p: usize,
+    i: usize
+) -> bool {
+    p < PLACES &&
+        i < PLACES &&
+        1 <= kid[p][i] &&
+        kid[p][i] < min(slots, PLACES) &&
+        parent[kid[p][i]] == p &&
+        index[kid[p][i]] == i
+}
+
+pub ghost fn adopted(a: Order, b: Order, p: usize, left: usize, s: usize) -> bool {
+    a.count.len == b.count.len &&
+        p < a.count.len &&
+        left < a.count.len &&
+        1 <= s &&
+        s < a.count.len &&
+        a.parent[s] == p &&
+        !b.holds(s) &&
+        a.index[s] == (if left == 0 { 0 } else { b.index[left] + 1 }) &&
+        a.index[0] == b.index[0] &&
+        (forall i in 0..a.count.len: i != s implies a.parent[i] == b.parent[i]) &&
+        (forall i in 0..a.count.len: a.count[i] == b.count[i] + if i == p { 1 } else { 0 }) &&
+        forall i in 1..a.count.len: i != s implies
+            a.index[i] ==
+                b.index[i] + if a.parent[i] == p && b.index[i] >= a.index[s] { 1 } else { 0 }
+}
+
+impl Order {
+    pub ghost fn last_is_a_kid(self, p: usize)
+        requires p < self.count.len && 0 < self.count[p]
+        ensures 1 <= self.tail[p] && self.holds(self.tail[p]) && self.parent[self.tail[p]] == p
+        ensures self.index[self.tail[p]] + 1 == self.count[p]
+    {
+        assert is_kid(self.kid, self.parent, self.index, self.count.len, p, self.count[p] - 1)
+    }
+
+    pub ghost fn first_is_a_kid(self, p: usize)
+        requires p < self.count.len
+        ensures if self.count[p] == 0 {
+            self.head[p] == 0
+        } else {
+            self.holds(self.head[p]) && self.parent[self.head[p]] == p && self.head[p] != 0
+        }
+    {
+        assert self.count[p] != 0 implies was_kid(self, p, 0)
+    }
+
+    pub ghost fn who_has_a_place_is_there(self, s: usize)
+        requires s != 0 && self.holds(s)
+        ensures in_place(self.kid[self.parent[s]], self.count[self.parent[s]], self.index[s], s)
+    {}
+
+    pub ghost fn no_kids_left(self, p: usize)
+        requires p < self.count.len && self.count[p] == 0
+        ensures forall i in 0..self.count.len: self.parent[i] != p
+    {
+        assert forall i in 0..self.count.len: self.parent[i] == p implies
+            in_place(self.kid[p], self.count[p], self.index[i], i)
+    }
+
+    pub fn new() -> Order
+        needs Alloc
+        ensures result.count.len == 1 && result.count[0] == 0 && !result.holds(0)
+    {
+        Order {
+            count: [0],
+            head: [0],
+            tail: [0],
+            before: [0],
+            after: [0],
+            kid: [[0; 0x0800_0000]; 0x0800_0000],
+            parent: [usize.MAX; 0x0800_0000],
+            index: [0; 0x0800_0000]
+        }
+    }
+
+    pub ghost fn holds(self, s: usize) -> bool { s < self.count.len && self.parent[s] != usize.MAX }
+
+    pub fn insert(mut self, p: usize, left: usize, s: usize)
+        requires p < self.count.len && 1 <= s && s < self.count.len && !self.holds(s)
+        requires left == 0 || self.holds(left) && self.parent[left] == p
+        ensures adopted(self, old(self), p, left, s) && self.holds(s)
+    {
+        let n = self.count.len
+        ghost let here = if left == 0 { 0 } else { self.index[left] + 1 }
+        let many = self.count[p]
+        assert many + 2 <= n by two_are_not(self.parent, p, s, n)
+        for i in 1..n
+            invariant self.index[0] == old(self).index[0]
+            invariant forall k in 1..n: self.index[k] ==
+                old(self).index[k] +
+                    if k < i && self.parent[k] == p && old(self).index[k] >= here { 1 } else { 0 }
+        {
+            ghost self.index[i] = if self.parent[i] == p && self.index[i] >= here {
+                self.index[i] + 1
+            } else {
+                self.index[i]
+            }
+        }
+        for k in 0..many
+            invariant forall i in 0..many + 1: self.kid[p][i] == if i <= many - k || i <= here {
+                old(self).kid[p][i]
+            } else {
+                old(self).kid[p][i - 1]
+            }
+            invariant forall q in 0..n: q != p implies self.kid[q] == old(self).kid[q]
+        {
+            ghost self.kid[p][many - k] = if many - k > here {
+                self.kid[p][many - k - 1]
+            } else {
+                self.kid[p][many - k]
+            }
+        }
+        ghost self.kid[p][here] = s
+        ghost self.index[s] = here
+        ghost self.parent[s] = p
+        assert forall q in 0..n: members(self.parent, q, n) ==
+            members(old(self).parent, q, n) + if q == p { 1 } else { 0 } by one_moves(
+                old(self).parent,
+                self.parent,
+                s,
+                n
+            )
+        let right = if left == 0 { self.head[p] } else { self.after[left] }
+        assert right == at(old(self).kid[p], many, here)
+        assert here < many implies
+            is_kid(old(self).kid, old(self).parent, old(self).index, n, p, here)
+        assert forall q in 0..n: forall i in 0..self.count[q]: q != p implies
+            was_kid(old(self), q, i) && is_kid(self.kid, self.parent, self.index, n, q, i)
+        assert forall i in 0..many + 1: (i < here implies was_kid(old(self), p, i)) &&
+            (i > here implies was_kid(old(self), p, i - 1)) &&
+            is_kid(self.kid, self.parent, self.index, n, p, i)
+        assert self.kid[p][many] == if here < many { old(self).kid[p][many - 1] } else { s }
+        self.before[s] = left
+        self.after[s] = right
+        if left == 0 { self.head[p] = s } else { self.after[left] = s }
+        if right == 0 { self.tail[p] = s } else { self.before[right] = s }
+        self.count[p] = many + 1
+    }
+
+    pub fn remove(mut self, p: usize, s: usize)
+        requires p < self.count.len && self.holds(s) && self.parent[s] == p
+        ensures self.count.len == old(self).count.len && !self.holds(s)
+        ensures forall i in 0..self.count.len: i != s implies self.parent[i] == old(self).parent[i]
+        ensures self.index[0] == old(self).index[0]
+        ensures forall i in 1..self.count.len: i != s implies
+            self.index[i] ==
+                old(self).index[i] - if self.parent[i] == p &&
+                    old(self).index[i] > old(self).index[s]
+                {
+                    1
+                } else {
+                    0
+                }
+        ensures forall i in 0..self.count.len: self.count[i] ==
+            old(self).count[i] - if i == p { 1 } else { 0 }
+    {
+        let n = self.count.len
+        ghost let here = self.index[s]
+        let many = self.count[p]
+        let left = self.before[s]
+        let right = self.after[s]
+        for i in 1..n
+            invariant self.index[0] == old(self).index[0]
+            invariant forall k in 1..n: self.index[k] ==
+                old(self).index[k] -
+                    if k < i && self.parent[k] == p && old(self).index[k] > here { 1 } else { 0 }
+        {
+            ghost self.index[i] = if self.parent[i] == p && self.index[i] > here {
+                self.index[i] - 1
+            } else {
+                self.index[i]
+            }
+        }
+        for i in 0..many - 1
+            invariant forall k in 0..many: self.kid[p][k] ==
+                if k < i && k >= here { old(self).kid[p][k + 1] } else { old(self).kid[p][k] }
+            invariant forall q in 0..n: q != p implies self.kid[q] == old(self).kid[q]
+        {
+            ghost self.kid[p][i] = if i >= here { self.kid[p][i + 1] } else { self.kid[p][i] }
+        }
+        ghost self.parent[s] = usize.MAX
+        assert forall q in 0..n: members(self.parent, q, n) + (if q == p { 1 } else { 0 }) ==
+            members(old(self).parent, q, n) by one_moves(old(self).parent, self.parent, s, n)
+        assert forall q in 0..n: forall i in 0..self.count[q]: q != p implies
+            was_kid(old(self), q, i) && is_kid(self.kid, self.parent, self.index, n, q, i)
+        assert forall i in 0..many - 1: (i < here implies was_kid(old(self), p, i)) &&
+            (i >= here implies was_kid(old(self), p, i + 1)) &&
+            is_kid(self.kid, self.parent, self.index, n, p, i)
+        assert left == (if here == 0 { 0 } else { old(self).kid[p][here - 1] }) &&
+            right == at(old(self).kid[p], many, here + 1)
+        assert here > 0 implies was_kid(old(self), p, here - 1)
+        assert here + 1 < many implies was_kid(old(self), p, here + 1)
+        assert at(self.kid[p], many - 1, 0) == if here == 0 { right } else { old(self).head[p] }
+        assert many > 1 implies
+            self.kid[p][many - 2] == if here == many - 1 { left } else { old(self).tail[p] }
+        if left == 0 { self.head[p] = right } else { self.after[left] = right }
+        if right == 0 { self.tail[p] = left } else { self.before[right] = left }
+        self.count[p] = many - 1
+    }
+
+    pub fn grow(mut self)
+        needs Alloc
+        requires self.count.len < PLACES
+        ensures self.count.len == old(self).count.len + 1 &&
+            !self.holds(old(self).count.len) &&
+            self.count[old(self).count.len] == 0
+        ensures forall i in 0..old(self).count.len: self.parent[i] == old(self).parent[i] &&
+            self.index[i] == old(self).index[i] &&
+            self.count[i] == old(self).count[i]
+    {
+        let n = self.count.len
+        ghost self.parent[n] = usize.MAX
+        assert forall q in 0..n: forall i in 0..self.count[q]: was_kid(old(self), q, i) &&
+            is_kid(self.kid, self.parent, self.index, n + 1, q, i)
+        assert forall q in 0..n: members(self.parent, q, n + 1) ==
+            members(old(self).parent, q, n) by one_moves(old(self).parent, self.parent, n, n)
+        assert members(self.parent, n, n + 1) == 0 by nobody(self.parent, n, n + 1)
+        self.count.push(0)
+        self.head.push(0)
+        self.tail.push(0)
+        self.before.push(0)
+        self.after.push(0)
+    }
+}
