@@ -1522,6 +1522,13 @@ fn fed(line: Line, bytes: [u8], cuts: [u8]) -> (Vec<u8>, String)
 {
     var own = Line.new(line.serves, line.gathers, line.limits, line.most_streams)
     var story = String.new()
+    for method in ["GET", "HEAD", "PUT"] {
+        if own.serves { break }
+        if own.begin_asking(method, "https", b"example.org", "/a") is Some(asking) {
+            own.put_field(b"x-y", b"z")
+            own.end_asking(asking, None, method != "PUT")
+        }
+    }
     var end = 0usize
     var at = 0usize
     var turn = 0usize
@@ -1546,7 +1553,24 @@ fn fed(line: Line, bytes: [u8], cuts: [u8]) -> (Vec<u8>, String)
                     own.send(i, b"abc", true)
                     own.release(i)
                 }
-                Ok(Cut(i)) => own.release(i)
+                Ok(Moved(i)) => {
+                    let s = own.on[i]
+                    let (id, status, received, is_over) = (
+                        s.id,
+                        s.head.status,
+                        s.received,
+                        s.there_ended
+                    )
+                    story.push_str("moved {id} {status} {received};")
+                    var some = [0u8; 7]
+                    story.push_str("read {own.read(i, mut some)};")
+                    if own.on[i].head_only || own.on[i].here_ended == is_over { continue }
+                    own.send(i, b"abc", true)
+                }
+                Ok(Cut(i)) => {
+                    story.push_str("cut {own.on[i].id};")
+                    own.release(i)
+                }
                 Ok(_) => {}
             }
             expect own.open <= own.most_streams && own.held <= 1 << 23 && own.awaiting <= own.open
@@ -1563,17 +1587,27 @@ test "frames mean the same however they are cut"(frames: Vec<(u8, u8, u8, Vec<u8
         put_head(mut bytes, min(body.len, 60000), kind % 11, flags, id as u32 % 8)
         bytes.extend(body[..min(body.len, 60000)])
     }
-    for gathers in [true, false] {
-        let line = Line.new(true, gathers, Limits { body: 5000 }, 3)
+    for (serves, gathers) in [(true, true), (true, false), (false, false)] {
+        let line = Line.new(serves, gathers, Limits { body: 5000 }, 3)
         let (whole, first) = fed(line, bytes, [])
         let (cut, second) = fed(line, bytes, cuts)
         expect first == second && whole == cut
     }
 }
 
-test "whatever a server hears, it goes on or says goodbye"(bytes: [u8], cuts: [u8]) {
-    let line = Line.new(true, true, Limits {}, 3)
-    let (whole, first) = fed(line, bytes, [])
-    let (cut, second) = fed(line, bytes, cuts)
-    expect first == second && whole == cut
+@case(
+    b"\x00\x00\x00\x04\x00\x00\x00\x00\x00\x00\x00\x04\x01\x05\x00\x00\x00\x01\x82\x87\x04\x00",
+    []
+)
+@case(
+    b"\x00\x00\x00\x04\x00\x00\x00\x00\x00\x00\x00\x03\x01\x05\x00\x00\x00\x01\x82\x87\x84\x00\x00\x00\x01\x05\x00\x00\x00\x03",
+    []
+)
+test "whatever a line hears, it goes on or says goodbye"(bytes: [u8], cuts: [u8]) {
+    for serves in [true, false] {
+        let line = Line.new(serves, serves, Limits {}, 3)
+        let (whole, first) = fed(line, bytes, [])
+        let (cut, second) = fed(line, bytes, cuts)
+        expect first == second && whole == cut
+    }
 }

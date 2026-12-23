@@ -150,6 +150,12 @@ impl Head {
         self.at = 0
         self.started = false
         self.skipped = false
+        self.method = 0
+        self.method_end = 0
+        self.target = 0
+        self.target_end = 0
+        self.path = 0
+        self.path_end = 0
         self.hosts = 0
         self.host = 0
         self.host_end = 0
