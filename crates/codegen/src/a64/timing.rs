@@ -8,7 +8,7 @@ const SERIAL: u32 = 24;
 pub fn kind(i: &MInst) -> Option<Kind> {
     Some(match i.op {
         Op::Copy => Kind::Move,
-        Op::Plain => Kind::ALL[i.sub as usize],
+        Op::Plain | Op::Carry => Kind::ALL[i.sub as usize],
         Op::Jcc | Op::TrapIf => Kind::Jcc,
         Op::Jmp => Kind::Jmp,
         _ => return None,

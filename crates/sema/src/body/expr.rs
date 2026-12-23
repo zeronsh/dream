@@ -601,26 +601,27 @@ impl<'a> Fcx<'a> {
             }
             return self.compare_call(op, a, b, span);
         }
-        let l = &self.cx.lang;
-        let tr = match op {
-            ast::BinOp::Add => l.add,
-            ast::BinOp::Sub => l.sub,
-            ast::BinOp::Mul => l.mul,
-            ast::BinOp::Div => l.div,
-            ast::BinOp::Rem => l.rem,
-            ast::BinOp::BitAnd => l.bit_and,
-            ast::BinOp::BitOr => l.bit_or,
-            ast::BinOp::BitXor => l.bit_xor,
-            ast::BinOp::Shl => l.shl,
-            ast::BinOp::Shr => l.shr,
-            _ => DefId::NONE,
-        };
-        if tr.is_some()
-            && let Some(r) = self.operator_call(tr, None, vec![a, b], span)
-        {
+        if let Some(r) = self.operator_call(self.operator_trait(op, false), None, vec![a, b], span) {
             return r;
         }
         self.bad_operands(op, a, b, span)
+    }
+    fn operator_trait(&self, op: ast::BinOp, assigns: bool) -> DefId {
+        let l = &self.cx.lang;
+        let (plain, assigning) = match op {
+            ast::BinOp::Add => (l.add, l.add_assign),
+            ast::BinOp::Sub => (l.sub, l.sub_assign),
+            ast::BinOp::Mul => (l.mul, l.mul_assign),
+            ast::BinOp::Div => (l.div, l.div_assign),
+            ast::BinOp::Rem => (l.rem, l.rem_assign),
+            ast::BinOp::BitAnd => (l.bit_and, l.bit_and_assign),
+            ast::BinOp::BitOr => (l.bit_or, l.bit_or_assign),
+            ast::BinOp::BitXor => (l.bit_xor, l.bit_xor_assign),
+            ast::BinOp::Shl => (l.shl, l.shl_assign),
+            ast::BinOp::Shr => (l.shr, l.shr_assign),
+            _ => (DefId::NONE, DefId::NONE),
+        };
+        if assigns { assigning } else { plain }
     }
     fn bad_operands(&mut self, op: ast::BinOp, left: ExprId, right: ExprId, span: Span) -> ExprId {
         let (a, b) = (self.see_through(self.shallow_ty(left)), self.see_through(self.shallow_ty(right)));
@@ -666,7 +667,7 @@ impl<'a> Fcx<'a> {
         self.push(ExprKind::Error, t, span)
     }
     pub fn operator_call(&mut self, tr: DefId, name: Option<Symbol>, ids: Vec<ExprId>, span: Span) -> Option<ExprId> {
-        let methods = &self.cx.p.traits[&tr].methods;
+        let methods = &self.cx.p.traits.get(&tr)?.methods;
         let (_, m) = *match name {
             Some(n) => methods.iter().find(|m| m.0 == n)?,
             None => methods.first()?,
@@ -674,7 +675,7 @@ impl<'a> Fcx<'a> {
         let t = self.see_through(self.shallow_ty(ids[0]));
         let n = self.cx.p.traits[&tr].generics.params.len() - 1;
         let args: Vec<Ty> = (0..n).map(|i| if i == 0 && ids.len() > 1 { self.see_through(self.shallow_ty(ids[1])) } else { self.s.infer.fresh(Kind::Any, span) }).collect();
-        if (tr == self.cx.lang.shl || tr == self.cx.lang.shr) && self.s.infer.kind(args[0]) == Some(Kind::Int) {
+        if [self.cx.lang.shl, self.cx.lang.shr, self.cx.lang.shl_assign, self.cx.lang.shr_assign].contains(&tr) && self.s.infer.kind(args[0]) == Some(Kind::Int) {
             self.s.infer.unify(args[0], Ty::U32);
         }
         let wanted = TraitRef { def: tr, args: intern_tys(&args) };
@@ -876,6 +877,9 @@ impl<'a> Fcx<'a> {
                 return self.push(ExprKind::Error, Ty::UNIT, span);
             }
             return self.push(ExprKind::AssignOp { op: bop, ov, place: p, value: v }, Ty::UNIT, span);
+        }
+        if let Some(r) = self.operator_call(self.operator_trait(op, true), None, vec![p, v], span) {
+            return r;
         }
         if !self.repeatable(p) {
             self.diags.push(Diag::error("E0208", self.span_of(p), "the place would be evaluated twice").note("store the index in a variable first"));

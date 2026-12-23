@@ -50,12 +50,16 @@ fn compile(m: &Module, cpu: Option<&Cpu>) -> Vec<Option<Code>> {
 fn reached(c: &Code) -> Result<Vec<Decoded>, String> {
     let tables = c.rodata_relocs.iter().chain(&c.relocs).filter_map(|r| if let RelocTarget::Code(to) = r.target { Some(to) } else { None });
     let mut found = BTreeMap::new();
-    let mut work: Vec<u32> = std::iter::once(0).chain(tables).collect();
+    let mut tables: Vec<u32> = tables.collect();
+    let mut work = vec![0];
     while let Some(mut at) = work.pop() {
         while !found.contains_key(&at) && (at as usize) < c.bytes.len() {
             let d = decode(&c.bytes, at)?;
             found.insert(at, d);
             work.extend(d.args().iter().filter_map(|a| if let Arg::Code(to) = a.0 { (0..c.bytes.len() as i64).contains(&to).then_some(to as u32) } else { None }));
+            if d.op == Op::Jmp && !matches!(d.arg(0), Arg::Code(_)) {
+                work.append(&mut tables);
+            }
             if matches!(d.op, Op::Jmp | Op::Ret | Op::Ud2) {
                 break;
             }

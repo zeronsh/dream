@@ -72,9 +72,19 @@ impl Isel<'_, X64> {
             Ovf(o, a, b) => {
                 let flag = Value(r.0 + 1);
                 let k = self.ovf(o, a, b, r);
-                if self.needed(flag) {
+                let joined = matches!(o, CkOp::UAdd | CkOp::USub) && k == Cond::B as u8 && self.joins_carry(flag);
+                if self.needed(flag) && !(joined && self.single(flag)) {
                     let d = self.reg(flag);
                     self.setcc(k, d);
+                }
+            }
+            Carry(subtracts, a, b, c) => {
+                let flag = Value(r.0 + 1);
+                let joined = self.joins_carry(flag);
+                self.add_with_carry(subtracts, a, b, c, r);
+                if self.needed(flag) && !(joined && self.single(flag)) {
+                    let d = self.reg(flag);
+                    self.setcc(Cond::B as u8, d);
                 }
             }
             MulWide(signed, a, b) => {
@@ -269,6 +279,35 @@ impl Isel<'_, X64> {
     fn compares_scalars(&self, v: Value) -> bool {
         self.single(v) && !self.needed(v) && (matches!(self.def(v), Some(Inst::Cmp(_, a, _) | Inst::Fcmp(_, a, _)) if !self.ty(a).is_vector()) || self.order(v).is_some())
     }
+    fn is_carry(&self, v: Value) -> bool {
+        let Def::Inst(i, 1) = self.f.values[v].def else { return false };
+        matches!(self.f.insts[i].op, Inst::Carry(..) | Inst::Ovf(CkOp::UAdd | CkOp::USub, ..))
+    }
+    fn into_carry(&mut self, v: Value) {
+        let mut from = self.reg(v);
+        if self.out.vregs[from].is_remat() {
+            let held = self.gpr();
+            self.copy(held, from);
+            from = held;
+        }
+        let t = self.gpr();
+        self.push(MInst::new(Op::Carry, 1), &[Opnd::tied(t, 1)], &[Opnd::reg(from)]);
+        self.use_flags();
+    }
+    fn add_with_carry(&mut self, subtracts: bool, a: Value, b: Value, c: Value, r: Value) {
+        let (a, b) = if subtracts { (a, b) } else { self.prefer_load_second(a, b, 8) };
+        let mut x = self.reg(a);
+        if self.out.vregs[x].is_remat() {
+            let held = self.gpr();
+            self.copy(held, x);
+            x = held;
+        }
+        let y = self.imm32(b).map_or_else(|| self.rm(b), Src::I);
+        let d = if self.needed(r) { self.reg(r) } else { self.gpr() };
+        self.into_carry(c);
+        self.alu_src(if subtracts { Alu::Sbb } else { Alu::Adc }, 8, d, x, y);
+        self.use_flags();
+    }
     fn zero_or_one(&mut self, v: Value, d: VReg) {
         let (z, zero) = (self.gpr(), self.int(0));
         self.copy(z, zero);
@@ -287,6 +326,9 @@ impl Isel<'_, X64> {
     }
 
     pub fn carries(&self, v: Value) -> bool {
+        if self.is_carry(v) {
+            return self.single(v) && !self.needed(v) && self.def_block(v) == self.cur;
+        }
         let Some(Inst::Cmp(k, a, b)) = self.def(v) else { return self.single(v) && !self.needed(v) && self.order(v).is_some_and(|o| !o.signed) };
         if !self.compares_scalars(v) || self.ty(a) == Type::B1 || self.iconst(a).is_some() {
             return false;
@@ -301,12 +343,17 @@ impl Isel<'_, X64> {
     }
     pub fn sets_carry(&self, v: Value) -> bool {
         match self.def(v) {
+            Some(Inst::Carry(..) | Inst::Ovf(..)) => true,
             Some(Inst::Cmp(Cc::Ult | Cc::Eq, ..)) => true,
             Some(Inst::Cmp(k, _, b)) => matches!((k, self.imm32(b)), (Cc::Ule, Some(_)) | (Cc::Ugt, None)),
             _ => self.order(v).is_some_and(|o| o.upright),
         }
     }
     pub fn carry(&mut self, v: Value) -> bool {
+        if self.is_carry(v) {
+            self.into_carry(v);
+            return true;
+        }
         let Some(Inst::Cmp(k, a, b)) = self.def(v) else {
             let o = self.order(v).unwrap();
             self.compare_in_order(v, o);
@@ -492,6 +539,14 @@ impl Isel<'_, X64> {
                 }
                 self.mark_done(i);
                 Some(self.ovf(o, a, b, first))
+            }
+            Inst::Carry(subtracts, a, b, c) if v.0 == first.0 + 1 => {
+                if !self.can_sink(i) {
+                    return None;
+                }
+                self.mark_done(i);
+                self.add_with_carry(subtracts, a, b, c, first);
+                Some(Cond::B as u8)
             }
             Inst::CmpXchg(p, e, n, _) if v.0 == first.0 + 1 => {
                 if !self.can_sink_effect(i) {
@@ -889,36 +944,52 @@ impl Isel<'_, X64> {
         if self.needed(v) || !self.single(v) || m.has(Mem::VOLATILE) {
             return false;
         }
-        let Some(Inst::Bin(o, a, b)) = self.def(v) else { return false };
         if self.ty(v) == Type::B1 {
             return false;
         }
-        let o = match o {
-            BinOp::Add => Alu::Add,
-            BinOp::Sub => Alu::Sub,
-            BinOp::And => Alu::And,
-            BinOp::Or => Alu::Or,
-            BinOp::Xor => Alu::Xor,
+        let Def::Inst(i, 0) = self.f.values[v].def else { return false };
+        let (o, a, b, carry) = match self.f.insts[i].op {
+            Inst::Bin(BinOp::Add, a, b) | Inst::Ovf(CkOp::UAdd, a, b) => (Alu::Add, a, b, None),
+            Inst::Bin(BinOp::Sub, a, b) | Inst::Ovf(CkOp::USub, a, b) => (Alu::Sub, a, b, None),
+            Inst::Bin(BinOp::And, a, b) => (Alu::And, a, b, None),
+            Inst::Bin(BinOp::Or, a, b) => (Alu::Or, a, b, None),
+            Inst::Bin(BinOp::Xor, a, b) => (Alu::Xor, a, b, None),
+            Inst::Carry(false, a, b, c) => (Alu::Adc, a, b, Some(c)),
+            Inst::Carry(true, a, b, c) => (Alu::Sbb, a, b, Some(c)),
             _ => return false,
         };
+        let flag = Value(v.0 + 1);
+        let sets_flag = !matches!(self.f.insts[i].op, Inst::Bin(..)) && self.uses[flag.0 as usize] > 0;
+        if sets_flag && !(self.single(flag) && self.needed(flag) && self.def_block(v) == self.cur) || self.done.contains(i.0 as usize) {
+            return false;
+        }
         let same = |s: &Self, x: Value| {
             let Some((i, ..)) = s.load_source(x) else { return false };
             matches!(s.f.insts[i].op, Inst::Load(_, q, qo, qm) if q == p && qo == off && !qm.has(Mem::VOLATILE))
         };
         let (x, y) = if same(self, a) {
             (a, b)
-        } else if o != Alu::Sub && same(self, b) {
+        } else if !matches!(o, Alu::Sub | Alu::Sbb) && same(self, b) {
             (b, a)
         } else {
             return false;
         };
+        let joined = sets_flag && self.joins_carry(flag);
+        self.mark_done(i);
         let k = self.imm32(y);
         let r = if k.is_none() { Some(self.reg(y)) } else { None };
         let am = self.fold_load(x).unwrap();
-        let flags = MInst::READS | MInst::WRITES;
+        if let Some(c) = carry {
+            self.into_carry(c);
+        }
+        let flags = MInst::READS | MInst::WRITES | if carry.is_some() || sets_flag { MInst::FLAGS_USED } else { 0 };
         match r {
             Some(r) => self.push_mem(MInst { sub: o as u8, flags, ..MInst::new(Op::MAlu, size) }, &[], &[Opnd::reg(r)], am),
             None => self.push_mem(MInst { sub: o as u8, imm: k.unwrap(), flags: flags | MInst::HAS_IMM, ..MInst::new(Op::MAluImm, size) }, &[], &[], am),
+        }
+        if sets_flag && !joined {
+            let d = self.reg(flag);
+            self.setcc(Cond::B as u8, d);
         }
         true
     }

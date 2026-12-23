@@ -291,6 +291,7 @@ pub enum Inst {
     Ck(CkOp, Value, Value),
     Ovf(CkOp, Value, Value),
     MulWide(bool, Value, Value),
+    Carry(bool, Value, Value, Value),
     Check(Value, TrapCode),
     Assume(Value),
     Valid(Value, Value, u32),
@@ -679,6 +680,7 @@ impl Function {
             }
             Ovf(_, a, _) => ResultTys::two(t(a), Type::B1),
             MulWide(..) => ResultTys::two(Type::I64, Type::I64),
+            Carry(..) => ResultTys::two(Type::I64, Type::B1),
             MemEq(..) => ResultTys::one(Type::B1),
             Extract(a, _) | Reduce(_, a) => ResultTys::one(t(a).scalar()),
             Shuffle(a, _, m) => ResultTys::one(t(a).scalar().vec(self.consts[m].len() as u32)),
@@ -802,7 +804,7 @@ pub fn visit_direct(op: &mut Inst, mut f: impl FnMut(&mut Value)) -> Option<List
         }
         Un(_, a) | Cast(_, _, a) | Check(a, _) | Assume(a) | Load(_, a, ..) | Splat(_, a) | Extract(a, _) | Reduce(_, a)
         | AtomicLoad(_, a, _) | Prefetch(a) | BlackBox(a) => f(a),
-        Select(a, b, c) | Fma(a, b, c) | ShaRounds(a, b, c) | MaskStore(a, b, c, ..) | MemCopy(a, b, c, _) | MemMove(a, b, c, _) | MemSet(a, b, c, _) | MemEq(a, b, c)
+        Select(a, b, c) | Fma(a, b, c) | Carry(_, a, b, c) | ShaRounds(a, b, c) | MaskStore(a, b, c, ..) | MemCopy(a, b, c, _) | MemMove(a, b, c, _) | MemSet(a, b, c, _) | MemEq(a, b, c)
         | MemCmp(a, b, c) | CmpXchg(a, b, c, _) | SwitchStack { save: a, to: b, arg: c } => {
             f(a);
             f(b);

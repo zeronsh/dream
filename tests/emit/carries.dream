@@ -1,0 +1,71 @@
+@noinline
+pub fn add_four(mut r: [u64], a: [u64], b: [u64], start: bool) -> bool
+    requires a.len == r.len && b.len == r.len
+{
+    var c = start
+    var i = 0
+    while i + 4 <= r.len {
+        let (x0, c0) = a[i].carrying_add(b[i], c)
+        r[i] = x0
+        let (x1, c1) = a[i + 1].carrying_add(b[i + 1], c0)
+        r[i + 1] = x1
+        let (x2, c2) = a[i + 2].carrying_add(b[i + 2], c1)
+        r[i + 2] = x2
+        let (x3, c3) = a[i + 3].carrying_add(b[i + 3], c2)
+        r[i + 3] = x3
+        c = c3
+        i += 4
+    }
+    c
+}
+
+@noinline
+pub fn times_four(mut r: [u64], a: [u64], f: u64) -> u64
+    requires a.len == r.len
+{
+    var high = 0u64
+    var i = 0
+    while i + 4 <= r.len {
+        let (l0, h0) = a[i].mul_full(f)
+        let (p0, c0) = l0.overflowing_add(high)
+        let (l1, h1) = a[i + 1].mul_full(f)
+        let (p1, c1) = l1.carrying_add(h0, c0)
+        let (l2, h2) = a[i + 2].mul_full(f)
+        let (p2, c2) = l2.carrying_add(h1, c1)
+        let (l3, h3) = a[i + 3].mul_full(f)
+        let (p3, c3) = l3.carrying_add(h2, c2)
+        let top = h3 +% c3 as u64
+        let (s0, d0) = p0.overflowing_add(r[i])
+        r[i] = s0
+        let (s1, d1) = p1.carrying_add(r[i + 1], d0)
+        r[i + 1] = s1
+        let (s2, d2) = p2.carrying_add(r[i + 2], d1)
+        r[i + 2] = s2
+        let (s3, d3) = p3.carrying_add(r[i + 3], d2)
+        r[i + 3] = s3
+        high = top +% d3 as u64
+        i += 4
+    }
+    high
+}
+
+@noinline
+pub fn sum_by_comparing(a: (u64, u64, u64), b: (u64, u64, u64)) -> (u64, u64, u64) {
+    let x0 = a.0 +% b.0
+    let c0 = (x0 < a.0) as u64
+    let part = a.1 +% b.1
+    let x1 = part +% c0
+    let c1 = (part < a.1 || x1 < part) as u64
+    (x0, x1, a.2 +% b.2 +% c1)
+}
+
+fn main(args: [str])
+    needs Alloc, Out
+{
+    let n = args.len * 4 + 4
+    var r: Vec<u64> = [u64.MAX; n]
+    let a: Vec<u64> = [7; n]
+    let c = add_four(mut r, a, a, args.len == 1)
+    let high = times_four(mut r, a, n as u64)
+    Out.println("{c} {high} {r.len} {sum_by_comparing((r[0], r[1], r[2]), (r[3], r[2], r[4])):?}")
+}

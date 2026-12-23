@@ -166,7 +166,20 @@ pub fn holds(p: &Program, env: &[Bound], ty: Ty, t: TraitRef) -> bool {
     holds_in(p, env, ty, t, 0)
 }
 pub fn holds_in(p: &Program, env: &[Bound], ty: Ty, t: TraitRef, depth: u32) -> bool {
-    ty.has(flags::ERROR) || in_env(p, env, ty, t) || find_impl_in(p, env, t.def, ty, t.args, depth).is_some() || builtin(p, env, ty, t)
+    ty.has(flags::ERROR) || in_env(p, env, ty, t) || find_impl_in(p, env, t.def, ty, t.args, depth).is_some_and(|(im, _)| asks_more(p, im).is_none()) || builtin(p, env, ty, t)
+}
+
+const OPERATORS: [&str; 22] = [
+    "Add", "Sub", "Mul", "Div", "Rem", "Neg", "Not", "BitAnd", "BitOr", "BitXor", "Shl", "Shr", "AddAssign", "SubAssign", "MulAssign", "DivAssign", "RemAssign", "BitAndAssign", "BitOrAssign", "BitXorAssign", "ShlAssign", "ShrAssign",
+];
+pub fn is_operator(p: &Program, trait_: DefId) -> bool {
+    OPERATORS.iter().any(|n| p.lang.get(n) == Some(trait_))
+}
+pub fn asks_more(p: &Program, im: DefId) -> Option<Ty> {
+    let im = &p.impls[&im];
+    let ImplOf::Trait(t) = im.of else { return None };
+    let first = im.methods.values().find_map(|m| p.fns.get(m)?.needs.first().copied())?;
+    is_operator(p, t.def).then_some(first)
 }
 
 pub fn builtin(p: &Program, env: &[Bound], ty: Ty, t: TraitRef) -> bool {

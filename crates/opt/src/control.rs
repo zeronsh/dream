@@ -670,6 +670,7 @@ fn speculation_cost(f: &Function, b: Block) -> Option<u32> {
             Inst::Bin(o, ..) if o.is_float() => 3,
             Inst::Fma(..) | Inst::Un(UnOp::FFloor | UnOp::FCeil | UnOp::FRound | UnOp::FTrunc, _) => 4,
             Inst::MulWide(..) | Inst::Reduce(..) => 4,
+            Inst::Carry(..) => 1,
             _ => 1,
         };
     }

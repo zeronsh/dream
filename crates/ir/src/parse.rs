@@ -706,6 +706,7 @@ impl P {
             "ck" => Ck(sub!(CkOp), v!(), v!(,)),
             "ovf" => Ovf(sub!(CkOp), v!(), v!(,)),
             "mulwide" => MulWide(t == "s", v!(), v!(,)),
+            "carry" => Carry(t == "sub", v!(), v!(,), v!(,)),
             "check" => {
                 let c = sub!(TrapCode);
                 Check(v!(), c)

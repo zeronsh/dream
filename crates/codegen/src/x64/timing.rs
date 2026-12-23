@@ -133,7 +133,7 @@ pub fn kind(i: &MInst) -> Option<Kind> {
         Op::Lea => lea_kind(i),
         Op::Alu | Op::LockAlu | Op::LockAluImm if matches!(i.sub, 2 | 3) => Kind::Adc,
         Op::Alu | Op::MAlu | Op::Add | Op::Cmp | Op::MCmp | Op::Test | Op::Neg | Op::Not | Op::LockAlu | Op::Xadd | Op::RmwLoop | Op::CmpXchg => Kind::Alu,
-        Op::MAluImm | Op::AddImm | Op::CmpImm | Op::TestImm | Op::LockAluImm => Kind::AluImm,
+        Op::Carry | Op::MAluImm | Op::AddImm | Op::CmpImm | Op::TestImm | Op::LockAluImm => Kind::AluImm,
         Op::Imul | Op::Crc32 => Kind::Mul,
         Op::Sha => Kind::VMul32,
         Op::ImulImm => Kind::MulImm,

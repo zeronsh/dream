@@ -44,6 +44,17 @@ pub fn eval(f: &Function, op: &Inst, ty: Type, get: impl Fn(Value) -> Val) -> Re
             second = if u { Val::uninit(Type::I64) } else { Val::i64(hi as i64) };
             Val::build(ty, |_| (lo, sem::bin_undef(BinOp::Mul, ty, a.w[0], a.undef[0], b.w[0], b.undef[0])))
         }
+        Carry(subtracts, a, b, c) => {
+            let (a, b, c) = (get(a), get(b), get(c));
+            let (v, out) = sem::carry(subtracts, a.w[0], b.w[0], c.w[0] & 1 != 0);
+            if a.is_undef() || b.is_undef() || c.is_undef() {
+                second = Val::uninit(Type::B1);
+                Val::uninit(ty)
+            } else {
+                second = Val::b1(out);
+                Val::i64(v as i64)
+            }
+        }
         Addr { base, index, scale, disp } => {
             let mut p = get(base);
             let mut d = disp as i64 as u64;

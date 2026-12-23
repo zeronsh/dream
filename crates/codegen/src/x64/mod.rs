@@ -70,6 +70,7 @@ pub enum Op {
     BmiShift,
     Rorx,
     Mulx,
+    Carry,
     Setcc,
     Cmov,
     V2,
@@ -128,6 +129,7 @@ impl Operation for Op {
     const RET: Op = Op::Ret;
     const TRAP: Op = Op::Trap;
     const TRAP_IF: Op = Op::TrapIf;
+    const CARRY: Op = Op::Carry;
     const UNREACHABLE: Op = Op::Unreachable;
 }
 
@@ -234,12 +236,12 @@ impl Machine for X64 {
         RegSet(abi::clobbers(conv).bits())
     }
     fn reads_flags(i: &MInst) -> bool {
-        matches!(i.op, Op::TrapIf | Op::Setcc | Op::Cmov | Op::VCmov | Op::Jcc) || i.op == Op::Alu && matches!(i.sub, 2 | 3) || i.op == Op::Ret && i.sub == 3
+        matches!(i.op, Op::TrapIf | Op::Setcc | Op::Cmov | Op::VCmov | Op::Jcc) || matches!(i.op, Op::Alu | Op::MAlu | Op::MAluImm) && matches!(i.sub, 2 | 3) || i.op == Op::Ret && i.sub == 3
     }
     fn writes_flags(i: &MInst) -> bool {
         use Op::*;
         match i.op {
-            Alu | MAlu | MAluImm | AddImm | Add | Cmp | CmpImm | MCmp | Test | TestImm | Imul | ImulImm | Mul1 | Div1 | ShiftImm | ShiftCl | Neg | Popcnt | Lzcnt | Tzcnt | BtImm | Bt | Bls | VCmp => true,
+            Alu | Carry | MAlu | MAluImm | AddImm | Add | Cmp | CmpImm | MCmp | Test | TestImm | Imul | ImulImm | Mul1 | Div1 | ShiftImm | ShiftCl | Neg | Popcnt | Lzcnt | Tzcnt | BtImm | Bt | Bls | VCmp => true,
             Call | CallInd | Syscall | Xadd | CmpXchg | LockAlu | LockAluImm | RmwLoop | RepMovs | RepStos | SwitchStack | Mfence => true,
             Bmi3 => i.vop == vop::ANDN,
             BmiShift => matches!(i.vop, vop::BZHI | vop::BEXTR),

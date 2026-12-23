@@ -1,8 +1,8 @@
 use std.intrinsics.{
-    add_overflow, bitrev, bswap, clz, ctz, deposit_bits, extract_bits, float_bits, float_from_bits,
-    is_copy, mul_overflow, mul_wide, on_arm, popcnt, prim_abs, prim_ceil, prim_copysign, prim_floor,
-    prim_fma, prim_max, prim_min, prim_round, prim_sqrt, prim_trunc, rotl, rotr, size_of,
-    sub_overflow
+    add_carry, add_overflow, bitrev, bswap, clz, ctz, deposit_bits, extract_bits, float_bits,
+    float_from_bits, is_copy, mul_overflow, mul_wide, on_arm, popcnt, prim_abs, prim_ceil,
+    prim_copysign, prim_floor, prim_fma, prim_max, prim_min, prim_round, prim_sqrt, prim_trunc, rotl,
+    rotr, size_of, sub_borrow, sub_overflow
 }
 use std.option.Option
 use std.traits.{
@@ -106,6 +106,14 @@ pub trait Int: Num + BitAnd + BitOr + BitXor + Not + Shl<u32> + Shr<u32> {
     @inline
     fn overflowing_sub(self, other: Self) -> (Self, bool) {
         sub_overflow(self, other)
+    }
+    @inline
+    fn carrying_add(self, other: Self, carry: bool) -> (Self, bool) {
+        add_carry(self, other, carry)
+    }
+    @inline
+    fn borrowing_sub(self, other: Self, borrow: bool) -> (Self, bool) {
+        sub_borrow(self, other, borrow)
     }
     @inline
     fn overflowing_mul(self, other: Self) -> (Self, bool) {

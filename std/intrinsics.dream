@@ -132,6 +132,12 @@ pub fn add_overflow<T>(a: T, b: T) -> (T, bool)
 @intrinsic("sub_overflow")
 pub fn sub_overflow<T>(a: T, b: T) -> (T, bool)
 
+@intrinsic("add_carry")
+pub fn add_carry<T>(a: T, b: T, carry: bool) -> (T, bool)
+
+@intrinsic("sub_borrow")
+pub fn sub_borrow<T>(a: T, b: T, borrow: bool) -> (T, bool)
+
 @intrinsic("mul_overflow")
 pub fn mul_overflow<T>(a: T, b: T) -> (T, bool)
 

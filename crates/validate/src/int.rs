@@ -630,6 +630,11 @@ impl Lifter<'_> {
             }
             Alu::Adc | Alu::Sbb => {
                 let c = self.flag(C)?;
+                if sz == 8 {
+                    let (r, out) = self.ins2(Inst::Carry(o == Alu::Sbb, a, b, c));
+                    self.result_flags(r, Flag::Val(out), Flag::Unknown);
+                    return self.result(d, r);
+                }
                 let c = self.cast(CastOp::Zext, self.f.ty(a), c);
                 let o = if o == Alu::Adc { BinOp::Add } else { BinOp::Sub };
                 let r = self.bin(o, a, b);

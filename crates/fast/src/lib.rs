@@ -344,6 +344,14 @@ where
                     self.set_condition(flag, c);
                 }
             }
+            Carry(subtracts, a, b, c) => {
+                let (r, k) = self.carry(v, subtracts, a, b, c);
+                self.define(v, r);
+                if self.inf(Value(v.0 + 1)).uses != 0 {
+                    self.lock(r);
+                    self.set_condition(Value(v.0 + 1), k);
+                }
+            }
             MulWide(signed, a, b) => self.mul_wide(v, signed, a, b),
             Check(c, code) => {
                 self.note_condition(c);

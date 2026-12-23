@@ -40,6 +40,7 @@ pub struct Emitter<'a, M: Machine> {
     pub extra_stack: u32,
     pub notes: M::Notes,
     tables: Vec<(MBlock, u32)>,
+    rest: std::ops::Range<u32>,
 }
 
 pub trait Emit<M: Machine> {
@@ -52,6 +53,10 @@ pub trait Emit<M: Machine> {
     fn table(&mut self, x: Reg, targets: Vec<Label>) -> u32;
     fn table_again(&mut self, x: Reg, table: u32) -> bool;
     fn finish(&mut self) -> Code;
+}
+
+fn flags_are_live<M: Machine>(coming: &[MInst<M>]) -> bool {
+    coming.iter().find(|i| i.reads_flags() || i.writes_flags()).is_some_and(|i| i.reads_flags())
 }
 
 pub fn emit<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, cpu: &Cpu, asm: &mut M::Asm) -> Code
@@ -81,6 +86,7 @@ where
         extra_stack: 0,
         notes: M::Notes::default(),
         tables: vec![],
+        rest: 0..0,
     };
     e.begin();
     e.run(&lay);
@@ -152,6 +158,9 @@ where
             self.asm.trap(code, span);
         }
     }
+    pub fn flags_stay(&self) -> bool {
+        flags_are_live(&self.f.insts[self.rest.start as usize..self.rest.end as usize])
+    }
     pub fn label(&self, n: u32) -> Label {
         Label(self.blocks.0 + n)
     }
@@ -182,7 +191,7 @@ where
                 let ins = &f.insts[i as usize];
                 while at < a.before.len() && a.before[at].0 == i {
                     let (_, from, to) = a.before[at];
-                    self.steps(&a.steps[from as usize..to as usize], ins.reads_flags());
+                    self.steps(&a.steps[from as usize..to as usize], flags_are_live(&f.insts[i as usize..d.insts.end as usize]));
                     at += 1;
                 }
                 if ins.at != u32::MAX {
@@ -195,6 +204,7 @@ where
                 if n <= self.loc.len() {
                     self.loc[..n].copy_from_slice(&a.loc[ins.range()]);
                 }
+                self.rest = i + 1..d.insts.end;
                 self.inst(ins);
             }
         }

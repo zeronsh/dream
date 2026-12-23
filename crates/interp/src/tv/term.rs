@@ -336,6 +336,15 @@ impl Terms {
     pub fn bin(&mut self, o: BinOp, ty: Type, a: T, b: T) -> T {
         self.pure(Inst::Bin(o, V[0], V[1]), ty, &[a, b])
     }
+    pub fn carry(&mut self, subtracts: bool, a: T, b: T, c: T) -> (T, T) {
+        let (o, k) = if subtracts { (BinOp::Sub, CkOp::USub) } else { (BinOp::Add, CkOp::UAdd) };
+        let c = self.cast(CastOp::Zext, Type::I64, c);
+        let part = self.bin(o, Type::I64, a, b);
+        let once = self.pure(Inst::Ovf(k, V[0], V[1]), Type::B1, &[a, b]);
+        let whole = self.bin(o, Type::I64, part, c);
+        let again = self.pure(Inst::Ovf(k, V[0], V[1]), Type::B1, &[part, c]);
+        (whole, self.bin(BinOp::Or, Type::B1, once, again))
+    }
     pub fn cast(&mut self, o: CastOp, ty: Type, a: T) -> T {
         self.pure(Inst::Cast(o, ty, V[0]), ty, &[a])
     }

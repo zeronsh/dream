@@ -74,6 +74,8 @@ lang_items! {
     eq = "Eq", ord = "Ord", display = "Display", debug = "Debug", copy = "Copy", owned = "Owned", clone = "Clone", from = "From", index = "Index", int = "Int",
     add = "Add", sub = "Sub", mul = "Mul", div = "Div", rem = "Rem", neg = "Neg", not = "Not",
     bit_and = "BitAnd", bit_or = "BitOr", bit_xor = "BitXor", shl = "Shl", shr = "Shr",
+    add_assign = "AddAssign", sub_assign = "SubAssign", mul_assign = "MulAssign", div_assign = "DivAssign", rem_assign = "RemAssign",
+    bit_and_assign = "BitAndAssign", bit_or_assign = "BitOrAssign", bit_xor_assign = "BitXorAssign", shl_assign = "ShlAssign", shr_assign = "ShrAssign",
     code = "Code", item = "Item", alloc = "Alloc", c_region = "c.region", reference = "Ref", ghost = "Ghost",
 }
 

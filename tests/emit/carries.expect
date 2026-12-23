@@ -1,0 +1,13 @@
+== release loops carries.add_four
+count 4 = carry.add
+lacks ovf.uadd
+lacks cmp.ult v
+== release asm carries.add_four
+count 4 : adc 
+== release asm carries.times_four
+count 8 : adc 
+lacks setb
+== release asm carries.sum_by_comparing
+count 2 : adc 
+lacks setb
+lacks cmp

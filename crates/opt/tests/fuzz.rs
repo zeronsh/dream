@@ -129,7 +129,7 @@ impl Gen<'_> {
     fn pure(&mut self) {
         let ty = self.int();
         let w = ty.scalar_bits() as i64;
-        let v = match self.r.below(22) {
+        let v = match self.r.below(23) {
             0..=7 => {
                 let op = self.r.pick(&BinOp::ALL.iter().copied().filter(|o| !o.is_float() && !o.is_div()).collect::<Vec<_>>());
                 let (a, b) = (self.value(ty), self.value(ty));
@@ -213,6 +213,13 @@ impl Gen<'_> {
                 let (a, b) = (self.value(Type::I64), self.value(Type::I64));
                 let signed = self.r.chance(50);
                 let (l, h) = self.b.ins2(Inst::MulWide(signed, a, b));
+                self.push(l);
+                h
+            }
+            21 => {
+                let (a, b, c) = (self.value(Type::I64), self.value(Type::I64), self.value(Type::B1));
+                let subtracts = self.r.chance(50);
+                let (l, h) = self.b.ins2(Inst::Carry(subtracts, a, b, c));
                 self.push(l);
                 h
             }

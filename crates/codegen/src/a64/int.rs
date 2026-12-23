@@ -57,9 +57,19 @@ impl Isel<'_, A64> {
             Ovf(o, a, b) => {
                 let flag = Value(r.0 + 1);
                 let c = self.overflows(o, a, b, r);
-                if self.needed(flag) {
+                let joined = matches!((o, c), (CkOp::UAdd, Cnd::Is(Cond::Hs)) | (CkOp::USub, Cnd::Is(Cond::Lo))) && self.joins_carry(flag);
+                if self.needed(flag) && !(joined && self.single(flag)) {
                     let d = self.reg(flag);
                     self.set_from(c, d);
+                }
+            }
+            Carry(subtracts, a, b, c) => {
+                let flag = Value(r.0 + 1);
+                let joined = self.joins_carry(flag);
+                let k = self.add_with_carry(subtracts, a, b, c, r);
+                if self.needed(flag) && !(joined && self.single(flag)) {
+                    let d = self.reg(flag);
+                    self.set_from(k, d);
                 }
             }
             MulWide(signed, a, b) => {
@@ -733,10 +743,39 @@ impl Isel<'_, A64> {
         };
         self.put(Kind::Mulx, word(|e| e.mul4(o, w, O, O, O, O)), d, &[x, y, base]);
     }
+    pub fn borrows(&self, v: Value) -> Option<bool> {
+        let Def::Inst(i, 1) = self.f.values[v].def else { return None };
+        match self.f.insts[i].op {
+            Inst::Carry(subtracts, ..) => Some(subtracts),
+            Inst::Ovf(o @ (CkOp::UAdd | CkOp::USub), ..) => Some(o == CkOp::USub),
+            _ => None,
+        }
+    }
+    fn into_carry(&mut self, v: Value, subtracts: bool) -> Cnd {
+        let c = self.ext(v, false);
+        let code = if subtracts {
+            word(|e| e.alu(SUBS, Width::W, R::ZR, R::ZR, O))
+        } else {
+            word(|e| e.alu_imm12(SUBS, Width::W, R::ZR, O, imm::arithmetic(1).unwrap()))
+        };
+        let (kind, disp) = if subtracts { (Kind::Alu, 16) } else { (Kind::AluImm, NO_RESULT) };
+        let own = if self.borrows(v) == Some(subtracts) { Op::Carry } else { Op::Plain };
+        self.push(MInst { op: own, disp, flags: SETS, ..plain(kind, code) }, &[], &[Opnd::reg(c)]);
+        Cnd::Is(if subtracts { Cond::Lo } else { Cond::Hs })
+    }
+    pub fn add_with_carry(&mut self, subtracts: bool, a: Value, b: Value, c: Value, r: Value) -> Cnd {
+        let (x, y) = (self.reg(a), self.reg(b));
+        let d = if self.needed(r) { self.reg(r) } else { self.gpr() };
+        let k = self.into_carry(c, subtracts);
+        self.put_if(Kind::Adc, word(|e| e.alu(if subtracts { SBCS } else { ADCS }, Width::X, O, O, O)), d, &[x, y]);
+        self.group.last_mut().unwrap().flags |= SETS;
+        k
+    }
     fn counted(&self, v: Value) -> Option<Value> {
         match self.takes(v) {
             Some(Inst::Cast(CastOp::Zext, _, x)) if self.ty(x) == Type::B1 && self.single(x) && !self.needed(x) => match self.def(x) {
                 Some(Inst::Cmp(_, a, _) | Inst::Fcmp(_, a, _)) if !self.ty(a).is_vector() => Some(x),
+                _ if self.borrows(x).is_some() && self.def_block(x) == self.cur => Some(x),
                 _ => None,
             },
             _ => None,
@@ -757,7 +796,10 @@ impl Isel<'_, A64> {
         for (p, q) in [(a, b), (b, a)] {
             if let Some(c) = self.counted(q) {
                 let x = self.reg(p);
-                let c = self.cond(c);
+                let c = match self.borrows(c) {
+                    Some(subtracts) => self.into_carry(c, subtracts),
+                    None => self.cond(c),
+                };
                 if let Cnd::Known(yes) = c {
                     return self.add_imm(size, d, x, yes as i64);
                 }

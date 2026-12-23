@@ -181,6 +181,11 @@ fn inst(m: &Module, f: &Function, i: InstId) -> Result<(), String> {
             i64_(a)?;
             i64_(b)
         }
+        Carry(_, a, b, c) => {
+            i64_(a)?;
+            i64_(b)?;
+            want(t(c) == Type::B1, "the carry must be b1")
+        }
         Un(o, a) => {
             let fl = matches!(o, UnOp::FNeg | UnOp::FAbs | UnOp::FSqrt | UnOp::FFloor | UnOp::FCeil | UnOp::FTrunc | UnOp::FRound);
             if o == UnOp::MoveMask {

@@ -636,6 +636,9 @@ impl<M: Machine> Colorer<'_, M> {
             return false;
         }
         let r = self.choose(frags, fixed, free);
+        if self.follow_uses(frags, fixed, free, r) {
+            return true;
+        }
         if M::CALLEE_SAVED.has(r) && self.leave_quiet_blocks(frags, fixed, free) {
             return true;
         }
@@ -649,6 +652,44 @@ impl<M: Machine> Colorer<'_, M> {
             self.occupy(fr.start, fr.end, r);
             self.out.reg[i as usize] = r.0;
         }
+    }
+
+    fn follow_uses(&mut self, frags: &[u32], fixed: &[u32], free: u64, r: Reg) -> bool {
+        let class = frags.iter().fold(u64::MAX, |m, &i| m & self.class_mask(i));
+        let mut wanted = (0.0f32, u32::MAX);
+        for &k in fixed {
+            let x = &self.fixed[k as usize];
+            if class & !free & 1 << x.reg != 0 && x.weight > wanted.0 {
+                wanted = (x.weight, k);
+            }
+        }
+        if wanted.1 == u32::MAX {
+            return false;
+        }
+        let (reg, home) = (self.fixed[wanted.1 as usize].reg, self.frag(self.fixed[wanted.1 as usize].frag).block);
+        let l = self.fl.loop_of[home];
+        if l == NO_LOOP {
+            return false;
+        }
+        let within = |b: MBlock| {
+            let mut m = self.fl.loop_of[b];
+            while m != l && m != NO_LOOP {
+                m = self.fl.loops[m as usize].parent;
+            }
+            m == l
+        };
+        let (near, rest): (Vec<u32>, Vec<u32>) = frags.iter().partition(|&&i| within(self.frag(i).block));
+        let near_fixed = self.fixed_in(&near, fixed);
+        let weight = |to: u8| near_fixed.iter().map(|&k| &self.fixed[k as usize]).filter(|x| x.reg == to).map(|x| x.weight).sum::<f32>();
+        let around = rest.iter().map(|&i| self.f.blocks[self.frag(i).block].freq).fold(0.0, f32::max);
+        if rest.is_empty() || weight(reg) <= weight(r.0) + 2.0 * around || self.free_mask(&near, &near_fixed) >> reg & 1 == 0 {
+            return false;
+        }
+        self.settle(&near, Reg(reg));
+        let rest_fixed = self.fixed_in(&rest, fixed);
+        let r = self.choose(&rest, &rest_fixed, free);
+        self.settle(&rest, r);
+        true
     }
 
     fn leave_quiet_blocks(&mut self, frags: &[u32], fixed: &[u32], free: u64) -> bool {

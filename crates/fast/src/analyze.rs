@@ -371,7 +371,7 @@ impl<A: Assign> Scan<'_, A> {
                     self.any(a);
                     self.any(b);
                 }
-                Fma(a, b, c) | ShaRounds(a, b, c) => {
+                Fma(a, b, c) | Carry(_, a, b, c) | ShaRounds(a, b, c) => {
                     self.any(a);
                     self.any(b);
                     self.any(c);

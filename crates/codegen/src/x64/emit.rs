@@ -298,6 +298,10 @@ impl Emit<X64> for Emitter<'_> {
             BmiShift => self.asm.bmi_shift(i.vop, sz, self.r(0), self.operand(2), self.r(1)),
             Rorx => self.asm.rorx(sz, self.r(0), self.operand(1), i.imm as u8),
             Mulx => self.asm.bmi3(vop::MULX, sz, self.r(1), self.r(0), self.rm(i, 3)),
+            Carry => {
+                self.tied(i);
+                self.asm.alu_imm(ALU[0], Sz::B, self.r(0), -1);
+            }
             Setcc => {
                 if i.nuses > 0 {
                     self.tied(i);
@@ -792,7 +796,7 @@ impl Emitter<'_> {
         if i.msym == MSym::Global && i.mbase == NO_OPND && i.mindex == NO_OPND {
             return self.asm.mov_addr(d, RelocTarget::Sym(Sym::Global(GlobalId(i.mtarget))), i.disp as i64);
         }
-        if i.msym == MSym::None && i.disp == 0 && i.mscale == 1 && i.mbase != NO_OPND && i.mindex != NO_OPND {
+        if i.msym == MSym::None && i.disp == 0 && i.mscale == 1 && i.mbase != NO_OPND && i.mindex != NO_OPND && !self.flags_stay() {
             let (b, x) = (self.r(i.mbase as usize), self.r(i.mindex as usize));
             if d == b {
                 return self.asm.alu(Alu::Add, sz, d, x);

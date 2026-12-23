@@ -95,6 +95,7 @@ pub struct Isel<'a, M: Machine> {
     pub done: BitSet,
     pub group: Vec<MInst<M>>,
     rev: Vec<MInst<M>>,
+    block_start: usize,
     consts: FxHashMap<(Remat, u8), VReg>,
     same: Vec<(VReg, VReg)>,
     pub cur: Block,
@@ -150,6 +151,7 @@ where
         done: BitSet::new(ni),
         group: vec![],
         rev: Vec::with_capacity(ni * 2),
+        block_start: 0,
         consts: FxHashMap::default(),
         same: vec![],
         cur: Block(0),
@@ -582,6 +584,24 @@ where
         }
     }
 
+    pub fn joins_carry(&mut self, v: Value) -> bool {
+        let held = self.vmap[v.0 as usize];
+        if held.is_none() {
+            return false;
+        }
+        for k in (self.block_start..self.rev.len()).rev() {
+            let i = self.rev[k];
+            if i.op == M::Op::CARRY && self.out.opnds(&i).last().is_some_and(|o| o.v == held) {
+                self.rev.remove(k);
+                return true;
+            }
+            if i.writes_flags() || i.op.is_call() {
+                return false;
+            }
+        }
+        false
+    }
+
     fn readable(&self, i: InstId) -> Option<(Value, i32)> {
         let ix = i.0 as usize;
         match self.f.insts[i].op {
@@ -748,6 +768,7 @@ where
         self.span(bd.term_span);
         let succs = self.terminator(b);
         let start = self.rev.len() as u32;
+        self.block_start = start as usize;
         self.flush();
         for &i in bd.insts.iter().rev() {
             let ix = i.0 as usize;

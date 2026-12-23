@@ -902,6 +902,9 @@ impl<'p> Flows<'p> {
     }
     pub fn contract(p: &Program, d: DefId) -> (DefId, bool) {
         let Some(i) = p.impls.get(&p.defs[d].parent) else { return (d, false) };
+        if dream_sema::resolve::asks_more(p, p.defs[d].parent).is_some() {
+            return (d, false);
+        }
         let find = |methods: &[(Symbol, DefId)]| methods.iter().find(|m| m.0 == p.defs[d].name).map(|m| m.1);
         let declared = match i.of {
             ImplOf::Trait(t) => p.traits.get(&t.def).and_then(|t| find(&t.methods)),

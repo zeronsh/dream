@@ -686,6 +686,12 @@ impl Run<'_, '_> {
                 }
                 return;
             }
+            Carry(subtracts, ..) => {
+                let (v, out) = self.t.carry(subtracts, a[0], a[1], a[2]);
+                self.set(n.first, v);
+                self.set(Value(n.first.0 + 1), out);
+                return;
+            }
             Bin(op, x, _) if op.is_div() => {
                 self.need_defined(a[1]);
                 let ty = f.ty(x);

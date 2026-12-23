@@ -214,6 +214,7 @@ fn edit(f: &mut Function, i: InstId, r: &mut Rng) -> bool {
         },
         Inst::Select(_, a, b) => std::mem::swap(a, b),
         Inst::MulWide(signed, ..) => *signed = !*signed,
+        Inst::Carry(subtracts, ..) => *subtracts = !*subtracts,
         Inst::Extract(v, k) | Inst::Insert(v, _, k) => *k = r.below(f.values[*v].ty.lanes() as usize) as u8,
         Inst::ShuffleBytes(a, b) => std::mem::swap(a, b),
         Inst::Reduce(op, v) => {

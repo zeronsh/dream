@@ -185,6 +185,56 @@ pub trait Shr<R> {
     fn shr(self, count: R) -> Self
 }
 
+@lang("AddAssign")
+pub trait AddAssign<R> {
+    fn add_assign(mut self, other: R)
+}
+
+@lang("SubAssign")
+pub trait SubAssign<R> {
+    fn sub_assign(mut self, other: R)
+}
+
+@lang("MulAssign")
+pub trait MulAssign<R> {
+    fn mul_assign(mut self, other: R)
+}
+
+@lang("DivAssign")
+pub trait DivAssign<R> {
+    fn div_assign(mut self, other: R)
+}
+
+@lang("RemAssign")
+pub trait RemAssign<R> {
+    fn rem_assign(mut self, other: R)
+}
+
+@lang("BitAndAssign")
+pub trait BitAndAssign<R> {
+    fn bit_and_assign(mut self, other: R)
+}
+
+@lang("BitOrAssign")
+pub trait BitOrAssign<R> {
+    fn bit_or_assign(mut self, other: R)
+}
+
+@lang("BitXorAssign")
+pub trait BitXorAssign<R> {
+    fn bit_xor_assign(mut self, other: R)
+}
+
+@lang("ShlAssign")
+pub trait ShlAssign<R> {
+    fn shl_assign(mut self, count: R)
+}
+
+@lang("ShrAssign")
+pub trait ShrAssign<R> {
+    fn shr_assign(mut self, count: R)
+}
+
 @lang("Neg")
 pub trait Neg {
     fn neg(self) -> Self

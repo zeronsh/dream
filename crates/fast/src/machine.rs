@@ -153,6 +153,7 @@ pub trait Integers<M: Machine> {
     fn select(&mut self, v: Value, c: Value, a: Value, b: Value);
     fn checked(&mut self, v: Value, op: CkOp, a: Value, b: Value) -> (M::Reg, M::Cnd);
     fn mul_wide(&mut self, v: Value, signed: bool, a: Value, b: Value);
+    fn carry(&mut self, v: Value, subtracts: bool, a: Value, b: Value, c: Value) -> (M::Reg, M::Cnd);
     fn defers_address(&self, v: Value, index: Value, scale: u32) -> bool;
     fn address(&mut self, v: Value, base: Value, index: Value, scale: u32, disp: i32, id: InstId);
 }
