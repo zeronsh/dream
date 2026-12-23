@@ -88,6 +88,20 @@ ghost fn who_is_alike_fits_alike(a: Style, b: Style, wide: bool, kids: usize)
         edges(a, wide, kids) <= ALL_EDGES
 {}
 
+ghost fn boxes_alike_fit_alike(styles: [Style], others: [Style], wide: bool, kids: usize, s: usize)
+    requires s < styles.len &&
+        s < others.len &&
+        is_alike(styles[s], others[s], wide) &&
+        kids <= PLACES
+    ensures edges(styles[s], wide, kids) == edges(others[s], wide, kids) &&
+        is_line(styles[s], wide) == is_line(others[s], wide)
+    ensures identical(span(styles[s], wide), span(others[s], wide)) &&
+        0 <= edges(styles[s], wide, kids) &&
+        edges(styles[s], wide, kids) <= ALL_EDGES
+{
+    who_is_alike_fits_alike(styles[s], others[s], wide, kids)
+}
+
 ghost fn who_lives_has_its_size(
     parent: [usize],
     styles: [Style],
@@ -471,7 +485,7 @@ ghost fn same_share(
         is_alike(styles[p], others[p], wide) &&
         count[p] == counts[p] &&
         x[s] == z[s]
-    who_is_alike_fits_alike(styles[p], others[p], wide, count[p])
+    boxes_alike_fit_alike(styles, others, wide, count[p], p)
     let room = final_size(styles, wide, x, given, p) as i64 - edges(styles[p], wide, count[p])
     assert room == final_size(others, wide, z, gave, p) as i64 - edges(others[p], wide, counts[p])
     if is_line(styles[p], wide) {
@@ -545,7 +559,7 @@ ghost fn same_final_sizes(
         )
         if lives(a, s) {
             who_lives_has_its_size(a, styles, count, wide, x, given, level, s)
-            who_is_alike_fits_alike(styles[s], others[s], wide, count[s])
+            boxes_alike_fit_alike(styles, others, wide, count[s], s)
             it_lives_in_both(a, b, styles, others, count, counts, wide, x.len, s)
             assert x[s] == z[s] && is_stretched(others, wide, s) == is_stretched(styles, wide, s)
             if is_stretched(styles, wide, s) {
@@ -706,8 +720,8 @@ ghost fn has_its_share_still(
 {
     let p = parent[s]
     let room = final_size(styles, wide, natural, given, p) as i64 - edges(styles[p], wide, count[p])
-    who_is_alike_fits_alike(styles[p], others[p], wide, count[p])
-    who_is_alike_fits_alike(styles[s], others[s], wide, 0)
+    boxes_alike_fit_alike(styles, others, wide, count[p], p)
+    boxes_alike_fit_alike(styles, others, wide, 0, s)
     assert room ==
         final_size(others, wide, natural, given, p) as i64 - edges(others[p], wide, count[p])
     let one = span(others[s], wide)
