@@ -1,0 +1,40 @@
+@noinline
+fn climb(mut sums: Vec<i32>, hop: [i32], s: u32, by: i32) -> i32 {
+    var x = (s & 0xffff) as i32
+    while x >= 0 && x as usize < sums.len && x as usize < hop.len {
+        sums[x as usize] +%= by
+        x +%= hop[x as usize]
+    }
+    x
+}
+
+@noinline
+fn from_the_low_half(sums: [i32], wide: i64, turns: i32) -> i32 {
+    var x = (wide *% 3) as i32
+    var left = turns
+    var all = 0
+    while left > 0 {
+        let at = x as u32 as usize
+        if at < sums.len { all +%= sums[at] }
+        left -= 1
+        if all == 77 { x = (wide *% 5) as i32 }
+    }
+    all
+}
+
+@noinline
+fn below_zero(v: i32, by: i32) -> i32 { if v +% by <= -1 { 3 } else { v } }
+
+fn main(args: [str])
+    needs Out, Alloc
+{
+    var sums: Vec<i32> = Vec.new()
+    for i in 0..4 { sums.push(10 * i) }
+    let hop = [-5, -1, -1, -1]
+    let n = args.len as u32
+    Out.println("{climb(mut sums, hop, n + 3, 4)} {climb(mut sums, hop, n + 1, 2)}")
+    Out.println("{sums[0]} {sums[1]} {sums[2]} {sums[3]}")
+    let wide = 0x7_0000_0000 + args.len as i64
+    Out.println("{from_the_low_half([5, 6, 7, 8], wide + 1, 2)} {from_the_low_half([5, 6, 7, 8], wide, 3)}")
+    Out.println("{below_zero(n as i32 + 4, -5)} {below_zero(n as i32 + 5, -5)} {below_zero(0x7fff_ffff, n as i32 + 1)}")
+}

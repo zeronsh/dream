@@ -227,7 +227,7 @@ impl Isel<'_, A64> {
     }
     pub fn upper_zero(&self, v: Value) -> bool {
         let ty = self.ty(v);
-        let Some(op) = self.def(v) else { return false };
+        let Some(op) = self.def(v) else { return self.zeroed.contains(v.0 as usize) };
         if ty == Type::I32 {
             return match op {
                 Inst::Ck(o, ..) => o != CkOp::SMul,
