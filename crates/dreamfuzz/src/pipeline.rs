@@ -1,5 +1,6 @@
 use crate::behaviour::{Behaviour, End};
 use crate::isolate::{self, Ending};
+use crate::probes::{self, Probe};
 use crate::{execute, interpret};
 use dream::backend;
 use dream::cli::Engine;
@@ -53,6 +54,7 @@ pub struct Checked {
     known: ManuallyDrop<dream_sema::Known>,
     loaded: ManuallyDrop<Loaded>,
     first: usize,
+    probes: Vec<Probe>,
 }
 
 pub fn target() -> Target {
@@ -68,6 +70,10 @@ fn rejects(diags: &[Diag]) -> bool {
 }
 
 pub fn check(std: &Std, text: &str) -> Result<Checked, Rejected> {
+    check_with(std, text, None)
+}
+
+pub fn check_with(std: &Std, text: &str, probes: Option<u64>) -> Result<Checked, Rejected> {
     let library = std.for_this_process();
     let names = ManuallyDrop::new(library.names);
     let first = library.checked.program().defs.len();
@@ -85,7 +91,7 @@ pub fn check(std: &Std, text: &str) -> Result<Checked, Rejected> {
         return refused("expand", diags, &mut loaded);
     }
     let (known, diags) = dream_sema::check_after(library.checked, &loaded.asts, &loaded.sources, Default::default());
-    let known = ManuallyDrop::new(known);
+    let mut known = ManuallyDrop::new(known);
     if rejects(&diags) {
         return refused("check", diags, &mut loaded);
     }
@@ -95,10 +101,29 @@ pub fn check(std: &Std, text: &str) -> Result<Checked, Rejected> {
     if rejects(&diags) {
         return refused("borrow", diags, &mut loaded);
     }
-    Ok(Checked { known, loaded, first })
+    let probes = probes.map_or(vec![], |seed| probes::put_into(known.program_mut(), &own, seed));
+    Ok(Checked { known, loaded, first, probes })
 }
 
 impl Checked {
+    pub fn asked(&self) -> String {
+        let p = self.known.program();
+        let is_dead = |b: &dream_thir::Body, e: dream_thir::ExprId| b.facts.get(e.0 as usize).is_some_and(|f| f & dream_thir::fact::UNREACHABLE != 0);
+        let mut answered = 0;
+        for d in p.defs.ids().skip(self.first) {
+            let Some(b) = p.body(d) else { continue };
+            for e in b.exprs.iter() {
+                if let dream_thir::ExprKind::If { then, els, .. } = e.kind {
+                    answered += (self.probes.iter().any(|p| p.span == e.span) && (is_dead(b, then) || is_dead(b, els))) as usize;
+                }
+            }
+        }
+        format!("{answered} of {} questions answered", self.probes.len())
+    }
+    pub fn disproved(&self, stderr: &str) -> Vec<String> {
+        let place = |at: u32| self.loaded.sources.loc(at).map_or(String::new(), |l| format!("{}:{}", l.line, l.col));
+        self.probes.iter().filter(|p| stderr.lines().any(|l| l.ends_with(&format!(".dream:{}", place(p.span.lo))))).map(|p| format!("line {}: {}", place(p.near), p.what)).collect()
+    }
     fn refuse(&mut self, phase: &'static str, diags: Vec<Diag>) -> Rejected {
         Rejected { phase, diags, sources: std::mem::take(&mut self.loaded.sources) }
     }
@@ -107,7 +132,7 @@ impl Checked {
         if rejects(&diags) { Err(self.refuse("constants", diags)) } else { Ok(()) }
     }
     pub fn prove(&mut self, optimize: bool) -> Result<(), Rejected> {
-        let options = dream_prove::Options { optimize, first: self.first, ..Default::default() };
+        let options = dream_prove::Options { optimize, first: self.first, asks: !self.probes.is_empty(), ..Default::default() };
         let (mut diags, mut assumptions, _) = dream_prove::prove_all(self.known.program_mut(), options, None);
         assumptions.extend(dream_prove::conditions_of_trusted(self.known.program()).assumed);
         diags.extend(dream_prove::ledger::Ledger::default().update(self.known.program(), &assumptions, false, true, |_| None));

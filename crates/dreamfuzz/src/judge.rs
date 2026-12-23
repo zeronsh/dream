@@ -98,6 +98,31 @@ fn rejected(r: Rejected) -> Verdict {
     Verdict::Rejected(Failure { signature: signature(r.phase, &first), detail })
 }
 
+pub fn probed(std: &Std, text: &str, seed: u64) -> Verdict {
+    let run = || -> Result<Verdict, Rejected> {
+        let mut checked = pipeline::check_with(std, text, Some(seed))?;
+        checked.prove(true)?;
+        isolate::mark(isolate::CONSTANTS);
+        checked.check_constants()?;
+        isolate::mark(isolate::PROGRAM);
+        let tested = checked.lower(true, false)?;
+        if calls_foreign_code(&tested) {
+            return Ok(Verdict::Discarded);
+        }
+        let baseline = Tuning::fast(dream_obj::Target::host().baseline());
+        let facts = checked.run_native(&tested, Engine::Fast, baseline, false, PROCESSOR_TIME);
+        let said = String::from_utf8_lossy(&facts.stderr).into_owned();
+        if !matches!(facts.end, End::Crash(_)) && !said.contains(UNREACHABLE) {
+            return Ok(if facts.end == End::TooLong || facts.end == End::Waits { Verdict::Endless } else { Verdict::Agreed { end: format!("{:?}, {}", facts.end, checked.asked()), trapped: said.contains("panic: ") } });
+        }
+        let plain = checked.lower(false, true)?;
+        let debug = checked.run_native(&plain, Engine::Fast, baseline, false, PROCESSOR_TIME);
+        let Some(d) = debug.difference(&facts) else { return Ok(Verdict::Discarded) };
+        Ok(Verdict::Failed(Failure { signature: "probe".into(), detail: format!("{}\n{}", checked.disproved(&said).join("\n"), d.detail) }))
+    };
+    run().unwrap_or_else(rejected)
+}
+
 impl Trial<'_> {
     pub fn judge(&self, text: &str) -> Verdict {
         match self.compare(text) {
@@ -205,6 +230,7 @@ impl Trial<'_> {
     }
 }
 
+const UNREACHABLE: &str = "panic: entered unreachable code";
 const RUNS_OF_THREADS: usize = 12;
 const DIVIDER: char = '\u{1f}';
 

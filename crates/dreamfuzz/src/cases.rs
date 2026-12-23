@@ -1,6 +1,6 @@
 use crate::behaviour::Behaviour;
 use crate::corpus::Corpus;
-use crate::judge::{Depth, Trial, Verdict, alone};
+use crate::judge::{Depth, Trial, Verdict, alone, probed};
 use crate::model::eval::Eval;
 use crate::model::tree::Program;
 use crate::pipeline::{self, Std, Tuning};
@@ -17,13 +17,18 @@ const LARGEST_FORMATTED: usize = 200_000;
 pub enum Kind {
     Valid,
     Damaged,
+    Probed,
 }
 impl Kind {
     pub fn name(self) -> &'static str {
-        if self == Kind::Valid { "valid" } else { "damaged" }
+        match self {
+            Kind::Valid => "valid",
+            Kind::Damaged => "damaged",
+            Kind::Probed => "probed",
+        }
     }
     pub fn named(name: &str) -> Option<Kind> {
-        [Kind::Valid, Kind::Damaged].into_iter().find(|k| k.name() == name)
+        [Kind::Valid, Kind::Damaged, Kind::Probed].into_iter().find(|k| k.name() == name)
     }
 }
 
@@ -47,8 +52,13 @@ impl Bench {
     pub fn case(&self, kind: Kind, seed: u64) -> Verdict {
         match kind {
             Kind::Valid => alone(|| self.valid(seed)),
+            Kind::Probed => self.probed(&model::print::program(&grow::program(seed)), seed),
             Kind::Damaged => alone(|| self.damaged(&damage::text(seed, &self.corpus), seed, None)),
         }
+    }
+
+    pub fn probed(&self, text: &str, seed: u64) -> Verdict {
+        alone(|| probed(&self.std, text, seed))
     }
 
     fn valid(&self, seed: u64) -> Verdict {

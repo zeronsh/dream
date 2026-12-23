@@ -689,5 +689,5 @@ pub fn verify(check: impl FnOnce() -> Result<(), String>) -> Result<(), String> 
 }
 
 pub fn prove_options(o: &Options, first: usize) -> dream_prove::Options {
-    dream_prove::Options { check_proofs: o.check_proofs, optimize: o.engine != Engine::Fast || o.coverage, first }
+    dream_prove::Options { check_proofs: o.check_proofs, optimize: o.engine != Engine::Fast || o.coverage, first, asks: false }
 }
