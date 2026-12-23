@@ -341,6 +341,7 @@ impl Asm {
             traps: self.traps.iter().map(|t| (place(t.0), t.1, t.2)).collect(),
             lines: self.lines.iter().map(|l| (place(l.0), l.1)).collect(),
             prologue: place(self.prologue),
+            whole: self.whole.iter().map(|w| (places[(w.0 as usize).max(skip)], places[(w.1 as usize).max(skip)])).collect(),
             ..Code::default()
         };
         self.changes.iter_mut().for_each(|c| *c = place(*c));

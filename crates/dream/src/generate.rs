@@ -120,7 +120,7 @@ fn has_debug_info(o: &Options) -> bool {
 
 pub fn link(o: &Options, program: &Program<'_>, pieces: &Pieces, output: &Path, timings: &mut Timings) -> Result<Stamp, String> {
     let cpu = if o.engine == Engine::Optimizing { o.cpu } else { o.target.baseline_name() };
-    let options = dream_link::Options { compiled_for: cpu.as_str(), needs: dream_codegen::features_used(o.target.arch, cpu.features()), symbols: !o.strip, debug_info: has_debug_info(o), flat: o.target.is_bare() && output.extension().is_some_and(|e| e == "bin") };
+    let options = dream_link::Options { compiled_for: cpu.as_str(), needs: dream_codegen::features_used(o.target.arch, cpu.features()), symbols: !o.strip, debug_info: has_debug_info(o), flat: o.target.is_bare() && output.extension().is_some_and(|e| e == "bin"), relax: o.engine == Engine::Optimizing };
     let image = timings.phase("link", || if is_archive(output) { dream_link::link_archive(program, pieces, options) } else { dream_link::link_pieces(program, pieces, options) }).map_err(|e| e.to_string())?;
     timings.work(image.len(), "bytes");
     let stamp = write_image(output, &image, timings)?;

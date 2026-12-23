@@ -91,6 +91,7 @@ pub struct Code {
     pub prologue: u32,
     pub unwind: u32,
     pub unframed: Vec<(u32, u32)>,
+    pub whole: Vec<(u32, u32)>,
     pub callees: Vec<FuncId>,
     pub has_indirect_calls: bool,
     pub asks_system: bool,
@@ -127,6 +128,7 @@ pub enum RelocKind {
     Low12,
     FarCall,
     FarPair,
+    Jump21,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RelocTarget {
@@ -137,7 +139,7 @@ pub enum RelocTarget {
 }
 
 impl RelocKind {
-    pub const ALL: [RelocKind; 8] = [RelocKind::Pc32, RelocKind::Abs32, RelocKind::Abs64, RelocKind::Branch26, RelocKind::Page21, RelocKind::Low12, RelocKind::FarCall, RelocKind::FarPair];
+    pub const ALL: [RelocKind; 9] = [RelocKind::Pc32, RelocKind::Abs32, RelocKind::Abs64, RelocKind::Branch26, RelocKind::Page21, RelocKind::Low12, RelocKind::FarCall, RelocKind::FarPair, RelocKind::Jump21];
 
     #[must_use]
     pub fn apply(self, field: &mut [u8], place: u64, value: i64) -> bool {
@@ -167,6 +169,11 @@ impl RelocKind {
                 let placed = if stores { second & 0x01ff_f07f | (low as u32 & 31) << 7 | (low as u32 >> 5) << 25 } else { second & 0xf_ffff | (low as u32) << 20 };
                 field[4..8].copy_from_slice(&placed.to_le_bytes());
                 (old & 0xfff | (distance as u32).wrapping_sub(low as u32), i32::try_from(distance.wrapping_add(0x800)).is_ok())
+            }
+            RelocKind::Jump21 => {
+                let v = distance as u32;
+                let field = (v >> 12 & 255) << 12 | (v >> 11 & 1) << 20 | (v >> 1 & 1023) << 21 | (v >> 20 & 1) << 31;
+                (old & 0xfff | field, distance & 1 == 0 && (-(1 << 20)..1 << 20).contains(&distance))
             }
             RelocKind::Abs64 => unreachable!(),
         };
@@ -209,6 +216,10 @@ mod tests {
         assert_eq!(applied(Low12, 0x3dc0_0063, 0, 0x5120), Some(0x3dc0_4863));
         assert_eq!(applied(Low12, 0xfd40_0063, 0, 0x5128), Some(0xfd40_9463));
         assert_eq!(applied(Low12, 0xf940_0063, 0, 0x5124), None);
+        assert_eq!(applied(Jump21, 0x0000_00ef, 0x1000, 0x1802), Some(0x0030_00ef));
+        assert_eq!(applied(Jump21, 0x0000_006f, 0x1000, 0xffe), Some(0xffff_f06f));
+        assert_eq!(applied(Jump21, 0x0000_006f, 0, 1 << 20), None);
+        assert_eq!(applied(Jump21, 0x0000_006f, 1 << 20, 0), Some(0x8000_006f));
         let pair = |second: u32, place: u64, value: i64| {
             let mut field = [0x97u32.to_le_bytes(), second.to_le_bytes()].concat();
             FarPair.apply(&mut field, place, value).then(|| [0, 4].map(|k| u32::from_le_bytes(field[k..k + 4].try_into().unwrap())))

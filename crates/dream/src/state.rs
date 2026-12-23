@@ -139,8 +139,8 @@ fn gathered(code: &[Option<Code>]) -> Vec<Option<Code>> {
     each(|to, c| {
         let Code { bytes, rodata, relocs, rodata_relocs, .. } = std::mem::take(to);
         let Code { rodata_align, align_log2, frame_size, prologue, unwind, has_indirect_calls, asks_system, makes_no_texts, clobbers, .. } = *c;
-        let (traps, lines, unframed, callees, slots) = (c.traps.clone(), c.lines.clone(), c.unframed.clone(), c.callees.clone(), c.slots.clone());
-        *to = Code { bytes, rodata, relocs, rodata_relocs, rodata_align, align_log2, frame_size, prologue, unwind, has_indirect_calls, asks_system, makes_no_texts, clobbers, traps, lines, unframed, callees, slots };
+        let (traps, lines, unframed, whole, callees, slots) = (c.traps.clone(), c.lines.clone(), c.unframed.clone(), c.whole.clone(), c.callees.clone(), c.slots.clone());
+        *to = Code { bytes, rodata, relocs, rodata_relocs, rodata_align, align_log2, frame_size, prologue, unwind, has_indirect_calls, asks_system, makes_no_texts, clobbers, traps, lines, unframed, whole, callees, slots };
     });
     all
 }

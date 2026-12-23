@@ -10,6 +10,7 @@ mod macho;
 mod output;
 mod pe;
 mod pieces;
+mod relax;
 mod shared;
 mod signature;
 mod stack;
@@ -50,10 +51,11 @@ pub struct Options {
     pub compiled_for: &'static str,
     pub needs: Features,
     pub flat: bool,
+    pub relax: bool,
 }
 impl Default for Options {
     fn default() -> Self {
-        Options { symbols: true, debug_info: false, compiled_for: CpuName::BASELINE.as_str(), needs: CpuName::BASELINE.features(), flat: false }
+        Options { symbols: true, debug_info: false, compiled_for: CpuName::BASELINE.as_str(), needs: CpuName::BASELINE.features(), flat: false, relax: true }
     }
 }
 

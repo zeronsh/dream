@@ -1,10 +1,10 @@
 use crate::pieces::{Pieces, code_of};
 use crate::start::{self, SIGNAL_STACK_SIZE};
-use crate::{LinkError, Options, Program, STACK_NEED_PREFIX, archive, bare, debug, elf, macho, pe, stack_needs};
+use crate::{LinkError, Options, Program, STACK_NEED_PREFIX, archive, bare, debug, elf, macho, pe, relax, stack_needs};
 use dream_base::par::par_for;
 use dream_base::{BitSet, FxHashMap, SourceMap};
 use dream_ir::{FuncId, Global, GlobalId, Sym};
-use dream_obj::{EXTERN_PREFIX, Form, Os, OwnPlace, Reloc, RelocTarget, SELECTOR_PREFIX, THREAD_SIZES, THREAD_START};
+use dream_obj::{Arch, EXTERN_PREFIX, Form, Os, OwnPlace, Reloc, RelocTarget, SELECTOR_PREFIX, THREAD_SIZES, THREAD_START};
 use std::ops::Range;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -337,6 +337,9 @@ pub fn link(p: &Program<'_>, options: Options) -> Result<Vec<u8>, LinkError> {
 pub fn link_pieces(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8>, LinkError> {
     assert_eq!(p.code.len(), p.module.decls.len());
     assert!(pieces.has_debug_info() || !options.debug_info);
+    if options.relax && p.target.arch == Arch::Rv64 {
+        return relax::link(p, pieces, options);
+    }
     match p.target.os {
         Os::Linux | Os::Android => elf::link(p, pieces, options),
         Os::MacOs | Os::Ios | Os::IosSimulator => macho::link(p, pieces, options),
@@ -348,6 +351,16 @@ pub fn link_pieces(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result
 
 pub fn link_archive(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8>, LinkError> {
     archive::link(p, pieces, options)
+}
+
+pub(crate) fn addresses_in_text(p: &Program<'_>, pieces: &Pieces) -> Result<Vec<Option<u32>>, LinkError> {
+    let live = pieces.live.as_ref().map_err(LinkError::clone)?;
+    if live.functions.iter().map(|f| pieces.shape(*f).code as u64 + (16 << pieces.shape(*f).align_log2)).sum::<u64>() >= ADDRESS_LIMIT {
+        return Err(LinkError::TooLarge);
+    }
+    let mut places = vec![None; p.code.len()];
+    place_functions(p, pieces, &live.functions).functions.iter().for_each(|f| places[f.function.0 as usize] = Some(f.offset));
+    Ok(places)
 }
 
 pub struct Plan<'a> {

@@ -8,6 +8,7 @@ dream-base.workspace = true
 dream-cpu.workspace = true
 dream-ir.workspace = true
 dream-obj.workspace = true
+dream-rv64.workspace = true
 [dev-dependencies]
 dream-a64.workspace = true
 [lints]
