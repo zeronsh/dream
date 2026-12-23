@@ -119,7 +119,7 @@ mod system {
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
     use std::path::Path;
 
-    pub const RUNNING_PROGRAMS_KEEP_THEIR_FILE: bool = cfg!(target_os = "linux");
+    pub const RUNNING_PROGRAMS_KEEP_THEIR_FILE: bool = cfg!(any(target_os = "linux", target_os = "freebsd"));
     pub const A_RUNNING_PROGRAM_CAN_BE_REPLACED: bool = true;
 
     pub fn create_program(path: &Path) -> Result<File> {

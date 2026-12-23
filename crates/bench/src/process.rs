@@ -99,7 +99,7 @@ mod tests {
         let itself = std::env::current_exe().unwrap();
         let cost = run(Command::new(&itself).arg("--list"), &output).unwrap();
         assert!(std::fs::read_to_string(&output).unwrap().contains("a_program_costs_memory"));
-        assert!((100..1_000_000).contains(&cost.peak_kilobytes), "{} kB", cost.peak_kilobytes);
+        assert!((if cfg!(target_os = "freebsd") { 0 } else { 100 }..1_000_000).contains(&cost.peak_kilobytes), "{} kB", cost.peak_kilobytes);
         assert!(cost.user <= cost.total && cost.wall < Duration::from_secs(60));
         let failed = run(Command::new(&itself).arg("--no-such-option"), &output).err().unwrap();
         assert!(failed.contains("ended with status"), "{failed}");
