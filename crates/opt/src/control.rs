@@ -1,4 +1,5 @@
 use crate::clone::Cloner;
+use crate::edit::rename;
 use crate::fan::Fans;
 use crate::fold;
 use crate::pm::{Body, Change, ModCx, Pass};
@@ -7,6 +8,7 @@ use crate::ssa;
 use dream_base::{BitSet, FxHashMap, FxHashSet, List};
 use dream_ir::cfg::Cfg;
 use dream_ir::*;
+use std::rc::Rc;
 
 pub const CLEAN_CFG: Pass = Pass { name: "clean-cfg", run: clean };
 pub const THREAD: Pass = Pass { name: "thread-jumps", run: thread };
@@ -41,12 +43,13 @@ fn clean(body: &mut Body) -> Change {
     }
     let cfg = body.cfg();
     let marked = mark_cold(&mut body.f, body.cx, &cfg);
-    let merged = merge_chains(&mut body.f, &cfg);
-    match (changed, bypassed || merged, marked) {
-        (true, ..) => Change::Cfg,
-        (_, true, _) => Change::Tidy,
-        (.., true) => Change::Marks,
-        _ => Change::None,
+    let merged = merge_chains(body, cfg);
+    if changed {
+        Change::Insts
+    } else if bypassed || merged || marked {
+        Change::Marks
+    } else {
+        Change::None
     }
 }
 
@@ -246,8 +249,10 @@ fn bypass_empty(f: &mut Function, cx: &ModCx, cfg: &Cfg) -> bool {
     changed
 }
 
-fn merge_chains(f: &mut Function, cfg: &Cfg) -> bool {
+fn merge_chains(body: &mut Body, cfg: Rc<Cfg>) -> bool {
+    let f = &mut body.f;
     let mut into: Vec<Block> = f.blocks.ids().collect();
+    let mut absorbed = false;
     let mut repl: FxHashMap<Value, Value> = FxHashMap::default();
     let mut changed = false;
     for &b in &cfg.rpo[1..] {
@@ -271,24 +276,14 @@ fn merge_chains(f: &mut Function, cfg: &Cfg) -> bool {
         into_block.term_span = bd.term_span;
         into_block.cold &= bd.cold;
         into[b.0 as usize] = home;
-        changed = true;
+        absorbed = true;
     }
-    if !repl.is_empty() {
-        let find = |mut v: Value| {
-            while let Some(n) = repl.get(&v) {
-                v = *n;
-            }
-            v
-        };
-        for &b in &cfg.rpo {
-            for k in 0..f.blocks[b].insts.len() {
-                let i = f.blocks[b].insts[k];
-                f.map_operands(i, find);
-            }
-            f.map_term_operands(b, find);
-        }
+    rename(f, &cfg.rpo, &repl);
+    drop(cfg);
+    if absorbed {
+        body.absorb(&into);
     }
-    changed
+    changed || absorbed
 }
 
 fn bind_params(f: &mut Function, p: Block, b: Block, repl: &mut FxHashMap<Value, Value>) -> bool {

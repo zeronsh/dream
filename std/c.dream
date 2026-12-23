@@ -263,6 +263,12 @@ fn opened(found: Option<ptr<u8>>) -> Library
 }
 
 @internal
+@inline
+pub fn found<A, R>(code: ptr<u8>) -> Option<Function<A, R>> {
+    if code.address() == 0 { None } else { Some(Function.at(code)) }
+}
+
+@internal
 pub fn last_errno() -> Errno { Errno { code: errno_place().load() } }
 
 @inline

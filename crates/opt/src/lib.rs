@@ -7,6 +7,7 @@ pub mod clone;
 pub mod control;
 pub mod dce;
 pub mod edit;
+mod entries;
 pub mod facts;
 pub mod fan;
 pub mod fold;
@@ -54,6 +55,7 @@ pub struct Opts<'a> {
     pub skip: Vec<String>,
     pub validate: Option<&'a Validator<'a>>,
     pub check_laws: bool,
+    pub traps_have_handler: bool,
 }
 
 pub fn checks_itself() -> bool {
@@ -66,7 +68,7 @@ pub fn checks_itself() -> bool {
 
 impl Default for Opts<'_> {
     fn default() -> Self {
-        Opts { level: 2, cpu: Cpu::baseline(), verify: checks_itself(), print_after: None, print_func: None, time: false, skip: vec![], validate: None, check_laws: false }
+        Opts { level: 2, cpu: Cpu::baseline(), verify: checks_itself(), print_after: None, print_func: None, time: false, skip: vec![], validate: None, check_laws: false, traps_have_handler: true }
     }
 }
 

@@ -1,5 +1,5 @@
 use super::scev::Nest;
-use dream_ir::Function;
+use dream_ir::{Block, Function};
 use dream_ir::cfg::{Cfg, Loops};
 use std::rc::Rc;
 
@@ -43,6 +43,13 @@ impl Known {
     }
     pub fn blocks(&mut self) {
         *self = Known::default();
+    }
+    pub fn absorb(&mut self, into: &[Block]) {
+        self.insts();
+        if let Some((cfg, loops)) = &mut self.cfg {
+            Rc::make_mut(cfg).absorb(into);
+            Rc::make_mut(loops).absorb(into);
+        }
     }
     pub fn closed(&self) -> bool {
         self.closed

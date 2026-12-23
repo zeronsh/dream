@@ -42,14 +42,18 @@ pub fn run(f: &mut Function, k: &mut Known) -> bool {
     let mut c = Canon { f, loops, preds: Preds::new(&cfg), ends: vec![], changed: false };
     c.entries_and_latches();
     c.rotate();
-    if c.changed {
+    let moved = c.changed;
+    drop(c);
+    if moved {
         changed = true;
         k.blocks();
         cfg = k.cfg(f).0;
     }
-    if merge_chains(f, &cfg) {
+    let merged = merge_chains(f, &cfg);
+    drop(cfg);
+    if let Some(into) = merged {
         changed = true;
-        k.blocks();
+        k.absorb(&into);
     }
     simplify(f, k) | changed
 }
@@ -145,8 +149,17 @@ pub fn simplify(f: &mut Function, k: &mut Known) -> bool {
         k.blocks();
         (cfg, c.loops) = k.cfg(c.f);
     }
-    while c.close(&cfg) {
+    let mut home = c.loops_of_values(&cfg);
+    while c.close(&cfg, &home) {
         params = true;
+        let known = home.len();
+        home.raw.fill(LoopId::NONE);
+        for v in c.f.values.ids().skip(known) {
+            home.push(if let Def::Param(b, _) = c.f.values[v].def { c.loops.of[b] } else { LoopId::NONE });
+        }
+        if home.raw[known..].iter().all(|l| l.is_none()) {
+            break;
+        }
     }
     let changed = params || c.changed;
     if params {
@@ -405,7 +418,7 @@ impl Canon<'_> {
             }
         }
     }
-    fn close(&mut self, cfg: &Cfg) -> bool {
+    fn loops_of_values(&self, cfg: &Cfg) -> IndexVec<Value, LoopId> {
         let loops = &self.loops;
         let mut loop_of: IndexVec<Value, LoopId> = IndexVec::from_elem(LoopId::NONE, self.f.values.len());
         for &b in &cfg.rpo {
@@ -422,6 +435,10 @@ impl Canon<'_> {
                 }
             }
         }
+        loop_of
+    }
+    fn close(&mut self, cfg: &Cfg, loop_of: &IndexVec<Value, LoopId>) -> bool {
+        let loops = &self.loops;
         let mut order: Vec<Value> = vec![];
         let mut seen = BitSet::new(self.f.values.len());
         for &b in &cfg.rpo {

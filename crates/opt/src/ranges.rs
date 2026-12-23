@@ -1,3 +1,4 @@
+use crate::edit::rename;
 use crate::facts::{Fact, transfer};
 use crate::fan::Fans;
 use crate::fold;
@@ -39,12 +40,10 @@ fn run(body: &mut Body) -> Change {
         return Change::None;
     }
     let cfg = body.cfg();
-    let sequence = preorder(&cfg);
-    let mut seq = vec![u32::MAX; body.f.blocks.len()];
-    sequence.iter().enumerate().for_each(|(k, b)| seq[b.0 as usize] = k as u32);
-    let backward = |b: Block, p: Block| seq[p.0 as usize] >= seq[b.0 as usize];
-    let cyclic = sequence.iter().any(|b| cfg.preds[*b].iter().any(|p| backward(*b, *p)));
-    if !traps && !cyclic || sequence.iter().any(|b| cfg.preds[*b].iter().any(|p| backward(*b, *p) && !cfg.dominates(*b, *p))) {
+    let sequence = cfg.dominator_order();
+    let backward = |b: Block, p: Block| cfg.place(p) >= cfg.place(b);
+    let cyclic = cfg.rpo.iter().any(|b| cfg.preds[*b].iter().any(|p| backward(*b, *p)));
+    if !traps && !cyclic || cfg.rpo.iter().any(|b| cfg.preds[*b].iter().any(|p| backward(*b, *p) && !cfg.dominates(*b, *p))) {
         return Change::None;
     }
     let loops = body.loops();
@@ -58,18 +57,22 @@ fn run(body: &mut Body) -> Change {
             }
         }
     }
+    let mut first = Vec::with_capacity(nb);
+    let mut params = 0;
+    for bd in body.f.blocks.iter() {
+        first.push(params);
+        params += bd.params.len() as u32;
+    }
     let mut r = Ranges {
         fans: Fans::of(&body.f, &sequence),
         f: &mut body.f,
         cfg: &cfg,
-        seq,
         home,
         at: vec![Fact::EMPTY; n],
-        forward: vec![Fact::EMPTY; n],
-        back: vec![Fact::EMPTY; n],
-        header: vec![Fact::EMPTY; n],
-        init: vec![Value::NONE; n],
-        trend: vec![0; n],
+        first,
+        joined: vec![Joined::NOTHING; params as usize],
+        again: vec![],
+        repeats: vec![NOT_SEEN; if cyclic { nb } else { 0 }],
         bounds: vec![],
         bound_heads: vec![NIL; if cyclic { nb } else { 0 }],
         reached: BitSet::new(nb),
@@ -81,8 +84,8 @@ fn run(body: &mut Body) -> Change {
         head_undo: vec![],
         budget: 0,
         settled: true,
+        disturbed: false,
         apply: true,
-        pinned: false,
         repl: FxHashMap::default(),
         consts: FxHashMap::default(),
         front: vec![],
@@ -90,25 +93,27 @@ fn run(body: &mut Body) -> Change {
         changed: false,
         cfg_changed: false,
         steps: Steps::default(),
-        grown: vec![0; n],
     };
     r.parameters();
     r.sweep(&sequence, &loops);
     r.finish()
 }
 
-fn preorder(cfg: &Cfg) -> Vec<Block> {
-    let children = cfg.dom_children();
-    let mut out = Vec::with_capacity(cfg.rpo.len());
-    let mut work = vec![Function::ENTRY];
-    while let Some(b) = work.pop() {
-        out.push(b);
-        work.extend(children[b].iter().rev());
-    }
-    out
-}
-
 const NIL: u32 = u32::MAX;
+const NOT_SEEN: (u32, u32) = (NIL, NIL);
+
+#[derive(Clone, Copy)]
+struct Joined {
+    forward: Fact,
+    back: Fact,
+    header: Fact,
+    init: Value,
+    trend: u8,
+    grown: u8,
+}
+impl Joined {
+    const NOTHING: Joined = Joined { forward: Fact::EMPTY, back: Fact::EMPTY, header: Fact::EMPTY, init: Value::NONE, trend: 0, grown: 0 };
+}
 
 #[derive(Clone, Copy)]
 struct Link {
@@ -131,14 +136,12 @@ struct Ranges<'a> {
     f: &'a mut Function,
     cfg: &'a Cfg,
     fans: Fans,
-    seq: Vec<u32>,
     home: Vec<Block>,
     at: Vec<Fact>,
-    forward: Vec<Fact>,
-    back: Vec<Fact>,
-    header: Vec<Fact>,
-    init: Vec<Value>,
-    trend: Vec<u8>,
+    first: Vec<u32>,
+    joined: Vec<Joined>,
+    again: Vec<InstId>,
+    repeats: Vec<(u32, u32)>,
     bounds: Vec<Bound>,
     bound_heads: Vec<u32>,
     reached: BitSet,
@@ -150,8 +153,8 @@ struct Ranges<'a> {
     head_undo: Vec<(u32, u32)>,
     budget: u32,
     settled: bool,
+    disturbed: bool,
     apply: bool,
-    pinned: bool,
     repl: FxHashMap<Value, Value>,
     consts: FxHashMap<(Type, u64), Value>,
     front: Vec<InstId>,
@@ -159,7 +162,6 @@ struct Ranges<'a> {
     changed: bool,
     cfg_changed: bool,
     steps: Steps,
-    grown: Vec<u8>,
 }
 
 #[derive(Default)]
@@ -217,6 +219,17 @@ impl Steps {
 #[derive(Clone, Copy)]
 struct Mark(usize, usize, usize);
 
+fn grow(steps: &Steps, p: Value, ty: Type, old: &Fact, new: &Fact, grown: u8, pass: usize) -> Fact {
+    if pass >= MAX_PASSES && old.join(new) != *old {
+        return Fact::top(ty);
+    }
+    match grown {
+        _ if pass < 2 => old.join(new),
+        0..=MAX_STEPS => steps.widen(p, old, new, ty),
+        _ => widen(old, new, ty),
+    }
+}
+
 fn widen(old: &Fact, new: &Fact, ty: Type) -> Fact {
     let top = Fact::top(ty);
     let mut w = old.join(new);
@@ -245,15 +258,19 @@ fn widen_bits(w: &mut Fact, old: &Fact, top: &Fact) {
 }
 
 impl Ranges<'_> {
+    fn slot(&self, b: Block, k: usize) -> usize {
+        self.first[b.0 as usize] as usize + k
+    }
+
     fn parameters(&mut self) {
         for k in 0..self.f.sig.params.len() {
-            let (p, v) = (self.f.sig.params[k], self.f.blocks[Function::ENTRY].params[k]);
+            let (p, slot) = (self.f.sig.params[k], self.slot(Function::ENTRY, k));
             let mut fact = Fact::top(p.ty);
             if p.ty.is_ptr() {
                 fact.zeros |= fold::mask(p.pointer_align_log2());
                 fact.umin = (p.has(Param::NONNULL) || p.deref > 0) as u64;
             }
-            self.forward[v.0 as usize] = if Fact::tracks(p.ty) { fact.tighten(p.ty) } else { fact };
+            self.joined[slot].forward = if Fact::tracks(p.ty) { fact.tighten(p.ty) } else { fact };
         }
     }
 
@@ -294,7 +311,7 @@ impl Ranges<'_> {
 
     fn settle(&mut self, blocks: &[Block]) -> bool {
         let mut blocks = blocks.to_vec();
-        blocks.sort_unstable_by_key(|b| self.seq[b.0 as usize]);
+        blocks.sort_unstable_by_key(|b| self.cfg.place(*b));
         self.region = BitSet::new(self.f.blocks.len());
         blocks.iter().for_each(|b| {
             self.region.insert(b.0 as usize);
@@ -304,7 +321,7 @@ impl Ranges<'_> {
         let mut open = vec![];
         for pass in 0..GIVE_UP {
             self.settled = true;
-            self.pinned = pass >= MAX_PASSES;
+            self.disturbed = pass == 0;
             if pass == 1 {
                 self.steps = Steps::of(self.f, &blocks);
             }
@@ -317,18 +334,33 @@ impl Ranges<'_> {
             }
             self.rewind(start);
             open.clear();
+            let done = !self.disturbed && (self.settled || self.would_stay(&blocks, pass + 1));
             for &b in &blocks[1..] {
                 self.reached.remove(b.0 as usize);
-                for p in &self.f.blocks[b].params {
-                    self.forward[p.0 as usize] = Fact::EMPTY;
+                for k in 0..self.f.blocks[b].params.len() {
+                    let slot = self.slot(b, k);
+                    self.joined[slot].forward = Fact::EMPTY;
                 }
             }
-            if self.settled {
+            if done {
                 self.apply = true;
                 return true;
             }
         }
         false
+    }
+
+    fn repeats_at(&self, b: Block) -> bool {
+        b != Function::ENTRY && self.cfg.preds[b].iter().any(|p| self.cfg.place(*p) >= self.cfg.place(b))
+    }
+
+    fn would_stay(&self, blocks: &[Block], pass: usize) -> bool {
+        blocks.iter().filter(|b| self.reached.contains(b.0 as usize) && self.repeats_at(**b)).all(|&b| {
+            self.f.blocks[b].params.iter().enumerate().all(|(k, &p)| {
+                let (j, ty) = (&self.joined[self.slot(b, k)], self.f.ty(p));
+                !Fact::tracks(ty) || grow(&self.steps, p, ty, &j.header, &j.forward.join(&j.back), j.grown, pass) == j.header
+            })
+        })
     }
 
     fn leave_scopes(&mut self, open: &mut Vec<(Block, Mark)>, b: Block) {
@@ -342,38 +374,33 @@ impl Ranges<'_> {
     }
 
     fn block(&mut self, b: Block, pass: usize) {
-        let here = self.seq[b.0 as usize];
-        let header = b != Function::ENTRY && self.cfg.preds[b].iter().any(|p| self.seq[p.0 as usize] >= here);
+        let header = self.repeats_at(b);
         for k in 0..self.f.blocks[b].params.len() {
             let p = self.f.blocks[b].params[k];
-            let (i, ty) = (p.0 as usize, self.f.ty(p));
+            let ty = self.f.ty(p);
             if !Fact::tracks(ty) {
                 continue;
             }
-            let mut fact = self.forward[i];
+            let slot = self.slot(b, k);
+            let j = &mut self.joined[slot];
+            let mut fact = j.forward;
             if header {
-                fact = fact.join(&std::mem::replace(&mut self.back[i], Fact::EMPTY));
+                fact = fact.join(&std::mem::replace(&mut j.back, Fact::EMPTY));
                 if !self.apply {
-                    let old = self.header[i];
+                    let old = j.header;
                     if !old.is_empty() {
-                        fact = if self.pinned && old.join(&fact) != old { Fact::top(ty) } else {
-                            match self.grown[i] {
-                                _ if pass < 2 => old.join(&fact),
-                                0..=MAX_STEPS => self.steps.widen(p, &old, &fact, ty),
-                                _ => widen(&old, &fact, ty),
-                            }
-                        };
-                        self.grown[i] += (fact != old) as u8;
+                        fact = grow(&self.steps, p, ty, &old, &fact, j.grown, pass);
+                        j.grown += (fact != old) as u8;
                     } else if pass == 0 {
-                        self.trend[i] |= if ty.is_int() && ty.scalar_bits() >= 32 && self.init[i].is_some() && self.trend[i] == 0 { FALLS | FALLS << 1 | RISES | RISES << 1 } else { 0 };
+                        j.trend |= if ty.is_int() && ty.scalar_bits() >= 32 && j.init.is_some() && j.trend == 0 { FALLS | FALLS << 1 | RISES | RISES << 1 } else { 0 };
                     }
                     if fact != old {
                         self.settled = false;
-                        self.header[i] = fact;
+                        j.header = fact;
                     }
                 }
             }
-            self.at[i] = if fact.is_empty() { Fact::top(ty) } else { fact };
+            self.at[p.0 as usize] = if fact.is_empty() { Fact::top(ty) } else { fact };
         }
         if let Some(p) = self.entered_from(b) {
             match self.f.blocks[p].term {
@@ -392,10 +419,16 @@ impl Ranges<'_> {
         if header {
             self.bounded(b);
         }
+        if !self.apply {
+            if self.facts_of(b) {
+                self.leave(b, pass);
+            }
+            return;
+        }
         for k in 0..self.f.blocks[b].insts.len() {
             let i = self.f.blocks[b].insts[k];
             if !self.inst(i) {
-                if self.apply && !(k + 1 == self.f.blocks[b].insts.len() && self.f.blocks[b].term == Term::Unreachable) {
+                if !(k + 1 == self.f.blocks[b].insts.len() && self.f.blocks[b].term == Term::Unreachable) {
                     self.f.blocks[b].insts.truncate(k + 1);
                     self.f.blocks[b].term = Term::Unreachable;
                     self.cfg_changed = true;
@@ -406,16 +439,44 @@ impl Ranges<'_> {
         self.leave(b, pass);
     }
 
+    fn facts_of(&mut self, b: Block) -> bool {
+        let (from, to) = self.repeats[b.0 as usize];
+        if from != NIL {
+            return (from..to).all(|k| self.inst(self.again[k as usize]));
+        }
+        let from = self.again.len();
+        for k in 0..self.f.blocks[b].insts.len() {
+            let i = self.f.blocks[b].insts[k];
+            if !self.inst(i) {
+                self.again.truncate(from);
+                return false;
+            }
+            if self.follows_facts(i) {
+                self.again.push(i);
+            }
+        }
+        self.repeats[b.0 as usize] = (from as u32, self.again.len() as u32);
+        true
+    }
+
+    fn follows_facts(&self, i: InstId) -> bool {
+        let node = self.f.insts[i];
+        match node.op {
+            Inst::Check(..) | Inst::Assume(_) | Inst::Valid(..) => true,
+            Inst::Bin(..) | Inst::Un(..) | Inst::Cast(..) | Inst::Select(..) | Inst::Ck(..) | Inst::Ovf(..) | Inst::Cmp(..) | Inst::Digest(..) => node.results().any(|r| Fact::tracks(self.f.ty(r))),
+            _ => false,
+        }
+    }
+
     fn bounded(&mut self, b: Block) {
         let mut next = self.bound_heads[b.0 as usize];
         while next != NIL {
             let (k, bound) = (next as usize, self.bounds[next as usize]);
             next = bound.next;
-            let p = self.f.blocks[b].params[bound.index as usize];
-            let init = self.init[p.0 as usize];
-            if bound.holds && !self.apply && (init.is_none() || self.trend[p.0 as usize] == MIXED || !self.prove(init, bound.limit, bound.slack, bound.signed)) {
+            let Joined { init, trend, .. } = self.joined[self.slot(b, bound.index as usize)];
+            if bound.holds && !self.apply && (init.is_none() || trend == MIXED || !self.prove(init, bound.limit, bound.slack, bound.signed)) {
                 self.bounds[k].holds = false;
-                self.settled = false;
+                self.disturbed = true;
             }
         }
         next = self.bound_heads[b.0 as usize];
@@ -628,10 +689,10 @@ impl Ranges<'_> {
         if !self.apply && !self.region.contains(b.0 as usize) {
             return;
         }
-        let again = self.seq[from.0 as usize] >= self.seq[b.0 as usize];
+        let again = self.cfg.place(from) >= self.cfg.place(b);
         if again {
             if self.looped.insert(b.0 as usize) && !self.apply {
-                self.settled = false;
+                self.disturbed = true;
             }
         } else {
             self.reached.insert(b.0 as usize);
@@ -649,29 +710,29 @@ impl Ranges<'_> {
                 };
                 if !kept {
                     self.bounds[k].holds = false;
-                    self.settled = false;
+                    self.disturbed = true;
                 }
             }
         }
         for k in 0..n {
             let p = self.f.blocks[b].params[k];
-            let (i, ty) = (p.0 as usize, self.f.ty(p));
+            let (i, ty) = (self.slot(b, k), self.f.ty(p));
             if !Fact::tracks(ty) {
                 continue;
             }
             if k < lead {
                 debug_assert!(call);
-                let into = if again { &mut self.back } else { &mut self.forward };
-                into[i] = Fact::top(ty);
+                let into = if again { &mut self.joined[i].back } else { &mut self.joined[i].forward };
+                *into = Fact::top(ty);
                 self.mix(i);
                 continue;
             }
             let a = self.f.vals[t.args][k - lead];
             let fact = self.fact(a);
-            let into = if again { &mut self.back } else { &mut self.forward };
-            into[i] = into[i].join(&fact);
+            let into = if again { &mut self.joined[i].back } else { &mut self.joined[i].forward };
+            *into = into.join(&fact);
             if !again {
-                let known = &mut self.init[i];
+                let known = &mut self.joined[i].init;
                 if known.is_none() {
                     *known = a;
                 } else if *known != a {
@@ -683,9 +744,9 @@ impl Ranges<'_> {
                 }
                 for signed in [false, true] {
                     for (bit, x, y) in [(FALLS << signed as u8, a, p), (RISES << signed as u8, p, a)] {
-                        if self.trend[i] & bit != 0 && !self.prove(x, y, 0, signed) {
-                            self.trend[i] &= !bit;
-                            self.settled = false;
+                        if self.joined[i].trend & bit != 0 && !self.prove(x, y, 0, signed) {
+                            self.joined[i].trend &= !bit;
+                            self.disturbed = true;
                         }
                     }
                 }
@@ -706,15 +767,15 @@ impl Ranges<'_> {
                 if home != b && self.cfg.dominates(home, b) {
                     self.bounds.push(Bound { next: self.bound_heads[b.0 as usize], index: index as u32, limit: k.other, slack: k.slack, signed, holds: true });
                     self.bound_heads[b.0 as usize] = self.bounds.len() as u32 - 1;
-                    self.settled = false;
+                    self.disturbed = true;
                 }
             }
         }
     }
     fn mix(&mut self, i: usize) {
-        if self.trend[i] != MIXED {
-            self.trend[i] = MIXED;
-            self.settled = false;
+        if self.joined[i].trend != MIXED {
+            self.joined[i].trend = MIXED;
+            self.disturbed = true;
         }
     }
 
@@ -924,9 +985,9 @@ impl Ranges<'_> {
     }
 
     fn climb(&mut self, a: Value, b: Value, slack: i128, signed: bool, depth: u32) -> bool {
-        if let Def::Param(..) = self.f.values[a].def {
-            let init = self.init[a.0 as usize];
-            return self.trend[a.0 as usize] & FALLS << signed as u8 != 0 && init.is_some() && self.below(init, b, slack, signed, depth);
+        if let Def::Param(d, k) = self.f.values[a].def {
+            let Joined { init, trend, .. } = self.joined[self.slot(d, k as usize)];
+            return trend & FALLS << signed as u8 != 0 && init.is_some() && self.below(init, b, slack, signed, depth);
         }
         let Some(op) = self.f.def_inst(a) else { return false };
         if let Some((x, by)) = self.lowered(&op, signed) {
@@ -966,9 +1027,9 @@ impl Ranges<'_> {
     }
 
     fn descend(&mut self, a: Value, b: Value, slack: i128, signed: bool, depth: u32) -> bool {
-        if let Def::Param(..) = self.f.values[b].def {
-            let init = self.init[b.0 as usize];
-            return self.trend[b.0 as usize] & RISES << signed as u8 != 0 && init.is_some() && self.below(a, init, slack, signed, depth);
+        if let Def::Param(d, k) = self.f.values[b].def {
+            let Joined { init, trend, .. } = self.joined[self.slot(d, k as usize)];
+            return trend & RISES << signed as u8 != 0 && init.is_some() && self.below(a, init, slack, signed, depth);
         }
         let Some(op) = self.f.def_inst(b) else { return false };
         if let Some((x, by)) = self.lowered(&op, signed) {
@@ -1002,8 +1063,6 @@ impl Ranges<'_> {
         self.front.push(i);
         let v = self.f.insts[i].first;
         self.at.push(Fact::constant(ty, k));
-        self.init.push(Value::NONE);
-        self.trend.push(0);
         self.heads.extend([NIL; 4]);
         self.consts.insert((ty, k), v);
         v
@@ -1015,21 +1074,7 @@ impl Ranges<'_> {
             front.append(&mut f.blocks[Function::ENTRY].insts);
             f.blocks[Function::ENTRY].insts = front;
         }
-        if !repl.is_empty() {
-            let find = |mut v: Value| {
-                while let Some(n) = repl.get(&v) {
-                    v = *n;
-                }
-                v
-            };
-            for &b in &cfg.rpo {
-                for k in 0..f.blocks[b].insts.len() {
-                    let i = f.blocks[b].insts[k];
-                    f.map_operands(i, find);
-                }
-                f.map_term_operands(b, find);
-            }
-        }
+        rename(f, &cfg.rpo, &repl);
         if cfg_changed { Change::Cfg } else { Change::insts(changed || !repl.is_empty()) }
     }
 }

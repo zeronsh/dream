@@ -21,10 +21,27 @@ impl Fact {
     pub fn tracks(ty: Type) -> bool {
         ty.is_gpr()
     }
+    const fn of_bits(w: u32) -> Fact {
+        let m = u64::MAX >> (64 - w);
+        Fact { zeros: !m, ones: 0, umin: 0, umax: m, smin: -1 << (w - 1), smax: (m >> 1) as i64 }
+    }
+    const TOPS: [Fact; 8] = {
+        let mut all = [Fact::EMPTY; 8];
+        let mut k = 0;
+        while k < all.len() {
+            all[k] = Fact::of_bits(Type(k as u8).scalar_bits());
+            k += 1;
+        }
+        all
+    };
+    #[inline]
+    fn top_of(ty: Type) -> &'static Fact {
+        static TOPS: [Fact; 8] = Fact::TOPS;
+        &TOPS[ty.0 as usize & 7]
+    }
+    #[inline]
     pub fn top(ty: Type) -> Fact {
-        let w = ty.scalar_bits();
-        let m = mask(w);
-        Fact { zeros: !m, ones: 0, umin: 0, umax: m, smin: sext(1 << (w - 1), w), smax: (m >> 1) as i64 }
+        *Fact::top_of(ty)
     }
     pub fn constant(ty: Type, v: u64) -> Fact {
         let w = ty.scalar_bits();
@@ -56,12 +73,10 @@ impl Fact {
     }
 
     pub fn tighten(mut self, ty: Type) -> Fact {
-        let w = ty.scalar_bits();
-        if self.is_empty() {
-            return Fact::EMPTY;
-        }
-        let m = mask(w);
-        let sign = 1u64 << (w - 1);
+        let top = Fact::top_of(ty);
+        let m = top.umax;
+        let sign = top.smin as u64 & m;
+        let signed = |v: u64| (v ^ sign).wrapping_sub(sign) as i64;
         self.umin = self.umin.max(self.ones & m);
         self.umax = self.umax.min(!self.zeros & m);
         if self.ones & sign != 0 {
@@ -74,12 +89,9 @@ impl Fact {
             self.umin = self.umin.max(self.smin as u64 & m);
             self.umax = self.umax.min(self.smax as u64 & m);
         }
-        if self.umin > self.umax {
-            return Fact::EMPTY;
-        }
-        if self.umin & sign == self.umax & sign {
-            self.smin = self.smin.max(sext(self.umin, w));
-            self.smax = self.smax.min(sext(self.umax, w));
+        if (self.umin ^ self.umax) & sign == 0 {
+            self.smin = self.smin.max(signed(self.umin));
+            self.smax = self.smax.min(signed(self.umax));
         }
         let differ = low_mask_covering(self.umin ^ self.umax);
         self.ones |= self.umin & !differ;

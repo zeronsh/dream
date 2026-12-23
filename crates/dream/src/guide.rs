@@ -226,14 +226,15 @@ memory came from and on its thread; `impl Copy for X {}` makes it copyable, `@sh
         (".store(value)", "follows from `len < room` and the invariant"),
     ]),
     topic!("foreign", "C libraries, libraries for C", "\
-`foreign \"NAME\" { .. }` in a module marked `@trusted` declares what libNAME has; the program is linked with it. Nobody checks a declaration against the header of the library, so each one is recorded in `dream.assume`
+`foreign \"NAME\" { .. }` in a module marked `@trusted` declares what libNAME has (`foreign \"Metal.framework\"` a framework of macOS); the program is linked with it. Nobody checks a declaration against the header of the library, so each one is recorded in `dream.assume`
 as `agreed()`. Calls need the service `Foreign`, unless the declaration says `needs ()` (pure) or names its own; one with `Io` may block, and other tasks run meanwhile. Wrap a library so that its users see no `ptr`:
 a `linear struct` for a handle that must be closed, a `view` in it for the owner it depends on; examples/sqlite does that.
 Types: `c_int` is `i32`, `size_t` is `usize`, `char *` is `CStr` for text (a literal or `\"{text}\"` where it is passed) and `[u8]` with a length beside it for bytes; a pointer that can be null is `ptr<T>?` or `CStr?`; `mut x: T` passes the
 address of a variable, `x: view T` one that C only reads, `out x: T` makes the call return what C stores there, `fails E when result < 0` turns an error code into an error (`Errno` reads errno). `struct`, `union` and
-`enum Name: i32` lie in memory as C has them, `@packed` and `@flags` go before them; `let name: T` is a variable of C, and `type Name` one known only by its address.
+`enum Name: i32` lie in memory as C has them, `@packed` and `@flags` go before them; `let name: T` is a variable of C, and `type Name` one known only by its address. `@optional` before a function that only newer systems have
+makes its name give the address or None: `if newer() is Some(f) { f(1) }`.
 A callback is a `foreign fn`, or a closure where C passes a pointer back: declare `f: fn(i32, user)` and `user` where that pointer is given. What a callback allocates ends with its call.
-`pub foreign fn` is a function that C calls by its name: `dream build -O a.dream -o liba.so` (or `liba.a`) makes a library and the header `a.h`. `std.c.Library` loads a library while the program runs.
+`pub foreign fn` is a function that C calls by its name: `dream build -O a.dream -o liba.so` (or `liba.a`, `liba.dylib` on macOS) makes a library and the header `a.h`. `std.c.Library` loads a library while the program runs.
 `--library-path=DIR` says where a library lies, `--rpath='$ORIGIN'` that it comes with the program.", [
         ("type Stream\n", ""),
         ("-> ptr<Stream>?", "None is the null pointer"),
