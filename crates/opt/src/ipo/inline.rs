@@ -232,7 +232,11 @@ fn splice(f: &mut Function, g: &Function, s: &Site, claims_hold: bool) {
             Term::Invoke { callee: c, args, ok, err } => Term::Invoke { callee: callee(c), args: list(args), ok: target(ok), err: target(err) },
             Term::TailCall(c, l) => match after {
                 After::Tail => Term::TailCall(callee(c), list(l)),
-                After::Invoke(ok, err) => Term::Invoke { callee: callee(c), args: list(l), ok, err },
+                After::Invoke(ok, err) => {
+                    let mut again = |t: Target| Target { block: t.block, args: f.vals.extend(f.vals[t.args].to_vec()) };
+                    let (ok, err) = (again(ok), again(err));
+                    Term::Invoke { callee: callee(c), args: list(l), ok, err }
+                }
                 After::Call(block) => {
                     let types: Vec<Type> = f.blocks[block].params.iter().map(|v| f.ty(*v)).collect();
                     let i = f.make_inst(Inst::Call(callee(c), list(l)), &types, bd.term_span);
