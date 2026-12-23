@@ -195,16 +195,23 @@ pub linear struct Gpu {
     ring: usize
 }
 
+@sealed
 pub linear struct Shaders { library: Own<MTLLibrary> }
+
+@sealed
 pub linear struct Pipeline { state: Own<MTLRenderPipelineState> }
+
+@sealed
 pub linear struct Kernel { state: Own<MTLComputePipelineState> }
 
+@sealed
 pub linear struct Buffer<T> {
     own: Own<MTLBuffer>
     len: usize
     of: [T; 0]
 }
 
+@sealed
 pub linear struct Texture {
     own: Own<MTLTexture>
     format: Format
@@ -212,6 +219,7 @@ pub linear struct Texture {
     height: usize
 }
 
+@sealed
 pub linear struct Commands {
     own: Own<MTLCommandBuffer>
     gpu: view Gpu
@@ -219,22 +227,28 @@ pub linear struct Commands {
     used: usize
 }
 
+@sealed
 pub linear struct Pass {
     encoder: Own<MTLRenderCommandEncoder>
     commands: Commands
+    width: usize
+    height: usize
 }
 
+@sealed
 pub linear struct Work {
     encoder: Own<MTLComputeCommandEncoder>
     commands: Commands
 }
 
+@sealed
 pub linear struct Layer {
     own: Own<CAMetalLayer>
     width: usize
     height: usize
 }
 
+@sealed
 pub linear struct Picture {
     own: Own<CAMetalDrawable>
     in_step: bool
@@ -587,7 +601,12 @@ impl Commands {
         let Some(encoder) = self.own.renderCommandEncoderWithDescriptor(plan.get()) else {
             panic("the GPU takes no more work")
         }
-        Pass { encoder: move encoder, commands: move self }
+        Pass {
+            encoder: move encoder,
+            commands: move self,
+            width: texture.width(),
+            height: texture.height()
+        }
     }
     pub fn draw(move self, into: Texture, clear: [f64; 4]? = None) -> Pass
         needs Foreign
@@ -634,6 +653,10 @@ impl Commands {
     }
 }
 
+fn in_reach(at: usize, places: usize) {
+    if at >= places { panic("a shader has no place {at}, the last one is {places - 1}") }
+}
+
 impl Pass {
     pub fn use_pipeline(self, pipeline: Pipeline)
         needs Foreign
@@ -645,6 +668,7 @@ impl Pass {
     {
         let bytes = items.len * size_of<T>()
         if bytes == 0 { return }
+        in_reach(at, 31)
         if bytes <= BY_VALUE {
             self.encoder.setVertexBytes(slice_ptr(items).cast<u8>(), bytes, at)
             self.encoder.setFragmentBytes(slice_ptr(items).cast<u8>(), bytes, at)
@@ -657,17 +681,22 @@ impl Pass {
     pub fn give_buffer<T>(self, at: usize, buffer: Buffer<T>)
         needs Foreign
     {
+        in_reach(at, 31)
         self.encoder.setVertexBuffer(buffer.own.get(), 0, at)
         self.encoder.setFragmentBuffer(buffer.own.get(), 0, at)
     }
     pub fn give_texture(self, at: usize, texture: Texture)
         needs Foreign
     {
+        in_reach(at, 128)
         self.encoder.setFragmentTexture(texture.own.get(), at)
     }
     pub fn only_in(self, x: usize, y: usize, width: usize, height: usize)
         needs Foreign
     {
+        if x + width > self.width || y + height > self.height {
+            panic("{width} x {height} at {x}, {y} is outside of the picture")
+        }
         self.encoder.setScissorRect(Scissor { x, y, width, height })
     }
     pub fn triangles(self, vertices: usize, copies: usize = 1)
@@ -685,7 +714,7 @@ impl Pass {
     pub fn end(move self) -> Commands
         needs Foreign
     {
-        let Pass { encoder, commands } = move self
+        let Pass { encoder, commands, .. } = move self
         encoder.endEncoding()
         encoder.release()
         commands
@@ -698,6 +727,7 @@ impl Work {
     {
         let bytes = items.len * size_of<T>()
         if bytes == 0 { return }
+        in_reach(at, 31)
         if bytes <= BY_VALUE {
             self.encoder.setBytes(slice_ptr(items).cast<u8>(), bytes, at)
             return
@@ -708,11 +738,13 @@ impl Work {
     pub fn give_buffer<T>(self, at: usize, buffer: Buffer<T>)
         needs Foreign
     {
+        in_reach(at, 31)
         self.encoder.setBuffer(buffer.own.get(), 0, at)
     }
     pub fn give_texture(self, at: usize, texture: Texture)
         needs Foreign
     {
+        in_reach(at, 128)
         self.encoder.setTexture(texture.own.get(), at)
     }
     pub fn run(self, kernel: Kernel, count: usize)

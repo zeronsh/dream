@@ -329,7 +329,17 @@ sealed std.mail.Mailbox by std/mail.dream
 sealed std.map.Beside by std/map.dream
 sealed std.map.Map by std/map.dream
 sealed std.mem.Loose by tests/run/plain_bytes.dream
+sealed std.metal.Buffer by tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream
+sealed std.metal.Commands by tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream
 sealed std.metal.Gpu by tests/fail/on_aarch64-macos/pictures_made_by_hand.dream
+sealed std.metal.Kernel by tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream
+sealed std.metal.Layer by tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream
+sealed std.metal.Pass by tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream
+sealed std.metal.Picture by tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream
+sealed std.metal.Pipeline by tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream
+sealed std.metal.Shaders by tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream
+sealed std.metal.Texture by tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream
+sealed std.metal.Work by tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream
 sealed std.net.Letters by tests/std/net.dream
 sealed std.net.Listener by tests/std/net.dream
 sealed std.net.Post by tests/std/dns.dream

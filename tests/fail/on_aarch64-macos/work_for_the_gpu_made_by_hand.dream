@@ -1,0 +1,27 @@
+use std.metal.{Buffer, Commands, Kernel, Layer, Pass, Picture, Pipeline, Shaders, Texture, Work}
+
+fn longer(mut buffer: Buffer<u8>) { buffer.len = 1 << 30 }
+
+fn wider(mut texture: Texture) { texture.width = 1 << 14 }
+
+fn elsewhere(mut commands: Commands) { commands.slot = 7 }
+
+fn beyond(mut pass: Pass) { pass.width = 1 << 14 }
+
+fn larger(mut layer: Layer) { layer.width = 0 }
+
+fn taken_apart(
+    move shaders: Shaders,
+    move pipeline: Pipeline,
+    move kernel: Kernel,
+    move work: Work,
+    move picture: Picture
+) {
+    let Shaders { .. } = move shaders
+    let Pipeline { .. } = move pipeline
+    let Kernel { .. } = move kernel
+    let Work { .. } = move work
+    let Picture { .. } = move picture
+}
+
+fn main() {}
