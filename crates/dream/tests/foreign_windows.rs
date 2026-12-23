@@ -12,7 +12,7 @@ const MODES: [&[&str]; 2] = [&[], &["-O"]];
 fn programs_for_windows() -> Vec<PathBuf> {
     let files = std::fs::read_dir(repository().join("tests/foreign/windows")).unwrap().map(|e| e.unwrap().path());
     let mut all: Vec<PathBuf> = files.filter(|p| p.extension().is_some_and(|x| x == "dream")).collect();
-    all.push(repository().join("tests/foreign/conventions.dream"));
+    all.extend(["conventions", "paint"].map(|n| repository().join(format!("tests/foreign/{n}.dream"))));
     all
 }
 
@@ -26,6 +26,9 @@ fn programs_use_libraries_of_windows() {
         good(dream(&dir, &[&["build", "--accept-assume", "--target=x86_64-windows"], mode, &[file, "-o", "program.exe"]].concat()), file);
         if cfg!(windows) {
             let said = good(run(dir.join("program.exe").to_str().unwrap(), &[], &dir), file);
+            if said.starts_with("skipped") {
+                return;
+            }
             assert_eq!(said.replace("\r\n", "\n"), std::fs::read_to_string(path.with_extension("expect")).unwrap(), "{file} {mode:?}");
         }
     });

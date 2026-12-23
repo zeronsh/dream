@@ -533,6 +533,10 @@ impl Program {
     pub fn is_trusted(&self, d: DefId) -> bool {
         self.defs[self.module_of(d)].trusted
     }
+    pub fn is_named_in_std(&self, d: DefId, name: &str) -> bool {
+        let path = self.path(d);
+        path.strip_prefix("std.").is_some_and(|own| own == name || own.rsplit('.').next() == Some(name))
+    }
     pub fn is_std(&self, d: DefId) -> bool {
         let mut at = d;
         while self.defs[at].parent.is_some() {

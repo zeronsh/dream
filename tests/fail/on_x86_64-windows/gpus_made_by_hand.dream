@@ -1,0 +1,23 @@
+use std.direct.{Buffer, Commands, Gpu, Kernel, Layer, Pass, Picture, Pipeline, Texture, Work}
+
+fn buffer(move x: Buffer<u32>) -> Buffer<u32> { Buffer { .. move x } }
+
+fn commands(move x: Commands) -> Commands { Commands { .. move x } }
+
+fn gpu(move x: Gpu) -> Gpu { Gpu { .. move x } }
+
+fn kernel(move x: Kernel) -> Kernel { Kernel { .. move x } }
+
+fn layer(move x: Layer) -> Layer { Layer { .. move x } }
+
+fn pass(move x: Pass) -> Pass { Pass { .. move x } }
+
+fn picture(move x: Picture) -> Picture { Picture { .. move x } }
+
+fn pipeline(move x: Pipeline) -> Pipeline { Pipeline { .. move x } }
+
+fn texture(move x: Texture) -> Texture { Texture { .. move x } }
+
+fn work(move x: Work) -> Work { Work { .. move x } }
+
+fn main() {}

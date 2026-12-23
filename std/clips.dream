@@ -1,0 +1,106 @@
+use std.screen.Clip
+
+pub const TEXTS: [str; 5] = [
+    "text/plain;charset=utf-8",
+    "UTF8_STRING",
+    "text/plain",
+    "TEXT",
+    "STRING"
+]
+
+pub const PNG: str = "image/png"
+pub const FILES: str = "text/uri-list"
+
+pub fn kinds_in(clip: Clip) -> Vec<str>
+    needs Alloc
+{
+    var kinds: Vec<str> = []
+    if clip.files.len > 0 { kinds.push(FILES) }
+    if clip.png is Some(_) { kinds.push(PNG) }
+    if clip.text is Some(_) { kinds.extend(TEXTS) }
+    kinds
+}
+
+const WANTED: [str; 7] = [FILES, PNG, TEXTS[0], TEXTS[1], TEXTS[2], TEXTS[3], TEXTS[4]]
+
+pub fn best_of(kinds: [String]) -> usize? {
+    (0..WANTED.len).find(|i| kinds.iter().any(|k| k == WANTED[i]))
+}
+
+pub fn kind_at(place: usize) -> str { WANTED[place] }
+
+pub fn text_kind(kinds: [String]) -> str? {
+    for wanted in TEXTS { if kinds.iter().any(|k| k == wanted) { return Some(wanted) } }
+    None
+}
+
+pub fn has_kind(kinds: [String], wanted: str) -> bool { kinds.iter().any(|k| k == wanted) }
+
+fn is_plain(b: u8) -> bool { b.is_alnum() || b"-._~/!$&'()*+,;=:@".contains(b) }
+
+pub fn place_as_link(path: str) -> String
+    needs Alloc
+{
+    var out: String = "file://"
+    for b in path.bytes() {
+        if is_plain(b) { out.push(b as char) } else { out.push_str("%{b:02X}") }
+    }
+    out
+}
+
+pub fn link_as_place(link: str) -> String?
+    needs Alloc
+{
+    let rest = link.strip_prefix("file://")?.bytes()
+    let from = rest.find(b'/')?
+    var bytes: Vec<u8> = []
+    var i = from
+    while i < rest.len {
+        if rest[i] == b'%' && i + 2 < rest.len && rest[i + 1..i + 3].to_int<u8>(16) is Some(b) {
+            bytes.push(b)
+            i += 3
+        } else {
+            bytes.push(rest[i])
+            i += 1
+        }
+    }
+    String.from_utf8(move bytes)
+}
+
+pub fn bytes_of(clip: Clip, kind: str) -> Vec<u8>
+    needs Alloc
+{
+    if kind == FILES {
+        var out = String.new()
+        for f in clip.files { out.push_str("{place_as_link(f)}\r\n") }
+        return (move out).into_bytes()
+    }
+    if kind == PNG { return if clip.png is Some(p) { p.clone() } else { [] } }
+    if clip.text is Some(t) { t.bytes().to_vec() } else { [] }
+}
+
+pub fn put_into(mut clip: Clip, kind: str, move bytes: Vec<u8>)
+    needs Alloc
+{
+    if kind == PNG {
+        clip.png = Some(move bytes)
+    } else if kind == FILES {
+        for line in str.from_utf8_lossy(bytes).lines() {
+            if link_as_place(line.trim()) is Some(place) { clip.files.push(move place) }
+        }
+    } else {
+        clip.text = Some(String.from_utf8_lossy(move bytes))
+    }
+}
+
+test "files travel as links" {
+    let link = place_as_link("/tmp/a b/ü%.txt")
+    expect link == "file:///tmp/a%20b/%C3%BC%25.txt"
+    expect link_as_place(link) == Some("/tmp/a b/ü%.txt")
+    expect link_as_place("file://host/x%zz") == Some("/x%zz")
+    expect link_as_place("http://x/y") == None
+    var clip = Clip {}
+    put_into(mut clip, FILES, bytes_of(Clip { files: ["/a", "/b c"] }, FILES))
+    expect clip.files.len == 2 && clip.files[1] == "/b c"
+    expect kinds_in(Clip { text: Some("x") }).len == 5
+}

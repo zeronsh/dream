@@ -300,8 +300,8 @@ fn judge_main(cx: &mut Cx, main: DefId, owned: &mut Vec<collect::Owned>) {
     }
     for n in &sig.needs {
         let TyKind::Service(s, _) = n.kind() else { continue };
-        let own = cx.p.path(s).starts_with("std.");
-        if let Some((name, why)) = cx.lacks.iter().find(|l| own && cx.p.defs[s].name.as_str() == l.0) {
+        if let Some((_, why)) = cx.lacks.iter().find(|l| cx.p.is_named_in_std(s, l.0)) {
+            let name = cx.p.defs[s].name;
             diags.push(Diag::error("E0261", span, format!("`main` cannot need `{name}`: {why}")).note(format!("`provide` a handler for `{name}` inside `main`, or build for another target")));
         } else if cx.p.services[&s].root_handler.is_none() {
             diags.push(Diag::error("E0261", span, format!("`main` cannot need `{}`: the system does not provide it", cx.p.ty_str(*n))).note("`provide` a handler for it inside `main`"));

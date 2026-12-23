@@ -1,0 +1,224 @@
+use std.intrinsics.on_windows
+use std.screen.{
+    Area, Button, Choice, Cursor, Event, Frame, Held, Key, Menu, Place, Press, Size, State, Waiting,
+    Wish
+}
+use std.task.now_nanos
+use std.time.{Duration, Instant}
+
+const DOUBLE: u64 = 400_000_000
+const NEAR: f64 = 5.0
+
+@derive(Eq, Debug)
+pub enum Rank {
+    Main
+    Asks(u32)
+    Offers(u32, Place)
+}
+
+pub struct Pane {
+    waiting: Waiting = Waiting {}
+    is_open: bool = true
+    is_blocked: bool = false
+    shortcuts: Vec<Shortcut> = []
+    has_chosen: bool = false
+    is_hidden: bool = false
+    is_resizable: bool = true
+    has_bar: bool = true
+    takes_touch: bool = false
+    takes_text: bool = false
+    takes_drops: bool = false
+    least: Size = Size {}
+    caret: Area = Area {}
+    cursor: Cursor = Arrow
+    every: Duration = Duration { nanos: 16_666_667 }
+    wants_frame: bool = false
+    is_ready: bool = false
+    is_due: bool = false
+    has_drawn: bool = true
+    clicked: Button = Main
+    clicked_at: Place = Place {}
+    clicked_when: u64 = 0
+    clicks: u32 = 0
+}
+
+fn comes_from_a_person(event: Event) -> bool {
+    !(event is Frame(_) | Changed(_) | Chosen(_) | PointerLeft | DragLeft | TouchLost)
+}
+
+pub fn hint_of(press: Press?) -> String
+    needs Alloc
+{
+    let p = press else { return String.new() }
+    var out = String.new()
+    for (is_held, name) in [
+        (p.held.control, "Ctrl+"),
+        (p.held.option, "Alt+"),
+        (p.held.shift, "Shift+"),
+        (p.held.command, if on_windows() { "Win+" } else { "Super+" })
+    ] { if is_held { out.push_str(name) } }
+    match p.key {
+        Char(c) => out.push(c.to_ascii_upper())
+        F(n) => out.push_str("F{n}")
+        key => out.push_str("{key:?}")
+    }
+    out
+}
+
+pub fn way_out_of(answers: [str]) -> usize {
+    match answers.iter().position(|a| a == "Cancel") {
+        Some(i) => i
+        None => answers.len -| 1
+    }
+}
+
+@derive(Eq, Clone, Debug)
+pub struct Shortcut {
+    id: u32
+    key: Key
+    held: Held
+}
+
+pub fn shortcuts_in(menus: [Menu]) -> Vec<Shortcut>
+    needs Alloc
+{
+    var all: Vec<Shortcut> = []
+    for m in menus {
+        for c in m.choices {
+            if c.shortcut is Some(p) && c.is_enabled {
+                all.push(Shortcut { id: c.id, key: p.key, held: p.held })
+            }
+        }
+    }
+    all
+}
+
+impl Pane {
+    pub fn new(wish: Wish) -> Pane {
+        Pane {
+            waiting: Waiting { state: State { size: wish.size } },
+            is_hidden: wish.is_hidden,
+            is_resizable: wish.is_resizable,
+            has_bar: !(wish.border is None),
+            takes_touch: wish.takes_touch,
+            least: wish.least
+        }
+    }
+
+    pub fn state(self) -> State { self.waiting.state }
+
+    pub fn tell(mut self, move event: Event)
+        needs Alloc
+    {
+        if !self.is_open || self.is_blocked && comes_from_a_person(event) { return }
+        match event {
+            Down(p) => {
+                self.has_chosen = false
+                for s in self.shortcuts {
+                    if s.key == p.key && s.held == p.held {
+                        self.has_chosen = true
+                        return self.waiting.add(Chosen(s.id))
+                    }
+                }
+            }
+            Edit { .. } | Text(_) => if self.has_chosen { return }
+            _ => {}
+        }
+        self.waiting.add(move event)
+    }
+
+    pub fn change(mut self, now: State)
+        needs Alloc
+    {
+        let before = self.waiting.state
+        if now == before { return }
+        self.tell(Changed(now))
+        if now.size != before.size || now.scale != before.scale { self.give_frame() }
+    }
+
+    pub fn give_frame(mut self)
+        needs Alloc
+    {
+        if !self.is_ready {
+            self.wants_frame = true
+            return
+        }
+        self.wants_frame = false
+        self.has_drawn = false
+        let shown_at = Instant { nanos: now_nanos() }.after(self.every)
+        self.tell(Frame(Frame { shown_at, every: self.every }))
+    }
+
+    pub fn is_screens_turn(mut self) -> bool
+        needs Alloc
+    {
+        if self.wants_frame || self.waiting.frame is Some(_) { return false }
+        self.wants_frame = true
+        if self.is_due || !self.is_ready { return false }
+        if !self.has_drawn { return true }
+        self.give_frame()
+        false
+    }
+
+    pub fn screen_is_free(mut self)
+        needs Alloc
+    {
+        self.is_due = false
+        if self.wants_frame { self.give_frame() }
+    }
+
+    pub fn is_shown(mut self) {
+        self.has_drawn = true
+        self.is_due = true
+    }
+
+    pub fn count_click(mut self, button: Button, at: Place, when: u64) -> u32 {
+        let is_near =
+            (at.x - self.clicked_at.x).abs() < NEAR && (at.y - self.clicked_at.y).abs() < NEAR
+        let goes_on = is_near && button == self.clicked && when -% self.clicked_when < DOUBLE
+        self.clicks = if goes_on { self.clicks + 1 } else { 1 }
+        self.clicked = button
+        self.clicked_at = at
+        self.clicked_when = when
+        self.clicks
+    }
+}
+
+test "frames come when they are asked for and the screen is free" {
+    var p = Pane.new(Wish {})
+    expect !p.is_screens_turn() && p.waiting.frame is None
+    p.is_ready = true
+    p.give_frame()
+    expect p.waiting.frame is Some(_)
+    p.waiting.frame = None
+    p.is_shown()
+    expect !p.is_screens_turn() && p.waiting.frame is None
+    p.screen_is_free()
+    expect p.waiting.frame is Some(_)
+    p.waiting.frame = None
+    expect p.is_screens_turn()
+}
+
+test "clicks are counted while they are near and quick" {
+    var p = Pane.new(Wish {})
+    let at = Place { x: 10.0, y: 10.0 }
+    expect p.count_click(Main, at, 1_000_000_000) == 1
+    expect p.count_click(Main, Place { x: 12.0, y: 10.0 }, 1_200_000_000) == 2
+    expect p.count_click(Second, at, 1_300_000_000) == 1
+    expect p.count_click(Second, at, 2_000_000_000) == 1
+}
+
+test "the shortcuts of menus choose instead of typing" {
+    var p = Pane.new(Wish {})
+    let (key, held) = (Key.Char('c'), Held { control: true })
+    let menu = Menu {
+        title: "Edit",
+        choices: [Choice { id: 5, title: "Copy", shortcut: Some(Press { key, held }) }]
+    }
+    p.shortcuts = shortcuts_in([menu])
+    p.tell(Down(Press { key, held }))
+    p.tell(Edit { what: Copy, selects: false })
+    p.tell(Down(Press { key }))
+    p.tell(Text("c"))
+    expect p.waiting.events == [Chosen(5), Down(Press { key }), Text("c")]
+}

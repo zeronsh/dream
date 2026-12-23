@@ -1,0 +1,85 @@
+error[E0103]: only std can build `Buffer` from its fields
+ --> tests/fail/on_x86_64-linux/gpus_made_by_hand.dream:6:49
+  |
+6 | fn buffer(move x: Buffer<u32>) -> Buffer<u32> { Buffer { .. move x } }
+  |                                                 ^^^^^^
+  = use one of its functions, such as `new`
+
+error[E0103]: only std can build `Commands` from its fields
+ --> tests/fail/on_x86_64-linux/gpus_made_by_hand.dream:8:45
+  |
+8 | fn commands(move x: Commands) -> Commands { Commands { .. move x } }
+  |                                             ^^^^^^^^
+  = use one of its functions, such as `new`
+
+error[E0103]: only std can build `Gpu` from its fields
+  --> tests/fail/on_x86_64-linux/gpus_made_by_hand.dream:10:30
+   |
+10 | fn gpu(move x: Gpu) -> Gpu { Gpu { .. move x } }
+   |                              ^^^
+   = use one of its functions, such as `new`
+
+error[E0103]: only std can build `Kernel` from its fields
+  --> tests/fail/on_x86_64-linux/gpus_made_by_hand.dream:12:39
+   |
+12 | fn kernel(move x: Kernel) -> Kernel { Kernel { .. move x } }
+   |                                       ^^^^^^
+   = use one of its functions, such as `new`
+
+error[E0103]: only std can build `Layer` from its fields
+  --> tests/fail/on_x86_64-linux/gpus_made_by_hand.dream:14:36
+   |
+14 | fn layer(move x: Layer) -> Layer { Layer { .. move x } }
+   |                                    ^^^^^
+   = use one of its functions, such as `new`
+
+error[E0103]: only std can build `Pass` from its fields
+  --> tests/fail/on_x86_64-linux/gpus_made_by_hand.dream:16:33
+   |
+16 | fn pass(move x: Pass) -> Pass { Pass { .. move x } }
+   |                                 ^^^^
+   = use one of its functions, such as `new`
+
+error[E0103]: only std can build `Picture` from its fields
+  --> tests/fail/on_x86_64-linux/gpus_made_by_hand.dream:18:42
+   |
+18 | fn picture(move x: Picture) -> Picture { Picture { .. move x } }
+   |                                          ^^^^^^^
+   = use one of its functions, such as `new`
+
+error[E0103]: only std can build `Pipeline` from its fields
+  --> tests/fail/on_x86_64-linux/gpus_made_by_hand.dream:20:45
+   |
+20 | fn pipeline(move x: Pipeline) -> Pipeline { Pipeline { .. move x } }
+   |                                             ^^^^^^^^
+   = use one of its functions, such as `new`
+
+error[E0103]: only std can build `Shaders` from its fields
+  --> tests/fail/on_x86_64-linux/gpus_made_by_hand.dream:22:42
+   |
+22 | fn shaders(move x: Shaders) -> Shaders { Shaders { .. move x } }
+   |                                          ^^^^^^^
+   = use one of its functions, such as `new`
+
+error[E0103]: only std can build `Texture` from its fields
+  --> tests/fail/on_x86_64-linux/gpus_made_by_hand.dream:24:42
+   |
+24 | fn texture(move x: Texture) -> Texture { Texture { .. move x } }
+   |                                          ^^^^^^^
+   = use one of its functions, such as `new`
+
+error[E0103]: only std can build `Work` from its fields
+  --> tests/fail/on_x86_64-linux/gpus_made_by_hand.dream:26:33
+   |
+26 | fn work(move x: Work) -> Work { Work { .. move x } }
+   |                                 ^^^^
+   = use one of its functions, such as `new`
+
+error[E0103]: only std can build `Pixels` from its fields
+  --> tests/fail/on_x86_64-linux/gpus_made_by_hand.dream:28:39
+   |
+28 | fn pixels(move x: Pixels) -> Pixels { Pixels { .. move x } }
+   |                                       ^^^^^^
+   = use one of its functions, such as `new`
+
+12 errors; `dream explain E0103` tells more

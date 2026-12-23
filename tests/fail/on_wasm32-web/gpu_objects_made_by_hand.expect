@@ -1,0 +1,64 @@
+error[E0103]: only std can build `Buffer` from its fields
+ --> tests/fail/on_wasm32-web/gpu_objects_made_by_hand.dream:6:49
+  |
+6 | fn buffer(move x: Buffer<u32>) -> Buffer<u32> { Buffer { .. move x } }
+  |                                                 ^^^^^^
+  = use one of its functions, such as `new`
+
+error[E0103]: only std can build `Bindings` from its fields
+ --> tests/fail/on_wasm32-web/gpu_objects_made_by_hand.dream:8:45
+  |
+8 | fn bindings(move x: Bindings) -> Bindings { Bindings { .. move x } }
+  |                                             ^^^^^^^^
+  = use one of its functions, such as `new`
+
+error[E0103]: only std can build `ComputePass` from its fields
+  --> tests/fail/on_wasm32-web/gpu_objects_made_by_hand.dream:10:54
+   |
+10 | fn computepass(move x: ComputePass) -> ComputePass { ComputePass { .. move x } }
+   |                                                      ^^^^^^^^^^^
+   = use one of its functions, such as `new`
+
+error[E0103]: only std can build `ComputePipeline` from its fields
+  --> tests/fail/on_wasm32-web/gpu_objects_made_by_hand.dream:12:66
+   |
+12 | fn computepipeline(move x: ComputePipeline) -> ComputePipeline { ComputePipeline { .. move x } }
+   |                                                                  ^^^^^^^^^^^^^^^
+   = use one of its functions, such as `new`
+
+error[E0103]: only std can build `DrawPass` from its fields
+  --> tests/fail/on_wasm32-web/gpu_objects_made_by_hand.dream:14:45
+   |
+14 | fn drawpass(move x: DrawPass) -> DrawPass { DrawPass { .. move x } }
+   |                                             ^^^^^^^^
+   = use one of its functions, such as `new`
+
+error[E0103]: only std can build `DrawPipeline` from its fields
+  --> tests/fail/on_wasm32-web/gpu_objects_made_by_hand.dream:16:57
+   |
+16 | fn drawpipeline(move x: DrawPipeline) -> DrawPipeline { DrawPipeline { .. move x } }
+   |                                                         ^^^^^^^^^^^^
+   = use one of its functions, such as `new`
+
+error[E0103]: only std can build `Sampler` from its fields
+  --> tests/fail/on_wasm32-web/gpu_objects_made_by_hand.dream:18:42
+   |
+18 | fn sampler(move x: Sampler) -> Sampler { Sampler { .. move x } }
+   |                                          ^^^^^^^
+   = use one of its functions, such as `new`
+
+error[E0103]: only std can build `Texture` from its fields
+  --> tests/fail/on_wasm32-web/gpu_objects_made_by_hand.dream:20:42
+   |
+20 | fn texture(move x: Texture) -> Texture { Texture { .. move x } }
+   |                                          ^^^^^^^
+   = use one of its functions, such as `new`
+
+error[E0103]: only std can build `Peer` from its fields
+  --> tests/fail/on_wasm32-web/gpu_objects_made_by_hand.dream:22:33
+   |
+22 | fn peer(move x: Peer) -> Peer { Peer { .. move x } }
+   |                                 ^^^^
+   = use one of its functions, such as `new`
+
+9 errors; `dream explain E0103` tells more

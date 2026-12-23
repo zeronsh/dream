@@ -1,0 +1,24 @@
+use std.gpu.{
+    Bindings, Buffer, ComputePass, ComputePipeline, DrawPass, DrawPipeline, Sampler, Texture
+}
+use std.peer.Peer
+
+fn buffer(move x: Buffer<u32>) -> Buffer<u32> { Buffer { .. move x } }
+
+fn bindings(move x: Bindings) -> Bindings { Bindings { .. move x } }
+
+fn computepass(move x: ComputePass) -> ComputePass { ComputePass { .. move x } }
+
+fn computepipeline(move x: ComputePipeline) -> ComputePipeline { ComputePipeline { .. move x } }
+
+fn drawpass(move x: DrawPass) -> DrawPass { DrawPass { .. move x } }
+
+fn drawpipeline(move x: DrawPipeline) -> DrawPipeline { DrawPipeline { .. move x } }
+
+fn sampler(move x: Sampler) -> Sampler { Sampler { .. move x } }
+
+fn texture(move x: Texture) -> Texture { Texture { .. move x } }
+
+fn peer(move x: Peer) -> Peer { Peer { .. move x } }
+
+fn main() {}

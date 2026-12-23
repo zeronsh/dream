@@ -891,6 +891,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
     }
     fn known(&mut self, e: ExprId) -> Option<bool> {
+        let of_types = |op: Intrinsic| matches!(op, Intrinsic::IsAssociative | Intrinsic::OrdersNumbers | Intrinsic::OrdersByNumber);
         let (op, first) = match self.kind(e) {
             ExprKind::Binary(op, _, a, b) => {
                 let (a, b) = (self.known_number(a)?, self.known_number(b)?);
@@ -904,22 +905,16 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     _ => None,
                 };
             }
-            ExprKind::Intrinsic { op, args, .. } => (op, self.body().expr_lists[args].first().copied()),
-            ExprKind::Call { callee: Callee::Fn { def, .. }, args, .. } => (self.cx.p.fns.get(&def)?.intrinsic?, self.body().args[args].first().map(|a| a.value)),
+            ExprKind::Intrinsic { op, args, .. } if of_types(op) => (op, self.body().expr_lists[args].first().copied()),
+            ExprKind::Call { callee: Callee::Fn { def, .. }, args, .. } if self.cx.p.fns.get(&def)?.intrinsic.is_some_and(of_types) => (self.cx.p.fns[&def].intrinsic?, self.body().args[args].first().map(|a| a.value)),
             ExprKind::Unary(UnOp::Not, _, a) => return Some(!self.known(a)?),
-            _ => return None,
+            _ => return self.cx.settled(self.body(), e, 4),
         };
-        match op {
-            Intrinsic::IsAssociative => {
-                let of = self.type_of(first?);
-                Some(crate::laws::associative(self.cx, of))
-            }
-            Intrinsic::OrdersNumbers | Intrinsic::OrdersByNumber => {
-                let of = self.type_of(first?);
-                Some(crate::laws::order_of_numbers(self.cx, of).is_some_and(|o| o.path.is_empty() || op == Intrinsic::OrdersByNumber))
-            }
-            _ => on_target(op, self.cx.opts.target),
+        let of = self.type_of(first?);
+        if op == Intrinsic::IsAssociative {
+            return Some(crate::laws::associative(self.cx, of));
         }
+        Some(crate::laws::order_of_numbers(self.cx, of).is_some_and(|o| o.path.is_empty() || op == Intrinsic::OrdersByNumber))
     }
     pub fn cond(&mut self, e: ExprId, t: JoinId, f: JoinId) {
         if self.b.dead() {

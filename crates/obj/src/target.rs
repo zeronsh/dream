@@ -83,8 +83,10 @@ impl Target {
                 SIGNALS,
                 USERS,
                 CHANGES,
+                ("screen.Screen", "a page has a canvas, `std.web.Screen` draws on it"),
             ],
-            Os::Wasi => &[("Net", "WASI preview 1 opens no connections"), PROC, SIGNALS, USERS, CHANGES],
+            Os::Wasi => &[("Net", "WASI preview 1 opens no connections"), PROC, SIGNALS, USERS, CHANGES, ("screen.Screen", "WASI has no windows")],
+            Os::Ios => &[("screen.Screen", "std has windows of macOS, Linux and Windows, an app for iOS calls UIKit through `std.objc`")],
             _ => &[],
         }
     }
