@@ -24,7 +24,6 @@ const FIRST_MISSING_CALL: u64 = 1 << 20;
 const NO_SUCH_CALL: u64 = 38;
 const LEFT: u64 = u64::MAX;
 const SAVED_PC: usize = 32;
-const SAVED_FLAGS: usize = 33;
 const FEATURES_WORD: usize = 16;
 const HAS_LSE: u64 = 1 << 8;
 

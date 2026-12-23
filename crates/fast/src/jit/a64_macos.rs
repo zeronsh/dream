@@ -1,4 +1,4 @@
-use super::{FIRST_MISSING_CALL, NO_SUCH_CALL, SAVED_FLAGS, SIGALRM, Shape, TRAP, hold_system_calls};
+use super::{FIRST_MISSING_CALL, NO_SUCH_CALL, SIGALRM, Shape, TRAP, hold_system_calls};
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
@@ -11,6 +11,7 @@ pub const SIGNALS: [i32; 6] = [4, TRAP as i32, 8, 10, 11, SIGALRM];
 pub const SYSTEM_CALL: u32 = 0xd400_1001;
 const GETPID: u64 = 20;
 const CARRY: u64 = 1 << 29;
+const SAVED_FLAGS: usize = 33;
 const NO_ACCESS: i32 = 0;
 const READ_WRITE: i32 = 3;
 const READ_WRITE_EXECUTE: i32 = 7;
