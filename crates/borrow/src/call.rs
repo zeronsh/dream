@@ -103,7 +103,7 @@ impl<'a> Checker<'a> {
         let made = match (flow::callback_type(t, generics), t.kind()) {
             (Some(ft), _) => Builder { p: self.p, props: &mut self.s.props }.of_callback(ft, generics),
             (None, TyKind::Closure(_, i, _)) if (i as usize) < self.b.closures.len() => self.closure_contract(ClosureId(i)),
-            _ => return Arc::new(Flow { result: [!0; 3], error: [!0; 3], item: [!0; 3], params: vec![], callbacks: vec![], wraps: 0, fresh: !0, built: !0, hands_out: false, places_as_views: true, refs: !0, unnamed: 0, from: vec![] }),
+            _ => return Arc::new(Flow { result: [!0; 3], error: [!0; 3], item: [!0; 3], params: vec![], callbacks: vec![], wraps: 0, fresh: !0, built: !0, hands_out: false, places_as_views: true, refs: !0, reads: 0, unnamed: 0, from: vec![] }),
         };
         let made = Arc::new(made);
         self.s.callbacks.insert(t, made.clone());
@@ -611,13 +611,13 @@ impl<'a> Checker<'a> {
         let TyKind::Opaque(f, args) = t.kind() else { return None };
         Some(dream_sema::resolve::normalize(self.p, self.p.opaque.get(&f)?.item.subst(args)))
     }
-    fn only_reads(&mut self, op: &Operand, slot: usize) -> bool {
+    fn only_reads(&mut self, op: &Operand, slot: usize, lent: bool) -> bool {
         if let Some(item) = self.item_of(op.ty) {
             let item = item.subst(&self.copied);
             return self.props(item) & (props::O | props::SHARED_OWNERS) == 0;
         }
         let k = self.props(op.ty);
-        let through_views = slot != OWNED && !op.sliced && !matches!(op.ty.kind(), TyKind::Slice(_)) && k & props::EXCLUSIVE == 0;
+        let through_views = slot != OWNED && (lent || !op.sliced && !matches!(op.ty.kind(), TyKind::Slice(_))) && k & props::EXCLUSIVE == 0;
         k & (props::SHARED_OWNERS | props::SHARED) == 0 && (op.mode == Mode::Read || through_views)
     }
     fn gather(&mut self, from: Sources, into: usize, shares: bool, cx: &Site, places: bool) -> Set {
@@ -641,7 +641,7 @@ impl<'a> Checker<'a> {
             if slot == PLACE && !(places || self.lends(op.ty)) || into == OWNED && slot != OWNED && !self.views_owned_memory(op.ty) {
                 continue;
             }
-            if into == OWNED && !shares && (self.only_reads(&op, slot) || slot == DEEP && self.is_callback_operand(&op)) {
+            if into == OWNED && !shares && (self.only_reads(&op, slot, cx.reads.checked_shr(i as u32).is_some_and(|r| r & 1 != 0)) || slot == DEEP && self.is_callback_operand(&op)) {
                 continue;
             }
             let s = self.slot(&op, slot, cx.wraps.checked_shr(i as u32).is_some_and(|w| w & 1 != 0), cx.exclusive);
@@ -683,7 +683,7 @@ impl<'a> Checker<'a> {
     }
 
     fn site(&mut self, callee: Callee, contract: &Flow, needs: &[Ty], targs: Tys, first: usize, exclusive: bool, gives_task: bool) -> Site {
-        let mut site = Site { first, has_callee: matches!(callee, Callee::Value(_)), wraps: contract.wraps, alloc: Set::EMPTY, services: Set::EMPTY, ties: Set::EMPTY, exclusive };
+        let mut site = Site { first, has_callee: matches!(callee, Callee::Value(_)), wraps: contract.wraps, reads: contract.reads, alloc: Set::EMPTY, services: Set::EMPTY, ties: Set::EMPTY, exclusive };
         let alloc = self.p.lang.items.get(&sym::ALLOC).copied();
         for s in needs {
             let s = s.subst(targs);
@@ -1032,7 +1032,7 @@ impl<'a> Checker<'a> {
         let mut handed = vec![];
         for (q, a) in self.b.closures[*c].params.iter().zip(&cb.params) {
             let t = self.b.locals[q.local].ty;
-            let site = Site { first, has_callee: false, wraps: 0, alloc, services, ties: Set::EMPTY, exclusive: false };
+            let site = Site { first, has_callee: false, wraps: 0, reads: 0, alloc, services, ties: Set::EMPTY, exclusive: false };
             let v = self.gather_all(&a.from, t, &site, false);
             let owned = self.gather_all(&a.from, t, &Site { services: own, ..site }, false).owned;
             let v = Val { owned, ..v };
@@ -1532,6 +1532,7 @@ struct Site {
     first: usize,
     has_callee: bool,
     wraps: u32,
+    reads: u32,
     alloc: Set,
     services: Set,
     ties: Set,

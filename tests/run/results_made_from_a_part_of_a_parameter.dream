@@ -1,0 +1,58 @@
+fn each<T, U>(xs: [T], f: fn(T) -> U) -> Vec<U>
+    needs Alloc
+{
+    var r: Vec<U> = []
+    for x in xs {
+        r.push(f(x))
+    }
+    r
+}
+
+fn firsts<T>(xs: [T]) -> Vec<usize>
+    needs Alloc
+{
+    var r: Vec<usize> = []
+    for i in 0..xs.len {
+        r.push(i * 10)
+    }
+    r
+}
+
+fn sizes(names: Vec<String>) -> Vec<usize>
+    needs Alloc
+{
+    each(names[1..], |n| n.len)
+}
+
+fn copies(names: Vec<String>) -> Vec<String>
+    needs Alloc
+{
+    each(names[1..], |n| n.clone())
+}
+
+fn places(names: Vec<String>) -> Vec<usize>
+    needs Alloc
+{
+    let some = names[..2]
+    firsts(some)
+}
+
+fn pairs(rows: Vec<Vec<i64>>) -> Vec<Vec<Vec<i64>>>
+    needs Alloc
+{
+    rows.windows(2).map(|w| each(w, |r| r.clone())).collect()
+}
+
+fn at_once(names: Vec<String>) -> Vec<usize>
+    needs Alloc, Io
+{
+    Io.map(names[1..], 2, |n| n.len) else { [] }
+}
+
+fn main()
+    needs Alloc, Io, Out
+{
+    let names: Vec<String> = ["one".to_string(), "three".to_string(), "eleven".to_string()]
+    Out.println("{sizes(names):?} {copies(names):?} {places(names):?} {at_once(names):?}")
+    Out.println("{pairs([[1, 2], [3], [4, 5]]):?}")
+}
