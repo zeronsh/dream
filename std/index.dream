@@ -10,6 +10,7 @@ const REMOVED: u64 = 1
 const FIRST: u64 = 2
 const SMALLEST: usize = 8
 const FARTHEST: usize = 256
+const TURNS: u64 = 7
 
 @sealed
 pub struct Index {
@@ -101,9 +102,8 @@ impl Index {
     {
         assert number < u32.MAX - 1
         if self.used * 4 >= self.slots.len * 3 { self.grow() }
-        if !self.put(self.hash_by(number, hash_again), number, FARTHEST) {
+        while !self.put(self.hash_by(number, hash_again), number, FARTHEST) {
             self.scatter(hash_again)
-            self.put(self.hash_by(number, hash_again), number, usize.MAX)
         }
         self.len += 1
     }
@@ -148,7 +148,7 @@ impl Index {
         while self.slots[at] != FREE {
             at = (at +% 1) & mask
             steps +%= 1
-            if steps == farthest && self.seed == START { return false }
+            if steps == farthest && self.seed & TURNS != 0 { return false }
         }
         self.slots[at] = (hash as u64) << 32 | number as u64 + FIRST
         self.used += 1
@@ -183,19 +183,28 @@ impl Index {
         if slot >= FIRST { self.put((slot >> 32) as u32, slot as u32 -% FIRST as u32, usize.MAX) }
     }
 
+    fn put_all(mut self, slots: [u64], hash_again: fn(u32, mut Hasher)) -> bool {
+        for slot in slots {
+            if slot >= FIRST {
+                let number = slot as u32 -% FIRST as u32
+                if !self.put(self.hash_by(number, hash_again), number, FARTHEST) { return false }
+            }
+        }
+        true
+    }
+
     @cold
     @noinline
     fn scatter(mut self, hash_again: fn(u32, mut Hasher))
         needs Alloc
     {
         let old = replace(mut self.slots, [FREE; self.slots.len])
-        self.seed = hash_with(ptr_to_int(slice_ptr(self.slots.as_slice())) as u64, START)
-        self.used = 0
-        for slot in old {
-            if slot >= FIRST {
-                let number = slot as u32 -% FIRST as u32
-                self.put(self.hash_by(number, hash_again), number, usize.MAX)
-            }
+        let place = ptr_to_int(slice_ptr(self.slots.as_slice())) as u64
+        loop {
+            self.seed = hash_with(place, self.seed) & ~TURNS | (self.seed +% 1) & TURNS
+            self.used = 0
+            if self.put_all(old, hash_again) { break }
+            self.slots.fill(FREE)
         }
         old.free()
     }
