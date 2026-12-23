@@ -136,6 +136,7 @@ fn main(args: [str])
     var words = texts(10)
     var names: Set<String> = Set.new()
     var line: Deque<String> = Deque.new()
+    var acts: Vec<move fn(usize) -> usize> = []
     var k = 0usize
     for i in 0..turns {
         if i % (turns / 10) == 0 { kept.push(text(i)) }
@@ -205,6 +206,16 @@ fn main(args: [str])
             "deque" => {
                 line.push_back(text(i))
                 if line.len > 5 { k += line.pop_front().map(|t| t.len) else { 0 } }
+            }
+            "callbacks" => {
+                let names = texts(2)
+                let inner: move fn(usize) -> usize = move |x| x + i
+                acts.push(move |x| names[1].len + inner(x))
+                acts.push(move |x| text(x).len)
+                if acts.len > 5 {
+                    for act in acts { k += act(i) }
+                    acts.clear()
+                }
             }
             "nested" => k += total(doubled(texts(3)))
             _ => return

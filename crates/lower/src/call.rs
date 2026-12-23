@@ -990,6 +990,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let env = self.frames[self.fr].env;
         let ptr = if cl.zero() {
             self.dangling(cl)
+        } else if self.frees_all() {
+            self.allocate_owned(InstKey { def, part: Part::Disposal(id.0), args: full }, cl)
         } else {
             self.allocate(cl)
         };

@@ -264,6 +264,7 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
             let params: Vec<_> = c.params.iter().map(|p| (p.mode, cx.mono_in_closure(k.def, id, locals[p.local].ty, k.args))).collect();
             owned(cx, &params, cx.mono_in_closure(k.def, id, c.ret, k.args), &flat_errors(cx, &c.fails, k.args))
         }
+        Part::Disposal(_) => build(cx, Shape { params: &[(Mode::Read, Ty::ptr(Ty::U8), Role::Plain)], ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[cx.heap_record()] }, FuncAttrs { inline: Inline::Never, ..FuncAttrs::default() }),
         Part::ItemCode => {
             let sig = cx.p.sig(k.def);
             let params: Vec<_> = sig.params.iter().map(|p| (p.mode, cx.mono(p.ty, k.args))).collect();

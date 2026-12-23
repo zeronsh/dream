@@ -73,6 +73,7 @@ pub enum Part {
     Named,
     Closure(u32),
     OwnedCode(u32),
+    Disposal(u32),
     ItemCode,
     Next,
     State,
@@ -883,6 +884,10 @@ impl<'a> Cx<'a> {
     pub fn is_own_arena(&self, record: Ty) -> bool {
         self.allocator(record) == Some(self.lang.arena)
     }
+    pub fn heap_record(&self) -> (Ty, Ty) {
+        let service = Ty::new(TyKind::Service(self.lang.alloc, &[]));
+        (service, self.handler_type(service, Ty::adt(self.lang.heap, &[]), &|_| None))
+    }
     pub fn is_heap(&self, record: Ty) -> bool {
         self.allocator(record) == Some(self.lang.heap)
     }
@@ -951,6 +956,7 @@ impl<'a> Cx<'a> {
             Part::Named => s += ".named",
             Part::Closure(i) => s += &format!(".closure{i}"),
             Part::OwnedCode(i) => s += &format!(".callback{i}"),
+            Part::Disposal(i) => s += &format!(".callback{i}.disposed"),
             Part::ItemCode => s += ".callback",
             Part::Next => s += ".next",
             Part::State => s += ".state",

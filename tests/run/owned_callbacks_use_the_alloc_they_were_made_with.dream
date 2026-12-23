@@ -1,0 +1,50 @@
+struct Graph { effects: Vec<move fn(mut Graph)> = [], names: Vec<String> = [] }
+impl Graph {
+    fn effect(mut self, move f: move fn(mut Graph))
+        needs Alloc
+    {
+        self.effects.push(move f)
+    }
+    fn run(mut self, at: usize) {
+        let f = self.effects.swap_remove(at)
+        f(mut self)
+    }
+}
+fn build(mut g: Graph, n: i64)
+    needs Alloc
+{
+    g.effect(move |mut g| {
+        g.names.push("name {n}".to_string())
+        g.effect(move |mut g| g.names.push("inner".to_string()))
+    })
+}
+fn numbered(n: i64) -> move fn(i64) -> String
+    needs Alloc
+{
+    let words = ["n".to_string(), "m".to_string()]
+    let next: move fn(i64) -> String = move |x| "{words[0]}{x + n}"
+    move |x| "{next(x)}{words_of(n)}{next(x + 1)}"
+}
+fn words_of(n: i64) -> String
+    needs Alloc
+{
+    "-".repeat(n as usize)
+}
+fn main()
+    needs Alloc, Out
+{
+    var g = Graph {}
+    build(mut g, 3)
+    g.run(0)
+    g.run(0)
+    Out.println("{g.names:?}")
+    provide Alloc = Heap {}
+    var h = Graph {}
+    build(mut h, 4)
+    h.run(0)
+    h.run(0)
+    Out.println("{h.names:?}")
+    let f = numbered(2)
+    let g: move fn() -> String = move || "nothing is captured".to_string()
+    Out.println("{f(5)} {f(8)} {g()}")
+}

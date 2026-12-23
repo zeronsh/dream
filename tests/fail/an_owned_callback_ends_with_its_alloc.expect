@@ -1,0 +1,76 @@
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+ --> tests/fail/an_owned_callback_ends_with_its_alloc.dream:4:10
+  |
+3 |     provide Alloc = Arena {}
+  |                     -------- the block's memory comes from here
+4 |     move || "made".to_string()
+  |          ^^^^^^^^^^^^^^^^^^^^^
+  = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0519]: `add` and this call would grow or free the same memory with different `Alloc`s: it is from another `Alloc`
+  --> tests/fail/an_owned_callback_ends_with_its_alloc.dream:12:5
+   |
+10 |     provide Alloc = Arena {}
+   |                     -------- the current `Alloc`
+   |                     |
+   |                     the memory is from here
+11 |     var w: Vec<String> = ["a".to_string()]
+12 |     add(mut w)
+   |     ^^^
+   = an `Alloc` can only grow or free what it handed out: let the callback return a value instead of changing one, or use one `Alloc` for both
+
+error[E0505]: this stores memory of this `provide` block in `all`, which the caller keeps
+  --> tests/fail/an_owned_callback_ends_with_its_alloc.dream:16:5
+   |
+15 |     provide Alloc = Arena {}
+   |                     -------- freed when this block ends
+16 |     all.push(move || "made".to_string())
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = fill `all` outside the `provide` block, or build a local value and copy the result
+
+error[E0300]: an owned callback cannot capture the service `Out`
+  --> tests/fail/an_owned_callback_ends_with_its_alloc.dream:21:29
+   |
+21 |     let f: move fn() = move || Out.println("x")
+   |                             ^^^^^^^^^^^^^^^^^^^
+   = it may be called where the service no longer exists: let it return what is to be done, or take the callback as `fn(..)`, which may use the services of the function it is written in
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/an_owned_callback_ends_with_its_alloc.dream:26:46
+   |
+26 |     let f = { provide Alloc = Arena {}; move || "made".to_string().len }
+   |                               --------       ^^^^^^^^^^^^^^^^^^^^^^^^^ `the block's memory` ends with this block
+   |                               |
+   |                               the memory belongs to this `provide` block
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/an_owned_callback_ends_with_its_alloc.dream:32:67
+   |
+32 |     let f: move fn() -> String = { provide Alloc = Arena {}; move || "made".to_string() }
+   |                                                    --------       ^^^^^^^^^^^^^^^^^^^^^ `the block's memory` ends with this block
+   |                                                    |
+   |                                                    the memory belongs to this `provide` block
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0519]: `push_str` may grow or free the memory of `s`, but it is from the `Alloc` around the current one
+  --> tests/fail/an_owned_callback_ends_with_its_alloc.dream:40:5
+   |
+38 |     provide Alloc = Arena {}
+   |                     -------- the current `Alloc`
+39 |     var s = f()
+40 |     s.push_str("more")
+   |     ^
+   = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `s` inside of it, or go on with a copy (`.clone()`)
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/an_owned_callback_ends_with_its_alloc.dream:41:5
+   |
+38 |     provide Alloc = Arena {}
+   |                     -------- the block's memory comes from here
+...
+41 |     s.clone()
+   |     ^^^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+8 errors; `dream explain E0504` tells more

@@ -71,6 +71,7 @@ fn lower_body(cx: &Cx, cache: &mut Cache, key: InstKey, in_memory: bool) -> Opti
         Part::Named => fx.b.trap(dream_ir::TrapCode::Unreachable),
         Part::Closure(id) => fx.closure(key, id, false),
         Part::OwnedCode(id) => fx.closure(key, id, true),
+        Part::Disposal(id) => fx.disposal(key, id),
         Part::ItemCode => fx.item_code(key),
         Part::Entry => fx.program_entry(false),
         Part::TestEntry => fx.program_entry(true),
@@ -116,7 +117,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
         }
     }
-    fn handler_params(&mut self) -> u32 {
+    pub fn handler_params(&mut self) -> u32 {
         let mut env = NO_ENV;
         for h in &self.abi.handlers {
             let addr = h.at.map(|i| Addr::ptr(self.b.param(i as usize)));
