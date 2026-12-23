@@ -1,0 +1,65 @@
+const HALF: u64 = 1 << 32
+
+
+ghost fn power(n: usize) -> u64 { if n == 0 { 1 } else { (HALF * HALF) * power(n - 1) } }
+ghost fn value(a: [u64]) -> u64 { if a.len == 0 { 0 } else { value(a[..a.len - 1]) + a[a.len - 1] * power(a.len - 1) } }
+ghost fn next(i: usize)
+    requires i < 9223372036854775807
+    ensures power(i + 1) == (HALF * HALF) * power(i)
+{}
+ghost fn longer(a: [u64], i: usize)
+    requires i < a.len
+    ensures value(a[..i + 1]) == value(a[..i]) + a[i] * power(i)
+{}
+fn add(mut r: [u64], a: [u64], b: [u64]) -> bool
+    requires a.len == r.len && b.len == r.len
+    ensures value(r) + result as u64 * power(r.len) == value(a) + value(b)
+{
+    var c = false
+    for i in 0..r.len
+        invariant value(r[..i]) + c as u64 * power(i) == value(a[..i]) + value(b[..i])
+    {
+        let (x, d) = a[i].carrying_add(b[i], c)
+        let e = c
+        r[i] = x
+        c = d
+        assert x * power(i) + d as u64 * (HALF * HALF * power(i)) == a[i] * power(i) + b[i] * power(i) + e as u64 * power(i)
+        assert value(r[..i]) + e as u64 * power(i) == value(a[..i]) + value(b[..i])
+        assert value(a[..i + 1]) == value(a[..i]) + a[i] * power(i) by longer(a, i)
+        assert value(b[..i + 1]) == value(b[..i]) + b[i] * power(i) by longer(b, i)
+        assert value(r[..i + 1]) == value(r[..i]) + r[i] * power(i) by longer(r, i)
+        assert r[i] * power(i) == x * power(i)
+        assert power(i + 1) == (HALF * HALF) * power(i) by next(i)
+        assert c as u64 * power(i + 1) == d as u64 * (HALF * HALF * power(i))
+        assert value(r[..i + 1]) + c as u64 * power(i + 1) == value(a[..i + 1]) + value(b[..i + 1])
+    }
+    c
+}
+
+fn stored(mut r: [u64], i: usize, a: u64, b: u64, c: bool)
+    requires i < r.len
+{
+    let (x, d) = a.carrying_add(b, c)
+    r[i] = x
+    assert r[i] * power(i) == x * power(i)
+}
+
+fn borrowed(a: u64, b: u64, c: bool, p: u64) {
+    let (x, d) = a.borrowing_sub(b, c)
+    assert x * p + b * p + c as u64 * p == a * p + d as u64 * (HALF * HALF * p)
+}
+
+fn wide(a: u64, b: u64, p: u64) {
+    let (low, high) = a.mul_full(b)
+    assert low * p + high * (HALF * HALF * p) == a * b * p
+}
+
+law equals_times_the_same {
+    any x: u64, y: u64, z: u64, p: u64
+    x + 3 * y == z implies x * p + 3 * (y * p) == z * p
+}
+
+law powers_past_two_words {
+    any n: usize
+    n < 1000 && power(n) > 4 implies power(n + 1) > HALF * HALF * 4
+}

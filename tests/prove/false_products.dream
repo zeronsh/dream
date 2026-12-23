@@ -1,0 +1,29 @@
+const HALF: u64 = 1 << 32
+
+fn borrowed(a: u64, b: u64, c: bool, p: u64) -> (u64, bool)
+    ensures result.0 * p + b * p == a * p + result.1 as u64 * (HALF * HALF * p)
+{
+    a.borrowing_sub(b, c)
+}
+
+fn added(a: u64, b: u64, c: bool) -> (u64, bool)
+    ensures result.0 == a + b + c as u64
+{
+    a.carrying_add(b, c)
+}
+
+fn less_when_carried(a: u64, b: u64, c: bool) -> (u64, bool)
+    ensures !result.1 || result.0 < a
+{
+    a.carrying_add(b, c)
+}
+
+law equals_times_another {
+    any x: u64, y: u64, z: u64, p: u64, q: u64
+    x + 3 * y == z implies x * p + 3 * (y * q) == z * p
+}
+
+law past_two_words {
+    any x: u64
+    HALF * HALF * (HALF * HALF * x) == HALF * (HALF * HALF * (HALF * x)) + x
+}
