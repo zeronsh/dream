@@ -1075,7 +1075,7 @@ fn is_file(path: [u8]) -> bool
 }
 
 fn stdin_has_text() -> bool
-    needs Alloc, Fs
+    needs Alloc, Fs, Proc
 {
     var kinds: Vec<Kind> = [Unknown]
     Walk { roots: ["/dev/stdin"], follow: true }.run(
@@ -1085,7 +1085,22 @@ fn stdin_has_text() -> bool
         kind = (entry.stat() else { Stat {} }).kind
         Step.Stop
     }
-    kinds[0] is File || kinds[0] is Pipe || kinds[0] is Socket
+    kinds[0] is File || kinds[0] is Pipe || kinds[0] is Socket || stands_for_text("/dev/stdin")
+}
+
+fn stands_for_text(device: str) -> bool
+    needs Fs, Proc
+{
+    let Ok(file) = try Fs.open(device) else { return false }
+    let inside = try Fs.info_of(file)
+    Fs.close(move file)
+    let Ok(info) = inside else { return false }
+    let is_same = |path: str| match try Fs.info(path) {
+        Ok(other) => other.is_same_file(info)
+        Err(_) => true
+    }
+    let is_text = info.kind is Regular || info.kind is Special && !Proc.on_terminal(0)
+    is_text && !is_same(device) && !is_same("/dev/null")
 }
 
 fn search_input(plan: Plan, mut runner: Runner)
