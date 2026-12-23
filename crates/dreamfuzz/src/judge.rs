@@ -82,7 +82,7 @@ pub struct Trial<'s> {
     pub tunings: Vec<Tuning>,
     pub depth: Depth,
     pub expected: Option<Behaviour>,
-    pub validate: bool,
+    pub validated: Option<usize>,
 }
 
 fn rejected(r: Rejected) -> Verdict {
@@ -123,7 +123,7 @@ impl Trial<'_> {
             return Ok(Verdict::Discarded);
         }
         let baseline = Tuning::fast(dream_obj::Target::host().baseline());
-        let debug = checked.run_native(&plain, Engine::Fast, baseline, self.validate, PROCESSOR_TIME);
+        let debug = checked.run_native(&plain, Engine::Fast, baseline, self.validated.is_some(), PROCESSOR_TIME);
         let by_chance = |detail: &str| self.expected.is_none() && (detail.contains(BROKEN_PIPE) || text.contains("std.time"));
         if let End::Crash(why) = &debug.end {
             if by_chance(why) {
@@ -180,9 +180,10 @@ impl Trial<'_> {
             }
             return Ok(differs(format!("facts {}", d.what), d.detail));
         }
-        for tuning in self.tunings.iter().copied() {
+        for (i, tuning) in self.tunings.iter().copied().enumerate() {
             let module = pipeline::optimized(&assumed, tuning);
-            let optimized = checked.run_native(&module, Engine::Optimizing, tuning, self.validate, PROCESSOR_TIME_TO_COMPARE);
+            let is_validated = self.validated.is_some_and(|v| v % self.tunings.len() == i);
+            let optimized = checked.run_native(&module, Engine::Optimizing, tuning, is_validated, PROCESSOR_TIME_TO_COMPARE);
             let alike = |b: &Behaviour| debug.without_places().difference(&b.without_places());
             if let Some(d) = alike(&optimized) {
                 if by_threads(&|| alike(&checked.run_native(&module, Engine::Optimizing, tuning, false, PROCESSOR_TIME_TO_COMPARE)).is_none()) {
