@@ -16,6 +16,7 @@ pub const SHARE: usize = 1 << 20
 const LARGE: u64 = 2 << 20
 const USUAL_LINE: usize = 4096
 pub const PARTS_EACH: usize = 4
+const ROUNDS: usize = 8
 
 pub struct Job {
     matcher: Matcher
@@ -561,7 +562,7 @@ impl Worker {
         let start = self.begins -| 1
         var wanted = self.end - start + USUAL_LINE
         var filled = 0usize
-        self.region.reserve(wanted + FIRST_BLOCK)
+        self.region.reserve(wanted + FIRST_BLOCK -| self.region.len)
         loop {
             if self.region.len < wanted { self.region.resize(wanted, 0) }
             while filled < wanted {
@@ -655,7 +656,7 @@ impl Worker {
     {
         let began = if job.look.stats { Clock.now() } else { Instant { nanos: 0 } }
         self.start(job, binary, true)
-        let share = min(max(size / helpers.len + 1, SHARE / 4), SHARE / PARTS_EACH)
+        let share = min(max(size / ROUNDS / helpers.len + 1, FIRST_BLOCK), SHARE / PARTS_EACH)
         var trouble: Option<IoError> = None
         var next = 0usize
         if self.detects(first, 0, first.len) { next = size }
