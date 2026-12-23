@@ -85,3 +85,80 @@ fn what_is_only_for_other_systems_may_stand_behind_a_question() {
     good(dream(&dir, &["build", TARGETS[0].0, "a.dream", "-o", "a"]), "a program with a question");
     good(dream(&dir, &["build", "a.dream", "-o", "b"]), "the same for this machine");
 }
+
+const HELLO: &str = "fn main()\n    needs Out\n{\n    Out.println(\"hello\")\n}\n";
+const APP: [&str; 5] = ["build", TARGETS[1].0, "a.dream", "-o", "One.app"];
+
+fn not_built(dir: &std::path::Path, args: &[&str], why: &str) {
+    let o = dream(dir, args);
+    let said = String::from_utf8_lossy(&o.stderr);
+    assert!(!o.status.success() && said.contains(why), "{args:?}: {said}");
+}
+
+fn signed(dir: &std::path::Path, app: &str) {
+    if cfg!(target_os = "macos") {
+        good(run("codesign", &["-v", "--strict", app], dir), "codesign");
+        good(run("plutil", &["-lint", &format!("{app}/Info.plist"), &format!("{app}/_CodeSignature/CodeResources")], dir), "plutil");
+    }
+}
+
+#[test]
+fn an_app_is_a_signed_folder() {
+    let dir = place("app", HELLO);
+    let read = |file: &str| std::fs::read(dir.join("One.app").join(file)).unwrap();
+    let shown = || String::from_utf8(read("Info.plist")).unwrap();
+    for (target, platform) in [(TARGETS[0].0, "iPhoneOS"), (TARGETS[1].0, "iPhoneSimulator")] {
+        good(dream(&dir, &["build", target, "a.dream", "-o", "One.app"]), "the app");
+        signed(&dir, "One.app");
+        assert!(shown().contains(platform) && shown().contains("<string>dream.app.One</string>") && !shown().contains("CFBundleIcons"));
+    }
+    let first = read("One");
+    std::fs::remove_dir_all(dir.join("One.app")).unwrap();
+    good(dream(&dir, &APP), "the app again");
+    assert!(first == read("One"));
+
+    std::fs::copy(repository().join("examples/marbles/icon.png"), dir.join("icon.png")).unwrap();
+    std::fs::write(dir.join("Info.plist"), "<plist version=\"1.0\"><dict><key>CFBundleIdentifier</key><string>a.b-c</string><key>NSCameraUsageDescription</key><string>Pictures &amp; films</string></dict></plist>").unwrap();
+    std::fs::write(dir.join("One.app/levels.txt"), "1 2 3").unwrap();
+    good(dream(&dir, &APP), "the app with more");
+    signed(&dir, "One.app");
+    assert!(shown().contains("a.b-c") && !shown().contains("dream.app.One") && shown().contains("Pictures &amp; films") && shown().contains("CFBundleIcons~ipad"));
+    let sealed = String::from_utf8(read("_CodeSignature/CodeResources")).unwrap();
+    assert!(sealed.contains("<key>AppIcon.png</key>") && sealed.contains("<key>levels.txt</key>") && !sealed.contains("<key>One</key>"));
+    assert!(read("One").windows(5).any(|w| w == b"a.b-c"));
+
+    for (text, why) in [
+        ("bplist00", "is no property list of XML"),
+        ("<plist><dict><key>CFBundleIdentifier</key><string>a b</string></dict></plist>", "may have only letters"),
+        ("<plist><dict><key>CFBundleExecutable</key><string>Two</string></dict></plist>", "has to be `One`"),
+    ] {
+        std::fs::write(dir.join("Info.plist"), text).unwrap();
+        not_built(&dir, &APP, why);
+    }
+    std::fs::remove_file(dir.join("Info.plist")).unwrap();
+    std::fs::write(dir.join("icon.png"), "GIF").unwrap();
+    not_built(&dir, &APP, "has to be a PNG of 1024 by 1024");
+    std::fs::remove_file(dir.join("icon.png")).unwrap();
+    good(dream(&dir, &APP), "the app without an icon");
+    assert!(!dir.join("One.app/AppIcon.png").exists());
+    not_built(&dir, &["build", "a.dream", "-o", "One.app"], "would be a bundle");
+}
+
+#[test]
+fn the_marbles_roll() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("ios").join("marbles");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for entry in std::fs::read_dir(repository().join("examples/marbles")).unwrap().flatten().filter(|e| e.path().is_file()) {
+        std::fs::copy(entry.path(), dir.join(entry.file_name())).unwrap();
+    }
+    for module in ["world.dream", "bells.dream"] {
+        good(dream(&dir, &["test", module]), module);
+    }
+    if cfg!(target_os = "macos") && ["iphoneos", "iphonesimulator"].iter().all(|kit| run("xcrun", &["--sdk", kit, "--show-sdk-path"], &dir).status.success()) {
+        for (target, mode) in [(TARGETS[0].0, "-O"), (TARGETS[1].0, "--strip")] {
+            good(dream(&dir, &["build", target, mode, "main.dream", "-o", "Marbles.app"]), "the app");
+            signed(&dir, "Marbles.app");
+        }
+    }
+}

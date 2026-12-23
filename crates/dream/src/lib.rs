@@ -2,6 +2,7 @@ mod api;
 pub mod analysis;
 pub mod backend;
 mod bench;
+mod bundle;
 mod checks;
 pub mod cli;
 mod cover;

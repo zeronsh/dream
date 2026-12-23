@@ -23,7 +23,10 @@ pub use output::{write_executable, write_library};
 pub use pe::{BASE_OF_WINDOWS_PROGRAMS, functions_of_windows_program};
 pub use lines::{Cursor, LineIndex, Position};
 pub use pieces::{Edit, Pieces};
+pub use macho::versions_of;
+pub use sha256::sha256;
 pub use shared::{Found, SharedLibrary, SymbolKind};
+pub use signature::Seal;
 pub use stack::stack_needs;
 pub use start::{ATTACH_IN_HOSTED, ATTACH_IN_HOSTED_ON_ARM, ATTACH_IN_HOSTED_ON_ARM_LINUX, CALL_WRITE_ON_ARM, LEAVE_ON_ARM, SLOTS_IN_HOSTED_ON_ARM_LINUX, SLOTS_IN_LIBRARY, SLOTS_IN_LIBRARY_ON_ARM_LINUX, SYSTEM_ON_ARM};
 

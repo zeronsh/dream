@@ -1,0 +1,11 @@
+use screen.run
+use std.c.Foreign
+use std.objc.Problem
+use world.World
+
+fn main()
+    needs Foreign, Alloc
+    fails Problem
+{
+    run(World {})?
+}

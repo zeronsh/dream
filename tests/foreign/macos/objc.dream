@@ -82,6 +82,40 @@ objc! {
 foreign "objc selector" {
     @symbol("heard:")
     let heard: ptr<Selector>
+    @symbol("new")
+    let new: ptr<Selector>
+}
+
+foreign "objc" {
+    @symbol("objc_msgSend")
+    fn one_of(class: ptr<Object>, selector: ptr<Selector>) -> ptr<Later>?
+}
+
+objc! {
+    from "Foundation.framework"
+
+    class NSUndoManager {}
+
+    class Later: NSUndoManager with Sum {
+        fn add(mut self, n: isize) -> isize
+    }
+}
+
+fn made_by_the_system()
+    needs Out, Foreign
+{
+    let class = Later.class_with(Sum { total: 100, calls: 7 })
+    for n in 1..4 {
+        let Some(made) = one_of(class, new().load()) else { panic("no object") }
+        let own: Own<Later> = Own.of(made)
+        Out.println("{own.add(n)} {own.state().calls}")
+        own.release()
+    }
+    Later.class_with(Sum { total: 200 })
+    let Some(made) = one_of(class, new().load()) else { panic("no object") }
+    let own: Own<Later> = Own.of(made)
+    defer own.release()
+    Out.println("{own.add(1)} {own.state().calls}")
 }
 
 foreign fn beside(a: view Adder)
@@ -162,4 +196,5 @@ fn main()
     for _ in 0..50 { queue.addOperationWithBlock(adder.get(), beside) }
     queue.waitUntilAllOperationsAreFinished()
     Out.println("{adder.state().total} {adder.state().calls}")
+    made_by_the_system()
 }

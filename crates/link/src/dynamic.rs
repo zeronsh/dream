@@ -1,6 +1,7 @@
 use crate::elf::{Section, put_symbol};
 use crate::image::{Addresses, Home, Plan};
 use crate::shared::SharedLibrary;
+use crate::signature::Seal;
 use crate::{LinkError, Program};
 use dream_base::FxHashMap;
 use dream_ir::{FuncId, Sym};
@@ -74,6 +75,7 @@ pub struct Needs<'a> {
     pub libraries: &'a [SharedLibrary],
     pub search: &'a [String],
     pub name: Option<&'a str>,
+    pub seal: Option<&'a Seal>,
 }
 
 struct Texts {

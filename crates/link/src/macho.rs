@@ -81,8 +81,15 @@ const IS_IMPORT: u64 = 1 << 63;
 const MOST_LIBRARIES: usize = 253;
 const LARGEST_ADDEND: i64 = 0xff;
 
+pub fn versions_of(os: Os) -> [u32; 2] {
+    let [_, oldest, built_for] = platform_of(os);
+    [oldest, built_for]
+}
 pub fn platform(target: Target) -> [u32; 3] {
-    match target.os {
+    platform_of(target.os)
+}
+fn platform_of(os: Os) -> [u32; 3] {
+    match os {
         Os::Ios => IOS,
         Os::IosSimulator => IOS_SIMULATOR,
         _ => MACOS,
@@ -513,7 +520,7 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     let names_size = names_of_exports + texts_of_exports.len();
     let names_at = file.place(names_size as u64, 1) as usize;
     let signed = file.place(0, 16);
-    let signature_size = signature::size(signed as usize) as u64;
+    let signature_size = signature::size(signed as usize, p.needs.seal) as u64;
     file.place(signature_size, 1);
     let size = file.next - link_edit;
     segments.push(Segment { name: "__LINKEDIT", address: base + address, memory_size: size.next_multiple_of(PAGE), offset: link_edit, file_size: size, protection: READ, flags: 0, sections: vec![] });
@@ -639,6 +646,6 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
         }
     }
     chains.iter().for_each(|c| c.tie(&mut image[segments[c.segment].offset as usize..]));
-    signature::sign(&mut image, signed as usize, constants_at, uuid_at, !is_library);
+    signature::sign(&mut image, signed as usize, constants_at, uuid_at, !is_library, p.needs.seal);
     Ok(image)
 }
