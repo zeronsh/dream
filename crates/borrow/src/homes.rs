@@ -324,15 +324,22 @@ impl<'a> Checker<'a> {
         }
     }
 
-    pub fn check_provided_memory(&mut self, service: Ty, value: ExprId, home: Set) {
-        if home.is_empty() || !self.reach {
-            return;
-        }
+    pub fn check_provided_memory(&mut self, service: Ty, value: ExprId, val: Val) {
         let alloc = self.p.lang.items.get(&sym::ALLOC).copied();
         if !self.captured_services(service, self.ty(value)).iter().any(|s| matches!(s.kind(), TyKind::Service(d, _) if Some(d) == alloc)) {
             return;
         }
-        self.check_home_of_handler(service, value, home);
+        if self.reach && !val.home.is_empty() {
+            self.check_home_of_handler(service, value, val.home);
+        }
+        if self.grows(self.ty(value), Mode::Mut) {
+            let all = val.all(&mut self.s.sets);
+            let tokens = &self.s.tokens;
+            let places = self.s.sets.filter(all, |t| matches!(tokens.all[t as usize], Token::Loan { exclusive: true, .. }));
+            let here = self.alloc_region();
+            self.rehome(NOWHERE, places, here, &mut vec![]);
+            self.store_through(places, Val { owned: here, ..Val::NONE }, self.span(value), &mut vec![]);
+        }
     }
     pub fn check_home_of_handler(&mut self, service: Ty, value: ExprId, home: Set) {
         let here = self.alloc_region();

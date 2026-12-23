@@ -591,7 +591,7 @@ impl<'a> Checker<'a> {
                 let known = self.diags.len();
                 self.check_provided_sharing(service, value, val);
                 if self.diags.len() == known {
-                    self.check_provided_memory(service, value, val.home);
+                    self.check_provided_memory(service, value, val);
                     self.check_provided_storage(service, value, val.home);
                 }
                 self.store_what_is_provided(value, val);
