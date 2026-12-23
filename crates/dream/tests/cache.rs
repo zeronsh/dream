@@ -4,6 +4,8 @@ use dream_ir::Module;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+const TARGET: &str = if cfg!(target_arch = "aarch64") { "--target=aarch64-macos" } else { "--target=x86_64-linux" };
+
 struct Bench {
     dir: PathBuf,
     mode: &'static str,
@@ -15,7 +17,7 @@ impl Bench {
         let output = self.dir.join("program");
         std::fs::write(&source, module).unwrap();
         let _ = std::fs::remove_file(&output);
-        let run = Command::new(env!("CARGO_BIN_EXE_dream")).arg("ir").arg(&source).args([self.mode, "--target=x86_64-linux"]).args(options).arg("-o").arg(&output).output().unwrap();
+        let run = Command::new(env!("CARGO_BIN_EXE_dream")).arg("ir").arg(&source).args([self.mode, TARGET]).args(options).arg("-o").arg(&output).output().unwrap();
         assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
         std::fs::read(&output).unwrap()
     }

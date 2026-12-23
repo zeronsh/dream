@@ -3,9 +3,6 @@ name = "dream-fast"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
-[features]
-default = ["arm"]
-arm = []
 [dependencies]
 dream-a64.workspace = true
 dream-base.workspace = true
