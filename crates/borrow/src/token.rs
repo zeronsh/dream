@@ -139,11 +139,14 @@ impl Tokens {
         self.blooms[i]
     }
     pub fn hit(&mut self, sets: &Sets, s: Set, root: u32, path: Path, death: Death) -> Option<u32> {
+        self.hit_apart_from(sets, s, root, path, death, &[])
+    }
+    pub fn hit_apart_from(&mut self, sets: &Sets, s: Set, root: u32, path: Path, death: Death, spared: &[u32]) -> Option<u32> {
         if s.is_empty() || self.bloom(sets, s) & root_bit(root) == 0 {
             return None;
         }
         sets.get(s).iter().copied().find(|t| match self.all[*t as usize] {
-            Token::Loan { root: r, path: p, exclusive, .. } => r == root && p.overlaps(path) && (exclusive || death != Death::Read),
+            Token::Loan { root: r, path: p, exclusive, .. } => r == root && p.overlaps(path) && (exclusive || death != Death::Read) && !spared.contains(t),
             Token::Param { local: r, .. } | Token::Region { handler: r } => r.0 == root && matches!(death, Death::ScopeEnd | Death::Handed),
             Token::Caller { .. } => false,
         })

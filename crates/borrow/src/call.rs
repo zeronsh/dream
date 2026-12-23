@@ -310,10 +310,16 @@ impl<'a> Checker<'a> {
         }
         if let Callee::Value(f) = callee {
             for k in 0..self.runs.len() {
-                let Run { callbacks, entered, .. } = self.runs[k];
-                self.check_given_callback(f, true, callbacks, entered);
+                let Run { callbacks, entered, born, .. } = self.runs[k];
+                if !self.is_closure_made_since(f, born) {
+                    self.check_given_callback(f, true, callbacks, entered);
+                }
             }
         }
+    }
+    fn is_closure_made_since(&self, f: ExprId, begun: u32) -> bool {
+        let ExprKind::Local(l) = self.b.exprs[f].kind else { return false };
+        matches!(self.ty(f).kind(), TyKind::Closure(..)) && self.s.state.born[l.0 as usize] > begun
     }
     pub fn check_shared_by_threads(&mut self, targs: Tys, span: Span) {
         let mut seen = vec![];

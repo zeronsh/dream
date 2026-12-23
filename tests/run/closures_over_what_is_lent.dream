@@ -1,0 +1,63 @@
+service Tell { fn tell(n: i64) }
+
+struct Count { n: mut i64 }
+
+impl Tell for Count {
+    fn tell(mut self, n: i64) { self.n += n }
+}
+
+struct Two { a: i64, b: i64 }
+
+fn main()
+    needs Out, Io, Alloc
+{
+    var v = [1, 2, 3]
+    for mut x in mut v {
+        let f = || x += 1
+        f()
+        f()
+    }
+    Out.println("{v:?}")
+    var deep: Vec<Vec<i64>> = [[1], [2]]
+    for mut x in mut deep {
+        let f = || { let g = || x.push(4); g(); g() }
+        f()
+        f()
+    }
+    Out.println("{deep:?}")
+    var p = Two { a: 1, b: 2 }
+    {
+        provide Tell = Count { n: mut p.b }
+        let f = || Tell.tell(2)
+        f()
+        Tell.tell(3)
+        f()
+    }
+    Out.println("{p.a} {p.b}")
+    let (a, b) = Io.both(
+        || {
+            var n = 1
+            let f = || n += 1
+            f()
+            f()
+            n
+        },
+        || {
+            var m = [1, 2]
+            for mut x in mut m {
+                let g = || x *= 5
+                g()
+            }
+            m[0] + m[1]
+        }
+    )
+    Out.println("{a} {b}")
+    let all = Io.map([1, 2], 2, |x| {
+        var k = x
+        let f = || { let g = || k += 1; g() }
+        f()
+        f()
+        k
+    }) else { return }
+    Out.println("{all:?}")
+}

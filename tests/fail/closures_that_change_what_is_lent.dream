@@ -1,0 +1,47 @@
+struct Has { log: Vec<i64> }
+
+fn both(a: [i64], b: [i64]) -> i64 { a[0] + b[0] }
+
+fn part(mut h: Has) -> [i64] { h.log[..] }
+
+fn main()
+    needs Out, Io, Alloc
+{
+    var v: Vec<Has> = [Has { log: [1] }, Has { log: [2] }]
+    for mut x in mut v {
+        let w = x.log[..]
+        let f = || x.log.push(5)
+        f()
+        Out.println("{w:?}")
+    }
+    for mut x in mut v {
+        let f = || x.log.push(5)
+        let w = v[0].log[..]
+        f()
+        Out.println("{w:?}")
+    }
+    for mut x in mut v {
+        let f = || { x.log.push(5); x.log[..] }
+        Out.println("{both(f(), f())}")
+    }
+    for mut x in mut v {
+        let w = part(mut x)
+        let f = || { let g = || x.log.push(5); g() }
+        f()
+        Out.println("{w:?}")
+    }
+    for mut x in mut v {
+        let f = || v.push(Has { log: [3] })
+        f()
+        x.log.push(1)
+    }
+    var n = 1
+    let some = Io.map([1, 2], 2, |x| { let f = || { let g = || n += 1; g() }; f(); x }) else {
+        return
+    }
+    for mut x in mut v {
+        let more = Io.map([1, 2], 2, |k| { let f = || x.log.push(1); f(); k }) else { return }
+    }
+    let f = || n += 1
+    let last = Io.map([1, 2], 2, |x| { let g = || f(); g(); x }) else { return }
+}

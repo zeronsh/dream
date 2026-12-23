@@ -1,0 +1,114 @@
+warning[W0521]: `h` is `mut` but never changed
+ --> tests/fail/closures_that_change_what_is_lent.dream:5:13
+  |
+5 | fn part(mut h: Has) -> [i64] { h.log[..] }
+  |             ^
+  = a plain parameter `h` lets callers keep using it
+
+error[E0502]: `w` points into something that has changed
+  --> tests/fail/closures_that_change_what_is_lent.dream:15:23
+   |
+12 |         let w = x.log[..]
+   |                 --------- `w` points into `x.log` since here
+13 |         let f = || x.log.push(5)
+   |                    ----- `push` may change `x.log` here
+14 |         f()
+15 |         Out.println("{w:?}")
+   |                       ^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `v` changes while a `for` loop is running over it
+  --> tests/fail/closures_that_change_what_is_lent.dream:19:17
+   |
+17 |     for mut x in mut v {
+   |                      - `v` borrows `v` exclusively here
+   |                      |
+   |                      the loop reads it here before every iteration
+18 |         let f = || x.log.push(5)
+19 |         let w = v[0].log[..]
+   |                 ^ `v` is used directly here, which ends the exclusive borrow
+   = loop over an index range instead, collect the changes and apply them after the loop, or `break` right after the change
+
+error[E0502]: `w` points into something that has changed
+  --> tests/fail/closures_that_change_what_is_lent.dream:21:23
+   |
+19 |         let w = v[0].log[..]
+   |                 ------------ `w` points into `v[0]` since here
+20 |         f()
+   |         - a closure that may change `v[0]` runs here
+21 |         Out.println("{w:?}")
+   |                       ^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0503]: this value changes while the expression around it is still being evaluated
+  --> tests/fail/closures_that_change_what_is_lent.dream:25:28
+   |
+24 |         let f = || { x.log.push(5); x.log[..] }
+   |                                     --------- this value points into `x.log` since here
+25 |         Out.println("{both(f(), f())}")
+   |                            ^^^  - a closure that may change `x.log` runs here
+   = compute the arguments first: bind the result of the changing part with `let` on its own line
+
+error[E0502]: `w` points into something that has changed
+  --> tests/fail/closures_that_change_what_is_lent.dream:31:23
+   |
+28 |         let w = part(mut x)
+   |                          - `w` points into `x` since here
+29 |         let f = || { let g = || x.log.push(5); g() }
+   |                                 ----- `push` may change `x` here
+30 |         f()
+31 |         Out.println("{w:?}")
+   |                       ^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `v` changes while a `for` loop is running over it
+  --> tests/fail/closures_that_change_what_is_lent.dream:34:20
+   |
+33 |     for mut x in mut v {
+   |                      - `v` borrows `v` exclusively here
+   |                      |
+   |                      the loop reads it here before every iteration
+34 |         let f = || v.push(Has { log: [3] })
+   |                    ^ `push` may change `v` here
+   = loop over an index range instead, collect the changes and apply them after the loop, or `break` right after the change
+
+error[E0502]: `x` points into something that has changed
+  --> tests/fail/closures_that_change_what_is_lent.dream:36:9
+   |
+33 |     for mut x in mut v {
+   |                      - `x` borrows `v` exclusively here
+34 |         let f = || v.push(Has { log: [3] })
+   |                    - `push` may change `v` here
+35 |         f()
+36 |         x.log.push(1)
+   |         ^^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0513]: this closure cannot change `n`: several runs of it overlap
+  --> tests/fail/closures_that_change_what_is_lent.dream:39:64
+   |
+38 |     var n = 1
+   |         - shared by all of them
+39 |     let some = Io.map([1, 2], 2, |x| { let f = || { let g = || n += 1; g() }; f(); x }) else {
+   |                                                                ^^^^^^
+   = return the result from the closure and combine the results afterwards, or use `Atomic` for a counter
+
+error[E0513]: this closure cannot change `x`: several runs of it overlap
+  --> tests/fail/closures_that_change_what_is_lent.dream:43:55
+   |
+42 |     for mut x in mut v {
+   |             - shared by all of them
+43 |         let more = Io.map([1, 2], 2, |k| { let f = || x.log.push(1); f(); k }) else { return }
+   |                                                       ^^^^^
+   = return the result from the closure and combine the results afterwards, or use `Atomic` for a counter
+
+error[E0513]: this closure cannot change `f`: several runs of it overlap
+  --> tests/fail/closures_that_change_what_is_lent.dream:46:51
+   |
+45 |     let f = || n += 1
+   |         - shared by all of them
+46 |     let last = Io.map([1, 2], 2, |x| { let g = || f(); g(); x }) else { return }
+   |                                                   ^
+   = return the result from the closure and combine the results afterwards, or use `Atomic` for a counter
+
+10 errors, 1 warning; `dream explain E0502` tells more

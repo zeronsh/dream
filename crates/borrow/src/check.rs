@@ -134,6 +134,7 @@ pub struct Checker<'a> {
     pub told: Option<Box<Props>>,
     pub reach: bool,
     pub ran_now: Vec<u32>,
+    pub ran_through: Vec<u32>,
     pub quits_test: bool,
     pub must_hold: bool,
     pub stored_through: (ExprId, Option<Operand>),
@@ -191,6 +192,11 @@ fn is_closure(b: &Body, local: u32) -> bool {
     b.locals.raw.get(local as usize).is_some_and(|l| matches!(l.ty.kind(), TyKind::Closure(..)))
 }
 
+fn closure_of(b: &Body, local: u32) -> Option<&Closure> {
+    let TyKind::Closure(_, i, _) = b.locals.raw.get(local as usize)?.ty.kind() else { return None };
+    b.closures.raw.get(i as usize)
+}
+
 fn numbers_for_copied(p: &Program, g: &Generics) -> Vec<Ty> {
     let param = |(i, q): (usize, &GenericParam)| {
         let t = Ty::param(i as u32, q.name);
@@ -222,6 +228,7 @@ impl<'a> Checker<'a> {
             s,
             reach: true,
             ran_now: vec![],
+            ran_through: vec![],
             quits_test: false,
             must_hold: false,
             stored_through: (ExprId::NONE, None),
@@ -439,13 +446,14 @@ impl<'a> Checker<'a> {
     fn run_kept(&mut self, closure: u32, span: Span) {
         let mut ran = vec![closure];
         let mut changed = vec![];
+        let mut through = vec![];
         let mut k = 0;
         while k < ran.len() {
             let c = self.s.state.cells[ran[k] as usize];
             for t in [c.place, c.val.top, c.val.deep, c.val.owned].into_iter().flat_map(|s| self.s.sets.get(s)) {
-                if let Token::Loan { root, path, exclusive: true, .. } = self.s.tokens.all[*t as usize]
-                    && !changed.contains(&(root, path))
-                {
+                let Token::Loan { root, path, exclusive: true, .. } = self.s.tokens.all[*t as usize] else { continue };
+                through.push(*t);
+                if !changed.contains(&(root, path)) {
                     changed.push((root, path));
                     if is_closure(self.b, root) && !ran.contains(&root) {
                         ran.push(root);
@@ -454,11 +462,15 @@ impl<'a> Checker<'a> {
             }
             k += 1;
         }
+        let captured: Vec<u32> = ran.iter().filter_map(|c| closure_of(self.b, *c)).flat_map(|c| &c.captures).map(|q| q.local.0).collect();
+        through.retain(|t| !captured.contains(&self.s.tokens.root(*t)));
         self.ran_now = ran;
+        self.ran_through = through;
         for (root, path) in changed {
             self.kill(root, path, Death::Ran, span);
         }
         self.ran_now.clear();
+        self.ran_through.clear();
     }
     fn gone_at(&self, gone: Set, path: Path, store: bool) -> Option<Gone> {
         self.s.sets.get(gone).iter().map(|g| self.s.tokens.gone[*g as usize]).find(|g| if store { g.path != path && g.path.covers(path) } else { g.path.overlaps(path) })
@@ -522,6 +534,7 @@ impl<'a> Checker<'a> {
         let is_filled = |l: u32| b.locals.raw.get(l as usize).is_some_and(|l| l.kind == LocalKind::Param(Mode::Mut));
         let ends_with_the_body = death == Death::ScopeEnd && b.locals.raw.get(root as usize).is_some_and(|l| matches!(l.kind, LocalKind::Param(Mode::Read | Mode::Mut)));
         let s = &mut *self.s;
+        let through = &self.ran_through[..];
         let mut made = [0; 2];
         let mut handed = vec![];
         let mut poison = |token: u32, events: &mut Vec<Event>, callee: DefId, in_content: bool| {
@@ -554,7 +567,7 @@ impl<'a> Checker<'a> {
             if known && !self.events[c.poison as usize].in_content || !ends && self.b.locals.raw.get(h as usize).is_some_and(|l| matches!(l.ty.kind(), TyKind::Ptr(_))) {
                 continue;
             }
-            let mut hit = |sets: [Set; 2]| sets.into_iter().find_map(|x| s.tokens.hit(&s.sets, x, root, path, death));
+            let mut hit = |sets: [Set; 2]| sets.into_iter().find_map(|x| s.tokens.hit_apart_from(&s.sets, x, root, path, death, through));
             let memory = hit([c.place, c.val.owned]);
             if let Some(t) = memory.or_else(|| hit([c.val.top, c.val.deep])).filter(|_| !known || memory.is_some()) {
                 let poison = poison(t, &mut self.events, self.callee, memory.is_none());
@@ -569,7 +582,7 @@ impl<'a> Checker<'a> {
                 continue;
             }
             let place = op.place.map_or(Set::EMPTY, |p| p.lent);
-            let mut hit = [place, op.val.top, op.val.deep, op.val.owned].into_iter().find_map(|x| s.tokens.hit(&s.sets, x, root, path, death));
+            let mut hit = [place, op.val.top, op.val.deep, op.val.owned].into_iter().find_map(|x| s.tokens.hit_apart_from(&s.sets, x, root, path, death, through));
             if hit.is_none() && k < self.siblings && let Some(p) = op.place && (op.mode != Mode::Mut || p.behind) && p.root == root && p.path.overlaps(path) && death != Death::Read {
                 hit = Some(ITSELF);
             }
