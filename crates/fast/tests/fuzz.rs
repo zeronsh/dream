@@ -2,8 +2,9 @@
 
 mod common;
 use common::BACKENDS;
-use dream_interp::diff::{Campaign, check_natives, guarded};
+use dream_interp::diff::{Campaign, check_natives, check_natives_after};
 use dream_interp::fuzz::Case;
+use dream_ir::Module;
 use dream_obj::Target;
 use dream_opt::{Opts, optimize};
 
@@ -23,15 +24,11 @@ fn count(default: u64) -> u64 {
 fn plain(c: &Case) -> Result<(), String> {
     check_natives(c, BACKENDS)
 }
-fn after_optimizing(c: &Case) -> Result<Case, String> {
-    guarded("the optimizer", || {
-        let mut c = c.clone();
-        optimize(&mut c.module, &Opts { cpu: Target::host().baseline(), ..Opts::default() });
-        c
-    })
+fn for_the_host(m: &mut Module) {
+    optimize(m, &Opts { cpu: Target::host().baseline(), ..Opts::default() });
 }
 fn optimized(c: &Case) -> Result<(), String> {
-    after_optimizing(c).map_or(Ok(()), |c| plain(&c))
+    check_natives_after(c, &for_the_host, BACKENDS)
 }
 #[test]
 fn random_programs() {
@@ -75,7 +72,11 @@ mod proofs {
     fn proven(campaign: Campaign, optimize: bool, at_least: u64) {
         let report = Report::default();
         Campaign { reduce: false, ..campaign }.expect_clean(&|c| match optimize {
-            true => after_optimizing(c).map_or(Ok(()), |c| validate(&c.module, &report)),
+            true => {
+                let mut m = c.module.clone();
+                for_the_host(&mut m);
+                validate(&m, &report)
+            }
             false => validate(&c.module, &report),
         });
         println!("{report}");

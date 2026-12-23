@@ -1620,6 +1620,91 @@ b0:
 }
 
 #[test]
+fn a_result_of_a_call_meets_a_mask_and_is_walked_bit_by_bit() {
+    agrees(
+        "func @some(v0: i64) -> i32 fails i8 {
+b0:
+  v1 = iconst.i64 90
+  v2 = cmp.ult v0, v1
+  br v2, b1, b2
+b1:
+  v3 = trunc.i32 v0
+  v4 = iconst.i32 40503
+  v5 = mul v3, v4
+  v6 = iconst.i32 65535
+  v7 = and v5, v6
+  v8 = iconst.i32 256
+  v9 = or v7, v8
+  ret v9
+b2 cold:
+  v10 = iconst.i8 1
+  fail v10
+}
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = iconst.i64 0
+  v2 = iconst.i32 0
+  jump b1(v1, v1)
+b1(v3: i64, v4: i64):
+  v5 = addr v0 + v3 * 1 + 0
+  v6 = load.i8x16 v5 + 0 align 1
+  v7 = load.i8x16 v0 + 64 align 1
+  v8 = cmp.sgt v6, v7
+  v9 = movemask v8
+  v11 = iconst.i64 1
+  v12 = and v3, v11
+  v13 = cmp.eq v12, v1
+  br v13, b2, b3
+b2:
+  jump b5(v9, v4)
+b3:
+  invoke @some(v3) ok b5(v4) err b4
+b4(v51: i8) cold:
+  jump b6(v4)
+b5(v20: i32, v21: i64):
+  v22 = iconst.i32 -1
+  v23 = iconst.i64 31
+  v24 = cmp.ne v20, v2
+  br v24, b7(v20, v21), b6(v21)
+b7(v40: i32, v41: i64):
+  v42 = add v40, v22
+  v43 = and v40, v42
+  v44 = ctz v40
+  v45 = zext.i64 v44
+  v46 = mul v41, v23
+  v47 = add v46, v45
+  v48 = cmp.ne v43, v2
+  br v48, b7(v43, v47), b6(v47)
+b6(v31: i64):
+  v32 = add v3, v11
+  v33 = iconst.i64 100
+  v34 = cmp.ult v32, v33
+  br v34, b1(v32, v31), b9
+b9:
+  ret v31
+}
+",
+    );
+}
+#[test]
+fn equal_splats_of_two_sizes_are_kept_whole_across_a_call() {
+    for (few, many) in [("i8x4", "i8x8"), ("i8x8", "i8x4"), ("i16x2", "i16x4"), ("i8x8", "i8x16"), ("i32x2", "i32x4")] {
+        let ty = &few[..few.find('x').unwrap()];
+        let mut text = format!("func @away(v0: ptr) -> i64 noinline {{\nb0:\n  v1 = load.i64 v0 + 0 align 1\n  ret v1\n}}\nfunc @main(v0: ptr) -> i64 export {{\nb0:\n  v1 = iconst.i64 0\n");
+        for k in 0..40 {
+            let v = 10 + 8 * k;
+            text += &format!("  v{v} = load.{ty} v0 + {k} align 1\n  v{} = splat.{few} v{v}\n  v{} = splat.{many} v{v}\n", v + 1, v + 2);
+            text += &format!("  store v{}, v0 + {} align 1\n  store v{}, v0 + {} align 1\n", v + 1, 704 + k, v + 2, 768 + k);
+        }
+        text += "  v2 = call @away(v0)\n";
+        for k in 0..40 {
+            let v = 10 + 8 * k;
+            text += &format!("  store v{}, v0 + {} align 1\n  store v{}, v0 + {} align 1\n", v + 1, 128 + 8 * k, v + 2, 512 + 8 * k);
+        }
+        agrees(&(text + "  ret v2\n}\n"));
+    }
+}
+#[test]
 fn walks_over_the_bits_of_a_mask() {
     let masks = [
         ("i8x16", 16, "cmp.eq v4, v5"),

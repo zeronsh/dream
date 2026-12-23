@@ -4,9 +4,14 @@ use dream_a64::decode::{Arg, Decoded, Offset, decode};
 use dream_a64::obj::{Code, Label};
 use dream_a64::op::*;
 use dream_a64::{Asm, Encode, Reg};
+use dream_a64::abi::TRAP;
+use dream_base::Span;
+use dream_ir::TrapCode;
 use std::collections::HashMap;
 
 const END: u32 = 0xffff;
+const NOP: u32 = 0xd503_201f;
+const BRK: u32 = 0xd420_0000;
 
 struct Machine<'a> {
     code: &'a Code,
@@ -260,4 +265,40 @@ fn pools_larger_than_the_reach_of_a_load() {
         m.load(&d, at as u64 + t as u64);
         assert_eq!(m.q[5], v);
     }
+}
+
+#[test]
+fn a_trap_lies_where_it_says_behind_an_island_too() {
+    for far in 0..6 {
+        let mut a = Asm::new();
+        let out = a.label();
+        a.tbz(Reg::X0, 3, out);
+        (0..far).for_each(|_| a.word(NOP));
+        let traps = 9000;
+        (0..traps).for_each(|k| a.trap(TrapCode::ALL[k % TrapCode::ALL.len()], Span { lo: k as u32, hi: k as u32 + 1 }));
+        a.bind(out);
+        a.brk(END);
+        let code = a.finish();
+        assert_eq!(code.traps.len(), traps);
+        assert!(code.bytes.len() / 4 > traps + far + 2, "no island");
+        for (k, (at, trap, span)) in code.traps.iter().enumerate() {
+            let word = u32::from_le_bytes(code.bytes[*at as usize..][..4].try_into().unwrap());
+            assert_eq!((word, *trap, span.lo), (BRK | (TRAP + *trap as u32) << 5, TrapCode::ALL[k % TrapCode::ALL.len()], k as u32));
+        }
+    }
+}
+
+#[test]
+fn lines_and_traps_do_not_count_skipped_words() {
+    let mut a = Asm::new();
+    let place = |lo: u32| Span { lo, hi: lo + 1 };
+    a.line(place(1));
+    (0..3).for_each(|_| a.word(NOP));
+    a.line(place(2));
+    a.word(NOP);
+    a.line(place(3));
+    a.trap(TrapCode::Bounds, place(3));
+    let code = a.finish_from(8);
+    assert_eq!(&*code.lines, [(0, place(1)), (4, place(2)), (8, place(3))]);
+    assert_eq!(&*code.traps, [(8, TrapCode::Bounds, place(3))]);
 }
