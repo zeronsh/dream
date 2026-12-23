@@ -97,7 +97,7 @@ impl Fragment {
 impl SourceMap {
     pub fn add(&mut self, path: impl AsRef<Path>, module: impl Into<String>, text: impl Into<Arc<str>>) -> FileId {
         let base = self.end();
-        self.files.push(SourceFile { path: path.as_ref().into(), module: module.into(), text: text.into(), base });
+        self.files.push(SourceFile { path: crate::system::shown(path.as_ref()).into(), module: module.into(), text: text.into(), base });
         FileId(self.files.len() as u32 - 1)
     }
     pub fn file(&self, id: FileId) -> &SourceFile {

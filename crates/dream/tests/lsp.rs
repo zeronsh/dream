@@ -100,7 +100,8 @@ impl Client {
         self.answer(id)
     }
     fn uri(&self, name: &str) -> String {
-        format!("file://{}", self.root.join(name).display())
+        let path = self.root.join(name).display().to_string();
+        if cfg!(windows) { format!("file:///{}", path.replace('\\', "/").replacen(':', "%3A", 1)) } else { format!("file://{path}") }
     }
     fn document(&self, name: &str) -> Json {
         object(&[("uri", self.uri(name).into())])
@@ -507,7 +508,8 @@ fn names_are_explained_and_followed() {
     assert_eq!(go(&mut c, "tools", 0), ["tools.dream 0:0"]);
     let answer = c.request("textDocument/definition", c.at("main.dream", SHAPES, nth(SHAPES, "push", 0)));
     let place = &answer.get("result").list()[0];
-    let file = std::fs::read_to_string(place.get("uri").text().unwrap().strip_prefix("file://").unwrap()).unwrap();
+    let path = place.get("uri").text().unwrap().strip_prefix(if cfg!(windows) { "file:///" } else { "file://" }).unwrap().replace("%3A", ":");
+    let file = std::fs::read_to_string(path).unwrap();
     assert!(file[offset(&file, place.at("range.start"))..].starts_with("push(mut self"));
 
     let uses = |c: &mut Client, word: &str, n: usize| c.places("textDocument/references", "main.dream", SHAPES, nth(SHAPES, word, n));
@@ -598,6 +600,20 @@ fn completion_knows_types_and_places() {
         let answer = c.answer(id);
         assert!(answer.at("error.code").number() == Some(-32800.0) || !answer.get("result").is_null());
     }
+    c.finish();
+}
+
+#[test]
+fn what_a_macro_made_is_offered_and_explained() {
+    let text = "use std.macros.{Code, Tokens}\n\ntrait Halved {\n    fn halved(self) -> Self\n}\n\nmacro halved(input: Tokens) -> Code { quote { impl Halved for u32 { fn halved(self) -> u32 { self / 2 } } } }\n\nhalved! { }\n\nfn main() needs Out {\n    let n = 8u32\n    Out.println(\"{n.halved()}\")\n}\n";
+    let mut c = Client::ready("made", "{}");
+    c.open("a.dream", text);
+    let at = text.rfind("halved()").unwrap();
+    let hover = c.request("textDocument/hover", c.at("a.dream", text, at));
+    assert!(hover.at("result.contents.value").text().is_some_and(|t| t.contains("fn halved(self) -> u32")), "{hover:?}");
+    let cut = text.replace("n.halved()", "n.()");
+    c.change("a.dream", 2, &[(None, &cut)]);
+    assert!(c.choices("a.dream", &cut, at).iter().any(|i| i.get("label").text() == Some("halved")));
     c.finish();
 }
 

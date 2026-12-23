@@ -8,7 +8,6 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fmt::Write;
 use std::io::{Read, Seek};
-use std::os::fd::AsRawFd;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -183,12 +182,7 @@ impl Counters {
         let path = program.with_extension("counts");
         let mut file = std::fs::File::options().read(true).write(true).create(true).truncate(true).open(&path).map_err(failed)?;
         std::fs::remove_file(&path).map_err(failed)?;
-        unsafe extern "C" {
-            fn dup2(old: i32, new: i32) -> i32;
-        }
-        if unsafe { dup2(file.as_raw_fd(), COUNTS_FILE) } < 0 {
-            return Err(failed(std::io::Error::last_os_error()));
-        }
+        crate::process::give_file(&file, COUNTS_FILE).map_err(failed)?;
         let status = crate::process::command(program, args).status().map_err(failed)?;
         let mut data = vec![];
         file.rewind().and_then(|()| file.read_to_end(&mut data)).map_err(failed)?;

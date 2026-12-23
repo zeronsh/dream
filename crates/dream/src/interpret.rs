@@ -314,7 +314,7 @@ fn start_block(machine: &mut Machine, program: &str, args: &[OsString]) -> Res<V
     args.iter().try_for_each(|a| add(a.as_encoded_bytes()))?;
     let mut words = std::mem::take(&mut words);
     words.push(0);
-    for (name, value) in std::env::vars_os() {
+    for (name, value) in std::env::vars_os().filter(|v| !v.0.as_encoded_bytes().starts_with(b"=")) {
         let text = machine.buffer(&[name.as_encoded_bytes(), b"=", value.as_encoded_bytes(), &[0]].concat(), 1)?;
         words.push(text.w[0]);
     }

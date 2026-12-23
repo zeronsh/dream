@@ -1,4 +1,3 @@
-use crate::Mapping;
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::fs::File;
 use std::io::{Error, Result};
@@ -7,11 +6,14 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
 
+pub(crate) use super::compared::Original;
+
 pub const PAGE: usize = 16 << 10;
 pub(crate) const ANONYMOUS: i32 = 0x1000;
 pub(crate) const NORESERVE: i32 = 0x40;
 pub(crate) const POPULATE: i32 = 0;
 pub(crate) const FIXED_IF_FREE: i32 = 0;
+pub(crate) const WITHOUT_LINKS_OR_WAITING: i32 = 0x104;
 const REPLACE_THIS_PROCESS: i16 = 0x40;
 const WITHOUT_ADDRESS_RANDOMIZATION: i16 = 0x100;
 const STARTED_AGAIN: &str = "DREAM_FIXED_ADDRESSES";
@@ -100,17 +102,5 @@ impl Faults {
     }
     pub fn fill(&self, _: *mut u8, _: &[u8]) -> bool {
         false
-    }
-}
-
-pub(crate) struct Original(Mapping);
-impl Original {
-    pub fn of(file: &File, len: usize) -> Result<Original> {
-        Mapping::lazy(file, len).map(Original)
-    }
-    pub fn changed_pages(&self, start: usize, pages: usize) -> Result<Vec<u64>> {
-        let now = unsafe { std::slice::from_raw_parts(start as *const u8, pages * PAGE) };
-        let pages = now.chunks_exact(PAGE).zip(self.0.chunks_exact(PAGE)).enumerate();
-        Ok(pages.filter(|(_, (now, before))| now != before).map(|(i, _)| i as u64).collect())
     }
 }

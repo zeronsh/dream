@@ -64,7 +64,7 @@ fn image_paths() -> Vec<PathBuf> {
 }
 
 pub fn cache_directory() -> Option<PathBuf> {
-    let home = || Some(PathBuf::from(std::env::var_os("HOME")?).join(".cache"));
+    let home = || if cfg!(windows) { std::env::var_os("LOCALAPPDATA").map(PathBuf::from) } else { Some(PathBuf::from(std::env::var_os("HOME")?).join(".cache")) };
     let cache = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).or_else(home);
     cache.map(|c| c.join("dream"))
 }

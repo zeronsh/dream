@@ -1,0 +1,43 @@
+struct Inner { balance: u64, names: Vec<u64> }
+
+struct Plain { n: u64 }
+
+@lends(inside, "only `set` changes it")
+struct Guarded<A> { kept: A }
+
+impl<A> Guarded<A> {
+    fn inside(self) -> view A { self.kept }
+    fn set(mut self, move value: A) { self.kept = move value }
+}
+
+fn one(mut g: Guarded<Inner>) { g.balance = 5 }
+
+fn two(mut g: Guarded<Inner>)
+    needs Alloc
+{
+    g.names.push(5)
+}
+
+fn three(mut g: Guarded<Plain>) { g.n += 5 }
+
+fn four(g: Guarded<Inner>) -> u64 { g.missing }
+
+@lends(b)
+struct A { x: u64 }
+
+impl A { fn b(self) -> B { B { y: self.x } } }
+
+@lends(a)
+struct B { y: u64 }
+
+impl B { fn a(self) -> A { A { x: self.y } } }
+
+fn five(a: A) -> u64 { a.z }
+
+@lends(1)
+struct C { x: u64 }
+
+@lends(a)
+enum D { E }
+
+fn main() {}

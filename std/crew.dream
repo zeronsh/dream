@@ -1,12 +1,13 @@
 use std.intrinsics.{
     addr_of, atomic_add, atomic_cas, atomic_load, atomic_peek, atomic_store, atomic_sub,
-    atomic_xchg, fn_addr, int_to_ptr, pause, slice_ptr
+    atomic_xchg, fn_addr, int_to_ptr, on_windows, pause, slice_ptr, str_bytes
 }
 use std.ring.{READ, Request}
-use std.rt.{map_memory, unmap_memory}
+use std.rt.{args, map_memory, unmap_memory}
 use std.sync.{end_turn, futex_wait, futex_wake, take_turn}
 use std.sys
 use std.thread.{end_of_thread, start_helper}
+use std.windows
 
 pub const MOST_HELPERS: usize = 16
 const OFFICE_BYTES: usize = 4096
@@ -35,9 +36,9 @@ pub fn new_inbox() -> usize {
 }
 
 @internal
-pub fn has_bell(at: usize) -> bool {
+pub fn has_bell(at: usize, port: usize) -> bool {
     if inbox_at(at).peek().bell_out != NO_BELL { return true }
-    let (out, into) = sys.new_bell()
+    let (out, into) = if on_windows() { (port as isize, port as isize) } else { sys.new_bell() }
     if out < 0 { return false }
     addr_of(inbox_at(at).place().bell_out).store(out as u32)
     addr_of(inbox_at(at).place().bell_in).store(into as u32)
@@ -49,7 +50,7 @@ pub fn close_inbox(at: usize) {
     if crew_at(at).peek().count > 0 { dismiss(at) }
     while atomic_load(addr_of(inbox_at(at).place().visitors)) != 0 { pause() }
     let (out, into) = (inbox_at(at).peek().bell_out, inbox_at(at).peek().bell_in)
-    if out != NO_BELL { sys.close(out as usize) }
+    if out != NO_BELL && !on_windows() { sys.close(out as usize) }
     if into != out { sys.close(into as usize) }
     unmap_memory(at, OFFICE_BYTES)
 }
@@ -98,6 +99,7 @@ struct Crew {
     first: usize = 0
     last: usize = 0
     threads: [usize; 16] = [0; 16]
+    doing: [usize; 16] = [0; 16]
 }
 
 @inline
@@ -181,7 +183,7 @@ pub fn send_errand(crew: usize, at: usize) -> bool {
     append(c, at)
     end_turn(turn)
     if (waits || atomic_load(idle) == 0) && c.peek().count < MOST_HELPERS {
-        let thread = start_helper(fn_addr(help), crew)
+        let thread = start_helper(fn_addr(help), crew + c.peek().count)
         if thread != 0 {
             addr_of(c.place().threads).cast<usize>().add(c.peek().count).store(thread)
             addr_of(c.place().count).store(c.peek().count + 1)
@@ -218,7 +220,35 @@ pub fn take_back(crew: usize, at: usize) -> bool {
     here != 0
 }
 
-fn help(crew: usize) -> usize {
+fn doing_of(c: ptr<Crew>, helper: usize) -> ptr<usize> {
+    int_to_ptr<usize>(addr_of(c.place().doing).address() + helper * 8)
+}
+
+const BROKEN_OFF: usize = 1
+const IS_OVER: usize = 2
+
+@internal
+pub fn break_off(crew: usize, at: usize) {
+    let c = crew_at(crew)
+    for i in 0..c.peek().count {
+        let doing = doing_of(c, i)
+        if !atomic_cas(doing, at, at | BROKEN_OFF).1 { continue }
+        while atomic_load(doing) & IS_OVER == 0 && !windows.stop_waiting(c.peek().threads[i]) {
+            sys.give_way()
+        }
+        atomic_store(doing, 0usize)
+        return
+    }
+}
+
+fn is_over(doing: ptr<usize>, at: usize) {
+    if atomic_cas(doing, at, 0usize).1 { return }
+    atomic_cas(doing, at | BROKEN_OFF, at | BROKEN_OFF | IS_OVER)
+    while atomic_load(doing) != 0 { pause() }
+}
+
+fn help(place: usize) -> usize {
+    let (crew, helper) = (place & ~(OFFICE_BYTES - 1), place % OFFICE_BYTES)
     let c = crew_at(crew)
     let (turn, posted) = (addr_of(c.place().turn), addr_of(c.place().posted))
     let (idle, ending) = (addr_of(c.place().idle), addr_of(c.place().ending))
@@ -226,10 +256,12 @@ fn help(crew: usize) -> usize {
         let seen = atomic_load(posted)
         take_turn(turn)
         let at = take_first(c)
+        if on_windows() && at != 0 { atomic_store(doing_of(c, helper), at) }
         end_turn(turn)
         if at != 0 {
             let errand = errand_at(at)
             addr_of(errand.place().slip.result).store(errand.peek().request.act())
+            if on_windows() { is_over(doing_of(c, helper), at) }
             drop_in(crew, addr_of(errand.place().slip).address())
             continue
         }
@@ -256,14 +288,14 @@ test "helpers run errands and are gone afterwards" {
         let memory = map_memory(65536)
         let s = int_to_ptr<Trial>(memory)
         let inbox = new_inbox()
-        let zeros = sys.open(slice_ptr(b"/dev/zero\0").address(), 0, 0, 0, 0) as i32
+        let source = sys.open(slice_ptr(str_bytes(args()[0])).address(), 0, 0, 0, 0) as i32
         addr_of(s.place().bytes).cast<u8>().store(1)
         for i in 0..200usize {
             let into = addr_of(s.place().bytes).address() + i * 5
             let errand = addr_of(s.place().errands).cast<Errand>().add(i)
             errand.store(Errand {
                 slip: Slip { owner: i }
-                request: Request { code: READ, fd: zeros, at: into, len: i % 6, extra: 0 }
+                request: Request { code: READ, fd: source, at: into, len: i % 6, extra: 0 }
             })
             expect send_errand(inbox, errand.address())
         }
@@ -278,7 +310,7 @@ test "helpers run errands and are gone afterwards" {
             }
         }
         close_inbox(inbox)
-        sys.close(zeros as usize)
+        sys.close(source as usize)
         if round == 0 { expect total == 19900 }
         unmap_memory(memory, 65536)
     }

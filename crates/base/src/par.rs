@@ -72,13 +72,9 @@ pub fn threads() -> usize {
     }
 }
 
-unsafe extern "C" {
-    #[link_name = "fork"]
-    fn fork_process() -> i32;
-}
 pub fn fork() -> i32 {
     let _held = STARTED.wait_while(POOL.lock().unwrap(), |p| p.started < p.spawned).unwrap();
-    let child = crate::image::hold_spare(|| unsafe { fork_process() });
+    let child = crate::image::hold_spare(|| crate::system::fork());
     if child == 0 {
         set_threads(1);
     }
@@ -469,6 +465,7 @@ mod tests {
         assert!(threads() == 1 || (0..500).any(|_| shared()), "other tests may hold the pool, but not all the time");
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_forked_process_works_alone_whatever_other_threads_were_doing() {
         unsafe extern "C" {
@@ -501,6 +498,7 @@ mod tests {
         });
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_forked_process_can_start_threads_whatever_helpers_were_starting() {
         unsafe extern "C" {

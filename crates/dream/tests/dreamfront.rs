@@ -29,7 +29,7 @@ fn dream_files() -> Vec<String> {
             if path.is_dir() {
                 pending.push(path);
             } else if path.extension().is_some_and(|e| e == "dream") {
-                found.push(path.strip_prefix(&root).unwrap().to_str().unwrap().to_owned());
+                found.push(path.strip_prefix(&root).unwrap().to_str().unwrap().replace('\\', "/"));
             }
         }
     }

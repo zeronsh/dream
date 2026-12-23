@@ -1,7 +1,15 @@
+#[cfg(unix)]
+#[path = "unix.rs"]
+mod system;
+#[cfg(windows)]
+#[path = "windows.rs"]
+mod system;
+
+pub use system::*;
+
 use crate::cli::Options;
 use dream_base::kept::Restart;
 use std::ffi::OsString;
-use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
@@ -16,7 +24,7 @@ pub fn command(program: &Path, args: &[OsString]) -> Command {
 }
 
 pub fn replace_with(program: &Path, args: &[OsString]) -> String {
-    let error = command(program, args).exec();
+    let error = become_program(&mut command(program, args));
     format!("cannot run {}: {error}", program.display())
 }
 
@@ -25,7 +33,7 @@ pub fn passing_place(name: &str) -> PathBuf {
 }
 
 fn is_passing(o: &Options, program: &Path) -> bool {
-    o.output.is_none() && program.parent() == Some(&std::env::temp_dir()) && program.to_string_lossy().ends_with(&format!("-{}", std::process::id()))
+    o.output.is_none() && program.parent() == Some(&std::env::temp_dir()) && program.to_string_lossy().trim_end_matches(".exe").ends_with(&format!("-{}", std::process::id()))
 }
 
 pub fn forget_program(o: &Options, program: &Path) {
@@ -46,28 +54,24 @@ pub fn restart_with(name: &str) -> Option<Restart> {
 
 pub fn put_aside(text: &str) -> std::io::Result<std::fs::File> {
     use std::io::{Seek as _, Write as _};
-    use std::os::unix::fs::OpenOptionsExt as _;
     let path = std::env::temp_dir().join(format!("dream-{}", std::process::id()));
-    let mut file = std::fs::File::options().read(true).write(true).create_new(true).mode(0o600).open(&path)?;
+    let mut file = only_for_us().read(true).write(true).create_new(true).open(&path)?;
     std::fs::remove_file(&path)?;
     file.write_all(text.as_bytes())?;
     file.rewind()?;
     Ok(file)
 }
 
-unsafe extern "C" {
-    fn dup2(from: i32, to: i32) -> i32;
-}
-
 pub fn read_again(text: &str) -> std::io::Result<()> {
-    use std::os::fd::AsRawFd as _;
-    let file = put_aside(text)?;
-    if unsafe { dup2(file.as_raw_fd(), 0) } == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+    take_as_input(put_aside(text)?)
 }
 
 pub fn start_beside(name: &str, value: &str, input: std::fs::File) {
+    if !dream_base::system::FORKS {
+        let _ = input.unlock();
+    }
     let nothing = std::process::Stdio::null;
-    let started = std::env::current_exe().and_then(|program| Command::new(program).args(std::env::args_os().skip(1)).env(name, value).stdin(input).stdout(nothing()).stderr(nothing()).process_group(0).spawn());
+    let started = std::env::current_exe().and_then(|program| on_its_own(Command::new(program).args(std::env::args_os().skip(1)).env(name, value).stdin(input).stdout(nothing()).stderr(nothing())).spawn());
     drop(started);
 }
 
@@ -79,7 +83,7 @@ pub fn start_over_as(name: &str, value: &str) -> String {
     use std::io::Write as _;
     let _ = std::io::stdout().flush();
     let program = std::env::current_exe().unwrap_or_default();
-    let error = Command::new(&program).args(std::env::args_os().skip(1)).env(name, value).exec();
+    let error = become_program(Command::new(&program).args(std::env::args_os().skip(1)).env(name, value));
     format!("cannot run {}: {error}", program.display())
 }
 
@@ -94,5 +98,5 @@ pub fn run_once(program: &Path, args: &[OsString]) -> Result<ExitCode, String> {
     let status = command(program, args).status();
     std::fs::remove_file(program).map_err(|e| format!("cannot remove {}: {e}", program.display()))?;
     let status = status.map_err(|e| format!("cannot run {}: {e}", program.display()))?;
-    Ok(ExitCode::from(status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0)) as u8))
+    Ok(ExitCode::from(status_of(status) as u8))
 }

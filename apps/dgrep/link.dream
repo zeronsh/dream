@@ -123,6 +123,7 @@ pub fn encoded(path: [u8]) -> Vec<u8>
 {
     var out: Vec<u8> = []
     let valid = path.is_utf8()
+    if !path.starts_with(b"/") { out.push(b'/') }
     for b in path {
         let kept = b.is_alnum() || "/:-._~".bytes().contains(b) || valid && b >= 128
         if kept {
@@ -146,6 +147,7 @@ fn written(format: str) -> String
 
 test "links to places in files" {
     expect (try written("default")) is Ok("file://box/a%20b/é%25.c")
+    expect encoded(b"C:/a") == b"/C:/a"
     expect (try written("vscode")) is Ok("vscode://file/a%20b/é%25.c:3:7")
     expect (try written("x-1:\{path\}#\{line\}")) is Ok("x-1:/a%20b/é%25.c#3")
     expect (try written("none")) is Ok("")

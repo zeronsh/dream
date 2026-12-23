@@ -1,4 +1,4 @@
-use std.intrinsics.{addr_of_mut, int_to_ptr, on_macos}
+use std.intrinsics.{addr_of_mut, int_to_ptr, on_macos, on_windows}
 use std.os.{FileKind, Info, IoError, OsFs, blame, check}
 use std.path.{file_name, join, parent}
 use std.room.Space
@@ -489,6 +489,7 @@ fn exercise_file(root: str)
 }
 
 test "changes in a tree" {
+    if on_windows() { return }
     provide Fs = OsFs {}
     provide Changes = OsChanges {}
     Fs.with_temporary_dir(|root| exercise(root)?)?
@@ -497,18 +498,21 @@ test "changes in a tree" {
 }
 
 test "changes of a file that may not be there yet" {
+    if on_windows() { return }
     provide Fs = OsFs {}
     provide Changes = OsChanges {}
     Fs.with_temporary_dir(|root| exercise_file(root)?)?
 }
 
 test "changes found by looking" {
+    if on_windows() { return }
     provide Fs = OsFs {}
     provide Changes = ChangesByLooking { every: millis(5) }
     Fs.with_temporary_dir(|root| { exercise(root)?; exercise_file(root)? })?
 }
 
 test "whoever waits for changes can be cancelled and loses none" {
+    if on_windows() { return }
     provide Fs = OsFs {}
     provide Changes = OsChanges {}
     provide Io = TaskIo.new()
@@ -523,6 +527,7 @@ test "whoever waits for changes can be cancelled and loses none" {
 }
 
 test "a tree that goes away ends the watching" {
+    if on_windows() { return }
     provide Fs = OsFs {}
     provide Changes = OsChanges {}
     Fs.with_temporary_dir(|root| {
@@ -538,6 +543,7 @@ test "a tree that goes away ends the watching" {
 }
 
 test "changes that were lost are said to be lost" {
+    if on_windows() { return }
     provide Fs = OsFs {}
     provide Changes = OsChanges {}
     if on_macos() { return }

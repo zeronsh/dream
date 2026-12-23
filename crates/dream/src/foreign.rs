@@ -31,7 +31,8 @@ pub fn form(o: &Options, asts: &[Ast]) -> Form {
 
 pub fn formed(o: &Options, asts: &[Ast]) -> Result<Options, String> {
     let form = form(o, asts);
-    if form != Form::Static && o.target.arch != Arch::X64 {
+    let is_missing = o.target.os == Os::Windows && asts.iter().any(|a| a.speaks_c);
+    if is_missing || form != Form::Static && o.target.arch != Arch::X64 {
         return Err(format!("programs for {} cannot use or be libraries of C yet", o.target));
     }
     Ok(Options { target: o.target.with(form), ..o.clone() })

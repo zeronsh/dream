@@ -374,7 +374,12 @@ impl<'a> Fcx<'a> {
             TyKind::View(_) if from != self.s.infer.shallow(to) => {
                 let span = self.span_of(r);
                 let what = if p.mode == Mode::Mut { "changes its receiver" } else { "consumes its receiver" };
-                self.diags.push(Diag::error("E0205", span, format!("this method {what}, but the value is only a view of one owned elsewhere")).note("`.clone()` it to get a value of your own"));
+                let mut root = r;
+                while let ExprKind::Field(b, _) | ExprKind::Index(b, _) | ExprKind::Coerce(_, b) = self.body.exprs[root].kind {
+                    root = b;
+                }
+                let advice = self.advice_on(root).unwrap_or("`.clone()` it to get a value of your own".into());
+                self.diags.push(Diag::error("E0205", span, format!("this method {what}, but the value is only a view of one owned elsewhere")).note(advice));
                 self.error(span)
             }
             TyKind::MutRef(x) if p.mode == Mode::Mut && self.s.infer.unify(x, to) => r,

@@ -4,6 +4,7 @@ mod cases;
 mod corpus;
 mod damage;
 mod dice;
+#[cfg_attr(windows, path = "nowhere.rs")]
 mod execute;
 mod grow;
 mod helpers;

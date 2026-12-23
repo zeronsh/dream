@@ -39,6 +39,10 @@ impl<'a> Checker<'a> {
                 _ => Some(format!("{}[{}]", self.text(b)?, self.text(i).unwrap_or_else(|| "..".into()))),
             },
             ExprKind::Slice { base, .. } => Some(format!("{}[..]", self.text(base)?)),
+            ExprKind::Call { callee: Callee::Fn { def, .. }, args, .. } => {
+                let [first] = self.b.args[args] else { return None };
+                self.lending_of(first.value).filter(|l| l.method == self.p.defs[def].name && self.b.exprs[first.value].span == self.b.exprs[e].span).and_then(|_| self.text(first.value))
+            }
             ExprKind::Coerce(_, x) => self.text(x),
             _ => None,
         }
@@ -510,9 +514,24 @@ impl<'a> Checker<'a> {
                 _ => d,
             };
         } else {
-            d = d.note("it is a read-only view of something else");
+            d = d.note(self.advice_on(pl.expr).unwrap_or("it is a read-only view of something else".into()));
         }
         self.report(d);
+    }
+    fn lending_of(&self, e: ExprId) -> Option<Lends> {
+        let mut t = self.ty(e);
+        while let TyKind::View(x) | TyKind::MutRef(x) = t.kind() {
+            t = x;
+        }
+        self.p.adts.get(&t.as_adt()?.0)?.lends
+    }
+    fn advice_on(&self, mut e: ExprId) -> Option<String> {
+        while let ExprKind::Field(b, _) | ExprKind::Index(b, _) | ExprKind::Coerce(_, b) = self.b.exprs[e].kind {
+            e = b;
+        }
+        let ExprKind::Call { callee: Callee::Fn { def, .. }, args, .. } = self.b.exprs[e].kind else { return None };
+        let lends = self.lending_of(self.b.args[args].first()?.value)?;
+        (lends.method == self.p.defs[def].name && lends.advice != sym::EMPTY).then(|| lends.advice.to_string())
     }
     pub fn report_slice_replaced(&mut self, e: ExprId) {
         let name = self.text(e).map_or("this slice".into(), |t| format!("`{t}`"));

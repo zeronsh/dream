@@ -1,3 +1,5 @@
+#![cfg(unix)]
+
 use dream_base::par::par_map;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};

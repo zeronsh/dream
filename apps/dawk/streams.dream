@@ -469,7 +469,11 @@ impl Streams {
             }
             var input = self.inputs.remove(i)
             self.release(input.place)
-            status = if take(mut input.child) is Some(id) { ended(mut self.children, id) } else { 0.0 }
+            status = if take(mut input.child) is Some(id) {
+                ended(mut self.children, id)
+            } else {
+                0.0
+            }
             input.free()
         }
         status

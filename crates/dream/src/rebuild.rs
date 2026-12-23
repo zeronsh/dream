@@ -277,7 +277,7 @@ fn list_files(job: &Job, state: &State, taken: &Taken, vanished: &[usize], stamp
                 None => imports(&asts[state.first_file + i], &asts[state.first_file + i].root),
             });
         }
-        let source = SourceFile { path: f.path.clone(), module: module.to_owned(), text: f.text.clone(), base: next };
+        let source = SourceFile { path: dream_base::system::shown(&f.path).into(), module: module.to_owned(), text: f.text.clone(), base: next };
         next = source.base.checked_add(f.text.len() as u32 + 1).filter(|n| *n < MADE)?;
         let (ast, diags) = dream_parse::parse_file(FileId::NONE, &source);
         if !ast.damaged.is_none() && !ast.sites.is_empty() {
@@ -310,7 +310,7 @@ fn take_files(state: &mut State, taken: &mut Taken, listed: Listed, first_piece:
             None => added.push(FileId(number)),
         }
         let base = SourceMap::end_of(&after);
-        after.push(SourceFile { path, module, text, base });
+        after.push(SourceFile { path: dream_base::system::shown(&path).into(), module, text, base });
     }
     for m in &mut taken.sources.moves {
         let file = before.partition_point(|f| f.base <= m.to) - 1;

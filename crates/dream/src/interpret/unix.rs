@@ -1,0 +1,67 @@
+use std::ffi::OsStr;
+use std::fs::{DirBuilder, DirEntry, File, FileType, Metadata, OpenOptions, Permissions};
+use std::io::{Error, Read as _, Result};
+use std::os::fd::{FromRawFd, IntoRawFd};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{DirBuilderExt, DirEntryExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+
+pub use std::os::unix::fs::FileExt as Positioned;
+
+unsafe extern "C" {
+    fn close(fd: i32) -> i32;
+}
+
+pub fn from_number(fd: i32) -> File {
+    unsafe { File::from_raw_fd(fd) }
+}
+pub fn to_number(file: File) -> i64 {
+    file.into_raw_fd() as i64
+}
+pub fn close_number(fd: i32) -> Result<()> {
+    if unsafe { close(fd) } == 0 { Ok(()) } else { Err(Error::last_os_error()) }
+}
+pub fn path_of(bytes: &[u8]) -> PathBuf {
+    OsStr::from_bytes(bytes).into()
+}
+pub fn options(mode: i64) -> OpenOptions {
+    let mut options = OpenOptions::new();
+    options.mode(mode as u32);
+    options
+}
+pub fn make_folder(path: &Path, mode: i64) -> Result<()> {
+    DirBuilder::new().mode(mode as u32).create(path)
+}
+pub fn permissions(_: Metadata, mode: i64) -> Permissions {
+    Permissions::from_mode(mode as u32)
+}
+pub fn make_link(target: &Path, path: &Path) -> Result<()> {
+    std::os::unix::fs::symlink(target, path)
+}
+pub fn random(into: &mut [u8]) -> Result<usize> {
+    File::open("/dev/urandom").and_then(|mut f| f.read(into))
+}
+pub fn number_in(entry: &DirEntry) -> u64 {
+    entry.ino()
+}
+pub fn special_kind(t: FileType) -> u8 {
+    match () {
+        _ if t.is_socket() => 12,
+        _ if t.is_fifo() => 1,
+        _ if t.is_char_device() => 2,
+        _ => 6,
+    }
+}
+
+pub fn description(path: &Path, through_links: bool) -> Result<[u64; 18]> {
+    if through_links { path.metadata() } else { path.symlink_metadata() }.map(|m| words(&m))
+}
+pub fn description_of(file: &File) -> Result<[u64; 18]> {
+    file.metadata().map(|m| words(&m))
+}
+fn words(m: &Metadata) -> [u64; 18] {
+    let mode_and_user = m.mode() as u64 | (m.uid() as u64) << 32;
+    let times = [m.atime(), m.atime_nsec(), m.mtime(), m.mtime_nsec(), m.ctime(), m.ctime_nsec()].map(|t| t as u64);
+    let [a, b, c, d, e, f] = times;
+    [m.dev(), m.ino(), m.nlink(), mode_and_user, m.gid() as u64, m.rdev(), m.size(), m.blksize(), m.blocks(), a, b, c, d, e, f, 0, 0, 0]
+}

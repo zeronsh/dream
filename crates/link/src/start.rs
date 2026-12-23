@@ -5,18 +5,21 @@ use dream_obj::{Arch, Form, Os, Target};
 static X86_64: &[u8] = include_bytes!("start/x86_64.bin");
 static X86_64_HOSTED: &[u8] = include_bytes!("start/x86_64_hosted.bin");
 static X86_64_LIBRARY: &[u8] = include_bytes!("start/x86_64_library.bin");
+static X86_64_WINDOWS: &[u8] = include_bytes!("start/x86_64_windows.bin");
 static AARCH64: &[u8] = include_bytes!("start/aarch64.bin");
 
 const SCRATCH_SIZE: u64 = 64 << 30;
 pub const THREAD_BLOCK_SIZE: u64 = dream_ir::THREAD_BLOCK_WORDS as u64 * 8;
 pub const HOSTED_THREAD_BLOCK_SIZE: u64 = 256;
 pub const SIGNAL_STACK_SIZE: u64 = 0x10000;
+pub const IMPORTS_ON_WINDOWS: [&str; 7] = ["VirtualAlloc", "VirtualQuery", "AddVectoredExceptionHandler", "SetThreadStackGuarantee", "GetStdHandle", "WriteFile", "TerminateProcess"];
 pub const IMPORTS: [&str; 7] = ["mmap", "mprotect", "getrlimit", "sigaltstack", "sigaction", "write", "_exit"];
 
 const NEEDS_SIZE: usize = 384;
 const X86_64_PARAMS: usize = 32 + NEEDS_SIZE;
 const X86_64_HOSTED_PARAMS: usize = X86_64_PARAMS + 8;
 pub const X86_64_LIBRARY_PARAMS: usize = 24 + NEEDS_SIZE;
+const X86_64_WINDOWS_PARAMS: usize = 32 + NEEDS_SIZE;
 const AARCH64_PARAMS: usize = 40 + 96;
 const SAVED_REGISTERS: u8 = 6;
 const YMM_SAVED: u8 = 2;
@@ -51,6 +54,7 @@ pub struct Places {
 
 pub fn code(target: Target) -> &'static [u8] {
     match target.arch {
+        Arch::X64 if target.os == Os::Windows => X86_64_WINDOWS,
         Arch::X64 => [X86_64, X86_64_HOSTED, X86_64_LIBRARY][target.form as usize],
         Arch::A64 => AARCH64,
     }
@@ -61,6 +65,15 @@ pub fn put(target: Target, p: &Places, options: &Options, out: &mut [u8]) {
     out.copy_from_slice(code);
     let signal_stack = p.thread_block + thread_block_size(target);
     let params = match target.arch {
+        Arch::X64 if target.os == Os::Windows => {
+            let mut params = SCRATCH_SIZE.to_le_bytes().to_vec();
+            params.extend((p.text_size as u32).to_le_bytes());
+            params.extend([p.entry, p.trap_table, p.file_names, p.imports, p.thread_block].map(|v| (v.wrapping_sub(p.text) as i32).to_le_bytes()).concat());
+            params.extend(needs(target.arch, options));
+            assert!(params.len() <= X86_64_WINDOWS_PARAMS);
+            params.resize(X86_64_WINDOWS_PARAMS, 0);
+            params
+        }
         Arch::X64 if target.form == Form::Library => {
             for at in SLOTS_IN_LIBRARY {
                 let distance = p.thread_slot.wrapping_sub(p.text + at) as i32;
@@ -127,12 +140,12 @@ fn needs(arch: Arch, options: &Options) -> Vec<u8> {
     out
 }
 
-#[cfg(all(test, any(target_arch = "x86_64", target_arch = "aarch64")))]
+#[cfg(all(test, not(windows), any(target_arch = "x86_64", target_arch = "aarch64")))]
 mod tests {
     use super::*;
 
     #[cfg(target_arch = "x86_64")]
-    std::arch::global_asm!(concat!(".set FORM, 0\n", include_str!("start/x86_64.s")), options(raw));
+    std::arch::global_asm!(concat!(".set FORM, 0\n", include_str!("start/x86_64_common.s"), include_str!("start/x86_64.s")), options(raw));
     #[cfg(target_arch = "aarch64")]
     std::arch::global_asm!(include_str!("start/aarch64.s"), options(raw));
 

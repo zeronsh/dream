@@ -117,11 +117,33 @@ impl<'a> Fcx<'a> {
                 return Some(Found { target, recv });
             }
             if step == 0 {
-                recv = self.as_view(recv, t)?;
+                let Some(viewed) = self.as_view(recv, t) else {
+                    let lent = self.lent_by(recv, t, span)?;
+                    return self.find_method(lent, name, span);
+                };
+                recv = viewed;
                 t = self.shallow_ty(recv);
             }
         }
         None
+    }
+    pub fn lends(&self, t: Ty) -> Option<Lends> {
+        self.cx.p.adts.get(&self.see_through(t).as_adt()?.0)?.lends
+    }
+    fn lent_by(&mut self, e: ExprId, t: Ty, span: Span) -> Option<ExprId> {
+        let lends = self.lends(t)?;
+        let t = self.see_through(t);
+        let target = self.inherent(t, lends.method)?;
+        let sig = self.cx.p.fns.get(&target.def)?;
+        if !sig.has_self || sig.params.len() != 1 || sig.params[0].mode != Mode::Read {
+            return None;
+        }
+        let lent = sig.ret.subst(&target.inst);
+        if self.lends(self.s.infer.shallow(self.see_through(lent))).is_some() {
+            return None;
+        }
+        let at = self.span_of(e);
+        Some(self.call(target, Some(e), List::EMPTY, List::EMPTY, NO, at, span))
     }
     pub fn as_view(&mut self, e: ExprId, t: Ty) -> Option<ExprId> {
         let span = self.span_of(e);
@@ -212,6 +234,12 @@ impl<'a> Fcx<'a> {
             }
             _ => {}
         }
+        if self.lends(t).is_some()
+            && !self.has_own(t, name.sym)
+            && let Some(lent) = self.lent_by(b, t, name.span)
+        {
+            return self.member(lent, name, want, span);
+        }
         if name.sym == sym::LEN {
             let v = if matches!(t.kind(), TyKind::Slice(_) | TyKind::Str | TyKind::Array(..)) { Some(b) } else { self.as_view(b, t) };
             if let Some(v) = v {
@@ -235,6 +263,9 @@ impl<'a> Fcx<'a> {
     }
     pub fn part(&self, t: Ty, viewed: bool) -> Ty {
         if viewed && !matches!(t.kind(), TyKind::MutRef(_)) { self.s.infer.view(self.s.infer.shallow(t)) } else { t }
+    }
+    fn has_own(&mut self, t: Ty, name: Symbol) -> bool {
+        self.inherent(t, name).is_some() || self.trait_method(t, name, Span::NONE).is_some()
     }
     fn behind_ref(&mut self, t: Ty, name: Symbol) -> Option<Ty> {
         let (d, args) = t.as_adt()?;

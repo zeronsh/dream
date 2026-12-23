@@ -1,3 +1,4 @@
+use std.intrinsics.on_windows
 use std.os.{IoError, check}
 use std.sys
 use std.task.{
@@ -166,6 +167,7 @@ fn told_in(watched: Watched, limit: Duration) -> Option<Signal>
 }
 
 test "signals wait until they are asked for" {
+    if on_windows() { return }
     provide Signals = OsSignals {}
     let watched = Signals.watch([Interrupt, Resized, User1])?
     defer Signals.unwatch(move watched)
@@ -184,6 +186,7 @@ test "signals wait until they are asked for" {
 }
 
 test "a signal is watched once, and only one that can be" {
+    if on_windows() { return }
     provide Signals = OsSignals {}
     let watched = Signals.watch([Interrupt])?
     match move try Signals.watch([Interrupt, Resized]) {
@@ -219,6 +222,7 @@ test "work that is told to stop runs its ends" {
 }
 
 test "threads take no signal away from whoever waits for it" {
+    if on_windows() { return }
     provide Signals = OsSignals {}
     let watched = Signals.watch([User1, User2])?
     defer Signals.unwatch(move watched)
@@ -231,6 +235,7 @@ test "threads take no signal away from whoever waits for it" {
 }
 
 test "a child of a program that watches signals hears them as always" {
+    if on_windows() { return }
     provide Signals = OsSignals {}
     provide Proc = OsProc {}
     let watched = Signals.watch([Interrupt, Hangup])?

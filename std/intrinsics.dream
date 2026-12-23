@@ -457,6 +457,17 @@ pub fn foreign_closure<F>(f: F, user: i32) -> ptr<u8>
 @intrinsic("on_libc")
 pub fn on_libc() -> bool
 
+@intrinsic("windows_call")
+pub fn windows_call<const N: usize>(name: str, words: [usize; N]) -> isize
+    requires agreed()
+
+@intrinsic("windows_call_at")
+pub fn windows_call_at<const N: usize>(code: usize, words: [usize; N]) -> isize
+    requires agreed()
+
+@intrinsic("on_windows")
+pub fn on_windows() -> bool
+
 @intrinsic("on_macos")
 pub fn on_macos() -> bool
 

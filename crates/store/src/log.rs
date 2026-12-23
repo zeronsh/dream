@@ -1,8 +1,8 @@
 use crate::file::{self, Commit, HEADER_SIZE, Segment};
+use dream_base::system::{Facts, Positioned};
 use dream_base::{FxHashSet, Hash128, Mapping};
 use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, IoSlice, Result, Seek, SeekFrom, Write};
-use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -47,8 +47,7 @@ impl Snapshot {
 }
 
 fn is_at(file: &File, path: &Path) -> bool {
-    let identity = |m: &std::fs::Metadata| (m.dev(), m.ino());
-    matches!((file.metadata(), std::fs::metadata(path)), (Ok(a), Ok(b)) if identity(&a) == identity(&b))
+    matches!((Facts::of_file(file), Facts::of(path)), (Ok(a), Ok(b)) if (a.device, a.inode) == (b.device, b.inode))
 }
 
 #[derive(Default)]

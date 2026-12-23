@@ -51,19 +51,21 @@ impl Case {
         }
         std::fs::remove_file(&path).unwrap();
         let Output { status, stdout, stderr } = result.unwrap();
-        use std::os::unix::process::ExitStatusExt;
-        let code = status.code().unwrap_or_else(|| -status.signal().unwrap());
+        #[cfg(unix)]
+        let signal = std::os::unix::process::ExitStatusExt::signal(&status);
+        #[cfg(windows)]
+        let signal = None::<i32>;
+        let code = status.code().unwrap_or_else(|| -signal.unwrap());
         (code, String::from_utf8(stdout).unwrap(), String::from_utf8(stderr).unwrap())
     }
 }
 
 #[test]
 fn outputs_have_the_new_content_and_copies_keep_theirs() {
-    use std::os::unix::fs::MetadataExt;
     let dir = std::env::temp_dir().join(format!("dream-output-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("out");
-    let inode = || std::fs::metadata(&path).unwrap().ino();
+    let inode = || dream_base::system::Facts::of(&path).unwrap().inode;
     let mut image: Vec<u8> = (0..1_000_000u32).map(|i| (i * 7 >> 3) as u8).collect();
     write_executable(&path, &image).unwrap();
     let first = inode();
@@ -73,7 +75,7 @@ fn outputs_have_the_new_content_and_copies_keep_theirs() {
         write_executable(&path, &image).unwrap();
         assert!(std::fs::read(&path).unwrap() == image);
     }
-    assert_eq!(inode() == first, cfg!(target_os = "linux"));
+    assert_eq!(inode() == first, !cfg!(target_os = "macos"));
     let unchanged = inode();
     write_executable(&path, &image).unwrap();
     assert_eq!(inode(), unchanged);
@@ -84,6 +86,7 @@ fn outputs_have_the_new_content_and_copies_keep_theirs() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+#[cfg(unix)]
 #[test]
 fn special_files_are_never_removed() {
     let path = std::env::temp_dir().join(format!("dream-link-socket-{}", std::process::id()));

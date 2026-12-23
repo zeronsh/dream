@@ -1,4 +1,4 @@
-use std.intrinsics.{addr_of_mut, int_to_ptr, on_macos, slice_ptr}
+use std.intrinsics.{addr_of_mut, int_to_ptr, on_macos, slice_ptr, on_windows}
 use std.os.{IoError, OsFs, check}
 use std.rt.c_str
 use std.sys
@@ -202,6 +202,7 @@ test "entries of users and groups" {
 }
 
 test "root exists and we have a number and groups" {
+    if on_windows() { return }
     provide Users = OsUsers {}
     let root = Users.user(0)?.unwrap()
     expect root.name == "root" && Users.user_named("root")? == Some(move root)

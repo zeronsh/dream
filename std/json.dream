@@ -3,7 +3,7 @@ use std.float.{digits, f64_from_decimal, more_digits, parse_f64_prefix}
 use std.fmt.{Debug, Display, Fmt}
 use std.intrinsics.str_from_bytes
 use std.map.Map
-use std.os.{File, IoError}
+use std.os.{File, IoError, place_for_test}
 use std.simd.scan
 use std.str.{fit_int, parse_int}
 
@@ -1472,7 +1472,7 @@ test "documents that follow each other" {
 }
 
 test "documents of a file" {
-    let path = "/dev/shm/dream-json-documents"
+    let path = place_for_test("json-documents")
     var text = String.new()
     for i in 0..40000 { text.push_str("[{i}, \"{i}\"]\n") }
     Fs.write_text(path, "{text} 7 tru \"last\" ")?

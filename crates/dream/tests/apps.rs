@@ -1,23 +1,63 @@
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", windows))]
 
 mod common;
 
 use common::modes;
 use dream_base::par::par_for;
+#[cfg(unix)]
 use std::collections::HashMap;
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
+#[cfg(unix)]
+use std::ffi::OsStr;
+#[cfg(unix)]
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
+#[cfg(unix)]
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
+#[cfg(unix)]
 use std::sync::atomic::{AtomicUsize, Ordering};
+#[cfg(unix)]
 use std::time::{Duration, SystemTime};
 
+#[cfg(unix)]
 static SOCKETS: AtomicUsize = AtomicUsize::new(0);
 
 fn repository() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
+}
+
+#[cfg(unix)]
+fn word(bytes: Vec<u8>) -> OsString {
+    OsString::from_vec(bytes)
+}
+#[cfg(windows)]
+fn word(bytes: Vec<u8>) -> OsString {
+    String::from_utf8(bytes).unwrap_or(NO_TEXT.into()).into()
+}
+#[cfg(windows)]
+const NO_TEXT: &str = "\u{fffd}no text";
+#[cfg(unix)]
+fn can_be_given(_: &[OsString]) -> bool {
+    true
+}
+#[cfg(windows)]
+fn can_be_given(words: &[OsString]) -> bool {
+    !words.iter().any(|w| w == NO_TEXT)
+}
+#[cfg(unix)]
+const PLACES_OF_PROGRAMS: Option<&str> = Some("/usr/bin:/bin");
+#[cfg(windows)]
+const PLACES_OF_PROGRAMS: Option<&str> = None;
+
+fn alone(program: &Path) -> Command {
+    let mut command = Command::new(program);
+    command.env_clear().env("PATH", PLACES_OF_PROGRAMS.map_or_else(|| std::env::var("PATH").unwrap(), String::from));
+    if let Some(root) = std::env::var_os("SystemRoot") {
+        command.env("SystemRoot", root);
+    }
+    command
 }
 
 fn scratch() -> PathBuf {
@@ -52,6 +92,7 @@ fn unescaped(text: &str) -> Vec<u8> {
     out
 }
 
+#[cfg(unix)]
 fn make_tree(spec: &str, root: &Path) {
     if root.exists() {
         remove(root);
@@ -87,6 +128,7 @@ fn make_tree(spec: &str, root: &Path) {
     }
 }
 
+#[cfg(unix)]
 fn open_up(folder: &Path) {
     let _ = std::fs::set_permissions(folder, PermissionsExt::from_mode(0o755));
     for entry in std::fs::read_dir(folder).unwrap().flatten() {
@@ -97,16 +139,19 @@ fn open_up(folder: &Path) {
 }
 
 fn remove(folder: &Path) {
+    #[cfg(unix)]
     open_up(folder);
     std::fs::remove_dir_all(folder).unwrap();
 }
 
+#[cfg(unix)]
 enum Order {
     Recorded,
     Disk,
     Any,
 }
 
+#[cfg(unix)]
 struct Case {
     words: Vec<OsString>,
     input: Option<PathBuf>,
@@ -116,11 +161,13 @@ struct Case {
     others: Vec<Other>,
 }
 
+#[cfg(unix)]
 struct Other {
     listed: Vec<(PathBuf, PathBuf)>,
     changes: Vec<(bool, Vec<u8>)>,
 }
 
+#[cfg(unix)]
 impl Case {
     fn wanted(&self, tree: &Path) -> Vec<u8> {
         let mut disk = Disk { tree, seen: HashMap::new() };
@@ -161,11 +208,13 @@ impl Case {
     }
 }
 
+#[cfg(unix)]
 struct Disk<'a> {
     tree: &'a Path,
     seen: HashMap<PathBuf, Vec<OsString>>,
 }
 
+#[cfg(unix)]
 impl Disk<'_> {
     fn place(&mut self, path: &Path) -> usize {
         let folder = path.parent().unwrap_or(Path::new(""));
@@ -174,6 +223,7 @@ impl Disk<'_> {
     }
 }
 
+#[cfg(unix)]
 fn read_cases(text: &str) -> Vec<Case> {
     let mut cases: Vec<Case> = Vec::new();
     for line in text.lines() {
@@ -204,12 +254,14 @@ fn read_cases(text: &str) -> Vec<Case> {
     cases
 }
 
+#[cfg(unix)]
 fn pieces(out: &[u8]) -> Vec<&[u8]> {
     let mut all: Vec<&[u8]> = out.split(|b| b"\n\0| ".contains(b)).collect();
     all.sort();
     all
 }
 
+#[cfg(unix)]
 fn replaced(text: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     let mut i = 0;
@@ -225,6 +277,7 @@ fn replaced(text: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
     out
 }
 
+#[cfg(unix)]
 fn masked(text: &[u8]) -> Vec<u8> {
     let digits = ["scan=", "\"scan_ms\":", "\"disk_bytes\":", "\"timestamp\":", "\"dev\":", "\"ino\":"];
     let mut out: Vec<u8> = Vec::new();
@@ -241,6 +294,7 @@ fn masked(text: &[u8]) -> Vec<u8> {
     out
 }
 
+#[cfg(unix)]
 fn without_times(text: &[u8]) -> Vec<u8> {
     let before = ["\"nanos\":", "\"human\":\"", " bytes searched\n", "seconds spent searching\n"];
     let mut out: Vec<u8> = Vec::new();
@@ -256,6 +310,7 @@ fn without_times(text: &[u8]) -> Vec<u8> {
     out
 }
 
+#[cfg(unix)]
 fn answers_as_recorded(app: &str) {
     let folder = repository().join("apps").join(app);
     let outside = std::env::temp_dir().canonicalize().unwrap().join(format!("dream-{app}-{}", std::process::id()));
@@ -303,6 +358,7 @@ fn answers_as_recorded(app: &str) {
     remove(&outside);
 }
 
+#[cfg(unix)]
 #[test]
 fn dgrep_answers_as_recorded() {
     answers_as_recorded("dgrep");
@@ -399,6 +455,7 @@ fn dgrep_prints_sorted_files_alike_with_any_threads() {
     });
 }
 
+#[cfg(unix)]
 #[test]
 fn dfd_answers_as_recorded() {
     answers_as_recorded("dfd");
@@ -429,7 +486,7 @@ fn read_programs(text: &str) -> (Texts<'_>, Texts<'_>, Vec<Program<'_>>) {
                 programs.push(Program { code, locale: parts.next().unwrap(), input: parts.next().unwrap(), words: Vec::new(), out: Vec::new() });
             }
             " > " => programs.last_mut().unwrap().out = unescaped(rest),
-            _ => programs.last_mut().unwrap().words.push(OsString::from_vec(unescaped(rest))),
+            _ => programs.last_mut().unwrap().words.push(word(unescaped(rest))),
         }
     }
     (inputs, beside, programs)
@@ -439,7 +496,7 @@ fn read_programs(text: &str) -> (Texts<'_>, Texts<'_>, Vec<Program<'_>>) {
 fn dawk_answers_as_recorded() {
     let text = ["expected.txt", "random.txt"].map(|f| std::fs::read_to_string(repository().join("apps/dawk/tests").join(f)).unwrap()).concat();
     let (inputs, beside, programs) = read_programs(&text);
-    let outside = std::env::temp_dir().canonicalize().unwrap().join(format!("dream-dawk-{}", std::process::id()));
+    let outside = std::env::temp_dir().join(format!("dream-dawk-{}", std::process::id()));
     for mode in &modes(&["--debug", "--release"]) {
         let dawk = scratch().join(format!("dawk{mode}"));
         dream(&["build", mode, "apps/dawk/main.dream", "-o", dawk.to_str().unwrap()]);
@@ -453,11 +510,12 @@ fn dawk_answers_as_recorded() {
             for (name, text) in &beside {
                 std::fs::write(place.join(name), text).unwrap();
             }
-            let ran = Command::new(&dawk)
+            if !can_be_given(&p.words) {
+                return;
+            }
+            let ran = alone(&dawk)
                 .args(&p.words)
                 .current_dir(&place)
-                .env_clear()
-                .env("PATH", "/usr/bin:/bin")
                 .env("LC_ALL", p.locale)
                 .env("TZ", "UTC")
                 .stdin(std::fs::File::open(&input).unwrap())
@@ -485,6 +543,7 @@ fn dawk_tells_times_of_the_zone_or_of_greenwich() {
     assert_eq!(String::from_utf8_lossy(&ran.stdout), "19 EST 19 EST 19 EST 00 GMT 00 GMT\n1782878400 1782878400 1782864000\n");
 }
 
+#[cfg(unix)]
 #[test]
 fn dawk_gives_back_what_it_no_longer_needs() {
     let dawk = scratch().join("dawk-that-runs-long");
@@ -535,13 +594,13 @@ fn djq_answers_as_recorded() {
         }
         let query = queries.last_mut().unwrap();
         match kind {
-            " . " => query.words.push(OsString::from_vec(unescaped(rest))),
+            " . " => query.words.push(word(unescaped(rest))),
             " < " => query.input = unescaped(rest),
             " > " => query.out = unescaped(rest),
             _ => query.err = unescaped(rest),
         }
     }
-    let outside = std::env::temp_dir().canonicalize().unwrap().join(format!("dream-djq-{}", std::process::id()));
+    let outside = std::env::temp_dir().join(format!("dream-djq-{}", std::process::id()));
     std::fs::create_dir_all(outside.join("inputs")).unwrap();
     for (name, text) in &beside {
         let path = outside.join("place").join(name);
@@ -556,11 +615,12 @@ fn djq_answers_as_recorded() {
             let q = &queries[i];
             let input = outside.join("inputs").join(i.to_string());
             std::fs::write(&input, &q.input).unwrap();
-            let ran = Command::new(&djq)
+            if !can_be_given(&q.words) {
+                return;
+            }
+            let ran = alone(&djq)
                 .args(&q.words)
                 .current_dir(outside.join("place"))
-                .env_clear()
-                .env("PATH", "/usr/bin:/bin")
                 .env("HOME", "/nonexistent")
                 .env("TZ", "UTC")
                 .env("LC_ALL", "C")
@@ -605,6 +665,7 @@ fn djq_reads_one_big_document_in_pieces() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn djq_streams_in_constant_memory() {
     let djq = scratch().join("djq-streams");
@@ -631,11 +692,13 @@ fn djq_streams_in_constant_memory() {
     std::fs::remove_file(&input).unwrap();
 }
 
+#[cfg(unix)]
 #[test]
 fn ddu_answers_as_recorded() {
     answers_as_recorded("ddu");
 }
 
+#[cfg(unix)]
 fn blocks_of(folder: &Path, seen: &mut std::collections::HashSet<u64>) -> u64 {
     let mut sum = std::fs::symlink_metadata(folder).unwrap().blocks();
     for entry in std::fs::read_dir(folder).unwrap().flatten() {
@@ -649,6 +712,7 @@ fn blocks_of(folder: &Path, seen: &mut std::collections::HashSet<u64>) -> u64 {
     sum
 }
 
+#[cfg(unix)]
 #[test]
 fn ddu_counts_blocks_and_reads_what_it_writes() {
     let outside = std::env::temp_dir().canonicalize().unwrap().join(format!("dream-ddu-blocks-{}", std::process::id()));
@@ -689,7 +753,7 @@ fn modules_of_apps() {
     let wrong = Mutex::new(Vec::new());
     par_for(modules.len(), 1, |i| {
         for mode in &modes(&["--debug", "--release"]) {
-            let name: String = modules[i].to_str().unwrap().replace('/', "-");
+            let name: String = modules[i].strip_prefix(repository()).unwrap().to_str().unwrap().replace(['/', '\\'], "-");
             let output = scratch().join(format!("{name}{mode}-tests"));
             let o = Command::new(env!("CARGO_BIN_EXE_dream")).args(["test", modules[i].to_str().unwrap(), mode, "-o", output.to_str().unwrap()]).current_dir(repository()).output().unwrap();
             let _ = std::fs::remove_file(&output);

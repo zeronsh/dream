@@ -14,9 +14,9 @@ use syntax.lexer.{Lexed, lex}
 use syntax.parser.{Context, Parser, Syntax}
 use syntax.token.{Kind, Token, TokenRange}
 
-pub const ATTRIBUTES: [str; 13] = [
+pub const ATTRIBUTES: [str; 14] = [
     "inline", "cold", "noinline", "parallel", "overlapping", "keeps", "checked", "moves", "ordered",
-    "align", "packed", "flags", "symbol"
+    "align", "lends", "packed", "flags", "symbol"
 ]
 
 pub const STD_ATTRIBUTES: [str; 11] = [

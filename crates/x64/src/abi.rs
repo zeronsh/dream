@@ -97,11 +97,16 @@ const SYSV_INT_ARGS: [Reg; 6] = [Reg::RDI, Reg::RSI, Reg::RDX, Reg::RCX, Reg::R8
 const C_INT_RETS: [Reg; 2] = [Reg::RAX, Reg::RDX];
 const WIN64_INT_ARGS: [Reg; 4] = [Reg::RCX, Reg::RDX, Reg::R8, Reg::R9];
 const WIN64_SHADOW: u32 = 32;
-const WIN64_ALSO_SAVED: RegSet = RegSet(1 << Reg::RSI.0 | 1 << Reg::RDI.0 | 0x3ff << 22);
+pub const WIN64_ALSO_PUSHED: [Reg; 2] = [Reg::RSI, Reg::RDI];
+const WIN64_SAVED_VECTORS: RegSet = RegSet(0xffc0 << 16);
+
+pub fn also_saved(conv: Conv) -> RegSet {
+    if conv == Conv::Win64 { RegSet::of(&WIN64_ALSO_PUSHED).union(WIN64_SAVED_VECTORS) } else { RegSet::default() }
+}
 
 pub const fn clobbers(conv: Conv) -> RegSet {
     match conv {
-        Conv::Win64 => CALLER_SAVED.minus(WIN64_ALSO_SAVED),
+        Conv::Win64 => CALLER_SAVED.minus(RegSet::of(&WIN64_ALSO_PUSHED)),
         _ => CALLER_SAVED,
     }
 }

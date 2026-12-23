@@ -1,8 +1,16 @@
-use super::system::set_handler;
+#[cfg(unix)]
+pub use signals::kill;
 
-unsafe extern "C" {
-    pub safe fn kill(pid: i32, signal: i32) -> i32;
-    safe fn getpid() -> i32;
+#[cfg(unix)]
+mod signals {
+    unsafe extern "C" {
+        pub safe fn kill(pid: i32, signal: i32) -> i32;
+        safe fn getpid() -> i32;
+    }
+    pub fn die_of(signal: i32) {
+        super::super::system::set_handler(signal, 0, 0);
+        kill(getpid(), signal);
+    }
 }
 
 pub enum Stepped {
@@ -23,6 +31,7 @@ pub trait Watcher {
 
 pub enum End {
     Exit(u8),
+    #[cfg(unix)]
     Signal(i32),
 }
 
@@ -30,9 +39,9 @@ impl End {
     pub fn finish(self) -> std::process::ExitCode {
         match self {
             End::Exit(code) => code.into(),
+            #[cfg(unix)]
             End::Signal(signal) => {
-                set_handler(signal, 0, 0);
-                kill(getpid(), signal);
+                signals::die_of(signal);
                 ((128 + signal) as u8).into()
             }
         }

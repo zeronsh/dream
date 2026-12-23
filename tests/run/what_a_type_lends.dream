@@ -1,0 +1,63 @@
+struct Inner {
+    balance: u64
+    names: Vec<String>
+    at: Point
+}
+
+struct Point { x: i32, y: i32 }
+
+impl Inner {
+    fn count(self) -> usize { self.names.len }
+    fn first(self) -> str { self.names[0] }
+    fn at_least(self, n: u64) -> bool { self.balance >= n }
+    fn change(mut self, n: u64) { self.balance += n }
+}
+
+@lends(inside, "`Guarded.add` changes it")
+struct Guarded<A> {
+    kept: A
+    changes: u32 = 0
+}
+
+impl<A> Guarded<A> {
+    fn inside(self) -> view A { self.kept }
+    fn times(self) -> u32 { self.changes }
+}
+
+impl Guarded<Inner> {
+    fn add(mut self, n: u64) -> u64 {
+        self.kept.change(n)
+        self.changes += 1
+        self.balance
+    }
+    fn describe(self) -> String
+        needs Alloc
+    {
+        "{self.first()} has {self.balance} at {self.at.x},{self.at.y} with {self.count} names {self.names[1]}"
+    }
+}
+
+fn total(names: [String]) -> usize {
+    var sum = 0
+    for n in names { sum += n.len }
+    sum
+}
+
+@lends(point)
+struct Moving { place: Point, speed: i32 }
+
+impl Moving { fn point(self) -> Point { self.place } }
+
+fn main()
+    needs Out, Alloc
+{
+    var g = Guarded {
+        kept: Inner { balance: 5, names: ["ann".to_string(), "bob".to_string()], at: Point { x: 1, y: 2 } }
+    }
+    Out.println("{g.add(7)} {g.times()} {g.changes}")
+    Out.println(g.describe())
+    Out.println("{g.at_least(12)} {g.at_least(13)} {total(g.names)} {g.names.len}")
+    for n in g.names { Out.print("{n} ") }
+    let m = Moving { place: Point { x: 8, y: 9 }, speed: 3 }
+    Out.println("{m.x} {m.y} {m.speed}")
+}

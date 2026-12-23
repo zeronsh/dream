@@ -1,7 +1,7 @@
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, atomic_sub, black_box,
-    call_addr, fn_addr, int_to_ptr, is_associative, on_macos, publish, size_of, slice_ptr,
-    thread_ptr
+    call_addr, fn_addr, int_to_ptr, is_associative, on_macos, on_windows, publish, size_of,
+    slice_ptr, thread_ptr
 }
 use std.alloc.empty_cache
 use std.option.Option
@@ -12,6 +12,7 @@ use std.os.{IoError, check}
 use std.sys
 use std.task.{inbox_of_loop, rest, task_here}
 use std.vec.Vec
+use std.windows
 
 const STACK_BYTES: usize = 8388608
 const SIGNAL_BYTES: usize = 65536
@@ -19,10 +20,12 @@ const SCRATCH_BYTES: usize = 17179869184
 const HELPER_STACK_BYTES: usize = 262144
 const HELPER_SCRATCH_BYTES: usize = 1048576
 const SCRATCH_START_WORD: usize = 11
+const SCRATCH_HALF_WORD: usize = 12
 const POOL_WORD: usize = 14
 const CPU_FEATURES_WORD: usize = 16
 const CLOCK_WORD: usize = 18
 const PIECE_WORD: usize = 15
+const GIVEN_WORD: usize = 24
 const BESIDE_WORD: usize = 27
 const FIRST_WORD: usize = 29
 const SHARED_POOL_WORD: usize = 31
@@ -46,6 +49,12 @@ fn stack_for(room: usize) -> usize {
 
 fn enter_thread(arg: usize) -> usize {
     let block = thread_ptr()
+    if on_windows() {
+        let prepared = int_to_ptr<usize>(arg - GIVEN_WORD * 8)
+        for i in [GIVEN_WORD + 1, BESIDE_WORD, FIRST_WORD] {
+            block.add(i).store(prepared.add(i).load())
+        }
+    }
     sys.set_signal_stack(block.address() + 4096, SIGNAL_BYTES)
     let start = int_to_ptr<usize>(arg)
     call_addr(start.load(), start.add(1).load())
@@ -85,6 +94,10 @@ pub fn end_of_thread(block: usize) {
     unmap_memory(mapped.load(), mapped.add(1).load())
 }
 
+fn own_stack(bytes: usize) -> usize {
+    if on_windows() { SIGNAL_BYTES } else { bytes }
+}
+
 fn prepare_thread(code: usize, arg: usize, stack_bytes: usize, scratch_bytes: usize) -> usize {
     let block_at = make_room(stack_bytes, scratch_bytes)
     if block_at != 0 && begin_or_end(block_at, code, arg) { block_at } else { 0 }
@@ -111,7 +124,11 @@ fn make_room(stack_bytes: usize, scratch_bytes: usize) -> usize {
     let reserved = sys.map_reserved(size_of_room(stack_bytes, scratch_bytes))
     if sys.failed(reserved) { return 0 }
     let base = reserved as usize
-    let block_at = base + stack_bytes + guard - SIGNAL_BYTES
+    let block_at = base + own_stack(stack_bytes) + guard - SIGNAL_BYTES
+    if on_windows() && windows.commit(base, block_at + 2 * SIGNAL_BYTES - base) < 0 {
+        unmap_memory(base, size_of_room(stack_bytes, scratch_bytes))
+        return 0
+    }
     let scratch = block_at + 2 * SIGNAL_BYTES
     sys.forbid(base, guard)
     sys.forbid(scratch + scratch_bytes / 2 - guard, guard)
@@ -121,7 +138,7 @@ fn make_room(stack_bytes: usize, scratch_bytes: usize) -> usize {
 }
 
 fn size_of_room(stack_bytes: usize, scratch_bytes: usize) -> usize {
-    stack_bytes + SIGNAL_BYTES + scratch_bytes + 2 * sys.guard_bytes()
+    own_stack(stack_bytes) + SIGNAL_BYTES + scratch_bytes + 2 * sys.guard_bytes()
 }
 
 fn refuse_thread() -> never { panic("the system gives no more threads") }
@@ -164,8 +181,11 @@ fn give_room(block_at: usize) {
     let guard = sys.guard_bytes()
     let stack = base + guard
     let scratch = block_at + 2 * SIGNAL_BYTES
-    sys.forget_pages(stack, block_at - WARM_BYTES - stack)
+    if !on_windows() { sys.forget_pages(stack, block_at - WARM_BYTES - stack) }
     sys.forget_pages(scratch + WARM_BYTES, base + total - guard - scratch - WARM_BYTES)
+    if on_windows() {
+        sys.forbid(int_to_ptr<usize>(block_at).add(SCRATCH_HALF_WORD).load() - guard, guard)
+    }
     take_turn(turn)
     int_to_ptr<usize>(block_at).add(NEXT_WORD).store(first.add(ROOMS_WORD).load())
     first.add(ROOMS_WORD).store(block_at)
@@ -188,7 +208,7 @@ pub fn give_up_rooms() {
 
 fn furnish(block_at: usize, stack_bytes: usize, scratch_bytes: usize) {
     let guard = sys.guard_bytes()
-    let base = block_at + SIGNAL_BYTES - guard - stack_bytes
+    let base = block_at + SIGNAL_BYTES - guard - own_stack(stack_bytes)
     let scratch = block_at + 2 * SIGNAL_BYTES
     let limit = scratch + scratch_bytes
     let block = int_to_ptr<usize>(block_at)
@@ -199,7 +219,7 @@ fn furnish(block_at: usize, stack_bytes: usize, scratch_bytes: usize) {
     block.add(6).store(scratch + scratch_bytes / 2)
     block.add(10).store(thread_ptr().add(10).load())
     block.add(SCRATCH_START_WORD).store(scratch)
-    block.add(12).store(scratch + scratch_bytes / 2)
+    block.add(SCRATCH_HALF_WORD).store(scratch + scratch_bytes / 2)
     block.add(13).store(thread_ptr().add(13).load())
     block.add(14).store(thread_ptr().add(POOL_WORD).load())
     block.add(CPU_FEATURES_WORD).store(thread_ptr().add(CPU_FEATURES_WORD).load())
@@ -213,11 +233,12 @@ fn furnish(block_at: usize, stack_bytes: usize, scratch_bytes: usize) {
 
 fn begin(block_at: usize, code: usize, arg: usize) -> bool {
     let block = int_to_ptr<usize>(block_at)
-    let given = block.add(24)
+    let given = block.add(GIVEN_WORD)
     given.store(code)
     given.add(1).store(arg)
     let stack = block.add(MAPPED_WORD).load() + sys.guard_bytes()
-    sys.start_thread(stack, block_at, fn_addr(enter_thread), given.address())
+    let bytes = block.add(STACK_SIZE_WORD).load()
+    sys.start_thread(stack, bytes, block_at, fn_addr(enter_thread), given.address())
 }
 
 struct Start {
@@ -253,7 +274,7 @@ fn launch<F>(given: ptr<F>, code: usize, group: usize) -> usize {
     block
 }
 
-fn mine() -> ptr<Start> { int_to_ptr<Start>(thread_ptr().add(25).load()) }
+fn mine() -> ptr<Start> { int_to_ptr<Start>(thread_ptr().add(GIVEN_WORD + 1).load()) }
 
 fn join_thread(block: usize) {
     sys.wait_for_thread(block)

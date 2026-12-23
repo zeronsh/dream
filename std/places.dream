@@ -1,10 +1,12 @@
-use std.intrinsics.on_macos
+use std.intrinsics.{on_macos, on_windows}
+use std.os.temporary_folder
 use std.path.join
 
 fn absolute(name: str) -> Option<str>
     needs Env
 {
     let place = Env.get(name)?
+    if on_windows() { return if place.len > 2 && place[1] == b':' { Some(place) } else { None } }
     if place.starts_with("/") { Some(place) } else { None }
 }
 
@@ -14,9 +16,10 @@ fn below(folder: str, program: str) -> String
     if program == "" { folder.to_string() } else { join(folder, program) }
 }
 
-fn usual(variable: str, linux: str, macos: str, program: str) -> Option<String>
+fn usual(variable: str, linux: str, macos: str, windows: str, program: str) -> Option<String>
     needs Env, Alloc
 {
+    if on_windows() { return Some(below(absolute(windows)?.replace("\\", "/"), program)) }
     if !on_macos() && absolute(variable) is Some(place) { return Some(below(place, program)) }
     let folder = join(absolute("HOME")?, if on_macos() { macos } else { linux })
     Some(below(folder, program))
@@ -25,36 +28,38 @@ fn usual(variable: str, linux: str, macos: str, program: str) -> Option<String>
 pub fn home() -> Option<String>
     needs Env, Alloc
 {
+    if on_windows() { return Some(absolute("USERPROFILE")?.replace("\\", "/")) }
     Some(absolute("HOME")?.to_string())
 }
 
 pub fn config(program: str = "") -> Option<String>
     needs Env, Alloc
 {
-    usual("XDG_CONFIG_HOME", ".config", "Library/Application Support", program)
+    usual("XDG_CONFIG_HOME", ".config", "Library/Application Support", "APPDATA", program)
 }
 
 pub fn data(program: str = "") -> Option<String>
     needs Env, Alloc
 {
-    usual("XDG_DATA_HOME", ".local/share", "Library/Application Support", program)
+    usual("XDG_DATA_HOME", ".local/share", "Library/Application Support", "APPDATA", program)
 }
 
 pub fn state(program: str = "") -> Option<String>
     needs Env, Alloc
 {
-    usual("XDG_STATE_HOME", ".local/state", "Library/Application Support", program)
+    usual("XDG_STATE_HOME", ".local/state", "Library/Application Support", "LOCALAPPDATA", program)
 }
 
 pub fn cache(program: str = "") -> Option<String>
     needs Env, Alloc
 {
-    usual("XDG_CACHE_HOME", ".cache", "Library/Caches", program)
+    usual("XDG_CACHE_HOME", ".cache", "Library/Caches", "LOCALAPPDATA", program)
 }
 
 pub fn runtime(program: str = "") -> Option<String>
     needs Env, Alloc
 {
+    if on_windows() { return None }
     let folder = absolute(if on_macos() { "TMPDIR" } else { "XDG_RUNTIME_DIR" })?
     Some(below(folder, program))
 }
@@ -62,6 +67,7 @@ pub fn runtime(program: str = "") -> Option<String>
 pub fn temporary() -> String
     needs Env, Alloc
 {
+    if on_windows() { return temporary_folder() }
     let place = absolute("TMPDIR").or("/tmp")
     (if place.len > 1 { place.strip_suffix("/").or(place) } else { place }).to_string()
 }
@@ -78,7 +84,21 @@ impl Env for GivenEnv {
     fn all(self) -> Iter<(str, str)> { for pair in self.given { yield pair } }
 }
 
+test "places of a user on Windows" {
+    if !on_windows() { return }
+    provide Env = GivenEnv {
+        given: [
+            ("USERPROFILE", "C:\\Users\\ann"),
+            ("APPDATA", "D:\\data"),
+            ("LOCALAPPDATA", "here")
+        ]
+    }
+    expect home() == Some("C:/Users/ann") && config("tool") == Some("D:/data/tool")
+    expect cache("tool") is None && temporary() == "C:/Users/ann"
+}
+
 test "places of a user" {
+    if on_windows() { return }
     provide Env = GivenEnv {
         given: [
             ("HOME", "/home/ann"),
@@ -100,5 +120,6 @@ test "places of a user" {
 
 test "without a home there are no places" {
     provide Env = GivenEnv { given: [] }
-    expect home() is None && config("tool") is None && temporary() == "/tmp"
+    expect home() is None && config("tool") is None && runtime() is None
+    expect temporary() == if on_windows() { "C:/Windows/Temp" } else { "/tmp" }
 }

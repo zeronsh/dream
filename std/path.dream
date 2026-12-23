@@ -1,30 +1,54 @@
 use std.alloc.Alloc
+use std.intrinsics.on_windows
 use std.option.Option
 use std.string.String
 
-pub fn is_absolute(path: str) -> bool {
-    path.starts_with('/')
+fn separates(b: u8) -> bool { b == b'/' || on_windows() && b == b'\\' }
+
+fn root_len(path: str) -> usize {
+    let b = path.bytes()
+    if !on_windows() { return if b.starts_with(b"/") { 1 } else { 0 } }
+    if b.len > 2 && b[0].is_alpha() && b[1] == b':' && separates(b[2]) { return 3 }
+    if b.len == 0 || !separates(b[0]) { return 0 }
+    if b.len < 3 || !separates(b[1]) || separates(b[2]) { return 1 }
+    var names = 0
+    for i in 2..b.len {
+        if separates(b[i]) { names += 1 }
+        if names == 2 { return i + 1 }
+    }
+    b.len
 }
+
+fn last_separator(path: str) -> Option<usize> {
+    if !on_windows() { return path.rfind('/') }
+    var n = path.len
+    while n > 0 && !separates(path[n - 1]) { n -= 1 }
+    if n > 0 { Some(n - 1) } else { None }
+}
+
+pub fn is_absolute(path: str) -> bool { root_len(path) > 0 }
 
 pub fn join(base: str, part: str) -> String
     needs Alloc
 {
     if base.len == 0 || is_absolute(part) { return part.to_string() }
     if part.len == 0 { return base.to_string() }
-    if base.ends_with('/') { "{base}{part}" } else { "{base}/{part}" }
+    if separates(base[base.len - 1]) { "{base}{part}" } else { "{base}/{part}" }
 }
 
 fn without_trailing(path: str) -> str {
     var n = path.len
-    while n > 1 && path[n - 1] == b'/' { n -= 1 }
+    let root = max(root_len(path), 1)
+    while n > root && separates(path[n - 1]) { n -= 1 }
     path[..n]
 }
 
 pub fn parent(path: str) -> Option<str> {
     let whole = without_trailing(path)
-    if whole == "/" || whole.len == 0 { return None }
-    match whole.rfind('/') {
-        Some(0) => Some("/")
+    let root = root_len(whole)
+    if whole.len == root { return None }
+    match last_separator(whole) {
+        Some(i) if i < root => Some(whole[..root])
         Some(i) => Some(without_trailing(whole[..i]))
         None => Some("")
     }
@@ -32,10 +56,11 @@ pub fn parent(path: str) -> Option<str> {
 
 pub fn file_name(path: str) -> Option<str> {
     let whole = without_trailing(path)
-    let start = match whole.rfind('/') {
+    let start = match last_separator(whole) {
         Some(i) => i + 1
         None => 0
     }
+    if start < root_len(whole) { return None }
     let name = whole[start..]
     if name.len == 0 || name == "." || name == ".." { None } else { Some(name) }
 }
@@ -67,8 +92,13 @@ pub fn with_extension(path: str, extension: str) -> String
 }
 
 pub fn components(path: str) -> Iter<str> {
-    if is_absolute(path) { yield "/" }
-    for part in path.split('/') {
+    let root = root_len(path)
+    if root > 0 { yield path[..root] }
+    var start = root
+    for i in root..=path.len {
+        if i < path.len && !separates(path[i]) { continue }
+        let part = path[start..i]
+        start = i + 1
         if part.len > 0 && part != "." { yield part }
     }
 }
@@ -83,7 +113,7 @@ pub fn normalize(path: str) -> String
             continue
         }
         match kept.last() {
-            Some("/") => {}
+            Some(before) if root_len(before) > 0 => {}
             Some(before) if before != ".." => { kept.pop() }
             _ => kept.push(part)
         }
@@ -91,7 +121,7 @@ pub fn normalize(path: str) -> String
     if kept.is_empty { return ".".to_string() }
     var out = String.new()
     for (i, part) in kept.iter().enumerate() {
-        if i > 0 && kept[i - 1] != "/" { out.push_str("/") }
+        if i > 0 && !separates(kept[i - 1][kept[i - 1].len - 1]) { out.push_str("/") }
         out.push_str(part)
     }
     out
@@ -130,4 +160,16 @@ test "making paths" {
         normalize("../x/../..") == "../.." &&
         normalize("/../..") == "/" &&
         normalize("a/..") == "."
+}
+
+test "paths of Windows" {
+    if !on_windows() { return }
+    expect is_absolute("C:/a") && is_absolute("c:\\") && is_absolute("\\a") && !is_absolute("C:a")
+    expect parent("C:/a") == Some("C:/") && parent("C:/") == None && parent("a\\b") == Some("a")
+    expect file_name("C:\\a\\b.c") == Some("b.c") && file_name("C:/") == None
+    expect parent("//host/share/a") == Some("//host/share/") && file_name("//host/share") == None
+    expect components("C:\\a/.\\b").collect() == ["C:\\", "a", "b"]
+    expect normalize("C:/a/../../b\\c") == "C:/b/c" &&
+        normalize("//host/share/../a") == "//host/share/a"
+    expect join("C:/", "a") == "C:/a" && join("a", "C:/b") == "C:/b" && join("a\\", "b") == "a\\b"
 }

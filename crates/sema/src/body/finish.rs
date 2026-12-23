@@ -38,10 +38,13 @@ impl<'a> Fcx<'a> {
         if let Some(span) = exposed.filter(|_| !self.cx.trusts(self.owner)) {
             self.diags.push(Diag::error("E0103", span, "raw pointers belong into a module that begins with `@trusted`").note("elsewhere use `view T`, a slice, a `Ref`, or an index into a collection"));
         }
-        let mut changed: Vec<ExprId> = vec![];
+        let (mut changed, mut lost): (Vec<ExprId>, Vec<(ExprId, ExprId)>) = (vec![], vec![]);
         for x in self.body.exprs.iter() {
             match x.kind {
-                ExprKind::Assign { place, .. } | ExprKind::AssignOp { place, .. } => changed.push(place),
+                ExprKind::Assign { place, .. } | ExprKind::AssignOp { place, .. } => {
+                    changed.push(place);
+                    lost.extend(self.made_for_this_place(place));
+                }
                 ExprKind::Call { args, .. } => changed.extend(self.body.args[args].iter().filter(|a| a.mode == Mode::Mut).map(|a| a.value)),
                 ExprKind::Adt { fields, .. } => changed.extend(self.body.field_inits[fields].iter().filter(|f| f.mode == Mode::Mut).map(|f| f.value)),
                 ExprKind::For { iter, mode: Mode::Mut, .. } => changed.push(iter),
@@ -52,6 +55,34 @@ impl<'a> Fcx<'a> {
         for e in changed {
             self.check_unsealed(e);
         }
+        for (place, made) in lost {
+            let d = Diag::error("E0208", self.body.exprs[place].span, "this would change only a copy that nobody keeps");
+            let d = match self.advice_on(made) {
+                Some(said) => d.note(said),
+                None => d.note("put the value into a `var`, change that and store it where it belongs"),
+            };
+            self.diags.push(d);
+        }
+    }
+    fn made_for_this_place(&self, place: ExprId) -> Option<(ExprId, ExprId)> {
+        let mut e = place;
+        loop {
+            let x = self.body.exprs[e];
+            if e != place && matches!(x.ty.kind(), TyKind::View(_) | TyKind::MutRef(_) | TyKind::Slice(_) | TyKind::Str | TyKind::Ptr(_) | TyKind::Error) {
+                return None;
+            }
+            e = match x.kind {
+                ExprKind::Field(b, _) | ExprKind::Index(b, _) => b,
+                ExprKind::Call { .. } | ExprKind::Tuple(_) | ExprKind::Adt { .. } | ExprKind::If { .. } | ExprKind::Match { .. } | ExprKind::Block { .. } => return (e != place).then_some((place, e)),
+                _ => return None,
+            };
+        }
+    }
+    pub fn advice_on(&self, e: ExprId) -> Option<String> {
+        let ExprKind::Call { callee: Callee::Fn { def, .. }, args, .. } = self.body.exprs[e].kind else { return None };
+        let [first, ..] = self.body.args[args] else { return None };
+        let lends = self.lends(self.s.infer.shallow(self.body.exprs[first.value].ty))?;
+        (lends.method == self.cx.name(def) && lends.advice != sym::EMPTY).then(|| lends.advice.to_string())
     }
     fn check_unsealed(&mut self, mut e: ExprId) {
         loop {

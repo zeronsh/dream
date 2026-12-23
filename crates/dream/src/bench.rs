@@ -1,4 +1,4 @@
-use crate::process;
+use crate::process::{self, Used};
 use std::ffi::OsString;
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
@@ -7,20 +7,6 @@ use std::time::{Duration, Instant};
 const FEWEST_RUNS: usize = 5;
 const MOST_RUNS: usize = 1000;
 const TIME_LIMIT: Duration = Duration::from_secs(3);
-
-#[repr(C)]
-#[derive(Default)]
-struct Usage {
-    user: [i64; 2],
-    system: [i64; 2],
-    peak: i64,
-    rest: [i64; 13],
-}
-const PEAK_IN_A_KILOBYTE: i64 = if cfg!(target_os = "macos") { 1024 } else { 1 };
-
-unsafe extern "C" {
-    fn wait4(process: i32, status: *mut i32, options: i32, usage: *mut Usage) -> i32;
-}
 
 struct Run {
     wall: Duration,
@@ -32,22 +18,8 @@ struct Run {
 fn measure(command: &mut Command) -> Result<Run, String> {
     let start = Instant::now();
     let child = command.spawn().map_err(|e| format!("cannot run {}: {e}", command.get_program().display()))?;
-    let (mut status, mut usage) = (0, Usage::default());
-    while unsafe { wait4(child.id() as i32, &mut status, 0, &mut usage) } < 0 {
-        let error = std::io::Error::last_os_error();
-        if error.kind() != std::io::ErrorKind::Interrupted {
-            return Err(format!("cannot wait for the program: {error}"));
-        }
-    }
-    let wall = start.elapsed();
-    if status != 0 {
-        return Err(match status & 0x7f {
-            0 => format!("the program failed with exit status {}", status >> 8 & 0xff),
-            signal => format!("the program was killed by signal {signal}"),
-        });
-    }
-    let time = |t: [i64; 2]| Duration::new(t[0] as u64, t[1] as u32 * 1000);
-    Ok(Run { wall, user: time(usage.user), system: time(usage.system), peak_kilobytes: usage.peak / PEAK_IN_A_KILOBYTE })
+    let Used { user, system, peak_kilobytes } = process::wait_and_measure(child)?;
+    Ok(Run { wall: start.elapsed(), user, system, peak_kilobytes })
 }
 
 fn row(name: &str, mut times: Vec<Duration>) -> String {
@@ -75,6 +47,7 @@ pub fn run(program: &Path, args: &[OsString]) -> Result<ExitCode, String> {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn measures_a_process_and_reports_failures() {
         let shell = |script: &str| measure(Command::new("/bin/sh").args(["-c", script]));

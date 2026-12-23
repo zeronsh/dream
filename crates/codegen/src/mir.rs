@@ -217,6 +217,7 @@ pub struct CallInfo {
     pub clobbers: RegSet,
     pub enters_c: bool,
     pub asks_system: bool,
+    pub through_slot: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -239,11 +240,15 @@ pub struct MFunc<M: Machine> {
     pub fallible: bool,
     pub returns_to_c: bool,
     pub own_stack: bool,
+    pub also_saved: RegSet,
     pub wide: bool,
     pub low: BitSet,
     pub alias: IndexVec<AliasId, AliasClass>,
 }
 impl<M: Machine> MFunc<M> {
+    pub fn saved(&self) -> RegSet {
+        M::CALLEE_SAVED.union(self.also_saved)
+    }
     pub fn vreg(&mut self, class: Class, bytes: u8) -> VReg {
         self.vregs.push(VData { class, bytes, remat: u32::MAX })
     }

@@ -5,7 +5,7 @@ use std.dns.{
 }
 use std.fakenet.{FakeNet, Weather}
 use std.net.{Listener, Net, OsNet, Post}
-use std.os.{Fs, IoError, OsFs}
+use std.os.{Env, Fs, IoError, OsEnv, OsFs, temporary_folder}
 use std.rand.Random
 use std.task.{Task, TaskIo}
 use std.time.{millis, seconds}
@@ -295,11 +295,20 @@ test "questions are asked again when no answer comes" {
     expect net.open_sockets() == 0
 }
 
+test "names that every system knows" {
+    provide Net = OsNet {}
+    expect Net.lookup("127.0.0.1")? == [Ip.LOCAL]
+    let found = Net.lookup("localhost")?
+    expect found.contains(Ip.LOCAL) || found.contains(Ip.LOCAL_V6)
+    expect try Net.lookup("not a name") is Err(NotFound)
+}
+
 test "the system's lookup reads its files" {
+    provide Env = OsEnv {}
     let post = Net.bind(Address.local(0))?
     defer Net.unbind(move post)
     let port = Net.bound_at(post)?.port
-    let folder: String = "/tmp/dream-dns-test-{port}"
+    let folder: String = "{temporary_folder()}/dream-dns-test-{port}"
     let hosts: String = "{folder}/hosts"
     let settings: String = "{folder}/resolv.conf"
     provide Fs = OsFs {}

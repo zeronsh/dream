@@ -1,6 +1,7 @@
 use std.ignore.Rules
 use std.intrinsics.size_of
 use std.mem.Plain
+use std.path
 use std.walk.{Entry, Kind}
 use options.Options
 use search.{Search, Worker}
@@ -86,7 +87,7 @@ fn git_folder(tree: str) -> Option<String>
     if Fs.is_dir(own) { return Some(move own) }
     let text = Fs.read_text(own) else { return None }
     let place = text.strip_prefix("gitdir:")?.trim()
-    Some(if place.starts_with('/') { place.to_string() } else { "{tree}/{place}" })
+    Some(path.join(tree, place))
 }
 
 fn hash_size(git: str) -> usize

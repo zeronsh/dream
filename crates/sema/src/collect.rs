@@ -265,7 +265,7 @@ impl<'a> Collector<'a> {
             if name == sym::SAMPLED && !matches!(it.kind, ItemKind::Law { .. }) {
                 self.complain(d, Diag::error("E0104", at.name.span, "only a `law` can be `@sampled`"));
             }
-            if [sym::ORDERED, sym::ALIGN].contains(&name) && !matches!(it.kind, ItemKind::Struct { .. }) {
+            if [sym::ORDERED, sym::ALIGN, sym::LENDS].contains(&name) && !matches!(it.kind, ItemKind::Struct { .. }) {
                 self.complain(d, Diag::error("E0104", at.name.span, format!("only a `struct` can be `@{name}`")));
             }
             if name == sym::PACKED && !of_c(sym::C_STRUCT) {

@@ -1,6 +1,6 @@
-#![cfg(target_arch = "x86_64")]
+#![cfg(all(target_arch = "x86_64", target_os = "linux"))]
 
-std::arch::global_asm!(concat!(".set FORM, 1\n", include_str!("../src/start/x86_64.s")), options(raw));
+std::arch::global_asm!(concat!(".set FORM, 1\n", include_str!("../src/start/x86_64_common.s"), include_str!("../src/start/x86_64.s")), options(raw));
 
 unsafe extern "C" {
     static dream_start_begin: u8;

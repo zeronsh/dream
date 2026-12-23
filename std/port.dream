@@ -1,0 +1,189 @@
+use std.intrinsics.{addr_of, addr_of_mut, int_to_ptr, slice_ptr, windows_call, windows_call_at}
+use std.ring.{ACCEPT, CONNECT, RECEIVE, RECEIVE_MESSAGE, Request, SEND, SEND_MESSAGE}
+use std.sys
+use std.windows
+
+pub const STARTED: isize = 1 << 62
+const MOST_AT_ONCE: usize = 1 << 20
+const NAMES_AT_ACCEPT: usize = 44
+const CUT_OFF: usize = 0x20
+
+@sealed
+pub struct Operation {
+    status: usize = 0
+    count: usize = 0
+    position: usize = 0
+    event: usize = 0
+    owner: usize = 0
+    socket: usize = 0
+    flags: usize = 0
+    size_of_name: usize = 0
+    part: [usize; 2] = [0; 2]
+    names: [u64; 12] = [0; 12]
+}
+
+@inline
+fn soon(result: isize, op: ptr<Operation>) -> isize {
+    if result as i32 == 0 { return op.peek().count as isize }
+    problem()
+}
+
+fn problem() -> isize {
+    const PENDING: u32 = 997
+    let code = windows_call("WSAGetLastError@ws2_32", []) as u32
+    if code == PENDING { STARTED } else { windows.error_of(code) }
+}
+
+@internal
+pub fn start(port: usize, number: u32, request: Request, op: ptr<Operation>) -> isize {
+    let fd = request.fd as usize
+    let joined = windows.join_port(fd, port, number)
+    if joined < 0 { return joined }
+    let part = addr_of(op.place().part).cast<usize>()
+    let flags = addr_of(op.place().flags).address()
+    match request.code {
+        RECEIVE => {
+            part.store(min(request.len, 0x7fff_f000))
+            part.add(1).store(request.at)
+            soon(
+                windows_call("WSARecv@ws2_32", [fd, part.address(), 1, 0, flags, op.address(), 0]),
+                op
+            )
+        }
+        SEND => {
+            part.store(min(request.len, MOST_AT_ONCE))
+            part.add(1).store(request.at)
+            soon(windows_call("WSASend@ws2_32", [fd, part.address(), 1, 0, 0, op.address(), 0]), op)
+        }
+        RECEIVE_MESSAGE => {
+            let message = int_to_ptr<[usize; 3]>(request.at).load()
+            let [at, len] = int_to_ptr<[usize; 2]>(message[2]).load()
+            part.store(min(len, 65536))
+            part.add(1).store(if request.payload != 0 { request.payload } else { at })
+            addr_of(op.place().size_of_name).store(message[1])
+            let result = windows_call("WSARecvFrom@ws2_32", [
+                fd,
+                part.address(),
+                1,
+                0,
+                flags,
+                message[0],
+                addr_of(op.place().size_of_name).address(),
+                op.address(),
+                0
+            ])
+            taken(request, op, soon(result, op))
+        }
+        SEND_MESSAGE => {
+            let message = int_to_ptr<[usize; 3]>(request.at).load()
+            let [at, len] = int_to_ptr<[usize; 2]>(message[2]).load()
+            part.store(min(len, 65536))
+            part.add(1).store(if request.payload != 0 { request.payload } else { at })
+            soon(
+                windows_call("WSASendTo@ws2_32", [
+                    fd,
+                    part.address(),
+                    1,
+                    0,
+                    0,
+                    message[0],
+                    message[1],
+                    op.address(),
+                    0
+                ]),
+                op
+            )
+        }
+        ACCEPT => start_accepting(fd, op)
+        CONNECT => start_connecting(fd, request, op)
+        _ => panic("an operation without a function of Windows")
+    }
+}
+
+@internal
+pub fn length_of_message(at: usize) -> usize {
+    let message = int_to_ptr<[usize; 3]>(at).load()
+    int_to_ptr<[usize; 2]>(message[2]).load()[1]
+}
+
+fn start_accepting(fd: usize, op: ptr<Operation>) -> isize {
+    let socket = sys.create_socket(!windows.is_ipv6(fd), 1)
+    if socket < 0 { return socket }
+    addr_of(op.place().socket).store(socket as usize)
+    let ok = windows_call("AcceptEx@mswsock", [
+        fd,
+        socket as usize,
+        addr_of(op.place().names).address(),
+        0,
+        NAMES_AT_ACCEPT,
+        NAMES_AT_ACCEPT,
+        addr_of(op.place().flags).address(),
+        op.address()
+    ])
+    accepted(fd, op, if ok as i32 != 0 { 0 } else { problem() })
+}
+
+fn accepted(fd: usize, op: ptr<Operation>, result: isize) -> isize {
+    const TAKES_AFTER_LISTENER: usize = 0x700b
+    const GONE_ALREADY: isize = -104
+    if result == STARTED { return result }
+    let socket = op.peek().socket
+    if result < 0 {
+        sys.close(socket)
+        return if result == GONE_ALREADY { sys.aborted() } else { result }
+    }
+    let listener = [fd]
+    windows.choose(socket, 0xffff, TAKES_AFTER_LISTENER, slice_ptr(listener).address(), 8)
+    windows.choose_no_delay(socket)
+    socket as isize
+}
+
+fn start_connecting(fd: usize, request: Request, op: ptr<Operation>) -> isize {
+    let code = windows.connect_function(fd)
+    if code == 0 { return -95 }
+    let any = [sys.name_start(!windows.is_ipv6(fd)), 0, 0, 0]
+    windows.bind(fd, slice_ptr(any).address(), request.extra)
+    let first = int_to_ptr<[u64; 3]>(request.at).load()
+    if sys.is_ipv4(first[0]) && (first[0] >> 32) as u8 == 127 ||
+        !sys.is_ipv4(first[0]) && first[1] == 0 && first[2] == 1 << 56
+    {
+        windows.give_up_at_once(fd)
+    }
+    let ok = windows_call_at(code, [fd, request.at, request.extra, 0, 0, 0, op.address()])
+    connected(fd, if ok as i32 != 0 { 0 } else { problem() })
+}
+
+fn connected(fd: usize, result: isize) -> isize {
+    const IS_CONNECTED: usize = 0x7010
+    if result == 0 { windows.choose(fd, 0xffff, IS_CONNECTED, 0, 0) }
+    result
+}
+
+fn taken(request: Request, op: ptr<Operation>, result: isize) -> isize {
+    const TOO_LONG: isize = -90
+    if result != TOO_LONG { return result }
+    let marks = int_to_ptr<usize>(request.at).add(6)
+    marks.store(marks.load() | CUT_OFF)
+    op.peek().part[0] as isize
+}
+
+@internal
+pub fn finish(request: Request, op: ptr<Operation>) -> isize {
+    let status = op.peek().status as u32
+    let result = if status as i32 >= 0 {
+        op.peek().count as isize
+    } else {
+        windows.status_error(status as isize)
+    }
+    match request.code {
+        ACCEPT => accepted(request.fd as usize, op, result)
+        CONNECT => connected(request.fd as usize, result)
+        RECEIVE_MESSAGE => taken(request, op, result)
+        _ => result
+    }
+}
+
+@internal
+pub fn stop(request: Request, op: ptr<Operation>) {
+    windows_call("CancelIoEx@kernel32", [request.fd as usize, op.address()])
+}

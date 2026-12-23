@@ -1,6 +1,6 @@
 use std.fmt.{Debug, Display, Fmt}
 use std.intrinsics.{
-    addr_of, addr_of_mut, fn_addr, int_to_ptr, mut_slice_from_raw, on_macos, ptr_set,
+    addr_of, addr_of_mut, fn_addr, int_to_ptr, mut_slice_from_raw, on_macos, on_windows, ptr_set,
     slice_from_raw, slice_ptr
 }
 use std.map.Map
@@ -13,7 +13,7 @@ use std.ring.{
     REAL_PATH, REMOVE, REMOVE_ATTRIBUTE, REMOVE_INSIDE, RENAME, Request, SET_MODE, SET_OWNER,
     SET_TIMES, SPACE, SYNC, TARGET_OF_LINK, WRITE, WRITE_ATTRIBUTE, WRITE_PARTS
 }
-use std.process.OsProc
+use std.process.{OsProc, no_shell}
 use std.rt.{blamed, c_str, env_block, keep_blame, map_memory, unmap_memory}
 use std.str.is_utf8
 use std.space.{LONGEST_PATH, SystemPath}
@@ -1197,6 +1197,13 @@ const OF_USERS: str = "user."
 fn lock_of(shared: bool) -> usize { if shared { sys.LOCK_SHARED } else { sys.LOCK_ALONE } }
 
 fn place_for_temporary() -> str {
+    if on_windows() {
+        let env = OsEnv {}
+        for name in ["TMP", "TEMP", "USERPROFILE"] {
+            if env.get(name) is Some(folder) && !folder.is_empty() { return folder }
+        }
+        return "C:/Windows/Temp"
+    }
     let named = OsEnv {}.get("TMPDIR").or("")
     if named.starts_with("/") { named.strip_suffix("/").or(named) } else { "/tmp" }
 }
@@ -1334,7 +1341,7 @@ impl Fs for OsFs {
                 len: 0o700
             }
             match try run_on(request) {
-                Ok(_) => return move path
+                Ok(_) => return if on_windows() { path.replace("\\", "/") } else { move path }
                 Err(AlreadyExists) => {}
                 Err(e) => fail e
             }
@@ -2076,7 +2083,7 @@ impl Mapped {
         str.from_utf8(self.bytes()) else { fail NotText }
     }
     pub fn close(move self) {
-        if self.len > 0 { unmap_memory(self.at.address(), self.len) }
+        if self.len > 0 { sys.unmap_file(self.at.address(), self.len) }
     }
 }
 
@@ -2250,6 +2257,12 @@ fn value_of(entry: usize, name: [u8]) -> Option<usize> {
 @root
 impl Env for OsEnv {
     fn get(self, name: str) -> Option<str> {
+        if on_windows() {
+            for (key, value) in self.all() {
+                if sys.is_same_variable(key, name) { return Some(value) }
+            }
+            return None
+        }
         if name.contains('=') || name.contains('\0') { return None }
         let block = env_block()
         var i = 0usize
@@ -2267,6 +2280,31 @@ impl Env for OsEnv {
             i += 1
         }
     }
+}
+
+pub fn temporary_folder() -> String
+    needs Alloc, Env
+{
+    if on_windows() {
+        for name in ["TMP", "TEMP", "USERPROFILE"] {
+            if Env.get(name) is Some(folder) && !folder.is_empty() {
+                return folder.replace("\\", "/")
+            }
+        }
+        return "C:/Windows/Temp"
+    }
+    match Env.get("TMPDIR") {
+        Some(folder) if !folder.is_empty() => folder.to_string()
+        _ => "/tmp"
+    }
+}
+
+@internal
+pub fn place_for_test(name: str) -> String
+    needs Alloc
+{
+    provide Env = OsEnv {}
+    "{temporary_folder()}/dream-{name}-{OsProc {}.id()}"
 }
 
 pub struct FakeEnv {
@@ -2586,7 +2624,7 @@ test "files in memory" {
 
 test "files on disk" {
     provide Fs = OsFs {}
-    let folder = "/tmp/dream-std-{OsProc {}.id()}"
+    let folder = place_for_test("std")
     Fs.create_dir(folder)?
     let path = "{folder}/a.txt"
     Fs.write_text(path, "first\n")?
@@ -2660,7 +2698,7 @@ fn exercise_database(folder: str)
 
 test "what a database needs of files" {
     provide Fs = OsFs {}
-    exercise_database("/tmp/dream-std-database-{OsProc {}.id()}")?
+    exercise_database(place_for_test("std-database"))?
 }
 
 test "what a database needs of files in memory" {
@@ -2703,7 +2741,9 @@ test "environment" {
 test "real paths" {
     let here = OsProc {}.folder()?
     expect OsFs {}.real_path(".")? == here
-    expect OsFs {}.real_path("/")? == "/" && try OsFs {}.real_path("/no/such") is Err(NotFound)
+    let top = OsFs {}.real_path("/")?
+    expect if on_windows() { top.len == 3 && top.ends_with(":/") } else { top == "/" }
+    expect try OsFs {}.real_path("/no/such") is Err(NotFound)
 }
 
 fn exercise_folders(root: str)
@@ -2751,7 +2791,7 @@ fn exercise_buffers(path: str)
 
 test "failures have the same names on every system" {
     provide Fs = OsFs {}
-    let root = "/tmp/dream-std-names-{OsProc {}.id()}"
+    let root = place_for_test("std-names")
     Fs.create_dir(root)?
     let (file, folder, inner) = ("{root}/file", "{root}/folder", "{root}/folder/inner")
     Fs.write_text(file, "text")?
@@ -2784,16 +2824,31 @@ test "folders in memory" {
 
 test "folders on disk" {
     provide Fs = OsFs {}
-    exercise_folders("/tmp/dream-std-folders-{OsProc {}.id()}")?
+    exercise_folders(place_for_test("std-folders"))?
+}
+
+@internal
+pub fn no_links(path: str) -> bool
+    needs Alloc
+{
+    provide Fs = OsFs {}
+    if !on_windows() { return false }
+    if try Fs.create_link(path, "x") is Err(PermissionDenied) { return true }
+    Fs.remove(path) else {}
+    false
 }
 
 test "links are removed and what they lead to stays" {
     provide Fs = OsFs {}
     provide Proc = OsProc {}
-    let root: String = "/tmp/dream-std-links-{Proc.id()}"
+    let root: String = place_for_test("std-links")
     Fs.create_dirs("{root}/kept/inner")?
     Fs.create_dirs("{root}/gone/sub")?
     Fs.write_text("{root}/kept/inner/precious", "x")?
+    if no_shell() || no_links("{root}/try") {
+        Fs.remove_all(root)?
+        return
+    }
     let made = Proc.run([
         "sh",
         "-c",
@@ -2813,7 +2868,7 @@ test "links are removed and what they lead to stays" {
 }
 
 test "buffered files" {
-    let path = "/tmp/dream-std-buffers-{OsProc {}.id()}"
+    let path = place_for_test("std-buffers")
     provide Fs = OsFs {}
     exercise_buffers(path)?
     Fs.remove(path)?
@@ -2826,11 +2881,12 @@ test "buffered files in memory" {
 
 test "links, modes and times" {
     provide Fs = OsFs {}
-    let folder = "/tmp/dream-std-links-{OsProc {}.id()}"
+    let folder = place_for_test("std-links")
     Fs.create_dir(folder)?
     defer Fs.remove_all(folder) else {}
     let (file, link, second) = ("{folder}/file", "{folder}/link", "{folder}/second")
     Fs.write_text(file, "four")?
+    if no_links(link) { return }
     Fs.create_link(link, "file")?
     Fs.create_hard_link(second, file)?
     expect Fs.read_link(link)? == "file" && try Fs.read_link(file) is Err(_)
@@ -2839,23 +2895,37 @@ test "links, modes and times" {
     expect itself.kind is Link && itself.size == 4 && !itself.is_same_file(one)
     expect one.device != 0 && one.device == itself.device && one.space() >= 0
     Fs.set_mode(file, 0o640)?
-    expect Fs.info(file)?.mode == 0o640
-    let (seen, made) = (Time { seconds: 1_000_000_000, nanos: 5 }, Time { seconds: -7, nanos: 250 })
+    let mode = if on_windows() { 0o666 } else { 0o640 }
+    expect Fs.info(file)?.mode == mode
+    let tick = if on_windows() { 100u32 } else { 1 }
+    let seen = Time { seconds: 1_000_000_000, nanos: 5 * tick }
+    let made = Time { seconds: -7, nanos: 250 * tick }
     Fs.set_times(file, seen, made)?
     let opened = Fs.open(file)?
     defer Fs.close(move opened)
     let now = Fs.info_of(opened)?
     expect now.accessed == seen && now.modified == made && now.changed.seconds > 1_700_000_000
-    expect now.owner == Fs.info(folder)?.owner && now.mode == 0o640
+    expect now.owner == Fs.info(folder)?.owner && now.mode == mode
+}
+
+test "devices" {
+    provide Fs = OsFs {}
+    let nothing = Fs.info("/dev/null")?
+    expect nothing.kind is Special && nothing.size == 0
+    expect Fs.read_text("/dev/null")? == ""
+    Fs.write_text("/dev/null", "gone")?
 }
 
 test "names that are no text" {
     provide Fs = OsFs {}
-    let folder = "/tmp/dream-std-names-{OsProc {}.id()}"
+    let folder = place_for_test("std-names")
     Fs.create_dir(folder)?
     var name = "{folder}/a".bytes().to_vec()
     name.push(0xff)
-    let file = Fs.open_raw(name, Write) else { return }
+    let file = Fs.open_raw(name, Write) else {
+        Fs.remove_all(folder)?
+        return
+    }
     Fs.write_all(file, b"x")?
     Fs.close(move file)
     expect Fs.entries_raw(folder.bytes())? == [RawEntry { name: b"a\xff".to_vec(), kind: Regular }]

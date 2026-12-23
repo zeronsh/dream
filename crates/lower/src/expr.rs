@@ -831,6 +831,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             _ => return None,
         };
         match op {
+            Intrinsic::OnWindows => Some(self.cx.opts.target.os == Os::Windows),
             Intrinsic::OnMacos => Some(self.cx.opts.target.os == Os::MacOs),
             Intrinsic::OnArm => Some(self.cx.opts.target.arch == Arch::A64),
             Intrinsic::IsAssociative => {

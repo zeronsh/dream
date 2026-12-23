@@ -1,13 +1,14 @@
 use std.address.{Address, Ip}
-use std.dns.{Failure, Record, RecordKind, Resolver, reverse_name}
-use std.intrinsics.{addr_of, addr_of_mut, on_macos, slice_ptr}
+use std.dns.{Failure, Record, RecordKind, Resolver, is_name, reverse_name}
+use std.intrinsics.{addr_of, addr_of_mut, int_to_ptr, on_macos, on_windows, slice_ptr}
 use std.os.{File, Fs, IoError, OsEnv, blame}
 use std.ring.{ACCEPT, CONNECT, RECEIVE, RECEIVE_MESSAGE, Request, SEND, SEND_MESSAGE}
 use std.room.Space
 use std.sync.Confined
 use std.sys
-use std.task.{forget_fd, is_alone_in_real_time, perform, wait_ready, works_alone}
+use std.task.{forget_fd, is_alone_in_real_time, perform, wait_for_any, wait_ready, works_alone}
 use std.time.{Duration, seconds}
+use std.windows
 
 const STREAM: usize = 1
 const DATAGRAMS: usize = 2
@@ -309,9 +310,12 @@ fn send_by_reading(socket: Socket, file: File, from: u64, len: u64) -> u64
     sent
 }
 
+const SETTINGS: str = "/etc/resolv.conf"
+const HOSTS: str = "/etc/hosts"
+
 pub struct OsNet {
-    settings: str = "/etc/resolv.conf"
-    hosts: str = "/etc/hosts"
+    settings: str = SETTINGS
+    hosts: str = HOSTS
     name_port: u16 = 53
 }
 
@@ -542,6 +546,43 @@ fn note_interface(mut found: Vec<Interface>, facts: sys.InterfaceFacts)
     }
 }
 
+fn look_up_on_windows(name: str) -> Vec<Ip>
+    needs Alloc
+    fails IoError
+{
+    if Ip.parse(name) is Some(ip) { return [ip] }
+    if !is_name(name) { fail NotFound }
+    var lookup = windows.Lookup {}
+    let at = addr_of_mut(mut lookup)
+    let event = windows.start_lookup(at, name.bytes())
+    if event > 0 {
+        let watched = [event as u32 as u64 | 1 << 32]
+        let outcome = try wait_for_any(slice_ptr(watched).address(), 1, 0xffff_ffff_ffff_ffff)
+        let result = windows.end_lookup(at, outcome is Err(_))
+        if outcome is Err(_) || result < 0 { windows.forget_lookup(at) }
+        outcome?
+        checked(result)?
+    } else {
+        checked(event)?
+    }
+    var found: Vec<Ip> = []
+    var here = at.peek().first
+    while here != 0 {
+        let (address, next) = windows.next_address(here)
+        if address != 0 {
+            let is_short = sys.is_ipv4(int_to_ptr<u16>(address).load() as u64)
+            var words = [0u64; 4]
+            let size = if is_short { 16usize } else { 28 }
+            addr_of_mut(mut words).cast<u8>().copy_from(int_to_ptr<u8>(address), size)
+            let ip = decode(words).ip
+            if !found.contains(ip) { found.push(ip) }
+        }
+        here = next
+    }
+    windows.forget_lookup(at)
+    found
+}
+
 @root
 impl Net for OsNet {
     fn only_fills(self) -> bool { true }
@@ -575,7 +616,7 @@ impl Net for OsNet {
         let fd = checked(sys.create_socket(is_v4(to), STREAM))?
         sys.choose(fd, NoDelay)
         let name = encode(to)
-        if !on_macos() && limit.nanos > 0 && is_alone_in_real_time() {
+        if !on_macos() && !on_windows() && limit.nanos > 0 && is_alone_in_real_time() {
             let (at, nanos) = (slice_ptr(name.words).address(), limit.nanos as u64)
             end_on_failure(fd, sys.connect_within(fd, at, name.len, nanos))?
             return Socket { fd: fd as i32 }
@@ -635,7 +676,7 @@ impl Net for OsNet {
         needs Io, Fs
         fails IoError
     {
-        if !Fs.on_disk() {
+        if on_windows() || !Fs.on_disk() {
             provide Net = OsNet {}
             return send_by_reading(socket, file, from, len)?
         }
@@ -863,7 +904,8 @@ impl Net for OsNet {
             code: RECEIVE_MESSAGE,
             fd: post.fd,
             at: at.address(),
-            len: 1
+            len: 1,
+            payload: part[0]
         }))?
         if sys.was_cut_off(at) { fail MessageTooLong }
         assert n <= into.len
@@ -897,6 +939,9 @@ impl Net for OsNet {
         needs Io, Alloc
         fails IoError
     {
+        if on_windows() && self.settings == SETTINGS && self.hosts == HOSTS {
+            return look_up_on_windows(name)?
+        }
         provide Net = OsNet {}
         let resolver = Resolver.read(self.settings, self.hosts, self.name_port)
         resolver.lookup(name) catch {

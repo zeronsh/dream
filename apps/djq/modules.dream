@@ -1,3 +1,4 @@
+use std.path
 use resolve.Program
 use strict.Strict
 use syntax.{Import, NONE, Parsed, constant, parse}
@@ -69,8 +70,7 @@ impl Loader {
     {
         if folder.starts_with("~/") && self.home is Some(home) { return "{home}{folder[1..]}" }
         if folder.starts_with("$ORIGIN/") { return "{self.origin}{folder[7..]}" }
-        if folder.starts_with('/') { return folder.to_string() }
-        "{base}/{folder}"
+        path.join(base, folder)
     }
 
     fn search(self, h: Heap, meta: u64, base: str) -> Vec<String>

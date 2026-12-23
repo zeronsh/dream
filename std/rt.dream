@@ -1,9 +1,10 @@
 use std.fmt.{Debug, Display}
 use std.intrinsics.{
-    addr_of_mut, atomic_add, atomic_load, int_to_ptr, slice_from_raw, str_bytes, str_from_bytes,
-    on_macos, slice_ptr, thread_ptr, trap, watch_table
+    addr_of, addr_of_mut, atomic_add, atomic_load, int_to_ptr, slice_from_raw, str_bytes,
+    str_from_bytes, on_macos, on_windows, slice_ptr, thread_ptr, trap, watch_table
 }
 use std.sys
+use std.windows
 use std.watch.forget
 
 const LARGE_PAGE: usize = 2097152
@@ -158,6 +159,13 @@ pub fn c_str(at: usize) -> str {
 @internal
 @lang("rt.args")
 pub fn args() -> [str] {
+    if on_windows() {
+        let scratch = thread_ptr().add(1)
+        let (list, count, end) = windows.arguments(scratch.load())
+        scratch.store(end)
+        thread_ptr().add(SCRATCH_START_WORD).store(end)
+        return slice_from_raw(list, count)
+    }
     let stack = entry_stack()
     let count = stack.load()
     let scratch = thread_ptr().add(1)
@@ -172,6 +180,7 @@ pub fn args() -> [str] {
 pub fn entry_is_known() -> bool { thread_ptr().add(ENTRY_STACK_WORD).load() != 0 }
 
 pub fn env_block() -> ptr<usize> {
+    if on_windows() { return windows.environment() }
     let stack = entry_stack()
     stack.add(stack.load() + 2)
 }
@@ -204,7 +213,7 @@ fn wanted_processors() -> usize {
 }
 
 pub fn cpu_count() -> usize {
-    if on_macos() {
+    if on_macos() || on_windows() {
         let wanted = wanted_processors()
         if wanted > 0 { wanted } else { sys.processors() }
     } else {
@@ -255,15 +264,33 @@ struct Tests {
     logs: ptr<usize>
 }
 
+fn tests_at(shared: usize, names: [str]) -> Tests {
+    Tests {
+        names,
+        wanted: args(),
+        next: int_to_ptr<usize>(shared),
+        logs: int_to_ptr<usize>(shared + 64),
+        status: int_to_ptr<u8>(shared + 64 + names.len * 24)
+    }
+}
+
+fn start_worker(all: Tests, run: fn(usize), log: usize, section: usize) -> isize {
+    if on_windows() { return windows.start_worker(section, log) }
+    let child = sys.fork()
+    if child == 0 { test_worker(all, run, log) }
+    child
+}
+
 fn test_worker(all: Tests, run: fn(usize), log: usize) -> never {
-    if log != 2 { sys.become(log, 2) }
+    if log != 2 && !on_windows() { sys.become(log, 2) }
     run_waiting_tests(all, run, log)
     exit(0)
 }
 
 fn run_waiting_tests(all: Tests, run: fn(usize), log: usize) {
+    let only = if on_windows() { all.next.add(1).load() } else { 0 }
     loop {
-        let i = atomic_add(all.next, 1)
+        let i = if only != 0 { only - 1 } else { atomic_add(all.next, 1) }
         if i >= all.names.len { return }
         let status = all.status.add(i)
         if !is_chosen(all.names[i], all.wanted) {
@@ -275,30 +302,34 @@ fn run_waiting_tests(all: Tests, run: fn(usize), log: usize) {
         place.add(1).store(end_of_file(log))
         thread_ptr().add(TEST_WORD).store(status.address())
         status.store(TEST_RUNNING)
+        if on_windows() { windows.note_test(i, all.names.len) }
         run(i)
         place.add(2).store(end_of_file(log))
         if status.load() == TEST_RUNNING { status.store(TEST_PASSED) }
+        if only != 0 { return }
     }
 }
 
 @lang("rt.run_tests")
 @internal
 pub fn run_tests(names: [str], run: fn(usize)) -> never {
-    let shared = sys.map_shared(4096 + names.len * 32) as usize
-    let all = Tests {
-        names,
-        wanted: args(),
-        next: int_to_ptr<usize>(shared),
-        logs: int_to_ptr<usize>(shared + 64),
-        status: int_to_ptr<u8>(shared + 64 + names.len * 24)
+    if on_windows() {
+        let (shared, log, _) = windows.given_to_worker()
+        if shared != 0 { test_worker(tests_at(shared, names), run, log) }
     }
+    let bytes = 4096 + names.len * 32
+    let (shared, section) = if on_windows() {
+        windows.share_with_workers(bytes)
+    } else {
+        (sys.map_shared(bytes), 0)
+    }
+    let all = tests_at(shared as usize, names)
     let workers = min(min(cpu_count(), names.len), MOST_TEST_WORKERS)
     var children = [0isize; MOST_TEST_WORKERS]
     var logs = [2usize; MOST_TEST_WORKERS]
     for w in 0..workers {
         logs[w] = new_log()
-        let child = sys.fork()
-        if child == 0 { test_worker(all, run, logs[w]) }
+        let child = start_worker(all, run, logs[w], section)
         if child < 0 {
             if w == 0 { run_waiting_tests(all, run, 2) }
             break
@@ -307,12 +338,18 @@ pub fn run_tests(names: [str], run: fn(usize)) -> never {
     }
     loop {
         var code = 0i32
-        let child = sys.wait_for_child(0xffff_ffff_ffff_ffff, addr_of_mut(mut code).address())
+        let place_of_code = addr_of_mut(mut code).address()
+        let child = if on_windows() {
+            windows.wait_for_worker(children[..], place_of_code)
+        } else {
+            sys.wait_for_child(0xffff_ffff_ffff_ffff, place_of_code)
+        }
         if child == -4 { continue }
         if child < 0 { break }
-        if code == 0 { continue }
         for w in 0..workers {
             if children[w] != child { continue }
+            children[w] = 0
+            if addr_of(code).load() == 0 { break }
             let end = end_of_file(logs[w])
             for i in 0..names.len {
                 let place = all.logs.add(i * 3)
@@ -325,9 +362,7 @@ pub fn run_tests(names: [str], run: fn(usize)) -> never {
                 }
             }
             if atomic_load(all.next) >= names.len { break }
-            let another = sys.fork()
-            if another == 0 { test_worker(all, run, logs[w]) }
-            children[w] = another
+            children[w] = start_worker(all, run, logs[w], section)
             break
         }
     }

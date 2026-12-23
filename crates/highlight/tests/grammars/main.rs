@@ -186,6 +186,7 @@ fn parser_says(parser: &Path, files: &[(PathBuf, String)]) -> Vec<Result<Tree, u
 }
 
 #[test]
+#[cfg_attr(windows, ignore)]
 fn the_tree_sitter_grammar_agrees_with_the_compiler() {
     let files = dream_files();
     let found = parser_says(&editors().join("tree-sitter/src/parser.c"), &files);

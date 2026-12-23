@@ -1,3 +1,4 @@
+use super::READ_WRITE;
 use std::cell::UnsafeCell;
 use std::fs::File;
 use std::io::{Error, ErrorKind, Result};
@@ -11,6 +12,7 @@ pub(crate) const ANONYMOUS: i32 = 0x20;
 pub(crate) const NORESERVE: i32 = 0x4000;
 pub(crate) const POPULATE: i32 = 0x8000;
 pub(crate) const FIXED_IF_FREE: i32 = 0x10_0000;
+pub(crate) const WITHOUT_LINKS_OR_WAITING: i32 = if cfg!(target_arch = "aarch64") { 0o104000 } else { 0o404000 };
 const HUGE_PAGES: i32 = 14;
 const M_TRIM_THRESHOLD: i32 = -1;
 const M_TOP_PAD: i32 = -2;
@@ -119,7 +121,7 @@ pub(crate) fn watch(regions: &[(usize, usize)]) -> bool {
     unsafe { handle(SIGSEGV) && regions.iter().all(|r| mprotect(r.0 as *mut u8, r.1, NO_ACCESS) == 0) }
 }
 pub(crate) fn allow(start: usize, len: usize) -> bool {
-    unsafe { mprotect(start as *mut u8, len, super::READ_WRITE) == 0 }
+    unsafe { mprotect(start as *mut u8, len, READ_WRITE) == 0 }
 }
 
 #[cfg(target_arch = "x86_64")]

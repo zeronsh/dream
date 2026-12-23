@@ -1,6 +1,6 @@
 use crate::cx::{Cx, InstKey, Part};
 use crate::layout::{Lay, Layout};
-use dream_ir::{FuncAttrs, Inline, Param, Sig, Type};
+use dream_ir::{Conv, FuncAttrs, Inline, Param, Sig, Type};
 use dream_obj::Os;
 use dream_thir::*;
 
@@ -260,8 +260,7 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
         }
         Part::TestTable => build(cx, Shape { params: &[(Mode::Read, Ty::USIZE, Role::Plain)], ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[] }, FuncAttrs { inline: Inline::Never, ..FuncAttrs::default() }),
         Part::Extern(_, params) => {
-            let params: Vec<_> = (0..params).map(|_| (Mode::Read, Ty::USIZE, Role::Plain)).collect();
-            let mut abi = build(cx, Shape { params: &params, ret: Ty::ISIZE, errs: Ty::error_set(&[]), needs: &[] }, FuncAttrs { inline: Inline::Never, ..FuncAttrs::default() });
+            let mut abi = FnAbi { attrs: FuncAttrs { inline: Inline::Never, ..FuncAttrs::default() }, ..of_system(cx, params as usize) };
             if cx.opts.target.os == Os::Linux {
                 abi.sig.conv = crate::c::conv_of(cx.opts.target);
             }
@@ -287,6 +286,14 @@ pub fn owned(cx: &Cx, params: &[(Mode, Ty)], ret: Ty, errs: &[Ty]) -> FnAbi {
     let mut v = vec![(Mode::Read, Ty::ptr(Ty::U8), Role::Plain)];
     v.extend(params.iter().map(|(m, t)| (*m, *t, Role::Plain)));
     build(cx, Shape { params: &v, ret, errs: Ty::error_set(errs), needs: &[] }, FuncAttrs::default())
+}
+
+pub fn of_system(cx: &Cx, params: usize) -> FnAbi {
+    let mut abi = plain(cx, &vec![Ty::USIZE; params], Ty::ISIZE);
+    if cx.opts.target.os == Os::Windows {
+        abi.sig.conv = Conv::Win64;
+    }
+    abi
 }
 
 pub fn plain(cx: &Cx, params: &[Ty], ret: Ty) -> FnAbi {

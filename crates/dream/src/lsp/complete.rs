@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 const CURSOR: &str = "cursor__";
 
-const ATTRIBUTES: [&str; 6] = ["derive", "inline", "noinline", "cold", "ordered", "align"];
+const ATTRIBUTES: [&str; 7] = ["derive", "inline", "noinline", "cold", "ordered", "align", "lends"];
 const ITEMS: [&str; 15] = ["fn", "struct", "enum", "trait", "service", "impl", "const", "type", "use", "pub", "test", "law", "macro", "comptime", "linear"];
 const MEMBERS: [&str; 5] = ["fn", "pub", "const", "type", "comptime"];
 const CLAUSES: [&str; 5] = ["needs", "fails", "requires", "ensures", "where"];

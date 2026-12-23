@@ -3,6 +3,7 @@ use crate::analysis::Analysis;
 use crate::modules;
 use dream_ast::ItemKind;
 use dream_base::json::Json;
+use dream_base::source::is_made;
 use dream_base::{FxHashSet, SourceMap, Span};
 use dream_index::{Index, Thing};
 use dream_parse::comments::comments;
@@ -138,7 +139,7 @@ impl<'a> Answers<'a> {
             DefKind::Struct | DefKind::Enum if !self.ix.is_user(d) => self.ix.declaration(d),
             kind => {
                 let whole = matches!(kind, DefKind::Struct | DefKind::Enum | DefKind::Const | DefKind::Alias);
-                self.ix.written(d, whole).map_or_else(|| self.ix.header(d), |s| self.dedented(s))
+                self.ix.written(d, whole).filter(|s| !s.is_made()).map_or_else(|| self.ix.header(d), |s| self.dedented(s))
             }
         }
     }
@@ -158,6 +159,9 @@ impl<'a> Answers<'a> {
         let Some((ast, item)) = self.ix.item(d) else { return String::new() };
         let first = ast.items[item].tokens.start as usize;
         let start = ast.tokens[first].lo;
+        if is_made(start) {
+            return String::new();
+        }
         let Some(file) = self.sources.file_of(start).map(|f| self.sources.file(f)) else { return String::new() };
         let from = if first == 0 { file.base } else { ast.tokens[first - 1].hi };
         if from < file.base || from > start {

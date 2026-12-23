@@ -1,4 +1,4 @@
-use std.intrinsics.{addr_of_mut, on_macos, slice_ptr}
+use std.intrinsics.{addr_of_mut, on_macos, slice_ptr, on_windows}
 use std.net.LocalName
 use std.os.{Fs, IoError, OsFs, check, on_path}
 use std.process.OsProc
@@ -182,6 +182,7 @@ fn exercise(folder: str)
 }
 
 test "messages reach the log of the system, also after it started again" {
+    if on_windows() { return }
     if on_macos() { return }
     provide Fs = OsFs {}
     Fs.with_temporary_dir(|folder| exercise(folder)?)?

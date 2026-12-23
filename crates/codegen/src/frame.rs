@@ -8,6 +8,7 @@ pub struct Frame {
     pub slots: Vec<Option<u32>>,
     pub size: u32,
     pub saved: Vec<Reg>,
+    pub saved_vectors: Vec<(Reg, u32)>,
     pub calls: bool,
 }
 
@@ -94,7 +95,7 @@ fn step_demands<M: Machine>(f: &MFunc<M>, steps: &[Step], written: &mut RegSet) 
         }
     }
     *written = written.union(w);
-    need || w.inter(M::CALLEE_SAVED).0 != 0
+    need || w.inter(f.saved()).0 != 0
 }
 
 pub fn demands<M: Machine>(f: &MFunc<M>, a: &Allocation) -> (RegSet, RegSet, Needs) {
@@ -114,7 +115,7 @@ pub fn demands<M: Machine>(f: &MFunc<M>, a: &Allocation) -> (RegSet, RegSet, Nee
             written = written.union(w);
             let lost = if ins.op.is_tail_call() { f.calls[ins.imm as usize].clobbers } else { f.clobbers(ins) };
             halves_lost = halves_lost.union(lost.inter(M::HALF_SAVED));
-            need |= ins.op.enters_callee() || matches!(ins.msym, MSym::Slot | MSym::Out) || w.inter(M::CALLEE_SAVED).0 != 0 || a.loc[ins.range()].iter().any(|l| framed(f, *l));
+            need |= ins.op.enters_callee() || matches!(ins.msym, MSym::Slot | MSym::Out) || w.inter(f.saved()).0 != 0 || a.loc[ins.range()].iter().any(|l| framed(f, *l));
         }
         blocks.push(need);
     }
@@ -165,8 +166,17 @@ impl Frame {
                 at += size + (1u32 << log2).max(16) - 16;
             }
         }
-        let saved: Vec<Reg> = M::SAVE_ORDER.iter().copied().filter(|r| written.inter(M::CALLEE_SAVED).has(*r)).collect();
+        let also_saved = f.also_saved.inter(written);
+        let mut saved: Vec<Reg> = M::SAVE_ORDER.iter().copied().filter(|r| written.inter(M::CALLEE_SAVED).has(*r)).collect();
+        saved.extend(also_saved.inter(M::GPRS).iter());
+        let mut saved_vectors = vec![];
+        for r in also_saved.inter(M::VECS).iter() {
+            align = 16;
+            at = at.next_multiple_of(16);
+            saved_vectors.push((r, at));
+            at += 16;
+        }
         let size = M::frame_size(at, align, saved.len() as u32);
-        Frame { spills, slots, size, saved, calls }
+        Frame { spills, slots, size, saved, saved_vectors, calls }
     }
 }

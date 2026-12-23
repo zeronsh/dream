@@ -123,6 +123,7 @@ impl LineProgram {
 }
 
 pub const FRAME_ADDRESS: usize = 8;
+const LOOP_OF_PROBES: usize = 27;
 
 pub fn put_frame(arch: Arch, code: &Code, out: &mut Vec<u8>) {
     let entry = match arch {
@@ -151,14 +152,17 @@ pub fn common_frame_entry(arch: Arch) -> Vec<u8> {
     out
 }
 
-enum PrologueStep {
+pub enum PrologueStep {
     Push(u8),
     Reserve(u32),
     FramePointer,
+    Probes,
 }
 
-fn prologue_step(code: &[u8]) -> Option<(usize, PrologueStep)> {
+pub fn prologue_step(code: &[u8]) -> Option<(usize, PrologueStep)> {
     match *code {
+        [0x50, 0x48, 0xc7, 0xc0, ..] => Some((LOOP_OF_PROBES, PrologueStep::Probes)),
+        [0x85, 0xa4, 0x24, ..] => Some((7, PrologueStep::Probes)),
         [op @ 0x50..=0x57, ..] => Some((1, PrologueStep::Push(op & 7))),
         [0x41, op @ 0x50..=0x57, ..] => Some((2, PrologueStep::Push(8 | op & 7))),
         [0x48, 0x83, 0xec, n, ..] => Some((4, PrologueStep::Reserve(n as i8 as u32))),
@@ -221,6 +225,7 @@ impl FrameRules {
                     self.save((DWARF_REGISTER[r as usize], depth));
                 }
                 PrologueStep::Reserve(n) => depth = depth.wrapping_add(n),
+                PrologueStep::Probes => continue,
                 PrologueStep::FramePointer => {
                     self.body.extend([CFA_DEF_CFA_REGISTER, DWARF_RBP]);
                     return;
@@ -299,6 +304,7 @@ fn frame_entry(c: &Code) -> Vec<u8> {
                 break;
             }
             PrologueStep::FramePointer => break,
+            PrologueStep::Probes => continue,
         }
         steps.push((at, step));
     }

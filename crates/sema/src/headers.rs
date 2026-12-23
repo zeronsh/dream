@@ -127,7 +127,20 @@ impl Cx<'_> {
                         _ => diags.push(Diag::error("E0104", at.span, format!("`@align` takes one power of two up to {MOST_ALIGN}, as in `@align(64)`"))),
                     }
                 }
-                Head::Adt(Adt { generics: g, linear, is_enum: false, ordered: has(sym::ORDERED) || c.is_some(), c, align, variants: vec![v], invariant })
+                let lends = a.attrs[it.attrs].iter().find(|x| x.name.sym == sym::LENDS).and_then(|at| {
+                    let method = |e: ast::ExprId| if let ExprKind::Path(p) = a.exprs[e].kind { a.single_ident(p) } else { None };
+                    let said = |e: ast::ExprId| if let ExprKind::Str(s) = a.exprs[e].kind { Some(s) } else { None };
+                    let found = match a.expr_lists[at.args] {
+                        [m] => method(m).map(|m| Lends { method: m.sym, advice: sym::EMPTY }),
+                        [m, s] => method(m).zip(said(s)).map(|(m, advice)| Lends { method: m.sym, advice }),
+                        _ => None,
+                    };
+                    if found.is_none() {
+                        diags.push(Diag::error("E0104", at.span, "`@lends` takes the name of a method that lends what the value holds, and if wanted a text for who tries to change it, as in `@lends(inside, \"use `set`\")`"));
+                    }
+                    found
+                });
+                Head::Adt(Adt { generics: g, linear, is_enum: false, ordered: has(sym::ORDERED) || c.is_some(), c, align, lends, variants: vec![v], invariant })
             }
             ItemKind::Enum { generics, variants } => {
                 let g = self.generics(a, src.scope, None, generics, (None, &[]), &[], diags);
@@ -141,7 +154,7 @@ impl Cx<'_> {
                         Variant { name: v.name.sym, fields: self.fields(a, src, &g, v.fields, diags), tuple: v.shape == ast::VariantShape::Tuple }
                     })
                     .collect();
-                Head::Adt(Adt { generics: g, linear: false, is_enum: true, ordered: false, c: None, align: 1, variants: vs, invariant: None })
+                Head::Adt(Adt { generics: g, linear: false, is_enum: true, ordered: false, c: None, align: 1, lends: None, variants: vs, invariant: None })
             }
             ItemKind::Trait { generics, supers, items } => {
                 let me = Ty::param(0, sym::SELF_TYPE);
