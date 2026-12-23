@@ -6,7 +6,7 @@ use std::marker::PhantomData;
 
 const BYTES32: Type = Type::I8.vec(32);
 const BYTES16: Type = Type::I8.vec(16);
-const LONG_FILL: i64 = 1 << 20;
+const TWO: i64 = 64;
 
 pub fn expand_ops<M: Machine>(f: &Function, cpu: &Cpu, wide: bool) -> Option<Function> {
     let work: Vec<Block> = f.blocks.iter_enumerated().filter(|(_, d)| d.insts.iter().any(|i| M::needs_expansion(f, cpu, wide, d.cold, &f.insts[*i].op))).map(|b| b.0).collect();
@@ -348,6 +348,17 @@ impl<M: Machine> Expander<'_, M> {
         }
     }
 
+    fn left_whole(&mut self, from: Option<i64>, n: Value, op: Inst, done: Block) {
+        let Some(from) = from.filter(|&from| self.b.f.as_iconst(n).is_none_or(|k| k >= from)) else { return };
+        let (long, loops) = (self.b.block(), self.b.block());
+        self.at_least(n, from, long, loops);
+        self.b.f.blocks[long].cold = from >= 1 << 20;
+        self.b.switch_to(long);
+        self.b.emit(op);
+        self.b.jump(done, &[]);
+        self.b.switch_to(loops);
+    }
+
     fn copy_bytes(&mut self, d: Value, s: Value, n: Value, overlap: bool) -> Inst {
         let done = self.b.block();
         let (large, small) = (self.b.block(), self.b.block());
@@ -370,6 +381,9 @@ impl<M: Machine> Expander<'_, M> {
         self.b.jump(done, &[]);
 
         self.b.switch_to(large);
+        if !overlap {
+            self.left_whole(M::COPIES, n, Inst::MemCopy(d, s, n, 0), done);
+        }
         let (st, dt) = (self.at(s, n, 32), self.at(d, n, 32));
         let (head, tail) = (self.get(BYTES32, s), self.get(BYTES32, st));
         let width = self.b.i64(32);
@@ -403,7 +417,11 @@ impl<M: Machine> Expander<'_, M> {
             self.b.jump(forward, &[]);
         }
         self.b.switch_to(forward);
-        self.up_to(limit, &mut |e, at| e.copy_all(d, s, at));
+        if !overlap && M::COPIES == Some(TWO) {
+            self.put(head, d);
+        } else {
+            self.up_to(limit, &mut |e, at| e.copy_all(d, s, at));
+        }
         self.put(tail, dt);
         self.b.jump(done, &[]);
         self.b.switch_to(done);
@@ -482,24 +500,20 @@ impl<M: Machine> Expander<'_, M> {
         self.put(c, d);
         self.b.jump(done, &[]);
         self.b.switch_to(large);
-        if M::FILLS && self.b.f.as_iconst(n).is_none_or(|k| k >= LONG_FILL) {
-            let (long, loops) = (self.b.block(), self.b.block());
-            self.at_least(n, LONG_FILL, long, loops);
-            self.b.f.blocks[long].cold = true;
-            self.b.switch_to(long);
-            self.b.emit(Inst::MemSet(d, c, n, 0));
-            self.b.jump(done, &[]);
-            self.b.switch_to(loops);
-        }
+        self.left_whole(M::FILLS, n, Inst::MemSet(d, c, n, 0), done);
         let dt = self.at(d, n, 32);
         let back = self.b.i64(32);
-        let limit = self.b.bin(BinOp::Sub, n, back);
-        self.up_to(limit, &mut |e, at| {
-            for &(i, k) in at {
-                let q = e.b.addr(d, i, 1, k);
-                e.put(v, q);
-            }
-        });
+        if M::FILLS == Some(TWO) {
+            self.put(v, d);
+        } else {
+            let limit = self.b.bin(BinOp::Sub, n, back);
+            self.up_to(limit, &mut |e, at| {
+                for &(i, k) in at {
+                    let q = e.b.addr(d, i, 1, k);
+                    e.put(v, q);
+                }
+            });
+        }
         self.put(v, dt);
         self.b.jump(done, &[]);
         self.b.switch_to(done);

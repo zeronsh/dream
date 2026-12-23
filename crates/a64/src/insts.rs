@@ -189,6 +189,9 @@ pub trait Encode {
         debug_assert!(k << p.log2() == off && (-64..64).contains(&k), "offset {off} does not fit");
         self.word(p.0 | mode | (k as u32 & 0x7f) << 15 | u.enc() << 10 | b.enc() << 5 | t.enc());
     }
+    fn zero_line(&mut self, at: Reg) {
+        self.word(0xd50b_7420 | at.enc());
+    }
     fn prefetch(&mut self, hint: u32, m: Mem) {
         self.load(PRFM, Reg(hint as u8), m);
     }

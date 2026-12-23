@@ -375,7 +375,7 @@ fn memory_blocks() {
 fn long_fills() {
     const LONG: usize = 1 << 20;
     let mut r = Rng::new(6);
-    for size in [LONG - 1, LONG, LONG + 1, LONG + 4099] {
+    for size in [1 << 14, (1 << 15) - 1, 1 << 15, (1 << 15) + 77, LONG - 1, LONG, LONG + 1, LONG + 4099] {
         for op in 2..5 {
             for dynamic in [false, true] {
                 let (m, main) = memory_program(op, size as i64, dynamic, 0);

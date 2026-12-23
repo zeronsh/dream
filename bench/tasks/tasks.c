@@ -21,7 +21,13 @@ static _Thread_local Task *current, *spare, root;
 static _Thread_local void (*idle)(void);
 
 void swap(void **from, void *to);
+#ifdef __aarch64__
+#define SAVED 20
+__asm__(".text\nswap:\n sub sp, sp, #176\n stp d8, d9, [sp]\n stp d10, d11, [sp, #16]\n stp d12, d13, [sp, #32]\n stp d14, d15, [sp, #48]\n stp x19, x20, [sp, #64]\n stp x21, x22, [sp, #80]\n stp x23, x24, [sp, #96]\n stp x25, x26, [sp, #112]\n stp x27, x28, [sp, #128]\n str x29, [sp, #144]\n str x30, [sp, #160]\n mov x9, sp\n str x9, [x0]\n mov sp, x1\n ldp d8, d9, [sp]\n ldp d10, d11, [sp, #16]\n ldp d12, d13, [sp, #32]\n ldp d14, d15, [sp, #48]\n ldp x19, x20, [sp, #64]\n ldp x21, x22, [sp, #80]\n ldp x23, x24, [sp, #96]\n ldp x25, x26, [sp, #112]\n ldp x27, x28, [sp, #128]\n ldr x29, [sp, #144]\n ldr x30, [sp, #160]\n add sp, sp, #176\n ret\n");
+#else
+#define SAVED 6
 __asm__(".text\nswap:\n push %rbp\n push %rbx\n push %r12\n push %r13\n push %r14\n push %r15\n mov %rsp,(%rdi)\n mov %rsi,%rsp\n pop %r15\n pop %r14\n pop %r13\n pop %r12\n pop %rbx\n pop %rbp\n ret\n");
+#endif
 
 static inline void push(Queue *q, Task *t) { t->next = 0; if (q->last) q->last->next = t; else q->first = t; q->last = t; }
 static inline Task *pop(Queue *q) { Task *t = q->first; if (t && !(q->first = t->next)) q->last = 0; return t; }
@@ -52,7 +58,7 @@ static Task *spawn(void (*body)(void *), void *arg) {
     }
     void **sp = (void **)((uintptr_t)t & ~63ul) - 2;
     *sp = (void *)entry;
-    t->sp = sp - 6;
+    t->sp = sp - SAVED;
     t->body = body, t->arg = arg, t->joiner = 0, t->done = 0;
     push(&ready, t);
     return t;

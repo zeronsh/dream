@@ -1,5 +1,5 @@
 use super::address::{load_form, store_form};
-use super::memory::{COMPARES, EXCHANGES};
+use super::memory::{COMPARES, EXCHANGES, MANY_LINES, LINE};
 use super::compare::{BY_MASK, CLEAR, NOT_ZERO, ZERO};
 use super::{A64, ALWAYS, FAR, MInst, Op, V31};
 use crate::emit::{Assembler, Emit};
@@ -199,6 +199,8 @@ impl Emit<A64> for Emitter<'_> {
                 }
             }
             Op::Exclusive => self.exclusive(i),
+            Op::FillLines => self.fill_lines(i),
+            Op::CopyLines => self.copy_lines(),
             Op::SwitchStack => self.switch_stack(),
             Op::Ret => {
                 self.epilogue();
@@ -649,6 +651,73 @@ impl Emitter<'_> {
         self.asm.store_exclusive(if release { STLXR } else { STXR }, size, FAR, x, b);
         self.asm.cbnz(Width::W, FAR, again);
         self.asm.bind(done);
+    }
+    fn fill_lines(&mut self, i: &MInst) {
+        let (v, d, n) = (self.r(0), self.r(1), self.r(2));
+        let (few, last) = (self.asm.label(), self.asm.label());
+        self.lines(STP_Q, [v; 4], d);
+        if i.imm != 0 {
+            self.asm.alu_imm12(SUBS, Width::X, Reg::ZR, n, 1 << 12 | MANY_LINES >> 12);
+            self.asm.b_if(Cond::Lo, few);
+            self.asm.mrs(Reg::X16, DCZID_EL0);
+            self.asm.alu_imm12(SUBS, Width::X, Reg::ZR, Reg::X16, LINE.ilog2() - 2);
+            self.asm.b_if(Cond::Ne, few);
+            self.first_and_last_line(d, n);
+            let again = self.asm.label();
+            self.asm.bind(again);
+            self.asm.zero_line(Reg::X16);
+            self.asm.alu_imm12(ADD, Width::X, Reg::X16, Reg::X16, LINE);
+            self.asm.alu(SUBS, Width::X, Reg::ZR, Reg::X16, FAR);
+            self.asm.b_if(Cond::Lo, again);
+            self.asm.b(last);
+        }
+        self.asm.bind(few);
+        self.first_and_last_line(d, n);
+        self.asm.alu(SUBS, Width::X, Reg::ZR, Reg::X16, FAR);
+        self.asm.b_if(Cond::Hs, last);
+        let again = self.asm.label();
+        self.asm.bind(again);
+        self.lines(STP_Q, [v; 4], Reg::X16);
+        self.asm.alu_imm12(ADD, Width::X, Reg::X16, Reg::X16, LINE);
+        self.asm.alu(SUBS, Width::X, Reg::ZR, Reg::X16, FAR);
+        self.asm.b_if(Cond::Lo, again);
+        self.asm.bind(last);
+        self.lines(STP_Q, [v; 4], FAR);
+    }
+    fn copy_lines(&mut self) {
+        let held = [self.r(0), self.r(1), self.r(2), V31];
+        let (from, d, s, n) = (self.r(3), self.r(4), self.r(5), self.r(6));
+        let last = self.asm.label();
+        self.lines(LDP_Q, held, s);
+        self.lines(STP_Q, held, d);
+        self.first_and_last_line(d, n);
+        self.asm.alu(SUB, Width::X, from, Reg::X16, d);
+        self.asm.alu(ADD, Width::X, from, from, s);
+        self.asm.alu(SUBS, Width::X, Reg::ZR, Reg::X16, FAR);
+        self.asm.b_if(Cond::Hs, last);
+        let again = self.asm.label();
+        self.asm.bind(again);
+        self.lines(LDP_Q, held, from);
+        self.asm.alu_imm12(ADD, Width::X, from, from, LINE);
+        self.lines(STP_Q, held, Reg::X16);
+        self.asm.alu_imm12(ADD, Width::X, Reg::X16, Reg::X16, LINE);
+        self.asm.alu(SUBS, Width::X, Reg::ZR, Reg::X16, FAR);
+        self.asm.b_if(Cond::Lo, again);
+        self.asm.bind(last);
+        self.asm.alu(SUB, Width::X, Reg::X16, Reg::X16, FAR);
+        self.asm.alu(SUB, Width::X, from, from, Reg::X16);
+        self.lines(LDP_Q, held, from);
+        self.lines(STP_Q, held, FAR);
+    }
+    fn lines(&mut self, p: Pair, v: [Reg; 4], at: Reg) {
+        self.asm.pair(p, v[0], v[1], Mem::base(at));
+        self.asm.pair(p, v[2], v[3], Mem::Off(at, 32));
+    }
+    fn first_and_last_line(&mut self, d: Reg, n: Reg) {
+        self.asm.alu(ADD, Width::X, FAR, d, n);
+        self.asm.alu_imm12(SUB, Width::X, FAR, FAR, LINE);
+        self.asm.alu_imm12(ADD, Width::X, Reg::X16, d, LINE);
+        self.asm.logic_field(AND, Width::X, Reg::X16, Reg::X16, imm::logical(!(LINE as u64 - 1), 64).unwrap());
     }
     fn switch_stack(&mut self) {
         const IMAGE: [(Reg, Reg); 9] =

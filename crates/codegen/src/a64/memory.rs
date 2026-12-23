@@ -10,6 +10,8 @@ use dream_ir::*;
 
 pub const INLINE_COPY: i64 = 128;
 pub const INLINE_EQ: i64 = 64;
+pub const LINE: u32 = 64;
+pub const MANY_LINES: u32 = 1 << 15;
 const WHOLE: u32 = 16;
 pub const EXCHANGES: [(Rmw, Option<Alu>); 5] = [(LDADD, Some(ADD)), (LDCLR, Some(BIC)), (LDSET, Some(ORR)), (LDEOR, Some(EOR)), (SWP, None)];
 pub const COMPARES: u8 = EXCHANGES.len() as u8;
@@ -52,10 +54,18 @@ impl Isel<'_, A64> {
         self.store_as(store_form(vec, size), v, am, MInst::WRITES);
     }
     pub fn mem_copy(&mut self, d: Value, s: Value, n: Value) {
+        if self.is_long(n) {
+            let uses = [d, s, n].map(|v| Opnd::reg(self.reg(v)));
+            let defs = [self.vec(16), self.vec(16), self.vec(16), self.gpr()].map(|v| Opnd::reg(v).early());
+            return self.push(MInst { flags: EVERYTHING, ..MInst::new(Op::CopyLines, 8) }, &defs, &uses);
+        }
         self.copy_chunks(d, s, n, 2);
     }
     pub fn mem_move(&mut self, d: Value, s: Value, n: Value) {
         self.copy_chunks(d, s, n, usize::MAX);
+    }
+    fn is_long(&self, n: Value) -> bool {
+        self.iconst(n).is_none_or(|k| !(0..=INLINE_COPY).contains(&k))
     }
     fn copy_chunks(&mut self, d: Value, s: Value, n: Value, at_once: usize) {
         let n = self.iconst(n).filter(|k| (0..=INLINE_COPY).contains(k)).expect("a copy of unknown length must be expanded") as u32;
@@ -70,26 +80,28 @@ impl Isel<'_, A64> {
             }
         }
     }
+    fn sixteen_of(&mut self, b: Value) -> VReg {
+        if let Some(c) = self.iconst(b) {
+            return self.rodata(&[c as u8; 16]);
+        }
+        let x = self.reg(b);
+        let v = self.vec(16);
+        self.put(Kind::VBroadcastGpr, word(|e| e.dup(Arr::B16, V, O)), v, &[x]);
+        v
+    }
     pub fn mem_set(&mut self, d: Value, b: Value, n: Value) {
-        let n = self.iconst(n).filter(|k| (0..=INLINE_COPY).contains(k)).expect("a fill of unknown length must be expanded") as u32;
+        if self.is_long(n) {
+            let v = self.sixteen_of(b);
+            let uses = [v, self.reg(d), self.reg(n)].map(Opnd::reg);
+            let whole_lines = self.iconst(b).is_some_and(|c| c as u8 == 0) && self.iconst(n).is_none_or(|k| k >= MANY_LINES as i64);
+            return self.push(MInst { imm: whole_lines as i32, flags: EVERYTHING, ..MInst::new(Op::FillLines, 8) }, &[], &uses);
+        }
+        let n = self.iconst(n).unwrap() as u32;
         if n == 0 {
             return;
         }
         let to = self.near_enough(d, n);
-        let known = self.iconst(b).map(|c| c as u8);
-        let v = if known == Some(0) && n < WHOLE {
-            self.int(0)
-        } else {
-            match known {
-                Some(c) => self.rodata(&[c; 16]),
-                None => {
-                    let x = self.reg(b);
-                    let v = self.vec(16);
-                    self.put(Kind::VBroadcastGpr, word(|e| e.dup(Arr::B16, V, O)), v, &[x]);
-                    v
-                }
-            }
-        };
+        let v = if n < WHOLE && self.iconst(b).is_some_and(|c| c as u8 == 0) { self.int(0) } else { self.sixteen_of(b) };
         for (at, size) in chunks(n) {
             self.store_chunk(v, to.offset(at as i32), size);
         }

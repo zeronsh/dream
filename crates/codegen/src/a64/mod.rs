@@ -54,6 +54,8 @@ pub enum Op {
     Syscall,
     SwitchStack,
     Exclusive,
+    FillLines,
+    CopyLines,
     BlackBox,
     TrapIf,
     Jmp,
@@ -189,7 +191,8 @@ impl Machine for A64 {
     const RETURN_ADDRESS: u32 = 0;
     const EXCHANGES_VECTORS: bool = true;
     const MASKS: bool = false;
-    const FILLS: bool = false;
+    const FILLS: Option<i64> = Some(64);
+    const COPIES: Option<i64> = Some(64);
     const SET_ON_ENTRY: RegSet = RegSet(1 << abi::THREAD.0);
     fn expand(f: &Function, cpu: &Cpu) -> Option<Function> {
         expand::expand(f, cpu)
@@ -267,7 +270,7 @@ impl Machine for A64 {
         match i.op {
             Op::Plain => i.has(SETS),
             Op::Carry => true,
-            Op::Call | Op::CallInd | Op::Syscall | Op::SwitchStack | Op::Exclusive => true,
+            Op::Call | Op::CallInd | Op::Syscall | Op::SwitchStack | Op::Exclusive | Op::FillLines | Op::CopyLines => true,
             _ => false,
         }
     }

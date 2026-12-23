@@ -183,7 +183,7 @@ family! { Rmw;
 family! { Sync; LDAR = 0x08df_fc00; STLR = 0x089f_fc00; LDAPR = 0x38bf_c000; LDXR = 0x085f_7c00; LDAXR = 0x085f_fc00; }
 family! { StoreX; STXR = 0x0800_7c00; STLXR = 0x0800_fc00; }
 family! { Barrier; DMB_ISHLD = 0xd503_39bf; DMB_ISHST = 0xd503_3abf; DMB_ISH = 0xd503_3bbf; DSB_ISH = 0xd503_3b9f; ISB = 0xd503_3fdf; }
-family! { SysReg; NZCV = 0x001b_4200; FPCR = 0x001b_4400; FPSR = 0x001b_4420; TPIDR_EL0 = 0x001b_d040; TPIDRRO_EL0 = 0x001b_d060; CNTFRQ_EL0 = 0x001b_e000; CNTVCT_EL0 = 0x001b_e040; }
+family! { SysReg; NZCV = 0x001b_4200; FPCR = 0x001b_4400; FPSR = 0x001b_4420; TPIDR_EL0 = 0x001b_d040; TPIDRRO_EL0 = 0x001b_d060; DCZID_EL0 = 0x001b_00e0; CNTFRQ_EL0 = 0x001b_e000; CNTVCT_EL0 = 0x001b_e040; }
 
 family! { Fp3;
     FMUL_S = 0x1e20_0800; FDIV_S = 0x1e20_1800; FADD_S = 0x1e20_2800; FSUB_S = 0x1e20_3800; FMAX_S = 0x1e20_4800; FMIN_S = 0x1e20_5800;
