@@ -1,6 +1,6 @@
 use std.intrinsics.{
-    ctz, simd_and, simd_reinterpret, simd_eq, simd_load, simd_mask, simd_or, simd_shr,
-    simd_shuffle_bytes, simd_splat, slice_ptr
+    ctz, simd_and, simd_eq, simd_load, simd_mask, simd_or, simd_shr, simd_shuffle_bytes, simd_splat,
+    slice_ptr
 }
 use std.option.Option
 use std.patternsteps.{free_rows, utf8_byte, width_of}
@@ -218,7 +218,14 @@ fn joined(left: [Vec<ByteSet>], right: [Vec<ByteSet>]) -> Vec<Vec<ByteSet>>
 {
     var all: Vec<Vec<ByteSet>> = []
     for s in left { all.push(s.clone()) }
-    for s in right { all.push(s.clone()) }
+    for s in right {
+        if s.len == 1 && all.len > 0 && all[all.len - 1].len == 1 {
+            let last = all.len - 1
+            all[last][0].unite(s[0])
+        } else {
+            all.push(s.clone())
+        }
+    }
     all
 }
 
@@ -898,99 +905,119 @@ impl Finder {
         if from > bytes.len || bytes.len - from < self.shortest { return None }
         match self.pair {
             Some(pair) => {
-                let at = self.next_pair(pair, bytes, from)?
+                let reach = max(pair.first_at, pair.second_at)
+                let at = if bytes.len >= 32 + reach {
+                    self.next_pair<32>(pair, bytes, from)?
+                } else if bytes.len >= 16 + reach {
+                    self.next_pair<16>(pair, bytes, from)?
+                } else {
+                    self.next_pair_slowly(pair, bytes, from)?
+                }
                 Some((at, 0))
             }
-            None => self.next_masked(bytes, from)
+            None => {
+                let reach = self.window + self.places - 1
+                if bytes.len >= 32 + reach {
+                    self.next_masked<32>(bytes, from)
+                } else if bytes.len >= 16 + reach {
+                    self.next_masked<16>(bytes, from)
+                } else {
+                    self.next_masked_slowly(bytes, from)
+                }
+            }
         }
     }
 
-    fn next_pair(self, pair: Shape, bytes: [u8], from: usize) -> Option<usize> {
+    @inline
+    fn next_pair<const N: usize>(self, pair: Shape, bytes: [u8], from: usize) -> Option<usize>
+        requires N <= 32
+    {
         let p = slice_ptr(bytes)
-        let last = bytes.len - self.shortest
-        let or_first: Simd<u8, 32> = simd_splat(pair.or_first)
-        let first: Simd<u8, 32> = simd_splat(pair.first)
-        let or_second: Simd<u8, 32> = simd_splat(pair.or_second)
-        let second: Simd<u8, 32> = simd_splat(pair.second)
-        let reach = max(pair.first_at, pair.second_at)
+        let or_first: Simd<u8, N> = simd_splat(pair.or_first)
+        let first: Simd<u8, N> = simd_splat(pair.first)
+        let or_second: Simd<u8, N> = simd_splat(pair.or_second)
+        let second: Simd<u8, N> = simd_splat(pair.second)
         let hits = |at: usize| {
-            let a = simd_eq(simd_or(simd_load<u8, 32>(p.add(at + pair.first_at)), or_first), first)
+            let a = simd_eq(simd_or(simd_load<u8, N>(p.add(at + pair.first_at)), or_first), first)
             let b =
-                simd_eq(simd_or(simd_load<u8, 32>(p.add(at + pair.second_at)), or_second), second)
+                simd_eq(simd_or(simd_load<u8, N>(p.add(at + pair.second_at)), or_second), second)
             simd_and(a, b)
         }
+        let end = bytes.len - N - max(pair.first_at, pair.second_at)
         var i = from
-        while i <= last {
-            while i + 128 + reach <= bytes.len {
+        while i <= end {
+            while N == 32 && i + 96 <= end {
                 let (a, b, c, d) = (hits(i), hits(i + 32), hits(i + 64), hits(i + 96))
                 if simd_mask(simd_or(simd_or(a, b), simd_or(c, d))) != 0 { break }
                 i += 128
             }
-            if i + 32 + reach > bytes.len { break }
+            if i > end { break }
             var mask = simd_mask(hits(i))
             while mask != 0 {
                 let at = i + ctz(mask) as usize
                 mask &= mask -% 1
                 if self.fits(bytes, 0, at) { return Some(at) }
             }
-            i += 32
+            i += N
         }
-        if i <= last && bytes.len >= 32 + reach {
-            let at = bytes.len - 32 - reach
-            if i >= at {
-                var mask = simd_mask(hits(at)) & (u32.MAX <<% (i - at) as u32)
-                while mask != 0 {
-                    let place = at + ctz(mask) as usize
-                    mask &= mask -% 1
-                    if self.fits(bytes, 0, place) { return Some(place) }
-                }
-                return None
-            }
-        }
-        while i <= last {
-            if bytes[i + pair.first_at] | pair.or_first == pair.first && self.fits(bytes, 0, i) {
-                return Some(i)
-            }
-            i += 1
+        if i - end >= N { return None }
+        var mask = simd_mask(hits(end)) & (u32.MAX << (i - end) as u32)
+        while mask != 0 {
+            let at = end + ctz(mask) as usize
+            mask &= mask -% 1
+            if self.fits(bytes, 0, at) { return Some(at) }
         }
         None
     }
 
-    fn next_masked(self, bytes: [u8], from: usize) -> Option<(usize, usize)> {
+    fn next_pair_slowly(self, pair: Shape, bytes: [u8], from: usize) -> Option<usize> {
+        for i in from..=bytes.len - self.shortest {
+            if bytes[i + pair.first_at] | pair.or_first == pair.first && self.fits(bytes, 0, i) {
+                return Some(i)
+            }
+        }
+        None
+    }
+
+    @inline
+    fn next_masked<const N: usize>(self, bytes: [u8], from: usize) -> Option<(usize, usize)>
+        requires N <= 32
+    {
         let p = slice_ptr(bytes)
-        let last = bytes.len - self.shortest
         let window = self.window
         let places = self.places
-        let nibble: Simd<u8, 32> = simd_splat(15u8)
-        let zero: Simd<u8, 32> = simd_splat(0u8)
-        let low_a = simd_load<u8, 32>(slice_ptr(self.low[0]))
-        let high_a = simd_load<u8, 32>(slice_ptr(self.high[0]))
-        let low_b = simd_load<u8, 32>(slice_ptr(self.low[1]))
-        let high_b = simd_load<u8, 32>(slice_ptr(self.high[1]))
-        let low_c = simd_load<u8, 32>(slice_ptr(self.low[2]))
-        let high_c = simd_load<u8, 32>(slice_ptr(self.high[2]))
-        let low_d = simd_load<u8, 32>(slice_ptr(self.low[3]))
-        let high_d = simd_load<u8, 32>(slice_ptr(self.high[3]))
-        let classed = |at: usize, low: Simd<u8, 32>, high: Simd<u8, 32>| {
-            let v = simd_load<u8, 32>(p.add(at))
-            let above = simd_and(high_halves(v), nibble)
-            simd_and(simd_shuffle_bytes(low, simd_and(v, nibble)), simd_shuffle_bytes(high, above))
+        let nibble: Simd<u8, N> = simd_splat(15u8)
+        let zero: Simd<u8, N> = simd_splat(0u8)
+        let low_a = simd_load<u8, N>(slice_ptr(self.low[0]))
+        let high_a = simd_load<u8, N>(slice_ptr(self.high[0]))
+        let low_b = simd_load<u8, N>(slice_ptr(self.low[1]))
+        let high_b = simd_load<u8, N>(slice_ptr(self.high[1]))
+        let low_c = simd_load<u8, N>(slice_ptr(self.low[2]))
+        let high_c = simd_load<u8, N>(slice_ptr(self.high[2]))
+        let low_d = simd_load<u8, N>(slice_ptr(self.low[3]))
+        let high_d = simd_load<u8, N>(slice_ptr(self.high[3]))
+        let classed = |at: usize, low: Simd<u8, N>, high: Simd<u8, N>| {
+            let v = simd_load<u8, N>(p.add(at))
+            simd_and(
+                simd_shuffle_bytes(low, simd_and(v, nibble)),
+                simd_shuffle_bytes(high, simd_shr(v, 4))
+            )
         }
-        var found = [0u8; 32]
+        var found = [0u8; N]
+        let end = bytes.len - N - (window + places - 1)
         var i = from
-        let reach = window + places - 1
         var skipped = 0u32
-        while i <= last && bytes.len >= 32 + reach {
-            if i > bytes.len - 32 - reach {
-                skipped = (i + 32 + reach - bytes.len) as u32
-                if skipped >= 32 { return None }
-                i = bytes.len - 32 - reach
+        loop {
+            if i > end {
+                if i - end >= N { return None }
+                skipped = (i - end) as u32
+                i = end
             }
             var bits = classed(i + window, low_a, high_a)
             if places > 1 { bits = simd_and(bits, classed(i + window + 1, low_b, high_b)) }
             if places > 2 { bits = simd_and(bits, classed(i + window + 2, low_c, high_c)) }
             if places > 3 { bits = simd_and(bits, classed(i + window + 3, low_d, high_d)) }
-            var mask = ~simd_mask(simd_eq(bits, zero)) & (u32.MAX << skipped)
+            var mask = ~simd_mask(simd_eq(bits, zero)) & every<N>() & (u32.MAX << skipped)
             if mask != 0 {
                 bits.store(mut found)
                 while mask != 0 {
@@ -1003,20 +1030,25 @@ impl Finder {
                 }
             }
             if skipped > 0 { return None }
-            i += 32
+            i += N
         }
-        while i <= last {
+    }
+
+    fn next_masked_slowly(self, bytes: [u8], from: usize) -> Option<(usize, usize)> {
+        for i in from..=bytes.len - self.shortest {
             var hint = 255u8
-            for k in 0..places {
-                let b = bytes[i + window + k]
+            for k in 0..self.places {
+                let b = bytes[i + self.window + k]
                 hint &= self.low[k][(b & 15) as usize] & self.high[k][(b >> 4) as usize]
             }
             if hint != 0 && self.any_at(bytes, i, hint) is Some(index) { return Some((i, index)) }
-            i += 1
         }
         None
     }
 }
+
+@inline
+fn every<const N: usize>() -> u32 { if N == 32 { u32.MAX } else { (1u32 << N as u32) - 1 } }
 
 fn pair_of(sequence: [ByteSet]) -> Option<Shape> {
     var best: Option<(f64, usize)> = None
@@ -1041,11 +1073,6 @@ fn pair_of(sequence: [ByteSet]) -> Option<Shape> {
     let (or_first, first) = folded_byte(sequence[first_at])?
     let (or_second, second) = folded_byte(sequence[second_at])?
     Some(Shape { or_first, first, or_second, second, first_at, second_at })
-}
-
-@inline
-fn high_halves(v: Simd<u8, 32>) -> Simd<u8, 32> {
-    simd_reinterpret<u16, u8, 16, 32>(simd_shr(simd_reinterpret<u8, u16, 32, 16>(v), 4))
 }
 
 fn literals(text: str, options: Options = Options {}) -> Literals
@@ -1151,7 +1178,7 @@ impl Stretch {
                 i = bytes.len - 32
             }
             let v = simd_load<u8, 32>(p.add(i))
-            let above = simd_and(high_halves(v), nibble)
+            let above = simd_shr(v, 4)
             let bits = simd_and(
                 simd_shuffle_bytes(low, simd_and(v, nibble)),
                 simd_shuffle_bytes(high, above)
@@ -1252,7 +1279,7 @@ impl Row {
             let v = simd_load<u8, 32>(p.add(at))
             let bits = simd_and(
                 simd_shuffle_bytes(low, simd_and(v, nibble)),
-                simd_shuffle_bytes(high, simd_and(high_halves(v), nibble))
+                simd_shuffle_bytes(high, simd_shr(v, 4))
             )
             let ascii = ~simd_mask(simd_eq(bits, zero))
             if beyond { ascii | simd_mask(v) } else { ascii }
@@ -1322,6 +1349,7 @@ test "literals that a match must contain" {
     expect wanted("[a-z]+_SUSPEND")? == " inner #_SUSPEND"
     expect wanted("Holmes.*Watson")? == "prefix Holmes"
     expect wanted("Holmes.*Quux")? == "prefix Holmes inner Quux"
+    expect wanted("(a|z)([bq]|x|c|de)w")? == "exact ##w|#dew"
     expect wanted("wq", Options { ignore_case: true })? == "exact ~w~q"
     expect wanted("ab*c")? == "" && wanted(".")? == ""
 }
