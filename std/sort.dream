@@ -1216,6 +1216,17 @@ impl Beside for u64 {
     fn number(self) -> u64 { self }
 }
 
+impl Beside for Option<ptr<u8>> {
+    @inline
+    fn number(self) -> u64 {
+        match self {
+            Some(word) => word.address() as u64
+            None => 0
+        }
+    }
+}
+
+@ordered
 struct Packed<R> {
     head: u64
     at: u64
@@ -1487,7 +1498,7 @@ fn sort_whole_texts<T: Ord>(p: ptr<Held<T>>, n: usize)
     if n <= TINY { return sort_tiny(p, n, less) }
     if for_size() { return sort_long_texts(p, n, less) }
     if runs_up_to(p, n, 1, less) <= 1 { return }
-    if n < u32.MAX as usize && (sort_in_place<T, ()>(p, n) || sort_in_place<T, u64>(p, n)) { return }
+    if n < u32.MAX as usize && (sort_in_place<T, ()>(p, n) || sort_in_place<T, Option<ptr<u8>>>(p, n)) { return }
     sort_long_texts(p, n, less)
 }
 
