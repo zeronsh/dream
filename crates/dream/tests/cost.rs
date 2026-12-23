@@ -21,7 +21,7 @@ const SIZES: [(&str, &str, u64); 11] = [
     ("bench/programs/json", "-O", 113_500),
     ("bench/programs/word_count", "-O", 49_500),
     ("bench/large/database", "-O", 277_000),
-    ("apps/dfd/main", "--small", 651_000),
+    ("apps/dfd/main", "--small", 660_000),
     ("apps/djq/main", "--small", 874_000),
 ];
 const TRACE_ME: i64 = 0;

@@ -1462,8 +1462,7 @@ pub fn call_back(at: usize)
 
 @internal
 pub fn has_others_ready() -> bool {
-    let l = active_loop().peek()
-    l.ready.first != 0 || l.later.first != 0
+    of_loop_here(false, |l| l.ready.first != 0 || l.later.first != 0)
 }
 
 @internal
