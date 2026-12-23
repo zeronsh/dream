@@ -22,11 +22,11 @@ fn main(args: [str])
     needs Out, Alloc
 {
     let n = args.len as f32
-    var a = [0.0f32; 64]
-    for k in 0..64usize { a[k] = k as f32 + n }
-    var c = [0.0f32; 64]
+    var a = [0.0f32; 1024]
+    for k in 0..1024usize { a[k] = k as f32 + n }
+    var c = [0.0f32; 1024]
     turn(a, a, mut c)
     var all: Vec<Body> = (0..21).map(|k| Body { at: [0.0, 1.0, 2.0], speed: [k as f32, n, 3.0] }).collect()
     move_all(mut all, n + 0.5)
-    Out.println("{c[62]} {c[63]} {all[20].at:?} {all[20].speed:?}")
+    Out.println("{c[1022]} {c[1023]} {all[20].at:?} {all[20].speed:?}")
 }
