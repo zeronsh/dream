@@ -2,7 +2,7 @@ use dream_base::json::Json;
 use dream_base::par::par_for;
 use dream_interp::rng::Rng;
 use std::collections::HashSet;
-use std::io::Write as _;
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::{LazyLock, Once};
@@ -635,16 +635,18 @@ fn write_when_free(path: &Path, bytes: &[u8]) {
 fn wait_for_new_states(dir: &Path) {
     let files = ["store", ".dream/store"].iter().flat_map(|d| std::fs::read_dir(dir.join(d))).flatten().flatten().map(|e| e.path());
     files.filter(|p| p.extension().is_some_and(|x| x == "next")).for_each(|p| {
+        if !cfg!(windows) {
+            let _ = std::fs::File::open(&p).and_then(|f| f.lock());
+            return;
+        }
         const ROUNDS_WITHOUT_A_WRITER: usize = 400;
         let mut free = 0;
-        while let Ok(file) = std::fs::File::open(&p)
-            && file.lock().is_ok()
-            && cfg!(windows)
-            && free < ROUNDS_WITHOUT_A_WRITER
+        while free < ROUNDS_WITHOUT_A_WRITER
+            && let Ok(mut file) = std::fs::File::open(&p)
         {
-            free += 1;
+            free += file.read(&mut [0]).is_ok() as usize;
             drop(file);
-            std::thread::sleep(std::time::Duration::from_millis(5));
+            std::thread::sleep(Duration::from_millis(5));
         }
     });
 }
