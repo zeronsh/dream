@@ -116,15 +116,13 @@ impl Index {
         Some(number)
     }
 
-    pub fn farthest(self) -> usize {
-        var most = 0usize
+    pub fn steps_to_all(self) -> usize {
+        var steps = 0usize
         for at in 0..self.slots.len {
             let slot = self.slots[at]
-            if slot >= FIRST {
-                most = max(most, (at -% (slot >> 32) as usize) & (self.slots.len - 1))
-            }
+            if slot >= FIRST { steps += (at -% (slot >> 32) as usize) & (self.slots.len - 1) }
         }
-        most
+        steps
     }
 
     pub fn clear(mut self) {
@@ -270,7 +268,7 @@ test "chosen keys do not crowd an index" {
     for i in 0..count {
         index.insert(i as u32, |n, mut h| chosen[n as usize].hash(mut h))
     }
-    expect index.seed != START && index.farthest() < FARTHEST
+    expect index.seed != START && index.steps_to_all() < 16 * index.len()
 }
 
 test "case makes no difference to a key that ignores it" {
