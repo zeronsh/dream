@@ -43,9 +43,21 @@ test "shapes" {
     expect area(Round(2)) == 12
     expect area(Flat { a: 2, b: 3 }) == 6
 }
+
 test "pick" {
     expect pick([1, 2, 3], 1, false) == Some(2)
     expect pick([1, 2, 3], 7, false) == None
     expect first_big([1, 2]) == 0
     expect doubled([1, 2]) == 6
 }
+
+fn small(n: u32) -> str {
+    if n == 7 { return "seven" }
+    match n {
+        1 => "one"
+        2 => "two"
+        _ => "many"
+    }
+}
+
+test "one call with a constant" { expect small(2) == "two" }

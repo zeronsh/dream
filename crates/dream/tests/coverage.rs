@@ -29,8 +29,9 @@ fn what_no_test_reaches_is_told() {
             "20 `near` is never true",
             "20 `at == 3` is never asked",
             "31 `all[i] < 10` is never false",
-            "tests/coverage/parts.dream 13/19 68% 10/17 58% 3 5 4 0",
-            "2 passed, 0 failed",
+            "tests/coverage/parts.dream 16/24 66% 12/22 54% 3 5 4 0",
+            "55 `n == 7` is never true",
+            "3 passed, 0 failed",
         ],
     );
 }
@@ -48,7 +49,7 @@ fn coverage_is_told_as_json() {
     let of_file = said.lines().find(|l| l.starts_with("{\"file\":")).unwrap_or_else(|| panic!("{said}"));
     assert!(of_file.contains("\"conditions\":{\"proven\":3,\"tested\":5,\"untested\":4,\"assumed\":0}"), "{said}");
     assert!(of_file.contains("{\"line\":14,\"column\":4,\"end_line\":17,\"kind\":\"function\",\"message\":\"`old` is never called\"}"), "{said}");
-    assert!(said.lines().last().unwrap().starts_with("{\"total\":{\"lines\":{\"done\":13,\"all\":19}"), "{said}");
+    assert!(said.lines().last().unwrap().starts_with("{\"total\":{\"lines\":{\"done\":16,\"all\":24}"), "{said}");
 }
 
 #[test]

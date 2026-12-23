@@ -602,7 +602,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if self.cx.p.laws.contains_key(&self.frames[self.fr].def) {
             return self.law_holds();
         }
-        if v.is_none() { Self::unit() } else { self.with_scratch(v, |s| s.eval_owning(&s.body().params, v, d)) }
+        let keeps = std::mem::replace(&mut self.b.keeps_ways, false);
+        let r = if v.is_none() { Self::unit() } else { self.with_scratch(v, |s| s.eval_owning(&s.body().params, v, d)) };
+        self.b.keeps_ways = keeps;
+        r
     }
     fn finish_splice(&mut self, join: JoinId, r: Place, l: Lay, d: Option<Addr>) -> Place {
         if matches!(r, Place::Known(_)) && !self.b.reached(join) && !self.b.dead() {

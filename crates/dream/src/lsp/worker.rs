@@ -166,6 +166,10 @@ pub fn run() -> ExitCode {
             send(&outline(&path, text, units).to_string());
             None
         }
+        Some("lenses") => {
+            send(&super::runs::lenses(&path, text, units).to_string());
+            None
+        }
         Some("tokens") => {
             send(&tokens(&text, units, &crate::highlight::from_tokens(&path, text.clone())));
             None

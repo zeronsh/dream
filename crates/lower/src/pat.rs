@@ -75,6 +75,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn match_arms(&mut self, p: Place, l: Lay, arms: dream_base::List<Arm>, rl: Lay, dst: Option<Addr>, mode: Mode, moved: bool) -> Place {
         let body = self.body();
         let arms = &body.arms[arms];
+        let keeps_ways = std::mem::replace(&mut self.keeps_next_ways, false);
         if let Some(most) = arms.iter().filter_map(|a| self.longest(a.pat)).max() {
             return self.match_items(p, l, arms, most, rl, dst);
         }
@@ -83,7 +84,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let end = self.b.join(Self::merge_args(rl));
         let pats: Vec<PatId> = arms.iter().map(|a| a.pat).collect();
         let guards: Vec<ExprId> = arms.iter().map(|a| a.guard).collect();
+        let keeps = std::mem::replace(&mut self.b.keeps_ways, keeps_ways);
         let (leaves, bound) = self.decide(p, l, &pats, &guards, None);
+        self.b.keeps_ways = keeps;
         let mut of_arm: Vec<Vec<&Leaf>> = vec![vec![]; arms.len()];
         leaves.iter().for_each(|x| of_arm[x.arm as usize].push(x));
         for ((a, mine), bound) in arms.iter().zip(&of_arm).zip(bound) {

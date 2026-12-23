@@ -87,6 +87,17 @@ impl Reader<'_> {
             }
         }
     }
+    fn keep_out(&self, e: ExprId, known: &mut HashSet<ExprId>) {
+        match self.b.exprs[e].kind {
+            ExprKind::Logic(_, x, y) => {
+                known.insert(e);
+                self.keep_out(x, known);
+                self.keep_out(y, known);
+            }
+            ExprKind::Unary(UnOp::Not, _, x) => self.keep_out(x, known),
+            _ => {}
+        }
+    }
     fn condition(&mut self, is_proven: bool, at: ExprId, event: Event, kind: Kind) {
         let span = self.b.exprs[at].span;
         if is_proven { self.proven.push(span) } else { self.add(at.0, event, span, kind, span) }
@@ -120,6 +131,10 @@ impl Reader<'_> {
                             StmtKind::Assert { cond, .. } => self.condition(b.has_fact(cond, fact::HOLDS), cond, Event::Checked(fact::HOLDS), Kind::Assertion),
                             StmtKind::Assume(cond) => self.condition(false, cond, Event::Assumed, Kind::Assumption),
                             StmtKind::Ghost(_) => {}
+                            StmtKind::Expect(cond) => {
+                                self.add(s.span.lo, Event::Step, s.span, Kind::Line, s.span);
+                                self.keep_out(cond, &mut known);
+                            }
                             StmtKind::Let { els, .. } => {
                                 self.add(s.span.lo, Event::Step, s.span, Kind::Line, s.span);
                                 if els.is_some() {

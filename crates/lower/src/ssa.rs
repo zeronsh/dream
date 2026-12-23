@@ -107,6 +107,7 @@ pub struct Ssa {
     pub span: Span,
     pub site: u32,
     pub sites: Option<Sites>,
+    pub keeps_ways: bool,
     homes: Vec<Option<(Slot, i32)>>,
     state: Vec<Value>,
     types: Vec<Type>,
@@ -147,6 +148,7 @@ impl Ssa {
             span: Span::NONE,
             site: 0,
             sites: None,
+            keeps_ways: false,
             homes: vec![],
             state: vec![],
             types: vec![],
@@ -366,7 +368,7 @@ impl Ssa {
         if self.dead() {
             return;
         }
-        if let Some(c) = self.as_const(cond) {
+        if let Some(c) = self.as_const(cond).filter(|_| !self.keeps_ways) {
             return if c != 0 { self.goto(then, targs) } else { self.goto(els, eargs) };
         }
         let none = Target { block: Block::NONE, args: List::EMPTY };
@@ -379,7 +381,7 @@ impl Ssa {
         if self.dead() {
             return;
         }
-        if let Some(c) = self.as_const(val) {
+        if let Some(c) = self.as_const(val).filter(|_| !self.keeps_ways) {
             match cases.iter().find(|x| x.0 == c).map(|x| x.1).or(default) {
                 Some(j) => self.goto(j, &[]),
                 None => self.unreachable(),

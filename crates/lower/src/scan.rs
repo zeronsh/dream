@@ -133,6 +133,11 @@ pub fn children(b: &Body, e: ExprId, f: &mut dyn FnMut(ExprId)) {
     }
 }
 
+pub fn asks_a_local(b: &Body, e: ExprId) -> bool {
+    let mut found = matches!(b.exprs[e].kind, ExprKind::Local(_));
+    children(b, e, &mut |x| found = found || asks_a_local(b, x));
+    found
+}
 pub fn stmt_children(s: &Stmt, f: &mut dyn FnMut(ExprId)) {
     match s.kind {
         StmtKind::Let { init, els, .. } => {

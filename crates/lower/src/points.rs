@@ -1,6 +1,6 @@
 use crate::fx::*;
 use crate::ssa::JoinId;
-use dream_base::{FxHashMap, Span};
+use dream_base::{FxHashMap, FxHashSet, Span};
 use dream_ir::{BinOp, CastOp, Cc, Global, Hint, Inst, Mem, Order, Type, Value};
 use dream_thir::*;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -28,10 +28,12 @@ pub struct Point {
 pub struct Points {
     pub list: Vec<Point>,
     of: FxHashMap<(DefId, u32, Event), u32>,
+    measured: FxHashSet<DefId>,
 }
 
 impl Points {
     pub fn add(&mut self, def: DefId, at: u32, event: Event, span: Span) -> usize {
+        self.measured.insert(def);
         let new = self.list.len() as u32;
         let n = *self.of.entry((def, at, event)).or_insert(new);
         if n == new {
@@ -77,6 +79,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.b.emit(Inst::AtomicStore(one, at, Order::Relaxed));
         self.b.goto(goes_on, &[]);
         self.b.seal(goes_on);
+    }
+    pub fn keeps_ways_of(&self, e: ExprId) -> bool {
+        self.cx.opts.points.is_some_and(|p| p.measured.contains(&self.frames[self.fr].def)) && crate::scan::asks_a_local(self.body(), e)
     }
     pub fn reach_way(&mut self, e: ExprId, holds: bool, to: JoinId) -> JoinId {
         let event = if holds { Event::True } else { Event::False };

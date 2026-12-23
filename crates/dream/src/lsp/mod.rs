@@ -2,6 +2,7 @@ mod actions;
 mod answers;
 mod complete;
 mod outline;
+mod runs;
 mod text;
 mod wire;
 pub mod worker;
@@ -61,6 +62,7 @@ enum Task {
     Analyze { program: PathBuf, revisions: FxHashMap<PathBuf, u64>, tokens_of: Option<PathBuf> },
     Tokens { path: PathBuf },
     Answer { id: Json, kind: Kind, path: PathBuf, revision: u64, answer: Option<String> },
+    Tests { id: Json, path: PathBuf, revision: Option<u64>, lines: Vec<String> },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -72,14 +74,16 @@ enum Kind {
     Highlight,
     Completion,
     Outline,
+    Lenses,
 }
-const QUESTIONS: [(&str, &str, Kind); 6] = [
+const QUESTIONS: [(&str, &str, Kind); 7] = [
     ("textDocument/hover", "hover", Kind::Hover),
     ("textDocument/definition", "definition", Kind::Definition),
     ("textDocument/references", "references", Kind::References),
     ("textDocument/documentHighlight", "highlight", Kind::Highlight),
     ("textDocument/completion", "completion", Kind::Completion),
     ("textDocument/documentSymbol", "outline", Kind::Outline),
+    ("textDocument/codeLens", "lenses", Kind::Lenses),
 ];
 
 struct Job {
@@ -122,6 +126,7 @@ struct Server<W> {
     jobs: FxHashMap<u64, Job>,
     waiting: Vec<Waiting>,
     published: FxHashMap<PathBuf, String>,
+    tested: FxHashMap<PathBuf, Vec<Json>>,
     count: u64,
 }
 
@@ -152,6 +157,7 @@ pub fn run() -> Result<ExitCode, String> {
         jobs: Default::default(),
         waiting: vec![],
         published: Default::default(),
+        tested: Default::default(),
         count: 0,
     };
     match server.serve(inbox) {
@@ -299,6 +305,14 @@ impl<W: Write> Server<W> {
                 return self.send(&wire::reply(id, &Json::List(actions).to_string()));
             }
             ("textDocument/semanticTokens/full" | "textDocument/semanticTokens/range" | "textDocument/formatting" | "textDocument/rangeFormatting" | "textDocument/codeAction", None) => (wire::INVALID_PARAMS, "this document is not open".to_owned()),
+            ("workspace/executeCommand", _) if params.get("command").text() == Some(runs::COMMAND) => {
+                let given: Vec<&str> = params.get("arguments").list().iter().filter_map(|a| a.text()).collect();
+                match given[..] {
+                    [file, name, how] if runs::arguments_for(how).is_some() => return self.run_tests(id, file, name, runs::arguments_for(how).unwrap()),
+                    _ => (wire::INVALID_PARAMS, format!("`{}` takes a file, the name of a test or nothing, and how: run, fuzz, orders, seeds or coverage", runs::COMMAND)),
+                }
+            }
+            ("workspace/executeCommand", _) => (wire::INVALID_PARAMS, "there is no such command".to_owned()),
             ("initialize", _) => (wire::INVALID_REQUEST, "`initialize` comes only once".to_owned()),
             _ => (wire::METHOD_NOT_FOUND, format!("there is no request `{method}`")),
         };
@@ -333,6 +347,8 @@ impl<W: Write> Server<W> {
             ("referencesProvider", true.into()),
             ("documentHighlightProvider", true.into()),
             ("documentSymbolProvider", true.into()),
+            ("codeLensProvider", Json::object([("resolveProvider", false.into())])),
+            ("executeCommandProvider", Json::object([("commands", vec![runs::COMMAND].into())])),
             ("completionProvider", Json::object([("triggerCharacters", vec!["."].into())])),
         ]);
         let info = Json::object([("name", "dream".into()), ("version", env!("CARGO_PKG_VERSION").into())]);
@@ -404,13 +420,14 @@ impl<W: Write> Server<W> {
     fn cancel(&mut self, id: &Json) -> io::Result<()> {
         let count = self.waiting.len() + self.jobs.len();
         self.waiting.retain(|w| w.id != *id);
-        self.jobs.retain(|_, j| !matches!(&j.task, Task::Answer { id: i, .. } if i == id));
+        self.jobs.retain(|_, j| !matches!(&j.task, Task::Answer { id: i, .. } | Task::Tests { id: i, .. } if i == id));
         if self.waiting.len() + self.jobs.len() < count { self.send(&wire::refuse(id, wire::REQUEST_CANCELLED, "cancelled")) } else { Ok(()) }
     }
 
     fn changed(&mut self, path: &Path, pause: Duration) -> io::Result<()> {
         let Some(program) = self.documents.get(path).map(|d| d.program.clone()) else { return Ok(()) };
         self.programs.entry(program.clone()).or_default();
+        self.tested.remove(path);
         for other in self.programs.keys().cloned().collect::<Vec<_>>() {
             if other == program || self.programs[&other].files.contains(path) {
                 self.schedule(&other, pause);
@@ -438,11 +455,23 @@ impl<W: Write> Server<W> {
         self.publish(p.files)
     }
 
+    fn run_tests(&mut self, id: &Json, file: &str, name: &str, how: &[&str]) -> io::Result<()> {
+        let path = PathBuf::from(file);
+        self.jobs.retain(|_, j| !matches!(&j.task, Task::Tests { path: p, .. } if *p == path));
+        let mut given: Vec<&str> = vec!["test", "--json"];
+        given.extend(how);
+        given.extend([file].into_iter().chain((!name.is_empty()).then_some(name)));
+        let revision = self.documents.get(&path).map(|d| d.revision);
+        self.start_with(&given, Task::Tests { id: id.clone(), path, revision, lines: vec![] }, Json::Null)
+    }
     fn start(&mut self, task: Task, input: Json) -> io::Result<()> {
+        self.start_with(&[WORKER], task, input)
+    }
+    fn start_with(&mut self, given: &[&str], task: Task, input: Json) -> io::Result<()> {
         let exists = self.compiler.exists();
         let compiler = if exists { self.compiler.clone() } else { dream_base::system::own_executable()? };
         let mut command = Command::new(&compiler);
-        command.arg(WORKER).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        command.args(given).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         self.count += 1;
         let job = self.count;
         let mut child = match command.spawn() {
@@ -506,6 +535,7 @@ impl<W: Write> Server<W> {
         let Some(j) = self.jobs.get_mut(&job) else { return Ok(()) };
         match &mut j.task {
             Task::Answer { answer, .. } => *answer = Some(line),
+            Task::Tests { lines, .. } => lines.push(line),
             Task::Tokens { path } => {
                 let path = path.clone();
                 self.send_tokens(&path, &line)?;
@@ -573,7 +603,7 @@ impl<W: Write> Server<W> {
         for path in paths {
             let Some(uri) = self.uri(&path) else { continue };
             let mut found: Vec<Json> = vec![];
-            for d in self.programs.values().flat_map(|p| &p.found).filter(|d| d.get("path").text().is_some_and(|p| Path::new(p) == path)) {
+            for d in self.programs.values().flat_map(|p| &p.found).chain(self.tested.values().flatten()).filter(|d| d.get("path").text().is_some_and(|p| Path::new(p) == path)) {
                 let shown = self.diagnostic(d);
                 if !found.contains(&shown) {
                     found.push(shown);
@@ -610,13 +640,16 @@ impl<W: Write> Server<W> {
             }
         }
         let mut fields = vec![("range", d.get("range").clone()), ("severity", d.get("severity").clone()), ("code", d.get("code").clone()), ("source", "dream".into()), ("message", message.into())];
+        if !d.get("tags").is_null() {
+            fields.push(("tags", d.get("tags").clone()));
+        }
         if !related.is_empty() {
             fields.push(("relatedInformation", related.into()));
         }
         Json::Object(fields.into_iter().map(|(n, x)| (n.to_owned(), x)).collect())
     }
     fn with_uris(&self, kind: Kind, found: &str) -> String {
-        if matches!(kind, Kind::Hover | Kind::Completion | Kind::Outline) {
+        if matches!(kind, Kind::Hover | Kind::Completion | Kind::Outline | Kind::Lenses) {
             return found.to_owned();
         }
         let found = Json::parse(found).unwrap_or_default();
@@ -637,7 +670,7 @@ impl<W: Write> Server<W> {
     fn ended(&mut self, job: u64, problems: &str) -> io::Result<()> {
         let Some(mut j) = self.jobs.remove(&job) else { return Ok(()) };
         let worked = j.child.wait().is_ok_and(|s| s.success());
-        if !worked {
+        if !worked && !matches!(j.task, Task::Tests { .. }) {
             let reason = if problems.is_empty() { "the compiler stopped working on this document" } else { problems };
             self.log(reason)?;
         }
@@ -652,6 +685,21 @@ impl<W: Write> Server<W> {
                     _ => wire::refuse(id, wire::REQUEST_FAILED, if problems.is_empty() { "this document cannot be formatted" } else { problems }),
                 };
                 self.send(&reply)
+            }
+            Task::Tests { id, path, revision, lines } => {
+                let results = runs::results(path, lines, problems);
+                let answer = Json::object([("passed", results.worked.into()), ("said", results.said[..].into()), ("results", results.all.into())]);
+                self.send(&wire::reply(id, &answer.to_string()))?;
+                let kind = if results.worked { 3u32 } else { 1 };
+                self.notify("window/showMessage", Json::object([("type", kind.into()), ("message", results.said.into())]))?;
+                if self.documents.get(path).map(|d| d.revision) != *revision {
+                    return Ok(());
+                }
+                let is_in = |found: &[Json]| found.iter().filter_map(|d| d.get("path").text()).map(PathBuf::from).collect::<Vec<_>>();
+                let mut touched: FxHashSet<PathBuf> = is_in(&results.found).into_iter().collect();
+                let before = self.tested.insert(path.clone(), results.found);
+                touched.extend(before.iter().flat_map(|b| is_in(b)));
+                self.publish(touched)
             }
             Task::Analyze { program, .. } => {
                 if let Some(p) = self.programs.get_mut(&*program).filter(|p| p.job == Some(job)) {

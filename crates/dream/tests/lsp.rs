@@ -719,3 +719,41 @@ fn any_sequence_of_edits_ends_in_what_the_compiler_says() {
     }
     c.finish();
 }
+
+#[test]
+fn tests_run_from_the_editor() {
+    let mut c = Client::ready("tests_run_from_the_editor", "{\"textDocument\":{\"publishDiagnostics\":{\"versionSupport\":true}}}");
+    let text = "fn half(n: u32) -> u32 {\n    if n == 7 {\n        return 3\n    }\n    n / 2\n}\n\ntest \"half\" { expect half(4) == 2 }\ntest \"never this one\" (n: u32) { expect n != 123456 }\ntest \"wrong\" {\n    expect half(4) == 3\n}\n";
+    c.save("t.dream", text);
+    c.open("t.dream", text);
+    assert!(c.found("t.dream", 1).is_empty());
+    let lenses = c.request("textDocument/codeLens", object(&[("textDocument", c.document("t.dream"))]));
+    let shown: Vec<String> = lenses.get("result").list().iter().map(|l| format!("{} {}", l.at("range.start.line").index().unwrap(), l.at("command.title").text().unwrap())).collect();
+    assert_eq!(shown, ["7 run all", "7 coverage", "7 run", "8 run", "8 fuzz", "9 run"]);
+    let run = |c: &mut Client, i: usize| {
+        let command = lenses.get("result").list()[i].get("command").clone();
+        let id = c.ask("workspace/executeCommand", object(&[("command", command.get("command").clone()), ("arguments", command.get("arguments").clone())]));
+        let answer = c.answer(id);
+        let said = c.wait(|m| m.get("method").text() == Some("window/showMessage"));
+        (answer, said.at("params.message").text().unwrap().to_owned())
+    };
+    let (answer, said) = run(&mut c, 0);
+    assert_eq!(answer.at("result.passed"), &Json::Bool(false));
+    assert!(said.starts_with("2 passed, 1 failed"), "{said}");
+    let shown = c.wait(|m| m.at("params.diagnostics").list().iter().any(|d| d.get("code").text() == Some("test")));
+    let found = shown.at("params.diagnostics").list();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].at("range.start.line").index(), Some(10));
+    assert!(found[0].get("message").text().unwrap().starts_with("the test \"wrong\" fails"));
+    let (_, said) = run(&mut c, 1);
+    if cfg!(unix) {
+        assert!(said.contains("branches; conditions:"), "{said}");
+        c.wait(|m| m.at("params.diagnostics").list().iter().any(|d| d.get("code").text() == Some("coverage") && d.get("message").text() == Some("`n == 7` is never true")));
+    }
+    c.change("t.dream", 2, &[(None, text)]);
+    c.wait(|m| m.at("params.version").index() == Some(2) && m.at("params.diagnostics").list().is_empty());
+    let (answer, said) = run(&mut c, 4);
+    assert_eq!(answer.at("result.passed"), &Json::Bool(false), "{said}");
+    let refused = c.request("workspace/executeCommand", json("{\"command\":\"dream.test\",\"arguments\":[\"x\"]}"));
+    assert!(!refused.get("error").is_null());
+}

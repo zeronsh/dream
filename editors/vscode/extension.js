@@ -55,6 +55,7 @@ function toDiagnostic(d) {
   const out = new vscode.Diagnostic(toRange(d.range), d.message, d.severity - 1);
   out.code = d.code;
   out.source = d.source;
+  out.tags = d.tags;
   out.relatedInformation = d.relatedInformation?.map((r) => new vscode.DiagnosticRelatedInformation(toLocation(r.location), r.message));
   return out;
 }
@@ -134,6 +135,7 @@ class Session {
     if (this.can.documentHighlightProvider) this.keep(languages.registerDocumentHighlightProvider(SELECTOR, this));
     if (this.can.documentSymbolProvider) this.keep(languages.registerDocumentSymbolProvider(SELECTOR, this));
     if (this.can.completionProvider) this.keep(languages.registerCompletionItemProvider(SELECTOR, this, ...(this.can.completionProvider.triggerCharacters ?? [])));
+    if (this.can.codeLensProvider) this.keep(languages.registerCodeLensProvider(SELECTOR, this));
     const tokens = this.can.semanticTokensProvider;
     if (tokens) {
       const legend = new vscode.SemanticTokensLegend(tokens.legend.tokenTypes, tokens.legend.tokenModifiers);
@@ -169,6 +171,10 @@ class Session {
       this.diagnostics.set(toUri(params.uri), params.diagnostics.map(toDiagnostic));
     } else if (method === "window/logMessage") {
       log.appendLine(params.message);
+    } else if (method === "window/showMessage") {
+      log.appendLine(params.message);
+      const tell = params.type === 1 ? vscode.window.showErrorMessage : vscode.window.showInformationMessage;
+      tell(params.message.split("\n").slice(0, 4).join("\n"), "Show all").then((answer) => answer && log.show(true));
     }
   }
   request(method, params) {
@@ -240,6 +246,16 @@ class Session {
       return out;
     };
     return (answer ?? []).map(convert);
+  }
+  async provideCodeLenses(document, cancellation) {
+    const answer = await this.ask("textDocument/codeLens", { textDocument: this.named(document) }, cancellation);
+    return (answer ?? []).map((l) => new vscode.CodeLens(toRange(l.range), l.command));
+  }
+  async run(...given) {
+    await vscode.window.activeTextEditor?.document.save();
+    const title = given[2] === "run" ? "running tests" : given[2];
+    const work = () => this.ask("workspace/executeCommand", { command: "dream.test", arguments: given });
+    return vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title: `Dream: ${title}` }, work);
   }
   async provideDocumentHighlights(document, position, cancellation) {
     const answer = await this.ask("textDocument/documentHighlight", this.at(document, position), cancellation);
@@ -316,6 +332,7 @@ function activate(context) {
     log,
     status,
     vscode.commands.registerCommand("dream.restart", restart),
+    vscode.commands.registerCommand("dream.test", (...given) => session?.run(...given)),
     vscode.workspace.onDidChangeConfiguration((e) => e.affectsConfiguration("dream.path") && restart()),
   );
   begin();

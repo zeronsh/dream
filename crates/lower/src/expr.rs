@@ -288,6 +288,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let d = self.error_dst(l, dst);
                 let (p, sl) = if mode == Mode::Move { self.moved(scrut) } else { self.operand(scrut) };
                 let adopts = self.adopts(scrut, mode, p);
+                self.keeps_next_ways = self.keeps_ways_of(scrut);
                 self.match_arms(p, sl, arms, l, d, mode, adopts)
             }
             ExprKind::Loop { id, body: inner, invariants, .. } => {
@@ -914,6 +915,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
             ExprKind::Unary(UnOp::Not, _, a) => self.cond(a, f, t),
             _ => {
+                if self.cx.opts.points.is_some()
+                    && let Some(always) = self.known(e)
+                {
+                    return self.b.goto(if always { t } else { f }, &[]);
+                }
                 let ways = (self.reach_way(e, true, t), self.reach_way(e, false, f));
                 self.one_cond(e, ways.0, ways.1);
                 self.pass_way(e, true, ways.0, t);
@@ -922,21 +928,26 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
     }
     fn one_cond(&mut self, e: ExprId, t: JoinId, f: JoinId) {
+        let keeps = std::mem::replace(&mut self.b.keeps_ways, false);
         match self.kind(e) {
             ExprKind::Is(x, pat) => {
                 let (p, l) = self.operand(x);
+                self.b.keeps_ways = self.keeps_ways_of(x);
                 self.test_pattern(p, l, pat, t, f, false);
             }
             ExprKind::Call { callee: Callee::Fn { def, .. }, args, .. } if matches!(self.cx.p.fns.get(&def).and_then(|s| s.intrinsic), Some(Intrinsic::Likely | Intrinsic::Unlikely)) => {
                 let likely = self.cx.p.sig(def).intrinsic == Some(Intrinsic::Likely);
                 let v = self.scalar(self.body().args[args][0].value);
+                self.b.keeps_ways = self.keeps_ways_of(e);
                 self.b.branch(v, t, f, if likely { Hint::Likely } else { Hint::Unlikely });
             }
             _ => {
                 let v = self.scalar(e);
+                self.b.keeps_ways = self.keeps_ways_of(e);
                 self.b.branch(v, t, f, Hint::None);
             }
         }
+        self.b.keeps_ways = keeps;
     }
 
     fn built_in_place(&mut self, stmts: dream_base::List<Stmt>, tail: ExprId, l: Lay, dst: Option<Addr>) -> Option<(usize, ExprId, LocalId, Addr)> {
