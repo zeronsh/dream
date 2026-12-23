@@ -415,6 +415,21 @@ impl Integers<A64> for Compiler64<'_> {
             }
         }
     }
+    fn carry(&mut self, v: Value, subtracts: bool, a: Value, b: Value, c: Value) -> (Reg, Cnd) {
+        let (x, y, held) = (self.reg(a), self.reg(b), self.reg(c));
+        let d = self.alloc_for(v);
+        self.a.field(UBFM, Width::W, FAR, held, 0, 1);
+        if subtracts {
+            self.a.alu(SUBS, Width::W, Reg::ZR, Reg::ZR, FAR);
+        } else {
+            self.a.alu_imm12(SUBS, Width::W, Reg::ZR, FAR, imm::arithmetic(1).unwrap());
+        }
+        self.a.alu(if subtracts { SBCS } else { ADCS }, Width::X, d, x, y);
+        self.release(a);
+        self.release(b);
+        self.release(c);
+        (d, Cnd::Is(if subtracts { Cond::Lo } else { Cond::Hs }))
+    }
     fn mul_wide(&mut self, v: Value, signed: bool, a: Value, b: Value) {
         let (x, y) = (self.reg(a), self.reg(b));
         let high = Value(v.0 + 1);

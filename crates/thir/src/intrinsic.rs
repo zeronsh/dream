@@ -17,7 +17,7 @@ intrinsics! {
     PtrCopy = "ptr_copy", PtrMove = "ptr_move", PtrSet = "ptr_set", PtrEqBytes = "ptr_eq_bytes", PtrCmpBytes = "ptr_cmp_bytes", AddrOf = "addr_of",
     RefPlace = "ref_place", RefLoad = "ref_load", SliceFromRaw = "slice_from_raw", SlicePtr = "slice_ptr", StrFromBytes = "str_from_bytes", StrBytes = "str_bytes", MutSliceFromRaw = "mut_slice_from_raw",
     Clz = "clz", Ctz = "ctz", Popcnt = "popcnt", Bswap = "bswap", Bitrev = "bitrev", Rotl = "rotl", Rotr = "rotr", ExtractBits = "extract_bits", DepositBits = "deposit_bits",
-    MulWide = "mul_wide", AddOverflow = "add_overflow", SubOverflow = "sub_overflow", MulOverflow = "mul_overflow",
+    MulWide = "mul_wide", AddOverflow = "add_overflow", SubOverflow = "sub_overflow", MulOverflow = "mul_overflow", AddCarry = "add_carry", SubBorrow = "sub_borrow",
     Min = "min", Max = "max", Abs = "abs", Sqrt = "sqrt", Fma = "fma", Floor = "floor", Ceil = "ceil", Trunc = "trunc", Round = "round", Copysign = "copysign",
     FloatBits = "float_bits", FloatFromBits = "float_from_bits",
     SimdSplat = "simd_splat", SimdLoad = "simd_load", SimdStore = "simd_store", SimdAdd = "simd_add", SimdSub = "simd_sub", SimdMul = "simd_mul", SimdDiv = "simd_div",

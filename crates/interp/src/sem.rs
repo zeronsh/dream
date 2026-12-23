@@ -225,6 +225,15 @@ pub fn mul_wide(signed: bool, a: u64, b: u64) -> (u64, u64) {
     (r as u64, (r >> 64) as u64)
 }
 
+pub fn carry(subtracts: bool, a: u64, b: u64, c: bool) -> (u64, bool) {
+    if subtracts {
+        (a.wrapping_sub(b).wrapping_sub(c as u64), (a as u128) < b as u128 + c as u128)
+    } else {
+        let whole = a as u128 + b as u128 + c as u128;
+        (whole as u64, whole >> 64 != 0)
+    }
+}
+
 pub fn rmw(op: RmwOp, bits: u32, old: u64, v: u64) -> u64 {
     mask(bits)
         & match op {

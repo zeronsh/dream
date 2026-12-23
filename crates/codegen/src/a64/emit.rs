@@ -143,7 +143,7 @@ impl Emit<A64> for Emitter<'_> {
                     m => self.fill(d, m, self.f.vregs[self.f.opnds(i)[1].v].bytes),
                 }
             }
-            Op::Plain => self.plain(i),
+            Op::Plain | Op::Carry => self.plain(i),
             Op::Load | Op::Store => self.access(i),
             Op::TrapIf => {
                 let t = self.trap_label(i.imm as u32);

@@ -39,6 +39,7 @@ impl From<R> for Reg {
 pub enum Op {
     Copy,
     Plain,
+    Carry,
     Load,
     Store,
     Args,
@@ -74,6 +75,7 @@ impl Operation for Op {
     const RET: Op = Op::Ret;
     const TRAP: Op = Op::Trap;
     const TRAP_IF: Op = Op::TrapIf;
+    const CARRY: Op = Op::Carry;
     const UNREACHABLE: Op = Op::Unreachable;
 }
 
@@ -259,6 +261,7 @@ impl Machine for A64 {
     fn writes_flags(i: &MInst) -> bool {
         match i.op {
             Op::Plain => i.has(SETS),
+            Op::Carry => true,
             Op::Call | Op::CallInd | Op::Syscall | Op::SwitchStack | Op::Exclusive => true,
             _ => false,
         }

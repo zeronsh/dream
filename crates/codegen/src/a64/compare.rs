@@ -235,6 +235,13 @@ impl Isel<'_, A64> {
                 self.mark_done(i);
                 Some(self.overflows(o, a, b, first))
             }
+            Inst::Carry(subtracts, a, b, c) if v.0 == first.0 + 1 => {
+                if !self.can_sink(i) {
+                    return None;
+                }
+                self.mark_done(i);
+                Some(self.add_with_carry(subtracts, a, b, c, first))
+            }
             Inst::CmpXchg(p, e, n, o) if v.0 == first.0 + 1 => {
                 if !self.can_sink_effect(i) {
                     return None;

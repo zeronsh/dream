@@ -433,6 +433,18 @@ impl Integers<X64> for Compiler64<'_> {
             }
         }
     }
+    fn carry(&mut self, v: Value, subtracts: bool, a: Value, b: Value, c: Value) -> (Reg, Cnd) {
+        let held = self.reg(c);
+        let t = self.gpr_temp();
+        self.a.mov(Sz::D, t, held);
+        let o = self.opnd(b);
+        let d = self.take(a, v);
+        self.a.alu_imm(Alu::Add, Sz::B, t, -1);
+        self.alu_op(if subtracts { Alu::Sbb } else { Alu::Adc }, Sz::Q, d, o);
+        self.release(b);
+        self.release(c);
+        (d, Cnd::One(Cond::C))
+    }
     fn mul_wide(&mut self, v: Value, signed: bool, a: Value, b: Value) {
         self.into_fixed(a, Reg::RAX);
         self.claim(Reg::RDX);

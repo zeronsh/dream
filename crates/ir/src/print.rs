@@ -82,6 +82,7 @@ impl FnCtx<'_> {
             Ck(o, a, b) => format!("ck.{o} {a}, {b}"),
             Ovf(o, a, b) => format!("ovf.{o} {a}, {b}"),
             MulWide(s, a, b) => format!("mulwide.{} {a}, {b}", if s { "s" } else { "u" }),
+            Carry(subtracts, a, b, c) => format!("carry.{} {a}, {b}, {c}", if subtracts { "sub" } else { "add" }),
             Check(c, t) => format!("check.{t} {c}"),
             Assume(c) => format!("assume {c}"),
             Valid(p, n, size) => format!("valid {p}, {n} * {size}"),

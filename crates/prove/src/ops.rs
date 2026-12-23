@@ -1000,6 +1000,15 @@ impl<'p> Ops<'p> {
                 let (w, over) = (self.ar.wrap(i, r), self.ar.not(ok));
                 self.ar.mk(0, 1, &[w, over])
             }
+            (Intrinsic::AddCarry | Intrinsic::SubBorrow, Some(i)) if !i.signed() => {
+                let (zero, one) = (self.ar.int(0), self.ar.int(1));
+                let carried = self.ar.ite(a[2], one, zero);
+                let part = if op == Intrinsic::AddCarry { self.ar.add(a[0], a[1]) } else { self.ar.sub(a[0], a[1]) };
+                let r = if op == Intrinsic::AddCarry { self.ar.add(part, carried) } else { self.ar.sub(part, carried) };
+                let ok = self.in_range(i, r);
+                let (w, over) = (self.ar.wrap(i, r), self.ar.not(ok));
+                self.ar.mk(0, 1, &[w, over])
+            }
             (Intrinsic::MulWide, Some(i)) if !i.signed() => {
                 let low = self.fresh(targs[0], sym::EMPTY);
                 let high = self.fresh(targs[0], sym::EMPTY);

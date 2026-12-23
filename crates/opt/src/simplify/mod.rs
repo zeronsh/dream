@@ -493,6 +493,21 @@ impl<'a> Simplifier<'a> {
                 }
                 self.multi(i, Inst::MulWide(signed, a, b))
             }
+            Inst::Carry(subtracts, a, b, c) => {
+                let (a, b) = if subtracts { (a, b) } else { self.ordered(a, b) };
+                let zero = |s: &Self, v: Value| s.fact(v).as_const() == Some(0);
+                if zero(self, c) {
+                    return self.multi(i, Inst::Ovf(if subtracts { CkOp::USub } else { CkOp::UAdd }, a, b));
+                }
+                if !subtracts && zero(self, a) && zero(self, b) {
+                    let v = self.cast(CastOp::Zext, Type::I64, c);
+                    let none = self.konst(Type::B1, 0);
+                    self.replace(first, v);
+                    self.replace(Value(first.0 + 1), none);
+                    return Flow::Next;
+                }
+                self.multi(i, Inst::Carry(subtracts, a, b, c))
+            }
             Inst::Cast(CastOp::Bitcast, to, a) if self.loaded_as(a, to) => {
                 self.replace(first, a);
                 Flow::Next

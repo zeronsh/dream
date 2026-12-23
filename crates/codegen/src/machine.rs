@@ -82,6 +82,7 @@ pub trait Operation: Copy + PartialEq + Debug + 'static {
     const RET: Self;
     const TRAP: Self;
     const TRAP_IF: Self;
+    const CARRY: Self;
     const UNREACHABLE: Self;
     fn is_call(self) -> bool {
         self == Self::CALL || self == Self::CALL_IND

@@ -516,7 +516,7 @@ impl Gen<'_> {
             }
             return;
         }
-        match self.r.weighted(&[56, 14, 14, 8, 6, 5, if vector { 0 } else { 7 }, if vector { 0 } else { 5 }]) {
+        match self.r.weighted(&[56, 14, 14, 8, 6, 5, if vector { 0 } else { 7 }, if vector { 0 } else { 5 }, if vector { 0 } else { 5 }]) {
             0 => {
                 let op = self.r.pick(&BinOp::ALL[..23]);
                 let op = if self.r.chance(6) { BinOp::AndNot } else { op };
@@ -585,6 +585,15 @@ impl Gen<'_> {
                 let (v, o) = self.b().ins2(Inst::Ovf(op, a, b));
                 self.vals.push((ty, v));
                 self.vals.push((Type::B1, o));
+            }
+            7 => {
+                for _ in 0..1 + self.r.below(4) {
+                    let (a, b, c) = (self.val(Type::I64), self.val(Type::I64), self.val(Type::B1));
+                    let subtracts = self.r.chance(50);
+                    let (v, o) = self.b().ins2(Inst::Carry(subtracts, a, b, c));
+                    self.vals.push((Type::I64, v));
+                    self.vals.push((Type::B1, o));
+                }
             }
             _ => {
                 let (a, b) = (self.val(Type::I64), self.val(Type::I64));
