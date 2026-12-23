@@ -375,8 +375,11 @@ pub fn keep_ledger(ledger: Option<Recorded>, program: &dream_thir::Program, assu
     let mut diags = ledger.update(program, &all, o.accept_assume, |module| !of_std && path.with_file_name(module.replace('.', "/")).with_extension("dream").is_file());
     let new = ledger.render();
     if is_kept && diags.is_empty() && new != text {
-        let written = if new.is_empty() { std::fs::remove_file(path) } else { std::fs::write(path, new) };
-        written.map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+        if new.is_empty() {
+            std::fs::remove_file(path).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(format!("cannot write {}: {e}", path.display())) })?;
+        } else {
+            crate::format::write_whole(path, &new)?;
+        }
     }
     if let Some(modules) = o.no_assume.as_ref().filter(|_| !of_std) {
         diags = dream_prove::ledger::refused(program, &all, modules);

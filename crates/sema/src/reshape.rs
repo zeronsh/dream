@@ -73,7 +73,7 @@ impl<'a> Spread<'a> {
         let mut out = Spread {
             s,
             asts,
-            node_of: nodes.iter().enumerate().map(|(i, n)| ((n.ast, n.item), i as u32)).collect(),
+            node_of: nodes.iter().enumerate().map(|(i, n)| ((n.ast, n.item), i as u32)).chain(s.mentions.of_c.iter().map(|(ast, item, node)| ((*ast, *item), *node))).collect(),
             inside: FxHashMap::default(),
             types: FxHashSet::default(),
             aliases: FxHashSet::default(),
@@ -108,6 +108,7 @@ impl<'a> Spread<'a> {
                 aliases(a, &u, &mut all);
                 self.aliases.extend(all);
             }
+            ItemKind::Foreign { items, .. } => a.item_lists[items].iter().for_each(|i| self.introduce(a, *i)),
             _ => {}
         }
     }
@@ -143,6 +144,7 @@ impl<'a> Spread<'a> {
                 self.name(it.name.sym);
                 a.variants[variants].iter().for_each(|v| self.member(v.name.sym));
             }
+            ItemKind::Foreign { items, .. } => a.item_lists[items].iter().for_each(|i| self.declare(a, *i, false)),
             ItemKind::Test { .. } | ItemKind::Error => {}
             ItemKind::MacroCall { .. } => self.failed = true,
             _ => self.name(it.name.sym),
@@ -529,7 +531,17 @@ impl<'a> Collector<'a> {
                     if let Some(d) = self.cx.item_defs[ast].get(&old).copied() {
                         return self.keep(ast, old, d, m, scope);
                     }
-                    self.item(ast as u32, old, m, scope);
+                    let a = &self.cx.asts[ast];
+                    let ItemKind::Foreign { items, .. } = a.items[old].kind else {
+                        self.item(ast as u32, old, m, scope);
+                        return;
+                    };
+                    self.foreign(a, a.items[old], m);
+                    for i in &a.item_lists[items] {
+                        if let Some(d) = self.cx.item_defs[ast].get(i).copied() {
+                            self.keep(ast, *i, d, m, scope);
+                        }
+                    }
                     return;
                 }
                 Fate::Regrouped => {
