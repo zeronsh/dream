@@ -951,6 +951,14 @@ impl Simplifier<'_> {
             return Some(self.bin(LShr, a, b));
         }
         let inner = self.def(a);
+        if let Inst::Bin(And, x, c) = inner
+            && let Some(c) = self.k(c)
+            && ty.is_vector()
+            && matches!(o, Shl | LShr)
+            && self.f.holds_whole_lanes(x, 7)
+        {
+            return Some(self.bin_k(And, x, if o == Shl { c << n & m } else { c >> n }));
+        }
         if let Inst::Bin(p, x, c) = inner {
             if let Some(c) = self.k(c) {
                 let c = c & low;
@@ -1246,6 +1254,10 @@ impl Simplifier<'_> {
                 Some(self.bin(if o == BinOp::And { BinOp::Or } else { BinOp::And }, x, y))
             }
             (Abs, Inst::Un(Neg, x)) => Some(self.un(Abs, x)),
+            (Abs, Inst::Cast(CastOp::Sext, _, x)) if self.f.ty(x).scalar_bits() >= 8 => {
+                let x = self.un(Abs, x);
+                Some(self.cast(CastOp::Zext, ty, x))
+            }
             (Abs, _) if self.known(a).is_some_and(|f| f.nonnegative()) => Some(a),
             (Popcnt, Inst::Cast(CastOp::Zext, _, x)) if self.f.ty(x).scalar_bits() >= 8 => {
                 let c = self.un(Popcnt, x);
@@ -1814,6 +1826,9 @@ impl Simplifier<'_> {
         match self.def(c) {
             Inst::Cmp(cc, x, y) if self.f.ty(x) == ty && !ty.is_ptr() => self.select_compare(cc, x, y, a, b, ty),
             Inst::Cmp(cc, x, y) if ty.is_int() && !ty.is_vector() => {
+                if let Some(v) = self.limited_first(cc, x, y, a, b, ty) {
+                    return Some(v);
+                }
                 let widened = |v: Value| matches!(self.def(v), Inst::Cast(CastOp::Zext, _, p) if p == x);
                 let first = widened(a);
                 let other = if first { kb } else if widened(b) { ka } else { None }?;
@@ -1916,9 +1931,44 @@ impl Simplifier<'_> {
         Some(self.cast(CastOp::FpToSi, ty, x))
     }
 
+    fn limited_first(&mut self, cc: Cc, x: Value, y: Value, a: Value, b: Value, ty: Type) -> Option<Value> {
+        let wide = self.f.ty(x);
+        if !wide.is_int() || wide.scalar_bits() <= ty.scalar_bits() || !matches!(cc, Cc::Slt | Cc::Sgt | Cc::Ult | Cc::Ugt) {
+            return None;
+        }
+        let (k, m) = (self.k(y)?, mask(wide.scalar_bits()));
+        let (first, limit, other) = match (self.k(a), self.k(b)) {
+            (Some(l), None) => (true, l, b),
+            (None, Some(l)) => (false, l, a),
+            _ => return None,
+        };
+        let near = [k, k.wrapping_sub(1) & m, k.wrapping_add(1) & m].into_iter().find(|n| n & mask(ty.scalar_bits()) == limit)?;
+        let whole = match self.def(other) {
+            Inst::Cast(CastOp::Trunc, _, w) if w == x || matches!(self.def(w), Inst::Bin(BinOp::SMin | BinOp::SMax | BinOp::UMin | BinOp::UMax, z, _) if z == x) => w,
+            _ if self.cast(CastOp::Trunc, ty, x) == other => x,
+            _ => return None,
+        };
+        let near = self.konst(wide, near);
+        let (a, b) = if first { (near, whole) } else { (whole, near) };
+        let v = self.select_compare(cc, x, y, a, b, wide)?;
+        Some(self.cast(CastOp::Trunc, ty, v))
+    }
+
     fn select_compare(&mut self, cc: Cc, x: Value, y: Value, a: Value, b: Value, ty: Type) -> Option<Value> {
         use BinOp::*;
         let m = mask(ty.scalar_bits());
+        let over = match cc {
+            Cc::Ugt | Cc::Uge if self.k(b) == Some(0) => Some((a, x, y)),
+            Cc::Ult | Cc::Ule if self.k(b) == Some(0) => Some((a, y, x)),
+            Cc::Ugt | Cc::Uge if self.k(a) == Some(0) => Some((b, y, x)),
+            Cc::Ult | Cc::Ule if self.k(a) == Some(0) => Some((b, x, y)),
+            _ => None,
+        };
+        if let Some((less, x, y)) = over
+            && matches!(self.def(less), Inst::Bin(Sub, p, q) if (p, q) == (x, y))
+        {
+            return Some(self.bin(USubSat, x, y));
+        }
         if matches!(cc, Cc::Eq | Cc::Ne) {
             let (equal, other) = if cc == Cc::Eq { (a, b) } else { (b, a) };
             if (equal, other) == (x, y) || (equal, other) == (y, x) {

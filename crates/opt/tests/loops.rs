@@ -523,3 +523,20 @@ fn numbers_of_64_bits_in_a_nest_become_floats_in_one_instruction_where_the_proce
         assert!(f.values.iter().any(|v| v.ty.is_vector()));
     }
 }
+
+#[test]
+fn a_small_dividend_needs_one_product_and_a_mask_stays_a_mask() {
+    use dream_ir::{BinOp, CastOp, Inst};
+    let m = parse::parse_module(include_str!("loops/thirds.ir")).unwrap();
+    let lanes = |name: &str, cpu: &str, what: fn(&Inst) -> bool| {
+        let mut f = m.bodies[m.find(name).unwrap()].clone().unwrap();
+        dream_opt::loops::optimize_for(&mut f, &m, Cpu::named(cpu).unwrap());
+        f.compact();
+        f.insts.iter().filter(|i| i.first.is_some() && f.ty(i.first).is_vector() && what(&i.op)).count()
+    };
+    for cpu in ["x86-64-v3", "znver5"] {
+        assert!(lanes("third_of_three", cpu, |i| matches!(i, Inst::Bin(BinOp::UMulHi, ..))) > 0, "{cpu}");
+        assert_eq!(lanes("third_of_three", cpu, |i| matches!(i, Inst::Bin(BinOp::LShr, ..))), 0, "{cpu}");
+    }
+    assert_eq!(lanes("order_of_two", "znver5", |i| matches!(i, Inst::Cast(CastOp::Bitcast, ..))), 0);
+}

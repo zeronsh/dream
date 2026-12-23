@@ -952,6 +952,70 @@ impl Kernel<'_> {
         let v = self.b.cast(CastOp::Trunc, to, v);
         self.vals.push((to, v));
     }
+    fn held_back(&mut self) {
+        let of = |s: &Self, bits: u32| s.vals.iter().copied().filter(|x| x.0.is_int() && x.0 != Type::B1 && x.0.scalar_bits() <= bits).collect::<Vec<_>>();
+        if of(self, 64).is_empty() {
+            return self.load();
+        }
+        match self.r.below(4) {
+            0 => {
+                let (ty, x) = self.r.pick(&of(self, 64));
+                let y = self.val(ty);
+                let (p, q) = if self.r.chance(80) { (x, y) } else { (y, x) };
+                let (gap, none) = (self.b.bin(BinOp::Sub, p, q), self.b.iconst(ty, 0));
+                let cc = self.r.pick(&[Cc::Ugt, Cc::Uge, Cc::Ult, Cc::Ule, Cc::Sgt]);
+                let c = self.b.cmp(cc, x, y);
+                let turned = matches!(cc, Cc::Ult | Cc::Ule) != self.r.chance(10);
+                let v = self.b.ins(if turned { Inst::Select(c, none, gap) } else { Inst::Select(c, gap, none) });
+                self.vals.push((ty, v));
+            }
+            1 => {
+                let ty = self.r.pick(&[Type::I8, Type::I16, Type::I32]);
+                let mut all = None;
+                for _ in 0..1 + self.r.below(3) {
+                    let c = self.cond();
+                    let bit = self.b.cast(CastOp::Zext, ty, c);
+                    let by = self.r.below(ty.scalar_bits() as usize) as i64;
+                    let by = self.b.iconst(ty, by);
+                    let bit = self.b.bin(BinOp::Shl, bit, by);
+                    all = Some(all.map_or(bit, |a| self.b.bin(BinOp::Or, a, bit)));
+                }
+                self.vals.extend(all.map(|v| (ty, v)));
+            }
+            _ => {
+                let small = of(self, 32);
+                if small.is_empty() {
+                    return self.load();
+                }
+                let (from, x) = self.r.pick(&small);
+                let wide = if from == Type::I32 { Type::I64 } else { self.r.pick(&[Type::I32, Type::I64]) };
+                let to = if wide == Type::I32 { self.r.pick(&[Type::I8, Type::I16]) } else { self.r.pick(&[Type::I32, Type::I32, Type::I16]) };
+                let same: Vec<Value> = small.iter().filter(|v| v.0 == from).map(|v| v.1).collect();
+                let y = self.r.pick(&same);
+                let widen = self.r.pick(&[CastOp::Sext, CastOp::Sext, CastOp::Zext]);
+                let (x, y) = (self.b.cast(widen, wide, x), self.b.cast(widen, wide, y));
+                let by = self.r.pick(&[1i64, 3, 256, 65536]);
+                let by = self.b.iconst(wide, by);
+                let x = self.b.bin(BinOp::Mul, x, by);
+                let v = self.b.bin(self.r.pick(&[BinOp::Add, BinOp::Sub]), x, y);
+                let kept = self.b.cast(CastOp::Trunc, to, v);
+                let half = 1i64 << (to.scalar_bits() - 1);
+                let plain = self.r.chance(30);
+                let (low, high) = if plain { (0, 2 * half - 1) } else { (-half, half - 1) };
+                let off = if self.r.chance(15) { self.r.pick(&[-1i64, 1]) } else { 0 };
+                let first = self.r.chance(50);
+                let mut out = kept;
+                for above in [first, !first] {
+                    let (cc, k) = if above { (Cc::Sgt, high) } else { (Cc::Slt, low + off) };
+                    let cc = if self.r.chance(10) { cc.swap() } else { cc };
+                    let (limit, held) = (self.b.iconst(wide, k), self.b.iconst(to, if above { high } else { low }));
+                    let c = self.b.cmp(cc, v, limit);
+                    out = self.b.ins(Inst::Select(c, held, out));
+                }
+                self.vals.push((to, out));
+            }
+        }
+    }
     fn arm(&mut self, ty: Type, store: bool, to: Block) {
         let mark = self.vals.len();
         for _ in 0..self.r.below(3) {
@@ -1008,6 +1072,7 @@ impl Kernel<'_> {
                 let v = self.product();
                 self.vals.extend(v.map(|v| (Type::I32, v)));
             }
+            4 if self.r.chance(40) => self.held_back(),
             5 if self.r.chance(50) => self.recur(),
             6 if self.r.chance(50) => self.side_by_side(),
             7 if self.r.chance(25) => self.members(),

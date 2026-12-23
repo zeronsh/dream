@@ -103,7 +103,7 @@ impl Isel<'_, X64> {
     }
     pub fn clamped(&mut self, v: Value, tb: u32) -> Option<(Vop, VReg)> {
         let (fb, w) = (self.ty(v).scalar_bytes(), self.width(self.ty(v)));
-        if !matches!((fb, tb), (2, 1) | (4, 1 | 2)) {
+        if !matches!((fb, tb), (2, 1) | (4, 1 | 2) | (8, 4)) {
             return None;
         }
         let limit = |s: &Self, v: Value, op: BinOp, c: i64| match s.def(v) {
@@ -118,9 +118,20 @@ impl Isel<'_, X64> {
             above.or_else(|| limit(s, v, BinOp::SMin, high).and_then(|x| Some((limit(s, x, BinOp::SMax, low)?, Some(x)))))
         };
         if let Some((x, _)) = within(self, low, high) {
-            return Some(([[vop::VPMOVSWB_ST; 2], [vop::VPMOVSDB_ST, vop::VPMOVSDW_ST]][(fb == 4) as usize][(tb == 2) as usize], self.reg(x)));
+            let op = match (fb, tb) {
+                (2, _) => vop::VPMOVSWB_ST,
+                (4, 1) => vop::VPMOVSDB_ST,
+                (4, _) => vop::VPMOVSDW_ST,
+                _ => vop::VPMOVSQD_ST,
+            };
+            return Some((op, self.reg(x)));
         }
-        let op = [[vop::VPMOVUSWB_ST; 2], [vop::VPMOVUSDB_ST, vop::VPMOVUSDW_ST]][(fb == 4) as usize][(tb == 2) as usize];
+        let op = match (fb, tb) {
+            (2, _) => vop::VPMOVUSWB_ST,
+            (4, 1) => vop::VPMOVUSDB_ST,
+            (4, _) => vop::VPMOVUSDW_ST,
+            _ => vop::VPMOVUSQD_ST,
+        };
         if let Some(x) = limit(self, v, BinOp::UMin, most) {
             return Some((op, self.reg(x)));
         }
@@ -130,7 +141,12 @@ impl Isel<'_, X64> {
         }
         let x = self.reg(x);
         let (t, zero) = (self.vec(w), self.constant(Remat::Zero, w));
-        self.v3(if fb == 2 { vop::VPMAXSW } else { vop::VPMAXSD }, w, t, x, zero);
+        let max = match fb {
+            2 => vop::VPMAXSW,
+            4 => vop::VPMAXSD,
+            _ => vop::VPMAXSQ,
+        };
+        self.v3(max, w, t, x, zero);
         Some((op, t))
     }
     fn lane_const(&self, v: Value) -> Option<i64> {
@@ -204,6 +220,13 @@ impl Isel<'_, X64> {
                 (_, Some(n)) if n > 0 => (0, ((1i64 << bits) - 1) >> n),
                 _ => full,
             },
+            Inst::Bin(UMulHi, a, k) => {
+                let whole = 1i64 << bits;
+                let most = |v: Value| Some(of(v)).filter(|r| r.0 >= 0).map_or(whole - 1, |r| r.1);
+                let k = self.lane_const(k).map_or(most(k), |k| k & (whole - 1));
+                let high = (most(a) as i128 * k as i128 >> bits) as i64;
+                fits((0, high))
+            }
             Inst::Bin(AShr, a, n) => by(n).map_or(full, |n| both(a, a, &|a, _| (a.0 >> n, a.1 >> n))),
             _ => full,
         }

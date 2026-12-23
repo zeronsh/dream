@@ -688,19 +688,20 @@ impl Lifter<'_> {
                 let r = self.lanes(vec![a], from, &mut |l, v, t| Ok(l.cast(CastOp::Trunc, packed(to, (t.lanes() * to.bytes()) as u8), v[0])))?;
                 self.write(d, 0, r)
             }
-            VPMOVUSWB_ST | VPMOVUSDB_ST | VPMOVUSDW_ST | VPMOVSWB_ST | VPMOVSDB_ST | VPMOVSDW_ST => {
+            VPMOVUSWB_ST | VPMOVUSDB_ST | VPMOVUSDW_ST | VPMOVUSQD_ST | VPMOVSWB_ST | VPMOVSDB_ST | VPMOVSDW_ST | VPMOVSQD_ST => {
                 let (from, to) = match o {
                     VPMOVUSWB_ST | VPMOVSWB_ST => (I16, I8),
                     VPMOVUSDW_ST | VPMOVSDW_ST => (I32, I16),
+                    VPMOVUSQD_ST | VPMOVSQD_ST => (I64, I32),
                     _ => (I32, I8),
                 };
-                let is_signed = matches!(o, VPMOVSWB_ST | VPMOVSDB_ST | VPMOVSDW_ST);
+                let is_signed = matches!(o, VPMOVSWB_ST | VPMOVSDB_ST | VPMOVSDW_ST | VPMOVSQD_ST);
                 let Arg::R(a) = d.arg(1) else { unreachable!() };
                 let a = self.reg_parts(a, all);
                 let r = self.lanes(vec![a], from, &mut |l, v, t| {
                     let most = (1u64 << (to.bytes() * 8 - is_signed as u32)) - 1;
                     let high = l.splat(t, most);
-                    let low = is_signed.then(|| l.splat(t, !most & ((1 << (from.bytes() * 8)) - 1)));
+                    let low = is_signed.then(|| l.splat(t, !most & u64::MAX >> (64 - from.bytes() * 8)));
                     let kept = match low {
                         Some(low) => {
                             let above = l.bin(BinOp::SMax, v[0], low);

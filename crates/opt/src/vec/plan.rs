@@ -205,6 +205,7 @@ pub struct Plan {
     pub slim: FxHashMap<Value, super::slim::Slim>,
     pub of_i32: FxHashMap<Value, bool>,
     pub products: FxHashMap<Value, super::slim::Product>,
+    pub dividends: FxHashMap<Value, u64>,
     pub single: FxHashSet<Value>,
     pub late: FxHashSet<InstId>,
     pub mirrored: bool,
@@ -416,6 +417,7 @@ impl<'a> Planner<'a, '_> {
             slim: FxHashMap::default(),
             of_i32: FxHashMap::default(),
             products: FxHashMap::default(),
+            dividends: FxHashMap::default(),
             single: FxHashSet::default(),
             late: FxHashSet::default(),
             mirrored: false,
@@ -450,6 +452,7 @@ impl<'a> Planner<'a, '_> {
         }
         super::slim::find(self, &mut p);
         super::slim::products(self, &mut p);
+        super::divide::dividends(self, &mut p);
         p.mirrored = p.runs_down();
         p.resumed = self.s.resumption(self.l);
         p.leaves_to = self.leaves_to(&p, counted);

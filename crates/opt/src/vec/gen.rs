@@ -392,6 +392,18 @@ impl Gen<'_> {
         self.emit(|e| widen::truncate(e, parts, to))
     }
 
+    fn resize_mask(&mut self, parts: Parts, to: Type) -> Parts {
+        let from = self.f.ty(parts[0]);
+        if !self.p.masks || from.scalar_bytes() <= to.scalar_bytes() || parts.len() < 2 {
+            return self.resize_int(parts, to, true);
+        }
+        let (_, lanes) = self.split(to.scalar_bytes());
+        self.emit(|e| {
+            let short = parts.into_iter().map(|x| e.ins(Inst::Cast(CastOp::Trunc, to.vec(from.lanes()), x))).collect();
+            widen::regroup(e, short, lanes)
+        })
+    }
+
     fn natural(&self, v: Value) -> u32 {
         match self.f.def_inst(v) {
             Some(Inst::Cmp(_, a, _) | Inst::Fcmp(_, a, _)) if self.f.ty(a) != Type::B1 => self.f.ty(a).scalar_bytes(),
@@ -423,7 +435,7 @@ impl Gen<'_> {
             let own = self.natural(v);
             if own != w {
                 let p = self.mask(v, own);
-                self.resize_int(p, ity, true)
+                self.resize_mask(p, ity)
             } else {
                 self.mask_def(v, w)
             }
@@ -442,7 +454,7 @@ impl Gen<'_> {
         }
         let own = self.f.ty(bits).scalar_bytes();
         let p = self.lowest_bits(bits, own, Cc::Eq);
-        let p = if own == w { p } else { self.resize_int(p, Type::int_of_bytes(w), true) };
+        let p = if own == w { p } else { self.resize_mask(p, Type::int_of_bytes(w)) };
         self.evens.insert((bits, w), p.clone());
         p
     }
@@ -883,7 +895,8 @@ impl Gen<'_> {
             Inst::Load(..) => self.load_vec(i),
             Inst::Bin(o @ (BinOp::UDiv | BinOp::SDiv | BinOp::URem | BinOp::SRem), a, b) => {
                 let d = self.f.as_iconst(b).expect("only constant divisors have a vector form");
-                self.lanewise(&[a], |g, x| super::divide::by_constant(g, o, x[0], d))
+                let most = self.p.dividends.get(&a).copied();
+                self.lanewise(&[a], |g, x| super::divide::by_constant(g, o, x[0], d, most))
             }
             Inst::Bin(BinOp::Mul, a, b) | Inst::Ck(CkOp::UMul | CkOp::SMul, a, b) if self.p.halves.contains(&self.f.insts[i].first) => {
                 let low = self.splat_const(ty, lanes, u32::MAX as i64);

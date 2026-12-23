@@ -767,7 +767,7 @@ fn vectors_of_64_bytes_and_high_registers() {
                     t.t(format!("{n} {},{}{s}", v(l, a), size(whole as u32 / k as u32)), |x| x.v2(o, l, a, *m));
                 }
             }
-            for (n, o, k) in [("vpmovwb", vop::VPMOVWB_ST, 2), ("vpmovdb", vop::VPMOVDB_ST, 4), ("vpmovqb", vop::VPMOVQB_ST, 8), ("vpmovdw", vop::VPMOVDW_ST, 2), ("vpmovqw", vop::VPMOVQW_ST, 4), ("vpmovqd", vop::VPMOVQD_ST, 2), ("vpmovuswb", vop::VPMOVUSWB_ST, 2), ("vpmovusdb", vop::VPMOVUSDB_ST, 4), ("vpmovusdw", vop::VPMOVUSDW_ST, 2), ("vpmovswb", vop::VPMOVSWB_ST, 2), ("vpmovsdb", vop::VPMOVSDB_ST, 4), ("vpmovsdw", vop::VPMOVSDW_ST, 2)] {
+            for (n, o, k) in [("vpmovwb", vop::VPMOVWB_ST, 2), ("vpmovdb", vop::VPMOVDB_ST, 4), ("vpmovqb", vop::VPMOVQB_ST, 8), ("vpmovdw", vop::VPMOVDW_ST, 2), ("vpmovqw", vop::VPMOVQW_ST, 4), ("vpmovqd", vop::VPMOVQD_ST, 2), ("vpmovuswb", vop::VPMOVUSWB_ST, 2), ("vpmovusdb", vop::VPMOVUSDB_ST, 4), ("vpmovusdw", vop::VPMOVUSDW_ST, 2), ("vpmovusqd", vop::VPMOVUSQD_ST, 2), ("vpmovswb", vop::VPMOVSWB_ST, 2), ("vpmovsdb", vop::VPMOVSDB_ST, 4), ("vpmovsdw", vop::VPMOVSDW_ST, 2), ("vpmovsqd", vop::VPMOVSQD_ST, 2)] {
                 let half = [L::X, L::Y, L::Z][((16 << l as usize) / k / 16usize).max(1).ilog2() as usize];
                 t.t(format!("{n} {},{}", v(half, a), v(l, b)), |x| x.v_st(o, l, a, b));
                 for (m, s) in near_mems(whole / k as i32).iter().step_by(9) {

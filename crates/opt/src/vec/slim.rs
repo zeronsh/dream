@@ -313,7 +313,8 @@ fn build(g: &mut Gen, v: Value, lane: Type) -> Vec<Value> {
         }
         Inst::Bin(o, a, c) if o.is_div() => {
             let d = g.f.as_iconst(c).unwrap();
-            vector(g, a, lane).into_iter().map(|x| divide::by_constant(g, o, x, d)).collect()
+            let most = g.p.dividends.get(&a).copied();
+            vector(g, a, lane).into_iter().map(|x| divide::by_constant(g, o, x, d, most)).collect()
         }
         Inst::Bin(o, a, b) => zip(g, o, a, b),
         Inst::Ck(o, a, b) => zip(g, o.wrapping(), a, b),

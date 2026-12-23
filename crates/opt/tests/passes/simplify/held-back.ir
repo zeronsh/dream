@@ -1,0 +1,70 @@
+func @saturates(v0: i32, v1: i32) -> i32 {
+b0:
+  v2 = sext.i64 v0
+  v3 = sext.i64 v1
+  v4 = add v2, v3
+  v5 = iconst.i64 2147483647
+  v6 = iconst.i64 -2147483648
+  v7 = cmp.sgt v4, v5
+  v8 = cmp.slt v4, v6
+  v9 = trunc.i32 v4
+  v10 = iconst.i32 2147483647
+  v11 = iconst.i32 -2147483648
+  v12 = select v8, v11, v9
+  v13 = select v7, v10, v12
+  ret v13
+}
+
+func @another_limit(v0: i64) -> i32 {
+b0:
+  v1 = iconst.i64 100
+  v2 = cmp.sgt v0, v1
+  v3 = trunc.i32 v0
+  v4 = iconst.i32 7
+  v5 = select v2, v4, v3
+  ret v5
+}
+
+func @what_is_over(v0: i32, v1: i32) -> i32 {
+b0:
+  v2 = cmp.ugt v0, v1
+  v3 = sub v0, v1
+  v4 = iconst.i32 0
+  v5 = select v2, v3, v4
+  ret v5
+}
+
+func @what_is_missing(v0: i64, v1: i64) -> i64 {
+b0:
+  v2 = cmp.ugt v0, v1
+  v3 = sub v1, v0
+  v4 = iconst.i64 0
+  v5 = select v2, v4, v3
+  ret v5
+}
+
+func @the_wrong_way_round(v0: i32, v1: i32) -> i32 {
+b0:
+  v2 = cmp.ugt v0, v1
+  v3 = sub v1, v0
+  v4 = iconst.i32 0
+  v5 = select v2, v3, v4
+  ret v5
+}
+
+func @distance_from_zero(v0: i32) -> i64 {
+b0:
+  v1 = sext.i64 v0
+  v2 = abs v1
+  ret v2
+}
+
+func @bit_of_a_mask(v0: i8x16, v1: i8x16) -> i8x16 {
+b0:
+  v2 = cmp.slt v0, v1
+  v3 = vconst.i8x16 x01010101010101010101010101010101
+  v4 = and v2, v3
+  v5 = vconst.i8x16 x02020202020202020202020202020202
+  v6 = shl v4, v5
+  ret v6
+}

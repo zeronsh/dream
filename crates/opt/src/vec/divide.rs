@@ -1,4 +1,5 @@
 use super::r#gen::Gen;
+use super::plan::{Plan, Planner};
 use dream_ir::*;
 
 pub fn supported(f: &Function, op: Inst) -> bool {
@@ -97,6 +98,30 @@ impl Lanes<'_, '_> {
     }
 }
 
+pub fn dividends(pl: &mut Planner, p: &mut Plan) {
+    let f = pl.function();
+    for v in &p.need {
+        let Some(Inst::Bin(BinOp::UDiv | BinOp::URem | BinOp::SDiv | BinOp::SRem, a, d)) = f.def_inst(*v) else { continue };
+        if f.as_iconst(d).is_none() {
+            continue;
+        }
+        let bits = f.ty(a).scalar_bits();
+        let (low, high) = pl.s.range(a, true);
+        let most = if low >= 0 { high } else { pl.s.range(a, false).1 };
+        if (0..(1i128 << bits) - 1).contains(&most) {
+            p.dividends.insert(a, most as u64);
+        }
+    }
+}
+
+fn enough_for(d: u64, w: u32, most: u64) -> Option<(u64, u32)> {
+    (0..w).find_map(|s| {
+        let whole = 1u128 << (w + s);
+        let m = whole.div_ceil(d as u128);
+        (m >> w == 0 && (m * d as u128 - whole) * (most as u128) < whole).then_some((m as u64, s))
+    })
+}
+
 fn multiplier(d: u64, n: u32) -> (u64, u32) {
     let l = 64 - (d - 1).leading_zeros();
     let top = 1u128 << (n + l);
@@ -109,11 +134,19 @@ fn multiplier(d: u64, n: u32) -> (u64, u32) {
     (hi as u64, s)
 }
 
-pub(super) fn by_constant(g: &mut Gen, o: BinOp, a: Value, d: i64) -> Value {
+pub(super) fn by_constant(g: &mut Gen, o: BinOp, a: Value, d: i64, most: Option<u64>) -> Value {
     let ty = g.f.ty(a);
     let bits = ty.scalar_bits();
+    let is_signed = matches!(o, BinOp::SDiv | BinOp::SRem);
+    let by = if is_signed { signed(d, bits) } else { unsigned(d, bits) as i64 };
+    let limit = if is_signed { 1 << (bits - 1) } else { 1 << bits };
+    let short = most.filter(|m| *m < limit && by > 0 && !(by as u64).is_power_of_two()).and_then(|m| enough_for(by as u64, bits, m));
     let mut l = Lanes { g, ty };
     let q = match o {
+        _ if let Some((m, s)) = short => {
+            let h = l.by(BinOp::UMulHi, a, m as i64);
+            l.shift(BinOp::LShr, h, s)
+        }
         BinOp::UDiv | BinOp::URem => l.unsigned(a, unsigned(d, bits)),
         _ => l.signed(a, signed(d, bits)),
     };
