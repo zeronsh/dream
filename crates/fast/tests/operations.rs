@@ -756,6 +756,63 @@ fn counters_that_only_find_places() {
 }
 
 #[test]
+fn lanes_that_come_from_memory_and_go_there() {
+    let mut r = Rng::new(131);
+    let mut agreed = 0;
+    for turn in 0..600 {
+        let mut m = Module::default();
+        let sig = Sig { params: vec![Param::new(Type::PTR)], rets: vec![Type::I64], errs: None, conv: Conv::Dream };
+        let main = m.declare("main", sig.clone(), FuncAttrs::default());
+        let mut f = Function { sig, ..Default::default() };
+        let mut b = Builder::start(&mut f);
+        let mem = b.param(0);
+        let lane = [Type::I32, Type::F32, Type::I64, Type::F64, Type::I16][turn % 5];
+        let ty = lane.vec(16 / lane.bytes());
+        let zero = b.i64(0);
+        let (body, after) = (b.block(), b.block());
+        b.jump(body, &[zero]);
+        let at = b.f.add_param(body, Type::I64);
+        b.switch_to(body);
+        let load = |b: &mut Builder, r: &mut Rng| {
+            let p = b.addr(mem, at, 1, r.below(8) as i32 * lane.bytes() as i32);
+            b.load(lane, p, 0)
+        };
+        let first = load(&mut b, &mut r);
+        let mut v = if r.chance(90) { b.ins(Inst::Splat(ty, first)) } else { b.vconst(ty, &[0; 16]) };
+        let mut order: Vec<u8> = (0..ty.lanes() as u8).collect();
+        for k in (1..order.len()).rev() {
+            order.swap(k, r.below(k + 1));
+        }
+        order.truncate(if r.chance(80) { order.len() - 1 } else { order.len() });
+        if r.chance(15) {
+            order.push(order[0]);
+        }
+        for k in order {
+            let x = load(&mut b, &mut r);
+            v = b.ins(Inst::Insert(v, x, k));
+            if r.chance(5) {
+                b.store(x, mem, RESULTS + 512);
+            }
+        }
+        let to = b.addr(mem, at, 1, RESULTS);
+        b.store(v, to, 0);
+        if r.chance(10) {
+            b.store(v, mem, RESULTS + 256);
+        }
+        let step = b.i64(16);
+        let place = b.bin(BinOp::Add, at, step);
+        let end = b.i64(64);
+        let more = b.cmp(Cc::Ne, place, end);
+        b.br(more, body, &[place], after, &[]);
+        b.switch_to(after);
+        b.ret(&[zero]);
+        m.define(main, f);
+        verify::module(&m).unwrap_or_else(|e| panic!("{e}"));
+        agreed += agree(m, main, (0..1024).map(|_| r.below(256) as u8).collect()).is_ok() as usize;
+    }
+    assert!(agreed == 600, "{agreed}");
+}
+#[test]
 fn sums_of_widened_lanes() {
     let mut r = Rng::new(78);
     let mut agreed = 0;

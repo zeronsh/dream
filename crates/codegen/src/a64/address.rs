@@ -286,6 +286,10 @@ impl Isel<'_, A64> {
                     break;
                 }
                 Some(Inst::Cast(CastOp::IntToPtr, _, x)) if self.iconst(x).is_none() => v = x,
+                Some(Inst::Bin(BinOp::Add, x, k)) if !self.needed(v) && self.ty(v) == Type::I64 => match self.iconst(k).and_then(|k| disp.checked_add(k)) {
+                    Some(total) if near_far(total) && self.iconst(x).is_none() => (disp, v) = (total, x),
+                    _ => break,
+                },
                 _ => break,
             }
         }

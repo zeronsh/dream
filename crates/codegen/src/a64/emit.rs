@@ -43,6 +43,13 @@ pub fn keeps_record(frame: &Frame) -> bool {
     frame.calls || !frame.saved.is_empty() || frame.size > LARGEST_FRAMELESS
 }
 
+fn saved_at(frame: &Frame, saved: &[usize]) -> Vec<(Reg, Reg, i32)> {
+    let top = A64::frame_bytes(frame) as i32 - 16;
+    let record = (Reg::LR, Reg::FP, top);
+    let others = saved.iter().enumerate().map(|(n, &k)| (SAVED_PAIRS[k].0, SAVED_PAIRS[k].1, top - 16 * (n as i32 + 1)));
+    std::iter::once(record).chain(others).collect()
+}
+
 impl Assembler for Asm {
     fn clear(&mut self) {
         self.clear();
@@ -311,11 +318,13 @@ impl Emitter<'_> {
         let saved: Vec<usize> = pairs(&self.frame).collect();
         if below - 16 <= FURTHEST_PAIR {
             let top = below as i32 - 16;
-            self.asm.alu_imm12(SUB, Width::X, Reg::SP, Reg::SP, below);
-            self.asm.pair(STP_X, Reg::FP, Reg::LR, Mem::Off(Reg::SP, top));
-            for (n, k) in saved.into_iter().enumerate() {
-                let (x, y) = SAVED_PAIRS[k];
-                self.asm.pair(if x.is_vec() { STP_D } else { STP_X }, y, x, Mem::Off(Reg::SP, top - 16 * (n as i32 + 1)));
+            let mut places = saved_at(&self.frame, &saved);
+            match places.pop_if(|lowest| lowest.2 == 0 && below <= FURTHEST_PAIR) {
+                Some((x, y, _)) => self.asm.pair(if x.is_vec() { STP_D } else { STP_X }, y, x, Mem::Pre(Reg::SP, -(below as i32))),
+                None => self.asm.alu_imm12(SUB, Width::X, Reg::SP, Reg::SP, below),
+            }
+            for (x, y, at) in places {
+                self.asm.pair(if x.is_vec() { STP_D } else { STP_X }, y, x, Mem::Off(Reg::SP, at));
             }
             self.asm.alu_imm12(ADD, Width::X, Reg::FP, Reg::SP, top as u32);
             return;
@@ -663,13 +672,15 @@ impl Emitter<'_> {
         }
         let saved: Vec<usize> = pairs(&self.frame).collect();
         if below - 16 <= FURTHEST_PAIR {
-            let top = below as i32 - 16;
-            for (n, &k) in saved.iter().enumerate().rev() {
-                let (x, y) = SAVED_PAIRS[k];
-                self.asm.pair(if x.is_vec() { LDP_D } else { LDP_X }, y, x, Mem::Off(Reg::SP, top - 16 * (n as i32 + 1)));
+            let mut places = saved_at(&self.frame, &saved);
+            let lowest = places.pop_if(|lowest| lowest.2 == 0 && below <= FURTHEST_PAIR);
+            for (x, y, at) in places.into_iter().rev() {
+                self.asm.pair(if x.is_vec() { LDP_D } else { LDP_X }, y, x, Mem::Off(Reg::SP, at));
             }
-            self.asm.pair(LDP_X, Reg::FP, Reg::LR, Mem::Off(Reg::SP, top));
-            return self.asm.alu_imm12(ADD, Width::X, Reg::SP, Reg::SP, below);
+            return match lowest {
+                Some((x, y, _)) => self.asm.pair(if x.is_vec() { LDP_D } else { LDP_X }, y, x, Mem::Post(Reg::SP, below as i32)),
+                None => self.asm.alu_imm12(ADD, Width::X, Reg::SP, Reg::SP, below),
+            };
         }
         if self.frame.size > 0 {
             self.move_sp(ADD, self.frame.size);

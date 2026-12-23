@@ -1532,6 +1532,15 @@ impl Isel<'_, A64> {
     }
     fn store(&mut self, v: Value, p: Value, off: i32, m: dream_ir::Mem) {
         let ty = self.ty(v);
+        if let Some(lanes) = self.lanes_from_memory(v) {
+            let size = ty.scalar_bytes();
+            let am = self.amode(p, off, super::address::NO_INDEX).within(m);
+            for (k, x) in (0i32..).zip(lanes) {
+                let r = self.reg(x);
+                self.store_as(super::address::store_form(!self.ty(x).is_gpr(), size), r, am.offset(k * size as i32), MInst::WRITES);
+            }
+            return;
+        }
         let form = super::address::store_form(!ty.is_gpr(), ty.bytes());
         let (form, r) = if ty.is_gpr() {
             let v = self.store_source(v, ty.bytes());
@@ -1543,6 +1552,31 @@ impl Isel<'_, A64> {
         };
         let am = self.amode(p, off, form.log2()).within(m);
         self.store_as(form, r, am, MInst::WRITES);
+    }
+    fn lanes_from_memory(&self, v: Value) -> Option<Vec<Value>> {
+        let ty = self.ty(v);
+        if ty.bytes() != 16 || ty.scalar_bytes() < 4 || !self.repeats() {
+            return None;
+        }
+        let loaded = |x: Value| self.single(x) && !self.needed(x) && matches!(self.def(x), Some(Inst::Load(..)));
+        let mut lanes = vec![Value::NONE; ty.lanes() as usize];
+        let mut v = v;
+        loop {
+            match self.takes(v)? {
+                Inst::Insert(a, x, k) if loaded(x) => {
+                    if lanes[k as usize].is_none() {
+                        lanes[k as usize] = x;
+                    }
+                    v = a;
+                }
+                Inst::Splat(_, x) if loaded(x) => {
+                    let left = lanes.iter().filter(|l| l.is_none()).count();
+                    lanes.iter_mut().filter(|l| l.is_none()).for_each(|l| *l = x);
+                    return (left == 1).then_some(lanes);
+                }
+                _ => return None,
+            }
+        }
     }
     fn store_source(&self, mut v: Value, bytes: u32) -> Value {
         while let Some(Inst::Cast(CastOp::Trunc | CastOp::Zext | CastOp::Sext | CastOp::PtrToInt | CastOp::IntToPtr, to, x)) = self.def(v) {

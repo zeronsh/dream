@@ -133,17 +133,21 @@ fn check_record(code: &Code) -> Result<(), String> {
         let pushed = saved.iter().map(|p| format!("stp {p}, [sp, #-0x10]!"));
         ["stp x29, x30, [sp, #-0x10]!".into(), "mov x29, sp".into()].into_iter().chain(pushed).collect()
     } else {
+        let pushed = saved.last().is_some_and(|p| all[at - 1].starts_with(&format!("stp {p}, [sp, #-")));
         let top = amount(&all[at - 1]) - 16;
         let place = |k: u32| if k == 0 { "[sp]".to_string() } else { format!("[sp, #{k:#x}]") };
-        let stored = saved.iter().zip(1..).map(|(p, n)| format!("stp {p}, {}", place(top - 16 * n)));
+        let stored = saved.iter().zip(1..).take(saved.len() - pushed as usize).map(|(p, n)| format!("stp {p}, {}", place(top - 16 * n)));
         let set = if top == 0 { "mov x29, sp".to_string() } else { format!("add x29, sp, #{top:#x}") };
+        if pushed != (top == 16 * saved.len() as u32 && top < 504) {
+            return Err(format!("{saved:?} go {top} below the record: {:#?}", &all[..at + 1]));
+        }
         [format!("stp x29, x30, {}", place(top))].into_iter().chain(stored).chain([set]).collect()
     };
     if all[at..].starts_with(&want) { Ok(()) } else { Err(format!("{:#x} promises {want:#?} but there is {:#?}", code.unwind, &all[at..all.len().min(at + 14)])) }
 }
 fn amount(line: &str) -> u32 {
     let mut parts = line.split('#').skip(1);
-    let n = u32::from_str_radix(parts.next().unwrap().trim_start_matches("0x").trim_end_matches(", lsl "), 16).unwrap();
+    let n = u32::from_str_radix(parts.next().unwrap().trim_start_matches('-').trim_start_matches("0x").trim_end_matches(", lsl ").trim_end_matches("]!"), 16).unwrap();
     if parts.next().is_some() { n << 12 } else { n }
 }
 
@@ -353,4 +357,10 @@ fn a_switch_of_few_cases_compares_and_one_of_many_reads_a_table() {
         let all = of(n);
         assert_eq!(all.iter().any(|l| l.starts_with("br x")), table, "{n}: {all:#?}");
     }
+}
+
+#[test]
+fn a_number_added_to_an_address_is_part_of_the_access() {
+    let all = names("apple-m1", "func @main(v0: i64) -> i64 {\nb0:\n  v1 = iconst.i64 32\n  v2 = add v0, v1\n  v3 = inttoptr.ptr v2\n  v4 = load.i64 v3 + 8\n  v5 = load.i64 v3 + 64\n  v6 = sub v4, v5\n  ret v6\n}\n");
+    assert_eq!(all, ["ldr x1, [x0, #0x28]", "ldr x0, [x0, #0x60]", "sub x0, x1, x0", "ret"]);
 }
