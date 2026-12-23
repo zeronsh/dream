@@ -901,11 +901,11 @@ fn an_import_is_suggested_at_the_start_of_the_file_after_any_edit() {
     let dir = fresh("edits-import");
     let start = "struct P { x: i64 }\nfn turn(a: i64) -> i64 { a * 2 }\nfn step(p: P) -> i64 { p.x / 1 }\nfn main()\n    needs Out\n{\n    let p = P { x: 1 }\n    Out.println(\"{step(p)} {turn(3)}\")\n}\n";
     for how in MODES {
-        for (text, wrong) in [(start.to_string(), false), (start.replace("p.x / 1", "p.x / 2").replace("    let p", "    again()\n    let p"), true)] {
+        for (text, wrong) in [(start.to_string(), false), (start.replace("p.x / 1", "p.x / 2").replace("    let p", "    give_way()\n    let p"), true)] {
             save(&dir, &vec![("main.dream".into(), text)]);
             let (reused, clean) = (build(&dir, how, "--cache=store", "program"), build(&dir, how, "--no-cache", "clean"));
             assert!(reused == clean, "{how:?}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
-            assert!(clean.diagnostics.contains("use std.sys.again\n") == wrong, "{}", clean.describe());
+            assert!(clean.diagnostics.contains("use std.thread.give_way\n") == wrong, "{}", clean.describe());
         }
     }
 }

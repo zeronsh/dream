@@ -422,6 +422,8 @@ pub fn outside<T, E>(body: once fn() -> T fails E) -> T
     into.load().unwrap()?
 }
 
+pub fn give_way() { sys.give_way() }
+
 pub fn set_name(name: str) {
     var end = min(name.len, 15)
     while !name.is_boundary(end) { end -= 1 }

@@ -339,7 +339,7 @@ macro_rules! shapes {
     ($($make:ident $size:literal)*) => { [$(Shape { make: $make, name: stringify!($make), size: $size }),*] };
 }
 const SHAPES: &[Shape] = &shapes! {
-    long_comment 40000 line_comments 160000 long_text 20000 long_line 1000 long_names 200 interpolations 200 parts_of_one_text 300
+    long_comment 40000 line_comments 160000 long_text 80000 long_line 1000 long_names 200 interpolations 200 parts_of_one_text 300
     long_sum 50 long_condition 50 long_condition_with_a_name 50 long_chain 50 else_ifs 250 list_of_numbers 2000 local_list 1000
     small_functions 500 call_chain 500 constants 100 derived_records 50 fields_of_a_record 200 fields_read 300
     variants 300 arms_of_numbers 800 arms_of_texts 300 arms_of_texts_alike 200 arms_of_ranges 300 arms_within_ranges 300 arms_with_guards 300 guards_between_arms 200 guards_within_ranges 200 arms_of_pairs 400 columns_of_a_match 8 uses_of_the_next_module 50 modules 100

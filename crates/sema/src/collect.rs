@@ -28,6 +28,22 @@ pub const PROOF_FILE: &str = ".proof.dream";
 pub const PROOF: &str = "#proof";
 const HARMLESS_INTRINSICS: [&str; 9] = ["on_ios", "pause", "size_of", "align_of", "type_name", "is_copy", "likely", "unlikely", "cycle_count"];
 
+fn works_with_pointers(a: &Ast, item: &ItemKind) -> bool {
+    let ItemKind::Fn(f) = item else { return false };
+    a.params[f.params].iter().any(|p| has_pointer(a, p.ty)) || has_pointer(a, f.ret)
+}
+fn has_pointer(a: &Ast, t: ast::TyId) -> bool {
+    if t.is_none() {
+        return false;
+    }
+    match a.tys[t].kind {
+        ast::TyKind::Path(p) => a.segs[p.segs].iter().any(|s| s.name.sym.as_str() == "ptr" || a.generic_args[s.args].iter().any(|x| matches!(x, ast::GenericArg::Ty(t) if has_pointer(a, *t)))),
+        ast::TyKind::Slice(t) | ast::TyKind::Array(t, _) | ast::TyKind::Option(t) | ast::TyKind::Mut(t) | ast::TyKind::View(t) => has_pointer(a, t),
+        ast::TyKind::Tuple(ts) => a.ty_lists[ts].iter().any(|t| has_pointer(a, *t)),
+        _ => false,
+    }
+}
+
 pub fn blocks_with_items(a: &Ast) -> impl Iterator<Item = (Span, ast::ExprId, dream_base::List<ast::Stmt>)> {
     a.exprs.iter_enumerated().filter_map(|(e, x)| match x.kind {
         ExprKind::Block { stmts, .. } if a.stmts[stmts].iter().any(|s| matches!(s.kind, StmtKind::Item(_))) => Some((x.span, e, stmts)),
@@ -237,6 +253,10 @@ impl<'a> Collector<'a> {
         }
         let derives = a.attrs[it.attrs].iter().any(|at| at.name.sym == sym::DERIVE);
         let (in_std, trusts) = (self.cx.in_std(d), self.cx.trusts(d));
+        if in_std && self.cx.p.defs[parent].kind == DefKind::Module && (self.cx.makes_system_calls(parent) || it.is_pub && works_with_pointers(a, &it.kind)) {
+            self.cx.p.defs[d].internal = true;
+            self.cx.p.defs[d].raw = true;
+        }
         let of_c = |s: Symbol| a.attrs[it.attrs].iter().any(|x| x.applied && x.name.sym == s);
         if of_c(sym::FOREIGN) {
             self.foreign(a, it, parent);

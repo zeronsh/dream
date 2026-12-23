@@ -85,7 +85,7 @@ fn mistakes_in_tests_with_parameters_are_explained() {
 fn a_run_of_a_simulated_world_that_a_signal_ends_says_so() {
     let dir = place("ended", "fine.dream");
     for (signal, wanted) in [(14, "seed 0 took longer than 30 seconds"), (9, "seed 0 was ended by signal 9")] {
-        let text = format!("use std.sim\nuse std.sys\n\ntest \"a\" {{\n    sim.each_seed(1, |_| {{ sys.linux(62, sys.linux(39, 0, 0, 0, 0, 0, 0) as usize, {signal}, 0, 0, 0, 0) }})\n}}\n");
+        let text = format!("@trusted\n\nuse std.sim\nuse std.sys\n\ntest \"a\" {{\n    sim.each_seed(1, |_| {{ sys.linux(62, sys.linux(39, 0, 0, 0, 0, 0, 0) as usize, {signal}, 0, 0, 0, 0) }})\n}}\n");
         std::fs::write(dir.join("ended.dream"), text).unwrap();
         let (said, passed) = ran(&dir, &["test", "ended.dream"]);
         assert!(!passed && said.contains(wanted) && said.contains("seed 0 of 1 fails"), "{said}");

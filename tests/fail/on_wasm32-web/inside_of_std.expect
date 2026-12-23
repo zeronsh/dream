@@ -1,13 +1,15 @@
-error[E0103]: `answer` is internal to std
+error[E0103]: `answer` asks the system itself
  --> tests/fail/on_wasm32-web/inside_of_std.dream:4:10
   |
 4 |     wasm.answer(3, 4)
   |          ^^^^^^
+  = only a module that begins with the line `@trusted` may use it
 
-error[E0103]: `map` is internal to std
+error[E0103]: `map` asks the system itself
  --> tests/fail/on_wasm32-web/inside_of_std.dream:5:18
   |
 5 |     let _ = wasm.map(64, true)
   |                  ^^^
+  = only a module that begins with the line `@trusted` may use it
 
 2 errors; `dream explain E0103` tells more

@@ -1,6 +1,6 @@
 use std.rt.cpu_count
 use std.sync.{Atomic, Atomics}
-use std.sys.give_way
+use std.thread.give_way
 
 const SIZE: usize = 64
 

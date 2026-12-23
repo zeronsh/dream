@@ -7,6 +7,8 @@ use std::sync::Mutex;
 
 newtype_index!(pub struct ScopeId, "scope");
 
+const MODULES_OF_SYSTEM_CALLS: [&str; 5] = ["sys", "windows", "vdso", "wasm", "wasi"];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Names {
     pub ty: DefId,
@@ -257,9 +259,13 @@ impl<'a> Cx<'a> {
         let hidden = [n.ty, n.val].into_iter().find(|d| d.is_some() && !self.may_use(*d, from));
         hidden.filter(|_| !Cx::written_in_std(name.sym)).map(|d| self.internal(d, name))
     }
+    pub fn makes_system_calls(&self, module: DefId) -> bool {
+        MODULES_OF_SYSTEM_CALLS.contains(&self.p.defs[module].name.as_str()) && self.in_std(module)
+    }
     pub fn internal(&self, d: DefId, name: dream_ast::Ident) -> Diag {
         if self.p.defs[d].raw {
-            return Diag::error("E0103", name.span, format!("`{}` works on raw memory", name.sym)).note("only a module that begins with the line `@trusted` may use it");
+            let does = if self.makes_system_calls(self.module_of(d)) { "asks the system itself" } else { "works on raw memory" };
+            return Diag::error("E0103", name.span, format!("`{}` {does}", name.sym)).note("only a module that begins with the line `@trusted` may use it");
         }
         Diag::error("E0103", name.span, format!("`{}` is internal to std", name.sym))
     }

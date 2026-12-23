@@ -1132,6 +1132,7 @@ pub fn begin_line(
     at
 }
 
+@internal
 pub fn end_line(at: usize) {
     var heap = int_to_ptr<Heap>(at).load()
     {
@@ -1141,6 +1142,7 @@ pub fn end_line(at: usize) {
     give_bytes(at, HEAP_ROOM + size_of<Line>())
 }
 
+@internal
 @inline
 pub fn heap_of(at: usize) -> InHeap { in_heap(at) }
 

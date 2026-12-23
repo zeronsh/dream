@@ -13,7 +13,7 @@ fn main()
     needs Alloc, Io, Out
     fails Cancelled
 {
-    let (a, b) = Io.both(|| work("slow", 20)?, || work("fast", 5)?)?
+    let (a, b) = Io.both(|| work("slow", 60)?, || work("fast", 5)?)?
     Out.println("{a + b}")
     let late = Io.within(millis(5)) || { work("never", 500)? }?
     Out.println("{late:?}")
