@@ -202,6 +202,7 @@ pub struct Scev<'a> {
     merging: u32,
     halving: bool,
     pub small: Option<Small>,
+    turns: Option<(LoopId, i128)>,
 }
 
 struct Reasons {
@@ -217,14 +218,18 @@ pub struct Small {
 
 impl<'a> Scev<'a> {
     pub fn new(f: &'a Function, n: &'a Nest) -> Scev<'a> {
-        Scev { f, n, memo: FxHashMap::default(), log: vec![], depth: 0, pending: 0, exact: FxHashMap::default(), ranges: FxHashMap::default(), reasons: FxHashMap::default(), known_at: FxHashMap::default(), open: 0, only: None, deeper: false, splitting: false, merging: 0, halving: false, small: None }
+        Scev { f, n, memo: FxHashMap::default(), log: vec![], depth: 0, pending: 0, exact: FxHashMap::default(), ranges: FxHashMap::default(), reasons: FxHashMap::default(), known_at: FxHashMap::default(), open: 0, only: None, deeper: false, splitting: false, merging: 0, halving: false, small: None, turns: None }
+    }
+    pub fn assume_turns(&mut self, l: LoopId, most: Option<u64>) {
+        self.turns = most.map(|k| (l, k as i128 - 1));
+        self.exact.clear();
+        self.ranges.clear();
+        self.reasons.clear();
     }
     pub fn focus(&mut self, l: LoopId) {
         self.memo.clear();
         self.log.clear();
-        self.exact.clear();
-        self.ranges.clear();
-        self.reasons.clear();
+        self.assume_turns(l, None);
         self.only = Some(l);
         self.deeper = false;
     }
@@ -441,10 +446,23 @@ impl<'a> Scev<'a> {
                 }
                 let l = of.some()?;
                 let s = self.n.shape[l].clone()?;
-                if s.header != b || !self.is_exact(v, signed) {
+                if s.header != b {
                     return None;
                 }
                 let start = edge_args(self.f, s.pre, b)[k as usize];
+                if let Some((few, most)) = self.turns
+                    && few == l
+                    && let Some(d) = self.step(v, l)
+                {
+                    let (r, far) = (self.range(start, signed), d as i128 * most);
+                    let r = (r.0 + far.min(0), r.1 + far.max(0));
+                    if r.0 >= all.0 && r.1 <= all.1 {
+                        return Some(r);
+                    }
+                }
+                if !self.is_exact(v, signed) {
+                    return None;
+                }
                 let d = self.step(v, l)?;
                 let r = self.range(start, signed);
                 let mut out = if d >= 0 { (r.0, all.1) } else { (all.0, r.1) };

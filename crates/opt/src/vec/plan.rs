@@ -196,6 +196,7 @@ pub struct Plan {
     pub resumed: Option<(usize, Cc, Value)>,
     pub cycles: f64,
     pub slim: FxHashMap<Value, super::slim::Slim>,
+    pub of_i32: FxHashMap<Value, bool>,
     pub single: FxHashSet<Value>,
     pub late: FxHashSet<InstId>,
     pub mirrored: bool,
@@ -394,6 +395,7 @@ impl<'a> Planner<'a, '_> {
             resumed: None,
             cycles: 0.0,
             slim: FxHashMap::default(),
+            of_i32: FxHashMap::default(),
             single: FxHashSet::default(),
             late: FxHashSet::default(),
             mirrored: false,
@@ -1325,6 +1327,7 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
                 }
             }
         }
+        self.count_far(p);
         let mut seen: Vec<Trip> = vec![];
         p.limits.retain(|t| {
             let fresh = !seen.contains(t);
@@ -1340,6 +1343,39 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
             no!("checked reduction next to stores or early exits");
         }
         Some(())
+    }
+
+    fn count_far(&mut self, p: &mut Plan) {
+        let f = self.f();
+        let products = p.flagged.iter().any(|i| matches!(f.insts[*i].op, Inst::Ck(_, a, _) if f.ty(a) == Type::I64));
+        let far = |s: &mut Scev, x: Value| s.range(x, true).1.max(s.range(x, false).1) >= 1 << 52;
+        let converted = |i: &InstId| match f.insts[*i].op {
+            Inst::Cast(CastOp::UiToFp | CastOp::SiToFp, _, x) if f.ty(x) == Type::I64 && self.inside(x) => Some(x),
+            _ => None,
+        };
+        let floats: Vec<Value> = p.blocks.iter().flat_map(|b| &f.blocks[*b].insts).filter_map(converted).collect();
+        let wide = floats.into_iter().find(|x| far(self.s, *x));
+        if !products && wide.is_none() {
+            return;
+        }
+        self.s.assume_turns(self.l, Some(TRIP_CLAMP));
+        let trip = p.trip;
+        let mut helps = wide.is_some_and(|x| !far(self.s, x));
+        let (s, l, limits) = (&mut *self.s, self.l, &mut p.limits);
+        p.flagged.retain(|i| {
+            let Inst::Ck(op, x, y) = f.insts[*i].op else { unreachable!() };
+            let safe = stays_exact(s, l, x, y, op, Some(&trip));
+            let limit = safe.limit();
+            let settled = limit.is_some() || matches!(safe, Safe::Always);
+            limits.extend(limit);
+            helps |= settled;
+            !settled
+        });
+        if helps {
+            p.clamp = Some(p.clamp.unwrap_or(TRIP_CLAMP).min(TRIP_CLAMP));
+        } else {
+            self.s.assume_turns(self.l, None);
+        }
     }
 
     fn live_outs(&mut self, p: &mut Plan) {
@@ -1509,10 +1545,10 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
                         }
                         continue;
                     }
-                    if !cost::supported(f, &op) {
+                    self.narrow_operands(p, v, &op);
+                    if !p.of_i32.contains_key(&v) && !cost::supported(f, &op) {
                         no!("{op:?} has no vector form");
                     }
-                    self.narrow_operands(p, v, &op);
                     match op {
                         Inst::Cast(CastOp::Trunc, Type::I8, x) => self.low_byte(p, x, &mut work),
                         _ => f.operands(&op, |x| work.push(x)),
@@ -1535,6 +1571,11 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
             Inst::Cast(o @ (CastOp::UiToFp | CastOp::SiToFp), _, x) if f.ty(x) == Type::I64 => {
                 let signed = o == CastOp::SiToFp;
                 let r = self.s.range(x, signed);
+                if r.0 >= if signed { -(1 << 31) } else { 0 } && r.1 < 1 << 31 {
+                    p.of_i32.insert(v, true);
+                } else if r.0 >= 0 && r.1 < 1 << 32 {
+                    p.of_i32.insert(v, false);
+                }
                 if r.0 >= 0 && r.1 < 1 << 52 {
                     p.small.insert(v, false);
                 } else if signed && r.0 >= -(1 << 51) && r.1 < 1 << 51 {

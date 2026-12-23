@@ -71,6 +71,8 @@ pub fn find(pl: &mut Planner, p: &mut Plan) {
     let f = pl.function();
     let cast = |v: &Value| if let Some(Inst::Cast(CastOp::Trunc, to, a)) = f.def_inst(*v) { Some((*v, to, a)) } else { None };
     let mut roots: Vec<(Value, Type, Value)> = p.need.iter().filter_map(cast).chain(p.tables.values().map(|t| (t.index, Type::I8, t.index))).collect();
+    let converted = |v: Value| if let Some(Inst::Cast(_, _, a)) = f.def_inst(v) { (v, Type::I32, a) } else { unreachable!() };
+    roots.extend(p.of_i32.keys().map(|v| converted(*v)));
     roots.sort_unstable_by_key(|r| r.0);
     for (_, to, a) in roots {
         if p.cuts.contains_key(&a) ||  to == Type::B1 || !pl.inside(a) || p.slim_lane(to, a).is_some() {
@@ -87,6 +89,12 @@ pub fn find(pl: &mut Planner, p: &mut Plan) {
             }
         }
     }
+    let kept = |v: &Value, signed: bool| {
+        let (_, _, a) = converted(*v);
+        f.ty(*v) == Type::F32 || signed && p.slim_lane(Type::I32, a).is_some()
+    };
+    let of_i32 = p.of_i32.iter().filter(|(v, signed)| kept(v, **signed)).map(|(v, s)| (*v, *s)).collect();
+    p.of_i32 = of_i32;
 }
 
 fn holds(pl: &mut Planner, v: Value, lane: Type, signed: bool) -> bool {

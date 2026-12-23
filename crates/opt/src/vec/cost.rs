@@ -559,6 +559,24 @@ fn vector_cost<'a>(cpu: &'a Cpu, f: &Function, p: &Plan, vf: u32, bytes: u32) ->
                         r.shuffle(n);
                         r.vector(Kind::VPermQ, n);
                     }
+                } else if let Some(signed) = p.of_i32.get(&v)
+                    && let Inst::Cast(_, to, a) = op
+                {
+                    if p.slim_lane(Type::I32, a).is_none() {
+                        r.shuffle(r.split(vf, 8));
+                        r.vector(Kind::VPermQ, r.split(vf, 8));
+                    }
+                    let wide = r.split(vf, to.scalar_bytes());
+                    if to == Type::F64 {
+                        r.vector(Kind::FConvertWiden, wide);
+                    } else {
+                        r.vector(Kind::FConvert, wide);
+                        if !signed && !p.converts_directly() && r.cpu.arch != Arch::A64 {
+                            r.alu(2.0 * wide);
+                            r.vector(Kind::FConvert, wide);
+                            r.vector(Kind::FAdd, 2.0 * wide);
+                        }
+                    }
                 } else if p.halves.contains(&v) {
                     r.vector(Kind::VMulWide, r.split(vf, 8));
                 } else if p.small.contains_key(&v) && !p.converts_directly() {

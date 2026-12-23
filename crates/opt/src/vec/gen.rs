@@ -40,6 +40,7 @@ pub(super) struct Gen<'a> {
     overflow: FxHashMap<u32, Parts>,
     lanes: FxHashMap<(Value, u32), Value>,
     left: Option<Value>,
+    turns: Value,
     left_masks: FxHashMap<Lanes, Value>,
     first_domain: u32,
     known_apart: FxHashMap<(u32, u32, AliasId), AliasId>,
@@ -60,6 +61,7 @@ struct Acc {
     next: Parts,
     scalar: Option<(Value, Value)>,
     guard: Parts,
+    room: Option<Value>,
     guard_next: Parts,
 }
 
@@ -893,6 +895,14 @@ impl Gen<'_> {
                     let x = super::slim::vector(self, a, lane);
                     return self.resize_int(x, to, false);
                 }
+                if let Some(&signed) = self.p.of_i32.get(&self.f.insts[i].first) {
+                    let x = match self.p.slim_lane(Type::I32, a) {
+                        Some(lane) => super::slim::vector(self, a, lane),
+                        None => self.vec(a),
+                    };
+                    let x = self.resize_int(x, Type::I32, false);
+                    return self.emit(|e| widen::convert(e, x, if signed { CastOp::SiToFp } else { CastOp::UiToFp }, to, lanes));
+                }
                 let x = self.vec(a);
                 match o {
                     _ if self.p.small.contains_key(&self.f.insts[i].first) && !self.p.converts_directly() => {
@@ -1102,18 +1112,54 @@ impl Gen<'_> {
             let id = identity(r.op, ty);
             let idempotent = matches!(r.op, RedOp::SMin | RedOp::SMax | RedOp::UMin | RedOp::UMax);
             let init = if idempotent { self.splat(r.start, lanes) } else { self.splat_const(ty, lanes, id) };
+            let count = if self.folds_masks(r) { 1 } else { count };
             let phis: Parts = (0..count).map(|_| self.phi(ty.vec(lanes), init)).collect();
             self.red_acc[k].phis = phis;
             if r.overflow == Overflow::Magnitude {
                 let zero = self.splat_const(ty, lanes, 0);
                 let g = self.phi(ty.vec(lanes), zero);
                 self.red_acc[k].guard = vec![g];
+                if r.signed {
+                    let (turns, terms) = (self.turns, r.terms.len() as i64);
+                    let room = self.hoisted(|g| {
+                        g.emit(|e| {
+                            let most = e.bini(BinOp::Mul, turns, terms);
+                            let free = e.ins(Inst::Un(UnOp::Clz, most));
+                            let free = e.bini(BinOp::Add, free, -2);
+                            let one = e.iconst(Type::I64, 1);
+                            e.bin(BinOp::Shl, one, free)
+                        })
+                    });
+                    self.red_acc[k].room = Some(room);
+                }
             } else if r.overflow == Overflow::AbsSum {
                 let (wide, l) = self.split(8);
                 let zero = self.splat_const(Type::I64, l, 0);
                 self.red_acc[k].guard = (0..wide).map(|_| self.phi(Type::I64.vec(l), zero)).collect();
             }
         }
+    }
+    fn folds_masks(&self, r: &Red) -> bool {
+        let mask = |x: Value| matches!(self.f.def_inst(x), Some(Inst::Cast(CastOp::Sext, _, c)) if self.f.ty(c) == Type::B1);
+        self.left.is_none() && matches!(r.op, RedOp::Or | RedOp::And) && r.chain.len() == r.terms.len() + 1 && r.terms.iter().all(|(t, _)| mask(*t))
+    }
+    fn whole_mask(&mut self, op: RedOp, mask: Value) -> Value {
+        let (lane, lanes) = (self.f.ty(mask).scalar(), self.f.ty(mask).lanes());
+        let bits = self.ins(Inst::Un(UnOp::MoveMask, mask));
+        self.emit(|e| {
+            let ty = e.f.ty(bits);
+            let (cc, k) = if op == RedOp::Or { (Cc::Ne, 0) } else { (Cc::Eq, if lanes >= 64 { -1 } else { (1i64 << lanes) - 1 }) };
+            let k = if ty == Type::I32 { k as i32 as i64 } else { k };
+            let k = e.iconst(ty, k);
+            let c = e.cmp(cc, bits, k);
+            e.cast(CastOp::Sext, lane, c)
+        })
+    }
+    fn paired(&mut self, op: BinOp, mut parts: Parts) -> Value {
+        while parts.len() > 1 {
+            parts = parts.chunks(2).map(|c| if let [a, b] = *c { self.ins(Inst::Bin(op, a, b)) } else { c[0] }).collect();
+        }
+        parts[0]
     }
     fn count(&mut self, k: usize, _src: CountSrc) {
         let w = self.count_width(k);
@@ -1288,8 +1334,15 @@ impl Gen<'_> {
                 }
                 continue;
             }
-            let mut next = self.vec(r.next);
             let phis = self.red_acc[k].phis.clone();
+            let mut next = if self.folds_masks(&r) {
+                let op = if r.op == RedOp::Or { BinOp::Or } else { BinOp::And };
+                let each: Parts = r.terms.iter().flat_map(|(t, _)| self.vec(*t)).collect();
+                let each = self.paired(op, each);
+                vec![self.ins(Inst::Bin(op, each, phis[0]))]
+            } else {
+                self.vec(r.next)
+            };
             if self.left.is_some() {
                 let (bytes, count) = (ty.scalar_bytes(), self.f.ty(phis[0]).lanes());
                 for (j, x) in next.iter_mut().enumerate() {
@@ -1304,19 +1357,21 @@ impl Gen<'_> {
             match r.overflow {
                 Overflow::Magnitude => {
                     let g = self.red_acc[k].guard[0];
-                    let mut acc = g;
+                    let mut each: Parts = vec![];
                     let lanes = self.f.ty(g).lanes();
                     for (t, _) in &r.terms {
                         for x in self.vec_left(*t) {
-                            let y = if r.signed {
-                                let c = self.splat_const(ty, lanes, 1 << WIDE_BITS);
-                                self.ins(Inst::Bin(BinOp::Add, x, c))
-                            } else {
-                                x
-                            };
-                            acc = self.ins(Inst::Bin(BinOp::Or, acc, y));
+                            each.push(match self.red_acc[k].room {
+                                Some(room) => {
+                                    let c = self.splat(room, lanes);
+                                    self.ins(Inst::Bin(BinOp::Add, x, c))
+                                }
+                                None => x,
+                            });
                         }
                     }
+                    let each = self.paired(BinOp::Or, each);
+                    let acc = self.ins(Inst::Bin(BinOp::Or, each, g));
                     self.set_next(g, acc);
                     self.red_acc[k].guard_next = vec![acc];
                 }
@@ -1665,6 +1720,7 @@ pub fn build(f: &mut Function, n: &Nest, p: &Plan, follows: Option<Block>) -> Do
         overflow: FxHashMap::default(),
         lanes: FxHashMap::default(),
         left: None,
+        turns: whole,
         left_masks: FxHashMap::default(),
         first_domain,
         known_apart: FxHashMap::default(),
@@ -1893,9 +1949,19 @@ pub fn build(f: &mut Function, n: &Nest, p: &Plan, follows: Option<Block>) -> Do
             Overflow::Magnitude => {
                 let x = g.red_acc[k].guard_next[0];
                 let s = g.ins(Inst::Reduce(RedOp::Or, x));
-                let c = g.emit(|e| {
-                    let top = e.iconst(Type::I64, 1i64 << (WIDE_BITS + r.signed as u32));
-                    e.cmp(Cc::Ult, s, top)
+                let (room, turns) = (g.red_acc[k].room, g.turns);
+                let c = g.emit(|e| match room {
+                    Some(room) => {
+                        let top = e.bini(BinOp::Shl, room, 1);
+                        e.cmp(Cc::Ult, s, top)
+                    }
+                    None => {
+                        let most = e.bini(BinOp::Mul, turns, r.terms.len() as i64);
+                        let (over, all) = (e.bin(BinOp::UMulHi, s, most), e.bin(BinOp::Mul, s, most));
+                        let zero = e.iconst(Type::I64, 0);
+                        let (none, low) = (e.cmp(Cc::Eq, over, zero), e.cmp(Cc::Sge, all, zero));
+                        e.and(none, low)
+                    }
                 });
                 require(&mut g, c);
             }
@@ -2103,7 +2169,7 @@ fn resume(g: &mut Gen, entry: &[Value], whole: Value, end: bool) -> Vec<Value> {
                     })
                 } else {
                     let parts = if end { g.red_acc[r].next.clone() } else { g.red_acc[r].phis.clone() };
-                    let x = sum_parts(g, red.op, parts);
+                    let x = if g.folds_masks(red) { g.whole_mask(red.op, parts[0]) } else { sum_parts(g, red.op, parts) };
                     if matches!(red.op, RedOp::SMin | RedOp::SMax | RedOp::UMin | RedOp::UMax) { x } else { g.emit(|e| e.bin(bin_of(red.op), red.start, x)) }
                 }
             }

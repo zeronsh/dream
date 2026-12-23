@@ -316,6 +316,26 @@ fn conditions_shifted_into_a_number_are_the_mask_of_a_vector() {
 }
 
 #[test]
+fn places_and_sums_of_64_bits_are_worked_on_in_vectors() {
+    let m = parse::parse_module(include_str!("loops/numbers.ir")).unwrap();
+    for id in m.bodies.ids() {
+        let name = &m.decls[id].name;
+        let mut f = m.bodies[id].clone().unwrap();
+        dream_opt::loops::optimize(&mut f, &m);
+        f.compact();
+        let made = |what: &dyn Fn(&dream_ir::Inst) -> bool| f.insts.iter().filter(|i| what(&i.op)).count();
+        let wide = |v: dream_ir::Value| f.ty(v).is_vector();
+        let found = match &name[..] {
+            "place_times_value" => made(&|i| matches!(i, dream_ir::Inst::Bin(dream_ir::BinOp::Mul, a, _) if wide(*a))),
+            "signed_total" => made(&|i| matches!(i, dream_ir::Inst::Un(dream_ir::UnOp::Clz, _))),
+            "any_and_all" => made(&|i| matches!(i, dream_ir::Inst::Un(dream_ir::UnOp::MoveMask, _))),
+            _ => made(&|i| matches!(i, dream_ir::Inst::Cast(dream_ir::CastOp::SiToFp | dream_ir::CastOp::UiToFp, _, a) if wide(*a) && f.ty(*a).scalar_bytes() == 4)),
+        };
+        assert!(found > 0, "@{name}:\n{}", print::function(Some(&m), name, &f));
+    }
+}
+
+#[test]
 fn members_of_records_are_taken_apart_and_joined_in_vectors() {
     let m = parse::parse_module(include_str!("loops/members.ir")).unwrap();
     for id in m.bodies.ids() {
