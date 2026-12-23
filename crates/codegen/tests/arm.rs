@@ -161,3 +161,16 @@ fn frames_and_calls_are_what_the_code_says_of_itself() {
     }
     assert!(records > 200 && without > 100, "{records} {without}");
 }
+
+#[test]
+fn what_c_calls_looks_for_its_thread_before_it_asks_it() {
+    let text = |conv: &str, line: &str| format!("func @other() {{\nb0:\n  ret\n}}\nfunc @main(v0: ptr, v1: i64) {conv} -> i64 {{\nb0:\n  {line}\n  ret v2\n}}\n");
+    for op in ["v2 = armw.add v0, v1 seqcst", "v2, v3 = cmpxchg v0, v1, v1 seqcst"] {
+        let asks = |all: &[String]| all.iter().position(|l| l.contains("[x27, #0x80]"));
+        assert!(asks(&names("armv8-a", &text("", op))).is_some());
+        assert_eq!(asks(&names("armv8-a", &text("aapcs", op))), None);
+        let all = names("armv8-a", &text("aapcs", &format!("call @other()\n  {op}")));
+        let found = all.iter().position(|l| l.starts_with("ldr x27, ")).unwrap();
+        assert!(asks(&all).unwrap() > found, "{all:#?}");
+    }
+}

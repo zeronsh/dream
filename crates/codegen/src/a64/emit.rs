@@ -10,7 +10,7 @@ use dream_a64::abi::{self, Reg, SAVED_PAIRS, SWITCH_IMAGE, UNWIND_FRAME, UNWIND_
 use dream_a64::op::*;
 use dream_a64::{Asm, Encode, imm};
 use dream_base::Span;
-use dream_ir::{GlobalId, Sym, TrapCode};
+use dream_ir::{Conv, GlobalId, Sym, TrapCode};
 use dream_obj::{Code, Label, RelocTarget};
 
 const LARGEST_FRAMELESS: u32 = 0xfff * 16;
@@ -625,15 +625,17 @@ impl Emitter<'_> {
         let mut x = reg(self.loc[i.n() - 2]).unwrap_or(Reg::ZR);
         let (again, done) = (self.asm.label(), self.asm.label());
         let (acquire, release) = (i.imm & 1 != 0, i.imm & 2 != 0);
-        self.asm.load(LDR_X, Reg::X16, Mem::Off(abi::THREAD, 8 * CPU_FEATURES_WORD));
-        self.asm.tbz(Reg::X16, HAS_LSE, again);
-        if i.sub == COMPARES {
-            self.asm.mov(w, d, self.r(1));
-            self.asm.cas(size, acquire, release, d, x, b);
-        } else {
-            self.asm.rmw(EXCHANGES[i.sub as usize].0, size, acquire, release, x, d, b);
+        if self.f.conv == Conv::Dream || self.f.also_saved.has(abi::THREAD.into()) {
+            self.asm.load(LDR_X, Reg::X16, Mem::Off(abi::THREAD, 8 * CPU_FEATURES_WORD));
+            self.asm.tbz(Reg::X16, HAS_LSE, again);
+            if i.sub == COMPARES {
+                self.asm.mov(w, d, self.r(1));
+                self.asm.cas(size, acquire, release, d, x, b);
+            } else {
+                self.asm.rmw(EXCHANGES[i.sub as usize].0, size, acquire, release, x, d, b);
+            }
+            self.asm.b(done);
         }
-        self.asm.b(done);
         self.asm.bind(again);
         self.asm.sync(if acquire { LDAXR } else { LDXR }, size, d, b);
         if i.sub == COMPARES {
