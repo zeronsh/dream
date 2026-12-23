@@ -1,0 +1,303 @@
+use rules.{PLAYERS, SHOTS, Step}
+use guest.Guest
+use std.pack.{from_bytes, to_bytes}
+use std.rand.Random
+use view.{Region, View, is_seen, lit_of, shot_is_seen, spot_of, state_of}
+use wire.{
+    Board, CellNews, LONGEST_NAME, Look, MOST_STEPS, Me, MoteNews, PlayerNews, Rank, SEEN, ShotNews,
+    ToServer, Update, VERSION
+}
+use world.{RESERVE, World}
+
+const REMEMBERED: usize = 64
+const MOST_WAITING: usize = 10
+const BOARD_EVERY: u32 = 30
+const BEST: usize = 6
+
+@derive(Clone)
+struct Sent {
+    tick: u32
+    region: Region
+    players: [u64; 2]
+    shots: [u64; SHOTS / 64]
+}
+
+pub struct Seat {
+    visit: u32 = 0
+    steps: Vec<(u32, Step)> = []
+    heard: u32 = 0
+    acked: Option<Sent> = None
+    sent: Vec<Sent> = []
+}
+
+pub struct Host {
+    world: World
+    seats: Vec<Seat>
+    invariant seats.len == PLAYERS
+}
+
+@derive(Eq, Debug)
+pub enum Refusal {
+    Unreadable
+    OtherVersion
+    NoRoom
+}
+
+fn has(set: [u64], i: usize) -> bool { set.at(i / 64).or(0) >> (i as u32 % 64) & 1 != 0 }
+
+fn decent(name: str) -> String
+    needs Alloc
+{
+    var kept: String = ""
+    for c in name.trim().chars().take(LONGEST_NAME) {
+        if c.is_ascii_alnum() || c as u32 > 160 || " -_.".contains(c) { kept.push(c) }
+    }
+    if kept.trim().len == 0 { "ember".to_string() } else { kept }
+}
+
+impl Host {
+    pub fn new(move world: World) -> Host
+        needs Alloc
+    {
+        var seats: Vec<Seat> = []
+        for i in 0..PLAYERS
+            invariant seats.len == i
+        {
+            seats.push(Seat {})
+        }
+        Host { move world, move seats }
+    }
+    pub fn welcome(mut self, bytes: [u8]) -> usize
+        needs Alloc, Rand
+        fails Refusal
+        ensures result < PLAYERS
+    {
+        let message: ToServer = from_bytes(bytes) else { fail Unreadable }
+        let Hello { version, visit, look } = message else { fail Unreadable }
+        if version != VERSION { fail OtherVersion }
+        let seat = self.join(look)?
+        if seat < self.seats.len { self.seats[seat].visit = visit }
+        seat
+    }
+    pub fn join(mut self, look: Look) -> usize
+        needs Alloc, Rand
+        fails Refusal
+        ensures result < PLAYERS
+    {
+        let seat = self.world.join(decent(look.name), look.hue) else { fail NoRoom }
+        if seat < self.seats.len { self.seats[seat] = Seat {} }
+        seat
+    }
+    pub fn leave(mut self, seat: usize)
+        needs Alloc, Rand
+    {
+        self.world.leave(seat)
+    }
+    pub fn hear(mut self, seat: usize, bytes: [u8])
+        needs Alloc
+        fails Refusal
+    {
+        if seat >= PLAYERS { return }
+        let message: ToServer = from_bytes(bytes) else { fail Unreadable }
+        let (seen, last, steps) = match move message {
+            Hello { version, visit, .. } => {
+                if version != VERSION { fail OtherVersion }
+                if visit > self.seats[seat].visit {
+                    self.seats[seat].visit = visit
+                    self.seats[seat].acked = None
+                    self.seats[seat].sent.clear()
+                }
+                return
+            }
+            Steps { seen, last, steps } => (seen, last, move steps)
+        }
+        if steps.len > MOST_STEPS { fail Unreadable }
+        self.seats[seat].acknowledge(seen)
+        for i in 0..steps.len {
+            let number = last -| (steps.len - 1 - i) as u32
+            self.seats[seat].take(number, steps[i])
+        }
+    }
+    pub fn advance(mut self)
+        needs Alloc, Rand
+    {
+        for i in 0..PLAYERS {
+            if self.seats[i].steps.len == 0 { continue }
+            let (number, step) = self.seats[i].steps.remove(0)
+            self.world.players[i].step = step
+            self.world.players[i].input = number
+        }
+        self.world.advance()
+    }
+    pub fn tell(mut self, seat: usize) -> Vec<u8>
+        needs Alloc
+        requires seat < PLAYERS
+    {
+        to_bytes(self.news_for(seat))
+    }
+    fn news_for(mut self, seat: usize) -> Update
+        needs Alloc
+        requires seat < PLAYERS
+    {
+        let tick = self.world.tick
+        let body = self.world.players[seat].body.clone()
+        let region = Region.around(body.x, body.y)
+        let base = self.seats[seat].acked.clone()
+        let known_tick = if base is Some(b) { b.tick } else { 0 }
+        var sent = Sent { tick, region: region.clone(), players: [0; 2], shots: [0; SHOTS / 64] }
+        var news = Update {
+            tick
+            back: if base is Some(_) { (tick - known_tick) as u16 } else { 0 }
+            me: Me {
+                id: seat as u8
+                input: self.world.players[seat].input
+                waiting: self.seats[seat].steps.len as u8
+                next_shot: min(self.world.players[seat].next_shot -| tick, 255) as u8
+            }
+            left: region.left
+            top: region.top
+            players: []
+            gone: []
+            shots: []
+            over: []
+            cells: []
+            board: if (tick + seat as u32) % BOARD_EVERY == 0 { Some(self.board()) } else { None }
+        }
+        for i in 0..PLAYERS {
+            let was_seen = if base is Some(b) { has(b.players, i) } else { false }
+            if !is_seen(self.world, i, seat, region) {
+                if was_seen { news.gone.push(i as u8) }
+                continue
+            }
+            sent.players[i / 64] |= 1 << (i as u32 % 64)
+            let p = self.world.players[i]
+            let one = PlayerNews {
+                id: i as u8
+                spot: if !was_seen || p.moved_at > known_tick { Some(spot_of(p)) } else { None }
+                points: if !was_seen || p.paid_at > known_tick {
+                    Some(self.world.points(i) as u16)
+                } else {
+                    None
+                }
+                state: if !was_seen || p.shown_at > known_tick {
+                    Some(state_of(p, tick))
+                } else {
+                    None
+                }
+                look: if !was_seen || p.named_at > known_tick {
+                    Some(Look { name: p.name.clone(), hue: p.hue })
+                } else {
+                    None
+                }
+            }
+            if !one.is_empty() { news.players.push(move one) }
+        }
+        for slot in 0..SHOTS {
+            let was_seen = if base is Some(b) { has(b.shots, slot) } else { false }
+            if !shot_is_seen(self.world, slot, region) {
+                if was_seen { news.over.push(slot as u16) }
+                continue
+            }
+            sent.shots[slot / 64] |= 1 << (slot as u32 % 64)
+            if self.world.shots[slot] is Some(shot) && (!was_seen || shot.born > known_tick) {
+                news.shots.push(ShotNews.of(slot, shot, tick))
+            }
+        }
+        for i in 0..SEEN {
+            let cell = region.cell(i)
+            let was_seen = if base is Some(b) { b.region.has_cell(cell) } else { false }
+            if self.news_of_cell(i as u8, cell, was_seen, known_tick) is Some(one) {
+                news.cells.push(one.clone())
+            }
+        }
+        if self.seats[seat].sent.len >= REMEMBERED { self.seats[seat].sent.remove(0) }
+        self.seats[seat].sent.push(move sent)
+        news
+    }
+    fn news_of_cell(self, at: u8, cell: usize, was_seen: bool, known_tick: u32) -> Option<CellNews>
+        needs Alloc
+    {
+        let c = self.world.cells[cell]
+        var motes: Vec<MoteNews> = []
+        if !was_seen || c.known_from > known_tick {
+            for mote in c.motes { motes.push(Lights(lit_of(self.world, mote))) }
+            return Some(CellNews { at, is_whole: true, move motes })
+        }
+        var k = c.log.len
+        while k > 0 && c.log[k - 1].0 > known_tick {
+            k -= 1
+            let mote = c.log[k].1
+            let is_told = motes.iter().any(|m| match m {
+                Lights(lit) => lit.mote == mote
+                Fades(other) => other == mote
+            })
+            if is_told { continue }
+            let is_here = self.world.motes[mote as usize].cell as usize == cell
+            motes.push(if is_here { Lights(lit_of(self.world, mote)) } else { Fades(mote) })
+        }
+        if motes.len == 0 { None } else { Some(CellNews { at, is_whole: false, move motes }) }
+    }
+    fn board(self) -> Board
+        needs Alloc
+    {
+        var order: Vec<(u32, usize)> = []
+        for i in 0..PLAYERS {
+            if self.world.players[i].being != Nobody { order.push((self.world.points(i), i)) }
+        }
+        order.sort_by(|a, b| b.0.cmp(a.0).then(a.1.cmp(b.1)))
+        Board {
+            players: order.len as u8
+            best: order
+                .iter()
+                .take(BEST)
+                .map(
+                    |(points, i)| Rank {
+                        id: i as u8
+                        points: points as u16
+                        look: Look {
+                            name: self.world.players[i].name.clone(),
+                            hue: self.world.players[i].hue
+                        }
+                    }
+                )
+                .collect()
+        }
+    }
+}
+
+impl Seat {
+    fn acknowledge(mut self, tick: u32)
+        needs Alloc
+    {
+        let at = self.sent.iter().position(|s| s.tick == tick) else { return }
+        self.acked = Some(self.sent[at].clone())
+        self.sent.drain_front(at + 1)
+    }
+    fn take(mut self, number: u32, step: Step)
+        needs Alloc
+    {
+        if number <= self.heard { return }
+        self.heard = number
+        if self.steps.len >= MOST_WAITING { self.steps.remove(0) }
+        self.steps.push((number, step))
+    }
+}
+
+test "who was away for long gets a cell whole when its log is too short" {
+    provide Rand = Random.new(3)
+    var host = Host.new(World.new(3000))
+    let seat = host.join(Look { name: "ann", hue: 1 })?
+    var guest = Guest.new(Look { name: "ann", hue: 1 })
+    host.advance()
+    expect guest.hear(host.tell(seat))
+    host.hear(seat, guest.say())?
+    let body = host.world.players[seat].body.clone()
+    for count in [3u32, 20, 60, 200] {
+        for i in 0..count { host.world.drop_at(RESERVE, 1, body.x, body.y) }
+        host.advance()
+        expect guest.hear(host.tell(seat))
+        expect guest.now().unwrap() == View.of(host.world, seat)
+        host.hear(seat, guest.say())?
+    }
+    expect host.world.cells.iter().any(|c| c.known_from > 0)
+}

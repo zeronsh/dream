@@ -1,0 +1,386 @@
+use ledger.Ledger
+use rules.{
+    ACROSS, AWAY, BETWEEN_SHOTS, Body, CELL, DASH, FIELD, FIRE, LIT, MOTES, PLAYERS, RUSH_COST,
+    SHELTER, SHOTS, SHOT_LIFE, START, Shot, Step, TOTAL, UNIT, cell_of, is_near, loss, radius,
+    reach, within
+}
+
+use std.rand.Random
+
+pub const CELLS: usize = (ACROSS * ACROSS) as usize
+const OF_MOTES: usize = PLAYERS
+const OF_SHOTS: usize = PLAYERS + MOTES
+pub const RESERVE: usize = OF_SHOTS + SHOTS
+const LONGEST_LOG: usize = 48
+const NOWHERE: u16 = u16.MAX
+
+@derive(Eq, Clone, Debug)
+pub enum Being {
+    Nobody
+    Alive
+    Gone { until: u32 }
+}
+
+pub struct Player {
+    being: Being = Nobody
+    body: Body = Body.at(0, 0)
+    step: Step = Step {}
+    input: u32 = 0
+    next_shot: u32 = 0
+    sheltered: u32 = 0
+    name: String
+    hue: u8 = 0
+    moved_at: u32 = 0
+    paid_at: u32 = 0
+    named_at: u32 = 0
+    shown_at: u32 = 0
+    rushes: bool = false
+}
+
+impl Player {
+    fn appear(mut self, move body: Body, tick: u32) {
+        self.being = Alive
+        self.body = body
+        self.sheltered = tick + SHELTER
+        self.next_shot = tick + BETWEEN_SHOTS
+        self.rushes = false
+        self.moved_at = tick
+        self.paid_at = tick
+        self.shown_at = tick
+    }
+}
+
+@derive(Clone)
+pub struct Mote {
+    cell: u16 = NOWHERE
+    x: u8 = 0
+    y: u8 = 0
+    place: u16 = 0
+}
+
+pub struct Cell {
+    motes: Vec<u16> = []
+    log: Vec<(u32, u16)> = []
+    known_from: u32 = 0
+}
+
+impl Cell {
+    fn note(mut self, tick: u32, mote: u16)
+        needs Alloc
+    {
+        if self.log.last() == Some((tick, mote)) { return }
+        if self.log.len >= LONGEST_LOG {
+            let half = LONGEST_LOG / 2
+            self.known_from = self.log[half - 1].0
+            self.log.drain_front(half)
+        }
+        self.log.push((tick, mote))
+    }
+}
+
+pub struct World {
+    tick: u32 = 0
+    players: Vec<Player>
+    motes: Vec<Mote>
+    cells: Vec<Cell>
+    shots: Vec<Option<Shot>>
+    lit: usize = 0
+    ledger: Ledger
+    dark: Vec<u16>
+    invariant players.len == PLAYERS
+}
+
+fn somewhere() -> i32
+    needs Rand
+    ensures 0 <= result && result < FIELD
+{
+    Rand.below(FIELD as u64) as i32
+}
+
+impl World {
+    pub fn new(lit: usize = LIT) -> World
+        needs Alloc, Rand
+    {
+        var players: Vec<Player> = []
+        for i in 0..PLAYERS
+            invariant players.len == i
+        {
+            players.push(Player { name: "".to_string() })
+        }
+        var world = World {
+            move players,
+            motes: (0..MOTES).iter().map(|_| Mote {}).collect(),
+            cells: (0..CELLS).iter().map(|_| Cell {}).collect(),
+            shots: (0..SHOTS).iter().map(|_| None).collect(),
+            ledger: Ledger.new(RESERVE + 1, RESERVE, TOTAL),
+            dark: (0..MOTES).iter().map(|i| (MOTES - 1 - i) as u16).collect()
+        }
+        for _ in 0..min(lit, MOTES) { world.drop_at(RESERVE, 1, somewhere(), somewhere()) }
+        world
+    }
+    fn now(self) -> u32 { self.tick + 1 }
+    pub fn points(self, player: usize) -> u32
+        requires player < PLAYERS
+    {
+        self.ledger.of(player)
+    }
+    pub fn worth(self, mote: usize) -> u32 { self.ledger.of(OF_MOTES + mote) }
+    pub fn total(self) -> u64 {
+        var all = 0u64
+        for i in 0..self.ledger.len() { all += self.ledger.of(i) as u64 }
+        all
+    }
+    pub fn drop_at(mut self, from: usize, points: u32, x: i32, y: i32)
+        needs Alloc
+        requires 0 <= x && x < FIELD && 0 <= y && y < FIELD
+    {
+        if points == 0 || self.ledger.of(from) < points { return }
+        let mote = self.dark.pop() else {
+            self.ledger.pay(from, RESERVE, points)
+            return
+        }
+        let at = cell_of(x, y)
+        self.ledger.pay(from, OF_MOTES + mote as usize, points)
+        self.motes[mote as usize] = Mote {
+            cell: at as u16
+            x: (x % CELL / UNIT) as u8
+            y: (y % CELL / UNIT) as u8
+            place: self.cells[at].motes.len as u16
+        }
+        self.cells[at].motes.push(mote)
+        self.cells[at].note(self.now(), mote)
+        self.lit += 1
+    }
+    fn take(mut self, mote: u16, to: usize)
+        needs Alloc
+    {
+        let Mote { cell, place, .. } = self.motes[mote as usize]
+        if cell == NOWHERE { return }
+        self.ledger.pay(OF_MOTES + mote as usize, to, u32.MAX)
+        self.motes[mote as usize].cell = NOWHERE
+        self.cells[cell as usize].motes.swap_remove(place as usize)
+        if (place as usize) < self.cells[cell as usize].motes.len {
+            let moved = self.cells[cell as usize].motes[place as usize]
+            self.motes[moved as usize].place = place
+        }
+        self.cells[cell as usize].note(self.now(), mote)
+        self.dark.push(mote)
+        self.lit -= 1
+    }
+    fn scatter(mut self, from: usize, points: u32, x: i32, y: i32, wide: i32)
+        needs Alloc, Rand
+        requires 0 <= wide && wide <= FIELD
+        requires 0 <= x && x < FIELD && 0 <= y && y < FIELD
+    {
+        let pieces = min(max(points / 12, min(points, 10)), 60)
+        var left = min(points, self.ledger.of(from))
+        for i in 0..pieces {
+            let piece = min(left.div_ceil(pieces - i), 255)
+            let to_x = within(x + Rand.between(-wide as i64, wide as i64) as i32, 0, FIELD - 1)
+            let to_y = within(y + Rand.between(-wide as i64, wide as i64) as i32, 0, FIELD - 1)
+            self.drop_at(from, piece, to_x, to_y)
+            left -= piece
+        }
+        self.ledger.pay(from, RESERVE, left)
+    }
+
+    pub fn join(mut self, name: str, hue: u8) -> Option<usize>
+        needs Alloc, Rand
+        ensures result is Some(player) implies player < PLAYERS
+    {
+        let player = self.players.iter().position(|p| p.being == Nobody)?
+        self.players[player] = Player { name: name.to_string(), hue, named_at: self.now() }
+        self.appear(player)
+        Some(player)
+    }
+    fn appear(mut self, player: usize)
+        needs Rand
+        requires player < PLAYERS
+    {
+        self.ledger.pay(RESERVE, player, START)
+        let (tick, body) = (self.now(), Body.at(somewhere(), somewhere()))
+        self.players[player].appear(body, tick)
+    }
+    pub fn leave(mut self, player: usize)
+        needs Alloc, Rand
+    {
+        if player >= PLAYERS || self.players[player].being == Nobody { return }
+        let body = self.players[player].body.clone()
+        self.scatter(player, u32.MAX, body.x, body.y, 80 * UNIT)
+        self.players[player].being = Nobody
+        self.players[player].shown_at = self.now()
+    }
+}
+
+impl World {
+    pub fn advance(mut self)
+        needs Alloc, Rand
+    {
+        for i in 0..PLAYERS { self.advance_player(i) }
+        for i in 0..SHOTS { self.advance_shot(i) }
+        for i in 0..PLAYERS { self.gather(i) }
+        self.light_up()
+        self.tick += 1
+    }
+    fn light_up(mut self)
+        needs Alloc, Rand
+    {
+        let spare = self.ledger.of(RESERVE) as usize
+        if spare <= PLAYERS * START as usize { return }
+        for _ in 0..min((spare - PLAYERS * START as usize).div_ceil(200), 20) {
+            self.drop_at(RESERVE, 1, somewhere(), somewhere())
+        }
+    }
+    fn advance_player(mut self, i: usize)
+        needs Alloc, Rand
+        requires i < PLAYERS
+    {
+        let tick = self.now()
+        match self.players[i].being {
+            Nobody => return
+            Gone { until } => {
+                if tick >= until { self.appear(i) }
+                return
+            }
+            Alive => {}
+        }
+        let step = self.players[i].step
+        let rushes = step.does(DASH) && self.points(i) > RUSH_COST
+        let before = self.players[i].body.clone()
+        self.players[i].body.step(step, rushes)
+        if self.players[i].body != before { self.players[i].moved_at = tick }
+        if rushes != self.players[i].rushes {
+            self.players[i].rushes = rushes
+            self.players[i].shown_at = tick
+        }
+        if self.players[i].sheltered == tick { self.players[i].shown_at = tick }
+        if rushes && tick % RUSH_COST == 0 {
+            self.drop_at(i, 1, before.x, before.y)
+            self.players[i].paid_at = tick
+        }
+        if step.does(FIRE) && tick >= self.players[i].next_shot && self.points(i) > 1 {
+            self.fire(i, step)
+        }
+    }
+    fn fire(mut self, i: usize, step: Step)
+        requires i < PLAYERS
+    {
+        let slot = self.shots.iter().position(|s| s is None) else { return }
+        let input = self.players[i].input as u8
+        self.shots[slot] =
+            Some(Shot.from(self.players[i].body, self.points(i), step, i as u8, input, self.now()))
+        self.ledger.pay(i, OF_SHOTS + slot, 1)
+        self.players[i].paid_at = self.now()
+        self.players[i].next_shot = self.now() + BETWEEN_SHOTS
+        if self.players[i].sheltered > self.now() {
+            self.players[i].sheltered = self.now()
+            self.players[i].shown_at = self.now()
+        }
+    }
+    fn advance_shot(mut self, slot: usize)
+        needs Alloc, Rand
+        requires slot < SHOTS
+    {
+        let Some(shot) = self.shots[slot].clone() else { return }
+        let age = self.now() - shot.born
+        let (x, y) = shot.place(age)
+        for i in 0..PLAYERS {
+            if i == shot.owner as usize || self.players[i].being != Alive { continue }
+            if self.players[i].sheltered > self.now() { continue }
+            let body = self.players[i].body.clone()
+            let wide = radius(self.points(i)) + 8 * UNIT
+            let (mid_x, mid_y) = (x - shot.vx / 2, y - shot.vy / 2)
+            if is_near(x, y, body.x, body.y, wide) || is_near(mid_x, mid_y, body.x, body.y, wide) {
+                self.end_shot(slot, body.x, body.y)
+                self.strike(i)
+                return
+            }
+        }
+        if age >= SHOT_LIFE { self.end_shot(slot, x, y) }
+    }
+    fn end_shot(mut self, slot: usize, x: i32, y: i32)
+        needs Alloc
+        requires slot < SHOTS
+        requires 0 <= x && x < FIELD && 0 <= y && y < FIELD
+    {
+        self.drop_at(OF_SHOTS + slot, 1, x, y)
+        self.shots[slot] = None
+    }
+    fn strike(mut self, i: usize)
+        needs Alloc, Rand
+        requires i < PLAYERS
+    {
+        let body = self.players[i].body.clone()
+        self.scatter(i, loss(self.points(i)), body.x, body.y, 110 * UNIT)
+        self.players[i].paid_at = self.now()
+        if self.points(i) == 0 {
+            self.players[i].being = Gone { until: self.now() + AWAY }
+            self.players[i].shown_at = self.now()
+        }
+    }
+    fn gather(mut self, i: usize)
+        needs Alloc
+        requires i < PLAYERS
+    {
+        if self.players[i].being != Alive ||
+            self.players[i].body.vx == 0 && self.players[i].body.vy == 0
+        {
+            return
+        }
+        let body = self.players[i].body.clone()
+        let far = reach(self.points(i))
+        for cy in within(body.y - far, 0, FIELD - 1) / CELL..=within(body.y + far, 0, FIELD - 1) /
+            CELL
+        {
+            for cx in within(body.x - far, 0, FIELD - 1) / CELL..=within(
+                body.x + far,
+                0,
+                FIELD - 1
+            ) / CELL {
+                let cell = (cy * ACROSS + cx) as usize
+                var k = self.cells[cell].motes.len
+                while k > 0 {
+                    k -= 1
+                    let mote = self.cells[cell].motes[k]
+                    let (x, y) = self.motes[mote as usize].spot()
+                    if is_near(x, y, body.x, body.y, far) {
+                        self.take(mote, i)
+                        self.players[i].paid_at = self.now()
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl Mote {
+    pub fn spot(self) -> (i32, i32) {
+        let cell = self.cell as i32
+        (
+            cell % ACROSS * CELL + self.x as i32 * UNIT + UNIT / 2,
+            cell / ACROSS * CELL + self.y as i32 * UNIT + UNIT / 2
+        )
+    }
+}
+
+test "points only move, whatever players do" {
+    provide Rand = Random.new(7)
+    var world = World.new()
+    for i in 0..PLAYERS { world.join("p{i}", i as u8) }
+    expect world.join("one too many", 0) is None
+    for t in 0..600 {
+        for i in 0..PLAYERS {
+            if t % 20 == i % 20 {
+                world.players[i].step = Step {
+                    x: Rand.between(-127, 127) as i8
+                    y: Rand.between(-127, 127) as i8
+                    acts: Rand.below(4) as u8
+                }
+            }
+        }
+        world.advance()
+        if t % 50 == 0 { world.leave(t / 50) }
+        expect world.total() == TOTAL as u64
+    }
+    expect world.lit > 5000
+}

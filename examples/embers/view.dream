@@ -1,0 +1,209 @@
+use rules.{ACROSS, CELL, PLAYERS, SHOTS, Shot}
+use wire.{
+    COLUMNS, CellNews, IS_ALIVE, IS_RUSHING, IS_SHELTERED, Lit, Look, PlayerNews, ROWS, SEEN,
+    ShotNews, Spot, Update
+}
+use world.{Player, World}
+
+@derive(Eq, Clone, Debug)
+pub struct Known {
+    id: u8
+    spot: Spot
+    points: u16
+    state: u8
+    look: Look
+}
+
+impl Known {
+    pub fn is(self, state: u8) -> bool { self.state & state != 0 }
+}
+
+@derive(Eq, Clone, Debug)
+pub struct Region {
+    left: u8
+    top: u8
+}
+
+fn first_cell(at: i32, count: usize) -> u8 {
+    let half = CELL * count as i32 / 2
+    max(0, min((at - half + CELL / 2) / CELL, ACROSS - count as i32)) as u8
+}
+
+impl Region {
+    pub fn around(x: i32, y: i32) -> Region {
+        Region { left: first_cell(x, COLUMNS), top: first_cell(y, ROWS) }
+    }
+    pub fn cell(self, i: usize) -> usize {
+        (self.top as usize + i / COLUMNS) * ACROSS as usize + self.left as usize + i % COLUMNS
+    }
+    pub fn has_cell(self, cell: usize) -> bool {
+        self.has(cell as i32 % ACROSS * CELL, cell as i32 / ACROSS * CELL)
+    }
+    pub fn has(self, x: i32, y: i32) -> bool {
+        let (column, row) = (x / CELL - self.left as i32, y / CELL - self.top as i32)
+        0 <= column && column < COLUMNS as i32 && 0 <= row && row < ROWS as i32
+    }
+}
+
+@derive(Eq, Clone, Debug)
+pub struct View {
+    tick: u32
+    region: Region
+    players: Vec<Known>
+    shots: Vec<(u16, Shot)>
+    cells: Vec<Vec<Lit>>
+}
+
+pub fn spot_of(player: Player) -> Spot {
+    Spot { x: player.body.x, y: player.body.y, vx: player.body.vx, vy: player.body.vy }
+}
+
+pub fn state_of(player: Player, tick: u32) -> u8 {
+    if player.being != Alive { return 0 }
+    IS_ALIVE |
+        if player.rushes { IS_RUSHING } else { 0 } |
+        if player.sheltered > tick { IS_SHELTERED } else { 0 }
+}
+
+pub fn is_seen(world: World, player: usize, from: usize, region: Region) -> bool {
+    if player >= PLAYERS { return false }
+    let p = world.players[player]
+    p.being != Nobody && (player == from || region.has(p.body.x, p.body.y))
+}
+
+pub fn shot_is_seen(world: World, slot: usize, region: Region) -> bool {
+    if slot >= world.shots.len { return false }
+    let Some(shot) = world.shots[slot] else { return false }
+    let (x, y) = shot.place(world.tick -| shot.born)
+    region.has(x, y)
+}
+
+pub fn lit_of(world: World, mote: u16) -> Lit {
+    let m = world.motes[mote as usize]
+    Lit { mote, x: m.x, y: m.y, worth: world.worth(mote as usize) as u8 }
+}
+
+impl View {
+    pub fn empty() -> View
+        needs Alloc
+    {
+        View {
+            tick: 0
+            region: Region { left: 0, top: 0 }
+            players: []
+            shots: []
+            cells: (0..SEEN).iter().map(|_| Vec.new()).collect()
+        }
+    }
+    pub fn of(world: World, from: usize) -> View
+        needs Alloc
+        requires from < PLAYERS
+    {
+        let region = Region.around(world.players[from].body.x, world.players[from].body.y)
+        var view = View.empty()
+        view.tick = world.tick
+        view.region = region
+        for i in 0..PLAYERS {
+            if !is_seen(world, i, from, region) { continue }
+            let p = world.players[i]
+            view.players.push(Known {
+                id: i as u8
+                spot: spot_of(p)
+                points: world.points(i) as u16
+                state: state_of(p, world.tick)
+                look: Look { name: p.name.clone(), hue: p.hue }
+            })
+        }
+        for slot in 0..SHOTS {
+            if shot_is_seen(world, slot, region) && world.shots[slot] is Some(shot) {
+                view.shots.push((slot as u16, shot.clone()))
+            }
+        }
+        for i in 0..SEEN {
+            for mote in world.cells[region.cell(i)].motes {
+                view.cells[i].push(lit_of(world, mote))
+            }
+            view.cells[i].sort_by_key(|l| l.mote)
+        }
+        view
+    }
+    pub fn after(self, news: Update) -> Option<View>
+        needs Alloc
+    {
+        let region = Region { left: news.left, top: news.top }
+        if news.left as usize + COLUMNS > ACROSS as usize ||
+            news.top as usize + ROWS > ACROSS as usize
+        {
+            return None
+        }
+        var next = View.empty()
+        next.tick = news.tick
+        next.region = region.clone()
+        for old in self.players {
+            if !news.gone.contains(old.id) { next.players.push(old.clone()) }
+        }
+        for n in news.players { next.hear_of_player(n)? }
+        next.players.sort_by_key(|p| p.id)
+        for (slot, shot) in self.shots {
+            if !news.over.contains(slot) && !news.shots.iter().any(|n| n.slot == slot) {
+                next.shots.push((slot, shot.clone()))
+            }
+        }
+        for n in news.shots { next.shots.push((n.slot, n.shot(news.tick))) }
+        next.shots.sort_by_key(|s| s.0)
+        for i in 0..SEEN {
+            if self.place_of(region.cell(i)) is Some(k) { next.cells[i] = self.cells[k].clone() }
+        }
+        for n in news.cells { next.hear_of_cell(n)? }
+        Some(move next)
+    }
+    pub fn place_of(self, cell: usize) -> Option<usize> {
+        if !self.region.has_cell(cell) { return None }
+        let (column, row) = (
+            cell % ACROSS as usize - self.region.left as usize,
+            cell / ACROSS as usize - self.region.top as usize
+        )
+        Some(row * COLUMNS + column)
+    }
+    fn hear_of_player(mut self, news: PlayerNews) -> Option<()>
+        needs Alloc
+    {
+        if self.players.iter().position(|p| p.id == news.id) is Some(i) {
+            if news.spot is Some(spot) { self.players[i].spot = spot.clone() }
+            if news.points is Some(points) { self.players[i].points = points }
+            if news.state is Some(state) { self.players[i].state = state }
+            if news.look is Some(look) { self.players[i].look = look.clone() }
+            return Some(())
+        }
+        self.players.push(Known {
+            id: news.id
+            spot: news.spot.clone()?
+            points: news.points?
+            state: news.state?
+            look: news.look.clone()?
+        })
+        Some(())
+    }
+    fn hear_of_cell(mut self, news: CellNews) -> Option<()>
+        needs Alloc
+    {
+        let at = news.at as usize
+        if at >= self.cells.len { return None }
+        if news.is_whole { self.cells[at].clear() }
+        for mote in news.motes {
+            let number = match mote {
+                Lights(lit) => lit.mote
+                Fades(number) => number
+            }
+            let place = self.cells[at].iter().position(|l| l.mote >= number).or(self.cells[at].len)
+            if place < self.cells[at].len && self.cells[at][place].mote == number {
+                self.cells[at].remove(place)
+            }
+            if mote is Lights(lit) { self.cells[at].insert(place, lit.clone()) }
+        }
+        Some(())
+    }
+    pub fn player(self, id: u8) -> Option<view Known> {
+        self.players.iter().find(|p| p.id == id)
+    }
+}

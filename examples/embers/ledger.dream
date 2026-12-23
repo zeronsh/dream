@@ -1,0 +1,56 @@
+pub struct Ledger {
+    held: Vec<u32>
+}
+
+ghost fn sum(held: [u32]) -> i64 {
+    if held.len == 0 { 0 } else { sum(held[..held.len - 1]) + held[held.len - 1] as i64 }
+}
+
+ghost fn one_changed(before: [u32], after: [u32], at: usize)
+    requires before.len == after.len && at < before.len
+    requires forall i in 0..before.len: i == at || before[i] == after[i]
+    ensures sum(after) == sum(before) - before[at] as i64 + after[at] as i64
+{
+    let last = before.len - 1
+    if at < last {
+        one_changed(before[..last], after[..last], at)
+    } else {
+        none_changed(before[..last], after[..last])
+    }
+}
+
+ghost fn none_changed(before: [u32], after: [u32])
+    requires before.len == after.len
+    requires forall i in 0..before.len: before[i] == after[i]
+    ensures sum(after) == sum(before)
+{
+    if before.len > 0 { none_changed(before[..before.len - 1], after[..after.len - 1]) }
+}
+
+impl Ledger {
+    pub ghost fn total(self) -> i64 { sum(self.held) }
+    pub fn new(accounts: usize, first: usize, points: u32) -> Ledger
+        needs Alloc
+        requires first < accounts
+    {
+        var held: Vec<u32> = [0; accounts]
+        held[first] = points
+        Ledger { move held }
+    }
+    pub fn len(self) -> usize { self.held.len }
+    pub fn of(self, account: usize) -> u32 { self.held.at(account).or(0) }
+    pub fn pay(mut self, from: usize, to: usize, points: u32)
+        ensures self.total() == old(self).total()
+        ensures self.held.len == old(self).held.len
+    {
+        if from >= self.held.len || to >= self.held.len || from == to { return }
+        let points = min(points, self.held[from])
+        if self.held[to] > u32.MAX - points { return }
+        ghost let start = self.held
+        self.held[from] -= points
+        ghost let middle = self.held
+        assert sum(middle) == sum(start) - points as i64 by one_changed(start, middle, from)
+        self.held[to] += points
+        assert sum(self.held) == sum(middle) + points as i64 by one_changed(middle, self.held, to)
+    }
+}

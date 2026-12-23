@@ -1,0 +1,184 @@
+use guest.Guest
+use host.Host
+use rules.{PLAYERS, Step, TICKS, TOTAL}
+use std.address.Address
+use std.alloc.Heap
+use std.fakenet.Weather
+use std.net.Post
+use std.os.IoError
+use std.sim
+use std.task.{Cancelled, Channel}
+use std.time.{Duration, millis, nanos}
+use view.View
+use wire.{IS_ALIVE, Look}
+use world.World
+
+const TICK: Duration = nanos(1_000_000_000 / TICKS as i64)
+const LETTER: usize = 60_000
+const DOOR: u16 = 4000
+const SILENCE: u32 = 20
+const PATIENCE: u32 = 40
+
+struct Letter {
+    from: Address
+    bytes: Vec<u8>
+}
+
+struct Seated {
+    from: Address
+    seat: usize
+    heard_at: u32
+}
+
+fn collect(post: Post, into: Channel<Letter>)
+    needs Net, Io, Alloc
+    fails IoError, Cancelled
+{
+    var room: Vec<u8> = [0; LETTER]
+    loop {
+        let (size, from) = Net.receive(post, mut room)?
+        into.send(Letter { from, bytes: room[..size].to_vec() }) else { return }
+    }
+}
+
+fn next(letters: Channel<Letter>) -> Option<Letter>
+    needs Io
+{
+    if letters.len() == 0 { return None }
+    letters.receive() else { None }
+}
+
+fn random_step() -> Step
+    needs Rand
+{
+    Step {
+        x: Rand.between(-127, 127) as i8
+        y: Rand.between(-127, 127) as i8
+        acts: if Rand.chance(0.6) { Rand.below(4) as u8 } else { 0 }
+    }
+}
+
+fn serve(ticks: u32, lit: usize, truths: [Channel<View>])
+    needs Net, Io, Alloc, Rand
+    fails IoError, Cancelled
+{
+    let post = Net.bind(Address.local(DOOR))?
+    defer Net.unbind(move post)
+    let inbox: Channel<Letter> = Channel.new(4096)
+    let run = || {
+        var host = Host.new(World.new(lit))
+        var seated: Vec<Seated> = []
+        for _ in 0..ticks {
+            let tick = host.world.tick
+            while next(inbox) is Some(letter) {
+                if seated.iter().position(|s| s.from == letter.from) is Some(i) {
+                    host.hear(seated[i].seat, letter.bytes) catch { e => panic("{e:?}") }
+                    seated[i].heard_at = tick
+                } else {
+                    let seat = host.welcome(letter.bytes) else { continue }
+                    seated.push(Seated { from: letter.from, seat, heard_at: tick })
+                }
+            }
+            for s in seated { if s.heard_at + SILENCE < tick { host.leave(s.seat) } }
+            seated.retain(|s| s.heard_at + SILENCE >= tick)
+            host.advance()
+            expect host.world.total() == TOTAL as u64
+            for s in seated {
+                if s.seat >= PLAYERS { continue }
+                let bytes = host.tell(s.seat)
+                let guest = (s.from.port - DOOR - 1) as usize
+                truths[guest].send(View.of(host.world, s.seat)) else { return }
+                Net.send(post, bytes, s.from)?
+            }
+            Io.sleep(TICK)?
+        }
+    }
+    Io.race(|| collect(post, inbox)?, run)?
+}
+
+struct Shown {
+    heard: u32 = 0
+    stale: u32 = 0
+    restarts: u32 = 0
+}
+
+fn visit(place: usize, busy: u32, calm: u32, truth: Channel<View>) -> Shown
+    needs Net, Io, Alloc, Rand
+    fails IoError, Cancelled
+{
+    let post = Net.bind(Address.local(DOOR + 1 + place as u16))?
+    defer Net.unbind(move post)
+    let inbox: Channel<Letter> = Channel.new(4096)
+    var shown = Shown {}
+    var step = Step {}
+    let run = || {
+        var guest = Guest.new(Look { name: "guest {place}", hue: place as u8 })
+        var heard_at = 0u32
+        for t in 0..busy + calm {
+            while next(inbox) is Some(letter) {
+                if !guest.hear(letter.bytes) {
+                    shown.stale += 1
+                    continue
+                }
+                shown.heard += 1
+                heard_at = t
+                let now = guest.now() else { panic("something was heard") }
+                loop {
+                    let real = truth.receive()? else { panic("the server ended first") }
+                    if real.tick < now.tick { continue }
+                    expect real == now
+                    break
+                }
+            }
+            if t > heard_at + PATIENCE {
+                guest.start_again()
+                heard_at = t
+                shown.restarts += 1
+            }
+            if t % 7 == 0 { step = random_step() }
+            guest.act(if t < busy { step } else { Step {} })
+            Net.send(post, guest.say(), Address.local(DOOR))?
+            Io.sleep(nanos((TICK.nanos as f64 / guest.pace() as f64) as i64))?
+        }
+        let Some(mine) = guest.mine() else { panic("nothing was heard") }
+        let Some(ahead) = guest.ahead() else { panic("nothing was heard") }
+        expect truth.len() <= 3 && guest.steps.len <= 5
+        if mine.is(IS_ALIVE) {
+            expect (ahead.body.x, ahead.body.y) == (mine.spot.x, mine.spot.y)
+        }
+    }
+    Io.race(|| collect(post, inbox)?, run)?
+    shown
+}
+
+test "every player ends in the state of the server, whatever the network does" {
+    sim.each_seed(1000, |world| {
+        provide Alloc = Heap {}
+        provide Io = world.tasks()
+        provide Rand = world.random()
+        let guests = 2 + world.roll(5) as usize
+        let busy = 30 + world.roll(120) as u32
+        let net = world.net(Weather {
+            delay: millis(world.roll(60) as i64)
+            jitter: millis(world.roll(120) as i64)
+            loss: 0.3 * Rand.float()
+            repeats: 0.2 * Rand.float()
+        })
+        let handler = net.handler()
+        provide Net = handler
+        var truths: Vec<Channel<View>> = []
+        for _ in 0..guests { truths.push(Channel.new(4096)) }
+        let calm = 120u32
+        Io.both(
+            || Io.both(|| serve(busy + calm + 60, 2000, truths)?, || {
+                Io.sleep(nanos(TICK.nanos * busy as i64))?
+                net.change_weather(Weather {})
+            })?,
+            || Io.each((0..guests).iter(), guests, |i| {
+                Io.sleep(millis(world.roll(500) as i64))?
+                let shown = visit(i, busy, calm, truths[i])?
+                expect shown.heard > 40
+            })?
+        )?
+    })
+}

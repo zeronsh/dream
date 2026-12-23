@@ -1,0 +1,332 @@
+use rules.{FIELD, Shot, Step, within}
+use std.pack.{Pack, PackError, Packer, Shape, Unpacker, from_bytes, to_bytes, unpack_as}
+
+pub const COLUMNS: usize = 8
+pub const ROWS: usize = 6
+pub const SEEN: usize = COLUMNS * ROWS
+pub const LONGEST_NAME: usize = 12
+pub const MOST_STEPS: usize = 32
+
+@derive(Eq, Clone, Debug, Default)
+pub struct Spot {
+    x: i32 = 0
+    y: i32 = 0
+    vx: i32 = 0
+    vy: i32 = 0
+}
+
+fn signed(bits: u64) -> i32 { ((bits & 0x1fff) as i32 ^ 0x1000) - 0x1000 }
+
+impl Pack for Spot {
+    fn pack(self, mut out: Packer)
+        needs Alloc
+    {
+        out.put(
+            self.x as u64 & 0x7ffff |
+                (self.y as u64 & 0x7ffff) << 19 |
+                (self.vx as u64 & 0x1fff) << 38 |
+                (self.vy as u64 & 0x1fff) << 51
+        )
+    }
+    fn unpack(mut from: Unpacker) -> Spot
+        fails PackError
+    {
+        let bits = from.take<u64>(8)?
+        Spot {
+            x: (bits & 0x7ffff) as i32
+            y: (bits >> 19 & 0x7ffff) as i32
+            vx: signed(bits >> 38)
+            vy: signed(bits >> 51)
+        }
+    }
+    fn shape(mut out: Shape)
+        needs Alloc
+    {
+        out.write("x19y19vx13vy13")
+    }
+}
+
+@derive(Pack, Eq, Clone, Debug)
+pub struct Look {
+    name: String
+    hue: u8
+}
+
+pub const IS_ALIVE: u8 = 1
+pub const IS_RUSHING: u8 = 2
+pub const IS_SHELTERED: u8 = 4
+
+@derive(Eq, Clone, Debug)
+pub struct PlayerNews {
+    id: u8
+    spot: Option<Spot>
+    points: Option<u16>
+    state: Option<u8>
+    look: Option<Look>
+}
+
+impl PlayerNews {
+    pub fn is_empty(self) -> bool {
+        self.spot is None && self.points is None && self.state is None && self.look is None
+    }
+}
+
+impl Pack for PlayerNews {
+    fn pack(self, mut out: Packer)
+        needs Alloc
+    {
+        out.put(self.id)
+        out.put(
+            (self.spot is Some(_)) as u8 |
+                ((self.points is Some(_)) as u8) << 1 |
+                ((self.state is Some(_)) as u8) << 2 |
+                ((self.look is Some(_)) as u8) << 3
+        )
+        if self.spot is Some(spot) { spot.pack(mut out) }
+        if self.points is Some(points) { out.put(points) }
+        if self.state is Some(state) { out.put(state) }
+        if self.look is Some(look) { look.pack(mut out) }
+    }
+    fn unpack(mut from: Unpacker) -> PlayerNews
+        needs Alloc
+        fails PackError
+    {
+        let id = from.take<u8>(1)?
+        let has = from.take<u8>(1)?
+        if has > 15 { fail from.no_such_value() }
+        PlayerNews {
+            id
+            spot: if has & 1 != 0 { Some(unpack_as(mut from)?) } else { None }
+            points: if has & 2 != 0 { Some(unpack_as(mut from)?) } else { None }
+            state: if has & 4 != 0 { Some(unpack_as(mut from)?) } else { None }
+            look: if has & 8 != 0 { Some(unpack_as(mut from)?) } else { None }
+        }
+    }
+    fn shape(mut out: Shape)
+        needs Alloc
+    {
+        out.write("id has spot points state look")
+    }
+}
+
+@derive(Pack, Eq, Clone, Debug)
+pub struct ShotNews {
+    slot: u16
+    age: u8
+    owner: u8
+    input: u8
+    from: Spot
+}
+
+impl ShotNews {
+    pub fn of(slot: usize, shot: Shot, tick: u32) -> ShotNews {
+        ShotNews {
+            slot: slot as u16
+            age: (tick -| shot.born) as u8
+            owner: shot.owner
+            input: shot.input
+            from: Spot { x: shot.x, y: shot.y, vx: shot.vx, vy: shot.vy }
+        }
+    }
+    pub fn shot(self, tick: u32) -> Shot {
+        let Spot { x, y, vx, vy } = self.from
+        Shot {
+            born: tick -| self.age as u32
+            owner: self.owner
+            input: self.input
+            x: within(x, 0, FIELD - 1)
+            y: within(y, 0, FIELD - 1)
+            vx
+            vy
+        }
+    }
+}
+
+@derive(Eq, Clone, Debug)
+pub struct Lit {
+    mote: u16
+    x: u8
+    y: u8
+    worth: u8
+}
+
+@derive(Eq, Clone, Debug)
+pub enum MoteNews {
+    Lights(Lit)
+    Fades(u16)
+}
+
+const FADES: u16 = 0x8000
+
+impl Pack for MoteNews {
+    fn pack(self, mut out: Packer)
+        needs Alloc
+    {
+        match self {
+            Lights(lit) => {
+                out.put(lit.mote)
+                out.put(lit.x)
+                out.put(lit.y)
+                out.put(lit.worth)
+            }
+            Fades(mote) => out.put(mote | FADES)
+        }
+    }
+    fn unpack(mut from: Unpacker) -> MoteNews
+        fails PackError
+    {
+        let mote = from.take<u16>(2)?
+        if mote & FADES != 0 { return Fades(mote & ~FADES) }
+        Lights(Lit {
+            mote,
+            x: from.take<u8>(1)?,
+            y: from.take<u8>(1)?,
+            worth: from.take<u8>(1)?
+        })
+    }
+    fn shape(mut out: Shape)
+        needs Alloc
+    {
+        out.write("mote fades|x y worth")
+    }
+}
+
+@derive(Eq, Clone, Debug)
+pub struct CellNews {
+    at: u8
+    is_whole: bool
+    motes: Vec<MoteNews>
+}
+
+impl Pack for CellNews {
+    fn pack(self, mut out: Packer)
+        needs Alloc
+    {
+        out.put(self.at | (self.is_whole as u8) << 7)
+        self.motes.pack(mut out)
+    }
+    fn unpack(mut from: Unpacker) -> CellNews
+        needs Alloc
+        fails PackError
+    {
+        let at = from.take<u8>(1)?
+        CellNews { at: at & 127, is_whole: at > 127, motes: unpack_as(mut from)? }
+    }
+    fn shape(mut out: Shape)
+        needs Alloc
+    {
+        out.write("whole at motes")
+    }
+}
+
+@derive(Pack, Eq, Clone, Debug, Default)
+pub struct Me {
+    id: u8 = 0
+    input: u32 = 0
+    waiting: u8 = 0
+    next_shot: u8 = 0
+}
+
+@derive(Pack, Eq, Clone, Debug)
+pub struct Rank {
+    id: u8
+    points: u16
+    look: Look
+}
+
+@derive(Pack, Eq, Clone, Debug)
+pub struct Board {
+    players: u8
+    best: Vec<Rank>
+}
+
+@derive(Pack, Eq, Clone, Debug)
+pub struct Update {
+    tick: u32
+    back: u16
+    me: Me
+    left: u8
+    top: u8
+    players: Vec<PlayerNews>
+    gone: Vec<u8>
+    shots: Vec<ShotNews>
+    over: Vec<u16>
+    cells: Vec<CellNews>
+    board: Option<Board>
+}
+
+@derive(Pack, Eq, Clone, Debug)
+pub enum ToServer {
+    Hello { version: u32, visit: u32, look: Look }
+    Steps { seen: u32, last: u32, steps: Vec<Step> }
+}
+
+comptime fn hash_of(texts: [str]) -> u32 {
+    var hash = 0x811c9dc5u32
+    for text in texts { for b in text.bytes() { hash = (hash ^ b as u32) *% 0x01000193 } }
+    hash
+}
+
+pub const VERSION: u32 =
+    comptime hash_of([file_text! { "./rules.dream" }, file_text! { "./wire.dream" }])
+
+test "a place and a speed fit into eight bytes" {
+    for (x, y, vx, vy) in [(0, 524_287, -2560, 2560), (77, 1, 0, -1), (524_287, 0, 2176, -2176)] {
+        let spot = Spot { x, y, vx, vy }
+        let bytes = to_bytes(spot)
+        expect bytes.len == 8
+        expect from_bytes<Spot>(bytes)? == spot
+    }
+}
+
+test "news come back as they were" {
+    let update = Update {
+        tick: 70_000,
+        back: 3,
+        me: Me { id: 9, input: 1234, waiting: 2, next_shot: 4 },
+        left: 24,
+        top: 0,
+        players: [
+            PlayerNews {
+                id: 9,
+                spot: Some(Spot { x: 5, y: 6, vx: -7, vy: 8 }),
+                points: None,
+                state: Some(3),
+                look: None
+            },
+            PlayerNews {
+                id: 2,
+                spot: None,
+                points: Some(500),
+                state: None,
+                look: Some(Look { name: "ann", hue: 7 })
+            }
+        ],
+        gone: [4],
+        shots: [ShotNews {
+            slot: 300,
+            age: 2,
+            owner: 9,
+            input: 255,
+            from: Spot { x: 1, y: 2, vx: 3, vy: -4 }
+        }],
+        over: [511],
+        cells: [
+            CellNews {
+                at: 47,
+                is_whole: true,
+                motes: [Lights(Lit { mote: 11_999, x: 255, y: 0, worth: 9 })]
+            },
+            CellNews { at: 0, is_whole: false, motes: [Fades(0), Fades(11_999)] }
+        ],
+        board: None
+    }
+    let bytes = to_bytes(update)
+    expect from_bytes<Update>(bytes)? == update
+    expect bytes.len == 70
+}
+
+test "no message stops the program"(bytes: [u8]) {
+    try from_bytes<Update>(bytes)
+    try from_bytes<ToServer>(bytes)
+}

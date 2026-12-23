@@ -1,0 +1,191 @@
+use std.pack.Pack
+
+pub const TICKS: u32 = 30
+pub const UNIT: i32 = 64
+pub const CELL: i32 = 256 * UNIT
+pub const ACROSS: i32 = 32
+pub const FIELD: i32 = CELL * ACROSS
+pub const PLAYERS: usize = 100
+pub const MOTES: usize = 12_000
+pub const LIT: usize = 10_000
+pub const SHOTS: usize = 512
+pub const START: u32 = 20
+pub const TOTAL: u32 = 20_000
+
+const CRUISE: i32 = 13 * UNIT
+const RUSH: i32 = 30 * UNIT
+const FASTEST: i32 = 40 * UNIT
+const SHOT_SPEED: i32 = 34 * UNIT
+const REACH: i32 = 12 * UNIT
+
+pub const SHOT_LIFE: u32 = 26
+pub const BETWEEN_SHOTS: u32 = 6
+pub const RUSH_COST: u32 = 4
+pub const AWAY: u32 = 60
+pub const SHELTER: u32 = 60
+
+pub const FIRE: u8 = 1
+pub const DASH: u8 = 2
+
+@derive(Pack, Eq, Clone, Debug, Default, Sample)
+pub struct Step {
+    x: i8 = 0
+    y: i8 = 0
+    acts: u8 = 0
+}
+
+impl Step {
+    pub fn does(self, act: u8) -> bool { self.acts & act != 0 }
+}
+
+@derive(Eq, Clone, Debug)
+pub struct Body {
+    x: i32
+    y: i32
+    vx: i32 = 0
+    vy: i32 = 0
+    invariant 0 <= x && x < FIELD && 0 <= y && y < FIELD
+    invariant -FASTEST <= vx && vx <= FASTEST && -FASTEST <= vy && vy <= FASTEST
+}
+
+pub fn within(x: i32, low: i32, high: i32) -> i32
+    requires low <= high
+    ensures low <= result && result <= high
+{
+    max(low, min(x, high))
+}
+
+pub fn length(x: i32, y: i32) -> i32 {
+    ((x as i64 * x as i64 + y as i64 * y as i64) as f64).sqrt() as i32
+}
+
+pub fn direction(x: i32, y: i32, size: i32) -> (i32, i32) {
+    let long = max(1.0, (x as f64 * x as f64 + y as f64 * y as f64).sqrt())
+    ((x as f64 * size as f64 / long) as i32, (y as f64 * size as f64 / long) as i32)
+}
+
+fn pull(speed: i32, aim: i8, top: i32) -> i32
+    requires 0 <= top && top <= RUSH
+    requires -FASTEST <= speed && speed <= FASTEST
+    ensures -FASTEST <= result && result <= FASTEST
+{
+    let wanted = aim as i32 * top / 127
+    let change = (wanted - speed) / 5
+    within(if change == 0 { wanted } else { speed + change }, -FASTEST, FASTEST)
+}
+
+impl Body {
+    pub fn at(x: i32, y: i32) -> Body {
+        Body { x: within(x, 0, FIELD - 1), y: within(y, 0, FIELD - 1) }
+    }
+    pub fn push(mut self, vx: i32, vy: i32) {
+        self.vx = within(vx, -FASTEST, FASTEST)
+        self.vy = within(vy, -FASTEST, FASTEST)
+    }
+    pub fn step(mut self, step: Step, is_rushing: bool) {
+        let top = if is_rushing { RUSH } else { CRUISE }
+        self.vx = pull(self.vx, step.x, top)
+        self.vy = pull(self.vy, step.y, top)
+        let (x, y) = (self.x + self.vx, self.y + self.vy)
+        self.x = within(x, 0, FIELD - 1)
+        self.y = within(y, 0, FIELD - 1)
+        if x != self.x { self.vx = 0 }
+        if y != self.y { self.vy = 0 }
+    }
+}
+
+pub fn radius(points: u32) -> i32
+    ensures 14 * UNIT <= result && result <= 48 * UNIT
+{
+    let grown = (min(points, 34 * 34) as f64).sqrt() * UNIT as f64
+    14 * UNIT + within(grown as i32, 0, 34 * UNIT)
+}
+
+pub fn reach(points: u32) -> i32 { radius(points) + REACH }
+
+pub fn is_near(x: i32, y: i32, to_x: i32, to_y: i32, distance: i32) -> bool {
+    let (away_x, away_y) = ((x - to_x) as i64, (y - to_y) as i64)
+    away_x * away_x + away_y * away_y <= distance as i64 * distance as i64
+}
+
+@derive(Eq, Clone, Debug)
+pub struct Shot {
+    born: u32
+    owner: u8
+    input: u8
+    x: i32
+    y: i32
+    vx: i32
+    vy: i32
+    invariant 0 <= x && x < FIELD && 0 <= y && y < FIELD
+}
+
+impl Shot {
+    pub fn from(body: Body, points: u32, step: Step, owner: u8, input: u8, born: u32) -> Shot {
+        let still = step.x == 0 && step.y == 0
+        let (aim_x, aim_y) = if still { (0, -1) } else { (step.x as i32, step.y as i32) }
+        let (vx, vy) = direction(aim_x, aim_y, SHOT_SPEED)
+        let (out_x, out_y) = direction(aim_x, aim_y, radius(points))
+        Shot {
+            born
+            owner
+            input
+            x: within(body.x + within(out_x, -FIELD, FIELD), 0, FIELD - 1)
+            y: within(body.y + within(out_y, -FIELD, FIELD), 0, FIELD - 1)
+            vx
+            vy
+        }
+    }
+    pub fn place(self, age: u32) -> (i32, i32) {
+        let age = min(age, SHOT_LIFE) as i32
+        (within(self.x + self.vx * age, 0, FIELD - 1), within(self.y + self.vy * age, 0, FIELD - 1))
+    }
+}
+
+pub fn loss(points: u32) -> u32 { min(points, max(5, points / 4)) }
+
+pub fn cell_of(x: i32, y: i32) -> usize
+    requires 0 <= x && x < FIELD && 0 <= y && y < FIELD
+    ensures result < (ACROSS * ACROSS) as usize
+{
+    (y / CELL * ACROSS + x / CELL) as usize
+}
+
+test "a body stays on the field and slows down at its edge"(steps: [Step]) {
+    var body = Body.at(FIELD - 5, 3)
+    for step in steps { body.step(step, step.does(DASH)) }
+    expect cell_of(body.x, body.y) < 1024
+}
+
+test "without a wish a body comes to rest" {
+    var body = Body.at(100_000, 100_000)
+    for _ in 0..30 { body.step(Step { x: 127, y: -90 }, true) }
+    for _ in 0..60 { body.step(Step {}, false) }
+    expect body.vx == 0 && body.vy == 0
+}
+
+test "the same steps lead to the same place" {
+    var (one, other) = (Body.at(1000, 1000), Body.at(1000, 1000))
+    for i in 0..200 {
+        let step = Step { x: (i * 7 % 255 - 127) as i8, y: (i * 13 % 255 - 127) as i8, acts: 0 }
+        one.step(step, i % 3 == 0)
+        other.step(step, i % 3 == 0)
+    }
+    expect one == other
+    expect one.x != 1000
+}
+
+test "a shot flies straight and as fast in every direction" {
+    for (x, y) in [(127, 0), (3, 4), (-90, 90), (0, -1)] {
+        let shot = Shot.from(
+            Body.at(100_000, 100_000),
+            20,
+            Step { x: x as i8, y: y as i8, acts: FIRE },
+            0,
+            0,
+            0
+        )
+        let speed = length(shot.vx, shot.vy)
+        expect speed >= SHOT_SPEED - 2 && speed <= SHOT_SPEED
+    }
+}

@@ -1,0 +1,115 @@
+use rules.{BETWEEN_SHOTS, Body, DASH, FIRE, RUSH_COST, Shot, Step}
+use std.pack.{from_bytes, to_bytes}
+use view.{Known, View}
+use wire.{Board, IS_ALIVE, Look, MOST_STEPS, Me, ToServer, Update, VERSION}
+
+const REMEMBERED: usize = 64
+const WANTED_WAITING: f32 = 1.5
+
+pub struct Guest {
+    states: Vec<View>
+    look: Look
+    visit: u32 = 1
+    me: Me = Me {}
+    steps: Vec<(u32, Step)> = []
+    last: u32 = 0
+    board: Option<Board> = None
+    waiting: f32 = WANTED_WAITING
+}
+
+pub struct Ahead {
+    body: Body
+    before: Body
+    rushes: bool
+    shots: Vec<(Shot, u32)>
+}
+
+impl Guest {
+    pub fn new(look: Look) -> Guest
+        needs Alloc
+    {
+        Guest { states: [], look: look.clone() }
+    }
+    pub fn start_again(mut self) {
+        self.states.clear()
+        self.visit += 1
+    }
+    pub fn now(self) -> Option<view View> { self.states.last() }
+    pub fn hear(mut self, bytes: [u8]) -> bool
+        needs Alloc
+    {
+        let news: Update = from_bytes(bytes) else { return false }
+        if self.now() is Some(known) && known.tick >= news.tick { return false }
+        let made = if news.back == 0 {
+            View.empty().after(news)
+        } else {
+            let base = news.tick -| news.back as u32
+            let at = self.states.iter().position(|s| s.tick == base) else { return false }
+            let made = self.states[at].after(news)
+            self.states.drain_front(at)
+            made
+        }
+        let Some(next) = move made else { return false }
+        if self.states.len >= REMEMBERED { self.states.remove(1) }
+        self.states.push(move next)
+        if news.board is Some(board) { self.board = Some(board.clone()) }
+        self.me = news.me.clone()
+        self.waiting += (self.me.waiting as f32 - self.waiting) * 0.2
+        while self.steps.first() is Some((number, _)) && number <= self.me.input {
+            self.steps.remove(0)
+        }
+        true
+    }
+    pub fn pace(self) -> f32 {
+        1.0 - max(-0.1, min(0.1, (self.waiting - WANTED_WAITING) * 0.05))
+    }
+    pub fn act(mut self, step: Step)
+        needs Alloc
+    {
+        self.last += 1
+        if self.steps.len >= MOST_STEPS { self.steps.remove(0) }
+        self.steps.push((self.last, step))
+    }
+    pub fn say(self) -> Vec<u8>
+        needs Alloc
+    {
+        let Some(known) = self.now() else {
+            return to_bytes(ToServer.Hello {
+                version: VERSION,
+                visit: self.visit,
+                look: self.look.clone()
+            })
+        }
+        to_bytes(ToServer.Steps {
+            seen: known.tick
+            last: self.last
+            steps: self.steps.iter().map(|s| s.1).collect()
+        })
+    }
+    pub fn mine(self) -> Option<view Known> { self.now()?.player(self.me.id) }
+    pub fn ahead(self) -> Option<Ahead>
+        needs Alloc
+    {
+        let me = self.mine()?
+        var body = Body.at(me.spot.x, me.spot.y)
+        body.push(me.spot.vx, me.spot.vy)
+        var ahead = Ahead { before: body.clone(), move body, rushes: false, shots: [] }
+        if !me.is(IS_ALIVE) { return Some(move ahead) }
+        let tick = self.now()?.tick
+        var next_shot = tick + self.me.next_shot as u32
+        for i in 0..self.steps.len {
+            let (number, step) = self.steps[i]
+            let now = tick + i as u32 + 1
+            ahead.before = ahead.body.clone()
+            ahead.rushes = step.does(DASH) && me.points as u32 > RUSH_COST
+            ahead.body.step(step, ahead.rushes)
+            if step.does(FIRE) && now >= next_shot && me.points > 1 {
+                next_shot = now + BETWEEN_SHOTS
+                let shot =
+                    Shot.from(ahead.body, me.points as u32, step, self.me.id, number as u8, now)
+                ahead.shots.push((shot, (self.steps.len - 1 - i) as u32))
+            }
+        }
+        Some(move ahead)
+    }
+}
