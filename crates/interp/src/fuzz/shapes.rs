@@ -991,7 +991,8 @@ impl Gen<'_> {
             order.swap(k, self.r.below(3));
         }
         if self.r.chance(50) {
-            order.push(self.r.below(3));
+            let at = 1 + self.r.below(3);
+            order.insert(at, order[self.r.below(at)]);
         }
         let at = |which: usize, j: usize| 3 * j + which;
         let start = |g: &mut Self, which: usize| {
@@ -1013,7 +1014,15 @@ impl Gen<'_> {
             }
             parts.push(part);
         }
-        parts.into_iter().for_each(|v| self.keep(v));
+        parts.iter().for_each(|v| self.keep(*v));
+        let Some(r) = self.region(true, 16).filter(|_| self.r.chance(70)) else { return };
+        let op = if s.is_float() { BinOp::FMin } else { BinOp::Xor };
+        let all = parts.into_iter().reduce(|a, b| self.bin(op, a, b)).unwrap();
+        let all = self.canon(all);
+        let (p, off, align, valid) = self.place(r, 16, 16);
+        let m = self.mem_attr(r, align, valid, false);
+        self.eff(Inst::Store(all, p, off, m));
+        self.wrote(r);
     }
     fn lane_flags(&mut self) {
         let lanes = self.r.pick(if self.c.wide_vectors { &[2, 4, 8, 16, 32, 64] } else { &[2, 4, 8, 16, 32] });
