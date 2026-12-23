@@ -1,0 +1,47 @@
+struct Limit { least: i64, most: i64 }
+
+const NARROW: Limit = Limit { least: 2, most: 5 }
+
+ghost fn sum(v: [i64], n: usize) -> i64
+    requires n <= v.len
+{
+    if n == 0 { 0 } else { sum(v, n - 1) + v[n - 1] }
+}
+
+ghost fn same_start(a: [i64], b: [i64], n: usize)
+    requires n <= a.len && n <= b.len && forall i in 0..n: a[i] == b[i]
+    ensures sum(a, n) == sum(b, n)
+{
+    if n > 0 { same_start(a, b, n - 1) }
+}
+
+ghost fn all_three(a: [i64], b: [i64], c: [i64], n: usize)
+    requires n <= a.len && n <= b.len && n <= c.len
+    requires forall i in 0..n: a[i] == b[i] && b[i] == c[i]
+    ensures sum(a, n) == sum(b, n) && sum(b, n) == sum(c, n)
+{
+    same_start(a, b, n)
+    same_start(b, c, n)
+}
+
+ghost fn too_short(a: [i64], b: [i64], n: usize)
+    requires n <= a.len && n < b.len && forall i in 0..n: a[i] == b[i]
+    ensures sum(a, n) == sum(b, n)
+{
+    same_start(a, b, n + 1)
+    same_start(a, b, n)
+}
+
+fn within(x: i64) -> i64
+    ensures 2 <= result && result <= 5
+{
+    max(NARROW.least, min(x, NARROW.most))
+}
+
+fn too_narrow(x: i64) -> i64
+    ensures result <= 4
+{
+    max(NARROW.least, min(x, NARROW.most))
+}
+
+fn main() {}

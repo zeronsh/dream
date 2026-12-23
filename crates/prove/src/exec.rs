@@ -279,7 +279,7 @@ impl<'a, 'p> Exec<'a, 'p> {
         if b.value.0.is_some() {
             (self.o.proving, self.o.in_body) = (Some(self.fr.def), true);
             self.o.family = self.o.sh.family(self.fr.def);
-            self.reasons = b.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Assert { .. }));
+            self.reasons = b.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Assert { .. } | StmtKind::Expr(_)));
             let v = if self.reasons { self.ex(b.value.0) } else { self.state(b.value.0, ExprId::NONE) };
             self.o.in_body = false;
             self.flush();
@@ -781,6 +781,12 @@ impl<'a, 'p> Exec<'a, 'p> {
     }
     pub fn ex(&mut self, e: ExprId) -> T {
         if self.reasons && !matches!(self.fr.body.exprs[e].kind, ExprKind::Block { .. } | ExprKind::If { .. } | ExprKind::Match { .. }) {
+            if let ExprKind::Call { callee: Callee::Fn { def, .. }, .. } = self.fr.body.exprs[e].kind
+                && self.o.sh.p.fns.get(&def).is_some_and(|f| f.flavor == FnFlavor::Ghost && f.ret == Ty::UNIT)
+            {
+                self.lemma(e);
+                return self.o.unit();
+            }
             return self.known(e);
         }
         let b = self.fr.body;
