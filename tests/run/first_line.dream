@@ -1,0 +1,8 @@
+fn main()
+    needs Alloc, In, Out
+    fails IoError
+{
+    var line: String = "before"
+    let more = In.read_line(mut line)?
+    Out.println("{more} [{line}]")
+}

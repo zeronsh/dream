@@ -2513,6 +2513,7 @@ impl OsIn {
         self.end > 0
     }
     fn held(self) -> [u8] {
+        if self.buffer == 0 { return [] }
         slice_from_raw(int_to_ptr<u8>(self.buffer), self.end)
     }
 }
