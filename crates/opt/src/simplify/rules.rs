@@ -1759,7 +1759,7 @@ impl Simplifier<'_> {
                 Some(0) => Some(b),
                 Some(k) if k == mask(self.f.ty(c).scalar_bits()) => Some(a),
                 Some(_) => None,
-                None => self.changed_where(c, a, b, ty),
+                None => self.changed_where(c, a, b, ty).or_else(|| self.other_limit(c, a, b)),
             };
         }
         if let Some(t) = self.truth(c) {
@@ -1832,9 +1832,21 @@ impl Simplifier<'_> {
                 } else if (a, b) == (y, x) {
                     Some(self.bin(FMax, y, x))
                 } else {
-                    None
+                    self.other_limit(c, a, b)
                 }
             }
+            _ => None,
+        }
+    }
+
+    fn other_limit(&mut self, c: Value, a: Value, b: Value) -> Option<Value> {
+        use BinOp::*;
+        let Inst::Fcmp(Fcc::Lt, x, y) = self.def(c) else { return None };
+        let number = |v: Value| self.kf(v).map(|k| if self.f.ty(v).scalar() == Type::F32 { f32::from_bits(k as u32) as f64 } else { f64::from_bits(k) });
+        let within = |low: Value, high: Value| number(low).zip(number(high)).is_some_and(|(l, h)| l <= h);
+        match self.def(b) {
+            Inst::Bin(FMin, k, v) if a == y && v == x && within(y, k) => Some(self.bin(FMax, a, b)),
+            Inst::Bin(FMax, k, v) if a == x && v == y && within(k, x) => Some(self.bin(FMin, a, b)),
             _ => None,
         }
     }

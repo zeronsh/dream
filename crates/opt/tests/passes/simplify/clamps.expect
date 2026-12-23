@@ -1,0 +1,47 @@
+
+func @low_first(v0: f32) -> f32 {
+b0:
+  v1 = fconst.f32 0xbf000000 ; -0.5
+  v2 = fconst.f32 0x3f000000 ; 0.5
+  v3 = fmin v2, v0
+  v4 = fmax v1, v3
+  ret v4
+}
+
+func @high_first(v0: f64) -> f64 {
+b0:
+  v1 = fconst.f64 0x0 ; 0
+  v2 = fconst.f64 0x3ff0000000000000 ; 1
+  v3 = fmax v1, v0
+  v4 = fmin v2, v3
+  ret v4
+}
+
+func @limits_that_cross(v0: f32) -> f32 {
+b0:
+  v1 = fconst.f32 0x3f000000 ; 0.5
+  v2 = fconst.f32 0xbf000000 ; -0.5
+  v3 = fcmp.olt v0, v1
+  v4 = fmin v2, v0
+  v5 = select v3, v1, v4
+  ret v5
+}
+
+func @lanes(v0: f32x4) -> f32x4 {
+b0:
+  v1 = vconst.f32x4 x000000bf000000bf000000bf000000bf
+  v2 = vconst.f32x4 x0000003f0000003f0000003f0000003f
+  v3 = fmin v2, v0
+  v4 = fmax v1, v3
+  ret v4
+}
+
+func @lanes_of_different_limits(v0: f32x4) -> f32x4 {
+b0:
+  v1 = vconst.f32x4 x000000bf000000bf000000bf0000003f
+  v2 = vconst.f32x4 x0000003f0000003f0000003f0000003f
+  v3 = fcmp.olt v0, v1
+  v4 = fmin v2, v0
+  v5 = select v3, v1, v4
+  ret v5
+}
