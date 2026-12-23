@@ -407,10 +407,13 @@ impl<A: Assign> Scan<'_, A> {
                     aux = self.calls as i64;
                 }
                 Syscall(l) => self.list(l),
-                SwitchStack { save, to, arg } => {
+                SwitchStack { save, to, arg, block } => {
                     self.any(save);
                     self.any(to);
                     self.any(arg);
+                    if block.is_some() {
+                        self.any(block);
+                    }
                     self.clobbers_all();
                     aux = self.calls as i64;
                 }

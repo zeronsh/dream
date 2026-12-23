@@ -1,6 +1,6 @@
 use crate::abi::{Reg, STACK_PAGE, THREAD, TRAP};
 use crate::imm;
-use crate::obj::{Code, Label, Reloc, RelocKind, RelocTarget};
+use crate::obj::{Code, Label, Os, Reloc, RelocKind, RelocTarget, Target};
 use crate::insts::Encode;
 use crate::op::{self, Access, Cond, Extend, Mem, Width};
 use dream_base::Span;
@@ -54,6 +54,7 @@ pub struct Asm {
     pub bound: u32,
     pub prologue: u32,
     pub changes: Vec<u32>,
+    pub thread_slot: Option<Conv>,
 }
 
 impl Encode for Asm {
@@ -406,6 +407,22 @@ impl Asm {
         self.adrp(Reg::X16, RelocTarget::ThreadSlot, 0);
         self.access_low(op::LDR_X, Reg::X16, Reg::X16, RelocTarget::ThreadSlot, 0);
         self.load(op::LDR_X, THREAD, Mem::Index(THREAD, Reg::X16, Extend::Uxtx, false));
+    }
+    pub fn set_thread_ptr(&mut self, block: Reg, free: Reg) {
+        self.mov(Width::X, THREAD, block);
+        let Some(conv) = self.thread_slot else { return };
+        if conv == Conv::Apple {
+            self.mrs(free, op::TPIDRRO_EL0);
+            self.logic_field(op::AND, Width::X, free, free, imm::logical(!7, 64).unwrap());
+        } else {
+            self.mrs(free, op::TPIDR_EL0);
+        }
+        self.adrp(Reg::X16, RelocTarget::ThreadSlot, 0);
+        self.access_low(op::LDR_X, Reg::X16, Reg::X16, RelocTarget::ThreadSlot, 0);
+        self.store(op::STR_X, block, Mem::Index(free, Reg::X16, Extend::Uxtx, false));
+    }
+    pub fn set_target(&mut self, target: Target) {
+        self.thread_slot = target.has_libc().then_some(if target.os == Os::MacOs { Conv::Apple } else { Conv::Aapcs });
     }
     pub fn take_stack(&mut self, top: Reg) {
         self.mov_sp(Reg::X16, Reg::SP);

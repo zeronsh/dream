@@ -159,7 +159,8 @@ impl Machine for A64 {
         let f = halves.as_ref().unwrap_or(f);
         Some(f.halved_to(abi::PART, true, &|_| false))
     }
-    fn set_target(own: &mut State, _: &mut Self::Asm, target: dream_obj::Target) {
+    fn set_target(own: &mut State, a: &mut Self::Asm, target: dream_obj::Target) {
+        a.set_target(target);
         own.os = target.os;
     }
     #[inline(always)]
@@ -652,9 +653,10 @@ impl Control<A64> for Compiler64<'_> {
         self.bury_args(vals);
         self.define(result, Reg::X0);
     }
-    fn switch_stack(&mut self, save: Value, to: Value, arg: Value, result: Value) {
-        let vals = [save, to, arg];
-        self.fixed_args(&vals, &[Reg::X1, Reg::X2, Reg::X0], A64::CLOBBERS);
+    fn switch_stack(&mut self, vals: [Value; 4], result: Value) {
+        let moves = vals[3].is_some();
+        let vals = &vals[..if moves { 4 } else { 3 }];
+        self.fixed_args(vals, &[Reg::X1, Reg::X2, Reg::X0, Reg::X3][..vals.len()], A64::CLOBBERS);
         self.makes_calls = true;
         self.extra_stack = self.extra_stack.max(abi::SWITCH_IMAGE as u32);
         const IMAGE: [(Reg, Reg); 9] = [
@@ -676,6 +678,9 @@ impl Control<A64> for Compiler64<'_> {
         }
         self.a.mov_sp(FAR, Reg::SP);
         self.a.store(STR_X, FAR, At::base(Reg::X1));
+        if moves {
+            self.a.set_thread_ptr(Reg::X3, Reg::X4);
+        }
         self.a.mov_sp(Reg::SP, Reg::X2);
         for (k, (x, y)) in IMAGE.into_iter().enumerate() {
             self.a.pair(if x.is_vec() { LDP_D } else { LDP_X }, x, y, At::Off(Reg::SP, 16 + 16 * k as i32));
@@ -683,7 +688,7 @@ impl Control<A64> for Compiler64<'_> {
         self.a.pair(LDP_X, Reg::FP, FAR, At::Post(Reg::SP, abi::SWITCH_IMAGE));
         self.a.br(FAR);
         self.a.bind(resume);
-        self.bury_args(&vals);
+        self.bury_args(vals);
         self.define(result, Reg::X0);
     }
     fn thread_ptr(&mut self, v: Value) {

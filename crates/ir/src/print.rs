@@ -117,7 +117,8 @@ impl FnCtx<'_> {
             CycleCount => "cyclecount".into(),
             Pause => "pause".into(),
             BlackBox(a) => format!("blackbox {a}"),
-            SwitchStack { save, to, arg } => format!("switchstack {save}, {to}, {arg}"),
+            SwitchStack { save, to, arg, block } if block.is_none() => format!("switchstack {save}, {to}, {arg}"),
+            SwitchStack { save, to, arg, block } => format!("switchtask {save}, {to}, {arg}, {block}"),
             Nop => "nop".into(),
         }
     }

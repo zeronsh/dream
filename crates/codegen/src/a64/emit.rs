@@ -201,7 +201,7 @@ impl Emit<A64> for Emitter<'_> {
             Op::Exclusive => self.exclusive(i),
             Op::FillLines => self.fill_lines(i),
             Op::CopyLines => self.copy_lines(),
-            Op::SwitchStack => self.switch_stack(),
+            Op::SwitchStack => self.switch_stack(i.sub == 1),
             Op::Ret => {
                 self.epilogue();
                 if self.f.own_stack {
@@ -719,7 +719,7 @@ impl Emitter<'_> {
         self.asm.alu_imm12(ADD, Width::X, Reg::X16, d, LINE);
         self.asm.logic_field(AND, Width::X, Reg::X16, Reg::X16, imm::logical(!(LINE as u64 - 1), 64).unwrap());
     }
-    fn switch_stack(&mut self) {
+    fn switch_stack(&mut self, moves: bool) {
         const IMAGE: [(Reg, Reg); 9] =
             [(Reg::X19, Reg::X20), (Reg::X21, Reg::X22), (Reg::X23, Reg::X24), (Reg::X25, Reg::X26), (abi::CTX, Reg::ZR), SAVED_PAIRS[5], SAVED_PAIRS[6], SAVED_PAIRS[7], SAVED_PAIRS[8]];
         self.extra_stack = self.extra_stack.max(SWITCH_IMAGE as u32);
@@ -732,6 +732,9 @@ impl Emitter<'_> {
         }
         a.mov_sp(Reg::X16, Reg::SP);
         a.store(STR_X, Reg::X16, Mem::base(Reg::X1));
+        if moves {
+            a.set_thread_ptr(Reg::X3, Reg::X4);
+        }
         a.mov_sp(Reg::SP, Reg::X2);
         for (k, (x, y)) in IMAGE.into_iter().enumerate() {
             a.pair(if x.is_vec() { LDP_D } else { LDP_X }, x, y, Mem::Off(Reg::SP, 16 + 16 * k as i32));

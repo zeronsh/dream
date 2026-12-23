@@ -213,6 +213,9 @@ impl Machine for A64 {
             _ => false,
         }
     }
+    fn set_target(asm: &mut Asm, target: dream_obj::Target) {
+        asm.set_target(target);
+    }
     fn idle() -> &'static LocalKey<RefCell<Asm>> {
         thread_local!(static ASM: RefCell<Asm> = RefCell::new(Asm::new()));
         &ASM

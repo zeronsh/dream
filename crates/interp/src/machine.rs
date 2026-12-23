@@ -724,7 +724,10 @@ impl<'m> Machine<'m> {
                 Val::i64(v)
             }
             CycleCount => Val::i64(self.host.cycle_count(self.cycles)),
-            SwitchStack { save, to, arg } => {
+            SwitchStack { save, to, arg, block } => {
+                if block.is_some() {
+                    self.thread = Some(self.get(block));
+                }
                 self.switch_stack(self.get(save), self.get(to), self.get(arg))?;
                 return Ok(Flow::Next);
             }

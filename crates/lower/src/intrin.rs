@@ -519,9 +519,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let t = self.b.ins(Inst::ThreadPtr);
                 self.b.load(ty, t, ENTRY_STACK_WORD * 8, Mem::natural(ty))
             }
-            I::SwitchStack => {
+            I::SwitchStack | I::SwitchTask => {
                 let to = self.b.cast(CastOp::IntToPtr, Type::PTR, v[1]);
-                self.b.ins(Inst::SwitchStack { save: v[0], to, arg: v[2] })
+                let block = if op == I::SwitchTask { v[3] } else { Value::NONE };
+                self.b.ins(Inst::SwitchStack { save: v[0], to, arg: v[2], block })
             }
             I::CallAddr => {
                 let abi = crate::abi::plain(self.cx, &[Ty::USIZE], Ty::USIZE);

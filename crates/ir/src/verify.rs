@@ -316,10 +316,11 @@ fn inst(m: &Module, f: &Function, i: InstId) -> Result<(), String> {
             same(a, b)
         }
         Syscall(l) => want((1..=7).contains(&l.len()) && f.vals[l].iter().all(|v| t(*v) == Type::I64 || t(*v).is_ptr()), "syscall operands"),
-        SwitchStack { save, to, arg } => {
+        SwitchStack { save, to, arg, block } => {
             ptr(save)?;
             ptr(to)?;
-            i64_(arg)
+            i64_(arg)?;
+            if block.is_some() { ptr(block) } else { Ok(()) }
         }
         SlotAddr(s, _) => want((s.0 as usize) < f.slots.len(), "unknown slot"),
         _ => Ok(()),

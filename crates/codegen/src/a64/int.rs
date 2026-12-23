@@ -100,11 +100,15 @@ impl Isel<'_, A64> {
                 let i = plain(Kind::Move, word(|e| e.mrs(O, CNTVCT_EL0)));
                 self.push(MInst { flags: MInst::EFFECT, ..i }, &[Opnd::reg(d)], &[]);
             }
-            SwitchStack { save, to, arg } => {
+            SwitchStack { save, to, arg, block } => {
                 let (a, b, s) = (self.reg(arg), self.reg(to), self.reg(save));
                 let d = self.reg(r);
-                let i = MInst { flags: EVERYTHING, ..MInst::new(Op::SwitchStack, 8) };
-                self.push(i, &[Opnd::fixed(d, R::X0)], &[Opnd::fixed(s, R::X1), Opnd::fixed(b, R::X2), Opnd::fixed(a, R::X0)]);
+                let i = MInst { flags: EVERYTHING, sub: block.is_some() as u8, ..MInst::new(Op::SwitchStack, 8) };
+                let mut uses = vec![Opnd::fixed(s, R::X1), Opnd::fixed(b, R::X2), Opnd::fixed(a, R::X0)];
+                if block.is_some() {
+                    uses.push(Opnd::fixed(self.reg(block), R::X3));
+                }
+                self.push(i, &[Opnd::fixed(d, R::X0)], &uses);
             }
             Prefetch(p) => {
                 let am = self.amode(p, 0, 3);

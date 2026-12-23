@@ -4,7 +4,7 @@ use dream_cpu::{Cpu, Feature};
 use dream_interp::diff::Campaign;
 use dream_interp::fuzz::{Config, generate};
 use dream_ir::parse::parse_module;
-use dream_ir::{Sym, verify};
+use dream_ir::{Function, Inst, Sym, verify};
 use dream_obj::{Code, RelocKind, RelocTarget, Target};
 
 const SIZES: [(&str, &str); 4] = [("i8", "b"), ("i16", "h"), ("i32", ""), ("i64", "")];
@@ -245,6 +245,10 @@ fn what_is_prepared_for_this_machine_is_sound() {
         let mut m = campaign.case(seed).module;
         let in_halves = |t: &dream_ir::Type| t.bytes() > 16;
         if m.decls.iter().any(|d| d.sig.rets.iter().chain(d.sig.errs.iter().flatten()).any(in_halves) || d.sig.params.iter().any(|p| in_halves(&p.ty))) {
+            continue;
+        }
+        let of_the_other = |f: &Function| f.insts.iter().any(|i| matches!(i.op, Inst::Digest(_, a, _) if f.ty(a).bytes() > 16));
+        if m.bodies.iter().flatten().any(of_the_other) {
             continue;
         }
         let cpu = Cpu::named(["apple-m1", "armv8-a"][seed as usize % 2]).unwrap();

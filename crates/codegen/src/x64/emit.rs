@@ -468,6 +468,9 @@ impl Emit<X64> for Emitter<'_> {
                 }
                 self.asm.save_limits_of_stack();
                 self.asm.mov_store(Sz::Q, Mem::base(Reg::RSI, 0), Reg::RSP);
+                if i.sub == 1 {
+                    self.asm.set_thread_ptr(Reg::RCX, Reg::RAX);
+                }
                 self.asm.mov(Sz::Q, Reg::RSP, Reg::RDX);
                 self.asm.restore_limits_of_stack();
                 for r in X64::SAVE_ORDER.iter().rev() {

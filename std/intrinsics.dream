@@ -509,6 +509,10 @@ pub fn cover_table() -> ptr<usize>
 pub fn switch_stack(save: ptr<usize>, to: usize, arg: usize) -> usize
     requires agreed()
 
+@intrinsic("switch_task")
+pub fn switch_task(save: ptr<usize>, to: usize, arg: usize, block: ptr<usize>) -> usize
+    requires agreed()
+
 @intrinsic("fn_addr")
 pub fn fn_addr<F>(f: F) -> usize
 

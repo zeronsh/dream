@@ -94,9 +94,12 @@ impl<'a> Alias<'a> {
                     }
                     Inst::Splat(_, v) | Inst::Insert(_, v, _) => a.capture(v),
                     Inst::Call(c, l) => a.capture_args(f, c, l),
-                    Inst::SwitchStack { save, to, .. } => {
+                    Inst::SwitchStack { save, to, block, .. } => {
                         a.capture(save);
                         a.capture(to);
+                        if block.is_some() {
+                            a.capture(block);
+                        }
                     }
                     Inst::Syscall(_) => {}
                     _ => {}

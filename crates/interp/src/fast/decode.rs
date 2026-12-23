@@ -1142,10 +1142,11 @@ impl Dec<'_> {
                 let r = self.r(a);
                 self.copy(words(ty), d, r);
             }
-            SwitchStack { save, to, arg } => {
+            SwitchStack { save, to, arg, block } => {
                 let (s, t, a) = (self.r(save), self.r(to), self.r(arg));
                 self.op(Opc::SwitchStack, 0, d, s, t);
-                self.op(Opc::Ext, 0, a, 0, 0);
+                let b = if block.is_some() { self.r(block) } else { 0 };
+                self.op(Opc::Ext, block.is_some() as u16, a, b, 0);
             }
             Fma(..) | Ovf(..) | MulWide(..) | Carry(..) | Extract(..) | Insert(..) | Shuffle(..) | Reduce(..) | Digest(..) | Sha(..) => {
                 self.generic(i, d);

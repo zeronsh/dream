@@ -795,7 +795,8 @@ impl P {
             "cyclecount" => CycleCount,
             "pause" => Pause,
             "blackbox" => BlackBox(v!()),
-            "switchstack" => SwitchStack { save: v!(), to: v!(,), arg: v!(,) },
+            "switchstack" => SwitchStack { save: v!(), to: v!(,), arg: v!(,), block: Value::NONE },
+            "switchtask" => SwitchStack { save: v!(), to: v!(,), arg: v!(,), block: v!(,) },
             _ => {
                 if let Some(o) = BinOp::from_name(&op) {
                     Bin(o, v!(), v!(,))

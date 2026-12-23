@@ -331,7 +331,7 @@ pub enum Inst {
     Pause,
     CycleCount,
     BlackBox(Value),
-    SwitchStack { save: Value, to: Value, arg: Value },
+    SwitchStack { save: Value, to: Value, arg: Value, block: Value },
     Nop,
 }
 
@@ -826,10 +826,18 @@ pub fn visit_direct(op: &mut Inst, mut f: impl FnMut(&mut Value)) -> Option<List
         Un(_, a) | Cast(_, _, a) | Check(a, _) | Assume(a) | Load(_, a, ..) | Splat(_, a) | Extract(a, _) | Reduce(_, a)
         | AtomicLoad(_, a, _) | Prefetch(a) | BlackBox(a) => f(a),
         Select(a, b, c) | Fma(a, b, c) | Carry(_, a, b, c) | Sha(_, a, b, c) | MaskStore(a, b, c, ..) | MemCopy(a, b, c, _) | MemMove(a, b, c, _) | MemSet(a, b, c, _) | MemEq(a, b, c)
-        | MemCmp(a, b, c) | CmpXchg(a, b, c, _) | SwitchStack { save: a, to: b, arg: c } => {
+        | MemCmp(a, b, c) | CmpXchg(a, b, c, _) => {
             f(a);
             f(b);
             f(c);
+        }
+        SwitchStack { save, to, arg, block } => {
+            f(save);
+            f(to);
+            f(arg);
+            if block.is_some() {
+                f(block);
+            }
         }
         Addr { base, index, .. } => {
             f(base);

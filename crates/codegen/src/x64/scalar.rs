@@ -118,11 +118,15 @@ impl Isel<'_, X64> {
                 let d = self.reg(r);
                 self.alu_rr(Alu::Or, 8, d, t, lo);
             }
-            SwitchStack { save, to, arg } => {
+            SwitchStack { save, to, arg, block } => {
                 let (a, b, s) = (self.reg(arg), self.reg(to), self.reg(save));
                 let d = self.reg(r);
-                let i = MInst { flags: MInst::EFFECT | MInst::READS | MInst::WRITES, ..MInst::new(Op::SwitchStack, 8) };
-                self.push(i, &[Opnd::fixed(d, Reg::RAX)], &[Opnd::fixed(s, Reg::RSI), Opnd::fixed(b, Reg::RDX), Opnd::fixed(a, Reg::RDI)]);
+                let i = MInst { flags: MInst::EFFECT | MInst::READS | MInst::WRITES, sub: block.is_some() as u8, ..MInst::new(Op::SwitchStack, 8) };
+                let mut uses = vec![Opnd::fixed(s, Reg::RSI), Opnd::fixed(b, Reg::RDX), Opnd::fixed(a, Reg::RDI)];
+                if block.is_some() {
+                    uses.push(Opnd::fixed(self.reg(block), Reg::RCX));
+                }
+                self.push(i, &[Opnd::fixed(d, Reg::RAX)], &uses);
             }
             Pause => self.push(MInst { flags: MInst::EFFECT, ..MInst::new(Op::Pause, 8) }, &[], &[]),
             Prefetch(p) => {

@@ -521,7 +521,11 @@ impl Vm<'_> {
                         continue;
                     }
                     Opc::SwitchStack => {
-                        let arg = reg!((*pc.add(1)).a);
+                        let more = *pc.add(1);
+                        let arg = reg!(more.a);
+                        if more.x != 0 {
+                            self.thread = reg!(more.b);
+                        }
                         let to = reg!(i.c);
                         let save = reg!(i.b);
                         let token = self.park(Parked { pc: pc.add(2), r, sp, code, dst: i.a });

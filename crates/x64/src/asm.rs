@@ -1024,6 +1024,24 @@ impl Asm {
             }
         }
     }
+    pub fn set_thread_ptr(&mut self, block: Reg, free: Reg) {
+        if self.os == Os::Windows {
+            self.byte(0x65);
+            self.mov(Sz::Q, free, Mem::abs(BLOCKS_OF_THREAD));
+            return self.mov_store(Sz::Q, Mem::base(free, 0), block);
+        }
+        let place = match self.form {
+            Form::Static => Mem::abs(0),
+            Form::Hosted => Mem::abs(THREAD_SLOT),
+            Form::Library => {
+                self.buf.extend([0x48 | (free.0 >> 3) << 2, 0x8b, (free.0 & 7) << 3 | 5, 0, 0, 0, 0]);
+                self.relocs.push(Reloc { offset: self.pos() - 4, kind: RelocKind::Pc32, target: RelocTarget::ThreadSlot, addend: -4 });
+                Mem::base(free, 0)
+            }
+        };
+        self.byte(0x64);
+        self.mov_store(Sz::Q, place, block);
+    }
     pub fn bytes_of_stack_limits(&self) -> u32 {
         if self.os == Os::Windows { 8 * LIMITS_OF_STACK.len() as u32 } else { 0 }
     }

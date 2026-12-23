@@ -59,7 +59,8 @@ impl Gen<'_> {
         let to = self.raw(Inst::GlobalAddr(to, 0));
         let to = self.raw(Inst::Load(Type::PTR, to, 0, Mem::natural(Type::PTR)));
         self.writes = true;
-        self.ins(Inst::SwitchStack { save, to, arg })
+        let block = if self.r.chance(30) { self.raw(Inst::ThreadPtr) } else { Value::NONE };
+        self.ins(Inst::SwitchStack { save, to, arg, block })
     }
     pub(super) fn away(&mut self) {
         let stack = self.m.globals.push(Global { name: "away".into(), data: vec![], zeroed: STACK, align_log2: 6, writable: true, relocs: vec![] });

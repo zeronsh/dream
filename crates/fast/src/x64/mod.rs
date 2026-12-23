@@ -767,9 +767,10 @@ impl Control<X64> for Compiler64<'_> {
         self.bury_args(vals);
         self.define(result, Reg::RAX);
     }
-    fn switch_stack(&mut self, save: Value, to: Value, arg: Value, result: Value) {
-        let vals = [save, to, arg];
-        self.fixed_args(&vals, &[Reg::RCX, Reg::RDX, Reg::RAX], X64::CLOBBERS);
+    fn switch_stack(&mut self, vals: [Value; 4], result: Value) {
+        let moves = vals[3].is_some();
+        let vals = &vals[..if moves { 4 } else { 3 }];
+        self.fixed_args(vals, &[Reg::RCX, Reg::RDX, Reg::RAX, Reg::R9][..vals.len()], X64::CLOBBERS);
         self.makes_calls = true;
         self.extra_stack = self.extra_stack.max(56 + self.a.bytes_of_stack_limits());
         let resume = self.a.label();
@@ -781,6 +782,9 @@ impl Control<X64> for Compiler64<'_> {
         }
         self.a.save_limits_of_stack();
         self.a.mov_store(Sz::Q, Mem::base(Reg::RCX, 0), Reg::RSP);
+        if moves {
+            self.a.set_thread_ptr(Reg::R9, Reg::R8);
+        }
         self.a.mov(Sz::Q, Reg::RSP, Reg::RDX);
         self.a.restore_limits_of_stack();
         for r in PUSH_ORDER.into_iter().rev() {
@@ -788,7 +792,7 @@ impl Control<X64> for Compiler64<'_> {
         }
         self.a.ret();
         self.a.bind(resume);
-        self.bury_args(&vals);
+        self.bury_args(vals);
         self.define(result, Reg::RAX);
     }
     fn thread_ptr(&mut self, v: Value) {
