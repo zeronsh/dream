@@ -203,6 +203,7 @@ fn a_package_cannot_do_more_than_was_accepted() {
         ("the disk while it is compiled", format!("pub fn f() -> bool {{ comptime {{ {read} }} }}\n"), inner, main("evil.f()"), &["Fs"]),
         ("the inside of std", "use std.sys\n\npub fn f() -> bool { sys.unmap(4096, 4096) == 0 }\n".into(), inner, main("evil.f()"), &["E0103"]),
         ("raw memory in a safe module", "use std.intrinsics.int_to_ptr\n\npub fn f() -> bool { int_to_ptr<u8>(1).load() == 0 }\n".into(), inner, main("evil.f()"), &["E0103"]),
+        ("a function under a name of the linker", "pub foreign fn getpid() -> i32 { 7 }\n\npub fn f() -> bool { true }\n".into(), inner, main("evil.f()"), &["E0716"]),
         ("a function of C in a safe module", "use std.c.Foreign\n\nforeign \"c\" {\n    fn getpid() -> i32\n}\n\npub fn f() -> bool { getpid() == 0 }\n".into(), inner, main("evil.f()"), &["E0716"]),
     ];
     p.write("app/dream.toml", "[dependencies]\nevil = { path = \"../evil\" }\n");
