@@ -14,6 +14,7 @@ pub struct Piece {
 
 #[derive(Default)]
 pub struct Coloring {
+    pub quiet: Option<Vec<bool>>,
     pub reg: Vec<u8>,
     pub pieces: Vec<Piece>,
     pub occ: Vec<u64>,
@@ -105,7 +106,6 @@ struct Colorer<'a, M: Machine> {
     fixed: Vec<FixedUse>,
     links: Groups<(u32, f32)>,
     hot: Vec<f32>,
-    quiet: Option<Vec<bool>>,
     rank: Vec<u32>,
     stuck: Vec<u32>,
     halves_lost: Vec<(u32, u64)>,
@@ -164,13 +164,17 @@ pub fn color<M: Machine>(f: &MFunc<M>, fl: &Flow, p: &Plan) -> Option<Coloring> 
         f,
         fl,
         p,
-        out: Coloring { reg: vec![UNSET; n], occ: vec![0; 2 * f.insts.len()], ..Default::default() },
+        out: Coloring {
+            quiet: if p.avail.inter(M::CALLEE_SAVED).is_empty() { None } else { quiet_blocks(f) },
+            reg: vec![UNSET; n],
+            occ: vec![0; 2 * f.insts.len()],
+            ..Default::default()
+        },
         parent: (0..n as u32).collect(),
         lists: vec![vec![]; n],
         fixed: vec![],
         links: Groups::default(),
         hot: vec![0.0; n],
-        quiet: if p.avail.inter(M::CALLEE_SAVED).is_empty() { None } else { quiet_blocks(f) },
         rank: vec![],
         stuck: vec![],
         halves_lost: vec![],
@@ -693,7 +697,7 @@ impl<M: Machine> Colorer<'_, M> {
     }
 
     fn leave_quiet_blocks(&mut self, frags: &[u32], fixed: &[u32], free: u64) -> bool {
-        let Some(quiet) = &self.quiet else { return false };
+        let Some(quiet) = &self.out.quiet else { return false };
         let (calm, rest): (Vec<u32>, Vec<u32>) = frags.iter().partition(|&&i| quiet[self.frag(i).block.0 as usize]);
         if calm.is_empty() || rest.is_empty() || self.frag(frags[0]).v == self.f.ctx.unwrap_or(VReg::NONE) {
             return false;

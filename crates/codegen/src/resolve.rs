@@ -307,7 +307,7 @@ impl<M: Machine> Resolver<'_, M> {
             }
             let mut edges: Vec<EdgeMoves> = d.succs.range().map(|k| self.edge(b, k, &leaving, &always_home)).collect();
             if d.succs.range().len() == 2 {
-                self.hoist(d, &mut edges, &mut hoisted);
+                self.hoist(b, &mut edges, &mut hoisted);
             }
             for e in edges {
                 let from = self.out.steps.len() as u32;
@@ -369,8 +369,9 @@ impl<M: Machine> Resolver<'_, M> {
         (once && needed >> k.0 & 1 == 0).then_some(Step { dst: r, src: kept.dst, ..*kept })
     }
 
-    fn hoist(&self, d: &MBlockData, edges: &mut [EdgeMoves], out: &mut Vec<(u32, Vec<Step>)>) {
+    fn hoist(&self, b: MBlock, edges: &mut [EdgeMoves], out: &mut Vec<(u32, Vec<Step>)>) {
         let f = self.f;
+        let d = &f.blocks[b];
         let branch = d.insts.end - 1;
         if f.insts[branch as usize].op != M::Op::JCC {
             return;
@@ -391,7 +392,10 @@ impl<M: Machine> Resolver<'_, M> {
             let needed_elsewhere = edges[1 - likely].needs(&moved);
             let taken = |l: Loc, by: u64| matches!(l, Loc::Reg(r) if by >> r.0 & 1 != 0);
             let steps = &edges[likely].steps;
-            if steps.iter().all(|s| !s.swap && s.dst.is_reg() && !taken(s.dst, read)) {
+            let calm = |x: MBlock| self.c.quiet.as_ref().is_some_and(|q| q[x.0 as usize]);
+            let saved = |l: Loc| matches!(l, Loc::Reg(r) if M::CALLEE_SAVED.has(r));
+            let costs_a_frame = calm(b) && calm(f.succs.raw[edges[1 - likely].succ].block) && steps.iter().any(|s| saved(s.dst));
+            if !costs_a_frame && steps.iter().all(|s| !s.swap && s.dst.is_reg() && !taken(s.dst, read)) {
                 let back: Option<Vec<Step>> = steps.iter().filter(|s| taken(s.dst, needed_elsewhere)).map(|s| self.restored(s.dst, steps, &edges[1 - likely], needed_elsewhere)).collect();
                 if let Some(back) = back.filter(|b| b.is_empty() || f.succs.raw[edges[likely].succ].prob >= MOSTLY) {
                     edges[1 - likely].steps.splice(0..0, back);
