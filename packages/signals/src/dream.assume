@@ -1,11 +1,3 @@
-post.Common: it changes only through mut
-post.Common: several threads may use it at once
-post.Common<T>.change: within(self.held, 1)
-post.Common<T>.change_in_turn: alone(self.held, 1)
-post.Common<T>.change_in_turn: ready(self.held, 1)
-post.Common<T>.hear: within(self.held, 1)
-post.Common<T>.hush: within(self.held, 1)
-post.Common<T>.ring: within(self.held, 1)
 signals.Base: it changes only through mut
 signals.Graph<W>.alter: alone(self.base.at(source.peeked(self)), 1)
 signals.Graph<W>.change: alone(base.at(at), 1)
@@ -15,4 +7,12 @@ signals.Graph<W>.with_room: inside(core, 1)
 signals.at: aligned(ptr_to_int(ptr_add(ptr_cast(core), offset as usize)))
 signals.at: ensures ready(result, 1) && inside(result, 1)
 signals.at: within(ptr_cast(core), offset as usize)
+signals.post.Common: it changes only through mut
+signals.post.Common: several threads may use it at once
+signals.post.Common<T>.change: within(self.held, 1)
+signals.post.Common<T>.change_in_turn: alone(self.held, 1)
+signals.post.Common<T>.change_in_turn: ready(self.held, 1)
+signals.post.Common<T>.hear: within(self.held, 1)
+signals.post.Common<T>.hush: within(self.held, 1)
+signals.post.Common<T>.ring: within(self.held, 1)
 signals.refold: alone(base.at(me +% value_at(BODY)), 1)

@@ -1,8 +1,9 @@
-use order.Row
+use signals.order.Row
 use std.intrinsics.size_of
 use std.mem.replace
 
 const PAGE: usize = 64
+const MOST_PAGES: usize = 1 << 18
 
 struct Page<T> {
     cells: Vec<T?>
@@ -33,6 +34,7 @@ impl<T> Items<T> {
         if self.open == 0 {
             let first = self.pages.len == 0
             if first { self.pages = Vec.with_capacity(1) }
+            if self.pages.len == MOST_PAGES { full() }
             self.pages.push(Page { cells: [], free: if first { ~1u64 } else { ~0u64 }, count: 0, next: 0, is_listed: true, lives: [0; 64] })
             self.open = self.pages.len as u32
             self.bare += 1
@@ -76,10 +78,24 @@ impl<T> Items<T> {
     fn new_page(mut self, move cells: Vec<T?>)
         needs Alloc
     {
+        if self.pages.len == MOST_PAGES { full() }
         let count = cells.len
         let free = if count == PAGE { 0u64 } else { ~0u64 << count }
         self.pages.push(Page { cells: move cells, free, count: count as u32, next: 0, is_listed: free != 0, lives: [0; 64] })
         if free != 0 { self.open = self.pages.len as u32 }
+    }
+    pub fn copy_row(mut self, row: Row, move item: T)
+        needs Alloc
+    {
+        let (page, at) = (row.slot() / PAGE, row.slot() % PAGE)
+        while self.pages.len <= page {
+            self.pages.push(Page { cells: [], free: 0, count: 0, next: 0, is_listed: true, lives: [0; 64] })
+            self.bare += 1
+        }
+        if self.pages[page].cells.len <= at { self.fill(page, at) }
+        if self.pages[page].cells[at] is None { self.pages[page].count += 1 }
+        self.pages[page].cells[at] = Some(move item)
+        self.pages[page].lives[at] = row.life()
     }
     @inline
     pub fn get(self, row: Row) -> view T? from self {
@@ -143,3 +159,7 @@ impl<T> Items<T> {
         if self.bare as usize > self.pages.len / 2 { self.pages.shrink_to_fit() }
     }
 }
+
+@cold
+@noinline
+fn full() -> never { panic("a list names no more than 16777216 rows") }

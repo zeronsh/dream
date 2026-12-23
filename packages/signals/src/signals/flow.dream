@@ -1,5 +1,5 @@
-use order.{END, Order, Row}
-use sheet.Sheet
+use signals.order.{END, Order, Row}
+use signals.sheet.Sheet
 use std.intrinsics.size_of
 use std.mem.replace
 

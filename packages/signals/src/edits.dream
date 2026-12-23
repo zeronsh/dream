@@ -1,6 +1,6 @@
-use flow.Delta
-use lists.{List, Reader, View, list}
-use order.{END, Order, Row}
+use signals.flow.Delta
+use signals.lists.{List, Reader, View, list}
+use signals.order.{END, Order, Row}
 use signals.{Graph, Memo, Signal}
 use std.rand.Random
 
@@ -214,6 +214,34 @@ test "deltas rebuild every view" {
                 expect mirrors[n].2.items() == expected[view]
             }
             expect g.get(w.total) == expected[1].iter().map(|item| item.size).sum()
+        }
+    }
+}
+
+struct Label { text: String, size: i64 }
+
+test "a mapped view follows and can be filtered and sorted" {
+    for seed in 1..SESSIONS {
+        provide Alloc = Heap {}
+        provide Rand = Random.new(seed)
+        var g = Graph.new(())
+        var w = World.new(mut g)
+        let labels = w.views[1].map(mut g, move |item| Label { text: "{item.key}: {item.size}".to_string(), size: item.size })
+        let falling = w.falling
+        let long = labels.filter(mut g, move |_| 0u8, move |_, label| label.text.len > 5)
+        let sorted = long.sort(mut g, move |g| g.get(falling), move |is_falling, a, b| if is_falling { b.size.cmp(a.size) } else { a.size.cmp(b.size) })
+        let lengths = labels.map(mut g, move |label| label.text.len as i64).sum(mut g, move |n| n)
+        for _ in 0..ROUNDS {
+            for _ in 0..below(6) { w.edit(mut g) }
+            let kept = w.expected(g)[1].clone()
+            var expected: Vec<Item> = kept.iter().filter(|item| "{item.key}: {item.size}".len > 5).collect()
+            if below(2) == 0 { expect g.get(lengths) == kept.iter().map(|item| "{item.key}: {item.size}".len as i64).sum() }
+            if below(2) == 0 {
+                if g.peek(falling) { expected.sort_by_key(|item| -item.size) } else { expected.sort_by_key(|item| item.size) }
+                let shown: Vec<str> = sorted.order(g).iter().map(|row| sorted.get(g, row).unwrap().text.as_str()).collect()
+                let wanted: Vec<str> = expected.iter().map(|item| "{item.key}: {item.size}").collect()
+                expect shown == wanted
+            }
         }
     }
 }

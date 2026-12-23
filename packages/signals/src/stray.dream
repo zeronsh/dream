@@ -1,5 +1,5 @@
-use lists.{List, list}
-use order.Row
+use signals.lists.{List, list}
+use signals.order.{END, Row}
 use signals.{Graph, Memo, Signal}
 
 struct World { last: Memo<i64>? = None, letters: usize = 0 }
@@ -60,6 +60,15 @@ fn main(args: [str])
             let (area, all) = g.scope(|mut g| { let all: List<i64> = list(mut g); all })
             g.dispose(area)
             let _ = all.push(mut g, 1)
+        }
+        "crowd" => {
+            let all: List<u8> = list(mut g)
+            for _ in 0..17 {
+                var new: Vec<u8> = []
+                new.resize(1_000_000, 1)
+                all.extend(mut g, END, move new)
+            }
+            Out.println("{all.len(g)}")
         }
         "leak" => {
             for round in 0..30000 {

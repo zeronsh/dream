@@ -1,14 +1,19 @@
 @trusted
 
-use std.intrinsics.{align_of, cycle_count, dispose, owns_memory, size_of}
+pub use signals.flow.Delta
+pub use signals.lists.{List, Reader, View, list}
+pub use signals.order.{END, Order, Row}
+pub use signals.post.{Post, Sender}
+use std.intrinsics.{align_of, dispose, owns_memory, size_of}
 use std.hash.{Hash, hash_of}
 use std.map.Set
 use std.memory.{aligned, inside, ready}
+use std.rand.system_random
 
 const GRANULE: u32 = 128
 const TABLE: u32 = 4096
 const SCRATCH: u32 = 0
-const ROOM: usize = 1073741824
+const ROOM: usize = if usize.BITS == 64 { 1 << 30 } else { 1 << 26 }
 
 const CHECK: u32 = 1
 const DIRTY: u32 = 2
@@ -32,6 +37,7 @@ const LEFT: u32 = 1
 const ENDED: u32 = 1
 const BURIED: u32 = 2
 
+@ordered
 struct Core {
     keeps: [Vec<u8>; 0]
     scratch: usize
@@ -211,9 +217,12 @@ fn granules_of(class: usize) -> usize {
     (3 + (class - 4) % 2) << (top - 1)
 }
 
-fn mix(n: u64) -> u64 {
-    let once = (n ^ n >> 32) *% 0xd6e8feb86659fd93
-    once ^ once >> 32
+fn new_name() -> u64 {
+    var bytes = [0u8; 8]
+    system_random(mut bytes)
+    var name = 0u64
+    for byte in bytes { name = name << 8 | byte as u64 }
+    name
 }
 
 @cold
@@ -936,7 +945,7 @@ impl<W> Graph<W> {
         core.store(Core {
             keeps: [],
             scratch: 0,
-            graph: mix(cycle_count() ^ core.address() as u64),
+            graph: new_name(),
             observer: 0,
             now: 0,
             scope: 0,

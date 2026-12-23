@@ -1,5 +1,5 @@
-use lists.{List, list}
-use order.{END, Row}
+use signals.lists.{List, list}
+use signals.order.{END, Row}
 use signals.{Area, Graph, Memo, Read, Signal}
 use std.mem.replace
 use std.rand.Random

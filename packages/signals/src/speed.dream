@@ -1,6 +1,6 @@
-use flow.Cursor
-use lists.{List, list}
-use order.{END, Row}
+use signals.flow.Cursor
+use signals.lists.{List, list}
+use signals.order.{END, Row}
 use signals.{Area, Graph, Memo, Port, Read, Signal}
 
 const N: usize = 1000

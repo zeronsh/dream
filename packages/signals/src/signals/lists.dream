@@ -1,7 +1,7 @@
-use flow.{Cursor, Delta, Flow}
-use items.Items
-use order.{END, Order, Row}
-use sheet.Sheet
+use signals.flow.{Cursor, Delta, Flow}
+use signals.items.Items
+use signals.order.{END, Order, Row}
+use signals.sheet.Sheet
 use signals.{Area, Graph, Memo, Read, Signal}
 use std.hash.Hash
 use std.map.Map
@@ -13,7 +13,7 @@ pub struct List<T: Owned> {
 }
 
 pub struct View<T: Owned> {
-    items: Signal<Items<T>>
+    items: Read<Items<T>>
     flow: Read<Flow>
 }
 
@@ -24,7 +24,7 @@ pub fn list<W, T: Owned>(mut g: Graph<W>) -> List<T>
 }
 
 impl<T: Owned> List<T> {
-    pub fn view(self) -> View<T> { View { items: self.items, flow: self.flow.read() } }
+    pub fn view(self) -> View<T> { View { items: self.items.read(), flow: self.flow.read() } }
     pub fn order<W>(self, g: Graph<W>) -> view Order from g { g.get(self.flow).order }
     pub fn len<W>(self, g: Graph<W>) -> usize { g.get(self.flow).order.len }
     pub fn bytes<W>(self, g: Graph<W>) -> usize { g.peek(self.items).bytes() + g.peek(self.flow).bytes() }
@@ -208,6 +208,25 @@ impl<T: Owned> View<T> {
             out.derive(g.get(source), now.0, false, |row| if items.get(row) is Some(item) { keep(now.1, item) } else { false }, |_, _| Equal)
         })
         View { items: self.items, flow: flow.read() }
+    }
+    pub fn map<W, U: Owned, M: move fn(T) -> U>(self, mut g: Graph<W>, move make: M) -> View<U>
+        needs Alloc
+    {
+        let (items, cursor) = (self.items, self.reader(mut g).cursor)
+        let made = g.fold(Items.new(), move |g, mut made| {
+            let items = g.peek(items)
+            let now = g.get(cursor)
+            for delta in now.deltas {
+                match delta {
+                    Reset => made = Items.new()
+                    Move(_, _) => {}
+                    Remove(row) => { let _ = made.take(row) }
+                    Insert(row, _) | Update(row) => if items.get(row) is Some(item) { made.copy_row(row, make(item)) }
+                }
+            }
+            true
+        })
+        View { items: made.read(), flow: self.flow }
     }
     pub fn sort<W, P: Eq + Owned, F: move fn(Graph<W>) -> P, C: move fn(P, T, T) -> Ordering>(self, mut g: Graph<W>, move param: F, move compare: C) -> View<T>
         needs Alloc

@@ -1,6 +1,6 @@
-use flow.Delta
-use lists.{List, View, list}
-use order.{END, Row}
+use signals.flow.Delta
+use signals.lists.{List, View, list}
+use signals.order.{END, Row}
 use signals.{Graph, Memo}
 use std.map.Set
 use std.rand.Random
