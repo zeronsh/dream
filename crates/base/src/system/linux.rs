@@ -1,4 +1,5 @@
 use super::READ_WRITE;
+use crate::packed::BLOCK;
 use std::cell::UnsafeCell;
 use std::fs::File;
 use std::io::{Error, ErrorKind, Result};
@@ -14,6 +15,7 @@ pub(crate) const POPULATE: i32 = 0x8000;
 pub(crate) const FIXED_IF_FREE: i32 = 0x10_0000;
 pub(crate) const WITHOUT_LINKS_OR_WAITING: i32 = if cfg!(target_arch = "aarch64") { 0o104000 } else { 0o404000 };
 const HUGE_PAGES: i32 = 14;
+const PAGE_SIZE: i32 = 30;
 const M_TRIM_THRESHOLD: i32 = -1;
 const M_TOP_PAD: i32 = -2;
 const M_MMAP_THRESHOLD: i32 = -3;
@@ -25,6 +27,7 @@ unsafe extern "C" {
     fn madvise(at: *mut u8, len: usize, advice: i32) -> i32;
     fn mprotect(at: *mut u8, len: usize, protection: i32) -> i32;
     fn mallopt(parameter: i32, value: i32) -> i32;
+    fn sysconf(name: i32) -> i64;
     fn close_range(first: u32, last: u32, flags: u32) -> i32;
     fn fstatvfs(file: i32, space: *mut Space) -> i32;
     fn sigaction(signal: i32, new: *mut Action, old: *mut Action) -> i32;
@@ -180,9 +183,17 @@ impl Original {
         const PRESENT: u64 = 1 << 63;
         const SWAPPED: u64 = 1 << 62;
         const OF_FILE: u64 = 1 << 61;
-        let mut entries = vec![0u64; pages];
-        let raw = unsafe { std::slice::from_raw_parts_mut(entries.as_mut_ptr().cast::<u8>(), pages * 8) };
-        File::open("/proc/self/pagemap")?.read_exact_at(raw, (start / PAGE * 8) as u64)?;
-        Ok((0..pages as u64).filter(|p| entries[*p as usize] & (PRESENT | SWAPPED) != 0 && entries[*p as usize] & OF_FILE == 0).collect())
+        let of_kernel = unsafe { sysconf(PAGE_SIZE) } as usize;
+        if !(PAGE..=BLOCK).contains(&of_kernel) {
+            return Err(Error::other("the pages of this system are larger than the blocks of a state"));
+        }
+        let mut entries = vec![0u64; (pages * PAGE).div_ceil(of_kernel)];
+        let raw = unsafe { std::slice::from_raw_parts_mut(entries.as_mut_ptr().cast::<u8>(), entries.len() * 8) };
+        File::open("/proc/self/pagemap")?.read_exact_at(raw, (start / of_kernel * 8) as u64)?;
+        let is_changed = |page: &u64| {
+            let entry = entries[*page as usize * PAGE / of_kernel];
+            entry & (PRESENT | SWAPPED) != 0 && entry & OF_FILE == 0
+        };
+        Ok((0..pages as u64).filter(is_changed).collect())
     }
 }
