@@ -4,7 +4,7 @@ has jns
 lacks mov ecx
 lacks 0xffffffff
 == release asm links_between_elements.from_the_low_half
-has mov r8d,ecx
+has mov edx,eax
 == release asm links_between_elements.below_zero
 lacks cmp
 lacks test
