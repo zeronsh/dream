@@ -148,39 +148,41 @@ impl<K, V> BTree<K, V> {
         }
         path.depth = self.height + 1
     }
-    fn walk(self, from: Path) -> Iter<(view K, view V)> {
-        for (k, v) in self.places(from) { yield (k.peek(), v.peek()) }
+    fn walk(self, move from: Path) -> Iter<(view K, view V)> {
+        for (k, v) in self.places(move from) { yield (k.peek(), v.peek()) }
     }
-    fn places(self, from: Path) -> Iter<(ptr<K>, ptr<V>)> {
-        var path = from
+    fn places(self, move from: Path) -> Iter<(ptr<K>, ptr<V>)> {
+        var path = move from
         while path.depth > 0 {
             let d = path.depth - 1
             let step = path.steps[d]
             let node = Node<K, V> { at: step.at }
-            if step.index >= node.count() {
-                path.depth = d
-                continue
-            }
-            yield (node.keys().add(step.index), node.values().add(step.index))
-            path.steps[d].index += 1
-            if d < self.height {
+            path.depth = d
+            if d == self.height {
+                for i in step.index..node.count() {
+                    yield (node.keys().add(i), node.values().add(i))
+                }
+            } else if step.index < node.count() {
+                yield (node.keys().add(step.index), node.values().add(step.index))
+                path.steps[d].index = step.index + 1
                 self.descend_first(mut path, node.child(step.index + 1), d + 1)
             }
         }
     }
-    fn walk_back(self, from: Path) -> Iter<(view K, view V)> {
-        var path = from
+    fn walk_back(self, move from: Path) -> Iter<(view K, view V)> {
+        var path = move from
         while path.depth > 0 {
             let d = path.depth - 1
             let Step { at, index } = path.steps[d]
             let node = Node<K, V> { at }
-            if index == 0 {
-                path.depth = d
-                continue
-            }
-            yield (node.keys().add(index - 1).peek(), node.values().add(index - 1).peek())
-            path.steps[d].index = index - 1
-            if d < self.height {
+            path.depth = d
+            if d == self.height {
+                for i in (0..index).rev() {
+                    yield (node.keys().add(i).peek(), node.values().add(i).peek())
+                }
+            } else if index > 0 {
+                yield (node.keys().add(index - 1).peek(), node.values().add(index - 1).peek())
+                path.steps[d].index = index - 1
                 self.descend_last(mut path, node.child(index - 1), d + 1)
             }
         }
@@ -197,7 +199,7 @@ impl<K, V> BTree<K, V> {
         if !self.has_root() { return }
         var path = Path { steps: [Step { at: 0, index: 0 }; 24], depth: 0 }
         self.descend_last(mut path, self.root(), 0)
-        for pair in self.walk_back(path) { yield pair }
+        for pair in self.walk_back(move path) { yield pair }
     }
     pub fn into_iter(move self) -> Iter<(K, V)> {
         for (k, v) in self.places(self.start()) { yield (k.load(), v.load()) }
@@ -616,7 +618,7 @@ impl<K: Ord, V> BTree<K, V> {
         if path.depth <= self.height {
             self.descend_last(mut path, node.child(index), path.depth)
         }
-        for pair in self.walk_back(path) { yield pair }
+        for pair in self.walk_back(move path) { yield pair }
     }
     pub fn range(self, start: view K, end: view K) -> Iter<(view K, view V)> from self {
         for (k, v) in self.from(start) {
