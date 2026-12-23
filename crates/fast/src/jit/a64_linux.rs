@@ -2,7 +2,7 @@ use super::{FIRST_MISSING_CALL, NO_SUCH_CALL, SIGALRM, Shape, TRAP, hold_system_
 use std::arch::asm;
 use std::time::Duration;
 
-pub const PAGE: usize = 4096;
+pub const PAGE: usize = 1 << 16;
 pub const SIGNALS: [i32; 6] = [4, TRAP as i32, 7, 8, 11, SIGALRM];
 pub const SYSTEM_CALL: u32 = 0xd400_0001;
 const GETPID: u64 = 172;

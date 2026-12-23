@@ -3,7 +3,7 @@ use dream_base::SourceMap;
 use dream_interp::diff::{Execute, FUZZ_LIMITS, Native, check_native, run, well_defined};
 use dream_interp::fuzz::{Case, MEM_ALIGN};
 use dream_ir::parse::parse_module;
-use dream_ir::{CastOp, FuncId, Inst, Module, TrapCode, Type};
+use dream_ir::{BinOp, CastOp, FuncId, Function, Inst, Module, TrapCode, Type, Value};
 use dream_wasm::{Options, Program, TRAPPED, write};
 use std::cell::RefCell;
 use std::io::{Read, Write};
@@ -114,7 +114,29 @@ pub fn baseline(m: &Module, entry: FuncId, mem: &mut [u8]) -> Native {
     run_in(0, m, entry, mem)
 }
 pub fn optimizing(m: &Module, entry: FuncId, mem: &mut [u8]) -> Native {
-    run_in(1, m, entry, mem)
+    let tier = if cfg!(target_arch = "aarch64") && m.bodies.iter().flatten().any(v8_moves_wrong_lanes_on_arm) { 0 } else { 1 };
+    run_in(tier, m, entry, mem)
+}
+fn v8_moves_wrong_lanes_on_arm(f: &Function) -> bool {
+    let unmoved = |mut v: Value| {
+        while let Some(i) = f.def_inst(v) {
+            v = match i {
+                Inst::Cast(CastOp::Bitcast, _, a) => a,
+                Inst::Bin(BinOp::Shl | BinOp::LShr | BinOp::AShr, a, k) if is_zero(f, k) => a,
+                Inst::Shuffle(a, b, mask) if f.ty(a) == f.ty(v) => match f.consts[mask].iter().enumerate().map(|(i, &l)| l as usize ^ i).reduce(|x, y| if x == y { x } else { usize::MAX }) {
+                    Some(0) => a,
+                    Some(n) if n == f.ty(a).lanes() as usize => b,
+                    _ => return v,
+                },
+                _ => return v,
+            };
+        }
+        v
+    };
+    f.insts.iter().any(|i| matches!(i.op, Inst::Shuffle(a, b, _) if a != b && unmoved(a) == unmoved(b)))
+}
+fn is_zero(f: &Function, k: Value) -> bool {
+    matches!(f.def_inst(k), Some(Inst::Vconst(_, c)) if f.consts[c].iter().all(|b| *b == 0))
 }
 
 fn shows_high_half_of_an_address(m: &Module) -> bool {
