@@ -1,0 +1,25 @@
+fn main()
+    needs Out
+{
+    var n = 3
+    let a = loop {
+        if n == 0 {
+            break if n > 5 { 1 } else { break 2 }
+        }
+        n -= 1
+    }
+    let b = 'outer: loop {
+        break 'outer {
+            var m = 2
+            loop {
+                if m == 0 { break 7u8 }
+                if m == 9 { break 'outer 8 }
+                m -= 1
+            }
+        }
+    }
+    let c = loop {
+        break (1, if a == 2 { break (3, "early") } else { "late" })
+    }
+    Out.println("{a} {b} {c:?}")
+}

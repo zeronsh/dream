@@ -248,6 +248,7 @@ impl<'a> Fcx<'a> {
         let (bs, afs) = (&self.ast.pat_lists[before], &self.ast.pat_lists[after]);
         let inner = self.see_through(t);
         let viewed = matches!(t.kind(), TyKind::View(_));
+        let by = if by == By::Value && matches!(inner.kind(), TyKind::Slice(_)) { By::Borrow } else { by };
         let direct = match inner.kind() {
             TyKind::Slice(x) => Some((x, Ty::slice(x))),
             TyKind::Array(x, n) => {

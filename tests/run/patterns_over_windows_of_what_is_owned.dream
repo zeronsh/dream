@@ -1,0 +1,29 @@
+struct Point { x: i64, name: String }
+
+fn last(xs: [String]) -> str from xs {
+    if xs.windows(2).next() is Some([.., v]) { v } else { "none" }
+}
+
+fn nested(xs: [Vec<String>]) -> usize {
+    if xs.chunks(2).next() is Some([[first, ..], ..]) { first.len } else { 0 }
+}
+
+fn main()
+    needs Alloc, Out
+{
+    let xs: Vec<String> = ["one".to_string(), "two".to_string(), "three".to_string()]
+    Out.println(last(xs))
+    xs.windows(2).each(|w| if w is [a, b] { Out.println("{a} {b}") })
+    if xs.windows(2) is [[.., v], [w, ..]] { Out.println("{v} {w}") }
+    let ps: Vec<Point> = [
+        Point { x: 1, name: "p".to_string() },
+        Point { x: 2, name: "q".to_string() }
+    ]
+    ps.chunks(2).each(|c| if c is [Point { x, name }, ..rest] {
+        Out.println("{x} {name} {rest.len}")
+    })
+    Out.println("{nested([xs.clone()])}")
+    let ns = [1, 2, 3]
+    let s = if ns.windows(2).next() is Some([a, b]) { a + b } else { 0 }
+    Out.println("{s}")
+}

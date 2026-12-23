@@ -1,0 +1,37 @@
+error[E0112]: `Point` has no field or method `nope`
+ --> tests/fail/unknown_names_in_closures_for_unknown_functions.dream:7:21
+  |
+7 |     Out.println("{p.nope(|x| x > missing)}")
+  |                     ^^^^
+
+error[E0111]: there is no `missing` in scope
+ --> tests/fail/unknown_names_in_closures_for_unknown_functions.dream:7:34
+  |
+7 |     Out.println("{p.nope(|x| x > missing)}")
+  |                                  ^^^^^^^
+
+error[E0112]: `Point` has no field or method `other`
+ --> tests/fail/unknown_names_in_closures_for_unknown_functions.dream:8:7
+  |
+8 |     p.other(|a, b| { a.push(b)?; a += 1; [] })
+  |       ^^^^^
+
+error[E0112]: `Point` has no field or method `third`
+ --> tests/fail/unknown_names_in_closures_for_unknown_functions.dream:9:7
+  |
+9 |     p.third(|x| x.map(|y| y + absent))
+  |       ^^^^^
+
+error[E0111]: there is no `absent` in scope
+ --> tests/fail/unknown_names_in_closures_for_unknown_functions.dream:9:31
+  |
+9 |     p.third(|x| x.map(|y| y + absent))
+  |                               ^^^^^^
+
+error[E0111]: there is no `unknown` in scope
+  --> tests/fail/unknown_names_in_closures_for_unknown_functions.dream:10:5
+   |
+10 |     unknown(|x| x.len + p.x)
+   |     ^^^^^^^
+
+6 errors; `dream explain E0112` tells more

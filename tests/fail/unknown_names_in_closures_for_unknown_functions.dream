@@ -1,0 +1,11 @@
+struct Point { x: i64 }
+
+fn main()
+    needs Out
+{
+    let p = Point { x: 3 }
+    Out.println("{p.nope(|x| x > missing)}")
+    p.other(|a, b| { a.push(b)?; a += 1; [] })
+    p.third(|x| x.map(|y| y + absent))
+    unknown(|x| x.len + p.x)
+}

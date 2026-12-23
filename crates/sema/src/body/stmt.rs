@@ -407,10 +407,15 @@ impl<'a> Fcx<'a> {
             v = if want == NO { self.expr(value, NO) } else { self.expr_to(value, want) };
             if want == NO {
                 let t = self.shallow_ty(v);
-                if self.loops[i].breaks && self.loops[i].takes_value {
-                    self.mismatch(span, Ty::UNIT, t);
+                let (known, breaks) = (self.loops[i].value, self.loops[i].breaks);
+                if known != NO {
+                    v = self.coerce(v, known);
+                } else {
+                    if breaks && self.loops[i].takes_value {
+                        self.mismatch(span, Ty::UNIT, t);
+                    }
+                    self.loops[i].value = t;
                 }
-                self.loops[i].value = t;
             }
         } else if self.loops[i].breaks && self.loops[i].value != NO {
             let t = self.loops[i].value;

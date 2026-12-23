@@ -506,7 +506,14 @@ impl<'a> Fcx<'a> {
     pub fn check_args_loosely(&mut self, args: List<ast::Arg>) {
         for a in &self.ast.args[args] {
             match self.ast.exprs[a.value].kind {
-                ast::ExprKind::Closure { .. } => {}
+                ast::ExprKind::Closure { params, owned, .. } => {
+                    let params: Vec<(Mode, Ty)> = self.ast.closure_params[params].iter().map(|_| (Mode::Read, Ty::ERROR)).collect();
+                    let TyKind::Fn(unknown) = Ty::func(if owned { FnKind::Owned } else { FnKind::Many }, &params, Ty::ERROR, &[], &[]).kind() else { unreachable!() };
+                    let known = self.diags.len();
+                    self.closure(a.value, Some(unknown), None);
+                    let found = self.diags.split_off(known);
+                    self.diags.extend(found.into_iter().filter(|d| matches!(d.code, "E0100" | "E0101" | "E0103" | "E0110" | "E0111")));
+                }
                 _ if self.is_interp(a.value) => _ = self.scratch_interp(a.value, NO),
                 _ => _ = self.expr(a.value, NO),
             }
