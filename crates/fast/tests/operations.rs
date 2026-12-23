@@ -813,6 +813,68 @@ fn lanes_that_come_from_memory_and_go_there() {
     assert!(agreed == 600, "{agreed}");
 }
 #[test]
+fn arrays_that_are_walked_at_several_places() {
+    let mut r = Rng::new(177);
+    for turn in 0..900 {
+        let mut m = Module::default();
+        let sig = Sig { params: vec![Param::new(Type::PTR)], rets: vec![Type::I64], errs: None, conv: Conv::Dream };
+        let main = m.declare("main", sig.clone(), FuncAttrs::default());
+        let mut f = Function { sig, ..Default::default() };
+        let mut b = Builder::start(&mut f);
+        let mem = b.param(0);
+        let ty = [Type::I8, Type::I16, Type::I32, Type::I64, Type::F32, Type::F64, Type::I8.vec(16), Type::F32.vec(4), Type::I32.vec(2)][turn % 9];
+        let size = ty.bytes() as i32;
+        let arrays = 1 + r.below(3);
+        let per_round = 1 + r.below(4) as i32;
+        let rounds = 1 + r.below(5) as i64;
+        let scale = if r.chance(50) { size as u32 } else { 1 };
+        let step = (per_round * size) as i64 / scale as i64;
+        let begins = if r.chance(30) { step * r.below(3) as i64 } else { 0 };
+        let (zero, first) = (b.i64(0), b.i64(begins));
+        let (body, after) = (b.block(), b.block());
+        b.jump(body, &[first, zero]);
+        let at = b.f.add_param(body, Type::I64);
+        let sum = b.f.add_param(body, Type::I64);
+        b.switch_to(body);
+        let bases: Vec<Value> = (0..arrays).map(|k| b.addr(mem, Value::NONE, 1, 128 + 512 * k as i32)).collect();
+        let walked: Vec<Value> = bases.iter().map(|base| b.addr(*base, at, scale, 0)).collect();
+        let mut got = vec![];
+        let mut order: Vec<i32> = (0..per_round).collect();
+        if r.chance(30) {
+            order.reverse();
+        }
+        for k in &order {
+            for p in &walked {
+                let off = (k + if r.chance(10) { r.below(5) as i32 - 2 } else { 0 }) * size;
+                if r.chance(60) || got.is_empty() {
+                    got.push(b.load(ty, *p, off));
+                } else {
+                    let v = got[r.below(got.len())];
+                    b.store(v, *p, off);
+                }
+            }
+        }
+        let last = *got.last().unwrap();
+        let to = b.addr(mem, at, scale, 128 + 512 * 3);
+        b.store(last, to, 0);
+        let place = if r.chance(20) { b.cast(CastOp::PtrToInt, Type::I64, walked[0]) } else { at };
+        let from = b.cast(CastOp::PtrToInt, Type::I64, mem);
+        let place = if place == at { at } else { b.bin(BinOp::Sub, place, from) };
+        let sum = b.bin(BinOp::Add, sum, place);
+        let by = b.i64(step);
+        let next = b.bin(BinOp::Add, at, by);
+        let end = b.i64(begins + step * rounds);
+        let more = b.cmp(Cc::Ne, next, end);
+        b.br(more, body, &[next, sum], after, &[]);
+        b.switch_to(after);
+        let whole = if r.chance(50) { b.bin(BinOp::Add, sum, next) } else { sum };
+        b.ret(&[whole]);
+        m.define(main, f);
+        verify::module(&m).unwrap_or_else(|e| panic!("{e}"));
+        agree(m, main, (0..4096).map(|_| r.below(256) as u8).collect()).unwrap_or_else(|e| panic!("{turn}: {e:?}"));
+    }
+}
+#[test]
 fn sums_of_widened_lanes() {
     let mut r = Rng::new(78);
     let mut agreed = 0;

@@ -577,7 +577,7 @@ fn vectors() {
 
 impl Bench {
     fn scalars(&mut self) {
-        let [d, n, m, _] = self.vecs();
+        let [d, n, m, a] = self.vecs();
         for (name, o) in ops!(ADD_V SUB_V CMEQ CMGT CMGE CMHI CMHS CMTST SSHL USHL) {
             self.a.s3(o, 3, d, n, m);
             self.is(format!("{name} {}, {}, {}", f(3, d), f(3, n), f(3, m)));
@@ -610,6 +610,10 @@ impl Bench {
         for (name, o) in ops!(AESE AESD AESMC AESIMC) {
             self.a.crypto2(o, d, n);
             self.is(format!("{name} {}, {}", v(d, Arr::B16), v(n, Arr::B16)));
+        }
+        for (name, o) in ops!(EOR3 BCAX) {
+            self.a.logic4(o, d, n, m, a);
+            self.is(format!("{name} {}, {}, {}, {}", v(d, Arr::B16), v(n, Arr::B16), v(m, Arr::B16), v(a, Arr::B16)));
         }
         for (name, o) in ops!(SHA1SU1 SHA256SU0) {
             self.a.crypto2(o, d, n);

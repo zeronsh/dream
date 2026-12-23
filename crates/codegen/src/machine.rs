@@ -139,6 +139,7 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     const LOADS_SIGNED: bool = false;
     const CHAIN_STACK: u32 = Conv::CHAIN_STACK;
     const MASKS: bool;
+    const ONE_WAY_FIRST: bool = false;
     const FILLS: Option<i64>;
     const COPIES: Option<i64>;
     const JUMPS_THROUGH_MEMORY: bool = false;
@@ -189,6 +190,7 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     fn expand(f: &Function, cpu: &Cpu, way: u8) -> Option<Function>;
     fn needs_expansion(f: &Function, cpu: &Cpu, wide: bool, cold: bool, op: &Inst) -> bool;
     fn share(f: &mut MFunc<Self>);
+    fn settle(_: &mut MFunc<Self>, _: &crate::flow::Flow) {}
     fn worth_keeping(r: Remat) -> bool;
     fn set_target(_: &mut Self::Asm, _: dream_obj::Target) {}
     fn idle() -> &'static LocalKey<RefCell<Self::Asm>>;

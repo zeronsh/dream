@@ -21,16 +21,16 @@ const PACKED_ALIGN: u8 = 2;
 const CPU_FEATURES_WORD: i32 = 16;
 const HAS_LSE: u32 = 8;
 const MOST_PARTS: usize = 3;
+const ROW: u32 = 4;
 
 #[derive(Default)]
-pub struct Stored {
+pub struct Notes {
     anywhere: u64,
     within: Vec<u64>,
+    walked: [u32; 32],
 }
-impl Stored {
-    fn field(at: i32) -> u64 {
-        1 << (at >> 3 & 63)
-    }
+fn field(at: i32) -> u64 {
+    1 << (at >> 3 & 63)
 }
 
 type Emitter<'a> = crate::emit::Emitter<'a, A64>;
@@ -100,23 +100,28 @@ fn reg(l: Loc) -> Option<Reg> {
 impl Emit<A64> for Emitter<'_> {
     fn begin(&mut self) {
         let f = self.f;
-        let mut moved: Vec<VReg> = vec![];
+        let mut moved: Vec<(VReg, u32)> = vec![];
         self.notes.within = vec![0; self.fl.loops.len()];
         for (n, b) in f.blocks.iter_enumerated() {
+            let all = &f.insts[b.insts.start as usize..b.insts.end as usize];
+            let stored_at = |i: &MInst| (i.op == Op::Store && i.msym == MSym::None && i.mindex == NO_OPND && i.mbase != NO_OPND).then(|| f.opnds(i)[i.mbase as usize].v);
             moved.clear();
-            for i in &f.insts[b.insts.start as usize..b.insts.end as usize] {
-                if i.op == Op::Store && i.msym == MSym::None && i.mindex == NO_OPND {
-                    let whole = i.size == 16 && i.mbase != NO_OPND && moved.contains(&f.opnds(i)[i.mbase as usize].v);
-                    if !whole {
-                        self.notes.anywhere |= Stored::field(i.disp);
-                        let mut around = self.fl.loop_of[n];
-                        while around != NO_LOOP {
-                            self.notes.within[around as usize] |= Stored::field(i.disp);
-                            around = self.fl.loops[around as usize].parent;
-                        }
-                    }
+            for i in all {
+                if let Some(m) = stored_at(i).and_then(|v| moved.iter_mut().find(|m| m.0 == v)) {
+                    m.1 += 1;
                 } else if i.op == Op::Plain && b.freq > 1.0 && i.ndefs == 1 && f.class(f.opnds(i)[0].v) == Class::Gpr && moved.len() < 32 {
-                    moved.push(f.opnds(i)[0].v);
+                    moved.push((f.opnds(i)[0].v, 0));
+                }
+            }
+            for i in all.iter().filter(|i| i.op == Op::Store && i.msym == MSym::None && i.mindex == NO_OPND) {
+                let passes = stored_at(i).and_then(|v| moved.iter().find(|m| m.0 == v)).is_some_and(|m| i.size == 16 || m.1 >= ROW);
+                if !passes {
+                    self.notes.anywhere |= field(i.disp);
+                    let mut around = self.fl.loop_of[n];
+                    while around != NO_LOOP {
+                        self.notes.within[around as usize] |= field(i.disp);
+                        around = self.fl.loops[around as usize].parent;
+                    }
                 }
             }
         }
@@ -134,6 +139,7 @@ impl Emit<A64> for Emitter<'_> {
         let mut rest = steps;
         while let Some(s) = rest.first() {
             let swaps = rest.iter().take_while(|s| s.swap).count();
+            rest[..swaps.max(1)].iter().for_each(|s| self.forget([s.dst, s.src]));
             if swaps > 0 {
                 self.turn(&rest[..swaps]);
                 rest = &rest[swaps..];
@@ -156,6 +162,13 @@ impl Emit<A64> for Emitter<'_> {
         }
     }
     fn inst(&mut self, i: &MInst) {
+        if i.op == Op::Plain && self.steps_with_the_last_access(i) {
+            return;
+        }
+        match i.n() {
+            n if n > self.loc.len() => self.notes.walked = Default::default(),
+            n => (0..n).for_each(|k| self.forget([self.loc[k]])),
+        }
         match i.op {
             Op::Args => {}
             Op::Jmp | Op::Jcc | Op::Table => unreachable!(),
@@ -472,17 +485,47 @@ impl Emitter<'_> {
             if !clash && (off - first_off).abs() == step && low % step == 0 && (-64..64).contains(&(low / step)) {
                 self.asm.buf.pop();
                 let (x, y) = if first_off < off { (first, t) } else { (t, first) };
-                return self.asm.pair(pair, x, y, Mem::Off(b, low));
+                self.asm.pair(pair, x, y, Mem::Off(b, low));
+                return self.remember(b, low, [x, y]);
             }
         }
         self.asm.load(form, t, Mem::Off(b, off));
+        self.remember(b, off, [t, t]);
+    }
+    fn forget<const N: usize>(&mut self, places: [Loc; N]) {
+        places.into_iter().filter_map(reg).filter(|r| !r.is_vec()).for_each(|r| self.notes.walked[r.enc() as usize] = 0);
+    }
+    fn remember(&mut self, b: Reg, off: i32, moved: [Reg; 2]) {
+        let walks = off == 0 && b != Reg::SP && !moved.contains(&b);
+        self.notes.walked[b.enc() as usize] = if walks { self.asm.pos() } else { 0 };
+    }
+    fn steps_with_the_last_access(&mut self, i: &MInst) -> bool {
+        if i.vop.0 >> 22 != 0x244 || i.n() != 2 || self.loc[0] != self.loc[1] {
+            return false;
+        }
+        let Some(b) = reg(self.loc[0]) else { return false };
+        let (end, by) = (self.notes.walked[b.enc() as usize], i.vop.0 >> 10 & 0xfff);
+        if end <= self.asm.bound || b.is_vec() {
+            return false;
+        }
+        let word = &mut self.asm.buf[end as usize / 4 - 1];
+        let steps = if *word & 0x3b00_0000 == 0x3900_0000 {
+            (by < 256).then_some((*word & !0x0100_0000) | by << 12 | 0x400)
+        } else {
+            let log2 = if *word >> 26 & 1 != 0 { 2 + (*word >> 30) } else { 2 + (*word >> 31) };
+            (by >> log2 << log2 == by && by >> log2 < 64).then_some((*word & !0x0100_0000) | 0x0080_0000 | by >> log2 << 15)
+        };
+        let Some(steps) = steps else { return false };
+        *word = steps;
+        self.notes.walked[b.enc() as usize] = 0;
+        true
     }
     fn stored_apart(&self, off: i32) -> bool {
         let stored = match self.fl.loop_of[self.at] {
             NO_LOOP => self.notes.anywhere,
             l => self.notes.within[l as usize],
         };
-        stored & Stored::field(off) != 0
+        stored & field(off) != 0
     }
     fn previous(&self, form: Access, b: Reg) -> Option<(Reg, i32)> {
         let at = self.asm.pos();

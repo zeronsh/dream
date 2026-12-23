@@ -287,6 +287,12 @@ fn bbvd(w: u32) -> Option<Arg> {
 fn bbvn(w: u32) -> Option<Arg> {
     Some(Arg::Vec(field(w, 5, 5), Arr::B16))
 }
+fn bbvm(w: u32) -> Option<Arg> {
+    Some(Arg::Vec(field(w, 16, 5), Arr::B16))
+}
+fn bbva(w: u32) -> Option<Arg> {
+    Some(Arg::Vec(field(w, 10, 5), Arr::B16))
+}
 fn quad_d(w: u32) -> Option<Arg> {
     Some(Arg::Quad(field(w, 0, 5)))
 }
@@ -864,6 +870,9 @@ impl Table {
                 [ssvd, ssvn]
             };
             self.add(name, 0xffff_fc00, v, &args);
+        }
+        for &(name, v) in Logic4::ALL {
+            self.add(name, 0xffe0_8000, v, &[bbvd, bbvn, bbvm, bbva]);
         }
         for &(name, v) in Crypto3::ALL {
             let args: [Read; 3] = match name {

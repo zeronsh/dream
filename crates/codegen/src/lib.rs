@@ -165,6 +165,7 @@ where
     if sched::schedule(&mut f, &fl, &live, &pressure, cx.cpu) {
         pressure = spill::pressure(&f, &live);
     }
+    M::settle(&mut f, &fl);
     live.distances(&f, &fl);
     if f.wide {
         f.low = f.low_registers();

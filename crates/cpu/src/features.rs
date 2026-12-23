@@ -72,6 +72,7 @@ features! {
     Rdm "RDM" "rdm" Arm 12;
     Rcpc "RCPC" "rcpc" Arm 15;
     DotProd "DotProd" "dotprod" Arm 20;
+    Sha3 "SHA-3" "sha3" Arm 17;
     Rvv "V" "rvv" Riscv 2;
     Zba "Zba" "zba" Riscv 3;
     Zbb "Zbb" "zbb" Riscv 4;

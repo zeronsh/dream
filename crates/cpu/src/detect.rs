@@ -58,6 +58,7 @@ mod machine {
             (Feature::Rdm, has!("rdm")),
             (Feature::Rcpc, has!("rcpc")),
             (Feature::DotProd, has!("dotprod")),
+            (Feature::Sha3, has!("sha3")),
         ];
         found.iter().filter(|f| f.1).fold(Features::NONE, |all, f| all.union(Features::of(&[f.0])))
     }

@@ -93,10 +93,11 @@ fn check_calls(code: &Code) -> Result<(), String> {
     }
 }
 fn check_needs(code: &Code, cpu: &Cpu) -> Result<(), String> {
-    const NEEDS: [(Feature, &[&str]); 3] = [
+    const NEEDS: [(Feature, &[&str]); 4] = [
         (Feature::Lse, &["cas", "swp", "ldadd", "ldset", "ldclr", "ldeor", "ldsmax", "ldsmin", "ldumax", "ldumin", "stadd", "stset", "stclr", "steor"]),
         (Feature::Rcpc, &["ldapr"]),
         (Feature::DotProd, &["udot", "sdot"]),
+        (Feature::Sha3, &["eor3", "bcax"]),
     ];
     let all = text_of(code);
     let asked = |k: usize| all[..k].iter().rev().take(2).any(|l| l.starts_with("tbz w16, #0x8,"));
@@ -359,6 +360,61 @@ fn a_switch_of_few_cases_compares_and_one_of_many_reads_a_table() {
     }
 }
 
+#[test]
+fn a_walk_moves_its_pointer_with_the_last_access() {
+    let loads: String = (0..4).map(|k| format!("  v{} = load.v4i32 v10 + {}\n  v{} = add v{0}, v{0}\n", 20 + k, 16 * k, 30 + k)).collect();
+    let stores: String = (0..4).map(|k| format!("  store v{}, v11 + {}\n", 30 + k, 16 * k)).collect();
+    let all = names("apple-m1", &format!("func @main(v0: ptr, v1: ptr, v2: i64) {{\nb0:\n  v3 = iconst.i64 0\n  v4 = iconst.i64 16\n  jump b1(v3)\nb1(v5: i64):\n  v10 = addr v0 + v5 * 4 + 0\n  v11 = addr v1 + v5 * 4 + 0\n{loads}{stores}  v6 = add v5, v4\n  v7 = cmp.ne v6, v2\n  br v7, b1(v6), b2\nb2:\n  ret\n}}\n"));
+    let count = |start: &str, end: &str| all.iter().filter(|l| l.starts_with(start) && l.ends_with(end)).count();
+    assert_eq!((count("ldp q", "], #0x40"), count("stp q", "], #0x40"), count("ldp q", ""), count("stp q", "")), (1, 1, 2, 2), "{all:#?}");
+}
+#[test]
+fn three_vectors_are_joined_at_once_where_the_processor_can() {
+    let text = "func @main(v0: ptr) {\nb0:\n  v1 = load.v2i64 v0 + 0\n  v2 = load.v2i64 v0 + 16\n  v3 = load.v2i64 v0 + 32\n  v4 = load.v2i64 v0 + 48\n  v5 = xor v1, v2\n  v6 = xor v5, v3\n  v7 = andnot v4, v6\n  v8 = xor v7, v1\n  store v8, v0 + 0\n  ret\n}\n";
+    for (cpu, joined) in [("apple-m1", ["eor3", "bcax"].as_slice()), ("armv8-a", &["bic", "eor", "eor", "eor"])] {
+        let all = names(cpu, text);
+        let mut found: Vec<&str> = all.iter().filter_map(|l| ["eor3", "bcax", "eor", "bic"].into_iter().find(|o| l.split([' ', '.']).next() == Some(o))).collect();
+        found.sort();
+        let mut joined = joined.to_vec();
+        joined.sort();
+        assert_eq!(found, joined, "{cpu}: {all:#?}");
+    }
+}
+#[test]
+fn lanes_of_a_walk_are_read_in_pairs_and_fields_that_were_stored_alone_are_not() {
+    for (stores, paired) in [(8, 4), (2, 3)] {
+        let loads: String = (0..8).map(|k| format!("  v{} = load.i32 v10 + {}\n", 20 + k, 4 * k)).collect();
+        let kept: String = (0..stores).map(|k| format!("  store v{}, v11 + {}\n", 27 - k, 4 * k)).collect();
+        let sums: String = (0..8).map(|k| format!("  v{} = add v{}, v{}\n", 40 + k, if k == 0 { 20 } else { 39 + k }, 20 + k)).collect();
+        let all = names("apple-m1", &format!("func @main(v0: ptr, v1: ptr, v2: i64) -> i32 {{\nb0:\n  v3 = iconst.i64 0\n  v4 = iconst.i64 8\n  jump b1(v3)\nb1(v5: i64):\n  v10 = addr v0 + v5 * 4 + 0\n  v11 = addr v1 + v5 * 4 + 0\n{loads}{sums}{kept}  v6 = add v5, v4\n  v7 = cmp.ne v6, v2\n  br v7, b1(v6), b2\nb2:\n  ret v47\n}}\n"));
+        assert_eq!(all.iter().filter(|l| l.starts_with("ldp w")).count(), paired, "{all:#?}");
+    }
+}
+#[test]
+fn a_vector_of_single_values_is_joined_in_a_tree() {
+    for (ty, lanes, steps) in [("i32", 4, 3), ("i64", 2, 1), ("f32", 4, 3), ("i16", 8, 7), ("i32", 2, 1)] {
+        let size: usize = ty[1..].parse::<usize>().unwrap() / 8;
+        let loads: String = (0..lanes).map(|k| format!("  v{} = load.{ty} v0 + {}\n", 10 + k, 40 * k)).collect();
+        let joins: String = (1..lanes).map(|k| format!("  v{} = insert v{}, v{}, {k}\n", 30 + k, 29 + k, 10 + k)).collect();
+        let all = names("apple-m1", &format!("func @main(v0: ptr, v1: ptr) {{\nb0:\n{loads}  v30 = splat.{ty}x{lanes} v10\n{joins}  v50 = {} v{}, v{1}\n  store v50, v1 + 0\n  ret\n}}\n", if ty == "f32" { "fadd" } else { "add" }, 29 + lanes));
+        let count = |start: &str| all.iter().filter(|l| l.starts_with(start)).count();
+        assert_eq!((count("zip1"), count("ldr"), count("dup"), count("ins") + count("mov")), (steps, lanes, 0, 0), "{size}: {all:#?}");
+    }
+}
+#[test]
+fn bytes_become_words_by_a_table_each_in_a_loop() {
+    let halves: String = [(12, "x0001020304050607", 11), (13, "x08090a0b0c0d0e0f", 11)].iter().map(|(v, m, of)| format!("  v{v} = shuffle v{of}, v{of}, {m}\n  v{} = zext.i16x8 v{v}\n", v + 2)).collect();
+    let quarters: String = (0..4).map(|k| format!("  v{} = shuffle v{}, v{1}, {}\n  v{} = zext.i32x4 v{0}\n", 20 + k, 14 + k / 2, ["x00010203", "x04050607"][k % 2], 30 + k)).collect();
+    let sums: String = (0..4).map(|k| format!("  v{} = xor v{}, v{}\n", 40 + k, if k == 0 { 8 } else { 39 + k }, 30 + k)).collect();
+    let all = names("apple-m1", &format!("func @main(v0: ptr, v1: i64, v2: ptr) {{\nb0:\n  v3 = iconst.i64 0\n  v4 = iconst.i64 16\n  v5 = iconst.i32 7\n  v6 = splat.i32x4 v5\n  jump b1(v3, v6)\nb1(v7: i64, v8: i32x4):\n  v10 = addr v0 + v7 * 1 + 0\n  v11 = load.i8x16 v10 + 0\n{halves}{quarters}{sums}  v50 = add v7, v4\n  v51 = cmp.ne v50, v1\n  br v51, b1(v50, v43), b2\nb2:\n  store v43, v2 + 0\n  ret\n}}\n"));
+    let count = |start: &str| all.iter().filter(|l| l.starts_with(start)).count();
+    assert_eq!((count("tbl"), count("ushll")), (4, 0), "{all:#?}");
+}
+#[test]
+fn a_failure_that_is_passed_on_keeps_its_flag() {
+    let all = names("apple-m1", "func @main(v0: i64) -> i64 fails i64 {\nb0:\n  v1 = iconst.i64 99\n  v2 = cmp.eq v0, v1\n  br v2, b1, b2\nb1:\n  fail v0\nb2:\n  v3 = add v0, v1\n  ret v3\n}\n");
+    assert_eq!(all.iter().filter(|l| l.starts_with("cmp ") || l.starts_with("cmn ")).count(), 2, "{all:#?}");
+}
 #[test]
 fn a_number_added_to_an_address_is_part_of_the_access() {
     let all = names("apple-m1", "func @main(v0: i64) -> i64 {\nb0:\n  v1 = iconst.i64 32\n  v2 = add v0, v1\n  v3 = inttoptr.ptr v2\n  v4 = load.i64 v3 + 8\n  v5 = load.i64 v3 + 64\n  v6 = sub v4, v5\n  ret v6\n}\n");

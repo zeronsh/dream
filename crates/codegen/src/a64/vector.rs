@@ -121,6 +121,21 @@ impl Isel<'_, A64> {
             _ => false,
         }
     }
+    fn lanes_in_a_row(&self, v: Value) -> Option<(Value, u8)> {
+        let Some(Inst::Shuffle(a, _, m)) = self.takes(v) else { return None };
+        let mask = &self.f.consts[m];
+        let start = mask[0];
+        (mask.iter().enumerate().all(|(k, m)| *m as usize == start as usize + k)).then_some((a, start))
+    }
+    fn quarter(&self, v: Value) -> Option<(Value, u8)> {
+        let (wide, start) = self.lanes_in_a_row(v)?;
+        let Some(Inst::Cast(CastOp::Zext, _, half)) = self.def(wide) else { return None };
+        if !self.repeats() || self.needed(wide) || self.def_block(wide) != self.cur || self.uses[wide.0 as usize] != 2 || self.ty(half) != Type::I8.vec(8) {
+            return None;
+        }
+        let (all, more) = self.lanes_in_a_row(half)?;
+        (self.ty(all) == Type::I8.vec(16) && self.ty(v).lanes() == 4 && start % 4 == 0).then_some((all, start + more))
+    }
     fn high_half(&self, v: Value) -> Option<Value> {
         let Some(Inst::Shuffle(a, _, m)) = self.def(v) else { return None };
         let mask = &self.f.consts[m];
@@ -273,9 +288,58 @@ impl Isel<'_, A64> {
         }
         self.put(Kind::VExtractLane, word(|e| e.umov(size, O, V, lane)), d, &[x]);
     }
+    fn lanes_apart(&self, a: Value, b: Value, lane: u32) -> Option<Vec<Value>> {
+        let ty = self.ty(a);
+        let ready = |x: Value| if self.ty(x).is_gpr() { self.single(x) && !self.needed(x) && self.load_foldable(x) } else { true };
+        if ty.bytes() > 16 || ty.scalar() == Type::B1 || !ready(b) {
+            return None;
+        }
+        let mut lanes = vec![Value::NONE; ty.lanes() as usize];
+        lanes[lane as usize] = b;
+        let mut v = a;
+        loop {
+            match self.takes(v)? {
+                Inst::Insert(a, x, k) if ready(x) && lanes[k as usize].is_none() => {
+                    lanes[k as usize] = x;
+                    v = a;
+                }
+                Inst::Splat(_, x) if ready(x) && self.splat_bits(v).is_none() => {
+                    let mut left = lanes.iter_mut().filter(|l| l.is_none());
+                    *left.next()? = x;
+                    return left.next().is_none().then_some(lanes);
+                }
+                _ => return None,
+            }
+        }
+    }
     pub fn insert(&mut self, r: Value, a: Value, b: Value, lane: u32) {
         let size = lane_log2(self.ty(a));
         let d = self.reg(r);
+        if let Some(lanes) = self.lanes_apart(a, b, lane) {
+            let mut parts: Vec<VReg> = vec![];
+            for x in lanes {
+                parts.push(if self.ty(x).is_gpr() {
+                    let (am, t) = (self.fold_load(x, size).unwrap(), self.vec(16));
+                    self.load_as(load_form(true, 1 << size), t, am, MInst::READS);
+                    t
+                } else {
+                    self.reg(x)
+                });
+            }
+            for size in size..4 {
+                let last = parts.len() == 2;
+                let pairs: Vec<(VReg, VReg)> = parts.chunks(2).map(|p| (p[0], p[1])).collect();
+                parts.clear();
+                for (x, y) in pairs {
+                    let to = if last { d } else { self.vec(16) };
+                    self.put(Kind::VUnpack, word(|e| e.permute(ZIP1, Arr::new(size, true), V, V, V)), to, &[x, y]);
+                    parts.push(to);
+                }
+                if last {
+                    return;
+                }
+            }
+        }
         if let Some(Inst::Extract(v, k)) = self.takes(b)
             && self.ty(b).is_gpr()
             && self.ty(v).bytes() <= 16
@@ -907,6 +971,17 @@ impl Isel<'_, A64> {
                 }
             }
         }
+        if o == Xor && ty.bytes() == 16 && ty.scalar() != Type::B1 && self.cx.cpu.features.has(Feature::Sha3) {
+            for (p, q) in [(a, b), (b, a)] {
+                let (code, x, y) = match self.takes(q) {
+                    Some(Inst::Bin(Xor, x, y)) => (EOR3, x, y),
+                    Some(Inst::Bin(AndNot, x, y)) => (BCAX, x, y),
+                    _ => continue,
+                };
+                let (p, x, y) = (self.reg(p), self.reg(x), self.reg(y));
+                return self.put(Kind::VTernary, word(|e| e.logic4(code, V, V, V, V)), d, &[p, x, y]);
+            }
+        }
         if o == Mul
             && let Some((long, _, x, y)) = self.long_product(a, b)
         {
@@ -1284,7 +1359,16 @@ impl Isel<'_, A64> {
                 if s == 3 && t == 2 {
                     return self.lanes_to_float(d, signed, a);
                 }
-                if s < t
+                if (s, t) == (1, 2)
+                    && !signed
+                    && let Some((v, first)) = self.quarter(a)
+                {
+                    let places: [u8; 16] = std::array::from_fn(|k| if k % 4 == 0 { first + k as u8 / 4 } else { 0xff });
+                    let (x, y) = (self.reg(v), self.rodata(&places));
+                    cur = if floats { self.vec(16) } else { d };
+                    self.put(Kind::VShufB, word(|e| e.tbl(true, false, V, V, 1, V)), cur, &[x, y]);
+                    start = last;
+                } else if s < t
                     && !truth
                     && let Some(h) = self.high_half(a)
                 {

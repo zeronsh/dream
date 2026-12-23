@@ -1,6 +1,6 @@
 name apple-m1
 arch a64
-features rcpc lse crc32 armaes sha2 armfp16 dotprod rdm
+features rcpc lse crc32 armaes sha2 armfp16 dotprod rdm sha3
 vector_bytes 16
 fuses cmp test sub and add
 rmw_slots 1

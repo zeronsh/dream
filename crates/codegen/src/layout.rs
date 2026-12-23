@@ -149,7 +149,10 @@ pub fn layout<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, needs: &Needs
     }
     let reached = reachable(&nodes, f, &target);
     edges.retain(|e| reached[e.1 as usize]);
-    edges.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut enters = vec![0u32; nodes.len()];
+    edges.iter().for_each(|e| enters[e.2 as usize] += 1);
+    let shared = |n: u32| M::ONE_WAY_FIRST && enters[n as usize] > 1;
+    edges.sort_by(|a, b| b.0.total_cmp(&a.0).then(shared(a.2).cmp(&shared(b.2))));
     let order = place(&nodes, &edges, &reached);
     let mut out = Layout { nodes, order, target };
     mark_aligned(&mut out, &edges, fl);

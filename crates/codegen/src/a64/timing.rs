@@ -2,7 +2,7 @@ use super::{MInst, Op, SETS};
 use dream_a64::op::Access;
 use dream_cpu::{Cost, Cpu, Feature, Features, FlagSetter, Kind, Width};
 
-pub const USED: Features = Features::of(&[Feature::Lse, Feature::Rcpc, Feature::DotProd]);
+pub const USED: Features = Features::of(&[Feature::Lse, Feature::Rcpc, Feature::DotProd, Feature::Sha3]);
 const SERIAL: u32 = 24;
 
 pub fn kind(i: &MInst) -> Option<Kind> {

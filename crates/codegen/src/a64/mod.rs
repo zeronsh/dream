@@ -10,6 +10,7 @@ mod float;
 mod int;
 mod masks;
 pub mod memory;
+mod returns;
 mod sums;
 mod tests;
 pub mod timing;
@@ -163,7 +164,7 @@ impl Machine for A64 {
     type Op = Op;
     type Vop = Code;
     type Asm = Asm;
-    type Notes = emit::Stored;
+    type Notes = emit::Notes;
     const GPRS: RegSet = RegSet(0xffff_ffff);
     const VECS: RegSet = RegSet(0xffff_ffff << 32);
     const CALLER_SAVED: RegSet = RegSet(abi::CALLER_SAVED.0 as u128 & !SCRATCH.0);
@@ -187,6 +188,7 @@ impl Machine for A64 {
     const RETURN_ADDRESS: u32 = 0;
     const EXCHANGES_VECTORS: bool = true;
     const MASKS: bool = false;
+    const ONE_WAY_FIRST: bool = true;
     const CASES_OF_A_TABLE: usize = 7;
     const TABLES_HAVE_ADDRESSES: bool = true;
     const FILLS: Option<i64> = Some(64);
@@ -200,6 +202,9 @@ impl Machine for A64 {
     }
     fn share(f: &mut MFunc<A64>) {
         crate::words::share(f)
+    }
+    fn settle(f: &mut MFunc<A64>, fl: &crate::flow::Flow) {
+        returns::flags_that_stand(f, fl)
     }
     fn worth_keeping(r: Remat) -> bool {
         match r {
