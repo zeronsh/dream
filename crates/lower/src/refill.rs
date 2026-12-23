@@ -36,6 +36,20 @@ pub fn refilled(program: &Program, b: &Body) -> BitSet {
     s.refilled
 }
 
+pub fn emptied_closures(program: &Program, b: &Body) -> BitSet {
+    let mut emptied = BitSet::default();
+    for (id, c) in b.closures.raw.iter().enumerate() {
+        let mut assigned = BitSet::default();
+        c.captures.iter().for_each(|x| _ = assigned.insert(x.local.0 as usize));
+        let mut s = Refill { b, program, assigned, moved: BitSet::default(), refilled: BitSet::default(), open: vec![] };
+        s.expr(c.body, false);
+        if c.captures.iter().any(|x| s.moved.contains(x.local.0 as usize)) {
+            emptied.insert(id);
+        }
+    }
+    emptied
+}
+
 impl Refill<'_> {
     fn is_place(&self, e: ExprId) -> bool {
         matches!(self.b.exprs[e].kind, ExprKind::Local(_) | ExprKind::Field(..) | ExprKind::Index(..))

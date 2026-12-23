@@ -37,6 +37,7 @@ pub struct Info {
     pub steady: BitSet,
     pub thins: bool,
     pub refilled: BitSet,
+    pub emptied_closures: BitSet,
     pub turns: BitSet,
     pub freed: BitSet,
     pub plain: bool,
@@ -274,6 +275,7 @@ pub fn scan(p: &Program, bodies: &dyn Bodies, target: Target, d: DefId) -> Info 
         loose.retain(|_, until| !matches!(until, Until::EndOf(l) if !viewing.contains(l.0 as usize)));
     }
     s.info.refilled = crate::refill::refilled(p, b);
+    s.info.emptied_closures = crate::refill::emptied_closures(p, b);
     s.info
 }
 

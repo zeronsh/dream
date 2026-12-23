@@ -1,0 +1,57 @@
+struct Big { a: i64, b: i64, c: i64, d: i64, log: Vec<i64> }
+
+fn change(move b: Big) -> i64
+    needs Alloc
+{
+    var x = move b
+    x.a += 5
+    x.log.push(x.a)
+    x.a + x.log.len as i64
+}
+
+fn big(n: i64) -> Big { Big { a: n, b: 2, c: 3, d: 4, log: [] } }
+
+fn once(f: once fn() -> i64) -> i64 { f() }
+
+fn gives(n: i64) -> Iter<i64> {
+    for i in 0..n { yield i }
+}
+
+fn drain(move it: Iter<i64>) -> i64 {
+    var s = 0
+    for x in move it { s += x }
+    s
+}
+
+struct Holder<F> { f: F }
+
+fn main()
+    needs Out, Alloc
+{
+    let later = gives(4)
+    var run = move || drain(move later)
+    Out.println("{run()}")
+    let b = big(1)
+    var plain = || change(move b)
+    Out.println("{plain()}")
+    var pair = (big(1), big(2))
+    var part = || change(move pair.1)
+    Out.println("{part()}")
+    var some: Big? = Some(big(3))
+    var matched = || match move some { Some(move b) => change(move b), None => 0 }
+    Out.println("{matched()}")
+    let c = big(4)
+    var inner = || { var deep = || change(move c); deep() }
+    Out.println("{inner()}")
+    let d = big(5)
+    var last = || change(move d)
+    Out.println("{once(last)}")
+    let e = big(6)
+    let held = Holder { f: || change(move e) }
+    var again = move || (held.f)()
+    Out.println("{again()}")
+    let g = big(7)
+    let beside = (|| change(move g), 1)
+    var third = move || (beside.0)() + beside.1
+    Out.println("{third()}")
+}

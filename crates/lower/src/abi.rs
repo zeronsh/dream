@@ -116,7 +116,7 @@ fn build_as(cx: &Cx, s: Shape, attrs: FuncAttrs, conv: Conv) -> FnAbi {
             let flags = match mode {
                 Mode::Mut if handler => Param::UNSHARED,
                 _ if handler => 0,
-                Mode::Read if is_used_up(cx, ty) => 0,
+                Mode::Read if holds_used_up(cx, ty) => 0,
                 Mode::Read => Param::READONLY,
                 _ => Param::NOALIAS,
             };
@@ -147,6 +147,10 @@ fn build_as(cx: &Cx, s: Shape, attrs: FuncAttrs, conv: Conv) -> FnAbi {
     FnAbi { params, ret, ret_ptr, errs, err_ptr, handlers, sig, attrs }
 }
 
+fn holds_used_up(cx: &Cx, t: Ty) -> bool {
+    t.has(flags::CLOSURE) && t.any(&mut |x| is_used_up(cx, x))
+}
+
 fn is_used_up(cx: &Cx, t: Ty) -> bool {
     let TyKind::Closure(d, id, args) = t.kind() else { return false };
     if !d.is_some() {
@@ -154,7 +158,7 @@ fn is_used_up(cx: &Cx, t: Ty) -> bool {
     }
     let b = cx.bodies.body(d).unwrap();
     let c = &b.closures[ClosureId(id)];
-    c.kind == FnKind::Once || c.captures.iter().any(|x| is_used_up(cx, cx.mono_in_closure(d, id, b.locals[x.local].ty, args)))
+    c.kind == FnKind::Once || cx.info(d).emptied_closures.contains(id as usize) || c.captures.iter().any(|x| holds_used_up(cx, cx.mono_in_closure(d, id, b.locals[x.local].ty, args)))
 }
 
 pub fn flat_errors(cx: &Cx, fails: &[Ty], args: Tys) -> Vec<Ty> {
