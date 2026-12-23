@@ -1,0 +1,991 @@
+use std.keysyms.NAMES
+use std.unicode.{is_uppercase, lowercase_of, uppercase_of}
+
+pub const SHIFT: u32 = 1
+pub const LOCK: u32 = 2
+pub const CONTROL: u32 = 4
+pub const NO_SYMBOL: u32 = 0
+const DIRECT: u32 = 0x100_0000
+const MULTI_KEY: u32 = 0xff20
+const EVERY_REAL: u32 = 0xff
+const REAL: [str; 8] = ["Shift", "Lock", "Control", "Mod1", "Mod2", "Mod3", "Mod4", "Mod5"]
+const GROUPS: usize = 4
+const LEVELS: usize = 8
+const MOST_CODES: usize = 4096
+const LONGEST_NAME: usize = 40
+
+fn digit_of(b: u8) -> usize {
+    if b >= b'a' { (b - b'a') as usize + 10 } else { (b -| b'0') as usize }
+}
+
+fn each_name(stop_at: fn(str, u32, u32) -> bool) {
+    var name = [0u8; LONGEST_NAME]
+    let text = NAMES.bytes()
+    var from = 0usize
+    while from < text.len {
+        let shared = digit_of(text[from])
+        var len = shared
+        var i = from + 1
+        while i < text.len && text[i] != b'=' && len < LONGEST_NAME {
+            name[len] = text[i]
+            len += 1
+            i += 1
+        }
+        i += 1
+        var symbol = 0u32
+        while i < text.len && text[i] != b' ' && text[i] != b':' {
+            symbol = symbol << 4 | digit_of(text[i]) as u32
+            i += 1
+        }
+        var code = if symbol < 0x100 {
+            symbol
+        } else if symbol >= DIRECT {
+            symbol - DIRECT
+        } else {
+            0
+        }
+        if i < text.len && text[i] == b':' {
+            i += 1
+            code = 0
+            while i < text.len && text[i] != b' ' {
+                code = code << 4 | digit_of(text[i]) as u32
+                i += 1
+            }
+        }
+        if stop_at(str.from_utf8_prefix(name[..len]), symbol, code) { return }
+        from = i + 1
+    }
+}
+
+pub fn symbol_named(name: str) -> u32 {
+    let b = name.bytes()
+    if b.len == 1 { return b[0] as u32 }
+    if name == "NoSymbol" { return NO_SYMBOL }
+    if b.len >= 5 && b[0] == b'U' {
+        if b[1..].to_int<u32>(16) is Some(code) {
+            return if code < 0x100 { code } else { DIRECT + code }
+        }
+    }
+    if name.starts_with("0x") { return b[2..].to_int<u32>(16) else { NO_SYMBOL } }
+    var found = NO_SYMBOL
+    each_name(|n, symbol, _| {
+        if n != name { return false }
+        found = symbol
+        true
+    })
+    found
+}
+
+pub fn char_of(symbol: u32) -> char? {
+    let code = match symbol {
+        0x20..=0x7e | 0xa0..=0xff => symbol
+        0xff80 => 0x20
+        0xffaa..=0xffb9 => symbol - 0xff80
+        0xffbd => 0x3d
+        0xfd00..=0xffff | 0..=0xff => return None
+        _ => {
+            if symbol >= DIRECT { return char.from_u32(symbol - DIRECT) }
+            var found = 0u32
+            each_name(|_, s, code| {
+                found = code
+                s == symbol && code != 0
+            })
+            found
+        }
+    }
+    if code == 0 { None } else { char.from_u32(code) }
+}
+
+@derive(Eq)
+struct Span {
+    from: u32 = 0
+    to: u32 = 0
+}
+
+@derive(Eq)
+enum Piece {
+    Word
+    Quoted
+    Key
+    Sign(u8)
+    End
+}
+
+struct Pieces {
+    at: usize = 0
+    span: Span = Span {}
+}
+
+fn is_word_byte(b: u8) -> bool { b.is_alnum() || b == b'_' || b == b'.' }
+
+impl Pieces {
+    @noinline
+    fn next(mut self, text: [u8]) -> Piece {
+        while self.at < text.len {
+            let b = text[self.at]
+            if b == b'/' && self.at + 1 < text.len && text[self.at + 1] == b'/' || b == b'#' {
+                while self.at < text.len && text[self.at] != b'\n' { self.at += 1 }
+            } else if b.is_space() {
+                self.at += 1
+            } else {
+                break
+            }
+        }
+        let from = self.at
+        if from >= text.len { return End }
+        let b = text[from]
+        if is_word_byte(b) {
+            while self.at < text.len && is_word_byte(text[self.at]) { self.at += 1 }
+            self.span = Span { from: from as u32, to: self.at as u32 }
+            return Word
+        }
+        self.at += 1
+        if b != b'"' && b != b'<' { return Sign(b) }
+        let close = if b == b'<' { b'>' } else { b'"' }
+        while self.at < text.len && text[self.at] != close { self.at += 1 }
+        self.span = Span { from: from as u32 + 1, to: self.at as u32 }
+        self.at = min(self.at + 1, text.len)
+        if b == b'<' { Key } else { Quoted }
+    }
+    fn peek(self, text: [u8]) -> Piece {
+        var ahead = Pieces { at: self.at }
+        ahead.next(text)
+    }
+    @noinline
+    fn eat(mut self, text: [u8], sign: u8) -> bool {
+        if self.peek(text) != Sign(sign) { return false }
+        self.next(text)
+        true
+    }
+    fn finish(mut self, text: [u8], last: u8) {
+        var depth = 0usize
+        loop {
+            match self.next(text) {
+                End => return
+                Sign(b) => {
+                    if depth == 0 && b == last { return }
+                    if b == b'\{' || b == b'(' || b == b'[' { depth += 1 }
+                    if b == b'\}' || b == b')' || b == b']' {
+                        if depth == 0 { return }
+                        depth -= 1
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+struct Named {
+    name: Span
+    mask: u32 = 0
+}
+
+struct Kind {
+    name: Span
+    mask: u32 = 0
+    first: usize
+    count: usize = 0
+}
+
+@derive(Eq)
+struct Step {
+    mask: u32
+    keeps: u32 = 0
+    level: u32
+    is_dead: bool
+}
+
+struct Meaning {
+    symbol: Span
+    how: Span = Span {}
+    mask: u32 = EVERY_REAL
+    gives: Span = Span {}
+    first_level_only: bool = false
+}
+
+struct Group {
+    kind: Span = Span {}
+    levels: [Span; LEVELS] = [Span {}; LEVELS]
+    count: usize = 0
+}
+
+struct Key {
+    groups: [Group; GROUPS] = [Group {}; GROUPS]
+    count: usize = 0
+    repeats: bool = true
+    gives: u32 = 0
+}
+
+pub struct Found {
+    symbol: u32 = NO_SYMBOL
+    used: u32 = 0
+}
+
+pub struct Keymap {
+    text: String
+    names: Vec<(Span, u32)> = []
+    keys: Vec<u32> = []
+    modifiers: Vec<Named> = []
+    kinds: Vec<Kind> = []
+    steps: Vec<Step> = []
+    is_read: bool = false
+}
+
+fn part(text: [u8], s: Span) -> [u8] {
+    if s.from > s.to || s.to as usize > text.len { return b"" }
+    text[s.from as usize..s.to as usize]
+}
+
+fn hash_of(name: [u8]) -> usize {
+    var h = 0usize
+    for b in name { h = h *% 31 +% b as usize }
+    h
+}
+
+fn number(word: [u8]) -> u32 {
+    if word.strip_prefix(b"0x") is Some(rest) { return rest.to_int<u32>(16) else { 0 } }
+    word.first_digits().to_u32() else { 0 }
+}
+
+fn last_number(word: [u8]) -> u32 {
+    var from = word.len
+    while from > 0 && word[from - 1].is_digit() { from -= 1 }
+    word[from..].to_u32() else { 0 }
+}
+
+impl Keymap {
+    pub fn new(move text: String) -> Keymap { Keymap { move text } }
+
+    fn modifier(self, word: [u8]) -> u32 {
+        for i in 0..8usize {
+            if word.eq_ignore_case(REAL[i].bytes()) { return 1 << i as u32 }
+        }
+        if word.eq_ignore_case(b"all") { return EVERY_REAL }
+        for m in self.modifiers {
+            if part(self.text.bytes(), m.name) == word { return m.mask }
+        }
+        0
+    }
+
+    pub fn mask_of(mut self, name: str) -> u32
+        needs Alloc
+    {
+        self.read()
+        self.modifier(name.bytes())
+    }
+
+    fn code_of(self, name: Span) -> u32? {
+        if self.names.len == 0 { return None }
+        let text = self.text.bytes()
+        let wanted = part(text, name)
+        var i = hash_of(wanted) % self.names.len
+        for _ in 0..self.names.len {
+            let (n, code) = self.names[i]
+            if n.to == 0 { return None }
+            if part(text, n) == wanted { return Some(code) }
+            i = (i + 1) % self.names.len
+        }
+        None
+    }
+
+    fn keep_name(mut self, name: Span, code: u32) {
+        var i = hash_of(part(self.text.bytes(), name)) % self.names.len
+        for _ in 0..self.names.len {
+            if self.names[i].0.to == 0 {
+                self.names[i] = (name, code)
+                return
+            }
+            i = (i + 1) % self.names.len
+        }
+    }
+
+    fn mask_until(self, mut p: Pieces, last: u8) -> (u32, bool) {
+        var mask = 0u32
+        var is_dead = false
+        loop {
+            match p.next(self.text.bytes()) {
+                Word => {
+                    let word = part(self.text.bytes(), p.span)
+                    let one = self.modifier(word)
+                    if one == 0 && !word.eq_ignore_case(b"none") { is_dead = true }
+                    mask |= one
+                }
+                Sign(b) => { if b == last { return (mask, is_dead) } }
+                _ => return (mask, is_dead)
+            }
+        }
+    }
+
+    @cold
+    fn read(mut self)
+        needs Alloc
+    {
+        if self.is_read { return }
+        self.is_read = true
+        self.names = [(Span {}, 0); 1024]
+        self.keys = [0; MOST_CODES]
+        var sections = Pieces {}
+        var meanings: Vec<Meaning> = []
+        var gives: Vec<(u32, u32)> = []
+        var kinds_at = 0usize
+        loop {
+            match sections.next(self.text.bytes()) {
+                End => break
+                Word => {}
+                _ => continue
+            }
+            let word = part(self.text.bytes(), sections.span)
+            let which = if word == b"xkb_keycodes" {
+                1
+            } else if word == b"xkb_types" {
+                2
+            } else if word == b"xkb_compatibility" || word == b"xkb_compat" {
+                3
+            } else if word == b"xkb_symbols" {
+                4
+            } else {
+                0
+            }
+            if which == 0 { continue }
+            if sections.peek(self.text.bytes()) == Quoted { sections.next(self.text.bytes()) }
+            if !sections.eat(self.text.bytes(), b'\{') { continue }
+            match which {
+                1 => self.read_codes(mut sections)
+                2 => {
+                    kinds_at = sections.at
+                    self.read_modifiers(Pieces { at: sections.at })
+                    sections.finish(self.text.bytes(), b'\}')
+                }
+                3 => self.read_meanings(mut sections, mut meanings)
+                _ => self.read_symbols(mut sections, mut gives)
+            }
+        }
+        self.settle(meanings, gives)
+        if kinds_at > 0 { self.read_kinds(Pieces { at: kinds_at }) }
+    }
+
+    @cold
+    fn read_codes(mut self, mut p: Pieces) {
+        loop {
+            match p.next(self.text.bytes()) {
+                End => return
+                Key => {
+                    let name = p.span
+                    if p.eat(self.text.bytes(), b'=') && p.next(self.text.bytes()) == Word {
+                        self.keep_name(name, number(part(self.text.bytes(), p.span)))
+                    }
+                    p.finish(self.text.bytes(), b';')
+                }
+                Word => {
+                    if part(self.text.bytes(), p.span) == b"alias" &&
+                        p.next(self.text.bytes()) == Key
+                    {
+                        let name = p.span
+                        if p.eat(self.text.bytes(), b'=') && p.next(self.text.bytes()) == Key {
+                            if self.code_of(p.span) is Some(code) { self.keep_name(name, code) }
+                        }
+                    }
+                    p.finish(self.text.bytes(), b';')
+                }
+                Sign(b'\}') => return
+                _ => {}
+            }
+        }
+    }
+
+    fn read_modifiers(mut self, start: Pieces)
+        needs Alloc
+    {
+        var p = Pieces { at: start.at }
+        loop {
+            if p.next(self.text.bytes()) != Word { return }
+            if part(self.text.bytes(), p.span) != b"virtual_modifiers" { return }
+            loop {
+                match p.next(self.text.bytes()) {
+                    Word => {
+                        let name = p.span
+                        var mask = 0u32
+                        if p.eat(self.text.bytes(), b'=') && p.next(self.text.bytes()) == Word {
+                            mask = number(part(self.text.bytes(), p.span))
+                        }
+                        self.modifiers.push(Named { name, mask })
+                    }
+                    Sign(b';') => break
+                    End => return
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    @cold
+    fn read_kinds(mut self, start: Pieces)
+        needs Alloc
+    {
+        var p = Pieces { at: start.at }
+        loop {
+            match p.next(self.text.bytes()) {
+                End | Sign(b'\}') => return
+                Word => {
+                    if part(self.text.bytes(), p.span) != b"type" ||
+                        p.next(self.text.bytes()) != Quoted
+                    {
+                        p.finish(self.text.bytes(), b';')
+                        continue
+                    }
+                    var kind = Kind { name: p.span, first: self.steps.len }
+                    p.eat(self.text.bytes(), b'\{')
+                    self.read_kind(mut p, mut kind)
+                    kind.count = self.steps.len - kind.first
+                    self.kinds.push(kind)
+                    p.eat(self.text.bytes(), b';')
+                }
+                _ => {}
+            }
+        }
+    }
+
+    @cold
+    fn read_kind(mut self, mut p: Pieces, mut kind: Kind)
+        needs Alloc
+    {
+        loop {
+            match p.next(self.text.bytes()) {
+                End | Sign(b'\}') => return
+                Word => {}
+                _ => continue
+            }
+            let word = part(self.text.bytes(), p.span)
+            if word == b"modifiers" && p.eat(self.text.bytes(), b'=') {
+                kind.mask = self.mask_until(mut p, b';').0
+            } else if word == b"map" && p.eat(self.text.bytes(), b'[') {
+                let (mask, is_dead) = self.mask_until(mut p, b']')
+                p.eat(self.text.bytes(), b'=')
+                p.next(self.text.bytes())
+                let level = last_number(part(self.text.bytes(), p.span))
+                self.steps.push(Step { mask, level: max(level, 1) - 1, is_dead })
+                p.finish(self.text.bytes(), b';')
+            } else if word == b"preserve" && p.eat(self.text.bytes(), b'[') {
+                let mask = self.mask_until(mut p, b']').0
+                p.eat(self.text.bytes(), b'=')
+                let keeps = self.mask_until(mut p, b';').0
+                for i in kind.first..self.steps.len {
+                    if self.steps[i].mask == mask { self.steps[i].keeps = keeps }
+                }
+            } else {
+                p.finish(self.text.bytes(), b';')
+            }
+        }
+    }
+
+    @cold
+    fn read_meanings(self, mut p: Pieces, mut meanings: Vec<Meaning>)
+        needs Alloc
+    {
+        let text = self.text.bytes()
+        loop {
+            match p.next(text) {
+                End | Sign(b'\}') => return
+                Word => {}
+                _ => continue
+            }
+            if part(text, p.span) != b"interpret" || p.next(text) != Word {
+                p.finish(text, b';')
+                continue
+            }
+            var m = Meaning { symbol: p.span }
+            if p.eat(text, b'+') && p.next(text) == Word {
+                m.how = p.span
+                if p.eat(text, b'(') { m.mask = self.mask_until(mut p, b')').0 }
+            }
+            p.eat(text, b'\{')
+            loop {
+                match p.next(text) {
+                    End | Sign(b'\}') => break
+                    Word => {}
+                    _ => continue
+                }
+                let word = part(text, p.span)
+                if word.eq_ignore_case(b"virtualModifier") &&
+                    p.eat(text, b'=') &&
+                    p.next(text) == Word
+                {
+                    m.gives = p.span
+                } else if word.eq_ignore_case(b"useModMapMods") &&
+                    p.eat(text, b'=') &&
+                    p.next(text) == Word
+                {
+                    m.first_level_only = last_number(part(text, p.span)) == 1
+                }
+                p.finish(text, b';')
+            }
+            p.eat(text, b';')
+            meanings.push(m)
+        }
+    }
+
+    @cold
+    fn read_symbols(mut self, mut p: Pieces, mut gives: Vec<(u32, u32)>)
+        needs Alloc
+    {
+        loop {
+            match p.next(self.text.bytes()) {
+                End | Sign(b'\}') => return
+                Word => {}
+                _ => continue
+            }
+            let word = part(self.text.bytes(), p.span)
+            if word == b"key" && p.next(self.text.bytes()) == Key {
+                let code = self.code_of(p.span) else { 0 }
+                if (code as usize) < self.keys.len { self.keys[code as usize] = p.at as u32 }
+            } else if word == b"modifier_map" && p.next(self.text.bytes()) == Word {
+                let mask = self.modifier(part(self.text.bytes(), p.span))
+                loop {
+                    match p.next(self.text.bytes()) {
+                        Key => {
+                            if self.code_of(p.span) is Some(code) { gives.push((code, mask)) }
+                        }
+                        End | Sign(b'\}') => break
+                        _ => {}
+                    }
+                }
+            }
+            p.finish(self.text.bytes(), b';')
+        }
+    }
+
+    @cold
+    fn key(self, code: u32) -> Key? {
+        let at = self.keys.at(code as usize)?
+        if at == 0 { return None }
+        let text = self.text.bytes()
+        var key = Key {}
+        var p = Pieces { at: at as usize }
+        p.eat(text, b'\{')
+        loop {
+            match p.next(text) {
+                End | Sign(b'\}') => break
+                Sign(b'[') => self.read_levels(mut p, mut key, 0)
+                Word => {
+                    let word = part(text, p.span)
+                    var group = 0usize
+                    let is_for_one = p.eat(text, b'[')
+                    if is_for_one {
+                        p.next(text)
+                        group = max(last_number(part(text, p.span)), 1) as usize - 1
+                        p.eat(text, b']')
+                    }
+                    p.eat(text, b'=')
+                    if group >= GROUPS { break }
+                    if word == b"symbols" && p.eat(text, b'[') {
+                        self.read_levels(mut p, mut key, group)
+                    } else if word == b"type" && p.next(text) == Quoted {
+                        for g in group..(if is_for_one { group + 1 } else { GROUPS }) {
+                            key.groups[g].kind = p.span
+                        }
+                    } else if word == b"repeat" && p.next(text) == Word {
+                        let how = part(text, p.span)
+                        key.repeats = !(how.eq_ignore_case(b"no") || how.eq_ignore_case(b"false"))
+                    } else if word.eq_ignore_case(b"virtualMods") || word.eq_ignore_case(b"vmods") {
+                        loop {
+                            if p.peek(text) == Word {
+                                p.next(text)
+                                key.gives |= self.place_of(part(text, p.span))
+                            } else if !p.eat(text, b'+') {
+                                break
+                            }
+                        }
+                    } else {
+                        p.eat(text, b'[')
+                        p.finish(text, b']')
+                    }
+                }
+                _ => {}
+            }
+        }
+        Some(key)
+    }
+
+    fn place_of(self, name: [u8]) -> u32 {
+        for (i, m) in self.modifiers.iter().enumerate() {
+            if i < 32 && part(self.text.bytes(), m.name) == name { return 1 << i as u32 }
+        }
+        0
+    }
+
+    fn read_levels(self, mut p: Pieces, mut key: Key, group: usize) {
+        if group >= GROUPS { return }
+        key.count = max(key.count, group + 1)
+        var level = 0usize
+        var depth = 0usize
+        loop {
+            match p.next(self.text.bytes()) {
+                End | Sign(b']') => break
+                Sign(b'\{') => depth += 1
+                Sign(b'\}') => depth -|= 1
+                Sign(b',') => { if depth == 0 { level += 1 } }
+                Word => {
+                    if level < LEVELS && key.groups[group].levels[level].to == 0 {
+                        key.groups[group].levels[level] = p.span
+                        key.groups[group].count = level + 1
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn settle(mut self, meanings: [Meaning], gives: [(u32, u32)]) {
+        for (code, mask) in gives {
+            let key = self.key(code) else { continue }
+            for i in 0..min(self.modifiers.len, 32) {
+                if key.gives >> i as u32 & 1 == 1 { self.modifiers[i].mask |= mask }
+            }
+            for g in 0..key.count {
+                for level in 0..key.groups[g].count {
+                    let name = self.means(
+                        meanings,
+                        key.groups[g].levels[level],
+                        g == 0 && level == 0,
+                        mask
+                    ) else { continue }
+                    for i in 0..self.modifiers.len {
+                        let text = self.text.bytes()
+                        if part(text, self.modifiers[i].name) == part(text, name) {
+                            self.modifiers[i].mask |= mask
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn means(self, meanings: [Meaning], symbol: Span, is_first: bool, mask: u32) -> Span? {
+        let text = self.text.bytes()
+        let wanted = part(text, symbol)
+        if wanted == b"NoSymbol" { return None }
+        for m in meanings {
+            if part(text, m.symbol) != wanted && part(text, m.symbol) != b"Any" { continue }
+            let how = part(text, m.how)
+            let fits = if how.eq_ignore_case(b"AnyOf") {
+                mask & m.mask != 0
+            } else if how.eq_ignore_case(b"NoneOf") {
+                mask & m.mask == 0
+            } else if how.eq_ignore_case(b"AllOf") {
+                mask & m.mask == m.mask
+            } else if how.eq_ignore_case(b"Exactly") {
+                mask == m.mask
+            } else {
+                true
+            }
+            if fits {
+                return if m.gives.to == 0 || m.first_level_only && !is_first {
+                    None
+                } else {
+                    Some(m.gives)
+                }
+            }
+        }
+        None
+    }
+
+    fn symbol_at(self, group: Group, level: usize) -> u32 {
+        if level >= group.count { return NO_SYMBOL }
+        symbol_named(str.from_utf8_prefix(part(self.text.bytes(), group.levels[level])))
+    }
+
+    fn natural_kind(self, group: Group) -> str
+        needs Alloc
+    {
+        if group.count <= 1 { return "ONE_LEVEL" }
+        let (a, b) = (self.symbol_at(group, 0), self.symbol_at(group, 1))
+        let has_case = is_pair(a, b)
+        let is_pad = is_on_pad(a) || is_on_pad(b)
+        if group.count == 2 {
+            return if has_case { "ALPHABETIC" } else if is_pad { "KEYPAD" } else { "TWO_LEVEL" }
+        }
+        if has_case {
+            let (c, d) = (self.symbol_at(group, 2), self.symbol_at(group, 3))
+            return if is_pair(c, d) { "FOUR_LEVEL_ALPHABETIC" } else { "FOUR_LEVEL_SEMIALPHABETIC" }
+        }
+        if is_pad { "FOUR_LEVEL_KEYPAD" } else { "FOUR_LEVEL" }
+    }
+
+    fn level_of(self, group: Group, modifiers: u32) -> (usize, u32)
+        needs Alloc
+    {
+        let text = self.text.bytes()
+        let wanted = if group.kind.to != 0 {
+            part(text, group.kind)
+        } else {
+            self.natural_kind(group).bytes()
+        }
+        for kind in self.kinds {
+            if part(text, kind.name) != wanted { continue }
+            let held = modifiers & kind.mask
+            for i in kind.first..kind.first + kind.count {
+                let step = self.steps[i]
+                if !step.is_dead && step.mask == held {
+                    return (step.level as usize, kind.mask & ~step.keeps)
+                }
+            }
+            return (0, kind.mask)
+        }
+        (0, 0)
+    }
+
+    pub fn has(mut self, code: u32) -> bool
+        needs Alloc
+    {
+        self.read()
+        self.keys.at(code as usize) is Some(at) && at != 0
+    }
+
+    pub fn repeats(mut self, code: u32) -> bool
+        needs Alloc
+    {
+        self.read()
+        let key = self.key(code) else { return false }
+        key.repeats &&
+            !(0..key.groups[0].count).any(|level| is_modifier(self.symbol_at(key.groups[0], level)))
+    }
+
+    pub fn symbol(mut self, code: u32, modifiers: u32, group: u32) -> Found
+        needs Alloc
+    {
+        self.read()
+        let key = self.key(code) else { return Found {} }
+        if key.count == 0 { return Found {} }
+        let group = key.groups[group as usize % key.count]
+        let (level, used) = self.level_of(group, modifiers)
+        var symbol = self.symbol_at(group, level)
+        if modifiers & LOCK != 0 && used & LOCK == 0 { symbol = upper(symbol) }
+        Found { symbol, used }
+    }
+}
+
+pub fn upper(symbol: u32) -> u32
+    needs Alloc
+{
+    let c = char_of(symbol) else { return symbol }
+    let u = if c == 'ß' { 'ẞ' as u32 } else { uppercase_of(c as u32) }
+    if u == c as u32 { symbol } else if u < 0x100 { u } else { DIRECT + u }
+}
+
+fn is_pair(a: u32, b: u32) -> bool
+    needs Alloc
+{
+    let small = char_of(a) else { return false }
+    let large = char_of(b) else { return false }
+    let (small, large) = (small as u32, large as u32)
+    uppercase_of(small) != small && uppercase_of(large) == large && lowercase_of(large) != large
+}
+
+fn is_on_pad(symbol: u32) -> bool { symbol >= 0xff80 && symbol <= 0xffbd }
+
+pub fn is_modifier(symbol: u32) -> bool {
+    symbol >= 0xffe1 && symbol <= 0xffee ||
+        symbol >= 0xfe01 && symbol <= 0xfe13 ||
+        symbol == 0xff7e ||
+        symbol == 0xff7f
+}
+
+pub fn is_dead(symbol: u32) -> bool { symbol >= 0xfe50 && symbol <= 0xfe93 }
+
+@derive(Eq, Debug)
+pub enum Composed {
+    Alone
+    Waiting
+    Gives(String)
+    Nothing
+}
+
+pub struct Compose {
+    files: Vec<String> = []
+    begun: Vec<Vec<String>> = []
+}
+
+fn names_of(symbol: u32) -> Vec<String>
+    needs Alloc
+{
+    var names: Vec<String> = []
+    each_name(|name, s, _| {
+        if s == symbol { names.push(name.to_string()) }
+        false
+    })
+    if char_of(symbol) is Some(c) {
+        names.push("U{c as u32:04X}".to_string())
+        names.push("U{c as u32:X}".to_string())
+    }
+    names
+}
+
+fn quoted(rest: [u8]) -> String?
+    needs Alloc
+{
+    let from = rest.find(b'"')? + 1
+    var out = String.new()
+    var bytes: Vec<u8> = []
+    var i = from
+    while i < rest.len && rest[i] != b'"' {
+        if rest[i] == b'\\' && i + 1 < rest.len {
+            i += 1
+            if rest[i].is_digit() {
+                var code = 0u32
+                while i < rest.len && rest[i].is_digit() && code < 32 {
+                    code = code * 8 + (rest[i] - b'0') as u32
+                    i += 1
+                }
+                bytes.push((code & 0xff) as u8)
+                continue
+            }
+            bytes.push(if rest[i] == b'n' { b'\n' } else { rest[i] })
+        } else {
+            bytes.push(rest[i])
+        }
+        i += 1
+    }
+    out.push_str(str.from_utf8(bytes)?)
+    Some(move out)
+}
+
+impl Compose {
+    pub fn has_files(self) -> bool { self.files.len > 0 }
+    pub fn add_file(mut self, move text: String)
+        needs Alloc
+    {
+        self.files.push(move text)
+    }
+    pub fn is_begun(self) -> bool { self.begun.len > 0 }
+    pub fn stop(mut self) { self.begun.clear() }
+    pub fn starts(self, symbol: u32) -> bool { is_dead(symbol) || symbol == MULTI_KEY }
+
+    pub fn next(mut self, symbol: u32) -> Composed
+        needs Alloc
+    {
+        if is_modifier(symbol) { return if self.is_begun() { Waiting } else { Alone } }
+        if !self.is_begun() && !self.starts(symbol) { return Alone }
+        self.begun.push(names_of(symbol))
+        var goes_on = false
+        for text in self.files {
+            for line in text.bytes().lines() {
+                match self.compare(line) {
+                    Longer => goes_on = true
+                    Whole(text) => {
+                        self.begun.clear()
+                        return Gives(move text)
+                    }
+                    Other => {}
+                }
+            }
+        }
+        if goes_on { return Waiting }
+        self.begun.clear()
+        Nothing
+    }
+
+    fn compare(self, line: [u8]) -> Match
+        needs Alloc
+    {
+        if line.len == 0 || line[0] != b'<' { return Other }
+        var at = 0usize
+        for names in self.begun {
+            while at < line.len && line[at].is_space() { at += 1 }
+            if at >= line.len || line[at] != b'<' { return Other }
+            let end = line[at..].find(b'>') else { return Other }
+            let name = line[at + 1..at + end]
+            if !names.iter().any(|n| n.bytes() == name) { return Other }
+            at += end + 1
+        }
+        while at < line.len && line[at].is_space() { at += 1 }
+        if at >= line.len { return Other }
+        if line[at] == b'<' { return Longer }
+        if line[at] != b':' { return Other }
+        if quoted(line[at..]) is Some(text) { Whole(text.clone()) } else { Other }
+    }
+}
+
+enum Match {
+    Other
+    Longer
+    Whole(String)
+}
+
+test "names give symbols and symbols letters" {
+    expect symbol_named("a") == 0x61
+    expect symbol_named("Cyrillic_a") == 0x6c1
+    expect char_of(0x6c1) == Some('а')
+    expect char_of(symbol_named("EuroSign")) == Some('€')
+    expect symbol_named("U20BD") == 0x10020bd
+    expect char_of(0x10020bd) == Some('₽')
+    expect char_of(symbol_named("KP_7")) == Some('7')
+    expect char_of(symbol_named("Return")) == None
+    expect symbol_named("dead_acute") == 0xfe51
+    expect symbol_named("zzz") == NO_SYMBOL
+    expect upper(symbol_named("odiaeresis")) == 0xd6
+}
+
+const SMALL: str = r#"xkb_keymap {
+xkb_keycodes "x" { minimum = 8; maximum = 255;
+    <AD01> = 24; <AD03> = 26; <CAPS> = 66; <LFSH> = 50; <LVL3> = 92; <NMLK> = 77; <KP7> = 79; <AC10> = 47; <RALT> = 108;
+    indicator 1 = "Caps Lock"; alias <ALGR> = <RALT>; };
+xkb_types "x" { virtual_modifiers NumLock,Alt,LevelThree;
+    type "ONE_LEVEL" { modifiers= none; level_name[Level1]= "Any"; };
+    type "TWO_LEVEL" { modifiers= Shift; map[Shift]= Level2; };
+    type "ALPHABETIC" { modifiers= Shift+Lock; map[Shift]= Level2; map[Lock]= Level2; };
+    type "KEYPAD" { modifiers= Shift+NumLock; map[Shift]= Level2; map[NumLock]= Level2; };
+    type "FOUR_LEVEL_SEMIALPHABETIC" { modifiers= Shift+Lock+LevelThree; map[Shift]= 2; map[Lock]= 2;
+        map[LevelThree]= 3; map[Shift+LevelThree]= 4; preserve[Lock+LevelThree]= Lock; map[Lock+LevelThree]= 3; }; };
+xkb_compatibility "x" { virtual_modifiers NumLock,Alt,LevelThree; interpret.repeat= False;
+    interpret Num_Lock+AnyOf(all) { virtualModifier= NumLock; action= LockMods(modifiers=NumLock); };
+    interpret ISO_Level3_Shift+AnyOf(all) { virtualModifier= LevelThree; useModMapMods=level1; }; };
+xkb_symbols "x" { name[Group1]="German"; name[Group2]="Russian";
+    key <AD01> { symbols[Group1]= [ q, Q, at ], symbols[Group2]= [ Cyrillic_shorti, Cyrillic_SHORTI ] };
+    key <AD03> { [ e, E, EuroSign, NoSymbol ] };
+    key <AC10> { [ odiaeresis, Odiaeresis ] };
+    key <KP7> { [ KP_Home, KP_7 ] }; key <NMLK> { [ Num_Lock ] }; key <LFSH> { [ Shift_L ] };
+    key <ALGR> { type= "ONE_LEVEL", [ ISO_Level3_Shift ] }; key <CAPS> { repeat= No, [ Caps_Lock ] };
+    modifier_map Shift { <LFSH> }; modifier_map Lock { <CAPS> }; modifier_map Mod2 { <NMLK> };
+    modifier_map Mod5 { <RALT> }; };
+};"#
+
+test "a layout is read as the system writes it" {
+    var map = Keymap.new(SMALL.to_string())
+    var say = |code: u32, held: u32, group: u32| char_of(
+        map.symbol(code, held, group).symbol
+    ) else { '-' }
+    expect say(24, 0, 0) == 'q'
+    expect say(24, SHIFT, 0) == 'Q'
+    expect say(24, LOCK, 0) == 'Q'
+    expect say(24, 0x80, 0) == '@'
+    expect say(24, 0, 1) == 'й'
+    expect say(24, SHIFT, 1) == 'Й'
+    expect say(26, 0x80, 0) == '€'
+    expect say(26, 0x80, 1) == '€'
+    expect say(47, LOCK, 0) == 'Ö'
+    expect say(79, 0, 0) == '-'
+    expect say(79, 0x10, 0) == '7'
+    expect map.mask_of("LevelThree") == 0x80
+    expect map.mask_of("NumLock") == 0x10
+    expect map.repeats(24) && !map.repeats(66) && !map.repeats(50) && !map.repeats(200)
+}
+
+test "keys that wait for the next one" {
+    var compose = Compose {}
+    compose.add_file(
+        "# rules\n<dead_acute> <e> : \"é\" eacute\n<Multi_key> <less> <3> : \"♥\" U2665\n<Multi_key> <b> : \"\\142\\\"\"\n".to_string()
+    )
+    expect compose.next(0x65) == Alone
+    expect compose.next(0xfe51) == Waiting
+    expect compose.next(0xffe1) == Waiting
+    expect compose.next(0x65) == Gives("é")
+    expect compose.next(0xff20) == Waiting
+    expect compose.next(0x3c) == Waiting
+    expect compose.next(0x33) == Gives("♥")
+    expect compose.next(0xfe51) == Waiting
+    expect compose.next(0x78) == Nothing
+    expect !compose.is_begun()
+    expect compose.next(0xff20) == Waiting
+    expect compose.next(0x62) == Gives("b\"")
+}
