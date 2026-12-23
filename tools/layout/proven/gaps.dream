@@ -274,7 +274,8 @@ pub ghost fn a_run_sees_it(
 }
 
 pub ghost fn is_whole(t: Tree, s: Sense, n: usize) -> bool {
-    n < t.store.batches.len &&
+    0 < n &&
+        n < t.store.batches.len &&
         t.store.batches.len <= BATCHES &&
         0 <= s.list[n] &&
         is_in_order(t.store.batches[n]) &&
@@ -509,6 +510,7 @@ pub ghost fn when_one_comes(
         (e.shape == GROUP) == (t.level[n] > 0) &&
         !leads_to(t.open, e.shape as i64, e.link as i64, n) &&
         t.open[0]
+    requires e.shape == GROUP implies e.link != NONE
     requires fits(
         t.open,
         s,
@@ -985,6 +987,7 @@ pub ghost fn when_it_took_on(
         (at == 0 implies k <= s.base[n]) &&
         is_resized(s, now, n, s.base[n] - (if at == 0 { k } else { 0 }), s.size[n] + k)
     requires g.m == m as i64 && g.r == r as i64 + (if at == 0 { 0 } else { 1 }) && g.k == k
+    requires e.shape == GROUP implies e.link != NONE
     requires (e.shape == GROUP) == (t.level[n] > 0) &&
         !leads_to(t.open, e.shape as i64, e.link as i64, n) &&
         fits(

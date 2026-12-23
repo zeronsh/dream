@@ -614,3 +614,16 @@ pub ghost fn a_held_one_is_not_empty(t: Tree, s: Sense, g: Gap, x: usize, q: usi
 {
     all_tells(t, s, g, x, q)
 }
+
+pub ghost fn the_run_is_known(t: Tree, s: Sense, g: Gap, x: usize)
+    requires all_hold(t, s, g) && x < t.store.batches.len
+    ensures t.store.batches[x].count as usize > FULL implies
+        t.level[x] == 0 &&
+            t.store.batches[x].name as usize + t.store.batches[x].count as usize <=
+                16 * t.names.dir.len &&
+            forall y in 0..0x8000_0000: t.store.batches[x].name as usize <= y &&
+                y < t.store.batches[x].name as usize + t.store.batches[x].count as usize implies
+                !t.out[y]
+{
+    assert is_known_run(t, x)
+}
