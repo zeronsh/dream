@@ -1,7 +1,7 @@
 use names.collect.collect
 use names.load.{Loaded, load}
 use names.resolve.resolve
-use diag.{Collected, Diag, Report, render, sort_diags, write_line}
+use diag.{Collected, Diag, Ignored, Report, render, sort_diags, write_line}
 use dump.{token_lines, tree_lines}
 use format.format.format
 use source.{Source, Sources}
@@ -13,7 +13,7 @@ struct Usage
 
 impl Display for Usage {
     fn fmt(self, mut out: Fmt) {
-        out.write("usage: dreamfront tokens|tree|fmt|parse|lines|verdict FILE..\n       dreamfront fmt-WIDTH FILE..\n       dreamfront names STD FILE")
+        out.write("usage: dreamfront tokens|tree|fmt|parse|lines|verdict FILE..\n       dreamfront fmt-WIDTH FILE..\n       dreamfront names STD FILE\n       dreamfront passes ROUNDS FILE..")
     }
 }
 
@@ -54,8 +54,43 @@ fn check_names(std_root: str, path: str)
     for d in diags { Out.println(write_line(d, sources)) }
 }
 
+fn best(rounds: usize, files: [Source], work: fn(Source) -> usize) -> (u64, usize)
+    needs Clock
+{
+    var least = u64.MAX
+    var made = 0usize
+    for _ in 0..rounds {
+        let start = Clock.now()
+        made = 0
+        for file in files { made += work(file) }
+        least = min(least, Clock.now().since(start).as_nanos() as u64)
+    }
+    (least, made)
+}
+
+fn passes(rounds: usize, files: [Source])
+    needs Names, Out, Clock
+{
+    provide Report = Ignored
+    let lexed = best(rounds, files, |file| {
+        provide Alloc = Arena(1.mib)
+        lex(file).tokens.len
+    })
+    let parsed = best(rounds, files, |file| {
+        provide Alloc = Arena(1.mib)
+        parse_file(file).exprs.len
+    })
+    let formatted = best(rounds, files, |file| {
+        provide Alloc = Arena(1.mib)
+        match format(file) { Some(text) => text.len, None => 0 }
+    })
+    for (name, (time, made)) in [("lex", lexed), ("parse", parsed), ("format", formatted)] {
+        Out.println("{name:<7}{time as f64 / 1e6:>9.2} ms{made:>9}")
+    }
+}
+
 fn main(args: [str])
-    needs Fs, Out, Err
+    needs Fs, Out, Err, Clock
     fails IoError, Usage
 {
     provide Alloc = Arena(1.mib)
@@ -66,6 +101,12 @@ fn main(args: [str])
     if command == "names" {
         if args.len != 4 { fail Usage }
         check_names(args[2], args[3])?
+        return
+    }
+    if command == "passes" {
+        let rounds = args.at(2) else { fail Usage }
+        for path in args[3..] { sources.add(path, path, Fs.read_text(path)?) }
+        passes(rounds.to_usize() else { fail Usage }, sources.files)
         return
     }
     for path in args[2..] { sources.add(path, path, Fs.read_text(path)?) }

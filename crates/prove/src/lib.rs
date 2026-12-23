@@ -10,6 +10,7 @@ mod memory;
 pub mod ledger;
 mod locate;
 mod ops;
+mod parts;
 mod quick;
 pub mod rat;
 mod report;
@@ -493,6 +494,13 @@ fn orders<'s>(sh: &'s Shared, options: Options) -> impl Iterator<Item = DefId> +
     sh.p.impls.iter().filter(move |(d, i)| d.0 as usize >= options.first && !sh.is_std(**d) && of_order(&i.of)).map(|(d, _)| *d)
 }
 
+fn lawful_orders<'p>(sh: &'p Shared<'p>, all: &[DefId]) -> Vec<(DefId, bool, Reads)> {
+    par_map(all.len(), 1, |i| {
+        let (lawful, reads) = separately(|| law::lawful(sh, all[i]));
+        (all[i], lawful, reads)
+    })
+}
+
 fn note_types(t: Ty, all: &mut FxHashSet<DefId>) {
     t.any(&mut |t| {
         if let TyKind::Adt(d, _) = t.kind() {
@@ -593,10 +601,10 @@ impl Kept {
     fn unlawful_now(&self, sh: &Shared, options: Options) -> Option<FxHashSet<DefId>> {
         let known: FxHashMap<DefId, bool> = self.orders.iter().map(|o| (o.0, o.1)).collect();
         let mut unlawful = FxHashSet::default();
-        for d in orders(sh, options) {
-            if !known.get(&d).copied().unwrap_or_else(|| law::lawful(sh, d)) {
-                note_types(sh.p.impls[&d].ty, &mut unlawful);
-            }
+        let (old, new): (Vec<DefId>, Vec<DefId>) = orders(sh, options).partition(|d| known.contains_key(d));
+        let new = lawful_orders(sh, &new).into_iter().map(|(d, lawful, _)| (d, lawful));
+        for (d, _) in old.into_iter().map(|d| (d, known[&d])).chain(new).filter(|(_, lawful)| !lawful) {
+            note_types(sh.p.impls[&d].ty, &mut unlawful);
         }
         let stays = |d: &&DefId| (d.0 as usize) < self.defs && sh.p.adts.contains_key(*d);
         let same = sh.p.unlawful.symmetric_difference(&unlawful).find(stays).is_none();
@@ -622,8 +630,7 @@ pub fn prove_and_keep(p: &mut Program, options: Options, cache: Option<&dyn Proo
     let (results, closures) = prove_each(&sh, &work, options, cache);
     let mut unlawful = FxHashSet::default();
     let mut found = vec![];
-    for d in orders(&sh, options) {
-        let (lawful, reads) = separately(|| law::lawful(&sh, d));
+    for (d, lawful, reads) in lawful_orders(&sh, &orders(&sh, options).collect::<Vec<_>>()) {
         found.push((d, lawful, reads));
         if !lawful {
             note_types(p.impls[&d].ty, &mut unlawful);

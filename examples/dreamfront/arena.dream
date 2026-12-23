@@ -75,6 +75,9 @@ impl<T> Table<T> {
     {
         Table { rows: Vec.with_capacity(count) }
     }
+    pub fn len(self) -> usize {
+        self.rows.len
+    }
     @inline
     pub fn push(mut self, move row: T) -> Id<T>
         needs Alloc

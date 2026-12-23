@@ -1,0 +1,53 @@
+mod common;
+
+use common::modes;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn number(name: &str, otherwise: usize) -> usize {
+    std::env::var(name).map_or(otherwise, |v| v.parse().unwrap())
+}
+
+fn run(mut command: Command, what: &str) -> Output {
+    let out = command.output().unwrap();
+    assert!(out.status.success(), "{what}\n{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    out
+}
+
+fn made(lines: usize, seed: usize) -> PathBuf {
+    let folder = std::env::temp_dir().join(format!("dream-packages-{}-{seed}", std::process::id()));
+    let maker = concat!(env!("CARGO_MANIFEST_DIR"), "/../../bench/compile/packages.py");
+    let mut python = Command::new("python3");
+    python.arg(maker).arg(lines.to_string()).arg(&folder).arg(seed.to_string());
+    run(python, "the package cannot be made");
+    folder
+}
+
+fn dream(args: &[&str], main: &Path) -> Command {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_dream"));
+    c.args(args).arg("--no-cache").arg(main);
+    c
+}
+
+#[test]
+fn packages_of_many_modules_give_what_their_model_gives() {
+    let (lines, first) = (number("DREAM_LINES", 4000), number("DREAM_FUZZ_FROM", 1));
+    for seed in first..first + number("DREAM_FUZZ", 3) {
+        let folder = made(lines, seed);
+        let main = folder.join("dream/main.dream");
+        let expected = std::fs::read(folder.join("dream/main.expect")).unwrap();
+        let mut built = vec![];
+        for mode in modes(&["--debug", "--release"]) {
+            let flag = if mode == "--debug" { "--diagnostics=brief" } else { "--release" };
+            for jobs in ["1", "8"] {
+                let program = folder.join(format!("program{mode}{jobs}"));
+                run(dream(&["build", flag, "-j", jobs, "-o", program.to_str().unwrap()], &main), &format!("seed {seed} {mode} does not compile"));
+                built.push(std::fs::read(&program).unwrap());
+                assert!(run(Command::new(&program), &format!("seed {seed} {mode} stops")).stdout == expected, "seed {seed} {mode} gives something else");
+            }
+        }
+        assert!(built.chunks(2).all(|two| two[0] == two[1]), "seed {seed} depends on the number of threads");
+        assert!(run(dream(&["run", "--interp"], &main), &format!("seed {seed} stops in the interpreter")).stdout == expected, "seed {seed} gives something else in the interpreter");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+}

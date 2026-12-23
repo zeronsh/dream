@@ -94,6 +94,9 @@ pub fn lawful<'p>(sh: &'p Shared<'p>, im: DefId) -> bool {
             return false;
         }
         let Some(f) = method(if total { "cmp" } else { "eq" }) else { return false };
+        if !total && crate::parts::compares_parts(sh, &i.generics.bounds, f) {
+            return true;
+        }
         let info = sh.info(f);
         if !info.inline || info.recursive {
             return false;

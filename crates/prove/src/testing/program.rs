@@ -420,3 +420,29 @@ fn main() {}
         assert_eq!(first, answers(&mut own[k..].iter().chain(&own[..k]).rev().copied()));
     }
 }
+
+#[test]
+fn a_comparison_part_by_part_is_lawful_and_nothing_that_only_looks_like_one() {
+    let variants: String = (0..300).map(|i| format!("    V{i} {{ a: u64, b: u32 }}\n")).collect();
+    let arms: String = (0..300).map(|i| format!("            (V{i} {{ a: a0, b: a1 }}, V{i} {{ a: b0, b: b1 }}) => a0 == b0 && a1 == b1\n")).collect();
+    let small = |name: &str, arms: &str| format!("enum {name} {{\n    A(u64, u64)\n    B(u64)\n    C\n}}\nimpl Eq for {name} {{\n    fn eq(self, other: {name}) -> bool {{\n        match (self, other) {{\n{arms}        }}\n    }}\n}}\n");
+    let of = |arm: &str| format!("            {arm}\n            (B(x), B(y)) => x == y\n            _ => false\n");
+    let mut text = format!("enum Large {{\n{variants}}}\nimpl Eq for Large {{\n    fn eq(self, other: Large) -> bool {{\n        match (self, other) {{\n{arms}            _ => false\n        }}\n    }}\n}}\n");
+    text += &small("Whole", &of("(A(x, p), A(y, q)) => x == y && p == q"));
+    text += &small("Partly", &of("(A(x, _), A(y, _)) => x == y"));
+    text += &small("Crossed", &of("(A(x, p), A(y, q)) => x == q && p == y"));
+    text += &small("Uneven", &of("(A(x, _), A(_, q)) => x == q"));
+    text += &small("Guarded", &of("(A(x, p), A(y, q)) if p < 7 => x == y"));
+    text += &small("Mixed", &of("(A(x, _), B(y)) => x == y"));
+    text += &small("Open", "            (A(x, p), A(y, q)) => x == y && p == q\n            _ => true\n");
+    text += "struct Near { at: i64 }\nimpl Eq for Near {\n    fn eq(self, other: Near) -> bool { self.at - other.at < 5 && other.at - self.at < 5 }\n}\n";
+    text += "struct OfNear { at: i64, near: Near }\nimpl Eq for OfNear {\n    fn eq(self, other: OfNear) -> bool { self.at == other.at && self.near == other.near }\n}\n";
+    text += "struct Turned { a: i64, b: i64 }\nimpl Eq for Turned {\n    fn eq(self, other: Turned) -> bool { self.a == other.b && self.b == other.a }\n}\n";
+    text += "struct Alone { a: i64, b: i64 }\nimpl Eq for Alone {\n    fn eq(self, other: Alone) -> bool { self.a == self.b && self.b == other.b }\n}\nfn main() {}\n";
+    let (p, sm, diags) = load("program", &text, false);
+    assert!(diags.is_empty(), "{}", diags.iter().map(|d| d.render(&sm, false)).collect::<String>());
+    let sh = Shared::new(&p);
+    let mut lawful: Vec<&str> = p.impls.iter().filter(|(d, _)| !sh.is_std(**d) && crate::law::lawful(&sh, **d)).map(|(_, i)| p.defs[i.ty.as_adt().unwrap().0].name.as_str()).collect();
+    lawful.sort_unstable();
+    assert_eq!(lawful, ["Large", "Partly", "Whole"]);
+}

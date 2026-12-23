@@ -52,6 +52,12 @@ impl Report for Collected {
     }
 }
 
+pub struct Ignored
+
+impl Report for Ignored {
+    fn add(self, d: Diag) {}
+}
+
 pub fn sort_diags(mut all: Vec<Diag>) {
     all.sort_by(|a, b| (a.span.lo, a.span.hi, a.code).cmp((b.span.lo, b.span.hi, b.code)))
 }
