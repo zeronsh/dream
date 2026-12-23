@@ -3,6 +3,7 @@ use crate::cfg::reverse_postorder;
 use crate::*;
 
 pub const LARGEST: u32 = 32;
+const FAR: i32 = i32::MAX - 64;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Source {
@@ -230,9 +231,32 @@ impl Lowerer<'_> {
             self.b.ins(op)
         }))
     }
+    fn near(&mut self, op: Inst) -> Inst {
+        use Inst::*;
+        let (Load(ty, p, o, _) | MaskLoad(ty, _, p, o, _)) = op else {
+            let (Store(v, p, o, _) | MaskStore(v, _, p, o, _)) = op else { return op };
+            return if o > FAR { self.based(op, p, o, self.ty(v)) } else { op };
+        };
+        if o > FAR { self.based(op, p, o, ty) } else { op }
+    }
+    fn based(&mut self, op: Inst, p: Value, o: i32, ty: Type) -> Inst {
+        use Inst::*;
+        if !ty.is_vector() {
+            return op;
+        }
+        let p = self.b.ins(Inst::Addr { base: p, index: Value::NONE, scale: 1, disp: o });
+        match op {
+            Load(ty, _, _, m) => Load(ty, p, 0, m),
+            MaskLoad(ty, k, _, _, m) => MaskLoad(ty, k, p, 0, m),
+            Store(v, _, _, m) => Store(v, p, 0, m),
+            MaskStore(v, k, _, _, m) => MaskStore(v, k, p, 0, m),
+            _ => op,
+        }
+    }
     fn lower(&mut self, op: Inst, result: Value, count: u32) -> Out {
         use Inst::*;
         let to = if result.is_some() { self.ty(result) } else { Type::B1 };
+        let op = self.near(op);
         match op {
             MaskLoad(ty, k, p, o, m) if self.wide(ty) => {
                 let k = self.halves[k];
