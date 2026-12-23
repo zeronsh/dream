@@ -138,7 +138,7 @@ fn world(f: &Function, n: &Nest, top: LoopId) -> Option<World> {
 }
 
 fn fitting(f: &Function, n: &Nest, top: LoopId, limit: i128, mut words: Vec<(LoopId, InstId, Value)>, others: &[(LoopId, Block, Value)]) -> Option<World> {
-    if !f.attrs.narrow || words.is_empty() || others.is_empty() {
+    if !f.attrs.narrow || words.is_empty() {
         return None;
     }
     let latch = |l: LoopId| n.shape[l].as_ref().unwrap().latch;
