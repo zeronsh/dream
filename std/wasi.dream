@@ -1,0 +1,906 @@
+use std.intrinsics.{addr_of, addr_of_mut, host_call, int_to_ptr, size_of, slice_ptr, thread_ptr}
+use std.rt.{c_bytes}
+use std.traits.{max, min}
+use std.wasm
+use std.wasm.{as_on_linux, environment, lacks_call, map, needed, unmap}
+
+const KNOWN_WORD: usize = 253
+const HERE: usize = -100 as usize
+const LONGEST: usize = 4096
+const ROOM: usize = 32768
+const UNKNOWN_FOLDER: [u8] = b"/."
+const LONGEST_NAME: usize = 255
+const MOST_LINKS: usize = 40
+
+const NOT_PERMITTED: isize = -1
+const NOT_FOUND: isize = -2
+const NO_SUCH_FILE: isize = -9
+const NOT_ALLOWED: isize = -13
+const NOT_A_FOLDER: isize = -20
+const IS_A_FOLDER: isize = -21
+const INVALID: isize = -22
+const TOO_LONG: isize = -36
+const NOT_OFFERED: isize = -38
+const TOO_MANY_LINKS: isize = -40
+const PAST_THE_LAST: isize = -6
+const TOO_LARGE_FOR_A_WORD: isize = -75
+const NOT_SUPPORTED: isize = -95
+
+const FOLDER: u8 = 3
+const LINK: u8 = 7
+const CHARACTERS: u8 = 2
+
+const MAY_READ: u64 = 1 << 1 | 1 << 14
+const MAY_WRITE: u64 = 1 << 0 | 1 << 6 | 1 << 8 | 1 << 22
+const MAY_SEEK: u64 = 1 << 2 | 1 << 5
+
+struct Opened {
+    rights: u64
+    fd: usize
+    name: [u8]
+}
+
+struct Listed {
+    next: u64
+    fd: usize
+    is_used: usize
+}
+
+struct Known {
+    opened: usize
+    count: usize
+    listed: usize
+    slots: usize
+    listing: usize
+    here_len: usize
+    here: [u8; 4096]
+    first: [u8; 12288]
+    second: [u8; 12288]
+    room: [u8; 32768]
+}
+
+struct Spot {
+    rights: u64
+    fd: usize
+    at: usize
+    len: usize
+    problem: isize
+}
+
+struct About {
+    device: u64
+    number: u64
+    kind: u8
+    names: u64
+    size: u64
+    read: u64
+    written: u64
+    changed: u64
+}
+
+fn known() -> ptr<Known> {
+    let word = thread_ptr().add(KNOWN_WORD)
+    if word.load() == 0 { find_out() }
+    int_to_ptr<Known>(word.load())
+}
+
+fn copy(to: usize, from: usize, len: usize) {
+    int_to_ptr<u8>(to).copy_from(int_to_ptr<u8>(from), len)
+}
+
+fn move_up(to: usize, from: usize, len: usize) {
+    var left = len
+    while left > 0 {
+        left -= 1
+        int_to_ptr<u8>(to + left).store(int_to_ptr<u8>(from + left).load())
+    }
+}
+
+fn byte(at: usize) -> u8 { int_to_ptr<u8>(at).load() }
+
+fn without_last_slash(name: [u8]) -> [u8] {
+    if name.len > 0 && name[name.len - 1] == b'/' { name[..name.len - 1] } else { name }
+}
+
+fn start_folder() -> [u8] {
+    let names = environment()
+    var i = 0usize
+    while names.add(i).load() != 0 {
+        let line = c_bytes(names.add(i).load())
+        if line.starts_with(b"PWD=/") && line.len < LONGEST { return without_last_slash(line[4..]) }
+        i += 1
+    }
+    UNKNOWN_FOLDER
+}
+
+fn is_unknown(k: ptr<Known>) -> bool {
+    wasm.bytes_at(addr_of(k.place().here).address(), addr_of(k.place().here_len).load()) ==
+        UNKNOWN_FOLDER
+}
+
+@cold
+@noinline
+fn find_out() {
+    const FIRST: usize = 3
+    let at = needed(size_of<Known>())
+    thread_ptr().add(KNOWN_WORD).store(at)
+    let k = int_to_ptr<Known>(at)
+    let here = start_folder()
+    copy(addr_of(k.place().here).address(), slice_ptr(here).address(), here.len)
+    addr_of(k.place().here_len).store(here.len)
+    var (count, bytes) = (0usize, 0usize)
+    var about = [0usize; 2]
+    while prestat(FIRST + count, addr_of_mut(mut about).address()) == 0 {
+        bytes += about[1] + here.len + 1
+        count += 1
+    }
+    if count == 0 { return }
+    let list = int_to_ptr<Opened>(needed(count * size_of<Opened>() + bytes))
+    var to = list.address() + count * size_of<Opened>()
+    for i in 0..count {
+        let fd = FIRST + i
+        prestat(fd, addr_of_mut(mut about).address())
+        let start = to
+        var name = start + here.len + 1
+        host_call<(usize, usize, usize), u32>("fd_prestat_dir_name@wasi_snapshot_preview1", (
+            fd,
+            name,
+            about[1]
+        ))
+        var len = about[1]
+        while len > 0 && byte(name + len - 1) == 0 { len -= 1 }
+        if len > 0 && byte(name) == b'/' {
+            if byte(name + len - 1) == b'/' { len -= 1 }
+        } else {
+            while len >= 2 && byte(name) == b'.' && byte(name + 1) == b'/' {
+                name += 2
+                len -= 2
+            }
+            if len == 1 && byte(name) == b'.' { len = 0 }
+            if len > 0 && byte(name + len - 1) == b'/' { len -= 1 }
+            copy(start, slice_ptr(here).address(), here.len)
+            var end = start + here.len
+            if len > 0 {
+                int_to_ptr<u8>(end).store(b'/')
+                copy(end + 1, name, len)
+                end += len + 1
+            }
+            name = start
+            len = end - start
+        }
+        list.add(i).store(Opened {
+            rights: rights_inside(fd),
+            fd,
+            name: wasm.bytes_at(name, len)
+        })
+        to = start + here.len + 1 + about[1]
+    }
+    addr_of(k.place().opened).store(list.address())
+    addr_of(k.place().count).store(count)
+}
+
+fn prestat(fd: usize, into: usize) -> u32 {
+    host_call<(usize, usize), u32>("fd_prestat_get@wasi_snapshot_preview1", (fd, into))
+}
+
+fn facts_of(fd: usize) -> Result<[u64; 3], u32> {
+    var facts = [0u64; 3]
+    let problem = host_call<(usize, ptr<[u64; 3]>), u32>("fd_fdstat_get@wasi_snapshot_preview1", (
+        fd,
+        addr_of_mut(mut facts)
+    ))
+    if problem == 0 { Ok(facts) } else { Err(problem) }
+}
+
+fn rights_inside(fd: usize) -> u64 {
+    match facts_of(fd) {
+        Ok(facts) => facts[2]
+        Err(_) => 0xffff_ffff_ffff_ffff
+    }
+}
+
+fn lost(problem: isize) -> Spot { Spot { rights: 0, fd: 0, at: 0, len: 0, problem } }
+
+fn nearest(name: [u8]) -> Option<Opened> {
+    let k = known()
+    let list = int_to_ptr<Opened>(addr_of(k.place().opened).load())
+    var best: Option<Opened> = None
+    for i in 0..addr_of(k.place().count).load() {
+        let one = list.add(i).load()
+        let len = one.name.len
+        let holds =
+            name.len >= len && name[..len] == one.name && (name.len == len || name[len] == b'/')
+        if holds && (best is None || best is Some(b) && b.name.len <= len) { best = Some(one) }
+    }
+    best
+}
+
+fn is_above_an_opened(name: [u8]) -> bool {
+    let k = known()
+    let list = int_to_ptr<Opened>(addr_of(k.place().opened).load())
+    for i in 0..addr_of(k.place().count).load() {
+        let one = list.add(i).load().name
+        if one.len >= name.len &&
+            one[..name.len] == name &&
+            (one.len == name.len || one[name.len] == b'/')
+        {
+            return true
+        }
+    }
+    false
+}
+
+fn whole_name(path: [u8], into: usize) -> usize {
+    if path[0] == b'/' {
+        copy(into, slice_ptr(path).address(), path.len)
+        return path.len
+    }
+    let k = known()
+    let here = addr_of(k.place().here_len).load()
+    copy(into, addr_of(k.place().here).address(), here)
+    int_to_ptr<u8>(into + here).store(b'/')
+    copy(into + here + 1, slice_ptr(path).address(), path.len)
+    here + 1 + path.len
+}
+
+fn spot_of_name(name: [u8]) -> Spot {
+    let one = nearest(name) else { return lost(NOT_FOUND) }
+    var rest = name[one.name.len..]
+    while rest.len > 0 && rest[0] == b'/' { rest = rest[1..] }
+    if rest.len == 0 { rest = b"." }
+    Spot {
+        rights: one.rights,
+        fd: one.fd,
+        at: slice_ptr(rest).address(),
+        len: rest.len,
+        problem: 0
+    }
+}
+
+@noinline
+fn spot(folder: usize, path: usize, is_second: bool) -> Spot {
+    let name = c_bytes(path)
+    if name.len == 0 { return lost(NOT_FOUND) }
+    if name.len >= LONGEST { return lost(TOO_LONG) }
+    if folder != HERE && name[0] != b'/' {
+        return Spot {
+            rights: rights_inside(folder),
+            fd: folder,
+            at: path,
+            len: name.len,
+            problem: 0
+        }
+    }
+    let k = known()
+    let into = if is_second {
+        addr_of(k.place().second).address()
+    } else {
+        addr_of(k.place().first).address()
+    }
+    spot_of_name(wasm.bytes_at(into, whole_name(name, into)))
+}
+
+@noinline
+fn open(folder: usize, path: usize, flags: usize) -> isize {
+    const ALONE: usize = 0o200
+    const NO_LINKS: usize = 0o400000
+    const NAMELESS: usize = 0o20000000
+    if flags & NAMELESS != 0 { return NOT_SUPPORTED }
+    for (i, name) in [b"/dev/stdin", b"/dev/stdout", b"/dev/stderr"].iter().enumerate() {
+        if c_bytes(path) == name { return i as isize }
+    }
+    let s = spot(folder, path, false)
+    if s.problem < 0 { return s.problem }
+    let bit = |mask: usize, to: u32| if flags & mask == mask { to } else { 0u32 }
+    let how = bit(0o100, 1) | bit(0o200000, 2) | bit(ALONE, 4) | bit(0o1000, 8)
+    let later = bit(0o2000, 1) | bit(0o10000, 2) | bit(0o4000, 4) | bit(0o4010000, 16)
+    var wanted = ~(MAY_READ | MAY_WRITE)
+    if flags & 3 != 1 { wanted |= MAY_READ }
+    if flags & 3 != 0 { wanted |= MAY_WRITE }
+    var fd = 0u32
+    let problem = host_call<(usize, u32, usize, usize, u32, u64, u64, u32, ptr<u32>), u32>(
+        "path_open@wasi_snapshot_preview1",
+        (
+            s.fd,
+            if flags & (NO_LINKS | ALONE) == 0 { 1 } else { 0 },
+            s.at,
+            s.len,
+            how,
+            wanted & s.rights,
+            s.rights,
+            later,
+            addr_of_mut(mut fd)
+        )
+    )
+    if problem == 0 { fd as isize } else { as_on_linux(problem) }
+}
+
+fn about_from(words: [u64; 8]) -> About {
+    About {
+        device: words[0],
+        number: words[1],
+        kind: words[2] as u8,
+        names: words[3],
+        size: words[4],
+        read: words[5],
+        written: words[6],
+        changed: words[7]
+    }
+}
+
+fn about_spot(s: Spot, follows: bool) -> Result<About, isize> {
+    if s.problem < 0 { return Err(s.problem) }
+    var words = [0u64; 8]
+    let problem = host_call<(usize, u32, usize, usize, ptr<[u64; 8]>), u32>(
+        "path_filestat_get@wasi_snapshot_preview1",
+        (s.fd, if follows { 1 } else { 0 }, s.at, s.len, addr_of_mut(mut words))
+    )
+    if problem == 0 { Ok(about_from(words)) } else { Err(as_on_linux(problem)) }
+}
+
+fn about_file(fd: usize) -> Result<About, isize> {
+    var words = [0u64; 8]
+    let problem = host_call<(usize, ptr<[u64; 8]>), u32>("fd_filestat_get@wasi_snapshot_preview1", (
+        fd,
+        addr_of_mut(mut words)
+    ))
+    if problem == 0 { Ok(about_from(words)) } else { Err(as_on_linux(problem)) }
+}
+
+@noinline
+fn about(folder: usize, name: usize, flags: usize) -> Result<About, isize> {
+    const THE_LINK_ITSELF: usize = 0x100
+    const THE_FILE_ITSELF: usize = 0x1000
+    if flags & THE_FILE_ITSELF != 0 && byte(name) == 0 { return about_file(folder) }
+    about_spot(spot(folder, name, false), flags & THE_LINK_ITSELF == 0)
+}
+
+fn mode_of(kind: u8) -> u32 {
+    const PIPE: u32 = 0o010000
+    match kind {
+        1 => 0o060666
+        2 => 0o020666
+        3 => 0o040755
+        4 => 0o100644
+        5 | 6 => 0o140777
+        7 => 0o120777
+        _ => PIPE | 0o666
+    }
+}
+
+const SECOND: u64 = 1_000_000_000
+
+fn put_stat(result: Result<About, isize>, into: usize) -> isize {
+    match result {
+        Err(problem) => problem
+        Ok(a) => {
+            let words = int_to_ptr<u64>(into)
+            for i in 0..18usize { words.add(i).store(0) }
+            words.store(a.device)
+            words.add(1).store(a.number)
+            words.add(2).store(a.names)
+            words.add(3).store(mode_of(a.kind) as u64)
+            words.add(6).store(a.size)
+            words.add(7).store(4096)
+            words.add(8).store((a.size + 511) / 512)
+            for (i, time) in [(9usize, a.read), (11, a.written), (13, a.changed)] {
+                words.add(i).store(time / SECOND)
+                words.add(i + 1).store(time % SECOND)
+            }
+            0
+        }
+    }
+}
+
+fn put_all_facts(result: Result<About, isize>, into: usize) -> isize {
+    const BASIC: u64 = 0x7ff
+    match result {
+        Err(problem) => problem
+        Ok(a) => {
+            let words = int_to_ptr<u64>(into)
+            for i in 0..32usize { words.add(i).store(0) }
+            words.store(BASIC | 4096 << 32)
+            words.add(2).store(a.names & 0xffff_ffff)
+            words.add(3).store((mode_of(a.kind) as u64) << 32)
+            words.add(4).store(a.number)
+            words.add(5).store(a.size)
+            words.add(6).store((a.size + 511) / 512)
+            for (i, time) in [(8usize, a.read), (12, a.changed), (14, a.written)] {
+                words.add(i).store(time / SECOND)
+                words.add(i + 1).store(time % SECOND)
+            }
+            words.add(17).store(a.device >> 32 | a.device << 32)
+            0
+        }
+    }
+}
+
+fn is_there(folder: usize, name: usize, what: usize) -> isize {
+    const MAY_RUN: usize = 1
+    match about(folder, name, 0) {
+        Err(problem) => problem
+        Ok(a) => if what & MAY_RUN != 0 && a.kind != FOLDER { NOT_ALLOWED } else { 0 }
+    }
+}
+
+fn moved(problem: u32, count: u32) -> isize {
+    if problem == 0 { count as isize } else { as_on_linux(problem) }
+}
+
+fn read_parts_from(fd: usize, parts: usize, count: usize, position: usize) -> isize {
+    var done = 0u32
+    let problem = host_call<(usize, usize, usize, u64, ptr<u32>), u32>(
+        "fd_pread@wasi_snapshot_preview1",
+        (fd, parts, count, position as u64, addr_of_mut(mut done))
+    )
+    moved(problem, done)
+}
+
+fn write_parts_to(fd: usize, parts: usize, count: usize, position: usize) -> isize {
+    var done = 0u32
+    let problem = host_call<(usize, usize, usize, u64, ptr<u32>), u32>(
+        "fd_pwrite@wasi_snapshot_preview1",
+        (fd, parts, count, position as u64, addr_of_mut(mut done))
+    )
+    moved(problem, done)
+}
+
+@noinline
+fn read_from(fd: usize, at: usize, len: usize, position: usize) -> isize {
+    var part = [at, len]
+    read_parts_from(fd, addr_of_mut(mut part).address(), 1, position)
+}
+
+@noinline
+fn write_to(fd: usize, at: usize, len: usize, position: usize) -> isize {
+    var part = [at, len]
+    write_parts_to(fd, addr_of_mut(mut part).address(), 1, position)
+}
+
+@noinline
+fn write_parts(fd: usize, parts: usize, count: usize) -> isize {
+    var done = 0u32
+    let problem = host_call<(usize, usize, usize, ptr<u32>), u32>(
+        "fd_write@wasi_snapshot_preview1",
+        (fd, parts, count, addr_of_mut(mut done))
+    )
+    moved(problem, done)
+}
+
+@noinline
+fn read(fd: usize, at: usize, len: usize) -> isize {
+    let done = wasm.read(fd, at, len)
+    if done >= 0 { return done }
+    let may_be_a_folder = done == NOT_PERMITTED || done == NOT_ALLOWED || done == NO_SUCH_FILE
+    if may_be_a_folder && about_file(fd) is Ok(a) && a.kind == FOLDER { return IS_A_FOLDER }
+    done
+}
+
+fn as_word(place: u64) -> isize {
+    if place > isize.MAX as u64 { TOO_LARGE_FOR_A_WORD } else { place as isize }
+}
+
+@noinline
+fn seek(fd: usize, position: usize, whence: usize) -> isize {
+    const TO_DATA: usize = 3
+    if whence >= TO_DATA {
+        return match about_file(fd) {
+            Err(problem) => problem
+            Ok(a) => {
+                if position as u64 >= a.size {
+                    PAST_THE_LAST
+                } else {
+                    as_word(if whence == TO_DATA { position as u64 } else { a.size })
+                }
+            }
+        }
+    }
+    let slot = listing_of(fd)
+    if slot != 0 {
+        addr_of(int_to_ptr<Listed>(slot).place().next).store(position as u64)
+        return 0
+    }
+    var now = 0u64
+    let problem = host_call<(usize, i64, usize, ptr<u64>), u32>("fd_seek@wasi_snapshot_preview1", (
+        fd,
+        position as i64,
+        whence,
+        addr_of_mut(mut now)
+    ))
+    if problem != 0 { return as_on_linux(problem) }
+    if whence == 0 { 0 } else { as_word(now) }
+}
+
+fn allocate(fd: usize, how: usize, from: usize, len: usize) -> isize {
+    if how != 0 { return NOT_SUPPORTED }
+    let problem = host_call<(usize, u64, u64), u32>("fd_allocate@wasi_snapshot_preview1", (
+        fd,
+        from as u64,
+        len as u64
+    ))
+    let result = as_on_linux(problem)
+    if result == NOT_OFFERED { NOT_SUPPORTED } else { result }
+}
+
+fn cut(fd: usize, size: usize) -> isize {
+    as_on_linux(host_call<(usize, u64), u32>("fd_filestat_set_size@wasi_snapshot_preview1", (
+        fd,
+        size as u64
+    )))
+}
+
+fn sync(fd: usize) -> isize {
+    as_on_linux(host_call<(usize,), u32>("fd_sync@wasi_snapshot_preview1", (fd,)))
+}
+
+fn sync_data(fd: usize) -> isize {
+    as_on_linux(host_call<(usize,), u32>("fd_datasync@wasi_snapshot_preview1", (fd,)))
+}
+
+fn listing_of(fd: usize) -> usize {
+    let word = thread_ptr().add(KNOWN_WORD)
+    if word.load() == 0 { return 0 }
+    let k = int_to_ptr<Known>(word.load())
+    if addr_of(k.place().listing).load() == 0 { return 0 }
+    let list = int_to_ptr<Listed>(addr_of(k.place().listed).load())
+    for i in 0..addr_of(k.place().slots).load() {
+        let one = list.add(i).peek()
+        if one.is_used != 0 && one.fd == fd { return list.add(i).address() }
+    }
+    0
+}
+
+fn new_listing(fd: usize) -> usize {
+    const FEW: usize = 64
+    let k = known()
+    let slots = addr_of(k.place().slots).load()
+    let listing = addr_of(k.place().listing).load()
+    if listing == slots {
+        let more = max(slots * 2, FEW)
+        let at = needed(more * size_of<Listed>())
+        if slots > 0 {
+            let old = addr_of(k.place().listed).load()
+            copy(at, old, slots * size_of<Listed>())
+            unmap(old, slots * size_of<Listed>())
+        }
+        addr_of(k.place().listed).store(at)
+        addr_of(k.place().slots).store(more)
+    }
+    let list = int_to_ptr<Listed>(addr_of(k.place().listed).load())
+    var i = 0usize
+    while list.add(i).peek().is_used != 0 { i += 1 }
+    list.add(i).store(Listed { next: 0, fd, is_used: 1 })
+    addr_of(k.place().listing).store(listing + 1)
+    list.add(i).address()
+}
+
+fn kind_on_linux(kind: u8) -> u8 { (mode_of(kind) >> 12) as u8 }
+
+@noinline
+fn read_folder(fd: usize, into: usize, len: usize) -> isize {
+    const HEAD: usize = 24
+    const HEAD_ON_LINUX: usize = 19
+    let k = known()
+    let found = listing_of(fd)
+    let place =
+        addr_of(int_to_ptr<Listed>(if found == 0 { new_listing(fd) } else { found }).place().next)
+    let room = addr_of(k.place().room).address()
+    var given = 0u32
+    let problem = host_call<(usize, usize, usize, u64, ptr<u32>), u32>(
+        "fd_readdir@wasi_snapshot_preview1",
+        (fd, room, ROOM, place.load(), addr_of_mut(mut given))
+    )
+    if problem != 0 { return as_on_linux(problem) }
+    let end = room + min(given as usize, ROOM)
+    var (from, to) = (room, into)
+    while end - from >= HEAD {
+        let name = int_to_ptr<u32>(from + 16).load() as usize
+        if name > end - from - HEAD { break }
+        let size = (HEAD_ON_LINUX + name + 1 + 7) & ~7
+        if size > into + len - to { break }
+        let next = int_to_ptr<u64>(from).load()
+        int_to_ptr<u64>(to).store(int_to_ptr<u64>(from + 8).load())
+        int_to_ptr<u64>(to + 8).store(0)
+        int_to_ptr<u16>(to + 16).store(size as u16)
+        int_to_ptr<u8>(to + 18).store(kind_on_linux(byte(from + 20)))
+        copy(to + HEAD_ON_LINUX, from + HEAD, name)
+        for i in HEAD_ON_LINUX + name..size { int_to_ptr<u8>(to + i).store(0) }
+        place.store(next)
+        from += HEAD + name
+        to += size
+    }
+    if to == into && end - from >= HEAD { return INVALID }
+    (to - into) as isize
+}
+
+@internal
+pub fn close(fd: usize) -> isize {
+    const FIRST_OF_ITS_OWN: usize = 3
+    if fd < FIRST_OF_ITS_OWN { return 0 }
+    let slot = listing_of(fd)
+    if slot != 0 {
+        addr_of(int_to_ptr<Listed>(slot).place().is_used).store(0)
+        let listing = addr_of(known().place().listing)
+        listing.store(listing.load() - 1)
+    }
+    as_on_linux(host_call<(usize,), u32>("fd_close@wasi_snapshot_preview1", (fd,)))
+}
+
+@noinline
+fn create_folder(folder: usize, path: usize) -> isize {
+    let s = spot(folder, path, false)
+    if s.problem < 0 { return s.problem }
+    var len = s.len
+    while len > 1 && byte(s.at + len - 1) == b'/' { len -= 1 }
+    as_on_linux(host_call<(usize, usize, usize), u32>(
+        "path_create_directory@wasi_snapshot_preview1",
+        (s.fd, s.at, len)
+    ))
+}
+
+@noinline
+fn remove(folder: usize, path: usize, flags: usize) -> isize {
+    const FOLDERS: usize = 0x200
+    let s = spot(folder, path, false)
+    if s.problem < 0 { return s.problem }
+    let place = (s.fd, s.at, s.len)
+    if flags & FOLDERS != 0 {
+        return as_on_linux(host_call<(usize, usize, usize), u32>(
+            "path_remove_directory@wasi_snapshot_preview1",
+            place
+        ))
+    }
+    let done = as_on_linux(host_call<(usize, usize, usize), u32>(
+        "path_unlink_file@wasi_snapshot_preview1",
+        place
+    ))
+    let may_be_a_folder = done == NOT_PERMITTED || done == NOT_ALLOWED
+    if may_be_a_folder && about_spot(s, false) is Ok(a) && a.kind == FOLDER { return IS_A_FOLDER }
+    done
+}
+
+@noinline
+fn rename(folder: usize, from: usize, folder_after: usize, to: usize) -> isize {
+    let a = spot(folder, from, false)
+    if a.problem < 0 { return a.problem }
+    let b = spot(folder_after, to, true)
+    if b.problem < 0 { return b.problem }
+    as_on_linux(host_call<(usize, usize, usize, usize, usize, usize), u32>(
+        "path_rename@wasi_snapshot_preview1",
+        (a.fd, a.at, a.len, b.fd, b.at, b.len)
+    ))
+}
+
+@noinline
+fn make_name(folder: usize, from: usize, folder_after: usize, to: usize) -> isize {
+    let a = spot(folder, from, false)
+    if a.problem < 0 { return a.problem }
+    let b = spot(folder_after, to, true)
+    if b.problem < 0 { return b.problem }
+    as_on_linux(host_call<(usize, u32, usize, usize, usize, usize, usize), u32>(
+        "path_link@wasi_snapshot_preview1",
+        (a.fd, 0, a.at, a.len, b.fd, b.at, b.len)
+    ))
+}
+
+@noinline
+fn move_to_free(folder: usize, from: usize, folder_after: usize, to: usize) -> isize {
+    const LINKS: usize = 0x100
+    match about(folder, from, LINKS) {
+        Err(problem) => return problem
+        Ok(a) => if a.kind == FOLDER { return NOT_SUPPORTED }
+    }
+    let named = make_name(folder, from, folder_after, to)
+    if named < 0 { named } else { remove(folder, from, 0) }
+}
+
+@noinline
+fn make_link(target: usize, folder: usize, path: usize) -> isize {
+    let s = spot(folder, path, false)
+    if s.problem < 0 { return s.problem }
+    as_on_linux(host_call<(usize, usize, usize, usize, usize), u32>(
+        "path_symlink@wasi_snapshot_preview1",
+        (target, c_bytes(target).len, s.fd, s.at, s.len)
+    ))
+}
+
+fn target_of_spot(s: Spot, into: usize, len: usize) -> isize {
+    if s.problem < 0 { return s.problem }
+    var given = 0u32
+    let problem = host_call<(usize, usize, usize, usize, usize, ptr<u32>), u32>(
+        "path_readlink@wasi_snapshot_preview1",
+        (s.fd, s.at, s.len, into, len, addr_of_mut(mut given))
+    )
+    moved(problem, given)
+}
+
+@noinline
+fn target_of_link(folder: usize, path: usize, into: usize, len: usize) -> isize {
+    target_of_spot(spot(folder, path, false), into, len)
+}
+
+fn set_mode(result: Result<About, isize>, mode: usize, otherwise: fn() -> isize) -> isize {
+    match result {
+        Err(problem) => problem
+        Ok(a) => if mode_of(a.kind) as usize & 0o7777 == mode { 0 } else { otherwise() }
+    }
+}
+
+@noinline
+fn set_times(folder: usize, path: usize, times: usize) -> isize {
+    const BOTH: u32 = 5
+    let s = spot(folder, path, false)
+    if s.problem < 0 { return s.problem }
+    let words = int_to_ptr<i64>(times)
+    let nanos = |i: usize| {
+        words
+            .add(i)
+            .load()
+            .checked_mul(SECOND as i64)
+            .and_then(|n| n.checked_add(words.add(i + 1).load()))
+    }
+    let (Some(read), Some(written)) = (nanos(0), nanos(2)) else { return INVALID }
+    if read < 0 || written < 0 { return INVALID }
+    as_on_linux(host_call<(usize, u32, usize, usize, i64, i64, u32), u32>(
+        "path_filestat_set_times@wasi_snapshot_preview1",
+        (s.fd, 1, s.at, s.len, read, written, BOTH)
+    ))
+}
+
+@internal
+pub fn is_terminal(fd: usize) -> bool {
+    match facts_of(fd) {
+        Ok(facts) => facts[0] as u8 == CHARACTERS && facts[1] & MAY_SEEK == 0
+        Err(_) => false
+    }
+}
+
+@internal
+@noinline
+pub fn real_path(path: usize, into: usize, len: usize) -> isize {
+    let k = known()
+    let given = c_bytes(path)
+    if given.len == 0 { return NOT_FOUND }
+    if given.len >= LONGEST { return TOO_LONG }
+    if given[0] != b'/' && is_unknown(k) { return NOT_SUPPORTED }
+    let first = addr_of(k.place().first).address()
+    let second = addr_of(k.place().second).address()
+    let target = addr_of(k.place().room).address()
+    var (at, end) = (first, first + whole_name(given, first))
+    var (done, links) = (0usize, 0usize)
+    var must_be_a_folder = false
+    loop {
+        while at < end && byte(at) == b'/' { at += 1 }
+        if at == end { break }
+        if must_be_a_folder { return NOT_A_FOLDER }
+        let start = at
+        while at < end && byte(at) != b'/' { at += 1 }
+        let part = wasm.bytes_at(start, at - start)
+        if part == b"." { continue }
+        if part == b".." {
+            while done > 0 && byte(second + done - 1) != b'/' { done -= 1 }
+            if done > 0 { done -= 1 }
+            continue
+        }
+        if done + 1 + part.len >= LONGEST { return TOO_LONG }
+        int_to_ptr<u8>(second + done).store(b'/')
+        copy(second + done + 1, start, part.len)
+        let after = done + 1 + part.len
+        let name = wasm.bytes_at(second, after)
+        if !is_above_an_opened(name) {
+            match about_spot(spot_of_name(name), false) {
+                Err(problem) => return problem
+                Ok(a) => {
+                    if a.kind == LINK {
+                        links += 1
+                        if links > MOST_LINKS { return TOO_MANY_LINKS }
+                        let size = target_of_spot(spot_of_name(name), target, LONGEST)
+                        if size < 0 { return size }
+                        let (size, rest) = (size as usize, end - at)
+                        if size + rest >= LONGEST * 2 { return TOO_LONG }
+                        move_up(first + LONGEST * 3 - rest, at, rest)
+                        end = first + LONGEST * 3
+                        at = end - rest - size
+                        copy(at, target, size)
+                        if size > 0 && byte(at) == b'/' { done = 0 }
+                        continue
+                    }
+                    must_be_a_folder = a.kind != FOLDER
+                }
+            }
+        }
+        done = after
+    }
+    if done == 0 {
+        int_to_ptr<u8>(second).store(b'/')
+        done = 1
+    }
+    if done > len { return TOO_LONG }
+    copy(into, second, done)
+    done as isize
+}
+
+fn current_folder(into: usize, len: usize) -> isize {
+    const NO_ROOM: isize = -34
+    let k = known()
+    if is_unknown(k) { return NOT_SUPPORTED }
+    let here = addr_of(k.place().here_len).load()
+    let size = max(here, 1)
+    if size + 1 > len { return NO_ROOM }
+    int_to_ptr<u8>(into).store(b'/')
+    copy(into, addr_of(k.place().here).address(), here)
+    int_to_ptr<u8>(into + size).store(0)
+    size as isize + 1
+}
+
+@noinline
+fn enter_folder(path: usize) -> isize {
+    let k = known()
+    match about(HERE, path, 0) {
+        Err(problem) => return problem
+        Ok(a) => if a.kind != FOLDER { return NOT_A_FOLDER }
+    }
+    let size = real_path(path, addr_of(k.place().here).address(), LONGEST)
+    if size < 0 { return size }
+    addr_of(k.place().here_len).store(if size == 1 { 0 } else { size as usize })
+    0
+}
+
+@noinline
+fn map_file(bytes: usize, fd: usize) -> isize {
+    let at = map(bytes, true)
+    if at < 0 && at > -4096 { return at }
+    var done = 0usize
+    while done < bytes {
+        let n = read_from(fd, at as usize + done, bytes - done, done)
+        if n == -4 { continue }
+        if n < 0 {
+            unmap(at as usize, bytes)
+            return n
+        }
+        if n == 0 { break }
+        done += n as usize
+    }
+    at
+}
+
+@internal
+@inline
+pub fn call(number: usize, a: usize, b: usize, c: usize, d: usize, e: usize, f: usize) -> isize {
+    match number {
+        0 => read(a, b, c)
+        1 => wasm.write(a, b, c)
+        3 => close(a)
+        5 => put_stat(about_file(a), b)
+        8 => seek(a, b, c)
+        9 => if d == 2 { map_file(b, e) } else { NOT_SUPPORTED }
+        11 => unmap(a, b)
+        17 => read_from(a, b, c, d)
+        18 => write_to(a, b, c, d)
+        20 => write_parts(a, b, c)
+        74 => sync(a)
+        75 => sync_data(a)
+        77 => cut(a, b)
+        79 => current_folder(a, b)
+        80 => enter_folder(a)
+        91 => set_mode(about_file(a), b, || NOT_SUPPORTED)
+        217 => read_folder(a, b, c)
+        257 => open(a, b, c)
+        258 => create_folder(a, b)
+        262 => put_stat(about(a, b, d), c)
+        263 => remove(a, b, c)
+        264 => rename(a, b, c, d)
+        265 => make_name(a, b, c, d)
+        266 => make_link(a, b, c)
+        267 => target_of_link(a, b, c, d)
+        268 => set_mode(about(a, b, 0), c, || lacks_call())
+        269 | 439 => is_there(a, b, c)
+        280 => set_times(a, b, c)
+        285 => allocate(a, b, c, d)
+        296 => write_parts_to(a, b, c, d)
+        316 => move_to_free(a, b, c, d)
+        332 => put_all_facts(about(a, b, c), e)
+        40 | 326 => NOT_OFFERED
+        _ => lacks_call()
+    }
+}

@@ -1,7 +1,7 @@
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, atomic_sub, black_box,
-    call_addr, call_code, fn_addr, int_to_ptr, is_associative, on_libc, on_macos, on_wasm, on_windows, publish, size_of,
-    slice_ptr, thread_ptr
+    call_addr, call_code, fn_addr, int_to_ptr, is_associative, on_libc, on_macos, on_wasm,
+    on_windows, publish, size_of, slice_ptr, thread_ptr
 }
 use std.alloc.empty_cache
 use std.option.Option
@@ -81,6 +81,7 @@ pub fn first_block() -> ptr<usize> {
 
 @internal
 pub fn start_thread(code: usize, arg: usize) -> bool {
+    if on_wasm() { refuse_thread() }
     let block_at = room_within_limits()
     if block_at == 0 || !begin_or_end(block_at, code, arg) { return false }
     sys.never_wait_for_thread(block_at)
@@ -150,6 +151,7 @@ fn own_stack(bytes: usize) -> usize {
 }
 
 fn prepare_thread(code: usize, arg: usize, stack_bytes: usize, scratch_bytes: usize) -> usize {
+    if on_wasm() { refuse_thread() }
     let block_at = make_room(stack_bytes, scratch_bytes)
     if block_at != 0 && begin_or_end(block_at, code, arg) { block_at } else { 0 }
 }

@@ -1,10 +1,10 @@
 use std.intrinsics.{
     addr_of, addr_of_mut, size_of, atomic_add, atomic_cas, atomic_load, atomic_peek, atomic_store,
-    atomic_sub, atomic_xchg, fn_addr, int_to_ptr, on_libc, on_windows, pause, slice_ptr, str_bytes
+    atomic_sub, atomic_xchg, fn_addr, int_to_ptr, on_libc, on_wasm, on_windows, pause, slice_ptr, str_bytes
 }
 use std.orders
 use std.ring.{CALL, READ, Request}
-use std.rt.{args, map_memory, unmap_memory}
+use std.rt.{args, map_memory, refuse, unmap_memory}
 use std.sync.{end_turn, futex_wait, futex_wake, take_turn}
 use std.sys
 use std.thread.{end_of_thread, start_helper, threads}
@@ -291,6 +291,7 @@ fn dismiss(crew: usize) {
 struct Trial { errands: [Errand; 200], bytes: [u8; 1000] }
 
 test "helpers run errands and are gone afterwards" {
+    if on_wasm() { refuse("a program for WebAssembly has no threads that help") }
     for round in 0..20usize {
         let memory = map_memory(65536)
         let s = int_to_ptr<Trial>(memory)

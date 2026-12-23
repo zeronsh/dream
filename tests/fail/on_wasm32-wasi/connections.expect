@@ -1,0 +1,8 @@
+error[E0261]: `main` cannot need `Net`: WASI preview 1 opens no connections
+ --> tests/fail/on_wasm32-wasi/connections.dream:1:4
+  |
+1 | fn main()
+  |    ^^^^
+  = `provide` a handler for `Net` inside `main`, or build for another target
+
+1 error; `dream explain E0261` tells more

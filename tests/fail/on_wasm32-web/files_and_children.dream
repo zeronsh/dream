@@ -1,0 +1,5 @@
+fn main()
+    needs Fs, Proc, Out, Alloc
+{
+    Out.println("{Fs.exists("a")}")
+}

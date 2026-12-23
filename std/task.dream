@@ -1,6 +1,7 @@
 use std.intrinsics.{
     addr_of, addr_of_mut, blank, call_addr, call_code, fn_addr, int_to_ptr, publish, size_of,
-    slice_ptr, on_arm, on_libc, on_macos, on_wasm, on_windows, stack_need, switch_stack, thread_ptr, unlikely
+    slice_ptr, on_arm, on_libc, on_macos, on_wasm, on_windows, stack_need, switch_stack, thread_ptr,
+    unlikely
 }
 use std.cells.close_cells
 use std.dice.{has_order_at, next_number_at, order_at, rank_of, roll_at}
@@ -17,7 +18,7 @@ use std.ring.{
     WRITE, WRITE_PARTS, READ
 }
 use std.memory.{ready, within as inside_room}
-use std.rt.{c_bytes, env_block, map_memory, unmap_memory}
+use std.rt.{c_bytes, env_block, map_memory, refuse, unmap_memory}
 use std.sync.Confined
 use std.sync.Atomic
 use std.sys
@@ -1061,10 +1062,14 @@ fn woken(ticket: u32, value: u32) { wasm.answer(ticket, value) }
 pub fn wait_for_ticket(ticket: u32, stays: bool) -> i32
     needs Io
 {
+    answer_to(ticket, stays) else { sys.cancelled() as i32 }
+}
+
+fn answer_to(ticket: u32, stays: bool) -> Option<i32> {
     let me = current()
     if me == 0 {
         while !wasm.is_answered(ticket) { wasm.rest(FOREVER) }
-        return wasm.give_back(ticket) as i32
+        return Some(wasm.give_back(ticket) as i32)
     }
     let f = pausing(me)
     let l = active_loop()
@@ -1074,16 +1079,26 @@ pub fn wait_for_ticket(ticket: u32, stays: bool) -> i32
     addr_of(l.place().watching).store(l.peek().watching - 1)
     let is_answered = wasm.is_answered(ticket)
     let value = wasm.give_back(ticket) as i32
-    if is_answered { value } else { sys.cancelled() as i32 }
+    if is_answered { Some(value) } else { None }
 }
 
 @internal
 pub fn wait_for_host(begin: fn(ticket: u32)) -> i32
     needs Io
+    fails Cancelled
 {
     let ticket = host_ticket()
     begin(ticket)
-    wait_for_ticket(ticket, false)
+    answer_to(ticket, false) else { fail Cancelled.Cancelled }
+}
+
+@internal
+pub fn wait_for_page(begin: fn(ticket: u32)) -> i32
+    needs Io
+{
+    let ticket = host_ticket()
+    begin(ticket)
+    wait_for_ticket(ticket, true)
 }
 
 @internal
@@ -2666,6 +2681,7 @@ test "a read of a pipe on Windows can be cancelled" {
 }
 
 test "operations that never wait take one turn for each of a task that gives way" {
+    if on_wasm() { refuse("a program for WebAssembly has no sockets to wait for") }
     provide Io = TaskIo.with_fake_time()
     Io.start()
     let l = active_loop()

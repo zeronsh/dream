@@ -211,6 +211,14 @@ pub fn check(result: isize) -> usize
     result as usize
 }
 
+@inline
+fn as_word(place: u64) -> usize
+    fails IoError
+{
+    if usize.BITS < 64 && place > 0xffff_0000 { fail FileTooLarge }
+    place as usize
+}
+
 @internal
 @inline
 pub fn retrying(attempt: fn() -> isize) -> usize
@@ -1318,7 +1326,7 @@ fn write_parts(file: File, parts: [[u8]], position: Option<u64>)
             fd: file.fd,
             at: addr_of_mut(mut list).address(),
             len: count,
-            extra: if at is Some(place) { place as usize } else { AT_ITS_PLACE },
+            extra: if at is Some(place) { as_word(place)? } else { AT_ITS_PLACE },
             then_sync: last || at is Some(_)
         }
         let done = if works_alone() { request.directly() } else { wait_for(request) }
@@ -1590,13 +1598,18 @@ impl Fs for OsFs {
         fails IoError
     {
         if len == 0 { return }
-        run_rarely(Request { code: MAKE_HOLE, fd: file.fd, at: from as usize, len: len as usize })?
+        run_rarely(Request {
+            code: MAKE_HOLE,
+            fd: file.fd,
+            at: as_word(from)?,
+            len: as_word(len)?
+        })?
     }
     fn next_data(self, file: File, from: u64) -> Option<(u64, u64)>
         fails IoError
     {
         let fd = file.fd as usize
-        let start = sys.next_stretch(fd, from as usize, true)
+        let start = sys.next_stretch(fd, as_word(from)?, true)
         if sys.is_past_the_last(start) { return None }
         let end = check(sys.next_stretch(fd, check(start)?, false))?
         Some((start as u64, end as u64))
@@ -1816,7 +1829,7 @@ impl Fs for OsFs {
             fd: file.fd,
             at,
             len: min(len, LONGEST),
-            extra: position as usize
+            extra: as_word(position)?
         })?
         assert n <= into.len
         n
@@ -1835,7 +1848,8 @@ impl Fs for OsFs {
     fn seek(self, file: File, position: u64)
         fails IoError
     {
-        retrying(|| sys.seek(file.fd as usize, position as usize))?
+        let position = as_word(position)?
+        retrying(|| sys.seek(file.fd as usize, position))?
     }
     fn info(self, path: str) -> Info
         fails IoError
@@ -1973,7 +1987,7 @@ impl Fs for OsFs {
             fd: file.fd,
             at: slice_ptr(bytes).address(),
             len: min(bytes.len, LONGEST),
-            extra: position as usize
+            extra: as_word(position)?
         })?
     }
     fn write_synced(self, file: File, parts: [[u8]], position: Option<u64>)
@@ -1989,12 +2003,12 @@ impl Fs for OsFs {
     fn allocate(self, file: File, size: u64)
         fails IoError
     {
-        run(Request { code: ALLOCATE, fd: file.fd, at: size as usize })?
+        run(Request { code: ALLOCATE, fd: file.fd, at: as_word(size)? })?
     }
     fn cut(self, file: File, size: u64)
         fails IoError
     {
-        run(Request { code: CUT, fd: file.fd, at: size as usize })?
+        run(Request { code: CUT, fd: file.fd, at: as_word(size)? })?
     }
     fn remove(self, path: str)
         fails IoError
@@ -2450,7 +2464,7 @@ impl Mapped {
         fails IoError
     {
         const MOST_AT_ONCE: usize = 0x1000_0000
-        let len = Fs.size(file)? as usize
+        let len = as_word(Fs.size(file)?)?
         if len == 0 { return Mapped {} }
         Mapped {
             at: int_to_ptr<u8>(check(sys.map_file(

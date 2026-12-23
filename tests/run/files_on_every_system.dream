@@ -1,0 +1,58 @@
+fn work(root: str)
+    needs Fs, Out, Alloc
+    fails IoError
+{
+    let (a, b, link) = ("{root}/a", "{root}/b", "{root}/link")
+    Fs.write_text(a, "hello there\n")?
+    Fs.append_text(a, "more\n")?
+    Out.print(Fs.read_text(a)?)
+    Out.println("{Fs.info(a)?.size} {Fs.info(a)?.kind:?} {Fs.info(root)?.kind:?}")
+    Fs.rename(a, b)?
+    Out.println("{Fs.exists(a)} {Fs.exists(b)}")
+    Fs.create_dirs("{root}/deep/er")?
+    Fs.create_link(link, "deep/../b")?
+    let whole = Fs.real_path(root)?
+    Out.println("{Fs.read_link(link)?} {Fs.link_info(link)?.kind:?} {Fs.info(link)?.size}")
+    Out.println("{Fs.real_path(link)? == "{whole}/b"} {Fs.real_path("{root}/deep/./er/..")? == "{whole}/deep"}")
+    let file = Fs.open(b, ReadWrite)?
+    defer Fs.close(move file)
+    Fs.write_to(file, 6, b"THERE")?
+    Fs.cut(file, 11)?
+    var some = [0u8; 8]
+    let n = Fs.read_from(file, 4, mut some)?
+    Out.println("{str.from_utf8(some[..n]).or("?")} {Fs.size(file)?}")
+    Fs.seek(file, 3)?
+    let m = Fs.read(file, mut some[..2])?
+    Out.println("{str.from_utf8(some[..m]).or("?")}")
+    Fs.copy(b, "{root}/deep/er/c")?
+    for i in 0..700 { Fs.write_text("{root}/deep/file number {i}", "{i}")? }
+    let names = Fs.list("{root}/deep")?
+    Out.println("{names.len} {names.contains("file number 699")} {names.contains("er")}")
+    for path in ["{root}/none", root, "{b}/x", "{root}/none/x", "{root}/deep"] {
+        if try Fs.write_text(path, "x") is Err(e) { Out.println("write: {e}") }
+        if try Fs.read_text(path) is Err(e) { Out.println("read: {e}") }
+        if try Fs.remove(path) is Err(e) { Out.println("remove: {e}") }
+    }
+    Out.println("{try Fs.create_dir("{root}/deep") is Err(AlreadyExists)}")
+    match move try Fs.open(b, CreateNew) {
+        Ok(file) => Fs.close(move file)
+        Err(e) => Out.println("open: {e}")
+    }
+    Out.println("{try Fs.remove_dir("{root}/deep") is Err(NotEmpty)}")
+}
+
+fn main()
+    needs Fs, Out, Alloc
+{
+    let done = try Fs.with_temporary_dir(|root| {
+        work(root)?
+        root.to_string()
+    })
+    match done {
+        Ok(root) => Out.println("{Fs.exists(root)}")
+        Err(e) => Out.println("failed: {e}")
+    }
+    if try Fs.info(".") is Ok(here) {
+        Out.println("{here.kind:?} {Fs.exists("nothing of this name")}")
+    }
+}

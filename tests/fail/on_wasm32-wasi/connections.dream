@@ -1,0 +1,5 @@
+fn main()
+    needs Fs, Net, Out
+{
+    Out.println("{Fs.exists("a")}")
+}

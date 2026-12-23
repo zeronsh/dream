@@ -37,6 +37,15 @@ impl Lent {
 const IN_BLOCK: u32 = 1 << 7;
 const CLOSURE_IN_BLOCK: u32 = 48;
 
+fn refused_by_a_host(name: &str, manner: Manner) -> Option<String> {
+    const OF_SYSTEMS: [&str; 6] = ["", "c", "m", "pthread", "dl", "System"];
+    let (symbol, library) = name.split_once('@').unwrap_or((name, ""));
+    if OF_SYSTEMS.contains(&library.trim_end_matches('?')) {
+        return Some(format!("`{symbol}` is from the C library of a system, which WebAssembly runs without: `foreign \"./module.js\"` names a module of the host"));
+    }
+    (manner == Manner::Variadic).then(|| format!("`{symbol}` takes `...`, which a function of a host cannot: give it a slice"))
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Manner {
     Plain,
@@ -599,6 +608,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             Intrinsic::ForeignWaits => Manner::Waits,
             _ => Manner::Plain,
         };
+        if self.cx.opts.target.is_wasm() && let Some(why) = refused_by_a_host(name.as_str(), manner) {
+            self.cx.error("E0900", self.b.span, why);
+            self.b.trap(dream_ir::TrapCode::Unreachable);
+            return self.dead_place(l);
+        }
         self.call_c_with(None, name, &args[1..], manner, l, dst)
     }
     pub fn call_c_pointer(&mut self, args: &[ExprId], l: Lay, dst: Option<Addr>) -> Place {

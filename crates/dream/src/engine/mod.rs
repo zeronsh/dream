@@ -27,6 +27,9 @@ pub fn command(module: &Path, args: &[OsString]) -> Command {
     if let (None, Some(wasmtime)) = (on_path("node"), on_path("wasmtime")) {
         command = Command::new(wasmtime);
         command.args(["run", "-S", "inherit-env=y", "--dir=/", "--dir=."]);
+        if let Ok(here) = std::env::current_dir() {
+            command.env("PWD", here);
+        }
     } else {
         command = Command::new("node");
         if cfg!(unix) {

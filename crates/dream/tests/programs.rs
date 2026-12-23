@@ -39,10 +39,12 @@ fn is_rejected(path: &Path) -> Verdict {
     let expectation = path.with_extension("expect");
     let expected = std::fs::read_to_string(&expectation).unwrap_or_default();
     let relative = path.strip_prefix(repository()).unwrap().to_str().unwrap();
-    let mut ran = compiler(&["check", relative, "--no-cache"]);
+    let target = path.parent().and_then(|d| d.file_name()?.to_str()?.strip_prefix("on_")).map(|t| format!("--target={t}"));
+    let with = |args: &[&str]| compiler(&[args, target.as_deref().as_slice()].concat());
+    let mut ran = with(&["check", relative, "--no-cache"]);
     if ran.exit == 0 && expected.starts_with("== error") {
         let output = scratch().join(relative.replace('/', "-"));
-        ran = compiler(&["build", relative, "--no-cache", "-o", output.to_str().unwrap()]);
+        ran = with(&["build", relative, "--no-cache", "-o", output.to_str().unwrap()]);
     }
     if ran.stderr.contains(UNFINISHED) {
         return Verdict::Pending;

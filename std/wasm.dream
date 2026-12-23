@@ -26,11 +26,16 @@ const SAID_WORD: usize = 227
 @internal
 pub const ROOM_FOR_TEXTS: usize = 4194304
 
+const PROCESS_WORD: usize = 254
 const LAST_STACK: usize = 16384
 const TELLER_WORD: usize = 224
 const TOLD_WORD: usize = 225
 @internal
 pub const LEFT_OVER: usize = 131072
+
+@internal
+@inline
+pub fn bytes_at(at: usize, len: usize) -> [u8] { slice_from_raw(int_to_ptr<u8>(at), len) }
 
 @internal
 pub fn lacks_call() -> isize {
@@ -402,7 +407,8 @@ pub fn is_room_left(at: usize, more: usize) -> bool {
     room > LEFT_OVER && more <= room - LEFT_OVER
 }
 
-fn as_on_linux(problem: u32) -> isize {
+@internal
+pub fn as_on_linux(problem: u32) -> isize {
     const NUMBERS: [u8; 77] = [
         0, 7, 13, 98, 99, 97, 11, 114, 9, 74, 16, 125, 10, 103, 111, 104, 35, 89, 33, 122, 17, 14,
         27, 113, 43, 84, 115, 4, 22, 5, 106, 21, 40, 24, 31, 90, 72, 36, 100, 102, 101, 23, 105, 19,
@@ -446,12 +452,6 @@ pub fn read(fd: usize, at: usize, len: usize) -> isize {
 }
 
 @internal
-pub fn close(fd: usize) -> isize {
-    if on_web() { return NO_SUCH_FILE }
-    as_on_linux(host_call<(usize,), u32>("fd_close@wasi_snapshot_preview1", (fd,)))
-}
-
-@internal
 pub fn random(at: usize, len: usize) -> isize {
     if on_web() {
         host_call<(usize, usize), ()>("random@dream", (at, len))
@@ -459,6 +459,17 @@ pub fn random(at: usize, len: usize) -> isize {
     }
     let problem = host_call<(usize, usize), u32>("random_get@wasi_snapshot_preview1", (at, len))
     if problem == 0 { len as isize } else { as_on_linux(problem) }
+}
+
+@internal
+pub fn process_id() -> u32 {
+    const PAST_ALL_OF_SYSTEMS: usize = 1 << 30
+    let word = thread_ptr().add(PROCESS_WORD)
+    if word.load() == 0 {
+        random(word.address(), size_of<usize>())
+        word.store(PAST_ALL_OF_SYSTEMS | word.load() >> 2)
+    }
+    word.load() as u32
 }
 
 @internal
@@ -607,10 +618,10 @@ pub fn args() -> [str] {
     let at = needed(count * (size_of<str>() + size_of<usize>()) + bytes)
     let list = int_to_ptr<str>(at)
     let places = int_to_ptr<usize>(at + count * size_of<str>())
-    host_call<(ptr<usize>, ptr<usize>), u32>(
-        "args_get@wasi_snapshot_preview1",
-        (places, places.add(count))
-    )
+    host_call<(ptr<usize>, ptr<usize>), u32>("args_get@wasi_snapshot_preview1", (
+        places,
+        places.add(count)
+    ))
     for i in 0..count { list.add(i).store(text_of_system(places.add(i).load())) }
     kept.store(slice_from_raw(list, count))
     kept.load()
@@ -635,7 +646,8 @@ fn args_of_page() -> [str] {
     slice_from_raw(list, count)
 }
 
-fn needed(bytes: usize) -> usize {
+@internal
+pub fn needed(bytes: usize) -> usize {
     let at = map(bytes, true)
     if at == NONE_LEFT { out_of_memory(bytes) }
     at as usize

@@ -1,0 +1,26 @@
+hello there
+more
+17 Regular Directory
+false true
+deep/../b Link 17
+true true
+o THERE 11
+lo
+701 true true
+write: is a directory
+read: is a directory
+remove: is a directory
+write: not a directory
+read: not a directory
+remove: not a directory
+write: no such file or directory
+read: no such file or directory
+remove: no such file or directory
+write: is a directory
+read: is a directory
+remove: is a directory
+true
+open: already exists
+true
+false
+Directory false

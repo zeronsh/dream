@@ -17,6 +17,7 @@ use std::collections::HashMap;
 
 pub const TRAPPED: &str = "std.rt.trapped";
 pub const START: &str = "start";
+pub const COMMAND: &str = "_start";
 const PAGE: u32 = 1 << 16;
 const FIRST_STACK_ADDRESS: u32 = 1 << 16;
 const STACK_LIMIT_WORD: u32 = 5;
@@ -26,11 +27,12 @@ const LONGEST_GAP: usize = 8;
 pub struct Options<'a> {
     pub names: bool,
     pub stack: u32,
+    pub is_command: bool,
     pub map: Option<&'a str>,
 }
 impl Default for Options<'_> {
     fn default() -> Self {
-        Options { names: true, stack: 1 << 20, map: None }
+        Options { names: true, stack: 1 << 20, is_command: false, map: None }
     }
 }
 
@@ -352,7 +354,8 @@ pub fn write(p: &Program, options: Options) -> Result<Written, String> {
     whole.section(6, &s);
 
     let mut s = Bytes::default();
-    s.u32(1 + !table.is_empty() as u32 + start.is_some() as u32 + exports.len() as u32);
+    let starts: &[&str] = if options.is_command { &[START, COMMAND] } else { &[START] };
+    s.u32((1 + !table.is_empty() as usize + if start.is_some() { starts.len() } else { 0 } + exports.len()) as u32);
     s.name("memory");
     s.0.extend_from_slice(&[2, 0]);
     if !table.is_empty() {
@@ -360,9 +363,11 @@ pub fn write(p: &Program, options: Options) -> Result<Written, String> {
         s.0.extend_from_slice(&[1, 0]);
     }
     if let Some((id, _)) = &start {
-        s.name(START);
-        s.byte(0);
-        s.u32(if wrapped { imported + code.len() as u32 } else { places.functions[&Fun::Module(*id)] });
+        for name in starts {
+            s.name(name);
+            s.byte(0);
+            s.u32(if wrapped { imported + code.len() as u32 } else { places.functions[&Fun::Module(*id)] });
+        }
     }
     for (id, name) in &exports {
         s.name(name);
@@ -502,7 +507,7 @@ fn records(sources: &SourceMap, mut spans: Vec<(Span, TrapCode)>, data: &mut Dat
     let mut files: HashMap<u32, (u32, u32)> = HashMap::new();
     let mut known: HashMap<Record, u32> = HashMap::new();
     for (span, code) in spans {
-        let at = cursor.position(span).filter(|p| !sources.files[p.file as usize].module.starts_with("std."));
+        let at = cursor.position(span);
         let r = at.map_or(Record { file: u32::MAX, line: 0, column: 0, code }, |p| Record { file: p.file, line: p.line, column: p.column, code });
         let (name, length) = *files.entry(r.file).or_insert_with(|| {
             let path = if r.file == u32::MAX { String::new() } else { sources.files[r.file as usize].path.display().to_string() };

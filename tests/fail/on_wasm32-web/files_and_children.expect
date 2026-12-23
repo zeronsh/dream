@@ -1,0 +1,15 @@
+error[E0261]: `main` cannot need `Fs`: a page has no files
+ --> tests/fail/on_wasm32-web/files_and_children.dream:1:4
+  |
+1 | fn main()
+  |    ^^^^
+  = `provide` a handler for `Fs` inside `main`, or build for another target
+
+error[E0261]: `main` cannot need `Proc`: WebAssembly starts no processes
+ --> tests/fail/on_wasm32-web/files_and_children.dream:1:4
+  |
+1 | fn main()
+  |    ^^^^
+  = `provide` a handler for `Proc` inside `main`, or build for another target
+
+2 errors; `dream explain E0261` tells more

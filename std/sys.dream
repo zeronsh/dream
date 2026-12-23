@@ -6,6 +6,7 @@ use std.intrinsics.{
 use std.memory.{aligned, mine, owned, ready}
 use std.room.Space
 use std.vdso.{core_here, read_clock}
+use std.wasi
 use std.wasm
 use std.windows
 
@@ -168,7 +169,8 @@ fn number_on_arm(number: usize) -> usize {
 @inline
 pub fn linux(number: usize, a: usize, b: usize, c: usize, d: usize, e: usize, f: usize) -> isize {
     if on_windows() { return NOT_SUPPORTED }
-    if on_wasm() { return wasm.lacks_call() }
+    if on_web() { return wasm.lacks_call() }
+    if on_wasm() { return wasi.call(number, a, b, c, d, e, f) }
     if on_arm() {
         syscall(number_on_arm(number), a, b, c, d, e, f)
     } else {
@@ -272,7 +274,9 @@ pub fn end_process(code: usize) -> isize {
 
 @inline
 pub fn read(fd: usize, at: usize, len: usize) -> isize {
-    if on_wasm() { return wasm.read(fd, at, len) }
+    if on_wasm() {
+        return if on_web() { wasm.read(fd, at, len) } else { linux(0, fd, at, len, 0, 0, 0) }
+    }
     if on_windows() { return windows.read(fd, at, len) }
     if on_macos() {
         long(c_call("read", fd, at, len, 0, 0, 0))
@@ -360,7 +364,7 @@ fn quietly(act: fn() -> isize) -> isize {
 
 @inline
 pub fn close(fd: usize) -> isize {
-    if on_wasm() { return wasm.close(fd) }
+    if on_wasm() { return linux(3, fd, 0, 0, 0, 0, 0) }
     if on_windows() { return windows.close(fd) }
     if on_macos() {
         short(c_call("close", fd, 0, 0, 0, 0, 0))
@@ -1664,6 +1668,7 @@ pub fn may_run_inside(folder: usize, name: usize) -> bool {
 
 @inline
 pub fn is_terminal(fd: usize) -> bool {
+    if on_wasm() { return !on_web() && wasi.is_terminal(fd) }
     if on_windows() { return windows.is_terminal(fd) }
     var settings = [0u64; 16]
     let into = addr_of_mut(mut settings).address()
@@ -1721,6 +1726,7 @@ pub fn target_of_link(path: usize, into: usize, len: usize) -> isize {
 }
 
 pub fn place_of_folder(fd: usize, into: usize, len: usize) -> isize {
+    if on_wasm() { return NOT_SUPPORTED }
     if on_windows() { return windows.place_of_folder(fd, into, len) }
     if on_macos() {
         const LONGEST: usize = 1024
@@ -1746,6 +1752,9 @@ pub fn place_of_folder(fd: usize, into: usize, len: usize) -> isize {
 }
 
 pub fn real_path(path: usize, into: usize, len: usize) -> isize {
+    if on_wasm() {
+        return if on_web() { wasm.lacks_call() } else { wasi.real_path(path, into, len) }
+    }
     if on_windows() { return windows.real_path(path, into, len) }
     if on_macos() {
         if c_call("realpath", path, into, 0, 0, 0, 0) <= 0 { return -2 }
@@ -1761,6 +1770,7 @@ pub fn real_path(path: usize, into: usize, len: usize) -> isize {
 }
 
 fn limit_of(kind: usize, otherwise: u64) -> u64 {
+    if on_wasm() { return otherwise }
     var limits = [0u64; 2]
     let at = slice_ptr(limits).address()
     let result = if on_macos() {
@@ -1786,8 +1796,7 @@ pub fn most_addresses() -> usize {
 }
 
 pub fn make_room_for_files(count: usize) {
-    if on_windows() { return }
-    if on_macos() { return }
+    if on_windows() || on_macos() || on_wasm() { return }
     let place = [b'/', 0]
     let fd = open_inside(HERE, slice_ptr(place).address(), 0o12200000, 0o12040000)
     if fd < 0 { return }
@@ -2047,7 +2056,7 @@ pub fn map_writable_file(fd: usize, len: usize) -> isize {
 
 pub fn make_hole(fd: usize, from: usize, len: usize) -> isize {
     if on_windows() { return windows.make_hole(fd, from, len) }
-    if !on_macos() { return linux(285, fd, 3, from, len, 0, 0) }
+    if !on_macos() && !on_wasm() { return linux(285, fd, 3, from, len, 0, 0) }
     const BLOCK: usize = 4096
     const MAKE_HOLE: usize = 99
     let nothing = [0u8; 4096]
@@ -2059,7 +2068,7 @@ pub fn make_hole(fd: usize, from: usize, len: usize) -> isize {
     var at = from
     while at < end {
         let next = min((at / BLOCK + 1) * BLOCK, end)
-        if at % BLOCK == 0 && end - at >= BLOCK {
+        if on_macos() && at % BLOCK == 0 && end - at >= BLOCK {
             let whole = (end - at) / BLOCK * BLOCK
             let plan = [0, at, whole]
             let result = short(c_call("fcntl", fd, MAKE_HOLE, slice_ptr(plan).address(), 0, 0, 0))
@@ -2150,7 +2159,7 @@ pub fn open_folder_inside(folder: usize, name: usize) -> isize {
 
 @inline
 pub fn remove(path: usize) -> isize {
-    if on_wasm() { return wasm.lacks_call() }
+    if on_wasm() { return linux(263, HERE, path, 0, 0, 0, 0) }
     if on_windows() { return windows.remove(path) }
     if on_macos() {
         let result = short(c_call("unlink", path, 0, 0, 0, 0, 0))
@@ -2164,7 +2173,7 @@ pub fn remove(path: usize) -> isize {
 
 @inline
 pub fn rename(from: usize, to: usize) -> isize {
-    if on_wasm() { return wasm.lacks_call() }
+    if on_wasm() { return linux(264, HERE, from, HERE, to, 0, 0) }
     if on_windows() { return windows.rename(from, to) }
     if on_macos() {
         short(c_call("rename", from, to, 0, 0, 0, 0))
@@ -2177,7 +2186,7 @@ pub fn rename(from: usize, to: usize) -> isize {
 
 @inline
 pub fn create_folder(path: usize, mode: usize) -> isize {
-    if on_wasm() { return wasm.lacks_call() }
+    if on_wasm() { return linux(258, HERE, path, mode, 0, 0, 0) }
     if on_windows() { return windows.create_folder(path) }
     if on_macos() {
         short(c_call("mkdir", path, mode, 0, 0, 0, 0))
@@ -2190,7 +2199,7 @@ pub fn create_folder(path: usize, mode: usize) -> isize {
 
 @inline
 pub fn remove_folder(path: usize) -> isize {
-    if on_wasm() { return wasm.lacks_call() }
+    if on_wasm() { return linux(263, HERE, path, 0x200, 0, 0, 0) }
     if on_windows() { return windows.remove_folder(path) }
     if on_macos() {
         short(c_call("rmdir", path, 0, 0, 0, 0, 0))
@@ -2213,7 +2222,7 @@ pub fn is_same_variable(a: str, b: str) -> bool {
 
 @inline
 pub fn process_id() -> u32 {
-    if on_wasm() { return 1 }
+    if on_wasm() { return wasm.process_id() }
     if on_windows() { return windows.process_id() }
     if on_macos() {
         c_call("getpid", 0, 0, 0, 0, 0, 0) as u32

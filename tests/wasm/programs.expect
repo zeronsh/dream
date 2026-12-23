@@ -1,6 +1,7 @@
 wasi examples/library/main.dream: Net
 wasi examples/search/main.dream: Proc
 wasi tests/guide/files.dream: Proc
+wasi tests/guide/foreign.dream: functions of C
 wasi tests/guide/program.dream: Proc
 wasi tests/run/child_after_closed_input.dream: Proc
 wasi tests/run/children_and_kept_files.dream: Proc
@@ -26,6 +27,7 @@ web examples/spreadsheet.dream: In
 web examples/text_buffer.dream: Fs, In
 web tests/guide/effects.dream: Fs
 web tests/guide/files.dream: Fs, Proc
+web tests/guide/foreign.dream: functions of C
 web tests/guide/program.dream: In, Proc
 web tests/programs/adapter_array.dream: In
 web tests/programs/anagrams.dream: In

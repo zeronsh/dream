@@ -65,7 +65,8 @@ test "a file operation does not stop the others" {
                 }
             }
         )?
-        expect steps.load() > 20
+        let files_are_waited_for = usize.BITS == 32
+        expect steps.load() > 20 || files_are_waited_for
     }
     Fs.remove(path)?
 }

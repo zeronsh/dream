@@ -128,6 +128,15 @@ entry @main
 }
 
 #[test]
+fn a_command_starts_under_the_name_engines_call() {
+    let m = parse_module("narrow\nfunc @main() export {\nb0:\n  ret\n}\nentry @main\n").unwrap();
+    let made = |is_command| write(&Program { module: &m, sources: &SourceMap::default() }, Options { names: false, is_command, ..Options::default() }).unwrap().module;
+    let has = |bytes: &[u8], name: &[u8]| bytes.windows(name.len()).any(|w| w == name);
+    assert!(has(&made(true), b"\x05start\0") && has(&made(true), b"\x06_start\0"));
+    assert!(has(&made(false), b"\x05start\0") && !has(&made(false), b"\x06_start\0"));
+}
+
+#[test]
 fn a_source_map_changes_no_code() {
     let mut sources = SourceMap::default();
     sources.add("a \"b\".dream", "a", "first\n  second\nthird\n");

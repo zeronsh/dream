@@ -1,0 +1,13 @@
+error[E0103]: `answer` is internal to std
+ --> tests/fail/on_wasm32-web/inside_of_std.dream:4:10
+  |
+4 |     wasm.answer(3, 4)
+  |          ^^^^^^
+
+error[E0103]: `map` is internal to std
+ --> tests/fail/on_wasm32-web/inside_of_std.dream:5:18
+  |
+5 |     let _ = wasm.map(64, true)
+  |                  ^^^
+
+2 errors; `dream explain E0103` tells more
