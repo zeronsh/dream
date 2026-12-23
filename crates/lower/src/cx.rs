@@ -240,6 +240,28 @@ impl Shared {
 }
 
 impl<'a> Cx<'a> {
+    pub fn settled(&self, body: &Body, e: ExprId, deeper: u32) -> Option<bool> {
+        let of_system = |op: Intrinsic| crate::expr::on_target(op, self.opts.target);
+        match body.exprs[e].kind {
+            ExprKind::Unary(UnOp::Not, _, a) => Some(!self.settled(body, a, deeper)?),
+            ExprKind::Logic(op, a, b) => match (op, self.settled(body, a, deeper)?) {
+                (LogicOp::And, false) => Some(false),
+                (LogicOp::Or, true) | (LogicOp::Implies, false) => Some(true),
+                _ => self.settled(body, b, deeper),
+            },
+            ExprKind::Block { stmts, tail } if stmts.is_empty() && tail.is_some() => self.settled(body, tail, deeper),
+            ExprKind::Intrinsic { op, .. } => of_system(op),
+            ExprKind::Call { callee: Callee::Fn { def, .. }, args, .. } => match self.p.fns.get(&def)?.intrinsic {
+                Some(op) => of_system(op),
+                None if deeper > 0 && args.is_empty() => {
+                    let called = self.bodies.body(def)?;
+                    self.settled(called, called.value.0, deeper - 1)
+                }
+                None => None,
+            },
+            _ => None,
+        }
+    }
     pub fn new(p: &'a Program, bodies: &'a dyn Bodies, sources: &'a SourceMap, opts: Opts) -> Cx<'a> {
         let shared = Shared {
             layouts: Default::default(),
