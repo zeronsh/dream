@@ -94,7 +94,7 @@ fn what_a_folded_function_says_is_known_in_its_own_file_only() {
         refused("E0701");
     }
     write("main.dream", &main(asked));
-    refused("E0700");
+    refused("E0713");
 }
 
 #[test]
