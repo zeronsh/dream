@@ -18,12 +18,13 @@
 #include <unistd.h>
 
 enum { BUCKETS = 4096 };
-typedef struct { int fd, connecting; size_t missing, unsent; uint64_t sent_at; SSL *tls; uint32_t watched; } Connection;
+typedef struct { int fd, connecting, greets; const char *end; size_t missing, unsent; uint64_t sent_at; SSL *tls; uint32_t watched; } Connection;
 typedef struct { int index, connections; uint64_t done, histogram[BUCKETS]; } Worker;
 
 static struct sockaddr_in address;
 static char *batch;
-static size_t batch_len, response_len;
+static char *greeting;
+static size_t batch_len, response_len, greeting_len, welcome_len;
 static int pipeline = 1, first_cpu = -1, one_shot, resumes;
 static volatile int stop, counting;
 static SSL_CTX *tls;
@@ -94,7 +95,7 @@ static void watch(int ep, Connection *c, uint32_t wanted) {
 
 static void push(int ep, Connection *c) {
     while (c->unsent) {
-        ssize_t n = give(c, batch + batch_len - c->unsent, c->unsent);
+        ssize_t n = give(c, c->end - c->unsent, c->unsent);
         if (n <= 0) {
             if (n == 0 || errno != EAGAIN) die("send");
             watch(ep, c, EPOLLIN | EPOLLOUT);
@@ -106,8 +107,10 @@ static void push(int ep, Connection *c) {
 }
 
 static void begin(int ep, Connection *c) {
-    c->unsent = batch_len;
-    c->missing = response_len * pipeline;
+    c->greets = greeting_len && !c->greets && !c->end;
+    c->unsent = c->greets ? greeting_len : batch_len;
+    c->missing = c->greets ? welcome_len : response_len * pipeline;
+    c->end = (c->greets ? greeting : batch) + c->unsent;
     push(ep, c);
 }
 
@@ -169,7 +172,7 @@ static void *work(void *arg) {
                 c->missing -= got;
                 if (!c->missing) {
                     uint64_t at = now();
-                    if (counting) { w->done += pipeline; w->histogram[bucket(at - c->sent_at)]++; }
+                    if (counting && !c->greets) { w->done += pipeline; w->histogram[bucket(at - c->sent_at)]++; }
                     c->sent_at = at;
                     if (one_shot) {
                         end(c);
@@ -186,7 +189,7 @@ static void *work(void *arg) {
     return 0;
 }
 
-static size_t measure_response(const char *request, size_t len) {
+static size_t measure_response(const char *request, size_t len, int upgrades) {
     Connection c = {0};
     open_connection(&c, 1);
     for (size_t at = 0; at < len;) {
@@ -202,6 +205,7 @@ static size_t measure_response(const char *request, size_t len) {
         have += n;
         buffer[have] = 0;
         char *head = strstr(buffer, "\r\n\r\n"), *length = strcasestr(buffer, "content-length:");
+        if (head && upgrades && !strncmp(buffer + 9, "101", 3)) { end(&c); return head + 4 - buffer; }
         if (!head || !length || length > head) continue;
         if (strncmp(buffer + 9, "200", 3)) { fprintf(stderr, "%.80s\n", buffer); exit(1); }
         size_t total = head + 4 - buffer + strtoul(length + 15, 0, 10);
@@ -210,10 +214,10 @@ static size_t measure_response(const char *request, size_t len) {
 }
 
 int main(int argc, char **argv) {
-    int port = 8080, connections = 64, threads = 2, body = 0, echo = 0, secure = 0;
+    int port = 8080, connections = 64, threads = 2, body = 0, echo = 0, socket_text = -1, secure = 0;
     double seconds = 3, warm = 0.3, after = 0;
     const char *path = "/plaintext";
-    for (int o; (o = getopt(argc, argv, "p:c:t:d:P:C:u:e:b:w:a:s1r")) != -1;) {
+    for (int o; (o = getopt(argc, argv, "p:c:t:d:P:C:u:e:b:w:a:W:s1r")) != -1;) {
         if (o == 'p') port = atoi(optarg);
         if (o == 'c') connections = atoi(optarg);
         if (o == 't') threads = atoi(optarg);
@@ -224,6 +228,7 @@ int main(int argc, char **argv) {
         if (o == 'C') first_cpu = atoi(optarg);
         if (o == 'u') path = optarg;
         if (o == 'e') echo = atoi(optarg);
+        if (o == 'W') socket_text = atoi(optarg);
         if (o == 'b') body = atoi(optarg);
         if (o == 's') secure = 1;
         if (o == '1') one_shot = 1;
@@ -241,16 +246,31 @@ int main(int argc, char **argv) {
     address.sin_family = AF_INET;
     address.sin_port = htons(port);
     address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    char *request = malloc(4096 + body + echo);
+    char *request = malloc(4096 + body + echo + (socket_text > 0 ? socket_text : 0));
     size_t len;
     if (echo) { memset(request, 'x', echo); len = response_len = echo; }
+    else if (socket_text >= 0) {
+        greeting = malloc(1024);
+        greeting_len = sprintf(greeting, "GET %s HTTP/1.1\r\nHost: localhost:%d\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n", path, port);
+        welcome_len = measure_response(greeting, greeting_len, 1);
+        unsigned char *to = (unsigned char *)request, mask[4] = {0x37, 0xfa, 0x21, 0x3d};
+        *to++ = 0x82;
+        if (socket_text < 126) *to++ = 0x80 | socket_text;
+        else if (socket_text < 65536) { *to++ = 0xfe; *to++ = socket_text >> 8; *to++ = socket_text; }
+        else { *to++ = 0xff; for (int i = 7; i >= 0; i--) *to++ = (uint64_t)socket_text >> 8 * i; }
+        response_len = to - (unsigned char *)request + socket_text;
+        memcpy(to, mask, 4);
+        to += 4;
+        for (int i = 0; i < socket_text; i++) to[i] = 'x' ^ mask[i & 3];
+        len = response_len + 4;
+    }
     else {
         len = sprintf(request, "%s %s HTTP/1.1\r\nHost: localhost:%d\r\nUser-Agent: load\r\nAccept: text/plain,text/html;q=0.9,*/*;q=0.8\r\n", body ? "POST" : "GET", path, port);
         if (body) len += sprintf(request + len, "Content-Type: application/octet-stream\r\nContent-Length: %d\r\n", body);
         len += sprintf(request + len, "\r\n");
         memset(request + len, 'x', body);
         len += body;
-        response_len = measure_response(request, len);
+        response_len = measure_response(request, len, 0);
     }
     batch = malloc(len * pipeline);
     for (int i = 0; i < pipeline; i++) memcpy(batch + i * len, request, len);

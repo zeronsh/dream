@@ -18,6 +18,8 @@ const LAST: u8 = 0x80
 const MASKED: u8 = 0x80
 const LARGEST_HEAD: usize = 14
 const LARGEST_NOTE: usize = 125
+const MOST_KEPT: usize = 16384
+const LEAST_APART: usize = 8192
 const GUID: str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 pub const NORMAL: u16 = 1000
@@ -50,18 +52,23 @@ struct Wire {
 }
 
 impl Wire {
-    fn deliver(self, bytes: [u8])
+    fn deliver(self, first: [u8], second: [u8] = [])
         needs Net, Io
         fails IoError
     {
         self.turn.send(true) else { fail IoError.Cancelled }
         defer self.leave()
-        let sent = try Io.within(self.write_time, || Net.write_all(self.socket, bytes)?)
+        if self.closing.load() == 2 { fail BrokenPipe }
+        let sent = try Io.within(self.write_time, || if second.len > 0 {
+            Net.write_both(self.socket, first, second)?
+        } else {
+            Net.write_all(self.socket, first)?
+        })
         match sent {
             Ok(Some(_)) => {}
-            Ok(None) => { self.closing.store(1); fail IoError.TimedOut }
-            Err(Cancelled.Cancelled) => { self.closing.store(1); fail IoError.Cancelled }
-            Err(e @ IoError) => { self.closing.store(1); fail e }
+            Ok(None) => { self.closing.store(2); fail IoError.TimedOut }
+            Err(Cancelled.Cancelled) => { self.closing.store(2); fail IoError.Cancelled }
+            Err(e @ IoError) => { self.closing.store(2); fail e }
         }
     }
     fn leave(self)
@@ -175,9 +182,22 @@ fn unmask(mut bytes: [u8], mask: [u8; 4]) {
     for i in whole * 8..bytes.len { bytes[i] ^= mask[i % 4] }
 }
 
+struct Kept {
+    frames: Block
+    filled: usize = 0
+}
+
+impl Kept {
+    fn room(mut self, count: usize) {
+        if self.frames.size - self.filled < count {
+            self.frames.grow(max(self.frames.size, (self.filled + count).next_power_of_two()))
+        }
+    }
+}
+
 pub struct Outbox {
     wire: view Wire
-    frame: Block
+    kept: Kept
 }
 
 impl Outbox {
@@ -185,22 +205,47 @@ impl Outbox {
         needs Net, Io, Rand
         fails IoError
     {
-        self.send(TEXT, text.bytes())?
+        self.add(TEXT, text.bytes())?
+        self.flush()?
     }
     pub fn binary(mut self, bytes: [u8])
         needs Net, Io, Rand
         fails IoError
     {
-        self.send(BINARY, bytes)?
+        self.add(BINARY, bytes)?
+        self.flush()?
     }
-    pub fn close(self, code: u16 = NORMAL, why: str = "")
+    pub fn add_text(mut self, text: str)
         needs Net, Io, Rand
         fails IoError
     {
+        self.add(TEXT, text.bytes())?
+    }
+    pub fn add_binary(mut self, bytes: [u8])
+        needs Net, Io, Rand
+        fails IoError
+    {
+        self.add(BINARY, bytes)?
+    }
+    pub fn flush(mut self)
+        needs Net, Io
+        fails IoError
+    {
+        if self.kept.filled == 0 { return }
+        let filled = self.kept.filled
+        self.kept.filled = 0
+        if self.wire.closing.load() != 0 { fail BrokenPipe }
+        self.wire.deliver(self.kept.frames.all()[..filled])?
+    }
+    pub fn close(mut self, code: u16 = NORMAL, why: str = "")
+        needs Net, Io, Rand
+        fails IoError
+    {
+        if self.is_open() { self.flush()? }
         self.wire.close(code, why)?
     }
     pub fn is_open(self) -> bool { self.wire.closing.load() == 0 }
-    fn send(mut self, code: u8, bytes: [u8])
+    fn add(mut self, code: u8, bytes: [u8])
         needs Net, Io, Rand
         fails IoError
     {
@@ -209,15 +254,18 @@ impl Outbox {
         var head = [0u8; LARGEST_HEAD]
         let mask = if self.wire.masks { Some(new_mask()) } else { None }
         let at = write_head(mut head, code | LAST, bytes.len, mask)
-        let size = at + bytes.len
-        if self.frame.size < size {
-            self.frame.free()
-            self.frame = Block.new(size.next_power_of_two())
+        if mask is None && bytes.len >= LEAST_APART {
+            self.flush()?
+            self.wire.deliver(head[..at], bytes)?
+            return
         }
-        self.frame.put_at(0, head[..at])
-        self.frame.put_at(at, bytes)
-        if mask is Some(m) { unmask(mut self.frame.part(at, bytes.len), m) }
-        self.wire.deliver(self.frame.all()[..size])?
+        self.kept.room(at + bytes.len)
+        let from = self.kept.filled
+        self.kept.frames.put_at(from, head[..at])
+        self.kept.frames.put_at(from + at, bytes)
+        if mask is Some(m) { unmask(mut self.kept.frames.part(from + at, bytes.len), m) }
+        self.kept.filled = from + at + bytes.len
+        if self.kept.filled >= MOST_KEPT { self.flush()? }
     }
 }
 
@@ -246,13 +294,28 @@ impl Inbox {
         needs Net, Io, Rand
         fails IoError, HttpError
     {
+        var none = Kept { frames: Block.new(0) }
+        self.after_sending(mut none)?
+    }
+    pub fn send_and_receive(mut self, mut outbox: Outbox) -> Option<Message> from self
+        needs Net, Io, Rand
+        fails IoError, HttpError
+    {
+        self.after_sending(mut outbox.kept)?
+    }
+    fn after_sending(mut self, mut kept: Kept) -> Option<Message> from self
+        needs Net, Io, Rand
+        fails IoError, HttpError
+    {
         if Net.is_of_page() { return self.receive_from_page()? }
-        let code = self.next_message() catch {
+        let code = self.next_message(mut kept) catch {
             Malformed => {
+                try self.hand_over(mut kept)
                 try self.wire.close(WRONG_PROTOCOL, "")
                 fail Malformed
             }
             TooLarge => {
+                try self.hand_over(mut kept)
                 try self.wire.close(TOO_LARGE, "")
                 fail TooLarge
             }
@@ -263,6 +326,7 @@ impl Inbox {
         if code == TEXT &&
             str.from_utf8(self.raw.all()[self.message..self.message + self.filled]) is None
         {
+            try self.hand_over(mut kept)
             try self.wire.close(NO_TEXT, "")
             fail Malformed
         }
@@ -303,7 +367,16 @@ impl Inbox {
             return Some(Text(str.from_utf8(bytes) else { "" }))
         }
     }
-    fn next_message(mut self) -> u8
+    fn hand_over(self, mut kept: Kept)
+        needs Net, Io
+        fails IoError
+    {
+        let filled = kept.filled
+        kept.filled = 0
+        if filled == 0 || self.wire.closing.load() != 0 { return }
+        self.wire.deliver(kept.frames.all()[..filled])?
+    }
+    fn next_message(mut self, mut kept: Kept) -> u8
         needs Net, Io, Rand
         fails IoError, HttpError
     {
@@ -311,17 +384,18 @@ impl Inbox {
         self.filled = 0
         self.code = MORE
         loop {
-            let frame = self.next_head()?
+            let frame = self.next_head(mut kept)?
             let code = frame.first & 0x0f
             if code >= CLOSE {
-                self.fill(frame.head + frame.count)?
+                self.fill(frame.head + frame.count, mut kept)?
+                if code != PONG { self.hand_over(mut kept)? }
                 if self.take_note(code, frame)? { return CLOSE }
                 continue
             }
             if (code == MORE) != (self.code != MORE) { fail Malformed }
             if code != MORE { self.code = code }
             if frame.count > self.settings.message -| self.filled { fail TooLarge }
-            self.fill(frame.head + frame.count)?
+            self.fill(frame.head + frame.count, mut kept)?
             let from = self.at + frame.head
             if self.wire.masks == false { unmask(mut self.raw.part(from, frame.count), frame.mask) }
             if self.filled == 0 {
@@ -354,11 +428,11 @@ impl Inbox {
         try self.wire.close(self.closed_with, "")
         true
     }
-    fn next_head(mut self) -> Frame
+    fn next_head(mut self, mut kept: Kept) -> Frame
         needs Net, Io, Rand
         fails IoError, HttpError
     {
-        self.fill(2)?
+        self.fill(2, mut kept)?
         let first = self.raw.all()[self.at]
         let second = self.raw.all()[self.at + 1]
         let code = first & 0x0f
@@ -369,7 +443,7 @@ impl Inbox {
         if is_note && (short > LARGEST_NOTE || first & LAST == 0) { fail Malformed }
         let sized = if short == 126 { 4usize } else if short == 127 { 10 } else { 2 }
         let head = sized + if self.wire.masks { 0 } else { 4 }
-        self.fill(head)?
+        self.fill(head, mut kept)?
         let bytes = self.raw.all()[self.at..self.at + head]
         let count = match short {
             126 => bytes.read_be<u16>(2) as u64
@@ -387,13 +461,13 @@ impl Inbox {
         }
         Frame { first, head, count: count as usize, mask }
     }
-    fn fill(mut self, count: usize)
+    fn fill(mut self, count: usize, mut kept: Kept)
         needs Net, Io, Rand
         fails IoError, HttpError
     {
         while self.end - self.at < count {
             if self.raw.size - self.at < count { self.make_room(count) }
-            self.read_some()?
+            self.read_some(mut kept)?
         }
     }
     fn make_room(mut self, count: usize) {
@@ -410,23 +484,40 @@ impl Inbox {
             self.raw.grow(max(needed, min(self.raw.size * 2, most)))
         }
     }
-    fn read_some(mut self)
+    fn read_some(mut self, mut kept: Kept)
         needs Net, Io, Rand
         fails IoError, HttpError
     {
-        var asked = false
+        var (asked, sent) = (false, 0usize)
+        let filled = if self.wire.closing.load() == 0 { kept.filled } else { 0 }
+        kept.filled = 0
         loop {
-            let got = Io.within(
-                self.settings.quiet,
-                || Net.read(self.wire.socket, mut self.raw.after(self.end))?
-            ) catch {
-                Cancelled.Cancelled => fail IoError.Cancelled
-                e @ IoError => fail e
+            let got = Io.within(self.settings.quiet, || if sent < filled {
+                Net.exchange(
+                    self.wire.socket,
+                    kept.frames.all()[..filled],
+                    mut sent,
+                    mut self.raw.after(self.end)
+                )?
+            } else {
+                Net.read(self.wire.socket, mut self.raw.after(self.end))?
+            }) catch {
+                e => {
+                    if sent < filled { self.wire.closing.store(2) }
+                    match e {
+                        Cancelled.Cancelled => fail IoError.Cancelled
+                        e @ IoError => fail e
+                    }
+                }
             }
             match got {
                 Some(0) => fail Ended
                 Some(n) => { self.end += n; return }
                 None => {
+                    if sent < filled {
+                        self.wire.closing.store(2)
+                        fail HttpError.TimedOut
+                    }
                     if asked { fail HttpError.TimedOut }
                     asked = true
                     if self.wire.closing.load() == 0 { self.wire.note(PING, [])? }
@@ -472,11 +563,12 @@ pub fn converse<E>(
         code: MORE,
         closed_with: 1006
     }
-    var outbox = Outbox { wire, frame: Block.new(0) }
+    var outbox = Outbox { wire, kept: Kept { frames: Block.new(0) } }
     let outcome = try body(mut inbox, mut outbox)
+    if outcome is Ok(_) { try inbox.hand_over(mut outbox.kept) }
     try wire.close(if outcome is Ok(_) { NORMAL } else { 1011 }, "")
     inbox.raw.free()
-    outbox.frame.free()
+    outbox.kept.frames.free()
     outcome?
 }
 

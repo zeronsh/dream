@@ -32,6 +32,16 @@ H2 = {
     "h2 plaintext c64 m32": ["-c64", "-m32"],
     "h2 64 KB c16 m8": ["-c16", "-m8", "-u/bytes/65536"],
 }
+SOCKETS = {
+    "socket 64 B c1": ["-W", "64", "-c", "1"],
+    "socket 64 B c64": ["-W", "64", "-c", "64"],
+    "socket 64 B c1024": ["-W", "64", "-c", "1024", "-w", "1"],
+    "socket 64 B c64 p16": ["-W", "64", "-c", "64", "-P", "16"],
+    "socket 1 KB c64": ["-W", "1024", "-c", "64"],
+    "socket 16 KB c64": ["-W", "16384", "-c", "64"],
+    "socket 1 MB c16": ["-W", "1048576", "-c", "16"],
+}
+SOCKETS_ONLY = {"uws", "fastwebsockets", "tungstenite"}
 PLAIN_ONLY = {"uring", "epoll", "httpz"}
 
 
@@ -61,7 +71,7 @@ def start(name, home, port):
     child = subprocess.Popen(["taskset", "-c", "0", *command], env=env, stdout=log, stderr=log, start_new_session=True)
     for _ in range(100):
         time.sleep(0.05)
-        if subprocess.run(["curl", "-s", "-o", "/dev/null", f"http://127.0.0.1:{port}/plaintext"]).returncode == 0:
+        if subprocess.run(["curl", "-s", "-o", "/dev/null", f"http://127.0.0.1:{port}/plaintext"]).returncode in (0, 52):
             return child
         if child.poll() is not None:
             break
@@ -81,6 +91,8 @@ def count(child, seconds):
 
 def h1(home, child, port, options, seconds, threads):
     target = port + 1 if "-s" in options else port
+    if "-W" in options:
+        options = ["-u", "/socket", *options]
     command = [str(home / "bin/load"), "-p", str(target), "-t", str(threads), "-C", "2", "-d", str(seconds), "-a", "0.4", *options]
     load = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     first = load.stdout.readline()
@@ -126,7 +138,7 @@ def main():
     parser.add_argument("--json", type=pathlib.Path)
     given = parser.parse_args()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit("stopped"))
-    cases = {name: (h1, o) for name, o in CASES.items()} | {name: (h2, o) for name, o in H2.items()}
+    cases = {name: (h1, o) for name, o in CASES.items()} | {name: (h2, o) for name, o in H2.items()} | {name: (h1, o) for name, o in SOCKETS.items()}
     cases = {name: c for name, c in cases.items() if re.search(given.only, name)}
     best = {}
     running = []
@@ -137,6 +149,8 @@ def main():
             for _ in range(given.rounds):
                 for name, child, port in running:
                     if name in PLAIN_ONLY and (how is h2 or "-s" in options or "-u" in options and name != "httpz"):
+                        continue
+                    if (name in SOCKETS_ONLY) != ("-W" in options) and name != "dream":
                         continue
                     if name == "h2o" and "/upload" in options:
                         continue

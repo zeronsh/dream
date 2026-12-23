@@ -7,6 +7,7 @@ use std.net.{Listener, Net, Socket}
 use std.os.IoError
 use std.task.Cancelled
 use std.tls.Tls
+use std.websocket.{Inbox, Message as Said, Outbox, SocketSettings}
 
 @derive(Json)
 struct Message { message: str }
@@ -33,8 +34,20 @@ fn echo(listener: Listener)
     })?
 }
 
+fn converse(mut inbox: Inbox, mut outbox: Outbox)
+    needs Net, Io, Rand
+    fails IoError, HttpError
+{
+    while inbox.send_and_receive(mut outbox)? is Some(message) {
+        match message {
+            Text(text) => outbox.add_text(text)?
+            Binary(bytes) => outbox.add_binary(bytes)?
+        }
+    }
+}
+
 fn answer(request: Request, mut reply: Reply, blocks: [Vec<u8>])
-    needs Net, Io, Clock
+    needs Net, Io, Clock, Rand
     fails IoError, HttpError
 {
     provide Alloc = Arena {}
@@ -45,12 +58,17 @@ fn answer(request: Request, mut reply: Reply, blocks: [Vec<u8>])
         "/bytes/65536" => reply.send("application/octet-stream", blocks[1])?
         "/bytes/1048576" => reply.send("application/octet-stream", blocks[2])?
         "/upload" => reply.send("text/plain", "{request.body.len}".bytes())?
+        "/socket" => reply.websocket(
+            request,
+            SocketSettings { message: 1 << 24 },
+            |mut inbox, mut outbox| converse(mut inbox, mut outbox)?
+        )?
         _ => fail HttpError.Refuse(404)
     }
 }
 
 fn main(args: [str])
-    needs Net, Io, Clock, Out, Err, Alloc, Fs
+    needs Net, Io, Clock, Out, Err, Alloc, Fs, Rand
     fails IoError, Cancelled
 {
     let port = args[1].to_u16() else { 8080 }
