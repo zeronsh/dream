@@ -454,6 +454,13 @@ impl Isel<'_, A64> {
             }
         }
         let [Some(x), Some(y), Some(z)] = all else { return false };
+        let mut is_read = false;
+        for &i in &f.blocks[self.cur].insts[end.saturating_sub(GROUP)..end] {
+            f.operands(&f.insts[i].op, |v| is_read |= [x.1, y.1, z.1].contains(&v));
+        }
+        if is_read {
+            return false;
+        }
         let (p, off) = t.place;
         let turn = off.div_euclid(3 * abi::PART as i32).rem_euclid(TURNS) as u8;
         let mut defs = [Opnd::reg(VReg::NONE); 3];

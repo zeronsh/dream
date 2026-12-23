@@ -177,6 +177,23 @@ fn what_c_calls_looks_for_its_thread_before_it_asks_it() {
 }
 
 #[test]
+fn a_third_that_is_read_before_the_last_of_them_does_not_wait_for_it() {
+    let thirds = [
+        ("x000306090c0f1215181b1e0000000000", "x000102030405060708090a1114171a1d"),
+        ("x0104070a0d101316191c1f0000000000", "x000102030405060708090a1215181b1e"),
+        ("x0205080b0e1114171a1d000000000000", "x00010203040506070809101316191c1f"),
+    ];
+    for order in [[0usize, 1, 2], [1, 0, 2], [2, 1, 0], [1, 2, 0]] {
+        let mut lines: Vec<String> = (0..3).map(|k| format!("v{} = load.i8x16 v0 + {}", 1 + k, 16 * k)).collect();
+        lines.extend((0..3).map(|k| format!("v{} = shuffle v1, v2, {}", 4 + k, thirds[k].0)));
+        let last = |r: usize, k: usize| format!("v{r} = shuffle v{}, v3, {}", 4 + k, thirds[k].1);
+        lines.extend([last(11, order[0]), "v12 = add v11, v11".into(), last(13, order[1]), last(14, order[1]), last(15, order[2])]);
+        lines.extend((11..16).map(|v| format!("store v{v}, v0 + {}", 16 * (v - 7))));
+        assert!(!names("apple-m1", &format!("func @main(v0: ptr) {{\nb0:\n  {}\n  ret\n}}\n", lines.join("\n  "))).is_empty());
+    }
+}
+
+#[test]
 fn a_switch_of_tasks_finds_the_slot_of_the_thread_as_its_system_keeps_it() {
     let text = "func @main(v0: ptr, v1: ptr, v2: i64, v3: ptr) -> i64 {\nb0:\n  v4 = switchtask v0, v1, v2, v3\n  ret v4\n}\n";
     let m = parse_module(text).unwrap();
