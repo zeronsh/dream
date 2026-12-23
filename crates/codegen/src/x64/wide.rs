@@ -457,6 +457,9 @@ impl Isel<'_, X64> {
             }
             return;
         }
+        if results.len() == 1 && self.in_mask(r) && !self.in_vector(r) && self.tested_bit(r, node.op) {
+            return;
+        }
         for v in &results {
             if self.in_mask(*v) {
                 self.reg(*v);
@@ -466,6 +469,31 @@ impl Isel<'_, X64> {
             self.plain_inst(i);
         }
         results.into_iter().for_each(|v| self.convert(v));
+    }
+
+    fn tested_bit(&mut self, v: Value, op: Inst) -> bool {
+        let ty = self.ty(v);
+        if ty.scalar() == Type::B1 || !ty.is_vector() {
+            return false;
+        }
+        let Some((x, n)) = self.shifted_left(op) else { return false };
+        let (w, sb) = (self.width(ty), ty.scalar_bytes());
+        let (d, within) = (self.mask(v), self.within(ty));
+        let x = self.reg(x);
+        let bit = self.splat_bytes(&(1u64 << (8 * sb - 1 - n)).to_le_bytes()[..sb as usize], w);
+        self.compare_op(d, MInst { vop: lane_op(ANY_BIT, sb), ..MInst::new(Op::V3, w) }, x, Src::R(bit), within);
+        true
+    }
+    pub fn mask_store(&mut self, v: Value, p: Value, off: i32, m: Mem, size: u8) -> bool {
+        let Some(Inst::Un(UnOp::MoveMask, a)) = self.def(v) else { return false };
+        if !self.wide || self.needed(v) || !self.single(v) || size < 4 || self.ty(v).bytes() != size as u32 {
+            return false;
+        }
+        let k = self.mask(a);
+        let am = self.amode(p, off).within(m);
+        let vop = if size == 8 { KMOVQ_ST } else { KMOVD_ST };
+        self.push_mem(MInst { vop, flags: MInst::WRITES, ..MInst::new(Op::VStore, 16) }, &[], &[Opnd::reg(k)], am);
+        true
     }
 
     fn comparison(&self, v: Value) -> bool {

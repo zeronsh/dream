@@ -656,8 +656,20 @@ impl Isel<'_, X64> {
             }
         }
     }
+    pub fn shifted_left(&self, op: Inst) -> Option<(Value, u32)> {
+        match op {
+            Inst::Bin(BinOp::Add, x, y) if x == y => Some((x, 1)),
+            Inst::Bin(BinOp::Shl, x, n) => {
+                let n = self.splat_const(n)?;
+                (n > 0 && n < self.ty(x).scalar_bits() as i64).then_some((x, n as u32))
+            }
+            _ => None,
+        }
+    }
     fn movemask(&mut self, r: Value, a: Value) {
         let ty = self.ty(a);
+        let shifted = if ty.scalar() == Type::I8 && self.single(a) && !self.needed(a) { self.def(a).and_then(|op| self.shifted_left(op)) } else { None };
+        let (a, shift) = shifted.unwrap_or((a, 0));
         let (w, sb) = (self.width(ty), ty.scalar_bytes());
         let parts = self.parts_of(ty);
         let per = ty.lanes() / parts;
@@ -667,6 +679,11 @@ impl Isel<'_, X64> {
             if ty.scalar() == Type::B1 {
                 let t = self.vec(w);
                 self.vshift(VShift::Wll, w, t, x, 7);
+                x = t;
+            }
+            if shift > 0 {
+                let t = self.vec(w);
+                self.vshift(VShift::Wll, w, t, x, shift as u8);
                 x = t;
             }
             let narrow = ty.bytes() < 16;

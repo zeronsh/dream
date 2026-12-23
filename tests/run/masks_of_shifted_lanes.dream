@@ -1,0 +1,50 @@
+@noinline
+fn planes<const N: usize>(v: Simd<u8, N>, mut out: [u64])
+    requires out.len >= 8 && N > 3
+{
+    out[0] = v.mask64()
+    out[1] = (v << 1).mask64()
+    out[2] = (v + v).mask64()
+    out[3] = (v << 3).mask64()
+    out[4] = (v << 7).mask64()
+    out[5] = (v << 2).mask64() ^ (v << 4).mask64()
+    let twice = v << 5
+    out[6] = twice.mask64() + twice.lane(3) as u64
+    out[7] = (v << 6).mask64()
+}
+
+@noinline
+fn halves(v: Simd<u16, 16>, w: Simd<u32, 8>, mut out: [u32])
+    requires out.len >= 4
+{
+    out[0] = (v << 9).mask()
+    out[1] = (w << 30).mask()
+    out[2] = (w + w).mask()
+    out[3] = v.mask()
+}
+
+fn main()
+    needs Alloc, Out
+{
+    var bytes = [0u8; 64]
+    var x = 0x9e37_79b9u32
+    for i in 0..64usize {
+        x = x *% 1664525 +% 1013904223
+        bytes[i] = (x >> 24) as u8
+    }
+    let (small, middle, wide): (Simd<u8, 16>, Simd<u8, 32>, Simd<u8, 64>) = (
+        Simd.load(bytes),
+        Simd.load(bytes),
+        Simd.load(bytes)
+    )
+    var out = [0u64; 8]
+    planes(small, mut out)
+    Out.println("{out:?}")
+    planes(middle, mut out)
+    Out.println("{out:?}")
+    planes(wide, mut out)
+    Out.println("{out:?}")
+    var few = [0u32; 4]
+    halves(middle.view_as<u16, 16>(), middle.view_as<u32, 8>(), mut few)
+    Out.println("{few:?}")
+}

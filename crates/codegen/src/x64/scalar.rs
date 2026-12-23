@@ -924,6 +924,9 @@ impl Isel<'_, X64> {
                 return;
             }
         }
+        if self.mask_store(v, p, off, m, size) {
+            return;
+        }
         let v = self.store_source(v, size);
         let r = self.reg(v);
         let am = self.amode(p, off).within(m);
