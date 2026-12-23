@@ -86,7 +86,7 @@ impl Bench {
         if expected.is_some() && seed % ANY_VECTORS.0 == ANY_VECTORS.1 {
             unsafe { std::env::set_var("DREAM_VEC_ANY", "1") };
         }
-        Trial { std: &self.std, processors, depth: wanted.map_or(Depth::Optimized, Depth::showing), expected, validate: cfg!(target_arch = "x86_64") && seed % VALIDATED == 0 }
+        Trial { std: &self.std, processors, depth: wanted.map_or_else(|| std::env::var("DREAMFUZZ_UP_TO").map_or(Depth::Optimized, |stage| Depth::showing(&stage)), Depth::showing), expected, validate: cfg!(target_arch = "x86_64") && seed % VALIDATED == 0 }
     }
 }
 

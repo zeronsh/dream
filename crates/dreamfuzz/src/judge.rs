@@ -51,6 +51,7 @@ fn failure(kind: &str, message: String) -> Failure {
 
 #[derive(Clone, Copy, PartialEq, PartialOrd, Debug)]
 pub enum Depth {
+    Checked,
     Compiled,
     Debug,
     Interpreted,
@@ -61,7 +62,8 @@ impl Depth {
     pub fn showing(signature: &str) -> Depth {
         let early = ["parse", "expand", "sema", "borrow", "prove", "lower", "fmt"];
         match signature.split([' ', ':']).next().unwrap_or_default() {
-            "parse" | "expand" | "check" | "borrow" | "prove" | "constants" | "lower" => Depth::Compiled,
+            "parse" | "expand" | "check" | "borrow" => Depth::Checked,
+            "prove" | "constants" | "lower" => Depth::Compiled,
             "reference" | "debug" => Depth::Debug,
             "interpreter" | "undefined" => Depth::Interpreted,
             "facts" => Depth::Facts,
@@ -99,6 +101,9 @@ impl Trial<'_> {
 
     fn compare(&self, text: &str) -> Result<Verdict, Rejected> {
         let mut checked = pipeline::check(self.std, text)?;
+        if self.depth == Depth::Checked {
+            return Ok(Verdict::Discarded);
+        }
         checked.prove(false)?;
         isolate::mark(isolate::CONSTANTS);
         checked.check_constants()?;
