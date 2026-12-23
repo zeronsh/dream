@@ -403,6 +403,7 @@ sealed std.mail.Line by std/mail.dream
 sealed std.mail.Bell by std/mail.dream
 sealed std.mail.Mailbox by std/mail.dream
 sealed std.map.Beside by std/map.dream
+sealed std.map.Index by std/map.dream
 sealed std.map.Map by std/map.dream
 sealed std.mem.Loose by tests/run/plain_bytes.dream
 sealed std.metal.Buffer by tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream

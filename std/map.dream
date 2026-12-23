@@ -604,23 +604,21 @@ impl<K: Hash + Eq, V> Map<K, V> {
     {
         self.forget_all()
         let (index, n) = (self.index(), self.len)
-        if index.mask == 0 {
-            for i in 0..n
-                invariant self.end == n && self.len == n && self.room == old(self.room)
-            {
-                index.lane(i).store(tag_of(self.hash_of_entry(i, seed)))
-            }
-            return
-        }
-        let is_far = index.mask > FAR_APART
-        for i in 0..n
+        let delay = if index.mask > FAR_APART { AHEAD } else { 0 }
+        var hashes = [0u64; 16]
+        for i in 0..n + delay
             invariant self.end == n && self.len == n && self.room == old(self.room)
         {
-            if is_far && i + AHEAD < n {
-                let (soon, _) = self.hash_again(self.slot_view(i + AHEAD), seed)
-                index.fetch(soon)
+            if i < n {
+                let hash = self.hash_of_entry(i, seed)
+                hashes[i % 16] = hash
+                if delay != 0 { index.fetch(hash) }
             }
-            index.enter(self.hash_of_entry(i, seed), i)
+            if i >= delay {
+                let place = i - delay
+                let hash = hashes[place % 16]
+                if index.mask == 0 { index.lane(place).store(tag_of(hash)) } else { index.enter(hash, place) }
+            }
         }
     }
     @inline
@@ -666,14 +664,14 @@ impl<K: Hash + Eq, V> Map<K, V> {
     }
     @cold
     @noinline
-    fn admit_far(mut self, move key: K, move value: V) -> usize
+    fn admit_far(mut self, first: u64, move key: K, move value: V, beside: u64) -> usize
         needs Alloc
         ensures result < self.end
     {
+        var (hash, word) = (first, beside)
         if self.len >= self.room {
             self.rebuild(if self.len < LONGEST_WITHOUT_PLACES { self.len + STEP } else { self.len + self.len / 2 })
         }
-        var (hash, word) = hashed(key, self.seed)
         if self.seed & TURNS != 0 && self.index().crowded(hash) {
             self.scatter()
             (hash, word) = hashed(key, self.seed)
@@ -722,7 +720,14 @@ impl<K: Hash + Eq, V> Map<K, V> {
                 return place
             }
         }
-        self.admit_far(move key, move value)
+        self.admit_far(hash, move key, move value, word)
+    }
+    @noinline
+    fn admit_apart(mut self, hash: u64, move key: K, move value: V, word: u64) -> usize
+        needs Alloc
+        ensures result < self.end
+    {
+        self.admit(hash, move key, move value, word)
     }
     @inline
     fn exchange(mut self, place: usize, move value: V) -> V
@@ -860,7 +865,7 @@ impl<K: Hash + Eq, V> Map<K, V> {
                 dispose(start)
                 i.place
             }
-            None => self.admit(hash, move key, move start, word)
+            None => self.admit_apart(hash, move key, move start, word)
         }
         let p = self.entry(i)
         change(mut p.place().value)

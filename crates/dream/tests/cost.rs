@@ -19,7 +19,7 @@ const SIZES: [(&str, &str, u64); 11] = [
     ("apps/dawk/main", "-O", 1_074_000),
     ("apps/ddu/main", "-O", 581_000),
     ("bench/programs/json", "-O", 113_500),
-    ("bench/programs/word_count", "-O", 50_600),
+    ("bench/programs/word_count", "-O", 53_800),
     ("bench/large/database", "-O", 277_000),
     ("apps/dfd/main", "--small", 660_000),
     ("apps/djq/main", "--small", 874_000),
