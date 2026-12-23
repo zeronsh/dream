@@ -228,6 +228,14 @@ impl Parser {
         var depth = 0
         while i < self.end {
             let t = self.toks[i]
+            if i > self.i &&
+                t.first_on_line &&
+                self.cx.newlines &&
+                starts_argument(t.kind) &&
+                ends_argument(self.toks[i - 1].kind)
+            {
+                return false
+            }
             match t.kind {
                 Lt => depth += 1
                 Gt => depth -= 1
@@ -297,5 +305,19 @@ impl Parser {
         self.cur.lo = t.lo + 1
         self.cur.first_on_line = false
         self.cur.spaced = false
+    }
+}
+
+fn starts_argument(kind: Kind) -> bool {
+    match kind {
+        Ident | Int | KwTrue | KwFalse | KwFn | LParen | LBracket | LBrace => true
+        _ => false
+    }
+}
+
+fn ends_argument(kind: Kind) -> bool {
+    match kind {
+        Ident | Int | KwTrue | KwFalse | Question | Gt | Shr | RParen | RBracket | RBrace => true
+        _ => false
     }
 }

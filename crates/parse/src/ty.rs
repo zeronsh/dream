@@ -217,6 +217,11 @@ impl Parser<'_> {
         let mut depth = 0i32;
         while j < self.end {
             let t = self.toks[j];
+            let starts = matches!(t.kind, Ident | Int | KwTrue | KwFalse | KwFn | LParen | LBracket | LBrace);
+            let ended = j > self.i && matches!(self.toks[j - 1].kind, Ident | Int | KwTrue | KwFalse | Question | Gt | Shr | RParen | RBracket | RBrace);
+            if t.nl && self.cx.newlines && starts && ended {
+                return false;
+            }
             match t.kind {
                 Lt => depth += 1,
                 Gt => depth -= 1,

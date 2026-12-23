@@ -1,0 +1,25 @@
+fn less(a: i64, b: i64) -> bool {
+    let small = a < b
+    (if small { 1 } else { 2 }) > (a - b)
+}
+
+fn next(a: i64, b: i64) -> bool {
+    let small = a < b
+    b > (if small { 1 } else { 5 })
+}
+
+fn size<A: Debug, B: Debug>(a: A, b: B) -> usize
+    needs Alloc
+{
+    "{a:?}{b:?}".len
+}
+
+fn main()
+    needs Alloc, Out
+{
+    let same = [less(1, 2), less(9, 2), next(1, 2), next(4, 2)]
+    for s in same { Out.print("{s} ") }
+    let n = size<i32, i64>(3, 4)
+    let m = size<(i32, i64), [u8; 3]>((3, 4), [1, 2, 3])
+    Out.println("{n} {m}")
+}
