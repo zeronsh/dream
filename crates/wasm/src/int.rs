@@ -257,7 +257,20 @@ impl Select<'_> {
         if let Some(c) = self.f.as_iconst(b) {
             return self.constant(self.ty(b), c & (n as i64 - 1));
         }
-        self.emit(b);
+        let of = |s: &Self, v: Value| match s.inlined(v) {
+            Some(Inst::Bin(BinOp::And, x, c)) if s.f.as_iconst(c).is_some_and(|c| c & (n as i64 - 1) == n as i64 - 1) => Some(x),
+            _ => None,
+        };
+        match self.inlined(b) {
+            Some(Inst::Cast(CastOp::Zext, to, a)) if is_wide(to) && let Some(x) = of(self, a) => {
+                self.emit(x);
+                self.put(i64_extend_i32_u);
+            }
+            _ => {
+                let b = of(self, b).unwrap_or(b);
+                self.emit(b);
+            }
+        }
         if n < 32 {
             self.i32(n as i32 - 1);
             self.put(i32_and);
@@ -773,8 +786,8 @@ impl Select<'_> {
             Inst::BlackBox(a) => {
                 self.emit(a);
                 let num = Num::of(ty);
-                self.op(Op::SetHidden(num));
-                self.op(Op::GetHidden(num));
+                self.op(Op::SetHidden(num, 0));
+                self.op(Op::GetHidden(num, 0));
             }
             Inst::Syscall(_) => self.refuse("a WebAssembly module makes no system calls"),
             Inst::CycleCount => self.refuse("a WebAssembly module cannot count cycles"),

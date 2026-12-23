@@ -114,8 +114,10 @@ impl Select<'_> {
             Inst::ShuffleBytes(a, x) => {
                 self.emit(a);
                 self.emit(x);
-                self.lanes(ty, 0x8f);
-                self.put(v128_and);
+                if !self.picks_bytes(x) {
+                    self.lanes(ty, 0x8f);
+                    self.put(v128_and);
+                }
                 self.put(i8x16_swizzle);
             }
             Inst::AtomicLoad(ty, p, _) => self.load(v128_load, p, 0, Mem::natural(ty), 16),
@@ -190,6 +192,15 @@ impl Select<'_> {
             Or => self.two(a, b, v128_or),
             Xor => self.two(a, b, v128_xor),
             AndNot => self.two(a, b, v128_andnot),
+            Shl | LShr if k == 0 && let Some(Err(by)) = uniform(self.f, b) => {
+                let by = by as i32 & 7;
+                self.emit(a);
+                self.emit(b);
+                self.put(drop);
+                self.shifted(if op == Shl { i16x8_shl } else { i16x8_shr_u }, by);
+                self.lanes(ty, if op == Shl { 0xff << by & 0xff } else { 0xff >> by });
+                self.put(v128_and);
+            }
             Shl | LShr | AShr => {
                 self.emit(a);
                 self.amount_of(b);
@@ -354,11 +365,27 @@ impl Select<'_> {
         self.put(v128_bitselect);
     }
 
+    fn picks_bytes(&self, x: Value) -> bool {
+        match self.f.def_inst(x) {
+            Some(Inst::Bin(BinOp::LShr, _, by)) => size(self.ty(x)) == 0 && matches!(uniform(self.f, by), Some(Err(by)) if by & 7 >= 4),
+            Some(Inst::Vconst(_, c)) => self.f.consts[c].iter().all(|b| b & 0x70 == 0),
+            Some(Inst::Bin(BinOp::And, a, b)) => self.picks_bytes(a) || self.picks_bytes(b),
+            _ => false,
+        }
+    }
     fn bits_of_lanes(&mut self, a: Value) {
         let ty = self.ty(a);
-        self.emit(a);
+        match self.inlined(a) {
+            Some(Inst::Bin(BinOp::Shl, x, by)) if ty.scalar() == Type::I8 && let Some(Err(bits)) = uniform(self.f, by) => {
+                self.emit(x);
+                self.emit(by);
+                self.put(drop);
+                self.shifted(i16x8_shl, bits as i32 & 7);
+            }
+            _ => self.emit(a),
+        }
         if ty.scalar() == Type::B1 {
-            self.shifted(i8x16_shl, 7);
+            self.shifted(i16x8_shl, 7);
         }
         self.put([i8x16_bitmask, i16x8_bitmask, i32x4_bitmask, i64x2_bitmask][size(ty)]);
         if ty.bytes() < 16 {

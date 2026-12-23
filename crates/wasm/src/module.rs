@@ -171,7 +171,7 @@ struct Places {
     thread: u32,
     table: HashMap<FuncId, u32>,
     sigs: Vec<u32>,
-    hidden: Vec<Num>,
+    hidden: Vec<(Num, u8)>,
 }
 
 pub fn write(p: &Program, options: Options) -> Result<Written, String> {
@@ -231,7 +231,7 @@ pub fn write(p: &Program, options: Options) -> Result<Written, String> {
                 Op::CallIndirect(_) | Op::ReturnCallIndirect(_) => calls_by_table = true,
                 Op::ThreadBlock | Op::StackLimit => uses_thread = true,
                 Op::TrapIf(code, span) | Op::Trap(code, span) if trapped.is_some() => spans.push((span, code)),
-                Op::GetHidden(n) if !hidden.contains(&n) => hidden.push(n),
+                Op::GetHidden(num, n) | Op::SetHidden(num, n) if !hidden.contains(&(num, n)) => hidden.push((num, n)),
                 _ => {}
             }
         }
@@ -380,9 +380,9 @@ pub fn write(p: &Program, options: Options) -> Result<Written, String> {
     s.0.extend_from_slice(&[Num::I32 as u8, 1]);
     s.constant(top as i32);
     s.byte(0x0b);
-    for n in &places.hidden {
-        s.0.extend_from_slice(&[*n as u8, 1]);
-        nothing(&mut s, *n);
+    for (num, _) in &places.hidden {
+        s.0.extend_from_slice(&[*num as u8, 1]);
+        nothing(&mut s, *num);
         s.byte(0x0b);
     }
     whole.section(6, &s);
@@ -746,9 +746,9 @@ fn body(c: &Compiled, places: &Places, trace: bool) -> (Bytes, Vec<Mark>) {
             }
             Op::GetStack => b.0.extend_from_slice(&[0x23, 0]),
             Op::SetStack => b.0.extend_from_slice(&[0x24, 0]),
-            Op::GetHidden(n) | Op::SetHidden(n) => {
-                b.byte(if matches!(op, Op::GetHidden(_)) { 0x23 } else { 0x24 });
-                b.u32(1 + places.hidden.iter().position(|h| *h == n).unwrap() as u32);
+            Op::GetHidden(num, n) | Op::SetHidden(num, n) => {
+                b.byte(if matches!(op, Op::GetHidden(..)) { 0x23 } else { 0x24 });
+                b.u32(1 + places.hidden.iter().position(|h| *h == (num, n)).unwrap() as u32);
             }
             Op::MemorySize => b.0.extend_from_slice(&[0x3f, 0]),
             Op::MemoryGrow => b.0.extend_from_slice(&[0x40, 0]),

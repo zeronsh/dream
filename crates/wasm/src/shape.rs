@@ -5,6 +5,7 @@ use dream_ir::{Sig, Type};
 pub struct Shape {
     pub params: Vec<Num>,
     pub types: Vec<Num>,
+    pub aside: Vec<(Num, u8)>,
     pub rets: Vec<u32>,
     pub errs: Vec<u32>,
     pub fails: bool,
@@ -21,9 +22,10 @@ impl Shape {
         s.rets = (0..s.types.len() as u32).collect();
         for num in sig.errs.iter().flatten().flat_map(|ty| parts(*ty)) {
             let free = (0..s.types.len() as u32).find(|k| s.types[*k as usize] == num && !s.errs.contains(k));
-            s.errs.push(free.unwrap_or(s.types.len() as u32));
+            s.errs.push(free.unwrap_or((s.types.len() + s.aside.len()) as u32));
             if free.is_none() {
-                s.types.push(num);
+                let before = s.aside.iter().filter(|a| a.0 == num).count();
+                s.aside.push((num, before as u8 + 1));
             }
         }
         s

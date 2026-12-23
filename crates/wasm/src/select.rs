@@ -70,6 +70,7 @@ pub struct Select<'a> {
     place: IndexVec<Value, Place>,
     var: IndexVec<Value, Var>,
     slots: IndexVec<Slot, u32>,
+    failed: IndexVec<Block, Vec<(Value, (Num, u8))>>,
     pub frame: Option<Var>,
     before: Option<Var>,
     moves_stack: bool,
@@ -98,6 +99,7 @@ pub fn select(m: &Module, f: &Function, trace: bool, is_entry: bool) -> Result<B
         place: IndexVec::from_elem(Place::Local, n),
         var: IndexVec::from_elem(Var(u32::MAX), n),
         slots: IndexVec::new(),
+        failed: IndexVec::from_elem(vec![], f.blocks.len()),
         frame: None,
         moves_stack: false,
         before: None,
@@ -249,6 +251,11 @@ impl<'a> Select<'a> {
         let f = self.f;
         let insts = &f.blocks[b].insts;
         let roots = self.arrange(b, insts);
+        for (v, (num, n)) in std::mem::take(&mut self.failed[b]) {
+            self.op(Op::GetHidden(num, n));
+            let x = self.var_of(v);
+            self.set(x);
+        }
         for i in roots {
             self.mark(f.spans[i]);
             self.root(i);
@@ -423,6 +430,11 @@ impl<'a> Select<'a> {
                 None => self.nothing(*num),
             }
         }
+        if flag != 0 {
+            let aside = |p: u32| (p as usize).checked_sub(shape.types.len()).map(|k| shape.aside[k]);
+            list.iter().zip(places).filter(|(_, p)| aside(**p).is_some()).for_each(|(v, _)| self.emit(*v));
+            shape.aside.iter().rev().for_each(|(num, n)| self.op(Op::SetHidden(*num, *n)));
+        }
         self.i32(flag);
     }
     pub fn nothing(&mut self, num: Num) {
@@ -492,6 +504,11 @@ impl<'a> Select<'a> {
                     let x = self.stash(*num);
                     for v in [a, b].into_iter().flatten() {
                         self.var[v] = x;
+                    }
+                }
+                for (p, v) in shape.errs.iter().zip(&errs).filter(|(_, v)| self.uses[**v] > 0) {
+                    if let Some(k) = (*p as usize).checked_sub(shape.types.len()) {
+                        self.failed[err.block].push((*v, shape.aside[k]));
                     }
                 }
                 if let Some(flag) = flag {
