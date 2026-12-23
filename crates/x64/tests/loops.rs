@@ -1,4 +1,5 @@
-use dream_x64::asm::{Asm, Cond};
+use dream_x64::abi::Reg;
+use dream_x64::asm::{Asm, Cond, Mem, Sz};
 
 fn loop_of(log2: u8, before: usize, body: usize, wide_jump: bool) -> (usize, usize, u8) {
     let mut a = Asm::default();
@@ -60,6 +61,26 @@ fn a_brief_loop_that_need_not_be_aligned_moves_only_out_of_two_lines() {
                     assert_eq!((at, log2), (before, 0), "{before} {body} {wide}");
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn a_line_of_a_loop_holds_no_more_instructions_than_are_read_at_once() {
+    for before in 0..130 {
+        for (count, starts) in [(12, [true, false]), (14, [true, false]), (20, [false, true]), (24, [false, true])] {
+            let mut a = Asm::default();
+            let (top, end) = (a.label(), a.label());
+            (0..before).for_each(|_| a.ret());
+            a.align_loop(5, end);
+            a.bind(top);
+            a.prologue = Some(top);
+            (0..count).for_each(|_| a.lea(Sz::Q, Reg::RAX, Mem::base(Reg::R8, 64)));
+            a.jcc(Cond::Ne, top);
+            a.bind(end);
+            let at = a.finish(true).prologue as usize;
+            assert_eq!(at % 32, 0);
+            assert!(starts[at % 64 / 32], "{before} {count}: at {at}");
         }
     }
 }

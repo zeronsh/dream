@@ -3,7 +3,7 @@ features v4 adx aes pclmul sha vaes vpclmul gfni ifma vbmi vbmi2 vnni bitalg vpo
 fuses cmp test add sub and or xor
 vector_bytes 64
 rmw_slots 1
-align_loop 64
+align_loop 32
 loop_ops 64
 dispatch 8
 retire 8

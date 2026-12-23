@@ -552,10 +552,34 @@ const LINE: usize = 1 << LINE_LOG2;
 const MAX_LINES: usize = 4;
 const SCRAP: usize = 16;
 const BRIEF: usize = 32;
+const PLACES: usize = 4;
+const READ_AT_ONCE: u8 = 12;
 
 fn badly_placed(start: usize, size: usize) -> bool {
     let end = (start % LINE).saturating_add(size);
     if size <= LINE { end > LINE } else { size <= MAX_LINES * LINE && (1..=SCRAP).contains(&(end % LINE)) }
+}
+
+#[derive(Clone, Copy)]
+struct Placement {
+    log2: u8,
+    size: usize,
+    waits: [u8; PLACES],
+}
+impl Placement {
+    fn cost(&self, start: usize) -> u32 {
+        2 * self.waits[start % LINE / (LINE / PLACES)] as u32 + badly_placed(start, self.size) as u32
+    }
+}
+
+fn waits(starts: impl Iterator<Item = usize>, size: usize, first: usize) -> u8 {
+    let mut lines = [0u8; MAX_LINES + 1];
+    starts.for_each(|at| lines[(first + at) / LINE] += 1);
+    if first + size <= LINE {
+        return 0;
+    }
+    let full = lines.iter().filter(|n| **n > READ_AT_ONCE).count() as u8;
+    2 * full + (lines[0] > READ_AT_ONCE) as u8
 }
 
 #[derive(Default)]
@@ -579,6 +603,8 @@ pub struct Asm {
     align_log2: u8,
     last_align: u32,
     loops: Vec<LoopAlign>,
+    starts: Vec<u32>,
+    inside: Option<Label>,
 }
 
 const UNBOUND: u32 = u32::MAX;
@@ -669,6 +695,9 @@ impl Asm {
         unsafe {
             let n = c.0.offset_from(self.buf.as_ptr()) as usize;
             debug_assert!(n <= self.buf.capacity());
+            if self.inside.is_some() {
+                self.starts.push(self.buf.len() as u32);
+            }
             self.buf.set_len(n);
         }
     }
@@ -1344,6 +1373,9 @@ impl Asm {
     pub fn bind(&mut self, l: Label) {
         debug_assert_eq!(self.labels[l.0 as usize], UNBOUND, "label bound twice");
         self.labels[l.0 as usize] = self.buf.len() as u32;
+        if self.inside == Some(l) {
+            self.inside = None;
+        }
     }
     #[inline]
     pub fn bound(&self, l: Label) -> Option<u32> {
@@ -1375,6 +1407,9 @@ impl Asm {
             }
         }
         self.end(c);
+        if kind == FixKind::Jcc && self.inside.is_some() {
+            self.starts.pop();
+        }
         self.fixes.push(Fix { at, label: l.0, kind: if back { FixKind::ShortBack } else { kind }, extra: 0, saved: 0 });
     }
     pub fn align(&mut self, log2: u8) {
@@ -1392,6 +1427,7 @@ impl Asm {
             let fix = self.fixes.len() - 1;
             self.fixes[fix].saved = LINE as i8 - 1;
             self.loops.push(LoopAlign { fix: fix as u32, end, log2 });
+            self.inside = (log2 != 0).then_some(end);
         }
     }
     pub fn const_data(&mut self, bytes: &[u8], align: u32) -> u32 {
@@ -1604,6 +1640,8 @@ impl Asm {
         self.align_log2 = 0;
         self.last_align = 0;
         self.loops.clear();
+        self.starts.clear();
+        self.inside = None;
     }
 
     pub fn finish(&mut self, relax: bool) -> Code {
@@ -1671,7 +1709,7 @@ impl Asm {
     }
 
     fn relaxed(&mut self) -> Vec<u8> {
-        let Asm { buf, fixes, labels, slack, loops, align_log2, .. } = self;
+        let Asm { buf, fixes, labels, slack, loops, starts, align_log2, .. } = self;
         let n = fixes.len();
         let first_at = |fixes: &[Fix], p: u32| fixes.partition_point(|f| f.at < p || f.at == p && f.kind == FixKind::Align && f.label == 0);
         for x in loops.iter().filter(|x| x.log2 == 0) {
@@ -1717,7 +1755,7 @@ impl Asm {
                 break;
             }
         }
-        let mut tight: FxHashMap<u32, (u8, usize)> = FxHashMap::default();
+        let mut tight: FxHashMap<u32, Placement> = FxHashMap::default();
         for x in loops.iter() {
             let f = fixes[x.fix as usize];
             let end = labels[x.end.0 as usize];
@@ -1727,14 +1765,34 @@ impl Asm {
                 Some(size) if within.clone().all(|f| f.kind != FixKind::Align) => size as usize - within.map(|f| f.saved as usize).sum::<usize>(),
                 _ => usize::MAX,
             };
+            let mut p = Placement { log2: x.log2, size, waits: [0; PLACES] };
             if x.log2 == 0 {
                 if size <= BRIEF {
                     *align_log2 = (size.next_power_of_two().trailing_zeros() as u8).max(*align_log2);
                 }
-            } else if (0..LINE).step_by(1 << x.log2).any(|start| badly_placed(start, size)) {
-                *align_log2 = LINE_LOG2.max(*align_log2);
+            } else {
+                let first = f.at + f.label;
+                if size < MAX_LINES * LINE {
+                    let own = &starts[starts.partition_point(|s| *s < first)..starts.partition_point(|s| *s < end)];
+                    let mut shorter = fixes[x.fix as usize + 1..].iter().take_while(|f| f.at < end).peekable();
+                    let mut less = 0;
+                    let own: Vec<usize> = own
+                        .iter()
+                        .map(|s| {
+                            while let Some(f) = shorter.next_if(|f| f.at < *s) {
+                                less += f.saved as usize;
+                            }
+                            (s - first) as usize - less
+                        })
+                        .collect();
+                    p.waits = std::array::from_fn(|k| waits(own.iter().copied(), size, k * LINE / PLACES));
+                }
+                let costs = (0..LINE).step_by(1 << x.log2).map(|start| p.cost(start));
+                if costs.clone().min() != costs.max() {
+                    *align_log2 = LINE_LOG2.max(*align_log2);
+                }
             }
-            tight.insert(x.fix, (x.log2, size));
+            tight.insert(x.fix, p);
         }
         let line = 1 << (*align_log2).clamp(4, LINE_LOG2);
         let mut out: Vec<u8> = Vec::with_capacity(buf.len());
@@ -1757,15 +1815,13 @@ impl Asm {
                 }
                 FixKind::Align => {
                     let small = tight.get(&(i as u32)).copied();
-                    let log2 = small.map_or(f.extra as u8, |x| x.0);
+                    let log2 = small.map_or(f.extra as u8, |x| x.log2);
                     let mut pad = out.len().wrapping_neg() & ((1 << log2) - 1);
-                    if let Some((0, size)) = small {
+                    if let Some(Placement { log2: 0, size, .. }) = small {
                         let left = line - out.len() % line;
                         pad = if left < size && size <= BRIEF { left } else { 0 };
-                    } else if let Some((_, size)) = small
-                        && badly_placed(out.len() + pad, size)
-                    {
-                        pad = (pad..pad + LINE).step_by(1 << log2).find(|p| !badly_placed(out.len() + p, size)).unwrap_or(pad);
+                    } else if let Some(p) = small {
+                        pad = (pad..pad + LINE).step_by(1 << log2).min_by_key(|k| p.cost(out.len() + k)).unwrap();
                     }
                     push_nops(&mut out, pad);
                     src = at + f.label as usize;
