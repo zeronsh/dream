@@ -502,9 +502,12 @@ impl Isel<'_, X64> {
             self.v3i(vop::VPBLENDD, w, d, a, b, bits(&el) as u8);
             return true;
         }
-        if let Some(el) = elements(m, 2)
-            && w == 16
+        if let Some(mut el) = elements(m, 2)
+            && (w == 16 || w == 32 && (0..8).all(|k| el[k].is_none() || el[k + 8].is_none() || el[k].map(|p| p.0) == el[k + 8].map(|p| p.0)))
         {
+            if w == 32 {
+                el = (0..8).map(|k| el[k].or(el[k + 8])).collect();
+            }
             self.v3i(vop::VPBLENDW, w, d, a, b, bits(&el) as u8);
             return true;
         }

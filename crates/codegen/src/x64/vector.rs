@@ -1484,7 +1484,7 @@ impl Isel<'_, X64> {
                 }
                 for k in 0..parts {
                     let (d, x) = (self.part(r, k), self.part(a, k));
-                    self.copy(d, x);
+                    self.as_one(d, x);
                 }
             }
             CastOp::Zext | CastOp::Sext if fb == tb => {
