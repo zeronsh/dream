@@ -48,6 +48,10 @@ pub fn has_masks(cpu: &Cpu) -> bool {
     cpu.supports(Kind::KLogic, Width::B32)
 }
 
+pub fn converts_long(cpu: &Cpu) -> bool {
+    has_masks(cpu) || cpu.arch == Arch::A64
+}
+
 pub fn supported(f: &Function, op: &Inst) -> bool {
     let ty = |v: Value| f.ty(v);
     match *op {

@@ -107,6 +107,9 @@ fn surveyed(f: &Function, n: &Rc<Nest>, m: &Module, cpu: &Cpu, wanted: impl Fn(B
         .filter_map(|l| {
             alias.depth = n.loops.loops[l].depth;
             let mut x = survey(&mut s, &alias, l, 2)?;
+            if cost::converts_long(cpu) {
+                x.small.clear();
+            }
             let mem: Vec<(LoopId, [InstId; 2])> = x.sums.iter().map(|s| (s.child, [s.load, s.store])).collect();
             for sum in &mut x.sums {
                 let shared: Vec<InstId> = mem.iter().filter(|m| m.0 == sum.child).flat_map(|m| m.1).collect();

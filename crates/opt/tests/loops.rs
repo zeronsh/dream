@@ -497,3 +497,16 @@ fn products_of_16_bits_are_computed_in_lanes_of_16_bits() {
         }
     }
 }
+
+#[test]
+fn numbers_of_64_bits_in_a_nest_become_floats_in_one_instruction_where_the_processor_can() {
+    let m = parse::parse_module(include_str!("loops/converted.ir")).unwrap();
+    for (cpu, wanted) in [("znver5", true), ("x86-64-v3", false), ("apple-m1", true)] {
+        let mut f = m.bodies[m.find("rows").unwrap()].clone().unwrap();
+        dream_opt::loops::optimize_for(&mut f, &m, Cpu::named(cpu).unwrap());
+        f.compact();
+        let converted = f.insts.iter().any(|i| matches!(i.op, dream_ir::Inst::Cast(dream_ir::CastOp::UiToFp, t, _) if t.is_vector()));
+        assert_eq!(converted, wanted, "{cpu}:\n{}", print::function(Some(&m), "rows", &f));
+        assert!(f.values.iter().any(|v| v.ty.is_vector()));
+    }
+}
