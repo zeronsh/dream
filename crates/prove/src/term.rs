@@ -712,6 +712,9 @@ impl Arena {
                 return self.neg(a);
             }
             if d != 0 {
+                if let Some(q) = self.as_int(a).and_then(|a| a.checked_div(d)) {
+                    return self.int(q);
+                }
                 let l = self.lin(a);
                 if l.k % d == 0 && l.v.iter().all(|x| x.1 % d == 0) {
                     return self.mk_lin(&Lin { k: l.k / d, v: l.v.iter().map(|x| (x.0, x.1 / d)).collect() });

@@ -351,3 +351,13 @@ fn half_of_twice() {
         assert!(q.proves(g), "{exact} {ty:?}");
     }
 }
+
+#[test]
+fn a_quotient_of_two_numbers_is_a_number() {
+    for (a, b) in (-9..10).flat_map(|a| (-9..10).filter(|b| *b != 0).map(move |b| (a, b))) {
+        let mut q = Q::new();
+        let (x, y) = (q.ar.int(a), q.ar.int(b));
+        let (quotient, rest) = (q.ar.div(x, y), q.ar.rem(x, y));
+        assert_eq!((q.ar.as_int(quotient), q.ar.as_int(rest)), (Some(a / b), Some(a % b)), "{a} {b}");
+    }
+}
