@@ -189,7 +189,7 @@ pub fn plan<M: Machine>(f: &MFunc<M>, fl: &Flow, live: &Live, pressure: &Pressur
         in_home[v.0 as usize] = true;
         spilled[v.0 as usize] = true;
     }
-    let k = std::array::from_fn(|c| (avail.0 & class_mask::<M>(c)).count_ones() - if M::registers(Class::ALL[c]).is_empty() { 0 } else { shrink[c] });
+    let k = std::array::from_fn(|c| (avail.0 & class_mask::<M>(c)).count_ones().saturating_sub(shrink[c]));
     let mut s = Spiller {
         f,
         fl,
