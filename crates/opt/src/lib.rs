@@ -1,3 +1,4 @@
+pub mod abreast;
 pub mod alias;
 pub mod balance;
 pub mod bits;

@@ -8,7 +8,7 @@ comptime fn states() -> [[u8; 128]; 8] {
 
 comptime fn places(most: usize) -> [u16; 256] {
     var table = [0u16; 256]
-    for i in 0..256usize { table[i] = (i * 7 % most) as u16 }
+    for i in 0..256usize { table[i] = (i * 3 % most) as u16 }
     table
 }
 
@@ -40,5 +40,5 @@ fn main(args: [str])
     let text = if args.len > 1 { args[1].bytes() } else { b"seven" }
     counted(text, mut seen)
     beyond(text, mut seen)
-    Out.println("{walked(text)} {seen[b'e' as usize * 7 % 300]}")
+    Out.println("{walked(text)} {seen[b'e' as usize * 3 % 300]}")
 }
