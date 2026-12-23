@@ -14,6 +14,7 @@ const NEAR_MARGIN: usize = 32;
 const FAR_MARGIN: usize = 4 * NEAR;
 const FAR_WINDOW: usize = NEAR / 8;
 const LITERAL_WINDOW: usize = 16;
+const POOL: usize = FAR_MARGIN / 2;
 const UNROLLED_PROBES: u32 = 4;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -48,6 +49,7 @@ pub struct Asm {
     labels: Vec<u32>,
     fixes: Vec<Fix>,
     literals: Vec<Literal>,
+    pool: usize,
     pub relocs: Vec<Reloc>,
     pub traps: Vec<(u32, TrapCode, Span)>,
     pub lines: Vec<(u32, Span)>,
@@ -83,6 +85,7 @@ impl Asm {
         self.labels.clear();
         self.fixes.clear();
         self.literals.clear();
+        self.pool = 0;
         self.relocs.clear();
         self.traps.clear();
         self.lines.clear();
@@ -267,9 +270,14 @@ impl Asm {
         }
         let label = self.label();
         self.literals.push(Literal { bytes: full, size, label: label.0 });
+        self.pool += size as usize / 4;
         label
     }
     pub fn load_literal(&mut self, t: Reg, bytes: &[u8]) {
+        if self.pool > POOL {
+            self.deadline = self.buf.len();
+            self.limit = self.deadline;
+        }
         self.room(4);
         let l = self.literal(bytes);
         let form = match (t.is_vec(), literal_size(bytes)) {
@@ -295,8 +303,10 @@ impl Asm {
     }
 
     fn island(&mut self, words: usize) {
-        let horizon = self.buf.len() + words;
         let mut fixes = std::mem::take(&mut self.fixes);
+        let full = self.pool > POOL;
+        let late = |at: usize, f: &Fix| due(f.at as usize, f.reach) <= at + words + FAR_WINDOW;
+        let grows = full || fixes.iter().any(|f| f.reach != Reach::Near && late(self.buf.len(), f));
         self.deadline = NEVER;
         self.limit = self.buf.capacity();
         let over = self.buf.len();
@@ -304,6 +314,9 @@ impl Asm {
         let start = self.buf.len();
         let mut bridges: Vec<(u32, u32)> = vec![];
         for near in [true, false] {
+            if full && !near {
+                self.finish_literals(0);
+            }
             for f in fixes.iter_mut() {
                 let to = self.labels[f.label as usize];
                 if to != UNBOUND {
@@ -314,7 +327,8 @@ impl Asm {
                     continue;
                 }
                 let end = due(f.at as usize, f.reach);
-                if end == NEVER || (f.reach == Reach::Near) != near || end > horizon + if near { NEAR_MARGIN } else { FAR_WINDOW } {
+                let now = if near { grows || end <= self.buf.len() + words + NEAR_MARGIN } else { late(self.buf.len(), f) };
+                if end == NEVER || (f.reach == Reach::Near) != near || !now {
                     continue;
                 }
                 assert!(f.reach != Reach::Address, "an address is out of reach");
@@ -362,6 +376,7 @@ impl Asm {
         if self.literals.is_empty() {
             return;
         }
+        self.pool = 0;
         for size in [16, 8, 4] {
             for k in 0..self.literals.len() {
                 let l = self.literals[k];
