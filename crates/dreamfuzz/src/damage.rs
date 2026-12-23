@@ -142,7 +142,7 @@ fn changed(text: &str, d: &mut Dice) -> String {
     let uppercase: fn(&u8) -> bool = |b| b.is_ascii_uppercase();
     let whole = |line: &str| !groups(line, &tokens(line)).is_empty() || !line.contains(['(', ')', '[', ']', '{', '}']);
     let pair = |d: &mut Dice, of: Vec<(usize, usize)>| Some((d.maybe(&of)?, d.maybe(&of)?));
-    let made = match d.below(16) {
+    let made = match d.below(18) {
         0..=2 => pair(d, alike(lowercase)).map(|(x, y)| replaced(x, word(&y))),
         3 | 4 => pair(d, alike(uppercase)).map(|(x, y)| replaced(x, word(&y))),
         5 => pair(d, alike(lowercase)).map(|(x, y)| exchanged(x, y)),
@@ -157,7 +157,11 @@ fn changed(text: &str, d: &mut Dice) -> String {
             d.maybe(&places).map(|t| replaced(t, d.pick(&OPERATORS)))
         }
         10 | 11 => pair(d, groups(text, &all)).map(|(x, y)| if d.chance(50) { exchanged(x, y) } else { replaced(x, word(&y)) }),
-        12 => d.maybe(&groups(text, &all)).map(|(a, b)| replaced((a + 1, b - 1), "")),
+        12 | 13 => {
+            let after_mark = |w: &[(usize, usize)]| matches!(word(&w[0]), ":" | ">" | "<") && (TYPES.contains(&word(&w[1])) || starts(&w[1], uppercase));
+            pair(d, all.windows(2).filter(|w| after_mark(w)).map(|w| w[1]).collect()).map(|(x, y)| replaced(x, if d.chance(70) { word(&y) } else { d.pick(&TYPES) }))
+        }
+        14 => d.maybe(&groups(text, &all)).map(|(a, b)| replaced((a + 1, b - 1), "")),
         _ => {
             let mut lines: Vec<&str> = text.lines().collect();
             let fit: Vec<usize> = (0..lines.len()).filter(|i| !lines[*i].trim().is_empty() && whole(lines[*i])).collect();
