@@ -278,21 +278,32 @@ impl Settled {
 
 pub fn rest_on(p: &Program, defs: impl Iterator<Item = DefId>, on: &FxHashSet<DefId>) -> FxHashSet<DefId> {
     let sh = Shared::new(p);
-    let k = Keys { sh: &sh, paths: Cow::Owned(vec![Hash128::default(); p.defs.len()]), types: Default::default() };
-    let mut mentioned: FxHashMap<Node, Vec<DefId>> = FxHashMap::default();
-    let mut rests = |root: DefId| {
-        let mut open = vec![k.root(root)];
-        let mut seen: FxHashSet<Node> = open.iter().copied().collect();
-        while let Some(n) = open.pop() {
-            if on.contains(&n.0) {
-                return true;
-            }
-            let mentions = mentioned.entry(n).or_insert_with(|| k.own(n.0, n.1).mentions);
-            open.extend(mentions.iter().map(|d| (*d, k.view(*d, n.1))).filter(|m| seen.insert(*m)));
+    let k = unhashed(&sh);
+    let mut mentioned = FxHashMap::default();
+    defs.filter(|d| rests(&k, *d, on, &mut mentioned)).collect()
+}
+fn unhashed<'a, 'p>(sh: &'a Shared<'p>) -> Keys<'a, 'p> {
+    Keys { sh, paths: Cow::Owned(vec![Hash128::default(); sh.p.defs.len()]), types: Default::default() }
+}
+fn rests(k: &Keys, root: DefId, on: &FxHashSet<DefId>, mentioned: &mut FxHashMap<Node, Vec<DefId>>) -> bool {
+    let mut open = vec![k.root(root)];
+    let mut seen: FxHashSet<Node> = open.iter().copied().collect();
+    while let Some(n) = open.pop() {
+        if on.contains(&n.0) {
+            return true;
         }
-        false
-    };
-    defs.filter(|d| rests(*d)).collect()
+        let mentions = mentioned.entry(n).or_insert_with(|| k.own(n.0, n.1).mentions);
+        open.extend(mentions.iter().map(|d| (*d, k.view(*d, n.1))).filter(|m| seen.insert(*m)));
+    }
+    false
+}
+pub fn rests_on_what_is_left_out(sh: &Shared, law: DefId) -> bool {
+    let left_out = &sh.p.left_out;
+    let does = !left_out.is_empty() && rests(&unhashed(sh), law, left_out, &mut FxHashMap::default());
+    if does {
+        left_out.iter().for_each(|d| sh.p.changeable.note(*d));
+    }
+    does
 }
 
 pub fn keys(sh: &Shared, work: &[DefId], configuration: u64) -> (Vec<Key>, Closures) {

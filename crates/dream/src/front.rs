@@ -64,6 +64,7 @@ impl Judge<'_> {
 
     fn leave_out(&mut self, program: &mut Program, unfinished: Option<&[DefId]>) -> Vec<DefId> {
         if self.damage.is_empty() {
+            program.left_out.clear();
             return vec![];
         }
         self.damage.leave_out(program, self.first, unfinished, self.sources)
