@@ -1573,7 +1573,8 @@ fn fed(line: Line, bytes: [u8], cuts: [u8]) -> (Vec<u8>, String)
                 }
                 Ok(_) => {}
             }
-            expect own.open <= own.most_streams && own.held <= 1 << 23 && own.awaiting <= own.open
+            expect own.open <= if own.serves { own.most_streams } else { 3 }
+            expect own.held <= 1 << 23 && own.awaiting <= own.open
         }
         if end == bytes.len { break }
     }
@@ -1581,13 +1582,18 @@ fn fed(line: Line, bytes: [u8], cuts: [u8]) -> (Vec<u8>, String)
 }
 
 test "frames mean the same however they are cut"(frames: Vec<(u8, u8, u8, Vec<u8>)>, cuts: [u8]) {
-    var bytes: Vec<u8> = []
-    put_head(mut bytes, 0, SETTINGS, 0, 0)
-    for (kind, flags, id, body) in frames {
-        put_head(mut bytes, min(body.len, 60000), kind % 11, flags, id as u32 % 8)
-        bytes.extend(body[..min(body.len, 60000)])
-    }
     for (serves, gathers) in [(true, true), (true, false), (false, false)] {
+        var bytes: Vec<u8> = []
+        put_head(mut bytes, 0, SETTINGS, 0, 0)
+        for (kind, flags, id, rest) in frames {
+            let begins: [u8] = if serves { [0x82, 0x87, 0x84] } else { [0x88] }
+            var body: Vec<u8> = []
+            if kind % 11 == HEADERS && id & 8 == 0 { body.extend(begins) }
+            body.extend(rest[..min(rest.len, 60000)])
+            let flags = if id & 8 == 0 { flags & ~(PADDED | RANKED) } else { flags }
+            put_head(mut bytes, body.len, kind % 11, flags, id as u32 % 8)
+            bytes.extend(body)
+        }
         let line = Line.new(serves, gathers, Limits { body: 5000 }, 3)
         let (whole, first) = fed(line, bytes, [])
         let (cut, second) = fed(line, bytes, cuts)
