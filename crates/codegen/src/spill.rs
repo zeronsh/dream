@@ -36,6 +36,7 @@ pub struct Plan {
 const PUSH_AND_POP: f32 = 2.0;
 const MANY_ARMS: usize = 4;
 pub const SELDOM: f32 = 0.25;
+const WORTH_IT: f32 = 1.05;
 
 impl Plan {
     pub fn worth_more_registers<M: Machine>(&self, f: &MFunc<M>, left: usize) -> bool {
@@ -43,6 +44,48 @@ impl Plan {
         let reloads: f32 = self.reloads.iter().map(|r| &self.frags[*r as usize]).filter(|r| held(r.v)).map(|r| f.blocks[r.block].freq).sum();
         let spilled = f.vregs.ids().filter(|v| self.spilled[v.0 as usize] && held(*v)).count();
         reloads > PUSH_AND_POP * spilled.min(left) as f32
+    }
+
+    pub fn idle_in_loops<M: Machine>(&self, f: &MFunc<M>, fl: &Flow) -> Vec<(MBlock, VReg)> {
+        let mut idle = vec![];
+        for l in &fl.loops {
+            let header = MBlock(l.start);
+            let latches: Vec<(MBlock, f32)> = fl.preds(header).iter().filter(|(p, _)| *p >= header).map(|&(p, s)| (p, f.blocks[p].freq * f.succs.raw[s as usize].prob)).collect();
+            let holds = |b: MBlock, v: VReg| self.exit[b.0 as usize].iter().any(|e| e.0 == v);
+            for &(v, _) in &self.entry[header.0 as usize] {
+                if f.regs[f.blocks[header].params].contains(&v) {
+                    continue;
+                }
+                let brought: f32 = latches.iter().filter(|(p, _)| !holds(*p, v)).map(|(_, w)| w).sum();
+                if brought > 0.0 && brought > self.saved_by_entry(f, fl, l.start, l.end, v) * WORTH_IT {
+                    idle.push((header, v));
+                }
+            }
+        }
+        idle
+    }
+
+    fn saved_by_entry<M: Machine>(&self, f: &MFunc<M>, fl: &Flow, start: u32, end: u32, v: VReg) -> f32 {
+        let mut waiting = vec![0.0f32; (end - start + 1) as usize];
+        let mut saved = 0.0;
+        for b in start..=end {
+            let block = MBlock(b);
+            let Some(&(_, frag)) = self.entry[b as usize].iter().find(|e| e.0 == v) else { continue };
+            let arrives = match b == start {
+                true => f.blocks[block].freq,
+                false => fl.preds(block).iter().filter(|(p, _)| (start..b).contains(&p.0) && self.exit[p.0 as usize].iter().any(|e| e.0 == v)).map(|&(p, s)| waiting[(p.0 - start) as usize] * f.succs.raw[s as usize].prob).sum(),
+            };
+            let is_read = f.blocks[block].insts.clone().any(|i| {
+                let ins = &f.insts[i as usize];
+                ins.range().skip(ins.ndefs as usize).any(|k| self.op_frag[k] == frag)
+            }) || f.succs[f.blocks[block].succs].iter().any(|s| f.regs[s.args].contains(&v));
+            if is_read {
+                saved += arrives;
+            } else {
+                waiting[(b - start) as usize] = arrives;
+            }
+        }
+        saved
     }
 }
 
@@ -178,9 +221,10 @@ struct Spiller<'a, M: Machine> {
     left: Vec<MBlock>,
     touched: [bool; CLASSES],
     homes_in_loops: bool,
+    idle: &'a [(MBlock, VReg)],
 }
 
-pub fn plan<M: Machine>(f: &MFunc<M>, fl: &Flow, live: &Live, pressure: &Pressure, avail: RegSet, shrink: [u32; CLASSES]) -> Option<Plan> {
+pub fn plan<M: Machine>(f: &MFunc<M>, fl: &Flow, live: &Live, pressure: &Pressure, avail: RegSet, shrink: [u32; CLASSES], idle: &[(MBlock, VReg)]) -> Option<Plan> {
     let nb = f.blocks.len();
     let nv = f.vregs.len();
     let mut in_home = vec![false; nv];
@@ -215,6 +259,7 @@ pub fn plan<M: Machine>(f: &MFunc<M>, fl: &Flow, live: &Live, pressure: &Pressur
         left: vec![MBlock::NONE; nv],
         touched: [true; CLASSES],
         homes_in_loops: false,
+        idle,
     };
     let mut loop_max = vec![[0u32; CLASSES]; fl.loops.len()];
     for (l, m) in fl.loops.iter().zip(&mut loop_max) {
@@ -380,8 +425,10 @@ impl<M: Machine> Spiller<'_, M> {
                 let mut after_call = 0;
                 let peak = (lm[c] as usize).saturating_sub(through_n);
                 let mut remats = 0;
+                let idle = |v: VReg| self.idle.contains(&(b, v));
+                let mut left_out = 0;
                 for &(dist, v, remat) in &cands[c] {
-                    if picks[c].len() >= k {
+                    if picks[c].len() + left_out >= k {
                         break;
                     }
                     if dist >= CALL {
@@ -396,15 +443,21 @@ impl<M: Machine> Spiller<'_, M> {
                         }
                         remats += 1;
                     }
-                    picks[c].push((v, dist));
+                    if idle(v) {
+                        left_out += 1;
+                    } else {
+                        picks[c].push((v, dist));
+                    }
                 }
-                let mut room = k.saturating_sub((peak + remats).max(picks[c].len()));
+                let mut room = k.saturating_sub((peak + remats).max(picks[c].len() + left_out));
                 for &(_, dist, v) in &through[c] {
                     if room == 0 {
                         break;
                     }
                     room -= 1;
-                    picks[c].push((v, dist));
+                    if !idle(v) {
+                        picks[c].push((v, dist));
+                    }
                 }
             }
             return picks;

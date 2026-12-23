@@ -57,3 +57,55 @@ fn a_loop_that_ends_in_a_branch_out_jumps_once_a_turn() {
     let stays_first = |w: &[u8]| w[0] == 0x75 && w[1] >= 0x80 && w[2] == 0xeb;
     assert!(code.bytes.windows(3).any(stays_first), "{:02x?}", code.bytes);
 }
+
+const READ_AFTER_THE_LOOP: &str = "
+func @turns(v0: i64, v1: i64, v2: i64, v3: i64, v4: i64, v5: i64) -> i64 noinline {
+b0:
+  v6 = iconst.i64 0
+  v7 = xor v1, v2
+  v8 = add v3, v4
+  v9 = sub v5, v1
+  jump b1(v6, v6)
+b1(v10: i64, v11: i64):
+  v12 = cmp.ult v10, v0
+  br v12, b2, b3
+b2:
+  v13 = xor v11, v10
+  v14 = call @turns(v6, v13, v10, v6, v6, v6)
+  v15 = iconst.i64 1
+  v16 = add v10, v15
+  jump b1(v16, v14)
+b3:
+  v17 = mul v11, v1
+  v18 = xor v17, v2
+  v19 = mul v18, v3
+  v20 = xor v19, v4
+  v21 = mul v20, v5
+  v22 = xor v21, v7
+  v23 = mul v22, v8
+  v24 = xor v23, v9
+  ret v24
+}
+func @main(v0: ptr) -> i64 {
+b0:
+  v1 = iconst.i64 9
+  v2 = iconst.i64 2
+  v3 = iconst.i64 3
+  v4 = iconst.i64 4
+  v5 = iconst.i64 5
+  v6 = iconst.i64 6
+  v7 = call @turns(v1, v2, v3, v4, v5, v6)
+  ret v7
+}
+";
+
+#[test]
+fn what_is_read_after_a_loop_is_not_fetched_every_turn() {
+    let m = parse_module(READ_AFTER_THE_LOOP).unwrap();
+    valid(&m);
+    agree(m.clone(), m.find("main").unwrap(), vec![0; 64]).unwrap();
+    let code = compile_all(&m, Cpu::baseline(), 0)[m.find("turns").unwrap().0 as usize].clone().unwrap();
+    let fetches = |w: &[u8]| w[0] & 0xfb == 0x48 && w[1] == 0x8b && w[2] & 0xc7 == 0x04 | w[2] & 0x40 && w[3] == 0x24;
+    let again = code.bytes.windows(2).rposition(|w| w[0] == 0x72 && w[1] >= 0x80).unwrap();
+    assert_eq!(code.bytes[..again].windows(4).filter(|w| fetches(w)).count(), 0, "{:02x?}", code.bytes);
+}

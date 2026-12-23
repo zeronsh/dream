@@ -154,7 +154,12 @@ fn allocate<M: Machine>(f: &MFunc<M>, fl: &flow::Flow, live: &live::Live, pressu
     let high: &[bool] = if f.wide { &[true, false] } else { &[false] };
     for (high, (saved, shrink)) in high.iter().flat_map(|h| attempts.iter().map(|a| (*h, *a))) {
         let avail = spill::available::<M>(saved, f.ctx.is_some(), high);
-        let Some(mut plan) = spill::plan(f, fl, live, pressure, avail, [shrink, shrink, shrink.min(3)]) else { continue };
+        let attempt = |idle: &[(mir::MBlock, mir::VReg)]| spill::plan(f, fl, live, pressure, avail, [shrink, shrink, shrink.min(3)], idle);
+        let Some(mut plan) = attempt(&[]) else { continue };
+        let idle = plan.idle_in_loops(f, fl);
+        if !idle.is_empty() {
+            plan = attempt(&idle).unwrap_or(plan);
+        }
         if (saved, shrink) == first && saved < most && plan.worth_more_registers(f, most - saved) {
             continue;
         }
