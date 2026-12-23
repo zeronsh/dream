@@ -1,0 +1,36 @@
+trait Source {
+    fn parts(self) -> Iter<usize>
+    fn total(self) -> usize {
+        var n = 0usize
+        for _ in self.parts() { n += 1 }
+        n
+    }
+}
+
+impl Source for usize {
+    fn parts(self) -> Iter<usize> { for i in 0..self { yield i } }
+}
+
+impl Source for str {
+    fn parts(self) -> Iter<usize> {
+        for word in self.split(" ") { yield word.len }
+    }
+}
+
+fn held<S: Source>(s: S) -> usize {
+    var it = s.parts().peekable()
+    var n = 0usize
+    while it.next() is Some(x) {
+        if it.peek() is Some(next) { n += next }
+        n += x
+    }
+    n
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{5usize.total()} {held(5usize)}")
+    Out.println("{"a bc def".total()} {held("a bc def")}")
+    Out.println("{"xxxxhelloxxxx".count("x")} {"a, b, c".count(", ")}")
+}

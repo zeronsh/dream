@@ -660,6 +660,7 @@ impl<'a> Cx<'a> {
             }
             TyKind::Opaque(d, a) => {
                 let a = self.mono_list_with(a, args, fill);
+                let (d, a) = self.iterator_of(d, a);
                 let open = a.len() == self.generic_count(d) && !self.needs(d, a).is_empty();
                 let a = if open { fill(d, a).unwrap_or(a) } else { a };
                 match self.bodies.hidden(d) {
@@ -696,6 +697,17 @@ impl<'a> Cx<'a> {
             TyKind::MutRef(x) if !matches!(x.kind(), TyKind::Slice(_)) => slot(self.mono_with(x, args, fill)),
             _ => t.map(&mut |t| self.mono_with(t, args, fill)),
         }
+    }
+    fn iterator_of(&self, d: DefId, args: Tys) -> (DefId, Tys) {
+        if args.len() != self.generic_count(d) || !self.p.traits.contains_key(&self.p.defs[d].parent) {
+            return (d, args);
+        }
+        if let TyKind::View(t) = args[0].kind()
+            && resolve::resolve_method(self.p, d, args).is_none()
+        {
+            return self.iterator_of(d, intern_tys(&[&[t], &args[1..]].concat()));
+        }
+        resolve::resolve_method(self.p, d, args).unwrap_or((d, args))
     }
     pub fn is_ghost(&self, t: Ty) -> bool {
         matches!(t.kind(), TyKind::Adt(d, _) if d == self.lang.ghost)
