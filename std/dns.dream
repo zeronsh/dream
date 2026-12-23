@@ -518,7 +518,12 @@ fn ask_over_stream(server: Address, question: [u8], id: u16, name: str, kind: u1
     read_reply(reply, id, name, kind)
 }
 
-test "whatever a server answers, it is read or refused"(rest: [u8], marks: u8, count: u8, which: u8) {
+test "whatever a server answers, it is read or refused"(
+    rest: [u8],
+    marks: u8,
+    count: u8,
+    which: u8
+) {
     const KINDS: [u16; 10] = [1, 28, 2, 5, 6, 12, 15, 16, 33, 257]
     let kind = KINDS[(which % 10) as usize]
     let whole = encode_question(7, "a.example.org", kind)

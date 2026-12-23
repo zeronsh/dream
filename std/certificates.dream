@@ -1469,7 +1469,10 @@ test "no certificate stops the program" {
     expect read > 1000 && refused > 500
 }
 
-test "whatever is shown as a certificate, it is read or refused"(bytes: [u8], more: Vec<(u16, u8)>) {
+test "whatever is shown as a certificate, it is read or refused"(
+    bytes: [u8],
+    more: Vec<(u16, u8)>
+) {
     let whole = ders([LEAF, MID, ROOT, KEY])
     let roots = Roots.from_pem(ROOT)?
     let now = Time { seconds: 1_800_000_000, nanos: 0 }
