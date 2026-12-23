@@ -1,0 +1,28 @@
+const TABLE: [u8; 10] = [10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+const WORDS: [i32; 6] = [5, 60, 700, 8000, 90000, 100000]
+
+@noinline
+fn chosen(from: [u8], mut to: [u8]) {
+    for i in 0..from.len.min(to.len) {
+        to[i] = TABLE[if from[i] == 0 { 3 } else { 4 }]
+    }
+}
+
+@noinline
+fn sum_of(from: [u8]) -> i32 {
+    var sum = 0
+    for b in from { sum += WORDS[if b == 1 { 1 } else { 2 }] }
+    sum
+}
+
+fn main()
+    needs Out
+{
+    var from = [0u8; 100]
+    for i in 0..100 { from[i] = (i % 3) as u8 }
+    var to = [0u8; 100]
+    chosen(from, mut to)
+    var sum = 0
+    for b in to { sum += b as i32 }
+    Out.println("{sum} {to[0]} {to[1]} {to[33]} {sum_of(from)}")
+}

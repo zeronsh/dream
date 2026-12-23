@@ -13,11 +13,12 @@ pub fn held(cx: &ModCx, f: &Function, op: &Inst, known: &mut Known, at: impl Fn(
     if !Fact::tracks(ty) || ty.is_ptr() || mem.has(Mem::VOLATILE) {
         return None;
     }
-    let (mut low, mut far, mut step, mut whole, mut indices) = (off as i64, 0u64, 0u64, false, 0);
+    let (mut low, mut high, mut step, mut signed, mut indices) = (off as i128, off as i128, 0u64, false, 0);
     let g = loop {
         match f.def_inst(p)? {
             Inst::Addr { base, index, scale, disp } => {
-                low = low.checked_add(disp as i64)?;
+                low += disp as i128;
+                high += disp as i128;
                 p = base;
                 if index.is_none() || scale == 0 {
                     continue;
@@ -28,15 +29,16 @@ pub fn held(cx: &ModCx, f: &Function, op: &Inst, known: &mut Known, at: impl Fn(
                 }
                 step = gcd(step, scale as u64);
                 let i = at(index);
-                if i.is_empty() || i.smin < 0 {
-                    whole = true;
-                    continue;
+                if i.is_empty() {
+                    return None;
                 }
-                low = low.checked_add(i.smin.checked_mul(scale as i64)?)?;
-                far = far.saturating_add((i.smax as u64 - i.smin as u64).saturating_mul(scale as u64));
+                signed |= i.smin < 0;
+                low += i.smin as i128 * scale as i128;
+                high += i.smax as i128 * scale as i128;
             }
             Inst::GlobalAddr(g, at) => {
-                low = low.checked_add(at as i64)?;
+                low += at as i128;
+                high += at as i128;
                 break g;
             }
             _ => return None,
@@ -46,9 +48,15 @@ pub fn held(cx: &ModCx, f: &Function, op: &Inst, known: &mut Known, at: impl Fn(
         return None;
     }
     let (global, bytes) = (cx.global(g), ty.bytes() as u64);
-    let first = if whole || low < 0 { low.rem_euclid(step as i64) as u64 } else { low as u64 };
     let size = global.data.len() as u64 + global.zeroed;
-    let last = size.checked_sub(bytes)?.min(if whole { u64::MAX } else { first.saturating_add(far) });
+    let addresses = 1i128 << (f.pointer().bytes() * 8);
+    let wraps = high >= addresses || low < size as i128 - addresses;
+    if wraps {
+        step = 1 << step.trailing_zeros();
+    }
+    let whole = signed || wraps;
+    let first = if whole || low < 0 { low.rem_euclid(step as i128) as u64 } else { low as u64 };
+    let last = size.checked_sub(bytes)?.min(if whole { u64::MAX } else { first.saturating_add((high - low) as u64) });
     if global.writable || first > last || (last - first) / step >= MOST_ENTRIES {
         return None;
     }

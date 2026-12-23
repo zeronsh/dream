@@ -1157,8 +1157,10 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
         if g.writable || !g.relocs.is_empty() || !(0..size).contains(&start) {
             return false;
         }
-        let count = self.s.range(index, false).1.saturating_add(1).min((size - start) as i128) as usize;
-        if count > cuts::LARGEST_TABLE {
+        let highest = self.s.range(index, false).1;
+        let addresses = 1i128 << (f.pointer().bytes() * 8);
+        let count = highest.saturating_add(1).min((size - start) as i128) as usize;
+        if count > cuts::LARGEST_TABLE || highest + start as i128 >= addresses {
             return false;
         }
         let bytes = (start as usize..start as usize + count).map(|k| g.data.get(k).copied().unwrap_or(0)).collect();
