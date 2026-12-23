@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 const SMALL: u64 = 96;
 const LARGE: u64 = 224;
 const ENTRY_ALLOWANCE: f64 = 12.0;
-const ATTEMPTS: usize = 3;
+const ATTEMPTS: usize = 20;
 const EXACTNESS: f64 = 0.01;
 const LEAST_OF_BUDGET: f64 = 0.9;
 const SIZES: [(&str, &str, u64); 11] = [
@@ -48,6 +48,18 @@ fn is_padding(code: [u8; 8]) -> bool {
 }
 
 fn instructions(program: &Path, name: &str, size: u64, rounds: u64) -> u64 {
+    let mut counts = vec![];
+    for _ in 0..ATTEMPTS {
+        let count = steps(program, name, size, rounds);
+        if counts.contains(&count) {
+            return count;
+        }
+        counts.push(count);
+    }
+    panic!("no two runs of {} {name} {size} {rounds} take the same steps: {counts:?}", program.display());
+}
+
+fn steps(program: &Path, name: &str, size: u64, rounds: u64) -> u64 {
     let mut command = Command::new(program);
     command.args([name, &size.to_string(), &rounds.to_string()]).stdout(Stdio::null());
     unsafe {
@@ -145,11 +157,8 @@ fn chains_cost_what_loops_cost() {
         let (chain, by_hand) = (format!("{name}_chain"), format!("{name}_loop"));
         let expected = answer(debug, &by_hand);
         let wrong = [(debug, &chain), (release, &chain), (release, &by_hand)].iter().any(|(p, n)| answer(p, n) != expected);
-        let measured = || {
-            let (a, b) = (cost(release, &chain), cost(release, &by_hand));
-            (a, b, a.element > b.element * (1.0 + EXACTNESS) || a.entry > b.entry + ENTRY_ALLOWANCE && a.large > b.large)
-        };
-        let (a, b, slower) = (1..ATTEMPTS).fold(measured(), |m, _| if m.2 { measured() } else { m });
+        let (a, b) = (cost(release, &chain), cost(release, &by_hand));
+        let slower = a.element > b.element * (1.0 + EXACTNESS) || a.entry > b.entry + ENTRY_ALLOWANCE && a.large > b.large;
         let verdict = if wrong { "WRONG" } else if slower { "SLOWER" } else { "" };
         (format!("{name:<24} {:>8.2} {:>8.2} {:>8.1} {:>8.1} {verdict}", a.element, b.element, a.entry, b.entry), !verdict.is_empty())
     });
@@ -193,7 +202,7 @@ fn handlers_of_an_interpreter_stay_short() {
         let [few, many] = TURNS.map(|n| {
             let script = dir.join(format!("{name}{n}.js"));
             std::fs::write(&script, format!("function run() {{ {} }}\nrun();\n", text.replace("TURNS", &n.to_string()))).unwrap();
-            instructions(&ember, script.to_str().unwrap(), 0, 0)
+            steps(&ember, script.to_str().unwrap(), 0, 0)
         });
         let used = (many - few) as f64 / (TURNS[1] - TURNS[0]) as f64;
         let verdict = if used > budget { "MORE" } else if used < budget * LEAST_OF_BUDGET { "much less: lower its budget" } else { "" };
