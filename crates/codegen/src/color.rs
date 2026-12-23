@@ -158,6 +158,13 @@ fn find(p: &mut [u32], mut x: u32) -> u32 {
     x
 }
 
+const FEW: u32 = 2;
+
+fn leaves_few<M: Machine>(f: &MFunc<M>, i: u32) -> bool {
+    let i = &f.insts[i as usize];
+    i.op.is_call() && M::CALLER_SAVED.minus(f.clobbers(i)).inter(M::GPRS).count() <= FEW
+}
+
 const ROUNDS: usize = 4;
 const SEARCH: u32 = 4096;
 const MOST_REGS: usize = 64;
@@ -183,7 +190,7 @@ pub fn color<M: Machine>(f: &MFunc<M>, fl: &Flow, p: &Plan) -> Option<Coloring> 
         rank: vec![],
         stuck: vec![],
         halves_lost: vec![],
-        calls: if n == 0 { vec![] } else { (0..f.insts.len() as u32).filter(|i| f.insts[*i as usize].op.is_call()).map(|i| 2 * i + 1).collect() },
+        calls: if n == 0 { vec![] } else { (0..f.insts.len() as u32).filter(|i| leaves_few(f, *i)).map(|i| 2 * i + 1).collect() },
     };
     let aff = c.collect();
     c.coalesce(&aff);
