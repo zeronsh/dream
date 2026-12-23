@@ -2,6 +2,7 @@ use crate::*;
 use dream_base::Span;
 use dream_ir::{FuncAttrs, FuncId, Sig, Sym, TrapCode};
 use dream_obj::{Reloc, RelocKind, RelocTarget};
+use std::path::Path;
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -84,6 +85,15 @@ fn outputs_have_the_new_content_and_copies_keep_theirs() {
     assert!(std::fs::read(dir.join("copy")).unwrap() == image);
     assert_eq!(std::fs::read(&path).unwrap(), b"new");
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_device_takes_any_program() {
+    let nowhere = Path::new(if cfg!(windows) { "NUL" } else { "/dev/null" });
+    for _ in 0..2 {
+        let facts = write_executable(nowhere, b"image").unwrap();
+        assert!(!facts.is_file && !facts.is_folder && facts.size == 0);
+    }
 }
 
 #[cfg(unix)]

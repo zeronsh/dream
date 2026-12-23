@@ -21,11 +21,13 @@ pub fn write_executable(path: &Path, image: &[u8]) -> Result<Facts> {
             }
             return replace(path, image);
         }
-        match std::fs::symlink_metadata(path) {
-            Ok(m) if !m.is_file() && !m.is_symlink() => {
-                OpenOptions::new().write(true).open(path)?.write_all(image)?;
-                return Facts::of(path);
-            }
+        let found = std::fs::symlink_metadata(path);
+        let is_nothing = found.as_ref().is_err_and(|e| e.kind() == ErrorKind::NotFound);
+        if !is_nothing && found.as_ref().map_or_else(|_| is_device(path), |m| !m.is_file() && !m.is_symlink()) {
+            OpenOptions::new().write(true).open(path)?.write_all(image)?;
+            return Facts::of(path);
+        }
+        match found {
             Ok(_) => match make_way(path) {
                 Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
                 _ => {}
@@ -45,6 +47,10 @@ pub fn write_library(path: &Path, image: &[u8]) -> Result<Facts> {
         Ok(m) if !m.is_file() => write_executable(path, image),
         _ => replace(path, image),
     }
+}
+
+fn is_device(path: &Path) -> bool {
+    Facts::of(path).is_ok_and(|f| !f.is_file && !f.is_folder)
 }
 
 fn reusable(path: &Path) -> Option<File> {

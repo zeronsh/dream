@@ -73,6 +73,7 @@ unsafe extern "system" {
     fn GetSystemDirectoryW(into: *mut u16, len: u32) -> u32;
     fn GetFileInformationByHandle(file: Handle, into: *mut HandleInfo) -> Bool;
     fn GetFileInformationByHandleEx(file: Handle, class: i32, into: *mut c_void, len: u32) -> Bool;
+    fn GetFileType(file: Handle) -> u32;
     fn GetCommandLineW() -> *const u16;
     fn CreateProcessW(program: *const u16, line: *mut u16, process: *const c_void, thread: *const c_void, inherits: Bool, flags: u32, environment: *const c_void, folder: *const u16, how: *const StartUp, into: *mut Started) -> Bool;
     fn GetStdHandle(which: u32) -> Handle;
@@ -301,11 +302,15 @@ impl Facts {
     pub fn of_file(file: &File) -> Result<Facts> {
         const A_FOLDER: u32 = 0x10;
         const A_DEVICE: u32 = 0x40;
+        const CHARACTERS: u32 = 2;
         const BASIC: i32 = 0;
         const FROM_1601_TO_1970: i64 = 11_644_473_600;
         const PER_SECOND: i64 = 10_000_000;
         let (mut all, mut basic) = (HandleInfo::default(), BasicInfo::default());
         unsafe {
+            if GetFileType(file.as_raw_handle()) == CHARACTERS {
+                return Ok(Facts { is_file: false, is_folder: false, device: 0, inode: 0, links: 1, size: 0, modified: (0, 0), changed: (0, 0) });
+            }
             check(GetFileInformationByHandle(file.as_raw_handle(), &mut all))?;
             check(GetFileInformationByHandleEx(file.as_raw_handle(), BASIC, (&raw mut basic).cast(), size_of::<BasicInfo>() as u32))?;
         }

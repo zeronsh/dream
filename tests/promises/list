@@ -315,6 +315,7 @@ sealed std.sync.Atomics by tests/run/atomic_orders.dream, tests/fail/atomic_cell
 sealed std.sync.Confined by std/sync.dream
 sealed std.sys.Launch by std/process.dream
 sealed std.systemlog.OsSystemLog by std/systemlog.dream
+sealed std.task.Apart by std/task.dream
 sealed std.task.Channel by tests/run/buffers_through_channels.dream
 sealed std.task.Io by std/task.dream
 sealed std.task.Loop by std/task.dream
