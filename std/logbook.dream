@@ -7,7 +7,7 @@ use std.intrinsics.{
 }
 use std.mail.{Bell, at_bell, bell_at, hold_turn, new_bell, pass_turn, quiet_bell, rest_on, ring_bell}
 use std.os.{File, IoError, Mode}
-use std.rt.{map_memory, unmap_memory}
+use std.rt.{map_memory, map_plain, unmap_memory}
 use std.task.{is_cancelled, let_others_first}
 
 pub const EVENTS: u32 = 1
@@ -1082,7 +1082,7 @@ pub fn open_logbook(
     fails LogProblem
     requires lent(b, 1)
 {
-    let segments = map_memory(MOST_SEGMENTS * size_of<Segment>())
+    let segments = map_plain(MOST_SEGMENTS * size_of<Segment>())
     b.store(blank(secret, version, smallest, largest, segments))
     var others: Vec<Segment> = []
     defer { for s in others { close(b, s.fd) } }
