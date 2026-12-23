@@ -1,0 +1,171 @@
+use signals.{Area, Graph, Memo, Port, Read, Signal}
+
+const N: usize = 1000
+
+struct Columns {
+    width: Vec<f32>
+    height: Vec<f32>
+    dirty: Vec<u64>
+}
+
+@inline
+fn store(mut column: Vec<f32>, mut dirty: Vec<u64>, node: usize, value: f32) {
+    column[node] = value
+    dirty[node >> 6] |= 1u64 << (node & 63)
+}
+
+struct Width
+impl Port<Columns, f32> for Width {
+    @inline
+    fn put(mut world: Columns, target: u32, value: f32) { store(mut world.width, mut world.dirty, target as usize, value) }
+}
+struct Height
+impl Port<Columns, f32> for Height {
+    @inline
+    fn put(mut world: Columns, target: u32, value: f32) { store(mut world.height, mut world.dirty, target as usize, value) }
+}
+
+fn columns() -> Columns
+    needs Alloc
+{
+    Columns { width: vec(N + 1, 0.0), height: vec(N + 1, 0.0), dirty: vec(N / 64 + 1, 0) }
+}
+fn vec<T: Copy>(n: usize, value: T) -> Vec<T>
+    needs Alloc
+{
+    var all: Vec<T> = []
+    for _ in 0..n { all.push(value) }
+    all
+}
+
+fn signals(mut g: Graph<Columns>, value: f32) -> Vec<Signal<f32>>
+    needs Alloc
+{
+    var all: Vec<Signal<f32>> = []
+    for _ in 0..N { all.push(g.signal(value)) }
+    all
+}
+
+fn drive(mut g: Graph<Columns>, all: [Signal<f32>], order: [u32], times: usize)
+    needs Alloc
+{
+    for t in 0..times {
+        let v = (t + 1) as f32
+        for i in order { g.set(all[i as usize], v) }
+        g.settle()
+    }
+}
+
+fn drive_first(mut g: Graph<Columns>, first: Signal<f32>, times: usize)
+    needs Alloc
+{
+    for t in 0..times {
+        g.set(first, (t + 1) as f32)
+        g.settle()
+    }
+}
+
+fn rows(mut g: Graph<Columns>, times: usize, count: usize, bound: usize)
+    needs Alloc
+{
+    var made: Vec<Area> = []
+    for _ in 0..times {
+        for i in 0..N {
+            let (area, _) = g.scope(|mut g| {
+                var left = bound
+                for k in 0..count {
+                    let s = g.signal(k as f32)
+                    if left > 0 { g.bind(Width {}, s, i as u32); left -= 1 }
+                    if left > 0 { g.bind(Height {}, s, i as u32); left -= 1 }
+                }
+            })
+            made.push(area)
+        }
+        for area in made { g.dispose(area) }
+        made.clear()
+    }
+}
+
+fn main(args: [str])
+    needs Out
+{
+    provide Alloc = Heap {}
+    let what = args[1]
+    let times = args[2].to_usize().or(1)
+    var order: Vec<u32> = []
+    for i in 0..N as u32 { order.push(i * 617 % N as u32) }
+    var g = Graph.new(columns())
+    match what {
+        "read" => {
+            let all = signals(mut g, 1.5)
+            var sum = 0.0f32
+            for _ in 0..times { for i in order { sum += g.get(all[i as usize]) } }
+            Out.println("{sum}")
+        }
+        "write" => {
+            let all = signals(mut g, 0.0)
+            for t in 0..times { for i in order { g.set(all[i as usize], (t + 1) as f32) } }
+        }
+        "unchanged" => {
+            let all = signals(mut g, 1.0)
+            let same = args.len as f32 - 2.0
+            for _ in 0..times { for i in order { g.set(all[i as usize], same) } }
+        }
+        "bind" => {
+            let all = signals(mut g, 0.0)
+            for (i, s) in all.iter().enumerate() {
+                if i % 2 == 0 { g.bind(Width {}, s, i as u32) } else { g.bind(Height {}, s, i as u32) }
+            }
+            drive(mut g, all, order, times)
+            Out.println("{g.world.width[4]} {g.world.height[5]}")
+        }
+        "memo" => {
+            let all = signals(mut g, 0.0)
+            for (i, s) in all.iter().enumerate() {
+                let m = g.memo(move |g| g.get(s) * 2.0)
+                g.bind(Width {}, m, i as u32)
+            }
+            drive(mut g, all, order, times)
+            Out.println("{g.world.width[4]}")
+        }
+        "chain" => {
+            let first = g.signal(0.0f32)
+            var last = first.read()
+            for _ in 0..N {
+                let from = last
+                last = g.memo(move |g| g.get(from) + 1.0).read()
+            }
+            var sum = 0.0f32
+            for t in 0..times {
+                g.set(first, (t + 1) as f32)
+                sum += g.get(last)
+            }
+            Out.println("{sum}")
+        }
+        "above effects" => {
+            let first = g.signal(0.0f32)
+            let sign = g.memo(move |g| g.get(first) >= 0.0)
+            for _ in 0..N { g.effect(move |mut g| { let _ = g.get(sign) }) }
+            drive_first(mut g, first, times)
+        }
+        "above properties" => {
+            let first = g.signal(0.0f32)
+            let gate = g.memo(move |g| g.get(first) < 0.0)
+            for i in 0..N {
+                let m = g.memo(move |g| if g.get(gate) { i as f32 } else { 0.0 })
+                g.bind(Width {}, m, i as u32)
+            }
+            drive_first(mut g, first, times)
+        }
+        "fan" => {
+            let first = g.signal(0.0f32)
+            for _ in 0..N { g.effect(move |mut g| { let _ = g.get(first) }) }
+            drive_first(mut g, first, times)
+        }
+        "row" => rows(mut g, times, 3, 5)
+        "empty" => rows(mut g, times, 0, 0)
+        "eight" => rows(mut g, times, 8, 0)
+        "eight bound" => rows(mut g, times, 8, 8)
+        _ => Out.println("no such row")
+    }
+}

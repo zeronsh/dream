@@ -1,0 +1,161 @@
+use signals.{Area, Graph, Port, Read, Signal}
+use std.rand.Random
+use std.refs.Ref
+
+@derive(Clone)
+struct Spec {
+    inputs: Vec<usize>
+    modulus: i64
+    is_switched: bool
+}
+
+fn combine(spec: Spec, read: fn(usize) -> i64) -> i64 {
+    var sum = 0
+    for (n, i) in spec.inputs.iter().enumerate() {
+        let v = read(i)
+        sum += v * (n as i64 + 1)
+        if spec.is_switched && v % 3 == 0 { break }
+    }
+    sum.rem_euclid(spec.modulus)
+}
+
+struct Truth {
+    signals: Vec<i64> = []
+    memos: Vec<Spec> = []
+}
+
+impl Truth {
+    fn value(self, i: usize) -> i64 {
+        if i < self.signals.len { return self.signals[i] }
+        combine(self.memos[i - self.signals.len], |j| self.value(j))
+    }
+}
+
+struct Watch {
+    spec: Spec
+    seen: Vec<(usize, i64)> = []
+    result: i64 = 0
+    runs: u32 = 0
+}
+
+struct Seen {
+    watches: Vec<Watch> = []
+    column: Vec<i64> = []
+    puts: Vec<u32> = []
+}
+
+struct Cell
+impl Port<Seen, i64> for Cell {
+    fn put(mut world: Seen, target: u32, value: i64) {
+        world.column[target as usize] = value
+        world.puts[target as usize] += 1
+    }
+}
+
+fn below(n: usize) -> usize
+    needs Rand
+{
+    if n == 0 { 0 } else { Rand.below(n as u64) as usize }
+}
+
+fn some_of(most: usize, among: usize) -> Vec<usize>
+    needs Alloc, Rand
+{
+    var all: Vec<usize> = []
+    for _ in 0..1 + below(most) { all.push(below(among)) }
+    all
+}
+
+fn session(seed: u64)
+    needs Alloc
+{
+    provide Rand = Random.new(seed)
+    var g = Graph.with_room(Seen {}, 1.mib)
+    var truth = Truth {}
+    var signals: Vec<Signal<i64>> = []
+    var all: Vec<Read<i64>> = []
+    var memo_runs: Vec<Ref<u32>> = []
+    for i in 0..1 + below(8) {
+        let s = g.signal(i as i64)
+        signals.push(s)
+        all.push(s.read())
+        truth.signals.push(i as i64)
+    }
+    let count = signals.len
+    for _ in 0..below(14) {
+        let spec = Spec { inputs: some_of(5, all.len), modulus: [2, 5, 1000][below(3)], is_switched: below(2) == 0 }
+        truth.memos.push(spec.clone())
+        let runs = Ref.new(0u32)
+        let sources = all.clone()
+        all.push(g.memo(move |g| {
+            runs.set(runs.get() + 1)
+            combine(spec, |i| g.get(sources[i]))
+        }).read())
+        memo_runs.push(runs)
+    }
+    for n in 0..below(6) {
+        let spec = Spec { inputs: some_of(4, all.len), modulus: 1 << 40, is_switched: below(2) == 0 }
+        g.world.watches.push(Watch { spec: spec.clone() })
+        let sources = all.clone()
+        g.effect(move |mut g| {
+            var seen: Vec<(usize, i64)> = []
+            let result = combine(spec, |i| {
+                let v = g.get(sources[i])
+                seen.push((i, v))
+                v
+            })
+            g.world.watches[n].runs += 1
+            g.world.watches[n].seen = move seen
+            g.world.watches[n].result = result
+        })
+    }
+    var bound: Vec<usize> = []
+    for t in 0..below(12) {
+        let i = below(all.len)
+        g.world.column.push(0)
+        g.world.puts.push(0)
+        g.bind(Cell {}, all[i], t as u32)
+        bound.push(i)
+    }
+    for _ in 0..60 {
+        for r in memo_runs { r.set(0) }
+        for n in mut g.world.puts { n = 0 }
+        let before = g.world.column.clone()
+        var writes = [0u32; 8]
+        for _ in 0..1 + below(4) {
+            let (i, v) = (below(count), below(7) as i64)
+            if truth.signals[i] != v { writes[i] += 1 }
+            g.set(signals[i], v)
+            truth.signals[i] = v
+        }
+        var expected: Vec<bool> = []
+        for w in mut g.world.watches {
+            w.runs = 0
+            expected.push(w.seen.iter().any(|x| truth.value(x.0) != x.1 || x.0 < count && writes[x.0] > 0))
+        }
+        if below(3) == 0 {
+            let i = below(all.len)
+            expect g.get(all[i]) == truth.value(i)
+        }
+        g.settle()
+        for (n, w) in g.world.watches.iter().enumerate() {
+            expect w.result == combine(w.spec, |i| truth.value(i))
+            expect w.runs == expected[n] as u32
+        }
+        for (t, i) in bound.iter().enumerate() {
+            expect g.world.column[t] == truth.value(i)
+            expect g.world.puts[t] <= 1
+            if i >= count { expect (g.world.puts[t] == 1) == (g.world.column[t] != before[t]) }
+        }
+        for r in memo_runs { expect r.get() <= 1 }
+        for (i, s) in all.iter().enumerate() { expect g.get(s) == truth.value(i) }
+        for r in memo_runs { expect r.get() <= 1 }
+    }
+}
+
+test "random graphs hold what a new calculation gives" {
+    for seed in 1..300 {
+        provide Alloc = Heap {}
+        session(seed as u64)
+    }
+}

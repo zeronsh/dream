@@ -1,0 +1,88 @@
+use signals.{Area, Graph, Port, Signal}
+use std.rand.Random
+
+struct Column { last: i64 = 0, ended: i64 = 0, begun: i64 = 0 }
+
+struct Cell
+impl Port<Column, i64> for Cell {
+    fn put(mut world: Column, target: u32, value: i64) { world.last = value }
+}
+
+fn below(n: usize) -> usize
+    needs Rand
+{
+    if n == 0 { 0 } else { Rand.below(n as u64) as usize }
+}
+
+fn grow(mut g: Graph<Column>, seed: u64, depth: usize, roots: [Signal<i64>])
+    needs Alloc
+{
+    provide Rand = Random.new(seed)
+    var local = roots.to_vec()
+    for _ in 0..below(6) {
+        let a = local[below(local.len)]
+        match below(6) {
+            0 => local.push(g.signal(below(5) as i64))
+            1 => {
+                let held = g.signal("the text number {seed}".to_string())
+                expect g.get(held).len > 15
+            }
+            2 => {
+                let name = "memo {seed}".to_string()
+                let m = g.memo(move |g| "{name} {g.get(a)}".to_string())
+                if below(2) == 0 { expect g.get(m) == "memo {seed} {g.get(a)}" }
+            }
+            3 => g.bind(Cell {}, a, 0)
+            4 => {
+                let name = "end".to_string()
+                g.world.begun += 1
+                g.cleanup(move |mut g| if name == "end" { g.world.ended += 1 })
+            }
+            _ => {
+                if depth > 0 {
+                    let inner = local.clone()
+                    let next = Rand.next() >> 8
+                    g.effect(move |mut g| {
+                        let v = g.get(a) as u64
+                        grow(mut g, next *% (v + 3), depth - 1, inner)
+                    })
+                }
+            }
+        }
+    }
+}
+
+test "scopes release everything they own" {
+    for seed in 1..200 {
+        provide Alloc = Heap {}
+        provide Rand = Random.new(seed as u64)
+        var g = Graph.with_room(Column {}, 1.mib)
+        let roots = [g.signal(0), g.signal(0), g.signal(0)]
+        let empty = g.granules_in_use()
+        var areas: Vec<Area> = []
+        for _ in 0..40 {
+            match below(3) {
+                0 => {
+                    let next = Rand.next()
+                    let (area, _) = g.scope(|mut g| grow(mut g, next, 3, roots))
+                    areas.push(area)
+                }
+                1 => {
+                    if areas.len > 0 {
+                        let area = areas.swap_remove(below(areas.len))
+                        g.dispose(area)
+                        expect !g.lives(area)
+                        g.dispose(area)
+                    }
+                }
+                _ => {
+                    g.set(roots[below(3)], below(4) as i64)
+                    g.settle()
+                }
+            }
+        }
+        for area in areas { g.dispose(area) }
+        expect g.granules_in_use() == empty
+        expect g.world.begun == g.world.ended
+    }
+}

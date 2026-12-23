@@ -1,0 +1,12 @@
+signals.Area: it changes only through mut
+signals.Base: it changes only through mut
+signals.Graph<W>.change: alone(base.at(at), 1)
+signals.Graph<W>.mark: alone(self.base.at(at), 1)
+signals.Graph<W>.with_room: aligned(ptr_to_int(alloc(room, 4096)))
+signals.Graph<W>.with_room: inside(core, 1)
+signals.Memo: it changes only through mut
+signals.Read: it changes only through mut
+signals.Signal: it changes only through mut
+signals.at: aligned(ptr_to_int(ptr_add(ptr_cast(core), offset as usize)))
+signals.at: ensures ready(result, 1) && inside(result, 1)
+signals.at: within(ptr_cast(core), offset as usize)
