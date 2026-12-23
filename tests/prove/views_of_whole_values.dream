@@ -1,0 +1,67 @@
+struct Row { cells: Vec<i64>, name: String }
+struct Num { n: i64, name: String }
+
+fn first(r: Row) -> i64
+    requires r.cells.len > 0
+    ensures result == r.cells[0]
+{
+    r.cells[0]
+}
+
+fn chosen(a: Row, b: Row, c: bool) -> i64
+    requires a.cells.len > 0 && b.cells.len > 2
+    ensures c implies result == a.cells[0]
+    ensures !c implies result == b.cells[0]
+{
+    first(if c { a } else { b })
+}
+
+fn matched(a: Row, b: Row, k: u32) -> i64
+    requires a.cells.len > 0 && b.cells.len > 0
+    ensures k == 7 implies result == b.cells[0]
+{
+    first(match k {
+        7 => b
+        _ => a
+    })
+}
+
+fn viewed(a: Num) -> i64
+    requires a.n > 0
+    ensures result == a.n
+{
+    let v: view Num = a
+    v.n
+}
+
+fn length(a: Vec<i64>, b: Vec<i64>, c: bool) -> usize
+    requires a.len > 0 && b.len > 2
+    ensures result > 0
+{
+    (if c { a } else { b }).len
+}
+
+fn not_both(a: Row, b: Row, c: bool) -> i64
+    requires a.cells.len > 0
+{
+    first(if c { a } else { b })
+}
+
+fn not_the_other(a: Num, b: Num, c: bool) -> i64
+    ensures result == a.n
+{
+    let v: view Num = if c { a } else { b }
+    v.n
+}
+
+fn read_again(mut a: Num, k: i64) -> i64
+    ensures result == old(a.n)
+{
+    let v: view Num = a
+    let n = v.n
+    a.n = k
+    let w: view Num = a
+    if k == n { w.n } else { w.n }
+}
+
+fn main() {}

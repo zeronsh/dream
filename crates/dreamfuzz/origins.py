@@ -296,6 +296,12 @@ class Gen:
         self.holding = [*f.holders]
         self.changing = [n for n, t in f.sources if t == "mut String"]
         out = ["var n = 1i64\n", *(self.statement(2) for _ in range(r.randrange(1, 6)))]
+        for n in self.changing:
+            if n in (x for x, _ in f.sources) and f.holders and r.random() < 0.4:
+                known, self.known = self.known, [(n, "String")]
+                out.append(self.line(self.store(*r.choice(f.holders))))
+                self.known = known
+                out.append(self.line(f'{n}.push_str(", and so much more that the text has to move to another place, whatever it was")'))
         if f.result == "Iter<str>":
             out += [self.line(f"yield {self.text()}") for _ in range(r.randrange(1, 4))]
             out.append(self.line(f"for x in {self.list_of()} {{ yield x }}"))
@@ -401,6 +407,15 @@ class Gen:
             return []
         text, args, holders = made
         out = []
+        for i, (_, t) in enumerate(f.sources):
+            if t == "mut String":
+                v = self.fresh("buf")
+                out.append(self.line(f"var {v} = made(n +% {self.names})"))
+                text = text.replace(args[i], f"mut {v}", 1)
+                args[i] = f"mut {v}"
+                self.known.append((v, "String"))
+                self.changing.append(v)
+                self.buffers.append(v)
         if f.result == "Iter<str>":
             v = self.fresh("seen")
             out.append(self.line(f"var {v}: Vec<str> = []\nfor x in {text} {{ {v}.push(x) }}"))
