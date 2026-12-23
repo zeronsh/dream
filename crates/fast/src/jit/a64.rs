@@ -25,6 +25,8 @@ const NO_SUCH_CALL: u64 = 38;
 const LEFT: u64 = u64::MAX;
 const SAVED_PC: usize = 32;
 const SAVED_FLAGS: usize = 33;
+const FEATURES_WORD: usize = 16;
+const HAS_LSE: u64 = 1 << 8;
 
 fn hold_system_calls(code: &mut [u8]) {
     for w in code.chunks_exact_mut(4) {
@@ -47,6 +49,7 @@ pub struct Frame {
     damage: u64,
     signal: u64,
     fault: u64,
+    block: [u64; FEATURES_WORD + 1],
 }
 
 thread_local!(static ACTIVE: Cell<*mut Frame> = const { Cell::new(std::ptr::null_mut()) });
@@ -164,6 +167,7 @@ impl Frame {
             damage: 0,
             signal: 0,
             fault: 0,
+            block: [0; FEATURES_WORD + 1],
         }
     }
     pub fn word(&mut self, r: Reg, k: usize) -> &mut u64 {
@@ -175,7 +179,9 @@ impl Frame {
     }
     pub unsafe fn run(&mut self, stack: &[u8], limit: Option<Duration>) -> Stop {
         self.stack = stack.as_ptr();
-        self.thread = &raw const self.thread as u64;
+        self.thread = &raw const self.block as u64;
+        self.block[0] = self.thread;
+        self.block[FEATURES_WORD] = if std::arch::is_aarch64_feature_detected!("lse") { HAS_LSE } else { 0 };
         self.stack_bytes = stack.len() as u64;
         let timer = Timer::start(limit);
         let outer = ACTIVE.replace(self);

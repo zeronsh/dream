@@ -936,11 +936,31 @@ impl Isel<'_, A64> {
     }
     pub fn digest(&mut self, r: Value, o: DigestOp, a: Value, b: Value) {
         let (d, x, y) = (self.reg(r), self.reg(a), self.reg(b));
-        if o == DigestOp::Crc32c {
-            return self.put(Kind::Mul, word(|e| e.wide3(CRC32CX, O, O, O)), d, &[x, y]);
-        }
-        let half = if o == DigestOp::ClmulLow { Arr::D1 } else { Arr::D2 };
-        self.put(Kind::VMul16, word(|e| e.long3(PMULL, half, V, V, V)), d, &[x, y]);
+        let (first, then) = match o {
+            DigestOp::Crc32c => return self.put(Kind::Mul, word(|e| e.wide3(CRC32CX, O, O, O)), d, &[x, y]),
+            DigestOp::ClmulLow => return self.put(Kind::VMul16, word(|e| e.long3(PMULL, Arr::D1, V, V, V)), d, &[x, y]),
+            DigestOp::ClmulHigh => return self.put(Kind::VMul16, word(|e| e.long3(PMULL, Arr::D2, V, V, V)), d, &[x, y]),
+            DigestOp::ShaMsg1 => (SHA256SU0, None),
+            DigestOp::AesKeyed => (AESE, Some(AESMC)),
+            DigestOp::AesKeyedLast => (AESE, None),
+            DigestOp::AesUnkeyed => (AESD, Some(AESIMC)),
+            DigestOp::AesUnkeyedLast => (AESD, None),
+            _ => panic!("{o} has no instruction on this processor"),
+        };
+        let second = then.map_or(0, |c| word(|e| e.crypto2(c, V, V)).0 as i32);
+        let either = if o == DigestOp::ShaMsg1 { 1 } else { 3 };
+        let i = MInst { disp: CHANGED, imm: second, ..plain(Kind::VMul16, word(|e| e.crypto2(first, V, V))) };
+        self.push(i, &[Opnd::tied(d, either)], &[Opnd::reg(x), Opnd::reg(y)]);
+    }
+    pub fn sha(&mut self, r: Value, o: ShaOp, a: Value, b: Value, c: Value) {
+        let code = match o {
+            ShaOp::Hash => SHA256H,
+            ShaOp::HashSecond => SHA256H2,
+            ShaOp::Schedule => SHA256SU1,
+            ShaOp::Rounds => panic!("{o} has no instruction on this processor"),
+        };
+        let (d, x, y, z) = (self.reg(r), self.reg(a), self.reg(b), self.reg(c));
+        self.change(Kind::VMul16, word(|e| e.crypto3(code, V, V, V)), d, x, &[y, z]);
     }
     pub fn joined_masks(&mut self, d: VReg, a: Value, b: Value, bits: u32) -> bool {
         let mut parts = vec![];

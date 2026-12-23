@@ -189,8 +189,8 @@ impl Isel<'_, A64> {
             Shuffle(a, b, m) => self.shuffle(r, a, b, m),
             ShuffleBytes(a, b) => self.shuffle_bytes(r, a, b),
             Reduce(o, a) => self.reduce(r, o, a),
-            Digest(o @ (DigestOp::ClmulLow | DigestOp::ClmulHigh | DigestOp::Crc32c), a, b) => self.digest(r, o, a, b),
-            op @ (Digest(..) | ShaRounds(..)) => panic!("{op:?} has no instruction on this processor"),
+            Digest(o, a, b) => self.digest(r, o, a, b),
+            Sha(o, a, b, c) => self.sha(r, o, a, b, c),
         }
     }
 

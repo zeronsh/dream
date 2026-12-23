@@ -782,7 +782,7 @@ impl P {
             "shufbytes" => ShuffleBytes(v!(), v!(,)),
             "reduce" => Reduce(sub!(RedOp), v!()),
             "digest" => Digest(sub!(DigestOp), v!(), v!(,)),
-            "sharounds" => ShaRounds(v!(), v!(,), v!(,)),
+            "sha" => Sha(sub!(ShaOp), v!(), v!(,), v!(,)),
             "aload" => AtomicLoad(self.parse_ty(t)?, v!(), ord!()),
             "astore" => AtomicStore(v!(), v!(,), ord!()),
             "armw" => AtomicRmw(sub!(RmwOp), v!(), v!(,), ord!()),

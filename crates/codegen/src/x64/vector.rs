@@ -1131,6 +1131,7 @@ impl Isel<'_, X64> {
             DigestOp::AesEncLast => (vop::VAESENCLAST, None),
             DigestOp::AesDec => (vop::VAESDEC, None),
             DigestOp::AesDecLast => (vop::VAESDECLAST, None),
+            DigestOp::AesKeyed | DigestOp::AesKeyedLast | DigestOp::AesUnkeyed | DigestOp::AesUnkeyedLast => panic!("{o} has no instruction on this processor"),
         };
         match imm {
             Some(k) => self.v3i(op, self.width(ty), d, x, y, k),

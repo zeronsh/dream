@@ -171,7 +171,7 @@ pub trait Vectors {
     fn shuffle_bytes(&mut self, v: Value, a: Value, b: Value);
     fn reduce(&mut self, v: Value, op: RedOp, a: Value);
     fn digest(&mut self, v: Value, op: DigestOp, a: Value, b: Value);
-    fn sha_rounds(&mut self, v: Value, a: Value, b: Value, c: Value);
+    fn sha(&mut self, v: Value, op: ShaOp, a: Value, b: Value, c: Value);
 }
 pub trait Memory {
     fn folds_next(&self, v: Value, ty: Type, bd: &BlockData, k: usize) -> bool;

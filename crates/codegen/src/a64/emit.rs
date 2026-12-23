@@ -16,6 +16,8 @@ use dream_obj::{Code, Label, RelocTarget};
 const LARGEST_FRAMELESS: u32 = 0xfff * 16;
 const FURTHEST_PAIR: u32 = 504;
 const FUNCTION_ALIGN: u8 = 4;
+const CPU_FEATURES_WORD: i32 = 16;
+const HAS_LSE: u32 = 8;
 
 #[derive(Default)]
 pub struct Stored(u64);
@@ -379,12 +381,18 @@ impl Emitter<'_> {
                     _ => self.asm.v3(BIT, Arr::B16, d, x, m),
                 };
             }
+            self.loc.swap(1, 1 + k);
         }
+        let then = i.imm as u32;
         for k in 0..n {
             w |= self.encoded(k) << (at & 31);
             at >>= 5;
         }
         self.asm.word(w);
+        if then != 0 {
+            let d = self.encoded(0);
+            self.asm.word(then | d << 5 | d);
+        }
     }
 
     fn access(&mut self, i: &MInst) {
@@ -616,8 +624,18 @@ impl Emitter<'_> {
         let b = self.r(i.n() - 1);
         let mut x = reg(self.loc[i.n() - 2]).unwrap_or(Reg::ZR);
         let (again, done) = (self.asm.label(), self.asm.label());
+        let (acquire, release) = (i.imm & 1 != 0, i.imm & 2 != 0);
+        self.asm.load(LDR_X, Reg::X16, Mem::Off(abi::THREAD, 8 * CPU_FEATURES_WORD));
+        self.asm.tbz(Reg::X16, HAS_LSE, again);
+        if i.sub == COMPARES {
+            self.asm.mov(w, d, self.r(1));
+            self.asm.cas(size, acquire, release, d, x, b);
+        } else {
+            self.asm.rmw(EXCHANGES[i.sub as usize].0, size, acquire, release, x, d, b);
+        }
+        self.asm.b(done);
         self.asm.bind(again);
-        self.asm.sync(if i.imm & 1 != 0 { LDAXR } else { LDXR }, size, d, b);
+        self.asm.sync(if acquire { LDAXR } else { LDXR }, size, d, b);
         if i.sub == COMPARES {
             let expected = self.r(1);
             self.asm.alu(SUBS, w, Reg::ZR, d, expected);
@@ -626,7 +644,7 @@ impl Emitter<'_> {
             self.asm.alu(alu, w, Reg::X16, d, x);
             x = Reg::X16;
         }
-        self.asm.store_exclusive(if i.imm & 2 != 0 { STLXR } else { STXR }, size, FAR, x, b);
+        self.asm.store_exclusive(if release { STLXR } else { STXR }, size, FAR, x, b);
         self.asm.cbnz(Width::W, FAR, again);
         self.asm.bind(done);
     }

@@ -337,6 +337,15 @@ pub fn sha_message_second(a: Simd<u32, 4>, b: Simd<u32, 4>) -> Simd<u32, 4>
 @intrinsic("sha_rounds")
 pub fn sha_rounds(cdgh: Simd<u32, 4>, abef: Simd<u32, 4>, words: Simd<u32, 4>) -> Simd<u32, 4>
 
+@intrinsic("sha_hash")
+pub fn sha_hash(abcd: Simd<u32, 4>, efgh: Simd<u32, 4>, words: Simd<u32, 4>) -> Simd<u32, 4>
+
+@intrinsic("sha_hash_second")
+pub fn sha_hash_second(efgh: Simd<u32, 4>, abcd: Simd<u32, 4>, words: Simd<u32, 4>) -> Simd<u32, 4>
+
+@intrinsic("sha_schedule")
+pub fn sha_schedule(a: Simd<u32, 4>, c: Simd<u32, 4>, d: Simd<u32, 4>) -> Simd<u32, 4>
+
 @intrinsic("aes_round")
 pub fn aes_round(state: Simd<u8, 16>, key: Simd<u8, 16>) -> Simd<u8, 16>
 

@@ -1,5 +1,5 @@
 use crate::val::Val;
-use dream_ir::{DigestOp, Type};
+use dream_ir::{DigestOp, ShaOp, Type};
 
 fn clmul(a: u64, b: u64) -> [u64; 2] {
     let r = (0..64).filter(|k| b >> k & 1 != 0).fold(0u128, |r, k| r ^ (a as u128) << k);
@@ -28,15 +28,18 @@ fn sha_message(first: bool, a: [u32; 4], b: [u32; 4]) -> [u32; 4] {
     [x, y, a[2].wrapping_add(s(x)), a[3].wrapping_add(s(y))]
 }
 
-fn sha_rounds(cdgh: [u32; 4], abef: [u32; 4], wk: [u32; 4]) -> [u32; 4] {
-    let [mut f, mut e, mut b, mut a] = abef;
-    let [mut h, mut g, mut d, mut c] = cdgh;
-    for k in &wk[..2] {
+fn hashed([mut a, mut b, mut c, mut d]: [u32; 4], [mut e, mut f, mut g, mut h]: [u32; 4], wk: &[u32]) -> [[u32; 4]; 2] {
+    for k in wk {
         let s = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
         let t = h.wrapping_add(s).wrapping_add(e & f ^ !e & g).wrapping_add(*k);
         let u = (a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22)).wrapping_add(a & b ^ a & c ^ b & c);
         (h, g, f, e, d, c, b, a) = (g, f, e, d.wrapping_add(t), c, b, a, t.wrapping_add(u));
     }
+    [[a, b, c, d], [e, f, g, h]]
+}
+fn sha_rounds(cdgh: [u32; 4], abef: [u32; 4], wk: [u32; 4]) -> [u32; 4] {
+    let ([f, e, b, a], [h, g, d, c]) = (abef, cdgh);
+    let [[a, b, ..], [e, f, ..]] = hashed([a, b, c, d], [e, f, g, h], &wk[..2]);
     [f, e, b, a]
 }
 
@@ -73,18 +76,20 @@ const fn tables() -> [[u8; 256]; 2] {
 static TABLES: [[u8; 256]; 2] = tables();
 
 fn aes_round(op: DigestOp, state: [u8; 16], key: [u8; 16]) -> [u8; 16] {
-    let backwards = matches!(op, DigestOp::AesDec | DigestOp::AesDecLast);
-    let last = matches!(op, DigestOp::AesEncLast | DigestOp::AesDecLast);
+    use DigestOp::*;
+    let backwards = matches!(op, AesDec | AesDecLast | AesUnkeyed | AesUnkeyedLast);
+    let last = matches!(op, AesEncLast | AesDecLast | AesKeyedLast | AesUnkeyedLast);
+    let before = matches!(op, AesKeyed | AesKeyedLast | AesUnkeyed | AesUnkeyedLast);
     let moved: [u8; 16] = std::array::from_fn(|i| {
         let (column, row) = (i / 4, i % 4);
         let from = if backwards { column + 4 - row } else { column + row } % 4;
-        let x = state[from * 4 + row];
+        let x = state[from * 4 + row] ^ if before { key[from * 4 + row] } else { 0 };
         TABLES[backwards as usize][x as usize]
     });
     let by = if backwards { [14, 11, 13, 9] } else { [2, 3, 1, 1] };
     std::array::from_fn(|i| {
         let mixed = if last { moved[i] } else { (0..4).fold(0, |r, k| r ^ times(moved[i / 4 * 4 + (i + k) % 4], by[k])) };
-        mixed ^ key[i]
+        mixed ^ if before { 0 } else { key[i] }
     })
 }
 
@@ -107,7 +112,7 @@ fn block(op: DigestOp, a: [u64; 2], b: [u64; 2]) -> [u64; 2] {
         DigestOp::ExtractBits => [extract_bits(a[0], b[0]), 0],
         DigestOp::DepositBits => [deposit_bits(a[0], b[0]), 0],
         DigestOp::ShaMsg1 | DigestOp::ShaMsg2 => pair(sha_message(op == DigestOp::ShaMsg1, words(a), words(b))),
-        DigestOp::AesEnc | DigestOp::AesEncLast | DigestOp::AesDec | DigestOp::AesDecLast => {
+        _ => {
             let r = u128::from_le_bytes(aes_round(op, bytes(a), bytes(b)));
             [r as u64, (r >> 64) as u64]
         }
@@ -126,13 +131,19 @@ pub fn digest(op: DigestOp, a: Val, b: Val) -> Val {
     out
 }
 
-pub fn rounds(cdgh: Val, abef: Val, wk: Val) -> Val {
+pub fn sha(op: ShaOp, a: Val, b: Val, c: Val) -> Val {
     let mut out = Val::new(Type::I32.vec(4), 0);
-    if [cdgh, abef].iter().any(|v| v.is_undef()) || wk.lane_undef(0) | wk.lane_undef(1) != 0 {
+    if a.is_undef() || b.is_undef() || if op == ShaOp::Rounds { c.lane_undef(0) | c.lane_undef(1) != 0 } else { c.is_undef() } {
         return Val::uninit(out.ty);
     }
-    let of = |v: Val| words([v.w[0], v.w[1]]);
-    out.w[..2].copy_from_slice(&pair(sha_rounds(of(cdgh), of(abef), of(wk))));
+    let [a, b, c] = [a, b, c].map(|v| words([v.w[0], v.w[1]]));
+    let r = match op {
+        ShaOp::Rounds => sha_rounds(a, b, c),
+        ShaOp::Hash => hashed(a, b, &c)[0],
+        ShaOp::HashSecond => hashed(b, a, &c)[1],
+        ShaOp::Schedule => sha_message(false, std::array::from_fn(|k| a[k].wrapping_add(if k < 3 { b[k + 1] } else { c[0] })), c),
+    };
+    out.w[..2].copy_from_slice(&pair(r));
     out
 }
 

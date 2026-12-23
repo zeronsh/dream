@@ -37,15 +37,15 @@ fn atomics_keep_their_order() {
         for order in ORDERS {
             let (acquires, releases) = (!matches!(order, "relaxed" | "release"), !matches!(order, "relaxed" | "acquire"));
             let suffix = format!("{}{}{size}", if acquires { "a" } else { "" }, if releases { "l" } else { "" });
-            let pair = [format!("ld{}xr{size}", if acquires { "a" } else { "" }), format!("st{}xr{size}", if releases { "l" } else { "" })];
+            let asked = |single: &str| ["ldr".into(), format!("{single}{suffix}"), format!("ld{}xr{size}", if acquires { "a" } else { "" }), format!("st{}xr{size}", if releases { "l" } else { "" })];
             for (op, name) in RMW {
                 let line = format!("v2 = armw.{op} v0, v1 {order}");
                 assert_eq!(accesses("apple-m1", ty, &line), [format!("{name}{suffix}")], "{line}");
-                assert_eq!(accesses("armv8-a", ty, &line), pair, "{line}");
+                assert_eq!(accesses("armv8-a", ty, &line), asked(name), "{line}");
             }
             let line = format!("v2, v3 = cmpxchg v0, v1, v1 {order}");
             assert_eq!(accesses("apple-m1", ty, &line), [format!("cas{suffix}")]);
-            assert_eq!(accesses("armv8-a", ty, &line), pair);
+            assert_eq!(accesses("armv8-a", ty, &line), asked("cas"));
         }
     }
     for (order, want) in [("acquire", "dmb ishld"), ("release", "dmb ish"), ("acqrel", "dmb ish"), ("seqcst", "dmb ish")] {
@@ -98,8 +98,10 @@ fn check_needs(code: &Code, cpu: &Cpu) -> Result<(), String> {
         (Feature::DotProd, &["udot", "sdot"]),
     ];
     let all = text_of(code);
-    match NEEDS.iter().filter(|n| !cpu.features.has(n.0)).find_map(|n| all.iter().find(|l| n.1.iter().any(|name| l.starts_with(name)))) {
-        Some(l) => Err(format!("{} does not have `{l}`", cpu.name)),
+    let asked = |k: usize| all[..k].iter().rev().take(2).any(|l| l.starts_with("tbz w16, #0x8,"));
+    let missing = |n: &(Feature, &[&str])| (0..all.len()).find(|k| n.1.iter().any(|name| all[*k].starts_with(name)) && !(n.0 == Feature::Lse && asked(*k)));
+    match NEEDS.iter().filter(|n| !cpu.features.has(n.0)).find_map(missing) {
+        Some(k) => Err(format!("{} does not have `{}`", cpu.name, all[k])),
         None => Ok(()),
     }
 }

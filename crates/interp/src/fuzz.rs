@@ -42,11 +42,19 @@ pub fn machine_digests() -> bool {
 #[cfg(target_arch = "aarch64")]
 pub fn machine_digests() -> bool {
     use std::arch::is_aarch64_feature_detected as has;
-    has!("pmull") && has!("crc")
+    has!("pmull") && has!("crc") && has!("aes") && has!("sha2")
 }
 pub fn machine_knows(op: DigestOp, ty: Type) -> bool {
-    let few = cfg!(target_arch = "aarch64");
-    op.takes(ty) && (!few || ty.bytes() <= 16 && matches!(op, DigestOp::ClmulLow | DigestOp::ClmulHigh | DigestOp::Crc32c))
+    use DigestOp::*;
+    let known = match op {
+        ClmulLow | ClmulHigh | Crc32c | ShaMsg1 => true,
+        AesKeyed | AesKeyedLast | AesUnkeyed | AesUnkeyedLast => cfg!(target_arch = "aarch64"),
+        ShaMsg2 | AesEnc | AesEncLast | AesDec | AesDecLast | ExtractBits | DepositBits => cfg!(target_arch = "x86_64"),
+    };
+    known && op.takes(ty) && (cfg!(target_arch = "x86_64") || ty.bytes() <= 16)
+}
+pub fn machine_hashes() -> &'static [ShaOp] {
+    if cfg!(target_arch = "aarch64") { &[ShaOp::Hash, ShaOp::HashSecond, ShaOp::Schedule] } else { &[ShaOp::Rounds] }
 }
 impl Default for Config {
     fn default() -> Self {
@@ -638,9 +646,10 @@ impl Gen<'_> {
     }
     fn hardware_digest(&mut self) {
         let words = Type::I32.vec(4);
-        if cfg!(target_arch = "x86_64") && self.r.chance(15) {
+        if self.r.chance(15) {
             let (a, b, c) = (self.val(words), self.val(words), self.val(words));
-            self.ins(Inst::ShaRounds(a, b, c));
+            let op = self.r.pick(machine_hashes());
+            self.ins(Inst::Sha(op, a, b, c));
             return;
         }
         let all = [Type::I32, Type::I64, words, Type::I64.vec(2), Type::I64.vec(4), Type::I8.vec(16), Type::I8.vec(32)];

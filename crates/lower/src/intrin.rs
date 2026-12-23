@@ -3,7 +3,7 @@ use crate::fx::*;
 use crate::lanes::Lanes;
 use crate::layout::*;
 use crate::ssa::*;
-use dream_ir::{Conv, DigestOp, Param, Sig, BinOp as B, CastOp, Cc, CkOp, Fcc, Hint, Inst, Mem, Order, RedOp, RmwOp, TrapCode, Type, UnOp as U, Value};
+use dream_ir::{Conv, DigestOp, Param, Sig, BinOp as B, CastOp, Cc, CkOp, Fcc, Hint, Inst, Mem, Order, RedOp, ShaOp, RmwOp, TrapCode, Type, UnOp as U, Value};
 use dream_obj::{Arch, Form, Os};
 use dream_sema::resolve;
 use dream_thir::Intrinsic as I;
@@ -12,8 +12,7 @@ use dream_thir::*;
 
 const ENTRY_STACK_WORD: i32 = 10;
 const CPU_FEATURES_WORD: i32 = 16;
-const CARRYLESS: i64 = 1 << 1;
-const CRC32C: i64 = 1 << 20;
+const EVERY_APPLE_PROCESSOR: i64 = 1 << 3 | 1 << 4 | 1 << 6 | 1 << 7;
 
 pub fn signed(t: Ty) -> bool {
     matches!(t.kind(), TyKind::Int(i) if i.signed())
@@ -26,6 +25,14 @@ fn lane_type(t: Ty) -> Ty {
 }
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {
+    fn has_no_instruction(&self, op: Intrinsic, ty: Type) -> bool {
+        let arm = self.cx.opts.target.arch == Arch::A64;
+        match op {
+            I::ShaHash | I::ShaHashSecond | I::ShaSchedule => !arm,
+            I::ShaRounds | I::ShaMessageSecond => arm,
+            _ => arm && ty.bytes() > 16,
+        }
+    }
     pub fn intrinsic(&mut self, op: Intrinsic, targs: Tys, args: &[ExprId], l: Lay, dst: Option<Addr>) -> Place {
         let one = |v: Value| Place::Val(Vals::of(&[v]));
         match op {
@@ -465,22 +472,30 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             I::ThreadPtr => self.b.ins(Inst::ThreadPtr),
             I::WatchTable => self.watch_table(),
             I::CoverTable => self.cover_table(),
-            I::CpuFeatures if self.cx.opts.target.arch == Arch::A64 => {
-                let known = if self.cx.opts.target.os == Os::MacOs { CARRYLESS | CRC32C } else { 0 };
-                self.b.iconst(ty, known)
-            }
+            I::CpuFeatures if self.cx.opts.target.arch == Arch::A64 && self.cx.opts.target.os == Os::MacOs => self.b.iconst(ty, EVERY_APPLE_PROCESSOR),
             I::CpuFeatures => {
                 let t = self.b.ins(Inst::ThreadPtr);
                 self.b.load(ty, t, CPU_FEATURES_WORD * 8, Mem::natural(ty).with(Mem::DEREF))
             }
-            I::CarrylessLow | I::CarrylessHigh | I::Crc32cWord | I::ShaMessageFirst | I::ShaMessageSecond | I::ShaRounds | I::AesRound | I::AesLastRound | I::AesUndoRound | I::AesUndoLastRound
-                if self.cx.opts.target.arch == Arch::A64
-                    && !(matches!(op, I::CarrylessLow | I::CarrylessHigh | I::Crc32cWord) && self.cx.opts.target.os == Os::MacOs && ty.bytes() <= 16) =>
-            {
+            I::ShaMessageSecond | I::ShaRounds | I::ShaHash | I::ShaHashSecond | I::ShaSchedule | I::CarrylessLow | I::CarrylessHigh if self.has_no_instruction(op, ty) => {
                 self.b.trap(TrapCode::Unreachable);
                 return self.dead_place(l);
             }
-            I::ShaRounds => self.b.ins(Inst::ShaRounds(v[0], v[1], v[2])),
+            I::AesRound | I::AesLastRound | I::AesUndoRound | I::AesUndoLastRound if self.cx.opts.target.arch == Arch::A64 => {
+                let op = match op {
+                    I::AesRound => DigestOp::AesKeyed,
+                    I::AesLastRound => DigestOp::AesKeyedLast,
+                    I::AesUndoRound => DigestOp::AesUnkeyed,
+                    _ => DigestOp::AesUnkeyedLast,
+                };
+                let none = self.zero_of(ty);
+                let mixed = self.b.ins(Inst::Digest(op, v[0], none));
+                self.b.bin(dream_ir::BinOp::Xor, mixed, v[1])
+            }
+            I::ShaRounds => self.b.ins(Inst::Sha(ShaOp::Rounds, v[0], v[1], v[2])),
+            I::ShaHash => self.b.ins(Inst::Sha(ShaOp::Hash, v[0], v[1], v[2])),
+            I::ShaHashSecond => self.b.ins(Inst::Sha(ShaOp::HashSecond, v[0], v[1], v[2])),
+            I::ShaSchedule => self.b.ins(Inst::Sha(ShaOp::Schedule, v[0], v[1], v[2])),
             I::CarrylessLow => self.b.ins(Inst::Digest(DigestOp::ClmulLow, v[0], v[1])),
             I::CarrylessHigh => self.b.ins(Inst::Digest(DigestOp::ClmulHigh, v[0], v[1])),
             I::Crc32cWord => self.b.ins(Inst::Digest(DigestOp::Crc32c, v[0], v[1])),

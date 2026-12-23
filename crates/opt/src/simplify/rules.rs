@@ -53,11 +53,18 @@ impl Simplifier<'_> {
                 Some(self.shuffled(a, a, all?, ty))
             }
             Inst::Reduce(o, a) => self.reduce(o, a, ty),
+            Inst::Digest(o @ (DigestOp::AesKeyed | DigestOp::AesKeyedLast | DigestOp::AesUnkeyed | DigestOp::AesUnkeyedLast), x, k) => self.keyed(o, x, k),
             Inst::Digest(o @ (DigestOp::ExtractBits | DigestOp::DepositBits), x, m) => self.chosen_bits(o, x, m, ty),
             _ => None,
         }
     }
 
+    fn keyed(&mut self, o: DigestOp, x: Value, k: Value) -> Option<Value> {
+        let nothing = |v: Value| self.vector_constant(v).is_some_and(|(_, c)| self.f.consts[c].iter().all(|b| *b == 0));
+        let mixed = if nothing(k) { x } else if nothing(x) { k } else { return None };
+        let Inst::Bin(BinOp::Xor, a, b) = self.def(mixed) else { return None };
+        Some(self.build(Inst::Digest(o, a, b), Type::I8.vec(16), None))
+    }
     fn chosen_bits(&mut self, o: DigestOp, x: Value, m: Value, ty: Type) -> Option<Value> {
         let extracts = o == DigestOp::ExtractBits;
         let m = self.k(m)?;

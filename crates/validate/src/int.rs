@@ -357,7 +357,7 @@ impl Lifter<'_> {
                     v.push(self.typed(&p, ty)?);
                 }
                 let r = self.ins(match d.op {
-                    Op::Sha256rnds2 => Inst::ShaRounds(v[0], v[1], v[2]),
+                    Op::Sha256rnds2 => Inst::Sha(ShaOp::Rounds, v[0], v[1], v[2]),
                     Op::Sha256msg1 => Inst::Digest(DigestOp::ShaMsg1, v[0], v[1]),
                     _ => Inst::Digest(DigestOp::ShaMsg2, v[0], v[1]),
                 });

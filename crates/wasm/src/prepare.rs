@@ -12,7 +12,7 @@ const TABLE_SPREAD: i128 = 4;
 pub fn unknown_to_engines(f: &Function) -> Option<String> {
     f.blocks.iter().flat_map(|b| &b.insts).find_map(|i| match f.insts[*i].op {
         Inst::Digest(op, ..) => Some(format!("`{op}`")),
-        Inst::ShaRounds(..) => Some("`sharounds`".into()),
+        Inst::Sha(o, ..) => Some(format!("`sha.{o}`")),
         _ => None,
     })
 }

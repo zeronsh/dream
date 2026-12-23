@@ -1,8 +1,8 @@
 use std.cpu.{has_carryless, has_carryless_pairs, has_crc32c, has_sha256}
 use std.intrinsics.{
     bswap, carryless_high, carryless_high_pairs, carryless_low, carryless_low_pairs, crc32c_word,
-    ptr_cast, sha_message_first, sha_message_second, sha_rounds, simd_reinterpret, simd_load,
-    simd_shuffle_bytes, simd_store, slice_from_raw, slice_ptr
+    on_arm, ptr_cast, sha_hash, sha_hash_second, sha_message_first, sha_message_second, sha_rounds,
+    sha_schedule, simd_reinterpret, simd_load, simd_shuffle_bytes, simd_store, slice_from_raw, slice_ptr
 }
 
 comptime fn crc_tables(polynomial: u32) -> [[u32; 256]; 8] {
@@ -279,8 +279,44 @@ fn mix_by_instructions(mut state: [u32; 8], data: [u8]) {
     ]
 }
 
+fn mix_by_instructions_of_arm(mut state: [u32; 8], data: [u8]) {
+    let p = slice_ptr(data)
+    let [a, b, c, d, e, f, g, h] = state
+    var (abcd, efgh) = (Simd<u32, 4>.load([a, b, c, d]), Simd<u32, 4>.load([e, f, g, h]))
+    var at = 0usize
+    while data.len - at >= 64 {
+        let before = (abcd, efgh)
+        let word = |i: usize| {
+            arranged(simd_load<u32, 4>(ptr_cast(p.add(at + i * 16))), EACH_WORD_REVERSED)
+        }
+        var w = [word(0), word(1), word(2), word(3)]
+        for turn in 0..4usize {
+            for i in 0..4usize {
+                if turn != 0 {
+                    let mixed = sha_message_first(w[i], w[(i + 1) & 3])
+                    w[i] = sha_schedule(mixed, w[(i + 2) & 3], w[(i + 3) & 3])
+                }
+                let sums = w[i] + simd_load<u32, 4>(slice_ptr(ROUND).add((turn * 4 + i) * 4))
+                let next = sha_hash(abcd, efgh, sums)
+                efgh = sha_hash_second(efgh, abcd, sums)
+                abcd = next
+            }
+        }
+        abcd = abcd + before.0
+        efgh = efgh + before.1
+        at += 64
+    }
+    for i in 0..4usize {
+        state[i] = abcd.lane(i)
+        state[i + 4] = efgh.lane(i)
+    }
+}
+
 fn mix_all(mut state: [u32; 8], data: [u8]) {
-    if has_sha256() { return mix_by_instructions(mut state, data) }
+    if has_sha256() {
+        if on_arm() { return mix_by_instructions_of_arm(mut state, data) }
+        return mix_by_instructions(mut state, data)
+    }
     for block in data.chunks(64) { mix(mut state, block) }
 }
 

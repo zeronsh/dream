@@ -187,6 +187,24 @@ impl Vectors for Compiler64<'_> {
         self.a.tbl(true, false, d, x, 1, V31);
     }
     fn digest(&mut self, v: Value, op: DigestOp, a: Value, b: Value) {
+        use DigestOp::*;
+        let changed = match op {
+            ShaMsg1 => Some((SHA256SU0, None)),
+            AesKeyed => Some((AESE, Some(AESMC))),
+            AesKeyedLast => Some((AESE, None)),
+            AesUnkeyed => Some((AESD, Some(AESIMC))),
+            AesUnkeyedLast => Some((AESD, None)),
+            _ => None,
+        };
+        if let Some((code, then)) = changed {
+            let (a, b) = if op != ShaMsg1 && !self.dying(a, 1) && self.dying(b, 1) { (b, a) } else { (a, b) };
+            let y = self.reg(b);
+            let d = self.take(a, v);
+            self.a.crypto2(code, d, y);
+            then.into_iter().for_each(|c| self.a.crypto2(c, d, d));
+            self.release(b);
+            return self.define(v, d);
+        }
         let x = self.reg(a);
         let y = self.reg(b);
         let d = self.replace(v, a, b);
@@ -197,8 +215,19 @@ impl Vectors for Compiler64<'_> {
             _ => panic!("{op} has no instruction on this processor"),
         }
     }
-    fn sha_rounds(&mut self, _: Value, _: Value, _: Value, _: Value) {
-        panic!("sharounds has no instruction on this processor")
+    fn sha(&mut self, v: Value, op: ShaOp, a: Value, b: Value, c: Value) {
+        let code = match op {
+            ShaOp::Hash => SHA256H,
+            ShaOp::HashSecond => SHA256H2,
+            ShaOp::Schedule => SHA256SU1,
+            ShaOp::Rounds => panic!("{op} has no instruction on this processor"),
+        };
+        let (y, z) = (self.reg(b), self.reg(c));
+        let d = self.take(a, v);
+        self.a.crypto3(code, d, y, z);
+        self.release(b);
+        self.release(c);
+        self.define(v, d);
     }
     fn reduce(&mut self, v: Value, op: RedOp, a: Value) {
         let ty = self.inf(a).ty;

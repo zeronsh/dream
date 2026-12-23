@@ -1,12 +1,18 @@
 use std::arch::asm;
 
-const PERF_EVENT_OPEN: usize = 298;
-const MMAP: usize = 9;
+const ARM: bool = cfg!(target_arch = "aarch64");
+const PERF_EVENT_OPEN: usize = if ARM { 241 } else { 298 };
+const MMAP: usize = if ARM { 222 } else { 9 };
 const HARDWARE: u32 = 0;
 const USER_ONLY: u64 = 1 << 5 | 1 << 6;
 
 unsafe fn syscall(n: usize, a: [usize; 6]) -> isize {
     let r: isize;
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        asm!("svc #0", in("x8") n, inlateout("x0") a[0] as isize => r, in("x1") a[1], in("x2") a[2], in("x3") a[3], in("x4") a[4], in("x5") a[5]);
+    }
+    #[cfg(target_arch = "x86_64")]
     unsafe {
         asm!("syscall", inlateout("rax") n as isize => r, in("rdi") a[0], in("rsi") a[1], in("rdx") a[2], in("r10") a[3], in("r8") a[4], in("r9") a[5], lateout("rcx") _, lateout("r11") _);
     }

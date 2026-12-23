@@ -321,10 +321,12 @@ impl Vectors for Compiler64<'_> {
             DigestOp::AesEnc => self.a.v3(vop::VAESENC, l, d, x, y),
             DigestOp::AesEncLast => self.a.v3(vop::VAESENCLAST, l, d, x, y),
             DigestOp::AesDec => self.a.v3(vop::VAESDEC, l, d, x, y),
-            _ => self.a.v3(vop::VAESDECLAST, l, d, x, y),
+            DigestOp::AesDecLast => self.a.v3(vop::VAESDECLAST, l, d, x, y),
+            _ => panic!("{op} has no instruction on this processor"),
         }
     }
-    fn sha_rounds(&mut self, v: Value, a: Value, b: Value, c: Value) {
+    fn sha(&mut self, v: Value, op: ShaOp, a: Value, b: Value, c: Value) {
+        assert!(op == ShaOp::Rounds, "{op} has no instruction on this processor");
         self.into_fixed(c, Reg::v(0));
         let y = self.reg(b);
         let d = self.take(a, v);

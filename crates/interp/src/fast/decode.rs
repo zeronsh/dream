@@ -1147,7 +1147,7 @@ impl Dec<'_> {
                 self.op(Opc::SwitchStack, 0, d, s, t);
                 self.op(Opc::Ext, 0, a, 0, 0);
             }
-            Fma(..) | Ovf(..) | MulWide(..) | Carry(..) | Extract(..) | Insert(..) | Shuffle(..) | Reduce(..) | Digest(..) | ShaRounds(..) => {
+            Fma(..) | Ovf(..) | MulWide(..) | Carry(..) | Extract(..) | Insert(..) | Shuffle(..) | Reduce(..) | Digest(..) | Sha(..) => {
                 self.generic(i, d);
                 self.code.ops.last_mut().unwrap().b = d2;
             }

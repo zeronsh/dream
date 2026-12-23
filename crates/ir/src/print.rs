@@ -106,7 +106,7 @@ impl FnCtx<'_> {
             ShuffleBytes(a, b) => format!("shufbytes {a}, {b}"),
             Reduce(o, a) => format!("reduce.{o} {a}"),
             Digest(o, a, b) => format!("digest.{o} {a}, {b}"),
-            ShaRounds(a, b, c) => format!("sharounds {a}, {b}, {c}"),
+            Sha(o, a, b, c) => format!("sha.{o} {a}, {b}, {c}"),
             AtomicLoad(t, p, o) => format!("aload.{t} {p} {o}"),
             AtomicStore(v, p, o) => format!("astore {v}, {p} {o}"),
             AtomicRmw(op, p, v, o) => format!("armw.{op} {p}, {v} {o}"),

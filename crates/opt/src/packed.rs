@@ -358,7 +358,7 @@ macro_rules! kinds {
         })*
     };
 }
-kinds! { Conv BinOp UnOp CastOp Cc Fcc CkOp RedOp DigestOp RmwOp Order TrapCode Hint }
+kinds! { Conv BinOp UnOp CastOp Cc Fcc CkOp RedOp DigestOp ShaOp RmwOp Order TrapCode Hint }
 
 macro_rules! fields {
     ($($t:ident { $($f:ident),* })*) => {
@@ -436,7 +436,7 @@ cases! {
         20 Addr { base index scale disp } 21 Load(t p o m) 22 Store(p v o m) 23 MaskLoad(t k p o m) 24 MaskStore(k p v o m)
         25 MemCopy(a b n k) 26 MemMove(a b n k) 27 MemSet(a b n k) 28 MemEq(a b n) 29 MemCmp(a b n)
         30 Call(c l) 31 Splat(t a) 32 Extract(a k) 33 Insert(a b k) 34 Shuffle(a b c) 35 ShuffleBytes(a b)
-        36 Reduce(o a) 37 Digest(o a b) 38 ShaRounds(a b c)
+        36 Reduce(o a) 37 Digest(o a b) 38 Sha(o a b c)
         39 AtomicLoad(t p o) 40 AtomicStore(p v o) 41 AtomicRmw(o p v k) 42 CmpXchg(p a b o) 43 Fence(o)
         44 Syscall(l) 45 Prefetch(p) 46 CycleCount 47 BlackBox(a) 48 SwitchStack { save to arg } 49 Nop 50 Pause 51 Carry(s a b c)
     }

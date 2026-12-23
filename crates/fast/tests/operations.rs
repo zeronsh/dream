@@ -248,18 +248,17 @@ fn digests() {
         return;
     }
     let words = Type::I32.vec(4);
-    check("digests", if cfg!(target_arch = "aarch64") { 6 } else { 30 }, |go| {
+    check("digests", 20, |go| {
         for ty in types() {
             for &op in DigestOp::ALL.iter().filter(|op| dream_interp::fuzz::machine_knows(**op, ty)) {
                 go(&Probe { operands: &[(ty, Fill::Any), (ty, Fill::Any)], make: &|_, v| Some(Inst::Digest(op, v[0], v[1])) });
                 go(&Probe { operands: &[(ty, Fill::Any)], make: &|_, v| Some(Inst::Digest(op, v[0], v[0])) });
             }
         }
-        if !dream_interp::fuzz::machine_knows(DigestOp::ShaMsg1, words) {
-            return;
+        for &op in dream_interp::fuzz::machine_hashes() {
+            go(&Probe { operands: &[(words, Fill::Any); 3], make: &|_, v| Some(Inst::Sha(op, v[0], v[1], v[2])) });
+            go(&Probe { operands: &[(words, Fill::Any); 2], make: &|_, v| Some(Inst::Sha(op, v[1], v[0], v[1])) });
         }
-        go(&Probe { operands: &[(words, Fill::Any); 3], make: &|_, v| Some(Inst::ShaRounds(v[0], v[1], v[2])) });
-        go(&Probe { operands: &[(words, Fill::Any); 2], make: &|_, v| Some(Inst::ShaRounds(v[1], v[0], v[1])) });
     });
 }
 #[test]

@@ -200,7 +200,7 @@ fn typical(functions: usize) -> Module {
 }
 
 fn runs_anywhere(f: &Function) -> bool {
-    !f.insts.iter().any(|n| matches!(n.op, Inst::Digest(..) | Inst::ShaRounds(..)))
+    !f.insts.iter().any(|n| matches!(n.op, Inst::Digest(..) | Inst::Sha(..)))
 }
 fn measure(name: &str, modules: &[Module], limit: Duration) {
     let only = std::env::args().nth(2);

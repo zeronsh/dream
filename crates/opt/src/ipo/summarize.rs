@@ -122,7 +122,7 @@ fn summarize(body: &Body, cfg: &Cfg, ptrs: &Pointers, diverges: bool, own: &Summ
             s.harmless &= match op {
                 Inst::Bin(x, _, by) => !divides(x, by),
                 Inst::Load(ty, p, off, _) => ptrs.dereferenceable(f, p, off as i64, ty.bytes() as u64),
-                Inst::MaskLoad(..) | Inst::MemEq(..) | Inst::MemCmp(..) | Inst::Digest(..) | Inst::ShaRounds(..) | Inst::Assume(_) | Inst::Valid(..) => false,
+                Inst::MaskLoad(..) | Inst::MemEq(..) | Inst::MemCmp(..) | Inst::Digest(..) | Inst::Sha(..) | Inst::Assume(_) | Inst::Valid(..) => false,
                 _ => true,
             };
             match op {

@@ -1,0 +1,22 @@
+
+func @the_key_goes_in(v0: i8x16, v1: i8x16, v2: i8x16) -> i8x16 export {
+b0:
+  v3 = digest.aeskeyed v0, v1
+  v4 = digest.aeskeyedlast v2, v3
+  ret v4
+}
+
+func @back(v0: i8x16, v1: i8x16) -> i8x16 export {
+b0:
+  v2 = vconst.i8x16 x00000000000000000000000000000000
+  v3 = digest.aesunkeyed v0, v1
+  v4 = digest.aesunkeyedlast v3, v2
+  ret v4
+}
+
+func @a_key_that_is_there_stays(v0: i8x16, v1: i8x16, v2: i8x16) -> i8x16 export {
+b0:
+  v3 = xor v0, v1
+  v4 = digest.aeskeyed v3, v2
+  ret v4
+}

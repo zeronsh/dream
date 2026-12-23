@@ -387,7 +387,7 @@ where
             ShuffleBytes(a, b) => self.shuffle_bytes(v, a, b),
             Reduce(op, a) => self.reduce(v, op, a),
             Digest(op, a, b) => self.digest(v, op, a, b),
-            ShaRounds(a, b, c) => self.sha_rounds(v, a, b, c),
+            Sha(o, a, b, c) => self.sha(v, o, a, b, c),
             AtomicLoad(ty, p, o) => self.atomic_load(v, ty, p, o),
             AtomicStore(x, p, o) => self.atomic_store(x, p, o),
             AtomicRmw(op, p, x, o) => self.atomic_rmw(v, op, p, x, o),
