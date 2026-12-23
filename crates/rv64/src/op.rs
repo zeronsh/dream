@@ -342,6 +342,8 @@ ops! {
         VMSLE_VX "vmsle.vx" 0x7600_4057;
         VMSGTU_VX "vmsgtu.vx" 0x7a00_4057;
         VMSGT_VX "vmsgt.vx" 0x7e00_4057;
+        VSLIDEUP_VX "vslideup.vx" 0x3a00_4057;
+        VSLIDEDOWN_VX "vslidedown.vx" 0x3e00_4057;
     }
     V "v,w,y,M" 0xfc00_707f {
         VADD_VI "vadd.vi" 0x0200_3057;
@@ -395,6 +397,12 @@ ops! {
     }
     V "v,w" 0xfe0f_f07f {
         VMV1R_V "vmv1r.v" 0x9e00_3057;
+    }
+    V "v,w" 0xfe1f_f0ff {
+        VMV2R_V "vmv2r.v" 0x9e00_b057;
+    }
+    V "v,w" 0xfe3f_f1ff {
+        VMV4R_V "vmv4r.v" 0x9e01_b057;
     }
     V "v,w,x,M" 0xfc00_707f {
         VDIVU_VV "vdivu.vv" 0x8200_2057;
@@ -554,6 +562,9 @@ ops! {
     V "d,z,k" 0xc000_707f {
         VSETIVLI "vsetivli" 0xc000_7057;
     }
+    V "d,s,k" 0xc000_707f {
+        VSETVLI "vsetvli" 0x0000_7057;
+    }
 }
 
 pub const NEAREST: u32 = 0;
@@ -595,6 +606,9 @@ impl V {
 
 pub const TAIL_KEPT: u8 = 0;
 pub const TAIL_FREE: u8 = 0xc0;
+pub const REGISTERS: u8 = 7;
+pub const TWO: u8 = 1;
+pub const FOUR: u8 = 2;
 pub const HALF: u8 = 7;
 pub const QUARTER: u8 = 6;
 pub const EIGHTH: u8 = 5;

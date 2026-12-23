@@ -191,14 +191,14 @@ impl Machine for X64 {
     const FILLS: Option<i64> = Some(1 << 20);
     const COPIES: Option<i64> = None;
     const JUMPS_THROUGH_MEMORY: bool = true;
-    fn expand(f: &Function, cpu: &Cpu, _: bool) -> Option<Function> {
+    fn expand(f: &Function, cpu: &Cpu, _: u8) -> Option<Function> {
         expand::expand(f, cpu)
     }
     fn needs_expansion(f: &Function, cpu: &Cpu, wide: bool, cold: bool, op: &Inst) -> bool {
         expand::needed(f, cpu, wide, cold, op)
     }
-    fn wide(_: &Module, f: &Function, cx: &Ctx) -> bool {
-        f.has_wide_or_masked() && wide::has_masks(cx.cpu)
+    fn ways(_: &Module, f: &Function, cx: &Ctx) -> &'static [u8] {
+        if f.has_wide_or_masked() && wide::has_masks(cx.cpu) { &[1] } else { &[0] }
     }
     fn moves_whole_lines(cpu: &Cpu) -> bool {
         cpu.vector_bytes() == 64 && wide::has_masks(cpu)

@@ -22,7 +22,8 @@ impl<'a> Work<'a> {
         self.total.add(&self.cpu.cost(k, Width::B16), times);
     }
     fn vector(&mut self, k: Kind, times: f64) {
-        self.total.add(&self.cpu.cost(at_width(k, self.width), self.width), times);
+        let k = if has_masks(self.cpu) { at_width(k, self.width) } else { k };
+        self.total.add(&self.cpu.cost(k, self.width), times);
     }
     fn alu(&mut self, times: f64) {
         self.vector(Kind::VAdd, times);
@@ -43,7 +44,12 @@ impl<'a> Work<'a> {
 
 pub fn widths_of(cpu: &Cpu) -> impl Iterator<Item = u32> {
     let widest = cpu.vector_bytes();
-    [cpu.vector_width().bytes(), 64].into_iter().filter(move |w| *w <= widest)
+    let grouped = if groups_registers(cpu) { WHOLE } else { 0 };
+    [cpu.vector_width().bytes(), grouped, 64].into_iter().filter(move |w| (1..=widest).contains(w))
+}
+
+fn groups_registers(cpu: &Cpu) -> bool {
+    cpu.arch == Arch::Rv64
 }
 
 pub fn has_masks(cpu: &Cpu) -> bool {
@@ -393,7 +399,8 @@ fn widths(f: &Function, p: &Plan) -> (u32, u32) {
     if big < small { (8, 8) } else { (small, big) }
 }
 
-pub fn epilogue(f: &Function, p: &Plan) -> Option<u32> {
+pub fn epilogue(cpu: &Cpu, f: &Function, p: &Plan) -> Option<u32> {
+    let grouped = groups_registers(cpu) && p.vector > WHOLE;
     if p.masked.is_some() {
         return None;
     }
@@ -401,7 +408,7 @@ pub fn epilogue(f: &Function, p: &Plan) -> Option<u32> {
     if p.may_be_masked() {
         return (p.trip.known.is_none_or(|k| !k.is_multiple_of(p.vf as u64))).then(|| p.vf.min(p.vector / big));
     }
-    let whole = p.vector.max(WHOLE);
+    let whole = if grouped { WHOLE } else { p.vector.max(WHOLE) };
     let vf = if small == 1 { whole / 2 } else { whole / big.max(small) };
     let simple = p.conflicts.is_empty() && p.start_checks.is_empty() && !p.leave_one | (p.gap && p.latch_exit.is_some() && p.limits.is_empty());
     let left = p.trip.known.map_or(u64::MAX, |k| p.left_of(k) - p.leave_one as u64);
@@ -446,6 +453,9 @@ pub fn choose(pl: &mut Planner, p: &Plan, max_vf: u32) -> Option<(f64, u32, u32)
     for (bytes, vf) in widths_of(cpu).flat_map(|w| (1..9).map(move |k| (w, 1 << k))) {
         let whole = if p.reds.is_empty() { bytes } else { bytes.max(WHOLE) };
         let top = (4 * whole / small).min(8 * whole / big).min(max_vf);
+        if groups_registers(cpu) && (vf * big > bytes || vf * big < bytes && bytes > cpu.vector_width().bytes()) {
+            continue;
+        }
         if vf > top || bytes > WHOLE && vf * big < bytes || !p.tables.is_empty() && vf < super::cuts::FEWEST_LANES {
             continue;
         }
@@ -512,7 +522,11 @@ fn pays_for_few(cycles: f64, vf: u64, scalar: f64, most: u64) -> bool {
 
 fn added_in_order(cpu: &Cpu, p: &Plan) -> f64 {
     let each = |s: &Sum| s.steps.len() as f64 * cpu.latency(if s.op == BinOp::FMul { Kind::FMul } else { Kind::FAdd }, Width::B16) as f64;
-    p.sums.iter().map(each).fold(0.0, f64::max)
+    p.sums.iter().filter(|s| !adds_lanes_in_order(cpu, s)).map(each).fold(0.0, f64::max)
+}
+
+fn adds_lanes_in_order(cpu: &Cpu, s: &Sum) -> bool {
+    cpu.arch == Arch::Rv64 && s.op != BinOp::FMul && s.steps.len() == 1
 }
 
 fn slowest(cpu: &Cpu, p: &Plan, width: Width) -> f64 {
@@ -685,9 +699,13 @@ fn vector_cost<'a>(cpu: &'a Cpu, f: &Function, p: &Plan, vf: u32, bytes: u32) ->
     }
     for s in &p.sums {
         let steps = (s.steps.len() as u32 * vf) as f64;
-        r.scalar(if s.op == BinOp::FMul { Kind::FMul } else { Kind::FAdd }, steps);
-        r.scalar(Kind::VShufB, steps * 0.75);
         let bytes = f.ty(s.param).scalar_bytes();
+        if adds_lanes_in_order(cpu, s) {
+            r.vector(Kind::FAdd, 2.0 * r.split(vf, bytes));
+        } else {
+            r.scalar(if s.op == BinOp::FMul { Kind::FMul } else { Kind::FAdd }, steps);
+            r.scalar(Kind::VShufB, steps * 0.75);
+        }
         r.shuffle(joints(vf * bytes, r.split(vf, bytes)) * s.steps.len() as f64);
         let gates = s.steps.iter().filter(|x| x.gate.is_some()).count() as f64;
         r.vector(Kind::VBlendVar, gates * r.split(vf, f.ty(s.param).scalar_bytes()));

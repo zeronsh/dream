@@ -1,3 +1,4 @@
+use super::lanes::registers_of;
 use super::{MInst, Op};
 use crate::mir::Operation;
 use dream_cpu::{Cost, Cpu, Feature, Features, Kind, Width};
@@ -136,14 +137,24 @@ fn kind(i: &MInst) -> Option<Kind> {
 pub fn is_vector_access(i: &MInst) -> bool {
     matches!(i.op, Op::VLoad | Op::VStore) || matches!(i.op, Op::Load | Op::Store) && i.vop.0 >> 2 & 1 != 0
 }
+pub fn registers(i: &MInst) -> u32 {
+    if matches!(i.op, Op::Vector | Op::VLoad | Op::VStore) { registers_of(i.sub) } else { 1 }
+}
+fn width(i: &MInst, k: Kind, cpu: &Cpu) -> Width {
+    let w = Width::of_bytes(16 * registers(i));
+    if cpu.supports(k, w) { w } else { Width::B16 }
+}
 pub fn cost(i: &MInst, cpu: &Cpu) -> Option<Cost> {
-    kind(i).map(|k| cpu.cost(k, Width::B16))
+    kind(i).map(|k| cpu.cost(k, width(i, k, cpu)))
 }
 pub fn load(i: &MInst, cpu: &Cpu) -> Option<(Cost, u32)> {
-    (matches!(i.op, Op::Load | Op::VLoad) && i.ndefs > 0).then(|| cpu.load(is_vector_access(i).then_some(Width::B16)))
+    (matches!(i.op, Op::Load | Op::VLoad) && i.ndefs > 0).then(|| cpu.load(is_vector_access(i).then(|| width(i, Kind::VLoad, cpu))))
 }
 pub fn store(i: &MInst, cpu: &Cpu) -> Option<Cost> {
-    matches!(i.op, Op::Store | Op::VStore).then(|| cpu.cost(if is_vector_access(i) { Kind::VStore } else { Kind::Store }, Width::B16))
+    matches!(i.op, Op::Store | Op::VStore).then(|| {
+        let k = if is_vector_access(i) { Kind::VStore } else { Kind::Store };
+        cpu.cost(k, width(i, k, cpu))
+    })
 }
 pub fn latency(i: &MInst, cpu: &Cpu) -> u32 {
     let serial = i.op.is_call() || matches!(i.op, Op::Syscall | Op::SwitchStack);

@@ -192,7 +192,7 @@ impl Machine for A64 {
     const FILLS: Option<i64> = Some(64);
     const COPIES: Option<i64> = Some(64);
     const SET_ON_ENTRY: RegSet = RegSet(1 << abi::THREAD.0);
-    fn expand(f: &Function, cpu: &Cpu, _: bool) -> Option<Function> {
+    fn expand(f: &Function, cpu: &Cpu, _: u8) -> Option<Function> {
         expand::expand(f, cpu)
     }
     fn needs_expansion(f: &Function, _: &Cpu, _: bool, _: bool, op: &Inst) -> bool {

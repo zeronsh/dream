@@ -70,7 +70,7 @@ impl Select<Rv64> for Isel<'_, Rv64> {
         let form = match self.out.class(v) {
             Class::Gpr => SD,
             Class::Vec => FSD,
-            Class::Mask => return self.store_vector(v, super::lanes::shape(Type::I64.vec(2)), am),
+            Class::Mask => return self.store_vector(v, super::lanes::shape(Type::I64.vec(self.out.vregs[v].bytes as u32 / 8)), am),
         };
         self.store_as(form, v, am, MInst::WRITES | MInst::EFFECT);
     }

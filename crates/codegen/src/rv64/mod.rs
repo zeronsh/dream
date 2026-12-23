@@ -162,7 +162,7 @@ impl Machine for Rv64 {
     const PRESSURE: [u32; CLASSES] = [22, 30, 28];
     const HIGH_VECS: RegSet = RegSet(0);
     const MASK_REGS: RegSet = VECTORS;
-    const MASK_TEMP: RegSet = RegSet(1 << lanes::V31.0);
+    const MASK_TEMP: RegSet = RegSet(1 << (lanes::V0.0 + 31));
     const RETURN_ADDRESS: u32 = 0;
     const EXCHANGES_VECTORS: bool = true;
     const VECTORS_APART: bool = true;
@@ -175,13 +175,31 @@ impl Machine for Rv64 {
     const SET_ON_ENTRY: RegSet = THREAD;
     const FAILED: Option<Reg> = Some(Reg(abi::FAILED.0));
     const SIGNED_WORDS: bool = true;
-    fn expand(f: &Function, cpu: &Cpu, wide: bool) -> Option<Function> {
-        expand::expand(f, cpu, wide)
+    fn expand(f: &Function, cpu: &Cpu, way: u8) -> Option<Function> {
+        expand::expand(f, cpu, way)
     }
-    fn wide(m: &Module, f: &Function, cx: &Ctx) -> bool {
+    fn withheld(way: u8) -> RegSet {
+        lanes::withheld(way)
+    }
+    fn work_of(i: &MInst) -> u32 {
+        if matches!(i.op, Op::Vector | Op::VLoad | Op::VStore) { 1 + timing::registers(i) } else { 1 }
+    }
+    fn part_of(way: u8) -> u32 {
+        abi::VECTOR * way.max(1) as u32
+    }
+    fn ways(m: &Module, f: &Function, cx: &Ctx) -> &'static [u8] {
         let given = |i: &InstNode| matches!(i.op, Inst::Call(c, _) if m.callee_sig(c).has_vectors());
         let ends = |b: &BlockData| matches!(b.term, Term::Invoke { callee, .. } | Term::TailCall(callee, _) if m.callee_sig(callee).has_vectors());
-        keeps_vectors(f, cx, cx.scalar_calls && (f.insts.iter().any(given) || f.blocks.iter().any(ends)))
+        let calls = || f.insts.iter().any(given) || f.blocks.iter().any(ends);
+        if !keeps_vectors(f, cx, cx.scalar_calls && calls()) {
+            return &[0];
+        }
+        let within_registers = |i: &InstNode| matches!(i.op, Inst::ShuffleBytes(a, _) if f.ty(a).bytes() > abi::VECTOR);
+        match f.has_wider(abi::VECTOR) && !f.sig.has_vectors() && !calls() && !f.insts.iter().any(within_registers) {
+            false => &[1],
+            true if f.has_wider(2 * abi::VECTOR) => &[4, 2, 1],
+            true => &[2, 1],
+        }
     }
     fn told(r: RegSet) -> u64 {
         r.0 as u64 | if r.inter(VECTORS).is_empty() { 0 } else { abi::SOME_VECTORS }

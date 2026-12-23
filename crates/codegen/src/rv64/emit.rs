@@ -1,5 +1,5 @@
 use super::address::{load_form, store_form};
-use super::lanes::V31;
+use super::lanes::{shape, vector_scratch, whole_bytes};
 use super::memory::{SWAPS, SWAPS_PART, exclusive};
 use super::{ALWAYS, F31, FAR, FREE, MInst, Op, Rv64};
 use crate::emit::{Assembler, Emit};
@@ -9,7 +9,7 @@ use crate::mir::{Class, Con, ConstLoad, MSym, Machine, Remat};
 use crate::resolve::{Loc, Step};
 use dream_base::Span;
 use dream_cpu::Feature;
-use dream_ir::{GlobalId, Order, Sym, TrapCode};
+use dream_ir::{GlobalId, Order, Sym, TrapCode, Type};
 use dream_obj::{Code, Label, RelocTarget, Tail, extra_stack};
 use dream_rv64::abi::{self, Reg, SAVED_FLOATS, SAVED_INTS, SWITCH_IMAGE};
 use dream_rv64::imm::{fits12, steps};
@@ -63,11 +63,11 @@ impl Assembler for Asm {
     }
 }
 
-fn temp(c: Class) -> Reg {
+fn temp(c: Class, way: u8) -> Reg {
     match c {
         Class::Gpr => FAR,
         Class::Vec => F31,
-        Class::Mask => V31,
+        Class::Mask => vector_scratch(way),
     }
 }
 fn reg(l: Loc) -> Option<Reg> {
@@ -94,10 +94,10 @@ impl Emit<Rv64> for Emitter<'_> {
         for s in steps {
             if s.swap {
                 let (Some(a), Some(b)) = (reg(s.dst), reg(s.src)) else { unreachable!() };
-                let t = temp(s.class);
-                self.mov(t, a);
-                self.mov(a, b);
-                self.mov(b, t);
+                let t = temp(s.class, self.f.way);
+                self.mov(t, a, s.bytes);
+                self.mov(a, b, s.bytes);
+                self.mov(b, t, s.bytes);
                 continue;
             }
             match (s.dst, s.src) {
@@ -105,9 +105,9 @@ impl Emit<Rv64> for Emitter<'_> {
                 (m, Loc::Reg(a)) => self.spill(m, Reg(a.0), s.bytes),
                 (m, Loc::Remat(k)) => self.materialize_in_memory(m, k, s.class, s.bytes),
                 (d, a) => {
-                    let t = if s.class == Class::Mask { V31 } else { F31 };
-                    self.fill(t, a, 8);
-                    self.spill(d, t, 8);
+                    let (t, bytes) = if s.class == Class::Mask { (vector_scratch(self.f.way), s.bytes) } else { (F31, 8) };
+                    self.fill(t, a, bytes);
+                    self.spill(d, t, bytes);
                 }
             }
         }
@@ -132,7 +132,7 @@ impl Emit<Rv64> for Emitter<'_> {
             Op::Vector => {
                 self.lanes(i.sub, i.imm);
                 if self.f.opnds(i)[0].con == Con::Tied {
-                    self.tie(i, |_| V31.into(), |e, d, s| e.mov(Reg(d.0), Reg(s.0)));
+                    self.tie_vectors(i);
                 }
                 let w = crate::words::registers(i.vop.0, i.disp, (0..i.n()).map(|k| self.or_zero(k).enc()));
                 self.asm.word(w);
@@ -178,7 +178,7 @@ impl Emit<Rv64> for Emitter<'_> {
             }
             Op::Machine | Op::MachineOnStack => {
                 if self.f.opnds(i).first().is_some_and(|o| o.con == Con::Tied) {
-                    self.tie(i, |r| if r.0 >= 32 { F31 } else { FAR }.into(), |e, d, s| e.mov(Reg(d.0), Reg(s.0)));
+                    self.tie(i, |r| if r.0 >= 32 { F31 } else { FAR }.into(), |e, d, s| e.mov(Reg(d.0), Reg(s.0), 8));
                 }
                 let code = self.machine(i);
                 self.asm.put(&code);
@@ -296,13 +296,23 @@ impl Emitter<'_> {
             _ => self.r(k),
         }
     }
-    fn mov(&mut self, d: Reg, s: Reg) {
+    fn tie_vectors(&mut self, i: &MInst) {
+        let scratch = vector_scratch(self.f.way);
+        let bytes = 16 * self.f.way;
+        self.tie(i, |_| scratch.into(), |e, d, s| e.mov(Reg(d.0), Reg(s.0), bytes));
+    }
+    fn mov(&mut self, d: Reg, s: Reg, bytes: u8) {
         if d == s {
             return;
         }
         if d.is_vector() {
             self.any_lanes();
-            return self.asm.word(VMV1R_V.0 | d.enc() << 7 | s.enc() << 20);
+            let form = match (bytes / 16).min(self.f.way) {
+                0 | 1 => VMV1R_V,
+                2 | 3 => VMV2R_V,
+                _ => VMV4R_V,
+            };
+            return self.asm.word(form.0 | d.enc() << 7 | s.enc() << 20);
         }
         match (d.is_float(), s.is_float()) {
             (true, true) => self.asm.fmov(d, s),
@@ -313,7 +323,7 @@ impl Emitter<'_> {
     }
     fn bring(&mut self, d: Reg, from: Loc, bytes: u8) {
         match from {
-            Loc::Reg(s) => self.mov(d, Reg(s.0)),
+            Loc::Reg(s) => self.mov(d, Reg(s.0), bytes),
             Loc::Remat(k) => self.materialize(d, k, bytes),
             m => self.fill(d, m, bytes),
         }
@@ -333,22 +343,23 @@ impl Emitter<'_> {
     fn choose(&mut self, i: &MInst) {
         let o = Branch(i.vop.0);
         let d = self.r(0);
+        let bytes = self.f.vregs[self.f.opnds(i)[0].v].bytes;
         let [s, t, x, y] = [1, 2, 3, 4].map(|k| self.or_zero(k));
         let done = self.asm.label();
         if d == y && d != x {
             self.asm.branch(o.negate(), s, t, done);
-            self.mov(d, x);
+            self.mov(d, x, bytes);
         } else if d == x || d != s && d != t {
-            self.mov(d, x);
+            self.mov(d, x, bytes);
             self.asm.branch(o, s, t, done);
-            self.mov(d, y);
+            self.mov(d, y, bytes);
         } else {
             let first = self.asm.label();
             self.asm.branch(o, s, t, first);
-            self.mov(d, y);
+            self.mov(d, y, bytes);
             self.asm.j(done);
             self.asm.bind(first);
-            self.mov(d, x);
+            self.mov(d, x, bytes);
         }
         self.asm.bind(done);
     }
@@ -362,7 +373,7 @@ impl Emitter<'_> {
         self.asm.shift(SLLI, FREE, FREE, 64 - bits - exponent);
         self.asm.shift(SRLI, FREE, FREE, 64 - exponent);
         self.asm.rri(ADDI, FAR, Reg::ZERO, (1 << (exponent - 1)) - 1 + bits as i32);
-        self.mov(d, x);
+        self.mov(d, x, 8);
         self.asm.branch(BGEU, FREE, FAR, whole);
         self.asm.rr(if double { FCVT_L_D } else { FCVT_W_S }.rounding(i.sub as u32), FREE, d);
         self.asm.rr(if double { FCVT_D_L } else { FCVT_S_W }, F31, FREE);
@@ -425,7 +436,7 @@ impl Emitter<'_> {
     fn access_vector(&mut self, i: &MInst) {
         self.lanes(i.sub, i.imm);
         if self.f.opnds(i)[0].con == Con::Tied {
-            self.tie(i, |_| V31.into(), |e, d, s| e.mov(Reg(d.0), Reg(s.0)));
+            self.tie_vectors(i);
         }
         let t = self.r(0);
         let base = match self.place_of(i) {
@@ -435,7 +446,7 @@ impl Emitter<'_> {
                 FAR
             }
         };
-        let form = if super::lanes::is_whole(i.imm) { i.vop.0 & !0x7000 | self.whole() } else { i.vop.0 };
+        let form = whole_bytes(i.sub, i.imm).map_or(i.vop.0, |n| i.vop.0 & !0x7000 | self.whole(n));
         self.asm.word(form | t.enc() << 7 | base.enc() << 15);
     }
     fn at(&mut self, base: Reg, off: i64) -> Reg {
@@ -445,8 +456,8 @@ impl Emitter<'_> {
         self.asm.add_far(FAR, base, off, FAR);
         FAR
     }
-    fn whole_access(&mut self, form: V, t: Reg, base: Reg, off: i64) {
-        let width = self.whole();
+    fn whole_access(&mut self, form: V, t: Reg, base: Reg, off: i64, bytes: u8) {
+        let width = self.whole(bytes as u32);
         let base = self.at(base, off);
         self.asm.word(form.0 | width | t.enc() << 7 | base.enc() << 15);
     }
@@ -476,14 +487,14 @@ impl Emitter<'_> {
     fn fill(&mut self, d: Reg, m: Loc, bytes: u8) {
         let at = self.stack_place(m);
         if d.is_vector() {
-            return self.whole_access(VLE8_V, d, Reg::SP, at);
+            return self.whole_access(VLE8_V, d, Reg::SP, at, bytes);
         }
         self.reach_load(load_form(d.is_float(), if d.is_float() { bytes as u32 } else { 8 }), d, Reg::SP, at);
     }
     fn spill(&mut self, m: Loc, s: Reg, bytes: u8) {
         let at = self.stack_place(m);
         if s.is_vector() {
-            return self.whole_access(VSE8_V, s, Reg::SP, at);
+            return self.whole_access(VSE8_V, s, Reg::SP, at, bytes);
         }
         self.reach_store(store_form(s.is_float(), if s.is_float() { bytes as u32 } else { 8 }), s, Reg::SP, at);
     }
@@ -499,16 +510,16 @@ impl Emitter<'_> {
             }
             Remat::Int(c) => self.asm.mov_imm(d, c),
             Remat::Zero => self.asm.rr(if bytes == 4 { FMV_W_X } else { FMV_D_X }, d, Reg::ZERO),
-            Remat::Rodata { off, load: ConstLoad::Mask } => {
+            Remat::Rodata { off, load: ConstLoad::Lanes(n) } => {
                 let f = self.f;
-                self.vector_constant(d, f.rodata.bytes[off as usize..][..16].try_into().unwrap());
+                self.vector_constant(d, &f.rodata.bytes[off as usize..][..n as usize]);
             }
             Remat::Rodata { off, load } => {
                 let n = match load {
                     ConstLoad::Full => bytes as usize,
                     ConstLoad::Scalar32 => 4,
                     ConstLoad::Scalar64 => 8,
-                    ConstLoad::Mask => unreachable!(),
+                    ConstLoad::Mask | ConstLoad::Lanes(_) => unreachable!(),
                 };
                 let f = self.f;
                 let bytes = &f.rodata.bytes[off as usize..][..n];
@@ -532,35 +543,38 @@ impl Emitter<'_> {
             Remat::Import(_) => unreachable!("only programs for Windows call through slots"),
         }
     }
-    fn vector_constant(&mut self, d: Reg, bytes: &[u8; 16]) {
+    fn vector_constant(&mut self, d: Reg, bytes: &[u8]) {
+        let all = bytes.len() as u32;
+        let lanes = |k: u32| shape(Type::int_of_bytes(1 << k).vec(all >> k));
         let words = |n: usize| -> Option<i64> {
             let first = &bytes[..n];
             let mut all = [0; 8];
             all[..n].copy_from_slice(first);
             bytes.chunks_exact(n).all(|c| c == first).then(|| i64::from_le_bytes(all) << (64 - 8 * n) >> (64 - 8 * n))
         };
-        let own = self.notes.now.filter(|_| self.has_whole()).map(|s| s.0 as u32 >> 3 & 7);
-        let sizes = own.into_iter().chain(0..4);
+        let own = self.notes.now.filter(|_| self.has_whole(all)).map(|s| s.0 as u32 >> 3 & 7);
+        let sizes = own.into_iter().chain((0..4).map(|k| if all > 16 { 3 - k } else { k }));
         let splats: Vec<(u32, i64)> = sizes.filter_map(|k| words(1 << k).map(|c| (k, c))).collect();
         if let Some(&(k, c)) = splats.iter().find(|s| (-16..16).contains(&s.1)) {
-            self.lanes(lanes_of(k), 16 >> k);
+            self.lanes(lanes(k).kind, lanes(k).lanes);
             return self.asm.word(VMV_V_I.0 | d.enc() << 7 | (c as u32 & 31) << 15);
         }
         if let Some(&(k, c)) = splats.iter().find(|s| steps(s.1).count() <= LONGEST_SPLAT) {
-            self.lanes(lanes_of(k), 16 >> k);
+            self.lanes(lanes(k).kind, lanes(k).lanes);
             self.asm.mov_imm(FAR, c);
             return self.asm.word(VMV_V_X.0 | d.enc() << 7 | FAR.enc() << 15);
         }
         let at = self.asm.constant(bytes);
-        let width = self.whole();
+        let width = self.whole(all);
         self.asm.address(FAR, RelocTarget::Rodata(at), 0);
         self.asm.word(VLE8_V.0 | width | d.enc() << 7 | FAR.enc() << 15);
     }
     fn materialize_in_memory(&mut self, m: Loc, k: u32, class: Class, bytes: u8) {
         let at = self.stack_place(m);
         if class == Class::Mask {
-            self.materialize(V31, k, 16);
-            return self.whole_access(VSE8_V, V31, Reg::SP, at);
+            let t = vector_scratch(self.f.way);
+            self.materialize(t, k, bytes);
+            return self.whole_access(VSE8_V, t, Reg::SP, at, bytes);
         }
         if matches!(self.f.remats[k as usize], Remat::Int(0) | Remat::Zero) {
             return self.reach_store(SD, Reg::ZERO, Reg::SP, at);
@@ -573,7 +587,7 @@ impl Emitter<'_> {
         if fits12(at) {
             return self.asm.store(SD, FAR, Reg::SP, at as i32);
         }
-        self.mov(F31, FAR);
+        self.mov(F31, FAR, 8);
         self.reach_store(FSD, F31, Reg::SP, at);
     }
 }

@@ -168,8 +168,17 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
             Class::Vec
         }
     }
-    fn wide(_: &Module, _: &Function, _: &Ctx) -> bool {
-        false
+    fn ways(_: &Module, _: &Function, _: &Ctx) -> &'static [u8] {
+        &[0]
+    }
+    fn withheld(_: u8) -> RegSet {
+        Self::MASK_TEMP
+    }
+    fn work_of(_: &MInst<Self>) -> u32 {
+        1
+    }
+    fn part_of(way: u8) -> u32 {
+        if way > 0 && Self::MASKS { 64 } else { 32 }
     }
     fn moves_whole_lines(_: &Cpu) -> bool {
         false
@@ -177,7 +186,7 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     fn reaches_high_registers(_: &MInst<Self>) -> bool {
         true
     }
-    fn expand(f: &Function, cpu: &Cpu, wide: bool) -> Option<Function>;
+    fn expand(f: &Function, cpu: &Cpu, way: u8) -> Option<Function>;
     fn needs_expansion(f: &Function, cpu: &Cpu, wide: bool, cold: bool, op: &Inst) -> bool;
     fn share(f: &mut MFunc<Self>);
     fn worth_keeping(r: Remat) -> bool;

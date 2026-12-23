@@ -64,12 +64,16 @@ fn disassembled(code: &[u8]) -> String {
     text.lines().skip(skipped).map(|l| format!("{l}\n")).collect()
 }
 
+fn chosen() -> &'static Cpu {
+    Cpu::named(&std::env::var("DREAM_CPU").unwrap_or(Target::host().baseline().name.clone())).expect("DREAM_CPU names a known CPU")
+}
+
 fn options() -> dream_opt::Opts<'static> {
-    dream_opt::Opts { cpu: Target::host().baseline(), ..dream_opt::Opts::from_env() }
+    dream_opt::Opts { cpu: chosen(), ..dream_opt::Opts::from_env() }
 }
 
 fn main() {
-    let cpu = Cpu::named(&std::env::var("DREAM_CPU").unwrap_or(Target::host().baseline().name.clone())).expect("DREAM_CPU names a known CPU");
+    let cpu = chosen();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let num = |i: usize, d: u64| args.get(i).map_or(d, |s| s.parse().unwrap());
     match args.first().map(|s| s.as_str()) {

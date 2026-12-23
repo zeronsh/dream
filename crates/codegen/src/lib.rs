@@ -77,17 +77,17 @@ pub fn expand(f: &Function, cx: &Ctx) -> Option<Function> {
     let cx = &cx.of(f);
     let cpu = cx.cpu;
     match cx.target.arch {
-        Arch::X64 => expand_with::<x64::X64>(f, cpu, false),
-        Arch::A64 => expand_with::<a64::A64>(f, cpu, false),
-        Arch::Rv64 => expand_with::<rv64::Rv64>(f, cpu, rv64::keeps_vectors(f, cx, false)),
+        Arch::X64 => expand_with::<x64::X64>(f, cpu, 0),
+        Arch::A64 => expand_with::<a64::A64>(f, cpu, 0),
+        Arch::Rv64 => expand_with::<rv64::Rv64>(f, cpu, rv64::keeps_vectors(f, cx, false) as u8),
         Arch::Wasm32 => None,
     }
 }
-fn expand_with<M: Machine>(f: &Function, cpu: &Cpu, wide: bool) -> Option<Function> {
+fn expand_with<M: Machine>(f: &Function, cpu: &Cpu, way: u8) -> Option<Function> {
     let in_words = f.attrs.scalar.then(|| plain::in_words(f)).flatten();
     let f = in_words.as_ref().unwrap_or(f);
     let compared = ways::of_comparing(f);
-    M::expand(compared.as_ref().unwrap_or(f), cpu, wide).or(compared).or(in_words)
+    M::expand(compared.as_ref().unwrap_or(f), cpu, way).or(compared).or(in_words)
 }
 
 pub fn compile(m: &Module, id: FuncId, f: &Function, cx: &Ctx) -> Code {
@@ -118,9 +118,26 @@ where
     if f.frame_never_fits() {
         return compile_with::<M>(m, id, &f.overflowing(), cx);
     }
-    let Selected { f: mf, fl, live, pressure } = select::<M>(m, f, cx);
-    let wanted = spill::callee_saved_wanted(&mf, &pressure);
-    let allocation = allocate(&mf, &fl, &live, &pressure, wanted, cx).unwrap_or_else(|e| panic!("register allocation of @{} failed: {e}", m.decls[id].name));
+    let mut best: Option<(f32, MFunc<M>, flow::Flow, resolve::Allocation)> = None;
+    let mut failure = String::new();
+    for &way in M::ways(m, f, cx) {
+        let s = select::<M>(m, f, cx, way);
+        let wanted = spill::callee_saved_wanted(&s.f, &s.pressure);
+        match allocate(&s.f, &s.fl, &s.live, &s.pressure, wanted, cx) {
+            Ok(a) => {
+                let fits = way <= 1 || a.keeps_vectors(&s.f);
+                let work = if best.is_some() || !fits { a.work(&s.f) } else { 0.0 };
+                if best.as_ref().is_none_or(|b| work < b.0) {
+                    best = Some((work, s.f, s.fl, a));
+                }
+                if fits {
+                    break;
+                }
+            }
+            Err(e) => failure = e,
+        }
+    }
+    let (_, mf, fl, allocation) = best.unwrap_or_else(|| panic!("register allocation of @{} failed: {failure}", m.decls[id].name));
     M::idle().with_borrow_mut(|asm| {
         M::set_target(asm, cx.target);
         Code { makes_no_texts: texts::makes_none(f), ..emit::emit(&mf, &fl, &allocation, cx.cpu, cx.small, asm) }
@@ -134,13 +151,12 @@ struct Selected<M: Machine> {
     pressure: spill::Pressure,
 }
 
-fn select<M: Machine>(m: &Module, f: &Function, cx: &Ctx) -> Selected<M>
+fn select<M: Machine>(m: &Module, f: &Function, cx: &Ctx, way: u8) -> Selected<M>
 where
     for<'a> isel::Isel<'a, M>: isel::Select<M>,
 {
-    let wide = M::wide(m, f, cx);
-    let expanded = expand_with::<M>(f, cx.cpu, wide);
-    let mut f = isel::select(m, expanded.as_ref().unwrap_or(f), wide, cx);
+    let expanded = expand_with::<M>(f, cx.cpu, way);
+    let mut f = isel::select(m, expanded.as_ref().unwrap_or(f), way, cx);
     M::share(&mut f);
     let fl = flow::Flow::compute(&mut f);
     let mut live = live::Live::compute(&f, &fl);
@@ -149,7 +165,7 @@ where
         pressure = spill::pressure(&f, &live);
     }
     live.distances(&f, &fl);
-    if wide {
+    if f.wide {
         f.low = f.low_registers();
     }
     Selected { f, fl, live, pressure }
@@ -178,7 +194,7 @@ where
     for<'a> isel::Isel<'a, M>: isel::Select<M>,
 {
     let cx = &cx.of(f);
-    let s = select::<M>(m, f, cx);
+    let s = select::<M>(m, f, cx, M::ways(m, f, cx)[0]);
     timing::estimate(&s.f, &s.fl, cx.cpu)
 }
 
@@ -189,7 +205,7 @@ fn allocate<M: Machine>(f: &MFunc<M>, fl: &flow::Flow, live: &live::Live, pressu
     attempts.extend((0..=SHRINK_LIMIT).map(|s| (most, s)).filter(|a| *a != first));
     let high: &[bool] = if f.wide { &[true, false] } else { &[false] };
     for (high, (saved, shrink)) in high.iter().flat_map(|h| attempts.iter().map(|a| (*h, *a))) {
-        let avail = spill::available::<M>(saved, f.ctx.is_some(), high);
+        let avail = spill::available::<M>(saved, f.ctx.is_some(), high, f.way);
         let attempt = |idle: &[(mir::MBlock, mir::VReg)]| spill::plan(f, fl, live, pressure, avail, [shrink, shrink, shrink.min(3)], idle);
         let Some(mut plan) = attempt(&[]) else { continue };
         let idle = plan.idle_in_loops(f, fl);

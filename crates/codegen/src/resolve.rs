@@ -57,6 +57,25 @@ impl Allocation {
         let (a, b) = self.edges[succ as usize];
         &self.steps[a as usize..b as usize]
     }
+    fn rounds<'a, M: Machine>(&'a self, f: &'a MFunc<M>) -> impl Iterator<Item = (&'a MBlockData, f32, &'a [Step])> {
+        let mut at = 0;
+        let inside = f.blocks.iter().flat_map(move |d| {
+            let from = at;
+            at += self.before[from..].partition_point(|b| b.0 < d.insts.end);
+            self.before[from..at].iter().map(move |b| (d, d.freq, &self.steps[b.1 as usize..b.2 as usize]))
+        });
+        let between = f.blocks.iter().flat_map(move |d| f.succs[d.succs].iter().zip(d.succs.range()).map(move |(s, k)| (if f.blocks[s.block].depth < d.depth { &f.blocks[s.block] } else { d }, d.freq * s.prob, self.edge(k as u32))));
+        inside.chain(between)
+    }
+    pub fn keeps_vectors<M: Machine>(&self, f: &MFunc<M>) -> bool {
+        self.rounds(f).all(|(d, _, steps)| d.depth == 0 || steps.iter().all(|s| s.class != Class::Mask || s.dst.is_reg() && s.src.is_reg()))
+    }
+    pub fn work<M: Machine>(&self, f: &MFunc<M>) -> f32 {
+        let own = |d: &MBlockData| f.insts[d.insts.start as usize..d.insts.end as usize].iter().map(M::work_of).sum::<u32>();
+        let moved = |s: &Step| if s.class == Class::Mask && !(s.dst.is_reg() && s.src.is_reg()) { 1 + s.bytes as u32 / 16 } else { 1 };
+        let blocks: f32 = f.blocks.iter().map(|d| d.freq * own(d) as f32).sum();
+        blocks + self.rounds(f).map(|(_, freq, steps)| freq * steps.iter().map(moved).sum::<u32>() as f32).sum::<f32>()
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

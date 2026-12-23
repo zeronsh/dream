@@ -37,6 +37,7 @@ pub enum ConstLoad {
     Scalar32,
     Scalar64,
     Mask,
+    Lanes(u8),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -262,6 +263,7 @@ pub struct MFunc<M: Machine> {
     pub own_stack: bool,
     pub also_saved: RegSet,
     pub wide: bool,
+    pub way: u8,
     pub low: BitSet,
     pub alias: IndexVec<AliasId, AliasClass>,
 }
@@ -296,7 +298,9 @@ impl<M: Machine> MFunc<M> {
         low
     }
     pub fn pressure(&self) -> [u32; CLASSES] {
-        if self.wide { M::WIDE_PRESSURE } else { M::PRESSURE }
+        let mut most = if self.wide { M::WIDE_PRESSURE } else { M::PRESSURE };
+        most[Class::Mask as usize] /= self.way.max(1) as u32;
+        most
     }
     pub fn remat(&self, v: VReg) -> Option<Remat> {
         self.remats.get(self.vregs[v].remat as usize).copied()

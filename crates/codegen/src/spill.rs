@@ -222,8 +222,8 @@ pub fn callee_saved_wanted<M: Machine>(f: &MFunc<M>, p: &Pressure) -> usize {
     n
 }
 
-pub fn available<M: Machine>(callee_saved: usize, ctx: bool, high: bool) -> RegSet {
-    let mut s = M::CALLER_SAVED.minus(M::MASK_TEMP).minus(if high { RegSet::default() } else { M::HIGH_VECS });
+pub fn available<M: Machine>(callee_saved: usize, ctx: bool, high: bool, way: u8) -> RegSet {
+    let mut s = M::CALLER_SAVED.minus(M::withheld(way)).minus(if high { RegSet::default() } else { M::HIGH_VECS });
     for r in &M::CALLEE_ORDER[..callee_saved] {
         s.add(*r);
     }

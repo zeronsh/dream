@@ -6,16 +6,22 @@ use crate::walks::{Reach, walked};
 use dream_cpu::{Cpu, Feature};
 use dream_ir::*;
 
-pub fn expand(f: &Function, cpu: &Cpu, wide: bool) -> Option<Function> {
-    let fitting = |f: &Function| match wide {
-        true => f.has_wider(VECTOR).then(|| {
-            let halves = f.has_wider(2 * VECTOR).then(|| f.halved_to(2 * VECTOR, true, &|_| true));
-            halves.as_ref().unwrap_or(f).halved_to(VECTOR, true, &|_| true)
-        }),
-        false => f.has_vectors().then(|| f.without_vectors()),
+pub fn expand(f: &Function, cpu: &Cpu, way: u8) -> Option<Function> {
+    let fitting = |f: &Function| {
+        if way == 0 {
+            return f.has_vectors().then(|| f.without_vectors());
+        }
+        let mut halves = None;
+        for part in [2, 1].map(|n| n * VECTOR).into_iter().filter(|p| *p >= VECTOR * way as u32) {
+            let now = halves.as_ref().unwrap_or(f);
+            if now.has_wider(part) {
+                halves = Some(now.halved_to(part, true, &|_| true));
+            }
+        }
+        halves
     };
     let first = fitting(f);
-    let expanded = expand_ops::<Rv64>(first.as_ref().unwrap_or(f), cpu, wide);
+    let expanded = expand_ops::<Rv64>(first.as_ref().unwrap_or(f), cpu, way > 0);
     let expanded = expanded.map(|f| fitting(&f).unwrap_or(f)).or(first);
     walked(expanded.as_ref().unwrap_or(f), Reach { scales: cpu.features.has(Feature::Zba), farthest: 2047 }).or(expanded)
 }

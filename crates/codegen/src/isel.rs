@@ -143,10 +143,11 @@ fn upper_halves(f: &Function) -> UpperHalves {
     }
 }
 
-pub fn select<M: Machine>(m: &Module, f: &Function, wide: bool, cx: &Ctx) -> MFunc<M>
+pub fn select<M: Machine>(m: &Module, f: &Function, way: u8, cx: &Ctx) -> MFunc<M>
 where
     for<'a> Isel<'a, M>: Select<M>,
 {
+    let wide = way > 0;
     let cfg = Cfg::compute(f);
     let loops = Loops::compute(f, &cfg);
     let order = contiguous_order(&cfg, &loops, f.blocks.len());
@@ -156,12 +157,12 @@ where
         m,
         f,
         cx,
-        out: MFunc { conv: f.sig.conv, fallible: f.sig.errs.is_some(), own_stack: f.attrs.own_stack, also_saved: if f.sig.conv.is_own() || needs_thread(m, f) { M::also_saved(f.sig.conv) } else { M::also_saved(f.sig.conv).minus(M::SET_ON_ENTRY) }, upper_halves: upper_halves(f), wide, alias: f.alias.clone(), ..Default::default() },
+        out: MFunc { conv: f.sig.conv, fallible: f.sig.errs.is_some(), own_stack: f.attrs.own_stack, also_saved: if f.sig.conv.is_own() || needs_thread(m, f) { M::also_saved(f.sig.conv) } else { M::also_saved(f.sig.conv).minus(M::SET_ON_ENTRY) }, upper_halves: upper_halves(f), wide, way, alias: f.alias.clone(), ..Default::default() },
         vmap: vec![VReg::NONE; nv],
         kmap: if wide { vec![VReg::NONE; nv] } else { vec![] },
         masks: if wide { Isel::<M>::mask_values(f) } else { BitSet::new(0) },
         wide,
-        chunk: if wide && M::MASKS { 64 } else { 32 },
+        chunk: M::part_of(way),
         uses: vec![0; nv],
         local_use: vec![0; nv],
         foldable: BitSet::new(nv),
@@ -501,7 +502,7 @@ where
             return v;
         }
         let class = match r {
-            Remat::Rodata { load: ConstLoad::Mask, .. } | Remat::Lanes(_) => Class::Mask,
+            Remat::Rodata { load: ConstLoad::Mask | ConstLoad::Lanes(_), .. } | Remat::Lanes(_) => Class::Mask,
             Remat::Rodata { .. } | Remat::Zero | Remat::Ones => Class::Vec,
             _ => Class::Gpr,
         };
@@ -538,10 +539,11 @@ where
         if !M::VECTORS_APART {
             return self.rodata(data);
         }
-        let mut full = [0u8; 16];
+        let n = data.len().next_power_of_two().max(16);
+        let mut full = [0u8; 64];
         full[..data.len()].copy_from_slice(data);
-        let off = self.out.rodata.add(&full);
-        self.constant(Remat::Rodata { off, load: ConstLoad::Mask }, 16)
+        let off = self.out.rodata.add(&full[..n]);
+        self.constant(Remat::Rodata { off, load: ConstLoad::Lanes(n as u8) }, n as u8)
     }
 
     pub fn constant_bytes(&self, v: Value) -> Option<[u8; 8]> {
@@ -639,7 +641,7 @@ where
         match M::class_of(ty) {
             Class::Gpr => 8,
             Class::Vec => ty.bytes().clamp(4, self.chunk) as u8,
-            Class::Mask => 16,
+            Class::Mask => ty.bytes().clamp(16, self.chunk) as u8,
         }
     }
     pub fn part_bytes_exact(&self, ty: Type) -> u32 {

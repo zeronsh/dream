@@ -681,6 +681,7 @@ impl Emitter<'_> {
                     ConstLoad::Scalar32 => 4,
                     ConstLoad::Scalar64 => 8,
                     ConstLoad::Mask => return self.fill(d, Mem::rodata(off), 8, Class::Mask),
+                    ConstLoad::Lanes(_) => unreachable!("vectors are no class of their own"),
                 };
                 self.fill(d, Mem::rodata(off), n, Class::Vec);
             }

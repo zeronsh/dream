@@ -557,7 +557,7 @@ impl Emitter<'_> {
                     ConstLoad::Full => bytes as usize,
                     ConstLoad::Scalar32 => 4,
                     ConstLoad::Scalar64 => 8,
-                    ConstLoad::Mask => unreachable!("no mask registers"),
+                    ConstLoad::Mask | ConstLoad::Lanes(_) => unreachable!("no mask registers"),
                 };
                 let f = self.f;
                 self.constant(d, &f.rodata.bytes[off as usize..][..n]);
