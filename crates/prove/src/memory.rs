@@ -1233,7 +1233,9 @@ impl<'p> Ops<'p> {
         let ready = self.known_or_asked(State::Ready, of, p, one);
         self.memory.assuming = true;
         let mut out = vec![];
+        let given = std::mem::replace(&mut self.memory.plain, true);
         self.sound(v, of, &mut out);
+        self.memory.plain = given;
         self.memory.assuming = assuming;
         let mut known: Vec<T> = out.into_iter().map(|x| x.0).collect();
         known.push(self.valid(v, of));
@@ -4107,7 +4109,11 @@ impl<'p> Exec<'_, 'p> {
                     self.changes_what_is_shown(Some((v[0], of, one)), true);
                 }
                 self.flush();
-                self.trust(r, ty);
+                let looks = op == PtrPeek || matches!(ty.kind(), TyKind::View(_));
+                self.plainly(looks, |x| x.trust(r, ty));
+                if looks {
+                    self.only_lent(r, ty);
+                }
                 r
             }
             SliceFromRaw | MutSliceFromRaw => {

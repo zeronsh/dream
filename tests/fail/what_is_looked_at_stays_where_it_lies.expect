@@ -1,0 +1,163 @@
+error[E0714]: `what_is_looked_at_stays_where_it_lies.drop_one` needs `owned(ptr_cast(p), 8)`, which is not proven
+  --> tests/fail/what_is_looked_at_stays_where_it_lies.dream:15:5
+   |
+15 |     Alloc.free(p.cast<u8>(), 8, 8)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_looked_at_stays_where_it_lies.bad1` needs `owned(ptr_peek(p).p, 8) && inside(ptr_peek(p).p, 1)`, which is not proven
+  --> tests/fail/what_is_looked_at_stays_where_it_lies.dream:28:5
+   |
+28 |     drop_one(p.peek().p);
+   |     ^^^^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_looked_at_stays_where_it_lies.bad1` needs `ready(p, 1)`, which is not proven
+  --> tests/fail/what_is_looked_at_stays_where_it_lies.dream:29:9
+   |
+29 |     eat(p.load())
+   |         ^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_looked_at_stays_where_it_lies.bad2` needs `ready(p, 1)`, which is not proven
+  --> tests/fail/what_is_looked_at_stays_where_it_lies.dream:37:9
+   |
+37 |     eat(p.load())
+   |         ^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_looked_at_stays_where_it_lies.bad3` needs `owned(q, 8) && inside(q, 1)`, which is not proven
+  --> tests/fail/what_is_looked_at_stays_where_it_lies.dream:45:5
+   |
+45 |     drop_one(q);
+   |     ^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_looked_at_stays_where_it_lies.bad3` needs `ready(p, 1)`, which is not proven
+  --> tests/fail/what_is_looked_at_stays_where_it_lies.dream:46:13
+   |
+46 |     let r = p.peek().p;
+   |             ^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_looked_at_stays_where_it_lies.bad3` needs `owned(r, 8) && inside(r, 1)`, which is not proven
+  --> tests/fail/what_is_looked_at_stays_where_it_lies.dream:47:5
+   |
+47 |     drop_one(r)
+   |     ^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_looked_at_stays_where_it_lies.bad4` needs `apart(q, p, 1)`, which is not proven
+  --> tests/fail/what_is_looked_at_stays_where_it_lies.dream:54:5
+   |
+54 |     q.copy_from(p, 1);
+   |     ^^^^^^^^^^^^^^^^^
+   = `apart(...)` says that the two parts of memory have no place in common
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_looked_at_stays_where_it_lies.bad4` needs `ready(q, 1)`, which is not proven
+  --> tests/fail/what_is_looked_at_stays_where_it_lies.dream:56:9
+   |
+56 |     eat(q.load())
+   |         ^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_looked_at_stays_where_it_lies.bad5` needs `ready(p, 1)`, which is not proven
+  --> tests/fail/what_is_looked_at_stays_where_it_lies.dream:63:25
+   |
+63 |     for i in 0..n { eat(p.load()) }
+   |                         ^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_looked_at_stays_where_it_lies.bad6` needs `within(p, i / 2)`, which is not proven
+  --> tests/fail/what_is_looked_at_stays_where_it_lies.dream:70:25
+   |
+70 |     for i in 0..n { eat(p.add(i / 2).load()) }
+   |                         ^^^^^^^^^^^^
+   = `within(...)` says that the places of the pointer up to there belong to one object that is alive
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_looked_at_stays_where_it_lies.bad6` needs `ready(ptr_add(p, i / 2), 1)`, which is not proven
+  --> tests/fail/what_is_looked_at_stays_where_it_lies.dream:70:25
+   |
+70 |     for i in 0..n { eat(p.add(i / 2).load()) }
+   |                         ^^^^^^^^^^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_looked_at_stays_where_it_lies.bad7` needs `O keeps `owned(p, 8) && inside(p, 1) && ready(p, 1)` when passed`, which is not proven
+  --> tests/fail/what_is_looked_at_stays_where_it_lies.dream:80:14
+   |
+80 |     eat(move b)
+   |              ^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_looked_at_stays_where_it_lies.bad9` needs `O keeps `owned(p, 8) && inside(p, 1) && ready(p, 1)` when left`, which is not proven
+  --> tests/fail/what_is_looked_at_stays_where_it_lies.dream:85:1
+   |
+85 | {
+   | ^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_looked_at_stays_where_it_lies.bad10` needs `alone(p, 1)`, which is not proven
+  --> tests/fail/what_is_looked_at_stays_where_it_lies.dream:92:11
+   |
+92 |     x.p = p.place().p
+   |           ^^^^^^^^^
+   = `alone(...)` says that nobody else reads or writes the places while they are lent
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_looked_at_stays_where_it_lies.bad11` needs `O keeps `owned(p, 8) && inside(p, 1) && ready(p, 1)` when a field is written`, which is not proven
+  --> tests/fail/what_is_looked_at_stays_where_it_lies.dream:98:5
+   |
+98 |     p.place().p = q.peek().p
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_looked_at_stays_where_it_lies.bad12` needs `alone(p, 1)`, which is not proven
+   --> tests/fail/what_is_looked_at_stays_where_it_lies.dream:105:14
+    |
+105 |     drop_one(p.place().p)
+    |              ^^^^^^^^^
+    = `alone(...)` says that nobody else reads or writes the places while they are lent
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_looked_at_stays_where_it_lies.bad13` needs `owned(ptr_peek(p).p, 8) && inside(ptr_peek(p).p, 1)`, which is not proven
+   --> tests/fail/what_is_looked_at_stays_where_it_lies.dream:112:21
+    |
+112 |     for i in 0..n { drop_one(p.peek().p) }
+    |                     ^^^^^^^^^^^^^^^^^^^^
+    = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+    = `owned(...)` says that the memory was allocated with this size and is not freed yet
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_looked_at_stays_where_it_lies.bad13` needs `ready(p, 1)`, which is not proven
+   --> tests/fail/what_is_looked_at_stays_where_it_lies.dream:112:30
+    |
+112 |     for i in 0..n { drop_one(p.peek().p) }
+    |                              ^^^^^^^^
+    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+19 errors; `dream explain E0714` tells more

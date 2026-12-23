@@ -57,9 +57,10 @@ pub fn new_roster() -> Roster {
 
 @internal
 pub fn drop_roster(r: ptr<Roster>)
-    requires lent(r, 1)
+    requires ready(r, 1) && inside(r, 1)
 {
-    unmap_memory(r.peek().slots, r.peek().room * size_of<Entry>())
+    let was = r.load()
+    unmap_memory(was.slots, was.room * size_of<Entry>())
 }
 
 @inline
@@ -127,9 +128,9 @@ fn set(r: ptr<Roster>, hash: u64, last: u64, base: u64)
 fn grow(r: ptr<Roster>)
     requires lent(r, 1)
 {
-    let (old, room) = (r.peek().slots, r.peek().room)
-    let len = r.peek().len
-    r.store(Roster { slots: map_memory(room * 2 * size_of<Entry>()), room: room * 2, len })
+    let was = r.load()
+    let (old, room) = (was.slots, was.room)
+    r.store(Roster { slots: map_memory(room * 2 * size_of<Entry>()), room: room * 2, len: was.len })
     for i in 0..room
         invariant lent(r, 1)
     {
@@ -209,15 +210,15 @@ pub fn put_alarm(a: ptr<Alarms>, time: u64, hash: u64)
     requires lent(a, 1)
 {
     if a.peek().len == a.peek().room {
-        let (old, room) = (a.peek().at, a.peek().room)
+        let was = a.load()
+        let (old, room) = (was.at, was.room)
         let wanted = max(room * 2, 256)
         let fresh = map_memory(wanted * size_of<Alarm>())
         if room > 0 {
-            int_to_ptr<Alarm>(fresh).move_from(int_to_ptr<Alarm>(old), a.peek().len)
+            int_to_ptr<Alarm>(fresh).move_from(int_to_ptr<Alarm>(old), was.len)
             unmap_memory(old, room * size_of<Alarm>())
         }
-        let len = a.peek().len
-        a.store(Alarms { at: fresh, room: wanted, len })
+        a.store(Alarms { at: fresh, room: wanted, len: was.len })
     }
     var i = a.peek().len
     addr_of(a.place().len).store(i + 1)
@@ -263,7 +264,8 @@ pub fn take_alarm(a: ptr<Alarms>) -> Option<u64>
 pub fn drop_alarms(a: ptr<Alarms>)
     requires lent(a, 1)
 {
-    if a.peek().room > 0 { unmap_memory(a.peek().at, a.peek().room * size_of<Alarm>()) }
+    let was = a.load()
+    if was.room > 0 { unmap_memory(was.at, was.room * size_of<Alarm>()) }
     a.store(Alarms {})
 }
 
@@ -365,8 +367,9 @@ fn kind_of(class: usize) -> usize
 fn put_on(pile: ptr<Pile>, value: usize)
     requires lent(pile, 1)
 {
-    let (at, room, len) = (pile.peek().at, pile.peek().room, pile.peek().len)
+    let (room, len) = (pile.peek().room, pile.peek().len)
     if len == room {
+        let at = pile.load().at
         let wanted = max(room * 2, 512)
         let fresh = map_memory(wanted * size_of<usize>())
         if room > 0 {
@@ -391,7 +394,8 @@ fn take_from(pile: ptr<Pile>) -> usize
 fn drop_pile(pile: ptr<Pile>)
     requires lent(pile, 1)
 {
-    if pile.peek().room > 0 { unmap_memory(pile.peek().at, pile.peek().room * size_of<usize>()) }
+    let was = pile.load()
+    if was.room > 0 { unmap_memory(was.at, was.room * size_of<usize>()) }
     pile.store(Pile {})
 }
 

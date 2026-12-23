@@ -1,0 +1,145 @@
+@trusted
+
+use std.memory.{inside, lasting, owned, ready}
+
+pub struct O {
+    p: ptr<u64>,
+    n: usize
+    invariant owned(p, 8) && inside(p, 1) && ready(p, 1)
+}
+
+fn drop_one(p: ptr<u64>)
+    needs Alloc
+    requires owned(p, 8) && inside(p, 1)
+{
+    Alloc.free(p.cast<u8>(), 8, 8)
+}
+
+fn eat(move o: O)
+    needs Alloc
+{
+    drop_one(o.p)
+}
+
+fn bad1(p: ptr<O>)
+    needs Alloc
+    requires ready(p, 1) && inside(p, 1)
+{
+    drop_one(p.peek().p);
+    eat(p.load())
+}
+
+fn bad2(p: ptr<O>)
+    needs Alloc
+    requires ready(p, 1) && inside(p, 1)
+{
+    eat(p.load());
+    eat(p.load())
+}
+
+fn bad3(p: ptr<O>)
+    needs Alloc
+    requires ready(p, 1) && inside(p, 1)
+{
+    let q = p.peek().p;
+    drop_one(q);
+    let r = p.peek().p;
+    drop_one(r)
+}
+
+fn bad4(p: ptr<O>, q: ptr<O>)
+    needs Alloc
+    requires ready(p, 1) && inside(q, 1)
+{
+    q.copy_from(p, 1);
+    eat(p.load());
+    eat(q.load())
+}
+
+fn bad5(p: ptr<O>, n: usize)
+    needs Alloc
+    requires ready(p, n)
+{
+    for i in 0..n { eat(p.load()) }
+}
+
+fn bad6(p: ptr<O>, n: usize)
+    needs Alloc
+    requires ready(p, n)
+{
+    for i in 0..n { eat(p.add(i / 2).load()) }
+}
+
+fn bad7(p: ptr<O>)
+    needs Alloc
+    requires ready(p, 1)
+{
+    let a = p.load();
+    let b = p.load();
+    eat(move a);
+    eat(move b)
+}
+
+fn bad9(p: ptr<O>, mut x: O)
+    requires ready(p, 1)
+{
+    x.p = p.peek().p
+}
+
+fn bad10(p: ptr<O>, mut x: O)
+    requires ready(p, 1)
+{
+    x.p = p.place().p
+}
+
+fn bad11(p: ptr<O>, q: ptr<O>)
+    requires ready(p, 1) && inside(p, 1) && ready(q, 1) && inside(q, 1)
+{
+    p.place().p = q.peek().p
+}
+
+fn bad12(p: ptr<O>)
+    needs Alloc
+    requires ready(p, 1) && inside(p, 1)
+{
+    drop_one(p.place().p)
+}
+
+fn bad13(p: ptr<O>, n: usize)
+    needs Alloc
+    requires ready(p, 1) && inside(p, 1)
+{
+    for i in 0..n { drop_one(p.peek().p) }
+}
+
+fn good1(p: ptr<O>)
+    needs Alloc
+    requires ready(p, 1) && inside(p, 1)
+{
+    eat(p.load())
+}
+
+fn good2(p: ptr<O>) -> u64
+    requires ready(p, 1) && inside(p, 1)
+{
+    p.peek().p.load()
+}
+
+fn good3(p: ptr<O>) -> view O
+    requires lasting(p, 1)
+{
+    p.peek()
+}
+
+fn good4(p: ptr<O>)
+    needs Alloc
+    requires ready(p, 1) && inside(p, 1)
+{
+    let was = p.load()
+    let fresh = Alloc.alloc(64, 8).cast<u64>()
+    fresh.store(1)
+    p.store(O { p: fresh, n: 1 })
+    eat(move was)
+}
+
+fn main() {}

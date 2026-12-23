@@ -1025,8 +1025,8 @@ fn hear_text(s: ptr<Sheet>, unit: u32) {
         unit
     }
     if sheet(s).is_dead {
-        set(s, |mut s| s.is_dead = false)
         tell(s.address(), Composing { text: String.new(), from: 0, to: 0 })
+        set(s, |mut s| s.is_dead = false)
     }
     if c < 32 || c == 127 { return }
     let c = char.from_u32(c) else { return }

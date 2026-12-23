@@ -782,13 +782,17 @@ impl<'a, 'p> Exec<'a, 'p> {
         self.leaving = leaving;
     }
 
+    fn owe_result(&mut self, value: T, ret: Ty) {
+        let looks = self.o.memory.plain || matches!(ret.kind(), TyKind::View(_));
+        self.plainly(looks, |x| x.giving(!looks, |x| x.owe(value, ret, x.leaving, When::Returned, sym::EMPTY)));
+    }
     fn leave(&mut self, value: T) {
         let b = self.fr.body;
         if let Some(&(c, first)) = self.closures.last() {
             let ret = self.fr.subst(b.closures[c].ret);
             if self.guarded {
                 self.leave_values(When::Left);
-                self.giving(true, |x| x.owe(value, ret, x.leaving, When::Returned, sym::EMPTY));
+                self.owe_result(value, ret);
             }
             if self.o.memory.on && b.closures[c].kind != FnKind::Once {
                 self.gives_again(first, self.leaving, "run of this closure");
@@ -799,7 +803,8 @@ impl<'a, 'p> Exec<'a, 'p> {
         if self.guarded {
             self.leave_values(When::Left);
             let ret = self.o.sh.p.fns.get(&self.fr.def).map_or(b.exprs[b.value.0].ty, |s| if s.generator.is_some() { Ty::UNIT } else { s.ret });
-            self.giving(true, |x| x.owe(value, x.fr.subst(ret), x.leaving, When::Returned, sym::EMPTY));
+            let ret = self.fr.subst(ret);
+            self.owe_result(value, ret);
         } else {
             self.run_deferred(0);
         }
