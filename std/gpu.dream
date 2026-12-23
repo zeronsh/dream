@@ -1,5 +1,6 @@
 use std.c.Foreign
-use std.intrinsics.on_macos
+use std.direct
+use std.intrinsics.{on_macos, on_windows}
 use std.mem.Plain
 use std.metal
 use std.objc
@@ -39,36 +40,43 @@ fn nowhere() -> never { panic("this belongs to another system") }
 
 pub linear struct Gpu {
     metal: metal.Gpu? = None
+    direct: direct.Gpu? = None
     vulkan: vulkan.Gpu? = None
 }
 
 pub linear struct Pipeline {
     metal: metal.Pipeline? = None
+    direct: direct.Pipeline? = None
     vulkan: vulkan.Pipeline? = None
 }
 
 pub linear struct Texture {
     metal: metal.Texture? = None
+    direct: direct.Texture? = None
     vulkan: vulkan.Texture? = None
 }
 
 pub linear struct Commands {
     metal: metal.Commands? = None
+    direct: direct.Commands? = None
     vulkan: vulkan.Commands? = None
 }
 
 pub linear struct Pass {
     metal: metal.Pass? = None
+    direct: direct.Pass? = None
     vulkan: vulkan.Pass? = None
 }
 
 pub linear struct Layer {
     metal: metal.Layer? = None
+    direct: direct.Layer? = None
     vulkan: vulkan.Layer? = None
 }
 
 pub linear struct Picture {
     metal: metal.Picture? = None
+    direct: direct.Picture? = None
     vulkan: vulkan.Picture? = None
 }
 
@@ -78,6 +86,8 @@ impl Gpu {
     {
         if on_macos() {
             Some(Gpu { metal: Some(metal.Gpu.open()?) })
+        } else if on_windows() {
+            Some(Gpu { direct: Some(direct.Gpu.open()?) })
         } else {
             Some(Gpu { vulkan: Some(vulkan.Gpu.open()?) })
         }
@@ -87,6 +97,9 @@ impl Gpu {
     {
         if on_macos() {
             let Some(g) = self.metal else { nowhere() }
+            g.name()
+        } else if on_windows() {
+            let Some(g) = self.direct else { nowhere() }
             g.name()
         } else {
             let Some(g) = self.vulkan else { nowhere() }
@@ -99,6 +112,9 @@ impl Gpu {
         if on_macos() {
             let Some(g) = self.metal else { nowhere() }
             g.wait()
+        } else if on_windows() {
+            let Some(g) = self.direct else { nowhere() }
+            g.wait()
         } else {
             let Some(g) = self.vulkan else { nowhere() }
             g.wait()
@@ -108,13 +124,21 @@ impl Gpu {
         needs Foreign
     {
         if on_macos() {
-            let Gpu { metal: g_metal, vulkan: g_vulkan } = move self
+            let Gpu { metal: g_metal, direct: g_direct, vulkan: g_vulkan } = move self
+            if move g_direct is Some(other) { nowhere() }
             if move g_vulkan is Some(other) { nowhere() }
             let Some(g) = move g_metal else { nowhere() }
             g.close()
-        } else {
-            let Gpu { metal: g_metal, vulkan: g_vulkan } = move self
+        } else if on_windows() {
+            let Gpu { metal: g_metal, direct: g_direct, vulkan: g_vulkan } = move self
             if move g_metal is Some(other) { nowhere() }
+            if move g_vulkan is Some(other) { nowhere() }
+            let Some(g) = move g_direct else { nowhere() }
+            g.close()
+        } else {
+            let Gpu { metal: g_metal, direct: g_direct, vulkan: g_vulkan } = move self
+            if move g_metal is Some(other) { nowhere() }
+            if move g_direct is Some(other) { nowhere() }
             let Some(g) = move g_vulkan else { nowhere() }
             g.close()
         }
@@ -128,6 +152,13 @@ impl Gpu {
             let made = try metal_pipeline(g, program)
             match move made {
                 Ok(p) => return Pipeline { metal: Some(move p) }
+                Err(e) => fail Problem { reason: "{e}" }
+            }
+        } else if on_windows() {
+            let Some(g) = self.direct else { nowhere() }
+            let made = try direct_pipeline(g, program)
+            match move made {
+                Ok(p) => return Pipeline { direct: Some(move p) }
                 Err(e) => fail Problem { reason: "{e}" }
             }
         } else {
@@ -146,6 +177,10 @@ impl Gpu {
             let Some(g) = self.metal else { nowhere() }
             let made = g.texture(width, height, if format == Color { metal.Format.Color } else { metal.Format.Coverage })
             Texture { metal: Some(move made) }
+        } else if on_windows() {
+            let Some(g) = self.direct else { nowhere() }
+            let made = g.texture(width, height, if format == Color { direct.Format.Color } else { direct.Format.Coverage })
+            Texture { direct: Some(move made) }
         } else {
             let Some(g) = self.vulkan else { nowhere() }
             let made = g.texture(width, height, if format == Color { vulkan.Format.Color } else { vulkan.Format.Coverage })
@@ -159,6 +194,10 @@ impl Gpu {
             let Some(g) = self.metal else { nowhere() }
             let Some(t) = texture.metal else { nowhere() }
             g.read_texture(t)
+        } else if on_windows() {
+            let Some(g) = self.direct else { nowhere() }
+            let Some(t) = texture.direct else { nowhere() }
+            g.read_texture(t)
         } else {
             let Some(g) = self.vulkan else { nowhere() }
             let Some(t) = texture.vulkan else { nowhere() }
@@ -171,6 +210,9 @@ impl Gpu {
         if on_macos() {
             let Some(g) = self.metal else { nowhere() }
             Layer { metal: Some(g.layer(window)) }
+        } else if on_windows() {
+            let Some(g) = self.direct else { nowhere() }
+            Layer { direct: Some(g.layer(window)) }
         } else {
             let Some(g) = self.vulkan else { nowhere() }
             Layer { vulkan: Some(g.layer(window)) }
@@ -182,6 +224,9 @@ impl Gpu {
         if on_macos() {
             let Some(g) = self.metal else { nowhere() }
             Commands { metal: Some(g.begin()) }
+        } else if on_windows() {
+            let Some(g) = self.direct else { nowhere() }
+            Commands { direct: Some(g.begin()) }
         } else {
             let Some(g) = self.vulkan else { nowhere() }
             Commands { vulkan: Some(g.begin()) }
@@ -217,18 +262,38 @@ fn vulkan_pipeline(g: vulkan.Gpu, program: Program) -> vulkan.Pipeline
     })?
 }
 
+fn direct_pipeline(g: direct.Gpu, program: Program) -> direct.Pipeline
+    needs Foreign, Alloc
+    fails direct.Problem
+{
+    g.pipeline(program.direct, direct.Plan {
+        vertex: program.vertex_name,
+        fragment: program.fragment_name,
+        format: if program.format == Color { direct.Format.Color } else { direct.Format.Coverage },
+        blends: program.blends
+    })?
+}
+
 impl Pipeline {
     pub fn close(move self)
         needs Foreign
     {
         if on_macos() {
-            let Pipeline { metal: p_metal, vulkan: p_vulkan } = move self
+            let Pipeline { metal: p_metal, direct: p_direct, vulkan: p_vulkan } = move self
+            if move p_direct is Some(other) { nowhere() }
             if move p_vulkan is Some(other) { nowhere() }
             let Some(p) = move p_metal else { nowhere() }
             p.close()
-        } else {
-            let Pipeline { metal: p_metal, vulkan: p_vulkan } = move self
+        } else if on_windows() {
+            let Pipeline { metal: p_metal, direct: p_direct, vulkan: p_vulkan } = move self
             if move p_metal is Some(other) { nowhere() }
+            if move p_vulkan is Some(other) { nowhere() }
+            let Some(p) = move p_direct else { nowhere() }
+            p.close()
+        } else {
+            let Pipeline { metal: p_metal, direct: p_direct, vulkan: p_vulkan } = move self
+            if move p_metal is Some(other) { nowhere() }
+            if move p_direct is Some(other) { nowhere() }
             let Some(p) = move p_vulkan else { nowhere() }
             p.close()
         }
@@ -244,6 +309,11 @@ impl Texture {
                 Some(mut t) => t.write(x, y, width, height, bytes)
                 None => nowhere()
             }
+        } else if on_windows() {
+            match mut self.direct {
+                Some(mut t) => t.write(x, y, width, height, bytes)
+                None => nowhere()
+            }
         } else {
             match mut self.vulkan {
                 Some(mut t) => t.write(x, y, width, height, bytes)
@@ -255,13 +325,21 @@ impl Texture {
         needs Foreign
     {
         if on_macos() {
-            let Texture { metal: t_metal, vulkan: t_vulkan } = move self
+            let Texture { metal: t_metal, direct: t_direct, vulkan: t_vulkan } = move self
+            if move t_direct is Some(other) { nowhere() }
             if move t_vulkan is Some(other) { nowhere() }
             let Some(t) = move t_metal else { nowhere() }
             t.close()
-        } else {
-            let Texture { metal: t_metal, vulkan: t_vulkan } = move self
+        } else if on_windows() {
+            let Texture { metal: t_metal, direct: t_direct, vulkan: t_vulkan } = move self
             if move t_metal is Some(other) { nowhere() }
+            if move t_vulkan is Some(other) { nowhere() }
+            let Some(t) = move t_direct else { nowhere() }
+            t.close()
+        } else {
+            let Texture { metal: t_metal, direct: t_direct, vulkan: t_vulkan } = move self
+            if move t_metal is Some(other) { nowhere() }
+            if move t_direct is Some(other) { nowhere() }
             let Some(t) = move t_vulkan else { nowhere() }
             t.close()
         }
@@ -277,6 +355,11 @@ impl Layer {
                 Some(mut l) => Some(Picture { metal: Some(l.next(width, height, scale)?) })
                 None => nowhere()
             }
+        } else if on_windows() {
+            match mut self.direct {
+                Some(mut l) => Some(Picture { direct: Some(l.next(width, height, scale)?) })
+                None => nowhere()
+            }
         } else {
             match mut self.vulkan {
                 Some(mut l) => Some(Picture { vulkan: Some(l.next(width, height, scale)?) })
@@ -288,13 +371,21 @@ impl Layer {
         needs Foreign
     {
         if on_macos() {
-            let Layer { metal: l_metal, vulkan: l_vulkan } = move self
+            let Layer { metal: l_metal, direct: l_direct, vulkan: l_vulkan } = move self
+            if move l_direct is Some(other) { nowhere() }
             if move l_vulkan is Some(other) { nowhere() }
             let Some(l) = move l_metal else { nowhere() }
             l.close()
-        } else {
-            let Layer { metal: l_metal, vulkan: l_vulkan } = move self
+        } else if on_windows() {
+            let Layer { metal: l_metal, direct: l_direct, vulkan: l_vulkan } = move self
             if move l_metal is Some(other) { nowhere() }
+            if move l_vulkan is Some(other) { nowhere() }
+            let Some(l) = move l_direct else { nowhere() }
+            l.close()
+        } else {
+            let Layer { metal: l_metal, direct: l_direct, vulkan: l_vulkan } = move self
+            if move l_metal is Some(other) { nowhere() }
+            if move l_direct is Some(other) { nowhere() }
             let Some(l) = move l_vulkan else { nowhere() }
             l.close()
         }
@@ -306,14 +397,23 @@ impl Commands {
         needs Foreign
     {
         if on_macos() {
-            let Commands { metal: c_metal, vulkan: c_vulkan } = move self
+            let Commands { metal: c_metal, direct: c_direct, vulkan: c_vulkan } = move self
+            if move c_direct is Some(other) { nowhere() }
             if move c_vulkan is Some(other) { nowhere() }
             let Some(c) = move c_metal else { nowhere() }
             let Some(t) = into.metal else { nowhere() }
             Pass { metal: Some(c.draw(t, clear)) }
-        } else {
-            let Commands { metal: c_metal, vulkan: c_vulkan } = move self
+        } else if on_windows() {
+            let Commands { metal: c_metal, direct: c_direct, vulkan: c_vulkan } = move self
             if move c_metal is Some(other) { nowhere() }
+            if move c_vulkan is Some(other) { nowhere() }
+            let Some(c) = move c_direct else { nowhere() }
+            let Some(t) = into.direct else { nowhere() }
+            Pass { direct: Some(c.draw(t, clear)) }
+        } else {
+            let Commands { metal: c_metal, direct: c_direct, vulkan: c_vulkan } = move self
+            if move c_metal is Some(other) { nowhere() }
+            if move c_direct is Some(other) { nowhere() }
             let Some(c) = move c_vulkan else { nowhere() }
             let Some(t) = into.vulkan else { nowhere() }
             Pass { vulkan: Some(c.draw(t, clear)) }
@@ -323,14 +423,23 @@ impl Commands {
         needs Foreign
     {
         if on_macos() {
-            let Commands { metal: c_metal, vulkan: c_vulkan } = move self
+            let Commands { metal: c_metal, direct: c_direct, vulkan: c_vulkan } = move self
+            if move c_direct is Some(other) { nowhere() }
             if move c_vulkan is Some(other) { nowhere() }
             let Some(c) = move c_metal else { nowhere() }
             let Some(p) = into.metal else { nowhere() }
             Pass { metal: Some(c.draw_picture(p, clear)) }
-        } else {
-            let Commands { metal: c_metal, vulkan: c_vulkan } = move self
+        } else if on_windows() {
+            let Commands { metal: c_metal, direct: c_direct, vulkan: c_vulkan } = move self
             if move c_metal is Some(other) { nowhere() }
+            if move c_vulkan is Some(other) { nowhere() }
+            let Some(c) = move c_direct else { nowhere() }
+            let Some(p) = into.direct else { nowhere() }
+            Pass { direct: Some(c.draw_picture(p, clear)) }
+        } else {
+            let Commands { metal: c_metal, direct: c_direct, vulkan: c_vulkan } = move self
+            if move c_metal is Some(other) { nowhere() }
+            if move c_direct is Some(other) { nowhere() }
             let Some(c) = move c_vulkan else { nowhere() }
             let Some(p) = into.vulkan else { nowhere() }
             Pass { vulkan: Some(c.draw_picture(p, clear)) }
@@ -340,13 +449,21 @@ impl Commands {
         needs Foreign
     {
         if on_macos() {
-            let Commands { metal: c_metal, vulkan: c_vulkan } = move self
+            let Commands { metal: c_metal, direct: c_direct, vulkan: c_vulkan } = move self
+            if move c_direct is Some(other) { nowhere() }
             if move c_vulkan is Some(other) { nowhere() }
             let Some(c) = move c_metal else { nowhere() }
             c.send()
-        } else {
-            let Commands { metal: c_metal, vulkan: c_vulkan } = move self
+        } else if on_windows() {
+            let Commands { metal: c_metal, direct: c_direct, vulkan: c_vulkan } = move self
             if move c_metal is Some(other) { nowhere() }
+            if move c_vulkan is Some(other) { nowhere() }
+            let Some(c) = move c_direct else { nowhere() }
+            c.send()
+        } else {
+            let Commands { metal: c_metal, direct: c_direct, vulkan: c_vulkan } = move self
+            if move c_metal is Some(other) { nowhere() }
+            if move c_direct is Some(other) { nowhere() }
             let Some(c) = move c_vulkan else { nowhere() }
             c.send()
         }
@@ -355,19 +472,33 @@ impl Commands {
         needs Foreign
     {
         if on_macos() {
-            let Commands { metal: c_metal, vulkan: c_vulkan } = move self
+            let Commands { metal: c_metal, direct: c_direct, vulkan: c_vulkan } = move self
+            if move c_direct is Some(other) { nowhere() }
             if move c_vulkan is Some(other) { nowhere() }
             let Some(c) = move c_metal else { nowhere() }
-            let Picture { metal: p_metal, vulkan: p_vulkan } = move picture
+            let Picture { metal: p_metal, direct: p_direct, vulkan: p_vulkan } = move picture
+            if move p_direct is Some(other) { nowhere() }
             if move p_vulkan is Some(other) { nowhere() }
             let Some(p) = move p_metal else { nowhere() }
             c.show(move p)
-        } else {
-            let Commands { metal: c_metal, vulkan: c_vulkan } = move self
+        } else if on_windows() {
+            let Commands { metal: c_metal, direct: c_direct, vulkan: c_vulkan } = move self
             if move c_metal is Some(other) { nowhere() }
-            let Some(c) = move c_vulkan else { nowhere() }
-            let Picture { metal: p_metal, vulkan: p_vulkan } = move picture
+            if move c_vulkan is Some(other) { nowhere() }
+            let Some(c) = move c_direct else { nowhere() }
+            let Picture { metal: p_metal, direct: p_direct, vulkan: p_vulkan } = move picture
             if move p_metal is Some(other) { nowhere() }
+            if move p_vulkan is Some(other) { nowhere() }
+            let Some(p) = move p_direct else { nowhere() }
+            c.show(move p)
+        } else {
+            let Commands { metal: c_metal, direct: c_direct, vulkan: c_vulkan } = move self
+            if move c_metal is Some(other) { nowhere() }
+            if move c_direct is Some(other) { nowhere() }
+            let Some(c) = move c_vulkan else { nowhere() }
+            let Picture { metal: p_metal, direct: p_direct, vulkan: p_vulkan } = move picture
+            if move p_metal is Some(other) { nowhere() }
+            if move p_direct is Some(other) { nowhere() }
             let Some(p) = move p_vulkan else { nowhere() }
             c.show(move p)
         }
@@ -381,6 +512,12 @@ impl Pass {
         if on_macos() {
             let Some(k) = pipeline.metal else { nowhere() }
             match mut self.metal {
+                Some(mut p) => p.use_pipeline(k)
+                None => nowhere()
+            }
+        } else if on_windows() {
+            let Some(k) = pipeline.direct else { nowhere() }
+            match mut self.direct {
                 Some(mut p) => p.use_pipeline(k)
                 None => nowhere()
             }
@@ -400,6 +537,11 @@ impl Pass {
                 Some(mut p) => p.give(at, items)
                 None => nowhere()
             }
+        } else if on_windows() {
+            match mut self.direct {
+                Some(mut p) => p.give(at, items)
+                None => nowhere()
+            }
         } else {
             match mut self.vulkan {
                 Some(mut p) => p.give(at, items)
@@ -413,6 +555,12 @@ impl Pass {
         if on_macos() {
             let Some(t) = texture.metal else { nowhere() }
             match mut self.metal {
+                Some(mut p) => p.give_texture(at, t)
+                None => nowhere()
+            }
+        } else if on_windows() {
+            let Some(t) = texture.direct else { nowhere() }
+            match mut self.direct {
                 Some(mut p) => p.give_texture(at, t)
                 None => nowhere()
             }
@@ -432,6 +580,11 @@ impl Pass {
                 Some(mut p) => p.only_in(x, y, width, height)
                 None => nowhere()
             }
+        } else if on_windows() {
+            match mut self.direct {
+                Some(mut p) => p.only_in(x, y, width, height)
+                None => nowhere()
+            }
         } else {
             match mut self.vulkan {
                 Some(mut p) => p.only_in(x, y, width, height)
@@ -444,6 +597,11 @@ impl Pass {
     {
         if on_macos() {
             match mut self.metal {
+                Some(mut p) => p.triangles(vertices, copies)
+                None => nowhere()
+            }
+        } else if on_windows() {
+            match mut self.direct {
                 Some(mut p) => p.triangles(vertices, copies)
                 None => nowhere()
             }
@@ -462,6 +620,11 @@ impl Pass {
                 Some(mut p) => p.strip(vertices, copies)
                 None => nowhere()
             }
+        } else if on_windows() {
+            match mut self.direct {
+                Some(mut p) => p.strip(vertices, copies)
+                None => nowhere()
+            }
         } else {
             match mut self.vulkan {
                 Some(mut p) => p.strip(vertices, copies)
@@ -473,13 +636,21 @@ impl Pass {
         needs Foreign
     {
         if on_macos() {
-            let Pass { metal: p_metal, vulkan: p_vulkan } = move self
+            let Pass { metal: p_metal, direct: p_direct, vulkan: p_vulkan } = move self
+            if move p_direct is Some(other) { nowhere() }
             if move p_vulkan is Some(other) { nowhere() }
             let Some(p) = move p_metal else { nowhere() }
             Commands { metal: Some(p.end()) }
-        } else {
-            let Pass { metal: p_metal, vulkan: p_vulkan } = move self
+        } else if on_windows() {
+            let Pass { metal: p_metal, direct: p_direct, vulkan: p_vulkan } = move self
             if move p_metal is Some(other) { nowhere() }
+            if move p_vulkan is Some(other) { nowhere() }
+            let Some(p) = move p_direct else { nowhere() }
+            Commands { direct: Some(p.end()) }
+        } else {
+            let Pass { metal: p_metal, direct: p_direct, vulkan: p_vulkan } = move self
+            if move p_metal is Some(other) { nowhere() }
+            if move p_direct is Some(other) { nowhere() }
             let Some(p) = move p_vulkan else { nowhere() }
             Commands { vulkan: Some(p.end()) }
         }

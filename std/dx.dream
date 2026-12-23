@@ -1,0 +1,507 @@
+@trusted
+
+use std.c.{Foreign, Function}
+use std.com.method
+
+@internal
+pub fn query_interface(this: usize, id: usize, into: usize) -> i32
+    needs Foreign
+{
+    let f: Function<(usize, usize, usize), i32> = method(this, 0)
+    f.call((this, id, into))
+}
+
+@internal
+pub fn device_create_command_queue(this: usize, desc: usize, riid: usize, command_queue: usize) -> i32
+    needs Foreign
+{
+    let f: Function<(usize, usize, usize, usize), i32> = method(this, 8)
+    f.call((this, desc, riid, command_queue))
+}
+
+@internal
+pub fn device_create_command_allocator(this: usize, type_: i32, riid: usize, command_allocator: usize) -> i32
+    needs Foreign
+{
+    let f: Function<(usize, i32, usize, usize), i32> = method(this, 9)
+    f.call((this, type_, riid, command_allocator))
+}
+
+@internal
+pub fn device_create_graphics_pipeline_state(this: usize, desc: usize, riid: usize, pipeline_state: usize) -> i32
+    needs Foreign
+{
+    let f: Function<(usize, usize, usize, usize), i32> = method(this, 10)
+    f.call((this, desc, riid, pipeline_state))
+}
+
+@internal
+pub fn device_create_compute_pipeline_state(this: usize, desc: usize, riid: usize, pipeline_state: usize) -> i32
+    needs Foreign
+{
+    let f: Function<(usize, usize, usize, usize), i32> = method(this, 11)
+    f.call((this, desc, riid, pipeline_state))
+}
+
+@internal
+pub fn device_create_command_list(this: usize, node_mask: u32, type_: i32, command_allocator: usize, initial_pipeline_state: usize, riid: usize, command_list: usize) -> i32
+    needs Foreign
+{
+    let f: Function<(usize, u32, i32, usize, usize, usize, usize), i32> = method(this, 12)
+    f.call((this, node_mask, type_, command_allocator, initial_pipeline_state, riid, command_list))
+}
+
+@internal
+pub fn device_create_descriptor_heap(this: usize, desc: usize, riid: usize, descriptor_heap: usize) -> i32
+    needs Foreign
+{
+    let f: Function<(usize, usize, usize, usize), i32> = method(this, 14)
+    f.call((this, desc, riid, descriptor_heap))
+}
+
+@internal
+pub fn device_get_descriptor_handle_increment_size(this: usize, descriptor_heap_type: i32) -> u32
+    needs Foreign
+{
+    let f: Function<(usize, i32), u32> = method(this, 15)
+    f.call((this, descriptor_heap_type))
+}
+
+@internal
+pub fn device_create_root_signature(this: usize, node_mask: u32, bytecode: usize, bytecode_length: usize, riid: usize, root_signature: usize) -> i32
+    needs Foreign
+{
+    let f: Function<(usize, u32, usize, usize, usize, usize), i32> = method(this, 16)
+    f.call((this, node_mask, bytecode, bytecode_length, riid, root_signature))
+}
+
+@internal
+pub fn device_create_shader_resource_view(this: usize, resource: usize, desc: usize, descriptor: usize)
+    needs Foreign
+{
+    let f: Function<(usize, usize, usize, usize), ()> = method(this, 18)
+    f.call((this, resource, desc, descriptor))
+}
+
+@internal
+pub fn device_create_unordered_access_view(this: usize, resource: usize, counter_resource: usize, desc: usize, descriptor: usize)
+    needs Foreign
+{
+    let f: Function<(usize, usize, usize, usize, usize), ()> = method(this, 19)
+    f.call((this, resource, counter_resource, desc, descriptor))
+}
+
+@internal
+pub fn device_create_render_target_view(this: usize, resource: usize, desc: usize, descriptor: usize)
+    needs Foreign
+{
+    let f: Function<(usize, usize, usize, usize), ()> = method(this, 20)
+    f.call((this, resource, desc, descriptor))
+}
+
+@internal
+pub fn device_create_committed_resource(this: usize, heap_properties: usize, heap_flags: i32, desc: usize, initial_state: i32, optimized_clear_value: usize, riid: usize, resource: usize) -> i32
+    needs Foreign
+{
+    let f: Function<(usize, usize, i32, usize, i32, usize, usize, usize), i32> = method(this, 27)
+    f.call((this, heap_properties, heap_flags, desc, initial_state, optimized_clear_value, riid, resource))
+}
+
+@internal
+pub fn device_create_fence(this: usize, initial_value: u64, flags: i32, riid: usize, fence: usize) -> i32
+    needs Foreign
+{
+    let f: Function<(usize, u64, i32, usize, usize), i32> = method(this, 36)
+    f.call((this, initial_value, flags, riid, fence))
+}
+
+@internal
+pub fn device_get_device_removed_reason(this: usize) -> i32
+    needs Foreign
+{
+    let f: Function<(usize,), i32> = method(this, 37)
+    f.call((this,))
+}
+
+@internal
+pub fn command_queue_execute_command_lists(this: usize, command_list_count: u32, command_lists: usize)
+    needs Foreign
+{
+    let f: Function<(usize, u32, usize), ()> = method(this, 10)
+    f.call((this, command_list_count, command_lists))
+}
+
+@internal
+pub fn command_queue_signal(this: usize, fence: usize, value: u64) -> i32
+    needs Foreign
+{
+    let f: Function<(usize, usize, u64), i32> = method(this, 14)
+    f.call((this, fence, value))
+}
+
+@internal
+pub fn command_allocator_reset(this: usize) -> i32
+    needs Foreign
+{
+    let f: Function<(usize,), i32> = method(this, 8)
+    f.call((this,))
+}
+
+@internal
+pub fn fence_get_completed_value(this: usize) -> u64
+    needs Foreign
+{
+    let f: Function<(usize,), u64> = method(this, 8)
+    f.call((this,))
+}
+
+@internal
+pub fn fence_set_event_on_completion(this: usize, value: u64, event: usize) -> i32
+    needs Foreign
+{
+    let f: Function<(usize, u64, usize), i32> = method(this, 9)
+    f.call((this, value, event))
+}
+
+@internal
+pub fn descriptor_heap_get_cpu_descriptor_handle_for_heap_start(this: usize, into: usize)
+    needs Foreign
+{
+    let f: Function<(usize, usize), ()> = method(this, 9)
+    f.call((this, into))
+}
+
+@internal
+pub fn descriptor_heap_get_gpu_descriptor_handle_for_heap_start(this: usize, into: usize)
+    needs Foreign
+{
+    let f: Function<(usize, usize), ()> = method(this, 10)
+    f.call((this, into))
+}
+
+@internal
+pub fn resource_map(this: usize, sub_resource: u32, read_range: usize, data: usize) -> i32
+    needs Foreign
+{
+    let f: Function<(usize, u32, usize, usize), i32> = method(this, 8)
+    f.call((this, sub_resource, read_range, data))
+}
+
+@internal
+pub fn resource_unmap(this: usize, sub_resource: u32, written_range: usize)
+    needs Foreign
+{
+    let f: Function<(usize, u32, usize), ()> = method(this, 9)
+    f.call((this, sub_resource, written_range))
+}
+
+@internal
+pub fn resource_get_gpu_virtual_address(this: usize) -> u64
+    needs Foreign
+{
+    let f: Function<(usize,), u64> = method(this, 11)
+    f.call((this,))
+}
+
+@internal
+pub fn graphics_command_list_close(this: usize) -> i32
+    needs Foreign
+{
+    let f: Function<(usize,), i32> = method(this, 9)
+    f.call((this,))
+}
+
+@internal
+pub fn graphics_command_list_reset(this: usize, allocator: usize, initial_state: usize) -> i32
+    needs Foreign
+{
+    let f: Function<(usize, usize, usize), i32> = method(this, 10)
+    f.call((this, allocator, initial_state))
+}
+
+@internal
+pub fn graphics_command_list_draw_instanced(this: usize, vertex_count_per_instance: u32, instance_count: u32, start_vertex_location: u32, start_instance_location: u32)
+    needs Foreign
+{
+    let f: Function<(usize, u32, u32, u32, u32), ()> = method(this, 12)
+    f.call((this, vertex_count_per_instance, instance_count, start_vertex_location, start_instance_location))
+}
+
+@internal
+pub fn graphics_command_list_dispatch(this: usize, x: u32, u: u32, z: u32)
+    needs Foreign
+{
+    let f: Function<(usize, u32, u32, u32), ()> = method(this, 14)
+    f.call((this, x, u, z))
+}
+
+@internal
+pub fn graphics_command_list_copy_buffer_region(this: usize, dst_buffer: usize, dst_offset: u64, src_buffer: usize, src_offset: u64, byte_count: u64)
+    needs Foreign
+{
+    let f: Function<(usize, usize, u64, usize, u64, u64), ()> = method(this, 15)
+    f.call((this, dst_buffer, dst_offset, src_buffer, src_offset, byte_count))
+}
+
+@internal
+pub fn graphics_command_list_copy_texture_region(this: usize, dst: usize, dst_x: u32, dst_y: u32, dst_z: u32, src: usize, src_box: usize)
+    needs Foreign
+{
+    let f: Function<(usize, usize, u32, u32, u32, usize, usize), ()> = method(this, 16)
+    f.call((this, dst, dst_x, dst_y, dst_z, src, src_box))
+}
+
+@internal
+pub fn graphics_command_list_ia_set_primitive_topology(this: usize, primitive_topology: i32)
+    needs Foreign
+{
+    let f: Function<(usize, i32), ()> = method(this, 20)
+    f.call((this, primitive_topology))
+}
+
+@internal
+pub fn graphics_command_list_rs_set_viewports(this: usize, viewport_count: u32, viewports: usize)
+    needs Foreign
+{
+    let f: Function<(usize, u32, usize), ()> = method(this, 21)
+    f.call((this, viewport_count, viewports))
+}
+
+@internal
+pub fn graphics_command_list_rs_set_scissor_rects(this: usize, rect_count: u32, rects: usize)
+    needs Foreign
+{
+    let f: Function<(usize, u32, usize), ()> = method(this, 22)
+    f.call((this, rect_count, rects))
+}
+
+@internal
+pub fn graphics_command_list_set_pipeline_state(this: usize, pipeline_state: usize)
+    needs Foreign
+{
+    let f: Function<(usize, usize), ()> = method(this, 25)
+    f.call((this, pipeline_state))
+}
+
+@internal
+pub fn graphics_command_list_resource_barrier(this: usize, barrier_count: u32, barriers: usize)
+    needs Foreign
+{
+    let f: Function<(usize, u32, usize), ()> = method(this, 26)
+    f.call((this, barrier_count, barriers))
+}
+
+@internal
+pub fn graphics_command_list_set_descriptor_heaps(this: usize, heap_count: u32, heaps: usize)
+    needs Foreign
+{
+    let f: Function<(usize, u32, usize), ()> = method(this, 28)
+    f.call((this, heap_count, heaps))
+}
+
+@internal
+pub fn graphics_command_list_set_compute_root_signature(this: usize, root_signature: usize)
+    needs Foreign
+{
+    let f: Function<(usize, usize), ()> = method(this, 29)
+    f.call((this, root_signature))
+}
+
+@internal
+pub fn graphics_command_list_set_graphics_root_signature(this: usize, root_signature: usize)
+    needs Foreign
+{
+    let f: Function<(usize, usize), ()> = method(this, 30)
+    f.call((this, root_signature))
+}
+
+@internal
+pub fn graphics_command_list_set_compute_root_descriptor_table(this: usize, root_parameter_index: u32, base_descriptor: u64)
+    needs Foreign
+{
+    let f: Function<(usize, u32, u64), ()> = method(this, 31)
+    f.call((this, root_parameter_index, base_descriptor))
+}
+
+@internal
+pub fn graphics_command_list_set_graphics_root_descriptor_table(this: usize, root_parameter_index: u32, base_descriptor: u64)
+    needs Foreign
+{
+    let f: Function<(usize, u32, u64), ()> = method(this, 32)
+    f.call((this, root_parameter_index, base_descriptor))
+}
+
+@internal
+pub fn graphics_command_list_set_compute_root_bit_constants(this: usize, root_parameter_index: u32, constant_count: u32, data: usize, dst_offset: u32)
+    needs Foreign
+{
+    let f: Function<(usize, u32, u32, usize, u32), ()> = method(this, 35)
+    f.call((this, root_parameter_index, constant_count, data, dst_offset))
+}
+
+@internal
+pub fn graphics_command_list_set_graphics_root_bit_constants(this: usize, root_parameter_index: u32, constant_count: u32, data: usize, dst_offset: u32)
+    needs Foreign
+{
+    let f: Function<(usize, u32, u32, usize, u32), ()> = method(this, 36)
+    f.call((this, root_parameter_index, constant_count, data, dst_offset))
+}
+
+@internal
+pub fn graphics_command_list_set_graphics_root_shader_resource_view(this: usize, root_parameter_index: u32, address: u64)
+    needs Foreign
+{
+    let f: Function<(usize, u32, u64), ()> = method(this, 40)
+    f.call((this, root_parameter_index, address))
+}
+
+@internal
+pub fn graphics_command_list_set_compute_root_shader_resource_view(this: usize, root_parameter_index: u32, address: u64)
+    needs Foreign
+{
+    let f: Function<(usize, u32, u64), ()> = method(this, 39)
+    f.call((this, root_parameter_index, address))
+}
+
+@internal
+pub fn graphics_command_list_set_compute_root_unordered_access_view(this: usize, root_parameter_index: u32, address: u64)
+    needs Foreign
+{
+    let f: Function<(usize, u32, u64), ()> = method(this, 41)
+    f.call((this, root_parameter_index, address))
+}
+
+@internal
+pub fn graphics_command_list_om_set_render_targets(this: usize, render_target_descriptor_count: u32, render_target_descriptors: usize, single_descriptor_handle: i32, depth_stencil_descriptor: usize)
+    needs Foreign
+{
+    let f: Function<(usize, u32, usize, i32, usize), ()> = method(this, 46)
+    f.call((this, render_target_descriptor_count, render_target_descriptors, single_descriptor_handle, depth_stencil_descriptor))
+}
+
+@internal
+pub fn graphics_command_list_clear_render_target_view(this: usize, rtv: usize, color: usize, rect_count: u32, rects: usize)
+    needs Foreign
+{
+    let f: Function<(usize, usize, usize, u32, usize), ()> = method(this, 48)
+    f.call((this, rtv, color, rect_count, rects))
+}
+
+@internal
+pub fn blob_get_buffer_pointer(this: usize) -> usize
+    needs Foreign
+{
+    let f: Function<(usize,), usize> = method(this, 3)
+    f.call((this,))
+}
+
+@internal
+pub fn blob_get_buffer_size(this: usize) -> usize
+    needs Foreign
+{
+    let f: Function<(usize,), usize> = method(this, 4)
+    f.call((this,))
+}
+
+@internal
+pub fn factory_enum_adapters1(this: usize, adapter: u32, pp_adapter: usize) -> i32
+    needs Foreign
+{
+    let f: Function<(usize, u32, usize), i32> = method(this, 12)
+    f.call((this, adapter, pp_adapter))
+}
+
+@internal
+pub fn factory_create_swap_chain_for_hwnd(this: usize, p_device: usize, h_wnd: usize, p_desc: usize, p_fullscreen_desc: usize, p_restrict_to_output: usize, pp_swap_chain: usize) -> i32
+    needs Foreign
+{
+    let f: Function<(usize, usize, usize, usize, usize, usize, usize), i32> = method(this, 15)
+    f.call((this, p_device, h_wnd, p_desc, p_fullscreen_desc, p_restrict_to_output, pp_swap_chain))
+}
+
+@internal
+pub fn factory_make_window_association(this: usize, window: usize, flags: u32) -> i32
+    needs Foreign
+{
+    let f: Function<(usize, usize, u32), i32> = method(this, 8)
+    f.call((this, window, flags))
+}
+
+@internal
+pub fn adapter_get_desc1(this: usize, p_desc: usize) -> i32
+    needs Foreign
+{
+    let f: Function<(usize, usize), i32> = method(this, 10)
+    f.call((this, p_desc))
+}
+
+@internal
+pub fn swap_chain_present(this: usize, sync_interval: u32, flags: u32) -> i32
+    needs Foreign
+{
+    let f: Function<(usize, u32, u32), i32> = method(this, 8)
+    f.call((this, sync_interval, flags))
+}
+
+@internal
+pub fn swap_chain_get_buffer(this: usize, buffer_idx: u32, riid: usize, surface: usize) -> i32
+    needs Foreign
+{
+    let f: Function<(usize, u32, usize, usize), i32> = method(this, 9)
+    f.call((this, buffer_idx, riid, surface))
+}
+
+@internal
+pub fn swap_chain_resize_buffers(this: usize, buffer_count: u32, width: u32, height: u32, format: i32, flags: u32) -> i32
+    needs Foreign
+{
+    let f: Function<(usize, u32, u32, u32, i32, u32), i32> = method(this, 13)
+    f.call((this, buffer_count, width, height, format, flags))
+}
+
+@internal
+pub fn swap_chain_set_maximum_frame_latency(this: usize, max_latency: u32) -> i32
+    needs Foreign
+{
+    let f: Function<(usize, u32), i32> = method(this, 31)
+    f.call((this, max_latency))
+}
+
+@internal
+pub fn swap_chain_get_frame_latency_waitable_object(this: usize) -> usize
+    needs Foreign
+{
+    let f: Function<(usize,), usize> = method(this, 33)
+    f.call((this,))
+}
+
+@internal
+pub fn swap_chain_get_current_back_buffer_index(this: usize) -> u32
+    needs Foreign
+{
+    let f: Function<(usize,), u32> = method(this, 36)
+    f.call((this,))
+}
+
+@internal
+pub const DEVICE: [u32; 4] = [0x189819f1, 0x4b571db6, 0x211854be, 0xf7859b33]
+@internal
+pub const COMMAND_QUEUE: [u32; 4] = [0x0ec870a6, 0x4c225d7e, 0xaa5bfc8c, 0xed1676e0]
+@internal
+pub const COMMAND_ALLOCATOR: [u32; 4] = [0x6102dee4, 0x4b09af59, 0x4db499b9, 0x249bf073]
+@internal
+pub const FENCE: [u32; 4] = [0x0a753dcf, 0x4b91c4d8, 0x5abef6ad, 0x765ad960]
+@internal
+pub const DESCRIPTOR_HEAP: [u32; 4] = [0x8efb471d, 0x4f49616c, 0x7b12f790, 0x51fa63b7]
+@internal
+pub const RESOURCE: [u32; 4] = [0x696442be, 0x4059a72e, 0x5c5b79bc, 0xad0f0498]
+@internal
+pub const GRAPHICS_COMMAND_LIST: [u32; 4] = [0x5b160d0f, 0x4185ac1b, 0xaeb3a88b, 0x55a4a542]
+@internal
+pub const ROOT_SIGNATURE: [u32; 4] = [0xc54a6b66, 0x4ee872df, 0x46a9e58b, 0x149242a1]
+@internal
+pub const PIPELINE_STATE: [u32; 4] = [0x765a30f3, 0x4c6ff624, 0xe9ac28a8, 0x45246248]
+@internal
+pub const FACTORY2: [u32; 4] = [0x50c83a1c, 0x4c48e072, 0x3036b087, 0xd0a636fa]
+@internal
+pub const SWAP_CHAIN3: [u32; 4] = [0x94d99bdb, 0x4ab0f1f8, 0xa07d36b2, 0xb1da0e17]
