@@ -171,7 +171,7 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     } else {
         let names_of_sections = file.add(Section { name: ".shstrtab", kind: SHT_STRTAB, size: names.len() as u64, align: 1, ..Default::default() });
         let table = file.next.next_multiple_of(8);
-        put_ehdr(&mut image, ET_EXEC, machine(p.target.arch).number, m.text[0], count_of_segments, file.sections.len(), table);
+        put_ehdr(&mut image, ET_EXEC, &machine(p.target.arch), m.text[0], count_of_segments, file.sections.len(), table);
         let segment = |flags, offset, address, file_size, memory_size| Segment { kind: PT_LOAD, flags, offset, address, file_size, memory_size, align: LOOSE };
         put_phdr(&mut image, &segment(PF_R | PF_X, text_offset, m.text[0], text.size, text.size));
         put_phdr(&mut image, &segment(PF_R, readonly_offset, m.readonly[0], plan.readonly_size, plan.readonly_size));

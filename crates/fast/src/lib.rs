@@ -2,11 +2,12 @@ mod a64;
 mod analyze;
 mod calls;
 mod edges;
-#[cfg(any(all(target_arch = "x86_64", target_os = "linux"), all(target_arch = "aarch64", any(target_os = "linux", target_os = "macos"))))]
+#[cfg(any(all(any(target_arch = "x86_64", target_arch = "riscv64"), target_os = "linux"), all(target_arch = "aarch64", any(target_os = "linux", target_os = "macos"))))]
 pub mod jit;
 mod machine;
 mod origins;
 mod regs;
+mod rv64;
 mod x64;
 
 pub use origins::{Cause, Held, Origin, Origins, compile_with_origins};
@@ -36,12 +37,14 @@ pub fn compile_for(target: Target, m: &Module, id: FuncId, f: &Function) -> Code
         let target_of_entry = f.answers_interrupt().expect("the verifier has seen that it only calls");
         return match target.arch {
             Arch::A64 => dream_a64::interrupt::entry(target_of_entry, u64::MAX),
-            _ => dream_x64::interrupt::entry(target_of_entry, u64::MAX, f.sig.params.len() > 1, false),
+            Arch::X64 => dream_x64::interrupt::entry(target_of_entry, u64::MAX, f.sig.params.len() > 1, false),
+            _ => unreachable!("no program for {target} answers interrupts by itself"),
         };
     }
     match target.arch {
         Arch::X64 => compile_with::<x64::X64>(m, id, f, target),
         Arch::A64 => compile_with::<a64::A64>(m, id, f, target),
+        Arch::Rv64 => compile_with::<rv64::Rv64>(m, id, f, target),
         Arch::Wasm32 => unreachable!("a WebAssembly module is not written by this part of the compiler"),
     }
 }
@@ -240,7 +243,7 @@ where
         for k in 0..self.traps.len() {
             let (l, code, span) = self.traps[k];
             self.a.bind(l);
-            self.note_trap(k, frame.skip);
+            self.note_trap(k);
             self.a.trap(code, span);
         }
         if cfg!(debug_assertions) {
@@ -251,8 +254,8 @@ where
                 }
             }
         }
-        self.settle_origins(frame.skip);
         let mut code = self.a.finish_from(frame.skip);
+        self.settle_origins(frame.skip);
         code.frame_size = frame.size + self.machine_stack;
         code.unwind = frame.unwind;
         code.callees = self.callees.as_slice().into();

@@ -11,6 +11,7 @@ pub enum Leaf {
     Extended1,
     Amd,
     Arm,
+    Riscv,
 }
 pub const LEAVES: usize = 7;
 
@@ -70,6 +71,14 @@ features! {
     Rdm "RDM" "rdm" Arm 12;
     Rcpc "RCPC" "rcpc" Arm 15;
     DotProd "DotProd" "dotprod" Arm 20;
+    Rvv "V" "rvv" Riscv 2;
+    Zba "Zba" "zba" Riscv 3;
+    Zbb "Zbb" "zbb" Riscv 4;
+    Zbs "Zbs" "zbs" Riscv 5;
+    Zvbb "Zvbb" "zvbb" Riscv 17;
+    Zfa "Zfa" "zfa" Riscv 32;
+    Zicond "Zicond" "zicond" Riscv 35;
+    Zcb "Zcb" "zcb" Riscv 44;
 }
 
 const YMM_STATE: u32 = 0b110;
@@ -119,6 +128,9 @@ impl Features {
     pub fn start_word(self) -> u64 {
         self.iter().fold(0, |word, f| {
             let (leaf, bit) = f.place();
+            if leaf == Leaf::Riscv {
+                return word | 1 << bit;
+            }
             let told = Features::TOLD_AT_THE_START.has(f);
             word | (told as u64) << (bit as u32 + 32 * (leaf != Leaf::Basic) as u32)
         })
@@ -126,6 +138,10 @@ impl Features {
 
     pub fn of_this_machine() -> Features {
         crate::detect::features()
+    }
+    pub fn from_probe(word: u64) -> Features {
+        let present = Feature::ALL.iter().copied().filter(|f| f.place().0 == Leaf::Riscv && word >> f.place().1 & 1 != 0);
+        present.fold(Features::NONE, |all, f| all.union(Features::of(&[f])))
     }
     pub fn from_words(words: [u32; LEAVES], saved: u32) -> Features {
         let (ymm, zmm) = (saved & YMM_STATE == YMM_STATE, saved & ZMM_STATE == ZMM_STATE);
@@ -140,7 +156,7 @@ impl Features {
         };
         let present = Feature::ALL.iter().copied().filter(|f| {
             let (leaf, bit) = f.place();
-            words[leaf as usize] >> bit & 1 != 0 && usable(*f)
+            leaf != Leaf::Riscv && words[leaf as usize] >> bit & 1 != 0 && usable(*f)
         });
         present.fold(Features::NONE, |all, f| all.union(Features::of(&[f])))
     }

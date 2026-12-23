@@ -57,6 +57,13 @@ fn assembly_of_arm_does_what_it_says() {
 }
 
 #[test]
+fn assembly_of_riscv_does_what_it_says() {
+    if cfg!(target_arch = "riscv64") || Path::new("/proc/sys/fs/binfmt_misc/qemu-riscv64").exists() {
+        agree("riscv64", "--target=riscv64-linux");
+    }
+}
+
+#[test]
 fn what_would_break_the_code_around_is_refused() {
     let all = cases("refused");
     par_map(all.len(), 1, |i| {

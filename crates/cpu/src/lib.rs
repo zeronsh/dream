@@ -15,10 +15,14 @@ pub enum Arch {
     X64,
     A64,
     Wasm32,
+    Rv64,
 }
 impl Arch {
     pub const fn is_narrow(self) -> bool {
         matches!(self, Arch::Wasm32)
+    }
+    pub const fn has_fixed_words(self) -> bool {
+        matches!(self, Arch::A64 | Arch::Rv64)
     }
 }
 
@@ -141,7 +145,7 @@ pub struct Cpu {
     costs: Vec<[Option<Cost>; 3]>,
 }
 
-const TABLES: [(&str, &str); 18] = [
+const TABLES: [(&str, &str); 20] = [
     ("x86-64-v3", include_str!("../tables/x86-64-v3.cost")),
     (WASM, include_str!("../tables/wasm.cost")),
     ("znver3", include_str!("../tables/znver3.cost")),
@@ -160,12 +164,16 @@ const TABLES: [(&str, &str); 18] = [
     ("neoverse-v2", include_str!("../tables/neoverse-v2.cost")),
     (ICELAKE, include_str!("../tables/icelake.cost")),
     (APPLE_A12, include_str!("../tables/apple-a12.cost")),
+    (RV64GC, include_str!("../tables/rv64gc.cost")),
+    (RVA23, include_str!("../tables/rva23.cost")),
 ];
 const ICELAKE: &str = "icelake";
 pub const ARMV8: &str = "armv8-a";
 pub const WASM: &str = "wasm";
 pub const APPLE_A12: &str = "apple-a12";
 pub const APPLE_M1: &str = "apple-m1";
+pub const RV64GC: &str = "rv64gc";
+pub const RVA23: &str = "rva23";
 static PARSED: [OnceLock<Cpu>; TABLES.len()] = [const { OnceLock::new() }; TABLES.len()];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -175,7 +183,9 @@ impl CpuName {
     pub const WASM: CpuName = CpuName(1);
     pub const ARMV8: CpuName = CpuName(9);
     pub const APPLE_M1: CpuName = CpuName(10);
-    pub const APPLE_A12: CpuName = CpuName(TABLES.len() as u8 - 1);
+    pub const APPLE_A12: CpuName = CpuName(17);
+    pub const RV64GC: CpuName = CpuName(18);
+    pub const RVA23: CpuName = CpuName(19);
     pub fn of(cpu: &Cpu) -> CpuName {
         CpuName(TABLES.iter().position(|t| t.0 == cpu.name).unwrap() as u8)
     }
@@ -238,7 +248,7 @@ impl Cpu {
     }
 
     pub fn vector_bytes(&self) -> u32 {
-        self.vector
+        if self.has_vectors() { self.vector } else { 0 }
     }
     pub fn cost(&self, k: Kind, w: Width) -> Cost {
         let row = &self.costs[k as usize];
@@ -246,6 +256,9 @@ impl Cpu {
     }
     pub fn supports(&self, k: Kind, w: Width) -> bool {
         self.costs[k as usize][w as usize].is_some()
+    }
+    pub fn has_vectors(&self) -> bool {
+        self.supports(Kind::VAdd, Width::B16)
     }
     pub fn load(&self, vector: Option<Width>) -> (Cost, u32) {
         match vector {
@@ -257,7 +270,7 @@ impl Cpu {
         if self.arch == Arch::X64 { Width::B32 } else { Width::B16 }
     }
     pub fn registers_of_a_loop(&self) -> (usize, usize) {
-        if self.arch == Arch::A64 { (24, 30) } else { (13, 15) }
+        if matches!(self.arch, Arch::A64 | Arch::Rv64) { (24, 30) } else { (13, 15) }
     }
     pub fn latency(&self, k: Kind, w: Width) -> u32 {
         self.cost(k, w).latency as u32

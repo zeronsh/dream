@@ -104,9 +104,11 @@ pub fn main(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu) -> bool {
     }
     c |= forms::run(f, k, m);
     c |= unswitch::run(f, k);
-    c |= records::chunk(f, k, m, cpu);
+    if cpu.has_vectors() {
+        c |= records::chunk(f, k, m, cpu);
+    }
     let mut done = FxHashSet::default();
-    if !f.attrs.scalar {
+    if !f.attrs.scalar && cpu.has_vectors() {
         if crate::vec::flags::widen(f, k, m, cpu) {
             c = true;
             canon::simplify(f, k);
@@ -118,9 +120,9 @@ pub fn main(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu) -> bool {
         c |= crate::vec::open_nests(f, k, m, cpu);
         let nested = crate::vec::outer::run(f, k, m, cpu);
         let v = crate::vec::run(f, k, m, cpu);
-        done = v.remainders.into_iter().chain(v.vector_headers).chain(nested.kept).collect();
+        done.extend(v.remainders.into_iter().chain(v.vector_headers).chain(nested.kept));
+        c |= !done.is_empty();
     }
-    c |= !done.is_empty();
     c |= canon::simplify(f, k);
     c |= records::branches(f, k, &done);
     c |= carry::run(f, k, m, &done);

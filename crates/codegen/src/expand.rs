@@ -15,6 +15,8 @@ pub fn expand_ops<M: Machine>(f: &Function, cpu: &Cpu, wide: bool) -> Option<Fun
     }
     let short = short_lengths(f);
     let mut f = f.clone();
+    let before = f.blocks.len();
+    let mut opened = work.clone();
     for b in work {
         let d = &mut f.blocks[b];
         let (insts, term, span, cold) = (std::mem::take(&mut d.insts), std::mem::replace(&mut d.term, Term::None), d.term_span, d.cold);
@@ -46,6 +48,8 @@ pub fn expand_ops<M: Machine>(f: &Function, cpu: &Cpu, wide: bool) -> Option<Fun
             branch_at_once(&mut f, first, last, i);
         }
     }
+    opened.extend((before..f.blocks.len()).map(|b| Block(b as u32)));
+    take_known_ways(&mut f, &opened);
     Some(f)
 }
 
@@ -64,6 +68,40 @@ fn short_lengths(f: &Function) -> Vec<(Block, Value)> {
         found.retain(|s| ways[s.0.0 as usize] == 1);
     }
     found
+}
+
+fn take_known_ways(f: &mut Function, blocks: &[Block]) {
+    let mut any = false;
+    for &b in blocks {
+        for k in 0..f.blocks[b].insts.len() {
+            let i = f.blocks[b].insts[k];
+            let known = |v: Value| f.as_iconst(v).filter(|_| f.ty(v) == Type::I64);
+            let op = match f.insts[i].op {
+                Inst::Bin(o, x, y) => match (o, known(x), known(y)) {
+                    (BinOp::Add, Some(x), Some(y)) => Inst::Iconst(Type::I64, x.wrapping_add(y)),
+                    (BinOp::Sub, Some(x), Some(y)) => Inst::Iconst(Type::I64, x.wrapping_sub(y)),
+                    (BinOp::And, Some(x), Some(y)) => Inst::Iconst(Type::I64, x & y),
+                    (BinOp::UMin, Some(x), Some(y)) => Inst::Iconst(Type::I64, (x as u64).min(y as u64) as i64),
+                    _ => continue,
+                },
+                Inst::Cmp(cc, x, y) => match (known(x), known(y)) {
+                    (Some(x), Some(y)) => Inst::Iconst(Type::B1, cc.holds(x, y) as i64),
+                    _ => continue,
+                },
+                _ => continue,
+            };
+            f.insts[i].op = op;
+        }
+        if let Term::Br { cond, then, els, .. } = f.blocks[b].term
+            && let Some(k) = f.as_iconst(cond)
+        {
+            f.blocks[b].term = Term::Jump(if k & 1 != 0 { then } else { els });
+            any = true;
+        }
+    }
+    if any {
+        f.compact();
+    }
 }
 
 fn branch_at_once(f: &mut Function, first: Block, last: Block, i: InstId) {

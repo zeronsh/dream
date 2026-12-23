@@ -247,12 +247,13 @@ const OPTIONS: &str = "options (`dream help options` lists all):
 ";
 const MORE_OPTIONS: &str = "more options:
   --target=NAME     the machine to write programs for: x86_64-linux, x86_64-windows, aarch64-macos, aarch64-linux,
-                    aarch64-ios, aarch64-ios-sim, aarch64-android, x86_64-android, wasm32-web, wasm32-wasi,
-                    or without a system x86_64-none and aarch64-none (default: this one)
+                    riscv64-linux, aarch64-ios, aarch64-ios-sim, aarch64-android, x86_64-android, wasm32-web,
+                    wasm32-wasi, or without a system x86_64-none and aarch64-none (default: this one)
   --cpu=NAME        with `-O`: tune for one CPU and use all its instructions; `native` is this one
                     (x86-64-v3 (default), znver3, znver4, znver5, skylake, cascadelake, alderlake, sapphirerapids;
                     on ARM armv8-a (default on Linux), cortex-a72, cortex-a76, neoverse-n1, neoverse-v1, neoverse-v2,
-                    apple-m1 (default on macOS), apple-a12 (default on iOS))
+                    apple-m1 (default on macOS), apple-a12 (default on iOS);
+                    on RISC-V rv64gc (default), rva23)
   --library-path=DIR   also look for the shared libraries of `foreign` blocks in DIR
   --rpath=DIR       where the program looks for its shared libraries first when it starts: from `/` or from `$ORIGIN` (`@loader_path` on macOS)
   -j N              use at most N threads
@@ -664,6 +665,7 @@ mod tests {
         assert_eq!(options("build -O --target=aarch64-macos a.dream").cpu.as_str(), "apple-m1");
         assert_eq!(options("build -O --target=aarch64-ios-sim a.dream").cpu.as_str(), "apple-a12");
         assert_eq!(options("build -O --target=aarch64-linux a.dream").cpu.as_str(), "armv8-a");
+        assert_eq!(options("build -O --target=riscv64-linux a.dream").cpu.as_str(), "rv64gc");
         assert_eq!(options("build -O --cpu=znver4 --target=x86_64-linux a.dream").cpu.as_str(), "znver4");
         if let Ok(native) = Cpu::native() {
             assert_eq!(options("build -O --cpu native a.dream").cpu.get(), native);

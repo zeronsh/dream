@@ -1,13 +1,12 @@
-use super::{FIRST_MISSING_CALL, NO_SUCH_CALL, SIGALRM, Shape, TRAP, hold_system_calls};
-use std::arch::asm;
+use super::machine::{NUMBER, REGISTERS, RESULT, forget_old_code, system};
+use super::{FIRST_MISSING_CALL, NO_SUCH_CALL, SIGALRM, Shape, hold_system_calls};
 use std::time::Duration;
 
 pub const PAGE: usize = 1 << 16;
-pub const SIGNALS: [i32; 6] = [4, TRAP as i32, 7, 8, 11, SIGALRM];
-pub const SYSTEM_CALL: u32 = 0xd400_0001;
+pub const SIGNALS: [i32; 6] = [4, 5, 7, 8, 11, SIGALRM];
 const GETPID: u64 = 172;
 const MMAP: i64 = 222;
-const MPROTECT: i64 = 226;
+pub const MPROTECT: i64 = 226;
 const MUNMAP: i64 = 215;
 const SIGACTION: i64 = 134;
 const CLOSE: i64 = 57;
@@ -18,9 +17,9 @@ const TIMER_SETTIME: i64 = 110;
 const TIMER_DELETE: i64 = 111;
 const GETTID: i64 = 178;
 const READ_WRITE: i64 = 3;
-const READ_ONLY: i64 = 1;
+pub const READ_ONLY: i64 = 1;
 const NO_ACCESS: i64 = 0;
-const READ_EXECUTE: i64 = 5;
+pub const READ_EXECUTE: i64 = 5;
 const SHARED: i64 = 0x01;
 const PRIVATE_ANONYMOUS: i64 = 0x22;
 const THREAD_USER_TIME_CLOCK: i64 = -3;
@@ -28,37 +27,16 @@ const NOTIFY_THREAD: u32 = 4;
 const TIMER_SIGNAL: i32 = -2;
 const SA_SIGINFO: u64 = 4;
 const SA_ONSTACK: u64 = 0x0800_0000;
-const CONTEXT_X0: usize = 184;
-const SMALLEST_LINE: usize = 16;
 
-unsafe fn system(n: i64, a: [i64; 6]) -> i64 {
-    let r;
-    unsafe {
-        asm!("svc #0", in("x8") n, inlateout("x0") a[0] => r, in("x1") a[1], in("x2") a[2], in("x3") a[3], in("x4") a[4], in("x5") a[5], options(nostack));
-    }
-    r
-}
-unsafe fn forget_old_code(start: usize, size: usize) {
-    unsafe {
-        for at in (start..start + size).step_by(SMALLEST_LINE) {
-            asm!("dc cvau, {}", in(reg) at);
-        }
-        asm!("dsb ish");
-        for at in (start..start + size).step_by(SMALLEST_LINE) {
-            asm!("ic ivau, {}", in(reg) at);
-        }
-        asm!("dsb ish", "isb");
-    }
-}
 pub fn thread_slot() -> u64 {
     unreachable!("code of the compiler is no library")
 }
 pub unsafe fn registers(context: *mut u8) -> *mut u64 {
-    unsafe { context.add(CONTEXT_X0) as *mut u64 }
+    unsafe { context.add(REGISTERS) as *mut u64 }
 }
 pub unsafe fn answer_call(x: *mut u64) -> bool {
     unsafe {
-        *x = match *x.add(8) {
+        *x.add(RESULT) = match *x.add(NUMBER) {
             GETPID => std::process::id() as u64,
             FIRST_MISSING_CALL.. => NO_SUCH_CALL.wrapping_neg(),
             _ => return false,

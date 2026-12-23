@@ -45,7 +45,7 @@ impl Select<X64> for Isel<'_, X64> {
             }
         }
     }
-    fn jump_failed(&mut self) {
+    fn jump_failed(&mut self, _: Option<VReg>) {
         self.jcc(Cond::B as u8);
     }
     fn jump_compared(&mut self, x: VReg, size: u8, k: Cc, c: i64) {

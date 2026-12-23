@@ -1,5 +1,5 @@
 use crate::text::{Bad, R, bad};
-use crate::{Arch, File, Reg, a64, register, x64};
+use crate::{Arch, File, Reg, a64, register, rv64, x64};
 
 pub const PREFIX: &str = "asm.";
 
@@ -105,6 +105,9 @@ impl Template {
     pub fn outputs(&self) -> impl Iterator<Item = usize> + '_ {
         (0..self.operands.len() as u8).filter_map(|n| self.operands.iter().position(|o| o.output == Some(n)))
     }
+    pub fn loses_the_way_back(&self) -> bool {
+        self.arch == Arch::Rv64 && self.changes.contains(&Reg::general(1))
+    }
     pub fn encode(&self, regs: &[Reg]) -> Result<Vec<u8>, Bad> {
         self.assembled(regs).map(|r| r.0)
     }
@@ -112,6 +115,7 @@ impl Template {
         match self.arch {
             Arch::X64 => x64::assemble(&self.text, &self.operands, regs, &self.consts),
             Arch::A64 => a64::assemble(&self.text, &self.operands, regs, &self.consts),
+            Arch::Rv64 => rv64::assemble(&self.text, &self.operands, regs, &self.consts),
         }
     }
     pub fn some_registers(&self) -> Vec<Reg> {
@@ -120,6 +124,7 @@ impl Template {
             let order: &[u8] = match (self.arch, file) {
                 (Arch::X64, File::General) => &[0, 1, 2, 6, 7, 8, 9, 10, 11, 3, 5, 12, 13, 14],
                 (Arch::A64, File::General) => &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 19, 20, 21, 22, 23, 24, 25, 26],
+                (Arch::Rv64, File::General) => &[10, 11, 12, 13, 14, 15, 16, 17, 5, 6, 7, 28, 29, 9, 18, 19, 20, 21, 22, 23, 24, 25],
                 _ => &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30],
             };
             let n = if self.arch == Arch::X64 && file == File::Vector { 15 } else { order.len() };
@@ -139,11 +144,12 @@ impl Template {
     pub fn reserved(arch: Arch, r: Reg) -> Option<&'static str> {
         match (arch, r.n) {
             _ if r.file != File::General => None,
-            (Arch::X64, 4) | (Arch::A64, 32) => Some("is the stack pointer"),
-            (Arch::X64, 15) | (Arch::A64, 27 | 28) => Some("holds the address of what belongs to the thread"),
+            (Arch::X64, 4) | (Arch::A64, 32) | (Arch::Rv64, 2) => Some("is the stack pointer"),
+            (Arch::X64, 15) | (Arch::A64, 27 | 28) | (Arch::Rv64, 26 | 27) => Some("holds the address of what belongs to the thread"),
             (Arch::A64, 18) => Some("belongs to the system on some machines"),
-            (Arch::A64, 29) => Some("holds the frame"),
-            (Arch::A64, 31) => Some("is always zero"),
+            (Arch::Rv64, 3 | 4) => Some("belongs to the linker and the C library"),
+            (Arch::A64, 29) | (Arch::Rv64, 8) => Some("holds the frame"),
+            (Arch::A64, 31) | (Arch::Rv64, 0) => Some("is always zero"),
             _ => None,
         }
     }
@@ -157,7 +163,7 @@ impl Template {
             }
         }
         for r in self.operands.iter().filter_map(|o| o.reg) {
-            if matches!((self.arch, r.file, r.n), (Arch::X64, File::Vector, 15) | (Arch::A64, File::Vector, 31) | (Arch::A64, File::General, 16 | 17)) {
+            if matches!((self.arch, r.file, r.n), (Arch::X64, File::Vector, 15) | (Arch::A64, File::Vector, 31) | (Arch::A64, File::General, 16 | 17) | (Arch::Rv64, File::Vector, 31) | (Arch::Rv64, File::General, 1 | 30 | 31)) {
                 return bad(u32::MAX, format!("`{}` is used between instructions, so no operand can be in it; name another register", self.shown(r)));
             }
         }
@@ -172,7 +178,7 @@ impl Template {
         let regs = self.some_registers();
         let (_, seen) = self.assembled(&regs)?;
         let declared = |r: Reg| self.operands.iter().any(|o| o.reg == Some(r)) || self.changes.contains(&r);
-        let harmless = |r: Reg| r.file == File::General && matches!((self.arch, r.n), (Arch::X64, 4) | (Arch::A64, 31 | 32));
+        let harmless = |r: Reg| r.file == File::General && matches!((self.arch, r.n), (Arch::X64, 4) | (Arch::A64, 31 | 32) | (Arch::Rv64, 0 | 2));
         for (r, at) in &seen.regs {
             if !declared(*r) && !harmless(*r) {
                 return bad(*at, format!("`{0}` belongs to the code around: bind an operand to it with `in {0}`, or say `changes {0}`", self.shown(*r)));
@@ -184,7 +190,7 @@ impl Template {
             }
         }
         for (r, at) in &seen.changed {
-            if harmless(*r) && (self.arch == Arch::X64 || r.n == 32) && self.stack == 0 {
+            if harmless(*r) && (self.arch == Arch::X64 || matches!((self.arch, r.n), (Arch::A64, 32) | (Arch::Rv64, 2))) && self.stack == 0 {
                 return bad(*at, "the stack pointer moves: say how many bytes below it are used at most, with `stack 16`");
             }
             for (o, own) in self.operands.iter().zip(&regs) {
@@ -242,6 +248,7 @@ impl Template {
         match (self.arch, r.file) {
             (Arch::X64, File::General) => OLD.get(r.n as usize).map_or_else(|| format!("r{}", r.n), |s| s.to_string()),
             (Arch::X64, File::Vector) => format!("xmm{}", r.n),
+            (Arch::Rv64, _) => rv64::name_of(r).into(),
             (_, File::Mask) => format!("k{}", r.n),
             (Arch::A64, File::General) if r.n == 32 => "sp".into(),
             (Arch::A64, File::General) => format!("x{}", r.n),
@@ -254,5 +261,6 @@ pub fn mnemonics(arch: Arch) -> Vec<&'static str> {
     match arch {
         Arch::X64 => x64::mnemonics().collect(),
         Arch::A64 => a64::mnemonics().collect(),
+        Arch::Rv64 => rv64::mnemonics().collect(),
     }
 }

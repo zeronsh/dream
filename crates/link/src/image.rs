@@ -11,8 +11,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 pub const ADDRESS_LIMIT: u64 = 1 << 31;
 const CHUNK_BYTES: usize = 96 << 10;
 const NOWHERE: u32 = u32::MAX;
-const GAP_FILL: [u8; 2] = [0xcc, 0];
-const INSTRUCTION_ALIGNMENT: [u64; 2] = [1, 4];
+const GAP_FILL: [u8; 4] = [0xcc, 0, 0, 0];
+const INSTRUCTION_ALIGNMENT: [u64; 4] = [1, 4, 1, 2];
 const LARGEST_ALIGNMENT_LOG2: u8 = 12;
 pub const START_NAME: &str = "_start";
 

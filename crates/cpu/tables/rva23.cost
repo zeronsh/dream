@@ -1,0 +1,66 @@
+like rv64gc
+name rva23
+features rvv zba zbb zbs zvbb zfa zicond zcb
+Popcnt 2 1 alu
+Lzcnt 1 1 alu
+Tzcnt 1 1 alu
+Andn 1 1 alu
+Rotate 1 1 alu
+Bswap 1 1 alu
+Lea 1 1 alu
+Lea2 1 1 alu
+LeaS 1 1 alu
+LeaS2 2 2 2*alu
+Extend 1 1 alu
+Bt 1 1 alu
+Cmov 2 3 3*alu
+CmovA 2 3 3*alu
+FMinMax 2 1 fp
+FRound 3 1 fp
+VLogic 2 1 fp / none / none
+VAdd 2 1 fp / none / none
+VAddSat 2 1 fp / none / none
+VMinMax 2 1 fp / none / none
+VAbs 2 1 fp / none / none
+VCmpEq 2 1 fp / none / none
+VCmpGt64 2 1 fp / none / none
+VMul16 4 1 fp / none / none
+VMul32 4 1 fp / none / none
+VMul64 10 7 7*fp / none / none
+VMulWide 4 1 fp / none / none
+VMadd 4 1 fp / none / none
+VSad 3 1 fp / none / none
+VShiftImm 2 1 fp / none / none
+VShiftVar 2 1 fp / none / none
+VShiftVar16 2 1 fp / none / none
+VRotate 4 2 2*fp / none / none
+VRotateVar 7 5 5*fp / none / none
+VByteShift 2 1 fp / none / none
+VShuffle 2 1 fp / none / none
+VShufB 2 1 fp / none / none
+VUnpack 2 1 fp / none / none
+VPack 2 1 fp / none / none
+VAlign 2 1 fp / none / none
+VPermQ 2 1 fp / none / none
+VPermD 4 2 2*fp / none / none
+VPermB 4 2 2*fp / none / none
+VPermT2D 4 2 2*fp / none / none
+VPerm2x128 0 1 - / none / none
+VInsert128 0 1 - / none / none
+VExtract128 0 1 - / none / none
+VBroadcast 2 1 fp / none / none
+VBroadcastB 2 1 fp / none / none
+VBroadcastGpr 3 1 alu / none / none
+VBlendImm 2 1 fp / none / none
+VBlendVar 2 1 fp / none / none
+VBlendMask 2 1 fp / none / none
+VExtend 2 1 fp / none / none
+VTrunc 2 1 fp / none / none
+VMoveMask 8 5 4*fp+alu / none / none
+VExtractLane 2 1 fp
+VInsertLane 5 2 alu+fp
+VPopcnt 8 3 3*fp / none / none
+VPopcntB 2 1 fp / none / none
+VLzcnt 2 1 fp / none / none
+VTernary 2 1 fp / none / none
+VDot 3 1 fp / none / none

@@ -1,4 +1,5 @@
 mod a64;
+mod rv64;
 mod template;
 mod text;
 mod x64;
@@ -9,16 +10,18 @@ pub use text::Bad;
 pub enum Arch {
     X64,
     A64,
+    Rv64,
 }
 impl Arch {
     pub fn name(self) -> &'static str {
         match self {
             Arch::X64 => "x64",
             Arch::A64 => "arm64",
+            Arch::Rv64 => "riscv64",
         }
     }
     pub fn from_name(s: &str) -> Option<Arch> {
-        [Arch::X64, Arch::A64].into_iter().find(|a| a.name() == s)
+        [Arch::X64, Arch::A64, Arch::Rv64].into_iter().find(|a| a.name() == s)
     }
 }
 
@@ -47,5 +50,6 @@ pub fn register(arch: Arch, name: &str) -> Option<Reg> {
     match arch {
         Arch::X64 => x64::register(name).map(|r| r.0),
         Arch::A64 => a64::register(name).map(|r| r.0),
+        Arch::Rv64 => rv64::register(name),
     }
 }

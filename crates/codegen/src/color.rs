@@ -248,8 +248,9 @@ impl<M: Machine> Colorer<'_, M> {
                         }
                     }
                 }
-                if nd == 1 && (ins.op == M::Op::COPY || M::adds(ins)) {
-                    for j in 0..ins.nuses as usize {
+                if nd == 1 && (ins.op == M::Op::COPY || M::adds(ins) || M::chooses(ins)) {
+                    let first = if M::chooses(ins) { ins.nuses as usize - 2 } else { 0 };
+                    for j in first..ins.nuses as usize {
                         let u = self.p.op_frag[base + 1 + j];
                         if u != MEM && ops[0].con == Con::Reg {
                             aff.push(Affinity { a: u, b: self.p.op_frag[base], weight: if ins.op == M::Op::COPY { w } else { w * 0.3 }, firm: ins.op == M::Op::COPY, open: false });

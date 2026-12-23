@@ -1,9 +1,10 @@
 use crate::Compiler;
 use crate::analyze::Kind;
-use dream_ir::legalize::{Source, Sources};
+use dream_ir::legalize::Source;
 use dream_ir::*;
 use crate::machine::*;
 use crate::a64::A64;
+use crate::rv64::Rv64;
 use crate::x64::X64;
 use dream_obj::{Arch, Code, Target};
 
@@ -39,6 +40,7 @@ pub fn compile_with_origins(target: Target, m: &Module, id: FuncId, f: &Function
     match target.arch {
         Arch::X64 => compile::<X64>(m, id, f, target),
         Arch::A64 => compile::<A64>(m, id, f, target),
+        Arch::Rv64 => compile::<Rv64>(m, id, f, target),
         Arch::Wasm32 => unreachable!("a WebAssembly module is not written by this part of the compiler"),
     }
 }
@@ -50,13 +52,7 @@ where
     if f.frame_never_fits() {
         return compile::<M>(m, id, &f.overflowing(), target);
     }
-    let mut splits: Vec<(Function, Sources)> = vec![];
-    for part in M::PARTS {
-        let whole = splits.last().map_or(f, |s| &s.0);
-        if whole.has_wider_or_masked(*part) {
-            splits.push(whole.halved_with_sources(*part, true, &|_| false));
-        }
-    }
+    let splits = M::split(f);
     let mut c = Compiler::<M>::new(m, id, splits.last().map_or(f, |s| &s.0));
     M::set_target(&mut c.own, &mut c.a, target);
     c.tables = target.has_tables();
@@ -65,12 +61,13 @@ where
     let mut origins = *c.origins.take().unwrap();
     for (_, from) in splits.iter().rev() {
         for (_, origin) in &mut origins.places {
-            *origin = match *origin {
-                Origin::Inst(i) => Origin::Inst(from.insts[i]),
-                Origin::Term(b) => match from.terms[b] {
-                    Source::Inst(i) => Origin::Inst(i),
-                    Source::Term(b) => Origin::Term(b),
-                },
+            let source = match *origin {
+                Origin::Inst(i) => from.insts[i],
+                Origin::Term(b) => from.terms[b],
+            };
+            *origin = match source {
+                Source::Inst(i) => Origin::Inst(i),
+                Source::Term(b) => Origin::Term(b),
             };
         }
     }
@@ -123,11 +120,10 @@ where
             o.raised.push(o.places.last().map(|p| p.1));
         }
     }
-    pub(crate) fn note_trap(&mut self, k: usize, skip: u32) {
-        let raw = self.a.pos();
-        let at = raw - skip;
+    pub(crate) fn note_trap(&mut self, k: usize) {
+        let at = self.a.pos();
         if let Some(o) = &mut self.origins {
-            o.places.extend(o.raised.get(k).copied().flatten().map(|from| (raw, from)));
+            o.places.extend(o.raised.get(k).copied().flatten().map(|from| (at, from)));
         }
         if let Some(o) = &mut self.origins
             && let Some((cause, ty)) = o.causes.get(k)
@@ -137,7 +133,8 @@ where
     }
     pub(crate) fn settle_origins(&mut self, skip: u32) {
         if let Some(o) = &mut self.origins {
-            o.places.iter_mut().for_each(|p| p.0 -= skip);
+            o.places.iter_mut().for_each(|p| p.0 = self.a.settled(p.0, skip));
+            o.traps.iter_mut().for_each(|t| t.0 = self.a.settled(t.0, skip));
         }
     }
 }

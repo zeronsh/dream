@@ -1,16 +1,50 @@
 use super::{Shape, Stop};
 pub use dream_a64::abi::Assigner;
 use dream_a64::abi::{CTX, Reg};
+use dream_ir::Type;
 use std::arch::{asm, naked_asm};
 use std::cell::Cell;
 use std::sync::Once;
 use std::time::Duration;
-use system::{SIGNALS, SYSTEM_CALL, Timer};
+#[cfg(target_os = "macos")]
+use system::SYSTEM_CALL;
+use system::{SIGNALS, Timer};
 pub use system::{Mapping, PAGE, map_between_guards, thread_slot, unmap};
 
 #[cfg(target_os = "linux")]
-#[path = "a64_linux.rs"]
+#[path = "linux.rs"]
 mod system;
+#[cfg(target_os = "linux")]
+mod machine {
+    use std::arch::asm;
+
+    pub const REGISTERS: usize = 184;
+    pub const NUMBER: usize = 8;
+    pub const RESULT: usize = 0;
+    const SMALLEST_LINE: usize = 16;
+
+    pub unsafe fn system(n: i64, a: [i64; 6]) -> i64 {
+        let r;
+        unsafe {
+            asm!("svc #0", in("x8") n, inlateout("x0") a[0] => r, in("x1") a[1], in("x2") a[2], in("x3") a[3], in("x4") a[4], in("x5") a[5], options(nostack));
+        }
+        r
+    }
+    pub unsafe fn forget_old_code(start: usize, size: usize) {
+        unsafe {
+            for at in (start..start + size).step_by(SMALLEST_LINE) {
+                asm!("dc cvau, {}", in(reg) at);
+            }
+            asm!("dsb ish");
+            for at in (start..start + size).step_by(SMALLEST_LINE) {
+                asm!("ic ivau, {}", in(reg) at);
+            }
+            asm!("dsb ish", "isb");
+        }
+    }
+}
+#[cfg(target_os = "linux")]
+const SYSTEM_CALL: u32 = 0xd400_0001;
 #[cfg(target_os = "macos")]
 #[path = "a64_macos.rs"]
 mod system;
@@ -156,6 +190,9 @@ unsafe extern "C" fn on_signal(signal: i32, info: *mut u8, context: *mut u8) {
         *pc = leave as *const () as u64;
         *x.add(19) = frame as u64;
     }
+}
+pub fn canonical(_: Type, word: u64) -> u64 {
+    word
 }
 pub fn prepare() {
     static DONE: Once = Once::new();

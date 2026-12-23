@@ -61,6 +61,7 @@ pub fn conv_of(t: Target) -> Conv {
         (Arch::Wasm32, _) => Conv::Wasm,
         (Arch::A64, os) if os.is_apple() => Conv::Apple,
         (Arch::A64, _) => Conv::Aapcs,
+        (Arch::Rv64, _) => Conv::Lp64d,
     }
 }
 
@@ -97,6 +98,16 @@ fn has_gaps(l: Lay) -> bool {
     }
 }
 
+fn stays_whole(cx: &Cx, l: Lay) -> bool {
+    match &l.kind {
+        _ if l.ty.as_adt().is_some_and(|(d, _)| cx.p.adts[&d].c == Some(CKind::Union)) => true,
+        _ if l.ty.as_adt().is_some_and(|(d, _)| cx.p.lang.items.get(&dream_base::sym::C_FUNCTION) == Some(&d)) => true,
+        Kind::Struct(fields) => fields.iter().any(|f| stays_whole(cx, f.lay)),
+        Kind::Array { elem, .. } => stays_whole(cx, elem),
+        _ => l.comps.iter().any(|c| c.ty.is_ptr()),
+    }
+}
+
 fn is_small(ty: Type) -> bool {
     matches!(ty, Type::B1 | Type::I8 | Type::I16)
 }
@@ -123,11 +134,11 @@ fn shape(cx: &Cx, l: Lay) -> Option<Shape> {
         collect(l, 0, &mut scalars);
         let is_packed = l.ty.as_adt().is_some_and(|(d, _)| cx.p.adts[&d].c == Some(CKind::Packed));
         let align_of_parts = if is_packed { 1 } else { l.fields().iter().map(|f| f.lay.align).max().unwrap_or(1) };
-        return Some(Shape { size: l.size as u32, align: l.align, align_of_parts, is_record: true, has_gaps: has_gaps(l), narrow: None, scalars });
+        return Some(Shape { size: l.size as u32, align: l.align, align_of_parts, is_record: true, has_gaps: has_gaps(l), stays_whole: stays_whole(cx, l), narrow: None, scalars });
     }
     match l.comps[..] {
         [c] if l.ssa => Some(Shape::scalar(c.ty)),
-        [at, len] if has_length(cx, l.ty) => Some(Shape { size: l.size as u32, align: l.align, align_of_parts: l.align, is_record: false, has_gaps: false, narrow: None, scalars: vec![(at.off, at.ty), (len.off, len.ty)] }),
+        [at, len] if has_length(cx, l.ty) => Some(Shape { size: l.size as u32, align: l.align, align_of_parts: l.align, is_record: false, has_gaps: false, stays_whole: false, narrow: None, scalars: vec![(at.off, at.ty), (len.off, len.ty)] }),
         _ => None,
     }
 }
@@ -527,6 +538,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let zero = self.b.iconst(Type::I8, 0);
                 self.b.cmp(Cc::Ne, byte, zero)
             }
+            Type::F32 if self.b.ty(v) == Type::I64 => {
+                let bits = self.b.cast(CastOp::Trunc, Type::I32, v);
+                self.b.cast(CastOp::Bitcast, Type::F32, bits)
+            }
+            Type::F64 if self.b.ty(v) == Type::I64 => self.b.cast(CastOp::Bitcast, Type::F64, v),
             ty if is_small(ty) && ty != self.b.ty(v) => self.b.cast(CastOp::Trunc, ty, v),
             _ => v,
         }
@@ -551,11 +567,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if has_length(self.cx, l.ty) {
             return out.extend(self.read(p, l).iter());
         }
-        if !is_record(self.cx, l) {
+        if !is_record(self.cx, l) && pieces.len() == 1 {
             let v = self.read(p, l)[0];
             let ty = self.b.ty(v);
             let v = match pieces.first() {
                 Some(p) if p.ty == ty => v,
+                Some(p) if p.ty == Type::I64 && ty == Type::F32 => {
+                    let bits = self.b.cast(CastOp::Bitcast, Type::I32, v);
+                    self.b.cast(CastOp::Zext, Type::I64, bits)
+                }
                 Some(p) if p.ty.is_gpr() && !ty.is_gpr() => self.b.cast(CastOp::Bitcast, p.ty, v),
                 Some(p) if p.ty == Type::I8 => self.b.cast(CastOp::Zext, Type::I8, v),
                 _ => self.widened(l, v),
@@ -566,7 +586,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let at = self.padded(l);
         self.put(at, p, l);
         let base = self.pointer(at);
-        out.extend(pieces.iter().map(|w| self.b.load(w.ty, base, w.at as i32, Mem::align(1))).collect::<Vec<_>>());
+        for w in pieces {
+            let v = self.b.load(w.ty, base, w.at as i32, Mem::align(1));
+            out.push(if w.carried == w.ty { v } else { self.b.cast(CastOp::Zext, w.carried, v) });
+        }
     }
     fn from_words(&mut self, l: Lay, pieces: &[Word], v: &[Value], dst: Option<Addr>) -> Place {
         if l.zero() {
@@ -575,14 +598,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if has_length(self.cx, l.ty) {
             return Place::Val(Vals::of(v));
         }
-        if !is_record(self.cx, l) {
+        if !is_record(self.cx, l) && pieces.len() == 1 {
             let v = self.narrowed(l, v[0]);
             return Place::Val(Vals::of(&[v]));
         }
         let at = self.padded(l);
         let base = self.pointer(at);
         for (w, v) in pieces.iter().zip(v) {
-            self.b.store(*v, base, w.at as i32, Mem::align(1));
+            let v = if w.carried == w.ty { *v } else { self.b.cast(CastOp::Trunc, w.ty, *v) };
+            self.b.store(v, base, w.at as i32, Mem::align(1));
         }
         self.taken(at, l, dst)
     }

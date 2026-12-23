@@ -87,6 +87,7 @@ dependencies = [
  "dream-link",
  "dream-obj",
  "dream-opt",
+ "dream-rv64",
  "dream-validate",
  "dream-x64",
 ]
@@ -115,6 +116,7 @@ dependencies = [
  "dream-ir",
  "dream-obj",
  "dream-opt",
+ "dream-rv64",
  "dream-validate",
  "dream-x64",
 ]
@@ -247,6 +249,15 @@ dependencies = [
  "dream-parse",
  "dream-sema",
  "dream-thir",
+]
+
+[[package]]
+name = "dream-rv64"
+version = "0.1.0"
+dependencies = [
+ "dream-base",
+ "dream-ir",
+ "dream-obj",
 ]
 
 [[package]]

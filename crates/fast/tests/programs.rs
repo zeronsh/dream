@@ -1,4 +1,4 @@
-#![cfg(any(all(target_arch = "x86_64", target_os = "linux"), all(target_arch = "aarch64", any(target_os = "linux", target_os = "macos"))))]
+#![cfg(any(all(any(target_arch = "x86_64", target_arch = "riscv64"), target_os = "linux"), all(target_arch = "aarch64", any(target_os = "linux", target_os = "macos"))))]
 
 mod common;
 use common::{GETPID, GUARDED, LEFT_BEHIND, RESUME, SWITCH, UNMAPPED, agree, execute, execute_at, frame_sizes, is_trap, on_threads, valid};
@@ -145,6 +145,173 @@ fn arguments_on_the_stack() {
             ));
         }
     }
+}
+
+#[test]
+fn chains_with_as_many_parameters_as_they_have_room_for() {
+    let (vectors, words) = (Conv::CHAIN_VECTORS * 2, Conv::CHAIN_WORDS - 1);
+    let params: String = (0..vectors + words).map(|v| format!(", v{}: {}", v + 1, if v < vectors { "i64x4" } else { "i64" })).collect();
+    let (mut sum, mut n, mut x) = (String::new(), 100, 0);
+    for v in 1..=vectors + words {
+        let lanes = if v <= vectors { 4 } else { 1 };
+        for lane in 0..lanes {
+            let word = if lanes == 1 { format!("v{v}") } else { format!("v{n}") };
+            if lanes != 1 {
+                sum += &format!("  v{n} = extract v{v}, {lane}\n");
+                n += 1;
+            }
+            sum += &format!("  v{n} = add v{x}, v{x}\n  v{} = xor v{n}, {word}\n", n + 1);
+            x = n + 1;
+            n += 2;
+        }
+    }
+    let values = |skip: usize, to: usize| (0..vectors).map(|v| (v + skip) % vectors).chain((0..words).map(|w| vectors + (w + skip) % words)).map(|v| format!(", v{}", v + to)).collect::<String>();
+    let loads: String = (0..vectors + words).map(|v| if v < vectors { format!("  v{} = load.i64x4 v0 + {} align 8\n", v + 10, v * 32) } else { format!("  v{} = load.i64 v0 + {} align 8\n", v + 10, v * 8) }).collect();
+    let (rotated, loaded) = (values(1, 1), values(0, 10));
+    agrees(&format!(
+        "func @sum(v0: i64{params}) chain -> i64 {{\nb0:\n{sum}  ret v{x}\n}}\nfunc @rotated(v0: i64{params}) chain -> i64 {{\nb0:\n  tailcall @sum(v0{rotated})\n}}\nfunc @begin(v0: ptr) chain -> i64 {{\nb0:\n  v1 = load.i64 v0 + 8 align 8\n{loads}  tailcall @rotated(v1{loaded})\n}}\nfunc @main(v0: ptr) -> i64 {{\nb0:\n  v1 = call @begin(v0)\n  v2 = load.i64 v0 + 8 align 8\n{loads}  v3 = call @sum(v2{loaded})\n  v4 = sub v1, v3\n  ret v4\n}}\n"
+    ));
+}
+
+#[test]
+fn addresses_that_walk_with_a_counter() {
+    let around = |loops: &str| {
+        agrees(&format!(
+            "func @loops(v0: ptr, v1: i64, v2: i64, v3: i64) -> i64 noinline {{\nb0:\n  v4 = iconst.i64 0\n  v5 = iconst.i64 1\n  v6 = iconst.i64 -1\n  v7 = iconst.i64 3\n{loops}}}\nfunc @main(v0: ptr) -> i64 {{\nb0:\n  v1 = load.i64 v0 + 0 align 8\n  v2 = iconst.i64 15\n  v3 = and v1, v2\n  v4 = iconst.i64 1\n  v5 = add v3, v4\n  v6 = load.i64 v0 + 8 align 8\n  v7 = and v6, v2\n  v8 = add v7, v4\n  v9 = iconst.i64 9223372036854775807\n  v10 = call @loops(v0, v5, v8, v9)\n  v11 = iconst.i64 4611686018427387909\n  v12 = call @loops(v0, v8, v5, v11)\n  v13 = add v12, v12\n  v14 = xor v10, v13\n  ret v14\n}}\n"
+        ));
+    };
+    around(
+        "  jump b1(v4, v4)
+b1(v10: i64, v11: i64):
+  v12 = addr v0 + v10 * 4 + 0
+  v13 = load.i32 v12 + 0 align 4
+  v14 = zext.i64 v13
+  v15 = xor v14, v11
+  v16 = add v15, v15
+  v17 = add v10, v5
+  v18 = cmp.ule v17, v1
+  br v18, b2, b3
+b2:
+  v19 = cmp.ne v17, v3
+  br v19, b1(v17, v16), b3
+b3:
+  v20 = add v16, v17
+  ret v20
+",
+    );
+    around(
+        "  jump b1(v1, v4)
+b1(v10: i64, v11: i64):
+  v12 = add v10, v6
+  v13 = addr v0 + v12 * 8 + 16
+  v14 = load.i64 v13 + 0 align 8
+  v15 = addr v0 + v12 * 2 + 6
+  v16 = load.i16 v15 + 0 align 2
+  v17 = sext.i64 v16
+  v18 = xor v14, v17
+  v19 = add v18, v11
+  v20 = cmp.ne v12, v4
+  br v20, b1(v12, v19), b2(v12)
+b2(v21: i64):
+  v22 = add v19, v21
+  ret v22
+",
+    );
+    around(
+        "  jump b1(v4, v4)
+b1(v10: i64, v11: i64):
+  jump b2(v4, v11)
+b2(v12: i64, v13: i64):
+  v14 = mul v12, v2
+  v15 = add v14, v10
+  v16 = addr v0 + v15 * 2 + 0
+  v17 = load.i16 v16 + 0 align 2
+  v18 = zext.i64 v17
+  v19 = add v13, v13
+  v20 = add v19, v18
+  v21 = add v12, v5
+  v22 = cmp.ult v21, v1
+  br v22, b2(v21, v20), b3
+b3:
+  v23 = add v10, v5
+  v24 = addr v0 + v10 * 20 + 512
+  store v20, v24 + 4 align 4
+  v25 = cmp.ult v23, v2
+  br v25, b1(v23, v20), b4
+b4:
+  v26 = add v20, v23
+  ret v26
+",
+    );
+    around(
+        "  v8 = iconst.i64 64
+  jump b1(v5, v4)
+b1(v10: i64, v11: i64):
+  v12 = addr v0 + v10 * 12 + 0
+  v13 = load.i32 v12 + 8 align 4
+  v14 = sext.i64 v13
+  v15 = add v14, v11
+  v16 = and v13, v13
+  v17 = trunc.b1 v16
+  v18 = add v10, v7
+  br v17, b2, b3
+b2:
+  store v13, v12 + 0 align 4
+  v19 = cmp.ult v18, v8
+  br v19, b1(v18, v15), b4(v18)
+b3:
+  v20 = add v10, v5
+  v21 = cmp.ult v20, v8
+  br v21, b1(v20, v15), b4(v20)
+b4(v22: i64):
+  v23 = xor v22, v15
+  ret v23
+",
+    );
+    around(
+        "  v8 = iconst.i64 0
+  jump b1(v7, v4)
+b1(v10: i64, v11: i64):
+  v12 = add v10, v6
+  v13 = addr v0 + v12 * 2 + 0
+  v14 = load.i16 v13 + 0 align 2
+  v15 = sext.i64 v14
+  v16 = add v15, v11
+  v17 = cmp.ne v12, v8
+  br v17, b1(v12, v16), b2
+b2:
+  v18 = add v16, v12
+  ret v18
+",
+    );
+    around(
+        "  jump b1(v4, v4)
+b1(v10: i64, v11: i64):
+  v12 = cmp.ult v10, v1
+  br v12, b2, b5
+b2:
+  jump b3(v4, v11)
+b3(v13: i64, v14: i64):
+  v15 = cmp.ult v13, v1
+  br v15, b4, b6
+b4:
+  v16 = addr v0 + v10 * 8 + 0
+  v17 = load.i64 v16 + 0 align 8
+  v18 = add v10, v5
+  v19 = add v13, v18
+  v20 = addr v0 + v19 * 8 + 0
+  v21 = load.i64 v20 + 0 align 8
+  v22 = xor v14, v17
+  v23 = add v22, v21
+  v24 = add v13, v5
+  jump b3(v24, v23)
+b6:
+  v25 = add v10, v5
+  jump b1(v25, v14)
+b5:
+  ret v11
+",
+    );
 }
 
 #[test]

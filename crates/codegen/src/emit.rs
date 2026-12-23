@@ -3,7 +3,7 @@ use crate::flow::Flow;
 use crate::frame::{self, Frame};
 use crate::layout::{FrameState, Layout, NONE, Node, Place, Terminal, layout};
 use crate::mir::*;
-use crate::resolve::{Allocation, Loc, Step};
+use crate::resolve::{Allocation, Loc, Step, Tie, tie};
 use dream_base::{BitSet, Span};
 use dream_cpu::Cpu;
 use dream_ir::{FuncId, TrapCode};
@@ -118,6 +118,32 @@ impl<M: Machine> Emitter<'_, M>
 where
     Self: Emit<M>,
 {
+    pub fn tie(&mut self, i: &MInst<M>, free: impl Fn(Reg) -> Reg, mov: impl Fn(&mut Self, Reg, Reg)) -> usize {
+        let (n, nd) = (i.n(), i.ndefs as usize);
+        let at = |e: &Self, k: usize| if let Loc::Reg(r) = e.loc[k] { r } else { panic!("operand {k} is in {:?}, not in a register", e.loc[k]) };
+        let k = match tie(i, self.f.opnds(i), &self.loc[..n]) {
+            Tie::Same(k) => k,
+            Tie::Move(k) => {
+                mov(self, at(self, 0), at(self, nd + k));
+                k
+            }
+            Tie::Exchange(k) => {
+                let (d, from) = (at(self, 0), at(self, nd + k));
+                let t = free(d);
+                mov(self, t, d);
+                mov(self, d, from);
+                let held = self.loc[0];
+                for l in &mut self.loc[nd..n] {
+                    if *l == held {
+                        *l = Loc::Reg(t);
+                    }
+                }
+                k
+            }
+        };
+        self.loc[nd + k] = self.loc[0];
+        k
+    }
     pub fn machine(&mut self, i: &MInst<M>) -> Vec<u8> {
         let m = &self.f.machined[i.imm as usize];
         self.extra_stack = self.extra_stack.max(m.template.stack);

@@ -5,7 +5,7 @@ use crate::unwind::{Ranges, of_function};
 use crate::{LinkError, Options, Program, signature, start};
 use dream_base::{FxHashMap, FxHashSet};
 use dream_ir::{FuncId, Sym};
-use dream_obj::{Form, Os, Target, extern_of, may_be_missing};
+use dream_obj::{Arch, Form, Os, Target, extern_of, may_be_missing};
 
 const BASE_OF_PROGRAMS: u64 = 1 << 32;
 const PAGE: u64 = 16 << 10;
@@ -369,7 +369,7 @@ fn fixups(base: u64, segments: &[Segment], chains: &[Chain], imports: &Imports<'
 
 fn put_stub(out: &mut [u8], address: u64, slot: u64) -> bool {
     out.as_chunks_mut::<4>().0.iter_mut().zip(STUB).for_each(|(o, w)| *o = w.to_le_bytes());
-    start::put_address_on_arm(out, address, slot)
+    start::put_address(Arch::A64, out, address, slot)
 }
 
 const DEBUG_SECTIONS: [&str; 4] = ["__debug_line", "__debug_frame", "__debug_abbrev", "__debug_info"];
@@ -586,6 +586,7 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
         file_names: readonly_at + plan.names_in_readonly,
         imports: constants_at,
         thread_slot: data_at,
+        global_pointer: 0,
         makes_texts: true,
     };
     start::put(p.target, &places, &options, &mut image[text_at as usize..][..start_size]);

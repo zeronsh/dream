@@ -1,0 +1,11 @@
+[package]
+name = "dream-rv64"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+[dependencies]
+dream-base.workspace = true
+dream-ir.workspace = true
+dream-obj.workspace = true
+[lints]
+workspace = true

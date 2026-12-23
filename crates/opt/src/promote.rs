@@ -64,6 +64,7 @@ impl SlotInfo {
 }
 
 struct Promoter<'a> {
+    has_vectors: bool,
     f: &'a mut Function,
     cfg: &'a Cfg,
     limits: FxHashMap<Value, Vec<(Block, u64)>>,
@@ -81,7 +82,8 @@ fn run(b: &mut Body) -> Change {
     }
     let cfg = b.cfg();
     let n = b.f.slots.len();
-    let mut p = Promoter { origin: vec![Origin::Other; b.f.values.len()], slots: vec![SlotInfo::default(); n], scalars: vec![], copies: vec![], var_types: vec![], limits: FxHashMap::default(), sets: vec![], cfg: &cfg, f: &mut b.f };
+    let has_vectors = b.cx.opts.cpu.has_vectors();
+    let mut p = Promoter { has_vectors, origin: vec![Origin::Other; b.f.values.len()], slots: vec![SlotInfo::default(); n], scalars: vec![], copies: vec![], var_types: vec![], limits: FxHashMap::default(), sets: vec![], cfg: &cfg, f: &mut b.f };
     p.scan();
     if p.slots.iter().all(|s| !s.touched) {
         return Change::None;
@@ -383,10 +385,15 @@ impl Promoter<'_> {
             for (k, &(lo, hi)) in regions[s].iter().enumerate() {
                 let (ty, exact, partial, part) = votes[s][k];
                 let size = hi - lo;
+                if !self.has_vectors && matches!(size, 16 | 32 | 64) && exact == 0 && !partial {
+                    self.slots[s].cells.extend((lo..hi).step_by(8).map(|lo| Cell { lo, hi: lo + 8, ty: Type::I64, var: 0 }));
+                    continue;
+                }
                 let ty = match size {
                     1 | 2 | 4 | 8 if !partial && exact > 0 => Some(ty),
                     1 | 2 | 4 | 8 => Some(Type::int_of_bytes(size)),
                     16 | 32 | 64 if !partial && exact > 0 => Some(ty),
+                    16.. if !self.has_vectors => None,
                     16 | 32 if part == 4 || part == 8 => Some(Type::int_of_bytes(part).vec(size / part)),
                     64 if exact > 0 && (part == 4 || part == 8) => Some(Type::int_of_bytes(part).vec(size / part)),
                     16 | 32 if !partial => Some(Type::I64.vec(size / 8)),

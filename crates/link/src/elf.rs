@@ -61,12 +61,12 @@ pub const SHF_EXEC: u64 = 4;
 pub const STT_FUNC: u8 = 2;
 const STATIC_SEGMENTS: usize = 4;
 
-pub fn put_ehdr(out: &mut Vec<u8>, kind: u16, machine: u16, entry: u64, segments: usize, sections: usize, section_table: u64) {
+pub fn put_ehdr(out: &mut Vec<u8>, kind: u16, machine: &Machine, entry: u64, segments: usize, sections: usize, section_table: u64) {
     out.extend([0x7f, b'E', b'L', b'F', 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-    out.extend([kind, machine].map(u16::to_le_bytes).concat());
+    out.extend([kind, machine.number].map(u16::to_le_bytes).concat());
     out.extend(1u32.to_le_bytes());
     out.extend([entry, EHDR_SIZE, section_table].map(u64::to_le_bytes).concat());
-    out.extend(0u32.to_le_bytes());
+    out.extend(machine.flags.to_le_bytes());
     let names = sections.saturating_sub(1);
     out.extend([EHDR_SIZE as u16, PHDR_SIZE as u16, segments as u16, SHDR_SIZE as u16, sections as u16, names as u16].map(u16::to_le_bytes).concat());
 }
@@ -106,8 +106,11 @@ impl FileLayout {
     }
 }
 
+const SHORT_FORMS_AND_DOUBLES_IN_REGISTERS: u32 = 5;
+
 pub struct Machine {
     pub number: u16,
+    flags: u32,
     largest_page: u64,
     stub_size: u64,
 }
@@ -117,23 +120,34 @@ fn machine_of(target: Target) -> Machine {
 }
 pub fn machine(arch: Arch) -> Machine {
     match arch {
-        Arch::X64 => Machine { number: 62, largest_page: 4 << 10, stub_size: 8 },
-        Arch::A64 => Machine { number: 183, largest_page: 64 << 10, stub_size: 16 },
+        Arch::X64 => Machine { number: 62, flags: 0, largest_page: 4 << 10, stub_size: 8 },
+        Arch::A64 => Machine { number: 183, flags: 0, largest_page: 64 << 10, stub_size: 16 },
+        Arch::Rv64 => Machine { number: 243, flags: SHORT_FORMS_AND_DOUBLES_IN_REGISTERS, largest_page: 4 << 10, stub_size: 16 },
         Arch::Wasm32 => unreachable!("a WebAssembly module is not written by this part of the compiler"),
     }
 }
 
 const STUB_ON_ARM: [u32; 4] = [0x9000_0010, 0xf940_0210, 0xd61f_0200, 0xd420_0000];
+const STUB_ON_RISCV: [u32; 4] = [0x0000_0f97, 0x000f_bf83, 0x000f_8067, 0];
 fn put_stub(arch: Arch, stub: &mut [u8], at: u64, slot: u64) {
-    if arch == Arch::A64 {
-        stub.copy_from_slice(&STUB_ON_ARM.map(u32::to_le_bytes).concat());
-        assert!(start::put_address_on_arm(stub, at, slot), "the stubs reach every address of the image");
+    let words = match arch {
+        Arch::A64 => Some(STUB_ON_ARM),
+        Arch::Rv64 => Some(STUB_ON_RISCV),
+        _ => None,
+    };
+    if let Some(words) = words {
+        stub.copy_from_slice(&words.map(u32::to_le_bytes).concat());
+        assert!(start::put_address(arch, stub, at, slot), "the stubs reach every address of the image");
         return;
     }
     let distance = slot.wrapping_sub(at + JUMP_THROUGH_SLOT.len() as u64 + 4) as i32;
     stub.fill(0xcc);
     stub[..2].copy_from_slice(&JUMP_THROUGH_SLOT);
     stub[2..6].copy_from_slice(&distance.to_le_bytes());
+}
+
+pub fn global_pointer(data: u64) -> u64 {
+    data + 0x800
 }
 
 fn next_segment(page: u64, address_end: u64, offset: u64) -> u64 {
@@ -292,7 +306,7 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     let mut header = Vec::with_capacity(headers_end as usize);
     let kind = if lies_anywhere { ET_DYN } else { ET_EXEC };
     let entry = if is_library { 0 } else { text_address };
-    put_ehdr(&mut header, kind, machine.number, entry, segments.len(), file.sections.len(), section_table);
+    put_ehdr(&mut header, kind, &machine, entry, segments.len(), file.sections.len(), section_table);
     segments.iter().for_each(|s| put_phdr(&mut header, s));
     image[..header.len()].copy_from_slice(&header);
     let mut table = Vec::with_capacity(file.sections.len() * SHDR_SIZE);
@@ -311,6 +325,7 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
         file_names: readonly_address + plan.names_in_readonly,
         imports: if tables.is_some() { slots.address } else { text_address },
         thread_slot: addresses.thread_slot,
+        global_pointer: if is_library { 0 } else { global_pointer(data_address) },
         makes_texts,
     };
     start::put(p.target, &places, &options, &mut image[text_offset as usize..][..start_size]);

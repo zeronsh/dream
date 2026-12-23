@@ -4,6 +4,7 @@ use dream_asm::{Template, Touches};
 use dream_base::{BitSet, FxHashMap, IndexVec, List, Span};
 use dream_ir::cfg::{Cfg, Loops};
 use dream_ir::*;
+use std::borrow::Cow;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Am {
@@ -60,7 +61,7 @@ pub trait Select<M: Machine> {
     }
     fn inst(&mut self, i: InstId);
     fn jump_on(&mut self, v: Value, pinned: bool) -> Jump;
-    fn jump_failed(&mut self);
+    fn jump_failed(&mut self, flag: Option<VReg>);
     fn jump_compared(&mut self, x: VReg, size: u8, k: Cc, c: i64);
     fn jump_bit(&mut self, mask: u64, y: VReg);
     fn switch_key(&mut self, v: Value, size: u8, x: VReg);
@@ -98,6 +99,7 @@ pub struct Isel<'a, M: Machine> {
     pub pos: Vec<u32>,
     pub done: BitSet,
     pub zeroed: BitSet,
+    pub signed: BitSet,
     pub group: Vec<MInst<M>>,
     rev: Vec<MInst<M>>,
     block_start: usize,
@@ -166,6 +168,7 @@ where
         pos: vec![0; ni],
         done: BitSet::new(ni),
         zeroed: BitSet::new(nv),
+        signed: BitSet::new(if M::LOADS_SIGNED { nv } else { 0 }),
         group: vec![],
         rev: Vec::with_capacity(ni * 2),
         block_start: 0,
@@ -190,6 +193,9 @@ where
         s.mblock[b] = MBlock(i as u32);
     }
     s.find_zeroed();
+    if M::LOADS_SIGNED {
+        s.find_signed();
+    }
     for &b in order.iter().rev() {
         s.block(b);
     }
@@ -232,10 +238,30 @@ pub fn alu_size(ty: Type) -> u8 {
     if ty.scalar_bytes() == 8 { 8 } else { 4 }
 }
 
-impl<M: Machine> Isel<'_, M>
+impl<'a, M: Machine> Isel<'a, M>
 where
     Self: Select<M>,
 {
+    fn find_signed(&mut self) {
+        let f = self.f;
+        let is_short = |v: Value| matches!(f.ty(v), Type::I8 | Type::I16) && matches!(f.def_inst(v), Some(Inst::Load(..)));
+        let mut unsigned = vec![];
+        for node in f.blocks.iter().flat_map(|b| &b.insts).map(|i| &f.insts[*i]) {
+            let (signed, x, y) = match node.op {
+                Inst::Cmp(k, x, y) if !matches!(k, Cc::Eq | Cc::Ne) => (matches!(k, Cc::Slt | Cc::Sle | Cc::Sgt | Cc::Sge), x, y),
+                Inst::Cast(o @ (CastOp::Sext | CastOp::Zext | CastOp::SiToFp | CastOp::UiToFp), _, x) => (matches!(o, CastOp::Sext | CastOp::SiToFp), x, x),
+                Inst::Bin(BinOp::SDiv | BinOp::SRem | BinOp::SMin | BinOp::SMax, x, y) => (true, x, y),
+                Inst::Bin(BinOp::UDiv | BinOp::URem | BinOp::UMin | BinOp::UMax, x, y) => (false, x, y),
+                Inst::Bin(o @ (BinOp::AShr | BinOp::LShr), x, _) => (o == BinOp::AShr, x, x),
+                Inst::Ck(o, x, y) | Inst::Ovf(o, x, y) => (matches!(o, CkOp::SAdd | CkOp::SSub | CkOp::SMul), x, y),
+                _ => continue,
+            };
+            for v in [x, y].into_iter().filter(|v| is_short(*v)) {
+                if signed { _ = self.signed.insert(v.0 as usize) } else { unsigned.push(v) }
+            }
+        }
+        unsigned.into_iter().for_each(|v| _ = self.signed.remove(v.0 as usize));
+    }
     fn find_zeroed(&mut self) {
         let f = self.f;
         if !f.insts.raw.iter().any(|i| matches!(i.op, Inst::Cast(CastOp::Zext, _, x) if f.ty(x) == Type::I32 && f.def_inst(x).is_none())) {
@@ -503,6 +529,11 @@ where
     fn const_parts(&mut self, v: Value) -> Option<VReg> {
         let op = self.def(v)?;
         Some(match op {
+            Inst::Iconst(ty, c) if M::SIGNED_WORDS => self.int(match ty.scalar_bits() {
+                1 => c & 1,
+                ..=32 => c as i32 as i64,
+                _ => c,
+            }),
             Inst::Iconst(Type::I32, c) => self.int(c as u32 as i64),
             Inst::Iconst(ty, c) => self.int(if ty.scalar_bits() < 32 { c as i32 as u32 as i64 } else { c }),
             Inst::Fconst(Type::F32, b) => self.rodata(&(b as u32).to_le_bytes()),
@@ -1007,7 +1038,7 @@ where
                 List::EMPTY
             }
             Term::Invoke { callee, args, ok, err } => {
-                let sig = self.m.callee_sig(callee);
+                let sig = self.callee_sig(callee);
                 let ok_p = M::rets(sig.conv, &sig.rets);
                 let err_p = M::rets(sig.conv, sig.errs.as_ref().unwrap());
                 let mut defs: Vec<Opnd> = vec![];
@@ -1039,8 +1070,13 @@ where
                 let le = lead(self, &M::parts(sig.errs.as_ref().unwrap()), &err_p.places, err);
                 let se = self.succ(b, err, &le, 0.005);
                 let so = self.succ(b, ok, &lo, 0.995);
+                let flag = M::FAILED.map(|r| {
+                    let v = self.gpr();
+                    defs.push(Opnd::fixed(v, r));
+                    v
+                });
                 self.call(callee, args, &defs);
-                self.jump_failed();
+                self.jump_failed(flag);
                 self.out.succs.extend([se, so])
             }
             Term::TailCall(c, args) => {
@@ -1113,12 +1149,21 @@ where
             let x = self.reg(v);
             uses.push(Opnd::fixed(x, r));
         }
+        if let (Some(r), 1 | 2) = (M::FAILED, mode) {
+            let flag = self.int((mode == 2) as i64);
+            uses.push(Opnd::fixed(flag, r));
+        }
         self.push(MInst { sub: mode, ..MInst::new(M::Op::RET, 8) }, &[], &uses);
     }
 
+    fn callee_sig(&self, callee: Callee) -> Cow<'a, Sig> {
+        let m = self.m;
+        let sig = m.callee_sig(callee);
+        if !M::VECTORS && sig.has_vectors() { Cow::Owned(sig.without_vectors()) } else { Cow::Borrowed(sig) }
+    }
     fn call_uses(&mut self, callee: Callee, args: List<Value>) -> (Vec<Opnd>, MInst<M>, Option<Src>, Vec<(VReg, u32, Option<Type>)>, u32) {
         let f = self.f;
-        let sig = self.m.callee_sig(callee);
+        let sig = self.callee_sig(callee);
         let asg = M::args(sig.conv, &sig.params);
         let mut uses = vec![];
         let mut stack = vec![];
@@ -1153,7 +1198,7 @@ where
     }
     pub fn call(&mut self, callee: Callee, args: List<Value>, defs: &[Opnd]) {
         let (uses, mut i, ind, stack, size) = self.call_uses(callee, args);
-        self.out.out_args = self.out.out_args.max(if self.m.callee_sig(callee).conv == Conv::Chain { Conv::CHAIN_STACK } else { size });
+        self.out.out_args = self.out.out_args.max(if self.m.callee_sig(callee).conv == Conv::Chain { M::CHAIN_STACK } else { size });
         self.store_args(&stack);
         match ind {
             None => self.push(i, defs, &uses),
@@ -1191,12 +1236,12 @@ where
         am
     }
     fn tail_call(&mut self, callee: Callee, args: List<Value>) {
-        let sig = self.m.callee_sig(callee);
+        let sig = self.callee_sig(callee);
         let need = M::args(sig.conv, &sig.params).stack;
         let f = self.f;
         let own = f.sig.params.iter().position(|p| p.has(Param::CTX)).map(|k| f.blocks[Function::ENTRY].params[k]);
         let other_context = sig.params.iter().zip(&f.vals[args]).any(|(p, v)| p.has(Param::CTX) && Some(*v) != own);
-        let room = if f.sig.conv == Conv::Chain { Conv::CHAIN_STACK } else { M::args(f.sig.conv, &f.sig.params).stack };
+        let room = if f.sig.conv == Conv::Chain { M::CHAIN_STACK } else { M::args(f.sig.conv, &f.sig.params).stack };
         if other_context || need > room {
             let rets = M::rets(sig.conv, &sig.rets);
             let errs = sig.errs.as_ref().map(|e| M::rets(sig.conv, e));
@@ -1215,6 +1260,10 @@ where
                         defs.push(Opnd::fixed(v, r));
                     }
                 }
+            }
+            if let Some(r) = M::FAILED.filter(|_| self.out.fallible) {
+                let flag = self.gpr();
+                defs.push(Opnd::fixed(flag, r));
             }
             self.call(callee, args, &defs);
             let mode = if self.out.fallible { 3 } else { 0 };
@@ -1316,7 +1365,7 @@ where
             Touches::Reads => MInst::<M>::READS,
             Touches::Everything => MInst::<M>::EFFECT | MInst::<M>::READS | MInst::<M>::WRITES,
         };
-        let op = if template.stack > 0 { M::Op::MACHINE_ON_STACK } else { M::Op::MACHINE };
+        let op = if template.stack > 0 || template.loses_the_way_back() { M::Op::MACHINE_ON_STACK } else { M::Op::MACHINE };
         self.out.machined.push(Machined { template, clobbers, places });
         let imm = self.out.machined.len() as i32 - 1;
         self.push(MInst { imm, flags: effects, ..MInst::new(op, 8) }, &defs, &uses);
@@ -1327,7 +1376,7 @@ where
         {
             return self.machine(i, t, args);
         }
-        let sig = self.m.callee_sig(callee);
+        let sig = self.callee_sig(callee);
         let pl = M::rets(sig.conv, &sig.rets);
         let mut defs = vec![];
         for (v, p) in self.f.insts[i].results().zip(&pl.places) {

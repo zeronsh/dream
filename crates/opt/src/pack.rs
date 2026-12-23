@@ -28,6 +28,9 @@ fn run(body: &mut Body) -> Change {
     }
     let cfg = body.cfg();
     let widest = body.cx.opts.cpu.vector_bytes();
+    if widest == 0 {
+        return Change::None;
+    }
     let f = &body.f;
     let seeds = |b: Block| turning(f, &cfg, b).is_some() || f.blocks[b].insts.iter().filter(|i| matches!(f.insts[**i].op, Inst::Store(v, ..) if packable(f.ty(v)) || is_row(f.ty(v), widest)) || is_slow(&f.insts[**i].op)).nth(1).is_some();
     let blocks: Vec<Block> = cfg.rpo.iter().copied().filter(|b| f.blocks[*b].insts.len() <= LARGEST_BLOCK && seeds(*b)).collect();

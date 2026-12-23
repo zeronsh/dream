@@ -1,0 +1,18 @@
+#![cfg(all(target_arch = "riscv64", target_os = "linux"))]
+
+std::arch::global_asm!(concat!(".set FORM, 2\n", include_str!("../src/start/riscv64.s")), options(raw));
+
+unsafe extern "C" {
+    static dream_start_begin: u8;
+    static dream_start_sizes: [u32; 5];
+}
+
+#[test]
+fn the_start_up_code_of_libraries_on_riscv_is_what_its_source_says() {
+    let [size, params, attach, slots @ ..] = unsafe { dream_start_sizes };
+    let assembled = unsafe { std::slice::from_raw_parts(&raw const dream_start_begin, size as usize) };
+    assert!(assembled == include_bytes!("../src/start/riscv64_library.bin"), "assemble the source in src/start again and replace the .bin beside it");
+    assert_eq!(params, 40 + 96);
+    assert_eq!((attach, assembled[1] >> 5, assembled[0] & 3), (2, 0b101, 1));
+    assert_eq!(slots.map(u64::from), dream_link::SLOTS_IN_LIBRARY_ON_RISCV);
+}

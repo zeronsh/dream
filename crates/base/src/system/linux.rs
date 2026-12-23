@@ -129,7 +129,7 @@ pub(crate) fn allow(start: usize, len: usize) -> bool {
 
 #[cfg(target_arch = "x86_64")]
 const USERFAULTFD: i64 = 323;
-#[cfg(target_arch = "aarch64")]
+#[cfg(not(target_arch = "x86_64"))]
 const USERFAULTFD: i64 = 282;
 const CLOSE_ON_EXEC: i32 = 0x8_0000;
 const USER_MODE_ONLY: i32 = 1;

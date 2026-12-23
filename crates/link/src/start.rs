@@ -17,9 +17,13 @@ static AARCH64_LINUX_HOSTED: &[u8] = include_bytes!("start/aarch64_linux_hosted.
 static AARCH64_LINUX_LIBRARY: &[u8] = include_bytes!("start/aarch64_linux_library.bin");
 static AARCH64_ANDROID_HOSTED: &[u8] = include_bytes!("start/aarch64_android_hosted.bin");
 static AARCH64_ANDROID_LIBRARY: &[u8] = include_bytes!("start/aarch64_android_library.bin");
+static RISCV64: &[u8] = include_bytes!("start/riscv64.bin");
+static RISCV64_HOSTED: &[u8] = include_bytes!("start/riscv64_hosted.bin");
+static RISCV64_LIBRARY: &[u8] = include_bytes!("start/riscv64_library.bin");
 
 const SCRATCH_SIZE: u64 = 64 << 30;
 const SCRATCH_SIZE_ON_IOS: u64 = 256 << 20;
+const SCRATCH_SIZE_ON_RISCV: u64 = 16 << 30;
 pub const THREAD_BLOCK_SIZE: u64 = dream_ir::THREAD_BLOCK_WORDS as u64 * 8;
 pub const FIRST_OUTPUT_SIZE: u64 = 1024;
 pub const SIGNAL_STACK_SIZE: u64 = 0x10000;
@@ -37,7 +41,7 @@ const X86_64_PARAMS: usize = 40 + NEEDS_SIZE;
 pub const X86_64_LIBRARY_PARAMS: usize = 24 + NEEDS_SIZE;
 const X86_64_ANDROID_PARAMS: [usize; 3] = [0, 56 + NEEDS_SIZE, 40 + NEEDS_SIZE];
 const X86_64_WINDOWS_PARAMS: usize = 32 + NEEDS_SIZE;
-const AARCH64_PARAMS: usize = 40 + 96;
+const FIXED_PARAMS: usize = 40 + 96;
 const THREAD_SLOT_PARAM: usize = 8;
 const SAVED_REGISTERS: u8 = 6;
 const YMM_SAVED: u8 = 2;
@@ -59,6 +63,10 @@ pub const ATTACH_IN_HOSTED_ON_ARM_ANDROID: u64 = 0x274;
 pub const LOADED_ON_ANDROID: u64 = 0x4ab;
 pub const SLOTS_IN_HOSTED_ON_ARM_ANDROID: [u64; 2] = [0x2ec, 0x49c];
 
+pub const ATTACH_IN_HOSTED_ON_RISCV: u64 = 464;
+pub const SLOTS_IN_HOSTED_ON_RISCV: [u64; 2] = [560, 1182];
+pub const SLOTS_IN_LIBRARY_ON_RISCV: [u64; 2] = [144, 798];
+
 pub fn thread_block_size(target: Target) -> u64 {
     match target {
         Target::X64_LINUX => THREAD_BLOCK_SIZE + FIRST_OUTPUT_SIZE,
@@ -73,6 +81,7 @@ pub fn attach(target: Target) -> u64 {
         (Form::Hosted, Arch::X64) => ATTACH_IN_HOSTED,
         (Form::Hosted, Arch::A64) if target.os == Os::Linux => ATTACH_IN_HOSTED_ON_ARM_LINUX,
         (Form::Hosted, Arch::A64) => ATTACH_IN_HOSTED_ON_ARM,
+        (Form::Hosted, Arch::Rv64) => ATTACH_IN_HOSTED_ON_RISCV,
         _ => 0,
     }
 }
@@ -91,8 +100,10 @@ pub fn first_imports(target: Target) -> &'static [&'static str] {
     }
 }
 
-pub fn thread_slots_on_arm(target: Target) -> &'static [u64] {
+pub fn thread_slots(target: Target) -> &'static [u64] {
     match (target.os, target.form) {
+        (_, Form::Hosted) if target.arch == Arch::Rv64 => &SLOTS_IN_HOSTED_ON_RISCV,
+        (_, Form::Library) if target.arch == Arch::Rv64 => &SLOTS_IN_LIBRARY_ON_RISCV,
         (Os::Linux, Form::Hosted) => &SLOTS_IN_HOSTED_ON_ARM_LINUX,
         (Os::Android, Form::Hosted) => &SLOTS_IN_HOSTED_ON_ARM_ANDROID,
         (Os::Linux, Form::Library) => &SLOTS_IN_LIBRARY_ON_ARM_LINUX,
@@ -100,8 +111,8 @@ pub fn thread_slots_on_arm(target: Target) -> &'static [u64] {
     }
 }
 
-pub fn params_on_arm() -> usize {
-    AARCH64_PARAMS + THREAD_SLOT_PARAM
+pub fn params_of_library(arch: Arch) -> usize {
+    FIXED_PARAMS + if arch == Arch::A64 { THREAD_SLOT_PARAM } else { 0 }
 }
 
 pub fn imports(target: Target) -> &'static [&'static str] {
@@ -124,6 +135,7 @@ pub struct Places {
     pub file_names: u64,
     pub imports: u64,
     pub thread_slot: u64,
+    pub global_pointer: u64,
     pub makes_texts: bool,
 }
 
@@ -137,6 +149,7 @@ pub fn code(target: Target) -> &'static [u8] {
         Arch::X64 => [X86_64, X86_64_HOSTED, X86_64_LIBRARY][target.form as usize],
         Arch::A64 if target.os == Os::Linux => [AARCH64, AARCH64_LINUX_HOSTED, AARCH64_LINUX_LIBRARY][target.form as usize],
         Arch::A64 => [AARCH64, AARCH64_HOSTED, AARCH64_LIBRARY][target.form as usize],
+        Arch::Rv64 => [RISCV64, RISCV64_HOSTED, RISCV64_LIBRARY][target.form as usize],
         Arch::Wasm32 => &[],
     }
 }
@@ -215,22 +228,31 @@ pub fn put(target: Target, p: &Places, options: &Options, out: &mut [u8]) {
             params.resize(X86_64_PARAMS, 0);
             params
         }
-        Arch::A64 => {
-            for at in thread_slots_on_arm(target) {
-                let fits = put_address_on_arm(&mut out[*at as usize..][..8], p.text + at, p.thread_slot);
+        Arch::A64 | Arch::Rv64 => {
+            for at in thread_slots(target) {
+                let fits = put_address(target.arch, &mut out[*at as usize..][..8], p.text + at, p.thread_slot);
                 assert!(fits, "the place of the thread is near the code");
             }
             let from_text = |v: u64| v.wrapping_sub(p.text) as i32;
-            let is_macos = (target.os.is_apple()) as i32;
-            let words = [is_macos, from_text(p.thread_block), from_text(signal_stack), from_text(p.entry), p.text_size as i32, from_text(p.trap_table), from_text(p.file_names), from_text(p.imports)];
+            let first = match target.arch {
+                Arch::Rv64 if p.global_pointer == 0 => 0,
+                Arch::Rv64 => from_text(p.global_pointer),
+                _ => target.os.is_apple() as i32,
+            };
+            let words = [first, from_text(p.thread_block), from_text(signal_stack), from_text(p.entry), p.text_size as i32, from_text(p.trap_table), from_text(p.file_names), from_text(p.imports)];
             let mut params = words.map(i32::to_le_bytes).concat();
-            params.extend((if target.os.is_ios() { SCRATCH_SIZE_ON_IOS } else { SCRATCH_SIZE }).to_le_bytes());
+            let scratch = match target.arch {
+                Arch::Rv64 => SCRATCH_SIZE_ON_RISCV,
+                _ if target.os.is_ios() => SCRATCH_SIZE_ON_IOS,
+                _ => SCRATCH_SIZE,
+            };
+            params.extend(scratch.to_le_bytes());
             params.extend(needs(target.arch, options));
-            assert!(params.len() <= AARCH64_PARAMS);
-            params.resize(AARCH64_PARAMS, 0);
-            if target.form != Form::Static {
+            assert!(params.len() <= FIXED_PARAMS);
+            params.resize(FIXED_PARAMS, 0);
+            if target.form != Form::Static && target.arch == Arch::A64 {
                 params.extend((from_text(p.thread_slot) as i64).to_le_bytes());
-                assert_eq!(params.len(), AARCH64_PARAMS + THREAD_SLOT_PARAM);
+                assert_eq!(params.len(), FIXED_PARAMS + THREAD_SLOT_PARAM);
             }
             params
         }
@@ -239,7 +261,10 @@ pub fn put(target: Target, p: &Places, options: &Options, out: &mut [u8]) {
     out[code.len() - params.len()..].copy_from_slice(&params);
 }
 
-pub fn put_address_on_arm(pair: &mut [u8], at: u64, place: u64) -> bool {
+pub fn put_address(arch: Arch, pair: &mut [u8], at: u64, place: u64) -> bool {
+    if arch == Arch::Rv64 {
+        return RelocKind::FarPair.apply(pair, at, place as i64);
+    }
     RelocKind::Page21.apply(pair, at, place as i64) && RelocKind::Low12.apply(&mut pair[4..], at + 4, place as i64)
 }
 
@@ -255,9 +280,10 @@ fn needs(arch: Arch, options: &Options) -> Vec<u8> {
     for f in features.iter() {
         let (leaf, bit) = f.place();
         match arch {
-            Arch::X64 => assert!(!matches!(leaf, Leaf::Extended1 | Leaf::Arm), "the start-up code does not read this leaf"),
+            Arch::X64 => assert!(!matches!(leaf, Leaf::Extended1 | Leaf::Arm | Leaf::Riscv), "the start-up code does not read this leaf"),
             Arch::A64 if leaf != Leaf::Arm => continue,
-            Arch::A64 | Arch::Wasm32 => {}
+            Arch::Rv64 if leaf != Leaf::Riscv => continue,
+            Arch::A64 | Arch::Rv64 | Arch::Wasm32 => {}
         }
         need(leaf as u8, bit, f.name());
     }
@@ -271,7 +297,7 @@ fn needs(arch: Arch, options: &Options) -> Vec<u8> {
     out
 }
 
-#[cfg(all(test, not(windows), any(target_arch = "x86_64", target_arch = "aarch64")))]
+#[cfg(all(test, not(windows), any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "riscv64")))]
 mod tests {
     use super::*;
 
@@ -279,6 +305,19 @@ mod tests {
     std::arch::global_asm!(concat!(".set FORM, 0\n", include_str!("start/x86_64_common.s"), include_str!("start/x86_64.s")), options(raw));
     #[cfg(target_arch = "aarch64")]
     std::arch::global_asm!(concat!(".set FORM, 0\n", include_str!("start/aarch64.s")), options(raw));
+
+    #[cfg(target_arch = "riscv64")]
+    std::arch::global_asm!(concat!(".set FORM, 0\n", include_str!("start/riscv64.s")), options(raw));
+
+    #[cfg(target_arch = "riscv64")]
+    fn assembled() -> (&'static [u8], usize) {
+        unsafe extern "C" {
+            static dream_start_begin: u8;
+            static dream_start_sizes: [u32; 2];
+        }
+        let [size, params] = unsafe { dream_start_sizes }.map(|n| n as usize);
+        (unsafe { std::slice::from_raw_parts(&raw const dream_start_begin, size) }, params)
+    }
 
     #[cfg(target_arch = "x86_64")]
     fn assembled() -> (&'static [u8], usize) {
@@ -308,6 +347,6 @@ mod tests {
         let (assembled, params) = assembled();
         let arch = Target::host().arch;
         assert!(assembled == code(Target::host()), "assemble the source in src/start again and replace the .bin beside it");
-        assert_eq!(params, [X86_64_PARAMS, AARCH64_PARAMS][arch as usize]);
+        assert_eq!(params, if arch == Arch::X64 { X86_64_PARAMS } else { FIXED_PARAMS });
     }
 }

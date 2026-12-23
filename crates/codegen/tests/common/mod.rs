@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 #[cfg_attr(target_arch = "aarch64", path = "../../../fast/tests/common/a64.rs")]
+#[cfg_attr(target_arch = "riscv64", path = "../../../fast/tests/common/rv64.rs")]
 #[cfg_attr(target_arch = "x86_64", path = "../../../fast/tests/common/x64.rs")]
 mod machine;
 
@@ -19,7 +20,7 @@ use std::time::Duration;
 pub use machine::*;
 
 pub const BACKEND: &str = "optimizing";
-const LIMIT: Duration = Duration::from_millis(if cfg!(all(target_arch = "aarch64", target_os = "linux")) { 2000 } else { 20 });
+const LIMIT: Duration = Duration::from_millis(if cfg!(all(any(target_arch = "aarch64", target_arch = "riscv64"), target_os = "linux")) { 2000 } else { 20 });
 pub const BACKENDS: &[Execute<'static>] = &[&execute, &execute_mixed];
 
 pub fn runnable() -> Vec<&'static Cpu> {
@@ -67,7 +68,9 @@ fn check_code(m: &Module, code: &[Option<Code>], cpu: &'static Cpu, report: &Rep
 }
 #[cfg(target_arch = "aarch64")]
 const MOST_WITHHELD: u32 = 19;
-#[cfg(target_arch = "aarch64")]
+#[cfg(target_arch = "riscv64")]
+const MOST_WITHHELD: u32 = 14;
+#[cfg(any(target_arch = "aarch64", target_arch = "riscv64"))]
 fn check_code(m: &Module, code: &[Option<Code>], _: &'static Cpu, report: &Report) -> Result<(), String> {
     check_debug_code(m, code, report)
 }

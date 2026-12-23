@@ -37,7 +37,7 @@ pub fn form(o: &Options, asts: &[Ast]) -> Form {
 
 pub fn formed(o: &Options, asts: &[Ast], sources: &SourceMap) -> Result<Options, String> {
     let form = form(o, asts);
-    if form != Form::Static && ![Target::X64_LINUX, Target::A64_LINUX, Target::X64_WINDOWS, Target::A64_MACOS, Target::A64_IOS, Target::A64_IOS_SIMULATOR, Target::A64_ANDROID, Target::X64_ANDROID].contains(&o.target.plain()) {
+    if form != Form::Static && ![Target::X64_LINUX, Target::A64_LINUX, Target::RV64_LINUX, Target::X64_WINDOWS, Target::A64_MACOS, Target::A64_IOS, Target::A64_IOS_SIMULATOR, Target::A64_ANDROID, Target::X64_ANDROID].contains(&o.target.plain()) {
         return Err(format!("programs for {} that use or are libraries of C are not part of this compiler yet", o.target));
     }
     if form == Form::Library && o.target.os == Os::Windows {

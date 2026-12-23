@@ -5,7 +5,7 @@ use super::{A64, ALWAYS, FAR, MInst, Op, V31};
 use crate::emit::{Assembler, Emit};
 use crate::frame::Frame;
 use crate::mir::{Class, ConstLoad, MSym, Machine, NO_OPND, Remat, VReg};
-use crate::resolve::{Loc, Step, Tie, tie};
+use crate::resolve::{Loc, Step};
 use dream_a64::abi::{self, Reg, SAVED_PAIRS, SWITCH_IMAGE, UNWIND_FRAME, UNWIND_FRAMELESS, UNWIND_PAIRS};
 use dream_a64::op::*;
 use dream_a64::{Asm, Encode, imm};
@@ -375,36 +375,11 @@ impl Emitter<'_> {
         }
     }
     fn tied(&mut self, i: &MInst) -> usize {
-        let (n, nd) = (i.n(), i.ndefs as usize);
-        let ops = self.f.opnds(i);
-        let k = match tie(i, ops, &self.loc[..n]) {
-            Tie::Same(k) => k,
-            Tie::Move(k) => {
-                self.mov(self.r(0), self.r(nd + k));
-                k
-            }
-            Tie::Exchange(k) => {
-                let (d, from) = (self.r(0), self.r(nd + k));
-                let t = if d.is_vec() { V31 } else { FAR };
-                self.mov(t, d);
-                self.mov(d, from);
-                let held = self.loc[0];
-                for l in &mut self.loc[nd..n] {
-                    if *l == held {
-                        *l = Loc::Reg(t.into());
-                    }
-                }
-                k
-            }
-        };
-        self.loc[nd + k] = self.loc[0];
-        k
+        self.tie(i, |r| if r.0 >= 32 { V31 } else { FAR }.into(), |e, d, s| e.mov(Reg(d.0), Reg(s.0)))
     }
     fn plain(&mut self, i: &MInst) {
         let n = i.n();
         let ops = self.f.opnds(i);
-        let mut w = i.vop.0;
-        let mut at = i.disp as u32;
         if i.ndefs > 0 && ops[0].con == crate::mir::Con::Tied {
             let k = self.tied(i);
             if i.imm == BY_MASK {
@@ -419,10 +394,7 @@ impl Emitter<'_> {
             self.loc.swap(1, 1 + k);
         }
         let then = i.imm as u32;
-        for k in 0..n {
-            w |= self.encoded(k) << (at & 31);
-            at >>= 5;
-        }
+        let w = crate::words::registers(i.vop.0, i.disp, (0..n).map(|k| self.encoded(k)));
         self.asm.word(w);
         if then != 0 {
             let d = self.encoded(0);

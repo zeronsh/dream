@@ -262,8 +262,8 @@ memory came from and on its thread; `impl Copy for X {}` makes it copyable, `@sh
     ]),
     topic!("assembly", "what only C and assembly have: instructions, own symbols, code that is made", "\
 Look first: `std.bits` and the methods of numbers count, rotate and swap; `Simd` has the vector instructions that all machines share, `std.sync` the atomic ones and fences, `std.cpu` prefetch, pause and what the machine can do.
-For the rest a module marked `@trusted` has `asm x64 fn` and `asm arm64 fn`: one function for a few instructions, assembled into its caller, no call and no fixed registers unless you name them. The compiler assembles by itself, in Intel's order on x64 and
-ARM's own on arm64, and checks each operand. The parameters and results are the operands, by their names; a single result without a name is `result`; a result with the name of a parameter is the same register.
+For the rest a module marked `@trusted` has `asm x64 fn`, `asm arm64 fn` and `asm riscv64 fn`: one function for a few instructions, assembled into its caller, no call and no fixed registers unless you name them. The compiler assembles by itself, in Intel's order on x64 and
+the maker's own on arm64 and riscv64, and checks each operand. The parameters and results are the operands, by their names; a single result without a name is `result`; a result with the name of a parameter is the same register.
 `a.d`, `a.w`, `a.b` are the lower 32, 16 and 8 bits on x64 and `v.x`, `v.y` parts of a vector, `a.w`, `v.4s`, `v.d[1]` those on arm64. `in rax` fixes a register, `changes rcx, a` lists what is lost. `const` parameters stand for numbers. Labels belong to the text, code cannot jump out of it.
 `pure`: only registers, so equal calls are made once and unused ones never. `reads`: memory is read and not changed. Neither: all memory may change, and nothing is moved across it. The compiler checks both words, and all registers that are named or implied.
 What it cannot check is what the instructions mean: a function that is not `pure` is recorded in `dream.assume` as `agreed()`. Numbers, `bool`, `ptr<T>` and `Simd` are operands; `[T]`, `str` and `mut x: T` pass their address.

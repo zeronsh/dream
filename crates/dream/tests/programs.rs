@@ -124,23 +124,30 @@ const BEYOND_THE_EMULATOR: [(&str, &str); 4] = [
 ];
 
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
-#[test]
-fn programs_and_std_run_on_arm_linux() {
-    if !Path::new("/proc/sys/fs/binfmt_misc/qemu-aarch64").exists() {
-        return skipped("programs for ARM Linux", "this system runs no programs for ARM (the package qemu-user-binfmt does)");
+struct Emulated {
+    target: &'static str,
+    emulator: &'static str,
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn programs_and_std_run_on(machine: &Emulated) {
+    let Emulated { target, emulator } = machine;
+    if !Path::new("/proc/sys/fs/binfmt_misc").join(emulator).exists() {
+        return skipped(&format!("programs for {target}"), "this system runs no programs for it (the package qemu-user-binfmt does)");
     }
     let is_known = |path: &PathBuf| !BEYOND_THE_EMULATOR.iter().any(|(name, _)| path.ends_with(name));
     let programs = ["tests/run", "tests/programs", "examples"].into_iter().flat_map(|d| cases(d, "dream", true)).filter(is_known);
     let modules = ["std", "tests/std"].into_iter().flat_map(|d| cases(d, "dream", false)).filter(is_known);
     let all: Vec<PathBuf> = modules.chain(programs).collect();
-    summarize("programs for ARM Linux", &all, |path| {
+    let target_option = format!("--target={target}");
+    summarize(&format!("programs for {target}"), &all, |path| {
         if path.with_extension("expect").exists() {
-            return runs_in_every_mode(path, &["build", "--target=aarch64-linux"], &["--debug", "--release"]);
+            return runs_in_every_mode(path, &["build", &target_option], &["--debug", "--release"]);
         }
         let relative = path.strip_prefix(repository()).unwrap().to_str().unwrap();
-        let output = scratch().join(format!("{}-arm-tests", relative.replace('/', "-")));
+        let output = scratch().join(format!("{}-{target}-tests", relative.replace('/', "-")));
         let _ = std::fs::remove_file(&output);
-        let built = compiler(&["test", "--no-run", "--target=aarch64-linux", "--release", relative, "-o", output.to_str().unwrap()]);
+        let built = compiler(&["test", "--no-run", &target_option, "--release", relative, "-o", output.to_str().unwrap()]);
         if built.exit != 0 {
             return Verdict::Failed(format!("{relative}: exit status {}\n{}", built.exit, built.stderr));
         }
@@ -155,6 +162,18 @@ fn programs_and_std_run_on_arm_linux() {
         let _ = std::fs::remove_file(&output);
         if ran.exit == 0 { Verdict::Passed } else { Verdict::Failed(format!("{relative}: exit status {}\n{}{}", ran.exit, ran.stdout, ran.stderr)) }
     });
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn programs_and_std_run_on_arm_linux() {
+    programs_and_std_run_on(&Emulated { target: "aarch64-linux", emulator: "qemu-aarch64" });
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn programs_and_std_run_on_riscv_linux() {
+    programs_and_std_run_on(&Emulated { target: "riscv64-linux", emulator: "qemu-riscv64" });
 }
 
 fn is_beside_a_link_kept_as_text(path: &Path) -> bool {

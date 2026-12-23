@@ -28,7 +28,7 @@ impl Parser<'_> {
         self.bump();
         let arch = self.ident()?;
         let Some(arch) = Arch::from_name(arch.sym.as_str()) else {
-            return self.err("E0017", arch.span, "assembly is written for one kind of processor: `asm x64 fn` or `asm arm64 fn`");
+            return self.err("E0017", arch.span, "assembly is written for one kind of processor: `asm x64 fn`, `asm arm64 fn` or `asm riscv64 fn`");
         };
         self.expect(KwFn)?;
         let name = self.ident()?;

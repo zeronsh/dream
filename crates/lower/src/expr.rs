@@ -21,6 +21,7 @@ pub fn on_target(op: Intrinsic, target: Target, card: bool) -> Option<bool> {
         Intrinsic::OnIos => Some(target.os.is_ios()),
         Intrinsic::OnAndroid => Some(target.os == Os::Android),
         Intrinsic::OnArm => Some(target.arch == Arch::A64),
+        Intrinsic::OnRiscv => Some(target.arch == Arch::Rv64),
         Intrinsic::OnWasm => Some(target.arch == Arch::Wasm32),
         Intrinsic::OnWeb => Some(target.os == Os::Web),
         Intrinsic::OnCores => Some(target.moves_tasks),

@@ -10,10 +10,12 @@ use dream_obj::{AT_LOAD, AT_UNLOAD, Arch, EXPORT_PREFIX, Form, MAY_BE_MISSING, O
 const INTERPRETER: &[u8] = b"/lib64/ld-linux-x86-64.so.2\0";
 const INTERPRETER_ON_ARM: &[u8] = b"/lib/ld-linux-aarch64.so.1\0";
 const INTERPRETER_ON_ANDROID: &[u8] = b"/system/bin/linker64\0";
+const INTERPRETER_ON_RISCV: &[u8] = b"/lib/ld-linux-riscv64-lp64d.so.1\0";
 pub fn interpreter(target: Target) -> &'static [u8] {
     match target.arch {
         _ if target.os == Os::Android => INTERPRETER_ON_ANDROID,
         Arch::A64 => INTERPRETER_ON_ARM,
+        Arch::Rv64 => INTERPRETER_ON_RISCV,
         _ => INTERPRETER,
     }
 }
@@ -49,6 +51,7 @@ fn kinds(arch: Arch) -> Kinds {
     match arch {
         Arch::X64 => Kinds { slot: 6, pointer: 1, from_base: 8, from_thread: 18, asks_for_thread: 36 },
         Arch::A64 => Kinds { slot: 1025, pointer: 257, from_base: 1027, from_thread: 1030, asks_for_thread: 1031 },
+        Arch::Rv64 => Kinds { slot: 5, pointer: 2, from_base: 3, from_thread: 11, asks_for_thread: 12 },
         Arch::Wasm32 => unreachable!("a WebAssembly module is not written by this part of the compiler"),
     }
 }
@@ -295,7 +298,7 @@ impl Tables {
         let last = match p.target {
             t if t.asks_for_thread() => LastSlot::AsksForThread,
             t if start::runs_when_loaded(t).is_some() => LastSlot::None,
-            t if form == Form::Library || t.arch == Arch::A64 => LastSlot::PlaceOfThread,
+            t if form == Form::Library || t.arch.has_fixed_words() => LastSlot::PlaceOfThread,
             _ => LastSlot::None,
         };
         Ok(Tables {

@@ -41,7 +41,17 @@ const ARM_LOW_OF_SLOT: u32 = 312;
 const ARM_PAGE_OF_THREAD_SLOT: u32 = 541;
 const ARM_LOW_OF_THREAD_SLOT: u32 = 542;
 const STUB_ON_ARM: [u32; 3] = [0x9000_0010, 0xf940_0210, 0xd61f_0200];
-const STUB_SIZE_ON_ARM: u64 = 12;
+const STUB_SIZE: u64 = 12;
+
+const RISCV_64: u32 = 2;
+const RISCV_CALL: u32 = 19;
+const RISCV_HIGH_OF_SLOT: u32 = 20;
+const RISCV_HIGH_OF_THREAD_SLOT: u32 = 21;
+const RISCV_HIGH: u32 = 23;
+const RISCV_LOW_OF_LOAD: u32 = 24;
+const RISCV_LOW_OF_STORE: u32 = 25;
+const RISCV_PC32: u32 = 57;
+const STUB_ON_RISCV: [u32; 3] = [0x0000_0f97, 0x000f_bf83, 0x000f_8067];
 
 fn kind_on_arm(r: &Reloc, word: u32) -> u32 {
     const IS_LOAD_OR_STORE: u32 = 0x0800_0000;
@@ -130,12 +140,12 @@ fn archive(names: &[&str], object: &[u8]) -> Vec<u8> {
 }
 
 fn addressed(p: &Program<'_>, plan: &Plan<'_>) -> Vec<FuncId> {
-    if p.target.arch != Arch::A64 {
+    if !p.target.arch.has_fixed_words() {
         return vec![];
     }
     let is_extern = |g: &FuncId| plan.live.externs.contains(g);
     let relocs = plan.text.functions.iter().flat_map(|f| code_of(p, f.function).relocs.iter());
-    let mut all: Vec<FuncId> = relocs.filter(|r| r.kind != RelocKind::Branch26).filter_map(|r| if let RelocTarget::Sym(Sym::Func(g)) = r.target { Some(g) } else { None }).filter(is_extern).collect();
+    let mut all: Vec<FuncId> = relocs.filter(|r| !matches!(r.kind, RelocKind::Branch26 | RelocKind::FarCall)).filter_map(|r| if let RelocTarget::Sym(Sym::Func(g)) = r.target { Some(g) } else { None }).filter(is_extern).collect();
     all.sort_unstable_by_key(|f| f.0);
     all.dedup();
     all
@@ -148,7 +158,7 @@ fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_>, e
     let mut next = (EHDR_SIZE).next_multiple_of(4096);
     let text_at = next;
     let stubs_at = (text_at + text.size).next_multiple_of(4);
-    let text_size = stubs_at - text_at + addressed(p, plan).len() as u64 * STUB_SIZE_ON_ARM;
+    let text_size = stubs_at - text_at + addressed(p, plan).len() as u64 * STUB_SIZE;
     next += text_size;
     let homes = sizes.map(|size| {
         let at = next.next_multiple_of(alignment);
@@ -170,6 +180,19 @@ fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_>, e
         symbols.add("dream_attach", FUNCTION, TEXT, 0, start_size);
         for f in &text.functions {
             symbols.add(&p.module.decls[f.function].name, FUNCTION, TEXT, f.offset as u64, pieces.shape(f.function).code as u64);
+        }
+    }
+    let is_riscv = p.target.arch == Arch::Rv64;
+    let mut halves: FxHashMap<u64, u32> = FxHashMap::default();
+    if is_riscv {
+        let pairs = text.functions.iter().flat_map(|f| {
+            let pairs = code_of(p, f.function).relocs.iter().filter(|r| r.kind == RelocKind::FarPair && !matches!(r.target, RelocTarget::Code(_)));
+            pairs.map(|r| f.offset as u64 + r.offset as u64)
+        });
+        let stubs = (0..addressed(p, plan).len() as u64).map(|i| stubs_at - text_at + i * STUB_SIZE);
+        let all: Vec<u64> = start::thread_slots(p.target).iter().copied().chain(pairs).chain(stubs).collect();
+        for at in all {
+            halves.insert(at, symbols.add("", 0, TEXT, at, 0));
         }
     }
     let locals = symbols.table.len() / SYMBOL_SIZE;
@@ -226,6 +249,7 @@ fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_>, e
         file_names: homes[0] + plan.names_in_readonly,
         imports: 0,
         thread_slot: slot,
+        global_pointer: 0,
         makes_texts: true,
     };
     start::put(p.target, &places, &options, &mut image[text_at as usize..][..start_size as usize]);
@@ -235,27 +259,30 @@ fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_>, e
 
     let is_arm = p.target.arch == Arch::A64;
     let mut in_text = Relocations(vec![]);
-    let on_page_of_slot = |place: u64, symbol: u32, kinds: [u32; 2], in_text: &mut Relocations| {
+    let is_wide = is_arm || is_riscv;
+    let through_slot = |place: u64, symbol: u32, kinds: [u32; 2], in_text: &mut Relocations| {
         in_text.add(place, kinds[0], symbol, 0);
-        in_text.add(place + 4, kinds[1], symbol, 0);
+        in_text.add(place + 4, kinds[1], if is_riscv { halves[&place] } else { symbol }, 0);
     };
-    const OF_THREAD: [u32; 2] = [ARM_PAGE_OF_THREAD_SLOT, ARM_LOW_OF_THREAD_SLOT];
+    let of_thread = if is_riscv { [RISCV_HIGH_OF_THREAD_SLOT, RISCV_LOW_OF_LOAD] } else { [ARM_PAGE_OF_THREAD_SLOT, ARM_LOW_OF_THREAD_SLOT] };
     let places = [(HOMES[3], 0), (HOMES[0], plan.traps_in_readonly), (HOMES[0], plan.names_in_readonly)];
-    if is_arm {
-        for at in start::thread_slots_on_arm(p.target) {
+    if is_wide {
+        for at in start::thread_slots(p.target) {
             image[(text_at + at) as usize..][..8].copy_from_slice(&start::code(p.target)[*at as usize..][..8]);
-            on_page_of_slot(*at, THREAD_SLOT_SYMBOL, OF_THREAD, &mut in_text);
+            through_slot(*at, THREAD_SLOT_SYMBOL, of_thread, &mut in_text);
         }
-        let params = start_size - start::params_on_arm() as u64;
+        let params = start_size - start::params_of_library(p.target.arch) as u64;
         for word in [3, 7] {
             image[(text_at + params) as usize + word * 4..][..4].fill(0);
         }
         for (word, (section, at)) in [1, 5, 6, 2].into_iter().zip(places.into_iter().chain([(HOMES[3], start::THREAD_BLOCK_SIZE)])) {
             let place = params + word * 4;
             image[(text_at + place) as usize..][..4].fill(0);
-            in_text.add(place, ARM_PC32, section as u32, (at + place) as i64);
+            in_text.add(place, if is_riscv { RISCV_PC32 } else { ARM_PC32 }, section as u32, (at + place) as i64);
         }
-        image[(text_at + start_size) as usize - 8..][..8].fill(0);
+        if is_arm {
+            image[(text_at + start_size) as usize - 8..][..8].fill(0);
+        }
     } else {
         for at in start::SLOTS_IN_LIBRARY {
             in_text.add(at - 4, R_GOTTPOFF, THREAD_SLOT_SYMBOL, -4);
@@ -266,29 +293,43 @@ fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_>, e
             in_text.add(place, R_PC64, section as u32, (at + place) as i64);
         }
     }
+    let mut in_rodata = Relocations(vec![]);
     for f in &text.functions {
         let code = code_of(p, f.function);
-        assert!(code.rodata_relocs.is_empty(), "libraries have no tables of addresses");
+        for r in &code.rodata_relocs {
+            let (true, RelocKind::Pc32, RelocTarget::Code(o)) = (is_riscv, r.kind, r.target) else { panic!("libraries have no tables of addresses") };
+            in_rodata.add(f.rodata as u64 + r.offset as u64, RISCV_PC32, TEXT as u32, f.offset as i64 + o as i64 + r.addend);
+        }
         for r in &code.relocs {
             let place = f.offset as u64 + r.offset as u64;
-            let is_near = is_arm || r.kind == RelocKind::Pc32;
+            let is_near = is_wide || r.kind == RelocKind::Pc32;
             assert!(is_near || matches!(r.target, RelocTarget::Code(_)), "libraries have no absolute addresses in their code");
-            let word = if is_arm { u32::from_le_bytes(code.bytes[r.offset as usize..][..4].try_into().unwrap()) } else { 0 };
-            let (near, call) = if is_arm { (kind_on_arm(r, word), kind_on_arm(r, word)) } else { (R_PC32, R_PLT32) };
+            let is_call = matches!(r.kind, RelocKind::Branch26 | RelocKind::FarCall);
+            let word = |at: usize| u32::from_le_bytes(code.bytes[r.offset as usize + at..][..4].try_into().unwrap());
+            let (near, call) = match p.target.arch {
+                Arch::A64 => (kind_on_arm(r, word(0)), kind_on_arm(r, word(0))),
+                Arch::Rv64 => (RISCV_HIGH, RISCV_CALL),
+                _ => (R_PC32, R_PLT32),
+            };
             let mut add = |kind, symbol, addend| {
                 in_text.add(place, kind, symbol, addend);
-                if is_arm {
-                    image[(text_at + place) as usize..][..4].copy_from_slice(&word.to_le_bytes());
+                if is_riscv && kind != RISCV_CALL {
+                    let is_store = matches!(word(4) & 0x7f, 0x23 | 0x27);
+                    in_text.add(place + 4, if is_store { RISCV_LOW_OF_STORE } else { RISCV_LOW_OF_LOAD }, halves[&place], 0);
+                }
+                if is_wide {
+                    let size = if is_riscv { 8 } else { 4 };
+                    image[(text_at + place) as usize..][..size].copy_from_slice(&code.bytes[r.offset as usize..][..size]);
                 }
             };
             match r.target {
                 RelocTarget::Sym(Sym::Func(g)) => match externs.get(&g) {
-                    Some(symbol) if !is_arm || r.kind == RelocKind::Branch26 => add(call, *symbol, r.addend),
+                    Some(symbol) if !is_wide || is_call => add(call, *symbol, r.addend),
                     Some(symbol) => {
-                        let stub = far.binary_search(symbol).expect("the stubs were counted") as u64 * STUB_SIZE_ON_ARM;
+                        let stub = far.binary_search(symbol).expect("the stubs were counted") as u64 * STUB_SIZE;
                         add(near, TEXT as u32, (stubs_at - text_at + stub) as i64 + r.addend);
                     }
-                    None if is_arm && r.kind != RelocKind::Branch26 => add(near, TEXT as u32, (addresses.of(Sym::Func(g)) - text_at) as i64 + r.addend),
+                    None if is_wide && !is_call => add(near, TEXT as u32, (addresses.of(Sym::Func(g)) - text_at) as i64 + r.addend),
                     None => {}
                 },
                 RelocTarget::Sym(Sym::Global(g)) => {
@@ -296,17 +337,18 @@ fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_>, e
                     add(near, section, at as i64 + r.addend);
                 }
                 RelocTarget::Rodata(o) => add(near, HOMES[0] as u32, f.rodata as i64 + o as i64 + r.addend),
-                RelocTarget::Code(o) if is_arm && r.kind != RelocKind::Branch26 => add(near, TEXT as u32, f.offset as i64 + o as i64 + r.addend),
+                RelocTarget::Code(o) if is_arm && !is_call => add(near, TEXT as u32, f.offset as i64 + o as i64 + r.addend),
                 RelocTarget::Code(_) => {}
-                RelocTarget::ThreadSlot if is_arm => add(if r.kind == RelocKind::Page21 { OF_THREAD[0] } else { OF_THREAD[1] }, THREAD_SLOT_SYMBOL, 0),
+                RelocTarget::ThreadSlot if is_wide => add(if r.kind == RelocKind::Low12 { of_thread[1] } else { of_thread[0] }, THREAD_SLOT_SYMBOL, 0),
                 RelocTarget::ThreadSlot => add(R_GOTTPOFF, THREAD_SLOT_SYMBOL, r.addend),
             }
         }
     }
+    let (stub, of_slot) = if is_riscv { (STUB_ON_RISCV, [RISCV_HIGH_OF_SLOT, RISCV_LOW_OF_LOAD]) } else { (STUB_ON_ARM, [ARM_PAGE_OF_SLOT, ARM_LOW_OF_SLOT]) };
     for (i, symbol) in far.iter().enumerate() {
-        let place = stubs_at - text_at + i as u64 * STUB_SIZE_ON_ARM;
-        image[(text_at + place) as usize..][..STUB_SIZE_ON_ARM as usize].copy_from_slice(&STUB_ON_ARM.map(u32::to_le_bytes).concat());
-        on_page_of_slot(place, *symbol, [ARM_PAGE_OF_SLOT, ARM_LOW_OF_SLOT], &mut in_text);
+        let place = stubs_at - text_at + i as u64 * STUB_SIZE;
+        image[(text_at + place) as usize..][..STUB_SIZE as usize].copy_from_slice(&stub.map(u32::to_le_bytes).concat());
+        through_slot(place, *symbol, of_slot, &mut in_text);
     }
     let mut in_globals = [Home::Rebased, Home::Writable].map(|_| Relocations(vec![]));
     let mut in_own_sections: Vec<Relocations> = own_sections.iter().map(|_| Relocations(vec![])).collect();
@@ -321,7 +363,11 @@ fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_>, e
                 Sym::Func(f) => externs.get(&f).map_or((TEXT as u32, offsets.get(&f).copied().unwrap_or(0)), |s| (*s, 0)),
                 Sym::Global(g) => of_globals[g.0 as usize],
             };
-            list.add(at + offset as u64, if is_arm { ARM_64 } else { R_64 }, symbol, base as i64 + addend);
+            list.add(at + offset as u64, match p.target.arch {
+                Arch::A64 => ARM_64,
+                Arch::Rv64 => RISCV_64,
+                _ => R_64,
+            }, symbol, base as i64 + addend);
         }
     }
 
@@ -351,7 +397,8 @@ fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_>, e
     let mut names = vec![0u8];
     let mut name_offsets = vec![0];
     let of_own = own_sections.iter().flat_map(|s| [section_of(s.0).to_string(), format!(".rela{}", section_of(s.0))]);
-    for name in sections[1..].iter().map(|s| s.0.name.to_string()).chain(of_own).chain([".shstrtab".to_string()]) {
+    let of_rodata = (!in_rodata.0.is_empty()).then(|| ".rela.rodata".to_string());
+    for name in sections[1..].iter().map(|s| s.0.name.to_string()).chain(of_own).chain(of_rodata).chain([".shstrtab".to_string()]) {
         name_offsets.push(names.len() as u32);
         names.extend(name.as_bytes());
         names.push(0);
@@ -372,6 +419,9 @@ fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_>, e
         };
         sections.push(extra("", SHT_RELA, relocations.0, 8, symbol_table, number, RELOCATION_SIZE));
     }
+    if !in_rodata.0.is_empty() {
+        sections.push(extra("", SHT_RELA, in_rodata.0, 8, symbol_table, HOMES[0] as u32, RELOCATION_SIZE));
+    }
     sections.push(extra(".shstrtab", SHT_STRTAB, names, 1, 0, 0, 0));
     for (s, bytes) in &mut sections {
         let Some(bytes) = bytes else { continue };
@@ -381,7 +431,7 @@ fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_>, e
     }
     image.resize(image.len().next_multiple_of(8), 0);
     let mut header = vec![];
-    put_ehdr(&mut header, ET_REL, machine(p.target.arch).number, 0, 0, sections.len(), image.len() as u64);
+    put_ehdr(&mut header, ET_REL, &machine(p.target.arch), 0, 0, sections.len(), image.len() as u64);
     header[54..56].fill(0);
     header[32..40].fill(0);
     image[..header.len()].copy_from_slice(&header);

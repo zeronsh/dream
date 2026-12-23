@@ -10,7 +10,6 @@ mod float;
 mod int;
 mod masks;
 pub mod memory;
-mod share;
 mod sums;
 mod tests;
 pub mod timing;
@@ -20,14 +19,15 @@ use crate::frame::Frame;
 use crate::isel::Isel;
 use crate::machine::{Assignment, Effects, Machine, Operation, Place, Reg, RegSet};
 use crate::mir::{CLASSES, Class, MFunc, Opnd, Remat, VReg};
+pub use crate::words::Code;
+use crate::words::layout;
 use dream_a64::abi::{self, Assigner, Reg as R};
 use dream_a64::op::Cond;
-use dream_a64::{Asm, Width, Word, decode};
+use dream_a64::{Asm, Width, Word};
 use dream_cpu::{Cost, Cpu, Kind};
 use dream_ir::{Conv, Function, Inst, Param, Type};
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::fmt;
 use std::thread::LocalKey;
 
 pub type MInst = crate::mir::MInst<A64>;
@@ -89,16 +89,8 @@ impl Operation for Op {
     const TRAP_IF: Op = Op::TrapIf;
     const CARRY: Op = Op::Carry;
     const UNREACHABLE: Op = Op::Unreachable;
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
-pub struct Code(pub u32);
-impl fmt::Debug for Code {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match decode::decode(self.0) {
-            Some(d) => write!(f, "{d:?}"),
-            None => write!(f, "{:08x}", self.0),
-        }
+    fn is_plain(self) -> bool {
+        self == Op::Plain
     }
 }
 
@@ -111,15 +103,6 @@ pub const EVERYTHING: u8 = MInst::EFFECT | MInst::READS | MInst::WRITES;
 pub const O: R = R::X0;
 pub const V: R = R::v(0);
 
-const fn layout<const N: usize>(shifts: [u32; N]) -> i32 {
-    let mut all = 0;
-    let mut i = 0;
-    while i < N {
-        all |= shifts[i] << (5 * i);
-        i += 1;
-    }
-    all as i32
-}
 pub const RESULT_FIRST: i32 = layout([0, 5, 16, 10]);
 pub const NO_RESULT: i32 = layout([5, 16, 10]);
 pub const MOVED: i32 = layout([0, 16]);
@@ -210,7 +193,7 @@ impl Machine for A64 {
         expand::needed(f, op)
     }
     fn share(f: &mut MFunc<A64>) {
-        share::share(f)
+        crate::words::share(f)
     }
     fn worth_keeping(r: Remat) -> bool {
         match r {
@@ -239,6 +222,9 @@ impl Machine for A64 {
     }
     fn frame_bytes(frame: &Frame) -> u32 {
         frame.size + 16 * (emit::pairs(frame).count() as u32 + emit::keeps_record(frame) as u32)
+    }
+    fn shown(code: Code) -> String {
+        dream_a64::decode::decode(code.0).map_or_else(|| format!("{:08x}", code.0), |d| format!("{d:?}"))
     }
     fn name(r: Reg) -> String {
         format!("{:?}", R(r.0))

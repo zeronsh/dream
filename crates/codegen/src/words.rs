@@ -1,16 +1,37 @@
-use super::{A64, Op};
 use crate::mir::*;
+
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub struct Code(pub u32);
+
+pub const fn layout<const N: usize>(shifts: [u32; N]) -> i32 {
+    let mut all = 0;
+    let mut i = 0;
+    while i < N {
+        all |= shifts[i] << (5 * i);
+        i += 1;
+    }
+    all as i32
+}
+
+pub fn registers(w: u32, layout: i32, fields: impl Iterator<Item = u32>) -> u32 {
+    let mut at = layout as u32;
+    fields.fold(w, |w, r| {
+        let w = w | r << (at & 31);
+        at >>= 5;
+        w
+    })
+}
 
 const PLACES: usize = 64;
 
-pub fn share(f: &mut MFunc<A64>) {
+pub fn share<M: Machine<Vop = Code>>(f: &mut MFunc<M>) {
     let mut seen = [(u32::MAX, 0u32); PLACES];
     let mut same: Vec<(VReg, VReg)> = vec![];
     let mut gone: Vec<u32> = vec![];
     for b in 0..f.blocks.len() {
         for k in f.blocks[MBlock(b as u32)].insts.clone() {
             let i = &f.insts[k as usize];
-            if i.op == Op::Copy && i.flags == 0 {
+            if i.op == M::Op::COPY && i.flags == 0 {
                 let r = i.ops as usize;
                 let from = known(&same, f.ops[r + 1].v);
                 let (d, s) = (f.ops[r], f.ops[r + 1]);
@@ -21,7 +42,7 @@ pub fn share(f: &mut MFunc<A64>) {
                 }
                 continue;
             }
-            if i.op != Op::Plain || i.ndefs != 1 || i.flags != 0 {
+            if !i.op.is_plain() || i.ndefs != 1 || i.flags != 0 {
                 continue;
             }
             for o in &mut f.ops[i.ops as usize + 1..i.ops as usize + i.n()] {

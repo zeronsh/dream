@@ -1,6 +1,6 @@
 use dream_interp::diff::*;
 use dream_interp::fuzz::{Case, mutate};
-use dream_ir::{BinOp, Inst, Module};
+use dream_ir::{BinOp, Conv, Inst, Mem, Module};
 
 fn survives_text(c: &Case) -> Result<(), String> {
     let r = well_defined(c)?;
@@ -87,4 +87,34 @@ fn native_differences_are_found() {
         r
     };
     assert!(!c.run(&|c| check_native(c, &wrong_memory)).is_empty());
+}
+
+fn stays_the_same_without_vectors(c: &Case) -> Result<(), String> {
+    if c.module.bodies.iter().flatten().any(|f| f.insts.iter().any(|n| matches!(n.op, Inst::Digest(..) | Inst::Sha(..)))) {
+        return Ok(());
+    }
+    let mut sigs = c.module.decls.iter().map(|d| &d.sig).chain(c.module.sigs.iter());
+    if sigs.any(|s| s.conv == Conv::Chain && !Conv::chains(&s.without_vectors().params)) {
+        return Ok(());
+    }
+    let mut c = c.clone();
+    for f in c.module.bodies.iter_mut().flatten() {
+        let wide: Vec<bool> = f.insts.iter().map(|n| matches!(n.op, Inst::Load(ty, ..) if ty.is_vector()) || matches!(n.op, Inst::Store(v, ..) if f.ty(v).is_vector())).collect();
+        for (n, _) in f.insts.iter_mut().zip(wide).filter(|n| n.1) {
+            if let Inst::Load(.., m) | Inst::Store(.., m) = &mut n.op {
+                m.flags &= !Mem::VOLATILE;
+            }
+        }
+    }
+    check_transform(&c, &Module::without_vectors)
+}
+#[test]
+fn programs_without_vectors_mean_the_same() {
+    Campaign::new(60_000, 6000).expect_clean(&stays_the_same_without_vectors);
+}
+#[test]
+fn loops_and_edges_without_vectors_mean_the_same() {
+    Campaign::kernels(60_000, 2000).expect_clean(&stays_the_same_without_vectors);
+    Campaign::edges(60_000, 2000).expect_clean(&stays_the_same_without_vectors);
+    Campaign::native(60_000, 3000).expect_clean(&stays_the_same_without_vectors);
 }

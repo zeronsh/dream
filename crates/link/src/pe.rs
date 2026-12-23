@@ -402,6 +402,7 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
         file_names: BASE + readonly.address + plan.names_in_readonly,
         imports: BASE + slots as u64,
         thread_slot: 0,
+        global_pointer: 0,
         makes_texts: true,
     };
     start::put(p.target, &start_places, &options, &mut image[at_text.offset as usize..][..start_size]);

@@ -45,6 +45,10 @@ pub fn machine_digests() -> bool {
     use std::arch::is_aarch64_feature_detected as has;
     has!("pmull") && has!("crc") && has!("aes") && has!("sha2")
 }
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+pub fn machine_digests() -> bool {
+    false
+}
 #[cfg(target_arch = "x86_64")]
 fn machine_is_newer() -> bool {
     use std::arch::is_x86_feature_detected as has;
@@ -55,9 +59,14 @@ fn machine_is_newer() -> bool {
 fn machine_is_newer() -> bool {
     true
 }
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+fn machine_is_newer() -> bool {
+    false
+}
 pub fn machine_knows(op: DigestOp, ty: Type) -> bool {
     use DigestOp::*;
     let known = match op {
+        _ if cfg!(target_arch = "riscv64") => false,
         ClmulLow | ClmulHigh | Crc32c | ShaMsg1 => true,
         AesKeyed | AesKeyedLast | AesUnkeyed | AesUnkeyedLast => cfg!(target_arch = "aarch64"),
         ShaMsg2 | AesEnc | AesEncLast | AesDec | AesDecLast | ExtractBits | DepositBits => cfg!(target_arch = "x86_64"),

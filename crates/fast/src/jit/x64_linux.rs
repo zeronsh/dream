@@ -1,3 +1,4 @@
+use dream_ir::Type;
 use super::{Shape, Stop, Word};
 pub use dream_x64::abi::Assigner;
 use dream_x64::abi::{INT_ARGS, INT_RETS, Reg};
@@ -223,6 +224,9 @@ unsafe extern "C" fn on_signal(signal: i32, info: *mut u8, context: *mut u8) {
             h => std::mem::transmute::<u64, unsafe extern "C" fn(i32)>(h)(signal),
         }
     }
+}
+pub fn canonical(_: Type, word: u64) -> u64 {
+    word
 }
 pub fn prepare() {
     static DONE: Once = Once::new();

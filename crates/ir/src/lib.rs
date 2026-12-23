@@ -11,6 +11,7 @@ pub mod nest;
 pub mod parse;
 pub mod passed;
 pub mod print;
+pub mod scalar;
 pub mod verify;
 
 pub use build::Builder;
@@ -177,6 +178,11 @@ impl Cc {
         use Cc::*;
         match self { Eq => Eq, Ne => Ne, Slt => Sgt, Sgt => Slt, Sle => Sge, Sge => Sle, Ult => Ugt, Ugt => Ult, Ule => Uge, Uge => Ule }
     }
+    pub fn holds(self, a: i64, b: i64) -> bool {
+        use Cc::*;
+        let (x, y) = (a as u64, b as u64);
+        match self { Eq => a == b, Ne => a != b, Slt => a < b, Sle => a <= b, Sgt => a > b, Sge => a >= b, Ult => x < y, Ule => x <= y, Ugt => x > y, Uge => x >= y }
+    }
     pub fn other_sign(self) -> Cc {
         use Cc::*;
         match self { Eq => Eq, Ne => Ne, Slt => Ult, Ult => Slt, Sle => Ule, Ule => Sle, Sgt => Ugt, Ugt => Sgt, Sge => Uge, Uge => Sge }
@@ -246,7 +252,7 @@ ops! {
         Shift = "shift", Cast = "cast", StackOverflow = "stackoverflow", OutOfMemory = "oom", Expect = "expect", Panic = "panic",
     }
 }
-ops! { pub enum Conv { Dream = "dream", SysV = "sysv", Win64 = "win64", Aapcs = "aapcs", Apple = "apple", System = "system", Wasm = "wasm", Chain = "chain", Interrupt = "interrupt" } }
+ops! { pub enum Conv { Dream = "dream", SysV = "sysv", Win64 = "win64", Aapcs = "aapcs", Apple = "apple", Lp64d = "lp64d", System = "system", Wasm = "wasm", Chain = "chain", Interrupt = "interrupt" } }
 impl Conv {
     pub const CHAIN_STACK: u32 = 256;
     pub const CHAIN_WORDS: usize = 11;

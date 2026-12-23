@@ -39,7 +39,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn has_no_instruction(&self, op: Intrinsic, ty: Type) -> bool {
         let arm = self.cx.opts.target.arch == Arch::A64;
         match op {
-            _ if self.cx.opts.target.arch == Arch::Wasm32 => true,
+            _ if matches!(self.cx.opts.target.arch, Arch::Wasm32 | Arch::Rv64) => true,
             I::ShaHash | I::ShaHashSecond | I::ShaSchedule => !arm,
             I::ShaRounds | I::ShaMessageSecond => arm,
             I::MultiplyLow52 | I::MultiplyHigh52 => arm,
@@ -563,13 +563,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let is = self.cx.target_of(self.frames[self.fr].def).form != Form::Static;
                 self.b.iconst(Type::B1, is as i64)
             }
-            I::OnMacos | I::OnIos | I::OnAndroid | I::OnArm | I::OnX64 | I::OnWindows | I::OnWasm | I::OnWeb | I::OnCores | I::OnBare | I::OnCard => {
+            I::OnMacos | I::OnIos | I::OnAndroid | I::OnArm | I::OnRiscv | I::OnX64 | I::OnWindows | I::OnWasm | I::OnWeb | I::OnCores | I::OnBare | I::OnCard => {
                 let target = self.cx.target_of(self.frames[self.fr].def);
                 let is = match op {
                     I::OnMacos => target.os.is_apple(),
                     I::OnIos => target.os.is_ios(),
                     I::OnAndroid => target.os == Os::Android,
                     I::OnWindows => target.os == Os::Windows,
+                    I::OnRiscv => target.arch == Arch::Rv64,
                     I::OnWasm => target.arch == Arch::Wasm32,
                     I::OnWeb => target.os == Os::Web,
                     I::OnCores => target.moves_tasks,

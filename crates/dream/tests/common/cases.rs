@@ -108,17 +108,22 @@ enum Loader {
 }
 
 fn loader_of(program: &Path) -> Loader {
-    const NAME: &str = "lib/ld-linux-aarch64.so.1";
-    let needs_it = || std::fs::read(program).is_ok_and(|bytes| bytes.starts_with(b"\x7fELF") && bytes[..bytes.len().min(4096)].windows(NAME.len()).any(|w| w == NAME.as_bytes()));
-    if !cfg!(all(target_arch = "x86_64", target_os = "linux")) || program == Path::new(env!("CARGO_BIN_EXE_dream")) || Path::new("/").join(NAME).exists() || !needs_it() {
+    const LOADERS: [(&str, &str); 2] = [("lib/ld-linux-aarch64.so.1", "/usr/aarch64-linux-gnu"), ("lib/ld-linux-riscv64-lp64d.so.1", "/usr/riscv64-linux-gnu")];
+    if !cfg!(all(target_arch = "x86_64", target_os = "linux")) || program == Path::new(env!("CARGO_BIN_EXE_dream")) {
         return Loader::Own;
     }
-    const OF_THE_CROSS_COMPILER: &str = "/usr/aarch64-linux-gnu";
-    if Path::new(OF_THE_CROSS_COMPILER).join(NAME).exists() { Loader::At(OF_THE_CROSS_COMPILER) } else { Loader::Missing }
+    let bytes = std::fs::read(program).unwrap_or_default();
+    let needs = |name: &str| bytes.starts_with(b"\x7fELF") && bytes[..bytes.len().min(4096)].windows(name.len()).any(|w| w == name.as_bytes());
+    match LOADERS.into_iter().find(|(name, _)| needs(name)) {
+        Some((name, _)) if Path::new("/").join(name).exists() => Loader::Own,
+        Some((name, of_the_cross_compiler)) if Path::new(of_the_cross_compiler).join(name).exists() => Loader::At(of_the_cross_compiler),
+        Some(_) => Loader::Missing,
+        None => Loader::Own,
+    }
 }
 
 pub fn lacks(program: &Path) -> Option<String> {
-    matches!(loader_of(program), Loader::Missing).then(|| "this system has no C library for ARM (the package libc6-arm64-cross does)".into())
+    matches!(loader_of(program), Loader::Missing).then(|| "this system has no C library for its machine (the packages libc6-arm64-cross and libc6-riscv64-cross do)".into())
 }
 
 pub fn tempfile() -> std::fs::File {

@@ -10,6 +10,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 mod arm_linux;
 #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
 mod macos;
+#[cfg(all(target_arch = "riscv64", target_os = "linux"))]
+mod riscv;
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 mod x86_64;
 

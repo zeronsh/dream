@@ -80,12 +80,19 @@ impl Target {
     pub const WASM32_WASI: Target = Target { arch: Arch::Wasm32, os: Os::Wasi, form: Form::Static, moves_tasks: false };
     pub const X64_NONE: Target = Target { arch: Arch::X64, os: Os::None, form: Form::Static, moves_tasks: false };
     pub const A64_NONE: Target = Target { arch: Arch::A64, os: Os::None, form: Form::Static, moves_tasks: false };
-    pub const MACHINES: [Target; 8] = [Target::X64_LINUX, Target::A64_MACOS, Target::A64_LINUX, Target::X64_WINDOWS, Target::A64_IOS, Target::A64_IOS_SIMULATOR, Target { form: Form::Hosted, ..Target::A64_ANDROID }, Target { form: Form::Hosted, ..Target::X64_ANDROID }];
-    pub const ALL: [Target; 12] = [Target::X64_LINUX, Target::A64_MACOS, Target::A64_LINUX, Target::X64_WINDOWS, Target::A64_IOS, Target::A64_IOS_SIMULATOR, Target::A64_ANDROID, Target::X64_ANDROID, Target::WASM32_WEB, Target::WASM32_WASI, Target::X64_NONE, Target::A64_NONE];
+    pub const RV64_LINUX: Target = Target { arch: Arch::Rv64, os: Os::Linux, form: Form::Static, moves_tasks: false };
+    pub const MACHINES: [Target; 9] = [Target::X64_LINUX, Target::A64_MACOS, Target::A64_LINUX, Target::X64_WINDOWS, Target::A64_IOS, Target::A64_IOS_SIMULATOR, Target::RV64_LINUX, Target { form: Form::Hosted, ..Target::A64_ANDROID }, Target { form: Form::Hosted, ..Target::X64_ANDROID }];
+    pub const ALL: [Target; 13] = [Target::X64_LINUX, Target::A64_MACOS, Target::A64_LINUX, Target::X64_WINDOWS, Target::A64_IOS, Target::A64_IOS_SIMULATOR, Target::RV64_LINUX, Target::A64_ANDROID, Target::X64_ANDROID, Target::WASM32_WEB, Target::WASM32_WASI, Target::X64_NONE, Target::A64_NONE];
 
     pub const fn host() -> Target {
         Target {
-            arch: if cfg!(target_arch = "aarch64") { Arch::A64 } else { Arch::X64 },
+            arch: if cfg!(target_arch = "aarch64") {
+                Arch::A64
+            } else if cfg!(target_arch = "riscv64") {
+                Arch::Rv64
+            } else {
+                Arch::X64
+            },
             os: if cfg!(target_os = "macos") {
                 Os::MacOs
             } else if cfg!(windows) {
@@ -124,7 +131,7 @@ impl Target {
         Target { form: Form::Static, moves_tasks: false, ..self }
     }
     pub const fn can_move_tasks(self) -> bool {
-        matches!((self.arch, self.os), (Arch::X64 | Arch::A64, Os::Linux) | (Arch::A64, Os::MacOs))
+        matches!((self.arch, self.os), (Arch::X64 | Arch::A64 | Arch::Rv64, Os::Linux) | (Arch::A64, Os::MacOs))
     }
     pub const fn is_bare(self) -> bool {
         matches!(self.os, Os::None)
@@ -136,7 +143,7 @@ impl Target {
         self.arch.is_narrow()
     }
     pub fn has_tables(self) -> bool {
-        self.arch == Arch::A64 || !self.lies_anywhere()
+        self.arch.has_fixed_words() || !self.lies_anywhere()
     }
     pub fn lies_anywhere(self) -> bool {
         self.form == Form::Library || self.os == Os::Android
@@ -160,6 +167,7 @@ impl Target {
             (Arch::A64, Os::MacOs) => CpuName::APPLE_M1,
             (Arch::A64, Os::Ios | Os::IosSimulator) => CpuName::APPLE_A12,
             (Arch::A64, _) => CpuName::ARMV8,
+            (Arch::Rv64, _) => CpuName::RV64GC,
         }
     }
     pub fn name(self) -> &'static str {
@@ -176,6 +184,8 @@ impl Target {
             (Arch::A64, Os::Ios) => "aarch64-ios",
             (Arch::A64, Os::IosSimulator) => "aarch64-ios-sim",
             (Arch::A64, Os::Windows) => "aarch64-windows",
+            (Arch::Rv64, Os::Linux) => "riscv64-linux",
+            (Arch::Rv64, _) => "unknown",
             (Arch::X64, Os::None) => "x86_64-none",
             (Arch::A64, Os::None) => "aarch64-none",
             (Arch::Wasm32, Os::Wasi) => "wasm32-wasi",

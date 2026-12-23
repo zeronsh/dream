@@ -687,14 +687,17 @@ impl<M: Machine> Spiller<'_, M> {
                 continue;
             }
             let used = if o.has(Opnd::LATE) { USED | USED_LATE } else { USED };
+            let is_nothing = o.has(Opnd::ZERO) && f.is_zero(o.v);
             if let Some(p) = at {
                 let h = &mut self.w[c][p];
                 h.next = self.after[base + k];
-                h.used |= used;
-                self.plan.op_frag[base + k] = h.frag;
+                if !is_nothing {
+                    h.used |= used;
+                    self.plan.op_frag[base + k] = h.frag;
+                }
                 continue;
             }
-            if o.has(Opnd::ZERO) && f.is_zero(o.v) {
+            if is_nothing {
                 continue;
             }
             let after = self.after[base + k];

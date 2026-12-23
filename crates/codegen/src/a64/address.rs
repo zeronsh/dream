@@ -26,7 +26,7 @@ impl Select<A64> for Isel<'_, A64> {
         self.jump_if(c);
         Jump::If
     }
-    fn jump_failed(&mut self) {
+    fn jump_failed(&mut self, _: Option<VReg>) {
         self.jump_if(Cnd::Is(Cond::Hs));
     }
     fn jump_compared(&mut self, x: VReg, size: u8, k: Cc, c: i64) {

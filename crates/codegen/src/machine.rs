@@ -86,6 +86,9 @@ pub trait Operation: Copy + PartialEq + Debug + 'static {
     const TRAP_IF: Self;
     const CARRY: Self;
     const UNREACHABLE: Self;
+    fn is_plain(self) -> bool {
+        false
+    }
     fn is_call(self) -> bool {
         self == Self::CALL || self == Self::CALL_IND
     }
@@ -131,6 +134,9 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     const WIDE_PRESSURE: [u32; CLASSES] = Self::PRESSURE;
     const RETURN_ADDRESS: u32;
     const EXCHANGES_VECTORS: bool;
+    const VECTORS: bool = true;
+    const LOADS_SIGNED: bool = false;
+    const CHAIN_STACK: u32 = Conv::CHAIN_STACK;
     const MASKS: bool;
     const FILLS: Option<i64>;
     const COPIES: Option<i64>;
@@ -139,6 +145,8 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     const TABLES_HAVE_ADDRESSES: bool = false;
     const SET_ON_ENTRY: RegSet = RegSet(0);
     fn of_machine(r: dream_asm::Reg) -> Reg;
+    const FAILED: Option<Reg> = None;
+    const SIGNED_WORDS: bool = false;
     fn registers(c: Class) -> RegSet {
         [Self::GPRS, Self::VECS, Self::MASK_REGS][c as usize]
     }
@@ -161,6 +169,9 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     fn frame_size(locals: u32, align: u32, saved: u32) -> u32;
     fn frame_bytes(frame: &Frame) -> u32;
     fn name(r: Reg) -> String;
+    fn shown(vop: Self::Vop) -> String {
+        format!("{vop:?}")
+    }
     fn parts(tys: &[Type]) -> Cow<'_, [Type]>;
     fn args(conv: Conv, params: &[Param]) -> Assignment;
     fn rets(conv: Conv, tys: &[Type]) -> Assignment;
@@ -176,6 +187,9 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     fn is_term(i: &MInst<Self>) -> bool;
     fn only_compares(i: &MInst<Self>) -> bool;
     fn adds(i: &MInst<Self>) -> bool;
+    fn chooses(_: &MInst<Self>) -> bool {
+        false
+    }
     fn steps(i: &MInst<Self>) -> bool;
     fn clobbers(i: &MInst<Self>) -> RegSet;
     fn effects(i: &MInst<Self>) -> Effects;

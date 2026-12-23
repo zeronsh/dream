@@ -196,10 +196,10 @@ fn what_reaches_the_system_stays_within_its_budget() {
 }
 
 #[test]
-fn every_call_of_linux_by_number_has_a_number_on_arm() {
+fn every_call_of_linux_by_number_has_a_number_on_other_machines() {
     let std = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
     let table = std::fs::read_to_string(std.join("sys.dream")).unwrap();
-    let table = table.split("fn number_on_arm(").nth(1).unwrap().split("\n}\n").next().unwrap();
+    let table = table.split("fn common_number(").nth(1).unwrap().split("\n}\n").next().unwrap();
     let known: Vec<usize> = table.lines().filter_map(|l| l.split_once("=>")).flat_map(|l| l.0.split('|')).filter_map(|n| n.trim().parse().ok()).collect();
     let is_common = |n: usize| n >= 424;
     let (mut found, mut missing) = (0, vec![]);
@@ -215,7 +215,7 @@ fn every_call_of_linux_by_number_has_a_number_on_arm() {
     }
     let of_one_machine = |function: &str| {
         let direct = function.split(" syscall(").skip(1).filter_map(|c| c.split(',').next()?.trim().parse().ok());
-        !function.contains("on_arm()") && direct.into_iter().any(|n: usize| !is_common(n))
+        !function.contains("on_x64()") && direct.into_iter().any(|n: usize| !is_common(n))
     };
     for file in std::fs::read_dir(&std).unwrap().map(|f| f.unwrap().path()).filter(|f| f.extension().is_some_and(|x| x == "dream")) {
         let text = std::fs::read_to_string(&file).unwrap();

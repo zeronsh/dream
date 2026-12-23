@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 #[cfg_attr(target_arch = "aarch64", path = "a64.rs")]
+#[cfg_attr(target_arch = "riscv64", path = "rv64.rs")]
 #[cfg_attr(target_arch = "x86_64", path = "x64.rs")]
 mod machine;
 
@@ -16,7 +17,7 @@ use std::time::Duration;
 pub use machine::*;
 
 pub const BACKEND: &str = "fast";
-const LIMIT: Duration = Duration::from_millis(if cfg!(all(target_arch = "aarch64", target_os = "linux")) { 2000 } else { 20 });
+const LIMIT: Duration = Duration::from_millis(if cfg!(all(any(target_arch = "aarch64", target_arch = "riscv64"), target_os = "linux")) { 2000 } else { 20 });
 pub const BACKENDS: &[Execute<'static>] = &[&execute];
 
 fn compile_all(m: &Module) -> Vec<Option<Code>> {

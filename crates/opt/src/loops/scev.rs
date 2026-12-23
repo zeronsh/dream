@@ -1,4 +1,4 @@
-use super::edit::{Emit, eval_cmp, wrap};
+use super::edit::{Emit, wrap};
 use super::poly::*;
 use dream_base::{BitSet, FxHashMap, FxHashSet, IndexVec};
 use dream_ir::cfg::{Cfg, LoopId, Loops};
@@ -1087,7 +1087,7 @@ impl<'a> Scev<'a> {
     }
     pub fn prove(&mut self, l: LoopId, cc: Cc, a: &Poly, b: &Poly) -> bool {
         if let (Some(x), Some(y)) = (a.as_const(), b.as_const()) {
-            return eval_cmp(cc, x, y);
+            return cc.holds(x, y);
         }
         match cc {
             Cc::Eq => return a == b,
@@ -1154,7 +1154,7 @@ impl<'a> Scev<'a> {
                 } else if *es && x.beyond(p) == Some(1) {
                     next.push((*q, s));
                 } else if let (Some(pc), Some(xc)) = (p.as_const(), x.as_const()) {
-                    if eval_cmp(if signed { Cc::Sle } else { Cc::Ule }, xc, pc) {
+                    if (if signed { Cc::Sle } else { Cc::Ule }).holds(xc, pc) {
                         next.push((*q, s || *es || xc != pc));
                     }
                 }
@@ -1390,7 +1390,7 @@ impl<'a> Scev<'a> {
             }
             while k < 4 {
                 k += 1;
-                if !eval_cmp(cc, t, b) {
+                if !cc.holds(t, b) {
                     return Some(Trip { num: Poly::konst(k as i64), ..one(Some(k)) });
                 }
                 t = t.wrapping_add(d);

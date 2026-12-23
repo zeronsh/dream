@@ -44,6 +44,9 @@ fn soak(limit: Duration, first: u64, step: u64, pressure: bool) {
 }
 
 fn disassembled(code: &[u8]) -> String {
+    if cfg!(target_arch = "riscv64") {
+        return dream_rv64::decode::disassemble(code).iter().map(|(at, line)| format!("{at:6x}: {line}\n")).collect();
+    }
     let path = std::env::temp_dir().join(format!("dream-tool-{}", std::process::id()));
     let printed = |c: &mut Command| String::from_utf8(c.output().unwrap().stdout).unwrap();
     let (text, skipped) = if cfg!(target_arch = "aarch64") {
@@ -98,6 +101,14 @@ fn main() {
                 print!("{m}");
                 return;
             }
+            if args.last().is_some_and(|a| a == "expanded") {
+                for b in m.bodies.iter_mut().flatten() {
+                    *b = dream_codegen::expand(b, &dream_codegen::Ctx { cpu, target: dream_obj::Target::host(), ..Default::default() }).unwrap_or(b.clone());
+                }
+                print!("{m}");
+                dream_ir::verify::module(&m).unwrap();
+                return;
+            }
             let wanted = |name: &str| args.len() < 4 || args[2..args.len() - 1].iter().any(|a| a == name);
             for (i, c) in common::compile_all(&m, cpu, std::env::var("DREAM_WITHHELD").map_or(0, |k| k.parse().unwrap())).iter().enumerate() {
                 let name = &m.decls[dream_ir::FuncId(i as u32)].name;
@@ -107,6 +118,6 @@ fn main() {
                 c.relocs.iter().for_each(|r| println!("  {:x} {:?} {:?} {}", r.offset, r.kind, r.target, r.addend));
             }
         }
-        _ => println!("usage: soak SECONDS FIRST STEP [pressure] | fuzz FIRST COUNT MAX [scalar|all] [kernels|edges|native] [opt] | asm FILE [FUNCTION.. opt|ir]"),
+        _ => println!("usage: soak SECONDS FIRST STEP [pressure] | fuzz FIRST COUNT MAX [scalar|all] [kernels|edges|native] [opt] | asm FILE [FUNCTION.. opt|ir|expanded]"),
     }
 }

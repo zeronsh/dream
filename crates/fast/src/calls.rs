@@ -46,7 +46,7 @@ where
                 Place::Stack(_) => on_stack = true,
             }
         }
-        self.incoming_bytes = if sig.conv == Conv::Chain { Conv::CHAIN_STACK } else { a.stack_bytes() };
+        self.incoming_bytes = if sig.conv == Conv::Chain { M::CHAIN_STACK } else { a.stack_bytes() };
         if !on_stack {
             return;
         }
@@ -150,7 +150,7 @@ where
 
     fn call(&mut self, callee: Callee, args: List<Value>) {
         let f = self.f;
-        let sig = self.m.callee_sig(callee);
+        let sig = &*M::signature(self.m.callee_sig(callee));
         self.makes_calls = true;
         self.unlock();
         let vals = &f.vals[args];
@@ -304,7 +304,7 @@ where
     }
     pub fn invoke(&mut self, callee: Callee, args: List<Value>, ok: Target, err: Target) {
         self.call(callee, args);
-        let sig = self.m.callee_sig(callee);
+        let sig = &*M::signature(self.m.callee_sig(callee));
         let (mut good, mut bad) = ([M::VIA; MOST_RESULTS], [M::VIA; MOST_RESULTS]);
         let n = Self::result_regs(sig.conv, &sig.rets, &mut good);
         let k = Self::result_regs(sig.conv, sig.errs.as_deref().unwrap_or(&[]), &mut bad);
@@ -317,7 +317,7 @@ where
 
     pub fn tail_call(&mut self, callee: Callee, args: List<Value>) {
         let f = self.f;
-        let sig = self.m.callee_sig(callee);
+        let sig = &*M::signature(self.m.callee_sig(callee));
         let vals = &f.vals[args];
         let mut a = M::Assigner::of(sig.conv);
         let mut fits = f.sig.conv != Conv::Win64;

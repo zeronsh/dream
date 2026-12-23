@@ -63,6 +63,27 @@ mod machine {
     }
 }
 
+#[cfg(target_arch = "riscv64")]
+mod machine {
+    use crate::features::Features;
+
+    pub const BASELINE: &str = crate::RV64GC;
+    const PROBE: i64 = 258;
+    const EXTENSIONS: i64 = 4;
+
+    pub fn model() -> &'static str {
+        crate::RVA23
+    }
+    pub fn features() -> Features {
+        let mut asked = [EXTENSIONS, 0];
+        let answer: i64;
+        unsafe {
+            std::arch::asm!("ecall", in("a7") PROBE, inlateout("a0") asked.as_mut_ptr() as i64 => answer, in("a1") 1, in("a2") 0, in("a3") 0, in("a4") 0, options(nostack));
+        }
+        if answer == 0 && asked[0] == EXTENSIONS { Features::from_probe(asked[1] as u64) } else { Features::NONE }
+    }
+}
+
 #[cfg(any(test, target_arch = "aarch64"))]
 pub fn named_by_linux(cpuinfo: &str) -> &'static str {
     let all = |what: &str| cpuinfo.lines().filter_map(|l| l.split_once(':').filter(|(key, _)| key.trim() == what).map(|(_, value)| value.trim().to_owned())).collect::<Vec<_>>();

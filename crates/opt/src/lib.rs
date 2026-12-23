@@ -121,6 +121,9 @@ pub fn optimize(m: &mut Module, opts: &Opts) -> Stats {
 
 pub fn optimize_and_keep(m: &mut Module, opts: &Opts, keep: bool) -> (Stats, Option<Kept>) {
     let mut stats = Stats::default();
+    if !opts.cpu.has_vectors() {
+        m.without_vectors();
+    }
     let kept = if opts.level > 0 { kept::run(m, opts, &mut stats.timing, keep && opts.are_plain()) } else { None };
     (stats, kept)
 }
