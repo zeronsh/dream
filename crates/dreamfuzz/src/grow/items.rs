@@ -33,6 +33,10 @@ impl Grow {
             let grid = known() + MADE + self.d.below(MADE);
             self.p.helpers.push(grid);
         }
+        if self.d.chance(20) {
+            let records = known() + 2 * MADE + self.d.below(MADE);
+            self.p.helpers.push(records);
+        }
         for _ in 0..self.d.below(4) {
             self.operator_def();
         }

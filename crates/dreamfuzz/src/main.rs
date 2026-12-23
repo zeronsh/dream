@@ -16,6 +16,7 @@ mod laws;
 mod library;
 mod model;
 mod pipeline;
+mod records;
 mod reduce;
 mod system;
 mod vectors;
