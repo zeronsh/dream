@@ -101,7 +101,7 @@ impl Watcher for Observer<'_> {
         self.main = pid;
         let Some(memory) = Memory::of(pid) else { return };
         if self.o.command == Command::Test {
-            self.checks = symbols(&self.program).and_then(|all| all.into_iter().find(|s| s.0.ends_with(CHECK_FAILED))).map(|s| s.1 + slide());
+            self.checks = symbols(&self.program).and_then(|all| all.into_iter().find(|s| s.0.ends_with(CHECK_FAILED))).map(|s| s.1.wrapping_add(slide()));
         }
         if let Some(t) = &mut self.trace {
             t.slide(slide());

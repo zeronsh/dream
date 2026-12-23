@@ -368,6 +368,10 @@ fn target_named(name: &str) -> Result<Target, String> {
     Target::from_name(name).ok_or_else(|| format!("unknown target `{name}`; choose from {}", Target::ALL.map(Target::name).join(", ")))
 }
 
+pub fn as_programs_write_it(path: &std::path::Path) -> String {
+    let text = path.to_string_lossy();
+    if cfg!(windows) { text.replace('\\', "/") } else { text.into_owned() }
+}
 pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
     let mut args = args.peekable();
     let Some(first) = args.next() else { return Ok(Request::Print(usage())) };
@@ -522,7 +526,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
             }
             "--coverage" if command == Command::Test => o.coverage = true,
             "--corpus" if command == Command::Test => o.corpus = Some(value()?.into()),
-            "--replay" if command == Command::Test => o.chance.push(("DREAM_REPLAY", value()?.to_string_lossy().into_owned())),
+            "--replay" if command == Command::Test => o.chance.push(("DREAM_REPLAY", as_programs_write_it(value()?.as_ref()))),
             "--says" => o.says = Some(value()?.to_string_lossy().into_owned()),
             "--trace" | "--limit" => {
                 let v = value()?.to_string_lossy().into_owned();

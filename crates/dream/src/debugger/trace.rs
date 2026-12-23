@@ -92,7 +92,7 @@ impl Trace {
     }
 
     pub fn slide(&mut self, by: u64) {
-        self.stops = std::mem::take(&mut self.stops).into_iter().map(|(at, stops)| (at + by, stops)).collect();
+        self.stops = std::mem::take(&mut self.stops).into_iter().map(|(at, stops)| (at.wrapping_add(by), stops)).collect();
     }
 
     fn say(&mut self, depth: usize, text: String) {

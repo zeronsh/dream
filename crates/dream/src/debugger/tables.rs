@@ -111,7 +111,7 @@ impl Tables {
     }
 
     pub fn start_of(&self, f: FuncId) -> Option<u64> {
-        self.placed.iter().find(|p| p.2 == Some(f)).map(|p| p.0 + slide())
+        self.placed.iter().find(|p| p.2 == Some(f)).map(|p| p.0.wrapping_add(slide()))
     }
 
     pub fn is_current(&self, f: FuncId, memory: &Memory) -> bool {
@@ -137,7 +137,7 @@ impl Tables {
         let at = pc.wrapping_sub(slide());
         let i = self.placed.partition_point(|p| p.0 <= at);
         let (start, len, f) = *self.placed.get(i.checked_sub(1)?)?;
-        (at < start + len).then_some((start + slide(), len, f))
+        (at < start + len).then_some((start.wrapping_add(slide()), len, f))
     }
 
     pub fn frames(&self, r: &Registers, memory: &Memory) -> Vec<Frame> {

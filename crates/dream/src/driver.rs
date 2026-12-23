@@ -1,6 +1,6 @@
 use crate::analysis::{Texts, module_name, program_around};
 use crate::damage::Damage;
-use crate::cli::{Cache, Command, Emit, Engine, Options, Style};
+use crate::cli::{as_programs_write_it, Cache, Command, Emit, Engine, Options, Style};
 use crate::coverage::Coverage;
 use crate::library::Library;
 use crate::modules::{Loaded, Loader, Stamp, package_of};
@@ -227,7 +227,7 @@ fn tell_tests(o: &Options) {
     }
     let found = o.corpus.clone().or_else(|| Some(Project::locate(o).ok()?.cache_directory(o)?.join("fuzz")));
     if let Some(directory) = found {
-        unsafe { std::env::set_var("DREAM_CORPUS", directory) };
+        unsafe { std::env::set_var("DREAM_CORPUS", as_programs_write_it(&directory)) };
     }
 }
 
