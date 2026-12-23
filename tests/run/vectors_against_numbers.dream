@@ -194,9 +194,63 @@ fn halves<T: Int, const H: usize, const N: usize>(seed: u64)
     same("join", high.join<N>(low), |i| if i < H { nth(a, N - H + i) } else { nth(a, i - H) })
 }
 
+const SMALL: [u64; 4] = [100000000, 1, 0xffff_ffff, 0]
+const SIGNED: [i64; 4] = [-1, 0x7fff_ffff, -0x8000_0000, 3]
+const LARGE: [u64; 4] = [1, 0x1_0000_0000, 0xffff_ffff_ffff_ffff, 5]
+const NEARLY: [i64; 4] = [-1, 0x8000_0000, 2, -7]
+
+fn products(seed: u64)
+    needs Out
+{
+    var dice = Dice { x: seed }
+    for _ in 0..2000 {
+        let a: Simd<u64, 4> = dice.vector()
+        let b: Simd<u64, 4> = dice.vector()
+        let s: Simd<i64, 4> = a.view_as()
+        let t: Simd<i64, 4> = b.view_as()
+        let low: Simd<u64, 4> = Simd.splat(0xffff_ffff)
+        same("low * 10000", (a & low) * Simd.splat(10000), |i| {
+            (nth(a, i) & 0xffff_ffff) *% 10000
+        })
+        same("low * most", (a & low) * low, |i| (nth(a, i) & 0xffff_ffff) *% 0xffff_ffff)
+        same("low * small", (a & low) * Simd.load(SMALL), |i| {
+            (nth(a, i) & 0xffff_ffff) *% SMALL[i]
+        })
+        same("low * large", (a & low) * Simd.load(LARGE), |i| {
+            (nth(a, i) & 0xffff_ffff) *% LARGE[i]
+        })
+        same("high * small", (a >> 32) * Simd.load(SMALL), |i| (nth(a, i) >> 32) *% SMALL[i])
+        same("high * low", (a >> 32) * (b & low), |i| {
+            (nth(a, i) >> 32) *% (nth(b, i) & 0xffff_ffff)
+        })
+        same("31 bits * 32", (a >> 31) * Simd.splat(3), |i| (nth(a, i) >> 31) *% 3)
+        same("whole * 10000", a * Simd.splat(10000), |i| nth(a, i) *% 10000)
+        same("whole * small", a * Simd.load(SMALL), |i| nth(a, i) *% SMALL[i])
+        same("signed * signed", (s << 32 >> 32) * Simd.load(SIGNED), |i| {
+            (nth(s, i) << 32 >> 32) *% SIGNED[i]
+        })
+        same("signed * -5", (s << 32 >> 32) * Simd.splat(-5), |i| (nth(s, i) << 32 >> 32) *% -5)
+        same("signed * most", (s << 32 >> 32) * Simd.splat(0xffff_ffff), |i| {
+            (nth(s, i) << 32 >> 32) *% 0xffff_ffff
+        })
+        same("signed * nearly", (s << 32 >> 32) * Simd.load(NEARLY), |i| {
+            (nth(s, i) << 32 >> 32) *% NEARLY[i]
+        })
+        same("sar * sar", (s >> 32) * (t >> 32), |i| (nth(s, i) >> 32) *% (nth(t, i) >> 32))
+        same("sar * signed", (s >> 32) * Simd.load(SIGNED), |i| (nth(s, i) >> 32) *% SIGNED[i])
+        same("low * signed", (s & Simd.splat(0xffff_ffff)) * Simd.load(SIGNED), |i| {
+            (nth(s, i) & 0xffff_ffff) *% SIGNED[i]
+        })
+        same("30 bits * signed", (s & Simd.splat(0x3fff_ffff)) * Simd.load(SIGNED), |i| {
+            (nth(s, i) & 0x3fff_ffff) *% SIGNED[i]
+        })
+    }
+}
+
 fn main()
     needs Out
 {
+    products(50)
     compare<u8, 32>(1)
     compare<i8, 32>(2)
     compare<u8, 16>(3)

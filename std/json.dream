@@ -2,8 +2,13 @@ use std.derive.{rebuild, variant_pattern}
 use std.float.{digits, f64_from_decimal, more_digits, parse_f64_prefix, short_f64}
 use std.fmt.{Debug, Display, Fmt}
 use std.intrinsics.{ctz, str_from_bytes}
-use std.jsonindex.{DEEPEST, Index, LINKS, Nesting}
+use std.jsonindex.{
+    AFTER_PLAIN, Cell, DEEPEST, Index, LINKS, LONGEST_QUICK, Level, Nesting, Shelf, plain_end,
+    print_some, quick_scalar
+}
+pub use std.jsonindex.{Fields, Items, Value}
 use std.map.Map
+use std.mem.take
 use std.rand.Random
 use std.os.{File, IoError, place_for_test}
 use std.simd.scan
@@ -382,6 +387,32 @@ impl Writer {
             self.string_with_escapes(value)
         }
     }
+    fn group(mut self, value: Value)
+        needs Alloc
+    {
+        let whole = Level.new(value) else { return }
+        let (open, close) = whole.brackets()
+        self.text.push_byte(open)
+        var levels = [whole; 16].to_vec()
+        defer levels.free()
+        var depth = 0usize
+        loop {
+            let (count, reached, stop) = print_some(mut self.text.spare(), mut levels, depth)
+            self.text.fill(count)
+            depth = reached
+            match stop {
+                Finished => break
+                Full { needed } => self.text.reserve(needed)
+                Deeper => for _ in 0..levels.len { levels.push(whole) }
+                Special => {
+                    let (text, mark) = levels[depth].next_text()
+                    self.string_with_escapes(text)
+                    if mark is Some(b) { self.text.push_byte(b) }
+                }
+            }
+        }
+        self.text.push_byte(close)
+    }
     @noinline
     fn string_with_escapes(mut self, value: str)
         needs Alloc
@@ -414,17 +445,6 @@ impl Writer {
     }
 }
 
-@inline
-fn plain_end(b: [u8], from: usize) -> usize
-    requires from <= b.len
-    ensures from <= result && result <= b.len
-{
-    let quote_mark: Simd<u8, 32> = Simd.splat(b'"')
-    let slash: Simd<u8, 32> = Simd.splat(b'\\')
-    let control: Simd<u8, 32> = Simd.splat(0x1f)
-    scan(b, from, |v| v.lanes_eq(quote_mark) | v.lanes_eq(slash) | v.min(control).lanes_eq(v))
-}
-
 struct Number {
     digits: u64
     exponent: i64
@@ -449,10 +469,13 @@ pub struct Reader {
     start: usize = 0
     depth: usize = 0
     checked: usize = usize.MAX
+    shelf: Shelf? = None
+    stack: Vec<Cell> = []
 }
 
 impl Reader {
     fn finish(mut self)
+        needs Alloc
         fails JsonError
     {
         loop {
@@ -466,6 +489,7 @@ impl Reader {
             }
         }
         if self.depth != 0 { fail self.mistake() }
+        take(mut self.stack).free()
     }
     fn fill(mut self)
         fails JsonError
@@ -609,7 +633,7 @@ impl Reader {
         {
             return self.unescaped(found)?
         }
-        str_from_bytes(found)
+        plain(found)
     }
     @noinline
     fn unescaped(self, part: [u8]) -> str
@@ -1035,36 +1059,18 @@ pub fn or_absent<T: Json>(move value: Option<T>, name: str, from: Reader) -> T
     }
 }
 
-pub enum Value {
-    Null
-    Bool(bool)
-    Int(i64)
-    Number(f64)
-    Text(String)
-    List(Vec<Value>)
-    Object(Vec<(String, Value)>)
-}
-
 impl Value {
-    pub fn parse(text: str) -> Value
+    pub fn parse(text: str) -> Value from text
         needs Alloc
         fails JsonError
     {
         parse<Value>(text)?
     }
-    pub fn at(self, index: usize) -> Option<view Value> {
-        match self {
-            List(items) => items.at(index)
-            _ => None
-        }
+    pub fn at(self, index: usize) -> Option<Value> from self {
+        if self is List(items) { items.at(index) } else { None }
     }
-    pub fn get(self, name: str) -> Option<view Value> from self {
-        if self is Object(fields) {
-            for (key, value) in fields {
-                if key == name { return Some(value) }
-            }
-        }
-        None
+    pub fn get(self, name: str) -> Option<Value> from self {
+        if self is Object(fields) { fields.get(name) } else { None }
     }
     pub fn as_str(self) -> Option<str> {
         if self is Text(text) { Some(text) } else { None }
@@ -1099,6 +1105,26 @@ impl Eq for Value {
     }
 }
 
+impl Eq for Items {
+    fn eq(self, other: Items) -> bool {
+        if self.len() != other.len() { return false }
+        for (a, b) in self.iter().zip(other.iter()) {
+            if a != b { return false }
+        }
+        true
+    }
+}
+
+impl Eq for Fields {
+    fn eq(self, other: Fields) -> bool {
+        if self.len() != other.len() { return false }
+        for ((k, a), (l, b)) in self.iter().zip(other.iter()) {
+            if k != l || a != b { return false }
+        }
+        true
+    }
+}
+
 impl Json for Value {
     fn write(self, mut out: Writer)
         needs Alloc
@@ -1109,10 +1135,18 @@ impl Json for Value {
             Int(x) => x.write(mut out)
             Number(x) => x.write(mut out)
             Text(x) => out.string(x)
-            List(items) => items.write(mut out)
+            List(_) | Object(_) if out.indent == 0 => out.group(self)
+            List(items) => {
+                out.begin_list()
+                for x in items.iter() {
+                    out.item()
+                    x.write(mut out)
+                }
+                out.end_list()
+            }
             Object(fields) => {
                 out.begin_object()
-                for (key, value) in fields { out.field(key, value) }
+                for (key, value) in fields.iter() { out.field(key, value) }
                 out.end_object()
             }
         }
@@ -1121,33 +1155,7 @@ impl Json for Value {
         needs Alloc
         fails JsonError
     {
-        match from.peek()? {
-            b'"' => Text(from.string()?.to_string())
-            b'\{' => {
-                var fields: Vec<(String, Value)> = []
-                from.begin_object()?
-                while from.next_key()? is Some(key) {
-                    fields.push((key.to_string(), Value.read(mut from)?))
-                }
-                Object(move fields)
-            }
-            b'[' => List(read_as(mut from)?)
-            b't' | b'f' => Bool(bool.read(mut from)?)
-            b'n' => {
-                if !from.literal("null")? {
-                    fail Unexpected { at: from.place(), wanted: "a value" }
-                }
-                Null
-            }
-            _ => {
-                let n = from.number()?
-                if n.whole && from.as_int<i64>(n) is Some(x) {
-                    from.pass_number(n)
-                    return Int(x)
-                }
-                Number(from.finish_float(n)?)
-            }
-        }
+        from.tree()?.open()
     }
 }
 
@@ -1163,6 +1171,259 @@ impl Debug for Value {
             Object(fields) => out.write("{fields:?}")
         }
     }
+}
+
+impl Debug for Items {
+    fn debug(self, mut out: Fmt) {
+        out.write("[")
+        for (i, x) in self.iter().enumerate() {
+            if i > 0 { out.write(", ") }
+            out.write("{x:?}")
+        }
+        out.write("]")
+    }
+}
+
+impl Debug for Fields {
+    fn debug(self, mut out: Fmt) {
+        out.write("\{")
+        for (i, (key, x)) in self.iter().enumerate() {
+            if i > 0 { out.write(", ") }
+            out.write("{key:?}: {x:?}")
+        }
+        out.write("\}")
+    }
+}
+
+const NO_FRAME: usize = usize.MAX
+
+impl Reader {
+    fn leaf(self, at: usize, b: u8) -> Cell
+        needs Alloc
+        fails JsonError
+    {
+        if at < self.text.len {
+            let rest = self.text[at..]
+            if b == b't' && rest.starts_with(b"true") && ends_leaf(rest, 4) {
+                return Cell.bool(true)
+            }
+            if b == b'f' && rest.starts_with(b"false") && ends_leaf(rest, 5) {
+                return Cell.bool(false)
+            }
+            if b == b'n' && rest.starts_with(b"null") && ends_leaf(rest, 4) { return Cell.null() }
+            if b.is_digit() || b == b'-' {
+                let n = number_at(self.text, at)?
+                if ends_leaf(self.text, n.end) {
+                    if n.whole && self.as_int<i64>(n) is Some(x) { return Cell.int(x) }
+                    return Cell.number(float_of(self.text, n)?)
+                }
+            }
+        }
+        fail self.mistake()
+    }
+    fn tree(mut self) -> Cell
+        needs Alloc
+        fails JsonError
+    {
+        if self.index.next == 0 { self.index.for_tree = true }
+        let (at, b) = self.next()?
+        if b == b'"' { return Cell.text(self.string_at(at, b)?, false) }
+        if b | 32 != b'\{' {
+            let leaf = self.leaf(at, b)?
+            self.pass()
+            return leaf
+        }
+        self.branch()?
+    }
+    @inline
+    fn next_block(mut self, start: usize) -> (u64, usize)
+        fails JsonError
+    {
+        self.block += 1
+        if self.block < self.index.blocks {
+            return (self.index.tokens_of(self.block), start +% 64)
+        }
+        self.next_window()?
+    }
+    @noinline
+    fn next_window(mut self) -> (u64, usize)
+        fails JsonError
+    {
+        if self.index.ended { fail self.mistake() }
+        self.fill()?
+        (self.left, self.start)
+    }
+    fn branch(mut self) -> Cell
+        needs Alloc
+        fails JsonError
+    {
+        let text = self.text
+        var stack = take(mut self.stack)
+        if stack.len == 0 { stack = [Cell.null(); 64].to_vec() }
+        var tree = Growing {
+            shelf: take(mut self.shelf) else { Shelf.new(text.len / 2 + 1) },
+            depth: self.depth,
+            left: self.left,
+            start: self.start,
+            block: self.block
+        }
+        loop {
+            if tree.top + 2 > stack.len {
+                for _ in 0..stack.len { stack.push(Cell.null()) }
+            }
+            tree.grow(text, self.index, mut stack)
+            if tree.top >= stack.len { continue }
+            self.block = tree.block
+            var (left, start) = (tree.left, tree.start)
+            while left == 0 { (left, start) = self.next_block(start)? }
+            let place = ctz(left)
+            let at = start +% place as usize
+            left &= left -% 1
+            if at >= text.len { fail self.mistake() }
+            let b = text[at]
+            let led = (self.index.valued_of(self.block) >> place & 1) << 3
+            if b == b'"' {
+                let opened = start
+                while left == 0 { (left, start) = self.next_block(start)? }
+                let end = start +% ctz(left) as usize
+                left &= left -% 1
+                let from = at +% 1
+                if from > end || end > text.len { fail self.mistake() }
+                let found = text[from..end]
+                let is_plain = self.index.slashes_of(self.block) == 0 && opened == start ||
+                    !self.index.has_slash(from, end)
+                let read = if is_plain { plain(found) } else { self.unescaped(found)? }
+                stack[tree.top] =
+                    Cell.text(read, is_plain && text.len - end >= AFTER_PLAIN).led(led)
+                tree.top += 1
+            } else if b | 32 == b'\{' {
+                tree.open(mut stack, b == b'\{', led)
+                if tree.depth > DEEPEST { fail self.mistake() }
+            } else if b | 32 == b'\}' {
+                if tree.frame >= tree.top { fail self.mistake() }
+                let open = stack[tree.frame]
+                if !open.closes(b == b'\}') { fail self.mistake() }
+                let inner = tree.shelf.keep(stack[tree.frame + 1..tree.top], b == b'\}') else {
+                    fail self.mistake()
+                }
+                let group = open.filled(inner, tree.top - tree.frame - 1)
+                if open.frame_before() == NO_FRAME {
+                    self.left = left
+                    self.start = start
+                    self.shelf = Some(move tree.shelf)
+                    self.stack = move stack
+                    return group
+                }
+                tree.close(mut stack, group)
+            } else {
+                stack[tree.top] = self.leaf(at, b)?.led(led)
+                tree.top += 1
+            }
+            tree.left = left
+            tree.start = start
+            tree.block = self.block
+        }
+    }
+}
+
+struct Growing {
+    shelf: Shelf
+    top: usize = 0
+    frame: usize = NO_FRAME
+    depth: usize
+    left: u64
+    start: usize
+    block: usize
+}
+
+impl Growing {
+    @inline
+    fn open(mut self, mut stack: [Cell], is_object: bool, led: u64) {
+        stack[self.top] = Cell.frame(is_object, led, self.frame)
+        self.frame = self.top
+        self.top += 1
+        self.depth +%= 1
+    }
+    @inline
+    fn close(mut self, mut stack: [Cell] from group, group: Cell) {
+        let before = stack[self.frame].frame_before()
+        stack[self.frame] = group
+        self.top = self.frame + 1
+        self.frame = before
+        self.depth -%= 1
+    }
+    @noinline
+    fn grow(mut self, text: [u8], index: Index, mut stack: [Cell] from text)
+        needs Alloc
+    {
+        if text.len < 192 { return }
+        let last = text.len - 192
+        var (left, start, block, top) = (self.left, self.start, self.block, self.top)
+        loop {
+            if left == 0 {
+                if block +% 1 >= index.blocks { break }
+                block += 1
+                start +%= 64
+                left = index.tokens_of(block)
+                continue
+            }
+            let place = ctz(left)
+            let at = start +% place as usize
+            if at > last || top >= stack.len { break }
+            var rest = left & left -% 1
+            let b = text[at]
+            let led = (index.valued_of(block) >> place & 1) << 3
+            if b == b'"' {
+                var slashes = index.slashes_of(block)
+                if rest == 0 {
+                    if block +% 1 >= index.blocks { break }
+                    rest = index.tokens_of(block + 1)
+                    slashes |= index.slashes_of(block + 1)
+                    if rest == 0 || slashes != 0 { break }
+                    block += 1
+                    start +%= 64
+                } else if slashes != 0 {
+                    break
+                }
+                let end = start +% ctz(rest) as usize
+                if at >= end || end > text.len { break }
+                stack[top] = Cell.text(plain(text[at + 1..end]), true).led(led)
+                top += 1
+                left = rest & rest -% 1
+                continue
+            }
+            if b | 32 == b'\{' {
+                if self.depth >= DEEPEST { break }
+                self.top = top
+                self.open(mut stack, b == b'\{', led)
+                top += 1
+            } else if b | 32 == b'\}' {
+                let frame = self.frame
+                if frame >= top { break }
+                let open = stack[frame]
+                if !open.closes(b == b'\}') || open.frame_before() == NO_FRAME { break }
+                let inner = self.shelf.keep(stack[frame + 1..top], b == b'\}') else { break }
+                self.close(mut stack, open.filled(inner, top - frame - 1))
+                top = frame + 1
+            } else {
+                let n = quick_scalar(text[at..][..LONGEST_QUICK]) else { break }
+                stack[top] = n.led(led)
+                top += 1
+            }
+            left = rest
+        }
+        self.left = left
+        self.start = start
+        self.block = block
+        self.top = top
+    }
+}
+
+@inline
+fn plain(found: [u8]) -> str { str_from_bytes(found) }
+
+fn ends_leaf(b: [u8], at: usize) -> bool {
+    at >= b.len || is_blank(b[at]) || b[at] == b',' || b[at] | 32 == b'\}'
 }
 
 impl Json for bool {
@@ -1654,7 +1915,8 @@ test "numbers of every length" {
 test "blanks and skipped values" {
     for n in 0..70 {
         let blank = " \n\t\r".repeat(n)[..n]
-        let v = Value.parse("{blank}[{blank}1{blank},{blank}\"a b\"{blank}]{blank}")?
+        let text = "{blank}[{blank}1{blank},{blank}\"a b\"{blank}]{blank}"
+        let v = Value.parse(text)?
         expect v.at(0)?.as_i64() == Some(1) && v.at(1)?.as_str() == Some("a b")
         expect try Value.parse("[1,{blank}\u{b}2]") is Err(Unexpected { .. })
     }

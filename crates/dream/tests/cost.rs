@@ -18,7 +18,7 @@ const SIZES: [(&str, &str, u64); 11] = [
     ("apps/dgrep/main", "-O", 1_270_000),
     ("apps/dawk/main", "-O", 1_074_000),
     ("apps/ddu/main", "-O", 581_000),
-    ("bench/programs/json", "-O", 113_500),
+    ("bench/programs/json", "-O", 120_000),
     ("bench/programs/word_count", "-O", 54_000),
     ("bench/large/database", "-O", 277_000),
     ("apps/dfd/main", "--small", 660_000),
