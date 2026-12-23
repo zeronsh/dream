@@ -66,6 +66,7 @@ pub struct Face {
 }
 
 fn table(b: [u8], at: usize, tag: str) -> usize {
+    if at >= b.len { return 0 }
     for i in 0..near(b, at + 4) {
         let entry = at + 12 + i * 16
         if entry + 16 > b.len { return 0 }

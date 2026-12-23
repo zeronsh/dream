@@ -3,9 +3,10 @@
 use std.alloc.Arena
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_load, atomic_or, atomic_publish, atomic_store,
-    call_code, cover_table, fn_addr, int_to_ptr, mul_wide, ptr_copy, ptr_eq_bytes, ptr_move,
-    ptr_set, slice_from_raw, slice_ptr, str_bytes, str_from_bytes, thread_ptr
+    call_code, cover_table, fn_addr, int_to_ptr, mul_wide, on_wasm, ptr_copy, ptr_eq_bytes,
+    ptr_move, ptr_set, slice_from_raw, slice_ptr, str_bytes, str_from_bytes, thread_ptr, trap
 }
+use std.os.OsFs
 use std.macros.{Code, MacroError, Module, Parser, Tokens}
 use std.rand.{Random, system_seed}
 use std.rt.{
@@ -13,6 +14,7 @@ use std.rt.{
 }
 use std.sample.{Sample, write_text}
 use std.sys
+use std.wasm
 use std.tape.{Tape, Taken, head_of_bytes, is_bytes, is_signed, tape_address, use_tape, words_of}
 
 const TEST_WORD: usize = 9
@@ -116,9 +118,9 @@ impl Shared {
         let n = round(coverage().len, 64) + 64
         let head = round(4096 + n + SITES, 4096)
         let slots = head
-        let index = slots + (MOST_WORKERS + 2) * SLOT_BYTES
+        let index = slots + if on_wasm() { SLOT_BYTES } else { (MOST_WORKERS + 2) * SLOT_BYTES }
         let log = index + MOST_ENTRIES * 64
-        let at = sys.map_shared(log + LOG_BYTES)
+        let at = if on_wasm() { sys.map_private(index) } else { sys.map_shared(log + LOG_BYTES) }
         if sys.failed(at) { panic("there is no memory for the cases of a test") }
         let at = at as usize
         int_to_ptr<Board>(at).store(Board {})
@@ -171,6 +173,10 @@ fn setting(name: str) -> Option<str> {
         i += 1
     }
     None
+}
+
+fn seed_of_settings() -> u64 {
+    if setting("DREAM_SEED=") is Some(s) { s.to_u64().or(0) } else { 0 }
 }
 
 fn now() -> u64 { sys.nanos(Steady) }
@@ -435,7 +441,13 @@ impl Worker {
         addr_of(self.shared.board().place().is_left_out).store(false)
         enter_case(self.enter)
         self.done += 1
-        if self.status.load() == TEST_FAILED { exit(FOUND) }
+        if self.status.load() == TEST_FAILED {
+            if on_wasm() {
+                if shows() { return }
+                trap()
+            }
+            exit(FOUND)
+        }
     }
     fn news(mut self) -> usize {
         var found = 0usize
@@ -1305,12 +1317,64 @@ fn try_some(shared: Shared, enter: Entered, seed: u64) {
     for i in 0..20 * QUICK_CASES {
         w.set(w.scratch, 0, true)
         w.play()
-        if !board.peek().is_left_out { good += 1 }
+        if counts(shared) { good += 1 }
         w.note_done()
         if good >= QUICK_CASES || now() - start > QUICK_NANOS { break }
         sys.alarm(LONGEST_CASE)
     }
     addr_of(board.place().left_out[0]).store(good)
+}
+
+const MORE_OF_A_SEED: u64 = 0x9e37_79b9_7f4a_7c15
+const HOST_RESTARTS: usize = 1
+const FIRST_CASE: usize = 2
+
+fn show_cases(shared: Shared, on: bool) { addr_of(shared.board().place().shows).store(on) }
+
+fn counts(shared: Shared) -> bool { !shared.board().peek().is_left_out }
+
+fn play_case(mut w: Worker, seed: u64, case: usize) {
+    w.random = Random.new(seed +% case as u64 *% MORE_OF_A_SEED)
+    w.set(w.scratch, 0, true)
+    w.play()
+    w.note_done()
+}
+
+fn try_inside(shared: Shared, enter: Entered, seed: u64) {
+    let test = thread_ptr().add(TEST_WORD).load()
+    let given = wasm.tests().case
+    var w = new_worker(shared, 0, enter, seed)
+    if given >= FIRST_CASE {
+        wasm.tell_case(HOST_RESTARTS)
+        write_err("  a case fails, found after {given - FIRST_CASE + 1} cases:\n")
+        show_cases(shared, true)
+        play_case(mut w, seed, given - FIRST_CASE)
+        let failed_again = w.status.load() == TEST_FAILED
+        if !failed_again {
+            write_err("  it does not fail when it runs alone: the test keeps something between two cases, or something outside of it decides\n")
+        }
+        thread_ptr().add(TEST_WORD).store(test)
+        use_tape(0)
+        return fail_test("")
+    }
+    let start = now()
+    var good = 0usize
+    for case in 0..20 * QUICK_CASES {
+        if given == HOST_RESTARTS { wasm.tell_case(FIRST_CASE + case) }
+        play_case(mut w, seed, case)
+        if counts(shared) { good += 1 }
+        if good >= QUICK_CASES || now() - start > QUICK_NANOS { break }
+    }
+    wasm.tell_case(given)
+    thread_ptr().add(TEST_WORD).store(test)
+    use_tape(0)
+    tell_left_out(good, cases_done(shared))
+}
+
+fn tell_left_out(good: usize, all: usize) {
+    if good * 100 < all {
+        fail_test("  only {good} of {all} random cases meet the `requires` of the test\n")
+    }
 }
 
 struct Outcome {
@@ -1752,9 +1816,9 @@ fn report(
     } else {
         write_err("  a case fails, made smaller in {small.steps} steps:\n")
     }
-    addr_of(shared.board().place().shows).store(true)
+    show_cases(shared, true)
     let last = attempt(shared, enter, slice_ptr(small.best).address(), small.best.len, log)
-    addr_of(shared.board().place().shows).store(false)
+    show_cases(shared, false)
     let text = text_of(log)
     write_err(text)
     if last.code & 127 == SIGNAL_OF_ALARM {
@@ -1814,14 +1878,15 @@ pub fn tried<E>(check: once fn() fails E) {
 @internal
 @keeps
 pub fn run(module: str, name: str, cases: usize, enter: fn())
-    needs Alloc, Fs
+    needs Alloc
 {
     let guarded = || enter()
     let entered = Entered { address: fn_addr(guarded), environment: addr_of(guarded).address() }
     let shared = Shared.new()
     let board = shared.board()
     let test = thread_ptr().add(TEST_WORD).load()
-    if setting("DREAM_REPLAY=") is Some(path) {
+    provide Fs = OsFs {}
+    if !on_wasm() && setting("DREAM_REPLAY=") is Some(path) {
         let root = setting("DREAM_CORPUS=").or("")
         if root.len > 0 &&
             path.starts_with(root) &&
@@ -1832,7 +1897,7 @@ pub fn run(module: str, name: str, cases: usize, enter: fn())
         let bytes = Fs.load(path) else { return fail_test("  cannot read {path}\n") }
         let words = from_file(bytes)
         addr_of(board.place().case).store(cases)
-        addr_of(board.place().shows).store(true)
+        show_cases(shared, true)
         thread_ptr().add(BOARD_WORD).store(board.address())
         let slot = shared.slot(0)
         slot.store(Tape { words: shared.words(0), room: TAPE_WORDS - 16, len: words.len })
@@ -1852,9 +1917,10 @@ pub fn run(module: str, name: str, cases: usize, enter: fn())
         }
     }
     addr_of(board.place().case).store(cases)
+    if on_wasm() { return try_inside(shared, entered, seed_of_settings()) }
     let folder = folder_of(module, name)
     load_corpus(shared, folder)
-    let seed = if setting("DREAM_SEED=") is Some(s) { s.to_u64().or(0) } else { 0 }
+    let seed = seed_of_settings()
     let Some(seconds) = setting("DREAM_FUZZ=") else {
         let child = sys.fork()
         if child == 0 {
@@ -1871,10 +1937,7 @@ pub fn run(module: str, name: str, cases: usize, enter: fn())
             use_tape(0)
         }
         let (good, all) = (board.peek().left_out[0], cases_done(shared))
-        if good * 100 < all {
-            fail_test("  only {good} of {all} random cases meet the `requires` of the test\n")
-        }
-        return
+        return tell_left_out(good, all)
     }
     let seconds = seconds.to_u64().or(10)
     let start = now()

@@ -575,6 +575,7 @@ pub fn wait_for_child(child: usize, status: usize) -> isize {
 }
 
 pub fn alarm(seconds: usize) {
+    if on_wasm() { return }
     if on_windows() { return windows.alarm(seconds) }
     if on_macos() {
         c_call("alarm", seconds, 0, 0, 0, 0, 0)

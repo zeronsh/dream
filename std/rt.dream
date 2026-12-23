@@ -572,6 +572,8 @@ pub fn refuse(why: str) -> never {
     panic(why)
 }
 
+const FIRST_CASE: usize = 2
+
 fn end_test(name: str) {
     var now = wasm.tests()
     let state = now.status as u8
@@ -603,6 +605,11 @@ fn end_test(name: str) {
 fn run_tests_one_by_one(names: [str], run: fn(usize)) -> never {
     let wanted = args()
     let last = wasm.tests().next
+    if last > 0 && wasm.tests().case >= FIRST_CASE {
+        wasm.begin_test(last, TEST_RUNNING)
+        run(last - 1)
+        if wasm.tests().status == TEST_RUNNING as usize { wasm.tell_state(TEST_PASSED) }
+    }
     if last > 0 { end_test(names[last - 1]) }
     loop {
         let i = wasm.tests().next

@@ -4,7 +4,7 @@ use std.traits.{max, min}
 use std.wasm
 use std.wasm.{as_on_linux, environment, lacks_call, map, needed, unmap}
 
-const KNOWN_WORD: usize = 253
+const KNOWN_WORD: usize = 255
 const HERE: usize = -100 as usize
 const LONGEST: usize = 4096
 const ROOM: usize = 32768

@@ -52,7 +52,11 @@ fn tests_run(path: &Path, (system, mode): (&str, &str)) -> Result<Option<String>
     if ran.exit != 0 {
         return Err(format!("{relative} on {system} {mode}: exit status {}\n{}{}", ran.exit, ran.stdout, ran.stderr));
     }
-    Ok(ran.stderr.lines().last().and_then(|l| l.rsplit_once(" refused")?.0.rsplit(' ').next().map(|n| format!("{n} tests"))))
+    let mut reasons: Vec<&str> = ran.stderr.lines().filter_map(|l| l.strip_prefix("  refused: ")).collect();
+    reasons.sort();
+    reasons.dedup();
+    let is_refused = ran.stderr.lines().any(|l| l.starts_with("REFUSED "));
+    Ok(is_refused.then(|| reasons.join("; ")))
 }
 
 fn agree_on_what_is_refused(list: &str, what: &str, cases: &[PathBuf], run: impl Fn(&Path, (&str, &str)) -> Result<Option<String>, String> + Sync) {
@@ -104,4 +108,19 @@ fn modules_with_tests_pass_on_wasm() {
     let has_tests = |path: &PathBuf| std::fs::read_to_string(path).unwrap().lines().any(|l| l.starts_with("test \""));
     let modules = ["std", "tests/std", "examples"].into_iter().flat_map(|d| cases(d, "dream", false)).filter(has_tests).filter(|p| !belongs_to_a_program(p)).collect::<Vec<_>>();
     agree_on_what_is_refused("tests/wasm/tests.expect", "modules with tests", &modules, tests_run);
+}
+
+#[test]
+fn a_made_up_case_that_fails_is_shown() {
+    let folder = scratch().join("made-up-cases");
+    std::fs::create_dir_all(&folder).unwrap();
+    let source = folder.join("cases.dream");
+    std::fs::write(&source, "test \"holds\" (a: u32, b: u32) { expect a +% b == b +% a }\ntest \"is short\" (a: u32, xs: [u8]) { expect xs.len < 5 || a % 7 != 0 }\ntest \"stays inside\" (a: u32) {\n    let x = [1, 2]\n    if a % 50 == 3 { expect x[a as usize] == 1 }\n}\ntest \"comes after\" { expect 1 == 1 }\n\nfn main() {}\n").unwrap();
+    for (system, mode) in WAYS {
+        let ran = compiler(&["test", source.to_str().unwrap(), mode, &format!("--target=wasm32-{system}")]);
+        let said: Vec<&str> = ran.stderr.lines().collect();
+        assert_eq!(said.last(), Some(&"2 passed, 2 failed"), "{system} {mode}: {}", ran.stderr);
+        let count = |part: &str| said.iter().filter(|l| l.contains(part)).count();
+        assert_eq!((count("a case fails, found after"), count("    @case("), count("expected xs.len < 5"), count("panic: index out of bounds")), (2, 2, 1, 1), "{system} {mode}: {}", ran.stderr);
+    }
 }

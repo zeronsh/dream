@@ -59,6 +59,7 @@ pub struct Tests {
     pub passed: usize
     pub failed: usize
     pub refused: usize
+    pub case: usize
 }
 
 const TESTS_WORD: usize = 248
@@ -74,6 +75,13 @@ pub fn tests() -> Tests { kept_tests().load() }
 
 @internal
 pub fn keep_tests(now: Tests) { kept_tests().store(now) }
+
+@internal
+pub fn tell_case(case: usize) {
+    var now = tests()
+    now.case = case
+    keep_tests(now)
+}
 
 @internal
 pub fn tell_state(state: u8) { addr_of(kept_tests().place().status).store(state as usize) }

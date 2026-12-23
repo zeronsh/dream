@@ -24,13 +24,14 @@ function put(fd, from) {
   }
 }
 
+const is_quiet = () => tests && new Uint32Array(memory.buffer, tests, CASE + 1)[CASE] > RESTARTS
 const say = text => put(2, Buffer.from(text + "\n"))
 const names = Buffer.from([file, ...args].map(a => a + "\0").join(""))
 const MOST_AT_ONCE = 65536
 
 const dream = {
-  panic: (address, length) => say(Buffer.from(bytes(address, length)).toString()),
-  write: (fd, address, length) => put(fd, Buffer.from(bytes(address, length))),
+  panic: (address, length) => is_quiet() || say(Buffer.from(bytes(address, length)).toString()),
+  write: (fd, address, length) => is_quiet() || put(fd, Buffer.from(bytes(address, length))),
   now: () => performance.now(),
   wall: () => Date.now(),
   random(address, length) {
@@ -50,10 +51,23 @@ const dream = {
 }
 
 const PREVIEW = "wasi_snapshot_preview1"
-const PROGRESS = 20
+const PROGRESS = 24
+const CASE = 5
+const RESTARTS = 1
 const WASI = asked.some(i => i.module === PREVIEW) && (await import("node:wasi")).WASI
 let instance
 let tests
+
+function quiet_or(write) {
+  return (fd, parts, count, written) => {
+    if (!is_quiet()) return write(fd, parts, count, written)
+    const words = new DataView(memory.buffer)
+    let all = 0
+    for (let i = 0; i < count; i++) all += words.getUint32(parts + i * 8 + 4, true)
+    words.setUint32(written, all, true)
+    return 0
+  }
+}
 
 function load() {
   const given = { dream }
@@ -62,6 +76,7 @@ function load() {
     const preopens = { "/": "/", ".": "." }
     wasi = new WASI({ version: "preview1", args: [file, ...args], env: { ...process.env, PWD: process.cwd() }, preopens })
     given[PREVIEW] = { ...wasi.wasiImport, proc_exit: code => process.exit(code) }
+    if (WebAssembly.Module.exports(module).some(e => e.name === "tests")) given[PREVIEW].fd_write = quiet_or(wasi.wasiImport.fd_write)
   }
   for (const { module: from, name, kind } of asked) {
     given[from] ??= {}
@@ -76,6 +91,7 @@ function load() {
   if (wasi?.finalizeBindings) wasi.finalizeBindings(instance, { memory })
   else wasi?.start({ exports: { memory, _start() {} } })
   tests = instance.exports.tests?.()
+  if (tests) new Uint32Array(memory.buffer, tests, CASE + 1)[CASE] = RESTARTS
 }
 
 function test_the_rest() {
@@ -91,7 +107,8 @@ function enter(name) {
   try {
     instance.exports[name]()
   } catch (e) {
-    if (e instanceof RangeError) say("panic: stack overflow")
+    if (is_quiet()) {
+    } else if (e instanceof RangeError) say("panic: stack overflow")
     else if (!(e instanceof WebAssembly.RuntimeError)) say(String(e?.stack ?? e))
     else if (e.message !== "unreachable") say(`panic: ${e.message}`)
     if (tests === undefined) process.exit(ABORTED)
