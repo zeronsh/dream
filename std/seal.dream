@@ -1,10 +1,11 @@
 use std.aes.Aes
 use std.checksum.{from_hex, to_hex}
-use std.cpu.{has_aes, has_carryless, has_wide_aes}
+use std.cpu.{has_aes, has_carryless, has_newer_cpu, has_wide_aes}
 use std.intrinsics.{
     aes_last_round, aes_last_round_wide, aes_round, aes_round_wide, black_box, bswap,
-    carryless_high, carryless_high_wide, carryless_low, carryless_low_wide, mul_wide, ptr_cast,
-    simd_load, simd_shuffle_bytes, simd_store, slice_ptr
+    carryless_high, carryless_high_wide, carryless_low, carryless_low_wide, mul_wide,
+    multiply_high_52, multiply_low_52, ptr_cast, simd_load, simd_shuffle_bytes, simd_store,
+    slice_ptr
 }
 use std.modular.mask_of
 use std.rand.Random
@@ -28,6 +29,7 @@ const BATCH: usize = 8
 const WIDE: usize = 64
 const POWERS: usize = 32
 const WIDE_STEPS: usize = POWERS * BLOCK / WIDE
+const WIDE_STREAM: usize = 16 * WIDE
 const WIDE_BATCH: usize = POWERS * BLOCK
 const LONGEST: u64 = 0xf_ffff_ffe0
 
@@ -437,6 +439,9 @@ struct Sum {
     pad: [u64; 2]
 }
 
+const LANES: usize = 8
+const ABREAST: usize = LANES * BLOCK
+const WORTH_LANES: usize = 512
 const LOW44: u64 = (1 << 44) - 1
 const LOW42: u64 = (1 << 42) - 1
 
@@ -451,6 +456,54 @@ fn plus(sum: (u64, u64), a: u64, b: u64) -> (u64, u64) {
 fn raised(sum: (u64, u64), by: u64) -> (u64, u64) {
     let (total, carry) = sum.0.overflowing_add(by)
     (total, sum.1 +% carry as u64)
+}
+
+@inline
+fn times_mod(h: [u64; 3], r: [u64; 3]) -> [u64; 3] {
+    let [h0, h1, h2] = h
+    let [r0, r1, r2] = r
+    let (s1, s2) = (r1 *% 20, r2 *% 20)
+    let d0 = plus(plus(mul_wide(h0, r0), h1, s2), h2, s1)
+    let d1 = plus(plus(mul_wide(h0, r1), h1, r0), h2, s2)
+    let d2 = plus(plus(mul_wide(h0, r2), h1, r1), h2, r0)
+    let e1 = raised(d1, d0.0 >> 44 | d0.1 << 20)
+    let e2 = raised(d2, e1.0 >> 44 | e1.1 << 20)
+    let low = (d0.0 & LOW44) +% (e2.0 >> 42 | e2.1 << 22) *% 5
+    [low & LOW44, (e1.0 & LOW44) +% (low >> 44), e2.0 & LOW42]
+}
+
+@inline
+fn taken_in(h: [WidePair; 3], data: [u8]) -> [WidePair; 3]
+    requires data.len >= ABREAST
+{
+    let low44 = WidePair.splat(LOW44)
+    let first = WideBlock.load(data[..WIDE]).view_as<u64, 8>()
+    let second = WideBlock.load(data[WIDE..2 * WIDE]).view_as<u64, 8>()
+    let (x, y) = (first.evens(second), first.odds(second))
+    [
+        h[0] + (x & low44),
+        h[1] + ((x >> 44 | y << 20) & low44),
+        h[2] + (y >> 24 | WidePair.splat(1 << 40))
+    ]
+}
+
+@inline
+fn multiplied(h: [WidePair; 3], r: [WidePair; 3]) -> [WidePair; 3] {
+    let low44 = WidePair.splat(LOW44)
+    let twenty = WidePair.splat(20)
+    let (s1, s2) = (r[1] * twenty, r[2] * twenty)
+    let a = multiply_low_52(h[0], r[0]) + multiply_low_52(h[1], s2) + multiply_low_52(h[2], s1)
+    let b = multiply_low_52(h[0], r[1]) + multiply_low_52(h[1], r[0]) + multiply_low_52(h[2], s2)
+    let c = multiply_low_52(h[0], r[2]) + multiply_low_52(h[1], r[1]) + multiply_low_52(h[2], r[0])
+    let x = multiply_high_52(h[0], r[0]) + multiply_high_52(h[1], s2) + multiply_high_52(h[2], s1)
+    let y = multiply_high_52(h[0], r[1]) + multiply_high_52(h[1], r[0]) + multiply_high_52(h[2], s2)
+    let z =
+        multiply_high_52(h[0], r[2]) + multiply_high_52(h[1], r[1]) + multiply_high_52(h[2], r[0])
+    let b = b + (x << 8) + (a >> 44)
+    let c = c + (y << 8) + (b >> 44)
+    let over = (z << 10) + (c >> 42)
+    let low = (a & low44) + over + (over << 2)
+    [low & low44, (b & low44) + (low >> 44), c & WidePair.splat(LOW42)]
 }
 
 impl Sum {
@@ -468,10 +521,12 @@ impl Sum {
         }
     }
     fn add(mut self, data: [u8]) {
-        let [r0, r1, r2] = self.r
-        let (s1, s2) = (r1 *% 20, r2 *% 20)
-        var [h0, h1, h2] = self.h
         var at = 0usize
+        if data.len >= WORTH_LANES && has_newer_cpu() {
+            at = data.len / ABREAST * ABREAST
+            self.add_abreast(data[..at])
+        }
+        var h = self.h
         while at < data.len {
             var words = [0u64; 2]
             if data.len - at >= BLOCK {
@@ -482,21 +537,51 @@ impl Sum {
                 words = [last[..].read<u64>(0), last[..].read<u64>(8)]
             }
             let [a, b] = words
-            h0 +%= a & LOW44
-            h1 +%= (a >> 44 | b << 20) & LOW44
-            h2 +%= b >> 24 | 1 << 40
-            let d0 = plus(plus(mul_wide(h0, r0), h1, s2), h2, s1)
-            let d1 = plus(plus(mul_wide(h0, r1), h1, r0), h2, s2)
-            let d2 = plus(plus(mul_wide(h0, r2), h1, r1), h2, r0)
-            let e1 = raised(d1, d0.0 >> 44 | d0.1 << 20)
-            let e2 = raised(d2, e1.0 >> 44 | e1.1 << 20)
-            h0 = (d0.0 & LOW44) +% (e2.0 >> 42 | e2.1 << 22) *% 5
-            h1 = (e1.0 & LOW44) +% (h0 >> 44)
-            h0 &= LOW44
-            h2 = e2.0 & LOW42
+            h[0] +%= a & LOW44
+            h[1] +%= (a >> 44 | b << 20) & LOW44
+            h[2] +%= b >> 24 | 1 << 40
+            h = times_mod(h, self.r)
             at += min(BLOCK, data.len - at)
         }
-        self.h = [h0, h1, h2]
+        self.h = h
+    }
+    @newer_cpu
+    @noinline
+    fn add_abreast(mut self, data: [u8]) {
+        var powers = [self.r; LANES]
+        for i in 1..LANES { powers[LANES - 1 - i] = times_mod(powers[LANES - i], self.r) }
+        var limbs = [[0u64; LANES]; 3]
+        for i in 0..LANES {
+            for k in 0..3usize { limbs[k][i] = powers[i][k] }
+        }
+        let eighth = powers[0]
+        let far = times_mod(eighth, eighth)
+        let none = WidePair.splat(0)
+        var h = [none; 3]
+        var later = [none; 3]
+        for k in 0..3usize { h[k] = none.with_lane(0, self.h[k]) }
+        var at = 0usize
+        var by = [none; 3]
+        for k in 0..3usize { by[k] = WidePair.splat(far[k]) }
+        while data.len - at >= 4 * ABREAST {
+            h = multiplied(taken_in(h, data[at..at + ABREAST]), by)
+            later = multiplied(taken_in(later, data[at + ABREAST..at + 2 * ABREAST]), by)
+            at += 2 * ABREAST
+        }
+        for k in 0..3usize { by[k] = WidePair.splat(eighth[k]) }
+        while data.len - at >= ABREAST {
+            if data.len - at < 2 * ABREAST {
+                for k in 0..3usize { by[k] = WidePair.load(limbs[k]) }
+            }
+            h = multiplied(taken_in(h, data[at..at + ABREAST]), by)
+            for k in 0..3usize { h[k] += later[k] }
+            later = [none; 3]
+            at += ABREAST
+        }
+        let [a, b, c] = [h[0].sum(), h[1].sum(), h[2].sum()]
+        let b = b +% (a >> 44)
+        let c = c +% (b >> 44)
+        self.h = [(a & LOW44) +% (c >> 42) *% 5, b & LOW44, c & LOW42]
     }
     fn finish(self) -> [u8; 16] {
         var [h0, h1, h2] = self.h
@@ -525,10 +610,10 @@ impl Sum {
 }
 
 @inline
-fn turned(x: Words, by: u32) -> Words { x << by | x >> 32 - by }
+fn turned<const N: usize>(x: Simd<u32, N>, by: u32) -> Simd<u32, N> { x << by | x >> 32 - by }
 
 @inline
-fn quarter(mut x: [Words; 16], a: usize, b: usize, c: usize, d: usize) {
+fn quarter<const N: usize>(mut x: [Simd<u32, N>; 16], a: usize, b: usize, c: usize, d: usize) {
     x[a] = x[a] + x[b]
     x[d] = turned(x[d] ^ x[a], 16)
     x[c] = x[c] + x[d]
@@ -539,9 +624,27 @@ fn quarter(mut x: [Words; 16], a: usize, b: usize, c: usize, d: usize) {
     x[b] = turned(x[b] ^ x[c], 7)
 }
 
-fn stream(key: [u32; 8], nonce: [u32; 3], count: u32, mut into: [u8; 512]) {
-    let start = [
-        0x6170_7865u32,
+@inline
+fn stir<const N: usize>(mut x: [Simd<u32, N>; 16], start: [u32; 16]) {
+    for i in 0..16usize { x[i] = Simd<u32, N>.splat(start[i]) }
+    x[12] = x[12] + Simd<u32, N>.steps()
+    for _ in 0..10 {
+        quarter(mut x, 0, 4, 8, 12)
+        quarter(mut x, 1, 5, 9, 13)
+        quarter(mut x, 2, 6, 10, 14)
+        quarter(mut x, 3, 7, 11, 15)
+        quarter(mut x, 0, 5, 10, 15)
+        quarter(mut x, 1, 6, 11, 12)
+        quarter(mut x, 2, 7, 8, 13)
+        quarter(mut x, 3, 4, 9, 14)
+    }
+    for i in 0..16usize { x[i] = x[i] + Simd<u32, N>.splat(start[i]) }
+    x[12] = x[12] + Simd<u32, N>.steps()
+}
+
+fn start_of(key: [u32; 8], nonce: [u32; 3], count: u32) -> [u32; 16] {
+    [
+        0x6170_7865,
         0x3320_646e,
         0x7962_2d32,
         0x6b20_6574,
@@ -558,21 +661,41 @@ fn stream(key: [u32; 8], nonce: [u32; 3], count: u32, mut into: [u8; 512]) {
         nonce[1],
         nonce[2]
     ]
-    var x = [Words.splat(0); 16]
-    for i in 0..16usize { x[i] = Words.splat(start[i]) }
-    x[12] = x[12] + Words.steps()
-    let before = x
-    for _ in 0..10 {
-        quarter(mut x, 0, 4, 8, 12)
-        quarter(mut x, 1, 5, 9, 13)
-        quarter(mut x, 2, 6, 10, 14)
-        quarter(mut x, 3, 7, 11, 15)
-        quarter(mut x, 0, 5, 10, 15)
-        quarter(mut x, 1, 6, 11, 12)
-        quarter(mut x, 2, 7, 8, 13)
-        quarter(mut x, 3, 4, 9, 14)
+}
+
+@newer_cpu
+@noinline
+fn blend_wide(key: [u32; 8], nonce: [u32; 3], count: u32, mut data: [u8]) -> usize {
+    var start = start_of(key, nonce, count)
+    var at = 0usize
+    while data.len - at >= WIDE_STREAM {
+        var x = [Simd<u32, 16>.splat(0); 16]
+        stir(mut x, start)
+        for _ in 0..2 {
+            var y = [Simd<u32, 16>.splat(0); 16]
+            for i in 0..8usize {
+                y[i * 2] = x[i].interleave_low(x[i + 8])
+                y[i * 2 + 1] = x[i].interleave_high(x[i + 8])
+            }
+            for i in 0..8usize {
+                x[i * 2] = y[i].interleave_low(y[i + 8])
+                x[i * 2 + 1] = y[i].interleave_high(y[i + 8])
+            }
+        }
+        for i in 0..16usize {
+            let place = at + i * WIDE
+            let given = WideBlock.load(data[place..place + WIDE])
+            (x[i].view_as<u8, 64>() ^ given).store(mut data[place..place + WIDE])
+        }
+        start[12] +%= 16
+        at += WIDE_STREAM
     }
-    for i in 0..16usize { x[i] = x[i] + before[i] }
+    at
+}
+
+fn stream(key: [u32; 8], nonce: [u32; 3], count: u32, mut into: [u8; 512]) {
+    var x = [Words.splat(0); 16]
+    stir(mut x, start_of(key, nonce, count))
     let p = slice_ptr(into)
     for half in 0..2usize {
         var rows = [Words.splat(0); 8]
@@ -617,6 +740,23 @@ impl Streamed {
     }
     fn run(self, nonce: [u8; 12], extra: [u8], mut data: [u8], seals: bool) -> [u8; 16] {
         let words = [nonce[..].read<u32>(0), nonce[..].read<u32>(4), nonce[..].read<u32>(8)]
+        if data.len >= WORTH_LANES && has_newer_cpu() {
+            var made = [0u8; WIDE_STREAM]
+            blend_wide(self.key, words, 0, mut made)
+            var sum = Sum.new(made[..32])
+            sum.add(extra)
+            if !seals { sum.add(data) }
+            blend(mut data, 0, made[WIDE..])
+            var at = min(WIDE_STREAM - WIDE, data.len)
+            at += blend_wide(self.key, words, 16, mut data[at..])
+            if at < data.len {
+                made = [0; WIDE_STREAM]
+                blend_wide(self.key, words, ((at + WIDE) / WIDE) as u32, mut made)
+                blend(mut data, at, made)
+            }
+            if seals { sum.add(data) }
+            return self.ended(mut sum, extra.len, data.len)
+        }
         var made = [0u8; 512]
         stream(self.key, words, 0, mut made)
         var sum = Sum.new(made[..32])
@@ -631,9 +771,12 @@ impl Streamed {
             at += 512
         }
         if seals { sum.add(data) }
+        self.ended(mut sum, extra.len, data.len)
+    }
+    fn ended(self, mut sum: Sum, extra: usize, len: usize) -> [u8; 16] {
         var lengths = [0u8; 16]
-        lengths[..].write<u64>(0, extra.len as u64)
-        lengths[..].write<u64>(8, data.len as u64)
+        lengths[..].write<u64>(0, extra as u64)
+        lengths[..].write<u64>(8, len as u64)
         sum.add(lengths)
         sum.finish()
     }
@@ -808,6 +951,39 @@ test "long messages are sealed the same with vectors of any width" {
             expect whole == parts && sum.lane(0) == x.lane(0) && sum.lane(1) == x.lane(1)
             let back = key.encipher(nonce, [], mut whole, Pair.load([3, 4]), false)
             expect whole == plain && back.lane(0) == x.lane(0) && back.lane(1) == x.lane(1)
+        }
+    }
+}
+
+test "a long message is summed and blended the same in lanes and one by one" {
+    var random = Random.new(5)
+    for len in [
+        0usize, 1, 447, 448, 449, 511, 512, 639, 640, 1024, 1471, 1472, 1473, 2500, 5000, 16385
+    ] {
+        for kind in 0..3 {
+            var key = [255u8; 32]
+            if kind != 0 { for i in 0..32usize { key[i] = random.next() as u8 } }
+            let data: Vec<u8> =
+                (0..len).iter().map(|_| if kind == 2 { random.next() as u8 } else { 255 }).collect()
+            var (whole, parts) = (Sum.new(key), Sum.new(key))
+            whole.add(b"0123456789abcdef")
+            parts.add(b"0123456789abcdef")
+            whole.add(data)
+            for at in (0..len).step_by(16) { parts.add(data[at..min(at + 16, len)]) }
+            expect whole.finish() == parts.finish()
+            let words = Streamed.new(key).key
+            let count = random.next() as u32 | 0xffff_ff00
+            var (wide, narrow) = (data.clone(), data.clone())
+            if has_newer_cpu() {
+                let done = blend_wide(words, [1, 2, 3], count, mut wide)
+                expect done == len / WIDE_STREAM * WIDE_STREAM
+                var made = [0u8; 512]
+                for at in (0..done).step_by(512) {
+                    stream(words, [1, 2, 3], count +% (at / 64) as u32, mut made)
+                    blend(mut narrow[..done], at, made)
+                }
+                expect wide == narrow
+            }
         }
     }
 }
