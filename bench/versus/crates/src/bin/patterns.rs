@@ -399,13 +399,14 @@ fn events() -> u64 {
     }
     let (mut count, mut sum) = (0u64, 0u64);
     for _ in 0..3_000_000 {
-        let Reverse((at, id)) = timers.pop().unwrap();
+        let mut first = timers.peek_mut().unwrap();
+        let Reverse((at, id)) = *first;
         let wait = match id % 3 {
             0 => { count += 1; dice.roll(1000) + 1 }
             1 => { sum = sum.wrapping_add(at); dice.roll(100) + 1 }
             _ => { sum ^= at.wrapping_mul(id); dice.roll(5000) + 1 }
         };
-        timers.push(Reverse((at + wait, id)));
+        *first = Reverse((at + wait, id));
     }
     sum.wrapping_add(count)
 }

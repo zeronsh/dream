@@ -498,13 +498,13 @@ fn events() -> u64
     for id in 0..10_000u64 { timers.push(Timer { at: dice.roll(1000), id }) }
     var desk = Desk {}
     for _ in 0..3_000_000 {
-        let now = timers.pop() else { break }
-        let wait = match now.id % 3 {
+        let Some(Timer { at, id }) = timers.peek() else { break }
+        let wait = match id % 3 {
             0 => { desk.count += 1; dice.roll(1000) + 1 }
-            1 => { desk.sum +%= now.at; dice.roll(100) + 1 }
-            _ => { desk.sum ^= now.at *% now.id; dice.roll(5000) + 1 }
+            1 => { desk.sum +%= at; dice.roll(100) + 1 }
+            _ => { desk.sum ^= at *% id; dice.roll(5000) + 1 }
         }
-        timers.push(Timer { at: now.at + wait, id: now.id })
+        timers.replace_first(Timer { at: at + wait, id })
     }
     desk.sum +% desk.count
 }
