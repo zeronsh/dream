@@ -195,10 +195,16 @@ struct Steps {
 }
 
 impl Steps {
-    fn of(f: &Function, blocks: &[Block]) -> Steps {
+    fn of(f: &Function, blocks: &[Block], at: &[Fact]) -> Steps {
         let mut list = vec![];
         for i in blocks.iter().flat_map(|b| &f.blocks[*b].insts) {
             let Inst::Cmp(cc, x, k) = f.insts[*i].op else { continue };
+            for (x, end) in [(x, k), (k, x)] {
+                let (ty, end) = (f.ty(end), at[end.0 as usize]);
+                if ty.is_int() && end.as_const().is_none() && !end.is_empty() && end.umax < i64::MAX as u64 && end.umax < fold::mask(ty.scalar_bits()) {
+                    list.push((x, UP, end.umax as i64));
+                }
+            }
             if let Some(k) = f.as_iconst(k) {
                 let (v, more) = match f.def_inst(x) {
                     Some(Inst::Bin(BinOp::Add, v, c) | Inst::Ck(CkOp::SAdd | CkOp::UAdd, v, c)) if f.as_iconst(c).is_some() => (v, f.as_iconst(c).unwrap_or(0)),
@@ -348,7 +354,7 @@ impl Ranges<'_> {
             self.settled = true;
             self.disturbed = pass == 0;
             if pass == 1 {
-                self.steps = Steps::of(self.f, &blocks);
+                self.steps = Steps::of(self.f, &blocks, &self.at);
             }
             for &b in &blocks {
                 self.leave_scopes(&mut open, b);
@@ -453,10 +459,18 @@ impl Ranges<'_> {
         for k in 0..self.f.blocks[b].params.len() {
             self.tell(self.f.blocks[b].params[k]);
         }
+        let mut since = 0;
         for k in 0..self.f.blocks[b].insts.len() {
             let i = self.f.blocks[b].insts[k];
+            let op = self.f.insts[i].op;
             let goes_on = self.inst(i);
             self.tell(self.f.insts[i].first);
+            match op {
+                Inst::Assume(c) => self.tell_what_holds(b, since, c),
+                Inst::Valid(..) => {}
+                _ if op.has_effect() => since = k + 1,
+                _ => {}
+            }
             if !goes_on {
                 if !(k + 1 == self.f.blocks[b].insts.len() && self.f.blocks[b].term == Term::Unreachable) {
                     self.f.blocks[b].insts.truncate(k + 1);
@@ -525,6 +539,20 @@ impl Ranges<'_> {
         outside.next().is_none().then_some(p)
     }
 
+    fn tell_what_holds(&mut self, b: Block, since: usize, c: Value) {
+        if self.highest.is_none() {
+            return;
+        }
+        if let Some(Inst::Cmp(_, x, _)) = self.f.def_inst(c) {
+            let known = match self.f.values[x].def {
+                Def::Param(home, _) => home == b && since == 0,
+                Def::Inst(i, _) => self.f.blocks[b].insts[since..].contains(&i),
+            };
+            if known {
+                self.tell(x);
+            }
+        }
+    }
     fn tell(&mut self, v: Value) {
         if let Some(of_v) = self.highest.as_mut().and_then(|h| h.get_mut(v.0 as usize)) {
             *of_v = self.at[v.0 as usize].umax;
@@ -596,7 +624,10 @@ impl Ranges<'_> {
                 }
                 None => self.learn(c, true),
             },
-            Inst::Valid(_, n, size) => self.refine(n, Cc::Ule, &Fact::constant(Type::I64, i64::MAX as u64 / size as u64)),
+            Inst::Valid(p, n, size) => {
+                let room = if self.f.ty(p) == Type::PTR32 { u32::MAX as u64 } else { i64::MAX as u64 };
+                self.refine(n, Cc::Ule, &Fact::constant(Type::I64, room / size as u64))
+            }
             Inst::Ck(o, a, b) if self.apply => {
                 let ty = self.f.ty(a);
                 let safe = Fact::overflows(o, ty, &self.fact(a), &self.fact(b)) == Some(false) || o == CkOp::USub && self.prove(b, a, 0, false);

@@ -253,6 +253,19 @@ impl Select<'_> {
             FAdd | FSub | FMul | FDiv | FMin | FMax | FCopysign => self.float_bin(op, ty, a, b),
         }
     }
+    fn one_more(&self, c: Value, a: Value, b: Value) -> Option<(Value, BinOp, bool)> {
+        if self.ty(c) != Type::B1 || bits(self.ty(a)) < 32 {
+            return None;
+        }
+        [(a, b, true), (b, a, false)].into_iter().find_map(|(more, from, when)| match self.inlined(more) {
+            Some(Inst::Bin(op @ (BinOp::Add | BinOp::Sub), x, k)) if x == from => match (self.f.as_iconst(k), op) {
+                (Some(1), _) => Some((from, op, when)),
+                (Some(-1), BinOp::Add) => Some((from, BinOp::Sub, when)),
+                _ => None,
+            },
+            _ => None,
+        })
+    }
     fn amount(&mut self, b: Value, n: u32) {
         if let Some(c) = self.f.as_iconst(b) {
             return self.constant(self.ty(b), c & (n as i64 - 1));
@@ -747,6 +760,20 @@ impl Select<'_> {
             Inst::Cast(o, to, a) => self.cast(o, to, a),
             Inst::Cmp(cc, a, b) => self.cmp(cc, a, b),
             Inst::Fcmp(cc, a, b) => self.fcmp(cc, a, b),
+            Inst::Select(c, a, b) if let Some((from, op, when)) = self.one_more(c, a, b) => {
+                self.emit(from);
+                self.emit(c);
+                if !when {
+                    self.put(i32_eqz);
+                }
+                if is_wide(ty) {
+                    self.put(i64_extend_i32_u);
+                }
+                self.put(match op {
+                    BinOp::Add => either(ty, i32_add, i64_add),
+                    _ => either(ty, i32_sub, i64_sub),
+                });
+            }
             Inst::Select(c, a, b) => {
                 self.emit(a);
                 self.emit(b);

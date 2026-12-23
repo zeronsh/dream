@@ -500,6 +500,21 @@ fn differences_that_stop_at_zero() {
     }
 }
 #[test]
+fn one_more_while_a_condition_holds() {
+    for ty in [Type::I8, Type::I16, Type::I32, Type::I64] {
+        patterns("one more", 80, ty, 3, &|b, v, r| {
+            let c = b.cmp(Cc::ALL[r.below(Cc::ALL.len())], v[0], v[1]);
+            let c = if r.chance(20) { b.un(UnOp::Not, c) } else { c };
+            let k = b.iconst(ty, [1, -1, 2, 0][r.below(4)]);
+            let from = if r.chance(70) { v[2] } else { b.bin(BinOp::Mul, v[2], v[0]) };
+            let more = b.bin([BinOp::Add, BinOp::Sub][r.below(2)], from, k);
+            let (x, y) = if r.chance(50) { (more, from) } else { (from, more) };
+            let x = b.ins(Inst::Select(c, x, y));
+            if ty == Type::I64 { x } else { b.cast(CastOp::Zext, Type::I64, x) }
+        });
+    }
+}
+#[test]
 fn numbers_kept_while_a_condition_holds() {
     for ty in [Type::I8, Type::I16, Type::I32, Type::I64] {
         patterns("kept numbers", 60, ty, 3, &|b, v, r| {

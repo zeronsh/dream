@@ -1,7 +1,7 @@
 use crate::code::Op;
 use crate::locals::Locals;
 use crate::op::*;
-use crate::select::{Body, End, Piece};
+use crate::select::{Body, End, Follows, Piece};
 use dream_ir::cfg::{Cfg, Loops};
 use dream_ir::Block;
 use dream_ir::nest::{Label, Nesting, Plan, nest};
@@ -39,7 +39,7 @@ impl Writer<'_> {
             _ => side,
         }
     }
-    fn branch(&mut self, p: &mut Plan, b: Block, yes: Block, no: Block, fall: Option<Block>, out: &mut Vec<Op>) -> bool {
+    fn branch(&mut self, p: &mut Plan, b: Block, (yes, no, follows): (Block, Block, Follows), fall: Option<Block>, out: &mut Vec<Op>) -> bool {
         let (yes, no) = (self.through(p, b, yes), self.through(p, b, no));
         if yes == no {
             out.push(Op::Plain(drop));
@@ -71,7 +71,7 @@ impl Writer<'_> {
             _ => {
                 let (mut first, mut second) = (vec![], vec![]);
                 let mut falls = [p.tree(self, yes, fall, &mut first), p.tree(self, no, fall, &mut second)];
-                if falls[0] && !falls[1] {
+                if falls[0] && !falls[1] || falls[0] && follows == Follows::Yes {
                     invert(out);
                     std::mem::swap(&mut first, &mut second);
                     falls.swap(0, 1);
@@ -115,7 +115,7 @@ impl Nesting for Writer<'_> {
                 out.push(Op::Table(self.tables.len() as u32 - 1));
                 false
             }
-            End::Branch(yes, no) => self.branch(p, b, yes, no, fall, out),
+            End::Branch(yes, no, follows) => self.branch(p, b, (yes, no, follows), fall, out),
         }
     }
 }

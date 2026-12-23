@@ -17,7 +17,7 @@ pub struct Locals {
 fn successors(end: &End, mut f: impl FnMut(Block)) {
     match end {
         End::Jump(b) => f(*b),
-        End::Branch(a, b) => {
+        End::Branch(a, b, _) => {
             f(*a);
             f(*b);
         }
@@ -284,7 +284,7 @@ pub fn lift_moves(body: &mut Body, cfg: &Cfg) {
     let sets = |ops: &[Op]| ops.iter().filter(|op| matches!(op, Op::Set(_))).count();
     let mut found: Vec<(Block, Block, Block)> = vec![];
     for &b in &cfg.rpo {
-        let Some(Piece { end: End::Branch(yes, no), .. }) = &body.pieces[b] else { continue };
+        let Some(Piece { end: End::Branch(yes, no, _), .. }) = &body.pieces[b] else { continue };
         for (side, other) in [(*yes, *no), (*no, *yes)] {
             if side != other
                 && cfg.preds[side].len() == 1

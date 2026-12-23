@@ -80,7 +80,7 @@ fn is_lanewise(f: &Function, op: &Inst) -> bool {
             let from = f.ty(a);
             match o {
                 CastOp::FpToSi | CastOp::FpToUi => to.scalar() == Type::I64 || to.scalar() == Type::B1,
-                CastOp::SiToFp | CastOp::UiToFp => from.scalar() == Type::I64,
+                CastOp::SiToFp | CastOp::UiToFp => from.scalar() == Type::I64 && to.scalar() != Type::F64,
                 _ => false,
             }
         }

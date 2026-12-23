@@ -96,7 +96,7 @@ pub fn executable(o: &Options, module: &Module, sources: &SourceMap, store: Opti
 pub fn web_assembly(o: &Options, module: &Module, sources: &SourceMap, output: &Path, timings: &mut Timings) -> Result<Stamp, String> {
     let map = has_debug_info(o).then(|| output.with_added_extension("map"));
     let url = map.as_deref().and_then(Path::file_name).map(|name| name.to_string_lossy());
-    let options = dream_wasm::Options { names: !o.strip, map: url.as_deref(), is_command: o.target.os == Os::Wasi, ..Default::default() };
+    let options = dream_wasm::Options { names: !o.strip, map: url.as_deref(), is_command: o.target.os == Os::Wasi, small: o.small, ..Default::default() };
     let pausable = timings.phase("pauses", || {
         dream_opt::pause::may_switch_stacks(module).then(|| {
             let mut m = module.clone();

@@ -3,7 +3,7 @@ use super::known::Known;
 use super::scev::*;
 use crate::clone::Cloner;
 use dream_base::{FxHashMap, FxHashSet};
-use dream_cpu::{Cpu, Kind, Width};
+use dream_cpu::{Arch, Cpu, Kind, Width};
 use dream_ir::cfg::LoopId;
 use dream_ir::*;
 
@@ -16,6 +16,7 @@ const MOST_TURNS: u64 = 16;
 const MOST_TURNS_SIZE: usize = 112;
 const LOOP_WEIGHT: usize = 2;
 const SMALL_TURN: usize = 16;
+const SMALL_SERIAL_TURN: usize = 40;
 const BRANCHING_TURN: usize = 16;
 const PARTIAL_FACTOR: usize = 4;
 const TURNED_FACTOR: usize = 8;
@@ -416,7 +417,9 @@ pub fn factor(f: &Function, n: &Nest, l: LoopId, removed: &[InstId], cpu: &Cpu) 
     let cycles = (size + issue).div_ceil(issue).max(2);
     let growth = growth_per_turn(f, n, l, cpu, cycles, if parts == 4 { usize::min } else { usize::max });
     if growth > 0 && (size > SMALL_TURN || growth * issue * 5 > (size + LOOP_WEIGHT) * 4) {
-        return turns_until_new(f, shape, size);
+        let turns = turns_until_new(f, shape, size);
+        let counts_dearly = cpu.arch == Arch::Wasm32 && size <= SMALL_SERIAL_TURN;
+        return if turns == 1 && counts_dearly { 2 } else { turns };
     }
     if size * PARTIAL_FACTOR * 2 <= cpu.loop_ops as usize {
         return PARTIAL_FACTOR * 2;

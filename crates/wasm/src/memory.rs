@@ -97,6 +97,11 @@ impl Select<'_> {
                     && let Ok(d) = i32::try_from(d as i64 + disp)
                 {
                     self.index(index, scale);
+                    if !self.small && scale.is_power_of_two() && scale > 1 {
+                        self.op(Op::Global(g, d));
+                        self.put(i32_add);
+                        return Spot::Offset(0);
+                    }
                     return Spot::Global(g, d);
                 }
                 self.scaled(base, index, scale);

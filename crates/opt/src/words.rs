@@ -84,32 +84,101 @@ fn give(f: &mut Function, b: Block, params: &[Vec<bool>], made: &[(Value, Value)
     });
 }
 
+fn read_whole(f: &Function) -> BitSet {
+    let mut whole = BitSet::new(f.values.len());
+    for i in f.blocks.iter().flat_map(|b| &b.insts) {
+        if let op @ (Inst::Cmp(..) | Inst::Bin(BinOp::LShr | BinOp::UDiv | BinOp::URem | BinOp::UMin | BinOp::UMax, ..)) = f.insts[*i].op {
+            f.operands(&op, |v| {
+                whole.insert(v.0 as usize);
+                if let Some(Inst::Cast(CastOp::Zext, _, x)) = f.def_inst(v) {
+                    whole.insert(x.0 as usize);
+                }
+            });
+        }
+    }
+    whole
+}
+
+fn fits_a_word(f: &mut Function, v: Value, limit: &mut Option<Value>) -> Vec<InstId> {
+    let mut made = vec![];
+    let limit = *limit.get_or_insert_with(|| {
+        let i = f.make_inst(Inst::Iconst(Type::I64, WORD as i64), &[Type::I64], Span::NONE);
+        made.push(i);
+        f.insts[i].first
+    });
+    let fits = f.make_inst(Inst::Cmp(Cc::Ult, v, limit), &[Type::B1], Span::NONE);
+    let known = f.make_inst(Inst::Assume(f.insts[fits].first), &[], Span::NONE);
+    made.extend([fits, known]);
+    made
+}
+
+fn keep_what_fits(f: &mut Function) -> bool {
+    let mut compared = vec![];
+    let mut known = vec![];
+    for i in f.blocks.iter().flat_map(|b| &b.insts) {
+        match f.insts[*i].op {
+            Inst::Cmp(_, x, y) if f.ty(x) == Type::I32 => compared.extend([x, y].into_iter().filter(|v| exact(f, *v).is_some_and(|x| matches!(f.def_inst(x), Some(Inst::Bin(..)))))),
+            Inst::Assume(c) => match f.def_inst(c) {
+                Some(Inst::Cmp(Cc::Ult, x, limit)) if f.as_iconst(limit) == Some(WORD as i64) => known.push(x),
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    compared.retain(|v| !known.contains(&exact(f, *v).unwrap()));
+    compared.sort_unstable();
+    compared.dedup();
+    if compared.is_empty() {
+        return false;
+    }
+    for b in f.blocks.ids() {
+        let mut limit = None;
+        let mut k = 0;
+        while let Some(&i) = f.blocks[b].insts.get(k) {
+            k += 1;
+            if f.insts[i].count == 1 && compared.binary_search(&f.insts[i].first).is_ok() {
+                let whole = exact(f, f.insts[i].first).unwrap();
+                let made = fits_a_word(f, whole, &mut limit);
+                let more = made.len();
+                f.blocks[b].insts.splice(k - 1..k - 1, made);
+                k += more;
+            }
+        }
+    }
+    true
+}
+
 fn widen(body: &mut Body) -> Change {
     if !body.f.insts.iter().any(|i| matches!(i.op, Inst::Cast(CastOp::Exact, ..))) {
         return Change::None;
     }
+    let kept = keep_what_fits(&mut body.f);
     let wide = wide_params(&body.f);
     if wide.words.iter().all(|w| *w == 0) {
-        return Change::None;
+        return Change::insts(kept);
     }
     let f = &mut body.f;
+    let whole = read_whole(f);
     let mut now: Vec<Value> = f.values.ids().collect();
     let mut cuts = vec![];
     for b in f.blocks.ids() {
+        let mut limit = None;
         for k in 0..f.blocks[b].params.len() {
             let p = f.blocks[b].params[k];
             if wide.contains(p.0 as usize) {
                 f.values[p].ty = Type::I64;
                 let cut = f.make_inst(Inst::Cast(CastOp::Exact, Type::I32, p), &[Type::I32], Span::NONE);
                 now[p.0 as usize] = f.insts[cut].first;
-                cuts.push((b, cut));
+                let mut made = if whole.contains(p.0 as usize) { fits_a_word(f, p, &mut limit) } else { vec![] };
+                made.push(cut);
+                cuts.push((b, made));
             }
         }
     }
     let blocks: Vec<Block> = f.blocks.ids().collect();
     rename_all(f, blocks.iter().copied(), &now);
-    for (b, cut) in cuts.into_iter().rev() {
-        f.blocks[b].insts.insert(0, cut);
+    for (b, made) in cuts.into_iter().rev() {
+        f.blocks[b].insts.splice(0..0, made);
     }
     for b in blocks {
         let mut to_widen = vec![];
