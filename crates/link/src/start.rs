@@ -28,6 +28,7 @@ static AARCH64_FREEBSD_HOSTED: &[u8] = include_bytes!("start/aarch64_freebsd_hos
 static AARCH64_FREEBSD_LIBRARY: &[u8] = include_bytes!("start/aarch64_freebsd_library.bin");
 
 const SCRATCH_SIZE: u64 = 64 << 30;
+const SCRATCH_SIZE_ON_MACOS: u64 = 16 << 30;
 const SCRATCH_SIZE_ON_IOS: u64 = 256 << 20;
 const SCRATCH_SIZE_ON_RISCV: u64 = 16 << 30;
 pub const THREAD_BLOCK_SIZE: u64 = dream_ir::THREAD_BLOCK_WORDS as u64 * 8;
@@ -267,6 +268,7 @@ pub fn put(target: Target, p: &Places, options: &Options, out: &mut [u8]) {
             let scratch = match target.arch {
                 Arch::Rv64 => SCRATCH_SIZE_ON_RISCV,
                 _ if target.os.is_ios() => SCRATCH_SIZE_ON_IOS,
+                _ if target.os.is_apple() => SCRATCH_SIZE_ON_MACOS,
                 _ => SCRATCH_SIZE,
             };
             params.extend(scratch.to_le_bytes());
