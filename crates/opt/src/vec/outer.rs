@@ -22,6 +22,18 @@ const LEFT_FOR_SCALARS: u32 = 2;
 const WORTH: f64 = 0.85;
 const LARGER_IS_BETTER_BY: f64 = 0.95;
 const REUSED: u32 = 4;
+const MOST_TURNS: i64 = 1 << 31;
+const LONGEST_STEP: i64 = 1 << 29;
+const NEAR: i64 = 1 << 20;
+const MOST_CONFLICTS: usize = 8;
+
+#[derive(Clone)]
+pub struct Reach {
+    base: Poly,
+    lo: i64,
+    hi: i64,
+    steps: Vec<(Poly, LoopId, Trip)>,
+}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Class {
@@ -44,6 +56,7 @@ pub struct Nested {
     pub short: Vec<LoopId>,
     pub runs: FxHashSet<InstId>,
     pub trip: Trip,
+    pub conflicts: Vec<(Reach, Reach)>,
     pub class: FxHashMap<Value, Class>,
     pub steps: Vec<Poly>,
     pub wide: FxHashSet<Value>,
@@ -344,6 +357,7 @@ fn survey(s: &mut Scev, alias: &Alias, l: LoopId, levels: u32) -> Option<Nested>
         children.push((c, trip.unwrap_or(GUESSED_TRIP)));
     }
     let mut whole = Scev::new(f, n);
+    whole.focus_nest(l);
     let mut reuses = false;
     let sums = if levels == 3 {
         let leaf = children.iter().find(|c| n.shape[c.0].as_ref().unwrap().innermost)?.0;
@@ -362,7 +376,7 @@ fn survey(s: &mut Scev, alias: &Alias, l: LoopId, levels: u32) -> Option<Nested>
             no!("{b} branches differently for each row");
         }
     }
-    let (free, apart) = separate(&mut whole, alias, l, &blocks, &trip, &inner, &sums)?;
+    let (free, apart, conflicts) = separate(&mut whole, alias, l, &blocks, &trip, &inner, &sums)?;
     if levels == 3 {
         let leaves = blocks.iter().filter(|b| ![l, kids[0]].contains(&n.loops.of[**b]));
         reuses &= leaves.flat_map(|b| &f.blocks[*b].insts).any(|i| {
@@ -410,7 +424,7 @@ fn survey(s: &mut Scev, alias: &Alias, l: LoopId, levels: u32) -> Option<Nested>
             }
         }
     }
-    Some(Nested { l, shape, exit, blocks, children, short, runs, trip, class, steps, wide, halves, small, sums, apart, reuses })
+    Some(Nested { l, shape, exit, blocks, children, short, runs, trip, conflicts, class, steps, wide, halves, small, sums, apart, reuses })
 }
 
 fn sums(s: &mut Scev, l: LoopId, children: &[(LoopId, u64)], short: &[LoopId]) -> Vec<Sum> {
@@ -563,16 +577,88 @@ fn rows_apart(s: &mut Scev, l: LoopId, inner: &[(LoopId, Trip)], addr: &Poly, si
     covers && far < 1 << 55
 }
 
-fn separate(s: &mut Scev, alias: &Alias, l: LoopId, blocks: &[Block], trip: &Trip, inner: &[(LoopId, Trip)], sums: &[Sum]) -> Option<(FxHashSet<InstId>, FxHashSet<InstId>)> {
+fn reach(s: &Scev, l: LoopId, b: Block, trip: &Trip, inner: &[(LoopId, Trip)], addr: &Poly, size: i64) -> Option<Reach> {
+    let n = s.n;
+    let mut base = *addr;
+    let mut steps = vec![];
+    let own = n.loops.of[b];
+    for (c, t) in inner.iter().filter(|x| x.0 == own).chain([&(l, *trip)]) {
+        let (rest, step) = base.split_iter(*c)?;
+        if step.as_const() == Some(0) {
+            continue;
+        }
+        let fixed = |p: &Poly| n.invariant(l, p);
+        if !fixed(&step) || !fixed(&t.num) || t.clamp.as_ref().is_some_and(|(_, x, y)| !fixed(x) || !fixed(y)) || step.as_const().is_some_and(|d| d.abs() >= LONGEST_STEP) {
+            return None;
+        }
+        steps.push((step, *c, *t));
+        base = rest;
+    }
+    n.invariant(l, &base).then_some(Reach { base, lo: 0, hi: size, steps })
+}
+
+fn kept_apart(conflicts: &mut Vec<(Reach, Reach)>, a: Reach, b: Reach) -> bool {
+    let near = |x: &Reach, y: &Reach| {
+        let same = x.steps.len() == y.steps.len() && x.steps.iter().zip(&y.steps).all(|(p, q)| p.0 == q.0 && p.1 == q.1);
+        y.base.sub(&x.base).and_then(|d| d.as_const()).filter(|d| same && d.unsigned_abs() < NEAR as u64)
+    };
+    if a.base.sub(&b.base).and_then(|d| d.as_const()).is_some_and(|d| d.unsigned_abs() < NEAR as u64) {
+        return false;
+    }
+    for (x, y) in conflicts.iter_mut() {
+        for (p, q) in [(&a, &b), (&b, &a)] {
+            if let (Some(d), Some(e)) = (near(x, p), near(y, q)) {
+                (x.lo, x.hi) = (x.lo.min(d + p.lo), x.hi.max(d + p.hi));
+                (y.lo, y.hi) = (y.lo.min(e + q.lo), y.hi.max(e + q.hi));
+                return true;
+            }
+        }
+    }
+    conflicts.push((a, b));
+    conflicts.len() <= MOST_CONFLICTS
+}
+
+fn emit_ends(e: &mut Emit, r: &Reach, ok: &mut Value) -> (Value, Value) {
+    let base = emit_int(e, &r.base);
+    let (mut lo, mut hi) = (base, base);
+    for (step, _, trip) in &r.steps {
+        let turns = emit_trip(e, trip);
+        let most = e.iconst(Type::I64, MOST_TURNS);
+        let few = e.cmp(Cc::Ult, turns, most);
+        *ok = e.and(*ok, few);
+        let last = e.bini(BinOp::Add, turns, -1);
+        let by = emit_int(e, step);
+        if step.as_const().is_none() {
+            let shifted = e.bini(BinOp::Add, by, LONGEST_STEP);
+            let most = e.iconst(Type::I64, 2 * LONGEST_STEP);
+            let short = e.cmp(Cc::Ult, shifted, most);
+            *ok = e.and(*ok, short);
+        }
+        let far = e.bin(BinOp::Mul, last, by);
+        match step.as_const() {
+            Some(d) if d > 0 => hi = e.bin(BinOp::Add, hi, far),
+            Some(_) => lo = e.bin(BinOp::Add, lo, far),
+            None => {
+                let none = e.iconst(Type::I64, 0);
+                let (down, up) = (e.bin(BinOp::SMin, far, none), e.bin(BinOp::SMax, far, none));
+                (lo, hi) = (e.bin(BinOp::Add, lo, down), e.bin(BinOp::Add, hi, up));
+            }
+        }
+    }
+    (e.bini(BinOp::Add, lo, r.lo), e.bini(BinOp::Add, hi, r.hi))
+}
+
+fn separate(s: &mut Scev, alias: &Alias, l: LoopId, blocks: &[Block], trip: &Trip, inner: &[(LoopId, Trip)], sums: &[Sum]) -> Option<(FxHashSet<InstId>, FxHashSet<InstId>, Vec<(Reach, Reach)>)> {
     let (f, n) = (s.f, s.n);
-    let mut all: Vec<(Loc, i64, bool, bool, InstId)> = vec![];
+    let mut all: Vec<(Loc, i64, bool, bool, InstId, Block)> = vec![];
+    let mut conflicts = vec![];
     for &b in blocks {
         for &i in &f.blocks[b].insts {
             let Effect::Access([Some(a), None]) = effect_of(f, &f.insts[i].op) else { continue };
             let loc = alias.loc(s, &a);
             let size = a.size.unwrap() as i64;
             let private = loc.addr.split_iter(l).is_some_and(|(r, d)| n.invariant(l, &r) && d.as_const().is_some_and(|d| d.unsigned_abs() >= size as u64 && d.unsigned_abs() < 1 << 40)) || never_met(s, l, trip, inner, &loc.addr, size) || rows_apart(s, l, inner, &loc.addr, size);
-            all.push((loc, size, a.write, private, i));
+            all.push((loc, size, a.write, private, i, b));
         }
     }
     let mut free: FxHashSet<InstId> = all.iter().filter(|a| !a.2).map(|a| a.4).collect();
@@ -587,15 +673,21 @@ fn separate(s: &mut Scev, alias: &Alias, l: LoopId, blocks: &[Block], trip: &Tri
             }
             let summed = sums.iter().any(|s| b.4 == s.store && (own || a.4 == s.load) || a.4 == s.store && b.4 == s.load);
             if !summed && !(a.3 && b.3 && a.0.addr == b.0.addr && a.1 == b.1) {
+                let ends = |x: &(Loc, i64, bool, bool, InstId, Block)| reach(s, l, x.5, trip, inner, &x.0.addr, x.1);
+                if let (Some(x), Some(y)) = (ends(a), ends(b))
+                    && kept_apart(&mut conflicts, x, y)
+                {
+                    continue;
+                }
                 no!("rows may share memory at {:?} and {:?}", a.0.addr, b.0.addr);
             }
             free.remove(&a.4);
             free.remove(&b.4);
         }
     }
-    let written: Vec<&(Loc, i64, bool, bool, InstId)> = all.iter().filter(|a| a.2 && a.3).collect();
+    let written: Vec<&(Loc, i64, bool, bool, InstId, Block)> = all.iter().filter(|a| a.2 && a.3).collect();
     let apart = all.iter().filter(|a| written.iter().any(|w| w.0.addr == a.0.addr && w.1 == a.1)).map(|a| a.4).collect();
-    Some((free, apart))
+    Some((free, apart, conflicts))
 }
 
 fn link(f: &mut Function, x: &Nested, vf: u32, b: &Built) {
@@ -611,7 +703,14 @@ fn link(f: &mut Function, x: &Nested, vf: u32, b: &Built) {
     let trip = emit_trip(&mut e, &x.trip);
     let whole = e.bini(BinOp::And, trip, -(vf as i64));
     let few = e.iconst(Type::I64, vf as i64);
-    let ok = e.cmp(Cc::Uge, trip, few);
+    let mut ok = e.cmp(Cc::Uge, trip, few);
+    for (a, b) in &x.conflicts {
+        let (alo, ahi) = emit_ends(&mut e, a, &mut ok);
+        let (blo, bhi) = emit_ends(&mut e, b, &mut ok);
+        let (before, after) = (e.cmp(Cc::Sle, ahi, blo), e.cmp(Cc::Sle, bhi, alo));
+        let apart = e.bin(BinOp::Or, before, after);
+        ok = e.and(ok, apart);
+    }
     let (go, skip) = (e.target(b.pre, &[]), e.target(rest, &entry));
     e.append_to(sh.pre);
     f.blocks[rest].term = Term::Jump(into);

@@ -4,14 +4,16 @@ use super::known::Known;
 use super::poly::{Fac, FacKind};
 use super::scev::*;
 use crate::clone::Cloner;
+use dream_base::FxHashSet;
 use dream_ir::cfg::LoopId;
 use dream_ir::*;
+use std::rc::Rc;
 
 const MAX_SIZE: usize = 200;
 const MAX_BLOCKS: usize = 32;
 const MAX_SYMBOLS: usize = 4;
 const LIMIT: i128 = 1 << 31;
-const FLOAT_LIMIT: i128 = 1 << 25;
+const FLOAT_LIMIT: i128 = 1 << 24;
 const LENGTH_BITS: u32 = 62;
 
 struct World {
@@ -112,7 +114,7 @@ fn world(f: &Function, n: &Nest, top: LoopId) -> Option<World> {
     if near && !checks {
         return None;
     }
-    let (within, near, small) = survey(Some(Small { limit, used: vec![] }));
+    let (within, near, small) = survey(Some(Small { among: symbols(f, n, top), limit, used: vec![] }));
     let settled = (near || checks) && !within.iter().any(open);
     if !settled || small.is_empty() || small.len() > MAX_SYMBOLS {
         return None;
@@ -121,6 +123,28 @@ fn world(f: &Function, n: &Nest, top: LoopId) -> Option<World> {
     lengths.dedup();
     lengths.retain(|v| !small.contains(v));
     Some(World { l: top, small, lengths, limit })
+}
+
+fn symbols(f: &Function, n: &Nest, top: LoopId) -> Rc<FxHashSet<Value>> {
+    let mut among = FxHashSet::default();
+    for &b in &n.loops.loops[top].blocks {
+        let mut note = |v: Value| {
+            if f.ty(v) == Type::I64 && f.as_iconst(v).is_none() && !n.defined_in(top, v) {
+                among.insert(v);
+            }
+        };
+        f.blocks[b].insts.iter().for_each(|i| f.operands(&f.insts[*i].op, &mut note));
+        f.successors(b, |t| f.vals[t.args].iter().for_each(|v| note(*v)));
+        if let Term::Br { cond, .. } = f.blocks[b].term
+            && let Some(Inst::Cmp(_, x, y)) = f.def_inst(cond)
+        {
+            note(x);
+            note(y);
+        }
+    }
+    let shape = n.shape[top].as_ref().unwrap();
+    among.extend(edge_args(f, shape.pre, shape.header).iter().copied().filter(|v| f.ty(*v) == Type::I64 && f.as_iconst(*v).is_none()));
+    Rc::new(among)
 }
 
 fn grids(f: &Function, n: &Nest, top: LoopId, indices: &[Value]) -> Vec<Value> {

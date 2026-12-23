@@ -243,3 +243,92 @@ b3:
 b4:
   ret
 }
+
+func @told_apart_when_it_runs(v0: ptr nonnull, v1: ptr nonnull, v2: i64, v3: i64, v4: i64) {
+b0:
+  v5 = iconst.i64 0
+  v6 = iconst.i64 1
+  v7 = iconst.i64 31
+  v8 = fconst.f64 0x0
+  v9 = and v2, v7
+  v30 = and v3, v7
+  v31 = iconst.i64 127
+  v32 = and v4, v31
+  v33 = addr v0 + v32 * 8 + 0
+  v34 = and v4, v6
+  v35 = cmp.eq v34, v5
+  v36 = select v35, v0, v1
+  valid v36, v7 * 8
+  v10 = cmp.ugt v9, v5
+  br v10, b1(v5), b5
+b1(v11: i64):
+  v13 = cmp.ugt v30, v5
+  br v13, b2(v5, v8), b4(v8)
+b2(v14: i64, v15: f64):
+  v17 = addr v36 + v14 * 8 + 0
+  v18 = load.f64 v17 + 0 align 8
+  v19 = add v11, v14
+  v20 = add v19, v6
+  v21 = uitofp.f64 v20
+  v22 = fdiv v18, v21
+  v23 = fadd v15, v22
+  v24 = add v14, v6
+  v25 = cmp.ult v24, v30
+  br v25, b2(v24, v23), b3
+b3:
+  jump b4(v23)
+b4(v26: f64):
+  v27 = addr v33 + v11 * 8 + 0
+  store v26, v27 + 0 align 8
+  v28 = add v11, v6
+  v29 = cmp.ult v28, v9
+  br v29, b1(v28), b5
+b5:
+  ret
+}
+
+func @rows_of_a_loaded_size(v0: ptr noalias nonnull, v1: ptr readonly nonnull, v2: ptr readonly nonnull, v3: i64, v4: i64) {
+b0:
+  v5 = iconst.i64 0
+  v6 = iconst.i64 1
+  v7 = iconst.i64 3
+  v8 = fconst.f64 0x0
+  v9 = iconst.i64 15
+  v40 = cmp.ugt v3, v5
+  br v40, b1(v5), b9
+b1(v10: i64):
+  v11 = and v10, v7
+  v12 = addr v2 + v11 * 8 + 0
+  v13 = load.i64 v12 + 0 align 8
+  v41 = and v4, v9
+  v42 = ck.uadd v41, v6
+  jump b2(v5)
+b2(v14: i64):
+  jump b3(v5, v8)
+b3(v15: i64, v16: f64):
+  v17 = addr v1 + v15 * 8 + 0
+  v18 = load.f64 v17 + 0 align 8
+  v19 = ck.uadd v13, v14
+  v20 = ck.uadd v19, v15
+  v21 = ck.uadd v20, v6
+  v22 = ck.umul v20, v21
+  v23 = uitofp.f64 v22
+  v24 = fadd v18, v23
+  v25 = fadd v16, v24
+  v26 = add v15, v6
+  v27 = cmp.ult v26, v42
+  br v27, b3(v26, v25), b4
+b4:
+  v28 = addr v0 + v14 * 8 + 0
+  store v25, v28 + 0 align 8
+  v29 = add v14, v6
+  v30 = iconst.i64 32
+  v31 = cmp.ult v29, v30
+  br v31, b2(v29), b5
+b5:
+  v32 = add v10, v6
+  v33 = cmp.ult v32, v3
+  br v33, b1(v32), b9
+b9:
+  ret
+}

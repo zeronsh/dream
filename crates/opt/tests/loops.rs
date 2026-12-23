@@ -282,7 +282,7 @@ fn what_a_view_holds_and_what_is_read_beside_it_make_vectors_safe() {
 #[test]
 fn rows_of_a_nest_are_computed_side_by_side() {
     let m = parse::parse_module(include_str!("loops/outer.ir")).unwrap();
-    for (name, wanted) in [("row_sums", true), ("column_sums", true), ("quotients", true), ("smaller_ones", true), ("overlapping_rows", false), ("turned", true), ("met", false)] {
+    for (name, wanted) in [("row_sums", true), ("column_sums", true), ("quotients", true), ("smaller_ones", true), ("overlapping_rows", false), ("turned", true), ("met", false), ("told_apart_when_it_runs", true), ("rows_of_a_loaded_size", true)] {
         let mut f = m.bodies[m.find(name).unwrap()].clone().unwrap();
         dream_opt::loops::optimize(&mut f, &m);
         f.compact();

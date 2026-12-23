@@ -1,6 +1,6 @@
 use super::edit::{Emit, eval_cmp, wrap};
 use super::poly::*;
-use dream_base::{BitSet, FxHashMap, IndexVec};
+use dream_base::{BitSet, FxHashMap, FxHashSet, IndexVec};
 use dream_ir::cfg::{Cfg, LoopId, Loops};
 use dream_ir::*;
 use std::cell::RefCell;
@@ -106,9 +106,6 @@ impl Nest {
             _ => false,
         }
     }
-    pub fn outside_loops(&self, v: Value) -> bool {
-        self.home.get(v).is_none_or(|b| b.is_none() || self.loops.of[*b].is_none())
-    }
     pub fn invariant(&self, l: LoopId, p: &Poly) -> bool {
         p.all_factors(|x| match x.kind() {
             FacKind::Iter(i) => i != l && !self.within(i, l),
@@ -200,6 +197,7 @@ pub struct Scev<'a> {
     known_at: FxHashMap<Block, Rc<Vec<Fact>>>,
     open: u32,
     only: Option<LoopId>,
+    deeper: bool,
     splitting: bool,
     merging: u32,
     halving: bool,
@@ -212,13 +210,14 @@ struct Reasons {
 }
 
 pub struct Small {
+    pub among: Rc<FxHashSet<Value>>,
     pub limit: i128,
     pub used: Vec<Value>,
 }
 
 impl<'a> Scev<'a> {
     pub fn new(f: &'a Function, n: &'a Nest) -> Scev<'a> {
-        Scev { f, n, memo: FxHashMap::default(), log: vec![], depth: 0, pending: 0, exact: FxHashMap::default(), ranges: FxHashMap::default(), reasons: FxHashMap::default(), known_at: FxHashMap::default(), open: 0, only: None, splitting: false, merging: 0, halving: false, small: None }
+        Scev { f, n, memo: FxHashMap::default(), log: vec![], depth: 0, pending: 0, exact: FxHashMap::default(), ranges: FxHashMap::default(), reasons: FxHashMap::default(), known_at: FxHashMap::default(), open: 0, only: None, deeper: false, splitting: false, merging: 0, halving: false, small: None }
     }
     pub fn focus(&mut self, l: LoopId) {
         self.memo.clear();
@@ -227,15 +226,20 @@ impl<'a> Scev<'a> {
         self.ranges.clear();
         self.reasons.clear();
         self.only = Some(l);
+        self.deeper = false;
+    }
+    pub fn focus_nest(&mut self, l: LoopId) {
+        self.focus(l);
+        self.deeper = true;
     }
     fn recurs(&self, l: LoopId) -> bool {
-        self.only.is_none_or(|o| o == l)
+        self.only.is_none_or(|o| o == l || self.deeper && self.n.within(l, o))
     }
     fn atom(v: Value) -> Poly {
         Poly::atom(FacKind::Val(v))
     }
     fn symbol(&self, v: Value) -> bool {
-        self.small.is_some() && self.f.ty(v) == Type::I64 && self.n.outside_loops(v) && self.f.as_iconst(v).is_none()
+        self.small.as_ref().is_some_and(|x| x.among.contains(&v))
     }
     pub fn poly(&mut self, v: Value) -> Poly {
         if let Some(p) = self.memo.get(&v) {
@@ -1250,7 +1254,7 @@ impl<'a> Scev<'a> {
         })
     }
     pub fn exit_trip(&mut self, l: LoopId, from: Block) -> Option<Trip> {
-        if self.only != Some(l) || self.small.is_some() {
+        if self.only != Some(l) || self.deeper || self.small.is_some() {
             return self.find_trip(l, from);
         }
         if let Some(t) = self.n.trips.borrow().get(&(l, from)) {
