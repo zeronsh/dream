@@ -21,6 +21,11 @@ dream_start_begin:
 .set CALL_GETRLIMIT, 2
 .set CALL_SIGALTSTACK, 3
 .set CALL_SIGACTION, 4
+.set SIGNAL_OF_A_REFUSED_CALL, 31
+.set SIGNAL_CODE, 8
+.set REFUSED_BY_A_FILTER, 1
+.set NO_SUCH_CALL, -38
+.set RESULT_OF_THE_CALL, 184
 .set CALL_WRITE, 5
 .set CALL_EXIT, 6
 .set CALL_KEY_CREATE, 7
@@ -249,6 +254,18 @@ Lnext_signal:
     bl Lsystem
     b Lnext_signal
 Lsignals_handled:
+.if FORM == 0
+    cbnz w24, Lno_calls_are_refused
+    adr x9, Lon_refused_call
+    str x9, [sp]
+    mov w0, #SIGNAL_OF_A_REFUSED_CALL
+    mov x1, sp
+    mov x2, #0
+    mov x3, #8
+    mov w9, #CALL_SIGACTION
+    bl Lsystem
+Lno_calls_are_refused:
+.endif
     add sp, sp, #48
 
     ldrsw x9, [x26, #ENTRY]
@@ -495,6 +512,16 @@ Lin_clone:
     mov x30, #0
     blr x9
     brk #0xd004
+
+.if FORM == 0
+Lon_refused_call:
+    ldr w9, [x1, #SIGNAL_CODE]
+    cmp w9, #REFUSED_BY_A_FILTER
+    b.ne Lon_signal
+    mov x9, #NO_SUCH_CALL
+    str x9, [x2, #RESULT_OF_THE_CALL]
+    ret
+.endif
 
 Lon_signal:
 .if FORM == 2

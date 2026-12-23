@@ -3451,6 +3451,17 @@ test "only whole pages are forgotten, what lies beside them stays" {
     expect unmap(at, ROOM) == 0
 }
 
+test "a call that a filter of the system refuses is one the system does not have" {
+    if on_arm() && !on_macos() && !on_libc() {
+        const NUMBER_IS_WAIT: u64 = 0x01b9_0100_0015
+        let filter: [u64; 4] = [0x20, NUMBER_IS_WAIT, 0x0003_0000 << 32 | 6, 0x7fff_0000 << 32 | 6]
+        let program: [usize; 2] = [4, slice_ptr(filter).address()]
+        linux(157, 38, 1, 0, 0, 0, 0)
+        linux(157, 22, 2, slice_ptr(program).address(), 0, 0, 0)
+        expect linux(441, 0, 0, 0, 0, 0, 0) == -38
+    }
+}
+
 test "events are waited for with any limit" {
     if on_windows() { return }
     var ends = [0u64]
