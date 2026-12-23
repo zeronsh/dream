@@ -101,6 +101,8 @@ pub struct Fiber {
 const NOT_CUT: u32 = 0xffff_ffff
 const UNDER_WAY: u32 = 1
 const COMPLETE: u32 = 2
+const LEFT_ITS_STACK: u32 = 3
+const UNTOUCHED: usize = 0x5ac3
 
 struct Timer {
     deadline: u64
@@ -956,9 +958,7 @@ pub fn wait_for(request: Request) -> isize {
     loop {
         addr_of(f.place().asked).store(given.address())
         while f.peek().phase != COMPLETE {
-            let desk = active_loop().peek().desk
-            if on_wasm() { thread_ptr().add(LIMIT_WORD).store(active_loop().peek().floor) }
-            switch_stack(addr_of(f.place().stack_at), desk, me)
+            go_to_desk(f, active_loop())
             restore_scratch(me)
         }
         let (result, synced, stray) = f.change(|mut me| me.take_result())
@@ -974,6 +974,14 @@ pub fn wait_for(request: Request) -> isize {
         let again = Request { code: SYNC, fd: request.fd, flags: ONLY_DATA }
         given.store(Errand { slip: Slip { owner: 0 }, request: move again })
     }
+}
+
+@inline
+fn go_to_desk(f: ptr<Fiber>, l: ptr<Loop>) -> usize
+    requires inside_room(f, 1) && ready(l, 1)
+{
+    if on_wasm() { thread_ptr().add(LIMIT_WORD).store(l.peek().floor) }
+    switch_stack(addr_of(f.place().stack_at), l.peek().desk, 0)
 }
 
 fn serve_desk(first: usize) -> usize {
@@ -1008,6 +1016,9 @@ fn has_an_end(request: Request) -> bool {
 impl Loop {
     fn take_order(mut self, me: usize) {
         let f = fiber_at(me)
+        if f.peek().phase == LEFT_ITS_STACK {
+            return self.free_stack(f.peek().memory, f.peek().class)
+        }
         let errand = errand_at(f.peek().asked)
         let cut = f.peek().cut != NOT_CUT
         if f.peek().phase == UNDER_WAY {
@@ -1237,12 +1248,11 @@ fn enter_task(at: usize) -> usize {
     }
     unlink(at)
     addr_of(l.place().others).store(l.peek().others - 1)
-    let next_fiber = next_ready(l)
     drop_kept(f, 0)
     drop_kept(f, 1)
-    l.change(|mut s| s.free_stack(f.peek().memory, f.peek().class))
-    enter(next_fiber)
-    switch_stack(addr_of(f.place().stack_at), fiber_at(next_fiber).peek().stack_at, 0)
+    addr_of(f.place().scratch_start).store([thread_ptr().add(1).load(), thread_ptr().add(6).load()])
+    addr_of(f.place().phase).store(LEFT_ITS_STACK)
+    go_to_desk(f, l)
 }
 
 fn finish_group(group: ptr<Group>) {
@@ -2652,6 +2662,49 @@ fn nested_scheduler() -> u32 {
     provide Io = TaskIo.with_fake_time()
     let task = Io.spawn(|| { Io.sleep(Duration { nanos: 5 }) else {}; 41u32 })
     Io.wait(move task)
+}
+
+test "a task that ends keeps to its stack while it looks for the next one" {
+    if on_wasm() || on_windows() { return }
+    for by_epoll in [false, true] {
+        provide Io = if by_epoll { TaskIo.on_epoll() } else { TaskIo.new() }
+        Io.start()
+        var ends = [0i32; 2]
+        expect sys.open_pipe(addr_of_mut(mut ends).cast<i32>()) == 0
+        let (out, into) = (ends[0], ends[1] as usize)
+        defer sys.close(out as usize)
+        defer sys.close(into)
+        let pass_on = || {
+            var byte = 0u8
+            let at = addr_of_mut(mut byte).address()
+            wait_for(Request { code: READ, fd: out, at, len: 1, extra: AT_ITS_PLACE })
+            sys.write(into, at, 1)
+        }
+        let need = stack_need(pass_on)
+        if need == 0 { return }
+        let l = active_loop()
+        var taken = [(0usize, 0u32); 4]
+        for i in 0..taken.len {
+            let (memory, class) = l.change(|mut s| s.stack_for(need))
+            for k in 0..(1usize << class) / 8 { int_to_ptr<usize>(memory).add(k).store(UNTOUCHED) }
+            taken[i] = (memory, class)
+        }
+        for (memory, class) in taken { l.change(|mut s| s.free_stack(memory, class)) }
+        var group = Group { first: 0, live: 0, waiting: Queue { first: 0, last: 0 } }
+        let g = addr_of_mut(mut group)
+        for _ in 0..taken.len { begin(g, fn_addr(pass_on), addr_of(pass_on).address(), need) }
+        expect sys.write(into, slice_ptr(b"1").address(), 1) == 1
+        finish_group(g)
+        for (memory, class) in taken {
+            let words = (1usize << class) / 8
+            var free = 0
+            while free < words && int_to_ptr<usize>(memory).add(free).load() == UNTOUCHED {
+                free += 1
+            }
+            expect free < words
+            expect (words - free) * 8 <= need + room_beyond_need()
+        }
+    }
 }
 
 test "many tasks reuse stacks" {
