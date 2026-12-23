@@ -1,0 +1,332 @@
+pub const MOST_MARBLES: usize = 256
+pub const MOST_SPRITES: usize = MOST_MARBLES + MOST_FINGERS
+const MOST_FINGERS: usize = 10
+const MOST_CHIMES: usize = 16
+const STEPS_A_FRAME: usize = 4
+const LONGEST_FRAME: f32 = 0.034
+const GRAVITY: f32 = 1500.0
+const FASTEST: f32 = 2600.0
+const SMALLEST: f32 = 13.0
+const LARGEST: f32 = 58.0
+const GROWS_BY: f32 = 42.0
+const FOLLOWS_FINGER: f32 = 22.0
+const LIVELINESS: f32 = 0.72
+const HEARD_FROM: f32 = 90.0
+const NO_FINGER: usize = 0
+const FIRST_MARBLES: usize = 36
+
+@ordered
+pub struct Sprite {
+    x: f32 = 0.0
+    y: f32 = 0.0
+    radius: f32 = 0.0
+    glow: f32 = 0.0
+    red: f32 = 0.0
+    green: f32 = 0.0
+    blue: f32 = 0.0
+    lit: f32 = 0.0
+}
+
+pub struct Chime {
+    radius: f32 = 0.0
+    strength: f32 = 0.0
+}
+
+struct Marble {
+    x: f32 = 0.0
+    y: f32 = 0.0
+    vx: f32 = 0.0
+    vy: f32 = 0.0
+    radius: f32 = 0.0
+    lit: f32 = 0.0
+    colour: usize = 0
+}
+
+struct Finger {
+    id: usize = NO_FINGER
+    x: f32 = 0.0
+    y: f32 = 0.0
+    marble: usize = 0
+    grows: bool = false
+}
+
+const COLOURS: [(f32, f32, f32); 6] = [
+    (0.98, 0.36, 0.33),
+    (0.99, 0.68, 0.22),
+    (0.33, 0.80, 0.52),
+    (0.25, 0.66, 0.95),
+    (0.55, 0.45, 0.95),
+    (0.95, 0.45, 0.72)
+]
+
+pub struct World {
+    width: f32 = 0.0
+    height: f32 = 0.0
+    marbles: [Marble; MOST_MARBLES] = [Marble {}; MOST_MARBLES]
+    count: usize = 0
+    fingers: [Finger; MOST_FINGERS] = [Finger {}; MOST_FINGERS]
+    chimes: [Chime; MOST_CHIMES] = [Chime {}; MOST_CHIMES]
+    heard: usize = 0
+    seed: u32 = 0x2545_f491
+}
+
+impl World {
+    pub fn resize(mut self, width: f32, height: f32) {
+        if width <= 0.0 || height <= 0.0 { return }
+        let is_first = self.width == 0.0
+        self.width = width
+        self.height = height
+        if is_first {
+            for _ in 0..FIRST_MARBLES {
+                let x = self.chance() * width
+                let y = self.chance() * height * 0.5
+                let radius = SMALLEST + self.chance() * self.chance() * 26.0
+                self.add(x, y, radius)
+            }
+        }
+    }
+    pub fn count(self) -> usize { self.count }
+    pub fn touch(mut self, id: usize, x: f32, y: f32) {
+        self.lift(id)
+        var free = MOST_FINGERS
+        for i in 0..MOST_FINGERS {
+            if self.fingers[i].id == NO_FINGER { free = i }
+        }
+        if free == MOST_FINGERS { return }
+        var below = self.count
+        for i in 0..self.count {
+            let m = self.marbles[i]
+            let (dx, dy) = (m.x - x, m.y - y)
+            let reach = m.radius + 12.0
+            if dx * dx + dy * dy < reach * reach { below = i }
+        }
+        let grows = below == self.count
+        if grows && !self.add(x, y, SMALLEST) { return }
+        self.fingers[free] = Finger { id, x, y, marble: below, grows }
+    }
+    pub fn drag(mut self, id: usize, x: f32, y: f32) {
+        for mut f in mut self.fingers {
+            if f.id == id {
+                f.x = x
+                f.y = y
+            }
+        }
+    }
+    pub fn lift(mut self, id: usize) {
+        for mut f in mut self.fingers {
+            if f.id == id { f = Finger {} }
+        }
+    }
+    pub fn advance(mut self, seconds: f32) {
+        self.heard = 0
+        let time = seconds.max(0.0).min(LONGEST_FRAME) / STEPS_A_FRAME as f32
+        for _ in 0..STEPS_A_FRAME {
+            self.follow(time)
+            self.fall(time)
+            self.collide()
+            for mut m in mut self.marbles[..self.count] {
+                m.x = m.x.min(self.width - m.radius).max(m.radius)
+                m.y = m.y.min(self.height - m.radius).max(m.radius)
+            }
+        }
+    }
+    pub fn chimes(self) -> [Chime] { self.chimes[..self.heard] }
+    pub fn draw(self, mut to: [Sprite]) -> usize {
+        var drawn = 0usize
+        for f in self.fingers {
+            if f.id == NO_FINGER || drawn == to.len || f.marble >= self.count { continue }
+            let m = self.marbles[f.marble]
+            let (red, green, blue) = COLOURS[m.colour % COLOURS.len]
+            to[drawn] = Sprite {
+                x: m.x,
+                y: m.y,
+                radius: m.radius * 1.9,
+                glow: 1.0,
+                red,
+                green,
+                blue,
+                lit: 0.0
+            }
+            drawn += 1
+        }
+        for m in self.marbles[..self.count] {
+            if drawn == to.len { break }
+            let (red, green, blue) = COLOURS[m.colour % COLOURS.len]
+            to[drawn] = Sprite {
+                x: m.x,
+                y: m.y,
+                radius: m.radius,
+                glow: 0.0,
+                red,
+                green,
+                blue,
+                lit: m.lit
+            }
+            drawn += 1
+        }
+        drawn
+    }
+    fn chance(mut self) -> f32 {
+        var n = self.seed
+        n ^= n << 13
+        n ^= n >> 17
+        n ^= n << 5
+        self.seed = n
+        (n >> 8) as f32 / 16777216.0
+    }
+    fn add(mut self, x: f32, y: f32, radius: f32) -> bool {
+        if self.count == MOST_MARBLES { return false }
+        let vx = (self.chance() - 0.5) * 300.0
+        self.marbles[self.count] = Marble {
+            x,
+            y,
+            vx,
+            vy: 0.0,
+            radius,
+            lit: 0.0,
+            colour: self.count
+        }
+        self.count += 1
+        true
+    }
+    fn follow(mut self, time: f32) {
+        for f in self.fingers {
+            if f.id == NO_FINGER || f.marble >= self.count { continue }
+            self.marbles[f.marble].vx = held((f.x - self.marbles[f.marble].x) * FOLLOWS_FINGER)
+            self.marbles[f.marble].vy =
+                held((f.y - self.marbles[f.marble].y) * FOLLOWS_FINGER) - GRAVITY * time
+            if f.grows {
+                self.marbles[f.marble].radius =
+                    (self.marbles[f.marble].radius + GROWS_BY * time).min(LARGEST)
+            }
+        }
+    }
+    fn fall(mut self, time: f32) {
+        let (width, height) = (self.width, self.height)
+        for i in 0..self.count {
+            var m = self.marbles[i]
+            m.vy = held(m.vy + GRAVITY * time)
+            m.x += m.vx * time
+            m.y += m.vy * time
+            m.lit = (m.lit - 3.0 * time).max(0.0)
+            var hit = 0.0f32
+            if m.x < m.radius && m.vx < 0.0 {
+                hit = hit.max(-m.vx)
+                m.vx = back(m.vx)
+            } else if m.x > width - m.radius && m.vx > 0.0 {
+                hit = hit.max(m.vx)
+                m.vx = back(m.vx)
+            }
+            if m.y > height - m.radius && m.vy > 0.0 {
+                hit = hit.max(m.vy)
+                m.vy = back(m.vy)
+                m.vx *= 0.995
+            } else if m.y < m.radius && m.vy < 0.0 {
+                hit = hit.max(-m.vy)
+                m.vy = back(m.vy)
+            }
+            if hit > HEARD_FROM {
+                m.lit = 1.0
+                self.ring(m.radius, hit)
+            }
+            self.marbles[i] = m
+        }
+    }
+    fn collide(mut self) {
+        for i in 0..self.count {
+            for k in i + 1..self.count {
+                let (a, b) = (self.marbles[i], self.marbles[k])
+                let (dx, dy) = (b.x - a.x, b.y - a.y)
+                let reach = a.radius + b.radius
+                let square = dx * dx + dy * dy
+                if square < reach * reach && square > 0.0001 { self.bounce(i, k, square.sqrt()) }
+            }
+        }
+    }
+    fn bounce(mut self, i: usize, k: usize, distance: f32) {
+        var (a, b) = (self.marbles[i], self.marbles[k])
+        let (nx, ny) = ((b.x - a.x) / distance, (b.y - a.y) / distance)
+        let (heavy_a, heavy_b) = (a.radius * a.radius, b.radius * b.radius)
+        let part_of_a = heavy_b / (heavy_a + heavy_b)
+        let part_of_b = 1.0 - part_of_a
+        let inside = (a.radius + b.radius - distance) * 0.6
+        a.x -= nx * inside * part_of_a
+        a.y -= ny * inside * part_of_a
+        b.x += nx * inside * part_of_b
+        b.y += ny * inside * part_of_b
+        let closing = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny
+        if closing > 0.0 {
+            let push = if closing > HEARD_FROM { closing * (1.0 + LIVELINESS) } else { closing }
+            a.vx -= nx * push * part_of_a
+            a.vy -= ny * push * part_of_a
+            b.vx += nx * push * part_of_b
+            b.vy += ny * push * part_of_b
+            if closing > HEARD_FROM {
+                a.lit = 1.0
+                b.lit = 1.0
+                self.ring(a.radius.min(b.radius), closing)
+            }
+        }
+        self.marbles[i] = a
+        self.marbles[k] = b
+    }
+    fn ring(mut self, radius: f32, speed: f32) {
+        if self.heard == MOST_CHIMES { return }
+        self.chimes[self.heard] = Chime { radius, strength: (speed / 1400.0).min(1.0) }
+        self.heard += 1
+    }
+}
+
+fn held(speed: f32) -> f32 { speed.min(FASTEST).max(-FASTEST) }
+
+fn back(speed: f32) -> f32 {
+    if speed.abs() > HEARD_FROM { -speed * LIVELINESS } else { 0.0 }
+}
+
+fn settled(seconds: usize) -> World {
+    var w = World {}
+    w.resize(390.0, 844.0)
+    for _ in 0..seconds * 60 { w.advance(1.0 / 60.0) }
+    w
+}
+
+test "marbles stay on the screen and come to rest" {
+    let w = settled(20)
+    expect w.count() == FIRST_MARBLES
+    for m in w.marbles[..w.count] {
+        expect m.x >= m.radius - 0.01 && m.x <= 390.01 - m.radius
+        expect m.y >= m.radius - 0.01 && m.y <= 844.01 - m.radius
+        expect m.vx.abs() < HEARD_FROM + 60.0 && m.vy.abs() < HEARD_FROM + 60.0
+    }
+}
+
+test "a finger makes a marble, lets it grow and throws it" {
+    var w = settled(5)
+    w.touch(7, 200.0, 60.0)
+    expect w.count() == FIRST_MARBLES + 1
+    for _ in 0..30 { w.advance(1.0 / 60.0) }
+    let grown = w.marbles[FIRST_MARBLES]
+    expect grown.radius > 30.0 && (grown.y - 60.0).abs() < 12.0
+    for i in 0..6 {
+        w.drag(7, 200.0 + i as f32 * 20.0, 60.0)
+        w.advance(1.0 / 60.0)
+    }
+    w.lift(7)
+    w.advance(1.0 / 60.0)
+    expect w.marbles[FIRST_MARBLES].vx > 200.0
+    w.touch(8, w.marbles[FIRST_MARBLES].x, w.marbles[FIRST_MARBLES].y)
+    expect w.count() == FIRST_MARBLES + 1
+}
+
+test "full is full" {
+    var w = settled(0)
+    for i in 0..400 {
+        w.touch(1, (i * 37 % 390) as f32, (i * 91 % 200) as f32)
+        w.advance(0.001)
+    }
+    w.lift(1)
+    w.advance(5.0)
+    expect w.count() <= MOST_MARBLES && w.chimes().len <= MOST_CHIMES
+    var few = [Sprite {}; 5]
+    expect w.draw(mut few) == 5
+}

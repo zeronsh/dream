@@ -1,0 +1,435 @@
+@trusted
+
+use speaker.Speaker
+use std.c.Foreign
+use std.intrinsics.{addr_of, align_of, mut_slice_from_raw, size_of}
+use std.objc.{NSString, Object, Own, Problem, Selector, cast, objc, pool}
+use uikit.{
+    Area, CADisplayLink, CAMetalLayer, CATransaction, Colour, MTLBuffer, MTLCommandBuffer,
+    MTLCommandQueue, MTLCreateSystemDefaultDevice, MTLDevice, MTLRenderPassDescriptor,
+    MTLRenderPipelineDescriptor, MTLRenderPipelineState, NSObject, NSRunLoop, NSRunLoopCommonModes,
+    NSSet, NSStringFromClass, Point, Rates, Rect, UIApplication, UIApplicationMain, UIEvent,
+    UIResponder, UISceneConfiguration, UISceneConnectionOptions, UISceneSession, UITouch, UIView,
+    UIViewController, UIWindow, UIWindowScene
+}
+use world.{MOST_SPRITES, Sprite, World}
+
+const SHADERS: str = r"
+#include <metal_stdlib>
+using namespace metal;
+
+struct Sprite { packed_float2 at; float radius; float glow; packed_float3 colour; float lit; };
+struct Corner { float4 place [[position]]; float2 inside; float3 colour [[flat]]; float glow [[flat]]; float lit [[flat]]; float soft [[flat]]; };
+
+vertex Corner corner(uint v [[vertex_id]], uint i [[instance_id]], device const Sprite *sprites [[buffer(0)]], constant float2 &size [[buffer(1)]]) {
+    Sprite s = sprites[i];
+    float2 to = float2(v & 1, v >> 1) * 2 - 1;
+    float2 at = float2(s.at) + to * (s.radius + 1);
+    Corner c;
+    c.place = float4(at.x / size.x * 2 - 1, 1 - at.y / size.y * 2, 0, 1);
+    c.inside = to * (s.radius + 1) / s.radius;
+    c.colour = s.colour;
+    c.glow = s.glow;
+    c.lit = s.lit;
+    c.soft = 1 / s.radius;
+    return c;
+}
+
+fragment half4 marble(Corner c [[stage_in]]) {
+    float away = length(c.inside);
+    if (c.glow > 0) {
+        float light = saturate(1 - away);
+        return half4(half3(c.colour), 1) * half(light * light * 0.8);
+    }
+    float cover = saturate((1 - away) / c.soft + 0.5);
+    float3 normal = float3(c.inside, sqrt(max(0.0, 1 - away * away)));
+    float light = saturate(dot(normal, normalize(float3(-0.45, -0.65, 0.65))));
+    float shine = pow(saturate(dot(normal, normalize(float3(-0.35, -0.55, 0.85)))), 60.0);
+    float3 colour = c.colour * (0.28 + 0.78 * light) + shine * 0.7 + c.colour * c.lit * 0.55;
+    return half4(half3(colour), 1) * half(cover);
+}
+"
+
+const BGRA: usize = 80
+const ONE: usize = 1
+const ONE_LESS_SOURCE_ALPHA: usize = 5
+const CLEAR: usize = 2
+const STORE: usize = 1
+const TRIANGLE_STRIP: usize = 4
+const CORNERS: usize = 4
+const FRAMES_AT_ONCE: usize = 3
+const NIGHT: Colour = Colour { red: 0.055, green: 0.06, blue: 0.09, alpha: 1.0 }
+
+foreign "objc selector" {
+    @symbol("tick:")
+    let tick: ptr<Selector>
+}
+
+@ordered
+struct Finished { frames: usize = 0 }
+
+impl Finished {
+    fn add(mut self) { self.frames += 1 }
+}
+
+@ordered
+struct Link { app: usize }
+
+objc! {
+    class Counter with Finished {
+        fn add(mut self)
+    }
+    class AppDelegate: UIResponder with Link, UIApplicationDelegate {
+        fn application(
+            self,
+            application: view UIApplication,
+            configurationForConnectingSceneSession: view UISceneSession,
+            options: view UISceneConnectionOptions
+        ) -> ptr<UISceneConfiguration>
+    }
+    class SceneDelegate: UIResponder with Link, UIWindowSceneDelegate {
+        fn scene(
+            self,
+            scene: view UIWindowScene,
+            willConnectToSession: view UISceneSession,
+            options: view UISceneConnectionOptions
+        )
+        fn sceneDidBecomeActive(self, scene: view UIWindowScene)
+        fn sceneWillResignActive(self, scene: view UIWindowScene)
+        fn sceneDidDisconnect(self, scene: view UIWindowScene)
+    }
+    class Controller: UIViewController with Link {
+        fn prefersStatusBarHidden(self) -> bool
+        fn prefersHomeIndicatorAutoHidden(self) -> bool
+    }
+    class Board: UIView with Link {
+        fn touchesBegan(self, touches: view NSSet, withEvent: view UIEvent?)
+        fn touchesMoved(self, touches: view NSSet, withEvent: view UIEvent?)
+        fn touchesEnded(self, touches: view NSSet, withEvent: view UIEvent?)
+        fn touchesCancelled(self, touches: view NSSet, withEvent: view UIEvent?)
+    }
+    class Ticker: NSObject with Link {
+        fn tick(self, link: view CADisplayLink)
+    }
+}
+
+struct Painter {
+    device: ptr<MTLDevice>
+    queue: ptr<MTLCommandQueue>
+    state: ptr<MTLRenderPipelineState>
+    buffers: [ptr<MTLBuffer>; FRAMES_AT_ONCE]
+    finished: ptr<Counter>
+    started: usize
+}
+
+struct Shown {
+    window: ptr<UIWindow>
+    board: ptr<Board>
+    layer: ptr<CAMetalLayer>
+    clock: ptr<CADisplayLink>
+    scale: f64
+    size: Area
+    last: f64
+}
+
+impl Copy for Shown {}
+
+struct App {
+    world: World
+    painter: Painter
+    speaker: Speaker?
+    delegate: ptr<Object>
+    shown: Shown?
+}
+
+fn away<T>(object: ptr<T>)
+    needs Foreign
+{
+    let own: Own<T> = Own.of(object)
+    own.release()
+}
+
+foreign fn completed(counter: view Counter, commands: view MTLCommandBuffer)
+    needs Foreign
+{
+    counter.add()
+}
+
+impl Painter {
+    fn open() -> Painter
+        needs Foreign, Alloc
+        fails Problem
+    {
+        let Some(device) = MTLCreateSystemDefaultDevice() else {
+            fail Problem { domain: "marbles", code: 0, message: "Metal is not here" }
+        }
+        let gpu = device.peek()
+        let source = NSString.of(SHADERS)
+        defer source.release()
+        let library = gpu.newLibraryWithSource(source.get(), None)?
+        defer library.release()
+        let plan = MTLRenderPipelineDescriptor.new()
+        defer plan.release()
+        let corner_name = NSString.of("corner")
+        defer corner_name.release()
+        let marble_name = NSString.of("marble")
+        defer marble_name.release()
+        let corner = library.newFunctionWithName(corner_name.get())
+        defer corner.release()
+        let marble = library.newFunctionWithName(marble_name.get())
+        defer marble.release()
+        plan.setVertexFunction(corner.get())
+        plan.setFragmentFunction(marble.get())
+        let targets = plan.colorAttachments()
+        defer targets.release()
+        let target = targets.objectAtIndexedSubscript(0)
+        defer target.release()
+        target.setPixelFormat(BGRA)
+        target.setBlendingEnabled(true)
+        target.setSourceRGBBlendFactor(ONE)
+        target.setSourceAlphaBlendFactor(ONE)
+        target.setDestinationRGBBlendFactor(ONE_LESS_SOURCE_ALPHA)
+        target.setDestinationAlphaBlendFactor(ONE_LESS_SOURCE_ALPHA)
+        let state = gpu.newRenderPipelineStateWithDescriptor(plan.get())?
+        let size = MOST_SPRITES * size_of<Sprite>()
+        Painter {
+            device,
+            queue: gpu.newCommandQueue().give_up(),
+            state: state.give_up(),
+            buffers: [
+                gpu.newBufferWithLength(size, 0).give_up(),
+                gpu.newBufferWithLength(size, 0).give_up(),
+                gpu.newBufferWithLength(size, 0).give_up()
+            ],
+            finished: Counter.new(Finished {}).give_up(),
+            started: 0
+        }
+    }
+    fn is_free(self) -> bool
+        needs Foreign
+    {
+        self.started - self.finished.peek().state().frames < FRAMES_AT_ONCE
+    }
+    fn draw(mut self, world: World, shown: Shown)
+        needs Foreign
+    {
+        let Some(drawable) = shown.layer.peek().nextDrawable() else { return }
+        defer drawable.release()
+        let buffer = self.buffers[self.started % FRAMES_AT_ONCE].peek()
+        let count =
+            world.draw(mut mut_slice_from_raw(buffer.contents().cast<Sprite>(), MOST_SPRITES))
+        let pass = MTLRenderPassDescriptor.renderPassDescriptor()
+        defer pass.release()
+        let targets = pass.colorAttachments()
+        defer targets.release()
+        let target = targets.objectAtIndexedSubscript(0)
+        defer target.release()
+        let texture = drawable.texture()
+        defer texture.release()
+        target.setTexture(texture.get())
+        target.setLoadAction(CLEAR)
+        target.setStoreAction(STORE)
+        target.setClearColor(NIGHT)
+        let commands = self.queue.peek().commandBuffer()
+        defer commands.release()
+        let encoder = commands.renderCommandEncoderWithDescriptor(pass.get())
+        defer encoder.release()
+        encoder.setRenderPipelineState(self.state.peek())
+        encoder.setVertexBuffer(buffer, 0, 0)
+        encoder.setVertexBytes([shown.size.width as f32, shown.size.height as f32], 8, 1)
+        encoder.drawPrimitives(TRIANGLE_STRIP, 0, CORNERS, count)
+        encoder.endEncoding()
+        commands.addCompletedHandler(self.finished.peek(), completed)
+        commands.presentDrawable(drawable.get())
+        commands.commit()
+        self.started += 1
+    }
+}
+
+impl App {
+    fn show(mut self, scene: view UIWindowScene, link: Link)
+        needs Foreign
+    {
+        let window = UIWindow.initWithWindowScene(scene)
+        let controller = Controller.new(link)
+        defer controller.release()
+        let board = Board.new(link)
+        board.setMultipleTouchEnabled(true)
+        let layer = CAMetalLayer.new()
+        layer.setDevice(self.painter.device.peek())
+        layer.setPixelFormat(BGRA)
+        layer.setOpaque(true)
+        let below = board.layer()
+        defer below.release()
+        below.addSublayer(layer.as_base())
+        controller.setView(board.as_base())
+        window.setRootViewController(controller.as_base())
+        window.makeKeyAndVisible()
+        let screen = scene.screen()
+        defer screen.release()
+        let ticker = Ticker.new(link)
+        defer ticker.release()
+        let clock = CADisplayLink.displayLinkWithTarget(cast(ticker.get()), tick().load())
+        clock.setPreferredFrameRateRange(Rates { least: 60.0, most: 120.0, wanted: 120.0 })
+        let turns = NSRunLoop.mainRunLoop()
+        defer turns.release()
+        clock.addToRunLoop(turns.get(), NSRunLoopCommonModes().load().peek())
+        self.shown = Some(Shown {
+            window: window.give_up(),
+            board: board.give_up(),
+            layer: layer.give_up(),
+            clock: clock.give_up(),
+            scale: screen.nativeScale(),
+            size: Area { width: 0.0, height: 0.0 },
+            last: 0.0
+        })
+    }
+    fn hide(mut self)
+        needs Foreign
+    {
+        let Some(old) = self.shown else { return }
+        self.shown = None
+        old.clock.peek().invalidate()
+        away(old.clock)
+        away(old.layer)
+        away(old.board)
+        away(old.window)
+    }
+    fn frame(mut self, clock: view CADisplayLink)
+        needs Foreign
+    {
+        let Some(shown) = self.shown else { return }
+        var shown = shown
+        let bounds = shown.board.peek().bounds()
+        if bounds.width != shown.size.width || bounds.height != shown.size.height {
+            shown.size = Area { width: bounds.width, height: bounds.height }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            let layer = shown.layer.peek()
+            layer.setContentsScale(shown.scale)
+            layer.setFrame(bounds)
+            layer.setDrawableSize(Area {
+                width: bounds.width * shown.scale,
+                height: bounds.height * shown.scale
+            })
+            CATransaction.commit()
+            self.world.resize(bounds.width as f32, bounds.height as f32)
+        }
+        if bounds.width > 0.0 && bounds.height > 0.0 && self.painter.is_free() {
+            let now = clock.targetTimestamp()
+            self.world.advance(if shown.last == 0.0 { 0.0 } else { (now - shown.last) as f32 })
+            shown.last = now
+            if self.speaker is Some(speaker) {
+                for c in self.world.chimes() { speaker.strike(c.radius, c.strength) }
+            }
+            pool(|| self.painter.draw(self.world, shown))
+        }
+        self.shown = Some(shown)
+    }
+    fn active(mut self, yes: bool)
+        needs Foreign
+    {
+        if self.shown is Some(shown) { shown.clock.peek().setPaused(!yes) }
+        if self.speaker is Some(speaker) {
+            if yes { speaker.start() } else { speaker.stop() }
+        }
+    }
+    fn touched(mut self, touches: view NSSet, what: fn(mut World, usize, f32, f32))
+        needs Foreign
+    {
+        let Some(shown) = self.shown else { return }
+        touches.enumerateObjectsUsingBlock(|t, stop| {
+            let at = t.locationInView(shown.board.peek().as_base())
+            what(mut self.world, addr_of(t).address(), at.x as f32, at.y as f32)
+        })
+    }
+}
+
+impl Link {
+    fn app(self) -> ptr<App> { addr_of(self.app).cast<ptr<App>>().load() }
+    fn application(
+        self,
+        application: view UIApplication,
+        session: view UISceneSession,
+        options: view UISceneConnectionOptions
+    ) -> ptr<UISceneConfiguration>
+        needs Foreign
+    {
+        let role = session.role()
+        defer role.release()
+        let made = UISceneConfiguration.initWithName(None, role.get())
+        made.setDelegateClass(self.app().peek().delegate)
+        made.give_up()
+    }
+    fn scene(
+        self,
+        scene: view UIWindowScene,
+        session: view UISceneSession,
+        options: view UISceneConnectionOptions
+    )
+        needs Foreign
+    {
+        self.app().change(|mut a| {
+            a.hide()
+            a.show(scene, self)
+        })
+    }
+    fn sceneDidBecomeActive(self, scene: view UIWindowScene)
+        needs Foreign
+    {
+        self.app().change(|mut a| a.active(true))
+    }
+    fn sceneWillResignActive(self, scene: view UIWindowScene)
+        needs Foreign
+    {
+        self.app().change(|mut a| a.active(false))
+    }
+    fn sceneDidDisconnect(self, scene: view UIWindowScene)
+        needs Foreign
+    {
+        self.app().change(|mut a| a.hide())
+    }
+    fn prefersStatusBarHidden(self) -> bool { true }
+    fn prefersHomeIndicatorAutoHidden(self) -> bool { true }
+    fn touchesBegan(self, touches: view NSSet, event: view UIEvent?)
+        needs Foreign
+    {
+        self.app().change(|mut a| a.touched(touches, |mut w, id, x, y| w.touch(id, x, y)))
+    }
+    fn touchesMoved(self, touches: view NSSet, event: view UIEvent?)
+        needs Foreign
+    {
+        self.app().change(|mut a| a.touched(touches, |mut w, id, x, y| w.drag(id, x, y)))
+    }
+    fn touchesEnded(self, touches: view NSSet, event: view UIEvent?)
+        needs Foreign
+    {
+        self.app().change(|mut a| a.touched(touches, |mut w, id, x, y| w.lift(id)))
+    }
+    fn touchesCancelled(self, touches: view NSSet, event: view UIEvent?)
+        needs Foreign
+    {
+        self.touchesEnded(touches, event)
+    }
+    fn tick(self, clock: view CADisplayLink)
+        needs Foreign
+    {
+        self.app().change(|mut a| a.frame(clock))
+    }
+}
+
+pub fn run(move world: World)
+    needs Foreign, Alloc
+    fails Problem
+{
+    let memory = Alloc.alloc(size_of<App>(), align_of<App>()).cast<App>()
+    let link = Link { app: memory.address() }
+    memory.store(App {
+        world: move world,
+        painter: Painter.open()?,
+        speaker: Speaker.open()?,
+        delegate: SceneDelegate.class_with(link),
+        shown: None
+    })
+    UIApplicationMain(0, None, None, NSStringFromClass(AppDelegate.class_with(link)))
+}

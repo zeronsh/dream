@@ -6,7 +6,7 @@ use crate::modules::{Loaded, Loader, Stamp, package_of};
 use crate::timing::Timings;
 use crate::front::{Judge, Judged};
 use crate::state::{Found, Generated, Loading, Lowered, Made, State};
-use crate::{debugger, EXIT_FAILURE, EXIT_INTERNAL, api, bench, checks, diagnostics, fingerprint, fix, foreign, format, generate, header, highlight, interpret, lsp, process, query, rebuild, reduce, state, trust, web};
+use crate::{debugger, EXIT_FAILURE, EXIT_INTERNAL, api, bench, bundle, checks, diagnostics, fingerprint, fix, foreign, format, generate, header, highlight, interpret, lsp, process, query, rebuild, reduce, state, trust, web};
 use dream_base::image::{self, Zone};
 use dream_base::system::FORKS;
 use dream_base::{Diag, Hash128, SourceMap, Span};
@@ -107,7 +107,7 @@ impl Project {
             _ => "",
         };
         match (&o.output, self.cache_directory(o)) {
-            (Some(out), _) => out.clone(),
+            (Some(out), _) => bundle::program_in(o, out.clone()),
             (None, Some(cache)) if o.command != Command::Build => cache.join(if o.fuzz { "fuzzing" } else { o.command.name() }).join(&self.name).with_added_extension(suffix),
             (None, None) if o.command != Command::Build => process::passing_place(&self.name).with_added_extension(suffix),
             (None, _) => PathBuf::from(&self.name).with_added_extension(suffix),

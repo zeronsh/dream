@@ -1,4 +1,5 @@
 use crate::backend;
+use crate::bundle;
 use crate::foreign::{Linked, is_archive, is_library};
 use crate::cli::{Command, Emit, Engine, Options};
 use crate::modules::{FileState, Stamp};
@@ -29,6 +30,7 @@ pub fn check_target(o: &Options) -> Result<(), String> {
             return Err(format!("{} is a library, and only `dream build` makes one", file.display()));
         }
     }
+    bundle::check(o)?;
     if o.engine == Engine::Interpreter {
         return Ok(());
     }

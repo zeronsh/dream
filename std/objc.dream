@@ -39,6 +39,8 @@ foreign "objc" {
     ) -> bool
     fn class_addProtocol(class: ptr<Class>, protocol: ptr<Protocol>) -> bool
     fn class_createInstance(class: ptr<Class>, extra: usize) -> ptr<Object>?
+    fn objc_getAssociatedObject(object: ptr<Class>, key: ptr<u8>) -> ptr<First>?
+    fn objc_setAssociatedObject(object: ptr<Class>, key: ptr<u8>, value: ptr<First>, policy: usize)
     fn sel_registerName(name: CStr) -> ptr<Selector>
 }
 
@@ -222,6 +224,7 @@ foreign "c"
     let _NSConcreteMallocBlock: u8
     fn sched_yield() -> i32
     fn malloc(bytes: usize) -> ptr<u8>?
+    fn memcpy(to: ptr<u8>, from: ptr<u8>, bytes: usize) -> ptr<u8>
     fn _Block_release(block: ptr<Object>)
 }
 
@@ -401,6 +404,52 @@ pub fn state_of<T, S: Plain>(object: view T) -> S
     reading(addr_of(object).cast<Object>(), |s: S| s)
 }
 
+struct First {
+    size: usize
+    unused: usize
+}
+
+fn registered(
+    base: ptr<Object>,
+    name: str,
+    mark: usize,
+    methods: [(ptr<Selector>, usize, str)],
+    protocols: [str]
+) -> ptr<Class>
+    needs Foreign
+{
+    itself(base, sel_registerName("class"))
+    loop {
+        if objc_getClass("{name}@{mark}") is Some(known) { return known }
+        let Some(made) = objc_allocateClassPair(base, "{name}@{mark}", 0) else {
+            sched_yield()
+            continue
+        }
+        for (selector, code, types) in methods {
+            class_addMethod(made, selector, int_to_ptr<u8>(code), "{types}")
+        }
+        class_addMethod(
+            object_getClass(made),
+            sel_registerName("allocWithZone:"),
+            int_to_ptr<u8>(code_at(made_by_the_system)),
+            "@@:^v"
+        )
+        for p in protocols {
+            if objc_getProtocol("{p}") is Some(known) { class_addProtocol(made, known) }
+        }
+        objc_registerClassPair(made)
+        return made
+    }
+}
+
+fn with_room(class: ptr<Class>, size: usize) -> ptr<Object>?
+    needs Foreign
+{
+    let object = class_createInstance(class, size_of<Room>() + size + 16)?
+    room_of(object).store(Room { owner: 0, depth: 0 })
+    Some(object)
+}
+
 @internal
 pub fn defined<T, S: Plain>(
     base: ptr<Object>,
@@ -412,47 +461,57 @@ pub fn defined<T, S: Plain>(
 ) -> Own<T>
     needs Foreign
 {
-    let class = loop {
-        if objc_getClass("{name}@{mark}") is Some(known) { break known }
-        let Some(made) = objc_allocateClassPair(base, "{name}@{mark}", 0) else {
-            sched_yield()
-            continue
+    let Some(object) =
+        with_room(registered(base, name, mark, methods, protocols), size_of<S>()) else {
+            panic("no memory for an object")
         }
-        for (selector, code, types) in methods {
-            class_addMethod(made, selector, int_to_ptr<u8>(code), "{types}")
-        }
-        class_addMethod(
-            object_getClass(made),
-            sel_registerName("allocWithZone:"),
-            int_to_ptr<u8>(code_at(gives_nothing)),
-            "@@:^v"
-        )
-        for p in protocols {
-            if objc_getProtocol("{p}") is Some(known) { class_addProtocol(made, known) }
-        }
-        objc_registerClassPair(made)
-        break made
-    }
-    let Some(object) = class_createInstance(class, size_of<Room>() + size_of<S>() + 16) else {
-        panic("no memory for an object")
-    }
-    let at = room_of(object)
-    at.store(Room { owner: 0, depth: 0 })
-    at.add(1).cast<S>().store(state)
+    room_of(object).add(1).cast<S>().store(state)
     let Some(ready) = init(object, sel_registerName("init")) else { panic("`init` gave no object") }
     if ready != object { panic("`init` gave another object") }
     Own { at: object }
 }
 
-foreign fn gives_nothing(
+@internal
+pub fn given_to_the_system<S: Plain>(
+    base: ptr<Object>,
+    name: str,
+    mark: usize,
+    state: S,
+    methods: [(ptr<Selector>, usize, str)],
+    protocols: [str]
+) -> ptr<Object>
+    needs Foreign
+{
+    let class = registered(base, name, mark, methods, protocols)
+    let Some(memory) = malloc(size_of<First>() + size_of<S>()) else {
+        panic("no memory for a class")
+    }
+    let first = memory.cast<First>()
+    first.store(First { size: size_of<S>(), unused: 0 })
+    first.add(1).cast<S>().store(state)
+    objc_setAssociatedObject(class, int_to_ptr<u8>(code_at(made_by_the_system)), first, 0)
+    class.cast<Object>()
+}
+
+foreign fn made_by_the_system(
     class: ptr<Class>,
     selector: ptr<Selector>,
     zone: ptr<u8>?
-) -> ptr<Object>? { None }
+) -> ptr<Object>?
+    needs Foreign
+{
+    let first = objc_getAssociatedObject(class, int_to_ptr<u8>(code_at(made_by_the_system)))?
+    let size = first.load().size
+    let object = with_room(class, size)?
+    memcpy(room_of(object).add(1).cast<u8>(), first.add(1).cast<u8>(), size)
+    Some(object)
+}
 
 foreign "objc" {
     @symbol("objc_msgSend")
     fn init(object: ptr<Object>, selector: ptr<Selector>) -> ptr<Object>?
+    @symbol("objc_msgSend")
+    fn itself(object: ptr<Object>, selector: ptr<Selector>) -> ptr<Object>
     fn objc_alloc(class: ptr<Object>) -> ptr<Object>?
 }
 
@@ -1004,7 +1063,7 @@ comptime fn definition(class: Declared, state: Code) -> Code
         rows = rows + quote { (known($(n.selector)()), code_at($(n.called)), $(Code.str(types))), }
     }
     let protocols = class.protocols.iter().map(|p| Code.str(p)).collect()
-    let shown = "{Module.here().name}.{class.name.text}"
+    let shown = "{Module.here().name.replace(".", "_")}_{class.name.text}"
     out + quote {
         foreign fn $(Code.ident("objc_{class.name.text}_mark"))() {}
         impl $own {
@@ -1012,6 +1071,11 @@ comptime fn definition(class: Declared, state: Code) -> Code
                 needs Foreign
             {
                 defined($base, $(Code.str(shown)), code_at($(Code.ident("objc_{class.name.text}_mark"))), state, [$rows], [$(protocols.join(","))])
+            }
+            $vis fn class_with(state: $state) -> ptr<Object>
+                needs Foreign
+            {
+                given_to_the_system($base, $(Code.str(shown)), code_at($(Code.ident("objc_{class.name.text}_mark"))), state, [$rows], [$(protocols.join(","))])
             }
             $vis fn state(self) -> $state
                 needs Foreign

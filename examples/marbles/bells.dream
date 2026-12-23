@@ -1,0 +1,86 @@
+pub const RATE: f32 = 48000.0
+const MOST_VOICES: usize = 24
+const SILENT: f32 = 0.0004
+const LOUDNESS: f32 = 0.16
+const TURN: f32 = 6.2831853
+
+const SCALE: [f32; 5] = [1.0, 1.122462, 1.259921, 1.498307, 1.681793]
+const LOWEST: f32 = 261.6256
+
+struct Voice {
+    sin: f32 = 0.0
+    cos: f32 = 1.0
+    turn_sin: f32 = 0.0
+    turn_cos: f32 = 1.0
+    level: f32 = 0.0
+    fades: f32 = 0.0
+}
+
+pub struct Bells {
+    voices: [Voice; MOST_VOICES] = [Voice {}; MOST_VOICES]
+    next: usize = 0
+    invariant next < MOST_VOICES
+}
+
+fn pitch(radius: f32) -> f32 {
+    let step = ((60.0 - radius) / 3.0).max(0.0).min(19.0) as usize
+    var pitch = LOWEST * SCALE[step % SCALE.len]
+    for _ in 0..step / SCALE.len { pitch *= 2.0 }
+    pitch
+}
+
+impl Bells {
+    pub fn strike(mut self, radius: f32, strength: f32) {
+        let base = pitch(radius)
+        self.start(base, strength * LOUDNESS, 0.35)
+        self.start(base * 2.76, strength * strength * LOUDNESS * 0.35, 0.12)
+    }
+    pub fn play(mut self, mut into: [f32]) {
+        for mut s in mut into { s = 0.0 }
+        for mut v in mut self.voices {
+            if v.level < SILENT { continue }
+            var (sin, cos, level) = (v.sin, v.cos, v.level)
+            for mut s in mut into {
+                s += sin * level
+                let next = sin * v.turn_cos + cos * v.turn_sin
+                cos = cos * v.turn_cos - sin * v.turn_sin
+                sin = next
+                level *= v.fades
+            }
+            v.sin = sin
+            v.cos = cos
+            v.level = level
+        }
+        for mut s in mut into { s = s / (1.0 + s.abs()) }
+    }
+    fn start(mut self, pitch: f32, level: f32, seconds: f32) {
+        let (turn_sin, turn_cos) = (pitch * TURN / RATE).sin_cos()
+        self.voices[self.next] = Voice {
+            sin: 0.0,
+            cos: 1.0,
+            turn_sin,
+            turn_cos,
+            level,
+            fades: (-1.0 / (seconds * RATE)).exp()
+        }
+        self.next = (self.next + 1) % MOST_VOICES
+    }
+}
+
+test "a bell has its pitch and falls silent" {
+    var bells = Bells {}
+    var out = [0.0f32; 4800]
+    bells.play(mut out)
+    expect out.iter().all(|s| s == 0.0)
+    bells.strike(60.0, 1.0)
+    bells.play(mut out)
+    var rises = 0
+    var loudest = 0.0f32
+    for i in 1..out.len {
+        if out[i - 1] < 0.0 && out[i] >= 0.0 { rises += 1 }
+        loudest = loudest.max(out[i].abs())
+    }
+    expect rises >= 26 && loudest > 0.05 && loudest < 0.5
+    for _ in 0..60 { bells.play(mut out) }
+    expect out.iter().all(|s| s.abs() < 0.001)
+}

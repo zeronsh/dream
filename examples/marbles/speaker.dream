@@ -1,0 +1,189 @@
+@trusted
+
+use bells.{Bells, RATE}
+use std.c.Foreign
+use std.intrinsics.{align_of, atomic_load, atomic_store, mut_slice_from_raw, size_of}
+use std.objc.{NSString, Own, Problem, objc}
+
+const OUTPUT: u32 = 0x6175_6f75
+const REMOTE_IO: u32 = 0x7269_6f63
+const APPLE: u32 = 0x6170_706c
+const LINEAR: u32 = 0x6c70_636d
+const FLOATS_IN_A_ROW: u32 = 9
+const STREAM_FORMAT: u32 = 8
+const RENDER_CALLBACK: u32 = 23
+const INPUT: u32 = 1
+const MOST_NOTES: usize = 64
+
+foreign "AudioToolbox.framework" {
+    type Component
+    type Unit
+    struct Wanted { kind: u32, exact: u32, maker: u32, flags: u32, mask: u32 }
+    struct Format {
+        rate: f64
+        format: u32
+        flags: u32
+        bytes_per_packet: u32
+        frames_per_packet: u32
+        bytes_per_frame: u32
+        channels: u32
+        bits: u32
+        unused: u32
+    }
+    struct Callback {
+        code: foreign fn(ptr<Player>, ptr<u32>, ptr<u8>, u32, u32, ptr<Sounds>?) -> i32,
+        player: ptr<Player>
+    }
+    struct Sounds { count: u32, channels: u32, bytes: u32, samples: ptr<f32>? }
+    fn AudioComponentFindNext(after: ptr<Component>?, wanted: view Wanted) -> ptr<Component>?
+    fn AudioComponentInstanceNew(component: ptr<Component>, out unit: ptr<Unit>?) -> i32
+    @symbol("AudioUnitSetProperty")
+    fn set_format(
+        unit: ptr<Unit>,
+        id: u32,
+        scope: u32,
+        element: u32,
+        format: view Format,
+        size: u32
+    ) -> i32
+    @symbol("AudioUnitSetProperty")
+    fn set_callback(
+        unit: ptr<Unit>,
+        id: u32,
+        scope: u32,
+        element: u32,
+        callback: view Callback,
+        size: u32
+    ) -> i32
+    fn AudioUnitInitialize(unit: ptr<Unit>) -> i32
+    fn AudioOutputUnitStart(unit: ptr<Unit>) -> i32
+    fn AudioOutputUnitStop(unit: ptr<Unit>) -> i32
+}
+
+foreign "AVFAudio.framework" {
+    let AVAudioSessionCategoryAmbient: ptr<NSString>
+}
+
+objc! {
+    from "AVFAudio.framework"
+
+    class AVAudioSession {
+        fn sharedInstance() -> Own<AVAudioSession>
+        fn setCategory(self, category: view NSString)
+            fails Problem
+    }
+}
+
+@ordered
+struct Note { radius: f32, strength: f32 }
+
+struct Post {
+    written: ptr<usize>
+    played: ptr<usize>
+    notes: ptr<Note>
+}
+
+impl Copy for Post {}
+
+struct Player {
+    bells: Bells
+    post: Post
+}
+
+pub struct Speaker {
+    unit: ptr<Unit>
+    post: Post
+}
+
+impl Copy for Speaker {}
+
+impl Speaker {
+    pub fn open() -> Speaker?
+        needs Foreign, Alloc
+        fails Problem
+    {
+        let session = AVAudioSession.sharedInstance()
+        defer session.release()
+        session.setCategory(AVAudioSessionCategoryAmbient().load().peek())?
+        let wanted = Wanted { kind: OUTPUT, exact: REMOTE_IO, maker: APPLE, flags: 0, mask: 0 }
+        let (made, unit) = AudioComponentInstanceNew(AudioComponentFindNext(None, wanted)?)
+        let unit = unit?
+        let format = Format {
+            rate: RATE as f64,
+            format: LINEAR,
+            flags: FLOATS_IN_A_ROW,
+            bytes_per_packet: 4,
+            frames_per_packet: 1,
+            bytes_per_frame: 4,
+            channels: 1,
+            bits: 32,
+            unused: 0
+        }
+        let numbers = Alloc.alloc(2 * size_of<usize>(), align_of<usize>()).cast<usize>()
+        numbers.store(0)
+        numbers.add(1).store(0)
+        let post = Post {
+            written: numbers,
+            played: numbers.add(1),
+            notes: Alloc.alloc(MOST_NOTES * size_of<Note>(), align_of<Note>()).cast<Note>()
+        }
+        let player = Alloc.alloc(size_of<Player>(), align_of<Player>()).cast<Player>()
+        player.store(Player { bells: Bells {}, post })
+        if made != 0 ||
+            set_format(unit, STREAM_FORMAT, INPUT, 0, format, size_of<Format>() as u32) != 0 ||
+            set_callback(
+                unit,
+                RENDER_CALLBACK,
+                INPUT,
+                0,
+                Callback { code: play, player },
+                size_of<Callback>() as u32
+            ) != 0 ||
+            AudioUnitInitialize(unit) != 0
+        {
+            return None
+        }
+        Some(Speaker { unit, post })
+    }
+    pub fn start(self)
+        needs Foreign
+    {
+        AudioOutputUnitStart(self.unit)
+    }
+    pub fn stop(self)
+        needs Foreign
+    {
+        AudioOutputUnitStop(self.unit)
+    }
+    pub fn strike(self, radius: f32, strength: f32) {
+        let written = atomic_load(self.post.written)
+        if written - atomic_load(self.post.played) == MOST_NOTES { return }
+        self.post.notes.add(written % MOST_NOTES).store(Note { radius, strength })
+        atomic_store(self.post.written, written + 1)
+    }
+}
+
+foreign fn play(
+    player: ptr<Player>,
+    flags: ptr<u32>,
+    stamp: ptr<u8>,
+    bus: u32,
+    frames: u32,
+    sounds: ptr<Sounds>?
+) -> i32 {
+    let Some(sounds) = sounds else { return 0 }
+    let Some(samples) = sounds.load().samples else { return 0 }
+    let post = player.load().post
+    let written = atomic_load(post.written)
+    var played = atomic_load(post.played)
+    player.change(|mut p| {
+        while played < written {
+            let note = post.notes.add(played % MOST_NOTES).load()
+            p.bells.strike(note.radius, note.strength)
+            played += 1
+        }
+        p.bells.play(mut mut_slice_from_raw(samples, frames as usize))
+    })
+    atomic_store(post.played, played)
+    0
+}

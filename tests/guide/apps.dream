@@ -1,0 +1,11 @@
+use std.intrinsics.on_ios
+
+fn greeting() -> str {
+    if on_ios() { "Tap to begin" } else { "Press a key to begin" }
+}
+
+fn main()
+    needs Out
+{
+    Out.println(greeting())
+}

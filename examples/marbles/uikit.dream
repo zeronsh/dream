@@ -1,0 +1,174 @@
+@trusted
+
+use std.c.Foreign
+use std.objc.{NSError, NSString, Object, Own, Problem, Selector, objc}
+
+pub foreign struct Point { x: f64, y: f64 }
+pub foreign struct Rect { x: f64, y: f64, width: f64, height: f64 }
+pub foreign struct Area { width: f64, height: f64 }
+pub foreign struct Colour { red: f64, green: f64, blue: f64, alpha: f64 }
+pub foreign struct Rates { least: f32, most: f32, wanted: f32 }
+
+foreign "UIKit.framework" {
+    pub fn UIApplicationMain(
+        count: i32,
+        args: ptr<ptr<u8>>?,
+        application: ptr<NSString>?,
+        delegate: view NSString
+    ) -> i32
+}
+
+foreign "Metal.framework" {
+    pub fn MTLCreateSystemDefaultDevice() -> ptr<MTLDevice>?
+}
+
+foreign "Foundation.framework" {
+    pub fn NSStringFromClass(class: ptr<Object>) -> view NSString
+    pub let NSRunLoopCommonModes: ptr<NSString>
+}
+
+objc! {
+    from "Foundation.framework"
+
+    pub class NSObject {}
+    pub class NSSet {
+        fn enumerateObjectsUsingBlock(self, each: fn(view UITouch, ptr<bool>))
+    }
+    pub class NSRunLoop {
+        fn mainRunLoop() -> Own<NSRunLoop>
+    }
+
+    from "UIKit.framework"
+
+    pub class UIResponder {}
+    pub class UIEvent {}
+    pub class UITouch {
+        fn locationInView(self, within: view UIView) -> Point
+    }
+    pub class UIScreen {
+        fn nativeScale(self) -> f64
+    }
+    pub class UIWindowScene {
+        fn screen(self) -> Own<UIScreen>
+    }
+    pub class UISceneSession {
+        fn role(self) -> Own<NSString>
+    }
+    pub class UISceneConnectionOptions {}
+    pub class UISceneConfiguration {
+        fn initWithName(name: ptr<NSString>?, sessionRole: view NSString) -> Own<UISceneConfiguration>
+        fn setDelegateClass(self, class: ptr<Object>)
+    }
+    pub class UIApplication {}
+    pub class UIView: UIResponder {
+        fn bounds(self) -> Rect
+        fn layer(self) -> Own<CALayer>
+        fn setMultipleTouchEnabled(self, yes: bool)
+    }
+    pub class UIViewController: UIResponder {
+        fn setView(self, shown: view UIView)
+    }
+    pub class UIWindow: UIView {
+        fn initWithWindowScene(scene: view UIWindowScene) -> Own<UIWindow>
+        fn setRootViewController(self, controller: view UIViewController)
+        fn makeKeyAndVisible(self)
+    }
+
+    from "QuartzCore.framework"
+
+    pub class CALayer {
+        fn addSublayer(self, layer: view CALayer)
+        fn setFrame(self, frame: Rect)
+        fn setOpaque(self, yes: bool)
+        fn setContentsScale(self, scale: f64)
+    }
+    pub class CAMetalLayer: CALayer {
+        fn new() -> Own<CAMetalLayer>
+        fn setDevice(self, device: view MTLDevice)
+        fn setPixelFormat(self, format: usize)
+        fn setDrawableSize(self, size: Area)
+        fn nextDrawable(self) -> Own<CAMetalDrawable>?
+    }
+    pub protocol CAMetalDrawable {
+        fn texture(self) -> Own<MTLTexture>
+    }
+    pub class CATransaction {
+        fn begin()
+        fn setDisableActions(yes: bool)
+        fn commit()
+    }
+    pub class CADisplayLink {
+        fn displayLinkWithTarget(target: view Object, selector: ptr<Selector>) -> Own<CADisplayLink>
+        fn setPreferredFrameRateRange(self, rates: Rates)
+        fn addToRunLoop(self, turns: view NSRunLoop, forMode: view NSString)
+        fn setPaused(self, yes: bool)
+        fn invalidate(self)
+        fn targetTimestamp(self) -> f64
+    }
+
+    from "Metal.framework"
+
+    pub protocol MTLDevice {
+        fn newLibraryWithSource(self, source: view NSString, options: view Object?) -> Own<MTLLibrary>
+            fails Problem
+        fn newRenderPipelineStateWithDescriptor(self, plan: view MTLRenderPipelineDescriptor) -> Own<MTLRenderPipelineState>
+            fails Problem
+        fn newCommandQueue(self) -> Own<MTLCommandQueue>
+        fn newBufferWithLength(self, length: usize, options: usize) -> Own<MTLBuffer>
+    }
+    pub protocol MTLLibrary {
+        fn newFunctionWithName(self, name: view NSString) -> Own<MTLFunction>
+    }
+    pub protocol MTLFunction {}
+    pub protocol MTLTexture {}
+    pub protocol MTLRenderPipelineState {}
+    pub protocol MTLBuffer {
+        fn contents(self) -> ptr<u8>
+    }
+    pub class MTLRenderPipelineDescriptor {
+        fn new() -> Own<MTLRenderPipelineDescriptor>
+        fn setVertexFunction(self, function: view MTLFunction)
+        fn setFragmentFunction(self, function: view MTLFunction)
+        fn colorAttachments(self) -> Own<MTLRenderPipelineColorAttachmentDescriptorArray>
+    }
+    pub class MTLRenderPipelineColorAttachmentDescriptorArray {
+        fn objectAtIndexedSubscript(self, at: usize) -> Own<MTLRenderPipelineColorAttachmentDescriptor>
+    }
+    pub class MTLRenderPipelineColorAttachmentDescriptor {
+        fn setPixelFormat(self, format: usize)
+        fn setBlendingEnabled(self, yes: bool)
+        fn setSourceRGBBlendFactor(self, factor: usize)
+        fn setDestinationRGBBlendFactor(self, factor: usize)
+        fn setSourceAlphaBlendFactor(self, factor: usize)
+        fn setDestinationAlphaBlendFactor(self, factor: usize)
+    }
+    pub class MTLRenderPassDescriptor {
+        fn renderPassDescriptor() -> Own<MTLRenderPassDescriptor>
+        fn colorAttachments(self) -> Own<MTLRenderPassColorAttachmentDescriptorArray>
+    }
+    pub class MTLRenderPassColorAttachmentDescriptorArray {
+        fn objectAtIndexedSubscript(self, at: usize) -> Own<MTLRenderPassColorAttachmentDescriptor>
+    }
+    pub class MTLRenderPassColorAttachmentDescriptor {
+        fn setTexture(self, texture: view MTLTexture)
+        fn setLoadAction(self, action: usize)
+        fn setStoreAction(self, action: usize)
+        fn setClearColor(self, colour: Colour)
+    }
+    pub protocol MTLCommandQueue {
+        fn commandBuffer(self) -> Own<MTLCommandBuffer>
+    }
+    pub protocol MTLCommandBuffer {
+        fn renderCommandEncoderWithDescriptor(self, pass: view MTLRenderPassDescriptor) -> Own<MTLRenderCommandEncoder>
+        fn addCompletedHandler(self, done: later fn(view MTLCommandBuffer))
+        fn presentDrawable(self, drawable: view CAMetalDrawable)
+        fn commit(self)
+    }
+    pub protocol MTLRenderCommandEncoder {
+        fn setRenderPipelineState(self, state: view MTLRenderPipelineState)
+        fn setVertexBuffer(self, buffer: view MTLBuffer, offset: usize, atIndex: usize)
+        fn setVertexBytes(self, bytes: [f32], length: usize, atIndex: usize)
+        fn drawPrimitives(self, kind: usize, vertexStart: usize, vertexCount: usize, instanceCount: usize)
+        fn endEncoding(self)
+    }
+}
