@@ -28,8 +28,14 @@ fn program(r: &mut Rng) -> String {
     let more = r.below(3) == 0;
     let extra = |r: &mut Rng, v: String| if more { format!("{v}, v{}", 1 + r.below(2)) } else { v };
     if r.below(2) == 0 {
-        let third = if four { format!(", {}: b6", keys[2]) } else { String::new() };
-        t.push_str(&format!("  switch {x} [{}: b1, {}: b2{third}, else b3]\n", keys[0], keys[1]));
+        let unsigned = r.below(2) == 0;
+        let written = |k: i64| match ty {
+            "i8" if unsigned => k as u8 as i64,
+            "i32" if unsigned => k as u32 as i64,
+            _ => k,
+        };
+        let third = if four { format!(", {}: b6", written(keys[2])) } else { String::new() };
+        t.push_str(&format!("  switch {x} [{}: b1, {}: b2{third}, else b3]\n", written(keys[0]), written(keys[1])));
     } else {
         t.push_str(&format!("  v6 = iconst.{ty} {}\n  v7 = cmp.eq {x}, v6\n  br v7, b1, b5\nb5:\n  v8 = iconst.{ty} {}\n  v9 = cmp.ne {x}, v8\n  br v9, {}, b2\n", keys[0], keys[1], if four { "b7" } else { "b3" }));
         if four {

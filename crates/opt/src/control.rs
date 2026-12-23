@@ -1186,7 +1186,7 @@ fn choose_arms(f: &mut Function, cfg: &Cfg, b: Block, steering: &[Value], consum
     };
     let mut args = given[cases.len()].clone();
     for (case, own) in cases.iter().zip(&given).rev() {
-        let key = add(f, Inst::Iconst(f.ty(x), case.0), f.ty(x));
+        let key = add(f, fold::iconst(f.ty(x), case.0 as u64), f.ty(x));
         let hit = add(f, Inst::Cmp(Cc::Eq, x, key), Type::B1);
         args[k] = add(f, Inst::Select(hit, own[k], args[k]), ty);
     }
