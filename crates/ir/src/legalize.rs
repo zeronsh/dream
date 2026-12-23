@@ -341,6 +341,10 @@ impl Lowerer<'_> {
                 let (x, y) = (self.halves[x], self.halves[y]);
                 self.each(|_, k| ShuffleBytes(x[k], y[k]))
             }
+            Digest(o, x, y) if self.wide(to) => {
+                let (x, y) = (self.halves[x], self.halves[y]);
+                self.each(|_, k| Digest(o, x[k], y[k]))
+            }
             Cast(o, _, x) if self.wide(to) || self.is_wide(x) => {
                 let x = self.parts(x);
                 let h = if o == CastOp::Bitcast { to.scalar().vec(self.part / to.scalar_bytes()) } else { half(to) };

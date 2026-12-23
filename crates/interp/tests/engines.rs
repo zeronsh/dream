@@ -286,6 +286,9 @@ fn wide_vectors_split_into_halves() {
     }
     bodies.push("  v30 = load.i8x64 v10 + 0 align 64\n  v31 = load.i8x64 v10 + 64 align 64\n  v32 = shufbytes v30, v31\n  store v32, v10 + 128 align 64\n".into());
     bodies.push("  v30 = load.i32x16 v10 + 0 align 64\n  v31 = sitofp.f32x16 v30\n  v32 = fma v31, v31, v31\n  v33 = fcmp.olt v31, v32\n  v34 = select v33, v31, v32\n  v35 = fsqrt v34\n  v36 = reduce.fadd v35\n  store v36, v10 + 128 align 4\n  store v35, v10 + 64 align 64\n".into());
+    for (ty, op) in [("i64x4", "clmullow"), ("i64x4", "clmulhigh"), ("i8x32", "aesenc"), ("i8x32", "aesdeclast")] {
+        bodies.push(format!("  v30 = load.{ty} v10 + 0 align 32\n  v31 = load.{ty} v10 + 64 align 32\n  v32 = digest.{op} v30, v31\n  store v32, v10 + 128 align 32\n"));
+    }
     let far = i32::MAX - 15;
     bodies.push(format!("  v30 = iconst.i64 {}\n  v31 = addr v10 + v30 * 1 + 0\n  v32 = load.i32x16 v31 + {far} align 1\n  v33 = load.i32x16 v10 + 64 align 64\n  v34 = cmp.slt v32, v33\n  v35 = maskload.i32x16 v34, v31 + {far} align 1\n  v36 = add v35, v33\n  store v36, v31 + {far} align 1\n  maskstore v32, v34, v31 + {far} align 1\n", 128 - far));
     for body in &bodies {
