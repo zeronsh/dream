@@ -119,7 +119,7 @@ fn named(name: &str) -> String {
 }
 
 impl Import {
-    fn of(p: &Program, d: DefId) -> Result<Option<Import>, String> {
+    fn of(p: &Program, d: DefId, is_asked: impl Fn(&str, &str) -> bool) -> Result<Option<Import>, String> {
         let sig = p.sig(d);
         let Some(b) = p.body(d) else { return Ok(None) };
         let call = b.exprs.iter().find_map(|x| match x.kind {
@@ -129,7 +129,8 @@ impl Import {
         let Some((op, args, answer)) = call else { return Ok(None) };
         let (ExprKind::Str(symbol), ExprKind::Tuple(given)) = (b.exprs[args[0]].kind, b.exprs[args[1]].kind) else { return Ok(None) };
         let Some((name, module)) = symbol.as_str().split_once('@') else { return Ok(None) };
-        if module == OWN_MODULE {
+        let place_of = (module.trim_end_matches('?'), symbol.as_str().rsplit_once('@').map_or("", |s| s.0));
+        if module == OWN_MODULE || !is_asked(place_of.0, place_of.1) {
             return Ok(None);
         }
         let refuse = |why: &str| Err(format!("`{name}` of `foreign \"{module}\"` {why}"));
@@ -177,7 +178,7 @@ impl Import {
         if matches!(answers, Kind::Text | Kind::List(_)) {
             return refuse("returns a value that has no room in a result: let it return the length, and copy with a second function that takes `mut into: [u8]`");
         }
-        Ok(Some(Import { module: module.trim_end_matches('?').to_owned(), symbol: symbol.as_str().rsplit_once('@').map_or("", |s| s.0).to_owned(), name: name.to_owned(), given: all, answers, waits, throws: !sig.fails.is_empty() }))
+        Ok(Some(Import { module: place_of.0.to_owned(), symbol: place_of.1.to_owned(), name: name.to_owned(), given: all, answers, waits, throws: !sig.fails.is_empty() }))
     }
 
     fn takes(&self) -> Vec<String> {
@@ -304,19 +305,16 @@ impl Export {
 }
 
 impl Glue {
-    pub fn of(p: &Program) -> Result<Glue, String> {
+    pub fn of(p: &Program, is_asked: impl Fn(&str, &str) -> bool) -> Result<Glue, String> {
         let mut glue = Glue { imports: vec![], exports: vec![] };
         for d in p.defs.ids() {
             match p.fns.get(&d).and_then(|s| s.c) {
-                Some(CFn::Imported) => glue.imports.extend(Import::of(p, d)?),
+                Some(CFn::Imported) => glue.imports.extend(Import::of(p, d, &is_asked)?),
                 Some(CFn::Called { .. }) => glue.exports.extend(p.export(d).map(|symbol| Export::of(p, d, symbol))),
                 None => {}
             }
         }
         Ok(glue)
-    }
-    pub fn keep(&mut self, is_asked: impl Fn(&str, &str) -> bool) {
-        self.imports.retain(|i| is_asked(&i.module, &i.symbol));
     }
     fn modules(&self) -> BTreeMap<&str, Vec<&Import>> {
         let mut all: BTreeMap<&str, Vec<&Import>> = BTreeMap::new();

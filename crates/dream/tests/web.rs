@@ -57,3 +57,12 @@ fn what_cannot_cross_is_refused() {
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn what_is_never_called_may_be_what_no_page_has() {
+    let dir = scratch("unused");
+    let (ir, said) = intermediate(&dir, "@trusted\nforeign \"./page.js\" {\n    fn told(n: i32) needs Io\n    fn many(n: i32, ...)\n}\nfn main() needs Io { told(1) }");
+    assert!(ir.contains("extern.told@./page.js") && !ir.contains("extern.many"), "{said}");
+    assert!(!std::fs::read_to_string(dir.join("page.js")).unwrap().contains("many"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}

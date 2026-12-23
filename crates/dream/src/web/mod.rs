@@ -49,8 +49,7 @@ pub fn is_for(o: &Options) -> bool {
 
 pub fn write_beside(program: &Program, module: &Module, output: &Path) -> Result<(), String> {
     let asked: BTreeSet<(&str, &str)> = module.decls.iter().filter_map(|d| extern_of(&d.name)).map(|(name, of)| (of.unwrap_or(OWN_MODULE), name)).collect();
-    let mut glue = Glue::of(program)?;
-    glue.keep(|of, name| asked.contains(&(of, name)));
+    let glue = Glue::of(program, |of, name| asked.contains(&(of, name)))?;
     let name = output.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let own = asked.iter().filter(|a| a.0 == OWN_MODULE).map(|a| a.1).collect();
     if let Some(folder) = output.parent().filter(|f| !f.as_os_str().is_empty()) {
