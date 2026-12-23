@@ -536,7 +536,7 @@ impl<'p> Ops<'p> {
         fr.chosen.clear();
         if matches!(way, Way::Unknown) {
             let b = fr.body;
-            crate::visit::pat_nodes(b, p, &mut |q| {
+            dream_thir::pat_nodes(b, p, &mut |q| {
                 if let PatKind::Bind { local, .. } = b.pats[q].kind
                     && !(place.is_some() && b.locals[local].kind == LocalKind::MutBorrow)
                 {
@@ -645,7 +645,7 @@ impl<'p> Ops<'p> {
                 for p in &b.pat_lists[l] {
                     let c = self.pattern(fr, *p, v, place);
                     let mut bound = vec![];
-                    crate::visit::pat_nodes(b, *p, &mut |q| {
+                    dream_thir::pat_nodes(b, *p, &mut |q| {
                         let PatKind::Bind { local, .. } = b.pats[q].kind else { return };
                         match place {
                             Some(within) if b.locals[local].kind == LocalKind::MutBorrow => {

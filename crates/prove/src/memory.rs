@@ -1,7 +1,7 @@
 use crate::ctx::{When, Why};
 use crate::exec::{Exec, Shown};
 use crate::ops::{Key, Ops, Place, Proj};
-use crate::visit::{Change, any_within, children, pat_nodes};
+use crate::visit::{Change, any_within, children};
 use crate::words::{Names, Words};
 use crate::shared::{Shared, Source, frees_unseen, holds_elements, owner, stirs_alone};
 use crate::term::{Arena, K, Op, T};

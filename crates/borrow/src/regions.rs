@@ -28,9 +28,20 @@ impl Borrow<'_> {
         out.diags.into_iter().find(Diag::is_error).map_or(Ok(()), |d| Err(Outlives::Other(d)))
     }
     pub fn homes(&self, def: DefId) -> Option<Homes> {
-        let body = self.flows.bodies.body(def)?;
+        self.homes_in(def, self.flows.bodies.body(def)?)
+    }
+    fn homes_in(&self, def: DefId, body: &Body) -> Option<Homes> {
         let out = self.with_shared(|shared| crate::check_with(self.program, &self.flows, shared, def, body, Asks { homes: true, ..Asks::default() }));
-        out.homes.filter(|_| !out.diags.iter().any(Diag::is_error))
+        out.homes.filter(|_| !out.diags.iter().any(|d| d.is_error() && d.code != "E0519"))
+    }
+    pub fn frees_what_is_outside(&self, def: DefId, block: ExprId) -> bool {
+        let lang = &self.program.lang;
+        let (Some(body), Some(alloc), Some(arena)) = (self.flows.bodies.body(def), lang.get("Alloc"), lang.get("Arena")) else { return true };
+        let Some(whole) = self.homes_in(def, body) else { return false };
+        let Some(inside) = self.homes_in(def, &within_an_arena(body, block, alloc, arena).0) else { return true };
+        let frees = |e: ExprId| whole.is_ours(e) && !inside.is_ours(e);
+        let drops = |l: LocalId| whole.dies(l) && !inside.dies(l);
+        body.exprs.iter_enumerated().any(|(e, _)| frees(e)) || body.locals.iter_enumerated().any(|(l, _)| drops(l))
     }
 }
 

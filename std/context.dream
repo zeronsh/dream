@@ -11,6 +11,7 @@ use std.windows
 
 const FOR_TEXTS: usize = 1048576
 const HEAD: usize = 64
+const COMPANY_WORD: usize = 230
 
 @sealed
 pub struct Context {
@@ -48,6 +49,7 @@ pub fn switch(from: ptr<Context>, to: ptr<Context>, value: usize = 0) -> usize
     block.add(2).store(next[1])
     block.add(6).store(next[2])
     block.add(12).store(next[3])
+    block.add(COMPANY_WORD).store(1)
     switch_stack(addr_of(from.place().stack_at), to.peek().stack_at, value)
 }
 

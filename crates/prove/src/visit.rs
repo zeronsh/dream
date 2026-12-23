@@ -1,4 +1,4 @@
-use dream_base::{FxHashMap, List};
+use dream_base::FxHashMap;
 use dream_thir::*;
 
 pub fn any_within(b: &Body, e: ExprId, is: &dyn Fn(ExprId) -> bool) -> bool {
@@ -135,26 +135,6 @@ fn pat_exprs(b: &Body, p: PatId, f: &mut dyn FnMut(ExprId)) {
         }
         _ => {}
     });
-}
-
-pub fn pat_nodes(b: &Body, p: PatId, f: &mut dyn FnMut(PatId)) {
-    if p.is_none() {
-        return;
-    }
-    f(p);
-    let list = |l: List<PatId>, f: &mut dyn FnMut(PatId)| b.pat_lists[l].iter().for_each(|q| pat_nodes(b, *q, f));
-    match b.pats[p].kind {
-        PatKind::Bind { sub, .. } => pat_nodes(b, sub, f),
-        PatKind::Variant { fields, .. } | PatKind::Struct { fields } => b.field_pats[fields].iter().for_each(|q| pat_nodes(b, q.1, f)),
-        PatKind::Tuple(l) | PatKind::Or(l) | PatKind::IterSeq { items: l, .. } => list(l, f),
-        PatKind::ErrorCase { pat, .. } => pat_nodes(b, pat, f),
-        PatKind::Seq { before, rest, after, .. } => {
-            list(before, f);
-            pat_nodes(b, rest, f);
-            list(after, f)
-        }
-        _ => {}
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

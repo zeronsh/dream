@@ -4,7 +4,7 @@ use crate::memory::Asker;
 use crate::ops::{Frame, Gap, Lack, Need, Ops, Place, Proj};
 use crate::shared::Source;
 use crate::term::{Arena, INF, K, Op, Sort, T};
-use crate::visit::{Change, Changes, children, closure_of, distinct, pat_nodes};
+use crate::visit::{Change, Changes, children, closure_of, distinct};
 use dream_base::{FxHashMap, Span, Symbol, sym};
 use dream_sema::resolve;
 use dream_thir::order::{self, Turn};

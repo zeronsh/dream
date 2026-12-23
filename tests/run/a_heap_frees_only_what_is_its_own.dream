@@ -1,0 +1,129 @@
+fn noise(n: u64) -> Vec<String>
+    needs Alloc
+{
+    var all: Vec<String> = []
+    for i in 0..n { all.push("text {i}".to_string()) }
+    all
+}
+
+fn eat<T>(move v: T) -> u64
+    needs Alloc
+{
+    let w = move v
+    1
+}
+
+fn replace<T>(mut at: T, move v: T)
+    needs Alloc
+{
+    at = move v
+}
+
+fn each<T>(move xs: Vec<T>, f: fn(move T)) {
+    for x in move xs { f(move x) }
+}
+
+struct Hold<T> { v: T }
+
+fn blocks(n: u64) -> Vec<Vec<u64>>
+    needs Alloc
+{
+    var more: Vec<Vec<u64>> = []
+    for i in 0..n { more.push([i; 20000]) }
+    more
+}
+
+fn refill(n: u64) -> u64
+    needs Alloc
+{
+    var all: Vec<Vec<u64>> = []
+    for i in 0..n { all.push([i + 100; 20000]) }
+    var sum = 0u64
+    for x in all { sum += x[7] }
+    sum
+}
+
+fn in_a_turn() -> u64
+    needs Alloc
+{
+    var sum = 0u64
+    let many = blocks(5)
+    for v in move many {
+        let all = noise(4)
+        let w = move v
+        sum += w[3] + all.len as u64
+    }
+    sum
+}
+
+fn by_pop() -> u64
+    needs Alloc
+{
+    var sum = 0u64
+    var more = blocks(5)
+    while more.len > 0 {
+        let all = noise(4)
+        if more.pop() is Some(x) { sum += x[2] }
+        sum += all.len as u64
+    }
+    sum
+}
+
+fn by_a_generic_function() -> u64
+    needs Alloc
+{
+    var sum = 0u64
+    var more = blocks(5)
+    while more.pop() is Some(x) {
+        provide Alloc = Heap {}
+        sum += eat(move x)
+    }
+    sum
+}
+
+fn by_a_generic_function_in_a_turn() -> u64
+    needs Alloc
+{
+    var sum = 0u64
+    var more = blocks(5)
+    while more.pop() is Some(x) {
+        let all = noise(3)
+        sum += eat(move x) + all.len as u64
+    }
+    sum
+}
+
+fn in_a_struct() -> u64
+    needs Alloc
+{
+    var sum = 0u64
+    var more = blocks(5)
+    while more.pop() is Some(x) {
+        let h = Hold { v: move x }
+        provide Alloc = Heap {}
+        sum += eat(move h) + eat((1u64, 2u64))
+    }
+    sum
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let kept: Vec<u64> = [7; 20000]
+    Out.println("{in_a_turn()} {refill(6)} {kept[5]}")
+    Out.println("{by_pop()} {refill(6)} {kept[5]}")
+    Out.println("{by_a_generic_function()} {refill(6)} {kept[5]}")
+    Out.println("{by_a_generic_function_in_a_turn()} {refill(6)} {kept[5]}")
+    Out.println("{in_a_struct()} {refill(6)} {kept[5]}")
+    let some = blocks(4)
+    for x in move some {
+        provide Alloc = Heap {}
+        var y: Vec<u64> = [1; 20000]
+        replace(mut y, move x)
+        replace(mut y, [1, 2])
+    }
+    Out.println("{refill(6)} {kept[5]}")
+    each(blocks(4), move |x| { let y = move x })
+    Out.println("{refill(6)} {kept[5]}")
+}

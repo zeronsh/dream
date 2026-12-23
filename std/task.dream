@@ -38,6 +38,7 @@ use std.windows.{
 const CURRENT_WORD: usize = 3
 const LOOP_WORD: usize = 4
 const LIMIT_WORD: usize = 5
+const COMPANY_WORD: usize = 230
 const UNKNOWN_STACK: usize = if usize.BITS == 32 { 262144 } else { 1048576 }
 const STACKS_AT_ONCE: usize = 32
 const HIGHEST_FD: usize = 1048576
@@ -938,15 +939,21 @@ fn work_on<R>(l: ptr<Loop>, work: once fn(mut Loop) -> R) -> R
     l.change(work)
 }
 
+@inline
+fn ends_of_texts() -> [usize; 2] {
+    let (first, second) = (thread_ptr().add(1).load(), thread_ptr().add(6).load())
+    if first < thread_ptr().add(12).load() { [first, second] } else { [second, first] }
+}
+
 fn keep_scratch(at: usize)
     requires at != 0 && lasting(fiber_at(at), 1)
 {
     let f = fiber_at(at)
+    let ends = ends_of_texts()
     for i in 0..2usize {
-        let word = thread_ptr().add(1 + i * 5)
-        let end = word.load()
+        let end = ends[i]
         let start = min(f.peek().scratch_start[i], end)
-        addr_of(f.place().scratch).cast<usize>().add(i).store(end)
+        addr_of(f.place().scratch).cast<usize>().add(i).store(thread_ptr().add(1 + i * 5).load())
         addr_of(f.place().scratch_start).cast<usize>().add(i).store(start)
         let size = end - start
         if size > 0 {
@@ -1085,7 +1092,7 @@ fn leave_for(me: usize, next: usize)
     let f = fiber_at(me)
     let ends = [thread_ptr().add(1).load(), thread_ptr().add(6).load()]
     let start = f.peek().scratch_start
-    if ends[0] > start[0] || ends[1] > start[1] {
+    if ends[0] > start[0] || ends[1] > start[1] || ends[0] >= thread_ptr().add(12).load() {
         switch_with_scratch(me, next)
         return
     }
@@ -1119,7 +1126,9 @@ pub fn works_alone() -> bool {
 
 @internal
 @inline
-pub fn has_company() -> bool { moves() || of_loop_here(false, |l| l.others != 0) }
+pub fn has_company() -> bool {
+    moves() || of_loop_here(false, |l| l.others != 0) || thread_ptr().add(COMPANY_WORD).load() != 0
+}
 
 @inline
 fn of_loop_here<R>(move without: R, look: once fn(Loop) -> R) -> R {
@@ -1406,7 +1415,7 @@ fn begin_with(
         sys.prepare_stack(info_at, memory, memory + (1usize << (class & 63)), fn_addr(enter_task))
     let f = fiber_at(at)
     let (word, other) = (thread_ptr().add(1).load(), thread_ptr().add(6).load())
-    let lent = scratch_here()
+    let (lent, ends) = (scratch_here(), ends_of_texts())
     let head = if group.address() == 0 { 0 } else { group.peek().first }
     f.store(Fiber {
         home: l.address()
@@ -1430,7 +1439,7 @@ fn begin_with(
         outcome: info_at
         memory
         scratch: [word, other]
-        scratch_start: [min(lent[0], word), min(lent[1], other)]
+        scratch_start: [min(lent[0], ends[0]), min(lent[1], ends[1])]
         kept: [0, 0]
         kept_size: [0, 0]
         kept_class: [0, 0]
@@ -1481,7 +1490,7 @@ fn enter_task(at: usize) -> usize
     addr_of(l.place().others).store(l.peek().others - 1)
     drop_kept(f, 0)
     drop_kept(f, 1)
-    addr_of(f.place().scratch_start).store([thread_ptr().add(1).load(), thread_ptr().add(6).load()])
+    addr_of(f.place().scratch_start).store(ends_of_texts())
     addr_of(f.place().phase).store(LEFT_ITS_STACK)
     go_to_desk(f, l)
 }
@@ -3431,16 +3440,17 @@ pub struct Apart {
 @internal
 pub fn uses_scratch() -> bool {
     if moves() { return false }
-    let start = scratch_here()
-    thread_ptr().add(1).load() > start[0] || thread_ptr().add(6).load() > start[1]
+    let (start, ends) = (scratch_here(), ends_of_texts())
+    ends[0] > start[0] || ends[1] > start[1]
 }
 
 @internal
 pub fn put_scratch_apart(env: usize, pointers: usize, deeper: usize) -> Apart {
     let f = fiber_at(this_task())
+    let ends = ends_of_texts()
     var apart = Apart { start: [0; 2], size: [0; 2], memory: [0; 2], class: [0; 2] }
     for i in 0..2usize {
-        let end = thread_ptr().add(1 + i * 5).load()
+        let end = ends[i]
         let start = min(f.peek().scratch_start[i], end)
         let size = end - start
         apart.start[i] = start
@@ -3636,7 +3646,7 @@ pub fn invite(code: usize, given: usize) {
         memory,
         floor: memory,
         scratch: [0, 0],
-        scratch_start: [thread_ptr().add(1).load(), thread_ptr().add(6).load()],
+        scratch_start: ends_of_texts(),
         kept: [0, 0],
         kept_size: [0, 0],
         kept_class: [0, 0]

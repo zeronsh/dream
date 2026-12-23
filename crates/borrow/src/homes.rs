@@ -86,6 +86,7 @@ impl<'a> Checker<'a> {
             true => declared != self.is_handler_self(l),
             false => declared && (mode != Mode::Read || self.callers_know(contract, l)) || is_callback,
         };
+        let in_current = in_current && !(self.homes.is_some() && !is_callback && self.is_taken_unasked(if is_handler { contract } else { self.def }, l));
         self.token(if in_current { Token::Caller { alloc: true } } else { Token::Param { local: l, slot: flow::OWNED as u8 } })
     }
 
@@ -97,6 +98,11 @@ impl<'a> Checker<'a> {
         let Some(declared) = sig.params.get(at) else { return true };
         let mut told = self.s.props.within(sig.generics.bounds.clone());
         told.of(self.p, declared.ty) & props::SHARED != 0
+    }
+
+    fn is_taken_unasked(&mut self, asked: DefId, l: LocalId) -> bool {
+        let (Some(sig), Some(at)) = (self.p.fns.get(&asked), self.param_index(l)) else { return false };
+        sig.params.get(at).is_some_and(|q| !self.may_grow(q.ty, &sig.generics))
     }
 
     fn takes_over(&mut self) -> bool {
