@@ -25,6 +25,7 @@ const PAIR: u32 = 0x200
 const SPECIAL: u32 = 0x2000
 const LONGER: u32 = 0x4000
 const END: u32 = 0x8000
+const LED: u32 = 0x8000
 
 const LENGTH_BASE: [u16; 29] = [
     3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131,
@@ -139,7 +140,7 @@ fn shape_of(symbol: usize, far: bool) -> u32 {
     if symbol < 256 { return (symbol as u32) << 16 | LITERAL | ONE }
     if symbol == 256 { return SPECIAL | END }
     if symbol >= 286 { return SPECIAL }
-    (LENGTH_BASE[symbol - 257] as u32) << 16 | LENGTH_EXTRA[symbol - 257] as u32
+    (LENGTH_BASE[symbol - 257] as u32 - 3) << 16 | LENGTH_EXTRA[symbol - 257] as u32
 }
 
 fn shapes() -> [u32; 512] {
@@ -202,6 +203,8 @@ fn build(lengths: [u8], mut table: [u32], first: u32, kind: usize)
     var filled = 1usize
     var codes = [0u32; 256]
     var singles = 0usize
+    var copies = [(0u32, 0u32); 32]
+    var copy_count = 0usize
     for len in 1..first + 1 {
         if filled <= size - filled {
             table.copy_within(0, filled, filled)
@@ -214,6 +217,10 @@ fn build(lengths: [u8], mut table: [u32], first: u32, kind: usize)
             if entry & LITERAL != 0 && singles < 256 {
                 codes[singles] = code << 16 | entry >> 16 << 8 & 0xff00 | len
                 singles += 1
+            }
+            if entry & (LITERAL | SPECIAL) == 0 && copy_count < 32 {
+                copies[copy_count] = (code, entry)
+                copy_count += 1
             }
             place += 1
             code = next_code(code, len)
@@ -249,10 +256,10 @@ fn build(lengths: [u8], mut table: [u32], first: u32, kind: usize)
             code = next_code(code, len)
         }
     }
-    if kind == LITERALS { pair(codes[..singles], mut table[..size], first) }
+    if kind == LITERALS { pair(codes[..singles], copies[..copy_count], mut table[..size], first) }
 }
 
-fn pair(codes: [u32], mut table: [u32], first: u32)
+fn pair(codes: [u32], copies: [(u32, u32)], mut table: [u32], first: u32)
     requires first <= 11
 {
     for one in codes {
@@ -263,6 +270,16 @@ fn pair(codes: [u32], mut table: [u32], first: u32)
             if both > first { break }
             let entry = one << 8 & 0xff_0000 | two << 16 & 0xff00_0000 | LITERAL | PAIR | both
             var at = (one >> 16 | two >> 16 << spent) as usize
+            while at < table.len {
+                table[at] = entry
+                at += 1usize << both
+            }
+        }
+        for (code, copy) in copies {
+            let both = spent + (copy >> 8 & 15)
+            if both > first { break }
+            let entry = (copy +% (spent << 8 | spent)) | LED | (one >> 8 & 255) << 24
+            var at = (one >> 16 | code << spent) as usize
             while at < table.len {
                 table[at] = entry
                 at += 1usize << both
@@ -422,6 +439,9 @@ fn swiftly(mut out: [u8], mut end: usize, data: [u8], mut bits: Bits, tables: [u
                     continue
                 }
             }
+            held |= data.read<u64>(at) << (count & 63)
+            at += 7 - (count >> 3 & 7) as usize
+            count |= 56
         }
         if entry & SPECIAL != 0 {
             if entry & LONGER != 0 {
@@ -441,22 +461,15 @@ fn swiftly(mut out: [u8], mut end: usize, data: [u8], mut bits: Bits, tables: [u
             }
             if entry & SPECIAL != 0 { break }
         }
-        let len = (entry >> 16) as usize + ((held & low_bits(entry)) >> (entry >> 8 & 63)) as usize
+        out.write<u8>(to, (entry >> 24) as u8)
+        to += (entry >> 15 & 1) as usize
+        let more = ((held & low_bits(entry)) >> (entry >> 8 & 63)) as usize
+        let len = (entry >> 16 & 255) as usize + 3 + more
         held >>= entry & 63
         count -%= entry
-        if (count as u8) < 32 {
-            held |= data.read<u64>(at) << (count & 63)
-            at += 7 - (count >> 3 & 7) as usize
-            count |= 56
-        }
         var place = tables[LITERAL_SLOTS + (held & 255) as usize]
         if place & (LONGER | SPECIAL) != 0 {
             if place & LONGER != 0 {
-                if (count as u8) < 39 {
-                    held |= data.read<u64>(at) << (count & 63)
-                    at += 7 - (count >> 3 & 7) as usize
-                    count |= 56
-                }
                 let more = held >> 8 & low_bits(place >> 8 & 15)
                 place = tables[LITERAL_SLOTS +
                     (((place >> 16) as usize + more as usize) & (DISTANCE_SLOTS - 1))]
@@ -809,10 +822,13 @@ impl Inflater {
                 to += (entry >> 8 & 3) as usize
                 continue
             }
-            let len = (entry >> 16) as usize +
+            let len = (entry >> 16 & 255) as usize +
+                3 +
                 ((bits.held & low_bits(entry & 31)) >> (entry >> 8 & 15)) as usize
             if entry & 31 > bits.count { fail self.stop(bits, to, Truncated) }
             bits.drop(entry & 31)?
+            self.out[..].write<u8>(to, (entry >> 24) as u8)
+            to += (entry >> 15 & 1) as usize
             var place = distances[(bits.held & 255) as usize]
             if place & LONGER != 0 {
                 let more = bits.held >> 8 & low_bits(place >> 8 & 15)
@@ -1012,5 +1028,37 @@ test "gzip data that arrives in pieces" {
         from.finish()
         var failed = false
         while !failed { failed = (try from.next_pushed()) is Err(Truncated) }
+    }
+}
+
+test "a letter and a copy of short codes" {
+    var seed = 5u64
+    for kinds in [2u64, 3, 5, 9] {
+        var text: Vec<u8> = []
+        while text.len < 5000 {
+            seed = seed *% 6364136223846793005 +% 1442695040888963407
+            let far = 1 + (seed >> 40) as usize % 3000
+            if far <= text.len {
+                for _ in 0..3 + (seed >> 56) as usize % 9 { text.push(text[text.len - far]) }
+            }
+            text.push(97 + ((seed >> 33) % kinds) as u8)
+        }
+        let packed = gzip(text)
+        expect (try gunzip(packed)) is Ok(got) && got == text
+        for size in [1usize, 40, 700] {
+            var from = GunzipStream.new()
+            var got: Vec<u8> = []
+            for part in packed.chunks(size) {
+                from.push(part)
+                while from.next_pushed()? is Some(more) && more.len > 0 { got.extend(more) }
+            }
+            from.finish()
+            while from.next_pushed()? is Some(more) && more.len > 0 { got.extend(more) }
+            expect got == text
+        }
+        for n in 0..60usize {
+            provide Alloc = Arena {}
+            expect (try gunzip(packed[..packed.len - 1 - n])) is Err(Truncated)
+        }
     }
 }
