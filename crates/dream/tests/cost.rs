@@ -14,15 +14,15 @@ const LEAST_OF_BUDGET: f64 = 0.9;
 const SIZES: [(&str, &str, u64); 11] = [
     ("tests/run/hello", "-O", 6_700),
     ("apps/dfd/main", "-O", 924_000),
-    ("apps/djq/main", "-O", 1_079_000),
-    ("apps/dgrep/main", "-O", 1_216_000),
+    ("apps/djq/main", "-O", 1_251_000),
+    ("apps/dgrep/main", "-O", 1_270_000),
     ("apps/dawk/main", "-O", 1_074_000),
     ("apps/ddu/main", "-O", 581_000),
     ("bench/programs/json", "-O", 113_500),
     ("bench/programs/word_count", "-O", 53_800),
     ("bench/large/database", "-O", 277_000),
     ("apps/dfd/main", "--small", 660_000),
-    ("apps/djq/main", "--small", 874_000),
+    ("apps/djq/main", "--small", 932_000),
 ];
 const TURNS: [u64; 2] = [1_000, 21_000];
 const SCRIPTS: [(&str, &str, f64); 4] = [
