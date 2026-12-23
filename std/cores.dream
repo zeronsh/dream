@@ -53,15 +53,16 @@ const PASSED_ON: u32 = 64
 const UNKNOWN_KIND: u32 = 31
 const RECORDS: usize = 32
 const KINDS: usize = 64
-const NEXT_REST_WORD: usize = 240
+const NEXT_REST_WORD: usize = 251
+const PREVIOUS_REST_WORD: usize = 252
 const GUARDED_AT_ONCE: usize = 16
 const LEAST_BATCH: usize = 1048576
 const PILE: usize = 256
 const MOST_STOLEN: usize = 32
 const REAPED_AT_ONCE: usize = 32
-const COUNT_SHIFT: usize = 48
+const COUNT_SHIFT: usize = usize.BITS as usize - 16
 const LONGEST_COUNT: usize = 65535
-const DONE_MASK: usize = 0xffff_ffff_ffff
+const DONE_MASK: usize = usize.MAX >> 16
 const HIGHEST_FD: usize = 1048576
 const LONGEST_STREAK: u32 = 32
 const LONGEST_WAIT: u64 = 100
@@ -2083,7 +2084,7 @@ fn next_at_rest(at: usize, kind: usize) -> ptr<usize>
 fn pack_at_rest(at: usize, kind: usize) -> ptr<usize>
     ensures lasting(result, 1)
 {
-    if kind < RECORDS { return block_at(at).add(NEXT_REST_WORD + 1) }
+    if kind < RECORDS { return block_at(at).add(PREVIOUS_REST_WORD) }
     int_to_ptr<usize>(addr_of(fiber_at(at).place().previous).address())
 }
 

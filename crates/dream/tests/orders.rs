@@ -104,7 +104,7 @@ fn what_std_does_without_locks_is_right_in_all_orders() {
         ("thread", 4),
         ("walk", 1),
         ("task", 3),
-        ("cores", 11),
+        ("cores", 15),
     ] {
         let (said, passed) = orders(&format!("std/{file}.dream"), &["--orders=60"]);
         assert!(passed && said.contains(" 0 failed"), "{file}\n{said}");
@@ -112,7 +112,7 @@ fn what_std_does_without_locks_is_right_in_all_orders() {
     }
 }
 
-const MISTAKES: [(&str, &str, &str, &str); 14] = [
+const MISTAKES: [(&str, &str, &str, &str); 17] = [
     (
         "sync",
         "if atomic_xchg(at, 0u32) == 2 {",
@@ -169,9 +169,27 @@ const MISTAKES: [(&str, &str, &str, &str); 14] = [
     ),
     (
         "cores",
-        "    take_turn(turn)\n    let (next, previous) = (m.peek().fiber.group_next, m.peek().fiber.group_previous)\n",
-        "    let (next, previous) = (m.peek().fiber.group_next, m.peek().fiber.group_previous)\n    take_turn(turn)\n",
-        "nothing orders the two",
+        "    var at = atomic_xchg(addr_of(p.place().done), 0usize) & DONE_MASK\n",
+        "    var at = atomic_load(addr_of(p.place().done)) & DONE_MASK\n    atomic_store(addr_of(p.place().done), 0usize)\n",
+        "",
+    ),
+    (
+        "cores",
+        "    atomic_store(addr_of(w.place().top), top + 1)\n",
+        "    atomic_publish(addr_of(w.place().top), top + 1)\n",
+        "all threads wait",
+    ),
+    (
+        "cores",
+        "    if !atomic_cas(slot, o.address(), 0usize).1 { return false }\n",
+        "    if atomic_load(slot) != o.address() { return false }\n    atomic_store(slot, 0usize)\n",
+        "",
+    ),
+    (
+        "cores",
+        "if before >> COUNT_SHIFT == 1 { unpark(owner) }",
+        "if before >> COUNT_SHIFT == 2 { unpark(owner) }",
+        "all threads wait",
     ),
     (
         "cores",
