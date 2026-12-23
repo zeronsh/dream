@@ -28,7 +28,7 @@ impl<'p> Ops<'p> {
                 let a: Vec<Ty> = a.iter().map(|t| fr.subst(*t)).collect();
                 self.constant(d, intern_tys(&a), ty)
             }
-            ExprKind::ConstParam(t) => self.const_ty(fr.subst(t)),
+            ExprKind::ConstParam(t) => self.const_param(fr.subst(t), ty),
             ExprKind::FnItem(d, a) => {
                 let a: Vec<Ty> = a.iter().map(|t| fr.subst(*t)).collect();
                 self.app(Key::Fn(d, intern_tys(&a)), &[], K::VAL)

@@ -1,0 +1,11 @@
+fn given<const N: i64>() -> i64
+    ensures result >= 0
+{
+    N
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{given<{ -5 }>()}")
+}

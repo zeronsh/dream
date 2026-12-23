@@ -299,6 +299,14 @@ impl<'p> Ops<'p> {
             _ => self.app(Key::Prim("const", n), &[], K::int(IntTy::Usize)),
         }
     }
+    pub fn const_param(&mut self, n: Ty, ty: Ty) -> T {
+        let kind = self.kind(ty);
+        match n.kind() {
+            TyKind::ConstInt(k) if kind == K::BOOL => Arena::boolean(k != 0),
+            TyKind::ConstInt(k) => self.ar.int(k),
+            _ => self.app(Key::Prim("const", n), &[], kind),
+        }
+    }
     pub fn fact(&mut self, f: T) {
         if f != Arena::TRUE && (self.bound.is_empty() || self.closed(f)) {
             self.side.push(f);

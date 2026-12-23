@@ -1,0 +1,25 @@
+fn chosen<const B: bool>(x: i64) -> i64
+    requires B || x > 3
+    ensures result > 3 || B
+{
+    if B { 0 } else { x }
+}
+
+fn letter<const C: char>() -> char
+    ensures result == C
+{
+    C
+}
+
+fn moved<const N: i8>(x: i64) -> i64
+    requires x >= 0 && x < 1000
+    ensures result >= -128
+{
+    x + N as i64
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{chosen<true>(1)} {chosen<false>(9)} {letter<{ 'q' }>()} {moved<{ -5 }>(2)}")
+}
