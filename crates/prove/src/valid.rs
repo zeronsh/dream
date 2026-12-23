@@ -238,13 +238,11 @@ impl<'p> Ops<'p> {
             vals.push(self.get(v, p));
         }
         let mut fr = self.frame(&Source { def, body, targs: args, requires: false, skip: 0, own_words: false }, &vals);
-        let needs = self.needs.take();
         let whole = Rc::new(fr.clone());
         for c in &body.requires {
-            let goal = self.eval(&mut fr, *c);
+            let goal = self.unasked(|o| o.eval(&mut fr, *c));
             out.push(Part { goal, from: Some(Clause::of(&whole, *c, Named::Value(path))), clause: body.exprs[*c].span, of: d, path });
         }
-        self.needs = needs;
     }
 }
 

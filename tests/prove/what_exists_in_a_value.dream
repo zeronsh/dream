@@ -1,0 +1,40 @@
+struct Run {
+    items: [i64]
+    at: usize
+
+    invariant items[at] > 0
+}
+
+ghost fn depth(r: Run, n: usize) -> usize
+    ensures result == n
+{
+    if n == 0 { 0 } else { depth(r, n - 1) + 1 }
+}
+
+fn told(items: [i64], at: usize) -> usize
+    ensures depth(Run { items, at }, 4) <= 4
+{
+    at
+}
+
+struct Kept {
+    items: [i64]
+    at: usize
+
+    invariant at < items.len
+    invariant items[at] > 0
+}
+
+ghost fn height(k: Kept, n: usize) -> usize
+    ensures result == n
+{
+    if n == 0 { 0 } else { height(k, n - 1) + 1 }
+}
+
+fn asked(items: [i64], at: usize) -> usize
+    ensures height(Kept { items, at }, 4) <= 4
+{
+    at
+}
+
+fn main() {}

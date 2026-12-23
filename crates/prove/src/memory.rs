@@ -1895,12 +1895,10 @@ impl<'p> Ops<'p> {
                 vals.push(self.get(v, p));
             }
             let mut fr = self.frame(&Source { def, body, targs: args, requires: false, skip: 0, own_words: false }, &vals);
-            let needs = self.needs.take();
             for c in &body.raw_requires {
-                let goal = self.eval(&mut fr, *c);
+                let goal = self.unasked(|o| o.eval(&mut fr, *c));
                 out.push((goal, def, *c));
             }
-            self.needs = needs;
             if self.memory.assuming {
                 for i in 0..self.field_count(t, 0) {
                     if matches!(self.field_ty(t, 0, i).kind(), TyKind::Ptr(_)) {

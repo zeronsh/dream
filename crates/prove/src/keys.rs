@@ -350,8 +350,11 @@ impl Digest<'_, '_> {
         if d.is_none() {
             return self.n(u32::MAX);
         }
-        self.h.hash(self.keys.paths[d.0 as usize]);
+        self.path(d);
         self.mentions.push(d);
+    }
+    fn path(&mut self, d: DefId) {
+        self.h.hash(self.keys.paths[d.0 as usize]);
     }
     fn ty(&mut self, t: Ty) {
         let s = self.keys.shape(t);
@@ -472,7 +475,10 @@ impl Digest<'_, '_> {
         self.ty(i.ty);
         let mut ms: Vec<(Symbol, DefId)> = i.methods.iter().map(|m| (*m.0, *m.1)).collect();
         ms.sort_by_key(|m| m.1);
-        self.methods(&ms);
+        match i.of {
+            ImplOf::Inherent => ms.iter().for_each(|m| self.path(m.1)),
+            _ => self.methods(&ms),
+        }
         for (s, t) in &i.assoc {
             self.sym(*s);
             self.ty(*t);

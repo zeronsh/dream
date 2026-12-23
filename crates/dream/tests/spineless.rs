@@ -6,18 +6,20 @@ fn example() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/spineless")
 }
 
-fn copied(name: &str) -> PathBuf {
-    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("spineless").join(name);
-    std::fs::create_dir_all(&folder).unwrap();
-    for file in example().read_dir().unwrap().map(|e| e.unwrap().path()).filter(|p| p.is_file() && p.extension().is_some_and(|e| e == "dream")) {
-        std::fs::copy(&file, folder.join(file.file_name().unwrap())).unwrap();
+fn place(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_TARGET_TMPDIR")).join("spineless").join(name)
+}
+
+fn copy_all(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in from.read_dir().unwrap().map(|e| e.unwrap()) {
+        let to = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() { copy_all(&entry.path(), &to) } else { drop(std::fs::copy(entry.path(), to).unwrap()) }
     }
-    folder
 }
 
 fn compiler(args: &[&str], program: &Path) -> (bool, String) {
-    let cache = Path::new(env!("CARGO_TARGET_TMPDIR")).join("spineless/proofs");
-    let ran = Command::new(env!("CARGO_BIN_EXE_dream")).env("DREAM_CACHE", cache).args(args).arg(program).output().unwrap();
+    let ran = Command::new(env!("CARGO_BIN_EXE_dream")).args(args).arg(program).output().unwrap();
     (ran.status.success(), String::from_utf8_lossy(&ran.stdout).into_owned() + &String::from_utf8_lossy(&ran.stderr))
 }
 
@@ -51,11 +53,15 @@ const BROKEN: &[(&str, &str, &str)] = &[
 
 #[test]
 fn a_mistake_in_the_engine_is_not_proven() {
-    let (passed, told) = compiler(&["check"], &copied("right").join("main.dream"));
+    let right = place("right");
+    let _ = std::fs::remove_dir_all(place(""));
+    copy_all(&example(), &right);
+    let (passed, told) = compiler(&["check"], &right.join("main.dream"));
     assert!(passed, "{told}");
     let wrong = par_map(BROKEN.len(), 1, |i| {
         let (file, from, to) = BROKEN[i];
-        let folder = copied(&format!("broken{i}"));
+        let folder = place(&format!("broken{i}"));
+        copy_all(&right, &folder);
         let text = std::fs::read_to_string(folder.join(file)).unwrap();
         assert!(text.contains(from), "the example has changed: {from}");
         std::fs::write(folder.join(file), text.replacen(from, to, 1)).unwrap();

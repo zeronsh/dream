@@ -56,6 +56,21 @@ fn only_changed_functions_are_proven_again() {
 }
 
 #[test]
+fn a_method_is_no_part_of_what_its_neighbours_say() {
+    let text = |step: &str, left: &str| {
+        format!("struct Shelf {{\n    items: [usize; 9]\n    at: usize\n}}\nimpl Shelf {{\n    ghost fn has_room(self) -> bool {{ {left} }}\n    fn step(self) -> usize {{ {step} }}\n    fn pick(self) -> usize\n        requires self.has_room()\n    {{\n        self.items[self.at]\n    }}\n}}\nfn main() {{ let _ = Shelf {{ items: [0; 9], at: 1 }}.pick() }}\n")
+    };
+    let cache = Memory::default();
+    let proven = |t: String| {
+        proven(&cache, &t).unwrap();
+        cache.counts()
+    };
+    let (_, all) = proven(text("self.at ^ 1", "self.at < 9"));
+    assert_eq!(proven(text("self.at ^ 2", "self.at < 9")), (all - 1, all + 1));
+    assert_eq!(proven(text("self.at ^ 1", "self.at < 8")), (all - 3, all + 4));
+}
+
+#[test]
 fn clauses_of_an_endless_loop_belong_to_its_proof() {
     let text = |bound: &str| format!("fn main() {{\n    var i = 0u32\n    loop\n        invariant i <= {bound}\n        decreases 9 - i\n    {{\n        if i == 9 {{ break }}\n        i += 1\n    }}\n}}\n");
     let cache = Memory::default();
