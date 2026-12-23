@@ -83,6 +83,12 @@ fn main(args: [str]) needs Out, Io, Alloc {
             let (a, b) = Io.both(|| wait(1), || wait(5))
             Out.println("{a} {b}")
         }
+        "holes" => {
+            var kept: Map<i64, str> = Map.new()
+            for i in 0..40i64 { kept.insert(i, "text") }
+            for i in 0..40i64 { if i % 16 != 5 { kept.remove(i) } }
+            Out.println("{limits[kept.len]}")
+        }
         _ => {
             let n = which.to_i64() else { panic("`{which}` is no number") }
             Out.println("{n * i64.MAX}")

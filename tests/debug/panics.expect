@@ -81,14 +81,14 @@ in main(args = [".dream/run/panics", "both"]) at panics.dream:83:26
   which = "both", limits = [10, 20]
 --- exit status 101
 $ run panics.dream 2
-panic: integer overflow at panics.dream:88:27
-in main(args = [".dream/run/panics", "2"]) at panics.dream:88:27
+panic: integer overflow at panics.dream:94:27
+in main(args = [".dream/run/panics", "2"]) at panics.dream:94:27
     Out.println("{n * i64.MAX}")
   which = "2", limits = [10, 20], n = 2
 --- exit status 101
 $ run panics.dream x
-panic: `x` is no number at panics.dream:87:43
-in main(args = [".dream/run/panics", "x"]) at panics.dream:87:43
+panic: `x` is no number at panics.dream:93:43
+in main(args = [".dream/run/panics", "x"]) at panics.dream:93:43
     let n = which.to_i64() else { panic("`{which}` is no number") }
   which = "x", limits = [10, 20]
 --- exit status 101
@@ -102,4 +102,11 @@ in apply at panics.dream:35:35
 in apply<usize,_closure#0_in_main>
 in main at panics.dream:65:34
     "index" => Out.println("{apply([1usize, 5, 0], |i| limits[i] + 3)}"),
+--- exit status 101
+$ run panics.dream holes
+panic: index out of bounds at panics.dream:90:27
+  the index is 3, the length is 2
+in main(args = [".dream/run/panics", "holes"]) at panics.dream:90:27
+    Out.println("{limits[kept.len]}")
+  which = "holes", limits = [10, 20], kept = {5: "text", 21: "text", 37: "text"}
 --- exit status 101

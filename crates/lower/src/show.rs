@@ -9,6 +9,9 @@ const MOST_TEXT: usize = 80;
 const MOST_NESTED: usize = 4;
 const DEEPEST: u32 = 4;
 const LARGEST: u64 = 1 << 40;
+const GROUP: u64 = 16;
+const PLACES_IN_A_ROW: u64 = 32;
+const ROW_BYTES: u64 = 8;
 
 pub trait Memory {
     fn read(&self, at: u64, into: &mut [u8]) -> bool;
@@ -221,32 +224,31 @@ impl Shower<'_> {
     }
 
     fn map(&self, args: &[Ty], lay: Lay, at: u64, depth: u32, out: &mut String) -> Option<()> {
-        let (tags, slots, mask, len) = (self.part_word(lay, at, "tags")?, self.part(lay, at, "slots")?, self.part_word(lay, at, "mask")?, self.part_word(lay, at, "len")?);
-        if len > LARGEST || mask > LARGEST {
+        let [tags, mask, len, end] = [self.part_word(lay, at, "tags")?, self.part_word(lay, at, "mask")?, self.part_word(lay, at, "len")?, self.part_word(lay, at, "end")?];
+        let slots = self.part(lay, at, "slots")?;
+        if end > LARGEST || mask > LARGEST || len > end {
             return None;
         }
         let TyKind::Ptr(slot) = slots.0.ty.kind() else { return None };
         let (slot, first) = (self.cx.layout(slot), self.word(slots.1)?);
+        let rows = tags + (mask + GROUP) * 5 + ROW_BYTES;
         let mut found = vec![];
-        let mut at = 0;
-        while len > 0 && at <= mask && found.len() < 64.min(len as usize) {
-            let mut group = [0; 256];
-            let n = group.len().min((mask + 1 - at) as usize);
-            if !self.memory.read(tags + at, &mut group[..n]) {
-                return None;
+        for place in 0..end {
+            if found.len() == 64.min(len as usize) {
+                break;
             }
-            for (i, _) in group[..n].iter().enumerate().filter(|t| *t.1 < 0x80) {
-                let here = first + (at + i as u64) * slot.size;
-                let (key, value) = (self.part(slot, here, "key")?, self.part(slot, here, "value")?);
-                let mut text = String::new();
-                self.value(key.0, key.1, depth + 1, &mut text)?;
-                if !value.0.zero() {
-                    text += ": ";
-                    self.value(value.0, value.1, depth + 1, &mut text)?;
-                }
-                found.push(text);
+            if len < end && mask != 0 && self.number(rows + place / PLACES_IN_A_ROW * ROW_BYTES, 4)? >> (place % PLACES_IN_A_ROW) & 1 == 1 {
+                continue;
             }
-            at += n as u64;
+            let here = first + place * slot.size;
+            let (key, value) = (self.part(slot, here, "key")?, self.part(slot, here, "value")?);
+            let mut text = String::new();
+            self.value(key.0, key.1, depth + 1, &mut text)?;
+            if !value.0.zero() {
+                text += ": ";
+                self.value(value.0, value.1, depth + 1, &mut text)?;
+            }
+            found.push(text);
         }
         found.sort_by(|a, b| (a.len(), a).cmp(&(b.len(), b)));
         let _ = args;

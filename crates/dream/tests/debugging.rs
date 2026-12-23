@@ -144,7 +144,7 @@ fn a_program_is_shrunk_while_it_fails_the_same_way() {
     std::fs::copy(cases().join("tests.dream"), dir.join("tests.dream")).unwrap();
     let unknown = ran(&dir, "reduce big.dream -o small.dream -- dream check big.dream");
     let small = std::fs::read_to_string(dir.join("small.dream")).unwrap();
-    assert!(small.lines().count() == 3 && small.contains("withdrawn") && unknown.contains("91 lines became 3 in "), "{small}{unknown}");
+    assert!(small.lines().count() == 3 && small.contains("withdrawn") && unknown.contains("97 lines became 3 in "), "{small}{unknown}");
     assert_eq!(std::fs::read_to_string(dir.join("big.dream")).unwrap(), text);
     let said = ran(&dir, "reduce tests.dream --says 1:21 -- dream check tests.dream");
     assert!(said.contains("does not contain the text"), "{said}");
