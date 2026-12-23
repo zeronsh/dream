@@ -1,5 +1,6 @@
 use dream_base::Span;
-use dream_ir::{Block, FuncId, GlobalId, SigId, TrapCode, Type};
+pub use dream_ir::nest::Label;
+use dream_ir::{FuncId, GlobalId, SigId, TrapCode, Type};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Code(pub u32);
@@ -34,12 +35,6 @@ pub struct Var(pub u32);
 pub enum Fun {
     Module(FuncId),
     Helper(u8),
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Label {
-    After(Block),
-    Loop(Block),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]

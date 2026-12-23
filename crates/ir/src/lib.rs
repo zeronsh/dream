@@ -7,6 +7,7 @@ pub mod entries;
 pub mod floats;
 pub mod foreign;
 pub mod legalize;
+pub mod nest;
 pub mod parse;
 pub mod passed;
 pub mod print;

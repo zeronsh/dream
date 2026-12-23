@@ -1,169 +1,76 @@
-use crate::code::{Label, Op};
+use crate::code::Op;
 use crate::locals::Locals;
 use crate::op::*;
 use crate::select::{Body, End, Piece};
 use dream_ir::cfg::{Cfg, Loops};
-use dream_ir::{Block, Function};
+use dream_ir::Block;
+use dream_ir::nest::{Label, Nesting, Plan, nest};
 use dream_base::Span;
 use std::collections::HashSet;
-
-struct Shaper<'a> {
-    body: &'a mut Body,
-    cfg: &'a Cfg,
-    loops: &'a Loops,
-    under: Vec<Vec<Block>>,
-    joins: Vec<bool>,
-    children: Vec<Vec<Block>>,
-    tables: Vec<Vec<Label>>,
-}
 
 pub struct Shaped {
     pub ops: Vec<Op>,
     pub tables: Vec<Vec<Label>>,
 }
 
-pub fn shape(body: &mut Body, cfg: &Cfg, loops: &Loops) -> Shaped {
-    let n = body.pieces.len();
-    let mut s = Shaper { body, cfg, loops, under: vec![vec![]; n], joins: vec![false; n], children: vec![vec![]; n], tables: vec![] };
-    s.plan();
-    let mut ops = vec![];
-    let falls = s.tree(Function::ENTRY, None, &mut ops);
-    if falls {
-        ops.push(Op::Plain(unreachable_));
-    }
-    Shaped { ops, tables: s.tables }
+struct Writer<'a> {
+    body: &'a mut Body,
+    tables: Vec<Vec<Label>>,
 }
 
-impl Shaper<'_> {
-    fn is_back(&self, from: Block, to: Block) -> bool {
-        self.cfg.order[to] <= self.cfg.order[from]
+pub fn shape(body: &mut Body, cfg: &Cfg, loops: &Loops) -> Shaped {
+    let ends = |b: Block| match body.pieces[b].as_ref().map(|p| &p.end) {
+        Some(End::Table(list, other)) => list.iter().chain([other]).copied().collect(),
+        _ => vec![],
+    };
+    let plan = Plan::new(cfg, loops, ends);
+    let mut ops = vec![];
+    let mut w = Writer { body, tables: vec![] };
+    if nest(plan, &mut w, &mut ops) {
+        ops.push(Op::Plain(unreachable_));
     }
-    fn plan(&mut self) {
-        for &b in &self.cfg.rpo {
-            let forward = self.cfg.preds[b].iter().filter(|p| !self.is_back(**p, b)).count();
-            self.joins[b.0 as usize] |= forward > 1;
-            if let Some(End::Table(list, other)) = self.body.pieces[b].as_ref().map(|p| &p.end) {
-                list.iter().chain([other]).filter(|t| self.cfg.order[**t] > self.cfg.order[b]).for_each(|t| self.joins[t.0 as usize] = true);
-            }
-        }
-        for &b in self.cfg.rpo.iter().skip(1) {
-            let above = self.cfg.idom[b];
-            let mut outermost = None;
-            let mut l = self.loops.of[above];
-            while l.is_some() {
-                if !self.loops.contains(l, b) {
-                    outermost = Some(l);
-                }
-                l = self.loops.loops[l].parent;
-            }
-            if let Some(l) = outermost {
-                self.joins[b.0 as usize] = true;
-                self.under[self.loops.loops[l].header.0 as usize].push(b);
-            } else {
-                self.children[above.0 as usize].push(b);
-            }
-        }
-    }
+    Shaped { ops, tables: w.tables }
+}
 
-    fn tree(&mut self, b: Block, fall: Option<Block>, out: &mut Vec<Op>) -> bool {
-        let mut outside = std::mem::take(&mut self.under[b.0 as usize]);
-        let is_loop = self.cfg.preds[b].iter().any(|p| self.is_back(*p, b));
-        let mut inside: Vec<Block> = std::mem::take(&mut self.children[b.0 as usize]).into_iter().filter(|c| self.joins[c.0 as usize]).collect();
-        if !is_loop {
-            outside.append(&mut inside);
-        }
-        self.wrapped(outside, fall, out, |s, fall, out| {
-            if !is_loop {
-                return s.own(b, fall, out);
-            }
-            out.push(Op::Loop(Label::Loop(b)));
-            let falls = s.wrapped(inside, fall, out, |s, fall, out| s.own(b, fall, out));
-            out.push(Op::End);
-            falls
-        })
-    }
-
-    fn wrapped(&mut self, mut joins: Vec<Block>, fall: Option<Block>, out: &mut Vec<Op>, first: impl FnOnce(&mut Self, Option<Block>, &mut Vec<Op>) -> bool) -> bool {
-        joins.sort_by_key(|j| self.cfg.order[*j]);
-        joins.iter().rev().for_each(|j| out.push(Op::Block(Label::After(*j))));
-        let mut falls = first(self, joins.first().copied().or(fall), out);
-        for (k, &j) in joins.iter().enumerate() {
-            out.push(Op::End);
-            falls = self.tree(j, joins.get(k + 1).copied().or(fall), out);
-        }
-        falls
-    }
-
-    fn own(&mut self, b: Block, fall: Option<Block>, out: &mut Vec<Op>) -> bool {
-        let piece = self.body.pieces[b].take().expect("a block is placed once");
-        out.extend_from_slice(&piece.ops);
-        match piece.end {
-            End::Leave => false,
-            End::Jump(t) => self.go(b, t, fall, out),
-            End::Table(list, other) => {
-                let labels = list.iter().chain([&other]).map(|t| self.label(b, *t)).collect();
-                self.tables.push(labels);
-                out.push(Op::Table(self.tables.len() as u32 - 1));
-                false
-            }
-            End::Branch(yes, no) => self.branch(b, yes, no, fall, out),
-        }
-    }
-    fn label(&self, from: Block, to: Block) -> Label {
-        if self.is_back(from, to) { Label::Loop(to) } else { Label::After(to) }
-    }
-    fn has_label(&self, from: Block, to: Block) -> bool {
-        self.is_back(from, to) || self.joins[to.0 as usize]
-    }
-    fn go(&mut self, from: Block, to: Block, fall: Option<Block>, out: &mut Vec<Op>) -> bool {
-        if !self.has_label(from, to) {
-            return self.tree(to, fall, out);
-        }
-        if fall == Some(to) && !self.is_back(from, to) {
-            return true;
-        }
-        out.push(Op::Br(self.label(from, to)));
-        false
-    }
-    fn through(&self, from: Block, side: Block) -> Block {
+impl Writer<'_> {
+    fn through(&self, p: &Plan, from: Block, side: Block) -> Block {
         match &self.body.pieces[side] {
-            Some(Piece { ops, end: End::Jump(to) }) if !self.has_label(from, side) && self.has_label(side, *to) && ops.iter().all(|op| matches!(op, Op::At(_))) => *to,
+            Some(Piece { ops, end: End::Jump(to) }) if !p.has_label(from, side) && p.has_label(side, *to) && ops.iter().all(|op| matches!(op, Op::At(_))) => *to,
             _ => side,
         }
     }
-    fn branch(&mut self, b: Block, yes: Block, no: Block, fall: Option<Block>, out: &mut Vec<Op>) -> bool {
-        let (yes, no) = (self.through(b, yes), self.through(b, no));
+    fn branch(&mut self, p: &mut Plan, b: Block, yes: Block, no: Block, fall: Option<Block>, out: &mut Vec<Op>) -> bool {
+        let (yes, no) = (self.through(p, b, yes), self.through(p, b, no));
         if yes == no {
             out.push(Op::Plain(drop));
-            return self.go(b, yes, fall, out);
+            return p.go(self, b, yes, fall, out);
         }
-        let falls_to = |s: &Self, t: Block| fall == Some(t) && !s.is_back(b, t);
-        match (self.has_label(b, yes), self.has_label(b, no)) {
-            (true, _) if !falls_to(self, yes) => {
-                out.push(Op::BrIf(self.label(b, yes)));
-                self.go(b, no, fall, out)
+        match (p.has_label(b, yes), p.has_label(b, no)) {
+            (true, _) if !p.falls_to(b, yes, fall) => {
+                out.push(Op::BrIf(p.label(b, yes)));
+                p.go(self, b, no, fall, out)
             }
-            (_, true) if !falls_to(self, no) => {
+            (_, true) if !p.falls_to(b, no, fall) => {
                 invert(out);
-                out.push(Op::BrIf(self.label(b, no)));
-                self.go(b, yes, fall, out)
+                out.push(Op::BrIf(p.label(b, no)));
+                p.go(self, b, yes, fall, out)
             }
             (true, _) => {
                 invert(out);
                 out.push(Op::If);
-                self.tree(no, fall, out);
+                p.tree(self, no, fall, out);
                 out.push(Op::End);
                 true
             }
             (_, true) => {
                 out.push(Op::If);
-                self.tree(yes, fall, out);
+                p.tree(self, yes, fall, out);
                 out.push(Op::End);
                 true
             }
             _ => {
                 let (mut first, mut second) = (vec![], vec![]);
-                let mut falls = [self.tree(yes, fall, &mut first), self.tree(no, fall, &mut second)];
+                let mut falls = [p.tree(self, yes, fall, &mut first), p.tree(self, no, fall, &mut second)];
                 if falls[0] && !falls[1] {
                     invert(out);
                     std::mem::swap(&mut first, &mut second);
@@ -181,6 +88,34 @@ impl Shaper<'_> {
                 out.push(Op::End);
                 true
             }
+        }
+    }
+}
+
+impl Nesting for Writer<'_> {
+    type Out = Vec<Op>;
+    fn open(&mut self, label: Label, out: &mut Vec<Op>) {
+        out.push(if let Label::Loop(_) = label { Op::Loop(label) } else { Op::Block(label) });
+    }
+    fn close(&mut self, out: &mut Vec<Op>) {
+        out.push(Op::End);
+    }
+    fn go(&mut self, label: Label, out: &mut Vec<Op>) {
+        out.push(Op::Br(label));
+    }
+    fn own(&mut self, p: &mut Plan, b: Block, fall: Option<Block>, out: &mut Vec<Op>) -> bool {
+        let piece = self.body.pieces[b].take().expect("a block is placed once");
+        out.extend_from_slice(&piece.ops);
+        match piece.end {
+            End::Leave => false,
+            End::Jump(t) => p.go(self, b, t, fall, out),
+            End::Table(list, other) => {
+                let labels = list.iter().chain([&other]).map(|t| p.label(b, *t)).collect();
+                self.tables.push(labels);
+                out.push(Op::Table(self.tables.len() as u32 - 1));
+                false
+            }
+            End::Branch(yes, no) => self.branch(p, b, yes, no, fall, out),
         }
     }
 }
