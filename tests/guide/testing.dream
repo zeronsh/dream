@@ -1,0 +1,74 @@
+use std.orders.every_order
+use std.sync.Atomic
+use std.thread.threads
+
+fn encode(bytes: [u8]) -> Vec<(u8, u8)>
+    needs Alloc
+{
+    var runs: Vec<(u8, u8)> = []
+    for b in bytes {
+        let last = runs.pop().or((0, b))
+        if last.1 == b && last.0 < 255 {
+            runs.push((last.0 + 1, b))
+        } else {
+            runs.push(last)
+            runs.push((1, b))
+        }
+    }
+    runs
+}
+
+fn decode(runs: [(u8, u8)]) -> Vec<u8>
+    needs Alloc
+{
+    var bytes: Vec<u8> = []
+    for (count, b) in runs { for _ in 0..count { bytes.push(b) } }
+    bytes
+}
+
+@case([7, 7, 7, 9])
+test "what is encoded comes back"(bytes: [u8]) {
+    let runs = encode(bytes)
+    expect decode(runs) == bytes
+    for pair in runs.windows(2) { expect pair[0].1 != pair[1].1 || pair[0].0 == 255 }
+}
+
+@derive(Clone, Debug, Sample)
+enum Step {
+    Push(i16)
+    Pop
+}
+
+test "a vector is a stack"(steps: [Step], more: i16)
+    requires steps.len < 50
+{
+    var items: Vec<i16> = []
+    var depth = 0usize
+    for step in steps {
+        match step {
+            Push(n) => { items.push(n); depth += 1 }
+            Pop => { items.pop(); depth = depth -| 1 }
+        }
+    }
+    items.push(more)
+    expect items.len == depth + 1 && items.pop() == Some(more)
+}
+
+test "the text is there when the sign is seen" {
+    every_order(|| {
+        let (text, sign) = (Atomic.new(0), Atomic.new(0))
+        threads(|t| {
+            t.start(|| {
+                text.put(7)
+                sign.publish(1)
+            })
+            if sign.observe() == 1 { expect text.peek() == 7 }
+        })
+    })
+}
+
+fn main()
+    needs Out, Alloc
+{
+    for (count, b) in encode(b"aaab") { Out.println("{count} x {b as char}") }
+}

@@ -549,6 +549,9 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
     if o.fuzz as u8 + o.orders as u8 + o.coverage as u8 > 1 {
         return Err("`--fuzz`, `--orders` and `--coverage` are three different ways to run the tests: choose one".into());
     }
+    if o.target.is_wasm() && (o.fuzz || o.orders || o.coverage) {
+        return Err("`--fuzz`, `--orders` and `--coverage` need a program that runs here, not one for WebAssembly".into());
+    }
     if o.coverage && (o.engine == Engine::Interpreter || o.target.os == Os::Windows) {
         return Err("`--coverage` needs a program that runs here: it knows neither `--interp` nor Windows".into());
     }
