@@ -567,3 +567,49 @@ fn a_place_becomes_a_number_without_a_narrower_counter_where_the_machine_can() {
     assert!(narrow.contains(&Type::I32), "{narrow:?}");
     assert!(!wide.is_empty() && wide.iter().all(|t| *t == Type::I64), "{wide:?}");
 }
+
+#[test]
+fn arms_of_a_match_are_computed_side_by_side() {
+    let m = parse::parse_module(include_str!("loops/arms.ir")).unwrap();
+    for cpu in ["x86-64-v3", "znver5"] {
+        for id in m.bodies.ids() {
+            let name = &m.decls[id].name;
+            let mut f = m.bodies[id].clone().unwrap();
+            dream_opt::loops::optimize_for(&mut f, &m, Cpu::named(cpu).unwrap());
+            f.compact();
+            let chosen = f.insts.iter().any(|i| matches!(i.op, dream_ir::Inst::Select(c, ..) if f.ty(c).is_vector()));
+            assert!(chosen, "@{name} for {cpu}:\n{}", print::function(Some(&m), name, &f));
+        }
+    }
+}
+
+#[test]
+fn a_field_is_read_with_its_word_only_where_the_whole_word_is_readable() {
+    let text = |readable: u32| format!("func @f(v0: ptr readonly nonnull deref {readable}) -> i32 {{
+b0:
+  v1 = iconst.i64 0
+  v2 = iconst.i64 1
+  v3 = iconst.i64 64
+  v4 = iconst.i32 0
+  jump b1(v1, v4)
+b1(v5: i64, v6: i32):
+  v7 = addr v0 + v5 * 12 + 0
+  v8 = load.i8 v7 + 0 align 1
+  v9 = zext.i32 v8
+  v10 = xor v6, v9
+  v11 = add v5, v2
+  v12 = cmp.ult v11, v3
+  br v12, b1(v11, v10), b2
+b2:
+  ret v10
+}}
+");
+    for (readable, whole) in [(12 * 63 + 1, false), (12 * 63 + 3, false), (12 * 63 + 4, true)] {
+        let m = parse::parse_module(&text(readable)).unwrap();
+        let mut f = m.bodies.iter().flatten().next().unwrap().clone();
+        dream_opt::loops::optimize_for(&mut f, &m, Cpu::named("znver5").unwrap());
+        f.compact();
+        let words = f.insts.iter().any(|i| matches!(i.op, dream_ir::Inst::Load(ty, ..) if ty.scalar_bytes() == 4));
+        assert_eq!(words, whole, "{readable} bytes are readable:\n{}", print::function(Some(&m), "f", &f));
+    }
+}

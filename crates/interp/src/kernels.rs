@@ -48,6 +48,9 @@ pub fn generate(seed: u64) -> Case {
     if seed % 32 == 6 {
         return crate::longest::generate(seed);
     }
+    if seed % 16 == 10 {
+        return crate::arms::generate(seed);
+    }
     let mut r = Rng::new(seed ^ 0x6b65_726e);
     let floats = r.chance(40);
     let narrow = r.chance(50);

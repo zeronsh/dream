@@ -1601,7 +1601,9 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
         match *op {
             Inst::Bin(BinOp::Mul, x, y) | Inst::Ck(CkOp::UMul | CkOp::SMul, x, y) if f.ty(v) == Type::I64 => {
                 let flagged = p.flagged.iter().any(|i| f.insts[*i].first == v);
-                if !flagged && [x, y].iter().all(|o| self.s.range(*o, false).1 < 1 << 32) {
+                let known = f.as_iconst(x).is_some() || f.as_iconst(y).is_some();
+                let told = flagged && matches!(op, Inst::Ck(CkOp::UMul, ..)) && !known;
+                if told || !flagged && [x, y].iter().all(|o| self.s.range(*o, false).1 < 1 << 32) {
                     p.halves.insert(v);
                 }
             }

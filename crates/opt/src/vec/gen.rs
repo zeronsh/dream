@@ -552,7 +552,8 @@ impl Gen<'_> {
         if let Some(m) = self.edge_masks.get(&(q, b, w)) {
             return m.clone();
         }
-        let base = self.block_mask(q, w);
+        let base = self.settled_above(q, b);
+        let base = self.block_mask(base, w);
         let m = match self.f.blocks[q].term {
             Term::Br { cond, then, els, .. } if then.block != els.block && self.n.loops.contains(self.p.l, then.block) && self.n.loops.contains(self.p.l, els.block) => {
                 let c = self.mask(cond, w);
@@ -571,8 +572,42 @@ impl Gen<'_> {
         self.edge_masks.insert((q, b, w), m.clone());
         m
     }
+    fn asked_for(&self, q: Block, to: Block, when: bool) -> Option<(Value, i64)> {
+        let Term::Br { cond, then, els, .. } = self.f.blocks[q].term else { return None };
+        let Some(Inst::Cmp(cc @ (Cc::Eq | Cc::Ne), x, key)) = self.f.def_inst(cond) else { return None };
+        (then.block != els.block && (then.block == to) == (when == (cc == Cc::Eq))).then_some((x, self.f.as_iconst(key)?))
+    }
+    fn settled_above(&self, q: Block, b: Block) -> Block {
+        let Some((x, key)) = self.asked_for(q, b, true) else { return q };
+        let mut at = q;
+        while at != self.p.shape.header
+            && let [from] = self.n.cfg.preds[at][..]
+            && self.asked_for(from, at, false).is_some_and(|(y, other)| y == x && other != key)
+        {
+            at = from;
+        }
+        at
+    }
+    fn arrivals(&self, b: Block) -> Vec<Block> {
+        let mut preds = self.n.cfg.preds[b].to_vec();
+        let conditions = |q: Block| {
+            let (mut at, mut n) = (self.settled_above(q, b), matches!(self.f.blocks[q].term, Term::Br { .. }) as u32);
+            while at != self.p.shape.header {
+                match (self.p.same_mask.get(&at), &self.n.cfg.preds[at][..]) {
+                    (Some(d), _) => at = *d,
+                    (None, [from]) => (at, n) = (self.settled_above(*from, at), n + 1),
+                    _ => return u32::MAX,
+                }
+            }
+            n
+        };
+        if let Some(k) = (0..preds.len()).rev().max_by_key(|k| conditions(preds[*k])) {
+            preds.swap(0, k);
+        }
+        preds
+    }
     fn blend(&mut self, b: Block, k: u32) -> Parts {
-        let preds = self.n.cfg.preds[b].to_vec();
+        let preds = self.arrivals(b);
         let w = self.f.ty(self.f.blocks[b].params[k as usize]).scalar_bytes();
         let args: Vec<Value> = preds.iter().map(|q| edge_args(self.f, *q, b)[k as usize]).collect();
         let mut acc = self.vec(args[0]);
@@ -587,7 +622,7 @@ impl Gen<'_> {
         acc
     }
     fn blend_mask(&mut self, b: Block, k: u32, w: u32) -> Parts {
-        let preds = self.n.cfg.preds[b].to_vec();
+        let preds = self.arrivals(b);
         let args: Vec<Value> = preds.iter().map(|q| edge_args(self.f, *q, b)[k as usize]).collect();
         let mut acc = self.mask(args[0], w);
         for j in 1..preds.len() {
@@ -900,10 +935,15 @@ impl Gen<'_> {
             }
             Inst::Bin(BinOp::Mul, a, b) | Inst::Ck(CkOp::UMul | CkOp::SMul, a, b) if self.p.halves.contains(&self.f.insts[i].first) => {
                 let low = self.splat_const(ty, lanes, u32::MAX as i64);
-                self.lanewise(&[a, b], |g, x| {
+                let r = self.lanewise(&[a, b], |g, x| {
                     let (x, y) = (g.ins(Inst::Bin(BinOp::And, x[0], low)), g.ins(Inst::Bin(BinOp::And, x[1], low)));
                     g.ins(Inst::Bin(BinOp::Mul, x, y))
-                })
+                });
+                if let (Inst::Ck(o, ..), true) = (op, self.p.flagged.contains(&i)) {
+                    let (a, b) = (self.vec(a), self.vec(b));
+                    self.flag_overflow(i, o, ty, &a, &b, &r);
+                }
+                r
             }
             Inst::Bin(_, a, b) | Inst::Ck(_, a, b) if let Some(how) = self.p.products.get(&self.f.insts[i].first) => super::slim::product(self, a, b, *how),
             Inst::Bin(o, a, b) => self.lanewise(&[a, b], |g, x| g.ins(Inst::Bin(o, x[0], x[1]))),

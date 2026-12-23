@@ -111,6 +111,10 @@ pub fn main(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu) -> bool {
             c = true;
             canon::simplify(f, k);
         }
+        if crate::vec::arms::spread(f, k, m, cpu) {
+            c = true;
+            canon::simplify(f, k);
+        }
         c |= crate::vec::open_nests(f, k, m, cpu);
         let nested = crate::vec::outer::run(f, k, m, cpu);
         let v = crate::vec::run(f, k, m, cpu);

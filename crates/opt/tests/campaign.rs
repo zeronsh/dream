@@ -219,3 +219,19 @@ fn chosen_seeds_survive_every_single_pass() {
         optimize(&mut m, &Opts { verify: true, validate: Some(&step), ..Opts::from_env() });
     }
 }
+
+#[test]
+fn generated_loops_with_arms_are_computed_in_vectors() {
+    let (mut wide, mut trapped, mut returned) = (0, 0, 0);
+    let cpu = dream_cpu::Cpu::named("znver5").unwrap();
+    for seed in 0..600 {
+        let case = dream_interp::arms::generate(seed);
+        let Ok(before) = well_defined(&case) else { continue };
+        let mut m = case.module.clone();
+        optimize(&mut m, &Opts { verify: true, cpu, ..Opts::default() });
+        wide += m.bodies.iter().flatten().any(|f| f.insts.iter().any(|i| matches!(i.op, dream_ir::Inst::Select(c, ..) if f.ty(c).is_vector()))) as u32;
+        trapped += matches!(before.outcome, dream_interp::Outcome::Trapped(..)) as u32;
+        returned += matches!(before.outcome, dream_interp::Outcome::Returned(_)) as u32;
+    }
+    assert!(wide > 200 && trapped > 60 && returned > 300, "{wide} in vectors, {trapped} trapped, {returned} returned");
+}

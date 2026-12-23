@@ -611,6 +611,7 @@ fn vector_cost<'a>(cpu: &'a Cpu, f: &Function, p: &Plan, vf: u32, bytes: u32) ->
                     }
                 } else if p.halves.contains(&v) {
                     r.vector(Kind::VMulWide, r.split(vf, 8));
+                    r.alu(if p.flagged.contains(&i) { 3.0 * r.split(vf, 8) } else { 0.0 });
                 } else if p.small.contains_key(&v) && !p.converts_directly() {
                     r.alu(r.split(vf, 8));
                     r.vector(Kind::FAdd, r.split(vf, 8));
