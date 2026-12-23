@@ -1,0 +1,620 @@
+use look.{
+    LIMIT, Look, PULL, Part, Place, Span, WIDEST, frame, is_line, less_is_less, pulled, shift, span,
+    within
+}
+use parts.{
+    MUCH, PARTS, a_kid_is_done, a_kid_is_later, after_its_end, all_sizes, is_kid, is_tree,
+    it_is_small, many, no_kid_yet, the_next_is_a_kid, the_same_kids, total
+}
+
+pub const NARROW: i64 = 0 - LIMIT
+
+pub ghost fn spread(parts: [Part], wide: bool, size: [i64], p: usize, t: i64, q: usize) -> i64
+    requires q <= parts.len && all_sizes(size, parts.len) && NARROW <= t && t <= LIMIT + 1
+{
+    if q == 0 {
+        0
+    } else {
+        spread(parts, wide, size, p, t, q - 1) + if is_kid(parts, p, q - 1) {
+            pulled(size[q - 1], span(parts[q - 1].look, wide), t)
+        } else {
+            0
+        }
+    }
+}
+
+ghost fn nobody_takes(parts: [Part], wide: bool, size: [i64], p: usize, t: i64, a: usize, b: usize)
+    requires a <= b && b <= parts.len && all_sizes(size, parts.len) && NARROW <= t && t <= LIMIT + 1
+    requires forall x in a..b: !is_kid(parts, p, x)
+    ensures spread(parts, wide, size, p, t, b) == spread(parts, wide, size, p, t, a)
+{
+    if a < b { nobody_takes(parts, wide, size, p, t, a, b - 1) }
+}
+
+ghost fn a_kid_takes(parts: [Part], wide: bool, size: [i64], p: usize, t: i64, q: usize)
+    requires is_tree(parts) &&
+        all_sizes(size, parts.len) &&
+        NARROW <= t &&
+        t <= LIMIT + 1 &&
+        p < parts.len &&
+        p < q &&
+        q < parts[p].end as usize &&
+        is_kid(parts, p, q)
+    ensures spread(parts, wide, size, p, t, parts[q].end as usize) ==
+        spread(parts, wide, size, p, t, q) + pulled(size[q], span(parts[q].look, wide), t)
+{
+    assert forall x in q + 1..parts[q].end as usize: !is_kid(parts, p, x)
+    nobody_takes(parts, wide, size, p, t, q + 1, parts[q].end as usize)
+}
+
+ghost fn nobody_took(parts: [Part], wide: bool, size: [i64], p: usize, t: i64)
+    requires is_tree(parts) &&
+        all_sizes(size, parts.len) &&
+        NARROW <= t &&
+        t <= LIMIT + 1 &&
+        p < parts.len
+    ensures spread(parts, wide, size, p, t, p + 1) == 0
+{
+    assert forall x in 0..p + 1: !is_kid(parts, p, x) by a_kid_is_later(parts, p, x)
+    nobody_takes(parts, wide, size, p, t, 0, p + 1)
+}
+
+ghost fn that_was_all(parts: [Part], wide: bool, size: [i64], p: usize, t: i64)
+    requires is_tree(parts) &&
+        all_sizes(size, parts.len) &&
+        NARROW <= t &&
+        t <= LIMIT + 1 &&
+        p < parts.len
+    ensures spread(parts, wide, size, p, t, parts.len) ==
+        spread(parts, wide, size, p, t, parts[p].end as usize)
+{
+    assert forall x in parts[p].end as usize..parts.len: !is_kid(parts, p, x) by a_kid_is_later(
+        parts,
+        p,
+        x
+    )
+    nobody_takes(parts, wide, size, p, t, parts[p].end as usize, parts.len)
+}
+
+ghost fn more_takes_more(parts: [Part], wide: bool, size: [i64], p: usize, a: i64, b: i64, q: usize)
+    requires q <= parts.len && all_sizes(size, parts.len) && NARROW <= a && a <= b && b <= LIMIT + 1
+    ensures spread(parts, wide, size, p, a, q) <= spread(parts, wide, size, p, b, q)
+{
+    if q > 0 {
+        more_takes_more(parts, wide, size, p, a, b, q - 1)
+        if is_kid(parts, p, q - 1) {
+            less_is_less(size[q - 1], span(parts[q - 1].look, wide), a, b)
+        }
+    }
+}
+
+pub ghost fn level_up_to(
+    parts: [Part],
+    wide: bool,
+    size: [i64],
+    p: usize,
+    room: i64,
+    n: usize
+) -> i64
+    requires all_sizes(size, parts.len) && n <= 0x7fff_ffff
+{
+    if n == 0 || n as i64 > 2 * LIMIT {
+        NARROW
+    } else if spread(parts, wide, size, p, NARROW + n as i64, parts.len) <= room {
+        NARROW + n as i64
+    } else {
+        level_up_to(parts, wide, size, p, room, n - 1)
+    }
+}
+
+pub ghost fn level_of(parts: [Part], wide: bool, size: [i64], p: usize, room: i64) -> i64
+    requires all_sizes(size, parts.len)
+{
+    max(NARROW, min(LIMIT, level_up_to(parts, wide, size, p, room, 0x7fff_fffe)))
+}
+
+ghost fn it_is_found(parts: [Part], wide: bool, size: [i64], p: usize, room: i64, t: i64, n: usize)
+    requires 0 <= n &&
+        all_sizes(size, parts.len) &&
+        NARROW <= t &&
+        t <= NARROW + n as i64 &&
+        n as i64 <= 2 * LIMIT
+    requires (t == NARROW || spread(parts, wide, size, p, t, parts.len) <= room) &&
+        (t == LIMIT || spread(parts, wide, size, p, t + 1, parts.len) > room)
+    ensures level_up_to(parts, wide, size, p, room, n) == t
+{
+    if n > 0 && t < NARROW + n as i64 {
+        more_takes_more(parts, wide, size, p, t + 1, NARROW + n as i64, parts.len)
+        it_is_found(parts, wide, size, p, room, t, n - 1)
+    }
+}
+
+pub ghost fn it_is_the_level(parts: [Part], wide: bool, size: [i64], p: usize, room: i64, t: i64)
+    requires all_sizes(size, parts.len) && NARROW <= t && t <= LIMIT
+    requires (t == NARROW || spread(parts, wide, size, p, t, parts.len) <= room) &&
+        (t == LIMIT || spread(parts, wide, size, p, t + 1, parts.len) > room)
+    ensures level_of(parts, wide, size, p, room) == t
+{
+    it_is_found(parts, wide, size, p, room, t, 0x7fff_fffe)
+}
+
+@inline
+pub fn aim(low: i64, high: i64, at: i64, spare: i64, slope: i64, turns: usize) -> i64
+    requires NARROW <= low &&
+        low + 1 < high &&
+        high <= LIMIT + 1 &&
+        low <= at &&
+        at <= high &&
+        -(1 << 61) <= spare &&
+        spare <= 1 << 61
+    ensures low < result && result < high
+{
+    if slope <= 0 || turns > 8 { return low + (high - low) / 2 }
+    let step = spare.div_floor(slope)
+    max(
+        low + 1,
+        min(high - 1, at + max(-(1 << 61), min(step, 1 << 61)) + if low == at { 1 } else { 0 })
+    )
+}
+
+fn handed(parts: [Part], wide: bool, size: [i64], p: usize, t: i64) -> (i64, i64)
+    requires is_tree(parts) &&
+        all_sizes(size, parts.len) &&
+        p < parts.len &&
+        NARROW <= t &&
+        t <= LIMIT + 1
+    ensures result.0 == spread(parts, wide, size, p, t, parts.len) &&
+        0 <= result.0 &&
+        result.0 <= PARTS as i64 * LIMIT
+{
+    var (sum, slope) = (0i64, 0i64)
+    let end = parts[p].end as usize
+    var q = p + 1
+    ghost var o = p
+    assert spread(parts, wide, size, p, t, p + 1) == 0 by nobody_took(parts, wide, size, p, t)
+    while q < end
+        invariant p < q &&
+            q <= end &&
+            p <= o &&
+            o < q &&
+            if o == p { q == p + 1 } else { is_kid(parts, p, o) && parts[o].end as usize == q }
+        invariant sum == spread(parts, wide, size, p, t, q) &&
+            0 <= sum &&
+            sum <= q as i64 * LIMIT &&
+            0 <= slope &&
+            slope <= q as i64 * PULL as i64
+        decreases end - q
+    {
+        assert is_kid(parts, p, q) by the_next_is_a_kid(parts, p, o, q)
+        assert spread(parts, wide, size, p, t, parts[q].end as usize) ==
+            spread(parts, wide, size, p, t, q) +
+                pulled(size[q], span(parts[q].look, wide), t) by a_kid_takes(
+                    parts,
+                    wide,
+                    size,
+                    p,
+                    t,
+                    q
+                )
+        let s = span(parts[q].look, wide)
+        let v = pulled(size[q], s, t)
+        sum += v
+        if v == size[q] + s.pull as i64 * t { slope += s.pull as i64 }
+        ghost o = q
+        q = parts[q].end as usize
+    }
+    assert spread(parts, wide, size, p, t, parts.len) == sum by that_was_all(
+        parts,
+        wide,
+        size,
+        p,
+        t
+    )
+    (sum, slope)
+}
+
+fn leveled(parts: [Part], wide: bool, size: [i64], p: usize, room: i64) -> i64
+    requires is_tree(parts) &&
+        all_sizes(size, parts.len) &&
+        p < parts.len &&
+        -MUCH <= room &&
+        room <= MUCH
+    ensures result == level_of(parts, wide, size, p, room) && NARROW <= result && result <= LIMIT
+{
+    var (low, high, at, turns) = (NARROW, LIMIT + 1, 0i64, 0usize)
+    while low + 1 < high
+        invariant NARROW <= low &&
+            low < high &&
+            high <= LIMIT + 1 &&
+            (low + 1 < high implies low < at && at < high) &&
+            turns as i64 <= 2 * LIMIT + 1 - (high - low)
+        invariant low == NARROW || spread(parts, wide, size, p, low, parts.len) <= room
+        invariant high == LIMIT + 1 || spread(parts, wide, size, p, high, parts.len) > room
+        decreases high - low
+    {
+        let (sum, slope) = handed(parts, wide, size, p, at)
+        if sum <= room { low = at } else { high = at }
+        turns += 1
+        if low + 1 < high { at = aim(low, high, at, room - sum, slope, turns) }
+    }
+    assert level_of(parts, wide, size, p, room) == low by it_is_the_level(
+        parts,
+        wide,
+        size,
+        p,
+        room,
+        low
+    )
+    low
+}
+
+pub ghost fn room_in(parts: [Part], wide: bool, size: [i64], p: usize) -> i64
+    requires p < parts.len && parts.len <= size.len
+{
+    size[p] - frame(parts[p].look) - if is_line(parts[p].look, wide) {
+        max(0, many(parts, p, parts.len) - 1) * parts[p].look.gap as i64
+    } else {
+        0
+    }
+}
+
+pub ghost fn a_level(t: i64) -> i64 { max(NARROW, min(t, LIMIT)) }
+
+pub ghost fn grown_at(parts: [Part], wide: bool, natural: [i64], size: [i64], q: usize) -> i64
+    requires 0 < q &&
+        q < parts.len &&
+        parts.len <= size.len &&
+        all_sizes(natural, parts.len) &&
+        (parts[q].up as usize) < parts.len
+{
+    let p = parts[q].up as usize
+    let s = span(parts[q].look, wide)
+    if s.pull == 0 {
+        natural[q]
+    } else if is_line(parts[p].look, wide) {
+        pulled(
+            natural[q],
+            s,
+            a_level(level_of(parts, wide, natural, p, room_in(parts, wide, size, p)))
+        )
+    } else {
+        within(s.least as i64, s.most as i64, room_in(parts, wide, size, p))
+    }
+}
+
+pub ghost fn is_grown(parts: [Part], wide: bool, natural: [i64], own: i64, size: [i64]) -> bool {
+    is_tree(parts) &&
+        parts.len <= size.len &&
+        all_sizes(natural, parts.len) &&
+        size[0] == own &&
+        forall q in 1..parts.len: (parts[q].up as usize) < parts.len &&
+            size[q] == grown_at(parts, wide, natural, size, q)
+}
+
+fn kids_of(parts: [Part], wide: bool, p: usize) -> (i64, bool)
+    requires is_tree(parts) && p < parts.len
+    ensures result.0 == many(parts, p, parts.len) &&
+        0 <= result.0 &&
+        result.0 <= PARTS as i64 &&
+        (!result.1 implies
+            forall x in 0..parts.len: is_kid(parts, p, x) implies
+                span(parts[x].look, wide).pull == 0)
+{
+    var (kids, pulls) = (0i64, false)
+    let end = parts[p].end as usize
+    var q = p + 1
+    ghost var o = p
+    ghost let none: [i64; 4096] = [0; 4096]
+    assert many(parts, p, p + 1) == 0 by no_kid_yet(parts, none, p)
+    assert forall x in 0..p + 1: !is_kid(parts, p, x) by a_kid_is_later(parts, p, x)
+    while q < end
+        invariant p < q &&
+            q <= end &&
+            p <= o &&
+            o < q &&
+            if o == p { q == p + 1 } else { is_kid(parts, p, o) && parts[o].end as usize == q }
+        invariant kids == many(parts, p, q) && 0 <= kids && kids <= q as i64
+        invariant !pulls implies
+            forall x in 0..q: is_kid(parts, p, x) implies span(parts[x].look, wide).pull == 0
+        decreases end - q
+    {
+        assert is_kid(parts, p, q) by the_next_is_a_kid(parts, p, o, q)
+        assert many(parts, p, parts[q].end as usize) == many(parts, p, q) + 1 by a_kid_is_done(
+            parts,
+            none,
+            p,
+            q
+        )
+        assert forall x in q + 1..parts[q].end as usize: !is_kid(parts, p, x)
+        kids += 1
+        if span(parts[q].look, wide).pull != 0 { pulls = true }
+        ghost o = q
+        q = parts[q].end as usize
+    }
+    assert many(parts, p, parts.len) == kids by after_its_end(parts, none, p)
+    assert forall x in end..parts.len: !is_kid(parts, p, x) by a_kid_is_later(parts, p, x)
+    (kids, pulls)
+}
+
+ghost fn this_is_it(
+    parts: [Part],
+    wide: bool,
+    natural: [i64],
+    was: [i64],
+    p: usize,
+    q: usize,
+    room: i64,
+    low: i64,
+    v: i64
+)
+    requires p < parts.len &&
+        is_kid(parts, p, q) &&
+        all_sizes(natural, parts.len) &&
+        parts.len <= was.len &&
+        room == room_in(parts, wide, was, p) &&
+        NARROW <= low &&
+        low <= LIMIT
+    requires is_line(parts[p].look, wide) && span(parts[q].look, wide).pull != 0 implies
+        low == a_level(level_of(parts, wide, natural, p, room))
+    requires v == if span(parts[q].look, wide).pull == 0 {
+        natural[q]
+    } else if is_line(parts[p].look, wide) {
+        pulled(natural[q], span(parts[q].look, wide), low)
+    } else {
+        within(span(parts[q].look, wide).least as i64, span(parts[q].look, wide).most as i64, room)
+    }
+    ensures v == grown_at(parts, wide, natural, was, q)
+{}
+
+pub fn grown(parts: [Part], wide: bool, natural: [i64], own: i64, mut size: [i64])
+    requires is_tree(parts) &&
+        all_sizes(natural, parts.len) &&
+        parts.len <= size.len &&
+        0 <= own &&
+        own <= MUCH / 2
+    ensures is_grown(parts, wide, natural, own, size)
+    ensures forall q in 1..parts.len: 0 <= size[q] && size[q] <= LIMIT
+{
+    size[0] = own
+    for p in 0..parts.len
+        invariant size[0] == own &&
+            forall q in 1..parts.len: (parts[q].up as usize) < p implies
+                size[q] == grown_at(parts, wide, natural, size, q) &&
+                    0 <= size[q] &&
+                    size[q] <= LIMIT
+    {
+        let end = parts[p].end as usize
+        ghost let was = size
+        assert p == 0 || (parts[p].up as usize) < p
+        assert 0 <= size[p] && size[p] <= MUCH / 2
+        if end > p + 1 {
+            let l = parts[p].look
+            let (kids, pulls) = kids_of(parts, wide, p)
+            var room = size[p] - frame(l)
+            let line = is_line(l, wide)
+            if line { room -= max(0, kids - 1) * l.gap as i64 }
+            assert room == room_in(parts, wide, size, p)
+            let low = if line && pulls { leveled(parts, wide, natural, p, room) } else { 0 }
+            assert line && pulls implies low == a_level(level_of(parts, wide, natural, p, room))
+            var q = p + 1
+            ghost var o = p
+            assert forall x in 0..p + 1: !is_kid(parts, p, x) by a_kid_is_later(parts, p, x)
+            while q < end
+                invariant p < q && q <= end && p <= o && o < q && if o == p {
+                    q == p + 1
+                } else {
+                    is_kid(parts, p, o) && parts[o].end as usize == q
+                }
+                invariant forall x in 0..size.len: x <= p || x >= q || !is_kid(parts, p, x) implies
+                    size[x] == was[x]
+                invariant forall x in 0..q: is_kid(parts, p, x) implies
+                    size[x] == grown_at(parts, wide, natural, was, x) &&
+                        0 <= size[x] &&
+                        size[x] <= LIMIT
+                decreases end - q
+            {
+                assert is_kid(parts, p, q) by the_next_is_a_kid(parts, p, o, q)
+                assert forall x in q + 1..parts[q].end as usize: !is_kid(parts, p, x)
+                let s = span(parts[q].look, wide)
+                assert 0 <= natural[q] && natural[q] <= LIMIT && 0 <= s.least
+                size[q] = if s.pull == 0 {
+                    natural[q]
+                } else if line {
+                    pulled(natural[q], s, low)
+                } else {
+                    within(s.least as i64, s.most as i64, room)
+                }
+                assert size[p] == was[p]
+                assert size[q] == grown_at(parts, wide, natural, was, q) by this_is_it(
+                    parts,
+                    wide,
+                    natural,
+                    was,
+                    p,
+                    q,
+                    room,
+                    low,
+                    size[q]
+                )
+                ghost o = q
+                q = parts[q].end as usize
+            }
+            assert forall x in end..parts.len: !is_kid(parts, p, x) by a_kid_is_later(parts, p, x)
+        } else {
+            assert forall x in 0..parts.len: !is_kid(parts, p, x) by a_kid_is_later(parts, p, x)
+        }
+        assert forall q in 1..parts.len: (parts[q].up as usize) < p + 1 implies
+            size[q] == grown_at(parts, wide, natural, size, q) &&
+                0 <= size[q] &&
+                size[q] <= LIMIT by it_stays_grown(parts, wide, natural, was, size, p, q)
+    }
+}
+
+ghost fn it_stays_grown(
+    parts: [Part],
+    wide: bool,
+    natural: [i64],
+    was: [i64],
+    size: [i64],
+    p: usize,
+    q: usize
+)
+    requires is_tree(parts) &&
+        all_sizes(natural, parts.len) &&
+        parts.len <= size.len &&
+        size.len == was.len &&
+        0 < q &&
+        q < parts.len &&
+        p < parts.len
+    requires forall x in 0..size.len: !is_kid(parts, p, x) implies size[x] == was[x]
+    requires is_kid(parts, p, q) implies
+        size[q] == grown_at(parts, wide, natural, was, q) && 0 <= size[q] && size[q] <= LIMIT
+    requires (parts[q].up as usize) < p implies
+        was[q] == grown_at(parts, wide, natural, was, q) && 0 <= was[q] && was[q] <= LIMIT
+    ensures (parts[q].up as usize) < p + 1 implies
+        size[q] == grown_at(parts, wide, natural, size, q) && 0 <= size[q] && size[q] <= LIMIT
+{
+    let u = parts[q].up as usize
+    if u <= p {
+        a_kid_is_later(parts, p, u)
+        assert size[u] == was[u]
+    }
+}
+
+ghost fn only_one_takes(
+    parts: [Part],
+    wide: bool,
+    size: [i64],
+    p: usize,
+    c: usize,
+    t: i64,
+    q: usize
+)
+    requires q <= parts.len &&
+        all_sizes(size, parts.len) &&
+        is_kid(parts, p, c) &&
+        NARROW <= t &&
+        t <= LIMIT + 1 &&
+        forall x in 0..parts.len: is_kid(parts, p, x) && x != c implies
+            pulled(size[x], span(parts[x].look, wide), t) == size[x]
+    ensures spread(parts, wide, size, p, t, q) ==
+        total(parts, size, p, q) +
+            if c < q { pulled(size[c], span(parts[c].look, wide), t) - size[c] } else { 0 }
+{
+    if q > 0 { only_one_takes(parts, wide, size, p, c, t, q - 1) }
+}
+
+ghost fn it_stands_still(size: i64, s: Span, t: i64)
+    requires 0 <= size &&
+        size <= LIMIT &&
+        NARROW <= t &&
+        t <= LIMIT + 1 &&
+        s.pull == 0 &&
+        s.least as i64 <= size &&
+        size <= s.most as i64
+    ensures pulled(size, s, t) == size
+{}
+
+ghost fn one_stands_still(
+    parts: [Part],
+    wide: bool,
+    size: [i64],
+    p: usize,
+    c: usize,
+    t: i64,
+    x: usize
+)
+    requires all_sizes(size, parts.len) &&
+        x < parts.len &&
+        NARROW <= t &&
+        t <= LIMIT + 1 &&
+        (is_kid(parts, p, x) && x != c implies
+            span(parts[x].look, wide).pull == 0 &&
+                span(parts[x].look, wide).least as i64 <= size[x] &&
+                size[x] <= span(parts[x].look, wide).most as i64)
+    ensures is_kid(parts, p, x) && x != c implies
+        pulled(size[x], span(parts[x].look, wide), t) == size[x]
+{
+    if is_kid(parts, p, x) && x != c { it_stands_still(size[x], span(parts[x].look, wide), t) }
+}
+
+pub ghost fn all_of_one(parts: [Part], wide: bool, size: [i64], p: usize, c: usize, room: i64)
+    requires all_sizes(size, parts.len) &&
+        is_kid(parts, p, c) &&
+        span(parts[c].look, wide).pull == 1 &&
+        forall x in 0..parts.len: is_kid(parts, p, x) && x != c implies
+            span(parts[x].look, wide).pull == 0 &&
+                span(parts[x].look, wide).least as i64 <= size[x] &&
+                size[x] <= span(parts[x].look, wide).most as i64
+    ensures pulled(
+        size[c],
+        span(parts[c].look, wide),
+        a_level(level_of(parts, wide, size, p, room))
+    ) ==
+        within(
+            span(parts[c].look, wide).least as i64,
+            span(parts[c].look, wide).most as i64,
+            room - total(parts, size, p, parts.len) + size[c]
+        )
+{
+    let s = span(parts[c].look, wide)
+    let rest = room - total(parts, size, p, parts.len) + size[c]
+    let t = if rest < s.least as i64 {
+        NARROW
+    } else if rest >= s.most as i64 {
+        LIMIT
+    } else {
+        rest - size[c]
+    }
+    assert forall x in 0..parts.len: is_kid(parts, p, x) && x != c implies
+        pulled(size[x], span(parts[x].look, wide), t) == size[x] by one_stands_still(
+            parts,
+            wide,
+            size,
+            p,
+            c,
+            t,
+            x
+        )
+    only_one_takes(parts, wide, size, p, c, t, parts.len)
+    if t < LIMIT {
+        assert forall x in 0..parts.len: is_kid(parts, p, x) && x != c implies
+            pulled(size[x], span(parts[x].look, wide), t + 1) == size[x] by one_stands_still(
+                parts,
+                wide,
+                size,
+                p,
+                c,
+                t + 1,
+                x
+            )
+        only_one_takes(parts, wide, size, p, c, t + 1, parts.len)
+    }
+    it_is_the_level(parts, wide, size, p, room, t)
+}
+
+pub ghost fn it_grows_with_the_level(
+    parts: [Part],
+    wide: bool,
+    natural: [i64],
+    size: [i64],
+    p: usize,
+    q: usize
+)
+    requires p < parts.len &&
+        is_kid(parts, p, q) &&
+        parts.len <= size.len &&
+        all_sizes(natural, parts.len) &&
+        span(parts[q].look, wide).pull != 0 &&
+        is_line(parts[p].look, wide)
+    ensures grown_at(parts, wide, natural, size, q) ==
+        pulled(
+            natural[q],
+            span(parts[q].look, wide),
+            a_level(level_of(parts, wide, natural, p, room_in(parts, wide, size, p)))
+        )
+    ensures room_in(parts, wide, size, p) ==
+        size[p] -
+            frame(parts[p].look) -
+            max(0, many(parts, p, parts.len) - 1) * parts[p].look.gap as i64
+{}

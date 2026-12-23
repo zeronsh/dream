@@ -1,0 +1,295 @@
+use look.{
+    LIMIT, Look, PULL, Part, Place, Span, WIDEST, frame, is_line, less_is_less, pulled, shift, span,
+    within
+}
+
+pub const PARTS: usize = 4096
+pub const MUCH: i64 = 0x0800_0000_0000_0000
+
+pub ghost fn is_tree(parts: [Part]) -> bool {
+    0 < parts.len &&
+        parts.len <= PARTS &&
+        parts[0].end as usize == parts.len &&
+        (forall p in 0..parts.len: p < parts[p].end as usize &&
+            parts[p].end as usize <= parts.len) &&
+        (forall p in 1..parts.len: (parts[p].up as usize) < p &&
+            parts[p].end <= parts[parts[p].up as usize].end) &&
+        forall p, q in 0..parts.len: p < q && q < parts[p].end as usize implies
+            parts[q].up as usize >= p && parts[q].end <= parts[p].end
+}
+
+pub ghost fn is_kid(parts: [Part], p: usize, q: usize) -> bool {
+    0 < q && q < parts.len && parts[q].up as usize == p
+}
+
+pub ghost fn all_sizes(size: [i64], n: usize) -> bool {
+    n <= size.len && forall p in 0..n: 0 <= size[p] && size[p] <= LIMIT
+}
+
+pub ghost fn total(parts: [Part], size: [i64], p: usize, q: usize) -> i64
+    requires q <= parts.len && parts.len <= size.len
+{
+    if q == 0 {
+        0
+    } else {
+        total(parts, size, p, q - 1) + if is_kid(parts, p, q - 1) { size[q - 1] } else { 0 }
+    }
+}
+
+pub ghost fn peak(parts: [Part], size: [i64], p: usize, q: usize) -> i64
+    requires q <= parts.len && parts.len <= size.len
+{
+    if q == 0 {
+        0
+    } else {
+        max(peak(parts, size, p, q - 1), if is_kid(parts, p, q - 1) { size[q - 1] } else { 0 })
+    }
+}
+
+pub ghost fn many(parts: [Part], p: usize, q: usize) -> i64
+    requires q <= parts.len
+{
+    if q == 0 { 0 } else { many(parts, p, q - 1) + if is_kid(parts, p, q - 1) { 1 } else { 0 } }
+}
+
+ghost fn nobody_between(parts: [Part], size: [i64], p: usize, a: usize, b: usize)
+    requires a <= b && b <= parts.len && parts.len <= size.len
+    requires forall x in a..b: !is_kid(parts, p, x)
+    ensures total(parts, size, p, b) == total(parts, size, p, a) &&
+        peak(parts, size, p, b) == peak(parts, size, p, a) &&
+        many(parts, p, b) == many(parts, p, a) &&
+        0 <= peak(parts, size, p, a)
+{
+    if a < b {
+        nobody_between(parts, size, p, a, b - 1)
+    } else if a > 0 {
+        nobody_between(parts, size, p, a - 1, a - 1)
+    }
+}
+
+pub ghost fn a_kid_is_done(parts: [Part], size: [i64], p: usize, q: usize)
+    requires is_tree(parts) &&
+        parts.len <= size.len &&
+        p < parts.len &&
+        p < q &&
+        q < parts[p].end as usize &&
+        is_kid(parts, p, q)
+    ensures total(parts, size, p, parts[q].end as usize) == total(parts, size, p, q) + size[q]
+    ensures peak(parts, size, p, parts[q].end as usize) == max(peak(parts, size, p, q), size[q])
+    ensures many(parts, p, parts[q].end as usize) == many(parts, p, q) + 1
+{
+    assert forall x in q + 1..parts[q].end as usize: !is_kid(parts, p, x)
+    nobody_between(parts, size, p, q + 1, parts[q].end as usize)
+}
+
+pub ghost fn a_kid_is_later(parts: [Part], p: usize, x: usize)
+    requires is_tree(parts)
+    ensures is_kid(parts, p, x) implies p < parts.len && p < x && x < parts[p].end as usize
+{
+    if 0 < x && x < parts.len {
+        assert (parts[x].up as usize) < x &&
+            parts[x].end <= parts[parts[x].up as usize].end &&
+            x < parts[x].end as usize
+    }
+}
+
+pub ghost fn no_kid_yet(parts: [Part], size: [i64], p: usize)
+    requires is_tree(parts) && parts.len <= size.len && p < parts.len
+    ensures total(parts, size, p, p + 1) == 0 &&
+        peak(parts, size, p, p + 1) == 0 &&
+        many(parts, p, p + 1) == 0
+{
+    assert forall x in 0..p + 1: !is_kid(parts, p, x) by a_kid_is_later(parts, p, x)
+    nobody_between(parts, size, p, 0, p + 1)
+}
+
+pub ghost fn the_next_is_a_kid(parts: [Part], p: usize, o: usize, q: usize)
+    requires is_tree(parts) &&
+        p < parts.len &&
+        p < q &&
+        q < parts[p].end as usize &&
+        p <= o &&
+        o < q &&
+        if o == p { q == p + 1 } else { is_kid(parts, p, o) && parts[o].end as usize == q }
+    ensures is_kid(parts, p, q)
+{
+    assert q < parts.len
+    let u = parts[q].up as usize
+    assert p <= u && u < q && parts[q].end <= parts[u].end && q < parts[u].end as usize
+    if u > p && o > p {
+        if u < o { assert o < parts[u].end as usize && parts[o].up as usize >= u }
+        if u > o { assert u < parts[o].end as usize && parts[u].end <= parts[o].end }
+        assert u != o
+    }
+}
+
+pub ghost fn it_is_small(parts: [Part], size: [i64], p: usize, q: usize)
+    requires q <= parts.len &&
+        parts.len <= size.len &&
+        forall x in 0..q: is_kid(parts, p, x) implies 0 <= size[x] && size[x] <= LIMIT
+    ensures 0 <= total(parts, size, p, q) &&
+        total(parts, size, p, q) <= q as i64 * LIMIT &&
+        0 <= peak(parts, size, p, q) &&
+        peak(parts, size, p, q) <= LIMIT &&
+        0 <= many(parts, p, q) &&
+        many(parts, p, q) <= q as i64
+{
+    if q > 0 { it_is_small(parts, size, p, q - 1) }
+}
+
+pub ghost fn natural_at(parts: [Part], wide: bool, given: [i64], size: [i64], p: usize) -> i64
+    requires p < parts.len && parts.len <= size.len && parts.len <= given.len
+{
+    let l = parts[p].look
+    within(
+        span(l, wide).least as i64,
+        span(l, wide).most as i64,
+        frame(l) + given[p] + if is_line(l, wide) {
+            total(parts, size, p, parts.len) + max(0, many(parts, p, parts.len) - 1) * l.gap as i64
+        } else {
+            peak(parts, size, p, parts.len)
+        }
+    )
+}
+
+pub ghost fn is_natural(parts: [Part], wide: bool, given: [i64], size: [i64]) -> bool {
+    parts.len <= size.len &&
+        parts.len <= given.len &&
+        forall p in 0..parts.len: size[p] == natural_at(parts, wide, given, size, p)
+}
+
+pub ghost fn are_given(given: [i64], n: usize) -> bool {
+    n <= given.len && forall p in 0..n: 0 <= given[p] && given[p] <= MUCH
+}
+
+pub ghost fn the_same_kids(parts: [Part], a: [i64], b: [i64], p: usize, q: usize)
+    requires q <= parts.len &&
+        parts.len <= a.len &&
+        parts.len <= b.len &&
+        forall x in 0..q: is_kid(parts, p, x) implies a[x] == b[x]
+    ensures total(parts, a, p, q) == total(parts, b, p, q) &&
+        peak(parts, a, p, q) == peak(parts, b, p, q)
+{
+    if q > 0 { the_same_kids(parts, a, b, p, q - 1) }
+}
+
+pub ghost fn after_its_end(parts: [Part], size: [i64], p: usize)
+    requires is_tree(parts) && p < parts.len && parts.len <= size.len
+    ensures total(parts, size, p, parts.len) == total(parts, size, p, parts[p].end as usize) &&
+        peak(parts, size, p, parts.len) == peak(parts, size, p, parts[p].end as usize) &&
+        many(parts, p, parts.len) == many(parts, p, parts[p].end as usize)
+{
+    assert forall x in parts[p].end as usize..parts.len: !is_kid(parts, p, x) by a_kid_is_later(
+        parts,
+        p,
+        x
+    )
+    nobody_between(parts, size, p, parts[p].end as usize, parts.len)
+}
+
+pub fn natural(parts: [Part], wide: bool, mut size: [i64])
+    requires is_tree(parts) && are_given(size, parts.len)
+    ensures is_natural(parts, wide, old(size), size) &&
+        all_sizes(size, parts.len) &&
+        forall x in parts.len..size.len: size[x] == old(size)[x]
+{
+    ghost let given = size
+    var p = parts.len
+    while p > 0
+        invariant p <= parts.len && size.len == given.len
+        invariant forall x in 0..size.len: x < p || x >= parts.len implies size[x] == given[x]
+        invariant forall x in p..parts.len: 0 <= size[x] &&
+            size[x] <= LIMIT &&
+            size[x] == natural_at(parts, wide, given, size, x)
+        decreases p
+    {
+        p -= 1
+        let l = parts[p].look
+        let end = parts[p].end as usize
+        var (sum, top, kids) = (0i64, 0i64, 0i64)
+        var q = p + 1
+        ghost var o = p
+        assert total(parts, size, p, q) == 0 &&
+            peak(parts, size, p, q) == 0 &&
+            many(parts, p, q) == 0 by no_kid_yet(parts, size, p)
+        while q < end
+            invariant p < q &&
+                q <= end &&
+                p <= o &&
+                o < q &&
+                if o == p { q == p + 1 } else { is_kid(parts, p, o) && parts[o].end as usize == q }
+            invariant sum == total(parts, size, p, q) &&
+                top == peak(parts, size, p, q) &&
+                kids == many(parts, p, q) &&
+                0 <= sum &&
+                sum <= q as i64 * LIMIT &&
+                0 <= top &&
+                top <= LIMIT &&
+                0 <= kids &&
+                kids <= q as i64
+            decreases end - q
+        {
+            assert is_kid(parts, p, q) by the_next_is_a_kid(parts, p, o, q)
+            assert total(parts, size, p, parts[q].end as usize) ==
+                total(parts, size, p, q) + size[q] &&
+                peak(parts, size, p, parts[q].end as usize) ==
+                    max(peak(parts, size, p, q), size[q]) &&
+                many(parts, p, parts[q].end as usize) == many(parts, p, q) + 1 by a_kid_is_done(
+                    parts,
+                    size,
+                    p,
+                    q
+                )
+            sum += size[q]
+            top = max(top, size[q])
+            kids += 1
+            ghost o = q
+            q = parts[q].end as usize
+        }
+        assert total(parts, size, p, parts.len) == sum &&
+            peak(parts, size, p, parts.len) == top &&
+            many(parts, p, parts.len) == kids by after_its_end(parts, size, p)
+        ghost let was = size
+        let inside = if is_line(l, wide) { sum + max(0, kids - 1) * l.gap as i64 } else { top }
+        let s = span(l, wide)
+        size[p] = within(s.least as i64, s.most as i64, frame(l) + size[p] + inside)
+        assert size[p] == natural_at(parts, wide, given, was, p)
+        assert forall x in p..parts.len: natural_at(parts, wide, given, size, x) ==
+            natural_at(parts, wide, given, was, x) by it_stays_natural(
+                parts,
+                wide,
+                given,
+                was,
+                size,
+                p,
+                x
+            )
+    }
+}
+
+ghost fn it_stays_natural(
+    parts: [Part],
+    wide: bool,
+    given: [i64],
+    was: [i64],
+    size: [i64],
+    p: usize,
+    x: usize
+)
+    requires is_tree(parts) &&
+        p <= x &&
+        x < parts.len &&
+        parts.len <= was.len &&
+        was.len == size.len &&
+        parts.len <= given.len &&
+        forall y in 0..size.len: y != p implies size[y] == was[y]
+    ensures natural_at(parts, wide, given, size, x) == natural_at(parts, wide, given, was, x)
+{
+    a_kid_is_later(parts, x, p)
+    the_same_kids(parts, was, size, x, parts.len)
+}
+
+pub ghost fn no_kid_inside(parts: [Part], p: usize, q: usize, x: usize)
+    requires is_tree(parts) && p < q && q < parts.len && q < x && x < parts[q].end as usize
+    ensures !is_kid(parts, p, x)
+{}
