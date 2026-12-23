@@ -4,6 +4,7 @@ use std.address.Ip
 use std.calendar.seconds_of
 use std.curve25519.{ed25519_public, ed25519_sign, ed25519_verify}
 use std.digest.{Digest, HashKind}
+use std.hash.hash_with
 use std.nist.NistCurve
 use std.intrinsics.on_windows
 use std.os.{Env, FakeEnv, Fs, IoError, MemFs, check}
@@ -553,7 +554,8 @@ fn ends_with_name(name: [u8], base: [u8]) -> bool {
 fn is_under(name: [u8], base: [u8], widely: bool) -> bool {
     if base.len == 0 { return true }
     if base[0] == b'.' {
-        return name.len > base.len && name[name.len - base.len..].eq_ignore_case(base)
+        return (name.len > base.len || widely && name.len == base.len) &&
+            name[name.len - base.len..].eq_ignore_case(base)
     }
     if name.starts_with(b"*.") {
         return ends_with_name(name[2..], base) || widely && is_name_for(name, base)
@@ -594,6 +596,7 @@ struct Root {
 pub struct Roots {
     bytes: Vec<u8>
     list: Vec<Root>
+    mark: u64 = 0
 }
 
 impl Roots {
@@ -651,6 +654,8 @@ impl Roots {
     }
 
     pub fn len(self) -> usize { self.list.len }
+    @internal
+    pub fn fingerprint(self) -> u64 { self.mark }
 
     fn add_pem(mut self, text: [u8])
         needs Alloc
@@ -686,6 +691,7 @@ impl Roots {
             subject_from: from + start,
             subject_to: from + start + len
         })
+        self.mark = hash_with(whole, self.mark)
         true
     }
 
@@ -1414,6 +1420,7 @@ test "a limit on names holds for all names a star stands for" {
         ("*.test", ".a.test", false, false),
         ("*.test", "a.test", false, false),
         ("a.test", ".a.test", false, false),
+        (".a.test", ".a.test", false, true),
         ("x.a.test", ".a.test", true, true),
         ("*.a.test", "", true, true)
     ]
@@ -1460,4 +1467,31 @@ test "no certificate stops the program" {
         }
     }
     expect read > 1000 && refused > 500
+}
+
+test "whatever is shown as a certificate, it is read or refused"(bytes: [u8], more: Vec<(u16, u8)>) {
+    let whole = ders([LEAF, MID, ROOT, KEY])
+    let roots = Roots.from_pem(ROOT)?
+    let now = Time { seconds: 1_800_000_000, nanos: 0 }
+    var changed = whole[bytes.len % 4].clone()
+    for (at, value) in more {
+        let place = at as usize % changed.len
+        changed[place] = value
+    }
+    for der in [bytes, changed[..]] {
+        if Certificate.parse(der) is Some(found) {
+            for name in found.names() { expect name.len < der.len }
+            let _ = found.is_for("www.example.org") | found.is_for("10.1.2.3") | found.is_for("::1")
+            let _ = found.allows(found)
+        }
+        let _ = SecretKey.parse(der)
+        let chain = [der.to_vec(), whole[1].clone()]
+        if try check_chain(chain, roots, Server, Some("example.org"), now) is Ok(_) {
+            expect der == whole[0]
+        }
+    }
+}
+
+test "text with certificates in it is read or refused"(text: [u8]) {
+    let _ = try Roots.from_pem(str.from_utf8(text).or(""))
 }

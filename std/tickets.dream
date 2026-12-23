@@ -1,0 +1,173 @@
+use std.alloc.take_bytes
+use std.intrinsics.{int_to_ptr, mut_slice_from_raw, size_of}
+use std.option.Option
+use std.sync.{end_turn, take_turn}
+use std.thread.first_block
+
+const SHELF_WORD: usize = 230
+const SHELF_TURN_WORD: usize = 231
+const ROOM: usize = 65536 - 8192
+const PLACES: usize = 32
+
+@internal
+pub struct Terms {
+    pub secret: [u8; 48]
+    pub suite: u16
+    pub add: u32
+    pub since: i64
+    pub until: i64
+}
+
+@internal
+pub struct Saved {
+    pub ticket: Vec<u8>
+    pub certificate: Vec<u8>
+    pub terms: Terms
+}
+
+struct Place {
+    owner: [u8; 32]
+    from: usize
+    host: usize
+    ticket: usize
+    certificate: usize
+    terms: Terms
+}
+
+struct Shelf {
+    places: [Option<Place>; 32]
+    count: usize
+    used: usize
+    bytes: [u8; 57344]
+}
+
+impl Place {
+    fn size(self) -> usize { self.host +| self.ticket +| self.certificate }
+}
+
+impl Shelf {
+    fn remove(mut self, which: usize) {
+        if which >= self.count || self.count > PLACES || self.used > ROOM { return }
+        let gone = self.places[which] else { return }
+        let (size, end) = (gone.size(), gone.from +| gone.size())
+        if end > self.used || size > self.used { return }
+        self.bytes[..self.used].copy_within(end, self.used - end, gone.from)
+        self.bytes[self.used - size..self.used].fill(0)
+        self.used -= size
+        for i in which + 1..self.count {
+            if self.places[i] is Some(later) {
+                self.places[i - 1] = Some(Place { from: later.from -| size, ..later })
+            }
+        }
+        self.count -= 1
+        self.places[self.count] = None
+    }
+    fn put(mut self, owner: [u8; 32], host: [u8], ticket: [u8], certificate: [u8], terms: Terms) {
+        let place = Place {
+            owner,
+            from: 0,
+            host: host.len,
+            ticket: ticket.len,
+            certificate: certificate.len,
+            terms
+        }
+        let size = place.size()
+        if size > ROOM / 4 { return }
+        while self.count > 0 && (self.count >= PLACES || ROOM -| self.used < size) {
+            self.remove(0)
+        }
+        var at = self.used
+        if self.count >= PLACES || at > ROOM - size { return }
+        self.places[self.count] = Some(Place { from: at, ..place })
+        for part in [host, ticket, certificate] {
+            if part.len > ROOM - at { return }
+            self.bytes[at..at + part.len].copy_from(part)
+            at += part.len
+        }
+        self.count += 1
+        self.used = at
+    }
+    fn take(mut self, owner: [u8; 32], host: [u8], now: i64) -> Option<Saved>
+        needs Alloc
+    {
+        var i = min(self.count, PLACES)
+        while i > 0 {
+            i -= 1
+            let place = self.places[i] else { continue }
+            if place.terms.until <= now || place.terms.since > now {
+                self.remove(i)
+                continue
+            }
+            let whole = self.bytes[min(place.from, ROOM)..]
+            if place.size() > whole.len || place.owner != owner || whole[..place.host] != host {
+                continue
+            }
+            let rest = whole[place.host..]
+            let found = Saved {
+                ticket: rest[..place.ticket].to_vec(),
+                certificate: rest[place.ticket..place.ticket + place.certificate].to_vec(),
+                terms: place.terms
+            }
+            self.remove(i)
+            return Some(move found)
+        }
+        None
+    }
+}
+
+fn with_shelf<R>(makes: bool, f: once fn(mut Shelf) -> R) -> Option<R> {
+    let word = first_block().add(SHELF_WORD)
+    let turn = first_block().add(SHELF_TURN_WORD).cast<u32>()
+    take_turn(turn)
+    defer end_turn(turn)
+    if word.load() == 0 {
+        if !makes { return None }
+        let at = take_bytes(size_of<Shelf>())
+        let shelf = int_to_ptr<Shelf>(at)
+        mut_slice_from_raw(int_to_ptr<u8>(at), size_of<Shelf>()).fill(0)
+        shelf.change(|mut shelf| {
+            shelf.count = 0
+            shelf.places = [None; 32]
+        })
+        word.store(at)
+    }
+    Some(int_to_ptr<Shelf>(word.load()).change(f))
+}
+
+@internal
+pub fn keep_ticket(owner: [u8; 32], host: [u8], ticket: [u8], certificate: [u8], terms: Terms) {
+    with_shelf(true, |mut shelf| shelf.put(owner, host, ticket, certificate, terms))
+}
+
+@internal
+pub fn take_ticket(owner: [u8; 32], host: [u8], now: i64) -> Option<Saved>
+    needs Alloc
+{
+    with_shelf(false, |mut shelf| shelf.take(owner, host, now))?
+}
+
+test "a shelf gives back what was put there last, once"(steps: Vec<(u8, u8, u16, u8)>) {
+    var shelf = Shelf { places: [None; 32], count: 0, used: 0, bytes: [0; 57344] }
+    var known: Vec<(u8, u8, usize)> = []
+    var now = 0i64
+    for (what, who, size, fill) in steps {
+        let (host, owner) = ([who % 4, 7], [who / 4 % 2; 32])
+        now += 1
+        if what % 3 != 0 {
+            let ticket = [fill; 1].repeat(size as usize % 9000)
+            let until = if what % 7 == 1 { now } else { i64.MAX }
+            let terms = Terms { secret: [fill; 48], suite: 1, add: 2, since: now, until }
+            shelf.put(owner, host, ticket, [fill, 1], terms)
+            if until > now { known.push((who % 8, fill, ticket.len)) }
+        } else if shelf.take(owner, host, now) is Some(found) {
+            var at = known.len
+            while at > 0 && known[at - 1].0 != who % 8 { at -= 1 }
+            expect at > 0
+            let (_, wanted, length) = known.remove(at - 1)
+            expect found.ticket.len == length && found.ticket.iter().all(|b| b == wanted)
+            expect found.certificate == [wanted, 1] && found.terms.secret == [wanted; 48]
+        }
+        expect shelf.count <= PLACES && shelf.used <= ROOM
+        expect shelf.bytes[shelf.used..].iter().all(|b| b == 0)
+    }
+}

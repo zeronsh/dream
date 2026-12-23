@@ -10,7 +10,9 @@ use std.curve25519.{x25519, x25519_public}
 use std.digest.{Digest, HashKind, Hasher, hkdf_expand, hkdf_extract, hmac}
 use std.dns.{Record, RecordKind}
 use std.fmt.Fmt
+use std.hash.hash_with
 use std.intrinsics.{fn_addr, int_to_ptr, mut_slice_from_raw, on_cores, size_of, slice_from_raw}
+use std.kem.{KemSecret, PUBLIC, SEALED, seal_with}
 use std.mem.replace
 use std.net.{
     Handle, Interface, Letters, Listener, Net, OsNet, Peer, Post, Security, Setting, Socket,
@@ -24,7 +26,8 @@ use std.rt.keep_blame
 use std.seal.{Cipher, SealKey, is_equal_in_constant_time}
 use std.sync.{end_turn, take_turn}
 use std.task.{Cancelled, Io}
-use std.time.{Date, Duration, millis, seconds}
+use std.tickets.{Saved, Terms, keep_ticket, take_ticket}
+use std.time.{Date, Duration, Time, millis, seconds}
 
 const CHANGE: u8 = 20
 const ALERT: u8 = 21
@@ -69,6 +72,13 @@ const OUT_ROOM: usize = 2 * WHOLE_RECORD
 const MOST_RECORDS: usize = 8
 const MESSAGE_MOST: usize = 262144
 const RECORDS_PER_KEY: u64 = 1 << 23
+
+const MOST_KEPT: i64 = 604800
+const TICKET_LASTS: u32 = 43200
+const TICKET_PLAIN: usize = 91
+const TICKET_SIZE: usize = 16 + TICKET_PLAIN + 16
+const TICKET_MESSAGE: usize = 4 + 4 + 4 + 2 + 2 + TICKET_SIZE + 2
+const TICKET_KIND: u8 = 1
 
 const RETRY: [u8; 32] = [
     0xcf, 0x21, 0xad, 0x74, 0xe5, 0x9a, 0x61, 0x11, 0xbe, 0x1d, 0x8c, 0x02, 0x1e, 0x65, 0xb8, 0x91,
@@ -261,7 +271,18 @@ impl Secret {
     }
     fn first(kind: HashKind) -> Secret {
         let nothing = [0u8; 48]
-        Secret.of(hkdf_extract(kind, [], nothing[..min(kind.size(), 48)]), kind)
+        Secret.early(kind, nothing[..min(kind.size(), 48)])
+    }
+    fn early(kind: HashKind, shared: [u8]) -> Secret {
+        Secret.of(hkdf_extract(kind, [], shared), kind)
+    }
+    fn for_next_time(self, nonce: [u8]) -> Secret {
+        var made = Secret { bytes: [0; 48], kind: self.kind }
+        self.expand("resumption", nonce, mut made.bytes[..min(self.kind.size(), 48)])
+        made
+    }
+    fn binder(self, messages: Digest) -> Digest {
+        Secret.early(self.kind, self.all()).derive("res binder", self.kind.of([])).proof(messages)
     }
     fn proof(self, messages: Digest) -> Digest {
         var key = [0u8; 48]
@@ -342,6 +363,10 @@ struct Session {
     protocol_len: usize = 0
     is_web: bool = false
     certificate_len: usize = 0
+    again: Option<Secret> = None
+    ticket: [u8; TICKET_MESSAGE] = [0; TICKET_MESSAGE]
+    has_ticket: bool = false
+    resumed: bool = false
 }
 
 const NOWHERE: i32 = 1048575
@@ -658,13 +683,21 @@ fn within<R>(mut out: Vec<u8>, size: usize, write: once fn(mut Vec<u8>) -> R) ->
 const X25519: u16 = 29
 const P256: u16 = 23
 const P384: u16 = 24
-const GROUPS: [u16; 3] = [X25519, P256, P384]
+const HYBRID: u16 = 4588
+const GROUPS: [u16; 4] = [HYBRID, X25519, P256, P384]
 
 struct Exchange {
     group: u16
     secret: [u8; 48] = [0; 48]
     public: [u8; 97] = [0; 97]
     size: usize = 0
+    kem: Option<KemSecret> = None
+    alone: bool = false
+}
+
+struct Agreed {
+    bytes: [u8; 80]
+    size: usize
 }
 
 struct Chance {
@@ -696,7 +729,7 @@ impl Chance {
     }
     fn exchange(mut self, group: u16) -> Exchange {
         var made = Exchange { group }
-        if group == X25519 {
+        if group == X25519 || group == HYBRID {
             var secret = [0u8; 32]
             self.fill(mut secret)
             made.secret[..32].copy_from(secret)
@@ -713,25 +746,74 @@ impl Chance {
         made.size = size * 2 + 1
         made
     }
+    fn offer(mut self, group: u16) -> Exchange {
+        var made = self.exchange(group)
+        if group == HYBRID {
+            var seed = [0u8; 64]
+            self.fill(mut seed)
+            made.kem = Some(KemSecret.new(seed))
+        }
+        made
+    }
+    fn answer(mut self, group: u16, share: [u8], mut into: Vec<u8>) -> Option<Agreed>
+        needs Alloc
+    {
+        let own = self.exchange(group)
+        if group != HYBRID {
+            into.extend(own.share())
+            return own.agree(share)
+        }
+        if share.len != PUBLIC + 32 { return None }
+        var coins = [0u8; 32]
+        self.fill(mut coins)
+        let (sealed, key) = seal_with(share[..PUBLIC], coins)?
+        into.extend(sealed)
+        into.extend(own.share())
+        both_keys(key, own.agree(share[PUBLIC..])?)
+    }
+}
+
+fn both_keys(key: [u8; 32], other: Agreed) -> Option<Agreed> {
+    var both = Agreed { bytes: [0; 80], size: 64 }
+    both.bytes[..32].copy_from(key)
+    both.bytes[32..64].copy_from(other.bytes[..32])
+    Some(both)
+}
+
+impl Agreed {
+    fn all(self) -> [u8] { self.bytes[..min(self.size, 80)] }
 }
 
 impl Exchange {
     fn share(self) -> [u8] { self.public[..min(self.size, 97)] }
-    fn agree(self, other: [u8]) -> Option<([u8; 48], usize)> {
-        var out = [0u8; 48]
-        if self.group == X25519 {
+    fn agree(self, other: [u8]) -> Option<Agreed> {
+        var out = Agreed { bytes: [0; 80], size: 32 }
+        if self.group == X25519 || self.group == HYBRID {
             if other.len != 32 { return None }
             var (secret, point) = ([0u8; 32], [0u8; 32])
             secret[..].copy_from(self.secret[..32])
             point[..].copy_from(other)
-            out[..32].copy_from(x25519(secret, point))
-            if is_equal_in_constant_time(out[..32], [0u8; 32]) { return None }
-            return Some((out, 32))
+            out.bytes[..32].copy_from(x25519(secret, point))
+            if is_equal_in_constant_time(out.bytes[..32], [0u8; 32]) { return None }
+            return Some(out)
         }
         let curve = if self.group == P256 { NistCurve.P256 } else { NistCurve.P384 }
-        let size = if self.group == P256 { 32usize } else { 48 }
-        if !curve.shared_with(self.secret[..size], other, mut out[..size]) { return None }
-        Some((out, size))
+        out.size = if self.group == P256 { 32 } else { 48 }
+        if !curve.shared_with(self.secret[..out.size], other, mut out.bytes[..out.size]) {
+            return None
+        }
+        Some(out)
+    }
+    fn finish(self, group: usize, other: [u8]) -> Option<Agreed> {
+        if group == HYBRID as usize && self.kem is Some(kem) {
+            if other.len != SEALED + 32 { return None }
+            return both_keys(kem.open(other[..SEALED])?, self.agree(other[SEALED..])?)
+        }
+        self.agree(other)
+    }
+    fn offers(self, group: usize) -> bool {
+        group == self.group as usize ||
+            group == X25519 as usize && self.group == HYBRID && !self.alone
     }
 }
 
@@ -780,6 +862,27 @@ struct Hello {
     shares: Option<[u8]>
     protocols: Option<[u8]>
     host: [u8]
+    modes: [u8]
+    tickets: [u8]
+    binders: [u8]
+}
+
+const MOST_EXTENSIONS: usize = 64
+
+struct Kinds {
+    seen: [u16; 64] = [0; 64]
+    count: usize = 0
+}
+
+impl Kinds {
+    fn is_new(mut self, kind: usize) -> bool {
+        if self.count >= MOST_EXTENSIONS || self.seen[..self.count].contains(kind as u16) {
+            return false
+        }
+        self.seen[self.count] = kind as u16
+        self.count += 1
+        true
+    }
 }
 
 fn read_client_hello(body: [u8]) -> Option<Hello> {
@@ -795,14 +898,19 @@ fn read_client_hello(body: [u8]) -> Option<Hello> {
         schemes: [],
         shares: None,
         protocols: None,
-        host: []
+        host: [],
+        modes: [],
+        tickets: [],
+        binders: []
     }
     if hello.session.len > 32 || !r.block(1)?.contains(0) { return None }
     if r.ended() { return Some(hello) }
     var list = Reading { data: r.block(2)? }
     if !r.ended() { return None }
+    var kinds = Kinds {}
     while !list.ended() {
         let kind = list.number(2)?
+        if !kinds.is_new(kind) || hello.tickets.len > 0 { return None }
         var body = Reading { data: list.block(2)? }
         match kind {
             0 => {
@@ -812,7 +920,13 @@ fn read_client_hello(body: [u8]) -> Option<Hello> {
             10 => hello.groups = body.block(2)?
             13 => hello.schemes = body.block(2)?
             16 => hello.protocols = Some(body.block(2)?)
+            41 => {
+                hello.tickets = body.block(2)?
+                hello.binders = body.block(2)?
+                if hello.tickets.len == 0 || hello.binders.len == 0 { return None }
+            }
             43 => hello.versions = body.block(1)?
+            45 => hello.modes = body.block(1)?
             51 => hello.shares = Some(body.block(2)?)
             _ => {
                 body.rest()
@@ -839,9 +953,10 @@ struct Answer {
     group: Option<usize>
     share: [u8]
     cookie: [u8]
+    resumes: bool
 }
 
-fn read_server_hello(body: [u8], session: [u8]) -> Answer
+fn read_server_hello(body: [u8], session: [u8], offered: bool) -> Answer
     fails TlsError
 {
     var r = Reading { data: body }
@@ -856,12 +971,19 @@ fn read_server_hello(body: [u8], session: [u8]) -> Answer
     let retries = random == RETRY[..]
     var version = 0usize
     var (group, share, cookie): (Option<usize>, [u8], [u8]) = (None, [], [])
+    var resumes = false
+    var kinds = Kinds {}
     var list = Reading { data: extensions }
     while !list.ended() {
         let kind = list.number(2) else { fail Unreadable }
         let data = list.block(2) else { fail Unreadable }
+        if !kinds.is_new(kind) { fail Unreadable }
         var body = Reading { data }
         match kind {
+            41 if offered && !retries => {
+                resumes = true
+                if body.number(2) != Some(0) { fail NotOffered }
+            }
             43 => version = body.number(2) else { fail Unreadable }
             51 => {
                 group = Some(body.number(2) else { fail Unreadable })
@@ -872,7 +994,9 @@ fn read_server_hello(body: [u8], session: [u8]) -> Answer
                 fail NotAsked
             }
         }
-        if (kind == 43 || kind == 51 || kind == 44) && !body.ended() { fail Unreadable }
+        if (kind == 41 || kind == 43 || kind == 51 || kind == 44) && !body.ended() {
+            fail Unreadable
+        }
     }
     if version != 0x0304 || first != b"\x03\x03" {
         fail OtherVersion
@@ -881,7 +1005,7 @@ fn read_server_hello(body: [u8], session: [u8]) -> Answer
         fail NotOffered
     }
     if echoed != session || compression != 0 { fail ChangesItsMind }
-    Answer { retries, suite, group, share, cookie }
+    Answer { retries, suite, group, share, cookie, resumes }
 }
 
 fn read_certificates(body: [u8]) -> Option<Vec<Vec<u8>>>
@@ -1125,6 +1249,14 @@ fn note(at: usize, protocol: [u8], certificate: [u8])
     })
 }
 
+fn moment(time: Time) -> i64 { time.seconds *% 1000 +% time.nanos as i64 / 1_000_000 }
+
+fn drawn_secret() -> [u8; 32] {
+    var secret = [0u8; 32]
+    system_random(mut secret)
+    secret
+}
+
 pub struct Tls {
     roots: Roots = Roots.new()
     identities: Vec<Identity> = []
@@ -1132,7 +1264,8 @@ pub struct Tls {
     clients: Option<Roots> = None
     limit: Duration = seconds(10)
     seed: Option<u64> = None
-    first_curve: u16 = X25519
+    first_curve: u16 = HYBRID
+    ticket_secret: [u8; 32] = drawn_secret()
 }
 
 fn write_client_hello(
@@ -1141,7 +1274,9 @@ fn write_client_hello(
     random: [u8],
     session: [u8],
     exchange: Exchange,
-    cookie: [u8]
+    cookie: [u8],
+    saved: Option<Saved>,
+    now: i64
 ) -> Vec<u8>
     needs Alloc
 {
@@ -1192,13 +1327,66 @@ fn write_client_hello(
             put(mut out, 51, 2)
             within(mut out, 2, |mut out| {
                 within(mut out, 2, |mut out| {
-                    put(mut out, exchange.group as usize, 2)
-                    put_block(mut out, 2, exchange.share())
+                    if exchange.kem is Some(kem) {
+                        put(mut out, HYBRID as usize, 2)
+                        within(mut out, 2, |mut out| {
+                            out.extend(kem.public)
+                            out.extend(exchange.share())
+                        })
+                    }
+                    if exchange.kem is None || !exchange.alone {
+                        let group = if exchange.kem is None { exchange.group } else { X25519 }
+                        put(mut out, group as usize, 2)
+                        put_block(mut out, 2, exchange.share())
+                    }
                 })
             })
+            put(mut out, 45, 2)
+            put_block(mut out, 2, [1, 1])
+            if saved is Some(saved) {
+                put(mut out, 41, 2)
+                within(mut out, 2, |mut out| {
+                    within(mut out, 2, |mut out| {
+                        put_block(mut out, 2, saved.ticket)
+                        out.extend(
+                            (((now - saved.terms.since) as u32) +% saved.terms.add).to_be_bytes()
+                        )
+                    })
+                    let nothing = [0u8; 48]
+                    within(mut out, 2, |mut out| {
+                        put_block(
+                            mut out,
+                            1,
+                            nothing[..min(secret_in(saved.terms).kind.size(), 48)]
+                        )
+                    })
+                })
+            }
         })
     })
     message
+}
+
+fn secret_in(terms: Terms) -> Secret {
+    Secret { bytes: terms.secret, kind: Suite.from_number(terms.suite).or(Suite.Aes128).kind() }
+}
+
+fn hasher_of(suite: Suite, log: [u8], without: usize) -> Digest {
+    var hasher = Hasher.new(suite.kind())
+    hasher.add(log[..log.len -| without])
+    hasher.finish()
+}
+
+fn bind(mut message: Vec<u8>, before: [u8], terms: Terms) {
+    let secret = secret_in(terms)
+    let kind = secret.kind
+    let size = kind.size()
+    if message.len < size + 3 { return }
+    var hasher = Hasher.new(kind)
+    hasher.add(before)
+    hasher.add(message[..message.len - size - 3])
+    let from = message.len - size
+    message[from..].copy_from(secret.binder(hasher.finish()).bytes()[..size])
 }
 
 fn chosen_protocol(body: [u8]) -> Option<[u8]> {
@@ -1230,33 +1418,48 @@ impl Tls {
         var (random, session) = ([0u8; 32], [0u8; 32])
         hands.chance.fill(mut random)
         hands.chance.fill(mut session)
-        var exchange = hands.chance.exchange(self.first_curve)
-        hands.say(write_client_hello(self.wanted(at), host, random, session, exchange, []))
+        var exchange = hands.chance.offer(self.first_curve)
+        let now = moment(Clock.time())
+        var saved = take_ticket(self.owner(), host.bytes(), now)
+        var hello =
+            write_client_hello(self.wanted(at), host, random, session, exchange, [], saved, now)
+        if saved is Some(saved) { bind(mut hello, [], saved.terms) }
+        hands.say(hello)
         hands.send()?
         var message = hands.expect_kind(SERVER_HELLO)?
-        var answer = read_server_hello(message[4..], session)?
+        var answer = read_server_hello(message[4..], session, saved is Some(_))?
         hands.out.extend([CHANGE, 3, 3, 0, 1, 1])
         if answer.retries {
             let group = answer.group.or(exchange.group as usize)
-            let changes = group != exchange.group as usize
+            let changes = !exchange.offers(group)
             if !is_own_group(group) || !changes && answer.cookie.len == 0 {
                 fail ChangesItsMind
             }
             let first = answer.suite.number()
             hands.start_again(answer.suite.kind())
             hands.log.extend(message)
-            if changes { exchange = hands.chance.exchange(group as u16) }
-            hands.say(write_client_hello(
+            if changes {
+                exchange = hands.chance.offer(group as u16)
+                exchange.alone = true
+            }
+            if saved is Some(kept) && secret_in(kept.terms).kind != answer.suite.kind() {
+                saved = None
+            }
+            hello = write_client_hello(
                 self.wanted(at),
                 host,
                 random,
                 session,
                 exchange,
-                answer.cookie
-            ))
+                answer.cookie,
+                saved,
+                now
+            )
+            if saved is Some(kept) { bind(mut hello, hands.log, kept.terms) }
+            hands.say(hello)
             hands.send()?
             message = hands.expect_kind(SERVER_HELLO)?
-            answer = read_server_hello(message[4..], session)?
+            answer = read_server_hello(message[4..], session, saved is Some(_))?
             if answer.retries || answer.suite.number() != first {
                 fail ChangesItsMind
             }
@@ -1264,13 +1467,19 @@ impl Tls {
         hands.log.extend(message)
         let suite = answer.suite
         let kind = suite.kind()
-        if answer.group != Some(exchange.group as usize) {
-            fail NotOffered
-        }
-        let (shared, size) = exchange.agree(answer.share) else {
+        let group = answer.group else { fail NotOffered }
+        if !exchange.offers(group) { fail NotOffered }
+        let shared = exchange.finish(group, answer.share) else {
             fail ImpossibleKey
         }
-        let base = Secret.first(kind).after(shared[..min(size, 48)])
+        var first = Secret.first(kind)
+        var known: Vec<u8> = []
+        if answer.resumes && saved is Some(saved) {
+            if secret_in(saved.terms).kind != kind { fail NotOffered }
+            first = Secret.early(kind, secret_in(saved.terms).all())
+            known = saved.certificate.clone()
+        }
+        let base = first.after(shared.all())
         let messages = hands.hash(kind)
         let ours = base.derive("c hs traffic", messages)
         let theirs = base.derive("s hs traffic", messages)
@@ -1279,6 +1488,19 @@ impl Tls {
         let extensions = hands.expect_kind(ENCRYPTED_EXTENSIONS)?
         hands.log.extend(extensions)
         let protocol = self.read_extensions(at, extensions[4..])?
+        if answer.resumes {
+            hands.hear_finished(theirs)?
+            let end = base.after([0u8; 48][..min(kind.size(), 48)])
+            let messages = hands.hash(kind)
+            hands.hears_with(Flow.of(suite, end.derive("s ap traffic", messages)))?
+            hands.say_finished(ours)
+            self.keep_for_later(at, end.derive("res master", hands.hash(kind)))
+            hands.speaks_with(Flow.of(suite, end.derive("c ap traffic", messages)))
+            hands.send()?
+            note(at, protocol, known)
+            change(at, |mut s| s.resumed = true)
+            return
+        }
         var next = hands.hear()?
         var asked: Option<Vec<u8>> = None
         var schemes: Vec<u8> = []
@@ -1322,9 +1544,150 @@ impl Tls {
             }
         }
         hands.say_finished(ours)
+        self.keep_for_later(at, end.derive("res master", hands.hash(kind)))
         hands.speaks_with(Flow.of(suite, end.derive("c ap traffic", messages)))
         hands.send()?
         note(at, protocol, chain[0])
+    }
+
+    fn owner(self) -> [u8; 32] {
+        var mark = self.roots.fingerprint()
+        if self.identities.first() is Some(own) && own.chain.first() is Some(der) {
+            mark = hash_with(der, mark)
+        }
+        var owner = self.ticket_secret
+        for i in 0..8usize { owner[i] ^= (mark >> (i * 8) as u32) as u8 }
+        owner
+    }
+
+    fn keep_for_later(self, at: usize, secret: Secret) {
+        change(at, |mut s| s.again = Some(secret))
+    }
+
+    fn remember(self, s: Session, message: [u8], now: i64) -> Option<()> {
+        var r = Reading { data: message }
+        let lasts = (r.number(2)? as i64) << 16 | r.number(2)? as i64
+        let add = (r.number(2)? as u32) << 16 | r.number(2)? as u32
+        let nonce = r.block(1)?
+        let ticket = r.block(2)?
+        r.block(2)?
+        if ticket.len == 0 || !r.ended() { return None }
+        if s.serves || nonce.len > 48 { return Some(()) }
+        if s.again is Some(secret) && s.hears is Some(flow) {
+            let notes = kept(s.notes_at, s.notes_len)
+            let shown = notes[min(s.protocol_len, notes.len)..]
+            let certificate = Certificate.parse(shown) else { return Some(()) }
+            let terms = Terms {
+                secret: secret.for_next_time(nonce).bytes,
+                suite: flow.suite.number(),
+                add,
+                since: now,
+                until: min(now +| min(lasts, MOST_KEPT) * 1000, moment(certificate.ends()))
+            }
+            let host = kept(s.host_at, s.host_len)
+            keep_ticket(self.owner(), host, ticket, shown, terms)
+        }
+        Some(())
+    }
+
+    fn ticket_key(self, salt: [u8]) -> SealKey {
+        var secret = self.ticket_secret
+        if self.seed is Some(seed) {
+            secret[..8].copy_from(seed.to_le_bytes());
+            secret[8..].fill(0)
+        }
+        var (about, key) = ([0u8; 28], [0u8; 32])
+        about[..12].copy_from(b"dream ticket")
+        about[12..].copy_from(salt[..16])
+        hkdf_expand(HashKind.Sha256, secret, about, mut key)
+        SealKey.new(Cipher.AesGcm, key)
+    }
+
+    fn give_ticket(self, mut hands: Shaking, secret: Secret, suite: Suite, host: [u8], now: i64) {
+        var salt = [0u8; 20]
+        hands.chance.fill(mut salt)
+        let message = self.ticket_message(salt, secret, suite, host, now)
+        change(hands.at, |mut s| {
+            s.ticket = message
+            s.has_ticket = true
+        })
+    }
+
+    fn ticket_message(
+        self,
+        salt: [u8; 20],
+        secret: Secret,
+        suite: Suite,
+        host: [u8],
+        now: i64
+    ) -> [u8; TICKET_MESSAGE] {
+        var plain = [0u8; TICKET_PLAIN]
+        plain[0] = TICKET_KIND
+        plain[1..3].copy_from(suite.number().to_be_bytes())
+        plain[3..11].copy_from(now.to_be_bytes())
+        plain[11..59].copy_from(secret.for_next_time([0]).bytes)
+        plain[59..].copy_from(HashKind.Sha256.of(host).bytes()[..32])
+        let tag = self.ticket_key(salt[..16]).seal([0; 12], [], mut plain)
+        var message = [0u8; TICKET_MESSAGE]
+        message[0] = NEW_TICKET
+        message[3] = (TICKET_MESSAGE - 4) as u8
+        message[4..8].copy_from(TICKET_LASTS.to_be_bytes())
+        message[8..12].copy_from(salt[16..])
+        message[12] = 1
+        message[15] = TICKET_SIZE as u8
+        message[16..32].copy_from(salt[..16])
+        message[32..32 + TICKET_PLAIN].copy_from(plain)
+        message[32 + TICKET_PLAIN..48 + TICKET_PLAIN].copy_from(tag)
+        message
+    }
+
+    fn open_ticket(self, ticket: [u8], suite: Suite, host: [u8], now: i64) -> Option<Secret> {
+        if ticket.len != TICKET_SIZE { return None }
+        var plain = [0u8; TICKET_PLAIN]
+        plain.copy_from(ticket[16..16 + TICKET_PLAIN])
+        let key = self.ticket_key(ticket[..16])
+        if !key.open([0; 12], [], mut plain, ticket[16 + TICKET_PLAIN..]) { return None }
+        let number = (plain[1] as u16) << 8 | plain[2] as u16
+        if plain[0] != TICKET_KIND || Suite.from_number(number)?.kind() != suite.kind() {
+            return None
+        }
+        var time = [0u8; 8]
+        time.copy_from(plain[3..11])
+        let since = i64.from_be_bytes(time)
+        if since > now || now - since >= TICKET_LASTS as i64 * 1000 { return None }
+        if HashKind.Sha256.of(host).bytes()[..32] != plain[59..] { return None }
+        var secret = Secret { bytes: [0; 48], kind: suite.kind() }
+        secret.bytes.copy_from(plain[11..59])
+        Some(secret)
+    }
+
+    fn resumed(self, hello: Hello, log: [u8], suite: Suite, now: i64) -> Option<(usize, Secret)>
+        fails TlsError
+    {
+        if hello.tickets.len == 0 { return None }
+        if hello.modes.len == 0 { fail Unreadable }
+        if !hello.modes.contains(1) || self.clients is Some(_) { return None }
+        var tickets = Reading { data: hello.tickets }
+        var binders = Reading { data: hello.binders }
+        var (which, found): (usize, Option<(usize, Secret)>) = (0, None)
+        let before = hasher_of(suite, log, hello.binders.len + 2)
+        while !tickets.ended() {
+            let ticket = tickets.block(2) else { fail Unreadable }
+            if tickets.take(4) is None { fail Unreadable }
+            let binder = binders.block(1) else { fail Unreadable }
+            if found is None &&
+                which < 4 &&
+                self.open_ticket(ticket, suite, hello.host, now) is Some(secret)
+            {
+                if !is_equal_in_constant_time(binder, secret.binder(before).bytes()) {
+                    fail HandshakeChanged
+                }
+                found = Some((which, secret))
+            }
+            which += 1
+        }
+        if !binders.ended() { fail Unreadable }
+        found
     }
 
     fn read_extensions(self, at: usize, body: [u8]) -> Vec<u8>
@@ -1334,9 +1697,11 @@ impl Tls {
         var r = Reading { data: body }
         var list = Reading { data: r.block(2) else { fail Unreadable } }
         var protocol: Vec<u8> = []
+        var kinds = Kinds {}
         while !list.ended() {
             let kind = list.number(2) else { fail Unreadable }
             let data = list.block(2) else { fail Unreadable }
+            if !kinds.is_new(kind) { fail Unreadable }
             match kind {
                 16 => {
                     let name = chosen_protocol(data) else { fail Unreadable }
@@ -1418,7 +1783,7 @@ impl Tls {
             }
             let group = wanted else { fail NoCommonCurve }
             hands.start_again(kind)
-            hands.say(write_server_hello(RETRY, session, suite, group, None))
+            hands.say(write_server_hello(RETRY, session, suite, group, None, None))
             hands.out.extend([CHANGE, 3, 3, 0, 1, 1])
             hands.send()?
             message = hands.expect_kind(CLIENT_HELLO)?
@@ -1433,18 +1798,31 @@ impl Tls {
             chosen = Some((group, share.to_vec()))
         }
         let Some((group, share)) = chosen else { fail Unreadable }
-        let identity = self.identities[self.choose_identity(hello)?]
+        let now = moment(Clock.time())
+        let resumed = self.resumed(hello, hands.log, suite, now)?
+        let identity = if resumed is None { Some(self.choose_identity(hello)?) } else { None }
         let protocol = self.choose_protocol(at, hello)?
-        let exchange = hands.chance.exchange(group)
-        let (shared, size) = exchange.agree(share) else {
+        var own: Vec<u8> = []
+        let shared = hands.chance.answer(group, share, mut own) else {
             fail ImpossibleKey
         }
         var random = [0u8; 32]
         hands.chance.fill(mut random)
         let retried = hands.log.len > 0 && hands.log[0] == MESSAGE_HASH
-        hands.say(write_server_hello(random, session, suite, group, Some(exchange.share())))
+        hands.say(write_server_hello(
+            random,
+            session,
+            suite,
+            group,
+            Some(own),
+            if resumed is Some((which, _)) { Some(which) } else { None }
+        ))
         if !retried { hands.out.extend([CHANGE, 3, 3, 0, 1, 1]) }
-        let base = Secret.first(kind).after(shared[..min(size, 48)])
+        let first = match resumed {
+            Some((_, secret)) => Secret.early(kind, secret.all())
+            None => Secret.first(kind)
+        }
+        let base = first.after(shared.all())
         let messages = hands.hash(kind)
         let theirs = base.derive("c hs traffic", messages)
         let ours = base.derive("s hs traffic", messages)
@@ -1462,7 +1840,7 @@ impl Tls {
             })
         })
         hands.say(extensions)
-        if self.clients is Some(_) {
+        if self.clients is Some(_) && resumed is None {
             var request: Vec<u8> = [CERTIFICATE_REQUEST]
             within(mut request, 3, |mut out| {
                 put(mut out, 0, 1)
@@ -1479,7 +1857,9 @@ impl Tls {
             })
             hands.say(request)
         }
-        hands.say_certificate(identity, [], true, kind)?
+        if identity is Some(which) {
+            hands.say_certificate(self.identities[which], [], true, kind)?
+        }
         hands.say_finished(ours)
         let end = base.after([0u8; 48][..min(kind.size(), 48)])
         let messages = hands.hash(kind)
@@ -1505,10 +1885,15 @@ impl Tls {
         hands.hears_with(Flow.of(suite, end.derive("c ap traffic", messages)))?
         note(at, protocol, certificate)
         let host = hello.host.to_vec()
+        if hello.modes.contains(1) && self.clients is None {
+            let secret = end.derive("res master", hands.hash(kind))
+            self.give_ticket(mut hands, secret, suite, host, now)
+        }
         let (host_at, host_len) = keep(host)
         change(at, |mut s| {
             s.host_at = host_at
             s.host_len = host_len
+            s.resumed = resumed is Some(_)
         })
     }
 
@@ -1575,7 +1960,7 @@ impl Tls {
     }
 
     fn read_some(self, at: usize, mut into: [u8]) -> usize
-        needs Net
+        needs Net, Clock
         fails IoError
         ensures result <= into.len
     {
@@ -1619,6 +2004,7 @@ impl Tls {
     }
 
     fn take(self, at: usize, kind: u8, from: usize, to: usize)
+        needs Clock
         fails TlsError
     {
         let bytes = arrived(at)
@@ -1651,7 +2037,11 @@ impl Tls {
                 let len = (bytes[i + 1] as usize) << 16 |
                     (bytes[i + 2] as usize) << 8 |
                     bytes[i + 3] as usize
-                if bytes[i] == NEW_TICKET && !s.serves {
+                if bytes[i] == NEW_TICKET && !s.serves && to - i - 4 >= len {
+                    let message = bytes[i + 4..i + 4 + len]
+                    if self.remember(s, message, moment(Clock.time())) is None { fail Unreadable }
+                    i += 4 + len
+                } else if bytes[i] == NEW_TICKET && !s.serves {
                     s.skips = len
                     i += 4
                 } else if bytes[i] == KEY_UPDATE && len == 1 && i + 5 == to && bytes[i + 4] <= 1 {
@@ -1693,7 +2083,7 @@ impl Tls {
     }
 
     fn exchange_some(self, at: usize, bytes: [u8], mut sent: usize, mut into: [u8]) -> usize
-        needs Net
+        needs Net, Clock
         fails IoError
         ensures result <= into.len
     {
@@ -1742,6 +2132,11 @@ fn fill_records(mut s: Session, first: [u8], bytes: [u8], mut out: [u8]) -> (usi
                 used = seal_into(flow, flow.count, HANDSHAKE, [], [KEY_UPDATE, 0, 0, 1, 0], mut out)
                 flow.roll()
             }
+            if s.has_ticket && out.len - used >= 2 * WHOLE_RECORD {
+                used += seal_into(flow, flow.count, HANDSHAKE, [], s.ticket, mut out[used..])
+                flow.count += 1
+                s.has_ticket = false
+            }
             var before = first
             var count = flow.count
             while before.len + (bytes.len - done) > 0 && out.len - used >= WHOLE_RECORD {
@@ -1774,7 +2169,8 @@ fn write_server_hello(
     session: [u8],
     suite: Suite,
     group: u16,
-    share: Option<[u8]>
+    share: Option<[u8]>,
+    resumes: Option<usize>
 ) -> Vec<u8>
     needs Alloc
 {
@@ -1794,6 +2190,11 @@ fn write_server_hello(
                 put(mut out, group as usize, 2)
                 if share is Some(bytes) { put_block(mut out, 2, bytes) }
             })
+            if resumes is Some(which) {
+                put(mut out, 41, 2)
+                put(mut out, 2, 2)
+                put(mut out, which, 2)
+            }
         })
     })
     message
@@ -1969,7 +2370,8 @@ impl Net for Tls {
             cipher: suite,
             host: String.from_utf8_lossy(host_of(at).to_vec()),
             protocol: String.from_utf8_lossy(notes[..split].to_vec()),
-            certificate: notes[split..].to_vec()
+            certificate: notes[split..].to_vec(),
+            resumed: ask(at, |s| s.resumed)
         })
     }
     fn accept(self, listener: Listener) -> Socket
@@ -2331,10 +2733,10 @@ test "the connection of RFC 8448" {
     let hello = read_client_hello(first[4..]).unwrap()
     expect hello.host == b"server" && contains_number(hello.versions, 0x0304)
     expect share_for(hello.shares.unwrap(), X25519).unwrap().len == 32
-    let answer = read_server_hello(second[4..], [])?
+    let answer = read_server_hello(second[4..], [], false)?
     expect answer.suite is Aes128 && answer.group == Some(29usize) && !answer.retries
-    let (shared, size) = key.agree(answer.share).unwrap()
-    let base = Secret.first(kind).after(shared[..min(size, 48)])
+    let shared = key.agree(answer.share).unwrap()
+    let base = Secret.first(kind).after(shared.all())
     var log = Hasher.new(kind)
     log.add(first)
     log.add(second)
@@ -2359,15 +2761,27 @@ test "the connection of RFC 8448" {
     expect repeats(theirs, 0, HANDSHAKE, of(TICKET), TICKET_RECORD)
     expect repeats(theirs, 1, DATA, data, SERVER_DATA)
     expect repeats(theirs, 2, ALERT, [1, 0], SERVER_END)
+    log.add(last)
+    expect end.derive("res master", log.finish()).for_next_time([0, 0]).all() ==
+        from_hex("4ecd0eb6ec3b4d87f5d6028f922ca4c5851a277fd41311c9e62d2c9492e1c4f3").unwrap()
 }
 
 test "a hostile peer cannot stop the program" {
     let random = Random.new(5)
     let settings = Tls { protocols: ["h2", "http/1.1"] }
     let key = Exchange { group: X25519, size: 32 }
-    let hello =
-        write_client_hello(settings.protocols, "example.org", [1u8; 32], [2u8; 32], key, [3u8; 9])
-    let answer = write_server_hello([4u8; 32], [2u8; 32], Suite.Aes256, X25519, Some([5u8; 32]))
+    let hello = write_client_hello(
+        settings.protocols,
+        "example.org",
+        [1u8; 32],
+        [2u8; 32],
+        key,
+        [3u8; 9],
+        None,
+        0
+    )
+    let answer =
+        write_server_hello([4u8; 32], [2u8; 32], Suite.Aes256, X25519, Some([5u8; 32]), None)
     var shown: Vec<u8> = []
     write_certificates(mut shown, [hello.clone(), answer.clone()], [])
     let extensions: Vec<u8> = [0, 15, 0, 16, 0, 5, 0, 3, 2, 104, 50, 0, 0, 0, 0, 0, 10, 0, 0]
@@ -2393,11 +2807,76 @@ test "a hostile peer cannot stop the program" {
         let fine = match kind {
             0 => read_client_hello(bytes) is Some(hello) &&
                 share_for(hello.shares.or([]), 29) is Some(_)
-            1 => try read_server_hello(bytes, [2u8; 32]) is Ok(_)
+            1 => try read_server_hello(bytes, [2u8; 32], true) is Ok(_)
             2 => read_certificates(bytes) is Some(_)
             _ => try settings.read_extensions(0, bytes) is Ok(_)
         }
         if fine { read += 1 } else { refused += 1 }
     }
     expect read > 1000 && refused > 1000
+}
+
+fn hello_with(extensions: [(u8, Vec<u8>)]) -> Vec<u8>
+    needs Alloc
+{
+    const KINDS: [u16; 12] = [0, 10, 13, 16, 41, 43, 44, 45, 51, 21, 0xff01, 5]
+    var out: Vec<u8> = [3, 3]
+    out.extend([7u8; 32])
+    put_block(mut out, 1, [8u8; 32])
+    put_block(mut out, 2, [0x13, 1, 0x13, 3])
+    put_block(mut out, 1, [0])
+    within(mut out, 2, |mut out| {
+        for (kind, body) in extensions {
+            put(mut out, KINDS[(kind % 12) as usize] as usize, 2)
+            put_block(mut out, 2, body[..min(body.len, 2000)])
+        }
+    })
+    out
+}
+
+test "whatever a client greets with, it is read or refused"(extensions: Vec<(u8, Vec<u8>)>) {
+    let bytes = hello_with(extensions)
+    let tls = Tls { protocols: ["h2"] }
+    let Some(hello) = read_client_hello(bytes) else { return }
+    for (i, (kind, _)) in extensions.iter().enumerate() {
+        for (other, _) in extensions[i + 1..] { expect kind % 12 != other % 12 }
+    }
+    for g in GROUPS {
+        if share_for(hello.shares.or([]), g) is Some(share) {
+            var own: Vec<u8> = []
+            var chance = Chance { seeded: Some(Random.new(3)) }
+            let _ = chance.answer(g, share, mut own)
+        }
+    }
+    let _ = tls.choose_protocol(0, hello) catch { _ => [] }
+    let known = tls.resumed(hello, [], Suite.Aes128, 0) catch { _ => None }
+    expect known is None
+}
+
+test "bytes of a stranger are read or refused"(bytes: [u8]) {
+    let _ = read_client_hello(bytes)
+    let known = Tls {}.open_ticket(bytes, Suite.Aes128, b"", 0)
+    expect known is None
+    if (try read_server_hello(bytes, [2u8; 32], true)) is Ok(answer) {
+        expect answer.share.len <= bytes.len && answer.cookie.len <= bytes.len
+    }
+    if read_certificates(bytes) is Some(chain) {
+        expect chain.len <= 16
+        for der in chain { expect der.len > 0 && der.len < bytes.len }
+    }
+    let _ = Tls { protocols: ["h2"] }.read_extensions(0, bytes) catch { _ => [] }
+}
+
+test "a ticket is only good as it was given"(host: [u8], at: u16, change: u8, later: u32) {
+    let tls = Tls { ticket_secret: [9; 32] }
+    let secret = Secret.first(HashKind.Sha384)
+    let message = tls.ticket_message([4; 20], secret, Suite.Aes256, host, 1000)
+    let ticket = message[16..16 + TICKET_SIZE]
+    let now = 1000 + later as i64 % (MOST_KEPT * 1000)
+    var bytes = ticket.to_vec()
+    let place = at as usize % bytes.len
+    bytes[place] ^= change
+    let found = tls.open_ticket(bytes, Suite.Aes256, host, now)
+    expect (found is Some(_)) == (change == 0 && now < 1000 + TICKET_LASTS as i64 * 1000)
+    expect tls.open_ticket(ticket, Suite.Aes128, host, 1000) is None
 }

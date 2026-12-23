@@ -189,6 +189,7 @@ pub struct Security {
     host: String
     protocol: String
     certificate: Vec<u8>
+    resumed: bool = false
 }
 
 @lang("Net")

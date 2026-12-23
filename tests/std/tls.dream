@@ -1,5 +1,6 @@
 use std.address.{Address, Ip}
 use std.certificates.{Identity, Roots}
+use std.checksum.from_base64
 use std.fakenet.{FakeNet, Weather}
 use std.http.{Call, ClientSettings, Connection, HttpError, Settings, fetch, serve}
 use std.net.{Net, OsNet, Socket}
@@ -207,6 +208,92 @@ test "what does not fit is refused, and both sides know why" {
     )? == (true, true, false)
     expect nothing(speaks(servant(), ["a"]), speaks(client(), ["c"]), "localhost", NOW)? ==
         (false, false, false)
+}
+
+fn visits(
+    server: fn() -> Tls,
+    clients: fn(usize) -> Tls,
+    order: [usize],
+    host: str,
+    step: Duration
+) -> Vec<bool>
+    needs Net, Io, Clock, Alloc
+    fails IoError
+{
+    let at = Address.local(4433)
+    provide Net = server()
+    let listener = Net.listen_secure(at)?
+    defer Net.unlisten(move listener)
+    var all: Vec<bool> = []
+    for which in order {
+        let next = clients(which)
+        let (theirs, ours) = Io.both(
+            || {
+                let socket = Net.accept(listener)?
+                defer Net.close(move socket)
+                let heard = hear(socket)?
+                say(socket, heard)?
+                expect heard == b"hello"
+                Net.security(socket).unwrap().resumed
+            },
+            || {
+                provide Net = move next
+                let socket = Net.secure(Net.connect(at)?, Some(host))?
+                defer Net.close(move socket)
+                say(socket, b"hello")?
+                expect hear(socket)? == b"hello"
+                let known = Net.security(socket).unwrap()
+                expect known.certificate.len > 200 && known.host == host
+                known.resumed
+            }
+        )?
+        expect theirs == ours
+        all.push(ours)
+        Clock.pause(step)
+    }
+    all
+}
+
+test "whoever comes again is known, but not to everybody and not for ever" {
+    provide Io = TaskIo.with_fake_time()
+    provide Clock = FakeClock { start: NOW }
+    let net = FakeNet.new()
+    provide Net = net.handler()
+    let server = || Tls { ticket_secret: [9; 32], seed: None, ..servant() }
+    let both = |which: usize| Tls { ticket_secret: [which as u8; 32], ..client() }
+    expect visits(server, both, [0, 0, 1, 0, 1], "localhost", seconds(60))? ==
+        [false, true, false, true, true]
+    expect visits(server, both, [0, 1], "127.0.0.1", seconds(60))? == [false, false]
+    expect visits(server, both, [0, 0, 0], "localhost", seconds(43100))? == [true, true, true]
+    expect visits(server, both, [0, 0, 0], "localhost", seconds(43300))? == [true, false, false]
+    expect visits(
+        || Tls { ticket_secret: [1; 32], ..server() },
+        both,
+        [0, 0],
+        "localhost",
+        seconds(1)
+    )? == [false, true]
+    let wants = || Tls { clients: Some(roots()), ..server() }
+    let shows = |which: usize| Tls { identities: [person(PERSON, PERSON_KEY)], ..both(which) }
+    expect visits(wants, shows, [0, 0], "localhost", seconds(1))? == [false, false]
+    expect visits(server, both, [0, 0], "localhost", seconds(1))? == [false, true]
+    expect visits(server, shows, [0, 0], "localhost", seconds(1))? == [false, true]
+    let more = |which: usize| {
+        var all = roots()
+        expect all.add(from_pem(OTHER))
+        Tls { roots: move all, ..both(which) }
+    }
+    expect visits(server, more, [0, 0, 0], "localhost", seconds(1))? == [false, true, true]
+    let bigger = |which: usize| Tls { first_curve: 24, ..both(which + 5) }
+    expect visits(server, bigger, [0, 0], "localhost", seconds(1))? == [false, true]
+}
+
+fn from_pem(text: str) -> Vec<u8>
+    needs Alloc
+{
+    var body = "".to_string()
+    for line in text.lines() { if !line.starts_with("-----") { body.push_str(line) } }
+    from_base64(body).unwrap()
 }
 
 test "a curve the other side does not know is asked for again" {
