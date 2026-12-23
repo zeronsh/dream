@@ -68,7 +68,18 @@ pub fn parse(text: &str) -> Result<Cpu, String> {
             "align_loop" => cpu.align_loop = number()?,
             "loop_ops" => cpu.loop_ops = number()?,
             "unlaminates_indexed" => cpu.unlaminates_indexed = true,
-            "popcnt_reads_result" => cpu.popcnt_reads_result = true,
+            "reads_result" => {
+                for name in rest.split(' ') {
+                    let all = &mut cpu.reads_result;
+                    *match name {
+                        "popcnt" => &mut all.popcnt,
+                        "tzcnt" => &mut all.tzcnt,
+                        "lowest_bit" => &mut all.lowest_bit,
+                        "ones" => &mut all.ones,
+                        _ => return Err(wrong()),
+                    } = true;
+                }
+            }
             "bank" => {
                 let (name, ports) = rest.split_once(' ').ok_or_else(wrong)?;
                 banks.push(Bank { name, ports, first: next });

@@ -5,7 +5,7 @@ vector_bytes 32
 rmw_slots 1
 align_loop 32
 loop_ops 64
-popcnt_reads_result
+reads_result popcnt tzcnt lowest_bit
 dispatch 5
 retire 8
 window 256

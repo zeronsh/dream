@@ -278,6 +278,25 @@ fn listing(what: &str, cpu: &str, text: &str) -> Option<String> {
 }
 
 #[test]
+fn a_result_that_the_processor_reads_is_cleared_before() {
+    let text = "func @main(v0: i64, v1: ptr) -> i64 export {\nb0:\n  v2 = ctz v0\n  v3 = load.i64 v1 + 0 align 8\n  v4 = ctz v3\n  v5 = iconst.i64 1\n  v6 = sub v0, v5\n  v7 = and v0, v6\n  v8 = popcnt v0\n  v9 = add v2, v4\n  v10 = mul v7, v8\n  v11 = xor v9, v10\n  v12 = add v11, v0\n  ret v12\n}\n";
+    for (cpu, reads) in [("znver5", ["tzcnt", "blsr"].as_slice()), ("x86-64-v3", &["tzcnt", "blsr", "popcnt"]), ("skylake", &["popcnt"]), ("znver4", &[])] {
+        let Some(code) = listing("reads", cpu, text) else { return };
+        let lines: Vec<&str> = code.lines().filter_map(|l| l.split_once(":\t")).map(|(_, l)| l.trim()).collect();
+        for (k, line) in lines.iter().enumerate() {
+            let Some((op, rest)) = line.split_once(' ') else { continue };
+            if !["tzcnt", "blsr", "popcnt"].contains(&op) {
+                continue;
+            }
+            let (to, from) = rest.trim().split_once(',').unwrap();
+            let cleared = k > 0 && lines[k - 1].starts_with("xor") && lines[k - 1].ends_with(&format!("{0},{0}", to.replacen('r', "e", 1)));
+            assert_eq!(cleared, reads.contains(&op) && to != from, "{line} for {cpu}\n{code}");
+        }
+        assert!(code.contains("tzcnt") && code.contains("blsr") && code.contains("popcnt"), "{code}");
+    }
+}
+
+#[test]
 fn halves_of_a_mask_stay_in_mask_registers() {
     let (low, high, both) = ("x0001020304050607", "x08090a0b0c0d0e0f", "x000102030405060708090a0b0c0d0e0f");
     let halved = format!("func @f(v0: ptr) -> i64 export {{\nb0:\n  v1 = load.i32x16 v0 + 0 align 4\n  v2 = load.i32x16 v0 + 64 align 4\n  v3 = cmp.slt v1, v2\n  v4 = shuffle v3, v3, {low}\n  v5 = shuffle v3, v3, {high}\n  v6 = sext.i64x8 v4\n  v7 = sext.i64x8 v5\n  v8 = load.i64x8 v0 + 128 align 8\n  v9 = load.i64x8 v0 + 192 align 8\n  v10 = select v6, v8, v9\n  v11 = select v7, v9, v8\n  store v10, v0 + 0 align 8\n  store v11, v0 + 64 align 8\n  v12 = iconst.i64 0\n  ret v12\n}}\n");

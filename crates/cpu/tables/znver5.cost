@@ -3,6 +3,7 @@ features v4 adx aes pclmul sha vaes vpclmul gfni ifma vbmi vbmi2 vnni bitalg vpo
 fuses cmp test add sub and or xor
 vector_bytes 64
 rmw_slots 1
+reads_result tzcnt lowest_bit ones
 align_loop 32
 loop_ops 64
 dispatch 8

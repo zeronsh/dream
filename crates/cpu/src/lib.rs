@@ -105,6 +105,14 @@ impl FlagSetter {
     const NAMES: [&'static str; 7] = ["cmp", "test", "add", "sub", "and", "or", "xor"];
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ReadsResult {
+    pub popcnt: bool,
+    pub tzcnt: bool,
+    pub lowest_bit: bool,
+    pub ones: bool,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Cpu {
     pub name: String,
@@ -128,7 +136,7 @@ pub struct Cpu {
     pub align_loop: u32,
     pub loop_ops: u32,
     pub unlaminates_indexed: bool,
-    pub popcnt_reads_result: bool,
+    pub reads_result: ReadsResult,
     fuses: u8,
     costs: Vec<[Option<Cost>; 3]>,
 }

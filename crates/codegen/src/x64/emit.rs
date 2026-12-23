@@ -279,21 +279,23 @@ impl Emit<X64> for Emitter<'_> {
                 self.asm.bswap(sz, self.r(0));
             }
             Popcnt => {
-                let (d, s) = (self.r(0), self.rm(i, 1));
-                let reads = match s {
-                    Rm::R(s) => s == d,
-                    Rm::M(m) => m.uses(d),
-                };
-                if self.cpu.popcnt_reads_result && !reads {
-                    self.asm.zero(d);
-                }
+                let s = self.rm(i, 1);
+                let d = self.fresh(self.cpu.reads_result.popcnt, s);
                 self.asm.popcnt(sz, d, s);
             }
             Lzcnt => self.asm.lzcnt(sz, self.r(0), self.rm(i, 1)),
-            Tzcnt => self.asm.tzcnt(sz, self.r(0), self.rm(i, 1)),
+            Tzcnt => {
+                let s = self.rm(i, 1);
+                let d = self.fresh(self.cpu.reads_result.tzcnt, s);
+                self.asm.tzcnt(sz, d, s);
+            }
             BtImm => self.asm.bt_imm(asm::Bt::Test, if i.imm < 32 { Sz::D } else { sz }, self.r(0), i.imm as u8),
             Op::Bt => self.asm.bt(asm::Bt::Test, sz, self.r(0), self.r(1)),
-            Op::Bls => self.asm.bls(BLS[i.sub as usize], sz, self.r(0), self.operand(1)),
+            Op::Bls => {
+                let s = self.operand(1);
+                let d = self.fresh(self.cpu.reads_result.lowest_bit, s);
+                self.asm.bls(BLS[i.sub as usize], sz, d, s);
+            }
             Bmi3 => self.asm.bmi3(i.vop, sz, self.r(0), self.r(1), self.rm(i, 2)),
             BmiShift => self.asm.bmi_shift(i.vop, sz, self.r(0), self.operand(2), self.r(1)),
             Rorx => self.asm.rorx(sz, self.r(0), self.operand(1), i.imm as u8),
@@ -625,7 +627,12 @@ impl Emitter<'_> {
             Remat::Int(0) if !flags_live => self.asm.zero(d),
             Remat::Int(c) => self.asm.mov_imm(d, c),
             Remat::Zero => self.asm.v3(vop::VXORPS, L::X, d, d, d),
-            Remat::Ones if d.is_high() || bytes > 32 => self.asm.v3i(vop::VPTERNLOGD, vlen(bytes), d, d, d, 0xff),
+            Remat::Ones if d.is_high() || bytes > 32 => {
+                if self.cpu.reads_result.ones {
+                    self.asm.v3(vop::VXORPS, L::X, d, d, d);
+                }
+                self.asm.v3i(vop::VPTERNLOGD, vlen(bytes), d, d, d, 0xff)
+            }
             Remat::Ones => self.asm.v3(vop::VPCMPEQD, vlen(bytes), d, d, d),
             Remat::Lanes(n) => {
                 let o = match n {
@@ -746,6 +753,17 @@ impl Emitter<'_> {
         if i.has(MInst::HAS_MEM) { Rm::M(self.mem(i)) } else { self.operand(k) }
     }
 
+    fn fresh(&mut self, reads_result: bool, s: Rm) -> Reg {
+        let d = self.r(0);
+        let needed = match s {
+            Rm::R(s) => s == d,
+            Rm::M(m) => m.uses(d),
+        };
+        if reads_result && !needed {
+            self.asm.zero(d);
+        }
+        d
+    }
     fn tied(&mut self, i: &MInst) -> usize {
         let nd = i.ndefs as usize;
         let n = i.n();

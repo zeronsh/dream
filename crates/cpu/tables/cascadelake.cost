@@ -6,7 +6,7 @@ rmw_slots 2
 align_loop 32
 loop_ops 48
 unlaminates_indexed
-popcnt_reads_result
+reads_result popcnt
 dispatch 4
 retire 4
 window 224
