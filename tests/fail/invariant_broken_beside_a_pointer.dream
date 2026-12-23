@@ -1,0 +1,46 @@
+@trusted
+
+use std.memory.ready
+
+const MOST: usize = 8
+
+struct World {
+    places: [u32; MOST] = [0; MOST]
+    count: usize = 0
+
+    invariant count <= MOST
+}
+
+impl World {
+    fn last(self) -> u32 { if self.count == 0 { 0 } else { self.places[self.count - 1] } }
+}
+
+struct App {
+    world: World = World {}
+    clock: ptr<u32>
+}
+
+impl App {
+    fn skip(mut self)
+        requires ready(self.clock, 1)
+    {
+        self.world.count += self.clock.load() as usize
+    }
+    fn handed_on(mut self) -> u32 {
+        self.world.count += 1
+        shown(self)
+    }
+}
+
+fn shown(app: App) -> u32 { app.world.last() }
+
+fn main()
+    needs Alloc
+{
+    let clock = Alloc.alloc(4, 4).cast<u32>()
+    clock.store(20)
+    var app = App { clock }
+    app.skip()
+    app.handed_on()
+    Alloc.free(clock.cast(), 4, 4)
+}

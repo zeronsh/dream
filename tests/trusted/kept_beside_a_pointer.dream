@@ -1,0 +1,61 @@
+@trusted
+
+use std.intrinsics.addr_of
+use std.memory.ready
+
+const MOST: usize = 8
+
+struct World {
+    places: [u32; MOST] = [0; MOST]
+    count: usize = 0
+
+    invariant count <= MOST
+}
+
+impl World {
+    fn add(mut self, x: u32) {
+        if self.count == MOST { return }
+        self.places[self.count] = x
+        self.count += 1
+    }
+    fn total(self) -> u32 {
+        var sum = 0u32
+        for x in self.places[..self.count] { sum += x % 100 }
+        sum
+    }
+}
+
+struct App {
+    world: World = World {}
+    clock: ptr<u32>
+    turns: u32 = 0
+}
+
+@noinline
+fn told(at: usize) -> u32 { (at % 1) as u32 + 5 }
+
+impl App {
+    fn turn(mut self)
+        requires ready(self.clock, 1)
+        ensures ready(self.clock, 1)
+    {
+        self.world.add(self.clock.load())
+        let other = told(self.clock.address())
+        self.turns += 1
+        self.world.add(other)
+    }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let clock = Alloc.alloc(4, 4).cast<u32>()
+    clock.store(2)
+    var app = App { clock }
+    for _ in 0..6
+        invariant ready(app.clock, 1)
+    {
+        app.turn()
+    }
+    Out.println("{app.world.total()} {app.world.count} {app.turns}")
+}

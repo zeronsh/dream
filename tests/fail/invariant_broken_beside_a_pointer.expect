@@ -1,0 +1,23 @@
+error[E0710]: cannot prove the `invariant` of the `World` changed by the function that ends here
+  --> tests/fail/invariant_broken_beside_a_pointer.dream:26:5
+   |
+11 |     invariant count <= MOST
+   |               ------------- this must hold
+...
+26 |     {
+   |     ^
+   = missing: `self.world.count <= MOST`
+   = counterexample, as far as is known here: self.world.count = 9, MOST = 8
+
+error[E0710]: cannot prove the `invariant` of the `World` handed on here
+  --> tests/fail/invariant_broken_beside_a_pointer.dream:31:15
+   |
+11 |     invariant count <= MOST
+   |               ------------- this must hold
+...
+31 |         shown(self)
+   |               ^^^^
+   = missing: `self.world.count <= MOST`
+   = counterexample, as far as is known here: self.world.count = 9, MOST = 8
+
+2 errors; `dream explain E0710` tells more

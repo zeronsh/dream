@@ -45,7 +45,11 @@ impl Shared<'_> {
         match t.kind() {
             TyKind::View(x) | TyKind::MutRef(x) | TyKind::Slice(x) | TyKind::Array(x, _) => out.push(x),
             TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => out.extend(ts),
-            TyKind::Adt(d, args) if [self.ids.vec, self.ids.ghost].contains(&d) || self.hides_its_parts(d) => out.extend(args),
+            TyKind::Adt(d, args) if [self.ids.vec, self.ids.ghost].contains(&d) => out.extend(args),
+            TyKind::Adt(d, args) if self.hides_its_parts(d) => {
+                let fields = self.p.adts.get(&d).into_iter().flat_map(|a| &a.variants).flat_map(|v| &v.fields);
+                out.extend(args.iter().copied().chain(fields.map(|f| f.ty.subst(args)).filter(|t| !matches!(t.kind(), TyKind::Ptr(_)))));
+            }
             TyKind::Adt(d, args) => out.extend(self.p.adts.get(&d).into_iter().flat_map(|a| &a.variants).flat_map(|v| &v.fields).map(|f| f.ty.subst(args))),
             _ => {}
         }

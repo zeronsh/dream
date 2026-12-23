@@ -68,6 +68,9 @@ pub struct World {
     chimes: [Chime; MOST_CHIMES] = [Chime {}; MOST_CHIMES]
     heard: usize = 0
     seed: u32 = 0x2545_f491
+
+    invariant count <= MOST_MARBLES
+    invariant heard <= MOST_CHIMES
 }
 
 impl World {
