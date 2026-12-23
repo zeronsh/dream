@@ -3,6 +3,7 @@ use std.intrinsics.{
     addr_of_mut, atomic_load, atomic_store, int_to_ptr, on_macos, on_wasm, on_windows, ptr_set,
     slice_ptr, syscall
 }
+
 use std.rt.unmap_memory
 use std.sys
 
@@ -12,6 +13,9 @@ const SYS_RING_REGISTER: usize = 427
 
 const ENTRIES: u32 = 1024
 const COMPLETIONS: u32 = 8192
+const MANY: usize = 128
+const SHARE: u32 = 32
+const NO_SHARES: u32 = 4294967295
 const SETUP_FLAGS: u32 = 0x3208
 const SHARED_POPULATED: usize = 0x8001
 const WAITS: usize = 1
@@ -121,6 +125,7 @@ pub struct Ring {
     completion_mask: u32 = 0
     tail: u32 = 0
     head: u32 = 0
+    share: u32 = NO_SHARES
 }
 
 fn map_queue(fd: usize, size: usize, offset: usize) -> usize {
@@ -245,7 +250,11 @@ impl Ring {
         entry.add(4).store(owner as u64)
         self.tail = self.tail +% 1
         atomic_store(self.filled, self.tail)
+        if link == 0 && self.waiting_entries() >= self.share { self.hand_over() }
     }
+    @cold
+    @noinline
+    fn hand_over(mut self) { self.enter(0, 0) }
     pub fn cancel(mut self, owner: usize) {
         self.submit(Request { code: CANCEL, fd: NO_FD, at: owner }, 0)
     }
@@ -259,7 +268,8 @@ impl Ring {
         atomic_store(self.seen, self.head)
         Some(found)
     }
-    pub fn exchange(mut self, limit: u64) {
+    pub fn exchange(mut self, limit: u64, under_way: usize) {
+        self.share = if under_way >= MANY { SHARE } else { NO_SHARES }
         let arrived = self.head != atomic_load(self.posted)
         if limit != 0 && !arrived {
             self.enter(1, limit)
@@ -452,13 +462,13 @@ test "operations come back with their owner and their result" {
         Request { code: RECEIVE, fd: ends[0], at: addr_of_mut(mut into).address(), len: 8 },
         64
     )
-    ring.exchange(1_000_000)
+    ring.exchange(1_000_000, 0)
     expect ring.next() is None
     let text = b"hello"
     ring.submit(Request { code: SEND, fd: ends[1], at: slice_ptr(text).address(), len: 5 }, 128)
     var results = [0i32; 2]
     while results[0] == 0 || results[1] == 0 {
-        ring.exchange(FOREVER)
+        ring.exchange(FOREVER, MANY)
         while ring.next() is Some(c) { results[c.owner / 64 - 1] = c.result }
     }
     expect results == [5, 5] && into[..5] == text
@@ -466,14 +476,37 @@ test "operations come back with their owner and their result" {
         Request { code: RECEIVE, fd: ends[0], at: addr_of_mut(mut into).address(), len: 8 },
         64
     )
-    ring.exchange(0)
+    ring.exchange(0, 0)
     ring.cancel(64)
     var outcome = 0
     while outcome == 0 {
-        ring.exchange(FOREVER)
+        ring.exchange(FOREVER, MANY)
         while ring.next() is Some(c) { outcome = c.result }
     }
     expect outcome == -125
+    ring.close()
+    for fd in ends { sys.close(fd as usize) }
+}
+
+test "where many operations are under way they leave in shares" {
+    var ring = Ring {}
+    if on_macos() || !ring.open() { return }
+    var ends = [0i32; 2]
+    sys.socket_pair(addr_of_mut(mut ends).address())
+    var into = [0u8; 256]
+    ring.exchange(0, MANY)
+    for owner in 1..101usize {
+        let request = Request { code: SEND, fd: ends[1], at: slice_ptr(b"a").address(), len: 1 }
+        ring.submit(request, owner * 64)
+    }
+    let shares = SHARE as usize * 3
+    expect sys.read(ends[0] as usize, addr_of_mut(mut into).address(), 256) == shares as isize
+    var ended = 0usize
+    while ended < 100 {
+        ring.exchange(FOREVER, 0)
+        while ring.next() is Some(c) { ended += c.result as usize }
+    }
+    expect sys.read(ends[0] as usize, addr_of_mut(mut into).address(), 256) == 100 - shares as isize
     ring.close()
     for fd in ends { sys.close(fd as usize) }
 }

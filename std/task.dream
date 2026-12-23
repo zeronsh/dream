@@ -676,7 +676,7 @@ impl Loop {
     }
     fn take_completions(mut self, limit: u64) -> bool {
         if on_windows() { return self.take_from_port(limit) }
-        self.ring.exchange(limit)
+        self.ring.exchange(limit, self.watching)
         var any = false
         while self.ring.next() is Some(done) {
             if done.owner <= BELL {
