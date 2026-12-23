@@ -1,5 +1,5 @@
 use dream_interp::diff::*;
-use dream_opt::{Opts, optimize};
+use dream_opt::{Opts, optimize, optimize_with, pass_named};
 
 fn setting(name: &str, default: u64) -> u64 {
     std::env::var(name).ok().and_then(|s| s.parse().ok()).unwrap_or(default)
@@ -234,4 +234,22 @@ fn generated_loops_with_arms_are_computed_in_vectors() {
         returned += matches!(before.outcome, dream_interp::Outcome::Returned(_)) as u32;
     }
     assert!(wide > 200 && trapped > 60 && returned > 300, "{wide} in vectors, {trapped} trapped, {returned} returned");
+}
+
+#[test]
+fn generated_scanners_go_from_state_to_state_without_a_test() {
+    let (mut direct, mut trapped, mut returned) = (0, 0, 0);
+    for seed in 0..600 {
+        let case = dream_interp::scanners::generate(seed);
+        let Ok(before) = well_defined(&case) else { continue };
+        let mut m = case.module.clone();
+        optimize_with(&mut m, &Opts { verify: true, ..Opts::default() }, &[pass_named("promote").unwrap(), pass_named("simplify").unwrap(), pass_named("clean-cfg").unwrap()]);
+        let blocks = |m: &dream_ir::Module| m.bodies.iter().flatten().map(|f| dream_ir::cfg::Cfg::compute(f).rpo.len()).sum::<usize>();
+        let was = blocks(&m);
+        optimize_with(&mut m, &Opts { verify: true, ..Opts::default() }, &[pass_named("join-states").unwrap()]);
+        direct += (blocks(&m) > was) as u32;
+        trapped += matches!(before.outcome, dream_interp::Outcome::Trapped(..)) as u32;
+        returned += matches!(before.outcome, dream_interp::Outcome::Returned(_)) as u32;
+    }
+    assert!(direct > 200 && trapped > 20 && returned > 300, "{direct} split, {trapped} trapped, {returned} returned");
 }

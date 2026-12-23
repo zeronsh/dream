@@ -1,23 +1,36 @@
 use crate::clone::Cloner;
 use crate::control::{constant, evaluate};
 use crate::pm::{Body, Change, Pass};
+use crate::loops::scev::Nest;
+use crate::loops::unroll::forget_local;
+use crate::vec::Costs;
 use crate::{fold, ssa};
-use dream_base::{BitSet, FxHashMap};
+use dream_base::{BitSet, FxHashMap, List};
 use dream_ir::cfg::{Cfg, LoopId, Loops};
 use dream_ir::*;
+use std::rc::Rc;
 
-pub const SPLIT_KNOWN: Pass = Pass { name: "split-known-states", run: |b| run(b, false) };
-pub const SPLIT_STATES: Pass = Pass { name: "split-states", run: |b| run(b, true) };
+pub const SPLIT_KNOWN: Pass = Pass { name: "split-known-states", run: |b| run(b, Way::Known) };
+pub const SPLIT_STATES: Pass = Pass { name: "split-states", run: |b| run(b, Way::Nested) };
+pub const JOIN_STATES: Pass = Pass { name: "join-states", run: |b| run(b, Way::Direct) };
+
+#[derive(Clone, Copy, PartialEq)]
+enum Way {
+    Known,
+    Nested,
+    Direct,
+}
 
 const ROUNDS: usize = 6;
 const MAX_NODES: usize = 96;
 const MAX_ENTRIES: usize = 8;
 const MAX_GROWTH: usize = 160;
 const MAX_DEPTH: u32 = 6;
+const MAX_KEYS: usize = 4;
 
 pub type Env = Vec<(Value, u64)>;
 
-fn run(body: &mut Body, blind: bool) -> Change {
+fn run(body: &mut Body, way: Way) -> Change {
     let mut changed = false;
     for _ in 0..ROUNDS {
         let loops = body.loops();
@@ -27,8 +40,15 @@ fn run(body: &mut Body, blind: bool) -> Change {
         let cfg = body.cfg();
         let mut order: Vec<LoopId> = loops.loops.ids().collect();
         order.sort_by_key(|l| std::cmp::Reverse(loops.loops[*l].depth));
-        let Some((l, plan)) = order.into_iter().find_map(|l| Some((l, plan(&body.f, &cfg, &loops, l, blind)?))) else { break };
+        let attempt = |l: LoopId| match way {
+            Way::Direct => direct(body, &cfg, &loops, l).map(|(f, p)| (l, p, Some(f))),
+            _ => plan(&body.f, &cfg, &loops, l, way, &vec![]).map(|p| (l, p, None)),
+        };
+        let Some((l, plan, opened)) = order.into_iter().find_map(attempt) else { break };
         let depth = loops.loops[l].depth;
+        if let Some(f) = opened {
+            body.f = f;
+        }
         let defs = rebuild(&mut body.f, loops.loops[l].header, &plan);
         if plan.extra_depth > 0 {
             body.f.alias.iter_mut().filter(|a| a.depth >= depth).for_each(|a| a.depth += plan.extra_depth);
@@ -39,6 +59,193 @@ fn run(body: &mut Body, blind: bool) -> Change {
         changed = true;
     }
     Change::cfg(changed)
+}
+
+fn steering(f: &Function, loops: &Loops, l: LoopId, arriving: &FxHashMap<Value, Vec<Value>>) -> Vec<Value> {
+    let mut found: Vec<Value> = vec![];
+    for &b in &loops.loops[l].blocks {
+        let tested = match f.blocks[b].term {
+            Term::Switch { val, .. } => Some(val),
+            _ => equality(f, b).map(|e| e.0),
+        };
+        found.extend(tested.filter(|v| arriving.contains_key(v)));
+    }
+    let mut at = 0;
+    while at < found.len() {
+        for a in &arriving[&found[at]] {
+            if arriving.contains_key(a) && !found.contains(a) {
+                found.push(*a);
+            }
+        }
+        at += 1;
+    }
+    found
+}
+
+fn choice(f: &Function, v: Value, depth: u32) -> Option<Value> {
+    let c = match f.def_inst(v)? {
+        Inst::Select(c, ..) if f.ty(c) == Type::B1 => return Some(c),
+        Inst::Cast(_, _, a) if f.ty(a) == Type::B1 => return Some(a),
+        Inst::Bin(_, a, b) => match (constant(f, a), constant(f, b)) {
+            (None, Some(_)) => a,
+            (Some(_), None) => b,
+            _ => return None,
+        },
+        Inst::Cast(_, _, a) => a,
+        _ => return None,
+    };
+    if depth == 0 { None } else { choice(f, c, depth - 1) }
+}
+
+fn found(f: &Function, header: Block) -> Option<(Cfg, Loops, LoopId)> {
+    let cfg = Cfg::compute(f);
+    let loops = Loops::compute(f, &cfg);
+    let l = loops.loops.ids().find(|k| loops.loops[*k].header == header)?;
+    Some((cfg, loops, l))
+}
+
+fn skip_empty(f: &mut Function, cfg: &Cfg, loops: &Loops, l: LoopId) {
+    let empty = |f: &Function, b: Block| match f.blocks[b].term {
+        Term::Jump(t) if t.block != b && f.blocks[b].insts.is_empty() => Some(t),
+        _ => None,
+    };
+    let mut used = BitSet::new(f.values.len());
+    for &b in &cfg.rpo {
+        f.blocks[b].insts.iter().for_each(|i| f.operands(&f.insts[*i].op, |v| _ = used.insert(v.0 as usize)));
+        let own = if empty(f, b).is_some() { f.blocks[b].params.clone() } else { vec![] };
+        f.term_operands(&f.blocks[b].term, |v| _ = !own.contains(&v) && used.insert(v.0 as usize));
+    }
+    for &b in &loops.loops[l].blocks {
+        let Some(t) = empty(f, b).filter(|_| b != loops.loops[l].header) else { continue };
+        let params = f.blocks[b].params.clone();
+        if params.iter().any(|p| used.contains(p.0 as usize)) || cfg.preds[b].iter().any(|p| matches!(f.blocks[*p].term, Term::Invoke { .. })) {
+            continue;
+        }
+        for &p in &cfg.preds[b] {
+            let mut vals = std::mem::take(&mut f.vals);
+            f.map_targets(p, |e| {
+                if e.block != b {
+                    return e;
+                }
+                let args: Vec<Value> = vals[t.args].iter().map(|a| params.iter().position(|q| q == a).map_or(*a, |k| vals[e.args][k])).collect();
+                Target { block: t.block, args: vals.extend(args) }
+            });
+            f.vals = vals;
+        }
+    }
+}
+
+fn ask_before(f: &mut Function, cfg: &Cfg, loops: &Loops, l: LoopId) -> Option<Given> {
+    let h = loops.loops[l].header;
+    let goals = tracked_params(f, cfg, loops, l)?;
+    let tracked: Vec<Value> = goals.iter().map(|g| g.0).collect();
+    let live = live_states(f, loops, l, &tracked);
+    let asked = questions(f, loops, l, &tracked);
+    let mut given = vec![];
+    let state = goals.iter().filter(|g| g.1.is_none() && live.get(&h).is_some_and(|v| v.contains(&g.0))).find_map(|g| {
+        let keys = asked[&g.0].as_ref().filter(|k| (1..=MAX_KEYS).contains(&k.len()))?;
+        Some((g.0, f.blocks[h].params.iter().position(|p| *p == g.0)?, keys.clone(), other_than(f, g.0, keys)?))
+    });
+    let Some((v, at, keys, other)) = state else { return Some(given) };
+    let ty = f.ty(v);
+    let mut before: Vec<Block> = cfg.preds[h].iter().copied().filter(|p| !loops.contains(l, *p)).collect();
+    before.sort_unstable();
+    before.dedup();
+    for p in before {
+        for (k, t) in targets(f, p).into_iter().enumerate() {
+            let arg = f.vals[t.args].get(at).copied();
+            let Some(arg) = arg.filter(|a| t.block == h && constant(f, *a).is_none()) else { continue };
+            let span = f.blocks[p].term_span;
+            let chain: Vec<Block> = keys.iter().map(|_| f.add_block()).collect();
+            let last = f.add_block();
+            let mut n = 0;
+            f.map_targets(p, |t| {
+                n += 1;
+                if n - 1 == k { Target { block: chain[0], args: List::EMPTY } } else { t }
+            });
+            for (n, key) in keys.iter().enumerate() {
+                let known = f.make_inst(fold::iconst(ty, *key), &[ty], span);
+                let known_value = f.insts[known].first;
+                let same = f.make_inst(Inst::Cmp(Cc::Eq, arg, known_value), &[Type::B1], span);
+                let args: Vec<Value> = f.vals[t.args].iter().map(|a| if *a == arg { known_value } else { *a }).collect();
+                let then = Target { block: h, args: f.vals.extend(args) };
+                let els = Target { block: chain.get(n + 1).copied().unwrap_or(last), args: List::EMPTY };
+                f.blocks[chain[n]].insts.extend([known, same]);
+                f.blocks[chain[n]].term = Term::Br { cond: f.insts[same].first, then, els, hint: Hint::None };
+                f.blocks[chain[n]].term_span = span;
+            }
+            f.blocks[last].term = Term::Jump(t);
+            f.blocks[last].term_span = span;
+            given.push((last, v, other));
+        }
+    }
+    Some(given)
+}
+
+fn direct(body: &Body, cfg: &Rc<Cfg>, loops: &Rc<Loops>, l: LoopId) -> Option<(Function, Plan)> {
+    let f = &body.f;
+    if f.blocks[loops.loops[l].header].cold || loops.loops[l].blocks.len() > MAX_NODES {
+        return None;
+    }
+    let arriving = arrivals(f, cfg, loops, l);
+    let steering = steering(f, loops, l, &arriving);
+    let settled = |a: &Value| constant(f, *a).is_some() || choice(f, *a, 2).is_some();
+    if !steering.iter().any(|p| arriving[p].iter().any(settled)) {
+        return None;
+    }
+    let mut trial = f.clone();
+    open_choices(&mut trial, loops, l, &steering);
+    let header = loops.loops[l].header;
+    skip_empty(&mut trial, cfg, loops, l);
+    let (after, inside, same) = found(&trial, header)?;
+    let given = ask_before(&mut trial, &after, &inside, same)?;
+    let (after, inside, same) = found(&trial, header)?;
+    let plan = plan(&trial, &after, &inside, same, Way::Direct, &given)?;
+    let nest = Rc::new(Nest::with(f, cfg.clone(), loops.clone()));
+    let wide = Costs::new(f, nest, body.cx.m).cycles(body.cpu(), loops.loops[l].header).is_some();
+    if wide {
+        return None;
+    }
+    forget_local(&mut trial, &inside.loops[same].blocks, inside.loops[same].depth);
+    Some((trial, plan))
+}
+
+fn open_choices(f: &mut Function, loops: &Loops, l: LoopId, steering: &[Value]) {
+    for &b in &loops.loops[l].blocks {
+        for (k, t) in targets(f, b).into_iter().enumerate() {
+            let args = f.vals[t.args].to_vec();
+            let chosen = f.blocks[t.block].params.iter().zip(&args).filter(|(p, _)| steering.contains(p)).find_map(|(_, a)| {
+                let c = choice(f, *a, 2)?;
+                (0..2).all(|k| eval(f, &[(c, k)], *a, 0).is_some()).then_some(c)
+            });
+            let Some(cond) = chosen.filter(|_| loops.contains(l, t.block)) else { continue };
+            let span = f.blocks[b].term_span;
+            let at = if matches!(f.blocks[b].term, Term::Jump(_)) { b } else { f.add_block() };
+            if at != b {
+                f.blocks[at].term_span = span;
+                f.blocks[at].cold = f.blocks[t.block].cold;
+                let mut n = 0;
+                f.map_targets(b, |t| {
+                    n += 1;
+                    if n - 1 == k { Target { block: at, args: List::EMPTY } } else { t }
+                });
+            }
+            let mut side = |k: u64| {
+                let args: Vec<Value> = args.iter().map(|a| match (constant(f, *a), eval(f, &[(cond, k)], *a, 0), f.def_inst(*a)) {
+                    (None, Some(known), _) => {
+                        let i = f.make_inst(fold::iconst(f.ty(*a), known), &[f.ty(*a)], span);
+                        f.blocks[at].insts.push(i);
+                        f.insts[i].first
+                    }
+                    (None, None, Some(Inst::Select(c, x, y))) if c == cond => if k != 0 { x } else { y },
+                    _ => *a,
+                }).collect();
+                Target { block: t.block, args: f.vals.extend(args) }
+            };
+            let (then, els) = (side(1), side(0));
+            f.blocks[at].term = Term::Br { cond, then, els, hint: Hint::None };
+        }
+    }
 }
 
 struct Node {
@@ -69,7 +276,9 @@ pub fn condition(f: &Function, b: Block) -> Option<Value> {
     }
 }
 
-fn plan(f: &Function, cfg: &Cfg, loops: &Loops, l: LoopId, blind: bool) -> Option<Plan> {
+type Given = Vec<(Block, Value, u64)>;
+
+fn plan(f: &Function, cfg: &Cfg, loops: &Loops, l: LoopId, way: Way, given: &Given) -> Option<Plan> {
     let lp = &loops.loops[l];
     let h = lp.header;
     if f.blocks[h].params.is_empty() || lp.blocks.len() > MAX_NODES || !lp.blocks.iter().any(|b| condition(f, *b).is_some()) {
@@ -82,7 +291,8 @@ fn plan(f: &Function, cfg: &Cfg, loops: &Loops, l: LoopId, blind: bool) -> Optio
     if has_state(h).is_empty() {
         return None;
     }
-    let mut x = Explorer { f, goals: &goals, live: &live, nodes: vec![], index: FxHashMap::default(), header: h };
+    let asked = if way == Way::Direct { questions(f, loops, l, &tracked) } else { FxHashMap::default() };
+    let mut x = Explorer { f, goals: &goals, live: &live, asked: &asked, direct: way == Way::Direct, nodes: vec![], index: FxHashMap::default(), header: h };
     let mut entries = vec![];
     let mut last = Block::NONE;
     for &p in &cfg.preds[h] {
@@ -92,12 +302,18 @@ fn plan(f: &Function, cfg: &Cfg, loops: &Loops, l: LoopId, blind: bool) -> Optio
         last = p;
         for (k, t) in targets(f, p).into_iter().enumerate() {
             if t.block == h {
-                let env = x.enter(t, &vec![]);
+                let mut env = x.enter(t, &vec![]);
+                if let Some(g) = given.iter().find(|g| g.0 == p)
+                    && env.iter().all(|e| e.0 != g.1)
+                {
+                    env.push((g.1, g.2));
+                    env.sort_by_key(|e| goals.iter().position(|g| g.0 == e.0));
+                }
                 entries.push((p, k as u32, x.node(h, 0, env)));
             }
         }
     }
-    if !blind && entries.iter().all(|e| x.nodes[e.2].env.is_empty()) {
+    if way == Way::Known && entries.iter().all(|e| x.nodes[e.2].env.is_empty()) {
         return None;
     }
     let size = |b: Block| f.blocks[b].insts.len() + 1;
@@ -122,7 +338,7 @@ fn plan(f: &Function, cfg: &Cfg, loops: &Loops, l: LoopId, blind: bool) -> Optio
         }
         let outs = chosen.map_or_else(|| targets(f, b), |t| vec![t]);
         let succ = outs.into_iter().map(|t| loops.contains(l, t.block).then(|| {
-            let env = x.enter(t, &learned(f, &tracked, b, t, &env));
+            let env = x.enter(t, &learned(f, &tracked, &asked, b, t, &env));
             x.node(t.block, head, env)
         })).collect();
         (x.nodes[done].term, x.nodes[done].succ) = (chosen, succ);
@@ -131,6 +347,9 @@ fn plan(f: &Function, cfg: &Cfg, loops: &Loops, l: LoopId, blind: bool) -> Optio
     let heads = x.nodes.iter().filter(|n| n.block == h).count();
     if !(2..=MAX_ENTRIES).contains(&heads) || !decided.iter().any(|k| comes_back(&x.nodes, *k)) {
         return None;
+    }
+    if way == Way::Direct {
+        return Some(Plan { nodes: x.nodes, entries, extra_depth: 0 });
     }
     let depth = nesting(&x.nodes, &entries)?;
     let before = lp.blocks.iter().map(|b| loops.depth(*b)).max().unwrap() + 1 - lp.depth;
@@ -160,8 +379,83 @@ fn equality(f: &Function, b: Block) -> Option<(Value, u64, Block)> {
     (then.block != els.block).then_some((x, constant(f, c)?, equal.block))
 }
 
-fn learned(f: &Function, tracked: &[Value], b: Block, t: Target, env: &Env) -> Env {
+fn keys_of(f: &Function, v: Value, cases: List<(i64, Target)>) -> Vec<u64> {
+    f.cases[cases].iter().map(|k| k.0 as u64 & fold::mask(f.ty(v).scalar_bits())).collect()
+}
+
+fn other_than(f: &Function, v: Value, asked: &[u64]) -> Option<u64> {
+    (0..=asked.len() as u64).find(|k| !asked.contains(k)).filter(|k| *k <= fold::mask(f.ty(v).scalar_bits()))
+}
+
+fn questions(f: &Function, loops: &Loops, l: LoopId, tracked: &[Value]) -> Questions {
+    let mut asked: Questions = tracked.iter().map(|v| (*v, Some(vec![]))).collect();
+    let exact = |set: u64, asked: &mut Questions| tracked.iter().enumerate().filter(|(k, _)| set >> k & 1 != 0).for_each(|(_, v)| _ = asked.insert(*v, None));
+    let mut flows = vec![];
+    for &b in &loops.loops[l].blocks {
+        for t in targets(f, b).into_iter().filter(|t| loops.contains(l, t.block)) {
+            for (p, a) in f.blocks[t.block].params.iter().zip(&f.vals[t.args]) {
+                match tracked.contains(a) {
+                    _ if !tracked.contains(p) => {}
+                    true => flows.push((*p, *a)),
+                    false => exact(states_of(f, tracked, *a, 0), &mut asked),
+                }
+            }
+        }
+        let Some(c) = condition(f, b) else { continue };
+        let (of, keys) = match (f.blocks[b].term, equality(f, b)) {
+            (_, Some((x, k, _))) if tracked.contains(&x) => (x, vec![k]),
+            (Term::Switch { cases, .. }, _) if tracked.contains(&c) => (c, keys_of(f, c, cases)),
+            _ => {
+                exact(states_of(f, tracked, c, 0), &mut asked);
+                continue;
+            }
+        };
+        if let Some(Some(known)) = asked.get_mut(&of) {
+            known.extend(keys);
+        }
+    }
+    let mut again = true;
+    while again {
+        again = false;
+        for (p, a) in &flows {
+            let below = asked[p].clone();
+            let own = asked.get_mut(a).unwrap();
+            match (&mut *own, below) {
+                (None, _) => {}
+                (_, None) => (*own, again) = (None, true),
+                (Some(own), Some(below)) => {
+                    let new: Vec<u64> = below.into_iter().filter(|k| !own.contains(k)).collect();
+                    again |= !new.is_empty();
+                    own.extend(new);
+                }
+            }
+        }
+    }
+    for v in asked.values_mut().flatten() {
+        v.sort_unstable();
+        v.dedup();
+    }
+    asked
+}
+
+type Questions = FxHashMap<Value, Option<Vec<u64>>>;
+
+fn learned(f: &Function, tracked: &[Value], asked: &Questions, b: Block, t: Target, env: &Env) -> Env {
     let mut env = env.clone();
+    let excluded = match (f.blocks[b].term, equality(f, b)) {
+        (_, Some((x, k, equal))) if equal != t.block => Some((x, vec![k])),
+        (Term::Switch { val, cases, default }, _) if default.block == t.block && f.cases[cases].iter().all(|c| c.1.block != t.block) => Some((val, keys_of(f, val, cases))),
+        _ => None,
+    };
+    if let Some((x, keys)) = excluded
+        && let Some(Some(all)) = asked.get(&x)
+        && all.iter().all(|k| keys.contains(k))
+        && env.iter().all(|e| e.0 != x)
+        && let Some(k) = other_than(f, x, all)
+    {
+        env.push((x, k));
+        return env;
+    }
     if let Some((x, c, equal)) = equality(f, b)
         && equal == t.block
         && tracked.contains(&x)
@@ -310,6 +604,8 @@ struct Explorer<'a> {
     f: &'a Function,
     goals: &'a [(Value, Option<u64>)],
     live: &'a FxHashMap<Block, Vec<Value>>,
+    asked: &'a Questions,
+    direct: bool,
     nodes: Vec<Node>,
     index: FxHashMap<(Block, usize, Env), usize>,
     header: Block,
@@ -323,12 +619,18 @@ impl Explorer<'_> {
             None => eval(self.f, from, *v, MAX_DEPTH),
         };
         let fits = |goal: Option<u64>, k: &u64| goal.is_none_or(|g| g == *k);
-        self.goals.iter().filter(|g| live.contains(&g.0)).filter_map(|(v, goal)| Some((*v, known(v).filter(|k| fits(*goal, k))?))).collect()
+        self.goals.iter().filter(|g| live.contains(&g.0)).filter_map(|(v, goal)| Some((*v, known(v).map(|k| self.told(*v, k)).filter(|k| fits(*goal, k))?))).collect()
+    }
+    fn told(&self, v: Value, k: u64) -> u64 {
+        match self.asked.get(&v) {
+            Some(Some(all)) if !all.contains(&k) => other_than(self.f, v, all).unwrap_or(k),
+            _ => k,
+        }
     }
     fn node(&mut self, block: Block, head: usize, env: Env) -> usize {
         let next = self.nodes.len();
         let starts = block == self.header;
-        let k = *self.index.entry((block, if starts { 0 } else { head }, env.clone())).or_insert(next);
+        let k = *self.index.entry((block, if starts || self.direct { 0 } else { head }, env.clone())).or_insert(next);
         if k == next {
             self.nodes.push(Node { block, head: if starts { next } else { head }, env, term: None, succ: vec![] });
         }

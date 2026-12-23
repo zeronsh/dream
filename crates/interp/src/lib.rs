@@ -19,6 +19,7 @@ pub mod mutate;
 pub mod pure;
 pub mod reduce;
 pub mod rng;
+pub mod scanners;
 pub mod sem;
 mod tv;
 pub mod val;

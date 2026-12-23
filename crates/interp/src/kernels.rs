@@ -48,6 +48,9 @@ pub fn generate(seed: u64) -> Case {
     if seed % 32 == 6 {
         return crate::longest::generate(seed);
     }
+    if seed % 16 == 14 {
+        return crate::scanners::generate(seed);
+    }
     if seed % 16 == 10 {
         return crate::arms::generate(seed);
     }
