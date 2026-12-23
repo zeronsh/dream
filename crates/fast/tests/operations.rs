@@ -262,6 +262,25 @@ fn digests() {
     });
 }
 #[test]
+fn digests_among_more_values_than_registers() {
+    if !dream_interp::fuzz::machine_digests() {
+        return;
+    }
+    let ty = Type::I64.vec(4);
+    for &op in DigestOp::ALL.iter().filter(|op| dream_interp::fuzz::machine_knows(**op, ty)) {
+        patterns("digests_among_more_values_than_registers", 30, ty, 22, &|b, v, r| {
+            let mut all = v.to_vec();
+            for _ in 0..30 {
+                let (x, y) = (r.pick(&all), r.pick(&all));
+                let made = b.ins(Inst::Digest(op, x, y));
+                let k = r.below(all.len());
+                all[k] = made;
+            }
+            all[1..].iter().fold(all[0], |sum, x| b.ins(Inst::Bin(BinOp::Xor, sum, *x)))
+        });
+    }
+}
+#[test]
 fn shuffles() {
     check("shuffles", 500, |go| {
         let mut r = Rng::new(9);

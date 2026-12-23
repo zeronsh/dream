@@ -313,11 +313,12 @@ impl Vectors for Compiler64<'_> {
         let l = L::of(self.inf(v).ty);
         let x = self.reg(a);
         if matches!(op, DigestOp::MulLow52 | DigestOp::MulHigh52) {
-            let d = self.result(v);
+            let d = self.alloc_for(v);
+            self.a.v3(vop::VPXORQ, l, d, d, d);
+            self.a.v3(if op == DigestOp::MulLow52 { vop::VPMADD52LUQ } else { vop::VPMADD52HUQ }, l, d, x, y);
             self.release(a);
             self.release(b);
-            self.a.v3(vop::VPXORQ, l, d, d, d);
-            return self.a.v3(if op == DigestOp::MulLow52 { vop::VPMADD52LUQ } else { vop::VPMADD52HUQ }, l, d, x, y);
+            return self.define(v, d);
         }
         self.release(a);
         self.release(b);
