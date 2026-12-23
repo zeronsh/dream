@@ -1341,8 +1341,19 @@ impl<'a> Scev<'a> {
             Def::Param(..) => (self.f.ty(v).is_int() && self.is_exact(v, signed), false),
             Def::Inst(..) => match self.f.def_inst(v) {
                 Some(Inst::Ck(op, a, c)) => {
-                    let ok = self.f.as_iconst(c).is_some() && signed == matches!(op, CkOp::SAdd | CkOp::SSub) && matches!(self.f.values[a].def, Def::Param(..)) && self.is_exact(a, signed);
-                    (ok, ok)
+                    let Some(c) = self.f.as_iconst(c) else { return (false, false) };
+                    let least = full(self.f.ty(a), true).0;
+                    let by = match op {
+                        CkOp::SAdd | CkOp::SSub if signed && c as i128 != least => Some(if op == CkOp::SAdd { c } else { -c }),
+                        CkOp::UAdd | CkOp::USub if !signed && c >= 0 => Some(if op == CkOp::UAdd { c } else { -c }),
+                        CkOp::SMul if signed => None,
+                        CkOp::UMul if !signed && c >= 0 => None,
+                        _ => return (false, false),
+                    };
+                    let Def::Param(b, _) = self.f.values[a].def else { return (false, false) };
+                    let step = self.step(a, self.n.loops.of[b]);
+                    let is_exact = self.is_exact(a, signed);
+                    (is_exact, is_exact && by.is_some() && by == step)
                 }
                 _ => (false, false),
             },
