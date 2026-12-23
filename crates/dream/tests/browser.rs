@@ -93,6 +93,19 @@ fn a_page_shows_why_its_program_ended() {
 }
 
 #[test]
+fn a_debugger_stops_at_lines_and_names_functions() {
+    let Some(_held) = chrome() else { return };
+    for (how, callers) in [(&["--debug"][..], &["steps.all:11", "steps.main:20", "start:16"][..]), (&["-O", "-g"], &["start:11"])] {
+        let dir = scratch("steps");
+        build(&repository().join("tests/web/steps.dream"), &dir.join("steps.wasm"), how);
+        std::fs::write(dir.join("index.html"), PAGE.replace("NAME", "steps")).unwrap();
+        let args: Vec<&Path> = std::iter::once(dir.as_path()).chain(callers.iter().map(Path::new)).collect();
+        node("debugger.mjs", &args);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[test]
 fn players_of_one_server_see_each_other() {
     let Some(_held) = chrome() else { return };
     let (dir, game) = (scratch("embers"), repository().join("examples/embers"));

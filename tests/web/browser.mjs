@@ -84,6 +84,7 @@ async function attach(address, size, is_fixed) {
   await new Promise((open, failed) => { socket.onopen = open; socket.onerror = failed })
   const waiting = new Map()
   const said = []
+  const heard = new Map()
   let last = 0
   socket.onmessage = ({ data }) => {
     const { id, error, result, method, params } = JSON.parse(data)
@@ -92,6 +93,7 @@ async function attach(address, size, is_fixed) {
       waiting.delete(id)
       return error ? asked.failed(new Error(error.message)) : asked.done(result)
     }
+    heard.get(method)?.(params)
     if (method === "Runtime.consoleAPICalled") said.push(params.args.map(a => a.value ?? a.description).join(" "))
     if (method === "Runtime.exceptionThrown") said.push(`uncaught: ${params.exceptionDetails.exception?.description ?? params.exceptionDetails.text}`)
   }
@@ -107,6 +109,7 @@ async function attach(address, size, is_fixed) {
   const page = {
     said,
     send,
+    hear: (method, work) => heard.set(method, work),
     open: url => send("Page.navigate", { url }),
     async value(expression) {
       const { result, exceptionDetails } = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true })
