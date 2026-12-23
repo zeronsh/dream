@@ -847,6 +847,22 @@ fn code_made_by_a_macro_inside_of_a_macro_names_the_place_where_it_is_written() 
 }
 
 #[test]
+fn an_impl_that_an_attribute_replaces_is_read_as_a_whole_after_an_edit_below_it() {
+    let dir = fresh("edits-replaced");
+    let start = "macro noted(args: Tokens, item: Item) -> Item { item.without_attr(\"noted\") }\nstruct P { x: i64 }\n@noted\nimpl P {\n    fn one(self) -> i64 { self.x }\n    fn two(self) -> i64 { self.one() }\n}\nfn below(p: P) -> i64 { p.two() }\nfn main()\n    needs Out\n{\n    Out.println(\"{below(P { x: 1 })}\")\n}\n";
+    for how in MODES {
+        for (from, to) in [("", ""), ("p.two()", "p.three()"), ("p.two()", "p.one()"), ("p.two()", "(p.one()"), ("fn below", "@noted\nimpl P { fn four(self) {} }\nfn below"), ("x: 1", "x: 2 +")] {
+            for text in [start.to_string(), start.replacen(from, to, 1)] {
+                save(&dir, &vec![("main.dream".into(), text)]);
+                let (reused, clean) = (build(&dir, how, "--cache=store", "program"), build(&dir, how, "--no-cache", "clean"));
+                assert!(reused == clean, "{how:?} {to}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+            }
+        }
+    }
+    remove(&dir);
+}
+
+#[test]
 fn an_import_is_suggested_at_the_start_of_the_file_after_any_edit() {
     let dir = fresh("edits-import");
     let start = "struct P { x: i64 }\nfn turn(a: i64) -> i64 { a * 2 }\nfn step(p: P) -> i64 { p.x / 1 }\nfn main()\n    needs Out\n{\n    let p = P { x: 1 }\n    Out.println(\"{step(p)} {turn(3)}\")\n}\n";

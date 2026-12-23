@@ -122,9 +122,23 @@ impl Outline {
         let mut all = Vec::with_capacity(self.root.len());
         let mut done = 0;
         let written = std::mem::take(&mut self.root);
+        let mut replaced = 0;
         for slot in written.into_iter().map(Some).chain([None]) {
             let start = slot.map_or(ast.written as u32, |s| ast.items[s.item].tokens.start);
-            if site_in(done, start) {
+            if start < replaced {
+                continue;
+            }
+            let has_site = site_in(done, start);
+            let mut at = replaced.max(done);
+            while has_site && at < start {
+                let close = ast.tokens[at as usize].kind.is_open().then(|| ast.tokens[at as usize].close_index() as u32);
+                at = close.unwrap_or(at).max(at) + 1;
+            }
+            replaced = at.min(ast.written as u32);
+            if start < replaced {
+                continue;
+            }
+            if has_site {
                 let (first, last) = (&ast.tokens[done as usize], &ast.tokens[start as usize - 1]);
                 all.push(Slot { lo: first.lo, hi: last.hi, inside: first.lo, item: ItemId::NONE, made: (0, 0), is_closed: last.kind == TokenKind::RBrace, what: What::Fixed });
             }
