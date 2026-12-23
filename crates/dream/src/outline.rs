@@ -907,5 +907,9 @@ mod tests {
         assert!(edited(endless, &endless.replace("    \"\n", ""), false).is_some());
         let paired = stray.replace("N: u32", "N{ u32");
         assert_eq!(edited(&paired, &stray, true).unwrap().broken, 1);
+        let unclosed = BEFORE.replace("struct S { a: u32 }", "struct S<A: T< { a: view u32, b: u32 }\n");
+        let worse = unclosed.replace("impl S {", "impl<= S {");
+        let all = dream_parse::parse_file(FileId(0), &SourceFile { path: Default::default(), module: String::new(), text: worse.as_str().into(), base: 1 }).1.len();
+        assert_eq!((all, edited(&unclosed, &worse, true).unwrap().broken), (3, 3));
     }
 }
