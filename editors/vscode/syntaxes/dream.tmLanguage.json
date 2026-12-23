@@ -343,7 +343,7 @@
           }
         },
         { "match": "\\bout\\b(?=\\s+[a-z_]\\w*\\s*:)", "name": "keyword.control.dream" },
-        { "match": "\\basm\\s+(?:x64|arm64)\\b(?=\\s+fn\\b)", "name": "keyword.control.dream" },
+        { "match": "\\basm\\s+(?:x64|arm64|riscv64)\\b(?=\\s+fn\\b)", "name": "keyword.control.dream" },
         { "match": "\\bwhen\\b(?=\\s+result\\b)", "name": "keyword.control.dream" },
         { "match": "\\bby\\b(?=\\s+[\\w{(])(?!\\s+(?:as|in)\\b)", "name": "keyword.other.contract.dream" },
         {

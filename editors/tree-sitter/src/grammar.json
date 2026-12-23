@@ -961,7 +961,7 @@
       "content": {
         "type": "PREC",
         "value": 1,
-        "content": { "type": "PATTERN", "value": "asm[ \\t]+(x64|arm64)" }
+        "content": { "type": "PATTERN", "value": "asm[ \\t]+(x64|arm64|riscv64)" }
       }
     },
     "foreign_type": {
