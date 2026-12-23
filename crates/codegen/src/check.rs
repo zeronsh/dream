@@ -38,7 +38,8 @@ impl Sets {
         if a == b {
             return a;
         }
-        let kept = self.all[a as usize].iter().copied().filter(|n| self.has(b, *n)).collect();
+        let (few, many) = if self.all[a as usize].len() <= self.all[b as usize].len() { (a, b) } else { (b, a) };
+        let kept = self.all[few as usize].iter().copied().filter(|n| self.has(many, *n)).collect();
         self.of(kept)
     }
 }
@@ -79,7 +80,9 @@ pub fn check<M: Machine>(f: &MFunc<M>, fl: &Flow, live: &Live, a: &Allocation, a
                 let mut t = s.clone();
                 c.steps(&mut t, a.edge(k as u32));
                 let params = &f.regs[f.blocks[succ.block].params];
-                let args: Vec<u32> = f.regs[succ.args].iter().map(|v| c.name(*v)).collect();
+                let mut given: Vec<(u32, u32)> = f.regs[succ.args].iter().zip(params).map(|(a, p)| (c.name(*a), p.0)).collect();
+                given.sort_unstable();
+                let given_by = |n: u32| given[given.partition_point(|g| g.0 < n)..].iter().take_while(move |g| g.0 == n).map(|g| g.1);
                 visit += 1;
                 live.at(succ.block).iter().for_each(|l| lives_on[l.v.0 as usize].0 = visit);
                 params.iter().for_each(|p| lives_on[p.0 as usize].1 = visit);
@@ -88,8 +91,8 @@ pub fn check<M: Machine>(f: &MFunc<M>, fl: &Flow, live: &Live, a: &Allocation, a
                 let mut moved: FxHashMap<Names, Names> = FxHashMap::default();
                 t.retain(|_, names| {
                     *names = *moved.entry(*names).or_insert_with_key(|old| {
-                        let given = params.iter().zip(&args).filter(|(_, a)| sets.has(*old, **a)).map(|(p, _)| p.0);
-                        let after = sets.all[*old as usize].iter().copied().filter(stays).chain(given).collect();
+                        let before = &sets.all[*old as usize];
+                        let after = before.iter().copied().filter(stays).chain(before.iter().flat_map(|n| given_by(*n))).collect();
                         sets.of(after)
                     });
                     *names != NONE
