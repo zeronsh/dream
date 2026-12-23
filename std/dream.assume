@@ -1177,11 +1177,6 @@ std.map.Map<K, V>.erase: Map keeps `ready(ptr_cast(tags), mask + GROUP) && (mask
 std.map.Map<K, V>.find: ensures result is Some(_) implies inside(self.control(), self.mask + 1 + GROUP)
 std.map.Map<K, V>.find: inside(self.slots, i)
 std.map.Map<K, V>.find: ready(ptr_add(self.slots, i), 1)
-std.map.Map<K, V>.grow_to: Map keeps `mask != 0 implies inside(ptr_cast(tags), mask + 1 + GROUP)` when passed
-std.map.Map<K, V>.grow_to: Map keeps `mask != 0 implies inside(slots, mask + 1)` when passed
-std.map.Map<K, V>.grow_to: Map keeps `ready(ptr_cast(tags), mask + GROUP) && (mask == 0 implies left == 0)` when passed
-std.map.Map<K, V>.grow_to: ready(ptr_add(self.slots, i), 1)
-std.map.Map<K, V>.grow_to: within(self.slots, i)
 std.map.Map<K, V>.insert: alone(p, 1)
 std.map.Map<K, V>.into_iter: ready(ptr_add(self.slots, i), 1)
 std.map.Map<K, V>.into_iter: within(self.slots, i)
@@ -1193,6 +1188,8 @@ std.map.Map<K, V>.new: Map keeps `ready(ptr_cast(tags), mask + GROUP) && (mask =
 std.map.Map<K, V>.new: aligned(ptr_to_int(slice_ptr(NO_CONTROL)))
 std.map.Map<K, V>.occupied: ready(ptr_add(self.control(), at), GROUP)
 std.map.Map<K, V>.occupied: within(self.control(), at)
+std.map.Map<K, V>.put: Map keeps `ready(ptr_cast(tags), mask + GROUP) && (mask == 0 implies left == 0)` when passed
+std.map.Map<K, V>.put: inside(ptr_add(self.slots, at), 1)
 std.map.Map<K, V>.rebuild: Map keeps `ready(ptr_cast(tags), mask + GROUP) && (mask == 0 implies left == 0)` when passed
 std.map.Map<K, V>.rebuild: Map keeps `ready(ptr_cast(tags), mask + GROUP) && (mask == 0 implies left == 0)` when passed
 std.map.Map<K, V>.rebuild: inside(self.slots, i)

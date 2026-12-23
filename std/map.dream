@@ -1,8 +1,9 @@
 use std.alloc.Alloc
 use std.fmt.{Debug, Fmt}
-use std.hash.{Hash, hash_of}
+use std.hash.{Hash, START, hash_of, hash_with}
 use std.intrinsics.{
-    align_of, ctz, likely, ptr_set, simd_eq, simd_load, simd_mask, simd_splat, size_of, slice_ptr
+    align_of, ctz, likely, ptr_set, ptr_to_int, simd_eq, simd_load, simd_mask, simd_splat, size_of,
+    slice_ptr
 }
 use std.mem.{dangling, replace}
 use std.memory.{inside, ready}
@@ -14,6 +15,8 @@ const GROUP: usize = 16
 const EMPTY: u8 = 0xff
 const DELETED: u8 = 0x80
 const SMALLEST: usize = 16
+const FARTHEST: usize = 40 * 16
+const TURNS: u64 = 3
 
 struct Slot<K, V> {
     key: K
@@ -28,6 +31,7 @@ pub struct Map<K, V> {
     mask: usize
     len: usize
     left: usize
+    seed: u64
     invariant ready(tags.cast<u8>(), mask + GROUP) && (mask == 0 implies left == 0)
     invariant mask != 0 implies inside(tags.cast<u8>(), mask + 1 + GROUP)
     invariant mask != 0 implies inside(slots, mask + 1)
@@ -70,7 +74,8 @@ impl<K, V> Map<K, V> {
             slots: dangling<Slot<K, V>>(),
             mask: 0,
             len: 0,
-            left: 0
+            left: 0,
+            seed: START
         }
     }
     pub fn with_capacity(count: usize) -> Map<K, V>
@@ -133,6 +138,21 @@ impl<K, V> Map<K, V> {
             stride +%= GROUP
             at = (at +% stride) & self.mask
         }
+    }
+    fn crowded(self, hash: u64) -> bool
+        ensures result implies self.mask != 0
+    {
+        if self.mask < FARTHEST { return false }
+        var at = hash as usize & self.mask
+        var stride = 0usize
+        while stride < FARTHEST
+            invariant at <= self.mask
+        {
+            if vacancies(self.control().add(at)) != 0 { return false }
+            stride += GROUP
+            at = (at +% stride) & self.mask
+        }
+        true
     }
     @inline
     fn slot_view(self, at: usize) -> view Slot<K, V>
@@ -216,6 +236,10 @@ impl<K, V> Map<K, V> {
 
 impl<K: Hash + Eq, V> Map<K, V> {
     @inline
+    fn hash_of(self, key: view K) -> u64 {
+        hash_with(key, self.seed)
+    }
+    @inline
     fn find(self, key: view K, hash: u64) -> Option<usize>
         ensures result is Some(i) implies i <= self.mask
         ensures result is Some(i) implies inside(self.slots, i) && ready(self.slots.add(i), 1)
@@ -239,8 +263,7 @@ impl<K: Hash + Eq, V> Map<K, V> {
             at = (at +% stride) & self.mask
         }
     }
-    @noinline
-    fn rebuild(mut self)
+    fn fill(mut self)
         needs Alloc
         ensures self.mask != 0
     {
@@ -251,11 +274,20 @@ impl<K: Hash + Eq, V> Map<K, V> {
         } else {
             self.mask + 1
         }
+        self.rebuild(count, self.seed)
+    }
+    @noinline
+    fn rebuild(mut self, count: usize, seed: u64)
+        needs Alloc
+        requires count > 1
+        ensures self.mask != 0
+    {
         var next: Map<K, V> = Map.new()
         next.allocate(count)
+        next.seed = seed
         for i in self.occupied() {
             let p = self.slots.add(i)
-            let hash = hash_of(self.slot_view(i).key)
+            let hash = next.hash_of(self.slot_view(i).key)
             let at = next.vacancy(hash)
             next.mark(at, tag_of(hash))
             next.slots.add(at).copy_from(p, 1)
@@ -265,34 +297,78 @@ impl<K: Hash + Eq, V> Map<K, V> {
         self.release_block()
         self = move next
     }
+    @cold
+    @noinline
+    fn scatter(mut self)
+        needs Alloc
+        requires self.mask != 0
+        ensures self.mask != 0
+    {
+        let turn = (self.seed +% 1) & TURNS
+        let from = if turn == 0 { ptr_to_int(self.slots) } else { self.mask }
+        self.rebuild(self.mask + 1, hash_with(from as u64, self.seed) & ~TURNS | turn)
+    }
+    @inline
+    fn put(mut self, at: usize, tag: u8, move key: K, move value: V)
+        requires at <= self.mask
+        requires inside(self.control(), self.mask + 1 + GROUP)
+        requires inside(self.slots, at)
+        ensures self.mask == old(self.mask)
+        ensures ready(self.slots.add(at), 1)
+    {
+        self.left -%= (self.control().add(at).load() & 1) as usize
+        self.mark(at, tag)
+        self.slots.add(at).store(Slot { key: move key, value: move value })
+        self.len +%= 1
+    }
+    @cold
+    @noinline
+    fn place_far(mut self, hash: u64, move key: K, move value: V) -> usize
+        needs Alloc
+        ensures result <= self.mask
+        ensures ready(self.slots.add(result), 1)
+    {
+        if self.left == 0 { self.fill() }
+        var hash = hash
+        if self.seed & TURNS != 0 && self.crowded(hash) {
+            self.scatter()
+            hash = self.hash_of(key)
+        }
+        let at = self.vacancy(hash)
+        self.put(at, tag_of(hash), move key, move value)
+        at
+    }
     @inline
     fn place(mut self, hash: u64, move key: K, move value: V) -> usize
         needs Alloc
         ensures result <= self.mask
         ensures ready(self.slots.add(result), 1)
     {
-        if self.left == 0 { self.rebuild() }
-        let at = self.vacancy(hash)
-        self.left -%= (self.control().add(at).load() & 1) as usize
-        self.mark(at, tag_of(hash))
-        self.slots.add(at).store(Slot { key: move key, value: move value })
-        self.len +%= 1
-        at
+        if likely(self.left != 0) {
+            let start = hash as usize & self.mask
+            let found = vacancies(self.control().add(start))
+            if likely(found != 0) {
+                let at = (start +% ctz(found) as usize) & self.mask
+                self.put(at, tag_of(hash), move key, move value)
+                return at
+            }
+        }
+        self.place_far(hash, move key, move value)
     }
 
     pub fn get(self, key: view K) -> Option<view V> {
-        match self.find(key, hash_of(key)) {
+        match self.find(key, self.hash_of(key)) {
             Some(i) => Some(self.slot_view(i).value)
             None => None
         }
     }
     pub fn contains(self, key: view K) -> bool {
-        self.find(key, hash_of(key)) is Some(_)
+        self.find(key, self.hash_of(key)) is Some(_)
     }
     pub fn insert(mut self, move key: K, move value: V) -> Option<V>
         needs Alloc
     {
-        let hash = hash_of(key)
+        let hash = self.hash_of(key)
         if self.find(key, hash) is Some(i) {
             let p = self.slots.add(i)
             return Some(replace(mut p.place().value, move value))
@@ -301,7 +377,7 @@ impl<K: Hash + Eq, V> Map<K, V> {
         None
     }
     pub fn remove(mut self, key: view K) -> Option<V> {
-        let i = self.find(key, hash_of(key))?
+        let i = self.find(key, self.hash_of(key))?
         let Slot { value, .. } = self.slots.add(i).load()
         self.erase(i)
         Some(move value)
@@ -310,7 +386,7 @@ impl<K: Hash + Eq, V> Map<K, V> {
     pub fn update(mut self, move key: K, move start: V, change: once fn(mut V))
         needs Alloc
     {
-        let hash = hash_of(key)
+        let hash = self.hash_of(key)
         let i = match self.find(key, hash) {
             Some(i) => i
             None => self.place(hash, move key, move start)
@@ -319,7 +395,7 @@ impl<K: Hash + Eq, V> Map<K, V> {
         change(mut p.place().value)
     }
     pub fn change(mut self, key: view K, change: once fn(mut V)) -> bool {
-        let Some(i) = self.find(key, hash_of(key)) else { return false }
+        let Some(i) = self.find(key, self.hash_of(key)) else { return false }
         let p = self.slots.add(i)
         change(mut p.place().value)
         true
@@ -335,15 +411,7 @@ impl<K: Hash + Eq, V> Map<K, V> {
         needs Alloc
         requires count > 1
     {
-        var next: Map<K, V> = Map.new()
-        next.allocate(count)
-        for i in self.occupied() {
-            let Slot { key, value } = self.slots.add(i).load()
-            let hash = hash_of(key)
-            next.place(hash, move key, move value)
-        }
-        self.release_block()
-        self = move next
+        self.rebuild(count, self.seed)
     }
     pub fn from_iter(move items: Iter<(K, V)>) -> Map<K, V>
         needs Alloc
@@ -382,7 +450,8 @@ impl<K: Hash + Eq + Clone, V: Clone> Clone for Map<K, V> {
         needs Alloc
     {
         var m: Map<K, V> = Map.with_capacity(self.len)
-        for (k, v) in self.iter() { m.place(hash_of(k), k.clone(), v.clone()) }
+        m.seed = self.seed
+        for (k, v) in self.iter() { m.place(m.hash_of(k), k.clone(), v.clone()) }
         m
     }
 }
@@ -625,4 +694,45 @@ test "changes that are given up are kept as far as they went" {
         total += v.len
     }
     expect total == 10 + 200 + 250
+}
+
+fn alike(i: u64) -> String
+    needs Alloc
+{
+    "2%~:~_![n\{Tk#*ne{i:08}-.`Xj/:T"
+}
+
+test "keys made to collide are scattered, others stay in the same order" {
+    expect hash_of(alike(1)) == hash_of(alike(2))
+    var plain: Map<String, u64> = Map.new()
+    var hostile: Map<String, u64> = Map.new()
+    for i in 0..4_000u64 {
+        plain.insert("key {i}", i)
+        hostile.insert(alike(i), i)
+    }
+    expect plain.seed == START && hostile.seed & TURNS != START & TURNS
+    let copy = hostile.clone()
+    expect copy == hostile && copy.len == 4_000
+    for i in 0..4_000u64 {
+        expect hostile.get(alike(i)) == Some(i) && plain.get("key {i}") == Some(i)
+    }
+    for i in 0..2_000u64 { expect hostile.remove(alike(i)) == Some(i) }
+    hostile.reserve(50_000)
+    for i in 0..4_000u64 { expect hostile.contains(alike(i)) == (i >= 2_000) }
+}
+
+test "maps poured into each other stay fast and end the same way each time" {
+    var orders: Vec<u64> = Vec.new()
+    for _ in 0..2 {
+        var a: Map<u64, u64> = Map.new()
+        var b: Map<u64, u64> = Map.new()
+        for i in 0..78_000u64 { a.insert(i, i) }
+        for i in 78_000..156_000u64 { b.insert(i, i) }
+        for (k, v) in b.iter() { a.insert(k, v) }
+        expect a.len == 156_000 && a.seed != START && a.seed & TURNS != 0
+        var order = 0u64
+        for k in a.keys() { order = (order ^ k) *% 0x9e37_79b9_7f4a_7c15 }
+        orders.push(order)
+    }
+    expect orders[0] == orders[1]
 }
