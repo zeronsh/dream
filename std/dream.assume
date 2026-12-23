@@ -5672,3 +5672,16 @@ std.windows.write_to_console: within(out, n)
 std.windows.write_to_console: within(out, n)
 std.windows.write_to_console: within(out, n)
 std.windows.write_units: within(units, at)
+std.wire.SharedBytes.bytes: ready(self.start(), self.len)
+std.wire.SharedBytes.change: alone(self.start(), self.len)
+std.wire.SharedBytes.change: ready(self.start(), self.len)
+std.wire.SharedBytes.close: mine(int_to_ptr(at), len)
+std.wire.Wire.fill: Vec keeps `inside(ptr, cap) && len <= cap` when left
+std.wire.Wire.fill: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.wire.Wire.fill: Vec keeps `owned(ptr, cap)` when left
+std.wire.Wire.fill: Vec keeps `owned(ptr, cap)` when left
+std.wire.Wire.fill: Vec keeps `owned(ptr, cap)` when left
+std.wire.Wire.fill: Vec keeps `owned(ptr, cap)` when passed
+std.wire.Wire.fill: Vec keeps `ready(ptr, len)` when left
+std.wire.Wire.fill: Vec keeps `ready(ptr, len)` when passed
+std.wire.Wire.fill: ready(into, n as usize)

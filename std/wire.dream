@@ -1,0 +1,270 @@
+@trusted
+
+use std.intrinsics.{addr_of_mut, int_to_ptr, mut_slice_from_raw, slice_from_raw, slice_ptr}
+use std.room.Space
+use std.rt.panic
+use std.sys
+use std.task.{forget_fd, wait_ready, wait_ready_within}
+
+const STREAM: usize = 1
+const NO_SIGNAL: usize = 0x4000
+const CLOSED_ON_EXEC: usize = 0x4000_0000
+const FOREVER: u64 = 0xffff_ffff_ffff_ffff
+const ROOM: usize = 8192
+const MOST_FILES: usize = 28
+const CONTROL_WORDS: usize = 18
+const FILES: u64 = 1 | 1 << 32
+
+pub struct Wire {
+    fd: i32
+    out: Vec<u8> = []
+    out_files: Vec<i32> = []
+    held: Vec<u8> = []
+    taken: usize = 0
+    files: Vec<i32> = []
+    is_cut: bool = false
+}
+
+fn connect(path: [u8]) -> i32? {
+    if path.len + 1 > sys.longest_local_name() { return None }
+    var name = [0u8; 112]
+    name[0] = 1
+    name[2..2 + path.len].copy_from(path)
+    let at = addr_of_mut(mut name).address()
+    for kind in [path.len > 0 && path[0] == b'@', false] {
+        if kind { name[2] = 0 }
+        let fd = sys.create_local_socket(STREAM)
+        if fd < 0 { return None }
+        let len = 2 + path.len + if kind { 0 } else { 1 }
+        if sys.linux(42, fd as usize, at, len, 0, 0, 0) == 0 { return Some(fd as i32) }
+        sys.close(fd as usize)
+    }
+    None
+}
+
+fn send(fd: i32, bytes: [u8], files: [i32]) -> isize {
+    let part = [slice_ptr(bytes).address(), bytes.len]
+    var control = [0u64; CONTROL_WORDS]
+    let count = min(files.len, MOST_FILES)
+    let size = if count > 0 { 16 + count * 4 } else { 0 }
+    control[0] = size as u64
+    control[1] = FILES
+    for i in 0..count { control[2 + i / 2] |= (files[i] as u32 as u64) << (i % 2 * 32) as u32 }
+    let held = if count > 0 { slice_ptr(control).address() } else { 0 }
+    let message = [0, 0, slice_ptr(part).address(), 1, held, size, 0]
+    sys.send_message_at_once(fd as usize, slice_ptr(message).address(), NO_SIGNAL)
+}
+
+fn receive(fd: i32, into: ptr<u8>, mut control: [u64; CONTROL_WORDS]) -> isize {
+    let part = [into.address(), ROOM]
+    let held = addr_of_mut(mut control).address()
+    var message = [0, 0, slice_ptr(part).address(), 1, held, CONTROL_WORDS * 8, 0]
+    let at = addr_of_mut(mut message).address()
+    let n = sys.receive_message_at_once(fd as usize, at, CLOSED_ON_EXEC)
+    if message[5] < 20 { control[1] = 0 }
+    n
+}
+
+impl Wire {
+    pub fn open(path: str) -> Wire? {
+        let fd = connect(path.bytes())?
+        Some(Wire { fd })
+    }
+    pub fn of(fd: i32) -> Wire { Wire { fd } }
+
+    pub fn close(mut self) {
+        for f in self.files { sys.close(f as usize) }
+        for f in self.out_files { sys.close(f as usize) }
+        self.files.clear()
+        self.out_files.clear()
+        if self.fd >= 0 {
+            forget_fd(self.fd)
+            sys.close(self.fd as usize)
+        }
+        self.fd = -1
+        self.is_cut = true
+    }
+
+    pub fn give_file(mut self, file: i32)
+        needs Alloc
+    {
+        self.out_files.push(file)
+    }
+
+    pub fn take_file(mut self) -> i32 {
+        if self.files.len == 0 { -1 } else { self.files.remove(0) }
+    }
+
+    pub fn flush(mut self) {
+        var sent = 0usize
+        while sent < self.out.len && !self.is_cut {
+            let rest = self.out[sent..]
+            let count = min(self.out_files.len, MOST_FILES)
+            let n = send(self.fd, rest, self.out_files[..count])
+            if n == sys.again() {
+                wait_ready(self.fd, true) else { self.is_cut = true }
+            } else if n < 0 {
+                if n != sys.INTERRUPTED { self.is_cut = true }
+            } else {
+                sent += n as usize
+                for i in 0..count { sys.close(self.out_files[i] as usize) }
+                self.out_files.drain_front(count)
+            }
+        }
+        self.out.clear()
+    }
+
+    pub fn fill(mut self) -> bool
+        needs Alloc
+    {
+        if self.is_cut { return false }
+        if self.taken > 0 {
+            self.held.drain_front(self.taken)
+            self.taken = 0
+        }
+        var control = [0u64; CONTROL_WORDS]
+        var room: Space<u8, ROOM> = Space.new()
+        let into = room.start()
+        let n = receive(self.fd, into, mut control)
+        if n == sys.again() || n == sys.INTERRUPTED { return false }
+        if n <= 0 {
+            self.is_cut = true
+            return false
+        }
+        self.held.extend(slice_from_raw(into, n as usize))
+        if control[1] == FILES {
+            let count = (min(control[0] as usize, CONTROL_WORDS * 8) -| 16) / 4
+            for i in 0..count {
+                self.files.push((control[2 + i / 2] >> (i % 2 * 32) as u32) as u32 as i32)
+            }
+        }
+        true
+    }
+
+    pub fn wait(self, limit: u64) -> bool
+        fails IoError
+    {
+        if limit == FOREVER {
+            wait_ready(self.fd, false)?
+            return true
+        }
+        wait_ready_within(self.fd, false, limit)?
+    }
+
+    pub fn unread(self) -> [u8] { self.held[self.taken..] }
+    pub fn take(mut self, count: usize) { self.taken = min(self.taken + count, self.held.len) }
+}
+
+pub fn close_file(file: i32) { if file >= 0 { sys.close(file as usize) } }
+
+pub fn copy_of_file(file: i32) -> i32 { sys.duplicate_above(file as usize, 3) as i32 }
+
+@sealed
+pub linear struct SharedBytes {
+    fd: i32
+    at: usize
+    len: usize
+}
+
+impl SharedBytes {
+    pub fn new(len: usize) -> SharedBytes? {
+        let page = sys.page_bytes()
+        let whole = (max(len, 1) + page - 1) / page * page
+        let fd = sys.memory_file(slice_ptr("dream-pixels\0".bytes()).address())
+        if fd < 0 { return None }
+        if sys.cut(fd as usize, whole) < 0 {
+            sys.close(fd as usize)
+            return None
+        }
+        let at = sys.map_writable_file(fd as usize, whole)
+        if sys.failed(at) {
+            sys.close(fd as usize)
+            return None
+        }
+        Some(SharedBytes { fd: fd as i32, at: at as usize, len: whole })
+    }
+    pub fn of_file(file: i32, len: usize) -> SharedBytes? {
+        let at = sys.map_file(file as usize, len)
+        if sys.failed(at) { return None }
+        Some(SharedBytes { fd: file, at: at as usize, len })
+    }
+    pub fn file(self) -> i32 { self.fd }
+    pub fn len(self) -> usize { self.len }
+    pub fn bytes(self) -> [u8] { slice_from_raw(self.start(), self.len) }
+    pub fn change<R>(mut self, f: once fn(mut [u8]) -> R) -> R {
+        f(mut mut_slice_from_raw(self.start(), self.len))
+    }
+    @raw
+    pub fn start(self) -> ptr<u8> { int_to_ptr<u8>(self.at) }
+    @raw
+    pub fn give_up(move self) -> (i32, usize, usize) {
+        let SharedBytes { fd, at, len } = move self
+        (fd, at, len)
+    }
+    @raw
+    pub fn again(fd: i32, at: usize, len: usize) -> SharedBytes { SharedBytes { fd, at, len } }
+    pub fn close(move self) {
+        let SharedBytes { fd, at, len } = move self
+        sys.unmap(at, len)
+        sys.close(fd as usize)
+    }
+}
+
+@internal
+pub fn wires() -> (Wire, Wire) {
+    var pair = [0i32; 2]
+    if sys.socket_pair(addr_of_mut(mut pair).address()) != 0 { panic("there are no sockets") }
+    (Wire.of(pair[0]), Wire.of(pair[1]))
+}
+
+test "bytes and files travel together" {
+    let there = SharedBytes.new(100)?
+    defer there.close()
+    var (a, b) = wires()
+    defer a.close()
+    defer b.close()
+    expect !b.fill()
+    a.out.extend(b"hello")
+    a.give_file(copy_of_file(there.file()))
+    a.flush()
+    expect b.wait(FOREVER)?
+    expect b.fill()
+    expect b.unread() == b"hello"
+    b.take(3)
+    expect b.unread() == b"lo"
+    let file = b.take_file()
+    expect file > 0 && b.take_file() == -1
+    let here = SharedBytes.of_file(file, there.len())?
+    here.close()
+    a.close()
+    expect !b.fill() && b.is_cut
+}
+
+pub struct Gift {
+    file: i32
+    bytes: Vec<u8>
+    sent: usize = 0
+}
+
+impl Gift {
+    fn goes_on(mut self, write: fn(i32, [u8]) -> isize) -> bool {
+        while self.sent < self.bytes.len {
+            let n = write(self.file, self.bytes[self.sent..])
+            if n <= 0 { return n == 0 }
+            self.sent += n as usize
+        }
+        false
+    }
+}
+
+pub fn give_on(mut gifts: Vec<Gift>, write: fn(i32, [u8]) -> isize) {
+    var i = 0usize
+    while i < gifts.len {
+        if gifts[i].goes_on(write) {
+            i += 1
+        } else {
+            close_file(gifts[i].file)
+            gifts.remove(i)
+        }
+    }
+}

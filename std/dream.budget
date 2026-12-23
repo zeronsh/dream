@@ -73,3 +73,4 @@ std.wasi 62
 std.wasm 80
 std.watch 33
 std.windows 589
+std.wire 13
