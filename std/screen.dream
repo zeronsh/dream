@@ -55,6 +55,7 @@ pub struct Wish {
     border: Border = Usual
     is_resizable: bool = true
     is_hidden: bool = false
+    takes_touch: bool = false
 }
 
 @derive(Eq, Debug)
@@ -213,6 +214,8 @@ pub enum Event {
     Scrolled { at: Place, x: f64, y: f64, is_smooth: bool, phase: Phase, held: Held }
     Pinched { at: Place, by: f64, phase: Phase }
     Turned { at: Place, by: f64, phase: Phase }
+    Touched { finger: u32, at: Place, phase: Phase }
+    TouchLost
     DragOver { at: Place }
     DragLeft
     Dropped { at: Place, clip: Clip }

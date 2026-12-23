@@ -1,0 +1,316 @@
+use std.keymap.{Compose, Keymap, NO_SYMBOL, SHIFT, char_of, is_dead, is_modifier}
+use std.os.{OsEnv, OsFs}
+use std.screen.{Edit, Event, Held, Key, Press}
+use std.task.now_nanos
+
+const FIRST_CODE: u32 = 8
+const NEVER: u64 = 0xffff_ffff_ffff_ffff
+const NANOS_IN_A_MILLI: u64 = 1_000_000
+const PLACES: str = "\0\u{1b}1234567890-=\u{8}\tqwertyuiop[]\r\0asdfghjkl;'`\0\\zxcvbnm,./"
+
+pub struct Typist {
+    map: Keymap? = None
+    compose: Compose = Compose {}
+    has_looked: bool = false
+    held: u32 = 0
+    group: u32 = 0
+    alt: u32 = 8
+    logo: u32 = 0x40
+    delay: u64 = 400
+    every: u64 = 40
+    repeats: u32 = 0
+    next_at: u64 = NEVER
+    takes_text: bool = false
+}
+
+fn key_of(symbol: u32) -> Key? {
+    Some(match symbol {
+        0xff0d | 0xff8d => Enter
+        0xff09 | 0xfe20 | 0xff89 => Tab
+        0xff1b => Escape
+        0xff08 => Backspace
+        0xffff | 0xff9f => Delete
+        0xff63 | 0xff9e => Insert
+        0xff51 | 0xff96 => Left
+        0xff53 | 0xff98 => Right
+        0xff52 | 0xff97 => Up
+        0xff54 | 0xff99 => Down
+        0xff50 | 0xff95 => Home
+        0xff57 | 0xff9c => End
+        0xff55 | 0xff9a => PageUp
+        0xff56 | 0xff9b => PageDown
+        0xffbe..=0xffe0 => F((symbol - 0xffbd) as u8)
+        0xffe1 | 0xffe2 => Shift
+        0xffe3 | 0xffe4 => Control
+        0xffe9 | 0xffea | 0xffe7 | 0xffe8 | 0xfe03 => Option
+        0xffeb | 0xffec => Command
+        0xffe5 => CapsLock
+        0xff67 => Menu
+        _ => return None
+    })
+}
+
+fn accent_of(symbol: u32) -> char {
+    match symbol {
+        0xfe50 => '`'
+        0xfe51 => '´'
+        0xfe52 => '^'
+        0xfe53 => '~'
+        0xfe54 => '¯'
+        0xfe55 => '˘'
+        0xfe56 => '˙'
+        0xfe57 => '¨'
+        0xfe58 => '°'
+        0xfe59 => '˝'
+        0xfe5a => 'ˇ'
+        0xfe5b => '¸'
+        0xfe5c => '˛'
+        _ => '·'
+    }
+}
+
+pub fn edit_of(key: Key, held: Held) -> (Edit, bool)? {
+    let word = held.control
+    if held.option || held.command { return None }
+    if key is Char(c) {
+        if !held.control { return None }
+        return Some((
+            match c {
+                'a' => SelectAll
+                'c' => Copy
+                'x' => Cut
+                'v' => Paste
+                'y' => Redo
+                'z' => if held.shift { Edit.Redo } else { Edit.Undo }
+                _ => return None
+            },
+            false
+        ))
+    }
+    let what: Edit = match key {
+        Left => if word { Edit.WordLeft } else { Edit.Left }
+        Right => if word { Edit.WordRight } else { Edit.Right }
+        Up => Up
+        Down => Down
+        Home => if word { Edit.TextStart } else { Edit.LineStart }
+        End => if word { Edit.TextEnd } else { Edit.LineEnd }
+        PageUp => PageUp
+        PageDown => PageDown
+        _ => {
+            let what: Edit = match key {
+                Enter => NewLine
+                Tab => if held.control { return None } else if held.shift { Edit.BackTab } else { Edit.Tab }
+                Escape => Cancel
+                Backspace => if word { Edit.DeleteWordBack } else { Edit.DeleteBack }
+                Delete => if held.shift { Edit.Cut } else if word { Edit.DeleteWordForward } else { Edit.DeleteForward }
+                Insert => if held.shift { Edit.Paste } else if word { Edit.Copy } else { return None }
+                _ => return None
+            }
+            return Some((what, false))
+        }
+    }
+    Some((what, held.shift))
+}
+
+fn place_of(code: u32) -> char? {
+    let c = PLACES.chars().nth(code as usize)?
+    if c >= ' ' && c.is_ascii() { Some(c) } else { None }
+}
+
+impl Typist {
+    pub fn learn(mut self, move text: String)
+        needs Alloc
+    {
+        self.map = Some(Keymap.new(move text))
+        self.stop_repeating()
+    }
+
+    fn symbol(mut self, code: u32, held: u32, group: u32) -> u32
+        needs Alloc
+    {
+        if self.map is None { return NO_SYMBOL }
+        self.change_map(|mut m| m.symbol(code + FIRST_CODE, held, group).symbol)
+    }
+
+    fn change_map<R>(mut self, f: once fn(mut Keymap) -> R) -> R {
+        match mut self.map {
+            Some(mut m) => f(mut m)
+            None => panic("there is no layout")
+        }
+    }
+
+    pub fn held(self) -> Held {
+        Held {
+            shift: self.held & SHIFT != 0,
+            control: self.held & 4 != 0,
+            option: self.held & self.alt != 0,
+            command: self.held & self.logo != 0
+        }
+    }
+
+    pub fn hold(mut self, held: u32, group: u32) {
+        self.held = held
+        self.group = group
+    }
+
+    fn press_of(mut self, code: u32, repeats: bool) -> Press
+        needs Alloc
+    {
+        let held = self.held()
+        let plain = self.symbol(code, self.held & 0xf0 & ~self.alt & ~self.logo, self.group)
+        var key = key_of(plain)
+        if key is None && key_of(self.symbol(code, 0, 0)) is Some(k) { key = Some(k) }
+        let key = match key {
+            Some(k) => k
+            None => {
+                var c = char_of(self.symbol(code, 0, self.group))
+                if (held.control || held.command) && !(c is Some(l) && l.is_ascii()) {
+                    c = place_of(code)
+                    for g in (0..4u32).rev() {
+                        if char_of(self.symbol(code, 0, g)) is Some(l) && l.is_ascii() { c = Some(l) }
+                    }
+                }
+                match c {
+                    Some(c) => Key.Char(c)
+                    None => Key.Unknown
+                }
+            }
+        }
+        Press { key, held, code: code as u16, repeats }
+    }
+
+    pub fn press(mut self, code: u32, tell: fn(Event))
+        needs Alloc
+    {
+        let repeats = self.map is Some(_) && self.change_map(|mut m| m.repeats(code + FIRST_CODE))
+        if repeats && self.every > 0 {
+            self.repeats = code
+            self.next_at = now_nanos() + self.delay * NANOS_IN_A_MILLI
+        } else if !is_modifier(self.symbol(code, 0, 0)) {
+            self.stop_repeating()
+        }
+        self.strike(code, false, tell)
+    }
+
+    pub fn release(mut self, code: u32, tell: fn(Event))
+        needs Alloc
+    {
+        if code == self.repeats { self.stop_repeating() }
+        tell(Up(self.press_of(code, false)))
+    }
+
+    pub fn stop_repeating(mut self) {
+        self.next_at = NEVER
+        self.repeats = 0
+    }
+
+    pub fn repeat(mut self, tell: fn(Event))
+        needs Alloc
+    {
+        let now = now_nanos()
+        if now < self.next_at { return }
+        self.next_at = max(self.next_at + self.every * NANOS_IN_A_MILLI, now)
+        self.strike(self.repeats, true, tell)
+    }
+
+    fn strike(mut self, code: u32, repeats: bool, tell: fn(Event))
+        needs Alloc
+    {
+        let press = self.press_of(code, repeats)
+        let was_composing = self.compose.is_begun()
+        if !was_composing { tell(Down(press)) }
+        if !self.takes_text { return }
+        let held = self.held()
+        if !was_composing && edit_of(press.key, held) is Some((what, selects)) {
+            tell(Edit { what, selects })
+            return
+        }
+        if held.control || held.command || held.option { return }
+        let symbol = self.symbol(code, self.held, self.group)
+        if !self.has_looked && self.compose.starts(symbol) { self.look_for_rules() }
+        match self.compose.next(symbol) {
+            Waiting => if !is_modifier(symbol) {
+                let text = if is_dead(symbol) { accent_of(symbol) } else { char_of(symbol) else { '·' } }
+                let text: String = "{text}"
+                let to = text.len
+                tell(Composing { text: move text, from: to, to })
+            }
+            Gives(text) => {
+                tell(Composing { text: String.new(), from: 0, to: 0 })
+                tell(Text(text.clone()))
+            }
+            Nothing => tell(Composing { text: String.new(), from: 0, to: 0 })
+            Alone => if char_of(symbol) is Some(c) { tell(Text("{c}")) }
+        }
+    }
+
+    pub fn stop_composing(mut self, tell: fn(Event)) {
+        if !self.compose.is_begun() { return }
+        self.compose.stop()
+        tell(Composing { text: String.new(), from: 0, to: 0 })
+    }
+
+    fn look_for_rules(mut self)
+        needs Alloc
+    {
+        self.has_looked = true
+        provide Env = OsEnv {}
+        provide Fs = OsFs {}
+        var files: Vec<String> = []
+        if Env.get("XCOMPOSEFILE") is Some(f) { files.push(f.to_string()) }
+        if Env.get("HOME") is Some(home) { files.push("{home}/.XCompose") }
+        var language = "en_US.UTF-8"
+        for name in ["LC_ALL", "LC_CTYPE", "LANG"] {
+            if Env.get(name) is Some(l) && l.len > 3 && !l.contains("/") {
+                language = l
+                break
+            }
+        }
+        for l in [language, "en_US.UTF-8"] { files.push("/usr/share/X11/locale/{l}/Compose") }
+        for f in files {
+            let text = Fs.read_text(f) else { continue }
+            let is_whole = f.starts_with("/usr/share") && !text.contains("\ninclude ")
+            self.compose.add_file(move text)
+            if is_whole { return }
+        }
+    }
+}
+
+fn short(e: Event) -> String
+    needs Alloc
+{
+    let word = |t: str| t.to_string()
+    match e {
+        Down(p) => "down {p.key:?}"
+        Up(p) => "up {p.key:?}"
+        Text(t) => "text {t}"
+        Composing { text, .. } => "composing {text}"
+        Edit { what, selects } => "{what:?} {selects}"
+        _ => word("?")
+    }
+}
+
+test "the keys of a layout become events" {
+    var typist = Typist { takes_text: true, has_looked: true }
+    typist.compose.add_file("<dead_acute> <e> : \"é\" eacute\n".to_string())
+    typist.learn(LAYOUT.to_string())
+    var seen: Vec<String> = []
+    for (code, held) in [(16u32, 0u32), (16, 1), (46, 4), (105, 5), (13, 0), (18, 0)] {
+        typist.hold(held, 0)
+        typist.press(code, |e| seen.push(short(e)))
+    }
+    expect seen.join(", ") == SEEN
+    expect typist.next_at != NEVER
+    typist.release(18, |_| {})
+    expect typist.next_at == NEVER
+}
+
+const SEEN: str =
+    "down Char('q'), text q, down Char('q'), text Q, down Char('c'), Copy false, down Left, WordLeft true, down Unknown, composing ´, composing , text é"
+const LAYOUT: str =
+    r#"xkb_keymap { xkb_keycodes "x" { <Q> = 24; <E> = 26; <C> = 54; <ACC> = 21; <LEFT> = 113; };
+xkb_types "x" { type "ALPHABETIC" { modifiers= Shift+Lock; map[Shift]= Level2; map[Lock]= Level2; };
+    type "TWO_LEVEL" { modifiers= Shift; map[Shift]= Level2; }; };
+xkb_compatibility "x" { };
+xkb_symbols "x" { key <Q> { [ q, Q ] }; key <E> { [ e, E ] }; key <C> { [ Cyrillic_es, Cyrillic_ES ] };
+    key <ACC> { [ dead_acute, dead_grave ] }; key <LEFT> { [ Left ] }; }; };"#
