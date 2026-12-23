@@ -3447,7 +3447,7 @@ pub fn tell_self(signal: u32) -> bool {
 foreign fn hear(kind: u32) -> i32 {
     let is_heard = match kind {
         0 => tell_self(INTERRUPT)
-        1 => tell_self(INTERRUPT) || tell_self(TERMINATE)
+        1 => tell_self(TERMINATE) || tell_self(INTERRUPT)
         2 => tell_self(HANGUP) || tell_self(TERMINATE)
         _ => tell_self(TERMINATE)
     }
