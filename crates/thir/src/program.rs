@@ -219,8 +219,14 @@ pub struct Adt {
     pub ordered: bool,
     pub c: Option<CKind>,
     pub align: u32,
+    pub lends: Option<Lends>,
     pub variants: Vec<Variant>,
     pub invariant: Option<DefId>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Lends {
+    pub method: Symbol,
+    pub advice: Symbol,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CKind {

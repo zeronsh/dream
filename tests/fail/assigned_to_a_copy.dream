@@ -1,0 +1,18 @@
+struct In { n: u64, at: (u8, u8) }
+
+struct Box { inner: In }
+
+impl Box {
+    fn look(self) -> view In { self.inner }
+    fn pair(self) -> (u64, u64) { (self.inner.n, 1) }
+}
+
+fn change(b: Box) {
+    b.look().n += 1
+    b.look().at.0 = 1
+    b.pair().0 = 7
+    [1, 2, 3][0] = 5
+    In { n: 5, at: (1, 2) }.n = 6
+}
+
+fn main() {}

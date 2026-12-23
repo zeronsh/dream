@@ -1,0 +1,46 @@
+error[E0507]: `g.balance` cannot be changed
+  --> tests/fail/what_a_type_lends.dream:13:33
+   |
+13 | fn one(mut g: Guarded<Inner>) { g.balance = 5 }
+   |                                 ^^^^^^^^^
+   = only `set` changes it
+
+error[E0205]: this method changes its receiver, but the value is only a view of one owned elsewhere
+  --> tests/fail/what_a_type_lends.dream:18:5
+   |
+18 |     g.names.push(5)
+   |     ^^^^^^^
+   = only `set` changes it
+
+error[E0208]: this would change only a copy that nobody keeps
+  --> tests/fail/what_a_type_lends.dream:21:35
+   |
+21 | fn three(mut g: Guarded<Plain>) { g.n += 5 }
+   |                                   ^^^
+   = only `set` changes it
+
+error[E0112]: `Inner` has no field or method `missing`
+  --> tests/fail/what_a_type_lends.dream:23:39
+   |
+23 | fn four(g: Guarded<Inner>) -> u64 { g.missing }
+   |                                       ^^^^^^^
+
+error[E0112]: `A` has no field or method `z`
+  --> tests/fail/what_a_type_lends.dream:35:26
+   |
+35 | fn five(a: A) -> u64 { a.z }
+   |                          ^
+
+error[E0104]: `@lends` takes the name of a method that lends what the value holds, and if wanted a text for who tries to change it, as in `@lends(inside, "use `set`")`
+  --> tests/fail/what_a_type_lends.dream:37:1
+   |
+37 | @lends(1)
+   | ^^^^^^^^^
+
+error[E0104]: only a `struct` can be `@lends`
+  --> tests/fail/what_a_type_lends.dream:40:2
+   |
+40 | @lends(a)
+   |  ^^^^^
+
+7 errors; `dream explain E0507` tells more

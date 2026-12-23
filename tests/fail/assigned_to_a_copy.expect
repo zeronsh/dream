@@ -1,0 +1,29 @@
+error[E0208]: this would change only a copy that nobody keeps
+  --> tests/fail/assigned_to_a_copy.dream:11:5
+   |
+11 |     b.look().n += 1
+   |     ^^^^^^^^^^
+   = put the value into a `var`, change that and store it where it belongs
+
+error[E0208]: this would change only a copy that nobody keeps
+  --> tests/fail/assigned_to_a_copy.dream:12:5
+   |
+12 |     b.look().at.0 = 1
+   |     ^^^^^^^^^^^^^
+   = put the value into a `var`, change that and store it where it belongs
+
+error[E0208]: this would change only a copy that nobody keeps
+  --> tests/fail/assigned_to_a_copy.dream:13:5
+   |
+13 |     b.pair().0 = 7
+   |     ^^^^^^^^^^
+   = put the value into a `var`, change that and store it where it belongs
+
+error[E0208]: this would change only a copy that nobody keeps
+  --> tests/fail/assigned_to_a_copy.dream:15:5
+   |
+15 |     In { n: 5, at: (1, 2) }.n = 6
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+   = put the value into a `var`, change that and store it where it belongs
+
+4 errors; `dream explain E0208` tells more

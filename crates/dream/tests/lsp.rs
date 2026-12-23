@@ -602,6 +602,20 @@ fn completion_knows_types_and_places() {
 }
 
 #[test]
+fn what_a_macro_made_is_offered_and_explained() {
+    let text = "use std.macros.{Code, Tokens}\n\ntrait Halved {\n    fn halved(self) -> Self\n}\n\nmacro halved(input: Tokens) -> Code { quote { impl Halved for u32 { fn halved(self) -> u32 { self / 2 } } } }\n\nhalved! { }\n\nfn main() needs Out {\n    let n = 8u32\n    Out.println(\"{n.halved()}\")\n}\n";
+    let mut c = Client::ready("made", "{}");
+    c.open("a.dream", text);
+    let at = text.rfind("halved()").unwrap();
+    let hover = c.request("textDocument/hover", c.at("a.dream", text, at));
+    assert!(hover.at("result.contents.value").text().is_some_and(|t| t.contains("fn halved(self) -> u32")), "{hover:?}");
+    let cut = text.replace("n.halved()", "n.()");
+    c.change("a.dream", 2, &[(None, &cut)]);
+    assert!(c.choices("a.dream", &cut, at).iter().any(|i| i.get("label").text() == Some("halved")));
+    c.finish();
+}
+
+#[test]
 fn completion_offers_what_was_written() {
     let mut c = Client::ready("written", "{}");
     let mut r = Random(0x2545_f491_4f6c_dd1d);
