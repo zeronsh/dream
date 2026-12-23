@@ -1692,7 +1692,10 @@ impl Layer {
                 return Some(self.picture(i))
             }
         }
-        if count == FACES || !new_face(self.core, self.number) { return None }
+        if count == FACES || !new_face(self.core, self.number) {
+            linuxscreen.ask_frame(look(c).fronts[self.number].pane)
+            return None
+        }
         Some(self.picture(count))
     }
     fn picture(self, face: usize) -> Picture {

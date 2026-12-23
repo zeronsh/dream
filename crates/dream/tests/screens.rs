@@ -72,6 +72,18 @@ fn programs_draw_with_vulkan() {
     });
 }
 
+fn draws_on_when_no_picture_was_free(command: Command) {
+    let run = Watched::start(command);
+    let said = run.lines.recv_timeout(Duration::from_secs(60)).expect("no frame came after none of the pictures was free");
+    assert!(said.starts_with("skipped") || said == include_str!("../../../tests/foreign/linux/frames.expect").trim_end(), "{said}");
+}
+
+#[test]
+fn a_program_that_found_no_free_picture_gets_another_frame() {
+    let Some(server) = x_server() else { return };
+    par_map(2, 1, |mode| draws_on_when_no_picture_was_free(on(&built("frames", mode), &server.name)));
+}
+
 struct Watched {
     run: Running,
     lines: Receiver<String>,
@@ -219,6 +231,9 @@ fn a_window_of_wayland_shows() {
             let mut run = Command::new(built("window", 2 + mode));
             run.arg("brief").env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nowhere").env("XDG_RUNTIME_DIR", &place).env("WAYLAND_DISPLAY", "dream-test").env_remove("DISPLAY");
             assert!(good(run.output().unwrap(), "a window of Wayland").contains("drawn\n"));
+            let mut run = Command::new(built("frames", 2 + mode));
+            run.env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nowhere").env("XDG_RUNTIME_DIR", &place).env("WAYLAND_DISPLAY", "dream-test").env_remove("DISPLAY");
+            draws_on_when_no_picture_was_free(run);
         });
     }
     let _ = std::fs::remove_dir_all(&place);

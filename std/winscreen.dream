@@ -733,6 +733,14 @@ pub fn ask_frame(at: usize) {
 }
 
 @internal
+pub fn ask_again(window: usize)
+    needs Foreign
+{
+    let at = GetWindowLongPtrW(window, -21)
+    if at != 0 { ask_frame(at) }
+}
+
+@internal
 pub fn set_title(at: usize, title: str)
     needs Foreign
 {

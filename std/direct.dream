@@ -14,6 +14,7 @@ use std.rt.{map_memory, panic}
 use std.screen.{Screen, Window}
 use std.sync.Confined
 use std.utf16.from_wide
+use std.winscreen
 
 const IN_FLIGHT: usize = 3
 const FACES: u32 = 3
@@ -1426,6 +1427,7 @@ impl Layer {
             look(c).fronts[self.number].ready,
             AT_ONCE as usize
         ]) as i32 != 0 {
+            winscreen.ask_again(look(c).fronts[self.number].window)
             return None
         }
         change(c, |mut c| c.fronts[self.number].is_out = true)

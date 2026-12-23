@@ -12,7 +12,7 @@ const MODES: [&[&str]; 2] = [&[], &["-O"]];
 fn programs_for_windows() -> Vec<PathBuf> {
     let files = std::fs::read_dir(repository().join("tests/foreign/windows")).unwrap().map(|e| e.unwrap().path());
     let mut all: Vec<PathBuf> = files.filter(|p| p.extension().is_some_and(|x| x == "dream")).collect();
-    all.extend(["conventions", "paint"].map(|n| repository().join(format!("tests/foreign/{n}.dream"))));
+    all.extend(["conventions", "paint", "linux/frames"].map(|n| repository().join(format!("tests/foreign/{n}.dream"))));
     all
 }
 

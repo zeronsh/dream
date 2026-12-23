@@ -1,0 +1,31 @@
+use std.c.Foreign
+use std.graphics.Gpu
+use std.screen.{Screen, ScreenError, Size, Wish}
+
+fn main()
+    needs Out, Foreign, Screen, Alloc
+    fails ScreenError, Cancelled
+{
+    let Some(gpu) = Gpu.open() else {
+        Out.println("skipped, there is no GPU")
+        return
+    }
+    defer gpu.close()
+    let window = Screen.open(Wish { size: Size { width: 200.0, height: 100.0 } })?
+    defer Screen.close(move window)
+    var layer = gpu.layer(window)
+    defer layer.close()
+    var waits = 0
+    Screen.ask_frame(window)
+    while waits < 5 {
+        let Frame(_) = Screen.next(window)? else { continue }
+        let state = Screen.state(window)
+        let width = (state.size.width * state.scale) as usize
+        let height = (state.size.height * state.scale) as usize
+        while layer.next(width, height, state.scale) is Some(picture) {
+            gpu.begin().draw_picture(picture, Some([0.0, 0.5, 1.0, 1.0])).end().show(move picture)
+        }
+        waits += 1
+    }
+    Out.println("{waits} times no picture was free, and a frame came when one was")
+}
