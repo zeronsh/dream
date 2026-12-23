@@ -231,7 +231,7 @@ impl Counted {
 
     @newer_cpu
     @noinline
-    fn encipher_wide(
+    fn encipher_wide<const ROUNDS: usize>(
         self,
         nonce: [u8; 12],
         from: [u8],
@@ -239,7 +239,7 @@ impl Counted {
         sum: Pair,
         seals: bool
     ) -> Pair
-        requires from.len <= data.len
+        requires from.len <= data.len && ROUNDS < 15
     {
         let direct = from.len / WIDE_BATCH * WIDE_BATCH
         data[direct..from.len].copy_from(from[direct..])
@@ -253,9 +253,10 @@ impl Counted {
         let reversed = four_times(Block.load(BYTES_REVERSED))
         let swapped = four_times(Block.load(HALVES_SWAPPED))
         let keys: ptr<u8> = ptr_cast(slice_ptr(self.aes.forward))
-        let rounds = self.aes.rounds
-        let first = four_times(read_block(keys, 0))
-        let last = four_times(read_block(keys, rounds * BLOCK))
+        var key = [WideBlock.splat(0); 15]
+        for r in 0..ROUNDS + 1 { key[r] = four_times(read_block(keys, r * BLOCK)) }
+        let first = key[0]
+        let last = key[ROUNDS]
         var x = alone(sum)
         var at = 0usize
         var waits = false
@@ -265,31 +266,37 @@ impl Counted {
                 b[i] = simd_shuffle_bytes(counts.view_as<u8, 64>(), turned) ^ first
                 counts += four
             }
-            var (low, high, middle) = (WidePair.splat(0), WidePair.splat(0), WidePair.splat(0))
-            for r in 1..rounds {
-                let key = four_times(read_block(keys, r * BLOCK))
-                for i in 0..WIDE_STEPS { b[i] = aes_round_wide(b[i], key) }
-                let step = r - 1
-                if step < WIDE_STEPS && (waits || !seals) {
-                    let coded = if seals {
-                        WideBlock.load(data[at - WIDE_BATCH + step * WIDE..][..WIDE])
-                    } else if at < direct {
-                        WideBlock.load(from[at + step * WIDE..][..WIDE])
-                    } else {
-                        WideBlock.load(data[at + step * WIDE..][..WIDE])
-                    }
-                    let y = simd_shuffle_bytes(coded, reversed).view_as<u64, 8>() ^ x
+            if waits || !seals {
+                let coded = if seals {
+                    data[at - WIDE_BATCH..][..WIDE_BATCH]
+                } else if at < direct {
+                    from[at..][..WIDE_BATCH]
+                } else {
+                    data[at..][..WIDE_BATCH]
+                }
+                var (low, high, middle) =
+                    (WidePair.splat(0), WidePair.splat(0), WidePair.splat(0))
+                for step in 0..WIDE_STEPS {
+                    for i in 0..WIDE_STEPS { b[i] = aes_round_wide(b[i], key[step + 1]) }
+                    let part = WideBlock.load(coded[step * WIDE..][..WIDE])
+                    let y = simd_shuffle_bytes(part, reversed).view_as<u64, 8>() ^ x
                     x = WidePair.splat(0)
-                    let place = step * 8
-                    let by = WidePair.load(self.powers[place..place + 8])
-                    let folded = WidePair.load(self.folded[place..place + 8])
+                    let by = WidePair.load(self.powers[step * 8..step * 8 + 8])
+                    let folded = WidePair.load(self.folded[step * 8..step * 8 + 8])
                     let turned = simd_shuffle_bytes(y.view_as<u8, 64>(), swapped).view_as<u64, 8>()
                     low ^= carryless_low_wide(y, by)
                     high ^= carryless_high_wide(y, by)
                     middle ^= carryless_low_wide(y ^ turned, folded)
                 }
+                x = reduced_wide(low, high, middle)
+            } else {
+                for step in 0..WIDE_STEPS {
+                    for i in 0..WIDE_STEPS { b[i] = aes_round_wide(b[i], key[step + 1]) }
+                }
             }
-            if waits || !seals { x = reduced_wide(low, high, middle) }
+            for r in WIDE_STEPS + 1..ROUNDS {
+                for i in 0..WIDE_STEPS { b[i] = aes_round_wide(b[i], key[r]) }
+            }
             waits = true
             for i in 0..WIDE_STEPS {
                 let place = at + i * WIDE
@@ -327,9 +334,8 @@ impl Counted {
                 b[i] = simd_shuffle_bytes(counts.view_as<u8, 64>(), turned) ^ first
                 counts += four
             }
-            for r in 1..rounds {
-                let key = four_times(read_block(keys, r * BLOCK))
-                for i in 0..vectors { b[i] = aes_round_wide(b[i], key) }
+            for r in 1..ROUNDS {
+                for i in 0..vectors { b[i] = aes_round_wide(b[i], key[r]) }
             }
             var (low, high, middle) = (WidePair.splat(0), WidePair.splat(0), WidePair.splat(0))
             for i in 0..vectors {
@@ -367,7 +373,11 @@ impl Counted {
         var count = 2u32
         var at = 0usize
         if data.len > 0 && has_wide_aes() {
-            return self.encipher_wide(nonce, from, mut data, sum, seals)
+            return if self.aes.rounds == 10 {
+                self.encipher_wide<10>(nonce, from, mut data, sum, seals)
+            } else {
+                self.encipher_wide<14>(nonce, from, mut data, sum, seals)
+            }
         }
         data[..from.len].copy_from(from)
         if has_aes() && has_carryless() {
