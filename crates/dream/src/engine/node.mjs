@@ -1,7 +1,9 @@
 import fs from "node:fs"
 import crypto from "node:crypto"
+import v8 from "node:v8"
 
 const [, file, ...args] = process.argv
+v8.setFlagsFromString("--no-turbo-fast-api-calls")
 const module = new WebAssembly.Module(fs.readFileSync(file))
 const asked = WebAssembly.Module.imports(module)
 const ABORTED = 101
@@ -71,7 +73,8 @@ function load() {
   }
   instance = new WebAssembly.Instance(module, given)
   memory = instance.exports.memory
-  wasi?.finalizeBindings(instance, { memory })
+  if (wasi?.finalizeBindings) wasi.finalizeBindings(instance, { memory })
+  else wasi?.start({ exports: { memory, _start() {} } })
   tests = instance.exports.tests?.()
 }
 

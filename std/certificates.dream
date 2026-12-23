@@ -1090,7 +1090,8 @@ test "the environment names the roots" {
         }
     }
     expect count([("SSL_CERT_FILE", "/one.pem")]) == 1
-    expect count([("SSL_CERT_DIR", "/nowhere:/more")]) == 1
+    let both = if on_windows() { "/nowhere;/more" } else { "/nowhere:/more" }
+    expect count([("SSL_CERT_DIR", both)]) == 1
     expect count([("SSL_CERT_FILE", "/one.pem"), ("SSL_CERT_DIR", "/more")]) == 2
     expect count([("SSL_CERT_FILE", "/two.pem")]) == -1
     expect count([("SSL_CERT_FILE", "/more/readme")]) == -1
