@@ -129,6 +129,7 @@ struct Held {
     leads: bool
     ended: Option<(Ending, Usage)> = None
     ends: [i32; 4]
+    screen: usize = 0
 }
 
 @sealed
@@ -634,7 +635,12 @@ fn drain(fd: usize, mut into: Vec<u8>) -> bool
     n > 0 || n == sys.INTERRUPTED || n == sys.again()
 }
 
-fn close_ends(ends: [i32; 4]) { for fd in ends { close_file(fd) } }
+fn close_ends(held: Held) {
+    for fd in held.ends { close_file(fd) }
+    if held.screen != 0 {
+        sys.leave_screen(held.screen, if held.ended is None { held.number } else { 0 })
+    }
+}
 
 struct Exchange {
     input: usize
@@ -727,6 +733,36 @@ fn send_rest(mut to: Transfer, held: usize, input: [u8], mut written: usize) -> 
         if n == windows.NOT_YET { return true }
         if n < 0 { return false }
         written += n as usize
+    }
+}
+
+const BROKEN: isize = -32
+
+fn transfer_all(fd: usize, writing: bool, at: usize, len: usize) -> isize
+    fails IoError
+{
+    var transfer = Transfer.new(fd)
+    defer transfer.end()
+    var n = transfer.start(writing, at, len)
+    while n == windows.NOT_YET {
+        wait_ready_within(transfer.event() as i32, false, NO_LIMIT)?
+        n = transfer.finish()
+    }
+    n
+}
+
+fn type_on_windows(fd: usize, from: [u8])
+    fails IoError
+{
+    var room = [0u8; 4096]
+    var left = from
+    while left.len > 0 {
+        let size = min(left.len, room.len)
+        let at = addr_of_mut(mut room).cast<u8>()
+        at.copy_from(slice_ptr(left), size)
+        let n = check(transfer_all(fd, true, at.address(), size)?)? as usize
+        assert n <= left.len
+        left = left[n..]
     }
 }
 
@@ -916,6 +952,22 @@ impl Proc for OsProc {
     {
         let words = raw_words(command)
         var plan = plan_of(words, folder, environment)?
+        plan.group = sys.OWN_SESSION
+        if on_windows() {
+            var ours = [CLOSED]
+            let at = addr_of_mut(mut ours)
+            let screen = check(windows.open_screen(rows, columns, at.cast<i32>()))? as usize
+            plan.screen = screen
+            let into = addr_of_mut(mut plan)
+            let number = sys.launch(into)
+            if number < 0 {
+                close_file(at.load()[0])
+                windows.leave_screen(screen, 0)
+            }
+            explain_failure(into.load(), number, words, folder)?
+            let ends = [CLOSED, CLOSED, CLOSED, at.load()[0]]
+            return Child { held: Held { number: number as usize, leads: true, ends, screen } }
+        }
         var screen = sys.NewScreen {}
         let at = addr_of_mut(mut screen)
         check(sys.open_screen(at))?
@@ -923,7 +975,6 @@ impl Proc for OsProc {
         let theirs = at.peek().theirs
         sys.resize_screen(ours, rows, columns)
         plan.streams = [theirs, theirs, theirs]
-        plan.group = sys.OWN_SESSION
         plan.screen = addr_of(at.peek().name).address()
         let into = addr_of_mut(mut plan)
         let number = sys.launch(into)
@@ -938,6 +989,13 @@ impl Proc for OsProc {
     {
         let fd = child.end(3).fd
         if into.len == 0 { return 0 }
+        if on_windows() {
+            let n = transfer_all(fd as usize, false, slice_ptr(into).address(), into.len)?
+            if n == BROKEN { return 0 }
+            check(n)?
+            assert n as usize <= into.len
+            return n as usize
+        }
         loop {
             if has_tasks() { wait_ready_within(fd, false, NO_LIMIT)? }
             let n = sys.read(fd as usize, slice_ptr(into).address(), into.len)
@@ -954,6 +1012,7 @@ impl Proc for OsProc {
         fails IoError
     {
         let fd = child.end(3).fd
+        if on_windows() { return type_on_windows(windows.typed_on(child.held.screen), from)? }
         if has_tasks() { sys.never_block(fd as usize, 0) }
         var left = from
         while left.len > 0 {
@@ -970,7 +1029,12 @@ impl Proc for OsProc {
     fn resize_screen(self, child: Child, rows: usize, columns: usize)
         fails IoError
     {
-        check(sys.resize_screen(child.end(3).fd as usize, rows, columns))?
+        let fd = child.end(3).fd as usize
+        check(if on_windows() {
+            windows.resize_screen(child.held.screen, rows, columns)
+        } else {
+            sys.resize_screen(fd, rows, columns)
+        })?
     }
     fn capture(
         self,
@@ -1033,8 +1097,9 @@ impl Proc for OsProc {
     fn wait_in_full(self, move child: Child) -> (Ending, Usage)
         fails IoError
     {
-        let Child { held: Held { number, leads, ended, ends } } = move child
-        close_ends(ends)
+        let Child { held } = move child
+        close_ends(held)
+        let Held { number, leads, ended, .. } = held
         if ended is Some(done) { return done }
         match try await_child(number, NO_LIMIT) {
             Ok(Some(done)) => done
@@ -1078,14 +1143,15 @@ impl Proc for OsProc {
         retrying(|| sys.tell_process(number, leads, signal.number() as usize))?
     }
     fn stop(self, move child: Child, grace: Duration) -> Ending {
-        let Child { held: Held { number, leads, ended, ends } } = move child
-        close_ends(ends)
+        let Child { held } = move child
+        close_ends(held)
+        let Held { number, leads, ended, .. } = held
         if ended is Some((ending, _)) { return ending }
         finish(number, leads, nanos_of(grace)).0
     }
     fn leave(self, move child: Child) {
         let Child { held } = move child
-        close_ends(held.ends)
+        close_ends(held)
         if held.ended is None { sys.let_go(held.number) }
     }
 }
@@ -1119,7 +1185,7 @@ test "children on Windows" {
         environment: With([("DREAM_X", "a b")])
     )?.out == "a b\r\n"
     expect Proc.run(["cmd", "/c", "cd"], folder: "C:/Windows")?.out == "C:\\Windows\r\n"
-    let waits = ["ping", "-n", "30", "127.0.0.1"]
+    let waits = ["ping", "-n", "20", "127.0.0.1"]
     let start = now()
     let slow = Proc.start(waits, out: Nothing)?
     expect Proc.stop(move slow, Duration { nanos: 1_000_000 }) == Signal(15)
@@ -1193,25 +1259,61 @@ fn exercise_screens()
     shown?
 }
 
+fn exercise_screens_of_windows()
+    needs Alloc, Proc
+    fails IoError
+{
+    let script = "mode con & set /p x=ready & mode con & echo got !x!"
+    let child = Proc.start_on_screen(["cmd", "/v:on", "/c", script], rows: 30, columns: 100)?
+    let before = try seen_on_screen(child, "ready")
+    let resized = try Proc.resize_screen(child, 10, 60)
+    let written = try Proc.write_screen(child, b"hello\r")
+    let after = try seen_on_screen(child, "")
+    let gone = try Proc.resize_screen(child, 11, 61)
+    expect Proc.wait(move child)? == Code(0)
+    resized?
+    written?
+    gone?
+    let before = before?
+    expect before.contains(" 30") && before.contains(" 100")
+    let after = after?
+    expect after.contains(" 60") && after.contains("got hello")
+    let left = Proc.start_on_screen(["cmd", "/c", "pause"])?
+    let shown = try seen_on_screen(left, ". . .")
+    expect Proc.wait(move left)? == Signal(1)
+    expect shown?.contains(". . .")
+    let stopped = Proc.start_on_screen(["ping", "-n", "20", "127.0.0.1"])?
+    let shown = try seen_on_screen(stopped, "TTL")
+    let asked = try Proc.write_screen(stopped, b"\x03")
+    let rest = try seen_on_screen(stopped, "")
+    expect Proc.wait(move stopped)? == Signal(2)
+    shown?
+    asked?
+    rest?
+}
+
 test "a child with a screen" {
-    if on_windows() { return }
     provide Proc = OsProc {}
-    exercise_screens()?
+    if on_windows() { exercise_screens_of_windows()? } else { exercise_screens()? }
     expect try Proc.start_on_screen(["/no/such/program"]) is Err(NotFound)
 }
 
 test "children with screens beside tasks" {
-    if on_windows() { return }
     provide Proc = OsProc {}
     provide Io = TaskIo.new()
-    let (_, ticks) = Io.both(|| exercise_screens()?, || {
-        var ticks = 0
-        for _ in 0..5 {
-            Io.sleep(Duration { nanos: 1000 })?
-            ticks += 1
+    let (_, ticks) = Io.both(
+        || {
+            if on_windows() { exercise_screens_of_windows()? } else { exercise_screens()? }
+        },
+        || {
+            var ticks = 0
+            for _ in 0..5 {
+                Io.sleep(Duration { nanos: 1000 })?
+                ticks += 1
+            }
+            ticks
         }
-        ticks
-    })?
+    )?
     expect ticks == 5
 }
 

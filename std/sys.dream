@@ -2417,6 +2417,11 @@ pub fn resize_screen(fd: usize, rows: usize, columns: usize) -> isize {
     }
 }
 
+@inline
+pub fn leave_screen(screen: usize, child: usize) {
+    if on_windows() { windows.leave_screen(screen, child) }
+}
+
 pub fn open_screen(into: ptr<NewScreen>) -> isize {
     let name = addr_of_mut(mut into.place().name).address()
     let ours = if on_macos() {
@@ -2477,7 +2482,8 @@ fn launch_on_windows(plan: ptr<Launch>) -> isize {
         environment: given.environment,
         folder: given.folder,
         streams: given.streams,
-        group: given.group
+        group: given.group,
+        screen: given.screen
     })
     addr_of_mut(mut plan.place().step).store(match failing {
         Nothing => Preparing
