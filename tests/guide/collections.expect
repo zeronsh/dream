@@ -2,8 +2,8 @@
 9 [1, 5, 8, 9] 4
 [25, 64, 81] 170 Some(9) 0-2-4-6-8
 ann 31
-bo 7 0
 ann 31 0
+bo 7 0
 bo ann
 true false false
 2 soon; 5 late; 

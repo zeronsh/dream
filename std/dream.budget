@@ -35,7 +35,7 @@ std.linuxscreen 17
 std.lock 33
 std.logbook 70
 std.mail 32
-std.map 34
+std.map 28
 std.mem 3
 std.memory 1
 std.metal 25

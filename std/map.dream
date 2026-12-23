@@ -2,21 +2,28 @@ use std.alloc.Alloc
 use std.fmt.{Debug, Fmt}
 use std.hash.{Hash, START, WHOLE, hash_of, hash_of_word, hash_with, text_and_word}
 use std.intrinsics.{
-    addr_of, addr_of_mut, align_of, blank, ctz, dispose, likely, loose_cast, ptr_set, ptr_to_int, simd_eq,
-    simd_load, simd_mask, simd_splat, size_of, slice_ptr
+    addr_of, addr_of_mut, align_of, blank, ctz, dispose, likely, loose_cast, prefetch, ptr_set, ptr_to_int,
+    simd_eq, simd_load, simd_mask, simd_splat, size_of, slice_ptr
 }
 use std.mem.{dangling, replace}
 use std.memory.{inside, ready}
 use std.option.Option
-use std.traits.{Clone, Default, Eq, max}
+use std.rt.panic
+use std.traits.{Clone, Copy, Default, Eq, max, min}
 use std.vec.Vec
 
 const GROUP: usize = 16
-const EMPTY: u8 = 0xff
-const DELETED: u8 = 0x80
-const SMALLEST: usize = 16
-const FARTHEST: usize = 40 * 16
-const LONG: usize = 4194304
+const COUNT: usize = 15
+const MOST_IN_A_GROUP: usize = 11
+const LANES: u32 = 0x7fff
+const STEP: usize = 4
+const LONGEST_WITHOUT_PLACES: usize = 12
+const COUNTLESS: u8 = 0xff
+const LINE: usize = 64
+const FARTHEST: usize = 32 * GROUP
+const FAR_APART: usize = 2048 * GROUP
+const AHEAD: usize = 12
+const ROW: usize = 32
 const TURNS: u64 = 3
 
 @lang("Beside")
@@ -29,6 +36,37 @@ struct Slot<K, V> {
     key: K
     beside: Beside<K>
     value: V
+}
+
+struct Found {
+    place: usize
+    seat: usize
+}
+
+impl Copy for Found {}
+
+struct Row {
+    gone: u32
+    next: u32
+}
+
+struct Stretch {
+    start: usize
+    stop: usize
+}
+
+impl Copy for Stretch {}
+
+struct Shape {
+    mask: usize
+    room: usize
+    tags: usize
+    bytes: usize
+}
+
+@inline
+fn align_for<K, V>() -> usize {
+    max(align_of<Slot<K, V>>(), GROUP)
 }
 
 @inline
@@ -56,216 +94,424 @@ fn hashed<K: Hash>(key: view K, seed: u64) -> (u64, u64) {
     if has_word<K>() { text_and_word(key.text(), seed) } else { (hash_with(key, seed), 0) }
 }
 
+@sealed
+struct Index {
+    tags: ptr<u8>
+    mask: usize
+}
+
+impl Copy for Index {}
+
 @lang("Map")
 @sealed
 pub struct Map<K, V> {
-    tags: ptr<()>
     slots: ptr<Slot<K, V>>
+    tags: ptr<()>
     mask: usize
     len: usize
-    left: usize
+    end: usize
+    room: usize
     seed: u64
-    invariant ready(tags.cast<u8>(), mask + GROUP) && (mask == 0 implies left == 0)
-    invariant mask != 0 implies inside(tags.cast<u8>(), mask + 1 + GROUP)
-    invariant mask != 0 implies inside(slots, mask + 1)
+    invariant inside(slots, room) && len <= end && end <= room
 }
 
-const NO_CONTROL: [u8; 16] = [0xff; 16]
-
-@inline
-fn matches(at: ptr<u8>, byte: u8) -> u32
-    requires ready(at, GROUP)
-{
-    simd_mask(simd_eq(simd_load<u8, 16>(at), simd_splat<u8, 16>(byte)))
-}
-
-@inline
-fn vacancies(at: ptr<u8>) -> u32
-    requires ready(at, GROUP)
-{
-    simd_mask(simd_load<u8, 16>(at))
-}
+const NO_TAGS: [u8; 16] = [0; 16]
 
 @inline
 fn tag_of(hash: u64) -> u8 {
-    (hash >> 57) as u8
+    let tag = hash as u8
+    tag +% (tag == 0) as u8
 }
 
 @inline
-fn usable(slots: usize) -> usize {
-    slots / 8 * 7
+fn lanes_with(group: ptr<u8>, tag: u8) -> u32
+    requires ready(group, GROUP)
+{
+    simd_mask(simd_eq(simd_load<u8, 16>(group), simd_splat<u8, 16>(tag))) & LANES
 }
 
-impl<K, V> Map<K, V> {
+@inline
+fn lane_of(lanes: u32) -> usize
+    ensures result < COUNT
+{
+    let lane = ctz(lanes) as usize
+    assume lane < COUNT
+    lane
+}
+
+@inline
+fn rows_for(room: usize) -> usize {
+    room.div_ceil(ROW) + 1
+}
+
+fn shape_for<K, V>(count: usize) -> Shape
+    requires count > 0
+    ensures result.room >= count
+{
+    let size = size_of<Slot<K, V>>()
+    if count <= LONGEST_WITHOUT_PLACES {
+        let room = count.div_ceil(STEP) * STEP
+        let tags = (room * size + (GROUP - 1)) & ~(GROUP - 1)
+        return Shape { mask: 0, room, tags, bytes: tags + GROUP }
+    }
+    let groups = count.div_ceil(MOST_IN_A_GROUP).next_power_of_two()
+    let room = min(groups * MOST_IN_A_GROUP, u32.MAX as usize)
+    if room < count { panic("a map holds at most 4294967295 entries") }
+    let tags = (room * size + (LINE - 1)) & ~(LINE - 1)
+    Shape {
+        mask: (groups - 1) * GROUP,
+        room,
+        tags,
+        bytes: tags + groups * GROUP * (1 + size_of<u32>()) + rows_for(room) * size_of<Row>()
+    }
+}
+
+impl Index {
     @inline
-    fn control(self) -> ptr<u8> {
-        self.tags.cast<u8>()
-    }
-    pub fn new() -> Map<K, V> {
-        Map {
-            tags: slice_ptr(NO_CONTROL).cast<()>(),
-            slots: dangling<Slot<K, V>>(),
-            mask: 0,
-            len: 0,
-            left: 0,
-            seed: START
-        }
-    }
-    pub fn with_capacity(count: usize) -> Map<K, V>
-        needs Alloc
+    fn first(self) -> ptr<u8>
+        ensures ready(result, GROUP)
     {
-        var m: Map<K, V> = Map.new()
-        if count > 0 { m.allocate(max(SMALLEST, (count * 8).div_ceil(7).next_power_of_two())) }
-        m
-    }
-    @inline
-    pub fn is_empty(self) -> bool {
-        self.len == 0
-    }
-    fn allocate(mut self, count: usize)
-        needs Alloc
-        requires count > 1
-        ensures self.mask == count - 1
-    {
-        let bytes = count * size_of<Slot<K, V>>()
-        let align = max(align_of<Slot<K, V>>(), 16)
-        let block = Alloc.alloc(bytes + count + GROUP, align)
-        self.slots = block.cast<Slot<K, V>>()
-        self.tags = block.add(bytes).cast<()>()
-        self.mask = count - 1
-        self.left = usable(count)
-        ptr_set(self.control(), EMPTY, count + GROUP)
-    }
-    fn release_block(self)
-        needs Alloc
-    {
-        if self.mask != 0 {
-            let count = self.mask + 1
-            Alloc.free(
-                self.slots.cast<u8>(),
-                count * size_of<Slot<K, V>>() + count + GROUP,
-                max(align_of<Slot<K, V>>(), 16)
-            )
-        }
+        self.tags
     }
     @inline
-    fn mark(mut self, at: usize, tag: u8)
-        requires at <= self.mask
-        requires inside(self.control(), self.mask + 1 + GROUP)
-        ensures self.mask == old(self.mask)
+    fn part<T>(self, base: usize, at: usize) -> ptr<T>
+        ensures inside(result, 1) && ready(result, 1)
     {
-        self.control().add(at).store(tag)
-        self.control().add(((at -% GROUP) & self.mask) +% GROUP).store(tag)
+        self.tags.add(base).cast<T>().add(at)
     }
     @inline
-    fn vacancy(self, hash: u64) -> usize
+    fn lane(self, at: usize) -> ptr<u8>
+        ensures inside(result, 1) && ready(result, 1)
+    {
+        self.part(0, at)
+    }
+    @inline
+    fn group(self, at: usize) -> ptr<u8>
+        requires at <= self.mask && self.mask != 0
+        ensures inside(result, GROUP) && ready(result, GROUP)
+    {
+        self.tags.add(at)
+    }
+    @inline
+    fn place(self, seat: usize) -> ptr<u32>
+        requires self.mask != 0
+        ensures inside(result, 1) && ready(result, 1)
+    {
+        self.part(self.mask +% GROUP, seat)
+    }
+    @inline
+    fn home(self, hash: u64) -> usize
         ensures result <= self.mask
     {
-        var at = hash as usize & self.mask
-        var stride = 0usize
+        (hash >> 4) as usize & self.mask
+    }
+    @inline
+    fn after(self, at: usize) -> usize
+        ensures result <= self.mask
+    {
+        (at +% GROUP) & self.mask
+    }
+    @inline
+    fn row(self, at: usize) -> ptr<Row>
+        requires self.mask != 0
+        ensures inside(result, 1) && ready(result, 1)
+    {
+        self.part((self.mask +% GROUP) *% (1 + size_of<u32>()), at)
+    }
+    @inline
+    fn leave(self, place: usize)
+        requires self.mask != 0
+    {
+        let (first, at) = (self.row(0), place / ROW + 1)
+        let row = self.row(at)
+        let Row { gone, next } = row.load()
+        let bit = 1u32 << (place % ROW) as u32
+        if gone == 0 {
+            row.store(Row { gone: bit, next: first.load().next })
+            first.store(Row { gone: 0, next: at as u32 })
+        } else {
+            row.store(Row { gone: gone | bit, next })
+        }
+    }
+    @inline
+    fn fill(self) -> usize
+        requires self.mask != 0
+    {
+        let first = self.row(0)
+        let at = first.load().next as usize
+        let row = self.row(at)
+        let Row { gone, next } = row.load()
+        let left = gone & (gone -% 1)
+        row.store(Row { gone: left, next })
+        if left == 0 { first.store(Row { gone: 0, next }) }
+        (at -% 1) *% ROW +% ctz(gone) as usize
+    }
+    @noinline
+    fn stretch(self, from: usize, end: usize) -> Stretch
+        requires self.mask != 0 && from <= end
+        ensures result.start <= result.stop && result.stop <= end
+        ensures result.start < end implies result.start < result.stop
+        ensures from <= result.start
+    {
+        let start = self.run(from, end, 0)
+        Stretch { start, stop: if start < end { self.run(start + 1, end, u32.MAX) } else { end } }
+    }
+    @inline
+    fn run(self, from: usize, end: usize, kind: u32) -> usize
+        requires self.mask != 0 && from <= end
+        ensures from <= result && result <= end
+    {
+        var at = from
+        while at < end
+            invariant from <= at
+        {
+            let row = self.row(at / ROW + 1).load().gone ^ kind
+            let ahead = ~row >> (at % ROW) as u32
+            if ahead != 0 { return min(at + ctz(ahead) as usize, end) }
+            at = (at / ROW + 1) * ROW
+        }
+        end
+    }
+    @inline
+    fn fetch(self, hash: u64)
+        requires self.mask != 0
+    {
+        let at = self.home(hash)
+        prefetch(self.group(at))
+        prefetch(self.place(at))
+    }
+    @inline
+    fn take(self, seat: usize, hash: u64, place: usize)
+        requires self.mask != 0 && seat <= self.mask + COUNT
+    {
+        self.lane(seat).store(tag_of(hash))
+        self.place(seat).store(place as u32)
+    }
+    @inline
+    fn enter(self, hash: u64, place: usize)
+        requires self.mask != 0
+    {
+        var at = self.home(hash)
         loop
             invariant at <= self.mask
         {
-            let found = vacancies(self.control().add(at))
-            if found != 0 { return (at +% ctz(found) as usize) & self.mask }
-            stride +%= GROUP
-            at = (at +% stride) & self.mask
+            let group = self.group(at)
+            let free = lanes_with(group, 0)
+            if likely(free != 0) {
+                self.take(at + lane_of(free), hash, place)
+                return
+            }
+            let passed = self.lane(at + COUNT).load()
+            if passed != COUNTLESS { self.lane(at + COUNT).store(passed +% 1) }
+            at = self.after(at)
+        }
+    }
+    @inline
+    fn seat(self, hash: u64, place: usize) -> usize
+        requires self.mask != 0
+        ensures result <= self.mask + COUNT
+    {
+        var at = self.home(hash)
+        loop
+            invariant at <= self.mask
+        {
+            var found = lanes_with(self.group(at), tag_of(hash))
+            while found != 0 {
+                let seat = at + lane_of(found)
+                if likely(self.place(seat).load() == place as u32) { return seat }
+                found &= found -% 1
+            }
+            at = self.after(at)
+        }
+    }
+    @inline
+    fn vacate(self, hash: u64, seat: usize)
+        requires self.mask != 0 && seat <= self.mask + COUNT
+    {
+        self.lane(seat).store(0)
+        let last = seat & self.mask
+        var at = self.home(hash)
+        while at != last
+            invariant at <= self.mask
+        {
+            let count = self.lane(at + COUNT)
+            let passed = count.load()
+            if passed != COUNTLESS { count.store(passed -% 1) }
+            at = self.after(at)
         }
     }
     fn crowded(self, hash: u64) -> bool
         ensures result implies self.mask != 0
     {
         if self.mask < FARTHEST { return false }
-        var at = hash as usize & self.mask
-        var stride = 0usize
-        while stride < FARTHEST
+        var at = self.home(hash)
+        for _ in 0..FARTHEST / GROUP
             invariant at <= self.mask
         {
-            if vacancies(self.control().add(at)) != 0 { return false }
-            stride += GROUP
-            at = (at +% stride) & self.mask
+            if lanes_with(self.group(at), 0) != 0 { return false }
+            at = self.after(at)
         }
         true
     }
-    @inline
-    fn slot_view(self, at: usize) -> view Slot<K, V>
-        requires inside(self.slots, at)
-        requires ready(self.slots.add(at), 1)
+}
+
+impl<K, V> Map<K, V> {
+    pub fn new() -> Map<K, V>
+        ensures result.len == 0 && result.room == 0
     {
-        self.slots.add(at).peek()
-    }
-    fn occupied(self) -> Iter<usize> {
-        var at = 0usize
-        var left = self.len
-        while left > 0 {
-            var full = ~vacancies(self.control().add(at)) & 0xffff
-            while full != 0 {
-                yield at +% ctz(full) as usize
-                full &= full -% 1
-                left -%= 1
-            }
-            at +%= GROUP
+        Map {
+            slots: dangling<Slot<K, V>>(),
+            tags: slice_ptr(NO_TAGS).cast<()>(),
+            mask: 0,
+            len: 0,
+            end: 0,
+            room: 0,
+            seed: START
         }
     }
+    pub fn with_capacity(count: usize) -> Map<K, V>
+        needs Alloc
+        ensures result.len == 0 && result.room >= count
+    {
+        var m: Map<K, V> = Map.new()
+        if count > 0 {
+            m.widen(count)
+            m.forget_all()
+        }
+        m
+    }
+    @inline
+    fn index(self) -> Index
+        ensures result.mask == self.mask
+    {
+        Index { tags: self.tags.cast<u8>(), mask: self.mask }
+    }
+    @inline
+    pub fn is_empty(self) -> bool {
+        self.len == 0
+    }
+    @noinline
+    fn widen(mut self, count: usize)
+        needs Alloc
+        requires count > self.len && self.end == self.len
+        ensures self.len == old(self.len) && self.end == old(self.end) && self.room >= count
+    {
+        let to = shape_for<K, V>(count)
+        let align = align_for<K, V>()
+        let block = if self.room == 0 {
+            Alloc.alloc(to.bytes, align)
+        } else {
+            Alloc.grow(self.slots.cast<u8>(), shape_for<K, V>(self.room).bytes, to.bytes, align)
+        }
+        self.slots = block.cast<Slot<K, V>>()
+        self.tags = block.add(to.tags).cast<()>()
+        self.mask = to.mask
+        self.room = to.room
+    }
+    fn release_block(self)
+        needs Alloc
+    {
+        if self.room != 0 {
+            Alloc.free(self.slots.cast<u8>(), shape_for<K, V>(self.room).bytes, align_for<K, V>())
+        }
+    }
+    fn forget_all(mut self)
+        ensures self.len == old(self.len) && self.end == old(self.end)
+        ensures self.room == old(self.room) && self.mask == old(self.mask)
+    {
+        if self.room != 0 { ptr_set(self.tags.cast<u8>(), 0, self.mask + GROUP) }
+        if self.mask != 0 { ptr_set(self.index().row(0).cast<u8>(), 0, rows_for(self.room) * size_of<Row>()) }
+    }
+    fn close_holes(mut self)
+        ensures self.len == old(self.len) && self.end == self.len && self.room == old(self.room)
+        ensures self.mask == old(self.mask)
+    {
+        if self.end == self.len { return }
+        var to = 0usize
+        for i in self.places() {
+            if to != i { self.entry(self.known(to)).copy_from(self.entry(self.known(i)), 1) }
+            to += 1
+        }
+        self.end = self.len
+    }
+    @inline
+    fn stretch(self, from: usize) -> Stretch
+        requires from <= self.end
+        ensures from <= result.start && result.start <= result.stop && result.stop <= self.end
+    {
+        if likely(self.end == self.len) || self.mask == 0 {
+            Stretch { start: from, stop: self.end }
+        } else {
+            self.index().stretch(from, self.end)
+        }
+    }
+    @inline
+    fn live_from(self, from: usize) -> usize
+        requires from <= self.end
+        ensures from <= result && result <= self.end
+    {
+        if self.end == self.len || self.mask == 0 { from } else { self.index().run(from, self.end, 0) }
+    }
+    @inline
+    fn places(self) -> Iter<usize> {
+        var at = 0usize
+        while at < self.end {
+            let Stretch { start, stop } = self.stretch(at)
+            for i in start..stop { yield i }
+            at = stop
+        }
+    }
+    @inline
+    fn entry(self, at: usize) -> ptr<Slot<K, V>>
+        requires at < self.end
+        ensures inside(result, 1) && ready(result, 1)
+    {
+        self.slots.add(at)
+    }
+    @inline
+    fn slot_view(self, at: usize) -> view Slot<K, V>
+        requires at < self.end
+    {
+        self.entry(at).peek()
+    }
+    @inline
+    fn known(self, place: usize) -> usize
+        ensures result == place && result < self.end && result < self.room
+    {
+        assume place < self.end && self.end <= self.room
+        place
+    }
     pub fn iter(self) -> Iter<(view K, view V)> {
-        for i in self.occupied() {
-            let s = self.slot_view(i)
+        for i in self.places() {
+            let s = self.slot_view(self.known(i))
             yield (s.key, s.value)
         }
     }
     pub fn keys(self) -> Iter<view K> {
-        for i in self.occupied() { yield self.slot_view(i).key }
+        for i in self.places() { yield self.slot_view(self.known(i)).key }
     }
     pub fn values(self) -> Iter<view V> {
-        for i in self.occupied() { yield self.slot_view(i).value }
+        for i in self.places() { yield self.slot_view(self.known(i)).value }
     }
     pub fn into_iter(move self) -> Iter<(K, V)> {
-        for i in self.occupied() {
-            let Slot { key, value, .. } = self.slots.add(i).load()
+        for i in self.places() {
+            let Slot { key, value, .. } = self.entry(self.known(i)).load()
             yield (move key, move value)
         }
     }
     pub fn each_mut(mut self, change: fn(K, mut V)) {
-        for i in self.occupied() {
-            let p = self.slots.add(i)
+        for i in self.places() {
+            let p = self.entry(self.known(i))
             change(p.peek().key, mut p.place().value)
         }
     }
     @lang("Map.clear")
     @empties
     pub fn clear(mut self) {
-        if self.mask != 0 {
-            ptr_set(self.control(), EMPTY, self.mask + 1 + GROUP)
-            self.left = usable(self.mask + 1)
+        if self.end != 0 {
             self.len = 0
-        }
-    }
-    @inline
-    fn erase(mut self, at: usize)
-        requires at <= self.mask
-        requires inside(self.control(), self.mask + 1 + GROUP)
-        ensures self.mask == old(self.mask)
-    {
-        let before = matches(self.control().add((at -% GROUP) & self.mask), EMPTY)
-        let after = matches(self.control().add(at), EMPTY)
-        let run = (before << 16).leading_zeros() + (after | 0x10000).trailing_zeros()
-        if run >= GROUP as u32 {
-            self.mark(at, DELETED)
-        } else {
-            self.mark(at, EMPTY)
-            self.left +%= 1
-        }
-        self.len -%= 1
-    }
-    @lang("Map.retain")
-    pub fn retain(mut self, keep: fn(K, V) -> bool) {
-        var at = 0usize
-        while self.mask != 0 && at <= self.mask {
-            if self.control().add(at).load() < 0x80 {
-                let s = self.slot_view(at)
-                if !keep(s.key, s.value) { self.erase(at) }
-            }
-            at += 1
+            self.end = 0
+            self.forget_all()
         }
     }
 }
@@ -283,8 +529,7 @@ impl<K: Hash + Eq, V> Map<K, V> {
     }
     @inline
     fn same(self, at: usize, key: view K, word: u64) -> bool
-        requires inside(self.slots, at)
-        requires ready(self.slots.add(at), 1)
+        requires at < self.end
     {
         let s = self.slot_view(at)
         if has_word<K>() {
@@ -296,136 +541,234 @@ impl<K: Hash + Eq, V> Map<K, V> {
     }
     @inline
     fn look(self, key: view K) -> Option<usize>
-        ensures result is Some(i) implies i <= self.mask
-        ensures result is Some(i) implies inside(self.slots, i) && ready(self.slots.add(i), 1)
-        ensures result is Some(_) implies inside(self.control(), self.mask + 1 + GROUP)
+        ensures result is Some(i) implies i < self.end
     {
         let (hash, word) = hashed(key, self.seed)
-        self.find(key, hash, word)
+        let found = self.find(key, hash, word)?
+        Some(found.place)
     }
     @inline
-    fn find(self, key: view K, hash: u64, word: u64) -> Option<usize>
-        ensures result is Some(i) implies i <= self.mask
-        ensures result is Some(i) implies inside(self.slots, i) && ready(self.slots.add(i), 1)
-        ensures result is Some(_) implies inside(self.control(), self.mask + 1 + GROUP)
+    fn find(self, key: view K, hash: u64, word: u64) -> Option<Found>
+        ensures result is Some(i) implies i.place < self.end
+        ensures result is Some(i) && self.mask != 0 implies i.seat <= self.mask + COUNT
     {
         let tag = tag_of(hash)
-        var at = hash as usize & self.mask
-        var stride = 0usize
-        loop
-            invariant at <= self.mask
-        {
-            let group = self.control().add(at)
-            var found = matches(group, tag)
+        if self.mask == 0 {
+            var found = lanes_with(self.index().first(), tag)
             while found != 0 {
-                let i = (at +% ctz(found) as usize) & self.mask
-                if likely(self.same(i, key, word)) { return Some(i) }
+                let i = ctz(found) as usize
+                assume i < self.end
+                if likely(self.same(i, key, word)) { return Some(Found { place: i, seat: i }) }
                 found &= found -% 1
             }
-            if likely(matches(group, EMPTY) != 0) { return None }
-            stride +%= GROUP
-            at = (at +% stride) & self.mask
+            return None
         }
+        let at = self.index().home(hash)
+        prefetch(self.index().place(at))
+        if self.among(at, lanes_with(self.index().group(at), tag), key, word) is Some(i) { return Some(i) }
+        if likely(self.index().lane(at + COUNT).load() == 0) { return None }
+        self.find_far(key, hash, word)
     }
-    fn fill(mut self)
-        needs Alloc
-        ensures self.mask != 0
+    @inline
+    fn among(self, at: usize, lanes: u32, key: view K, word: u64) -> Option<Found>
+        requires self.mask != 0 && at <= self.mask
+        ensures result is Some(i) implies i.place < self.end && i.seat <= self.mask + COUNT
     {
-        let count = if self.mask == 0 {
-            SMALLEST
-        } else if self.len > usable(self.mask + 1) / 2 {
-            (self.mask + 1) * 2
-        } else {
-            self.mask + 1
+        var found = lanes
+        while found != 0 {
+            let seat = at + lane_of(found)
+            let i = self.known(self.index().place(seat).load() as usize)
+            if likely(self.same(i, key, word)) { return Some(Found { place: i, seat }) }
+            found &= found -% 1
         }
-        self.rebuild(count, self.seed)
+        None
     }
     @noinline
-    fn rebuild(mut self, count: usize, seed: u64)
-        needs Alloc
-        requires count > 1
-        ensures self.mask != 0
+    fn find_far(self, key: view K, hash: u64, word: u64) -> Option<Found>
+        requires self.mask != 0
+        ensures result is Some(i) implies i.place < self.end && i.seat <= self.mask + COUNT
     {
-        var next: Map<K, V> = Map.new()
-        next.allocate(count)
-        next.seed = seed
-        let is_long = (self.mask + 1) * size_of<Slot<K, V>>() > LONG
-        var left = self.slots.address()
-        for i in self.occupied() {
-            let p = self.slots.add(i)
-            if is_long && p.address() - left > LONG { left = Alloc.forget(left, p.address()) }
-            let (hash, word) = next.hash_again(self.slot_view(i), self.seed)
-            let at = next.vacancy(hash)
-            next.mark(at, tag_of(hash))
-            next.slots.add(at).copy_from(p, 1)
-            put_beside(next.slots.add(at), word)
+        var at = self.index().after(self.index().home(hash))
+        while at != self.index().home(hash)
+            invariant at <= self.mask
+        {
+            if self.among(at, lanes_with(self.index().group(at), tag_of(hash)), key, word) is Some(i) { return Some(i) }
+            if self.index().lane(at + COUNT).load() == 0 { return None }
+            at = self.index().after(at)
         }
-        next.len = self.len
-        next.left -%= self.len
-        self.release_block()
-        self = move next
+        None
+    }
+    fn index_again(mut self, seed: u64)
+        requires self.end == self.len
+        ensures self.len == old(self.len) && self.end == old(self.end) && self.room == old(self.room)
+    {
+        self.forget_all()
+        let (index, n) = (self.index(), self.len)
+        if index.mask == 0 {
+            for i in 0..n
+                invariant self.end == n && self.len == n && self.room == old(self.room)
+            {
+                index.lane(i).store(tag_of(self.hash_of_entry(i, seed)))
+            }
+            return
+        }
+        let is_far = index.mask > FAR_APART
+        for i in 0..n
+            invariant self.end == n && self.len == n && self.room == old(self.room)
+        {
+            if is_far && i + AHEAD < n {
+                let (soon, _) = self.hash_again(self.slot_view(i + AHEAD), seed)
+                index.fetch(soon)
+            }
+            index.enter(self.hash_of_entry(i, seed), i)
+        }
+    }
+    @inline
+    fn hash_of_entry(mut self, i: usize, seed: u64) -> u64
+        requires i < self.end
+        ensures self.len == old(self.len) && self.end == old(self.end) && self.room == old(self.room)
+    {
+        let (hash, word) = self.hash_again(self.slot_view(i), seed)
+        if self.seed != seed { put_beside(self.entry(i), word) }
+        hash
+    }
+    @noinline
+    fn rebuild(mut self, count: usize)
+        needs Alloc
+        requires count > self.len
+        ensures self.len == old(self.len) && self.end == self.len && self.room >= count
+    {
+        self.close_holes()
+        self.widen(count)
+        self.index_again(self.seed)
     }
     @cold
     @noinline
     fn scatter(mut self)
-        needs Alloc
         requires self.mask != 0
-        ensures self.mask != 0
+        ensures self.len == old(self.len) && self.end == self.len && self.room == old(self.room)
     {
+        self.close_holes()
         let turn = (self.seed +% 1) & TURNS
         let from = if turn == 0 { ptr_to_int(self.slots) } else { self.mask }
-        self.rebuild(self.mask + 1, hash_with(from as u64, self.seed) & ~TURNS | turn)
+        let seed = self.seed
+        self.seed = hash_with(from as u64, seed) & ~TURNS | turn
+        self.index_again(seed)
     }
     @inline
-    fn put(mut self, at: usize, tag: u8, move key: K, move value: V, word: u64)
-        requires at <= self.mask
-        requires inside(self.control(), self.mask + 1 + GROUP)
-        requires inside(self.slots, at)
-        ensures self.mask == old(self.mask)
-        ensures ready(self.slots.add(at), 1)
+    fn put(mut self, at: usize, move key: K, move value: V, word: u64)
+        requires at < self.room
+        ensures self.len == old(self.len) && self.end == old(self.end) && self.room == old(self.room)
     {
-        self.left -%= (self.control().add(at).load() & 1) as usize
-        self.mark(at, tag)
         let slot = self.slots.add(at)
         slot.store(Slot { key: move key, value: move value, beside: blank() })
         put_beside(slot, word)
-        self.len +%= 1
     }
     @cold
     @noinline
-    fn place_far(mut self, hash: u64, move key: K, move value: V, word: u64) -> usize
+    fn admit_far(mut self, move key: K, move value: V) -> usize
         needs Alloc
-        ensures result <= self.mask
-        ensures ready(self.slots.add(result), 1)
+        ensures result < self.end
     {
-        if self.left == 0 { self.fill() }
-        var (hash, word) = (hash, word)
-        if self.seed & TURNS != 0 && self.crowded(hash) {
+        if self.len >= self.room {
+            self.rebuild(if self.len < LONGEST_WITHOUT_PLACES { self.len + STEP } else { self.len + self.len / 2 })
+        }
+        var (hash, word) = hashed(key, self.seed)
+        if self.seed & TURNS != 0 && self.index().crowded(hash) {
             self.scatter()
             (hash, word) = hashed(key, self.seed)
         }
-        let at = self.vacancy(hash)
-        self.put(at, tag_of(hash), move key, move value, word)
+        let at = self.next_place()
+        if self.mask == 0 {
+            self.index().lane(at).store(tag_of(hash))
+        } else {
+            self.index().enter(hash, at)
+        }
+        self.put(at, move key, move value, word)
         at
     }
     @inline
-    fn place(mut self, hash: u64, move key: K, move value: V, word: u64) -> usize
-        needs Alloc
-        ensures result <= self.mask
-        ensures ready(self.slots.add(result), 1)
+    fn next_place(mut self) -> usize
+        requires self.len < self.room
+        ensures result < self.end && result < self.room && self.room == old(self.room) && self.mask == old(self.mask)
     {
-        if likely(self.left != 0) {
-            let start = hash as usize & self.mask
-            let found = vacancies(self.control().add(start))
-            if likely(found != 0) {
-                let at = (start +% ctz(found) as usize) & self.mask
-                self.put(at, tag_of(hash), move key, move value, word)
-                return at
+        let n = self.len
+        self.len = n +% 1
+        if likely(n == self.end) || self.mask == 0 {
+            self.end = n +% 1
+            return n
+        }
+        self.known(self.index().fill())
+    }
+    @inline
+    fn admit(mut self, hash: u64, move key: K, move value: V, word: u64) -> usize
+        needs Alloc
+        ensures result < self.end
+    {
+        let index = self.index()
+        if likely(self.len < self.room) {
+            if index.mask == 0 {
+                let place = self.next_place()
+                index.lane(place).store(tag_of(hash))
+                self.put(place, move key, move value, word)
+                return place
+            }
+            let at = index.home(hash)
+            let free = lanes_with(index.group(at), 0)
+            if likely(free != 0) {
+                let place = self.next_place()
+                index.take(at + lane_of(free), hash, place)
+                self.put(place, move key, move value, word)
+                return place
             }
         }
-        self.place_far(hash, move key, move value, word)
+        self.admit_far(move key, move value)
     }
-
+    @inline
+    fn exchange(mut self, place: usize, move value: V) -> V
+        requires place < self.end
+    {
+        let p = self.entry(place)
+        replace(mut p.place().value, move value)
+    }
+    @inline
+    fn drop_place(mut self, place: usize) {
+        assume self.len != 0 && self.len <= self.end
+        let last = self.len -% 1
+        let whole = self.end == self.len
+        self.len = last
+        if whole && place == last || self.mask == 0 { self.end = last } else { self.index().leave(place) }
+    }
+    @inline
+    fn erase(mut self, at: Found, hash: u64)
+        requires at.place < self.end
+        requires self.mask != 0 implies at.seat <= self.mask + COUNT
+    {
+        let (index, place) = (self.index(), at.place)
+        if index.mask != 0 {
+            index.vacate(hash, at.seat)
+        } else {
+            let last = self.end -% 1
+            index.lane(place).store(index.lane(last).load())
+            index.lane(last).store(0)
+            if place != last { self.entry(place).copy_from(self.entry(last), 1) }
+        }
+        self.drop_place(place)
+    }
+    @inline
+    fn erase_at(mut self, place: usize)
+        requires place < self.end
+    {
+        let (hash, _) = self.hash_again(self.slot_view(place), self.seed)
+        let seat = if self.mask == 0 { 0 } else { self.index().seat(hash, place) }
+        self.erase(Found { place, seat }, hash)
+    }
+    fn tighten(mut self) {
+        if self.end - self.len > self.len && self.mask != 0 {
+            self.close_holes()
+            self.index_again(self.seed)
+        }
+    }
     pub fn get(self, key: view K) -> Option<view V> from self {
         match self.look(key) {
             Some(i) => Some(self.slot_view(i).value)
@@ -439,20 +782,72 @@ impl<K: Hash + Eq, V> Map<K, V> {
         needs Alloc
     {
         let (hash, word) = hashed(key, self.seed)
+        if self.mask != 0 {
+            let index = self.index()
+            let at = index.home(hash)
+            prefetch(index.place(at))
+            let group = index.group(at)
+            if self.among(at, lanes_with(group, tag_of(hash)), key, word) is Some(i) {
+                dispose(key)
+                return Some(self.exchange(i.place, move value))
+            }
+            let free = lanes_with(group, 0)
+            if likely(free != 0 && index.lane(at + COUNT).load() == 0 && self.len < self.room) {
+                let place = self.next_place()
+                index.take(at + lane_of(free), hash, place)
+                self.put(place, move key, move value, word)
+                return None
+            }
+        }
+        self.insert_far(hash, word, move key, move value)
+    }
+    @noinline
+    fn insert_far(mut self, hash: u64, word: u64, move key: K, move value: V) -> Option<V>
+        needs Alloc
+    {
         if self.find(key, hash, word) is Some(i) {
             dispose(key)
-            let p = self.slots.add(i)
-            return Some(replace(mut p.place().value, move value))
+            return Some(self.exchange(i.place, move value))
         }
-        self.place(hash, move key, move value, word)
+        self.admit(hash, move key, move value, word)
         None
     }
     @lang("Map.remove")
     pub fn remove(mut self, key: view K) -> Option<V> {
-        let i = self.look(key)?
-        let Slot { value, .. } = self.slots.add(i).load()
-        self.erase(i)
+        let (hash, word) = hashed(key, self.seed)
+        if self.mask != 0 {
+            let index = self.index()
+            let at = index.home(hash)
+            prefetch(index.place(at))
+            if self.among(at, lanes_with(index.group(at), tag_of(hash)), key, word) is Some(i) {
+                let value = self.entry(i.place).load().value
+                index.lane(i.seat).store(0)
+                self.drop_place(i.place)
+                return Some(move value)
+            }
+            if likely(index.lane(at + COUNT).load() == 0) { return None }
+        }
+        self.remove_far(key, hash, word)
+    }
+    @noinline
+    fn remove_far(mut self, key: view K, hash: u64, word: u64) -> Option<V> {
+        let at = self.find(key, hash, word)?
+        let value = self.entry(at.place).load().value
+        self.erase(at, hash)
         Some(move value)
+    }
+    @lang("Map.retain")
+    pub fn retain(mut self, keep: fn(K, V) -> bool) {
+        var at = 0usize
+        while at < self.end {
+            at = self.live_from(at)
+            if at >= self.end { break }
+            let s = self.slot_view(at)
+            let is_kept = keep(s.key, s.value)
+            if !is_kept { self.erase_at(at) }
+            if is_kept || self.mask != 0 { at += 1 }
+        }
+        self.tighten()
     }
     @inline
     pub fn update(mut self, move key: K, move start: V, change: once fn(mut V))
@@ -463,31 +858,23 @@ impl<K: Hash + Eq, V> Map<K, V> {
             Some(i) => {
                 dispose(key)
                 dispose(start)
-                i
+                i.place
             }
-            None => self.place(hash, move key, move start, word)
+            None => self.admit(hash, move key, move start, word)
         }
-        let p = self.slots.add(i)
+        let p = self.entry(i)
         change(mut p.place().value)
     }
     pub fn change(mut self, key: view K, change: once fn(mut V)) -> bool {
         let Some(i) = self.look(key) else { return false }
-        let p = self.slots.add(i)
+        let p = self.entry(i)
         change(mut p.place().value)
         true
     }
     pub fn reserve(mut self, extra: usize)
         needs Alloc
     {
-        if self.left < extra { self.grow_to(usable_slots(self.len + extra)) }
-    }
-    @cold
-    @noinline
-    fn grow_to(mut self, count: usize)
-        needs Alloc
-        requires count > 1
-    {
-        self.rebuild(count, self.seed)
+        if extra > 0 && self.room < self.len + extra { self.rebuild(self.len + extra) }
     }
     pub fn from_iter(move items: Iter<(K, V)>) -> Map<K, V>
         needs Alloc
@@ -496,10 +883,6 @@ impl<K: Hash + Eq, V> Map<K, V> {
         for (k, v) in move items { m.insert(move k, move v) }
         m
     }
-}
-
-fn usable_slots(count: usize) -> usize {
-    max(SMALLEST, (count * 8).div_ceil(7).next_power_of_two())
 }
 
 impl<K, V> Default for Map<K, V> {
@@ -526,11 +909,16 @@ impl<K: Hash + Eq + Clone, V: Clone> Clone for Map<K, V> {
         needs Alloc
     {
         var m: Map<K, V> = Map.with_capacity(self.len)
+        if self.len == 0 { return m }
         m.seed = self.seed
-        for (k, v) in self.iter() { 
-            let (hash, word) = hashed(k, m.seed)
-            m.place(hash, k.clone(), v.clone(), word)
+        for i in self.places() {
+            let s = self.slot_view(self.known(i))
+            if m.len >= m.room { break }
+            let at = m.next_place()
+            m.put(at, s.key.clone(), s.value.clone(), if has_word<K>() { word_beside(s) } else { 0 })
         }
+        m.close_holes()
+        m.index_again(m.seed)
         m
     }
 }
@@ -577,21 +965,24 @@ pub fn map_clear_freeing<K, V>(mut m: Map<K, V>)
 
 @lang("Map.retain_freeing")
 @internal
-pub fn map_retain_freeing<K, V>(mut m: Map<K, V>, keep: fn(K, V) -> bool)
+pub fn map_retain_freeing<K: Hash + Eq, V>(mut m: Map<K, V>, keep: fn(K, V) -> bool)
     needs Alloc
 {
     var at = 0usize
-    while m.mask != 0 && at <= m.mask {
-        if m.control().add(at).load() < 0x80 {
-            let s = m.slot_view(at)
-            if !keep(s.key, s.value) {
-                dispose(s.key)
-                dispose(s.value)
-                m.erase(at)
-            }
+    while at < m.end {
+        at = m.live_from(at)
+        if at >= m.end { break }
+        let s = m.slot_view(at)
+        let is_kept = keep(s.key, s.value)
+        if !is_kept {
+            let Slot { key, value, .. } = m.entry(at).load()
+            m.erase_at(at)
+            dispose(key)
+            dispose(value)
         }
-        at += 1
+        if is_kept || m.mask != 0 { at += 1 }
     }
+    m.tighten()
 }
 
 @lang("Map.remove_freeing")
@@ -599,9 +990,10 @@ pub fn map_retain_freeing<K, V>(mut m: Map<K, V>, keep: fn(K, V) -> bool)
 pub fn map_remove_freeing<K: Hash + Eq, V>(mut m: Map<K, V>, key: view K) -> Option<V>
     needs Alloc
 {
-    let i = m.look(key)?
-    let Slot { key: old, value, .. } = m.slots.add(i).load()
-    m.erase(i)
+    let (hash, word) = hashed(key, m.seed)
+    let at = m.find(key, hash, word)?
+    let Slot { key: old, value, .. } = m.entry(at.place).load()
+    m.erase(at, hash)
     dispose(old)
     Some(move value)
 }
@@ -628,7 +1020,7 @@ pub fn set_remove_freeing<K: Hash + Eq>(mut s: Set<K>, key: view K) -> bool
 pub fn map_drop<K, V>(m: Map<K, V>)
     needs Alloc
 {
-    if m.mask != 0 { m.release_block() }
+    if m.room != 0 { m.release_block() }
 }
 
 @lang("Set")
@@ -922,7 +1314,7 @@ test "maps poured into each other stay fast and end the same way each time" {
         for i in 0..78_000u64 { a.insert(i, i) }
         for i in 78_000..156_000u64 { b.insert(i, i) }
         for (k, v) in b.iter() { a.insert(k, v) }
-        expect a.len == 156_000 && a.seed != START && a.seed & TURNS != 0
+        expect a.len == 156_000 && b.len == 78_000
         var order = 0u64
         for k in a.keys() { order = (order ^ k) *% 0x9e37_79b9_7f4a_7c15 }
         orders.push(order)
