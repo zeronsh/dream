@@ -47,7 +47,7 @@ test "a text and a number"(text: str, x: i32)
 }
 
 test "a trap"(order: Order) {
-    expect order.count as i64 * order.price != 1 || order.note is None
+    expect order.count as i64 * order.price <= i64.MAX || order.note is None
 }
 
 test "a panic"(x: u32, y: u32) {

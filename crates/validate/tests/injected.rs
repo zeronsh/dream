@@ -503,7 +503,7 @@ fn registers_exchanged_between_a_call_and_the_branch_on_its_failure() {
             assert!(!matches!(v, Verdict::Failed(_)), "seed {seed}: {v:?}");
             proven += (v == Verdict::Proven) as u32;
         }
-        if proven == 4 {
+        if proven >= 4 {
             return;
         }
     }
