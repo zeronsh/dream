@@ -259,6 +259,7 @@ pub fn encode_utf8(c: char, to: ptr<u8>) -> usize
 
 @lang("fmt.begin")
 @inline
+@internal
 pub fn fmt_begin() -> ptr<u8> {
     let t = thread_ptr()
     let start = t.add(OTHER_WORD).load()
@@ -269,6 +270,7 @@ pub fn fmt_begin() -> ptr<u8> {
 
 @lang("fmt.end")
 @inline
+@internal
 pub fn fmt_end(start: ptr<u8>) -> str
     requires lasting(start, TO_THE_GUARD)
 {
@@ -281,11 +283,13 @@ pub fn fmt_end(start: ptr<u8>) -> str
 
 @lang("fmt.release")
 @inline
+@internal
 pub fn fmt_release(start: ptr<u8>) {
     thread_ptr().add(OTHER_WORD).store(start.address())
 }
 
 @lang("fmt.to_string")
+@internal
 pub fn fmt_to_string(start: ptr<u8>) -> String
     needs Alloc
     requires lasting(start, TO_THE_GUARD)
@@ -297,6 +301,7 @@ pub fn fmt_to_string(start: ptr<u8>) -> String
 
 @lang("fmt.begin_in")
 @inline
+@internal
 pub fn fmt_begin_in(mut text: Vec<u8>, room: usize) -> usize
     needs Alloc
 {
@@ -309,6 +314,7 @@ pub fn fmt_begin_in(mut text: Vec<u8>, room: usize) -> usize
 
 @lang("fmt.end_in")
 @inline
+@internal
 pub fn fmt_end_in(mut text: Vec<u8>, outer: usize) {
     let t = thread_ptr()
     let end = t.add(WRITE_WORD).load()

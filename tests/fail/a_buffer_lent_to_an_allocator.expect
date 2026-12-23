@@ -1,0 +1,26 @@
+error[E0502]: `texts` lies in memory that is used for something else since
+  --> tests/fail/a_buffer_lent_to_an_allocator.dream:11:19
+   |
+ 7 |     provide Alloc = Fixed { buffer: mut space }
+   |                     --------------------------- the memory belongs to this `provide` block
+...
+10 |     for i in 0..60 { space[i] = 65 }
+   |                      ----- what this `Alloc` hands out memory of is used directly here
+11 |     Out.println("{texts:?}")
+   |                   ^^^^^
+   = leave what is lent to an `Alloc` alone until nothing that was allocated in it is used any more
+
+error[E0502]: `numbers` lies in memory that is used for something else since
+  --> tests/fail/a_buffer_lent_to_an_allocator.dream:25:19
+   |
+18 |     provide Alloc = Fixed { buffer: mut space }
+   |                     --------------------------- the memory belongs to this `provide` block
+...
+21 |         provide Alloc = Fixed { buffer: mut space }
+   |                                             ----- what this `Alloc` hands out memory of is used directly here
+...
+25 |     Out.println("{numbers:?}")
+   |                   ^^^^^^^
+   = leave what is lent to an `Alloc` alone until nothing that was allocated in it is used any more
+
+2 errors; `dream explain E0502` tells more

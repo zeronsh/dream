@@ -246,6 +246,46 @@ fn std_is_proven_up_to_its_ledger() {
     assert!(less.is_empty(), "std/dream.budget allows more than is open, ACCEPT_ASSUME=1 lowers it: {less:?}");
 }
 
+#[test]
+fn no_program_hands_an_address_to_std() {
+    let (p, _, diags) = load("empty", "fn main() {}", true);
+    assert!(diags.is_empty(), "{} errors in std", diags.len());
+    let open = crate::conditions_of_std(&p).assumed;
+    let is_hidden = |d: DefId| {
+        let def = &p.defs[d];
+        !def.is_pub || def.internal
+    };
+    let of = |d: DefId| p.impls.values().find(|i| matches!(i.of, ImplOf::Inherent) && i.methods.values().any(|m| *m == d)).and_then(|i| i.ty.as_adt()).map(|x| x.0);
+    let mut told = vec![];
+    for (d, sig) in p.fns.iter() {
+        let parent = p.defs[*d].parent;
+        let own = of(*d);
+        let is_reached = p.is_std(*d) && !is_hidden(*d) && (p.defs[parent].kind == DefKind::Module || own.is_some_and(|t| !is_hidden(t)));
+        if !is_reached || sig.params.iter().any(|q| q.ty.any(&mut |t| matches!(t.kind(), TyKind::Ptr(_)))) {
+            continue;
+        }
+        if p.contract(*d).is_some_and(|b| !b.raw_requires.is_empty()) {
+            told.push(format!("{} asks its caller about memory", p.path(*d)));
+        }
+        for x in open.iter().filter(|x| x.owner == *d) {
+            let what = x.what.as_str();
+            let by_number = sig.params.iter().any(|q| q.name != dream_base::sym::SELF_VALUE && ["int_to_ptr(", "aligned("].iter().any(|f| what.contains(&format!("{f}{}", q.name))));
+            let breaks = what.ends_with("when left") && what.split_once(" keeps ").is_some_and(|(t, _)| sig.params.iter().any(|q| q.mode == Mode::Mut && q.name != dream_base::sym::SELF_VALUE && q.ty.as_adt().is_some_and(|x| p.defs[x.0].name.as_str() == t)));
+            if by_number || breaks {
+                told.push(format!("{}: {what}", p.path(*d)));
+            }
+        }
+    }
+    for (d, a) in p.adts.iter().filter(|(d, _)| p.is_std(**d) && !is_hidden(**d) && !p.defs[**d].sealed) {
+        let has_memory = a.variants.iter().flat_map(|v| &v.fields).any(|f| p.holds_memory(f.ty));
+        if !has_memory && a.invariant.is_some_and(|i| p.contract(i).is_some_and(|b| !b.raw_requires.is_empty())) {
+            told.push(format!("anybody can make a {}, and it states something about memory", p.path(*d)));
+        }
+    }
+    told.sort();
+    assert!(told.is_empty(), "every program can call this with numbers of its own, and std takes them for addresses; `@internal`, `@sealed` or `@raw` before the first `use` keeps it in std:\n{}", told.join("\n"));
+}
+
 const MISTAKES: [(&str, &str, &str); 32] = [
     ("std.vec", "self.ptr.add(n).store(move value)", "self.ptr.add(n + 1).store(move value)"),
     ("std.vec", "if n == self.cap { self.grow_for(1) }", ""),

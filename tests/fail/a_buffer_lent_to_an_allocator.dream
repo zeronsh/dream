@@ -1,0 +1,47 @@
+use std.alloc.Fixed
+
+fn written_while_it_holds_texts()
+    needs Out
+{
+    var space = [0u8; 256]
+    provide Alloc = Fixed { buffer: mut space }
+    var texts: Vec<String> = []
+    texts.push("a text that is stored in the buffer {1}")
+    for i in 0..60 { space[i] = 65 }
+    Out.println("{texts:?}")
+}
+
+fn lent_twice()
+    needs Out
+{
+    var space = [0u8; 256]
+    provide Alloc = Fixed { buffer: mut space }
+    var numbers: Vec<u64> = [5]
+    {
+        provide Alloc = Fixed { buffer: mut space }
+        let others: Vec<u64> = [77]
+        Out.println("{others:?}")
+    }
+    Out.println("{numbers:?}")
+}
+
+fn written_when_nothing_lies_in_it_any_more()
+    needs Out
+{
+    var space = [0u8; 256]
+    {
+        provide Alloc = Fixed { buffer: mut space }
+        let numbers: Vec<u64> = [5]
+        Out.println("{numbers:?}")
+    }
+    space[0] = 1
+    Out.println("{space[0]}")
+}
+
+fn main()
+    needs Out
+{
+    written_while_it_holds_texts()
+    lent_twice()
+    written_when_nothing_lies_in_it_any_more()
+}

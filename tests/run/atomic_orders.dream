@@ -1,3 +1,5 @@
+@trusted
+
 use std.rt.cpu_count
 use std.sync.{Atomic, Atomics}
 use std.thread.give_way

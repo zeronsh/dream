@@ -157,6 +157,7 @@ impl<'a> Checker<'a> {
             Death::Moved => d.label(ev.span, format!("`{name}` is moved away here")),
             Death::Read => d.label(ev.span, format!("`{name}` is used directly here, which ends the exclusive borrow")),
             Death::ScopeEnd => d.label(ev.span, format!("`{name}` ends with this block")),
+            Death::Handed => d.label(ev.span, "what this `Alloc` hands out memory of is used directly here"),
             Death::StatementEnd => d.label(ev.span, "the interpolated text is freed at the end of this statement"),
         }
     }
@@ -166,6 +167,7 @@ impl<'a> Checker<'a> {
             (Death::ScopeEnd, Some(Token::Region { .. })) => d.note("allocate it outside the block, or copy it with an outer `Alloc` before the block ends"),
             (Death::ScopeEnd, _) => d.note("declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)"),
             (Death::StatementEnd, _) => d.note("bind the text with `let` first, or store it with `.to_string()`"),
+            (Death::Handed, _) => d.note("leave what is lent to an `Alloc` alone until nothing that was allocated in it is used any more"),
             (Death::Moved, _) => d.note("finish using the view before the move, or keep an owned copy"),
             _ => d.note("use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)"),
         }
@@ -182,6 +184,7 @@ impl<'a> Checker<'a> {
         let msg = match ev.death {
             Death::ScopeEnd | Death::StatementEnd => format!("{name} points into memory that no longer exists"),
             Death::Moved => format!("{name} points into a value that has moved"),
+            Death::Handed => format!("{name} lies in memory that is used for something else since"),
             Death::Read => format!("{name} is no longer the only access to what it borrows"),
             _ => format!("{name} points into something that has changed"),
         };

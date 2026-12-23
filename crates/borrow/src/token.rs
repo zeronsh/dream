@@ -23,6 +23,7 @@ pub enum Death {
     Read,
     ScopeEnd,
     StatementEnd,
+    Handed,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Event {
@@ -143,7 +144,7 @@ impl Tokens {
         }
         sets.get(s).iter().copied().find(|t| match self.all[*t as usize] {
             Token::Loan { root: r, path: p, exclusive, .. } => r == root && p.overlaps(path) && (exclusive || death != Death::Read),
-            Token::Param { local: r, .. } | Token::Region { handler: r } => r.0 == root && death == Death::ScopeEnd,
+            Token::Param { local: r, .. } | Token::Region { handler: r } => r.0 == root && matches!(death, Death::ScopeEnd | Death::Handed),
             Token::Caller { .. } => false,
         })
     }

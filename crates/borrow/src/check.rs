@@ -523,6 +523,7 @@ impl<'a> Checker<'a> {
         let ends_with_the_body = death == Death::ScopeEnd && b.locals.raw.get(root as usize).is_some_and(|l| matches!(l.kind, LocalKind::Param(Mode::Read | Mode::Mut)));
         let s = &mut *self.s;
         let mut made = [0; 2];
+        let mut handed = vec![];
         let mut poison = |token: u32, events: &mut Vec<Event>, callee: DefId, in_content: bool| {
             let event = &mut made[in_content as usize];
             if *event == 0 {
@@ -558,6 +559,9 @@ impl<'a> Checker<'a> {
             if let Some(t) = memory.or_else(|| hit([c.val.top, c.val.deep])).filter(|_| !known || memory.is_some()) {
                 let poison = poison(t, &mut self.events, self.callee, memory.is_none());
                 s.state.set(h as usize, Cell { poison, ..c });
+                if !ends && self.alloc_handlers.contains(&LocalId(h)) {
+                    handed.push(h);
+                }
             }
         }
         for (k, op) in self.pending.iter_mut().enumerate().skip(self.floor) {
@@ -572,6 +576,9 @@ impl<'a> Checker<'a> {
             if let Some(t) = hit {
                 op.poison = poison(t, &mut self.events, self.callee, false);
             }
+        }
+        for h in handed {
+            self.kill(h, Path::ROOT, Death::Handed, span);
         }
     }
 

@@ -1,6 +1,8 @@
 @trusted
 
+@raw
 use std.memory.lent
+
 use std.dice.{MOST_STEPS, Step, taken_at}
 use std.fuzz.reaches_new_code
 use std.hash.{Hash, Hasher, hash_of}

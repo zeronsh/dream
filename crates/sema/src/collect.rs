@@ -52,6 +52,10 @@ pub fn blocks_with_items(a: &Ast) -> impl Iterator<Item = (Span, ast::ExprId, dr
     })
 }
 
+fn is_marked_raw(a: &Ast, first: &ast::Item) -> bool {
+    matches!(first.kind, ItemKind::Use(_)) && a.attrs[first.attrs].iter().any(|x| x.name.sym == sym::RAW)
+}
+
 impl<'a> Collector<'a> {
     pub fn new(asts: &'a [Ast], sm: &'a SourceMap, uses: Option<&'a Uses>, mut known: State) -> Self {
         known.old = known.extent();
@@ -72,6 +76,7 @@ impl<'a> Collector<'a> {
             let ast = &self.cx.asts[i];
             let scope = self.scope_of(m, proof);
             self.cx.known.p.defs[m].trusted |= ast.trusted.is_some() && !proof;
+            self.cx.known.p.defs[m].raw |= self.cx.in_std(m) && ast.root.first().is_some_and(|x| is_marked_raw(ast, &ast.items[*x]));
             if proof {
                 self.only_proofs(ast, &ast.root);
             }
@@ -198,7 +203,8 @@ impl<'a> Collector<'a> {
 
     fn def(&mut self, kind: DefKind, name: Symbol, parent: DefId, span: Span, is_pub: bool, src: Src) -> DefId {
         self.cx.src.push(src);
-        self.cx.p.defs.push(Def { kind, name, parent, span, is_pub, internal: false, sealed: false, trusted: false, raw: false, shared: false, hash: Hash128::default() })
+        let raw = kind != DefKind::Module && parent.is_some() && self.cx.p.defs[self.cx.module_of(parent)].raw;
+        self.cx.p.defs.push(Def { kind, name, parent, span, is_pub, internal: raw, sealed: false, trusted: false, raw, shared: false, hash: Hash128::default() })
     }
 
     pub(crate) fn bind(&mut self, scope: ScopeId, name: ast::Ident, d: DefId, ns: u8, exported: bool) {
@@ -252,6 +258,9 @@ impl<'a> Collector<'a> {
         if ns != 0 && !is_member {
             self.bind(scope, it.name, d, ns, it.is_pub);
         }
+        if of_trait {
+            self.cx.p.defs[d].internal = false;
+        }
         let derives = a.attrs[it.attrs].iter().any(|at| at.name.sym == sym::DERIVE);
         let (in_std, trusts) = (self.cx.in_std(d), self.cx.trusts(d));
         if in_std && self.cx.p.defs[parent].kind == DefKind::Module && (self.cx.makes_system_calls(parent) || it.is_pub && works_with_pointers(a, &it.kind)) {
@@ -270,7 +279,7 @@ impl<'a> Collector<'a> {
                     self.complain(d, Diag::error("E0104", at.name.span, format!("`@{name}` can only be used inside std")));
                     continue;
                 }
-                self.cx.p.defs[d].internal |= name == sym::INTERNAL || name == sym::INTRINSIC && !HARMLESS_INTRINSICS.contains(&it.name.sym.as_str());
+                self.cx.p.defs[d].internal |= name == sym::INTERNAL || name == sym::RAW || name == sym::INTRINSIC && !HARMLESS_INTRINSICS.contains(&it.name.sym.as_str());
                 self.cx.p.defs[d].sealed |= name == sym::SEALED;
                 self.cx.p.defs[d].raw |= name == sym::RAW;
                 self.cx.p.defs[d].shared |= name == sym::SHARED;
