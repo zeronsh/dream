@@ -1,0 +1,34 @@
+@trusted
+
+use std.intrinsics.{addr_of, slice_ptr}
+use std.memory.Passes
+
+@sealed
+pub struct Shard { spare: Vec<u8>, home: ptr<u8> }
+
+@sealed
+pub struct Turn<A: Owned> { shard: usize, actor: Passes<A> = Passes {} }
+
+@sealed
+pub struct One<A: Owned> { shard: view Shard, name: str }
+
+impl<A: Owned> One<A> {
+    pub fn act<T>(self, work: once fn(mut Turn<A>) -> T) -> T {
+        var turn: Turn<A> = Turn { shard: addr_of(self.shard).address() }
+        work(mut turn)
+    }
+}
+
+impl<A: Owned> Turn<A> { pub fn place(self) -> usize { self.shard & 0 } }
+
+struct Account { log: Vec<String> }
+
+impl One<Account> { pub fn get(self) -> usize { self.act(|mut t| t.place()) } }
+
+fn main()
+    needs Out
+{
+    var shard = Shard { spare: [], home: slice_ptr("a".bytes()) }
+    let one: One<Account> = One { shard, name: "ann" }
+    Out.println("{one.get()}")
+}

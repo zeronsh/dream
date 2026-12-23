@@ -88,7 +88,8 @@ impl Mentions {
                 ItemKind::Fn(f) if f.flavor != FnFlavor::Macro && !f.body_tokens.is_empty() => tokens.start..f.body_tokens.start as usize,
                 _ => tokens.clone(),
             };
-            let computes = a.tokens[head.clone()].iter().any(|t| matches!(t.kind, TokenKind::Eq | TokenKind::Semi));
+            let lends = a.attrs[item.attrs].iter().any(|x| x.name.sym == sym::LENDS);
+            let computes = lends || a.tokens[head.clone()].iter().any(|t| matches!(t.kind, TokenKind::Eq | TokenKind::Semi));
             self.nodes.push(Node { ast: index, item: id, def: def(id).unwrap_or(DefId::NONE), outer: outer.unwrap_or(u32::MAX), hides: expands(a, id), computes, nests: false });
             by[tokens].fill(By::new(at, false));
             by[head].fill(By::new(at, true));

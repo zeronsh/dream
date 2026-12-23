@@ -1349,7 +1349,7 @@ fn edits_of_items_take_over_the_last_build_and_equal_clean_builds() {
     remove(&root);
 }
 
-const FOUND_BY_FUZZING: [(&str, &str, &str); 10] = [(
+const FOUND_BY_FUZZING: [(&str, &str, &str); 14] = [(
     "a result comes from one more argument, and a caller has changed that one",
     "fn pick(a: str, b: str) -> str from a { if b.len > 1 { a } else { \"\" } }\n\nfn use_it() -> usize\n    needs Alloc\n{\n    var b = \"b\".to_string()\n    let r = pick(\"a\", b)\n    b.clear()\n    r.len\n}\n\nfn main() {}\n",
     "fn pick(a: str, b: str) -> str from (a, b) { if b.len > 1 { a } else { \"\" } }\n\nfn use_it() -> usize\n    needs Alloc\n{\n    var b = \"b\".to_string()\n    let r = pick(\"a\", b)\n    b.clear()\n    r.len\n}\n\nfn main() {}\n",
@@ -1462,6 +1462,22 @@ ghost fn leapfrog(a: i64, b: i64)
     }
 }
 ",
+), (
+    "the method that lends is gone",
+    "struct In { n: u64 }\nstruct Small { n: i8 }\n@lends(kept)\nstruct Held { a: In, b: Small }\nimpl Held { fn kept(self) -> view In { self.a } }\nfn made() -> Held { Held { a: In { n: 7 }, b: Small { n: 1 } } }\nfn main() needs Out { Out.println(\"{made().n}\") }\n",
+    "struct In { n: u64 }\nstruct Small { n: i8 }\n@lends(kept)\nstruct Held { a: In, b: Small }\nfn made() -> Held { Held { a: In { n: 7 }, b: Small { n: 1 } } }\nfn main() needs Out { Out.println(\"{made().n}\") }\n",
+), (
+    "the method that lends comes",
+    "struct In { n: u64 }\nstruct Small { n: i8 }\n@lends(kept)\nstruct Held { a: In, b: Small }\nfn made() -> Held { Held { a: In { n: 7 }, b: Small { n: 1 } } }\nfn main() needs Out { Out.println(\"{made().n}\") }\n",
+    "struct In { n: u64 }\nstruct Small { n: i8 }\n@lends(kept)\nstruct Held { a: In, b: Small }\nimpl Held { fn kept(self) -> view In { self.a } }\nfn made() -> Held { Held { a: In { n: 7 }, b: Small { n: 1 } } }\nfn main() needs Out { Out.println(\"{made().n}\") }\n",
+), (
+    "a type lends something else",
+    "struct In { n: u64 }\nstruct Small { n: i8 }\n@lends(kept)\nstruct Held { a: In, b: Small }\nimpl Held { fn kept(self) -> view In { self.a } }\nfn made() -> Held { Held { a: In { n: 7 }, b: Small { n: 1 } } }\nfn main() needs Out { Out.println(\"{made().n}\") }\n",
+    "struct In { n: u64 }\nstruct Small { n: i8 }\n@lends(kept)\nstruct Held { a: In, b: Small }\nimpl Held { fn kept(self) -> view Small { self.b } }\nfn made() -> Held { Held { a: In { n: 7 }, b: Small { n: 1 } } }\nfn main() needs Out { Out.println(\"{made().n}\") }\n",
+), (
+    "a type lends no longer",
+    "struct In { n: u64 }\nstruct Small { n: i8 }\n@lends(kept)\nstruct Held { a: In, b: Small }\nimpl Held { fn kept(self) -> view In { self.a } }\nfn made() -> Held { Held { a: In { n: 7 }, b: Small { n: 1 } } }\nfn main() needs Out { Out.println(\"{made().n}\") }\n",
+    "struct In { n: u64 }\nstruct Small { n: i8 }\nstruct Held { a: In, b: Small }\nimpl Held { fn kept(self) -> view In { self.a } }\nfn made() -> Held { Held { a: In { n: 7 }, b: Small { n: 1 } } }\nfn main() needs Out { Out.println(\"{made().n}\") }\n",
 )];
 
 fn fixed(dir: &Path, sources: &Sources, cache: &str) -> (Built, Sources) {
