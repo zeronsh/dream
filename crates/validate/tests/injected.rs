@@ -451,6 +451,21 @@ fn an_address_in_the_slot_below_belongs_to_the_next() {
 }
 
 #[test]
+fn half_of_an_address_in_the_frame_may_come_around_a_loop() {
+    let text = "sig 0 (ptr) -> i64\n\nfunc @f(v0: i64, v1: ptr, v9: i64) -> i64 {\n  slot s0 512 align 16\nb0:\n  v4 = slotaddr s0+0\n  v5 = iconst.i8 0\n    v2 = iconst.i64 0\n  jump b1(v2)\nb1(v3: i64):\n  v6 = cmp.eq v3, v9\n  v12 = iconst.i64 512\n  br v6, b2, b3\nb2:\n  memset v4, v5, v12 align 16\n  v7 = call v1:sig0(v4)\n  jump b3\nb3:\n  v8 = iconst.i64 1\n  v10 = add v3, v8\n  v11 = cmp.ult v10, v0\n  br v11, b1(v10), b4\nb4:\n  ret v10\n}\n";
+    let m = parse_module(text).unwrap_or_else(|e| panic!("{e}"));
+    let id = m.find("f").unwrap();
+    let body = m.bodies[id].as_ref().unwrap();
+    for cpu in [Cpu::baseline(), Cpu::named("x86-64-v3").unwrap()] {
+        let code = compile(&m, Some(cpu))[id.0 as usize].take().unwrap();
+        let expanded = dream_codegen::expand(body, &dream_codegen::Ctx { cpu, ..Default::default() });
+        let v = check(&Target { m: &m, id, f: source(body, expanded.as_ref()), code: &code, clobbers: &|_| CALLER_SAVED, helpers: &[] });
+        assert!(!matches!(v, Verdict::Failed(_)), "{v:?}");
+        println!("{v:?}");
+    }
+}
+
+#[test]
 fn a_masked_store_that_writes_nothing_may_reach_past_its_slot() {
     let text = "sig 0 (ptr) -> i64\n\nfunc @f(v0: ptr nonnull deref 64 align 8, v1: i64, v2: i64, v3: ptr) -> i64 {\n  slot s0 32 align 8\nb0:\n  v4 = slotaddr s0+0\n  v5 = iconst.i64 32\n  memcopy v4, v0, v5 align 8\n  v6 = vconst.i64x4 x0000000000000000010000000000000002000000000000000300000000000000\n  v7 = load.i64x4 v0 + 32 align 8\n  v8 = cmp.eq v7, v6\n  maskstore v7, v8, v4 + 16 align 8\n  v9 = call v3:sig0(v4)\n  v10 = xor v1, v2\n  v11 = call v3:sig0(v0)\n  v12 = mul v10, v9\n  v13 = add v12, v11\n  v14 = xor v13, v1\n  ret v14\n}\n";
     let m = parse_module(text).unwrap_or_else(|e| panic!("{e}"));

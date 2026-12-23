@@ -340,7 +340,9 @@ impl<'a> Lifter<'a> {
     }
     pub fn int(&mut self, ty: Type, v: u64) -> Value {
         let b = ty.scalar_bits();
-        self.ins(Inst::Iconst(ty, if b == 64 { v as i64 } else { (v << (64 - b)) as i64 >> (64 - b) }))
+        self.ins(Inst::Iconst(ty, if b == 1 {
+            (v & 1) as i64
+        } else if b == 64 { v as i64 } else { (v << (64 - b)) as i64 >> (64 - b) }))
     }
     pub fn bin(&mut self, o: BinOp, a: Value, b: Value) -> Value {
         self.ins(Inst::Bin(o, a, b))
@@ -1596,6 +1598,14 @@ impl<'a> Lifter<'a> {
                     }
                     self.flag(i as usize)?
                 } else {
+                    if let (Loc::Gpr(r), true) = (loc, n < 8)
+                        && let [(Piece::Frame(f), 8)] = self.s.gprs[r as usize][..]
+                        && self.in_slot(f)
+                    {
+                        let v = self.slot_address(f)?;
+                        let v = self.as_ty(v, Type::I64);
+                        self.s.gprs[r as usize] = vec![(Piece::Val(v), 8)];
+                    }
                     let parts = match loc {
                         Loc::Gpr(r) => part(&self.s.gprs[r as usize], off, n),
                         Loc::Vec(r) => part(&self.s.vecs[r as usize], off, n),
