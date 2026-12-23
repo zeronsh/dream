@@ -160,6 +160,14 @@ impl String {
         bytes
     }
     @lang("String.free")
+    @internal
+    @inline
+    pub fn spare(mut self) -> mut [u8] { self.bytes.spare_slice() }
+    @internal
+    @inline
+    pub fn fill(mut self, count: usize) {
+        self.bytes.set_len(min(self.bytes.cap, self.bytes.len + count))
+    }
     pub fn free(move self)
         needs Alloc
     {

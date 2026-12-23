@@ -453,6 +453,18 @@ impl Isel<'_, X64> {
             Some(Inst::Cast(o @ (CastOp::Sext | CastOp::Zext), _, x)) => Some((o == CastOp::Sext, self.ty(x).scalar_bits())),
             _ if self.extended_in_place(v).is_some() => Some((true, 32)),
             Some(Inst::Bin(BinOp::And, _, m)) => self.splat_const(m).filter(|m| (0..1 << 32).contains(m)).map(|m| (false, 64 - m.leading_zeros())),
+            Some(Inst::Bin(BinOp::LShr, _, by)) => self.splat_const(by).filter(|n| (32..64).contains(n)).map(|n| (false, 64 - n as u32)),
+            Some(Inst::Vconst(_, c)) => {
+                let lanes = || self.f.consts[c].chunks_exact(8).map(|l| i64::from_le_bytes(l.try_into().unwrap()));
+                let most = lanes().fold(0, |m, l| m | l);
+                let fits = lanes().all(|l| l as i32 as i64 == l);
+                if (0..1 << 32).contains(&most) { Some((false, 64 - most.leading_zeros())) } else { fits.then_some((true, 32)) }
+            }
+            Some(Inst::Splat(_, x)) => match self.iconst(x)? {
+                m @ 0..=0xffff_ffff => Some((false, 64 - m.leading_zeros())),
+                -0x8000_0000..=-1 => Some((true, 32)),
+                _ => None,
+            },
             _ => None,
         };
         let signed = |v| from(v).is_some_and(|(s, bits)| s || bits < 32);

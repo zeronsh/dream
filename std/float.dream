@@ -759,6 +759,36 @@ fn nearest(digits: u64, q: i64, format: Format) -> Binary {
     Binary { fraction: m & ~(1 << bits), exponent }
 }
 
+@internal
+@inline
+pub fn rounded_double(digits: u64, places: usize) -> Option<f64>
+    requires places < 20
+{
+    if digits == 0 { return Some(0.0) }
+    let zeros = digits.leading_zeros() as u64
+    let (low, high) = mul_wide(digits << zeros as u32, SMALL_POWERS[places])
+    if high & 0x1ff == 0x1ff || low <= 1 { return None }
+    let upper = high >> 63
+    let m = high >> upper as u32 + 9
+    let exponent = SMALL_EXPONENTS[places] +% upper -% zeros
+    Some(f64.from_bits((exponent << 52) +% (m +% (m & 1) >> 1)))
+}
+
+comptime fn small_powers() -> [u64; 20] {
+    var t = [0u64; 20]
+    for i in 0..20usize { t[i] = POWERS_OF_FIVE[(0 - LOWEST) as usize * 2 + 1 - i * 2] }
+    t
+}
+
+comptime fn small_exponents() -> [u64; 20] {
+    var t = [0u64; 20]
+    for i in 0..20usize { t[i] = 1085 - (217706 * i as u64 + 65535 >> 16) }
+    t
+}
+
+const SMALL_POWERS: [u64; 20] = comptime small_powers()
+const SMALL_EXPONENTS: [u64; 20] = comptime small_exponents()
+
 struct Number {
     digits: u64
     exponent: i64
@@ -819,8 +849,9 @@ fn leading_digits(x: u64) -> (u64, usize)
     (eight_values(digits << (64 - bits & 63)), bits as usize / 8)
 }
 
+@internal
 @inline
-fn eight_values(digits: u64) -> u64 {
+pub fn eight_values(digits: u64) -> u64 {
     let pairs = digits *% 10 +% (digits >> 8)
     let left = (pairs & 0x0000_00ff_0000_00ff) *% 0x000f_4240_0000_0064
     let right = (pairs >> 16 & 0x0000_00ff_0000_00ff) *% 0x0000_2710_0000_0001

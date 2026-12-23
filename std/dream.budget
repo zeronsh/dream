@@ -31,6 +31,7 @@ std.httpwire 1
 std.io 28
 std.journal 23
 std.json 5
+std.jsonindex 9
 std.linuxscreen 17
 std.lock 33
 std.logbook 70

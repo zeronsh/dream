@@ -1,6 +1,15 @@
+use std.alloc.Alloc
 use std.cpu.has_newer_cpu_for
-use std.intrinsics.{ctz, popcnt, simd_shuffle_bytes}
+use std.float.{eight_values, rounded_double}
+use std.fmt.{digit_count, eight_places}
+use std.intrinsics.{
+    align_of, ctz, int_to_ptr, popcnt, simd_load, simd_shuffle_bytes, simd_store, size_of,
+    slice_from_raw, slice_ptr, str_from_bytes
+}
+use std.mem.dangling
+use std.memory.{inside, lasting}
 use std.room.Space
+use std.simd.scan
 
 pub const DEEPEST: usize = 512
 pub const BLOCKS: usize = 64
@@ -129,6 +138,7 @@ pub struct Index {
     tokens: Row = Table.new()
     slashes: Row = Table.new()
     brackets: Row = Table.new()
+    valued: Row = Table.new()
     ranks: Table<u16, BLOCKS> = Table.new()
     links: Table<u16, LINKS> = Table.new()
     fallen: Table<u16, DEEPEST> = Table.new()
@@ -138,6 +148,7 @@ pub struct Index {
     pub blocks: usize = 0
     pub ended: bool = false
     pub wrong: bool = false
+    pub for_tree: bool = false
     most: usize = BLOCKS
     one_value: bool = false
     end_of_value: usize = 0
@@ -155,6 +166,10 @@ pub struct Index {
     inside: u64 = 0
     expected: u64 = 0
     named: u64 = 0
+    opened: u64 = 0
+    last_open: u64 = 0
+    last_colon: u64 = 0
+    valued_over: u64 = 0
     last_plain: u64 = 0
     last_source: u64 = 1 << 63
     last_name: u64 = 0
@@ -245,15 +260,25 @@ fn last_lane<const L: usize>(x: u64) -> Simd<u64, L> { Simd.splat(x) }
 
 impl Index {
     pub fn fill(mut self, b: [u8]) {
-        if has_newer_cpu_for(b.len) { self.fill_wide(b) } else { self.fill_by<32, 4>(b) }
+        if has_newer_cpu_for(b.len) {
+            if self.for_tree { self.fill_tree_wide(b) } else { self.fill_wide(b) }
+        } else if self.for_tree {
+            self.fill_by<32, 4, 1>(b)
+        } else {
+            self.fill_by<32, 4, 0>(b)
+        }
     }
 
     @newer_cpu
     @noinline
-    fn fill_wide(mut self, b: [u8]) { self.fill_by<64, 8>(b) }
+    fn fill_tree_wide(mut self, b: [u8]) { self.fill_by<64, 8, 1>(b) }
+
+    @newer_cpu
+    @noinline
+    fn fill_wide(mut self, b: [u8]) { self.fill_by<64, 8, 0>(b) }
 
     @inline
-    fn fill_by<const W: usize, const L: usize>(mut self, b: [u8])
+    fn fill_by<const W: usize, const L: usize, const TREE: usize>(mut self, b: [u8])
         requires W <= 64 && L >= 1 && L <= 8
     {
         let from = min(self.next, b.len)
@@ -263,11 +288,11 @@ impl Index {
         self.next = end
         var m = Masks {}
         var tail = [b' '; 64]
-        var slashes = self.classify<W, L>(mut m, b[from..end], 0)
+        var slashes = self.classify<W, L, TREE>(mut m, b[from..end], 0)
         var blocks = full
         if full < min(self.most, BLOCKS) && b.len - end < 64 {
             tail[..b.len - end].copy_from(b[end..])
-            slashes |= self.classify<W, L>(mut m, tail, full)
+            slashes |= self.classify<W, L, TREE>(mut m, tail, full)
             blocks += 1
             self.next = b.len
             self.ended = true
@@ -275,11 +300,11 @@ impl Index {
         self.blocks = blocks
         blocks = min(BLOCKS, (blocks + L - 1) & ~(L - 1))
         for k in self.blocks..blocks { clear(mut m, k) }
-        self.wrong = !self.judge<W, L>(mut m, b, tail, full, blocks, slashes)
+        self.wrong = !self.judge<W, L, TREE>(mut m, b, tail, full, blocks, slashes)
     }
 
     @inline
-    fn judge<const W: usize, const L: usize>(
+    fn judge<const W: usize, const L: usize, const TREE: usize>(
         mut self,
         mut m: Masks,
         b: [u8],
@@ -293,7 +318,11 @@ impl Index {
         if slashes | self.escape | self.unicode != 0 && !self.escapes<W, L>(mut m, b, tail, full) {
             return false
         }
-        self.structure<W, L>(mut m, blocks)
+        if TREE == 1 {
+            return self.structure<W, L, TREE>(mut m, blocks) &&
+                (!self.ended || self.inside | self.expected == 0)
+        }
+        self.structure<W, L, TREE>(mut m, blocks)
         if !self.nest(mut m, b) { return false }
         let (right, others) = self.order<W, L>(m, blocks)
         if !right { return false }
@@ -309,7 +338,7 @@ impl Index {
     }
 
     @inline
-    fn classify<const W: usize, const L: usize>(
+    fn classify<const W: usize, const L: usize, const TREE: usize>(
         mut self,
         mut m: Masks,
         b: [u8],
@@ -342,8 +371,10 @@ impl Index {
             put(mut m.close, k, x << 2, y << 2)
             put(mut m.comma, k, x << 3, y << 3)
             put(mut m.colon, k, x << 4, y << 4)
-            put(mut m.digit, k, x << 5, y << 5)
-            put(mut m.zero, k, x << 6, y << 6)
+            if TREE == 0 {
+                put(mut m.digit, k, x << 5, y << 5)
+                put(mut m.zero, k, x << 6, y << 6)
+            }
         }
         any
     }
@@ -407,7 +438,11 @@ impl Index {
     }
 
     @inline
-    fn structure<const W: usize, const L: usize>(mut self, mut m: Masks, blocks: usize)
+    fn structure<const W: usize, const L: usize, const TREE: usize>(
+        mut self,
+        mut m: Masks,
+        blocks: usize
+    ) -> bool
         requires W <= 64 && L >= 1 && L <= 8
     {
         var expected_over = self.expected
@@ -416,6 +451,10 @@ impl Index {
             last_lane<L>(self.last_plain),
             last_lane<L>(self.last_source)
         )
+        var valued_over = self.valued_over
+        var opened_over = self.opened
+        var (last_open, last_colon) = (last_lane<L>(self.last_open), last_lane<L>(self.last_colon))
+        var wrong: Simd<u64, L> = Simd.splat(0)
         var at = 0usize
         while at < blocks && at <= BLOCKS - L {
             let quotes = words<L>(m.quotes, at)
@@ -442,10 +481,21 @@ impl Index {
             let starts = plain & ~moved(last_plain, plain)
             last_plain = plain
             keep(mut self.tokens, at, quotes | brackets | starts)
-            keep(mut self.brackets, at, brackets)
+            if TREE == 0 { keep(mut self.brackets, at, brackets) }
             let source = marks & ~close
             let expected = after(moved(last_source, source), blank, mut expected_over)
             last_source = source
+            keep(mut self.valued, at, after(moved(last_colon, colon), blank, mut valued_over))
+            last_colon = colon
+            if TREE == 1 {
+                let begun = quotes & inside | starts | open
+                let after_open = after(moved(last_open, open), blank, mut opened_over)
+                last_open = open
+                wrong |= words<L>(m.control, at) & inside
+                wrong |= (expected ^ begun) & ~(close & after_open)
+                at += L
+                continue
+            }
             keep(mut m.begun, at, quotes & inside | starts | open)
             keep(mut m.blank, at, blank | inside | quotes)
             keep(mut m.inside, at, inside)
@@ -458,6 +508,13 @@ impl Index {
         self.last_plain = last_plain.lane(L - 1)
         self.last_source = last_source.lane(L - 1)
         self.expected = expected_over
+        self.valued_over = valued_over
+        self.last_colon = last_colon.lane(L - 1)
+        if TREE == 1 {
+            self.opened = opened_over
+            self.last_open = last_open.lane(L - 1)
+        }
+        TREE == 0 || !some(wrong)
     }
 
     @inline
@@ -727,6 +784,8 @@ impl Index {
     @inline
     pub fn tokens_of(self, block: usize) -> u64 { self.tokens.get(block % BLOCKS) }
     @inline
+    pub fn valued_of(self, block: usize) -> u64 { self.valued.get(block % BLOCKS) }
+    @inline
     pub fn slashes_of(self, block: usize) -> u64 { self.slashes.get(block % BLOCKS) }
 
     @inline
@@ -930,6 +989,603 @@ fn eight(b: [u8], at: usize) -> u64 {
     x
 }
 
+pub enum Value {
+    Null
+    Bool(bool)
+    Int(i64)
+    Number(f64)
+    Text(str)
+    List(Items)
+    Object(Fields)
+}
+
+const NULL: u64 = 0
+const BOOL: u64 = 1
+const INT: u64 = 2
+const NUMBER: u64 = 3
+const TEXT: u64 = 4
+const LIST: u64 = 5
+const OBJECT: u64 = 6
+
+@internal
+@sealed
+pub struct Cell {
+    head: u64
+    body: u64
+    of: [str; 0]
+}
+
+impl Copy for Cell {}
+
+@sealed
+pub struct Items { cells: [Cell] }
+
+@sealed
+pub struct Fields { cells: [Cell] }
+
+impl Copy for Value {}
+impl Copy for Items {}
+impl Copy for Fields {}
+
+impl Cell {
+    @internal
+    @inline
+    pub fn null() -> Cell { Cell { head: NULL, body: 0, of: [] } }
+    @internal
+    @inline
+    pub fn bool(x: bool) -> Cell { Cell { head: BOOL, body: x as u64, of: [] } }
+    @internal
+    @inline
+    pub fn int(x: i64) -> Cell { Cell { head: INT, body: x as u64, of: [] } }
+    @internal
+    @inline
+    pub fn led(self, by_colon: u64) -> Cell { Cell { head: self.head | by_colon, ..self } }
+    @internal
+    @inline
+    pub fn number(x: f64) -> Cell { Cell { head: NUMBER, body: x.to_bits(), of: [] } }
+    @internal
+    @inline
+    pub fn text(x: str, is_plain: bool) -> Cell {
+        Cell {
+            head: x.len as u64 << 8 | (is_plain as u64) << 4 | TEXT,
+            body: slice_ptr(x.bytes()).address() as u64,
+            of: []
+        }
+    }
+    @internal
+    @inline
+    pub fn frame(is_object: bool, by_colon: u64, before: usize) -> Cell {
+        Cell { head: LIST + is_object as u64 | by_colon, body: before as u64, of: [] }
+    }
+    @internal
+    @inline
+    pub fn frame_before(self) -> usize { self.body as usize }
+    @internal
+    @inline
+    pub fn closes(self, is_object: bool) -> bool { self.head & 7 == LIST + is_object as u64 }
+    @internal
+    @inline
+    pub fn filled(self, at: usize, count: usize) -> Cell {
+        Cell { head: count as u64 << 8 | self.head, body: at as u64, of: [] }
+    }
+    @internal
+    @inline
+    pub fn as_text(self) -> str { str_from_bytes(self.many<u8>()) }
+    @inline
+    fn quoted(self) -> [u8]
+        ensures result.len == (self.head >> 8) as usize + AFTER_PLAIN
+    {
+        slice_from_raw(
+            int_to_ptr<u8>(self.body as usize -% 1),
+            (self.head >> 8) as usize + AFTER_PLAIN
+        )
+    }
+    @inline
+    fn many<T>(self) -> [T]
+        ensures result.len == (self.head >> 8) as usize
+    {
+        slice_from_raw(int_to_ptr<T>(self.body as usize), (self.head >> 8) as usize)
+    }
+    @internal
+    @inline
+    pub fn open(self) -> Value {
+        match self.head & 7 {
+            NULL => Null
+            BOOL => Bool(self.body != 0)
+            INT => Int(self.body as i64)
+            NUMBER => Number(f64.from_bits(self.body))
+            TEXT => Text(self.as_text())
+            LIST => List(Items { cells: self.many<Cell>() })
+            _ => Object(Fields { cells: self.many<Cell>() })
+        }
+    }
+}
+
+impl Items {
+    @inline
+    pub fn len(self) -> usize { self.cells.len }
+    @inline
+    pub fn is_empty(self) -> bool { self.cells.len == 0 }
+    @inline
+    pub fn at(self, index: usize) -> Option<Value> {
+        if index < self.cells.len { Some(self.cells[index].open()) } else { None }
+    }
+    @inline
+    pub fn iter(self) -> Iter<Value> {
+        for c in self.cells { yield c.open() }
+    }
+}
+
+impl Fields {
+    @inline
+    pub fn len(self) -> usize { self.cells.len / 2 }
+    @inline
+    pub fn is_empty(self) -> bool { self.cells.len < 2 }
+    @inline
+    pub fn at(self, index: usize) -> Option<(str, Value)> {
+        if index < self.cells.len / 2 {
+            Some((self.cells[index * 2].as_text(), self.cells[index * 2 + 1].open()))
+        } else {
+            None
+        }
+    }
+    pub fn get(self, name: str) -> Option<Value> from self {
+        var i = 1usize
+        while i < self.cells.len {
+            if self.cells[i - 1].as_text() == name { return Some(self.cells[i].open()) }
+            i += 2
+        }
+        None
+    }
+    @inline
+    pub fn iter(self) -> Iter<(str, Value)> {
+        var i = 1usize
+        while i < self.cells.len {
+            yield (self.cells[i - 1].as_text(), self.cells[i].open())
+            i += 2
+        }
+    }
+}
+
+@internal
+pub const PLAIN: u64 = 16
+
+@internal
+pub const AFTER_PLAIN: usize = 64
+
+@internal
+pub const LONGEST_QUICK: usize = 48
+
+const FALSE_NULL_TRUE: [u64; 4] = [0x65_736c_6166, 0x6c6c_756e, 0x6575_7274, 1]
+const LENGTHS: [usize; 4] = [5, 4, 4, 8]
+const LITERAL_BODIES: [u64; 4] = [0, 0, 1, 0]
+const LITERAL_HEADS: [u64; 4] = [BOOL, NULL, BOOL, NULL]
+
+comptime fn ends_of_scalars() -> [bool; 256] {
+    var t = [false; 256]
+    for b in ",]\} \n\r\t".bytes() { t[b as usize] = true }
+    t
+}
+
+const ENDS: [bool; 256] = comptime ends_of_scalars()
+
+comptime fn places_to_the_right() -> [u8; 32] {
+    var t = [0x80u8; 32]
+    for i in 0..16usize { t[16 + i] = i as u8 }
+    t
+}
+
+const TO_THE_RIGHT: [u8; 32] = comptime places_to_the_right()
+
+const EVERY_OTHER_EIGHT: [u64; 4] = [100000000, 1, 100000000, 1]
+
+const BIG_TENS: [u64; 17] = [
+    1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000, 10000000000,
+    100000000000, 1000000000000, 10000000000000, 100000000000000, 1000000000000000,
+    10000000000000000
+]
+
+@inline
+fn to_the_right(v: Simd<u8, 16>, count: usize) -> Simd<u8, 16>
+    requires count <= 16
+{
+    simd_shuffle_bytes(v, Simd.load(TO_THE_RIGHT[count..]))
+}
+
+@inline
+fn eights_of<const N: usize, const H: usize, const Q: usize, const E: usize>(
+    digits: Simd<u8, N>
+) -> Simd<u64, E> {
+    let ones: Simd<u16, H> = digits.view_as()
+    let twos = (ones & Simd.splat(255)) * Simd.splat(10) + (ones >> 8)
+    let hundreds: Simd<u16, H> = Simd<u32, Q>.splat(0x1_0064).view_as()
+    let both: Simd<u32, Q> = (twos * hundreds).view_as()
+    let fours: Simd<u64, E> = ((both & Simd.splat(0xffff)) + (both >> 16)).view_as()
+    (fours & Simd.splat(0xffff_ffff)) * Simd.splat(10000) + (fours >> 32)
+}
+
+@inline
+fn quick_literal(b: [u8]) -> Option<Cell>
+    requires b.len >= LONGEST_QUICK
+{
+    let x = b.read<u64>(0)
+    let which = (x >> 3 & 3) as usize
+    let n = LENGTHS[which]
+    if (x ^ FALSE_NULL_TRUE[which]) << (64 - 8 * n as u32 & 63) != 0 || !ENDS[b[n] as usize] {
+        return None
+    }
+    Some(Cell { head: LITERAL_HEADS[which], body: LITERAL_BODIES[which], of: [] })
+}
+
+@inline
+fn quick_number(b: [u8]) -> Option<Cell>
+    requires b.len >= LONGEST_QUICK
+{
+    let negative = (b[0] == b'-') as usize
+    let zero: Simd<u8, 32> = Simd.splat(b'0')
+    let v = Simd<u8, 32>.load(b[negative..]) - zero
+    let others = v.lanes_gt(Simd.splat(9)).mask()
+    let count = (others.trailing_zeros() & 31) as usize
+    if others == 0 || count == 0 || count > 16 { return None }
+    if count > 1 && b[negative] == b'0' { return None }
+    let last = b[negative + count]
+    let whole = to_the_right(v.low(), count)
+    if last != b'.' {
+        if !ENDS[last as usize] { return None }
+        let x = if count <= 8 {
+            eight_values(
+                b.read<u64>(negative) << (64 - 8 * count as u32 & 63) & 0x0f0f_0f0f_0f0f_0f0f
+            )
+        } else {
+            let eights = eights_of<16, 8, 4, 2>(whole)
+            eights.lane(0) *% 100000000 +% eights.lane(1)
+        }
+        let sign = 0i64 - negative as i64
+        return Some(Cell.int((x as i64 ^ sign) -% sign))
+    }
+    let after = others & others -% 1
+    let end = (after.trailing_zeros() & 31) as usize
+    let places = end -% count -% 1
+    if after == 0 || places -% 1 > 15 || end > 20 { return None }
+    if !ENDS[b[negative + end] as usize] { return None }
+    let part = Simd<u8, 16>.load(b[negative + count + 1..]) - zero.low()
+    let eights = eights_of<32, 16, 8, 4>(whole.join(to_the_right(part, places)))
+    let shifted = (eights & Simd.splat(0xffff_ffff)) * Simd.load(EVERY_OTHER_EIGHT)
+    let (front, back) = (shifted.low<2>(), shifted.high<2>())
+    let both = front.interleave_low(back) + front.interleave_high(back)
+    let all = both.lane(0) *% BIG_TENS[places] +% both.lane(1)
+    let x = rounded_double(all, places)?
+    Some(Cell { head: NUMBER, body: x.to_bits() | (negative as u64) << 63, of: [] })
+}
+
+@internal
+@inline
+pub fn quick_scalar(b: [u8]) -> Option<Cell>
+    requires b.len >= LONGEST_QUICK
+{
+    if b[0] < b'a' { quick_number(b) } else { quick_literal(b) }
+}
+
+const FIRST_SHELF: usize = 64
+const LAST_SHELF: usize = 4096
+const LONG: usize = 8
+
+@internal
+pub const AFTER_COLON: u64 = 8
+
+const IN_LIST: [u64; 8] = [8, 0, 8, 0, 0, 0, 0, 0]
+const IN_OBJECT: [u64; 8] = [15, 0, 8, 0, 4, 0, 8, 0]
+
+struct Room {
+    head: u64
+    body: u64
+}
+
+@internal
+@sealed
+pub struct Shelf {
+    next: ptr<Room>
+    left: usize
+    step: usize
+    invariant inside(next, left)
+}
+
+@inline
+fn two_cells(cells: [Cell], at: usize) -> Simd<u64, 4>
+    requires at < cells.len && cells.len - at >= 2
+{
+    simd_load<u64, 4>(slice_ptr(cells).add(at).cast<u64>())
+}
+
+@inline
+fn put_pair(to: ptr<Room>, at: usize, x: Simd<u64, 4>)
+    requires inside(to, at + 2)
+{
+    simd_store<u64, 4>(to.add(at).cast<u64>(), x)
+}
+
+impl Shelf {
+    @internal
+    pub fn new(most: usize) -> Shelf {
+        Shelf { next: dangling<Room>(), left: 0, step: min(FIRST_SHELF, most) }
+    }
+    @noinline
+    fn refill(mut self, count: usize)
+        needs Alloc
+        ensures self.left >= count
+    {
+        let room = max(self.step, count)
+        self.step = min(LAST_SHELF, self.step * 2)
+        self.next = Alloc.alloc(room * size_of<Room>(), align_of<Room>()).cast<Room>()
+        self.left = room
+    }
+    @noinline
+    fn keep_many(mut self, cells: [Cell], is_object: bool) -> Option<usize>
+        needs Alloc
+    {
+        let rules = if is_object { IN_OBJECT } else { IN_LIST }
+        let (mask, wanted): (Simd<u64, 4>, Simd<u64, 4>) = (Simd.load(rules), Simd.load(rules[4..]))
+        var wrong: Simd<u64, 4> = Simd.splat(0)
+        var i = 0usize
+        while i < cells.len && cells.len - i >= 2 {
+            wrong |= two_cells(cells, i) & mask ^ wanted
+            i += 2
+        }
+        if wrong.lanes_ne(Simd.splat(0)).any() ||
+            i < cells.len && (is_object || cells[i].head & AFTER_COLON != 0)
+        {
+            return None
+        }
+        if cells.len > self.left && cells.len >= LAST_SHELF / 4 {
+            return Some(slice_ptr(cells.to_vec().leak()).address())
+        }
+        if cells.len > self.left { self.refill(cells.len) }
+        let to = self.next
+        to.copy_from(slice_ptr(cells).cast<Room>(), cells.len)
+        self.next = to.add(cells.len)
+        self.left -= cells.len
+        Some(to.address())
+    }
+    @internal
+    @inline
+    pub fn keep(mut self, cells: [Cell], is_object: bool) -> Option<usize>
+        needs Alloc
+    {
+        let n = cells.len
+        if n < 2 || n > LONG || n > self.left || n & 1 == 1 && is_object {
+            if n == 0 { return Some(self.next.address()) }
+            return self.keep_many(cells, is_object)
+        }
+        let rules = if is_object { IN_OBJECT } else { IN_LIST }
+        let (mask, wanted): (Simd<u64, 4>, Simd<u64, 4>) = (Simd.load(rules), Simd.load(rules[4..]))
+        let to = self.next
+        let (first, last) = (two_cells(cells, 0), two_cells(cells, n - 2))
+        put_pair(to, 0, first)
+        put_pair(to, n - 2, last)
+        var wrong = first & mask ^ wanted | last & mask ^ wanted
+        if n > 4 {
+            let (second, third) = (two_cells(cells, 2), two_cells(cells, n - 4))
+            put_pair(to, 2, second)
+            put_pair(to, n - 4, third)
+            wrong |= second & mask ^ wanted | third & mask ^ wanted
+        }
+        if wrong.lanes_ne(Simd.splat(0)).any() { return None }
+        self.next = to.add(n)
+        self.left -= n
+        Some(to.address())
+    }
+}
+
+@internal
+pub enum Stop {
+    Finished
+    Full { needed: usize }
+    Special
+    Deeper
+}
+
+@internal
+pub struct Level {
+    rest: [Cell]
+    after_key: u8
+}
+
+const LEAST_ROOM: usize = 128
+const NO_KEY: u8 = b','
+
+@noinline
+fn put_checked(mut room: [u8], text: [u8], is_plain: bool) -> bool
+    requires room.len >= text.len && room.len - text.len >= LEAST_ROOM
+{
+    room[0] = b'"'
+    room[1..text.len + 1].copy_from(text)
+    room[text.len + 1] = b'"'
+    is_plain || plain_end(room[1..text.len + 1], 0) == text.len
+}
+
+@noinline
+fn put_shown(mut room: [u8], shown: str) -> usize {
+    room[..shown.len].copy_from(shown.bytes())
+    shown.len
+}
+
+@inline
+fn put_word(mut room: [u8], c: Cell) -> usize
+    requires room.len >= LEAST_ROOM
+    ensures result <= 5
+{
+    let is_false = c.head & 7 == BOOL && c.body == 0
+    let word = if c.head & 7 == NULL {
+        0x6c6c_756eu64
+    } else if is_false {
+        0x65_736c_6166
+    } else {
+        0x6575_7274
+    }
+    room.write<u64>(0, word)
+    4 + is_false as usize
+}
+
+const ZEROS: u64 = 0x3030_3030_3030_3030
+const TEN_TO_THE_EIGHTH: u64 = 100_000_000
+
+@inline
+fn put_int(mut room: [u8], x: i64) -> usize
+    requires room.len >= LEAST_ROOM
+    ensures result <= 32
+{
+    room[0] = b'-'
+    var at = (x < 0) as usize
+    var first = x.magnitude()
+    var (middle, last) = (0u64, 0u64)
+    var more = 0usize
+    if first >= TEN_TO_THE_EIGHTH {
+        last = first % TEN_TO_THE_EIGHTH
+        first /= TEN_TO_THE_EIGHTH
+        more = 8
+        if first >= TEN_TO_THE_EIGHTH {
+            middle = first % TEN_TO_THE_EIGHTH
+            first /= TEN_TO_THE_EIGHTH
+            more = 16
+        }
+    }
+    let count = digit_count(first) & 15
+    room.write<u64>(at, (eight_places(first) | ZEROS) >> (64 -% 8 *% count as u32 & 63))
+    at += count
+    if more == 16 { room.write<u64>(at, eight_places(middle) | ZEROS) }
+    if more != 0 { room.write<u64>(at + more - 8, eight_places(last) | ZEROS) }
+    at + more
+}
+
+const LONGEST_SHORT: usize = 62
+
+@noinline
+fn put_short(mut room: [u8], mut levels: [Level], start: usize) -> (usize, usize) {
+    var (at, depth) = (0usize, start)
+    if depth >= levels.len || room.len < LEAST_ROOM { return (at, depth) }
+    let last = room.len - LEAST_ROOM
+    var (rest, after_key) = (levels[depth].rest, levels[depth].after_key)
+    while at <= last
+        invariant depth < levels.len
+    {
+        if rest.len == 0 {
+            if depth == 0 { break }
+            room[at] = if after_key == NO_KEY { b']' } else { b'\}' }
+            at += 1
+            depth -= 1
+            rest = levels[depth].rest
+            after_key = levels[depth].after_key
+            if rest.len != 0 {
+                room[at] = b','
+                at += 1
+            }
+            continue
+        }
+        let c = rest[0]
+        let kind = c.head & (PLAIN | 7)
+        let mark = if c.head & AFTER_COLON != 0 { b',' } else { after_key }
+        if kind == PLAIN | TEXT {
+            let long = (c.head >> 8) as usize
+            if long > LONGEST_SHORT { break }
+            Simd<u8, 64>.load(c.quoted()).store(mut room[at..])
+            at += long + 2
+        } else if kind == INT {
+            at += put_int(mut room[at..], c.body as i64)
+        } else if kind <= BOOL {
+            at += put_word(mut room[at..], c)
+        } else if kind == LIST || kind == OBJECT {
+            if levels.len - depth < 2 { break }
+            levels[depth] = Level { rest: rest[1..], after_key }
+            depth += 1
+            rest = c.many<Cell>()
+            after_key = if kind == LIST { NO_KEY } else { b':' }
+            room[at] = if kind == LIST { b'[' } else { b'\{' }
+            at += 1
+            continue
+        } else {
+            break
+        }
+        rest = rest[1..]
+        if rest.len != 0 {
+            room[at] = mark
+            at += 1
+        }
+    }
+    levels[depth] = Level { rest, after_key }
+    (at, depth)
+}
+
+impl Copy for Level {}
+
+impl Level {
+    @internal
+    pub fn new(value: Value) -> Option<Level> {
+        match value {
+            List(items) => Some(Level { rest: items.cells, after_key: NO_KEY })
+            Object(fields) => Some(Level { rest: fields.cells, after_key: b':' })
+            _ => None
+        }
+    }
+    @internal
+    pub fn brackets(self) -> (u8, u8) {
+        if self.after_key == NO_KEY { (b'[', b']') } else { (b'\{', b'\}') }
+    }
+    @internal
+    pub fn next_text(mut self) -> (str, Option<u8>) from self {
+        if self.rest.len == 0 { return ("", None) }
+        let c = self.rest[0]
+        let mark = if c.head & AFTER_COLON != 0 { b',' } else { self.after_key }
+        self.rest = self.rest[1..]
+        (c.as_text(), if self.rest.len > 0 { Some(mark) } else { None })
+    }
+}
+
+@internal
+pub fn print_some(mut room: [u8], mut levels: [Level], start: usize) -> (usize, usize, Stop) {
+    var (at, depth) = (0usize, start)
+    loop {
+        let (written, reached) = put_short(mut room[at..], mut levels, depth)
+        at += written
+        depth = reached
+        if room.len - at < LEAST_ROOM { return (at, depth, Full { needed: LEAST_ROOM }) }
+        let rest = levels[depth].rest
+        if rest.len == 0 { return (at, depth, Finished) }
+        let c = rest[0]
+        let kind = c.head & 7
+        if kind == LIST || kind == OBJECT { return (at, depth, Deeper) }
+        let mark = if c.head & AFTER_COLON != 0 { b',' } else { levels[depth].after_key }
+        if kind == NUMBER {
+            at += put_shown(mut room[at..], "{f64.from_bits(c.body):?}")
+        } else {
+            let text = c.many<u8>()
+            if room.len - at - LEAST_ROOM < text.len {
+                return (at, depth, Full { needed: text.len + LEAST_ROOM })
+            }
+            if !put_checked(mut room[at..], text, c.head & PLAIN != 0) {
+                return (at, depth, Special)
+            }
+            at += text.len + 2
+        }
+        levels[depth].rest = rest[1..]
+        if rest.len > 1 {
+            room[at] = mark
+            at += 1
+        }
+    }
+}
+
+@internal
+@inline
+pub fn plain_end(b: [u8], from: usize) -> usize
+    requires from <= b.len
+    ensures from <= result && result <= b.len
+{
+    let quote_mark: Simd<u8, 32> = Simd.splat(b'"')
+    let slash: Simd<u8, 32> = Simd.splat(b'\\')
+    let control: Simd<u8, 32> = Simd.splat(0x1f)
+    scan(b, from, |v| v.lanes_eq(quote_mark) | v.lanes_eq(slash) | v.min(control).lanes_eq(v))
+}
+
 test "the end of a value and of what is open" {
     let inner = "\{\"a\\\"]\": [1, -2.5e3, \"[[\\\\\", true, \{\}], \"b\": null\}"
     for times in [0, 1, 7, 40, 300] {
@@ -956,5 +1612,54 @@ test "the end of a value and of what is open" {
     ] {
         let text: String = "{wrong}{" ":2000}"
         expect end_of_value(text.bytes(), 0) is Odd
+    }
+}
+
+test "a cell opens to what was put in" {
+    let (text, long) = ("ab", "a text of more than thirty two bytes, so that it is long")
+    assert Cell.null().open() is Null && Cell.bool(true).open() is Bool(true)
+    assert Cell.int(-7).led(AFTER_COLON).open() is Int(-7)
+    assert Cell.number(0.5).open() is Number(0.5)
+    assert Cell.text(text, false).open() is Text("ab")
+    let cells = [Cell.text(text, false), Cell.text(long, false).led(AFTER_COLON)]
+    let frame = Cell.frame(true, 0, 3)
+    assert frame.frame_before() == 3 && frame.closes(true) && !frame.closes(false)
+    let Object(fields) = frame.filled(slice_ptr(cells).address(), 2).open() else {
+        panic("not an object")
+    }
+    assert Fields { cells }.len() == 1 && fields.len() == 1 && fields.get("b") is None
+    let Some(Text(found)) = fields.get("ab") else { panic("not found") }
+    assert found == long && fields.at(1) is None && Items { cells }.at(2) is None
+}
+
+test "a shelf keeps groups of every length and refuses the wrong ones" {
+    var shelf = Shelf.new(1000)
+    var cells: Vec<Cell> = []
+    for n in 0..200i64 { cells.push(Cell.int(n)) }
+    for n in 0..200usize {
+        let at = shelf.keep(cells[..n], false) else { panic("list of {n}") }
+        let List(list) = Cell.frame(false, 0, 0).filled(at, n).open() else { panic("no list") }
+        assert list.len() == n
+        for (i, x) in list.iter().enumerate() { assert x is Int(k) && k == i as i64 }
+    }
+    for n in 1..24usize {
+        var fields: Vec<Cell> = []
+        for i in 0..n {
+            fields.push(if i % 2 == 0 {
+                Cell.text("k", false)
+            } else {
+                Cell.null().led(AFTER_COLON)
+            })
+        }
+        expect shelf.keep(fields, true).is_some() == (n % 2 == 0)
+        expect shelf.keep(fields, false).is_some() == (n == 1)
+        for i in 0..n {
+            let right = fields[i]
+            fields[i] = Cell { head: right.head ^ AFTER_COLON, ..right }
+            expect shelf.keep(fields, true) is None
+            fields[i] = if i % 2 == 0 { Cell.int(1) } else { right }
+            expect (shelf.keep(fields, true) is None) == (i % 2 == 0 || n % 2 == 1)
+            fields[i] = right
+        }
     }
 }

@@ -80,6 +80,21 @@ fn negate(v: Simd<f32, 8>) -> Simd<f32, 8> { -v.abs() }
 @noinline
 fn bits(v: Simd<f64, 4>) -> Simd<u64, 4> { v.view_as<u64, 4>() >> 52 }
 
+const MIXED: [u64; 4] = [100000000, 1, 0xffff_ffff, 7]
+
+@noinline
+fn wide_products(v: Simd<u64, 4>) -> Simd<u64, 4> {
+    (v & Simd.splat(0xffff_ffff)) * Simd.splat(10000) + (v >> 32) * Simd.splat(0xffff_ffff)
+}
+
+@noinline
+fn mixed_products(v: Simd<u64, 4>) -> Simd<u64, 4> {
+    (v & Simd.splat(0xffff_ffff)) * Simd.load(MIXED)
+}
+
+@noinline
+fn whole_products(v: Simd<u64, 4>) -> Simd<u64, 4> { v * Simd.splat(10000) }
+
 fn main(args: [str])
     needs Alloc, Out
 {
@@ -95,5 +110,5 @@ fn main(args: [str])
     Out.println("{nibbles(a, b):?} {high_nibbles(l, h):?} {rev32(w):?} {rev8(a):?} {zip8(l, h):?} {zip32(w, w):?} {slide(l, h):?} {slide32(a, b):?} {evens(f, f):?}")
     Out.println("{compress(w, w, mut out)} {average(a, b):?} {sats(a.view_as(), b.view_as()):?} {narrow(a.view_as()):?} {narrow4(a.view_as()):?} {widen(l):?} {halves(a):?}")
     store_where(f, f, mut fs)
-    Out.println("{any(a)} {all(a)} {gather(fs, Simd.splat(1)):?} {part(out):?} {least(l)} {negate(f):?} {bits(a.view_as()):?}")
+    Out.println("{any(a)} {all(a)} {gather(fs, Simd.splat(1)):?} {part(out):?} {least(l)} {negate(f):?} {bits(a.view_as()):?} {wide_products(a.view_as()):?} {whole_products(a.view_as()):?} {mixed_products(a.view_as()):?}")
 }

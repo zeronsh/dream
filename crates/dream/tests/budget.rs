@@ -16,7 +16,7 @@ struct Budget {
 const BUDGETS: [Budget; 5] = [
     Budget { name: "word_count", visits: 525_000, size: 85_000, instructions: 750_000_000 },
     Budget { name: "sort_strings", visits: 343_000, size: 68_400, instructions: 480_000_000 },
-    Budget { name: "json", visits: 1_145_000, size: 133_300, instructions: 1_290_000_000 },
+    Budget { name: "json", visits: 1_290_000, size: 133_300, instructions: 1_290_000_000 },
     Budget { name: "matmul", visits: 324_000, size: 34_100, instructions: 585_000_000 },
     Budget { name: "many_functions", visits: 493_000, size: 49_400, instructions: 632_000_000 },
 ];

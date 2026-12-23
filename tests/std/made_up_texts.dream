@@ -478,3 +478,375 @@ test "dates"(year: i32, month: u32, day: u32) {
         }
     }
 }
+
+struct Dice {
+    state: u64
+}
+
+impl Dice {
+    fn next(mut self) -> u64 {
+        self.state = self.state *% 6364136223846793005 +% 1442695040888963407
+        self.state ^ self.state >> 29
+    }
+    fn roll(mut self, sides: usize) -> usize { (self.next() >> 20) as usize % sides }
+}
+
+struct Made {
+    text: String
+    plain: String
+}
+
+const BLANKS: [str; 6] = ["", "", "", " ", "\n\t  ", "                    \r\n"]
+
+impl Made {
+    fn blank(mut self, mut d: Dice)
+        needs Alloc
+    {
+        self.text.push_str(BLANKS[d.roll(6)])
+    }
+    fn both(mut self, s: str)
+        needs Alloc
+    {
+        self.text.push_str(s)
+        self.plain.push_str(s)
+    }
+    fn string(mut self, mut d: Dice)
+        needs Alloc
+    {
+        self.both("\"")
+        let long = if d.roll(20) == 0 { 6000 } else { 24 }
+        for _ in 0..d.roll(long) {
+            match d.roll(40) {
+                0 => {
+                    self.text.push_str("\\u0041")
+                    self.plain.push_str("A")
+                }
+                1 => {
+                    self.text.push_str("\\/")
+                    self.plain.push_str("/")
+                }
+                2 => self.both("\\\"")
+                3 => self.both("\\\\")
+                4 => self.both("é")
+                5 => self.both("[,\{:")
+                _ => self.both("x")
+            }
+        }
+        self.both("\"")
+    }
+    fn value(mut self, mut d: Dice, depth: usize)
+        needs Alloc
+    {
+        self.blank(mut d)
+        let kind = d.roll(if depth < 6 { 9 } else { 6 })
+        if depth == 0 || kind > 5 {
+            let is_object = d.roll(2) == 0
+            self.both(if is_object { "\{" } else { "[" })
+            let count = d.roll(if depth < 2 { 40 } else { 11 })
+            for i in 0..count {
+                if i > 0 {
+                    self.text.push_str(",")
+                    self.plain.push_str(", ")
+                }
+                if is_object {
+                    self.blank(mut d)
+                    self.string(mut d)
+                    self.blank(mut d)
+                    self.text.push_str(":")
+                    self.plain.push_str(": ")
+                }
+                self.value(mut d, depth + 1)
+            }
+            if count == 0 { self.blank(mut d) }
+            self.both(if is_object { "\}" } else { "]" })
+        } else {
+            match kind {
+                0 => self.both(["true", "false", "null"][d.roll(3)])
+                1 | 2 => self.string(mut d)
+                3 => {
+                    let x = (d.next() >> d.roll(64) as u32) as i64
+                    let s = "{x}"
+                    self.both(s)
+                }
+                _ => {
+                    let s = number(mut d)
+                    self.text.push_str(s)
+                    let exact = if s.to_i64() is Some(x) { "{x}" } else { "{s.to_f64().or(0.0)}" }
+                    self.plain.push_str(exact)
+                }
+            }
+        }
+        self.blank(mut d)
+    }
+}
+
+fn number(mut d: Dice) -> String
+    needs Alloc
+{
+    var s = String.new()
+    if d.roll(3) == 0 { s.push_str("-") }
+    if d.roll(4) == 0 {
+        s.push_str("0")
+    } else {
+        s.push_str("{d.roll(9) + 1}")
+        for _ in 0..d.roll([3, 9, 18, 24][d.roll(4)]) { s.push_str("{d.roll(10)}") }
+    }
+    if d.roll(4) != 0 {
+        s.push_str(".")
+        for _ in 0..d.roll([3, 8, 17, 30][d.roll(4)]) + 1 { s.push_str("{d.roll(10)}") }
+    }
+    if d.roll(6) == 0 { s.push_str("{["e", "E", "e-", "e+"][d.roll(4)]}{d.roll(200)}") }
+    s
+}
+
+test "trees hold what was written" {
+    var d = Dice { state: 7 }
+    for _ in 0..400 {
+        provide Alloc = Arena(64.kib)
+        var made = Made { text: String.new(), plain: String.new() }
+        made.value(mut d, 0)
+        let read = Value.parse(made.text)?
+        let shown = "{read:?}"
+        assert shown == made.plain
+        let again = read.to_json()
+        let second = parse<Value>(again)?
+        assert second == read
+    }
+}
+
+test "a damaged document is refused when its parts say so" {
+    var d = Dice { state: 11 }
+    let changes = b"\"\\\{\}[],:0-.e tnx\n\x01"
+    var refused = 0usize
+    for _ in 0..3000 {
+        provide Alloc = Arena(64.kib)
+        var made = Made { text: String.new(), plain: String.new() }
+        made.value(mut d, 3)
+        var bytes = made.text.bytes().to_vec()
+        for _ in 0..d.roll(3) + 1 {
+            let at = d.roll(bytes.len)
+            match d.roll(3) {
+                0 => bytes[at] = changes[d.roll(changes.len)]
+                1 if bytes.len > 1 => { bytes.remove(at) }
+                _ => bytes.insert(at, changes[d.roll(changes.len)])
+            }
+        }
+        let text = str.from_utf8(bytes) else { continue }
+        var p = 0usize
+        let right = slow(mut p, text.bytes(), 0) && {
+            blanks(mut p, text.bytes())
+            p == text.len
+        }
+        let read = try Value.parse(text)
+        if read is Err(BadNumber { .. }) { continue }
+        if (read is Ok(_)) != right { panic("judged wrongly: {text}") }
+        if !right { refused += 1 }
+    }
+    expect refused > 500 && refused < 2900
+}
+
+test "numbers of a document are the exact ones" {
+    var d = Dice { state: 5 }
+    for _ in 0..200000 {
+        provide Alloc = Arena(1.kib)
+        let exact = number(mut d)
+        let blank = BLANKS[d.roll(6)]
+        let text = "[{exact}{blank},\"0123456789012345678901234567890123456789\"]"
+        let Ok(List(items)) = try Value.parse(text) else { continue }
+        match items.at(0) {
+            Some(Int(x)) => assert exact.to_i64() == Some(x)
+            Some(Number(x)) => {
+                let y = exact.to_f64() else { panic("{exact}") }
+                if x.to_bits() != y.to_bits() { panic("{exact}: {x} and {y}") }
+            }
+            _ => panic("{exact}")
+        }
+    }
+}
+
+test "written trees read back at every depth, length and size" {
+    for depth in [1usize, 2, 15, 16, 17, 33, 200, 511] {
+        let (open, close) = ("[\{\"k\":".repeat(depth / 2), "\},7]".repeat(depth / 2))
+        let text = "{open}[]{close}"
+        expect Value.parse(text)?.to_json() == text
+    }
+    for long in 0..200usize {
+        let (part, more) = ("a".repeat(long), "é\\n\\\"".repeat(long))
+        let text = "[\"{part}\",\{\"{part}\":\"{more}\",\"{more}\":\"{part}\"\},\"{more}\"]"
+        expect Value.parse(text)?.to_json() == text
+        let list = "[{text},{text}]"
+        expect Value.parse(list)?.to_json() == list
+    }
+    var x = 1i64
+    for _ in 0..19 {
+        for y in [x - 1, x, x + 1, 0 - x, 1 - x, i64.MAX, i64.MIN] {
+            let text = "[{y},\{\"a\":{y},\"b\":[{y}]\},{y}]"
+            expect Value.parse(text)?.to_json() == text
+        }
+        x *%= 10
+    }
+}
+
+@derive(Json, Eq, Debug)
+enum Size {
+    Small
+    Large(u32)
+}
+
+@derive(Json, Eq, Debug)
+struct Inner {
+    flag: bool
+    whole: Value?
+}
+
+@derive(Json, Eq, Debug)
+struct Record {
+    name: str
+    count: i64
+    share: f64?
+    tags: Vec<str>
+    inner: Inner?
+    size: Size?
+}
+
+@derive(Json, Eq, Debug)
+struct Records { records: Vec<Record>, more: Vec<Record>? }
+
+impl Made {
+    fn field(mut self, mut d: Dice, name: str, mut count: usize)
+        needs Alloc
+    {
+        if count > 0 { self.both(",") }
+        count += 1
+        self.blank(mut d)
+        self.both("\"{name}\"")
+        self.blank(mut d)
+        self.both(":")
+        self.blank(mut d)
+    }
+    fn noise(mut self, mut d: Dice, mut count: usize)
+        needs Alloc
+    {
+        for _ in 0..d.roll(3) {
+            let name = ["other", "names", "", "inner2", "\\u006eame2"][d.roll(5)]
+            self.field(mut d, name, mut count)
+            self.value(mut d, 2 + d.roll(4))
+        }
+    }
+    fn record(mut self, mut d: Dice)
+        needs Alloc
+    {
+        self.blank(mut d)
+        self.both("\{")
+        var count = 0usize
+        let first = d.roll(6)
+        for k in 0..6usize {
+            self.noise(mut d, mut count)
+            match (k + first) % 6 {
+                0 => {
+                    self.field(mut d, "name", mut count)
+                    self.string(mut d)
+                }
+                1 => {
+                    self.field(mut d, "count", mut count)
+                    let x = (d.next() >> d.roll(64) as u32) as i64
+                    self.both("{x}")
+                }
+                2 => {
+                    self.field(mut d, "share", mut count)
+                    let x = number(mut d)
+                    self.both(if d.roll(4) == 0 { "null" } else { x })
+                }
+                3 => {
+                    self.field(mut d, "tags", mut count)
+                    self.both("[")
+                    for i in 0..d.roll(5) {
+                        if i > 0 { self.both(",") }
+                        self.blank(mut d)
+                        self.string(mut d)
+                    }
+                    self.both("]")
+                }
+                4 if d.roll(3) > 0 => {
+                    self.field(mut d, "inner", mut count)
+                    self.both("\{")
+                    var inner = 0usize
+                    self.noise(mut d, mut inner)
+                    self.field(mut d, "flag", mut inner)
+                    self.both(["true", "false"][d.roll(2)])
+                    if d.roll(2) == 0 {
+                        self.field(mut d, "whole", mut inner)
+                        self.value(mut d, 4)
+                    }
+                    self.noise(mut d, mut inner)
+                    self.both("\}")
+                }
+                5 if d.roll(3) > 0 => {
+                    self.field(mut d, "size", mut count)
+                    self.both(["\"Small\"", "\{\"Large\": 7\}"][d.roll(2)])
+                }
+                _ => {}
+            }
+            self.blank(mut d)
+        }
+        self.noise(mut d, mut count)
+        self.both("\}")
+        self.blank(mut d)
+    }
+    fn records(mut self, mut d: Dice)
+        needs Alloc
+    {
+        self.both("\{")
+        var count = 0usize
+        self.noise(mut d, mut count)
+        self.field(mut d, "records", mut count)
+        self.both("[")
+        for i in 0..d.roll(20) {
+            if i > 0 { self.both(",") }
+            self.record(mut d)
+        }
+        self.both("]")
+        self.noise(mut d, mut count)
+        self.both("\}")
+    }
+}
+
+test "a tree in a struct is the tree of its part of the text" {
+    var d = Dice { state: 3 }
+    var (groups, tags) = (0usize, 0usize)
+    for _ in 0..400 {
+        provide Alloc = Arena(64.kib)
+        var made = Made { text: String.new(), plain: String.new() }
+        made.records(mut d)
+        let typed = parse<Records>(made.text)?
+        let tree = Value.parse(made.text)?
+        let all = tree.get("records") else { panic("no records") }
+        for (i, record) in typed.records.iter().enumerate() {
+            let same = all.at(i) else { panic("no record {i}") }
+            assert same.get("name") == Some(Value.Text(record.name))
+            assert same.get("count") == Some(Value.Int(record.count))
+            tags += record.tags.len
+            let inner = record.inner else { continue }
+            let whole = inner.whole else { continue }
+            let found = same.get("inner") else { panic("no inner of {i}") }
+            assert found.get("whole") == Some(whole)
+            if whole is Object(_) || whole is List(_) { groups += 1 }
+        }
+    }
+    expect groups > 100 && tags > 1000
+}
+
+test "many small trees in one text are read one after the other" {
+    var s = String.new()
+    s.push_str("[")
+    for i in 0..3000i64 {
+        if i > 0 { s.push_str(",") }
+        s.push_str("\{\"a\":[{i},\"\\n\"],\"b\":\{\"c\":[]\}\}")
+    }
+    s.push_str("]")
+    let all = parse<Vec<Value>>(s)?
+    expect all.len == 3000
+    for (i, x) in all.iter().enumerate() {
+        assert x.to_json() == "\{\"a\":[{i},\"\\n\"],\"b\":\{\"c\":[]\}\}"
+    }
+}
