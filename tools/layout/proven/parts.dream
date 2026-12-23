@@ -240,6 +240,7 @@ pub fn natural(parts: [Part], wide: bool, mut size: [i64])
                     p,
                     q
                 )
+            assert q <= PARTS && 0 <= size[q] && size[q] <= LIMIT && sum <= PARTS as i64 * LIMIT
             sum += size[q]
             top = max(top, size[q])
             kids += 1
@@ -250,8 +251,14 @@ pub fn natural(parts: [Part], wide: bool, mut size: [i64])
             peak(parts, size, p, parts.len) == top &&
             many(parts, p, parts.len) == kids by after_its_end(parts, size, p)
         ghost let was = size
+        assert 0 <= kids && kids <= PARTS as i64 && sum <= PARTS as i64 * LIMIT
         let inside = if is_line(l, wide) { sum + max(0, kids - 1) * l.gap as i64 } else { top }
         let s = span(l, wide)
+        assert 0 <= inside &&
+            inside <= 2 * PARTS as i64 * LIMIT &&
+            size[p] == given[p] &&
+            0 <= size[p] &&
+            size[p] <= MUCH
         size[p] = within(s.least as i64, s.most as i64, frame(l) + size[p] + inside)
         assert size[p] == natural_at(parts, wide, given, was, p)
         assert forall x in p..parts.len: natural_at(parts, wide, given, size, x) ==
@@ -267,7 +274,7 @@ pub fn natural(parts: [Part], wide: bool, mut size: [i64])
     }
 }
 
-ghost fn it_stays_natural(
+pub ghost fn it_stays_natural(
     parts: [Part],
     wide: bool,
     given: [i64],
@@ -288,6 +295,11 @@ ghost fn it_stays_natural(
     a_kid_is_later(parts, x, p)
     the_same_kids(parts, was, size, x, parts.len)
 }
+
+pub ghost fn it_ends_inside(parts: [Part], p: usize, q: usize)
+    requires is_tree(parts) && p < q && p < parts.len && q < parts[p].end as usize
+    ensures q < parts.len && q < parts[q].end as usize && parts[q].end <= parts[p].end
+{}
 
 pub ghost fn no_kid_inside(parts: [Part], p: usize, q: usize, x: usize)
     requires is_tree(parts) && p < q && q < parts.len && q < x && x < parts[q].end as usize

@@ -77,6 +77,12 @@ fn all_used(parts: [Part], size: [i64], p: usize) -> i64
                 p,
                 q
             )
+        assert q <= PARTS &&
+            0 <= size[q] &&
+            size[q] <= LIMIT &&
+            0 <= gap &&
+            gap <= LIMIT &&
+            sum <= 2 * PARTS as i64 * LIMIT
         sum += size[q] + gap
         ghost o = q
         q = parts[q].end as usize
@@ -140,6 +146,9 @@ pub fn placed(parts: [Part], wide: bool, size: [i64], mut at: [i64])
                 invariant -APART * p as i64 <= was[p] &&
                     was[p] <= APART * p as i64 &&
                     start == was[p] + l.margin as i64 + l.padding as i64
+                invariant -4 * PARTS as i64 * LIMIT <= first &&
+                    first <= 4 * LIMIT &&
+                    (!line implies first == 0 && next == 0)
                 invariant line implies
                     next == first + used(parts, size, p, q) &&
                         first <= next &&
@@ -162,6 +171,10 @@ pub fn placed(parts: [Part], wide: bool, size: [i64], mut at: [i64])
                         p,
                         q
                     )
+                assert q <= PARTS && 0 <= size[q] && size[q] <= LIMIT
+                assert line implies
+                    -5 * PARTS as i64 * LIMIT <= next && next <= 5 * PARTS as i64 * LIMIT
+                assert -MUCH <= start && start <= MUCH && -2 * LIMIT <= room && room <= LIMIT
                 at[q] = start + if line { next } else { shift(l.across, room - size[q]) }
                 assert at[q] == placed_at(parts, wide, size, was, q) by this_is_its_place(
                     parts,
@@ -182,7 +195,7 @@ pub fn placed(parts: [Part], wide: bool, size: [i64], mut at: [i64])
                     q
                 )
                 assert q < parts[q].end as usize && parts[q].end as usize <= end
-                next += size[q] + l.gap as i64
+                if line { next += size[q] + l.gap as i64 }
                 ghost o = q
                 q = parts[q].end as usize
             }

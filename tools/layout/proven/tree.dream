@@ -139,7 +139,7 @@ pub ghost fn is_attached(
             identical(b.batches[m], a.batches[m])
 }
 
-ghost fn what_is_told(
+pub ghost fn what_is_told(
     a: Store,
     b: Store,
     n: usize,
@@ -411,7 +411,7 @@ pub ghost fn is_detached(a: Store, b: Store, n: usize, r: usize, j: usize) -> bo
         forall m in 0..a.batches.len: m != n implies identical(b.batches[m], a.batches[m])
 }
 
-ghost fn what_is_left(
+pub ghost fn what_is_left(
     a: Store,
     b: Store,
     n: usize,

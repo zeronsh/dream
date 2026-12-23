@@ -81,6 +81,8 @@ pub struct Shape {
             tall.most == low[0]
     invariant 0 <= natural.least && 0 <= tall.least
     invariant steady implies if holes.len == 1 { natural.least == natural.most } else { fixed[0] }
+    invariant forall i in 0..holes.len: -FAR / 2 <= holes[i].inner.add && holes[i].inner.add <= 0
+    invariant holes.len == 0 implies stiff
     invariant stiff implies forall i in 0..holes.len: exact[holes[i].part as usize]
     invariant forall i in 0..holes.len: identical(holes[i].own, own[holes[i].part as usize]) &&
         forall v in 0..MUCH + 1: holes[i].inner.of(v) == if parts[holes[i].part as usize].holds ==
@@ -327,6 +329,7 @@ ghost fn one_list_alone(parts: [Part], p: usize, q: usize)
 
 fn a_hole(parts: [Part], p: usize, own: Line) -> Hole
     requires p < parts.len && p <= PARTS && is_near(own, p) && parts[p].holds != Nothing
+    ensures -FAR / 2 <= result.inner.add && result.inner.add <= 0
     ensures result.part as usize == p &&
         identical(result.own, own) &&
         forall v in 0..MUCH + 1: result.inner.of(v) == if parts[p].holds == List {
@@ -369,6 +372,9 @@ pub fn a_shape(move parts: Vec<Part>) -> Shape
         invariant forall i in 0..holes.len: (holes[i].part as usize) < p &&
             parts[holes[i].part as usize].holds != Nothing &&
             (stiff implies exact[holes[i].part as usize])
+        invariant holes.len == 0 implies stiff
+        invariant forall i in 0..holes.len: -FAR / 2 <= holes[i].inner.add &&
+            holes[i].inner.add <= 0
         invariant forall q in 0..p: (parts[q].holds == List implies open == q) &&
             (parts[q].holds != Nothing implies
                 exists i in 0..holes.len: holes[i].part as usize == q)

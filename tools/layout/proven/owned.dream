@@ -5,9 +5,9 @@ use grown.{
 use lines.{FAR, Line, always}
 use look.{Holds, LIMIT, Look, Part, WIDEST, frame, is_line, pulled, span, within}
 use parts.{
-    no_kid_inside, MUCH, PARTS, a_kid_is_done, a_kid_is_later, after_its_end, all_sizes, are_given,
-    is_kid, is_natural, is_tree, it_is_small, many, natural_at, no_kid_yet, the_next_is_a_kid,
-    the_same_kids, total
+    it_ends_inside, no_kid_inside, MUCH, PARTS, a_kid_is_done, a_kid_is_later, after_its_end,
+    all_sizes, are_given, is_kid, is_natural, is_tree, it_is_small, many, natural_at, no_kid_yet,
+    the_next_is_a_kid, the_same_kids, total
 }
 use rooted.{STEP, gaps_in, one_of_all, without_one}
 
@@ -560,6 +560,7 @@ pub fn owned(parts: [Part], zero: [i64], fixed: [bool]) -> (Vec<bool>, Vec<Line>
                     p,
                     q
                 )
+            assert q <= PARTS && 0 <= zero[q] && zero[q] <= LIMIT && sum <= PARTS as i64 * LIMIT
             sum += zero[q]
             kids += 1
             if span(parts[q].look, true).pull != 0 || !fixed[q] {
@@ -571,6 +572,7 @@ pub fn owned(parts: [Part], zero: [i64], fixed: [bool]) -> (Vec<bool>, Vec<Line>
         assert forall x in end..parts.len: !is_kid(parts, p, x) by a_kid_is_later(parts, p, x)
         assert total(parts, zero, p, parts.len) == sum &&
             many(parts, p, parts.len) == kids by after_its_end(parts, zero, p)
+        assert 0 <= kids && kids <= PARTS as i64 && 0 <= sum && sum <= PARTS as i64 * LIMIT
         let taken = frame(l) + if line { max(0, kids - 1) * l.gap as i64 + sum } else { 0 }
         assert taken ==
             frame(l) + if line { gaps_in(parts, p) + total(parts, zero, p, parts.len) } else { 0 }
@@ -636,7 +638,11 @@ pub fn owned(parts: [Part], zero: [i64], fixed: [bool]) -> (Vec<bool>, Vec<Line>
                     q,
                     x
                 )
-            assert q < parts[q].end as usize && parts[q].end as usize <= end
+            assert q < parts[q].end as usize && parts[q].end as usize <= end by it_ends_inside(
+                parts,
+                p,
+                q
+            )
             ghost o = q
             q = parts[q].end as usize
         }

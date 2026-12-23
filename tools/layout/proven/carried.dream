@@ -1,0 +1,342 @@
+use batch.{Batch, FULL, sealed}
+use change.told
+use insert.{Entry, entered}
+use ledger.{
+    Ledger, held_of, home_of, is_entry_right, is_level_right, is_noted, is_paid, it_is_noted,
+    it_is_paid, its_level_is_right, link_of, list_of, name_at, pitch_of, under, what_is_paid,
+    what_its_level_is
+}
+use moves.{a_link_is_alike, are_kids_alike, is_link_alike, is_list_alike, the_same_is_right}
+use rows.{a_row_stays, is_row_right}
+use sense.{IDS, Sense, is_sensible, it_makes_sense}
+use shape.Shape
+use steps.{a_link_is_like, a_list_is_like, another_name, is_step}
+use store.{BATCHES, Store, is_seat_of}
+use tree.{Tree, is_open}
+use worth.{Font, Head, Seen, Spot, head, is_free, seen, spot}
+use written.a_link_leads_down
+
+pub ghost fn as_seen(e: Entry) -> Seen {
+    Seen {
+        shape: e.shape as i64,
+        name: e.name as i64,
+        link: e.link as i64,
+        long: e.long,
+        deep: e.deep as i64,
+        low: e.low as i64,
+        high: sealed(e.high as i64)
+    }
+}
+
+pub ghost fn lead(open: [bool], e: Entry) -> usize {
+    if (e.shape as usize) < open.len && open[e.shape as usize] { e.link as usize } else { 0 }
+}
+
+@folded
+pub ghost fn is_carried<F: Font>(
+    font: F,
+    shapes: [Shape],
+    store: Store,
+    s: Sense,
+    a: Ledger,
+    at: Spot,
+    pitch: i64,
+    gap: i64,
+    e: Entry,
+    l: usize
+) -> bool {
+    (e.name as usize) < 0x8000_0000 &&
+        l < BATCHES &&
+        (a.stale[e.name as usize] ||
+            l > 0 && a.owed[l] ||
+            is_entry_right(
+                font,
+                shapes,
+                at,
+                as_seen(e),
+                under(store, l),
+                l > 0,
+                pitch,
+                gap,
+                pitch_of(a, l),
+                held_of(s, a, l),
+                a.work[e.name as usize]
+            )) &&
+        (l == 0 ||
+            e.shape == 0 ||
+            a.askew[list_of(s, l)] ||
+            !under(store, l).row ||
+            is_free(under(store, l)) ||
+            is_row_right(
+                shapes,
+                s.kid[list_of(s, l)],
+                a.note,
+                a.home,
+                list_of(s, l) as i64,
+                a.pitch[l],
+                s.size[l],
+                a.held[list_of(s, l)],
+                a.level[list_of(s, l)]
+            ))
+}
+
+ghost fn so_it_is_carried<F: Font>(
+    font: F,
+    shapes: [Shape],
+    store: Store,
+    s: Sense,
+    a: Ledger,
+    at: Spot,
+    pitch: i64,
+    gap: i64,
+    e: Entry,
+    l: usize,
+    id: usize
+)
+    requires e.name < 0x8000_0000 &&
+        l < BATCHES &&
+        id == list_of(s, l) &&
+        (a.stale[e.name as usize] ||
+            l > 0 && a.owed[l] ||
+            is_entry_right(
+                font,
+                shapes,
+                at,
+                as_seen(e),
+                under(store, l),
+                l > 0,
+                pitch,
+                gap,
+                pitch_of(a, l),
+                held_of(s, a, l),
+                a.work[e.name as usize]
+            ))
+    requires l == 0 ||
+        e.shape == 0 ||
+        a.askew[id] ||
+        !under(store, l).row ||
+        is_free(under(store, l)) ||
+        is_row_right(
+            shapes,
+            s.kid[id],
+            a.note,
+            a.home,
+            id as i64,
+            a.pitch[l],
+            s.size[l],
+            a.held[id],
+            a.level[id]
+        )
+    ensures is_carried(font, shapes, store, s, a, at, pitch, gap, e, l)
+{}
+
+pub ghost fn it_is_carried<F: Font>(
+    font: F,
+    shapes: [Shape],
+    t: Tree,
+    s: Sense,
+    a: Ledger,
+    m: usize,
+    i: usize,
+    e: Entry,
+    l: usize
+)
+    requires is_seat_of(t.store, m, i) &&
+        identical(as_seen(e), seen(t.store.batches[m], i)) &&
+        (e.shape as usize) < t.open.len &&
+        e.name < 0x8000_0000 &&
+        is_paid(font, shapes, t.store, t.open, s, a, m, i) &&
+        is_level_right(shapes, t.store, t.open, s, a, m, i) &&
+        l == lead(t.open, e)
+    ensures is_carried(
+        font,
+        shapes,
+        t.store,
+        s,
+        a,
+        spot(t.store.batches[m], m),
+        a.pitch[m],
+        t.store.batches[m].gap as i64,
+        e,
+        l
+    ) && l == link_of(t.store, t.open, m, i)
+{
+    a_link_leads_down(t, m, i)
+    let (g, f) = (as_seen(e), seen(t.store.batches[m], i))
+    assert g.link == f.link && g.shape == f.shape && g.name == f.name
+    assert l == link_of(t.store, t.open, m, i)
+    let v = e.name as usize
+    assert name_at(t.store.batches[m], i) == v
+    what_is_paid(font, shapes, t.store, t.open, s, a, m, i, l, v)
+    if !a.stale[v] && !(l > 0 && a.owed[l]) {
+        the_same_is_right(
+            font,
+            shapes,
+            spot(t.store.batches[m], m),
+            spot(t.store.batches[m], m),
+            f,
+            g,
+            under(t.store, l),
+            under(t.store, l),
+            l > 0,
+            a.pitch[m],
+            t.store.batches[m].gap as i64,
+            pitch_of(a, l),
+            held_of(s, a, l),
+            a.work[v],
+            a.work[v]
+        )
+    }
+    what_its_level_is(shapes, t.store, t.open, s, a, m, i, l, list_of(s, l))
+    so_it_is_carried(
+        font,
+        shapes,
+        t.store,
+        s,
+        a,
+        spot(t.store.batches[m], m),
+        a.pitch[m],
+        t.store.batches[m].gap as i64,
+        e,
+        l,
+        list_of(s, l)
+    )
+}
+
+pub ghost fn it_is_set_down<F: Font>(
+    font: F,
+    shapes: [Shape],
+    b: Store,
+    open: [bool],
+    s: Sense,
+    a: Ledger,
+    m: usize,
+    i: usize,
+    e: Entry,
+    l: usize,
+    at: Spot,
+    pitch: i64,
+    gap: i64
+)
+    requires is_seat_of(b, m, i) &&
+        m < BATCHES &&
+        b.batches[m].count as usize <= FULL &&
+        identical(as_seen(e), seen(b.batches[m], i)) &&
+        l == link_of(b, open, m, i) &&
+        identical(at, spot(b.batches[m], m)) &&
+        pitch == a.pitch[m] &&
+        gap == b.batches[m].gap as i64
+    requires is_carried(font, shapes, b, s, a, at, pitch, gap, e, l) &&
+        identical(a.note[e.name as usize % 0x8000_0000], as_seen(e)) &&
+        a.home[e.name as usize % 0x8000_0000] == home_of(b.batches[m], s, m)
+    ensures is_paid(font, shapes, b, open, s, a, m, i) &&
+        is_level_right(shapes, b, open, s, a, m, i) &&
+        is_noted(b, s, a, m, i)
+{
+    let (g, f) = (as_seen(e), seen(b.batches[m], i))
+    assert g.link == f.link && g.shape == f.shape && g.name == f.name
+    assert name_at(b.batches[m], i) == e.name as usize
+    it_is_paid(font, shapes, b, open, s, a, m, i, l, e.name as usize)
+    its_level_is_right(shapes, b, open, s, a, m, i, l, list_of(s, l))
+    it_is_noted(b, s, a, m, i)
+}
+
+pub ghost fn it_stays_carried<F: Font>(
+    font: F,
+    shapes: [Shape],
+    tr: Tree,
+    b: Store,
+    s: Sense,
+    t: Sense,
+    x: Ledger,
+    y: Ledger,
+    n: usize,
+    id: i64,
+    z: i64,
+    at: Spot,
+    pitch: i64,
+    gap: i64,
+    e: Entry,
+    l: usize
+)
+    requires is_step(tr.store, b, s, t, x, y, n, id, z) &&
+        is_sensible(s) &&
+        is_carried(font, shapes, tr.store, s, x, at, pitch, gap, e, l) &&
+        (n < BATCHES implies y.owed[n])
+    requires e.name as i64 != z ||
+        y.stale[e.name as usize % 0x8000_0000] == x.stale[e.name as usize % 0x8000_0000] &&
+            identical(y.work[e.name as usize % 0x8000_0000], x.work[e.name as usize % 0x8000_0000])
+    requires l > 0 implies
+        l < tr.store.batches.len &&
+            tr.store.batches[l].count > 0 &&
+            s.list[l] >= 0 &&
+            (l == n implies s.list[l] == id) &&
+            l < b.batches.len &&
+            (0 <= id && id < IDS as i64 && s.list[l] == id implies
+                y.askew[id as usize] || !b.batches[l].row)
+    requires 0 <= z && z < 0x8000_0000 implies x.home[z as usize] == -1 || x.home[z as usize] == id
+    ensures is_carried(font, shapes, b, t, y, at, pitch, gap, e, l)
+{
+    let v = e.name as usize
+    if l > 0 {
+        a_link_is_like(tr.store, b, s, t, x, y, n, id, z, l)
+        a_list_is_like(tr.store, b, s, t, x, y, n, id, z, l)
+        it_makes_sense(s, l)
+    }
+    if v as i64 != z { another_name(tr.store, s, x, y, n, id, z, v) }
+    if !y.stale[v] && !(l > 0 && y.owed[l]) {
+        assert pitch_of(y, l) == pitch_of(x, l) &&
+            held_of(t, y, l) == held_of(s, x, l) &&
+            identical(under(b, l), under(tr.store, l))
+        the_same_is_right(
+            font,
+            shapes,
+            at,
+            at,
+            as_seen(e),
+            as_seen(e),
+            under(tr.store, l),
+            under(b, l),
+            l > 0,
+            pitch,
+            gap,
+            pitch_of(x, l),
+            held_of(s, x, l),
+            x.work[v],
+            y.work[v]
+        )
+    }
+    if l > 0 &&
+        e.shape != 0 &&
+        !y.askew[list_of(t, l)] &&
+        under(b, l).row &&
+        !is_free(under(b, l))
+    {
+        let d = list_of(s, l)
+        assert is_row_right(
+            shapes,
+            s.kid[d],
+            x.note,
+            x.home,
+            d as i64,
+            x.pitch[l],
+            s.size[l],
+            x.held[d],
+            x.level[d]
+        )
+        a_row_stays(
+            shapes,
+            shapes,
+            s.kid[d],
+            x.note,
+            y.note,
+            x.home,
+            y.home,
+            d as i64,
+            x.pitch[l],
+            s.size[l],
+            x.held[d],
+            x.level[d]
+        )
+    }
+}

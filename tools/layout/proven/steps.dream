@@ -1,0 +1,343 @@
+use batch.{Batch, FULL, LINK, NAME, SHAPE}
+use change.told
+use ledger.{
+    Ledger, Work, a_run_is_noted, held_of, home_of, is_entry_right, is_level_right, is_noted,
+    is_paid, it_is_noted, it_is_paid, link_of, list_of, name_at, pitch_of, under, what_is_noted
+}
+use moves.{
+    a_link_is_alike, are_kids_alike, is_link_alike, is_list_alike, is_twin, is_work_alike,
+    it_stays_level, it_stays_paid
+}
+use rows.is_like
+use sense.{IDS, Sense, is_resized, is_sensible, it_makes_sense}
+use shape.Shape
+use store.{BATCHES, Store, is_seat_of}
+use tree.{Tree, is_open}
+use worth.{Font, Seen, head, is_free, seen, spot}
+use written.a_link_leads_down
+
+@folded
+pub ghost fn is_same_sense(a: Store, s: Sense, t: Sense, id: i64) -> bool {
+    (forall v in 0..a.batches.len: v < BATCHES && a.batches[v].count > 0 implies
+            t.list[v] == s.list[v] && (s.list[v] != id implies t.size[v] == s.size[v])) &&
+        forall d in 0..0x4000_0000_0000_0000: d as i64 != id &&
+            (exists v in 0..a.batches.len: v < BATCHES &&
+                a.batches[v].count > 0 &&
+                s.list[v] == d as i64) implies t.kid[d] == s.kid[d]
+}
+
+@folded
+pub ghost fn is_same_ledger(
+    a: Store,
+    s: Sense,
+    x: Ledger,
+    y: Ledger,
+    n: usize,
+    id: i64,
+    z: i64
+) -> bool {
+    (forall v in 0..a.batches.len: v < BATCHES && a.batches[v].count > 0 implies
+            y.pitch[v] == x.pitch[v] &&
+                (v == n || y.owed[v] == x.owed[v]) &&
+                (0 <= s.list[v] && s.list[v] < IDS as i64 implies
+                    y.held[s.list[v] as usize] == x.held[s.list[v] as usize] &&
+                        y.level[s.list[v] as usize] == x.level[s.list[v] as usize] &&
+                        y.line[s.list[v] as usize] == x.line[s.list[v] as usize] &&
+                        (s.list[v] != id implies
+                            y.askew[s.list[v] as usize] == x.askew[s.list[v] as usize]))) &&
+        forall v in 0..0x8000_0000: v as i64 != z implies
+            y.stale[v] == x.stale[v] &&
+                identical(y.work[v], x.work[v]) &&
+                identical(y.note[v], x.note[v]) &&
+                y.home[v] == x.home[v]
+}
+
+@folded
+pub ghost fn is_same_store(a: Store, b: Store, n: usize) -> bool {
+    a.batches.len <= b.batches.len &&
+        b.batches.len <= BATCHES &&
+        forall v in 0..a.batches.len: v != n && a.batches[v].count > 0 implies
+            identical(head(b.batches[v]), head(a.batches[v]))
+}
+
+pub ghost fn is_step(
+    a: Store,
+    b: Store,
+    s: Sense,
+    t: Sense,
+    x: Ledger,
+    y: Ledger,
+    n: usize,
+    id: i64,
+    z: i64
+) -> bool {
+    is_same_store(a, b, n) && is_same_sense(a, s, t, id) && is_same_ledger(a, s, x, y, n, id, z)
+}
+
+pub ghost fn another_name(
+    a: Store,
+    s: Sense,
+    x: Ledger,
+    y: Ledger,
+    n: usize,
+    id: i64,
+    z: i64,
+    v: usize
+)
+    requires is_same_ledger(a, s, x, y, n, id, z) && v < 0x8000_0000 && v as i64 != z
+    ensures y.stale[v] == x.stale[v] &&
+        identical(y.work[v], x.work[v]) &&
+        identical(y.note[v], x.note[v]) &&
+        y.home[v] == x.home[v]
+{}
+
+ghost fn a_name_is_like(
+    a: Store,
+    s: Sense,
+    x: Ledger,
+    y: Ledger,
+    n: usize,
+    id: i64,
+    z: i64,
+    other: i64
+)
+    requires is_same_ledger(a, s, x, y, n, id, z) &&
+        (0 <= z && z < 0x8000_0000 implies x.home[z as usize] != other)
+    ensures are_kids_alike(x, y, other)
+{}
+
+pub ghost fn a_link_is_like(
+    a: Store,
+    b: Store,
+    s: Sense,
+    t: Sense,
+    x: Ledger,
+    y: Ledger,
+    n: usize,
+    id: i64,
+    z: i64,
+    l: usize
+)
+    requires is_step(a, b, s, t, x, y, n, id, z) &&
+        is_sensible(s) &&
+        0 < l &&
+        l < a.batches.len &&
+        l < BATCHES &&
+        a.batches[l].count > 0 &&
+        s.list[l] >= 0 &&
+        (l == n implies y.owed[n])
+    ensures is_link_alike(a, b, s, t, x, y, l)
+{
+    it_makes_sense(s, l)
+    if l != n {
+        assert identical(under(b, l), head(b.batches[l])) &&
+            identical(under(a, l), head(a.batches[l]))
+    }
+}
+
+pub ghost fn a_list_is_like(
+    a: Store,
+    b: Store,
+    s: Sense,
+    t: Sense,
+    x: Ledger,
+    y: Ledger,
+    n: usize,
+    id: i64,
+    z: i64,
+    l: usize
+)
+    requires is_step(a, b, s, t, x, y, n, id, z) &&
+        is_sensible(s) &&
+        0 < l &&
+        l < a.batches.len &&
+        l < BATCHES &&
+        a.batches[l].count > 0 &&
+        s.list[l] >= 0
+    requires (l == n implies s.list[l] == id) &&
+        (0 <= id && id < IDS as i64 && s.list[l] == id implies
+            y.askew[id as usize] || !b.batches[l].row) &&
+        (0 <= z && z < 0x8000_0000 implies x.home[z as usize] == -1 || x.home[z as usize] == id)
+    ensures is_list_alike(a, b, s, t, x, y, l)
+{
+    it_makes_sense(s, l)
+    if s.list[l] != id {
+        assert identical(under(b, l), head(b.batches[l])) &&
+            identical(under(a, l), head(a.batches[l]))
+        a_name_is_like(a, s, x, y, n, id, z, s.list[l])
+        assert t.kid[s.list[l] as usize] == s.kid[s.list[l] as usize]
+    }
+}
+
+ghost fn it_is_noted_there(
+    a: Store,
+    b: Store,
+    s: Sense,
+    t: Sense,
+    x: Ledger,
+    y: Ledger,
+    n: usize,
+    id: i64,
+    z: i64,
+    m: usize,
+    i: usize,
+    p: usize,
+    q: usize
+)
+    requires is_same_ledger(a, s, x, y, n, id, z) &&
+        m < a.batches.len &&
+        m < BATCHES &&
+        p < b.batches.len &&
+        p < BATCHES &&
+        i < 64 &&
+        q < 64 &&
+        is_twin(a, m, i, b, p, q) &&
+        is_noted(a, s, x, m, i) &&
+        home_of(b.batches[p], t, p) == home_of(a.batches[m], s, m)
+    requires if a.batches[m].count as usize <= FULL {
+        b.batches[p].count as usize <= FULL && name_at(a.batches[m], i) as i64 != z
+    } else {
+        b.batches[p].count == a.batches[m].count &&
+            b.batches[p].name == a.batches[m].name &&
+            i == q &&
+            (z < a.batches[m].name as i64 ||
+                z >= a.batches[m].name as i64 + a.batches[m].count as i64)
+    }
+    ensures is_noted(b, t, y, p, q)
+{
+    what_is_noted(a, s, x, m, i)
+    let (e, f) = (seen(a.batches[m], i), seen(b.batches[p], q))
+    assert e.name == f.name
+    if a.batches[m].count as usize <= FULL {
+        it_is_noted(b, t, y, p, q)
+    } else {
+        a_run_is_noted(b, t, y, p, q)
+    }
+}
+
+pub ghost fn it_moves<F: Font>(
+    font: F,
+    shapes: [Shape],
+    tr: Tree,
+    b: Store,
+    s: Sense,
+    t: Sense,
+    x: Ledger,
+    y: Ledger,
+    n: usize,
+    id: i64,
+    z: i64,
+    m: usize,
+    i: usize,
+    p: usize,
+    q: usize
+)
+    requires is_step(tr.store, b, s, t, x, y, n, id, z) &&
+        is_sensible(s) &&
+        is_seat_of(tr.store, m, i) &&
+        p < b.batches.len &&
+        q < 64 &&
+        is_twin(tr.store, m, i, b, p, q) &&
+        is_paid(font, shapes, tr.store, tr.open, s, x, m, i) &&
+        is_level_right(shapes, tr.store, tr.open, s, x, m, i) &&
+        is_noted(tr.store, s, x, m, i)
+    requires (n < BATCHES implies y.owed[n]) &&
+        (forall v in 0..tr.store.batches.len: tr.store.batches[v].count > 0 implies
+            s.list[v] >= 0) &&
+        (n < BATCHES && n < tr.store.batches.len && tr.store.batches[n].count > 0 implies
+            s.list[n] == id)
+    requires 0 <= id &&
+        id < IDS as i64 &&
+        (y.askew[id as usize] ||
+            forall v in 0..tr.store.batches.len: tr.store.batches[v].count > 0 &&
+                    s.list[v] == id implies !b.batches[v].row) &&
+        (0 <= z && z < 0x8000_0000 implies x.home[z as usize] == -1 || x.home[z as usize] == id)
+    requires y.pitch[p] == x.pitch[m] &&
+        home_of(b.batches[p], t, p) == home_of(tr.store.batches[m], s, m)
+    requires if tr.store.batches[m].count as usize <= FULL {
+        b.batches[p].count as usize <= FULL && name_at(tr.store.batches[m], i) as i64 != z
+    } else {
+        b.batches[p].count == tr.store.batches[m].count &&
+            b.batches[p].name == tr.store.batches[m].name &&
+            i == q &&
+            (z < tr.store.batches[m].name as i64 ||
+                z >= tr.store.batches[m].name as i64 + tr.store.batches[m].count as i64)
+    }
+    ensures is_paid(font, shapes, b, tr.open, t, y, p, q) &&
+        is_level_right(shapes, b, tr.open, t, y, p, q) &&
+        is_noted(b, t, y, p, q)
+{
+    let l = link_of(tr.store, tr.open, m, i)
+    a_link_leads_down(tr, m, i)
+    a_link_is_alike(tr.store, b, tr.open, m, i, p, q)
+    if l > 0 {
+        a_link_is_like(tr.store, b, s, t, x, y, n, id, z, l)
+        a_list_is_like(tr.store, b, s, t, x, y, n, id, z, l)
+    }
+    it_stays_paid(font, shapes, tr.store, b, tr.open, s, t, x, y, m, i, p, q)
+    it_stays_level(shapes, shapes, tr.store, b, tr.open, tr.open, s, t, x, y, m, i, p, q)
+    it_is_noted_there(tr.store, b, s, t, x, y, n, id, z, m, i, p, q)
+}
+
+pub ghost fn is_marked(x: Ledger, y: Ledger, n: usize, id: usize, z: usize, home: i64) -> bool
+    requires n < BATCHES && id < IDS && z < 0x8000_0000
+{
+    y.held == x.held &&
+        y.level == x.level &&
+        y.line == x.line &&
+        y.pitch == x.pitch &&
+        identical(y.work, x.work) &&
+        (forall v in 0..0x8000_0000: v != z implies identical(y.note[v], x.note[v])) &&
+        y.stale == x.stale &&
+        y.owed[n] &&
+        (forall v in 0..0x01ff_0000: v != n implies y.owed[v] == x.owed[v]) &&
+        y.askew[id] == (x.askew[id] || x.line[id]) &&
+        (forall d in 0..0x4000_0000_0000_0000: d != id implies y.askew[d] == x.askew[d]) &&
+        y.home[z] == home &&
+        forall v in 0..0x8000_0000: v != z implies y.home[v] == x.home[v]
+}
+
+pub ghost fn a_mark_is_a_step(
+    a: Store,
+    b: Store,
+    s: Sense,
+    t: Sense,
+    x: Ledger,
+    y: Ledger,
+    n: usize,
+    id: usize,
+    z: usize,
+    home: i64
+)
+    requires n < BATCHES &&
+        id < IDS &&
+        z < 0x8000_0000 &&
+        is_marked(x, y, n, id, z, home) &&
+        a.batches.len <= b.batches.len &&
+        b.batches.len <= BATCHES &&
+        is_same_sense(a, s, t, id as i64) &&
+        forall v in 0..a.batches.len: v != n && a.batches[v].count > 0 implies
+            identical(head(b.batches[v]), head(a.batches[v]))
+    ensures is_step(a, b, s, t, x, y, n, id as i64, z as i64)
+{}
+
+pub ghost fn a_size_changed(a: Store, s: Sense, t: Sense, n: usize, base: i64, size: i64, id: usize)
+    requires n < BATCHES && id < IDS && is_resized(s, t, n, base, size) && s.list[n] == id as i64
+    ensures is_same_sense(a, s, t, id as i64)
+{}
+
+pub ghost fn so_it_is_marked(x: Ledger, y: Ledger, n: usize, id: usize, z: usize, home: i64)
+    requires n < BATCHES && id < IDS && z < 0x8000_0000 && -1 <= home && home < IDS as i64
+    requires y.owed[n] && forall v in 0..0x01ff_0000: v != n implies y.owed[v] == x.owed[v]
+    requires y.askew[id] == (x.askew[id] || x.line[id])
+    requires forall d in 0..0x4000_0000_0000_0000: d != id implies y.askew[d] == x.askew[d]
+    requires y.home[z] == home && forall v in 0..0x8000_0000: v != z implies y.home[v] == x.home[v]
+    requires forall v in 0..0x8000_0000: v != z implies identical(y.note[v], x.note[v])
+    requires y.held == x.held &&
+        y.level == x.level &&
+        y.line == x.line &&
+        y.pitch == x.pitch &&
+        y.stale == x.stale &&
+        identical(y.work, x.work)
+    ensures is_marked(x, y, n, id, z, home)
+{}

@@ -1,0 +1,233 @@
+use grown.NARROW
+use look.{LIMIT, Span, within}
+use shape.Shape
+use worth.{Seen, allows, lies_along}
+
+pub ghost fn stretch(size: i64, s: Span, t: i64) -> i64 {
+    within(s.least as i64, s.most as i64, size + s.pull as i64 * t)
+}
+
+pub ghost fn takes_up(shapes: [Shape], e: Seen, row: bool, t: i64) -> i64 {
+    if 0 < e.shape && e.shape < shapes.len as i64 {
+        stretch(e.long, lies_along(shapes[e.shape as usize], row), t)
+    } else {
+        0
+    }
+}
+
+pub ghost fn noted(note: [Seen; 0x8000_0000], x: i64) -> Seen {
+    if 0 <= x && x < 0x8000_0000 {
+        note[x as usize]
+    } else {
+        Seen { shape: 0, name: 0, link: 0, long: 0, deep: 0, low: 0, high: 0 }
+    }
+}
+
+pub ghost fn taken(
+    shapes: [Shape],
+    kid: [i64; 0x0800_0000_0000_0000],
+    note: [Seen; 0x8000_0000],
+    row: bool,
+    gap: i64,
+    t: i64,
+    n: i64
+) -> i64 {
+    if n <= 0 || n > 0x0800_0000_0000_0000 {
+        0
+    } else {
+        taken(shapes, kid, note, row, gap, t, n - 1) +
+            takes_up(shapes, noted(note, kid[n as usize - 1]), row, t) +
+            gap
+    }
+}
+
+pub ghost fn is_level(
+    shapes: [Shape],
+    kid: [i64; 0x0800_0000_0000_0000],
+    note: [Seen; 0x8000_0000],
+    row: bool,
+    gap: i64,
+    n: i64,
+    room: i64,
+    t: i64
+) -> bool {
+    NARROW <= t &&
+        t <= LIMIT &&
+        (t == NARROW || taken(shapes, kid, note, row, gap, t, n) - gap <= room) &&
+        (t == LIMIT || taken(shapes, kid, note, row, gap, t + 1, n) - gap > room)
+}
+
+@folded
+pub ghost fn is_row_right(
+    shapes: [Shape],
+    kid: [i64; 0x0800_0000_0000_0000],
+    note: [Seen; 0x8000_0000],
+    home: [i64; 0x8000_0000],
+    id: i64,
+    gap: i64,
+    n: i64,
+    held: i64,
+    t: i64
+) -> bool {
+    is_level(shapes, kid, note, true, gap, n, held, t) &&
+        forall i in 0..0x0800_0000_0000_0000: i as i64 < n implies
+            is_seated(shapes, kid[i], note, home, id, t)
+}
+
+@folded
+pub ghost fn is_seated(
+    shapes: [Shape],
+    x: i64,
+    note: [Seen; 0x8000_0000],
+    home: [i64; 0x8000_0000],
+    id: i64,
+    t: i64
+) -> bool {
+    0 <= x &&
+        x < 0x8000_0000 &&
+        home[x as usize] == id &&
+        0 < note[x as usize].shape &&
+        note[x as usize].shape < shapes.len as i64 &&
+        allows(
+            note[x as usize].low,
+            note[x as usize].high,
+            takes_up(shapes, note[x as usize], true, t)
+        )
+}
+
+ghost fn it_takes_the_same(shapes: [Shape], now: [Shape], e: Seen, f: Seen, row: bool, t: i64)
+    requires shapes.len <= now.len &&
+        (forall s in 0..shapes.len: identical(now[s], shapes[s])) &&
+        e.shape < shapes.len as i64 &&
+        e.shape == f.shape &&
+        e.long == f.long
+    ensures takes_up(now, f, row, t) == takes_up(shapes, e, row, t)
+{}
+
+pub ghost fn the_same_is_taken(
+    shapes: [Shape],
+    now: [Shape],
+    kid: [i64; 0x0800_0000_0000_0000],
+    a: [Seen; 0x8000_0000],
+    b: [Seen; 0x8000_0000],
+    row: bool,
+    gap: i64,
+    t: i64,
+    n: i64
+)
+    requires n <= 0x0800_0000_0000_0000
+    requires shapes.len <= now.len && forall s in 0..shapes.len: identical(now[s], shapes[s])
+    requires forall i in 0..0x0800_0000_0000_0000: i as i64 < n implies
+        noted(a, kid[i]).shape < shapes.len as i64 &&
+            noted(b, kid[i]).shape == noted(a, kid[i]).shape &&
+            noted(b, kid[i]).long == noted(a, kid[i]).long
+    ensures taken(now, kid, b, row, gap, t, n) == taken(shapes, kid, a, row, gap, t, n)
+{
+    if n > 0 {
+        the_same_is_taken(shapes, now, kid, a, b, row, gap, t, n - 1)
+        let x = kid[n as usize - 1]
+        assert takes_up(now, noted(b, x), row, t) ==
+            takes_up(shapes, noted(a, x), row, t) by it_takes_the_same(
+                shapes,
+                now,
+                noted(a, x),
+                noted(b, x),
+                row,
+                t
+            )
+    }
+}
+
+pub ghost fn is_like(e: Seen, f: Seen) -> bool {
+    e.shape == f.shape && e.long == f.long && e.low == f.low && e.high == f.high
+}
+
+pub ghost fn a_row_stays(
+    shapes: [Shape],
+    now: [Shape],
+    kid: [i64; 0x0800_0000_0000_0000],
+    a: [Seen; 0x8000_0000],
+    b: [Seen; 0x8000_0000],
+    home: [i64; 0x8000_0000],
+    still: [i64; 0x8000_0000],
+    id: i64,
+    gap: i64,
+    n: i64,
+    held: i64,
+    t: i64
+)
+    requires is_row_right(shapes, kid, a, home, id, gap, n, held, t) && n <= 0x0800_0000_0000_0000
+    requires shapes.len <= now.len && forall s in 0..shapes.len: identical(now[s], shapes[s])
+    requires forall y in 0..0x8000_0000: home[y] == id implies still[y] == id && is_like(a[y], b[y])
+    ensures is_row_right(now, kid, b, still, id, gap, n, held, t)
+{
+    assert forall i in 0..0x0800_0000_0000_0000: i as i64 < n implies
+        is_seated(now, kid[i], b, still, id, t) && it_is_alike(shapes, a, b, kid[i]) by a_kid_stays(
+            shapes,
+            now,
+            a,
+            b,
+            home,
+            still,
+            id,
+            t,
+            kid[i]
+        )
+    assert taken(now, kid, b, true, gap, t, n) ==
+        taken(shapes, kid, a, true, gap, t, n) by the_same_is_taken(
+            shapes,
+            now,
+            kid,
+            a,
+            b,
+            true,
+            gap,
+            t,
+            n
+        )
+    assert taken(now, kid, b, true, gap, t + 1, n) ==
+        taken(shapes, kid, a, true, gap, t + 1, n) by the_same_is_taken(
+            shapes,
+            now,
+            kid,
+            a,
+            b,
+            true,
+            gap,
+            t + 1,
+            n
+        )
+}
+
+ghost fn it_is_alike(
+    shapes: [Shape],
+    a: [Seen; 0x8000_0000],
+    b: [Seen; 0x8000_0000],
+    x: i64
+) -> bool {
+    noted(a, x).shape < shapes.len as i64 &&
+        noted(b, x).shape == noted(a, x).shape &&
+        noted(b, x).long == noted(a, x).long
+}
+
+ghost fn a_kid_stays(
+    shapes: [Shape],
+    now: [Shape],
+    a: [Seen; 0x8000_0000],
+    b: [Seen; 0x8000_0000],
+    home: [i64; 0x8000_0000],
+    still: [i64; 0x8000_0000],
+    id: i64,
+    t: i64,
+    x: i64
+)
+    requires shapes.len <= now.len && forall s in 0..shapes.len: identical(now[s], shapes[s])
+    requires forall y in 0..0x8000_0000: home[y] == id implies still[y] == id && is_like(a[y], b[y])
+    ensures is_seated(shapes, x, a, home, id, t) implies
+        is_seated(now, x, b, still, id, t) && it_is_alike(shapes, a, b, x)
+{
+    if is_seated(shapes, x, a, home, id, t) {
+        assert home[x as usize] == id && is_like(a[x as usize], b[x as usize])
+        it_takes_the_same(shapes, now, a[x as usize], b[x as usize], true, t)
+    }
+}

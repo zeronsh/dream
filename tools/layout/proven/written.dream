@@ -1,0 +1,207 @@
+use batch.{Batch, FULL, LINK, NAME, SHAPE}
+use change.told
+use ledger.{
+    Ledger, Work, held_of, home_of, is_entry_right, is_level_right, is_noted, is_paid, it_is_noted,
+    it_is_paid, a_run_is_noted, link_of, list_of, name_at, pitch_of, renamed, under, what_is_noted
+}
+use moves.{
+    a_link_is_alike, are_kids_alike, is_link_alike, is_list_alike, is_twin, is_work_alike,
+    it_stays_level, it_stays_paid, the_same_is_right
+}
+use rows.is_like
+use sense.{IDS, Sense, is_sensible, it_makes_sense}
+use shape.Shape
+use store.{BATCHES, Store, is_seat_of, only_batch}
+use tree.{Tree, is_open, is_holding, is_right_name, is_right_seat}
+use values.only_values
+use worth.{Font, Head, Seen, Spot, head, is_free, seen, spot}
+
+pub ghost fn is_written(x: Ledger, y: Ledger, n: usize, z: usize, id: usize) -> bool
+    requires n < BATCHES && z < 0x8000_0000 && id < IDS
+{
+    y.line == x.line &&
+        y.held == x.held &&
+        y.level == x.level &&
+        y.pitch == x.pitch &&
+        y.home == x.home &&
+        !y.stale[z] &&
+        (forall v in 0..0x8000_0000: v != z implies
+            y.stale[v] == x.stale[v] &&
+                identical(y.work[v], x.work[v]) &&
+                identical(y.note[v], x.note[v])) &&
+        (forall v in 0..0x01ff_0000: v != n implies y.owed[v] == x.owed[v]) &&
+        (x.owed[n] implies y.owed[n]) &&
+        (x.askew[id] implies y.askew[id]) &&
+        forall v in 0..0x4000_0000_0000_0000: v != id implies y.askew[v] == x.askew[v]
+}
+
+pub ghost fn a_link_leads_down(t: Tree, m: usize, i: usize)
+    requires is_seat_of(t.store, m, i)
+    ensures is_open(t.open, t.store.batches[m], i) implies
+        0 < told(t.store.batches[m], LINK, i) &&
+            told(t.store.batches[m], LINK, i) < t.store.batches.len as i64 &&
+            told(t.store.batches[m], LINK, i) != m as i64
+    ensures link_of(t.store, t.open, m, i) != m || m == 0
+    ensures link_of(t.store, t.open, m, i) < BATCHES &&
+        link_of(t.store, t.open, m, i) < t.store.batches.len
+    ensures link_of(t.store, t.open, m, i) > 0 implies
+        t.store.batches[link_of(t.store, t.open, m, i)].count > 0
+{
+    assert is_right_seat(t.store, t.open, t.level, t.depth, t.loose, m, i)
+}
+
+pub ghost fn no_two_names(t: Tree, n: usize, j: usize, m: usize, i: usize)
+    requires is_seat_of(t.store, n, j) &&
+        t.store.batches[n].count as usize <= FULL &&
+        is_seat_of(t.store, m, i) &&
+        (m != n || i != j)
+    ensures name_at(t.store.batches[m], i) != name_at(t.store.batches[n], j)
+    ensures t.store.batches[m].count as usize > FULL implies
+        name_at(t.store.batches[n], j) < t.store.batches[m].name as usize ||
+            name_at(t.store.batches[n], j) >=
+                t.store.batches[m].name as usize + t.store.batches[m].count as usize
+{
+    assert is_right_name(t.store.batches[n], t.names, t.out, n, j)
+    assert is_right_name(t.store.batches[m], t.names, t.out, m, i)
+    let z = name_at(t.store.batches[n], j)
+    assert t.names.seat[z] == 64 * n as i64 + j as i64 && t.names.seat[z] / 64 == n as i64
+}
+
+ghost fn the_kids_are_alike(x: Ledger, y: Ledger, n: usize, z: usize, id: usize, other: i64)
+    requires n < BATCHES &&
+        z < 0x8000_0000 &&
+        id < IDS &&
+        is_written(x, y, n, z, id) &&
+        (x.home[z] != other || is_like(x.note[z], y.note[z]))
+    ensures are_kids_alike(x, y, other)
+{}
+
+ghost fn below_it(a: Store, b: Store, n: usize, l: usize)
+    requires only_batch(a, b, n) && n < a.batches.len
+    ensures l != n || l == 0 implies identical(under(b, l), under(a, l))
+    ensures n > 0 && l == n implies
+        identical(under(b, n), head(b.batches[n])) && identical(under(a, n), head(a.batches[n]))
+{
+    if 0 < l && l < a.batches.len && l != n { assert identical(b.batches[l], a.batches[l]) }
+}
+
+pub ghost fn when_it_is_written<F: Font>(
+    font: F,
+    shapes: [Shape],
+    t: Tree,
+    b: Store,
+    s: Sense,
+    x: Ledger,
+    y: Ledger,
+    n: usize,
+    j: usize,
+    z: usize,
+    id: usize,
+    k: usize,
+    e: Seen,
+    w: Work,
+    m: usize,
+    i: usize
+)
+    requires is_sensible(s) &&
+        is_seat_of(t.store, n, j) &&
+        t.store.batches[n].count as usize <= FULL &&
+        n < BATCHES &&
+        only_batch(t.store, b, n) &&
+        only_values(t.store.batches[n], b.batches[n], j)
+    requires z == name_at(t.store.batches[n], j) &&
+        id == list_of(s, n) &&
+        is_written(x, y, n, z, id) &&
+        identical(y.note[z], seen(b.batches[n], j)) &&
+        y.home[z] == home_of(t.store.batches[n], s, n)
+    requires y.askew[id] ||
+        !t.store.batches[n].row ||
+        is_like(x.note[z], y.note[z]) &&
+            b.batches[n].low == t.store.batches[n].low &&
+            b.batches[n].high == t.store.batches[n].high
+    requires y.owed[n] || identical(head(b.batches[n]), head(t.store.batches[n]))
+    requires k == link_of(t.store, t.open, n, j)
+    requires identical(e, seen(b.batches[n], j)) &&
+        identical(w, y.work[z]) &&
+        is_entry_right(
+            font,
+            shapes,
+            spot(t.store.batches[n], n),
+            e,
+            under(t.store, k),
+            k > 0,
+            x.pitch[n],
+            t.store.batches[n].gap as i64,
+            pitch_of(x, k),
+            held_of(s, x, k),
+            w
+        )
+    requires m < b.batches.len &&
+        i < 64 &&
+        is_seat_of(b, m, i) &&
+        forall v in 0..t.store.batches.len: t.store.batches[v].count > 0 implies s.list[v] >= 0
+    requires is_seat_of(t.store, m, i) implies
+        is_paid(font, shapes, t.store, t.open, s, x, m, i) &&
+            is_level_right(shapes, t.store, t.open, s, x, m, i) &&
+            is_noted(t.store, s, x, m, i)
+    ensures is_paid(font, shapes, b, t.open, s, y, m, i) &&
+        is_level_right(shapes, b, t.open, s, y, m, i) &&
+        is_noted(b, s, y, m, i)
+{
+    let l = link_of(t.store, t.open, m, i)
+    assert is_seat_of(t.store, m, i)
+    a_link_leads_down(t, m, i)
+    assert told(b.batches[m], SHAPE, i) == told(t.store.batches[m], SHAPE, i) &&
+        told(b.batches[m], LINK, i) == told(t.store.batches[m], LINK, i) &&
+        told(b.batches[m], NAME, i) == told(t.store.batches[m], NAME, i)
+    assert link_of(b, t.open, m, i) == l &&
+        name_at(b.batches[m], i) == name_at(t.store.batches[m], i)
+    below_it(t.store, b, n, l)
+    assert l != n implies y.owed[l] == x.owed[l]
+    assert is_link_alike(t.store, b, s, s, x, y, l)
+    it_makes_sense(s, n)
+    it_makes_sense(s, l)
+    if l > 0 && !y.askew[list_of(s, l)] && under(b, l).row {
+        assert s.list[l] >= 0
+        assert list_of(s, l) as i64 == s.list[l]
+        if s.list[l] == s.list[n] { assert list_of(s, l) == id }
+        the_kids_are_alike(x, y, n, z, id, s.list[l])
+        assert l == n implies t.store.batches[n].row
+    }
+    it_stays_level(shapes, shapes, t.store, b, t.open, t.open, s, s, x, y, m, i, m, i)
+    if m == n && i == j {
+        assert l == k && identical(under(b, k), under(t.store, k))
+        assert identical(spot(b.batches[n], n), spot(t.store.batches[n], n)) &&
+            pitch_of(y, k) == pitch_of(x, k) &&
+            held_of(s, y, k) == held_of(s, x, k)
+        the_same_is_right(
+            font,
+            shapes,
+            spot(t.store.batches[n], n),
+            spot(b.batches[n], n),
+            e,
+            seen(b.batches[n], j),
+            under(t.store, k),
+            under(b, k),
+            k > 0,
+            x.pitch[n],
+            t.store.batches[n].gap as i64,
+            pitch_of(x, k),
+            held_of(s, x, k),
+            w,
+            y.work[z]
+        )
+        it_is_paid(font, shapes, b, t.open, s, y, m, i, k, z)
+        it_is_noted(b, s, y, m, i)
+    } else {
+        no_two_names(t, n, j, m, i)
+        assert identical(seen(b.batches[m], i), seen(t.store.batches[m], i))
+        it_stays_paid(font, shapes, t.store, b, t.open, s, s, x, y, m, i, m, i)
+        what_is_noted(t.store, s, x, m, i)
+        if t.store.batches[m].count as usize <= FULL {
+            it_is_noted(b, s, y, m, i)
+        } else {
+            a_run_is_noted(b, s, y, m, i)
+        }
+    }
+}

@@ -372,6 +372,7 @@ fn a_step(parts: [Part], wide: bool, zero: [i64], u: usize, c: usize, l: Line) -
                 p,
                 q
             )
+        assert q <= PARTS && 0 <= zero[q] && zero[q] <= LIMIT && sum <= PARTS as i64 * LIMIT
         sum += zero[q]
         if q != c { top = max(top, zero[q]) }
         kids += 1
@@ -391,10 +392,15 @@ fn a_step(parts: [Part], wide: bool, zero: [i64], u: usize, c: usize, l: Line) -
     )
     let s = span(parts[u].look, wide)
     let line = is_line(parts[u].look, wide)
+    assert zero[c] <= sum by one_of_all(parts, zero, u, c, parts.len)
+    assert 0 <= sum &&
+        sum <= PARTS as i64 * LIMIT &&
+        0 <= kids &&
+        kids <= PARTS as i64 &&
+        0 <= zero[c]
     let add = frame(parts[u].look) +
         if line { sum - zero[c] + max(0, kids - 1) * parts[u].look.gap as i64 } else { 0 }
     assert add == added(parts, wide, zero, u, c)
-    assert zero[c] <= sum by one_of_all(parts, zero, u, c, parts.len)
     assert 0 <= add && add <= STEP
     assert STEP * (PARTS - c) as i64 + STEP <= STEP * (PARTS - u) as i64
     let last = Line { add: add, least: s.least as i64, most: s.most as i64 }

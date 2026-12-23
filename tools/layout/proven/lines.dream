@@ -24,7 +24,9 @@ impl Line {
 
     pub fn then(self, next: Line) -> Line
         requires -FAR <= self.add + next.add && self.add + next.add <= FAR
-        ensures result.add == self.add + next.add
+        ensures result.add == self.add + next.add &&
+            result.least == next.of(self.least) &&
+            result.most == next.of(self.most)
         ensures forall x in -2 * FAR..2 * FAR + 1: result.of(x) == next.of(self.of(x))
     {
         Line { add: self.add + next.add, least: next.of(self.least), most: next.of(self.most) }
@@ -59,3 +61,5 @@ pub fn always(v: i64) -> Line
 {
     Line { add: 0, least: v, most: v }
 }
+
+pub ghost fn on_line(l: Line, x: i64) -> i64 { max(l.least, min(x + l.add, l.most)) }

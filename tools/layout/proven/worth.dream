@@ -1,0 +1,323 @@
+use batch.{Batch, DEEP, FULL, HIGH, LINK, LONG, LOW, MOST, NAME, SHAPE, sealed}
+use change.told
+use grown.is_grown
+use lines.{FAR, on_line}
+use look.{Holds, LIMIT, Span, frame, within}
+use parts.{MUCH, all_sizes, is_natural}
+use shape.{NO_PART, Shape, is_filled}
+
+pub trait Font {
+    ghost fn wide_of(self, text: i64, hole: usize) -> i64
+    ghost fn tall_of(self, text: i64, hole: usize, room: i64) -> i64
+
+    fn wide(self, text: u32, hole: usize) -> i64
+        ensures result == self.wide_of(text as i64, hole) && 0 <= result && result <= MUCH
+
+    fn tall(self, text: u32, hole: usize, room: i64) -> Lines
+        requires 0 <= room && room <= FAR
+        ensures 0 <= result.low &&
+            result.low <= room &&
+            room <= result.high &&
+            result.high <= FAR &&
+            0 <= result.tall &&
+            result.tall <= MUCH
+        ensures forall r in 0..FAR + 1: result.low <= r && r <= result.high implies
+            self.tall_of(text as i64, hole, r) == result.tall
+}
+
+pub struct Lines { tall: i64, low: i64, high: i64 }
+
+pub struct Seen { shape: i64, name: i64, link: i64, long: i64, deep: i64, low: i64, high: i64 }
+
+pub struct Head { extent: i64, peak: i64, low: i64, high: i64, row: bool, known: bool, bent: bool }
+
+pub ghost fn seen(b: Batch, j: usize) -> Seen
+    requires j < 64
+{
+    Seen {
+        shape: told(b, SHAPE, j),
+        name: told(b, NAME, j),
+        link: told(b, LINK, j),
+        long: told(b, LONG, j),
+        deep: told(b, DEEP, j),
+        low: told(b, LOW, j),
+        high: told(b, HIGH, j)
+    }
+}
+
+pub ghost fn head(b: Batch) -> Head {
+    Head {
+        extent: b.sum + b.gap as i64 * b.count as i64,
+        peak: b.peak as i64,
+        low: b.low as i64,
+        high: sealed(b.high as i64),
+        row: b.row,
+        known: b.known,
+        bent: b.bent
+    }
+}
+
+pub ghost fn allows(low: i64, high: i64, w: i64) -> bool {
+    (low == 0 || low <= w) && (high == 0 || w < high)
+}
+
+pub ghost fn is_offer(at: Spot, w: i64) -> bool { 0 <= w || !at.row && !at.root }
+
+pub ghost fn is_free(h: Head) -> bool { h.low == 0 && h.high == 0 }
+
+pub ghost fn content(h: Head, gap: i64, wide: bool) -> i64 {
+    if h.row == wide { max(0, h.extent - gap) } else { h.peak }
+}
+
+pub struct Spot { row: bool, known: bool, bent: bool, root: bool }
+
+pub ghost fn spot(b: Batch, n: usize) -> Spot {
+    Spot { row: b.row, known: b.known, bent: b.bent, root: n == 0 }
+}
+
+pub ghost fn gap_of(s: Shape) -> i64 {
+    if s.open < s.parts.len { s.parts[s.open].look.gap as i64 } else { 0 }
+}
+
+pub ghost fn broad(s: Shape, wide: [i64; 4096]) -> i64 {
+    if s.steady { s.natural.least } else { wide[0] }
+}
+
+pub ghost fn own_of(s: Shape, at: Spot, e: Seen, wide: [i64; 4096], w: i64) -> i64 {
+    if at.root {
+        w
+    } else if s.w.pull == 0 {
+        if at.row { e.long } else { broad(s, wide) }
+    } else if at.row {
+        w
+    } else {
+        within(s.w.least as i64, s.w.most as i64, w)
+    }
+}
+
+pub ghost fn needs_arrays(s: Shape, at: Spot, e: Seen, h: Head) -> bool {
+    !s.stiff ||
+        !s.steady &&
+            (at.row ||
+                at.known ||
+                !at.root && s.w.pull == 0 && (s.open == NO_PART || e.link != 0 && !is_free(h)))
+}
+
+@folded
+pub ghost fn are_broad<F: Font>(
+    font: F,
+    s: Shape,
+    e: Seen,
+    h: Head,
+    gw: [i64; 4096],
+    wide: [i64; 4096]
+) -> bool {
+    is_filled(s.parts, gw) &&
+        all_sizes(wide, s.parts.len) &&
+        is_natural(s.parts, true, gw, wide) &&
+        (s.open == NO_PART implies
+            forall i in 0..s.holes.len: gw[s.holes[i].part as usize % 4096] ==
+                font.wide_of(e.link, i)) &&
+        (s.open < 4096 implies if e.link == 0 {
+            gw[s.open] == 0
+        } else {
+            (h.row || h.known) && gw[s.open] == content(h, gap_of(s), true)
+        })
+}
+
+@folded
+pub ghost fn is_broad<F: Font>(
+    font: F,
+    s: Shape,
+    at: Spot,
+    e: Seen,
+    h: Head,
+    gw: [i64; 4096],
+    wide: [i64; 4096]
+) -> bool {
+    (needs_arrays(s, at, e, h) implies are_broad(font, s, e, h, gw, wide)) &&
+        (at.row || at.known implies (if at.row { e.long } else { e.deep }) == broad(s, wide))
+}
+
+pub ghost fn texts_are_right<F: Font>(
+    font: F,
+    s: Shape,
+    e: Seen,
+    gh: [i64; 4096],
+    gr: [i64; 4096],
+    own: i64
+) -> bool {
+    if s.stiff {
+        forall i in 0..s.holes.len: gh[s.holes[i].part as usize % 4096] ==
+            font.tall_of(e.link, i, on_line(s.holes[i].inner, own))
+    } else {
+        own == gr[0] &&
+            forall i in 0..s.holes.len: gh[s.holes[i].part as usize % 4096] ==
+                font.tall_of(
+                    e.link,
+                    i,
+                    max(
+                        0,
+                        gr[s.holes[i].part as usize % 4096] -
+                            frame(s.parts[s.holes[i].part as usize].look)
+                    )
+                )
+    }
+}
+
+@folded
+pub ghost fn is_high<F: Font>(
+    font: F,
+    s: Shape,
+    at: Spot,
+    e: Seen,
+    h: Head,
+    wide: [i64; 4096],
+    gh: [i64; 4096],
+    tall: [i64; 4096],
+    gr: [i64; 4096]
+) -> bool {
+    is_filled(s.parts, gh) &&
+        all_sizes(tall, s.parts.len) &&
+        is_natural(s.parts, false, gh, tall) &&
+        (if at.row { e.deep } else { e.long }) == tall[0] &&
+        (s.open < 4096 implies
+            gh[s.open] == if e.link == 0 { 0 } else { content(h, gap_of(s), false) }) &&
+        (s.open == NO_PART implies
+            forall w in 0 - FAR..FAR + 1: is_offer(at, w) && allows(e.low, e.high, w) implies
+                texts_are_right(font, s, e, gh, gr, own_of(s, at, e, wide, w)))
+}
+
+pub ghost fn room_for(s: Shape, gr: [i64; 4096], own: i64) -> i64 {
+    if s.open >= s.parts.len || s.open >= 4096 {
+        0
+    } else if s.stiff && s.holes.len == 1 {
+        on_line(s.holes[0].inner, own)
+    } else {
+        gr[s.open] - frame(s.parts[s.open].look)
+    }
+}
+
+pub ghost fn takes(h: Head, held: i64, room: i64) -> bool {
+    is_free(h) || if h.row { room == held } else { allows(h.low, h.high, room) }
+}
+
+@folded
+pub ghost fn is_meant(
+    s: Shape,
+    at: Spot,
+    e: Seen,
+    h: Head,
+    held: i64,
+    wide: [i64; 4096],
+    gr: [i64; 4096]
+) -> bool {
+    s.open < 4096 && e.link != 0 && !is_free(h) implies
+        forall w in 0 - FAR..FAR + 1: is_offer(at, w) && allows(e.low, e.high, w) implies
+            (s.stiff || own_of(s, at, e, wide, w) == gr[0]) &&
+                takes(h, held, room_for(s, gr, own_of(s, at, e, wide, w)))
+}
+
+pub ghost fn is_stretched(s: Shape, wide: [i64; 4096], gr: [i64; 4096]) -> bool {
+    !s.stiff implies is_grown(s.parts, true, wide, gr[0], gr) && 0 <= gr[0] && gr[0] <= MUCH / 2
+}
+
+pub ghost fn lies_along(s: Shape, row: bool) -> Span { if row { s.w } else { s.h } }
+
+@folded
+pub ghost fn is_flagged(s: Shape, at: Spot, e: Seen, h: Head) -> bool {
+    (at.root || at.bent || lies_along(s, at.row).pull == 0) &&
+        (at.row && lies_along(s, true).pull == 0 implies e.low == 0 && e.high == 0) &&
+        0 <= e.long &&
+        e.long <= LIMIT &&
+        0 <= e.deep &&
+        e.deep <= LIMIT &&
+        0 <= e.low &&
+        0 <= e.high &&
+        (s.open < 4096 && e.link != 0 implies h.row == (s.parts[s.open % 4096].look.kids == Row))
+}
+
+@folded
+pub ghost fn is_group_worth(at: Spot, e: Seen, h: Head) -> bool {
+    e.long == h.extent &&
+        (at.row || at.known implies e.deep == h.peak && (h.known || h.row)) &&
+        e.low == h.low &&
+        e.high == h.high &&
+        h.row == at.row &&
+        (at.bent || !h.bent) &&
+        (at.row && !at.bent implies e.low == 0 && e.high == 0)
+}
+
+pub ghost fn its_widths_are_right<F: Font>(
+    font: F,
+    s: Shape,
+    e: Seen,
+    h: Head,
+    gw: [i64; 4096],
+    wide: [i64; 4096]
+)
+    requires is_filled(s.parts, gw) &&
+        all_sizes(wide, s.parts.len) &&
+        is_natural(s.parts, true, gw, wide)
+    requires s.open == NO_PART implies
+        forall i in 0..s.holes.len: gw[s.holes[i].part as usize % 4096] == font.wide_of(e.link, i)
+    requires s.open < 4096 implies if e.link == 0 {
+        gw[s.open] == 0
+    } else {
+        (h.row || h.known) && gw[s.open] == content(h, gap_of(s), true)
+    }
+    ensures are_broad(font, s, e, h, gw, wide)
+{}
+
+pub ghost fn its_width_is_right<F: Font>(
+    font: F,
+    s: Shape,
+    at: Spot,
+    e: Seen,
+    h: Head,
+    gw: [i64; 4096],
+    wide: [i64; 4096]
+)
+    requires needs_arrays(s, at, e, h) implies are_broad(font, s, e, h, gw, wide)
+    requires at.row || at.known implies (if at.row { e.long } else { e.deep }) == broad(s, wide)
+    ensures is_broad(font, s, at, e, h, gw, wide)
+{}
+
+pub ghost fn its_height_is_right<F: Font>(
+    font: F,
+    s: Shape,
+    at: Spot,
+    e: Seen,
+    h: Head,
+    wide: [i64; 4096],
+    gh: [i64; 4096],
+    tall: [i64; 4096],
+    gr: [i64; 4096]
+)
+    requires is_filled(s.parts, gh) &&
+        all_sizes(tall, s.parts.len) &&
+        is_natural(s.parts, false, gh, tall) &&
+        (if at.row { e.deep } else { e.long }) == tall[0]
+    requires s.open < 4096 implies
+        gh[s.open] == if e.link == 0 { 0 } else { content(h, gap_of(s), false) }
+    requires s.open == NO_PART implies
+        forall w in 0 - FAR..FAR + 1: is_offer(at, w) && allows(e.low, e.high, w) implies
+            texts_are_right(font, s, e, gh, gr, own_of(s, at, e, wide, w))
+    ensures is_high(font, s, at, e, h, wide, gh, tall, gr)
+{}
+
+pub ghost fn it_is_meant(
+    s: Shape,
+    at: Spot,
+    e: Seen,
+    h: Head,
+    held: i64,
+    wide: [i64; 4096],
+    gr: [i64; 4096]
+)
+    requires s.open < 4096 && e.link != 0 && !is_free(h) implies
+        forall w in 0 - FAR..FAR + 1: is_offer(at, w) && allows(e.low, e.high, w) implies
+            (s.stiff || own_of(s, at, e, wide, w) == gr[0]) &&
+                takes(h, held, room_for(s, gr, own_of(s, at, e, wide, w)))
+    ensures is_meant(s, at, e, h, held, wide, gr)
+{}

@@ -227,6 +227,7 @@ fn leveled(parts: [Part], wide: bool, size: [i64], p: usize, room: i64) -> i64
             low < high &&
             high <= LIMIT + 1 &&
             (low + 1 < high implies low < at && at < high) &&
+            turns <= 0x7fff_ffff &&
             turns as i64 <= 2 * LIMIT + 1 - (high - low)
         invariant low == NARROW || spread(parts, wide, size, p, low, parts.len) <= room
         invariant high == LIMIT + 1 || spread(parts, wide, size, p, high, parts.len) > room

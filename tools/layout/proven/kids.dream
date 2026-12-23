@@ -377,9 +377,12 @@ impl Kids {
             old(self).count.s,
             self.count.s,
             n,
-            old(self).count.s.base[n] + (if front { self.gap.k } else { 0 }),
-            old(self).count.s.size[n] - self.gap.k
-        )
+            self.count.s.base[n],
+            self.count.s.size[n]
+        ) &&
+            self.count.s.base[n] ==
+                old(self).count.s.base[n] + (if front { self.gap.k } else { 0 }) &&
+            self.count.s.size[n] == old(self).count.s.size[n] - self.gap.k
         ensures forall x in 0..0x8000_0000: self.tree.out[x] ==
             (old(self).tree.out[x] || x == result.name as usize)
         ensures forall x in 0..self.tree.store.batches.len: self.tree.loose[x] ==
@@ -510,9 +513,12 @@ impl Kids {
             old(self).count.s,
             self.count.s,
             n,
-            old(self).count.s.base[n] - (if front { old(self).gap.k } else { 0 }),
-            old(self).count.s.size[n] + old(self).gap.k
-        )
+            self.count.s.base[n],
+            self.count.s.size[n]
+        ) &&
+            self.count.s.base[n] ==
+                old(self).count.s.base[n] - (if front { old(self).gap.k } else { 0 }) &&
+            self.count.s.size[n] == old(self).count.s.size[n] + old(self).gap.k
         ensures same_frame(old(self).tree, self.tree) &&
             same_names(old(self).tree.names, self.tree.names) &&
             self.count.added == old(self).count.added &&

@@ -2065,3 +2065,25 @@ pub ghost fn a_new_run_place(
         b.name as i64 == first
     ensures is_placed_run(b, s, w)
 {}
+
+pub ghost fn another_shape(
+    open: [bool],
+    s: Sense,
+    m: usize,
+    c: i64,
+    q: i64,
+    shape: i64,
+    now: i64,
+    link: i64,
+    name: i64
+)
+    requires m < BATCHES &&
+        0 <= q &&
+        q < 64 &&
+        leaf_rule(open, s, m, c, q, shape, link, name) &&
+        0 < shape &&
+        0 < now &&
+        now < open.len as i64 &&
+        (link == 0 || open[now as usize] == (shape < open.len as i64 && open[shape as usize]))
+    ensures leaf_rule(open, s, m, c, q, now, link, name)
+{}
