@@ -3,7 +3,8 @@ use axis.texts_stay
 use axis.{Axis, in_order}
 use blocks.{GONE, Rule}
 use level.{all_pull, eight, four, is_level, spread}
-use marks.Marks
+use pulling.{nobody, nobody_pulls_yet, one_block_more, tells}
+use marks.{Marks, Word}
 use rules.{BLOCKS, LIMIT}
 use share.{
     Share, all_known, eight_alike, fitting, has_base, is_based, is_fine, is_handed, is_same_kid,
@@ -177,6 +178,7 @@ fn widen_share<S: Marks>(mut r: Share<S>, blocks: usize)
     ensures share_widened(old(r), r) && blocks <= r.low.end() && blocks <= r.asked.end()
 {
     for n in 0..8
+        invariant identical(r.who, old(r).who)
         invariant r.pull.len == old(r).pull.len + n &&
             r.given.len == old(r).given.len + n &&
             r.bends.len == old(r).bends.len + n &&
@@ -198,6 +200,8 @@ fn widen_share<S: Marks>(mut r: Share<S>, blocks: usize)
         r.bends.push(false)
         r.asks.push(false)
     }
+    r.who.push(Word.none())
+    assert tells(r.who, r.pull) by one_block_more(old(r).who, r.who, old(r).pull, r.pull)
     r.base.push(0)
     if r.low.size() < blocks { r.low.grow() }
     if r.asked.size() < blocks { r.asked.grow() }
@@ -417,10 +421,14 @@ pub fn one_axis<S: Marks>(t: Tree) -> Axis<S>
     ensures result.share.asks.len == 8 && forall s in 0..8: !result.share.asks[s]
 {
     let side = one_box<S>(t)
+    let who = nobody()
+    let pull: Vec<i32> = [0; 8]
+    assert tells(who, pull) by nobody_pulls_yet(who, pull)
     let a = Axis {
         side: move side,
         share: Share {
-            pull: [0; 8],
+            pull: move pull,
+            who: move who,
             given: [0; 8],
             bends: [false; 8],
             asks: [false; 8],

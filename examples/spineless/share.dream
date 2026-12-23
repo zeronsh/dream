@@ -1,7 +1,9 @@
-use blocks.{Rule, held}
-use level.{all_pull, eight, four, is_level, level, spread}
-use marks.Marks
+use blocks.{Rule, held, line}
+use level.{all_fit, all_pull, eight, four, is_level, level, spread}
+use marks.{Marks, Word}
+use pulling.tells
 use rules.{BLOCKS, LIMIT, PULL, pulled}
+use settled.{is_all, that_is_all}
 use side.{blocks_only, small}
 use tree.Tree
 
@@ -14,6 +16,9 @@ pub struct Share<S: Marks> {
     low: S
     asked: S
     ghost level: [i64; 0x0800_0000]
+    who: Vec<Word>
+
+    invariant tells(who, pull)
 }
 
 pub fn whole(size: [i32], pull: [i32], given: [i32], s: usize) -> i32
@@ -393,8 +398,11 @@ pub ghost fn a_share_stays<S: Marks>(
     if s != box { assert is_same_kid(before, size, was.pull, now.pull, rules, more, s) }
 }
 
-fn base_of<S: Marks>(r: Share<S>, t: Tree, rules: [Rule], size: [i32], p: usize) -> i32
-    requires fitting(r, t, rules, size) && p < size.len && t.first[p] != 0
+fn base_of<S: Marks>(r: Share<S>, t: Tree, rules: [Rule], size: [i32], p: usize, all: i64) -> i32
+    requires fitting(r, t, rules, size) &&
+        p < size.len &&
+        t.first[p] != 0 &&
+        is_all(t, rules, size, p, all)
     ensures -LIMIT <= result && result <= LIMIT
     ensures if rules[p].along {
         is_level(
@@ -410,13 +418,32 @@ fn base_of<S: Marks>(r: Share<S>, t: Tree, rules: [Rule], size: [i32], p: usize)
         result == clamped(whole(size, r.pull, r.given, p) as i64 - rules[p].own)
     }
 {
-    assert rules.len == t.first.len
+    assert rules.len == t.first.len && t.first[p] < r.base.len
+    assert rules[p].along implies
+        0 <= all &&
+            all <= 8 * BLOCKS as i64 * LIMIT as i64 &&
+            all == line(t.owner, size, p, t.owner.len) &&
+            all_fit(size, rules) by that_is_all(t, rules, size, p, all)
     let room = whole(size, r.pull, r.given, p) as i64 - rules[p].own
-    if rules[p].along { level(t, size, r.pull, rules, p, room) as i32 } else { clamped(room) }
+    if rules[p].along {
+        level(t, size, r.pull, r.who, rules, p, room, all, r.base[t.first[p]]) as i32
+    } else {
+        clamped(room)
+    }
 }
 
-pub fn set_base<S: Marks>(mut r: Share<S>, t: Tree, rules: [Rule], size: [i32], p: usize) -> bool
-    requires fitting(r, t, rules, size) && p < size.len && t.first[p] != 0
+pub fn set_base<S: Marks>(
+    mut r: Share<S>,
+    t: Tree,
+    rules: [Rule],
+    size: [i32],
+    p: usize,
+    all: i64
+) -> bool
+    requires fitting(r, t, rules, size) &&
+        p < size.len &&
+        t.first[p] != 0 &&
+        is_all(t, rules, size, p, all)
     ensures fitting(r, t, rules, size) && has_base(r, t, rules, size, p)
     ensures forall q in 0..size.len: q != p && is_based(old(r), t, rules, size, q) implies
         is_based(r, t, rules, size, q)
@@ -431,7 +458,7 @@ pub fn set_base<S: Marks>(mut r: Share<S>, t: Tree, rules: [Rule], size: [i32], 
         identical(r.low, old(r).low) &&
         identical(r.asked, old(r).asked)
 {
-    let v = base_of(r, t, rules, size, p)
+    let v = base_of(r, t, rules, size, p, all)
     let news = v != r.base[t.first[p]]
     if news { r.base[t.first[p]] = v }
     ghost r.level[p] = v as i64

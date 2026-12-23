@@ -1,5 +1,6 @@
 use bunches.Bunches
 use order.Order
+use settled.{is_all, is_settled, it_is_settled, the_first_has_it_all}
 use side.small
 use telling.{can_be_told, is_kept, it_is_known_after, tell, what_is_known_is_low}
 use axis.{
@@ -12,10 +13,10 @@ use side.all_is_laid_out
 use marks.Marks
 use rules.{BLOCKS, LIMIT}
 use share.{
-    gets_its_share, shared, who_is_handed_gets_its_share, fitting, is_based, is_handed, set_base
+    fitting, gets_its_share, is_based, is_handed, set_base, shared, who_is_handed_gets_its_share
 }
 use trace.{NEVER, Trace, how_many, none_is_seen, one_more_is_seen}
-use tree.Tree
+use tree.{Tree, is_box}
 
 pub ghost fn is_new(was: [i32], now: [i32], i: usize) -> bool {
     i < was.len && i < now.len && now[i] != was[i]
@@ -198,6 +199,16 @@ ghost fn a_turn_is_seen<S: Marks>(
     assert t.first[t.owner[b]] != b implies identical(now.side.size, mid.side.size)
 }
 
+ghost fn the_block_of_the_owner_comes_before(t: Tree, b: usize)
+    requires 1 <= b && b < t.owner.len
+    ensures 8 <= t.owner[b] implies
+        t.owner[t.owner[b] / 8] < t.first.len &&
+            t.first[t.owner[t.owner[b] / 8]] <= t.owner[b] / 8 &&
+            t.owner[b] / 8 < b
+{
+    assert is_box(t.used, t.owner[b]) && t.owner[b] / 8 < b
+}
+
 fn rise<S: Marks>(mut a: Axis<S>, t: Tree, mut total: [i64], g: Bunches, o: Order)
     requires in_order(a, t) && is_kept(g, o, a.side.size, total)
     ensures is_kept(g, o, a.side.size, total)
@@ -246,7 +257,9 @@ fn rise<S: Marks>(mut a: Axis<S>, t: Tree, mut total: [i64], g: Bunches, o: Orde
         assert !its_top_moved(old(a).side, mid.side, t, b)
         assert t.first[box] == b implies mid.side.size[box] == old(a).side.size[box]
         assert 8 <= box implies
-            t.owner[box / 8] < t.first.len && t.first[t.owner[box / 8]] <= box / 8 && box / 8 < b
+            t.owner[box / 8] < t.first.len &&
+                t.first[t.owner[box / 8]] <= box / 8 &&
+                box / 8 < b by the_block_of_the_owner_comes_before(t, b)
         assert small(a.side.size) && box < a.side.size.len
         let was = a.side.size[box]
         assert 0 <= was && was <= LIMIT
@@ -433,6 +446,7 @@ ghost fn waits_for_a_reason<S: Marks>(
 
 fn open_block<S: Marks>(mut a: Axis<S>, t: Tree, had: usize, b: usize) -> usize
     requires all_but_the_rest_is_handed(a, t, had) && 1 <= b && b < t.owner.len
+    requires is_settled(a.side, t)
     requires had == 0 || had == b && t.first[t.owner[b]] != b
     ensures all_but_the_rest_is_handed(a, t, result) && !waits(a, t, result, b)
     ensures result < t.owner.len &&
@@ -459,7 +473,14 @@ fn open_block<S: Marks>(mut a: Axis<S>, t: Tree, had: usize, b: usize) -> usize
         waits(a, t, had, s / 8)
     if a.share.bends[p] {
         if t.first[p] == b {
-            if set_base(mut a.share, t, a.side.rules, a.side.size, p) { rest = t.after(b) }
+            assert b < a.side.up.len by the_first_has_it_all(a.side, t, p)
+            let all = a.side.up[b]
+            assert is_all(t, a.side.rules, a.side.size, p, all) by the_first_has_it_all(
+                a.side,
+                t,
+                p
+            )
+            if set_base(mut a.share, t, a.side.rules, a.side.size, p, all) { rest = t.after(b) }
         } else if had != 0 {
             rest = t.after(b)
         }
@@ -548,6 +569,7 @@ ghost fn who_is_told_comes_later<S: Marks>(
 
 @noinline
 fn fall<S: Marks>(mut a: Axis<S>, t: Tree)
+    requires is_settled(a.side, t)
     requires in_order(a, t) && a.fall.turns == 0 && forall b in 0..BLOCKS: !a.fall.seen[b]
     ensures in_order(a, t) && forall b in 0..a.share.low.end(): !a.share.low.has(b)
     ensures is_only_measured(old(a), a) &&
@@ -645,6 +667,7 @@ fn fall<S: Marks>(mut a: Axis<S>, t: Tree)
 
 @inline
 pub fn share<S: Marks>(mut a: Axis<S>, t: Tree)
+    requires is_settled(a.side, t)
     requires in_order(a, t) && a.fall.turns == 0 && forall b in 0..BLOCKS: !a.fall.seen[b]
     ensures in_order(a, t) && forall b in 0..a.share.low.end(): !a.share.low.has(b)
     ensures is_only_measured(old(a), a) &&
@@ -693,6 +716,7 @@ pub fn lay_out<S: Marks>(mut a: Axis<S>, t: Tree, mut total: [i64], g: Bunches, 
     )
 {
     settle(mut a, t, mut total, g, o)
+    assert is_settled(a.side, t) by it_is_settled(a.side, t)
     ghost let mid = a
     share(mut a, t)
     assert laid_out(a.side.rules, t.owner, a.side.size) by all_is_laid_out(a.side, t)

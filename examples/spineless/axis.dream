@@ -2,6 +2,7 @@ use blocks.{Rule, held, laid_out}
 use blocks.{a_line_follows_a_size, a_line_is_no_less, line}
 use gather.{a_child_is_seen, small_tops}
 use level.all_pull
+use pulling.who_pulls
 use marks.Marks
 use rules.{ALL_GAPS, BLOCKS, LIMIT, PULL}
 use share.{
@@ -727,6 +728,28 @@ pub ghost fn is_handed_down<S: Marks>(
             now.share.given[t.owner[k]] != was.share.given[t.owner[k]]
 }
 
+ghost fn it_stays_handed_down<S: Marks>(
+    was: Axis<S>,
+    mid: Axis<S>,
+    now: Axis<S>,
+    t: Tree,
+    b: usize,
+    s: usize,
+    k: usize
+)
+    requires b < t.owner.len && s / 8 == b && s < t.first.len
+    requires was.share.given.len == t.first.len &&
+        others_are_the_same(mid.share.given, now.share.given, s) &&
+        s < mid.share.given.len &&
+        mid.share.given[s] == was.share.given[s] &&
+        mid.share.given.len == t.first.len
+    requires mid.share.low.has(k) implies is_handed_down(was, mid, t, b, k)
+    requires now.share.low.has(k) implies
+        mid.share.low.has(k) || now.share.given[s] != mid.share.given[s] && k == t.first[s]
+    requires now.share.low.has(k) && !mid.share.low.has(k) implies k != 0
+    ensures now.share.low.has(k) implies is_handed_down(was, now, t, b, k)
+{}
+
 pub fn share_block<S: Marks>(mut a: Axis<S>, t: Tree, b: usize)
     requires all_are_based(a, t) && 1 <= b && b < t.owner.len
     ensures all_are_based(a, t) && only_handed(old(a), a) && only_this_block(old(a), a, b)
@@ -742,16 +765,20 @@ pub fn share_block<S: Marks>(mut a: Axis<S>, t: Tree, b: usize)
             is_handed_down(old(a), a, t, b, k)
     ensures all_heard(old(a), a, t.first.len)
 {
-    for lane in 0..8
+    assert 8 * b < a.share.pull.len
+    var left = who_pulls(a.share.who, a.share.pull, b)
+    ghost let who = left
+    ghost var past: usize = 0
+    assert forall k in 0..8: !who.has(k) implies
+        is_handed(a.share, t, a.side.rules, a.side.size, 8 * b + k)
+    while left.first() is Some(lane)
+        invariant 0 <= past &&
+            past <= 8 &&
+            forall k in 0..64: left.has(k) == (past <= k && who.has(k))
         invariant all_are_based(a, t) && only_handed(old(a), a) && only_this_block(old(a), a, b)
-        invariant forall s in 8 * b + lane..8 * b + 8: a.share.given[s] == old(a).share.given[s]
-        invariant forall s in 8 * b..8 * b + lane: is_handed(
-            a.share,
-            t,
-            a.side.rules,
-            a.side.size,
-            s
-        )
+        invariant forall s in 8 * b + past..8 * b + 8: a.share.given[s] == old(a).share.given[s]
+        invariant forall k in 0..8: !left.has(k) implies
+            is_handed(a.share, t, a.side.rules, a.side.size, 8 * b + k)
         invariant forall s in 0..t.first.len: s / 8 != b implies stays_handed(old(a), a, t, s)
         invariant a.share.low.end() == old(a).share.low.end() &&
             a.share.low.most() == old(a).share.low.most()
@@ -760,17 +787,23 @@ pub fn share_block<S: Marks>(mut a: Axis<S>, t: Tree, b: usize)
         invariant forall k in 0..a.share.low.end(): a.share.low.has(k) implies
             is_handed_down(old(a), a, t, b, k)
         invariant all_heard(old(a), a, t.first.len)
+        decreases 8 - past
     {
         ghost let mid = a
+        assert left.has(lane) && past <= lane && lane < 8
         let s = 8 * b + lane
-        assert a.share.pull.len == t.first.len
-        if a.share.pull[s] != 0 {
-            hand_out(mut a, t, s)
-            assert all_heard(old(a), a, t.first.len) by heard_twice(old(a), mid, a, t.first.len)
-        }
+        hand_out(mut a, t, s)
+        assert all_heard(old(a), a, t.first.len) by heard_twice(old(a), mid, a, t.first.len)
         assert forall i in 0..t.first.len: i != s implies stays_handed(mid, a, t, i)
-        assert forall i in 8 * b..8 * b + lane: stays_handed(mid, a, t, i) &&
-            is_handed(a.share, t, a.side.rules, a.side.size, i)
+        assert forall k in 0..a.share.low.end(): a.share.low.has(k) implies
+            is_handed_down(old(a), a, t, b, k) by it_stays_handed_down(old(a), mid, a, t, b, s, k)
         assert is_handed(a.share, t, a.side.rules, a.side.size, s)
+        left.clear(lane)
+        assert forall k in 0..8: !left.has(k) && k != lane implies
+            stays_handed(mid, a, t, 8 * b + k) &&
+                is_handed(a.share, t, a.side.rules, a.side.size, 8 * b + k)
+        ghost past = lane + 1
     }
+    assert forall s in 8 * b..8 * b + 8: !left.has(s - 8 * b) &&
+        is_handed(a.share, t, a.side.rules, a.side.size, 8 * b + (s - 8 * b))
 }

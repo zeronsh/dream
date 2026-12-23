@@ -189,7 +189,7 @@ pub ghost fn natural_size(
 
 pub fn pulled(size: i32, pull: i32, least: i32, most: i32, level: i64) -> i32
     requires 0 <= least && least <= most && most <= LIMIT && 0 <= pull && pull <= PULL
-    requires 0 <= size && size <= LIMIT && -(LIMIT as i64) <= level && level <= LIMIT as i64
+    requires 0 <= size && size <= LIMIT && -(LIMIT as i64) <= level && level <= LIMIT as i64 + 1
     ensures 0 <= result && result <= LIMIT
 {
     max(least as i64, min(size as i64 + pull as i64 * level, most as i64)) as i32

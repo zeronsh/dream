@@ -4,6 +4,7 @@ use axis.{
 }
 use blocks.{Rule, held, is_same}
 use gather.small_tops
+use pulling.let_pull
 use marks.Marks
 use rules.{ALL_GAPS, BLOCKS, LIMIT, PULL}
 use share.{
@@ -87,7 +88,7 @@ fn pull_the_list<S: Marks>(mut r: Share<S>, t: Tree, along: bool, box: usize, pu
         forall b in 1..t.owner.len: t.owner[b] == t.owner[box / 8] implies r.low.has(b)
 {
     let p = t.owner[box / 8]
-    r.pull[box] = pull
+    let_pull(mut r.who, mut r.pull, box, pull)
     if r.bends[p] {
         if pull != 0 { r.low.mark(box / 8) }
         if along { r.low.mark(t.first[p]) }

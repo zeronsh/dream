@@ -38,7 +38,9 @@ const BROKEN: &[(&str, &str, &str)] = &[
     ("passes.dream", "    a.share.low.clear(b)\n", ""),
     ("passes.dream", "{ rest = t.after(b) }", "{ rest = 0 }"),
     ("passes.dream", "        ghost rise.turns = had.turns + 1\n", ""),
-    ("level.dream", "if used <= room { low = t }", "if used < room { low = t }"),
+    ("level.dream", "        if now > free {\n", "        if now > free + 1 {\n"),
+    ("level.dream", "        } else if next > free {\n", "        } else if next >= free {\n"),
+    ("pulling.dream", "if v == 0 { who[b].clear(k) } else { who[b].mark(k) }", "if v != 0 { who[b].mark(k) }"),
     ("dressing.dream", "        r.bends[p] = true\n", ""),
     ("axis.dream", "was >= a.up[above]", "was > a.up[above]"),
     ("dressing.dream", "            tell(mut a.late, t.owner.len, first)\n", ""),
@@ -86,7 +88,17 @@ fn a_mistake_in_the_engine_is_not_proven() {
 fn no_check_is_left_in_the_engine() {
     let (passed, told) = compiler(&["check", "-O", "--emit=checks"], &example().join("main.dream"));
     assert!(passed, "{told}");
-    assert!(told.lines().any(|l| l.starts_with("bounds") && l.ends_with("left")), "{told}");
+    assert!(["bounds", "asserts"].iter().all(|kind| told.lines().any(|l| l.starts_with(kind) && l.ends_with("left"))), "{told}");
     let left: Vec<&str> = told.lines().filter(|l| l.contains(".dream:") && !l.contains("/random.dream:")).collect();
+    assert!(left.is_empty(), "{}", left.join("\n"));
+}
+
+#[test]
+fn no_check_is_left_in_the_machine_code_of_the_engine() {
+    let program = place("without_checks");
+    std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+    let (built, told) = compiler(&["build", "-O", "--emit=checks", "-o", program.to_str().unwrap()], &example().join("main.dream"));
+    assert!(built && told.contains("left after optimizing"), "{told}");
+    let left: Vec<&str> = told.lines().filter(|l| l.contains("spineless/") && !l.contains("/random.dream:")).collect();
     assert!(left.is_empty(), "{}", left.join("\n"));
 }
