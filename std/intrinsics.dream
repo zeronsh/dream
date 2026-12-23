@@ -757,6 +757,9 @@ pub fn orders_by_text<F>(order: F) -> bool
 @intrinsic("order_text")
 pub fn order_text<T, F>(x: T, order: F) -> str
 
+@intrinsic("orders_floats")
+pub fn orders_floats<F>(order: F) -> bool
+
 @intrinsic("order_number")
 pub fn order_number<T, F>(x: T, order: F) -> u64
 

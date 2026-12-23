@@ -1,7 +1,7 @@
 use std.intrinsics.{
     align_of, for_size, int_to_ptr, is_copy, order_number, order_text, orders_by_number,
-    orders_by_text, orders_numbers, prefetch, slice_ptr, size_of, slice_from_raw, thread_ptr,
-    unlikely
+    orders_by_text, orders_floats, orders_numbers, prefetch, slice_ptr, size_of, slice_from_raw,
+    thread_ptr, unlikely
 }
 use std.mem.dangling
 use std.memory.{aligned, inside, lent, mine, ready, room}
@@ -1529,6 +1529,8 @@ impl<T> [T] {
             sort_numbers(slice_ptr(self).cast<Held<T>>(), self.len, |a: T, b: T| a.cmp(b))
         } else if T.is_text() {
             sort_whole_texts(slice_ptr(self).cast<Held<T>>(), self.len)
+        } else if orders_floats(|a: T, b: T| a.cmp(b)) {
+            self.sort_by(|a, b| a.cmp(b))
         } else {
             sort_with<T, Stable>(slice_ptr(self).cast<Held<T>>(), self.len, false, |a, b| a < b)
         }
@@ -1540,7 +1542,9 @@ impl<T> [T] {
     {
         if orders_numbers(order) {
             sort_numbers(slice_ptr(self).cast<Held<T>>(), self.len, order)
-        } else if orders_by_number(order) {
+        } else if orders_by_number(order) &&
+            !(orders_floats(order) && self.len < RADIX_SMALLEST_STABLE)
+        {
             sort_by_numbers(slice_ptr(self).cast<Held<T>>(), self.len, order)
         } else if orders_by_text(order) {
             sort_texts(slice_ptr(self).cast<Held<T>>(), self.len, order)
@@ -1557,7 +1561,7 @@ impl<T> [T] {
     pub fn sort_by_key<K: Ord>(mut self, key: fn(T) -> K)
         ensures permutation(old(self), self)
     {
-        if orders_by_number(key) {
+        if orders_by_number(key) && !(orders_floats(key) && self.len < RADIX_SMALLEST_STABLE) {
             sort_by_numbers(slice_ptr(self).cast<Held<T>>(), self.len, key)
         } else if orders_by_text(key) {
             sort_texts(slice_ptr(self).cast<Held<T>>(), self.len, key)
@@ -1566,7 +1570,7 @@ impl<T> [T] {
                 slice_ptr(self).cast<Held<T>>(),
                 self.len,
                 true,
-                |a, b| key(a) < key(b)
+                |a, b| if orders_floats(key) { key(a).cmp(key(b)) is Less } else { key(a) < key(b) }
             )
         }
         assume permutation(old(self), self)
@@ -1592,7 +1596,7 @@ impl<T> [T] {
     {
         if T.key_bits() != 0 {
             sort_numbers(slice_ptr(self).cast<Held<T>>(), self.len, |a: T, b: T| a.cmp(b))
-        } else if T.is_text() {
+        } else if T.is_text() || orders_floats(|a: T, b: T| a.cmp(b)) {
             self.sort()
         } else {
             sort_unstable_with(slice_ptr(self).cast<Held<T>>(), self.len, false, |a, b| a < b)
@@ -1766,6 +1770,57 @@ test "the order of numbers as a closure says it" {
                 after +%= broken[i].to_bits() *% 7 +% small[i].to_bits() as u64 *% 9
             }
             expect after == sum
+        }
+    }
+}
+
+fn same_floats<T>(a: [(T, u32)], b: [(T, u32)], bits: fn(T) -> u64) -> bool {
+    if a.len != b.len { return false }
+    for i in 0..a.len {
+        if bits(a[i].0) != bits(b[i].0) || a[i].1 != b[i].1 { return false }
+    }
+    true
+}
+
+test "floats that are equal keep their places and what is no number goes last" {
+    let odd = [
+        0.0, -0.0, f64.NAN, -f64.NAN, f64.INFINITY, -f64.INFINITY, 5e-324, -5e-324, 1.5, -1.5
+    ]
+    var x = 88172645463325252u64
+    for n in [0usize, 1, 2, 5, 16, 59, 60, 61, 200, 1500, 9000] {
+        for near in [false, true] {
+            var wide: Vec<(f64, u32)> = []
+            var small: Vec<(f32, u32)> = []
+            for i in 0..n {
+                x ^= x << 13
+                x ^= x >> 7
+                x ^= x << 17
+                let y = if x % 3 == 0 {
+                    odd[(x >> 8) as usize % 10]
+                } else if near {
+                    i as f64 / 8.0
+                } else {
+                    f64.from_bits(x)
+                }
+                wide.push((y, i as u32))
+                small.push((if near { y as f32 } else { f32.from_bits((x >> 9) as u32) }, i as u32))
+            }
+            var (wide_up, wide_down, small_up) = (wide.clone(), wide.clone(), small.clone())
+            wide_up.sort_by(|a, b| a.0.cmp(b.0).then(Equal))
+            wide_down.sort_by(|a, b| b.0.cmp(a.0).then(Equal))
+            small_up.sort_by(|a, b| a.0.cmp(b.0).then(Equal))
+            var (down, keyed) = (wide.clone(), wide.clone())
+            var plain: Vec<f64> = wide.iter().map(|p| p.0).filter(|f| f == f).collect()
+            wide.sort_by(|a, b| a.0.cmp(b.0))
+            down.sort_by(|a, b| b.0.cmp(a.0))
+            keyed.sort_by_key(|a| a.0)
+            small.sort_by(|a, b| a.0.cmp(b.0))
+            plain.sort()
+            expect same_floats(wide, wide_up, |f| f.to_bits())
+            expect same_floats(down, wide_down, |f| f.to_bits())
+            expect same_floats(keyed, wide_up, |f| f.to_bits())
+            expect same_floats(small, small_up, |f| f.to_bits() as u64)
+            for i in 0..plain.len { expect plain[i].to_bits() == wide[i].0.to_bits() }
         }
     }
 }

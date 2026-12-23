@@ -143,26 +143,41 @@ pub struct NumberOrder {
     pub path: Vec<u32>,
     pub signed: bool,
     pub down: bool,
+    pub equals_differ: bool,
+}
+
+impl NumberOrder {
+    pub fn answers(&self, asked: Intrinsic) -> bool {
+        match asked {
+            Intrinsic::OrdersNumbers => self.path.is_empty() && !self.equals_differ,
+            Intrinsic::OrdersFloats => self.equals_differ,
+            _ => true,
+        }
+    }
+}
+
+fn is_float(t: Ty) -> bool {
+    matches!(t.kind(), TyKind::Float(_))
 }
 
 pub fn order_of_numbers(cx: &Cx, callback: Ty) -> Option<NumberOrder> {
-    let number = |t: Ty| matches!(t.kind(), TyKind::Int(i) if i.bits() <= 64);
-    let (path, down, on) = order_of(cx, callback, number)?;
-    Some(NumberOrder { path, signed: !matches!(on.kind(), TyKind::Int(i) if !i.signed()), down })
+    let number = |t: Ty| is_float(t) || matches!(t.kind(), TyKind::Int(i) if i.bits() <= 64);
+    let (path, down, on, is_total) = order_of(cx, callback, number)?;
+    Some(NumberOrder { path, signed: !matches!(on.kind(), TyKind::Int(i) if !i.signed()), down, equals_differ: is_float(on) && !is_total })
 }
 
 pub fn order_of_texts(cx: &Cx, callback: Ty) -> Option<Vec<u32>> {
     let text = |t: Ty| t == Ty::STR || t.as_adt().is_some_and(|x| x.0 == cx.lang.string);
-    let (path, down, on) = order_of(cx, callback, text)?;
+    let (path, down, on, _) = order_of(cx, callback, text)?;
     (!down && text(on)).then_some(path)
 }
 
-fn order_of(cx: &Cx, callback: Ty, known: impl Fn(Ty) -> bool) -> Option<(Vec<u32>, bool, Ty)> {
+fn order_of(cx: &Cx, callback: Ty, known: impl Fn(Ty) -> bool) -> Option<(Vec<u32>, bool, Ty, bool)> {
     let TyKind::Closure(def, id, outer) = callback.kind() else { return None };
     let (body, params, e) = answer(cx, def, id)?;
     if let [one] = params {
         let ty = body.exprs[e].ty.subst(outer);
-        return Some((path_from(body, e, one).filter(|_| known(ty))?, false, ty));
+        return Some((path_from(body, e, one).filter(|_| known(ty))?, false, ty, false));
     }
     let [a, b] = params else { return None };
     let ExprKind::Call { callee, args, .. } = body.exprs[e].kind else { return None };
@@ -177,9 +192,10 @@ fn order_of(cx: &Cx, callback: Ty, known: impl Fn(Ty) -> bool) -> Option<(Vec<u3
         _ => return None,
     };
     let of = cx.p.impls.get(&cx.p.defs[method].parent)?;
+    let is_total = matches!(of.of, ImplOf::Inherent);
     let is_order = match (of.of, cx.p.defs[method].name.as_str()) {
         (ImplOf::Trait(t), "cmp") => t.def == cx.lang.ord && known(on),
-        (ImplOf::Inherent, "total_cmp") => matches!(on.kind(), TyKind::Float(_)),
+        (ImplOf::Inherent, "total_cmp") => is_float(on),
         _ => false,
     };
     if !is_order || of.ty != on {
@@ -187,7 +203,7 @@ fn order_of(cx: &Cx, callback: Ty, known: impl Fn(Ty) -> bool) -> Option<(Vec<u3
     }
     let both = |a, b| path_from(body, x.value, a).filter(|p| path_from(body, y.value, b).as_ref() == Some(p));
     let (path, down) = both(a, b).map(|p| (p, false)).or_else(|| both(b, a).map(|p| (p, true)))?;
-    Some((path, down, on))
+    Some((path, down, on, is_total))
 }
 
 fn path_from(body: &Body, mut e: ExprId, p: &ClosureParam) -> Option<Vec<u32>> {

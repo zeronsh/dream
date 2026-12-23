@@ -65,7 +65,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     at = self.field(at.0, at.1, *i);
                 }
                 let x = self.read(at.0, at.1)[0];
-                return one(self.place_in_order(x, order.signed, order.down));
+                return one(self.place_in_order(x, &order));
             }
             I::OrderText => {
                 let of = self.type_of(args[1]);
@@ -582,8 +582,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let is = crate::laws::associative(self.cx, tys[0]);
                 self.b.iconst(Type::B1, is as i64)
             }
-            I::OrdersNumbers | I::OrdersByNumber => {
-                let is = crate::laws::order_of_numbers(self.cx, tys[0]).is_some_and(|o| o.path.is_empty() || op == I::OrdersByNumber);
+            I::OrdersNumbers | I::OrdersByNumber | I::OrdersFloats => {
+                let is = crate::laws::order_of_numbers(self.cx, tys[0]).is_some_and(|o| o.answers(op));
                 self.b.iconst(Type::B1, is as i64)
             }
             I::OrdersByText => {
@@ -747,15 +747,23 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         one(r)
     }
 
-    fn place_in_order(&mut self, x: Value, signed: bool, down: bool) -> Value {
+    fn place_in_order(&mut self, x: Value, order: &crate::laws::NumberOrder) -> Value {
         let ty = self.b.f.ty(x);
         let (bits, whole) = match ty {
             Type::F32 => (Type::I32, true),
             Type::F64 => (Type::I64, true),
             _ => (ty, false),
         };
-        let mut x = if whole { self.b.cast(CastOp::Bitcast, bits, x) } else { x };
-        if signed {
+        let given = x;
+        let mut x = x;
+        if order.equals_differ {
+            let zero = self.b.fconst(ty, 0);
+            x = self.b.bin(dream_ir::BinOp::FAdd, x, zero);
+        }
+        if whole {
+            x = self.b.cast(CastOp::Bitcast, bits, x);
+        }
+        if order.signed {
             let last = bits.scalar_bits() as i64 - 1;
             if whole {
                 let by = self.b.iconst(bits, last);
@@ -767,7 +775,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let sign = self.b.iconst(bits, i64::MIN >> (63 - last));
             x = self.b.bin(dream_ir::BinOp::Xor, x, sign);
         }
-        if down {
+        if order.equals_differ {
+            let last = self.b.iconst(bits, -1);
+            let number = self.b.ins(Inst::Fcmp(Fcc::Eq, given, given));
+            x = self.b.ins(Inst::Select(number, x, last));
+        }
+        if order.down {
             let all = self.b.iconst(bits, -1);
             x = self.b.bin(dream_ir::BinOp::Xor, x, all);
         }

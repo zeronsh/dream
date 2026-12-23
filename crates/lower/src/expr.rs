@@ -917,7 +917,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if !self.cx.opts.target.moves_tasks && crate::scan::asks_for_cores(self.cx.p, self.body(), e) {
             return Some(false);
         }
-        let of_types = |op: Intrinsic| matches!(op, Intrinsic::ByCores | Intrinsic::WaitsElsewhere | Intrinsic::IsAssociative | Intrinsic::OrdersNumbers | Intrinsic::OrdersByNumber | Intrinsic::OrdersByText);
+        let of_types = |op: Intrinsic| matches!(op, Intrinsic::ByCores | Intrinsic::WaitsElsewhere | Intrinsic::IsAssociative | Intrinsic::OrdersNumbers | Intrinsic::OrdersByNumber | Intrinsic::OrdersFloats | Intrinsic::OrdersByText);
         let (op, first) = match self.kind(e) {
             ExprKind::Binary(op, _, a, b) => {
                 let (a, b) = (self.known_number(a)?, self.known_number(b)?);
@@ -949,7 +949,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if op == Intrinsic::OrdersByText {
             return Some(crate::laws::order_of_texts(self.cx, of).is_some());
         }
-        Some(crate::laws::order_of_numbers(self.cx, of).is_some_and(|o| o.path.is_empty() || op == Intrinsic::OrdersByNumber))
+        Some(crate::laws::order_of_numbers(self.cx, of).is_some_and(|o| o.answers(op)))
     }
     pub fn cond(&mut self, e: ExprId, t: JoinId, f: JoinId) {
         if self.b.dead() {
