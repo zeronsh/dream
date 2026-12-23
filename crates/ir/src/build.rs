@@ -20,6 +20,16 @@ impl<'a> Builder<'a> {
     pub fn at(f: &'a mut Function, b: Block) -> Builder<'a> {
         Builder { f, cur: b, span: Span::NONE }
     }
+    pub fn before<T>(f: &'a mut Function, b: Block, i: InstId, make: impl FnOnce(&mut Builder<'a>) -> T) -> T {
+        let mut e = Builder::at(f, b);
+        let at = e.f.blocks[b].insts.iter().position(|j| *j == i).expect("the instruction stands in this block");
+        let rest = e.f.blocks[b].insts.split_off(at);
+        let term = std::mem::replace(&mut e.f.blocks[b].term, Term::None);
+        let made = make(&mut e);
+        e.f.blocks[b].insts.extend(rest);
+        e.f.blocks[b].term = term;
+        made
+    }
     pub fn param(&self, i: usize) -> Value {
         self.f.blocks[Function::ENTRY].params[i]
     }
@@ -133,5 +143,21 @@ impl<'a> Builder<'a> {
     pub fn fail(&mut self, v: &[Value]) {
         let l = self.list(v);
         self.term(Term::Fail(l));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_put_before_an_instruction_of_a_finished_block_stands_there() {
+        let m = crate::parse::parse_module("func @f(v0: i64) -> i64 {\nb0:\n  v1 = iconst.i64 3\n  v2 = add v0, v1\n  ret v2\n}\n").unwrap();
+        let mut f = m.bodies.iter().flatten().next().unwrap().clone();
+        let (b, add) = (Function::ENTRY, f.blocks[Function::ENTRY].insts[1]);
+        let end = f.blocks[b].term;
+        let new = Builder::before(&mut f, b, add, |e| e.iconst(Type::I64, 5));
+        let Def::Inst(new, _) = f.values[new].def else { panic!() };
+        assert_eq!((f.blocks[b].insts[1..].to_vec(), f.blocks[b].term), (vec![new, add], end));
     }
 }

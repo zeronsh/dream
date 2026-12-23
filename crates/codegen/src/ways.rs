@@ -91,24 +91,22 @@ fn three(f: &Function, i: InstId) -> Option<Three> {
 pub fn of_comparing(f: &Function) -> Option<Function> {
     let mut new: Option<Function> = None;
     for b in f.blocks.ids() {
-        for (k, &i) in f.blocks[b].insts.iter().enumerate() {
+        for &i in &f.blocks[b].insts {
             let Some(Three { from, x, y, signed }) = three(f, i) else { continue };
-            let at = new.as_ref().map_or(k, |n| n.blocks[b].insts.iter().position(|j| *j == i).unwrap());
-            let mut e = Builder::at(new.get_or_insert_with(|| f.clone()), b);
-            let rest = e.f.blocks[b].insts.split_off(at);
-            let ty = e.f.ty(e.f.insts[i].first);
-            let more = e.ins(Inst::Cmp(if signed { Cc::Sgt } else { Cc::Ugt }, x, y));
-            let more = e.cast(CastOp::Zext, ty, more);
-            e.f.insts[i].op = if from == 0 {
-                let least = e.ins(Inst::Cmp(if signed { Cc::Sge } else { Cc::Uge }, x, y));
-                let least = e.cast(CastOp::Zext, ty, least);
-                Inst::Bin(BinOp::Add, more, least)
-            } else {
-                let less = e.ins(Inst::Cmp(if signed { Cc::Slt } else { Cc::Ult }, x, y));
-                let below = e.iconst(ty, -1);
-                Inst::Select(less, below, more)
-            };
-            e.f.blocks[b].insts.extend(rest);
+            Builder::before(new.get_or_insert_with(|| f.clone()), b, i, |e| {
+                let ty = e.f.ty(e.f.insts[i].first);
+                let more = e.ins(Inst::Cmp(if signed { Cc::Sgt } else { Cc::Ugt }, x, y));
+                let more = e.cast(CastOp::Zext, ty, more);
+                e.f.insts[i].op = if from == 0 {
+                    let least = e.ins(Inst::Cmp(if signed { Cc::Sge } else { Cc::Uge }, x, y));
+                    let least = e.cast(CastOp::Zext, ty, least);
+                    Inst::Bin(BinOp::Add, more, least)
+                } else {
+                    let less = e.ins(Inst::Cmp(if signed { Cc::Slt } else { Cc::Ult }, x, y));
+                    let below = e.iconst(ty, -1);
+                    Inst::Select(less, below, more)
+                };
+            });
         }
     }
     new

@@ -71,13 +71,10 @@ pub fn scaled_first(f: &Function) -> Option<Function> {
             (index, disp) = (x, more);
         }
         let scaled = *made.entry((b, index, scale)).or_insert_with(|| {
-            let at = new.blocks[b].insts.iter().position(|j| *j == i).unwrap();
-            let mut e = Builder::at(&mut new, b);
-            let rest = e.f.blocks[b].insts.split_off(at);
-            let by = e.iconst(Type::I64, by);
-            let scaled = e.ins(Inst::Bin(op, index, by));
-            e.f.blocks[b].insts.extend(rest);
-            scaled
+            Builder::before(&mut new, b, i, |e| {
+                let by = e.iconst(Type::I64, by);
+                e.ins(Inst::Bin(op, index, by))
+            })
         });
         new.insts[i].op = Inst::Addr { base, index: scaled, scale: rest, disp };
     }
