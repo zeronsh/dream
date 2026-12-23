@@ -776,7 +776,7 @@ impl Grow {
             let place = self.calmly(|g| g.place(&p));
             places.push(Some(if matches!(ty, Ty::Slice(_)) && self.d.chance(30) { self.part_of(place, ty) } else { place }));
         }
-        let mut args = self.without(&exclusive, |g| g.values(params, places, method, d));
+        let mut args = self.without(&exclusive, |g| g.available(params).then(|| g.values(params, places, method, d)))?;
         self.untangled(&mut args);
         if self.tangled(&args) {
             return None;
