@@ -5,7 +5,7 @@ use crate::layout::*;
 use crate::ssa::*;
 use dream_base::{FxHashSet, Symbol};
 use dream_ir::foreign::{Agreement, Piece as Word, Refusal, Shape, Way, agree};
-use dream_ir::{Callee, CastOp, Cc, Conv, Global, Hint, Inst, Mem, Param, Sig, Sym, Type, Value};
+use dream_ir::{BinOp, Callee, CastOp, Cc, Conv, Global, Hint, Inst, Mem, Param, Sig, Sym, Type, Value};
 use dream_obj::{Arch, Form, Os, SELECTORS, SELECTOR_PREFIX, Target};
 use dream_thir::order;
 use dream_thir::*;
@@ -117,7 +117,28 @@ fn shape(cx: &Cx, l: Lay) -> Option<Shape> {
     }
     match l.comps[..] {
         [c] if l.ssa => Some(Shape::scalar(c.ty)),
+        [at, len] if has_length(cx, l.ty) => Some(Shape { size: l.size as u32, align: l.align, align_of_parts: l.align, is_record: false, has_gaps: false, narrow: None, scalars: vec![(at.off, at.ty), (len.off, len.ty)] }),
         _ => None,
+    }
+}
+fn has_length(cx: &Cx, t: Ty) -> bool {
+    cx.opts.target.is_wasm() && matches!(t.kind(), TyKind::Slice(_) | TyKind::Str)
+}
+fn is_handed_over(cx: &Cx, t: Ty) -> bool {
+    has_length(cx, t) || cx.opts.target.is_wasm() && matches!(t.kind(), TyKind::Adt(d, _) if d == cx.lang.string || d == cx.lang.vec)
+}
+fn number_for_page(t: Ty) -> i64 {
+    match t.kind() {
+        TyKind::Int(IntTy::I8) => 2,
+        TyKind::Int(IntTy::U16) => 3,
+        TyKind::Int(IntTy::I16) => 4,
+        TyKind::Int(IntTy::U32 | IntTy::Usize) => 5,
+        TyKind::Int(IntTy::I32 | IntTy::Isize) => 6,
+        TyKind::Int(IntTy::U64) => 7,
+        TyKind::Int(IntTy::I64) => 8,
+        TyKind::Float(FloatTy::F32) => 9,
+        TyKind::Float(FloatTy::F64) => 10,
+        _ => 1,
     }
 }
 fn agreed(cx: &Cx, args: &[Lay], fixed: Option<usize>, result: Lay) -> Result<Agreement, (Lay, &'static str)> {
@@ -174,6 +195,7 @@ pub struct Called {
     pub ret: Ty,
     pub user: Option<usize>,
     pub by_address: u32,
+    is_wasm: bool,
 }
 
 pub fn entered(k: InstKey) -> InstKey {
@@ -186,14 +208,15 @@ pub fn entered(k: InstKey) -> InstKey {
 }
 
 pub fn called(cx: &Cx, k: InstKey) -> Called {
+    let is_wasm = cx.opts.target.is_wasm();
     match k.part {
         Part::Called => {
             let sig = cx.p.sig(k.def);
-            Called { params: sig.params.iter().map(|p| (p.mode, cx.mono(p.ty, k.args))).collect(), ret: cx.mono(sig.ret, k.args), user: None, by_address: if let Some(CFn::Called { by_address, .. }) = sig.c { by_address } else { 0 } }
+            Called { params: sig.params.iter().map(|p| (p.mode, cx.mono(p.ty, k.args))).collect(), ret: cx.mono(sig.ret, k.args), user: None, by_address: if let Some(CFn::Called { by_address, .. }) = sig.c { by_address } else { 0 }, is_wasm }
         }
         Part::Served { user, by_address } => {
             let TyKind::Fn(f) = k.args[1].kind() else { unreachable!("a callback has the type of a function") };
-            Called { params: f.params.to_vec(), ret: f.ret, user: Some((user & !IN_BLOCK) as usize), by_address }
+            Called { params: f.params.to_vec(), ret: f.ret, user: Some((user & !IN_BLOCK) as usize), by_address, is_wasm }
         }
         _ => unreachable!("only a function that C calls has a C convention"),
     }
@@ -211,11 +234,12 @@ impl Called {
         let (mode, t) = self.params[i];
         match t.kind() {
             TyKind::View(inner) => Some(inner),
+            TyKind::Slice(_) if self.is_wasm => None,
             _ => (mode == Mode::Mut || self.by_address >> i & 1 != 0).then_some(t),
         }
     }
     fn agreement(&self, cx: &Cx) -> Result<Agreement, (Lay, &'static str)> {
-        agreed(cx, &self.lays(cx), None, cx.layout(self.ret))
+        agreed(cx, &self.lays(cx), None, cx.layout(if is_handed_over(cx, self.ret) { Ty::UNIT } else { self.ret }))
     }
     pub fn sig(&self, cx: &Cx, def: DefId) -> Sig {
         self.agreement(cx).map_or_else(
@@ -280,7 +304,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.bare_frame(owner);
         let Ok(a) = c.agreement(self.cx) else { return self.b.unreachable() };
         let given: Vec<Value> = (0..a.sig.params.len()).map(|i| self.b.param(i)).collect();
-        self.find_thread(key, &given, &a.sig.rets);
+        if !self.cx.opts.target.is_wasm() {
+            self.find_thread(key, &given, &a.sig.rets);
+        }
         let kept = matches!(a.result, Way::Address).then(|| given[0]);
         let mut at = kept.is_some() as usize;
         let mut places = vec![];
@@ -314,13 +340,33 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         });
         let ops: Vec<Operand> = ops.collect();
         let depth = self.scopes.len();
-        let dst = kept.map(Addr::ptr);
+        let dst_of_result = kept.map(Addr::ptr);
+        if user.is_none() {
+            for n in self.cx.needs(key.def, key.args) {
+                let is_alloc = matches!(n.kind(), TyKind::Service(d, _) if d == self.cx.lang.alloc);
+                if is_alloc && c.is_wasm { self.region_of_call(n) } else { self.root_handler(n) }
+            }
+        }
+        let errs = if user.is_none() && c.is_wasm { crate::abi::fn_errors(self.cx, key.def, key.args) } else { vec![] };
+        let errs = Ty::error_set(&errs);
+        let el = self.lay(errs);
+        let caught = (errs != Ty::error_set(&[])).then(|| {
+            let dst = self.error_dst(el, None);
+            let join = self.b.join(Self::merge_args(el));
+            self.b.set_cold(join);
+            (join, dst, self.b.join(a.sig.rets.len()))
+        });
         let r = match user {
             None => {
-                for n in self.cx.needs(key.def, key.args) {
-                    self.root_handler(n);
+                if let Some((join, dst, _)) = caught {
+                    self.scopes.push(Scope::Catch { join, set: errs, lay: el, dst, next: 0 });
+                    let scope = self.scopes.len() - 1;
+                    let r = self.call_def(key.def, key.args, ops, ret, dst_of_result, scope);
+                    self.scopes.pop();
+                    r
+                } else {
+                    self.call_def(key.def, key.args, ops, ret, dst_of_result, 0)
                 }
-                self.call_def(key.def, key.args, ops, ret, dst, 0)
             }
             Some(user) => {
                 let l = self.lay(key.args[0]);
@@ -329,14 +375,16 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 if matches!(key.part, Part::Served { user, .. } if user & IN_BLOCK != 0) {
                     env = self.load(Addr::ptr(env).add(CLOSURE_IN_BLOCK), Type::PTR);
                 }
-                self.call_value(Place::Mem(Addr::ptr(env)), l, ops, ret, dst, 0)
+                self.call_value(Place::Mem(Addr::ptr(env)), l, ops, ret, dst_of_result, 0)
             }
         };
-        if self.b.dead() {
+        if self.b.dead() && caught.is_none() {
             return self.forget_scopes(depth);
         }
         let mut out = vec![];
         match (&a.result, kept) {
+            _ if self.b.dead() => {}
+            _ if is_handed_over(self.cx, c.ret) => self.hand_over(r, ret),
             (_, Some(to)) => {
                 self.put(Addr::ptr(to), r, ret);
                 out.extend(a.sig.rets.first().map(|_| to));
@@ -344,8 +392,52 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             (Way::Pieces(pieces), _) if !ret.zero() => self.words(ret, r, pieces, &mut out),
             _ => {}
         }
+        if let Some((join, dst, after)) = caught {
+            self.b.goto(after, &out);
+            let v = self.b.seal(join);
+            if !self.b.dead() {
+                let lang = self.cx.lang;
+                self.report_error_by([lang.page_told_display, lang.page_told_debug, lang.page_told_name], dst.map_or(Place::Val(v), Place::Mem), el);
+                let nothing: Vec<Value> = a.sig.rets.iter().map(|t| if t.is_gpr() { self.b.iconst(*t, 0) } else { self.b.fconst(*t, 0) }).collect();
+                self.b.goto(after, &nothing);
+            }
+            out = self.b.seal(after).to_vec();
+        }
+        if self.b.dead() {
+            return self.forget_scopes(depth);
+        }
         self.close_scopes(depth);
         self.b.ret(&out);
+    }
+    fn region_of_call(&mut self, service: Ty) {
+        let region = self.cx.lang.c_region;
+        let arena = self.cx.p.sig(region).ret;
+        let env = self.frames[self.fr].env;
+        let record = self.cx.handler_type(service, arena, &|n| self.env_type(n));
+        let l = self.lay(arena);
+        let addr = self.make_record(service, record, |s, at| {
+            let r = s.call_def(region, &[], vec![], l, at.filter(|_| !l.ssa), 0);
+            if let Some(at) = at {
+                s.put(at, r, l);
+            }
+        });
+        self.frames[self.fr].env = self.env_push(env, service, record, addr);
+    }
+    fn hand_over(&mut self, p: Place, l: Lay) {
+        let (p, l, is_text) = match l.ty.kind() {
+            TyKind::Adt(d, _) if d == self.cx.lang.string => {
+                let (p, l) = self.field(p, l, 0);
+                (p, l, true)
+            }
+            t => (p, l, t == TyKind::Str),
+        };
+        let (at, len, of) = self.elements(p, l);
+        let kind = self.b.iconst(Type::I32, if is_text { 0 } else { number_for_page(of.ty) });
+        let bytes = self.b.iconst(self.b.ty(len), of.size as i64);
+        let len = if is_text || number_for_page(of.ty) != 1 { len } else { self.b.bin(BinOp::Mul, len, bytes) };
+        let params = [self.b.ty(at), self.b.ty(len), Type::I32].map(Param::new).to_vec();
+        let sig = kept(Sig { conv: conv_of(self.cx.opts.target), params, ..Sig::default() });
+        self.call_c_here(None, Symbol::intern("give@dream"), sig, &[at, len, kind]);
     }
     fn find_thread(&mut self, key: InstKey, given: &[Value], rets: &[Type]) {
         let (known, unknown) = (self.b.join(0), self.b.join(0));
@@ -412,6 +504,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.placed(l, if self.cx.opts.target.os == Os::Windows { 16 } else { WORD as u32 })
     }
     fn words(&mut self, l: Lay, p: Place, pieces: &[Word], out: &mut Vec<Value>) {
+        if has_length(self.cx, l.ty) {
+            return out.extend(self.read(p, l).iter());
+        }
         if !is_record(self.cx, l) {
             let v = self.read(p, l)[0];
             let ty = self.b.ty(v);
@@ -432,6 +527,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn from_words(&mut self, l: Lay, pieces: &[Word], v: &[Value], dst: Option<Addr>) -> Place {
         if l.zero() {
             return Self::unit();
+        }
+        if has_length(self.cx, l.ty) {
+            return Place::Val(Vals::of(v));
         }
         if !is_record(self.cx, l) {
             let v = self.narrowed(l, v[0]);
@@ -473,12 +571,22 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         };
         let parts: Vec<ExprId> = self.body().expr_lists[parts].to_vec();
         order::list(&parts, &mut |_, _, a| {
+            let a = self.with_its_length(a);
             let l = self.lay_of(a);
             let p = self.eval(a, None);
             let p = self.settle(p, l);
             let p = if l.ssa && !self.b.dead() { Place::Val(self.read(p, l)) } else { p };
             out.push((p, l));
         });
+    }
+
+    fn with_its_length(&self, a: ExprId) -> ExprId {
+        let inner = |e: ExprId, wanted: Intrinsic| match self.kind(e) {
+            ExprKind::Intrinsic { op, args, .. } if op == wanted && self.cx.opts.target.is_wasm() => self.body().expr_lists[args].first().copied(),
+            _ => None,
+        };
+        let Some(sequence) = inner(a, Intrinsic::SlicePtr) else { return a };
+        inner(sequence, Intrinsic::StrBytes).unwrap_or(sequence)
     }
 
     pub fn call_foreign(&mut self, op: Intrinsic, args: &[ExprId], l: Lay, dst: Option<Addr>) -> Place {

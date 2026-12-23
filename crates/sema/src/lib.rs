@@ -38,6 +38,7 @@ pub struct Options {
     pub tested_files: usize,
     pub all_of_tested: bool,
     pub hashes: bool,
+    pub for_wasm: bool,
 }
 
 pub fn check(asts: &[Ast], sm: &SourceMap, opts: Options) -> (Program, Vec<Diag>) {
@@ -101,6 +102,8 @@ pub fn check_by_owner(known: Known, asts: &[Ast], sm: &SourceMap, opts: Options)
 }
 
 pub fn check_noting(known: Known, asts: &[Ast], sm: &SourceMap, opts: Options, uses: Option<&uses::Uses>) -> (Known, Noted) {
+    let mut known = known;
+    known.0.for_wasm = opts.for_wasm;
     let (mut cx, headers) = headers(asts, sm, uses, known.0);
     let mut bodies = vec![];
     check_bodies(&mut cx, asts, opts, &mut bodies);

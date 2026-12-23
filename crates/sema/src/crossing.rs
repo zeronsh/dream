@@ -33,6 +33,15 @@ impl Cx<'_> {
         let mut fields = variants.iter().flat_map(|v| &v.fields).filter(|f| !matches!(f.ty.kind(), TyKind::Array(_, n) if n.kind() == TyKind::ConstInt(0)));
         fields.next().is_some_and(|f| matches!(f.ty.kind(), TyKind::Ptr(_))) && fields.next().is_none()
     }
+    fn crosses_with_length(&self, t: Ty) -> bool {
+        self.for_wasm
+            && match t.kind() {
+                TyKind::Str => true,
+                TyKind::Slice(of) => self.advice(of, At::Element).is_none(),
+                TyKind::Adt(d, args) => d == self.lang.string || d == self.lang.vec && self.advice(args[0], At::Element).is_none(),
+                _ => false,
+            }
+    }
     fn advice(&self, t: Ty, at: At) -> Option<String> {
         let name = |d: DefId| self.name(d);
         Some(match t.kind() {
@@ -122,6 +131,7 @@ impl Cx<'_> {
             let ty = a.params[f.params].get(i).map(|p| p.ty).filter(|t| t.is_some());
             let (span, is_view) = ty.map_or((span, false), |t| (a.tys[t].span, matches!(a.tys[t].kind, Written::View(_))));
             match (p.ty.kind(), c) {
+                (TyKind::Slice(_) | TyKind::Str, _) if self.crosses_with_length(p.ty) => {}
                 (TyKind::Fn(_), CFn::Imported) => {}
                 (TyKind::Slice(_) | TyKind::Str, CFn::Called { .. }) => self.crosses(p.ty, At::Result, span, diags),
                 (_, CFn::Called { .. }) if p.mode == Mode::Mut || is_view => {}
@@ -133,6 +143,7 @@ impl Cx<'_> {
         let ret = if f.ret.is_some() { a.tys[f.ret].span } else { span };
         match s.ret.kind() {
             TyKind::Tuple(all) if c == CFn::Imported => all.iter().for_each(|t| self.crosses(*t, At::Result, ret, diags)),
+            _ if !matches!(c, CFn::Imported) && self.crosses_with_length(s.ret) => {}
             _ => self.crosses(s.ret, At::Result, ret, diags),
         }
         let CFn::Called { .. } = c else { return };
@@ -142,7 +153,7 @@ impl Cx<'_> {
         } else if s.flavor != FnFlavor::Normal || s.generator.is_some() {
             diags.push(Diag::error("E0722", span, format!("C calls `{name}` while the program runs, so it is an ordinary function")));
         }
-        if let Some(e) = s.fails.first() {
+        if let Some(e) = s.fails.first().filter(|_| !self.for_wasm) {
             let d = Diag::error("E0722", span, format!("`{name}` is called from C, which knows no errors, and it can fail with `{}`", self.p.ty_str(*e)));
             diags.push(d.note("`catch` the error inside and return what C understands, such as -1"));
         }

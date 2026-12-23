@@ -358,6 +358,33 @@ foreign "c"
 @inline
 pub fn region() -> Arena { Arena {} }
 
+foreign "dream" needs () {
+    fn failed(at: ptr<u8>, len: usize)
+}
+
+fn tell_page(text: str) { failed(slice_ptr(str_bytes(text)), text.len) }
+
+@internal
+@lang("c.page_told_display")
+@cold
+pub fn page_told_display<E: Display>(e: E) {
+    provide Alloc = Arena {}
+    tell_page("{e}")
+}
+
+@internal
+@lang("c.page_told_debug")
+@cold
+pub fn page_told_debug<E: Debug>(e: E) {
+    provide Alloc = Arena {}
+    tell_page("{e:?}")
+}
+
+@internal
+@lang("c.page_told_name")
+@cold
+pub fn page_told_name(name: str) { tell_page(name) }
+
 @internal
 @lang("c.attach")
 @cold

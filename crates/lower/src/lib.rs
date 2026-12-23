@@ -62,9 +62,16 @@ pub fn lower_and_keep(p: &Program, bodies: &dyn Bodies, sources: &SourceMap, opt
             (Part::Exports, DefId::NONE)
         }
         Some(main) => (Part::Entry, main),
+        None if opts.target.is_wasm() && cx.exports().next().is_some() => (Part::Exports, DefId::NONE),
         None => return (Module::default(), None, vec![Diag::error("E0904", dream_base::Span::NONE, "the program has no `main` function")]),
     };
     let (root, _) = cx.inst(InstKey { def, part, args: &[] });
+    if opts.target.is_wasm() {
+        if let Some(d) = two_of_one_name(&cx, p) {
+            return (Module::default(), None, vec![d]);
+        }
+        cx.exports().for_each(|(def, _)| _ = cx.inst(InstKey { def, part: Part::Called, args: &[] }));
+    }
     let bodies = run_queue(&cx);
     check_lengths(&cx, p, sources);
     let diags = found(&cx);
@@ -97,15 +104,19 @@ pub fn numbers(p: &Program, sources: &SourceMap, target: Target, of: &[DefId]) -
     of.iter().map(value).collect()
 }
 
-fn wrong_exports(cx: &Cx, p: &Program) -> Option<Diag> {
+fn two_of_one_name(cx: &Cx, p: &Program) -> Option<Diag> {
     let mut seen: FxHashMap<dream_base::Symbol, DefId> = FxHashMap::default();
     for (d, name) in cx.exports() {
         if let Some(old) = seen.insert(name, d) {
             return Some(Diag::error("E0722", p.defs[d].span, format!("two functions leave the library as `{name}`; `@symbol(\"..\")` gives one of them another name")).label(p.defs[old].span, "the other one"));
         }
     }
+    None
+}
+
+fn wrong_exports(cx: &Cx, p: &Program) -> Option<Diag> {
     let nothing = || Diag::error("E0904", dream_base::Span::NONE, "the library has no function that others can call").note("a function leaves a library when it is declared with `pub foreign fn`");
-    seen.is_empty().then(nothing)
+    two_of_one_name(cx, p).or_else(|| cx.exports().next().is_none().then(nothing))
 }
 
 pub fn lower_recorded<'a>(p: &'a Program, sources: &'a SourceMap, opts: Opts) -> Option<Recorded<'a>> {

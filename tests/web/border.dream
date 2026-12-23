@@ -1,0 +1,43 @@
+@trusted
+
+foreign "./page.js" needs () {
+    fn shown(n: i32) -> bool
+    fn say(text: str, mut into: [u8], numbers: [f32]) -> i32
+}
+
+pub struct NotANumber
+
+pub foreign fn twice(n: i32) -> i32 { n * 2 }
+
+pub foreign fn larger(n: u64) -> u64 { n + 1 }
+
+pub foreign fn is_odd(n: u32, or: bool) -> bool { n % 2 == 1 || or }
+
+pub foreign fn greet(name: str) -> String
+    needs Alloc
+{
+    "hello {name}"
+}
+
+pub foreign fn squares(numbers: [f32]) -> Vec<f32>
+    needs Alloc
+{
+    numbers.iter().map(|x| x * x).collect()
+}
+
+pub foreign fn soften(mut numbers: [f32]) {
+    for i in 0..numbers.len { numbers[i] *= 0.5 }
+}
+
+pub foreign fn parsed(text: str) -> i64
+    fails NotANumber
+{
+    text.to_i64() else { fail NotANumber }
+}
+
+pub foreign fn first(text: str) -> str { text[..1] }
+
+fn main() {
+    var room = [0u8; 16]
+    if shown(3) { say("héllo", mut room, [1.5f32, 2.0]) }
+}

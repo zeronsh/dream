@@ -22,11 +22,10 @@ pub struct Compiled {
 
 pub fn compile(cx: &Cx, cache: &mut Cache, key: InstKey) -> Compiled {
     let (c, reads) = separately(|| translate(cx, cache, key));
-    let uses = if key.part == Part::Exports {
-        cx.exports().map(|(def, _)| dream_ir::Sym::Func(cx.inst(InstKey { def, part: Part::Called, args: &[] }).0)).collect()
-    } else {
-        crate::uses_of(&c.f)
-    };
+    let mut uses = if key.part == Part::Exports { vec![] } else { crate::uses_of(&c.f) };
+    if key.part == Part::Exports || key.part == Part::Entry && cx.opts.target.is_wasm() {
+        uses.extend(cx.exports().map(|(def, _)| dream_ir::Sym::Func(cx.inst(InstKey { def, part: Part::Called, args: &[] }).0)));
+    }
     Compiled { reads, uses, ..c }
 }
 
@@ -236,6 +235,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.b.seal(after);
     }
     fn report_error(&mut self, p: Place, l: Lay) {
+        let lang = self.cx.lang;
+        self.report_error_by([lang.fail_display, lang.fail_debug, lang.fail_name], p, l);
+    }
+    pub fn report_error_by(&mut self, [by_display, by_debug, by_name]: [DefId; 3], p: Place, l: Lay) {
         let TyKind::ErrorSet(ts) = l.ty.kind() else { unreachable!() };
         let end = self.b.join(0);
         let joins: Vec<(u32, JoinId)> = (0..ts.len() as u32).map(|i| (i, self.b.join(0))).collect();
@@ -249,7 +252,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let (q, ql) = self.variant_field(p, l, i, 0);
             let q = if ql.ssa { Place::Val(self.read(q, ql)) } else { q };
             let lang = self.cx.lang;
-            let shown = self.find_method(lang.display, "fmt", ql.ty).map(|_| lang.fail_display).or_else(|| self.find_method(lang.debug, "debug", ql.ty).map(|_| lang.fail_debug));
+            let shown = self.find_method(lang.display, "fmt", ql.ty).map(|_| by_display).or_else(|| self.find_method(lang.debug, "debug", ql.ty).map(|_| by_debug));
             match shown {
                 Some(f) => {
                     self.call_def(f, intern_tys(&[ql.ty]), vec![Operand { place: q, lay: ql, mode: Mode::Read }], unit, None, 0);
@@ -257,7 +260,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 None => {
                     let name = self.str_value(&self.cx.p.ty_str(ql.ty));
                     let sl = self.lay(Ty::STR);
-                    self.call_def(lang.fail_name, &[], vec![Operand { place: Place::Val(name), lay: sl, mode: Mode::Read }], unit, None, 0);
+                    self.call_def(by_name, &[], vec![Operand { place: Place::Val(name), lay: sl, mode: Mode::Read }], unit, None, 0);
                 }
             }
             self.b.goto(end, &[]);

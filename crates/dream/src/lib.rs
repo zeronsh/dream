@@ -35,6 +35,7 @@ mod reduce;
 mod state;
 mod timing;
 mod topics;
+mod web;
 
 pub const EXIT_FAILURE: u8 = 1;
 pub const EXIT_USAGE: u8 = 2;

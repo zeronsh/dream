@@ -34,7 +34,7 @@ impl Checked {
         let mut errors = diags.iter().filter(|d| d.is_error()).count();
         let expanded = dream_expand::expand_with(asts, sources, &names, Default::default());
         errors += expanded.diags.iter().filter(|d| d.is_error()).count();
-        let (known, found) = dream_sema::check_after(library.checked, asts, sources, Default::default());
+        let (known, found) = dream_sema::check_after(library.checked, asts, sources, dream_sema::Options { for_wasm: o.target.is_wasm(), ..Default::default() });
         errors += found.iter().filter(|d| d.is_error()).count();
         if errors > 0 {
             diagnostics::remark(&format!("the program has {errors} errors, so this may be incomplete; `dream check` shows them"));

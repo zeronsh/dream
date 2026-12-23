@@ -6,7 +6,7 @@ use crate::modules::{Loaded, Loader, Stamp, package_of};
 use crate::timing::Timings;
 use crate::front::{Judge, Judged};
 use crate::state::{Found, Generated, Loading, Lowered, Made, State};
-use crate::{debugger, EXIT_FAILURE, EXIT_INTERNAL, api, bench, checks, diagnostics, fingerprint, fix, foreign, format, generate, header, highlight, interpret, lsp, process, query, rebuild, reduce, state};
+use crate::{debugger, EXIT_FAILURE, EXIT_INTERNAL, api, bench, checks, diagnostics, fingerprint, fix, foreign, format, generate, header, highlight, interpret, lsp, process, query, rebuild, reduce, state, web};
 use dream_base::image::{self, Zone};
 use dream_base::system::FORKS;
 use dream_base::{Diag, Hash128, SourceMap, Span};
@@ -99,7 +99,7 @@ impl Project {
             Cache::Off => None,
         }
     }
-    fn output(&self, o: &Options) -> PathBuf {
+    pub fn output(&self, o: &Options) -> PathBuf {
         let suffix = match o.target {
             _ if o.engine == Engine::Interpreter => "",
             t if t.is_wasm() => "wasm",
@@ -140,6 +140,10 @@ fn clean(o: &Options) -> Result<ExitCode, String> {
 }
 
 fn compile(o: &Options) -> Result<ExitCode, String> {
+    if o.command == Command::Run && !o.no_run && web::is_for(o) {
+        generate::check_target(o)?;
+        return web::run(o);
+    }
     let mut timings = Timings::start(o.time);
     let result = compile_timed(o, &mut timings);
     if o.command == Command::Fix {
@@ -471,7 +475,7 @@ impl Whole<'_> {
         let sources = &loaded.sources;
         let first = judge.first;
         let looks_at_files = matches!(o.command, Command::Test | Command::Check | Command::Fix);
-        let options = dream_sema::Options { check_all: o.check_all, tested_files: if looks_at_files { tested } else { 0 }, all_of_tested: o.command != Command::Test, ..Default::default() };
+        let options = dream_sema::Options { check_all: o.check_all, tested_files: if looks_at_files { tested } else { 0 }, all_of_tested: o.command != Command::Test, for_wasm: o.target.is_wasm(), ..Default::default() };
         let (checked, noted) = timings.phase("check", || dream_sema::check_noting(library, &loaded.asts, sources, options, listener.uses));
         (found.headers, found.checked) = (noted.headers, noted.bodies);
         let mut checked = ManuallyDrop::new(checked);
@@ -567,7 +571,11 @@ impl Whole<'_> {
             return Ok((Built::Counted(status), Lowered::Nothing));
         }
         if o.target.is_wasm() {
-            return Ok((Built::Program(generate::web_assembly(o, &module, sources, output, timings)?), Lowered::Nothing));
+            if o.target.os == Os::Web {
+                web::write_beside(program, &module, output)?;
+            }
+            let made = generate::web_assembly(o, &module, sources, output, timings)?;
+            return Ok((Built::Program(made), Lowered::Nothing));
         }
         if o.count_checks {
             let counters = checks::Counters::insert(&mut module);

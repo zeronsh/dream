@@ -6,7 +6,7 @@ use crate::process;
 use crate::timing::Timings;
 use dream_base::SourceMap;
 use dream_ir::Module;
-use dream_obj::{Arch, Form, Target};
+use dream_obj::{Arch, Form, Os, Target};
 use dream_opt::Kept;
 use dream_link::{Pieces, Program};
 use dream_store::Store;
@@ -38,7 +38,7 @@ pub fn check_target(o: &Options) -> Result<(), String> {
     if target.arch != Arch::X64 && o.validate {
         return Err(format!("`--validate` does not know the machine code of {target} yet"));
     }
-    if runs && target.with(Form::Static) != Target::host() {
+    if runs && !(target.os == Os::Web && o.command == Command::Run) && target.with(Form::Static) != Target::host() {
         return Err(format!("programs for {target} do not run on this machine ({}); `dream build --target={target}` writes one", Target::host()));
     }
     Ok(())

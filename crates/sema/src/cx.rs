@@ -144,6 +144,7 @@ pub struct State {
     pub mentions: crate::mentions::Mentions,
     pub looked_into: (Vec<(u32, ItemId)>, bool),
     pub proof_scopes: FxHashMap<DefId, ScopeId>,
+    pub for_wasm: bool,
 }
 impl Default for State {
     fn default() -> State {
@@ -167,6 +168,7 @@ impl Default for State {
             mentions: Default::default(),
             looked_into: Default::default(),
             proof_scopes: Default::default(),
+            for_wasm: false,
         }
     }
 }
