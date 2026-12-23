@@ -1,0 +1,81 @@
+pub const NOBODY: u32 = 0x7fff_ffff
+const SPLIT: u32 = 0x8000_0000
+
+pub struct Names {
+    dir: Vec<u32>
+    cells: Vec<[u32; 16]>
+    spare: Vec<u32>
+    free: Vec<u32>
+    next: u32 = 0
+}
+
+impl Names {
+    pub fn new() -> Names { Names { dir: Vec.new(), cells: Vec.new(), spare: Vec.new(), free: Vec.new() } }
+
+    @inline
+    pub fn at(self, name: usize) -> usize {
+        let d = self.dir[name >> 4]
+        if d & SPLIT == 0 { d as usize } else { self.cells[(d & NOBODY) as usize][name & 15] as usize }
+    }
+
+    pub fn one(mut self) -> usize
+        needs Alloc
+    {
+        if self.free.pop() is Some(n) { return n as usize }
+        let n = self.next
+        self.next += 1
+        if n as usize >> 4 >= self.dir.len { self.dir.push(NOBODY) }
+        n as usize
+    }
+
+    pub fn many(mut self, n: usize) -> usize
+        needs Alloc
+    {
+        if n < 8 && (self.next & 15) as usize + n > 16 || n >= 8 { self.next = self.next + 15 & 0xffff_fff0 }
+        let first = self.next as usize
+        self.next += n as u32
+        self.dir.resize((self.next as usize + 15) >> 4, NOBODY)
+        first
+    }
+
+    pub fn set(mut self, name: usize, node: usize)
+        needs Alloc
+    {
+        let d = self.dir[name >> 4]
+        if d & SPLIT != 0 { self.cells[(d & NOBODY) as usize][name & 15] = node as u32; return }
+        if d == node as u32 { return }
+        if d == NOBODY && name & 15 == 0 { self.dir[name >> 4] = node as u32; return }
+        let at = if self.spare.pop() is Some(s) { s } else {
+            self.cells.push([0; 16])
+            self.cells.len as u32 - 1
+        }
+        self.cells[at as usize] = [d; 16]
+        self.cells[at as usize][name & 15] = node as u32
+        self.dir[name >> 4] = at | SPLIT
+    }
+
+    pub fn fill(mut self, first: usize, n: usize, node: usize)
+        needs Alloc
+    {
+        var i = first
+        while i < first + n {
+            if i & 15 == 0 && (i + 16 <= first + n || first + n == self.next as usize) {
+                let d = self.dir[i >> 4]
+                if d & SPLIT != 0 && d != NOBODY { self.spare.push(d & NOBODY) }
+                self.dir[i >> 4] = node as u32
+                i += 16
+            } else {
+                self.set(i, node)
+                i += 1
+            }
+        }
+    }
+
+    pub fn give(mut self, name: usize)
+        needs Alloc
+    {
+        self.free.push(name as u32)
+    }
+
+    pub fn bytes(self) -> usize { self.dir.len * 4 + self.cells.len * 64 + self.spare.len * 4 + self.free.len * 4 }
+}

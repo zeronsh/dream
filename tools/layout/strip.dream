@@ -1,0 +1,154 @@
+pub const SHAPE: usize = 0
+pub const LINK: usize = 1
+pub const NAME: usize = 2
+pub const LONG: usize = 3
+pub const DEEP: usize = 4
+pub const LOW: usize = 5
+pub const HIGH: usize = 6
+pub const COLUMNS: usize = 7
+
+pub struct Strip {
+    plan: u32 = 0
+    room: u32 = 0
+    cells: Vec<u32>
+}
+
+@inline
+fn slope(c: usize) -> u32 { if c == NAME { 1 } else { 0 } }
+
+impl Strip {
+    pub fn new(v: [u32; 7]) -> Strip
+        needs Alloc
+    {
+        var cells: Vec<u32> = Vec.with_capacity(7)
+        for x in v { cells.push(x) }
+        Strip { cells: move cells }
+    }
+
+    @inline
+    pub fn start(self, c: usize) -> usize {
+        let p = self.plan >> (4 * c) as u32
+        c + (p & 7) as usize * (self.room -% 1) as usize
+    }
+
+    @inline
+    pub fn is_even(self, c: usize) -> bool { self.plan >> (4 * c + 3) as u32 & 1 == 0 }
+
+    @inline
+    pub fn at(self, c: usize, j: usize) -> u32 {
+        let p = self.plan >> (4 * c) as u32
+        let start = c + (p & 7) as usize * (self.room -% 1) as usize
+        if p & 8 != 0 { self.cells[start + j] } else { self.cells[start] +% slope(c) *% j as u32 }
+    }
+
+    fn rebuilt(mut self, room: usize, plan: u32, count: usize)
+        needs Alloc
+    {
+        var next = Strip { plan: plan, room: room as u32, cells: Vec.with_capacity(7 + rank(plan) * (room - 1)) }
+        for c in 0..COLUMNS {
+            if plan >> (4 * c + 3) as u32 & 1 == 0 { next.cells.push(self.at(c, 0)) } else {
+                for j in 0..room { next.cells.push(if j < count { self.at(c, j) } else { 0 }) }
+            }
+        }
+        self.plan = next.plan
+        self.room = next.room
+        replace(mut self.cells, move next.cells).free()
+    }
+
+    pub fn widen(mut self, room: usize, count: usize)
+        needs Alloc
+    {
+        if self.plan & 0x8888888 == 0 { self.room = room as u32; return }
+        self.rebuilt(room, self.plan, count)
+    }
+
+    pub fn open(mut self, c: usize, count: usize)
+        needs Alloc
+    {
+        if !self.is_even(c) { return }
+        var plan = 0u32
+        var before = 0u32
+        for k in 0..COLUMNS {
+            let own = k == c || !self.is_even(k)
+            plan |= (before | (if own { 8 } else { 0 })) << (4 * k) as u32
+            if own { before += 1 }
+        }
+        self.rebuilt(self.room as usize, plan, count)
+    }
+
+    @inline
+    pub fn set(mut self, c: usize, j: usize, count: usize, v: u32)
+        needs Alloc
+    {
+        let p = self.plan >> (4 * c) as u32
+        let start = c + (p & 7) as usize * (self.room -% 1) as usize
+        if p & 8 != 0 { self.cells[start + j] = v } else {
+            if self.cells[start] +% slope(c) *% j as u32 == v { return }
+            if count == 1 { self.cells[start] = v; return }
+            self.open(c, count)
+            let start = self.start(c)
+            self.cells[start + j] = v
+        }
+    }
+
+    pub fn make_place(mut self, j: usize, count: usize, v: [u32; 7])
+        needs Alloc
+    {
+        if count == 0 {
+            for c in 0..COLUMNS { if self.is_even(c) { let s = self.start(c); self.cells[s] = v[c] } else { let s = self.start(c); self.cells[s] = v[c] } }
+            return
+        }
+        for c in 0..COLUMNS {
+            if self.is_even(c) && (self.at(c, j) != v[c] || slope(c) == 1 && j < count) { self.open(c, count) }
+        }
+        for c in 0..COLUMNS {
+            if !self.is_even(c) {
+                let s = self.start(c)
+                self.cells.copy_within(s + j, count - j, s + j + 1)
+                self.cells[s + j] = v[c]
+            }
+        }
+    }
+
+    pub fn close_place(mut self, j: usize, count: usize)
+        needs Alloc
+    {
+        if j + 1 < count && self.is_even(NAME) { self.open(NAME, count) }
+        for c in 0..COLUMNS {
+            if !self.is_even(c) {
+                let s = self.start(c)
+                self.cells.copy_within(s + j + 1, count - j - 1, s + j)
+            }
+        }
+    }
+
+    pub fn all(self, j: usize) -> [u32; 7] {
+        [self.at(0, j), self.at(1, j), self.at(2, j), self.at(3, j), self.at(4, j), self.at(5, j), self.at(6, j)]
+    }
+
+    pub fn find(self, c: usize, count: usize, v: u32) -> usize {
+        let s = self.start(c)
+        if self.is_even(c) { return (v -% self.cells[s]) as usize }
+        let lanes = self.cells[s..s + count]
+        for i in 0..count { if lanes[i] == v { return i } }
+        count
+    }
+
+    pub fn sum(self, c: usize, to: usize) -> i64 {
+        let s = self.start(c)
+        if self.is_even(c) { return self.cells[s] as i64 * to as i64 }
+        var all = 0i64
+        for v in self.cells[s..s + to] { all += v as i64 }
+        all
+    }
+
+    pub fn peak(self, c: usize, count: usize) -> i64 {
+        let s = self.start(c)
+        if self.is_even(c) { return if count == 0 { 0 } else { self.cells[s] as i64 } }
+        var top = 0u32
+        for v in self.cells[s..s + count] { top = max(top, v) }
+        top as i64
+    }
+}
+
+fn rank(plan: u32) -> usize { (plan & 0x8888888).count_ones() as usize }

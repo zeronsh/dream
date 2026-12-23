@@ -1,0 +1,28 @@
+use look.{FAR, Font, Lines}
+
+pub struct Print { words: Vec<Vec<i32>>, space: i64, line: i64 }
+
+impl Font for Print {
+    fn wide(self, text: u32) -> i64 {
+        var all = 0i64
+        for w in self.words[text as usize] { all += w as i64 + self.space }
+        max(0, all - self.space)
+    }
+    fn tall(self, text: u32, room: i64) -> Lines {
+        let words = self.words[text as usize]
+        if words.len == 0 { return Lines { tall: 0, low: -FAR, high: FAR } }
+        var (used, tall, low, high) = (words[0] as i64, self.line, -FAR, FAR)
+        for k in 1..words.len {
+            let next = used + self.space + words[k] as i64
+            if next <= room {
+                used = next
+                low = max(low, next)
+            } else {
+                used = words[k] as i64
+                tall += self.line
+                high = min(high, next - 1)
+            }
+        }
+        Lines { tall: tall, low: low, high: high }
+    }
+}

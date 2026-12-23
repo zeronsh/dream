@@ -1,0 +1,135 @@
+use look.{FAR, LIMIT, Line, Look, Part, Span, always, frame, is_line, shift, span, within}
+
+pub struct Frames {
+    x: Vec<i64>
+    y: Vec<i64>
+    w: Vec<i64>
+    h: Vec<i64>
+    wide: Vec<i64>
+    tall: Vec<i64>
+}
+
+pub fn no_frames() -> Frames {
+    Frames { x: Vec.new(), y: Vec.new(), w: Vec.new(), h: Vec.new(), wide: Vec.new(), tall: Vec.new() }
+}
+
+impl Frames {
+    pub fn fit(mut self, n: usize)
+        needs Alloc
+    {
+        if self.x.len >= n { return }
+        self.x.resize(n, 0)
+        self.y.resize(n, 0)
+        self.w.resize(n, 0)
+        self.h.resize(n, 0)
+        self.wide.resize(n, 0)
+        self.tall.resize(n, 0)
+    }
+}
+
+pub fn natural(parts: [Part], wide: bool, mut size: [i64]) {
+    var p = parts.len
+    while p > 0 {
+        p -= 1
+        let l = parts[p].look
+        if parts[p].end as usize > p + 1 {
+            var (sum, peak, kids) = (0i64, 0i64, 0i64)
+            var q = p + 1
+            while q < parts[p].end as usize {
+                sum += size[q]
+                peak = max(peak, size[q])
+                kids += 1
+                q = parts[q].end as usize
+            }
+            size[p] = if is_line(l, wide) { sum + (kids - 1) * l.gap as i64 } else { peak }
+        }
+        let s = span(l, wide)
+        size[p] = within(s.least as i64, s.most as i64, frame(l) + size[p])
+    }
+}
+
+pub fn pulled(size: i64, s: Span, level: i64) -> i64 {
+    within(s.least as i64, s.most as i64, size + s.pull as i64 * level)
+}
+
+fn handed(parts: [Part], wide: bool, natural: [i64], p: usize, level: i64) -> i64 {
+    var sum = 0i64
+    var q = p + 1
+    while q < parts[p].end as usize {
+        sum += pulled(natural[q], span(parts[q].look, wide), level)
+        q = parts[q].end as usize
+    }
+    sum
+}
+
+pub fn grown(parts: [Part], wide: bool, natural: [i64], own: i64, mut size: [i64]) {
+    size[0] = own
+    for p in 0..parts.len {
+        let end = parts[p].end as usize
+        if end == p + 1 { continue }
+        let l = parts[p].look
+        var room = size[p] - frame(l)
+        if is_line(l, wide) {
+            var (kids, pulls) = (0i64, 0i64)
+            var q = p + 1
+            while q < end {
+                kids += 1
+                if span(parts[q].look, wide).pull != 0 { pulls += 1 }
+                q = parts[q].end as usize
+            }
+            room -= (kids - 1) * l.gap as i64
+            var (low, high) = (-LIMIT, LIMIT + 1)
+            if pulls == 0 { high = low + 1 }
+            while low + 1 < high {
+                let mid = low + (high - low) / 2
+                if handed(parts, wide, natural, p, mid) <= room { low = mid } else { high = mid }
+            }
+            q = p + 1
+            while q < end {
+                let s = span(parts[q].look, wide)
+                size[q] = if s.pull == 0 { natural[q] } else { pulled(natural[q], s, low) }
+                q = parts[q].end as usize
+            }
+        } else {
+            var q = p + 1
+            while q < end {
+                let s = span(parts[q].look, wide)
+                size[q] = if s.pull == 0 { natural[q] } else { within(s.least as i64, s.most as i64, room) }
+                q = parts[q].end as usize
+            }
+        }
+    }
+}
+
+pub fn placed(parts: [Part], w: [i64], h: [i64], mut x: [i64], mut y: [i64]) {
+    x[0] = 0
+    y[0] = 0
+    for p in 0..parts.len {
+        let end = parts[p].end as usize
+        if end == p + 1 { continue }
+        let l = parts[p].look
+        let row = l.kids == Row
+        let near = (l.margin + l.padding) as i64
+        let (rw, rh) = (w[p] - frame(l), h[p] - frame(l))
+        var all = -(l.gap as i64)
+        var q = p + 1
+        while q < end {
+            all += l.gap as i64 + if row { w[q] } else { h[q] }
+            q = parts[q].end as usize
+        }
+        var at = shift(l.along, (if row { rw } else { rh }) - all)
+        q = p + 1
+        while q < end {
+            if row {
+                x[q] = x[p] + near + at
+                y[q] = y[p] + near + shift(l.across, rh - h[q])
+                at += w[q] + l.gap as i64
+            } else {
+                x[q] = x[p] + near + shift(l.across, rw - w[q])
+                y[q] = y[p] + near + at
+                at += h[q] + l.gap as i64
+            }
+            q = parts[q].end as usize
+        }
+    }
+}

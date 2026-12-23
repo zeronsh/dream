@@ -1,0 +1,196 @@
+use layout.{FIRST, LAST, Layout, NONE}
+use look.{Holds, Look, Part, Place, Span}
+use plain.{Box, Plain, lay}
+use print.Print
+
+struct Dice { state: u64 }
+
+impl Dice {
+    fn below(mut self, n: usize) -> usize {
+        self.state = self.state *% 6364136223846793005 +% 1442695040888963407
+        (self.state >> 33) as usize % n
+    }
+    fn size(mut self, n: usize) -> i32 { self.below(n + 1) as i32 }
+    fn span(mut self) -> Span {
+        let a = self.size(100)
+        let pull = if self.below(2) == 0 { 0 } else { self.size(3) }
+        match self.below(4) {
+            0 => Span { least: a, most: a, pull: pull }
+            1 => Span { least: a, most: 0x1fff_ffff, pull: pull }
+            2 => Span { least: a, most: a + 200, pull: pull }
+            _ => Span { least: 0, most: 0x1fff_ffff, pull: pull }
+        }
+    }
+    fn place(mut self) -> Place {
+        match self.below(4) { 0 => Center, 1 => End, _ => Start }
+    }
+    fn look(mut self) -> Look {
+        Look {
+            width: self.span(),
+            height: self.span(),
+            margin: if self.below(2) == 0 { 0 } else { self.size(7) },
+            padding: self.size(12),
+            gap: self.size(9),
+            kids: if self.below(2) == 0 { Row } else { Column },
+            along: self.place(),
+            across: self.place()
+        }
+    }
+}
+
+const TEXTS: usize = 6
+
+fn a_print(mut d: Dice) -> Print
+    needs Alloc, Out
+{
+    var words: Vec<Vec<i32>> = []
+    for t in 0..TEXTS {
+        var one: Vec<i32> = []
+        for _ in 0..3 * t { one.push(d.size(40)) }
+        words.push(move one)
+    }
+    Print { words: move words, space: d.size(6) as i64, line: 1 + d.size(15) as i64 }
+}
+
+fn parts(mut d: Dice, mut looks: Vec<Look>) -> Vec<Part>
+    needs Alloc, Out
+{
+    var out: Vec<Part> = []
+    let kind = d.below(6)
+    let l = looks[d.below(looks.len)]
+    if kind <= 2 { out.push(Part { look: l, up: 0, end: 1, holds: List }) }
+    if kind == 3 { out.push(Part { look: l, up: 0, end: 1, holds: Words }) }
+    if kind == 4 { out.push(Part { look: l, up: 0, end: 1, holds: Nothing }) }
+    if kind == 5 {
+        out.push(Part { look: l, up: 0, end: 4, holds: Nothing })
+        let hole = d.below(3)
+        out.push(Part { look: looks[d.below(looks.len)], up: 0, end: 2, holds: if hole == 0 { Words } else { Nothing } })
+        out.push(Part { look: looks[d.below(looks.len)], up: 0, end: 4, holds: Nothing })
+        out.push(Part { look: looks[d.below(looks.len)], up: 2, end: 4, holds: if hole == 1 { Words } else if hole == 2 { List } else { Nothing } })
+    }
+    out
+}
+
+struct World { loud: bool,  layout: Layout<Print>, plain: Plain, open: Vec<usize>, looks: Vec<Look> }
+
+fn alive(w: World) -> Vec<usize>
+    needs Alloc, Out
+{
+    var out: Vec<usize> = [0]
+    var i = 0
+    while i < out.len {
+        let b = out[i]
+        for k in w.plain.all[b].kids { out.push(k) }
+        i += 1
+    }
+    out
+}
+
+fn is_open(w: World, b: usize) -> bool { w.plain.all[b].text is None && w.open[b] == 1 }
+
+fn add(mut w: World, mut d: Dice)
+    needs Alloc, Out
+{
+    let all = alive(w)
+    var b = all[d.below(all.len)]
+    while w.open[b] != 1 { b = all[d.below(all.len)] }
+    let ps = parts(mut d, mut w.looks)
+    let s = w.layout.shape(ps)
+    let count = if d.below(4) == 0 { 1 + d.below(200) } else { 1 + d.below(3) }
+    let text = d.below(TEXTS) as u32
+    var has_text = false
+    var has_list = false
+    for p in ps { if p.holds == Words { has_text = true }; if p.holds == List { has_list = true } }
+    let many = if has_text { min(count, 40) } else { count }
+    let kids = w.plain.all[b].kids.len
+    let at = if d.below(3) == 0 { kids } else { d.below(kids + 1) }
+    let after = if at == kids { LAST } else if at == 0 { FIRST } else { w.plain.all[w.plain.all[b].kids[at - 1]].name }
+    if has_text && many > 1 || has_list && many > 64 { return }
+    if w.loud { Out.println("add to {b} at {at} of {kids}, {many} of {ps.len} parts, holds {has_text} {has_list}, looks {ps[0].look:?}") }
+    let first = w.layout.add(w.plain.all[b].name, after, s, many, if has_text { text } else { NONE })
+    for i in 0..many {
+        let base = w.plain.all.len
+        for q in 0..ps.len {
+            var kids: Vec<usize> = []
+            for r in q + 1..ps.len { if ps[r].up as usize == q { kids.push(base + r) } }
+            w.plain.all.push(Box { look: ps[q].look, kids: move kids, text: if ps[q].holds == Words { Some(text) } else { None }, up: if q == 0 { b } else { base + ps[q].up as usize }, name: first + i, part: q })
+            w.open.push(if ps[q].holds == List { 1 } else { 0 })
+        }
+        w.plain.all[b].kids.insert(at + i, base)
+    }
+}
+
+fn remove(mut w: World, mut d: Dice)
+    needs Alloc, Out
+{
+    let all = alive(w)
+    let b = all[d.below(all.len)]
+    if b == 0 || w.plain.all[b].part != 0 { return }
+    if w.loud { Out.println("remove {b}") }
+    w.layout.remove(w.plain.all[b].name)
+    let up = w.plain.all[b].up
+    w.plain.all[up].kids.retain(|k| k != b)
+}
+
+fn style(mut w: World, mut d: Dice)
+    needs Alloc, Out
+{
+    let all = alive(w)
+    let b = all[d.below(all.len)]
+    let l = w.looks[d.below(w.looks.len)]
+    let id = w.layout.look(l)
+    if w.loud { Out.println("style {b} part {w.plain.all[b].part} {l:?}") }
+    w.layout.style(w.plain.all[b].name, w.plain.all[b].part, id)
+    w.plain.all[b].look = l
+}
+
+fn compare(mut w: World, seed: u64, turn: usize)
+    needs Alloc, Out
+{
+    let (width, height) = (w.layout.width, w.layout.height)
+    lay(mut w.plain, w.layout.font, width, height)
+    for b in alive(w) {
+        let (name, part) = (w.plain.all[b].name, w.plain.all[b].part)
+        let r = w.layout.frame(name, part)
+        let p = w.plain
+        if r.x != p.x[b] || r.y != p.y[b] || r.w != p.w[b] || r.h != p.h[b] {
+            panic("seed {seed} turn {turn} box {b} name {name}.{part}: {r.x} {r.y} {r.w} {r.h}, plain {p.x[b]} {p.y[b]} {p.w[b]} {p.h[b]}")
+        }
+    }
+}
+
+fn play(seed: u64, turns: usize, loud: bool)
+    needs Alloc, Out
+{
+    var d = Dice { state: seed }
+    let print = a_print(mut d)
+    var looks: Vec<Look> = []
+    for _ in 0..12 { looks.push(d.look()) }
+    let root = [Part { look: looks[0], up: 0, end: 1, holds: List }]
+    var w = World {
+        loud: loud,
+        layout: Layout.new(move print, root, 400, 300),
+        plain: Plain { all: [Box { look: looks[0], kids: [], text: None, up: 0, name: 0, part: 0 }], w: [], h: [], x: [], y: [], nw: [], nh: [] },
+        open: [1],
+        looks: move looks
+    }
+    for turn in 0..turns {
+        match d.below(10) {
+            0 | 1 | 2 | 3 => add(mut w, mut d)
+            4 | 5 => remove(mut w, mut d)
+            6 | 7 | 8 => style(mut w, mut d)
+            _ => { let (a, b) = (d.size(1000) as i64, d.size(1000) as i64); if loud { Out.println("resize {a} {b}") }; w.layout.resize(a, b) }
+        }
+        compare(mut w, seed, turn)
+    }
+}
+
+fn main(args: [str])
+    needs Alloc, Out
+{
+    let from = (args.at(1) else { "1" }).to_u64() else { 1 }
+    let to = (args.at(2) else { "50" }).to_u64() else { 50 }
+    let turns = (args.at(3) else { "30" }).to_usize() else { 30 }
+    for seed in from..to { play(seed, turns, args.at(4) is Some(_)) }
+    Out.println("right")
+}

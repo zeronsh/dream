@@ -1,0 +1,1187 @@
+use look.{FAR, LIMIT, Font, Holds, Line, Look, Part, Place, Span, always, frame as edges, shift, span, within}
+use names.{NOBODY, Names}
+use shape.{NO_PART, Shape, a_shape}
+use solve.{Frames, grown, natural, no_frames, placed, pulled}
+use strip.{COLUMNS, DEEP, HIGH, LINK, LONG, LOW, NAME, SHAPE, Strip}
+
+pub const FORK: u32 = 0x8000_0000
+pub const NONE: u32 = 0
+pub const TOP: u32 = 0xffff_ffff
+pub const LAST: usize = 0xffff_ffff
+pub const FIRST: usize = 0xffff_fffe
+const MOST: u32 = 0xffff_ffff
+const FULL: usize = 64
+
+pub struct Node {
+    owner: u32
+    count: u32
+    sum: i64
+    peak: i64
+    gap: i32
+    row: bool
+    known: bool
+    bent: bool
+    strip: Strip
+}
+
+pub struct Fork {
+    owner: u32
+    count: u32
+    gap: i32
+    row: bool
+    known: bool
+    bent: bool
+    kid: [u32; 64]
+    long: [i64; 64]
+    deep: [i64; 64]
+    low: [u32; 64]
+    high: [u32; 64]
+}
+
+struct Size { natural: i64, tall: i64, low: u32, high: u32 }
+
+pub struct Rect { x: i64, y: i64, w: i64, h: i64 }
+
+@derive(Eq, Hash, Clone)
+struct Edit { shape: u32, what: u32, part: u32, look: u32 }
+
+pub struct Layout<F> {
+    font: F
+    width: i64
+    height: i64
+    looks: Vec<Look>
+    shapes: Vec<Shape>
+    known_shapes: Map<Vec<Part>, u32>
+    edits: Map<Edit, u32>
+    recent: Vec<(Edit, u32)>
+    nodes: Vec<Node>
+    free_nodes: Vec<u32>
+    forks: Vec<Fork>
+    free_forks: Vec<u32>
+    names: Names
+    frames: Frames
+    told: Vec<u32>
+}
+
+fn low_of(v: i64) -> u32 { max(0, min(v, MOST as i64)) as u32 }
+
+fn high_of(v: i64) -> u32 { if v >= MOST as i64 { MOST } else { max(0, v) as u32 } }
+
+impl<F: Font> Layout<F> {
+    pub fn new(move font: F, root: [Part], width: i64, height: i64) -> Layout<F>
+        needs Alloc
+    {
+        var it = Layout {
+            font: move font,
+            width: width,
+            height: height,
+            looks: Vec.new(),
+            shapes: Vec.new(),
+            known_shapes: Map.new(),
+            edits: Map.new(),
+            recent: Vec.new(),
+            nodes: Vec.new(),
+            free_nodes: Vec.new(),
+            forks: Vec.new(),
+            free_forks: Vec.new(),
+            names: Names.new(),
+            frames: no_frames(),
+            told: Vec.new()
+        }
+        let empty = Edit { shape: MOST, what: 0, part: 0, look: 0 }
+        for _ in 0..1024 { it.recent.push((empty, 0)) }
+        let s = it.shape(root)
+        it.names.one()
+        it.nodes.push(Node { owner: TOP, count: 1, sum: 0, peak: 0, gap: 0, row: false, known: false, bent: false, strip: Strip.new([s, NONE, 0, 0, 0, 0, MOST]) })
+        it.names.set(0, 0)
+        let e = it.rise(s as usize, NONE, false, width, false)
+        it.put(0, 0, e)
+        it
+    }
+
+    pub fn shape(mut self, parts: [Part]) -> u32
+        needs Alloc
+    {
+        let key = parts.to_vec()
+        if self.known_shapes.get(key) is Some(s) { return s }
+        let s = self.shapes.len as u32
+        self.shapes.push(a_shape(parts.to_vec()))
+        self.known_shapes.insert(move key, s)
+        s
+    }
+
+    pub fn look(mut self, l: Look) -> u32
+        needs Alloc
+    {
+        for i in 0..self.looks.len { if self.looks[i] == l { return i as u32 } }
+        self.looks.push(l)
+        self.looks.len as u32 - 1
+    }
+
+    fn changed(mut self, shape: u32, part: u32, look: u32) -> u32
+        needs Alloc
+    {
+        let e = Edit { shape: shape, what: 0, part: part, look: look }
+        let at = ((shape *% 7 +% part) *% 31 +% look) as usize & 1023
+        let (had, to) = self.recent[at]
+        if had == e { return to }
+        let to = if self.edits.get(e) is Some(t) { t } else {
+            var parts = self.shapes[shape as usize].parts.clone()
+            parts[part as usize].look = self.looks[look as usize]
+            let t = self.shape(parts)
+            self.edits.insert(e, t)
+            t
+        }
+        self.recent[at] = (e, to)
+        to
+    }
+
+    @inline
+    fn locate(self, name: usize) -> (usize, usize) {
+        let n = self.names.at(name)
+        (n, self.nodes[n].strip.find(NAME, self.nodes[n].count as usize, name as u32))
+    }
+
+    fn content(self, l: u32, gap: i64) -> (i64, i64) {
+        if l == NONE { return (0, 0) }
+        if l & FORK == 0 {
+            let n = l as usize
+            let all = self.nodes[n].sum + gap * (self.nodes[n].count as i64 - 1)
+            return if self.nodes[n].row { (all, self.nodes[n].peak) } else { (self.nodes[n].peak, all) }
+        }
+        let f = (l & ~FORK) as usize
+        var (sum, peak) = (0i64, 0i64)
+        for k in 0..self.forks[f].count as usize {
+            sum += self.forks[f].long[k]
+            peak = max(peak, self.forks[f].deep[k])
+        }
+        if self.forks[f].row { (sum - gap, peak) } else { (peak, sum - gap) }
+    }
+
+    fn interval(self, l: u32, room: i64) -> (i64, i64) {
+        if l == NONE { return (-FAR, FAR) }
+        var (low, high) = (0u32, MOST)
+        var (row, bent) = (false, false)
+        if l & FORK == 0 {
+            let n = l as usize
+            let c = self.nodes[n].count as usize
+            let s = self.nodes[n].strip
+            row = self.nodes[n].row
+            bent = self.nodes[n].bent
+            for j in 0..(if s.is_even(LOW) { 1 } else { c }) { low = max(low, s.at(LOW, j)) }
+            for j in 0..(if s.is_even(HIGH) { 1 } else { c }) { high = min(high, s.at(HIGH, j)) }
+        } else {
+            let f = (l & ~FORK) as usize
+            row = self.forks[f].row
+            bent = self.forks[f].bent
+            for k in 0..self.forks[f].count as usize {
+                low = max(low, self.forks[f].low[k])
+                high = min(high, self.forks[f].high[k])
+            }
+        }
+        if row && (low != 0 || high != MOST) { if bent { return (room, room) } else { return (-FAR, FAR) } }
+        (if low == 0 { -FAR } else { low as i64 }, if high == MOST { FAR } else { high as i64 })
+    }
+
+    fn rise(mut self, s: usize, link: u32, row: bool, offered: i64, needs_natural: bool) -> Size
+        needs Alloc
+    {
+        let texts = self.shapes[s].texts
+        let open = self.shapes[s].open != NO_PART
+        if texts == 0 && !open {
+            return Size { natural: self.shapes[s].natural.least, tall: self.shapes[s].tall.least, low: 0, high: MOST }
+        }
+        let w = self.shapes[s].w
+        if texts == 0 && self.shapes[s].stiff || !open && texts == 1 && self.shapes[s].stiff {
+            var natural = 0i64
+            if needs_natural || w.pull == 0 {
+                if open { self.know(link) }
+                natural = self.shapes[s].natural.of(if open { self.content(link, self.shapes[s].gap).0 } else { self.font.wide(link) })
+            }
+            let own = if row { Line { add: 0, least: -FAR, most: FAR } } else if w.pull == 0 { always(natural) } else { Line { add: 0, least: w.least as i64, most: w.most as i64 } }
+            if open {
+                let inner = own.then(self.shapes[s].inner)
+                let (low, high) = self.interval(link, inner.of(offered))
+                let (a, b) = inner.back(low, high)
+                return Size { natural: natural, tall: self.shapes[s].tall.of(self.content(link, self.shapes[s].gap).1), low: low_of(a), high: high_of(b) }
+            }
+            let hole = self.shapes[s].holes[0].part as usize
+            let l = self.shapes[s].parts[hole].look
+            let inner = own.then(self.shapes[s].holes[0].own).then(Line { add: -edges(l), least: 0, most: FAR })
+            let lines = self.font.tall(link, inner.of(offered))
+            let (a, b) = inner.back(lines.low, lines.high)
+            return Size { natural: natural, tall: self.shapes[s].tall.of(lines.tall), low: low_of(a), high: high_of(b) }
+        }
+        if open { self.know(link) }
+        self.widths(s, link)
+        let natural_width = self.frames.wide[0]
+        let own = if row { offered } else if w.pull == 0 { natural_width } else { within(w.least as i64, w.most as i64, offered) }
+        self.heights(s, link, own)
+        let every = !open && texts == 0
+        Size { natural: natural_width, tall: self.frames.tall[0], low: if every { 0 } else { low_of(offered) }, high: if every { MOST } else { high_of(max(0, offered)) } }
+    }
+
+    fn widths(mut self, s: usize, link: u32)
+        needs Alloc
+    {
+        let n = self.shapes[s].parts.len
+        self.frames.fit(n)
+        for p in 0..n { self.frames.wide[p] = 0; self.frames.tall[p] = 0 }
+        for i in 0..self.shapes[s].holes.len {
+            let p = self.shapes[s].holes[i].part as usize
+            self.frames.wide[p] = if p == self.shapes[s].open { self.content(link, self.shapes[s].gap).0 } else { self.font.wide(link) }
+        }
+        natural(self.shapes[s].parts, true, mut self.frames.wide)
+    }
+
+    fn heights(mut self, s: usize, link: u32, own: i64)
+        needs Alloc
+    {
+        grown(self.shapes[s].parts, true, self.frames.wide, own, mut self.frames.w)
+        for i in 0..self.shapes[s].holes.len {
+            let p = self.shapes[s].holes[i].part as usize
+            self.frames.tall[p] = if p == self.shapes[s].open { self.content(link, self.shapes[s].gap).1 } else {
+                self.font.tall(link, max(0, self.frames.w[p] - edges(self.shapes[s].parts[p].look))).tall
+            }
+        }
+        natural(self.shapes[s].parts, false, mut self.frames.tall)
+    }
+
+    fn inner_of(mut self, s: usize, link: u32, own: i64) -> i64
+        needs Alloc
+    {
+        if self.shapes[s].stiff { return self.shapes[s].inner.of(own) }
+        self.know(link)
+        self.widths(s, link)
+        grown(self.shapes[s].parts, true, self.frames.wide, own, mut self.frames.w)
+        let p = self.shapes[s].open
+        self.frames.w[p] - edges(self.shapes[s].parts[p].look)
+    }
+
+    fn know(mut self, l: u32)
+        needs Alloc
+    {
+        if l == NONE { return }
+        if l & FORK != 0 {
+            let f = (l & ~FORK) as usize
+            if self.forks[f].row || self.forks[f].known { return }
+            self.forks[f].known = true
+            for k in 0..self.forks[f].count as usize {
+                let kid = self.forks[f].kid[k]
+                self.know(kid)
+                self.forks[f].deep[k] = if kid & FORK == 0 { self.nodes[kid as usize].peak } else { self.content(kid, 0).0 }
+            }
+            return
+        }
+        let n = l as usize
+        if self.nodes[n].row || self.nodes[n].known { return }
+        self.nodes[n].known = true
+        let c = if self.nodes[n].count as usize > FULL { 1 } else { self.nodes[n].count as usize }
+        for j in 0..c {
+            let s = self.nodes[n].strip.at(SHAPE, j) as usize
+            let link = self.nodes[n].strip.at(LINK, j)
+            let v = self.natural_of(s, link)
+            self.nodes[n].strip.set(DEEP, j, c, v as u32)
+            self.nodes[n].peak = max(self.nodes[n].peak, v)
+        }
+    }
+
+    fn natural_of(mut self, s: usize, link: u32) -> i64
+        needs Alloc
+    {
+        if self.shapes[s].open != NO_PART {
+            self.know(link)
+            return self.shapes[s].natural.of(self.content(link, self.shapes[s].gap).0)
+        }
+        if self.shapes[s].texts == 0 { return self.shapes[s].natural.least }
+        self.shapes[s].natural.of(self.font.wide(link))
+    }
+
+    fn put(mut self, n: usize, j: usize, e: Size) -> bool
+        needs Alloc
+    {
+        let c = self.nodes[n].count as usize
+        let row = self.nodes[n].row
+        let deep = if row { e.tall } else if self.nodes[n].known { e.natural } else { 0 }
+        let long = if row { e.natural } else { e.tall }
+        let (was, had) = (self.nodes[n].strip.at(LONG, j) as i64, self.nodes[n].strip.at(DEEP, j) as i64)
+        self.nodes[n].strip.set(LOW, j, c, e.low)
+        self.nodes[n].strip.set(HIGH, j, c, e.high)
+        var news = false
+        if was != long {
+            self.nodes[n].strip.set(LONG, j, c, long as u32)
+            self.nodes[n].sum += long - was
+            news = true
+        }
+        if had != deep {
+            self.nodes[n].strip.set(DEEP, j, c, deep as u32)
+            let peak = self.nodes[n].peak
+            if deep >= peak { self.nodes[n].peak = deep } else if had == peak { self.nodes[n].peak = self.nodes[n].strip.peak(DEEP, c) }
+            news = news || self.nodes[n].peak != peak
+        }
+        news
+    }
+
+    fn room_of(mut self, n: usize) -> i64
+        needs Alloc
+    {
+        let top = self.top_of(n as u32)
+        let x = self.owner_of(top)
+        if x == TOP { return self.width }
+        let (m, j) = self.locate(x as usize)
+        let own = self.own_width(m, j)
+        self.inner_of(self.nodes[m].strip.at(SHAPE, j) as usize, self.nodes[m].strip.at(LINK, j), own)
+    }
+
+    fn owner_of(self, l: u32) -> u32 { if l & FORK == 0 { self.nodes[l as usize].owner } else { self.forks[(l & ~FORK) as usize].owner } }
+
+    fn top_of(self, l: u32) -> u32 {
+        var at = l
+        loop {
+            let up = self.owner_of(at)
+            if up == TOP || up & FORK == 0 { return at }
+            at = up
+        }
+    }
+
+    fn own_width(mut self, m: usize, j: usize) -> i64
+        needs Alloc
+    {
+        if m == 0 { return self.width }
+        let s = self.nodes[m].strip.at(SHAPE, j) as usize
+        let w = self.shapes[s].w
+        if self.nodes[m].row {
+            let natural = self.nodes[m].strip.at(LONG, j) as i64
+            if w.pull == 0 { return natural }
+            let room = self.room_of(m)
+            let level = self.level(self.top_of(m as u32), room, true)
+            return pulled(natural, w, level)
+        }
+        if w.pull == 0 { return self.natural_of(s, self.nodes[m].strip.at(LINK, j)) }
+        within(w.least as i64, w.most as i64, self.room_of(m))
+    }
+
+    fn handed(self, l: u32, level: i64, wide: bool) -> i64 {
+        var sum = 0i64
+        if l & FORK != 0 {
+            let f = (l & ~FORK) as usize
+            for k in 0..self.forks[f].count as usize { sum += self.handed(self.forks[f].kid[k], level, wide) }
+            return sum
+        }
+        let n = l as usize
+        let gap = self.nodes[n].gap as i64
+        for j in 0..self.nodes[n].count as usize {
+            let s = self.shapes[self.nodes[n].strip.at(SHAPE, j) as usize]
+            sum += gap + pulled(self.nodes[n].strip.at(LONG, j) as i64, if wide { s.w } else { s.h }, level)
+        }
+        sum
+    }
+
+    fn level(self, l: u32, room: i64, wide: bool) -> i64 {
+        let gap = if l & FORK == 0 { self.nodes[l as usize].gap } else { self.forks[(l & ~FORK) as usize].gap } as i64
+        var (low, high) = (-LIMIT, LIMIT + 1)
+        while low + 1 < high {
+            let mid = low + (high - low) / 2
+            if self.handed(l, mid, wide) - gap <= room { low = mid } else { high = mid }
+        }
+        low
+    }
+
+    fn offer(mut self, l: u32, room: i64) -> bool
+        needs Alloc
+    {
+        if l == NONE { return false }
+        let row = if l & FORK == 0 { self.nodes[l as usize].row } else { self.forks[(l & ~FORK) as usize].row }
+        var level = 0i64
+        if row {
+            let bent = if l & FORK == 0 { self.nodes[l as usize].bent } else { self.forks[(l & ~FORK) as usize].bent }
+            if bent { level = self.level(l, room, true) }
+        }
+        self.offer_at(l, room, level)
+    }
+
+    fn offer_at(mut self, l: u32, room: i64, level: i64) -> bool
+        needs Alloc
+    {
+        var news = false
+        if l & FORK != 0 {
+            let f = (l & ~FORK) as usize
+            for k in 0..self.forks[f].count as usize {
+                let (low, high) = (self.forks[f].low[k], self.forks[f].high[k])
+                if low == 0 && high == MOST { continue }
+                if !self.forks[f].row && low as i64 <= room && room <= high as i64 { continue }
+                let kid = self.forks[f].kid[k]
+                self.offer_at(kid, room, level)
+                if self.note(f, k, room) { news = true }
+            }
+            return news
+        }
+        let n = l as usize
+        let c = self.nodes[n].count as usize
+        if self.nodes[n].strip.is_even(LOW) && self.nodes[n].strip.is_even(HIGH) {
+            if self.nodes[n].strip.at(LOW, 0) == 0 && self.nodes[n].strip.at(HIGH, 0) == MOST { return false }
+        }
+        let row = self.nodes[n].row
+        if c > FULL {
+            let s = self.nodes[n].strip.at(SHAPE, 0) as usize
+            let own = if row { let w = self.shapes[s].w; pulled(self.nodes[n].strip.at(LONG, 0) as i64, w, if w.pull == 0 { 0 } else { level }) } else { room }
+            let e = self.rise(s, self.nodes[n].strip.at(LINK, 0), row, own, row || self.nodes[n].known)
+            let (long, deep) = if row { (e.natural, e.tall) } else { (e.tall, if self.nodes[n].known { e.natural } else { 0 }) }
+            self.nodes[n].strip.set(LONG, 0, 1, long as u32)
+            self.nodes[n].strip.set(DEEP, 0, 1, deep as u32)
+            self.nodes[n].strip.set(LOW, 0, 1, e.low)
+            self.nodes[n].strip.set(HIGH, 0, 1, e.high)
+            self.nodes[n].sum = long * c as i64
+            self.nodes[n].peak = deep
+            return true
+        }
+        for j in 0..c {
+            let (low, high) = (self.nodes[n].strip.at(LOW, j), self.nodes[n].strip.at(HIGH, j))
+            var own = room
+            if row {
+                let w = self.shapes[self.nodes[n].strip.at(SHAPE, j) as usize].w
+                own = pulled(self.nodes[n].strip.at(LONG, j) as i64, w, if w.pull == 0 { 0 } else { level })
+            }
+            if (low == 0 || low as i64 <= own) && (high == MOST || own <= high as i64) { continue }
+            if self.refresh(n, j, own) { news = true }
+        }
+        news
+    }
+
+    fn refresh(mut self, n: usize, j: usize, offered: i64) -> bool
+        needs Alloc
+    {
+        let s = self.nodes[n].strip.at(SHAPE, j) as usize
+        let link = self.nodes[n].strip.at(LINK, j)
+        let row = self.nodes[n].row
+        if self.shapes[s].open != NO_PART && link != NONE {
+            let w = self.shapes[s].w
+            let own = if row { offered } else if w.pull == 0 { self.natural_of(s, link) } else { within(w.least as i64, w.most as i64, offered) }
+            let inner = self.inner_of(s, link, own)
+            self.offer(link, inner)
+        }
+        let e = self.rise(s, link, row, offered, row || self.nodes[n].known)
+        self.put(n, j, e)
+    }
+
+    fn note(mut self, f: usize, k: usize, room: i64) -> bool {
+        let kid = self.forks[f].kid[k]
+        let gap = self.forks[f].gap as i64
+        let (long, deep) = if kid & FORK == 0 {
+            (self.nodes[kid as usize].sum + gap * self.nodes[kid as usize].count as i64, self.nodes[kid as usize].peak)
+        } else {
+            let (a, b) = self.content(kid, 0)
+            if self.forks[f].row { (a, b) } else { (b, a) }
+        }
+        let (low, high) = self.interval(kid, room)
+        self.forks[f].low[k] = low_of(low)
+        self.forks[f].high[k] = high_of(high)
+        let news = self.forks[f].long[k] != long || self.forks[f].deep[k] != deep
+        self.forks[f].long[k] = long
+        self.forks[f].deep[k] = deep
+        news
+    }
+
+    fn climb(mut self, from: usize)
+        needs Alloc
+    {
+        var at = from as u32
+        loop {
+            let up = self.owner_of(at)
+            if up == TOP { return }
+            if up & FORK != 0 {
+                let f = (up & ~FORK) as usize
+                var k = 0usize
+                while self.forks[f].kid[k] != at { k += 1 }
+                let sensitive = self.forks[f].low[k] != 0 || self.forks[f].high[k] != MOST || self.is_sensitive(at)
+                let room = if sensitive { self.room_of(self.first_of(at)) } else { 0 }
+                self.note(f, k, room)
+                at = up
+                continue
+            }
+            let (m, j) = self.locate(up as usize)
+            let s = self.nodes[m].strip.at(SHAPE, j) as usize
+            let row = self.nodes[m].row
+            var offered = 0i64
+            if self.nodes[m].strip.at(LOW, j) != 0 || self.nodes[m].strip.at(HIGH, j) != MOST || self.is_sensitive(at) {
+                offered = if row { self.own_width(m, j) } else { self.room_of(m) }
+            }
+            let e = self.rise(s, at, row, offered, row || self.nodes[m].known)
+            if !self.keeps(m, j, e) { return }
+            let (m, j) = self.loosen(m, j)
+            self.put(m, j, e)
+            self.settle_row(m)
+            at = m as u32
+        }
+    }
+
+    fn settle_row(mut self, m: usize)
+        needs Alloc
+    {
+        if self.nodes[m].row && self.nodes[m].bent && self.is_sensitive(m as u32) {
+            let room = self.room_of(m)
+            self.offer(self.top_of(m as u32), room)
+        }
+    }
+
+    fn keeps(self, m: usize, j: usize, e: Size) -> bool {
+        let s = self.nodes[m].strip
+        let row = self.nodes[m].row
+        let deep = if row { e.tall } else if self.nodes[m].known { e.natural } else { 0 }
+        let long = if row { e.natural } else { e.tall }
+        s.at(LONG, j) as i64 != long || s.at(DEEP, j) as i64 != deep || s.at(LOW, j) != e.low || s.at(HIGH, j) != e.high
+    }
+
+    fn is_sensitive(self, l: u32) -> bool {
+        let (a, b) = self.interval(l, 0)
+        a != -FAR || b != FAR
+    }
+
+    fn first_of(self, l: u32) -> usize {
+        var at = l
+        while at & FORK != 0 { at = self.forks[(at & ~FORK) as usize].kid[0] }
+        at as usize
+    }
+
+    fn last_of(self, l: u32) -> usize {
+        var at = l
+        while at & FORK != 0 {
+            let f = (at & ~FORK) as usize
+            at = self.forks[f].kid[self.forks[f].count as usize - 1]
+        }
+        at as usize
+    }
+
+    fn a_node(mut self, move n: Node) -> usize
+        needs Alloc
+    {
+        if self.free_nodes.pop() is Some(at) {
+            replace(mut self.nodes[at as usize].strip.cells, Vec.new()).free()
+            self.nodes[at as usize] = move n
+            return at as usize
+        }
+        self.nodes.push(move n)
+        self.nodes.len - 1
+    }
+
+    fn part_of_node(mut self, n: usize, from: usize, to: usize) -> usize
+        needs Alloc
+    {
+        let count = to - from
+        let first = self.nodes[n].strip.all(from)
+        var strip = Strip.new(first)
+        let even = self.nodes[n].strip.plan & 0x8888888 == 0
+        strip.room = roomy(min(count, 64)) as u32
+        if !even {
+            strip = fresh(self.nodes[n].strip, from, to, roomy(count))
+        }
+        let sum = strip.sum(LONG, count)
+        let peak = strip.peak(DEEP, count)
+        let m = self.a_node(Node {
+            owner: self.nodes[n].owner,
+            count: count as u32,
+            sum: sum,
+            peak: peak,
+            gap: self.nodes[n].gap,
+            row: self.nodes[n].row,
+            known: self.nodes[n].known,
+            bent: self.nodes[n].bent,
+            strip: move strip
+        })
+        if self.nodes[m].strip.is_even(NAME) {
+            self.names.fill(self.nodes[m].strip.at(NAME, 0) as usize, count, m)
+        } else {
+            for j in 0..count { self.names.set(self.nodes[m].strip.at(NAME, j) as usize, m) }
+        }
+        m
+    }
+
+    fn cut(mut self, n: usize, count: usize) {
+        self.nodes[n].count = count as u32
+        self.nodes[n].sum = self.nodes[n].strip.sum(LONG, count)
+        self.nodes[n].peak = self.nodes[n].strip.peak(DEEP, count)
+    }
+
+    fn loosen(mut self, n: usize, j: usize) -> (usize, usize)
+        needs Alloc
+    {
+        let c = self.nodes[n].count as usize
+        if c <= FULL { return (n, j) }
+        let from = j & ~63
+        let to = min(from + 64, c)
+        if to < c {
+            let rest = self.part_of_node(n, to, c)
+            self.graft(n, rest)
+            self.cut(n, to)
+            self.climb_note(n)
+        }
+        if from > 0 {
+            let mid = self.part_of_node(n, from, to)
+            self.graft(n, mid)
+            self.cut(n, from)
+            self.climb_note(n)
+            return (mid, j - from)
+        }
+        (n, j)
+    }
+
+    fn climb_note(mut self, n: usize) {
+        var at = n as u32
+        loop {
+            let up = self.owner_of(at)
+            if up == TOP || up & FORK == 0 { return }
+            let f = (up & ~FORK) as usize
+            var k = 0usize
+            while self.forks[f].kid[k] != at { k += 1 }
+            self.note(f, k, 0)
+            at = up
+        }
+    }
+
+    fn a_fork(mut self, move f: Fork) -> usize
+        needs Alloc
+    {
+        if self.free_forks.pop() is Some(at) {
+            self.forks[at as usize] = move f
+            return at as usize
+        }
+        self.forks.push(move f)
+        self.forks.len - 1
+    }
+
+    fn own(mut self, l: u32, owner: u32) {
+        if l & FORK == 0 { self.nodes[l as usize].owner = owner } else { self.forks[(l & ~FORK) as usize].owner = owner }
+    }
+
+    fn graft(mut self, left: usize, right: usize)
+        needs Alloc
+    {
+        var (at, new) = (left as u32, right as u32)
+        loop {
+            let up = self.owner_of(at)
+            if up & FORK == 0 {
+                let (row, known, bent, gap) = if at & FORK == 0 {
+                    let n = at as usize
+                    (self.nodes[n].row, self.nodes[n].known, self.nodes[n].bent, self.nodes[n].gap)
+                } else {
+                    let n = (at & ~FORK) as usize
+                    (self.forks[n].row, self.forks[n].known, self.forks[n].bent, self.forks[n].gap)
+                }
+                var kid = [0u32; 64]
+                kid[0] = at
+                kid[1] = new
+                let f = self.a_fork(Fork { owner: up, count: 2, gap: gap, row: row, known: known, bent: bent, kid: kid, long: [0; 64], deep: [0; 64], low: [0; 64], high: [MOST; 64] })
+                self.own(at, f as u32 | FORK)
+                self.own(new, f as u32 | FORK)
+                self.note(f, 0, 0)
+                self.note(f, 1, 0)
+                let (m, j) = self.locate(up as usize)
+                let c = self.nodes[m].count as usize
+                self.nodes[m].strip.set(LINK, j, c, f as u32 | FORK)
+                return
+            }
+            let f = (up & ~FORK) as usize
+            let c = self.forks[f].count as usize
+            var k = 0usize
+            while self.forks[f].kid[k] != at { k += 1 }
+            if c < FULL {
+                var i = c
+                while i > k + 1 { self.shift_kid(f, i - 1, f, i); i -= 1 }
+                self.forks[f].kid[k + 1] = new
+                self.forks[f].count = c as u32 + 1
+                self.own(new, up)
+                self.note(f, k, 0)
+                self.note(f, k + 1, 0)
+                return
+            }
+            let half = if k == c - 1 { c - 1 } else { c / 2 }
+            let g = self.a_fork(Fork { owner: self.forks[f].owner, count: 0, gap: self.forks[f].gap, row: self.forks[f].row, known: self.forks[f].known, bent: self.forks[f].bent, kid: [0; 64], long: [0; 64], deep: [0; 64], low: [0; 64], high: [MOST; 64] })
+            for i in half..c {
+                self.shift_kid(f, i, g, i - half)
+                self.own(self.forks[g].kid[i - half], g as u32 | FORK)
+            }
+            self.forks[g].count = (c - half) as u32
+            self.forks[f].count = half as u32
+            self.graft_fork(f, g)
+        }
+    }
+
+    fn graft_fork(mut self, f: usize, g: usize)
+        needs Alloc
+    {
+        self.graft_ref(f as u32 | FORK, g as u32 | FORK)
+    }
+
+    fn graft_ref(mut self, at: u32, new: u32)
+        needs Alloc
+    {
+        let up = self.owner_of(at)
+        if up & FORK == 0 {
+            let n = (at & ~FORK) as usize
+            var kid = [0u32; 64]
+            kid[0] = at
+            kid[1] = new
+            let f = self.a_fork(Fork { owner: up, count: 2, gap: self.forks[n].gap, row: self.forks[n].row, known: self.forks[n].known, bent: self.forks[n].bent, kid: kid, long: [0; 64], deep: [0; 64], low: [0; 64], high: [MOST; 64] })
+            self.own(at, f as u32 | FORK)
+            self.own(new, f as u32 | FORK)
+            self.note(f, 0, 0)
+            self.note(f, 1, 0)
+            let (m, j) = self.locate(up as usize)
+            let c = self.nodes[m].count as usize
+            self.nodes[m].strip.set(LINK, j, c, f as u32 | FORK)
+            return
+        }
+        let f = (up & ~FORK) as usize
+        let c = self.forks[f].count as usize
+        var k = 0usize
+        while self.forks[f].kid[k] != at { k += 1 }
+        if c == FULL {
+            let half = if k == c - 1 { c - 1 } else { c / 2 }
+            let g = self.a_fork(Fork { owner: self.forks[f].owner, count: 0, gap: self.forks[f].gap, row: self.forks[f].row, known: self.forks[f].known, bent: self.forks[f].bent, kid: [0; 64], long: [0; 64], deep: [0; 64], low: [0; 64], high: [MOST; 64] })
+            for i in half..c {
+                self.shift_kid(f, i, g, i - half)
+                self.own(self.forks[g].kid[i - half], g as u32 | FORK)
+            }
+            self.forks[g].count = (c - half) as u32
+            self.forks[f].count = half as u32
+            self.graft_ref(up, g as u32 | FORK)
+            self.graft_ref(at, new)
+            return
+        }
+        var i = c
+        while i > k + 1 { self.shift_kid(f, i - 1, f, i); i -= 1 }
+        self.forks[f].kid[k + 1] = new
+        self.forks[f].count = c as u32 + 1
+        self.own(new, up)
+        self.note(f, k, 0)
+        self.note(f, k + 1, 0)
+    }
+
+    fn shift_kid(mut self, f: usize, i: usize, g: usize, k: usize) {
+        let (a, b, c, d, e) = (self.forks[f].kid[i], self.forks[f].long[i], self.forks[f].deep[i], self.forks[f].low[i], self.forks[f].high[i])
+        self.forks[g].kid[k] = a
+        self.forks[g].long[k] = b
+        self.forks[g].deep[k] = c
+        self.forks[g].low[k] = d
+        self.forks[g].high[k] = e
+    }
+
+    pub fn add(mut self, parent: usize, after: usize, shape: u32, count: usize, link: u32) -> usize
+        needs Alloc
+    {
+        let first = if count == 1 { self.names.one() } else { self.names.many(count) }
+        let (m, j) = self.locate(parent)
+        let p = self.nodes[m].strip.at(SHAPE, j) as usize
+        let list = self.nodes[m].strip.at(LINK, j)
+        let row = self.shapes[p].row
+        let gap = self.shapes[p].gap
+        let known = row || list != NONE && self.is_known(list)
+        let s = shape as usize
+        let simple = self.shapes[s].texts == 0
+        let offered = if simple { 0 } else if list == NONE {
+            let own = self.own_width(m, j)
+            self.inner_of(p, NONE, own)
+        } else { self.room_of(self.first_of(list)) }
+        var e = self.rise(s, link, row, if simple || row { 0 } else { offered }, known)
+        if row && !simple { e = self.rise(s, link, row, e.natural, known) }
+        let (long, deep) = if row { (e.natural, e.tall) } else { (e.tall, if known { e.natural } else { 0 }) }
+        let bent = (if row { self.shapes[s].w.pull } else { self.shapes[s].h.pull }) != 0
+        let v = [shape, link, first as u32, long as u32, deep as u32, e.low, e.high]
+        if list == NONE {
+            let n = self.a_node(Node { owner: parent as u32, count: count as u32, sum: long * count as i64, peak: deep, gap: gap as i32, row: row, known: false, bent: bent, strip: Strip.new(v) })
+            self.nodes[n].strip.room = roomy(count) as u32
+            self.names.fill(first, count, n)
+            let (m, j) = self.loosen(m, j)
+            let c = self.nodes[m].count as usize
+            self.nodes[m].strip.set(LINK, j, c, n as u32)
+            self.settle_row(n)
+            self.climb(n)
+            return first
+        }
+        let (n, at) = if after == LAST {
+            let n = self.last_of(list)
+            (n, self.nodes[n].count as usize)
+        } else if after == FIRST { (self.first_of(list), 0usize) } else {
+            let (n, i) = self.locate(after)
+            (n, i + 1)
+        }
+        let n = self.insert(n, at, v, count)
+        if bent { self.bend(self.top_of(n as u32)) }
+        self.settle_row(n)
+        self.climb(n)
+        first
+    }
+
+    fn bend(mut self, l: u32) {
+        if l & FORK == 0 { self.nodes[l as usize].bent = true; return }
+        let f = (l & ~FORK) as usize
+        self.forks[f].bent = true
+        for k in 0..self.forks[f].count as usize { self.bend(self.forks[f].kid[k]) }
+    }
+
+    fn is_known(self, l: u32) -> bool {
+        if l & FORK == 0 { self.nodes[l as usize].known } else { self.forks[(l & ~FORK) as usize].known }
+    }
+
+    fn insert(mut self, n: usize, at: usize, v: [u32; 7], count: usize) -> usize
+        needs Alloc
+    {
+        let c = self.nodes[n].count as usize
+        let s = self.nodes[n].strip
+        let same = at == c && s.plan & 0x8888888 == 0 && c != 0 && {
+            var all = true
+            for k in 0..COLUMNS { if s.at(k, c) != v[k] { all = false } }
+            all
+        }
+        let long = v[LONG] as i64
+        if same {
+            self.nodes[n].count = (c + count) as u32
+            self.nodes[n].sum += long * count as i64
+            self.nodes[n].strip.room = roomy(min(c + count, 64)) as u32
+            self.names.fill(v[NAME] as usize, count, n)
+            return n
+        }
+        if c + count <= FULL {
+            if (self.nodes[n].strip.room as usize) < c + count { self.nodes[n].strip.widen(roomy(c + count), c) }
+            for i in 0..count {
+                var w = v
+                w[NAME] = v[NAME] + i as u32
+                self.nodes[n].strip.make_place(at + i, c + i, w)
+                self.names.set(w[NAME] as usize, n)
+            }
+            self.nodes[n].count = (c + count) as u32
+            self.nodes[n].sum += long * count as i64
+            self.nodes[n].peak = max(self.nodes[n].peak, v[DEEP] as i64)
+            return n
+        }
+        if at < c {
+            let right = self.part_of_node(n, at, c)
+            self.graft(n, right)
+            self.cut(n, at)
+            self.climb_note(n)
+            if at == 0 {
+                self.nodes[n].count = 0
+            }
+            if at + count <= FULL && c <= FULL { return self.insert(n, at, v, count) }
+            if c - at + count <= FULL { return self.insert(right, 0, v, count) }
+        }
+        let new = self.a_node(Node { owner: 0, count: count as u32, sum: long * count as i64, peak: v[DEEP] as i64, gap: self.nodes[n].gap, row: self.nodes[n].row, known: self.nodes[n].known, bent: self.nodes[n].bent, strip: Strip.new(v) })
+        self.nodes[new].strip.room = roomy(min(count, 64)) as u32
+        self.names.fill(v[NAME] as usize, count, new)
+        self.graft(n, new)
+        new
+    }
+
+    fn unmake(mut self, l: u32)
+        needs Alloc
+    {
+        if l == NONE { return }
+        if l & FORK != 0 {
+            let f = (l & ~FORK) as usize
+            for k in 0..self.forks[f].count as usize { self.unmake(self.forks[f].kid[k]) }
+            self.free_forks.push(f as u32)
+            return
+        }
+        let n = l as usize
+        for j in 0..self.nodes[n].count as usize {
+            if self.shapes[self.nodes[n].strip.at(SHAPE, j) as usize].open != NO_PART { self.unmake(self.nodes[n].strip.at(LINK, j)) }
+            self.names.give(self.nodes[n].strip.at(NAME, j) as usize)
+        }
+        self.nodes[n].count = 0
+        self.free_nodes.push(n as u32)
+    }
+
+    pub fn remove(mut self, name: usize)
+        needs Alloc
+    {
+        let (m, j) = self.locate(name)
+        let (m, j) = self.loosen(m, j)
+        if self.shapes[self.nodes[m].strip.at(SHAPE, j) as usize].open != NO_PART { self.unmake(self.nodes[m].strip.at(LINK, j)) }
+        let c = self.nodes[m].count as usize
+        let (long, deep) = (self.nodes[m].strip.at(LONG, j) as i64, self.nodes[m].strip.at(DEEP, j) as i64)
+        self.names.give(name)
+        if c == 1 { self.drop_node(m as u32); return }
+        self.nodes[m].strip.close_place(j, c)
+        self.nodes[m].count = c as u32 - 1
+        self.nodes[m].sum -= long
+        if deep == self.nodes[m].peak { self.nodes[m].peak = self.nodes[m].strip.peak(DEEP, c - 1) }
+        self.settle_row(m)
+        self.climb(m)
+    }
+
+    fn drop_node(mut self, l: u32)
+        needs Alloc
+    {
+        let up = self.owner_of(l)
+        if l & FORK == 0 { self.free_nodes.push(l) } else { self.free_forks.push(l & ~FORK) }
+        if up & FORK == 0 {
+            let (m, j) = self.locate(up as usize)
+            let c = self.nodes[m].count as usize
+            self.nodes[m].strip.set(LINK, j, c, NONE)
+            let s = self.nodes[m].strip.at(SHAPE, j) as usize
+            let row = self.nodes[m].row
+            let e = self.rise(s, NONE, row, 0, row || self.nodes[m].known)
+            let (m, j) = self.loosen(m, j)
+            if self.put(m, j, e) { self.settle_row(m); self.climb(m) }
+            return
+        }
+        let f = (up & ~FORK) as usize
+        let c = self.forks[f].count as usize
+        if c == 1 { self.drop_node(up); return }
+        var k = 0usize
+        while self.forks[f].kid[k] != l { k += 1 }
+        for i in k + 1..c { self.shift_kid(f, i, f, i - 1) }
+        self.forks[f].count = c as u32 - 1
+        let any = self.forks[f].kid[0]
+        if c == 2 {
+            self.own(any, self.forks[f].owner)
+            let top = self.forks[f].owner
+            self.free_forks.push(f as u32)
+            if top & FORK == 0 {
+                let (m, j) = self.locate(top as usize)
+                let c = self.nodes[m].count as usize
+                self.nodes[m].strip.set(LINK, j, c, any)
+            } else {
+                let g = (top & ~FORK) as usize
+                var i = 0usize
+                while self.forks[g].kid[i] != up { i += 1 }
+                self.forks[g].kid[i] = any
+            }
+        }
+        let n = self.first_of(any)
+        self.settle_row(n)
+        self.climb_ref(any)
+    }
+
+    fn climb_ref(mut self, l: u32)
+        needs Alloc
+    {
+        self.climb(self.first_of(l))
+    }
+
+    pub fn style(mut self, name: usize, part: usize, look: u32)
+        needs Alloc
+    {
+        let (n, j) = self.locate(name)
+        let was = self.nodes[n].strip.at(SHAPE, j)
+        let now = self.changed(was, part as u32, look)
+        if now == was { return }
+        self.wear(n, j, now)
+    }
+
+    fn reform(mut self, s: usize, link: u32, row: bool, n: usize, j: usize)
+        needs Alloc
+    {
+        self.regap(link, self.shapes[s].gap as i32)
+        let was = if link & FORK == 0 { self.nodes[link as usize].row } else { self.forks[(link & ~FORK) as usize].row }
+        if was == self.shapes[s].row { return }
+        self.turn(link, !was)
+        if row {
+            let v = self.natural_of(s, link)
+            let c = self.nodes[n].count as usize
+            self.nodes[n].sum += v - self.nodes[n].strip.at(LONG, j) as i64
+            self.nodes[n].strip.set(LONG, j, c, v as u32)
+        }
+        let room = self.room_of(self.first_of(link))
+        self.offer(link, room)
+    }
+
+    fn wear(mut self, n: usize, j: usize, now: u32)
+        needs Alloc
+    {
+        let (n, j) = self.loosen(n, j)
+        let c = self.nodes[n].count as usize
+        let link = self.nodes[n].strip.at(LINK, j)
+        self.nodes[n].strip.set(SHAPE, j, c, now)
+        self.told.push(n as u32)
+        let s = now as usize
+        let row = self.nodes[n].row
+        let news = if self.shapes[s].texts == 0 && (link == NONE || !self.is_sensitive(link)) {
+            if self.shapes[s].open != NO_PART && link != NONE { self.reform(s, link, row, n, j) }
+            let e = self.rise(s, link, row, 0, row || self.nodes[n].known)
+            self.put(n, j, e)
+        } else {
+            if self.shapes[s].open != NO_PART && link != NONE { self.reform(s, link, row, n, j) }
+            let offered = if row { self.own_width(n, j) } else { self.room_of(n) }
+            self.refresh(n, j, offered)
+        }
+        if (if row { self.shapes[s].w.pull } else { self.shapes[s].h.pull }) != 0 { self.bend(self.top_of(n as u32)) }
+        if news || row { self.settle_row(n); self.climb(n) }
+    }
+
+    fn turn(mut self, l: u32, row: bool)
+        needs Alloc
+    {
+        if l & FORK != 0 {
+            let f = (l & ~FORK) as usize
+            self.forks[f].row = row
+            self.forks[f].known = row
+            self.forks[f].bent = false
+            for k in 0..self.forks[f].count as usize {
+                self.turn(self.forks[f].kid[k], row)
+                self.note(f, k, 0)
+                self.forks[f].low[k] = MOST
+                self.forks[f].high[k] = 0
+            }
+            var bent = false
+            for k in 0..self.forks[f].count as usize { if self.is_bent(self.forks[f].kid[k]) { bent = true } }
+            if bent { self.bend(l) }
+            return
+        }
+        let n = l as usize
+        self.nodes[n].row = row
+        self.nodes[n].known = row
+        self.nodes[n].bent = false
+        let count = self.nodes[n].count as usize
+        let turns = if count > FULL { 1 } else { count }
+        let c = if count > FULL { 1 } else { count }
+        for j in 0..turns {
+            let s = self.nodes[n].strip.at(SHAPE, j) as usize
+            let link = self.nodes[n].strip.at(LINK, j)
+            if (if row { self.shapes[s].w.pull } else { self.shapes[s].h.pull }) != 0 { self.nodes[n].bent = true }
+            let v = if row { self.natural_of(s, link) } else { 0 }
+            self.nodes[n].strip.set(LONG, j, c, v as u32)
+            self.nodes[n].strip.set(DEEP, j, c, 0)
+            self.nodes[n].strip.set(LOW, j, c, MOST)
+            self.nodes[n].strip.set(HIGH, j, c, 0)
+        }
+        self.nodes[n].sum = self.nodes[n].strip.sum(LONG, count)
+        self.nodes[n].peak = 0
+    }
+
+    fn regap(mut self, l: u32, gap: i32) {
+        if l & FORK == 0 { self.nodes[l as usize].gap = gap; return }
+        let f = (l & ~FORK) as usize
+        if self.forks[f].gap == gap { return }
+        self.forks[f].gap = gap
+        for k in 0..self.forks[f].count as usize {
+            self.regap(self.forks[f].kid[k], gap)
+            self.note(f, k, 0)
+        }
+    }
+
+    pub fn resize(mut self, width: i64, height: i64)
+        needs Alloc
+    {
+        self.height = height
+        if width == self.width { return }
+        self.width = width
+        let (low, high) = (self.nodes[0].strip.at(LOW, 0), self.nodes[0].strip.at(HIGH, 0))
+        if (low == 0 || low as i64 <= width) && (high == MOST || width <= high as i64) { return }
+        self.refresh(0, 0, width)
+    }
+
+    pub fn part_frames(mut self, s: usize, link: u32, w: i64, h: i64)
+        needs Alloc
+    {
+        let open = self.shapes[s].open != NO_PART
+        if open { self.know(link) }
+        self.widths(s, link)
+        self.heights(s, link, w)
+        grown(self.shapes[s].parts, false, self.frames.tall, h, mut self.frames.h)
+        placed(self.shapes[s].parts, self.frames.w, self.frames.h, mut self.frames.x, mut self.frames.y)
+    }
+
+    pub fn place(mut self, name: usize) -> Rect
+        needs Alloc
+    {
+        let (n, j) = self.locate(name)
+        if n == 0 { return Rect { x: 0, y: 0, w: self.width, h: self.height } }
+        var before = self.nodes[n].strip.sum(LONG, j) + self.nodes[n].gap as i64 * j as i64
+        var at = n as u32
+        loop {
+            let up = self.owner_of(at)
+            if up & FORK == 0 { break }
+            let f = (up & ~FORK) as usize
+            var k = 0usize
+            while self.forks[f].kid[k] != at { before += self.forks[f].long[k]; k += 1 }
+            at = up
+        }
+        let owner = self.owner_of(at) as usize
+        let o = self.place(owner)
+        let (m, i) = self.locate(owner)
+        let p = self.nodes[m].strip.at(SHAPE, i) as usize
+        var (ox, oy, ow, oh) = (o.x, o.y, o.w, o.h)
+        if self.shapes[p].parts.len > 1 {
+            self.part_frames(p, self.nodes[m].strip.at(LINK, i), o.w, o.h)
+            let q = self.shapes[p].open
+            ox += self.frames.x[q]
+            oy += self.frames.y[q]
+            ow = self.frames.w[q]
+            oh = self.frames.h[q]
+        }
+        let l = self.shapes[p].parts[self.shapes[p].open].look
+        let near = (l.margin + l.padding) as i64
+        let (rw, rh) = (ow - edges(l), oh - edges(l))
+        let row = self.nodes[n].row
+        let s = self.nodes[n].strip.at(SHAPE, j) as usize
+        let (own, sideways) = if row { (self.shapes[s].w, self.shapes[s].h) } else { (self.shapes[s].h, self.shapes[s].w) }
+        let (long_room, deep_room) = if row { (rw, rh) } else { (rh, rw) }
+        var long = self.nodes[n].strip.at(LONG, j) as i64
+        let (sum, _) = if row { self.content(at, l.gap as i64) } else { let c = self.content(at, l.gap as i64); (c.1, c.0) }
+        var all = sum
+        if self.is_bent(at) {
+            let level = self.level(at, long_room, row)
+            before = self.handed_before(at, n, j, level, row).0
+            long = pulled(long, own, if own.pull == 0 { 0 } else { level })
+            all = self.handed(at, level, row) - l.gap as i64
+        }
+        let deep = if sideways.pull != 0 { within(sideways.least as i64, sideways.most as i64, deep_room) } else if row { self.nodes[n].strip.at(DEEP, j) as i64 } else { self.natural_of(s, self.nodes[n].strip.at(LINK, j)) }
+        let a = near + before + shift(l.along, long_room - all)
+        let b = near + shift(l.across, deep_room - deep)
+        if row { Rect { x: ox + a, y: oy + b, w: long, h: deep } } else { Rect { x: ox + b, y: oy + a, w: deep, h: long } }
+    }
+
+    fn is_bent(self, l: u32) -> bool { if l & FORK == 0 { self.nodes[l as usize].bent } else { self.forks[(l & ~FORK) as usize].bent } }
+
+    fn handed_before(self, l: u32, n: usize, j: usize, level: i64, wide: bool) -> (i64, bool) {
+        var sum = 0i64
+        if l & FORK != 0 {
+            let f = (l & ~FORK) as usize
+            for k in 0..self.forks[f].count as usize {
+                let (s, found) = self.handed_before(self.forks[f].kid[k], n, j, level, wide)
+                sum += s
+                if found { return (sum, true) }
+            }
+            return (sum, false)
+        }
+        let m = l as usize
+        for i in 0..self.nodes[m].count as usize {
+            if m == n && i == j { return (sum, true) }
+            let s = self.shapes[self.nodes[m].strip.at(SHAPE, i) as usize]
+            sum += self.nodes[m].gap as i64 + pulled(self.nodes[m].strip.at(LONG, i) as i64, if wide { s.w } else { s.h }, level)
+        }
+        (sum, false)
+    }
+
+    pub fn frame(mut self, name: usize, part: usize) -> Rect
+        needs Alloc
+    {
+        let r = self.place(name)
+        let (n, j) = self.locate(name)
+        let s = self.nodes[n].strip.at(SHAPE, j) as usize
+        if part == 0 { return r }
+        self.part_frames(s, self.nodes[n].strip.at(LINK, j), r.w, r.h)
+        Rect { x: r.x + self.frames.x[part], y: r.y + self.frames.y[part], w: self.frames.w[part], h: self.frames.h[part] }
+    }
+
+    pub fn bytes(self) -> (usize, usize, usize, usize) {
+        var cells = 0
+        for n in self.nodes { cells += n.strip.cells.capacity() * 4 }
+        (self.nodes.capacity() * 72, cells, self.names.bytes(), self.forks.len * 1600)
+    }
+}
+
+pub fn roomy(n: usize) -> usize {
+    if n <= 4 { n } else if n <= 6 { 6 } else if n <= 8 { 8 } else if n <= 12 { 12 } else if n <= 16 { 16 } else if n <= 24 { 24 } else if n <= 32 { 32 } else if n <= 48 { 48 } else { 64 }
+}
+
+fn fresh(from: Strip, a: usize, b: usize, room: usize) -> Strip
+    needs Alloc
+{
+    var next = Strip { plan: from.plan, room: room as u32, cells: Vec.new() }
+    for c in 0..COLUMNS {
+        if from.is_even(c) { next.cells.push(from.at(c, a)) } else { for i in 0..room { next.cells.push(if a + i < b { from.at(c, a + i) } else { 0 }) } }
+    }
+    next
+}

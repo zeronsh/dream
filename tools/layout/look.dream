@@ -1,0 +1,87 @@
+pub const LIMIT: i64 = 0x3fff_ffff
+pub const WIDEST: i64 = LIMIT / 2
+pub const FAR: i64 = 1 << 60
+
+@derive(Eq, Hash, Clone, Debug)
+pub enum Kids { Row, Column }
+
+@derive(Eq, Hash, Clone, Debug)
+pub enum Place { Start, Center, End }
+
+@derive(Eq, Hash, Clone, Debug)
+pub struct Span { least: i32, most: i32, pull: i32 }
+
+@derive(Eq, Hash, Clone, Debug)
+pub struct Look {
+    width: Span
+    height: Span
+    margin: i32
+    padding: i32
+    gap: i32
+    kids: Kids
+    along: Place
+    across: Place
+}
+
+@derive(Eq, Hash, Clone, Debug)
+pub enum Holds { Nothing, Words, List }
+
+@derive(Eq, Hash, Clone, Debug)
+pub struct Part { look: Look, up: u32, end: u32, holds: Holds }
+
+pub const ANY: Span = Span { least: 0, most: 0x1fff_ffff, pull: 0 }
+pub const FILL: Span = Span { least: 0, most: 0x1fff_ffff, pull: 1 }
+
+pub fn fixed(size: i32) -> Span { Span { least: size, most: size, pull: 0 } }
+
+@inline
+pub fn within(least: i64, most: i64, v: i64) -> i64 { max(least, min(v, most)) }
+
+@inline
+pub fn span(l: Look, wide: bool) -> Span {
+    let own = if wide { l.width } else { l.height }
+    Span { least: own.least + 2 * l.margin, most: own.most + 2 * l.margin, pull: own.pull }
+}
+
+@inline
+pub fn is_line(l: Look, wide: bool) -> bool { (l.kids == Row) == wide }
+
+@inline
+pub fn frame(l: Look) -> i64 { 2 * (l.margin + l.padding) as i64 }
+
+@inline
+pub fn shift(place: Place, spare: i64) -> i64 {
+    match place {
+        Start => 0
+        Center => spare >> 1
+        End => spare
+    }
+}
+
+pub trait Font {
+    fn wide(self, text: u32) -> i64
+    fn tall(self, text: u32, room: i64) -> Lines
+}
+
+@derive(Clone)
+pub struct Lines { tall: i64, low: i64, high: i64 }
+
+@derive(Eq, Clone)
+pub struct Line { add: i64, least: i64, most: i64 }
+
+impl Line {
+    @inline
+    pub fn of(self, x: i64) -> i64 { max(self.least, min(x + self.add, self.most)) }
+
+    pub fn then(self, next: Line) -> Line {
+        Line { add: self.add + next.add, least: next.of(self.least), most: next.of(self.most) }
+    }
+
+    pub fn back(self, low: i64, high: i64) -> (i64, i64) {
+        let a = if self.of(-FAR) >= low { -FAR } else { low - self.add }
+        let b = if self.of(FAR) <= high { FAR } else { high - self.add }
+        (a, b)
+    }
+}
+
+pub fn always(v: i64) -> Line { Line { add: 0, least: v, most: v } }

@@ -1,0 +1,150 @@
+use look.{FAR, Holds, Line, Look, Part, Span, always, frame, is_line, span, within}
+
+@derive(Clone)
+pub struct Hole { part: u32, own: Line, exact: bool }
+
+pub struct Shape {
+    parts: Vec<Part>
+    holes: Vec<Hole>
+    open: usize
+    texts: usize
+    stiff: bool
+    w: Span
+    h: Span
+    natural: Line
+    inner: Line
+    tall: Line
+    row: bool
+    gap: i64
+}
+
+pub const NO_PART: usize = 0xffff
+
+fn sole(hole: Option<Line>, others: i64, add: i64, along: bool, s: Span) -> Line {
+    let last = Line { add: add + (if along { others } else { 0 }), least: s.least as i64, most: s.most as i64 }
+    match hole {
+        Some(l) => (if along { l } else { l.then(Line { add: 0, least: others, most: FAR }) }).then(last)
+        None => always(last.of(if along { 0 } else { others }))
+    }
+}
+
+fn upward(parts: [Part], wide: bool, hole: usize) -> Vec<Line>
+    needs Alloc
+{
+    var out: Vec<Line> = [always(0); parts.len]
+    var p = parts.len
+    while p > 0 {
+        p -= 1
+        let l = parts[p].look
+        let along = is_line(l, wide)
+        var of_hole: Option<Line> = if p == hole { Some(Line { add: 0, least: 0, most: FAR }) } else { None }
+        var (others, kids) = (0i64, 0i64)
+        var q = p + 1
+        while q < parts[p].end as usize {
+            kids += 1
+            if q <= hole && hole < parts[q].end as usize {
+                of_hole = Some(out[q])
+            } else {
+                others = if along { others + out[q].least } else { max(others, out[q].least) }
+            }
+            q = parts[q].end as usize
+        }
+        let gaps = if along { max(kids - 1, 0) * l.gap as i64 } else { 0 }
+        out[p] = sole(of_hole, others, frame(l) + gaps, along, span(l, wide))
+    }
+    out
+}
+
+fn downward(parts: [Part], natural: [Line], fixed: [bool], hole: usize) -> Hole {
+    var own = Line { add: 0, least: -FAR, most: FAR }
+    var exact = true
+    var p = 0usize
+    while p != hole {
+        let l = parts[p].look
+        var (q, others, pulls, kids) = (p + 1, 0i64, 0i64, 0i64)
+        var next = p + 1
+        var still = true
+        while q < parts[p].end as usize {
+            kids += 1
+            if q <= hole && hole < parts[q].end as usize {
+                next = q
+            } else {
+                if span(parts[q].look, true).pull != 0 { pulls += 1 }
+                if !fixed[q] { still = false }
+                others += natural[q].least
+            }
+            q = parts[q].end as usize
+        }
+        let s = span(parts[next].look, true)
+        if s.pull == 0 {
+            if !fixed[next] { exact = false }
+            own = always(natural[next].least)
+        } else if l.kids == Column {
+            own = own.then(Line { add: -frame(l), least: s.least as i64, most: s.most as i64 })
+        } else {
+            if s.pull != 1 || pulls != 0 || !still { exact = false }
+            own = own.then(Line {
+                add: -frame(l) - (kids - 1) * l.gap as i64 - others,
+                least: s.least as i64,
+                most: s.most as i64
+            })
+        }
+        p = next
+    }
+    Hole { part: hole as u32, own: own, exact: exact }
+}
+
+pub fn a_shape(move parts: Vec<Part>) -> Shape
+    needs Alloc
+{
+    var holes: Vec<Hole> = []
+    var open = NO_PART
+    var texts = 0
+    var first = NO_PART
+    for p in 0..parts.len {
+        if parts[p].holds != Nothing {
+            if parts[p].holds == List { open = p } else { texts += 1 }
+            if first == NO_PART { first = p }
+        }
+    }
+    let count = texts + if open != NO_PART { 1 } else { 0 }
+    let wide = upward(parts, true, first)
+    let tall = upward(parts, false, first)
+    var fixed: Vec<bool> = []
+    for p in 0..parts.len {
+        let s = span(parts[p].look, true)
+        var hollow = false
+        for q in p..parts[p].end as usize { if parts[q].holds != Nothing { hollow = true } }
+        fixed.push(!hollow || s.least == s.most)
+    }
+    for p in 0..parts.len {
+        if parts[p].holds != Nothing {
+            holes.push(downward(parts, wide, fixed, p))
+        }
+    }
+    let l = parts[0].look
+    let at = if open != NO_PART { open } else { 0 }
+    let o = parts[at].look
+    let inner = if open != NO_PART {
+        var line = always(0)
+        for h in holes { if h.part as usize == open { line = h.own.then(Line { add: -frame(o), least: -FAR, most: FAR }) } }
+        line
+    } else { always(0) }
+    var stiff = true
+    for h in holes { if !h.exact { stiff = false } }
+    Shape {
+        holes: move holes,
+        open: open,
+        texts: texts,
+        stiff: stiff,
+        w: span(l, true),
+        h: span(l, false),
+        natural: wide[0].clone(),
+        inner: inner,
+        tall: tall[0].clone(),
+        row: open != NO_PART && o.kids == Row,
+        gap: o.gap as i64,
+        parts: move parts
+    }
+}
+
