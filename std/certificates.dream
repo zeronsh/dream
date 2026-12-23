@@ -1,3 +1,5 @@
+use std.rand.system_random
+use std.checksum.to_base64
 use std.address.Ip
 use std.calendar.seconds_of
 use std.curve25519.{ed25519_public, ed25519_sign, ed25519_verify}
@@ -1019,6 +1021,43 @@ impl Identity {
         Identity { chain: move chain, key }
     }
 
+    pub fn self_signed(names: [str], begins: Time, days: u32 = 397) -> (String, String)
+        needs Alloc
+    {
+        var secret = [0u8; 32]
+        var public = [0u8; 65]
+        loop {
+            system_random(mut secret)
+            if NistCurve.P256.public_of(secret, mut public) { break }
+        }
+        defer secret.fill(0)
+        let key = SecretKey.CurveKey {
+            curve: NistCurve.P256
+            secret: {
+                var wide = [0u8; 48]
+                wide[..32].copy_from(secret)
+                wide
+            }
+        }
+        let certificate = signed_by_itself(key, public, names, begins, days)
+        (pem_of("CERTIFICATE", certificate), pem_of("PRIVATE KEY", written_key(secret, public)))
+    }
+
+    pub fn fingerprint(self) -> String
+        needs Alloc
+    {
+        var text: String = ""
+        for (i, b) in HashKind.Sha256.of(self.chain[0]).bytes().iter().enumerate() {
+            if i > 0 { text.push(':') }
+            text.push_str("{b:02X}")
+        }
+        text
+    }
+
+    pub fn ends(self) -> Option<Time> {
+        Some(Certificate.parse(self.chain.first()?)?.ends())
+    }
+
     pub fn is_for(self, host: str) -> bool {
         if self.chain.first() is Some(der) && Certificate.parse(der) is Some(first) {
             first.is_for(host)
@@ -1026,6 +1065,215 @@ impl Identity {
             false
         }
     }
+}
+
+const SIGNED_WITH_P256: [u8; 8] = [0x2a, 0x86, 0x48, 0xce, 0x3d, 4, 3, 2]
+const COMMON_NAME: [u8; 3] = [0x55, 4, 3]
+const LIMITS_OF_KEY: [u8; 3] = [0x55, 0x1d, 19]
+const USE_OF_KEY: [u8; 3] = [0x55, 0x1d, 15]
+const FURTHER_USE: [u8; 3] = [0x55, 0x1d, 37]
+const OTHER_NAMES: [u8; 3] = [0x55, 0x1d, 17]
+const FOR_SERVERS: [u8; 8] = [0x2b, 6, 1, 5, 5, 7, 3, 1]
+const FULL_YEAR: u8 = 0x18
+const SHORT_YEAR: u8 = 0x17
+const TEXT: u8 = 12
+const LINE: usize = 64
+
+fn enclose(tag: u8, mut into: Vec<u8>, body: once fn(mut Vec<u8>))
+    needs Alloc
+{
+    let from = into.len
+    body(mut into)
+    let len = into.len - from
+    let head = [tag, 0x82, (len >> 8) as u8, len as u8]
+    if len < 128 {
+        into.insert_all(from, [tag, len as u8])
+    } else if len < 256 {
+        into.insert_all(from, [tag, 0x81, len as u8])
+    } else {
+        assert from <= into.len
+        into.insert_all(from, head)
+    }
+}
+
+fn put(tag: u8, bytes: [u8], mut into: Vec<u8>)
+    needs Alloc
+{
+    enclose(tag, mut into, |mut out| out.extend(bytes))
+}
+
+fn put_time(time: Time, mut into: Vec<u8>)
+    needs Alloc
+{
+    let at = time.civil()
+    let rest = "{at.date.month:02}{at.date.day:02}{at.hour:02}{at.minute:02}{at.second:02}Z"
+    if at.date.year < 2050 {
+        put(SHORT_YEAR, "{at.date.year % 100:02}{rest}".bytes(), mut into)
+    } else {
+        put(FULL_YEAR, "{at.date.year:04}{rest}".bytes(), mut into)
+    }
+}
+
+fn put_name(name: str, mut into: Vec<u8>)
+    needs Alloc
+{
+    enclose(
+        SEQUENCE,
+        mut into,
+        |mut out| enclose(SET, mut out, |mut out| {
+            enclose(SEQUENCE, mut out, |mut out| {
+                put(OID, COMMON_NAME, mut out)
+                put(TEXT, name.bytes(), mut out)
+            })
+        })
+    )
+}
+
+fn put_extension(oid: [u8], critical: bool, mut into: Vec<u8>, body: once fn(mut Vec<u8>))
+    needs Alloc
+{
+    enclose(SEQUENCE, mut into, |mut out| {
+        put(OID, oid, mut out)
+        if critical { put(BOOLEAN, [0xff], mut out) }
+        enclose(OCTETS, mut out, |mut out| body(mut out))
+    })
+}
+
+fn put_curve(mut into: Vec<u8>)
+    needs Alloc
+{
+    enclose(SEQUENCE, mut into, |mut out| {
+        put(OID, CURVE_KEY, mut out)
+        put(OID, ON_P256, mut out)
+    })
+}
+
+fn put_bits(bytes: [u8], mut into: Vec<u8>)
+    needs Alloc
+{
+    enclose(BITS, mut into, |mut out| {
+        out.push(0)
+        out.extend(bytes)
+    })
+}
+
+fn signed_by_itself(key: SecretKey, public: [u8], names: [str], begins: Time, days: u32) -> Vec<u8>
+    needs Alloc
+{
+    let owner = names.first().or("this computer")
+    var number = [0u8; 16]
+    system_random(mut number)
+    number[0] = number[0] & 0x7f | 0x40
+    let ends = Time { seconds: begins.seconds + days as i64 * 86400, nanos: 0 }
+    let algorithm = |mut out: Vec<u8>| enclose(SEQUENCE, mut out, |mut out| {
+        put(OID, SIGNED_WITH_P256, mut out)
+    })
+    var body: Vec<u8> = []
+    enclose(SEQUENCE, mut body, |mut out| {
+        enclose(0xa0, mut out, |mut out| put(INTEGER, [2], mut out))
+        put(INTEGER, number, mut out)
+        algorithm(mut out)
+        put_name(owner, mut out)
+        enclose(SEQUENCE, mut out, |mut out| {
+            put_time(begins, mut out)
+            put_time(ends, mut out)
+        })
+        put_name(owner, mut out)
+        enclose(SEQUENCE, mut out, |mut out| {
+            put_curve(mut out)
+            put_bits(public, mut out)
+        })
+        enclose(
+            0xa3,
+            mut out,
+            |mut out| enclose(SEQUENCE, mut out, |mut out| {
+                put_extension(LIMITS_OF_KEY, true, mut out, |mut out| put(SEQUENCE, [], mut out))
+                put_extension(USE_OF_KEY, true, mut out, |mut out| put(BITS, [7, 0x80], mut out))
+                put_extension(FURTHER_USE, false, mut out, |mut out| {
+                    enclose(SEQUENCE, mut out, |mut out| put(OID, FOR_SERVERS, mut out))
+                })
+                put_extension(OTHER_NAMES, false, mut out, |mut out| {
+                    enclose(
+                        SEQUENCE,
+                        mut out,
+                        |mut out| for name in names { put_other_name(name, mut out) }
+                    )
+                })
+            })
+        )
+    })
+    var signature: Vec<u8> = []
+    key.sign(body, [0; 32], mut signature)
+    var whole: Vec<u8> = []
+    enclose(SEQUENCE, mut whole, |mut out| {
+        out.extend(body)
+        algorithm(mut out)
+        put_bits(signature, mut out)
+    })
+    whole
+}
+
+fn put_other_name(name: str, mut into: Vec<u8>)
+    needs Alloc
+{
+    match Ip.parse(name) {
+        Some(V4(parts)) => put(0x87, parts, mut into)
+        Some(V6(parts)) => put(0x87, parts, mut into)
+        None => put(0x82, name.bytes(), mut into)
+    }
+}
+
+fn written_key(secret: [u8], public: [u8]) -> Vec<u8>
+    needs Alloc
+{
+    var whole: Vec<u8> = []
+    enclose(SEQUENCE, mut whole, |mut out| {
+        put(INTEGER, [0], mut out)
+        put_curve(mut out)
+        enclose(
+            OCTETS,
+            mut out,
+            |mut out| enclose(SEQUENCE, mut out, |mut out| {
+                put(INTEGER, [1], mut out)
+                put(OCTETS, secret, mut out)
+                enclose(0xa1, mut out, |mut out| put_bits(public, mut out))
+            })
+        )
+    })
+    whole
+}
+
+fn pem_of(label: str, bytes: [u8]) -> String
+    needs Alloc
+{
+    let text = to_base64(bytes)
+    var out: String = "-----BEGIN {label}-----\n"
+    var at = 0usize
+    while at < text.len {
+        let end = min(at + LINE, text.len)
+        out.push_str(text[at..end])
+        out.push('\n')
+        at = end
+    }
+    out.push_str("-----END {label}-----\n")
+    out
+}
+
+test "a certificate signed by itself is one that others can read" {
+    let begins = Time { seconds: 1_798_000_000, nanos: 0 }
+    let (certificate, key) = Identity.self_signed(["game.local", "192.168.1.5", "::1"], begins)
+    let identity = Identity.from_pem(certificate, key)?
+    expect identity.is_for("game.local") && identity.is_for("192.168.1.5") && identity.is_for("::1")
+    expect !identity.is_for("other.local") && !identity.is_for("192.168.1.6")
+    expect identity.ends().unwrap().seconds == begins.seconds + 397 * 86400
+    expect identity.fingerprint().len == 32 * 3 - 1
+    let roots = Roots.from_pem(certificate)?
+    let now = Time { seconds: begins.seconds + 5, nanos: 0 }
+    check_chain(identity.chain, roots, Purpose.Server, Some("game.local"), now) catch {
+        e => panic("{e}")
+    }
+    let (_, other_key) = Identity.self_signed(["game.local"], begins)
+    expect try Identity.from_pem(certificate, other_key) is Err(OtherKey)
 }
 
 const ROOT: str =
