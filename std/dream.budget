@@ -8,7 +8,7 @@ std.c 40
 std.cells 15
 std.changes 2
 std.collections 20
-std.crew 29
+std.crew 23
 std.dice 22
 std.fakedisk 27
 std.fakenet 77
@@ -25,7 +25,7 @@ std.journal 23
 std.json 5
 std.lock 36
 std.logbook 56
-std.mail 40
+std.mail 27
 std.map 36
 std.mem 3
 std.memory 1

@@ -1,12 +1,15 @@
 use std.intrinsics.{
     addr_of_mut, align_of, atomic_add, atomic_cas, atomic_change, atomic_load, atomic_observe,
     atomic_peek, atomic_publish, atomic_put, atomic_replace, atomic_store, atomic_sub, atomic_tally,
-    atomic_xchg, fence_of, publish, size_of
+    atomic_xchg, fence_of, pause, publish, size_of
 }
 use std.mem.Apart
 use std.memory.{inside, lasting, ready}
+use std.rt.patience
 use std.sys
 use std.thread.{most_workers, par_workers}
+
+const TRIES: u32 = 7
 
 pub fn futex_wait(at: ptr<u32>, expected: u32) {
     sys.wait_on(at.address(), expected)
@@ -20,7 +23,23 @@ pub fn futex_wake(at: ptr<u32>, count: usize) {
 pub fn take_turn(at: ptr<u32>)
     requires lasting(at, 1)
 {
-    if atomic_cas(at, 0u32, 1u32).1 { return }
+    if !atomic_cas(at, 0u32, 1u32).1 { wait_for_turn(at) }
+}
+
+@cold
+@noinline
+fn wait_for_turn(at: ptr<u32>)
+    requires lasting(at, 1)
+{
+    let tries = patience(TRIES)
+    var spins = 0u32
+    loop {
+        let now = atomic_load(at)
+        if now == 0 && atomic_cas(at, 0u32, 1u32).1 { return }
+        if now == 2 || spins == tries { break }
+        for _ in 0..1u32 << spins { pause() }
+        spins += 1
+    }
     while atomic_xchg(at, 2u32) != 0 { futex_wait(at, 2) }
 }
 

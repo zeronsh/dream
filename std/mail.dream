@@ -4,20 +4,21 @@ use std.cells.{Cell, block_of, cell_at, give_up, put_back, take_cell}
 use std.crew.{Slip, drop_in}
 use std.derive.{variant_ignored, variant_pattern}
 use std.intrinsics.{
-    addr_of, addr_of_mut, align_of, atomic_add, atomic_cas, atomic_load, atomic_peek, atomic_store,
-    atomic_xchg, int_to_ptr, size_of, slice_ptr
+    addr_of, addr_of_mut, align_of, atomic_add, atomic_cas, atomic_load, atomic_observe,
+    atomic_peek, atomic_publish, atomic_put, atomic_store, atomic_xchg, int_to_ptr, pause, size_of,
+    slice_ptr
 }
 use std.macros.{Code, Field, Type}
+use std.mem.Apart
 use std.memory.{Passes, lasting, lent}
 use std.os.IoError
-use std.rt.cpu_count
+use std.rt.{cpu_count, patience}
 use std.sync.{Atomic, end_turn, take_turn}
 use std.orders
 use std.thread.{runs_beside_others, threads}
 use std.time.millis
 use std.task.{
-    Cancelled, SendError, TaskIo, call_back, cells_of_loop, fiber_at, inbox_of_loop, is_cancelled,
-    loop_here, rest, task_here
+    Cancelled, SendError, TaskIo, call_back, cells_of_loop, fiber_at, inbox_of_loop, is_cancelled, loop_here, rest, task_here, has_others_ready
 }
 
 const OPEN: u32 = 0
@@ -25,6 +26,8 @@ const FILLING: u32 = 1
 const SETTLED: u32 = 2
 const ON_ITS_WAY: u32 = 3
 const LEFT: u32 = 4
+const FIRST_TRY: u32 = 4
+const TRIES: u32 = 8
 
 pub enum Unanswered {
     Declined
@@ -183,17 +186,24 @@ struct Waiter {
     invariant slip.owner != 1 && lasting(fiber_at(slip.owner -% 1), 1)
 }
 
+@align(128)
+struct Side {
+    waits: Apart<u32> = Apart { value: 0 }
+    closed: Apart<u32> = Apart { value: 0 }
+    turn: u32 = 0
+    clerks: usize = 0
+    done: usize = 0
+    seen: usize = 0
+    at: usize = 0
+    line: Line = Line {}
+}
+
 @shared
 struct Office<M> {
-    turn: u32
-    closed: bool
-    clerks: usize
+    senders: Side
+    receivers: Side
     capacity: usize
-    head: usize
-    len: usize
     items: ptr<M>
-    receivers: Line
-    senders: Line
 }
 
 fn waiter_at(at: usize) -> ptr<Waiter> { int_to_ptr<Waiter>(at) }
@@ -231,9 +241,13 @@ fn step_out(at: usize) {
     addr_of(w.place().line).store(0)
 }
 
-fn first_out(line: ptr<Line>) -> usize {
+fn first_out(side: ptr<Side>) -> usize
+    requires lasting(side, 1)
+{
+    let line = addr_of(side.place().line)
     let at = line.peek().first
     if at != 0 { step_out(at) }
+    if line.peek().first == 0 { atomic_put(addr_of(side.place().waits.value), 0u32) }
     at
 }
 
@@ -249,9 +263,10 @@ fn call(at: usize) {
     }
 }
 
-fn all_out(line: ptr<Line>) -> usize
-    requires lent(line, 1)
+fn all_out(side: ptr<Side>) -> usize
+    requires lasting(side, 1)
 {
+    let line = addr_of(side.place().line)
     let first = line.peek().first
     var at = first
     while at != 0 {
@@ -259,6 +274,7 @@ fn all_out(line: ptr<Line>) -> usize
         at = waiter_at(at).peek().next
     }
     line.store(Line {})
+    atomic_put(addr_of(side.place().waits.value), 0u32)
     first
 }
 
@@ -277,10 +293,66 @@ fn is_called(w: ptr<Waiter>) -> bool
     w.peek().called || w.peek().slip.owner == 0
 }
 
+@inline
+fn enter(side: ptr<Side>)
+    requires lasting(side, 1)
+{
+    if runs_beside_others() { take_turn(addr_of(side.place().turn)) }
+}
+
+@inline
+fn leave(side: ptr<Side>)
+    requires lasting(side, 1)
+{
+    if runs_beside_others() { end_turn(addr_of(side.place().turn)) }
+}
+
+fn meet(side: ptr<Side>)
+    requires lasting(side, 1)
+{
+    if runs_beside_others() { atomic_add(addr_of(side.place().turn), 0u32) }
+}
+
+@inline
+fn call_next(side: ptr<Side>)
+    requires lasting(side, 1)
+{
+    if atomic_load(addr_of(side.place().waits.value)) != 0 { call_waiting(side) }
+}
+
+@noinline
+fn call_waiting(side: ptr<Side>)
+    requires lasting(side, 1)
+{
+    enter(side)
+    let next = first_out(side)
+    leave(side)
+    call(next)
+}
+
+@inline
+fn advance(side: ptr<Side>, capacity: usize)
+    requires lasting(side, 1)
+{
+    let at = side.peek().at + 1
+    addr_of(side.place().at).store(if at == capacity { 0 } else { at })
+    atomic_publish(addr_of(side.place().done), side.peek().done +% 1)
+}
+
+fn comes_soon(happened: fn() -> bool) -> bool {
+    if !runs_beside_others() || has_others_ready() { return false }
+    for i in FIRST_TRY..FIRST_TRY + patience(TRIES - FIRST_TRY) {
+        for _ in 0..1u32 << i { pause() }
+        if happened() { return true }
+    }
+    false
+}
+
 @sealed
 @shared
 pub struct Mailbox<M: Letter> {
     office: ptr<Office<M>>
+    invariant lasting(office, 1)
 }
 
 impl<M: Letter> Mailbox<M> {
@@ -289,32 +361,42 @@ impl<M: Letter> Mailbox<M> {
         requires capacity > 0
     {
         let items = Alloc.alloc(capacity * size_of<M>(), align_of<M>()).cast<M>()
-        let office = Alloc.alloc(size_of<Office<M>>(), 8).cast<Office<M>>()
-        office.store(Office {
-            turn: 0,
-            closed: false,
-            clerks: 0,
-            capacity,
-            head: 0,
-            len: 0,
-            items,
-            receivers: Line {},
-            senders: Line {}
-        })
+        let office = Alloc.alloc(size_of<Office<M>>(), align_of<Office<M>>()).cast<Office<M>>()
+        office.store(Office { senders: Side {}, receivers: Side {}, capacity, items })
         Mailbox { office }
     }
     @inline
-    fn enter(self) { if runs_beside_others() { take_turn(addr_of(self.office.place().turn)) } }
-    @inline
-    fn leave(self) { if runs_beside_others() { end_turn(addr_of(self.office.place().turn)) } }
-    pub fn len(self) -> usize {
-        self.enter()
-        let len = self.office.peek().len
-        self.leave()
-        len
+    fn senders(self) -> ptr<Side>
+        ensures lasting(result, 1)
+    {
+        int_to_ptr<Side>(addr_of(self.office.place().senders).address())
     }
-    fn waits_in(self, line: ptr<Line>) -> bool
+    @inline
+    fn receivers(self) -> ptr<Side>
+        ensures lasting(result, 1)
+    {
+        int_to_ptr<Side>(addr_of(self.office.place().receivers).address())
+    }
+    pub fn len(self) -> usize {
+        let taken = atomic_load(addr_of(self.receivers().place().done))
+        let sent = atomic_load(addr_of(self.senders().place().done))
+        min(sent -% taken, self.office.peek().capacity)
+    }
+    fn has_room(self) -> bool {
+        let taken = atomic_load(addr_of(self.receivers().place().done))
+        let sent = atomic_load(addr_of(self.senders().place().done))
+        sent -% taken < self.office.peek().capacity || self.is_closed()
+    }
+    fn has_letter(self) -> bool {
+        let closed = self.is_closed()
+        let sent = atomic_load(addr_of(self.senders().place().done))
+        closed || sent != atomic_load(addr_of(self.receivers().place().done))
+    }
+    @inline
+    fn is_closed(self) -> bool { atomic_load(addr_of(self.senders().place().closed.value)) != 0 }
+    fn waits_at(self, side: ptr<Side>, other: ptr<Side>, happened: fn() -> bool) -> bool
         needs Io
+        requires lasting(side, 1) && lasting(other, 1)
     {
         var waiter = Waiter {
             slip: Slip { owner: task_here() +% 1 },
@@ -322,15 +404,26 @@ impl<M: Letter> Mailbox<M> {
             inbox: inbox_of_loop()
         }
         let w = addr_of_mut(mut waiter)
-        line_up(line, w.address())
-        self.leave()
+        line_up(addr_of(side.place().line), w.address())
+        atomic_store(addr_of(side.place().waits.value), 1u32)
+        meet(other)
+        if happened() {
+            step_out(w.address())
+            if side.peek().line.first == 0 { atomic_put(addr_of(side.place().waits.value), 0u32) }
+            leave(side)
+            return !is_cancelled()
+        }
+        leave(side)
         while !is_called(w) && !is_cancelled() { rest() }
         if !is_cancelled() { return true }
-        self.enter()
+        enter(side)
         let was_called = w.peek().line == 0
-        if !was_called { step_out(w.address()) }
-        let next = if was_called { first_out(line) } else { 0 }
-        self.leave()
+        let next = if was_called { first_out(side) } else { 0 }
+        if !was_called {
+            step_out(w.address())
+            if side.peek().line.first == 0 { atomic_put(addr_of(side.place().waits.value), 0u32) }
+        }
+        leave(side)
         call(next)
         while was_called && !is_called(w) { rest() }
         false
@@ -341,37 +434,43 @@ impl<M: Letter> Mailbox<M> {
         fails SendError
     {
         Io.start()
-        let o = self.office
+        let (o, here, there) = (self.office, self.senders(), self.receivers())
+        var hopes = true
         loop {
-            self.enter()
-            if o.peek().closed {
-                self.leave()
+            enter(here)
+            if atomic_peek(addr_of(here.place().closed.value)) != 0 {
+                leave(here)
                 letter.undelivered()
                 fail Closed
             }
-            if o.peek().len < o.peek().capacity { break }
-            if !self.waits_in(addr_of(o.place().senders)) {
+            if here.peek().done -% here.peek().seen < o.peek().capacity { break }
+            addr_of(here.place().seen).store(atomic_observe(addr_of(there.place().done)))
+            if here.peek().done -% here.peek().seen < o.peek().capacity { break }
+            if hopes {
+                leave(here)
+                hopes = comes_soon(|| self.has_room())
+                continue
+            }
+            if !self.waits_at(here, there, || self.has_room()) {
                 letter.undelivered()
                 fail SendError.Cancelled
             }
         }
-        let end = o.peek().head + o.peek().len
-        let at = if end >= o.peek().capacity { end - o.peek().capacity } else { end }
-        o.peek().items.add(at).store(move letter)
-        addr_of(o.place().len).store(o.peek().len + 1)
-        let next = first_out(addr_of(o.place().receivers))
-        self.leave()
-        call(next)
+        o.peek().items.add(here.peek().at).store(move letter)
+        advance(here, o.peek().capacity)
+        leave(here)
+        call_next(there)
     }
     @moves
     @never_loses("M")
     fn take_first(self) -> Option<M> {
-        let o = self.office
-        if o.peek().len == 0 { return None }
-        let head = o.peek().head
-        let letter = o.peek().items.add(head).load()
-        addr_of(o.place().head).store(if head + 1 == o.peek().capacity { 0 } else { head + 1 })
-        addr_of(o.place().len).store(o.peek().len - 1)
+        let (o, here) = (self.office, self.receivers())
+        if here.peek().done == here.peek().seen {
+            addr_of(here.place().seen).store(atomic_observe(addr_of(self.senders().place().done)))
+            if here.peek().done == here.peek().seen { return None }
+        }
+        let letter = o.peek().items.add(here.peek().at).load()
+        advance(here, o.peek().capacity)
         Some(move letter)
     }
     @moves
@@ -381,27 +480,31 @@ impl<M: Letter> Mailbox<M> {
         fails Cancelled
     {
         Io.start()
-        let o = self.office
+        let here = self.receivers()
+        var hopes = true
         loop {
-            self.enter()
-            if o.peek().len > 0 || o.peek().closed { break }
-            if !self.waits_in(addr_of(o.place().receivers)) { fail Cancelled }
+            enter(here)
+            if here.peek().done != here.peek().seen || self.has_letter() { break }
+            if hopes {
+                leave(here)
+                hopes = comes_soon(|| self.has_letter())
+                continue
+            }
+            if !self.waits_at(here, self.senders(), || self.has_letter()) { fail Cancelled }
         }
         let letter = self.take_first()
-        let next = if letter is Some(_) { first_out(addr_of(o.place().senders)) } else { 0 }
-        self.leave()
-        call(next)
+        leave(here)
+        if letter is Some(_) { call_next(self.senders()) }
         move letter
     }
     pub fn close(self) {
-        let o = self.office
-        self.enter()
-        addr_of(o.place().closed).store(true)
-        let (senders, receivers) = (
-            all_out(addr_of(o.place().senders)),
-            all_out(addr_of(o.place().receivers))
-        )
-        self.leave()
+        enter(self.senders())
+        atomic_store(addr_of(self.senders().place().closed.value), 1u32)
+        let senders = all_out(self.senders())
+        leave(self.senders())
+        enter(self.receivers())
+        let receivers = all_out(self.receivers())
+        leave(self.receivers())
         call_all(senders)
         call_all(receivers)
     }
@@ -409,9 +512,9 @@ impl<M: Letter> Mailbox<M> {
     pub fn abandon(self) {
         self.close()
         loop {
-            self.enter()
+            enter(self.receivers())
             let letter = self.take_first()
-            self.leave()
+            leave(self.receivers())
             match move letter { Some(x) => x.undelivered(), None => break }
         }
     }
@@ -420,15 +523,16 @@ impl<M: Letter> Mailbox<M> {
         needs Io
         fails E, Cancelled
     {
-        let clerks = addr_of(self.office.place().clerks)
-        self.enter()
+        let here = self.receivers()
+        let clerks = addr_of(here.place().clerks)
+        enter(here)
         clerks.store(clerks.load() + 1)
-        self.leave()
+        leave(here)
         defer {
-            self.enter()
+            enter(here)
             let rest = clerks.load() - 1
             clerks.store(rest)
-            self.leave()
+            leave(here)
             if rest == 0 { self.abandon() }
         }
         while self.receive()? is Some(letter) { body(move letter)? }
@@ -587,5 +691,84 @@ test "all orders of an answer to an asker that may have gone" {
             box.close()
         })?
         expect taken.load() == arrived.load()
+    })
+}
+
+fn send_numbers(box: Mailbox<Errand>, who: u64, count: u64) {
+    provide Io = TaskIo.new()
+    for i in 0..count {
+        box.send(Double(i * 3 + who, Answer { cell: 0 })) catch { _ => panic("closed") }
+        if i % 1000 == who { Io.yield() catch { _ => panic("cancelled") } }
+    }
+}
+
+fn add_numbers(box: Mailbox<Errand>) -> u64 {
+    provide Io = TaskIo.new()
+    var latest = [0u64; 3]
+    var sum = 0u64
+    while (box.receive() catch { _ => panic("cancelled") }) is Some(letter) {
+        match move letter {
+            Double(n, Answer { .. }) => {
+                expect latest[(n % 3) as usize] <= n
+                latest[(n % 3) as usize] = n
+                sum += n
+            }
+            other => other.undelivered()
+        }
+    }
+    sum
+}
+
+test "letters of many threads arrive once and in order" {
+    let count = 2000u64
+    for capacity in [1usize, 2, 3, 64] {
+        let box: Mailbox<Errand> = Mailbox.new(capacity)
+        let (working, sum) = (Atomic.new(3u32), Atomic.new(0u64))
+        threads(|mut all| {
+            for who in 0..3u64 {
+                all.start(|| {
+                    send_numbers(box, who, count)
+                    if working.sub(1) == 1 { box.close() }
+                })
+                all.start(|| { sum.add(add_numbers(box)) })
+            }
+        })
+        expect sum.load() == 3 * count * (3 * count - 1) / 2 && box.len() == 0
+    }
+}
+
+test "all orders of letters of two threads through one place" {
+    orders.every_order(|| {
+        provide Alloc = SharedArena.new()
+        let box: Mailbox<Errand> = Mailbox.new(1)
+        threads(|t| {
+            t.start(|| send_numbers(box, 1, 1))
+            t.start(|| send_numbers(box, 2, 1))
+            provide Io = TaskIo.new()
+            var sum = 0u64
+            for _ in 0..2 {
+                match box.receive()? {
+                    Some(Double(n, Answer { .. })) => sum += n
+                    Some(other) => other.undelivered()
+                    None => {}
+                }
+            }
+            expect sum == 3
+        })?
+    })
+}
+
+test "all orders of a close while others wait" {
+    orders.every_order(|| {
+        provide Alloc = SharedArena.new()
+        let box: Mailbox<Errand> = Mailbox.new(1)
+        let sum = Atomic.new(0u64)
+        threads(|t| {
+            t.start(|| { sum.add(add_numbers(box)) })
+            t.start(|| { sum.add(add_numbers(box)) })
+            send_numbers(box, 1, 1)
+            box.close()
+        })
+        expect sum.load() == 1
     })
 }

@@ -1,8 +1,6 @@
 use std.memory.{lasting, lent}
 use std.intrinsics.{
-    addr_of, addr_of_mut, blank, call_addr, call_code, fn_addr, int_to_ptr, publish, size_of,
-    slice_ptr, on_arm, on_libc, on_macos, on_wasm, on_windows, stack_need, switch_stack, thread_ptr,
-    unlikely
+    addr_of, addr_of_mut, blank, call_addr, call_code, fn_addr, int_to_ptr, publish, size_of, slice_ptr, on_arm, on_libc, on_macos, on_wasm, on_windows, stack_need, switch_stack, thread_ptr, unlikely, cycle_count, pause as hold_on
 }
 use std.cells.close_cells
 use std.dice.{has_order_at, next_number_at, order_at, rank_of, roll_at}
@@ -10,7 +8,7 @@ use std.orders
 use std.os.IoError
 use std.crew.{
     Errand, HEARS_BELL, Slip, bell_of, break_off, close_inbox, errand_at, falls_asleep, has_bell,
-    nap, new_inbox, send_errand, slip_at, take_all, take_back, wakes_up
+    has_visitors, nap, new_inbox, send_errand, slip_at, take_all, take_back, wakes_up
 }
 use std.port
 use std.port.Operation
@@ -19,7 +17,7 @@ use std.ring.{
     WRITE, WRITE_PARTS, READ
 }
 use std.memory.{inside, ready, within as inside_room}
-use std.rt.{c_bytes, env_block, map_memory, refuse, unmap_memory}
+use std.rt.{c_bytes, env_block, map_memory, patience, refuse, unmap_memory}
 use std.sync.Confined
 use std.sync.Atomic
 use std.sys
@@ -43,6 +41,7 @@ const REGISTERED: u32 = 4
 const ENDED: u32 = sys.FINISHED
 const NEVER_BLOCKS: u32 = 16
 const LONGEST_STREAK: u32 = 32
+const MOST_EARS: u32 = 512
 const LARGEST_KEPT: usize = 1048576
 const POOL_WORD: usize = 14
 const HELD_WORD: usize = 28
@@ -159,6 +158,7 @@ pub struct Loop {
     prefers_epoll: bool = false
     ring: Ring = Ring {}
     looked_at: u64 = 0
+    ears: u32 = 0
     clock: u64 = 0
     clock_cycles: u64 = 0
     virtual_nanos: u64 = 0
@@ -508,8 +508,8 @@ impl Loop {
                 sys.wait_on_for(addr_of_mut(mut never).address(), 0, limit)
                 return false
             }
-            if self.collect() { return true }
-            nap(self.inbox, limit)
+            if self.collect() || limit != 0 && self.listen() { return true }
+            self.rest_for(limit)
             return self.collect()
         }
         self.start_driver()
@@ -531,6 +531,19 @@ impl Loop {
         if self.inbox == 0 { return any }
         wakes_up(self.inbox)
         self.collect() || any
+    }
+    fn listen(mut self) -> bool {
+        for _ in 0..patience(self.ears) {
+            hold_on()
+            if has_visitors(self.inbox) { return self.collect() }
+        }
+        false
+    }
+    fn rest_for(mut self, limit: u64) {
+        let from = cycle_count()
+        nap(self.inbox, limit)
+        let short = cycle_count() -% from < sys.patience() / 4
+        self.ears = if short { min(self.ears * 2 + 8, MOST_EARS) } else { self.ears / 2 }
     }
     fn collect(mut self) -> bool {
         var at = take_all(self.inbox)
@@ -1443,6 +1456,12 @@ pub fn call_back(at: usize)
     requires at != 0 && lasting(fiber_at(at), 1)
 {
     work_on(active_loop(), |mut l| l.call_back(at))
+}
+
+@internal
+pub fn has_others_ready() -> bool {
+    let l = active_loop().peek()
+    l.ready.first != 0 || l.later.first != 0
 }
 
 @internal

@@ -1,10 +1,10 @@
 use std.memory.lent
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, atomic_sub, black_box,
-    call_addr, call_code, fn_addr, int_to_ptr, is_associative, on_libc, on_macos, on_wasm,
-    on_windows, publish, size_of, slice_ptr, thread_ptr
+    call_addr, call_code, fn_addr, int_to_ptr, is_associative, on_libc, on_macos, on_wasm, on_windows, publish, size_of, slice_ptr, thread_ptr, pause
 }
 use std.alloc.empty_cache
+use std.memory.lasting
 use std.option.Option
 use std.orders
 use std.rt.{cpu_count, map_memory, patience, refuse, unmap_memory, write_pending_output}
@@ -46,7 +46,8 @@ const STACK_SIZE_WORD: usize = 208
 const MOST_ROOMS: usize = 16
 const WARM_BYTES: usize = 65536
 const MOST_WORKERS: usize = 256
-const SPINS: u32 = 2000
+const SPINS: u32 = 400
+const WOKEN_BY_ONE: usize = 2
 const MOST_PIECES: usize = 256
 
 fn stack_for(room: usize) -> usize {
@@ -452,7 +453,14 @@ struct Pool {
     code: usize
     job: usize
     busy: u32
+    everyone: bool
+    gate: u32
+    number: u32
 }
+
+const OPEN: u32 = 1 << 12
+const INSIDE: u32 = OPEN - 1
+const ROUND: u32 = 13
 
 fn pool() -> ptr<Pool> {
     let word = thread_ptr().add(POOL_WORD)
@@ -475,7 +483,18 @@ fn new_pool() -> usize {
     let p = int_to_ptr<Pool>(map_memory(4096))
     let room = sys.most_addresses()
     let wanted = min(min(cpu_count(), MOST_WORKERS), 1 + room / 8 / max(stack_for(room), 1))
-    p.store(Pool { workers: 1, round: 0, sleeping: 0, left: 0, code: 0, job: 0, busy: 0 })
+    p.store(Pool {
+        workers: 1,
+        round: 0,
+        sleeping: 0,
+        left: 0,
+        code: 0,
+        job: 0,
+        busy: 0,
+        everyone: false,
+        gate: 0,
+        number: 0
+    })
     for i in 1..wanted {
         if !start_thread(fn_addr(work), p.address() | i << INDEX_SHIFT) { break }
         addr_of(p.place().workers).store(i + 1)
@@ -505,42 +524,87 @@ fn work(arg: usize) -> usize {
         var spins = 0u32
         while atomic_load(round) == seen {
             spins += 1
-            if spins > patience(SPINS) {
-                atomic_add(sleeping, 1u32)
-                futex_wait(round, seen)
-                atomic_sub(sleeping, 1u32)
-                spins = 0
+            if spins <= patience(SPINS) {
+                pause()
+                continue
             }
+            atomic_add(sleeping, 1u32)
+            futex_wait(round, seen)
+            if atomic_sub(sleeping, 1u32) > 1 && is_open(p) { futex_wake(round, WOKEN_BY_ONE) }
+            spins = 0
         }
         seen = atomic_load(round)
+        if !enter(p, seen) { continue }
         call_addr(p.peek().code, p.peek().job + index * 64)
-        if atomic_sub(left, 1u32) == 1 { futex_wake(left, 1) }
+        if p.peek().everyone && atomic_sub(left, 1u32) == 1 { futex_wake(left, 1) }
+        leave(p)
     }
 }
 
-fn run_everywhere(p: ptr<Pool>, code: usize, job: usize) {
+@inline
+fn is_open(p: ptr<Pool>) -> bool
+    requires lasting(p, 1)
+{
+    atomic_load(addr_of(p.place().gate)) & OPEN != 0
+}
+
+fn enter(p: ptr<Pool>, round: u32) -> bool
+    requires lasting(p, 1)
+{
+    let gate = addr_of(p.place().gate)
+    loop {
+        let old = atomic_load(gate)
+        if old >> ROUND != round << ROUND >> ROUND || old & OPEN == 0 { return false }
+        if atomic_cas(gate, old, old + 1).1 { break }
+    }
+    if p.peek().number == round { return true }
+    leave(p)
+    false
+}
+
+fn leave(p: ptr<Pool>)
+    requires lasting(p, 1)
+{
+    let gate = addr_of(p.place().gate)
+    if atomic_sub(gate, 1u32) & (OPEN | INSIDE) == 1 { futex_wake(gate, 1) }
+}
+
+fn wait_until_none(word: ptr<u32>, counted: u32)
+    requires lasting(word, 1)
+{
+    var spins = 0u32
+    loop {
+        let n = atomic_load(word)
+        if n & counted == 0 { break }
+        spins += 1
+        if spins > patience(SPINS) { futex_wait(word, n) } else { pause() }
+    }
+}
+
+fn run_everywhere(p: ptr<Pool>, code: usize, job: usize, everyone: bool) {
     let word = thread_ptr().add(POOL_WORD)
     let before = word.load()
     word.store(1)
     publish()
-    let (round, sleeping, left) = (
+    let (round, sleeping, left, gate) = (
         addr_of(p.place().round),
         addr_of(p.place().sleeping),
-        addr_of(p.place().left)
+        addr_of(p.place().left),
+        addr_of(p.place().gate)
     )
     addr_of(p.place().code).store(code)
     addr_of(p.place().job).store(job)
-    atomic_store(left, (p.peek().workers - 1) as u32)
-    atomic_add(round, 1u32)
-    if atomic_load(sleeping) > 0 { futex_wake(round, MOST_WORKERS) }
+    addr_of(p.place().everyone).store(everyone)
+    let next = atomic_load(round) +% 1
+    addr_of(p.place().number).store(next)
+    if everyone { atomic_store(left, (p.peek().workers - 1) as u32) }
+    atomic_store(gate, next << ROUND | OPEN)
+    atomic_store(round, next)
+    if atomic_load(sleeping) > 0 { futex_wake(round, WOKEN_BY_ONE) }
     call_addr(code, job)
-    var spins = 0u32
-    loop {
-        let n = atomic_load(left)
-        if n == 0 { break }
-        spins += 1
-        if spins > patience(SPINS) { futex_wait(left, n) }
-    }
+    if everyone { wait_until_none(left, u32.MAX) }
+    atomic_sub(gate, OPEN)
+    wait_until_none(gate, INSIDE)
     word.store(before)
     if thread_ptr().add(BESIDE_WORD).load() != 0 { atomic_store(addr_of(p.place().busy), 0u32) }
 }
@@ -635,7 +699,7 @@ pub fn par_ranges(count: usize, grain: usize, body: fn(usize, usize)) {
             padding: [0; 7]
         })
     }
-    run_everywhere(pool_at, fn_addr(run_share), shares.address())
+    run_everywhere(pool_at, fn_addr(run_share), shares.address(), false)
 }
 
 struct Post {
@@ -688,7 +752,7 @@ pub fn par_workers(limit: usize, body: fn(usize)) {
             padding: [0; 5]
         })
     }
-    run_everywhere(pool_at, fn_addr(run_post), posts.address())
+    run_everywhere(pool_at, fn_addr(run_post), posts.address(), true)
 }
 
 impl<T> [T] {
