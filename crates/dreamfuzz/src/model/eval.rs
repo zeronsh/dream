@@ -20,6 +20,7 @@ pub type Res<T> = Result<T, Ctl>;
 
 const LARGEST_VALUE: usize = 4000;
 const MOST_OUTPUT: usize = 60_000;
+const PARTS_FOR_A_STEP: usize = 16;
 const DEEPEST: usize = 60;
 
 pub struct Outcome {
@@ -176,6 +177,10 @@ impl<'p> Eval<'p> {
             return Err(Ctl::TooLong);
         }
         self.fuel -= 1;
+        Ok(())
+    }
+    fn burn_for_parts(&mut self, parts: usize) -> Res<()> {
+        self.fuel = self.fuel.checked_sub(parts / PARTS_FOR_A_STEP).ok_or(Ctl::TooLong)?;
         Ok(())
     }
 
@@ -756,6 +761,9 @@ impl<'p> Eval<'p> {
     pub fn expr(&mut self, e: &Expr) -> Res<Value> {
         self.burn()?;
         let r = self.expr_inside(e);
+        if let Ok(v) = &r {
+            self.burn_for_parts(v.parts())?;
+        }
         self.located(std::ptr::from_ref(e).addr(), r)
     }
 
@@ -838,6 +846,7 @@ impl<'p> Eval<'p> {
             Kind::VecRepeated(e, n) => {
                 let v = self.expr(e)?;
                 let n = self.expr(n)?.int() as usize;
+                self.burn_for_parts(n.saturating_mul(1 + v.parts()))?;
                 Value::List(vec![v; n])
             }
             Kind::LoopValue(b, label) => loop {
