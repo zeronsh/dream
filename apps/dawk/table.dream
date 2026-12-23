@@ -377,7 +377,7 @@ test "chosen keys do not slow a table down" {
     }
     for k in chosen { t.put(t.place_whole(texts, k), Number(k as f64)) }
     for k in chosen { expect t.get_whole(k) is Number(x) && x == k as f64 }
-    expect t.index.steps_to_all() < 16 * t.len() && t.len() == 3000
+    expect t.index.steps_to_all() < 4 * t.len() && t.len() == 3000
     var words: Vec<String> = []
     while words.len < 3000 {
         let word: String = "a long word {k}"
@@ -391,5 +391,5 @@ test "chosen keys do not slow a table down" {
     for i in 0..words.len {
         expect t.get_word(texts, words[i].bytes()) is Number(x) && x == i as f64
     }
-    expect t.index.steps_to_all() < 16 * t.len() && t.len() == 6000
+    expect t.index.steps_to_all() < 4 * t.len() && t.len() == 6000
 }

@@ -61,7 +61,7 @@ impl Index {
     {
         if self.slots.len == 0 { return None }
         let mask = self.slots.len - 1
-        let hash = hash_with(key, self.seed) as u32
+        let hash = self.spread(hash_with(key, self.seed))
         var at = hash as usize & mask
         loop {
             let slot = self.slots[at]
@@ -90,10 +90,15 @@ impl Index {
     }
 
     @inline
+    fn spread(self, hash: u64) -> u32 {
+        if self.seed == START { hash as u32 } else { hash_with(hash, self.seed) as u32 }
+    }
+
+    @inline
     fn hash_by(self, number: u32, hash_again: fn(u32, mut Hasher)) -> u32 {
         var h = Hasher.seeded(self.seed)
         hash_again(number, mut h)
-        h.finish() as u32
+        self.spread(h.finish())
     }
 
     @inline
@@ -268,7 +273,29 @@ test "chosen keys do not crowd an index" {
     for i in 0..count {
         index.insert(i as u32, |n, mut h| chosen[n as usize].hash(mut h))
     }
-    expect index.seed != START && index.steps_to_all() < 16 * index.len()
+    expect index.seed != START && index.steps_to_all() < 4 * index.len()
+}
+
+test "keys chosen for one seed are parted by every other" {
+    var chosen: Vec<u64> = []
+    var k = 1_000_000u64
+    while chosen.len < 1500 {
+        if hash_with(k, START) & 0x1ffff < 64 { chosen.push(k) }
+        k += 1
+    }
+    for seed in [
+        0xfc53_384f_444a_7850u64,
+        0x3944_525e_c825_c3ee,
+        0x18f3_f281_0a35_a0ee,
+        1,
+        START ^ 7
+    ] {
+        var index = Index { ..Index.new(), seed }
+        for i in 0..chosen.len {
+            index.insert(i as u32, |n, mut h| chosen[n as usize].hash(mut h))
+        }
+        expect index.seed == seed && index.steps_to_all() < 4 * index.len()
+    }
 }
 
 test "case makes no difference to a key that ignores it" {

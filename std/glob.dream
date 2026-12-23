@@ -711,7 +711,7 @@ test "names made to collide do not slow a set down" {
         set.add(Glob.new(name) catch { e => panic("{e}") }, true, i % 2 == 1)
     }
     for _ in 0..count { set.add(Glob.new(b"twice") catch { e => panic("{e}") }, true) }
-    expect set.names.entries.len == count + 1 && set.names.index.steps_to_all() < 16 * count
+    expect set.names.entries.len == count + 1 && set.names.index.steps_to_all() < 4 * count
     for i in 0..count {
         for bit in 0..16usize { name[8 + bit] = if i >> bit & 1 == 1 { b'A' } else { b'a' } }
         expect set.last_match(name, name, true) == Some(i)
