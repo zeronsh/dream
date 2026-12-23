@@ -3505,7 +3505,7 @@ test "buffered files in memory" {
 
 test "links, modes and times" {
     provide Fs = OsFs {}
-    let folder = place_for_test("std-links")
+    let folder = place_for_test("std-link-times")
     Fs.create_dir(folder)?
     defer Fs.remove_all(folder) else {}
     let (file, link, second) = ("{folder}/file", "{folder}/link", "{folder}/second")
@@ -3542,7 +3542,7 @@ test "devices" {
 
 test "names that are no text" {
     provide Fs = OsFs {}
-    let folder = place_for_test("std-names")
+    let folder = place_for_test("std-own-names")
     Fs.create_dir(folder)?
     var name = "{folder}/a".bytes().to_vec()
     name.push(0xff)
