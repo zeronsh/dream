@@ -314,7 +314,7 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
         let try_out = |state: &mut State, what| rebuild::try_out(&rebuild::Job { o: given, project: &project, files: &files, texts: &texts, ledger: None, store: None, output: Path::new(process::NOWHERE) }, state, what);
         if let Some(next) = next {
             place.save_next(next, state, try_out);
-            std::process::exit(0);
+            dream_base::system::leave(0);
         }
         timings.phase("keep", || place.save(state, o.command != Command::Build, try_out));
     }

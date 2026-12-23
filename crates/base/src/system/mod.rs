@@ -1,3 +1,5 @@
+use std::io::Write as _;
+
 #[cfg(not(target_os = "linux"))]
 mod compared;
 #[cfg(target_os = "linux")]
@@ -16,6 +18,14 @@ pub use unix::*;
 mod windows;
 #[cfg(windows)]
 pub use windows::*;
+
+pub fn leave(status: i32) -> ! {
+    if cfg!(windows) {
+        let _ = std::io::stdout().flush();
+        leave_at_once(status)
+    }
+    std::process::exit(status)
+}
 
 pub fn processors() -> usize {
     let limit = if cfg!(target_os = "linux") { None } else { std::env::var("DREAM_CPUS").ok().and_then(|n| n.parse().ok()).filter(|n| *n > 0) };

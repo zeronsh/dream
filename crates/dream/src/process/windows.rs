@@ -55,7 +55,7 @@ pub fn leave_interrupts_to_the_program() {
 pub fn become_program(command: &mut Command) -> Error {
     leave_interrupts_to_the_program();
     match command.status() {
-        Ok(status) => std::process::exit(status_of(status)),
+        Ok(status) => dream_base::system::leave(status_of(status)),
         Err(e) => e,
     }
 }

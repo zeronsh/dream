@@ -7,7 +7,11 @@ use std::process::ExitCode;
 static HEAP: ThreadHeap = ThreadHeap;
 
 fn main() -> ExitCode {
-    dream_base::par::on_large_stack(run)
+    let code = dream_base::par::on_large_stack(run);
+    if cfg!(windows) {
+        dream_base::system::leave((0..=u8::MAX).find(|c| ExitCode::from(*c) == code).map_or(EXIT_INTERNAL.into(), i32::from));
+    }
+    code
 }
 
 fn run() -> ExitCode {
@@ -22,14 +26,14 @@ fn run() -> ExitCode {
         }
         if let Some(finish) = dream_base::crash::last_resort() {
             finish();
-            std::process::exit(0);
+            dream_base::system::leave(0);
         }
         if diagnostics::release() {
             diagnostics::summarize();
-            std::process::exit(EXIT_FAILURE.into());
+            dream_base::system::leave(EXIT_FAILURE.into());
         }
         diagnostics::internal_error(&info.to_string());
-        std::process::exit(EXIT_INTERNAL.into());
+        dream_base::system::leave(EXIT_INTERNAL.into());
     }));
     let request = cli::parse(std::env::args_os().skip(1));
     if request.as_ref().is_ok_and(cli::Request::reads_std) {
