@@ -493,3 +493,30 @@ fn an_edit_that_wants_more_is_seen_like_in_a_clean_build() {
         }
     }
 }
+
+#[test]
+fn what_is_accepted_and_listed_holds_from_the_very_next_build() {
+    let p = Place::new("at-once");
+    p.package("evil", "1.0.0", "", &[("src/evil.dream", "use std.os.OsFs\n\npub fn f() -> i64 {\n    let _ = OsFs {}\n    1\n}\n")]);
+    p.package("good", "1.0.0", "", &[("src/evil.dream", "pub fn f() -> i64 { 2 }\n"), ("dream.toml", "[package]\nname = \"evil\"\nversion = \"1.0.0\"\n")]);
+    p.write("app/src/main.dream", "use evil\n\nfn main()\n    needs Out\n{\n    Out.println(\"{evil.f()}\")\n}\n");
+    let list = |folder: &str| p.write("app/dream.toml", &format!("[dependencies]\nevil = {{ path = \"../{folder}\" }}\n"));
+    list("evil");
+    p.succeeds("app", &["trust", "--accept", "evil"]);
+    let accepted = p.read("app/dream.lock");
+    let refused = &accepted[..accepted.find("accepted = ").unwrap()];
+    for how in [&["check"][..], &["run", "--debug"]] {
+        for _ in 0..4 {
+            p.succeeds("app", how);
+            p.write("app/dream.lock", refused);
+            p.fails("app", how, &["E0723", "takes std.os.OsFs"]);
+            p.write("app/dream.lock", &accepted);
+            p.succeeds("app", how);
+            list("good");
+            assert!(how.len() == 1 || p.succeeds("app", how).starts_with('2'));
+            p.succeeds("app", how);
+            list("evil");
+            p.write("app/dream.lock", &accepted);
+        }
+    }
+}

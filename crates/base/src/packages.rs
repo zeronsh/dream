@@ -98,7 +98,13 @@ impl Packages {
         }
     }
     pub fn stamps(&self) -> Vec<Stamp> {
-        std::iter::once(&self.own).chain(self.members.iter().map(|m| &m.files)).flat_map(Package::stamps).chain(self.stamps.iter().cloned()).collect()
+        self.read_while_compiling().into_iter().chain(self.stamps.iter().cloned()).collect()
+    }
+    pub fn read_while_compiling(&self) -> Vec<Stamp> {
+        std::iter::once(&self.own).chain(self.members.iter().map(|m| &m.files)).flat_map(Package::stamps).collect()
+    }
+    pub fn lists_the_same(&self, other: &Packages) -> bool {
+        (&self.name, &self.uses, self.members.len()) == (&other.name, &other.uses, other.members.len()) && self.members.iter().zip(&other.members).all(|(a, b)| a.is_the_same(b))
     }
     pub fn forget_contents(&self) {
         std::iter::once(&self.own).chain(self.members.iter().map(|m| &m.files)).for_each(Package::forget_contents);
@@ -106,6 +112,10 @@ impl Packages {
 }
 
 impl Member {
+    fn is_the_same(&self, other: &Member) -> bool {
+        let known = |m: &Member| [&m.name, &m.global, &m.version, &m.from, m.sources].map(str::to_owned);
+        known(self) == known(other) && (&self.uses, &self.public, &self.accepted) == (&other.uses, &other.public, &other.accepted) && self.files.is_at_the_place_of(&other.files)
+    }
     pub fn shows(&self, module: &str) -> bool {
         let rest = module.strip_prefix(&self.global[..]).unwrap_or(module);
         self.public.iter().any(|p| p.strip_prefix(&self.name[..]) == Some(rest))

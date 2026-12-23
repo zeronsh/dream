@@ -5,12 +5,15 @@ use crate::damage::Damage;
 use crate::foreign::{self, Linked};
 use crate::driver::{Built, Project, Proofs, Recorded, Whole, keep_ledger, lower_options, prove_options, verify};
 use crate::front::{Judge, Judged};
-use crate::modules::{Found, Loaded, Loader, Stamp, imports};
+use crate::modules::{Found, Loaded, Loader, Stamp, imports, package_of};
+use crate::packages::{self, Access};
 use crate::outline::{Change, Edited, Outline};
 use crate::state::{Generated, Lowered, Macros, Renewed, State};
 use crate::timing::Timings;
 use crate::generate;
 use dream_ast::{Ast, FileIdOpt, FnFlavor, ItemId, ItemKind};
+use dream_base::package::Package;
+use dream_base::packages::Packages;
 use dream_base::source::MADE;
 use dream_base::{Diag, FileId, FxHashMap, FxHashSet, Move, SourceFile, SourceMap, Span, Symbol};
 use dream_ir::FuncId;
@@ -43,11 +46,19 @@ struct Changed {
     others_changed: bool,
 }
 
+fn is_listed_alike(root: &Path, before: &Packages) -> bool {
+    packages::open(package_of(root), root, Package::default(), Access::Look).is_ok_and(|now| now.lists_the_same(before))
+}
+
 fn changed_files(state: &State, job: &Job, stamps: &mut Vec<Stamp>) -> Option<Changed> {
     let mut out = Changed { others_changed: state.roots != job.files, ..Changed::default() };
-    let read = state.loaded.sources.packages.stamps();
+    let packages = &state.loaded.sources.packages;
+    let read = packages.read_while_compiling();
     let is_given = |s: &Stamp| state.given.contains(&s.path) || job.texts.contains_key(&s.path);
-    if read.iter().any(|s| state.may_have_changed(s) || is_given(s)) {
+    if read.iter().any(|s| state.may_have_changed(s) || is_given(s)) || packages.stamps.iter().any(|s| !s.is_current() || is_given(s)) {
+        return None;
+    }
+    if packages.stamps.iter().any(|s| state.may_have_changed(s)) && !is_listed_alike(&job.project.modules_root, packages) {
         return None;
     }
     for s in &state.loaded.stamps {
