@@ -42,7 +42,7 @@ impl Host for System {
                 at as i64
             }
             system::MUNMAP => {
-                mem.free(arg(1))?;
+                mem.unmap(arg(1), arg(2))?;
                 0
             }
             system::MREMAP => {

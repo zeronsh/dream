@@ -2,7 +2,7 @@ use std.intrinsics.{
     addr_of_mut, atomic_cas, atomic_load, atomic_store, int_to_ptr, on_macos, on_windows, ptr_set,
     slice_ptr, thread_ptr, watch_table
 }
-use std.rt.{map_memory, out_of_memory, remap_memory, unmap_memory}
+use std.rt.{map_memory, map_plain, out_of_memory, remap_memory, unmap_memory}
 use std.memory.{carried, inside, owned}
 use std.rt.panic
 use std.sys
@@ -33,6 +33,7 @@ const DEDICATED: usize = 1048576
 const LARGEST_KEPT: usize = 4194304
 const LARGE_PAGE: usize = 2097152
 const SMALL_PAGE: usize = 16384
+const MOSTLY_USED: usize = 1572864
 const SMALLEST_HOLE: usize = 16
 const SPOILED: u8 = 0xa5
 const MOST_PASSED: usize = 4
@@ -47,7 +48,7 @@ const REST_SLOT: usize = 64
 
 fn add_dedicated(first: ptr<usize>, needed: usize, align: usize, extra: usize) -> ptr<u8> {
     let bytes = dedicated_size_for(needed) + extra
-    let chunk = take_chunk(bytes)
+    let (chunk, _) = take_chunk(bytes, needed, false)
     let header = int_to_ptr<usize>(chunk)
     header.store(first.load())
     header.add(1).store(bytes)
@@ -72,6 +73,8 @@ fn before_dedicated(first: usize, p: ptr<u8>) -> Option<ptr<usize>> {
     None
 }
 
+@cold
+@noinline
 fn grow_dedicated(previous: ptr<usize>, new: usize) -> ptr<u8> {
     let chunk = previous.load()
     let had = int_to_ptr<usize>(chunk).add(1).load()
@@ -163,8 +166,8 @@ impl Arena {
             return p
         }
         let step = self.step & ~1
-        let bytes = if needed > step { chunk_size_for(needed) + self.extra() } else { step }
-        let chunk = take_chunk(bytes)
+        let wanted = if needed > step { chunk_size_for(needed) + self.extra() } else { step }
+        let (chunk, bytes) = take_chunk(wanted, wanted, true)
         let header = int_to_ptr<usize>(chunk)
         header.store(self.chunk)
         header.add(1).store(bytes)
@@ -417,59 +420,71 @@ fn chunk_size_for(size: usize) -> usize {
 }
 
 fn dedicated_size_for(size: usize) -> usize {
-    if size <= LARGEST_KEPT {
-        size.next_power_of_two()
-    } else {
-        (size + LARGE_PAGE - 1) & ~(LARGE_PAGE - 1)
-    }
+    if size <= LARGEST_KEPT { return size.next_power_of_two() }
+    let unit = if size % LARGE_PAGE > MOSTLY_USED { LARGE_PAGE } else { FIRST_CHUNK }
+    (size +% (unit - 1)) & ~(unit - 1)
 }
 
 fn cache_slot(bytes: usize) -> usize {
     (bytes / FIRST_CHUNK).trailing_zeros() as usize
 }
 
-fn take_chunk(bytes: usize) -> usize {
-    let table = thread_ptr().add(CACHE_WORD).load()
-    if table == 0 { return map_memory(bytes) }
-    let class = cache_slot(bytes)
-    if class < CACHED_CLASSES && bytes.is_power_of_two() {
-        let head = int_to_ptr<usize>(table).add(class)
-        let chunk = head.load()
-        if chunk != 0 {
-            head.store(int_to_ptr<usize>(chunk).load())
-            return chunk
+@cold
+@noinline
+fn take_chunk(bytes: usize, used: usize, wide: bool) -> (usize, usize) {
+    if bytes.is_power_of_two() {
+        let class = cache_slot(bytes)
+        for longer in class..CACHED_CLASSES {
+            let chunk = cached_chunk(longer)
+            if chunk != 0 { return (chunk, FIRST_CHUNK << longer as u32) }
+            if !wide { break }
         }
     }
-    if can_rest(bytes) && wake_rest(int_to_ptr<usize>(table).add(REST_SLOT), bytes) is Some(chunk) {
-        return chunk
+    if can_rest(bytes) {
+        let chunk = wake_rest(bytes)
+        if chunk != 0 { return (chunk, bytes) }
     }
-    map_memory(bytes)
+    let last = used % LARGE_PAGE
+    let plain = bytes <= LARGEST_KEPT && last > SMALL_PAGE && last < MOSTLY_USED
+    (if plain { map_plain(bytes) } else { map_memory(bytes) }, bytes)
+}
+
+@noinline
+fn cached_chunk(class: usize) -> usize {
+    let table = thread_ptr().add(CACHE_WORD).load()
+    if table == 0 { return 0 }
+    let head = int_to_ptr<usize>(table).add(class)
+    let chunk = head.load()
+    if chunk != 0 { head.store(int_to_ptr<usize>(chunk).load()) }
+    chunk
 }
 
 fn can_rest(bytes: usize) -> bool {
-    bytes > LARGEST_KEPT && bytes <= LARGEST_AT_REST && bytes % LARGE_PAGE == 0 && !on_windows()
+    bytes > LARGEST_KEPT && bytes <= LARGEST_AT_REST && bytes % FIRST_CHUNK == 0 && !on_windows()
 }
 
-@cold
-@noinline
-fn wake_rest(rest: ptr<usize>, bytes: usize) -> Option<usize> {
+fn wake_rest(bytes: usize) -> usize {
+    let table = thread_ptr().add(CACHE_WORD).load()
+    if table == 0 { return 0 }
+    let rest = int_to_ptr<usize>(table).add(REST_SLOT)
     let chunk = rest.load()
-    if chunk == 0 { return None }
+    if chunk == 0 { return 0 }
     let had = rest.add(1).load()
     rest.store(0)
-    if had == bytes { return Some(chunk) }
-    if !on_macos() {
-        let moved = sys.move_mapping(chunk, had, bytes)
-        if !sys.failed(moved) { return Some(moved as usize) }
+    if had != bytes && on_macos() {
+        unmap_memory(chunk, had)
+        return 0
     }
-    unmap_memory(chunk, had)
-    None
+    let place = if had == bytes { chunk } else { remap_memory(chunk, had, bytes) }
+    int_to_ptr<usize>(place).add(USED_WORD).store(1)
+    place
 }
 
 @cold
 @noinline
 fn lay_to_rest(chunk: usize, bytes: usize) {
     if !can_rest(bytes) { return unmap_memory(chunk, bytes) }
+    if watch_table().address() != 0 { forget(chunk, bytes) }
     let rest = cache_table().add(REST_SLOT)
     if rest.load() != 0 { unmap_memory(rest.load(), rest.add(1).load()) }
     sys.lend_pages(chunk, bytes)
@@ -489,9 +504,7 @@ fn has_chunk(bytes: usize) -> bool {
 }
 
 fn give_large(chunk: usize, bytes: usize) {
-    if bytes <= LARGEST_KEPT { return give_chunk(chunk, bytes) }
-    if watch_table().address() != 0 { forget(chunk, bytes) }
-    lay_to_rest(chunk, bytes)
+    if bytes <= LARGEST_KEPT { give_chunk(chunk, bytes) } else { lay_to_rest(chunk, bytes) }
 }
 
 fn keep_chunk(chunk: usize, bytes: usize) {
@@ -538,7 +551,8 @@ pub fn empty_cache() {
 
 @internal
 pub fn take_bytes(size: usize) -> usize {
-    take_chunk(chunk_size_for(size))
+    let (chunk, _) = take_chunk(chunk_size_for(size), size, false)
+    chunk
 }
 
 @internal
@@ -718,8 +732,9 @@ impl Heap {
     @noinline
     fn take_large(mut self, size: usize, align: usize) -> ptr<u8> {
         if size > 1 << 46 || align > 4096 { out_of_memory(size) }
-        let bytes = chunk_size_for(size + max(align, CHUNK_HEADER))
-        let chunk = take_chunk(bytes)
+        let needed = size + max(align, CHUNK_HEADER)
+        let bytes = chunk_size_for(needed)
+        let (chunk, _) = take_chunk(bytes, needed, false)
         self.link(chunk, bytes)
         int_to_ptr<u8>(chunk + max(align, CHUNK_HEADER))
     }
@@ -961,7 +976,7 @@ test "the last large block that was given back serves the next one, whatever its
         last = size
     }
     if on_windows() { return }
-    expect at_rest().0 != 0 && at_rest().1 == 34.mib
+    expect at_rest().0 != 0 && at_rest().1 == 33.mib + 64.kib
     {
         provide Alloc = Heap {}
         for size in [200.mib, 5.mib, 90.mib] {
@@ -1113,6 +1128,44 @@ test "a large block never gets a chunk that is too small" {
     }
 }
 
+fn leaves_a_long_chunk() -> usize {
+    provide Alloc = Arena(1.kib)
+    let at = Alloc.alloc(900_000, 8)
+    at.add(899_999).store(1)
+    at.address()
+}
+
+test "an arena uses a longer chunk that another left behind" {
+    give_up_chunks()
+    let left = leaves_a_long_chunk()
+    provide Alloc = Arena(1.kib)
+    var found = false
+    for i in 0..100usize {
+        let at = Alloc.alloc(8000, 8)
+        for k in 0..8000usize { at.add(k).store(i as u8) }
+        expect at.load() == i as u8 && at.add(7999).load() == i as u8
+        if at.address() >= left && at.address() < left + 900_000 { found = true }
+    }
+    expect found
+}
+
+test "a long block grows step by step and keeps its bytes" {
+    provide Alloc = Arena(1.kib)
+    var size = 3_000_000usize
+    var at = Alloc.alloc(size, 8)
+    for k in 0..size / 4096 { at.add(k * 4096).store(k as u8) }
+    let marks = size / 4096
+    while size < 24_000_000 {
+        let next = size + size / 3 + 12_345
+        at = Alloc.grow(at, size, next, 8)
+        at.add(size).store(3)
+        at.add(next - 1).store(4)
+        expect at.add(size).load() == 3 && at.add(next - 1).load() == 4
+        size = next
+    }
+    for k in 0..marks { expect at.add(k * 4096).load() == k as u8 }
+}
+
 test "an arena takes back what it skipped to align a long block" {
     for before in 1..100usize {
         provide Alloc = Arena(1.kib)
@@ -1151,6 +1204,7 @@ test "an arena takes back every pair of blocks of any size and alignment" {
 }
 
 test "small blocks stay inside their chunk" {
+    give_up_chunks()
     for left in 0..12usize {
         for size in 1..=17usize {
             provide Alloc = Arena(1.kib)
@@ -1180,6 +1234,7 @@ test "an arena takes back what died under a younger hole" {
 }
 
 test "a long block does not start behind the end of its chunk" {
+    give_up_chunks()
     for left in 1..=16usize {
         provide Alloc = Arena(1.kib)
         let first = Alloc.alloc(8, 8)

@@ -99,6 +99,16 @@ impl HostMem for FastMem {
     fn free(&mut self, addr: u64) -> Res<()> {
         self.release(addr)
     }
+    fn allocation(&self, addr: u64) -> Option<(u64, u64)> {
+        self.regions.get((addr >> 32) as usize).filter(|r| !r.ptr.is_null()).map(|r| (addr >> 32 << 32, r.len))
+    }
+    fn cut(&mut self, addr: u64, size: u64) -> Res<()> {
+        let r = &mut self.regions[(addr >> 32) as usize];
+        self.used -= r.len - size;
+        r.len = size;
+        r.writable_len = r.writable_len.min(size);
+        Ok(())
+    }
     fn read(&mut self, addr: u64, len: u64) -> Res<Vec<u8>> {
         Ok(self.slice(addr, len)?.to_vec())
     }

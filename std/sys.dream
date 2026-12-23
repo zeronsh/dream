@@ -442,6 +442,11 @@ pub fn choose_pages(at: usize, bytes: usize, large: bool) {
 }
 
 @inline
+pub fn forget_pages(at: usize, bytes: usize) {
+    if !on_windows() && !on_macos() { linux(28, at, bytes, 4, 0, 0, 0) }
+}
+
+@inline
 pub fn move_mapping(at: usize, old: usize, new: usize) -> isize {
     if on_windows() { return windows.move_mapping(at, old, new) }
     if on_macos() { move_by_copying(at, old, new) } else { linux(25, at, old, new, 1, 0, 0) }

@@ -21,6 +21,7 @@ const PWRITE: i64 = 18;
 const WRITEV: i64 = 20;
 const MREMAP: i64 = 25;
 const MADVISE: i64 = 28;
+const DONTNEED: i64 = 4;
 const NANOSLEEP: i64 = 35;
 const GETPID: i64 = 39;
 const SENDFILE: i64 = 40;
@@ -286,7 +287,11 @@ impl Host for Terminal {
                 at as i64
             }
             MUNMAP => {
-                mem.free(a as u64)?;
+                mem.unmap(a as u64, b as u64)?;
+                0
+            }
+            MADVISE if c == DONTNEED => {
+                mem.write(a as u64, &vec![0; b as usize])?;
                 0
             }
             MPROTECT | MADVISE => 0,

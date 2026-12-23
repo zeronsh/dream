@@ -11,6 +11,7 @@ use std.windows
 use std.watch.forget
 
 const LARGE_PAGE: usize = 2097152
+const UNIT: usize = 65536
 const PENDING_WORD: usize = 7
 const TEST_WORD: usize = 9
 const ENTRY_STACK_WORD: usize = 10
@@ -148,30 +149,53 @@ fn write_err_after(first: str, text: str) {
     write_err(all)
 }
 
-fn advise(at: usize, bytes: usize) {
-    if bytes >= LARGE_PAGE { sys.choose_pages(at, bytes, bytes % LARGE_PAGE == 0) }
+fn whole_pages(bytes: usize) -> usize { (bytes +% (LARGE_PAGE - 1)) & ~(LARGE_PAGE - 1) }
+
+fn takes_large_pages(bytes: usize) -> bool { bytes % UNIT == 0 }
+
+fn room_for(bytes: usize) -> usize {
+    if on_windows() || on_macos() || bytes < LARGE_PAGE || !takes_large_pages(bytes) { return bytes }
+    whole_pages(bytes)
+}
+
+fn settled(at: isize, bytes: usize) -> usize {
+    if sys.failed(at) { out_of_memory(bytes) }
+    if bytes >= LARGE_PAGE {
+        let room = room_for(bytes)
+        if room > bytes { sys.unmap(at as usize + bytes, room - bytes) }
+        sys.choose_pages(at as usize, bytes, takes_large_pages(bytes))
+    }
+    at as usize
 }
 
 @internal
-pub fn map_memory(bytes: usize) -> usize {
+pub fn map_memory(bytes: usize) -> usize { settled(sys.map_private(room_for(bytes)), bytes) }
+
+@internal
+pub fn map_plain(bytes: usize) -> usize {
     let at = sys.map_private(bytes)
     if sys.failed(at) { out_of_memory(bytes) }
-    advise(at as usize, bytes)
     at as usize
+}
+
+@internal
+pub fn remap_memory(at: usize, old: usize, new: usize) -> usize {
+    settled(sys.move_mapping(at, old, room_for(new)), new)
+}
+
+@internal
+pub fn forget_memory(from: usize, to: usize) -> usize {
+    let first = whole_pages(from)
+    let end = to & ~(LARGE_PAGE - 1)
+    if first >= end { return from }
+    sys.forget_pages(first, end - first)
+    end
 }
 
 @internal
 pub fn unmap_memory(at: usize, bytes: usize) {
     if watch_table().address() != 0 { forget(at, bytes) }
     sys.unmap(at, bytes)
-}
-
-@internal
-pub fn remap_memory(at: usize, old: usize, new: usize) -> usize {
-    let moved = sys.move_mapping(at, old, new)
-    if sys.failed(moved) { out_of_memory(new) }
-    advise(moved as usize, new)
-    moved as usize
 }
 
 fn entry_stack() -> ptr<usize> {

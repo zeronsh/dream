@@ -34,6 +34,16 @@ pub enum Kind {
 pub trait HostMem {
     fn alloc(&mut self, size: u64, align: u64) -> Res<u64>;
     fn free(&mut self, addr: u64) -> Res<()>;
+    fn allocation(&self, addr: u64) -> Option<(u64, u64)>;
+    fn cut(&mut self, addr: u64, size: u64) -> Res<()>;
+    fn unmap(&mut self, addr: u64, len: u64) -> Res<()> {
+        match self.allocation(addr) {
+            Some((start, size)) if addr == start && len >= size => self.free(start),
+            Some((start, size)) if addr > start && addr < start + size && addr + len >= start + size => self.cut(start, addr - start),
+            Some(_) => ub("unmapping pages in front of others that stay"),
+            None => ub("unmapping memory that is not mapped"),
+        }
+    }
     fn read(&mut self, addr: u64, len: u64) -> Res<Vec<u8>>;
     fn write(&mut self, addr: u64, bytes: &[u8]) -> Res<()>;
     fn carry(&mut self, from: u64, to: u64, len: u64) -> Res<()> {
@@ -634,6 +644,24 @@ impl HostMem for Memory {
     }
     fn free(&mut self, addr: u64) -> Res<()> {
         self.release(addr)
+    }
+    fn allocation(&self, addr: u64) -> Option<(u64, u64)> {
+        self.allocs.get(&((addr >> 32) as u32)).map(|a| (addr >> 32 << 32 | a.base(), a.data.len() as u64))
+    }
+    fn cut(&mut self, addr: u64, size: u64) -> Res<()> {
+        let a = self.allocs.get_mut(&((addr >> 32) as u32)).unwrap();
+        if !a.guards.is_empty() {
+            return ub("unmapping memory that a live call's parameter protects");
+        }
+        let keep = size as usize;
+        self.used -= (a.data.len() - keep) as u64;
+        a.data.truncate(keep);
+        a.undef.truncate(keep);
+        a.plain.truncate(keep);
+        a.stamps.truncate(keep);
+        a.provs.split_off(&(size as u32));
+        a.nans.split_off(&(size as u32));
+        Ok(())
     }
     fn read(&mut self, addr: u64, len: u64) -> Res<Vec<u8>> {
         if len == 0 {
