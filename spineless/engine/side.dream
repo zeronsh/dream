@@ -1,5 +1,5 @@
 use marks.Marks
-use rules.{BLOCKS, LIMIT, NOTHING, Rule, content, held, laid_out, largest, line, pile, right, sum}
+use rules.{BLOCKS, LIMIT, GONE, Rule, content, held, laid_out, largest, line, pile, right, sum}
 use tree.{Tree, is_box}
 
 pub struct Side<S: Marks> {
@@ -194,10 +194,10 @@ pub fn settle<S: Marks>(mut a: Side<S>, t: Tree)
 pub fn one_box<S: Marks>(t: Tree) -> Side<S>
     needs Alloc
     requires t.owner.len == 1 && forall s in 0..t.first.len: t.first[s] == 0
-    ensures ready(result, t) && result.size.len == 8 && forall s in 0..8: identical(result.rules[s], NOTHING) && result.size[s] == 0
+    ensures ready(result, t) && result.size.len == 8 && forall s in 0..8: identical(result.rules[s], GONE)
 {
-    let a = Side<S> { size: [0; 8], rules: [NOTHING; 8], late: S.none() }
-    assert forall box in 0..t.first.len: right(a.rules, t.owner, a.size, box) by a_new_box_is_empty(
+    let a = Side<S> { size: [0; 8], rules: [GONE; 8], late: S.none() }
+    assert forall box in 0..t.first.len: right(a.rules, t.owner, a.size, box) by who_is_gone_has_no_size(
         a.rules,
         t.owner,
         a.size,
@@ -211,7 +211,6 @@ pub fn restyle<S: Marks>(mut a: Side<S>, t: Tree, box: usize, rule: Rule)
     ensures ready(a, t) && a.late.most() == old(a).late.most()
     ensures a.rules.len == old(a).rules.len && identical(a.rules[box], rule)
     ensures forall s in 0..a.rules.len: s != box implies identical(a.rules[s], old(a).rules[s])
-    ensures rule.most == 0 implies a.size[box] == 0
     ensures a.size.len == old(a).size.len && forall s in 0..a.size.len: s != box implies a.size[s] == old(a).size[s]
 {
     a.rules[box] = rule
@@ -258,15 +257,11 @@ ghost fn an_empty_block_adds_nothing(owner: [usize], more: [usize], a: [i32], b:
     old_blocks_say_the_same(owner, more, a, b, owner.len)
 }
 
-ghost fn a_new_box_is_empty(rules: [Rule], owner: [usize], size: [i32], box: usize)
+ghost fn who_is_gone_has_no_size(rules: [Rule], owner: [usize], size: [i32], box: usize)
     requires size.len == 8 * owner.len && rules.len == size.len && box < size.len
-    requires size[box] == 0 &&
-        identical(rules[box], NOTHING) &&
-        forall b in 0..owner.len: owner[b] != box
+    requires size[box] == 0 && rules[box].most == 0
     ensures right(rules, owner, size, box)
-{
-    others_between(owner, size, box, 0, owner.len)
-}
+{}
 
 pub ghost fn widened<S: Marks>(from: Side<S>, to: Side<S>) -> bool {
     to.size.len == from.size.len + 8 &&
@@ -276,7 +271,7 @@ pub ghost fn widened<S: Marks>(from: Side<S>, to: Side<S>) -> bool {
             if s < from.size.len { from.size[s] } else { 0 }) &&
         (forall s in 0..to.rules.len: identical(
             to.rules[s],
-            if s < from.rules.len { from.rules[s] } else { NOTHING }
+            if s < from.rules.len { from.rules[s] } else { GONE }
         )) &&
         from.late.end() <= to.late.end() &&
         forall b in 0..to.late.end(): to.late.has(b) == (b < from.late.end() && from.late.has(b))
@@ -299,11 +294,11 @@ pub fn widen<S: Marks>(mut a: Side<S>, blocks: usize)
             if s < old(a).size.len { old(a).size[s] } else { 0 }
         invariant forall s in 0..a.rules.len: identical(
             a.rules[s],
-            if s < old(a).rules.len { old(a).rules[s] } else { NOTHING }
+            if s < old(a).rules.len { old(a).rules[s] } else { GONE }
         )
     {
         a.size.push(0)
-        a.rules.push(NOTHING)
+        a.rules.push(GONE)
     }
     if a.late.size() < blocks { a.late.grow() }
 }
@@ -355,7 +350,7 @@ ghost fn a_box_stays_ready<S: Marks>(from: Tree, to: Tree, a: Side<S>, b: Side<S
     ensures waits(b.late, to.first, box) || right(b.rules, to.owner, b.size, box)
 {
     if box >= from.first.len {
-        a_new_box_is_empty(b.rules, to.owner, b.size, box)
+        who_is_gone_has_no_size(b.rules, to.owner, b.size, box)
     } else if !waits(a.late, from.first, box) {
         a_box_stays_right(a.rules, b.rules, from.owner, to.owner, a.size, b.size, box)
     }

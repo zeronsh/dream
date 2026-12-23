@@ -55,7 +55,6 @@ pub struct Rule {
     invariant 0 <= own && own <= ALL_GAPS + LIMIT as i64 && 0 <= least && least <= most && most <= LIMIT
 }
 
-pub const NOTHING: Rule = Rule { own: 0, least: 0, most: LIMIT, along: false }
 pub const GONE: Rule = Rule { own: 0, least: 0, most: 0, along: false }
 
 pub ghost fn line(owner: [usize], size: [i32], box: usize, blocks: usize) -> i64

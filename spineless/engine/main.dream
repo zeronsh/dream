@@ -1,7 +1,8 @@
-use boxes.{Boxes, as_before}
+use boxes.{Boxes, as_before, in_place}
+use kids.{blocks_hold_the_kids, greatest, only_boxes_have_sizes, together}
 use marks.{Marks, Set}
-use order.Order
-use rules.{ALL_GAPS, BLOCKS, GONE, Kids, LIMIT, PLACES, Rule, Span, Style, across, down, gaps, laid_out}
+use order.{Order, adopted}
+use rules.{ALL_GAPS, BLOCKS, GONE, Kids, LIMIT, PLACES, Rule, Span, Style, across, content, down, gaps, held, laid_out, right}
 use side.{Side, a_side_stays_ready, widen, widened, one_box, ready, restyle, same_lists_same_state, settle}
 use tree.{Tree, is_box}
 
@@ -11,6 +12,89 @@ fn fixed(size: i32) -> Span
     requires 0 <= size && size <= LIMIT
 {
     Span { least: size, most: size }
+}
+
+pub ghost fn lives(parent: [usize], s: usize) -> bool {
+    s == 0 || s < parent.len && parent[s] < s && lives(parent, parent[s])
+}
+
+ghost fn who_lives_stays(was: [usize], parent: [usize], places: usize, s: usize, gone: usize)
+    requires lives(was, s) && s < places && places <= was.len && places <= parent.len
+    requires 1 <= gone && (gone < places implies was[gone] == usize.MAX)
+    requires forall i in 1..places: i != gone && was[i] != gone implies parent[i] == was[i]
+    ensures lives(parent, s) && s != gone && (s != 0 implies was[s] != gone && parent[s] == was[s])
+{
+    if s != 0 && was[s] < s { who_lives_stays(was, parent, places, was[s], gone) }
+}
+
+fn within(span: Span, v: i64) -> i32 { max(span.least as i64, min(v, span.most as i64)) as i32 }
+
+pub ghost fn width(style: Style, parent: [usize], kids: usize, x: [i32], s: usize) -> i32
+    requires x.len <= parent.len && kids <= PLACES
+{
+    let inside = if style.kids == Row { gaps(style.gap, kids) + together(parent, x, s, x.len) } else { greatest(parent, x, s, x.len) }
+    within(style.width, 2 * style.padding as i64 + inside)
+}
+
+pub ghost fn height(style: Style, parent: [usize], kids: usize, y: [i32], s: usize) -> i32
+    requires y.len <= parent.len && kids <= PLACES
+{
+    let inside = if style.kids == Column { gaps(style.gap, kids) + together(parent, y, s, y.len) } else { greatest(parent, y, s, y.len) }
+    within(style.height, 2 * style.padding as i64 + inside)
+}
+
+pub ghost fn is_laid_out(parent: [usize], styles: [Style], count: [usize], x: [i32], y: [i32]) -> bool {
+    x.len <= parent.len && y.len == x.len && x.len <= styles.len && x.len <= count.len &&
+        forall s in 0..x.len: s == 0 || parent[s] != usize.MAX implies
+            count[s] <= PLACES && x[s] == width(styles[s], parent, count[s], x, s) && y[s] == height(styles[s], parent, count[s], y, s)
+}
+
+ghost fn says(a: Rule, b: Rule, style: Style, kids: usize) -> bool
+    requires kids <= PLACES
+{
+    a.along == (style.kids == Row) && b.along == (style.kids == Column) &&
+        a.own == 2 * style.padding as i64 + (if a.along { gaps(style.gap, kids) } else { 0 }) &&
+        b.own == 2 * style.padding as i64 + (if b.along { gaps(style.gap, kids) } else { 0 }) &&
+        a.least == style.width.least && a.most == style.width.most && b.least == style.height.least && b.most == style.height.most
+}
+
+ghost fn styled_says(a: Rule, b: Rule, gap: i32, style: Style, kids: usize)
+    requires styled(a, b, gap, style, kids)
+    ensures says(a, b, style, kids)
+{}
+
+ghost fn a_box_has_its_size(parent: [usize], owner: [usize], x: [i32], y: [i32], a: Rule, b: Rule, gap: i32, style: Style, kids: usize, s: usize)
+    requires only_boxes_have_sizes(parent, owner, x) && only_boxes_have_sizes(parent, owner, y) && y.len == x.len && s < x.len && 1 <= owner.len
+    requires parent[0] == usize.MAX && owner[0] >= x.len && styled(a, b, gap, style, kids)
+    requires x[s] == held(content(a, owner, x, s), a) && y[s] == held(content(b, owner, y, s), b)
+    ensures x[s] == width(style, parent, kids, x, s) && y[s] == height(style, parent, kids, y, s)
+{
+    blocks_hold_the_kids(parent, owner, x, s, owner.len)
+    blocks_hold_the_kids(parent, owner, y, s, owner.len)
+    assert content(a, owner, x, s) == a.own + if a.along { together(parent, x, s, x.len) } else { greatest(parent, x, s, x.len) }
+    assert content(b, owner, y, s) == b.own + if b.along { together(parent, y, s, y.len) } else { greatest(parent, y, s, y.len) }
+    assert says(a, b, style, kids) by styled_says(a, b, gap, style, kids)
+}
+
+pub ghost fn is_inside(parent: [usize], s: usize, of: usize) -> bool {
+    s == of || s != 0 && s < parent.len && parent[s] < s && is_inside(parent, parent[s], of)
+}
+
+ghost fn who_is_inside_goes(was: [usize], parent: [usize], places: usize, s: usize, gone: usize)
+    requires s < places && places <= was.len && places <= parent.len && 1 <= gone && gone < places && parent[gone] == usize.MAX
+    requires forall i in 0..places: i != gone implies parent[i] == was[i]
+    ensures lives(parent, s) == (lives(was, s) && !is_inside(was, s, gone))
+{
+    if s != 0 && was[s] < s { who_is_inside_goes(was, parent, places, was[s], gone) }
+    if s != 0 && parent[s] < s { who_is_inside_goes(was, parent, places, parent[s], gone) }
+}
+
+ghost fn who_is_new_was_not_there(was: [usize], parent: [usize], places: usize, s: usize, new: usize)
+    requires s != new && 1 <= new && places <= was.len && places <= parent.len && lives(parent, s) && s < places
+    requires forall i in 1..places: i != new implies parent[i] != new && (parent[i] == was[i] || parent[i] == usize.MAX)
+    ensures lives(was, s)
+{
+    if s != 0 && parent[s] < s { who_is_new_was_not_there(was, parent, places, parent[s], new) }
 }
 
 pub struct Layout {
@@ -23,11 +107,6 @@ pub struct Layout {
     invariant ready(x, boxes.tree) && ready(y, boxes.tree) && x.late.most() >= BLOCKS && y.late.most() >= BLOCKS
     invariant gap.len == boxes.tree.first.len
     invariant all_styled(boxes.order.parent, x.rules, y.rules, gap, styles, boxes.order.count, boxes.tree.first.len)
-    invariant only_boxes_have_sizes(boxes.order.parent, x.size, y.size)
-}
-
-ghost fn only_boxes_have_sizes(parent: [usize], x: [i32], y: [i32]) -> bool {
-    x.len <= parent.len && y.len == x.len && forall s in 1..x.len: parent[s] == usize.MAX implies x[s] == 0 && y[s] == 0
 }
 
 ghost fn styled(x: Rule, y: Rule, gap: i32, style: Style, kids: usize) -> bool {
@@ -36,17 +115,21 @@ ghost fn styled(x: Rule, y: Rule, gap: i32, style: Style, kids: usize) -> bool {
 
 ghost fn all_styled(parent: [usize], x: [Rule], y: [Rule], gap: [i32], styles: [Style], count: [usize], places: usize) -> bool {
     places <= parent.len && places <= x.len && places <= y.len && places <= gap.len && places <= styles.len && places <= count.len &&
-        forall s in 0..places: s == 0 || parent[s] != usize.MAX implies styled(x[s], y[s], gap[s], styles[s], count[s])
+        forall s in 0..places: if s == 0 || parent[s] != usize.MAX { styled(x[s], y[s], gap[s], styles[s], count[s]) } else { gone(x[s], y[s]) }
 }
+
+ghost fn gone(x: Rule, y: Rule) -> bool { x.most == 0 && y.most == 0 }
 
 ghost fn still_styled(was: [usize], a: [Rule], b: [Rule], c: [i32], styles: [Style], d: [usize], n: usize, parent: [usize], x: [Rule], y: [Rule], gap: [i32], count: [usize], places: usize)
     requires all_styled(was, a, b, c, styles, d, n) && 1 <= n
     requires places <= parent.len && places <= x.len && places <= y.len && places <= gap.len && places <= styles.len && places <= count.len
     requires forall s in 0..places: s == 0 || parent[s] != usize.MAX implies
         s < n && (s == 0 || was[s] != usize.MAX) && identical(x[s], a[s]) && identical(y[s], b[s]) && gap[s] == c[s] && count[s] == d[s]
+    requires forall s in 1..places: parent[s] == usize.MAX implies gone(x[s], y[s]) || s < n && was[s] == usize.MAX && identical(x[s], a[s]) && identical(y[s], b[s])
     ensures all_styled(parent, x, y, gap, styles, count, places)
 {
     assert forall s in 0..places: s == 0 || parent[s] != usize.MAX implies styled(a[s], b[s], c[s], styles[s], d[s])
+    assert forall s in 0..places: s != 0 && parent[s] == usize.MAX implies gone(x[s], y[s]) || gone(a[s], b[s])
 }
 
 ghost fn all_but(p: usize, s: usize, a: [Rule], b: [Rule]) -> bool {
@@ -60,32 +143,19 @@ ghost fn sizes_but(p: usize, s: usize, x: [i32], y: [i32]) -> bool {
 ghost fn two_are_styled_anew(was: [usize], a: [Rule], b: [Rule], c: [i32], d: [Style], e: [usize], parent: [usize], x: [Rule], y: [Rule], gap: [i32], styles: [Style], count: [usize], places: usize, p: usize, s: usize)
     requires all_styled(was, a, b, c, d, e, places) && p < places && s < places && all_but(p, s, x, a) && all_but(p, s, y, b)
     requires places <= parent.len && places <= x.len && places <= y.len && places <= gap.len && places <= styles.len && places <= count.len
+    requires 1 <= s && parent[s] != usize.MAX && (p == 0 || parent[p] != usize.MAX)
     requires styled(x[p], y[p], gap[p], styles[p], count[p]) && styled(x[s], y[s], gap[s], styles[s], count[s])
     requires forall i in 0..places: i != p && i != s implies
         parent[i] == was[i] && gap[i] == c[i] && identical(styles[i], d[i]) && count[i] == e[i]
     ensures all_styled(parent, x, y, gap, styles, count, places)
 {
     assert forall i in 0..places: i != p && i != s && (i == 0 || parent[i] != usize.MAX) implies styled(a[i], b[i], c[i], d[i], e[i])
+    assert forall i in 0..places: i != p && i != s && i != 0 && parent[i] == usize.MAX implies gone(a[i], b[i])
 }
-
-ghost fn still_no_sizes(was: [usize], x: [i32], y: [i32], parent: [usize], a: [i32], b: [i32])
-    requires only_boxes_have_sizes(was, x, y) && a.len <= parent.len && b.len == a.len
-    requires forall s in 1..a.len: parent[s] == usize.MAX implies a[s] == 0 && b[s] == 0 || s < x.len && was[s] == usize.MAX && a[s] == x[s] && b[s] == y[s]
-    ensures only_boxes_have_sizes(parent, a, b)
-{}
 
 ghost fn made_room(a: Order, b: Order, was: usize, now: usize) -> bool {
     was <= now && now <= a.count.len && was == b.count.len &&
         (forall i in 0..was: as_before(a, b, i)) && (forall i in was..now: !a.holds(i) && a.count[i] == 0)
-}
-
-ghost fn sizes_make_room(a: Order, b: Order, was: usize, x: [i32], y: [i32], wide: [i32], tall: [i32])
-    requires made_room(a, b, was, wide.len) && x.len == was && tall.len == wide.len && only_boxes_have_sizes(b.parent, x, y)
-    requires forall i in 0..wide.len: wide[i] == if i < was { x[i] } else { 0 }
-    requires forall i in 0..tall.len: tall[i] == if i < was { y[i] } else { 0 }
-    ensures only_boxes_have_sizes(a.parent, wide, tall)
-{
-    assert forall i in 0..was: as_before(a, b, i) && a.parent[i] == b.parent[i]
 }
 
 ghost fn half_cleared(a: Order, b: Order, p: usize, places: usize) -> bool {
@@ -105,6 +175,31 @@ ghost fn took_place(a: Order, b: Order, s: usize) -> bool {
         (forall i in 0..b.count.len: i != s && b.parent[i] != s implies as_before(a, b, i)) &&
         (forall i in 0..b.count.len: b.parent[i] == s implies !a.holds(i)) &&
         (forall i in b.count.len..a.count.len: !a.holds(i))
+}
+
+ghost fn was_free(a: Order, b: Order, s: usize)
+    requires made_room(a, b, b.count.len, a.count.len) && !a.holds(s)
+    ensures !b.holds(s)
+{
+    assert forall i in 0..b.count.len: as_before(a, b, i) && a.parent[i] == b.parent[i]
+}
+
+ghost fn one_is_styled_anew(parent: [usize], a: [Rule], b: [Rule], c: [i32], d: [Style], x: [Rule], y: [Rule], gap: [i32], styles: [Style], count: [usize], places: usize, s: usize)
+    requires all_styled(parent, a, b, c, d, count, places) && s < places && all_but(s, s, x, a) && all_but(s, s, y, b)
+    requires places <= gap.len && places <= styles.len && (s == 0 || parent[s] != usize.MAX) && styled(x[s], y[s], gap[s], styles[s], count[s])
+    requires forall i in 0..places: i != s implies gap[i] == c[i] && identical(styles[i], d[i])
+    ensures all_styled(parent, x, y, gap, styles, count, places)
+{
+    assert forall i in 0..places: i != s && (i == 0 || parent[i] != usize.MAX) implies styled(a[i], b[i], c[i], d[i], count[i])
+    assert forall i in 0..places: i != s && i != 0 && parent[i] == usize.MAX implies gone(a[i], b[i])
+}
+
+ghost fn who_lives_keeps_its_place(a: Order, b: Order, s: usize, i: usize)
+    requires took_place(a, b, s) && 1 <= s && s < PLACES && !b.holds(s) && i < b.count.len && lives(b.parent, i)
+    ensures lives(a.parent, i) && i != s && as_before(a, b, i)
+{
+    assert forall k in 0..b.count.len: k != s && b.parent[k] != s implies as_before(a, b, k) && a.parent[k] == b.parent[k] && a.index[k] == b.index[k] && a.count[k] == b.count[k]
+    who_lives_stays(b.parent, a.parent, b.count.len, i, s)
 }
 
 ghost fn first_room_then_order(a: Order, mid: Order, b: Order, s: usize)
@@ -147,6 +242,12 @@ fn with_gap(r: Rule, gap: i32) -> Rule
     Rule { own: r.own + gap as i64, least: r.least, most: r.most, along: r.along }
 }
 
+fn without_gap(r: Rule, gap: i32) -> Rule
+    requires 0 <= gap && gap as i64 <= r.own
+{
+    Rule { own: r.own - gap as i64, least: r.least, most: r.most, along: r.along }
+}
+
 ghost fn takes_a_gap(x: Rule, y: Rule, gap: i32, kids: usize) -> bool {
     0 <= gap && gap <= LIMIT &&
         (kids == 0 || if x.along { x.own } else { y.own } + gap as i64 <= ALL_GAPS + LIMIT as i64)
@@ -165,6 +266,31 @@ ghost fn a_gap_fits(x: Rule, y: Rule, gap: i32, style: Style, kids: usize)
 {
     if kids > 0 { one_more_gap(style.gap, kids) }
     assert across(style, kids + 1).own <= ALL_GAPS + LIMIT as i64 && down(style, kids + 1).own <= ALL_GAPS + LIMIT as i64
+}
+
+ghost fn drops_a_gap(x: Rule, y: Rule, gap: i32, kids: usize) -> bool {
+    0 <= gap && gap <= LIMIT && 1 <= kids && (kids == 1 || gap as i64 <= if x.along { x.own } else { y.own })
+}
+
+ghost fn dropped_a_gap(x: Rule, y: Rule, gap: i32, kids: usize, a: Rule, b: Rule) -> bool
+    requires drops_a_gap(x, y, gap, kids)
+{
+    identical(a, if kids > 1 && x.along { without_gap(x, gap) } else { x }) &&
+        identical(b, if kids > 1 && !x.along { without_gap(y, gap) } else { y })
+}
+
+ghost fn a_gap_is_there(x: Rule, y: Rule, gap: i32, style: Style, kids: usize)
+    requires styled(x, y, gap, style, kids) && 1 <= kids
+    ensures drops_a_gap(x, y, gap, kids)
+{
+    if kids > 1 { one_more_gap(style.gap, kids - 1) }
+}
+
+ghost fn one_kid_less(x: Rule, y: Rule, gap: i32, style: Style, kids: usize, a: Rule, b: Rule)
+    requires styled(x, y, gap, style, kids) && 1 <= kids && drops_a_gap(x, y, gap, kids) && dropped_a_gap(x, y, gap, kids, a, b)
+    ensures styled(a, b, gap, style, kids - 1)
+{
+    if kids > 1 { one_more_gap(style.gap, kids - 1) }
 }
 
 ghost fn one_more_kid(x: Rule, y: Rule, gap: i32, style: Style, kids: usize, a: Rule, b: Rule)
@@ -202,14 +328,101 @@ fn dress(mut x: Side<Set>, mut y: Side<Set>, t: Tree, p: usize, s: usize, gap: i
     restyle(mut y, t, s, down(style, 0))
 }
 
-ghost fn two_have_sizes(p: usize, s: usize, was: [usize], parent: [usize], x: [i32], y: [i32], z: [i32], w: [i32])
-    requires only_boxes_have_sizes(was, y, w) && sizes_but(p, s, x, y) && sizes_but(p, s, z, w) && x.len <= parent.len
-    requires (p == 0 || p < parent.len && parent[p] != usize.MAX) && s < parent.len && parent[s] != usize.MAX && forall i in 0..x.len: i != s implies parent[i] == was[i]
-    ensures only_boxes_have_sizes(parent, x, z)
+fn drop_a_gap(mut x: Side<Set>, mut y: Side<Set>, t: Tree, p: usize, gap: i32, kids: usize)
+    requires ready(x, t) && ready(y, t) && p < t.first.len && drops_a_gap(x.rules[p], y.rules[p], gap, kids)
+    ensures ready(x, t) && ready(y, t) && x.late.most() == old(x).late.most() && y.late.most() == old(y).late.most()
+    ensures dropped_a_gap(old(x).rules[p], old(y).rules[p], gap, kids, x.rules[p], y.rules[p])
+    ensures x.rules.len == old(x).rules.len && y.rules.len == old(y).rules.len
+    ensures forall i in 0..x.rules.len: i != p implies identical(x.rules[i], old(x).rules[i])
+    ensures forall i in 0..y.rules.len: i != p implies identical(y.rules[i], old(y).rules[i])
+{
+    if kids == 1 { return }
+    if x.rules[p].along { restyle(mut x, t, p, without_gap(x.rules[p], gap)) } else { restyle(mut y, t, p, without_gap(y.rules[p], gap)) }
+}
+
+fn undress(mut x: Side<Set>, mut y: Side<Set>, t: Tree, p: usize, s: usize, gap: i32, kids: usize)
+    requires ready(x, t) && ready(y, t) && p < t.first.len && s < t.first.len && p != s && drops_a_gap(x.rules[p], y.rules[p], gap, kids)
+    ensures ready(x, t) && ready(y, t) && x.late.most() == old(x).late.most() && y.late.most() == old(y).late.most()
+    ensures dropped_a_gap(old(x).rules[p], old(y).rules[p], gap, kids, x.rules[p], y.rules[p])
+    ensures gone(x.rules[s], y.rules[s]) && all_but(p, s, x.rules, old(x).rules) && all_but(p, s, y.rules, old(y).rules)
+{
+    drop_a_gap(mut x, mut y, t, p, gap, kids)
+    restyle(mut x, t, s, GONE)
+    restyle(mut y, t, s, GONE)
+}
+
+ghost fn one_is_gone(was: [usize], a: [Rule], b: [Rule], c: [i32], styles: [Style], e: [usize], parent: [usize], x: [Rule], y: [Rule], count: [usize], places: usize, p: usize, s: usize)
+    requires all_styled(was, a, b, c, styles, e, places) && p < places && s < places && all_but(p, s, x, a) && all_but(p, s, y, b)
+    requires places <= parent.len && places <= count.len
+    requires 1 <= s && parent[s] == usize.MAX && gone(x[s], y[s]) && (p == 0 || parent[p] != usize.MAX) && styled(x[p], y[p], c[p], styles[p], count[p])
+    requires forall i in 0..places: i != p && i != s implies parent[i] == was[i] && count[i] == e[i]
+    ensures all_styled(parent, x, y, c, styles, count, places)
+{
+    assert forall i in 0..places: i != p && i != s && (i == 0 || parent[i] != usize.MAX) implies styled(a[i], b[i], c[i], styles[i], e[i])
+    assert forall i in 0..places: i != p && i != s && i != 0 && parent[i] == usize.MAX implies gone(a[i], b[i])
+}
+
+ghost fn boxes_only(used: [usize], parent: [usize], owner: [usize], of: [usize], x: [Rule], y: [Rule], gap: [i32], styles: [Style], count: [usize], wide: [i32], tall: [i32])
+    requires in_place(used, owner, parent, of, wide.len) && all_styled(parent, x, y, gap, styles, count, wide.len) && tall.len == wide.len
+    requires laid_out(x, owner, wide) && laid_out(y, owner, tall)
+    ensures only_boxes_have_sizes(parent, owner, wide) && only_boxes_have_sizes(parent, owner, tall)
+{
+    assert forall s in 0..wide.len: right(x, owner, wide, s) && right(y, owner, tall, s) && (s != 0 && parent[s] == usize.MAX implies gone(x[s], y[s]))
+}
+
+ghost fn every_box_has_its_size(used: [usize], parent: [usize], owner: [usize], of: [usize], x: [Rule], y: [Rule], gap: [i32], styles: [Style], count: [usize], wide: [i32], tall: [i32])
+    requires in_place(used, owner, parent, of, wide.len) && all_styled(parent, x, y, gap, styles, count, wide.len) && tall.len == wide.len
+    requires laid_out(x, owner, wide) && laid_out(y, owner, tall) && 1 <= owner.len && parent[0] == usize.MAX && owner[0] == usize.MAX
+    ensures is_laid_out(parent, styles, count, wide, tall)
+{
+    boxes_only(used, parent, owner, of, x, y, gap, styles, count, wide, tall)
+    assert forall s in 0..wide.len: s == 0 || parent[s] != usize.MAX implies styled(x[s], y[s], gap[s], styles[s], count[s]) && right(x, owner, wide, s) && right(y, owner, tall, s)
+    assert forall s in 0..wide.len: s == 0 || parent[s] != usize.MAX implies
+        wide[s] == width(styles[s], parent, count[s], wide, s) && tall[s] == height(styles[s], parent, count[s], tall, s) by a_box_has_its_size(
+            parent, owner, wide, tall, x[s], y[s], gap[s], styles[s], count[s], s)
+}
+
+pub ghost fn came_in(a: Order, b: Order, p: usize, left: usize, s: usize) -> bool {
+    p < PLACES && left < PLACES && s < PLACES && b.count.len <= a.count.len && a.parent[s] == p &&
+        a.index[s] == (if left == 0 { 0 } else { b.index[left] + 1 }) &&
+        (forall i in 0..a.count.len: i != s implies lives(a.parent, i) == (i < b.count.len && lives(b.parent, i))) &&
+        forall i in 0..b.count.len: lives(b.parent, i) implies kept_in(a, b, p, s, i)
+}
+
+ghost fn kept_in(a: Order, b: Order, p: usize, s: usize, i: usize) -> bool {
+    i < PLACES && s < PLACES && i < a.count.len && i < b.count.len && a.parent[i] == b.parent[i] && a.count[i] == b.count[i] + (if i == p { 1 } else { 0 }) &&
+        a.index[i] == b.index[i] + if i != 0 && a.parent[i] == p && b.index[i] >= a.index[s] { 1 } else { 0 }
+}
+
+ghost fn who_lived_is_kept(a: Order, mid: Order, b: Order, p: usize, left: usize, s: usize, i: usize)
+    requires adopted(a, mid, p, left, s) && lives(mid.parent, i) && i != s && as_before(mid, b, i)
+    ensures lives(a.parent, i) && kept_in(a, b, p, s, i)
+{
+    who_lives_stays(mid.parent, a.parent, a.count.len, i, s)
+}
+
+ghost fn that_is_coming_in(a: Order, mid: Order, b: Order, p: usize, left: usize, s: usize)
+    requires adopted(a, mid, p, left, s) && as_before(mid, b, left) && b.count.len <= a.count.len && s < PLACES && p < s && lives(a.parent, p)
+    requires forall i in 0..b.count.len: lives(b.parent, i) implies lives(a.parent, i) && kept_in(a, b, p, s, i)
+    requires forall i in 0..a.count.len: i != s && lives(a.parent, i) implies i < b.count.len && lives(b.parent, i)
+    ensures came_in(a, b, p, left, s) && lives(a.parent, s)
 {}
 
+ghost fn who_lives_now_lived(a: Order, mid: Order, b: Order, p: usize, left: usize, s: usize, i: usize)
+    requires adopted(a, mid, p, left, s) && mid.count[s] == 0 && took_place(mid, b, s) && i < a.count.len && i != s && lives(a.parent, i)
+    ensures i < b.count.len && lives(b.parent, i)
+{
+    mid.no_kids_left(s)
+    assert forall k in 1..a.count.len: k != s implies a.parent[k] == mid.parent[k] && a.parent[k] != s
+    who_is_new_was_not_there(mid.parent, a.parent, a.count.len, i, s)
+    assert forall k in 0..b.count.len: k != s && b.parent[k] != s implies as_before(mid, b, k) && mid.parent[k] == b.parent[k]
+    assert forall k in 1..b.count.len: k != s implies mid.parent[k] != s && (mid.parent[k] == b.parent[k] || mid.parent[k] == usize.MAX)
+    assert i < b.count.len || !mid.holds(i)
+    who_is_new_was_not_there(b.parent, mid.parent, b.count.len, i, s)
+}
+
 impl Layout {
-    pub ghost fn has(self, s: usize) -> bool { self.boxes.has(s) }
+    pub ghost fn has(self, s: usize) -> bool { s < self.boxes.tree.first.len && lives(self.boxes.order.parent, s) }
 
     fn new(style: Style) -> Layout
         needs Alloc
@@ -233,8 +446,6 @@ impl Layout {
         self.boxes.give_up(p, s)
         restyle(mut self.x, self.boxes.tree, s, GONE)
         restyle(mut self.y, self.boxes.tree, s, GONE)
-        assert only_boxes_have_sizes(self.boxes.order.parent, self.x.size, self.y.size) by still_no_sizes(
-            old(self).boxes.order.parent, old(self).x.size, old(self).y.size, self.boxes.order.parent, self.x.size, self.y.size)
         assert all_styled(self.boxes.order.parent, self.x.rules, self.y.rules, self.gap, self.styles, self.boxes.order.count, self.boxes.tree.first.len) by still_styled(
             old(self).boxes.order.parent, old(self).x.rules, old(self).y.rules, old(self).gap, self.styles, old(self).boxes.order.count, self.boxes.tree.first.len,
             self.boxes.order.parent, self.x.rules, self.y.rules, self.gap, self.boxes.order.count, self.boxes.tree.first.len)
@@ -265,7 +476,7 @@ impl Layout {
 
     fn room(mut self, p: usize) -> usize
         needs Alloc
-        requires self.has(p) && self.boxes.tree.needs_block(p) && self.boxes.tree.owner.len < BLOCKS
+        requires self.boxes.has(p) && self.boxes.tree.needs_block(p) && self.boxes.tree.owner.len < BLOCKS
         ensures result == old(self).boxes.tree.first.len && self.boxes.is_free(result, p) && identical(self.styles, old(self).styles)
         ensures made_room(self.boxes.order, old(self).boxes.order, result, self.boxes.tree.first.len)
     {
@@ -280,11 +491,8 @@ impl Layout {
             self.gap.push(0)
         }
         assert widened(old(self).x, self.x) && widened(old(self).y, self.y)
-        assert forall i in 0..self.x.size.len: self.x.size[i] == if i < s { old(self).x.size[i] } else { 0 }
-        assert forall i in 0..self.y.size.len: self.y.size[i] == if i < s { old(self).y.size[i] } else { 0 }
+        assert forall i in s..self.boxes.tree.first.len: gone(self.x.rules[i], self.y.rules[i])
         assert made_room(self.boxes.order, old(self).boxes.order, s, self.boxes.tree.first.len)
-        assert only_boxes_have_sizes(self.boxes.order.parent, self.x.size, self.y.size) by sizes_make_room(
-            self.boxes.order, old(self).boxes.order, s, old(self).x.size, old(self).y.size, self.x.size, self.y.size)
         assert forall i in 0..s: identical(self.x.rules[i], old(self).x.rules[i])
         assert forall i in 0..s: identical(self.y.rules[i], old(self).y.rules[i])
         assert 1 <= s && self.boxes.tree.first.len <= self.styles.len
@@ -299,7 +507,7 @@ impl Layout {
 
     fn find(mut self, p: usize) -> Option<usize>
         needs Alloc
-        requires self.has(p)
+        requires self.boxes.has(p)
         ensures match result {
             None => identical(self, old(self)) && self.boxes.tree.owner.len == BLOCKS
             Some(s) => self.boxes.is_free(s, p) && identical(self.styles, old(self).styles) && made_room(self.boxes.order, old(self).boxes.order, old(self).boxes.tree.first.len, self.boxes.tree.first.len)
@@ -318,30 +526,27 @@ impl Layout {
 
     fn place(mut self, p: usize) -> Option<usize>
         needs Alloc
-        requires self.has(p)
+        requires self.boxes.has(p)
         ensures match result {
             None => identical(self, old(self)) && self.boxes.tree.owner.len == BLOCKS
-            Some(s) => self.boxes.is_free(s, p) && self.boxes.order.count[s] == 0 && identical(self.styles, old(self).styles) &&
+            Some(s) => self.boxes.is_free(s, p) && !old(self).boxes.order.holds(s) && self.boxes.order.count[s] == 0 && identical(self.styles, old(self).styles) &&
                 took_place(self.boxes.order, old(self).boxes.order, s)
         }
     {
         let s = self.find(p)?
         ghost let mid = self.boxes.order
+        assert !old(self).boxes.order.holds(s) by was_free(mid, old(self).boxes.order, s)
         self.clear_out(s)
         assert took_place(self.boxes.order, old(self).boxes.order, s) by first_room_then_order(self.boxes.order, mid, old(self).boxes.order, s)
         Some(s)
     }
 
     fn adopt(mut self, p: usize, left: usize, s: usize, style: Style)
-        requires self.has(p) && self.boxes.is_free(s, p) && self.boxes.order.count[s] == 0
+        requires self.boxes.has(p) && self.boxes.is_free(s, p) && self.boxes.order.count[s] == 0
         requires left == 0 || self.boxes.order.holds(left) && self.boxes.order.parent[left] == p
         ensures identical(self.boxes.tree, old(self).boxes.tree)
-        ensures self.boxes.order.holds(s) && self.boxes.order.parent[s] == p && identical(self.styles[s], style)
-        ensures self.boxes.order.index[s] == if left == 0 { 0 } else { old(self).boxes.order.index[left] + 1 }
+        ensures adopted(self.boxes.order, old(self).boxes.order, p, left, s) && identical(self.styles[s], style)
         ensures forall i in 0..self.styles.len: i != s implies identical(self.styles[i], old(self).styles[i])
-        ensures forall i in 0..self.boxes.tree.first.len: i != s implies self.boxes.order.parent[i] == old(self).boxes.order.parent[i]
-        ensures forall i in 0..self.boxes.tree.first.len: self.boxes.order.count[i] == old(self).boxes.order.count[i] + if i == p { 1 } else { 0 }
-        ensures forall i in 1..self.boxes.tree.first.len: i != s implies self.boxes.order.index[i] == old(self).boxes.order.index[i] + if self.boxes.order.parent[i] == p && old(self).boxes.order.index[i] >= self.boxes.order.index[s] { 1 } else { 0 }
     {
         let kids = self.boxes.order.count[p]
         assert styled(self.x.rules[p], self.y.rules[p], self.gap[p], self.styles[p], kids)
@@ -364,8 +569,92 @@ impl Layout {
         assert all_styled(self.boxes.order.parent, self.x.rules, self.y.rules, self.gap, self.styles, self.boxes.order.count, self.boxes.tree.first.len) by two_are_styled_anew(
             old(self).boxes.order.parent, old(self).x.rules, old(self).y.rules, old(self).gap, old(self).styles, old(self).boxes.order.count,
             self.boxes.order.parent, self.x.rules, self.y.rules, self.gap, self.styles, self.boxes.order.count, self.boxes.tree.first.len, p, s)
-        assert only_boxes_have_sizes(self.boxes.order.parent, self.x.size, self.y.size) by two_have_sizes(
-            p, s, old(self).boxes.order.parent, self.boxes.order.parent, self.x.size, old(self).x.size, self.y.size, old(self).y.size)
+    }
+
+    fn add(mut self, p: usize, left: usize, style: Style) -> Option<usize>
+        needs Alloc
+        requires self.has(p) && (left == 0 || self.has(left) && self.boxes.order.parent[left] == p)
+        ensures match result {
+            None => identical(self, old(self)) && self.boxes.tree.owner.len == BLOCKS
+            Some(s) => !old(self).has(s) && self.has(s) && came_in(self.boxes.order, old(self).boxes.order, p, left, s) && identical(self.styles[s], style) &&
+                forall i in 0..self.styles.len: i != s implies identical(self.styles[i], old(self).styles[i])
+        }
+    {
+        assert self.boxes.has(p)
+        ghost let was = self.boxes.order
+        let s = self.place(p)?
+        ghost let mid = self.boxes.order
+        assert forall i in 0..was.count.len: lives(was.parent, i) implies lives(mid.parent, i) && i != s && as_before(mid, was, i) by who_lives_keeps_its_place(mid, was, s, i)
+        self.adopt(p, left, s, style)
+        assert self.boxes.order.count.len == mid.count.len
+        assert forall i in 0..was.count.len: lives(was.parent, i) implies lives(self.boxes.order.parent, i) && kept_in(self.boxes.order, was, p, s, i) by who_lived_is_kept(self.boxes.order, mid, was, p, left, s, i)
+        assert forall i in 0..self.boxes.order.count.len: i != s && lives(self.boxes.order.parent, i) implies i < was.count.len && lives(was.parent, i) by who_lives_now_lived(self.boxes.order, mid, was, p, left, s, i)
+        assert came_in(self.boxes.order, was, p, left, s) && lives(self.boxes.order.parent, s) by that_is_coming_in(self.boxes.order, mid, was, p, left, s)
+        Some(s)
+    }
+
+    fn remove(mut self, s: usize)
+        requires s != 0 && self.has(s)
+        ensures identical(self.boxes.tree, old(self).boxes.tree) && identical(self.styles, old(self).styles)
+        ensures forall i in 0..self.boxes.tree.first.len: self.has(i) == (old(self).has(i) && !is_inside(old(self).boxes.order.parent, i, s))
+        ensures forall i in 0..self.boxes.tree.first.len: i != s implies self.boxes.order.parent[i] == old(self).boxes.order.parent[i]
+        ensures forall i in 0..self.boxes.tree.first.len: self.boxes.order.count[i] == old(self).boxes.order.count[i] - if i == old(self).boxes.order.parent[s] { 1 } else { 0 }
+        ensures forall i in 1..self.boxes.tree.first.len: i != s implies self.boxes.order.index[i] == old(self).boxes.order.index[i] -
+            if self.boxes.order.parent[i] == old(self).boxes.order.parent[s] && old(self).boxes.order.index[i] > old(self).boxes.order.index[s] { 1 } else { 0 }
+    {
+        let p = self.boxes.tree.owner[s / 8]
+        ghost let above = self.boxes.order.parent[s]
+        assert lives(self.boxes.order.parent, s) && above < s && lives(self.boxes.order.parent, above)
+        assert self.boxes.order.holds(s) && above == p
+        assert self.has(p) && self.boxes.has(p)
+        let kids = self.boxes.order.count[p]
+        let gap = self.gap[p]
+        ghost let wide = self.x.rules[p]
+        ghost let tall = self.y.rules[p]
+        ghost let theirs = self.styles[p]
+        assert styled(wide, tall, gap, theirs, kids)
+        assert drops_a_gap(wide, tall, gap, kids) by a_gap_is_there(wide, tall, gap, theirs, kids)
+        self.boxes.give_up(p, s)
+        undress(mut self.x, mut self.y, self.boxes.tree, p, s, gap, kids)
+        assert styled(self.x.rules[p], self.y.rules[p], gap, theirs, kids - 1) by one_kid_less(wide, tall, gap, theirs, kids, self.x.rules[p], self.y.rules[p])
+        assert all_styled(self.boxes.order.parent, self.x.rules, self.y.rules, self.gap, self.styles, self.boxes.order.count, self.boxes.tree.first.len) by one_is_gone(
+            old(self).boxes.order.parent, old(self).x.rules, old(self).y.rules, self.gap, self.styles, old(self).boxes.order.count,
+            self.boxes.order.parent, self.x.rules, self.y.rules, self.boxes.order.count, self.boxes.tree.first.len, p, s)
+        assert forall i in 0..self.boxes.tree.first.len: lives(self.boxes.order.parent, i) ==
+            (lives(old(self).boxes.order.parent, i) && !is_inside(old(self).boxes.order.parent, i, s)) by who_is_inside_goes(old(self).boxes.order.parent, self.boxes.order.parent, self.boxes.tree.first.len, i, s)
+    }
+
+    fn style(mut self, s: usize, style: Style)
+        requires self.has(s)
+        ensures identical(self.boxes, old(self).boxes) && identical(self.styles[s], style)
+        ensures forall i in 0..self.styles.len: i != s implies identical(self.styles[i], old(self).styles[i])
+    {
+        assert self.boxes.has(s) && styled(self.x.rules[s], self.y.rules[s], self.gap[s], self.styles[s], self.boxes.order.count[s])
+        let kids = self.boxes.order.count[s]
+        restyle(mut self.x, self.boxes.tree, s, across(style, kids))
+        restyle(mut self.y, self.boxes.tree, s, down(style, kids))
+        self.gap[s] = style.gap
+        ghost self.styles[s] = style
+        assert all_styled(self.boxes.order.parent, self.x.rules, self.y.rules, self.gap, self.styles, self.boxes.order.count, self.boxes.tree.first.len) by one_is_styled_anew(
+            self.boxes.order.parent, old(self).x.rules, old(self).y.rules, old(self).gap, old(self).styles,
+            self.x.rules, self.y.rules, self.gap, self.styles, self.boxes.order.count, self.boxes.tree.first.len, s)
+    }
+
+    fn relayout(mut self)
+        ensures identical(self.boxes, old(self).boxes) && identical(self.styles, old(self).styles) && identical(self.gap, old(self).gap)
+        ensures is_laid_out(self.boxes.order.parent, self.styles, self.boxes.order.count, self.x.size, self.y.size)
+    {
+        settle(mut self.x, self.boxes.tree)
+        settle(mut self.y, self.boxes.tree)
+        assert is_laid_out(self.boxes.order.parent, self.styles, self.boxes.order.count, self.x.size, self.y.size) by every_box_has_its_size(
+            self.boxes.tree.used, self.boxes.order.parent, self.boxes.tree.owner, self.boxes.spare.of, self.x.rules, self.y.rules, self.gap, self.styles, self.boxes.order.count, self.x.size, self.y.size)
+    }
+
+    fn size(self, s: usize) -> (i32, i32)
+        requires self.has(s)
+        ensures result.0 == self.x.size[s] && result.1 == self.y.size[s]
+    {
+        (self.x.size[s], self.y.size[s])
     }
 }
 

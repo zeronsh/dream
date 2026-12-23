@@ -1,4 +1,4 @@
-use order.Order
+use order.{Order, adopted}
 use rules.{BLOCKS, PLACES}
 use side.{grown, same_lists}
 use spare.Spare
@@ -13,7 +13,7 @@ pub struct Boxes {
     invariant in_place(tree.used, tree.owner, order.parent, spare.of, tree.first.len)
 }
 
-ghost fn in_place(used: [usize], owner: [usize], parent: [usize], of: [usize], places: usize) -> bool {
+pub ghost fn in_place(used: [usize], owner: [usize], parent: [usize], of: [usize], places: usize) -> bool {
     used.len == owner.len && places <= 8 * owner.len && places <= parent.len && places <= of.len &&
         forall s in 0..places: (parent[s] != usize.MAX implies is_box(used, s) && of[s] == usize.MAX && parent[s] == owner[s / 8]) &&
             (of[s] != usize.MAX implies is_box(used, s) && of[s] == owner[s / 8])
@@ -105,11 +105,9 @@ impl Boxes {
         requires self.has(p) && self.is_free(s, p)
         requires left == 0 || self.order.holds(left) && self.order.parent[left] == p
         ensures identical(self.tree, old(self).tree) && identical(self.spare, old(self).spare) && self.order.count.len == old(self).order.count.len
-        ensures self.order.holds(s) && self.order.parent[s] == p && self.order.index[s] == if left == 0 { 0 } else { old(self).order.index[left] + 1 }
+        ensures adopted(self.order, old(self).order, p, left, s) && self.order.holds(s) && self.order.parent[s] == p
         ensures forall i in 0..self.tree.first.len: i != s implies self.order.parent[i] == old(self).order.parent[i]
         ensures forall i in 0..self.tree.first.len: self.order.count[i] == old(self).order.count[i] + if i == p { 1 } else { 0 }
-        ensures self.order.index[0] == old(self).order.index[0]
-        ensures forall i in 1..self.tree.first.len: i != s implies self.order.index[i] == old(self).order.index[i] + if self.order.parent[i] == p && old(self).order.index[i] >= self.order.index[s] { 1 } else { 0 }
     {
         self.order.insert(p, left, s)
         assert in_place(self.tree.used, self.tree.owner, self.order.parent, self.spare.of, self.tree.first.len) by one_comes_in(

@@ -36,6 +36,15 @@ ghost fn is_kid(kid: [[usize; 0x0800_0000]; 0x0800_0000], parent: [usize; 0x0800
     p < PLACES && i < PLACES && 1 <= kid[p][i] && kid[p][i] < min(slots, PLACES) && parent[kid[p][i]] == p && index[kid[p][i]] == i
 }
 
+pub ghost fn adopted(a: Order, b: Order, p: usize, left: usize, s: usize) -> bool {
+    a.count.len == b.count.len && p < a.count.len && left < a.count.len && 1 <= s && s < a.count.len && a.parent[s] == p && !b.holds(s) &&
+        a.index[s] == (if left == 0 { 0 } else { b.index[left] + 1 }) &&
+        a.index[0] == b.index[0] &&
+        (forall i in 0..a.count.len: i != s implies a.parent[i] == b.parent[i]) &&
+        (forall i in 0..a.count.len: a.count[i] == b.count[i] + if i == p { 1 } else { 0 }) &&
+        forall i in 1..a.count.len: i != s implies a.index[i] == b.index[i] + if a.parent[i] == p && b.index[i] >= a.index[s] { 1 } else { 0 }
+}
+
 impl Order {
     pub ghost fn first_is_a_kid(self, p: usize)
         requires p < self.count.len
@@ -63,12 +72,7 @@ impl Order {
     pub fn insert(mut self, p: usize, left: usize, s: usize)
         requires p < self.count.len && 1 <= s && s < self.count.len && !self.holds(s)
         requires left == 0 || self.holds(left) && self.parent[left] == p
-        ensures self.count.len == old(self).count.len && self.holds(s) && self.parent[s] == p
-        ensures self.index[s] == if left == 0 { 0 } else { old(self).index[left] + 1 }
-        ensures forall i in 0..self.count.len: i != s implies self.parent[i] == old(self).parent[i]
-        ensures self.index[0] == old(self).index[0]
-        ensures forall i in 1..self.count.len: i != s implies self.index[i] == old(self).index[i] + if self.parent[i] == p && old(self).index[i] >= self.index[s] { 1 } else { 0 }
-        ensures forall i in 0..self.count.len: self.count[i] == old(self).count[i] + if i == p { 1 } else { 0 }
+        ensures adopted(self, old(self), p, left, s) && self.holds(s)
     {
         let n = self.count.len
         ghost let here = if left == 0 { 0 } else { self.index[left] + 1 }
