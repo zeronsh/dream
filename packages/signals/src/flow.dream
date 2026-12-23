@@ -14,6 +14,7 @@ const TOUCHED: u8 = 8
 const HOMELESS: u8 = 16
 
 const KEPT: usize = 512
+const NEARBY: usize = 8
 
 @derive(Eq, Debug)
 pub enum Delta {
@@ -103,8 +104,10 @@ impl Flow {
     pub fn shift(mut self, row: Row, before: Row)
         needs Alloc
     {
-        if row == before || self.order.next(row) == before { return }
-        self.order.remove(row)
+        if row == before { return }
+        let place = self.order.place(row)
+        if self.order.row(self.order.after(place)) == before { return }
+        self.order.remove_at(row, place)
         self.order.insert(row, before)
         self.record(MOVE, row)
     }
@@ -233,14 +236,13 @@ fn longest_rise(ranks: [u32]) -> Vec<u32>
 
 pub struct Cursor {
     at: u64
-    is_lost: bool
     states: Vec<u8>
     touched: Vec<u32>
     pub deltas: Vec<Delta>
 }
 
 impl Cursor {
-    pub fn new() -> Cursor { Cursor { at: u64.MAX, is_lost: false, states: [], touched: [], deltas: [] } }
+    pub fn new() -> Cursor { Cursor { at: u64.MAX, states: [], touched: [], deltas: [] } }
     fn state(self, slot: usize) -> u8 { if slot < self.states.len { self.states[slot] } else { 0 } }
     fn set(mut self, slot: usize, state: u8)
         needs Alloc
@@ -256,9 +258,30 @@ impl Cursor {
         self.at = flow.log.end
         if from == u64.MAX || from < flow.log.base { return self.reload(flow, from != u64.MAX) }
         if from == flow.log.end { return }
+        if flow.log.end - from == 1 { return self.take_one(flow) }
         self.gather(flow, from)
         self.settle(flow)
     }
+    @inline
+    fn take_one(mut self, flow: Flow)
+        needs Alloc
+    {
+        let entry = flow.log.entries[flow.log.entries.len - 1]
+        let row = Row { name: entry.first + (entry.run & COUNT) - 1 }
+        let kind = entry.run >> 30
+        if kind == INSERT {
+            self.set(row.slot(), HAD)
+            self.deltas.push(Insert(row, flow.order.next(row)))
+        } else if kind == MOVE {
+            self.deltas.push(Move(row, flow.order.next(row)))
+        } else if kind == REMOVE {
+            self.states[row.slot()] = 0
+            self.deltas.push(Remove(row))
+        } else {
+            self.deltas.push(Update(row))
+        }
+    }
+    @noinline
     fn reload(mut self, flow: Flow, is_again: bool)
         needs Alloc
     {
@@ -270,6 +293,7 @@ impl Cursor {
             self.deltas.push(Insert(row, END))
         }
     }
+    @noinline
     fn gather(mut self, flow: Flow, from: u64)
         needs Alloc
     {
@@ -307,6 +331,7 @@ impl Cursor {
         }
         self.set(slot, state)
     }
+    @noinline
     fn settle(mut self, flow: Flow)
         needs Alloc
     {
@@ -415,6 +440,15 @@ impl Flow {
             if stale.is_updated && self.order.contains(stale.row) { self.touch(stale.row) }
         }
     }
+    fn behind(self, source: Order, row: Row) -> Row {
+        var place = source.place(row)
+        for _ in 0..NEARBY {
+            place = source.after(place)
+            let next = source.row(place)
+            if next.is_end() || self.order.contains(next) { return next }
+        }
+        self.order.first_not(|other| source.precedes(other, row))
+    }
     fn patch(mut self, source: Flow, is_sorted: bool, keep: fn(Row) -> bool, compare: fn(Row, Row) -> Ordering)
         needs Alloc
     {
@@ -434,10 +468,14 @@ impl Flow {
         }
         for i in 0..lifted.len { if lifted[i].2 { lifted[i].1 = self.lift(lifted[i].0) } }
         for (row, next, had) in lifted {
-            let before = self.order.first_not(|other| {
-                let order = if is_sorted { compare(other, row) } else { Equal }
-                order == Less || order == Equal && source.order.precedes(other, row)
-            })
+            let before = if is_sorted {
+                self.order.first_not(|other| {
+                    let order = compare(other, row)
+                    if order == Equal { source.order.precedes(other, row) } else { order == Less }
+                })
+            } else {
+                self.behind(source.order, row)
+            }
             if had { self.lower(row, before, lifted.len > 1 || next != before) } else { self.insert(row, before) }
         }
     }

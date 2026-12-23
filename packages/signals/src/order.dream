@@ -25,6 +25,7 @@ impl Row {
 struct Homes {
     pages: Vec<Vec<u32>>
     used: Vec<u16>
+    idle: u32
 }
 
 impl Homes {
@@ -57,12 +58,39 @@ impl Homes {
         self.pages[page] = Vec.with_capacity(PAGE)
         self.pages[page].resize(PAGE, 0)
     }
+    fn add_all(mut self, rows: [Row], leaf: u32)
+        needs Alloc
+    {
+        var i = 0
+        while i < rows.len {
+            let page = rows[i].slot() / PAGE
+            if page >= self.pages.len || self.pages[page].len == 0 { self.open(page) }
+            let count = settle_in(mut self.pages[page], rows[i..], page, leaf)
+            self.used[page] += count as u16
+            i += count
+        }
+    }
     fn drop(mut self, slot: usize) {
         let page = slot / PAGE
         self.pages[page][slot % PAGE] = 0
         self.used[page] -= 1
-        if self.used[page] == 0 { self.pages[page] = [] }
+        if self.used[page] == 0 { self.rest(page) }
     }
+    @noinline
+    fn rest(mut self, page: usize) {
+        let idle = self.idle as usize
+        self.idle = page as u32 + 1
+        if idle != 0 && idle != page + 1 && self.used[idle - 1] == 0 { self.pages[idle - 1] = [] }
+    }
+}
+
+fn settle_in(mut homes: [u32], rows: [Row], page: usize, leaf: u32) -> usize {
+    for i in 0..rows.len {
+        let row = rows[i]
+        if row.slot() / PAGE != page { return i }
+        homes[row.slot() % PAGE] = row.name & ~SLOT | leaf
+    }
+    rows.len
 }
 
 struct Leaf {
@@ -74,6 +102,14 @@ struct Leaf {
 }
 
 impl Leaf {
+    @inline
+    fn row(self, at: u32) -> Row { if at < self.len { Row { name: self.rows[at as usize] } } else { END } }
+    fn part(self, from: u32, to: u32) -> [u32] from self { self.rows[from as usize..min(to, self.len) as usize] }
+    fn last(self) -> Row { Row { name: self.rows[self.len as usize - 1] } }
+    @inline
+    fn after(self, place: Place) -> Place {
+        if place.at + 1 < self.len { Place { leaf: place.leaf, at: place.at + 1 } } else { Place { leaf: self.next, at: 0 } }
+    }
     fn put(mut self, at: usize, name: u32) {
         let len = self.len as usize
         self.rows.copy_within(at, len - at, at + 1)
@@ -133,19 +169,26 @@ pub struct Order {
     pub len: usize
 }
 
+@derive(Eq)
 pub struct Place { leaf: u32, at: u32 }
 
 @inline
-fn found(items: [u32], wanted: u32) -> usize {
+fn found<const N: usize>(items: [u32; N], wanted: u32) -> usize {
+    let same = Simd<u32, 8>.splat(wanted)
     var at = 0usize
-    for i in 0..items.len { if items[i] == wanted { at = i } }
-    at
+    while at + 8 < N {
+        let hits = same.lanes_eq(Simd.load(items[at..at + 8])).mask()
+        if hits != 0 { return at + hits.trailing_zeros() as usize }
+        at += 8
+    }
+    at = N - 8
+    at + (same.lanes_eq(Simd.load(items[at..at + 8])).mask() | 256).trailing_zeros() as usize
 }
 
 impl Order {
     pub fn new() -> Order {
         Order {
-            homes: Homes { pages: [], used: [] },
+            homes: Homes { pages: [], used: [], idle: 0 },
             leaves: [],
             inners: [],
             free_leaf: 0,
@@ -169,10 +212,10 @@ impl Order {
         if home & SLOT != 0 { Row { name: home & ~SLOT | slot as u32 } } else { END }
     }
     pub fn first(self) -> Row { self.row(Place { leaf: self.head, at: 0 }) }
+    pub fn behind_all(self) -> Place { Place { leaf: 0, at: 0 } }
     pub fn last(self) -> Row {
         if self.tail == 0 { return END }
-        let leaf = self.leaves[self.tail as usize]
-        Row { name: leaf.rows[leaf.len as usize - 1] }
+        self.leaves[self.tail as usize].last()
     }
     pub fn place(self, row: Row) -> Place {
         let leaf = self.home(row)
@@ -182,28 +225,34 @@ impl Order {
     @inline
     pub fn row(self, place: Place) -> Row {
         if place.leaf == 0 { return END }
-        let leaf = self.leaves[place.leaf as usize]
-        if place.at < leaf.len { Row { name: leaf.rows[place.at as usize] } } else { END }
+        self.leaves[place.leaf as usize].row(place.at)
     }
     @inline
     pub fn after(self, place: Place) -> Place {
-        let leaf = self.leaves[place.leaf as usize]
-        if place.at + 1 < leaf.len { Place { leaf: place.leaf, at: place.at + 1 } } else { Place { leaf: leaf.next, at: 0 } }
+        self.leaves[place.leaf as usize].after(place)
+    }
+    pub fn run(self, from: Place, to: Place) -> [u32] from self {
+        self.leaves[from.leaf as usize].part(from.at, if to.leaf == from.leaf { to.at } else { u32.MAX })
+    }
+    pub fn past(self, place: Place, count: usize) -> Place {
+        if count == 0 { place } else { self.after(Place { leaf: place.leaf, at: place.at + count as u32 - 1 }) }
+    }
+    @inline
+    pub fn prior(self, place: Place) -> Place {
+        if place.at != 0 { return Place { leaf: place.leaf, at: place.at - 1 } }
+        let leaf = if place.leaf == 0 { self.tail } else { self.leaves[place.leaf as usize].prev }
+        if leaf == 0 { return Place { leaf: 0, at: 0 } }
+        Place { leaf, at: self.leaves[leaf as usize].len - 1 }
     }
     pub fn next(self, row: Row) -> Row { self.row(self.after(self.place(row))) }
     pub fn prev(self, row: Row) -> Row {
-        let place = self.place(row)
-        let leaf = self.leaves[place.leaf as usize]
-        if place.at != 0 { return Row { name: leaf.rows[place.at as usize - 1] } }
-        if leaf.prev == 0 { return END }
-        let before = self.leaves[leaf.prev as usize]
-        Row { name: before.rows[before.len as usize - 1] }
+        self.row(self.prior(self.place(row)))
     }
     pub fn iter(self) -> Iter<Row> { self.iter_at(Place { leaf: self.head, at: 0 }) }
     pub fn iter_at(self, from: Place) -> Iter<Row> {
         var (leaf, at) = (from.leaf, from.at as usize)
         while leaf != 0 {
-            let here = self.leaves[leaf as usize]
+            let here: view Leaf = self.leaves[leaf as usize]
             while at < here.len as usize {
                 yield Row { name: here.rows[at] }
                 at += 1
@@ -218,7 +267,7 @@ impl Order {
         var node = self.root
         if node == 0 { return self.row(Place { leaf: self.head, at: rest }) }
         loop {
-            let inner = self.inners[node as usize]
+            let inner: view Inner = self.inners[node as usize]
             var i = 0
             while rest >= inner.count[i] {
                 rest -= inner.count[i]
@@ -233,7 +282,7 @@ impl Order {
         var (at, sum) = (place.leaf, place.at)
         var parent = self.leaves[at as usize].parent
         while parent != 0 {
-            let inner = self.inners[parent as usize]
+            let inner: view Inner = self.inners[parent as usize]
             let slot = found(inner.child, at)
             for i in 0..slot { sum += inner.count[i] }
             at = parent
@@ -260,7 +309,7 @@ impl Order {
     fn leftmost(self, node: u32, is_leaf: bool) -> Row {
         var (at, low) = (node, is_leaf)
         while !low {
-            let inner = self.inners[at as usize]
+            let inner: view Inner = self.inners[at as usize]
             at = inner.child[0]
             low = inner.is_low
         }
@@ -270,20 +319,22 @@ impl Order {
         if self.len == 0 { return END }
         var (at, low) = if self.root == 0 { (self.head, true) } else { (self.root, false) }
         while !low {
-            let inner = self.inners[at as usize]
-            var (a, b) = (0usize, inner.len as usize - 1)
-            while a < b {
-                let mid = (a + b + 1) / 2
-                if goes_before(self.leftmost(inner.child[mid], inner.is_low)) { a = mid } else { b = mid - 1 }
+            let inner: view Inner = self.inners[at as usize]
+            var (a, left) = (0usize, inner.len as usize - 1)
+            while left > 0 {
+                let half = (left + 1) / 2
+                a = if goes_before(self.leftmost(inner.child[a + half], inner.is_low)) { a + half } else { a }
+                left -= half
             }
             at = inner.child[a]
             low = inner.is_low
         }
-        let leaf = self.leaves[at as usize]
-        var (a, b) = (0usize, leaf.len as usize)
-        while a < b {
-            let mid = (a + b) / 2
-            if goes_before(Row { name: leaf.rows[mid] }) { a = mid + 1 } else { b = mid }
+        let leaf: view Leaf = self.leaves[at as usize]
+        var (a, left) = (0usize, leaf.len as usize)
+        while left > 0 {
+            let half = (left + 1) / 2
+            a = if goes_before(Row { name: leaf.rows[a + half - 1] }) { a + half } else { a }
+            left -= half
         }
         if a < leaf.len as usize { return Row { name: leaf.rows[a] } }
         self.row(Place { leaf: leaf.next, at: 0 })
@@ -362,13 +413,13 @@ impl Order {
                 leaf = self.follow(leaf)
                 at = 0
             }
-            let count = min(LEAF - at, total - i)
-            for k in 0..count {
-                if i + k < rows.len {
-                    let row = rows[i + k]
-                    self.leaves[leaf as usize].rows[at + k] = row.name
-                    self.homes.add(row.slot(), row.name & ~SLOT | leaf)
-                } else {
+            let count = min(LEAF - at, if i < rows.len { rows.len - i } else { total - i })
+            if i < rows.len {
+                let some = rows[i..i + count]
+                for k in 0..count { self.leaves[leaf as usize].rows[at + k] = some[k].name }
+                self.homes.add_all(some, leaf)
+            } else {
+                for k in 0..count {
                     let name = rest[i + k - rows.len]
                     self.leaves[leaf as usize].rows[at + k] = name
                     self.homes.set((name & SLOT) as usize, name & ~SLOT | leaf)
@@ -472,7 +523,12 @@ impl Order {
     pub fn remove(mut self, row: Row)
         needs Alloc
     {
-        let place = self.place(row)
+        self.remove_at(row, self.place(row))
+    }
+    @inline
+    pub fn remove_at(mut self, row: Row, place: Place)
+        needs Alloc
+    {
         let leaf = place.leaf
         self.homes.drop(row.slot())
         self.len -= 1
@@ -493,7 +549,7 @@ impl Order {
     fn shrink_leaf(mut self, id: u32)
         needs Alloc
     {
-        let leaf = self.leaves[id as usize]
+        let leaf: view Leaf = self.leaves[id as usize]
         let (len, parent, next, prev) = (leaf.len, leaf.parent, leaf.next, leaf.prev)
         if len == 0 { return self.drop_leaf(id) }
         let fits = |other: u32| other != 0 && self.leaves[other as usize].parent == parent && self.leaves[other as usize].len + len <= 45
@@ -517,7 +573,7 @@ impl Order {
     fn drop_leaf(mut self, id: u32)
         needs Alloc
     {
-        let leaf = self.leaves[id as usize]
+        let leaf: view Leaf = self.leaves[id as usize]
         let (next, prev, parent) = (leaf.next, leaf.prev, leaf.parent)
         if prev == 0 { self.head = next } else { self.leaves[prev as usize].next = next }
         if next == 0 { self.tail = prev } else { self.leaves[next as usize].prev = prev }
@@ -562,7 +618,7 @@ impl Order {
     fn detach(mut self, parent: u32, child: u32) {
         let slot = found(self.inners[parent as usize].child, child)
         self.inners[parent as usize].take(slot)
-        let inner = self.inners[parent as usize]
+        let inner: view Inner = self.inners[parent as usize]
         let (len, up, only, is_low) = (inner.len as usize, inner.parent, inner.child[0], inner.is_low)
         if len == 0 {
             self.give_inner(parent)

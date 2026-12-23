@@ -200,7 +200,7 @@ test "deltas rebuild every view" {
         var g = Graph.new(())
         var w = World.new(mut g)
         var mirrors: Vec<(usize, Reader<Item>, Mirror)> = []
-        for i in 0..5 { mirrors.push((i % 3, w.views[i % 3].cursor(mut g), Mirror.new())) }
+        for i in 0..5 { mirrors.push((i % 3, w.views[i % 3].reader(mut g), Mirror.new())) }
         for _ in 0..ROUNDS {
             for _ in 0..below(6) { w.edit(mut g) }
             let expected = w.expected(g)
@@ -226,7 +226,7 @@ test "small edits report small deltas" {
     let items = w.items(ROWS)
     w.list.extend(mut g, END, move items)
     var mirrors: Vec<(Reader<Item>, Mirror)> = []
-    for view in w.views { mirrors.push((view.cursor(mut g), Mirror.new())) }
+    for view in w.views { mirrors.push((view.reader(mut g), Mirror.new())) }
     expect most(mut mirrors, w, mut g) == ROWS
     for _ in 0..EDITS {
         let row = w.row(g, below(ROWS))

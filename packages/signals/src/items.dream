@@ -6,6 +6,7 @@ const PAGE: usize = 64
 struct Page<T> {
     cells: Vec<T?>
     free: u64
+    count: u32
     next: u32
     is_listed: bool
     lives: [u8; 64]
@@ -14,25 +15,24 @@ struct Page<T> {
 pub struct Items<T> {
     pages: Vec<Page<T>>
     open: u32
+    idle: u32
 }
 
 impl<T> Items<T> {
-    pub fn new() -> Items<T> { Items { pages: [], open: 0 } }
+    pub fn new() -> Items<T> { Items { pages: [], open: 0, idle: 0 } }
     pub fn add(mut self, move item: T) -> Row
         needs Alloc
     {
         if self.open == 0 {
             let first = self.pages.len == 0
-            self.pages.push(Page { cells: [], free: if first { ~1u64 } else { ~0u64 }, next: 0, is_listed: true, lives: [0; 64] })
+            self.pages.push(Page { cells: [], free: if first { ~1u64 } else { ~0u64 }, count: 0, next: 0, is_listed: true, lives: [0; 64] })
             self.open = self.pages.len as u32
         }
         let page = self.open as usize - 1
-        if self.pages[page].cells.len == 0 {
-            self.pages[page].cells = Vec.with_capacity(PAGE)
-            for _ in 0..PAGE { self.pages[page].cells.push(None) }
-        }
+        if self.pages[page].cells.len == 0 { self.fill(page) }
         let at = self.pages[page].free.trailing_zeros() as usize
         self.pages[page].cells[at] = Some(move item)
+        self.pages[page].count += 1
         let left = self.pages[page].free & (self.pages[page].free - 1)
         self.pages[page].free = left
         if left == 0 {
@@ -40,6 +40,39 @@ impl<T> Items<T> {
             self.pages[page].is_listed = false
         }
         Row.new(page * PAGE + at, self.pages[page].lives[at])
+    }
+    pub fn add_all(mut self, move new: Vec<T>) -> Vec<Row>
+        needs Alloc
+    {
+        var rows: Vec<Row> = Vec.with_capacity(new.len)
+        var cells: Vec<T?> = []
+        var first = self.pages.len * PAGE
+        for item in move new {
+            if self.open != 0 || first == 0 {
+                rows.push(self.add(move item))
+                first = self.pages.len * PAGE
+                continue
+            }
+            if cells.capacity() == 0 { cells = Vec.with_capacity(PAGE) }
+            rows.push(Row.new(first + cells.len, 0))
+            cells.push(Some(move item))
+            if cells.len == PAGE {
+                self.new_page(replace(mut cells, []))
+                first += PAGE
+            }
+        }
+        if cells.len > 0 { self.new_page(move cells) }
+        rows
+    }
+    fn new_page(mut self, move cells: Vec<T?>)
+        needs Alloc
+    {
+        var all = move cells
+        let count = all.len
+        for _ in count..PAGE { all.push(None) }
+        let free = if count == PAGE { 0u64 } else { ~0u64 << count }
+        self.pages.push(Page { cells: move all, free, count: count as u32, next: 0, is_listed: free != 0, lives: [0; 64] })
+        if free != 0 { self.open = self.pages.len as u32 }
     }
     @inline
     pub fn get(self, row: Row) -> view T? from self {
@@ -50,6 +83,9 @@ impl<T> Items<T> {
         if at >= page.cells.len || page.lives[at] != row.life() { return None }
         if page.cells[at] is Some(item) { Some(item) } else { None }
     }
+    @inline
+    pub fn at(self, row: Row) -> view T from self { self.get(row).unwrap() }
+    pub fn put(mut self, row: Row, move item: T) { self.pages[row.slot() / PAGE].cells[row.slot() % PAGE] = Some(move item) }
     pub fn change<R>(mut self, row: Row, body: once fn(mut T) -> R) -> R? {
         if self.get(row) is None { return None }
         match mut self.pages[row.slot() / PAGE].cells[row.slot() % PAGE] {
@@ -66,12 +102,27 @@ impl<T> Items<T> {
             self.pages[page].lives[at] = life + 1
             self.pages[page].free |= 1u64 << at
         }
-        if self.pages[page].cells.iter().all(|cell| cell is None) { self.pages[page].cells = [] }
+        self.pages[page].count -= 1
+        if self.pages[page].count == 0 { self.rest(page) }
         if self.pages[page].free != 0 && !self.pages[page].is_listed {
             self.pages[page].is_listed = true
             self.pages[page].next = self.open
             self.open = page as u32 + 1
         }
         item
+    }
+    @cold
+    @noinline
+    fn fill(mut self, page: usize)
+        needs Alloc
+    {
+        self.pages[page].cells = Vec.with_capacity(PAGE)
+        for _ in 0..PAGE { self.pages[page].cells.push(None) }
+    }
+    @noinline
+    fn rest(mut self, page: usize) {
+        let idle = self.idle as usize
+        self.idle = page as u32 + 1
+        if idle != 0 && idle != page + 1 && self.pages[idle - 1].count == 0 { self.pages[idle - 1].cells = [] }
     }
 }

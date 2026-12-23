@@ -1,3 +1,6 @@
+use flow.Cursor
+use lists.{List, list}
+use order.{END, Row}
 use signals.{Area, Graph, Memo, Port, Read, Signal}
 
 const N: usize = 1000
@@ -166,6 +169,80 @@ fn main(args: [str])
         "empty" => rows(mut g, times, 0, 0)
         "eight" => rows(mut g, times, 8, 0)
         "eight bound" => rows(mut g, times, 8, 8)
+        "insert" | "move" | "update" | "views" => edits(args[1], mut g, times)
+        "many" => {
+            for _ in 0..times {
+                let (area, _) = g.scope(|mut g| {
+                    let all: List<u32> = list(mut g)
+                    let new: Vec<u32> = (0..ROWS as u32).collect()
+                    all.extend(mut g, END, move new)
+                })
+                g.dispose(area)
+            }
+        }
+        "assign" => {
+            let words: List<(u32, u32)> = list(mut g)
+            for t in 0..times { words.assign(mut g, text(0, 900 + t as u32 % 2), |word| word.0) }
+        }
+        "splice" => {
+            let words: List<(u32, u32)> = list(mut g)
+            words.assign(mut g, text(0, 900), |word| word.0)
+            let from = words.order(g).at(890)
+            for t in 0..times { words.splice(mut g, from, END, text(890, 900 + t as u32 % 2), |word| word.0) }
+        }
+        "bytes" => for bindings in [0, 1, 3] {
+            let before = g.granules_in_use()
+            for i in 0..100000 {
+                let s = g.signal(0.0f32)
+                for _ in 0..bindings { g.bind(Width {}, s, i as u32 % 1000) }
+            }
+            Out.println("{(g.granules_in_use() - before) as f64 * 128.0 / 100000.0}")
+        }
         _ => Out.println("no such row")
     }
+}
+
+const ROWS: usize = 10000
+
+fn text(from: u32, to: u32) -> Vec<(u32, u32)>
+    needs Alloc
+{
+    (from..to).map(|i| (i, i * 7)).collect()
+}
+
+fn edits(what: str, mut g: Graph<Columns>, times: usize)
+    needs Alloc, Out
+{
+    let all: List<u32> = list(mut g)
+    let new: Vec<u32> = (0..ROWS as u32).map(|i| i * 617 % 10007).collect()
+    all.extend(mut g, END, move new)
+    let rows: Vec<Row> = all.order(g).iter().collect()
+    let shown = if what == "views" {
+        all.view().filter(mut g, move |_| 0u8, move |_, v| v % 2 == 0).sort(mut g, move |_| 0u8, move |_, a, b| a.cmp(b))
+    } else { all.view() }
+    var cursor = shown.cursor(mut g)
+    shown.read(g, mut cursor)
+    var seen = cursor.deltas.len
+    var spot = 0usize
+    for _ in 0..times * 1000 {
+        spot = (spot + 617) % ROWS
+        match what {
+            "insert" => {
+                let row = all.insert(mut g, rows[spot], 5)
+                shown.read(g, mut cursor)
+                seen += cursor.deltas.len
+                let _ = all.remove(mut g, row)
+            }
+            "move" => {
+                let row = rows[spot]
+                spot = (spot + 617) % ROWS
+                all.shift(mut g, row, rows[spot])
+            }
+            "update" => { let _ = all.change(mut g, rows[spot], |mut v| v = v) }
+            _ => { let _ = all.change(mut g, rows[spot], |mut v| v = (v * 31 + 7) % 10007) }
+        }
+        shown.read(g, mut cursor)
+        seen += cursor.deltas.len
+    }
+    Out.println("{seen}")
 }

@@ -44,7 +44,7 @@ impl<T: Owned> List<T> {
         needs Alloc
     {
         if new.len == 0 { return }
-        let rows = g.change(self.items, |mut items| add_all(mut items, move new))
+        let rows = g.change(self.items, |mut items| items.add_all(move new))
         g.change(self.flow, |mut flow| flow.insert_all(rows, before))
     }
     pub fn remove<W>(self, mut g: Graph<W>, row: Row) -> T?
@@ -84,78 +84,92 @@ impl<T: Owned> List<T> {
         where T: Eq
     {
         var old: Vec<Row> = []
-        var changed: Vec<(Row, T)> = []
         var rows: Vec<Row> = []
+        var changed: Vec<(Row, u32)> = []
         var last = end
-        var fresh: Vec<T?> = []
+        var (from, until) = (0usize, new.len)
         {
             let (items, order) = (g.peek(self.items), g.peek(self.flow).order)
-            let start = if first.is_end() { end } else { first }
-            if !start.is_end() {
-                for row in order.iter_at(order.place(start)) {
-                    if row == end { break }
-                    old.push(row)
+            var to = if end.is_end() { order.behind_all() } else { order.place(end) }
+            var at = if first.is_end() { to } else { order.place(first) }
+            while from < until && at != to {
+                let run = order.run(at, to)
+                let most = min(run.len, until - from)
+                var i = 0
+                while i < most {
+                    let now = items.at(Row { name: run[i] })
+                    let next: view T = new[from + i]
+                    if key(now) != key(next) { break }
+                    if now != next { changed.push((Row { name: run[i] }, (from + i) as u32)) }
+                    i += 1
                 }
+                from += i
+                at = order.past(at, i)
+                if i < run.len { break }
             }
-            for item in move new { fresh.push(Some(move item)) }
-            var (from, to, until) = (0usize, old.len, fresh.len)
-            while from < to && from < until && same(items, old[from], fresh[from], key) {
-                keep(items, old[from], mut fresh[from], mut changed)
-                from += 1
-            }
-            while to > from && until > from && same(items, old[to - 1], fresh[until - 1], key) {
-                to -= 1
+            let heads = changed.len
+            while until > from && at != to {
+                let before = order.prior(to)
+                let row = order.row(before)
+                let now = items.at(row)
+                if key(now) != key(new[until - 1]) { break }
                 until -= 1
-                keep(items, old[to], mut fresh[until], mut changed)
-                last = old[to]
+                if now != new[until] { changed.push((row, until as u32)) }
+                to = before
+                last = row
             }
-            old.truncate(to)
-            old.drain_front(from)
-            fresh.truncate(until)
-            fresh.drain_front(from)
-            if old.len > 0 && fresh.len > 0 {
+            changed[heads..].reverse()
+            while at != to {
+                old.push(order.row(at))
+                at = order.after(at)
+            }
+            if old.len > 0 && until > from {
                 var known: Map<K, Row> = Map.new()
-                for row in old { if items.get(row) is Some(item) { known.insert(key(item), row) } }
-                for i in 0..fresh.len {
-                    let row = if fresh[i] is Some(item) { known.remove(key(item)).or(END) } else { END }
-                    rows.push(row)
-                    if !row.is_end() { keep(items, row, mut fresh[i], mut changed) }
-                }
-            } else {
-                rows.resize(fresh.len, END)
+                for row in old { known.insert(key(items.at(row)), row) }
+                for i in from..until { rows.push(known.remove(key(new[i])).or(END)) }
             }
         }
-        if old.len == 0 && rows.len == 0 && changed.len == 0 { return }
+        if old.len == 0 && from == until && changed.len == 0 { return }
         g.change(self.items, |mut items| {
-            for i in 0..rows.len { if rows[i].is_end() && replace(mut fresh[i], None) is Some(move item) { rows[i] = items.add(move item) } }
+            var all = move new
+            var c = changed.len
+            while c > 0 && changed[c - 1].1 as usize >= until {
+                c -= 1
+                items.put(changed[c].0, last_at(mut all, changed[c].1 as usize))
+            }
+            all.truncate(until)
+            if from == until {
+            } else if rows.len == 0 {
+                rows = items.add_all(all.split_off(from))
+            } else {
+                for (i, item) in all.split_off(from).into_iter().enumerate() {
+                    if rows[i].is_end() {
+                        rows[i] = items.add(move item)
+                    } else if items.at(rows[i]) != item {
+                        changed.push((rows[i], 0))
+                        items.put(rows[i], move item)
+                    }
+                }
+            }
+            while c > 0 {
+                c -= 1
+                items.put(changed[c].0, last_at(mut all, changed[c].1 as usize))
+            }
         })
         g.change(self.flow, |mut flow| {
-            flow.replace(old, rows, last)
+            if old.len > 0 || rows.len > 0 { flow.replace(old, rows, last) }
             for (row, _) in changed { flow.touch(row) }
         })
+        if old.len == 0 { return }
         let order = g.peek(self.flow).order
         old.retain(|row| !order.contains(row))
-        g.change(self.items, |mut items| {
-            for (row, item) in move changed { let _ = items.change(row, |mut now| now = move item) }
-            for row in old { let _ = items.take(row) }
-        })
+        g.change(self.items, |mut items| for row in old { let _ = items.take(row) })
     }
 }
 
-fn same<T, K: Eq>(items: Items<T>, row: Row, item: T?, key: fn(T) -> K) -> bool {
-    if items.get(row) is Some(now) && item is Some(new) { key(now) == key(new) } else { false }
-}
-fn keep<T: Eq>(items: Items<T>, row: Row, mut item: T?, mut changed: Vec<(Row, T)>)
-    needs Alloc
-{
-    if replace(mut item, None) is Some(move new) && items.get(row) is Some(now) && now != new { changed.push((row, move new)) }
-}
-fn add_all<T>(mut items: Items<T>, move new: Vec<T>) -> Vec<Row>
-    needs Alloc
-{
-    var rows: Vec<Row> = Vec.with_capacity(new.len)
-    for item in move new { rows.push(items.add(move item)) }
-    rows
+fn last_at<T>(mut all: Vec<T>, at: usize) -> T {
+    all.truncate(at + 1)
+    all.pop().unwrap()
 }
 
 fn versioned<W, P: Eq + Owned, F: move fn(Graph<W>) -> P>(mut g: Graph<W>, move param: F) -> Memo<(u64, P)>
@@ -237,16 +251,30 @@ impl<T: Owned> View<T> {
     }
     fn is_read<W>(self, mut g: Graph<W>) { g.alter(self.flow, |mut flow| flow.is_read()) }
 
-    pub fn cursor<W>(self, mut g: Graph<W>) -> Reader<T>
+    pub fn cursor<W>(self, mut g: Graph<W>) -> Cursor {
+        self.is_read(mut g)
+        Cursor.new()
+    }
+    pub fn read<W>(self, g: Graph<W>, mut cursor: Cursor)
+        needs Alloc
+    {
+        cursor.read(g.get(self.flow))
+    }
+    pub fn reader<W>(self, mut g: Graph<W>) -> Reader<T>
         needs Alloc
     {
         self.is_read(mut g)
-        Reader { rows: self, cursor: g.signal(Cursor.new()) }
+        let flow = self.flow
+        let cursor = g.fold(Cursor.new(), move |g, mut cursor| {
+            cursor.read(g.get(flow))
+            cursor.deltas.len > 0
+        })
+        Reader { rows: self, cursor }
     }
     pub fn follow<W, F: move fn(mut Graph<W>, Delta)>(self, mut g: Graph<W>, move body: F)
         needs Alloc
     {
-        let reader = self.cursor(mut g)
+        let reader = self.reader(mut g)
         g.effect(move |mut g| reader.each(mut g, |mut g, delta| body(mut g, delta)))
     }
     pub fn each<W, B: move fn(mut Graph<W>, Row), F: move fn(mut Graph<W>, Delta)>(self, mut g: Graph<W>, move build: B, move body: F)
@@ -280,16 +308,17 @@ struct Sum {
 
 pub struct Reader<T: Owned> {
     rows: View<T>
-    cursor: Signal<Cursor>
+    cursor: Memo<Cursor>
 }
 
 impl<T: Owned> Reader<T> {
     pub fn each<W>(self, mut g: Graph<W>, body: fn(mut Graph<W>, Delta))
         needs Alloc
     {
-        var cursor = g.change(self.cursor, |mut cursor| replace(mut cursor, Cursor.new()))
-        cursor.read(g.get(self.rows.flow))
-        for i in 0..cursor.deltas.len { body(mut g, cursor.deltas[i]) }
-        g.change(self.cursor, |mut now| now = move cursor)
+        let _ = g.get(self.cursor)
+        var deltas = g.alter(self.cursor, |mut cursor| replace(mut cursor.deltas, []))
+        for delta in deltas { body(mut g, delta) }
+        deltas.clear()
+        g.alter(self.cursor, |mut cursor| cursor.deltas = move deltas)
     }
 }
