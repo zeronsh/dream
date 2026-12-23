@@ -17,6 +17,16 @@ impl Breaks {
         }
     }
 
+    #[cfg(windows)]
+    pub fn set_all_again(&self, memory: &Memory) {
+        let mut there = [0; BREAK.len()];
+        for (at, old) in &self.replaced {
+            if memory.read(*at, &mut there) && there == *old {
+                memory.write(*at, BREAK);
+            }
+        }
+    }
+
     pub fn is_set(&self, at: u64) -> bool {
         self.replaced.contains_key(&at)
     }

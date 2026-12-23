@@ -1112,7 +1112,7 @@ test "children on Windows" {
     if !on_windows() { return }
     provide Proc = OsProc {}
     let long = "0123456789abcde\n".repeat(65536)
-    let sorted = Proc.run(["sort"], long)?
+    let sorted = Proc.run(["C:/Windows/System32/sort.exe"], long)?
     expect sorted.ending == Code(0) && sorted.out.len == long.len + 65536 && sorted.err == ""
     expect Proc.run(["cmd", "/c", "exit 7"], long)?.ending == Code(7)
     expect Proc.run(
@@ -1127,7 +1127,11 @@ test "children on Windows" {
     expect try Proc.run(waits, limit: Duration { nanos: 50_000_000 }) is Err(TimedOut)
     expect now() - start < 5_000_000_000
     let first = Proc.start(["cmd", "/c", "echo b& echo a"], out: Piped)?
-    let second = Proc.start(["sort"], input: Given(first.out()), out: Piped) catch {
+    let second = Proc.start(
+        ["C:/Windows/System32/sort.exe"],
+        input: Given(first.out()),
+        out: Piped
+    ) catch {
         e => panic("no second child: {e}")
     }
     let one = try Proc.wait(move first)

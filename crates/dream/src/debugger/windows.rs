@@ -230,6 +230,7 @@ pub fn watch(program: &Path, args: &[OsString], watcher: &mut dyn Watcher) -> Op
                 SLIDE.store(event.about[3].wrapping_sub(dream_link::BASE_OF_WINDOWS_PROGRAMS), Ordering::Relaxed);
                 watcher.started(id);
             }
+            PROCESS_BEGAN if event.about[3].wrapping_sub(dream_link::BASE_OF_WINDOWS_PROGRAMS) == slide() => watcher.started_again(id),
             PROCESS_ENDED => {
                 leave(event.process, watcher);
                 if event.process == main {

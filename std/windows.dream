@@ -2905,10 +2905,33 @@ pub fn next_call_of_test() -> usize {
 
 pub fn seat() -> (usize, usize) { (word_of_process(BOARD).load(), word_of_process(SEAT).load()) }
 
-pub fn board_for_seats(bytes: usize) -> (usize, usize) {
+pub const SEAT_OF_A_LAW: usize = 0xffff
+
+pub fn block_for_a_law(bytes: usize) -> (usize, usize) {
+    let (shared, section) = seats_and(0, bytes)
+    if shared != 0 { return (shared + ROOM_OF_SEATS, section) }
+    (map_private(bytes) as usize, 0)
+}
+
+pub fn block_of_a_law() -> usize {
+    if word_of_process(SEAT).load() != SEAT_OF_A_LAW { return 0 }
+    word_of_process(SEAT).store(0)
+    word_of_process(TEST_AT_WORK).store(0)
+    word_of_process(BOARD).load() + ROOM_OF_SEATS
+}
+
+pub fn forget_law(block: usize, section: usize) {
+    if section == 0 { return }
+    windows_call("UnmapViewOfFile@kernel32", [block - ROOM_OF_SEATS])
+    close(section)
+}
+
+pub fn board_for_seats(bytes: usize) -> (usize, usize) { seats_and(bytes, 0) }
+
+fn seats_and(bytes: usize, more: usize) -> (usize, usize) {
     let (test, count) = (word_of_process(TEST_AT_WORK).load(), word_of_process(ALL_TESTS).load())
     if test == 0 || bytes > ROOM_OF_BOARD || count > ROOM_OF_SEATS / 64 { return (0, 0) }
-    let (shared, section) = share_with_workers(ROOM_OF_SEATS)
+    let (shared, section) = share_with_workers(ROOM_OF_SEATS + more)
     if shared < 0 { return (0, 0) }
     int_to_ptr<usize>(shared as usize + ROOM_OF_BOARD).add(1).store(test)
     (shared as usize, section)

@@ -1,10 +1,11 @@
 use std.derive.rebuild
-use std.intrinsics.{addr_of_mut, int_to_ptr, mul_wide, slice_ptr, str_bytes, thread_ptr}
+use std.intrinsics.{addr_of_mut, int_to_ptr, mul_wide, on_windows, slice_ptr, str_bytes, thread_ptr}
 use std.macros.{Code, MacroError, Parser, Tokens, Type}
 use std.map.{Map, Set}
 use std.rand.{Rand, Random}
 use std.rt.{exit, write_err}
 use std.sys
+use std.windows
 
 const TEST_WORD: usize = 9
 const HEADER: usize = 16
@@ -18,6 +19,10 @@ const KEPT: usize = 7
 const FRESH: usize = 8
 const STEPS: usize = 12
 const ALONE: usize = 13
+const WORK: usize = 14
+const QUIET: usize = 15
+const DRAWS: usize = 0
+const SHRINKS: usize = 0xffff_ffff
 const MOST_CHOICES: usize = 65536
 const MOST_ZEROS: usize = 4096
 const WANTED: usize = 1000
@@ -350,6 +355,7 @@ fn beyond() {
 struct Trial {
     block: ptr<usize>
     seed: u64
+    section: usize
 }
 
 impl Trial {
@@ -377,29 +383,66 @@ impl Trial {
         }
         self.block.store(DONE)
     }
-    fn outcome(self, quiet: bool, run: fn()) -> usize {
-        let child = sys.fork()
+    fn works(self, work: usize, law: fn())
+        needs Alloc
+    {
+        match work {
+            DRAWS => self.draw(law)
+            SHRINKS => {
+                var small = Shrinking {
+                    trial: self.clone(),
+                    best: self.kept(),
+                    wanted: REFUTED,
+                    here: true
+                }
+                small.run(law)
+                self.block.store(DONE)
+            }
+            known => self.play(known, law)
+        }
+    }
+    fn starts(self, quiet: bool, work: usize) -> isize {
+        if !on_windows() { return sys.fork() }
+        if self.section == 0 { return -1 }
+        self.block.add(WORK).store(work)
+        self.block.add(QUIET).store(quiet as usize)
+        windows.start_seat(self.section, windows.SEAT_OF_A_LAW)
+    }
+    fn ends(self, child: isize) -> i32 {
+        var code = 0i32
+        let place = addr_of_mut(mut code).address()
+        if on_windows() {
+            windows.wait_for_worker([child], place)
+        } else {
+            while sys.wait_for_child(child as usize, place) == -4 {}
+        }
+        code
+    }
+    fn outcome(self, quiet: bool, work: usize, law: fn()) -> usize
+        needs Alloc
+    {
+        let child = self.starts(quiet, work)
         if child < 0 {
             let word = thread_ptr().add(TEST_WORD)
             let before = word.load()
             word.store(self.block.address())
             self.block.add(ALONE).store(1)
-            run()
+            self.works(work, law)
             word.store(before)
             return self.block.load()
         }
         if child == 0 {
             if quiet { sys.become(silence(), 2) }
             thread_ptr().add(TEST_WORD).store(self.block.address())
-            run()
+            self.works(work, law)
             exit(0)
         }
-        var code = 0i32
-        while sys.wait_for_child(child as usize, addr_of_mut(mut code).address()) == -4 {}
-        if code == 0 { return self.block.load() }
+        if self.ends(child) == 0 { return self.block.load() }
         if self.block.add(IN_CODE).load() == 0 { LEFT_OUT } else { CRASHED }
     }
-    fn fails(self, draws: [u64], wanted: usize, here: bool, law: fn()) -> bool {
+    fn fails(self, draws: [u64], wanted: usize, here: bool, law: fn()) -> bool
+        needs Alloc
+    {
         for (i, d) in draws.iter().enumerate() { self.block.add(HEADER + i).store(d as usize) }
         self.block.store(RUNNING)
         let known = max(draws.len, 1)
@@ -407,7 +450,7 @@ impl Trial {
             self.play(known, law)
             return self.block.load() == wanted
         }
-        self.outcome(true, || self.play(known, law)) == wanted
+        self.outcome(true, known, law) == wanted
     }
     fn keep(self, best: [u64]) {
         for (i, d) in best.iter().enumerate() {
@@ -432,7 +475,12 @@ impl Trial {
     }
 }
 
-fn silence() -> usize { sys.memory_file(slice_ptr(str_bytes("quiet\0")).address()) as usize }
+fn silence() -> usize {
+    if on_windows() {
+        return sys.open(slice_ptr(str_bytes("/dev/null\0")).address(), 1, 0, 0, 0) as usize
+    }
+    sys.memory_file(slice_ptr(str_bytes("quiet\0")).address()) as usize
+}
 
 fn is_smaller(a: [u64], b: [u64]) -> bool { a.len < b.len || a.len == b.len && a < b }
 
@@ -512,17 +560,37 @@ impl Shrinking {
     }
 }
 
+fn block_of_choices() -> (usize, usize) {
+    let bytes = (HEADER + 2 * MOST_CHOICES) * 8
+    if on_windows() { return windows.block_for_a_law(bytes) }
+    (sys.map_shared(bytes) as usize, 0)
+}
+
+fn works_if_asked(seed: u64, law: fn())
+    needs Alloc
+{
+    let at = windows.block_of_a_law()
+    if at == 0 { return }
+    let block = int_to_ptr<usize>(at)
+    if block.add(QUIET).load() != 0 { sys.become(silence(), 2) }
+    thread_ptr().add(TEST_WORD).store(at)
+    Trial { block, seed, section: 0 }.works(block.add(WORK).load(), law)
+    exit(0)
+}
+
 pub fn run(name: str, law: fn())
     needs Alloc
 {
-    let block = int_to_ptr<usize>(sys.map_shared((HEADER + 2 * MOST_CHOICES) * 8) as usize)
     var seed = 0u64
     for b in name.bytes() { seed = seed *% 31 +% b as u64 }
-    let trial = Trial { block, seed }
+    if on_windows() { works_if_asked(seed, law) }
+    let (shared, section) = block_of_choices()
+    let block = int_to_ptr<usize>(shared)
+    let trial = Trial { block, seed, section }
     var left_out = 0usize
     var outcome = LEFT_OUT
     while outcome == LEFT_OUT && left_out < MOST_LEFT_OUT {
-        outcome = trial.outcome(true, || trial.draw(law))
+        outcome = trial.outcome(true, DRAWS, law)
         if outcome == LEFT_OUT || outcome == RUNNING || outcome == SAYS_NOTHING {
             left_out += 1
             outcome = LEFT_OUT
@@ -534,20 +602,11 @@ pub fn run(name: str, law: fn())
         if said * 100 < cases {
             panic("the law `{name}` says something about only {said} of {cases} random cases")
         }
+        if on_windows() { windows.forget_law(shared, section) }
         return
     }
     trial.keep(trial.made())
-    let done = outcome == REFUTED &&
-        trial.outcome(true, || {
-            var small = Shrinking {
-                trial: trial.clone(),
-                best: trial.kept(),
-                wanted: REFUTED,
-                here: true
-            }
-            small.run(law)
-            block.store(DONE)
-        }) == DONE
+    let done = outcome == REFUTED && trial.outcome(true, SHRINKS, law) == DONE
     if !done {
         var small = Shrinking {
             trial: trial.clone(),
@@ -562,7 +621,7 @@ pub fn run(name: str, law: fn())
     let steps = block.add(STEPS).load()
     write_err("  the law `{name}` fails for random case {cases}, made smaller in {steps} steps\n")
     trial.fails(best, outcome, false, law)
-    if outcome == CRASHED { trial.outcome(false, || trial.play(known, law)) }
+    if outcome == CRASHED { trial.outcome(false, known, law) }
     thread_ptr().add(TEST_WORD).store(block.address())
     block.store(SHOWING)
     trial.play(known, law)

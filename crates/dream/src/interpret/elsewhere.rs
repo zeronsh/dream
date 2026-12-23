@@ -22,6 +22,7 @@ const NOT_ALLOWED: i64 = -13;
 const NOT_A_FOLDER: i64 = -20;
 const IS_A_FOLDER: i64 = -21;
 const INVALID: i64 = -22;
+const TOO_LONG: i64 = -36;
 const TOO_SMALL: i64 = -34;
 const SAME_ON_EVERY_SYSTEM: i32 = 34;
 const WALL: i64 = 0;
@@ -60,7 +61,8 @@ fn of_kind(kind: ErrorKind) -> i64 {
         ErrorKind::AlreadyExists => -17,
         ErrorKind::NotADirectory => NOT_A_FOLDER,
         ErrorKind::IsADirectory => IS_A_FOLDER,
-        ErrorKind::InvalidInput | ErrorKind::InvalidFilename => INVALID,
+        ErrorKind::InvalidFilename => TOO_LONG,
+        ErrorKind::InvalidInput => INVALID,
         ErrorKind::BrokenPipe => -32,
         ErrorKind::StorageFull => -28,
         ErrorKind::DirectoryNotEmpty => -39,

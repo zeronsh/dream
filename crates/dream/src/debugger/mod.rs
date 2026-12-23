@@ -112,6 +112,13 @@ impl Watcher for Observer<'_> {
         }
     }
 
+    #[cfg(windows)]
+    fn started_again(&mut self, pid: i32) {
+        if let Some(memory) = Memory::of(pid) {
+            self.breaks.set_all_again(&memory);
+        }
+    }
+
     fn crashed(&mut self, pid: i32, _signal: i32) {
         let Some(memory) = Memory::of(pid) else { return };
         let Some(tables) = self.tables() else { return };
