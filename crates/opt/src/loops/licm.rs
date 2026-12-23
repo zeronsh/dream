@@ -242,8 +242,7 @@ fn promote(f: &mut Function, n: &mut Nest, alias: &mut Alias, l: LoopId) -> bool
         if c.events.iter().any(moved) {
             continue;
         }
-        let reach = if n.valid.is_empty() { None } else { Scev::new(f, n).mapped(l, &c.addr, &c.addr, None, c.ty.bytes()) };
-        let Some(flow) = Flow::solve(f, n, alias, l, &shape, &c, reach) else { continue };
+        let Some(flow) = Flow::solve(f, n, alias, l, &shape, &c) else { continue };
         changed = true;
         apply(f, n, alias, l, &shape, &blocks, &c, &flow, &mut removed, &mut inserts, &mut repl);
     }
@@ -381,7 +380,7 @@ struct Flow {
 }
 
 impl Flow {
-    fn solve(f: &Function, n: &Nest, alias: &Alias, l: LoopId, shape: &LoopShape, c: &Cell, mapped: Option<Value>) -> Option<Flow> {
+    fn solve(f: &Function, n: &Nest, alias: &Alias, l: LoopId, shape: &LoopShape, c: &Cell) -> Option<Flow> {
         let blocks = &n.loops.loops[l].blocks;
         let base_depth = n.loops.loops[l].depth;
         let weight = |b: Block| {
@@ -390,33 +389,32 @@ impl Flow {
         };
         let has_store = c.events.iter().any(|e| matches!(e.2, Event::Store(_)));
         let me = Loc { addr: c.addr, size: Some(c.ty.bytes() as u64), root: c.root, alias: c.mem.alias, frozen: false, apart: c.mem.has(Mem::APART), kind: 0 };
-        let lasting = matches!(c.root, Root::Slot(_) | Root::Global(_)) || c.mem.has(Mem::DEREF) || alias.dereferenceable(f, &me);
+        let readable = alias.dereferenceable(f, &me);
+        let lasting = matches!(c.root, Root::Slot(_) | Root::Global(_)) || c.mem.has(Mem::DEREF) || readable;
         let mut gen_kill: FxHashMap<Block, (Option<bool>, bool)> = FxHashMap::default();
         let mut gain = 0.0;
         let mut guaranteed = false;
-        let mut poisoned = false;
         let narrow = c.ty.scalar() == Type::B1;
         let first = c.events.iter().filter(|e| e.0 == shape.header).min_by_key(|e| e.1);
         if narrow && !(matches!(first, Some((_, _, Event::Load(_)))) && !c.events.iter().any(|e| matches!(e.2, Event::Clobber { writes: true, .. }))) {
             return None;
         }
-        for &b in blocks {
+        'body: for &b in blocks {
             let must = n.cfg.dominates(b, shape.latch) && shape.exits.iter().all(|(x, _)| n.cfg.dominates(b, *x));
             for &i in &f.blocks[b].insts {
-                if must && !poisoned && c.events.iter().any(|e| e.0 == b && f.blocks[b].insts[e.1.min(f.blocks[b].insts.len() as u32 - 1) as usize] == i && matches!(e.2, Event::Load(_) | Event::Store(_))) && !matches!(f.insts[i].op, Inst::Load(.., m) if m.has(Mem::AHEAD)) {
+                if must && c.events.iter().any(|e| e.0 == b && f.blocks[b].insts[e.1.min(f.blocks[b].insts.len() as u32 - 1) as usize] == i && matches!(e.2, Event::Load(_) | Event::Store(_))) && !matches!(f.insts[i].op, Inst::Load(.., m) if m.has(Mem::AHEAD)) {
                     guaranteed = true;
+                    break 'body;
                 }
-                poisoned |= f.insts[i].op.may_trap() || matches!(f.insts[i].op, Inst::Call(..) | Inst::Syscall(_) | Inst::SwitchStack { .. });
+                if f.insts[i].op.may_trap() || matches!(f.insts[i].op, Inst::Call(..) | Inst::Syscall(_) | Inst::SwitchStack { .. }) {
+                    break 'body;
+                }
             }
-            poisoned |= matches!(f.blocks[b].term, Term::Invoke { .. }) || n.loops.of[b] != l;
+            if matches!(f.blocks[b].term, Term::Invoke { .. }) || n.loops.of[b] != l {
+                break;
+            }
         }
-        let owned = match c.root {
-            Root::Slot(_) => guaranteed || !alias.is_captured(c.root),
-            Root::Param(k) if f.sig.params[k as usize].has(Param::UNSHARED) => true,
-            Root::Param(_) if alias.exclusive(f, c.root) => guaranteed || alias.dereferenceable(f, &me) || mapped.is_some_and(|p| alias.root[p] == c.root),
-            _ => false,
-        };
-        if !guaranteed && (narrow || mapped.is_none() && !alias.dereferenceable(f, &me) && !c.mem.has(Mem::DEREF)) {
+        if !guaranteed && narrow {
             return None;
         }
         for &(b, k, e) in &c.events {
@@ -453,6 +451,16 @@ impl Flow {
         }
         let inside_loads = c.events.iter().any(|e| matches!(e.2, Event::Load(_)));
         if !has_store && !inside_loads {
+            return None;
+        }
+        let mapped = if guaranteed || readable || n.valid.is_empty() { None } else { Scev::new(f, n).mapped(l, &c.addr, &c.addr, None, c.ty.bytes()) };
+        let owned = match c.root {
+            Root::Slot(_) => guaranteed || !alias.is_captured(c.root),
+            Root::Param(k) if f.sig.params[k as usize].has(Param::UNSHARED) => true,
+            Root::Param(_) if alias.exclusive(f, c.root) => guaranteed || readable || mapped.is_some_and(|p| alias.root[p] == c.root),
+            _ => false,
+        };
+        if !guaranteed && mapped.is_none() && !readable && !c.mem.has(Mem::DEREF) {
             return None;
         }
         let dead_edge = |e: Block| shape.exits.iter().any(|x| x.1 == e && gen_kill.get(&x.0).is_some_and(|g| g.1));

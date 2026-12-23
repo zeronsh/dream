@@ -180,6 +180,7 @@ pub struct Trip {
 }
 
 type Range = (i128, i128);
+const MOST_FACTS: usize = 64;
 
 pub fn full(ty: Type, signed: bool) -> Range {
     let b = ty.scalar_bits();
@@ -196,6 +197,7 @@ pub struct Scev<'a> {
     exact: FxHashMap<(Value, bool), bool>,
     ranges: FxHashMap<(Value, bool), Range>,
     reasons: FxHashMap<(LoopId, bool, bool), Rc<Reasons>>,
+    known_at: FxHashMap<Block, Rc<Vec<Fact>>>,
     open: u32,
     only: Option<LoopId>,
     splitting: bool,
@@ -216,7 +218,7 @@ pub struct Small {
 
 impl<'a> Scev<'a> {
     pub fn new(f: &'a Function, n: &'a Nest) -> Scev<'a> {
-        Scev { f, n, memo: FxHashMap::default(), log: vec![], depth: 0, pending: 0, exact: FxHashMap::default(), ranges: FxHashMap::default(), reasons: FxHashMap::default(), open: 0, only: None, splitting: false, merging: 0, halving: false, small: None }
+        Scev { f, n, memo: FxHashMap::default(), log: vec![], depth: 0, pending: 0, exact: FxHashMap::default(), ranges: FxHashMap::default(), reasons: FxHashMap::default(), known_at: FxHashMap::default(), open: 0, only: None, splitting: false, merging: 0, halving: false, small: None }
     }
     pub fn focus(&mut self, l: LoopId) {
         self.memo.clear();
@@ -814,7 +816,7 @@ impl<'a> Scev<'a> {
         }
     }
     pub fn learn(&self, c: Value, truth: bool, out: &mut Vec<Fact>, depth: u32) {
-        if out.len() >= 64 || depth > 6 {
+        if out.len() >= MOST_FACTS || depth > 6 {
             return;
         }
         match self.f.def_inst(c) {
@@ -924,9 +926,11 @@ impl<'a> Scev<'a> {
             let mut r = self.range(arg, signed);
             self.merging -= 1;
             if self.f.as_iconst(arg).is_none() {
-                self.facts_at(p, &mut facts);
-                for x in &facts {
-                    if let Some((v, low, high)) = self.around(x, signed)
+                let known = self.known_at(p);
+                let room = MOST_FACTS.saturating_sub(facts.len());
+                for x in facts.iter().chain(known.iter().take(room)) {
+                    if self.speaks_of(x, arg)
+                        && let Some((v, low, high)) = self.around(x, signed)
                         && v == arg
                     {
                         let (low, high) = if signed { (low as i128, high as i128) } else { (low as u64 as i128, high as u64 as i128) };
@@ -937,6 +941,19 @@ impl<'a> Scev<'a> {
             out = Some(out.map_or(r, |o| (o.0.min(r.0), o.1.max(r.1))));
         }
         out.filter(|r| r.0 <= r.1)
+    }
+    fn known_at(&mut self, b: Block) -> Rc<Vec<Fact>> {
+        if let Some(k) = self.known_at.get(&b) {
+            return k.clone();
+        }
+        let mut out = vec![];
+        self.facts_at(b, &mut out);
+        let k = Rc::new(out);
+        self.known_at.insert(b, k.clone());
+        k
+    }
+    fn speaks_of(&self, x: &Fact, v: Value) -> bool {
+        x.a == v || matches!(self.f.def_inst(x.a), Some(Inst::Bin(BinOp::Add, y, _)) if y == v)
     }
     fn reasons(&mut self, l: LoopId, signed: bool) -> Rc<Reasons> {
         if let Some(r) = self.reasons.get(&(l, signed, self.splitting)) {
@@ -1031,7 +1048,7 @@ impl<'a> Scev<'a> {
         r
     }
     fn a_step_below(&mut self, l: LoopId, a: &Poly, b: &Poly, signed: bool) -> bool {
-        let step = b.sub(a).and_then(|d| d.as_const()).filter(|d| *d > 0);
+        let step = b.beyond(a).filter(|d| *d > 0);
         step.is_some_and(|d| self.prove(l, if signed { Cc::Sle } else { Cc::Ule }, &Poly::konst(d), b))
     }
     pub fn prove(&mut self, l: LoopId, cc: Cc, a: &Poly, b: &Poly) -> bool {
@@ -1041,10 +1058,10 @@ impl<'a> Scev<'a> {
         match cc {
             Cc::Eq => return a == b,
             Cc::Ne => {
-                let apart = a.sub(b);
-                if let Some(d) = apart.and_then(|d| d.as_const()) {
+                if let Some(d) = a.beyond(b) {
                     return d != 0;
                 }
+                let apart = a.sub(b);
                 let facts = self.entry_facts(l);
                 let direct = facts.iter().any(|x| {
                     if x.cc != Cc::Ne || self.f.ty(x.a).scalar_bits() != 64 {
@@ -1100,7 +1117,7 @@ impl<'a> Scev<'a> {
             for (p, q, es) in edges {
                 if *p == x {
                     next.push((*q, s || *es));
-                } else if *es && p.plus(1) == x {
+                } else if *es && x.beyond(p) == Some(1) {
                     next.push((*q, s));
                 } else if let (Some(pc), Some(xc)) = (p.as_const(), x.as_const()) {
                     if eval_cmp(if signed { Cc::Sle } else { Cc::Ule }, xc, pc) {
@@ -1109,7 +1126,7 @@ impl<'a> Scev<'a> {
                 }
             }
             for (from, reach, to, es) in spans {
-                if let Some(d) = x.sub(from).and_then(|d| d.as_const())
+                if let Some(d) = x.beyond(from)
                     && d >= 0
                     && d <= *reach + *es as i64
                 {
@@ -1306,7 +1323,7 @@ impl<'a> Scev<'a> {
         let n = self.n;
         let Some(shape) = n.shape[l].as_ref().filter(|_| !signed && top > half) else { return top };
         for &(_, _, count, size) in n.valid.iter().filter(|v| n.cfg.dominates(v.0, shape.pre)) {
-            if let Some(more) = p.sub(&self.poly(count)).and_then(|d| d.as_const()).filter(|d| *d >= 0) {
+            if let Some(more) = p.beyond(&self.poly(count)).filter(|d| *d >= 0) {
                 return half / size as i128 + more as i128;
             }
         }
