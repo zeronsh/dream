@@ -270,7 +270,7 @@ impl Coverage {
 
     pub fn run(&self, program: &Path, args: &[OsString], sources: &SourceMap, json: bool) -> Result<ExitCode, String> {
         let failed = |e: std::io::Error| format!("cannot measure what the tests cover: {e}");
-        let path = program.with_extension("points");
+        let path = program.with_extension(format!("points-{}", std::process::id()));
         let mut file = std::fs::File::options().read(true).write(true).create(true).truncate(true).open(&path).map_err(failed)?;
         std::fs::remove_file(&path).map_err(failed)?;
         file.set_len(self.points.bytes() as u64).map_err(failed)?;

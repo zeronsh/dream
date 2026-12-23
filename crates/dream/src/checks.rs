@@ -179,7 +179,7 @@ impl Counters {
 
     pub fn run(&self, program: &Path, args: &[OsString], sources: &SourceMap) -> Result<ExitCode, String> {
         let failed = |e: std::io::Error| format!("cannot count checks: {e}");
-        let path = program.with_extension("counts");
+        let path = program.with_extension(format!("counts-{}", std::process::id()));
         let mut file = std::fs::File::options().read(true).write(true).create(true).truncate(true).open(&path).map_err(failed)?;
         std::fs::remove_file(&path).map_err(failed)?;
         crate::process::give_file(&file, COUNTS_FILE).map_err(failed)?;
