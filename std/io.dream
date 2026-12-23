@@ -7,6 +7,7 @@ use std.rt.{exit, map_memory, unmap_memory, write_all, write_bytes}
 use std.room.Space
 use std.str.broken_part
 use std.string.String
+use std.memory.lasting
 use std.sync.{end_turn, take_turn}
 use std.traits.{Eq, Release}
 use std.wasm
@@ -162,6 +163,7 @@ impl Release for OsOut {
 @sealed
 pub struct SharedOut {
     lock: ptr<u32>
+    invariant lasting(lock, 1)
 }
 
 impl SharedOut {

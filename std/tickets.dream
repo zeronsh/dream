@@ -1,6 +1,7 @@
 use std.alloc.{give_bytes, take_bytes}
 use std.intrinsics.{atomic_cas, atomic_load, int_to_ptr, mut_slice_from_raw, size_of}
 use std.option.Option
+use std.memory.lasting
 use std.sync.{end_turn, take_turn}
 use std.thread.first_block
 
@@ -130,9 +131,15 @@ fn shelf(makes: bool) -> Option<usize> {
     Some(other)
 }
 
+fn turn_at(at: usize) -> ptr<u32>
+    ensures lasting(result, 1)
+{
+    int_to_ptr<u32>(at)
+}
+
 fn with_shelf<R>(makes: bool, f: once fn(mut Shelf) -> R) -> Option<R> {
     let at = shelf(makes)?
-    let turn = int_to_ptr<u32>(at)
+    let turn = turn_at(at)
     take_turn(turn)
     defer end_turn(turn)
     Some(int_to_ptr<Shelf>(at + TURN_BYTES).change(f))

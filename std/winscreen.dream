@@ -14,6 +14,7 @@ use std.screen.{
     Area, Board, Button, Choice, Clip, Cursor, Edit, Event, Held, Key, Menu, Phase, Pick, Place,
     Press, ScreenError, Size, State, Wish, take
 }
+use std.memory.lasting
 use std.sync.{end_turn, futex_wait, futex_wake, take_turn}
 use std.task.{inbox_of_loop, is_cancelled, now_nanos, rest, task_here}
 use std.thread.{mark_as_beside, start_beside}
@@ -354,8 +355,14 @@ pub fn new_desk() -> usize {
     at
 }
 
+fn turn_of(d: ptr<Desk>) -> ptr<u32>
+    ensures lasting(result, 1)
+{
+    addr_of(desk(d).turn)
+}
+
 fn locked<R>(d: ptr<Desk>, act: once fn(mut Desk) -> R) -> R {
-    let turn = addr_of(desk(d).turn)
+    let turn = turn_of(d)
     take_turn(turn)
     let result = d.change(|mut d| act(mut d))
     end_turn(turn)
@@ -369,7 +376,7 @@ fn change<R>(s: ptr<Sheet>, act: once fn(mut Pane) -> R) -> R {
 fn change_at<R>(at: usize, act: once fn(mut Pane) -> R) -> R {
     let s = sheet_at(at)
     let d = sheet(s).desk
-    let turn = addr_of(desk(d).turn)
+    let turn = turn_of(d)
     var sleeper = 0usize
     take_turn(turn)
     let result = s.change(|mut s| {
@@ -417,7 +424,7 @@ pub fn next(at: usize) -> Event
 {
     let s = sheet_at(at)
     let d = sheet(s).desk
-    let turn = addr_of(desk(d).turn)
+    let turn = turn_of(d)
     let waiting = addr_of(sheet(s).pane.waiting)
     loop {
         if is_cancelled() { fail Cancelled }
