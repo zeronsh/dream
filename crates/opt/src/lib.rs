@@ -21,6 +21,7 @@ pub mod laws;
 pub mod loops;
 pub mod members;
 pub mod memory;
+pub mod moves;
 pub mod nests;
 pub mod orders;
 pub mod pause;

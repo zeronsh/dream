@@ -13,11 +13,17 @@ enum Byte {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-struct Place {
+pub struct Place {
     base: Value,
     index: Value,
     scale: u32,
     at: i64,
+}
+
+impl Place {
+    pub fn beyond(self, by: i64) -> Place {
+        Place { at: self.at.wrapping_add(by), ..self }
+    }
 }
 
 struct Joined {
@@ -155,7 +161,7 @@ impl Tracer<'_> {
     }
 }
 
-fn place(f: &Function, mut p: Value, off: i32) -> Place {
+pub fn place(f: &Function, mut p: Value, off: i32) -> Place {
     let mut at = off as i64;
     let (mut index, mut scale) = (Value::NONE, 0);
     while let Some(Inst::Addr { base, index: i, scale: s, disp }) = f.def_inst(p) {
@@ -191,8 +197,7 @@ fn join(f: &Function, uses: &[u32], bytes: &[Byte]) -> Option<Joined> {
         if uses[f.insts[i].first.0 as usize] != 1 {
             return None;
         }
-        let mut here = place(f, p, off);
-        here.at = here.at.wrapping_add(k as i64);
+        let here = place(f, p, off).beyond(k as i64);
         places.push((here, i, k));
         several |= i != places[0].1;
         flags &= m.flags;
@@ -200,7 +205,7 @@ fn join(f: &Function, uses: &[u32], bytes: &[Byte]) -> Option<Joined> {
         alias = Some(alias.map_or(class, |a| if a == class { a } else { AliasId::NONE }));
     }
     let first = places[0].0;
-    let runs = |step: i64| places.iter().enumerate().all(|(n, p)| p.0 == Place { at: first.at.wrapping_add(step * n as i64), ..first });
+    let runs = |step: i64| places.iter().enumerate().all(|(n, p)| p.0 == first.beyond(step * n as i64));
     let swapped = match (runs(1), runs(-1)) {
         (true, _) => false,
         (_, true) => true,
