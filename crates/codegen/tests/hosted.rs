@@ -44,7 +44,7 @@ fn image(text: &str, form: Form, debug: bool, is_archive: bool) -> Vec<u8> {
         t.2 = Span::new(5, 6);
     }
     let libraries = libraries();
-    let needs = Needs { libraries: &libraries, search: &[], name: None };
+    let needs = Needs { libraries: &libraries, ..Needs::default() };
     let program = Program { target, module: &m, code: &code, sources: &sources, needs };
     if is_archive { link_archive(&program, &Pieces::new(&program, false), Options::default()) } else { link(&program, Options::default()) }.unwrap()
 }
