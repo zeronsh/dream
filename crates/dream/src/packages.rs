@@ -131,3 +131,18 @@ pub fn root_module(folder: &Path) -> Result<Option<PathBuf>, String> {
     let root = sources.join(&name).with_extension("dream");
     if root.is_file() { Ok(Some(root)) } else { Err(format!("the package `{name}` begins with the module `{name}`, but there is no {}", root.display())) }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::OFFICIAL;
+    use dream_base::content::Listing;
+
+    #[test]
+    fn packages_of_the_compiler_hold_the_digest_of_their_files() {
+        for o in OFFICIAL {
+            let mut listing = Listing::default();
+            o.files.iter().for_each(|(path, text)| listing.add(path, text));
+            assert_eq!(listing.digest(), o.digest, "{}", o.name);
+        }
+    }
+}

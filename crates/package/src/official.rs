@@ -1,4 +1,5 @@
 use crate::Version;
+use dream_base::sha256::Digest;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -7,6 +8,7 @@ pub struct Official {
     pub version: &'static str,
     pub moved: &'static [(&'static str, &'static str)],
     pub brings: &'static [(&'static str, &'static str)],
+    pub digest: Digest,
     pub files: &'static [(&'static str, &'static [u8])],
 }
 

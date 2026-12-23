@@ -1,5 +1,10 @@
+use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
+
+#[path = "../base/src/sha256.rs"]
+mod sha256;
+use sha256::{Digest, sha256};
 
 fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
     println!("cargo::rerun-if-changed={}", dir.display());
@@ -46,6 +51,16 @@ fn brought(folder: &Path, public: &str, out: &mut Vec<(String, String)>) {
     }
 }
 
+fn digest(files: &BTreeMap<String, PathBuf>) -> Digest {
+    let mut listing = String::new();
+    for (relative, file) in files {
+        let text = std::fs::read(file).unwrap();
+        sha256(&text).iter().for_each(|b| write!(listing, "{b:02x}").unwrap());
+        writeln!(listing, " {} {relative}", text.len()).unwrap();
+    }
+    sha256(listing.as_bytes())
+}
+
 fn official(packages: &Path) -> String {
     println!("cargo::rerun-if-changed={}", packages.display());
     let mut folders: Vec<PathBuf> = std::fs::read_dir(packages).unwrap().map(|e| e.unwrap().path()).filter(|p| p.join("dream.toml").is_file()).collect();
@@ -59,11 +74,11 @@ fn official(packages: &Path) -> String {
         let public = description.lines().find_map(|l| l.strip_prefix("public = [")).map_or(vec![of("name")], |l| l.trim_end_matches(']').split(',').map(|m| m.trim().trim_matches('"').to_owned()).collect());
         let mut brings = vec![];
         public.iter().for_each(|m| brought(&folder, m, &mut brings));
-        writeln!(table, "Official {{ name: {:?}, version: {:?}, moved: &{moved:?}, brings: &{brings:?}, files: &[", of("name"), of("version")).unwrap();
         let mut files = vec![];
         all_below(&folder, &mut files);
-        for file in files {
-            let relative = file.strip_prefix(&folder).unwrap().to_str().unwrap().replace('\\', "/");
+        let files: BTreeMap<String, PathBuf> = files.into_iter().map(|f| (f.strip_prefix(&folder).unwrap().to_str().unwrap().replace('\\', "/"), f)).collect();
+        writeln!(table, "Official {{ name: {:?}, version: {:?}, moved: &{moved:?}, brings: &{brings:?}, digest: {:?}, files: &[", of("name"), of("version"), digest(&files)).unwrap();
+        for (relative, file) in files {
             writeln!(table, "({relative:?}, include_bytes!({file:?})),").unwrap();
         }
         table += "] },\n";
@@ -73,6 +88,7 @@ fn official(packages: &Path) -> String {
 
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
+    println!("cargo::rerun-if-changed=../base/src/sha256.rs");
     if std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "linux" || os == "freebsd") {
         println!("cargo::rustc-link-arg-bins=-no-pie");
     }

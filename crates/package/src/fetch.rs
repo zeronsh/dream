@@ -65,6 +65,11 @@ impl Fetcher {
                         return Err(format!("this compiler comes with {name} {has}, the program asks for {version}: `dream update {name}` takes {has}{older}"));
                     }
                 }
+                if held.is_none()
+                    && let Some(kept) = self.store().open(o.digest)?
+                {
+                    return Ok(Content::Kept(Arc::new(kept)));
+                }
                 o.content()
             }
             Source::Git { address, commit, folder } => {
