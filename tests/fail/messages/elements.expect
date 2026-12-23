@@ -64,7 +64,7 @@ error[E0700]: cannot prove what `keeps` requires
    = missing: `b.sizes[0] >= 0`, which `good(b)` asks for
    = counterexample, as far as is known here: b.sizes[0] = -1
    = missing: `b.sizes[i] < 100` for every `i` in `0..3`, which `good(b)` asks for
-   = counterexample, as far as is known here: b.sizes[i] = 100, i = 1
+   = counterexample, as far as is known here: b.sizes[i] = 100, i = 0
 
 error[E0704]: cannot prove this law
   --> tests/fail/messages/elements.dream:46:5

@@ -49,7 +49,7 @@ error[E0710]: cannot prove the `invariant` of the `Page` changed by the function
 44 | fn drop_last(mut p: Page) { p.items.pop() }
    |                           ^^^^^^^^^^^^^^^^^
    = missing: `p.count == p.items.len`
-   = counterexample, as far as is known here: p.count = 2, p.items.len = 1
+   = counterexample, as far as is known here: p.count = 1, p.items.len = 0
 
 error[E0710]: cannot prove the `invariant` of the `Tree` changed by the function that ends here
   --> tests/fail/messages/fields.dream:48:1
