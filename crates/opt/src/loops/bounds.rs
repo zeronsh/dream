@@ -5,7 +5,7 @@ use super::known::Known;
 use super::licm::finite;
 use super::poly::Poly;
 use super::scev::*;
-use super::unroll::{factor, follow, replicate};
+use super::unroll::{factor, few_turns, follow, replicate};
 use crate::clone::Cloner;
 use dream_base::{FxHashSet, Span};
 use dream_ir::cfg::LoopId;
@@ -198,7 +198,7 @@ pub fn split(f: &mut Function, known: &mut Known, skip: &mut FxHashSet<Block>, c
             let Some((_, trip)) = &v.trip else { continue };
             let searches = shape.exits.len() > 1 && size > SEARCH_SIZE;
             let copies = if v.items.len() == gain && !v.barrier && !searches { factor(f, &n, l, &v.items.iter().map(|x| x.inst).collect::<Vec<_>>(), cpu) } else { 1 };
-            if gain == 0 && copies == 1 || trip.known.is_some_and(|k| k < 8.max(3 * copies as u64)) {
+            if gain == 0 && (copies == 1 || few_turns(f, &n, &mut s, l).is_some()) || trip.known.is_some_and(|k| k < 8.max(3 * copies as u64)) {
                 continue;
             }
             work.push((l, v, copies));

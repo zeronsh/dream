@@ -1929,7 +1929,18 @@ impl Simplifier<'_> {
         }
         let displaced = |k: u64| i32::try_from((k as i64).checked_mul(scale as i64)?.checked_add(disp as i64)?).ok();
         match self.def(index) {
-            Inst::Bin(BinOp::Add, x, c) => Some(make(self, base, x, scale, displaced(self.k(c)?)?)),
+            Inst::Bin(BinOp::Add, x, y) => {
+                if let Some(c) = self.k(y) {
+                    return Some(make(self, base, x, scale, displaced(c)?));
+                }
+                self.single(index).then_some(())?;
+                let (x, z, d) = [(x, y), (y, x)].into_iter().find_map(|(x, y)| match self.def(y) {
+                    Inst::Bin(BinOp::Add, z, c) => Some((x, z, displaced(self.k(c)?)?)),
+                    _ => None,
+                })?;
+                let sum = self.bin(BinOp::Add, x, z);
+                Some(make(self, base, sum, scale, d))
+            }
             Inst::Bin(BinOp::Or, x, c) => {
                 let c = self.k(c)?;
                 (self.fact(x).possible() & c == 0).then_some(())?;

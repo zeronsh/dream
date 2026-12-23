@@ -1,0 +1,58 @@
+func @down(v0: ptr readonly nonnull, v1: ptr noalias nonnull) export {
+  alias a0 domain 0 class 4
+  alias a1 domain 1 class 0 in a0
+  alias a2 domain 0 owned
+  alias a3 domain 1 class 1 in a2
+  alias a4 domain 0 class 2 owned
+b0:
+  v2 = iconst.i64 64
+  v3 = iconst.i64 0
+  v4 = iconst.i64 16
+  v5 = iconst.i64 4
+  v6 = iconst.i64 1
+  v7 = iconst.i64 -1
+  valid v0, v2 * 4
+  valid v1, v2 * 4
+  jump b2(v3)
+b2(v36: i64):
+  v10 = shl v36, v5
+  v11 = addr v0 + v36 * 64 + 0
+  v12 = load.i32 v11 + 0 align 4 alias a1
+  v13 = addr v1 + v36 * 64 + 0
+  store v12, v13 + 0 align 4 plain alias a3
+  jump b4(v6)
+b4(v35: i64):
+  v16 = add v10, v35
+  v17 = addr v0 + v16 * 4 + 0
+  v18 = load.i32 v17 + 0 align 4 alias a1
+  v32 = cmp.ne v35, v3
+  br v32, b11, b8(v35)
+b6(v33: i64):
+  v21 = add v10, v33
+  v22 = addr v1 + v21 * 4 + 0
+  v23 = load.i32 v22 + -4 align 4 alias a4
+  v24 = cmp.slt v18, v23
+  br v24, b7, b12(v33)
+b7:
+  store v23, v22 + 0 align 4 plain alias a3
+  v25 = add v33, v7
+  v20 = cmp.ne v25, v3
+  br v20, b6(v25), b12(v25)
+b8(v34: i64):
+  v26 = add v10, v34
+  v27 = addr v1 + v26 * 4 + 0
+  store v18, v27 + 0 align 4 plain alias a3
+  v28 = add v35, v6
+  v15 = cmp.ult v28, v4
+  br v15, b4(v28), b9
+b9:
+  v29 = add v36, v6
+  v9 = cmp.ult v29, v5
+  br v9, b2(v29), b10
+b10:
+  ret
+b11:
+  jump b6(v35)
+b12(v37: i64):
+  jump b8(v37)
+}

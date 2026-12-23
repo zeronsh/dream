@@ -12,8 +12,8 @@ const FULL_VECTOR_SIZE: usize = 256;
 const FULL_CALL_SIZE: usize = 48;
 const FULL_NEST_SIZE: usize = 480;
 const MAX_COPIES: u64 = 64;
-const MOST_TURNS: u64 = 8;
-const MOST_TURNS_SIZE: usize = 80;
+const MOST_TURNS: u64 = 16;
+const MOST_TURNS_SIZE: usize = 112;
 const LOOP_WEIGHT: usize = 2;
 const SMALL_TURN: usize = 16;
 const BRANCHING_TURN: usize = 16;
@@ -227,6 +227,17 @@ fn is_plain(f: &Function, blocks: &[Block]) -> bool {
     blocks.iter().all(|b| matches!(f.blocks[*b].term, Term::Jump(_) | Term::Br { .. }) && f.blocks[*b].insts.iter().all(suits))
 }
 
+pub fn few_turns(f: &Function, n: &Nest, s: &mut Scev, l: LoopId) -> Option<(Block, usize)> {
+    let shape = n.shape[l].as_ref()?;
+    let blocks = &n.loops.loops[l].blocks;
+    let size: usize = blocks.iter().flat_map(|b| &f.blocks[*b].insts).map(|i| weight(f, *i)).sum();
+    if size * 2 > MOST_TURNS_SIZE || !is_plain(f, blocks) {
+        return None;
+    }
+    let turns = shape.exits.iter().filter_map(|e| Some((e.0, s.most_turns(l, e.0, MOST_TURNS)? as usize)));
+    turns.min_by_key(|t| t.1).filter(|(_, k)| (2..=MOST_TURNS as usize).contains(k) && size * *k <= MOST_TURNS_SIZE)
+}
+
 fn full_within(f: &mut Function, known: &mut Known, wanted: impl Fn(Block) -> bool, may_be_short: impl Fn(Block) -> bool, plain: usize) -> bool {
     super::canon::simplify(f, known);
     let n = known.nest(f);
@@ -247,10 +258,8 @@ fn full_within(f: &mut Function, known: &mut Known, wanted: impl Fn(Block) -> bo
             s.focus(l);
             let trips = shape.exits.iter().filter_map(|e| Some((e.0, s.exit_trip(l, e.0)?.known?)));
             let Some((at, k)) = trips.min_by_key(|t| t.1) else {
-                if size * 2 <= MOST_TURNS_SIZE && may_be_short(shape.header) && !is_rare && is_plain(f, &n.loops.loops[l].blocks) {
-                    let turns = shape.exits.iter().filter_map(|e| Some((e.0, s.most_turns(l, e.0, MOST_TURNS)?)));
-                    let few = turns.min_by_key(|t| t.1).filter(|(_, k)| (2..=MOST_TURNS).contains(k) && size * *k as usize <= MOST_TURNS_SIZE);
-                    work.extend(few.map(|(at, k)| (l, at, k as usize, false)));
+                if may_be_short(shape.header) && !is_rare {
+                    work.extend(few_turns(f, &n, &mut s, l).map(|(at, k)| (l, at, k, false)));
                 }
                 continue;
             };

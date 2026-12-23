@@ -644,7 +644,10 @@ impl<'a> Scev<'a> {
             return None;
         }
         let Some(Inst::Cmp(cc, x, y)) = self.f.def_inst(cond) else { return None };
-        let cc = if stay { cc } else { cc.negate() };
+        let cc = match if stay { cc } else { cc.negate() } {
+            Cc::Ne if self.f.as_iconst(y) == Some(0) => Cc::Ugt,
+            cc => cc,
+        };
         let (cc, x, y) = if matches!(cc, Cc::Ugt | Cc::Uge | Cc::Sgt | Cc::Sge) { (cc.swap(), y, x) } else { (cc, x, y) };
         let (signed, equal) = match cc {
             Cc::Ult => (false, 0),
