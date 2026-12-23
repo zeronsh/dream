@@ -103,6 +103,9 @@ def fingerprint(who, commands, source, extra):
         h.update(path.read_bytes())
     mark = TOOLS / {"clang": "llvm"}.get(who, who) / "version"
     h.update(DREAM.read_bytes() if who == "dream" else mark.read_bytes())
+    if who == "dream" and "DREAM_STD" in os.environ:
+        for path in sorted(pathlib.Path(os.environ["DREAM_STD"]).glob("*.dream")):
+            h.update(path.read_bytes())
     return h.hexdigest()
 
 

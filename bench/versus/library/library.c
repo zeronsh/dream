@@ -215,6 +215,8 @@ static int texts(const char *what, u64 *sum) {
     return 1;
 }
 
+static u64 smaller(const char *what, size_t size) { return printf("%s_size %.3f kB\n", what, (double)size / 1e3) > 0; }
+
 static int codecs(const char *what, u64 *sum) {
     Text t = load(!strcmp(what, "gunzip") ? "words.gz" : !strcmp(what, "unzstd") ? "words.zst" : "words.txt");
     size_t room = t.len < 16000000 ? 17000000 : t.len * 3 / 2, got = 0;
@@ -224,8 +226,8 @@ static int codecs(const char *what, u64 *sum) {
         libdeflate_gzip_decompress(libdeflate_alloc_decompressor(), t.at, t.len, out, room, &got);
         *sum = got;
     } else if (!strcmp(what, "unzstd")) *sum = ZSTD_decompress(out, room, t.at, t.len);
-    else if (!strcmp(what, "gzip")) *sum = libdeflate_gzip_compress(libdeflate_alloc_compressor(6), t.at, t.len, out, room) < t.len;
-    else if (!strcmp(what, "zstd")) *sum = ZSTD_compress(out, room, t.at, t.len, 3) < t.len;
+    else if (!strcmp(what, "gzip")) *sum = smaller(what, libdeflate_gzip_compress(libdeflate_alloc_compressor(6), t.at, t.len, out, room));
+    else if (!strcmp(what, "zstd")) *sum = smaller(what, ZSTD_compress(out, room, t.at, t.len, 3));
     else if (!strcmp(what, "crc32")) for (int i = 0; i < 10; i++) *sum = *sum * 31 + libdeflate_crc32(0, t.at + i, t.len - (size_t)i);
     else if (!strcmp(what, "hash")) {
         for (int i = 0; i < 10; i++) *sum ^= XXH3_64bits_withSeed(t.at + i, t.len - (size_t)i, (u64)i);

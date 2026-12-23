@@ -1,7 +1,7 @@
 use std.btree.BTree
 use std.checksum.{crc32, from_base64, to_base64}
 use std.digest.{HashKind, Hasher}
-use std.gzip.gunzip
+use std.gzip.{gunzip, gzip}
 use std.hash.hash_of
 use std.time.Instant
 use std.zstd.unzstd
@@ -74,8 +74,15 @@ fn texts(what: str, folder: str, mut from: Instant) -> u64
     sum
 }
 
+fn smaller(what: str, size: usize) -> u64
+    needs Out
+{
+    Out.println("{what}_size {size as f64 / 1e3:.3} kB")
+    1
+}
+
 fn codecs(what: str, folder: str, mut from: Instant) -> u64
-    needs Alloc, Clock, Fs
+    needs Alloc, Clock, Fs, Out
     fails IoError
 {
     let bytes = read(folder, match what {
@@ -87,6 +94,7 @@ fn codecs(what: str, folder: str, mut from: Instant) -> u64
     match what {
         "gunzip" => (gunzip(bytes) catch { _ => [] }).len as u64
         "unzstd" => (unzstd(bytes) catch { _ => [] }).len as u64
+        "gzip" => smaller(what, gzip(bytes).len)
         "crc32" => {
             var sum = 0u64
             for i in 0..10usize { sum = sum *% 31 +% crc32(bytes[min(i, bytes.len)..]) as u64 }
@@ -216,11 +224,11 @@ fn main(args: [str])
     fails IoError
 {
     let what = args.at(1) else { "" }
-    if what == "gzip" || what == "zstd" { return }
+    if what == "zstd" { return }
     let folder = args.at(2) else { "." }
     var from = Clock.now()
     let sum = match what {
-        "gunzip" | "unzstd" | "crc32" | "sha256" | "hash" | "to_base64" | "from_base64" =>
+        "gunzip" | "unzstd" | "gzip" | "crc32" | "sha256" | "hash" | "to_base64" | "from_base64" =>
             codecs(what, folder, mut from)?
         _ => if what.starts_with("sort") {
             sorts(what, folder, mut from)?

@@ -1,0 +1,715 @@
+use std.alloc.{Alloc, Arena}
+use std.gzip.{gunzip, gzip}
+use std.rand.{Rand, Random}
+use std.traits.{max, min}
+use std.vec.Vec
+
+const WINDOW: usize = 32768
+const HEADS: usize = 65536
+const PART: usize = 4096
+const COSTS: usize = 8192
+const LEAD: usize = 9
+const LONGEST: usize = 258
+const END: usize = 256
+const NONE: usize = 31
+const BLOCK: usize = 300000
+const LEAST_BLOCK: usize = 5000
+const KINDS: usize = 10
+const LOOK: u32 = 512
+const LITERAL_BITS: u32 = 14
+const DEAR: u64 = 1 << 56
+const ORDER: [u8; 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
+
+fn length_symbols() -> [u8; 259] {
+    var all = [0u8; 259]
+    for len in 3..259usize {
+        let x = len as u32 - 3
+        all[len] = if len == 258 {
+            28
+        } else if x < 8 {
+            x as u8
+        } else {
+            let bits = 29 - x.leading_zeros()
+            (bits * 4 + (x >> bits)) as u8
+        }
+    }
+    all
+}
+
+const LENGTH_SYMBOLS: [u8; 259] = comptime length_symbols()
+
+@inline
+fn distance_symbol(distance: usize) -> (usize, u32) {
+    let odd = distance as u32 *% 2 -% 1
+    let bits = 31 -% odd.leading_zeros()
+    let symbol = max(bits *% 2 +% (odd >> (bits -% 1 & 31) & 1), 2) - 2
+    (symbol as usize, max(symbol >> 1, 1) - 1)
+}
+
+@inline
+fn length_symbol(len: usize) -> (usize, u32) {
+    let symbol = LENGTH_SYMBOLS[len & 255 | len & 256] as usize
+    (symbol, if symbol < 8 || symbol == 28 { 0 } else { symbol as u32 / 4 - 1 })
+}
+
+struct Counts {
+    first: [u32; 288] = [0; 288]
+    far: [u32; 32] = [0; 32]
+}
+
+impl Counts {
+    fn add(mut self, other: Counts) {
+        for i in 0..288usize { self.first[i] +%= other.first[i] }
+        for i in 0..32usize { self.far[i] +%= other.far[i] }
+    }
+
+    fn fade(mut self, other: Counts) {
+        for i in 0..288usize { self.first[i] = (self.first[i] >> 1) +% other.first[i] }
+        for i in 0..32usize { self.far[i] = (self.far[i] >> 1) +% other.far[i] }
+    }
+}
+
+@inline
+fn log(x: u32) -> u64 {
+    let bits = 31 -% (x | 1).leading_zeros()
+    (bits as u64) << 8 | ((x as u64) << 8 >> (bits & 31)) & 255
+}
+
+@inline
+fn price(whole: u64, n: u32, extra: u32) -> u64 {
+    min(max(whole -% log(n *% 4 +% 2), 256), 14 << 8) +% ((extra as u64) << 8) << 32
+}
+
+struct Prices {
+    literals: [u64; 256] = [0; 256]
+    lengths: [u64; 260] = [0; 260]
+    far: [u64; 32] = [0; 32]
+}
+
+impl Prices {
+    fn set(mut self, counts: Counts) {
+        var (all, copies) = (0u32, 0u32)
+        for n in counts.first { all +%= n }
+        for n in counts.far { copies +%= n }
+        let whole = log(all *% 4 +% 4)
+        for i in 0..256usize {
+            self.literals[i] = price(whole, counts.first[i], 0) | 1 << 16 | i as u64
+        }
+        for i in 0..4usize { self.lengths[i] = DEAR }
+        for len in 3..259usize {
+            let (symbol, extra) = length_symbol(len)
+            self.lengths[len + 1] =
+                price(whole, counts.first[(END + 1 + symbol) % 288], extra) | (len as u64) << 16
+        }
+        let whole_far = log(copies *% 4 +% 4)
+        for i in 0..30usize {
+            self.far[i] = price(whole_far, counts.far[i], max(i as u32 / 2, 1) - 1)
+        }
+    }
+}
+
+struct Planner {
+    heads: Vec<u32>
+    backs: Vec<u16>
+    costs: Vec<u64>
+    steps: Vec<u32>
+    prices: Prices = Prices {}
+    invariant heads.len == HEADS && backs.len == PART && costs.len == COSTS && steps.len == PART
+}
+
+impl Planner {
+    fn link(mut self, text: [u8], from: usize, n: usize)
+        requires n <= PART && 8 <= text.len && from <= text.len - 8 && n <= text.len - 8 - from
+        requires LEAD <= from
+    {
+        for i in 0..n {
+            let at = from + i
+            let place = ((text.read<u64>(at) << 24) *% 0x9e37_79b1_85eb_ca87 >> 48) as usize
+            let back = (at as u32 -% self.heads[place & (HEADS - 1)]) as usize
+            self.heads[place & (HEADS - 1)] = at as u32
+            self.backs[i] = if back -% 1 < min(WINDOW, at - 8) { back as u16 } else { 1 }
+        }
+    }
+
+    fn plan(mut self, text: [u8], from: usize, first: usize, n: usize)
+        requires n <= PART && 8 <= text.len && from <= text.len - 8 && n <= text.len - 8 - from
+        requires LEAD <= from && first <= n
+    {
+        for i in n..n + LONGEST + 2 { self.costs[i + 1] = 0 }
+        var (held, price, rest) = (0u64, 0u64, 0u64)
+        var i = n
+        while i > first
+            invariant i <= n
+        {
+            i -= 1
+            let at = from + i
+            let back = min(self.backs[i] as usize, at - 8)
+            let bytes = text.read<u64>(at)
+            let ahead = (text.read<u64>(at - back) ^ bytes).trailing_zeros() as u64 >> 3
+            let behind =
+                (text.read<u64>(at - back - 8) ^ text.read<u64>(at - 8)).leading_zeros() as u64 >> 3
+            let found = ahead << 16 | behind
+            held = if held & 0xffff != 0 { held +% 0xffff } else { 0 }
+            let own = self.prices.far[distance_symbol(back).0 & 31] | back as u64
+            price = if held < found { own } else { price }
+            held = if held < found { found } else { held }
+            if held >> 16 == 8 {
+                let back = min(max(price as usize & 0xffff, 1), at - 8)
+                let len = alike(text, at - back, at, min(text.len - at, LONGEST))
+                held = (len as u64) << 16 | agree(text, at - back, at, i - first) as u64
+            }
+            let len = min(held >> 16, LONGEST as u64) as usize
+            let whole = self.costs[i + len + 1] +% self.prices.lengths[len + 1]
+            let less = self.costs[i + len] +% self.prices.lengths[len]
+            let copied = min(whole, less) +% price
+            let best = min(copied, rest +% self.prices.literals[bytes as usize & 255])
+            rest = best & 0xffff_ffff_0000_0000
+            self.costs[i + 1] = rest
+            self.steps[i] = best as u32
+        }
+    }
+}
+
+@inline
+fn alike(data: [u8], from: usize, at: usize, room: usize) -> usize
+    requires from <= at && at < data.len
+    requires room <= data.len - at
+{
+    var len = 0usize
+    while room >= 8 && len <= room - 8 {
+        let other = data.read<u64>(from + len) ^ data.read<u64>(at + len)
+        if other != 0 { return len + (other.trailing_zeros() >> 3) as usize }
+        len += 8
+    }
+    while len < room && data[from + len] == data[at + len] { len += 1 }
+    len
+}
+
+fn agree(data: [u8], from: usize, at: usize, room: usize) -> usize
+    requires from <= at && at <= data.len
+{
+    let most = min(room, from)
+    var len = 0usize
+    while most >= 8 && len <= most - 8 {
+        let other = data.read<u64>(from - len - 8) ^ data.read<u64>(at - len - 8)
+        if other != 0 { return len + (other.leading_zeros() >> 3) as usize }
+        len += 8
+    }
+    while len < most && data[from - len - 1] == data[at - len - 1] { len += 1 }
+    len
+}
+
+struct Seen {
+    fresh: [u32; KINDS] = [0; KINDS]
+    all: [u32; KINDS] = [0; KINDS]
+    fresh_count: u32 = 0
+    all_count: u32 = 0
+}
+
+impl Seen {
+    fn see(mut self, counts: Counts) {
+        for i in 0..256usize {
+            self.fresh[(i >> 5 & 6 | i & 1) % KINDS] +%= counts.first[i]
+            self.fresh_count +%= counts.first[i]
+        }
+        for i in 257..288usize {
+            self.fresh[if i < 263 { 8 } else { 9 }] +%= counts.first[i]
+            self.fresh_count +%= counts.first[i]
+        }
+    }
+
+    fn turns(mut self, len: usize) -> bool {
+        var turns = false
+        if self.all_count > 0 {
+            var apart = 0u64
+            for i in 0..KINDS {
+                let now = self.fresh[i] as u64 *% self.all_count as u64
+                let before = self.all[i] as u64 *% self.fresh_count as u64
+                apart +%= if now > before { now -% before } else { before -% now }
+            }
+            let both = self.all_count as u64 +% self.fresh_count as u64
+            var most = self.fresh_count as u64 *% 200 / LOOK as u64 *% self.all_count as u64
+            if len < 10000 && both < 8192 { most +%= most / 8192 *% (8192 -% both) }
+            turns = apart +% (len / 4096) as u64 *% self.all_count as u64 >= most
+        }
+        for i in 0..KINDS {
+            self.all[i] +%= self.fresh[i]
+            self.fresh[i] = 0
+        }
+        self.all_count +%= self.fresh_count
+        self.fresh_count = 0
+        turns
+    }
+}
+
+struct Codes<const N: usize> {
+    lens: [u8; N] = [0; N]
+    codes: [u16; N] = [0; N]
+}
+
+impl<const N: usize> Codes<N> {
+    fn new(counts: [u32; N], longest: u32) -> Codes<N>
+        requires 2 <= N && N <= 288
+        requires 4 <= longest && longest <= 15
+    {
+        var made = Codes<N> {}
+        var keys = [0u64; N]
+        var n = 0usize
+        for i in 0..N {
+            if counts[i] != 0 && n < N {
+                keys[n] = (counts[i] as u64) << 16 | i as u64
+                n += 1
+            }
+        }
+        if n < 2 {
+            let only = if n == 1 { keys[0] as usize & 0xffff } else { 0 }
+            made.lens[0] = 1
+            made.lens[if only == 0 { 1 } else { only % N }] = 1
+            made.number()
+            return made
+        }
+        keys[..n].sort_unstable()
+        let used = lengths(keys[..n], longest)
+        var next = 0usize
+        for len in (1..16usize).rev() {
+            for _ in 0..used[len] {
+                if next < n {
+                    made.lens[(keys[next] & 0xffff) as usize % N] = len as u8
+                    next += 1
+                }
+            }
+        }
+        made.number()
+        made
+    }
+
+    fn number(mut self) {
+        var used = [0u32; 16]
+        for len in self.lens { used[len as usize & 15] +%= 1 }
+        used[0] = 0
+        var next = [0u32; 16]
+        for len in 1..16usize { next[len] = next[len - 1] +% used[len - 1] << 1 }
+        for i in 0..N {
+            let len = self.lens[i] as usize & 15
+            if len == 0 { continue }
+            self.codes[i] = (next[len].reverse_bits() >> (32 -% len as u32 & 31)) as u16
+            next[len] +%= 1
+        }
+    }
+
+    fn cost(self, counts: [u32; N]) -> u64 {
+        var bits = 0u64
+        for i in 0..N { bits +%= counts[i] as u64 *% self.lens[i] as u64 }
+        bits
+    }
+}
+
+fn lengths(keys: [u64], longest: u32) -> [u32; 17]
+    requires 2 <= keys.len && keys.len <= 288
+    requires 4 <= longest && longest <= 15
+{
+    var sums = [0u64; 288]
+    var above = [0u16; 288]
+    let joints = keys.len - 1
+    var (leaf, joint) = (0usize, 0usize)
+    for made in 0..joints {
+        var sum = 0u64
+        for _ in 0..2 {
+            if leaf < keys.len && (joint >= made || keys[leaf] >> 16 <= sums[joint % 288]) {
+                sum +%= keys[leaf] >> 16
+                leaf += 1
+            } else {
+                sum +%= sums[joint % 288]
+                above[joint % 288] = made as u16
+                joint += 1
+            }
+        }
+        sums[made] = sum
+    }
+    var used = [0u32; 17]
+    used[1] = 2
+    var deep = [0u8; 288]
+    for i in (0..joints - 1).rev() {
+        let depth = deep[above[i] as usize % 288] +% 1
+        deep[i] = depth
+        var at = depth as usize
+        if at >= longest as usize {
+            at = longest as usize - 1
+            while at > 1 && used[at] == 0 { at -= 1 }
+        }
+        used[at & 15] -%= 1
+        used[(at & 15) + 1] +%= 2
+    }
+    used
+}
+
+struct Bits {
+    held: u64 = 0
+    count: u32 = 0
+    at: usize
+}
+
+impl Bits {
+    @inline
+    fn put(mut self, value: u64, n: u32) {
+        self.held |= value << (self.count & 63)
+        self.count +%= n
+    }
+
+    @inline
+    fn flush(mut self, mut out: [u8]) {
+        if out.len < 8 || self.at > out.len - 8 { return }
+        out.write<u64>(self.at, self.held)
+        self.at += (self.count >> 3) as usize & 7
+        self.held >>= self.count & 56
+        self.count &= 7
+    }
+
+    fn to_byte(mut self, mut out: [u8]) {
+        self.count = (self.count + 7) & 120
+        self.flush(mut out)
+    }
+}
+
+fn fixed_codes() -> Codes<288> {
+    var made = Codes<288> {}
+    for i in 0..288usize {
+        made.lens[i] = if i < 144 { 8 } else if i < 256 { 9 } else if i < 280 { 7 } else { 8 }
+    }
+    made.number()
+    made
+}
+
+const FIXED: Codes<288> = comptime fixed_codes()
+
+fn extra_bits(counts: [u32; 288], distances: [u32; 32]) -> u64 {
+    var bits = 0u64
+    for i in 265..285usize { bits +%= counts[i] as u64 *% ((i as u64 - 261) / 4) }
+    for i in 4..30usize { bits +%= distances[i] as u64 *% (i as u64 / 2 - 1) }
+    bits
+}
+
+struct Head {
+    items: Vec<u16>
+    counts: [u32; 19] = [0; 19]
+}
+
+fn packed_lengths(lens: [u8]) -> Head
+    needs Alloc
+{
+    var head = Head { items: [] }
+    var at = 0usize
+    while at < lens.len {
+        let len = lens[at] as usize % 16
+        var run = 1usize
+        while at + run < lens.len && lens[at + run] as usize == len { run += 1 }
+        at += run
+        if len != 0 {
+            head.items.push(len as u16)
+            head.counts[len] += 1
+            run -= 1
+        }
+        while run >= 3 {
+            let n = min(run, if len != 0 { 6 } else { 138 })
+            let (symbol, more) = if len != 0 {
+                (16usize, n - 3)
+            } else if n < 11 {
+                (17, n - 3)
+            } else {
+                (18, n - 11)
+            }
+            head.items.push((more << 5 | symbol) as u16)
+            head.counts[symbol] += 1
+            run -= n
+        }
+        for _ in 0..run {
+            head.items.push(len as u16)
+            head.counts[len] += 1
+        }
+    }
+    head
+}
+
+struct Block {
+    steps: Vec<u32>
+    counts: Counts = Counts {}
+    seen: Seen = Seen {}
+}
+
+fn table_of(codes: Codes<288>) -> [u32; 516] {
+    var all = [0u32; 516]
+    for i in 0..256usize { all[i] = (codes.codes[i] as u32) << 8 | codes.lens[i] as u32 }
+    for len in 3..259usize {
+        let (symbol, extra) = length_symbol(len)
+        let place = (END + 1 + symbol) % 288
+        let more = (len as u32 - 3) & ((1u32 << (extra & 7)) - 1)
+        let bits = codes.lens[place] as u32
+        all[END + len] = (codes.codes[place] as u32 | more << (bits & 15)) << 8 | bits +% extra
+    }
+    all
+}
+
+@inline
+fn place_of(step: u32) -> usize {
+    let len = (step >> 16) as usize
+    if len == 1 { step as usize & 255 } else { END + min(len, LONGEST) }
+}
+
+impl Block {
+    fn write(mut self, text: [u8], last: bool, mut bits: Bits, mut out: Vec<u8>)
+        needs Alloc
+    {
+        self.counts.first[END] = 1
+        self.counts.far[NONE] = 0
+        let codes = Codes<288>.new(self.counts.first, LITERAL_BITS)
+        let far = Codes<32>.new(self.counts.far, 15)
+        var literals = 286usize
+        while literals > 257 && codes.lens[literals - 1] == 0 { literals -= 1 }
+        var places = 30usize
+        while places > 1 && far.lens[places - 1] == 0 { places -= 1 }
+        var lens: Vec<u8> = []
+        lens.extend(codes.lens[..literals])
+        lens.extend(far.lens[..places])
+        let head = packed_lengths(lens)
+        let small = Codes<19>.new(head.counts, 7)
+        var orders = 19usize
+        while orders > 4 && small.lens[ORDER[orders - 1] as usize % 19] == 0 { orders -= 1 }
+        let more = extra_bits(self.counts.first, self.counts.far)
+        let own = 14 +
+            3 * orders as u64 +
+            small.cost(head.counts) +
+            head.counts[16] as u64 * 2 +
+            head.counts[17] as u64 * 3 +
+            head.counts[18] as u64 * 7 +
+            codes.cost(self.counts.first) +
+            far.cost(self.counts.far) +
+            more
+        var copies = 0u64
+        for n in self.counts.far { copies += n as u64 }
+        let fixed = FIXED.cost(self.counts.first) + copies * 5 + more
+        let stored = (text.len as u64 + 5 * (text.len as u64 / 65535 + 1)) * 8
+        let start = bits.at
+        out.resize(start + (min(min(own, fixed), stored) / 8) as usize + 64, 0)
+        if stored < min(own, fixed) {
+            store(text, last, mut bits, mut out)
+        } else {
+            bits.put(last as u64, 1)
+            if fixed <= own {
+                bits.put(1, 2)
+                var five = Codes<32> {}
+                for i in 0..31usize { five.lens[i] = 5 }
+                five.lens[31] = 5
+                five.number()
+                write_steps(self.steps, FIXED, five, mut bits, mut out)
+            } else {
+                bits.put(2, 2)
+                bits.put((literals - 257) as u64 | (places as u64 - 1) << 5, 10)
+                bits.put(orders as u64 - 4, 4)
+                bits.flush(mut out)
+                for i in 0..orders {
+                    bits.put(small.lens[ORDER[i] as usize % 19] as u64, 3)
+                    bits.flush(mut out)
+                }
+                for item in head.items {
+                    let symbol = item as usize & 31
+                    bits.put(small.codes[symbol % 19] as u64, small.lens[symbol % 19] as u32)
+                    if symbol >= 16 {
+                        bits.put(
+                            item as u64 >> 5,
+                            if symbol == 16 { 2 } else if symbol == 17 { 3 } else { 7 }
+                        )
+                    }
+                    bits.flush(mut out)
+                }
+                write_steps(self.steps, codes, far, mut bits, mut out)
+            }
+        }
+        self.steps.clear()
+        self.counts = Counts {}
+        self.seen = Seen {}
+    }
+}
+
+fn write_steps(steps: [u32], codes: Codes<288>, far: Codes<32>, mut bits: Bits, mut out: [u8]) {
+    let table = table_of(codes)
+    var places = [0u32; 32]
+    for i in 0..31usize { places[i] = (far.codes[i] as u32) << 8 | far.lens[i] as u32 }
+    for step in steps {
+        let code = table[place_of(step)]
+        bits.put(code as u64 >> 8, code & 255)
+        let distance = step as usize & 0xffff
+        let copied = step >> 16 != 1
+        let (symbol, extra) = distance_symbol(distance)
+        let place = places[if copied { symbol & 31 } else { NONE }]
+        bits.put(place as u64 >> 8, place & 255)
+        let more = if copied { extra & 15 } else { 0 }
+        bits.put((distance as u64 -% 1) & ((1u64 << more) - 1), more)
+        bits.flush(mut out)
+    }
+    bits.put(codes.codes[END] as u64, codes.lens[END] as u32)
+    bits.flush(mut out)
+}
+
+fn store(text: [u8], last: bool, mut bits: Bits, mut out: [u8]) {
+    var at = 0usize
+    loop {
+        let n = min(text.len - at, 65535)
+        bits.put((last && at + n == text.len) as u64, 3)
+        bits.to_byte(mut out)
+        bits.put(n as u64 | (n as u64 ^ 0xffff) << 16, 32)
+        bits.flush(mut out)
+        out[bits.at..bits.at + n].copy_from(text[at..at + n])
+        bits.at += n
+        at += n
+        if at == text.len { break }
+    }
+}
+
+pub fn deflate(text: [u8]) -> Vec<u8>
+    needs Alloc
+{
+    var out: Vec<u8> = []
+    deflate_into(text, mut out)
+    out
+}
+
+pub fn deflate_into(text: [u8], mut out: Vec<u8>)
+    needs Alloc
+{
+    var bits = Bits { at: out.len }
+    squeeze(text, mut bits, mut out)
+    bits.to_byte(mut out)
+    out.truncate(bits.at)
+}
+
+fn literals(text: [u8], mut block: Block)
+    needs Alloc
+{
+    for byte in text {
+        block.steps.push(1 << 16 | byte as u32)
+        block.counts.first[byte as usize] +%= 1
+    }
+}
+
+fn squeeze(text: [u8], mut bits: Bits, mut out: Vec<u8>)
+    needs Alloc
+{
+    var block = Block { steps: [] }
+    if text.len < LEAD + 8 {
+        literals(text, mut block)
+        return block.write(text, true, mut bits, mut out)
+    }
+    var planner = Planner {
+        heads: [0; HEADS],
+        backs: [1; PART],
+        costs: [0; COSTS],
+        steps: [0; PART]
+    }
+    let end = text.len - 8
+    literals(text[..LEAD], mut block)
+    var recent = Counts {}
+    for byte in text[..min(text.len, PART)] { recent.first[byte as usize] += 1 }
+    for i in 257..286usize { recent.first[i] = 40 / (1 + (i as u32 - 257) / 4) }
+    for i in 0..30usize { recent.far[i] = 4 + i as u32 / 2 }
+    var (start, from, at) = (0usize, LEAD, LEAD)
+    while from < end
+        invariant LEAD <= from && from <= end && start <= at && from <= at && at <= text.len
+    {
+        let n = min(end - from, PART)
+        planner.link(text, from, n)
+        if at < from + n {
+            planner.prices.set(recent)
+            planner.plan(text, from, at - from, n)
+            var part = Counts {}
+            block.steps.reserve(PART)
+            var i = at - from
+            while i < n
+                invariant from + i <= text.len
+            {
+                let step = planner.steps[i]
+                let len = min(max((step >> 16) as usize, 1), text.len - from - i)
+                let copied = step >> 16 != 1
+                let symbol = if copied {
+                    END + 1 + length_symbol(len).0
+                } else {
+                    step as usize & 255
+                }
+                part.first[symbol % 288] +%= 1
+                part.far[if copied {
+                    distance_symbol(step as usize & 0xffff).0 & 31
+                } else {
+                    NONE
+                }] +%= 1
+                block.steps.push(step)
+                i += len
+            }
+            at = from + i
+            part.far[NONE] = 0
+            block.seen.see(part)
+            block.counts.add(part)
+            recent.fade(part)
+        }
+        from += n
+        let len = at - start
+        let left = text.len - at
+        if left >= LEAST_BLOCK &&
+            (len >= BLOCK ||
+                block.seen.fresh_count >= LOOK && len >= LEAST_BLOCK && block.seen.turns(len))
+        {
+            block.write(text[start..at], false, mut bits, mut out)
+            start = at
+        }
+    }
+    literals(text[at..], mut block)
+    block.write(text[start..], true, mut bits, mut out)
+}
+
+fn holds(text: [u8]) -> bool
+    needs Alloc
+{
+    let packed = gzip(text)
+    if packed.len > text.len + 32 + text.len / 1000 { return false }
+    let back = gunzip(packed) catch { _ => return false }
+    back == text
+}
+
+test "text that is squeezed comes back" {
+    provide Rand = Random.new(3)
+    for size in [0usize, 1, 2, 3, 4, 5, 7, 8, 9, 64, 257, 258, 259, 4999, 40000, 66000, 200000] {
+        for kind in 0..6u32 {
+            provide Alloc = Arena {}
+            var text: Vec<u8> = []
+            while text.len < size {
+                match kind {
+                    0 => text.push(7)
+                    1 => text.push(Rand.next() as u8)
+                    2 => text.push(if Rand.chance(0.98) { 1 } else { Rand.next() as u8 })
+                    3 => text.push(b"acgt"[Rand.below(4) as usize])
+                    4 => text.extend("{Rand.below(500)}, ".bytes())
+                    _ => {
+                        let n = Rand.below(700) as usize
+                        if text.len > n && Rand.chance(0.6) {
+                            let from =
+                                text.len - 1 - Rand.below(min(text.len, 33000) as u64) as usize
+                            for i in 0..n { text.push(text[from + i]) }
+                        } else {
+                            for i in 0..n % 50 { text.push((Rand.below(90) + 32) as u8) }
+                        }
+                    }
+                }
+            }
+            text.truncate(size)
+            expect holds(text)
+        }
+    }
+}
+
+test "text becomes small" {
+    var text: Vec<u8> = []
+    for i in 0..20000u32 { text.extend("line {i * i % 977} of the {i % 13}th text\n".bytes()) }
+    expect deflate(text).len < text.len / 5
+    text.clear()
+    text.resize(1 << 20, 0)
+    expect deflate(text).len < 1100
+    expect deflate([]) == [3u8, 0]
+}

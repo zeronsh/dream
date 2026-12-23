@@ -64,8 +64,14 @@ fn texts(what: str, folder: str, mut from: u64) -> Option<u64> needs { std.sys.F
     .Some(sum)
 }
 
+fn smaller(what: str, size: u64) -> u64 needs { std.sys.Stdio } {
+    let kilo = size.to_f64() / 1000.0
+    try { std.sys.Stdio.write_out("${what}_size $kilo kB\n")? } catch { std.sys.IoError { .. } => {} }
+    1
+}
+
 @overflow(wrap)
-fn codecs(what: str, folder: str, mut from: u64) -> Option<u64> needs { std.sys.Fs } {
+fn codecs(what: str, folder: str, mut from: u64) -> Option<u64> needs { std.sys.Fs, std.sys.Stdio } {
     let bytes = load(folder, if what == "gunzip" { "words.gz" } else if what == "unzstd" { "words.zst" } else { "words.txt" })
     let sum: u64 = 0
     let all = bytes.view_of()
@@ -75,9 +81,9 @@ fn codecs(what: str, folder: str, mut from: u64) -> Option<u64> needs { std.sys.
     } else if what == "unzstd" {
         sum = (std.compress.zstd.decompress(bytes, 100000000) ?? Vec.new()).len()
     } else if what == "gzip" {
-        sum = if std.compress.gzip.compress_level(bytes, 6).len() < bytes.len() { 1 } else { 0 }
+        sum = smaller(what, std.compress.gzip.compress_level(bytes, 6).len())
     } else if what == "zstd" {
-        sum = if std.compress.zstd.compress(bytes).len() < bytes.len() { 1 } else { 0 }
+        sum = smaller(what, std.compress.zstd.compress(bytes).len())
     } else if what == "crc32" {
         for i in 0..10u64 { sum = sum * 31 + std.hash.crc32(all[i..all.len()]).to_u64() }
     } else if what == "sha256" {

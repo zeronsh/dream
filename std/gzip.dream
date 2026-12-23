@@ -2,6 +2,7 @@ use std.checksum.from_base64
 use std.alloc.Alloc
 use std.bytes.{copy_back}
 use std.checksum.{adler32, crc32_more}
+use std.deflate.deflate_into
 use std.fmt.{Display, Fmt}
 use std.option.Option
 use std.os.{File, IoError}
@@ -831,6 +832,24 @@ impl Inflater {
         self.bits = bits
         self.to = to
         false
+    }
+}
+
+pub fn gzip(data: [u8]) -> Vec<u8>
+    needs Alloc
+{
+    var out: Vec<u8> = []
+    gzip_into(data, mut out)
+    out
+}
+
+pub fn gzip_into(data: [u8], mut into: Vec<u8>)
+    needs Alloc
+{
+    into.extend([0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255])
+    deflate_into(data, mut into)
+    for word in [crc32_more(0, data), data.len as u32] {
+        for i in 0..4u32 { into.push((word >> i * 8) as u8) }
     }
 }
 

@@ -62,6 +62,11 @@ fn texts(what: &str, folder: &str, from: &mut Instant) -> u64 {
     }
 }
 
+fn smaller(what: &str, size: usize) -> u64 {
+    println!("{what}_size {:.3} kB", size as f64 / 1e3);
+    1
+}
+
 fn codecs(what: &str, folder: &str, from: &mut Instant) -> u64 {
     let name = match what { "gunzip" => "words.gz", "unzstd" => "words.zst", _ => "words.txt" };
     let bytes = std::fs::read(format!("{folder}/{name}")).unwrap();
@@ -76,9 +81,9 @@ fn codecs(what: &str, folder: &str, from: &mut Instant) -> u64 {
         "gzip" => {
             let mut z = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::new(6));
             z.write_all(&bytes).unwrap();
-            (z.finish().unwrap().len() < bytes.len()) as u64
+            smaller(what, z.finish().unwrap().len())
         }
-        "zstd" => (zstd::bulk::compress(&bytes, 3).unwrap().len() < bytes.len()) as u64,
+        "zstd" => smaller(what, zstd::bulk::compress(&bytes, 3).unwrap().len()),
         "crc32" => (0..10).fold(0u64, |s, i| s.wrapping_mul(31).wrapping_add(crc32fast::hash(&bytes[i..]) as u64)),
         "sha256" => Sha256::digest(&bytes)[0] as u64,
         "hash" => {

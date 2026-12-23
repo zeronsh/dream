@@ -111,7 +111,12 @@ fn codecs(gpa: Allocator, what: Part) !?u64 {
             var small: std.compress.flate.Compress = try .init(&out.writer, room, .gzip, .level_6);
             try small.writer.writeAll(bytes);
             try small.finish();
-            return @intFromBool(out.written().len < bytes.len);
+            const kilo: f64 = @floatFromInt(out.written().len);
+            var line: [64]u8 = undefined;
+            var file: std.Io.File.Writer = .init(.stdout(), io, &line);
+            try file.interface.print("gzip_size {d:.3} kB\n", .{kilo / 1e3});
+            try file.interface.flush();
+            return 1;
         },
         .crc32 => {
             var sum: u64 = 0;
