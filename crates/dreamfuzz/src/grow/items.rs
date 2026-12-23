@@ -58,6 +58,9 @@ impl Grow {
             };
             self.p.functions.push(f);
         }
+        for _ in 0..self.d.below(3) {
+            self.const_by_call();
+        }
         let main = self.main_function();
         self.p.main = self.p.functions.len();
         self.p.functions.push(main);
@@ -112,10 +115,26 @@ impl Grow {
         self.f = Frame { budget: 30, calm: 1, block: 1, ..Frame::default() };
         let ty = self.plain_ty();
         let value = self.own(&ty, true, 3);
+        self.add_const(ty, value);
+    }
+
+    fn add_const(&mut self, ty: Ty, value: Expr) {
         self.p.consts.push(ConstDef { ty, value, locals: self.f.locals.len(), comptime: self.d.chance(50) });
         let mut check = crate::model::eval::Eval::new(&self.p, 20_000);
         if check.constants().is_err() {
             self.p.consts.pop();
+        }
+    }
+
+    fn const_by_call(&mut self) {
+        let pure = |f: &Function| !f.yields && !f.method && f.generics.is_empty() && !f.effects.out && !f.effects.io && f.effects.services.is_empty() && f.effects.fails.is_none();
+        let takes = |f: &Function| f.params.iter().all(|p| p.mode != Mode::Mut && !matches!(p.ty, Ty::Callback(..)));
+        let all: Vec<usize> = (0..self.p.functions.len()).filter(|f| { let f = &self.p.functions[*f]; pure(f) && takes(f) && f.ret != Ty::Unit && self.p.shown(&f.ret) }).collect();
+        let Some(f) = self.d.maybe(&all) else { return };
+        self.f = Frame { budget: 30, calm: 1, block: 1, ..Frame::default() };
+        let (params, ret) = { let f = &self.p.functions[f]; (f.params.iter().map(|p| (p.mode, p.ty.clone())).collect(), f.ret.clone()) };
+        if let Some(e) = self.invoke((Callee::Function(f, vec![]), params, ret.clone(), None), &ret, true, 2) {
+            self.add_const(ret, e);
         }
     }
 
@@ -493,6 +512,12 @@ impl Grow {
                 stmts.extend(last);
             }
             g.digest(&mut stmts);
+            for c in 0..g.p.consts.len() {
+                let ty = g.p.consts[c].ty.clone();
+                if g.p.shown(&ty) {
+                    stmts.push(Stmt::Print(vec![Piece::Lit(format!("C{c} ")), Piece::Show(node(&ty, Kind::Const(c)), Spec::Debug)]));
+                }
+            }
             Block { stmts, tail: None }
         });
         self.done(vec![], Ty::Unit, body, false)
