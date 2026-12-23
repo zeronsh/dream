@@ -359,8 +359,15 @@ where
         if let Some(m) = self.frames[self.fr].mono.get(&t) {
             return *m;
         }
-        let m = self.cx.mono_with(t, self.frames[self.fr].args, &|d, a| self.held_iterator(d, a));
-        self.frames[self.fr].mono.insert(t, m);
+        let is_whole = std::cell::Cell::new(true);
+        let m = self.cx.mono_with(t, self.frames[self.fr].args, &|d, a| {
+            let held = self.held_iterator(d, a);
+            is_whole.set(is_whole.get() && held.is_some());
+            held
+        });
+        if is_whole.get() {
+            self.frames[self.fr].mono.insert(t, m);
+        }
         m
     }
     pub fn mono_list(&mut self, ts: Tys) -> Tys {
