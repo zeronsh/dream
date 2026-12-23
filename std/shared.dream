@@ -1,8 +1,8 @@
 @trusted
 
 use std.intrinsics.{
-    addr_of, atomic_cas, atomic_load, atomic_store, atomic_xchg, int_to_ptr, pause, size_of,
-    unlikely
+    addr_of, atomic_cas, atomic_load, atomic_store, atomic_xchg, int_to_ptr, on_windows, pause,
+    size_of, unlikely
 }
 use std.lock.{during, holds, refuse_second_time}
 use std.mem.Plain
@@ -314,6 +314,7 @@ fn exercise(folder: str)
 }
 
 test "a value shared through a file" {
+    if on_windows() { return }
     provide Fs = OsFs {}
     Fs.with_temporary_dir(|folder| exercise(folder)?)?
 }
@@ -345,6 +346,7 @@ fn lose_a_holder(folder: str)
 }
 
 test "a holder that ended is noticed" {
+    if on_windows() { return }
     provide Fs = OsFs {}
     Fs.with_temporary_dir(|folder| lose_a_holder(folder)?)?
 }

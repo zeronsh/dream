@@ -17,6 +17,11 @@ mod windows;
 #[cfg(windows)]
 pub use windows::*;
 
+pub fn processors() -> usize {
+    let limit = if cfg!(target_os = "linux") { None } else { std::env::var("DREAM_CPUS").ok().and_then(|n| n.parse().ok()).filter(|n| *n > 0) };
+    limit.unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Facts {
     pub is_file: bool,

@@ -1661,6 +1661,65 @@ pub service Io {
         }
     }
     @overlapping
+    fn race<T, E, F>(a: once fn() -> T fails E, b: once fn() -> T fails F) -> T
+        fails E, F
+    {
+        Io.start()
+        var group = Group { first: 0, live: 0, waiting: Queue { first: 0, last: 0 } }
+        let g = addr_of_mut(mut group)
+        let me = current()
+        let depth = enter_scope()
+        var first: Option<Result<T, E>> = None
+        let slot = addr_of_mut(mut first)
+        var over = false
+        let ended = addr_of_mut(mut over)
+        let run = || {
+            let outcome = try a()
+            if ended.load() { return }
+            ended.store(true)
+            slot.store(Some(move outcome))
+            active_loop().change(|mut s| s.cancel(me, depth))
+        }
+        begin(g, fn_addr(run), addr_of(run).address(), stack_need(run))
+        let second = try b()
+        let is_second = !ended.load()
+        ended.store(true)
+        if is_second { cancel_group(g) }
+        finish_group(g)
+        leave_scope(depth)
+        if is_second { return second? }
+        slot.load().unwrap()?
+    }
+    @overlapping
+    fn race_each<T, U, E>(items: [T], body: fn(T) -> U fails E) -> U
+        requires items.len > 0
+        fails E, Cancelled
+    {
+        Io.start()
+        var group = Group { first: 0, live: 0, waiting: Queue { first: 0, last: 0 } }
+        let g = addr_of_mut(mut group)
+        var first: Option<Result<U, E>> = None
+        let slot = addr_of_mut(mut first)
+        var whole = false
+        let w = addr_of_mut(mut whole)
+        defer end_group(g, w)
+        for i in 0..items.len {
+            let run = || {
+                let outcome = try body(items[i])
+                if slot.peek() is None {
+                    slot.store(Some(move outcome))
+                    cancel_group(g)
+                }
+            }
+            begin(g, fn_addr(run), addr_of(run).address(), stack_need(run))
+            if slot.peek() is Some(_) || is_cancelled() { break }
+        }
+        w.store(true)
+        finish_group(g)
+        stop_if_cancelled()?
+        slot.load().unwrap()?
+    }
+    @overlapping
     @keeps
     @never_loses("T", "E")
     fn spawn<T, E>(body: once fn() -> T fails E) -> Task<T, E> {
@@ -2171,6 +2230,59 @@ test "the first failure is reported, not the cancellation it causes" {
         _ => seen = 4
     }
     expect seen == 4
+}
+
+test "the first to end wins and the others are over before it is told" {
+    provide Io = TaskIo.with_fake_time()
+    let start = Io.now()
+    let ends = Channel<str>.new(8)
+    let slow = || {
+        defer ends.send("slow") else {}
+        Io.sleep(seconds(60))?
+        1
+    }
+    let fast = || {
+        defer ends.send("fast") else {}
+        Io.sleep(seconds(1))?
+        2
+    }
+    expect Io.race(|| slow()?, || fast()?)? == 2 && ends.len == 2
+    expect Io.race(|| fast()?, || slow()?)? == 2 && ends.len == 4
+    expect Io.now().since(start).as_secs() == 2
+    expect Io.race(|| 5, || slow()?)? == 5
+    expect Io.race(|| slow()?, || 6)? == 6
+    expect Io.now().since(start).as_secs() == 2
+}
+
+test "an error that comes first ends a race too" {
+    provide Io = TaskIo.with_fake_time()
+    var seen = 0
+    Io.race(|| { Io.sleep(seconds(9))?; 1 }, || { broken()?; 2 }) catch {
+        Broken => { seen = 1; 0 }
+        Cancelled => { seen = 2; 0 }
+    }
+    expect seen == 1
+    let late = Io.within(seconds(3), || Io.race(
+        || { Io.sleep(seconds(9))?; 1 },
+        || { Io.sleep(seconds(8))?; 2 }
+    )?)?
+    expect late == None
+    Io.yield()?
+}
+
+test "a race of many" {
+    provide Io = TaskIo.with_fake_time()
+    let start = Io.now()
+    let waits = [9, 4, 7, 2, 8]
+    expect Io.race_each(waits, |s| { Io.sleep(seconds(s))?; s * 10 })? == 20
+    expect Io.now().since(start).as_secs() == 2
+    expect Io.race_each(waits, |s| s)? == 9
+    let outcome = try Io.race_each(waits, |s| {
+        Io.sleep(seconds(s))?
+        if s == 2 { broken()? }
+        s
+    })
+    expect outcome is Err(Broken) && Io.now().since(start).as_secs() == 4
 }
 
 test "a full channel makes its sender wait" {

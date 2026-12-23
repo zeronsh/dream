@@ -2446,18 +2446,25 @@ pub fn create_events() -> isize {
 @inline
 pub fn watch_file(events: usize, fd: usize) -> isize {
     if on_macos() {
-        const ADDED_ONCE_PER_CHANGE: usize = 0x21
-        let changes = [
+        const ADDED_ONCE_PER_CHANGE_WITH_ANSWER: usize = 0x61
+        const HAS_NO_SUCH_SIDE: usize = 22
+        var changes = [
             fd,
-            0xffff | ADDED_ONCE_PER_CHANGE << 16,
+            0xffff | ADDED_ONCE_PER_CHANGE_WITH_ANSWER << 16,
             0,
             0,
             fd,
-            0xfffe | ADDED_ONCE_PER_CHANGE << 16,
+            0xfffe | ADDED_ONCE_PER_CHANGE_WITH_ANSWER << 16,
             0,
             0
         ]
-        short(c_call("kevent", events, slice_ptr(changes).address(), 2, 0, 0, 0))
+        let at = addr_of_mut(mut changes).address()
+        let answers = short(c_call("kevent", events, at, 2, at, 2, 0))
+        if answers < 0 { return answers }
+        let (to_read, to_write) = (changes[2], changes[6])
+        if to_read != 0 { return -(to_read as isize) }
+        if to_write == HAS_NO_SUCH_SIDE { return 0 }
+        -(to_write as isize)
     } else if on_arm() {
         let event = [0x8000_2005u64, fd as u32 as u64]
         syscall(21, events, 1, fd, slice_ptr(event).address(), 0, 0)

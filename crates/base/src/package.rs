@@ -283,6 +283,7 @@ mod tests {
         let root = dir.join("app");
         std::fs::create_dir_all(root.join("src/pages")).unwrap();
         std::fs::create_dir_all(root.join("data")).unwrap();
+        let (dir, root) = (dir.canonicalize().unwrap(), root.canonicalize().unwrap());
         let write = |p: &str, text: &[u8]| std::fs::write(dir.join(p), text).unwrap();
         write("secret", b"secret");
         write("app/data/b.txt", b"b");

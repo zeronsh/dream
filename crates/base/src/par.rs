@@ -64,7 +64,7 @@ pub fn set_threads(n: usize) {
 pub fn threads() -> usize {
     match THREADS.load(Ordering::Relaxed) {
         0 => {
-            let n = std::thread::available_parallelism().map_or(1, |n| n.get());
+            let n = crate::system::processors();
             THREADS.store(n, Ordering::Relaxed);
             n
         }

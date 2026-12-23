@@ -1,8 +1,8 @@
 use crate::image::{self, Zone};
+use crate::lock::Lock;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::UnsafeCell;
 use std::ptr::null_mut;
-use std::sync::Mutex;
 
 pub struct ThreadHeap;
 
@@ -65,7 +65,7 @@ pub fn with_room<T>(all: impl ExactSizeIterator<Item = T>) -> Vec<T> {
 }
 
 unsafe impl Send for Heap {}
-static LEFT: Mutex<Vec<Heap>> = Mutex::new(vec![]);
+static LEFT: Lock<Vec<Heap>> = Lock::new(vec![]);
 
 pub fn on_a_heap_that_stays<T>(run: impl FnOnce() -> T) -> T {
     let change = |to: Option<Heap>| {
@@ -75,24 +75,24 @@ pub fn on_a_heap_that_stays<T>(run: impl FnOnce() -> T) -> T {
             std::mem::replace(now, to)
         })
     };
-    let left = LEFT.lock().unwrap().pop();
+    let left = LEFT.lock().pop();
     let own = change(left);
     let result = run();
     let used = change(Some(own));
-    LEFT.lock().unwrap().push(used);
+    LEFT.lock().push(used);
     result
 }
 
 struct Known(*mut Heaps);
 unsafe impl Send for Known {}
-static KNOWN: Mutex<Vec<Known>> = Mutex::new(vec![]);
+static KNOWN: Lock<Vec<Known>> = Lock::new(vec![]);
 
 pub(crate) fn stays_until_the_end() {
-    HEAPS.with(|h| KNOWN.lock().unwrap_or_else(|e| e.into_inner()).push(Known(h.get())));
+    HEAPS.with(|h| KNOWN.lock().push(Known(h.get())));
 }
 
 pub(crate) fn hold_known<T>(run: impl FnOnce() -> T) -> T {
-    let _held = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    let _held = KNOWN.lock();
     run()
 }
 
@@ -102,11 +102,11 @@ fn wipe_heap(heap: &mut Heap) {
     }
 }
 pub fn wipe_freed() {
-    for Known(heaps) in KNOWN.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+    for Known(heaps) in KNOWN.lock().iter() {
         let heaps = unsafe { &mut **heaps };
         std::iter::once(&mut heaps.now).chain(&mut heaps.others).filter(|h| h.zone == Zone::Kept).for_each(wipe_heap);
     }
-    if let Ok(mut left) = LEFT.try_lock() {
+    if let Some(mut left) = LEFT.try_lock() {
         left.iter_mut().filter(|h| h.zone == Zone::Kept).for_each(wipe_heap);
     }
     image::wipe_spare(Zone::Kept);

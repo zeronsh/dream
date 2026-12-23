@@ -1,0 +1,11 @@
+use std.task.TaskIo
+linear struct Key { n: i32 }
+fn drop_key(move k: Key) { let Key { n } = move k }
+fn main()
+    needs Io, Out, Alloc
+{
+    let k = Io.race(|| Key { n: 1 }, || Key { n: 2 })
+    drop_key(move k)
+    var n = 0
+    Io.race(|| n = 1, || n = 2)
+}

@@ -64,6 +64,8 @@ address std.windows.Place.attributes by std/windows.dream
 address std.windows.Start.programs by std/windows.dream
 callback std.task.Io.both by std/task.dream
 callback std.task.Io.each by tests/run/promises/linear_values_come_out_once.dream
+callback std.task.Io.race by std/task.dream
+callback std.task.Io.race_each by std/task.dream
 callback std.task.Io.spawn by tests/run/promises/linear_values_come_out_once.dream
 callback std.task.Tasks<E>.spawn by std/task.dream
 callback std.thread.Threads<E>.start by tests/std/threads_and_locks.dream
@@ -137,6 +139,8 @@ overlapping std.http.serve by tests/std/http.dream
 overlapping std.task.Io.both by std/task.dream
 overlapping std.task.Io.each by tests/run/promises/linear_values_come_out_once.dream
 overlapping std.task.Io.map by std/task.dream
+overlapping std.task.Io.race by std/task.dream
+overlapping std.task.Io.race_each by std/task.dream
 overlapping std.task.Io.spawn by std/task.dream
 overlapping std.task.Tasks<E>.spawn by std/task.dream
 parallel std.thread.Threads<E>.start by tests/std/threads_and_locks.dream
