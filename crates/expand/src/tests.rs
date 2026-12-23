@@ -466,6 +466,9 @@ fn stops_runaway_macros() {
 fn useful_errors() {
     fails("fn main() { nothing! { x } }", "E0314", "there is no macro `nothing`", "nothing");
     fails("@derive(Shiny)\nstruct S {}", "E0314", "`Shiny` cannot be derived", "Shiny");
+    let r = run(&[("main", "@derive(Pack)\nstruct S {}")]);
+    assert!(r.out.diags[0].render(&r.sm, false).contains("        use std.pack.Pack\n        @derive(Pack)"), "{}", r.out.diags[0].render(&r.sm, false));
+    fails_with(r, "E0314", "`Pack` cannot be derived", "Pack");
     fails("macro m(input: Tokens) -> Code { quote { let = } }\nfn main() { m! {} }", "E0315", "does not parse", "m! {}");
     fails("macro m(input: Tokens) -> Code fails MacroError { var p = Parser(input)\n p.expect(\"from\")?\n quote {} }\nfn main() { m! { select } }", "E0311", "expected `from`, found `select`", "select");
     fails("macro m(input: Tokens) -> Code fails MacroError { var p = Parser(input)\n p.ident()?\n p.ident()?\n quote {} }\nfn main() { m! { one } }", "E0311", "expected a name, found the end of the input", "}");
@@ -643,4 +646,24 @@ fn damaged_types_are_read_as_far_as_they_go() {
             }
         }
     }
+}
+
+#[test]
+fn every_derive_of_std_is_in_scope_or_named_by_the_error() {
+    let std = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+    let prelude = std::fs::read_to_string(std.join("prelude.dream")).unwrap();
+    let mut found = vec![];
+    for file in std::fs::read_dir(std).unwrap().map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "dream")) {
+        let module = file.file_stem().unwrap().to_string_lossy().into_owned();
+        for rest in std::fs::read_to_string(&file).unwrap().split("pub comptime fn derive_").skip(1) {
+            let name = rest.split('(').next().unwrap();
+            let shown = name[..1].to_uppercase() + &name[1..];
+            if module != "derive" && !prelude.contains(&format!("std.{module}.")) {
+                found.push((shown, format!("std.{module}")));
+            }
+        }
+    }
+    found.sort();
+    let listed: Vec<(String, String)> = crate::apply::DERIVES_TO_BRING.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+    assert_eq!(found, listed);
 }

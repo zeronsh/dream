@@ -492,7 +492,11 @@ pub fn evaluate(ev: &mut Evaluator, state: &FileState, range: std::ops::Range<us
                         diags.push(d);
                         continue;
                     }
-                    let d = Diag::error("E0314", span, format!("`{shown}` cannot be derived: there is no `{name}` in scope")).note(format!("a derive is a function `comptime fn {name}(t: Type) -> Code`, found in scope or next to the trait"));
+                    let d = Diag::error("E0314", span, format!("`{shown}` cannot be derived: there is no `{name}` in scope"));
+                    let d = match DERIVES_TO_BRING.iter().find(|(trait_, _)| *trait_ == shown) {
+                        Some((_, module)) => with_use(old, d, &format!("{module}.{shown}")),
+                        None => d.note(format!("a derive is a function `comptime fn {name}(t: Type) -> Code`, found in scope or next to the trait")),
+                    };
                     unknown.push((site, Some(d)));
                     continue;
                 };
@@ -821,6 +825,16 @@ impl Builder<'_, '_> {
         }
         self.ast.stmts.extend(out)
     }
+}
+
+pub(crate) const DERIVES_TO_BRING: [(&str, &str); 4] = [("Letter", "std.mail"), ("Pack", "std.pack"), ("Vertex", "std.gpu"), ("Wgsl", "std.gpu")];
+
+fn with_use(ast: &Ast, d: Diag, path: &str) -> Diag {
+    let d = d.note(format!("bring it into scope with `use {path}`"));
+    let is_mark = ast.tokens.len() > 2 && ast.tokens[0].kind == TokenKind::At && ast.tokens[1].kind == TokenKind::Ident && ast.tokens[1].sym().as_str() == "trusted";
+    let Some(first) = ast.tokens.get(if is_mark { 2 } else { 0 }) else { return d };
+    let space = if first.kind == TokenKind::KwUse { "" } else { "\n" };
+    d.insert_before(Span::new(first.lo, first.lo + 1), format!("use {path}\n{space}"))
 }
 
 fn foreign_derive(ast: &Ast, at: Span, name: &str) -> Option<Diag> {
