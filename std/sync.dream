@@ -4,7 +4,7 @@ use std.intrinsics.{
     atomic_xchg, fence_of, pause, publish, size_of
 }
 use std.mem.Apart
-use std.memory.{inside, lasting, lent, ready}
+use std.memory.{inside, lasting, ready}
 use std.rt.patience
 use std.sys
 use std.thread.{most_workers, par_workers}
@@ -21,7 +21,7 @@ pub fn futex_wake(at: ptr<u32>, count: usize) {
 
 @internal
 pub fn take_turn(at: ptr<u32>)
-    requires lent(at, 1)
+    requires lasting(at, 1)
 {
     if !atomic_cas(at, 0u32, 1u32).1 { wait_for_turn(at) }
 }
@@ -29,7 +29,7 @@ pub fn take_turn(at: ptr<u32>)
 @cold
 @noinline
 fn wait_for_turn(at: ptr<u32>)
-    requires lent(at, 1)
+    requires lasting(at, 1)
 {
     let tries = patience(TRIES)
     var spins = 0u32
@@ -45,7 +45,7 @@ fn wait_for_turn(at: ptr<u32>)
 
 @internal
 pub fn end_turn(at: ptr<u32>)
-    requires lent(at, 1)
+    requires lasting(at, 1)
 {
     if atomic_xchg(at, 0u32) == 2 { futex_wake(at, 1) }
 }
@@ -143,29 +143,17 @@ impl<T: Int> Atomic<T> {
         atomic_store(self.cell, value)
     }
     @inline
-    pub fn add(self, value: T, order: Order = Strict) -> T {
-        changed<T, ADD>(self.cell, value, order)
-    }
+    pub fn add(self, value: T, order: Order = Strict) -> T { changed<T, ADD>(self.cell, value, order) }
     @inline
-    pub fn sub(self, value: T, order: Order = Strict) -> T {
-        changed<T, SUB>(self.cell, value, order)
-    }
+    pub fn sub(self, value: T, order: Order = Strict) -> T { changed<T, SUB>(self.cell, value, order) }
     @inline
-    pub fn and(self, value: T, order: Order = Strict) -> T {
-        changed<T, AND>(self.cell, value, order)
-    }
+    pub fn and(self, value: T, order: Order = Strict) -> T { changed<T, AND>(self.cell, value, order) }
     @inline
-    pub fn or(self, value: T, order: Order = Strict) -> T {
-        changed<T, OR>(self.cell, value, order)
-    }
+    pub fn or(self, value: T, order: Order = Strict) -> T { changed<T, OR>(self.cell, value, order) }
     @inline
-    pub fn xor(self, value: T, order: Order = Strict) -> T {
-        changed<T, XOR>(self.cell, value, order)
-    }
+    pub fn xor(self, value: T, order: Order = Strict) -> T { changed<T, XOR>(self.cell, value, order) }
     @inline
-    pub fn swap(self, value: T, order: Order = Strict) -> T {
-        changed<T, SWAP>(self.cell, value, order)
-    }
+    pub fn swap(self, value: T, order: Order = Strict) -> T { changed<T, SWAP>(self.cell, value, order) }
     @inline
     pub fn replace(self, expected: T, value: T, order: Order = Strict) -> bool {
         replaced(self.cell, expected, value, order).1
@@ -185,13 +173,9 @@ impl<T: Int> Atomic<T> {
         }
     }
     @inline
-    pub fn lower_to(self, value: T, order: Order = Strict) -> T {
-        self.update(order, |old| min(old, value))
-    }
+    pub fn lower_to(self, value: T, order: Order = Strict) -> T { self.update(order, |old| min(old, value)) }
     @inline
-    pub fn raise_to(self, value: T, order: Order = Strict) -> T {
-        self.update(order, |old| max(old, value))
-    }
+    pub fn raise_to(self, value: T, order: Order = Strict) -> T { self.update(order, |old| max(old, value)) }
     @inline
     pub fn observe(self) -> T { atomic_observe(self.cell) }
     @inline

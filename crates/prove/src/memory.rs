@@ -2693,6 +2693,16 @@ impl<'p> Exec<'_, 'p> {
         }
         self.flush();
     }
+    fn shown_may_go(&mut self, lost: &mut Vec<T>, reached: &mut Vec<T>) {
+        for i in 0..self.shown.len() {
+            let Shown { place, ty, .. } = self.shown[i].clone();
+            if self.fr.env[place.root.0 as usize].is_some() && self.o.points(ty) {
+                let v = self.o.read(&self.fr, &place);
+                self.o.pointers_in(v, ty, 0, lost);
+                self.o.within_reach(v, ty, reached);
+            }
+        }
+    }
     pub fn lies_there_again(&mut self, p: &Place) {
         if !self.o.memory.on {
             return;
@@ -3057,6 +3067,10 @@ impl<'p> Exec<'_, 'p> {
         for (v, t, _) in looked {
             self.o.pointers_in(*v, *t, 0, &mut shown);
         }
+        let mut reached = vec![];
+        if loses != Loses::Nothing {
+            self.shown_may_go(&mut lost, &mut reached);
+        }
         let lent = std::mem::take(&mut self.o.memory.lent);
         self.o.memory.gave.clear();
         let still = target.is_some_and(|(d, targs)| self.is_still(d, targs));
@@ -3069,7 +3083,7 @@ impl<'p> Exec<'_, 'p> {
             let from = self.o.origin(*p);
             lent.iter().all(|x| x.0 != from)
         });
-        let taken: Vec<T> = std::mem::take(&mut self.o.memory.beside).into_iter().flat_map(|x| x.1).collect();
+        let taken: Vec<T> = std::mem::take(&mut self.o.memory.beside).into_iter().flat_map(|x| x.1).chain(reached).collect();
         let kept: Vec<T> = lent.iter().map(|x| x.0).collect();
         let mut m = self.o.called(self.o.memory.now, loses, &lost, &taken, &kept);
         for (_, p, count, room) in std::mem::take(&mut self.o.memory.ranges) {
@@ -3447,6 +3461,12 @@ impl<'p> Exec<'_, 'p> {
             }
             self.o.within_reach(v, of, &mut taken);
         }
+        let mut shown = vec![];
+        self.shown_may_go(&mut shown, &mut taken);
+        for p in shown {
+            let from = self.o.origin(p);
+            lost.push(from);
+        }
         for all in [&mut lost, &mut taken] {
             all.sort_unstable();
             all.dedup();
@@ -3768,10 +3788,38 @@ impl<'p> Exec<'_, 'p> {
                 self.o.field_at(p, self.fr.ty(x), i)
             }
             ExprKind::Index(x, _) | ExprKind::Slice { base: x, .. } | ExprKind::Coerce(_, x) => {
-                let p = self.part_of_a_local(x, l, shown);
+                let p = if matches!(self.fr.ty(x).kind(), TyKind::Array(..)) || matches!(b.exprs[e].kind, ExprKind::Coerce(..)) { self.part_of_a_local(x, l, shown) } else { self.first_of(x, shown) };
                 self.o.part_of(p)
             }
             _ => unreachable!(),
+        }
+    }
+    fn first_of(&mut self, slice: ExprId, shown: bool) -> T {
+        match self.place_without_index(slice) {
+            Some(p) if self.fr.env[p.root.0 as usize].is_some() => self.first_at(&p, shown),
+            _ => self.o.pointer_to_what_is_seen(),
+        }
+    }
+    fn first_at(&mut self, p: &Place, shown: bool) -> T {
+        let v = self.o.read(&self.fr, p);
+        self.o.pointer_to_slice(v, shown)
+    }
+    fn place_without_index(&mut self, e: ExprId) -> Option<Place> {
+        let b = self.fr.body;
+        match b.exprs[e].kind {
+            ExprKind::Local(l) => Some(self.whole_place(Place { root: l, proj: vec![] })),
+            ExprKind::Field(x, i) => {
+                let t = self.fr.ty(x);
+                let f = self.o.field_proj(t, 0, i);
+                Some(self.place_without_index(x)?.then(f))
+            }
+            ExprKind::Coerce(Coercion::FromGhost | Coercion::ArrayToSlice | Coercion::ToView, x) => self.place_without_index(x),
+            ExprKind::Coerce(Coercion::VecToSlice, x) => {
+                let k = self.o.vec_kind(self.fr.ty(x));
+                Some(self.place_without_index(x)?.then(Proj::VecSeq(k)))
+            }
+            ExprKind::Coerce(Coercion::StringToStr, x) => Some(self.place_without_index(x)?.then(Proj::Field { variant: 0, i: 0, k: K::VAL }).then(Proj::VecSeq(K::STR))),
+            _ => None,
         }
     }
     fn address_of_place(&mut self, e: ExprId, v: T) -> T {
@@ -3784,8 +3832,15 @@ impl<'p> Exec<'_, 'p> {
         let refers = matches!(b.exprs[root].ty.kind(), TyKind::View(_) | TyKind::MutRef(_) | TyKind::Slice(_) | TyKind::Str);
         match b.exprs[root].kind {
             ExprKind::Local(l) if root == e && !self.fr.alias.contains_key(&l) => self.slot_of(l, v, shown),
-            ExprKind::Local(l) => match self.fr.alias.get(&l).map(|p| p.root) {
-                Some(under) => {
+            ExprKind::Local(l) => match self.fr.alias.get(&l).map(|_| self.whole_place(Place { root: l, proj: vec![] })) {
+                Some(p) if let Some(i) = p.proj.iter().rposition(|x| matches!(x, Proj::VecSeq(_) | Proj::VecRep(..))) => {
+                    let first = match p.proj[i] {
+                        Proj::VecSeq(_) => self.first_at(&Place { root: p.root, proj: p.proj[..=i].to_vec() }, shown),
+                        _ => self.o.pointer_to_what_is_seen(),
+                    };
+                    self.o.part_of(first)
+                }
+                Some(Place { root: under, .. }) => {
                     let v = self.o.local(&self.fr, under);
                     let p = self.o.pointer_to(v, Some(under.0), shown);
                     self.o.part_of(p)

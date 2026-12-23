@@ -1,0 +1,109 @@
+@trusted
+
+use std.intrinsics.{addr_of, addr_of_mut, slice_ptr}
+use std.memory.{alone, inside, owned, ready}
+
+struct Two { a: Vec<u8>, b: [u8; 4] }
+
+fn read(p: ptr<u8>) -> u8
+    requires ready(p, 1)
+{
+    p.load()
+}
+
+fn write(p: ptr<usize>)
+    requires inside(p, 1)
+{
+    p.store(1)
+}
+
+fn frees(p: ptr<Vec<u8>>)
+    needs Alloc
+    requires ready(p, 1) && inside(p, 1)
+{
+    p.load().free()
+}
+
+fn frees_a_block(p: ptr<u8>)
+    needs Alloc
+    requires owned(p, 8)
+{
+    Alloc.free(p, 8, 8)
+}
+
+fn freed_through_its_address() -> u8
+    needs Alloc
+{
+    var v = [1u8, 2].to_vec()
+    let first = slice_ptr(v)
+    frees(addr_of_mut(mut v))
+    read(first)
+}
+
+fn an_element() -> u8
+    needs Alloc
+{
+    var v = [1u8, 2, 3].to_vec()
+    let p = addr_of(v[1])
+    for i in 0..40u8 { v.push(i) }
+    read(p)
+}
+
+fn an_element_of_a_field() -> u8
+    needs Alloc
+{
+    var t = Two { a: [1u8, 2].to_vec(), b: [3; 4] }
+    let p = addr_of(t.a[1])
+    t.a.push(1)
+    read(p)
+}
+
+fn an_element_of_a_part(mut v: Vec<u8>) -> u8
+    needs Alloc
+{
+    if v.len < 2 { return 0 }
+    let s = v[..]
+    let p = addr_of(s[1])
+    v.push(1)
+    read(p)
+}
+
+fn an_array_stays() -> u8
+    needs Alloc
+{
+    var t = Two { a: [1u8, 2].to_vec(), b: [3; 4] }
+    let p = addr_of(t.b[1])
+    t.a.push(1)
+    read(p)
+}
+
+fn the_place_of_a_number_stays() -> usize
+    needs Alloc
+{
+    var n = 3usize
+    let p = addr_of_mut(mut n)
+    let block = Alloc.alloc(8, 8)
+    for _ in 0..1 { write(p) }
+    frees_a_block(block)
+    write(p)
+    n
+}
+
+fn an_element_that_stays() -> u8
+    needs Alloc
+{
+    var v = [1u8, 2].to_vec()
+    let p = addr_of(v[1])
+    let n = read(p)
+    addr_of_mut(mut v[0]).store(3)
+    read(p) + n
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var v = [1u8, 2].to_vec()
+    Out.println("{an_array_stays()} {the_place_of_a_number_stays()} {an_element_that_stays()}")
+    Out.println("{an_element_of_a_field()} {an_element_of_a_part(mut v)} {an_element()}")
+    Out.println("{freed_through_its_address()}")
+}

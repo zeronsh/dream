@@ -308,7 +308,7 @@ fn free_of(w: ptr<Worker>, kind: usize) -> ptr<usize>
     requires lasting(w, 1)
     ensures lasting(result, 1)
 {
-    addr_of(w.place().free).cast<usize>().add(kind)
+    int_to_ptr<usize>(addr_of(w.place().free).address()).add(kind)
 }
 
 @inline
@@ -316,7 +316,7 @@ fn count_of(w: ptr<Worker>, kind: usize) -> ptr<u32>
     requires lasting(w, 1)
     ensures lasting(result, 1)
 {
-    addr_of(w.place().count).cast<u32>().add(kind)
+    int_to_ptr<u32>(addr_of(w.place().count).address()).add(kind)
 }
 
 @inline
@@ -324,7 +324,7 @@ fn hoard_of(f: ptr<Floor>, kind: usize) -> ptr<usize>
     requires lasting(f, 1)
     ensures lasting(result, 1)
 {
-    addr_of(f.place().hoard).cast<usize>().add(kind)
+    int_to_ptr<usize>(addr_of(f.place().hoard).address()).add(kind)
 }
 
 @inline
@@ -332,7 +332,7 @@ fn fresh_of(f: ptr<Floor>, kind: usize) -> ptr<Fresh>
     requires lasting(f, 1)
     ensures lasting(result, 1)
 {
-    addr_of(f.place().fresh).cast<Fresh>().add(kind)
+    int_to_ptr<Fresh>(addr_of(f.place().fresh).address()).add(kind)
 }
 
 @inline
