@@ -1,4 +1,5 @@
 mod common;
+use std::io::Write;
 use common::{Engine, can_run, run_on, singled, tamed, Way};
 use dream_interp::diff::{Campaign, check_native};
 use dream_interp::fuzz::Case;
@@ -41,7 +42,7 @@ fn check(which: Engine, c: &Case, way: Way) -> Result<(), String> {
 fn has_card(which: Engine) -> bool {
     let has = common::has_card(which);
     if !has {
-        println!("skipped: {which:?} is not on this system");
+        _ = std::io::stderr().write_all(format!("\nSKIPPED: programs for the GPU by {which:?}: it is not on this system\n").as_bytes());
     }
     has
 }

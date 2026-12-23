@@ -1,0 +1,17 @@
+@trusted
+
+const SIZE: usize = 1000
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var n = 0usize
+    for i in 0..300000usize {
+        let block = Alloc.alloc(SIZE, 16)
+        block.store(i as u8)
+        n += block.load() as usize
+        Alloc.free(block, SIZE, 16)
+    }
+    Out.println("{n}")
+}

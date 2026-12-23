@@ -1,5 +1,8 @@
 #![cfg(all(target_arch = "x86_64", target_os = "linux"))]
 
+#[path = "common/skipped.rs"]
+mod skipped;
+
 use dream_base::par::par_map;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
@@ -78,7 +81,7 @@ fn build(name: &str) -> std::path::PathBuf {
 #[test]
 fn programs_for_arm_execute_no_more_instructions_than_allowed() {
     if Command::new(EMULATOR).arg("--version").output().is_err() {
-        return println!("skipped: this system runs no programs for ARM (the package qemu-user does)");
+        return skipped::skipped("the instructions of programs for ARM", "this system runs no programs for ARM (the package qemu-user does)");
     }
     let rows = par_map(BUDGETS.len(), 1, |i| {
         let (name, size, allowed) = BUDGETS[i];

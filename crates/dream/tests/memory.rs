@@ -145,3 +145,17 @@ fn a_checked_program_reserves_much_and_keeps_little() {
     let most: u64 = String::from_utf8_lossy(&ran.stdout).trim().parse().unwrap();
     assert!(most < 40_000, "{most} KB");
 }
+
+#[test]
+fn a_checked_program_holds_back_no_more_than_a_share_of_its_room() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("freed");
+    std::fs::create_dir_all(&folder).unwrap();
+    let (source, program) = (folder.join("freed.dream"), folder.join("freed"));
+    std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/freed.dream"), &source).unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", "--debug", "--accept-assume", "--no-cache"]).arg(&source).arg("-o").arg(&program).output().unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    for room in [32, 64, 128, 1024] {
+        let ran = ran_in(room << 20, &program, &[]);
+        assert!(ran.status.success() && ran.stdout != b"0\n", "{room} MB: {} {}", ran.status, String::from_utf8_lossy(&ran.stderr));
+    }
+}

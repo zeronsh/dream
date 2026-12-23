@@ -77,6 +77,7 @@ struct State {
     rung: u32
     failing: bool
     has_lent: bool
+    lent: usize
     nothing: usize
     now: [usize; 2]
     rest: [usize; 2]
@@ -389,7 +390,12 @@ pub fn lend(at: usize, bytes: usize) {
         }
     })
     wasm.unmap(free, end - free)
+    let all = addr_of(state().place().lent)
+    all.store(all.load() + (end - free))
 }
+
+@internal
+pub fn lent() -> usize { state().peek().lent }
 
 fn most_tables_for(from: usize, to: usize) -> usize {
     let parts = |size: u32| ((to - 1) >> size) - (from >> size) + 1

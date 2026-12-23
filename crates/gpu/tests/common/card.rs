@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::io::{Read, Write};
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::ptr::{null, null_mut};
+use std::sync::Once;
 
 type Handle = *mut c_void;
 type Place = u64;
@@ -13,6 +14,8 @@ unsafe extern "C" {
 
 const LAVAPIPE: &str = "/usr/share/vulkan/icd.d/lvp_icd.json";
 const LAYER: &CStr = c"VK_LAYER_KHRONOS_validation";
+
+static TOLD: Once = Once::new();
 
 thread_local! {
     static SAID: RefCell<Vec<String>> = const { RefCell::new(vec![]) };
@@ -325,7 +328,8 @@ impl Card {
             let mut wish = InstanceWish { kind: 1, next: &raw const listener as _, flags: 0, application: &application, layers: 1, layer_names: layers.as_ptr(), extensions: 1, extension_names: extensions.as_ptr() };
             let listens = create(&wish, null(), &mut instance) == 0;
             if !listens {
-                eprintln!("the validation layers of Vulkan are missing");
+                SAID.take();
+                TOLD.call_once(|| _ = std::io::stderr().write_all(b"\nNOT CHECKED: what programs for the GPU ask of Vulkan: its validation layers are missing (the package vulkan-validationlayers brings them)\n"));
                 (wish.next, wish.layers, wish.extensions) = (null(), 0, 0);
                 if create(&wish, null(), &mut instance) != 0 {
                     return None;

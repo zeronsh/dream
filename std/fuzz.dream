@@ -43,6 +43,7 @@ const ENDED_BY_ITSELF: i32 = 1 << 16
 const TURN_NANOS: u64 = 2_000_000_000
 const QUICK_CASES: usize = 200
 const QUICK_NANOS: u64 = 100_000_000
+const TRIES_WITHOUT_LUCK: usize = 1000
 const FIRST_LIMIT: usize = 4096
 const MOST_WORDS: usize = 512
 const MOST_GIVEN: usize = 384
@@ -1397,7 +1398,7 @@ fn try_some(shared: Shared, enter: Entered, seed: u64) {
         w.play()
         if counts(shared) { good += 1 }
         w.note_done()
-        if good >= QUICK_CASES || now() - start > QUICK_NANOS { break }
+        if good >= QUICK_CASES || is_judged(good, i + 1) && now() - start > QUICK_NANOS { break }
         sys.limit_work(LONGEST_CASE, LONGEST_WAIT)
     }
     addr_of(board.place().left_out[0]).store(good)
@@ -1441,13 +1442,15 @@ fn try_inside(shared: Shared, enter: Entered, seed: u64) {
         if given == HOST_RESTARTS { wasm.tell_case(FIRST_CASE + case) }
         play_case(mut w, seed, case)
         if counts(shared) { good += 1 }
-        if good >= QUICK_CASES || now() - start > QUICK_NANOS { break }
+        if good >= QUICK_CASES || is_judged(good, case + 1) && now() - start > QUICK_NANOS { break }
     }
     wasm.tell_case(given)
     thread_ptr().add(TEST_WORD).store(test)
     use_tape(0)
     tell_left_out(good, cases_done(shared))
 }
+
+fn is_judged(good: usize, all: usize) -> bool { good * 100 >= all || all >= TRIES_WITHOUT_LUCK }
 
 fn tell_left_out(good: usize, all: usize) {
     if good * 100 < all {

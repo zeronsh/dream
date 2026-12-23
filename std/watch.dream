@@ -1,16 +1,20 @@
 use std.alloc.Alloc
+use std.bare
 use std.intrinsics.{
-    atomic_add, atomic_cas, atomic_load, atomic_store, int_to_ptr, ptr_set, watch_table
+    atomic_add, atomic_cas, atomic_load, atomic_store, int_to_ptr, on_bare, ptr_set, watch_table
 }
 use std.memory.{inside, power_of_two, ready}
 use std.rt.{map_memory, report}
+use std.sys
 
 const FARTHEST: usize = if usize.BITS == 64 { 1 << 47 } else { 1 << 31 }
 const PIECE: usize = 65536
 const PLACES: usize = 65536
 const TRIES: usize = 64
 const KEPT_WORD: usize = 131072
+const LIMIT_WORD: usize = 131073
 const MOST_KEPT: usize = 67108864
+const SHARE_KEPT: usize = 16
 const EDGE: usize = 16
 const NEAR: usize = 128
 
@@ -53,7 +57,9 @@ fn place_of(at: usize, make: bool, alike: usize) -> ptr<usize>
         if found == 0 {
             if !make { return int_to_ptr<usize>(0) }
             let (was, mine) = atomic_cas(place, 0usize, key)
-            if mine { atomic_store(place.add(1), if alike != 0 { alike } else { map_memory(PIECE) }) }
+            if mine {
+                atomic_store(place.add(1), if alike != 0 { alike } else { map_memory(PIECE) })
+            }
             found = if mine { key } else { was }
         }
         if found == key { return place.add(1) }
@@ -133,7 +139,10 @@ fn fill(at: usize, size: usize) {
         let n = min(left, PIECE - from % PIECE)
         var s = seen(from)
         var i = 0usize
-        if s == ALIKE || s == ALIKE + WRITTEN as usize || n == PIECE && s == ALIKE + ROOM as usize && mark_whole(from, WRITTEN, false) {
+        if s == ALIKE ||
+            s == ALIKE + WRITTEN as usize ||
+            n == PIECE && s == ALIKE + ROOM as usize && mark_whole(from, WRITTEN, false)
+        {
             i = n
         } else if s < ALIKE * 2 {
             s = states(from, false)
@@ -297,6 +306,16 @@ fn grow_written(p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8>
     to
 }
 
+fn most_kept() -> usize {
+    if on_bare() { return min(bare.lent() / SHARE_KEPT, MOST_KEPT) }
+    let word = watch_table().add(LIMIT_WORD)
+    let known = atomic_load(word)
+    if known != 0 { return known }
+    let most = max(min(sys.most_addresses() / SHARE_KEPT, MOST_KEPT), 1)
+    atomic_store(word, most)
+    most
+}
+
 @lang("watch.free")
 @noinline
 fn free(p: ptr<u8>, size: usize, align: usize)
@@ -308,7 +327,7 @@ fn free(p: ptr<u8>, size: usize, align: usize)
         return
     }
     let kept = watch_table().add(KEPT_WORD)
-    if atomic_load(kept) < MOST_KEPT {
+    if atomic_load(kept) + size < most_kept() {
         atomic_add(kept, size + EDGE)
         mark(at, size + EDGE, FREED, false)
     } else {

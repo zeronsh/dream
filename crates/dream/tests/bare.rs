@@ -1,6 +1,9 @@
 mod common;
+#[path = "common/skipped.rs"]
+mod skipped;
 
 use common::cases::*;
+use skipped::skipped;
 use std::io::{ErrorKind, Read};
 use std::net::UdpSocket;
 use std::path::{Path, PathBuf};
@@ -17,7 +20,7 @@ fn emulator(machine: &str) -> String {
 fn is_there(machine: &str) -> bool {
     let there = Command::new(emulator(machine)).arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok();
     if !there {
-        println!("skipped: there is no {} here (the packages qemu-system-x86 and qemu-system-arm bring it)", emulator(machine));
+        skipped(&format!("programs without a system for {machine}"), &format!("there is no {} here (the packages qemu-system-x86 and qemu-system-arm bring it)", emulator(machine)));
     }
     there
 }

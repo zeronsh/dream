@@ -1,0 +1,36 @@
+use serial.{power_off, say, say_panic}
+use std.bare
+use std.bare.Image
+
+const IMAGE: Image = Image { panic: say_panic }
+const ROUNDS: usize = 4
+
+fn many(size: usize, whole: usize) -> usize {
+    provide Alloc = Heap {}
+    var n = 0usize
+    for i in 0..whole * ROUNDS / size {
+        var v: Vec<u8> = Vec.with_capacity(size)
+        v.push(i as u8)
+        n += v.len
+    }
+    n * size / (whole / 1000)
+}
+
+fn texts(whole: usize) -> usize {
+    provide Alloc = Heap {}
+    var n = 0usize
+    for i in 0..whole * 3 / 2 / 2000 {
+        let text = "{i % 10}".repeat(2000)
+        n += text.len
+    }
+    n / (whole / 1000)
+}
+
+fn main() {
+    let whole = bare.lend_all()
+    for size in [1000, 4096, 30000, 100000] {
+        say("blocks of {size}: {many(size, whole) / 100 * 100}")
+    }
+    say("texts: {texts(whole) / 100 * 100}")
+    power_off()
+}
