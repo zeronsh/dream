@@ -91,6 +91,43 @@ fn outputs_have_the_new_content_and_copies_keep_theirs() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+#[cfg(unix)]
+#[test]
+fn a_program_that_runs_is_replaced_without_a_moment_in_which_it_is_missing() {
+    use std::sync::atomic::AtomicBool;
+    let path = std::env::temp_dir().join(format!("dream-running-{}", std::process::id()));
+    let sleep = std::fs::read("/bin/sleep").unwrap();
+    write_executable(&path, &sleep).unwrap();
+    let (is_over, missing) = (AtomicBool::new(false), AtomicU32::new(0));
+    std::thread::scope(|s| {
+        for _ in 0..2 {
+            s.spawn(|| {
+                while !is_over.load(Ordering::Relaxed) {
+                    missing.fetch_add(!path.exists() as u32, Ordering::Relaxed);
+                }
+            });
+        }
+        let ended = std::panic::catch_unwind(|| {
+            for _ in 0..200 {
+                let mut child = loop {
+                    match Command::new(&path).arg("60").spawn() {
+                        Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {}
+                        child => break child.unwrap(),
+                    }
+                };
+                let written = write_executable(&path, &sleep);
+                child.kill().unwrap();
+                child.wait().unwrap();
+                written.unwrap();
+            }
+        });
+        is_over.store(true, Ordering::Relaxed);
+        ended.unwrap();
+    });
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(missing.into_inner(), 0);
+}
+
 #[test]
 fn a_device_takes_any_program() {
     let nowhere = Path::new(if cfg!(windows) { "NUL" } else { "/dev/null" });
