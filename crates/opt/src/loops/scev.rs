@@ -1407,7 +1407,7 @@ impl<'a> Scev<'a> {
         let guarded = guarded || (step == 1 || prior_exact || tail) && self.prove(l, cc, &prior, &n);
         if guarded {
             let num = num.plus(step as i64);
-            let known = num.as_const().map(|c| (c as u64 - 1) / step + 1);
+            let known = num.as_const().and_then(|c| Some((c as u64).checked_sub(1)? / step + 1));
             return Some(Trip { num, den: step, clamp: None, known });
         }
         if step == 1 {
@@ -1418,6 +1418,9 @@ impl<'a> Scev<'a> {
                 if !self.differs(l, high, all.1 as i64) && !self.differs(l, low, all.0 as i64) {
                     return None;
                 }
+            }
+            if num.as_const() == Some(-1) {
+                return None;
             }
             if self.prove(l, cc, &t0, &n) {
                 if num.as_const() == Some(-1) {
