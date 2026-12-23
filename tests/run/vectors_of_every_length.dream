@@ -16,7 +16,7 @@ fn floats<const N: usize>(a: [f32], b: [f32])
 
 fn whole<T: Debug + Copy + Display, const N: usize>(a: [T], b: [T], at: usize)
     needs Alloc, Out
-    requires a.len >= N && b.len >= N && N >= 1
+    requires a.len >= N && b.len >= N && N >= 1 && N <= 32
 {
     let x: Simd<T, N> = Simd.load(a)
     let y: Simd<T, N> = Simd.load(b)
