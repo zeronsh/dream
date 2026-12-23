@@ -26,8 +26,9 @@ type Words = Simd<u32, 8>
 const BLOCK: usize = 16
 const BATCH: usize = 8
 const WIDE: usize = 64
-const POWERS: usize = 16
-const WIDE_BATCH: usize = 2 * POWERS * BLOCK
+const POWERS: usize = 32
+const WIDE_STEPS: usize = POWERS * BLOCK / WIDE
+const WIDE_BATCH: usize = POWERS * BLOCK
 const LONGEST: u64 = 0xf_ffff_ffe0
 
 const BYTES_REVERSED: [u8; 16] = [15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0]
@@ -99,6 +100,12 @@ fn gathered(x: WidePair) -> Pair {
 }
 
 @inline
+fn reduced_wide(low: WidePair, high: WidePair, middle: WidePair) -> WidePair {
+    let all = Product { low: gathered(low), high: gathered(high), middle: gathered(middle) }
+    alone(all.reduced())
+}
+
+@inline
 fn alone(x: Pair) -> WidePair {
     let none = Pair.splat(0)
     let two: Simd<u64, 4> = x.join(none)
@@ -144,8 +151,8 @@ fn doubled(x: [u64; 2]) -> [u64; 2] {
 
 struct Counted {
     aes: Aes
-    powers: [u64; 40]
-    folded: [u64; 40]
+    powers: [u64; 2 * POWERS + 8]
+    folded: [u64; 2 * POWERS + 8]
 }
 
 impl Counted {
@@ -155,24 +162,32 @@ impl Counted {
         let aes = Aes.new(key)
         let h = aes.encrypt([0; 16])
         let first = doubled([h[..].read_be<u64>(8), h[..].read_be<u64>(0)])
-        var made = Counted { aes, powers: [0; 40], folded: [0; 40] }
-        var power = first
-        for i in 0..POWERS {
-            if i > 0 {
-                power = if has_carryless() {
-                    let (x, y) = (Pair.load(power), Pair.load(first))
-                    let next = Product.none().add(x, y, y ^ arranged(y, HALVES_SWAPPED)).reduced()
-                    [next.lane(0), next.lane(1)]
-                } else {
-                    multiply_slowly(power, first)
-                }
+        var made = Counted { aes, powers: [0; 2 * POWERS + 8], folded: [0; 2 * POWERS + 8] }
+        let count = if has_wide_aes() { POWERS } else if has_carryless() { BATCH } else { 1 }
+        made.keep(1, Pair.load(first))
+        for half in [1usize, 2, 4, 8, 16] {
+            if half >= count || half > POWERS / 2 { break }
+            for n in 1..half + 1 {
+                let more = made.times(Product.none(), made.power(n), half - 1).reduced()
+                made.keep(half + n, more)
             }
-            let at = 2 * (POWERS - 1 - i)
-            made.powers[at] = power[0]
-            made.powers[at + 1] = power[1]
-            made.folded[at] = power[0] ^ power[1]
         }
         made
+    }
+    @inline
+    fn power(self, n: usize) -> Pair
+        requires n >= 1 && n <= POWERS
+    {
+        let at = 2 * (POWERS - n)
+        Pair.load(self.powers[at..at + 2])
+    }
+    @inline
+    fn keep(mut self, n: usize, power: Pair)
+        requires n >= 1 && n <= POWERS
+    {
+        let at = 2 * (POWERS - n)
+        power.store(mut self.powers[at..at + 2])
+        self.folded[at] = power.lane(0) ^ power.lane(1)
     }
     @inline
     fn times(self, all: Product, x: Pair, left: usize) -> Product
@@ -235,61 +250,77 @@ impl Counted {
         let turned = four_times(Block.load(COUNT_REVERSED))
         let reversed = four_times(Block.load(BYTES_REVERSED))
         let swapped = four_times(Block.load(HALVES_SWAPPED))
-        let p = slice_ptr(data)
         let keys: ptr<u8> = ptr_cast(slice_ptr(self.aes.forward))
         let rounds = self.aes.rounds
         let first = four_times(read_block(keys, 0))
         let last = four_times(read_block(keys, rounds * BLOCK))
         var x = alone(sum)
         var at = 0usize
+        var waits = false
         while data.len - at >= WIDE_BATCH {
-            var b = [first; 8]
-            for i in 0..8usize {
+            var b = [first; WIDE_STEPS]
+            for i in 0..WIDE_STEPS {
                 b[i] = simd_shuffle_bytes(counts.view_as<u8, 64>(), turned) ^ first
                 counts += four
             }
+            var (low, high, middle) = (WidePair.splat(0), WidePair.splat(0), WidePair.splat(0))
             for r in 1..rounds {
                 let key = four_times(read_block(keys, r * BLOCK))
-                for i in 0..8usize { b[i] = aes_round_wide(b[i], key) }
-            }
-            for half in 0..2usize {
-                var (low, high, middle) = (WidePair.splat(0), WidePair.splat(0), WidePair.splat(0))
-                for i in 0..4usize {
-                    let place = at + (half * 4 + i) * WIDE
-                    let given = if at < direct {
-                        WideBlock.load(from[place..place + WIDE])
+                for i in 0..WIDE_STEPS { b[i] = aes_round_wide(b[i], key) }
+                let step = r - 1
+                if step < WIDE_STEPS && (waits || !seals) {
+                    let coded = if seals {
+                        WideBlock.load(data[at - WIDE_BATCH + step * WIDE..][..WIDE])
+                    } else if at < direct {
+                        WideBlock.load(from[at + step * WIDE..][..WIDE])
                     } else {
-                        WideBlock.load(data[place..place + WIDE])
+                        WideBlock.load(data[at + step * WIDE..][..WIDE])
                     }
-                    let made = aes_last_round_wide(b[half * 4 + i], last) ^ given
-                    made.store(mut data[place..place + WIDE])
-                    let coded = simd_shuffle_bytes(if seals { made } else { given }, reversed)
-                    let y = if i == 0 {
-                        coded.view_as<u64, 8>() ^ x
-                    } else {
-                        coded.view_as<u64, 8>()
-                    }
-                    let by = WidePair.load(self.powers[i * 8..i * 8 + 8])
-                    let folded = WidePair.load(self.folded[i * 8..i * 8 + 8])
+                    let y = simd_shuffle_bytes(coded, reversed).view_as<u64, 8>() ^ x
+                    x = WidePair.splat(0)
+                    let place = step * 8
+                    let by = WidePair.load(self.powers[place..place + 8])
+                    let folded = WidePair.load(self.folded[place..place + 8])
                     let turned = simd_shuffle_bytes(y.view_as<u8, 64>(), swapped).view_as<u64, 8>()
                     low ^= carryless_low_wide(y, by)
                     high ^= carryless_high_wide(y, by)
                     middle ^= carryless_low_wide(y ^ turned, folded)
                 }
-                let all = Product {
-                    low: gathered(low),
-                    high: gathered(high),
-                    middle: gathered(middle)
+            }
+            if waits || !seals { x = reduced_wide(low, high, middle) }
+            waits = true
+            for i in 0..WIDE_STEPS {
+                let place = at + i * WIDE
+                let given = if at < direct {
+                    WideBlock.load(from[place..place + WIDE])
+                } else {
+                    WideBlock.load(data[place..place + WIDE])
                 }
-                x = alone(all.reduced())
+                (aes_last_round_wide(b[i], last) ^ given).store(mut data[place..place + WIDE])
             }
             at += WIDE_BATCH
         }
-        while at < data.len {
-            let n = min(data.len - at, POWERS * BLOCK)
+        if waits && seals {
+            var (low, high, middle) = (WidePair.splat(0), WidePair.splat(0), WidePair.splat(0))
+            for step in 0..WIDE_STEPS {
+                let coded = WideBlock.load(data[at - WIDE_BATCH + step * WIDE..][..WIDE])
+                let y = simd_shuffle_bytes(coded, reversed).view_as<u64, 8>() ^ x
+                x = WidePair.splat(0)
+                let place = step * 8
+                let by = WidePair.load(self.powers[place..place + 8])
+                let folded = WidePair.load(self.folded[place..place + 8])
+                let turned = simd_shuffle_bytes(y.view_as<u8, 64>(), swapped).view_as<u64, 8>()
+                low ^= carryless_low_wide(y, by)
+                high ^= carryless_high_wide(y, by)
+                middle ^= carryless_low_wide(y ^ turned, folded)
+            }
+            x = reduced_wide(low, high, middle)
+        }
+        if at < data.len {
+            let n = data.len - at
             let blocks = (n + BLOCK - 1) / BLOCK
             let vectors = (n + WIDE - 1) / WIDE
-            var b = [first; 4]
+            var b = [first; WIDE_STEPS]
             for i in 0..vectors {
                 b[i] = simd_shuffle_bytes(counts.view_as<u8, 64>(), turned) ^ first
                 counts += four
@@ -310,26 +341,17 @@ impl Counted {
                 made.store(mut held)
                 data[place..place + size].copy_from(held[..size])
                 let coded = simd_shuffle_bytes(if seals { made } else { given }, reversed)
-                let y = if i == 0 {
-                    coded.view_as<u64, 8>() ^ x
-                } else {
-                    coded.view_as<u64, 8>()
-                }
-                let from = 2 * (POWERS - blocks) + i * 8
-                let by = WidePair.load(self.powers[from..from + 8])
-                let folded = WidePair.load(self.folded[from..from + 8])
+                let y = coded.view_as<u64, 8>() ^ x
+                x = WidePair.splat(0)
+                let place = 2 * (POWERS - blocks) + i * 8
+                let by = WidePair.load(self.powers[place..place + 8])
+                let folded = WidePair.load(self.folded[place..place + 8])
                 let turned = simd_shuffle_bytes(y.view_as<u8, 64>(), swapped).view_as<u64, 8>()
                 low ^= carryless_low_wide(y, by)
                 high ^= carryless_high_wide(y, by)
                 middle ^= carryless_low_wide(y ^ turned, folded)
             }
-            let all = Product {
-                low: gathered(low),
-                high: gathered(high),
-                middle: gathered(middle)
-            }
-            x = alone(all.reduced())
-            at += n
+            x = reduced_wide(low, high, middle)
         }
         x.low<4>().low<2>()
     }
@@ -778,8 +800,8 @@ test "long messages are sealed the same with vectors of any width" {
                 for i in 0..n { parts[at + i] ^= stream[i] }
                 let y = x ^ as_number(part_block(parts[at..at + n]))
                 x = Pair.load(multiply_slowly([y.lane(0), y.lane(1)], [
-                    key.powers[30],
-                    key.powers[31]
+                    key.powers[2 * POWERS - 2],
+                    key.powers[2 * POWERS - 1]
                 ]))
                 at += n
             }
