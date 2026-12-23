@@ -249,9 +249,8 @@ pub struct Sheet {
     given_at: u64 = 0
     style: u32 = 0
     before: Placement = Placement {}
-    is_composing: bool = false
-    dead: u32 = 0
-    drop: usize = 0
+    area_before: Box = Box {}
+    at: Place = Place { x: -1.0, y: -1.0 }
     is_dead: bool = false
 }
 
@@ -656,7 +655,12 @@ pub fn set_full(at: usize, full: bool)
     if full {
         var before = Placement {}
         GetWindowPlacement(window, mut before)
-        s.change(|mut s| s.before = before)
+        var area = Box {}
+        GetWindowRect(window, mut area)
+        s.change(|mut s| {
+            s.before = before
+            s.area_before = area
+        })
         var monitor = Monitor {}
         GetMonitorInfoW(MonitorFromWindow(window, 2), mut monitor)
         SetWindowLongPtrW(window, STYLE, (BARE_STYLE | VISIBLE) as usize)
@@ -664,9 +668,13 @@ pub fn set_full(at: usize, full: bool)
         SetWindowPos(window, 0, w.left, w.top, w.right - w.left, w.bottom - w.top, 0x220)
     } else {
         SetWindowLongPtrW(window, STYLE, (style | VISIBLE) as usize)
-        let before = s.peek().before
-        SetWindowPlacement(window, before)
-        SetWindowPos(window, 0, 0, 0, 0, 0, 0x237)
+        let (before, area) = (s.peek().before, s.peek().area_before)
+        if before.show == 3 {
+            SetWindowPlacement(window, before)
+            SetWindowPos(window, 0, 0, 0, 0, 0, 0x237)
+        } else {
+            SetWindowPos(window, 0, area.left, area.top, area.right - area.left, area.bottom - area.top, 0x234)
+        }
     }
 }
 
@@ -904,7 +912,7 @@ foreign fn hear(window: usize, kind: u32, first: usize, second: isize) -> isize
     if kind == RUN {
         let order = int_to_ptr<Order>(first)
         call_addr(order.peek().run, order.peek().given)
-        drop_in(desk_at(given).peek().inbox, addr_of(order.place().slip).address())
+        if order.peek().slip.owner != 0 { drop_in(desk_at(given).peek().inbox, addr_of(order.place().slip).address()) }
         return 0
     }
     if desk_at(given).peek().hub == window || is_hub(window) { return DefWindowProcW(window, kind, first, second) }
@@ -986,7 +994,7 @@ fn hear_window(s: ptr<Sheet>, kind: u32, first: usize, second: isize) -> isize
                 return DefWindowProcW(window, kind, first, second)
             }
         }
-        0x101 | 0x105 => tell(at, Up(press_of(first as u32, second)))
+        0x101 | 0x105 => tell(at, Up(Press { repeats: false, ..press_of(first as u32, second) }))
         0x102 => {
             let held = held()
             if change(s, |mut p| p.takes_text) && !held.control && !held.command { hear_text(s, first as u32) }
@@ -1002,7 +1010,6 @@ fn hear_window(s: ptr<Sheet>, kind: u32, first: usize, second: isize) -> isize
         0x106 => return DefWindowProcW(window, kind, first, second)
         0x10d => {}
         0x10e => {
-            s.change(|mut s| s.is_composing = false)
             tell(at, Composing { text: String.new(), from: 0, to: 0 })
         }
         0x10f => {
@@ -1011,7 +1018,6 @@ fn hear_window(s: ptr<Sheet>, kind: u32, first: usize, second: isize) -> isize
                 tell(at, Text(text.clone()))
             }
             if second & 8 != 0 && composed(window, 8) is Some(text) {
-                s.change(|mut s| s.is_composing = true)
                 let context = ImmGetContext(window)
                 let units = max(ImmGetCompositionStringW(context, 0x80, 0, 0), 0) as usize & 0xffff
                 ImmReleaseContext(window, context)
@@ -1031,10 +1037,14 @@ fn hear_window(s: ptr<Sheet>, kind: u32, first: usize, second: isize) -> isize
                 s.change(|mut s| s.is_tracked = true)
                 TrackMouseEvent(Tracking { size: 24, flags: 2, window, time: 0 })
             }
-            tell(at, Moved { at: place_in(s, second), held: held() })
+            let place = place_in(s, second)
+            if s.change(|mut s| replace(mut s.at, place)) != place { tell(at, Moved { at: place, held: held() }) }
         }
         0x2a3 => {
-            s.change(|mut s| s.is_tracked = false)
+            s.change(|mut s| {
+                s.is_tracked = false
+                s.at = Place { x: -1.0, y: -1.0 }
+            })
             tell(at, PointerLeft)
         }
         0x201 | 0x203 => push(s, Main, true, second)
@@ -1208,7 +1218,7 @@ fn new_drag(s: ptr<Sheet>, clip: usize) -> usize
         let dragging = Alloc.alloc(size_of<Dragging>(), 16).cast<Dragging>()
         dragging.store(Dragging { sheet: s.address(), clip })
         let order = Alloc.alloc(size_of<Order>(), 16).cast<Order>()
-        order.store(Order { slip: Slip { owner: 1 }, run: fn_addr(drag_there), given: dragging.address() })
+        order.store(Order { slip: Slip { owner: 0 }, run: fn_addr(drag_there), given: dragging.address() })
         order.address()
     })
 }
@@ -1219,6 +1229,8 @@ fn drag_there(at: usize) -> usize {
     let s = sheet_at(g.sheet)
     s.change(|mut s| s.pressed = 0)
     oledrop.drag(g.clip, png_of(g.sheet))
+    provide Alloc = in_heap(heap_at(s))
+    locked(s.peek().desk, |mut d| int_to_ptr<Clip>(g.clip).change(|mut c| c = Clip {}))
     0
 }
 
