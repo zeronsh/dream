@@ -419,9 +419,7 @@ fn merge_runs<T>(p: ptr<T>, n: usize, space: ptr<T>, quick_depth: u32, less: fn(
 }
 
 @inline
-fn digit<T: Ord>(x: T, shift: u32, mask: u64) -> usize {
-    (x.sort_key() >> shift & mask) as usize
-}
+fn digit(key: u64, shift: u32, mask: u64) -> usize { (key >> shift & mask) as usize }
 
 fn differing_bits<T: Ord>(p: ptr<T>, n: usize) -> u64 {
     let first = p.peek().sort_key()
@@ -446,7 +444,7 @@ fn starts_of_digits(counts: ptr<u32>, n: usize) {
 
 fn scatter<T: Ord>(from: ptr<T>, n: usize, to: ptr<T>, starts: ptr<u32>, shift: u32, mask: u64) {
     for i in 0..n {
-        let slot = starts.add(digit(from.add(i).peek(), shift, mask))
+        let slot = starts.add(digit(from.add(i).peek().sort_key(), shift, mask))
         let at = slot.load()
         slot.store(at +% 1)
         to.add(at as usize).copy_from(from.add(i), 1)
@@ -468,7 +466,7 @@ fn sort_piece<T: Ord>(p: ptr<T>, n: usize, space: ptr<T>) {
     let room = int_to_ptr<T>(space.address() + 2 * size * size_of<u32>())
     for i in 0..2 * size { first.add(i).store(0) }
     for i in 0..n {
-        let x = p.add(i).peek()
+        let x = p.add(i).peek().sort_key()
         let a = first.add(digit(x, low, mask))
         a.store(a.load() +% 1)
         let b = second.add(digit(x, high, mask))
@@ -515,7 +513,7 @@ fn sort_digits<T: Ord>(p: ptr<T>, n: usize, space: ptr<T>) {
     var heads = [0u32; 256]
     var ends = [0u32; 256]
     for i in 0..n {
-        let d = digit(p.add(i).peek(), shift, mask)
+        let d = digit(p.add(i).peek().sort_key(), shift, mask)
         ends[d & 255] +%= 1
     }
     var sum = 0u32
@@ -533,7 +531,7 @@ fn sort_digits<T: Ord>(p: ptr<T>, n: usize, space: ptr<T>) {
             open = true
             for i in from..to {
                 let at = p.add(i)
-                let e = digit(at.peek(), shift, mask) & 255
+                let e = digit(at.peek().sort_key(), shift, mask) & 255
                 let home = p.add(heads[e] as usize)
                 heads[e] +%= 1
                 let held = at.load()
