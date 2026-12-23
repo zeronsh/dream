@@ -220,11 +220,20 @@ pub fn negate(mut h: Heap, v: u64) -> u64
         let rest = h.part_of(t, 1, n)
         return h.literal(-x, rest)
     }
+    if x == 0.0 && is_nothing(h.bytes(t)) { return v }
     let from = h.text.len
     h.text.push(b'-')
     h.copy_text(t, 0, n)
     let written = h.text_value(from)
     h.literal(-x, written)
+}
+
+fn is_nothing(t: [u8]) -> bool {
+    for b in t {
+        if b == b'e' || b == b'E' { break }
+        if b >= b'1' && b <= b'9' { return false }
+    }
+    true
 }
 
 fn shown(t: str) -> String

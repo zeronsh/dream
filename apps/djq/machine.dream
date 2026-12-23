@@ -1,10 +1,11 @@
 use code.{Arg, Code, Ins, NOWHERE, TAKE, Unit}
 use compile.{INPUT, INPUT_PATH, PARAMS, SIZE}
 use formats.{Format, apply_format}
+use groups.{count_of, current, enroll, new_groups, order, ordered, own_groups, rows}
 use host.Host
 use natives.{
-    only_looks, difference, iterate, native1, native2, native3, native4, part, product, quotient,
-    remainder, sum, to_json
+    DEEP_ORDER, only_looks, difference, iterate, native1, native2, native3, native4, part, product,
+    quotient, remainder, sum, to_json
 }
 use number.negate
 use paths.{
@@ -43,6 +44,7 @@ pub enum Ended {
     Done
     Failed(u64)
     Halted(i32)
+    Broken
 }
 
 const LITERAL: u32 = 0x8000_0000
@@ -119,6 +121,7 @@ impl Machine {
 
     fn unwound(mut self, h: Heap, v: u64) -> Landing {
         self.error = v
+        if v == ABSENT { return Lost }
         let handler = self.code.handlers[self.at]
         if handler != NONE { return At(handler as usize) }
         while self.forks.pop() is Some(f) {
@@ -161,7 +164,7 @@ impl Machine {
                     match self.unwound(h, value) {
                         At(to) => pc = to
                         Over => return Done
-                        Lost => return Failed(value)
+                        Lost => return if value == ABSENT { Broken } else { Failed(value) }
                     }
                     continue
                 }
@@ -386,9 +389,9 @@ impl Machine {
     {
         var pc = start
         loop {
-            let ins = self.code.ins[pc]
+            let code = self.code.ins
             self.at = pc
-            match ins {
+            match code[pc] {
                 Jump(to) => {
                     if to as usize <= pc && h.is_full() { self.collect(mut h, mut host) }
                     pc = to as usize
@@ -451,7 +454,13 @@ impl Machine {
                 Field { to, of, key, hint } => {
                     let v = self.get(of)
                     if is_object(v) {
-                        let found = h.find_near(v, key, self.code.hints[hint as usize] as usize)
+                        let near = self.code.hints[hint as usize] as usize
+                        if h.is_near(v, key, near) {
+                            self.set(to, h.value(v, near))
+                            pc += 1
+                            continue
+                        }
+                        let found = h.find_near(v, key, near)
                         if found is Some(i) {
                             self.code.hints[hint as usize] = i as u32
                             self.set(to, h.value(v, i))
@@ -830,6 +839,95 @@ impl Machine {
                     pc = from
                 }
                 Emit(v) => host.emit(mut h, self.get(v))?
+                NextItem { to, done } => {
+                    let next = host.next_item(mut h)?
+                    if next is Some(v) {
+                        self.set(to, v)
+                    } else {
+                        pc = done as usize
+                        continue
+                    }
+                }
+                IfSet { slot, to } => {
+                    if self.get(slot) != ABSENT {
+                        pc = to as usize
+                        continue
+                    }
+                }
+                Settle { to, from, failed } => {
+                    if failed != NOWHERE && self.get(failed) != ABSENT {
+                        fail Raised { value: self.give(failed) }
+                    }
+                    let v = self.give(from)
+                    self.set(to, if v == ABSENT { NULL } else { v })
+                }
+                Tally(slot) => self.set(slot, (f64.from_bits(self.get(slot)) + 1.0).to_bits())
+                Keep { slot, x } => {
+                    if self.get(slot) == ABSENT { self.set(slot, self.give(x)) }
+                }
+                Best { slot, best, x, key, is_max } => {
+                    let found = self.get(slot) == ABSENT || {
+                        let c = h.compare(self.get(key), self.get(best), 0) else {
+                            fail wrong(mut h, DEEP_ORDER)
+                        }
+                        (c is Less) != is_max
+                    }
+                    if found {
+                        self.set(slot, self.give(x))
+                        self.set(best, self.give(key))
+                    }
+                }
+                NewGroups { table, first, count } => {
+                    var states: Vec<u64> = Vec.with_capacity(count as usize)
+                    defer states.free()
+                    for k in first..first + count {
+                        states.push(shared(self.get(self.code.operands[k as usize])))
+                    }
+                    self.set(table, new_groups(mut h, states))
+                }
+                Enroll { table, key, first, count } => {
+                    let at = own_groups(mut h, self.get(table))
+                    self.set(table, at)
+                    let row = enroll(mut h, at, self.give(key))? * count as usize
+                    let all = rows(h, at)
+                    for k in 0..count as usize {
+                        self.set(self.code.operands[first as usize + k], h.take_item(all, row + k))
+                    }
+                }
+                Store { table, first, count } => {
+                    let at = self.get(table)
+                    let (all, row) = (rows(h, at), current(h, at) * count as usize)
+                    for k in 0..count as usize {
+                        let slot = self.code.operands[first as usize + k]
+                        h.set_item(all, row + k, self.get(slot))
+                        self.set(slot, NULL)
+                    }
+                }
+                Order(table) => order(mut h, self.get(table))?
+                NextGroup { table, at, first, count } => {
+                    let groups = self.get(table)
+                    let i = self.get(at) as usize
+                    let Some(row) = ordered(h, groups, i) else {
+                        pc = self.back() else { return Done }
+                        if h.is_full() { self.collect(mut h, mut host) }
+                        continue
+                    }
+                    self.set(at, i as u64 + 1)
+                    if i + 1 < count_of(h, groups) { self.fork(pc, Plain) }
+                    let all = rows(h, groups)
+                    for k in 0..count as usize {
+                        self.set(
+                            self.code.operands[first as usize + k],
+                            h.item(all, row * count as usize + k)
+                        )
+                    }
+                }
+                Groups { to, table } => self.set(to, count(count_of(h, self.get(table))))
+                Unsay(failed) => {
+                    if self.get(failed) != ABSENT { host.unsay() }
+                }
+                EmitItem { x, count } => host.emit_item(h, self.get(x), self.get(count) == 0)
+                EmitEnd(count) => host.emit_end(self.get(count) == 0)
             }
             pc += 1
         }

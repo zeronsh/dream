@@ -1,6 +1,6 @@
 use code.Code
 use compile.{INPUT, compile}
-use demand.demands_of
+use demand.{Demands, find_demands}
 use flow.improve
 use host.{Host, Settings}
 use machine.Machine
@@ -8,7 +8,7 @@ use modules.{Loader, folder_of, is_file, read_values, reason}
 use natives.to_json
 use prelude.PRELUDE
 use resolve.Program
-use scan.Scanner
+use scan.{NOTHING, OMIT, Scanner}
 use std.alloc.Heap as Pages
 use strict.{Strict, repaired}
 use syntax.{NONE, Place, parse}
@@ -140,9 +140,18 @@ fn started(args: [str]) -> i32
         program.resolve_all(mut h, body, scope)
         if program.tree.errors.is_empty {
             program.find_recursion()
-            var code = compile(move program, mut h, body, parsed.funcs)
-            improve(mut code)
-            return execute(mut h, move code, move options, move loader, move folder)
+            let given = options.settings
+            var streamed: Code? = None
+            if !given.nothing && !given.lines && !given.stream && !given.sequence {
+                streamed = compile(mut program, mut h, body, parsed.funcs, true)
+            }
+            var codes: Vec<Code> = []
+            if !given.slurp || streamed is None {
+                codes.push(compile(mut program, mut h, body, parsed.funcs, false) else { Code {} })
+            }
+            if move streamed is Some(code) { codes.push(move code) }
+            for mut code in mut codes { improve(mut code) }
+            return execute(mut h, move codes, move options, move loader, move folder)
         }
     }
     for e in program.tree.errors {
@@ -394,29 +403,44 @@ fn leave(text: str) -> never
 
 fn execute(
     mut h: Heap,
-    move code: Code,
+    move codes: Vec<Code>,
     move options: Options,
     move loader: Loader,
     move folder: String
 ) -> i32
     needs Alloc, In, Out, Err, Env, Fs, Clock
 {
-    var machine = Machine { code: move code }
-    machine.prepare(mut h)
-    let (demands, root) = demands_of(machine.code, h, options.settings.format, INPUT)
+    let given = options.settings
+    var machines: Vec<Machine> = []
+    var demands = Demands {}
+    var root = NOTHING
+    for code in move codes {
+        var machine = Machine { code: move code }
+        machine.prepare(mut h)
+        find_demands(mut demands, mut machine.code, h, given.format, INPUT)
+        if !machine.code.is_streamed { root = demands.root }
+        machines.push(move machine)
+    }
+    let last = machines.len - 1
+    let is_streamed = machines[last].code.is_streamed
+    if is_streamed || given.nothing { h.spare() }
+    let inner = if demands.inner == OMIT { NOTHING } else { demands.inner }
+    let Demands { all, .. } = move demands
     var host = Host {
-        scanner: Scanner { demands: move demands, root },
-        settings: options.settings,
+        scanner: Scanner { demands: move all, root, inner },
+        settings: given,
         files: move options.files,
         loader: move loader,
-        program_folder: move folder
+        program_folder: move folder,
+        takes_lists: is_streamed && !given.slurp
     }
     defer host.finish()
     host.prepare(mut h)
     h.freeze()
     var status = 0
-    if host.settings.nothing {
-        status = record(mut h, mut machine, mut host, NULL)
+    if given.nothing || is_streamed && given.slurp {
+        if is_streamed { host.begin_items() }
+        status = record(mut h, mut machines[last], mut host, NULL)
         if status < 0 { return -1 - status }
     } else {
         loop {
@@ -435,21 +459,27 @@ fn execute(
                 }
             }
             let v = next else { break }
-            status = record(mut h, mut machine, mut host, v)
+            let is_list = host.has_list()
+            if is_list { host.begin_items() }
+            status = record(mut h, mut machines[if is_list { last } else { 0 }], mut host, v)
             if status < 0 {
                 host.flush()
                 return -1 - status
             }
+            if status == BROKEN { break }
             if !host.has_events() { h.reset() }
         }
     }
     host.flush()
+    if status == BROKEN { status = 5 }
     if host.missing > 0 { status = 2 }
     if host.settings.status && status == 0 {
         status = if host.last == ABSENT { 4 } else if truthy(host.last) { 0 } else { 1 }
     }
     status
 }
+
+const BROKEN: i32 = 1000
 
 fn until_nul(b: [u8]) -> str { str.from_utf8(b[..(b.find(0) else { b.len })]) else { "" } }
 
@@ -461,6 +491,11 @@ fn record(mut h: Heap, mut machine: Machine, mut host: Host, v: u64) -> i32
         Halted(code) => {
             host.flush()
             -1 - code
+        }
+        Broken => {
+            host.flush()
+            Err.println("jq: parse error: {host.bad}")
+            BROKEN
         }
         Failed(e) => {
             host.flush()

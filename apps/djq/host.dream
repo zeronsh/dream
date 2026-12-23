@@ -1,14 +1,14 @@
 use collect.Collector
 use modules.{Loader, reason}
 use paths.wrong
-use print.{COMPACT, Format, write, write_through}
+use print.{COMPACT, Format, write, write_end, write_item, write_through}
 use resolve.Special
 use marks.Depth
-use scan.{FULL, NOTHING, OMIT, Scanner}
+use scan.{FULL, Item, NOTHING, OMIT, Scanner}
 use std.mem.take
 use std.os.File
 use strict.{Strict, repaired}
-use value.{ABSENT, Heap, NULL, Raised, count, is_text, TAG_WINDOW}
+use value.{ABSENT, Heap, NULL, Raised, TRUE, count, is_text, TAG_WINDOW}
 
 pub struct Settings {
     format: Format = Format {}
@@ -38,6 +38,15 @@ impl Bad {
     }
 }
 
+enum Items {
+    None
+    Slurped
+    Offered
+    Opened
+    Following
+    Closed
+}
+
 enum Source {
     Nothing
     Standard
@@ -45,7 +54,6 @@ enum Source {
 }
 
 const CHUNK: usize = 1 << 18
-const WINDOW_LIMIT: usize = 1 << 21
 const OUT_CHUNK: usize = 65536
 
 pub struct Host {
@@ -59,6 +67,7 @@ pub struct Host {
     parser: Strict = Strict {}
     scanner: Scanner = Scanner {}
     is_quick: bool = true
+    is_plain: bool = false
     column: usize = 0
     loose: usize = 0
     step: usize = 65536
@@ -68,6 +77,11 @@ pub struct Host {
     starts_line: bool = true
     is_slurped: bool = false
     slurped: u64 = ABSENT
+    items: Items = None
+    takes_lists: bool = false
+    bad: String = String.new()
+    is_held: bool = false
+    held_from: usize = 0
     out: Vec<u8> = []
     last: u64 = ABSENT
     missing: u32 = 0
@@ -89,6 +103,7 @@ impl Host {
         needs Alloc
     {
         self.is_quick = !self.settings.stream && !self.settings.sequence
+        self.is_plain = self.is_quick && !self.settings.lines
         self.scanner.texts_only = self.settings.raw
         if self.settings.slurp && self.scanner.root > FULL {
             self.scanner.root = self.scanner.demands[self.scanner.root as usize].each
@@ -156,6 +171,10 @@ impl Host {
                     }
                     Err(Short) => {
                         if !self.at_end {
+                            if self.takes_lists && !is_inside && self.opens_list(h) {
+                                self.items = Offered
+                                return Some(NULL)
+                            }
                             self.more(mut h, is_inside)
                             if h.window.len - self.parser.at > CHUNK {
                                 self.whole(mut h, is_inside)
@@ -204,6 +223,130 @@ impl Host {
         }
     }
 
+    fn opens_list(mut self, h: Heap) -> bool {
+        let Some(n) = h.window[self.parser.at..].iter().position(|b| b > 32) else { return false }
+        if h.window[self.parser.at + n] != b'[' { return false }
+        self.parser.at += n + 1
+        self.parser.bom = 3
+        true
+    }
+
+    fn list_item(mut self, mut h: Heap) -> u64?
+        needs Alloc, Fs, In, Err
+        fails Bad
+    {
+        let is_first = self.items is Opened
+        loop {
+            if self.parser.is_clean() {
+                let window = take(mut h.window)
+                let got = try self.scanner.item(window, self.parser.at, mut h, is_first)
+                h.window = move window
+                match got {
+                    Ok(Item { v, at, is_last }) => {
+                        self.parser.at = at
+                        return self.taken(v, is_last)
+                    }
+                    Err(Short) => {
+                        if !self.at_end {
+                            self.more(mut h, true)
+                            if h.window.len - self.parser.at > CHUNK { self.whole(mut h, true) }
+                            continue
+                        }
+                    }
+                    Err(Odd) => {}
+                }
+                self.find_place(h)
+                self.parser.begin_item(mut h, is_first)
+            }
+            let window = take(mut h.window)
+            let step = self.parser.next(mut h, window, self.at_end)
+            h.window = move window
+            match move step {
+                Got(v) => return self.taken(v, self.parser.is_last)
+                End => return self.taken(ABSENT, true)
+                Bad(message) => {
+                    self.parser.restart()
+                    fail Bad { move message }
+                }
+                More => self.more(mut h, true)
+            }
+        }
+    }
+
+    fn taken(mut self, v: u64, is_last: bool) -> u64? {
+        self.items = if is_last { Closed } else { Following }
+        if v == ABSENT { None } else { Some(v) }
+    }
+
+    pub fn next_item(mut self, mut h: Heap) -> u64?
+        needs Alloc, Fs, In, Out, Err
+        fails Raised
+    {
+        if self.is_plain && self.items is Following && self.parser.is_clean() {
+            let window = take(mut h.window)
+            let got = try self.scanner.item(window, self.parser.at, mut h, false)
+            h.window = move window
+            if got is Ok(Item { v, at, is_last: false }) {
+                self.parser.at = at
+                return Some(v)
+            }
+        }
+        if self.is_plain && self.items is Slurped && self.parser.is_clean() {
+            let window = take(mut h.window)
+            let got = try self.scanner.next(window, self.parser.at, mut h, true)
+            h.window = move window
+            if got is Ok((v, at)) {
+                self.parser.at = at
+                self.parser.bom = 3
+                return Some(v)
+            }
+        }
+        self.next_slowly(mut h)?
+    }
+
+    fn next_slowly(mut self, mut h: Heap) -> u64?
+        needs Alloc, Fs, In, Out, Err
+        fails Raised
+    {
+        let next = try self.item(mut h)
+        match move next {
+            Ok(Some(v)) => Some(v)
+            Ok(None) => {
+                self.is_held = false
+                None
+            }
+            Err(e) => {
+                let Bad { message } = move e
+                self.bad = move message
+                self.is_held = false
+                self.unsay()
+                fail Raised { value: ABSENT }
+            }
+        }
+    }
+
+    fn item(mut self, mut h: Heap) -> u64?
+        needs Alloc, Fs, In, Out, Err
+        fails Bad
+    {
+        match self.items {
+            Slurped => self.one(mut h, true)?
+            Opened | Following => self.list_item(mut h)?
+            _ => None
+        }
+    }
+
+    pub fn begin_items(mut self) {
+        self.items = if self.settings.slurp { Slurped } else { Opened }
+        self.is_slurped = self.settings.slurp
+        self.is_held = true
+        self.held_from = self.out.len
+    }
+
+    pub fn unsay(mut self) { self.out.truncate(self.held_from) }
+
+    pub fn has_list(self) -> bool { self.items is Offered }
+
     fn line(mut self, mut h: Heap, is_inside: bool) -> u64?
         needs Alloc, Fs, In, Out, Err
     {
@@ -239,7 +382,7 @@ impl Host {
             h.shift = 0
         } else {
             self.dropped(mut h, self.loose)
-            if h.window.len > WINDOW_LIMIT { h.wants_room = true }
+            if h.window.len > h.window_limit { h.wants_room = true }
         }
         self.loose = 0
         if !self.fill(mut h) { self.at_end = true }
@@ -403,18 +546,40 @@ impl Host {
             }
         } else {
             write_through(mut self.out, h, v, self.settings.format, 0, |mut out| {
-                if out.len >= OUT_CHUNK {
+                if out.len >= OUT_CHUNK && !self.is_held {
                     Out.write(out)
                     out.clear()
                 }
             })
         }
+        self.end_value()
+    }
+
+    pub fn emit_item(mut self, h: Heap, v: u64, is_first: bool)
+        needs Alloc
+    {
+        if is_first && self.settings.sequence { self.out.push(0x1e) }
+        write_item(mut self.out, h, v, self.settings.format, is_first)
+    }
+
+    pub fn emit_end(mut self, is_empty: bool)
+        needs Alloc, Out
+    {
+        self.last = TRUE
+        if is_empty && self.settings.sequence { self.out.push(0x1e) }
+        write_end(mut self.out, self.settings.format, is_empty)
+        self.end_value()
+    }
+
+    fn end_value(mut self)
+        needs Alloc, Out
+    {
         if self.settings.zero {
             self.out.push(0)
         } else if !self.settings.joined {
             self.out.push(b'\n')
         }
-        if self.out.len >= OUT_CHUNK || self.settings.unbuffered { self.flush() }
+        if !self.is_held && (self.out.len >= OUT_CHUNK || self.settings.unbuffered) { self.flush() }
     }
 
     pub fn flush(mut self)

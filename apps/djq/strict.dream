@@ -35,6 +35,8 @@ pub struct Strict {
     saw_mark: bool = false
     after_blank: bool = true
     opened: u8 = 0
+    listed: usize = 0
+    is_last: bool = false
 }
 
 const MARK: u8 = 0x1e
@@ -333,6 +335,7 @@ impl Strict {
         self.state = Normal
         self.token.clear()
         self.opened = 0
+        self.listed = 0
         self.stack.clear()
         self.next = ABSENT
         self.events.clear()
@@ -343,6 +346,26 @@ impl Strict {
         needs Alloc
     {
         "{message}{if at_end { " at EOF" } else { "" }} at line {self.line}, column {self.column}"
+    }
+
+    pub fn begin_item(mut self, mut h: Heap, is_first: bool)
+        needs Alloc
+    {
+        if self.listed > 0 { return }
+        self.stack.push(if is_first { h.new_array(0) } else { h.array_of([NULL]) })
+        self.listed = 2 - is_first as usize
+        self.is_last = false
+    }
+
+    fn item_after(mut self, mut h: Heap, v: u64) -> Step? {
+        let list = if v == ABSENT { self.stack[0] } else { v }
+        if v == ABSENT && (self.stack.len != 1 || h.len(list) < self.listed) { return None }
+        self.is_last = v != ABSENT
+        let n = h.len(list)
+        let found = if n < self.listed { ABSENT } else { h.item(list, n - 1) }
+        self.stack.clear()
+        self.listed = 0
+        Some(Got(found))
     }
 
     pub fn next(mut self, mut h: Heap, text: [u8], at_end: bool) -> Step
@@ -385,7 +408,11 @@ impl Strict {
                     return Bad(move message)
                 }
             }
-            if v != ABSENT { return Got(v) }
+            if self.listed > 0 {
+                if self.item_after(mut h, v) is Some(step) { return move step }
+            } else if v != ABSENT {
+                return Got(v)
+            }
         }
         if !at_end { return More }
         if self.has_marks && !self.saw_mark {

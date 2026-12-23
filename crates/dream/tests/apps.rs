@@ -578,15 +578,14 @@ struct Query {
     err: Vec<u8>,
 }
 
-#[test]
-fn djq_answers_as_recorded() {
+fn djq_queries() -> (Vec<(String, Vec<u8>)>, Vec<Query>) {
     let text = std::fs::read_to_string(repository().join("apps/djq/tests/expected.txt")).unwrap();
     let (mut beside, mut queries) = (Vec::new(), Vec::<Query>::new());
     for line in text.lines() {
         let (kind, rest) = line.split_at(3);
         if kind == "by " {
             let (name, text) = rest.split_once(' ').unwrap();
-            beside.push((name, unescaped(text)));
+            beside.push((name.to_string(), unescaped(text)));
             continue;
         }
         if kind == "== " {
@@ -601,6 +600,33 @@ fn djq_answers_as_recorded() {
             _ => query.err = unescaped(rest),
         }
     }
+    (beside, queries)
+}
+
+#[test]
+fn djq_reads_a_long_list_one_item_at_a_time() {
+    let (_, mut queries) = djq_queries();
+    queries.retain(|q| q.words.len() == 5 && q.words[1] == "--argjson" && q.input.starts_with(b"[") && !String::from_utf8_lossy(&q.err).contains("column"));
+    assert!(queries.len() > 60);
+    let djq = scratch().join("djq-items");
+    dream(&["build", "--release", "apps/djq/main.dream", "-o", djq.to_str().unwrap()]);
+    par_for(queries.len(), 1, |i| {
+        let q = &queries[i];
+        let comma = q.input.iter().position(|b| *b == b',').unwrap_or(0);
+        for at in [1, comma + 1] {
+            let input = scratch().join(format!("djq-items-{i}"));
+            std::fs::write(&input, [&q.input[..at], &b" ".repeat(70_000), &q.input[at..]].concat()).unwrap();
+            let ran = alone(&djq).args(&q.words).stdin(std::fs::File::open(&input).unwrap()).output().unwrap();
+            std::fs::remove_file(&input).unwrap();
+            let seen = [&ran.stdout, &ran.stderr, &q.out, &q.err].map(|t| String::from_utf8_lossy(t).into_owned());
+            assert!(ran.status.code() == Some(q.code) && ran.stdout == q.out && ran.stderr == q.err, "djq {:?} with blanks at {at} of {}\n{seen:?}", q.words, String::from_utf8_lossy(&q.input));
+        }
+    });
+}
+
+#[test]
+fn djq_answers_as_recorded() {
+    let (beside, queries) = djq_queries();
     let outside = std::env::temp_dir().join(format!("dream-djq-{}", std::process::id()));
     std::fs::create_dir_all(outside.join("inputs")).unwrap();
     for (name, text) in &beside {
@@ -691,6 +717,48 @@ fn djq_streams_in_constant_memory() {
         assert!(ran.status.success(), "{program}: {}", String::from_utf8_lossy(&ran.stderr));
     }
     std::fs::remove_file(&input).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn djq_keeps_of_a_list_what_is_asked_for() {
+    let djq = scratch().join("djq-lists");
+    dream(&["build", "--release", "apps/djq/main.dream", "-o", djq.to_str().unwrap()]);
+    let lines: Vec<String> = (0..300_000u32)
+        .map(|i| format!("{{\"a\":{},\"t\":\"x{}y\",\"u\":{{\"n\":{}}},\"l\":[{},\"some words that nobody asks for\"]}}", i % 977, i % 31, i % 7, i % 3))
+        .collect();
+    let (many, one) = (scratch().join("djq-many.ndjson"), scratch().join("djq-one.json"));
+    std::fs::write(&many, lines.join("\n")).unwrap();
+    std::fs::write(&one, format!("[{}]", lines.join(","))).unwrap();
+    let programs = [
+        ("length", "300000\n"),
+        ("group_by(.u.n)|map({n:.[0].u.n,c:length})|map(.c)|add", "300000\n"),
+        ("group_by(.t)|map(max_by(.a).a)|unique|length", "1\n"),
+        ("unique_by(.a)|map(.a)|add", "476776\n"),
+        ("map(.t)|unique|length", "31\n"),
+        ("map(select(.a>970))|length", "1842\n"),
+        ("map(.u.n)|[min,max,add,length]", "[0,6,899997,300000]\n"),
+        ("[.[]|.l[0]]|add", "300000\n"),
+        ("max_by(.a)|.t", "\"x13y\"\n"),
+        ("reduce .[] as $r ({};.[$r.t]+=1)|length", "31\n"),
+        ("first(.[]|select(.a==5)).t", "\"x5y\"\n"),
+        ("any(.a==976),all(.a<977)", "true\ntrue\n"),
+    ];
+    let bounded = |words: &[&str], input: &Path, limit: &str| {
+        let command = format!("ulimit -v {limit}; exec \"$0\" \"$@\"");
+        let ran = Command::new("sh").args(["-c", &command, djq.to_str().unwrap(), "-c"]).args(words).arg(input).output().unwrap();
+        assert!(ran.status.success(), "{words:?} within {limit}: {}", String::from_utf8_lossy(&ran.stderr));
+        ran.stdout
+    };
+    for (program, wanted) in programs {
+        assert_eq!(String::from_utf8(bounded(&["-s", program], &many, "20000")).unwrap(), wanted, "-s {program}");
+        assert_eq!(String::from_utf8(bounded(&[program], &one, "20000")).unwrap(), wanted, "{program}");
+        assert_eq!(String::from_utf8(bounded(&["-n", &format!("[inputs]|{program}")], &many, "20000")).unwrap(), wanted, "[inputs]|{program}");
+    }
+    let names = bounded(&["map(.u.n)"], &one, "20000");
+    assert!(names.len() == 600_002 && names.ends_with(b"0]\n"));
+    std::fs::remove_file(&many).unwrap();
+    std::fs::remove_file(&one).unwrap();
 }
 
 #[cfg(unix)]

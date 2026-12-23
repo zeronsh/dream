@@ -1,0 +1,188 @@
+use natives.{DEEP_ORDER, sorted}
+use paths.wrong
+use value.{
+    Heap, Raised, TooDeep, hash_bytes, is_array, is_object, is_plain, is_text, shared, tag,
+    TAG_CONST
+}
+
+const FIRST: usize = 0
+const KEYS: usize = 1
+const ROWS: usize = 2
+const INDEX: usize = 3
+const ORDER: usize = 4
+const ROW: usize = 5
+const SMALLEST: usize = 16
+const DEEPEST: u32 = 4
+
+@inline
+fn mixed(x: u64) -> u32 {
+    let h = (x ^ x >> 32) *% 0x9e37_79b9_7f4a_7c15
+    (h >> 33) as u32
+}
+
+@inline
+fn hash(h: Heap, v: u64) -> u32 {
+    if is_plain(v) && v << 1 != 0 { mixed(v) } else { deep_hash(h, v, 0) }
+}
+
+fn deep_hash(h: Heap, v: u64, depth: u32) -> u32 {
+    if is_text(v) { return hash_bytes(h.bytes(v)) >> 1 }
+    if tag(v) == TAG_CONST { return mixed(v) }
+    if !is_array(v) && !is_object(v) {
+        let x = h.to_f64(v)
+        return mixed(if x == 0.0 { 0 } else { x.to_bits() })
+    }
+    var x = h.len(v) as u64 << 1 | is_object(v) as u64
+    if depth < DEEPEST {
+        if is_array(v) {
+            for i in h.items(v) { x = x *% 31 +% deep_hash(h, i, depth + 1) as u64 }
+        } else {
+            for i in 0..h.len(v) {
+                let (k, y) = (h.key(v, i), h.peek_value(v, i))
+                x +%= mixed(
+                    hash_bytes(h.bytes(k)) as u64 << 32 | deep_hash(h, y, depth + 1) as u64
+                ) as u64
+            }
+        }
+    }
+    mixed(x)
+}
+
+@inline
+fn is_same(h: Heap, a: u64, b: u64) -> bool
+    needs Alloc
+    fails TooDeep
+{
+    if is_plain(a) && is_plain(b) { return f64.from_bits(a) == f64.from_bits(b) }
+    if is_text(a) && is_text(b) { return h.same_text(a, b) }
+    h.compare(a, b, 0)? is Equal
+}
+
+fn at(h: Heap, table: u64, i: usize) -> u64 { h.items(table)[i] }
+
+pub fn rows(h: Heap, table: u64) -> u64 { at(h, table, ROWS) }
+
+pub fn count_of(h: Heap, table: u64) -> usize { h.len(at(h, table, KEYS)) }
+
+pub fn current(h: Heap, table: u64) -> usize { at(h, table, ROW) as usize }
+
+pub fn ordered(h: Heap, table: u64, i: usize) -> usize? {
+    let order = at(h, table, ORDER)
+    if i < h.len(order) { Some(h.items(order)[i] as usize) } else { None }
+}
+
+pub fn new_groups(mut h: Heap, states: [u64]) -> u64
+    needs Alloc
+{
+    let first = h.array_of(states)
+    let (keys, lines) = (h.new_array(SMALLEST), h.new_array(SMALLEST))
+    let (index, order) = (h.new_array(0), h.new_array(0))
+    let table = h.array_of([first, keys, lines, index, order, 0])
+    fill_index(mut h, table, SMALLEST * 2)
+    table
+}
+
+pub fn own_groups(mut h: Heap, table: u64) -> u64
+    needs Alloc
+{
+    let own = h.own(table)
+    if own == table { return table }
+    for i in [KEYS, ROWS, INDEX] {
+        let part = h.own(at(h, own, i))
+        h.set_item(own, i, part)
+    }
+    own
+}
+
+fn fill_index(mut h: Heap, table: u64, size: usize)
+    needs Alloc
+{
+    let index = h.resize(h.new_array(size), size)
+    for i in 0..size { h.set_item(index, i, 0) }
+    let old = at(h, table, INDEX)
+    for k in 0..h.len(old) {
+        let e = h.items(old)[k]
+        if e == 0 { continue }
+        var i = (e >> 32) as usize & size - 1
+        while h.items(index)[i] != 0 { i = i + 1 & size - 1 }
+        h.set_item(index, i, e)
+    }
+    h.set_item(table, INDEX, index)
+}
+
+pub fn enroll(mut h: Heap, table: u64, key: u64) -> usize
+    needs Alloc
+    fails Raised
+{
+    let n = count_of(h, table)
+    let is_none = !is_text(key) && !is_real(h, key)
+    let code = if is_none { mixed(n as u64) } else { hash(h, key) }
+    let index = at(h, table, INDEX)
+    let size = h.len(index)
+    var i = code as usize & size - 1
+    loop {
+        let e = h.items(index)[i]
+        if e == 0 { break }
+        if (e >> 32) as u32 == code {
+            let row = e as u32 as usize - 1
+            let is_found = is_same(h, h.items(at(h, table, KEYS))[row], key) else {
+                fail wrong(mut h, DEEP_ORDER)
+            }
+            if is_found {
+                h.set_item(table, ROW, row as u64)
+                return row
+            }
+        }
+        i = i + 1 & size - 1
+    }
+    h.set_item(index, i, code as u64 << 32 | n as u64 + 1)
+    let keys = h.push(at(h, table, KEYS), shared(key))
+    h.set_item(table, KEYS, keys)
+    let first = at(h, table, FIRST)
+    var lines = at(h, table, ROWS)
+    for k in 0..h.len(first) { lines = h.push(lines, h.item(first, k)) }
+    h.set_item(table, ROWS, lines)
+    h.set_item(table, ROW, n as u64)
+    if (n + 1) * 3 > size * 2 { fill_index(mut h, table, size * 2) }
+    n
+}
+
+@inline
+fn is_real(h: Heap, key: u64) -> bool {
+    if is_plain(key) {
+        let x = f64.from_bits(key)
+        return x == x
+    }
+    if is_array(key) || is_object(key) || tag(key) == TAG_CONST { return true }
+    let x = h.to_f64(key)
+    x == x
+}
+
+pub fn order(mut h: Heap, table: u64)
+    needs Alloc
+    fails Raised
+{
+    let keys = at(h, table, KEYS)
+    let found = sorted(mut h, keys, keys, DEEP_ORDER)?
+    defer found.free()
+    let list = h.new_array(found.len)
+    for i in found { h.push(list, i as u64) }
+    h.set_item(table, ORDER, list)
+}
+
+test "groups are found again whatever the key is" {
+    var h = Heap {}
+    let table = new_groups(mut h, [0])
+    var texts: Vec<u64> = []
+    for i in 0..1000usize {
+        let text: String = "k{i}"
+        texts.push(h.new_text(text.bytes()))
+    }
+    for turn in 0..2 {
+        for i in 0..1000usize {
+            expect enroll(mut h, table, texts[i])? == 2 * i
+            expect enroll(mut h, table, (i as f64 + 0.5).to_bits())? == 2 * i + 1
+        }
+    }
+    expect count_of(h, table) == 2000
+}

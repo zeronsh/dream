@@ -342,16 +342,12 @@ pub fn write_through(
     let n = h.len(v)
     if is_array(v) {
         if n == 0 { return piece(mut out, f, 5, b"[]") }
-        piece(mut out, f, 5, b"[")
         for i in 0..n {
-            if i > 0 { piece(mut out, f, 5, b",") }
-            new_line(mut out, f, depth + 1)
+            before_item(mut out, f, depth, i == 0)
             write_through(mut out, h, h.items(v)[i], f, depth + 1, pass)
             pass(mut out)
         }
-        new_line(mut out, f, depth)
-        piece(mut out, f, 5, b"]")
-        return
+        return after_items(mut out, f, depth)
     }
     if n == 0 { return piece(mut out, f, 6, b"\{\}") }
     piece(mut out, f, 6, b"\{")
@@ -364,6 +360,33 @@ pub fn write_through(
     }
     new_line(mut out, f, depth)
     piece(mut out, f, 6, b"\}")
+}
+
+fn before_item(mut out: Vec<u8>, f: Format, depth: u32, is_first: bool)
+    needs Alloc
+{
+    piece(mut out, f, 5, if is_first { b"[" } else { b"," })
+    new_line(mut out, f, depth + 1)
+}
+
+fn after_items(mut out: Vec<u8>, f: Format, depth: u32)
+    needs Alloc
+{
+    new_line(mut out, f, depth)
+    piece(mut out, f, 5, b"]")
+}
+
+pub fn write_item(mut out: Vec<u8>, h: Heap, v: u64, f: Format, is_first: bool)
+    needs Alloc
+{
+    before_item(mut out, f, 0, is_first)
+    write(mut out, h, v, f, 1)
+}
+
+pub fn write_end(mut out: Vec<u8>, f: Format, is_empty: bool)
+    needs Alloc
+{
+    if is_empty { piece(mut out, f, 5, b"[]") } else { after_items(mut out, f, 0) }
 }
 
 @inline

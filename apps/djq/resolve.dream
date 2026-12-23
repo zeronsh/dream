@@ -110,6 +110,7 @@ struct Job {
     errors: Vec<String> = []
 }
 
+@derive(Default)
 pub struct Program {
     tree: Tree = Tree {}
     links: Vec<Link> = []

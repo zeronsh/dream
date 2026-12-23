@@ -10,6 +10,9 @@ pub struct Demands {
     of: Vec<u32> = []
     printed: u32 = OPAQUE
     is_changed: bool = false
+    names: Vec<u64> = []
+    root: u32 = OMIT
+    inner: u32 = OMIT
 }
 
 impl Demands {
@@ -142,7 +145,7 @@ impl Demands {
             }
             Each { of, .. } => self.inside(of, NOTHING)
             Next { to, of, .. } => self.inside(of, self.get(to))
-            Emit(v) => self.add(v, self.printed)
+            Emit(v) | EmitItem { x: v, .. } => self.add(v, self.printed)
             Record { to, first, count } | Shape { to, first, count } => {
                 for k in 0..count {
                     let (key, x) = (
@@ -224,6 +227,16 @@ impl Demands {
                     self.add(a, FULL)
                 }
             }
+            Host { f: Input, .. } | NextItem { .. } | InputNext(_) | IfSet { .. } | Tally(_) |
+                NewGroups { .. } | Store { .. } | Order(_) | NextGroup { .. } | Groups { .. } |
+                Unsay(_) | EmitEnd(_) => {}
+            Settle { to, from, .. } => self.add(from, self.get(to))
+            Keep { slot, x } => self.add(x, self.get(slot))
+            Best { slot, x, key, .. } => {
+                self.add(x, self.get(slot))
+                self.add(key, FULL)
+            }
+            Enroll { key, .. } => self.add(key, FULL)
             TakeKey { to, of, key } => {
                 self.within(of, known(key), self.get(to))
                 self.add(key, FULL)
@@ -265,33 +278,42 @@ fn one_name(h: Heap, mut names: Vec<u64>, key: u64) -> u64
     key
 }
 
-pub fn demands_of(code: Code, h: Heap, format: Format, input: u32) -> (Vec<Demand>, u32)
+fn asked(d: u32) -> u32 { if d == OMIT { NOTHING } else { d } }
+
+pub fn find_demands(mut d: Demands, mut code: Code, h: Heap, format: Format, input: u32)
     needs Alloc
 {
     let unit = code.units[0]
-    var d = Demands {
-        printed: if format.sorted || format.ascii || format.colored { FULL } else { OPAQUE }
+    d.printed = if format.sorted || format.ascii || format.colored { FULL } else { OPAQUE }
+    if d.all.is_empty {
+        for i in 0..3u32 { d.all.push(Demand { rest: i, each: i }) }
     }
-    for i in 0..3u32 { d.all.push(Demand { rest: i, each: i }) }
+    d.of.clear()
     d.of.resize(unit.size as usize, OMIT)
     for i in code.ins {
         if i is Up { slot, .. } && slot < unit.size { d.add(slot, FULL) }
     }
     var consts: Map<u32, u64> = Map.new()
-    var names: Vec<u64> = []
-    for (slot, v) in unit.consts { consts.insert(slot, one_name(h, mut names, v)) }
-    var body: Vec<Ins> = code.ins[unit.entry as usize..unit.end as usize].to_vec()
-    for mut i in mut body {
+    for (slot, v) in unit.consts { consts.insert(slot, one_name(h, mut d.names, v)) }
+    for mut i in mut code.ins {
         if i is Field { to, of, key, hint } {
-            i = Field { to, of, key: one_name(h, mut names, key), hint }
+            i = Field { to, of, key: one_name(h, mut d.names, key), hint }
         }
     }
+    let body = code.ins[unit.entry as usize..unit.end as usize]
     loop {
         d.is_changed = false
         for i in body { d.follow(code, i, |x| consts.get(x & ~TAKE)) }
         if !d.is_changed { break }
     }
-    let root = if d.of[input as usize] == OMIT { NOTHING } else { d.of[input as usize] }
-    let Demands { all, .. } = move d
-    (move all, root)
+    for (at, i) in code.ins.iter().enumerate() {
+        let to = match i {
+            NextItem { to, .. } | InputNext(to) | Host { to, f: Input, .. } => to
+            _ => continue
+        }
+        let is_known = at >= unit.entry as usize && at < unit.end as usize
+        let more = if is_known { asked(d.of[(to & ~TAKE) as usize]) } else { FULL }
+        d.inner = d.join(d.inner, more, 0)
+    }
+    d.root = asked(d.of[input as usize])
 }

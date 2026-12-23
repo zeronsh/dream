@@ -1,15 +1,19 @@
 use code.{Arg, Code, Ins, NOWHERE, Unit}
 use formats.format_name
+use fuse.{Fusion, Step}
 use natives.Native
+use std.mem.take
 use number.negate
 use resolve.{Link, Program, Special}
 use syntax.{Change, NONE, Node, Op}
-use value.{ABSENT, FALSE, Heap, NULL, TRUE, boolean, is_number, is_text, tag, TAG_CONST, truthy}
+use value.{
+    ABSENT, FALSE, Heap, NULL, TRUE, boolean, is_number, is_plain, is_text, tag, TAG_CONST, truthy
+}
 
 const ROOT: u32 = 0xffff_ffff
 const FULL: usize = 60000
 const DEEP: u32 = 300
-const FUNC: u32 = 0x8000_0000
+pub const FUNC: u32 = 0x8000_0000
 
 pub const INPUT: u32 = 3
 pub const INPUT_PATH: u32 = 4
@@ -17,20 +21,20 @@ pub const SIZE: u32 = 5
 pub const PARAMS: u32 = 6
 
 @derive(Eq)
-struct Cur {
+pub struct Cur {
     v: u32
     p: u32
     base: u32
 }
 
-enum Bound {
+pub enum Bound {
     Slot { unit: u32, slot: u32 }
     Thunk { node: u32, env: u32, unit: u32 }
     Param { unit: u32, index: u32 }
     Def { unit: u32 }
 }
 
-struct Env {
+pub struct Env {
     key: u32
     bound: Bound
     next: u32
@@ -50,19 +54,18 @@ struct Job {
     twin: u32
 }
 
-struct Tally {
+pub struct Tally {
     forks: u32
     backs: u32
     all: u32
 }
 
-struct Saved {
+pub struct Saved {
     ins: usize
     labels: usize
     operands: usize
     args: usize
     jobs: usize
-    envs: usize
     tally: Tally
 }
 
@@ -79,7 +82,7 @@ struct Stride {
     is_each: bool
 }
 
-struct Compiler {
+pub struct Compiler {
     program: Program
     code: Code = Code {}
     labels: Vec<u32> = []
@@ -93,37 +96,74 @@ struct Compiler {
     tally: Tally = Tally { forks: 0, backs: 0, all: 0 }
     depth: u32 = 0
     calls_param_paths: bool = false
+    fusion: Fusion = Fusion {}
 }
 
-pub fn compile(move program: Program, mut h: Heap, body: u32, funcs: [u32]) -> Code
+pub fn compile(
+    mut program: Program,
+    mut h: Heap,
+    body: u32,
+    funcs: [u32],
+    is_streamed: bool
+) -> Code?
     needs Alloc
 {
-    var c = Compiler { program: move program }
-    var env = NONE
-    for f in funcs { env = c.bind(env, FUNC | f, Def { unit: ROOT }) }
-    c.jobs.push(Job { body: Main(body), env, parent: ROOT, is_path: false, twin: NONE })
-    var next = 0usize
-    loop {
-        while next < c.jobs.len {
-            c.unit_code(mut h, next as u32)
-            next += 1
-        }
-        if !c.calls_param_paths { break }
-        for i in 0..c.jobs.len {
-            let job = c.jobs[i]
-            if job.is_path || job.twin != NONE || !(job.body is Closure(_)) { continue }
-            c.jobs[i].twin = c.jobs.len as u32
-            c.jobs.push(Job { is_path: true, ..job })
-        }
-        if next == c.jobs.len { break }
+    if compiled(mut program, mut h, body, funcs, is_streamed, true) is Some(code) {
+        return Some(move code)
     }
-    for i in 0..c.jobs.len { c.code.units[i].path_unit = c.jobs[i].twin }
-    c.finish()
-    for w in c.program.tree.words { c.code.words.push(w.clone()) }
-    move c.code
+    if is_streamed { None } else { compiled(mut program, mut h, body, funcs, false, false) }
+}
+
+fn compiled(
+    mut program: Program,
+    mut h: Heap,
+    body: u32,
+    funcs: [u32],
+    is_streamed: bool,
+    is_fused: bool
+) -> Code?
+    needs Alloc
+{
+    var c = Compiler { program: take(mut program), fusion: Fusion { is_on: is_fused } }
+    c.code.is_streamed = is_streamed
+    let is_good = c.all_units(mut h, body, funcs)
+    let Compiler { program: again, code, .. } = move c
+    program = move again
+    if is_good { Some(move code) } else { None }
 }
 
 impl Compiler {
+    fn all_units(mut self, mut h: Heap, body: u32, funcs: [u32]) -> bool
+        needs Alloc
+    {
+        var env = NONE
+        for f in funcs { env = self.bind(env, FUNC | f, Def { unit: ROOT }) }
+        self.jobs.push(Job { body: Main(body), env, parent: ROOT, is_path: false, twin: NONE })
+        var next = 0usize
+        loop {
+            while next < self.jobs.len {
+                self.unit_code(mut h, next as u32)
+                if self.fusion.is_broken { return false }
+                next += 1
+            }
+            if !self.calls_param_paths { break }
+            for i in 0..self.jobs.len {
+                let job = self.jobs[i]
+                if job.is_path || job.twin != NONE || !(job.body is Closure(_)) { continue }
+                self.jobs[i].twin = self.jobs.len as u32
+                self.jobs.push(Job { is_path: true, ..job })
+            }
+            if next == self.jobs.len { break }
+        }
+        if self.fusion.has_calls && self.code.ins.iter().any(|i| i is Host { .. } | InputNext(_)) {
+            return false
+        }
+        for i in 0..self.jobs.len { self.code.units[i].path_unit = self.jobs[i].twin }
+        self.finish()
+        for w in self.program.tree.words { self.code.words.push(w.clone()) }
+        true
+    }
+
     fn finish(mut self) {
         for i in 0..self.code.ins.len {
             let handler = self.code.handlers[i]
@@ -142,6 +182,8 @@ impl Compiler {
                     at,
                     done: self.labels[done as usize]
                 }
+                NextItem { to, done } => NextItem { to, done: self.labels[done as usize] }
+                IfSet { slot, to } => IfSet { slot, to: self.labels[to as usize] }
                 _ => x
             }
         }
@@ -158,11 +200,16 @@ impl Compiler {
         self.back = self.label()
         self.handler = NONE
         self.depth = 0
+        self.fusion.streams.clear()
         let entry = self.code.ins.len as u32
         let at = cur(INPUT, if job.is_path { INPUT_PATH } else { NOWHERE })
         match job.body {
             Main(node) => {
-                self.each_part(mut h, node, at, job.env, None)
+                if self.code.is_streamed {
+                    self.streamed(mut h, node, job.env)
+                } else {
+                    self.each_part(mut h, node, at, job.env, None)
+                }
                 self.emit(Backtrack)
             }
             Closure(node) => {
@@ -198,7 +245,7 @@ impl Compiler {
         self.code.units[index as usize] = move unit
     }
 
-    fn slot(mut self) -> u32 {
+    pub fn slot(mut self) -> u32 {
         self.slots += 1
         self.slots - 1
     }
@@ -206,24 +253,28 @@ impl Compiler {
         let v = self.slot()
         cur(v, if at.p == NOWHERE { NOWHERE } else { self.slot() })
     }
-    fn label(mut self) -> u32
+    pub fn label(mut self) -> u32
         needs Alloc
     {
         self.labels.push(NONE)
         self.labels.len as u32 - 1
     }
-    fn place(mut self, label: u32) { self.labels[label as usize] = self.code.ins.len as u32 }
-    fn emit(mut self, i: Ins)
+    pub fn place(mut self, label: u32) { self.labels[label as usize] = self.code.ins.len as u32 }
+    pub fn emit(mut self, i: Ins)
         needs Alloc
     {
         match i {
             Fork(_) | Try { .. } | Label(_) | Next { .. } | InputNext(_) | RangeNext { .. } |
-                DescendNext { .. } | Enter { .. } | EnterParam { .. } => {
+                DescendNext { .. } | Enter { .. } | EnterParam { .. } | NextGroup { .. } => {
                     self.tally.forks += 1
                     self.tally.all += 1
                 }
             Backtrack | SkipDown(_) => self.tally.backs += 1
             _ => {}
+        }
+        if !self.fusion.streams.is_empty {
+            self.fusion.emitted(i)
+            for x in self.code.reads(i) { self.fusion.read(x) }
         }
         self.code.ins.push(i)
         self.code.handlers.push(self.handler)
@@ -231,21 +282,21 @@ impl Compiler {
     fn removed_fork(mut self, before: Tally) {
         self.tally = Tally { all: self.tally.all - 1, ..before }
     }
-    fn popped(mut self, before: Tally) {
+    pub fn popped(mut self, before: Tally) {
         self.tally = Tally { all: self.tally.all, ..before }
     }
-    fn go_back(mut self) -> u32 {
+    pub fn go_back(mut self) -> u32 {
         self.tally.backs += 1
         self.back
     }
-    fn unplaced(mut self, at: usize) {
+    pub fn unplaced(mut self, at: usize) {
         self.code.ins.remove(at)
         self.code.handlers.remove(at)
         for mut l in mut self.labels {
             if l != NONE && l as usize > at { l -= 1 }
         }
     }
-    fn constant(mut self, v: u64) -> u32
+    pub fn constant(mut self, v: u64) -> u32
         needs Alloc
     {
         if self.consts.get(v) is Some(slot) { return slot }
@@ -253,13 +304,14 @@ impl Compiler {
         self.consts.insert(v, slot)
         slot
     }
-    fn bind(mut self, env: u32, key: u32, bound: Bound) -> u32
+    pub fn bind(mut self, env: u32, key: u32, bound: Bound) -> u32
         needs Alloc
     {
+        if bound is Slot { slot, .. } { self.fusion.read(slot) }
         self.envs.push(Env { key, bound, next: env })
         self.envs.len as u32 - 1
     }
-    fn find(self, env: u32, key: u32) -> (Bound, u32)? {
+    pub fn find(self, env: u32, key: u32) -> (Bound, u32)? {
         var at = env
         while at != NONE {
             let e = self.envs[at as usize]
@@ -287,29 +339,27 @@ impl Compiler {
         to
     }
 
-    fn save(self) -> Saved {
+    pub fn save(self) -> Saved {
         Saved {
             ins: self.code.ins.len,
             labels: self.labels.len,
             operands: self.code.operands.len,
             args: self.code.args.len,
             jobs: self.jobs.len,
-            envs: self.envs.len,
             tally: self.tally
         }
     }
-    fn restore(mut self, s: Saved) {
+    pub fn restore(mut self, s: Saved) {
         self.code.ins.truncate(s.ins)
         self.code.handlers.truncate(s.ins)
         self.labels.truncate(s.labels)
         self.code.operands.truncate(s.operands)
         self.code.args.truncate(s.args)
         self.jobs.truncate(s.jobs)
-        self.envs.truncate(s.envs)
         self.tally = s.tally
     }
     fn forked(self, t: Tally) -> bool { self.tally.forks != t.forks }
-    fn is_sure(self, t: Tally) -> bool {
+    pub fn is_sure(self, t: Tally) -> bool {
         self.tally.forks == t.forks && self.tally.backs == t.backs
     }
 
@@ -325,7 +375,7 @@ impl Compiler {
         let v = self.constant(NULL)
         self.made(at, v)
     }
-    fn made(self, at: Cur, v: u32) -> Cur { cur(v, at.base) }
+    pub fn made(self, at: Cur, v: u32) -> Cur { cur(v, at.base) }
     fn fresh(mut self, at: Cur, v: u32) -> Cur
         needs Alloc
     {
@@ -334,13 +384,13 @@ impl Compiler {
         self.emit(Fresh { to: p, path: at.base, v })
         Cur { v, p, base: at.base }
     }
-    fn value(mut self, mut h: Heap, node: u32, v: u32, env: u32) -> u32
+    pub fn value(mut self, mut h: Heap, node: u32, v: u32, env: u32) -> u32
         needs Alloc
     {
         self.gen(mut h, node, cur(v, NOWHERE), env).v
     }
 
-    fn each_part(mut self, mut h: Heap, node: u32, at: Cur, env: u32, list: u32?)
+    pub fn each_part(mut self, mut h: Heap, node: u32, at: Cur, env: u32, list: u32?)
         needs Alloc
     {
         if self.program.tree.node(node) is Comma { a, b } {
@@ -364,9 +414,12 @@ impl Compiler {
         self.place(next)
     }
 
-    fn gen(mut self, mut h: Heap, node: u32, at: Cur, env: u32) -> Cur
+    pub fn gen(mut self, mut h: Heap, node: u32, at: Cur, env: u32) -> Cur
         needs Alloc
     {
+        if at.p == NOWHERE && self.fusion.is_on && self.is_split(node) {
+            return self.piped(mut h, node, at, env)
+        }
         match self.program.tree.node(node) {
             Identity => at
             Const(v) => {
@@ -377,6 +430,12 @@ impl Compiler {
             Field { of, key, quiet } => {
                 let k = self.value(mut h, key, at.v, env)
                 let from = self.gen(mut h, of, at, env)
+                if self.fusion.list_at(from) != NONE &&
+                    self.end_of(k) is Some(step) &&
+                    self.asked(mut h, from, step) is Some(r)
+                {
+                    return r
+                }
                 let to = self.like(at)
                 if at.p != NOWHERE {
                     self.emit(Step { to: to.p, path: from.p, of: from.v, key: k })
@@ -466,12 +525,15 @@ impl Compiler {
                 self.fresh(x, to)
             }
             List(a) => {
+                if self.asked(mut h, at, Items { node: a, env }) is Some(r) { return r }
                 let list = self.collect(mut h, a, at, env)
                 self.made(at, list)
             }
             Record { first, count } => self.record(mut h, first, count, at, env)
-            Reduce { source, pattern, init, update } =>
+            Reduce { source, pattern, init, update } => {
+                if self.asked(mut h, at, Reduction { node, env }) is Some(r) { return r }
                 self.reduce(mut h, source, pattern, init, update, at, env)
+            }
             Foreach { source, pattern, init, update, extract } =>
                 self.foreach(mut h, source, pattern, init, update, extract, at, env)
             If { cond, yes, no } => {
@@ -563,7 +625,7 @@ impl Compiler {
         self.constant(NULL)
     }
 
-    fn collect(mut self, mut h: Heap, a: u32, at: Cur, env: u32) -> u32
+    pub fn collect(mut self, mut h: Heap, a: u32, at: Cur, env: u32) -> u32
         needs Alloc
     {
         let list = self.slot()
@@ -580,6 +642,13 @@ impl Compiler {
         needs Alloc
     {
         if source.p != NOWHERE { self.emit(GuardEach { path: source.p, of: source.v }) }
+        if source.p == NOWHERE {
+            if self.fusion.step_over(source.v, self.code.ins.len) is Some(x) {
+                return cur(x, NOWHERE)
+            }
+            let groups = self.fusion.groups_at(source.v)
+            if groups != NONE { return self.each_group(groups) }
+        }
         let outer = self.handler
         if quiet { self.handler = self.go_back() }
         let at = self.slot()
@@ -591,6 +660,16 @@ impl Compiler {
             self.emit(StepAt { to: to.p, path: source.p, of: source.v, at, v: to.v })
         }
         to
+    }
+
+    fn end_of(self, slot: u32) -> Step? {
+        for (v, at) in self.consts.iter() {
+            if at == slot && is_plain(v) {
+                let x = f64.from_bits(v)
+                return if x == 0.0 { Some(First) } else if x == -1.0 { Some(Last) } else { None }
+            }
+        }
+        None
     }
 
     fn descend(mut self, at: Cur) -> Cur
@@ -630,7 +709,7 @@ impl Compiler {
         self.emit(Jump(end))
         self.place(failed)
         if handler == NONE {
-            self.emit(Backtrack)
+            self.emit(Jump(self.go_back()))
         } else {
             let v = self.slot()
             self.emit(Caught(v))
@@ -749,7 +828,7 @@ impl Compiler {
         if extract == NONE { r } else { self.gen(mut h, extract, r, inner) }
     }
 
-    fn destructured(mut self, mut h: Heap, pattern: u32, x: Cur, v: u32, env: u32) -> (u32, Cur)
+    pub fn destructured(mut self, mut h: Heap, pattern: u32, x: Cur, v: u32, env: u32) -> (u32, Cur)
         needs Alloc
     {
         let (first, count) = (
@@ -1351,6 +1430,23 @@ impl Compiler {
                 }
             }
             Native(f) => {
+                let groups = self.fusion.groups_at(at.v)
+                if f is Length && groups != NONE {
+                    let to = self.slot()
+                    self.emit(Groups { to, table: self.fusion.streams[groups as usize].table })
+                    return self.made(at, to)
+                }
+                let step: Step? = match f {
+                    Length => Some(Count)
+                    Add => Some(Sum)
+                    Min => Some(Best { node: NONE, env, is_max: false })
+                    Max => Some(Best { node: NONE, env, is_max: true })
+                    Unique => Some(Distinct { node: NONE, env })
+                    _ => None
+                }
+                if step is Some(step) && count == 0 && self.asked(mut h, at, step) is Some(r) {
+                    return r
+                }
                 var args: Vec<u32> = []
                 for i in 0..count {
                     args.push(self.value(
@@ -1385,7 +1481,7 @@ impl Compiler {
     {
         match s {
             Empty => {
-                self.emit(Backtrack)
+                self.emit(Jump(self.go_back()))
                 self.nothing(at)
             }
             Raise => {
@@ -1415,6 +1511,8 @@ impl Compiler {
                 self.made(at, to)
             }
             First => {
+                let node = self.program.tree.part(first, 0)
+                if self.asked(mut h, at, Found { node, env }) is Some(r) { return r }
                 let mark = self.slot()
                 let start = self.code.ins.len
                 self.emit(Mark(mark))
@@ -1448,6 +1546,8 @@ impl Compiler {
                 r
             }
             IsEmpty => {
+                let node = self.program.tree.part(first, 0)
+                if self.asked(mut h, at, Empty { node, env }) is Some(r) { return r }
                 let before = self.tally
                 let (none, end) = (self.label(), self.label())
                 let mark = self.slot()
@@ -1513,6 +1613,14 @@ impl Compiler {
                 to
             }
             SortBy | GroupBy | UniqueBy | MinBy | MaxBy => {
+                let node = self.program.tree.part(first, 0)
+                let step: Step? = match s {
+                    UniqueBy => Some(Distinct { node, env })
+                    MinBy => Some(Best { node, env, is_max: false })
+                    MaxBy => Some(Best { node, env, is_max: true })
+                    _ => None
+                }
+                if step is Some(step) && self.asked(mut h, at, step) is Some(r) { return r }
                 let (keys, is_raw) = self.keyed(mut h, self.program.tree.part(first, 0), at.v, env)
                 let to = self.slot()
                 let f: Native = match s {
@@ -1741,6 +1849,6 @@ impl Compiler {
     }
 }
 
-fn cur(v: u32, p: u32) -> Cur { Cur { v, p, base: p } }
+pub fn cur(v: u32, p: u32) -> Cur { Cur { v, p, base: p } }
 
 fn is_test(op: Op) -> bool { op is Equal | Unequal | Less | Greater | AtMost | AtLeast }

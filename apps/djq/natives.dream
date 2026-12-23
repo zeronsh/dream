@@ -574,7 +574,7 @@ impl Distinct {
     }
 }
 
-fn sorted(mut h: Heap, v: u64, keys: u64, message: str) -> Vec<u32>
+pub fn sorted(mut h: Heap, v: u64, keys: u64, message: str) -> Vec<u32>
     needs Alloc
     fails Raised
 {
@@ -630,7 +630,7 @@ fn keyed_pair(mut h: Heap, keys: u64, raw: u64) -> u64
     out
 }
 
-const DEEP_ORDER: str = "Comparison too deep"
+pub const DEEP_ORDER: str = "Comparison too deep"
 
 fn sort_by(mut h: Heap, f: Native, v: u64, keys: u64, raw: u64) -> u64
     needs Alloc

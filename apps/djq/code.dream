@@ -84,6 +84,21 @@ pub enum Ins {
     EnterParam { to: u32, path: u32, hops: u32, index: u32, input: u32, input_path: u32 }
     Return { v: u32, path: u32 }
     Emit(u32)
+    NextItem { to: u32, done: u32 }
+    IfSet { slot: u32, to: u32 }
+    Settle { to: u32, from: u32, failed: u32 }
+    Tally(u32)
+    Keep { slot: u32, x: u32 }
+    Best { slot: u32, best: u32, x: u32, key: u32, is_max: bool }
+    NewGroups { table: u32, first: u32, count: u32 }
+    Enroll { table: u32, key: u32, first: u32, count: u32 }
+    Store { table: u32, first: u32, count: u32 }
+    Order(u32)
+    NextGroup { table: u32, at: u32, first: u32, count: u32 }
+    Groups { to: u32, table: u32 }
+    Unsay(u32)
+    EmitItem { x: u32, count: u32 }
+    EmitEnd(u32)
 }
 
 impl Code {
@@ -143,9 +158,35 @@ impl Code {
             }
             EnterParam { input, .. } => all.push(input)
             Return { v, .. } => all.push(v)
+            IfSet { slot, .. } | Tally(slot) | Order(slot) | Unsay(slot) | EmitEnd(slot) =>
+                all.push(slot)
+            Settle { from, failed, .. } => {
+                all.push(from)
+                if failed != NOWHERE { all.push(failed) }
+            }
+            Keep { slot, x } => all.extend([slot, x])
+            EmitItem { x, count } => all.extend([x, count])
+            Best { slot, best, x, key, .. } => all.extend([slot, best, x, key])
+            NewGroups { first, count, .. } => self.listed(first, count, mut all)
+            Enroll { table, key, first, count } => {
+                all.extend([table, key])
+                self.listed(first, count, mut all)
+            }
+            Store { table, first, count } => {
+                all.push(table)
+                self.listed(first, count, mut all)
+            }
+            NextGroup { table, at, .. } => all.extend([table, at])
+            Groups { table, .. } => all.push(table)
             _ => {}
         }
         all
+    }
+
+    fn listed(self, first: u32, count: u32, mut all: Vec<u32>)
+        needs Alloc
+    {
+        for k in first..first + count { all.push(self.operands[k as usize]) }
     }
 }
 
@@ -172,4 +213,5 @@ pub struct Code {
     args: Vec<Arg> = []
     hints: Vec<u32> = []
     words: Vec<String> = []
+    is_streamed: bool = false
 }

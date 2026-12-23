@@ -49,7 +49,8 @@ fn written(i: Ins) -> (u32, u32) {
             TakeNext { to, .. } | Path { to, .. } | Root { to, .. } | Fresh { to, .. } | Follow {
                 to,
                 ..
-            } | Step { to, .. } | StepAt { to, .. } | StepSlice { to, .. } => (to, NONE)
+            } | Step { to, .. } | StepAt { to, .. } | StepSlice { to, .. } | NextItem { to, .. } |
+            Settle { to, .. } | Groups { to, .. } | NewGroups { table: to, .. } => (to, NONE)
         Take { to, from } => (to, from)
         InputNext(to) | NewList(to) | Caught(to) | Mark(to) | Label(to) => (to, NONE)
         Enter { to, path, .. } | EnterParam { to, path, .. } | DescendNext { to, path, .. } => (
@@ -115,6 +116,21 @@ fn marked(mut code: Code, i: Ins, wanted: fn(u32) -> bool) -> Ins {
             input_path
         }
         Return { v, path } => Return { v: taken(v, wanted), path }
+        Settle { to, from, failed } => Settle { to, from: taken(from, wanted), failed }
+        Keep { slot, x } => Keep { slot, x: taken(x, wanted) }
+        Best { slot, best, x, key, is_max } => Best {
+            slot,
+            best,
+            x: taken(x, wanted),
+            key: taken(key, wanted),
+            is_max
+        }
+        Enroll { table, key, first, count } => Enroll {
+            table,
+            key: taken(key, wanted),
+            first,
+            count
+        }
         _ => i
     }
 }
@@ -123,8 +139,8 @@ fn next_of(code: Code, at: u32) -> (u32, u32) {
     match code.ins[at as usize] {
         Jump(to) => (to, NONE)
         Backtrack | Raise(_) | Leave(_) | Return { .. } => (NONE, NONE)
-        Falsy { to, .. } | Truthy { to, .. } | Unless { to, .. } => (at + 1, to)
-        TakeNext { done, .. } => (at + 1, done)
+        Falsy { to, .. } | Truthy { to, .. } | Unless { to, .. } | IfSet { to, .. } => (at + 1, to)
+        TakeNext { done, .. } | NextItem { done, .. } => (at + 1, done)
         _ => (at + 1, NONE)
     }
 }
@@ -145,7 +161,8 @@ fn mark_takes(mut code: Code, unit: usize, captured: Set<u32>)
         match code.ins[at as usize] {
             Fork(to) => resumed.push((to - entry) as usize)
             Try { handler, .. } => resumed.push((handler - entry) as usize)
-            Next { .. } | InputNext(_) | RangeNext { .. } | DescendNext { .. } => resumed.push(row)
+            Next { .. } | InputNext(_) | RangeNext { .. } | DescendNext { .. } | NextGroup { .. } =>
+                resumed.push(row)
             Enter { .. } | EnterParam { .. } => resumed.push(row + 1)
             _ => {}
         }

@@ -161,6 +161,8 @@ pub struct Heap {
     fixed: Mark = Mark { words: 0, text: 0 }
     limit: usize = 1 << 19
     text_limit: usize = 1 << 22
+    window_limit: usize = 1 << 21
+    is_sparing: bool = false
     refers: bool = false
     wants_room: bool = false
     is_spaced: bool = false
@@ -181,8 +183,16 @@ impl Heap {
 
     @inline
     pub fn all_is_needed(mut self) {
+        if self.is_sparing { return self.spare() }
         self.limit = (1 << 19) + self.words.len * 4
         self.text_limit = (1 << 22) + self.text.len * 2
+        self.wants_room = false
+    }
+    pub fn spare(mut self) {
+        self.is_sparing = true
+        self.limit = (1 << 15) + self.words.len * 2
+        self.text_limit = (1 << 18) + self.text.len * 2
+        self.window_limit = max(1 << 19, self.words.len * 8 + self.text.len)
         self.wants_room = false
     }
     @inline
@@ -303,8 +313,18 @@ impl Heap {
     {
         let at = self.words.len
         self.words.push(items.len as u64 << 32 | items.len as u64)
-        self.words.extend(items)
+        self.extend(items)
         TAG_ARRAY << 48 | OWNED | at as u64
+    }
+    @inline
+    fn extend(mut self, words: [u64])
+        needs Alloc
+    {
+        if words.len <= 8 {
+            for w in words { self.words.push(w) }
+        } else {
+            self.words.extend(words)
+        }
     }
     pub fn object_of(mut self, pairs: [u64]) -> u64
         needs Alloc
@@ -313,7 +333,7 @@ impl Heap {
         let n = pairs.len as u64 / 2
         self.words.push(n << 32 | n)
         self.words.push(0)
-        self.words.extend(pairs)
+        self.extend(pairs)
         TAG_OBJECT << 48 | OWNED | at as u64
     }
     pub fn new_object(mut self, cap: usize) -> u64
@@ -470,6 +490,10 @@ impl Heap {
         self.find_near(v, key, 0)
     }
     @inline
+    pub fn is_near(self, v: u64, key: u64, hint: usize) -> bool {
+        let at = place(v)
+        hint < self.words[at] as u32 as usize && self.words[at + 2 + 2 * hint] == key
+    }
     pub fn find_near(mut self, v: u64, key: u64, hint: usize) -> usize?
         needs Alloc
     {

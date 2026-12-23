@@ -8,6 +8,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cases import files, fixed_cases
 from escaping import escape
 from random_inputs import random_inputs
+from random_lists import random_lists
 from random_programs import random_programs
 
 PLACE = os.path.dirname(os.path.abspath(__file__))
@@ -80,19 +81,23 @@ def main():
     options = dict(a.split("=", 1) for a in sys.argv[3:] if "=" in a)
     seed, count = int(options.get("seed", 1)), int(options.get("count", 500))
     groups = {
-        "flags": list(from_flags()),
-        "programs": list(random_programs(seed, count)),
-        "inputs": list(random_inputs(seed, count)),
-        "tests": [c for path in sys.argv[3:] if path.endswith(".test") for c in from_test_file(path)],
+        "flags": lambda: list(from_flags()),
+        "programs": lambda: list(random_programs(seed, count)),
+        "inputs": lambda: list(random_inputs(seed, count)),
+        "lists": lambda: list(random_lists(seed, count)),
+        "wide lists": lambda: list(random_lists(seed, count, True)),
+        "tests": lambda: [c for path in sys.argv[3:] if path.endswith(".test") for c in from_test_file(path)],
     }
+    if "only" in options:
+        groups = {options["only"]: groups[options["only"]]}
     kept = []
-    with tempfile.TemporaryDirectory() as place, concurrent.futures.ThreadPoolExecutor(8) as pool:
+    with tempfile.TemporaryDirectory() as place, concurrent.futures.ThreadPoolExecutor(int(options.get("threads", 8))) as pool:
         for name, text in files.items():
             os.makedirs(os.path.dirname(os.path.join(place, name)), exist_ok=True)
             with open(os.path.join(place, name), "wb") as f:
                 f.write(text)
-        for name, cases in groups.items():
-            differ = 0
+        for name, make in groups.items():
+            cases, differ = make(), 0
             both = lambda case: (run(original, case, place), run(ours, case, place))
             for case, (theirs, got) in zip(cases, pool.map(both, cases)):
                 if theirs is None or theirs[0] < 0:
