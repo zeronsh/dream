@@ -63,11 +63,11 @@ std.states 31
 std.str 16
 std.string 3
 std.sync 5
-std.sys 241
+std.sys 203
 std.tape 23
-std.task 198
-std.thread 186
-std.tickets 13
+std.task 201
+std.thread 89
+std.tickets 10
 std.tls 28
 std.users 3
 std.vdso 6
