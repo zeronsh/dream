@@ -175,6 +175,16 @@ fn copied(mut out: [u8], to: usize, t: [u8], from: usize, n: usize) {
 fn blanks(v: Simd<u8, 32>) -> Simd<u8, 32> { v.min(Simd.splat(32)).lanes_eq(v) }
 
 @inline
+fn blanks_at(t: [u8], at: usize) -> u32 {
+    if t.len >= WIDE && at <= t.len - WIDE {
+        return blanks(Simd.load(t[at..at + WIDE])).mask()
+    }
+    var last = [b'0'; WIDE]
+    last[..t.len - at].copy_from(t[at..])
+    blanks(Simd.load(last[..])).mask()
+}
+
+@inline
 fn joints(v: Simd<u8, 32>) -> Simd<u8, 32> {
     let folded = v | Simd.splat(0x20)
     blanks(v) |
@@ -242,17 +252,23 @@ fn write_raw(mut out: Vec<u8>, t: [u8], f: Format, depth: u32, is_spaced: bool)
     while w.at < t.len {
         var marks = w.next(t, |v| joints(v), |b| b <= 32 || is_mark(b))
         let end = min(w.at + WIDE, t.len)
+        let spaces = if is_spaced { marks & blanks_at(t, w.at) } else { 0 }
+        marks &= ~(spaces & spaces << 1)
         while marks != 0 {
-            let at = w.at + marks.trailing_zeros() as usize
+            let k = marks.trailing_zeros()
+            let at = w.at + k as usize
             marks &= marks - 1
             if at < from { continue }
             let room = (deep as usize + 1) * unit + 2 * WIDE
             if out.len - to < room { out.resize(out.len + t.len + room, 0) }
             copied(mut out, to, t, from, at - from)
             to += at - from
-            from = at + 1
             let b = t[at]
-            if b <= 32 { continue }
+            if b <= 32 {
+                from = at + (~(spaces >> (k & 31))).trailing_zeros() as usize
+                continue
+            }
+            from = at + 1
             if b == b':' {
                 out[to] = b
                 out[to + 1] = b' '
