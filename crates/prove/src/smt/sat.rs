@@ -157,6 +157,7 @@ pub struct Solver {
     pub(super) done: FxHashSet<Task>,
     pub(super) factored: FxHashMap<(T, T, T), T>,
     pub(super) instances: FxHashSet<(T, Vec<T>)>,
+    pub(super) splits: FxHashMap<T, u32>,
     pub(super) touched: FxHashSet<(u32, u32)>,
     pub(super) foralls: Vec<(T, u8)>,
     pub farther: Vec<T>,
@@ -202,6 +203,7 @@ impl Solver {
         self.done.clear();
         self.factored.clear();
         self.instances.clear();
+        self.splits.clear();
         self.touched.clear();
         self.foralls.clear();
         self.farther.clear();
