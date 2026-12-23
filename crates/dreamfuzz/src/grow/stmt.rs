@@ -218,7 +218,7 @@ impl Grow {
             _ => None,
         };
         let mut value = self.own(&ty, true, d);
-        let callers = !self.f.locals.get(p.root).is_some_and(|l| l.owned) && !self.f.bounds.is_empty() && (!self.p.copies(&ty) || self.mentions_param(&ty) && has_chains(&value));
+        let callers = !self.f.locals.get(p.root).is_some_and(|l| l.owned) && !self.f.bounds.is_empty() && (!self.p.copies(&ty) || self.mentions_param(&ty) && (has_chains(&value) || self.names_views(&value)));
         if callers || self.p.views(&ty) && (!self.origins(&value).is_empty() || Uses::has_temporaries(&value)) {
             value = self.simplest(&ty, true);
         }
@@ -230,6 +230,9 @@ impl Grow {
         Some(Stmt::Assign { place, op, value })
     }
 
+    fn names_views(&self, e: &Expr) -> bool {
+        Uses::of(e).named.iter().any(|l| self.f.locals.get(*l).is_some_and(|l| !l.origins.is_empty()))
+    }
     fn changed_copy(&mut self, out: &mut Vec<Stmt>) -> Option<Stmt> {
         let places = self.paths(false, &|t| matches!(t, Ty::Array(..) | Ty::Tuple(_) | Ty::Named(..)) && self.p.copies(t) && !self.p.views(t) && self.heapless(t));
         let from = self.d.maybe(&places)?;
