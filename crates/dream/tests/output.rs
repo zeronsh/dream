@@ -28,3 +28,13 @@ fn an_output_that_is_full_is_said() {
     assert_eq!(done.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&done.stderr).contains("error: the output cannot be written: No space left on device"), "{}", String::from_utf8_lossy(&done.stderr));
 }
+
+#[test]
+fn a_task_runs_only_on_its_own_handler() {
+    let program = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/stops/tasks_of_another_handler.dream");
+    for mode in ["--debug", "--release"] {
+        let done = Command::new(DREAM).args(["run", mode, program]).stdin(Stdio::null()).output().unwrap();
+        let said = String::from_utf8_lossy(&done.stderr);
+        assert!(said.contains("panic: a scheduler gave a task that belongs to another `Io` handler") && done.stdout.is_empty(), "{mode}: {said}");
+    }
+}

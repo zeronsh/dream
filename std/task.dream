@@ -14,9 +14,7 @@ use std.crew.{
     Errand, HEARS_BELL, Slip, bell_of, break_off, close_inbox, errand_at, falls_asleep, has_bell,
     has_visitors, nap, new_inbox, send_errand, slip_at, take_all, take_back, wakes_up
 }
-use std.mail.{
-    Line, all_in, call, call_all, first_in, hold_turn, pass_turn, wait_in_line
-}
+use std.mail.{Line, all_in, call, call_all, first_in, hold_turn, pass_turn, wait_in_line}
 use std.port
 use std.port.Operation
 use std.ring.{
@@ -760,7 +758,9 @@ impl Loop {
         self.watches = reserve(HIGHEST_FD * 64)
         self.driver = Readiness
     }
-    fn watch_of(self, fd: usize) -> ptr<Watch> {
+    fn watch_of(self, fd: usize) -> ptr<Watch>
+        ensures lasting(result, 1)
+    {
         if fd >= HIGHEST_FD {
             panic("tasks cannot wait for a file with a number of {HIGHEST_FD} or more")
         }
@@ -1247,7 +1247,9 @@ impl Loop {
             part.store(kept_place(f, part.load()))
         }
     }
-    fn wait_until_ready(mut self, f: ptr<Fiber>, request: Request) {
+    fn wait_until_ready(mut self, f: ptr<Fiber>, request: Request)
+        requires lasting(f, 1) && f.address() != 0 && lasting(fiber_at(f.address()), 1)
+    {
         let watch = self.watch_of(request.fd as usize)
         let state = addr_of(watch.place().state)
         if state.load() & REGISTERED == 0 {
@@ -2084,7 +2086,9 @@ fn finish_connecting(l: ptr<Loop>, fd: i32) -> isize {
     if result < 0 { result } else { -(problem[0] as isize) }
 }
 
-fn wait_for_edge(l: ptr<Loop>, fd: i32, writing: bool) -> isize {
+fn wait_for_edge(l: ptr<Loop>, fd: i32, writing: bool) -> isize
+    requires lasting(l, 1)
+{
     let watch = l.peek().watch_of(fd as usize)
     let state = addr_of(watch.place().state)
     if state.load() & REGISTERED == 0 {

@@ -1,0 +1,27 @@
+use std.alloc.SharedArena
+use std.cores.{Cores, Order, Ready, ReadyList}
+use std.lock.Lock
+
+struct ByList { list: view Lock<ReadyList> }
+
+impl Order for ByList {
+    fn put(self, move task: Ready, core: usize) { self.list.change(|mut l| l.push(move task)) }
+    fn take(self, core: usize) -> Option<Ready> { self.list.change(|mut l| l.pop()) }
+}
+
+fn inside(list: Lock<ReadyList>)
+    needs Alloc
+{
+    provide Io = Cores.with_fake_time(1).ordered_by(ByList { list })
+    Io.each((0..10u64).iter(), 5, |_| Io.yield()?) else {}
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = SharedArena.new()
+    let list = Lock.new(ReadyList.new())
+    provide Io = Cores.with_fake_time(1).ordered_by(ByList { list })
+    Io.each((0..10u64).iter(), 5, |_| { Io.yield()?; inside(list) }) else {}
+    Out.println("not here")
+}

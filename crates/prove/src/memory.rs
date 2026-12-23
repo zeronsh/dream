@@ -127,6 +127,7 @@ pub struct Memory {
     carried: Vec<Carried>,
     shown_to: FxHashMap<T, Vec<T>>,
     owned: FxHashSet<T>,
+    slots: FxHashSet<T>,
     lies_at: FxHashMap<T, T>,
     carrying: FxHashMap<Ty, bool>,
     texts: FxHashMap<T, bool>,
@@ -163,7 +164,7 @@ impl Memory {
 
 impl Default for Memory {
     fn default() -> Memory {
-        Memory { on: false, now: Arena::TRUE, contents: Arena::TRUE, blind: false, earlier: Arena::TRUE, answers: FxHashMap::default(), work: 0, carried: vec![], shown_to: FxHashMap::default(), assuming: false, only_asks: false, plain: false, at_once: ExprId::NONE, lending: false, through: false, by_parts: false, covering: false, written: false, only_bits: false, provided: Arena::TRUE, held: FxHashSet::default(), marks: vec![], mine: vec![], given: vec![], own_words: false, told: false, starts: false, repeats: false, lent: vec![], ranges: vec![], rooms: FxHashSet::default(), kin: FxHashMap::default(), sees: FxHashSet::default(), seen_first: FxHashMap::default(), loaded_from: FxHashMap::default(), looking: false, beside: vec![], gave: vec![], passes: false, owned: FxHashSet::default(), lies_at: FxHashMap::default(), carrying: FxHashMap::default(), reaching: FxHashMap::default(), texts: FxHashMap::default(), begun: FxHashMap::default(), parted: Default::default(), assumed: FxHashMap::default() }
+        Memory { on: false, now: Arena::TRUE, contents: Arena::TRUE, blind: false, earlier: Arena::TRUE, answers: FxHashMap::default(), work: 0, carried: vec![], shown_to: FxHashMap::default(), assuming: false, only_asks: false, plain: false, at_once: ExprId::NONE, lending: false, through: false, by_parts: false, covering: false, written: false, only_bits: false, provided: Arena::TRUE, held: FxHashSet::default(), marks: vec![], mine: vec![], given: vec![], own_words: false, told: false, starts: false, repeats: false, lent: vec![], ranges: vec![], rooms: FxHashSet::default(), kin: FxHashMap::default(), sees: FxHashSet::default(), seen_first: FxHashMap::default(), loaded_from: FxHashMap::default(), looking: false, beside: vec![], gave: vec![], passes: false, owned: FxHashSet::default(), slots: FxHashSet::default(), lies_at: FxHashMap::default(), carrying: FxHashMap::default(), reaching: FxHashMap::default(), texts: FxHashMap::default(), begun: FxHashMap::default(), parted: Default::default(), assumed: FxHashMap::default() }
     }
 }
 
@@ -1038,6 +1039,16 @@ impl<'p> Ops<'p> {
             if !all.contains(&value) {
                 all.push(value);
             }
+        }
+    }
+    fn lies_in_a_slot(&mut self, p: T) -> bool {
+        let (base, _) = self.split(p);
+        match self.prim_of(base) {
+            Some(("ptr_cast" | "ptr_field", _)) => {
+                let inner = self.ar.arg(base, 0);
+                self.lies_in_a_slot(inner)
+            }
+            _ => self.memory.slots.contains(&base),
         }
     }
     fn origin(&mut self, p: T) -> T {
@@ -2319,12 +2330,15 @@ impl<'p> Ops<'p> {
                 if !lost.contains(&here) && (kept.contains(&here) || !self.is_among(here, taken)) {
                     return same(self);
                 }
-                if name.ends_with("frees") {
+                if name.ends_with("frees") && !self.lies_in_a_slot(base) {
                     #[cfg(test)]
                     if std::env::var("PROVE_WHY").is_ok_and(|x| x == "2") {
                         eprintln!("LOST {name} {} lost={} taken={:?}", self.said(here, 6), lost.contains(&here), taken.iter().map(|x| self.said(*x, 5)).collect::<Vec<_>>());
                     }
                     return Arena::FALSE;
+                }
+                if state != State::Ready {
+                    return same(self);
                 }
                 let before = std::mem::replace(&mut self.memory.only_bits, true);
                 let bits = same(self);
@@ -3734,12 +3748,20 @@ impl<'p> Exec<'_, 'p> {
     pub fn address_in_memory(&mut self, e: ExprId) -> Option<T> {
         self.leads_to_memory(e).then(|| self.address_of(e))
     }
+    fn slot_of(&mut self, l: LocalId, v: T, shown: bool) -> T {
+        let p = self.o.pointer_to(v, Some(l.0), shown);
+        let local = &self.fr.body.locals[l];
+        if local.kind == LocalKind::Var && !matches!(local.ty.kind(), TyKind::View(_) | TyKind::MutRef(_) | TyKind::Slice(_) | TyKind::Str) && matches!(self.o.prim_of(p), Some(("addr_of", _))) {
+            self.o.memory.slots.insert(p);
+        }
+        p
+    }
     fn part_of_a_local(&mut self, e: ExprId, l: LocalId, shown: bool) -> T {
         let b = self.fr.body;
         match b.exprs[e].kind {
             ExprKind::Local(_) => {
                 let v = self.o.local(&self.fr, l);
-                self.o.pointer_to(v, Some(l.0), shown)
+                self.slot_of(l, v, shown)
             }
             ExprKind::Field(x, i) => {
                 let p = self.part_of_a_local(x, l, shown);
@@ -3761,7 +3783,7 @@ impl<'p> Exec<'_, 'p> {
         }
         let refers = matches!(b.exprs[root].ty.kind(), TyKind::View(_) | TyKind::MutRef(_) | TyKind::Slice(_) | TyKind::Str);
         match b.exprs[root].kind {
-            ExprKind::Local(l) if root == e && !self.fr.alias.contains_key(&l) => self.o.pointer_to(v, Some(l.0), shown),
+            ExprKind::Local(l) if root == e && !self.fr.alias.contains_key(&l) => self.slot_of(l, v, shown),
             ExprKind::Local(l) => match self.fr.alias.get(&l).map(|p| p.root) {
                 Some(under) => {
                     let v = self.o.local(&self.fr, under);
