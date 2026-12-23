@@ -1,8 +1,8 @@
-use blocks.{GONE, Rule, held, largest, sum}
-use gather.{added, gathered, highest, small_tops}
+use blocks.{a_line_ends, line, GONE, Rule, held, largest, sum}
+use gather.{gathered, highest, small_tops}
 use marks.Marks
 use rules.{BLOCKS, LIMIT}
-use side.{Side, blocks_only, fits, is_sized, is_stacked, ready, small, top_of}
+use side.{Side, is_piled_later, blocks_only, fits, is_sized, is_stacked, ready, small, top_of}
 use tree.Tree
 
 pub fn one_box<S: Marks>(t: Tree) -> Side<S>
@@ -80,8 +80,8 @@ pub fn widen<S: Marks>(mut a: Side<S>, blocks: usize)
 ghost fn old_ones_gather_the_same(
     above: [usize],
     more: [usize],
-    up: [i32],
-    ups: [i32],
+    up: [i64],
+    ups: [i64],
     b: usize,
     blocks: usize
 )
@@ -90,24 +90,41 @@ ghost fn old_ones_gather_the_same(
         above.len <= up.len &&
         above.len <= ups.len
     requires forall c in 0..above.len: more[c] == above[c] && ups[c] == up[c]
-    ensures added(more, ups, b, blocks) == added(above, up, b, blocks) &&
-        highest(more, ups, b, blocks) == highest(above, up, b, blocks)
+    ensures highest(more, ups, b, blocks) == highest(above, up, b, blocks)
 {
     if blocks > 0 { old_ones_gather_the_same(above, more, up, ups, b, blocks - 1) }
 }
 
-ghost fn nothing_is_below_zero(above: [usize], up: [i32], b: usize, blocks: usize)
+ghost fn nothing_is_below_zero(above: [usize], up: [i64], b: usize, blocks: usize)
     requires blocks <= above.len && blocks <= up.len && small_tops(up)
     ensures 0 <= highest(above, up, b, blocks)
 {
     if blocks > 0 { nothing_is_below_zero(above, up, b, blocks - 1) }
 }
 
-ghost fn none_is_above(above: [usize], up: [i32], b: usize, blocks: usize)
+ghost fn none_is_above(above: [usize], up: [i64], b: usize, blocks: usize)
     requires blocks <= above.len && blocks <= up.len && forall c in 0..blocks: above[c] != b
-    ensures added(above, up, b, blocks) == 0 && highest(above, up, b, blocks) == 0
+    ensures highest(above, up, b, blocks) == 0
 {
     if blocks > 0 { none_is_above(above, up, b, blocks - 1) }
+}
+
+ghost fn old_ones_line_the_same(
+    owner: [usize],
+    more: [usize],
+    a: [i32],
+    b: [i32],
+    p: usize,
+    blocks: usize
+)
+    requires grown(owner, more) &&
+        blocks <= owner.len &&
+        a.len == 8 * owner.len &&
+        b.len == a.len + 8
+    requires forall s in 0..a.len: b[s] == a[s]
+    ensures line(more, b, p, blocks) == line(owner, a, p, blocks)
+{
+    if blocks > 0 { old_ones_line_the_same(owner, more, a, b, p, blocks - 1) }
 }
 
 ghost fn an_old_block_stays_stacked<S: Marks>(
@@ -122,10 +139,13 @@ ghost fn an_old_block_stays_stacked<S: Marks>(
     ensures is_stacked(b.rules, to, b.size, b.up, k)
 {
     let n = from.owner.len
+    old_ones_line_the_same(from.owner, to.owner, a.size, b.size, from.owner[k], n)
+    assert sum(b.size, n) == 0
+    assert line(to.owner, b.size, from.owner[k], n + 1) ==
+        line(from.owner, a.size, from.owner[k], n)
     old_ones_gather_the_same(from.above, to.above, a.up, b.up, k, n)
     nothing_is_below_zero(from.above, a.up, k, n)
-    assert sum(b.size, k) == sum(a.size, k) && largest(b.size, k) == largest(a.size, k)
-    assert added(to.above, b.up, k, n + 1) == added(from.above, a.up, k, n)
+    assert largest(b.size, k) == largest(a.size, k)
     assert highest(to.above, b.up, k, n + 1) == highest(from.above, a.up, k, n)
 }
 
@@ -137,7 +157,15 @@ ghost fn the_new_block_is_stacked<S: Marks>(from: Tree, to: Tree, a: Side<S>, b:
     assert to.owner[n] < 8 * n && 1 <= n
     assert forall c in 0..n + 1: to.above[c] != n
     none_is_above(to.above, b.up, n, n + 1)
-    assert sum(b.size, n) == 0 && largest(b.size, n) == 0
+    assert sum(b.size, n) == 0
+    if to.above[n] == 0 {
+        let p = to.owner[n]
+        assert to.first[p] == n
+        assert forall c in 0..n: to.owner[c] != p
+        a_line_ends(to.owner, b.size, p, 0, n)
+        assert line(to.owner, b.size, p, n + 1) == 0
+    }
+    assert largest(b.size, n) == 0
 }
 
 ghost fn a_box_stays_sized<S: Marks>(from: Tree, to: Tree, a: Side<S>, b: Side<S>, s: usize)
@@ -169,11 +197,14 @@ pub ghost fn a_side_stays_ready<S: Marks>(from: Tree, to: Tree, a: Side<S>, b: S
 {
     assert fits(b, to)
     the_new_block_is_stacked(from, to, a, b)
-    assert forall k in 1..from.owner.len: a.late.has(k) ||
+    assert forall k in 1..from.owner.len: is_piled_later(a, from, k) ||
         is_stacked(a.rules, from, a.size, a.up, k)
     assert forall k in 1..from.owner.len: is_stacked(a.rules, from, a.size, a.up, k) implies
         is_stacked(b.rules, to, b.size, b.up, k) by an_old_block_stays_stacked(from, to, a, b, k)
-    assert forall k in 1..from.owner.len: b.late.has(k) || is_stacked(b.rules, to, b.size, b.up, k)
+    assert forall k in 1..from.owner.len: is_piled_later(a, from, k) implies
+        is_piled_later(b, to, k)
+    assert forall k in 1..from.owner.len: is_piled_later(b, to, k) ||
+        is_stacked(b.rules, to, b.size, b.up, k)
     assert forall s in 0..to.first.len: to.first[s] != 0 && b.late.has(to.first[s]) ||
         is_sized(b.rules, to.first, b.size, b.up, s) by a_box_stays_sized(from, to, a, b, s)
 }

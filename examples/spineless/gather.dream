@@ -1,23 +1,11 @@
-use blocks.{largest, line, pile, sum}
-use rules.LIMIT
-use tree.Tree
+use blocks.{largest, pile}
+use rules.ALL_GAPS
 
-pub ghost fn small_tops(up: [i32]) -> bool {
-    forall b in 0..up.len: 0 <= up[b] && up[b] <= LIMIT
+pub ghost fn small_tops(up: [i64]) -> bool {
+    forall b in 0..up.len: 0 <= up[b] && up[b] <= ALL_GAPS
 }
 
-pub ghost fn added(above: [usize], up: [i32], b: usize, blocks: usize) -> i64
-    requires blocks <= above.len && blocks <= up.len
-{
-    if blocks == 0 {
-        0
-    } else {
-        added(above, up, b, blocks - 1) +
-            if above[blocks - 1] == b { up[blocks - 1] as i64 } else { 0 }
-    }
-}
-
-pub ghost fn highest(above: [usize], up: [i32], b: usize, blocks: usize) -> i64
+pub ghost fn highest(above: [usize], up: [i64], b: usize, blocks: usize) -> i64
     requires blocks <= above.len && blocks <= up.len
 {
     if blocks == 0 {
@@ -25,19 +13,15 @@ pub ghost fn highest(above: [usize], up: [i32], b: usize, blocks: usize) -> i64
     } else {
         max(
             highest(above, up, b, blocks - 1),
-            if above[blocks - 1] == b { up[blocks - 1] as i64 } else { 0 }
+            if above[blocks - 1] == b { up[blocks - 1] } else { 0 }
         )
     }
 }
 
-pub ghost fn gathered(above: [usize], size: [i32], up: [i32], along: bool, b: usize) -> i64
+pub ghost fn gathered(above: [usize], size: [i32], up: [i64], b: usize) -> i64
     requires above.len <= up.len && size.len == 8 * above.len && b < above.len
 {
-    if along {
-        min(sum(size, b) + added(above, up, b, above.len), LIMIT as i64)
-    } else {
-        max(largest(size, b), highest(above, up, b, above.len))
-    }
+    max(largest(size, b), highest(above, up, b, above.len))
 }
 
 pub ghost fn shaped(owner: [usize], above: [usize], p: usize, first: usize) -> bool {
@@ -55,34 +39,24 @@ pub ghost fn leads_down(owner: [usize], above: [usize]) -> bool {
         forall c in 0..owner.len: above[c] != 0 implies above[c] < c && owner[above[c]] == owner[c]
 }
 
-ghost fn all_gathered(
-    owner: [usize],
-    above: [usize],
-    size: [i32],
-    up: [i32],
-    along: bool,
-    p: usize
-) -> bool {
+ghost fn all_gathered(owner: [usize], above: [usize], size: [i32], up: [i64], p: usize) -> bool {
     above.len == owner.len &&
         up.len == owner.len &&
         size.len == 8 * owner.len &&
-        forall b in 0..owner.len: owner[b] == p implies
-            up[b] as i64 == gathered(above, size, up, along, b)
+        forall b in 0..owner.len: owner[b] == p implies up[b] == gathered(above, size, up, b)
 }
 
-ghost fn small(size: [i32]) -> bool { forall s in 0..size.len: 0 <= size[s] && size[s] <= LIMIT }
-
-ghost fn no_child_is_higher(above: [usize], up: [i32], b: usize, most: i64, blocks: usize)
+ghost fn no_child_is_higher(above: [usize], up: [i64], b: usize, most: i64, blocks: usize)
     requires blocks <= above.len && blocks <= up.len && 0 <= most
-    requires forall c in 0..blocks: above[c] == b implies up[c] as i64 <= most
+    requires forall c in 0..blocks: above[c] == b implies up[c] <= most
     ensures 0 <= highest(above, up, b, blocks) && highest(above, up, b, blocks) <= most
 {
     if blocks > 0 { no_child_is_higher(above, up, b, most, blocks - 1) }
 }
 
-ghost fn a_child_is_seen(above: [usize], up: [i32], c: usize, blocks: usize)
+pub ghost fn a_child_is_seen(above: [usize], up: [i64], c: usize, blocks: usize)
     requires blocks <= above.len && blocks <= up.len && c < blocks
-    ensures up[c] as i64 <= highest(above, up, above[c], blocks)
+    ensures up[c] <= highest(above, up, above[c], blocks)
 {
     if c + 1 < blocks { a_child_is_seen(above, up, c, blocks - 1) }
 }
@@ -105,25 +79,25 @@ ghost fn nobody_is_higher(
     owner: [usize],
     above: [usize],
     size: [i32],
-    up: [i32],
+    up: [i64],
     p: usize,
     first: usize,
     b: usize,
     left: usize
 )
     requires shaped(owner, above, p, first) &&
-        all_gathered(owner, above, size, up, false, p) &&
+        all_gathered(owner, above, size, up, p) &&
         b < owner.len &&
         owner[b] == p &&
         left == owner.len - b
     requires leads_down(owner, above)
-    ensures up[b] as i64 <= pile(owner, size, p, owner.len)
+    ensures up[b] <= pile(owner, size, p, owner.len)
 {
     a_block_is_seen(owner, size, b, owner.len)
     a_pile_is_no_less(owner, size, p, owner.len)
     assert b != 0 by shaped_past_nothing(owner, above, p, first, b)
     assert forall c in b + 1..owner.len: above[c] == b implies
-        up[c] as i64 <= pile(owner, size, p, owner.len) by nobody_is_higher(
+        up[c] <= pile(owner, size, p, owner.len) by nobody_is_higher(
             owner,
             above,
             size,
@@ -145,20 +119,20 @@ ghost fn the_first_is_no_lower(
     owner: [usize],
     above: [usize],
     size: [i32],
-    up: [i32],
+    up: [i64],
     p: usize,
     first: usize,
     b: usize
 )
     requires shaped(owner, above, p, first) &&
-        all_gathered(owner, above, size, up, false, p) &&
+        all_gathered(owner, above, size, up, p) &&
         b < owner.len &&
         owner[b] == p
     ensures up[b] <= up[first]
 {
     if b != first && above[b] < b {
         a_child_is_seen(above, up, b, owner.len)
-        assert up[above[b]] as i64 == gathered(above, size, up, false, above[b])
+        assert up[above[b]] == gathered(above, size, up, above[b])
         the_first_is_no_lower(owner, above, size, up, p, first, above[b])
     }
 }
@@ -171,258 +145,24 @@ ghost fn a_pile_is_no_higher(owner: [usize], size: [i32], p: usize, most: i64, b
     if blocks > 0 { a_pile_is_no_higher(owner, size, p, most, blocks - 1) }
 }
 
-ghost fn the_first_has_the_pile(
+pub ghost fn the_first_has_the_pile(
     owner: [usize],
     above: [usize],
     size: [i32],
-    up: [i32],
+    up: [i64],
     p: usize,
     first: usize
 )
     requires shaped(owner, above, p, first) &&
-        all_gathered(owner, above, size, up, false, p) &&
+        all_gathered(owner, above, size, up, p) &&
         small_tops(up)
     requires leads_down(owner, above)
-    ensures up[first] as i64 == pile(owner, size, p, owner.len)
+    ensures up[first] == pile(owner, size, p, owner.len)
 {
     nobody_is_higher(owner, above, size, up, p, first, first, owner.len - first)
     assert forall b in 0..owner.len: owner[b] == p implies
         up[b] <= up[first] by the_first_is_no_lower(owner, above, size, up, p, first, b)
     assert forall b in 0..owner.len: owner[b] == p implies
-        up[b] as i64 == gathered(above, size, up, false, b) && largest(size, b) <= up[first] as i64
-    a_pile_is_no_higher(owner, size, p, up[first] as i64, owner.len)
-}
-
-ghost fn tops(owner: [usize], up: [i32], p: usize, blocks: usize) -> i64
-    requires blocks <= owner.len && blocks <= up.len
-{
-    if blocks == 0 {
-        0
-    } else {
-        tops(owner, up, p, blocks - 1) +
-            if owner[blocks - 1] == p { up[blocks - 1] as i64 } else { 0 }
-    }
-}
-
-ghost fn lower_tops(owner: [usize], above: [usize], up: [i32], p: usize, blocks: usize) -> i64
-    requires blocks <= owner.len && blocks <= up.len && blocks <= above.len
-{
-    if blocks == 0 {
-        0
-    } else {
-        lower_tops(owner, above, up, p, blocks - 1) +
-            if owner[blocks - 1] == p && above[blocks - 1] != 0 { up[blocks - 1] as i64 } else { 0 }
-    }
-}
-
-ghost fn handed_up(
-    owner: [usize],
-    above: [usize],
-    up: [i32],
-    p: usize,
-    to: usize,
-    from: usize
-) -> i64
-    requires to <= owner.len && from <= up.len && from <= above.len
-{
-    if to == 0 {
-        0
-    } else {
-        handed_up(owner, above, up, p, to - 1, from) +
-            if owner[to - 1] == p { added(above, up, to - 1, from) } else { 0 }
-    }
-}
-
-ghost fn nothing_is_handed_up(owner: [usize], above: [usize], up: [i32], p: usize, to: usize)
-    requires to <= owner.len
-    ensures handed_up(owner, above, up, p, to, 0) == 0
-{
-    if to > 0 { nothing_is_handed_up(owner, above, up, p, to - 1) }
-}
-
-ghost fn one_more_is_handed_up(
-    owner: [usize],
-    above: [usize],
-    up: [i32],
-    p: usize,
-    to: usize,
-    c: usize
-)
-    requires to <= owner.len && c < up.len && c < above.len && above[c] < owner.len
-    ensures handed_up(owner, above, up, p, to, c + 1) ==
-        handed_up(owner, above, up, p, to, c) +
-            if above[c] < to && owner[above[c]] == p { up[c] as i64 } else { 0 }
-{
-    if to > 0 { one_more_is_handed_up(owner, above, up, p, to - 1, c) }
-}
-
-ghost fn all_lower_ones_are_handed_up(
-    owner: [usize],
-    above: [usize],
-    up: [i32],
-    p: usize,
-    blocks: usize
-)
-    requires leads_down(owner, above) && up.len == owner.len && blocks <= owner.len
-    requires owner.len != 0 && owner[0] != p
-    ensures handed_up(owner, above, up, p, owner.len, blocks) ==
-        lower_tops(owner, above, up, p, blocks)
-{
-    if blocks == 0 {
-        nothing_is_handed_up(owner, above, up, p, owner.len)
-    } else {
-        all_lower_ones_are_handed_up(owner, above, up, p, blocks - 1)
-        one_more_is_handed_up(owner, above, up, p, owner.len, blocks - 1)
-    }
-}
-
-ghost fn only_the_first_is_on_top(
-    owner: [usize],
-    above: [usize],
-    up: [i32],
-    p: usize,
-    first: usize,
-    blocks: usize
-)
-    requires shaped(owner, above, p, first) && up.len == owner.len && blocks <= owner.len
-    ensures tops(owner, up, p, blocks) ==
-        lower_tops(owner, above, up, p, blocks) + if first < blocks { up[first] as i64 } else { 0 }
-{
-    if blocks > 0 { only_the_first_is_on_top(owner, above, up, p, first, blocks - 1) }
-}
-
-ghost fn no_top_is_too_high(
-    owner: [usize],
-    above: [usize],
-    size: [i32],
-    up: [i32],
-    p: usize,
-    blocks: usize
-)
-    requires above.len == owner.len &&
-        up.len == owner.len &&
-        size.len == 8 * owner.len &&
-        blocks <= owner.len
-    requires forall b in 0..blocks: owner[b] == p implies
-        up[b] as i64 <= sum(size, b) + added(above, up, b, owner.len)
-    ensures tops(owner, up, p, blocks) <=
-        line(owner, size, p, blocks) + handed_up(owner, above, up, p, blocks, owner.len)
-{
-    if blocks > 0 { no_top_is_too_high(owner, above, size, up, p, blocks - 1) }
-}
-
-ghost fn no_top_is_too_low(
-    owner: [usize],
-    above: [usize],
-    size: [i32],
-    up: [i32],
-    p: usize,
-    blocks: usize
-)
-    requires above.len == owner.len &&
-        up.len == owner.len &&
-        size.len == 8 * owner.len &&
-        blocks <= owner.len
-    requires forall b in 0..blocks: owner[b] == p implies
-        up[b] as i64 >= sum(size, b) + added(above, up, b, owner.len)
-    ensures tops(owner, up, p, blocks) >=
-        line(owner, size, p, blocks) + handed_up(owner, above, up, p, blocks, owner.len)
-{
-    if blocks > 0 { no_top_is_too_low(owner, above, size, up, p, blocks - 1) }
-}
-
-ghost fn a_child_is_added(above: [usize], up: [i32], c: usize, blocks: usize)
-    requires blocks <= above.len && blocks <= up.len && c < blocks && small_tops(up)
-    ensures up[c] as i64 <= added(above, up, above[c], blocks)
-{
-    nothing_is_added_below_zero(above, up, above[c], blocks - 1)
-    if c + 1 < blocks { a_child_is_added(above, up, c, blocks - 1) }
-}
-
-ghost fn nothing_is_added_below_zero(above: [usize], up: [i32], b: usize, blocks: usize)
-    requires blocks <= above.len && blocks <= up.len && small_tops(up)
-    ensures 0 <= added(above, up, b, blocks)
-{
-    if blocks > 0 { nothing_is_added_below_zero(above, up, b, blocks - 1) }
-}
-
-ghost fn the_first_is_no_shorter(
-    owner: [usize],
-    above: [usize],
-    size: [i32],
-    up: [i32],
-    p: usize,
-    first: usize,
-    b: usize
-)
-    requires shaped(owner, above, p, first) &&
-        all_gathered(owner, above, size, up, true, p) &&
-        small_tops(up) &&
-        small(size) &&
-        b < owner.len &&
-        owner[b] == p
-    ensures up[b] <= up[first]
-{
-    if b != first && above[b] < b {
-        a_child_is_added(above, up, b, owner.len)
-        assert up[above[b]] as i64 == gathered(above, size, up, true, above[b])
-        assert 0 <= sum(size, above[b])
-        the_first_is_no_shorter(owner, above, size, up, p, first, above[b])
-    }
-}
-
-ghost fn the_first_has_the_line(
-    owner: [usize],
-    above: [usize],
-    size: [i32],
-    up: [i32],
-    p: usize,
-    first: usize
-)
-    requires shaped(owner, above, p, first) &&
-        all_gathered(owner, above, size, up, true, p) &&
-        small_tops(up) &&
-        small(size) &&
-        leads_down(owner, above) &&
-        owner[0] != p
-    ensures up[first] as i64 == min(line(owner, size, p, owner.len), LIMIT as i64)
-{
-    all_lower_ones_are_handed_up(owner, above, up, p, owner.len)
-    only_the_first_is_on_top(owner, above, up, p, first, owner.len)
-    assert forall b in 0..owner.len: owner[b] == p implies
-        up[b] as i64 == gathered(above, size, up, true, b)
-    no_top_is_too_high(owner, above, size, up, p, owner.len)
-    if up[first] < LIMIT {
-        assert forall b in 0..owner.len: owner[b] == p implies
-            up[b] <= up[first] by the_first_is_no_shorter(owner, above, size, up, p, first, b)
-        no_top_is_too_low(owner, above, size, up, p, owner.len)
-    }
-}
-
-pub ghost fn the_first_has_it_all(
-    owner: [usize],
-    above: [usize],
-    size: [i32],
-    up: [i32],
-    along: bool,
-    p: usize,
-    first: usize
-)
-    requires shaped(owner, above, p, first) &&
-        all_gathered(owner, above, size, up, along, p) &&
-        small_tops(up) &&
-        small(size) &&
-        leads_down(owner, above) &&
-        owner[0] != p
-    ensures up[first] as i64 == if along {
-        min(line(owner, size, p, owner.len), LIMIT as i64)
-    } else {
-        pile(owner, size, p, owner.len)
-    }
-{
-    if along {
-        the_first_has_the_line(owner, above, size, up, p, first)
-    } else {
-        the_first_has_the_pile(owner, above, size, up, p, first)
-    }
+        up[b] == gathered(above, size, up, b) && largest(size, b) <= up[first]
+    a_pile_is_no_higher(owner, size, p, up[first], owner.len)
 }

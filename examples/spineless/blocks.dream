@@ -26,6 +26,12 @@ pub fn rule_of(style: Style, wide: bool, kids: usize) -> Rule
     }
 }
 
+pub fn is_same(a: Rule, b: Rule) -> bool
+    ensures result == identical(a, b)
+{
+    a.own == b.own && a.least == b.least && a.most == b.most && a.along == b.along
+}
+
 pub fn held(content: i64, rule: Rule) -> i32
     ensures 0 <= result && result <= LIMIT
 {
@@ -168,4 +174,45 @@ pub ghost fn blocks_hold_the_kids(
             eight_others(parent, size, p, b)
         }
     }
+}
+
+pub ghost fn a_line_is_no_less(owner: [usize], size: [i32], p: usize, blocks: usize)
+    requires blocks <= owner.len &&
+        size.len == 8 * owner.len &&
+        forall s in 0..size.len: 0 <= size[s] && size[s] <= LIMIT
+    ensures 0 <= line(owner, size, p, blocks) &&
+        line(owner, size, p, blocks) <= 8 * blocks as i64 * LIMIT as i64
+{
+    if blocks > 0 { a_line_is_no_less(owner, size, p, blocks - 1) }
+}
+
+pub ghost fn a_line_follows_a_size(
+    owner: [usize],
+    was: [i32],
+    size: [i32],
+    box: usize,
+    p: usize,
+    blocks: usize
+)
+    requires blocks <= owner.len &&
+        was.len == 8 * owner.len &&
+        size.len == was.len &&
+        box < size.len
+    requires forall s in 0..size.len: s != box implies size[s] == was[s]
+    ensures line(owner, size, p, blocks) ==
+        line(owner, was, p, blocks) + if box / 8 < blocks && owner[box / 8] == p {
+            size[box] as i64 - was[box] as i64
+        } else {
+            0
+        }
+{
+    if blocks > 0 { a_line_follows_a_size(owner, was, size, box, p, blocks - 1) }
+}
+
+pub ghost fn a_line_ends(owner: [usize], size: [i32], p: usize, from: usize, blocks: usize)
+    requires from <= blocks && blocks <= owner.len && size.len == 8 * owner.len
+    requires forall b in from..blocks: owner[b] != p
+    ensures line(owner, size, p, blocks) == line(owner, size, p, from)
+{
+    if from < blocks { a_line_ends(owner, size, p, from, blocks - 1) }
 }

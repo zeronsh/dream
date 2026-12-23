@@ -4,7 +4,7 @@ use dressing.{ask, dress, only_box_changed, who_heard_is_in_order}
 use passes.{lay_out, looked_only_where_needed}
 use rules.is_alike
 use blocks.Rule
-use boxes.{Boxes, as_before}
+use boxes.{Boxes, as_before, in_place}
 use living.{
     all_cleared, came_in, cleared, first_room_then_order, half_cleared, is_inside, kept_in,
     made_room, one_less, that_is_coming_in, took_place, was_free, who_is_inside_goes,
@@ -329,6 +329,14 @@ impl Layout {
             self.has(self.boxes.order.parent[s]) &&
             self.boxes.has(self.boxes.order.parent[s])
     {
+        assert self.boxes.order.parent[s] != usize.MAX && s < self.boxes.tree.first.len
+        assert in_place(
+            self.boxes.tree.used,
+            self.boxes.tree.owner,
+            self.boxes.order.parent,
+            self.boxes.spare.of,
+            self.boxes.tree.first.len
+        )
         assert lives(self.boxes.order.parent, s) &&
             lives(self.boxes.order.parent, self.boxes.order.parent[s])
     }
@@ -1590,7 +1598,13 @@ impl Layout {
         lay_out(mut self.x, self.boxes.tree)
         assert forall s in 0..8: self.boxes.order.parent[s] ==
             usize.MAX by self.boxes.the_first_block_is_empty(s)
-        assert is_worn(self.x, self.boxes.order, self.styles, true)
+        assert is_worn(self.x, self.boxes.order, self.styles, true) by who_wears_the_same_is_worn(
+            old(self).x,
+            self.x,
+            self.boxes.order,
+            self.styles,
+            true
+        )
         assert self.is_right(true) by an_axis_is_laid_out(self.boxes, self.x, self.styles, true)
         assert self.x.share.asks.len == self.boxes.tree.first.len &&
             old(self).x.share.asks.len == self.boxes.tree.first.len
@@ -1618,7 +1632,13 @@ impl Layout {
         lay_out(mut self.y, self.boxes.tree)
         assert forall s in 0..8: self.boxes.order.parent[s] ==
             usize.MAX by self.boxes.the_first_block_is_empty(s)
-        assert is_worn(self.y, self.boxes.order, self.styles, false)
+        assert is_worn(self.y, self.boxes.order, self.styles, false) by who_wears_the_same_is_worn(
+            old(self).y,
+            self.y,
+            self.boxes.order,
+            self.styles,
+            false
+        )
         assert self.is_right(false) by an_axis_is_laid_out(self.boxes, self.y, self.styles, false)
     }
 

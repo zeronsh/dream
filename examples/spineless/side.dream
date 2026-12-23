@@ -1,13 +1,16 @@
-use blocks.{GONE, Rule, content, held, laid_out, largest, line, pile, right, sum}
-use gather.{added, gathered, highest, leads_down, shaped, small_tops, the_first_has_it_all}
+use blocks.{
+    Rule, a_line_ends, a_line_follows_a_size, a_line_is_no_less, held, laid_out, largest, line,
+    pile, right, sum
+}
+use gather.{gathered, highest, leads_down, shaped, small_tops, the_first_has_the_pile}
 use marks.Marks
-use rules.{BLOCKS, LIMIT}
+use rules.{ALL_GAPS, BLOCKS, LIMIT}
 use tree.Tree
 
 pub struct Side<S: Marks> {
     size: Vec<i32>
     rules: Vec<Rule>
-    up: Vec<i32>
+    up: Vec<i64>
     late: S
 }
 
@@ -19,13 +22,13 @@ pub ghost fn blocks_only<S: Marks>(late: S, blocks: usize) -> bool {
     blocks <= late.end() && forall b in 0..late.end(): late.has(b) implies 1 <= b && b < blocks
 }
 
-pub fn top_of(first: [usize], up: [i32], box: usize) -> i64
+pub fn top_of(first: [usize], up: [i64], box: usize) -> i64
     requires box < first.len && first[box] < up.len
 {
-    if first[box] == 0 { 0 } else { up[first[box]] as i64 }
+    if first[box] == 0 { 0 } else { up[first[box]] }
 }
 
-pub ghost fn is_sized(rules: [Rule], first: [usize], size: [i32], up: [i32], box: usize) -> bool {
+pub ghost fn is_sized(rules: [Rule], first: [usize], size: [i32], up: [i64], box: usize) -> bool {
     box < rules.len &&
         box < first.len &&
         box < size.len &&
@@ -33,13 +36,17 @@ pub ghost fn is_sized(rules: [Rule], first: [usize], size: [i32], up: [i32], box
         size[box] == held(rules[box].own + top_of(first, up, box), rules[box])
 }
 
-pub ghost fn is_stacked(rules: [Rule], t: Tree, size: [i32], up: [i32], b: usize) -> bool {
+pub ghost fn is_stacked(rules: [Rule], t: Tree, size: [i32], up: [i64], b: usize) -> bool {
     1 <= b &&
         b < t.owner.len &&
         up.len == t.owner.len &&
         size.len == 8 * t.owner.len &&
         t.owner[b] < rules.len &&
-        up[b] as i64 == gathered(t.above, size, up, rules[t.owner[b]].along, b)
+        if rules[t.owner[b]].along {
+            t.above[b] == 0 implies up[b] == line(t.owner, size, t.owner[b], t.owner.len)
+        } else {
+            up[b] == gathered(t.above, size, up, b)
+        }
 }
 
 pub ghost fn fits<S: Marks>(a: Side<S>, t: Tree) -> bool {
@@ -51,13 +58,17 @@ pub ghost fn fits<S: Marks>(a: Side<S>, t: Tree) -> bool {
         blocks_only(a.late, t.owner.len)
 }
 
+pub ghost fn is_piled_later<S: Marks>(a: Side<S>, t: Tree, b: usize) -> bool {
+    a.late.has(b) && b < t.owner.len && t.owner[b] < a.rules.len && !a.rules[t.owner[b]].along
+}
+
 pub ghost fn ready_but<S: Marks>(a: Side<S>, t: Tree, box: usize, block: usize) -> bool {
     fits(a, t) &&
         (forall s in 0..t.first.len: s != box implies
             t.first[s] != 0 && a.late.has(t.first[s]) ||
                 is_sized(a.rules, t.first, a.size, a.up, s)) &&
         forall b in 1..t.owner.len: b != block implies
-            a.late.has(b) || is_stacked(a.rules, t, a.size, a.up, b)
+            is_piled_later(a, t, b) || is_stacked(a.rules, t, a.size, a.up, b)
 }
 
 pub ghost fn ready<S: Marks>(a: Side<S>, t: Tree) -> bool { ready_but(a, t, t.first.len, 0) }
@@ -84,10 +95,6 @@ ghost fn nothing_is_there(owner: [usize], size: [i32], box: usize, blocks: usize
     if blocks > 0 { nothing_is_there(owner, size, box, blocks - 1) }
 }
 
-ghost fn too_long_is_long_enough(rule: Rule, all: i64)
-    ensures held(rule.own + min(all, LIMIT as i64), rule) == held(rule.own + all, rule)
-{}
-
 ghost fn who_is_sized_is_right<S: Marks>(a: Side<S>, t: Tree, box: usize)
     requires fits(a, t) &&
         box < t.first.len &&
@@ -107,9 +114,9 @@ ghost fn who_is_sized_is_right<S: Marks>(a: Side<S>, t: Tree, box: usize)
         a_list_is_shaped(t, box)
         assert forall b in 0..t.owner.len: t.owner[b] == box implies
             is_stacked(a.rules, t, a.size, a.up, b)
-        the_first_has_it_all(t.owner, t.above, a.size, a.up, a.rules[box].along, box, t.first[box])
-        if a.rules[box].along {
-            too_long_is_long_enough(a.rules[box], line(t.owner, a.size, box, t.owner.len))
+        assert t.above[t.first[box]] == 0
+        if !a.rules[box].along {
+            the_first_has_the_pile(t.owner, t.above, a.size, a.up, box, t.first[box])
         }
     }
 }
@@ -127,10 +134,9 @@ pub ghost fn all_is_laid_out<S: Marks>(a: Side<S>, t: Tree)
     )
 }
 
-ghost fn none_between(above: [usize], up: [i32], b: usize, from: usize, blocks: usize)
+ghost fn none_between(above: [usize], up: [i64], b: usize, from: usize, blocks: usize)
     requires from <= blocks && blocks <= above.len && above.len == up.len && small_tops(up)
     requires forall c in from..blocks: above[c] != b
-    ensures added(above, up, b, blocks) == added(above, up, b, from)
     ensures 0 <= highest(above, up, b, from) &&
         highest(above, up, b, blocks) == highest(above, up, b, from)
 {
@@ -181,46 +187,10 @@ fn next_child(t: Tree, b: usize, c: usize) -> usize
     child
 }
 
-fn summed(t: Tree, size: [i32], up: [i32], b: usize) -> i32
+pub fn gather(t: Tree, size: [i32], up: [i64], b: usize) -> i64
     requires size.len == t.first.len && up.len == t.owner.len && small(size) && small_tops(up)
     requires 1 <= b && b < t.owner.len
-    ensures result as i64 == gathered(t.above, size, up, true, b) && 0 <= result && result <= LIMIT
-{
-    var all = sum(size, b)
-    ghost let own = all
-    assert 0 <= own && own <= 8 * LIMIT as i64
-    var c = t.below[b]
-    ghost var seen = if c == 0 { t.owner.len } else { c }
-    assert forall k in 0..seen: t.above[k] != b by who_comes_first(t, b, k)
-    assert added(t.above, up, b, seen) == 0 by none_between(t.above, up, b, 0, seen)
-    while c != 0
-        invariant c < t.owner.len &&
-            seen <= t.owner.len &&
-            if c == 0 { seen == t.owner.len } else { seen == c && t.above[c] == b }
-        invariant all == own + added(t.above, up, b, seen) &&
-            0 <= all &&
-            all <= (8 + seen as i64) * LIMIT as i64
-        decreases t.owner.len - seen
-    {
-        all += up[c] as i64
-        let last = c
-        c = next_child(t, b, c)
-        ghost seen = if c == 0 { t.owner.len } else { c }
-        assert added(t.above, up, b, seen) == added(t.above, up, b, last + 1) by none_between(
-            t.above,
-            up,
-            b,
-            last + 1,
-            seen
-        )
-    }
-    min(all, LIMIT as i64) as i32
-}
-
-fn piled(t: Tree, size: [i32], up: [i32], b: usize) -> i32
-    requires size.len == t.first.len && up.len == t.owner.len && small(size) && small_tops(up)
-    requires 1 <= b && b < t.owner.len
-    ensures result as i64 == gathered(t.above, size, up, false, b) && 0 <= result && result <= LIMIT
+    ensures result == gathered(t.above, size, up, b) && 0 <= result && result <= ALL_GAPS
 {
     var all = largest(size, b)
     ghost let own = all
@@ -233,10 +203,10 @@ fn piled(t: Tree, size: [i32], up: [i32], b: usize) -> i32
         invariant c < t.owner.len &&
             seen <= t.owner.len &&
             if c == 0 { seen == t.owner.len } else { seen == c && t.above[c] == b }
-        invariant all == max(own, highest(t.above, up, b, seen)) && 0 <= all && all <= LIMIT as i64
+        invariant all == max(own, highest(t.above, up, b, seen)) && 0 <= all && all <= ALL_GAPS
         decreases t.owner.len - seen
     {
-        all = max(all, up[c] as i64)
+        all = max(all, up[c])
         let last = c
         c = next_child(t, b, c)
         ghost seen = if c == 0 { t.owner.len } else { c }
@@ -248,35 +218,62 @@ fn piled(t: Tree, size: [i32], up: [i32], b: usize) -> i32
             seen
         )
     }
-    all as i32
+    all
 }
 
-pub fn gather(t: Tree, size: [i32], up: [i32], along: bool, b: usize) -> i32
-    requires size.len == t.first.len && up.len == t.owner.len && small(size) && small_tops(up)
-    requires 1 <= b && b < t.owner.len
-    ensures result as i64 == gathered(t.above, size, up, along, b) && 0 <= result && result <= LIMIT
+pub fn length(t: Tree, size: [i32], p: usize) -> i64
+    requires p < t.first.len && size.len == t.first.len && small(size)
+    ensures result == line(t.owner, size, p, t.owner.len) && 0 <= result && result <= ALL_GAPS
 {
-    if along { summed(t, size, up, b) } else { piled(t, size, up, b) }
+    var all: i64 = 0
+    var b = t.first[p]
+    ghost var seen = if b == 0 { t.owner.len } else { b }
+    assert line(t.owner, size, p, seen) == 0 by a_line_ends(t.owner, size, p, 0, seen)
+    while b != 0
+        invariant b < t.owner.len &&
+            seen <= t.owner.len &&
+            if b == 0 { seen == t.owner.len } else { seen == b && t.owner[b] == p }
+        invariant all == line(t.owner, size, p, seen) &&
+            0 <= all &&
+            all <= 8 * seen as i64 * LIMIT as i64
+        decreases t.owner.len - seen
+    {
+        all += sum(size, b)
+        let last = b
+        b = t.after(b)
+        ghost seen = if b == 0 { t.owner.len } else { b }
+        assert line(t.owner, size, p, seen) == line(t.owner, size, p, last + 1) by a_line_ends(
+            t.owner,
+            size,
+            p,
+            last + 1,
+            seen
+        )
+    }
+    all
 }
 
-pub ghost fn a_size_changes_one_block(
+pub ghost fn a_size_changes_one_list(
     rules: [Rule],
     t: Tree,
     was: [i32],
     size: [i32],
-    up: [i32],
+    up: [i64],
     box: usize,
     b: usize
 )
-    requires is_stacked(rules, t, was, up, b) && size.len == was.len && b != box / 8
+    requires is_stacked(rules, t, was, up, b) && size.len == was.len && box < size.len
+    requires if rules[t.owner[b]].along { t.owner[b] != t.owner[box / 8] } else { b != box / 8 }
     requires forall s in 0..size.len: s != box implies size[s] == was[s]
     ensures is_stacked(rules, t, size, up, b)
-{}
+{
+    a_line_follows_a_size(t.owner, was, size, box, t.owner[b], t.owner.len)
+}
 
 pub ghost fn only_its_own_block_sees(
     above: [usize],
-    was: [i32],
-    up: [i32],
+    was: [i64],
+    up: [i64],
     c: usize,
     b: usize,
     blocks: usize
@@ -287,8 +284,7 @@ pub ghost fn only_its_own_block_sees(
         c < was.len &&
         above[c] != b
     requires forall k in 0..up.len: k != c implies up[k] == was[k]
-    ensures added(above, up, b, blocks) == added(above, was, b, blocks) &&
-        highest(above, up, b, blocks) == highest(above, was, b, blocks)
+    ensures highest(above, up, b, blocks) == highest(above, was, b, blocks)
 {
     if blocks > 0 { only_its_own_block_sees(above, was, up, c, b, blocks - 1) }
 }
@@ -297,8 +293,8 @@ pub ghost fn a_top_changes_one_block(
     rules: [Rule],
     t: Tree,
     size: [i32],
-    was: [i32],
-    up: [i32],
+    was: [i64],
+    up: [i64],
     c: usize,
     b: usize
 )
@@ -306,9 +302,138 @@ pub ghost fn a_top_changes_one_block(
         up.len == was.len &&
         c < up.len &&
         b != c &&
-        b != t.above[c]
+        (b != t.above[c] || rules[t.owner[b]].along)
     requires forall k in 0..up.len: k != c implies up[k] == was[k]
     ensures is_stacked(rules, t, size, up, b)
 {
-    only_its_own_block_sees(t.above, was, up, c, b, t.owner.len)
+    if b != t.above[c] { only_its_own_block_sees(t.above, was, up, c, b, t.owner.len) }
+}
+
+ghost fn highest_but(above: [usize], up: [i64], b: usize, c: usize, blocks: usize) -> i64
+    requires blocks <= above.len && blocks <= up.len
+{
+    if blocks == 0 {
+        0
+    } else {
+        max(
+            highest_but(above, up, b, c, blocks - 1),
+            if above[blocks - 1] == b && blocks - 1 != c { up[blocks - 1] } else { 0 }
+        )
+    }
+}
+
+ghost fn one_apart(above: [usize], up: [i64], c: usize, blocks: usize)
+    requires blocks <= above.len && blocks <= up.len && c < up.len && c < above.len
+    ensures highest(above, up, above[c], blocks) == if c < blocks {
+        max(highest_but(above, up, above[c], c, blocks), up[c])
+    } else {
+        highest_but(above, up, above[c], c, blocks)
+    }
+    ensures 0 <= highest_but(above, up, above[c], c, blocks)
+{
+    if blocks > 0 { one_apart(above, up, c, blocks - 1) }
+}
+
+ghost fn the_others_stay(above: [usize], was: [i64], up: [i64], b: usize, c: usize, blocks: usize)
+    requires blocks <= above.len && above.len == was.len && up.len == was.len
+    requires forall k in 0..up.len: k != c implies up[k] == was[k]
+    ensures highest_but(above, up, b, c, blocks) == highest_but(above, was, b, c, blocks)
+{
+    if blocks > 0 { the_others_stay(above, was, up, b, c, blocks - 1) }
+}
+
+pub ghost fn a_lower_top_is_not_seen(
+    rules: [Rule],
+    t: Tree,
+    size: [i32],
+    was: [i64],
+    up: [i64],
+    c: usize
+)
+    requires c < up.len &&
+        c < t.above.len &&
+        t.above[c] != c &&
+        up.len == was.len &&
+        is_stacked(rules, t, size, was, t.above[c])
+    requires forall k in 0..up.len: k != c implies up[k] == was[k]
+    requires was[c] < was[t.above[c]] && up[c] <= was[t.above[c]]
+    ensures is_stacked(rules, t, size, up, t.above[c])
+{
+    if !rules[t.owner[t.above[c]]].along {
+        one_apart(t.above, was, c, t.owner.len)
+        one_apart(t.above, up, c, t.owner.len)
+        the_others_stay(t.above, was, up, t.above[c], c, t.owner.len)
+    }
+}
+
+pub ghost fn a_lower_size_is_not_seen(
+    rules: [Rule],
+    t: Tree,
+    was: [i32],
+    size: [i32],
+    up: [i64],
+    box: usize
+)
+    requires box < size.len &&
+        size.len == was.len &&
+        is_stacked(rules, t, was, up, box / 8) &&
+        !rules[t.owner[box / 8]].along
+    requires forall s in 0..size.len: s != box implies size[s] == was[s]
+    requires (was[box] as i64) < up[box / 8] && size[box] as i64 <= up[box / 8]
+    ensures is_stacked(rules, t, size, up, box / 8)
+{
+    let b = box / 8
+    let high = highest(t.above, up, b, t.owner.len)
+    assert box == 8 * b + box % 8
+    assert max(largest(size, b), high) == max(largest(was, b), high)
+}
+
+pub ghost fn a_first_box_is_in_no_list(
+    rules: [Rule],
+    t: Tree,
+    was: [i32],
+    size: [i32],
+    up: [i64],
+    box: usize,
+    b: usize
+)
+    requires is_stacked(rules, t, was, up, b) && size.len == was.len && box < 8 && box < size.len
+    requires forall s in 0..size.len: s != box implies size[s] == was[s]
+    ensures is_stacked(rules, t, size, up, b)
+{
+    assert t.owner[0] == usize.MAX && t.owner[b] < 8 * b
+    a_line_follows_a_size(t.owner, was, size, box, t.owner[b], t.owner.len)
+}
+
+pub fn tell<S: Marks>(mut late: S, blocks: usize, b: usize)
+    requires blocks_only(late, blocks) && 1 <= b && b < blocks
+    ensures blocks_only(late, blocks) &&
+        late.end() == old(late).end() &&
+        late.most() == old(late).most()
+    ensures forall k in 0..late.end(): late.has(k) == (k == b || old(late).has(k))
+{
+    late.mark(b)
+}
+
+pub ghost fn others_stay_sized(
+    rules: [Rule],
+    t: Tree,
+    was: [i32],
+    size: [i32],
+    before: [i64],
+    up: [i64],
+    c: usize,
+    box: usize,
+    s: usize
+)
+    requires is_sized(rules, t.first, was, before, s) &&
+        size.len == was.len &&
+        up.len == before.len &&
+        s < t.first.len
+    requires s != box && 1 <= c && c < t.owner.len && s != t.owner[c]
+    requires forall i in 0..size.len: i != box implies size[i] == was[i]
+    requires forall k in 0..up.len: k != c implies up[k] == before[k]
+    ensures is_sized(rules, t.first, size, up, s)
+{
+    assert t.first[s] != 0 implies t.owner[t.first[s]] == s
 }

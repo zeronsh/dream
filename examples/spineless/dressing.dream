@@ -2,14 +2,18 @@ use axis.{
     Axis, all_heard, as_roomy, change, heard_twice, in_order, in_order_but, is_heard,
     others_are_the_same
 }
-use blocks.{Rule, held}
+use blocks.{Rule, held, is_same}
+use gather.small_tops
 use marks.Marks
-use rules.{BLOCKS, LIMIT, PULL}
+use rules.{ALL_GAPS, BLOCKS, LIMIT, PULL}
 use share.{
     Share, a_base_stays, a_share_stays, all_known, fitting, is_based, is_fine, is_handed,
     is_same_kid, kept, only_one_differs, whole
 }
-use side.{Side, blocks_only, fits, is_sized, is_stacked, ready, ready_but, top_of}
+use side.{
+    Side, a_top_changes_one_block, is_piled_later, length, tell, blocks_only, fits, is_sized,
+    is_stacked, ready, ready_but, top_of
+}
 use tree.Tree
 
 pub ghost fn all_but(box: usize, a: [Rule], b: [Rule]) -> bool {
@@ -150,28 +154,69 @@ ghost fn whole_list_has<S: Marks>(set: S, t: Tree, p: usize) -> bool {
     forall b in 1..t.owner.len: t.owner[b] == p implies set.has(b)
 }
 
-ghost fn the_side_wears<S: Marks>(was: Side<S>, now: Side<S>, t: Tree, box: usize)
-    requires ready(was, t) &&
+ghost fn a_block_wears<S: Marks>(was: Side<S>, now: Side<S>, t: Tree, box: usize, b: usize)
+    requires fits(was, t) &&
+        fits(now, t) &&
         box < t.first.len &&
         identical(now.size, was.size) &&
-        identical(now.up, was.up)
-    requires all_but(box, now.rules, was.rules) &&
-        only_marks_more(was.late, now.late) &&
-        blocks_only(now.late, t.owner.len)
-    requires now.rules[box].along != was.rules[box].along implies whole_list_has(now.late, t, box)
-    ensures ready_but(now, t, box, 0)
-    ensures now.rules[box].along != was.rules[box].along && t.first[box] != 0 implies ready(now, t)
+        all_but(box, now.rules, was.rules)
+    requires forall k in 0..now.up.len: k != t.first[box] || t.first[box] == 0 implies
+        now.up[k] == was.up[k]
+    requires 1 <= b && b < t.owner.len && (t.first[box] == 0 implies identical(now.up, was.up))
+    requires t.owner[b] != box ||
+        t.first[box] == 0 ||
+        now.rules[box].along == was.rules[box].along && identical(now.up, was.up)
+    requires is_stacked(was.rules, t, was.size, was.up, b)
+    ensures is_stacked(now.rules, t, now.size, now.up, b)
 {
-    assert fits(now, t)
-    assert forall b in 1..t.owner.len: was.late.has(b) ||
-        is_stacked(was.rules, t, was.size, was.up, b)
-    assert forall b in 1..t.owner.len: now.late.has(b) ||
-        is_stacked(now.rules, t, now.size, now.up, b)
-    assert forall s in 0..t.first.len: t.first[s] != 0 && was.late.has(t.first[s]) ||
-        is_sized(was.rules, t.first, was.size, was.up, s)
+    if t.first[box] != 0 && t.owner[b] != box {
+        assert t.above[t.first[box]] == 0 && t.owner[t.first[box]] == box
+        a_top_changes_one_block(was.rules, t, was.size, was.up, now.up, t.first[box], b)
+        assert is_stacked(was.rules, t, was.size, now.up, b)
+    }
+    assert t.first[box] == 0 implies t.owner[b] != box
+    assert is_stacked(was.rules, t, now.size, now.up, b) && t.owner[b] < t.first.len
+    assert now.rules[t.owner[b]].along == was.rules[t.owner[b]].along
+}
+
+fn wear_the_side<S: Marks>(mut a: Side<S>, t: Tree, box: usize, rule: Rule)
+    requires ready(a, t) && box < t.first.len
+    ensures ready_but(a, t, box, 0) &&
+        (rule.along != old(a).rules[box].along && t.first[box] != 0 implies ready(a, t))
+    ensures all_but(box, a.rules, old(a).rules) &&
+        identical(a.rules[box], rule) &&
+        identical(a.size, old(a).size)
+    ensures only_marks_more(old(a).late, a.late)
+{
+    assert a.rules.len == t.first.len && a.up.len == t.owner.len
+    let turned = rule.along != a.rules[box].along
+    let first = t.first[box]
+    a.rules[box] = rule
+    if turned && first != 0 {
+        if rule.along {
+            a.up[first] = length(t, a.size, box)
+            tell(mut a.late, t.owner.len, first)
+        } else {
+            mark_list(mut a.late, t, box)
+        }
+    }
+    assert fits(a, t)
+    assert forall b in 1..t.owner.len: is_piled_later(old(a), t, b) ||
+        is_stacked(old(a).rules, t, a.size, old(a).up, b)
+    assert forall b in 1..t.owner.len: (t.owner[b] != box || !turned) &&
+        is_stacked(old(a).rules, t, a.size, old(a).up, b) implies
+        is_stacked(a.rules, t, a.size, a.up, b) by a_block_wears(old(a), a, t, box, b)
+    assert forall b in 1..t.owner.len: t.owner[b] == box implies
+        first != 0 && (t.above[b] == 0) == (b == first)
+    assert forall b in 1..t.owner.len: t.owner[b] == box && turned implies
+        is_piled_later(a, t, b) || is_stacked(a.rules, t, a.size, a.up, b)
+    assert forall b in 1..t.owner.len: is_piled_later(a, t, b) ||
+        is_stacked(a.rules, t, a.size, a.up, b)
+    assert forall s in 0..t.first.len: t.first[s] != 0 && old(a).late.has(t.first[s]) ||
+        is_sized(old(a).rules, t.first, a.size, old(a).up, s)
     assert forall s in 0..t.first.len: s != box implies
-        t.first[s] != 0 && now.late.has(t.first[s]) ||
-            is_sized(now.rules, t.first, now.size, now.up, s)
+        t.first[s] != 0 && a.late.has(t.first[s]) || is_sized(a.rules, t.first, a.size, a.up, s)
+    assert ready_but(a, t, box, 0)
 }
 
 ghost fn is_told_of_new_room<S: Marks>(
@@ -321,9 +366,7 @@ ghost fn who_shares_unmarked_shared<S: Marks>(
     box: usize,
     s: usize
 )
-    requires fitting(now, t, rules, size) &&
-        was.bends.len == t.first.len &&
-        s < t.first.len
+    requires fitting(now, t, rules, size) && was.bends.len == t.first.len && s < t.first.len
     requires its_list_is_told(was, now, t, rules, rule, box)
     requires forall p in 0..t.first.len: now.bends[p] implies
         was.bends[p] || box >= 8 && p == t.owner[box / 8]
@@ -462,10 +505,7 @@ fn wear<S: Marks>(mut a: Axis<S>, t: Tree, box: usize, rule: Rule, pull: i32)
     let turned = rule.along != a.side.rules[box].along
     wear_the_share(mut a.share, t, a.side.rules, box, rule, pull)
     ghost let worn = a.share
-    a.side.rules[box] = rule
-    if turned { mark_list(mut a.side.late, t, box) }
-    assert only_marks_more(old(a).side.late, a.side.late) && blocks_only(a.side.late, t.owner.len)
-    assert ready_but(a.side, t, box, 0) by the_side_wears(old(a).side, a.side, t, box)
+    wear_the_side(mut a.side, t, box, rule)
     assert a.side.size.len == t.first.len && identical(a.side.size, old(a).side.size)
     assert all_known(t.owner, a.side.rules, a.side.size, a.share.pull, a.share.given)
     assert a.share.bends.len == t.first.len &&
@@ -518,7 +558,8 @@ ghost fn no_more_has_changed<S: Marks>(
     ensures only_box_changed(was, now, t, box)
 {}
 
-pub fn dress<S: Marks>(mut a: Axis<S>, t: Tree, box: usize, rule: Rule, pull: i32)
+@noinline
+fn dress_anew<S: Marks>(mut a: Axis<S>, t: Tree, box: usize, rule: Rule, pull: i32)
     requires in_order(a, t) &&
         box < t.first.len &&
         0 <= pull &&
@@ -538,6 +579,8 @@ pub fn dress<S: Marks>(mut a: Axis<S>, t: Tree, box: usize, rule: Rule, pull: i3
     wear(mut a, t, box, rule, pull)
     ghost let mid = a
     if !turned || t.first[box] == 0 {
+        assert small_tops(a.side.up) && t.first[box] < a.side.up.len
+        assert 0 <= top_of(t.first, a.side.up, box) && top_of(t.first, a.side.up, box) <= ALL_GAPS
         change(mut a, t, box, held(rule.own + top_of(t.first, a.side.up, box), rule))
     }
     assert only_box_changed(old(a), mid, t, box)
@@ -545,8 +588,38 @@ pub fn dress<S: Marks>(mut a: Axis<S>, t: Tree, box: usize, rule: Rule, pull: i3
         identical(a.share.pull, mid.share.pull) &&
         identical(a.share.bends, mid.share.bends)
     assert only_box_changed(old(a), a, t, box) by no_more_has_changed(old(a), mid, a, t, box)
+    assert !turned || t.first[box] == 0 implies
+        is_sized(a.side.rules, t.first, a.side.size, a.side.up, box)
+    assert in_order(a, t)
     assert all_heard(mid, a, t.first.len) && is_heard(mid, a, box)
     assert all_heard(old(a), a, t.first.len) by heard_twice(old(a), mid, a, t.first.len)
+}
+
+pub fn dress<S: Marks>(mut a: Axis<S>, t: Tree, box: usize, rule: Rule, pull: i32)
+    requires in_order(a, t) &&
+        box < t.first.len &&
+        0 <= pull &&
+        pull <= PULL &&
+        (box < 8 implies pull == 0)
+    ensures in_order(a, t) &&
+        is_worn_by(a, t, box, rule, pull) &&
+        only_box_changed(old(a), a, t, box)
+    ensures pull == old(a).share.pull[box] && same_limits(old(a).side.rules[box], rule) implies
+        identical(a.share.bends, old(a).share.bends)
+    ensures all_heard(old(a), a, t.first.len) &&
+        identical(a.share.asks, old(a).share.asks) &&
+        (a.share.asks[box] implies a.share.asked.has(box / 8))
+{
+    assert a.side.rules.len == t.first.len &&
+        a.share.pull.len == t.first.len &&
+        a.share.asks.len == t.first.len
+    if is_same(rule, a.side.rules[box]) && pull == a.share.pull[box] {
+        if a.share.asks[box] { a.share.asked.mark(box / 8) }
+        assert in_order(a, t) by who_heard_is_in_order(old(a), a, t)
+        assert forall s in 0..t.first.len: is_heard(old(a), a, s)
+    } else {
+        dress_anew(mut a, t, box, rule, pull)
+    }
 }
 
 ghost fn only_flags_differ<S: Marks>(was: Axis<S>, now: Axis<S>) -> bool {
