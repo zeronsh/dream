@@ -146,13 +146,23 @@ pub struct NumberOrder {
 }
 
 pub fn order_of_numbers(cx: &Cx, callback: Ty) -> Option<NumberOrder> {
+    let number = |t: Ty| matches!(t.kind(), TyKind::Int(i) if i.bits() <= 64);
+    let (path, down, on) = order_of(cx, callback, number)?;
+    Some(NumberOrder { path, signed: !matches!(on.kind(), TyKind::Int(i) if !i.signed()), down })
+}
+
+pub fn order_of_texts(cx: &Cx, callback: Ty) -> Option<Vec<u32>> {
+    let text = |t: Ty| t == Ty::STR || t.as_adt().is_some_and(|x| x.0 == cx.lang.string);
+    let (path, down, on) = order_of(cx, callback, text)?;
+    (!down && text(on)).then_some(path)
+}
+
+fn order_of(cx: &Cx, callback: Ty, known: impl Fn(Ty) -> bool) -> Option<(Vec<u32>, bool, Ty)> {
     let TyKind::Closure(def, id, outer) = callback.kind() else { return None };
     let (body, params, e) = answer(cx, def, id)?;
-    let number = |t: Ty| matches!(t.kind(), TyKind::Int(i) if i.bits() <= 64);
-    let signed = |t: Ty| !matches!(t.kind(), TyKind::Int(i) if !i.signed());
     if let [one] = params {
         let ty = body.exprs[e].ty.subst(outer);
-        return Some(NumberOrder { path: path_from(body, e, one).filter(|_| number(ty))?, signed: signed(ty), down: false });
+        return Some((path_from(body, e, one).filter(|_| known(ty))?, false, ty));
     }
     let [a, b] = params else { return None };
     let ExprKind::Call { callee, args, .. } = body.exprs[e].kind else { return None };
@@ -167,17 +177,17 @@ pub fn order_of_numbers(cx: &Cx, callback: Ty) -> Option<NumberOrder> {
         _ => return None,
     };
     let of = cx.p.impls.get(&cx.p.defs[method].parent)?;
-    let known = match (of.of, cx.p.defs[method].name.as_str()) {
-        (ImplOf::Trait(t), "cmp") => t.def == cx.lang.ord && number(on),
+    let is_order = match (of.of, cx.p.defs[method].name.as_str()) {
+        (ImplOf::Trait(t), "cmp") => t.def == cx.lang.ord && known(on),
         (ImplOf::Inherent, "total_cmp") => matches!(on.kind(), TyKind::Float(_)),
         _ => false,
     };
-    if !known || of.ty != on {
+    if !is_order || of.ty != on {
         return None;
     }
     let both = |a, b| path_from(body, x.value, a).filter(|p| path_from(body, y.value, b).as_ref() == Some(p));
     let (path, down) = both(a, b).map(|p| (p, false)).or_else(|| both(b, a).map(|p| (p, true)))?;
-    Some(NumberOrder { path, signed: signed(on), down })
+    Some((path, down, on))
 }
 
 fn path_from(body: &Body, mut e: ExprId, p: &ClosureParam) -> Option<Vec<u32>> {

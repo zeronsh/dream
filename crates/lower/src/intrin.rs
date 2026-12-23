@@ -67,6 +67,30 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let x = self.read(at.0, at.1)[0];
                 return one(self.place_in_order(x, order.signed, order.down));
             }
+            I::OrderText => {
+                let of = self.type_of(args[1]);
+                let p = self.eval(args[0], None);
+                if self.b.dead() {
+                    return self.dead_place(l);
+                }
+                let Some(path) = crate::laws::order_of_texts(self.cx, of) else {
+                    self.b.trap(TrapCode::Unreachable);
+                    return self.dead_place(l);
+                };
+                let mut at = (p, self.lay(targs[0]));
+                for i in &path {
+                    at = self.field(at.0, at.1, *i);
+                }
+                if at.1.ty == Ty::STR {
+                    return Place::Val(self.read(at.0, at.1));
+                }
+                let (bytes, lay) = self.field(at.0, at.1, 0);
+                let both = [0, 1].map(|i| {
+                    let part = self.field(bytes, lay, i);
+                    self.read(part.0, part.1)[0]
+                });
+                return Place::Val(Vals::of(&both));
+            }
             I::PtrLoad => {
                 let p = self.scalar(args[0]);
                 self.watch_value(p, targs[0]);
@@ -555,6 +579,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let is = crate::laws::order_of_numbers(self.cx, tys[0]).is_some_and(|o| o.path.is_empty() || op == I::OrdersByNumber);
                 self.b.iconst(Type::B1, is as i64)
             }
+            I::OrdersByText => {
+                let is = crate::laws::order_of_texts(self.cx, tys[0]).is_some();
+                self.b.iconst(Type::B1, is as i64)
+            }
             I::ByCores => {
                 let is = self.is_by_cores();
                 self.b.iconst(Type::B1, is as i64)
@@ -698,7 +726,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.unsupported("a compile-time operation in running code");
                 return self.dead_place(l);
             }
-            I::Zeroed | I::Blank | I::OrderNumber | I::RefPlace | I::RefLoad | I::PtrLoad | I::PtrPeek | I::PtrStore | I::AddrOf | I::SpentBuffer | I::Dispose | I::FnAddr | I::StackNeed | I::CrossesCores | I::WaitsElsewhere | I::Machine | I::MachinePure | I::Privileged | I::InterruptAddr | I::CCall | I::WindowsCall | I::WindowsCallAt | I::HostCall | I::CardCall | I::CardMade | I::MemoryGrow | I::MemorySize | I::Foreign | I::ForeignWaits | I::ForeignVariadic | I::ForeignPointer | I::ForeignPlace | I::OwnPlace | I::OwnPlaceOfThread | I::OwnPlacesOfThreads | I::ForeignEntry | I::ForeignClosure => unreachable!(),
+            I::Zeroed | I::Blank | I::OrderNumber | I::OrderText | I::RefPlace | I::RefLoad | I::PtrLoad | I::PtrPeek | I::PtrStore | I::AddrOf | I::SpentBuffer | I::Dispose | I::FnAddr | I::StackNeed | I::CrossesCores | I::WaitsElsewhere | I::Machine | I::MachinePure | I::Privileged | I::InterruptAddr | I::CCall | I::WindowsCall | I::WindowsCallAt | I::HostCall | I::CardCall | I::CardMade | I::MemoryGrow | I::MemorySize | I::Foreign | I::ForeignWaits | I::ForeignVariadic | I::ForeignPointer | I::ForeignPlace | I::OwnPlace | I::OwnPlaceOfThread | I::OwnPlacesOfThreads | I::ForeignEntry | I::ForeignClosure => unreachable!(),
         };
         one(r)
     }
