@@ -1,0 +1,28 @@
+@noinline
+fn product(a: [f32], b: [f32], mut c: [f32], n: usize) {
+    for i in 0..n {
+        for k in 0..n {
+            let x = a[i * n + k]
+            for j in 0..n { c[i * n + j] += x * b[k * n + j] }
+        }
+    }
+}
+
+@noinline
+fn weighted(a: [f32], x: [f32], mut y: [f32], side: usize) {
+    for r in 0..side {
+        for c in 0..side { y[c] += a[r * side + c] * x[r] }
+    }
+}
+
+fn main(args: [str])
+    needs Out
+{
+    let n = args.len * 4 + 9
+    var (a, b, c, y) = ([1.5f32; 4096], [0.5f32; 4096], [0.0f32; 4096], [0.0f32; 64])
+    a[args.len] = 3.0
+    b[args.len + 7] = 2.0
+    product(a, b, mut c, n)
+    weighted(a, b, mut y, n)
+    Out.println("{c[5]} {y[3]}")
+}

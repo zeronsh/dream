@@ -1,4 +1,4 @@
-use super::Costs;
+use super::{AROUND_VECTORS, Costs};
 use super::cost;
 use super::jam::{Built, Jam, Mode};
 use crate::loops::alias::*;
@@ -21,6 +21,7 @@ const GUESSED_ROWS: f64 = 64.0;
 const LEFT_FOR_SCALARS: u32 = 2;
 const WORTH: f64 = 0.85;
 const LARGER_IS_BETTER_BY: f64 = 0.95;
+const REUSED: u32 = 4;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Class {
@@ -48,10 +49,25 @@ pub struct Nested {
     pub wide: FxHashSet<Value>,
     pub halves: FxHashSet<Value>,
     pub small: FxHashMap<Value, bool>,
+    pub sums: Vec<Sum>,
+    pub apart: FxHashSet<InstId>,
+    pub reuses: bool,
 }
+
+pub struct Sum {
+    pub child: LoopId,
+    pub load: InstId,
+    pub store: InstId,
+    pub along: FxHashSet<Value>,
+    costs: [Option<f64>; 2],
+}
+
 impl Nested {
     fn unrolled(&self, l: LoopId) -> bool {
         self.short.contains(&l)
+    }
+    fn joined(&self, c: LoopId, rows: u32) -> Option<f64> {
+        self.sums.iter().find(|s| s.child == c)?.costs.get(rows.trailing_zeros() as usize - 1).copied().flatten()
     }
     pub fn class(&self, v: Value) -> Class {
         self.class.get(&v).copied().unwrap_or(Class::Uniform)
@@ -77,7 +93,13 @@ fn surveyed(f: &Function, n: &Rc<Nest>, m: &Module, cpu: &Cpu, wanted: impl Fn(B
     ids.into_iter()
         .filter_map(|l| {
             alias.depth = n.loops.loops[l].depth;
-            let x = survey(&mut s, &alias, l)?;
+            let mut x = survey(&mut s, &alias, l, 2)?;
+            let mem: Vec<(LoopId, [InstId; 2])> = x.sums.iter().map(|s| (s.child, [s.load, s.store])).collect();
+            for sum in &mut x.sums {
+                let shared: Vec<InstId> = mem.iter().filter(|m| m.0 == sum.child).flat_map(|m| m.1).collect();
+                let p = costs.plan(cpu, n.shape[sum.child].as_ref().unwrap().header);
+                sum.costs = std::array::from_fn(|k| p.as_ref().map(|p| cost::joined(cpu, f, p, 2 << k, &shared)));
+            }
             let base = price(f, n, cpu, &x, &x.blocks.iter().map(|b| (*b, *b)).collect::<Vec<_>>(), &[], |c, turns| costs.cycles_of_all_turns(cpu, n.shape[c].as_ref().unwrap().header, turns));
             Some((x, base))
         })
@@ -90,15 +112,45 @@ pub fn cycles(f: &mut Function, known: &mut Known, m: &Module, cpu: &Cpu, header
     choose(f, &n, cpu, &x, base?, 128).map(|c| c.0)
 }
 
+fn reused(f: &mut Function, known: &mut Known, m: &Module, done: &mut Done) -> Vec<Block> {
+    let n = known.nest(f);
+    let depth = |l: LoopId| n.loops.loops[l].depth;
+    let found: Vec<Nested> = {
+        let mut alias = Alias::new(f, &n, m);
+        let mut s = Scev::new(f, &n);
+        let outermost = n.loops.loops.ids().filter(|l| n.loops.loops.ids().any(|c| depth(c) == depth(*l) + 2 && n.within(c, *l)));
+        outermost
+            .filter_map(|l| {
+                alias.depth = depth(l);
+                survey(&mut s, &alias, l, 3).filter(|x| x.reuses)
+            })
+            .collect()
+    };
+    if found.is_empty() {
+        return vec![];
+    }
+    let mut left = vec![];
+    for x in &found {
+        let Some(b) = Jam::build(f, &n, x, Mode::Copies, REUSED) else { continue };
+        link(f, x, REUSED, &b);
+        done.kept.push(b.blocks[&x.shape.header]);
+        left.extend(x.children.iter().map(|c| n.shape[c.0].as_ref().unwrap().header));
+    }
+    known.blocks();
+    crate::loops::canon::simplify(f, known);
+    left
+}
+
 pub fn run(f: &mut Function, known: &mut Known, m: &Module, cpu: &Cpu) -> Done {
     let mut done = Done { kept: vec![] };
+    let left = reused(f, known, m, &mut done);
     let mut again: FxHashMap<Block, u32> = FxHashMap::default();
     for round in 0..2 {
         let n = known.nest(f);
         if n.shape.iter().flatten().all(|x| x.innermost) {
             return done;
         }
-        let nests = surveyed(f, &n, m, cpu, |h| round == 0 || again.contains_key(&h));
+        let nests = surveyed(f, &n, m, cpu, |h| round == 0 && !left.contains(&h) || again.contains_key(&h));
         let mut changed = false;
         let mut rows = vec![];
         let mut next: FxHashMap<Block, u32> = FxHashMap::default();
@@ -172,7 +224,7 @@ fn choose(f: &mut Function, n: &Nest, cpu: &Cpu, x: &Nested, base: f64, most: u3
             }
             let per = Jam::build(f, n, x, mode, vf).and_then(|b| {
                 let blocks: Vec<(Block, Block)> = x.blocks.iter().map(|o| (*o, b.blocks[o])).collect();
-                price(f, n, cpu, x, &blocks, &b.rows, |_, _| None)
+                price(f, n, cpu, x, &blocks, &b.rows, |c, turns| x.joined(c, vf).map(|k| k * turns as f64 + AROUND_VECTORS))
             });
             mark.restore(f);
             if per.is_some() && any() {
@@ -220,6 +272,7 @@ fn price(f: &Function, n: &Nest, cpu: &Cpu, x: &Nested, blocks: &[(Block, Block)
         let plain = cost::nest_part(cpu, f, &own, Some((now(shape.header), now(shape.latch))), x.unrolled(c), &turned).map(|p| p * trip as f64);
         let vectors = inner(c, trip);
         total += match (plain, vectors) {
+            (None, Some(_)) if blocks.iter().any(|b| b.0 != b.1) => return None,
             (Some(a), Some(b)) => a.min(b),
             (a, b) => a.or(b)?,
         };
@@ -227,7 +280,7 @@ fn price(f: &Function, n: &Nest, cpu: &Cpu, x: &Nested, blocks: &[(Block, Block)
     Some(total)
 }
 
-fn survey(s: &mut Scev, alias: &Alias, l: LoopId) -> Option<Nested> {
+fn survey(s: &mut Scev, alias: &Alias, l: LoopId, levels: u32) -> Option<Nested> {
     let (f, n) = (s.f, s.n);
     let shape = n.shape[l].clone()?;
     let blocks = n.loops.loops[l].blocks.clone();
@@ -239,8 +292,12 @@ fn survey(s: &mut Scev, alias: &Alias, l: LoopId) -> Option<Nested> {
     if from != shape.latch {
         no!("{} is not left at its end", shape.header);
     }
-    for c in &kids {
-        let Some(k) = n.shape[*c].as_ref().filter(|k| k.innermost) else { no!("{} is not the second level", shape.header) };
+    let below: Vec<LoopId> = n.loops.loops.ids().filter(|c| *c != l && n.within(*c, l)).collect();
+    if levels == 3 && (below.len() != 2 || kids.len() != 1) {
+        no!("{} is not around two loops", shape.header);
+    }
+    for c in &below {
+        let Some(k) = n.shape[*c].as_ref().filter(|k| k.innermost || levels == 3) else { no!("{} is not the second level", shape.header) };
         if k.exits.len() != 1 || k.exits[0].0 != k.latch {
             no!("several exits of {}", k.header);
         }
@@ -275,19 +332,27 @@ fn survey(s: &mut Scev, alias: &Alias, l: LoopId) -> Option<Nested> {
         steps.push(step);
     }
     let (mut children, mut short, mut inner) = (vec![], vec![], vec![]);
-    for c in kids {
+    for c in below {
         s.focus(c);
         let trip = s.exit_trip(c, n.shape[c].as_ref().unwrap().latch);
         inner.extend(trip.map(|t| (c, t)));
         let trip = trip.and_then(|t| t.known);
         let size: usize = n.loops.loops[c].blocks.iter().map(|b| f.blocks[*b].insts.len()).sum();
-        if trip.is_some_and(|t| t <= SHORT_TRIP && t * size as u64 <= SHORT_SIZE) {
+        if levels == 2 && trip.is_some_and(|t| t <= SHORT_TRIP && t * size as u64 <= SHORT_SIZE) {
             short.push(c);
         }
         children.push((c, trip.unwrap_or(GUESSED_TRIP)));
     }
     let mut whole = Scev::new(f, n);
-    let class = classes(&mut whole, l, &shape, &blocks, &steps);
+    let mut reuses = false;
+    let sums = if levels == 3 {
+        let leaf = children.iter().find(|c| n.shape[c.0].as_ref().unwrap().innermost)?.0;
+        reuses = !sums(&mut whole, kids[0], &[(leaf, 0)], &[]).is_empty();
+        vec![]
+    } else {
+        sums(&mut whole, l, &children, &short)
+    };
+    let class = classes(&mut whole, l, &shape, &blocks, &steps, &sums);
     let of = |v: Value| class.get(&v).copied().unwrap_or(Class::Uniform);
     for &b in &blocks {
         if let Term::Br { cond, .. } = f.blocks[b].term
@@ -297,7 +362,14 @@ fn survey(s: &mut Scev, alias: &Alias, l: LoopId) -> Option<Nested> {
             no!("{b} branches differently for each row");
         }
     }
-    let free = separate(&mut whole, alias, l, &blocks, &trip, &inner)?;
+    let (free, apart) = separate(&mut whole, alias, l, &blocks, &trip, &inner, &sums)?;
+    if levels == 3 {
+        let leaves = blocks.iter().filter(|b| ![l, kids[0]].contains(&n.loops.of[**b]));
+        reuses &= leaves.flat_map(|b| &f.blocks[*b].insts).any(|i| {
+            let Inst::Load(_, p, ..) = f.insts[*i].op else { return false };
+            of(p) == Class::Uniform && whole.poly(p).split_iter(kids[0]).is_some_and(|x| x.1.as_const() != Some(0))
+        });
+    }
     let mut runs = FxHashSet::default();
     let (mut wide, mut halves, mut small) = (FxHashSet::default(), FxHashSet::default(), FxHashMap::default());
     for &b in &blocks {
@@ -338,10 +410,47 @@ fn survey(s: &mut Scev, alias: &Alias, l: LoopId) -> Option<Nested> {
             }
         }
     }
-    Some(Nested { l, shape, exit, blocks, children, short, runs, trip, class, steps, wide, halves, small })
+    Some(Nested { l, shape, exit, blocks, children, short, runs, trip, class, steps, wide, halves, small, sums, apart, reuses })
 }
 
-fn classes(s: &mut Scev, l: LoopId, shape: &LoopShape, blocks: &[Block], steps: &[Poly]) -> FxHashMap<Value, Class> {
+fn sums(s: &mut Scev, l: LoopId, children: &[(LoopId, u64)], short: &[LoopId]) -> Vec<Sum> {
+    let (f, n) = (s.f, s.n);
+    let mut found: Vec<Sum> = vec![];
+    for &(c, _) in children.iter().filter(|c| !short.contains(&c.0)) {
+        let [b] = n.loops.loops[c].blocks[..] else { continue };
+        let insts = &f.blocks[b].insts;
+        for (at, &store) in insts.iter().enumerate() {
+            let Inst::Store(sum, to, off, _) = f.insts[store].op else { continue };
+            let ty = f.ty(sum);
+            let same = |i: &&InstId| matches!(f.insts[**i].op, Inst::Load(t, p, o, _) if t == ty && o == off && s.poly(p) == s.poly(to));
+            let Some(&load) = insts[..at].iter().find(same) else { continue };
+            let apart = s.poly(to).split_iter(c).is_some_and(|(base, step)| n.invariant(l, &base) && step.as_const().is_some_and(|d| (ty.bytes() as u64..1 << 32).contains(&d.unsigned_abs())));
+            if !apart {
+                continue;
+            }
+            let mut along = FxHashSet::default();
+            along.insert(f.insts[load].first);
+            let mut alone = true;
+            for &i in insts {
+                let op = &f.insts[i].op;
+                let mut uses = false;
+                f.operands(op, |v| uses |= along.contains(&v));
+                if uses && i != store {
+                    alone &= !op.has_effect() && !op.reads_mem() && f.insts[i].count == 1;
+                    along.extend(f.insts[i].results());
+                }
+            }
+            f.successors(b, |t| alone &= !f.vals[t.args].iter().any(|v| along.contains(v)));
+            alone &= !matches!(f.blocks[b].term, Term::Br { cond, .. } if along.contains(&cond));
+            if alone && !along.contains(&to) && along.contains(&sum) {
+                found.push(Sum { child: c, load, store, along, costs: [None; 2] });
+            }
+        }
+    }
+    found
+}
+
+fn classes(s: &mut Scev, l: LoopId, shape: &LoopShape, blocks: &[Block], steps: &[Poly], sums: &[Sum]) -> FxHashMap<Value, Class> {
     let (f, n) = (s.f, s.n);
     let mut class: FxHashMap<Value, Class> = FxHashMap::default();
     for (p, d) in f.blocks[shape.header].params.iter().zip(steps) {
@@ -367,7 +476,8 @@ fn classes(s: &mut Scev, l: LoopId, shape: &LoopShape, blocks: &[Block], steps: 
             for &i in &f.blocks[b].insts {
                 let node = &f.insts[i];
                 if node.count == 1 {
-                    let c = derive(s, l, &class, &node.op, node.first);
+                    let summed = sums.iter().any(|s| s.load == i);
+                    let c = if summed { Class::Varying } else { derive(s, l, &class, &node.op, node.first) };
                     changed |= class.insert(node.first, c) != Some(c);
                 }
             }
@@ -438,7 +548,22 @@ fn never_met(s: &mut Scev, l: LoopId, trip: &Trip, inner: &[(LoopId, Trip)], add
     covers && rows * (d as i128) < 1 << 62 && far < 1 << 62 && times < 1 << 62 && far * times <= 1 << 64
 }
 
-fn separate(s: &mut Scev, alias: &Alias, l: LoopId, blocks: &[Block], trip: &Trip, inner: &[(LoopId, Trip)]) -> Option<FxHashSet<InstId>> {
+fn rows_apart(s: &mut Scev, l: LoopId, inner: &[(LoopId, Trip)], addr: &Poly, size: i64) -> bool {
+    let n = s.n;
+    let Some((across, row)) = addr.split_iter(l) else { return false };
+    let mut varying = inner.iter().filter(|(c, _)| across.split_iter(*c).is_none_or(|x| x.1.as_const() != Some(0)));
+    let (Some((c, count)), None) = (varying.next(), varying.next()) else { return false };
+    let Some((base, step)) = across.split_iter(*c) else { return false };
+    let Some(d) = step.as_const().filter(|d| *d >= size && *d < 1 << 32) else { return false };
+    if ![&base, &row].iter().all(|p| n.invariant(l, p)) || count.den != 1 {
+        return false;
+    }
+    let far = s.poly_range(&row, false).1;
+    let covers = row.sub(&count.num.scale(d)).and_then(|x| x.as_const()).is_some_and(|x| x >= 0);
+    covers && far < 1 << 55
+}
+
+fn separate(s: &mut Scev, alias: &Alias, l: LoopId, blocks: &[Block], trip: &Trip, inner: &[(LoopId, Trip)], sums: &[Sum]) -> Option<(FxHashSet<InstId>, FxHashSet<InstId>)> {
     let (f, n) = (s.f, s.n);
     let mut all: Vec<(Loc, i64, bool, bool, InstId)> = vec![];
     for &b in blocks {
@@ -446,7 +571,7 @@ fn separate(s: &mut Scev, alias: &Alias, l: LoopId, blocks: &[Block], trip: &Tri
             let Effect::Access([Some(a), None]) = effect_of(f, &f.insts[i].op) else { continue };
             let loc = alias.loc(s, &a);
             let size = a.size.unwrap() as i64;
-            let private = loc.addr.split_iter(l).is_some_and(|(r, d)| n.invariant(l, &r) && d.as_const().is_some_and(|d| d.unsigned_abs() >= size as u64 && d.unsigned_abs() < 1 << 40)) || never_met(s, l, trip, inner, &loc.addr, size);
+            let private = loc.addr.split_iter(l).is_some_and(|(r, d)| n.invariant(l, &r) && d.as_const().is_some_and(|d| d.unsigned_abs() >= size as u64 && d.unsigned_abs() < 1 << 40)) || never_met(s, l, trip, inner, &loc.addr, size) || rows_apart(s, l, inner, &loc.addr, size);
             all.push((loc, size, a.write, private, i));
         }
     }
@@ -460,14 +585,17 @@ fn separate(s: &mut Scev, alias: &Alias, l: LoopId, blocks: &[Block], trip: &Tri
             if !own && alias.never_overlap(f, &a.0, &b.0) {
                 continue;
             }
-            if !(a.3 && b.3 && a.0.addr == b.0.addr && a.1 == b.1) {
+            let summed = sums.iter().any(|s| b.4 == s.store && (own || a.4 == s.load) || a.4 == s.store && b.4 == s.load);
+            if !summed && !(a.3 && b.3 && a.0.addr == b.0.addr && a.1 == b.1) {
                 no!("rows may share memory at {:?} and {:?}", a.0.addr, b.0.addr);
             }
             free.remove(&a.4);
             free.remove(&b.4);
         }
     }
-    Some(free)
+    let written: Vec<&(Loc, i64, bool, bool, InstId)> = all.iter().filter(|a| a.2 && a.3).collect();
+    let apart = all.iter().filter(|a| written.iter().any(|w| w.0.addr == a.0.addr && w.1 == a.1)).map(|a| a.4).collect();
+    Some((free, apart))
 }
 
 fn link(f: &mut Function, x: &Nested, vf: u32, b: &Built) {

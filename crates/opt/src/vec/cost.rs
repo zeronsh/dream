@@ -653,6 +653,17 @@ pub(super) struct Turned<'a> {
     pub sides: &'a [(InstId, u32)],
 }
 
+pub(super) fn joined(cpu: &Cpu, f: &Function, p: &Plan, rows: u32, shared: &[InstId]) -> f64 {
+    let own = vector_cost(cpu, f, p, p.vf, p.vector);
+    let mut all = Work::new(cpu, p.vector);
+    all.total.merge(&own.total, rows as f64);
+    for m in shared.iter().filter_map(|i| p.mem.get(i)) {
+        let access = if m.store.is_some() { Kind::VStore } else { Kind::VLoad };
+        all.vector(access, (1.0 - rows as f64) * all.split(p.vf, m.ty.bytes()));
+    }
+    (all.cycles() + LOOP_OVERHEAD) / p.vf as f64
+}
+
 pub(super) fn nest_part(cpu: &Cpu, f: &Function, blocks: &[Block], ends: Option<(Block, Block)>, unrolled: bool, turned: &Turned) -> Option<f64> {
     let mut r = Work::new(cpu, cpu.vector_width().bytes());
     let mut own: FxHashSet<Value> = FxHashSet::default();
