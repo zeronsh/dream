@@ -25,7 +25,7 @@ fn main()
     fails Problem, ScreenError
 {
     let gpu = Gpu.open() else {
-        Out.println("this machine has no GPU that Metal can use")
+        Out.println("skipped: this machine has no GPU")
         return
     }
     defer gpu.close()

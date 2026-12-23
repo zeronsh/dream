@@ -9,6 +9,7 @@ use std.memory.agreed
 use std.roster.in_heap
 use std.rt.{map_memory, panic}
 use std.screen.{Screen, Window, pane_of}
+use std.sync.Confined
 use std.vk.{
     Calls, Finder, VK_ACCESS_2_HOST_READ_BIT, VK_ACCESS_2_MEMORY_READ_BIT,
     VK_ACCESS_2_MEMORY_WRITE_BIT, VK_API_VERSION_1_3, VK_ATTACHMENT_LOAD_OP_CLEAR,
@@ -241,18 +242,25 @@ struct Core {
     fronts: Vec<Front> = []
 }
 
-pub linear struct Gpu { core: usize }
-pub linear struct Shaders { module_: VkShaderModule, core: usize, group: u32 }
-pub linear struct Pipeline { at: VkPipeline, core: usize }
-pub linear struct Kernel { at: VkPipeline, core: usize, group: u32 }
+@sealed
+pub linear struct Gpu { core: usize, thread: Confined = Confined {} }
+@sealed
+pub linear struct Shaders { module_: VkShaderModule, core: usize, group: u32, thread: Confined = Confined {} }
+@sealed
+pub linear struct Pipeline { at: VkPipeline, core: usize, thread: Confined = Confined {} }
+@sealed
+pub linear struct Kernel { at: VkPipeline, core: usize, group: u32, thread: Confined = Confined {} }
 
+@sealed
 pub linear struct Buffer<T> {
     chunk: Chunk
     core: usize
     len: usize
     of: [T; 0]
+    thread: Confined = Confined {}
 }
 
+@sealed
 pub linear struct Texture {
     image: VkImage
     view_of: VkImageView
@@ -261,8 +269,10 @@ pub linear struct Texture {
     format: Format
     width: usize
     height: usize
+    thread: Confined = Confined {}
 }
 
+@sealed
 pub linear struct Commands {
     gpu: view Gpu
     slot: usize
@@ -275,6 +285,7 @@ struct Given {
     is_changed: bool = true
 }
 
+@sealed
 pub linear struct Pass {
     commands: Commands
     given: Given
@@ -282,14 +293,17 @@ pub linear struct Pass {
     width: u32
 }
 
+@sealed
 pub linear struct Work {
     commands: Commands
     given: Given
 }
 
-pub linear struct Layer { core: usize, number: usize }
+@sealed
+pub linear struct Layer { core: usize, number: usize, thread: Confined = Confined {} }
 
-pub linear struct Picture { core: usize, front: usize, face: usize }
+@sealed
+pub linear struct Picture { core: usize, front: usize, face: usize, thread: Confined = Confined {} }
 
 pub struct Plan {
     vertex: CStr = "main"
@@ -882,7 +896,7 @@ impl Gpu {
         needs Foreign
     {
         self.wait()
-        let Gpu { core } = move self
+        let Gpu { core, .. } = move self
         let c = core_at(core)
         bury(c)
         let (calls, device) = (c.peek().calls, c.peek().device)
@@ -1174,7 +1188,7 @@ impl Shaders {
     pub fn close(move self)
         needs Foreign
     {
-        let Shaders { module_, core, group } = move self
+        let Shaders { module_, core, group, .. } = move self
         let c = core_at(core)
         c.peek().calls.vkDestroyShaderModule.call((c.peek().device, module_, 0usize))
     }
@@ -1184,7 +1198,7 @@ impl Pipeline {
     pub fn close(move self)
         needs Foreign
     {
-        let Pipeline { at, core } = move self
+        let Pipeline { at, core, .. } = move self
         drop_later(core, Pipeline(at))
     }
 }
@@ -1193,7 +1207,7 @@ impl Kernel {
     pub fn close(move self)
         needs Foreign
     {
-        let Kernel { at, core, group } = move self
+        let Kernel { at, core, group, .. } = move self
         drop_later(core, Pipeline(at))
     }
 }
@@ -1202,7 +1216,7 @@ impl<T> Buffer<T> {
     pub fn close(move self)
         needs Foreign
     {
-        let Buffer { chunk, core, len, of } = move self
+        let Buffer { chunk, core, len, of, .. } = move self
         drop_later(core, Buffer(chunk.buffer))
         drop_later(core, Memory(chunk.memory))
     }
@@ -1513,7 +1527,7 @@ impl Layer {
     pub fn close(move self)
         needs Foreign
     {
-        let Layer { core, number } = move self
+        let Layer { core, number, .. } = move self
         drop_faces(core, number)
     }
 }
@@ -1597,7 +1611,7 @@ impl Commands {
     pub fn show(move self, move picture: Picture)
         needs Foreign
     {
-        let Picture { core, front, face } = move picture
+        let Picture { core, front, face, .. } = move picture
         let c = core_at(core)
         let f = c.peek().fronts[front]
         let (pane, width, height, is_direct, shared) = (f.pane, f.width, f.height, f.is_direct, f.shared)

@@ -1,5 +1,6 @@
 use std.intrinsics.on_windows
 use std.os.{File, FileKind, Mapped, OsEnv, OsFs}
+use std.png.read_png
 use std.typeface.{Face, Ink, Step, bounds}
 
 const PLAIN: [str; 14] = [
@@ -288,6 +289,22 @@ impl Shelf {
         if !l.face.has_colors() {
             let Some((ink, left, top)) = ink_of(l.face.outline(b, id), k, shift as f32, smear) else { return Shape {} }
             return Shape { left, top, width: ink.width, height: ink.height, bytes: ink.coverage() }
+        }
+        if l.face.picture(b, id) is Some(p) && p.size > 0.0 {
+            let Some(image) = read_png(b[p.from..max(p.to, p.from)]) else { return Shape {} }
+            let k = (c.size * scale) as f32 / p.size
+            let (left, top) = ((p.left * k + shift as f32).floor(), (p.top * k).ceil())
+            let (dx, dy) = (p.left * k + shift as f32 - left, top - p.top * k)
+            let width = (image.width as f32 * k + dx).ceil() as usize
+            let height = (image.height as f32 * k + dy).ceil() as usize
+            if width > 4096 || height > 4096 { return Shape {} }
+            return Shape {
+                left: left as i32,
+                top: top as i32,
+                width,
+                height,
+                bytes: image.scaled(k, dx, dy, width, height)
+            }
         }
         let layers = l.face.layers(b, id)
         if layers.len == 0 {

@@ -1,0 +1,49 @@
+use std.c.Foreign
+use std.pixels.Pixels
+use std.screen.{Area, Clip, Screen, ScreenError, Size, SystemScreen, Wish}
+
+const BLUE: u32 = 0xff30_5080
+
+fn main(args: [str])
+    needs Alloc, Foreign, Out, Io
+    fails ScreenError, Cancelled
+{
+    provide Screen = SystemScreen.new()
+    let way = if args.len > 1 { args[1] } else { "" }
+    let window = Screen.open(Wish { title: "watched", size: Size { width: 300.0, height: 200.0 } })?
+    defer Screen.close(move window)
+    var pixels = Pixels.new(window)
+    defer pixels.release()
+    if way == "paste" {
+        Out.println("pasted {Screen.paste().text.or("nothing")}")
+        return
+    }
+    Screen.take_text(window, Some(Area.of(10.0, 10.0, 2.0, 20.0)))
+    Screen.ask_frame(window)
+    var drawn = 0
+    loop {
+        match Screen.next(window)? {
+            Frame(_) => {
+                drawn += 1
+                pixels.draw(window, |mut out, width, height| out.fill(BLUE))
+                if drawn == 1 { Out.println("drawn") }
+                if way == "brief" { if drawn == 5 { break } else { Screen.ask_frame(window) } }
+            }
+            Changed(state) => {
+                Out.println("size {state.size.width} {state.size.height}")
+                Screen.ask_frame(window)
+            }
+            Text(text) => Out.println("text {text}")
+            Down(press) => Out.println("down {press.key:?} {press.repeats}")
+            Up(press) => Out.println("up {press.key:?}")
+            Edit { what: Copy, .. } => Screen.copy(Clip { text: Some("from the program ü") })
+            Pushed { at, clicks, .. } => Out.println("pushed {at.x} {at.y} {clicks}")
+            Closing => {
+                Out.println("closing")
+                break
+            }
+            _ => {}
+        }
+        Out.flush()
+    }
+}

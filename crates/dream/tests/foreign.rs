@@ -75,6 +75,9 @@ fn programs_use_libraries_of_c() {
         args.extend([file.as_str(), "-o", "program"]);
         good(dream(&dir, &args), file);
         let said = good(run("./program", &[], &dir), name);
+        if said.starts_with("skipped") {
+            return false;
+        }
         assert_eq!(said, std::fs::read_to_string(expected).unwrap(), "{name} {:?}", MODES[i % 2]);
         true
     });

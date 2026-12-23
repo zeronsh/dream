@@ -1,0 +1,177 @@
+#![cfg(target_os = "linux")]
+
+#[path = "common/foreign.rs"]
+mod shared;
+
+use dream_base::par::par_map;
+use shared::*;
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdout, Command, Stdio};
+use std::sync::mpsc::{channel, Receiver};
+use std::time::{Duration, Instant};
+
+const MODES: [&[&str]; 2] = [&[], &["-O"]];
+
+fn has(program: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(program).is_file()))
+}
+
+struct Running(Child);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+struct Server {
+    _run: Running,
+    _said: ChildStdout,
+    name: String,
+}
+
+fn x_server() -> Option<Server> {
+    if !has("Xvfb") {
+        println!("skipped: this system has no Xvfb");
+        return None;
+    }
+    let mut run = Command::new("Xvfb").args(["-displayfd", "1", "-screen", "0", "800x600x24", "-ac", "-nolisten", "tcp"]).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+    let mut said = BufReader::new(run.stdout.take().unwrap());
+    let mut line = String::new();
+    said.read_line(&mut line).unwrap();
+    let name = format!(":{}", line.trim());
+    Some(Server { _run: Running(run), _said: said.into_inner(), name })
+}
+
+fn built(name: &str, mode: usize) -> PathBuf {
+    let dir = folder(&format!("screen-{name}-{mode}"), &repository().join("tests/foreign/linux"));
+    let file = format!("{name}.dream");
+    good(dream(&dir, &[&["build", "--accept-assume"], MODES[mode % 2], &[&file, "-o", "program"]].concat()), &file);
+    dir.join("program")
+}
+
+fn on(program: &Path, server: &str) -> Command {
+    let mut c = Command::new(program);
+    c.env_remove("WAYLAND_DISPLAY").env_remove("XAUTHORITY").env("DISPLAY", server).current_dir(program.parent().unwrap());
+    c
+}
+
+#[test]
+fn programs_draw_with_vulkan() {
+    let Some(server) = x_server() else { return };
+    par_map(2, 1, |i| {
+        let name = "vulkan";
+        let program = built(name, i);
+        let said = good(on(&program, &server.name).output().unwrap(), name);
+        if said.starts_with("skipped") {
+            return println!("{name}: {said}");
+        }
+        assert_eq!(said, std::fs::read_to_string(program.with_file_name(format!("{name}.expect"))).unwrap(), "{name} {:?}", MODES[i]);
+    });
+}
+
+struct Watched {
+    _run: Running,
+    lines: Receiver<String>,
+}
+
+impl Watched {
+    fn start(mut command: Command) -> Watched {
+        let mut run = command.stdout(Stdio::piped()).spawn().unwrap();
+        let said = BufReader::new(run.stdout.take().unwrap());
+        let (tell, lines) = channel();
+        std::thread::spawn(move || said.lines().map_while(Result::ok).all(|l| tell.send(l).is_ok()));
+        Watched { _run: Running(run), lines }
+    }
+    fn until(&self, wanted: &str) -> Vec<String> {
+        let end = Instant::now() + Duration::from_secs(30);
+        let mut all = vec![];
+        loop {
+            match self.lines.recv_timeout(end.saturating_duration_since(Instant::now())) {
+                Ok(l) if l == wanted => return all,
+                Ok(l) => all.push(l),
+                Err(_) => panic!("no `{wanted}` after {all:?}"),
+            }
+        }
+    }
+}
+
+#[test]
+fn a_window_of_x11_shows_and_hears() {
+    if !has("xdotool") || !has("import") {
+        return println!("skipped: this system has no xdotool or no import of ImageMagick");
+    }
+    par_map(2, 1, |mode| {
+        let Some(server) = x_server() else { return };
+        let program = built("window", mode);
+        let tell = |args: &[&str]| good(on(Path::new("/usr/bin/env"), &server.name).arg("xdotool").args(args).output().unwrap(), "xdotool").trim().to_owned();
+        let window = Watched::start(on(&program, &server.name));
+        window.until("drawn");
+        let id = tell(&["search", "--name", "^watched$"]);
+        tell(&["windowfocus", "--sync", &id]);
+        tell(&["type", "aB"]);
+        assert_eq!(window.until("up Char('b')").iter().filter(|l| l.starts_with("text")).collect::<Vec<_>>(), ["text a", "text B"]);
+        tell(&["key", "Return", "udiaeresis"]);
+        window.until("down Enter false");
+        window.until("text ü");
+        tell(&["keydown", "x"]);
+        window.until("down Char('x') true");
+        tell(&["keyup", "x"]);
+        window.until("up Char('x')");
+        tell(&["mousemove", "--window", &id, "70", "40", "click", "1", "click", "1"]);
+        window.until("pushed 70 40 1");
+        window.until("pushed 70 40 2");
+        tell(&["key", "ctrl+c"]);
+        window.until("up Char('c')");
+        let mut other = on(&program, &server.name);
+        assert_eq!(good(other.arg("paste").output().unwrap(), "the other program"), "pasted from the program ü\n");
+        tell(&["windowsize", &id, "400", "250"]);
+        window.until("size 400 250");
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            let shot = on(Path::new("/usr/bin/env"), &server.name).args(["import", "-window", &id, "-depth", "8", "rgb:-"]).output().unwrap();
+            if shot.stdout.len() == 400 * 250 * 3 && shot.stdout.chunks(3).all(|p| p == [0x30, 0x50, 0x80]) {
+                break;
+            }
+            assert!(Instant::now() < end, "the picture of the window is wrong: {} bytes", shot.stdout.len());
+        }
+        tell(&["windowclose", &id]);
+        window.until("closing");
+    });
+}
+
+#[test]
+fn a_window_of_wayland_shows() {
+    if !has("weston") {
+        return println!("skipped: this system has no weston");
+    }
+    let place = PathBuf::from(format!("/tmp/dream-screen-{}", std::process::id()));
+    std::fs::create_dir_all(&place).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&place, std::fs::Permissions::from_mode(0o700)).unwrap();
+    {
+        let mut server = Command::new("weston");
+        server.args(["--backend=headless", "--socket=dream-test", "--idle-time=0", "--no-config"]).env("XDG_RUNTIME_DIR", &place).env_remove("WAYLAND_DISPLAY").env_remove("DISPLAY");
+        let _run = Running(server.stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+        let end = Instant::now() + Duration::from_secs(20);
+        while !place.join("dream-test").exists() {
+            assert!(Instant::now() < end, "weston does not start");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        par_map(2, 1, |mode| {
+            let mut run = Command::new(built("window", 2 + mode));
+            run.arg("brief").env("XDG_RUNTIME_DIR", &place).env("WAYLAND_DISPLAY", "dream-test").env_remove("DISPLAY");
+            assert!(good(run.output().unwrap(), "a window of Wayland").contains("drawn\n"));
+        });
+    }
+    let _ = std::fs::remove_dir_all(&place);
+}
+
+#[test]
+fn without_a_screen_there_is_an_error() {
+    let program = built("window", 4);
+    let o = on(&program, "").output().unwrap();
+    assert!(o.status.code() == Some(1), "{o:?}");
+}
