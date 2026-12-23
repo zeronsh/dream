@@ -14,6 +14,7 @@ mod sums;
 mod tests;
 pub mod timing;
 mod vector;
+mod walks;
 
 use crate::frame::Frame;
 use crate::isel::Isel;
