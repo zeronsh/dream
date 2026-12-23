@@ -12,7 +12,7 @@ fn four(b: [u8], at: usize) -> u32 {
 }
 
 fn signed(b: [u8], at: usize) -> i32 { two(b, at) as u16 as i16 as i32 }
-fn place(b: [u8], at: usize) -> usize { four(b, at) as usize }
+fn place(b: [u8], at: usize) -> usize { min(four(b, at) as usize, b.len) }
 fn near(b: [u8], at: usize) -> usize { two(b, at) as usize }
 
 @derive(Eq, Debug)
@@ -77,7 +77,8 @@ fn table(b: [u8], at: usize, tag: str) -> usize {
     0
 }
 
-fn list_at(b: [u8], at: usize) -> List {
+fn list_at(b: [u8], from: usize) -> List {
+    let at = min(from, b.len)
     let count = near(b, at)
     if count == 0 { return List { end: at + 2 } }
     let size = byte(b, at + 2) as usize
@@ -92,7 +93,7 @@ impl List {
         for k in 0..min(self.size, 4) {
             n = n << 8 | byte(b, self.places + i * self.size + k) as usize
         }
-        n
+        min(n, b.len)
     }
     fn part(self, b: [u8], i: usize) -> [u8] from b {
         if i >= self.count { return b[..0] }
@@ -1102,4 +1103,5 @@ test "damaged bytes make no face and no harm" {
     expect Face.read([]) is None
     expect Face.read([0xff; 64]) is None
     expect Face.read(b"ttcf\0\0\0\0\0\0\0\x01\xff\xff\xff\xff\0\0\0\0") is None
+    expect list_at([1; 8], usize.MAX).count == 0
 }

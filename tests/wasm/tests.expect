@@ -1,6 +1,8 @@
 wasi std/cells.dream: 1 tests
 wasi std/changes.dream: 5 tests
 wasi std/crew.dream: 2 tests
+wasi std/hpack.dream: 2 tests
+wasi std/http2.dream: 2 tests
 wasi std/lock.dream: 5 tests
 wasi std/mail.dream: 2 tests
 wasi std/os.dream: 2 tests
@@ -15,6 +17,7 @@ wasi std/thread.dream: 6 tests
 wasi std/tls.dream: 1 tests
 wasi std/users.dream: 1 tests
 wasi std/walk.dream: 8 tests
+wasi std/wire.dream: 1 tests
 wasi tests/std/dns.dream: 2 tests
 wasi tests/std/fairness.dream: 1 tests
 wasi tests/std/files.dream: 1 tests
@@ -29,6 +32,8 @@ wasi tests/std/websocket.dream: 3 tests
 web std/cells.dream: 1 tests
 web std/changes.dream: 6 tests
 web std/crew.dream: 2 tests
+web std/hpack.dream: 2 tests
+web std/http2.dream: 2 tests
 web std/json.dream: 1 tests
 web std/lock.dream: 5 tests
 web std/mail.dream: 2 tests
@@ -44,6 +49,7 @@ web std/thread.dream: 6 tests
 web std/tls.dream: 1 tests
 web std/users.dream: 1 tests
 web std/walk.dream: 10 tests
+web std/wire.dream: 1 tests
 web tests/std/dns.dream: 3 tests
 web tests/std/fairness.dream: 1 tests
 web tests/std/files.dream: 7 tests
