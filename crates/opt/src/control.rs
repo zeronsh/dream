@@ -809,6 +809,40 @@ fn speculation_cost(f: &Function, b: Block) -> Option<u32> {
     Some(cost)
 }
 
+fn counts_without_branch(f: &mut Function, cfg: &Cfg, b: Block) -> Option<Block> {
+    let Term::Br { cond, then, els, hint: Hint::None } = f.blocks[b].term else { return None };
+    if f.blocks[b].cold {
+        return None;
+    }
+    for (arm, other, truth) in [(then, els, true), (els, then, false)] {
+        let bd = &f.blocks[arm.block];
+        let Term::Jump(on) = bd.term else { continue };
+        let single = matches!(cfg.preds[arm.block], [_]) && bd.params.is_empty() && arm.block != b && on.block == other.block && on.block != b;
+        let Some((&counted, leaves)) = bd.insts.split_last() else { continue };
+        let Inst::Ck(op @ (CkOp::SAdd | CkOp::UAdd | CkOp::SSub | CkOp::USub), x, k) = f.insts[counted].op else { continue };
+        if !single || f.ty(x).is_vector() || f.as_iconst(k).is_none() || !leaves.iter().all(|i| is_leaf(&f.insts[*i].op)) {
+            continue;
+        }
+        let sum = f.insts[counted].first;
+        let pairs = || f.vals[on.args].iter().zip(&f.vals[other.args]);
+        if !pairs().any(|p| p == (&sum, &x)) || !pairs().all(|(p, q)| p == q || (*p, *q) == (sum, x)) {
+            continue;
+        }
+        let (ty, span, leaves) = (f.ty(x), f.blocks[b].term_span, leaves.to_vec());
+        let zero = f.make_inst(Inst::Iconst(ty, 0), &[ty], span);
+        let none = f.insts[zero].first;
+        let (p, q) = if truth { (k, none) } else { (none, k) };
+        let step = f.make_inst(Inst::Select(cond, p, q), &[ty], span);
+        f.insts[counted].op = Inst::Ck(op, x, f.insts[step].first);
+        f.blocks[arm.block].insts.clear();
+        f.blocks[arm.block].term = Term::Unreachable;
+        f.blocks[b].insts.extend(leaves.into_iter().chain([zero, step, counted]));
+        f.blocks[b].term = Term::Jump(on);
+        return Some(arm.block);
+    }
+    None
+}
+
 const MAX_SPECULATED: u32 = 3;
 const MAX_SELECTS: usize = 2;
 
@@ -1018,6 +1052,11 @@ fn if_convert(body: &mut Body, last: bool) -> Change {
             continue;
         }
         if last && !f.blocks[b].cold && choose_arms(f, &cfg, b, &steering, &mut consumed) {
+            changed = true;
+            continue;
+        }
+        if last && let Some(arm) = counts_without_branch(f, &cfg, b) {
+            consumed.insert(arm.0 as usize);
             changed = true;
             continue;
         }
