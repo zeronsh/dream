@@ -1,12 +1,24 @@
 use std.intrinsics.{black_box, mul_wide}
-use std.limbs.add_times
+use std.limbs.add_times_block
 
 @internal
 @inline
 pub fn mask_of(bit: u64) -> u64 { black_box(0 -% bit) }
 
 const MOST: usize = 6
-const P256_TOP: u64 = 0xffffffff00000001
+
+@internal
+pub trait Field<const N: usize> {
+    fn unit(self) -> [u64; N]
+    fn add(self, a: [u64; N], b: [u64; N]) -> [u64; N]
+    fn sub(self, a: [u64; N], b: [u64; N]) -> [u64; N]
+    fn times(self, a: [u64; N], b: [u64; N]) -> [u64; N]
+    fn squared(self, a: [u64; N]) -> [u64; N]
+    fn enter(self, x: [u64; N]) -> [u64; N]
+    fn leave(self, x: [u64; N]) -> [u64; N]
+    fn is_below(self, x: [u64; N]) -> bool
+    fn inverse_of(self, x: [u64; N]) -> [u64; N]
+}
 
 @internal
 pub struct Modulus<const N: usize> {
@@ -31,121 +43,368 @@ pub fn modulus<const N: usize>(m: [u64; N]) -> Modulus<N> {
     made
 }
 
+type Four = [u64; 4]
+
+@inline
+fn row(a: u64, b: Four) -> (u64, u64, u64, u64, u64) {
+    let (low0, high0) = mul_wide(a, b[0])
+    let (low1, high1) = mul_wide(a, b[1])
+    let (low2, high2) = mul_wide(a, b[2])
+    let (low3, high3) = mul_wide(a, b[3])
+    let (x1, c1) = low1.overflowing_add(high0)
+    let (x2, c2) = low2.carrying_add(high1, c1)
+    let (x3, c3) = low3.carrying_add(high2, c2)
+    (low0, x1, x2, x3, high3 +% c3 as u64)
+}
+
+@inline
+fn without_lowest(t: Four, m: Four, inverse: u64) -> Four {
+    let (x0, x1, x2, x3, x4) = row(t[0] *% inverse, m)
+    let (_, c0) = t[0].overflowing_add(x0)
+    let (y0, c1) = t[1].carrying_add(x1, c0)
+    let (y1, c2) = t[2].carrying_add(x2, c1)
+    let (y2, c3) = t[3].carrying_add(x3, c2)
+    [y0, y1, y2, x4 +% c3 as u64]
+}
+
+@inline
+fn below_four(x: Four, over: u64, m: Four) -> Four {
+    let (a, b0) = x[0].overflowing_sub(m[0])
+    let (b, b1) = x[1].borrowing_sub(m[1], b0)
+    let (c, b2) = x[2].borrowing_sub(m[2], b1)
+    let (d, b3) = x[3].borrowing_sub(m[3], b2)
+    let keep = mask_of(b3 as u64 & (over ^ 1))
+    let (m0, m1, m2, m3) = (m[0] & keep, m[1] & keep, m[2] & keep, m[3] & keep)
+    let (r0, c0) = a.overflowing_add(m0)
+    let (r1, c1) = b.carrying_add(m1, c0)
+    let (r2, c2) = c.carrying_add(m2, c1)
+    let (r3, _) = d.carrying_add(m3, c2)
+    [r0, r1, r2, r3]
+}
+
+@inline
+fn times_four(a: Four, b: Four, m: Four, inverse: u64) -> Four {
+    var t: Four = [0; 4]
+    var top = 0u64
+    for i in 0..4usize {
+        let (x0, x1, x2, x3, x4) = row(a[i], b)
+        let (y0, c0) = t[0].overflowing_add(x0)
+        let (y1, c1) = t[1].carrying_add(x1, c0)
+        let (y2, c2) = t[2].carrying_add(x2, c1)
+        let (y3, c3) = t[3].carrying_add(x3, c2)
+        let (y4, c4) = top.carrying_add(x4, c3)
+        let [z0, z1, z2, up] = without_lowest([y0, y1, y2, y3], m, inverse)
+        let (z3, over) = y4.overflowing_add(up)
+        t = [z0, z1, z2, z3]
+        top = c4 as u64 +% over as u64
+    }
+    below_four(t, top, m)
+}
+
+@internal
+@inline
+pub fn square_of_four(a: Four) -> (Four, Four) {
+    let [a0, a1, a2, a3] = a
+    let (l01, h01) = mul_wide(a0, a1)
+    let (l02, h02) = mul_wide(a0, a2)
+    let (l03, h03) = mul_wide(a0, a3)
+    let (l12, h12) = mul_wide(a1, a2)
+    let (l13, h13) = mul_wide(a1, a3)
+    let (l23, h23) = mul_wide(a2, a3)
+    let (x2, c0) = h01.overflowing_add(l02)
+    let (x3, c1) = h02.carrying_add(l03, c0)
+    let (x4, c2) = h03.carrying_add(l13, c1)
+    let (x5, c3) = h13.carrying_add(l23, c2)
+    let x6 = h23 +% c3 as u64
+    let (y3, d0) = x3.overflowing_add(l12)
+    let (y4, d1) = x4.carrying_add(h12, d0)
+    let (y5, d2) = x5.carrying_add(0, d1)
+    let y6 = x6 +% d2 as u64
+    let (s0, t0) = mul_wide(a0, a0)
+    let (s1, t1) = mul_wide(a1, a1)
+    let (s2, t2) = mul_wide(a2, a2)
+    let (s3, t3) = mul_wide(a3, a3)
+    let (w1, g1) = l01.overflowing_add(l01)
+    let (w2, g2) = x2.carrying_add(x2, g1)
+    let (w3, g3) = y3.carrying_add(y3, g2)
+    let (w4, g4) = y4.carrying_add(y4, g3)
+    let (w5, g5) = y5.carrying_add(y5, g4)
+    let (w6, g6) = y6.carrying_add(y6, g5)
+    let w7 = t3 +% g6 as u64
+    let (z1, e0) = w1.overflowing_add(t0)
+    let (z2, e1) = w2.carrying_add(s1, e0)
+    let (z3, e2) = w3.carrying_add(t1, e1)
+    let (z4, e3) = w4.carrying_add(s2, e2)
+    let (z5, e4) = w5.carrying_add(t2, e3)
+    let (z6, e5) = w6.carrying_add(s3, e4)
+    ([s0, z1, z2, z3], [z4, z5, z6, w7 +% e5 as u64])
+}
+
+@internal
+@inline
+pub fn sum_of_four(a: Four, b: Four) -> (Four, u64) {
+    let (x, c0) = a[0].overflowing_add(b[0])
+    let (y, c1) = a[1].carrying_add(b[1], c0)
+    let (z, c2) = a[2].carrying_add(b[2], c1)
+    let (w, c3) = a[3].carrying_add(b[3], c2)
+    ([x, y, z, w], c3 as u64)
+}
+
+@inline
+fn squared_four(a: Four, m: Four, inverse: u64) -> Four {
+    let (lower, upper) = square_of_four(a)
+    var low = lower
+    for _ in 0..4 { low = without_lowest(low, m, inverse) }
+    let (sum, over) = sum_of_four(low, upper)
+    below_four(sum, over, m)
+}
+
+@inline
+fn four<const N: usize>(x: [u64; N]) -> Four
+    requires N == 4
+{
+    [x[0], x[1], x[2], x[3]]
+}
+
+@inline
+fn words<const N: usize>(x: Four) -> [u64; N]
+    requires N == 4
+{
+    var made = [0u64; N]
+    made[0] = x[0]
+    made[1] = x[1]
+    made[2] = x[2]
+    made[3] = x[3]
+    made
+}
+
+const LIMB: u64 = (1 << 62) - 1
+
+type Wide = (u64, i64)
+
+@inline
+fn plus(sum: Wide, a: i64, b: i64) -> Wide {
+    let (low, high) = mul_wide(a, b)
+    let (whole, carry) = sum.0.overflowing_add(low as u64)
+    (whole, sum.1 +% high +% carry as i64)
+}
+
+@inline
+fn lowered(sum: Wide) -> Wide { (sum.0 >> 62 | (sum.1 as u64) << 2, sum.1 >> 62) }
+
+@inline
+fn limb(sum: Wide) -> i64 { (sum.0 & LIMB) as i64 }
+
+fn limbs_of<const N: usize>(x: [u64; N]) -> [i64; MOST + 1] {
+    assert N <= MOST
+    var limbs = [0i64; MOST + 1]
+    for i in 0..=N {
+        let (word, shift) = (i * 62 / 64, (i * 62 % 64) as u32)
+        var some = if word < N { x[word] >> shift } else { 0 }
+        if shift > 2 && word + 1 < N { some |= x[word + 1] << 64 - shift }
+        limbs[i] = (some & LIMB) as i64
+    }
+    limbs
+}
+
+fn words_of<const N: usize>(limbs: [i64; MOST + 1]) -> [u64; N] {
+    assert N <= MOST
+    var words = [0u64; N]
+    for i in 0..N {
+        let (at, shift) = (i * 64 / 62, (i * 64 % 62) as u32)
+        words[i] = limbs[at] as u64 >> shift | (limbs[at + 1] as u64) << 62 - shift
+    }
+    words
+}
+
+struct Turn {
+    u: i64
+    v: i64
+    q: i64
+    r: i64
+}
+
+@noinline
+fn sixty_two_steps(first: i64, f: u64, g: u64) -> (i64, Turn) {
+    var (zeta, f, g) = (first, f, g)
+    var (u, v, q, r) = (1u64, 0u64, 0u64, 1u64)
+    for _ in 0..62 {
+        let turns = black_box((zeta >> 63) as u64)
+        let odd = black_box(0 -% (g & 1))
+        g +%= (f ^ turns) -% turns & odd
+        q +%= (u ^ turns) -% turns & odd
+        r +%= (v ^ turns) -% turns & odd
+        let both = turns & odd
+        zeta = (zeta ^ both as i64) -% 1
+        f +%= g & both
+        u +%= q & both
+        v +%= r & both
+        g >>= 1
+        u <<= 1
+        v <<= 1
+    }
+    (zeta, Turn { u: u as i64, v: v as i64, q: q as i64, r: r as i64 })
+}
+
+fn settled(x: [i64; MOST + 1], negate: i64, m: [i64; MOST + 1], size: usize) -> [i64; MOST + 1]
+    requires size <= MOST
+{
+    var made = x
+    for turn in 0..2 {
+        let below = black_box(made[size] >> 63)
+        let sign = if turn == 0 { negate } else { 0 }
+        var carry = 0i64
+        for i in 0..=size {
+            let sum = (made[i] +% (m[i] & below) ^ sign) -% sign +% carry
+            made[i] = if i < size { (sum as u64 & LIMB) as i64 } else { sum }
+            carry = sum >> 62
+        }
+    }
+    made
+}
+
+@internal
+pub fn inverse_in_steps<const N: usize>(x: [u64; N], modulus: [u64; N], inverse: u64) -> [u64; N] {
+    assert N <= MOST
+    let m = limbs_of(modulus)
+    var (f, g) = (m, limbs_of(x))
+    var (d, e) = ([0i64; MOST + 1], [0i64; MOST + 1])
+    e[0] = 1
+    var zeta = -1i64
+    for _ in 0..(N * 64 * 45907 + 26313) / 19929 / 62 + 1 {
+        let (next, turn) = sixty_two_steps(
+            zeta,
+            f[0] as u64 | (f[1] as u64) << 62,
+            g[0] as u64 | (g[1] as u64) << 62
+        )
+        zeta = next
+        let Turn { u, v, q, r } = turn
+        let (d_sign, e_sign) = (d[N] >> 63, e[N] >> 63)
+        var by_d = (u & d_sign) +% (v & e_sign)
+        var by_e = (q & d_sign) +% (r & e_sign)
+        var sum_d = plus(plus((0, 0), u, d[0]), v, e[0])
+        var sum_e = plus(plus((0, 0), q, d[0]), r, e[0])
+        by_d -%= ((by_d as u64 -% inverse *% sum_d.0) & LIMB) as i64
+        by_e -%= ((by_e as u64 -% inverse *% sum_e.0) & LIMB) as i64
+        sum_d = lowered(plus(sum_d, m[0], by_d))
+        sum_e = lowered(plus(sum_e, m[0], by_e))
+        var sum_f = lowered(plus(plus((0, 0), u, f[0]), v, g[0]))
+        var sum_g = lowered(plus(plus((0, 0), q, f[0]), r, g[0]))
+        for i in 1..=N {
+            sum_d = plus(plus(plus(sum_d, u, d[i]), v, e[i]), m[i], by_d)
+            sum_e = plus(plus(plus(sum_e, q, d[i]), r, e[i]), m[i], by_e)
+            sum_f = plus(plus(sum_f, u, f[i]), v, g[i])
+            sum_g = plus(plus(sum_g, q, f[i]), r, g[i])
+            d[i - 1] = limb(sum_d)
+            e[i - 1] = limb(sum_e)
+            f[i - 1] = limb(sum_f)
+            g[i - 1] = limb(sum_g)
+            sum_d = lowered(sum_d)
+            sum_e = lowered(sum_e)
+            sum_f = lowered(sum_f)
+            sum_g = lowered(sum_g)
+        }
+        d[N] = sum_d.0 as i64
+        e[N] = sum_e.0 as i64
+        f[N] = sum_f.0 as i64
+        g[N] = sum_g.0 as i64
+    }
+    words_of(settled(d, black_box(f[N] >> 63), m, N))
+}
+
 impl<const N: usize> Modulus<N> {
     @inline
     fn below(self, x: [u64; N], extra: u64) -> [u64; N] {
         var less = x
         var borrow = false
         for i in 0..N { (less[i], borrow) = x[i].borrowing_sub(self.m[i], borrow) }
-        let back = mask_of(borrow as u64 & (extra ^ 1))
-        var added = self.m
-        for i in 0..N { added[i] &= back }
-        var carry = false
-        for i in 0..N { (less[i], carry) = less[i].carrying_add(added[i], carry) }
+        let keep = mask_of(borrow as u64 & (extra ^ 1))
+        for i in 0..N { less[i] ^= keep & (less[i] ^ x[i]) }
         less
     }
     @inline
-    pub fn add(self, a: [u64; N], b: [u64; N]) -> [u64; N] {
+    fn reduced(self, wide: [u64; 12]) -> [u64; N] {
+        var t = wide
+        var top = 0u64
+        for i in 0..N {
+            let factor = t[i] *% self.inverse
+            let passed = add_times_block<N>(mut t[i..i + N], self.m[..], 0, factor, 0)
+            let (last, over) = t[i + N].overflowing_add(passed)
+            let (whole, more) = last.overflowing_add(top)
+            t[i + N] = whole
+            top = over as u64 +% more as u64
+        }
+        var rest = [0u64; N]
+        for i in 0..N { rest[i] = t[N + i] }
+        self.below(rest, top)
+    }
+}
+
+impl<const N: usize> Field<N> for Modulus<N> {
+    @inline
+    fn unit(self) -> [u64; N] { self.one }
+
+    @inline
+    fn add(self, a: [u64; N], b: [u64; N]) -> [u64; N] {
         var sum = a
         var carry = false
         for i in 0..N { (sum[i], carry) = a[i].carrying_add(b[i], carry) }
         self.below(sum, carry as u64)
     }
     @inline
-    pub fn sub(self, a: [u64; N], b: [u64; N]) -> [u64; N] {
+    fn sub(self, a: [u64; N], b: [u64; N]) -> [u64; N] {
         var rest = a
         var borrow = false
         for i in 0..N { (rest[i], borrow) = a[i].borrowing_sub(b[i], borrow) }
         let more = mask_of(borrow as u64)
-        var added = self.m
-        for i in 0..N { added[i] &= more }
         var carry = false
-        for i in 0..N { (rest[i], carry) = rest[i].carrying_add(added[i], carry) }
+        for i in 0..N { (rest[i], carry) = rest[i].carrying_add(self.m[i] & more, carry) }
         rest
     }
     @inline
-    pub fn times(self, a: [u64; N], b: [u64; N]) -> [u64; N] {
-        if N == 4 && self.m[3] == P256_TOP && self.m[2] == 0 {
-            return self.times_for_p256(a, b)
-        }
+    fn times(self, a: [u64; N], b: [u64; N]) -> [u64; N] {
+        if N == 4 { return words(times_four(four(a), four(b), four(self.m), self.inverse)) }
         var t = [0u64; MOST * 2]
-        var top = 0u64
-        for i in 0..N {
-            let carry = add_times(mut t[i..i + N], b[..], a[i])
-            let factor = t[i] *% self.inverse
-            let passed = add_times(mut t[i..i + N], self.m[..], factor)
-            let (high, over) = top.overflowing_add(carry)
-            let (last, more) = high.overflowing_add(passed)
-            t[i + N] = last
-            top = over as u64 +% more as u64
-        }
-        var rest = a
-        rest[..].copy_from(t[N..N * 2])
-        self.below(rest, top)
+        for i in 0..N { t[i + N] = add_times_block<N>(mut t[i..i + N], b[..], 0, a[i], 0) }
+        self.reduced(t)
     }
     @inline
-    fn times_for_p256(self, a: [u64; N], b: [u64; N]) -> [u64; N]
-        requires N == 4
-    {
-        var (t0, t1, t2, t3, t4) = (0u64, 0u64, 0u64, 0u64, 0u64)
-        for i in 0..4usize {
-            let (low0, high0) = mul_wide(a[i], b[0])
-            let (low1, high1) = mul_wide(a[i], b[1])
-            let (low2, high2) = mul_wide(a[i], b[2])
-            let (low3, high3) = mul_wide(a[i], b[3])
-            let (r0, c0) = t0.overflowing_add(low0)
-            let (r1, c1) = t1.carrying_add(low1, c0)
-            let (r2, c2) = t2.carrying_add(low2, c1)
-            let (r3, c3) = t3.carrying_add(low3, c2)
-            let r4 = t4 +% c3 as u64
-            let (s1, d1) = r1.overflowing_add(high0)
-            let (s2, d2) = r2.carrying_add(high1, d1)
-            let (s3, d3) = r3.carrying_add(high2, d2)
-            let s4 = r4 +% high3 +% d3 as u64
-            let (low, high) = mul_wide(r0, P256_TOP)
-            let (lower, upper) = (r0 << 32, r0 >> 32)
-            let (u1, e1) = s1.overflowing_add(lower)
-            let (u2, e2) = s2.carrying_add(upper, e1)
-            let (u3, e3) = s3.carrying_add(low, e2)
-            let (u4, e4) = s4.carrying_add(high, e3)
-            t0 = u1
-            t1 = u2
-            t2 = u3
-            t3 = u4
-            t4 = e4 as u64
+    fn squared(self, a: [u64; N]) -> [u64; N] {
+        if N == 4 { return words(squared_four(four(a), four(self.m), self.inverse)) }
+        var t = [0u64; MOST * 2]
+        for i in 0..N - 1 {
+            var high = 0u64
+            for j in i + 1..N {
+                let (low, up) = mul_wide(a[i], a[j])
+                let (x, c) = low.overflowing_add(high)
+                let (y, d) = x.overflowing_add(t[i + j])
+                t[i + j] = y
+                high = up +% c as u64 +% d as u64
+            }
+            t[i + N] = high
         }
-        var whole = a
-        whole[0] = t0
-        whole[1] = t1
-        whole[2] = t2
-        whole[3] = t3
-        self.below(whole, t4)
+        var carry = false
+        var top = 0u64
+        for i in 0..N {
+            let (low, high) = mul_wide(a[i], a[i])
+            let (x, y) = (t[i * 2], t[i * 2 + 1])
+            (t[i * 2], carry) = (x << 1 | top).carrying_add(low, carry)
+            (t[i * 2 + 1], carry) = (y << 1 | x >> 63).carrying_add(high, carry)
+            top = y >> 63
+        }
+        self.reduced(t)
     }
-    pub fn enter(self, x: [u64; N]) -> [u64; N] { self.times(x, self.square) }
-    pub fn leave(self, x: [u64; N]) -> [u64; N] {
+    fn enter(self, x: [u64; N]) -> [u64; N] { self.times(x, self.square) }
+    fn leave(self, x: [u64; N]) -> [u64; N] {
         var one = [0u64; N]
         one[0] = 1
         self.times(x, one)
     }
-    pub fn power(self, x: [u64; N], exponent: [u64; N]) -> [u64; N] {
-        var table = [self.one; 16]
-        for i in 1..16usize { table[i] = self.times(table[i - 1], x) }
-        var result = self.one
-        var at = N * 16
-        while at > 0 {
-            at -= 1
-            for _ in 0..4 { result = self.times(result, result) }
-            let digit = exponent[at / 16] >> (at % 16 * 4) as u32 & 15
-            result = self.times(result, chosen(table, digit))
-        }
-        result
+    fn inverse_of(self, x: [u64; N]) -> [u64; N] {
+        let found = inverse_in_steps(x, self.m, self.inverse)
+        self.enter(self.enter(found))
     }
-    pub fn inverse_of(self, x: [u64; N]) -> [u64; N] {
-        var exponent = self.m
-        exponent[0] -= 2
-        self.power(x, exponent)
-    }
-    pub fn is_below(self, x: [u64; N]) -> bool {
+    fn is_below(self, x: [u64; N]) -> bool {
         var borrow = false
         for i in 0..N { (_, borrow) = x[i].borrowing_sub(self.m[i], borrow) }
         borrow
@@ -164,15 +423,6 @@ pub fn is_nothing(x: [u64]) -> bool {
     var all = 0u64
     for w in x { all |= w }
     black_box(all) == 0
-}
-
-fn chosen<const N: usize>(table: [[u64; N]; 16], digit: u64) -> [u64; N] {
-    var found = [0u64; N]
-    for i in 0..16usize {
-        let mask = mask_of(is_same(i as u64, digit))
-        for k in 0..N { found[k] |= mask & table[i][k] }
-    }
-    found
 }
 
 @internal
@@ -198,8 +448,14 @@ test "arithmetic below a number" {
     let (three, seven) = (m.enter([3, 0]), m.enter([7, 0]))
     expect m.leave(m.times(three, seven)) == [21, 0] && m.leave(m.add(three, seven)) == [10, 0]
     expect m.leave(m.sub(three, seven)) == [0xffff_ffff_ffff_ff5d, 0xffff_ffff_ffff_ffff]
-    expect m.times(three, m.inverse_of(three)) == m.one
+    expect m.times(three, m.inverse_of(three)) == m.one && m.squared(seven) == m.times(seven, seven)
     expect m.leave(m.times(m.inverse_of(three), m.enter([21, 0]))) == [7, 0]
+    var x = m.enter([0x0123_4567_89ab_cdef, 0xfedc_ba98_7654_3210])
+    for i in 1..300u64 {
+        expect m.times(x, m.inverse_of(x)) == m.one
+        x = m.times(m.add(x, m.one), m.enter([i, i << 63]))
+    }
+    expect m.inverse_of([0, 0]) == [0, 0]
     let big = [0xffff_ffff_ffff_ff60, 0xffff_ffff_ffff_ffff]
     expect m.leave(m.times(m.enter(big), m.enter(big))) == [1, 0]
     expect m.add(big, big) == [0xffff_ffff_ffff_ff5f, 0xffff_ffff_ffff_ffff]
