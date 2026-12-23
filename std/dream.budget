@@ -10,7 +10,7 @@ std.code 5
 std.collections 20
 std.com 5
 std.context 11
-std.cores 196
+std.cores 197
 std.cpu 2
 std.crew 13
 std.dice 22
@@ -53,7 +53,7 @@ std.shader 17
 std.shared 34
 std.sim 17
 std.simd 4
-std.slice 8
+std.slice 9
 std.sort 49
 std.states 31
 std.str 16
@@ -61,7 +61,7 @@ std.string 3
 std.sync 5
 std.sys 192
 std.tape 23
-std.task 196
+std.task 197
 std.thread 79
 std.users 3
 std.variables 15

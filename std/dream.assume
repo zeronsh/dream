@@ -1833,6 +1833,7 @@ std.cores.spawn: ready(copy_like(given), 1)
 std.cores.spawn_in: lent(p, 1)
 std.cores.steal: lasting(list, 1) && lasting(fiber_at(if oldest != 0 { take_fresh(s, oldest) } else { take_first(addr_of(ptr_load(s).3)) }), 1) && (if oldest != 0 { take_fresh(s, oldest) } else { take_first(addr_of(ptr_load(s).3)) }) != 0
 std.cores.steal: lent(list, 1) && ready(list, 1) && ptr_peek(list).first != 0
+std.cores.steal: lent(list, 1) && ready(list, 1) && ptr_peek(list).first != 0
 std.cores.steal: take_first(list) != 0 && lasting(mover_at(take_first(list)), 1)
 std.cores.steal: what a turn of this loop gives away is its own again in the next
 std.cores.step_off: inside(addr_of(ptr_load(before).14), 1)
@@ -3519,6 +3520,7 @@ std.slice.[T].find: self[i] == wanted
 std.slice.[T].prefetch: within(slice_ptr(self), index)
 std.slice.[T].split_change: alone(p, index)
 std.slice.[T].split_change: alone(ptr_add(p, index), self.len - index)
+std.slice.[T].swap: permutation(old(self), self)
 std.slice.[T].swap: ready(ptr_add(p, j), 1)
 std.slice.[u8].as_items: ready(ptr_cast(p), self.len / size)
 std.sort.Packed<R>.bytes: ready(int_to_ptr(address), len)
@@ -3850,6 +3852,7 @@ std.task.Channel<T>.take_one: within(ptr_peek(s).items, head)
 std.task.Fiber.at_rest: Fiber keeps `lasting(int_to_ptr(home), 1)` when built
 std.task.Io.cancel: lasting(fiber_at(task.fiber), 1) && task.fiber != 0
 std.task.Io.cancel: task.fiber != 0 && lasting(fiber_at(task.fiber), 1)
+std.task.Io.each: ready(given, 1)
 std.task.Io.each: ready(slot, 1)
 std.task.Io.each: ready(slot, 1)
 std.task.Io.each: ready(slot, 1)
@@ -4040,7 +4043,7 @@ std.thread.Room.unmap: mine(int_to_ptr(ptr_load(mapped)), ptr_load(ptr_add(mappe
 std.thread.Threads<E>.start: aligned(ptr_peek(start).group)
 std.thread.Threads<E>.start: ready(like(given, ptr_peek(start).body), 1)
 std.thread.Threads<E>.start: within(group, 1)
-std.thread.[T].par_change: inside(ptr_add(p, i), 1)
+std.thread.[T].par_change: alone(ptr_add(p, i), 1)
 std.thread.[T].par_change: ready(ptr_add(p, i), 1)
 std.thread.[T].par_change: within(p, i)
 std.thread.[T].par_each: ready(ptr_add(p, i), 1)
