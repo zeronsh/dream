@@ -1,7 +1,7 @@
 use boxes.{Boxes, as_before}
 use marks.{Marks, Set}
 use order.Order
-use rules.{ALL_GAPS, BLOCKS, GONE, Kids, LIMIT, PLACES, Rule, Span, Style, across, down, laid_out}
+use rules.{ALL_GAPS, BLOCKS, GONE, Kids, LIMIT, PLACES, Rule, Span, Style, across, down, gaps, laid_out}
 use side.{Side, a_side_stays_ready, widen, widened, one_box, ready, restyle, same_lists_same_state, settle}
 use tree.{Tree, is_box}
 
@@ -47,6 +47,25 @@ ghost fn still_styled(was: [usize], a: [Rule], b: [Rule], c: [i32], styles: [Sty
     ensures all_styled(parent, x, y, gap, styles, count, places)
 {
     assert forall s in 0..places: s == 0 || parent[s] != usize.MAX implies styled(a[s], b[s], c[s], styles[s], d[s])
+}
+
+ghost fn all_but(p: usize, s: usize, a: [Rule], b: [Rule]) -> bool {
+    a.len == b.len && forall i in 0..a.len: i != p && i != s implies identical(a[i], b[i])
+}
+
+ghost fn sizes_but(p: usize, s: usize, x: [i32], y: [i32]) -> bool {
+    x.len == y.len && forall i in 0..x.len: i != p && i != s implies x[i] == y[i]
+}
+
+ghost fn two_are_styled_anew(was: [usize], a: [Rule], b: [Rule], c: [i32], d: [Style], e: [usize], parent: [usize], x: [Rule], y: [Rule], gap: [i32], styles: [Style], count: [usize], places: usize, p: usize, s: usize)
+    requires all_styled(was, a, b, c, d, e, places) && p < places && s < places && all_but(p, s, x, a) && all_but(p, s, y, b)
+    requires places <= parent.len && places <= x.len && places <= y.len && places <= gap.len && places <= styles.len && places <= count.len
+    requires styled(x[p], y[p], gap[p], styles[p], count[p]) && styled(x[s], y[s], gap[s], styles[s], count[s])
+    requires forall i in 0..places: i != p && i != s implies
+        parent[i] == was[i] && gap[i] == c[i] && identical(styles[i], d[i]) && count[i] == e[i]
+    ensures all_styled(parent, x, y, gap, styles, count, places)
+{
+    assert forall i in 0..places: i != p && i != s && (i == 0 || parent[i] != usize.MAX) implies styled(a[i], b[i], c[i], d[i], e[i])
 }
 
 ghost fn still_no_sizes(was: [usize], x: [i32], y: [i32], parent: [usize], a: [i32], b: [i32])
@@ -111,34 +130,83 @@ ghost fn one_less(a: Order, b: Order, c: Order, p: usize, s: usize, places: usiz
     assert forall i in 0..places: i != p && a.parent[i] != p implies as_before(b, a, i) && as_before(c, b, i)
 }
 
-ghost fn one_more_kid(style: Style, kids: usize)
-    requires kids < PLACES
-    ensures with_gap(across(style, kids), across(style, kids + 1), if style.kids == Row && kids > 0 { style.gap } else { 0 })
-    ensures with_gap(down(style, kids), down(style, kids + 1), if style.kids == Column && kids > 0 { style.gap } else { 0 })
-{}
-
-ghost fn with_gap(a: Rule, b: Rule, gap: i32) -> bool {
-    b.own == a.own + gap as i64 && b.least == a.least && b.most == a.most && b.along == a.along
+ghost fn one_more_gap(gap: i32, kids: usize)
+    requires 0 <= gap && gap <= LIMIT && 1 <= kids && kids < PLACES
+    ensures gaps(gap, kids + 1) == gaps(gap, kids) + gap as i64
+{
+    let k = kids as i64
+    assert (kids + 1) as i64 - 1 == k
+    assert gaps(gap, kids + 1) == gap as i64 * k
+    assert kids == 1 implies gaps(gap, kids) == gap as i64 * (k - 1)
+    assert gaps(gap, kids) == gap as i64 * (k - 1)
 }
 
-fn spread(mut x: Side<Set>, mut y: Side<Set>, t: Tree, p: usize, gap: i32)
-    requires ready(x, t) && ready(y, t) && p < t.first.len && 0 <= gap && gap <= LIMIT
-    requires x.rules[p].own + gap as i64 <= ALL_GAPS + LIMIT as i64 && y.rules[p].own + gap as i64 <= ALL_GAPS + LIMIT as i64
+fn with_gap(r: Rule, gap: i32) -> Rule
+    requires 0 <= gap && r.own + gap as i64 <= ALL_GAPS + LIMIT as i64
+{
+    Rule { own: r.own + gap as i64, least: r.least, most: r.most, along: r.along }
+}
+
+ghost fn takes_a_gap(x: Rule, y: Rule, gap: i32, kids: usize) -> bool {
+    0 <= gap && gap <= LIMIT &&
+        (kids == 0 || if x.along { x.own } else { y.own } + gap as i64 <= ALL_GAPS + LIMIT as i64)
+}
+
+ghost fn took_a_gap(x: Rule, y: Rule, gap: i32, kids: usize, a: Rule, b: Rule) -> bool
+    requires takes_a_gap(x, y, gap, kids)
+{
+    identical(a, if kids > 0 && x.along { with_gap(x, gap) } else { x }) &&
+        identical(b, if kids > 0 && !x.along { with_gap(y, gap) } else { y })
+}
+
+ghost fn a_gap_fits(x: Rule, y: Rule, gap: i32, style: Style, kids: usize)
+    requires styled(x, y, gap, style, kids) && kids < PLACES
+    ensures takes_a_gap(x, y, gap, kids)
+{
+    if kids > 0 { one_more_gap(style.gap, kids) }
+    assert across(style, kids + 1).own <= ALL_GAPS + LIMIT as i64 && down(style, kids + 1).own <= ALL_GAPS + LIMIT as i64
+}
+
+ghost fn one_more_kid(x: Rule, y: Rule, gap: i32, style: Style, kids: usize, a: Rule, b: Rule)
+    requires styled(x, y, gap, style, kids) && kids < PLACES && takes_a_gap(x, y, gap, kids) && took_a_gap(x, y, gap, kids, a, b)
+    ensures styled(a, b, gap, style, kids + 1)
+{
+    if kids > 0 { one_more_gap(style.gap, kids) }
+}
+
+fn take_a_gap(mut x: Side<Set>, mut y: Side<Set>, t: Tree, p: usize, gap: i32, kids: usize)
+    requires ready(x, t) && ready(y, t) && p < t.first.len && takes_a_gap(x.rules[p], y.rules[p], gap, kids)
     ensures ready(x, t) && ready(y, t) && x.late.most() == old(x).late.most() && y.late.most() == old(y).late.most()
-    ensures x.rules.len == old(x).rules.len && y.rules.len == old(y).rules.len
-    ensures with_gap(old(x).rules[p], x.rules[p], if old(x).rules[p].along { gap } else { 0 })
-    ensures with_gap(old(y).rules[p], y.rules[p], if old(x).rules[p].along { 0 } else { gap })
+    ensures took_a_gap(old(x).rules[p], old(y).rules[p], gap, kids, x.rules[p], y.rules[p])
+    ensures x.rules.len == old(x).rules.len && y.rules.len == old(y).rules.len && x.size.len == old(x).size.len && y.size.len == old(y).size.len
     ensures forall i in 0..x.rules.len: i != p implies identical(x.rules[i], old(x).rules[i])
     ensures forall i in 0..y.rules.len: i != p implies identical(y.rules[i], old(y).rules[i])
     ensures forall i in 0..x.size.len: i != p implies x.size[i] == old(x).size[i]
     ensures forall i in 0..y.size.len: i != p implies y.size[i] == old(y).size[i]
 {
-    if x.rules[p].along {
-        restyle(mut x, t, p, Rule { own: x.rules[p].own + gap as i64, ..x.rules[p] })
-    } else {
-        restyle(mut y, t, p, Rule { own: y.rules[p].own + gap as i64, ..y.rules[p] })
-    }
+    if kids == 0 { return }
+    if x.rules[p].along { restyle(mut x, t, p, with_gap(x.rules[p], gap)) } else { restyle(mut y, t, p, with_gap(y.rules[p], gap)) }
 }
+
+
+fn dress(mut x: Side<Set>, mut y: Side<Set>, t: Tree, p: usize, s: usize, gap: i32, kids: usize, style: Style)
+    requires ready(x, t) && ready(y, t) && p < t.first.len && s < t.first.len && p != s && takes_a_gap(x.rules[p], y.rules[p], gap, kids)
+    ensures ready(x, t) && ready(y, t) && x.late.most() == old(x).late.most() && y.late.most() == old(y).late.most()
+    ensures took_a_gap(old(x).rules[p], old(y).rules[p], gap, kids, x.rules[p], y.rules[p])
+    ensures identical(x.rules[s], across(style, 0)) && identical(y.rules[s], down(style, 0))
+    ensures all_but(p, s, x.rules, old(x).rules) && all_but(p, s, y.rules, old(y).rules)
+    ensures sizes_but(p, s, x.size, old(x).size) && sizes_but(p, s, y.size, old(y).size)
+{
+    take_a_gap(mut x, mut y, t, p, gap, kids)
+    restyle(mut x, t, s, across(style, 0))
+    restyle(mut y, t, s, down(style, 0))
+}
+
+ghost fn two_have_sizes(p: usize, s: usize, was: [usize], parent: [usize], x: [i32], y: [i32], z: [i32], w: [i32])
+    requires only_boxes_have_sizes(was, y, w) && sizes_but(p, s, x, y) && sizes_but(p, s, z, w) && x.len <= parent.len
+    requires (p == 0 || p < parent.len && parent[p] != usize.MAX) && s < parent.len && parent[s] != usize.MAX && forall i in 0..x.len: i != s implies parent[i] == was[i]
+    ensures only_boxes_have_sizes(parent, x, z)
+{}
 
 impl Layout {
     pub ghost fn has(self, s: usize) -> bool { self.boxes.has(s) }
@@ -275,15 +343,29 @@ impl Layout {
         ensures forall i in 0..self.boxes.tree.first.len: self.boxes.order.count[i] == old(self).boxes.order.count[i] + if i == p { 1 } else { 0 }
         ensures forall i in 1..self.boxes.tree.first.len: i != s implies self.boxes.order.index[i] == old(self).boxes.order.index[i] + if self.boxes.order.parent[i] == p && old(self).boxes.order.index[i] >= self.boxes.order.index[s] { 1 } else { 0 }
     {
-        let more = self.gap[p]
-        assert styled(self.x.rules[p], self.y.rules[p], self.gap[p], self.styles[p], self.boxes.order.count[p])
+        let kids = self.boxes.order.count[p]
+        assert styled(self.x.rules[p], self.y.rules[p], self.gap[p], self.styles[p], kids)
         self.boxes.take_in(p, left, s)
-        if more != 0 && self.boxes.order.count[p] > 1 { spread(mut self.x, mut self.y, self.boxes.tree, p, more) }
-        assert styled(self.x.rules[p], self.y.rules[p], self.gap[p], self.styles[p], self.boxes.order.count[p]) by one_more_kid(self.styles[p], old(self).boxes.order.count[p])
+        let gap = self.gap[p]
+        ghost let wide = self.x.rules[p]
+        ghost let tall = self.y.rules[p]
+        ghost let theirs = self.styles[p]
+        assert styled(wide, tall, gap, theirs, kids)
+        assert takes_a_gap(wide, tall, gap, kids) by a_gap_fits(wide, tall, gap, theirs, kids)
+        dress(mut self.x, mut self.y, self.boxes.tree, p, s, gap, kids, style)
         self.gap[s] = style.gap
         ghost self.styles[s] = style
-        restyle(mut self.x, self.boxes.tree, s, across(style, 0))
-        restyle(mut self.y, self.boxes.tree, s, down(style, 0))
+        assert styled(self.x.rules[p], self.y.rules[p], gap, theirs, kids + 1) by one_more_kid(wide, tall, gap, theirs, kids, self.x.rules[p], self.y.rules[p])
+        assert styled(self.x.rules[s], self.y.rules[s], self.gap[s], self.styles[s], self.boxes.order.count[s])
+        assert forall i in 0..self.boxes.tree.first.len: i != p && i != s implies self.boxes.order.parent[i] == old(self).boxes.order.parent[i]
+        assert forall i in 0..self.boxes.tree.first.len: i != p && i != s implies self.boxes.order.count[i] == old(self).boxes.order.count[i]
+        assert forall i in 0..self.boxes.tree.first.len: i != p && i != s implies self.gap[i] == old(self).gap[i]
+        assert forall i in 0..self.boxes.tree.first.len: i != p && i != s implies identical(self.styles[i], old(self).styles[i])
+        assert all_styled(self.boxes.order.parent, self.x.rules, self.y.rules, self.gap, self.styles, self.boxes.order.count, self.boxes.tree.first.len) by two_are_styled_anew(
+            old(self).boxes.order.parent, old(self).x.rules, old(self).y.rules, old(self).gap, old(self).styles, old(self).boxes.order.count,
+            self.boxes.order.parent, self.x.rules, self.y.rules, self.gap, self.styles, self.boxes.order.count, self.boxes.tree.first.len, p, s)
+        assert only_boxes_have_sizes(self.boxes.order.parent, self.x.size, self.y.size) by two_have_sizes(
+            p, s, old(self).boxes.order.parent, self.boxes.order.parent, self.x.size, old(self).x.size, self.y.size, old(self).y.size)
     }
 }
 
