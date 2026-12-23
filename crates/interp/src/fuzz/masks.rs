@@ -159,10 +159,35 @@ impl Gen<'_> {
             self.ins(Inst::Select(mask, a, b));
         }
     }
+    fn stored_mask(&mut self) {
+        let bytes = self.r.pick(&[16, 32, 64]).min(self.widest());
+        let one = self.r.pick(&INT_TYS);
+        let ty = one.vec(bytes / one.bytes());
+        let mut m = self.lane_mask(ty, 1);
+        if ty.lanes() > 2 && self.r.chance(75) {
+            let n = ty.lanes() / 2;
+            let first = self.r.pick(&[0, 0, n]);
+            let half = self.f.consts.push((first as u8..(first + n) as u8).collect::<Vec<u8>>().into());
+            m = self.raw(Inst::Shuffle(m, m, half));
+        }
+        let bits = self.raw(Inst::Un(UnOp::MoveMask, m));
+        let size = self.f.ty(bits).bytes();
+        let Some(r) = self.region(true, size) else { return };
+        let (p, off, align, valid) = self.place(r, size, size);
+        let mem = self.mem_attr(r, align, valid, false);
+        self.eff(Inst::Store(bits, p, off, mem));
+        self.wrote(r);
+        let t = self.f.ty(m);
+        let (a, b) = (self.operand(t), self.operand(t));
+        self.ins(Inst::Select(m, a, b));
+    }
     pub(super) fn masks(&mut self) {
         let ty = self.some_vector();
         if self.c.memory && self.r.chance(60) {
             return self.masked_access(ty);
+        }
+        if self.c.memory && self.r.chance(8) {
+            return self.stored_mask();
         }
         let mask = ty.mask();
         let m = self.lane_mask(mask, 2);

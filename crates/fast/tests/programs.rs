@@ -1705,6 +1705,35 @@ fn equal_splats_of_two_sizes_are_kept_whole_across_a_call() {
     }
 }
 #[test]
+fn half_of_a_mask_is_stored_without_the_other_half() {
+    for (whole, half) in [("i32x16", "i32x8"), ("i16x32", "i16x16"), ("i8x64", "i8x32"), ("i64x8", "i64x4"), ("i16x16", "i16x8")] {
+        let n: u32 = half[half.find('x').unwrap() + 1..].parse().unwrap();
+        for first in [0, n] {
+            let lanes: String = (first..first + n).map(|k| format!("{k:02x}")).collect();
+            agrees(&format!(
+                "func @main(v0: ptr) -> i64 export {{
+b0:
+  v1 = load.{whole} v0 + 0 align 1
+  v2 = load.{whole} v0 + 64 align 1
+  v3 = cmp.sgt v1, v2
+  v4 = shuffle v3, v3, x{lanes}
+  v5 = movemask v4
+  store v5, v0 + 256 align 4
+  v6 = load.{half} v0 + 128 align 1
+  v7 = load.{half} v0 + 192 align 1
+  v8 = select v4, v6, v7
+  store v8, v0 + 320 align 1
+  v9 = movemask v3
+  store v9, v0 + 264 align 4
+  v10 = iconst.i64 0
+  ret v10
+}}
+"
+            ));
+        }
+    }
+}
+#[test]
 fn walks_over_the_bits_of_a_mask() {
     let masks = [
         ("i8x16", 16, "cmp.eq v4, v5"),

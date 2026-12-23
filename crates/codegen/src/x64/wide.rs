@@ -486,7 +486,7 @@ impl Isel<'_, X64> {
     }
     pub fn mask_store(&mut self, v: Value, p: Value, off: i32, m: Mem, size: u8) -> bool {
         let Some(Inst::Un(UnOp::MoveMask, a)) = self.def(v) else { return false };
-        if !self.wide || self.needed(v) || !self.single(v) || size < 4 || self.ty(v).bytes() != size as u32 {
+        if !self.wide || self.needed(v) || !self.single(v) || size < 4 || self.ty(v).bytes() != size as u32 || self.ty(a).lanes() != 8 * size as u32 {
             return false;
         }
         let k = self.mask(a);
