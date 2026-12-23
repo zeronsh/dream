@@ -20,27 +20,70 @@ ghost fn a_step_back(o: Order, s: usize)
     assert o.index[s] != 0 implies was_kid(o, p, o.index[s] - 1)
 }
 
-pub ghost fn is_measured(o: Order, styles: [Style], wide: bool, size: [i32], pull: [i32], given: [i32], s: usize) -> bool {
-    s < size.len && s < pull.len && s < given.len && s < styles.len && 0 <= size[s] && size[s] <= LIMIT && 0 <= given[s] && given[s] <= LIMIT &&
+pub ghost fn is_measured(
+    o: Order,
+    styles: [Style],
+    wide: bool,
+    size: [i32],
+    pull: [i32],
+    given: [i32],
+    s: usize
+) -> bool {
+    s < size.len &&
+        s < pull.len &&
+        s < given.len &&
+        s < styles.len &&
+        0 <= size[s] &&
+        size[s] <= LIMIT &&
+        0 <= given[s] &&
+        given[s] <= LIMIT &&
         (o.holds(s) implies whole(size, pull, given, s) == final_size(styles, wide, size, given, s))
 }
 
-pub ghost fn reached(kids: [usize; 0x0800_0000], size: [i32], pull: [i32], given: [i32], gap: i32, i: usize) -> i64
+pub ghost fn reached(
+    kids: [usize; 0x0800_0000],
+    size: [i32],
+    pull: [i32],
+    given: [i32],
+    gap: i32,
+    i: usize
+) -> i64
     requires pull.len == size.len && given.len == size.len
 {
     if i == 0 || i > PLACES {
         0
     } else {
         reached(kids, size, pull, given, gap, i - 1) +
-            (if kids[i - 1] < size.len { whole(size, pull, given, kids[i - 1]) as i64 } else { 0 }) +
+            (if kids[i - 1] < size.len {
+                whole(size, pull, given, kids[i - 1]) as i64
+            } else {
+                0
+            }) +
             gap as i64
     }
 }
 
-pub ghost fn what_is_reached_is_the_start(o: Order, styles: [Style], wide: bool, size: [i32], pull: [i32], given: [i32], gap: i32, p: usize, i: usize)
-    requires size.len == o.count.len && pull.len == size.len && given.len == size.len && size.len <= styles.len && p < size.len && i <= o.count[p] && o.count[p] <= PLACES
+pub ghost fn what_is_reached_is_the_start(
+    o: Order,
+    styles: [Style],
+    wide: bool,
+    size: [i32],
+    pull: [i32],
+    given: [i32],
+    gap: i32,
+    p: usize,
+    i: usize
+)
+    requires size.len == o.count.len &&
+        pull.len == size.len &&
+        given.len == size.len &&
+        size.len <= styles.len &&
+        p < size.len &&
+        i <= o.count[p] &&
+        o.count[p] <= PLACES
     requires forall k in 0..size.len: is_measured(o, styles, wide, size, pull, given, k)
-    ensures reached(o.kid[p], size, pull, given, gap, i) == start(o.kid[p], styles, wide, size, given, gap, i)
+    ensures reached(o.kid[p], size, pull, given, gap, i) ==
+        start(o.kid[p], styles, wide, size, given, gap, i)
 {
     if i > 0 {
         what_is_reached_is_the_start(o, styles, wide, size, pull, given, gap, p, i - 1)
@@ -50,10 +93,20 @@ pub ghost fn what_is_reached_is_the_start(o: Order, styles: [Style], wide: bool,
 }
 
 pub fn offset(o: Order, size: [i32], pull: [i32], given: [i32], gap: i32, s: usize) -> i64
-    requires 1 <= s && o.holds(s) && size.len == o.count.len && pull.len == size.len && given.len == size.len && 0 <= gap && gap <= LIMIT
-    requires forall i in 0..size.len: 0 <= size[i] && size[i] <= LIMIT && 0 <= given[i] && given[i] <= LIMIT
+    requires 1 <= s &&
+        o.holds(s) &&
+        size.len == o.count.len &&
+        pull.len == size.len &&
+        given.len == size.len &&
+        0 <= gap &&
+        gap <= LIMIT
+    requires forall i in 0..size.len: 0 <= size[i] &&
+        size[i] <= LIMIT &&
+        0 <= given[i] &&
+        given[i] <= LIMIT
     ensures 0 <= result && result <= PLACES as i64 * 2 * LIMIT as i64
-    ensures o.parent[s] < PLACES && result == reached(o.kid[o.parent[s]], size, pull, given, gap, o.index[s])
+    ensures o.parent[s] < PLACES &&
+        result == reached(o.kid[o.parent[s]], size, pull, given, gap, o.index[s])
 {
     var sum: i64 = 0
     var at = s
@@ -77,18 +130,59 @@ pub fn offset(o: Order, size: [i32], pull: [i32], given: [i32], gap: i32, s: usi
     sum
 }
 
-pub ghost fn is_at(o: Order, styles: [Style], wide: bool, natural: [i32], given: [i32], s: usize, at: i64) -> bool {
-    1 <= s && o.holds(s) && o.parent[s] < PLACES && o.parent[s] < styles.len && natural.len <= styles.len && given.len == natural.len && {
-        let p = o.parent[s]
-        let edge = styles[p].padding as i64
-        at == edge + if is_line(styles[p], wide) { start(o.kid[p], styles, wide, natural, given, styles[p].gap, o.index[s]) } else { 0 }
-    }
+pub ghost fn is_at(
+    o: Order,
+    styles: [Style],
+    wide: bool,
+    natural: [i32],
+    given: [i32],
+    s: usize,
+    at: i64
+) -> bool {
+    1 <= s &&
+        o.holds(s) &&
+        o.parent[s] < PLACES &&
+        o.parent[s] < styles.len &&
+        natural.len <= styles.len &&
+        given.len == natural.len &&
+        {
+            let p = o.parent[s]
+            let edge = styles[p].padding as i64
+            at ==
+                edge + if is_line(styles[p], wide) {
+                    start(o.kid[p], styles, wide, natural, given, styles[p].gap, o.index[s])
+                } else {
+                    0
+                }
+        }
 }
 
-pub ghost fn that_is_at(o: Order, styles: [Style], wide: bool, size: [i32], pull: [i32], given: [i32], p: usize, s: usize, at: i64)
-    requires 1 <= s && o.holds(s) && size.len == o.count.len && pull.len == size.len && given.len == size.len && size.len <= styles.len && o.parent[s] == p && p < styles.len
+pub ghost fn that_is_at(
+    o: Order,
+    styles: [Style],
+    wide: bool,
+    size: [i32],
+    pull: [i32],
+    given: [i32],
+    p: usize,
+    s: usize,
+    at: i64
+)
+    requires 1 <= s &&
+        o.holds(s) &&
+        size.len == o.count.len &&
+        pull.len == size.len &&
+        given.len == size.len &&
+        size.len <= styles.len &&
+        o.parent[s] == p &&
+        p < styles.len
     requires forall k in 0..size.len: is_measured(o, styles, wide, size, pull, given, k)
-    requires at == styles[p].padding as i64 + if is_line(styles[p], wide) { reached(o.kid[p], size, pull, given, styles[p].gap, o.index[s]) } else { 0 }
+    requires at ==
+        styles[p].padding as i64 + if is_line(styles[p], wide) {
+            reached(o.kid[p], size, pull, given, styles[p].gap, o.index[s])
+        } else {
+            0
+        }
     ensures is_at(o, styles, wide, size, given, s, at)
 {
     assert p < o.count.len && o.index[s] < o.count[p] && o.count[p] <= PLACES

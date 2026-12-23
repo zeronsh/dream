@@ -1,4 +1,8 @@
-use rules.{LIMIT, PLACES, Span, Style, all_sizes, edges, final_size, greatest, handed_out, has_its_share, in_reach, is_highest, is_laid_out, is_line, is_stretched, lives, natural_size, pulled, span, together}
+use rules.{
+    LIMIT, PLACES, Span, Style, all_sizes, edges, final_size, greatest, handed_out, has_its_share,
+    in_reach, is_highest, is_laid_out, is_line, is_stretched, lives, natural_size, pulled, span,
+    together
+}
 
 pub ghost fn same_tree(
     a: [usize],
@@ -22,7 +26,16 @@ pub ghost fn same_tree(
                 a[s] == b[s] && identical(styles[s], others[s]) && count[s] == counts[s])
 }
 
-pub ghost fn it_lives_in_both(a: [usize], b: [usize], styles: [Style], others: [Style], count: [usize], counts: [usize], places: usize, s: usize)
+pub ghost fn it_lives_in_both(
+    a: [usize],
+    b: [usize],
+    styles: [Style],
+    others: [Style],
+    count: [usize],
+    counts: [usize],
+    places: usize,
+    s: usize
+)
     requires same_tree(a, b, styles, others, count, counts, places) && s < places && lives(a, s)
     ensures lives(b, s)
 {}
@@ -58,41 +71,121 @@ ghost fn a_kid_is_a_kid(
     assert b[i] == s implies s < i && lives(b, i)
 }
 
-ghost fn same_span(styles: [Style], others: [Style], wide: bool, s: usize) -> bool { s < styles.len && s < others.len && identical(span(styles[s], wide), span(others[s], wide)) }
+ghost fn same_span(styles: [Style], others: [Style], wide: bool, s: usize) -> bool {
+    s < styles.len && s < others.len && identical(span(styles[s], wide), span(others[s], wide))
+}
 
-ghost fn same_natural_size(a: [usize], b: [usize], styles: [Style], others: [Style], count: [usize], counts: [usize], wide: bool, x: [i32], z: [i32], s: usize)
-    requires same_tree(a, b, styles, others, count, counts, x.len) && z.len == x.len && s < x.len && lives(a, s) && count[s] <= PLACES
-    requires x[s] == natural_size(styles[s], wide, a, count[s], x, s) && z[s] == natural_size(others[s], wide, b, counts[s], z, s)
+ghost fn same_natural_size(
+    a: [usize],
+    b: [usize],
+    styles: [Style],
+    others: [Style],
+    count: [usize],
+    counts: [usize],
+    wide: bool,
+    x: [i32],
+    z: [i32],
+    s: usize
+)
+    requires same_tree(a, b, styles, others, count, counts, x.len) &&
+        z.len == x.len &&
+        s < x.len &&
+        lives(a, s) &&
+        count[s] <= PLACES
+    requires x[s] == natural_size(styles[s], wide, a, count[s], x, s) &&
+        z[s] == natural_size(others[s], wide, b, counts[s], z, s)
     requires forall i in s + 1..x.len: lives(a, i) implies x[i] == z[i]
     ensures x[s] == z[s]
 {
-    assert forall i in 0..x.len: (a[i] == s) == (b[i] == s) && (a[i] == s implies s < i && lives(a, i)) by a_kid_is_a_kid(a, b, styles, others, count, counts, x.len, s, i)
+    assert forall i in 0..x.len: (a[i] == s) == (b[i] == s) &&
+        (a[i] == s implies s < i && lives(a, i)) by a_kid_is_a_kid(
+            a,
+            b,
+            styles,
+            others,
+            count,
+            counts,
+            x.len,
+            s,
+            i
+        )
     same_kids(a, b, x, z, s, x.len)
     assert identical(styles[s], others[s]) && count[s] == counts[s]
 }
 
-ghost fn same_natural_sizes(a: [usize], b: [usize], styles: [Style], others: [Style], count: [usize], counts: [usize], wide: bool, x: [i32], z: [i32], given: [i32], gave: [i32], level: [i64], levels: [i64], from: usize)
-    requires is_laid_out(a, styles, count, wide, x, given, level) && is_laid_out(b, others, counts, wide, z, gave, levels) && z.len == x.len
+ghost fn same_natural_sizes(
+    a: [usize],
+    b: [usize],
+    styles: [Style],
+    others: [Style],
+    count: [usize],
+    counts: [usize],
+    wide: bool,
+    x: [i32],
+    z: [i32],
+    given: [i32],
+    gave: [i32],
+    level: [i64],
+    levels: [i64],
+    from: usize
+)
+    requires is_laid_out(a, styles, count, wide, x, given, level) &&
+        is_laid_out(b, others, counts, wide, z, gave, levels) &&
+        z.len == x.len
     requires same_tree(a, b, styles, others, count, counts, x.len) && from <= x.len
     ensures forall s in from..x.len: lives(a, s) implies x[s] == z[s]
 {
     if from < x.len {
-        same_natural_sizes(a, b, styles, others, count, counts, wide, x, z, given, gave, level, levels, from + 1)
-        if lives(a, from) { same_natural_size(a, b, styles, others, count, counts, wide, x, z, from) }
+        same_natural_sizes(
+            a,
+            b,
+            styles,
+            others,
+            count,
+            counts,
+            wide,
+            x,
+            z,
+            given,
+            gave,
+            level,
+            levels,
+            from + 1
+        )
+        if lives(a, from) {
+            same_natural_size(a, b, styles, others, count, counts, wide, x, z, from)
+        }
     }
 }
 
 ghost fn a_higher_level_gives_no_less(size: i32, one: Span, low: i64, high: i64)
     requires 0 <= size && size <= LIMIT && in_reach(low) && in_reach(high) && low <= high
-    ensures pulled(size, one.pull, one.least, one.most, low) <= pulled(size, one.pull, one.least, one.most, high)
+    ensures pulled(size, one.pull, one.least, one.most, low) <=
+        pulled(size, one.pull, one.least, one.most, high)
 {
     assert 0 <= (high - low) * one.pull as i64
     assert one.pull as i64 * low <= one.pull as i64 * high
 }
 
-ghost fn a_higher_level_hands_out_no_less(parent: [usize], styles: [Style], wide: bool, size: [i32], p: usize, low: i64, high: i64, boxes: usize)
-    requires boxes <= parent.len && boxes <= size.len && boxes <= styles.len && all_sizes(size) && in_reach(low) && in_reach(high) && low <= high
-    ensures handed_out(parent, styles, wide, size, p, low, boxes) <= handed_out(parent, styles, wide, size, p, high, boxes)
+ghost fn a_higher_level_hands_out_no_less(
+    parent: [usize],
+    styles: [Style],
+    wide: bool,
+    size: [i32],
+    p: usize,
+    low: i64,
+    high: i64,
+    boxes: usize
+)
+    requires boxes <= parent.len &&
+        boxes <= size.len &&
+        boxes <= styles.len &&
+        all_sizes(size) &&
+        in_reach(low) &&
+        in_reach(high) &&
+        low <= high
+    ensures handed_out(parent, styles, wide, size, p, low, boxes) <=
+        handed_out(parent, styles, wide, size, p, high, boxes)
 {
     if boxes > 0 {
         a_higher_level_hands_out_no_less(parent, styles, wide, size, p, low, high, boxes - 1)
@@ -100,14 +193,49 @@ ghost fn a_higher_level_hands_out_no_less(parent: [usize], styles: [Style], wide
     }
 }
 
-ghost fn is_the_same_kid(a: [usize], b: [usize], styles: [Style], others: [Style], wide: bool, x: [i32], z: [i32], p: usize, i: usize) -> bool {
-    i < a.len && i < b.len && i < x.len && i < z.len && (a[i] == p) == (b[i] == p) && (a[i] == p implies x[i] == z[i] && same_span(styles, others, wide, i))
+ghost fn is_the_same_kid(
+    a: [usize],
+    b: [usize],
+    styles: [Style],
+    others: [Style],
+    wide: bool,
+    x: [i32],
+    z: [i32],
+    p: usize,
+    i: usize
+) -> bool {
+    i < a.len &&
+        i < b.len &&
+        i < x.len &&
+        i < z.len &&
+        (a[i] == p) == (b[i] == p) &&
+        (a[i] == p implies x[i] == z[i] && same_span(styles, others, wide, i))
 }
 
-ghost fn the_same_is_handed_out(a: [usize], b: [usize], styles: [Style], others: [Style], wide: bool, x: [i32], z: [i32], p: usize, level: i64, boxes: usize)
-    requires boxes <= a.len && boxes <= b.len && boxes <= x.len && boxes <= z.len && boxes <= styles.len && boxes <= others.len && all_sizes(x) && all_sizes(z) && in_reach(level)
+ghost fn the_same_is_handed_out(
+    a: [usize],
+    b: [usize],
+    styles: [Style],
+    others: [Style],
+    wide: bool,
+    x: [i32],
+    z: [i32],
+    p: usize,
+    level: i64,
+    boxes: usize
+)
+    requires boxes <= a.len &&
+        boxes <= b.len &&
+        boxes <= x.len &&
+        boxes <= z.len &&
+        boxes <= styles.len &&
+        boxes <= others.len &&
+        all_sizes(x) &&
+        all_sizes(z) &&
+        in_reach(level)
     requires forall i in 0..boxes: is_the_same_kid(a, b, styles, others, wide, x, z, p, i)
-    ensures handed_out(a, styles, wide, x, p, level, boxes) == handed_out(b, others, wide, z, p, level, boxes)
+    ensures handed_out(a, styles, wide, x, p, level, boxes) ==
+        handed_out(b, others, wide, z, p, level, boxes)
 {
     if boxes > 0 {
         the_same_is_handed_out(a, b, styles, others, wide, x, z, p, level, boxes - 1)
@@ -115,10 +243,29 @@ ghost fn the_same_is_handed_out(a: [usize], b: [usize], styles: [Style], others:
     }
 }
 
-ghost fn not_below(a: [usize], b: [usize], styles: [Style], others: [Style], wide: bool, x: [i32], z: [i32], p: usize, room: i64, level: i64, other: i64)
-    requires x.len == z.len && x.len <= a.len && x.len <= b.len && x.len <= styles.len && x.len <= others.len && all_sizes(x) && all_sizes(z)
+ghost fn not_below(
+    a: [usize],
+    b: [usize],
+    styles: [Style],
+    others: [Style],
+    wide: bool,
+    x: [i32],
+    z: [i32],
+    p: usize,
+    room: i64,
+    level: i64,
+    other: i64
+)
+    requires x.len == z.len &&
+        x.len <= a.len &&
+        x.len <= b.len &&
+        x.len <= styles.len &&
+        x.len <= others.len &&
+        all_sizes(x) &&
+        all_sizes(z)
     requires forall i in 0..x.len: is_the_same_kid(a, b, styles, others, wide, x, z, p, i)
-    requires is_highest(a, styles, wide, x, p, room, level) && is_highest(b, others, wide, z, p, room, other)
+    requires is_highest(a, styles, wide, x, p, room, level) &&
+        is_highest(b, others, wide, z, p, room, other)
     ensures other <= level
 {
     if level < other {
@@ -127,56 +274,206 @@ ghost fn not_below(a: [usize], b: [usize], styles: [Style], others: [Style], wid
     }
 }
 
-ghost fn same_share(a: [usize], b: [usize], styles: [Style], others: [Style], count: [usize], counts: [usize], wide: bool, x: [i32], z: [i32], given: [i32], gave: [i32], level: [i64], levels: [i64], s: usize)
-    requires same_tree(a, b, styles, others, count, counts, x.len) && z.len == x.len && s < x.len && lives(a, s) && given.len == x.len && gave.len == x.len && all_sizes(x) && all_sizes(z)
+ghost fn same_share(
+    a: [usize],
+    b: [usize],
+    styles: [Style],
+    others: [Style],
+    count: [usize],
+    counts: [usize],
+    wide: bool,
+    x: [i32],
+    z: [i32],
+    given: [i32],
+    gave: [i32],
+    level: [i64],
+    levels: [i64],
+    s: usize
+)
+    requires same_tree(a, b, styles, others, count, counts, x.len) &&
+        z.len == x.len &&
+        s < x.len &&
+        lives(a, s) &&
+        given.len == x.len &&
+        gave.len == x.len &&
+        all_sizes(x) &&
+        all_sizes(z)
     requires forall i in 0..x.len: lives(a, i) implies x[i] == z[i]
-    requires a[s] < s && lives(a, a[s]) && final_size(styles, wide, x, given, a[s]) == final_size(others, wide, z, gave, a[s])
-    requires has_its_share(a, styles, count, wide, x, given, level, s) && has_its_share(b, others, counts, wide, z, gave, levels, s)
+    requires a[s] < s &&
+        lives(a, a[s]) &&
+        final_size(styles, wide, x, given, a[s]) == final_size(others, wide, z, gave, a[s])
+    requires has_its_share(a, styles, count, wide, x, given, level, s) &&
+        has_its_share(b, others, counts, wide, z, gave, levels, s)
     ensures given[s] == gave[s]
 {
     let p = a[s]
-    assert b[s] == p && identical(styles[s], others[s]) && identical(styles[p], others[p]) && count[p] == counts[p] && x[s] == z[s]
+    assert b[s] == p &&
+        identical(styles[s], others[s]) &&
+        identical(styles[p], others[p]) &&
+        count[p] == counts[p] &&
+        x[s] == z[s]
     let room = final_size(styles, wide, x, given, p) as i64 - edges(styles[p], wide, count[p])
     assert room == final_size(others, wide, z, gave, p) as i64 - edges(others[p], wide, counts[p])
     if is_line(styles[p], wide) {
-        assert is_highest(a, styles, wide, x, p, room, level[p]) && is_highest(b, others, wide, z, p, room, levels[p])
-        assert forall i in 0..x.len: is_the_same_kid(a, b, styles, others, wide, x, z, p, i) && is_the_same_kid(b, a, others, styles, wide, z, x, p, i) by a_kid_is_a_kid(a, b, styles, others, count, counts, x.len, p, i)
+        assert is_highest(a, styles, wide, x, p, room, level[p]) &&
+            is_highest(b, others, wide, z, p, room, levels[p])
+        assert forall i in 0..x.len: is_the_same_kid(a, b, styles, others, wide, x, z, p, i) &&
+            is_the_same_kid(b, a, others, styles, wide, z, x, p, i) by a_kid_is_a_kid(
+                a,
+                b,
+                styles,
+                others,
+                count,
+                counts,
+                x.len,
+                p,
+                i
+            )
         not_below(a, b, styles, others, wide, x, z, p, room, level[p], levels[p])
         not_below(b, a, others, styles, wide, z, x, p, room, levels[p], level[p])
         assert level[p] == levels[p]
     }
 }
 
-ghost fn who_lives_has_its_share(parent: [usize], styles: [Style], count: [usize], wide: bool, natural: [i32], given: [i32], level: [i64], s: usize)
-    requires is_laid_out(parent, styles, count, wide, natural, given, level) && s < natural.len && lives(parent, s) && is_stretched(styles, wide, s)
+ghost fn who_lives_has_its_share(
+    parent: [usize],
+    styles: [Style],
+    count: [usize],
+    wide: bool,
+    natural: [i32],
+    given: [i32],
+    level: [i64],
+    s: usize
+)
+    requires is_laid_out(parent, styles, count, wide, natural, given, level) &&
+        s < natural.len &&
+        lives(parent, s) &&
+        is_stretched(styles, wide, s)
     ensures has_its_share(parent, styles, count, wide, natural, given, level, s)
 {}
 
-ghost fn same_final_sizes(a: [usize], b: [usize], styles: [Style], others: [Style], count: [usize], counts: [usize], wide: bool, x: [i32], z: [i32], given: [i32], gave: [i32], level: [i64], levels: [i64], boxes: usize)
-    requires is_laid_out(a, styles, count, wide, x, given, level) && is_laid_out(b, others, counts, wide, z, gave, levels) && z.len == x.len
-    requires same_tree(a, b, styles, others, count, counts, x.len) && boxes <= x.len && forall i in 0..x.len: lives(a, i) implies x[i] == z[i]
-    ensures forall s in 0..boxes: lives(a, s) implies final_size(styles, wide, x, given, s) == final_size(others, wide, z, gave, s)
+ghost fn same_final_sizes(
+    a: [usize],
+    b: [usize],
+    styles: [Style],
+    others: [Style],
+    count: [usize],
+    counts: [usize],
+    wide: bool,
+    x: [i32],
+    z: [i32],
+    given: [i32],
+    gave: [i32],
+    level: [i64],
+    levels: [i64],
+    boxes: usize
+)
+    requires is_laid_out(a, styles, count, wide, x, given, level) &&
+        is_laid_out(b, others, counts, wide, z, gave, levels) &&
+        z.len == x.len
+    requires same_tree(a, b, styles, others, count, counts, x.len) &&
+        boxes <= x.len &&
+        forall i in 0..x.len: lives(a, i) implies x[i] == z[i]
+    ensures forall s in 0..boxes: lives(a, s) implies
+        final_size(styles, wide, x, given, s) == final_size(others, wide, z, gave, s)
 {
     if boxes > 0 {
         let s = boxes - 1
-        same_final_sizes(a, b, styles, others, count, counts, wide, x, z, given, gave, level, levels, s)
+        same_final_sizes(
+            a,
+            b,
+            styles,
+            others,
+            count,
+            counts,
+            wide,
+            x,
+            z,
+            given,
+            gave,
+            level,
+            levels,
+            s
+        )
         if lives(a, s) {
             assert lives(b, s) && identical(styles[s], others[s]) && x[s] == z[s]
             if is_stretched(styles, wide, s) {
                 assert a[s] < s && lives(a, a[s])
                 who_lives_has_its_share(a, styles, count, wide, x, given, level, s)
                 who_lives_has_its_share(b, others, counts, wide, z, gave, levels, s)
-                same_share(a, b, styles, others, count, counts, wide, x, z, given, gave, level, levels, s)
+                same_share(
+                    a,
+                    b,
+                    styles,
+                    others,
+                    count,
+                    counts,
+                    wide,
+                    x,
+                    z,
+                    given,
+                    gave,
+                    level,
+                    levels,
+                    s
+                )
             }
         }
     }
 }
 
-pub ghost fn there_is_one_layout(a: [usize], b: [usize], styles: [Style], others: [Style], count: [usize], counts: [usize], wide: bool, x: [i32], z: [i32], given: [i32], gave: [i32], level: [i64], levels: [i64])
-    requires is_laid_out(a, styles, count, wide, x, given, level) && is_laid_out(b, others, counts, wide, z, gave, levels) && z.len == x.len
+pub ghost fn there_is_one_layout(
+    a: [usize],
+    b: [usize],
+    styles: [Style],
+    others: [Style],
+    count: [usize],
+    counts: [usize],
+    wide: bool,
+    x: [i32],
+    z: [i32],
+    given: [i32],
+    gave: [i32],
+    level: [i64],
+    levels: [i64]
+)
+    requires is_laid_out(a, styles, count, wide, x, given, level) &&
+        is_laid_out(b, others, counts, wide, z, gave, levels) &&
+        z.len == x.len
     requires same_tree(a, b, styles, others, count, counts, x.len)
-    ensures forall s in 0..x.len: lives(a, s) implies final_size(styles, wide, x, given, s) == final_size(others, wide, z, gave, s)
+    ensures forall s in 0..x.len: lives(a, s) implies
+        final_size(styles, wide, x, given, s) == final_size(others, wide, z, gave, s)
 {
-    same_natural_sizes(a, b, styles, others, count, counts, wide, x, z, given, gave, level, levels, 0)
-    same_final_sizes(a, b, styles, others, count, counts, wide, x, z, given, gave, level, levels, x.len)
+    same_natural_sizes(
+        a,
+        b,
+        styles,
+        others,
+        count,
+        counts,
+        wide,
+        x,
+        z,
+        given,
+        gave,
+        level,
+        levels,
+        0
+    )
+    same_final_sizes(
+        a,
+        b,
+        styles,
+        others,
+        count,
+        counts,
+        wide,
+        x,
+        z,
+        given,
+        gave,
+        level,
+        levels,
+        x.len
+    )
 }

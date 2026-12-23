@@ -68,7 +68,9 @@ fn joined(all: i64, one: i64, gap: i32, along: bool) -> i64 {
     if !along { max(all, one) } else if all < 0 { one } else { all + gap as i64 + one }
 }
 
-fn stretched(size: i64, span: Span, level: i64) -> i64 { fitted(size + span.pull as i64 * level, span) }
+fn stretched(size: i64, span: Span, level: i64) -> i64 {
+    fitted(size + span.pull as i64 * level, span)
+}
 
 fn handed(p: Plain, size: Vec<i64>, wide: bool, up: usize, level: i64) -> i64 {
     var all: i64 = 0
@@ -101,11 +103,17 @@ fn grown(p: Plain, natural: Vec<i64>, wide: bool) -> Vec<i64>
         var kids: i64 = 0
         for s in p.line { if s != 0 && p.parent[s] == up { kids += 1 } }
         let along = is_line(style, wide)
-        let room = size[up] - 2 * style.padding as i64 - if along { max(kids - 1, 0) * style.gap as i64 } else { 0 }
+        let room = size[up] -
+            2 * style.padding as i64 -
+            if along { max(kids - 1, 0) * style.gap as i64 } else { 0 }
         let level = if along { highest(p, natural, wide, up, room) } else { 0 }
         for s in p.line {
             if s == 0 || p.parent[s] != up || span(p.styles[s], wide).pull == 0 { continue }
-            size[s] = if along { stretched(natural[s], span(p.styles[s], wide), level) } else { fitted(room, span(p.styles[s], wide)) }
+            size[s] = if along {
+                stretched(natural[s], span(p.styles[s], wide), level)
+            } else {
+                fitted(room, span(p.styles[s], wide))
+            }
         }
     }
     size

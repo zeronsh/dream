@@ -1,0 +1,55 @@
+import sys
+BIG=0x3fffffff
+class Box: pass
+def clamp(lo,v,hi): return max(lo,min(v,hi))
+def natural(b,d):
+    for k in b.kids: natural(k,d)
+    lo,hi,_=b.style[3*d:3*d+3]; pad,gap,row=b.style[6:]
+    s=[k.n[d] for k in b.kids]
+    line=bool(row)==(d==0)
+    b.n[d]=clamp(lo,2*pad+(sum(s)+gap*max(0,len(s)-1) if line else max(s,default=0)),hi)
+def final(b,d,v):
+    b.f[d]=v; pad,gap,row=b.style[6:]; line=bool(row)==(d==0)
+    room=v-2*pad-(gap*max(0,len(b.kids)-1) if line else 0)
+    sp=[(k.n[d],)+tuple(k.style[3*d:3*d+3]) for k in b.kids]
+    if line:
+        f=lambda t:[clamp(lo,n+p*t,hi) for n,lo,hi,p in sp]
+        t=-BIG
+        for bit in range(31,-1,-1):
+            if t+(1<<bit)<=BIG and sum(f(t+(1<<bit)))<=room: t+=1<<bit
+        out=f(t)
+    else: out=[clamp(lo,room,hi) if p else n for n,lo,hi,p in sp]
+    at=pad
+    for k,(n,lo,hi,p),o in zip(b.kids,sp,out):
+        k.at[d]=at; o=o if p else n
+        if line: at+=o+gap
+        final(k,d,o)
+def lay(b):
+    for d in 0,1: natural(b,d); final(b,d,b.n[d])
+    for k in every(b): k.w,k.h=k.f; k.x,k.y=k.at
+def new(style):
+    b=Box(); b.style=style; b.kids=[]; b.up=None; b.n=[0,0]; b.f=[0,0]; b.at=[0,0]; return b
+looks=boxes=0; at={}; seen=None
+def every(b):
+    yield b
+    for k in b.kids: yield from every(k)
+def close():
+    global seen
+    if seen is None: return
+    want={id(b):b for b in every(root)}
+    assert len(seen)==len(want),("count",len(seen),len(want))
+    for s,v in seen.items():
+        b=at[s]; assert id(b) in want and v==(b.w,b.h,b.x,b.y),(looks,s,v,(b.w,b.h,b.x,b.y))
+    seen=None
+for l in open(sys.argv[1]):
+    p=l.split(); n=list(map(int,p[1:]))
+    if p[0]=="box": seen[n[0]]=tuple(n[1:]); boxes+=1; continue
+    close()
+    if p[0]=="new": root=new(n); at={0:root}
+    elif p[0]=="add":
+        s,up,left=n[:3]; b=new(n[3:]); b.up=at[up]; k=at[up].kids
+        k.insert(0 if left==0 else k.index(at[left])+1,b); at[s]=b
+    elif p[0]=="remove": b=at[n[0]]; b.up.kids.remove(b)
+    elif p[0]=="style": at[n[0]].style=n[1:]
+    elif p[0]=="look": lay(root); looks+=1; seen={}
+close(); print(looks,"layouts,",boxes,"boxes agree")

@@ -20,7 +20,12 @@ pub fn rule_of(style: Style, wide: bool, kids: usize) -> Rule
     requires kids <= PLACES
 {
     let one = span(style, wide)
-    Rule { own: edges(style, wide, kids), least: one.least, most: one.most, along: is_line(style, wide) }
+    Rule {
+        own: edges(style, wide, kids),
+        least: one.least,
+        most: one.most,
+        along: is_line(style, wide)
+    }
 }
 
 pub fn held(content: i64, rule: Rule) -> i32

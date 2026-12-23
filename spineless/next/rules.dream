@@ -88,10 +88,21 @@ pub ghost fn greatest(parent: [usize], size: [i32], p: usize, boxes: usize) -> i
     }
 }
 
-pub ghost fn natural_size(style: Style, wide: bool, parent: [usize], kids: usize, size: [i32], s: usize) -> i32
+pub ghost fn natural_size(
+    style: Style,
+    wide: bool,
+    parent: [usize],
+    kids: usize,
+    size: [i32],
+    s: usize
+) -> i32
     requires size.len <= parent.len && kids <= PLACES
 {
-    let inside = if is_line(style, wide) { together(parent, size, s, size.len) } else { greatest(parent, size, s, size.len) }
+    let inside = if is_line(style, wide) {
+        together(parent, size, s, size.len)
+    } else {
+        greatest(parent, size, s, size.len)
+    }
     within(span(style, wide).least, span(style, wide).most, edges(style, wide, kids) + inside)
 }
 
@@ -103,29 +114,56 @@ pub fn pulled(size: i32, pull: i32, least: i32, most: i32, level: i64) -> i32
     max(least as i64, min(size as i64 + pull as i64 * level, most as i64)) as i32
 }
 
-pub ghost fn all_sizes(size: [i32]) -> bool { forall s in 0..size.len: 0 <= size[s] && size[s] <= LIMIT }
+pub ghost fn all_sizes(size: [i32]) -> bool {
+    forall s in 0..size.len: 0 <= size[s] && size[s] <= LIMIT
+}
 
 pub ghost fn in_reach(level: i64) -> bool { -(LIMIT as i64) <= level && level <= LIMIT as i64 }
 
-pub ghost fn handed_out(parent: [usize], styles: [Style], wide: bool, size: [i32], p: usize, level: i64, boxes: usize) -> i64
-    requires boxes <= parent.len && boxes <= size.len && boxes <= styles.len && all_sizes(size) && in_reach(level)
+pub ghost fn handed_out(
+    parent: [usize],
+    styles: [Style],
+    wide: bool,
+    size: [i32],
+    p: usize,
+    level: i64,
+    boxes: usize
+) -> i64
+    requires boxes <= parent.len &&
+        boxes <= size.len &&
+        boxes <= styles.len &&
+        all_sizes(size) &&
+        in_reach(level)
 {
     if boxes == 0 {
         0
     } else {
         let s = boxes - 1
         let one = span(styles[s], wide)
-        handed_out(parent, styles, wide, size, p, level, s) +
-            if parent[s] == p { pulled(size[s], one.pull, one.least, one.most, level) as i64 } else { 0 }
+        handed_out(parent, styles, wide, size, p, level, s) + if parent[s] == p {
+            pulled(size[s], one.pull, one.least, one.most, level) as i64
+        } else {
+            0
+        }
     }
 }
 
-pub ghost fn is_highest(parent: [usize], styles: [Style], wide: bool, size: [i32], p: usize, room: i64, level: i64) -> bool
+pub ghost fn is_highest(
+    parent: [usize],
+    styles: [Style],
+    wide: bool,
+    size: [i32],
+    p: usize,
+    room: i64,
+    level: i64
+) -> bool
     requires size.len <= parent.len && size.len <= styles.len && all_sizes(size)
 {
     in_reach(level) &&
-        (level == -(LIMIT as i64) || handed_out(parent, styles, wide, size, p, level, size.len) <= room) &&
-        (level == LIMIT as i64 || handed_out(parent, styles, wide, size, p, level + 1, size.len) > room)
+        (level == -(LIMIT as i64) ||
+            handed_out(parent, styles, wide, size, p, level, size.len) <= room) &&
+        (level == LIMIT as i64 ||
+            handed_out(parent, styles, wide, size, p, level + 1, size.len) > room)
 }
 
 pub ghost fn is_stretched(styles: [Style], wide: bool, s: usize) -> bool
@@ -140,16 +178,32 @@ pub ghost fn final_size(styles: [Style], wide: bool, natural: [i32], given: [i32
     if is_stretched(styles, wide, s) { given[s] } else { natural[s] }
 }
 
-pub ghost fn has_its_share(parent: [usize], styles: [Style], count: [usize], wide: bool, natural: [i32], given: [i32], level: [i64], s: usize) -> bool
-    requires natural.len <= parent.len && natural.len <= styles.len && natural.len <= count.len && given.len == natural.len && all_sizes(natural) && s < natural.len
+pub ghost fn has_its_share(
+    parent: [usize],
+    styles: [Style],
+    count: [usize],
+    wide: bool,
+    natural: [i32],
+    given: [i32],
+    level: [i64],
+    s: usize
+) -> bool
+    requires natural.len <= parent.len &&
+        natural.len <= styles.len &&
+        natural.len <= count.len &&
+        given.len == natural.len &&
+        all_sizes(natural) &&
+        s < natural.len
 {
     parent[s] < natural.len && parent[s] < level.len && {
         let p = parent[s]
         let one = span(styles[s], wide)
         count[p] <= PLACES && {
-            let room = final_size(styles, wide, natural, given, p) as i64 - edges(styles[p], wide, count[p])
+            let room = final_size(styles, wide, natural, given, p) as i64 -
+                edges(styles[p], wide, count[p])
             if is_line(styles[p], wide) {
-                is_highest(parent, styles, wide, natural, p, room, level[p]) && given[s] == pulled(natural[s], one.pull, one.least, one.most, level[p])
+                is_highest(parent, styles, wide, natural, p, room, level[p]) &&
+                    given[s] == pulled(natural[s], one.pull, one.least, one.most, level[p])
             } else {
                 given[s] == within(one.least, one.most, room)
             }
@@ -157,18 +211,40 @@ pub ghost fn has_its_share(parent: [usize], styles: [Style], count: [usize], wid
     }
 }
 
-pub ghost fn is_laid_out(parent: [usize], styles: [Style], count: [usize], wide: bool, natural: [i32], given: [i32], level: [i64]) -> bool {
-    natural.len <= parent.len && natural.len <= styles.len && natural.len <= count.len && given.len == natural.len && all_sizes(natural) &&
+pub ghost fn is_laid_out(
+    parent: [usize],
+    styles: [Style],
+    count: [usize],
+    wide: bool,
+    natural: [i32],
+    given: [i32],
+    level: [i64]
+) -> bool {
+    natural.len <= parent.len &&
+        natural.len <= styles.len &&
+        natural.len <= count.len &&
+        given.len == natural.len &&
+        all_sizes(natural) &&
         forall s in 0..natural.len: lives(parent, s) implies
-            count[s] <= PLACES && natural[s] == natural_size(styles[s], wide, parent, count[s], natural, s) &&
-                (is_stretched(styles, wide, s) implies has_its_share(parent, styles, count, wide, natural, given, level, s))
+            count[s] <= PLACES &&
+                natural[s] == natural_size(styles[s], wide, parent, count[s], natural, s) &&
+                (is_stretched(styles, wide, s) implies
+                    has_its_share(parent, styles, count, wide, natural, given, level, s))
 }
 
 pub ghost fn lives(parent: [usize], s: usize) -> bool {
     s == 0 || s < parent.len && parent[s] < s && lives(parent, parent[s])
 }
 
-pub ghost fn start(kids: [usize; 0x0800_0000], styles: [Style], wide: bool, natural: [i32], given: [i32], gap: i32, i: usize) -> i64
+pub ghost fn start(
+    kids: [usize; 0x0800_0000],
+    styles: [Style],
+    wide: bool,
+    natural: [i32],
+    given: [i32],
+    gap: i32,
+    i: usize
+) -> i64
     requires natural.len <= styles.len && given.len == natural.len
 {
     if i == 0 || i > PLACES {

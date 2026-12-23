@@ -6,19 +6,67 @@ use one_layout.{it_lives_in_both, same_tree, there_is_one_layout}
 
 ghost fn holds_the_same(a: Layout, b: Layout) -> bool {
     a.boxes.tree.first.len == b.boxes.tree.first.len &&
-        same_tree(a.boxes.order.parent, b.boxes.order.parent, a.styles, b.styles, a.boxes.order.count, b.boxes.order.count, a.boxes.tree.first.len)
+        same_tree(
+            a.boxes.order.parent,
+            b.boxes.order.parent,
+            a.styles,
+            b.styles,
+            a.boxes.order.count,
+            b.boxes.order.count,
+            a.boxes.tree.first.len
+        )
 }
 
 ghost fn equal_trees_look_equal(a: Layout, b: Layout)
-    requires holds_the_same(a, b) && a.is_right(true) && a.is_right(false) && b.is_right(true) && b.is_right(false)
-    ensures forall s in 0..a.boxes.tree.first.len: a.has(s) implies b.has(s) && a.width(s) == b.width(s) && a.height(s) == b.height(s)
+    requires holds_the_same(a, b) &&
+        a.is_right(true) &&
+        a.is_right(false) &&
+        b.is_right(true) &&
+        b.is_right(false)
+    ensures forall s in 0..a.boxes.tree.first.len: a.has(s) implies
+        b.has(s) && a.width(s) == b.width(s) && a.height(s) == b.height(s)
 {
-    there_is_one_layout(a.boxes.order.parent, b.boxes.order.parent, a.styles, b.styles, a.boxes.order.count, b.boxes.order.count, true,
-        a.x.side.size, b.x.side.size, a.x.share.given, b.x.share.given, a.x.share.level, b.x.share.level)
-    there_is_one_layout(a.boxes.order.parent, b.boxes.order.parent, a.styles, b.styles, a.boxes.order.count, b.boxes.order.count, false,
-        a.y.side.size, b.y.side.size, a.y.share.given, b.y.share.given, a.y.share.level, b.y.share.level)
-    assert forall s in 0..a.boxes.tree.first.len: a.has(s) implies lives(b.boxes.order.parent, s) by it_lives_in_both(
-        a.boxes.order.parent, b.boxes.order.parent, a.styles, b.styles, a.boxes.order.count, b.boxes.order.count, a.boxes.tree.first.len, s)
+    there_is_one_layout(
+        a.boxes.order.parent,
+        b.boxes.order.parent,
+        a.styles,
+        b.styles,
+        a.boxes.order.count,
+        b.boxes.order.count,
+        true,
+        a.x.side.size,
+        b.x.side.size,
+        a.x.share.given,
+        b.x.share.given,
+        a.x.share.level,
+        b.x.share.level
+    )
+    there_is_one_layout(
+        a.boxes.order.parent,
+        b.boxes.order.parent,
+        a.styles,
+        b.styles,
+        a.boxes.order.count,
+        b.boxes.order.count,
+        false,
+        a.y.side.size,
+        b.y.side.size,
+        a.y.share.given,
+        b.y.share.given,
+        a.y.share.level,
+        b.y.share.level
+    )
+    assert forall s in 0..a.boxes.tree.first.len: a.has(s) implies
+        lives(b.boxes.order.parent, s) by it_lives_in_both(
+            a.boxes.order.parent,
+            b.boxes.order.parent,
+            a.styles,
+            b.styles,
+            a.boxes.order.count,
+            b.boxes.order.count,
+            a.boxes.tree.first.len,
+            s
+        )
     assert forall s in 0..a.boxes.tree.first.len: a.has(s) implies a.width(s) == b.width(s)
     assert forall s in 0..a.boxes.tree.first.len: a.has(s) implies a.height(s) == b.height(s)
 }
@@ -57,7 +105,13 @@ fn without_the_head(mut page: Layout, head: usize, body: usize)
 
 fn with_a_head(mut page: Layout, head: usize, logo: usize, title: usize)
     needs Out, Alloc
-    requires page.has(head) && page.has(logo) && page.has(title) && head != 0 && logo != 0 && title != 0 && page.boxes.order.parent[head] == 0
+    requires page.has(head) &&
+        page.has(logo) &&
+        page.has(title) &&
+        head != 0 &&
+        logo != 0 &&
+        title != 0 &&
+        page.boxes.order.parent[head] == 0
 {
     let Some(body) = page.add(0, head, icon(300)) else { return }
     page.relayout()

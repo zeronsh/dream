@@ -23,11 +23,12 @@ fn some_size(mut d: Dice, n: usize) -> i32
 
 fn span(mut d: Dice) -> Span {
     let a = some_size(mut d, 100)
+    let pull = if d.below(2) == 0 { 0 } else { some_size(mut d, 4) }
     match d.below(4) {
-        0 => Span { least: a, most: a }
-        1 => Span { least: a, most: LIMIT }
-        2 => Span { least: a, most: a + 200 }
-        _ => Span { least: 0, most: LIMIT }
+        0 => Span { least: a, most: a, pull: pull }
+        1 => Span { least: a, most: LIMIT, pull: pull }
+        2 => Span { least: a, most: a + 200, pull: pull }
+        _ => Span { least: 0, most: LIMIT, pull: pull }
     }
 }
 
@@ -43,7 +44,7 @@ fn say(s: Style)
     needs Out
 {
     let way = if s.kids == Row { 1 } else { 0 }
-    Out.println(" {s.width.least} {s.width.most} {s.height.least} {s.height.most} {s.padding} {s.gap} {way}")
+    Out.println(" {s.width.least} {s.width.most} {s.width.pull} {s.height.least} {s.height.most} {s.height.pull} {s.padding} {s.gap} {way}")
 }
 
 ghost fn all_there(page: Layout, there: [usize]) -> bool { forall k in 0..there.len: page.has(there[k]) }

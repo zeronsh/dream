@@ -78,7 +78,9 @@ impl Marks for Word {
 
     fn size(self) -> usize { 64 }
     fn last(self) -> Option<usize> { if self.bits == 0 { None } else { Some(last_of(self.bits)) } }
-    fn first(self) -> Option<usize> { if self.bits == 0 { None } else { Some(first_of(self.bits)) } }
+    fn first(self) -> Option<usize> {
+        if self.bits == 0 { None } else { Some(first_of(self.bits)) }
+    }
     fn mark(mut self, i: usize) { self.bits |= 1 << i as u32 }
     fn clear(mut self, i: usize) { self.bits &= ~(1u64 << i as u32) }
     fn grow(mut self)

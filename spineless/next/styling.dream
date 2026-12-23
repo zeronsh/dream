@@ -1,58 +1,171 @@
 use axis.{Axis, all_but, dress, in_order, let_go}
 use blocks.{GONE, Rule, rule_of}
 use marks.Set
+use order.Order
 use rules.{ALL_GAPS, BLOCKS, LIMIT, PLACES, Style, edges, gaps, is_line, span}
 use tree.Tree
 use widening.one_axis
 
 pub ghost fn wears(rule: Rule, pull: i32, style: Style, wide: bool, kids: usize, s: usize) -> bool {
-    kids <= PLACES && identical(rule, rule_of(style, wide, kids)) && pull == if s < 8 { 0 } else { span(style, wide).pull }
+    kids <= PLACES &&
+        identical(rule, rule_of(style, wide, kids)) &&
+        pull == if s < 8 { 0 } else { span(style, wide).pull }
 }
 
-pub ghost fn is_held(parent: [usize], s: usize) -> bool { s == 0 || s < parent.len && parent[s] != usize.MAX }
-
-pub ghost fn is_dressed(parent: [usize], rules: [Rule], pull: [i32], bends: [bool], styles: [Style], count: [usize], wide: bool, s: usize) -> bool {
-    s < parent.len && s < rules.len && s < pull.len && s < bends.len && s < styles.len && s < count.len && if is_held(parent, s) {
-        wears(rules[s], pull[s], styles[s], wide, count[s], s) &&
-            (pull[s] != 0 && parent[s] < bends.len && is_held(parent, parent[s]) implies bends[parent[s]])
-    } else {
-        rules[s].most == 0 && pull[s] == 0 && !bends[s]
-    }
+pub ghost fn is_held(parent: [usize], s: usize) -> bool {
+    s == 0 || s < parent.len && parent[s] != usize.MAX
 }
 
-pub ghost fn all_dressed(parent: [usize], rules: [Rule], pull: [i32], bends: [bool], styles: [Style], count: [usize], wide: bool, places: usize) -> bool {
-    places <= bends.len && forall s in 0..places: is_dressed(parent, rules, pull, bends, styles, count, wide, s)
+pub ghost fn is_dressed(
+    parent: [usize],
+    rules: [Rule],
+    pull: [i32],
+    bends: [bool],
+    styles: [Style],
+    count: [usize],
+    wide: bool,
+    s: usize
+) -> bool {
+    s < parent.len &&
+        s < rules.len &&
+        s < pull.len &&
+        s < bends.len &&
+        s < styles.len &&
+        s < count.len &&
+        if is_held(parent, s) {
+            wears(rules[s], pull[s], styles[s], wide, count[s], s) &&
+                (pull[s] != 0 && parent[s] < bends.len && is_held(parent, parent[s]) implies
+                    bends[parent[s]])
+        } else {
+            rules[s].most == 0 && pull[s] == 0 && !bends[s]
+        }
 }
 
-ghost fn is_as_it_was(was: [usize], a: [Rule], b: [i32], c: [bool], d: [Style], e: [usize], parent: [usize], rules: [Rule], pull: [i32], bends: [bool], styles: [Style], count: [usize], s: usize) -> bool {
-    s < was.len && s < a.len && s < b.len && s < c.len && s < d.len && s < e.len &&
-        s < parent.len && s < rules.len && s < pull.len && s < bends.len && s < styles.len && s < count.len &&
-        parent[s] == was[s] && identical(rules[s], a[s]) && pull[s] == b[s] && (is_held(parent, s) implies identical(styles[s], d[s]) && count[s] == e[s]) &&
+pub ghost fn all_dressed(
+    parent: [usize],
+    rules: [Rule],
+    pull: [i32],
+    bends: [bool],
+    styles: [Style],
+    count: [usize],
+    wide: bool,
+    places: usize
+) -> bool {
+    places <= bends.len &&
+        forall s in 0..places: is_dressed(parent, rules, pull, bends, styles, count, wide, s)
+}
+
+ghost fn is_as_it_was(
+    was: [usize],
+    a: [Rule],
+    b: [i32],
+    c: [bool],
+    d: [Style],
+    e: [usize],
+    parent: [usize],
+    rules: [Rule],
+    pull: [i32],
+    bends: [bool],
+    styles: [Style],
+    count: [usize],
+    s: usize
+) -> bool {
+    s < was.len &&
+        s < a.len &&
+        s < b.len &&
+        s < c.len &&
+        s < d.len &&
+        s < e.len &&
+        s < parent.len &&
+        s < rules.len &&
+        s < pull.len &&
+        s < bends.len &&
+        s < styles.len &&
+        s < count.len &&
+        parent[s] == was[s] &&
+        identical(rules[s], a[s]) &&
+        pull[s] == b[s] &&
+        (is_held(parent, s) implies identical(styles[s], d[s]) && count[s] == e[s]) &&
         (is_held(parent, s) || bends[s] == c[s]) &&
-        (pull[s] != 0 && parent[s] < bends.len && is_held(parent, parent[s]) implies parent[s] < c.len && is_held(was, parent[s]) && (c[parent[s]] implies bends[parent[s]]))
+        (pull[s] != 0 && parent[s] < bends.len && is_held(parent, parent[s]) implies
+            parent[s] < c.len && is_held(was, parent[s]) && (c[parent[s]] implies bends[parent[s]]))
 }
 
-pub ghost fn it_stays_dressed(was: [usize], a: [Rule], b: [i32], c: [bool], d: [Style], e: [usize], parent: [usize], rules: [Rule], pull: [i32], bends: [bool], styles: [Style], count: [usize], wide: bool, s: usize)
-    requires is_dressed(was, a, b, c, d, e, wide, s) && is_as_it_was(was, a, b, c, d, e, parent, rules, pull, bends, styles, count, s)
+pub ghost fn it_stays_dressed(
+    was: [usize],
+    a: [Rule],
+    b: [i32],
+    c: [bool],
+    d: [Style],
+    e: [usize],
+    parent: [usize],
+    rules: [Rule],
+    pull: [i32],
+    bends: [bool],
+    styles: [Style],
+    count: [usize],
+    wide: bool,
+    s: usize
+)
+    requires is_dressed(was, a, b, c, d, e, wide, s) &&
+        is_as_it_was(was, a, b, c, d, e, parent, rules, pull, bends, styles, count, s)
     ensures is_dressed(parent, rules, pull, bends, styles, count, wide, s)
 {}
 
-pub ghost fn the_rest_stays_dressed(was: [usize], a: [Rule], b: [i32], c: [bool], d: [Style], e: [usize], parent: [usize], rules: [Rule], pull: [i32], bends: [bool], styles: [Style], count: [usize], wide: bool, places: usize, p: usize, s: usize)
+pub ghost fn the_rest_stays_dressed(
+    was: [usize],
+    a: [Rule],
+    b: [i32],
+    c: [bool],
+    d: [Style],
+    e: [usize],
+    parent: [usize],
+    rules: [Rule],
+    pull: [i32],
+    bends: [bool],
+    styles: [Style],
+    count: [usize],
+    wide: bool,
+    places: usize,
+    p: usize,
+    s: usize
+)
     requires all_dressed(was, a, b, c, d, e, wide, places) && places <= bends.len
-    requires forall i in 0..places: i != p && i != s implies is_as_it_was(was, a, b, c, d, e, parent, rules, pull, bends, styles, count, i)
+    requires forall i in 0..places: i != p && i != s implies
+        is_as_it_was(was, a, b, c, d, e, parent, rules, pull, bends, styles, count, i)
     requires p < places implies is_dressed(parent, rules, pull, bends, styles, count, wide, p)
     requires s < places implies is_dressed(parent, rules, pull, bends, styles, count, wide, s)
     ensures all_dressed(parent, rules, pull, bends, styles, count, wide, places)
 {
-    assert forall i in 0..places: i != p && i != s implies is_dressed(parent, rules, pull, bends, styles, count, wide, i) by it_stays_dressed(
-        was, a, b, c, d, e, parent, rules, pull, bends, styles, count, wide, i)
+    assert forall i in 0..places: i != p && i != s implies
+        is_dressed(parent, rules, pull, bends, styles, count, wide, i) by it_stays_dressed(
+            was,
+            a,
+            b,
+            c,
+            d,
+            e,
+            parent,
+            rules,
+            pull,
+            bends,
+            styles,
+            count,
+            wide,
+            i
+        )
 }
 
 pub ghost fn only_these(a: Axis<Set>, b: Axis<Set>, p: usize, s: usize, q: usize) -> bool {
-    a.side.rules.len == b.side.rules.len && a.share.pull.len == b.share.pull.len && a.share.bends.len == b.share.bends.len &&
-        a.side.rules.len == b.share.pull.len && a.side.rules.len == b.share.bends.len &&
-        (forall i in 0..a.side.rules.len: i != p && i != s implies identical(b.side.rules[i], a.side.rules[i]) && b.share.pull[i] == a.share.pull[i]) &&
-        forall i in 0..a.side.rules.len: i != s implies b.share.bends[i] == a.share.bends[i] || i == q && b.share.bends[i]
+    a.side.rules.len == b.side.rules.len &&
+        a.share.pull.len == b.share.pull.len &&
+        a.share.bends.len == b.share.bends.len &&
+        a.side.rules.len == b.share.pull.len &&
+        a.side.rules.len == b.share.bends.len &&
+        (forall i in 0..a.side.rules.len: i != p && i != s implies
+            identical(b.side.rules[i], a.side.rules[i]) && b.share.pull[i] == a.share.pull[i]) &&
+        forall i in 0..a.side.rules.len: i != s implies
+            b.share.bends[i] == a.share.bends[i] || i == q && b.share.bends[i]
 }
 
 fn with_gap(r: Rule, gap: i32) -> Rule
@@ -80,20 +193,38 @@ ghost fn one_more_gap(gap: i32, kids: usize)
 
 ghost fn one_more_edge(style: Style, wide: bool, kids: usize)
     requires 1 <= kids && kids < PLACES
-    ensures edges(style, wide, kids + 1) == edges(style, wide, kids) + if is_line(style, wide) { style.gap as i64 } else { 0 }
+    ensures edges(style, wide, kids + 1) ==
+        edges(style, wide, kids) + if is_line(style, wide) { style.gap as i64 } else { 0 }
 {
     one_more_gap(style.gap, kids)
 }
 
 pub fn gain_a_kid(mut a: Axis<Set>, t: Tree, p: usize, gap: i32, kids: usize)
-    requires in_order(a, t) && p < t.first.len && 0 <= gap && gap <= LIMIT && (p < 8 implies a.share.pull[p] == 0)
-    requires kids > 0 && a.side.rules[p].along implies a.side.rules[p].own + gap as i64 <= ALL_GAPS + LIMIT as i64
-    ensures in_order(a, t) && a.side.rules.len == t.first.len && a.share.pull.len == t.first.len && a.share.bends.len == t.first.len
+    requires in_order(a, t) &&
+        p < t.first.len &&
+        0 <= gap &&
+        gap <= LIMIT &&
+        (p < 8 implies a.share.pull[p] == 0)
+    requires kids > 0 && a.side.rules[p].along implies
+        a.side.rules[p].own + gap as i64 <= ALL_GAPS + LIMIT as i64
+    ensures in_order(a, t) &&
+        a.side.rules.len == t.first.len &&
+        a.share.pull.len == t.first.len &&
+        a.share.bends.len == t.first.len
     ensures all_but(p, a.side.rules, old(a).side.rules)
-    ensures forall i in 0..t.first.len: a.share.pull[i] == old(a).share.pull[i] && a.share.bends[i] == old(a).share.bends[i]
-    ensures identical(a.side.rules[p], if kids > 0 && old(a).side.rules[p].along { with_gap(old(a).side.rules[p], gap) } else { old(a).side.rules[p] })
-    ensures a.side.late.most() == old(a).side.late.most() && a.share.low.most() == old(a).share.low.most()
+    ensures forall i in 0..t.first.len: a.share.pull[i] == old(a).share.pull[i] &&
+        a.share.bends[i] == old(a).share.bends[i]
+    ensures identical(a.side.rules[p], if kids > 0 && old(a).side.rules[p].along {
+        with_gap(old(a).side.rules[p], gap)
+    } else {
+        old(a).side.rules[p]
+    })
+    ensures a.side.late.most() == old(a).side.late.most() &&
+        a.share.low.most() == old(a).share.low.most()
 {
+    assert a.side.rules.len == t.first.len &&
+        a.share.pull.len == t.first.len &&
+        a.share.bends.len == t.first.len
     if kids == 0 || !a.side.rules[p].along { return }
     let rule = with_gap(a.side.rules[p], gap)
     let pull = a.share.pull[p]
@@ -103,12 +234,24 @@ pub fn gain_a_kid(mut a: Axis<Set>, t: Tree, p: usize, gap: i32, kids: usize)
 pub fn lose_a_kid(mut a: Axis<Set>, t: Tree, p: usize, gap: i32, kids: usize)
     requires in_order(a, t) && p < t.first.len && 0 <= gap && (p < 8 implies a.share.pull[p] == 0)
     requires kids > 1 && a.side.rules[p].along implies gap as i64 <= a.side.rules[p].own
-    ensures in_order(a, t) && a.side.rules.len == t.first.len && a.share.pull.len == t.first.len && a.share.bends.len == t.first.len
+    ensures in_order(a, t) &&
+        a.side.rules.len == t.first.len &&
+        a.share.pull.len == t.first.len &&
+        a.share.bends.len == t.first.len
     ensures all_but(p, a.side.rules, old(a).side.rules)
-    ensures forall i in 0..t.first.len: a.share.pull[i] == old(a).share.pull[i] && a.share.bends[i] == old(a).share.bends[i]
-    ensures identical(a.side.rules[p], if kids > 1 && old(a).side.rules[p].along { without_gap(old(a).side.rules[p], gap) } else { old(a).side.rules[p] })
-    ensures a.side.late.most() == old(a).side.late.most() && a.share.low.most() == old(a).share.low.most()
+    ensures forall i in 0..t.first.len: a.share.pull[i] == old(a).share.pull[i] &&
+        a.share.bends[i] == old(a).share.bends[i]
+    ensures identical(a.side.rules[p], if kids > 1 && old(a).side.rules[p].along {
+        without_gap(old(a).side.rules[p], gap)
+    } else {
+        old(a).side.rules[p]
+    })
+    ensures a.side.late.most() == old(a).side.late.most() &&
+        a.share.low.most() == old(a).share.low.most()
 {
+    assert a.side.rules.len == t.first.len &&
+        a.share.pull.len == t.first.len &&
+        a.share.bends.len == t.first.len
     if kids <= 1 || !a.side.rules[p].along { return }
     let rule = without_gap(a.side.rules[p], gap)
     let pull = a.share.pull[p]
@@ -117,7 +260,9 @@ pub fn lose_a_kid(mut a: Axis<Set>, t: Tree, p: usize, gap: i32, kids: usize)
 
 pub ghost fn can_gain(rule: Rule, gap: i32, style: Style, wide: bool, kids: usize) -> bool {
     kids < PLACES && if kids > 0 && rule.along {
-        0 <= gap && rule.own + gap as i64 <= ALL_GAPS + LIMIT as i64 && identical(with_gap(rule, gap), rule_of(style, wide, kids + 1))
+        0 <= gap &&
+            rule.own + gap as i64 <= ALL_GAPS + LIMIT as i64 &&
+            identical(with_gap(rule, gap), rule_of(style, wide, kids + 1))
     } else {
         identical(rule, rule_of(style, wide, kids + 1))
     }
@@ -133,7 +278,9 @@ pub ghost fn a_gap_fits(rule: Rule, style: Style, wide: bool, kids: usize)
 
 pub ghost fn can_lose(rule: Rule, gap: i32, style: Style, wide: bool, kids: usize) -> bool {
     1 <= kids && kids <= PLACES && if kids > 1 && rule.along {
-        0 <= gap && gap as i64 <= rule.own && identical(without_gap(rule, gap), rule_of(style, wide, kids - 1))
+        0 <= gap &&
+            gap as i64 <= rule.own &&
+            identical(without_gap(rule, gap), rule_of(style, wide, kids - 1))
     } else {
         identical(rule, rule_of(style, wide, kids - 1))
     }
@@ -149,9 +296,12 @@ pub ghost fn a_gap_is_there(rule: Rule, style: Style, wide: bool, kids: usize)
 pub fn put_on(mut a: Axis<Set>, t: Tree, s: usize, style: Style, wide: bool, kids: usize)
     requires in_order(a, t) && s < t.first.len && kids <= PLACES
     ensures in_order(a, t) && wears(a.side.rules[s], a.share.pull[s], style, wide, kids, s)
-    ensures only_these(old(a), a, s, s, t.owner[s / 8]) && (old(a).share.bends[s] implies a.share.bends[s])
-    ensures a.share.pull[s] != 0 && a.share.pull[s] != old(a).share.pull[s] implies a.share.bends[t.owner[s / 8]]
-    ensures a.side.late.most() == old(a).side.late.most() && a.share.low.most() == old(a).share.low.most()
+    ensures only_these(old(a), a, s, s, t.owner[s / 8]) &&
+        (old(a).share.bends[s] implies a.share.bends[s])
+    ensures a.share.pull[s] != 0 && a.share.pull[s] != old(a).share.pull[s] implies
+        a.share.bends[t.owner[s / 8]]
+    ensures a.side.late.most() == old(a).side.late.most() &&
+        a.share.low.most() == old(a).share.low.most()
 {
     dress(mut a, t, s, rule_of(style, wide, kids), if s < 8 { 0 } else { span(style, wide).pull })
 }
@@ -159,9 +309,14 @@ pub fn put_on(mut a: Axis<Set>, t: Tree, s: usize, style: Style, wide: bool, kid
 pub fn a_first_box(t: Tree, style: Style, wide: bool) -> Axis<Set>
     needs Alloc
     requires t.owner.len == 1 && forall s in 0..t.first.len: t.first[s] == 0
-    ensures in_order(result, t) && result.side.rules.len == 8 && result.share.pull.len == 8 && result.share.bends.len == 8
+    ensures in_order(result, t) &&
+        result.side.rules.len == 8 &&
+        result.share.pull.len == 8 &&
+        result.share.bends.len == 8
     ensures wears(result.side.rules[0], result.share.pull[0], style, wide, 0, 0)
-    ensures forall s in 1..8: result.side.rules[s].most == 0 && result.share.pull[s] == 0 && !result.share.bends[s]
+    ensures forall s in 1..8: result.side.rules[s].most == 0 &&
+        result.share.pull[s] == 0 &&
+        !result.share.bends[s]
     ensures result.side.late.most() >= BLOCKS && result.share.low.most() >= BLOCKS
 {
     var a = one_axis<Set>(t)
@@ -176,110 +331,323 @@ pub fn take_off(mut a: Axis<Set>, t: Tree, s: usize)
     requires in_order(a, t) && s < t.first.len
     ensures in_order(a, t) && a.side.rules[s].most == 0 && a.share.pull[s] == 0 && !a.share.bends[s]
     ensures only_these(old(a), a, s, s, usize.MAX)
-    ensures a.side.late.most() == old(a).side.late.most() && a.share.low.most() == old(a).share.low.most()
+    ensures a.side.late.most() == old(a).side.late.most() &&
+        a.share.low.most() == old(a).share.low.most()
 {
     let_go(mut a, t, s)
     dress(mut a, t, s, GONE, 0)
 }
 
-pub ghost fn is_worn(a: Axis<Set>, parent: [usize], styles: [Style], count: [usize], wide: bool, places: usize) -> bool {
-    all_dressed(parent, a.side.rules, a.share.pull, a.share.bends, styles, count, wide, places)
+pub ghost fn is_worn(a: Axis<Set>, o: Order, styles: [Style], wide: bool) -> bool {
+    all_dressed(
+        o.parent,
+        a.side.rules,
+        a.share.pull,
+        a.share.bends,
+        styles,
+        o.count,
+        wide,
+        o.count.len
+    )
 }
 
-pub ghost fn is_untouched(a: Axis<Set>, b: Axis<Set>, was: [usize], parent: [usize], old_styles: [Style], styles: [Style], counts: [usize], count: [usize], s: usize) -> bool {
-    is_as_it_was(was, a.side.rules, a.share.pull, a.share.bends, old_styles, counts, parent, b.side.rules, b.share.pull, b.share.bends, styles, count, s)
+pub ghost fn is_worn_by(a: Axis<Set>, o: Order, styles: [Style], wide: bool, s: usize) -> bool {
+    is_dressed(o.parent, a.side.rules, a.share.pull, a.share.bends, styles, o.count, wide, s)
 }
 
-pub ghost fn is_worn_by(a: Axis<Set>, parent: [usize], styles: [Style], count: [usize], wide: bool, s: usize) -> bool {
-    is_dressed(parent, a.side.rules, a.share.pull, a.share.bends, styles, count, wide, s)
+pub ghost fn is_untouched(
+    a: Axis<Set>,
+    b: Axis<Set>,
+    was: Order,
+    now: Order,
+    old_styles: [Style],
+    styles: [Style],
+    s: usize
+) -> bool {
+    is_as_it_was(
+        was.parent,
+        a.side.rules,
+        a.share.pull,
+        a.share.bends,
+        old_styles,
+        was.count,
+        now.parent,
+        b.side.rules,
+        b.share.pull,
+        b.share.bends,
+        styles,
+        now.count,
+        s
+    )
 }
 
-ghost fn it_is_untouched(a: Axis<Set>, b: Axis<Set>, was: [usize], parent: [usize], old_styles: [Style], styles: [Style], counts: [usize], count: [usize], places: usize, p: usize, s: usize, q: usize, i: usize)
-    requires only_these(a, b, p, s, q) && a.side.rules.len == places && places <= was.len && places <= parent.len
-    requires places <= old_styles.len && places <= styles.len && places <= counts.len && places <= count.len
-    requires i < places && i != p && i != s && parent[i] == was[i] && identical(styles[i], old_styles[i]) && (is_held(parent, i) implies count[i] == counts[i])
-    requires (q < places implies is_held(parent, q)) && (parent[i] < places && parent[i] != s implies parent[parent[i]] == was[parent[i]])
-    requires parent[i] == s && is_held(parent, s) implies is_held(was, s) && s < places && (a.share.bends[s] implies b.share.bends[s])
-    ensures is_untouched(a, b, was, parent, old_styles, styles, counts, count, i)
+ghost fn it_is_untouched(
+    a: Axis<Set>,
+    b: Axis<Set>,
+    was: Order,
+    now: Order,
+    old_styles: [Style],
+    styles: [Style],
+    p: usize,
+    s: usize,
+    q: usize,
+    i: usize
+)
+    requires only_these(a, b, p, s, q) &&
+        a.side.rules.len == was.count.len &&
+        now.count.len == was.count.len &&
+        was.count.len <= old_styles.len &&
+        was.count.len <= styles.len
+    requires i < was.count.len &&
+        i != p &&
+        i != s &&
+        now.parent[i] == was.parent[i] &&
+        identical(styles[i], old_styles[i]) &&
+        (is_held(now.parent, i) implies now.count[i] == was.count[i])
+    requires (q < now.count.len implies is_held(now.parent, q)) &&
+        (now.parent[i] < now.count.len && now.parent[i] != s implies
+            now.parent[now.parent[i]] == was.parent[now.parent[i]])
+    requires now.parent[i] == s && is_held(now.parent, s) implies
+        is_held(was.parent, s) && s < was.count.len && (a.share.bends[s] implies b.share.bends[s])
+    ensures is_untouched(a, b, was, now, old_styles, styles, i)
 {}
 
-pub ghost fn it_is_worn_anew(a: Axis<Set>, b: Axis<Set>, was: [usize], parent: [usize], old_styles: [Style], styles: [Style], counts: [usize], count: [usize], wide: bool, p: usize, s: usize, q: usize, i: usize)
-    requires is_worn_by(a, was, old_styles, counts, wide, i) && only_these(a, b, p, s, q)
-    requires i < parent.len && i < styles.len && i < count.len && is_held(was, i) && is_held(parent, i) && parent[i] == was[i]
-    requires wears(b.side.rules[i], b.share.pull[i], styles[i], wide, count[i], i)
-    requires b.share.pull[i] != 0 && b.share.pull[i] != a.share.pull[i] && parent[i] < b.share.bends.len implies b.share.bends[parent[i]]
-    requires parent[i] < b.share.bends.len && is_held(parent, parent[i]) implies parent[i] != s && is_held(was, parent[i])
-    ensures is_worn_by(b, parent, styles, count, wide, i)
+pub ghost fn it_is_worn_anew(
+    a: Axis<Set>,
+    b: Axis<Set>,
+    was: Order,
+    now: Order,
+    old_styles: [Style],
+    styles: [Style],
+    wide: bool,
+    p: usize,
+    s: usize,
+    q: usize,
+    i: usize
+)
+    requires is_worn_by(a, was, old_styles, wide, i) && only_these(a, b, p, s, q)
+    requires i < now.count.len &&
+        i < styles.len &&
+        is_held(was.parent, i) &&
+        is_held(now.parent, i) &&
+        now.parent[i] == was.parent[i]
+    requires wears(b.side.rules[i], b.share.pull[i], styles[i], wide, now.count[i], i)
+    requires b.share.pull[i] != 0 &&
+        b.share.pull[i] != a.share.pull[i] &&
+        now.parent[i] < b.share.bends.len implies b.share.bends[now.parent[i]]
+    requires now.parent[i] < b.share.bends.len && is_held(now.parent, now.parent[i]) implies
+        now.parent[i] != s && is_held(was.parent, now.parent[i])
+    ensures is_worn_by(b, now, styles, wide, i)
 {
-    if parent[i] < b.share.bends.len && is_held(parent, parent[i]) && a.share.bends[parent[i]] { assert b.share.bends[parent[i]] }
+    if now.parent[i] < b.share.bends.len &&
+        is_held(now.parent, now.parent[i]) &&
+        a.share.bends[now.parent[i]]
+    {
+        assert b.share.bends[now.parent[i]]
+    }
 }
 
-pub ghost fn it_is_worn_first(b: Axis<Set>, parent: [usize], styles: [Style], count: [usize], wide: bool, s: usize)
-    requires s < parent.len && s < styles.len && s < count.len && s < b.side.rules.len && s < b.share.pull.len && s < b.share.bends.len && is_held(parent, s)
-    requires wears(b.side.rules[s], b.share.pull[s], styles[s], wide, count[s], s) && (b.share.pull[s] != 0 && parent[s] < b.share.bends.len implies b.share.bends[parent[s]])
-    ensures is_worn_by(b, parent, styles, count, wide, s)
+pub ghost fn it_is_worn_first(a: Axis<Set>, o: Order, styles: [Style], wide: bool, s: usize)
+    requires s < o.count.len &&
+        s < styles.len &&
+        s < a.side.rules.len &&
+        s < a.share.pull.len &&
+        s < a.share.bends.len &&
+        is_held(o.parent, s)
+    requires wears(a.side.rules[s], a.share.pull[s], styles[s], wide, o.count[s], s) &&
+        (a.share.pull[s] != 0 && o.parent[s] < a.share.bends.len implies a.share.bends[o.parent[s]])
+    ensures is_worn_by(a, o, styles, wide, s)
 {}
 
-pub ghost fn it_is_taken_off(b: Axis<Set>, parent: [usize], styles: [Style], count: [usize], wide: bool, s: usize)
-    requires s < parent.len && s < styles.len && s < count.len && s < b.side.rules.len && s < b.share.pull.len && s < b.share.bends.len && !is_held(parent, s)
-    requires b.side.rules[s].most == 0 && b.share.pull[s] == 0 && !b.share.bends[s]
-    ensures is_worn_by(b, parent, styles, count, wide, s)
+pub ghost fn it_is_taken_off(a: Axis<Set>, o: Order, styles: [Style], wide: bool, s: usize)
+    requires s < o.count.len &&
+        s < styles.len &&
+        s < a.side.rules.len &&
+        s < a.share.pull.len &&
+        s < a.share.bends.len &&
+        !is_held(o.parent, s)
+    requires a.side.rules[s].most == 0 && a.share.pull[s] == 0 && !a.share.bends[s]
+    ensures is_worn_by(a, o, styles, wide, s)
 {}
 
-pub ghost fn an_edit_keeps_it_worn(a: Axis<Set>, b: Axis<Set>, was: [usize], parent: [usize], old_styles: [Style], styles: [Style], counts: [usize], count: [usize], wide: bool, places: usize, p: usize, s: usize, q: usize)
-    requires is_worn(a, was, old_styles, counts, wide, places) && only_these(a, b, p, s, q) && a.side.rules.len == places && places <= was.len && places <= parent.len
-    requires places <= old_styles.len && places <= styles.len && places <= counts.len && places <= count.len && p < places && s < places
-    requires forall i in 0..places: i != s implies parent[i] == was[i] && identical(styles[i], old_styles[i])
-    requires forall i in 0..places: i != p && i != s && is_held(parent, i) implies count[i] == counts[i]
-    requires q < places implies is_held(parent, q)
-    requires (forall i in 0..places: parent[i] != s) || !is_held(parent, s) || is_held(was, s) && (a.share.bends[s] implies b.share.bends[s])
-    requires is_worn_by(b, parent, styles, count, wide, p) && is_worn_by(b, parent, styles, count, wide, s)
-    ensures is_worn(b, parent, styles, count, wide, places)
+pub ghost fn an_edit_keeps_it_worn(
+    a: Axis<Set>,
+    b: Axis<Set>,
+    was: Order,
+    now: Order,
+    old_styles: [Style],
+    styles: [Style],
+    wide: bool,
+    p: usize,
+    s: usize,
+    q: usize
+)
+    requires is_worn(a, was, old_styles, wide) &&
+        only_these(a, b, p, s, q) &&
+        a.side.rules.len == was.count.len &&
+        now.count.len == was.count.len
+    requires was.count.len <= old_styles.len &&
+        was.count.len <= styles.len &&
+        p < was.count.len &&
+        s < was.count.len
+    requires forall i in 0..was.count.len: i != s implies
+        now.parent[i] == was.parent[i] && identical(styles[i], old_styles[i])
+    requires forall i in 0..was.count.len: i != p && i != s && is_held(now.parent, i) implies
+        now.count[i] == was.count[i]
+    requires q < now.count.len implies is_held(now.parent, q)
+    requires (forall i in 0..was.count.len: now.parent[i] != s) ||
+        !is_held(now.parent, s) ||
+        is_held(was.parent, s) && (a.share.bends[s] implies b.share.bends[s])
+    requires is_worn_by(b, now, styles, wide, p) && is_worn_by(b, now, styles, wide, s)
+    ensures is_worn(b, now, styles, wide)
 {
-    assert forall i in 0..places: i != p && i != s implies is_untouched(a, b, was, parent, old_styles, styles, counts, count, i) by it_is_untouched(
-        a, b, was, parent, old_styles, styles, counts, count, places, p, s, q, i)
-    it_is_still_worn(a, b, was, parent, old_styles, styles, counts, count, wide, places, p, s)
+    assert forall i in 0..was.count.len: i != p && i != s implies
+        is_untouched(a, b, was, now, old_styles, styles, i) by it_is_untouched(
+            a,
+            b,
+            was,
+            now,
+            old_styles,
+            styles,
+            p,
+            s,
+            q,
+            i
+        )
+    the_rest_stays_dressed(
+        was.parent,
+        a.side.rules,
+        a.share.pull,
+        a.share.bends,
+        old_styles,
+        was.count,
+        now.parent,
+        b.side.rules,
+        b.share.pull,
+        b.share.bends,
+        styles,
+        now.count,
+        wide,
+        was.count.len,
+        p,
+        s
+    )
 }
 
-pub ghost fn it_is_still_worn(a: Axis<Set>, b: Axis<Set>, was: [usize], parent: [usize], old_styles: [Style], styles: [Style], counts: [usize], count: [usize], wide: bool, places: usize, p: usize, s: usize)
-    requires is_worn(a, was, old_styles, counts, wide, places) && places <= b.share.bends.len
-    requires forall i in 0..places: i != p && i != s implies is_untouched(a, b, was, parent, old_styles, styles, counts, count, i)
-    requires p < places implies is_worn_by(b, parent, styles, count, wide, p)
-    requires s < places implies is_worn_by(b, parent, styles, count, wide, s)
-    ensures is_worn(b, parent, styles, count, wide, places)
+ghost fn it_stays_worn(
+    a: Axis<Set>,
+    b: Axis<Set>,
+    was: Order,
+    now: Order,
+    styles: [Style],
+    wide: bool,
+    i: usize
+)
+    requires is_worn_by(a, was, styles, wide, i) && is_untouched(a, b, was, now, styles, styles, i)
+    ensures is_worn_by(b, now, styles, wide, i)
+{}
+
+pub ghost fn a_wider_one_is_worn(
+    a: Axis<Set>,
+    b: Axis<Set>,
+    was: Order,
+    now: Order,
+    styles: [Style],
+    wide: bool
+)
+    requires is_worn(a, was, styles, wide) &&
+        was.count.len <= now.count.len &&
+        now.count.len <= b.share.bends.len
+    requires forall i in 0..was.count.len: is_untouched(a, b, was, now, styles, styles, i)
+    requires forall i in was.count.len..now.count.len: is_worn_by(b, now, styles, wide, i)
+    ensures is_worn(b, now, styles, wide)
 {
-    the_rest_stays_dressed(was, a.side.rules, a.share.pull, a.share.bends, old_styles, counts, parent, b.side.rules, b.share.pull, b.share.bends, styles, count, wide, places, p, s)
+    assert forall i in 0..was.count.len: is_worn_by(b, now, styles, wide, i) by it_stays_worn(
+        a,
+        b,
+        was,
+        now,
+        styles,
+        wide,
+        i
+    )
 }
 
-pub fn take_a_kid(mut a: Axis<Set>, t: Tree, p: usize, s: usize, gap: i32, kids: usize, style: Style, wide: bool)
-    requires in_order(a, t) && p < t.first.len && s < t.first.len && p != s && t.owner[s / 8] == p && 0 <= gap && gap <= LIMIT && (p < 8 implies a.share.pull[p] == 0)
-    requires kids > 0 && a.side.rules[p].along implies a.side.rules[p].own + gap as i64 <= ALL_GAPS + LIMIT as i64
+pub fn take_a_kid(
+    mut a: Axis<Set>,
+    t: Tree,
+    p: usize,
+    s: usize,
+    gap: i32,
+    kids: usize,
+    style: Style,
+    wide: bool
+)
+    requires in_order(a, t) &&
+        p < t.first.len &&
+        s < t.first.len &&
+        p != s &&
+        t.owner[s / 8] == p &&
+        0 <= gap &&
+        gap <= LIMIT &&
+        (p < 8 implies a.share.pull[p] == 0)
+    requires kids > 0 && a.side.rules[p].along implies
+        a.side.rules[p].own + gap as i64 <= ALL_GAPS + LIMIT as i64
     ensures in_order(a, t) && only_these(old(a), a, p, s, p) && a.side.rules.len == t.first.len
-    ensures wears(a.side.rules[s], a.share.pull[s], style, wide, 0, s) && (a.share.pull[s] != 0 && old(a).share.pull[s] == 0 implies a.share.bends[p])
-    ensures identical(a.side.rules[p], if kids > 0 && old(a).side.rules[p].along { with_gap(old(a).side.rules[p], gap) } else { old(a).side.rules[p] })
-    ensures a.share.pull[p] == old(a).share.pull[p] && (old(a).share.bends[p] implies a.share.bends[p])
-    ensures a.side.late.most() == old(a).side.late.most() && a.share.low.most() == old(a).share.low.most()
+    ensures wears(a.side.rules[s], a.share.pull[s], style, wide, 0, s) &&
+        (a.share.pull[s] != 0 && old(a).share.pull[s] == 0 implies a.share.bends[p])
+    ensures identical(a.side.rules[p], if kids > 0 && old(a).side.rules[p].along {
+        with_gap(old(a).side.rules[p], gap)
+    } else {
+        old(a).side.rules[p]
+    })
+    ensures a.share.pull[p] == old(a).share.pull[p] &&
+        (old(a).share.bends[p] implies a.share.bends[p])
+    ensures a.side.late.most() == old(a).side.late.most() &&
+        a.share.low.most() == old(a).share.low.most()
 {
     gain_a_kid(mut a, t, p, gap, kids)
     put_on(mut a, t, s, style, wide, 0)
 }
 
 pub fn drop_a_kid(mut a: Axis<Set>, t: Tree, p: usize, s: usize, gap: i32, kids: usize)
-    requires in_order(a, t) && p < t.first.len && s < t.first.len && p != s && 0 <= gap && (p < 8 implies a.share.pull[p] == 0)
+    requires in_order(a, t) &&
+        p < t.first.len &&
+        s < t.first.len &&
+        p != s &&
+        0 <= gap &&
+        (p < 8 implies a.share.pull[p] == 0)
     requires kids > 1 && a.side.rules[p].along implies gap as i64 <= a.side.rules[p].own
-    ensures in_order(a, t) && only_these(old(a), a, p, s, usize.MAX) && a.side.rules.len == t.first.len
+    ensures in_order(a, t) &&
+        only_these(old(a), a, p, s, usize.MAX) &&
+        a.side.rules.len == t.first.len
     ensures a.side.rules[s].most == 0 && a.share.pull[s] == 0 && !a.share.bends[s]
-    ensures identical(a.side.rules[p], if kids > 1 && old(a).side.rules[p].along { without_gap(old(a).side.rules[p], gap) } else { old(a).side.rules[p] })
+    ensures identical(a.side.rules[p], if kids > 1 && old(a).side.rules[p].along {
+        without_gap(old(a).side.rules[p], gap)
+    } else {
+        old(a).side.rules[p]
+    })
     ensures a.share.pull[p] == old(a).share.pull[p] && a.share.bends[p] == old(a).share.bends[p]
-    ensures a.side.late.most() == old(a).side.late.most() && a.share.low.most() == old(a).share.low.most()
+    ensures a.side.late.most() == old(a).side.late.most() &&
+        a.share.low.most() == old(a).share.low.most()
 {
     lose_a_kid(mut a, t, p, gap, kids)
     take_off(mut a, t, s)
 }
 
-pub ghost fn both_are_worn(a: Rule, b: Rule, pull: i32, pulls: i32, style: Style, kids: usize, s: usize)
+pub ghost fn both_are_worn(
+    a: Rule,
+    b: Rule,
+    pull: i32,
+    pulls: i32,
+    style: Style,
+    kids: usize,
+    s: usize
+)
     requires wears(a, pull, style, true, kids, s) && wears(b, pulls, style, false, kids, s)
-    ensures a.along == (style.kids == Row) && min(a.own, b.own) == 2 * style.padding as i64 && b.along == (style.kids != Row)
+    ensures a.along == (style.kids == Row) &&
+        min(a.own, b.own) == 2 * style.padding as i64 &&
+        b.along == (style.kids != Row)
 {
     assert 0 <= gaps(style.gap, kids)
 }

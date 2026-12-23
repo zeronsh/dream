@@ -1,8 +1,11 @@
 use blocks.{Rule, laid_out}
 use marks.Marks
 use rules.PULL
-use share.{Share, fitting, is_fine, is_fine_or_late, is_same_kid, same_kids_same_share, share, shared, who_was_not_told_is_fine}
-use side.{Side, lists_only, ready, restyle, settle}
+use share.{
+    Share, fitting, is_fine, is_fine_or_late, is_passed_on, is_same_kid, same_kids_same_share,
+    share, shared, who_was_not_told_is_fine
+}
+use side.{Side, how_many, lists_only, only_what_changed, ready, restyle, settle}
 use tree.Tree
 
 pub struct Axis<S: Marks> {
@@ -11,26 +14,76 @@ pub struct Axis<S: Marks> {
 }
 
 pub ghost fn in_order<S: Marks>(a: Axis<S>, t: Tree) -> bool {
-    ready(a.side, t) && fitting(a.share, t, a.side.rules, a.side.size) &&
-        forall s in 0..t.first.len: is_fine_or_late(a.share, a.side.late, t, a.side.rules, a.side.size, s)
+    ready(a.side, t) &&
+        fitting(a.share, t, a.side.rules, a.side.size) &&
+        forall s in 0..t.first.len: is_fine_or_late(
+            a.share,
+            a.side.late,
+            t,
+            a.side.rules,
+            a.side.size,
+            s
+        )
+}
+
+pub ghost fn had_a_reason_to_share<S: Marks>(
+    was: Axis<S>,
+    now: Axis<S>,
+    t: Tree,
+    b: usize
+) -> bool {
+    was.share.low.has(b) ||
+        b < now.side.trace.seen.len && now.side.trace.seen[b] ||
+        b < t.owner.len &&
+            t.owner[b] < was.share.given.len &&
+            t.owner[b] < now.share.given.len &&
+            now.share.given[t.owner[b]] != was.share.given[t.owner[b]]
+}
+
+pub ghost fn looked_only_where_needed<S: Marks>(was: Axis<S>, now: Axis<S>, t: Tree) -> bool {
+    only_what_changed(was.side.late, t, was.side.size, now.side.size, now.side.trace) &&
+        now.share.trace.turns == how_many(now.share.trace.seen, t.owner.len) &&
+        forall b in 0..t.owner.len: now.share.trace.seen[b] implies
+            had_a_reason_to_share(was, now, t, b)
 }
 
 pub fn lay_out<S: Marks>(mut a: Axis<S>, t: Tree)
     requires in_order(a, t)
-    ensures in_order(a, t) && identical(a.side.rules, old(a).side.rules) && identical(a.share.pull, old(a).share.pull) && identical(a.share.bends, old(a).share.bends)
-    ensures laid_out(a.side.rules, t.owner, a.side.size)
-    ensures shared(t.owner, a.side.rules, a.side.size, a.share.pull, a.share.given, a.share.bends, a.share.level)
+    ensures in_order(a, t) &&
+        identical(a.side.rules, old(a).side.rules) &&
+        identical(a.share.pull, old(a).share.pull) &&
+        identical(a.share.bends, old(a).share.bends)
+    ensures laid_out(a.side.rules, t.owner, a.side.size) && looked_only_where_needed(old(a), a, t)
+    ensures shared(
+        t.owner,
+        a.side.rules,
+        a.side.size,
+        a.share.pull,
+        a.share.given,
+        a.share.bends,
+        a.share.level
+    )
 {
     ghost let was = a.share
     ghost let before = a.side.size
     ghost let late = a.side.late
     settle(mut a.side, t, a.share.bends, mut a.share.low)
-    assert forall s in 0..t.first.len: is_fine(a.share, t, a.side.rules, a.side.size, s) by who_was_not_told_is_fine(
-        was, a.share, late, t, a.side.rules, before, a.side.size, s)
+    assert forall s in 0..t.first.len: is_fine(
+        a.share,
+        t,
+        a.side.rules,
+        a.side.size,
+        s
+    ) by who_was_not_told_is_fine(was, a.share, late, t, a.side.rules, before, a.side.size, s)
+    ghost let low = a.share.low
     share(mut a.share, t, a.side.rules, a.side.size)
+    assert forall b in 0..t.owner.len: a.share.trace.seen[b] implies
+        is_passed_on(low, t, was.given, a.share.given, b) && had_a_reason_to_share(old(a), a, t, b)
 }
 
-pub ghost fn all_but(box: usize, a: [Rule], b: [Rule]) -> bool { a.len == b.len && forall s in 0..a.len: s != box implies identical(a[s], b[s]) }
+pub ghost fn all_but(box: usize, a: [Rule], b: [Rule]) -> bool {
+    a.len == b.len && forall s in 0..a.len: s != box implies identical(a[s], b[s])
+}
 
 pub ghost fn is_marked<S: Marks>(a: Axis<S>, t: Tree, p: usize) -> bool
     requires p < t.first.len
@@ -39,16 +92,41 @@ pub ghost fn is_marked<S: Marks>(a: Axis<S>, t: Tree, p: usize) -> bool
 }
 
 ghost fn the_rest_is_fine<S: Marks>(was: Axis<S>, a: Axis<S>, t: Tree, box: usize, s: usize)
-    requires fitting(was.share, t, was.side.rules, was.side.size) && fitting(a.share, t, a.side.rules, a.side.size) && s < t.first.len && box < t.first.len
+    requires fitting(was.share, t, was.side.rules, was.side.size) &&
+        fitting(a.share, t, a.side.rules, a.side.size) &&
+        s < t.first.len &&
+        box < t.first.len
     requires is_fine_or_late(was.share, was.side.late, t, was.side.rules, was.side.size, s)
-    requires identical(a.share.given, was.share.given) && identical(a.share.level, was.share.level) && all_but(box, a.side.rules, was.side.rules)
-    requires forall i in 0..t.first.len: i != box implies is_same_kid(was.side.size, a.side.size, was.share.pull, a.share.pull, was.side.rules, a.side.rules, i)
+    requires identical(a.share.given, was.share.given) &&
+        identical(a.share.level, was.share.level) &&
+        all_but(box, a.side.rules, was.side.rules)
+    requires forall i in 0..t.first.len: i != box implies
+        is_same_kid(
+            was.side.size,
+            a.side.size,
+            was.share.pull,
+            a.share.pull,
+            was.side.rules,
+            a.side.rules,
+            i
+        )
     requires forall b in 0..t.owner.len: was.side.late.has(b) implies a.side.late.has(b)
     requires forall b in 0..t.owner.len: was.share.low.has(b) implies a.share.low.has(b)
     requires a.share.bends[box] implies is_marked(a, t, box)
     requires box >= 8 && a.share.bends[t.owner[box / 8]] implies
-        is_marked(a, t, t.owner[box / 8]) || was.share.bends[t.owner[box / 8]] && is_same_kid(was.side.size, a.side.size, was.share.pull, a.share.pull, was.side.rules, a.side.rules, box)
-    requires forall p in 0..t.first.len: p != t.owner[box / 8] implies a.share.bends[p] == was.share.bends[p]
+        is_marked(a, t, t.owner[box / 8]) ||
+            was.share.bends[t.owner[box / 8]] &&
+                is_same_kid(
+                    was.side.size,
+                    a.side.size,
+                    was.share.pull,
+                    a.share.pull,
+                    was.side.rules,
+                    a.side.rules,
+                    box
+                )
+    requires forall p in 0..t.first.len: p != t.owner[box / 8] implies
+        a.share.bends[p] == was.share.bends[p]
     ensures is_fine_or_late(a.share, a.side.late, t, a.side.rules, a.side.size, s)
 {
     if a.share.pull[s] != 0 && a.share.bends[t.owner[s / 8]] {
@@ -57,47 +135,110 @@ ghost fn the_rest_is_fine<S: Marks>(was: Axis<S>, a: Axis<S>, t: Tree, box: usiz
         if !is_marked(a, t, p) {
             assert p != box && identical(a.side.rules[p], was.side.rules[p]) && was.share.bends[p]
             assert forall i in 0..t.first.len: t.owner[i / 8] == p implies
-                is_same_kid(was.side.size, a.side.size, was.share.pull, a.share.pull, was.side.rules, a.side.rules, i)
-            same_kids_same_share(t.owner, was.side.rules, a.side.rules, was.side.size, a.side.size, was.share.pull, a.share.pull, a.share.given, a.share.level, s)
+                is_same_kid(
+                    was.side.size,
+                    a.side.size,
+                    was.share.pull,
+                    a.share.pull,
+                    was.side.rules,
+                    a.side.rules,
+                    i
+                )
+            same_kids_same_share(
+                t.owner,
+                was.side.rules,
+                a.side.rules,
+                was.side.size,
+                a.side.size,
+                was.share.pull,
+                a.share.pull,
+                a.share.given,
+                a.share.level,
+                s
+            )
         }
     }
 }
 
 pub fn dress<S: Marks>(mut a: Axis<S>, t: Tree, box: usize, rule: Rule, pull: i32)
-    requires in_order(a, t) && box < t.first.len && 0 <= pull && pull <= PULL && (box < 8 implies pull == 0)
+    requires in_order(a, t) &&
+        box < t.first.len &&
+        0 <= pull &&
+        pull <= PULL &&
+        (box < 8 implies pull == 0)
     ensures in_order(a, t) && identical(a.side.rules[box], rule) && a.share.pull[box] == pull
-    ensures all_but(box, a.side.rules, old(a).side.rules) && a.share.pull.len == old(a).share.pull.len && a.share.bends.len == old(a).share.bends.len
+    ensures all_but(box, a.side.rules, old(a).side.rules) &&
+        a.share.pull.len == old(a).share.pull.len &&
+        a.share.bends.len == old(a).share.bends.len
     ensures forall s in 0..t.first.len: s != box implies a.share.pull[s] == old(a).share.pull[s]
-    ensures forall p in 0..t.first.len: a.share.bends[p] == old(a).share.bends[p] || pull != 0 && a.share.bends[p] && p == t.owner[box / 8]
-    ensures pull == old(a).share.pull[box] && rule.least == old(a).side.rules[box].least && rule.most == old(a).side.rules[box].most implies
+    ensures forall p in 0..t.first.len: a.share.bends[p] == old(a).share.bends[p] ||
+        pull != 0 && a.share.bends[p] && p == t.owner[box / 8]
+    ensures pull == old(a).share.pull[box] &&
+        rule.least == old(a).side.rules[box].least &&
+        rule.most == old(a).side.rules[box].most implies
         forall p in 0..t.first.len: a.share.bends[p] == old(a).share.bends[p]
     ensures pull != 0 && pull != old(a).share.pull[box] implies a.share.bends[t.owner[box / 8]]
-    ensures a.side.late.most() == old(a).side.late.most() && a.share.low.most() == old(a).share.low.most()
+    ensures a.side.late.most() == old(a).side.late.most() &&
+        a.share.low.most() == old(a).share.low.most()
 {
+    assert a.side.rules.len == t.first.len &&
+        a.share.pull.len == t.first.len &&
+        a.share.bends.len == t.first.len
     let was = a.side.rules[box]
     let same = pull == a.share.pull[box] && rule.least == was.least && rule.most == was.most
     restyle(mut a.side, t, box, rule)
     if !same && box >= 8 {
         let p = t.owner[box / 8]
+        assert p < t.first.len && a.share.bends.len == t.first.len
         a.share.pull[box] = pull
         if pull != 0 { a.share.bends[p] = true }
         if a.share.bends[p] { a.share.low.mark(t.first[p]) }
     }
+    assert a.share.bends.len == t.first.len
     if a.share.bends[box] && t.first[box] != 0 { a.share.low.mark(t.first[box]) }
     assert box >= 8 implies t.owner[box / 8] < t.first.len && t.first[t.owner[box / 8]] != 0
     assert lists_only(a.share.low, t.owner, t.first)
     assert fitting(a.share, t, a.side.rules, a.side.size)
-    assert forall i in 0..t.first.len: i != box implies is_same_kid(old(a).side.size, a.side.size, old(a).share.pull, a.share.pull, old(a).side.rules, a.side.rules, i)
-    assert forall s in 0..t.first.len: is_fine_or_late(a.share, a.side.late, t, a.side.rules, a.side.size, s) by the_rest_is_fine(old(a), a, t, box, s)
+    assert forall i in 0..t.first.len: i != box implies
+        is_same_kid(
+            old(a).side.size,
+            a.side.size,
+            old(a).share.pull,
+            a.share.pull,
+            old(a).side.rules,
+            a.side.rules,
+            i
+        )
+    assert forall s in 0..t.first.len: is_fine_or_late(
+        a.share,
+        a.side.late,
+        t,
+        a.side.rules,
+        a.side.size,
+        s
+    ) by the_rest_is_fine(old(a), a, t, box, s)
 }
 
 pub fn let_go<S: Marks>(mut a: Axis<S>, t: Tree, box: usize)
     requires in_order(a, t) && box < t.first.len
-    ensures in_order(a, t) && identical(a.side, old(a).side) && identical(a.share.pull, old(a).share.pull) && a.share.low.most() == old(a).share.low.most()
-    ensures a.share.bends.len == t.first.len && forall p in 0..t.first.len: a.share.bends[p] == (p != box && old(a).share.bends[p])
+    ensures in_order(a, t) &&
+        identical(a.side, old(a).side) &&
+        identical(a.share.pull, old(a).share.pull) &&
+        a.share.low.most() == old(a).share.low.most()
+    ensures a.share.bends.len == t.first.len &&
+        forall p in 0..t.first.len: a.share.bends[p] == (p != box && old(a).share.bends[p])
 {
+    assert a.side.rules.len == t.first.len &&
+        a.share.pull.len == t.first.len &&
+        a.share.bends.len == t.first.len
     a.share.bends[box] = false
     assert fitting(a.share, t, a.side.rules, a.side.size)
-    assert forall s in 0..t.first.len: is_fine_or_late(old(a).share, a.side.late, t, a.side.rules, a.side.size, s) implies
-        is_fine_or_late(a.share, a.side.late, t, a.side.rules, a.side.size, s)
+    assert forall s in 0..t.first.len: is_fine_or_late(
+        old(a).share,
+        a.side.late,
+        t,
+        a.side.rules,
+        a.side.size,
+        s
+    ) implies is_fine_or_late(a.share, a.side.late, t, a.side.rules, a.side.size, s)
 }

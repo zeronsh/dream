@@ -1,0 +1,35 @@
+pub ghost fn members(of: [usize], p: usize, places: usize) -> usize
+    requires places <= of.len
+    ensures result <= places
+{
+    if places == 0 {
+        0
+    } else {
+        members(of, p, places - 1) + if of[places - 1] == p { 1 } else { 0 }
+    }
+}
+
+pub ghost fn one_moves(a: [usize], b: [usize], s: usize, places: usize)
+    requires a.len == b.len && places <= a.len && forall i in 0..a.len: i != s implies a[i] == b[i]
+    ensures forall p in 0..usize.MAX: members(b, p, places) +
+        (if s < places && a[s] == p { 1 } else { 0 }) ==
+        members(a, p, places) + if s < places && b[s] == p { 1 } else { 0 }
+{
+    if places > 0 { one_moves(a, b, s, places - 1) }
+}
+
+pub ghost fn two_are_not(of: [usize], p: usize, s: usize, places: usize)
+    requires places <= of.len && 1 <= s && s < of.len && of[s] != p && of[0] != p
+    ensures members(of, p, places) +
+        (if 0 < places { 1 } else { 0 }) +
+        (if s < places { 1 } else { 0 }) <= places
+{
+    if places > 0 { two_are_not(of, p, s, places - 1) }
+}
+
+pub ghost fn nobody(of: [usize], p: usize, places: usize)
+    requires places <= of.len && forall s in 0..places: of[s] != p
+    ensures members(of, p, places) == 0
+{
+    if places > 0 { nobody(of, p, places - 1) }
+}
