@@ -1,9 +1,10 @@
 use std.intrinsics.{addr_of_mut, on_macos, slice_ptr, on_windows}
 use std.net.LocalName
 use std.os.{Fs, IoError, OsFs, check, on_path}
-use std.process.OsProc
+use std.process.{OsProc, Proc}
 use std.sys
-use std.task.{close_file, wait_ready_within}
+use std.task.{TaskIo, close_file, wait_ready_within}
+use std.time.millis
 
 @derive(Eq, Debug)
 pub enum Level {
@@ -181,9 +182,33 @@ fn exercise(folder: str)
     expect try SystemLog.write(Info, "x".repeat(10_000_000)) is Err(MessageTooLong)
 }
 
+fn exercise_on_macos()
+    needs Alloc, Proc
+    fails IoError
+{
+    let id = Proc.id()
+    provide SystemLog = OsSystemLog.open("shop")?
+    SystemLog.write(Warning, "tests of Dream, 100% %s")?
+    SystemLog.write(Error, "")?
+    let wanted: String = "processID == {id} && eventMessage BEGINSWITH 'tests of Dream'"
+    provide Io = TaskIo.new()
+    for _ in 0..40 {
+        Io.sleep(millis(250))?
+        let shown = Proc.run([
+            "/usr/bin/log", "show", "--last", "1m", "--style", "ndjson", "--predicate", wanted
+        ])?
+        if shown.out.contains("tests of Dream, 100% %s") { return }
+    }
+    expect "the message" == "in the log"
+}
+
 test "messages reach the log of the system, also after it started again" {
     if on_windows() { return }
-    if on_macos() { return }
+    if on_macos() {
+        provide Proc = OsProc {}
+        exercise_on_macos()?
+        return
+    }
     provide Fs = OsFs {}
     Fs.with_temporary_dir(|folder| exercise(folder)?)?
 }

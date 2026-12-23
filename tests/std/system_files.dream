@@ -110,6 +110,35 @@ test "a lock keeps others out until it ends" {
     })?
 }
 
+test "a lock keeps other processes out and ends with its holder" {
+    provide Fs = OsFs {}
+    provide Proc = OsProc {}
+    Fs.with_temporary_dir(|root| {
+        let path = "{root}/lock"
+        Fs.write_text(path, "")?
+        let script =
+            "use Fcntl ':flock'; open(F, '+<', $ARGV[0]); print flock(F, LOCK_EX | LOCK_NB) ? 'got' : 'no '; $| = 1; print ''; sleep $ARGV[1]"
+        if try Proc.run(["perl", "-e", script, path, "0"]) is Err(_) { return }
+        let holder = Proc.start(["perl", "-e", script, path, "100"], out: Piped)?
+        var heard = [0u8; 3]
+        let n = Fs.read(holder.out(), mut heard) else { 0 }
+        let mine = try Fs.open(path, ReadWrite)
+        let refused = if mine is Ok(file) {
+            try Fs.try_lock(file) is Ok(false) && try Fs.try_lock(file, shared: true) is Ok(false)
+        } else {
+            false
+        }
+        Proc.stop(move holder)
+        let file = mine?
+        defer Fs.close(move file)
+        expect n == 3 && heard == b"got" && refused
+        Fs.lock(file)?
+        expect Proc.run(["perl", "-e", script, path, "0"])?.out == "no "
+        Fs.unlock(file)?
+        expect Proc.run(["perl", "-e", script, path, "0"])?.out == "got"
+    })?
+}
+
 test "holes take no space and are skipped" {
     provide Fs = OsFs {}
     Fs.with_temporary_dir(|root| {
@@ -156,6 +185,10 @@ test "copies are whole, keep the mode and never empty their source" {
         }
         Fs.copy(from, from)?
         expect Fs.load(from)? == b"short"
+        if Fs.exists("/bin/ls") {
+            Fs.copy("/bin/ls", to)?
+            expect Fs.load(to)? == Fs.load("/bin/ls")?
+        }
         expect try Fs.copy(root, to) is Err(IsADirectory)
         expect try Fs.copy("{root}/none", to) is Err(NotFound)
         if Fs.exists("/proc/version") {

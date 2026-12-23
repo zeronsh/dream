@@ -1,5 +1,6 @@
 use std.intrinsics.{addr_of_mut, int_to_ptr, on_macos, slice_ptr, on_windows}
 use std.os.{IoError, OsEnv, OsFs, check}
+use std.process.OsProc
 use std.rt.c_str
 use std.sys
 
@@ -241,7 +242,12 @@ test "root exists and we have a number and groups" {
     let root = Users.user(0)?.unwrap()
     expect root.name == "root" && Users.user_named("root")? == Some(move root)
     expect Users.user_named("nobody has such a name")? is None
-    expect Users.my_groups()?.len > 0
+    provide Proc = OsProc {}
+    var told: Vec<String> = Proc.run(["id", "-G"])?.out.words().map(|n| n.to_string()).collect()
+    var ours: Vec<String> = Users.my_groups()?.iter().map(|n| n.to_string()).collect()
+    told.sort()
+    ours.sort()
+    expect ours == told
     if Users.user(Users.me())? is Some(me) {
         expect Users.user_named(me.name)?.unwrap().id == Users.me()
         expect Users.group(me.group)? is Some(_)

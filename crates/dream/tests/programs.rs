@@ -393,7 +393,7 @@ fn emits(path: &Path) -> Verdict {
         let plain;
         let text = match kind {
             "asm" => {
-                plain = listed(function_of(listing, kind, name).unwrap_or(""));
+                plain = listed(function_of(listing, kind, name).unwrap_or("")).replace(", ", ",");
                 plain.as_str()
             }
             "sections" => sections.as_str(),

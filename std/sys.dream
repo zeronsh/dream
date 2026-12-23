@@ -776,7 +776,7 @@ pub fn own_group() -> u32 {
 pub fn own_groups(into: usize, most: usize) -> isize {
     if on_windows() { return windows.own_groups(int_to_ptr<u32>(into), most) }
     if on_macos() {
-        short(c_call("getgroups", most, into, 0, 0, 0, 0))
+        short(c_call("getgroups$DARWIN_EXTSN", most, into, 0, 0, 0, 0))
     } else {
         linux(115, most, into, 0, 0, 0, 0)
     }
@@ -803,10 +803,12 @@ pub fn look_up_on_macos(what: usize, key: usize, into: usize, room: usize, bytes
 pub fn write_log_of_macos(level: usize, text: usize, len: usize) {
     if !on_macos() { return }
     let given = [min(len, 0x7fff_ffff), text]
+    var format = [0u8; 5]
+    addr_of_mut(mut format).cast<u8>().copy_from(slice_ptr(b"%.*s"), 4)
     c_call(
         "vsyslog",
         8 | level,
-        slice_ptr(b"%.*s\0").address(),
+        addr_of_mut(mut format).address(),
         slice_ptr(given).address(),
         0,
         0,
