@@ -1,5 +1,5 @@
 use std.address.{Address, Ip}
-use std.net.{Handle, Listener, OsNet, Post, Setting}
+use std.net.{Handle, Listener, OsNet, Post, Setting, Socket}
 use std.os.OsFs
 use std.process.OsProc
 use std.task.TaskIo
@@ -223,4 +223,34 @@ test "a file goes nowhere when nobody listens any more" {
     let sent = try Net.send_file(near, file, 0, 100000)
     Net.close(move near)
     expect sent is Err(BrokenPipe)
+}
+
+fn leave_politely(socket: Socket)
+    needs Net
+    fails IoError
+{
+    Net.finish(socket)?
+    var block = [0u8; 8]
+    expect Net.read(socket, mut block)? == 4 && block[..4] == b"last"
+    expect Net.read(socket, mut block)? == 0
+}
+
+test "who is left by the peer reads what came, may finish and change settings" {
+    provide Io = TaskIo.new()
+    provide Net = OsNet {}
+    let listener = Net.listen(Address { ip: Ip.LOCAL, port: 0 })?
+    defer Net.unlisten(move listener)
+    let near = Net.connect(Net.listens_at(listener)?)?
+    defer Net.close(move near)
+    let far = Net.accept(listener)?
+    Net.write_all(far, b"last")?
+    Net.close(move far)
+    let (one, other) = Net.pair()?
+    defer Net.close(move one)
+    Net.write_all(other, b"last")?
+    Net.close(move other)
+    Io.sleep(millis(20))?
+    Net.set(Stream(near), NoDelay(true))?
+    leave_politely(near)?
+    leave_politely(one)?
 }

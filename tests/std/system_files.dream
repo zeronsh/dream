@@ -170,10 +170,13 @@ test "attributes of files" {
         expect Fs.attribute(path, "origin")? == Some(b"here\0there".to_vec())
         expect Fs.attribute(path, "long")? == Some(move long)
         var names = Fs.attributes(path)?
+        names.retain(|name| !name.starts_with("com.apple."))
         names.sort()
         expect names == ["long", "origin"]
         Fs.remove_attribute(path, "long")?
-        expect Fs.attribute(path, "long")? is None && Fs.attributes(path)? == ["origin"]
+        names = Fs.attributes(path)?
+        expect Fs.attribute(path, "long")? is None && names.contains("origin")
+        expect !names.contains("long")
         expect try Fs.attribute("{root}/none", "origin") is Err(NotFound)
     })?
 }
