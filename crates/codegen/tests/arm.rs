@@ -257,7 +257,7 @@ fn rows_of_three_are_loaded_apart() {
 
 #[test]
 fn rows_of_three_are_stored_together() {
-    let words = "v1 = load.i32x4 v0 + 96; v2 = load.i32x4 v0 + 116; v3 = load.i32x4 v0 + 136; ";
+    let words = "v1 = load.i32x4 v0 + 96; v2 = load.i32x4 v0 + 128; v3 = load.i32x4 v0 + 160; ";
     let moves = "v4 = shuffle v1, v2, x00040001; v5 = shuffle v4, v3, x00010403; v6 = shuffle v1, v2, x05000206; v7 = shuffle v6, v3, x00050203; v8 = shuffle v1, v2, x00030700; v9 = shuffle v8, v3, x06010207; ";
     let stores = ["store v5, v0 + 48", "store v7, v0 + 64", "store v9, v0 + 80"];
     for order in [[0, 1, 2], [2, 0, 1], [1, 2, 0]] {
@@ -332,10 +332,10 @@ b2:
 }
 ",
     );
-    let from = all.iter().position(|l| l.contains("ldp")).unwrap() - 1;
-    let names: Vec<&str> = all[from..].iter().map(|l| l.split(' ').next().unwrap()).take(6).collect();
-    assert_eq!(names, ["add", "ldp", "add", "stp", "adds", "b.ne"], "{all:#?}");
-    assert!(!all[from].contains("lsl"), "{all:#?}");
+    let from = all.iter().position(|l| l.contains("ldp")).unwrap();
+    let names: Vec<&str> = all[from..].iter().map(|l| l.split(' ').next().unwrap()).take(4).collect();
+    assert_eq!(names, ["ldp", "stp", "adds", "b.ne"], "{all:#?}");
+    assert!(all[from].ends_with("], #0x20") && all[from + 1].ends_with("], #0x20"), "{all:#?}");
 }
 
 #[test]
@@ -385,7 +385,7 @@ fn a_switch_of_few_cases_compares_and_one_of_many_reads_a_table() {
 
 #[test]
 fn a_walk_moves_its_pointer_with_the_last_access() {
-    let loads: String = (0..4).map(|k| format!("  v{} = load.v4i32 v10 + {}\n  v{} = add v{0}, v{0}\n", 20 + k, 16 * k, 30 + k)).collect();
+    let loads: String = (0..4).map(|k| format!("  v{} = load.i32x4 v10 + {}\n", 20 + k, 16 * k)).chain((0..4).map(|k| format!("  v{} = add v{}, v{1}\n", 30 + k, 20 + k))).collect();
     let stores: String = (0..4).map(|k| format!("  store v{}, v11 + {}\n", 30 + k, 16 * k)).collect();
     let all = names("apple-m1", &format!("func @main(v0: ptr, v1: ptr, v2: i64) {{\nb0:\n  v3 = iconst.i64 0\n  v4 = iconst.i64 16\n  jump b1(v3)\nb1(v5: i64):\n  v10 = addr v0 + v5 * 4 + 0\n  v11 = addr v1 + v5 * 4 + 0\n{loads}{stores}  v6 = add v5, v4\n  v7 = cmp.ne v6, v2\n  br v7, b1(v6), b2\nb2:\n  ret\n}}\n"));
     let count = |start: &str, end: &str| all.iter().filter(|l| l.starts_with(start) && l.ends_with(end)).count();
@@ -393,7 +393,7 @@ fn a_walk_moves_its_pointer_with_the_last_access() {
 }
 #[test]
 fn three_vectors_are_joined_at_once_where_the_processor_can() {
-    let text = "func @main(v0: ptr) {\nb0:\n  v1 = load.v2i64 v0 + 0\n  v2 = load.v2i64 v0 + 16\n  v3 = load.v2i64 v0 + 32\n  v4 = load.v2i64 v0 + 48\n  v5 = xor v1, v2\n  v6 = xor v5, v3\n  v7 = andnot v4, v6\n  v8 = xor v7, v1\n  store v8, v0 + 0\n  ret\n}\n";
+    let text = "func @main(v0: ptr) {\nb0:\n  v1 = load.i64x2 v0 + 0\n  v2 = load.i64x2 v0 + 16\n  v3 = load.i64x2 v0 + 32\n  v4 = load.i64x2 v0 + 48\n  v5 = xor v1, v2\n  v6 = xor v5, v3\n  v7 = andnot v4, v6\n  v8 = xor v7, v1\n  store v8, v0 + 0\n  ret\n}\n";
     for (cpu, joined) in [("apple-m1", ["eor3", "bcax"].as_slice()), ("armv8-a", &["bic", "eor", "eor", "eor"])] {
         let all = names(cpu, text);
         let mut found: Vec<&str> = all.iter().filter_map(|l| ["eor3", "bcax", "eor", "bic"].into_iter().find(|o| l.split([' ', '.']).next() == Some(o))).collect();

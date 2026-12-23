@@ -103,6 +103,8 @@ impl Turn {
     }
 }
 
+const USES_OF_HALVES: u32 = 4;
+
 impl Isel<'_, A64> {
     fn v2(&mut self, kind: Kind, o: Vec2, arr: Arr, d: VReg, x: VReg) {
         self.put(kind, word(|e| e.v2(o, arr, V, V)), d, &[x]);
@@ -136,7 +138,7 @@ impl Isel<'_, A64> {
     fn quarter(&self, v: Value) -> Option<(Value, u8)> {
         let (wide, start) = self.lanes_in_a_row(v)?;
         let Some(Inst::Cast(CastOp::Zext, _, half)) = self.def(wide) else { return None };
-        if !self.repeats() || self.needed(wide) || self.def_block(wide) != self.cur || self.uses[wide.0 as usize] != 2 || self.ty(half) != Type::I8.vec(8) {
+        if !self.repeats() || self.needed(wide) || self.def_block(wide) != self.cur || self.uses[wide.0 as usize] > USES_OF_HALVES || self.ty(half) != Type::I8.vec(8) {
             return None;
         }
         let (all, more) = self.lanes_in_a_row(half)?;

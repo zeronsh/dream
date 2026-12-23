@@ -107,12 +107,14 @@ impl Emit<A64> for Emitter<'_> {
             let stored_at = |i: &MInst| (i.op == Op::Store && i.msym == MSym::None && i.mindex == NO_OPND && i.mbase != NO_OPND).then(|| f.opnds(i)[i.mbase as usize].v);
             moved.clear();
             for i in all {
-                if let Some(m) = stored_at(i).and_then(|v| moved.iter_mut().find(|m| m.0 == v)) {
-                    m.1 += 1;
-                } else if i.op == Op::Plain && b.freq > 1.0 && i.ndefs == 1 && f.class(f.opnds(i)[0].v) == Class::Gpr && moved.len() < 32 {
-                    moved.push((f.opnds(i)[0].v, 0));
+                if i.op == Op::Plain && b.freq > 1.0 && i.ndefs == 1 && f.class(f.opnds(i)[0].v) == Class::Gpr && moved.len() < 32 {
+                    let carried = |v: VReg| f.regs[b.params].contains(&v) && !moved.iter().any(|m| m.0 == v);
+                    let from = f.opnds(i).get(1).map(|o| o.v).filter(|v| i.n() == 2 && carried(*v));
+                    moved.extend(from.into_iter().chain([f.opnds(i)[0].v]).map(|v| (v, 0)));
                 }
             }
+            let stores = all.iter().filter_map(stored_at);
+            stores.for_each(|v| if let Some(m) = moved.iter_mut().find(|m| m.0 == v) { m.1 += 1 });
             for i in all.iter().filter(|i| i.op == Op::Store && i.msym == MSym::None && i.mindex == NO_OPND) {
                 let passes = stored_at(i).and_then(|v| moved.iter().find(|m| m.0 == v)).is_some_and(|m| i.size == 16 || m.1 >= ROW);
                 if !passes {
