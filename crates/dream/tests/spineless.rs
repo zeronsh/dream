@@ -14,7 +14,7 @@ fn copy_all(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
     for entry in from.read_dir().unwrap().map(|e| e.unwrap()) {
         let to = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() { copy_all(&entry.path(), &to) } else { drop(std::fs::copy(entry.path(), to).unwrap()) }
+        if entry.file_type().unwrap().is_dir() { copy_all(&entry.path(), &to) } else { _ = std::fs::copy(entry.path(), to).unwrap() }
     }
 }
 

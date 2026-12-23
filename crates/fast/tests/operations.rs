@@ -549,7 +549,7 @@ fn moves_of_moved_lanes() {
         let mut all = v.to_vec();
         for _ in 0..2 + r.below(6) {
             let ty = types[r.below(types.len())];
-            let mut pick = |b: &mut Builder, r: &mut Rng| {
+            let pick = |b: &mut Builder, r: &mut Rng| {
                 let v = all[all.len() - 1 - r.below(all.len().min(4))];
                 if b.f.ty(v) == ty { v } else { b.cast(CastOp::Bitcast, ty, v) }
             };

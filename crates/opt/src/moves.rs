@@ -103,7 +103,7 @@ fn side_by_side(f: &Function, b: Block) -> Vec<Group> {
     let mut run: Vec<InstId> = vec![];
     let mut close = |run: &mut Vec<InstId>| {
         let mut rest = &run[..];
-        while let Some(first) = rest.first() {
+        while !rest.is_empty() {
             let value = |i: &InstId| if let Inst::Store(v, ..) = f.insts[*i].op { v } else { unreachable!() };
             let bytes = |k: usize| rest[..k].iter().map(|i| f.ty(value(i)).bytes()).sum::<u32>();
             let count = (1..=next_to(f, rest)).rev().find(|k| matches!(bytes(*k), 2 | 4 | 8)).unwrap_or(1);

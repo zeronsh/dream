@@ -20,7 +20,7 @@ enum Kind {
 #[derive(Clone, Copy)]
 enum Given {
     Value(Kind),
-    Listed(Kind, bool),
+    Listed(Kind),
     Callback { of: &'static FnTy, user: usize },
     User(usize),
 }
@@ -151,7 +151,7 @@ impl Import {
                 if waits && is_changed {
                     return refuse("fills a slice after it returned, when the memory may belong to something else: let it return the length and read what it has with a second function");
                 }
-                (from, Given::Listed(kind_of(p, b.exprs[text.unwrap_or(bytes)].ty), is_changed))
+                (from, Given::Listed(kind_of(p, b.exprs[text.unwrap_or(bytes)].ty)))
             } else if let Some(f) = inner(b, *e, Intrinsic::ForeignClosure) {
                 let from = place(f);
                 callbacks.extend(from.map(|i| (i, at)));
@@ -185,7 +185,7 @@ impl Import {
         let mut out = if self.waits { vec!["ticket".to_owned()] } else { vec![] };
         for (at, (name, given)) in self.given.iter().enumerate() {
             match given {
-                Given::Listed(..) => out.extend([format!("{name}$"), format!("{name}$n")]),
+                Given::Listed(_) => out.extend([format!("{name}$"), format!("{name}$n")]),
                 Given::User(_) => out.push(format!("user{at}")),
                 _ => out.push(name.clone()),
             }
@@ -196,8 +196,8 @@ impl Import {
         let one = |(name, given): &(String, Given)| {
             Some(match given {
                 Given::Value(k) => k.from_dream(name),
-                Given::Listed(Kind::Text, _) => format!("d.text({name}$, {name}$n)"),
-                Given::Listed(k, _) => {
+                Given::Listed(Kind::Text) => format!("d.text({name}$, {name}$n)"),
+                Given::Listed(k) => {
                     let view = format!("d.list({}, {name}$, {name}$n)", k.in_types());
                     if self.waits { format!("{view}.slice()") } else { view }
                 }
@@ -226,7 +226,7 @@ impl Import {
     fn type_line(&self) -> String {
         let one = |(name, given): &(String, Given)| {
             let t = match given {
-                Given::Value(k) | Given::Listed(k, _) => k.in_types().to_owned(),
+                Given::Value(k) | Given::Listed(k) => k.in_types().to_owned(),
                 Given::Callback { of, .. } => {
                     let params: Vec<String> = of.params.iter().enumerate().map(|(i, _)| format!("x{i}: number")).collect();
                     format!("({}) => number", params.join(", "))
