@@ -1,0 +1,91 @@
+type Run = static fn(Rest, mut [u64; 256], Rest) -> u64
+
+struct Op {
+    run: Run,
+    a: u8,
+    b: u8,
+    c: u8,
+    k: i32,
+}
+
+struct Rest {
+    ops: [Op]
+
+    invariant ops.len > 0
+}
+
+fn op(run: Run, a: u8, b: u8, c: u8) -> Op {
+    Op { run, a, b, c, k: c as i8 as i32 }
+}
+
+fn next(at: Rest, mut r: [u64; 256], code: Rest) -> u64 {
+    let ops = at.ops[1..]
+    if ops.len == 0 { return r[2] }
+    become ops[0].run(Rest { ops }, mut r, code)
+}
+
+fn add(at: Rest, mut r: [u64; 256], code: Rest) -> u64 {
+    let i = at.ops[0]
+    r[i.a as usize] = r[i.b as usize] +% r[i.c as usize]
+    become next(at, mut r, code)
+}
+
+fn sub(at: Rest, mut r: [u64; 256], code: Rest) -> u64 {
+    let i = at.ops[0]
+    r[i.a as usize] = r[i.b as usize] -% r[i.c as usize]
+    become next(at, mut r, code)
+}
+
+fn xor(at: Rest, mut r: [u64; 256], code: Rest) -> u64 {
+    let i = at.ops[0]
+    r[i.a as usize] = r[i.b as usize] ^ r[i.c as usize]
+    become next(at, mut r, code)
+}
+
+fn addi(at: Rest, mut r: [u64; 256], code: Rest) -> u64 {
+    let i = at.ops[0]
+    r[i.a as usize] = r[i.b as usize] +% (i.k as i64 as u64)
+    become next(at, mut r, code)
+}
+
+fn shr(at: Rest, mut r: [u64; 256], code: Rest) -> u64 {
+    let i = at.ops[0]
+    r[i.a as usize] = r[i.b as usize] >>% (i.k as u32)
+    become next(at, mut r, code)
+}
+
+fn mul(at: Rest, mut r: [u64; 256], code: Rest) -> u64 {
+    let i = at.ops[0]
+    r[i.a as usize] = r[i.b as usize] *% r[i.c as usize]
+    become next(at, mut r, code)
+}
+
+fn jnz(at: Rest, mut r: [u64; 256], code: Rest) -> u64 {
+    if r[at.ops[0].a as usize] != 0 { become code.ops[0].run(code, mut r, code) }
+    become next(at, mut r, code)
+}
+
+fn halt(at: Rest, mut _r: [u64; 256], code: Rest) -> u64 {
+    let _ = (at, code)
+    _r[2]
+}
+
+fn main(args: [str])
+    needs Out, Alloc
+{
+    let turns = (args.at(1) else { "0" }).to_u64() else { 0 }
+    let code: Vec<Op> = [
+        op(add, 1, 1, 0),
+        op(xor, 2, 2, 1),
+        op(addi, 3, 3, 7),
+        op(add, 2, 2, 3),
+        op(shr, 4, 2, 3),
+        op(sub, 1, 1, 4),
+        op(addi, 0, 0, 255),
+        op(jnz, 0, 0, 0),
+        op(halt, 0, 0, 0)
+    ]
+    var r: [u64; 256] = [0; 256]
+    r[0] = turns
+    Out.println("{code[0].run(Rest { ops: code }, mut r, Rest { ops: code })}")
+}

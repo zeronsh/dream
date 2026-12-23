@@ -1,0 +1,389 @@
+@trusted
+
+use std.intrinsics.{align_of, size_of}
+use std.memory.{Keeps, inside, ready}
+
+pub const INT: u64 = 0xfffe_0000_0000_0000
+const DOUBLE_OFFSET: u64 = 0x0002_0000_0000_0000
+const NOT_CELL: u64 = 0xfffe_0000_0000_0002
+const UNDEFINED: u64 = 0x0a
+const FALSE: u64 = 0x06
+const TRUE: u64 = 0x07
+const SLOTS: usize = 6
+const FUNCTION: u32 = 1
+const NO_CELL: u32 = 0xffff_ffff
+const NOT_FOUND: u32 = 0xffff_ffff
+
+pub type Run = static fn(At, Registers, Frames, mut Heap, u64) -> Value
+
+pub struct Step {
+    pub run: Run
+    pub a: u8
+    pub b: u8
+    pub c: u8
+    pub k: i32
+    pub shape: u32
+    pub slot: u32
+}
+
+pub struct At {
+    step: ptr<Step>
+    code: Keeps<Step>
+    invariant ready(step, 1) && inside(step, 1)
+}
+
+impl Copy for At {}
+
+pub struct Value {
+    bits: u64
+    cells: Keeps<Cell>
+}
+
+impl Copy for Value {}
+
+pub struct Cell {
+    shape: u32
+    marked: u32
+    code: usize
+    slots: [Value; 6]
+}
+
+pub struct Object {
+    at: ptr<Cell>
+    invariant ready(at, 1) && inside(at, 1)
+}
+
+impl Copy for Object {}
+
+pub struct Registers {
+    at: ptr<Value>
+    all: Keeps<Value>
+    invariant ready(at, 256) && inside(at, 256)
+}
+
+impl Copy for Registers {}
+
+struct Frame {
+    back: At
+    registers: Registers
+}
+
+pub struct Frames {
+    top: ptr<Frame>
+    all: Keeps<Frame>
+    invariant ready(top, 1) && inside(top, 1)
+}
+
+impl Copy for Frames {}
+
+struct Shape {
+    count: u32 = 0
+    names: [u32; 6] = [0; 6]
+    ways: u32 = 0
+    next: [(u32, u32); 6] = [(0, 0); 6]
+}
+
+const SHAPES: usize = 64
+
+pub struct Heap {
+    cells: ptr<Cell>
+    pending: ptr<Object>
+    count: usize
+    free: u32
+    stack: Registers
+    highest: usize
+    limit: usize
+    code: Keeps<Step>
+    shapes: [Shape; 64]
+    used: usize
+    pub functions: [Value; 16]
+    pub collections: usize = 0
+    invariant ready(cells, count) && inside(cells, count)
+    invariant ready(pending, count) && inside(pending, count)
+}
+
+impl At {
+    @inline
+    pub fn step(self) -> view Step { self.step.peek() }
+    @inline
+    pub fn next(self) -> At { At { step: self.step.add(1), code: self.code } }
+    @inline
+    pub fn jump(self) -> At {
+        let by = self.step.peek().k as i64 as usize *% size_of<Step>()
+        At { step: self.code.at(self.step.address() +% by), code: self.code }
+    }
+    @inline
+    pub fn remember(self, shape: u32, slot: u32) {
+        self.step.place().shape = shape
+        self.step.place().slot = slot
+    }
+}
+
+impl Value {
+    @inline
+    pub fn int(x: i32) -> Value { Value { bits: INT | x as u32 as u64, cells: Keeps {} } }
+    @inline
+    pub fn double(x: f64) -> Value {
+        Value { bits: x.to_bits() +% DOUBLE_OFFSET, cells: Keeps {} }
+    }
+    @inline
+    pub fn truth(x: bool) -> Value { Value { bits: if x { TRUE } else { FALSE }, cells: Keeps {} } }
+    @inline
+    pub fn undefined() -> Value { Value { bits: UNDEFINED, cells: Keeps {} } }
+    @inline
+    pub fn is_undefined(self) -> bool { self.bits == UNDEFINED }
+    @inline
+    pub fn are_ints(a: Value, b: Value, int: u64) -> bool { a.bits & b.bits >= int }
+    @inline
+    pub fn is_int(self, int: u64) -> bool { self.bits >= int }
+    @inline
+    pub fn is_number(self, int: u64) -> bool { self.bits & int != 0 }
+    @inline
+    pub fn to_int(self) -> i32 { self.bits as u32 as i32 }
+    @inline
+    pub fn to_double(self) -> f64 { f64.from_bits(self.bits -% DOUBLE_OFFSET) }
+    @inline
+    pub fn to_object(self) -> Object? {
+        if self.bits & NOT_CELL != 0 { return None }
+        Some(Object { at: self.cells.at(self.bits as usize) })
+    }
+}
+
+impl Object {
+    @inline
+    pub fn value(self) -> Value {
+        Value { bits: self.at.address() as u64, cells: Keeps.of(self.at) }
+    }
+    @inline
+    pub fn shape(self) -> u32 { self.at.peek().shape }
+    @inline
+    pub fn get(self, slot: u32) -> Value
+        requires slot < 6
+    {
+        self.at.peek().slots[slot as usize]
+    }
+    @inline
+    pub fn set(self, slot: u32, value: Value)
+        requires slot < 6
+    {
+        self.at.place().slots[slot as usize] = value
+    }
+}
+
+impl Registers {
+    @inline
+    pub fn get(self, i: u8) -> Value { self.at.add(i as usize).load() }
+    @inline
+    pub fn set(self, i: u8, value: Value) { self.at.add(i as usize).store(value) }
+    @inline
+    fn from(self, i: u8) -> Registers {
+        Registers { at: self.at.add(i as usize), all: self.all }
+    }
+}
+
+impl Frames {
+    @inline
+    pub fn call(self, at: At, r: Registers, h: Heap) -> (At, Registers, Frames)? {
+        let base = at.step().a
+        let Some(callee) = r.get(base).to_object() else { return None }
+        if callee.shape() != FUNCTION || r.at.address() >= h.limit { return None }
+        let top = Frames { top: self.top.add(1), all: self.all }
+        top.top.store(Frame { back: at.next(), registers: r })
+        let entry = At { step: h.code.at(callee.at.peek().code), code: h.code }
+        Some((entry, r.from(base), top))
+    }
+    @inline
+    pub fn give_back(self) -> (At, Registers, Frames) {
+        let frame = self.top.peek()
+        let below = self.all.at(self.top.address() -% size_of<Frame>())
+        (frame.back, frame.registers, Frames { top: below, all: self.all })
+    }
+}
+
+impl Heap {
+    pub fn new(cells_wanted: usize, registers: usize) -> Heap
+        needs Alloc
+        requires cells_wanted < 0xffff_ffff
+        requires registers > 256
+    {
+        let count = cells_wanted
+        let cells = Alloc.alloc(count * size_of<Cell>(), align_of<Cell>()).cast<Cell>()
+        let pending = Alloc.alloc(count * size_of<Object>(), align_of<Object>()).cast<Object>()
+        for i in 0..count
+            invariant ready(cells, i)
+            invariant ready(pending, i)
+        {
+            let next = if i + 1 < count { i as u32 + 1 } else { NO_CELL }
+            cells.add(i).store(Cell {
+                shape: next
+                marked: 0
+                code: 0
+                slots: [Value.undefined(); 6]
+            })
+            pending.add(i).store(Object { at: cells })
+        }
+        let stack = Alloc.alloc(registers * size_of<Value>(), align_of<Value>()).cast<Value>()
+        for i in 0..registers
+            invariant ready(stack, i)
+        {
+            stack.add(i).store(Value.undefined())
+        }
+        Heap {
+            cells
+            pending
+            count
+            free: if count == 0 { NO_CELL } else { 0 }
+            stack: Registers { at: stack, all: Keeps.of(stack) }
+            highest: registers
+            limit: stack.address() + (registers - 256) * size_of<Value>()
+            code: Keeps {}
+            shapes: [Shape {}; 64]
+            used: 2
+            functions: [Value.undefined(); 16]
+        }
+    }
+    pub fn define(mut self, index: usize, code: [Step])
+        needs Alloc
+        requires index < 16
+    {
+        let to = Alloc.alloc(code.len * size_of<Step>(), align_of<Step>()).cast<Step>()
+        for i in 0..code.len
+            invariant ready(to, i)
+        {
+            to.add(i).store(code[i])
+        }
+        self.code = Keeps.of(to)
+        let stack = self.stack
+        let f = self.allocate(stack, 0)
+        f.at.place().shape = FUNCTION
+        f.at.place().code = to.address()
+        self.functions[index] = f.value()
+    }
+    pub fn start(self, index: usize, halt: Step) -> (At, Registers, Frames)?
+        needs Alloc
+        requires index < 16
+    {
+        let Some(f) = self.functions[index].to_object() else { return None }
+        let room = 100000
+        let frames = Alloc.alloc(room * size_of<Frame>(), align_of<Frame>()).cast<Frame>()
+        let last = Alloc.alloc(size_of<Step>(), align_of<Step>()).cast<Step>()
+        last.store(halt)
+        let back = At { step: last, code: Keeps.of(last) }
+        for i in 0..room
+            invariant ready(frames, i)
+        {
+            frames.add(i).store(Frame { back, registers: self.stack })
+        }
+        let entry = At { step: self.code.at(f.at.peek().code), code: self.code }
+        Some((entry, self.stack.from(1), Frames { top: frames, all: Keeps.of(frames) }))
+    }
+    @inline
+    pub fn allocate(mut self, r: Registers, top: u8) -> Object {
+        if self.free as usize >= self.count { self.collect(r, top) }
+        let at = self.cells.add(self.free as usize)
+        self.free = at.peek().shape
+        at.store(Cell { shape: 0, marked: 0, code: 0, slots: [Value.undefined(); 6] })
+        Object { at }
+    }
+    fn mark(self, v: Value, mut top: usize)
+        requires top <= self.count
+        ensures top <= self.count
+    {
+        if v.to_object() is Some(o) && o.at.peek().marked == 0 && top < self.count {
+            o.at.place().marked = 1
+            self.pending.add(top).store(o)
+            top += 1
+        }
+    }
+    @cold
+    @noinline
+    fn collect(mut self, r: Registers, top: u8) {
+        var waiting = 0usize
+        for f in self.functions
+            invariant waiting <= self.count
+        {
+            self.mark(f, mut waiting)
+        }
+        let live = (r.at.address() -% self.stack.at.address()) / size_of<Value>() + top as usize
+        assert live <= self.highest
+        for i in 0..live
+            invariant waiting <= self.count
+        {
+            self.mark(self.stack.at.add(i).load(), mut waiting)
+        }
+        for i in live..self.highest { self.stack.at.add(i).store(Value.undefined()) }
+        while waiting > 0
+            invariant waiting <= self.count
+        {
+            waiting -= 1
+            let o = self.pending.add(waiting).load()
+            if o.at.peek().shape == FUNCTION { continue }
+            for v in o.at.peek().slots
+                invariant waiting <= self.count
+            {
+                self.mark(v, mut waiting)
+            }
+        }
+        var free = NO_CELL
+        for i in (0..self.count).rev() {
+            let cell = self.cells.add(i)
+            if cell.peek().marked != 0 {
+                cell.place().marked = 0
+            } else {
+                cell.place().shape = free
+                free = i as u32
+            }
+        }
+        self.free = free
+        self.collections += 1
+        if free == NO_CELL { panic("no room") }
+    }
+    fn slot_of(self, shape: u32, name: u32) -> u32?
+        ensures if result is Some(slot) { slot < 6 } else { true }
+    {
+        let k = shape as usize
+        for i in 0..self.shapes[k].count.min(6) {
+            if self.shapes[k].names[i as usize] == name { return Some(i) }
+        }
+        None
+    }
+    @cold
+    @noinline
+    pub fn find(self, v: Value, name: u32, at: At) -> Value {
+        let Some(o) = v.to_object() else { panic("a property of something that is no object") }
+        let Some(slot) = self.slot_of(o.shape(), name) else { return Value.undefined() }
+        at.remember(o.shape(), slot)
+        o.get(slot)
+    }
+    @cold
+    @noinline
+    pub fn place(mut self, v: Value, name: u32, value: Value, at: At) {
+        let Some(o) = v.to_object() else { panic("a property of something that is no object") }
+        if self.slot_of(o.shape(), name) is Some(slot) {
+            at.remember(o.shape(), slot)
+            return o.set(slot, value)
+        }
+        let to = self.shape_after(o.shape(), name)
+        o.at.place().shape = to
+        let slot = self.shapes[to as usize].count - 1
+        assert slot < 6
+        o.set(slot, value)
+    }
+    fn shape_after(mut self, shape: u32, name: u32) -> u32 {
+        let k = shape as usize
+        for i in 0..self.shapes[k].ways.min(6) {
+            if self.shapes[k].next[i as usize].0 == name {
+                return self.shapes[k].next[i as usize].1
+            }
+        }
+        let old = self.shapes[k]
+        if self.used == SHAPES || old.count == 6 || old.ways == 6 { panic("too many properties") }
+        let to = self.used
+        self.used += 1
+        self.shapes[to] = Shape { count: old.count + 1, names: old.names }
+        self.shapes[to].names[old.count as usize] = name
+        self.shapes[shape as usize].next[old.ways as usize] = (name, to as u32)
+        self.shapes[shape as usize].ways += 1
+        to as u32
+    }
+}

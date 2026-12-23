@@ -1,8 +1,8 @@
 use std.os.IoError
 
-const REGISTERS: usize = 256
-const STACK_SLOTS: usize = 65536
-const DEEPEST: u32 = 5000
+pub const REGISTERS: usize = 256
+pub const STACK_SLOTS: usize = 65536
+pub const DEEPEST: u32 = 2000
 
 @derive(Eq, Debug)
 enum Kind {
@@ -22,7 +22,7 @@ struct Token {
 }
 
 @derive(Eq, Debug)
-enum SyntaxError {
+pub enum SyntaxError {
     Unexpected { line: u32, found: str, wanted: str }
     OpenText { line: u32 }
     BadNumber { line: u32, text: str }
@@ -33,7 +33,7 @@ enum SyntaxError {
 }
 
 @derive(Eq, Debug)
-enum Fault {
+pub enum Fault {
     NotNumbers { line: u32 }
     NotAList { line: u32 }
     OutOfRange { line: u32, index: i64, len: usize }
@@ -41,7 +41,7 @@ enum Fault {
     TooDeep { line: u32 }
 }
 
-enum Value {
+pub enum Value {
     Nothing
     Truth(bool)
     Whole(i64)
@@ -50,7 +50,7 @@ enum Value {
     List(u32)
 }
 
-enum Op {
+pub enum Op {
     LoadNothing { to: u8 }
     LoadTruth { to: u8, value: bool }
     LoadSmall { to: u8, value: i16 }
@@ -85,22 +85,22 @@ enum Op {
     Print { first: u8, count: u8 }
 }
 
-struct Function {
-    name: str
-    parameters: usize
-    code: Vec<Op>
-    lines: Vec<u32>
-    defined: bool
+pub struct Function {
+    pub name: str
+    pub parameters: usize
+    pub code: Vec<Op>
+    pub lines: Vec<u32>
+    pub defined: bool
 }
 
 fn unseen(name: str) -> Function {
     Function { name, parameters: usize.MAX, code: [], lines: [], defined: false }
 }
 
-struct Program {
-    functions: Vec<Function>
-    constants: Vec<Value>
-    texts: Vec<str>
+pub struct Program {
+    pub functions: Vec<Function>
+    pub constants: Vec<Value>
+    pub texts: Vec<str>
 }
 
 struct Lexer {
@@ -183,7 +183,7 @@ struct Compiler {
     next: usize
 }
 
-fn compile(source: str) -> Program
+pub fn compile(source: str) -> Program
     needs Alloc
     fails SyntaxError
 {
@@ -767,14 +767,14 @@ fn retarget(op: Op, from: u8, into: u8) -> Option<Op> {
     }
 }
 
-struct Machine {
-    program: Program
-    lists: Vec<Vec<Value>>
-    texts: Vec<str>
-    depth: u32
+pub struct Machine {
+    pub program: Program
+    pub lists: Vec<Vec<Value>>
+    pub texts: Vec<str>
+    pub depth: u32
 }
 
-enum Arithmetic {
+pub enum Arithmetic {
     Plus
     Minus
     Times
@@ -782,7 +782,7 @@ enum Arithmetic {
     Modulo
 }
 
-fn calculate(how: Arithmetic, a: Value, b: Value, line: u32) -> Value
+pub fn calculate(how: Arithmetic, a: Value, b: Value, line: u32) -> Value
     fails Fault
 {
     match (a, b) {
@@ -810,7 +810,7 @@ fn calculate(how: Arithmetic, a: Value, b: Value, line: u32) -> Value
     }
 }
 
-fn to_real(v: Value) -> Option<f64> {
+pub fn to_real(v: Value) -> Option<f64> {
     match v {
         Whole(x) => Some(x as f64)
         Real(x) => Some(x)
@@ -819,7 +819,7 @@ fn to_real(v: Value) -> Option<f64> {
 }
 
 @inline
-fn is_true(v: Value) -> bool {
+pub fn is_true(v: Value) -> bool {
     match v {
         Nothing => false
         Truth(b) => b
@@ -828,7 +828,7 @@ fn is_true(v: Value) -> bool {
 }
 
 @inline
-fn less(a: Value, b: Value, line: u32) -> bool
+pub fn less(a: Value, b: Value, line: u32) -> bool
     fails Fault
 {
     if (a, b) is (Whole(x), Whole(y)) { return x < y }
@@ -836,7 +836,7 @@ fn less(a: Value, b: Value, line: u32) -> bool
 }
 
 @inline
-fn at_most(a: Value, b: Value, line: u32) -> bool
+pub fn at_most(a: Value, b: Value, line: u32) -> bool
     fails Fault
 {
     if (a, b) is (Whole(x), Whole(y)) { return x <= y }
@@ -844,10 +844,10 @@ fn at_most(a: Value, b: Value, line: u32) -> bool
 }
 
 @inline
-fn target_of(pc: usize, by: i16) -> usize { (pc as i64 + by as i64) as usize }
+pub fn target_of(pc: usize, by: i32) -> usize { (pc as i64 + by as i64) as usize }
 
 impl Machine {
-    fn new(move program: Program) -> Machine
+    pub fn new(move program: Program) -> Machine
         needs Alloc
     {
         let texts = program.texts.clone()
@@ -913,22 +913,24 @@ impl Machine {
                     Truth(less(slots[a as usize], slots[b as usize], self.line(id, pc))?)
                 AtMost { to, a, b } => slots[to as usize] =
                     Truth(at_most(slots[a as usize], slots[b as usize], self.line(id, pc))?)
-                Jump { by } => pc = target_of(pc, by)
-                JumpIf { a, by } => if is_true(slots[a as usize]) { pc = target_of(pc, by) }
-                JumpUnless { a, by } => if !is_true(slots[a as usize]) { pc = target_of(pc, by) }
+                Jump { by } => pc = target_of(pc, by as i32)
+                JumpIf { a, by } => if is_true(slots[a as usize]) { pc = target_of(pc, by as i32) }
+                JumpUnless { a, by } => if !is_true(slots[a as usize]) {
+                    pc = target_of(pc, by as i32)
+                }
                 UnlessLess { a, b, by } => if !less(
                     slots[a as usize],
                     slots[b as usize],
                     self.line(id, pc)
                 )? {
-                    pc = target_of(pc, by)
+                    pc = target_of(pc, by as i32)
                 }
                 UnlessAtMost { a, b, by } => if !at_most(
                     slots[a as usize],
                     slots[b as usize],
                     self.line(id, pc)
                 )? {
-                    pc = target_of(pc, by)
+                    pc = target_of(pc, by as i32)
                 }
                 Call { base, function } => {
                     let rest = slots.len - base as usize
@@ -996,9 +998,9 @@ impl Machine {
         }
     }
 
-    fn line(self, id: usize, pc: usize) -> u32 { self.program.functions[id].lines[pc - 1] }
+    pub fn line(self, id: usize, pc: usize) -> u32 { self.program.functions[id].lines[pc - 1] }
 
-    fn add(mut self, a: Value, b: Value, line: u32) -> Value
+    pub fn add(mut self, a: Value, b: Value, line: u32) -> Value
         needs Alloc
         fails Fault
     {
@@ -1013,7 +1015,7 @@ impl Machine {
     }
 
     @inline
-    fn element(self, list: Value, at: Value, line: u32) -> (usize, usize)
+    pub fn element(self, list: Value, at: Value, line: u32) -> (usize, usize)
         fails Fault
     {
         let List(l) = list else { fail NotAList { line } }
@@ -1023,7 +1025,7 @@ impl Machine {
         (l as usize, i as usize)
     }
 
-    fn same(self, a: Value, b: Value) -> bool {
+    pub fn same(self, a: Value, b: Value) -> bool {
         match (a, b) {
             (Nothing, Nothing) => true
             (Truth(x), Truth(y)) => x == y
@@ -1033,7 +1035,7 @@ impl Machine {
         }
     }
 
-    fn show(self, value: Value, mut out: String, depth: u32)
+    pub fn show(self, value: Value, mut out: String, depth: u32)
         needs Alloc
     {
         match value {
@@ -1055,7 +1057,7 @@ impl Machine {
     }
 }
 
-const TOUR: str = r#"
+pub const TOUR: str = r#"
 # values and lists
 let greeting = "hello" + ", " + "world"
 print(greeting, len(greeting))
@@ -1117,7 +1119,7 @@ fn sort(list) {
 print(sort([5, 2, 9.5, 1, 7, 3]))
 "#
 
-const BENCHMARK: str = r#"
+pub const BENCHMARK: str = r#"
 fn fib(n) {
     if n < 2 { return n }
     return fib(n - 1) + fib(n - 2)

@@ -1,0 +1,179 @@
+use machine.{At, Op, Registers, Run, start}
+use std.macros.{Code, Tokens}
+
+trait Step {
+    fn operands() -> usize
+    fn step(at: At, first: usize, r: Registers, last: u64) -> u64
+}
+
+struct Add {}
+struct Mix {}
+struct Sum {}
+struct MixLast {}
+struct SumLast {}
+
+impl Step for Add {
+    fn operands() -> usize { 3 }
+    fn step(at: At, first: usize, r: Registers, _last: u64) -> u64 {
+        let x = r.get(at.operand(first + 1)) +% r.get(at.operand(first + 2))
+        r.set(at.operand(first), x)
+        x
+    }
+}
+
+impl Step for Mix {
+    fn operands() -> usize { 2 }
+    fn step(at: At, first: usize, r: Registers, _last: u64) -> u64 {
+        let x = r.get(at.operand(first)) ^ r.get(at.operand(first + 1))
+        r.set(at.operand(first), x)
+        x
+    }
+}
+
+impl Step for Sum {
+    fn operands() -> usize { 2 }
+    fn step(at: At, first: usize, r: Registers, _last: u64) -> u64 {
+        let x = r.get(at.operand(first)) +% r.get(at.operand(first + 1))
+        r.set(at.operand(first), x)
+        x
+    }
+}
+
+impl Step for MixLast {
+    fn operands() -> usize { 1 }
+    fn step(at: At, first: usize, r: Registers, last: u64) -> u64 {
+        let x = r.get(at.operand(first)) ^ last
+        r.set(at.operand(first), x)
+        x
+    }
+}
+
+impl Step for SumLast {
+    fn operands() -> usize { 1 }
+    fn step(at: At, first: usize, r: Registers, last: u64) -> u64 {
+        let x = r.get(at.operand(first)) +% last
+        r.set(at.operand(first), x)
+        x
+    }
+}
+
+fn nothing<const COPY: usize>(at: At, r: Registers, code: At, turns: u64, last: u64) -> u64 {
+    let to = at.next()
+    become to.run()(to, r, code, turns, last)
+}
+
+fn one<A: Step, const COPY: usize>(at: At, r: Registers, code: At, turns: u64, last: u64) -> u64 {
+    let x = A.step(at, 0, r, last)
+    become nothing<0>(at, r, code, turns, x)
+}
+
+fn two<A: Step, B: Step, const COPY: usize>(
+    at: At,
+    r: Registers,
+    code: At,
+    turns: u64,
+    last: u64
+) -> u64 {
+    let x = A.step(at, 0, r, last)
+    let y = B.step(at, A.operands(), r, x)
+    become nothing<0>(at, r, code, turns, y)
+}
+
+fn three<A: Step, B: Step, C: Step, const COPY: usize>(
+    at: At,
+    r: Registers,
+    code: At,
+    turns: u64,
+    last: u64
+) -> u64 {
+    let x = A.step(at, 0, r, last)
+    let y = B.step(at, A.operands(), r, x)
+    let z = C.step(at, A.operands() + B.operands(), r, y)
+    become nothing<0>(at, r, code, turns, z)
+}
+
+fn back(_at: At, r: Registers, code: At, turns: u64, last: u64) -> u64 {
+    if turns == 0 { return r.get(4) }
+    become code.run()(code, r, code, turns - 1, last)
+}
+
+macro tables(_input: Tokens) -> Code {
+    quote {
+        const NOTHING: [Run; 24] = [$for i in 0..24 { nothing<$i>, }]
+        const ADDS: [Run; 24] = [$for i in 0..24 { one<Add, $i>, }]
+        const ONES: [Run; 24] = [$for i in 0..8 { one<Add, $i>, one<Mix, $i>, one<Sum, $i>, }]
+        const TWOS: [Run; 12] = [$for i in 0..4 { two<Add, Mix, $i>, two<Sum, Add, $i>, two<Mix, Sum, $i>, }]
+        const THREES: [Run; 8] = [$for i in 0..8 { three<Add, Mix, Sum, $i>, }]
+        const ONES_LAST: [Run; 24] = [$for i in 0..8 { one<Add, $i>, one<MixLast, $i>, one<SumLast, $i>, }]
+        const TWOS_LAST: [Run; 12] = [$for i in 0..4 { two<Add, MixLast, $i>, two<SumLast, Add, $i>, two<MixLast, SumLast, $i>, }]
+        const THREES_LAST: [Run; 8] = [$for i in 0..8 { three<Add, MixLast, SumLast, $i>, }]
+    }
+}
+
+tables! {}
+
+fn shared(run: Run) -> [Run; 24] { [run; 24] }
+
+fn operands_of(k: usize, last: bool) -> Vec<u8>
+    needs Alloc
+{
+    let a = (k / 3 % 4 * 4 + 1) as u8
+    let all: Vec<u8> = match (k % 3, last) {
+        (0, _) => [a, a, a + 1],
+        (1, false) => [a + 2, a],
+        (1, true) => [a + 2],
+        (_, false) => [a + 3, a + 2],
+        (_, true) => [a + 3],
+    }
+    all
+}
+
+fn program(runs: [Run], last: bool) -> Vec<Op>
+    needs Alloc
+{
+    let fused = 24 / runs.len.max(1)
+    var code: Vec<Op> = []
+    var k = 0
+    for run in runs {
+        var operands = [0u8; 8]
+        var at = 0
+        for _ in 0..fused {
+            for x in operands_of(k, last) {
+                operands[at] = x
+                at += 1
+            }
+            k += 1
+        }
+        code.push(Op { run, operands })
+    }
+    code.push(Op { run: back, operands: [0; 8] })
+    code
+}
+
+fn main(args: [str])
+    needs Out, Alloc
+{
+    let name = args.at(1) else { "" }
+    let turns = (args.at(2) else { "0" }).to_u64() else { 0 }
+    let code = match name {
+        "nothing_shared" => program(shared(nothing<0>), false),
+        "nothing" => program(NOTHING, false),
+        "adds_shared" => program(shared(one<Add, 0>), false),
+        "adds" => program(ADDS, false),
+        "ones_shared" => {
+            let few: [Run; 3] = [one<Add, 0>, one<Mix, 0>, one<Sum, 0>]
+            var all = shared(few[0])
+            for i in 0..24usize { all[i] = few[i % 3] }
+            program(all, false)
+        }
+        "ones" => program(ONES, false),
+        "twos" => program(TWOS, false),
+        "threes" => program(THREES, false),
+        "ones_last" => program(ONES_LAST, true),
+        "twos_last" => program(TWOS_LAST, true),
+        "threes_last" => program(THREES_LAST, true),
+        _ => return Out.println("no loop is called {name}"),
+    }
+    if code.is_empty() { return }
+    Out.println("{start(code, turns)}")
+}

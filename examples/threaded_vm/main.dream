@@ -1,0 +1,686 @@
+use bytecode_vm.Value.{List, Nothing, Real, Text, Truth, Whole}
+use bytecode_vm.{
+    Arithmetic, BENCHMARK, DEEPEST, Fault, Machine, Op, REGISTERS, STACK_SLOTS, SyntaxError, TOUR,
+    Value, at_most, calculate, compile, is_true, less, target_of, to_real
+}
+
+type Run = static fn([Step], usize, mut [Value], usize, mut State) -> Leave fails Fault
+
+struct Step {
+    run: Run
+    by: i32
+    a: u8
+    b: u8
+    c: u8
+}
+
+struct Thread {
+    steps: Vec<Step>
+}
+
+struct Frame {
+    function: u32
+    base: u32
+    pc: u32
+}
+
+struct State {
+    all: [Thread]
+    machine: Machine
+    frames: [Frame; DEEPEST as usize]
+    depth: usize
+    function: u32
+    pc: usize
+    base: usize
+}
+
+enum Leave {
+    Finished
+    Asks(Op)
+}
+
+trait Part {
+    fn run(mut r: [Value], i: Step, mut s: State) -> bool
+        requires r.len == REGISTERS
+}
+
+trait Test {
+    fn goes_on(r: [Value], i: Step) -> bool?
+        requires r.len == REGISTERS
+}
+
+struct LoadsNothing {}
+
+impl Part for LoadsNothing {
+    fn run(mut r: [Value], i: Step, mut _s: State) -> bool {
+        r[i.a as usize] = Nothing
+        true
+    }
+}
+
+struct LoadsTruth {}
+
+impl Part for LoadsTruth {
+    fn run(mut r: [Value], i: Step, mut _s: State) -> bool {
+        r[i.a as usize] = Truth(i.by != 0)
+        true
+    }
+}
+
+struct LoadsSmall {}
+
+impl Part for LoadsSmall {
+    fn run(mut r: [Value], i: Step, mut _s: State) -> bool {
+        r[i.a as usize] = Whole(i.by as i64)
+        true
+    }
+}
+
+struct LoadsConstant {}
+
+impl Part for LoadsConstant {
+    fn run(mut r: [Value], i: Step, mut s: State) -> bool {
+        r[i.a as usize] = s.machine.program.constants[i.by as usize]
+        true
+    }
+}
+
+struct Copies {}
+
+impl Part for Copies {
+    fn run(mut r: [Value], i: Step, mut _s: State) -> bool {
+        r[i.a as usize] = r[i.b as usize]
+        true
+    }
+}
+
+struct Inverts {}
+
+impl Part for Inverts {
+    fn run(mut r: [Value], i: Step, mut _s: State) -> bool {
+        r[i.a as usize] = Truth(!is_true(r[i.b as usize]))
+        true
+    }
+}
+
+struct Adds {}
+
+impl Part for Adds {
+    fn run(mut r: [Value], i: Step, mut _s: State) -> bool {
+        if (r[i.b as usize], r[i.c as usize]) is (Whole(x), Whole(y)) {
+            r[i.a as usize] = Whole(x +% y)
+            return true
+        }
+        false
+    }
+}
+
+struct Subtracts {}
+
+impl Part for Subtracts {
+    fn run(mut r: [Value], i: Step, mut _s: State) -> bool {
+        if (r[i.b as usize], r[i.c as usize]) is (Whole(x), Whole(y)) {
+            r[i.a as usize] = Whole(x -% y)
+            return true
+        }
+        false
+    }
+}
+
+struct Multiplies {}
+
+impl Part for Multiplies {
+    fn run(mut r: [Value], i: Step, mut _s: State) -> bool {
+        if (r[i.b as usize], r[i.c as usize]) is (Whole(x), Whole(y)) {
+            r[i.a as usize] = Whole(x *% y)
+            return true
+        }
+        false
+    }
+}
+
+struct Divides {}
+
+impl Part for Divides {
+    fn run(mut r: [Value], i: Step, mut _s: State) -> bool {
+        if (r[i.b as usize], r[i.c as usize]) is (Whole(x), Whole(y)) && y > 0 {
+            r[i.a as usize] = Whole(x / y)
+            return true
+        }
+        false
+    }
+}
+
+struct TakesTheRest {}
+
+impl Part for TakesTheRest {
+    fn run(mut r: [Value], i: Step, mut _s: State) -> bool {
+        if (r[i.b as usize], r[i.c as usize]) is (Whole(x), Whole(y)) && y > 0 {
+            r[i.a as usize] = Whole(x % y)
+            return true
+        }
+        false
+    }
+}
+
+struct ComparesSame {}
+
+impl Part for ComparesSame {
+    fn run(mut r: [Value], i: Step, mut _s: State) -> bool {
+        if (r[i.b as usize], r[i.c as usize]) is (Whole(x), Whole(y)) {
+            r[i.a as usize] = Truth(x == y)
+            return true
+        }
+        false
+    }
+}
+
+struct ComparesLess {}
+
+impl Part for ComparesLess {
+    fn run(mut r: [Value], i: Step, mut _s: State) -> bool {
+        if (r[i.b as usize], r[i.c as usize]) is (Whole(x), Whole(y)) {
+            r[i.a as usize] = Truth(x < y)
+            return true
+        }
+        false
+    }
+}
+
+struct ComparesAtMost {}
+
+impl Part for ComparesAtMost {
+    fn run(mut r: [Value], i: Step, mut _s: State) -> bool {
+        if (r[i.b as usize], r[i.c as usize]) is (Whole(x), Whole(y)) {
+            r[i.a as usize] = Truth(x <= y)
+            return true
+        }
+        false
+    }
+}
+
+struct AddsSmall {}
+
+impl Part for AddsSmall {
+    fn run(mut r: [Value], i: Step, mut _s: State) -> bool {
+        if r[i.b as usize] is Whole(x) {
+            r[i.a as usize] = Whole(x +% i.by as i64)
+            return true
+        }
+        false
+    }
+}
+
+struct Gets {}
+
+impl Part for Gets {
+    fn run(mut r: [Value], i: Step, mut s: State) -> bool {
+        if (r[i.b as usize], r[i.c as usize]) is (List(l), Whole(at)) {
+            let list = s.machine.lists[l as usize]
+            if at >= 0 && at as usize < list.len {
+                r[i.a as usize] = list[at as usize]
+                return true
+            }
+        }
+        false
+    }
+}
+
+struct Sets {}
+
+impl Part for Sets {
+    fn run(mut r: [Value], i: Step, mut s: State) -> bool {
+        if (r[i.a as usize], r[i.b as usize]) is (List(l), Whole(at)) {
+            if at >= 0 && at as usize < s.machine.lists[l as usize].len {
+                s.machine.lists[l as usize][at as usize] = r[i.c as usize]
+                return true
+            }
+        }
+        false
+    }
+}
+
+struct IsTrue {}
+
+impl Test for IsTrue {
+    fn goes_on(r: [Value], i: Step) -> bool? {
+        Some(is_true(r[i.a as usize]))
+    }
+}
+
+struct IsFalse {}
+
+impl Test for IsFalse {
+    fn goes_on(r: [Value], i: Step) -> bool? {
+        Some(!is_true(r[i.a as usize]))
+    }
+}
+
+struct IsLess {}
+
+impl Test for IsLess {
+    fn goes_on(r: [Value], i: Step) -> bool? {
+        if (r[i.a as usize], r[i.b as usize]) is (Whole(x), Whole(y)) { Some(x < y) } else { None }
+    }
+}
+
+struct IsAtMost {}
+
+impl Test for IsAtMost {
+    fn goes_on(r: [Value], i: Step) -> bool? {
+        if (r[i.a as usize], r[i.b as usize]) is (Whole(x), Whole(y)) { Some(x <= y) } else { None }
+    }
+}
+
+@inline
+fn next(code: [Step], pc: usize, mut stack: [Value], base: usize, mut s: State) -> Leave
+    fails Fault
+{
+    become code[pc].run(code, pc + 1, mut stack, base, mut s)
+}
+
+@inline
+fn part<A: Part>(code: [Step], pc: usize, mut stack: [Value], base: usize, mut s: State) -> bool {
+    A.run(mut stack[base..base + REGISTERS], code[pc - 1], mut s)
+}
+
+@inline
+fn test_and_jump<T: Test>(
+    code: [Step],
+    pc: usize,
+    mut stack: [Value],
+    base: usize,
+    mut s: State
+) -> Leave
+    fails Fault
+{
+    let i = code[pc - 1]
+    let goes_on = T.goes_on(stack[base..base + REGISTERS], i) else {
+        become general(code, pc, mut stack, base, mut s)
+    }
+    if goes_on { become next(code, pc, mut stack, base, mut s) }
+    become next(code, target_of(pc, i.by), mut stack, base, mut s)
+}
+
+@inline
+fn one<A: Part>(code: [Step], pc: usize, mut stack: [Value], base: usize, mut s: State) -> Leave
+    fails Fault
+{
+    if !part<A>(code, pc, mut stack, base, mut s) {
+        become general(code, pc, mut stack, base, mut s)
+    }
+    become next(code, pc, mut stack, base, mut s)
+}
+
+@inline
+fn two<A: Part, B: Part>(
+    code: [Step],
+    pc: usize,
+    mut stack: [Value],
+    base: usize,
+    mut s: State
+) -> Leave
+    fails Fault
+{
+    if !part<A>(code, pc, mut stack, base, mut s) {
+        become general(code, pc, mut stack, base, mut s)
+    }
+    become one<B>(code, pc + 1, mut stack, base, mut s)
+}
+
+fn three<A: Part, B: Part, C: Part>(
+    code: [Step],
+    pc: usize,
+    mut stack: [Value],
+    base: usize,
+    mut s: State
+) -> Leave
+    fails Fault
+{
+    if !part<A>(code, pc, mut stack, base, mut s) {
+        become general(code, pc, mut stack, base, mut s)
+    }
+    become two<B, C>(code, pc + 1, mut stack, base, mut s)
+}
+
+fn when<T: Test>(code: [Step], pc: usize, mut stack: [Value], base: usize, mut s: State) -> Leave
+    fails Fault
+{
+    become test_and_jump<T>(code, pc, mut stack, base, mut s)
+}
+
+@inline
+fn one_when<A: Part, T: Test>(
+    code: [Step],
+    pc: usize,
+    mut stack: [Value],
+    base: usize,
+    mut s: State
+) -> Leave
+    fails Fault
+{
+    if !part<A>(code, pc, mut stack, base, mut s) {
+        become general(code, pc, mut stack, base, mut s)
+    }
+    become test_and_jump<T>(code, pc + 1, mut stack, base, mut s)
+}
+
+fn two_when<A: Part, B: Part, T: Test>(
+    code: [Step],
+    pc: usize,
+    mut stack: [Value],
+    base: usize,
+    mut s: State
+) -> Leave
+    fails Fault
+{
+    if !part<A>(code, pc, mut stack, base, mut s) {
+        become general(code, pc, mut stack, base, mut s)
+    }
+    become one_when<B, T>(code, pc + 1, mut stack, base, mut s)
+}
+
+@inline
+fn jump(code: [Step], pc: usize, mut stack: [Value], base: usize, mut s: State) -> Leave
+    fails Fault
+{
+    become next(code, target_of(pc, code[pc - 1].by), mut stack, base, mut s)
+}
+
+fn one_and_jump<A: Part>(
+    code: [Step],
+    pc: usize,
+    mut stack: [Value],
+    base: usize,
+    mut s: State
+) -> Leave
+    fails Fault
+{
+    if !part<A>(code, pc, mut stack, base, mut s) {
+        become general(code, pc, mut stack, base, mut s)
+    }
+    become jump(code, pc + 1, mut stack, base, mut s)
+}
+
+fn step(op: Op) -> Step {
+    match op {
+        LoadNothing { to } => Step { run: one<LoadsNothing>, by: 0, a: to, b: 0, c: 0 }
+        LoadTruth { to, value } => Step {
+            run: one<LoadsTruth>,
+            by: value as i32,
+            a: to,
+            b: 0,
+            c: 0
+        }
+        LoadSmall { to, value } => Step {
+            run: one<LoadsSmall>,
+            by: value as i32,
+            a: to,
+            b: 0,
+            c: 0
+        }
+        LoadConstant { to, index } => Step {
+            run: one<LoadsConstant>,
+            by: index as i32,
+            a: to,
+            b: 0,
+            c: 0
+        }
+        Copy { to, from } => Step { run: one<Copies>, by: 0, a: to, b: from, c: 0 }
+        Add { to, a, b } => Step { run: one<Adds>, by: 0, a: to, b: a, c: b }
+        AddSmall { to, a, by } => Step { run: one<AddsSmall>, by: by as i32, a: to, b: a, c: 0 }
+        Sub { to, a, b } => Step { run: one<Subtracts>, by: 0, a: to, b: a, c: b }
+        Mul { to, a, b } => Step { run: one<Multiplies>, by: 0, a: to, b: a, c: b }
+        Div { to, a, b } => Step { run: one<Divides>, by: 0, a: to, b: a, c: b }
+        Rem { to, a, b } => Step { run: one<TakesTheRest>, by: 0, a: to, b: a, c: b }
+        Negate { to, a } => Step { run: general, by: 0, a: to, b: a, c: 0 }
+        Invert { to, a } => Step { run: one<Inverts>, by: 0, a: to, b: a, c: 0 }
+        Same { to, a, b } => Step { run: one<ComparesSame>, by: 0, a: to, b: a, c: b }
+        Less { to, a, b } => Step { run: one<ComparesLess>, by: 0, a: to, b: a, c: b }
+        AtMost { to, a, b } => Step { run: one<ComparesAtMost>, by: 0, a: to, b: a, c: b }
+        Jump { by } => Step { run: jump, by: by as i32, a: 0, b: 0, c: 0 }
+        JumpIf { a, by } => Step { run: when<IsFalse>, by: by as i32, a, b: 0, c: 0 }
+        JumpUnless { a, by } => Step { run: when<IsTrue>, by: by as i32, a, b: 0, c: 0 }
+        UnlessLess { a, b, by } => Step { run: when<IsLess>, by: by as i32, a, b, c: 0 }
+        UnlessAtMost { a, b, by } => Step { run: when<IsAtMost>, by: by as i32, a, b, c: 0 }
+        Call { base, function } => Step { run: call, by: function as i32, a: base, b: 0, c: 0 }
+        Return { a } => Step { run: give_back, by: 0, a, b: 0, c: 0 }
+        Get { to, list, at } => Step { run: one<Gets>, by: 0, a: to, b: list, c: at }
+        Set { list, at, value } => Step { run: one<Sets>, by: 0, a: list, b: at, c: value }
+        Length { to, a } => Step { run: general, by: 0, a: to, b: a, c: 0 }
+        ToReal { to, a } => Step { run: general, by: 0, a: to, b: a, c: 0 }
+        ToWhole { to, a } => Step { run: general, by: 0, a: to, b: a, c: 0 }
+        NewList { .. } | Repeat { .. } | Append { .. } | Print { .. } => Step {
+            run: ask,
+            by: 0,
+            a: 0,
+            b: 0,
+            c: 0
+        }
+    }
+}
+
+fn fused(ops: [Op]) -> Run? {
+    match ops {
+        [LoadSmall { .. }, Same { .. }, JumpUnless { .. }, ..] =>
+            Some(two_when<LoadsSmall, ComparesSame, IsTrue>)
+        [LoadSmall { .. }, Same { .. }, Invert { .. }, ..] =>
+            Some(three<LoadsSmall, ComparesSame, Inverts>)
+        [Same { .. }, Invert { .. }, JumpUnless { .. }, ..] =>
+            Some(two_when<ComparesSame, Inverts, IsTrue>)
+        [LoadSmall { .. }, UnlessLess { .. }, ..] => Some(one_when<LoadsSmall, IsLess>)
+        [Same { .. }, JumpUnless { .. }, ..] => Some(one_when<ComparesSame, IsTrue>)
+        [Invert { .. }, JumpUnless { .. }, ..] => Some(one_when<Inverts, IsTrue>)
+        [LoadTruth { .. }, Set { .. }, Add { .. }, ..] => Some(three<LoadsTruth, Sets, Adds>)
+        [LoadSmall { .. }, Mul { .. }, AddSmall { .. }, ..] =>
+            Some(three<LoadsSmall, Multiplies, AddsSmall>)
+        [LoadSmall { .. }, Rem { .. }, ..] => Some(two<LoadsSmall, TakesTheRest>)
+        [LoadSmall { .. }, Div { .. }, ..] => Some(two<LoadsSmall, Divides>)
+        [Get { .. }, Invert { .. }, ..] => Some(two<Gets, Inverts>)
+        [AddSmall { .. }, Jump { .. }, ..] => Some(one_and_jump<AddsSmall>)
+        [Add { .. }, Jump { .. }, ..] => Some(one_and_jump<Adds>)
+        _ => None
+    }
+}
+
+fn steps_of(code: [Op]) -> Vec<Step>
+    needs Alloc
+{
+    var steps: Vec<Step> = []
+    for (at, op) in code.iter().enumerate() {
+        let single = step(op)
+        steps.push(Step { run: fused(code[at..]).or(single.run), ..single })
+    }
+    steps
+}
+
+fn call(code: [Step], pc: usize, mut stack: [Value], base: usize, mut s: State) -> Leave
+    fails Fault
+{
+    let i = code[pc - 1]
+    let below = base + i.a as usize
+    if s.depth >= DEEPEST as usize || stack.len - below < REGISTERS {
+        become general(code, pc, mut stack, base, mut s)
+    }
+    s.frames[s.depth] = Frame { function: s.function, base: base as u32, pc: pc as u32 }
+    s.depth += 1
+    s.function = i.by as u32
+    become next(s.all[i.by as usize].steps, 0, mut stack, below, mut s)
+}
+
+fn give_back(code: [Step], pc: usize, mut stack: [Value], base: usize, mut s: State) -> Leave
+    fails Fault
+{
+    if s.depth == 0 { return Finished }
+    s.depth -= 1
+    let back = s.frames[s.depth]
+    s.function = back.function
+    stack[base] = stack[base + code[pc - 1].a as usize]
+    become next(
+        s.all[back.function as usize].steps,
+        back.pc as usize,
+        mut stack,
+        back.base as usize,
+        mut s
+    )
+}
+
+fn ask(code: [Step], pc: usize, mut _stack: [Value], base: usize, mut s: State) -> Leave
+    fails Fault
+{
+    let _ = (code, _stack)
+    s.pc = pc
+    s.base = base
+    Asks(s.machine.program.functions[s.function as usize].code[pc - 1])
+}
+
+@cold
+@noinline
+fn general(code: [Step], pc: usize, mut stack: [Value], base: usize, mut s: State) -> Leave
+    fails Fault
+{
+    let op = s.machine.program.functions[s.function as usize].code[pc - 1]
+    let line = s.machine.line(s.function as usize, pc)
+    let r = stack[base..base + REGISTERS]
+    match op {
+        Add { a, b, .. } if r[a as usize] is Text(_) || r[b as usize] is Text(_) => {
+            become ask(code, pc, mut stack, base, mut s)
+        }
+        AddSmall { a, .. } if r[a as usize] is Text(_) =>
+            become ask(code, pc, mut stack, base, mut s)
+        UnlessLess { a, b, by } => if !less(r[a as usize], r[b as usize], line)? {
+            let to = target_of(pc, by as i32)
+            become next(code, to, mut stack, base, mut s)
+        }
+        UnlessAtMost { a, b, by } => if !at_most(r[a as usize], r[b as usize], line)? {
+            let to = target_of(pc, by as i32)
+            become next(code, to, mut stack, base, mut s)
+        }
+        _ => other(mut s.machine, op, mut stack[base..base + REGISTERS], line)?
+    }
+    become next(code, pc, mut stack, base, mut s)
+}
+
+@inline
+fn other(mut m: Machine, op: Op, mut r: [Value], line: u32)
+    fails Fault
+    requires r.len == REGISTERS
+{
+    match op {
+        Add { to, a, b } => r[to as usize] = calculate(Plus, r[a as usize], r[b as usize], line)?
+        AddSmall { to, a, by } =>
+            r[to as usize] = calculate(Plus, r[a as usize], Whole(by as i64), line)?
+        Sub { to, a, b } => r[to as usize] = calculate(Minus, r[a as usize], r[b as usize], line)?
+        Mul { to, a, b } => r[to as usize] = calculate(Times, r[a as usize], r[b as usize], line)?
+        Div { to, a, b } => r[to as usize] = calculate(Over, r[a as usize], r[b as usize], line)?
+        Rem { to, a, b } => r[to as usize] = calculate(Modulo, r[a as usize], r[b as usize], line)?
+        Negate { to, a } => r[to as usize] = calculate(Minus, Whole(0), r[a as usize], line)?
+        Same { to, a, b } => r[to as usize] = Truth(m.same(r[a as usize], r[b as usize]))
+        Less { to, a, b } => r[to as usize] = Truth(less(r[a as usize], r[b as usize], line)?)
+        AtMost { to, a, b } => r[to as usize] = Truth(at_most(r[a as usize], r[b as usize], line)?)
+        ToReal { to, a } =>
+            r[to as usize] = Real(to_real(r[a as usize]) else { fail NotNumbers { line } })
+        ToWhole { to, a } => r[to as usize] =
+            Whole((to_real(r[a as usize]) else { fail NotNumbers { line } }) as i64)
+        Length { to, a } => r[to as usize] = match r[a as usize] {
+            List(l) => Whole(m.lists[l as usize].len as i64)
+            Text(t) => Whole(m.texts[t as usize].len as i64)
+            _ => fail NotAList { line }
+        }
+        Call { .. } => fail TooDeep { line }
+        Get { to, list, at } => {
+            let (l, k) = m.element(r[list as usize], r[at as usize], line)?
+            r[to as usize] = m.lists[l][k]
+        }
+        Set { list, at, value } => {
+            let (l, k) = m.element(r[list as usize], r[at as usize], line)?
+            m.lists[l][k] = r[value as usize]
+        }
+        _ => {}
+    }
+}
+
+fn serve(mut m: Machine, op: Op, mut r: [Value], line: u32)
+    needs Alloc, Out
+    fails Fault
+    requires r.len == REGISTERS
+{
+    match op {
+        Add { to, a, b } => r[to as usize] = m.add(r[a as usize], r[b as usize], line)?
+        AddSmall { to, a, by } => r[to as usize] = m.add(r[a as usize], Whole(by as i64), line)?
+        NewList { to, first, count } => {
+            let from = first as usize
+            m.lists.push(r[from..min(from + count as usize, REGISTERS)].to_vec())
+            r[to as usize] = List((m.lists.len - 1) as u32)
+        }
+        Repeat { to, value, count } => {
+            let Whole(n) = r[count as usize] else { fail NotNumbers { line } }
+            if n < 0 { fail OutOfRange { line, index: n, len: 0 } }
+            m.lists.push([r[value as usize]; n as usize])
+            r[to as usize] = List((m.lists.len - 1) as u32)
+        }
+        Append { list, value } => {
+            let List(l) = r[list as usize] else { fail NotAList { line } }
+            m.lists[l as usize].push(r[value as usize])
+        }
+        Print { first, count } => {
+            provide Alloc = Arena(4.kib)
+            var text = String.new()
+            for k in 0..count as usize {
+                if k > 0 { text.push(' ') }
+                let at = first as usize + k
+                if at < REGISTERS { m.show(r[at], mut text, 0) }
+            }
+            Out.println(text)
+        }
+        _ => {}
+    }
+}
+
+fn execute(source: str)
+    needs Alloc, Out
+    fails SyntaxError, Fault
+{
+    let machine = Machine.new(compile(source)?)
+    let all = machine.program.functions.iter().map(|f| Thread { steps: steps_of(f.code) }).collect()
+    var stack: Vec<Value> = [Nothing; STACK_SLOTS]
+    var s = State {
+        all
+        machine: move machine
+        frames: [Frame { function: 0, base: 0, pc: 0 }; DEEPEST as usize]
+        depth: 0
+        function: 0
+        pc: 0
+        base: 0
+    }
+    loop {
+        let code = all[s.function as usize].steps
+        let (pc, base) = (s.pc, s.base)
+        match next(code, pc, mut stack, base, mut s)? {
+            Finished => return
+            Asks(op) => {
+                let line = s.machine.line(s.function as usize, s.pc)
+                serve(mut s.machine, op, mut stack[s.base..s.base + REGISTERS], line)?
+            }
+        }
+    }
+}
+
+fn main(args: [str])
+    needs Alloc, Out
+    fails SyntaxError, Fault
+{
+    if args is [_, "benchmark"] { return execute(BENCHMARK)? }
+    execute(TOUR)?
+    for source in [
+        "let x = [1, 2]\nprint(x[2])",
+        "print(1 +)",
+        "print(y)",
+        "fn f(a) \{ return f(a + 1) \}\nf(0)",
+        "print(1 / 0)",
+        "g(1)",
+        "fn g(a) \{ \}\ng(1, 2)"
+    ] {
+        execute(source) catch { e => Out.println("{e}") }
+    }
+}

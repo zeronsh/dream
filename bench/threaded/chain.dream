@@ -1,0 +1,95 @@
+type Op = static fn([u32], usize, mut [u64; 256], u32) -> u64
+
+const ADD: u8 = 0
+const SUB: u8 = 1
+const XOR: u8 = 2
+const ADDI: u8 = 3
+const SHR: u8 = 4
+const JNZ: u8 = 5
+const HALT: u8 = 6
+const MUL: u8 = 7
+
+const TABLE: [Op; 256] = comptime {
+    var t: [Op; 256] = [halt; 256]
+    t[0] = add
+    t[1] = sub
+    t[2] = xor
+    t[3] = addi
+    t[4] = shr
+    t[5] = jnz
+    t[7] = mul
+    t
+}
+
+fn op(o: u8, a: u8, b: u8, c: u8) -> u32 {
+    (o as u32) | (a as u32) << 8 | (b as u32) << 16 | (c as u32) << 24
+}
+
+fn a(i: u32) -> usize { (i >> 8) as u8 as usize }
+fn b(i: u32) -> usize { (i >> 16) as u8 as usize }
+fn c(i: u32) -> usize { (i >> 24) as usize }
+
+fn next(code: [u32], pc: usize, mut r: [u64; 256]) -> u64 {
+    let i = code[pc]
+    become TABLE[i as u8 as usize](code, pc +% 1, mut r, i)
+}
+
+fn add(code: [u32], pc: usize, mut r: [u64; 256], i: u32) -> u64 {
+    r[a(i)] = r[b(i)] +% r[c(i)]
+    become next(code, pc, mut r)
+}
+
+fn sub(code: [u32], pc: usize, mut r: [u64; 256], i: u32) -> u64 {
+    r[a(i)] = r[b(i)] -% r[c(i)]
+    become next(code, pc, mut r)
+}
+
+fn xor(code: [u32], pc: usize, mut r: [u64; 256], i: u32) -> u64 {
+    r[a(i)] = r[b(i)] ^ r[c(i)]
+    become next(code, pc, mut r)
+}
+
+fn addi(code: [u32], pc: usize, mut r: [u64; 256], i: u32) -> u64 {
+    r[a(i)] = r[b(i)] +% (c(i) as u8 as i8 as i64 as u64)
+    become next(code, pc, mut r)
+}
+
+fn shr(code: [u32], pc: usize, mut r: [u64; 256], i: u32) -> u64 {
+    r[a(i)] = r[b(i)] >>% (c(i) as u32)
+    become next(code, pc, mut r)
+}
+
+fn mul(code: [u32], pc: usize, mut r: [u64; 256], i: u32) -> u64 {
+    r[a(i)] = r[b(i)] *% r[c(i)]
+    become next(code, pc, mut r)
+}
+
+fn jnz(code: [u32], pc: usize, mut r: [u64; 256], i: u32) -> u64 {
+    if r[a(i)] != 0 { become next(code, 0, mut r) }
+    become next(code, pc, mut r)
+}
+
+fn halt(code: [u32], pc: usize, mut _r: [u64; 256], i: u32) -> u64 {
+    let _ = (code, pc, i)
+    _r[2]
+}
+
+fn main(args: [str])
+    needs Out, Alloc
+{
+    let turns = (args.at(1) else { "0" }).to_u64() else { 0 }
+    let code: Vec<u32> = [
+        op(ADD, 1, 1, 0),
+        op(XOR, 2, 2, 1),
+        op(ADDI, 3, 3, 7),
+        op(ADD, 2, 2, 3),
+        op(SHR, 4, 2, 3),
+        op(SUB, 1, 1, 4),
+        op(ADDI, 0, 0, 255),
+        op(JNZ, 0, 0, 0),
+        op(HALT, 0, 0, 0)
+    ]
+    var r: [u64; 256] = [0; 256]
+    r[0] = turns
+    Out.println("{next(code, 0, mut r)}")
+}

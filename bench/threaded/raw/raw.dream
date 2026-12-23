@@ -1,0 +1,125 @@
+@trusted
+
+use std.intrinsics.{align_of, size_of}
+use std.memory.{inside, ready}
+
+type Run = static fn(At, Registers, At) -> u64
+
+struct Op {
+    run: Run,
+    k: i32,
+    a: u8,
+    b: u8,
+    c: u8,
+}
+
+impl Copy for Op {}
+
+struct At {
+    op: ptr<Op>
+    invariant ready(op, 1)
+}
+
+impl Copy for At {}
+
+struct Registers {
+    at: ptr<u64>
+    invariant ready(at, 256) && inside(at, 256)
+}
+
+impl Copy for Registers {}
+
+impl At {
+    fn next(self) -> At { At { op: self.op.add(1) } }
+}
+
+impl Registers {
+    fn get(self, i: u8) -> u64 { self.at.add(i as usize).load() }
+    fn set(self, i: u8, value: u64) { self.at.add(i as usize).store(value) }
+}
+
+fn op(run: Run, a: u8, b: u8, c: u8) -> Op {
+    Op { run, a, b, c, k: c as i8 as i32 }
+}
+
+fn run(at: At, r: Registers, code: At) -> u64 {
+    become at.op.peek().run(at, r, code)
+}
+
+fn add(at: At, r: Registers, code: At) -> u64 {
+    let i = at.op.peek()
+    r.set(i.a, r.get(i.b) +% r.get(i.c))
+    become run(at.next(), r, code)
+}
+
+fn sub(at: At, r: Registers, code: At) -> u64 {
+    let i = at.op.peek()
+    r.set(i.a, r.get(i.b) -% r.get(i.c))
+    become run(at.next(), r, code)
+}
+
+fn xor(at: At, r: Registers, code: At) -> u64 {
+    let i = at.op.peek()
+    r.set(i.a, r.get(i.b) ^ r.get(i.c))
+    become run(at.next(), r, code)
+}
+
+fn addi(at: At, r: Registers, code: At) -> u64 {
+    let i = at.op.peek()
+    r.set(i.a, r.get(i.b) +% (i.k as i64 as u64))
+    become run(at.next(), r, code)
+}
+
+fn shr(at: At, r: Registers, code: At) -> u64 {
+    let i = at.op.peek()
+    r.set(i.a, r.get(i.b) >>% (i.k as u32))
+    become run(at.next(), r, code)
+}
+
+fn mul(at: At, r: Registers, code: At) -> u64 {
+    let i = at.op.peek()
+    r.set(i.a, r.get(i.b) *% r.get(i.c))
+    become run(at.next(), r, code)
+}
+
+fn jnz(at: At, r: Registers, code: At) -> u64 {
+    if r.get(at.op.peek().a) != 0 { become run(code, r, code) }
+    become run(at.next(), r, code)
+}
+
+fn halt(at: At, r: Registers, code: At) -> u64 {
+    let _ = (at, code)
+    r.get(2)
+}
+
+fn main(args: [str])
+    needs Out, Alloc
+{
+    let turns = (args.at(1) else { "0" }).to_u64() else { 0 }
+    let code: Vec<Op> = [
+        op(add, 1, 1, 0),
+        op(xor, 2, 2, 1),
+        op(addi, 3, 3, 7),
+        op(add, 2, 2, 3),
+        op(shr, 4, 2, 3),
+        op(sub, 1, 1, 4),
+        op(addi, 0, 0, 255),
+        op(jnz, 0, 0, 0),
+        op(halt, 0, 0, 0)
+    ]
+    let ops = Alloc.alloc(code.len * size_of<Op>(), align_of<Op>()).cast<Op>()
+    for i in 0..code.len
+        invariant ready(ops, i)
+    {
+        ops.add(i).store(code[i])
+    }
+    let r = Alloc.alloc(256 * size_of<u64>(), align_of<u64>()).cast<u64>()
+    for i in 0..256
+        invariant ready(r, i)
+    {
+        r.add(i).store(if i == 0 { turns } else { 0 })
+    }
+    if code.is_empty() { return }
+    let first = At { op: ops }
+    Out.println("{run(first, Registers { at: r }, first)}")
+}

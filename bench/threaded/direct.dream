@@ -1,0 +1,87 @@
+type Run = static fn(At, mut [u64; 256]) -> u64
+
+struct Op {
+    run: Run,
+    a: u8,
+    b: u8,
+    c: u8,
+    k: i32,
+}
+
+struct At {
+    code: [Op]
+    pc: usize
+
+    invariant pc < code.len
+}
+
+fn op(run: Run, a: u8, b: u8, c: u8) -> Op {
+    Op { run, a, b, c, k: c as i8 as i32 }
+}
+
+fn next(at: At, mut r: [u64; 256]) -> u64 {
+    let pc = at.pc + 1
+    if pc >= at.code.len { return r[2] }
+    become at.code[pc].run(At { code: at.code, pc }, mut r)
+}
+
+fn add(at: At, mut r: [u64; 256]) -> u64 {
+    let i = at.code[at.pc]
+    r[i.a as usize] = r[i.b as usize] +% r[i.c as usize]
+    become next(at, mut r)
+}
+
+fn sub(at: At, mut r: [u64; 256]) -> u64 {
+    let i = at.code[at.pc]
+    r[i.a as usize] = r[i.b as usize] -% r[i.c as usize]
+    become next(at, mut r)
+}
+
+fn xor(at: At, mut r: [u64; 256]) -> u64 {
+    let i = at.code[at.pc]
+    r[i.a as usize] = r[i.b as usize] ^ r[i.c as usize]
+    become next(at, mut r)
+}
+
+fn addi(at: At, mut r: [u64; 256]) -> u64 {
+    let i = at.code[at.pc]
+    r[i.a as usize] = r[i.b as usize] +% (i.k as i64 as u64)
+    become next(at, mut r)
+}
+
+fn shr(at: At, mut r: [u64; 256]) -> u64 {
+    let i = at.code[at.pc]
+    r[i.a as usize] = r[i.b as usize] >>% (i.k as u32)
+    become next(at, mut r)
+}
+
+fn jnz(at: At, mut r: [u64; 256]) -> u64 {
+    let i = at.code[at.pc]
+    if r[i.a as usize] != 0 { become at.code[0].run(At { code: at.code, pc: 0 }, mut r) }
+    become next(at, mut r)
+}
+
+fn halt(at: At, mut _r: [u64; 256]) -> u64 {
+    let _ = at
+    _r[2]
+}
+
+fn main(args: [str])
+    needs Out, Alloc
+{
+    let turns = (args.at(1) else { "0" }).to_u64() else { 0 }
+    let code: Vec<Op> = [
+        op(add, 1, 1, 0),
+        op(xor, 2, 2, 1),
+        op(addi, 3, 3, 7),
+        op(add, 2, 2, 3),
+        op(shr, 4, 2, 3),
+        op(sub, 1, 1, 4),
+        op(addi, 0, 0, 255),
+        op(jnz, 0, 0, 0),
+        op(halt, 0, 0, 0)
+    ]
+    var r: [u64; 256] = [0; 256]
+    r[0] = turns
+    Out.println("{code[0].run(At { code, pc: 0 }, mut r)}")
+}

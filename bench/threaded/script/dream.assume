@@ -1,0 +1,25 @@
+core.At.jump: At keeps `ready(step, 1) && inside(step, 1)` when built
+core.At.next: At keeps `ready(step, 1) && inside(step, 1)` when built
+core.Frames.call: At keeps `ready(step, 1) && inside(step, 1)` when built
+core.Frames.call: Frames keeps `ready(top, 1) && inside(top, 1)` when built
+core.Frames.give_back: Frames keeps `ready(top, 1) && inside(top, 1)` when built
+core.Heap.allocate: Object keeps `ready(at, 1) && inside(at, 1)` when built
+core.Heap.allocate: inside(at, 1)
+core.Heap.allocate: ready(at, 1)
+core.Heap.allocate: within(self.cells, self.free as usize)
+core.Heap.collect: Heap keeps `ready(cells, count) && inside(cells, count)` when left
+core.Heap.collect: Heap keeps `ready(pending, count) && inside(pending, count)` when left
+core.Heap.collect: Registers keeps `ready(at, 256) && inside(at, 256)` when left
+core.Heap.collect: inside(cell, 1)
+core.Heap.collect: inside(cell, 1)
+core.Heap.collect: inside(ptr_add(self.stack.at, i), 1)
+core.Heap.collect: ready(cell, 1)
+core.Heap.collect: ready(ptr_add(self.stack.at, i), 1)
+core.Heap.collect: within(self.cells, i)
+core.Heap.collect: within(self.stack.at, i)
+core.Heap.collect: within(self.stack.at, i)
+core.Heap.place: inside(o.at, 1)
+core.Heap.place: ready(o.at, 1)
+core.Heap.start: At keeps `ready(step, 1) && inside(step, 1)` when built
+core.Registers.from: Registers keeps `ready(at, 256) && inside(at, 256)` when built
+core.Value.to_object: Object keeps `ready(at, 1) && inside(at, 1)` when built

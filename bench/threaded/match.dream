@@ -1,0 +1,54 @@
+const ADD: u8 = 0
+const SUB: u8 = 1
+const XOR: u8 = 2
+const ADDI: u8 = 3
+const SHR: u8 = 4
+const JNZ: u8 = 5
+const HALT: u8 = 6
+const MUL: u8 = 7
+
+fn op(o: u8, a: u8, b: u8, c: u8) -> u32 {
+    (o as u32) | (a as u32) << 8 | (b as u32) << 16 | (c as u32) << 24
+}
+
+@noinline
+fn run(code: [u32], mut r: [u64; 256]) -> u64 {
+    var pc: usize = 0
+    loop {
+        let i = code[pc]
+        pc += 1
+        let a = (i >> 8) as u8 as usize
+        let b = (i >> 16) as u8 as usize
+        let c = (i >> 24) as u8 as usize
+        match i as u8 {
+            0 => r[a] = r[b] +% r[c]
+            1 => r[a] = r[b] -% r[c]
+            2 => r[a] = r[b] ^ r[c]
+            3 => r[a] = r[b] +% (c as u8 as i8 as i64 as u64)
+            4 => r[a] = r[b] >>% (c as u32)
+            5 => if r[a] != 0 { pc = 0 }
+            7 => r[a] = r[b] *% r[c]
+            _ => return r[2]
+        }
+    }
+}
+
+fn main(args: [str])
+    needs Out, Alloc
+{
+    let turns = (args.at(1) else { "0" }).to_u64() else { 0 }
+    let code: Vec<u32> = [
+        op(ADD, 1, 1, 0),
+        op(XOR, 2, 2, 1),
+        op(ADDI, 3, 3, 7),
+        op(ADD, 2, 2, 3),
+        op(SHR, 4, 2, 3),
+        op(SUB, 1, 1, 4),
+        op(ADDI, 0, 0, 255),
+        op(JNZ, 0, 0, 0),
+        op(HALT, 0, 0, 0)
+    ]
+    var r: [u64; 256] = [0; 256]
+    r[0] = turns
+    Out.println("{run(code, mut r)}")
+}

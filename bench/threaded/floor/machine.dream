@@ -1,0 +1,63 @@
+@trusted
+
+use std.intrinsics.{align_of, size_of}
+use std.memory.{inside, ready}
+
+pub type Run = static fn(At, Registers, At, u64, u64) -> u64
+
+pub struct Op {
+    pub run: Run
+    pub operands: [u8; 8]
+}
+
+impl Copy for Op {}
+
+pub struct At {
+    op: ptr<Op>
+    invariant ready(op, 1)
+}
+
+impl Copy for At {}
+
+pub struct Registers {
+    at: ptr<u64>
+    invariant ready(at, 256) && inside(at, 256)
+}
+
+impl Copy for Registers {}
+
+impl At {
+    @inline
+    pub fn operand(self, k: usize) -> u8 { self.op.peek().operands[k % 8] }
+    @inline
+    pub fn run(self) -> Run { self.op.peek().run }
+    @inline
+    pub fn next(self) -> At { At { op: self.op.add(1) } }
+}
+
+impl Registers {
+    @inline
+    pub fn get(self, i: u8) -> u64 { self.at.add(i as usize).load() }
+    @inline
+    pub fn set(self, i: u8, value: u64) { self.at.add(i as usize).store(value) }
+}
+
+pub fn start(code: [Op], turns: u64) -> u64
+    needs Alloc
+    requires code.len > 0
+{
+    let ops = Alloc.alloc(code.len * size_of<Op>(), align_of<Op>()).cast<Op>()
+    for i in 0..code.len
+        invariant ready(ops, i)
+    {
+        ops.add(i).store(code[i])
+    }
+    let r = Alloc.alloc(256 * size_of<u64>(), align_of<u64>()).cast<u64>()
+    for i in 0..256
+        invariant ready(r, i)
+    {
+        r.add(i).store(i as u64)
+    }
+    let at = At { op: ops }
+    at.run()(at, Registers { at: r }, at, turns, 0)
+}
