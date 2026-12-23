@@ -1,0 +1,12 @@
+error[E0502]: `pass` points into a value that has moved
+ --> the_gpu_is_closed_too_early.dream:9:5
+  |
+7 |     let pass = gpu.begin().draw(into, None)
+  |                --- `pass` points into `gpu` since here
+8 |     gpu.close()
+  |     --- `gpu` is moved away here
+9 |     pass.end().send()
+  |     ^^^^
+  = finish using the view before the move, or keep an owned copy
+
+1 error; `dream explain E0502` tells more

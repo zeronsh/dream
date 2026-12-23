@@ -1,0 +1,11 @@
+error[E0508]: `pass` is linear and is not consumed on every path
+ --> a_pass_that_never_ends.dream:7:9
+  |
+7 |     var pass = gpu.begin().draw(into, None)
+  |         ^^^^
+8 |     pass.use_pipeline(plain)
+9 |     pass.strip(4)
+  |     ------------- still there when this path ends
+  = consume `pass` on this path too, or right after creating it write `defer` with the call that consumes it
+
+1 error; `dream explain E0508` tells more

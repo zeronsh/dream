@@ -29,6 +29,7 @@ std.mail 42
 std.map 36
 std.mem 3
 std.memory 1
+std.metal 40
 std.net 5
 std.objc 39
 std.orders 470

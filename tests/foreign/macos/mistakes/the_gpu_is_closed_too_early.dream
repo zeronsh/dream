@@ -1,0 +1,12 @@
+use std.c.Foreign
+use std.metal.{Gpu, Texture}
+
+fn paint(move gpu: Gpu, into: Texture)
+    needs Foreign
+{
+    let pass = gpu.begin().draw(into, None)
+    gpu.close()
+    pass.end().send()
+}
+
+fn main() {}

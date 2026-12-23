@@ -1,0 +1,12 @@
+use std.c.Foreign
+use std.metal.{Gpu, Pipeline, Texture}
+
+fn paint(gpu: Gpu, plain: Pipeline, into: Texture)
+    needs Foreign
+{
+    var pass = gpu.begin().draw(into, None)
+    pass.use_pipeline(plain)
+    pass.strip(4)
+}
+
+fn main() {}

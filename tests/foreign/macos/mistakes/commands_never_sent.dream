@@ -1,0 +1,10 @@
+use std.c.Foreign
+use std.metal.Gpu
+
+fn paint(gpu: Gpu)
+    needs Foreign
+{
+    let commands = gpu.begin()
+}
+
+fn main() {}

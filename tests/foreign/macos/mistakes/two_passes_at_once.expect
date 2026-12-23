@@ -1,0 +1,10 @@
+error[E0500]: `commands` was moved and can no longer be used
+ --> two_passes_at_once.dream:9:18
+  |
+8 |     let first = commands.draw(one, None)
+  |                 -------- `commands` moved here
+9 |     let second = commands.draw(two, None)
+  |                  ^^^^^^^^
+  = `Commands` is linear: it is consumed exactly once
+
+1 error; `dream explain E0500` tells more

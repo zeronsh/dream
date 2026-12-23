@@ -34,6 +34,11 @@ outside std.c: thrown@dream
 outside std.cpu: call_addr
 outside std.fuzz: call_code
 outside std.intrinsics: thread_ptr ensures lasting(result, 256)
+outside std.metal: MTLCreateSystemDefaultDevice@Metal.framework
+outside std.metal: calloc@c
+outside std.metal: free@c
+outside std.metal: objc_msgSend@objc
+outside std.metal: std.objc.Own<T>.of
 outside std.objc: _Block_release@c
 outside std.objc: class_addMethod@objc
 outside std.objc: class_addProtocol@objc
@@ -2303,6 +2308,46 @@ std.mem.Loose<T>.get: ready(loose_cast(addr_of(self)), 1)
 std.mem.Loose<T>.of: ready(loose_cast(addr_of(value)), 1)
 std.mem.Loose<T>.set: inside(loose_cast(addr_of(self)), 1)
 std.memory.Keeps<T>.at: aligned(address)
+std.metal.Commands.put: aligned(ptr_to_int(ptr_add(ptr_peek(room).contents(), at)))
+std.metal.Commands.put: apart(ptr_cast(ptr_add(ptr_peek(room).contents(), at)), slice_ptr(items), items.len)
+std.metal.Commands.put: inside(ptr_cast(ptr_add(ptr_peek(room).contents(), at)), items.len)
+std.metal.Commands.put: ready(room, 1)
+std.metal.Commands.put: ready(room, 1)
+std.metal.Commands.put: ready(slot(self.gpu.ring, self.slot), 1)
+std.metal.Commands.put: within(ptr_peek(room).contents(), at)
+std.metal.Commands.room: alone(s, 1)
+std.metal.Commands.room: ready(s, 1)
+std.metal.Commands.room: ready(s, 1)
+std.metal.Commands.room: ready(s, 1)
+std.metal.Gpu.begin: aligned(self.ring)
+std.metal.Gpu.begin: alone(ring, 1)
+std.metal.Gpu.begin: alone(s, 1)
+std.metal.Gpu.begin: ready(ring, 1)
+std.metal.Gpu.begin: ready(ring, 1)
+std.metal.Gpu.begin: ready(s, 1)
+std.metal.Gpu.begin: ready(s, 1)
+std.metal.Gpu.buffer: aligned(ptr_to_int(own.get().contents()))
+std.metal.Gpu.buffer: apart(ptr_cast(own.get().contents()), slice_ptr(items), items.len)
+std.metal.Gpu.buffer: inside(ptr_cast(own.get().contents()), items.len)
+std.metal.Gpu.close: aligned(ring)
+std.metal.Gpu.close: ready(slot(ring, i), 1)
+std.metal.Gpu.layer: aligned(ptr_to_int(surface(window)))
+std.metal.Gpu.layer: ready(ptr_cast(surface(window)), 1)
+std.metal.Gpu.open: inside(ring, 1)
+std.metal.Gpu.read: aligned(ptr_to_int(buffer.own.get().contents()))
+std.metal.Gpu.read: ready(ptr_cast(buffer.own.get().contents()), buffer.len)
+std.metal.Gpu.write: aligned(ptr_to_int(buffer.own.get().contents()))
+std.metal.Gpu.write: apart(ptr_cast(buffer.own.get().contents()), slice_ptr(items), items.len)
+std.metal.Gpu.write: inside(ptr_cast(buffer.own.get().contents()), items.len)
+std.metal.finish: alone(s, 1)
+std.metal.finish: ready(s, 1)
+std.metal.finish: ready(s, 1)
+std.metal.finish: ready(sent, 1)
+std.metal.finish: ready(sent, 1)
+std.metal.slot: aligned(ring)
+std.metal.slot: within(int_to_ptr(ring), 1)
+std.metal.was_sent: alone(slot(gpu.ring, at), 1)
+std.metal.was_sent: ready(slot(gpu.ring, at), 1)
 std.net.look_up_on_windows: aligned(address)
 std.net.look_up_on_windows: apart(ptr_cast(addr_of(words)), int_to_ptr(address), size)
 std.net.look_up_on_windows: ready(at, 1)
