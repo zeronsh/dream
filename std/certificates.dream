@@ -515,11 +515,11 @@ fn ends_with_name(name: [u8], base: [u8]) -> bool {
 
 fn is_under(name: [u8], base: [u8], widely: bool) -> bool {
     if base.len == 0 { return true }
-    if name.starts_with(b"*.") {
-        return ends_with_name(name[2..], base) || widely && is_name_for(name, base)
-    }
     if base[0] == b'.' {
         return name.len > base.len && name[name.len - base.len..].eq_ignore_case(base)
+    }
+    if name.starts_with(b"*.") {
+        return ends_with_name(name[2..], base) || widely && is_name_for(name, base)
     }
     ends_with_name(name, base)
 }
@@ -1058,6 +1058,28 @@ test "a chain leads to a root, for a name, a use and a time" {
     expect try Identity.from_pem(MID, KEY) is Err(OtherKey)
     expect try Identity.from_pem(KEY, KEY) is Err(NoCertificate)
     expect try Identity.from_pem(LEAF, LEAF) is Err(NoKey)
+}
+
+test "a limit on names holds for all names a star stands for" {
+    let cases = [
+        ("*.a.test", ".a.test", true, true),
+        ("*.b.a.test", ".a.test", true, true),
+        ("*.A.Test", ".a.test", true, true),
+        ("*.a.test", "a.test", true, true),
+        ("*.a.test", "x.a.test", false, true),
+        ("*.a.test", ".x.a.test", false, false),
+        ("*.xa.test", ".a.test", false, false),
+        ("*.xa.test", "a.test", false, false),
+        ("*.test", ".a.test", false, false),
+        ("*.test", "a.test", false, false),
+        ("a.test", ".a.test", false, false),
+        ("x.a.test", ".a.test", true, true),
+        ("*.a.test", "", true, true)
+    ]
+    for (name, base, inside, touched) in cases {
+        expect is_under(name.bytes(), base.bytes(), false) == inside
+        expect is_under(name.bytes(), base.bytes(), true) == touched
+    }
 }
 
 test "no certificate stops the program" {
