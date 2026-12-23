@@ -1,6 +1,18 @@
+const WORDS: usize = 0x0100_0000
+
 pub trait Marks {
     ghost fn has(self, i: usize) -> bool
     ghost fn end(self) -> usize
+    ghost fn most(self) -> usize
+
+    fn none() -> Self
+        needs Alloc
+        ensures 1 <= result.end() &&
+            result.end() <= result.most() &&
+            forall i in 0..result.end(): !result.has(i)
+
+    fn size(self) -> usize
+        ensures result == self.end()
 
     fn last(self) -> Option<usize>
         ensures match result {
@@ -10,13 +22,21 @@ pub trait Marks {
 
     fn mark(mut self, i: usize)
         requires i < self.end()
-        ensures self.end() == old(self).end()
+        ensures self.end() == old(self).end() && self.most() == old(self).most()
         ensures forall j in 0..self.end(): self.has(j) == (j == i || old(self).has(j))
 
     fn clear(mut self, i: usize)
         requires i < self.end()
-        ensures self.end() == old(self).end()
+        ensures self.end() == old(self).end() && self.most() == old(self).most()
         ensures forall j in 0..self.end(): self.has(j) == (j != i && old(self).has(j))
+
+    fn grow(mut self)
+        needs Alloc
+        requires self.end() < self.most()
+        ensures old(self).end() < self.end() &&
+            self.end() <= self.most() &&
+            self.most() == old(self).most()
+        ensures forall j in 0..self.end(): self.has(j) == (j < old(self).end() && old(self).has(j))
 }
 
 ghost fn set(w: u64, i: usize) -> bool { i < 64 && w >> i as u32 & 1 == 1 }
@@ -34,24 +54,45 @@ pub struct Word { bits: u64 }
 impl Marks for Word {
     ghost fn has(self, i: usize) -> bool { set(self.bits, i) }
     ghost fn end(self) -> usize { 64 }
+    ghost fn most(self) -> usize { 64 }
 
+    fn none() -> Word
+        needs Alloc
+    {
+        Word { bits: 0 }
+    }
+
+    fn size(self) -> usize { 64 }
     fn last(self) -> Option<usize> { if self.bits == 0 { None } else { Some(last_of(self.bits)) } }
     fn mark(mut self, i: usize) { self.bits |= 1 << i as u32 }
     fn clear(mut self, i: usize) { self.bits &= ~(1u64 << i as u32) }
+    fn grow(mut self)
+        needs Alloc
+    {}
 }
 
 pub struct Layer<A: Marks> {
     words: Vec<u64>
     above: A
 
-    invariant words.len == above.end() && words.len <= 0x0100_0000
-    invariant forall w in 0..words.len: above.has(w) == (words[w] != 0)
+    invariant words.len <= above.end() && above.end() <= above.most() && words.len <= WORDS
+    invariant forall w in 0..above.end(): above.has(w) == (w < words.len && words[w] != 0)
 }
 
 impl<A: Marks> Marks for Layer<A> {
-    ghost fn has(self, i: usize) -> bool { i / 64 < self.words.len && set(self.words[i / 64], i % 64) }
+    ghost fn has(self, i: usize) -> bool {
+        i / 64 < self.words.len && set(self.words[i / 64], i % 64)
+    }
     ghost fn end(self) -> usize { 64 * self.words.len }
+    ghost fn most(self) -> usize { 64 * min(self.above.most(), WORDS) }
 
+    fn none() -> Layer<A>
+        needs Alloc
+    {
+        Layer { words: [0], above: A.none() }
+    }
+
+    fn size(self) -> usize { 64 * self.words.len }
     fn last(self) -> Option<usize> {
         let w = self.above.last()?
         Some(64 * w + last_of(self.words[w]))
@@ -68,6 +109,12 @@ impl<A: Marks> Marks for Layer<A> {
         self.words[w] = left
         if left == 0 { self.above.clear(w) }
     }
+    fn grow(mut self)
+        needs Alloc
+    {
+        if self.words.len == self.above.size() { self.above.grow() }
+        self.words.push(0)
+    }
 }
 
 pub struct Near<A: Marks> {
@@ -81,9 +128,19 @@ pub struct Near<A: Marks> {
 }
 
 impl<A: Marks> Marks for Near<A> {
-    ghost fn has(self, i: usize) -> bool { self.top == Some(i) || i < self.rest.end() && self.rest.has(i) }
+    ghost fn has(self, i: usize) -> bool {
+        self.top == Some(i) || i < self.rest.end() && self.rest.has(i)
+    }
     ghost fn end(self) -> usize { self.rest.end() }
+    ghost fn most(self) -> usize { self.rest.most() }
 
+    fn none() -> Near<A>
+        needs Alloc
+    {
+        Near { top: None, rest: A.none() }
+    }
+
+    fn size(self) -> usize { self.rest.size() }
     fn last(self) -> Option<usize> { self.top }
     fn mark(mut self, i: usize) {
         let Some(t) = self.top else {
@@ -104,6 +161,11 @@ impl<A: Marks> Marks for Near<A> {
         } else {
             self.rest.clear(i)
         }
+    }
+    fn grow(mut self)
+        needs Alloc
+    {
+        self.rest.grow()
     }
 }
 

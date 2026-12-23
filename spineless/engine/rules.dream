@@ -1,0 +1,133 @@
+pub const LIMIT: i32 = 0x3fff_ffff
+pub const PLACES: usize = 0x0800_0000
+pub const BLOCKS: usize = 0x0100_0000
+
+pub const ALL_GAPS: i64 = PLACES as i64 * LIMIT as i64
+
+@derive(Eq)
+pub enum Kids { Row, Column }
+
+@derive(Eq)
+pub struct Span {
+    least: i32
+    most: i32
+
+    invariant 0 <= least && least <= most && most <= LIMIT
+}
+
+@derive(Eq)
+pub struct Style {
+    width: Span
+    height: Span
+    padding: i32
+    gap: i32
+    kids: Kids
+
+    invariant 0 <= padding && padding <= LIMIT / 2 && 0 <= gap && gap <= LIMIT
+}
+
+pub fn gaps(gap: i32, kids: usize) -> i64
+    requires 0 <= gap && gap <= LIMIT && kids <= PLACES
+    ensures 0 <= result && result <= ALL_GAPS && if kids <= 1 { result == 0 } else { result == gap as i64 * (kids as i64 - 1) }
+{
+    if kids <= 1 { 0 } else { gap as i64 * (kids as i64 - 1) }
+}
+
+pub fn across(s: Style, kids: usize) -> Rule
+    requires kids <= PLACES
+{
+    Rule { own: 2 * s.padding as i64 + if s.kids == Row { gaps(s.gap, kids) } else { 0 }, least: s.width.least, most: s.width.most, along: s.kids == Row }
+}
+
+pub fn down(s: Style, kids: usize) -> Rule
+    requires kids <= PLACES
+{
+    Rule { own: 2 * s.padding as i64 + if s.kids == Column { gaps(s.gap, kids) } else { 0 }, least: s.height.least, most: s.height.most, along: s.kids == Column }
+}
+
+@derive(Eq)
+pub struct Rule {
+    own: i64
+    least: i32
+    most: i32
+    along: bool
+
+    invariant 0 <= own && own <= ALL_GAPS + LIMIT as i64 && 0 <= least && least <= most && most <= LIMIT
+}
+
+pub const NOTHING: Rule = Rule { own: 0, least: 0, most: LIMIT, along: false }
+pub const GONE: Rule = Rule { own: 0, least: 0, most: 0, along: false }
+
+pub ghost fn line(owner: [usize], size: [i32], box: usize, blocks: usize) -> i64
+    requires blocks <= owner.len && size.len == 8 * owner.len
+{
+    if blocks == 0 {
+        0
+    } else if owner[blocks - 1] == box {
+        line(owner, size, box, blocks - 1) + sum(size, blocks - 1)
+    } else {
+        line(owner, size, box, blocks - 1)
+    }
+}
+
+pub ghost fn pile(owner: [usize], size: [i32], box: usize, blocks: usize) -> i64
+    requires blocks <= owner.len && size.len == 8 * owner.len
+{
+    if blocks == 0 {
+        0
+    } else if owner[blocks - 1] == box {
+        max(pile(owner, size, box, blocks - 1), largest(size, blocks - 1))
+    } else {
+        pile(owner, size, box, blocks - 1)
+    }
+}
+
+pub ghost fn content(rule: Rule, owner: [usize], size: [i32], box: usize) -> i64
+    requires size.len == 8 * owner.len
+{
+    rule.own + if rule.along {
+        line(owner, size, box, owner.len)
+    } else {
+        pile(owner, size, box, owner.len)
+    }
+}
+
+pub ghost fn right(rules: [Rule], owner: [usize], size: [i32], box: usize) -> bool
+    requires size.len == 8 * owner.len && box < size.len && box < rules.len
+{
+    size[box] == held(content(rules[box], owner, size, box), rules[box])
+}
+
+pub ghost fn laid_out(rules: [Rule], owner: [usize], size: [i32]) -> bool {
+    size.len == 8 * owner.len &&
+        rules.len == size.len &&
+        forall box in 0..size.len: right(rules, owner, size, box)
+}
+
+pub fn held(content: i64, rule: Rule) -> i32
+    ensures 0 <= result && result <= LIMIT
+{
+    max(rule.least as i64, min(content, rule.most as i64)) as i32
+}
+
+pub fn sum(size: [i32], b: usize) -> i64
+    requires 8 * b + 8 <= size.len
+{
+    size[8 * b] as i64 +
+        size[8 * b + 1] as i64 +
+        size[8 * b + 2] as i64 +
+        size[8 * b + 3] as i64 +
+        size[8 * b + 4] as i64 +
+        size[8 * b + 5] as i64 +
+        size[8 * b + 6] as i64 +
+        size[8 * b + 7] as i64
+}
+
+pub fn largest(size: [i32], b: usize) -> i64
+    requires 8 * b + 8 <= size.len
+{
+    max(
+        max(max(size[8 * b], size[8 * b + 1]), max(size[8 * b + 2], size[8 * b + 3])),
+        max(max(size[8 * b + 4], size[8 * b + 5]), max(size[8 * b + 6], size[8 * b + 7]))
+    ) as i64
+}

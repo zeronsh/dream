@@ -1,0 +1,168 @@
+use order.Order
+use rules.{BLOCKS, PLACES}
+use side.{grown, same_lists}
+use spare.Spare
+use tree.{Tree, is_box}
+
+pub struct Boxes {
+    tree: Tree
+    order: Order
+    spare: Spare
+
+    invariant order.count.len == tree.first.len && spare.top.len == tree.first.len
+    invariant in_place(tree.used, tree.owner, order.parent, spare.of, tree.first.len)
+}
+
+ghost fn in_place(used: [usize], owner: [usize], parent: [usize], of: [usize], places: usize) -> bool {
+    used.len == owner.len && places <= 8 * owner.len && places <= parent.len && places <= of.len &&
+        forall s in 0..places: (parent[s] != usize.MAX implies is_box(used, s) && of[s] == usize.MAX && parent[s] == owner[s / 8]) &&
+            (of[s] != usize.MAX implies is_box(used, s) && of[s] == owner[s / 8])
+}
+
+ghost fn one_gives_up(used: [usize], owner: [usize], was: [usize], parent: [usize], were: [usize], of: [usize], places: usize, s: usize)
+    requires in_place(used, owner, was, were, places) && 1 <= s && s < places && was[s] != usize.MAX && places <= parent.len && places <= of.len
+    requires parent[s] == usize.MAX && of[s] == was[s] && forall i in 0..places: i != s implies parent[i] == was[i] && of[i] == were[i]
+    ensures in_place(used, owner, parent, of, places)
+{
+    assert is_box(used, s) && was[s] == owner[s / 8]
+}
+
+ghost fn one_comes_in(used: [usize], owner: [usize], was: [usize], parent: [usize], of: [usize], places: usize, s: usize)
+    requires in_place(used, owner, was, of, places) && s < places && places <= parent.len && of[s] == usize.MAX && is_box(used, s) && parent[s] == owner[s / 8]
+    requires forall i in 0..places: i != s implies parent[i] == was[i]
+    ensures in_place(used, owner, parent, of, places)
+{}
+
+ghost fn one_leaves_the_spare(used: [usize], owner: [usize], parent: [usize], were: [usize], of: [usize], places: usize, s: usize)
+    requires in_place(used, owner, parent, were, places) && s < places && places <= of.len
+    requires of[s] == usize.MAX && forall i in 0..places: i != s implies of[i] == were[i]
+    ensures in_place(used, owner, parent, of, places)
+{}
+
+ghost fn a_lane_more(used: [usize], more: [usize], owner: [usize], parent: [usize], of: [usize], places: usize)
+    requires in_place(used, owner, parent, of, places) && more.len == used.len && forall b in 0..used.len: used[b] <= more[b]
+    ensures in_place(more, owner, parent, of, places)
+{
+    assert forall s in 0..places: is_box(used, s) implies is_box(more, s)
+}
+
+ghost fn a_block_more(used: [usize], more: [usize], owner: [usize], owners: [usize], was: [usize], parent: [usize], were: [usize], of: [usize], n: usize)
+    requires in_place(used, owner, was, were, n) && more.len == used.len + 1 && owners.len == owner.len + 1 && n == 8 * used.len && n + 8 <= parent.len && n + 8 <= of.len
+    requires forall b in 0..used.len: more[b] == used[b] && owners[b] == owner[b]
+    requires forall i in 0..n: parent[i] == was[i] && of[i] == were[i]
+    requires forall i in n..n + 8: parent[i] == usize.MAX && of[i] == usize.MAX
+    ensures in_place(more, owners, parent, of, n + 8)
+{
+    assert forall s in 0..n: is_box(used, s) implies is_box(more, s) && owners[s / 8] == owner[s / 8]
+}
+
+pub ghost fn as_before(a: Order, b: Order, s: usize) -> bool {
+    s < PLACES && s < a.count.len && s < b.count.len && a.parent[s] == b.parent[s] && a.index[s] == b.index[s] && a.count[s] == b.count[s]
+}
+
+impl Boxes {
+    pub ghost fn has(self, s: usize) -> bool { s < self.tree.first.len && (s == 0 || self.order.holds(s)) }
+
+    pub ghost fn is_free(self, s: usize, p: usize) -> bool {
+        p < s && s < self.tree.first.len && is_box(self.tree.used, s) && self.tree.owner[s / 8] == p && !self.order.holds(s) && !self.spare.has(s)
+    }
+
+    pub fn new() -> Boxes
+        needs Alloc
+        ensures result.tree.owner.len == 1 && result.tree.first.len == 8 && result.order.count[0] == 0
+        ensures forall s in 0..8: result.tree.first[s] == 0 && !result.order.holds(s)
+    {
+        let tree = Tree.new()
+        var order = Order.new()
+        var spare = Spare.new()
+        for n in 1..8
+            invariant order.count.len == n && spare.top.len == n && order.count[0] == 0
+            invariant forall s in 0..n: !order.holds(s) && !spare.has(s)
+        {
+            order.grow()
+            spare.grow()
+        }
+        Boxes { tree: move tree, order: move order, spare: move spare }
+    }
+
+    pub fn give_up(mut self, p: usize, s: usize)
+        requires s < self.tree.first.len && self.order.holds(s) && self.order.parent[s] == p
+        ensures identical(self.tree, old(self).tree) && self.order.count.len == old(self).order.count.len
+        ensures !self.order.holds(s) && self.spare.of[s] == p && self.order.count[p] + 1 == old(self).order.count[p]
+        ensures forall i in 0..self.tree.first.len: i != s implies self.order.parent[i] == old(self).order.parent[i] && self.spare.of[i] == old(self).spare.of[i]
+        ensures forall i in 0..self.tree.first.len: i != p implies self.order.count[i] == old(self).order.count[i]
+        ensures self.order.index[0] == old(self).order.index[0]
+        ensures forall i in 1..self.tree.first.len: i != s implies self.order.index[i] == old(self).order.index[i] - if self.order.parent[i] == p && old(self).order.index[i] > old(self).order.index[s] { 1 } else { 0 }
+    {
+        assert s != 0 && !self.spare.has(s)
+        self.order.remove(p, s)
+        self.spare.put(p, s)
+        assert in_place(self.tree.used, self.tree.owner, self.order.parent, self.spare.of, self.tree.first.len) by one_gives_up(
+            self.tree.used, self.tree.owner, old(self).order.parent, self.order.parent, old(self).spare.of, self.spare.of, self.tree.first.len, s)
+    }
+
+    pub fn take_in(mut self, p: usize, left: usize, s: usize)
+        requires self.has(p) && self.is_free(s, p)
+        requires left == 0 || self.order.holds(left) && self.order.parent[left] == p
+        ensures identical(self.tree, old(self).tree) && identical(self.spare, old(self).spare) && self.order.count.len == old(self).order.count.len
+        ensures self.order.holds(s) && self.order.parent[s] == p && self.order.index[s] == if left == 0 { 0 } else { old(self).order.index[left] + 1 }
+        ensures forall i in 0..self.tree.first.len: i != s implies self.order.parent[i] == old(self).order.parent[i]
+        ensures forall i in 0..self.tree.first.len: self.order.count[i] == old(self).order.count[i] + if i == p { 1 } else { 0 }
+        ensures self.order.index[0] == old(self).order.index[0]
+        ensures forall i in 1..self.tree.first.len: i != s implies self.order.index[i] == old(self).order.index[i] + if self.order.parent[i] == p && old(self).order.index[i] >= self.order.index[s] { 1 } else { 0 }
+    {
+        self.order.insert(p, left, s)
+        assert in_place(self.tree.used, self.tree.owner, self.order.parent, self.spare.of, self.tree.first.len) by one_comes_in(
+            self.tree.used, self.tree.owner, old(self).order.parent, self.order.parent, self.spare.of, self.tree.first.len, s)
+    }
+
+    pub fn take_spare(mut self, p: usize) -> usize
+        requires self.has(p) && self.spare.top[p] != 0
+        ensures identical(self.tree, old(self).tree) && identical(self.order, old(self).order) && self.is_free(result, p)
+    {
+        let s = self.spare.take(p)
+        assert old(self).spare.of[s] == p && s < self.tree.first.len
+        assert is_box(self.tree.used, s) && self.tree.owner[s / 8] == p && self.order.parent[s] == usize.MAX
+        assert in_place(self.tree.used, self.tree.owner, self.order.parent, self.spare.of, self.tree.first.len) by one_leaves_the_spare(
+            self.tree.used, self.tree.owner, self.order.parent, old(self).spare.of, self.spare.of, self.tree.first.len, s)
+        s
+    }
+
+    pub fn take_lane(mut self, p: usize) -> usize
+        requires self.has(p) && !self.tree.needs_block(p)
+        ensures identical(self.tree.owner, old(self).tree.owner) && identical(self.tree.first, old(self).tree.first) && identical(self.order, old(self).order)
+        ensures self.is_free(result, p)
+    {
+        assert is_box(self.tree.used, p)
+        let s = self.tree.add_lane(p)
+        assert self.order.parent[s] == usize.MAX && self.spare.of[s] == usize.MAX
+        assert in_place(self.tree.used, self.tree.owner, self.order.parent, self.spare.of, self.tree.first.len) by a_lane_more(
+            old(self).tree.used, self.tree.used, self.tree.owner, self.order.parent, self.spare.of, self.tree.first.len)
+        s
+    }
+
+    pub fn take_block(mut self, p: usize) -> usize
+        needs Alloc
+        requires self.has(p) && self.tree.needs_block(p) && self.tree.owner.len < BLOCKS
+        ensures result == old(self).tree.first.len && self.is_free(result, p)
+        ensures self.tree.owner.len == old(self).tree.owner.len + 1
+        ensures grown(old(self).tree.owner, self.tree.owner) && same_lists(old(self).tree, self.tree)
+        ensures forall i in 0..result: as_before(self.order, old(self).order, i)
+        ensures forall i in result..self.tree.first.len: !self.order.holds(i) && self.order.count[i] == 0
+    {
+        let n = self.tree.first.len
+        self.tree.add_block(p)
+        for k in 0..8
+            invariant self.order.count.len == n + k && self.spare.top.len == n + k
+            invariant forall i in 0..n: as_before(self.order, old(self).order, i) && self.spare.of[i] == old(self).spare.of[i]
+            invariant forall i in n..n + k: !self.order.holds(i) && !self.spare.has(i) && self.order.count[i] == 0
+        {
+            self.order.grow()
+            self.spare.grow()
+        }
+        assert in_place(self.tree.used, self.tree.owner, self.order.parent, self.spare.of, self.tree.first.len) by a_block_more(
+            old(self).tree.used, self.tree.used, old(self).tree.owner, self.tree.owner, old(self).order.parent, self.order.parent, old(self).spare.of, self.spare.of, n)
+        n
+    }
+}
+fn main() {}
