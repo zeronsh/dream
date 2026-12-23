@@ -1,4 +1,5 @@
-use super::address::load_form;
+use super::address::{NO_INDEX, load_form};
+use super::bytes::third;
 use super::compare::is_signed;
 use super::masks::leaves;
 use super::{*, MInst};
@@ -327,6 +328,9 @@ impl Isel<'_, A64> {
         let f = self.f;
         let (from, ty) = (self.ty(a), self.ty(r));
         let size = ty.scalar_bytes();
+        if a != b && matches!(self.def(b), Some(Inst::Load(..))) && self.every_third(r) {
+            return;
+        }
         let wanted = self.moved_bytes(ty, a, b, mask);
         let n = ty.bytes();
         let d = self.reg(r);
@@ -425,6 +429,46 @@ impl Isel<'_, A64> {
             let (y, t) = (self.reg(y), table(self, 1 - first));
             self.change(Kind::VShufB, word(|e| e.tbl(true, true, V, V, 1, V)), d, out, &[y, t]);
         }
+    }
+    fn every_third(&mut self, r: Value) -> bool {
+        const GROUP: usize = 7;
+        const FIRST: u8 = 16;
+        const TURNS: i32 = 4;
+        let f = self.f;
+        let Some(t) = third(f, r) else { return false };
+        if t.loads.iter().any(|l| self.needed(l.1) || self.readable(l.0).is_none()) {
+            return false;
+        }
+        let Def::Inst(own, _) = f.values[r].def else { unreachable!() };
+        let end = self.pos[own.0 as usize] as usize;
+        let mut all = [None; 3];
+        for &i in &f.blocks[self.cur].insts[end.saturating_sub(GROUP)..end] {
+            if matches!(f.insts[i].op, Inst::Shuffle(..))
+                && let v = f.insts[i].first
+                && self.needed(v)
+                && let Some(o) = third(f, v)
+                && o.loads == t.loads
+                && o.log2 == t.log2
+            {
+                all[o.which] = Some((i, v));
+            }
+        }
+        let [Some(x), Some(y), Some(z)] = all else { return false };
+        let (p, off) = t.place;
+        let turn = off.div_euclid(3 * abi::PART as i32).rem_euclid(TURNS) as u8;
+        let mut defs = [Opnd::reg(VReg::NONE); 3];
+        for (k, (i, v)) in [x, y, z].into_iter().enumerate() {
+            defs[k] = Opnd::fixed(self.reg(v), R::v(FIRST + 3 * turn + k as u8));
+            self.mark_done(i);
+        }
+        let am = self.amode(p, off, NO_INDEX);
+        let (b, below) = self.base_and_offset(am);
+        let at = if below == 0 { b } else { self.gpr() };
+        if below != 0 {
+            self.add_imm(8, at, b, below);
+        }
+        self.push(MInst { imm: t.log2 as i32, flags: MInst::READS, ..MInst::new(Op::LoadThirds, 16) }, &defs, &[Opnd::reg(at)]);
+        true
     }
     fn moved_bytes(&self, ty: Type, a: Value, b: Value, mask: ConstId) -> Vec<(u32, u32)> {
         let (size, lanes) = (ty.scalar_bytes(), self.ty(a).lanes());

@@ -141,3 +141,118 @@ fn widened_size(f: &Function, i: InstId) -> Option<(Type, Value)> {
         _ => None,
     }
 }
+
+pub struct Third {
+    pub loads: [(InstId, Value); 3],
+    pub place: (Value, i32),
+    pub log2: u32,
+    pub which: usize,
+}
+pub fn third(f: &Function, v: Value) -> Option<Third> {
+    let is_moved = |v: Value| matches!(f.def_inst(v), Some(Inst::Shuffle(..) | Inst::Cast(CastOp::Bitcast, ..)));
+    if f.ty(v).bytes() != WHOLE || f.ty(v).scalar() == Type::B1 || !matches!(f.def_inst(v), Some(Inst::Shuffle(..))) {
+        return None;
+    }
+    let mut loads: Vec<(i32, InstId, Value)> = vec![];
+    let mut base = Value::NONE;
+    let mut places = [(Value::NONE, 0); WHOLE as usize];
+    for (k, to) in places.iter_mut().enumerate() {
+        let mut at = (v, k as u32);
+        for _ in 0..ROUNDS {
+            match is_moved(at.0).then(|| came_from(f, at)).flatten() {
+                Some(before) => at = before,
+                None => break,
+            }
+        }
+        *to = at;
+        if loads.iter().any(|l| l.2 == at.0) {
+            continue;
+        }
+        let Def::Inst(i, _) = f.values[at.0].def else { return None };
+        let Inst::Load(ty, p, off, m) = f.insts[i].op else { return None };
+        if loads.len() == 3 || ty.bytes() != WHOLE || ty.scalar() == Type::B1 || m.has(Mem::VOLATILE) || base != p && !loads.is_empty() {
+            return None;
+        }
+        base = p;
+        loads.push((off, i, at.0));
+    }
+    loads.sort_unstable_by_key(|l| l.0);
+    let [a, b, c] = loads[..] else { return None };
+    if a.0.checked_add(WHOLE as i32) != Some(b.0) || b.0.checked_add(WHOLE as i32) != Some(c.0) || [b, c].iter().any(|l| f.ty(l.2) != f.ty(a.2)) {
+        return None;
+    }
+    let lane = f.ty(a.2).scalar_bytes().ilog2();
+    let at = |(v, byte): Place| (v == b.2) as u32 * WHOLE + (v == c.2) as u32 * 2 * WHOLE + byte;
+    let first = at(places[0]);
+    let log2 = (lane..3).rev().find(|s| first >> s < 3 && places.iter().enumerate().all(|(k, p)| at(*p) == from_a_third(k as u32, *s, first >> s)))?;
+    Some(Third { loads: [(a.1, a.2), (b.1, b.2), (c.1, c.2)], place: (base, a.0), log2, which: (first >> log2) as usize })
+}
+fn from_a_third(byte: u32, log2: u32, which: u32) -> u32 {
+    ((3 * (byte >> log2) + which) << log2) + (byte & ((1 << log2) - 1))
+}
+
+pub fn thirds_together(f: &Function) -> Option<Function> {
+    let mut found: Vec<(InstId, Third, [Value; 3])> = vec![];
+    for b in f.blocks.iter() {
+        let mut open: Vec<(u32, usize, InstId, Third, [Value; 3])> = vec![];
+        let mut writes = 0;
+        let mut seen: FxHashMap<InstId, u32> = FxHashMap::default();
+        for &i in &b.insts {
+            let op = &f.insts[i].op;
+            writes += op.writes_mem() as u32;
+            if matches!(op, Inst::Load(ty, ..) if ty.bytes() == WHOLE) {
+                seen.insert(i, writes);
+            }
+            if seen.len() < 3 {
+                continue;
+            }
+            let v = f.insts[i].first;
+            let Some(t) = matches!(op, Inst::Shuffle(..)).then(|| third(f, v)).flatten() else { continue };
+            if t.loads.iter().any(|l| seen.get(&l.0) != Some(&writes)) {
+                continue;
+            }
+            match open.iter_mut().find(|o| o.3.loads == t.loads && o.3.log2 == t.log2) {
+                Some(o) if o.4[t.which].is_none() => {
+                    o.4[t.which] = v;
+                    o.1 += 1;
+                }
+                Some(_) => {}
+                None => {
+                    let mut all = [Value::NONE; 3];
+                    all[t.which] = v;
+                    open.push((writes, 1, i, t, all));
+                }
+            }
+        }
+        found.extend(open.into_iter().filter(|o| o.1 == 3).map(|o| (o.2, o.3, o.4)));
+    }
+    if found.is_empty() {
+        return None;
+    }
+    let mut f = f.clone();
+    let mut now: FxHashMap<Value, Value> = FxHashMap::default();
+    rebuild(&mut f, |e, i| {
+        let Some((_, t, all)) = found.iter().find(|g| g.0 == i) else { return };
+        let ty = e.f.ty(t.loads[0].1);
+        let (size, lanes) = (ty.scalar_bytes(), ty.lanes());
+        for (which, v) in all.iter().enumerate() {
+            let from = |k: u32| from_a_third(k * size, t.log2, which as u32) / size;
+            let first: Vec<u8> = (0..lanes).map(|k| if from(k) < 2 * lanes { from(k) as u8 } else { 0 }).collect();
+            let last: Vec<u8> = (0..lanes).map(|k| if from(k) < 2 * lanes { k as u8 } else { (from(k) - lanes) as u8 }).collect();
+            let (first, last) = (e.f.consts.push(first.into()), e.f.consts.push(last.into()));
+            let part = e.ins(Inst::Shuffle(t.loads[0].1, t.loads[1].1, first));
+            let mut out = e.ins(Inst::Shuffle(part, t.loads[2].1, last));
+            if e.f.ty(*v) != ty {
+                out = e.cast(CastOp::Bitcast, e.f.ty(*v), out);
+            }
+            now.insert(*v, out);
+        }
+    });
+    for b in f.blocks.ids().collect::<Vec<_>>() {
+        for i in f.blocks[b].insts.clone() {
+            f.map_operands(i, |v| now.get(&v).copied().unwrap_or(v));
+        }
+        f.map_term_operands(b, |v| now.get(&v).copied().unwrap_or(v));
+    }
+    Some(f)
+}

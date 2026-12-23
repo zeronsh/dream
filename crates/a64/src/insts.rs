@@ -366,6 +366,10 @@ pub trait Encode {
         self.word(0x0e00_0000 | (full as u32) << 30 | m.enc() << 16 | (tables - 1) << 13 | (keep as u32) << 12 | first.enc() << 5 | d.enc());
     }
     #[inline]
+    fn ld3(&mut self, arr: Arr, first: Reg, b: Reg) {
+        self.word(0x0c40_4000 | arr.q() | arr.size() << 10 | b.enc() << 5 | first.enc());
+    }
+    #[inline]
     fn dup(&mut self, arr: Arr, d: Reg, s: Reg) {
         let form = if s.is_vec() { 0x0e00_0400 } else { 0x0e00_0c00 };
         self.word(form | arr.q() | 1 << (16 + arr.size()) | s.enc() << 5 | d.enc());

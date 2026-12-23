@@ -201,6 +201,10 @@ impl Emit<A64> for Emitter<'_> {
             Op::Exclusive => self.exclusive(i),
             Op::FillLines => self.fill_lines(i),
             Op::CopyLines => self.copy_lines(),
+            Op::LoadThirds => {
+                let (first, at) = (self.r(0), self.r(3));
+                self.asm.ld3(Arr::new(i.imm as u32, true), first, at);
+            }
             Op::SwitchStack => self.switch_stack(i.sub == 1),
             Op::Ret => {
                 self.epilogue();

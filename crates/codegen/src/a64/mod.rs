@@ -56,6 +56,7 @@ pub enum Op {
     Exclusive,
     FillLines,
     CopyLines,
+    LoadThirds,
     BlackBox,
     TrapIf,
     Jmp,

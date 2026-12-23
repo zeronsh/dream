@@ -486,6 +486,9 @@ fn vectors() {
                     }
                 }
             }
+            b.a.ld3(a, d, n);
+            let list: Vec<String> = (0..3).map(|k| v(Reg::v((d.enc() as u8 + k) % 32), a)).collect();
+            b.is(format!("ld3 {{ {} }}, [{}]", list.join(", "), sp(Width::X, Reg(n.enc() as u8))));
             for (name, o) in ops!(UZP1 TRN1 ZIP1 UZP2 TRN2 ZIP2) {
                 b.a.permute(o, a, d, n, m);
                 b.is(format!("{name} {}, {}, {}", v(d, a), v(n, a), v(m, a)));

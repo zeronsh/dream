@@ -91,7 +91,7 @@ pub struct Isel<'a, M: Machine> {
     pub foldable: BitSet,
     inst_block: Vec<Block>,
     epoch: Vec<u32>,
-    pos: Vec<u32>,
+    pub pos: Vec<u32>,
     pub done: BitSet,
     pub zeroed: BitSet,
     pub group: Vec<MInst<M>>,

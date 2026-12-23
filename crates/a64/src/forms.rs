@@ -343,6 +343,10 @@ fn ext_first(w: u32) -> Option<Arg> {
 fn tables(w: u32) -> Option<Arg> {
     Some(Arg::Many { first: field(w, 5, 5), count: field(w, 13, 2) + 1, arr: Arr::B16 })
 }
+fn thirds(w: u32) -> Option<Arg> {
+    let (size, full) = (field(w, 10, 2), field(w, 30, 1) != 0);
+    (size < 3 || full).then(|| Arg::Many { first: field(w, 0, 5), count: 3, arr: Arr::new(size, full) })
+}
 fn copy_lane(w: u32, at: u32) -> Option<Arg> {
     let log2 = copy_size(w)?;
     Some(Arg::Lane { reg: field(w, at, 5), log2, lane: field(w, 16, 5) >> (log2 + 1) })
@@ -810,6 +814,7 @@ impl Table {
         self.add("ext", 0xbfe0_8400, 0x2e00_0000, &[bvd, bvn, bvm, ext_first]);
         self.add("tbl", 0xbfe0_9c00, 0x0e00_0000, &[bvd, tables, bvm]);
         self.add("tbx", 0xbfe0_9c00, 0x0e00_1000, &[bvd, tables, bvm]);
+        self.add("ld3", 0xbfff_f000, 0x0c40_4000, &[thirds, base]);
         self.add("dup", 0xbfe0_fc00, 0x0e00_0400, &[cvd, lane_n]);
         self.add("dup", 0xbfe0_fc00, 0x0e00_0c00, &[cvd, copy_gp_full]);
         self.add("dup", 0xffe0_fc00, 0x5e00_0400, &[copy_scalar, lane_n]);

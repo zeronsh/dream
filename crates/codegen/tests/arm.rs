@@ -16,7 +16,7 @@ fn names(cpu: &str, text: &str) -> Vec<String> {
     let main = m.find("main").unwrap();
     let cx = Ctx { cpu: Cpu::named(cpu).unwrap(), check: true, target: Target::A64_LINUX, ..Ctx::default() };
     let code = compile(&m, main, m.bodies[main].as_ref().unwrap(), &cx);
-    code.bytes.chunks(4).map(|w| decode(u32::from_le_bytes(w.try_into().unwrap())).unwrap().text(0)).collect()
+    text_of(&code)
 }
 fn accesses(cpu: &str, ty: &str, line: &str) -> Vec<String> {
     let all = names(cpu, &format!("func @main(v0: ptr, v1: {ty}) -> i64 {{\nb0:\n  {line}\n  v9 = iconst.i64 0\n  ret v9\n}}\n"));
@@ -204,6 +204,18 @@ fn what_one_instruction_does_takes_one() {
     for (before, lines, want) in cases {
         let lines = format!("{before}{lines}");
         assert_eq!(body("apple-m1", two, &lines), want, "{lines}");
+    }
+}
+
+#[test]
+fn rows_of_three_are_loaded_apart() {
+    let loads = "v1 = load.i32x4 v0 + 48; v2 = load.i32x4 v0 + 64; v3 = load.i32x4 v0 + 80; ";
+    let moves = "v4 = shuffle v1, v2, x00030600; v5 = shuffle v4, v3, x00010205; v6 = shuffle v1, v2, x01040700; v7 = shuffle v6, v3, x00010206; v8 = shuffle v1, v2, x02050000; v9 = shuffle v8, v3, x00010407; ";
+    let sum = "v10 = mul v5, v7; v11 = xor v10, v9; ";
+    let end = "store v11, v0 + 0";
+    assert_eq!(body("apple-m1", "v0: ptr", &format!("{loads}{moves}{sum}{end}")), ["add", "ld3", "mul", "eor"]);
+    for broken in [format!("{loads}store v1, v0 + 60 align 1; {moves}{sum}{end}"), format!("{loads}{moves}{sum}{end}; store v2, v0 + 16"), format!("{}{moves}{sum}{end}", loads.replace("+ 80", "+ 84"))] {
+        assert!(!body("apple-m1", "v0: ptr", &broken).contains(&"ld3".to_string()), "{broken}");
     }
 }
 

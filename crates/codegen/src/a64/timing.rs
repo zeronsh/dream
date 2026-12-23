@@ -9,6 +9,7 @@ pub fn kind(i: &MInst) -> Option<Kind> {
     Some(match i.op {
         Op::Copy => Kind::Move,
         Op::Plain | Op::Carry => Kind::ALL[i.sub as usize],
+        Op::LoadThirds => Kind::VShufB,
         Op::Jcc | Op::TrapIf => Kind::Jcc,
         Op::Jmp => Kind::Jmp,
         _ => return None,
@@ -21,7 +22,8 @@ pub fn cost(i: &MInst, cpu: &Cpu) -> Option<Cost> {
     kind(i).map(|k| cpu.cost(k, Width::B16))
 }
 pub fn load(i: &MInst, cpu: &Cpu) -> Option<(Cost, u32)> {
-    (i.op == Op::Load && i.ndefs > 0).then(|| cpu.load(is_vector_access(i).then_some(Width::B16)))
+    let is_vector = is_vector_access(i) || i.op == Op::LoadThirds;
+    (matches!(i.op, Op::Load | Op::LoadThirds) && i.ndefs > 0).then(|| cpu.load(is_vector.then_some(Width::B16)))
 }
 pub fn store(i: &MInst, cpu: &Cpu) -> Option<Cost> {
     (i.op == Op::Store).then(|| cpu.cost(if is_vector_access(i) { Kind::VStore } else { Kind::Store }, Width::B16))

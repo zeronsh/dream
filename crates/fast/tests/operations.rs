@@ -898,3 +898,53 @@ fn quotients_of_integers() {
         });
     }
 }
+
+#[test]
+fn rows_of_three_are_taken_apart() {
+    for ty in [Type::I8, Type::I16, Type::I32, Type::F32, Type::I64].map(|s| s.vec(16 / s.bytes())) {
+        patterns("thirds", 120, Type::I8.vec(32), 8, &|b, _, r| {
+            let mem = b.param(0);
+            let lanes = ty.lanes() as usize;
+            let group = (1usize..).take_while(|g| g * 3 <= lanes || *g == 1).filter(|g| g.is_power_of_two()).nth(r.below(3)).unwrap_or(1);
+            let groups = 1 + r.below(2);
+            let mut sum = b.i64(0);
+            for k in 0..groups as i32 {
+                let at = k * 48 + r.below(3) as i32 * 8;
+                let near = r.chance(80);
+                let mut from: Vec<Value> = (0..3).map(|j| b.ins(Inst::Load(ty, mem, at + 16 * j + if near || j < 2 { 0 } else { 4 }, Mem::align(1)))).collect();
+                if r.chance(10) {
+                    from.swap(0, 2);
+                }
+                if r.chance(20) {
+                    b.ins(Inst::Store(from[r.below(3)], mem, 100, Mem::align(1)));
+                }
+                let mut parts = vec![];
+                for which in 0..3 {
+                    let which = if r.chance(95) { which } else { r.below(3) };
+                    let place = |j: usize| (3 * (j / group) + which) * group + j % group;
+                    let first = (0..lanes).map(|j| if place(j) < 2 * lanes { place(j) as u8 } else { r.below(2 * lanes) as u8 }).collect::<Vec<u8>>();
+                    let last = (0..lanes).map(|j| if place(j) % (3 * lanes) < 2 * lanes { j as u8 } else { (place(j) % (3 * lanes) - lanes) as u8 }).collect::<Vec<u8>>();
+                    let (first, last) = (b.f.consts.push(first.into()), b.f.consts.push(last.into()));
+                    let part = b.ins(Inst::Shuffle(from[0], from[1], first));
+                    parts.push(b.ins(Inst::Shuffle(part, from[2], last)));
+                    if r.chance(10) {
+                        b.ins(Inst::Store(part, mem, 60, Mem::align(1)));
+                    }
+                }
+                if r.chance(15) {
+                    parts.push(from[r.below(3)]);
+                }
+                for (k, p) in parts.into_iter().enumerate() {
+                    let whole = b.cast(CastOp::Bitcast, Type::I64.vec(2), p);
+                    for lane in 0..2 {
+                        let v = b.ins(Inst::Extract(whole, lane));
+                        let m = b.i64((k as i64 * 2 + lane as i64) * 2 + 3);
+                        let v = b.bin(BinOp::Mul, v, m);
+                        sum = b.bin(BinOp::Add, sum, v);
+                    }
+                }
+            }
+            sum
+        });
+    }
+}

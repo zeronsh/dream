@@ -16,6 +16,7 @@ pub fn expand(f: &Function, cpu: &Cpu) -> Option<Function> {
     let expanded = super::masks::spread(expanded.as_ref().unwrap_or(f)).or(expanded);
     let expanded = super::sums::in_pairs(expanded.as_ref().unwrap_or(f)).or(expanded);
     let expanded = super::bytes::in_one_move(expanded.as_ref().unwrap_or(f)).or(expanded);
+    let expanded = super::bytes::thirds_together(expanded.as_ref().unwrap_or(f)).or(expanded);
     let expanded = super::bytes::narrow_sizes(expanded.as_ref().unwrap_or(f)).or(expanded);
     let expanded = super::factors::narrow(expanded.as_ref().unwrap_or(f)).or(expanded);
     let expanded = super::bases::before_the_loop(expanded.as_ref().unwrap_or(f)).or(expanded);
