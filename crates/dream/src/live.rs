@@ -48,7 +48,7 @@ pub fn check(files: &[PathBuf], texts: &Texts, keeps: bool, asked: &str, reports
     }
     let library = if in_std { Library::default() } else { Library::std()? };
     let key = fingerprint::build_key(&o, &origin.root, Path::new(EDITOR));
-    let place = library.made.zip(key).zip(origin.project.cache_directory(&o)).and_then(|((made, key), directory)| Place::new(&directory.join("store"), key, made));
+    let place = library.made.zip(key).zip(origin.project.cache_directory(&o)).and_then(|((made, key), directory)| Place::new(&directory.join("editor"), key, made));
     let check = Check { o, origin, texts, shown: files, reports };
     let (always, refresh) = refresh_asked();
     let whole = unsafe {

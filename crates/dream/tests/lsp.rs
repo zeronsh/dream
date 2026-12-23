@@ -250,6 +250,25 @@ fn errors_follow_what_is_typed() {
 }
 
 #[test]
+fn what_the_editor_saw_first_can_be_run() {
+    let text = "fn main() needs Out {\n    Out.println(\"seen\")\n}\n";
+    let mut c = Client::ready("seen_first", EVERYTHING);
+    c.save("a.dream", text);
+    c.open("a.dream", text);
+    assert!(c.hover("a.dream", text, text.find("println").unwrap()).contains("fn println"));
+    c.change("a.dream", 2, &[(None, &text.replace("seen", "changed"))]);
+    assert!(c.codes("a.dream", 2).is_empty());
+    let (root, began) = (c.root.clone(), std::time::Instant::now());
+    while !root.join(".dream").exists() && began.elapsed().as_secs() < 20 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(root.join(".dream").exists());
+    c.finish();
+    let o = Command::new(env!("CARGO_BIN_EXE_dream")).args(["run", "a.dream"]).current_dir(&root).env("XDG_CACHE_HOME", root.join("cache")).output().unwrap();
+    assert_eq!((String::from_utf8_lossy(&o.stdout).as_ref(), String::from_utf8_lossy(&o.stderr).as_ref()), ("seen\n", ""));
+}
+
+#[test]
 fn proofs_and_warnings_are_reported_too() {
     let mut c = Client::ready("proofs", EVERYTHING);
     c.open("a.dream", "fn half(n: u32) -> u32\n    requires n > 0\n{\n    n / 2\n}\n\nfn main() {\n    let x = half(0)\n}\n");
