@@ -5,6 +5,9 @@ address std.alloc.Fixed.used by std/alloc.dream
 address std.alloc.Heap.large by std/alloc.dream
 address std.alloc.Heap.lists by std/alloc.dream
 address std.alloc.Hole.from by std/alloc.dream
+address std.c.CStr.place by tests/foreign/zlib.dream
+address std.c.Function.place by tests/foreign/conventions.dream
+address std.c.Library.place by tests/foreign/loaded_at_run_time.dream
 address std.crew.Errand.request by std/crew.dream
 address std.fakenet.World.boxes by std/fakenet.dream
 address std.fakenet.World.doors by std/fakenet.dream
@@ -15,6 +18,9 @@ address std.io.OsOut.used by std/io.dream
 address std.journal.Batch.at by std/journal.dream
 address std.journal.Batch.len by std/journal.dream
 address std.journal.Desk.leaving by std/journal.dream
+address std.logbook.Buffer.at by std/logbook.dream
+address std.logbook.Buffer.len by std/logbook.dream
+address std.logbook.Logbook.segments by std/logbook.dream
 address std.mail.Waiter.line by std/mail.dream
 address std.net.Post.fd by std/net.dream
 address std.os.OsIn.at by std/os.dream
@@ -27,6 +33,12 @@ address std.ring.Ring.entry_mask by std/ring.dream
 address std.ring.Ring.head by std/ring.dream
 address std.ring.Ring.queues by std/ring.dream
 address std.ring.Ring.tail by std/ring.dream
+address std.roster.Alarms.at by std/roster.dream
+address std.roster.Den.chunk by std/roster.dream
+address std.roster.Den.pos by std/roster.dream
+address std.roster.Pile.at by std/roster.dream
+address std.roster.Roster.slots by std/roster.dream
+address std.roster.Span.free by std/roster.dream
 address std.sys.Launch.files by std/process.dream
 address std.sys.Launch.programs by std/process.dream
 address std.task.Fiber.home by std/task.dream
@@ -62,6 +74,7 @@ address std.walk.Worker.here by std/walk.dream
 address std.walk.Worker.shared by std/walk.dream
 address std.windows.Place.attributes by std/windows.dream
 address std.windows.Start.programs by std/windows.dream
+callback std.c.Callback<T>.lend by tests/foreign/expat.dream
 callback std.task.Io.both by std/task.dream
 callback std.task.Io.each by tests/run/promises/linear_values_come_out_once.dream
 callback std.task.Io.race by std/task.dream
@@ -169,11 +182,14 @@ empties std.collections.Deque<T>.clear by tests/run/promises/what_clear_forgets.
 empties std.map.Map<K, V>.clear by tests/run/promises/what_clear_forgets.dream
 empties std.map.Set<K>.clear by tests/run/promises/what_clear_forgets.dream
 empties std.vec.Vec<T>.clear by tests/run/promises/what_clear_forgets.dream
+hidden_type std.actor.Actors.A by tests/fail/an_actor_outside_its_host.dream
+hidden_type std.actor.One.A by tests/fail/an_actor_outside_its_host.dream
 hidden_type std.task.Task.E by tests/run/promises/linear_values_come_out_once.dream
 hidden_type std.task.Task.T by tests/run/promises/linear_values_come_out_once.dream
 keeps std.task.Io.spawn by tests/run/promises/linear_values_come_out_once.dream, tests/run/closures_inside_closures.dream
 keeps std.task.Tasks<E>.spawn by std/task.dream
 keeps std.thread.Threads<E>.start by tests/std/threads_and_locks.dream
+moves std.actor.take_pending by std/actor.dream
 moves std.mail.Mailbox<M>.receive by std/mail.dream
 moves std.mail.Mailbox<M>.take_first by std/mail.dream
 moves std.task.Channel<T>.receive by tests/run/buffers_through_channels.dream
@@ -189,6 +205,8 @@ never_loses std.task.Io.spawn T E by tests/run/promises/linear_values_come_out_o
 never_loses std.task.Io.wait T E by tests/run/promises/linear_values_come_out_once.dream
 never_loses std.task.Io.within T by tests/run/promises/linear_values_come_out_once.dream
 open std.alloc.Fixed.used by std/alloc.dream
+overlapping std.actor.host_actors by std/actor.dream
+overlapping std.actor.ring_all by std/actor.dream
 overlapping std.http.serve by tests/std/http.dream
 overlapping std.task.Io.both by std/task.dream
 overlapping std.task.Io.each by tests/run/promises/linear_values_come_out_once.dream
@@ -206,11 +224,20 @@ parallel std.thread.outside by tests/std/threads_and_locks.dream
 parallel std.thread.par_ranges by std/thread.dream
 parallel std.thread.par_workers by std/walk.dream
 parallel std.walk.Walk.run by std/walk.dream
+sealed std.actor.Actors by tests/std/actors.dream
+sealed std.actor.Door by std/actor.dream
+sealed std.actor.One by tests/std/actors.dream
+sealed std.actor.Shard by std/actor.dream
+sealed std.actor.Turn by std/actor.dream
 sealed std.alloc.Alloc by std/alloc.dream
 sealed std.alloc.Arena by std/alloc.dream
 sealed std.alloc.Heap by std/alloc.dream
 sealed std.alloc.SharedArena by std/alloc.dream
 sealed std.btree.BTree by std/btree.dream, tests/run/collection_models.dream
+sealed std.c.CStr by tests/foreign/zlib.dream
+sealed std.c.Callback by tests/foreign/expat.dream
+sealed std.c.Function by tests/foreign/conventions.dream
+sealed std.c.Library by tests/foreign/loaded_at_run_time.dream
 sealed std.cells.Block by std/cells.dream
 sealed std.cells.Cell by std/cells.dream
 sealed std.changes.Watching by std/changes.dream
@@ -233,6 +260,10 @@ sealed std.io.SharedOut by tests/run/out_shared_by_threads.dream
 sealed std.journal.Journal by tests/std/journal.dream
 sealed std.lock.Lock by std/lock.dream
 sealed std.lock.Once by std/lock.dream
+sealed std.logbook.Buffer by std/logbook.dream
+sealed std.logbook.Head by std/logbook.dream
+sealed std.logbook.Logbook by std/logbook.dream
+sealed std.logbook.Spot by std/logbook.dream
 sealed std.mail.Answer by std/mail.dream
 sealed std.mail.Mailbox by std/mail.dream
 sealed std.map.Map by std/map.dream
@@ -264,10 +295,17 @@ sealed std.ring.Request by std/ring.dream
 sealed std.ring.Ring by std/ring.dream
 sealed std.room.Blank by tests/fail/room_made_by_hand.dream
 sealed std.room.Room by tests/fail/room_made_by_hand.dream, tests/run/room.dream
-sealed std.shared.Shared by std/shared.dream
-sealed std.sim.World by tests/std/sim.dream
-sealed std.signal.Watched by std/signal.dream
 sealed std.room.Space by std/room.dream
+sealed std.roster.Alarms by std/roster.dream
+sealed std.roster.Den by std/roster.dream
+sealed std.roster.Entry by std/roster.dream
+sealed std.roster.InDen by std/roster.dream
+sealed std.roster.InHeap by std/roster.dream
+sealed std.roster.Rooms by std/roster.dream
+sealed std.roster.Roster by std/roster.dream
+sealed std.shared.Shared by std/shared.dream
+sealed std.signal.Watched by std/signal.dream
+sealed std.sim.World by tests/std/sim.dream
 sealed std.sim.World by tests/std/sim.dream
 sealed std.space.SystemPath by std/space.dream
 sealed std.string.String by tests/fail/bytes_of_a_string_are_not_changed.dream
@@ -288,11 +326,3 @@ sealed std.vec.Vec by tests/run/promises/vec_and_iterators_as_proven.dream, test
 sealed std.walk.Entry by std/walk.dream
 sealed std.windows.Lookup by std/windows.dream
 sealed std.windows.Start by std/windows.dream
-sealed std.c.CStr by tests/foreign/zlib.dream
-sealed std.c.Callback by tests/foreign/expat.dream
-sealed std.c.Function by tests/foreign/conventions.dream
-sealed std.c.Library by tests/foreign/loaded_at_run_time.dream
-callback std.c.Callback<T>.lend by tests/foreign/expat.dream
-address std.c.CStr.place by tests/foreign/zlib.dream
-address std.c.Function.place by tests/foreign/conventions.dream
-address std.c.Library.place by tests/foreign/loaded_at_run_time.dream

@@ -1,0 +1,144 @@
+use std.actor.{Actors, Failure, One, Options, StartError, actor}
+use std.pack.Pack
+use std.sync.Atomics
+use std.task.TaskIo
+use std.time.{Duration, millis}
+
+@derive(Pack)
+struct Account { balance: u64 = 0 }
+
+@derive(Pack)
+enum Booking { Deposited(u64), Withdrawn(u64) }
+
+@actor
+impl Account {
+    fn apply(mut self, event: Booking) {
+        match event {
+            Deposited(amount) => self.balance += amount
+            Withdrawn(amount) => self.balance -= amount
+        }
+    }
+    pub fn deposit(mut self, amount: u64) -> u64 {
+        self.apply(Deposited(amount))
+        self.balance
+    }
+    pub fn owns(self) -> u64 { self.balance }
+}
+
+fn resident() -> u64
+    needs Fs, Alloc
+{
+    let text = Fs.read_text("/proc/self/statm") else { return 0 }
+    text.split(" ").skip(1).next().or("0").to_u64().or(0) * 4096
+}
+
+fn show(what: str, count: usize, took: Duration)
+    needs Out
+{
+    Out.println("{what} {took.nanos as f64 / count as f64:.1} ns")
+}
+
+fn report(mut took: Vec<u32>, elapsed: Duration)
+    needs Out
+{
+    let n = took.len
+    took.sort()
+    let rate = n as f64 * 1e9 / elapsed.nanos as f64
+    let (middle, late) = (took[n / 2] as f64 / 1e3, took[n * 99 / 100] as f64 / 1e3)
+    Out.println("{rate:.0} /s  p50 {middle:.1} us  p99 {late:.1} us")
+}
+
+fn names_of(count: usize) -> Vec<String>
+    needs Alloc
+{
+    var names: Vec<String> = []
+    for i in 0..count { names.push("account {i}") }
+    move names
+}
+
+fn fast(bank: Actors<Account>, names: [String], count: usize)
+    needs Out, Alloc, Io
+    fails Failure
+{
+    for name in names { bank.of(name).deposit(1)? }
+    let start = Io.now()
+    for i in 0..count { bank.of(names[i % names.len]).deposit(1)? }
+    show("write", count, Io.now().since(start))
+    let start = Io.now()
+    var sum = 0u64
+    for i in 0..count { sum += bank.of(names[i % names.len]).owns()? }
+    show("read", count, Io.now().since(start))
+    if sum == 0 { Out.println("nothing was read") }
+}
+
+fn commits(bank: Actors<Account>, names: [String], clients: usize, count: usize)
+    needs Out, Alloc, Io
+    fails Failure
+{
+    let took: Atomics<u32> = Atomics.new(count, 0)
+    let start = Io.now()
+    Io.each(0..clients, max(clients, 1), |client| {
+        var since = Io.now()
+        for i in (client..count).step_by(clients) {
+            bank.of(names[i *% 7919 % names.len]).deposit(1)?
+            let now = Io.now()
+            took.at(i).put(now.since(since).nanos as u32)
+            since = now
+        }
+    })?
+    let elapsed = Io.now().since(start)
+    var all: Vec<u32> = []
+    for i in 0..count { all.push(took.at(i).peek()) }
+    report(mut all, elapsed)
+}
+
+fn sleepers(bank: Actors<Account>, names: [String])
+    needs Out, Alloc, Io, Fs
+    fails Failure
+{
+    let empty = resident()
+    Io.each(names.iter(), 1000, |name| bank.of(name).deposit(1)?)?
+    let awake = resident()
+    Out.println("awake {(awake -| empty) as f64 / names.len as f64:.1} bytes")
+    while bank.awake() > 0 { Io.sleep(millis(20))? }
+    Out.println("asleep {(resident() -| empty) as f64 / names.len as f64:.1} bytes")
+    let start = Io.now()
+    for name in names { bank.of(name).owns()? }
+    show("wake", names.len, Io.now().since(start))
+    while bank.awake() > 0 { Io.sleep(millis(20))? }
+    let start = Io.now()
+    Io.each(names.iter(), 64, |name| { bank.of(name).owns()? })?
+    show("wake, 64 at once,", names.len, Io.now().since(start))
+}
+
+fn run(kind: str, actors: usize, clients: usize, count: usize)
+    needs Out, Alloc, Io, Fs
+    fails Failure, StartError
+{
+    let names = names_of(actors)
+    let options = Options {
+        waits_for_disk: kind != "fast",
+        idle: if kind == "sleep" { millis(400) } else { millis(30_000) }
+    }
+    let start = Io.now()
+    Account.host(
+        "actors.d",
+        |bank| {
+            if kind == "start" { show("start", max(bank.count(), 1), Io.now().since(start)) }
+            if kind == "fast" { fast(bank, names, count)? }
+            if kind == "commits" { commits(bank, names, clients, count)? }
+            if kind == "sleep" { sleepers(bank, names)? }
+        },
+        options
+    )?
+}
+
+fn main(args: [str])
+    needs Out, Alloc, Fs
+{
+    if args.len < 5 { return Out.println("actors fast|commits|sleep|start ACTORS CLIENTS COUNT") }
+    provide Io = TaskIo.new()
+    if args[1] != "start" { Fs.remove_all("actors.d") else {} }
+    let number = |i: usize| args[i].to_u64().or(1) as usize
+    run(args[1], number(2), number(3), number(4)) catch { e => Out.println("{e}") }
+}

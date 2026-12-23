@@ -1,0 +1,461 @@
+use std.actor.{Actors, Failure, One, Options, StartError, actor}
+use std.fakedisk.{FakeDisk, Wear}
+use std.os.{IoError, MemFs}
+use std.pack.Pack
+use std.sim
+use std.sim.World
+use std.sync.{Atomic, Atomics}
+use std.task.TaskIo
+use std.time.{Duration, Time, micros, millis, seconds}
+
+const NAMES: [str; 5] = ["ann", "bob", "cy", "a name that is longer than the others", ""]
+const MOST: usize = 4000
+
+const ASKED: u32 = 1
+const KEPT: u32 = 2
+const NEVER: u32 = 3
+
+@derive(Pack)
+struct Diary {
+    ids: Vec<u32> = []
+    note: String
+    due: Option<Time> = None
+    armed: u32 = 0
+    rung: u32 = 0
+}
+
+@derive(Pack)
+enum Entry {
+    Wrote { id: u32, note: String }
+    Armed(Time)
+    Rang
+}
+
+enum No { NotToday }
+
+fn note_for(id: u32) -> String
+    needs Alloc
+{
+    "{id},".repeat(id as usize *% 7919 % 300)
+}
+
+@actor
+impl Diary {
+    fn new(name: str) -> Diary
+        needs Alloc
+    {
+        Diary { note: "" }
+    }
+    fn apply(mut self, event: Entry)
+        needs Alloc
+    {
+        match event {
+            Wrote { id, note } => {
+                self.ids.push(id)
+                self.note = note.clone()
+            }
+            Armed(time) => {
+                self.due = Some(time)
+                self.armed += 1
+            }
+            Rang => {
+                self.due = None
+                self.rung += 1
+            }
+        }
+    }
+    fn alarm(self) -> Option<Time> { self.due }
+    fn ring(mut self)
+        needs Alloc
+    {
+        self.apply(Rang)
+    }
+    pub fn write(mut self, id: u32) -> Vec<u32>
+        needs Alloc
+    {
+        self.apply(Wrote { id, note: note_for(id) })
+        self.ids.clone()
+    }
+    pub fn write_two(mut self, id: u32, wait: Duration, refuses: bool) -> Vec<u32>
+        needs Alloc, Io
+        fails No
+    {
+        self.apply(Wrote { id, note: "" })
+        Io.sleep(wait) else {}
+        if refuses { fail NotToday }
+        self.apply(Wrote { id: id + 1, note: note_for(id + 1) })
+        self.ids.clone()
+    }
+    pub fn arm(mut self, time: Time)
+        needs Alloc
+    {
+        self.apply(Armed(time))
+    }
+    pub fn read(self) -> (Vec<u32>, String)
+        needs Alloc
+    {
+        (self.ids.clone(), self.note.clone())
+    }
+    pub fn alarms(self) -> (bool, u32, u32) { (self.due is Some(_), self.armed, self.rung) }
+}
+
+struct Model {
+    fates: Atomics<u32>
+    seen: Atomics<u32>
+    most: Atomics<u32>
+    next: Atomic<u32>
+    armed: Atomics<u32>
+    answered: Atomic<u32>
+}
+
+fn new_model() -> Model
+    needs Alloc
+{
+    Model {
+        fates: Atomics.new(MOST, 0),
+        seen: Atomics.new(MOST * NAMES.len, 0),
+        most: Atomics.new(NAMES.len, 0),
+        next: Atomic.new(1),
+        armed: Atomics.new(NAMES.len, 0),
+        answered: Atomic.new(0)
+    }
+}
+
+fn compare(m: Model, who: usize, least: u32, ids: [u32]) {
+    expect ids.len >= least as usize
+    for (i, id) in ids.iter().enumerate() {
+        let before = m.seen.at(who * MOST + i)
+        expect before.load() == 0 || before.load() == id
+        before.store(id)
+        expect id as usize < MOST && m.fates.at(id as usize).load() != NEVER
+        if i > 0 && id % 2 == 1 && m.fates.at(id as usize - 1).load() == NEVER { expect false }
+    }
+    let most = m.most.at(who)
+    if ids.len > most.load() as usize { most.store(ids.len as u32) }
+    m.answered.add(1)
+}
+
+fn is_a_loss(e: Failure) -> bool { e is Disk(_) || e is Cancelled || e is Closed || e is Full }
+
+fn ask_one(world: World, m: Model, one: One<Diary>, who: usize)
+    needs Io, Alloc, Clock
+    fails Failure
+{
+    let least = m.most.at(who).load()
+    match world.roll(10) {
+        0 | 1 | 2 | 3 => {
+            let id = m.next.add(2)
+            m.fates.at(id as usize).store(ASKED)
+            let ids = one.write(id)?
+            expect ids.contains(id)
+            m.fates.at(id as usize).store(KEPT)
+            compare(m, who, least, ids)
+        }
+        4 | 5 => {
+            let id = m.next.add(2)
+            m.fates.at(id as usize).store(ASKED)
+            let refuses = world.chance(0.3)
+            let ids = one.write_two(id, micros(world.roll(300) as i64), refuses) catch {
+                NotToday => {
+                    m.fates.at(id as usize).store(NEVER)
+                    return
+                }
+                e => fail e
+            }
+            expect !refuses
+            let at = ids.iter().position(|x| x == id)
+            expect at is Some(i) && i + 1 < ids.len && ids[i + 1] == id + 1
+            m.fates.at(id as usize).store(KEPT)
+            compare(m, who, least, ids)
+        }
+        6 => {
+            m.armed.at(who).store(1)
+            one.arm(Clock.time().after(micros(world.roll(30_000) as i64)))?
+        }
+        _ => {
+            let (ids, note) = one.read()?
+            compare(m, who, least, ids)
+            let right = match ids.last() {
+                None => note == ""
+                Some(id) if m.fates.at(id as usize).load() == 0 => note == note_for(id)
+                Some(id) => note == note_for(id)
+            }
+            expect right
+        }
+    }
+}
+
+fn ask_in_time(world: World, m: Model, one: One<Diary>, who: usize)
+    needs Io, Alloc, Clock
+    fails Failure
+{
+    if world.chance(0.9) { return ask_one(world, m, one, who)? }
+    Io.within(micros(world.roll(400) as i64), || ask_one(world, m, one, who)?)?
+}
+
+fn ask_forever(world: World, m: Model, bank: Actors<Diary>, until: u32)
+    needs Io, Alloc, Clock
+{
+    while m.next.load() < until {
+        let who = world.roll(NAMES.len as u64) as usize
+        provide Alloc = Arena(4096)
+        let one = bank.of(NAMES[who])
+        let is_patient = world.chance(0.8)
+        let one = if is_patient { one } else { one.unless_full() }
+        let outcome = try ask_in_time(world, m, one, who)
+        if outcome is Err(e) {
+            expect is_a_loss(e) && !(is_patient && e is Full)
+            if e is Cancelled || e is Closed { return }
+        }
+        if world.chance(0.5) {
+            Io.sleep(micros(world.roll(world.roll(3000) + 1) as i64)) else { return }
+        }
+    }
+}
+
+fn some_options(world: World) -> Options {
+    Options {
+        idle: micros(200 + world.roll(20_000) as i64),
+        most_awake: 1 + world.roll(6) as usize,
+        most_waiting: 1 + world.roll(3) as usize,
+        smallest_part: 1 << 13 + world.roll(3),
+        largest_part: 1 << 14 + world.roll(4)
+    }
+}
+
+fn live(world: World, m: Model, until: u32)
+    needs Io, Alloc, Clock, Fs
+    fails StartError
+{
+    let askers = 1 + world.roll(6)
+    Diary.host(
+        "bank",
+        |bank| {
+            Io.scope(|mut tasks| {
+                for _ in 0..askers { tasks.spawn(|| ask_forever(world, m, bank, until)) }
+            })
+        },
+        some_options(world)
+    )?
+}
+
+fn look_at_all(world: World, m: Model, disk: FakeDisk)
+    needs Io, Alloc, Clock, Fs
+    fails StartError, Failure
+{
+    Diary.host(
+        "bank",
+        |bank| {
+            for who in 0..NAMES.len {
+                let (ids, _) = bank.of(NAMES[who]).read()?
+                compare(m, who, m.most.at(who).load(), ids)
+            }
+            Io.sleep(millis(3000))?
+            for who in 0..NAMES.len {
+                let (is_due, armed, rung) = bank.of(NAMES[who]).alarms()?
+                expect !is_due && rung <= armed && (armed == 0) == (rung == 0)
+            }
+        },
+        some_options(world)
+    )?
+    expect disk.open_files() == 0
+}
+
+fn try_a_world(world: World, wear: Wear, is_small: bool)
+    needs Alloc
+{
+    provide Io = world.tasks()
+    provide Clock = world.clock()
+    let disk = world.disk(wear)
+    provide Fs = disk.files()
+    let m = new_model()
+    for part in 1..5 {
+        let until = part as u32 * 250
+        if is_small && world.chance(0.5) { disk.limit_to(world.roll(80_000) as usize) }
+        let ended = if world.chance(0.3) {
+            try Io.within(micros(world.roll(60_000) as i64), || live(world, m, until)?)
+        } else if world.chance(0.3) {
+            match try live(world, m, until) { Ok(_) => Ok(None), Err(e) => Err(move e) }
+        } else {
+            match try sim.until_power_fails(disk, millis(60), || live(world, m, until)?) {
+                Ok(_) => Ok(None)
+                Err(e) => Err(move e)
+            }
+        }
+        expect !(ended is Err(StartError.Damaged { .. }) || ended is Err(Unfit { .. }))
+        disk.limit_to(usize.MAX)
+    }
+    if wear.failing_syncs > 0.0 || wear.failing_writes > 0.0 { return }
+    expect try look_at_all(world, m, disk) is Ok(_)
+}
+
+test "what an actor answered survives every power failure" {
+    sim.each_seed(300, |world| {
+        provide Alloc = Arena(65536)
+        try_a_world(world, Wear {}, false)
+    })
+}
+
+test "a full disk loses nothing that was answered" {
+    sim.each_seed(150, |world| {
+        provide Alloc = Arena(65536)
+        try_a_world(world, Wear {}, true)
+    })
+}
+
+test "failing writes and syncs lose nothing that was answered" {
+    sim.each_seed(150, |world| {
+        provide Alloc = Arena(65536)
+        try_a_world(world, Wear { failing_syncs: 0.05, failing_writes: 0.03 }, false)
+    })
+}
+
+fn ask_around(bank: Actors<Diary>, first: usize, count: usize, id: u32) -> usize
+    needs Io, Alloc
+    fails Failure
+{
+    if count == 0 {
+        bank.of(NAMES[first]).write(id)?
+        return 1
+    }
+    bank.of(NAMES[first]).act(|mut turn| {
+        Io.sleep(micros(100))?
+        turn.apply(Wrote { id, note: "" })
+        ask_around(bank, (first + 1) % 3, count - 1, id)? + 1
+    })?
+}
+
+fn ask_once(world: World, bank: Actors<Diary>, id: u32, answered: Atomic<u32>, refused: Atomic<u32>)
+    needs Io, Alloc
+{
+    Io.sleep(micros(world.roll(300) as i64)) else {}
+    let (first, count) = (world.roll(3) as usize, world.roll(4) as usize)
+    match try ask_around(bank, first, count, id) {
+        Ok(_) => answered.add(1)
+        Err(e) => {
+            expect e is Deadlock
+            refused.add(1)
+        }
+    }
+}
+
+test "actors that wait for each other are told so" {
+    sim.each_seed(200, |world| {
+        provide Alloc = Arena(65536)
+        provide Io = world.tasks()
+        provide Clock = world.clock()
+        let disk = world.disk()
+        provide Fs = disk.files()
+        let answered: Atomic<u32> = Atomic.new(0)
+        let refused: Atomic<u32> = Atomic.new(0)
+        let ended = try Diary.host(
+            "bank",
+            |bank| {
+                expect try ask_around(bank, 0, 3, 1) is Err(Deadlock)
+                expect try ask_around(bank, 0, 2, 2) is Ok(_)
+                Io.each(0..6, 6, |i| ask_once(world, bank, i as u32 + 3, answered, refused))?
+                expect answered.load() + refused.load() == 6
+                var kept = 0usize
+                for name in NAMES[..3] { kept += bank.of(name).read()?.0.len }
+                expect kept >= 3 + answered.load() as usize
+            },
+            some_options(world)
+        )
+        expect ended is Ok(_)
+    })
+}
+
+test "an alarm rings while the program runs, also when the actor sleeps" {
+    sim.each_seed(50, |world| {
+        provide Alloc = Arena(65536)
+        provide Io = world.tasks()
+        provide Clock = world.clock()
+        let disk = world.disk()
+        provide Fs = disk.files()
+        let options = Options { idle: millis(2) }
+        let ended = try Diary.host(
+            "bank",
+            |bank| {
+                let (ann, bob) = (bank.of("ann"), bank.of("bob"))
+                ann.arm(Clock.time().after(millis(40)))?
+                bob.arm(Clock.time().after(millis(20)))?
+                Io.sleep(millis(10))?
+                expect ann.alarms()? == (true, 1, 0)
+                Io.sleep(millis(90))?
+                expect ann.alarms()? == (false, 1, 1) && bob.alarms()? == (false, 1, 1)
+                ann.arm(Clock.time().after(millis(-5)))?
+                Io.sleep(millis(20))?
+                expect ann.alarms()? == (false, 2, 2) && bank.count() == 2
+                Io.sleep(millis(20))?
+                expect bank.awake() == 0
+            },
+            options
+        )
+        expect ended is Ok(_)
+    })
+}
+
+fn flip(path: str, at: u64)
+    needs Fs
+    fails IoError
+{
+    let file = Fs.open(path, ReadWrite)?
+    defer Fs.close(move file)
+    var byte = [0u8; 1]
+    Fs.read_from(file, at, mut byte)?
+    byte[0] ^= 1
+    Fs.write_synced(file, [byte], Some(at))?
+}
+
+test "damage in the middle of a log is an error at the start" {
+    provide Io = TaskIo.with_fake_time()
+    provide Clock = sim.FakeTime {}
+    provide Fs = MemFs {}
+    Diary.host("bank", |bank| {
+        for i in 0..5 { bank.of("ann").write(i)? }
+    })?
+    let part = "bank/0000000000000000.log"
+    flip(part, 4096 + 40)?
+    expect try Diary.host("bank", |bank| bank.of("ann").read()?) is Err(StartError.Damaged {
+        part: 0,
+        at: 4096
+    })
+    flip(part, 4096 + 40)?
+    flip(part, 9)?
+    flip(part, 2057)?
+    expect try Diary.host("bank", |bank| bank.of("ann").read()?) is Err(StartError.Damaged {
+        part: 0,
+        at: 0
+    })
+    flip(part, 9)?
+    flip(part, 2057)?
+    let (ids, _) = Diary.host("bank", |bank| bank.of("ann").read()?)?
+    expect ids == [0, 1, 2, 3, 4]
+}
+
+test "a part of the log that is missing is an error at the start" {
+    sim.each_seed(20, |world| {
+        provide Io = world.tasks()
+        provide Clock = world.clock()
+        let disk = world.disk()
+        provide Fs = disk.files()
+        let options = Options { idle: seconds(100), smallest_part: 8192, largest_part: 8192 }
+        Diary.host("bank", |bank| { for i in 0..60 { bank.of("ann").write(i)? } }, options)?
+        var parts: Vec<(u64, String)> = []
+        for entry in Fs.entries("bank")? {
+            if !entry.name.ends_with(".log") { continue }
+            let turn = Fs.load("bank/{entry.name}")?[..].read<u64>(24)
+            if turn != 0 { parts.push((turn, entry.name.clone())) }
+        }
+        expect parts.len > 3
+        parts.sort_by(|a, b| a.0.cmp(b.0))
+        let lost = parts[world.roll(parts.len as u64 - 1) as usize].1
+        Fs.rename("bank/{lost}", "kept")?
+        expect try Diary.host("bank", |bank| bank.count(), options) is Err(StartError.Damaged {
+            ..
+        })
+        Fs.rename("kept", "bank/{lost}")?
+        let (ids, _) = Diary.host("bank", |bank| bank.of("ann").read()?, options)?
+        expect ids.len == 60
+    })
+}

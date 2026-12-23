@@ -1,0 +1,140 @@
+use std.actor.{Actors, Failure, Options, StartError, actor}
+use std.pack.Pack
+use std.task.TaskIo
+use std.time.{Time, millis}
+
+const ACTORS: usize = 300
+const NOTE: usize = 200
+
+@derive(Pack)
+struct Ledger {
+    lines: u64 = 0
+    sum: u64 = 0
+    note: String
+    rung: u64 = 0
+    due: Option<Time> = None
+}
+
+@derive(Pack)
+enum Entry {
+    Added { line: u64, amount: u64, note: String }
+    WillRing(Time)
+    Rang
+}
+
+@actor
+impl Ledger {
+    fn new(name: str) -> Ledger
+        needs Alloc
+    {
+        Ledger { note: "" }
+    }
+    fn apply(mut self, event: Entry)
+        needs Alloc
+    {
+        match event {
+            Added { line, amount, note } => {
+                if line != self.lines + 1 { panic("line {line} came after {self.lines}") }
+                self.lines = line
+                self.sum += amount
+                self.note = note.clone()
+            }
+            WillRing(time) => self.due = Some(time)
+            Rang => {
+                self.due = None
+                self.rung += 1
+            }
+        }
+    }
+    fn alarm(self) -> Option<Time> { self.due }
+    fn ring(mut self) { self.apply(Rang) }
+    pub fn add(mut self) -> u64
+        needs Alloc, Clock
+    {
+        let line = self.lines + 1
+        self.apply(Added { line, amount: line * 3, note: "x".repeat(line as usize * 7 % NOTE) })
+        if line % 7 == 0 { self.apply(WillRing(Clock.time().after(millis(5)))) }
+        line
+    }
+    pub fn lines(self) -> u64 {
+        let line = self.lines
+        if self.sum != line * (line + 1) / 2 * 3 { panic("the sum of {line} lines is {self.sum}") }
+        if self.note.len != line as usize * 7 % NOTE {
+            panic("the note of line {line} is {self.note}")
+        }
+        line
+    }
+}
+
+fn work(folder: str, seed: u64)
+    needs Out, Alloc, Io, Fs, Clock
+    fails Failure, StartError
+{
+    let options = Options { idle: millis(3), smallest_part: 65536, largest_part: 262144 }
+    Ledger.host(
+        folder,
+        |bank| {
+            for i in 0..ACTORS { Out.println("{i} {bank.of("ledger {i}").lines()?}") }
+            Out.println("ready")
+            Out.flush()
+            Io.each(0..32, 32, |client| {
+                var state = seed *% 64 +% client as u64
+                loop {
+                    state = state *% 6364136223846793005 +% 1442695040888963407
+                    let i = (state >> 33) as usize % ACTORS
+                    let line = bank.of("ledger {i}").add()?
+                    Out.println("{i} {line}")
+                    Out.flush()
+                }
+            })?
+        },
+        options
+    )?
+}
+
+fn check(out: str, mut known: [u64; ACTORS]) -> bool {
+    var is_ready = false
+    var rest = out
+    while rest.split_once("\n") is Some((line, after)) {
+        rest = after
+        if line == "ready" { is_ready = true }
+        let Some((i, count)) = line.split_once(" ") else { continue }
+        let (i, count) = (i.to_u64().or(0) as usize, count.to_u64().or(0))
+        if !is_ready && count < known[i] {
+            panic("ledger {i} has {count} lines, {known[i]} were confirmed")
+        }
+        known[i] = max(known[i], count)
+    }
+    is_ready
+}
+
+fn kill(me: str, folder: str, times: u64)
+    needs Out, Alloc, Io, Fs, Proc, Rand
+    fails IoError
+{
+    var known = [0u64; ACTORS]
+    var ready = 0u64
+    for i in 0..times {
+        provide Alloc = Arena(65536)
+        let said = "{folder}.said"
+        let file = Fs.open(said, Write)?
+        defer Fs.close(move file)
+        let child = Proc.start([me, "work", folder, "{i}"], out: Given(file))?
+        Io.sleep(millis(5 + Rand.below(60) as i64)) else {}
+        Proc.tell(child, Kill) else {}
+        let ending = Proc.wait(move child)?
+        if !(ending is Signal(9)) { panic("the program ended by itself: {ending:?}") }
+        if check(Fs.read_text(said)?, mut known) { ready += 1 }
+    }
+    Out.println("killed {times} times, {ready} of them at work; {known.iter().sum()} confirmed lines are all there")
+}
+
+fn main(args: [str])
+    needs Out, Alloc, Fs, Proc, Clock, Rand
+{
+    if args.len < 4 { return Out.println("killed kill|work FOLDER TIMES") }
+    let number = args[3].to_u64().or(1)
+    provide Io = TaskIo.new()
+    if args[1] == "kill" { return kill(args[0], args[2], number) catch { e => Out.println("{e}") } }
+    work(args[2], number) catch { e => panic("{e}") }
+}

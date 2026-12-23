@@ -1,0 +1,115 @@
+use std.actor.{Actors, Failure, Options, StartError, actor}
+use std.os.MemFs
+use std.pack.Pack
+use std.sim
+use std.task.TaskIo
+use std.time.{Time, hours, millis}
+
+@derive(Pack)
+struct Account { balance: u64 = 0, note: String, closes: Option<Time> = None }
+
+@derive(Pack)
+struct Paid1 { amount: u64 }
+
+@derive(Pack)
+enum Booking {
+    Paid { amount: u64, note: String }
+    Taken(u64)
+    ClosesAt(Time)
+    Closed
+}
+
+@derive(Display)
+enum No { TooLittle { has: u64 } }
+
+@actor
+impl Account {
+    fn new(name: str) -> Account
+        needs Alloc
+    {
+        Account { note: "account of {name}" }
+    }
+    fn apply(mut self, event: Booking)
+        needs Alloc
+    {
+        match event {
+            Paid { amount, note } => {
+                self.balance += amount
+                self.note = note.clone()
+            }
+            Taken(amount) => self.balance -= amount
+            ClosesAt(time) => self.closes = Some(time)
+            Closed => {
+                self.closes = None
+                self.balance = 0
+            }
+        }
+    }
+    @from(1)
+    fn with_a_note(old: Paid1) -> Booking
+        needs Alloc
+    {
+        Paid { amount: old.amount, note: "" }
+    }
+    fn alarm(self) -> Option<Time> { self.closes }
+    fn ring(mut self) { self.apply(Closed) }
+    pub fn pay(mut self, amount: u64, note: str = "") -> u64
+        needs Alloc
+    {
+        self.apply(Paid { amount, note: note.to_string() })
+        self.balance
+    }
+    pub fn take(mut self, amount: u64) -> u64
+        fails No
+    {
+        if amount > self.balance { fail TooLittle { has: self.balance } }
+        self.apply(Taken(amount))
+        self.balance
+    }
+    pub fn close_later(mut self)
+        needs Clock
+    {
+        self.apply(ClosesAt(Clock.time().after(hours(1))))
+    }
+    pub fn owns(self) -> u64 { self.balance }
+}
+
+fn move_money(bank: Actors<Account>, from: str, to: str, amount: u64)
+    needs Alloc, Io
+    fails Failure, No
+{
+    bank.of(from).take(amount)?
+    bank.of(to).pay(amount, "from {from}")?
+}
+
+fn session()
+    needs Out, Alloc, Io, Fs, Clock
+    fails Failure, No, StartError
+{
+    Account.host("bank", |bank| {
+        Out.println("{bank.of("ann").pay(5)?}")
+        let outcome = try bank.of("ann").take(6)
+        if outcome is Err(TooLittle { has }) { Out.println("only {has}") }
+        move_money(bank, "ann", "bob", 2)?
+        bank.of("ann").close_later()?
+    })?
+    let options = Options { idle: millis(100) }
+    Account.host(
+        "bank",
+        |bank| {
+            Out.println("ann {bank.of("ann").owns()?}, bob {bank.of("bob").owns()?}")
+            Io.sleep(hours(2))?
+            Out.println("ann {bank.of("ann").owns()?}, {bank.awake()} of {bank.count()} awake")
+        },
+        options
+    )?
+}
+
+fn main()
+    needs Out, Alloc
+{
+    provide Fs = MemFs {}
+    provide Io = TaskIo.with_fake_time()
+    provide Clock = sim.FakeTime {}
+    session() catch { e => Out.println("{e}") }
+}

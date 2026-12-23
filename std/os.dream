@@ -1170,7 +1170,7 @@ fn write_parts(file: File, parts: [[u8]], position: Option<u64>)
             at: addr_of_mut(mut list).address(),
             len: count,
             extra: if at is Some(place) { place as usize } else { AT_ITS_PLACE },
-            then_sync: last
+            then_sync: last || at is Some(_)
         }
         let done = if works_alone() { request.directly() } else { wait_for(request) }
         if done == sys.INTERRUPTED { continue }

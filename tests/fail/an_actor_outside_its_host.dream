@@ -1,0 +1,70 @@
+use std.actor.{Actors, Failure, One, StartError, actor}
+use std.pack.Pack
+use std.thread
+
+@derive(Pack)
+struct Account { balance: u64 = 0, names: Vec<String> = [] }
+
+@derive(Pack)
+enum Booking { Deposited(u64) }
+
+@actor
+impl Account {
+    fn apply(mut self, event: Booking) {
+        match event { Deposited(amount) => self.balance += amount }
+    }
+    pub fn deposit(mut self, amount: u64) { self.apply(Deposited(amount)) }
+    pub fn balance(self) -> u64 { self.balance }
+}
+
+fn keep_the_door() -> u64
+    needs Fs, Alloc, Io
+    fails Failure, StartError
+{
+    var kept: Vec<Actors<Account>> = []
+    Account.host("bank", |bank| kept.push(bank))?
+    kept[0].of("ann").balance()?
+}
+
+fn hand_out() -> One<Account>
+    needs Fs, Alloc, Io
+    fails Failure, StartError
+{
+    Account.host("bank", |bank| bank.of("ann"))?
+}
+
+fn ask_from_threads(bank: Actors<Account>)
+    needs Alloc
+{
+    [1, 2, 3].par_each(|_| { let _ = bank.count() })
+}
+
+fn look_inside(bank: Actors<Account>) -> Vec<String>
+    needs Alloc, Io
+    fails Failure
+{
+    var names: Vec<[String]> = []
+    bank.of("ann").act(|mut turn| { names.push(turn.names) })?
+    names[0].iter().map(|n| n.clone()).collect()
+}
+
+fn copy_out(bank: Actors<Account>) -> usize
+    needs Io
+    fails Failure
+{
+    let account = bank.of("ann").act(|mut turn| turn.state())?
+    account.names.len
+}
+
+fn change_while_looking(bank: Actors<Account>) -> usize
+    needs Alloc, Io
+    fails Failure
+{
+    bank.of("ann").act(|mut turn| {
+        let names = turn.names
+        turn.apply(Deposited(1))
+        names.len
+    })?
+}
+
+fn main() {}

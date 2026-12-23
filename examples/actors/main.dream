@@ -1,226 +1,104 @@
-use runtime.{Actor, Durable, Failure, Hall, host}
-use std.json
-use std.json.Json
+use reservation.Reservation
+use std.actor.{Actors, Failure, StartError, actor}
 use std.os.MemFs
+use std.pack.Pack
 use std.sim
+use std.sync.Atomic
 use std.task.TaskIo
-use std.time.{Duration, micros, millis}
+use std.time.{micros, millis, seconds}
 
-struct Account { owner: String, balance: u64 = 0, refused: usize = 0 }
+@derive(Pack)
+struct Account { balance: u64 = 0, refused: u32 = 0 }
 
-enum Order {
-    Deposit(u64)
-    Withdraw(u64)
-    Balance
-}
+@derive(Pack)
+enum Booking { Deposited(u64), Withdrawn(u64), Refused(u64) }
 
-@derive(Json)
-enum Booking {
-    Deposited(u64)
-    Withdrawn(u64)
-    Refused { reason: String }
-}
+enum No { TooLittle { has: u64 } }
 
-impl Actor for Account {
-    type Message = Order
-    type Reply = Result<u64, String>
-    type Event = Booking
-    fn decide(self, message: Order) -> Vec<Booking>
-        needs Alloc
-    {
-        match message {
-            Deposit(amount) => [Deposited(amount)]
-            Withdraw(amount) if amount > self.balance => [Refused {
-                reason: "{amount} is more than {self.owner} has"
-            }]
-            Withdraw(amount) => [Withdrawn(amount)]
-            Balance => []
-        }
-    }
+@actor
+impl Account {
     fn apply(mut self, event: Booking) {
         match event {
             Deposited(amount) => self.balance += amount
             Withdrawn(amount) => self.balance -= amount
-            Refused { .. } => self.refused += 1
+            Refused(_) => self.refused += 1
         }
     }
-    fn answer(self, message: Order, events: [Booking]) -> Result<u64, String>
-        needs Alloc
-    {
-        if events is [Refused { reason }] { Err(reason.clone()) } else { Ok(self.balance) }
+    pub fn deposit(mut self, amount: u64) -> u64 {
+        self.apply(Deposited(amount))
+        self.balance
     }
-}
-
-struct Shelf { stock: Map<String, u32> }
-
-enum Request {
-    Bring { what: String, count: u32 }
-    Take(String)
-}
-
-@derive(Json)
-struct Moved { what: String, left: u32 }
-
-impl Actor for Shelf {
-    type Message = Request
-    type Reply = u32
-    type Event = Moved
-    fn decide(self, message: Request) -> Vec<Moved>
-        needs Alloc
-    {
-        match message {
-            Bring { what, count } => [Moved { what: what.clone(), left: self.left(what) + count }]
-            Take(what) => [Moved { what: what.clone(), left: self.left(what) -| 1 }]
+    pub fn withdraw(mut self, amount: u64) -> Result<u64, No> {
+        if amount > self.balance {
+            self.apply(Refused(amount))
+            return Err(TooLittle { has: self.balance })
         }
+        self.apply(Withdrawn(amount))
+        Ok(self.balance)
     }
-    fn apply(mut self, event: Moved)
-        needs Alloc
-    {
-        self.stock.insert(event.what.clone(), event.left)
-    }
-    fn answer(self, message: Request, events: [Moved]) -> u32 {
-        match message { Bring { what, .. } | Take(what) => self.left(what) }
-    }
-}
-
-impl Shelf { fn left(self, what: str) -> u32 { self.stock.get(what) else { 0 } } }
-
-fn open_account(name: str) -> Account
-    needs Alloc
-{
-    Account { owner: name.to_string() }
-}
-
-fn deposit_forever(hall: Hall<Account>, name: str, pause: i64, mut confirmed: u64)
-    needs Io
-    fails Failure
-{
-    loop {
-        if hall.ask(name, Deposit(1))? is Ok(balance) { confirmed = balance }
-        Io.sleep(Duration { nanos: pause })?
-    }
-}
-
-fn work_until_stopped(limit: i64) -> (u64, u64)
-    needs Alloc, Fs, Io
-    fails Failure
-{
-    var (ann, bob) = (0u64, 0u64)
-    let end = Io.within(Duration { nanos: limit }, || {
-        host("bank", ["ann", "bob"], open_account, |hall| {
-            Io.scope(|mut tasks| {
-                tasks.spawn(|| deposit_forever(hall, "ann", 7, mut ann)?)
-                tasks.spawn(|| deposit_forever(hall, "bob", 3, mut bob)?)
-            })?
-        })?
-    })?
-    (ann, bob)
-}
-
-fn show(name: str)
-    needs Out, Alloc, Fs
-    fails Failure
-{
-    let actor = Durable.wake(open_account(name), "bank/{name}.log")?
-    defer actor.sleep()
-    Out.println("{name} has {actor.state.balance} after {actor.replayed} bookings, {actor.state.refused} refused; the last ones: {actor.recent.to_json()}")
-}
-
-fn session()
-    needs Out, Alloc, Io, Fs
-    fails Failure
-{
-    let (ann, bob) = work_until_stopped(100)?
-    Out.println("stopped in the middle; confirmed: ann {ann}, bob {bob}")
-    show("ann")?
-    show("bob")?
-    Fs.append_text("bank/ann.log", "\{\"Depos")?
-    host("bank", ["ann", "bob"], open_account, |hall| {
-        for (name, order) in [("ann", Withdraw(4)), ("bob", Withdraw(1000)), ("ann", Balance)] {
-            match hall.ask(name, order)? {
-                Ok(balance) => Out.println("{name}: {balance}")
-                Err(why) => Out.println("{name}: {why}")
-            }
-        }
-    })?
-    show("ann")?
-    show("bob")?
-    let shelf = |_: str| Shelf { stock: Map.new() }
-    for count in 1..=2u32 {
-        host("shop", ["shelf"], shelf, |hall| {
-            let n = hall.ask("shelf", Bring { what: "pears".to_string(), count })?
-            Out.println("{n} pears, {hall.ask("shelf", Take("pears".to_string()))?} after one is taken")
-        })?
-    }
+    pub fn balance(self) -> u64 { self.balance }
 }
 
 fn main()
-    needs Out, Alloc, Io, Fs
+    needs Out, Alloc, Io, Fs, Clock
 {
     provide Fs = MemFs {}
     provide Io = TaskIo.with_fake_time()
-    session() catch {
-        Damaged { journal, line } => Out.println("{journal} is damaged in line {line}")
-        _ => Out.println("the disk failed")
-    }
+    provide Clock = sim.FakeTime {}
+    session() catch { e => Out.println("{e}") }
 }
 
-struct Counter { total: u64 = 0 }
-
-@derive(Json)
-struct Added { by: u64, note: String }
-
-impl Actor for Counter {
-    type Message = u64
-    type Reply = u64
-    type Event = Added
-    fn decide(self, message: u64) -> Vec<Added>
-        needs Alloc
-    {
-        [Added { by: message, note: "x".repeat(message as usize * 13 % 900) }]
-    }
-    fn apply(mut self, event: Added) { self.total += event.by }
-    fn answer(self, message: u64, events: [Added]) -> u64 { self.total }
-}
-
-fn ask_forever(hall: Hall<Counter>, name: str, mut confirmed: u64, mut asked: u64)
-    needs Io, Rand
-    fails Failure
+fn session()
+    needs Out, Alloc, Io, Fs, Clock
+    fails Failure, StartError
 {
-    loop {
-        let by = Rand.below(100) + 1
-        asked += by
-        confirmed = hall.ask(name, by)?
-        Io.sleep(micros(Rand.below(300) as i64))?
-    }
+    Account.host("bank", |bank| {
+        let (ann, bob) = (bank.of("ann"), bank.of("bob"))
+        Out.println("ann {ann.deposit(5)?}, bob {bob.deposit(7)?}")
+        match ann.withdraw(6)? {
+            Ok(left) => Out.println("ann has {left} left")
+            Err(TooLittle { has }) => Out.println("ann has only {has}")
+        }
+    })?
+    Account.host("bank", |bank| {
+        Out.println("the next day: ann {bank.of("ann").balance()?}, bob {bank.of("bob").withdraw(3)? is Ok(left) && left == 4}")
+    })?
+    Reservation.host("tables", |tables| {
+        let table = tables.of("table 4")
+        Out.println("held for ann: {table.hold("ann", seconds(60))?}, for bob: {table.hold("bob", seconds(60))?}")
+    })?
+    Io.sleep(seconds(90))?
+    Reservation.host("tables", |tables| {
+        Io.sleep(millis(1))?
+        Out.println("a minute later, for bob: {tables.of("table 4").hold("bob", seconds(60))?}")
+    })?
 }
 
 test "what was answered survives when the power fails" {
     sim.each_seed(1000, |world| {
-        provide Alloc = Arena.new(65536)
+        provide Alloc = Arena(65536)
         provide Io = world.tasks()
-        provide Rand = world.random()
+        provide Clock = world.clock()
         let disk = world.disk()
         provide Fs = disk.files()
-        var (ann, bob) = ((0u64, 0u64), (0u64, 0u64))
+        let (asked, answered) = (Atomic.new(0u64), Atomic.new(0u64))
+        let deposit_forever = |bank: Actors<Account>| {
+            loop {
+                let by = world.roll(100) + 1
+                asked.add(by)
+                let balance = bank.of("ann").deposit(by)?
+                expect balance <= asked.load()
+                if balance > answered.load() { answered.store(balance) }
+                Io.sleep(micros(world.roll(300) as i64))?
+            }
+        }
         for _ in 0..3 {
-            let live = || {
-                host("bank", ["ann", "bob"], |_| Counter {}, |hall| {
-                    let (a, b) = (hall.ask("ann", 0)?, hall.ask("bob", 0)?)
-                    expect (a == ann.0 || a == ann.1) && (b == bob.0 || b == bob.1)
-                    (ann, bob) = ((a, a), (b, b))
-                    Io.scope(|mut tasks| {
-                        tasks.spawn(|| ask_forever(hall, "ann", mut ann.0, mut ann.1)?)
-                        tasks.spawn(|| ask_forever(hall, "bob", mut bob.0, mut bob.1)?)
-                    })?
-                })?
-            }
-            let ended = if world.chance(0.3) {
-                try Io.within(micros(world.roll(20_000) as i64), live)
-            } else {
-                try sim.until_power_fails(disk, millis(20), live)
-            }
+            let ended = try sim.until_power_fails(disk, millis(20), || {
+                Account.host("bank", |bank| Io.each(0..3, 3, |_| deposit_forever(bank)?)?)?
+            })
             expect ended is Ok(None)
+            let kept = try Account.host("bank", |bank| bank.of("ann").balance()?)
+            expect kept is Ok(balance) && balance >= answered.load() && balance <= asked.load()
         }
     })
 }

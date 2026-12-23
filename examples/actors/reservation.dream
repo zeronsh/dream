@@ -1,0 +1,39 @@
+use std.actor.actor
+use std.pack.Pack
+use std.time.{Duration, Time}
+
+@derive(Pack)
+pub struct Reservation {
+    guest: Option<String> = None
+    until: Option<Time> = None
+}
+
+@derive(Pack)
+enum Change { Held { guest: String, until: Time }, Released }
+
+@actor
+impl Reservation {
+    fn apply(mut self, event: Change)
+        needs Alloc
+    {
+        match event {
+            Held { guest, until } => {
+                self.guest = Some(guest.clone())
+                self.until = Some(until)
+            }
+            Released => {
+                self.guest = None
+                self.until = None
+            }
+        }
+    }
+    fn alarm(self) -> Option<Time> { self.until }
+    fn ring(mut self) { self.apply(Released) }
+    pub fn hold(mut self, guest: str, how_long: Duration) -> bool
+        needs Alloc, Clock
+    {
+        if self.guest is Some(other) { return other == guest }
+        self.apply(Held { guest: guest.to_string(), until: Clock.time().after(how_long) })
+        true
+    }
+}

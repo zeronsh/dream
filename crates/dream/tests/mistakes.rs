@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 struct Mistake {
     name: &'static str,
     file: &'static str,
+    tests: &'static str,
     seeds: u32,
     changes: &'static [(&'static str, &'static str)],
 }
@@ -16,18 +17,21 @@ const MISTAKES: &[Mistake] = &[
     Mistake {
         name: "kv: confirmed without a sync",
         file: "examples/kv/store.dream",
+        tests: "examples/kv/store.dream",
         seeds: 1000,
         changes: &[("Fs.sync_data(self.log) catch", "Fs.size(self.log) catch")],
     },
     Mistake {
         name: "kv: the folder of a new log is not synced",
         file: "examples/kv/store.dream",
+        tests: "examples/kv/store.dream",
         seeds: 1000,
         changes: &[("try Fs.sync_folder(folder)", "try Fs.create_dir(\"db/x\")\n    Fs.remove_dir(\"db/x\") else {}"), ("        Fs.sync_folder(folder)?\n", "")],
     },
     Mistake {
         name: "kv: the folder is not synced after a rename",
         file: "examples/kv/store.dream",
+        tests: "examples/kv/store.dream",
         seeds: 1000,
         changes: &[(
             "Fs.replace(segment_path(self.folder, id), bytes)?",
@@ -37,6 +41,7 @@ const MISTAKES: &[Mistake] = &[
     Mistake {
         name: "kv: a file is renamed before it is synced",
         file: "examples/kv/store.dream",
+        tests: "examples/kv/store.dream",
         seeds: 1000,
         changes: &[(
             "Fs.replace(segment_path(self.folder, id), bytes)?",
@@ -46,119 +51,338 @@ const MISTAKES: &[Mistake] = &[
     Mistake {
         name: "kv: a checksum that nobody looks at",
         file: "examples/kv/store.dream",
+        tests: "examples/kv/store.dream",
         seeds: 1000,
         changes: &[("if crc32c(bytes[at + 4..end]) != get_u32(bytes, at) { fail BadChecksum { at } }", "")],
     },
     Mistake {
         name: "kv: a full log is left without a sync",
         file: "examples/kv/store.dream",
+        tests: "examples/kv/store.dream",
         seeds: 1000,
         changes: &[("        self.sync()?\n        let id = take_id", "        let id = take_id")],
     },
     Mistake {
         name: "kv: a compaction that ends halfway counts",
         file: "examples/kv/store.dream",
+        tests: "examples/kv/store.dream",
         seeds: 1000,
         changes: &[("let first = first_segment(folder, ids)?", "let first = 0u32")],
     },
     Mistake {
         name: "kv: old segments are removed on the word of a rename that is not synced",
         file: "examples/kv/store.dream",
+        tests: "examples/kv/store.dream",
         seeds: 200_000,
         changes: &[("        Fs.sync_folder(folder)?\n", "")],
     },
     Mistake {
         name: "kv: work goes on after a sync that failed",
         file: "examples/kv/store.dream",
+        tests: "examples/kv/store.dream",
         seeds: 1000,
         changes: &[("e => { self.broken = Some(e); fail Io(e) }", "e => fail Io(e)")],
     },
     Mistake {
         name: "kv: closing is silent about a sync that failed",
         file: "examples/kv/store.dream",
+        tests: "examples/kv/store.dream",
         seeds: 1000,
         changes: &[("        kept?\n", "        kept else {}\n")],
     },
     Mistake {
-        name: "actors: answered without a sync",
-        file: "examples/actors/main.dream",
-        seeds: 1000,
-        changes: &[("Fs.write_synced(self.journal, [entry(events).bytes()])?", "Fs.write_all(self.journal, entry(events).bytes())?")],
-    },
-    Mistake {
-        name: "actors: answered before it is written",
-        file: "examples/actors/main.dream",
-        seeds: 1000,
-        changes: &[(
-            "answer.by(|| self.handle(message)?)?",
-            "let events = self.state.decide(message)\n            for e in events { self.state.apply(e) }\n            answer.give(self.state.answer(message, events))\n            Fs.write_synced(self.journal, [entry(events).bytes()])?",
-        )],
-    },
-    Mistake {
-        name: "actors: the folder of a new journal is not synced",
-        file: "examples/actors/main.dream",
-        seeds: 1000,
-        changes: &[("        Fs.sync_folder(if folder == \"\" { \".\" } else { folder })?\n", "")],
-    },
-    Mistake {
-        name: "actors: a torn line stays where it is",
-        file: "examples/actors/main.dream",
-        seeds: 1000,
-        changes: &[("if good < bytes.len { Fs.cut(self.journal, good as u64)? }", "")],
-    },
-    Mistake {
-        name: "actors: what a stopped program wrote is read but not synced",
-        file: "examples/actors/main.dream",
-        seeds: 100_000,
-        changes: &[("        Fs.sync(self.journal)?\n", "")],
-    },
-    Mistake {
         name: "quorum: a node answers without a sync",
         file: "examples/quorum/main.dream",
+        tests: "examples/quorum/main.dream",
         seeds: 1000,
         changes: &[("Fs.write_synced(self.journal, [self.unsaved.bytes()])?", "Fs.write_all(self.journal, self.unsaved.bytes())?")],
     },
     Mistake {
         name: "quorum: half of the nodes are enough",
         file: "examples/quorum/main.dream",
+        tests: "examples/quorum/main.dream",
         seeds: 1000,
         changes: &[("self.nodes.len / 2 + 1", "self.nodes.len / 2")],
     },
     Mistake {
         name: "quorum: a node votes twice in one term",
         file: "examples/quorum/main.dream",
+        tests: "examples/quorum/main.dream",
         seeds: 1000,
         changes: &[("let is_free = self.vote is None || self.vote == Some(who)", "let is_free = true")],
     },
     Mistake {
         name: "quorum: a vote is not written down",
         file: "examples/quorum/main.dream",
+        tests: "examples/quorum/main.dream",
         seeds: 20_000,
         changes: &[("if self.vote is None { self.promise(term, Some(who)) }", "self.vote = Some(who)")],
     },
     Mistake {
         name: "quorum: a node with a shorter log is elected",
         file: "examples/quorum/main.dream",
+        tests: "examples/quorum/main.dream",
         seeds: 1000,
         changes: &[("|| !is_newer ", "")],
     },
     Mistake {
         name: "quorum: entries are appended after others than those of the leader",
         file: "examples/quorum/main.dream",
+        tests: "examples/quorum/main.dream",
         seeds: 1000,
         changes: &[("|| after > 0 && self.log[after - 1].term != after_term", "")],
     },
     Mistake {
         name: "quorum: a message that comes late cuts the log",
         file: "examples/quorum/main.dream",
+        tests: "examples/quorum/main.dream",
         seeds: 1000,
         changes: &[("if at >= self.log.len || self.log[at].term != entry.term {", "if true {")],
     },
     Mistake {
         name: "quorum: a question asked again is a new entry",
         file: "examples/quorum/main.dream",
+        tests: "examples/quorum/main.dream",
         seeds: 1000,
         changes: &[("if self.log.iter().any(|e| e.number == number) { return }", "")],
+    },
+    Mistake {
+        name: "actor: confirmed without a sync",
+        file: "std/logbook.dream",
+        tests: "tests/std/actors.dream",
+        seeds: 1000,
+        changes: &[("    Fs.write_synced(file, parts, Some(position))?", "    var at = position\n    for part in parts {\n        write_at(fd, at, part)?\n        at += part.len as u64\n    }")],
+    },
+    Mistake {
+        name: "actor: the folder is not synced when a part of the log begins",
+        file: "std/logbook.dream",
+        tests: "tests/std/actors.dream",
+        seeds: 20000,
+        changes: &[("        Fs.sync_folder(folder) catch {\n            e => {\n                close(segment.fd)\n                fail e\n            }\n        }\n", "")],
+    },
+    Mistake {
+        name: "actor: the folder does not know of a part that was prepared",
+        file: "std/logbook.dream",
+        tests: "tests/std/actors.dream",
+        seeds: 20000,
+        changes: &[("        at += part\n    }\n    Fs.sync_folder(folder)?\n", "        at += part\n    }\n")],
+    },
+    Mistake {
+        name: "actor: the end of a log is believed without its checksum",
+        file: "std/logbook.dream",
+        tests: "tests/std/actors.dream",
+        seeds: 5000,
+        changes: &[("whole(head.len as usize) <= len && head.sum == sum_of(b.peek().secret, place, at)", "whole(head.len as usize) <= len")],
+    },
+    Mistake {
+        name: "actor: after a failed write the next goes on in the same part",
+        file: "std/logbook.dream",
+        tests: "tests/std/actors.dream",
+        seeds: 5000,
+        changes: &[("                addr_of(b.place().begins).store(true)\n                shrink(", "                shrink(")],
+    },
+    Mistake {
+        name: "actor: askers of a failed write hear that all is well",
+        file: "std/logbook.dream",
+        tests: "tests/std/actors.dream",
+        seeds: 5000,
+        changes: &[("                call_all(b, e)\n", "                while b.peek().first != 0 { call(b, b.peek().first) }\n")],
+    },
+    Mistake {
+        name: "actor: what a failed write held stays in memory",
+        file: "std/logbook.dream",
+        tests: "tests/std/actors.dream",
+        seeds: 5000,
+        changes: &[("                each_unsettled(b, undo, e)\n", "")],
+    },
+    Mistake {
+        name: "actor: only the batch that was written is undone, not the next",
+        file: "std/logbook.dream",
+        tests: "tests/std/actors.dream",
+        seeds: 5000,
+        changes: &[("for batch in [b.peek().leaving, b.peek().collecting] {", "for batch in [b.peek().leaving] {")],
+    },
+    Mistake {
+        name: "actor: the log goes on behind a hole after a failed write",
+        file: "std/logbook.dream",
+        tests: "tests/std/actors.dream",
+        seeds: 5000,
+        changes: &[("                addr_of(b.place().end).store(b.peek().settled)\n", "")],
+    },
+    Mistake {
+        name: "actor: what a stopped program wrote is read but not synced",
+        file: "std/logbook.dream",
+        tests: "tests/std/actors.dream",
+        seeds: 100000,
+        changes: &[("    write_and_sync(s.fd, 0, [page])?\n    if upto > from {\n", "    if false {\n")],
+    },
+    Mistake {
+        name: "actor: parts of the log are removed before the pictures that replace them are on the disk",
+        file: "std/actor.dream",
+        tests: "tests/std/actors.dream",
+        seeds: 20000,
+        changes: &[("    wait_until_settled(book, book.peek().end)?\n    drop_segments(", "    drop_segments("), ("        wait_until_settled(book, book.peek().end)?\n        for (hash, was_asleep)", "        for (hash, was_asleep)")],
+    },
+    Mistake {
+        name: "actor: parts of the log are given away while the last title still names them",
+        file: "std/logbook.dream",
+        tests: "tests/std/actors.dream",
+        seeds: 20000,
+        changes: &[("    wait_for_title(b)?\n", "")],
+    },
+    Mistake {
+        name: "actor: answered before the events are on the disk",
+        file: "std/actor.dream",
+        tests: "tests/std/actors.dream",
+        seeds: 1000,
+        changes: &[("        if shard_at(s).peek().options.waits_for_disk {\n", "        if false {\n")],
+    },
+    Mistake {
+        name: "actor: a reader sees what may still be lost",
+        file: "std/actor.dream",
+        tests: "tests/std/actors.dream",
+        seeds: 5000,
+        changes: &[("    if card_at(c).peek().end == 0 { 0 } else { card_at(c).peek().end + 1 }", "    if card_at(c).peek().end == 0 || !wrote { 0 } else { card_at(c).peek().end + 1 }"), ("    if card_at(c).peek().applied > 0 { finish_events", "    let wrote = card_at(c).peek().applied > 0\n    if card_at(c).peek().applied > 0 { finish_events")],
+    },
+    Mistake {
+        name: "actor: an actor sleeps before its events are on the disk",
+        file: "std/actor.dream",
+        tests: "tests/std/actors.dream",
+        seeds: 20000,
+        changes: &[("    if card_at(c).peek().end != 0 && book_of(s).peek().settled <= card_at(c).peek().end {\n        return false\n    }\n", "")],
+    },
+    Mistake {
+        name: "actor: an actor sleeps while somebody asks it",
+        file: "std/actor.dream",
+        tests: "tests/std/actors.dream",
+        seeds: 1000,
+        changes: &[("    if card_at(c).peek().holder != 0 || card_at(c).peek().first != 0 || has(c, RECHECK) {", "    if card_at(c).peek().first != 0 || has(c, RECHECK) {")],
+    },
+    Mistake {
+        name: "actor: a message that failed leaves its first events",
+        file: "std/actor.dream",
+        tests: "tests/std/actors.dream",
+        seeds: 1000,
+        changes: &[("    if !is_right || is_too_large {", "    if is_too_large {")],
+    },
+    Mistake {
+        name: "actor: a turn on a state that was undone is written",
+        file: "std/actor.dream",
+        tests: "tests/std/actors.dream",
+        seeds: 20000,
+        changes: &[("    if has(c, STALE) {\n        give_back_pending(s, c)", "    if false {\n        give_back_pending(s, c)")],
+    },
+    Mistake {
+        name: "actor: an undone state is handed on",
+        file: "std/actor.dream",
+        tests: "tests/std/actors.dream",
+        seeds: 20000,
+        changes: &[("    if has(c, STALE) { throw_away(s, c) }\n", "")],
+    },
+    Mistake {
+        name: "actor: an actor that was never written is rung",
+        file: "std/actor.dream",
+        tests: "tests/std/actors.dream",
+        seeds: 20000,
+        changes: &[("    if !is_known(s, hash) { return }\n    let card = take_turn<A>(s, hash, None, false)?\n    let alarm", "    let card = take_turn<A>(s, hash, None, false)?\n    let alarm")],
+    },
+    Mistake {
+        name: "actor: the folder of the actors is not synced",
+        file: "std/actor.dream",
+        tests: "tests/std/actors.dream",
+        seeds: 1000,
+        changes: &[("    Fs.sync_folder(above)?\n", "")],
+    },
+    Mistake {
+        name: "actor: a cancelled asker stays in line",
+        file: "std/actor.dream",
+        tests: "tests/std/actors.dream",
+        seeds: 1000,
+        changes: &[("    if !a.peek().called {\n        step_out(s, c, a.address())", "    if !a.peek().called {")],
+    },
+    Mistake {
+        name: "actor: a cancelled asker keeps the actor",
+        file: "std/actor.dream",
+        tests: "tests/std/actors.dream",
+        seeds: 5000,
+        changes: &[("    if is_cancelled() {\n        hand_on(s, c)", "    if is_cancelled() {")],
+    },
+    Mistake {
+        name: "actor: a full line takes one more who would not wait",
+        file: "std/actor.dream",
+        tests: "tests/std/actors.dream",
+        seeds: 1000,
+        changes: &[("if refuses && card_at(c)", "if !refuses && card_at(c)")],
+    },
+    Mistake {
+        name: "actor: actors wait for each other for ever",
+        file: "std/actor.dream",
+        tests: "tests/std/actors.dream",
+        seeds: 1000,
+        changes: &[("{ break_deadlocks(s) }", "{}")],
+    },
+    Mistake {
+        name: "actor: alarms are forgotten when the program starts again",
+        file: "std/actor.dream",
+        tests: "tests/std/actors.dream",
+        seeds: 5000,
+        changes: &[("    if alarm != 0 { alarms.insert(head.hash, alarm) } else", "    if alarm != 0 {} else")],
+    },
+    Mistake {
+        name: "actor: an alarm that is set rings only after a restart",
+        file: "std/actor.dream",
+        tests: "tests/std/actors.dream",
+        seeds: 1000,
+        changes: &[("    if alarm != 0 { ring_at(s, alarm, card_at(c).peek().hash) }\n}\n", "}\n")],
+    },
+    Mistake {
+        name: "actor: old events are read as new ones",
+        file: "std/actor.dream",
+        tests: "tests/std/actors_change.dream",
+        seeds: 1000,
+        changes: &[("A.event_of(old.version, mut from)?", "A.event_of(A.version(), mut from)?")],
+    },
+    Mistake {
+        name: "actor: a missing step is noticed only when an actor wakes",
+        file: "std/actor.dream",
+        tests: "tests/std/actors_change.dream",
+        seeds: 1000,
+        changes: &[("            if still_reads(new, old) { continue }\n            fail Unfit", "            if still_reads(new, old) || true { continue }\n            fail Unfit")],
+    },
+    Mistake {
+        name: "actor: an old picture is read as a new one",
+        file: "std/actor.dream",
+        tests: "tests/std/actors_change.dream",
+        seeds: 1000,
+        changes: &[("A.state_of(old.version, mut rest)?", "A.state_of(A.version(), mut rest)?")],
+    },
+    Mistake {
+        name: "actor: a hole in the middle of a log is taken for its end",
+        file: "std/logbook.dream",
+        tests: "tests/std/actors.dream",
+        seeds: 1000,
+        changes: &[("            if is_last && !later_batch(b, place, at + offset, len - offset) { break }", "            if is_last { break }")],
+    },
+    Mistake {
+        name: "actor: the newest title is not the one that counts",
+        file: "std/logbook.dream",
+        tests: "tests/std/actors.dream",
+        seeds: 5000,
+        changes: &[("others.sort_by(|a, b| a.turn.cmp(b.turn))", "others.sort_by(|a, b| b.turn.cmp(a.turn))")],
+    },
+    Mistake {
+        name: "actor: a part that is missing in the middle is passed over",
+        file: "std/logbook.dream",
+        tests: "tests/std/actors.dream",
+        seeds: 5000,
+        changes: &[("            fail Damaged { part: before.name, at: 0 }\n        }\n        before", "            break\n        }\n        before")],
+    },
+    Mistake {
+        name: "actor: a record that was meant for another place is believed",
+        file: "std/logbook.dream",
+        tests: "tests/std/actors.dream",
+        seeds: 20000,
+        changes: &[("(secret ^ place *% 0x9e37_79b9_7f4a_7c15) >> 32", "(secret ^ (place & 0)) >> 32")],
     },
 ];
 
@@ -166,12 +390,12 @@ fn repository() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
 }
 
-fn copy_with(mistake: &Mistake, to: &Path) -> PathBuf {
-    let file = repository().join(mistake.file);
+fn copy_with(mistake: &Mistake, to: &Path) {
+    let folder = repository().join(mistake.file);
     let mut sources: HashMap<PathBuf, String> = HashMap::new();
-    for entry in std::fs::read_dir(file.parent().unwrap()).unwrap() {
+    for entry in std::fs::read_dir(folder.parent().unwrap()).unwrap() {
         let path = entry.unwrap().path();
-        if path.extension().is_some_and(|e| e == "dream") {
+        if path.extension().is_some_and(|e| e == "dream" || e == "assume") {
             sources.insert(to.join(path.file_name().unwrap()), std::fs::read_to_string(&path).unwrap());
         }
     }
@@ -186,28 +410,37 @@ fn copy_with(mistake: &Mistake, to: &Path) -> PathBuf {
     for (path, text) in &sources {
         std::fs::write(path, text).unwrap();
     }
-    to.join(file.file_name().unwrap())
 }
 
 fn seeds_until_found(mistake: &Mistake, folder: &Path) -> Result<u32, String> {
-    let file = copy_with(mistake, folder);
-    let ran = Command::new(env!("CARGO_BIN_EXE_dream"))
-        .args(["test", "--seeds", &mistake.seeds.to_string(), file.to_str().unwrap(), "-o", folder.join("tests").to_str().unwrap()])
-        .output()
-        .unwrap();
-    let said = String::from_utf8_lossy(&[ran.stdout, ran.stderr].concat()).into_owned();
-    let seeds = said.lines().filter_map(|l| l.strip_prefix("seed ")?.split_once(" of ")?.0.parse::<u32>().ok());
-    seeds.min().map(|seed| seed + 1).ok_or_else(|| format!("{}: not found in {} seeds\n{said}", mistake.name, mistake.seeds))
+    copy_with(mistake, folder);
+    let few = 200.min(mistake.seeds);
+    try_seeds(mistake, folder, few).or_else(|_| try_seeds(mistake, folder, mistake.seeds))
 }
 
-#[test]
-fn a_made_up_world_finds_every_mistake() {
-    let scratch = std::env::temp_dir().join(format!("dream-mistakes-{}", std::process::id()));
-    let (next, results) = (AtomicUsize::new(0), Mutex::new(vec![None; MISTAKES.len()]));
+fn try_seeds(mistake: &Mistake, folder: &Path, count: u32) -> Result<u32, String> {
+    let mut test = Command::new(env!("CARGO_BIN_EXE_dream"));
+    let tests = if mistake.file.starts_with("std/") {
+        test.env("DREAM_STD", folder);
+        repository().join(mistake.tests)
+    } else {
+        folder.join(Path::new(mistake.tests).file_name().unwrap())
+    };
+    let ran = test.args(["test", "--seeds", &count.to_string(), tests.to_str().unwrap(), "-o", folder.join("tests").to_str().unwrap()]).output().unwrap();
+    let said = String::from_utf8_lossy(&[ran.stdout, ran.stderr].concat()).into_owned();
+    let seeds = said.lines().filter_map(|l| l.strip_prefix("seed ")?.split_once(" of ")?.0.parse::<u32>().ok());
+    let without_seed = said.lines().any(|l| l.starts_with("FAILED")).then_some(0);
+    seeds.min().or(without_seed).map(|seed| seed + 1).ok_or_else(|| format!("{}: not found in {count} seeds\n{said}", mistake.name))
+}
+
+fn find_all(folder: &str) {
+    let mistakes: Vec<&Mistake> = MISTAKES.iter().filter(|m| m.file.starts_with(folder)).collect();
+    let scratch = std::env::temp_dir().join(format!("dream-mistakes-{folder}-{}", std::process::id()));
+    let (next, results) = (AtomicUsize::new(0), Mutex::new(vec![None; mistakes.len()]));
     std::thread::scope(|threads| {
         for _ in 0..4 {
             threads.spawn(|| {
-                while let Some((i, mistake)) = Some(next.fetch_add(1, Ordering::Relaxed)).and_then(|i| Some((i, MISTAKES.get(i)?))) {
+                while let Some((i, mistake)) = Some(next.fetch_add(1, Ordering::Relaxed)).and_then(|i| Some((i, *mistakes.get(i)?))) {
                     let found = seeds_until_found(mistake, &scratch.join(i.to_string()));
                     results.lock().unwrap()[i] = Some(found);
                 }
@@ -216,7 +449,7 @@ fn a_made_up_world_finds_every_mistake() {
     });
     std::fs::remove_dir_all(&scratch).unwrap();
     let (mut table, mut missed) = (String::new(), String::new());
-    for (mistake, result) in MISTAKES.iter().zip(results.into_inner().unwrap()) {
+    for (mistake, result) in mistakes.iter().zip(results.into_inner().unwrap()) {
         match result.expect("a mistake was not tried") {
             Ok(seeds) => writeln!(table, "{seeds:7}  {}", mistake.name).unwrap(),
             Err(why) => writeln!(missed, "{why}").unwrap(),
@@ -224,4 +457,14 @@ fn a_made_up_world_finds_every_mistake() {
     }
     println!("runs until each mistake is found:\n{table}");
     assert!(missed.is_empty(), "{missed}");
+}
+
+#[test]
+fn a_made_up_world_finds_every_mistake_of_the_examples() {
+    find_all("examples");
+}
+
+#[test]
+fn a_made_up_world_finds_every_mistake_of_std() {
+    find_all("std");
 }

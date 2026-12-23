@@ -1,0 +1,97 @@
+error[E0208]: this cannot be changed here
+  --> tests/fail/an_actor_that_is_not_right.dream:16:9
+   |
+16 |         self.balance += amount
+   |         ^^^^^^^^^^^^
+   = the state of an actor changes only through events: `self.apply(..)`
+
+error[E0208]: this cannot be changed here
+  --> tests/fail/an_actor_that_is_not_right.dream:19:30
+   |
+19 |     pub fn reset(mut self) { self.balance = 0 }
+   |                              ^^^^^^^^^^^^
+   = the state of an actor changes only through events: `self.apply(..)`
+
+error[E0507]: `self` cannot be changed
+  --> tests/fail/an_actor_that_is_not_right.dream:21:26
+   |
+21 |     pub fn sneak(self) { self.apply(Deposited(1)) }
+   |                  ----    ^^^^
+   |                  |
+   |                  a plain parameter is read-only; declare it `mut self`
+   = try: pub fn sneak(mut self) { self.apply(Deposited(1)) }
+
+error[E0235]: `Actor` requires `Pack`, which `Unwritten` does not implement
+  --> tests/fail/an_actor_that_is_not_right.dream:26:1
+   |
+26 | @actor
+   | ^^^^^^
+   = in the code made by `@actor`:
+   |     impl Actor for Unwritten {
+   |     ^^^^^^^^^^
+
+error[E0235]: `Actor` asks `type Event: Pack`, which `Told` does not implement
+   --> tests/fail/an_actor_that_is_not_right.dream:39:31
+    |
+ 39 |     fn apply(mut self, event: Told) { self.total += 1 }
+    |                               ^^^^
+   --> std/actor.dream:130:11
+    |
+130 | pub trait Actor: Pack + Owned {
+    |           ----- declared here
+
+error[E0311]: two messages are called `total`: each needs a name of its own
+  --> tests/fail/an_actor_that_is_not_right.dream:50:12
+   |
+50 |     pub fn total(mut self, more: u64) { self.apply(Deposited(more)) }
+   |            ^^^^^
+
+error[E0311]: `Still` needs `fn apply(mut self, event: ..)`: the one place where an actor changes
+  --> tests/fail/an_actor_that_is_not_right.dream:56:1
+   |
+56 | @actor
+   | ^^^^^^
+
+error[E0311]: `act` means something for every actor already: call this message something else
+  --> tests/fail/an_actor_that_is_not_right.dream:65:12
+   |
+65 |     pub fn act(self) -> u64 { self.total }
+   |            ^^^
+
+error[E0311]: `made` has no `self`, so nobody can ask an actor for it: put it into an `impl` without `@actor`
+  --> tests/fail/an_actor_that_is_not_right.dream:74:12
+   |
+74 |     pub fn made() -> u64 { 0 }
+   |            ^^^^
+
+error[E0311]: an actor only reads what it is sent: write `into` without `mut` or `move`
+  --> tests/fail/an_actor_that_is_not_right.dream:83:27
+   |
+83 |     pub fn fill(self, mut into: Vec<u64>) { into.push(self.total) }
+   |                           ^^^^
+
+error[E0311]: `alarm` says when, `ring` what happens then: an actor needs both or none
+  --> tests/fail/an_actor_that_is_not_right.dream:92:8
+   |
+92 |     fn ring(mut self) { self.apply(Deposited(1)) }
+   |        ^^^^
+
+error[E0311]: whoever asks `take` cannot know the state of the actor: look at it in the body and `fail`, without `requires`
+   --> tests/fail/an_actor_that_is_not_right.dream:101:12
+    |
+101 |     pub fn take(mut self, amount: u64)
+    |            ^^^^
+
+error[E0311]: no step makes `Unwritten` into `Booking` or `Older`, which are written now
+   --> tests/fail/an_actor_that_is_not_right.dream:115:8
+    |
+115 |     fn named(old: Told) -> Unwritten { Unwritten {} }
+    |        ^^^^^
+
+error[E0311]: `@actor` stands above an `impl` that holds the messages of the actor
+   --> tests/fail/an_actor_that_is_not_right.dream:119:8
+    |
+119 | struct Odd { total: u64 = 0 }
+    |        ^^^
+
+14 errors; `dream explain E0208` tells more

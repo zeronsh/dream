@@ -1,10 +1,5 @@
-stopped in the middle; confirmed: ann 15, bob 34
-ann has 15 after 15 bookings, 0 refused; the last ones: [{"Deposited":1},{"Deposited":1},{"Deposited":1}]
-bob has 34 after 34 bookings, 0 refused; the last ones: [{"Deposited":1},{"Deposited":1},{"Deposited":1}]
-ann: 11
-bob: 1000 is more than bob has
-ann: 11
-ann has 11 after 16 bookings, 0 refused; the last ones: [{"Deposited":1},{"Deposited":1},{"Withdrawn":4}]
-bob has 34 after 35 bookings, 1 refused; the last ones: [{"Deposited":1},{"Deposited":1},{"Refused":{"reason":"1000 is more than bob has"}}]
-1 pears, 0 after one is taken
-2 pears, 1 after one is taken
+ann 5, bob 7
+ann has only 5
+the next day: ann 5, bob true
+held for ann: true, for bob: false
+a minute later, for bob: true

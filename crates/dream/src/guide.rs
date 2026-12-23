@@ -175,7 +175,7 @@ over by then. `Io.within(limit, || ..)` gives `None` when the time is up. `par_m
     ]),
     topic!("durable", "files that survive a power failure, journals, tests in a made up world", "\
 A write reaches the disk with `Fs.sync(file)`; a new, renamed or removed name with `Fs.sync_folder(folder)`. `Fs.replace(path, bytes)` changes a small file whole or not at
-all and needs no sync after it; `Fs.write_synced(file, parts)` appends and syncs. Inside of tasks these pause only the task. `Journal` puts the records of all tasks that wait
+all and needs no sync after it; `Fs.write_synced(file, parts)` appends and syncs, with a position only what it wrote itself. Inside of tasks these pause only the task. `Journal` puts the records of all tasks that wait
 into one write and one sync. After a sync that failed nothing written since the last one can be trusted, also if the next sync succeeds: start again from what the disk has.
 A program that was only stopped leaves data that is not synced yet: sync what was read before relying on it.
 `sim.each_seed` runs a test many times; the seed decides which task runs next, time, delays and what the disk keeps. After a power failure each sector of 512 bytes holds any
@@ -185,6 +185,22 @@ failed again. Everything in such a test must come from the world: `world.tasks()
         ("if line.len < 9", "torn: a sector of the line was not written"),
         ("Fs.cut(file", "what was not whole goes away before anything is added"),
         ("journal.append(record(n)", "returns when it is on the disk"),
+    ]),
+    topic!("actors", "state that survives: many actors with a name, their events on the disk", "\
+An actor is a state with a name that changes only by events. `@actor` above an `impl` makes every `pub fn` a message: `bank.of(name).pay(5)?` wakes the actor, waits for its
+turn, runs the method and returns when its events are on the disk; `Account.host(folder, |bank| ..)` runs them all. `apply` is the one place where the state changes; a method
+calls `self.apply(event)` and looks at the state through `self`. State and events are `@derive(Pack)`. One message at a time for each actor, all others go on meanwhile, and all
+of them share one sync. A method that fails leaves nothing behind. After `Full`, `Closed` or `Deadlock` (actors ask
+each other in a circle) nothing happened; after `Disk` or `Cancelled` ask again how things stand. `one.unless_full()` fails with `Full` instead of waiting behind `most_waiting` others; `one.act(|mut turn| ..)` does several
+things in one turn. Actors sleep after `idle` without a message, only their number and their place on the disk stay in memory. `fn alarm(self) -> Option<Time>` says when `ring`
+runs, also after a restart; `ring` has to change that time. When an event or the state gets another type, keep the old one and write `@from(1) fn name(old: Old) -> New`; a
+missing step is an error of `host`, and nothing is lost. When the power fails before the answer, the change may
+have happened: give a message a number of its own if it must not happen twice.", [
+        ("fn apply(mut self", "the only place where the state changes, also when an actor wakes"),
+        ("fails No", "a method that fails leaves nothing behind"),
+        ("@from(1)", "events of version 1 are still on some disk"),
+        ("bank.of(from).take", "two actors, two turns: a power failure may come in between"),
+        ("Io.sleep(hours(2))", "the alarm rang meanwhile, though the program had stopped in between"),
     ]),
     Topic {
         name: "debugging",

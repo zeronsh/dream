@@ -118,6 +118,20 @@ fn sealed_types_show_what_they_hold() {
         }
     }
     let mut wrong = differences("type parameters in no field", &hidden, &listed("hidden_type"));
+    let mut lent = BTreeSet::new();
+    for (d, sig) in p.fns.iter() {
+        let Some((of, args)) = sig.params.first().filter(|_| sig.has_self).and_then(|s| s.ty.erase_views().as_adt()) else { continue };
+        let Some(a) = p.adts.get(&of).filter(|_| p.defs[of].sealed) else { continue };
+        for (i, g) in a.generics.params.iter().enumerate().filter(|(i, _)| args.get(*i).is_some_and(|x| matches!(x.kind(), TyKind::Param(..)) && sig.ret.any(&mut |t| matches!(t.kind(), TyKind::View(y) if y == *x)))) {
+            let holds = |t: Ty| t.any(&mut |x| matches!(x.kind(), TyKind::Param(k, _) if k as usize == i));
+            let passes = |t: Ty| t.as_adt().is_some_and(|(d, _)| p.lang.items.get(&dream_base::sym::PASSES_TYPE) == Some(&d));
+            let mut fields = a.variants.iter().flat_map(|v| &v.fields).filter(|f| holds(f.ty)).peekable();
+            if fields.peek().is_some() && fields.all(|f| passes(f.ty)) {
+                lent.insert(format!("{} lends {}", p.path(*d), g.name));
+            }
+        }
+    }
+    wrong += &differences("methods that lend what only passes through the type", &lent, &BTreeSet::new());
     let (mut addresses, mut open) = (BTreeSet::new(), BTreeSet::new());
     each_expr(&p, |_, b, e| {
         let Some((Intrinsic::IntToPtr, args)) = operands(&p, b, e) else { return };

@@ -67,6 +67,7 @@ pub const HERE: i32 = -100
 pub const HERE_AS_LENGTH: usize = 0xffff_ff9c
 pub const AT_ITS_PLACE: usize = 0xffff_ffff_ffff_ffff
 pub const ONLY_DATA: u32 = 1
+const SYNCED_AS_WELL: u32 = 2
 pub const A_FOLDER: u32 = 0x200
 pub const LONGEST: usize = 0x7fff_f000
 pub const WHOLE: i32 = 0x7fff_ffff
@@ -173,6 +174,11 @@ impl Ring {
         self.tail -% atomic_load(self.taken)
     }
     pub fn submit(mut self, request: Request, owner: usize) {
+        if request.then_sync && request.code == WRITE_PARTS && request.extra != AT_ITS_PLACE {
+            var both = request.again()
+            both.flags = SYNCED_AS_WELL
+            return self.add(both, owner, 0)
+        }
         if request.then_sync {
             while self.waiting_entries() + 1 > self.entry_mask { self.enter(0, 0) }
         }

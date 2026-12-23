@@ -1,0 +1,19 @@
+use std.actor.actor
+use std.pack.Pack
+
+@derive(Pack)
+struct Account { balance: u64 = 0 }
+
+@derive(Pack)
+struct Paid { amount: u64 }
+
+@actor
+impl Account {
+    fn apply(mut self, event: Paid) { self.balance += event.amount }
+    pub fn pay(mut self, amount: u64 = 1) -> u64 {
+        self.apply(Paid { amount })
+        self.balance
+    }
+}
+
+fn main() {}
