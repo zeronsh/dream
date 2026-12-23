@@ -196,11 +196,13 @@ impl Block {
     pub fn grow(mut self, size: usize)
         requires size >= self.size
     {
-        let more = Block.new(size)
-        int_to_ptr<u8>(more.at).copy_from(int_to_ptr<u8>(self.at), self.size)
+        if size == self.size { return }
+        let at = take_bytes(size)
+        int_to_ptr<u8>(at).copy_from(int_to_ptr<u8>(self.at), self.size)
+        mut_slice_from_raw(int_to_ptr<u8>(at + self.size), size - self.size).fill(0)
         self.free()
-        self.at = more.at
-        self.size = more.size
+        self.at = at
+        self.size = size
     }
     pub fn free(self) {
         if self.size > 0 { give_bytes(self.at, self.size) }
@@ -241,6 +243,7 @@ enum Stage {
 }
 
 const FRAMING_ROOM: usize = 96
+const BELIEVED: usize = 262144
 const CHUNK_HEAD: usize = 8
 const CHUNK_TAIL: usize = 7
 const NOTHING: Head = Head {}
@@ -975,7 +978,13 @@ fn gather(mut reply: Reply, mut body: Block) -> usize
     let limit = reply.settings.body_time
     let done = Io.within(limit, || {
         while !reply.body.ended() {
-            if body.size -| filled < 1024 { body.grow(max(body.size * 2, 8192)) }
+            let doubled = max(body.size * 2, 8192)
+            if reply.body.framing != Sized {
+                if body.size -| filled < 1024 { body.grow(doubled) }
+            } else if reply.body.left > (body.size -| filled) as u64 && body.size -| filled < 1024 {
+                let whole = filled as u64 +| reply.body.left
+                body.grow(max(body.size, min(whole, max(doubled, BELIEVED) as u64) as usize))
+            }
             filled += reply.read(mut body.after(filled))?
         }
     })?

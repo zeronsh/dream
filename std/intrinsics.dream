@@ -328,6 +328,12 @@ pub fn carryless_low_pairs(a: Simd<u64, 4>, b: Simd<u64, 4>) -> Simd<u64, 4>
 @intrinsic("carryless_high")
 pub fn carryless_high_pairs(a: Simd<u64, 4>, b: Simd<u64, 4>) -> Simd<u64, 4>
 
+@intrinsic("carryless_low")
+pub fn carryless_low_wide(a: Simd<u64, 8>, b: Simd<u64, 8>) -> Simd<u64, 8>
+
+@intrinsic("carryless_high")
+pub fn carryless_high_wide(a: Simd<u64, 8>, b: Simd<u64, 8>) -> Simd<u64, 8>
+
 @intrinsic("crc32c_word")
 pub fn crc32c_word(crc: u64, word: u64) -> u64
 
@@ -354,6 +360,12 @@ pub fn aes_round(state: Simd<u8, 16>, key: Simd<u8, 16>) -> Simd<u8, 16>
 
 @intrinsic("aes_last_round")
 pub fn aes_last_round(state: Simd<u8, 16>, key: Simd<u8, 16>) -> Simd<u8, 16>
+
+@intrinsic("aes_round")
+pub fn aes_round_wide(state: Simd<u8, 64>, key: Simd<u8, 64>) -> Simd<u8, 64>
+
+@intrinsic("aes_last_round")
+pub fn aes_last_round_wide(state: Simd<u8, 64>, key: Simd<u8, 64>) -> Simd<u8, 64>
 
 @intrinsic("aes_undo_round")
 pub fn aes_undo_round(state: Simd<u8, 16>, key: Simd<u8, 16>) -> Simd<u8, 16>

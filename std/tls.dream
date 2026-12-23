@@ -431,12 +431,11 @@ fn seal_into(flow: Flow, count: u64, kind: u8, bytes: [u8], mut out: [u8]) -> us
     ensures result == bytes.len + HEAD + TAIL
 {
     let whole = bytes.len + TAIL
-    out[HEAD..HEAD + bytes.len].copy_from(bytes)
     out[HEAD + bytes.len] = kind
     let head = [DATA, 3, 3, (whole >> 8) as u8, (whole & 255) as u8]
     out[..HEAD].copy_from(head)
     let nonce = flow.nonce(count)
-    let tag = flow.key.seal(nonce, head, mut out[HEAD..HEAD + bytes.len + 1])
+    let tag = flow.key.seal_from(nonce, head, bytes, mut out[HEAD..HEAD + bytes.len + 1])
     out[HEAD + bytes.len + 1..HEAD + whole].copy_from(tag)
     HEAD + whole
 }
@@ -444,15 +443,17 @@ fn seal_into(flow: Flow, count: u64, kind: u8, bytes: [u8], mut out: [u8]) -> us
 enum Next {
     More
     Record { kind: u8, from: usize, to: usize }
+    Given(usize)
 }
 
 fn next_record(at: usize) -> Next
     fails TlsError
 {
-    change(at, |mut s| read_record(mut s, mut incoming(at))?)?
+    var nothing = [0u8; 0]
+    change(at, |mut s| read_record(mut s, mut incoming(at), mut nothing)?)?
 }
 
-fn read_record(mut s: Session, mut bytes: [u8]) -> Next
+fn read_record(mut s: Session, mut bytes: [u8], mut into: [u8]) -> Next
     fails TlsError
 {
     assert bytes.len == IN_ROOM
@@ -484,15 +485,27 @@ fn read_record(mut s: Session, mut bytes: [u8]) -> Next
             let split = from + len - 16
             var tag = [0u8; 16]
             tag[..].copy_from(bytes[split..split + 16])
+            let size = split - from
+            let direct = size <= into.len
             match mut s.hears {
                 Some(mut flow) => {
                     let nonce = flow.nonce(flow.count)
                     flow.count += 1
-                    if !flow.key.open(nonce, head, mut bytes[from..split], tag) {
-                        fail RecordChanged
+                    let is_whole = if direct {
+                        flow.key.open_from(nonce, head, bytes[from..split], mut into[..size], tag)
+                    } else {
+                        flow.key.open(nonce, head, mut bytes[from..split], tag)
                     }
+                    if !is_whole { fail RecordChanged }
                 }
                 None => {}
+            }
+            if direct {
+                let len = trimmed(into[..size])
+                if len == 0 { fail RecordDamaged }
+                if len - 1 > PLAIN_MOST { fail RecordTooLong }
+                if into[len - 1] == DATA && s.stage == Open && s.skips == 0 { return Next.Given(len - 1) }
+                bytes[from..split].copy_from(into[..size])
             }
             var end = split
             while end > from && bytes[end - 1] == 0 { end -= 1 }
@@ -507,6 +520,18 @@ fn read_record(mut s: Session, mut bytes: [u8]) -> Next
         s.raw_end = left
     }
     More
+}
+
+fn trimmed(bytes: [u8]) -> usize
+    ensures result <= bytes.len
+{
+    var end = bytes.len
+    while end > 0 && bytes[end - 1] == 0
+        invariant end <= bytes.len
+    {
+        end -= 1
+    }
+    end
 }
 
 fn fill(at: usize)
@@ -958,6 +983,7 @@ impl Shaking {
                 }
             }
             match next_record(self.at)? {
+                Given(_) => fail Unreadable
                 More => fill(self.at)?
                 Record { kind, from, to } => {
                     let bytes = arrived(self.at)
@@ -1544,13 +1570,14 @@ impl Tls {
                 return n
             }
             if ask(at, |s| s.ended) { return 0 }
-            let next = next_record(at) catch {
+            let next = change(at, |mut s| read_record(mut s, mut incoming(at), mut into)?) catch {
                 e => {
                     self.give_up(at, e)
                     fail error_for(e)
                 }
             }
             match next {
+                Given(n) => if n > 0 { return min(n, into.len) }
                 More => fill(at)?
                 Record { kind, from, to } => {
                     self.take(at, kind, from, to) catch {
