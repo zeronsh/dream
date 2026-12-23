@@ -299,6 +299,25 @@ pub fn rfind_bytes(bytes: [u8], wanted: [u8]) -> Option<usize>
     None
 }
 
+@inline
+fn pass_quiet(bytes: [u8], from: usize, first: u8, final: u8, apart: usize) -> usize
+    requires from + apart < bytes.len
+    ensures from <= result && result + apart < bytes.len
+{
+    let (starts, ends): (Simd<u8, 64>, Simd<u8, 64>) = (Simd.splat(first), Simd.splat(final))
+    var i = from
+    while bytes.len - apart - i > 128
+        invariant from <= i && i + apart < bytes.len
+    {
+        let (here, there) = (bytes[i..i + 128], bytes[i + apart..i + apart + 128])
+        let near = Simd.load(here[..64]).lanes_eq(starts) & Simd.load(there[..64]).lanes_eq(ends)
+        let far = Simd.load(here[64..]).lanes_eq(starts) & Simd.load(there[64..]).lanes_eq(ends)
+        if (near | far).any() { break }
+        i += 128
+    }
+    i
+}
+
 pub fn find_bytes(bytes: [u8], wanted: [u8]) -> Option<usize>
     ensures result is Some(i) implies i + wanted.len <= bytes.len
 {
@@ -311,6 +330,8 @@ pub fn find_bytes(bytes: [u8], wanted: [u8]) -> Option<usize>
     var i = 0usize
     var wasted = 0usize
     while i + 31 <= last {
+        i = pass_quiet(bytes, i, wanted[0], wanted[wanted.len - 1], wanted.len - 1)
+        if i + 31 > last { break }
         let starts = simd_load<u8, 32>(p.add(i)).lanes_eq(first)
         let ends = simd_load<u8, 32>(p.add(i + wanted.len - 1)).lanes_eq(final)
         var hits = simd_mask(starts & ends)
@@ -726,12 +747,10 @@ fn long_u64(b: [u8], from: usize) -> Option<(u64, usize)>
 }
 
 pub fn fit_int<T: Int>(magnitude: u64, negative: bool) -> Option<T> {
-    if negative {
-        if magnitude > T.min_value().magnitude() { return None }
-        return Some(T.wrap_from(0 -% magnitude))
-    }
-    if magnitude > T.max_value().magnitude() { return None }
-    Some(T.wrap_from(magnitude))
+    let limit = if negative { T.min_value().magnitude() } else { T.max_value().magnitude() }
+    if magnitude > limit { return None }
+    let sign = 0 -% negative as u64
+    Some(T.wrap_from((magnitude ^ sign) -% sign))
 }
 
 pub fn parse_radix<T: Int>(text: [u8], radix: u32) -> Option<T> {
