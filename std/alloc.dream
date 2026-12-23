@@ -464,6 +464,8 @@ fn take_chunk(bytes: usize, used: usize, wide: bool) -> (usize, usize) {
     if can_rest(bytes) {
         let chunk = wake_rest(bytes)
         if chunk != 0 { return (chunk, bytes) }
+    } else {
+        end_rest()
     }
     let last = used % LARGE_PAGE
     let plain = bytes <= LARGEST_KEPT && last > SMALL_PAGE && last < MOSTLY_USED
@@ -499,6 +501,15 @@ fn wake_rest(bytes: usize) -> usize {
     let place = if had == bytes { chunk } else { remap_memory(chunk, had, bytes) }
     int_to_ptr<usize>(place).add(USED_MARK).store(1)
     place
+}
+
+fn end_rest() {
+    let table = thread_ptr().add(CACHE_WORD).load()
+    if table == 0 { return }
+    let rest = int_to_ptr<usize>(table).add(REST_SLOT)
+    if rest.load() == 0 { return }
+    unmap_memory(rest.load(), rest.add(1).load())
+    rest.store(0)
 }
 
 @cold
@@ -1235,6 +1246,23 @@ fn exercise_large_zeroed()
         ptr_set(p, 0x77, size + 100)
         Alloc.free(p, size + 100, 8)
     }
+}
+
+test "a large block rests until memory of another size comes from the system" {
+    empty_cache()
+    for _ in 0..3 {
+        provide Alloc = Arena(1.kib)
+        Alloc.alloc(8, 8)
+        Alloc.alloc(20.mib, 8).store(1)
+    }
+    if on_windows() { return }
+    expect at_rest().0 != 0
+    let small = take_bytes(FIRST_CHUNK)
+    expect at_rest().0 != 0
+    let other = take_bytes(FIRST_CHUNK)
+    expect at_rest().0 == 0
+    give_bytes(small, FIRST_CHUNK)
+    give_bytes(other, FIRST_CHUNK)
 }
 
 test "a large block that rested is zero when zeros are asked for" {
