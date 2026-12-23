@@ -1,0 +1,34 @@
+struct Lists {
+    owner: Vec<usize>
+    first: Vec<usize>
+    next: Vec<usize>
+
+    invariant next.len == owner.len && first.len == 8 * owner.len && 1 <= owner.len && owner.len <= 0x0100_0000
+    invariant forall b in 1..owner.len: owner[b] < 8 * b && first[owner[b]] != 0 && first[owner[b]] <= b
+    invariant forall s in 0..first.len: first[s] < owner.len && (first[s] != 0 implies owner[first[s]] == s)
+    invariant forall b in 0..owner.len: next[b] < owner.len && (next[b] != 0 implies b < next[b] && owner[next[b]] == owner[b])
+}
+
+fn first_of_the_owner(l: Lists, b: usize) -> usize
+    requires 1 <= b && b < l.owner.len
+    ensures result <= b && l.owner[result] == l.owner[b] && l.first[l.owner[result]] == result
+{
+    l.first[l.owner[b]]
+}
+
+fn two_further(l: Lists, b: usize) -> usize
+    requires 1 <= b && b < l.owner.len
+    ensures result == 0 || b < result && l.owner[result] == l.owner[b]
+{
+    let c = l.next[b]
+    if c == 0 { 0 } else { l.next[c] }
+}
+
+fn not_the_next(l: Lists, b: usize) -> usize
+    requires 1 <= b && b < l.owner.len
+    ensures result == 0 || result == b + 1
+{
+    l.next[b]
+}
+
+fn main() {}

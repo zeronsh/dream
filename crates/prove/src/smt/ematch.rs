@@ -100,7 +100,7 @@ pub fn triggers(ar: &Arena, f: T) -> Vec<Vec<T>> {
 
 fn grows(ar: &Arena, pat: T, t: T, base: u32) -> bool {
     if ar.op(pat) == Op::BVar {
-        return !matches!(ar.op(t), Op::BVar | Op::Lin) && has_vars(ar, t, base);
+        return matches!(ar.op(t), Op::Sel | Op::App | Op::Fld | Op::Idx) && has_vars(ar, t, base);
     }
     ar.op(pat) != Op::Lin && ar.args(pat).iter().zip(ar.args(t)).any(|(p, a)| grows(ar, *p, *a, base))
 }
