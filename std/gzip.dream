@@ -5,18 +5,22 @@ use std.checksum.crc32_more
 use std.fmt.{Display, Fmt}
 use std.option.Option
 use std.os.{File, IoError}
+use std.mem.swap
 use std.vec.Vec
 
 const WINDOW: usize = 32768
 const ROOM: usize = 131072
 const SLACK: usize = 320
+const TURN: usize = 32
+const USUAL_RATIO: usize = 32
 const LITERAL_BITS: u32 = 11
 const DISTANCE_BITS: u32 = 8
 const LITERAL_SLOTS: usize = 4096
 const DISTANCE_SLOTS: usize = 1024
 
-const LITERAL: u32 = 0x80
-const PAIR: u32 = 0x40
+const LITERAL: u32 = 0x1000
+const ONE: u32 = 0x100
+const PAIR: u32 = 0x200
 const SPECIAL: u32 = 0x2000
 const LONGER: u32 = 0x4000
 const END: u32 = 0x8000
@@ -131,91 +135,136 @@ fn shape_of(symbol: usize, far: bool) -> u32 {
         if symbol >= 30 { return SPECIAL }
         return (DISTANCE_BASE[symbol] as u32) << 16 | DISTANCE_EXTRA[symbol] as u32
     }
-    if symbol < 256 { return (symbol as u32) << 16 | LITERAL }
+    if symbol < 256 { return (symbol as u32) << 16 | LITERAL | ONE }
     if symbol == 256 { return SPECIAL | END }
     if symbol >= 286 { return SPECIAL }
     (LENGTH_BASE[symbol - 257] as u32) << 16 | LENGTH_EXTRA[symbol - 257] as u32
 }
 
-fn build(lengths: [u8], mut table: [u32], first: u32, kind: u32)
+fn shapes() -> [u32; 352] {
+    var all = [0u32; 352]
+    for i in 0..288usize { all[i] = shape_of(i, false) }
+    for i in 0..32usize { all[288 + i] = shape_of(i, true) }
+    for i in 0..32usize { all[320 + i] = (i as u32) << 16 }
+    all
+}
+
+const SHAPES: [u32; 352] = comptime shapes()
+const LITERALS: usize = 0
+const DISTANCES: usize = 288
+const LENGTHS: usize = 320
+
+@inline
+fn entry_of(shape: u32, len: u32) -> u32 {
+    shape +% len +% if shape & LITERAL != 0 { 0 } else { len << 8 & 0xf00 }
+}
+
+@inline
+fn next_code(code: u32, len: u32) -> u32 {
+    let free = code ^ (1u32 << (len & 31)) -% 1
+    let bit = 0x8000_0000u32 >> (free.leading_zeros() & 31)
+    code & bit -% 1 | bit
+}
+
+fn build(lengths: [u8], mut table: [u32], first: u32, kind: usize)
     fails GzipError
+    requires lengths.len <= 288 && first >= 1 && first <= 11 && table.len >= 1 << first
 {
-    var counts = [0u32; 16]
-    for len in lengths { counts[(len & 15) as usize] += 1 }
-    let used = lengths.len as u32 - counts[0]
-    counts[0] = 0
-    var next = [0u32; 16]
+    var counts = [0u16; 16]
+    for len in lengths { counts[(len & 15) as usize] +%= 1 }
+    var next = [0u16; 16]
     var left = 1i32
     for len in 1..16usize {
         left = left * 2 - counts[len] as i32
         if left < 0 { fail BadCode }
-        next[len] = (next[len - 1] + counts[len - 1]) << 1
+        next[len] = next[len - 1] +% counts[len - 1]
     }
-    if left > 0 && (kind != 1 || used > 1) { fail BadCode }
-    let size = 1usize << (first & 15)
-    table[..size].fill(SPECIAL)
-    var longest = [0u8; 2048]
-    if lengths.iter().any(|len| len as u32 > first) {
-        var place = next
-        for len in lengths {
-            if len == 0 { continue }
-            let slot = (len & 15) as usize
-            let code = place[slot].reverse_bits() >> ((32 - len as u32) & 31)
-            place[slot] += 1
-            if len as u32 > first {
-                let root = code as usize & (size - 1) & 2047
-                longest[root] = max(longest[root], len)
+    let size = 1usize << first
+    if left > 0 {
+        let used = lengths.len as u32 - counts[0] as u32
+        if kind == LENGTHS || used > 1 || used != counts[1] as u32 { fail BadCode }
+        table[..size].fill(SPECIAL)
+        if lengths.find(1) is Some(symbol) {
+            let entry = entry_of(SHAPES[(kind + symbol) % 352], 1)
+            for i in 0..size / 2 { table[2 * i] = entry }
+        }
+        return
+    }
+    var sorted = [0u16; 288]
+    for (symbol, len) in lengths.iter().enumerate() {
+        let slot = (len & 15) as usize
+        sorted[next[slot] as usize % 288] = symbol as u16
+        next[slot] +%= 1
+    }
+    var place = counts[0] as usize
+    var code = 0u32
+    var filled = 1usize
+    var codes = [0u32; 256]
+    var singles = 0usize
+    for len in 1..first + 1 {
+        if filled <= size - filled {
+            table.copy_within(0, filled, filled)
+            filled *= 2
+        }
+        for _ in 0..counts[(len & 15) as usize] {
+            let shape = SHAPES[(kind + sorted[place % 288] as usize) % 352]
+            let entry = entry_of(shape, len)
+            table[code as usize & (size - 1)] = entry
+            if entry & LITERAL != 0 && singles < 256 {
+                codes[singles] = code << 16 | entry >> 16 << 8 & 0xff00 | len
+                singles += 1
             }
+            place += 1
+            code = next_code(code, len)
         }
     }
     var free = size
-    for (symbol, len) in lengths.iter().enumerate() {
-        if len == 0 { continue }
-        let slot = (len & 15) as usize
-        let code = (next[slot].reverse_bits() >> ((32 - len as u32) & 31)) as usize
-        next[slot] += 1
-        let shape = if kind == 2 { (symbol as u32) << 16 } else { shape_of(symbol, kind == 1) }
-        let bits = if shape & (LITERAL | SPECIAL) != 0 {
-            len as u32
-        } else {
-            (shape & 31) + len as u32
-        }
-        let entry = shape & ~31 | bits | if shape & LITERAL != 0 { 0 } else { (len as u32) << 8 }
-        if len as u32 <= first {
-            var at = code
-            while at < size {
-                table[at] = entry
-                at += 1usize << slot
+    var root = u32.MAX
+    var start = 0usize
+    for len in first + 1..16 {
+        var rest = counts[(len & 15) as usize] as u32
+        while rest > 0 {
+            if code & (size as u32 - 1) != root {
+                root = code & (size as u32 - 1)
+                var extra = len - first
+                var used = rest
+                while extra < 15 - first && used < 1u32 << extra {
+                    extra += 1
+                    used = used * 2 +% counts[(first + extra) as usize & 15] as u32
+                }
+                start = free
+                free += 1usize << extra
+                if free > table.len { fail BadCode }
+                table[root as usize] = (start as u32) << 16 | extra << 8 | SPECIAL | LONGER
             }
-            continue
-        }
-        let root = code & (size - 1)
-        let extra = longest[root & 2047] as u32 - min(first, longest[root & 2047] as u32)
-        if table[root] & LONGER == 0 {
-            table[root] = (free as u32) << 16 | extra << 8 | SPECIAL | LONGER
-            if free + (1usize << (extra & 15)) > table.len { fail BadCode }
-            table[free..free + (1usize << (extra & 15))].fill(SPECIAL)
-            free += 1usize << (extra & 15)
-        }
-        var at = code >> (first & 15)
-        let base = (table[root] >> 16) as usize
-        while at < 1usize << (extra & 15) {
-            table[base + at] = entry
-            at += 1usize << ((slot as u32 - min(first, slot as u32)) & 15)
+            let entry = entry_of(SHAPES[(kind + sorted[place % 288] as usize) % 352], len)
+            var at = start + (code >> first) as usize
+            while at < free {
+                table[at] = entry
+                at += 1usize << (len - first)
+            }
+            place += 1
+            rest -= 1
+            code = next_code(code, len)
         }
     }
-    if kind == 0 {
-        for i in (0..size).rev() {
-            let one = table[i]
-            if one & LITERAL == 0 { continue }
-            let spent = one & 15
-            let two = table[i >> spent]
-            if two & LITERAL != 0 && two & PAIR == 0 && spent + (two & 15) <= first {
-                table[i] = one & 0x00ff_0000 |
-                    (two & 0x00ff_0000) << 8 |
-                    LITERAL |
-                    PAIR |
-                    (spent + (two & 15))
+    if kind == LITERALS { pair(codes[..singles], mut table[..size], first) }
+}
+
+fn pair(codes: [u32], mut table: [u32], first: u32)
+    requires first <= 11
+{
+    for one in codes {
+        let spent = one & 15
+        if spent + 1 > first { return }
+        for two in codes {
+            let both = spent + (two & 15)
+            if both > first { break }
+            let entry = one << 8 & 0xff_0000 | two << 16 & 0xff00_0000 | LITERAL | PAIR | both
+            var at = (one >> 16 | two >> 16 << spent) as usize
+            while at < table.len {
+                table[at] = entry
+                at += 1usize << both
             }
         }
     }
@@ -253,10 +302,11 @@ struct Inflater {
     left: usize = 0
     checksum: u32 = 0
     size: u32 = 0
-    literals: Vec<u32> = []
-    distances: Vec<u32> = []
+    tables: Vec<u32> = []
     trouble: Option<GzipError> = None
     given: usize = 0
+    base: usize = 0
+    limit: usize = WINDOW + ROOM
 }
 
 const MAGIC: [u8; 3] = [0x1f, 0x8b, 8]
@@ -332,14 +382,133 @@ impl GunzipStream {
     }
 }
 
+@noinline
+fn swiftly(mut out: [u8], mut end: usize, data: [u8], mut bits: Bits, tables: [u32])
+    fails GzipError
+    requires out.len == WINDOW + ROOM + SLACK
+    requires tables.len == LITERAL_SLOTS + DISTANCE_SLOTS
+{
+    var (held, count, at, to) = (bits.held, bits.count, bits.at, end)
+    let limit = WINDOW + ROOM
+    if data.len < TURN || at > data.len - TURN || to >= limit { return }
+    held |= data.read<u64>(at) << (count & 63)
+    at += 7 - (count >> 3 & 7) as usize
+    count |= 56
+    var entry = tables[(held & 2047) as usize]
+    while at <= data.len - TURN && to < limit {
+        if entry & LITERAL != 0 {
+            out.write<u16>(to, (entry >> 16) as u16)
+            to += (entry >> 8 & 3) as usize
+            held >>= entry & 63
+            count -%= entry
+            entry = tables[(held & 2047) as usize]
+            if entry & LITERAL != 0 {
+                out.write<u16>(to, (entry >> 16) as u16)
+                to += (entry >> 8 & 3) as usize
+                held >>= entry & 63
+                count -%= entry
+                entry = tables[(held & 2047) as usize]
+                if entry & LITERAL != 0 {
+                    out.write<u16>(to, (entry >> 16) as u16)
+                    to += (entry >> 8 & 3) as usize
+                    held >>= entry & 63
+                    count -%= entry
+                    held |= data.read<u64>(at) << (count & 63)
+                    at += 7 - (count >> 3 & 7) as usize
+                    count |= 56
+                    entry = tables[(held & 2047) as usize]
+                    continue
+                }
+            }
+        }
+        if entry & SPECIAL != 0 {
+            if entry & LONGER != 0 {
+                let more = held >> 11 & low_bits(entry >> 8 & 15)
+                entry = tables[((entry >> 16) as usize + more as usize) & (LITERAL_SLOTS - 1)]
+                if entry & LITERAL != 0 {
+                    out.write<u16>(to, (entry >> 16) as u16)
+                    to += 1
+                    held >>= entry & 63
+                    count -%= entry
+                    held |= data.read<u64>(at) << (count & 63)
+                    at += 7 - (count >> 3 & 7) as usize
+                    count |= 56
+                    entry = tables[(held & 2047) as usize]
+                    continue
+                }
+            }
+            if entry & SPECIAL != 0 { break }
+        }
+        let len = (entry >> 16) as usize + ((held & low_bits(entry)) >> (entry >> 8 & 63)) as usize
+        held >>= entry & 63
+        count -%= entry
+        if count & 63 < 28 {
+            held |= data.read<u64>(at) << (count & 63)
+            at += 7 - (count >> 3 & 7) as usize
+            count |= 56
+        }
+        var place = tables[LITERAL_SLOTS + (held & 255) as usize]
+        if place & (LONGER | SPECIAL) != 0 {
+            if place & LONGER != 0 {
+                let more = held >> 8 & low_bits(place >> 8 & 15)
+                place = tables[LITERAL_SLOTS +
+                    (((place >> 16) as usize + more as usize) & (DISTANCE_SLOTS - 1))]
+            }
+            if place & SPECIAL != 0 {
+                end = to
+                fail BadCode
+            }
+        }
+        let distance =
+            (place >> 16) as usize + ((held & low_bits(place)) >> (place >> 8 & 63)) as usize
+        held >>= place & 63
+        count -%= place
+        held |= data.read<u64>(at) << (count & 63)
+        at += 7 - (count >> 3 & 7) as usize
+        count |= 56
+        entry = tables[(held & 2047) as usize]
+        if distance -% 1 >= to {
+            end = to
+            fail BadDistance
+        }
+        copy_back(mut out, to, distance, min(len, 258))
+        to += min(len, 258)
+    }
+    bits = Bits { at, held: held & low_bits(count), count: count & 63 }
+    end = to
+}
+
 impl Inflater {
+    fn whole(mut self, data: [u8])
+        needs Alloc
+        fails GzipError
+    {
+        let start = self.to
+        if data.len >= 18 {
+            let said = data.read<u32>(data.len - 4) as usize
+            self.out.reserve(
+                min(said / USUAL_RATIO, data.len) * USUAL_RATIO + WINDOW + ROOM + SLACK
+            )
+        }
+        loop {
+            self.out.truncate(self.to)
+            self.out.reserve(WINDOW + ROOM + SLACK)
+            self.out.set_len(self.out.capacity())
+            self.from = self.to
+            self.base = max(start, self.to -| WINDOW)
+            self.limit = self.base + WINDOW + ROOM
+            self.run(data, true)?
+            self.sum()
+            if self.to == self.from { return }
+        }
+    }
+
     fn new() -> Inflater
         needs Alloc
     {
         Inflater {
             out: [0; WINDOW + ROOM + SLACK]
-            literals: [0; LITERAL_SLOTS]
-            distances: [0; DISTANCE_SLOTS]
+            tables: [0; LITERAL_SLOTS + DISTANCE_SLOTS]
         }
     }
 
@@ -378,7 +547,7 @@ impl Inflater {
         fails GzipError
     {
         if self.trouble is Some(e) { fail e }
-        while !(self.part is Done) && self.to < WINDOW + ROOM {
+        while !(self.part is Done) && self.to < self.limit {
             let (bits, part) = (self.bits, self.part)
             let done = self.step(data, ended) catch {
                 Truncated if !ended => {
@@ -412,7 +581,7 @@ impl Inflater {
             Block => self.block(data)?
             Stored => {
                 let have = data.len - min(self.bits.at, data.len)
-                var n = min(self.left, WINDOW + ROOM - self.to)
+                var n = min(self.left, self.limit - self.to)
                 if have < n {
                     if have == 0 || ended { fail Truncated }
                     n = have
@@ -496,8 +665,13 @@ impl Inflater {
                 self.part = Stored
             }
             1 => {
-                build(FIXED_LENGTHS, mut self.literals, LITERAL_BITS, 0)?
-                build([5; 32], mut self.distances, DISTANCE_BITS, 1)?
+                build(FIXED_LENGTHS, mut self.tables[..LITERAL_SLOTS], LITERAL_BITS, LITERALS)?
+                build(
+                    [5; 32],
+                    mut self.tables[LITERAL_SLOTS..LITERAL_SLOTS + DISTANCE_SLOTS],
+                    DISTANCE_BITS,
+                    DISTANCES
+                )?
                 self.part = Coded
             }
             2 => {
@@ -517,7 +691,7 @@ impl Inflater {
         var lengths = [0u8; 19]
         for i in 0..count { lengths[CODE_ORDER[i] as usize] = self.bits.take(data, 3)? as u8 }
         var table = [0u32; 128]
-        build(lengths, mut table, 7, 2)?
+        build(lengths, mut table, 7, LENGTHS)?
         var all = [0u8; 336]
         var i = 0usize
         let total = near + far
@@ -545,8 +719,13 @@ impl Inflater {
             }
         }
         if near > 286 || all[256] == 0 { fail BadCode }
-        build(all[..near], mut self.literals, LITERAL_BITS, 0)?
-        build(all[near..total], mut self.distances, DISTANCE_BITS, 1)?
+        build(all[..near], mut self.tables[..LITERAL_SLOTS], LITERAL_BITS, LITERALS)?
+        build(
+            all[near..total],
+            mut self.tables[LITERAL_SLOTS..LITERAL_SLOTS + DISTANCE_SLOTS],
+            DISTANCE_BITS,
+            DISTANCES
+        )?
     }
 
     fn stop(mut self, bits: Bits, to: usize, error: GzipError) -> GzipError {
@@ -558,29 +737,40 @@ impl Inflater {
     fn coded(mut self, data: [u8], safe: usize) -> bool
         fails GzipError
     {
+        var end = self.to - self.base
+        let ended = try swiftly(
+            mut self.out[self.base..][..WINDOW + ROOM + SLACK],
+            mut end,
+            data,
+            mut self.bits,
+            self.tables[..LITERAL_SLOTS + DISTANCE_SLOTS]
+        )
+        self.to = self.base + end
+        ended?
         var bits = self.bits
         var to = self.to
-        let literals = self.literals[..LITERAL_SLOTS]
-        let distances = self.distances[..DISTANCE_SLOTS]
-        let limit = WINDOW + ROOM
+        let literals = self.tables[..LITERAL_SLOTS]
+        let distances = self.tables[LITERAL_SLOTS..LITERAL_SLOTS + DISTANCE_SLOTS]
+        let base = self.base
+        let limit = self.limit
         while to < limit && bits.at <= safe {
             bits.refill(data)
             var entry = literals[(bits.held & 2047) as usize]
             if entry & LITERAL != 0 && bits.count >= 44 {
                 self.out[..].write<u16>(to, (entry >> 16) as u16)
-                to += 1 + (entry >> 6 & 1) as usize
+                to += (entry >> 8 & 3) as usize
                 bits.held >>= entry & 15
                 bits.count -= entry & 15
                 entry = literals[(bits.held & 2047) as usize]
                 if entry & LITERAL != 0 {
                     self.out[..].write<u16>(to, (entry >> 16) as u16)
-                    to += 1 + (entry >> 6 & 1) as usize
+                    to += (entry >> 8 & 3) as usize
                     bits.held >>= entry & 15
                     bits.count -= entry & 15
                     entry = literals[(bits.held & 2047) as usize]
                     if entry & LITERAL != 0 {
                         self.out[..].write<u16>(to, (entry >> 16) as u16)
-                        to += 1 + (entry >> 6 & 1) as usize
+                        to += (entry >> 8 & 3) as usize
                         bits.held >>= entry & 15
                         bits.count -= entry & 15
                         continue
@@ -608,7 +798,7 @@ impl Inflater {
                 if entry & 31 > bits.count { fail self.stop(bits, to, Truncated) }
                 bits.drop(entry & 31)?
                 self.out[..].write<u16>(to, (entry >> 16) as u16)
-                to += 1 + (entry >> 6 & 1) as usize
+                to += (entry >> 8 & 3) as usize
                 continue
             }
             let len = (entry >> 16) as usize +
@@ -627,7 +817,7 @@ impl Inflater {
                 ((bits.held & low_bits(place & 31)) >> (place >> 8 & 15)) as usize
             if place & 31 > bits.count { fail self.stop(bits, to, Truncated) }
             bits.drop(place & 31)?
-            if distance > to || distance == 0 { fail self.stop(bits, to, BadDistance) }
+            if distance -% 1 >= to -| base { fail self.stop(bits, to, BadDistance) }
             copy_back(mut self.out, to, distance, min(len, 258))
             to += min(len, 258)
         }
@@ -641,13 +831,27 @@ pub fn gunzip(data: [u8]) -> Vec<u8>
     needs Alloc
     fails GzipError
 {
-    var from = Gunzip.new(data)
     var out: Vec<u8> = []
-    loop {
-        let part = from.next()?
-        if part.len == 0 { return out }
-        out.extend(part)
+    gunzip_into(data, mut out)?
+    out
+}
+
+pub fn gunzip_into(data: [u8], mut into: Vec<u8>)
+    needs Alloc
+    fails GzipError
+{
+    let start = into.len
+    var core = Inflater {
+        tables: [0; LITERAL_SLOTS + DISTANCE_SLOTS],
+        base: start,
+        to: start,
+        summed: start
     }
+    swap(mut core.out, mut into)
+    let done = try core.whole(data)
+    core.out.truncate(if done is Ok(_) { core.to } else { start })
+    swap(mut core.out, mut into)
+    done?
 }
 
 fn sample() -> Vec<u8>
@@ -689,6 +893,20 @@ test "gzip data of every kind of block" {
         whole.extend(piece[..n])
     }
     expect whole == sample()
+}
+
+test "gzip data is appended" {
+    let packed = of_text("H4sIAAAAAAACA8tIzcnJV8hAkACAiPnlEQAAAA==")
+    var out: Vec<u8> = []
+    out.extend(b"hello ")
+    gunzip_into(packed, mut out)?
+    gunzip_into(packed, mut out)?
+    expect out == b"hello hello hello hellohello hello hello"
+    expect (try gunzip_into(packed[..packed.len - 1], mut out)) is Err(Truncated) && out.len == 40
+    var far = of_text("H4sIAAAAAAAAA0tMAhIAAAAAAAUAAAA=")
+    expect (try gunzip_into(far, mut out)) is Err(BadDistance) && out.len == 40
+    far.extend([0u8; 40])
+    expect (try gunzip_into(far, mut out)) is Err(BadDistance) && out.len == 40
 }
 
 test "damaged gzip data is an error" {

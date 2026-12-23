@@ -974,6 +974,13 @@ const P5: u64 = 0x27d4eb2f165667c5
 @inline
 fn mixed(lane: u64, word: u64) -> u64 { (lane +% word *% P2).rotate_left(31) *% P1 }
 
+pub fn unzstd_into(data: [u8], mut into: Vec<u8>)
+    needs Alloc
+    fails ZstdError
+{
+    into.extend(unzstd(data)?)
+}
+
 pub fn unzstd(data: [u8]) -> Vec<u8>
     needs Alloc
     fails ZstdError

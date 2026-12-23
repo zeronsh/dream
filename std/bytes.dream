@@ -207,6 +207,14 @@ comptime fn repeated() -> [[u8; 16]; 16] {
 
 const REPEATED: [[u8; 16]; 16] = comptime repeated()
 
+comptime fn steps_of_sixteen() -> [u8; 16] {
+    var steps = [0u8; 16]
+    for distance in 1..16usize { steps[distance] = ((15 + distance) / distance * distance) as u8 }
+    steps
+}
+
+const STEPS_OF_SIXTEEN: [u8; 16] = comptime steps_of_sixteen()
+
 @inline
 @checked
 pub fn copy_back(mut out: [u8], to: usize, distance: usize, len: usize)
@@ -223,7 +231,7 @@ pub fn copy_back(mut out: [u8], to: usize, distance: usize, len: usize)
         let turned: Simd<u8, 16> = Simd.load(REPEATED[distance & 15])
         simd_store<u8, 16>(target, simd_shuffle_bytes(simd_load<u8, 16>(source), turned))
         if len <= 16 { return }
-        source = slice_ptr(out).add(to +% 16 -% distance *% ((15 +% distance) / distance))
+        source = slice_ptr(out).add(to +% 16 -% STEPS_OF_SIXTEEN[distance & 15] as usize)
         var k = 0usize
         while k +% 16 < len {
             simd_store<u8, 16>(target.add(16 +% k), simd_load<u8, 16>(source.add(k)))
