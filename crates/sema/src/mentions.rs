@@ -95,6 +95,13 @@ impl Mentions {
             by[head].fill(By::new(at, true));
             open.push(at);
         }
+        let made: Vec<(ItemId, u32)> = self.nodes[first as usize..].iter().zip(first..).filter(|(n, _)| n.outer == u32::MAX && a.items[n.item].tokens.start as usize >= a.written).map(|(n, at)| (n.item, at)).collect();
+        for group in (first..self.nodes.len() as u32).filter(|_| !made.is_empty()) {
+            let (ItemKind::Impl { items, .. } | ItemKind::Trait { items, .. } | ItemKind::Service { items, .. }) = a.items[self.nodes[group as usize].item].kind else { continue };
+            for (_, member) in made.iter().filter(|(item, _)| a.item_lists[items].contains(item)) {
+                self.nodes[*member as usize].outer = group;
+            }
+        }
         self.hiding.extend((first..self.nodes.len() as u32).filter(|n| self.nodes[*n as usize].hides));
         self.all.extend(a.tokens.iter().zip(by).filter(|(t, _)| t.kind == TokenKind::Ident).map(|(t, by)| Mention { name: plain(t.sym()), by }));
     }

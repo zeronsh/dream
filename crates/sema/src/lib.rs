@@ -170,7 +170,9 @@ impl Known {
             let item = &asts[r.ast].items[r.item];
             s.src[r.def].ast = r.ast as u32;
             s.src[r.def].item = r.item;
-            s.p.defs[r.def].span = if item.name.span.is_none() { item.span } else { item.name.span };
+            if s.src[r.def].thunk.is_none() {
+                s.p.defs[r.def].span = if item.name.span.is_none() { item.span } else { item.name.span };
+            }
         }
         let again = |s: &mut State| {
             for (d, src, span) in &before {
@@ -252,7 +254,10 @@ fn find_main_again(cx: &mut Cx, asts: &[Ast], first_file: usize, before: Option<
     let Some(a) = asts.get(first_file) else { return };
     let module = cx.modules[&dream_base::Symbol::intern(&if a.file.0.is_none() { "main".to_string() } else { cx.sm.file(a.file.0).module.clone() })];
     let named = cx.scopes[cx.module_scope[&module]].names.get(&sym::MAIN).map(|n| n.val).filter(|d| d.is_some());
-    let Some(d) = named.filter(|d| cx.p.defs[*d].kind == DefKind::Fn && cx.p.defs[*d].parent == module) else { return };
+    let is_function = |d: &DefId| cx.p.defs[*d].kind == DefKind::Fn && cx.p.defs[*d].parent == module;
+    let is_in_root = |d: &DefId| cx.ast(*d).file == a.file;
+    let another = || cx.p.defs.iter_enumerated().filter(|(_, x)| x.name == sym::MAIN).map(|(d, _)| d).filter(|d| is_function(d) && is_in_root(d)).min_by_key(|d| cx.p.defs[*d].span.lo);
+    let Some(d) = named.filter(is_function).and_then(|d| if is_in_root(&d) { Some(d) } else { another() }) else { return };
     cx.p.main = Some(d);
     if before != Some(d) {
         judge_main(cx, d, diags);

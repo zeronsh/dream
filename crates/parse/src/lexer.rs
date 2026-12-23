@@ -126,8 +126,8 @@ pub fn lex(src: &str, base: u32) -> Lexed {
     l.push(Eof, src.len(), sym::EMPTY);
     let (damaged, strays, resumes) = if let Some(at) = l.endless {
         let n = l.out.len();
-        token::link_and_count(&mut l.out, 0..n);
-        (Span::new(at, u32::MAX), 0, None)
+        let (_, strays) = token::link_and_count(&mut l.out, 0..n);
+        (Span::new(at, u32::MAX), l.count_hidden(strays), None)
     } else if l.unbalanced || !l.open.is_empty() {
         l.explain_brackets()
     } else {
@@ -193,6 +193,14 @@ impl Lexer<'_> {
         }
         self.diags.push(d);
         (Span::new(t.lo, end), strays, resumes)
+    }
+    #[cold]
+    fn count_hidden(&self, strays: u32) -> u32 {
+        let out = &self.out;
+        let open: Vec<usize> = (0..out.len()).filter(|i| out[*i].kind.is_open() && out[*i].val == out.len() as u32).collect();
+        let starts_a_line = |i: &usize| (0..=*i).rev().find(|j| out[*j].nl).is_some_and(|j| self.column(out[j]) == 0);
+        let are_around = strays as usize == open.len() && (open.is_empty() || open.iter().rposition(starts_a_line) == Some(0));
+        if are_around { 0 } else { strays + 1 }
     }
     fn column(&self, t: Token) -> usize {
         let at = (t.lo - self.base) as usize;

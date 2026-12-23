@@ -1,0 +1,9 @@
+fn drain(n: i64) -> Iter<i64>
+    needs Out, Alloc
+{
+    for x in Both(n) { Out.print("<{x}>"); yield x }
+}
+fn Both(n: i64) -> Iter<i64>
+{
+    Both(n + 1).map(|x| x + 1)
+}

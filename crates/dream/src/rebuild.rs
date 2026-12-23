@@ -259,7 +259,7 @@ fn speaks_c(state: &State, texts: &Changed, shape: &Shape, first_piece: usize) -
     let Loaded { asts, sources, .. } = &*state.loaded;
     let is_of_c = |ast: usize, item: ItemId| match &asts[ast].items[item].kind {
         ItemKind::Foreign { .. } => true,
-        ItemKind::Use(tree) => matches!(asts[ast].idents[tree.path], [a, b, ..] if a.sym.as_str() == "std" && b.sym.as_str() == "c"),
+        ItemKind::Use(tree) => dream_parse::is_of_c(&asts[ast].idents[tree.path]),
         _ => false,
     };
     asts.iter().enumerate().skip(state.first_file).filter(|a| a.1.speaks_c).any(|(i, a)| {
@@ -374,27 +374,6 @@ fn take_files(state: &mut State, taken: &mut Taken, listed: Listed, first_piece:
     Some(count)
 }
 
-fn still_speak_c(asts: &mut [Ast], old: &SourceMap, first_file: usize, taken: &Taken) {
-    for (i, file) in old.files.iter().enumerate().skip(first_file).filter(|(i, _)| asts[*i].speaks_c).collect::<Vec<_>>() {
-        let end = file.base + file.text.len() as u32;
-        let went = |r: &Span| file.base <= r.lo && r.lo <= end && ["foreign", "std"].iter().any(|word| file.text[(r.lo - file.base) as usize..(r.hi.min(end) - file.base) as usize].contains(word));
-        if !taken.regions.iter().any(went) {
-            continue;
-        }
-        let a = &asts[i];
-        let speaks = |item: &ItemId| match &a.items[*item].kind {
-            ItemKind::Foreign { .. } => true,
-            ItemKind::Use(u) => dream_parse::is_of_c(&a.idents[u.path]),
-            _ => false,
-        };
-        let stays = match &taken.shape[i - first_file] {
-            Some(units) => units.iter().any(|u| u.ast == i && speaks(&u.item)),
-            None => a.root.iter().any(speaks),
-        };
-        asts[i].speaks_c = stays;
-    }
-}
-
 fn front(job: &Job, state: &mut State, stamps: &mut Vec<Stamp>, texts: &Changed, timings: &mut Timings) -> Option<(Remade, Taken)> {
     let first_piece = state.loaded.asts.len();
     let mut made = std::mem::take(&mut state.loaded.sources.made);
@@ -467,7 +446,6 @@ fn front(job: &Job, state: &mut State, stamps: &mut Vec<Stamp>, texts: &Changed,
         let is_same = |u: &Unit| matches!(u.was, Was::Same(..));
         state.edited.items = taken.bodies.len() + taken.shape.iter().flatten().flatten().filter(|u| !is_same(u)).count();
         state.edited.bytes = taken.regions.iter().map(|r| (r.hi - r.lo) as usize).sum();
-        still_speak_c(&mut state.loaded.asts, &before, state.first_file, &taken);
         let found = &mut state.found;
         let in_region = |d: &Diag| taken.regions.iter().any(|r| r.lo <= d.span.lo && (d.span.lo < r.hi || d.span.lo == r.hi && before.files.iter().any(|f| f.base + f.text.len() as u32 == r.hi)));
         found.parsed.retain(|d| !in_region(d));

@@ -1421,7 +1421,7 @@ fn edits_of_items_take_over_the_last_build_and_equal_clean_builds() {
     remove(&root);
 }
 
-const FOUND_BY_FUZZING: [(&str, &str, &str); 23] = [(
+const FOUND_BY_FUZZING: [(&str, &str, &str); 26] = [(
     "a result comes from one more argument, and a caller has changed that one",
     "fn pick(a: str, b: str) -> str from a { if b.len > 1 { a } else { \"\" } }\n\nfn use_it() -> usize\n    needs Alloc\n{\n    var b = \"b\".to_string()\n    let r = pick(\"a\", b)\n    b.clear()\n    r.len\n}\n\nfn main() {}\n",
     "fn pick(a: str, b: str) -> str from (a, b) { if b.len > 1 { a } else { \"\" } }\n\nfn use_it() -> usize\n    needs Alloc\n{\n    var b = \"b\".to_string()\n    let r = pick(\"a\", b)\n    b.clear()\n    r.len\n}\n\nfn main() {}\n",
@@ -1634,6 +1634,18 @@ fn main() {}
     "an impl whose macro makes a constant is broken no longer",
     "macro told(args: Tokens, item: Item) -> Code fails MacroError {\n    let name = Code.ident(args[0].text)\n    let text = item.name\n    quote { const $name: str = $text }\n}\n\nstruct P { a: i64 }\n\n@told(e)\nimpl P {\n    fn first(self) *> i64 { self.a }\n}\n\nfn main()\n    needs Out\n{\n    Out.println(\"{e} {P { a: 1 }.first()}\")\n}\n",
     "macro told(args: Tokens, item: Item) -> Code fails MacroError {\n    let name = Code.ident(args[0].text)\n    let text = item.name\n    quote { const $name: str = $text }\n}\n\nstruct P { a: i64 }\n\n@told(e)\nimpl P {\n    fn first(self) -> i64 { self.a }\n}\n\nfn main()\n    needs Out\n{\n    Out.println(\"{e} {P { a: 1 }.first()}\")\n}\n",
+), (
+    "a string that hid a bracket is closed",
+    "fn first() {}\n)\n\nfn second() {}\n\nfn main() {\n    let a = \"\n}\n",
+    "fn first() {}\n)\n\nfn second() {}\n\nfn main() {\n    let a = \"\"\n}\n",
+), (
+    "a line with a string that hid two brackets goes",
+    "    }\n    fn see(mut self, a: i64, b: i64)\n    {\n}\nforeign \"c\" {\n    Out.println(\"{first {second}\")",
+    "    }\n    fn see(mut self, a: i64, b: i64)\n    {\n}\nforeign \"c\" {\n",
+), (
+    "an invariant with an error is checked again where it stands",
+    "struct Total {\n        invariant t.values.len as i64 == i\n    }\n\nfn main() {}\n",
+    "struct Total {\n        invariant t.values.len as i64 == i\n    }\n\nfn main() { }\n",
 )];
 
 fn fixed(dir: &Path, sources: &Sources, cache: &str) -> (Built, Sources) {
@@ -1703,6 +1715,36 @@ fn edits_that_once_differed_equal_clean_builds() {
             assert!(reused == clean, "{what}, {how:?}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
         }
         remove(&root.join("store"));
+    }
+    remove(&root);
+}
+
+#[test]
+fn edits_of_files_that_once_differed_equal_clean_builds() {
+    let root = fresh("edits-found-files");
+    let made = "macro also(args: Tokens, item: Item) -> Code {\n    let given = item.arguments\n    let receiver = quote { self.$(Code.ident(item.name)) }\n    let copy = item.with_name(args[0].text).without_attr(\"also\").with_body(quote { $receiver($given) })\n    quote { $copy }\n}\nstruct Point { x: i64 }\nimpl Point {\n    @also(right_of)\n    fn moved(self, by: i64) -> i64 { self.x +% by }\n}\nfn main() {}\n";
+    let length = format!("use units.Length\n{}", made.replace("x: i64 }", "x: Length }").replace("self.x +% by", "by"));
+    let ghost = "ghost fn more(n: u32) -> bool { n > 0 }\n";
+    let found: [(&str, Vec<(&str, String)>, Vec<(&str, String)>); 3] = [
+        ("a proof file declares `main`", vec![("main.dream", "fn one() {}\n".into()), ("main.proof.dream", ghost.into())], vec![("main.dream", "fn one() {}\n".into()), ("main.proof.dream", format!("{ghost}\nghost fn main() {{}}\n"))]),
+        (
+            "the type of a method that a macro made has a field whose type changes in another file",
+            vec![("main.dream", length.clone()), ("units.dream", "pub struct Length { v: i64 }\n".into())],
+            vec![("main.dream", length), ("units.dream", "pub struct Length { v: i64, w: i64 = 0 }\n".into())],
+        ),
+        ("the type of a method that a macro made has one more field", vec![("main.dream", made.into())], vec![("main.dream", made.replace("x: i64 }", "x: i64, y: i64 }"))]),
+    ];
+    for (what, before, after) in found {
+        let [before, after] = [before, after].map(|files| -> Sources { files.into_iter().map(|(name, text)| (name.to_owned(), text)).collect() });
+        for how in ITEM_MODES {
+            save(&root, &before);
+            build(&root, how, "--cache=store", "program");
+            save(&root, &after);
+            let (clean, reused) = (build(&root, how, "--no-cache", "clean"), build(&root, how, "--cache=store", "program"));
+            assert!(reused == clean, "{what}, {how:?}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+        }
+        remove(&root);
+        std::fs::create_dir_all(&root).unwrap();
     }
     remove(&root);
 }

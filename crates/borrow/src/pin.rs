@@ -53,15 +53,26 @@ pub fn generator(p: &Program, flows: &Flows<'_>, f: DefId) -> Generator {
 
 impl Checker<'_> {
     pub fn can_move_running(&self, t: Ty) -> bool {
-        !t.any(&mut |x| match x.kind() {
-            TyKind::Opaque(f, args) => match self.p.sig(f).generator {
-                Some(_) => {
-                    let g = generator(self.p, self.flows, f);
-                    g.pinned || g.closes
+        !self.holds_iterator_that(t, &mut vec![], &|x| match x.kind() {
+            TyKind::Opaque(f, _) => {
+                let g = generator(self.p, self.flows, f);
+                g.pinned || g.closes
+            }
+            _ => self.is_iterator_param(x),
+        })
+    }
+    fn holds_iterator_that(&self, t: Ty, inside: &mut Vec<DefId>, is: &dyn Fn(Ty) -> bool) -> bool {
+        t.any(&mut |x| match x.kind() {
+            TyKind::Opaque(f, args) if self.p.sig(f).generator.is_none() => {
+                if inside.contains(&f) {
+                    return false;
                 }
-                None => self.flows.bodies.hidden(f).is_none_or(|h| !self.can_move_running(h.subst(args))),
-            },
-            TyKind::Param(..) | TyKind::Assoc { .. } => self.is_iterator_param(x),
+                inside.push(f);
+                let found = self.flows.bodies.hidden(f).is_none_or(|h| self.holds_iterator_that(h.subst(args), inside, is));
+                inside.pop();
+                found
+            }
+            TyKind::Opaque(..) | TyKind::Param(..) | TyKind::Assoc { .. } => is(x),
             _ => false,
         })
     }
@@ -69,13 +80,7 @@ impl Checker<'_> {
         self.sig.is_some_and(|sig| self.is_iterator(&sig.generics, t))
     }
     fn closes_itself(&self, t: Ty) -> bool {
-        t.any(&mut |x| match x.kind() {
-            TyKind::Opaque(f, args) => match self.p.sig(f).generator {
-                Some(_) => generator(self.p, self.flows, f).closes,
-                None => self.flows.bodies.hidden(f).is_none_or(|h| self.closes_itself(h.subst(args))),
-            },
-            _ => false,
-        })
+        self.holds_iterator_that(t, &mut vec![], &|x| matches!(x.kind(), TyKind::Opaque(f, _) if generator(self.p, self.flows, f).closes))
     }
     fn may_close(&self, t: Ty) -> bool {
         t.any(&mut |x| self.is_iterator_param(x)) || self.closes_itself(t)
