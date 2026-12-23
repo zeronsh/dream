@@ -180,6 +180,12 @@ pub fn encode_text(text: str) -> String
 }
 
 @internal
+fn put_and_clear(bytes: [u8], mut into: [u8]) {
+    assert bytes.len <= into.len
+    into[..bytes.len].copy_from(bytes)
+    into[bytes.len..].fill(0)
+}
+
 @sealed
 pub struct Block {
     at: usize
@@ -198,8 +204,7 @@ impl Block {
     {
         if size == self.size { return }
         let at = take_bytes(size)
-        int_to_ptr<u8>(at).copy_from(int_to_ptr<u8>(self.at), self.size)
-        mut_slice_from_raw(int_to_ptr<u8>(at + self.size), size - self.size).fill(0)
+        put_and_clear(self.all(), mut mut_slice_from_raw(int_to_ptr<u8>(at), size))
         self.free()
         self.at = at
         self.size = size
@@ -432,6 +437,23 @@ impl Reply {
         self.body_at = self.body_at -| end
         self.status_end = self.status_end -| end
     }
+    fn send_with(mut self, bytes: [u8])
+        needs Net, Io
+        fails IoError
+    {
+        let sent = try Io.within(
+            self.settings.write_time,
+            || Net.write_both(self.socket, self.out.all()[..self.filled], bytes)?
+        )
+        self.filled = 0
+        self.mark = 0
+        match sent {
+            Ok(Some(_)) => {}
+            Ok(None) => { self.broken = true; fail IoError.TimedOut }
+            Err(Cancelled.Cancelled) => { self.broken = true; fail IoError.Cancelled }
+            Err(e @ IoError) => { self.broken = true; fail e }
+        }
+    }
     fn turn(mut self, mut into: [u8]) -> usize
         needs Net, Io
         fails IoError
@@ -629,8 +651,7 @@ impl Reply {
             self.put(bytes)
             return
         }
-        self.send_until(self.filled)?
-        self.deliver(bytes)?
+        self.send_with(bytes)?
     }
     pub fn file(mut self, kind: str, file: File, from: u64, len: u64)
         needs Net, Io, Clock, Fs

@@ -365,6 +365,13 @@ pub service Net {
         }
     }
     @internal
+    fn write_both(socket: Socket, first: [u8], second: [u8])
+        fails IoError
+    {
+        Net.write_all(socket, first)?
+        Net.write_all(socket, second)?
+    }
+    @internal
     fn exchange(socket: Socket, bytes: [u8], mut sent: usize, mut into: [u8]) -> usize
         fails IoError
         ensures result <= into.len
@@ -823,6 +830,36 @@ impl Net for OsNet {
         }))?
         assert n <= bytes.len
         n
+    }
+    fn write_both(self, socket: Socket, first: [u8], second: [u8])
+        needs Io
+        fails IoError
+    {
+        Io.start()
+        provide Net = OsNet {}
+        var sent = 0usize
+        if !on_windows() && first.len > 0 && second.len > 0 {
+            let parts = [
+                slice_ptr(first).address(),
+                first.len,
+                slice_ptr(second).address(),
+                min(second.len, 0x3fff_f000)
+            ]
+            let message = [0, 0, slice_ptr(parts).address(), 2, 0, 0, 0]
+            sent = checked(perform(Request {
+                code: SEND_MESSAGE,
+                fd: socket.fd,
+                at: slice_ptr(message).address(),
+                len: 1,
+                payload: parts[0],
+                flags: NO_SIGNAL
+            }))?
+        }
+        if sent < first.len {
+            Net.write_all(socket, first[sent..])?
+            sent = first.len
+        }
+        Net.write_all(socket, second[min(sent - first.len, second.len)..])?
     }
     fn exchange(self, socket: Socket, bytes: [u8], mut sent: usize, mut into: [u8]) -> usize
         needs Io

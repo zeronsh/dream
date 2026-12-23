@@ -64,7 +64,9 @@ const SEALED_MOST: usize = PLAIN_MOST + 256
 const HEAD: usize = 5
 const TAIL: usize = 17
 const IN_ROOM: usize = 2 * (HEAD + SEALED_MOST)
-const OUT_ROOM: usize = 2 * (HEAD + PLAIN_MOST + TAIL)
+const WHOLE_RECORD: usize = HEAD + PLAIN_MOST + TAIL
+const OUT_ROOM: usize = 2 * WHOLE_RECORD
+const MOST_RECORDS: usize = 8
 const MESSAGE_MOST: usize = 262144
 const RECORDS_PER_KEY: u64 = 1 << 23
 
@@ -360,6 +362,14 @@ fn begin(move socket: Socket, serves: bool, host: str) -> Socket {
 @inline
 fn below(at: usize) -> view Socket { int_to_ptr<Socket>(at + SOCKET).peek() }
 
+fn write_part(at: usize, bytes: [u8], count: usize)
+    needs Net
+    fails IoError
+    requires count <= bytes.len
+{
+    Net.write_all(below(at), bytes[..count])?
+}
+
 fn keep(bytes: [u8]) -> (usize, usize) {
     if bytes.len == 0 { return (0, 0) }
     let at = take_bytes(bytes.len)
@@ -426,17 +436,24 @@ fn end(move socket: Socket) -> Socket {
     below
 }
 
-fn seal_into(flow: Flow, count: u64, kind: u8, bytes: [u8], mut out: [u8]) -> usize
-    requires bytes.len <= PLAIN_MOST && out.len >= bytes.len + HEAD + TAIL
-    ensures result == bytes.len + HEAD + TAIL
+fn seal_into(flow: Flow, count: u64, kind: u8, first: [u8], bytes: [u8], mut out: [u8]) -> usize
+    requires first.len + bytes.len <= PLAIN_MOST
+    requires out.len >= first.len + bytes.len + HEAD + TAIL
+    ensures result == first.len + bytes.len + HEAD + TAIL
 {
-    let whole = bytes.len + TAIL
-    out[HEAD + bytes.len] = kind
+    let size = first.len + bytes.len
+    let whole = size + TAIL
+    out[HEAD + size] = kind
     let head = [DATA, 3, 3, (whole >> 8) as u8, (whole & 255) as u8]
     out[..HEAD].copy_from(head)
     let nonce = flow.nonce(count)
-    let tag = flow.key.seal_from(nonce, head, bytes, mut out[HEAD..HEAD + bytes.len + 1])
-    out[HEAD + bytes.len + 1..HEAD + whole].copy_from(tag)
+    let direct = if first.len == 0 { bytes } else { [] }
+    if first.len > 0 {
+        out[HEAD..HEAD + first.len].copy_from(first)
+        out[HEAD + first.len..HEAD + size].copy_from(bytes)
+    }
+    let tag = flow.key.seal_from(nonce, head, direct, mut out[HEAD..HEAD + size + 1])
+    out[HEAD + size + 1..HEAD + whole].copy_from(tag)
     HEAD + whole
 }
 
@@ -504,7 +521,9 @@ fn read_record(mut s: Session, mut bytes: [u8], mut into: [u8]) -> Next
                 let len = trimmed(into[..size])
                 if len == 0 { fail RecordDamaged }
                 if len - 1 > PLAIN_MOST { fail RecordTooLong }
-                if into[len - 1] == DATA && s.stage == Open && s.skips == 0 { return Next.Given(len - 1) }
+                if into[len - 1] == DATA && s.stage == Open && s.skips == 0 {
+                    return Next.Given(len - 1)
+                }
                 bytes[from..split].copy_from(into[..size])
             }
             var end = split
@@ -947,7 +966,7 @@ impl Shaking {
                         Some(mut flow) => {
                             assert part.len <= PLAIN_MOST &&
                                 self.out.len - from >= part.len + HEAD + TAIL
-                            seal_into(flow, flow.count, HANDSHAKE, part, mut self.out[from..])
+                            seal_into(flow, flow.count, HANDSHAKE, [], part, mut self.out[from..])
                             flow.count += 1
                         }
                         None => {}
@@ -1646,15 +1665,25 @@ impl Tls {
         })?
     }
 
-    fn write_some(self, at: usize, bytes: [u8]) -> usize
+    fn write_some(self, at: usize, first: [u8], bytes: [u8]) -> usize
         needs Net
         fails IoError
+        requires first.len < PLAIN_MOST
         ensures result <= bytes.len
     {
-        let (used, done) = change(at, |mut s| fill_records(mut s, bytes, mut outgoing(at)))
-        assert used <= OUT_ROOM && done <= bytes.len
-        let from = at + 4096 + IN_ROOM
-        Net.write_all(below(at), slice_from_raw(int_to_ptr<u8>(from), used)) catch {
+        let records = min((first.len + bytes.len + PLAIN_MOST - 1) / PLAIN_MOST, MOST_RECORDS)
+        let size = records * WHOLE_RECORD
+        let own = size <= OUT_ROOM
+        let from = if own { 0 } else { take_bytes(size) }
+        defer if !own { give_bytes(from, size) }
+        var room = if own {
+            outgoing(at)
+        } else {
+            mut_slice_from_raw(int_to_ptr<u8>(from), size)
+        }
+        let (used, done) = change(at, |mut s| fill_records(mut s, first, bytes, mut room))
+        assert used <= room.len && done <= bytes.len
+        write_part(at, room, used) catch {
             e => {
                 change(at, |mut s| s.stage = Broken)
                 fail e
@@ -1672,13 +1701,13 @@ impl Tls {
             let last = bytes.len - sent <= PLAIN_MOST && into.len > 0
             let held = ask(at, |s| s.raw_end > s.raw_at || s.plain_end > s.plain_at || s.ended)
             if held || !last {
-                sent += self.write_some(at, bytes[sent..])?
+                sent += self.write_some(at, [], bytes[sent..])?
                 continue
             }
             let (used, done) = change(at, |mut s| {
                 s.raw_at = 0
                 s.raw_end = 0
-                fill_records(mut s, bytes[sent..], mut outgoing(at))
+                fill_records(mut s, [], bytes[sent..], mut outgoing(at))
             })
             assert used <= OUT_ROOM && done <= bytes.len - sent
             sent += done
@@ -1700,23 +1729,25 @@ impl Tls {
     }
 }
 
-fn fill_records(mut s: Session, bytes: [u8], mut out: [u8]) -> (usize, usize) {
-    assert out.len == OUT_ROOM
+fn fill_records(mut s: Session, first: [u8], bytes: [u8], mut out: [u8]) -> (usize, usize)
+    requires first.len < PLAIN_MOST
+{
     let updates = s.answers
     s.answers = false
     match mut s.speaks {
         Some(mut flow) => {
             var (used, done) = (0usize, 0usize)
             if updates || flow.count >= RECORDS_PER_KEY {
-                used = seal_into(flow, flow.count, HANDSHAKE, [KEY_UPDATE, 0, 0, 1, 0], mut out)
+                assert out.len >= WHOLE_RECORD
+                used = seal_into(flow, flow.count, HANDSHAKE, [], [KEY_UPDATE, 0, 0, 1, 0], mut out)
                 flow.roll()
             }
-            let most = min(bytes.len, if used > 0 { PLAIN_MOST } else { 2 * PLAIN_MOST })
+            var before = first
             var count = flow.count
-            while done < most {
-                let n = min(most - done, PLAIN_MOST)
-                assert used <= out.len && n + HEAD + TAIL <= out.len - used
-                used += seal_into(flow, count, DATA, bytes[done..done + n], mut out[used..])
+            while before.len + (bytes.len - done) > 0 && out.len - used >= WHOLE_RECORD {
+                let n = min(bytes.len - done, PLAIN_MOST - before.len)
+                used += seal_into(flow, count, DATA, before, bytes[done..done + n], mut out[used..])
+                before = []
                 count += 1
                 done += n
             }
@@ -1844,7 +1875,7 @@ fn send_alert(at: usize, level: u8, alert: u8)
     let size = change(at, |mut s| match mut s.speaks {
         Some(mut flow) => {
             flow.count += 1
-            seal_into(flow, flow.count - 1, ALERT, [level, alert], mut record)
+            seal_into(flow, flow.count - 1, ALERT, [], [level, alert], mut record)
         }
         None => {
             record[..7].copy_from([ALERT, 3, 3, 0, 2, level, alert])
@@ -1971,7 +2002,23 @@ impl Net for Tls {
         if change(at, |mut s| replace(mut s.writing, true)) { fail Busy }
         defer change(at, |mut s| s.writing = false)
         if ask(at, |s| s.finished) { fail BrokenPipe }
-        self.write_some(at, bytes)?
+        self.write_some(at, [], bytes)?
+    }
+    fn write_both(self, socket: Socket, first: [u8], second: [u8])
+        needs Net, Io, Clock
+        fails IoError
+    {
+        let at = socket.session
+        if at == 0 { return Net.write_both(socket, first, second)? }
+        if first.len + second.len == 0 { return }
+        if ask(at, |s| s.stage) != Open { self.shake(at)? }
+        if change(at, |mut s| replace(mut s.writing, true)) { fail Busy }
+        defer change(at, |mut s| s.writing = false)
+        if ask(at, |s| s.finished) { fail BrokenPipe }
+        var early = 0usize
+        while first.len - early >= PLAIN_MOST { early += self.write_some(at, [], first[early..])? }
+        var sent = self.write_some(at, first[early..], second)?
+        while sent < second.len { sent += self.write_some(at, [], second[sent..])? }
     }
     fn exchange(self, socket: Socket, bytes: [u8], mut sent: usize, mut into: [u8]) -> usize
         needs Net, Io, Clock
@@ -2226,12 +2273,14 @@ fn repeats(flow: Flow, count: u64, kind: u8, bytes: [u8], record: str) -> bool
 {
     var out = [0u8; 1024]
     if bytes.len > 900 { return false }
-    let n = seal_into(flow, count, kind, bytes, mut out)
+    let n = seal_into(flow, count, kind, [], bytes, mut out)
     out[..min(n, 1024)] == from_hex(record).unwrap()
 }
 
+fn copy_start(from: [u8], mut into: [u8], size: usize) { into[..size].copy_from(from[..size]) }
+
 fn hand_over(from: usize, to: usize, size: usize) {
-    incoming(to).copy_from(slice_from_raw(int_to_ptr<u8>(from + 4096 + IN_ROOM), IN_ROOM))
+    copy_start(outgoing(from), mut incoming(to), size)
     change(to, |mut s| {
         s.raw_at = 0
         s.raw_end = size
@@ -2256,7 +2305,7 @@ test "new keys after many records, and when the other side asks" {
     let tls = Tls {}
     var into = [0u8; 10]
     for round in 0..4u8 {
-        let (used, done) = change(a, |mut s| fill_records(mut s, [round, 7], mut outgoing(a)))
+        let (used, done) = change(a, |mut s| fill_records(mut s, [], [round, 7], mut outgoing(a)))
         expect done == 2 && (used > 30) == (round == 1 || round == 3)
         if round == 2 { change(a, |mut s| s.answers = true) }
         hand_over(a, b, used)
@@ -2264,7 +2313,7 @@ test "new keys after many records, and when the other side asks" {
     }
     let asks = change(b, |mut s| match s.speaks {
         Some(flow) =>
-            seal_into(flow, flow.count, HANDSHAKE, [KEY_UPDATE, 0, 0, 1, 1], mut outgoing(b))
+            seal_into(flow, flow.count, HANDSHAKE, [], [KEY_UPDATE, 0, 0, 1, 1], mut outgoing(b))
         None => 0
     })
     hand_over(b, a, asks)

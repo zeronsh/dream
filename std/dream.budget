@@ -18,9 +18,9 @@ std.float 30
 std.fmt 18
 std.fonts 7
 std.fuzz 345
-std.hall 8
-std.http 14
-std.http2 18
+std.hall 6
+std.http 13
+std.http2 15
 std.httpwire 1
 std.io 28
 std.journal 23
