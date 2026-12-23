@@ -28,6 +28,7 @@ pub mod orders;
 pub mod pause;
 pub mod pack;
 mod packed;
+pub mod pieces;
 pub mod pipeline;
 pub mod pm;
 pub mod promote;

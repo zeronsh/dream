@@ -13,7 +13,7 @@ struct Group {
     lanes: Vec<Value>,
 }
 
-fn part(ty: Type) -> bool {
+pub fn part(ty: Type) -> bool {
     !ty.is_vector() && ty != Type::B1 && !ty.is_ptr() && ty.bytes() < WIDEST
 }
 
@@ -82,7 +82,7 @@ fn run(body: &mut Body) -> Change {
     Change::Insts
 }
 
-fn shared(f: &Function, all: &[InstId], align_log2: u8) -> Mem {
+pub fn shared(f: &Function, all: &[InstId], align_log2: u8) -> Mem {
     let mems = all.iter().map(|i| match f.insts[*i].op {
         Inst::Load(.., m) | Inst::Store(.., m) => m,
         _ => unreachable!(),
@@ -94,7 +94,7 @@ fn shared(f: &Function, all: &[InstId], align_log2: u8) -> Mem {
     Mem { align_log2, ..one.unwrap() }
 }
 
-fn special(m: &Mem) -> bool {
+pub fn special(m: &Mem) -> bool {
     m.has(Mem::VOLATILE | Mem::NONTEMPORAL | Mem::AHEAD)
 }
 

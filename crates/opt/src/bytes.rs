@@ -21,6 +21,9 @@ pub struct Place {
 }
 
 impl Place {
+    pub fn at(self) -> i64 {
+        self.at
+    }
     pub fn beyond(self, by: i64) -> Place {
         Place { at: self.at.wrapping_add(by), ..self }
     }

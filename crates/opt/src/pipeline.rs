@@ -2,7 +2,7 @@ use crate::ipo::summarize::Cost;
 use crate::ipo::{inline, summarize, tail};
 use crate::pm::{Body, ModCx, Pass};
 use crate::summary::Summary;
-use crate::{abreast, balance, bits, blocks, bytes, calls, carries, control, dce, entries, guards, laws, leaps, loops, memory, moves, nests, orders, pack, promote, ranges, settle, simplify, sink, states, steps, words};
+use crate::{abreast, balance, bits, blocks, bytes, calls, carries, control, dce, entries, guards, laws, leaps, loops, memory, moves, nests, orders, pack, pieces, promote, ranges, settle, simplify, sink, states, steps, words};
 use dream_ir::*;
 
 pub const ALL: &[Pass] = &[
@@ -30,6 +30,8 @@ pub const ALL: &[Pass] = &[
     tail::TAIL_CALLS,
     bits::BIT_ORDERS,
     bytes::JOIN_LOADS,
+    pieces::JOIN_PIECES,
+    pieces::JOIN_CONSTANTS,
     balance::BALANCE,
     balance::RESIDUES,
     pack::PACK,
@@ -88,6 +90,7 @@ const LATE: &[Pass] = &[
     memory::MEMORY,
     simplify::SIMPLIFY,
     bytes::JOIN_LOADS,
+    pieces::JOIN_CONSTANTS,
     control::CLEAN_CFG,
     control::IF_CONVERT_LATE,
     control::FORM_SWITCHES,
@@ -189,7 +192,7 @@ pub fn middle(cx: &ModCx, id: FuncId, f: Function) -> (Function, Summary, Cost) 
     if summarize::calls_itself(&b) && b.run(tail::TAIL_RECURSION) {
         b.run_all(SCALAR);
     }
-    if (bits::moves_bits(&b.f) && b.run(bits::BIT_ORDERS)) | (bytes::loads_parts(&b.f) && b.run(bytes::JOIN_LOADS)) {
+    if (bits::moves_bits(&b.f) && b.run(bits::BIT_ORDERS)) | (bytes::loads_parts(&b.f) && b.run(bytes::JOIN_LOADS)) | (pieces::stores_parts(&b.f) && b.run(pieces::JOIN_PIECES)) {
         b.run_all(TIDY);
     }
     if b.run(nests::JOIN_NESTS) | b.run(settle::SETTLE_STATES) {

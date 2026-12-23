@@ -1,0 +1,129 @@
+use dream_interp::{Machine, Outcome, Val, rng::Rng};
+use dream_ir::{parse::parse_module, verify};
+use dream_opt::{Opts, optimize_with, pieces::JOIN_CONSTANTS, pieces::JOIN_PIECES};
+use std::fmt::Write;
+
+const ROOM: usize = 40;
+
+struct Text {
+    text: String,
+    next: usize,
+}
+
+impl Text {
+    fn put(&mut self, op: String) -> usize {
+        self.next += 1;
+        writeln!(self.text, " v{} = {op}", self.next - 1).unwrap();
+        self.next - 1
+    }
+    fn one_step(&mut self, r: &mut Rng, (v, size): (usize, usize)) -> (usize, usize) {
+        let ty = format!("i{}", size * 8);
+        let by = r.below(size) * 8 + if r.below(12) == 0 { 4 } else { 0 };
+        match r.below(8) {
+            0 if size < 8 => (self.put(format!("{}.i{} v{v}", ["zext", "sext"][r.below(2)], size * 16)), size * 2),
+            1 if size > 1 => (self.put(format!("trunc.i{} v{v}", size * 4)), size / 2),
+            2 if size > 1 => (self.put(format!("bswap v{v}")), size),
+            3 => {
+                let mask = (0..size).fold(0u64, |m, k| m | [0u64, 0xff, 0xff, 0xf0][r.below(4)] << (8 * k));
+                let mask = ((mask << (64 - 8 * size)) as i64) >> (64 - 8 * size);
+                let c = self.put(format!("iconst.{ty} {mask}"));
+                (self.put(format!("and v{v}, v{c}")), size)
+            }
+            _ => {
+                let c = self.put(format!("iconst.{ty} {by}"));
+                (self.put(format!("{} v{v}, v{c}", ["lshr", "ashr", "shl"][r.below(3)])), size)
+            }
+        }
+    }
+    fn piece(&mut self, (v, size): (usize, usize), at: usize, part: usize) -> usize {
+        let mut v = v;
+        if at > 0 {
+            let c = self.put(format!("iconst.i{} {}", size * 8, at * 8));
+            v = self.put(format!("lshr v{v}, v{c}"));
+        }
+        if part < size { self.put(format!("trunc.i{} v{v}", part * 8)) } else { v }
+    }
+}
+
+fn cutting(r: &mut Rng) -> String {
+    let mut t = Text { text: format!("func @f(v0: i64, v1: i64, v2: i32, v3: i16) -> i64 {{\n slot s0 {ROOM} align 8\nb0:\n"), next: 4 };
+    let place = t.put("slotaddr s0+0".into());
+    let far = t.put(format!("addr v{place} + v0 * 4 + 0"));
+    for k in 0..ROOM / 8 {
+        let x = t.put(format!("iconst.i64 {}", (k as i64 + 3).wrapping_mul(0x0123_4567_89ab_cdef)));
+        writeln!(t.text, " store v{x}, v{place} + {} align 8", k * 8).unwrap();
+    }
+    let mut words = vec![(1, 8), (2, 4), (3, 2)];
+    for _ in 0..3 + r.below(8) {
+        for _ in 0..r.below(3) {
+            let w = words[r.below(words.len())];
+            words.push(t.one_step(r, w));
+        }
+        let word = words[words.len() - 1 - r.below(words.len().min(4))];
+        let base = if r.below(3) == 0 { far } else { place };
+        let part = 1 << r.below(word.1.trailing_zeros() as usize + 1);
+        let turned = part == 1 && r.below(2) == 0;
+        let start = r.below(if base == far { ROOM / 2 } else { ROOM } - 8);
+        let mut stores = vec![];
+        for k in 0..word.1 / part {
+            let from = if turned { word.1 / part - 1 - k } else { k };
+            let mut v = t.piece(word, from * part, part);
+            if r.below(16) == 0 {
+                v = t.put(format!("iconst.i{} {}", part * 8, r.below(2) * 77));
+            }
+            stores.push((v, start + k * part + (r.below(40) == 0) as usize));
+        }
+        while start + (stores.len() + 1) * part < ROOM / 2 && r.below(3) == 0 {
+            let v = t.put(format!("iconst.i{} {}", part * 8, [0, 0, 5][r.below(3)]));
+            stores.push((v, start + stores.len() * part));
+        }
+        if r.below(3) == 0 {
+            for k in (1..stores.len()).rev() {
+                stores.swap(k, r.below(k + 1));
+            }
+        }
+        for (v, at) in stores {
+            writeln!(t.text, " store v{v}, v{base} + {at} align 1").unwrap();
+            if r.below(40) == 0 {
+                let x = t.put(format!("load.i8 v{place} + {} align 1", r.below(ROOM)));
+                words.push((x, 1));
+            }
+        }
+    }
+    let mut sum = 0;
+    for k in 0..ROOM / 8 {
+        let x = t.put(format!("load.i64 v{place} + {} align 8", k * 8));
+        let c = t.put("iconst.i64 6364136223846793005".into());
+        let m = t.put(format!("mul v{sum}, v{c}"));
+        sum = t.put(format!("add v{m}, v{x}"));
+    }
+    write!(t.text, " ret v{sum}\n}}").unwrap();
+    t.text
+}
+
+#[test]
+fn pieces_of_a_word_arrive_where_they_were_stored() {
+    let count = std::env::var("DREAM_FUZZ").ok().and_then(|s| s.parse().ok()).unwrap_or(4000);
+    let mut joined = 0;
+    for seed in 0..count {
+        let text = cutting(&mut Rng::new(seed));
+        let m = parse_module(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+        verify::module(&m).unwrap_or_else(|e| panic!("{e}\n{text}"));
+        let f = m.find("f").unwrap();
+        let mut better = false;
+        for pass in [JOIN_PIECES, JOIN_CONSTANTS] {
+            let mut after = m.clone();
+            optimize_with(&mut after, &Opts { verify: true, ..Opts::default() }, &[pass]);
+            better |= after.to_string().matches("store").count() < text.matches("store").count();
+            for (far, a, b, c) in [(0, 0x1122_3344_5566_7788, 0x99aa_bbcc_u32 as i32, 0x7def), (1, -0x0f1e_2d3c_4b5a_6978, 0x1234_5678, -2), (2, 0x80, -0x7f80, 0x80)] {
+                let run = |m| match Machine::new(m).call(f, &[Val::i64(far), Val::i64(a), Val::i32(b), Val::i16(c)]) {
+                    Outcome::Returned(v) => v[0].w[0],
+                    o => panic!("seed {seed}: {o:?}\n{text}"),
+                };
+                assert_eq!(run(&m), run(&after), "seed {seed}\n{text}\n{after}");
+            }
+        }
+        joined += better as u64;
+    }
+    assert!(joined * 2 > count, "only {joined} of {count} programs have pieces to join");
+}

@@ -1,0 +1,42 @@
+
+func @fields(v0: ptr) {
+b0:
+  v1 = iconst.i8 1
+  v2 = iconst.i8 -2
+  v3 = iconst.i16 3
+  v4 = iconst.i32 4
+  v5 = iconst.i64 17180130817
+  store v5, v0 + 0 align 4
+  ret
+}
+
+func @value_and_zeros(v0: ptr, v1: i32) {
+b0:
+  v2 = iconst.i32 0
+  v3 = zext.i64 v1
+  store v3, v0 + 0 align 8
+  ret
+}
+
+func @zeros_then_turned(v0: ptr, v1: i16) {
+b0:
+  v2 = iconst.i16 0
+  v3 = trunc.i8 v1
+  v4 = iconst.i16 8
+  v5 = lshr v1, v4
+  v6 = trunc.i8 v5
+  v7 = zext.i32 v1
+  v8 = bswap v7
+  store v8, v0 + 0 align 4
+  ret
+}
+
+func @same_place_twice(v0: ptr) {
+b0:
+  v1 = iconst.i8 1
+  v2 = iconst.i8 2
+  v3 = iconst.i16 513
+  store v3, v0 + 0 align 1
+  store v2, v0 + 0 align 1
+  ret
+}
