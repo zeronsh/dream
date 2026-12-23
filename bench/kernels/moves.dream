@@ -1,0 +1,211 @@
+use common.{digest, make, mix, touch}
+
+@noinline
+fn interleave_f32(a: [f32], b: [f32], mut o: [f32])
+    requires a.len == b.len && o.len >= 2 * a.len
+{
+    for i in 0..a.len {
+        o[2 * i] = a[i]
+        o[2 * i + 1] = b[i]
+    }
+}
+
+@noinline
+fn stereo_to_mono(a: [i16], mut b: [i16])
+    requires a.len >= 2 * b.len
+{
+    for i in 0..b.len { b[i] = ((a[2 * i] as i32 + a[2 * i + 1] as i32) / 2) as i16 }
+}
+
+@noinline
+fn reverse_copy(a: [i32], mut b: [i32])
+    requires a.len == b.len
+{
+    for i in 0..a.len { b[i] = a[a.len - 1 - i] }
+}
+
+@noinline
+fn reverse_in_place(mut a: [f64]) {
+    var i = 0usize
+    var j = a.len
+    while i + 1 < j {
+        j -= 1
+        let t = a[i]
+        a[i] = a[j]
+        a[j] = t
+        i += 1
+    }
+}
+
+@noinline
+fn every_third(a: [i32], mut b: [i32])
+    requires b.len >= a.len / 3
+{
+    for i in 0..a.len / 3 { b[i] = a[3 * i] }
+}
+
+@noinline
+fn spread_by_four(a: [i32], mut b: [i32])
+    requires a.len == b.len
+{
+    for i in 0..a.len / 4 { b[4 * i] = a[i] }
+}
+
+@noinline
+fn make_room(mut a: [i32], at: usize, x: i32)
+    requires at < a.len
+{
+    for i in (at + 1..a.len).rev() { a[i] = a[i - 1] }
+    a[at] = x
+}
+
+@noinline
+fn swap_neighbours(a: [u8], mut b: [u8])
+    requires a.len == b.len
+{
+    for i in 0..a.len / 2 {
+        b[2 * i] = a[2 * i + 1]
+        b[2 * i + 1] = a[2 * i]
+    }
+}
+
+@noinline
+fn fill_places(mut a: [f64], k: f64) {
+    for i in 0..a.len { a[i] = i as f64 * k }
+}
+
+@noinline
+fn sum_from_behind(a: [f64], mut b: [f64])
+    requires a.len == b.len
+{
+    var s = 0.0
+    for i in (0..a.len).rev() {
+        s += a[i]
+        b[i] = s
+    }
+}
+
+@noinline
+fn words_to_f64(a: [u64], mut b: [f64])
+    requires a.len == b.len
+{
+    for i in 0..a.len { b[i] = a[i] as f64 }
+}
+
+@noinline
+fn u32_to_f32(a: [u32], mut b: [f32])
+    requires a.len == b.len
+{
+    for i in 0..a.len { b[i] = a[i] as f32 }
+}
+
+@noinline
+fn unit_to_byte(a: [f32], mut b: [u8])
+    requires a.len == b.len
+{
+    for i in 0..a.len {
+        let x = a[i] * 2.0 + 0.5
+        b[i] = (if x < 0.0 { 0.0 } else if x > 255.0 { 255.0 } else { x }) as i32 as u8
+    }
+}
+
+@noinline
+fn split_colors(a: [u32], mut b: [u8])
+    requires b.len >= 4 * a.len
+{
+    for i in 0..a.len {
+        b[4 * i] = a[i] as u8
+        b[4 * i + 1] = (a[i] >> 8) as u8
+        b[4 * i + 2] = (a[i] >> 16) as u8
+        b[4 * i + 3] = (a[i] >> 24) as u8
+    }
+}
+
+@noinline
+fn join_planes(r: [u8], g: [u8], mut o: [u8])
+    requires r.len == g.len && o.len >= 4 * r.len
+{
+    for i in 0..r.len {
+        o[4 * i] = r[i]
+        o[4 * i + 1] = g[i]
+        o[4 * i + 2] = r[i] ^ g[i]
+        o[4 * i + 3] = 255
+    }
+}
+
+fn main(args: [str])
+    needs Out
+{
+    provide Alloc = Arena(1.mib)
+    let reps = args[2].to_usize() else { 0 }
+    let n = args[3].to_usize() else { 4096 }
+    if n < 1024 { return }
+    var d = make(n)
+    let acc = 0u64
+    match args[1] {
+        "interleave_f32" => for r in 0..reps {
+            interleave_f32(d.f1[..n / 2], d.f2[..n / 2], mut d.f3[..n / 2 * 2])
+            touch(mut d, r)
+        }
+        "stereo_to_mono" => for r in 0..reps {
+            stereo_to_mono(d.s1[..n / 2 * 2], mut d.s3[..n / 2])
+            touch(mut d, r)
+        }
+        "reverse_copy" => for r in 0..reps {
+            reverse_copy(d.i1[..n], mut d.i3[..n])
+            touch(mut d, r)
+        }
+        "reverse_in_place" => for r in 0..reps {
+            d.d3[..n].copy_from(d.d1[..n])
+            reverse_in_place(mut d.d3[..n])
+            touch(mut d, r)
+        }
+        "every_third" => for r in 0..reps {
+            every_third(d.i1[..n], mut d.i3[..n])
+            touch(mut d, r)
+        }
+        "spread_by_four" => for r in 0..reps {
+            spread_by_four(d.i1[..n], mut d.i3[..n])
+            touch(mut d, r)
+        }
+        "make_room" => for r in 0..reps {
+            make_room(mut d.i3[..n], r % 16, r as i32)
+            touch(mut d, r)
+        }
+        "swap_neighbours" => for r in 0..reps {
+            swap_neighbours(d.b1[..n], mut d.b3[..n])
+            touch(mut d, r)
+        }
+        "fill_places" => for r in 0..reps {
+            fill_places(mut d.d3[..n], 0.25)
+            touch(mut d, r)
+        }
+        "sum_from_behind" => for r in 0..reps {
+            sum_from_behind(d.d1[..n], mut d.d3[..n])
+            touch(mut d, r)
+        }
+        "words_to_f64" => for r in 0..reps {
+            words_to_f64(d.w1[..n], mut d.d3[..n])
+            touch(mut d, r)
+        }
+        "u32_to_f32" => for r in 0..reps {
+            u32_to_f32(d.u2[..n], mut d.f3[..n])
+            touch(mut d, r)
+        }
+        "unit_to_byte" => for r in 0..reps {
+            unit_to_byte(d.f1[..n], mut d.b3[..n])
+            touch(mut d, r)
+        }
+        "split_colors" => for r in 0..reps {
+            split_colors(d.u2[..n / 4], mut d.b3[..n])
+            touch(mut d, r)
+        }
+        "join_planes" => for r in 0..reps {
+            join_planes(d.b1[..n / 4], d.b2[..n / 4], mut d.b3[..n])
+            touch(mut d, r)
+        }
+        "none" => for r in 0..reps { touch(mut d, r) }
+        _ => {}
+    }
+    Out.println("{mix(acc, digest(d)):016x}")
+}

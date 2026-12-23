@@ -1,0 +1,104 @@
+use common.{digest, make, mix, touch}
+
+@noinline
+fn highest_first(a: [f32], k: f32, mut b: [u8])
+    requires b.len >= a.len / 8
+{
+    for j in 0..a.len / 8 {
+        var m = 0u8
+        for i in 0..8usize { m = m << 1 | (a[j * 8 + i] > k) as u8 }
+        b[j] = m
+    }
+}
+
+@noinline
+fn lowest_first(a: [u8], k: u8, mut b: [u64])
+    requires b.len >= a.len / 64
+{
+    for j in 0..a.len / 64 {
+        var m = 0u64
+        for i in 0..64usize { m |= ((a[j * 64 + i] == k) as u64) << i as u32 }
+        b[j] = m
+    }
+}
+
+@noinline
+fn moving_bit(a: [i16], b: [i16], mut o: [i32])
+    requires a.len == b.len && o.len >= a.len / 32
+{
+    for j in 0..a.len / 32 {
+        var m = 0u32
+        var bit = 1u32
+        for i in 0..32usize {
+            if a[j * 32 + i] < b[j * 32 + i] { m |= bit }
+            bit <<= 1
+        }
+        o[j] = m as i32
+    }
+}
+
+@noinline
+fn bits_to_bytes(a: [u64], mut b: [u8])
+    requires a.len == b.len
+{
+    for i in 0..b.len { b[i] = (a[i / 64] >> (i % 64) as u32 & 1) as u8 }
+}
+
+@noinline
+fn flags_of_order(a: [f64], b: [f64], mut o: [u8])
+    requires a.len == b.len && o.len == a.len
+{
+    for i in 0..a.len {
+        o[i] = (a[i] < b[i]) as u8 | ((a[i] == b[i]) as u8) << 1 | ((a[i] > b[i]) as u8) << 2
+    }
+}
+
+@noinline
+fn any_and_all(a: [f32]) -> u32 {
+    var (any, all) = (false, true)
+    for x in a {
+        any = any | (x > 127.0)
+        all = all & (x >= 0.0)
+    }
+    any as u32 * 2 + all as u32
+}
+
+fn main(args: [str])
+    needs Out
+{
+    provide Alloc = Arena(1.mib)
+    let reps = args[2].to_usize() else { 0 }
+    let n = args[3].to_usize() else { 4096 }
+    if n < 1024 { return }
+    var d = make(n)
+    var acc = 0u64
+    match args[1] {
+        "highest_first" => for r in 0..reps {
+            highest_first(d.f1[..n], 60.0, mut d.b3[..n])
+            touch(mut d, r)
+        }
+        "lowest_first" => for r in 0..reps {
+            lowest_first(d.text[..n], b' ', mut d.w3[..n])
+            touch(mut d, r)
+        }
+        "moving_bit" => for r in 0..reps {
+            moving_bit(d.s1[..n], d.s2[..n], mut d.i3[..n])
+            touch(mut d, r)
+        }
+        "bits_to_bytes" => for r in 0..reps {
+            bits_to_bytes(d.w1[..n], mut d.b3[..n])
+            touch(mut d, r)
+        }
+        "flags_of_order" => for r in 0..reps {
+            flags_of_order(d.d1[..n], d.d2[..n], mut d.b3[..n])
+            touch(mut d, r)
+        }
+        "any_and_all" => for r in 0..reps {
+            acc = mix(acc, any_and_all(d.f1[..n]) as u64)
+            touch(mut d, r)
+        }
+        "none" => for r in 0..reps { touch(mut d, r) }
+        _ => {}
+    }
+    Out.println("{mix(acc, digest(d)):016x}")
+}

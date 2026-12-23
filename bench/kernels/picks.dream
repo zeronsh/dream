@@ -1,0 +1,207 @@
+use common.{digest, make, mix, touch}
+
+@noinline
+fn argmax_f32(a: [f32]) -> usize {
+    var at = 0usize
+    for i in 1..a.len { if a[i] > a[at] { at = i } }
+    at
+}
+
+@noinline
+fn last_min(a: [i32]) -> usize {
+    var least = i32.MAX
+    var at = 0usize
+    for i in 0..a.len {
+        if a[i] <= least {
+            least = a[i]
+            at = i
+        }
+    }
+    at
+}
+
+@noinline
+fn min_and_max(a: [f64]) -> f64
+    requires a.len > 0
+{
+    var (lo, hi) = (a[0], a[0])
+    for x in a {
+        if x < lo { lo = x }
+        if x > hi { hi = x }
+    }
+    hi - lo
+}
+
+@noinline
+fn max_where(a: [i32], b: [u8], k: u8) -> i32
+    requires a.len == b.len
+{
+    var m = i32.MIN
+    for i in 0..a.len { if b[i] < k && a[i] > m { m = a[i] } }
+    m
+}
+
+@noinline
+fn first_above(a: [f64], k: f64) -> usize {
+    for i in 0..a.len { if a[i] > k { return i } }
+    a.len
+}
+
+@noinline
+fn last_index_of(a: [i32], x: i32) -> usize {
+    for i in (0..a.len).rev() { if a[i] == x { return i } }
+    a.len
+}
+
+@noinline
+fn is_sorted(a: [i32]) -> bool {
+    for i in 1..a.len { if a[i - 1] > a[i] { return false } }
+    true
+}
+
+@noinline
+fn nearly_equal(a: [f64], b: [f64], e: f64) -> bool
+    requires a.len == b.len
+{
+    for i in 0..a.len { if (a[i] - b[i]).abs() > e { return false } }
+    true
+}
+
+@noinline
+fn places_above(a: [i32], k: i32, mut b: [i32]) -> usize
+    requires a.len == b.len
+{
+    var c = 0usize
+    for i in 0..a.len {
+        if a[i] > k {
+            b[c] = i as i32
+            c += 1
+        }
+    }
+    c
+}
+
+@noinline
+fn without_spaces(a: [u8], mut b: [u8]) -> usize
+    requires a.len == b.len
+{
+    var c = 0usize
+    for x in a {
+        if x != b' ' {
+            b[c] = x
+            c += 1
+        }
+    }
+    c
+}
+
+@noinline
+fn clamp_f32(a: [f32], mut b: [f32], lo: f32, hi: f32)
+    requires a.len == b.len
+{
+    for i in 0..a.len { b[i] = if a[i] < lo { lo } else if a[i] > hi { hi } else { a[i] } }
+}
+
+@noinline
+fn clip_in_place(mut a: [i16], k: i16) {
+    for mut x in mut a {
+        if x > k { x = k } else if x < -k { x = -k }
+    }
+}
+
+@noinline
+fn choose_by_flag(c: [u8], a: [f32], b: [f32], mut o: [f32])
+    requires c.len == a.len && b.len == a.len && o.len == a.len
+{
+    for i in 0..a.len { o[i] = if c[i] & 1 != 0 { a[i] } else { b[i] } }
+}
+
+@noinline
+fn four_classes(a: [u8]) -> u64 {
+    var (letters, digits, spaces, others) = (0u64, 0u64, 0u64, 0u64)
+    for x in a {
+        if x >= b'a' && x <= b'z' || x >= b'A' && x <= b'Z' {
+            letters += 1
+        } else if x >= b'0' && x <= b'9' {
+            digits += 1
+        } else if x == b' ' || x == b'\n' {
+            spaces += 1
+        } else {
+            others += 1
+        }
+    }
+    letters * 1000003 + digits * 10007 + spaces * 101 + others
+}
+
+fn main(args: [str])
+    needs Out
+{
+    provide Alloc = Arena(1.mib)
+    let reps = args[2].to_usize() else { 0 }
+    let n = args[3].to_usize() else { 4096 }
+    if n < 1024 { return }
+    var d = make(n)
+    var acc = 0u64
+    match args[1] {
+        "argmax_f32" => for r in 0..reps {
+            acc = mix(acc, argmax_f32(d.f1[..n]) as u64)
+            touch(mut d, r)
+        }
+        "last_min" => for r in 0..reps {
+            acc = mix(acc, last_min(d.i2[..n]) as u64)
+            touch(mut d, r)
+        }
+        "min_and_max" => for r in 0..reps {
+            acc = mix(acc, min_and_max(d.d1[..n]).to_bits())
+            touch(mut d, r)
+        }
+        "max_where" => for r in 0..reps {
+            acc = mix(acc, max_where(d.i1[..n], d.b1[..n], 40) as u64)
+            touch(mut d, r)
+        }
+        "first_above" => for r in 0..reps {
+            acc = mix(acc, first_above(d.d1[..n], 1000.0) as u64)
+            touch(mut d, r)
+        }
+        "last_index_of" => for r in 0..reps {
+            acc = mix(acc, last_index_of(d.sorted[..n], -1) as u64)
+            touch(mut d, r)
+        }
+        "is_sorted" => for r in 0..reps {
+            acc = mix(acc, is_sorted(d.sorted[..n]) as u64)
+            touch(mut d, r)
+        }
+        "nearly_equal" => for r in 0..reps {
+            acc = mix(acc, nearly_equal(d.d1[..n], d.d2[..n], 1000.0) as u64)
+            touch(mut d, r)
+        }
+        "places_above" => for r in 0..reps {
+            acc = mix(acc, places_above(d.i1[..n], 1000, mut d.i3[..n]) as u64)
+            touch(mut d, r)
+        }
+        "without_spaces" => for r in 0..reps {
+            acc = mix(acc, without_spaces(d.text[..n], mut d.b3[..n]) as u64)
+            touch(mut d, r)
+        }
+        "clamp_f32" => for r in 0..reps {
+            clamp_f32(d.f1[..n], mut d.f3[..n], 10.0, 90.0)
+            touch(mut d, r)
+        }
+        "clip_in_place" => for r in 0..reps {
+            d.s3[..n].copy_from(d.s1[..n])
+            clip_in_place(mut d.s3[..n], 9000)
+            touch(mut d, r)
+        }
+        "choose_by_flag" => for r in 0..reps {
+            choose_by_flag(d.b1[..n], d.f1[..n], d.f2[..n], mut d.f3[..n])
+            touch(mut d, r)
+        }
+        "four_classes" => for r in 0..reps {
+            acc = mix(acc, four_classes(d.text[..n]))
+            touch(mut d, r)
+        }
+        "none" => for r in 0..reps { touch(mut d, r) }
+        _ => {}
+    }
+    Out.println("{mix(acc, digest(d)):016x}")
+}

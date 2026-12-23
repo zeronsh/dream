@@ -1,0 +1,160 @@
+use common.{digest, make, mix, touch}
+
+@noinline
+fn sub_saturate(a: [u8], b: [u8], mut o: [u8])
+    requires a.len == b.len && o.len == a.len
+{
+    for i in 0..a.len { o[i] = if a[i] > b[i] { a[i] - b[i] } else { 0 } }
+}
+
+@noinline
+fn distance_u8(a: [u8], b: [u8], mut o: [u8])
+    requires a.len == b.len && o.len == a.len
+{
+    for i in 0..a.len { o[i] = if a[i] > b[i] { a[i] - b[i] } else { b[i] - a[i] } }
+}
+
+@noinline
+fn add_saturate_i32(a: [i32], b: [i32], mut o: [i32])
+    requires a.len == b.len && o.len == a.len
+{
+    for i in 0..a.len {
+        let s = a[i] as i64 * 65536 + b[i] as i64 * 65536
+        o[i] = if s > i32.MAX as i64 {
+            i32.MAX
+        } else if s < i32.MIN as i64 {
+            i32.MIN
+        } else {
+            s as i32
+        }
+    }
+}
+
+@noinline
+fn scale_q15(a: [i16], k: i16, mut o: [i16])
+    requires o.len == a.len
+{
+    for i in 0..a.len { o[i] = ((a[i] as i32 * k as i32 + 16384) >> 15) as i16 }
+}
+
+@noinline
+fn bounce_back(v: [i32], mut x: [i32], limit: i32) -> usize
+    requires v.len == x.len
+{
+    var turned = 0usize
+    for i in 0..v.len {
+        var y = x[i] + v[i]
+        if y > limit {
+            y = limit - (y - limit) / 4
+            turned += 1
+        }
+        if y < 0 {
+            y = -y
+            turned += 1
+        }
+        x[i] = y
+    }
+    turned
+}
+
+@noinline
+fn raise_where(mut a: [i32], b: [u8], k: u8)
+    requires a.len == b.len
+{
+    for i in 0..a.len { if b[i] > k { a[i] += 1 } }
+}
+
+@noinline
+fn buckets_f32(a: [f32], mut b: [i32])
+    requires b.len >= 64
+{
+    b[..64].fill(0)
+    for x in a {
+        let k = (x * 0.5) as i32
+        b[(if k < 0 { 0 } else if k > 63 { 63 } else { k }) as usize] += 1
+    }
+}
+
+@noinline
+fn weigh_buckets(a: [u8], w: [f32], mut b: [f32])
+    requires a.len == w.len && b.len >= 256
+{
+    b[..256].fill(0.0)
+    for i in 0..a.len { b[a[i] as usize] += w[i] }
+}
+
+@noinline
+fn running_count(a: [u8], k: u8, mut b: [i32])
+    requires a.len == b.len
+{
+    var c = 0i32
+    for i in 0..a.len {
+        if a[i] == k { c += 1 }
+        b[i] = c
+    }
+}
+
+@noinline
+fn mean_of_three(a: [i16], mut b: [i16])
+    requires a.len == b.len && a.len > 1
+{
+    for i in 1..a.len - 1 {
+        b[i] = ((a[i - 1] as u16 as u32 + a[i] as u16 as u32 + a[i + 1] as u16 as u32) / 3) as i16
+    }
+}
+
+fn main(args: [str])
+    needs Out
+{
+    provide Alloc = Arena(1.mib)
+    let reps = args[2].to_usize() else { 0 }
+    let n = args[3].to_usize() else { 4096 }
+    if n < 1024 { return }
+    var d = make(n)
+    var acc = 0u64
+    match args[1] {
+        "sub_saturate" => for r in 0..reps {
+            sub_saturate(d.b1[..n], d.b2[..n], mut d.b3[..n])
+            touch(mut d, r)
+        }
+        "distance_u8" => for r in 0..reps {
+            distance_u8(d.b1[..n], d.b2[..n], mut d.b3[..n])
+            touch(mut d, r)
+        }
+        "add_saturate_i32" => for r in 0..reps {
+            add_saturate_i32(d.i1[..n], d.i2[..n], mut d.i3[..n])
+            touch(mut d, r)
+        }
+        "scale_q15" => for r in 0..reps {
+            scale_q15(d.s1[..n], 20000, mut d.s3[..n])
+            touch(mut d, r)
+        }
+        "bounce_back" => for r in 0..reps {
+            acc = mix(acc, bounce_back(d.i1[..n], mut d.i3[..n], 1000000) as u64)
+            touch(mut d, r)
+        }
+        "raise_where" => for r in 0..reps {
+            raise_where(mut d.i3[..n], d.b1[..n], 128)
+            touch(mut d, r)
+        }
+        "buckets_f32" => for r in 0..reps {
+            buckets_f32(d.f1[..n], mut d.i3[..n])
+            touch(mut d, r)
+        }
+        "weigh_buckets" => for r in 0..reps {
+            weigh_buckets(d.b1[..n], d.f1[..n], mut d.f3[..n])
+            touch(mut d, r)
+        }
+        "running_count" => for r in 0..reps {
+            running_count(d.text[..n], b' ', mut d.i3[..n])
+            touch(mut d, r)
+        }
+        "mean_of_three" => for r in 0..reps {
+            mean_of_three(d.s1[..n], mut d.s3[..n])
+            touch(mut d, r)
+        }
+        "none" => for r in 0..reps { touch(mut d, r) }
+        _ => {}
+    }
+    Out.println("{mix(acc, digest(d)):016x}")
+}
