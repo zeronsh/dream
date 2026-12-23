@@ -1,0 +1,45 @@
+@noinline
+fn total(xs: [u32], at: usize) -> u32 {
+    if at == xs.len { 0 } else { xs[at] + total(xs, at + 1) }
+}
+
+@noinline
+fn wide(xs: [u64], at: usize) -> u64 {
+    if at == xs.len { 5 } else { xs[at] + wide(xs, at + 1) }
+}
+
+@noinline
+fn small(xs: [u8], at: usize) -> u8 {
+    if at == xs.len { 1 } else { xs[at] + small(xs, at + 1) }
+}
+
+@noinline
+fn leaves(kids: [u32], at: u32) -> u32 {
+    let first = kids[at as usize]
+    if first == 0 { 1 } else { 1 + leaves(kids, first) + leaves(kids, first + 1) }
+}
+
+@noinline
+fn topped(xs: [u32], start: u64) -> u64 {
+    var most = start
+    for x in xs { most = most +| x as u64 }
+    most
+}
+
+fn main(args: [str])
+    needs Out
+{
+    let one = args.len as u32
+    let edge = [0xffff_fff0u32 - one, 9, 1, 0, 5 + one]
+    Out.println("{total(edge, 0)} {total(edge[1..], 0)} {total(edge[..0], 0)}")
+    let big = [0xffff_ffff_ffff_fff0u64, 9, 1]
+    Out.println("{wide(big, 0)} {wide(big[1..], 0)} {wide(big[..0], 0)}")
+    let few = [200u8, 50, 4]
+    Out.println("{small(few, 0)} {small(few[..0], 0)}")
+    Out.println("{leaves([1, 3, 0, 5, 0, 0, 0], 0)} {leaves([0], 0)}")
+    let near = 0xffff_ffff_ffff_0000u64
+    for k in [0u32, 1, 0xfffe, 0xffff, 0x10000, 0x10001, 0xffff_ffff] {
+        let sums = [k, one - one, k]
+        Out.println("{topped(sums[..1], near)} {topped(sums, near)} {topped(sums, 7)}")
+    }
+}

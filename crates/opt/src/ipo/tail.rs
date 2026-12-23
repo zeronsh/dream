@@ -267,20 +267,23 @@ impl Total {
         })
     }
     fn close(&self, f: &mut Function, b: Block, v: Value) -> Value {
-        let all = self.add(f, b, v);
         if matches!(self.sum, Sum::Plain(_)) {
-            return all[0];
+            return self.add(f, b, v)[0];
         }
         self.append(f, b, |e| {
-            let (fits, v) = if self.fits_twice() {
+            if self.fits_twice() {
                 let most = e.constant(Type::I64, fold::mask(self.ty.scalar_bits()));
-                (e.emit(Inst::Cmp(Cc::Ule, all[0], most)), e.cast(CastOp::Trunc, self.ty, all[0]))
-            } else {
-                let yes = e.constant(Type::B1, 1);
-                (e.bin(BinOp::Xor, all[1], yes), all[0])
-            };
+                let fits = e.emit(Inst::Cmp(Cc::Ule, self.at[0], most));
+                e.emit(Inst::Check(fits, TrapCode::Overflow));
+                let before = e.cast(CastOp::Trunc, self.ty, self.at[0]);
+                return vec![e.emit(Inst::Ck(CkOp::UAdd, before, v))];
+            }
+            let sum = e.emit(Inst::Ovf(CkOp::UAdd, self.at[0], v));
+            let lost = e.bin(BinOp::Or, self.at[1], Value(sum.0 + 1));
+            let yes = e.constant(Type::B1, 1);
+            let fits = e.bin(BinOp::Xor, lost, yes);
             e.emit(Inst::Check(fits, TrapCode::Overflow));
-            vec![v]
+            vec![sum]
         })[0]
     }
 }

@@ -1,0 +1,12 @@
+@noinline
+fn leaves(kids: [u32], at: u32) -> u32 {
+    let first = kids[at as usize]
+    if first == 0 { 1 } else { 1 + leaves(kids, first) + leaves(kids, first + 1) }
+}
+
+fn main(args: [str])
+    needs Out
+{
+    let k = args.len as u32
+    Out.println("{leaves([k, k + 2, 0, k + 4, 0, 0, 0], 0)}")
+}

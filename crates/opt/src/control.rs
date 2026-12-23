@@ -364,6 +364,21 @@ struct Threader<'a> {
     cfg: &'a Cfg,
 }
 impl Threader<'_> {
+    fn settles(&self, b: Block, args: List<Value>, p: Block) -> bool {
+        let f = self.f;
+        let (mut all, mut known) = (0, 0);
+        for &i in &f.blocks[b].insts {
+            let n = &f.insts[i];
+            if is_leaf(&n.op) {
+                continue;
+            }
+            all += 1;
+            let v = if let Inst::Check(c, _) = n.op { Some(c) } else { (n.count == 1).then_some(n.first) };
+            known += v.is_some_and(|v| self.known(v, b, args, p, 0) != Known::Nothing) as u32;
+        }
+        known >= 2 && 2 * known >= all
+    }
+
     fn known(&self, v: Value, b: Block, args: List<Value>, p: Block, depth: u32) -> Known {
         if let Some(k) = constant(self.f, v) {
             return Known::Const(k);
@@ -604,6 +619,36 @@ pub fn thread_edges(f: &mut Function, cfg: &Cfg) -> bool {
     true
 }
 
+fn split_returns(f: &mut Function, cfg: &Cfg) -> bool {
+    let shared = |f: &Function, b: Block| matches!(f.blocks[b].term, Term::Ret(_)) && !f.blocks[b].params.is_empty() && (2..=MAX_THREADED).contains(&f.blocks[b].insts.len());
+    let mut plans: Vec<(Block, Block, u32)> = vec![];
+    for &b in cfg.rpo.iter().filter(|b| cfg.preds[**b].len() > 1 && shared(f, **b)) {
+        let t = Threader { f, cfg };
+        for &p in &cfg.preds[b] {
+            let mut index = 0;
+            f.successors(p, |to| {
+                if to.block == b && t.settles(b, to.args, p) {
+                    plans.push((b, p, index));
+                }
+                index += 1;
+            });
+        }
+    }
+    plans.sort_unstable();
+    plans.dedup();
+    let mut c = Cloner::default();
+    for &(b, p, index) in &plans {
+        c.clear();
+        c.region(f, &[b]);
+        let mut at = 0;
+        f.map_targets(p, |t| {
+            at += 1;
+            if at - 1 == index { Target { block: c.block(b), args: t.args } } else { t }
+        });
+    }
+    !plans.is_empty()
+}
+
 fn stores_then_selects(f: &Function, cfg: &Cfg, b: Block) -> bool {
     let Term::Br { then, els, .. } = f.blocks[b].term else { return false };
     let cheap = |arm: Target, other: Target| {
@@ -826,7 +871,12 @@ fn branches_to_ranges(f: &mut Function, cfg: &Cfg) -> bool {
 
 fn if_convert(body: &mut Body, last: bool) -> Change {
     let cfg = body.cfg();
-    let joined = branches_to_ranges(&mut body.f, &cfg);
+    let split = last && split_returns(&mut body.f, &cfg);
+    if split {
+        body.invalidate(Change::Cfg);
+    }
+    let cfg = body.cfg();
+    let joined = branches_to_ranges(&mut body.f, &cfg) | split;
     if joined {
         body.invalidate(Change::Cfg);
     }
