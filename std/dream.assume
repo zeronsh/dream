@@ -678,6 +678,7 @@ std.alloc.cache_here: Cache keeps `aligned(at)` when built
 std.alloc.cache_here: Cache keeps `at == 0 || lasting(int_to_ptr(at), CACHE_BYTES / 8)` when built
 std.alloc.cache_or_new: ensures result.at != 0 && within(int_to_ptr(result.at), 0)
 std.alloc.cached_chunk: ensures result == 0 || mine(int_to_ptr(result), FIRST_CHUNK << class)
+std.alloc.chunks_of: ready(arena, 1)
 std.alloc.drop_dedicated: found.chunk.at != 0 && mine(int_to_ptr(found.chunk.at), found.chunk.bytes()) && found.chunk.bytes() >= FIRST_CHUNK
 std.alloc.empty_cache: mine(int_to_ptr(chunk.at), FIRST_CHUNK << class)
 std.alloc.empty_cache: mine(int_to_ptr(rest.at), rest.bytes)
@@ -710,7 +711,6 @@ std.alloc.is_zero: within(p, i)
 std.alloc.lay_to_rest: Rest keeps `at == 0 || mine(int_to_ptr(at), bytes)` when built
 std.alloc.lay_to_rest: inside(place, 1)
 std.alloc.lay_to_rest: mine(int_to_ptr(rest.at), rest.bytes)
-std.alloc.size_of_chunks: ready(arena, 1)
 std.alloc.take_chunk: ensures aligned(result.0) && result.1 >= bytes
 std.alloc.unmap_chunks: chunk.at != 0 && mine(int_to_ptr(chunk.at), chunk.bytes()) && aligned(chunk.at)
 std.alloc.unmap_chunks: what a turn of this loop gives away is its own again in the next

@@ -1774,14 +1774,15 @@ fn holds(p: ptr<u8>, size: usize, what: u8) -> bool {
     true
 }
 
-fn size_of_chunks(arena: ptr<Arena>) -> usize {
-    var sum = 0usize
+fn chunks_of(arena: ptr<Arena>) -> (usize, usize) {
+    var (count, sum) = (0usize, 0usize)
     var chunk = arena.peek().chunk
     while chunk.at != 0 {
+        count += 1
         sum += chunk.bytes()
         chunk = chunk.next()
     }
-    sum
+    (count, sum)
 }
 
 test "an arena goes back to a mark, whatever was added behind it" {
@@ -1815,7 +1816,9 @@ test "an arena goes back to a mark, whatever was added behind it" {
         ]
         let is_empty = now[0] == now[2] + CHUNK_HEADER && now[3] == 0
         expect now == state || is_empty && now[2] != state[2]
-        expect size_of_chunks(a) <= 4.mib
+        let first_and_doubled_up_to_dedicated = 6usize
+        let (count, sum) = chunks_of(a)
+        expect count <= first_and_doubled_up_to_dedicated && sum <= LARGEST_KEPT + 5 * DEDICATED
     }
     expect holds(before, 100, 1) && holds(kept, 40, 3)
 }
