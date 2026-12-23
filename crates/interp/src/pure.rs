@@ -157,7 +157,7 @@ pub fn quick(op: &Inst, ty: Type, first: Value, regs: &mut [Small]) -> Res<bool>
             let (a, b) = (get(a), get(b));
             let ((x, ux), (y, uy)) = (lane(a), lane(b));
             let m = sem::mask(ty.scalar_bits());
-            Small::known(ty, if sem::cmp(cc, a.ty().scalar_bits(), x, y) { m } else { 0 }, if sem::cmp_undef(cc, x, ux, y, uy) { m } else { 0 })
+            Small::known(ty, if sem::cmp(cc, a.ty().scalar_bits(), x, y) { m } else { 0 }, if sem::cmp_undef(cc, a.ty().scalar_bits(), x, ux, y, uy) { m } else { 0 })
         }
         Fcmp(cc, a, b) => {
             let (a, b) = (get(a), get(b));
@@ -263,7 +263,7 @@ pub fn cmp(cc: Cc, ty: Type, a: Val, b: Val) -> Val {
     let bits = a.ty.scalar_bits();
     Val::build(ty, |i| {
         let (x, y) = (a.lane(i), b.lane(i));
-        let u = sem::cmp_undef(cc, x, a.lane_undef(i), y, b.lane_undef(i));
+        let u = sem::cmp_undef(cc, bits, x, a.lane_undef(i), y, b.lane_undef(i));
         (if sem::cmp(cc, bits, x, y) { m } else { 0 }, if u { m } else { 0 })
     })
 }

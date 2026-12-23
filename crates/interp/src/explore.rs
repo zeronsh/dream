@@ -193,7 +193,8 @@ fn compare(m: &Module, b: &Finish, a: &Finish) -> Result<(), String> {
     for (k, (x, y)) in b.memory.iter().zip(&a.memory).enumerate() {
         if let Some(i) = memory_differs(m.pointer(), x, y) {
             let s = i / 8 * 8;
-            return Err(format!("memory differs in object {k} at byte {i}\n  before: {:02x?}\n  after:  {:02x?}", &x.0[s..s + 8], &y.0[s..s + 8]));
+            let word = |bytes: &[u8]| format!("{:02x?}", &bytes[s..bytes.len().min(s + 8)]);
+            return Err(format!("memory differs in object {k} at byte {i}\n  before: {}\n  after:  {}", word(&x.0), word(&y.0)));
         }
     }
     Ok(())

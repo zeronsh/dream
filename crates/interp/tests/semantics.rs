@@ -436,3 +436,20 @@ fn a_nan_whose_bits_are_read_is_not_compared_after_a_transformation() {
     assert!(diff::check_native(&case(forwarded.clone()), &other_sign).is_err());
     assert_eq!(diff::check_natives_after(&case(kept), &|m| *m = forwarded.clone(), &[&other_sign]), Ok(()));
 }
+
+#[test]
+fn a_comparison_is_undefined_only_if_the_undefined_bits_decide_it() {
+    use dream_interp::sem::{cmp, cmp_undef};
+    use dream_ir::Cc::*;
+    const BITS: u32 = 3;
+    let fillings = |known: u64, open: u64| (0..1 << BITS).filter(move |x| x & !open == known & !open);
+    for cc in [Eq, Ne, Slt, Sle, Sgt, Sge, Ult, Ule, Ugt, Uge] {
+        for case in 0..1u64 << (4 * BITS) {
+            let part = |i: u32| case >> (i * BITS) & 7;
+            let (a, ua, b, ub) = (part(0), part(1), part(2), part(3));
+            let mut answers = fillings(a, ua).flat_map(|x| fillings(b, ub).map(move |y| cmp(cc, BITS, x, y)));
+            let first = answers.next().unwrap();
+            assert_eq!(cmp_undef(cc, BITS, a, ua, b, ub), answers.any(|r| r != first), "{cc:?} {a:03b}?{ua:03b} {b:03b}?{ub:03b}");
+        }
+    }
+}

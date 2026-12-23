@@ -298,7 +298,19 @@ pub fn cast_undef(op: CastOp, from: Type, to: Type, ua: u64) -> u64 {
     }
 }
 #[inline]
-pub fn cmp_undef(cc: Cc, a: u64, ua: u64, b: u64, ub: u64) -> bool {
+pub fn cmp_undef(cc: Cc, bits: u32, a: u64, ua: u64, b: u64, ub: u64) -> bool {
     let u = ua | ub;
-    u != 0 && !(matches!(cc, Cc::Eq | Cc::Ne) && (a ^ b) & !u != 0)
+    if u == 0 {
+        return false;
+    }
+    let (order, sign) = match cc {
+        Cc::Eq | Cc::Ne => return (a ^ b) & !u == 0,
+        Cc::Slt => (Cc::Ult, 1 << (bits - 1)),
+        Cc::Sle => (Cc::Ule, 1 << (bits - 1)),
+        Cc::Sgt => (Cc::Ugt, 1 << (bits - 1)),
+        Cc::Sge => (Cc::Uge, 1 << (bits - 1)),
+        cc => (cc, 0),
+    };
+    let (a, b) = (a ^ sign, b ^ sign);
+    cmp(order, bits, a & !ua, b | ub) != cmp(order, bits, a | ua, b & !ub)
 }
