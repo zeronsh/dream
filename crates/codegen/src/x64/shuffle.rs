@@ -546,7 +546,7 @@ impl Isel<'_, X64> {
         }
         let in_lane = m.iter().enumerate().all(|(i, p)| p.is_none_or(|p| p.1 as usize / 16 == i / 16));
         if !in_lane {
-            return if self.wide { self.permute_two(d, a, b, m) } else { self.slide_over_both(d, a, b, m) || self.pair_then_permute(d, a, b, m) };
+            return if self.wide { self.permute_two(d, a, b, m) } else { self.slide_over_both(d, a, b, m) || self.pair_then_permute(d, a, b, m) || self.pair_then_pick(d, a, b, m) };
         }
         if self.pair_in_lanes(d, a, b, m) {
             return true;
@@ -585,63 +585,88 @@ impl Isel<'_, X64> {
         self.v2i(vop::VPERMQ, 32, d, t, 0b11_01_10_00);
         true
     }
+    fn pair_then_pick(&mut self, d: VReg, a: VReg, b: VReg, m: &[Pick]) -> bool {
+        let mut from = [0u8; 2];
+        let mut parts = vec![];
+        for (h, half) in m.chunks(16).enumerate() {
+            let mut lanes = half.iter().flatten().map(|p| p.1 / 16);
+            let Some(lane) = lanes.next() else { return false };
+            if lanes.any(|l| l != lane) {
+                return false;
+            }
+            from[h] = lane;
+            let low = half.iter().map(|p| p.map(|p| (p.0, p.1 & 15)));
+            let high = half.iter().map(|p| p.map(|p| (p.0, p.1 & 15 | 16)));
+            parts.push(low.chain(high).collect::<Vec<Pick>>());
+        }
+        let (Some(p0), Some(p1)) = (in_lanes(&parts[0]), in_lanes(&parts[1])) else { return false };
+        let (t0, t1) = (self.vec(32), self.vec(32));
+        self.pair(t0, a, b, 32, p0);
+        self.pair(t1, a, b, 32, p1);
+        self.v3i(vop::VPERM2I128, 32, d, t0, t1, from[0] | (2 | from[1]) << 4);
+        true
+    }
     fn pair_in_lanes(&mut self, d: VReg, a: VReg, b: VReg, m: &[Pick]) -> bool {
-        let w = m.len() as u8;
-        let lanes = w as usize / 16;
-        const LO: [Vop; 4] = [vop::VPUNPCKLBW, vop::VPUNPCKLWD, vop::VPUNPCKLDQ, vop::VPUNPCKLQDQ];
-        const HI: [Vop; 4] = [vop::VPUNPCKHBW, vop::VPUNPCKHWD, vop::VPUNPCKHDQ, vop::VPUNPCKHQDQ];
-        for (k, e) in [1usize, 2, 4, 8].into_iter().enumerate() {
-            let Some(el) = elements(m, e) else { continue };
-            let per = 16 / e;
-            for (op, base) in [(LO[k], 0), (HI[k], per / 2)] {
-                for swap in [0usize, 1] {
-                    let ok = el.iter().enumerate().all(|(i, p)| {
-                        let (lane, j) = (i / per, i % per);
-                        p.is_none_or(|p| p.0 == (j & 1) ^ swap && p.1 as usize == lane * per + base + j / 2)
-                    });
-                    if ok {
-                        let (x, y) = if swap == 0 { (a, b) } else { (b, a) };
-                        self.v3(op, w, d, x, y);
-                        return true;
-                    }
-                }
-            }
+        let Some(how) = in_lanes(m) else { return false };
+        self.pair(d, a, b, m.len() as u8, how);
+        true
+    }
+    fn pair(&mut self, d: VReg, a: VReg, b: VReg, w: u8, (op, swap, imm): InLanes) {
+        let (x, y) = if swap { (b, a) } else { (a, b) };
+        match imm {
+            Some(imm) => self.v3i(op, w, d, x, y, imm),
+            None => self.v3(op, w, d, x, y),
         }
-        if let Some(el) = elements(m, 8) {
+    }
+}
+type InLanes = (Vop, bool, Option<u8>);
+fn in_lanes(m: &[Pick]) -> Option<InLanes> {
+    let lanes = m.len() / 16;
+    const LO: [Vop; 4] = [vop::VPUNPCKLBW, vop::VPUNPCKLWD, vop::VPUNPCKLDQ, vop::VPUNPCKLQDQ];
+    const HI: [Vop; 4] = [vop::VPUNPCKHBW, vop::VPUNPCKHWD, vop::VPUNPCKHDQ, vop::VPUNPCKHQDQ];
+    for (k, e) in [1usize, 2, 4, 8].into_iter().enumerate() {
+        let Some(el) = elements(m, e) else { continue };
+        let per = 16 / e;
+        for (op, base) in [(LO[k], 0), (HI[k], per / 2)] {
             for swap in [0usize, 1] {
-                if el.iter().enumerate().all(|(i, p)| p.is_none_or(|p| p.0 == (i & 1) ^ swap)) {
-                    let imm = el.iter().enumerate().fold(0, |x, (i, p)| x | (p.map_or(0, |p| p.1) & 1) << i);
-                    let (x, y) = if swap == 0 { (a, b) } else { (b, a) };
-                    self.v3i(vop::VSHUFPD, w, d, x, y, imm);
-                    return true;
-                }
-            }
-        }
-        if let Some(el) = elements(m, 4) {
-            for swap in [0usize, 1] {
-                let side = el.iter().enumerate().all(|(i, p)| p.is_none_or(|p| p.0 == (i % 4 / 2) ^ swap));
-                let one: Vec<Pick> = (0..4).map(|k| (0..lanes).find_map(|l| el[k + 4 * l])).collect();
-                let uniform = el.iter().enumerate().all(|(i, p)| p.is_none_or(|p| p.1 & 3 == one[i % 4].unwrap().1 & 3));
-                if side && uniform {
-                    let (x, y) = if swap == 0 { (a, b) } else { (b, a) };
-                    self.v3i(vop::VSHUFPS, w, d, x, y, imm4(&one));
-                    return true;
-                }
-            }
-        }
-        for swap in [0usize, 1] {
-            for n in 1..16usize {
-                let ok = m.iter().enumerate().all(|(i, p)| {
-                    let (lane, j) = (i / 16, i % 16 + n);
-                    p.is_none_or(|p| if j < 16 { p.0 == swap && p.1 as usize == lane * 16 + j } else { p.0 != swap && p.1 as usize == lane * 16 + j - 16 })
+                let ok = el.iter().enumerate().all(|(i, p)| {
+                    let (lane, j) = (i / per, i % per);
+                    p.is_none_or(|p| p.0 == (j & 1) ^ swap && p.1 as usize == lane * per + base + j / 2)
                 });
                 if ok {
-                    let (lo, hi) = if swap == 0 { (a, b) } else { (b, a) };
-                    self.v3i(vop::VPALIGNR, w, d, hi, lo, n as u8);
-                    return true;
+                    return Some((op, swap == 1, None));
                 }
             }
         }
-        false
     }
+    if let Some(el) = elements(m, 8) {
+        for swap in [0usize, 1] {
+            if el.iter().enumerate().all(|(i, p)| p.is_none_or(|p| p.0 == (i & 1) ^ swap)) {
+                let imm = el.iter().enumerate().fold(0, |x, (i, p)| x | (p.map_or(0, |p| p.1) & 1) << i);
+                return Some((vop::VSHUFPD, swap == 1, Some(imm)));
+            }
+        }
+    }
+    if let Some(el) = elements(m, 4) {
+        for swap in [0usize, 1] {
+            let side = el.iter().enumerate().all(|(i, p)| p.is_none_or(|p| p.0 == (i % 4 / 2) ^ swap));
+            let one: Vec<Pick> = (0..4).map(|k| (0..lanes).find_map(|l| el[k + 4 * l])).collect();
+            let uniform = el.iter().enumerate().all(|(i, p)| p.is_none_or(|p| p.1 & 3 == one[i % 4].unwrap().1 & 3));
+            if side && uniform {
+                return Some((vop::VSHUFPS, swap == 1, Some(imm4(&one))));
+            }
+        }
+    }
+    for swap in [0usize, 1] {
+        for n in 1..16usize {
+            let ok = m.iter().enumerate().all(|(i, p)| {
+                let (lane, j) = (i / 16, i % 16 + n);
+                p.is_none_or(|p| if j < 16 { p.0 == swap && p.1 as usize == lane * 16 + j } else { p.0 != swap && p.1 as usize == lane * 16 + j - 16 })
+            });
+            if ok {
+                return Some((vop::VPALIGNR, swap == 0, Some(n as u8)));
+            }
+        }
+    }
+    None
 }

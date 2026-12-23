@@ -1,0 +1,12 @@
+== release asm products_of_halves.sum
+has vpmaddwd ymm
+lacks vpmulld
+== release asm products_of_halves.distance
+has vpmaddwd ymm
+lacks vpmulld
+== release asm products_of_halves.all
+has vpmulhw
+has vpunpcklwd
+has vperm2i128
+lacks vpshufb
+lacks vpmulld

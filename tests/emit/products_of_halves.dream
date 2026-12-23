@@ -1,0 +1,44 @@
+@noinline
+fn sum(a: [i16], b: [i16]) -> i32 requires a.len == b.len {
+    var s = 0i32
+    for i in 0..a.len { s = s +% a[i] as i32 * b[i] as i32 }
+    s
+}
+
+@noinline
+fn distance(a: [u8], b: [u8]) -> u32 requires a.len == b.len {
+    var s = 0u32
+    for i in 0..a.len {
+        let d = a[i] as i32 - b[i] as i32
+        s = s +% (d * d) as u32
+    }
+    s
+}
+
+@noinline
+fn all(mut c: [i32], a: [i16], b: [i16]) requires a.len == c.len && b.len == c.len {
+    for i in 0..c.len { c[i] = a[i] as i32 * b[i] as i32 }
+}
+
+fn main(args: [str])
+    needs Out
+{
+    let n = args.len as i16
+    var a = [-32768i16; 100]
+    var b = [-32768i16; 100]
+    var c = [0i32; 100]
+    var p = [0u8; 100]
+    var q = [255u8; 100]
+    Out.println("{sum(a, b)} {sum(a[..99], b[..99])} {distance(p, q)}")
+    all(mut c, a, b)
+    Out.println("{c[0]} {c[99]}")
+    for i in 0..100usize {
+        a[i] = i as i16 * 321 - 16000 + n
+        b[i] = 32767 - i as i16 * 325
+        p[i] = (i * 7) as u8
+        q[i] = (i * 31 + 5) as u8
+    }
+    all(mut c, a, b)
+    Out.println("{sum(a, b)} {distance(p, q)}")
+    Out.println("{c[0]} {c[17]} {c[42]} {c[98]} {c[99]}")
+}

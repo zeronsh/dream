@@ -1,6 +1,6 @@
 use super::divide;
 use super::r#gen::Gen;
-use super::plan::{Plan, Planner};
+use super::plan::{Overflow, Plan, Planner, Red, User};
 use dream_base::FxHashMap;
 use dream_ir::*;
 
@@ -10,6 +10,12 @@ const DEPTH: u32 = 16;
 pub struct Slim {
     pub lane: Type,
     exact: u32,
+}
+
+#[derive(Clone, Copy)]
+pub struct Product {
+    pub signed: bool,
+    pub summed: bool,
 }
 
 impl Plan {
@@ -95,6 +101,94 @@ pub fn find(pl: &mut Planner, p: &mut Plan) {
     };
     let of_i32 = p.of_i32.iter().filter(|(v, signed)| kept(v, **signed)).map(|(v, s)| (*v, *s)).collect();
     p.of_i32 = of_i32;
+}
+
+pub fn products(pl: &mut Planner, p: &mut Plan) {
+    let f = pl.function();
+    if pl.cpu.arch != dream_cpu::Arch::X64 || !p.scans.is_empty() {
+        return;
+    }
+    let mut wide: Vec<(Value, Value, Value)> = p
+        .need
+        .iter()
+        .filter(|v| f.ty(**v) == Type::I32 && !p.slim.contains_key(v) && !p.polys.contains_key(v) && !p.minmax.contains_key(v))
+        .filter_map(|v| match f.def_inst(*v)? {
+            Inst::Bin(BinOp::Mul, a, b) => Some((*v, a, b)),
+            Inst::Ck(o, a, b) if o.wrapping() == BinOp::Mul && !p.flagged.iter().any(|i| f.insts[*i].first == *v) => Some((*v, a, b)),
+            _ => None,
+        })
+        .collect();
+    wide.sort_unstable_by_key(|x| x.0);
+    for (v, a, b) in wide {
+        let Def::Inst(own, _) = f.values[v].def else { continue };
+        let only = |pl: &Planner, x: Value, i: InstId| pl.users.get(&x).is_some_and(|u| u.iter().all(|u| *u == User::Inst(i)));
+        let summed = p.masked.is_none() && {
+            let chained = |r: &Red| r.op == RedOp::Add && r.count.is_none() && r.overflow == Overflow::Impossible && r.terms.iter().any(|t| t.0 == v);
+            let links = |r: &Red| r.chain.iter().filter_map(|c| if let Def::Inst(i, _) = f.values[*c].def { Some(User::Inst(i)) } else { None }).collect::<Vec<_>>();
+            let users = pl.users.get(&v);
+            p.reds.iter().any(|r| chained(r) && users.is_some_and(|u| u.len() == 1 && links(r).contains(&u[0])))
+        };
+        let fixed = |x: Value| !pl.inside(x);
+        let trivial = |x: Value| f.as_iconst(x).is_some_and(|c| c == 0 || c.unsigned_abs().is_power_of_two());
+        if trivial(a) || trivial(b) || (fixed(a) || fixed(b)) && !summed || ![a, b].iter().all(|x| fixed(*x) || only(pl, *x, own)) {
+            continue;
+        }
+        if !summed && (a == b || p.masks) {
+            continue;
+        }
+        for signed in [true, false] {
+            if !signed && summed {
+                continue;
+            }
+            let mut found = FxHashMap::default();
+            let mut fits = |pl: &mut Planner, x: Value| holds(pl, x, Type::I16, signed) && exact(pl, p, x, Type::I16, DEPTH, &mut found) == Some(16);
+            if fits(pl, a) && fits(pl, b) {
+                p.slim.extend(found);
+                p.products.insert(v, Product { signed, summed });
+                break;
+            }
+        }
+    }
+}
+
+pub(super) fn product(g: &mut Gen, a: Value, b: Value, how: Product) -> Vec<Value> {
+    let (x, y) = (vector(g, a, Type::I16), vector(g, b, Type::I16));
+    let (count, lanes) = g.split(4);
+    let half = g.f.ty(x[0]).lanes();
+    let high = if how.signed { BinOp::SMulHi } else { BinOp::UMulHi };
+    let ty = Type::I32.vec(lanes);
+    let mut out = vec![];
+    for (x, y) in x.into_iter().zip(y) {
+        let low = g.ins(Inst::Bin(BinOp::Mul, x, y));
+        let high = g.ins(Inst::Bin(high, x, y));
+        let pairs = |g: &mut Gen, from: u32, step: u32| {
+            let mask = (0..lanes).flat_map(|j| [(from + j * step) as u8, (half + from + j * step) as u8]).collect();
+            let both = g.emit(|e| e.shuffle(low, high, mask));
+            g.ins(Inst::Cast(CastOp::Bitcast, ty, both))
+        };
+        if half == lanes {
+            out.push(pairs(g, 0, 1));
+        } else if how.summed {
+            let (even, odd) = (pairs(g, 0, 2), pairs(g, 1, 2));
+            out.push(g.ins(Inst::Bin(BinOp::Add, even, odd)));
+            out.push(g.splat_const(Type::I32, lanes, 0));
+        } else if half == 16 {
+            let rows = |g: &mut Gen, from: u8| {
+                let mask = [0u8, 8].iter().flat_map(|row| (0..4).flat_map(move |j| [row + from + j, 16 + row + from + j])).collect();
+                let both = g.emit(|e| e.shuffle(low, high, mask));
+                g.ins(Inst::Cast(CastOp::Bitcast, ty, both))
+            };
+            let (near, far) = (rows(g, 0), rows(g, 4));
+            for row in [0u8, 4] {
+                let mask = (0..4).map(|j| row + j).chain((0..4).map(|j| 8 + row + j)).collect();
+                out.push(g.emit(|e| e.shuffle(near, far, mask)));
+            }
+        } else {
+            out.extend([pairs(g, 0, 1), pairs(g, lanes, 1)]);
+        }
+    }
+    debug_assert_eq!(out.len(), count as usize);
+    out
 }
 
 fn holds(pl: &mut Planner, v: Value, lane: Type, signed: bool) -> bool {

@@ -588,6 +588,15 @@ fn vector_cost<'a>(cpu: &'a Cpu, f: &Function, p: &Plan, vf: u32, bytes: u32) ->
                 } else if p.small.contains_key(&v) && !p.converts_directly() {
                     r.alu(r.split(vf, 8));
                     r.vector(Kind::FAdd, r.split(vf, 8));
+                } else if let Some(how) = p.products.get(&v) {
+                    let n = r.split(vf, 4);
+                    if how.summed && r.split(vf, 2) * 2.0 == n {
+                        r.vector(Kind::VMadd, 0.5 * n);
+                    } else {
+                        r.vector(Kind::VMul16, n);
+                        r.shuffle(n);
+                        r.vector(Kind::VUnpack, if r.width == Width::B64 { 0.0 } else { n });
+                    }
                 } else if !matches!(op, Inst::Load(..)) {
                     let ck_free = matches!(op, Inst::Ck(..)) && !p.flagged.contains(&i);
                     if ck_free { vector_op(&mut r, f, &unchecked(&op), ty, vf) } else { vector_op(&mut r, f, &op, ty, vf) }

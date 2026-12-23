@@ -856,6 +856,7 @@ impl Gen<'_> {
                     g.ins(Inst::Bin(BinOp::Mul, x, y))
                 })
             }
+            Inst::Bin(_, a, b) | Inst::Ck(_, a, b) if let Some(how) = self.p.products.get(&self.f.insts[i].first) => super::slim::product(self, a, b, *how),
             Inst::Bin(o, a, b) => self.lanewise(&[a, b], |g, x| g.ins(Inst::Bin(o, x[0], x[1]))),
             Inst::Ck(o, a, b) => {
                 let r = self.lanewise(&[a, b], |g, x| g.ins(Inst::Bin(o.wrapping(), x[0], x[1])));

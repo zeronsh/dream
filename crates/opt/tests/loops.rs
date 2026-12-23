@@ -478,3 +478,22 @@ b4:
         assert!(single >= 4, "{cpu}: {single} loads\n{}", print::function(Some(&m), "highest", &f));
     }
 }
+
+#[test]
+fn products_of_16_bits_are_computed_in_lanes_of_16_bits() {
+    use dream_ir::{BinOp, Inst};
+    let m = parse::parse_module(include_str!("loops/products.ir")).unwrap();
+    for cpu in ["x86-64-v3", "znver5"] {
+        for id in m.bodies.ids() {
+            let name = &m.decls[id].name;
+            let mut f = m.bodies[id].clone().unwrap();
+            dream_opt::loops::optimize_for(&mut f, &m, Cpu::named(cpu).unwrap());
+            f.compact();
+            let has = |op: BinOp, ty: Type| f.insts.iter().any(|i| matches!(i.op, Inst::Bin(o, a, _) if o == op && f.ty(a).is_vector() && f.ty(a).scalar() == ty));
+            let stored = name.ends_with("signed_products") && !name.starts_with("sum") || name == "shifted_products";
+            let narrow = if stored { cpu != "znver5" } else { !name.contains("unsigned") && !name.ends_with("large") };
+            let high = if name == "unsigned_products" { BinOp::UMulHi } else { BinOp::SMulHi };
+            assert_eq!((has(high, Type::I16), has(BinOp::Mul, Type::I32)), (narrow, !narrow), "@{name} for {cpu}:\n{}", print::function(Some(&m), name, &f));
+        }
+    }
+}

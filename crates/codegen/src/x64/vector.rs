@@ -272,6 +272,31 @@ impl Isel<'_, X64> {
         }
     }
 
+    fn sum_of_products(&mut self, r: Value, o: BinOp, a: Value, b: Value) -> bool {
+        let ty = self.ty(r);
+        if o != BinOp::Add || ty.scalar() != Type::I32 || ty.bytes() < 16 || self.parts_of(ty) > 1 || self.needed(a) || self.needed(b) {
+            return false;
+        }
+        let half = ty.bytes() as usize / 2;
+        let f = self.f;
+        let side = |v: Value, odd: usize| {
+            let Some(Inst::Cast(CastOp::Bitcast, _, x)) = f.def_inst(v) else { return None };
+            let Some(Inst::Shuffle(low, high, m)) = f.def_inst(x) else { return None };
+            let picks = &f.consts[m];
+            let paired = picks.len() == half && picks.iter().enumerate().all(|(k, p)| *p as usize == k / 2 * 2 + odd + k % 2 * half);
+            paired.then_some((low, high))
+        };
+        let Some((low, high)) = side(a, 0).filter(|x| side(b, 1) == Some(*x)) else { return false };
+        let (Some(Inst::Bin(BinOp::Mul, x, y)), Some(Inst::Bin(BinOp::SMulHi, z, w))) = (f.def_inst(low), f.def_inst(high)) else { return false };
+        if (x, y) != (z, w) || self.ty(x).scalar() != Type::I16 || self.ty(x).lanes() as usize != half {
+            return false;
+        }
+        let (x, y) = if self.load_foldable(x) && !self.load_foldable(y) { (y, x) } else { (x, y) };
+        let (d, x) = (self.part(r, 0), self.part(x, 0));
+        let y = self.vrm_part(y, 0);
+        self.v3m(vop::VPMADDWD, ty.bytes() as u8, d, x, y);
+        true
+    }
     pub fn vec_bin(&mut self, r: Value, o: BinOp, a: Value, b: Value) {
         let ty = self.ty(a);
         let w = self.width(ty);
@@ -288,7 +313,7 @@ impl Isel<'_, X64> {
             }
             return;
         }
-        if self.ternary(r, o, a, b) {
+        if self.ternary(r, o, a, b) || self.sum_of_products(r, o, a, b) {
             return;
         }
         let (a, b) = if (o.commutative() && self.load_foldable(a)) && !self.load_foldable(b) { (b, a) } else { (a, b) };

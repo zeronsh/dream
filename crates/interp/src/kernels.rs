@@ -839,6 +839,32 @@ impl Kernel<'_> {
             }
         }
     }
+    fn product(&mut self) -> Option<Value> {
+        let small: Vec<(Type, Value)> = self.vals.iter().copied().filter(|x| matches!(x.0, Type::I8 | Type::I16)).collect();
+        if small.is_empty() {
+            return None;
+        }
+        let widen = if self.r.chance(60) { CastOp::Sext } else { CastOp::Zext };
+        let [x, y] = [0, 1].map(|_| {
+            let (_, v) = self.r.pick(&small);
+            let v = self.b.cast(widen, Type::I32, v);
+            if self.r.chance(80) {
+                return v;
+            }
+            let (_, w) = self.r.pick(&small);
+            let w = self.b.cast(widen, Type::I32, w);
+            self.b.bin(BinOp::Sub, v, w)
+        });
+        let y = match self.r.below(10) {
+            0 => x,
+            1 => {
+                let c = self.r.pick(&[7i64, -3, 255, 32767, -32768, 32768, 65535]);
+                self.b.iconst(Type::I32, c)
+            }
+            _ => y,
+        };
+        Some(self.b.bin(BinOp::Mul, x, y))
+    }
     fn squeezed(&mut self) {
         let small: Vec<(Type, Value)> = self.vals.iter().copied().filter(|x| matches!(x.0, Type::I8 | Type::I16)).collect();
         if small.is_empty() {
@@ -943,6 +969,10 @@ impl Kernel<'_> {
             4 if self.r.chance(15) => self.joined(),
             4 if self.r.chance(50) => self.wide_tree(),
             4 if self.r.chance(60) => self.squeezed(),
+            4 if self.r.chance(60) => {
+                let v = self.product();
+                self.vals.extend(v.map(|v| (Type::I32, v)));
+            }
             5 if self.r.chance(50) => self.recur(),
             6 if self.r.chance(50) => self.side_by_side(),
             7 if self.r.chance(25) => self.members(),
@@ -1060,6 +1090,11 @@ impl Kernel<'_> {
         let ty = self.b.f.ty(acc);
         if self.gathers && ty.is_int() && ty != Type::B1 && self.r.chance(70) {
             return self.gather(acc, ty);
+        }
+        let product = if ty == Type::I32 && self.r.chance(30) { self.product() } else { None };
+        if let Some(x) = product {
+            let op = self.r.pick(&[BinOp::Add, BinOp::Add, BinOp::Add, BinOp::Sub]);
+            return self.b.bin(op, acc, x);
         }
         let x = self.val(ty);
         if ty.is_float() {
