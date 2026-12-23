@@ -147,7 +147,8 @@ impl Trial<'_> {
             return Ok(Verdict::Discarded);
         }
         let unstable = || self.expected.is_none() && (0..3).any(|_| checked.run_native(&plain, Engine::Fast, baseline, false, PROCESSOR_TIME_TO_COMPARE).difference(&debug).is_some());
-        let differs = |what: String, detail: String| if by_chance(&detail) || unstable() { Verdict::Endless } else { Verdict::Failed(Failure { signature: what, detail }) };
+        let prints_addresses = |what: &str| self.expected.is_none() && what.contains("stdout") && text.contains(".address()");
+        let differs = |what: String, detail: String| if by_chance(&detail) || prints_addresses(&what) || unstable() { Verdict::Endless } else { Verdict::Failed(Failure { signature: what, detail }) };
         let threads = self.expected.is_none() && ["par_", "spawn", "std.thread", "std.crew"].iter().any(|w| text.contains(w));
         let by_threads = |again: &dyn Fn() -> bool| threads && (0..RUNS_OF_THREADS).any(|_| again());
         let fuel = if self.expected.is_some() { FUEL } else { FUEL_OF_DAMAGED };

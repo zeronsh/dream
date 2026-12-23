@@ -200,6 +200,7 @@ impl Grow {
     }
     fn fill(&mut self, l: usize) -> Stmt {
         let ty = self.f.locals[l].ty.clone();
+        self.changed(l);
         let value = self.own(&ty, true, 1);
         self.f.locals[l].state = State::Live;
         Stmt::Assign { place: node(&ty, Kind::Local(l)), op: None, value }
