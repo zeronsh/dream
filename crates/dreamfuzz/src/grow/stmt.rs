@@ -43,6 +43,7 @@ impl Grow {
                 let gives = if label.is_none() { loops.last()?.1.clone() } else { gives };
                 Some(match gives {
                     _ if self.d.chance(50) => Stmt::Continue(label),
+                    Some(ty) if self.f.region > 0 && (!self.p.copies(&ty) || self.p.views(&ty)) => Stmt::Continue(label),
                     Some(ty) => Stmt::Give(label, self.own(&ty, true, 1)),
                     None => Stmt::Break(label),
                 })
