@@ -1,3 +1,4 @@
+use dream_base::Text;
 use dream_ast::{Ast, ItemId, ItemKind, UseTree};
 use crate::analysis::Texts;
 use crate::library::cache_directory;
@@ -71,7 +72,7 @@ pub struct Loader {
 
 pub struct Found {
     pub path: PathBuf,
-    pub text: Arc<str>,
+    pub text: Text,
 }
 
 enum Lookup {
@@ -126,7 +127,7 @@ impl Loader {
     pub fn with_texts(self, texts: Texts) -> Loader {
         Loader { texts, ..self }
     }
-    fn read(texts: &Texts, path: &Path) -> Result<Arc<str>, String> {
+    fn read(texts: &Texts, path: &Path) -> Result<Text, String> {
         match texts.get(path) {
             Some(text) => Ok(text.clone()),
             None => std::fs::read_to_string(path).map(Into::into).map_err(|e| format!("cannot read {}: {e}", path.display())),
@@ -140,7 +141,7 @@ impl Loader {
         self.load_texts(files.iter().map(read).collect::<Result<_, String>>()?, modules)
     }
 
-    pub fn load_texts(&mut self, files: Vec<(PathBuf, String, Arc<str>)>, modules: &[String]) -> Result<(), String> {
+    pub fn load_texts(&mut self, files: Vec<(PathBuf, String, Text)>, modules: &[String]) -> Result<(), String> {
         let texts = self.texts.iter().map(|(p, t)| (p.clone(), t.clone()));
         let folder = package_of(&self.root);
         let own = Package::new(folder, texts);
@@ -307,7 +308,7 @@ impl Loader {
     }
 }
 
-fn text_of(kept: &Kept, within: &str) -> Result<Arc<str>, String> {
+fn text_of(kept: &Kept, within: &str) -> Result<Text, String> {
     let bytes = kept.read(within)?.unwrap_or_default();
     String::from_utf8(bytes).map(Into::into).map_err(|_| format!("cannot read {}: it is not UTF-8", kept.path(within).display()))
 }

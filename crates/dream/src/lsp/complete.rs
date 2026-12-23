@@ -1,3 +1,4 @@
+use dream_base::Text;
 use super::answers::{Answers, is_word, word_around};
 use crate::analysis::{Analysis, Look, Texts, program_around};
 use dream_ast::token::TokenKind::{self, *};
@@ -10,7 +11,6 @@ use dream_sema::uses::Meaning;
 use dream_thir::{DefId, DefKind, FnFlavor, Program};
 use std::mem::ManuallyDrop;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 const CURSOR: &str = "cursor__";
 
@@ -260,7 +260,7 @@ pub fn complete(path: &Path, texts: Texts, at: usize, snippets: bool) -> Result<
     let spot = spot_at(&marked, word.start);
     let mut ask = |text: String| {
         let mut texts = texts.clone();
-        texts.insert(path.to_owned(), Arc::from(text));
+        texts.insert(path.to_owned(), Text::from(text));
         let std = std.take().map_or_else(|| Library::std().map(ManuallyDrop::new), Ok)?;
         Analysis::after(std, &[PathBuf::from(path)], texts, Look::Choices(path, word.start))
     };

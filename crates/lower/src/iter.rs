@@ -185,7 +185,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let first = &self.frames[0];
         let holds_itself = matches!(first.yields, Some(YieldTo::State)) && (first.def, first.args) == (def, args);
         let cost = self.consumer_cost(c.body);
-        let copies = self.cx.info(def).yields.saturating_sub(1);
+        let copies = self.cx.face(def).yields.saturating_sub(1);
         let inside_itself = self.active.iter().filter(|d| **d == def).count();
         let boxed = inside_itself > 0 && self.cx.is_boxed(Ty::new(TyKind::Opaque(def, args)));
         if holds_itself || boxed || copies * cost > DUPLICATE || self.active.len() > 60 || inside_itself > 6 || inside_itself > 0 && self.unrolled > MAX_UNROLLED {

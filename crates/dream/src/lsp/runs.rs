@@ -1,9 +1,9 @@
+use dream_base::Text;
 use super::text::{Lines, Units};
 use dream_ast::{ItemKind, TokenKind};
 use dream_base::json::Json;
 use dream_base::{SourceMap, Span};
 use std::path::Path;
-use std::sync::Arc;
 
 pub const COMMAND: &str = "dream.test";
 const SEEDS: &str = "--seeds=1000";
@@ -17,7 +17,7 @@ pub fn arguments_for(how: &str) -> Option<&'static [&'static str]> {
     HOWS.iter().find(|h| h.0 == how).map(|h| h.1)
 }
 
-pub fn lenses(path: &Path, text: Arc<str>, units: Units) -> Json {
+pub fn lenses(path: &Path, text: Text, units: Units) -> Json {
     let mut sources = SourceMap::default();
     let id = sources.add(path, "", text);
     let file = sources.file(id);

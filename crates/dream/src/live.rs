@@ -1,3 +1,4 @@
+use dream_base::Text;
 use crate::analysis::{Origin, Texts};
 use crate::cli::{self, Cache, Command, Options, Request};
 use crate::damage::Damage;
@@ -21,7 +22,6 @@ use std::ffi::OsString;
 use std::mem::ManuallyDrop;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 pub trait Reports {
     fn found(&self, diags: Vec<Diag>, sources: &SourceMap, first_file: usize, done: bool);
@@ -126,7 +126,7 @@ impl Check<'_> {
         let stamps: Vec<Stamp> = origin.files.iter().map(|f| Stamp::of(&f.0)).collect();
         image::begin();
         let names = ManuallyDrop::new(library.names);
-        let mut loader = Loader::new(&origin.project.modules_root, origin.project.std.clone(), library.loaded).with_packages(crate::packages::Access::Look).with_texts(texts.iter().map(|(path, text)| (path.clone(), Arc::from(&**text))).collect());
+        let mut loader = Loader::new(&origin.project.modules_root, origin.project.std.clone(), library.loaded).with_packages(crate::packages::Access::Look).with_texts(texts.iter().map(|(path, text)| (path.clone(), Text::from(&**text))).collect());
         let first_file = loader.loaded.asts.len();
         loader.load(&origin.files, &[])?;
         let mut loaded = ManuallyDrop::new(loader.loaded);

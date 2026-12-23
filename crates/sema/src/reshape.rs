@@ -443,14 +443,16 @@ impl<'a> Collector<'a> {
                 n.module = *m;
                 n.exported |= MODULE;
             }
-            self.cx.known.p.defs[*m].trusted = false;
+            self.cx.known.p.trust(*m, false);
         }
         self.cx.known.own_variants.retain(|(m, _), _| *m < first);
         self.cx.known.p.tests.clear();
         let mut new: FxHashMap<usize, Vec<Span>> = FxHashMap::default();
         for (ast, (m, proof)) in files.into_iter().zip(homes) {
             let scope = self.scope_of(m, proof);
-            self.cx.known.p.defs[m].trusted |= self.cx.asts[ast].trusted.is_some() && !proof;
+            if self.cx.asts[ast].trusted.is_some() && !proof {
+                self.cx.known.p.trust(m, true);
+            }
             if proof {
                 let units = plan.shape[ast - plan.first_file].as_ref();
                 let items: Vec<(usize, ItemId)> = units.map_or_else(|| self.cx.asts[ast].root.iter().map(|i| (ast, *i)).collect(), |units| units.iter().map(|u| (u.ast, u.item)).collect());

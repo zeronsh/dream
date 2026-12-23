@@ -202,10 +202,10 @@ pub fn fn_errors(cx: &Cx, d: DefId, args: Tys) -> Vec<Ty> {
     out
 }
 
-fn role(cx: &Cx, d: DefId, declared: Ty, local: Option<&LocalId>) -> Role {
+fn role(declared: Ty, is_steady: bool) -> Role {
     match declared.kind() {
         TyKind::Slice(_) => Role::Lender,
-        _ if local.is_some_and(|l| cx.info(d).steady.contains(l.0 as usize)) => Role::Keeper,
+        _ if is_steady => Role::Keeper,
         _ => Role::Plain,
     }
 }
@@ -221,7 +221,7 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
             }
             let sig = cx.p.sig(k.def);
             let handles = sig.has_self && cx.handles_service(cx.mono(sig.params[0].ty, k.args));
-            let locals = &cx.info(k.def).params;
+            let faces = &cx.face(k.def).params;
             let chained = k.part != Part::Fn;
             let params: Vec<_> = sig
                 .params
@@ -229,7 +229,7 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
                 .enumerate()
                 .map(|(i, p)| {
                     let ty = cx.mono(p.ty, k.args);
-                    let role = if chained { link_role(cx, i, ty) } else if i == 0 && handles { Role::Handler } else { role(cx, k.def, p.ty, locals.get(i)) };
+                    let role = if chained { link_role(cx, i, ty) } else if i == 0 && handles { Role::Handler } else { role(p.ty, faces.get(i).is_some_and(|f| f.steady)) };
                     (p.mode, ty, role)
                 })
                 .collect();
@@ -254,7 +254,8 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
             let c = &cx.bodies.body(k.def).unwrap().closures[ClosureId(id)];
             let mut params = vec![(Mode::Read, env, Role::Plain)];
             let locals = &cx.bodies.body(k.def).unwrap().locals;
-            params.extend(c.params.iter().map(|p| (p.mode, cx.mono_in_closure(k.def, id, locals[p.local].ty, k.args), role(cx, k.def, locals[p.local].ty, Some(&p.local)))));
+            let steady = &cx.info(k.def).steady;
+            params.extend(c.params.iter().map(|p| (p.mode, cx.mono_in_closure(k.def, id, locals[p.local].ty, k.args), role(locals[p.local].ty, steady.contains(p.local.0 as usize)))));
             let attrs = FuncAttrs { inline: Inline::Auto, newer: cx.p.fns.get(&k.def).is_some_and(|s| s.newer), ..FuncAttrs::default() };
             build(cx, Shape { params: &params, ret: cx.mono_in_closure(k.def, id, c.ret, k.args), errs: Ty::error_set(&closure_errors(cx, env)), needs: &[] }, attrs)
         }

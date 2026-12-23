@@ -64,11 +64,45 @@ impl std::fmt::Debug for Span {
     }
 }
 
+#[derive(Clone, Default)]
+pub struct Text {
+    text: &'static str,
+    owner: Option<Arc<str>>,
+}
+impl Text {
+    pub fn keep_forever(&mut self) {
+        std::mem::forget(self.owner.take());
+    }
+}
+impl<T: Into<Arc<str>>> From<T> for Text {
+    fn from(text: T) -> Text {
+        let owner: Arc<str> = text.into();
+        Text { text: unsafe { &*Arc::as_ptr(&owner) }, owner: Some(owner) }
+    }
+}
+impl std::ops::Deref for Text {
+    type Target = str;
+    #[inline]
+    fn deref(&self) -> &str {
+        self.text
+    }
+}
+impl AsRef<str> for Text {
+    fn as_ref(&self) -> &str {
+        self.text
+    }
+}
+impl PartialEq for Text {
+    fn eq(&self, other: &Text) -> bool {
+        self.text == other.text
+    }
+}
+
 #[derive(Clone)]
 pub struct SourceFile {
     pub path: PathBuf,
     pub module: String,
-    pub text: Arc<str>,
+    pub text: Text,
     pub base: u32,
 }
 
@@ -99,7 +133,7 @@ impl Fragment {
 }
 
 impl SourceMap {
-    pub fn add(&mut self, path: impl AsRef<Path>, module: impl Into<String>, text: impl Into<Arc<str>>) -> FileId {
+    pub fn add(&mut self, path: impl AsRef<Path>, module: impl Into<String>, text: impl Into<Text>) -> FileId {
         let base = self.end();
         self.files.push(SourceFile { path: crate::system::shown(path.as_ref()).into(), module: module.into(), text: text.into(), base });
         FileId(self.files.len() as u32 - 1)
@@ -141,6 +175,10 @@ impl SourceMap {
             Some(f) => (self.packages.files_of(&self.file(f).module), &self.file(f).path),
             None => (&self.packages.own, Path::new("")),
         }
+    }
+    pub fn keep_forever(&mut self) {
+        self.files.iter_mut().for_each(|f| f.text.keep_forever());
+        self.files = crate::alloc::with_room(self.files.iter().cloned());
     }
     pub fn file(&self, id: FileId) -> &SourceFile {
         &self.files[id.0 as usize]

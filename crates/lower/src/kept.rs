@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 pub struct Kept {
     shared: Arc<Shared>,
+    lang: LangIds,
     t: Tables,
     func: Vec<FuncId>,
     global: Vec<GlobalId>,
@@ -68,9 +69,11 @@ fn with_summaries(shared: &mut Arc<Shared>, p: &Program, target: Target, changed
             && let Some(old) = summaries.get(d.0 as usize)
         {
             let new = crate::scan::scan(p, p, target, d);
+            if !old.looks_like(&new) {
+                all.push(Read::summary(d));
+            }
             if *old != new {
                 summaries.replace(d.0 as usize, new);
-                all.push(Read::summary(d));
             }
         }
     }
@@ -112,6 +115,7 @@ fn gather<T: Clone>(x: &mut T) {
 
 pub struct Checked {
     shared: Arc<Shared>,
+    lang: LangIds,
     t: Tables,
     reads: Vec<(FuncId, Reads)>,
     dependents: Vec<(Read, Dependent)>,
@@ -119,8 +123,8 @@ pub struct Checked {
 
 impl Checked {
     pub(crate) fn new(cx: Cx, units: Vec<(FuncId, Reads)>) -> Checked {
-        let Cx { shared, t, .. } = cx;
-        Checked { shared, t, reads: units, dependents: vec![] }
+        let Cx { shared, t, lang, .. } = cx;
+        Checked { shared, lang, t, reads: units, dependents: vec![] }
     }
 
     pub fn settle(&mut self) {
@@ -142,7 +146,7 @@ impl Checked {
     pub fn redo(mut self, p: &Program, sources: &SourceMap, target: Target, bodies: &[DefId], headers: &[DefId], reads: &[Read]) -> Option<()> {
         Arc::get_mut(&mut self.shared)?.take_in(p, sources, Opts::default());
         let changed = with_summaries(&mut self.shared, p, target, reads)?;
-        let cx = Cx::with(p, p, sources, Opts { target, ..Opts::default() }, LangIds::load(p), self.shared, self.t);
+        let cx = Cx::with(p, p, sources, Opts { target, ..Opts::default() }, self.lang.again(p), self.shared, self.t);
         let old = cx.inst_count();
         let (mut again, mut gone) = (BitSet::new(old), BitSet::new(old));
         cx.t.instances_of(headers).iter().for_each(|f| _ = gone.insert(f.0 as usize));
@@ -182,8 +186,8 @@ impl Checked {
 
 impl Kept {
     pub(crate) fn new(cx: Cx, n: Numbering) -> Kept {
-        let Cx { shared, t, opts, .. } = cx;
-        Kept { shared, t, func: n.func, global: n.global, reads: n.reads, uses: n.uses, starts: n.starts, names: FxHashSet::default(), written: n.written, twins: vec![], twin_names: FxHashSet::default(), dependents: vec![], watched: opts.watched }
+        let Cx { shared, t, opts, lang, .. } = cx;
+        Kept { shared, lang, t, func: n.func, global: n.global, reads: n.reads, uses: n.uses, starts: n.starts, names: FxHashSet::default(), written: n.written, twins: vec![], twin_names: FxHashSet::default(), dependents: vec![], watched: opts.watched }
     }
 
     pub fn settle(&mut self, module: &Module) {
@@ -286,7 +290,7 @@ impl Kept {
         let t = std::mem::take(&mut self.t);
         let old = module.decls.len();
         t.globals.lock().unwrap().list = std::mem::take(&mut module.globals.raw);
-        let mut cx = Cx::with(p, p, sources, opts, LangIds::load(p), self.shared.clone(), t);
+        let mut cx = Cx::with(p, p, sources, opts, self.lang.again(p), self.shared.clone(), t);
         let mut stale = BitSet::new(old);
         let mut gone = BitSet::new(old);
         let mut drop_inst = |cx: &Cx, f: FuncId, stale: &mut BitSet| {

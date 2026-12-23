@@ -1,3 +1,4 @@
+use dream_base::Text;
 use crate::analysis::{Analysis, Look, Texts};
 use crate::cli::{Options, Shape};
 use dream_base::{SourceMap, crash};
@@ -5,18 +6,17 @@ use dream_highlight::Piece;
 use std::io::{IsTerminal, Read as _, Write as _};
 use std::path::Path;
 use std::process::ExitCode;
-use std::sync::Arc;
 
 pub const STDIN: &str = "<stdin>";
 
-pub fn from_tokens(path: &Path, text: Arc<str>) -> Vec<Piece> {
+pub fn from_tokens(path: &Path, text: Text) -> Vec<Piece> {
     let mut sources = SourceMap::default();
     let id = sources.add(path, "", text);
     let (ast, _) = dream_parse::parse_file(id, sources.file(id));
     dream_highlight::highlight(sources.file(id), &ast, None)
 }
 
-fn from_compiler(path: &Path, text: Arc<str>) -> Option<Vec<Piece>> {
+fn from_compiler(path: &Path, text: Text) -> Option<Vec<Piece>> {
     let texts = Texts::from_iter([(path.to_owned(), text)]);
     let analysis = Analysis::of(&[path.to_owned()], texts, Look::Everything).ok()?;
     Some(analysis.highlight(analysis.file(path)?))
@@ -32,7 +32,7 @@ pub fn run(o: &Options) -> Result<ExitCode, String> {
         text = std::fs::read_to_string(input).map_err(|e| format!("cannot read {}: {e}", input.display()))?;
     }
     let path = if from_stdin { Path::new(STDIN) } else { input };
-    let text: Arc<str> = text.into();
+    let text: Text = text.into();
     let shape = o.shape.unwrap_or(Shape::Ansi);
     let color = o.color.wanted(std::io::stdout().is_terminal());
     let print = {
@@ -46,7 +46,7 @@ pub fn run(o: &Options) -> Result<ExitCode, String> {
     print(if o.tokens_only { None } else { from_compiler(path, text) })
 }
 
-fn write(shape: Shape, color: bool, path: &Path, text: &Arc<str>, known: Option<Vec<Piece>>) -> Result<ExitCode, String> {
+fn write(shape: Shape, color: bool, path: &Path, text: &Text, known: Option<Vec<Piece>>) -> Result<ExitCode, String> {
     let checked = known.is_some();
     let pieces = known.unwrap_or_else(|| from_tokens(path, text.clone()));
     let shown = path.to_string_lossy();

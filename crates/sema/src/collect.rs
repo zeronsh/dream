@@ -75,7 +75,9 @@ impl<'a> Collector<'a> {
         for (i, (m, proof)) in (old.asts..).zip(modules) {
             let ast = &self.cx.asts[i];
             let scope = self.scope_of(m, proof);
-            self.cx.known.p.defs[m].trusted |= ast.trusted.is_some() && !proof;
+            if ast.trusted.is_some() && !proof {
+                self.cx.known.p.trust(m, true);
+            }
             self.cx.known.p.defs[m].raw |= self.cx.in_std(m) && ast.root.first().is_some_and(|x| is_marked_raw(ast, &ast.items[*x]));
             if proof {
                 self.only_proofs(ast, &ast.root);
@@ -319,7 +321,7 @@ impl<'a> Collector<'a> {
                 && let [arg] = a.expr_lists[at.args]
                 && let ExprKind::Str(s) = a.exprs[arg].kind
             {
-                self.cx.p.lang.items.insert(s, d);
+                self.cx.p.lang.insert(s, d);
             }
         }
         match it.kind {

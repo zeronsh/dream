@@ -215,7 +215,7 @@ impl<'a> Checker<'a> {
         let flow = sig.map(|_| flows.of(p, &mut s.props, def));
         let copied = sig.map_or(vec![], |s| numbers_for_copied(p, &s.generics));
         let bounds = s.without.as_deref().unwrap_or(sig.map_or(&[][..], |s| &s.generics.bounds));
-        let told = flows.tell_more(bounds).then(|| Box::new(s.props.within(bounds.to_vec())));
+        let told = flows.tell_more(p, bounds).then(|| Box::new(s.props.within(bounds.to_vec())));
         Checker {
             p,
             flows,

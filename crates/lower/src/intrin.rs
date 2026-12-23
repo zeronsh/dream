@@ -724,7 +724,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         loop {
             let TyKind::Opaque(def, _) = il.ty.kind() else { return None };
-            if def != self.cx.lang.vec_into_iter && !self.cx.info(def).thins {
+            if def != self.cx.lang.vec_into_iter && !self.cx.face(def).thins {
                 return None;
             }
             (p, il) = match p {

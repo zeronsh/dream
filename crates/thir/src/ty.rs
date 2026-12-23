@@ -169,6 +169,14 @@ static INTERNER: Root<Interner> = Root::new(|| {
 type FnTypes = Mutex<FxHashMap<u64, Vec<&'static FnTy>>>;
 static FNS: Root<FnTypes> = Root::new(Mutex::default);
 
+pub fn gather() {
+    let i = INTERNER.get();
+    let mut kinds = i.shards.each_ref().map(|s| s.lock().unwrap());
+    kinds.iter_mut().for_each(|s| **s = s.clone());
+    let mut lists = i.lists.each_ref().map(|s| s.lock().unwrap());
+    lists.iter_mut().for_each(|s| **s = s.clone());
+}
+
 pub fn saved() -> [&'static dyn Saved; 2] {
     [&INTERNER, &FNS]
 }

@@ -7,6 +7,7 @@ mod text;
 mod wire;
 pub mod worker;
 
+use dream_base::Text;
 use crate::analysis::program_around;
 use crate::cli::WORKER;
 use dream_base::json::Json;
@@ -15,7 +16,6 @@ use dream_highlight::Modifiers;
 use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
-use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 use text::{Position, Units};
@@ -35,7 +35,7 @@ struct Document {
     uri: String,
     path: PathBuf,
     version: Json,
-    text: Arc<str>,
+    text: Text,
     revision: u64,
     program: PathBuf,
     tokens: Option<(u64, String)>,
@@ -368,7 +368,7 @@ impl<W: Write> Server<W> {
             }
             ("textDocument/didOpen", Some(path)) => {
                 let d = params.get("textDocument");
-                let text: Arc<str> = d.get("text").text().unwrap_or("").into();
+                let text: Text = d.get("text").text().unwrap_or("").into();
                 self.count += 1;
                 let program = program_of(&path, &text);
                 let uri = d.get("uri").text().unwrap_or("").to_owned();

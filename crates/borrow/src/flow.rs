@@ -872,16 +872,16 @@ pub struct Flows<'p> {
     skipped: Slots<(u64, Reads)>,
     handlers: OnceLock<Handlers>,
     loses: Mutex<FxHashMap<(DefId, u32), (bool, Arc<Reads>)>>,
-    telling: Vec<DefId>,
+    telling: OnceLock<Vec<DefId>>,
 }
 impl<'p> Flows<'p> {
     pub fn new(p: &Program, bodies: &'p dyn Bodies) -> Flows<'p> {
         let n = p.defs.len();
-        let telling = p.traits.keys().copied().filter(|t| dream_sema::owned::asks(p, *t) || crate::shared::may_reach_channels(p, *t)).collect();
-        Flows { telling, bodies, of_def: Slots::new(n), generators: Slots::new(n), skipped: Slots::new(n), handlers: OnceLock::new(), loses: Mutex::default() }
+        Flows { telling: OnceLock::new(), bodies, of_def: Slots::new(n), generators: Slots::new(n), skipped: Slots::new(n), handlers: OnceLock::new(), loses: Mutex::default() }
     }
-    pub fn tell_more(&self, bounds: &[Bound]) -> bool {
-        bounds.iter().any(|b| self.telling.contains(&b.trait_.def))
+    pub fn tell_more(&self, p: &Program, bounds: &[Bound]) -> bool {
+        let tells = |t: &DefId| dream_sema::owned::asks(p, *t) || crate::shared::may_reach_channels(p, *t);
+        bounds.iter().any(|b| self.telling.get_or_init(|| p.traits.keys().copied().filter(tells).collect()).contains(&b.trait_.def))
     }
     pub fn handlers(&self, p: &Program) -> &Handlers {
         self.handlers.get_or_init(|| Handlers::new(p))

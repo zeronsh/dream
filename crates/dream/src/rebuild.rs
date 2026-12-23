@@ -1,3 +1,4 @@
+use dream_base::Text;
 use crate::analysis::Texts;
 use crate::backend;
 use crate::cli::Options;
@@ -14,6 +15,7 @@ use crate::generate;
 use dream_ast::{Ast, FileIdOpt, FnFlavor, ItemId, ItemKind};
 use dream_base::package::Package;
 use dream_base::packages::Packages;
+use dream_base::par::par_map;
 use dream_base::source::MADE;
 use dream_base::{Diag, FileId, FxHashMap, FxHashSet, Move, SourceFile, SourceMap, Span, Symbol};
 use dream_ir::FuncId;
@@ -29,19 +31,20 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 const GONE: u32 = 1 << 31;
+const STAMPS_AT_ONCE: usize = 64;
 
-fn read_text(path: &Path) -> Option<Arc<str>> {
+fn read_text(path: &Path) -> Option<Text> {
     let mut file = std::fs::File::open(path).ok()?;
     let mut text: Arc<[u8]> = std::iter::repeat_n(0, file.metadata().ok()?.len() as usize).collect();
     file.read_exact(Arc::get_mut(&mut text)?).ok()?;
     std::str::from_utf8(&text).ok()?;
     let at_end = file.read(&mut [0]).ok()? == 0;
-    at_end.then(|| unsafe { Arc::from_raw(Arc::into_raw(text) as *const str) })
+    at_end.then(|| unsafe { Text::from(Arc::from_raw(Arc::into_raw(text) as *const str)) })
 }
 
 #[derive(Default)]
 struct Changed {
-    changed: Vec<(usize, Arc<str>)>,
+    changed: Vec<(usize, Text)>,
     vanished: Vec<usize>,
     others_changed: bool,
 }
@@ -61,8 +64,10 @@ fn changed_files(state: &State, job: &Job, stamps: &mut Vec<Stamp>) -> Option<Ch
     if packages.stamps.iter().any(|s| state.may_have_changed(s)) && !is_listed_alike(&job.project.modules_root, packages) {
         return None;
     }
-    for s in &state.loaded.stamps {
-        if !state.may_have_changed(s) && !is_given(s) {
+    let all = &state.loaded.stamps;
+    let may_have_changed = par_map(all.len(), STAMPS_AT_ONCE, |i| state.may_have_changed(&all[i]) || is_given(&all[i]));
+    for (s, may_have_changed) in all.iter().zip(may_have_changed) {
+        if !may_have_changed {
             stamps.push(s.clone());
             continue;
         }
@@ -109,7 +114,7 @@ impl Taken {
     }
 }
 
-fn take_in(state: &State, changed: &[(usize, Arc<str>)], by_units: bool) -> Option<Taken> {
+fn take_in(state: &State, changed: &[(usize, Text)], by_units: bool) -> Option<Taken> {
     let State { loaded, outlines, first_file, found, .. } = state;
     let Loaded { sources, asts, .. } = &**loaded;
     let mut files = sources.files.clone();
@@ -508,7 +513,7 @@ fn pretend_an_edit(state: &State, texts: &mut Changed, what: Pretended) {
     let bodies = |outline: &Outline| outline.bodies().count();
     let Some((i, outline)) = state.outlines.iter().enumerate().max_by_key(|o| bodies(o.1)) else { return };
     let file = state.first_file + i;
-    let Some(at) = outline.bodies().nth(bodies(outline) / 2).map(|at| (at - files[file].base) as usize + 1) else { return };
+    let Some(at) = outline.typical_body().map(|at| (at - files[file].base) as usize + 1) else { return };
     let mut text = files[file].text.to_string();
     match what {
         Pretended::Body => text.insert_str(at, EMPTY_BLOCK),

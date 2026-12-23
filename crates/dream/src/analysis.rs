@@ -1,3 +1,4 @@
+use dream_base::Text;
 use crate::damage::{Damage, Stage};
 use crate::driver::Project;
 use crate::library::Library;
@@ -12,9 +13,8 @@ use dream_thir::{DefId, Program};
 use std::mem::ManuallyDrop;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
-pub type Texts = FxHashMap<PathBuf, Arc<str>>;
+pub type Texts = FxHashMap<PathBuf, Text>;
 
 #[derive(Clone, Copy)]
 pub enum Look<'a> {

@@ -32,5 +32,5 @@ pub use hash::{FxHashMap, FxHashSet, Hash128, StableHasher};
 pub use index::{BitSet, IndexVec, List, Pool};
 pub use map::Mapping;
 pub use slots::Slots;
-pub use source::{FileId, Move, SourceFile, SourceMap, Span};
+pub use source::{Text, FileId, Move, SourceFile, SourceMap, Span};
 pub use symbol::{Symbol, sym};

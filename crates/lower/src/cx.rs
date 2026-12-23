@@ -46,9 +46,10 @@ impl Default for Opts {
 macro_rules! lang_ids {
     ($($field:ident = $name:expr),* $(,)?) => {
         #[derive(Clone, Copy, Debug)]
-        pub struct LangIds { $(pub $field: DefId),* }
+        pub struct LangIds { changes: u32, $(pub $field: DefId),* }
         impl LangIds {
-            pub fn load(p: &Program) -> LangIds { LangIds { $($field: p.lang.get($name).unwrap_or(DefId::NONE)),* } }
+            pub fn load(p: &Program) -> LangIds { LangIds { changes: p.lang.changes, $($field: p.lang.get($name).unwrap_or(DefId::NONE)),* } }
+            pub fn again(self, p: &Program) -> LangIds { if self.changes == p.lang.changes { self } else { LangIds::load(p) } }
         }
     };
 }
@@ -417,10 +418,17 @@ impl<'a> Cx<'a> {
         self.t.table.read().unwrap().len()
     }
     pub fn whole(&self, def: DefId, args: Tys) -> InstKey {
-        InstKey { def, part: if self.info(def).jumps > 0 { Part::Chained } else { Part::Fn }, args }
+        InstKey { def, part: if self.face(def).jumps { Part::Chained } else { Part::Fn }, args }
     }
     pub fn info(&self, d: DefId) -> &crate::scan::Info {
+        self.p.changeable.note(d);
+        self.scanned(d)
+    }
+    pub fn face(&self, d: DefId) -> &crate::scan::Face {
         self.p.changeable.note_summary(d);
+        &self.scanned(d).face
+    }
+    fn scanned(&self, d: DefId) -> &crate::scan::Info {
         self.shared.infos.get_or_init(d.0 as usize, || separately(|| crate::scan::scan(self.p, self.bodies, self.opts.target, d)).0)
     }
 
@@ -785,7 +793,8 @@ impl<'a> Cx<'a> {
         intern_tys(&ts.iter().map(|t| self.mono_with(*t, args, fill)).collect::<Vec<_>>())
     }
     pub fn closure_handlers(&self, d: DefId, id: u32, args: Tys) -> Vec<Ty> {
-        let info = self.info(d);
+        self.p.changeable.note_summary(d);
+        let info = self.scanned(d);
         let n = self.generic_count(d);
         info.closure_env[id as usize]
             .iter()

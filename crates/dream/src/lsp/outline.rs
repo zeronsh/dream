@@ -1,9 +1,9 @@
+use dream_base::Text;
 use super::text::{Lines, Units};
 use dream_ast::{Ast, FnFlavor, ItemId, ItemKind, TokenKind};
 use dream_base::json::Json;
 use dream_base::{List, SourceMap, Span};
 use std::path::Path;
-use std::sync::Arc;
 
 struct Outline<'a> {
     ast: &'a Ast,
@@ -68,7 +68,7 @@ impl Outline<'_> {
     }
 }
 
-pub fn outline(path: &Path, text: Arc<str>, units: Units) -> Json {
+pub fn outline(path: &Path, text: Text, units: Units) -> Json {
     let mut sources = SourceMap::default();
     let id = sources.add(path, "", text);
     let file = sources.file(id);

@@ -3,6 +3,7 @@ use crate::abi::{self, FnAbi, Pass};
 use crate::cx::{Returning, InstKey, Part};
 use crate::fx::*;
 use crate::layout::*;
+use crate::scan::{ParamFace, Size};
 use crate::ssa::*;
 use dream_base::FxHashMap;
 use dream_ir::{Sig, Callee as Target, Inst, SigId, TrapCode, Value};
@@ -16,11 +17,6 @@ pub struct Operand {
     pub mode: Mode,
 }
 
-const TINY: u32 = 14;
-const WITH_CLOSURE: u32 = 220;
-const WORTH_SHARING: u32 = 40;
-const FORCED: u32 = 400;
-const FORCED_FROM_MEMORY: u32 = 30;
 const MAX_DEPTH: usize = 24;
 const MAX_SPLICES: u32 = 3000;
 const NESTED_SPLICES: u32 = 12;
@@ -500,30 +496,29 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if self.active.len() >= MAX_DEPTH || self.active.iter().filter(|d| **d == def).count() > 1 {
             return false;
         }
-        let info = self.cx.info(def);
-        if info.jumps > 0 {
+        let face = self.cx.face(def);
+        if face.jumps {
             return false;
         }
         if !sig.fails.is_empty() {
-            let homeless = |p: &LocalId, o: &Operand| o.mode == Mode::Mut && matches!(o.place, Place::Vars(_) | Place::Packed(..)) && info.pinned.contains(p.0 as usize);
-            if self.cx.bodies.contract(def).is_some_and(|b| b.params.iter().zip(ops).any(|(p, o)| homeless(p, o))) {
+            let homeless = |(p, o): (&ParamFace, &Operand)| o.mode == Mode::Mut && matches!(o.place, Place::Vars(_) | Place::Packed(..)) && p.pinned;
+            if face.params.iter().zip(ops).any(homeless) {
                 return false;
             }
         }
         let known = ops.iter().any(|o| matches!(o.place, Place::Known(_)));
-        let strays = |p: &LocalId, o: &Operand| info.kept.contains(p.0 as usize) && self.changes_homeless(o.place);
-        if known && self.cx.bodies.contract(def).is_some_and(|b| b.params.iter().zip(ops).any(|(p, o)| strays(p, o))) {
+        if known && face.params.iter().zip(ops).any(|(p, o)| p.kept && self.changes_homeless(o.place)) {
             return false;
         }
-        if known && info.size <= WITH_CLOSURE {
-            return info.size <= WORTH_SHARING || sig.inline == InlineHint::Always || !self.spliced.contains(&(def, args));
+        if known && face.size <= Size::WithClosure {
+            return face.size <= Size::NotWorthSharing || sig.inline == InlineHint::Always || !self.spliced.contains(&(def, args));
         }
         if self.active.contains(&def) {
             return false;
         }
         let in_registers = |o: &Operand| o.mode == Mode::Mut && matches!(o.place, Place::Vars(_) | Place::Packed(..));
-        let forced = sig.inline == InlineHint::Always && info.size <= if ops.iter().any(in_registers) { FORCED } else { FORCED_FROM_MEMORY };
-        forced || info.size <= TINY && info.loops == 0 && (self.small_depth == 0 || self.small_splices < NESTED_SPLICES)
+        let forced = sig.inline == InlineHint::Always && face.size <= if ops.iter().any(in_registers) { Size::Forced } else { Size::ForcedFromMemory };
+        forced || face.size == Size::Tiny && !face.loops && (self.small_depth == 0 || self.small_splices < NESTED_SPLICES)
     }
 
     fn is_of_the_system(&self, def: DefId) -> bool {
@@ -564,7 +559,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
 
     pub fn splice(&mut self, def: DefId, args: Tys, ops: &[Operand], env: &[EnvNode], l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
         self.splices += 1;
-        if self.cx.info(def).size > WORTH_SHARING {
+        if self.cx.face(def).size > Size::NotWorthSharing {
             self.spliced.insert((def, args));
         }
         let d = self.error_dst(l, dst);
@@ -580,7 +575,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let frame = self.new_frame(def, args, e, ret, on_fail);
         self.go(frame);
         self.active.push(def);
-        let small = self.cx.p.sig(def).inline != InlineHint::Always && self.cx.info(def).size <= TINY;
+        let small = self.cx.p.sig(def).inline != InlineHint::Always && self.cx.face(def).size == Size::Tiny;
         if small {
             self.small_splices = if self.small_depth == 0 { 0 } else { self.small_splices + 1 };
             self.small_depth += 1;

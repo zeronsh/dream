@@ -1,3 +1,4 @@
+use dream_base::Text;
 use super::answers::Answers;
 use super::complete::complete;
 use super::outline::outline;
@@ -12,7 +13,6 @@ use std::fmt::Write as _;
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::Arc;
 
 pub fn token_types() -> Vec<&'static str> {
     let mut names: Vec<&str> = vec![];
@@ -136,7 +136,7 @@ fn answer(task: &str, job: &Json, path: &Path, texts: Texts, units: Units) -> Re
     })
 }
 
-fn format(path: &Path, text: Arc<str>, range: &Json, units: Units) -> Result<Json, Diag> {
+fn format(path: &Path, text: Text, range: &Json, units: Units) -> Result<Json, Diag> {
     let mut sources = SourceMap::default();
     let id = sources.add(path, "", text);
     let file = sources.file(id);
@@ -154,7 +154,7 @@ pub fn run() -> ExitCode {
     let _ = std::io::stdin().read_to_string(&mut input);
     let job = Json::parse(&input).unwrap_or_default();
     let units = if job.get("units").text() == Some("utf-8") { Units::Utf8 } else { Units::Utf16 };
-    let documents: Vec<(PathBuf, Arc<str>)> = job.get("documents").list().iter().filter_map(|d| Some((d.get("path").text()?.into(), d.get("text").text()?.into()))).collect();
+    let documents: Vec<(PathBuf, Text)> = job.get("documents").list().iter().filter_map(|d| Some((d.get("path").text()?.into(), d.get("text").text()?.into()))).collect();
     let Some((path, text)) = documents.first().cloned() else { return ExitCode::from(crate::EXIT_USAGE) };
     let files: Vec<PathBuf> = documents.iter().map(|d| d.0.clone()).collect();
     let others = job.get("others").list().iter().filter_map(|d| Some((d.get("path").text()?.into(), d.get("text").text()?.into())));

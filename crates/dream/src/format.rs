@@ -1,3 +1,4 @@
+use dream_base::Text;
 use crate::cli::Options;
 use crate::{EXIT_FAILURE, diagnostics};
 use dream_base::par::par_map;
@@ -6,7 +7,6 @@ use dream_fmt::Formatted;
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::Arc;
 
 fn sources_under(path: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     if !path.is_dir() {
@@ -60,7 +60,7 @@ pub fn run(o: &Options) -> Result<ExitCode, String> {
     let mut written = SourceMap::default();
     let mut problems = vec![];
     for (file, result) in sources.files.iter().zip(formatted) {
-        let text: Arc<str> = match result {
+        let text: Text = match result {
             Err(refusal) => {
                 failed |= diagnostics::report(&[refusal], &sources);
                 file.text.clone()

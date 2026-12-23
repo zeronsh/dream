@@ -52,8 +52,11 @@ impl Library {
         }
         checked.prepare_for_more();
         asts.reserve(asts.len());
+        sources.keep_forever();
         sources.files.reserve(sources.files.len());
         let names = dream_expand::Known::new(&asts, &sources);
+        dream_base::symbol::gather();
+        dream_thir::ty::gather();
         Ok(Library { loaded: Loaded { sources, asts, diags: vec![], stamps }, names, checked, made: None })
     }
 }

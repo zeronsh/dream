@@ -3,6 +3,7 @@ use crate::hash::{Hash128, StableHasher};
 use std::collections::BTreeMap;
 use crate::system::{Facts, open_plain};
 use std::path::{Component, Path, PathBuf};
+use crate::Text;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -102,7 +103,7 @@ pub struct Package {
     root: Option<PathBuf>,
     folder: PathBuf,
     kept: Option<Arc<Kept>>,
-    open_texts: BTreeMap<PathBuf, Arc<str>>,
+    open_texts: BTreeMap<PathBuf, Text>,
     seen: Mutex<BTreeMap<(PathBuf, bool), Seen>>,
 }
 
@@ -110,7 +111,7 @@ impl Package {
     pub fn is_at_the_place_of(&self, other: &Package) -> bool {
         (&self.root, &self.folder, self.kept.is_some()) == (&other.root, &other.folder, other.kept.is_some())
     }
-    pub fn new(root: &Path, open_texts: impl Iterator<Item = (PathBuf, Arc<str>)>) -> Package {
+    pub fn new(root: &Path, open_texts: impl Iterator<Item = (PathBuf, Text)>) -> Package {
         let folder = root.to_owned();
         let root = Path::new(".").join(root);
         Package { folder, kept: None, root: crate::system::whole(&root).ok(), open_texts: open_texts.filter_map(|(p, t)| Some((crate::system::whole(&p).ok()?, t))).collect(), seen: Mutex::default() }

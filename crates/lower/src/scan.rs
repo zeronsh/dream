@@ -42,7 +42,55 @@ pub struct Info {
     pub freed: BitSet,
     pub plain: bool,
     pub lasting: BitSet,
-    pub params: Vec<LocalId>,
+    pub face: Face,
+}
+
+#[derive(Default, PartialEq, Eq, Debug)]
+pub struct Face {
+    pub params: Vec<ParamFace>,
+    pub size: Size,
+    pub jumps: bool,
+    pub loops: bool,
+    pub thins: bool,
+    pub yields: u32,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct ParamFace {
+    pub pinned: bool,
+    pub kept: bool,
+    pub steady: bool,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Size {
+    #[default]
+    Tiny,
+    ForcedFromMemory,
+    NotWorthSharing,
+    WithClosure,
+    Forced,
+    Large,
+}
+
+impl Size {
+    const MOST: [(u32, Size); 5] = [(14, Size::Tiny), (30, Size::ForcedFromMemory), (40, Size::NotWorthSharing), (220, Size::WithClosure), (400, Size::Forced)];
+    fn of(nodes: u32) -> Size {
+        Size::MOST.iter().find(|m| nodes <= m.0).map_or(Size::Large, |m| m.1)
+    }
+}
+
+impl Info {
+    pub fn looks_like(&self, other: &Info) -> bool {
+        self.face == other.face && self.closure_env == other.closure_env
+    }
+    fn seen_from_outside(&self, b: &Body) -> Face {
+        let param = |l: &LocalId| {
+            let l = l.0 as usize;
+            ParamFace { pinned: self.pinned.contains(l), kept: self.kept.contains(l), steady: self.steady.contains(l) }
+        };
+        Face { params: b.params.iter().map(param).collect(), size: Size::of(self.size), jumps: self.jumps > 0, loops: self.loops > 0, thins: self.thins, yields: self.yields }
+    }
 }
 
 pub fn children(b: &Body, e: ExprId, f: &mut dyn FnMut(ExprId)) {
@@ -256,7 +304,7 @@ pub fn scan(p: &Program, bodies: &dyn Bodies, target: Target, d: DefId) -> Info 
     let needs = p.fns.get(&d).map_or(&[][..], |s| &s.needs);
     let writer = p.lang.get("Fmt.write").unwrap_or(DefId::NONE);
     let provides = if p.fns.contains_key(&d) { vec![] } else { while_compiling(p) };
-    let mut s = Scan { b, needs, program: p, writer, provides, lent: BitSet::default(), named: vec![], owned: vec![], looked: BitSet::default(), read: BitSet::default(), left: BitSet::default(), handed: vec![], viewed: vec![], stays: BitSet::default(), last: if p.main == Some(d) { b.value.0 } else { ExprId::NONE }, target, unused: BitSet::default(), info: Info { closure_env: vec![vec![]; b.closures.len()], params: b.params.clone(), ..Info::default() } };
+    let mut s = Scan { b, needs, program: p, writer, provides, lent: BitSet::default(), named: vec![], owned: vec![], looked: BitSet::default(), read: BitSet::default(), left: BitSet::default(), handed: vec![], viewed: vec![], stays: BitSet::default(), last: if p.main == Some(d) { b.value.0 } else { ExprId::NONE }, target, unused: BitSet::default(), info: Info { closure_env: vec![vec![]; b.closures.len()], ..Info::default() } };
     s.settle(b);
     if b.value.0.is_some() {
         s.expr(b.value.0);
@@ -287,6 +335,7 @@ pub fn scan(p: &Program, bodies: &dyn Bodies, target: Target, d: DefId) -> Info 
     }
     s.info.refilled = crate::refill::refilled(p, b);
     s.info.emptied_closures = crate::refill::emptied_closures(p, b);
+    s.info.face = s.info.seen_from_outside(b);
     s.info
 }
 

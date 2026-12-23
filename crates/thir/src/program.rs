@@ -371,8 +371,13 @@ impl LawKind {
 #[derive(Clone, Debug, Default)]
 pub struct Lang {
     pub items: FxHashMap<Symbol, DefId>,
+    pub changes: u32,
 }
 impl Lang {
+    pub fn insert(&mut self, name: Symbol, d: DefId) {
+        self.changes += 1;
+        self.items.insert(name, d);
+    }
     pub fn get(&self, name: &str) -> Option<DefId> {
         self.items.get(&Symbol::intern(name)).copied()
     }
@@ -399,6 +404,7 @@ pub struct Program {
     pub tests: Vec<DefId>,
     pub main: Option<DefId>,
     pub lang: Lang,
+    pub trusting: FxHashSet<DefId>,
     pub unlawful: FxHashSet<DefId>,
     pub left_out: FxHashSet<DefId>,
     pub changeable: Changeable,
@@ -610,8 +616,16 @@ impl Program {
         self.changeable.note(d);
         self.contract(d)
     }
+    pub fn trust(&mut self, module: DefId, is_trusted: bool) {
+        self.defs[module].trusted = is_trusted;
+        if is_trusted && !self.is_std(module) {
+            self.trusting.insert(module);
+        } else {
+            self.trusting.remove(&module);
+        }
+    }
     pub fn trusts(&self) -> bool {
-        self.defs.iter_enumerated().any(|(d, def)| def.trusted && !self.is_std(d))
+        !self.trusting.is_empty()
     }
     pub fn states_of_memory(&self, d: DefId) -> bool {
         self.lang.items.get(&self.defs[d].name) == Some(&d) && MEMORY_STATES.contains(&self.defs[d].name.as_str())

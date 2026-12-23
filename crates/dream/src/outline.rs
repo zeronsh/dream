@@ -1,10 +1,10 @@
+use dream_base::Text;
 use dream_ast::attribute::is_of_the_language;
 use dream_ast::{Ast, FnFlavor, ItemId, ItemKind, TokenKind, TokenRange};
 use dream_base::{Diag, FileId, FxHashMap, FxHashSet, Move, SourceFile, SourceMap, Span, sym};
 use dream_link::Edit;
 use dream_sema::{Unit, Was};
 use dream_thir::DefId;
-use std::sync::Arc;
 
 #[derive(Default)]
 pub struct Outline {
@@ -161,6 +161,12 @@ impl Outline {
         self.root.iter().chain(&self.members).filter(|s| matches!(s.what, What::Body { .. })).map(|s| s.inside)
     }
 
+    pub fn typical_body(&self) -> Option<u32> {
+        let mut all: Vec<(u32, u32)> = self.root.iter().chain(&self.members).filter(|s| matches!(s.what, What::Body { .. })).map(|s| (s.hi - s.lo, s.inside)).collect();
+        all.sort_unstable();
+        all.get(all.len() / 2).map(|s| s.1)
+    }
+
     pub fn start_of_item(&self, at: u32) -> Option<u32> {
         self.root[..self.root.partition_point(|s| s.lo <= at)].last().map(|s| s.lo)
     }
@@ -210,7 +216,7 @@ pub struct Edited<'a> {
     pub old_index: usize,
     pub new_index: usize,
     pub diags: &'a [Diag],
-    pub new: Arc<str>,
+    pub new: Text,
     pub new_base: u32,
 }
 

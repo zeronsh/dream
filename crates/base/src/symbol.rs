@@ -16,6 +16,8 @@ struct Entry {
     s: &'static str,
     hash: u64,
 }
+const TEXTS_AT_ONCE: usize = 2 << 10;
+
 #[repr(align(64))]
 struct Shard(Mutex<ShardInner>);
 struct ShardInner {
@@ -49,6 +51,14 @@ static INTERNER: Root<Interner> = Root::new(|| {
 
 pub fn saved() -> &'static dyn Saved {
     &INTERNER
+}
+
+pub fn gather() {
+    for shard in &INTERNER.get().shards {
+        let mut g = shard.0.lock().unwrap();
+        (g.chunk, g.left) = (std::ptr::null_mut(), 0);
+        g.table = g.table.clone();
+    }
 }
 
 #[inline]
@@ -111,7 +121,7 @@ impl Interner {
             }
         }
         if g.chunk.is_null() || g.left < s.len() {
-            let n = s.len().max(16 << 10);
+            let n = s.len().max(TEXTS_AT_ONCE);
             g.chunk = Box::leak(vec![0u8; n].into_boxed_slice()).as_mut_ptr();
             g.left = n;
         }
