@@ -133,7 +133,7 @@ pub fn grammar() -> Json {
         ("_become", token(prec(1, pattern("become[ \\t]+")))),
         ("_by", token(prec(1, pattern("by[ \\t]+")))),
         ("_out", token(prec(1, pattern("out[ \\t]+")))),
-        ("from_clause", prec(2, seq(vec![as_text(sym("_from"), "from"), choice(symbols(&["identifier", "parenthesized"]))]))),
+        ("from_clause", prec(2, seq(vec![as_text(sym("_from"), "from"), choice(vec![sym("identifier"), alias(text("view"), "identifier"), sym("parenthesized")])]))),
         ("_from", token(prec(1, pattern("from[ \\t]+")))),
         ("expect_clause", prec(2, seq(vec![as_text(sym("_expect"), "expect"), choice(expected)]))),
         ("_expect", token(prec(1, pattern("expect[ \\t]+")))),

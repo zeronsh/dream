@@ -1484,6 +1484,12 @@
             "type": "CHOICE",
             "members": [
               { "type": "SYMBOL", "name": "identifier" },
+              {
+                "type": "ALIAS",
+                "content": { "type": "STRING", "value": "view" },
+                "named": true,
+                "value": "identifier"
+              },
               { "type": "SYMBOL", "name": "parenthesized" }
             ]
           }
