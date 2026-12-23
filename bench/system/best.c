@@ -5,8 +5,30 @@ struct entry {
     int64_t next;
     uint16_t size;
     uint8_t kind;
+#ifdef __FreeBSD__
+    uint8_t room;
+    uint16_t length, more_room;
+#endif
     char name[];
 };
+
+static ssize_t entries(int fd, char *block, size_t size) {
+#ifdef __FreeBSD__
+    return getdirentries(fd, block, size, 0);
+#else
+    return syscall(SYS_getdents64, fd, block, size);
+#endif
+}
+
+static size_t size_at(const char *path) {
+#ifdef __FreeBSD__
+    struct stat about;
+    return fstatat(AT_FDCWD, path, &about, 0) ? 0 : about.st_size;
+#else
+    struct statx about;
+    return statx(AT_FDCWD, path, AT_STATX_SYNC_AS_STAT, STATX_SIZE, &about) ? 0 : about.stx_size;
+#endif
+}
 
 struct text {
     const char *at;
@@ -33,7 +55,7 @@ static int visit(int parent, const char *name, uint64_t *sum) {
     int fd = openat(parent, name, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     need(fd >= 0, name);
     ssize_t n;
-    while ((n = syscall(SYS_getdents64, fd, block, sizeof block)) > 0) {
+    while ((n = entries(fd, block, sizeof block)) > 0) {
         for (char *at = block; at < block + n; at += ((struct entry *)at)->size) {
             struct entry *e = (void *)at;
             if (e->name[0] == '.' && (!e->name[1] || (e->name[1] == '.' && !e->name[2]))) continue;
@@ -57,7 +79,7 @@ static size_t list(const char *path) {
     size_t count = 0;
     int fd = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     ssize_t n;
-    while ((n = syscall(SYS_getdents64, fd, block, sizeof block)) > 0) {
+    while ((n = entries(fd, block, sizeof block)) > 0) {
         for (char *at = block; at < block + n; at += ((struct entry *)at)->size) {
             struct entry *e = (void *)at;
             size_t len = strlen(e->name);
@@ -149,11 +171,7 @@ static uint64_t files(const char *what, size_t reps, const char *folder) {
     uint64_t sum = 0;
     char *bytes;
     if (IS("open_close")) TIMES close(open(small, O_RDONLY | O_CLOEXEC));
-    else if (IS("stat")) TIMES {
-        struct statx about;
-        statx(AT_FDCWD, small, AT_STATX_SYNC_AS_STAT, STATX_SIZE, &about);
-        sum += about.stx_size;
-    }
+    else if (IS("stat")) TIMES sum += size_at(small);
     else if (IS("stat_missing")) TIMES sum += !access("/no/such/file", F_OK);
     else if (IS("stat_open")) {
         int fd = open(small, O_RDONLY);

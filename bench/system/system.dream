@@ -263,9 +263,9 @@ fn main(args: [str])
         "env" => for _ in 0..reps { sum +%= Env.get("PATH").or("").len as u64 }
         "print_lines" => for _ in 0..reps { Out.println("a line of text of forty bytes, no more.") }
         "error_lines" => for _ in 0..reps { Err.println("a line of text of forty bytes, no more.") }
-        "run_true" => for _ in 0..reps { sum += Proc.run(["/bin/true"])?.code as u64 }
+        "run_true" => for _ in 0..reps { sum += Proc.run(["/usr/bin/true"])?.code as u64 }
         "start_true" => for _ in 0..reps {
-            if Proc.wait(Proc.start(["/bin/true"])?)? is Code(0) { sum += 1 }
+            if Proc.wait(Proc.start(["/usr/bin/true"])?)? is Code(0) { sum += 1 }
         }
         "capture_echo" => for _ in 0..reps {
             sum += Proc.run(["/bin/echo", "hello"])?.out.len as u64

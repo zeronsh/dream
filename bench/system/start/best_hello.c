@@ -1,3 +1,11 @@
+#ifdef __FreeBSD__
+#define EXIT 1
+#define WRITE 4
+#else
+#define EXIT 231
+#define WRITE 1
+#endif
+
 static const char text[] = "hello\n";
 
 void _start(void)
@@ -9,8 +17,8 @@ void _start(void)
     __asm__ volatile("svc #0" : : "r"(n), "r"(a));
 #else
     long n;
-    __asm__ volatile("syscall" : "=a"(n) : "a"(1), "D"(1), "S"(text), "d"(sizeof text - 1) : "rcx", "r11", "memory");
-    __asm__ volatile("syscall" : : "a"(231), "D"(0));
+    __asm__ volatile("syscall" : "=a"(n) : "a"(WRITE), "D"(1), "S"(text), "d"(sizeof text - 1) : "rcx", "r11", "memory");
+    __asm__ volatile("syscall" : : "a"(EXIT), "D"(0));
 #endif
     __builtin_unreachable();
 }
