@@ -1,12 +1,14 @@
-use crate::flow::Flow;
+use crate::flow::{Flow, LoopSpan, NO_LOOP};
 use crate::live::Live;
 use crate::machine::Effects;
 use crate::mir::*;
 use crate::spill::Pressure;
 use crate::timing::Timer;
-use dream_cpu::Cpu;
+use dream_base::FxHashMap;
+use dream_cpu::{Cpu, Kind, Width};
 use dream_cpu::pipeline::{cycles_once, cycles_per_iteration};
 use dream_ir::{AliasId, classes_disjoint};
+use std::cmp::Reverse;
 use std::ops::Range;
 
 const LARGEST_BLOCK: usize = 4096;
@@ -15,6 +17,9 @@ const WORTH_REGISTERS: f64 = 0.98;
 const MOST_COMPARED: usize = 16;
 const KIN_DEPTH: u32 = 4;
 const SINK_WINDOW: u32 = 48;
+const SLOW_TURN: u32 = 4;
+const LONGEST_TURN: usize = 8;
+const TURNS_AHEAD: usize = 3;
 const BALANCED_BLOCK: std::ops::RangeInclusive<usize> = 48..=1024;
 
 #[derive(Clone, Copy)]
@@ -55,7 +60,54 @@ pub fn schedule<M: Machine>(f: &mut MFunc<M>, fl: &Flow, live: &Live, pressure: 
             changed |= s.sink_steps(f, live, b);
         }
     }
+    let mut parents = vec![false; fl.loops.len()];
+    fl.loops.iter().filter(|l| l.parent != NO_LOOP).for_each(|l| parents[l.parent as usize] = true);
+    for (l, _) in fl.loops.iter().zip(&parents).filter(|(_, parent)| !**parent) {
+        changed |= s.follow_recurrence(f, live, l, cpu);
+    }
     changed
+}
+
+fn turn_of<M: Machine>(f: &MFunc<M>, l: &LoopSpan) -> Option<Vec<MBlock>> {
+    let mut turn = vec![MBlock(l.start)];
+    loop {
+        let mut stays = f.succs[f.blocks[*turn.last().unwrap()].succs].iter().filter(|s| (l.start..=l.end).contains(&s.block.0));
+        let (next, other) = (stays.next()?, stays.next());
+        if other.is_some() {
+            return None;
+        }
+        if next.block == turn[0] {
+            return Some(turn);
+        }
+        if !next.args.is_empty() || turn.len() == LONGEST_TURN {
+            return None;
+        }
+        turn.push(next.block);
+    }
+}
+
+type Height = (u32, u32);
+
+fn heights_around<M: Machine>(f: &MFunc<M>, insts: &[MInst<M>], us: &[Unit], carried: &[(VReg, VReg)], cpu: &Cpu) -> (Vec<Height>, u32) {
+    let mut height = vec![(0, 0); us.len()];
+    let mut needed: FxHashMap<VReg, Height> = FxHashMap::default();
+    let (mut top, mut growth) = (0, 0);
+    for _ in 0..TURNS_AHEAD {
+        needed = carried.iter().filter_map(|(p, a)| needed.get(p).map(|h| (*a, *h))).collect();
+        for (u, h) in us.iter().zip(&mut height).rev() {
+            let own = &insts[u.from as usize..u.to as usize];
+            let after = own.iter().flat_map(|i| &f.opnds(i)[..i.ndefs as usize]).filter_map(|o| needed.get(&o.v)).max();
+            let (longest, waiting) = after.copied().unwrap_or_default();
+            *h = (own.iter().map(|i| M::latency(i, cpu)).sum::<u32>().max(1) + longest, waiting);
+            for v in u.operands(f, insts) {
+                let n = needed.entry(v).or_default();
+                *n = if n.0 == h.0 { (n.0, n.1 + 1) } else { (*n).max((h.0, 1)) };
+            }
+        }
+        let now = height.iter().map(|h| h.0).max().unwrap_or(0);
+        (growth, top) = (now - top, now);
+    }
+    (height, growth)
 }
 
 fn live_out<M: Machine>(f: &MFunc<M>, live: &Live, b: MBlock, mut each: impl FnMut(VReg)) {
@@ -349,6 +401,65 @@ impl<M: Machine> Scheduler<M> {
             return false;
         }
         f.insts[range.start as usize..range.end as usize].copy_from_slice(&self.out);
+        true
+    }
+
+    fn follow_recurrence(&mut self, f: &mut MFunc<M>, live: &Live, l: &LoopSpan, cpu: &Cpu) -> bool {
+        let size: u32 = (l.start..=l.end).map(|b| f.blocks[MBlock(b)].insts.len() as u32).sum();
+        if size as usize >= *BALANCED_BLOCK.start() {
+            return false;
+        }
+        let Some(turn) = turn_of(f, l) else { return false };
+        let ranges: Vec<Range<u32>> = turn.iter().map(|b| f.blocks[*b].insts.clone()).collect();
+        let insts: Vec<MInst<M>> = ranges.iter().flat_map(|r| f.insts[r.start as usize..r.end as usize].iter().copied()).collect();
+        let slow = |i: &MInst<M>| f.opnds(i).iter().any(|o| f.class(o.v) == Class::Vec) && M::latency(i, cpu) > 1;
+        let busy = insts.iter().filter(|i| slow(i)).count() as u32;
+        if busy < SLOW_TURN || insts.iter().any(|i| i.op.is_call() || i.op == M::Op::SYSCALL) {
+            return false;
+        }
+        let latch = *turn.last().unwrap();
+        let back = f.succs[f.blocks[latch].succs].iter().find(|s| s.block == turn[0]).unwrap();
+        let carried: Vec<(VReg, VReg)> = f.regs[f.blocks[turn[0]].params].iter().copied().zip(f.regs[back.args].iter().copied()).collect();
+        let (mut us, mut firsts, mut at) = (vec![], vec![0], 0);
+        for r in &ranges {
+            us.extend(units(&insts[at..at + r.len()]).iter().map(|u| Unit { from: u.from + at as u32, to: u.to + at as u32 }));
+            firsts.push(us.len());
+            at += r.len();
+        }
+        let (height, growth) = heights_around(f, &insts, &us, &carried, cpu);
+        let ports = |k: Kind| cpu.cost(k, Width::B16).uses().iter().fold(0, |p, u| p | u.ports);
+        let ports = (ports(Kind::FMul) | ports(Kind::FAdd)).count_ones();
+        if growth < SLOW_TURN || growth * ports > busy * 4 || growth * cpu.dispatch < 2 * size {
+            return false;
+        }
+        let most = f.pressure();
+        let mut order: Vec<u32> = Vec::with_capacity(insts.len());
+        let mut at = 0;
+        for (k, r) in ranges.iter().enumerate() {
+            let own: Vec<Unit> = us[firsts[k]..firsts[k + 1]].iter().map(|u| Unit { from: u.from - at, to: u.to - at }).collect();
+            let block = &insts[at as usize..at as usize + r.len()];
+            let (preds, _) = self.graph(f, block, &own, 1);
+            let mut placed = vec![false; own.len()];
+            for _ in 0..own.len() {
+                let ready = (0..own.len()).filter(|u| !placed[*u] && preds[*u].iter().all(|p| placed[*p as usize]));
+                let u = ready.max_by_key(|u| (height[firsts[k] + u], Reverse(*u))).unwrap();
+                placed[u] = true;
+                order.extend((own[u].from..own[u].to).map(|i| i + at));
+            }
+            let mine: Vec<u32> = order[at as usize..].iter().map(|i| i - at).collect();
+            let kept: Vec<u32> = (0..r.len() as u32).collect();
+            let (after, before) = (self.peak(f, live, turn[k], &mine, r.start), self.peak(f, live, turn[k], &kept, r.start));
+            if (f.classes()).any(|c| after[c] > most[c].max(before[c])) {
+                return false;
+            }
+            at += r.len() as u32;
+        }
+        let body = Timer::new(f, cpu).body(&insts, &carried);
+        if order.iter().enumerate().all(|(k, i)| k as u32 == *i) || cycles_per_iteration(cpu, &body.reordered(&order)) > cycles_per_iteration(cpu, &body) {
+            return false;
+        }
+        let places = ranges.into_iter().flatten();
+        places.zip(&order).for_each(|(to, i)| f.insts[to as usize] = insts[*i as usize]);
         true
     }
 

@@ -367,6 +367,52 @@ fn independent_chains_are_interleaved() {
 }
 
 #[test]
+fn what_the_next_turn_waits_for_goes_first() {
+    let text = "func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = load.f64 v0 + 0
+  v2 = load.f64 v0 + 8
+  v3 = fconst.f64 0x4010000000000000
+  v4 = fconst.f64 0x0
+  v5 = iconst.i64 0
+  v6 = iconst.i64 1
+  jump b1(v4, v4, v5)
+b1(v10: f64, v11: f64, v12: i64):
+  v13 = fmul v10, v10
+  v14 = fmul v11, v11
+  v15 = fadd v13, v14
+  v16 = fcmp.ogt v15, v3
+  br v16, b3(v12), b2
+b2:
+  v17 = fadd v10, v10
+  v18 = fmul v17, v11
+  v19 = fadd v2, v18
+  v20 = fsub v13, v14
+  v21 = fadd v1, v20
+  v22 = add v12, v6
+  v23 = iconst.i64 100
+  v24 = cmp.ult v22, v23
+  br v24, b1(v21, v19, v22), b3(v22)
+b3(v30: i64):
+  ret v30
+}
+";
+    let m = parse_module(text).unwrap();
+    let id = m.find("main").unwrap();
+    for start in [[0.0, 0.0], [0.3, 0.5], [-0.7, 0.2], [1.5, 1.5]] {
+        let mut data: Vec<u8> = start.iter().flat_map(|x: &f64| x.to_le_bytes()).collect();
+        data.resize(1024, 0);
+        common::agree(m.clone(), id, data).unwrap();
+    }
+    for name in ["skylake", "znver4", "znver5"] {
+        let code = compile_all(&m, Cpu::named(name).unwrap(), 0);
+        let Some(text) = disassembly(&format!("recurrence-{name}"), &code[id.0 as usize].as_ref().unwrap().bytes) else { continue };
+        let ops: Vec<&str> = text.lines().filter_map(|l| ["vaddsd", "vsubsd", "vmulsd"].into_iter().find(|o| l.contains(o))).collect();
+        assert_eq!(ops[ops.len() - 5..], ["vaddsd", "vmulsd", "vsubsd", "vaddsd", "vaddsd"], "{name}\n{text}");
+    }
+}
+
+#[test]
 fn the_lowest_bit_of_a_value_in_memory_leaves_the_flags() {
     let n = 24;
     let loads: String = (0..n).map(|k| format!("  v{} = load.i64 v0 + {} align 8\n", k + 1, 8 * k)).collect();
