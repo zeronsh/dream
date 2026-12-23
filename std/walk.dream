@@ -5,6 +5,7 @@ use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, atomic_sub, fence,
     int_to_ptr, on_macos, on_windows, size_of, slice_from_raw, slice_ptr
 }
+use std.memory.lasting
 use std.option.Option
 use std.os.{File, Fs, Info, IoError, MemFs, OsFs, RawEntry, no_links, place_for_test}
 use std.path
@@ -576,7 +577,9 @@ fn open_far(path: [u8], follow: bool) -> isize {
     }
 }
 
-fn lock(q: ptr<Queue>) {
+fn lock(q: ptr<Queue>)
+    requires lasting(q, 1)
+{
     let word = addr_of(q.place().lock)
     var tries = 0usize
     while !atomic_cas(word, 0u32, 1u32).1 {
@@ -585,15 +588,21 @@ fn lock(q: ptr<Queue>) {
     }
 }
 
-fn unlock(q: ptr<Queue>) {
+fn unlock(q: ptr<Queue>)
+    requires lasting(q, 1)
+{
     atomic_store(addr_of(q.place().lock), 0u32)
 }
 
-fn queue_word(q: ptr<Queue>, i: usize) -> ptr<usize> {
+fn queue_word(q: ptr<Queue>, i: usize) -> ptr<usize>
+    requires lasting(q, 1)
+{
     int_to_ptr<usize>(q.peek().buffer).add(i & q.peek().room -% 1)
 }
 
-fn put(q: ptr<Queue>, item: usize) -> usize {
+fn put(q: ptr<Queue>, item: usize) -> usize
+    requires lasting(q, 1)
+{
     lock(q)
     let (first, last, room) = (q.peek().first, q.peek().last, q.peek().room)
     if last - first == room {
@@ -614,7 +623,9 @@ fn put(q: ptr<Queue>, item: usize) -> usize {
     count
 }
 
-fn take_last(q: ptr<Queue>) -> usize {
+fn take_last(q: ptr<Queue>) -> usize
+    requires lasting(q, 1)
+{
     if atomic_load(addr_of(q.place().count)) == 0 { return 0 }
     lock(q)
     let (first, last) = (q.peek().first, q.peek().last)
@@ -628,7 +639,9 @@ fn take_last(q: ptr<Queue>) -> usize {
     item
 }
 
-fn take_first(q: ptr<Queue>) -> usize {
+fn take_first(q: ptr<Queue>) -> usize
+    requires lasting(q, 1)
+{
     if atomic_load(addr_of(q.place().count)) == 0 { return 0 }
     lock(q)
     let (first, last) = (q.peek().first, q.peek().last)
@@ -643,10 +656,16 @@ fn take_first(q: ptr<Queue>) -> usize {
 }
 
 impl Shared {
-    fn queue(self, i: usize) -> ptr<Queue> { int_to_ptr<Queue>(self.queues).add(i) }
+    fn queue(self, i: usize) -> ptr<Queue>
+        ensures lasting(result, 1)
+    {
+        int_to_ptr<Queue>(self.queues).add(i)
+    }
 }
 
-fn wake_one(s: ptr<Shared>) {
+fn wake_one(s: ptr<Shared>)
+    requires lasting(s, 1)
+{
     fence()
     if atomic_load(addr_of(s.place().idle)) == 0 { return }
     let signal = addr_of(s.place().signal)
@@ -654,14 +673,18 @@ fn wake_one(s: ptr<Shared>) {
     futex_wake(signal, 1)
 }
 
-fn wake_all(s: ptr<Shared>) {
+fn wake_all(s: ptr<Shared>)
+    requires lasting(s, 1)
+{
     let signal = addr_of(s.place().signal)
     atomic_add(signal, 1u32)
     fence()
     if atomic_load(addr_of(s.place().idle)) > 0 { futex_wake(signal, EVERYONE) }
 }
 
-fn find_work(s: ptr<Shared>, index: usize) -> usize {
+fn find_work(s: ptr<Shared>, index: usize) -> usize
+    requires lasting(s, 1)
+{
     let own = take_last(s.peek().queue(index))
     if own != 0 { return own }
     let workers = s.peek().workers
@@ -672,14 +695,18 @@ fn find_work(s: ptr<Shared>, index: usize) -> usize {
     0
 }
 
-fn has_work(s: ptr<Shared>) -> bool {
+fn has_work(s: ptr<Shared>) -> bool
+    requires lasting(s, 1)
+{
     for i in 0..s.peek().workers {
         if atomic_load(addr_of(s.peek().queue(i).place().count)) != 0 { return true }
     }
     false
 }
 
-fn wait_for_work(s: ptr<Shared>) -> bool {
+fn wait_for_work(s: ptr<Shared>) -> bool
+    requires lasting(s, 1)
+{
     let pending = addr_of(s.place().pending)
     for _ in 0..patience(SPINS) {
         if atomic_load(pending) == 0 { return false }
@@ -1424,7 +1451,11 @@ fn steady_nanos() -> i64 {
 
 fn name_of_address(node: ptr<Node>) -> usize { node.add(1).address() }
 
-fn stop(s: ptr<Shared>) { atomic_store(addr_of(s.place().stopped), 1u32) }
+fn stop(s: ptr<Shared>)
+    requires lasting(s, 1)
+{
+    atomic_store(addr_of(s.place().stopped), 1u32)
+}
 
 fn describe_open(fd: isize) -> Stat
     fails i32

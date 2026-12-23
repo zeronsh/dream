@@ -240,7 +240,11 @@ pub struct Shard {
 }
 
 @inline
-fn shard_at(at: usize) -> ptr<Shard> { int_to_ptr<Shard>(at) }
+fn shard_at(at: usize) -> ptr<Shard>
+    ensures lasting(result, 1)
+{
+    int_to_ptr<Shard>(at)
+}
 
 @inline
 fn card_at(at: usize) -> ptr<Card> { int_to_ptr<Card>(at) }
@@ -271,12 +275,16 @@ fn heap_of(s: usize) -> usize { addr_of(shard_at(s).place().heap).address() }
 fn rooms_of(s: usize) -> usize { addr_of(shard_at(s).place().rooms).address() }
 
 @inline
-fn book_of(s: usize) -> ptr<Logbook> {
+fn book_of(s: usize) -> ptr<Logbook>
+    ensures lasting(result, 1)
+{
     int_to_ptr<Logbook>(addr_of(shard_at(s).place().book).address())
 }
 
 @inline
-fn roster_of(s: usize) -> ptr<Roster> {
+fn roster_of(s: usize) -> ptr<Roster>
+    ensures lasting(result, 1)
+{
     int_to_ptr<Roster>(addr_of(shard_at(s).place().roster).address())
 }
 
@@ -305,7 +313,11 @@ fn set_name<A>(s: usize, c: usize, name: [u8])
 }
 
 @inline
-fn heap_at(s: usize) -> ptr<Heap> { int_to_ptr<Heap>(heap_of(s)) }
+fn heap_at(s: usize) -> ptr<Heap>
+    ensures lasting(result, 1)
+{
+    int_to_ptr<Heap>(heap_of(s))
+}
 
 @inline
 fn flag(c: usize, set: u32, clear: u32) {

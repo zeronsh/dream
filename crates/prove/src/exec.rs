@@ -539,7 +539,7 @@ impl<'a, 'p> Exec<'a, 'p> {
         }
     }
     pub fn owe(&mut self, v: T, t: Ty, at: Span, when: When, path: Symbol) {
-        if self.o.memory.on {
+        if self.o.memory.on && !self.o.memory.only_asks {
             self.owe_pointers(v, t, at, when);
         }
         self.owe_invariants(v, t, at, when, path);
@@ -1964,7 +1964,8 @@ impl<'a, 'p> Exec<'a, 'p> {
                 given.push(f);
             }
             let mut passed: Vec<(T, Ty, Mode)> = args.iter().zip(&vals).map(|(a, v)| (*v, self.fr.ty(a.value), a.mode)).collect();
-            passed.extend(self.captured_by(&given));
+            let (used, looked) = self.captured_by(&given);
+            passed.extend(used);
             given.truncate(args.len());
             self.looks_beside(&passed);
             for s in &stated {
@@ -1972,7 +1973,8 @@ impl<'a, 'p> Exec<'a, 'p> {
                     self.asks_before(Asker::Contract, s, &vals, &given, span);
                 }
             }
-            self.memory_after(target, &passed);
+            self.memory_after(target, &passed, &looked);
+            passed.extend(looked);
             passed.retain(|x| self.o.reaches(x.1));
             into.extend(passed.iter().map(|x| x.0));
             kept.extend(passed.iter().filter(|x| !self.o.is_only_shown(x.1, x.2)).map(|x| x.0));

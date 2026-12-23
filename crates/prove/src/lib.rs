@@ -245,6 +245,7 @@ impl<'p> Prover<'p> {
         self.ops.reset(bounds_of(sh.p, def), true);
         self.ops.home = Some(sh.p.module_of(def));
         self.ops.memory.on = true;
+        self.ops.memory.only_asks = sh.only_asks_of_memory(body);
         self.engine.reset();
         let mut x = Exec::new(&mut self.ops, Frame::new(def, body, &[]));
         x.run();

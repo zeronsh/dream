@@ -36,9 +36,9 @@ pub struct Roster {
 
 @inline
 fn entry_at(r: ptr<Roster>, i: usize) -> ptr<Entry>
-    requires lent(r, 1)
     requires i < r.peek().room && aligned<Entry>(r.peek().slots)
     ensures ready(result, 1) && inside(result, 1)
+    requires lent(r, 1)
 {
     int_to_ptr<Entry>(r.peek().slots).add(i)
 }
@@ -64,8 +64,8 @@ pub fn drop_roster(r: ptr<Roster>)
 
 @inline
 fn slot_of(r: ptr<Roster>, hash: u64) -> usize
-    requires lent(r, 1)
     ensures result < r.peek().room && aligned<Entry>(r.peek().slots)
+    requires lent(r, 1)
 {
     let mask = r.peek().room - 1
     var i = hash as usize & mask
@@ -167,8 +167,8 @@ pub fn strike(r: ptr<Roster>, hash: u64)
 
 @internal
 pub fn slot(r: ptr<Roster>, i: usize) -> (u64, usize, u64)
-    requires lent(r, 1)
     requires i < r.peek().room && aligned<Entry>(r.peek().slots)
+    requires lent(r, 1)
 {
     let e = entry_at(r, i).peek()
     if e.last & AWAKE != 0 { (e.hash, (e.last & PLACE) as usize, 0) } else { (e.hash, 0, e.base) }
@@ -321,6 +321,7 @@ pub struct Rooms {
 
 fn rooms_at(at: usize) -> ptr<Rooms>
     requires aligned<Rooms>(at)
+    ensures lasting(result, 1)
 {
     int_to_ptr<Rooms>(at)
 }
@@ -395,32 +396,32 @@ fn drop_pile(pile: ptr<Pile>)
 }
 
 fn empty_at(r: ptr<Rooms>, kind: usize) -> ptr<usize>
-    requires lent(r, 1)
     requires kind < KINDS
     ensures ready(result, 1) && inside(result, 1)
+    requires lasting(r, 1)
 {
     int_to_ptr<usize>(addr_of(r.place().empty).address()).add(kind)
 }
 
 fn with_room_at(r: ptr<Rooms>, class: usize) -> ptr<usize>
-    requires lent(r, 1)
     requires class < CLASSES
     ensures ready(result, 1) && inside(result, 1)
+    requires lasting(r, 1)
 {
     int_to_ptr<usize>(addr_of(r.place().with_room).address()).add(class)
 }
 
 fn given_back_at(r: ptr<Rooms>, kind: usize) -> ptr<Pile>
-    requires lent(r, 1)
     requires kind < KINDS
     ensures lent(result, 1)
+    requires lasting(r, 1)
 {
     int_to_ptr<Pile>(addr_of(r.place().given_back).address()).add(kind)
 }
 
 fn new_span(r: ptr<Rooms>, kind: usize) -> usize
-    requires lent(r, 1)
     requires kind < KINDS
+    requires lasting(r, 1)
 {
     let empty = empty_at(r, kind).load()
     if empty != 0 {
@@ -444,8 +445,8 @@ fn new_span(r: ptr<Rooms>, kind: usize) -> usize
 }
 
 fn link_span(r: ptr<Rooms>, span: usize, class: usize)
-    requires lent(r, 1)
     requires class < CLASSES
+    requires lasting(r, 1)
 {
     let first = with_room_at(r, class)
     let next = first.load()
@@ -456,8 +457,8 @@ fn link_span(r: ptr<Rooms>, span: usize, class: usize)
 }
 
 fn unlink_span(r: ptr<Rooms>, span: usize, class: usize)
-    requires lent(r, 1)
     requires class < CLASSES
+    requires lasting(r, 1)
 {
     let (next, previous) = (span_at(span).peek().next, span_at(span).peek().previous)
     if previous == 0 {
@@ -469,7 +470,7 @@ fn unlink_span(r: ptr<Rooms>, span: usize, class: usize)
 }
 
 fn take_large(r: ptr<Rooms>, size: usize) -> usize
-    requires lent(r, 1)
+    requires lasting(r, 1)
 {
     let bytes = (size + LARGE_HEAD + 4095) & ~4095
     let at = map_memory(bytes)
@@ -481,7 +482,7 @@ fn take_large(r: ptr<Rooms>, size: usize) -> usize
 }
 
 fn give_large(r: ptr<Rooms>, at: usize)
-    requires lent(r, 1)
+    requires lasting(r, 1)
 {
     let (next, previous) = (large_at(at).peek().next, large_at(at).peek().previous)
     if previous == 0 {

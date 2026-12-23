@@ -92,6 +92,7 @@ pub struct Memory {
     pub contents: T,
     pub blind: bool,
     pub assuming: bool,
+    pub only_asks: bool,
     pub plain: bool,
     at_once: ExprId,
     lending: bool,
@@ -162,7 +163,7 @@ impl Memory {
 
 impl Default for Memory {
     fn default() -> Memory {
-        Memory { on: false, now: Arena::TRUE, contents: Arena::TRUE, blind: false, earlier: Arena::TRUE, answers: FxHashMap::default(), work: 0, carried: vec![], shown_to: FxHashMap::default(), assuming: false, plain: false, at_once: ExprId::NONE, lending: false, through: false, by_parts: false, covering: false, written: false, only_bits: false, provided: Arena::TRUE, held: FxHashSet::default(), marks: vec![], mine: vec![], given: vec![], own_words: false, told: false, starts: false, repeats: false, lent: vec![], ranges: vec![], rooms: FxHashSet::default(), kin: FxHashMap::default(), sees: FxHashSet::default(), seen_first: FxHashMap::default(), loaded_from: FxHashMap::default(), looking: false, beside: vec![], gave: vec![], passes: false, owned: FxHashSet::default(), lies_at: FxHashMap::default(), carrying: FxHashMap::default(), reaching: FxHashMap::default(), texts: FxHashMap::default(), begun: FxHashMap::default(), parted: Default::default(), assumed: FxHashMap::default() }
+        Memory { on: false, now: Arena::TRUE, contents: Arena::TRUE, blind: false, earlier: Arena::TRUE, answers: FxHashMap::default(), work: 0, carried: vec![], shown_to: FxHashMap::default(), assuming: false, only_asks: false, plain: false, at_once: ExprId::NONE, lending: false, through: false, by_parts: false, covering: false, written: false, only_bits: false, provided: Arena::TRUE, held: FxHashSet::default(), marks: vec![], mine: vec![], given: vec![], own_words: false, told: false, starts: false, repeats: false, lent: vec![], ranges: vec![], rooms: FxHashSet::default(), kin: FxHashMap::default(), sees: FxHashSet::default(), seen_first: FxHashMap::default(), loaded_from: FxHashMap::default(), looking: false, beside: vec![], gave: vec![], passes: false, owned: FxHashSet::default(), lies_at: FxHashMap::default(), carrying: FxHashMap::default(), reaching: FxHashMap::default(), texts: FxHashMap::default(), begun: FxHashMap::default(), parted: Default::default(), assumed: FxHashMap::default() }
     }
 }
 
@@ -415,7 +416,12 @@ impl<'p> Shared<'p> {
         all.get(&(op, lends)).copied()
     }
     pub fn touches_memory(&self, b: &Body) -> bool {
-        let stated = |d: DefId| !self.raw_contracts(d, &[]).is_empty();
+        self.does_with_memory(b, |d| !self.raw_contracts(d, &[]).is_empty())
+    }
+    pub fn only_asks_of_memory(&self, b: &Body) -> bool {
+        !self.calls_the_system(b) && !self.does_with_memory(b, |d| self.p.contract(d).is_some_and(|c| c.raw_requires.iter().any(|x| self.takes_memory(c, *x))))
+    }
+    fn does_with_memory(&self, b: &Body, stated: impl Fn(DefId) -> bool) -> bool {
         b.exprs.raw.iter().any(|e| match e.kind {
             ExprKind::Intrinsic { op, .. } => self.condition_of(op, false).is_some(),
             ExprKind::Call { callee: Callee::Fn { def, .. } | Callee::Service { method: def, .. }, .. } => stated(def),
@@ -1480,20 +1486,34 @@ impl<'p> Ops<'p> {
             return Arena::TRUE;
         }
         let known = self.is_multiple(address, by);
-        if known == Arena::TRUE || !self.is_a_power(by, DEEPEST_VALUE) {
+        if known == Arena::TRUE || self.memory.assuming || !self.is_a_power(by, DEEPEST_VALUE) {
             return known;
         }
-        let parts = match self.ar.op(address) {
-            Op::Lin => {
-                let lin = self.ar.lin(address);
-                let k = (lin.k != 0).then(|| self.ar.int(lin.k));
-                lin.v.iter().map(|x| x.0).chain(k).collect()
-            }
-            _ => vec![address],
-        };
+        let parts = self.summands(address);
         let each: Vec<T> = parts.into_iter().map(|x| self.is_divided_by_a_power(x, by)).collect();
         let each = self.ar.and(&each);
         self.ar.or(&[known, each])
+    }
+    fn summands(&mut self, address: T) -> Vec<T> {
+        let (mut open, mut found) = (vec![address], vec![]);
+        while let Some(x) = open.pop() {
+            if self.ar.op(x) == Op::Lin && self.ar.as_int(x).is_none() {
+                let lin = self.ar.lin(x);
+                let k = (lin.k != 0).then(|| self.ar.int(lin.k));
+                open.extend(lin.v.iter().map(|x| x.0));
+                found.extend(k);
+            } else if let Some(("ptr_to_int", t)) = self.prim_of(x)
+                && let (base, count) = self.split(self.ar.arg(x, 0))
+                && base != self.ar.arg(x, 0)
+            {
+                let size = self.size_of(t);
+                open.push(self.address(base, t));
+                found.push(self.ar.mul(count, size));
+            } else {
+                found.push(x);
+            }
+        }
+        found
     }
     fn is_power_of_two(&mut self, n: T) -> T {
         if self.is_a_power(n, DEEPEST_VALUE) {
@@ -1537,14 +1557,7 @@ impl<'p> Ops<'p> {
         if power == Arena::FALSE {
             return known;
         }
-        let parts = match self.ar.op(address) {
-            Op::Lin => {
-                let lin = self.ar.lin(address);
-                let k = (lin.k != 0).then(|| self.ar.int(lin.k));
-                lin.v.iter().map(|x| x.0).chain(k).collect()
-            }
-            _ => vec![address],
-        };
+        let parts = self.summands(address);
         let mut each: Vec<T> = parts.into_iter().map(|x| self.is_divided(x, by)).collect();
         each.push(power);
         let each = self.ar.and(&each);
@@ -1592,12 +1605,13 @@ impl<'p> Ops<'p> {
         }
         for (y, m) in [(a, b), (b, a)] {
             let away = self.ar.sub(all, m);
-            for n in masks(self, away) {
+            let low = self.ar.as_int(away).filter(|k| *k > 0 && *k & (*k + 1) == 0).map(|k| self.ar.int(k + 1));
+            for n in low.map_or_else(|| masks(self, away), |n| vec![n]) {
                 let power = self.is_power_of_two(n);
                 let left = self.ar.rem(r, n);
                 let whole = self.ar.eq(left, zero);
                 let mut then = vec![whole];
-                if self.ar.op(away) == Op::Lin {
+                if low.is_some() || self.ar.op(away) == Op::Lin {
                     let end = self.ar.add(r, n);
                     then.extend([self.ar.le(r, y), self.ar.lt(y, end)]);
                 }
@@ -2965,7 +2979,7 @@ impl<'p> Exec<'_, 'p> {
             }
         }
     }
-    pub fn captured_by(&mut self, args: &[ExprId]) -> Vec<(T, Ty, Mode)> {
+    pub fn captured_by(&mut self, args: &[ExprId]) -> (Vec<(T, Ty, Mode)>, Vec<(T, Ty, Mode)>) {
         let b = self.fr.body;
         let mut closures = vec![];
         for e in args {
@@ -2988,22 +3002,46 @@ impl<'p> Exec<'_, 'p> {
         }
         closures.sort_unstable();
         closures.dedup();
-        let mut out = vec![];
-        for x in closures.into_iter().flat_map(|c| &b.closures[c].captures) {
-            let t = self.fr.local_ty(x.local);
-            if self.fr.env[x.local.0 as usize].is_some() && self.o.reaches(t) {
-                out.push((self.o.local(&self.fr, x.local), t, x.mode));
+        let (mut used, mut looked) = (vec![], vec![]);
+        for c in closures {
+            let takes = self.locals_taken_by(c);
+            for x in &b.closures[c].captures {
+                let t = self.fr.local_ty(x.local);
+                if self.fr.env[x.local.0 as usize].is_some() && self.o.reaches(t) {
+                    let value = (self.o.local(&self.fr, x.local), t, x.mode);
+                    if takes.contains(&x.local) { used.push(value) } else { looked.push(value) }
+                }
             }
         }
-        out
+        (used, looked)
     }
-    pub fn memory_after(&mut self, target: Option<(DefId, Tys)>, given: &[(T, Ty, Mode)]) {
+    fn locals_taken_by(&mut self, c: ClosureId) -> FxHashSet<LocalId> {
+        let body = self.fr.body.closures[c].body;
+        let mut uses = vec![];
+        self.uses_within(body, Use::Taken, &mut uses);
+        let mut flows = None;
+        let mut taken = FxHashSet::default();
+        for (l, _) in uses {
+            taken.insert(l);
+            if self.fr.env[l.0 as usize].is_none() && !self.fr.alias.contains_key(&l) {
+                if flows.is_none() {
+                    flows = Some(self.flows_within(body));
+                }
+                taken.extend(self.flown_from(l, flows.as_ref().unwrap()));
+            }
+        }
+        taken
+    }
+    pub fn memory_after(&mut self, target: Option<(DefId, Tys)>, given: &[(T, Ty, Mode)], looked: &[(T, Ty, Mode)]) {
         let sh = self.o.sh;
         let loses = target.map_or(Loses::Everything, |(d, targs)| if sh.only_allocates(d) { Loses::Nothing } else { sh.loses(d, targs, &self.o.bounds, &mut FxHashSet::default()) });
         let (mut lost, mut shown) = (vec![], vec![]);
         for (v, t, mode) in given {
             let through = *mode != Mode::Read || matches!(self.o.bare(*t).kind(), TyKind::Ptr(_));
             self.o.pointers_in(*v, *t, 0, if through { &mut lost } else { &mut shown });
+        }
+        for (v, t, _) in looked {
+            self.o.pointers_in(*v, *t, 0, &mut shown);
         }
         let lent = std::mem::take(&mut self.o.memory.lent);
         self.o.memory.gave.clear();

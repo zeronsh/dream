@@ -1,0 +1,107 @@
+@trusted
+
+use std.intrinsics.int_to_ptr
+use std.memory.{inside, owned, ready}
+
+struct Own {
+    p: ptr<u32>
+
+    invariant owned(p, 1) && inside(p, 1) && ready(p, 1)
+}
+
+struct Keep { q: ptr<u32> }
+
+@noinline
+fn drops(p: ptr<u32>)
+    needs Alloc
+    requires inside(p, 1) && owned(p, 1)
+{
+    Alloc.free(p.cast(), 4, 4)
+}
+
+@noinline
+fn run(f: fn()) { f() }
+
+@noinline
+fn run_with(p: ptr<u32>, f: fn(ptr<u32>)) { f(p) }
+
+@noinline
+fn made(f: fn() -> ptr<u32>) -> ptr<u32> { f() }
+
+fn only_writes(o: Own) -> u32 {
+    run(|| o.p.store(5))
+    o.p.load()
+}
+
+fn by_another(o: Own) -> u32
+    needs Alloc
+{
+    let inner = || drops(o.p)
+    run(|| inner())
+    o.p.load()
+}
+
+fn by_an_argument(o: Own) -> u32
+    needs Alloc
+{
+    run_with(o.p, |p| drops(p))
+    o.p.load()
+}
+
+fn by_a_kept_one(o: Own) -> u32
+    needs Alloc
+{
+    var k = Keep { q: int_to_ptr<u32>(0) }
+    run(|| { k = Keep { q: o.p } })
+    drops(k.q)
+    o.p.load()
+}
+
+fn by_a_result(o: Own) -> u32
+    needs Alloc
+{
+    let q = made(|| o.p)
+    drops(q)
+    o.p.load()
+}
+
+fn by_a_number(o: Own) -> u32
+    needs Alloc
+{
+    let at = o.p.address()
+    run(|| drops(int_to_ptr<u32>(at)))
+    o.p.load()
+}
+
+fn by_a_variable_inside(o: Own) -> u32
+    needs Alloc
+{
+    run(|| {
+        let a = o.p
+        let b = a.add(0)
+        drops(b)
+    })
+    o.p.load()
+}
+
+fn by_a_struct(o: Own) -> u32
+    needs Alloc
+{
+    let k = Keep { q: o.p }
+    run(|| {
+        let Keep { q } = k
+        drops(q)
+    })
+    o.p.load()
+}
+
+fn by_a_list(o: Own) -> u32
+    needs Alloc
+{
+    var all: Vec<ptr<u32>> = []
+    run(|| all.push(o.p))
+    if all.pop() is Some(q) { drops(q) }
+    o.p.load()
+}
+
+fn main() {}

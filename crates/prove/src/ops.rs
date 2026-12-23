@@ -1137,7 +1137,7 @@ impl<'p> Ops<'p> {
                 return v;
             }
             let info = self.sh.info(def);
-            if info.inline && info.deterministic && !info.recursive && !info.heavy && !info.folded {
+            if info.inline && info.deterministic && !info.recursive && !info.folded {
                 let (v, ok) = self.open(def, targs, args);
                 self.fact(ok);
                 return v;
