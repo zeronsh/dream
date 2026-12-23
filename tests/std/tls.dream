@@ -1,7 +1,7 @@
 use std.address.{Address, Ip}
 use std.certificates.{Identity, Roots}
 use std.fakenet.{FakeNet, Weather}
-use std.http.{Call, Connection, HttpError, Settings, fetch, serve}
+use std.http.{Call, ClientSettings, Connection, HttpError, Settings, fetch, serve}
 use std.net.{Net, OsNet, Socket}
 use std.os.{FakeClock, IoError, MemFs, Reason}
 use std.rand.Random
@@ -299,6 +299,10 @@ test "http and https beside each other" {
     var c = Connection.open("other.test", 443, secure: true)?
     defer c.close()
     for _ in 0..5 { expect c.exchange(Call { method: "POST", body: page })?.body == page }
+    var plainer = Connection.open("other.test", 443, ClientSettings { http2: false }, secure: true)?
+    defer plainer.close()
+    expect c.uses_http2() && !plainer.uses_http2()
+    expect plainer.exchange(Call { target: "/a" })?.body == page
     expect try fetch("https://127.0.0.1/") is Err(IoError.NotTrusted(_))
     expect try fetch("https://other.test:80/") is Err(IoError.Garbled(_))
     Io.cancel(servers)

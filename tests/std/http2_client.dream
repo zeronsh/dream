@@ -1,0 +1,233 @@
+use std.hpack.Keep
+use std.time.seconds
+use std.address.Address
+use std.fakenet.{FakeNet, Weather}
+use std.hpack.{Table, write_field}
+use std.http.{
+    Call, ClientSettings, Connection, HttpError, Reply, Request, Response, Settings, serve
+}
+use std.net.{Net}
+use std.os.{FakeClock, IoError}
+use std.task.{Cancelled, Task, TaskIo}
+use std.time.{Time}
+
+const DATA: u8 = 0
+const HEADERS: u8 = 1
+const RESET: u8 = 3
+const SETTINGS: u8 = 4
+const LEAVE: u8 = 7
+
+const BOTH: ClientSettings = ClientSettings { prior_knowledge: true }
+
+fn answer(request: Request, mut reply: Reply)
+    needs Net, Io, Clock
+    fails IoError, HttpError
+{
+    provide Alloc = Arena {}
+    match request.path {
+        "/" => reply.text("Hello, World!")?
+        "/echo" => {
+            reply.header("X-Method", request.method)?
+            reply.send(request.header("content-type").or("none"), request.body)?
+        }
+        "/cookie" => reply.text(request.header("cookie").or("none"))?
+        "/host" => reply.text("{request.host} {request.header("host").or("")} {request.query}")?
+        "/lines" => for i in 0..1000 { reply.write("line {i}\n".bytes())? }
+        "/large" => {
+            let bytes: Vec<u8> = [b'x'; 300_000]
+            reply.send("a/b", bytes)?
+        }
+        "/slow" => {
+            Io.sleep(seconds(5))?
+            reply.text("late")?
+        }
+        "/nothing" => reply.status(204)?
+        "/broken" => {
+            reply.length(10)?
+            reply.write(b"half")?
+        }
+        "/refuse" => fail HttpError.Refuse(403)
+        _ => reply.status(404)?
+    }
+}
+
+struct Silent {}
+
+impl Err for Silent {
+    fn print(self, text: str) {}
+}
+
+fn with_server(settings: Settings, body: once fn(Address) fails IoError, HttpError, Cancelled)
+    needs Net, Io, Alloc
+    fails IoError, HttpError, Cancelled
+{
+    provide Err = Silent {}
+    provide Clock = FakeClock { start: Time { seconds: 784111777, nanos: 0 } }
+    let listener = Net.listen(Address.local(0))?
+    defer Net.unlisten(move listener)
+    let at = Net.listens_at(listener)?
+    let server: Task<(), _> = Io.spawn(|| serve(listener, settings, answer)?)
+    let outcome = try body(at)
+    Io.cancel(server)
+    try Io.wait(move server)
+    outcome?
+}
+
+fn frame(kind: u8, flags: u8, id: u32, body: [u8]) -> Vec<u8>
+    needs Alloc
+{
+    var out: Vec<u8> = []
+    out.extend([(body.len >> 16) as u8, (body.len >> 8) as u8, body.len as u8, kind, flags])
+    out.extend(id.to_be_bytes())
+    out.extend(body)
+    out
+}
+
+fn fields(list: [(str, str)]) -> Vec<u8>
+    needs Alloc
+{
+    var out: Vec<u8> = []
+    var none = Table {}
+    for (name, value) in list {
+        write_field(mut out, mut none, name.bytes(), value.bytes(), Keep.Passing)
+    }
+    out
+}
+
+fn joined(parts: [Vec<u8>]) -> Vec<u8>
+    needs Alloc
+{
+    var out: Vec<u8> = []
+    for p in parts { out.extend(p) }
+    out
+}
+
+fn ask_all_kinds(at: Address)
+    needs Net, Io, Alloc
+    fails IoError, HttpError, Cancelled
+{
+    var c = Connection.open("127.0.0.1", at.port, BOTH)?
+    defer c.close()
+    expect c.uses_http2()
+    for i in 0..5 {
+        let answer = c.exchange(Call {})?
+        expect answer.status == 200 && answer.text()? == "Hello, World!"
+        expect answer.header("Content-Length") == Some("13")
+    }
+    let words = c.exchange(Call {
+        method: "PUT",
+        target: "/echo?a=b",
+        headers: [("Content-Type", "x/y"), ("X-Long", "z".repeat(9000))],
+        body: b"some words"
+    })?
+    expect words.text()? == "some words" && words.header("content-type") == Some("x/y")
+    expect words.header("x-method") == Some("PUT")
+    let much: Vec<u8> = (0..150_000u32).iter().map(|i| (i % 251) as u8).collect()
+    let back = c.exchange(Call { method: "POST", target: "/echo", body: much })?
+    expect back.body == much
+    let head = c.exchange(Call { method: "HEAD", target: "/large" })?
+    expect head.body.len == 0 && head.header("content-length") == Some("300000")
+    expect c.exchange(Call { target: "/lines" })?.body.len == 8890
+    expect c.exchange(Call { target: "/refuse" })?.status == 403
+    expect c.exchange(Call { target: "/none" })?.status == 404
+    expect c.exchange(Call { target: "/nothing" })?.status == 204
+    expect try c.exchange(Call { target: "no" }) is Err(HttpError.BadAddress)
+    expect try c.exchange(Call { headers: [("a b", "c")] }) is Err(HttpError.BadHeader)
+    expect try c.exchange(Call { headers: [("Host", "c")] }) is Err(HttpError.BadHeader)
+    expect c.can_be_used() == false || c.exchange(Call {})?.status == 200
+    let _ = c.start(Call { target: "/large" })?
+    expect !c.can_be_used()
+    var (part, sum) = ([0u8; 1000], 0usize)
+    loop {
+        let n = c.read(mut part)?
+        if n == 0 { break }
+        sum += n
+    }
+    expect sum == 300_000 && c.can_be_used()
+    expect try c.exchange(Call { target: "/broken" }) is Err(_)
+}
+
+fn answered_by(bytes: [u8], call: Call = Call {}) -> Option<Response>
+    needs Net, Io, Alloc
+    fails IoError, HttpError, Cancelled
+{
+    let listener = Net.listen(Address.local(0))?
+    defer Net.unlisten(move listener)
+    let at = Net.listens_at(listener)?
+    let there: Task<(), _> = Io.spawn(|| {
+        let socket = Net.accept(listener) else { return }
+        defer Net.close(move socket)
+        try Net.write_all(socket, bytes)
+        try Net.finish(socket)
+        var all: Vec<u8> = []
+        try Net.read_to_end(socket, mut all, 10_000_000)
+    })
+    defer Io.wait(move there)
+    let outcome = {
+        var c = Connection.open("127.0.0.1", at.port, BOTH)?
+        defer c.close()
+        (try c.exchange(call)).ok()
+    }
+    move outcome
+}
+
+test "a client asks for all kinds of things" {
+    provide Io = TaskIo.with_fake_time()
+    let net = FakeNet.new()
+    provide Net = net.handler()
+    with_server(Settings {}, |at| ask_all_kinds(at)?)?
+    expect net.open_sockets() == 0
+}
+
+test "a client and a server over a network that cuts everything into pieces" {
+    for seed in 0..2u64 {
+        provide Io = TaskIo.with_fake_time()
+        let net = FakeNet.new(Weather { random_sizes: true, seed })
+        provide Net = net.handler()
+        with_server(Settings {}, |at| ask_all_kinds(at)?)?
+        expect net.open_sockets() == 0
+    }
+}
+
+test "a client believes no server that breaks the rules" {
+    provide Io = TaskIo.with_fake_time()
+    let net = FakeNet.new()
+    provide Net = net.handler()
+    let settings = frame(SETTINGS, 0, 0, [])
+    let fine = frame(HEADERS, 4, 1, fields([(":status", "200"), ("content-length", "2")]))
+    let whole = joined([settings.clone(), fine.clone(), frame(DATA, 1, 1, b"ok")])
+    expect answered_by(whole)?.unwrap().text()? == "ok"
+    let early = frame(HEADERS, 4, 1, fields([(":status", "103"), ("link", "a")]))
+    let hinted = joined([settings.clone(), move early, fine.clone(), frame(DATA, 1, 1, b"ok")])
+    expect answered_by(hinted)?.unwrap().text()? == "ok"
+    let wrong = [
+        joined([fine.clone(), frame(DATA, 1, 1, b"ok")]),
+        joined([settings.clone(), fine.clone(), frame(DATA, 1, 1, b"okay")]),
+        joined([settings.clone(), fine.clone(), frame(DATA, 1, 1, b"o")]),
+        joined([settings.clone(), fine.clone(), frame(DATA, 0, 1, b"ok")]),
+        joined([settings.clone(), frame(DATA, 1, 1, b"ok")]),
+        joined([settings.clone(), frame(HEADERS, 5, 3, fields([(":status", "200")]))]),
+        joined([settings.clone(), frame(HEADERS, 5, 2, fields([(":status", "200")]))]),
+        joined([settings.clone(), frame(HEADERS, 5, 1, fields([(":status", "20")]))]),
+        joined([settings.clone(), frame(HEADERS, 5, 1, fields([("a", "b")]))]),
+        joined([settings.clone(), frame(HEADERS, 5, 1, fields([(":status", "101")]))]),
+        joined([settings.clone(), frame(HEADERS, 5, 1, fields([(":status", "200"), ("A", "b")]))]),
+        joined([
+            settings.clone(),
+            frame(HEADERS, 5, 1, fields([(":status", "200"), ("connection", "b")]))
+        ]),
+        joined([settings.clone(), frame(5, 4, 1, [0, 0, 0, 2])]),
+        joined([settings.clone(), frame(RESET, 0, 1, [0, 0, 0, 7])]),
+        joined([settings.clone(), frame(LEAVE, 0, 0, [0, 0, 0, 0, 0, 0, 0, 0])]),
+        joined([settings.clone(), frame(SETTINGS, 0, 0, [0, 2, 0, 0, 0, 1])]),
+        settings.clone(),
+        b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".to_vec()
+    ]
+    for bytes in wrong { expect answered_by(bytes)? is None }
+    let short = joined([
+        settings.clone(),
+        frame(HEADERS, 5, 1, fields([(":status", "200"), ("content-length", "9")]))
+    ])
+    expect answered_by(short)? is None
+    expect answered_by(short, Call { method: "HEAD" })?.unwrap().status == 200
+}

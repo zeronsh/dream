@@ -1,4 +1,5 @@
 use std.alloc.{Heap, give_bytes, take_bytes}
+use std.hall
 use std.hpack.{Fields, Keep, Table, read_fields, write_field, write_limit, write_status}
 use std.httpwire.{
     Field, Head, Limits, is_host_run, is_lower_token, is_target_run, is_token_run, is_value,
@@ -54,6 +55,8 @@ const MOST_CONTINUATIONS: u32 = 32
 const MOST_RESETS: u32 = 200
 const MOST_IDLE: u32 = 10_000
 const REMEMBERED: usize = 32
+const MOST_ASKED: usize = 256
+const LAST_ID: u32 = 0x7fff_fffd
 
 const MOST_ANSWERS_WAITING: usize = 1 << 18
 
@@ -78,6 +81,7 @@ pub struct Stream {
     running: bool = false
     waits: bool = false
     too_large: bool = false
+    head_only: bool = false
     refused: u16 = 0
     window: i64 = 0
     given: i64 = 0
@@ -90,6 +94,11 @@ pub struct Stream {
     own_fields: usize = 0
     body: Vec<u8> = []
     body_at: usize = 0
+}
+
+pub struct Asking {
+    place: usize
+    start: usize
 }
 
 pub struct Line {
@@ -127,6 +136,8 @@ pub struct Line {
     is_over: bool = false
     has_failed: bool = false
     writer: usize = 0
+    reader: usize = 0
+    guest: usize = 0
     now: u64 = 0
     second: i64 = -1
     date: [u8; 29] = [0; 29]
@@ -154,6 +165,8 @@ fn set_len(mut out: Vec<u8>, at: usize) {
     out[at + 1] = (len >> 8) as u8
     out[at + 2] = len as u8
 }
+
+fn lowered(b: u8) -> u8 { if b >= b'A' && b <= b'Z' { b + 32 } else { b } }
 
 fn is_own_affair(name: [u8]) -> bool {
     match name.len {
@@ -204,7 +217,7 @@ impl Line {
             gathers,
             limits,
             most_streams,
-            on: Vec.with_capacity(most_streams)
+            on: Vec.with_capacity(if serves { most_streams } else { MOST_ASKED })
         }
         line.start()
         line
@@ -266,6 +279,7 @@ impl Line {
         self.on[at].running = false
         self.on[at].waits = false
         self.on[at].too_large = false
+        self.on[at].head_only = false
         self.on[at].refused = 0
         self.on[at].window = self.first_window
         self.on[at].given = STREAM_WINDOW
@@ -618,6 +632,10 @@ impl Line {
         if !take_answer_head(mut self.on[at]) || self.on[at].head.status < 200 && ends {
             return self.refuse(self.on[at].id, WRONG_PROTOCOL)?
         }
+        let is_short = ends && !self.on[at].head_only && self.on[at].head.status != 304
+        if is_short && self.on[at].head.length is Some(n) && n != 0 {
+            return self.refuse(self.on[at].id, WRONG_PROTOCOL)?
+        }
         if ends { self.on[at].there_ended = true }
         Moved(at)
     }
@@ -784,6 +802,42 @@ impl Line {
         self.split_head(start)
         if ends { self.on[at].here_ended = true }
     }
+    pub fn begin_asking(
+        mut self,
+        method: str,
+        scheme: str,
+        host: [u8],
+        target: str
+    ) -> Option<Asking>
+        needs Alloc
+    {
+        let is_full = self.open >= min(self.most_streams, MOST_ASKED)
+        if self.leaves || self.left_by_peer || is_full || self.next_id > LAST_ID { return None }
+        let id = self.next_id
+        self.next_id += 2
+        let place = self.begin(id)
+        self.on[place].fields.clear()
+        self.on[place].head = Head {}
+        self.on[place].head_only = method == "HEAD"
+        let start = self.out.len
+        put_head(mut self.out, 0, HEADERS, HEAD_ENDS, id)
+        self.settle_table()
+        self.put_field(b":method", method.bytes())
+        self.put_field(b":scheme", scheme.bytes())
+        self.put_field(b":authority", host)
+        write_field(mut self.out, mut self.speaks, b":path", target.bytes(), Passing)
+        Some(Asking { place, start })
+    }
+    pub fn end_asking(mut self, asking: Asking, length: Option<u64>, ends: bool)
+        needs Alloc
+    {
+        if length is Some(n) { self.put_length(n) }
+        if ends {
+            self.out[asking.start + 4] |= LAST
+            self.on[asking.place].here_ended = true
+        }
+        self.split_head(asking.start)
+    }
     fn put_length(mut self, length: u64)
         needs Alloc
     {
@@ -802,26 +856,24 @@ impl Line {
         needs Alloc
     {
         var at = 0usize
-        var name = [0u8; 64]
         while at < lines.len {
             let end = at + (find_byte(lines[at..], b'\r').or(lines.len - at))
             let line = lines[at..end]
             at = end + 2
             let colon = find_byte(line, b':') else { continue }
-            let value = line[min(colon + 2, line.len)..]
-            if colon <= 64 {
-                for i in 0..colon {
-                    let b = line[i]
-                    name[i] = if b >= b'A' && b <= b'Z' { b + 32 } else { b }
-                }
-                self.put_field(name[..colon], value)
-            } else {
-                var low: Vec<u8> = []
-                for b in line[..colon] {
-                    low.push(if b >= b'A' && b <= b'Z' { b + 32 } else { b })
-                }
-                self.put_field(low, value)
-            }
+            self.put_named(line[..colon], line[min(colon + 2, line.len)..])
+        }
+    }
+    pub fn put_named(mut self, name: [u8], value: [u8])
+        needs Alloc
+    {
+        var short = [0u8; 64]
+        if name.len <= short.len {
+            for i in 0..name.len { short[i] = lowered(name[i]) }
+            self.put_field(short[..name.len], value)
+        } else {
+            let long: Vec<u8> = name.iter().map(|b| lowered(b)).collect()
+            self.put_field(long, value)
         }
     }
     pub fn put_field(mut self, name: [u8], value: [u8])
@@ -1067,13 +1119,15 @@ pub fn begin_line(
     gathers: bool,
     limits: Limits,
     most_streams: usize,
+    guest: usize,
     serves: bool = true
 ) -> usize {
     assert size_of<Heap>() <= HEAP_ROOM
     let at = take_bytes(HEAP_ROOM + size_of<Line>())
     int_to_ptr<Heap>(at).store(Heap {})
     provide Alloc = heap_of(at)
-    let line = Line.new(serves, gathers, limits, most_streams)
+    var line = Line.new(serves, gathers, limits, most_streams)
+    line.guest = guest
     int_to_ptr<Line>(at + HEAP_ROOM).store(move line)
     at
 }
@@ -1141,23 +1195,32 @@ pub fn write_out(at: usize, socket: Socket, limit: Duration)
     change(at, |mut l| l.writer = task_here())
     defer change(at, |mut l| l.writer = 0)
     loop {
-        if !change(at, |mut l| l.next_batch()) {
+        let bytes = batch(at)
+        if bytes.len == 0 {
             if ask(at, |l| l.is_done()) { break }
             rest()
             if is_cancelled() { fail IoError.Cancelled }
             continue
         }
-        let (from, len) = ask(at, |l| (slice_ptr(l.sending).address(), l.sending.len))
-        let sent = Io.within(
-            limit,
-            || Net.write_all(socket, slice_from_raw(int_to_ptr<u8>(from), len))?
-        ) catch {
+        let sent = Io.within(limit, || Net.write_all(socket, bytes)?) catch {
             Cancelled.Cancelled => fail IoError.Cancelled
             e @ IoError => fail e
         }
         if sent is None { fail IoError.TimedOut }
         wake_all(at)
+        let reader = ask(at, |l| l.reader)
+        if reader != 0 { call_back(reader) }
     }
+}
+
+pub fn end_stream(at: usize, place: usize) {
+    provide Alloc = heap_of(at)
+    let guest = change(at, |mut l| {
+        l.release(place)
+        if l.leaves && l.open == 0 { l.guest } else { 0 }
+    })
+    stir(at)
+    if guest != 0 { hall.call(guest) }
 }
 
 pub fn send_all(at: usize, place: usize, bytes: [u8], ends: bool, limit: Duration)
@@ -1207,6 +1270,46 @@ pub fn read_some(at: usize, place: usize, mut into: [u8]) -> usize
     }
 }
 
+pub enum Heard {
+    Waiting
+    Moving
+    Failed
+}
+
+pub fn hear(at: usize, bytes: [u8]) -> (usize, Heard)
+    ensures result.0 <= bytes.len
+{
+    provide Alloc = heap_of(at)
+    var start = 0usize
+    var state = Heard.Waiting
+    loop {
+        var used = 0usize
+        let event = try change(at, |mut l| l.take(bytes[start..], mut used)?)
+        if event is Err(e) {
+            change(at, |mut l| l.leave(e.code))
+            return (start, Failed)
+        }
+        if event is Ok(More) || used > bytes.len - start { return (start, state) }
+        start += used
+        state = Moving
+    }
+}
+
+pub fn batch(at: usize) -> [u8] {
+    if !change(at, |mut l| l.next_batch()) { return [] }
+    let (from, len) = ask(at, |l| (slice_ptr(l.sending).address(), l.sending.len))
+    slice_from_raw(int_to_ptr<u8>(from), len)
+}
+
+pub fn push(at: usize, place: usize, bytes: [u8]) -> usize
+    ensures result <= bytes.len
+{
+    provide Alloc = heap_of(at)
+    let n = change(at, |mut l| l.send(place, bytes, true))
+    assert n <= bytes.len
+    n
+}
+
 pub struct Times {
     idle: Duration
     head: Duration
@@ -1243,6 +1346,7 @@ pub fn next(at: usize, socket: Socket, mut from: Intake, times: Times) -> Got
     fails IoError
 {
     provide Alloc = heap_of(at)
+    let guest = ask(at, |l| l.guest)
     if ask(at, |l| l.now) == 0 {
         let now = Io.roughly_now().nanos
         change(at, |mut l| l.now = now)
@@ -1264,12 +1368,16 @@ pub fn next(at: usize, socket: Socket, mut from: Intake, times: Times) -> Got
                 }
             }
         }
+        if hall.is_closing(guest) { change(at, |mut l| l.leave(FINE)) }
         stir(at)
         let (open, awaiting, waiting, partial, leaves) =
             ask(at, |l| (l.open, l.awaiting, l.out.len, l.block_id != 0 || !l.settled, l.leaves))
         if open == 0 && leaves { return Over }
         if waiting > MOST_ANSWERS_WAITING {
-            Io.yield()?
+            change(at, |mut l| l.reader = task_here())
+            defer change(at, |mut l| l.reader = 0)
+            if is_cancelled() { fail IoError.Cancelled }
+            rest()
             continue
         }
         if from.start > 0 {
@@ -1289,10 +1397,14 @@ pub fn next(at: usize, socket: Socket, mut from: Intake, times: Times) -> Got
         if from.began is Some(t) {
             wait = min(wait, Duration { nanos: times.head.nanos - (now - t) as i64 })
         }
-        let got = Io.within(wait, || Net.read(socket, mut from.bytes[from.end..])?) catch {
+        let turn = hall.while_idle(
+            guest,
+            || Io.within(wait, || Net.read(socket, mut from.bytes[from.end..])?)?
+        ) catch {
             Cancelled.Cancelled => fail IoError.Cancelled
             e @ IoError => fail e
         }
+        let Some(got) = turn else { continue }
         match got {
             Some(0) => return Gone
             Some(n) => {

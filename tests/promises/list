@@ -252,9 +252,9 @@ never_loses std.task.Io.within T by tests/run/promises/linear_values_come_out_on
 open std.alloc.Fixed.used by std/alloc.dream
 overlapping std.actor.host_actors by std/actor.dream
 overlapping std.actor.ring_all by std/actor.dream
-overlapping std.http.converse by tests/std/http.dream
-overlapping std.http.converse_on_streams by tests/std/http2.dream
-overlapping std.http.exchange by tests/std/http.dream
+overlapping std.http.converse by std/http.dream
+overlapping std.http.converse_on_streams by std/http.dream
+overlapping std.http.exchange by std/http.dream
 overlapping std.http.serve by tests/std/http.dream
 overlapping std.orders.every_order by tests/orders/right.dream
 overlapping std.task.Io.both by std/task.dream

@@ -520,6 +520,26 @@ test "failures of the network end one connection, not the server" {
     }
 }
 
+test "a server without room for one more connection waits until there is room" {
+    for error in [IoError.TooManyOpen, IoError.ConnectionReset, IoError.Unreachable] {
+        provide Io = TaskIo.with_fake_time()
+        let net = FakeNet.new()
+        provide Net = net.handler()
+        with_server(Settings {}, |at, seen| {
+            net.fail_at(Step.Accepting, 0, error)
+            var said = String.new()
+            Io.both(
+                || {
+                    Io.sleep(seconds(1))?
+                    net.stop_failing()
+                },
+                || said = talk(at, "GET / {H}\r\n")?
+            )?
+            expect said == HELLO
+        })?
+    }
+}
+
 fn exercise_files(file: File)
     needs Net, Io, Alloc, Fs
     fails IoError, HttpError, Cancelled

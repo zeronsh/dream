@@ -1449,21 +1449,30 @@ pub fn resume_cancelling(cut: u32) {
 }
 
 @internal
-pub fn perform(request: Request) -> isize { perform_with(request, None).0 }
+pub fn perform(request: Request) -> isize {
+    let result = attempt_alone(request)
+    if result != sys.again() && result != sys.in_progress() { return result }
+    perform_beside_others(request, None).0
+}
 
 @internal
 pub fn perform_both(first: Request, move second: Request) -> (isize, isize) {
-    perform_with(first, Some(move second))
+    let result = attempt_alone(first)
+    if result != sys.again() && result != sys.in_progress() { return (result, sys.again()) }
+    perform_beside_others(first, Some(move second))
 }
 
 @inline
-fn perform_with(request: Request, after: Option<Request>) -> (isize, isize) {
-    if is_cancelled() { return (sys.cancelled(), sys.again()) }
+fn attempt_alone(request: Request) -> isize {
+    if is_cancelled() { return sys.cancelled() }
     let l = active_loop()
-    if !on_windows() && l.peek().others == 0 && l.peek().timers == 0 {
-        let result = request.at_length()
-        if result != sys.again() && result != sys.in_progress() { return (result, sys.again()) }
-    }
+    if on_windows() || l.peek().others != 0 || l.peek().timers != 0 { return sys.again() }
+    request.at_length()
+}
+
+@noinline
+fn perform_beside_others(request: Request, after: Option<Request>) -> (isize, isize) {
+    let l = active_loop()
     l.change(|mut s| s.start_driver())
     let outcome = if on_windows() {
         (on_port(l, request), sys.again())

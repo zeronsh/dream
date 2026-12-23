@@ -1,0 +1,178 @@
+use std.address.Address
+use std.fakenet.FakeNet
+use std.hpack.{Keep, Table, write_field}
+use std.http.{HttpError, Reply, Request, Settings, serve}
+use std.net.Net
+use std.os.{FakeClock, IoError}
+use std.task.{Cancelled, Task, TaskIo}
+use std.time.{Duration, millis, seconds}
+
+fn answer(request: Request, mut reply: Reply)
+    needs Net, Io, Clock
+    fails IoError, HttpError
+{
+    if request.path == "/slow" { Io.sleep(seconds(2))? }
+    if request.path == "/halves" {
+        reply.write(b"one ")?
+        reply.flush()?
+        Io.sleep(seconds(2))?
+        reply.write(b"two")?
+        return
+    }
+    reply.text("done")?
+}
+
+struct Silent {}
+
+impl Err for Silent {
+    fn print(self, text: str) {}
+}
+
+struct Heard {
+    text: String
+    millis: u64
+}
+
+fn hear(at: Address, wait: Duration, bytes: [u8]) -> Heard
+    needs Net, Io, Alloc
+    fails IoError
+{
+    try Io.sleep(wait)
+    let socket = Net.connect(at)?
+    defer Net.close(move socket)
+    Net.write_all(socket, bytes)?
+    var all: Vec<u8> = []
+    try Net.read_to_end(socket, mut all, 100_000)
+    Heard { text: String.from_utf8_lossy(move all), millis: Io.now().nanos / 1_000_000 }
+}
+
+fn stopped_after_a_second<T>(settings: Settings, body: once fn(Address) -> T) -> (T, u64)
+    needs Net, Io, Alloc
+    fails IoError
+{
+    provide Err = Silent {}
+    provide Clock = FakeClock {}
+    let listener = Net.listen(Address.local(0))?
+    defer Net.unlisten(move listener)
+    let at = Net.listens_at(listener)?
+    let start = Io.now().nanos
+    let server: Task<u64, _> = Io.spawn(|| {
+        let outcome = try serve(listener, settings, answer)
+        expect outcome is Err(Cancelled.Cancelled)
+        Io.now().nanos
+    })
+    let stopping: Task<(), _> = Io.spawn(|| {
+        try Io.sleep(seconds(1))
+        Io.cancel(server)
+    })
+    let heard = body(at)
+    Io.wait(move stopping)
+    (move heard, (Io.wait(move server) - start) / 1_000_000)
+}
+
+fn on_streams(paths: [str]) -> Vec<u8>
+    needs Alloc
+{
+    var out = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n\0\0\0\x04\0\0\0\0\0".to_vec()
+    var id = 1u32
+    for path in paths {
+        var (block, table) = (Vec<u8>.new(), Table {})
+        for (name, value) in [
+            (":method", "GET"),
+            (":scheme", "http"),
+            (":path", path),
+            (":authority", "a")
+        ] {
+            write_field(mut block, mut table, name.bytes(), value.bytes(), Passing)
+        }
+        out.extend(((block.len as u32) << 8 | 1).to_be_bytes())
+        out.push(5)
+        out.extend(id.to_be_bytes())
+        out.extend(block)
+        id += 2
+    }
+    out
+}
+
+test "who is served when a server stops gets the whole answer, who only waits is sent away" {
+    provide Io = TaskIo.with_fake_time()
+    let net = FakeNet.new()
+    provide Net = net.handler()
+    let start = Io.now().nanos / 1_000_000
+    let ((idle, slow, halves), took) = stopped_after_a_second(Settings {}, |at| {
+        var idle: Result<Heard, IoError> = Err(IoError.TimedOut)
+        var slow: Result<Heard, IoError> = Err(IoError.TimedOut)
+        var halves: Result<Heard, IoError> = Err(IoError.TimedOut)
+        Io.both(
+            || idle = try hear(at, millis(0), b"GET / HTTP/1.1\r\nHost: a\r\n\r\n"),
+            || Io.both(
+                || slow = try hear(at, millis(500), b"GET /slow HTTP/1.1\r\nHost: a\r\n\r\n"),
+                || halves = try hear(at, millis(400), b"GET /halves HTTP/1.1\r\nHost: a\r\n\r\n")
+            )
+        )
+        (move idle, move slow, move halves)
+    })?
+    let (idle, slow, halves) = (idle?, slow?, halves?)
+    expect idle.text.ends_with("\r\n\r\ndone") && !idle.text.contains("Connection: close")
+    expect idle.millis - start >= 1000 && idle.millis - start < 1100
+    expect slow.text.ends_with("\r\n\r\ndone") && slow.text.contains("Connection: close")
+    expect slow.millis - start >= 2500 && slow.millis - start < 2600
+    expect halves.text.contains("one ") && halves.text.ends_with("two\r\n0\r\n\r\n")
+    expect took >= 2500 && took < 3100
+}
+
+test "a server that stops waits only so long" {
+    provide Io = TaskIo.with_fake_time()
+    let net = FakeNet.new()
+    provide Net = net.handler()
+    let settings = Settings { stop_time: millis(300) }
+    let (heard, took) = stopped_after_a_second(settings, |at| {
+        try hear(at, millis(500), b"GET /slow HTTP/1.1\r\nHost: a\r\n\r\n")
+    })?
+    expect heard?.text == "" && took >= 1300 && took < 1400
+}
+
+test "nobody comes in any more, and a server without guests stops at once" {
+    provide Io = TaskIo.with_fake_time()
+    let net = FakeNet.new()
+    provide Net = net.handler()
+    let ((), took) = stopped_after_a_second(Settings {}, |at| {})?
+    expect took >= 1000 && took < 1010
+    let ((first, late), took) = stopped_after_a_second(Settings {}, |at| {
+        var first: Result<Heard, IoError> = Err(IoError.TimedOut)
+        var late: Result<Heard, IoError> = Err(IoError.TimedOut)
+        Io.both(
+            || first = try hear(at, millis(500), b"GET /slow HTTP/1.1\r\nHost: a\r\n\r\n"),
+            || try Io.within(
+                seconds(2),
+                || late = try hear(at, millis(1200), b"GET / HTTP/1.1\r\nHost: a\r\n\r\n")
+            )
+        )
+        (move first, move late)
+    })?
+    expect first?.text.ends_with("done") && took < 3100
+    expect !(late is Ok(h) && h.text.contains("done"))
+}
+
+test "streams that are open end, and the connection says goodbye" {
+    provide Io = TaskIo.with_fake_time()
+    let net = FakeNet.new()
+    provide Net = net.handler()
+    let start = Io.now().nanos / 1_000_000
+    let ((idle, busy), took) = stopped_after_a_second(Settings {}, |at| {
+        var idle: Result<Heard, IoError> = Err(IoError.TimedOut)
+        var busy: Result<Heard, IoError> = Err(IoError.TimedOut)
+        Io.both(
+            || idle = try hear(at, millis(0), on_streams(["/", "/"])),
+            || busy = try hear(at, millis(500), on_streams(["/", "/slow", "/slow"]))
+        )
+        (move idle, move busy)
+    })?
+    let (idle, busy) = (idle?, busy?)
+    let goodbye = "\0\0\x08\x07\0\0\0\0\0\0\0\0"
+    expect idle.text.count("done") == 2 && idle.text.ends_with("{goodbye}\x03\0\0\0\0")
+    expect idle.millis - start >= 1000 && idle.millis - start < 1100
+    expect busy.text.count("done") == 3 && busy.text.contains("{goodbye}\x05\0\0\0\0")
+    expect busy.millis - start >= 2500 && busy.millis - start < 2600
+    expect took >= 2500 && took < 3100
+}
