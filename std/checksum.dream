@@ -1,12 +1,12 @@
 use std.cpu.{
-    CARRYLESS, CARRYLESS_PAIRS, CRC32C, SHA256, has_carryless, has_carryless_pairs, has_crc32c,
-    has_newer_cpu_for, has_sha256, on_cpu_with
+    AES_IN_VECTORS, CARRYLESS, CARRYLESS_PAIRS, CRC32C, SHA256, has_carryless, has_carryless_pairs,
+    has_crc32c, has_newer_cpu_for, has_sha256, has_wide_aes, on_cpu_with
 }
 use std.intrinsics.{
-    bswap, carryless_high, carryless_high_pairs, carryless_low, carryless_low_pairs, crc32c_word,
-    on_arm, ptr_cast, sha_hash, sha_hash_second, sha_message_first, sha_message_second, sha_rounds,
-    sha_schedule, simd_reinterpret, simd_load, simd_shuffle_bytes, simd_store, slice_from_raw,
-    slice_ptr
+    bswap, carryless_high, carryless_high_pairs, carryless_high_wide, carryless_low,
+    carryless_low_pairs, carryless_low_wide, cpu_features, crc32c_word, on_arm, ptr_cast, sha_hash,
+    sha_hash_second, sha_message_first, sha_message_second, sha_rounds, sha_schedule,
+    simd_reinterpret, simd_load, simd_shuffle_bytes, simd_store, slice_from_raw, slice_ptr
 }
 
 comptime fn crc_tables(polynomial: u32) -> [[u32; 256]; 8] {
@@ -31,20 +31,56 @@ comptime fn power(polynomial: u32, exponent: usize) -> u64 {
     (r as u64) << 1
 }
 
-comptime fn distances(polynomial: u32) -> [[u64; 4]; 4] {
-    var powers = [[0u64; 4]; 4]
-    for (i, bits) in [128usize, 256, 512, 1024].iter().enumerate() {
+comptime fn distances(polynomial: u32) -> [[u64; 8]; 8] {
+    var powers = [[0u64; 8]; 8]
+    for (i, bits) in [128usize, 256, 512, 1024, 2048, 4096].iter().enumerate() {
         let (low, high) = (power(polynomial, bits + 32), power(polynomial, bits - 32))
-        powers[i] = [low, high, low, high]
+        powers[i] = [low, high, low, high, low, high, low, high]
     }
+    for (i, bits) in [384usize, 256, 128].iter().enumerate() {
+        powers[6][2 * i] = power(polynomial, bits + 32)
+        powers[6][2 * i + 1] = power(polynomial, bits - 32)
+    }
+    let whole = (polynomial as u64) << 1 | 1
+    var left = 1u64
+    for i in 0..64u32 {
+        if left >> i & 1 == 1 {
+            powers[7][1] |= 1 << i
+            left ^= whole << i
+        }
+    }
+    powers[7][0] = power(polynomial, 63) << 31
+    powers[7][2] = whole
     powers
+}
+
+comptime fn places() -> [u8; 48] {
+    var all = [128u8; 48]
+    for i in 0..16usize { all[16 + i] = i as u8 }
+    all
+}
+
+comptime fn end_kept() -> [u8; 192] {
+    var all = [0u8; 192]
+    for i in 128..192usize { all[i] = 255 }
+    all
+}
+
+comptime fn turns() -> [u8; 128] {
+    var all = [0u8; 128]
+    for i in 0..128usize { all[i] = (i & 63) as u8 }
+    all
 }
 
 const IEEE: [[u32; 256]; 8] = comptime crc_tables(0xedb8_8320)
 const CASTAGNOLI: [[u32; 256]; 8] = comptime crc_tables(0x82f6_3b78)
-const IEEE_DISTANCES: [[u64; 4]; 4] = comptime distances(0xedb8_8320)
-const CASTAGNOLI_DISTANCES: [[u64; 4]; 4] = comptime distances(0x82f6_3b78)
+const IEEE_DISTANCES: [[u64; 8]; 8] = comptime distances(0xedb8_8320)
+const CASTAGNOLI_DISTANCES: [[u64; 8]; 8] = comptime distances(0x82f6_3b78)
+const PLACES: [u8; 48] = comptime places()
+const END: [u8; 192] = comptime end_kept()
+const TURNS: [u8; 128] = comptime turns()
 const FOLDED: usize = 64
+const FOLDED_WIDE: usize = 256
 
 @inline
 fn fold(x: Simd<u64, 2>, by: Simd<u64, 2>, next: Simd<u64, 2>) -> Simd<u64, 2>
@@ -74,13 +110,92 @@ fn four_at(data: [u8], i: usize) -> Simd<u64, 4>
     simd_reinterpret<u8, u64, 32, 4>(simd_load<u8, 32>(slice_ptr(data).add(i)))
 }
 
-fn folded(distances: [[u64; 4]; 4], start: u32, data: [u8]) -> ([u64; 2], usize)
+@inline
+fn eight_at(data: [u8], i: usize) -> Simd<u64, 8>
+    requires 64 <= data.len && i <= data.len - 64
+{
+    simd_reinterpret<u8, u64, 64, 8>(simd_load<u8, 64>(slice_ptr(data).add(i)))
+}
+
+@newer_cpu
+@noinline
+fn folded_wide(distances: [[u64; 8]; 8], start: u32, data: [u8]) -> u32
+    requires data.len >= FOLDED_WIDE && on_cpu_with(AES_IN_VECTORS) && on_cpu_with(CARRYLESS)
+{
+    let fold = |x: Simd<u64, 8>, by: Simd<u64, 8>, next: Simd<u64, 8>| {
+        carryless_low_wide(x, by) ^ carryless_high_wide(x, by) ^ next
+    }
+    var (a, b, c, d) = (
+        eight_at(data, 0) ^ Simd.splat(0u64).with_lane(0, start as u64),
+        eight_at(data, 64),
+        eight_at(data, 128),
+        eight_at(data, 192)
+    )
+    let half: Simd<u64, 8> = Simd.load(distances[4])
+    var i = 256usize
+    if data.len >= 1024 {
+        var (e, f, g, h) = (
+            eight_at(data, 256),
+            eight_at(data, 320),
+            eight_at(data, 384),
+            eight_at(data, 448)
+        )
+        let far: Simd<u64, 8> = Simd.load(distances[5])
+        i = 512
+        while data.len - i >= 512 {
+            a = fold(a, far, eight_at(data, i))
+            b = fold(b, far, eight_at(data, i + 64))
+            c = fold(c, far, eight_at(data, i + 128))
+            d = fold(d, far, eight_at(data, i + 192))
+            e = fold(e, far, eight_at(data, i + 256))
+            f = fold(f, far, eight_at(data, i + 320))
+            g = fold(g, far, eight_at(data, i + 384))
+            h = fold(h, far, eight_at(data, i + 448))
+            i += 512
+        }
+        a = fold(a, half, e)
+        b = fold(b, half, f)
+        c = fold(c, half, g)
+        d = fold(d, half, h)
+    }
+    while data.len - i >= 256 {
+        a = fold(a, half, eight_at(data, i))
+        b = fold(b, half, eight_at(data, i + 64))
+        c = fold(c, half, eight_at(data, i + 128))
+        d = fold(d, half, eight_at(data, i + 192))
+        i += 256
+    }
+    let near: Simd<u64, 8> = Simd.load(distances[2])
+    let quarter: Simd<u64, 8> = Simd.load(distances[3])
+    a = fold(fold(a, near, b), quarter, fold(c, near, d))
+    while data.len - i >= 64 {
+        a = fold(a, near, eight_at(data, i))
+        i += 64
+    }
+    let left = data.len - i
+    if left > 0 {
+        let turned = simd_reinterpret<u64, u8, 8, 64>(a).permute(Simd<u8, 64>.load(TURNS[left..]))
+        let kept: Simd<u8, 64> = Simd.load(END[64 + left..])
+        let tail = simd_reinterpret<u64, u8, 8, 64>(eight_at(data, data.len - 64))
+        a = fold(
+            simd_reinterpret<u8, u64, 64, 8>(turned & kept),
+            near,
+            simd_reinterpret<u8, u64, 64, 8>(kept.select(tail, turned))
+        )
+    }
+    let last = Simd.splat(0u64).with_lane(6, a.lane(6)).with_lane(7, a.lane(7))
+    let whole = fold(a, Simd.load(distances[6]), last)
+    let half_of = whole.low<4>() ^ whole.high<4>()
+    remainder(distances, half_of.low<2>() ^ half_of.high<2>())
+}
+
+fn folded(distances: [[u64; 8]; 8], start: u32, data: [u8]) -> (Simd<u64, 2>, usize)
     requires data.len >= FOLDED && on_cpu_with(CARRYLESS)
+    ensures result.1 <= data.len
 {
     let by = |i: usize| Simd<u64, 2>.load(distances[i])
     let by_pairs = |i: usize| Simd<u64, 4>.load(distances[i])
     var i = 0usize
-    var x = Simd.splat(0u64)
     if data.len >= 256 && has_carryless_pairs() {
         let first = Simd.splat(0u64).with_lane(0, start as u64)
         var (a, b, c, d) = (
@@ -104,9 +219,7 @@ fn folded(distances: [[u64; 4]; 4], start: u32, data: [u8]) -> ([u64; 2], usize)
             a = fold_pairs(a, near, four_at(data, i))
             i += 32
         }
-        let low = Simd.splat(0u64).with_lane(0, a.lane(0)).with_lane(1, a.lane(1))
-        let high = Simd.splat(0u64).with_lane(0, a.lane(2)).with_lane(1, a.lane(3))
-        x = fold(low, by(0), high)
+        (fold(a.low<2>(), by(0), a.high<2>()), i)
     } else {
         let first = Simd.splat(0u64).with_lane(0, start as u64)
         var (a, b, c, d) = (
@@ -125,20 +238,58 @@ fn folded(distances: [[u64; 4]; 4], start: u32, data: [u8]) -> ([u64; 2], usize)
             i += 64
         }
         let near = by(0)
-        x = fold(fold(fold(a, near, b), near, c), near, d)
+        (fold(fold(fold(a, near, b), near, c), near, d), i)
     }
-    while data.len - i >= 16 {
-        x = fold(x, by(0), two_at(data, i))
-        i += 16
-    }
-    ([x.lane(0), x.lane(1)], i)
 }
 
-fn update(tables: [[u32; 256]; 8], distances: [[u64; 4]; 4], start: u32, data: [u8]) -> u32 {
-    if data.len < FOLDED || !has_carryless() { return by_tables(tables, start, data) }
+fn update(tables: [[u32; 256]; 8], distances: [[u64; 8]; 8], start: u32, data: [u8]) -> u32 {
+    let is_short = data.len < 16 || data.len < FOLDED && cpu_features() == 0
+    if is_short || !has_carryless() { return by_tables(tables, start, data) }
+    if data.len < FOLDED {
+        let first = two_at(data, 0) ^ Simd.splat(0u64).with_lane(0, start as u64)
+        return closed(distances, first, data, 16)
+    }
+    if data.len >= FOLDED_WIDE && has_wide_aes() {
+        return folded_wide(distances, start, data)
+    }
     let (last, done) = folded(distances, start, data)
-    let bytes = slice_from_raw(ptr_cast<u64, u8>(slice_ptr(last)), 16)
-    by_tables(tables, by_tables(tables, 0, bytes), data[done..])
+    closed(distances, last, data, done)
+}
+
+@inline
+fn remainder(distances: [[u64; 8]; 8], x: Simd<u64, 2>) -> u32
+    requires on_cpu_with(CARRYLESS)
+{
+    let (by, whole) = (Simd<u64, 2>.load(distances[7]), Simd<u64, 2>.load(distances[7][2..]))
+    let second = Simd.splat(u64.MAX).with_lane(0, 0)
+    let nearer = carryless_low(x, by) ^ x & second
+    let last = carryless_low(nearer, by) ^ nearer & second
+    carryless_low(carryless_high(last, by), whole).lane(1) as u32
+}
+
+fn closed(distances: [[u64; 8]; 8], folded: Simd<u64, 2>, data: [u8], done: usize) -> u32
+    requires data.len >= 16 && done <= data.len && on_cpu_with(CARRYLESS)
+{
+    let by: Simd<u64, 2> = Simd.load(distances[0])
+    var (x, i) = (folded, done)
+    while data.len - i >= 16 {
+        x = fold(x, by, two_at(data, i))
+        i += 16
+    }
+    let left = data.len - i
+    if left > 0 {
+        let bytes = simd_reinterpret<u64, u8, 2, 16>(x)
+        let first = bytes.lookup(Simd.load(PLACES[left..]))
+        let end = simd_reinterpret<u64, u8, 2, 16>(two_at(data, data.len - 16))
+        let kept: Simd<u8, 16> = Simd.load(END[112 + left..])
+        let second = bytes.lookup(Simd.load(PLACES[16 + left..])) | end & kept
+        x = fold(
+            simd_reinterpret<u8, u64, 16, 2>(first),
+            by,
+            simd_reinterpret<u8, u64, 16, 2>(second)
+        )
+    }
+    remainder(distances, x)
 }
 
 fn by_words(start: u32, data: [u8]) -> u32
@@ -694,6 +845,38 @@ test "checksums" {
     let text = b"The quick brown fox jumps over the lazy dog"
     expect crc32(text) == 0x414fa339
     for i in 0..text.len { expect crc32_more(crc32(text[..i]), text[i..]) == 0x414fa339 }
+}
+
+fn crc_by_bits(polynomial: u32, data: [u8]) -> u32 {
+    var c = ~0u32
+    for b in data {
+        c ^= b as u32
+        for _ in 0..8 { c = if c & 1 == 1 { c >> 1 ^ polynomial } else { c >> 1 } }
+    }
+    ~c
+}
+
+test "every length is summed as bit by bit" {
+    var bytes: Vec<u8> = []
+    var x = 1u64
+    for _ in 0..9000 {
+        x = x *% 0x2d35_8dcc_aa6c_78a5 +% 0x8bb8_4b93_962e_acc9
+        bytes.push((x >> 56) as u8)
+    }
+    for i in 0..1500usize {
+        let n = if i < 1400 { i } else { i * 6 - 100 }
+        let part = bytes[i % 67..i % 67 + n]
+        let (first, second) = (crc_by_bits(0xedb8_8320, part), crc_by_bits(0x82f6_3b78, part))
+        expect crc32(part) == first && crc32c(part) == second
+        let middle = n * (i % 5) / 4
+        expect crc32_more(crc32(part[..middle]), part[middle..]) == first
+        expect crc32c_more(crc32c(part[..middle]), part[middle..]) == second
+        expect by_tables(IEEE, ~0u32, part) == ~first
+        if n >= FOLDED && has_carryless() {
+            let (last, done) = folded(IEEE_DISTANCES, ~0u32, part)
+            expect closed(IEEE_DISTANCES, last, part, done) == ~first
+        }
+    }
 }
 
 test "sha256" {
