@@ -1,0 +1,24 @@
+enum E {
+    A { x: i64 }
+    B { x: i64, y: i64 }
+    C { z: i64 }
+}
+
+fn first(e: E) -> i64 {
+    if e is A { x } | B { x, .. } { x } else { 0 }
+}
+
+fn last(e: E, more: bool) -> i64 {
+    if e is A { x } | B { y: x, .. } | C { z: x } && more { return x }
+    match more {
+        true if e is C { z: x } | A { x } => x + 1
+        _ => if e is B { x, y: _ } | C { z: x } { -x } else { 0 }
+    }
+}
+
+fn main()
+    needs Out
+{
+    let all = [E.A { x: 1 }, E.B { x: 2, y: 3 }, E.C { z: 4 }]
+    for e in all { Out.println("{first(e)} {last(e, true)} {last(e, false)}") }
+}
