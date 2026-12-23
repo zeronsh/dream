@@ -126,29 +126,44 @@ const BEYOND_THE_EMULATOR: [(&str, &str); 3] = [
 struct Emulated {
     target: &'static str,
     emulator: &'static str,
+    cpu: Option<(&'static str, &'static str)>,
 }
 
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 fn programs_and_std_run_on(machine: &Emulated) {
     use common::processors::*;
-    let Emulated { target, emulator } = machine;
+    let Emulated { target, emulator, cpu } = machine;
     if !Path::new("/proc/sys/fs/binfmt_misc").join(emulator).exists() {
         return skipped(&format!("programs for {target}"), "this system runs no programs for it (the package qemu-user-binfmt does)");
+    }
+    let (ours, theirs) = cpu.unzip();
+    let ours = ours.map(|c| format!("--cpu={c}"));
+    let target_option = format!("--target={target}");
+    let options: Vec<&str> = [target_option.as_str()].into_iter().chain(ours.as_deref()).collect();
+    let name = options.join("").replace("--", "-");
+    let run_there = |program: &Path, args: &[&str], stdin: &str| execute_with(program, args, stdin, |command| in_the_order_of_one_core(command.envs(theirs.map(|cpu| ("QEMU_CPU", cpu)))));
+    if theirs.is_some() {
+        let (source, program) = (scratch().join(format!("nothing{name}.dream")), scratch().join(format!("nothing{name}")));
+        std::fs::write(&source, "fn main() { }\n").unwrap();
+        let built = compiler(&[&["build", "--release", source.to_str().unwrap(), "-o", program.to_str().unwrap()], &options[..]].concat());
+        assert!(built.exit == 0, "{}", built.stderr);
+        if run_there(&program, &[], "").exit != 0 {
+            return skipped(&format!("programs for{name}"), "the emulator has no such processor or does not tell what it can do (version 10 does)");
+        }
     }
     let is_known = |path: &PathBuf| !BEYOND_THE_EMULATOR.iter().any(|(name, _)| path.ends_with(name));
     let programs = ["tests/run", "tests/programs", "examples"].into_iter().flat_map(|d| cases(d, "dream", true)).filter(is_known);
     let modules = ["std", "tests/std"].into_iter().flat_map(|d| cases(d, "dream", false)).filter(is_known);
-    let target_option = format!("--target={target}");
     let jobs: Vec<PathBuf> = modules.chain(programs).collect();
-    summarize(&format!("programs for {target}"), &jobs, |path| {
+    summarize(&format!("programs for{name}"), &jobs, |path| {
         let relative = path.strip_prefix(repository()).unwrap().to_str().unwrap();
         let expected = std::fs::read_to_string(path.with_extension("expect")).map(|text| Expectation::parse(&text));
-        let modes: &[&str] = if expected.is_ok() { &["--debug", "--release"] } else { &["--release"] };
+        let modes: &[&str] = if expected.is_ok() && cpu.is_none() { &["--debug", "--release"] } else { &["--release"] };
         for mode in modes {
-            let output = scratch().join(format!("{}{mode}-for-{target}", relative.replace('/', "-")));
+            let output = scratch().join(format!("{}{mode}-for{name}", relative.replace('/', "-")));
             let _ = std::fs::remove_file(&output);
             let command: &[&str] = if expected.is_ok() { &["build", "--no-cache"] } else { &["test", "--no-run"] };
-            let built = compiler(&[command, &[&target_option, mode, relative, "-o", output.to_str().unwrap()]].concat());
+            let built = compiler(&[command, &options[..], &[mode, relative, "-o", output.to_str().unwrap()]].concat());
             if built.exit != 0 {
                 return Verdict::Failed(format!("{relative} {mode}: exit status {}\n{}", built.exit, built.stderr));
             }
@@ -169,7 +184,7 @@ fn programs_and_std_run_on(machine: &Emulated) {
                     }
                 }
             };
-            let result = if *target == "aarch64-linux" { on_every_processor(&output, judge) } else { judge(emulator, &|args, stdin| execute_with(&output, args, stdin, in_the_order_of_one_core)) };
+            let result = if *target == "aarch64-linux" { on_every_processor(&output, judge) } else { judge(emulator, &|args, stdin| run_there(&output, args, stdin)) };
             let _ = std::fs::remove_file(&output);
             if let Err(why) = result {
                 return Verdict::Failed(why);
@@ -182,13 +197,19 @@ fn programs_and_std_run_on(machine: &Emulated) {
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 #[test]
 fn programs_and_std_run_on_arm_linux() {
-    programs_and_std_run_on(&Emulated { target: "aarch64-linux", emulator: "qemu-aarch64" });
+    programs_and_std_run_on(&Emulated { target: "aarch64-linux", emulator: "qemu-aarch64", cpu: None });
 }
 
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 #[test]
 fn programs_and_std_run_on_riscv_linux() {
-    programs_and_std_run_on(&Emulated { target: "riscv64-linux", emulator: "qemu-riscv64" });
+    programs_and_std_run_on(&Emulated { target: "riscv64-linux", emulator: "qemu-riscv64", cpu: None });
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn programs_and_std_run_on_riscv_linux_with_vectors() {
+    programs_and_std_run_on(&Emulated { target: "riscv64-linux", emulator: "qemu-riscv64", cpu: Some(("rva23", "rva23s64")) });
 }
 
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]

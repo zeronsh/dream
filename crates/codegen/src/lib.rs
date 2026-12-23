@@ -66,7 +66,7 @@ impl<'a> Ctx<'a> {
 pub fn vectors_of(arch: Arch) -> u64 {
     match arch {
         Arch::A64 => dream_a64::abi::VECTORS.0,
-        Arch::Rv64 => dream_rv64::abi::FLOATS.0 | rv64::SOME_VECTORS,
+        Arch::Rv64 => dream_rv64::abi::FLOATS.0 | dream_rv64::abi::SOME_VECTORS,
         _ => dream_x64::RegSet::VECTORS.0 | dream_x64::RegSet::MASKS.0,
     }
 }

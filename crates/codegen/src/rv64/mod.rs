@@ -94,8 +94,6 @@ impl Operation for Op {
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct Rv64;
 
-pub const SOME_VECTORS: u64 = 1;
-
 pub fn keeps_vectors(f: &Function, cx: &Ctx, calls_with_vectors: bool) -> bool {
     let digests = |n: &InstNode| matches!(n.op, Inst::Digest(..) | Inst::Sha(..));
     f.has_vectors() && cx.cpu.has_vectors() && !(cx.scalar_calls && (f.sig.has_vectors() || calls_with_vectors)) && !f.insts.iter().any(digests)
@@ -186,10 +184,10 @@ impl Machine for Rv64 {
         keeps_vectors(f, cx, cx.scalar_calls && (f.insts.iter().any(given) || f.blocks.iter().any(ends)))
     }
     fn told(r: RegSet) -> u64 {
-        r.0 as u64 | if r.inter(VECTORS).is_empty() { 0 } else { SOME_VECTORS }
+        r.0 as u64 | if r.inter(VECTORS).is_empty() { 0 } else { abi::SOME_VECTORS }
     }
     fn heard(bits: u64) -> RegSet {
-        RegSet((bits & !SOME_VECTORS) as u128 | if bits & SOME_VECTORS != 0 { VECTORS.0 } else { 0 })
+        RegSet((bits & !abi::SOME_VECTORS) as u128 | if bits & abi::SOME_VECTORS != 0 { VECTORS.0 } else { 0 })
     }
     fn needs_expansion(f: &Function, cpu: &Cpu, _: bool, _: bool, op: &Inst) -> bool {
         expand::needed(f, cpu, op)

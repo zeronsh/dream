@@ -5,8 +5,7 @@ use common::BACKENDS;
 use dream_interp::diff::{Campaign, check_natives, check_natives_after};
 use dream_interp::fuzz::Case;
 use dream_ir::Module;
-use dream_obj::Target;
-use dream_opt::{Opts, optimize};
+use dream_opt::optimize;
 
 fn setting(name: &str, default: u64) -> u64 {
     std::env::var(name).map_or(default, |s| s.parse().unwrap())
@@ -25,7 +24,7 @@ fn plain(c: &Case) -> Result<(), String> {
     check_natives(c, BACKENDS)
 }
 fn for_the_host(m: &mut Module) {
-    optimize(m, &Opts { cpu: Target::host().baseline(), ..Opts::default() });
+    optimize(m, &common::options());
 }
 fn optimized(c: &Case) -> Result<(), String> {
     check_natives_after(c, &for_the_host, BACKENDS)

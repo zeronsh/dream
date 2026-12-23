@@ -100,6 +100,7 @@ pub const fn clobbers(conv: Conv) -> RegSet {
 pub const fn is_entered_by_c(conv: Conv) -> bool {
     matches!(conv, Conv::Lp64d)
 }
+pub const SOME_VECTORS: u64 = 1;
 pub const FLOATS: RegSet = RegSet(0xffff_ffff << 32);
 pub const STACK_PAGE: u32 = 4096;
 pub const SWITCH_IMAGE: i32 = 192;

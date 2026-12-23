@@ -32,6 +32,11 @@ pub fn runnable() -> Vec<&'static Cpu> {
     FOUND.clone()
 }
 
+pub fn options() -> dream_opt::Opts<'static> {
+    let chosen = std::env::var("FUZZ_CPU").ok().and_then(|n| Cpu::named(&n));
+    dream_opt::Opts { cpu: chosen.unwrap_or(Target::host().baseline()), ..Default::default() }
+}
+
 pub fn compile_all(m: &Module, cpu: &Cpu, withheld_registers: u32) -> Vec<Option<Code>> {
     compile_mixed(m, cpu, withheld_registers, &|_| false)
 }

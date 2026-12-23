@@ -172,6 +172,7 @@ pub struct Plan {
     pub vf: u32,
     pub vector: u32,
     pub in_steps: bool,
+    pub converts: bool,
     pub headers: Vec<Header>,
     pub reds: Vec<Red>,
     pub scans: FxHashMap<Value, Scan>,
@@ -260,7 +261,7 @@ impl Plan {
         }
     }
     pub fn converts_directly(&self) -> bool {
-        self.masks || self.in_steps
+        self.converts
     }
     pub fn woven(&self, group: u32, factor: u32) -> bool {
         let member = |m: &MemOp| match m.shape {
@@ -384,6 +385,7 @@ impl<'a> Planner<'a, '_> {
             vf: 0,
             vector: self.cpu.vector_width().bytes(),
             in_steps: self.cpu.arch == dream_cpu::Arch::A64,
+            converts: cost::converts_long(self.cpu),
             headers: vec![],
             reds: vec![],
             scans: FxHashMap::default(),

@@ -143,7 +143,7 @@ impl Machine for Rv64 {
     const GPRS: u64 = INTS & !(1 << ZERO.0 | 1 << Reg::RA.0 | 1 << SP.0 | 1 << Reg::GP.0 | 1 << Reg::TP.0 | 1 << FP.0 | 1 << CTX.0 | 1 << THREAD.0 | 1 << T.0 | 1 << U.0);
     const VECS: u64 = 0x7fff_ffff << 32;
     const CALLEE: u64 = (abi::CALLEE_SAVED_INTS.0 | abi::CALLEE_SAVED_FLOATS.0) & (Rv64::GPRS | Rv64::VECS);
-    const CLOBBERS: u64 = abi::CALLER_SAVED.0;
+    const CLOBBERS: u64 = abi::CALLER_SAVED.0 | abi::SOME_VECTORS;
     const CHAIN_STACK: u32 = abi::CHAIN_STACK;
     const LATE: u64 = !(0xff << Reg::A0.0 | 0xff << 32 | 0xff << 42);
     const CTX: Reg = CTX;
@@ -171,7 +171,7 @@ impl Machine for Rv64 {
         a.set_target(target);
     }
     fn clobbers(conv: Conv) -> u64 {
-        abi::clobbers(conv).0
+        abi::clobbers(conv).0 | abi::SOME_VECTORS
     }
     #[inline(always)]
     fn keeps(r: Reg, _: Type) -> bool {

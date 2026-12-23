@@ -51,7 +51,7 @@ pub fn has_masks(cpu: &Cpu) -> bool {
 }
 
 pub fn converts_long(cpu: &Cpu) -> bool {
-    has_masks(cpu) || cpu.arch == Arch::A64
+    has_masks(cpu) || matches!(cpu.arch, Arch::A64 | Arch::Rv64)
 }
 
 pub fn supported(f: &Function, op: &Inst) -> bool {
@@ -123,6 +123,34 @@ fn neon_op(r: &mut Work, f: &Function, op: &Inst, ty: Type, vf: u32) -> bool {
     true
 }
 
+fn rvv_op(r: &mut Work, f: &Function, op: &Inst, ty: Type, vf: u32) -> bool {
+    let n = r.split(vf, ty.scalar_bytes());
+    match *op {
+        Inst::Bin(_, a, _) if f.ty(a) == Type::B1 => r.alu(n),
+        Inst::Bin(o, a, b) => match o {
+            _ if o.is_float() => return false,
+            BinOp::Mul => r.vector(Kind::VMul64, n),
+            BinOp::UDiv | BinOp::SDiv | BinOp::URem | BinOp::SRem => {
+                r.vector(Kind::VMul64, 2.0 * n);
+                r.alu(3.0 * n);
+            }
+            BinOp::Shl | BinOp::LShr | BinOp::AShr | BinOp::Rotl | BinOp::Rotr => r.alu(if f.as_iconst(a).or(f.as_iconst(b)).is_some() { n } else { 1.5 * n }),
+            _ => r.alu(n),
+        },
+        Inst::Un(UnOp::FSqrt | UnOp::FFloor | UnOp::FCeil | UnOp::FTrunc | UnOp::FRound, _) => return false,
+        Inst::Un(UnOp::Abs, _) => r.alu(2.0 * n),
+        Inst::Un(..) => r.alu(n),
+        Inst::Cmp(_, a, _) => r.alu(r.split(vf, f.ty(a).scalar_bytes())),
+        Inst::Cast(CastOp::Zext | CastOp::Sext, _, a) if f.ty(a) != Type::B1 => r.vector(Kind::VExtend, n),
+        Inst::Cast(CastOp::Trunc, to, a) if to != Type::B1 && to.scalar_bytes() < f.ty(a).scalar_bytes() => {
+            let steps = (f.ty(a).scalar_bytes() / to.scalar_bytes()).trailing_zeros();
+            r.vector(Kind::VTrunc, (0..steps).map(|k| r.split(vf, to.scalar_bytes() << (k + 1)) * if vf * (to.scalar_bytes() << (k + 1)) > r.width.bytes() { 1.0 } else { 0.5 }).sum::<f64>().max(1.0));
+        }
+        _ => return false,
+    }
+    true
+}
+
 fn at_width(k: Kind, w: Width) -> Kind {
     match k {
         _ if w != Width::B64 => k,
@@ -134,7 +162,12 @@ fn at_width(k: Kind, w: Width) -> Kind {
 }
 
 fn vector_op(r: &mut Work, f: &Function, op: &Inst, ty: Type, vf: u32) {
-    if r.cpu.arch == Arch::A64 && neon_op(r, f, op, ty, vf) {
+    let known = match r.cpu.arch {
+        Arch::A64 => neon_op(r, f, op, ty, vf),
+        Arch::Rv64 => rvv_op(r, f, op, ty, vf),
+        _ => false,
+    };
+    if known {
         return;
     }
     let n = r.split(vf, ty.scalar_bytes());
@@ -273,7 +306,7 @@ fn vector_op(r: &mut Work, f: &Function, op: &Inst, ty: Type, vf: u32) {
                 CastOp::Bitcast => {}
                 CastOp::FpExt => r.vector(Kind::FConvertWiden, wide),
                 CastOp::FpTrunc => r.vector(Kind::FConvertNarrow, wide),
-                CastOp::SiToFp | CastOp::UiToFp if s == 8 && !wide_integers && r.cpu.arch != Arch::A64 => {
+                CastOp::SiToFp | CastOp::UiToFp if s == 8 && !wide_integers && !converts_long(r.cpu) => {
                     r.alu(4.0 * wide);
                     r.vector(Kind::FAdd, 2.0 * wide);
                 }
@@ -603,7 +636,7 @@ fn vector_cost<'a>(cpu: &'a Cpu, f: &Function, p: &Plan, vf: u32, bytes: u32) ->
                         r.vector(Kind::FConvertWiden, wide);
                     } else {
                         r.vector(Kind::FConvert, wide);
-                        if !signed && !p.converts_directly() && r.cpu.arch != Arch::A64 {
+                        if !signed && !p.converts_directly() {
                             r.alu(2.0 * wide);
                             r.vector(Kind::FConvert, wide);
                             r.vector(Kind::FAdd, 2.0 * wide);

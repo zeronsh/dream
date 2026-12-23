@@ -15,52 +15,67 @@ Extend 1 1 alu
 Bt 1 1 alu
 Cmov 2 3 3*alu
 CmovA 2 3 3*alu
-FMinMax 2 1 fp
-FRound 3 1 fp
-VLogic 2 1 fp / none / none
-VAdd 2 1 fp / none / none
-VAddSat 2 1 fp / none / none
-VMinMax 2 1 fp / none / none
-VAbs 2 1 fp / none / none
-VCmpEq 2 1 fp / none / none
-VCmpGt64 2 1 fp / none / none
-VMul16 4 1 fp / none / none
-VMul32 4 1 fp / none / none
-VMul64 10 7 7*fp / none / none
-VMulWide 4 1 fp / none / none
-VMadd 4 1 fp / none / none
-VSad 3 1 fp / none / none
-VShiftImm 2 1 fp / none / none
-VShiftVar 2 1 fp / none / none
-VShiftVar16 2 1 fp / none / none
-VRotate 4 2 2*fp / none / none
-VRotateVar 7 5 5*fp / none / none
-VByteShift 2 1 fp / none / none
-VShuffle 2 1 fp / none / none
-VShufB 2 1 fp / none / none
-VUnpack 2 1 fp / none / none
-VPack 2 1 fp / none / none
-VAlign 2 1 fp / none / none
-VPermQ 2 1 fp / none / none
-VPermD 4 2 2*fp / none / none
-VPermB 4 2 2*fp / none / none
-VPermT2D 4 2 2*fp / none / none
-VPerm2x128 0 1 - / none / none
-VInsert128 0 1 - / none / none
-VExtract128 0 1 - / none / none
-VBroadcast 2 1 fp / none / none
-VBroadcastB 2 1 fp / none / none
-VBroadcastGpr 3 1 alu / none / none
-VBlendImm 2 1 fp / none / none
-VBlendVar 2 1 fp / none / none
-VBlendMask 2 1 fp / none / none
-VExtend 2 1 fp / none / none
-VTrunc 2 1 fp / none / none
-VMoveMask 8 5 4*fp+alu / none / none
+FMinMax 2 1 fp / 2 2 2*fp / none
+FRound 3 1 fp / 3 2 2*fp / none
+VLogic 2 1 fp / 2 2 2*fp / none
+VAdd 2 1 fp / 2 2 2*fp / none
+VAddSat 2 1 fp / 2 2 2*fp / none
+VMinMax 2 1 fp / 2 2 2*fp / none
+VAbs 2 1 fp / 2 2 2*fp / none
+VCmpEq 2 1 fp / 2 2 2*fp / none
+VCmpGt64 2 1 fp / 2 2 2*fp / none
+VMul16 4 1 fp / 4 2 2*fp / none
+VMul32 4 1 fp / 4 2 2*fp / none
+VMul64 5 1 fp / 5 2 2*fp / none
+VMulWide 4 1 fp / 4 2 2*fp / none
+VMadd 4 1 fp / 4 2 2*fp / none
+VSad 3 1 fp / 3 2 2*fp / none
+VShiftImm 2 1 fp / 2 2 2*fp / none
+VShiftVar 2 1 fp / 2 2 2*fp / none
+VShiftVar16 2 1 fp / 2 2 2*fp / none
+VRotate 2 1 fp / 2 2 2*fp / none
+VRotateVar 2 1 fp / 2 2 2*fp / none
+VByteShift 2 1 fp / 2 2 2*fp / none
+VShuffle 2 1 fp / 2 2 2*fp / none
+VShufB 2 1 fp / 2 2 2*fp / none
+VUnpack 2 1 fp / 2 2 2*fp / none
+VPack 2 1 fp / 2 2 2*fp / none
+VAlign 2 1 fp / 2 2 2*fp / none
+VPermQ 2 1 fp / 2 2 2*fp / none
+VPermD 3 1 fp / 3 2 2*fp / none
+VPermB 3 1 fp / 3 2 2*fp / none
+VPermT2D 6 3 3*fp / 6 6 6*fp / none
+VPerm2x128 0 1 - / 0 1 - / none
+VInsert128 0 1 - / 0 1 - / none
+VExtract128 0 1 - / 0 1 - / none
+VBroadcast 2 1 fp / 2 2 2*fp / none
+VBroadcastB 2 1 fp / 2 2 2*fp / none
+VBroadcastGpr 3 1 alu / 3 2 2*alu / none
+VBlendImm 2 1 fp / 2 2 2*fp / none
+VBlendVar 2 1 fp / 2 2 2*fp / none
+VBlendMask 2 1 fp / 2 2 2*fp / none
+VExtend 2 1 fp / 2 2 2*fp / none
+VTrunc 2 1 fp / 2 2 2*fp / none
+VMoveMask 5 3 2*fp+alu / 5 6 4*fp+2*alu / none
 VExtractLane 2 1 fp
-VInsertLane 5 2 alu+fp
-VPopcnt 8 3 3*fp / none / none
-VPopcntB 2 1 fp / none / none
-VLzcnt 2 1 fp / none / none
-VTernary 2 1 fp / none / none
-VDot 3 1 fp / none / none
+VInsertLane 5 2 2*fp
+VPopcnt 2 1 fp / 2 2 2*fp / none
+VPopcntB 2 1 fp / 2 2 2*fp / none
+VLzcnt 2 1 fp / 2 2 2*fp / none
+VTernary 2 1 fp / 2 2 2*fp / none
+VDot 3 1 fp / 3 2 2*fp / none
+VMove 2 1 fp / 2 2 2*fp / none
+VLoad 5 1 mem / 5 2 2*mem / none
+VStore 2 1 mem+st / 2 2 2*mem+2*st / none
+FLogic 2 1 fp / 2 2 2*fp / none
+FAdd 4 1 fp / 4 2 2*fp / none
+FMul 4 1 fp / 4 2 2*fp / none
+Fma 5 1 fp / 5 2 2*fp / none
+FCmp 2 1 fp / 2 2 2*fp / none
+FDiv32 14 1 fp+fdiv~10 / 14 2 2*fp+2*fdiv~10 / none
+FDiv64 20 1 fp+fdiv~16 / 20 2 2*fp+2*fdiv~16 / none
+FSqrt32 16 1 fp+fdiv~12 / 16 2 2*fp+2*fdiv~12 / none
+FSqrt64 26 1 fp+fdiv~22 / 26 2 2*fp+2*fdiv~22 / none
+FConvert 3 1 fp / 3 2 2*fp / none
+FConvertWiden 3 1 fp / 3 2 2*fp / none
+FConvertNarrow 3 1 fp / 3 2 2*fp / none

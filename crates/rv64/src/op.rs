@@ -331,6 +331,7 @@ ops! {
         VSSUB_VX "vssub.vx" 0x8e00_4057;
         VSLL_VX "vsll.vx" 0x9600_4057;
         VWSLL_VX "vwsll.vx" 0xd600_4057;
+        VNSRL_WX "vnsrl.wx" 0xb200_4057;
         VSRL_VX "vsrl.vx" 0xa200_4057;
         VSRA_VX "vsra.vx" 0xa600_4057;
         VMSEQ_VX "vmseq.vx" 0x6200_4057;
@@ -366,7 +367,6 @@ ops! {
         VSRA_VI "vsra.vi" 0xa600_3057;
         VWSLL_VI "vwsll.vi" 0xd600_3057;
         VNSRL_WI "vnsrl.wi" 0xb200_3057;
-        VNSRL_WX "vnsrl.wx" 0xb200_4057;
         VNSRA_WI "vnsra.wi" 0xb600_3057;
         VNCLIPU_WI "vnclipu.wi" 0xba00_3057;
         VNCLIP_WI "vnclip.wi" 0xbe00_3057;
