@@ -242,6 +242,8 @@ fn quotients_by_constants() {
 fn no_cpu_gets_instructions_it_does_not_have() {
     let narrow = Config { wide_vectors: false, ..Config::default() };
     let mut modules: Vec<Module> = (0..60).map(|seed| generate(seed, &narrow).module).collect();
+    modules.iter_mut().flat_map(|m| m.bodies.raw.iter_mut().flatten()).for_each(|f| f.attrs.newer = false);
+    modules.iter_mut().for_each(|m| m.decls.raw.iter_mut().for_each(|d| d.attrs.newer = false));
     modules.push(parse_module(include_str!("../examples/kernels/kernels.ir")).unwrap());
     modules.push(wide_operations());
     for name in Cpu::names(Arch::X64) {
