@@ -221,6 +221,57 @@ impl Cfg {
         let ((from, to), (at, _)) = (self.below[a], self.below[b]);
         from <= at && at < to
     }
+    pub fn absorb(&mut self, into: &[Block]) {
+        let gone = |b: Block| into[b.0 as usize] != b;
+        let mut before = vec![0u32; self.rpo.len() + 1];
+        self.rpo.iter().filter(|b| gone(**b)).for_each(|b| before[self.below[*b].0 as usize + 1] = 1);
+        for k in 1..before.len() {
+            before[k] += before[k - 1];
+        }
+        let (mut from, mut edges) = (0, 0);
+        for b in 0..into.len() {
+            let to = self.preds.start[b + 1] as usize;
+            self.preds.start[b] = edges as u32;
+            if !gone(Block(b as u32)) {
+                for k in from..to {
+                    self.preds.list[edges] = into[self.preds.list[k].0 as usize];
+                    edges += 1;
+                }
+            }
+            from = to;
+        }
+        self.preds.start[into.len()] = edges as u32;
+        self.preds.list.truncate(edges);
+        let Cfg { rpo, order, idom, below, .. } = self;
+        let mut at = 0;
+        rpo.retain(|&b| {
+            if gone(b) {
+                (order[b], idom[b], below[b]) = (u32::MAX, Block::NONE, (0, 0));
+                return false;
+            }
+            let (from, to) = below[b];
+            below[b] = (from - before[from as usize], to - before[to as usize]);
+            order[b] = at;
+            idom[b] = into[idom[b].0 as usize];
+            at += 1;
+            true
+        });
+    }
+    pub fn fits(&self, f: &Function) -> bool {
+        let now = Cfg::compute(f);
+        let sorted = |list: &[Block]| {
+            let mut list = list.to_vec();
+            list.sort_unstable();
+            list
+        };
+        let forward = |p: Block, b: Block| self.order[p] < self.order[b] || self.dominates(b, p) || now.order[p] >= now.order[b];
+        self.idom.raw == now.idom.raw
+            && sorted(&self.rpo) == sorted(&now.rpo)
+            && self.rpo.iter().enumerate().all(|(k, b)| self.order[*b] == k as u32)
+            && f.blocks.ids().all(|b| self.reachable(b) == now.reachable(b) && sorted(&self.preds[b]) == sorted(&now.preds[b]) && self.preds[b].iter().all(|p| forward(*p, b)))
+            && now.rpo.iter().all(|a| now.rpo.iter().take(64).all(|b| self.dominates(*a, *b) == now.dominates(*a, *b)))
+            && sorted(&self.dominator_order()) == sorted(&now.rpo)
+    }
     #[inline]
     pub fn place(&self, b: Block) -> u32 {
         self.below[b].0
@@ -283,6 +334,22 @@ impl Loops {
             l.loops.push(Loop { header: h, parent, depth, latches, blocks });
         }
         l
+    }
+    pub fn absorb(&mut self, into: &[Block]) {
+        for l in self.loops.iter_mut() {
+            l.latches.iter_mut().for_each(|b| *b = into[b.0 as usize]);
+            l.blocks.retain(|b| into[b.0 as usize] == *b);
+        }
+        for (b, l) in self.of.raw.iter_mut().enumerate() {
+            if into[b].0 as usize != b {
+                *l = LoopId::NONE;
+            }
+        }
+    }
+    pub fn fits(&self, f: &Function, cfg: &Cfg) -> bool {
+        let now = Loops::compute(f, cfg);
+        let of = |l: &Loops, b: Block| l.of[b].some().map(|l_| (l.loops[l_].header, l.loops[l_].depth, l.loops[l_].blocks.len(), l.loops[l_].latches.len()));
+        self.loops.len() == now.loops.len() && f.blocks.ids().all(|b| of(self, b) == of(&now, b))
     }
     pub fn depth(&self, b: Block) -> u32 {
         self.of[b].some().map_or(0, |l| self.loops[l].depth)

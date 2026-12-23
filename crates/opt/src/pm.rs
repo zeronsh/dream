@@ -5,7 +5,7 @@ use crate::ipo::summarize::Cost;
 use crate::summary::{Summaries, Summary};
 use dream_base::{FxHashMap, FxHashSet, par};
 use dream_ir::cfg::{Cfg, Loops};
-use dream_ir::{FuncId, Function, Global, GlobalId, Module, print, verify};
+use dream_ir::{Block, FuncId, Function, Global, GlobalId, Module, print, verify};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Mutex;
@@ -121,6 +121,20 @@ impl<'a> Body<'a> {
         self.an.loops.clone().unwrap()
     }
 
+    pub fn absorb(&mut self, into: &[Block]) {
+        if let Some(c) = &mut self.an.cfg {
+            Rc::make_mut(c).absorb(into);
+        }
+        if let Some(l) = &mut self.an.loops {
+            Rc::make_mut(l).absorb(into);
+        }
+    }
+    fn verify_graph(&self, pass: &str) {
+        let Some(cfg) = &self.an.cfg else { return };
+        let fits = cfg.fits(&self.f) && self.an.loops.as_ref().is_none_or(|l| l.fits(&self.f, cfg));
+        assert!(fits, "after `{pass}` the graph of @{} is not the one of its blocks", self.cx.m.decls[self.id].name);
+    }
+
     pub fn invalidate(&mut self, c: Change) {
         if c >= Change::Insts {
             self.epoch += 1;
@@ -149,6 +163,9 @@ impl<'a> Body<'a> {
             self.timing.add(p.name, t.elapsed().as_nanos() as u64, n as u64, ch != Change::None);
         }
         self.invalidate(ch);
+        if opts.verify {
+            self.verify_graph(p.name);
+        }
         match self.ran.iter_mut().find(|r| r.0 == p.name) {
             Some(r) => r.1 = self.epoch,
             None => self.ran.push((p.name, self.epoch)),

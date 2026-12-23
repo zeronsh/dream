@@ -1,0 +1,17 @@
+func @kinds(v0: i32) -> i32 export {
+b0:
+  v1 = iconst.i32 3
+  v2 = and v0, v1
+  switch v2 [1: b1, 2: b2, 9: b4(v0), else b3]
+b1:
+  v3 = iconst.i32 10
+  jump b4(v3)
+b2:
+  v4 = iconst.i32 20
+  jump b4(v4)
+b3:
+  v5 = iconst.i32 30
+  jump b4(v5)
+b4(v6: i32):
+  ret v6
+}

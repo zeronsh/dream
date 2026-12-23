@@ -745,8 +745,11 @@ impl<'a> Simplifier<'a> {
                     self.f.blocks[b].term = Term::Br { cond, then: t, els: default, hint: Hint::None };
                     self.cfg_changed = true;
                 } else {
-                    let cases = if kept.len() == cases.len() { cases } else { self.f.cases.extend(kept.iter().copied()) };
-                    self.cfg_changed |= kept.len() != self.f.cases[cases].len();
+                    let mut cases = cases;
+                    if kept.len() != cases.len() {
+                        cases = self.f.cases.extend(kept);
+                        self.cfg_changed = true;
+                    }
                     self.f.blocks[b].term = Term::Switch { val: v, cases, default };
                 }
             }
