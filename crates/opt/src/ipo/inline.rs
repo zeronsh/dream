@@ -9,6 +9,7 @@ const IN_LOOP: i64 = 90;
 const ONLY_SITE: i64 = 400;
 const MAX_SLOT_BYTES: u64 = 4096;
 const MAX_GROWTH: usize = 6000;
+const MAX_IN_CIRCLES: usize = 2000;
 
 struct Site {
     block: Block,
@@ -32,6 +33,7 @@ fn run(body: &mut Body) -> Change {
     let mut sites = vec![];
     let mut size = body.f.live_insts();
     let limit = (size * 4).max(MAX_GROWTH);
+    let limit_in_circles = (size + size / 4).max(MAX_IN_CIRCLES);
     for &b in &cfg.rpo {
         let bd = &body.f.blocks[b];
         let depth = loops.depth(b);
@@ -50,6 +52,9 @@ fn run(body: &mut Body) -> Change {
             }
             cx.read(Read::Cost(g));
             let n = cost.live;
+            if cost.recursive && size + n > limit_in_circles {
+                return;
+            }
             if worthwhile(&body.f, cx, g, cost, args, bd.cold, depth, size + n > limit) {
                 size += n;
                 sites.push(Site { block: b, at, callee: g, depth });

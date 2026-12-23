@@ -1,0 +1,22 @@
+@inline
+fn a(n: u32, x: u64) -> u64 {
+    let h = (x ^ n as u64) *% 1099511628211
+    if n == 0 { return h }
+    if h & 2 == 0 { return a(n - 1, h) +% 1 }
+    if h & 3 == 0 { return b(n - 1, h) +% 2 }
+    b(n - 1, h ^ 5) +% 3
+}
+
+@inline
+fn b(n: u32, x: u64) -> u64 {
+    let h = (x ^ n as u64) *% 1099511628211
+    if n == 0 { return h }
+    if h & 8 == 0 { return a(n - 1, h) +% 4 }
+    a(n - 1, h ^ 7) +% 5
+}
+
+fn main(args: [str])
+    needs Out
+{
+    Out.println("{a(args.len as u32 + 20, 3)} {b(args.len as u32 + 20, 3)}")
+}
