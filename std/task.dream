@@ -834,7 +834,7 @@ impl Loop {
         if cut && !request.gives_back() { return self.complete(me, sys.cancelled()) }
         addr_of(f.place().phase).store(UNDER_WAY)
         if self.others == 0 && has_an_end(request) {
-            self.complete(me, request.directly())
+            self.complete(me, request.act())
             return self.expire()
         }
         self.start_driver()
@@ -846,7 +846,7 @@ impl Loop {
         if self.driver is Readiness && request.waits_for_others() && !has_an_end(request) {
             return self.wait_until_ready(f, request)
         }
-        if !self.send_out(errand.address()) { self.complete(me, request.directly()) }
+        if !self.send_out(errand.address()) { self.complete(me, request.act()) }
     }
     fn use_kept_text(self, f: ptr<Fiber>, errand: ptr<Errand>) {
         if f.peek().kept_size[0] == 0 && f.peek().kept_size[1] == 0 { return }
@@ -863,7 +863,7 @@ impl Loop {
         let state = addr_of(watch.place().state)
         if state.load() & REGISTERED == 0 {
             let result = sys.watch_file(self.events - 1, request.fd as usize)
-            if result < 0 { return self.complete(f.address(), request.directly()) }
+            if result < 0 { return self.complete(f.address(), request.act()) }
             state.store(state.load() | REGISTERED)
         }
         let writing = request.code == WRITE
@@ -871,7 +871,7 @@ impl Loop {
         if sys.is_ready(request.fd as usize, writing) {
             var some = request.again()
             if writing { some.len = min(some.len, SURELY_FITS) }
-            return self.complete(f.address(), some.directly())
+            return self.complete(f.address(), some.act())
         }
         addr_of(f.place().result).store(sys.INTERRUPTED as i32)
         if writing {

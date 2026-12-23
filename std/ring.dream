@@ -48,14 +48,14 @@ pub const SET_TIMES: u32 = 71
 pub const TARGET_OF_LINK: u32 = 72
 pub const MAKE_LINK: u32 = 73
 pub const MAKE_NAME: u32 = 74
-pub const SET_OWNER: u32 = 75
-pub const SPACE: u32 = 76
-pub const READ_ATTRIBUTE: u32 = 77
-pub const WRITE_ATTRIBUTE: u32 = 78
-pub const REMOVE_ATTRIBUTE: u32 = 79
-pub const LIST_ATTRIBUTES: u32 = 80
-pub const MAKE_HOLE: u32 = 81
-pub const COPY: u32 = 82
+pub const COPY: u32 = 75
+pub const SET_OWNER: u32 = 76
+pub const SPACE: u32 = 77
+pub const READ_ATTRIBUTE: u32 = 78
+pub const WRITE_ATTRIBUTE: u32 = 79
+pub const REMOVE_ATTRIBUTE: u32 = 80
+pub const LIST_ATTRIBUTES: u32 = 81
+pub const MAKE_HOLE: u32 = 82
 pub const CLONE: u32 = 83
 pub const MOVE_TO_FREE: u32 = 84
 pub const OPEN_NAMELESS: u32 = 85
@@ -276,14 +276,14 @@ impl Request {
     @inline
     @internal
     pub fn names_a_path(self) -> bool {
-        match self.code {
-            OPEN | RENAME | REMOVE | CREATE_FOLDER | DESCRIBE | REAL_PATH | DESCRIBE_LINK => true
-            SET_MODE | SET_TIMES | TARGET_OF_LINK | SET_OWNER | SPACE | READ_ATTRIBUTE => true
-            WRITE_ATTRIBUTE | REMOVE_ATTRIBUTE | LIST_ATTRIBUTES | CLONE => true
-            _ => false
-        }
+        self.code >= SET_OWNER && self.code < MAKE_HOLE || self.code == CLONE
     }
     @internal
+    pub fn act(self) -> isize {
+        if self.code >= SET_OWNER { self.rarely() } else { self.directly() }
+    }
+    @internal
+    @inline
     pub fn directly(self) -> isize {
         let fd = self.fd as isize as usize
         let flags = self.flags as usize
@@ -320,26 +320,32 @@ impl Request {
             TARGET_OF_LINK => return sys.target_of_link(self.at, self.extra, self.len)
             MAKE_LINK => return sys.make_link(self.at, self.extra)
             MAKE_NAME => return sys.make_name(self.at, self.extra)
-            SET_OWNER =>
-                return sys.set_owner(self.at, self.len as u32, self.extra as u32, self.flags != 0)
-            SPACE => return sys.space_at(self.at, self.extra)
-            READ_ATTRIBUTE => return sys.read_attribute(self.at, self.payload, self.extra, self.len)
-            WRITE_ATTRIBUTE =>
-                return sys.write_attribute(self.at, self.payload, self.extra, self.len)
-            REMOVE_ATTRIBUTE => return sys.remove_attribute(self.at, self.payload)
-            LIST_ATTRIBUTES => return sys.list_attributes(self.at, self.extra, self.len)
-            MAKE_HOLE => return sys.make_hole(fd, self.at, self.len)
             COPY => return sys.copy_between(fd, self.extra, self.len)
-            CLONE => return sys.clone_file(self.at, self.extra)
-            MOVE_TO_FREE => return sys.rename_to_free(self.at, self.extra)
-            OPEN_NAMELESS => return sys.open_nameless(self.at)
-            REMOVE_INSIDE => return sys.remove_inside(fd, self.at, self.flags == A_FOLDER)
-            OPEN_FOLDER_INSIDE => return sys.open_folder_inside(fd, self.at)
             _ => panic("an operation without a system call")
         }
         if !self.then_sync || written < 0 { return written }
         let synced = sys.sync_data(fd)
         if synced < 0 { synced } else { written }
+    }
+    @internal
+    @noinline
+    pub fn rarely(self) -> isize {
+        let fd = self.fd as isize as usize
+        match self.code {
+            SET_OWNER => sys.set_owner(self.at, self.len as u32, self.extra as u32, self.flags != 0)
+            SPACE => sys.space_at(self.at, self.extra)
+            READ_ATTRIBUTE => sys.read_attribute(self.at, self.payload, self.extra, self.len)
+            WRITE_ATTRIBUTE => sys.write_attribute(self.at, self.payload, self.extra, self.len)
+            REMOVE_ATTRIBUTE => sys.remove_attribute(self.at, self.payload)
+            LIST_ATTRIBUTES => sys.list_attributes(self.at, self.extra, self.len)
+            MAKE_HOLE => sys.make_hole(fd, self.at, self.len)
+            CLONE => sys.clone_file(self.at, self.extra)
+            MOVE_TO_FREE => sys.rename_to_free(self.at, self.extra)
+            OPEN_NAMELESS => sys.open_nameless(self.at)
+            REMOVE_INSIDE => sys.remove_inside(fd, self.at, self.flags == A_FOLDER)
+            OPEN_FOLDER_INSIDE => sys.open_folder_inside(fd, self.at)
+            _ => panic("an operation without a system call")
+        }
     }
     @internal
     pub fn attempt(self) -> isize {

@@ -27,6 +27,7 @@ address std.ring.Ring.entry_mask by std/ring.dream
 address std.ring.Ring.head by std/ring.dream
 address std.ring.Ring.queues by std/ring.dream
 address std.ring.Ring.tail by std/ring.dream
+address std.sys.Launch.files by std/process.dream
 address std.sys.Launch.programs by std/process.dream
 address std.task.Fiber.home by std/task.dream
 address std.task.Fiber.kept by std/task.dream

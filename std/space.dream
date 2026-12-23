@@ -11,16 +11,20 @@ pub struct SystemPath {
     space: Space<u8, LONGEST_PATH>
 }
 
+@cold
+@noinline
+fn refused(path: [u8]) -> IoError {
+    blame(path, BadPath)
+    BadPath
+}
+
 impl SystemPath {
     @internal
     @inline
     pub fn of(path: [u8]) -> SystemPath
         fails IoError
     {
-        if path.len >= LONGEST_PATH || path.contains(0) {
-            blame(path, BadPath)
-            fail BadPath
-        }
+        if path.len >= LONGEST_PATH || path.contains(0) { fail refused(path) }
         var p = SystemPath { space: Space.new() }
         let start = p.space.start()
         start.copy_from(slice_ptr(path), path.len)

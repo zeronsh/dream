@@ -97,6 +97,7 @@ const NAMES: &[(i64, &str)] = &[
     (82, "rename"),
     (83, "mkdir"),
     (84, "rmdir"),
+    (77, "ftruncate"),
     (87, "unlink"),
     (97, "getrlimit"),
     (131, "sigaltstack"),

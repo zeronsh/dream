@@ -194,7 +194,21 @@ pub fn retrying(attempt: fn() -> isize) -> usize
 fn run(request: Request) -> usize
     fails IoError
 {
-    let done = attempt(request)
+    check(attempt(request))?
+}
+
+fn attempt_rarely(request: Request) -> isize {
+    if !works_alone() { return wait_for(request) }
+    loop {
+        let done = request.rarely()
+        if done != sys.INTERRUPTED { return done }
+    }
+}
+
+fn run_rarely(request: Request) -> usize
+    fails IoError
+{
+    let done = attempt_rarely(request)
     if done < 0 { fail failure_of(request, done) }
     done as usize
 }
@@ -206,6 +220,23 @@ fn attempt(request: Request) -> isize {
         let done = request.directly()
         if done != sys.INTERRUPTED { return done }
     }
+}
+
+@inline
+fn run_on(path: [u8], request: Request) -> usize
+    fails IoError
+{
+    let done = attempt(request)
+    if done < 0 { fail failed_on(path, done) }
+    done as usize
+}
+
+@cold
+@noinline
+fn failed_on(path: [u8], done: isize) -> IoError {
+    let error = IoError.from_errno(-done as i32)
+    keep_blame(path, error.text())
+    error
 }
 
 @cold
@@ -1094,7 +1125,7 @@ fn open_file(path: [u8], mode: Mode, direct: bool, permissions: u32 = 0o666) -> 
     }
     let buffer = SystemPath.of(path)?
     let flags = if on_macos() { macos | 0x100_0000 } else { linux | 0o2000000 }
-    let fd = run(Request {
+    let fd = run_on(path, Request {
         code: OPEN,
         fd: HERE,
         at: buffer.address(),
@@ -1184,17 +1215,21 @@ impl OsFs {
     fn clone(self, from: str, to: str) -> bool {
         let source = SystemPath.of(from.bytes()) else { return false }
         let target = SystemPath.of(to.bytes()) else { return false }
-        attempt(Request { code: CLONE, fd: HERE, at: source.address(), extra: target.address() }) >=
-            0
+        attempt_rarely(Request {
+            code: CLONE,
+            fd: HERE,
+            at: source.address(),
+            extra: target.address()
+        }) >= 0
     }
 }
 
-fn pour(source: File, target: File)
+fn pour(source: File, target: File, size: u64)
     fails IoError
 {
     const AT_ONCE: usize = 0x4000_0000
     provide Fs = OsFs {}
-    var copied = false
+    var copied = 0u64
     loop {
         let done = attempt(Request {
             code: COPY,
@@ -1202,12 +1237,13 @@ fn pour(source: File, target: File)
             extra: target.fd as usize,
             len: AT_ONCE
         })
-        if done == 0 && (copied || on_macos()) { return }
+        if done == 0 && (copied > 0 || on_macos()) { return }
         if done <= 0 {
             if done < 0 && !sys.cannot_copy_between(done) { check(done)? }
             break
         }
-        copied = true
+        copied += done as u64
+        if copied == size { return }
     }
     var block: Blank<u8, 65536> = Blank.new()
     loop {
@@ -1227,7 +1263,7 @@ impl Fs for OsFs {
     {
         let from = SystemPath.of(path.bytes())?
         var place: Blank<u8, LONGEST_PATH> = Blank.new()
-        let size = run(Request {
+        let size = run_on(path.bytes(), Request {
             code: REAL_PATH,
             fd: HERE,
             at: from.address(),
@@ -1268,7 +1304,7 @@ impl Fs for OsFs {
     {
         let folder = place_for_temporary()
         let buffer = SystemPath.of(folder.bytes())?
-        let fd = attempt(Request { code: OPEN_NAMELESS, fd: HERE, at: buffer.address() })
+        let fd = attempt_rarely(Request { code: OPEN_NAMELESS, fd: HERE, at: buffer.address() })
         if fd >= 0 { return File { fd: fd as i32 } }
         if !sys.has_no_nameless(fd) { check(fd)? }
         for _ in 0..TRIES {
@@ -1297,7 +1333,7 @@ impl Fs for OsFs {
                 at: buffer.address(),
                 len: 0o700
             }
-            match try run(request) {
+            match try run_on(path.bytes(), request) {
                 Ok(_) => return move path
                 Err(AlreadyExists) => {}
                 Err(e) => fail e
@@ -1335,7 +1371,7 @@ impl Fs for OsFs {
         fails IoError
     {
         if len == 0 { return }
-        run(Request { code: MAKE_HOLE, fd: file.fd, at: from as usize, len: len as usize })?
+        run_rarely(Request { code: MAKE_HOLE, fd: file.fd, at: from as usize, len: len as usize })?
     }
     fn next_data(self, file: File, from: u64) -> Option<(u64, u64)>
         fails IoError
@@ -1352,7 +1388,12 @@ impl Fs for OsFs {
         let buffer = SystemPath.of(path.bytes())?
         var facts = [0u64; 4]
         let into = addr_of_mut(mut facts)
-        run(Request { code: SPACE, fd: HERE, at: buffer.address(), extra: into.address() })?
+        run_rarely(Request {
+            code: SPACE,
+            fd: HERE,
+            at: buffer.address(),
+            extra: into.address()
+        })?
         let [block, size, free, available] = into.load()
         let bytes = |blocks: u64| blocks.checked_mul(block).or(0xffff_ffff_ffff_ffff)
         Space { size: bytes(size), free: bytes(free), available: bytes(available) }
@@ -1367,7 +1408,7 @@ impl Fs for OsFs {
     {
         const AS_IT_IS: u32 = 0xffff_ffff
         let buffer = SystemPath.of(path.bytes())?
-        run(Request {
+        run_rarely(Request {
             code: SET_OWNER,
             fd: HERE,
             at: buffer.address(),
@@ -1391,7 +1432,7 @@ impl Fs for OsFs {
                 extra: value.spare().address(),
                 len: value.capacity()
             }
-            let size = attempt(request)
+            let size = attempt_rarely(request)
             if sys.is_missing_attribute(size) { return None }
             if size == TOO_SMALL {
                 value = Vec.with_capacity(value.capacity() * 8)
@@ -1417,7 +1458,7 @@ impl Fs for OsFs {
                 extra: names.spare().address(),
                 len: names.capacity()
             }
-            let size = attempt(request)
+            let size = attempt_rarely(request)
             if size == TOO_SMALL {
                 names = Vec.with_capacity(names.capacity() * 8)
                 continue
@@ -1443,7 +1484,7 @@ impl Fs for OsFs {
         fails IoError
     {
         let (path, name) = (SystemPath.of(path.bytes())?, name_of_attribute(name)?)
-        run(Request {
+        run_rarely(Request {
             code: WRITE_ATTRIBUTE,
             fd: HERE,
             at: path.address(),
@@ -1456,7 +1497,7 @@ impl Fs for OsFs {
         fails IoError
     {
         let (path, name) = (SystemPath.of(path.bytes())?, name_of_attribute(name)?)
-        run(Request {
+        run_rarely(Request {
             code: REMOVE_ATTRIBUTE,
             fd: HERE,
             at: path.address(),
@@ -1467,7 +1508,7 @@ impl Fs for OsFs {
         fails IoError
     {
         let (a, b) = (SystemPath.of(from.bytes())?, SystemPath.of(to.bytes())?)
-        run(Request { code: MOVE_TO_FREE, fd: HERE, at: a.address(), extra: b.address() })?
+        run_rarely(Request { code: MOVE_TO_FREE, fd: HERE, at: a.address(), extra: b.address() })?
     }
     fn copy(self, from: str, to: str)
         fails IoError
@@ -1482,7 +1523,7 @@ impl Fs for OsFs {
         if on_macos() && self.clone(from, to) { return }
         let (linux, macos) = (0o2000101u32, 0x100_0201u32)
         let place = SystemPath.of(to.bytes())?
-        let fd = run(Request {
+        let fd = run_on(to.bytes(), Request {
             code: OPEN,
             fd: HERE,
             at: place.address(),
@@ -1494,7 +1535,7 @@ impl Fs for OsFs {
         let before = self.info_of(target)?
         if before.is_same_file(about) { return }
         if before.kind is Regular && before.size > 0 { self.cut(target, 0)? }
-        pour(source, target)?
+        pour(source, target, about.size)?
     }
     fn remove_all_raw(self, path: [u8])
         needs Alloc
@@ -1574,7 +1615,12 @@ impl Fs for OsFs {
         let buffer = SystemPath.of(path)?
         var stat = [0u64; 18]
         let into = addr_of_mut(mut stat)
-        run(Request { code: DESCRIBE, fd: HERE, at: buffer.address(), extra: into.address() })?
+        run_on(path, Request {
+            code: DESCRIBE,
+            fd: HERE,
+            at: buffer.address(),
+            extra: into.address()
+        })?
         parse_info(into.load())
     }
     fn link_info(self, path: str) -> Info
@@ -1588,7 +1634,12 @@ impl Fs for OsFs {
         let buffer = SystemPath.of(path)?
         var stat = [0u64; 18]
         let into = addr_of_mut(mut stat)
-        run(Request { code: DESCRIBE_LINK, fd: HERE, at: buffer.address(), extra: into.address() })?
+        run_on(path, Request {
+            code: DESCRIBE_LINK,
+            fd: HERE,
+            at: buffer.address(),
+            extra: into.address()
+        })?
         parse_info(into.load())
     }
     fn info_of(self, file: File) -> Info
@@ -1603,7 +1654,12 @@ impl Fs for OsFs {
         fails IoError
     {
         let buffer = SystemPath.of(path.bytes())?
-        run(Request { code: SET_MODE, fd: HERE, at: buffer.address(), flags: mode })?
+        run_on(path.bytes(), Request {
+            code: SET_MODE,
+            fd: HERE,
+            at: buffer.address(),
+            flags: mode
+        })?
     }
     fn set_times(self, path: str, accessed: Time, modified: Time)
         fails IoError
@@ -1615,7 +1671,7 @@ impl Fs for OsFs {
             modified.seconds,
             modified.nanos as i64
         ]
-        run(Request {
+        run_on(path.bytes(), Request {
             code: SET_TIMES,
             fd: HERE,
             at: buffer.address(),
@@ -1628,7 +1684,7 @@ impl Fs for OsFs {
     {
         let buffer = SystemPath.of(path.bytes())?
         var place: Blank<u8, LONGEST_PATH> = Blank.new()
-        let size = run(Request {
+        let size = run_on(path.bytes(), Request {
             code: TARGET_OF_LINK,
             fd: HERE,
             at: buffer.address(),
@@ -1702,13 +1758,13 @@ impl Fs for OsFs {
         fails IoError
     {
         let buffer = SystemPath.of(path)?
-        run(Request { code: REMOVE, fd: HERE, at: buffer.address() })?
+        run_on(path, Request { code: REMOVE, fd: HERE, at: buffer.address() })?
     }
     fn rename(self, from: str, to: str)
         fails IoError
     {
         let (a, b) = (SystemPath.of(from.bytes())?, SystemPath.of(to.bytes())?)
-        run(Request {
+        run_on(from.bytes(), Request {
             code: RENAME,
             fd: HERE,
             at: a.address(),
@@ -1720,7 +1776,12 @@ impl Fs for OsFs {
         fails IoError
     {
         let buffer = SystemPath.of(path.bytes())?
-        run(Request { code: CREATE_FOLDER, fd: HERE, at: buffer.address(), len: 0o777 })?
+        run_on(path.bytes(), Request {
+            code: CREATE_FOLDER,
+            fd: HERE,
+            at: buffer.address(),
+            len: 0o777
+        })?
     }
     fn remove_dir(self, path: str)
         fails IoError
@@ -1731,7 +1792,7 @@ impl Fs for OsFs {
         fails IoError
     {
         let buffer = SystemPath.of(path)?
-        run(Request { code: REMOVE, fd: HERE, at: buffer.address(), flags: A_FOLDER })?
+        run_on(path, Request { code: REMOVE, fd: HERE, at: buffer.address(), flags: A_FOLDER })?
     }
     fn entries(self, path: str) -> Vec<DirEntry>
         needs Alloc
@@ -1748,7 +1809,7 @@ impl Fs for OsFs {
         fails IoError
     {
         let buffer = SystemPath.of(path)?
-        let fd = run(Request {
+        let fd = run_on(path, Request {
             code: OPEN,
             fd: HERE,
             at: buffer.address(),
@@ -1802,7 +1863,7 @@ fn ignoring_missing(done: isize) -> bool
 fn remove_name(folder: i32, name: usize, flags: u32) -> bool
     fails IoError
 {
-    let done = attempt(Request { code: REMOVE_INSIDE, fd: folder, at: name, flags })
+    let done = attempt_rarely(Request { code: REMOVE_INSIDE, fd: folder, at: name, flags })
     ignoring_missing(done)?
 }
 
@@ -1813,7 +1874,7 @@ impl Removal {
         fails IoError
     {
         let above = self.levels[self.top()].fd
-        let fd = attempt(Request { code: OPEN_FOLDER_INSIDE, fd: above, at: name })
+        let fd = attempt_rarely(Request { code: OPEN_FOLDER_INSIDE, fd: above, at: name })
         if fd < 0 { return ignoring_missing(fd)? }
         self.levels.push(Level { fd: fd as i32, name: place })
         if self.levels.len > MOST_OPEN_LEVELS {
@@ -1916,10 +1977,10 @@ fn remove_tree(path: [u8])
     var block: Blank<u64, 4096> = Blank.new()
     for i in 1..=TRIES {
         let first = Request { code: OPEN_FOLDER_INSIDE, fd: HERE, at: whole.address() }
-        let fd = attempt(first)
+        let fd = attempt_rarely(first)
         if fd < 0 {
             if ignoring_missing(fd)? { fail failure_of(first, fd) }
-            run(Request { code: REMOVE, fd: HERE, at: whole.address() })?
+            run_on(path, Request { code: REMOVE, fd: HERE, at: whole.address() })?
             return
         }
         var removal = Removal { levels: [Level { fd: fd as i32 }] }
@@ -1927,7 +1988,12 @@ fn remove_tree(path: [u8])
         if done is Err(e) { removal.blame(path, e) }
         removal.close()
         done?
-        match try run(Request { code: REMOVE, fd: HERE, at: whole.address(), flags: A_FOLDER }) {
+        match try run_on(path, Request {
+            code: REMOVE,
+            fd: HERE,
+            at: whole.address(),
+            flags: A_FOLDER
+        }) {
             Ok(_) => return
             Err(NotEmpty) if i < TRIES => {}
             Err(e) => fail e

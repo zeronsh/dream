@@ -229,7 +229,7 @@ fn help(crew: usize) -> usize {
         end_turn(turn)
         if at != 0 {
             let errand = errand_at(at)
-            addr_of(errand.place().slip.result).store(errand.peek().request.directly())
+            addr_of(errand.place().slip.result).store(errand.peek().request.act())
             drop_in(crew, addr_of(errand.place().slip).address())
             continue
         }
