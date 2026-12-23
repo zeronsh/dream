@@ -1,0 +1,6 @@
+namespace app
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    try { std.sys.Stdio.write_out("hello\n")? } catch { std.sys.IoError { .. } => return 1 }
+    0
+}

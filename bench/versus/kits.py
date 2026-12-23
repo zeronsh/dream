@@ -3,7 +3,7 @@ import re
 import data
 from build import ENDINGS, HERE, build_all, job
 from measure import Row, meters
-from setup import SOURCES
+from setup import PLACE, SOURCES
 
 MIMALLOC = [f"-I{SOURCES}/mimalloc/include", f"-I{SOURCES}/verstable", "-DMIMALLOC", SOURCES / "mimalloc/mimalloc.o"]
 KITS = {
@@ -17,9 +17,11 @@ KITS = {
         "sort_random", "sort_nearly", "sort_few", "sort_floats", "sort_strings", "sort_records",
         "map_insert", "map_hit", "map_miss", "map_iterate", "map_churn", "map_words", "tree_insert", "tree_find", "tree_range",
     ]),
+    "files": ("disk", ["files"]),
     "documents": ("documents", ["json_twitter", "json_citm", "json_canada", "json_typed", "json_write", "regex_choice", "regex_word", "regex_pair", "regex_long"]),
 }
 AGREE = {"patterns", "library", "documents"}
+SCRATCH = {"files"}
 LIBRARY = [
     f"-I{SOURCES}/verstable", f"-I{SOURCES}/klib", f"-I{SOURCES}/simdutf/include", f"-I{SOURCES}/libdeflate", f"-I{SOURCES}/zstd/lib", f"-I{SOURCES}/yyjson/src", f"-I{SOURCES}/xxhash", "-D_GNU_SOURCE",
     SOURCES / "simdutf/simdutf.o", SOURCES / "libdeflate/libdeflate.a", SOURCES / "zstd/lib/libzstd.a", SOURCES / "yyjson/yyjson.o", "-lstdc++",
@@ -27,7 +29,7 @@ LIBRARY = [
 EXTRA = {
     "living": {"c": [f"-I{SOURCES}/verstable"]},
     "library": {"c": LIBRARY},
-    "documents": {"c": [f"-I{SOURCES}/yyjson/src", f"-I{SOURCES}/pcre2/out/interface", SOURCES / "yyjson/yyjson.o", SOURCES / "pcre2/out/libpcre2-8.a"]},
+    "documents": {"c": [f"-I{SOURCES}/yyjson/src", f"-I{SOURCES}/pcre2/out/interface", SOURCES / "yyjson/yyjson.o", SOURCES / "pcre2/out/libpcre2-8.a"], "packages": {"regex": ""}},
 }
 MORE = {
     "living": [("clang", "mimalloc", {"c": MIMALLOC})],
@@ -37,6 +39,11 @@ FELT = {
     "change": {"after_change": (4, 4), "all_freed": (3, 4), "change_time": (3, 4)},
     "tasks": {"thread_start": (1, 2), "lock": (3, 4), "spread_small": (4, 3), "spread": (4, 4)},
 }
+
+
+def scratch():
+    (PLACE / "scratch").mkdir(exist_ok=True)
+    return PLACE / "scratch"
 
 
 def felt(group, name):
@@ -61,7 +68,7 @@ def entries(folder, who, mode="release"):
 
 def run(group):
     folder, parts = KITS[group]
-    more = [data.make] if folder in ("library", "documents") else []
+    more = [data.make] if folder in ("library", "documents") else [scratch] if group in SCRATCH else []
 
     def measure(o):
         good, rows = entries(folder, o.who), {}

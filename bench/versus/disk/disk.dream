@@ -1,0 +1,124 @@
+use std.os.Writer
+use std.time.Instant
+
+const FOLDERS: usize = 80
+const FILES: usize = 100
+const SIZE: usize = 2000
+const LARGE: usize = 256 << 20
+
+fn told(name: str, from: Instant)
+    needs Out, Clock
+{
+    let took = Clock.now().since(from).nanos as f64 / 1e6
+    Out.println("{name} {took} ms")
+}
+
+fn write_small(at: str, block: [u8])
+    needs Fs, Alloc
+    fails IoError
+{
+    for d in 0..FOLDERS {
+        Fs.create_dir("{at}/d{d}")?
+        for f in 0..FILES { Fs.save("{at}/d{d}/f{f}", block[..SIZE])? }
+    }
+}
+
+fn walk(at: str) -> u64
+    needs Fs, Alloc
+    fails IoError
+{
+    var total = 0u64
+    for entry in Fs.entries(at)? {
+        let path = "{at}/{entry.name}"
+        total += if entry.kind is Directory { walk(path)? } else { Fs.info(path)?.size }
+    }
+    total
+}
+
+fn read_small(at: str) -> u64
+    needs Fs, Alloc
+    fails IoError
+{
+    var total = 0u64
+    for d in 0..FOLDERS {
+        for f in 0..FILES {
+            let text = Fs.load("{at}/d{d}/f{f}")?
+            total += text.len as u64 + text[f] as u64
+        }
+    }
+    total
+}
+
+fn write_large(path: str, block: [u8])
+    needs Fs
+    fails IoError
+{
+    let file = Fs.create(path)?
+    defer Fs.close(move file)
+    for _ in 0..LARGE / block.len { Fs.write_all(file, block)? }
+}
+
+fn read_large(path: str, mut block: [u8]) -> u64
+    needs Fs
+    fails IoError
+{
+    let file = Fs.open(path)?
+    defer Fs.close(move file)
+    var total = 0u64
+    loop {
+        let n = Fs.read(file, mut block)?
+        if n == 0 { break }
+        total += n as u64 + block[0] as u64
+    }
+    total
+}
+
+fn write_lines(path: str)
+    needs Fs, Alloc
+    fails IoError
+{
+    var out = Writer.create(path)?
+    defer out.close() else {}
+    for i in 0..3000000u32 { out.write("line {i}\n")? }
+}
+
+fn main(args: [str])
+    needs Fs, Alloc, Out, Err, Clock
+    fails IoError
+{
+    provide Alloc = Heap {}
+    let at = "{args[2]}/dream"
+    if Fs.exists(at) { Fs.remove_all(at)? }
+    Fs.create_dirs(at)?
+    var block: Vec<u8> = (0..65536usize).iter().map(|i| (i % 251) as u8).collect()
+    var sum = 0u64
+    var from = Clock.now()
+    write_small(at, block)?
+    told("write_small", from)
+    from = Clock.now()
+    for _ in 0..5 { sum += walk(at)? }
+    told("walk", from)
+    from = Clock.now()
+    for _ in 0..5 { sum += read_small(at)? }
+    told("read_small", from)
+    from = Clock.now()
+    Fs.remove_all(at)?
+    told("remove_small", from)
+    Fs.create_dirs(at)?
+    from = Clock.now()
+    write_large("{at}/large", block)?
+    told("write_large", from)
+    from = Clock.now()
+    sum += read_large("{at}/large", mut block)?
+    told("read_large", from)
+    from = Clock.now()
+    Fs.copy("{at}/large", "{at}/copy")?
+    told("copy_large", from)
+    sum += Fs.info("{at}/copy")?.size
+    from = Clock.now()
+    write_lines("{at}/lines")?
+    told("write_lines", from)
+    sum += Fs.info("{at}/lines")?.size
+    Fs.remove_all(at)?
+    Err.println("{sum}")
+}

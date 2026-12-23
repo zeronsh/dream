@@ -15,6 +15,24 @@ def words(size):
     return "".join(out)
 
 
+def tree():
+    to = DATA / "gcc-16.2.0"
+    if not (to / "ready").exists():
+        subprocess.run(["tar", "-xf", PLACE / "archives/gcc-16.2.0.tar.xz", "-C", DATA, *(f"gcc-16.2.0/{part}" for part in ("gcc", "libstdc++-v3", "libgo"))], check=True)
+        (to / "ready").write_text("1")
+    return to
+
+
+def records():
+    path, r = DATA / "records.ndjson", random.Random(5)
+    if not path.exists():
+        make()
+        path.write_text("".join(
+            f'{{"id": {i}, "user": {{"name": "{r.choice(SYLLABLES)}{r.randrange(3000)}", "age": {r.randrange(90)}}}, "tags": ["{r.choice(SYLLABLES)}", "{r.choice(SYLLABLES)}"], "price": {r.randrange(100000) / 100}, "ok": {r.choice(["true", "false"])}}}\n' for i in range(300000)))
+        (DATA / "table.txt").write_text("".join(f"{i} {r.choice(SYLLABLES)}{r.randrange(3000)} {r.randrange(100000) / 100} {r.randrange(50)} {r.choice(SYLLABLES)} end\n" for i in range(600000)))
+    return path
+
+
 def make():
     done = DATA / "done"
     if done.exists():

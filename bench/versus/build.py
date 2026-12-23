@@ -1,6 +1,6 @@
-import concurrent.futures, hashlib, os, pathlib, shutil, subprocess, sys
+import concurrent.futures, hashlib, os, pathlib, shutil, subprocess, sys, threading
 
-from setup import PLACE, TOOLS
+from setup import PLACE, SOURCES, TOOLS
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
@@ -11,6 +11,7 @@ CARGO = PLACE / "cargo"
 ENV = {
     **os.environ, "PATH": f"{LLVM}:{GCC}:{RUST}:{os.environ['PATH']}", "LD_LIBRARY_PATH": f"{TOOLS}/gcc/lib64",
     "CARGO_HOME": str(CARGO), "RUSTUP_HOME": "/nonexistent", "RUSTFLAGS": "-Ctarget-cpu=native",
+    "BLOOD": f"{TOOLS}/blood/blood",
 }
 ENDINGS = {"dream": ".dream", "rust": ".rs", "zig": ".zig", "odin": ".odin", "blood": ".blood", "clang": ".c", "gcc": ".c"}
 RIVALS = ["rust", "zig", "odin", "blood", "clang", "gcc"]
@@ -37,7 +38,11 @@ def rust(source, out, mode, extra):
 
 def zig(source, out, mode, extra):
     how = ["-ODebug"] if mode == "debug" else ["-OReleaseSafe" if mode == "safe" else "-OReleaseFast", "-mcpu=native", "-fstrip"]
-    return [[TOOLS / "zig/zig", "build-exe", *how, *extra.get("zig", []), source, f"-femit-bin={out}"]]
+    if "modules" not in extra:
+        return [[TOOLS / "zig/zig", "build-exe", *how, *extra.get("zig", []), source, f"-femit-bin={out}"]]
+    parts = {"root": (source, list(extra["modules"])[:1]), **extra["modules"]}
+    parts = [x for name, (path, needs) in parts.items() for x in [*(y for n in needs for y in ("--dep", n)), f"-M{name}={path}"]]
+    return [[TOOLS / "zig/zig", "build-exe", *how, *parts, *extra.get("zig", []), f"-femit-bin={out}"]]
 
 
 def odin(source, out, mode, extra):
@@ -45,17 +50,28 @@ def odin(source, out, mode, extra):
     return [[TOOLS / "odin/odin", "build", source, "-file", *how, *extra.get("odin", []), f"-out:{out}"]]
 
 
+def blood_folder(out, extra):
+    return SOURCES / f"blood/apps/versus-{out.parent.name}" if "packages" in extra else pathlib.Path(f"{out}.package")
+
+
 def blood(source, out, mode, extra):
-    folder = pathlib.Path(f"{out}.package")
+    folder = blood_folder(out, extra)
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir(parents=True)
     shutil.copy(source, folder)
     common = source.parent / "common.blood"
     if common.exists():
         shutil.copy(common, folder)
-    (folder / "package.blood").write_text('Package { name: "app", entry: "app.main" }\n')
     how = ["--dev"] if mode == "debug" else ["--release", "--opt=3"]
-    return [[TOOLS / "blood/blood", "build", *how, "-o", out]]
+    if "packages" not in extra:
+        (folder / "package.blood").write_text('Package { name: "app", entry: "app.main" }\n')
+        return [[TOOLS / "blood/blood", "build", *how, "-o", out]]
+    own = f"versus_{out.parent.name}"
+    path = folder / source.name
+    path.write_text(path.read_text().replace("namespace app", f"namespace {own}"))
+    needs = ", ".join(f'Dep {{ name: "{name}", caps: [{caps}] }}' for name, caps in extra["packages"].items())
+    (folder / "package.blood").write_text(f'Package {{ name: "{folder.name}", src: ".", entry: "{own}.main", deps: [{needs}] }}\n')
+    return [[TOOLS / "blood/blood", "build", f"apps/{folder.name}", *how, "-o", out]]
 
 
 def c(compiler):
@@ -90,7 +106,20 @@ def fingerprint(who, commands, source, extra):
     return h.hexdigest()
 
 
+ALONE = threading.Lock()
+
+
 def make(job):
+    if job[0] != "blood" or "packages" not in job[4]:
+        return make_one(job)
+    with ALONE:
+        try:
+            return make_one(job)
+        finally:
+            shutil.rmtree(blood_folder(job[2], job[4]), ignore_errors=True)
+
+
+def make_one(job):
     who, source, out, mode, extra = job
     out.parent.mkdir(parents=True, exist_ok=True)
     env = {**ENV, "HOME": str(PLACE / "home")} if who == "blood" else ENV
@@ -100,8 +129,9 @@ def make(job):
         return None
     mark.unlink(missing_ok=True)
     out.unlink(missing_ok=True)
+    place = out.parent if who != "blood" else SOURCES / "blood" if "packages" in extra else f"{out}.package"
     for one in commands:
-        done = subprocess.run(one, capture_output=True, text=True, env=env, cwd=f"{out}.package" if who == "blood" else out.parent)
+        done = subprocess.run(one, capture_output=True, text=True, env=env, cwd=place)
         if done.returncode:
             return f"{who}: {source.name} is not built\n{(done.stdout + done.stderr)[:1500]}"
     mark.write_text(key)

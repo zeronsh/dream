@@ -19,13 +19,22 @@ fn whole(text: str, turns: u64, key: str) -> u64 {
     sum
 }
 
+fn count(text: str, pattern: str) -> u64 {
+    let m = regex.Matcher.compile(pattern, regex.CompileOptions {}) catch { _ => return 0 }
+    let sum: u64 = 0
+    let spans: buf<regex.Span> = std.buf.new<regex.Span>()
+    m.find_all_bytes_into(text, mut spans)
+    for i in 0..spans.len() { sum += spans[i].hi - spans[i].lo }
+    sum
+}
+
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } {
     let args = std.os.args()
     if args.len() < 2 { return 1 }
     let what = args[0]
-    if what.starts_with("regex") { return 0 }
     let name = if what == "json_citm" { "citm_catalog.json" } else if what == "json_canada" { "canada.json" } else { "twitter.json" }
-    let text = try { std.sys.Fs.read_text("${args[1]}/../sources/simdjson-data/jsonexamples/$name")? } catch { _ => "" }
+    let path = if what.starts_with("regex") { "words.txt" } else { "../sources/simdjson-data/jsonexamples/$name" }
+    let text = try { std.sys.Fs.read_text("${args[1]}/$path")? } catch { _ => "" }
     let from = std.perf.now_ns()
     let sum: u64 = 0
     if what == "json_twitter" { sum = whole(text, 50, "statuses") }
@@ -36,7 +45,11 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } {
             let t = std.json.decode<Timeline>(text) ?? Timeline { statuses: Vec.new() }
             for s in t.statuses { sum += s.user.followers_count + s.retweet_count + s.user.screen_name.len() + s.text.len() }
         }
-    } else {
+    } else if what == "regex_choice" { sum = count(text, "quophaka|terranne|velyl|suranbur") }
+    else if what == "regex_word" { sum = count(text, "[a-z]+ranter\\b") }
+    else if what == "regex_pair" { sum = count(text, "\\bka[a-z]* lo[a-z]*\\b") }
+    else if what == "regex_long" { sum = count(text, "[a-z]{12,}\\n") }
+    else {
         let v = std.json.Value.parse(text) ?? std.json.Value.Null
         from = std.perf.now_ns()
         for _ in 0..50u64 { if v.encode().len() > 400000 { sum += 1 } }

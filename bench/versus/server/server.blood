@@ -1,0 +1,23 @@
+namespace app
+
+struct Hello { reply: http.PreparedReply }
+
+impl http.Handler for Hello {
+    fn check_head(mut h: Hello, head: http.RequestHead, rx: [u8], date: [u8], mut tx: std.bytes.Bytes) -> bool { true }
+    fn handle(mut h: Hello, req: http.WireRequest, rx: [u8], date: [u8], close: bool, mut tx: std.bytes.Bytes) {
+        h.reply.write(mut tx, date, close, http.BodyMode.Full)
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let args = std.os.args()
+    let port = std.num.parse_u16(args[0]) ?? 8080
+    try {
+        let listener = http.listen_on(http.LOOPBACK, port)?
+        defer std.sys.close_quiet(move listener)
+        let reply = http.PreparedReply.new(200, "text/plain", std.bytes.Bytes.from_vec(std.bytes.of_str("Hello, World!")))
+        let hello = Hello { reply }
+        http.serve_handler(listener, mut hello, http.Config {}, 10000)?
+        0
+    } catch { std.sys.IoError { .. } => 1 }
+}
