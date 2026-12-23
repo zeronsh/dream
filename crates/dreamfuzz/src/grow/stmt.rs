@@ -675,6 +675,10 @@ impl Grow {
         }
         let ready: Vec<usize> = (0..self.p.handlers.len()).filter(|h| self.allowed(&self.handler_effects[*h])).collect();
         let handler = self.d.maybe(&ready)?;
+        self.provide_with(handler, None, d)
+    }
+
+    pub fn provide_with(&mut self, handler: usize, lent: Option<usize>, d: usize) -> Option<Stmt> {
         let (fields, borrows, of) = {
             let h = &self.p.handlers[handler];
             (h.fields.clone(), h.borrows.clone(), h.of)
@@ -682,7 +686,7 @@ impl Grow {
         let mut chosen = None;
         if let Some(ty) = &borrows {
             let certain = |p: &Path| (p.root != 0 || self.f.state.is_none()) && !p.steps.iter().any(|s| matches!(s, Step::Element));
-            let all: Vec<_> = self.paths(true, &|t| t == ty).into_iter().filter(certain).collect();
+            let all: Vec<_> = self.paths(true, &|t| t == ty).into_iter().filter(certain).filter(|p| lent.is_none_or(|l| p.root == l)).collect();
             let p = self.d.maybe(&all)?;
             chosen = Some(self.calmly(|g| g.place(&p)));
             self.f.locals[p.root].hidden += 1;
@@ -714,6 +718,16 @@ impl Grow {
         tys.extend(self.p.helpers.iter().map(|h| (helper(*h).ret)()));
         let ty = self.d.maybe(&tys)?;
         let e = self.call(&ty, false, d.min(2))?;
+        Some(self.kept(e))
+    }
+
+    pub fn call_of(&mut self, s: usize) -> Option<Stmt> {
+        let m = self.d.below(self.p.services[s].methods.len());
+        let (params, ret, fails) = {
+            let m = &self.p.services[s].methods[m];
+            (m.params.iter().map(|t| (Mode::Read, t.clone())).collect(), m.ret.clone(), m.fails)
+        };
+        let e = self.invoke((Callee::Service(s, m), params, ret.clone(), fails), &ret, false, 1)?;
         Some(self.kept(e))
     }
 

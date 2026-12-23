@@ -1,6 +1,6 @@
 use super::Grow;
 use super::expr::{node, std};
-use super::scope::{Bind, Frame, State};
+use super::scope::{Bind, Frame, Path, State, Step};
 use crate::helpers::{MADE, WRITTEN, known};
 use crate::model::tree::*;
 
@@ -282,12 +282,61 @@ impl Grow {
                 let mut all = vec![ParamDef { local: l, mode, ty: this }];
                 all.extend(params.iter().map(|p| self.param(p, Mode::Read)).collect::<Vec<_>>());
                 let n = self.d.between(0, 2);
-                let body = self.finish(&ret, n, 2);
+                let more = if mode == Mode::Mut && !caller_alloc && self.d.chance(60) { self.grown_state(fields.len(), &borrows) } else { None };
+                let mut body = self.finish(&ret, n, 2);
+                if let Some(more) = more {
+                    body.stmts.insert(0, more);
+                }
                 bodies.push(self.done(all, ret, body, true));
             }
             self.p.handlers.push(HandlerDef { of: s, fields, borrows, methods: bodies });
             self.handler_effects.push(effects);
         }
+    }
+
+    fn grown_state(&mut self, field: usize, borrows: &Option<Ty>) -> Option<Stmt> {
+        let ty = borrows.as_ref().filter(|t| matches!(t, Ty::Vec(_) | Ty::Text))?;
+        let place = self.place(&Path { root: 0, steps: vec![Step::Field(field)], ty: ty.clone() });
+        let (op, more) = match ty {
+            Ty::Vec(t) => (Std::VecPush, self.calmly(|g| g.leaf(t, true))),
+            _ => (Std::PushStr, self.calmly(|g| g.leaf(&Ty::Str, true))),
+        };
+        Some(Stmt::Expr(std(op, &Ty::Unit, vec![Arg::Mut(place), Arg::Move(more)])))
+    }
+
+    fn turns_with_a_handler(&mut self, stmts: &mut Vec<Stmt>) {
+        let grows = |h: &HandlerDef| matches!(h.borrows, Some(Ty::Vec(_) | Ty::Text));
+        let all: Vec<usize> = (0..self.p.handlers.len()).filter(|h| grows(&self.p.handlers[*h]) && self.allowed(&self.handler_effects[*h])).collect();
+        let Some(h) = self.d.maybe(&all) else { return };
+        let ty = self.p.handlers[h].borrows.clone().unwrap();
+        let init = if self.d.chance(70) { self.simplest(&ty, true) } else { self.own(&ty, true, 1) };
+        let l = self.declare(&ty, Bind::Var, vec![]);
+        stmts.push(Stmt::Let { pat: Pat::Bind(l), ty: Some(ty), init, mutable: true, otherwise: None });
+        self.f.budget += 20;
+        let turns = self.d.between(1, 5) as i128;
+        let s = self.looped(None, |g, label| {
+            g.scoped(|g| {
+                let i = g.declare(&Ty::USIZE, Bind::View, vec![]);
+                let end = |x| node(&Ty::USIZE, Kind::Int(x, x == 0));
+                let body = g.scoped(|g| {
+                    let mut body = vec![];
+                    if g.d.chance(30) {
+                        g.stmts(&mut body, 1, 1);
+                    }
+                    if let Some(provide) = g.provide_with(h, Some(l), 1) {
+                        body.push(provide);
+                        for _ in 0..g.d.between(1, 3) {
+                            let e = g.call_of(g.p.handlers[h].of);
+                            body.extend(e);
+                        }
+                    }
+                    g.stmts(&mut body, 1, 2);
+                    Block { stmts: body, tail: None }
+                });
+                Stmt::For { pat: Pat::Bind(i), over: Over::Range(end(0), end(turns), false), body, label }
+            })
+        });
+        stmts.push(s);
     }
 
     fn params(&mut self, most: usize, generics: usize, all_modes: bool) -> Vec<ParamDef> {
@@ -505,6 +554,9 @@ impl Grow {
             }
             if !early {
                 g.all_helped(&mut stmts);
+            }
+            if g.d.chance(50) {
+                g.turns_with_a_handler(&mut stmts);
             }
             if g.d.chance(30) {
                 g.f.budget += 20;
