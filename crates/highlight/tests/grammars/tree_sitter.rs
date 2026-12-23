@@ -86,7 +86,8 @@ pub fn grammar() -> Json {
     head.extend(["->", "<", ","].map(|o| right(1, seq(vec![text(o), optional(choice(vec![text("fn"), text("const")]))]))));
     head.push(prec(1, seq(vec![text("move"), text("fn")])));
     head.extend(symbols(&["_decided", "_otherwise", "_tested", "_repeated"]));
-    head.extend(one_of(&[":", ".", ";"]));
+    head.push(right(0, seq(vec![text(":"), optional(text("fn"))])));
+    head.extend(one_of(&[".", ";"]));
 
     let mut expected = symbols(&["string", "raw_string", "byte_string", "character", "number", "parenthesized", "bracketed", "block", "call", "constructed", "macro_name", "_name"]);
     expected.extend(words.iter().filter(|k| !BETWEEN.contains(k) && !START_ITEMS.contains(k)).map(|k| text(k)));
@@ -98,7 +99,7 @@ pub fn grammar() -> Json {
         ("_element", choice(vec![sym("_code"), sym("labeled"), prec(-4, text(":")), text("://")])),
         ("_code", choice(code)),
         ("_head", choice(head)),
-        ("_name", choice(vec![sym("identifier"), sym("type_identifier"), alias(choice(one_of(&WORDS).into_iter().chain(symbols(&["_by", "_from", "_out", "_expect", "_become", "_like", "_when"])).collect()), "identifier"), sym("splice")])),
+        ("_name", choice(vec![sym("identifier"), sym("type_identifier"), alias(choice(one_of(&WORDS).into_iter().chain(symbols(&["_by", "_from", "_out", "_expect", "_become", "_like", "_when", "_view"])).collect()), "identifier"), sym("splice")])),
         ("labeled", prec(1, seq(vec![field("name", choice(vec![name(), alias(word_names(), "identifier")])), text(":")]))),
         ("function_declaration", right(-3, seq(vec![text("fn"), field("name", choice(vec![name(), alias(word_names(), "identifier")])), repeat(sym("_head")), optional(block())]))),
         ("struct_declaration", right(-3, seq(vec![choice(vec![text("struct"), prec(2, seq(vec![text("linear"), text("struct")]))]), field("name", name()), repeat(sym("_generic")), optional(choice(vec![block(), field("body", sym("parenthesized"))]))]))),
@@ -118,7 +119,7 @@ pub fn grammar() -> Json {
         ("const_declaration", right(2, seq(vec![text("const"), field("name", name())]))),
         ("impl_block", headed(vec![text("impl"), optional(sym("type_parameters"))])),
         ("type_parameters", prec(3, seq(vec![text("<"), repeat(sym("_bound")), text(">")]))),
-        ("_bound", choice([symbols(&["_name", "number", "parenthesized", "bracketed", "view_type", "_repeated"]), vec![alias(sym("type_parameters"), "type_arguments")], one_of(&["const", "fn", ":", ",", ".", "->"]), ["+", "="].map(|o| alias(text(o), "operator")).to_vec()].concat())),
+        ("_bound", choice([symbols(&["_name", "number", "parenthesized", "bracketed", "view_type", "_repeated"]), vec![alias(sym("type_parameters"), "type_arguments")], vec![prec(1, seq(vec![text("move"), text("fn")]))], one_of(&["const", "fn", ":", ",", ".", "->"]), ["+", "="].map(|o| alias(text(o), "operator")).to_vec()].concat())),
         ("_repeated", seq(vec![text("$"), choice(one_of(&["for", "if"])), repeat(sym("_head")), sym("block")])),
         ("law_declaration", right(2, seq(vec![text("law"), field("name", sym("identifier")), block()]))),
         ("test_declaration", right(-3, seq(vec![prec(3, seq(vec![text("test"), field("name", sym("string"))])), optional(seq(vec![sym("parenthesized"), repeat(sym("_head"))])), optional(block())]))),
@@ -133,14 +134,15 @@ pub fn grammar() -> Json {
         ("_become", token(prec(1, pattern("become[ \\t]+")))),
         ("_by", token(prec(1, pattern("by[ \\t]+")))),
         ("_out", token(prec(1, pattern("out[ \\t]+")))),
-        ("from_clause", prec(2, seq(vec![as_text(sym("_from"), "from"), choice(vec![sym("identifier"), alias(text("view"), "identifier"), sym("parenthesized")])]))),
+        ("from_clause", prec(2, seq(vec![as_text(sym("_from"), "from"), choice(vec![sym("identifier"), alias(choice(vec![text("view"), sym("_view")]), "identifier"), sym("parenthesized")])]))),
         ("_from", token(prec(1, pattern("from[ \\t]+")))),
         ("expect_clause", prec(2, seq(vec![as_text(sym("_expect"), "expect"), choice(expected)]))),
         ("_expect", token(prec(1, pattern("expect[ \\t]+")))),
         ("_last_dot", token(prec(1, pattern("\\.[ \\t]*\\n")))),
         ("once_type", prec(2, seq(vec![text("once"), text("fn")]))),
         ("static_type", prec(2, seq(vec![text("static"), text("fn")]))),
-        ("view_type", prec(2, seq(vec![text("view"), choice(symbols(&["type_identifier", "identifier", "bracketed"]))]))),
+        ("view_type", prec(2, choice(vec![seq(vec![as_text(sym("_view"), "view"), choice(symbols(&["type_identifier", "identifier", "bracketed", "parenthesized"]))]), seq(vec![text("view"), choice(symbols(&["type_identifier", "identifier", "bracketed"]))])]))),
+        ("_view", token(prec(1, pattern("view[ \\t]+")))),
         ("needs_clause", clause("needs")),
         ("fails_clause", clause("fails")),
         ("_decided", seq(vec![choice(one_of(&["match", "if"])), repeat(sym("_head")), sym("block")])),
