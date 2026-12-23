@@ -612,7 +612,3 @@ pub fn verify(check: impl FnOnce() -> Result<(), String>) -> Result<(), String> 
 pub fn prove_options(o: &Options, first: usize) -> dream_prove::Options {
     dream_prove::Options { check_proofs: o.check_proofs, optimize: o.engine != Engine::Fast, first }
 }
-
-pub fn without_owners(found: &[(DefId, Diag)]) -> Vec<Diag> {
-    found.iter().map(|f| f.1.clone()).collect()
-}

@@ -1,5 +1,4 @@
 use crate::damage::{Damage, Stage};
-use crate::driver::without_owners;
 use crate::diagnostics;
 use crate::state::Found;
 use dream_ast::Ast;
@@ -31,6 +30,11 @@ impl Judge<'_> {
     pub fn hold(&self, diags: Vec<Diag>) -> bool {
         diagnostics::hold(self.settled(diags), self.shown_in())
     }
+    fn by_place(&self, program: &Program, found: &[(DefId, Diag)]) -> Vec<Diag> {
+        let mut found: Vec<_> = found.iter().collect();
+        found.sort_by_cached_key(|f| program.defs.get(f.0).map(|d| self.sources.settled_span(d.span)));
+        found.into_iter().map(|f| f.1.clone()).collect()
+    }
     pub fn uncaused<'d>(&self, diags: impl IntoIterator<Item = &'d Diag>) -> Vec<Diag> {
         diags.into_iter().filter(|d| !self.damage.caused(d, self.sources)).cloned().collect()
     }
@@ -51,14 +55,14 @@ impl Judge<'_> {
         }
         let mut left_out = self.leave_out(program, unfinished);
         found.borrowed = borrow(program, &left_out);
-        if self.hold(without_owners(&found.borrowed)) {
+        if self.hold(self.by_place(program, &found.borrowed)) {
             self.damage.add(found.borrowed.iter().map(|f| &f.1), Stage::Expanded, self.asts, self.sources);
         }
         left_out.extend(self.leave_out(program, unfinished));
         prove(program, &left_out, found)?;
         let mut unproven = found.proven.clone();
         self.damage.forget_caused(program, &mut unproven);
-        let failed = self.hold(without_owners(&unproven)) || !self.damage.is_empty();
+        let failed = self.hold(self.by_place(program, &unproven)) || !self.damage.is_empty();
         Some(Judged { failed, left_out })
     }
 

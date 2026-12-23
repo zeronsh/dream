@@ -1421,7 +1421,7 @@ fn edits_of_items_take_over_the_last_build_and_equal_clean_builds() {
     remove(&root);
 }
 
-const FOUND_BY_FUZZING: [(&str, &str, &str); 26] = [(
+const FOUND_BY_FUZZING: [(&str, &str, &str); 29] = [(
     "a result comes from one more argument, and a caller has changed that one",
     "fn pick(a: str, b: str) -> str from a { if b.len > 1 { a } else { \"\" } }\n\nfn use_it() -> usize\n    needs Alloc\n{\n    var b = \"b\".to_string()\n    let r = pick(\"a\", b)\n    b.clear()\n    r.len\n}\n\nfn main() {}\n",
     "fn pick(a: str, b: str) -> str from (a, b) { if b.len > 1 { a } else { \"\" } }\n\nfn use_it() -> usize\n    needs Alloc\n{\n    var b = \"b\".to_string()\n    let r = pick(\"a\", b)\n    b.clear()\n    r.len\n}\n\nfn main() {}\n",
@@ -1646,6 +1646,18 @@ fn main() {}
     "an invariant with an error is checked again where it stands",
     "struct Total {\n        invariant t.values.len as i64 == i\n    }\n\nfn main() {}\n",
     "struct Total {\n        invariant t.values.len as i64 == i\n    }\n\nfn main() { }\n",
+), (
+    "an iterator no longer runs itself and needs no memory of its own",
+    "struct Tree { value: i64, kids: Vec<Tree> }\n\nfn walk(t: Tree) -> Iter<i64>\n    needs Alloc\n{\n    yield t.value\n    for k in t.kids {\n        for x in walk(k) { yield x }\n    }\n}\n\nfn main()\n    needs Alloc\n{\n    let t = Tree { value: 1, kids: [Tree { value: 3, kids: [] }] }\n    var it = walk(t)\n}\n",
+    "struct Tree { value: i64, kids: Vec<Tree> }\n\nfn walk(t: Tree) -> Iter<i64>\n    needs Alloc\n{\n    yield t.value\n    for k in t.kids {\n        yield k.value\n    }\n}\n\nfn main()\n    needs Alloc\n{\n    let t = Tree { value: 1, kids: [Tree { value: 3, kids: [] }] }\n    var it = walk(t)\n}\n",
+), (
+    "an iterator runs itself from now on",
+    "struct Tree { value: i64, kids: Vec<Tree> }\n\nfn walk(t: Tree) -> Iter<i64>\n    needs Alloc\n{\n    yield t.value\n    for k in t.kids {\n        yield k.value\n    }\n}\n\nfn main()\n    needs Alloc\n{\n    let t = Tree { value: 1, kids: [Tree { value: 3, kids: [] }] }\n    var it = walk(t)\n}\n",
+    "struct Tree { value: i64, kids: Vec<Tree> }\n\nfn walk(t: Tree) -> Iter<i64>\n    needs Alloc\n{\n    yield t.value\n    for k in t.kids {\n        for x in walk(k) { yield x }\n    }\n}\n\nfn main()\n    needs Alloc\n{\n    let t = Tree { value: 1, kids: [Tree { value: 3, kids: [] }] }\n    var it = walk(t)\n}\n",
+), (
+    "a promise is broken by a method and by the body it replaces",
+    "trait Area {\n    fn area(self) -> i64\n    fn twice(self) -> i64\n        ensures false\n    {\n        self.area()\n    }\n}\n\nstruct Strip {}\n\nimpl Area for Strip {\n    fn area(self) -> i64 { 1 }\n    fn twice(self) -> i64 { -1 }\n}\n\nfn main() {}\n",
+    "trait Area {\n    fn area(self) -> i64\n    fn twice(self) -> i64\n        ensures false\n    {\n        self.area() * 2\n    }\n}\n\nstruct Strip {}\n\nimpl Area for Strip {\n    fn area(self) -> i64 { 1 }\n    fn twice(self) -> i64 { -1 }\n}\n\nfn main() {}\n",
 )];
 
 fn fixed(dir: &Path, sources: &Sources, cache: &str) -> (Built, Sources) {
@@ -1725,7 +1737,7 @@ fn edits_of_files_that_once_differed_equal_clean_builds() {
     let made = "macro also(args: Tokens, item: Item) -> Code {\n    let given = item.arguments\n    let receiver = quote { self.$(Code.ident(item.name)) }\n    let copy = item.with_name(args[0].text).without_attr(\"also\").with_body(quote { $receiver($given) })\n    quote { $copy }\n}\nstruct Point { x: i64 }\nimpl Point {\n    @also(right_of)\n    fn moved(self, by: i64) -> i64 { self.x +% by }\n}\nfn main() {}\n";
     let length = format!("use units.Length\n{}", made.replace("x: i64 }", "x: Length }").replace("self.x +% by", "by"));
     let ghost = "ghost fn more(n: u32) -> bool { n > 0 }\n";
-    let found: [(&str, Vec<(&str, String)>, Vec<(&str, String)>); 4] = [
+    let found: [(&str, Vec<(&str, String)>, Vec<(&str, String)>); 5] = [
         ("a proof file declares `main`", vec![("main.dream", "fn one() {}\n".into()), ("main.proof.dream", ghost.into())], vec![("main.dream", "fn one() {}\n".into()), ("main.proof.dream", format!("{ghost}\nghost fn main() {{}}\n"))]),
         (
             "the type of a method that a macro made has a field whose type changes in another file",
@@ -1736,6 +1748,11 @@ fn edits_of_files_that_once_differed_equal_clean_builds() {
             "a comment that never ends hides a broken function",
             vec![("main.dream", "use order.{newest, find}\n".into()), ("order.dream", "pub fn find(key: u32) *> u32\n".into())],
             vec![("main.dream", "use order.{newest, find}\n".into()), ("order.dream", "/* 1\npub fn find(key: u32) *> u32\n".into())],
+        ),
+        (
+            "two imports change places, both files have errors",
+            vec![("main.dream", "use one.{a}\nuse two.{b}\n\nfn main() {}\n".into()), ("one.dream", "pub fn a() { nothing_1() }\n".into()), ("two.dream", "pub fn b() { nothing_2() }\n".into())],
+            vec![("main.dream", "use two.{b}\nuse one.{a}\n\nfn main() {}\n".into()), ("one.dream", "pub fn a() { nothing_1() }\n".into()), ("two.dream", "pub fn b() { nothing_2() }\n".into())],
         ),
         ("the type of a method that a macro made has one more field", vec![("main.dream", made.into())], vec![("main.dream", made.replace("x: i64 }", "x: i64, y: i64 }"))]),
     ];

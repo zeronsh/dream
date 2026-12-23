@@ -250,8 +250,8 @@ fn changes_an_import(state: &State, shape: &Shape) -> bool {
     let asts = &state.loaded.asts;
     let imports = |i: usize, item: ItemId| matches!(asts[i].items[item].kind, ItemKind::Use(_));
     shape.iter().enumerate().filter_map(|(i, units)| Some((state.first_file + i, units.as_ref()?))).any(|(file, units)| {
-        let kept = units.iter().filter(|u| matches!(u.was, Was::Same(..)) && imports(u.ast, u.item)).count();
-        units.iter().any(|u| u.was == Was::New && imports(u.ast, u.item)) || asts[file].root.iter().filter(|i| imports(file, **i)).count() != kept
+        let before = asts[file].root.iter().filter(|i| imports(file, **i)).map(|i| Was::Same(file, *i));
+        !units.iter().filter(|u| imports(u.ast, u.item)).map(|u| u.was).eq(before)
     })
 }
 
