@@ -72,7 +72,7 @@ const WAYS: [Way; 3] = [
 ];
 
 fn options(turn: u64) -> Opts<'static> {
-    const CPUS: [&str; 4] = ["x86-64-v3", "znver5", "x86-64-v3", "apple-m1"];
+    const CPUS: [&str; 6] = ["x86-64-v3", "znver5", "x86-64-v3", "apple-m1", "cortex-a72", "neoverse-v2"];
     let mut o = Opts { verify: true, ..Opts::from_env() };
     if std::env::var_os("DREAM_CPU").is_none() {
         o.cpu = Cpu::named(CPUS[turn as usize % CPUS.len()]).unwrap();

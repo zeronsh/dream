@@ -133,7 +133,7 @@ pub struct Cpu {
     costs: Vec<[Option<Cost>; 3]>,
 }
 
-const TABLES: [(&str, &str); 11] = [
+const TABLES: [(&str, &str); 16] = [
     ("x86-64-v3", include_str!("../tables/x86-64-v3.cost")),
     (WASM, include_str!("../tables/wasm.cost")),
     ("znver3", include_str!("../tables/znver3.cost")),
@@ -145,6 +145,11 @@ const TABLES: [(&str, &str); 11] = [
     ("sapphirerapids", include_str!("../tables/sapphirerapids.cost")),
     (ARMV8, include_str!("../tables/armv8-a.cost")),
     (APPLE_M1, include_str!("../tables/apple-m1.cost")),
+    ("cortex-a72", include_str!("../tables/cortex-a72.cost")),
+    ("cortex-a76", include_str!("../tables/cortex-a76.cost")),
+    ("neoverse-n1", include_str!("../tables/neoverse-n1.cost")),
+    ("neoverse-v1", include_str!("../tables/neoverse-v1.cost")),
+    ("neoverse-v2", include_str!("../tables/neoverse-v2.cost")),
 ];
 pub const ARMV8: &str = "armv8-a";
 pub const WASM: &str = "wasm";
@@ -156,8 +161,8 @@ pub struct CpuName(u8);
 impl CpuName {
     pub const BASELINE: CpuName = CpuName(0);
     pub const WASM: CpuName = CpuName(1);
-    pub const ARMV8: CpuName = CpuName(TABLES.len() as u8 - 2);
-    pub const APPLE_M1: CpuName = CpuName(TABLES.len() as u8 - 1);
+    pub const ARMV8: CpuName = CpuName(9);
+    pub const APPLE_M1: CpuName = CpuName(10);
     pub fn of(cpu: &Cpu) -> CpuName {
         CpuName(TABLES.iter().position(|t| t.0 == cpu.name).unwrap() as u8)
     }
@@ -165,8 +170,15 @@ impl CpuName {
         TABLES[self.0 as usize].0
     }
     pub fn features(self) -> Features {
-        let line = TABLES[self.0 as usize].1.lines().find_map(|l| l.strip_prefix("features "));
-        line.and_then(Features::parse).expect("a table says what the CPU can do")
+        let table = |name: &str| TABLES.iter().find(|t| t.0 == name).unwrap().1;
+        let mut text = TABLES[self.0 as usize].1;
+        loop {
+            let said = |what: &str| text.lines().find_map(|l| l.strip_prefix(what));
+            match (said("features "), said("like ")) {
+                (Some(line), _) => return Features::parse(line).expect("a table says what the CPU can do"),
+                (None, other) => text = table(other.expect("a table says what the CPU can do")),
+            }
+        }
     }
     pub fn get(self) -> &'static Cpu {
         Cpu::named(self.as_str()).unwrap()
@@ -190,7 +202,7 @@ impl Cpu {
             return Cpu::native().ok();
         }
         let i = TABLES.iter().position(|t| t.0 == name)?;
-        Some(PARSED[i].get_or_init(|| table::parse(TABLES[i].1).unwrap_or_else(|e| panic!("machine description of {name}: {e}"))))
+        Some(PARSED[i].get_or_init(|| table::parse(&table::whole(TABLES[i].1, |other| TABLES.iter().find(|t| t.0 == other).unwrap().1)).unwrap_or_else(|e| panic!("machine description of {name}: {e}"))))
     }
     pub fn baseline() -> &'static Cpu {
         Cpu::named(TABLES[0].0).unwrap()

@@ -152,7 +152,7 @@ fn frames_and_calls_are_what_the_code_says_of_itself() {
     for seed in 0..400 {
         let c = generate(seed, &Config { stacks: false, digests: false, ..Config::native(seed) });
         for (id, f) in c.module.bodies.iter_enumerated() {
-            let cpu = Cpu::named(if seed % 2 == 0 { "apple-m1" } else { "armv8-a" }).unwrap();
+            let cpu = Cpu::named(if seed % 2 == 0 { "apple-m1" } else { ["armv8-a", "cortex-a72", "neoverse-n1", "neoverse-v2"][seed as usize / 2 % 4] }).unwrap();
             let target = if seed % 2 == 0 { Target::A64_MACOS } else { Target::A64_LINUX };
             let code = compile(&c.module, id, f.as_ref().unwrap(), &Ctx { cpu, check: true, target, withheld_registers: seed as u32 % 13, ..Ctx::default() });
             check_calls(&code).and_then(|_| check_record(&code)).and_then(|_| check_needs(&code, cpu)).and_then(|_| check_places(&code)).unwrap_or_else(|e| panic!("seed {seed}: @{}: {e}", c.module.decls[id].name));

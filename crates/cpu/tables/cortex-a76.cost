@@ -1,0 +1,4 @@
+like armv8-a
+name cortex-a76
+features armaes sha2 crc32 lse armfp16 rdm rcpc dotprod
+cache 64 512

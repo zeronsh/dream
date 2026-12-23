@@ -46,7 +46,7 @@ mod machine {
     pub const BASELINE: &str = crate::ARMV8;
 
     pub fn model() -> &'static str {
-        if cfg!(target_os = "macos") { crate::APPLE_M1 } else { crate::ARMV8 }
+        if cfg!(target_os = "macos") { crate::APPLE_M1 } else { super::named_by_linux(&std::fs::read_to_string("/proc/cpuinfo").unwrap_or_default()) }
     }
     pub fn features() -> Features {
         let found = [
@@ -60,6 +60,24 @@ mod machine {
             (Feature::DotProd, has!("dotprod")),
         ];
         found.iter().filter(|f| f.1).fold(Features::NONE, |all, f| all.union(Features::of(&[f.0])))
+    }
+}
+
+#[cfg(any(test, target_arch = "aarch64"))]
+pub fn named_by_linux(cpuinfo: &str) -> &'static str {
+    let all = |what: &str| cpuinfo.lines().filter_map(|l| l.split_once(':').filter(|(key, _)| key.trim() == what).map(|(_, value)| value.trim().to_owned())).collect::<Vec<_>>();
+    let (makers, mut parts) = (all("CPU implementer"), all("CPU part"));
+    parts.dedup();
+    if makers.iter().any(|m| m != "0x41") || parts.len() != 1 {
+        return crate::ARMV8;
+    }
+    match parts[0].as_str() {
+        "0xd08" => "cortex-a72",
+        "0xd0b" => "cortex-a76",
+        "0xd0c" => "neoverse-n1",
+        "0xd40" => "neoverse-v1",
+        "0xd4f" => "neoverse-v2",
+        _ => crate::ARMV8,
     }
 }
 

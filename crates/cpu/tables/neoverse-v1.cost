@@ -1,0 +1,123 @@
+like armv8-a
+name neoverse-v1
+features armaes sha2 crc32 lse armfp16 rdm rcpc dotprod
+dispatch 8
+window 256
+scheduler 120 80
+op_cache 3000
+fetch 8
+decode 5
+cache 64 1024
+bank int 0123
+bank multi 01
+bank jump 01
+bank load 012
+bank store 01
+bank simd 0123
+Alu 1 1 int
+AluImm 1 1 int
+MovImm 1 1 int
+Extend 1 1 int
+SignExtend 1 1 int
+Adc 1 1 int
+Lea 2 1 int01
+Lea2 1 1 int
+LeaS 2 1 int01
+LeaS2 2 1 int01
+Shift 1 1 int
+ShiftCl 1 1 int
+ShiftX 1 1 int
+Rotate 1 1 int
+Mul 2 1 int01
+MulImm 2 1 int01
+MulWide 3 2 2*int01
+Mulx 3 1 int01
+Div32 10 1 int0+div~8
+Div64 14 1 int0+div~12
+IDiv32 10 1 int0+div~8
+IDiv64 14 1 int0+div~12
+Popcnt 9 4 load+int01+3*simd
+Lzcnt 1 1 int
+Tzcnt 2 2 2*int
+Bls 2 2 2*int
+Andn 1 1 int
+Bzhi 1 1 int
+Pdep 2 1 int01
+Bswap 1 1 int
+Setcc 1 1 int
+Cmov 1 1 int
+CmovA 1 1 int
+Bt 1 1 int
+Xchg 4 2 load01+store
+Load 4 1 load
+Store 1 1 store
+Jcc 1 1 jump
+Jmp 1 1 jump
+VLoad 6 1 load / 6 2 2*load / none
+VStore 2 1 store / 2 2 2*store / none
+VLogic 2 1 simd / 2 2 2*simd / none
+FLogic 2 1 simd / 2 2 2*simd / none
+VAdd 2 1 simd / 2 2 2*simd / none
+VAddSat 2 1 simd / 2 2 2*simd / none
+VMinMax 2 1 simd / 2 2 2*simd / none
+VAbs 2 1 simd / 2 2 2*simd / none
+VCmpEq 2 1 simd / 2 2 2*simd / none
+VCmpGt64 2 1 simd / 2 2 2*simd / none
+VMul16 4 1 simd02 / 4 2 2*simd02 / none
+VMul32 4 1 simd02 / 4 2 2*simd02 / none
+VMul64 10 7 7*simd / 10 14 14*simd / none
+VMulWide 4 1 simd02 / 4 2 2*simd02 / none
+VMadd 4 1 simd02 / 4 2 2*simd02 / none
+VSad 3 1 simd13 / 3 2 2*simd13 / none
+VShiftImm 2 1 simd13 / 2 2 2*simd13 / none
+VShiftVar 2 1 simd13 / 2 2 2*simd13 / none
+VShiftVar16 2 1 simd13 / 2 2 2*simd13 / none
+VRotate 4 2 2*simd / 4 4 4*simd / none
+VRotateVar 7 5 5*simd / 7 10 10*simd / none
+VByteShift 2 1 simd / 2 2 2*simd / none
+VShuffle 2 1 simd / 2 2 2*simd / none
+VShufB 2 1 simd / 2 2 2*simd / none
+VUnpack 2 1 simd / 2 2 2*simd / none
+VPack 2 1 simd / 2 2 2*simd / none
+VAlign 2 1 simd / 2 2 2*simd / none
+VPermQ 2 1 simd / 2 2 2*simd / none
+VPermD 4 2 2*simd / 4 4 4*simd / none
+VPermB 4 2 2*simd / 4 4 4*simd / none
+VPermT2D 4 2 2*simd / 4 4 4*simd / none
+VBroadcast 2 1 simd / 2 2 2*simd / none
+VBroadcastB 2 1 simd / 2 2 2*simd / none
+VBroadcastGpr 3 1 int01 / 3 2 2*int01 / none
+VBlendImm 2 1 simd / 2 2 2*simd / none
+VBlendVar 2 1 simd / 2 2 2*simd / none
+VBlendMask 2 1 simd / 2 2 2*simd / none
+VExtend 2 1 simd13 / 2 2 2*simd13 / none
+VTrunc 2 1 simd / 2 2 2*simd / none
+VMoveMask 8 5 4*simd+int01 / 8 10 8*simd+2*int01 / none
+VToGpr 2 1 simd2
+GprToV 3 1 int01
+VExtractLane 2 1 simd2
+VInsertLane 5 2 int01+simd
+VPopcnt 8 3 3*simd / 8 6 6*simd / none
+VPopcntB 2 1 simd / 2 2 2*simd / none
+VLzcnt 2 1 simd / 2 2 2*simd / none
+VTernary 2 1 simd / 2 2 2*simd / none
+VDot 3 1 simd / 3 2 2*simd / none
+FAdd 2 1 simd / 2 2 2*simd / none
+FMul 3 1 simd / 3 2 2*simd / none
+Fma 4 1 simd / 4 2 2*simd / none
+FMinMax 4 2 2*simd / 4 4 4*simd / none
+FCmp 2 1 simd / 2 2 2*simd / none
+FComi 2 1 simd0
+FDiv32 10 1 simd02+fdiv~5 / 10 2 2*simd02+2*fdiv~5 / none
+FDiv64 15 1 simd02+fdiv~7 / 15 2 2*simd02+2*fdiv~7 / none
+FDivS32 10 1 simd02+fdiv~4
+FDivS64 15 1 simd02+fdiv~6
+FSqrt32 10 1 simd02+fdiv~5 / 10 2 2*simd02+2*fdiv~5 / none
+FSqrt64 16 1 simd02+fdiv~7 / 16 2 2*simd02+2*fdiv~7 / none
+FSqrtS64 16 1 simd02+fdiv~6
+FRound 3 1 simd02 / 3 2 2*simd02 / none
+FConvert 3 1 simd02 / 3 2 2*simd02 / none
+FConvertWiden 3 1 simd02 / 3 2 2*simd02 / none
+FConvertNarrow 3 1 simd02 / 3 2 2*simd02 / none
+IntToFloat 6 2 int01+simd02
+FloatToInt 6 2 simd02+simd2

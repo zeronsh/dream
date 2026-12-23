@@ -44,6 +44,24 @@ fn models_are_recognized() {
 }
 
 #[test]
+fn models_of_arm_are_recognized_when_all_processors_are_the_same() {
+    let system = |parts: &[(&str, &str)]| parts.iter().map(|(maker, part)| format!("processor\t: 0\nCPU implementer\t: {maker}\nCPU architecture: 8\nCPU part\t: {part}\n\n")).collect::<String>();
+    let of = |parts: &[(&str, &str)]| detect::named_by_linux(&system(parts));
+    assert_eq!([of(&[("0x41", "0xd08"); 4]), of(&[("0x41", "0xd0b"); 4]), of(&[("0x41", "0xd0c"); 64])], ["cortex-a72", "cortex-a76", "neoverse-n1"]);
+    assert_eq!([of(&[("0x41", "0xd40")]), of(&[("0x41", "0xd4f")])], ["neoverse-v1", "neoverse-v2"]);
+    assert_eq!([of(&[("0x41", "0xd05"), ("0x41", "0xd0b")]), of(&[("0x48", "0xd0c")]), of(&[])], [ARMV8; 3]);
+}
+
+#[test]
+fn a_table_that_is_like_another_says_only_what_differs() {
+    let [one, two] = ["neoverse-v1", "neoverse-v2"].map(|n| Cpu::named(n).unwrap());
+    assert_eq!((one.dispatch, one.features, one.fuses), (two.dispatch, two.features, two.fuses));
+    let ports = |cpu: &Cpu, k| cpu.cost(k, Width::B16).uses[0].ports.count_ones();
+    assert_eq!([ports(one, Kind::Alu), ports(two, Kind::Alu), ports(one, Kind::Mul), ports(two, Kind::Mul)], [4, 6, 2, 2]);
+    assert_eq!([CpuName::ARMV8, CpuName::APPLE_M1].map(CpuName::as_str), [ARMV8, APPLE_M1]);
+}
+
+#[test]
 fn vector_features_need_the_system_to_save_the_registers() {
     let all = Features::from_words([u32::MAX; features::LEAVES], u32::MAX);
     assert!(all.has(Feature::Avx512vl) && all.has(Feature::Avx2) && all.has(Feature::Bmi2));

@@ -1,0 +1,129 @@
+like armv8-a
+name cortex-a72
+features crc32
+dispatch 3
+window 128
+scheduler 40 32
+decode 3
+fetch 3
+mispredict 15
+load_gpr 4
+load_vector 5 5 5
+cache 32 1024
+bank int 01
+bank multi 0
+bank load 0
+bank store 0
+bank simd 01
+bank jump 0
+bank wait 0
+bank root 0
+Alu 1 1 int
+AluImm 1 1 int
+MovImm 1 1 int
+Move 1 1 int
+Extend 1 1 int
+SignExtend 1 1 int
+Adc 1 1 int
+Lea 2 1 multi
+Lea2 1 1 int
+LeaS 2 1 multi
+LeaS2 2 1 multi
+Shift 1 1 int
+ShiftCl 1 1 int
+ShiftX 1 1 int
+Rotate 1 1 int
+Mul 3 1 multi
+MulImm 3 1 multi
+MulWide 6 2 2*multi~3
+Mulx 6 1 multi~3
+Div32 12 1 multi+wait~10
+Div64 20 1 multi+wait~18
+IDiv32 12 1 multi+wait~10
+IDiv64 20 1 multi+wait~18
+Popcnt 14 4 2*load+3*simd
+Lzcnt 1 1 int
+Tzcnt 2 2 2*int
+Bls 2 2 2*int
+Andn 1 1 int
+Bzhi 1 1 int
+Pdep 2 1 multi
+Bswap 1 1 int
+Setcc 1 1 int
+Cmov 1 1 int
+CmovA 1 1 int
+Bt 1 1 int
+Xchg 6 2 load+store
+Load 4 1 load
+Store 1 1 store
+Jcc 1 1 jump
+Jmp 1 1 jump
+VMove 3 1 simd / 3 2 2*simd / none
+VLoad 5 1 load / 5 2 2*load / none
+VStore 2 1 store / 2 2 2*store / none
+VLogic 3 1 simd / 3 2 2*simd / none
+FLogic 3 1 simd / 3 2 2*simd / none
+VAdd 3 1 simd / 3 2 2*simd / none
+VAddSat 3 1 simd / 3 2 2*simd / none
+VMinMax 3 1 simd / 3 2 2*simd / none
+VAbs 3 1 simd / 3 2 2*simd / none
+VCmpEq 3 1 simd / 3 2 2*simd / none
+VCmpGt64 3 1 simd / 3 2 2*simd / none
+VMul16 5 1 simd0~2 / 5 2 2*simd0~2 / none
+VMul32 5 1 simd0~2 / 5 2 2*simd0~2 / none
+VMul64 14 7 7*simd / 14 14 14*simd / none
+VMulWide 4 1 simd0 / 4 2 2*simd0 / none
+VMadd 5 1 simd0~2 / 5 2 2*simd0~2 / none
+VSad 4 1 simd1 / 4 2 2*simd1 / none
+VShiftImm 3 1 simd1 / 3 2 2*simd1 / none
+VShiftVar 4 1 simd1~2 / 4 2 2*simd1~2 / none
+VShiftVar16 4 1 simd1~2 / 4 2 2*simd1~2 / none
+VRotate 6 2 2*simd1 / 6 4 4*simd1 / none
+VRotateVar 10 5 5*simd / 10 10 10*simd / none
+VByteShift 3 1 simd / 3 2 2*simd / none
+VShuffle 3 1 simd / 3 2 2*simd / none
+VShufB 3 1 simd / 3 2 2*simd / none
+VUnpack 3 1 simd / 3 2 2*simd / none
+VPack 3 1 simd / 3 2 2*simd / none
+VAlign 3 1 simd / 3 2 2*simd / none
+VPermQ 3 1 simd / 3 2 2*simd / none
+VPermD 6 2 2*simd / 6 4 4*simd / none
+VPermB 6 2 2*simd / 6 4 4*simd / none
+VPermT2D 6 2 2*simd / 6 4 4*simd / none
+VBroadcast 3 1 simd / 3 2 2*simd / none
+VBroadcastB 3 1 simd / 3 2 2*simd / none
+VBroadcastGpr 8 2 load+simd / 8 4 2*load+2*simd / none
+VBlendImm 3 1 simd / 3 2 2*simd / none
+VBlendVar 3 1 simd / 3 2 2*simd / none
+VBlendMask 3 1 simd / 3 2 2*simd / none
+VExtend 3 1 simd1 / 3 2 2*simd1 / none
+VTrunc 3 1 simd / 3 2 2*simd / none
+VMoveMask 14 5 4*simd+int / 14 10 8*simd+2*int / none
+VToGpr 5 1 load
+GprToV 5 1 load
+VExtractLane 6 2 load+simd
+VInsertLane 8 2 load+simd
+VPopcnt 11 3 3*simd / 11 6 6*simd / none
+VPopcntB 3 1 simd / 3 2 2*simd / none
+VLzcnt 3 1 simd / 3 2 2*simd / none
+VTernary 3 1 simd / 3 2 2*simd / none
+VDot 8 2 2*simd0 / 8 4 4*simd0 / none
+FAdd 4 1 simd / 4 2 2*simd / none
+FMul 4 1 simd / 4 2 2*simd / none
+Fma 7 1 simd / 7 2 2*simd / none
+FMinMax 6 2 2*simd / 6 4 4*simd / none
+FCmp 3 1 simd / 3 2 2*simd / none
+FComi 3 1 simd1
+FDiv32 11 1 simd0+root~9 / 11 2 2*simd0+2*root~18 / none
+FDiv64 18 1 simd0+root~16 / 18 2 2*simd0+2*root~32 / none
+FDivS32 11 1 simd0+root~9
+FDivS64 18 1 simd0+root~16
+FSqrt32 17 1 simd1+root~15 / 17 2 2*simd1+2*root~30 / none
+FSqrt64 31 1 simd1+root~29 / 31 2 2*simd1+2*root~58 / none
+FSqrtS64 31 1 simd1+root~29
+FRound 4 1 simd / 4 2 2*simd / none
+FConvert 4 1 simd / 4 2 2*simd / none
+FConvertWiden 4 1 simd / 4 2 2*simd / none
+FConvertNarrow 4 1 simd / 4 2 2*simd / none
+IntToFloat 9 2 load+simd
+FloatToInt 9 2 simd+load

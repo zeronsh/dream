@@ -1,0 +1,6 @@
+like neoverse-v1
+name neoverse-v2
+window 320
+scheduler 150 100
+cache 64 2048
+bank int 012345

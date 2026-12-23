@@ -139,7 +139,7 @@ fn compare(what: &str, ran: &Ran, e: &Expectation) -> Result<(), String> {
 fn runs_in_every_mode(path: &Path, command: &[&str], wanted: &[&str]) -> Verdict {
     let e = Expectation::parse(&std::fs::read_to_string(path.with_extension("expect")).unwrap());
     let relative = path.strip_prefix(repository()).unwrap().to_str().unwrap();
-    let tag = relative.replace('/', "-");
+    let tag = command.join("-") + "-" + &relative.replace('/', "-");
     if cfg!(windows) && e.needs_unix {
         return Verdict::Passed;
     }
@@ -247,6 +247,45 @@ fn programs_hold_what_was_proven_and_never_see_what_died() {
     let all = [cases("tests/run", "dream", true), cases("tests/programs", "dream", true), cases("examples", "dream", true)].concat();
     let all: Vec<PathBuf> = all.into_iter().filter(promises).collect();
     summarize("programs with checked facts", &all, |path| runs_in_every_mode(path, &["build"], &["--release --check-facts"]));
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+const BEYOND_THE_EMULATOR: [(&str, &str); 5] = [
+    ("std/objc.dream", "it is linked with the C library, which is not there for ARM"),
+    ("tests/run/atomic_orders.dream", "it lets a load pass an earlier store of another place, whatever the instructions ask"),
+    ("tests/run/children_that_do_not_start.dream", "its children do not share the memory of the parent"),
+    ("std/process.dream", "its children do not share the memory of the parent"),
+    ("tests/std/net_of_systems.dream", "its children do not share the memory of the parent"),
+];
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn programs_and_std_run_on_arm_linux() {
+    if !Path::new("/proc/sys/fs/binfmt_misc/qemu-aarch64").exists() {
+        return println!("skipped: this system runs no programs for ARM (the package qemu-user-binfmt does)");
+    }
+    let is_known = |path: &PathBuf| !BEYOND_THE_EMULATOR.iter().any(|(name, _)| path.ends_with(name));
+    let programs = ["tests/run", "tests/programs", "examples"].into_iter().flat_map(|d| cases(d, "dream", true)).filter(is_known);
+    let modules = ["std", "tests/std"].into_iter().flat_map(|d| cases(d, "dream", false)).filter(is_known);
+    let all: Vec<PathBuf> = modules.chain(programs).collect();
+    summarize("programs for ARM Linux", &all, |path| {
+        if path.with_extension("expect").exists() {
+            return runs_in_every_mode(path, &["build", "--target=aarch64-linux"], &["--debug", "--release"]);
+        }
+        let relative = path.strip_prefix(repository()).unwrap().to_str().unwrap();
+        let output = scratch().join(format!("{}-arm-tests", relative.replace('/', "-")));
+        let _ = std::fs::remove_file(&output);
+        let built = compiler(&["test", "--no-run", "--target=aarch64-linux", "--release", relative, "-o", output.to_str().unwrap()]);
+        if built.exit != 0 {
+            return Verdict::Failed(format!("{relative}: exit status {}\n{}", built.exit, built.stderr));
+        }
+        if !output.exists() {
+            return Verdict::Passed;
+        }
+        let ran = execute(&output, &[], "");
+        let _ = std::fs::remove_file(&output);
+        if ran.exit == 0 { Verdict::Passed } else { Verdict::Failed(format!("{relative}: exit status {}\n{}{}", ran.exit, ran.stdout, ran.stderr)) }
+    });
 }
 
 fn belongs_to_a_program(path: &Path) -> bool {

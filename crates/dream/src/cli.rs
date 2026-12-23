@@ -216,7 +216,8 @@ const MORE_OPTIONS: &str = "more options:
   --target=NAME     the machine to write programs for: x86_64-linux, x86_64-windows, aarch64-macos, aarch64-linux, wasm32-web or wasm32-wasi (default: this one)
   --cpu=NAME        with `-O`: tune for one CPU and use all its instructions; `native` is this one
                     (x86-64-v3 (default), znver3, znver4, znver5, skylake, cascadelake, alderlake, sapphirerapids;
-                    on ARM armv8-a (default on Linux), apple-m1 (default on macOS))
+                    on ARM armv8-a (default on Linux), cortex-a72, cortex-a76, neoverse-n1, neoverse-v1, neoverse-v2,
+                    apple-m1 (default on macOS))
   --library-path=DIR   also look for the shared libraries of `foreign` blocks in DIR
   --rpath=DIR       where the program looks for its shared libraries first when it starts: from `/` or from `$ORIGIN` (`@loader_path` on macOS)
   -j N              use at most N threads

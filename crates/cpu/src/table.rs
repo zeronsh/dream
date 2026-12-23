@@ -6,6 +6,26 @@ struct Bank<'a> {
     first: u32,
 }
 
+fn key(line: &str) -> &str {
+    let words = if line.starts_with("bank ") { 2 } else { 1 };
+    line.match_indices(' ').nth(words - 1).map_or(line, |(at, _)| &line[..at])
+}
+
+pub fn whole(text: &str, named: impl Copy + Fn(&str) -> &'static str) -> String {
+    let Some((other, own)) = text.strip_prefix("like ").and_then(|t| t.split_once('\n')) else { return text.into() };
+    let mut lines: Vec<String> = whole(named(other), named).lines().map(str::to_owned).collect();
+    for line in own.lines() {
+        match lines.iter_mut().find(|l| key(l) == key(line)) {
+            Some(l) => *l = line.into(),
+            None => {
+                let banks_end = lines.iter().rposition(|l| l.starts_with("bank ")).map_or(0, |at| at + 1);
+                lines.insert(if line.starts_with("bank ") { banks_end } else { lines.len() }, line.into());
+            }
+        }
+    }
+    lines.join("\n")
+}
+
 pub fn parse(text: &str) -> Result<Cpu, String> {
     let mut cpu = Cpu { costs: vec![[None; 3]; Kind::ALL.len()], ..Cpu::default() };
     let mut banks: Vec<Bank> = vec![];
