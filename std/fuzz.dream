@@ -27,6 +27,7 @@ const NONE: usize = usize.MAX
 const ANY_CHILD: usize = usize.MAX
 const INTERRUPTED: isize = -4
 const SIGNAL_OF_ALARM: i32 = 14
+const SIGNAL_OF_WORK: i32 = 27
 const ALREADY: usize = 0
 
 const MOST_WORKERS: usize = 64
@@ -34,6 +35,7 @@ const TAPE_WORDS: usize = 131072
 const MOST_ENTRIES: usize = 262144
 const LOG_BYTES: usize = 1 << 30
 const LONGEST_CASE: usize = 5
+const LONGEST_WAIT: usize = 20
 const FOUND: i32 = 3
 const AGAIN: i32 = 9
 const DONE: i32 = 8
@@ -498,7 +500,7 @@ impl Worker {
             exit(DONE)
         }
         if t - self.rung > 500_000_000 {
-            sys.alarm(LONGEST_CASE)
+            sys.limit_work(LONGEST_CASE, LONGEST_WAIT)
             self.rung = t
         }
     }
@@ -1324,7 +1326,7 @@ fn hunt(shared: Shared, me: usize, enter: Entered, seed: u64, until: u64) -> nev
     w.looked = start
     w.read_words()
     let board = shared.board()
-    sys.alarm(LONGEST_CASE)
+    sys.limit_work(LONGEST_CASE, LONGEST_WAIT)
     let loaded = board.peek().loaded
     loop {
         let i = atomic_add(addr_of(board.place().next), 1usize)
@@ -1381,12 +1383,12 @@ fn hunt(shared: Shared, me: usize, enter: Entered, seed: u64, until: u64) -> nev
 fn try_some(shared: Shared, enter: Entered, seed: u64) {
     var w = new_worker(shared, 0, enter, seed)
     let board = shared.board()
-    sys.alarm(LONGEST_CASE)
+    sys.limit_work(LONGEST_CASE, LONGEST_WAIT)
     for i in 0..board.peek().loaded {
         let e = shared.known(i)
         w.set(e.at, e.len, false)
         w.play()
-        sys.alarm(LONGEST_CASE)
+        sys.limit_work(LONGEST_CASE, LONGEST_WAIT)
     }
     let start = now()
     var good = 0usize
@@ -1396,7 +1398,7 @@ fn try_some(shared: Shared, enter: Entered, seed: u64) {
         if counts(shared) { good += 1 }
         w.note_done()
         if good >= QUICK_CASES || now() - start > QUICK_NANOS { break }
-        sys.alarm(LONGEST_CASE)
+        sys.limit_work(LONGEST_CASE, LONGEST_WAIT)
     }
     addr_of(board.place().left_out[0]).store(good)
 }
@@ -1486,7 +1488,7 @@ fn work(shared: Shared, who: usize, enter: Entered) -> never {
     if job.kind == PLAYS {
         var w = new_worker(shared, who, enter, 0)
         w.set(shared.words(who), job.len, false)
-        sys.alarm(LONGEST_CASE)
+        sys.limit_work(LONGEST_CASE, LONGEST_WAIT)
         w.play()
     }
     exit(DONE)
@@ -1495,6 +1497,10 @@ fn work(shared: Shared, who: usize, enter: Entered) -> never {
 fn started(child: isize) -> isize {
     if child < 0 { panic("no process can be started for the cases of a test") }
     child
+}
+
+fn took_too_long(code: i32) -> bool {
+    code & 127 == SIGNAL_OF_ALARM || code & 127 == SIGNAL_OF_WORK
 }
 
 fn wait_for(child: isize) -> i32 {
@@ -1848,7 +1854,7 @@ fn distill(shared: Shared, enter: Entered) -> never {
     for i in order {
         let e = shared.entry(i)
         if e.peek().ready == 0 { continue }
-        sys.alarm(LONGEST_CASE)
+        sys.limit_work(LONGEST_CASE, LONGEST_WAIT)
         w.set(shared.known(i).at, e.peek().len, false)
         w.clear()
         w.play()
@@ -1900,7 +1906,7 @@ fn report(
     let log = if log < 0 { NONE } else { log as usize }
     let wanted = attempt(shared, enter, all, log)
     if wanted.code == 0 {
-        let how = if code & 127 == SIGNAL_OF_ALARM {
+        let how = if took_too_long(code) {
             "it took longer than {LONGEST_CASE} seconds".to_string()
         } else if code == ENDED_BY_ITSELF {
             "it ended the program".to_string()
@@ -1936,7 +1942,7 @@ fn report(
     show_cases(shared, false)
     let text = text_of(log, last.from)
     write_err(text)
-    if last.code & 127 == SIGNAL_OF_ALARM {
+    if took_too_long(last.code) {
         write_err("  it takes longer than {LONGEST_CASE} seconds\n")
     } else if last.code == ENDED_BY_ITSELF {
         write_err("  it ends the program, with status 0\n")
@@ -2098,7 +2104,7 @@ fn run_cases(module: str, name: str, cases: usize, entered: Entered, shared: Sha
             children[w] = begin(w, turn)
             continue
         }
-        if code & 127 == SIGNAL_OF_ALARM && board.peek().stop == 0 {
+        if took_too_long(code) && board.peek().stop == 0 {
             let slot = shared.slot(w).peek()
             let words = shared.first_words(w, max(slot.used, slot.at))
             if attempt(shared, entered, words, NONE).code == 0 {

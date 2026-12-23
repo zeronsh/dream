@@ -607,6 +607,14 @@ pub fn alarm(seconds: usize) {
     linux(38, 0, slice_ptr(limit).address(), 0, 0, 0, 0)
 }
 
+pub fn limit_work(seconds: usize, asleep: usize) {
+    const OF_THE_PROCESSOR: usize = 2
+    if on_wasm() || on_windows() || on_macos() { return alarm(seconds) }
+    let limit = [0usize, 0, seconds, 0]
+    linux(38, OF_THE_PROCESSOR, slice_ptr(limit).address(), 0, 0, 0, 0)
+    alarm(asleep)
+}
+
 pub fn processors() -> usize {
     if on_wasm() { return 1 }
     if on_windows() { return windows.processors() }
