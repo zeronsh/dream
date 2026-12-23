@@ -27,7 +27,7 @@ mod counting {
         rest: [u64; 10],
     }
 
-    pub fn counter() -> Option<File> {
+    pub fn open() -> Option<File> {
         let flags = DISABLED | INHERIT | EXCLUDE_KERNEL | EXCLUDE_HYPERVISOR | ENABLE_ON_EXEC;
         let event = Event { kind: 0, size: size_of::<Event>() as u32, config: INSTRUCTIONS, period: 0, sample: 0, read: 0, flags, rest: [0; 10] };
         let file = unsafe { syscall(PERF_EVENT_OPEN, &event, 0i64, -1i64, -1i64, CLOSE_ON_EXEC) };
@@ -35,9 +35,21 @@ mod counting {
     }
 }
 #[cfg(target_os = "linux")]
-pub use counting::counter;
+use counting::open;
 
 #[cfg(not(target_os = "linux"))]
-pub fn counter() -> Option<std::fs::File> {
+fn open() -> Option<std::fs::File> {
     None
+}
+
+pub fn counter() -> Option<std::fs::File> {
+    static TELL: std::sync::Once = std::sync::Once::new();
+    let file = open();
+    if file.is_none() {
+        TELL.call_once(|| {
+            let line = format!("\nNOT MEASURED: {} passes without a check of its instructions, this machine does not count them\n", env!("CARGO_CRATE_NAME"));
+            _ = std::io::Write::write_all(&mut std::io::stderr(), line.as_bytes());
+        });
+    }
+    file
 }

@@ -4,6 +4,7 @@ use dream_base::par::par_for;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 const ADDRESS_SPACE: i32 = 9;
 const ROOM: u64 = 64 << 20;
@@ -13,10 +14,11 @@ unsafe extern "C" {
 }
 
 fn built(name: &str, mode: &str) -> PathBuf {
+    static BUILT: AtomicUsize = AtomicUsize::new(0);
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("memory");
     std::fs::create_dir_all(&folder).unwrap();
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data").join(format!("{name}.dream"));
-    let program = folder.join(format!("{name}{mode}"));
+    let program = folder.join(format!("{name}{mode}-{}", BUILT.fetch_add(1, Ordering::Relaxed)));
     let built = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", mode, "--no-cache"]).arg(&source).arg("-o").arg(&program).output().unwrap();
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     program
