@@ -3,12 +3,15 @@ use super::*;
 impl Gen<'_> {
     pub(super) fn rare(&mut self, depth: usize) -> bool {
         let nest = depth < 4 && self.f.blocks.len() < 120;
-        match self.r.below(12) {
+        match self.r.below(17) {
             0..=2 if nest => return self.exhaustive_switch(depth),
             3..=5 if self.c.vectors && self.c.masks => self.merged(),
             6 if self.c.vectors => self.constant_flags(),
             7 | 8 if self.c.memory && self.mult <= 4 => self.nearly_equal(),
             9 if self.c.vectors && self.c.masks => self.flags_across_a_join(),
+            10 | 11 if self.c.vectors => self.widened_lanes(),
+            12 | 13 if self.c.vectors => self.placed_lane(),
+            14 | 15 if self.c.memory => return self.changed_after_the_test(depth, nest),
             _ => self.awkward_factor(),
         }
         true
@@ -144,6 +147,144 @@ impl Gen<'_> {
         }
         if self.r.chance(40) {
             self.vals.push((ty, pass));
+        }
+    }
+
+    fn widened(&mut self, half: Type, ty: Type) -> Value {
+        let x = if half.bytes() * 2 <= self.widest() && self.r.chance(35) {
+            let whole = half.scalar().vec(half.lanes() * 2);
+            let v = self.operand(whole);
+            let n = half.lanes() as u8;
+            let first = self.r.pick(&[n, n, 0]);
+            let m = self.f.consts.push((first..first + n).collect::<Vec<u8>>().into());
+            self.raw(Inst::Shuffle(v, v, m))
+        } else {
+            self.operand(half)
+        };
+        let op = self.r.pick(&[CastOp::Zext, CastOp::Sext]);
+        self.raw(Inst::Cast(op, ty, x))
+    }
+    fn widened_lanes(&mut self) {
+        let ty = self.some_vector();
+        let s = ty.scalar();
+        if s.is_float() || s.scalar_bytes() < 2 || ty.bytes() < 16 && !self.c.tiny_vectors || ty.bytes() == 16 && !self.c.small_vectors {
+            return;
+        }
+        let bits = s.scalar_bits();
+        let half = Type::int_of_bytes(s.scalar_bytes() / 2).vec(ty.lanes());
+        let w = self.widened(half, ty);
+        let v = match self.r.below(4) {
+            0 | 1 => {
+                let k = self.r.below(bits as usize) as u64;
+                let k = self.lanes_const(ty, |_| k);
+                let op = self.r.pick(&[BinOp::Shl, BinOp::Shl, BinOp::LShr, BinOp::AShr, BinOp::Rotl, BinOp::Rotr]);
+                self.raw(Inst::Bin(op, w, k))
+            }
+            2 => {
+                let q = match self.r.below(3) {
+                    0 => self.widened(half, ty),
+                    1 => {
+                        let edge = 1u64 << (bits / 2 - self.r.below(2) as u32);
+                        let k = self.r.pick(&[edge - 1, edge, edge + 1, 3, 1, 0, edge.wrapping_neg(), !edge, u64::MAX]);
+                        self.lanes_const(ty, |_| k)
+                    }
+                    _ => self.operand(ty),
+                };
+                let (a, b) = if self.r.chance(50) { (w, q) } else { (q, w) };
+                let v = self.raw(Inst::Bin(BinOp::Mul, a, b));
+                if self.r.chance(40) {
+                    v
+                } else {
+                    let (base, op) = (self.operand(ty), self.r.pick(&[BinOp::Add, BinOp::Sub]));
+                    let (a, b) = if self.r.chance(70) { (base, v) } else { (v, base) };
+                    self.raw(Inst::Bin(op, a, b))
+                }
+            }
+            _ => {
+                let q = if self.r.chance(40) { self.widened(half, ty) } else { self.operand(ty) };
+                let op = self.r.pick(&[BinOp::Add, BinOp::Sub, BinOp::Sub, BinOp::SMin, BinOp::UMax]);
+                let (a, b) = if self.r.chance(50) { (w, q) } else { (q, w) };
+                self.raw(Inst::Bin(op, a, b))
+            }
+        };
+        self.vals.push((ty, v));
+        if self.r.chance(15) {
+            self.vals.push((ty, w));
+        }
+    }
+    fn changed_after_the_test(&mut self, depth: usize, nest: bool) -> bool {
+        let ty = self.r.pick(&[Type::I32, Type::I64]);
+        let size = self.r.pick(&[8u32, 16, 16, 24, 32, 48]);
+        let slots = [0; 2].map(|_| self.b().slot(size, 16));
+        let [a, b] = slots.map(|s| self.raw(Inst::SlotAddr(s, 0)));
+        for at in (0..size as i32).step_by(8) {
+            let v = self.operand(Type::I64);
+            self.eff(Inst::Store(v, a, at, Mem::align(8)));
+            self.eff(Inst::Store(v, b, at, Mem::align(8)));
+        }
+        let old = self.raw(Inst::Load(ty, a, 0, Mem::align(8)));
+        let c = if self.r.chance(50) {
+            let e = if self.r.chance(70) { old } else { self.operand(ty) };
+            let n = self.operand(ty);
+            let order = self.r.pick(Order::ALL);
+            self.b().ins2(Inst::CmpXchg(a, e, n, order)).1
+        } else {
+            let n = self.r.pick(&[size, size, 8, size - 1, 5]);
+            let n = self.iconst(Type::I64, n as i64);
+            self.raw(Inst::MemEq(a, b, n))
+        };
+        for _ in 0..self.r.range(1, 2) {
+            if self.r.chance(70) {
+                let v = self.operand(ty);
+                let to = self.r.pick(&[a, a, b]);
+                self.eff(Inst::Store(v, to, 0, Mem::align(8)));
+            } else {
+                let v = self.raw(Inst::Load(ty, a, 0, Mem::align(8)));
+                self.keep(v);
+            }
+        }
+        if !nest || self.r.chance(40) {
+            let (x, y) = (self.operand(Type::I64), self.operand(Type::I64));
+            self.ins(Inst::Select(c, x, y));
+            return true;
+        }
+        let (t, e) = (self.f.add_block(), self.f.add_block());
+        let (then, els) = (self.target(t, &[]), self.target(e, &[]));
+        self.b().term(Term::Br { cond: c, then, els, hint: Hint::None });
+        self.arms(&[t, e], depth, |_, _| true)
+    }
+
+    fn placed_lane(&mut self) {
+        let ty = self.some_vector();
+        let s = ty.scalar();
+        let one = |g: &mut Self| {
+            let wide = g.r.pick(&[Type::I32, Type::I64, Type::I64]);
+            if s.is_gpr() && wide.scalar_bits() > s.scalar_bits() && g.r.chance(70) {
+                let x = g.operand(wide);
+                g.raw(Inst::Cast(CastOp::Trunc, s, x))
+            } else {
+                g.operand(s)
+            }
+        };
+        let mut v = match self.r.below(5) {
+            0 | 1 => self.lanes_const(ty, |_| 0),
+            2 | 3 => {
+                let x = one(self);
+                self.raw(Inst::Splat(ty, x))
+            }
+            _ => self.operand(ty),
+        };
+        for _ in 0..self.r.range(1, 2) {
+            let x = one(self);
+            let lane = if self.r.chance(45) { 0 } else { self.r.below(ty.lanes() as usize) as u8 };
+            v = self.raw(Inst::Insert(v, x, lane));
+        }
+        self.vals.push((ty, v));
+        let x = self.r.below(ty.lanes() as usize) as u8;
+        let x = self.ins(Inst::Extract(v, x));
+        if s.is_gpr() && s.scalar_bits() < 64 {
+            let op = self.r.pick(&[CastOp::Zext, CastOp::Sext]);
+            self.ins(Inst::Cast(op, Type::I64, x));
         }
     }
 
