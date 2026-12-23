@@ -1101,13 +1101,13 @@ fn if_convert(body: &mut Body, last: bool) -> Change {
     Change::cfg(changed)
 }
 
-const MOST_ARMS_AT_ONCE: usize = 3;
+const MOST_ARMS_AT_ONCE: usize = 4;
 const MOST_FOR_ALL_ARMS: u32 = 6;
 
 fn from_memory(f: &Function, v: Value) -> bool {
     match f.def_inst(v) {
         Some(Inst::Load(..)) => true,
-        Some(Inst::Cast(CastOp::Zext | CastOp::Sext | CastOp::Trunc, _, x)) => from_memory(f, x),
+        Some(Inst::Cast(CastOp::Zext | CastOp::Sext | CastOp::Trunc | CastOp::PtrToInt, _, x)) => from_memory(f, x),
         _ => false,
     }
 }
