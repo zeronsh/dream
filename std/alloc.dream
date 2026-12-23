@@ -1227,7 +1227,7 @@ test "memory asked for as zeros is zero, new or used before" {
 }
 
 test "an arena uses a longer chunk that another left behind" {
-    give_up_chunks()
+    empty_cache()
     let left = leaves_a_long_chunk()
     provide Alloc = Arena(1.kib)
     var found = false
@@ -1295,7 +1295,7 @@ test "an arena takes back every pair of blocks of any size and alignment" {
 }
 
 test "small blocks stay inside their chunk" {
-    give_up_chunks()
+    empty_cache()
     for left in 0..12usize {
         for size in 1..=17usize {
             provide Alloc = Arena(1.kib)
@@ -1325,7 +1325,7 @@ test "an arena takes back what died under a younger hole" {
 }
 
 test "a long block does not start behind the end of its chunk" {
-    give_up_chunks()
+    empty_cache()
     for left in 1..=16usize {
         provide Alloc = Arena(1.kib)
         let first = Alloc.alloc(8, 8)
