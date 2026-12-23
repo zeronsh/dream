@@ -398,6 +398,7 @@ impl X11 {
         self.base | self.next - 1
     }
 
+    @noinline
     fn send(mut self, op: u32, data: u32, words: [u32])
         needs Alloc
     {
@@ -406,6 +407,7 @@ impl X11 {
         self.wire.out.extend(words.as_bytes())
     }
 
+    @noinline
     fn send_bytes(mut self, op: u32, data: u32, words: [u32], bytes: [u8])
         needs Alloc
     {
@@ -423,6 +425,7 @@ impl X11 {
         self.expects.push((self.sequence & 0xffff, what))
     }
 
+    @noinline
     fn ask(mut self, op: u32, data: u32, words: [u32], what: What)
         needs Alloc
     {
@@ -430,12 +433,14 @@ impl X11 {
         self.expect_reply(what)
     }
 
+    @noinline
     fn to(mut self, extension: usize, minor: u32, words: [u32])
         needs Alloc
     {
         self.send(self.extensions[extension].major, minor, words)
     }
 
+    @noinline
     fn change_property(mut self, window: u32, property: u32, kind: u32, each: u32, bytes: [u8])
         needs Alloc
     {
@@ -1425,7 +1430,8 @@ impl X11 {
     {
         let text = title.bytes()[..min(title.len, 4000)]
         self.change_property(window, self.atoms[NAME], self.atoms[UTF8], 8, text)
-        self.change_property(window, TITLE, self.atoms[UTF8], 8, text)
+        let kind = if text.iter().all(|b| b < 128) { STRING } else { self.atoms[UTF8] }
+        self.change_property(window, TITLE, kind, 8, text)
     }
 
     pub fn set_title(mut self, number: u32, title: str)

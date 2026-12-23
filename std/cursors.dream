@@ -92,6 +92,7 @@ fn whole(place: str) -> Vec<u8>?
     Some(move bytes)
 }
 
+@cold
 fn look(roots: [String], theme: str, cursor: Cursor, size: u32, depth: u32) -> Picture?
     needs Alloc
 {

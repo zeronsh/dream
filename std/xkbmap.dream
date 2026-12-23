@@ -31,6 +31,7 @@ fn put_mask(mut out: String, mask: u32)
     }
 }
 
+@cold
 pub fn text_of_map(b: [u8]) -> String
     needs Alloc
 {

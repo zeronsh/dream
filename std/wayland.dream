@@ -299,6 +299,7 @@ impl Wayland {
         if (id as usize) < self.kinds.len { self.kinds[id as usize] = Dead }
     }
 
+    @noinline
     fn send(mut self, id: u32, op: u32, args: [u32])
         needs Alloc
     {
@@ -306,6 +307,7 @@ impl Wayland {
         self.wire.out.extend(args.as_bytes())
     }
 
+    @noinline
     fn send_text(mut self, id: u32, op: u32, before: [u32], text: str, after: [u32] = [])
         needs Alloc
     {

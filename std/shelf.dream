@@ -130,6 +130,7 @@ impl Shelf {
         }
     }
 
+    @cold
     fn read_folder(mut self, path: str, deep: u32)
         needs Alloc
     {
@@ -325,6 +326,7 @@ impl Shelf {
         (move out, x)
     }
 
+    @cold
     pub fn draw(self, cut: u32, id: u16, scale: f64, shift: f64) -> Shape
         needs Alloc
     {
