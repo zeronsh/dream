@@ -1,0 +1,13 @@
+warning[W0250]: this arm can never match: the arms before it handle every such value
+  --> tests/fail/only_written_arms_can_be_dead.dream:13:9
+   |
+13 |         _ => 0,
+   |         ^
+
+warning[W0250]: this arm can never match: the arms before it handle every such value
+  --> tests/fail/only_written_arms_can_be_dead.dream:14:9
+   |
+14 |         Usual(_) => 1,
+   |         ^^^^^^^^
+
+2 warnings

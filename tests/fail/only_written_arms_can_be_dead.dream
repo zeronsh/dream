@@ -1,0 +1,22 @@
+@derive(Eq, Ord)
+enum Never {}
+
+@derive(Eq, Ord)
+enum Rare {
+    Usual(u32),
+    Impossible(Never),
+}
+
+fn code(r: Rare) -> u32 {
+    match r {
+        Usual(n) => n,
+        _ => 0,
+        Usual(_) => 1,
+    }
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{code(Usual(1))}")
+}

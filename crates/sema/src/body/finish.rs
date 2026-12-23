@@ -488,7 +488,7 @@ impl<'a> Fcx<'a> {
                         }
                         Gap::TooComplex => out.push(Diag::error("E0251", c.span, "these patterns are too complex to check; add a final `_` arm")),
                     }
-                    for i in dead {
+                    for i in dead.into_iter().filter(|i| !self.body.pats[arms[*i].pat].span.is_made()) {
                         out.push(Diag::warning("W0250", self.body.pats[arms[i].pat].span, "this arm can never match: the arms before it handle every such value"));
                     }
                 }
