@@ -1,7 +1,7 @@
 use std.address.Address
 use std.fakenet.FakeNet
-use std.hpack.{Keep, Table, write_field}
-use std.http.{HttpError, Reply, Request, Settings, serve}
+use http.hpack.{Keep, Table, write_field}
+use http.{HttpError, Reply, Request, Settings, serve}
 use std.net.Net
 use std.os.{FakeClock, IoError}
 use std.task.{Cancelled, Task, TaskIo}

@@ -92,10 +92,12 @@ pub fn mut_slice_from_raw<T>(p: ptr<T>, len: usize) -> mut [T]
 @raw
 pub fn slice_ptr<T>(s: [T]) -> ptr<T>
 
+@raw
 @intrinsic("str_from_bytes")
 pub fn str_from_bytes(bytes: [u8]) -> str
     requires is_text(bytes)
 
+@raw
 @intrinsic("str_bytes")
 pub fn str_bytes(s: str) -> [u8]
 

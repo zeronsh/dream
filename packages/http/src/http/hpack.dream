@@ -1,5 +1,7 @@
+@trusted
+
 use std.checksum.from_hex
-use std.httpwire.Field
+use http.httpwire.Field
 
 const OVERHEAD: usize = 32
 pub const TABLE_BYTES: usize = 4096

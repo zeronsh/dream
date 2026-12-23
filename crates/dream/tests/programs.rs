@@ -153,7 +153,7 @@ fn programs_and_std_run_on(machine: &Emulated) {
     }
     let is_known = |path: &PathBuf| !BEYOND_THE_EMULATOR.iter().any(|(name, _)| path.ends_with(name));
     let programs = ["tests/run", "tests/programs", "examples"].into_iter().flat_map(|d| cases(d, "dream", true)).filter(is_known);
-    let modules = ["std", "tests/std"].into_iter().flat_map(|d| cases(d, "dream", false)).filter(is_known);
+    let modules = ["std", "tests/std", "packages", "tests/packages"].into_iter().flat_map(|d| cases(d, "dream", false)).filter(is_known);
     let jobs: Vec<PathBuf> = modules.chain(programs).collect();
     summarize(&format!("programs for{name}"), &jobs, |path| {
         let relative = path.strip_prefix(repository()).unwrap().to_str().unwrap();
@@ -274,7 +274,7 @@ fn tests_pass(path: &Path) -> Verdict {
 fn std_modules() {
     let ledger = repository().join("std/dream.assume");
     let recorded = std::fs::read_to_string(&ledger).unwrap();
-    let modules = [cases("std", "dream", false), cases("tests/std", "dream", false)].concat();
+    let modules = ["std", "tests/std", "packages", "tests/packages"].map(|d| cases(d, "dream", false)).concat();
     summarize("modules of std", &modules, tests_pass);
     assert_eq!(recorded, std::fs::read_to_string(&ledger).unwrap(), "running the tests of std changed its ledger");
 }

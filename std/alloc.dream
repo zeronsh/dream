@@ -33,12 +33,12 @@ pub service Alloc {
     fn free(p: ptr<u8>, size: usize, align: usize)
         requires owned(p, size)
         requires inside(p, size)
-    @internal
+    @raw
     fn alloc_zeroed(size: usize, align: usize) -> ptr<u8>
         requires power_of_two(align)
         ensures owned(result, size)
         ensures inside(result, size) && aligned_to(result.address(), align)
-    @internal
+    @raw
     fn forget(from: usize, to: usize) -> usize { from }
 }
 
@@ -797,13 +797,13 @@ pub fn empty_cache() {
     thread_ptr().add(CACHE_WORD).store(0)
 }
 
-@internal
+@raw
 pub fn take_bytes(size: usize) -> usize {
     let (chunk, _) = take_chunk(chunk_size_for(size), size, false)
     chunk
 }
 
-@internal
+@raw
 pub fn give_bytes(at: usize, size: usize) {
     give_chunk(at, chunk_size_for(size))
 }
@@ -1213,6 +1213,31 @@ impl Alloc for Fixed {
         ptr_set(p, 0, size)
         p
     }
+}
+
+@raw
+@sealed
+pub struct InHeap { heap: usize }
+
+@raw
+pub fn in_heap(heap: usize) -> InHeap { InHeap { heap } }
+
+fn heap_at(at: usize) -> ptr<Heap> { int_to_ptr<Heap>(at) }
+
+impl Alloc for InHeap {
+    fn alloc(self, size: usize, align: usize) -> ptr<u8> {
+        heap_at(self.heap).place().alloc(size, align)
+    }
+    fn grow(self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
+        heap_at(self.heap).place().grow(p, old, new, align)
+    }
+    fn free(self, p: ptr<u8>, size: usize, align: usize) {
+        heap_at(self.heap).place().free(p, size, align)
+    }
+    fn alloc_zeroed(self, size: usize, align: usize) -> ptr<u8> {
+        heap_at(self.heap).place().alloc_zeroed(size, align)
+    }
+    fn forget(self, from: usize, to: usize) -> usize { heap_at(self.heap).place().forget(from, to) }
 }
 
 test "arena grows in place and across chunks" {

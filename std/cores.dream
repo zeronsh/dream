@@ -1768,7 +1768,7 @@ fn send_away(request: Request) -> isize {
     at.peek().slip.result
 }
 
-@internal
+@raw
 pub fn rest() {
     let resting = addr_of(floor().place().resting)
     atomic_add(resting, 1isize)
@@ -1921,19 +1921,19 @@ pub fn cancel(at: usize, depth: u32)
     unpark(at)
 }
 
-@internal
+@raw
 pub fn leave_scope(depth: u32) -> bool {
     let f = addr_of(here().place().fiber)
     addr_of(f.place().depth).store(depth - 1)
     atomic_cas(addr_of(f.place().cut), depth, NOT_CUT).1
 }
 
-@internal
+@raw
 pub fn hold_cancelling() -> u32 {
     atomic_xchg(addr_of(addr_of(here().place().fiber).place().cut), NOT_CUT)
 }
 
-@internal
+@raw
 pub fn resume_cancelling(before: u32) { cut(this_task(), before) }
 
 @noinline

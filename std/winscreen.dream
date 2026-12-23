@@ -8,7 +8,7 @@ use std.intrinsics.{
 use std.crew.{Slip, drop_in}
 use std.oledrop
 use std.pane.{Pane, Shortcut, hint_of, shortcuts_in, way_out_of}
-use std.roster.in_heap
+use std.alloc.in_heap
 use std.rt.{map_memory, panic}
 use std.screen.{
     Area, Board, Button, Choice, Clip, Cursor, Edit, Event, Held, Key, Menu, Phase, Pick, Place,

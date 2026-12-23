@@ -1,10 +1,10 @@
 use std.address.Address
 use std.fakenet.{FakeNet, Step, Weather}
-use std.http.{
+use http.{
     Call, ClientSettings, Connection, HttpError, Reply, Request, Settings, Url, decode_text,
     encode_text, fetch, serve
 }
-use std.httpwire.Limits
+use http.httpwire.Limits
 use std.net.{Net, OsNet, Socket}
 use std.os.{FakeClock, File, IoError, OsFs}
 use std.rand.Random

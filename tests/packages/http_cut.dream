@@ -1,7 +1,7 @@
 use std.address.Address
 use std.fakenet.{FakeNet, Weather}
-use std.http.{HttpError, Reply, Request, Settings, serve}
-use std.httpwire.Limits
+use http.{HttpError, Reply, Request, Settings, serve}
+use http.httpwire.Limits
 use std.net.Net
 use std.os.{FakeClock, IoError}
 use std.rand.Random

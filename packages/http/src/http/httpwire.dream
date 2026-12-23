@@ -1,3 +1,5 @@
+@trusted
+
 use std.intrinsics.str_from_bytes
 use std.simd.scan
 use std.str.{find_byte, is_utf8}

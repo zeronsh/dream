@@ -9,7 +9,7 @@ use std.intrinsics.{
 }
 use std.mem.Plain
 use std.memory.agreed
-use std.roster.in_heap
+use std.alloc.in_heap
 use std.rt.{map_memory, panic}
 use std.screen.{Screen, Window}
 use std.sync.Confined

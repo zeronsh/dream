@@ -744,7 +744,7 @@ pub service Fs {
         var at = 0usize
         while at < bytes.len { at += Fs.write(file, bytes[at..])? }
     }
-    @internal
+    @raw
     fn only_fills() -> bool { false }
     @internal
     fn on_disk() -> bool { false }
@@ -2495,7 +2495,7 @@ pub service In {
         fails IoError
         ensures result <= into.len
 
-    @internal
+    @raw
     fn only_fills() -> bool { false }
     fn read_more(mut into: Vec<u8>, room: usize = 65536) -> usize
         needs Alloc

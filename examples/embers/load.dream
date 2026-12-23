@@ -2,11 +2,11 @@ use brain.Brain
 use guest.Guest
 use rules.{DASH, FIELD, FIRE, Step, TICKS, UNIT, direction, length}
 use std.alloc.{Arena, Heap}
-use std.http.HttpError
+use http.HttpError
 use std.os.IoError
 use std.task.{Cancelled, Channel}
 use std.time.{Duration, nanos, seconds}
-use std.websocket.{SocketSettings, connect}
+use http.websocket.{SocketSettings, connect}
 use wire.{IS_ALIVE, Look, Spot}
 
 const TICK: Duration = nanos(1_000_000_000 / TICKS as i64)

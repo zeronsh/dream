@@ -466,8 +466,8 @@ fn rejects_hidden_members_however_they_are_named() {
         ("use case0.Open\nfn f() -> i64 { Open.hush }", &[("E0103", 2, "private to module")]),
         ("use case0.Open\nfn f(o: Open) -> i64 { o.quiet }", &[("E0103", 2, "private to module")]),
         ("use case0.Open\nfn on(o: Open, g: fn(Open) -> i64) -> i64 { g(o) }\nfn f(o: Open) -> i64 { on(o, Open.quiet) }", &[("E0103", 3, "private to module")]),
-        ("fn f(mut v: Vec<str>) -> usize { v.spare_slice.len }", &[("E0103", 1, "internal to std")]),
-        ("fn on(mut v: Vec<str>, g: fn(mut Vec<str>, usize)) { g(mut v, 3) }\nfn f(mut v: Vec<str>) { on(mut v, Vec.set_len) }", &[("E0103", 2, "internal to std")]),
+        ("fn f(mut v: Vec<str>) -> usize { v.spare_slice.len }", &[("E0103", 1, "works on raw memory")]),
+        ("fn on(mut v: Vec<str>, g: fn(mut Vec<str>, usize)) { g(mut v, 3) }\nfn f(mut v: Vec<str>) { on(mut v, Vec.set_len) }", &[("E0103", 2, "works on raw memory")]),
     ]);
 }
 

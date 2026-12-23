@@ -580,18 +580,9 @@ pub struct InDen {
 }
 
 @internal
-@sealed
-pub struct InHeap { heap: usize }
-
-@internal
 pub fn in_den(den: usize, rooms: usize) -> InDen { InDen { den, rooms } }
 
-@internal
-pub fn in_heap(heap: usize) -> InHeap { InHeap { heap } }
-
 fn den_at(at: usize) -> ptr<Den> { int_to_ptr<Den>(at) }
-
-fn heap_at(at: usize) -> ptr<Heap> { int_to_ptr<Heap>(at) }
 
 @noinline
 fn new_chunk(d: ptr<Den>, rooms: usize, size: usize, align: usize) {
@@ -641,22 +632,6 @@ impl Alloc for InDen {
         ptr_set(p, 0, size)
         p
     }
-}
-
-impl Alloc for InHeap {
-    fn alloc(self, size: usize, align: usize) -> ptr<u8> {
-        heap_at(self.heap).place().alloc(size, align)
-    }
-    fn grow(self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
-        heap_at(self.heap).place().grow(p, old, new, align)
-    }
-    fn free(self, p: ptr<u8>, size: usize, align: usize) {
-        heap_at(self.heap).place().free(p, size, align)
-    }
-    fn alloc_zeroed(self, size: usize, align: usize) -> ptr<u8> {
-        heap_at(self.heap).place().alloc_zeroed(size, align)
-    }
-    fn forget(self, from: usize, to: usize) -> usize { heap_at(self.heap).place().forget(from, to) }
 }
 
 @internal

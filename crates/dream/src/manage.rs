@@ -220,11 +220,12 @@ impl Whole {
         for (m, rights) in self.members().iter().zip(&self.rights).filter(|(m, _)| names.is_empty() || names.contains(&m.name)) {
             println!("{} from {}", m.title(), m.from);
             if m.is_vouched_for {
-                println!("  it is tested with the compiler and trusted like std: nothing has to be accepted");
+                println!("  it is part of the compiler and trusted like std: nothing has to be accepted");
             }
-            for (line, at) in rights {
+            let is_told = |line: &str| !m.is_vouched_for || line.starts_with("needs ") || line.starts_with("takes ");
+            for (line, at) in rights.iter().filter(|r| is_told(r.0)) {
                 let state = match m.accepted.contains(line) {
-                    _ if m.is_vouched_for => "vouched for",
+                    _ if m.is_vouched_for => "uses",
                     true => "accepted",
                     false if accept => "accepted now",
                     false if line.starts_with(rights::OF_TESTS) => "for tests",
@@ -234,6 +235,10 @@ impl Whole {
                 let sources = self.checked.sources();
                 let place = sources.loc(sources.called(*at).lo).map_or(String::new(), |l| format!(", {}:{}", l.file.path.display(), l.line));
                 println!("  {state:<12}  {line}   ({}{place})", rights::meaning(line));
+            }
+            match rights.keys().filter(|line| !is_told(line)).count() {
+                0 => {}
+                n => println!("  and {n} assumptions of its trusted modules, which the tests of the compiler hold"),
             }
             let is_known = self.checked.errors == 0;
             for line in m.accepted.iter().filter(|a| !rights.contains_key(*a)) {

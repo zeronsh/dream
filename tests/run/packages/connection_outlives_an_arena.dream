@@ -1,6 +1,6 @@
 use std.address.Address
 use std.fakenet.FakeNet
-use std.http.{Call, Connection, HttpError}
+use http.{Call, Connection, HttpError}
 use std.net.Net
 use std.os.IoError
 use std.task.{Task, TaskIo, Cancelled}

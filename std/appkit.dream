@@ -3,7 +3,7 @@
 use std.c.{CStr, Foreign}
 use std.intrinsics.{addr_of, fn_addr, int_to_ptr, size_of, slice_from_raw}
 use std.objc.{NSString, Object, Own, Selector, code_at, objc, seen_as}
-use std.roster.in_heap
+use std.alloc.in_heap
 use std.rt.panic
 use std.runloop
 use std.screen.{

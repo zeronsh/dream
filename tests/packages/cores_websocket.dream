@@ -1,12 +1,12 @@
 use std.address.Address
 use std.alloc.SharedArena
 use std.cores.Cores
-use std.http.{HttpError, Reply, Request, Settings, serve}
+use http.{HttpError, Reply, Request, Settings, serve}
 use std.net.{Net, OsNet}
 use std.os.{IoError, OsClock}
 use std.rand.OsRand
 use std.sync.Atomic
-use std.websocket.{Message, SocketSettings, connect}
+use http.websocket.{Message, SocketSettings, connect}
 
 struct Silent {}
 

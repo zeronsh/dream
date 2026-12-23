@@ -1,5 +1,5 @@
-std.actor 106
-std.alloc 170
+std.actor 105
+std.alloc 181
 std.appkit 203
 std.attached 31
 std.bare 54
@@ -24,10 +24,6 @@ std.float 30
 std.fmt 18
 std.fonts 7
 std.fuzz 345
-std.hall 6
-std.http 13
-std.http2 9
-std.httpwire 1
 std.io 26
 std.journal 23
 std.json 5
@@ -55,7 +51,7 @@ std.ptr 2
 std.regex 5
 std.ring 27
 std.room 11
-std.roster 92
+std.roster 81
 std.rt 93
 std.runloop 14
 std.sample 9

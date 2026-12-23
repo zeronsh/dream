@@ -2,7 +2,7 @@ use std.address.{Address, Ip}
 use std.certificates.{Identity, Roots}
 use std.checksum.from_base64
 use std.fakenet.{FakeNet, Weather}
-use std.http.{Call, ClientSettings, Connection, HttpError, Settings, fetch, serve}
+use http.{Call, ClientSettings, Connection, HttpError, Settings, fetch, serve}
 use std.net.{Net, OsNet, Socket}
 use std.os.{FakeClock, IoError, MemFs, Reason}
 use std.rand.Random

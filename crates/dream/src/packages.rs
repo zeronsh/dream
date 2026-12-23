@@ -120,6 +120,11 @@ fn found(folder: &Path, modules_root: &Path, own: Package, access: Access) -> Re
     Ok(Packages::new(own, name, members, uses, stamps))
 }
 
+pub fn root_around(file: &Path) -> Option<PathBuf> {
+    let folder = file.ancestors().skip(1).find(|f| f.join(DESCRIPTION).is_file())?;
+    root_module(folder).ok()?.filter(|root| root.parent().is_some_and(|sources| file.starts_with(sources)))
+}
+
 pub fn root_module(folder: &Path) -> Result<Option<PathBuf>, String> {
     let Some(name) = Manifest::read(folder)?.and_then(|m| m.name) else { return Ok(None) };
     let sources = if folder.join("src").is_dir() { folder.join("src") } else { folder.to_owned() };

@@ -70,7 +70,8 @@ impl Project {
     }
     fn in_its_program(self) -> Project {
         let around = |file: &Path| {
-            let modules_root = program_around(file, || std::fs::read_to_string(&self.file).unwrap_or_default())?.parent()?.to_owned();
+            let root = program_around(file, || std::fs::read_to_string(&self.file).unwrap_or_default()).or_else(|| packages::root_around(file))?;
+            let modules_root = root.parent()?.to_owned();
             let module = module_name(&modules_root, file);
             Some((modules_root, module))
         };

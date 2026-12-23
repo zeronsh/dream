@@ -1,10 +1,12 @@
+@trusted
+
 use std.address.{Address, Ip, split_port}
 use std.alloc.{Heap, give_bytes, take_bytes}
-use std.hall
-use std.hall.{Guest, Hall}
-use std.http2
-use std.http2.{Intake, PREFACE, Times}
-use std.httpwire.{
+use http.hall
+use http.hall.{Guest, Hall}
+use http.http2
+use http.http2.{Intake, PREFACE, Times}
+use http.httpwire.{
     Body, Field, Framing, Head, Kind, Limits, Refused, is_host, is_target, is_token, is_value,
     reason, same_word, checked_text_of
 }
@@ -12,12 +14,12 @@ use std.intrinsics.{
     addr_of_mut, by_cores, int_to_ptr, mut_slice_from_raw, slice_from_raw, slice_ptr
 }
 use std.json.{Json, JsonError, parse}
-use std.net.{Listener, Net, Socket, read_part}
+use std.net.{Listener, Net, Socket, forget_socket, read_part}
 use std.os.{File, Fs, IoError}
-use std.page
+use http.page
 use std.task.{Cancelled, Channel, hold_cancelling, resume_cancelling, task_here}
 use std.time.{Duration, Weekday, millis, seconds}
-use std.websocket.{Inbox, Outbox, SocketSettings, accept_key, converse as converse_by_frames}
+use http.websocket.{Inbox, Outbox, SocketSettings, accept_key, converse as converse_by_frames}
 
 const FILE_PART: u64 = 1 << 23
 const STREAM_FILE_PART: usize = 32768
@@ -952,7 +954,7 @@ impl Reply {
         let Reply { socket, out, raw, .. } = move self
         out.free()
         raw.free()
-        let Socket { .. } = move socket
+        forget_socket(move socket)
     }
     fn hang_up(move self)
         needs Net

@@ -8,8 +8,8 @@ use std.checksum.{
 use std.digest.{HashKind, Hasher, Hmac, hmac}
 use std.dns.{Resolver, encode_question, is_name, read_reply}
 use std.gzip.{GunzipStream, gunzip}
-use std.http.{Url, decode_text, encode_text}
-use std.httpwire.{Body, Head, Kind, Limits, Refused}
+use http.{Url, decode_text, encode_text}
+use http.httpwire.{Body, Head, Kind, Limits, Refused}
 use std.seal.{Cipher, SealKey}
 use std.zstd.{UnzstdStream, unzstd}
 

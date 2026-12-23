@@ -1,0 +1,11 @@
+[package]
+name = "http"
+version = "0.1.0"
+public = ["http", "http.hpack", "http.httpwire", "http.page", "http.websocket"]
+
+[from_std]
+http = "http"
+hpack = "http.hpack"
+httpwire = "http.httpwire"
+websocket = "http.websocket"
+page = "http.page"

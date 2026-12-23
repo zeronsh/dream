@@ -1,11 +1,11 @@
 use std.address.Address
 use std.fakenet.{FakeNet, Weather}
-use std.http.{HttpError, Reply, Request, Settings, serve}
+use http.{HttpError, Reply, Request, Settings, serve}
 use std.net.{Net, Socket}
 use std.os.IoError
 use std.task.{Cancelled, Task, TaskIo}
 use std.time.{millis, seconds}
-use std.websocket.{Inbox, Message, Outbox, SocketSettings, connect}
+use http.websocket.{Inbox, Message, Outbox, SocketSettings, connect}
 
 struct Silent {}
 

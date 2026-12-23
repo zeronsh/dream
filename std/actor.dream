@@ -1,7 +1,7 @@
 @trusted
 
 use std.memory.{lasting, lent}
-use std.alloc.Heap
+use std.alloc.{Heap, in_heap}
 use std.intrinsics.{
     addr_of, addr_of_mut, int_to_ptr, size_of, slice_from_raw, slice_ptr, str_from_bytes
 }
@@ -26,7 +26,7 @@ use std.rand.system_random
 use std.rt.{map_memory, unmap_memory}
 use std.roster.{
     Alarms, Den, Roster, Rooms, drop_rooms, give_back_rooms, give_room, take_room, asleep_at,
-    card_of, drop_alarms, drop_roster, empty_den, hash_name, in_den, in_heap, new_roster,
+    card_of, drop_alarms, drop_roster, empty_den, hash_name, in_den, new_roster,
     next_alarm, put_alarm, put_asleep, put_awake, slot, strike, take_alarm
 }
 use std.str.is_utf8

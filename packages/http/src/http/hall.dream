@@ -1,4 +1,4 @@
-@raw
+@trusted
 use std.intrinsics.{addr_of, int_to_ptr, on_cores}
 
 use std.mem.replace

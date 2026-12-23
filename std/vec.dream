@@ -340,7 +340,7 @@ impl<T> Vec<T> {
         self.ptr.add(self.len)
     }
     @inline
-    @internal
+    @raw
     pub fn spare_slice(mut self) -> mut [T]
         ensures self.len == old(self.len)
         ensures self.cap == old(self.cap)
@@ -353,7 +353,7 @@ impl<T> Vec<T> {
         slice_from_raw(self.ptr, self.len)
     }
     @inline
-    @internal
+    @raw
     pub fn set_len(mut self, len: usize)
         requires len <= self.cap
         ensures self.len == len

@@ -28,7 +28,7 @@ pub(crate) struct Use {
 pub const PROOF_FILE: &str = ".proof.dream";
 pub const PROOF: &str = "#proof";
 const NO_BITS: &str = "only a field of a `foreign struct` has a number of bits, because C decides where they lie; a type of your own keeps them in a number, with functions that read and write its parts";
-const HARMLESS_INTRINSICS: [&str; 15] = ["on_ios", "on_android", "on_arm", "on_riscv", "on_x64", "on_macos", "on_windows", "pause", "size_of", "align_of", "type_name", "is_copy", "likely", "unlikely", "cycle_count"];
+const HARMLESS_INTRINSICS: [&str; 17] = ["on_cores", "by_cores", "on_ios", "on_android", "on_arm", "on_riscv", "on_x64", "on_macos", "on_windows", "pause", "size_of", "align_of", "type_name", "is_copy", "likely", "unlikely", "cycle_count"];
 
 fn works_with_pointers(a: &Ast, item: &ItemKind) -> bool {
     let ItemKind::Fn(f) = item else { return false };
@@ -272,7 +272,6 @@ impl<'a> Collector<'a> {
             self.cx.p.defs[d].internal = true;
             self.cx.p.defs[d].raw = true;
         }
-        self.cx.p.defs[d].internal |= in_std && self.cx.p.defs[parent].kind == DefKind::Module && self.cx.is_inside_of_std(parent);
         let of_c = |s: Symbol| a.attrs[it.attrs].iter().any(|x| x.applied && x.name.sym == s);
         if of_c(sym::FOREIGN) || of_c(sym::C_OWN) {
             self.foreign(a, it, parent);
@@ -280,7 +279,7 @@ impl<'a> Collector<'a> {
         for at in &a.attrs[it.attrs] {
             let name = at.name.sym;
             if ast::attribute::FOR_STD.contains(&name) {
-                if !in_std && !at.applied && !(trusts && ast::attribute::FOR_TRUSTED.contains(&name)) {
+                if !in_std && !at.applied && !(trusts && ast::attribute::FOR_TRUSTED.contains(&name)) && !(name == sym::INTERNAL && self.cx.in_package(d)) && !(name == sym::RAW && trusts && self.cx.in_package(d)) {
                     self.complain(d, Diag::error("E0104", at.name.span, format!("`@{name}` can only be used inside std")));
                     continue;
                 }

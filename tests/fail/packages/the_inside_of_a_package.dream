@@ -1,5 +1,5 @@
-use std.hall.close
-use std.http2
+use http.hall.close
+use http.http2
 
 fn main() {
     close(4210688, 0)

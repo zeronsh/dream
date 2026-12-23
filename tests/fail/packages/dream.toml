@@ -1,3 +1,4 @@
 [dependencies]
-html = { path = "../../../packages/html" }
-sql = { path = "../../../packages/sql" }
+html = "0.1.0"
+http = "0.1.0"
+sql = "0.1.0"

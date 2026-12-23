@@ -298,7 +298,7 @@ impl<'a> Api<'a> {
             let scores: Vec<u32> = wanted.iter().map(score).collect();
             let total: u32 = scores.iter().sum();
             if total >= 7.max(scores.len() as u32 * 4) {
-                let rare = if ["std.macros", "std.httpwire", "std.fakenet"].contains(&self.module_name(d).as_str()) { 24 } else { 0 };
+                let rare = if ["std.macros", "std.fakenet"].contains(&self.module_name(d).as_str()) { 24 } else { 0 };
                 found.push(((total * 8).saturating_sub(rare + (name.len() as u32).min(7)), line));
             }
         }

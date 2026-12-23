@@ -1,4 +1,4 @@
-use std.httpwire.{Body, Framing, Head, Kind, Limits, Refused, same_word, text_of}
+use http.httpwire.{Body, Framing, Head, Kind, Limits, Refused, same_word, text_of}
 use std.rand.Random
 
 fn verdict(bytes: [u8], kind: Kind = Kind.Request, limits: Limits = Limits {}) -> String

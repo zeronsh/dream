@@ -29,17 +29,22 @@ pub linear struct Socket {
     thread: OfTasks = OfTasks {}
 }
 
-@internal
+@raw
+pub fn forget_socket(move socket: Socket) {
+    let Socket { .. } = move socket
+}
+
+@raw
 pub fn socket_of_page(handle: i32) -> Socket { Socket { fd: handle } }
 
 impl Socket {
-    @internal
+    @raw
     pub fn to_page(move self) -> i32 {
         let Socket { fd, .. } = move self
         fd
     }
 
-    @internal
+    @raw
     pub fn same(self) -> Socket { Socket { fd: self.fd, session: self.session } }
 }
 
@@ -341,17 +346,17 @@ pub service Net {
         Net.secure(Net.dial(host, port, limit)?, Some(host))?
     }
 
-    @internal
+    @raw
     fn only_fills() -> bool { false }
-    @internal
+    @raw
     fn is_of_page() -> bool { false }
-    @internal
+    @raw
     fn speaks(socket: Socket) -> Option<str>
         fails IoError
     {
         None
     }
-    @internal
+    @raw
     fn secure_web(move socket: Socket, host: str) -> Socket
         fails IoError
     {
@@ -367,14 +372,14 @@ pub service Net {
             at += n
         }
     }
-    @internal
+    @raw
     fn write_both(socket: Socket, first: [u8], second: [u8])
         fails IoError
     {
         Net.write_all(socket, first)?
         Net.write_all(socket, second)?
     }
-    @internal
+    @raw
     fn exchange(socket: Socket, bytes: [u8], mut sent: usize, mut into: [u8]) -> usize
         fails IoError
         ensures result <= into.len
@@ -447,7 +452,7 @@ fn has_local_name(fd: usize) -> bool {
     sys.name_of_socket(fd, false, at.address(), 128) >= 0 && sys.is_local_name(at.load()[0])
 }
 
-@internal
+@raw
 pub fn read_part(file: File, from: u64, most: usize, mut room: [u8]) -> usize
     needs Fs
     fails IoError

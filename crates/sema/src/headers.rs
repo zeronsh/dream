@@ -400,8 +400,8 @@ impl Cx<'_> {
             if let A::Path(p) = a.tys[of].kind {
                 match self.type_path(a, env, p, diags) {
                     TypeRes::Def(t) if self.p.defs[t].kind == DefKind::Service => {
-                        if self.p.defs[t].sealed && !self.in_std(d) {
-                            diags.push(Diag::error("E0103", a.tys[of].span, format!("only std can implement `{}`", self.p.defs[t].name)).note("std relies on what its handlers do to memory"));
+                        if self.p.defs[t].sealed && !self.in_std(d) && !self.trusts(d) {
+                            diags.push(Diag::error("E0103", a.tys[of].span, format!("only std and a module marked `@trusted` can implement `{}`", self.p.defs[t].name)).note("std relies on what its handlers do to memory"));
                         }
                         if let TyKind::Service(s, args) = self.lower_service(a, env, of, &mut Sink { diags, infer: None }).kind() {
                             target = ImplOf::Service(s, args);
@@ -1115,8 +1115,8 @@ impl Cx<'_> {
             diags.push(Diag::error("E0236", self.impl_span(d), format!("this impl of {kind} `{what}` is missing {}", missing.join(", "))).label(def_span(self, target), "declared here"));
         }
         for (name, m) in sorted(&i.methods) {
-            if !self.in_std(d) && wanted.iter().any(|w| w.0 == name && self.p.defs[w.1].internal) {
-                diags.push(Diag::error("E0103", def_span(self, m), format!("`{name}` is internal to std")));
+            if let Some(w) = wanted.iter().find(|w| w.0 == name && !self.may_use(w.1, d)) {
+                diags.push(self.internal(w.1, dream_ast::Ident { sym: name, span: def_span(self, m) }));
             } else if self.p.defs[m].kind == DefKind::Const {
                 diags.push(Diag::error("E0225", def_span(self, m), format!("an impl of `{what}` cannot define constants")).note(format!("move `{name}` into an `impl {} {{ .. }}` of its own", self.show(i.ty))));
             } else if !wanted.iter().any(|w| w.0 == name) {

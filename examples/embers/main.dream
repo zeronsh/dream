@@ -3,7 +3,7 @@ use rooms.{Rooms, Tally}
 use std.address.{Address, Ip}
 use std.alloc.Heap
 use std.certificates.Identity
-use std.http.{HttpError, Reply, Request, Settings, serve}
+use http.{HttpError, Reply, Request, Settings, serve}
 use std.os.IoError
 use std.task.Cancelled
 use std.time.Duration

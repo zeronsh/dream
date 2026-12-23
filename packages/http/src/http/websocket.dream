@@ -1,9 +1,11 @@
+@trusted
+
 use std.checksum.{from_base64, to_base64}
-use std.http.{Block, HttpError, Url}
-use std.httpwire.{Head, Limits, checked_text_of}
+use http.{Block, HttpError, Url}
+use http.httpwire.{Head, Limits, checked_text_of}
 use std.net.{Net, Socket, socket_of_page}
 use std.os.IoError
-use std.page
+use http.page
 use std.sync.Atomic
 use std.task.{Cancelled, Channel}
 use std.time.{Duration, seconds}

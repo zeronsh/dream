@@ -1,9 +1,9 @@
-@raw
+@trusted
 use std.alloc.{Heap, give_bytes, take_bytes}
 
-use std.hall
-use std.hpack.{Fields, Keep, Table, read_fields, write_field, write_limit, write_status}
-use std.httpwire.{
+use http.hall
+use http.hpack.{Fields, Keep, Table, read_fields, write_field, write_limit, write_status}
+use http.httpwire.{
     Field, Head, Limits, is_host_run, is_lower_token, is_target_run, is_token_run, is_value,
     read_length, same_word
 }
@@ -12,7 +12,7 @@ use std.mem.{replace, swap}
 use std.memory.{lasting, lent}
 use std.net.{Net, Socket}
 use std.os.IoError
-use std.roster.{InHeap, in_heap}
+use std.alloc.{InHeap, in_heap}
 use std.str.find_byte
 use std.sync.{end_turn, take_turn}
 use std.task.{Cancelled, call_back, cancel_run, is_cancelled, rest, task_here}

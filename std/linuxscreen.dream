@@ -9,7 +9,7 @@ use std.link.Link
 use std.memory.lasting
 use std.os.OsEnv
 use std.pane.{Pane, Rank, Shortcut, shortcuts_in}
-use std.roster.in_heap
+use std.alloc.in_heap
 use std.rt.{args, map_memory, panic}
 use std.screen.{
     Area, Board, Choice, Clip, Cursor, Event, Menu, ScreenError, Size, Pick, Place, State, Waiting,

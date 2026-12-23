@@ -8,7 +8,6 @@ use std::sync::Mutex;
 
 newtype_index!(pub struct ScopeId, "scope");
 
-const INSIDE_OF_STD: [&str; 2] = ["hall", "http2"];
 const MODULES_OF_SYSTEM_CALLS: [&str; 5] = ["sys", "windows", "vdso", "wasm", "wasi"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -277,9 +276,21 @@ impl<'a> Cx<'a> {
     pub fn trusts(&self, d: DefId) -> bool {
         self.p.defs[self.module_of(d)].trusted
     }
+    pub fn in_package(&self, d: DefId) -> bool {
+        self.sm.packages.package_of(self.module_name_of(d)).is_some()
+    }
+    fn is_of_one_package(&self, d: DefId, from: DefId) -> bool {
+        self.package_of(d) == self.package_of(from) && self.in_package(d)
+    }
+    fn home_shown(&self, d: DefId) -> String {
+        match self.sm.packages.package_of(self.module_name_of(d)) {
+            Some(package) => format!("the package `{package}`"),
+            None => "std".into(),
+        }
+    }
     pub fn may_use(&self, inside: DefId, from: DefId) -> bool {
         let d = &self.p.defs[inside];
-        !d.internal || self.in_std(from) || d.raw && self.trusts(from)
+        !d.internal || self.in_std(from) || self.is_of_one_package(inside, from) || d.raw && self.trusts(from)
     }
     pub fn unsealed_for(&self, d: DefId, from: DefId) -> bool {
         if self.union_field(d).is_some() {
@@ -288,7 +299,7 @@ impl<'a> Cx<'a> {
         if !self.p.defs[d].sealed {
             return true;
         }
-        if self.in_std(d) { self.in_std(from) } else { self.module_of(d) == self.module_of(from) }
+        if self.in_std(d) { self.in_std(from) } else { self.module_of(d) == self.module_of(from) || self.trusts(from) && self.is_of_one_package(d, from) }
     }
     pub fn union_field(&self, d: DefId) -> Option<Symbol> {
         let a = self.p.adts.get(&d).filter(|a| a.c == Some(CKind::Union))?;
@@ -298,7 +309,7 @@ impl<'a> Cx<'a> {
         if let Some(f) = self.union_field(d) {
             return format!("only the functions of a union, such as `of_{f}`,");
         }
-        if self.in_std(d) { "only std".into() } else { format!("only the module `{}`", self.p.path(self.module_of(d))) }
+        if self.in_std(d) || self.in_package(d) { format!("only {}", self.home_shown(d)) } else { format!("only the module `{}`", self.p.path(self.module_of(d))) }
     }
     pub fn written_in_std(name: Symbol) -> bool {
         name.as_str().split_once('#').is_some_and(|(_, home)| home.starts_with("std."))
@@ -306,9 +317,6 @@ impl<'a> Cx<'a> {
     pub fn internal_name(&self, n: Names, from: DefId, name: dream_ast::Ident) -> Option<Diag> {
         let hidden = [n.ty, n.val].into_iter().find(|d| d.is_some() && !self.may_use(*d, from));
         hidden.filter(|_| !Cx::written_in_std(name.sym)).map(|d| self.internal(d, name))
-    }
-    pub fn is_inside_of_std(&self, module: DefId) -> bool {
-        INSIDE_OF_STD.contains(&self.p.defs[module].name.as_str()) && self.in_std(module)
     }
     pub fn makes_system_calls(&self, module: DefId) -> bool {
         MODULES_OF_SYSTEM_CALLS.contains(&self.p.defs[module].name.as_str()) && self.in_std(module)
@@ -318,7 +326,7 @@ impl<'a> Cx<'a> {
             let does = if self.makes_system_calls(self.module_of(d)) { "asks the system itself" } else { "works on raw memory" };
             return Diag::error("E0103", name.span, format!("`{}` {does}", name.sym)).note("only a module that begins with the line `@trusted` may use it");
         }
-        Diag::error("E0103", name.span, format!("`{}` is internal to std", name.sym))
+        Diag::error("E0103", name.span, format!("`{}` is internal to {}", name.sym, self.home_shown(d)))
     }
     pub fn lookup(&self, mut s: ScopeId, name: Symbol, ns: u8) -> Names {
         while s.is_some() {

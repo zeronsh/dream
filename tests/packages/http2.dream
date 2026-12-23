@@ -1,8 +1,8 @@
 use std.address.Address
 use std.fakenet.{FakeNet, Weather}
-use std.hpack.{Fields, Keep, Table, read_fields, write_field}
-use std.http.{HttpError, Reply, Request, Settings, serve}
-use std.httpwire.Limits
+use http.hpack.{Fields, Keep, Table, read_fields, write_field}
+use http.{HttpError, Reply, Request, Settings, serve}
+use http.httpwire.Limits
 use std.net.{Net, Socket}
 use std.os.{FakeClock, IoError}
 use std.task.{Cancelled, Task, TaskIo}

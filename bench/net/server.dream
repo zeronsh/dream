@@ -1,13 +1,13 @@
 use std.address.Address
 use std.certificates.Identity
-use std.http.{HttpError, Reply, Request, Settings, serve}
-use std.httpwire.Limits
+use http.{HttpError, Reply, Request, Settings, serve}
+use http.httpwire.Limits
 use std.json.Json
 use std.net.{Listener, Net, Socket}
 use std.os.IoError
 use std.task.Cancelled
 use std.tls.Tls
-use std.websocket.{Inbox, Message as Said, Outbox, SocketSettings}
+use http.websocket.{Inbox, Message as Said, Outbox, SocketSettings}
 
 @derive(Json)
 struct Message { message: str }

@@ -1,6 +1,6 @@
 use std.address.Address
 use std.fakenet.{FakeNet, Weather}
-use std.http.{Call, Connection, HttpError, Settings, serve}
+use http.{Call, Connection, HttpError, Settings, serve}
 use std.net.Net
 use std.os.{FakeClock, IoError}
 use std.task.{Cancelled, Task, TaskIo}

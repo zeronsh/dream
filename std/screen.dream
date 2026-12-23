@@ -5,7 +5,7 @@ use std.appkit
 use std.c.Foreign
 use std.intrinsics.{addr_of, int_to_ptr, on_ios, on_macos, on_wasm, on_windows, size_of}
 use std.linuxscreen
-use std.roster.in_heap
+use std.alloc.in_heap
 use std.rt.{map_memory, panic}
 use std.sync.Confined
 use std.task.{call_back, is_cancelled, rest, this_run}

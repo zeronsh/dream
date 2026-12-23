@@ -6,7 +6,7 @@ use std.intrinsics.{addr_of, addr_of_mut, int_to_ptr, size_of, slice_from_raw, s
 use std.linuxscreen
 use std.mem.Plain
 use std.memory.agreed
-use std.roster.in_heap
+use std.alloc.in_heap
 use std.rt.{map_memory, panic}
 use std.screen.{Screen, Window, pane_of}
 use std.shader.{

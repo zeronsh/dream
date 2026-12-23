@@ -1,6 +1,6 @@
 use routes.{mistake, route, routes}
 use shelf.{Book, Draft, Shelf}
-use std.http.{HttpError, Reply, Request}
+use http.{HttpError, Reply, Request}
 use std.os.IoError
 
 const MOST_BOOKS: usize = 50

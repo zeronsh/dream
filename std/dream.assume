@@ -189,22 +189,6 @@ outside std.oledrop: std.c.foreign fn(..) -> R.at
 outside std.orders: call_addr
 outside std.orders: switch_stack
 outside std.os: call_addr
-outside std.page: net_address@dream
-outside std.page: net_answer@dream
-outside std.page: net_answer_drop@dream
-outside std.page: net_answer_take@dream
-outside std.page: net_answer_wait@dream
-outside std.page: net_close@dream
-outside std.page: net_code@dream
-outside std.page: net_drop@dream
-outside std.page: net_fetch@dream
-outside std.page: net_next@dream
-outside std.page: net_send@dream
-outside std.page: net_sent@dream
-outside std.page: net_socket@dream
-outside std.page: net_state@dream
-outside std.page: net_take@dream
-outside std.page: net_wait@dream
 outside std.paging: dsb
 outside std.paging: invlpg
 outside std.paging: isb
@@ -751,7 +735,6 @@ std.actor.card_at: aligned(at)
 std.actor.clean: lent(book, 1) && count - 2 + 1 < MOST_SEGMENTS
 std.actor.clean: lent(shard_at(s), 1)
 std.actor.close_shard: alone(heap_at(s), 1)
-std.actor.close_shard: ready(heap_at(s), 1)
 std.actor.end_turn: lent(card_at(c), 1)
 std.actor.end_turn: ready(card_at(c), 1)
 std.actor.end_turn: ready(card_at(c), 1)
@@ -940,6 +923,16 @@ std.alloc.Heap.release: aligned_to(chunk.at, CHUNK_HEADER)
 std.alloc.Heap.release: chunk.at != 0 && mine(int_to_ptr(chunk.at), chunk.bytes()) && chunk.bytes() >= FIRST_CHUNK
 std.alloc.Heap.release: what a turn of this loop gives away is its own again in the next
 std.alloc.Heap.take_page: power_of_two(if bytes.is_power_of_two() { min(bytes, 64) } else { 16 })
+std.alloc.InHeap.alloc: alone(heap_at(self.heap), 1)
+std.alloc.InHeap.alloc: ready(heap_at(self.heap), 1)
+std.alloc.InHeap.alloc_zeroed: alone(heap_at(self.heap), 1)
+std.alloc.InHeap.alloc_zeroed: ready(heap_at(self.heap), 1)
+std.alloc.InHeap.forget: alone(heap_at(self.heap), 1)
+std.alloc.InHeap.forget: ready(heap_at(self.heap), 1)
+std.alloc.InHeap.free: alone(heap_at(self.heap), 1)
+std.alloc.InHeap.free: ready(heap_at(self.heap), 1)
+std.alloc.InHeap.grow: alone(heap_at(self.heap), 1)
+std.alloc.InHeap.grow: ready(heap_at(self.heap), 1)
 std.alloc.SharedArena.alloc: ensures inside(result, size)
 std.alloc.SharedArena.alloc: ensures inside(result, size)
 std.alloc.SharedArena.alloc: ensures owned(result, size)
@@ -989,6 +982,7 @@ std.alloc.give_bytes: aligned_to(at, CHUNK_HEADER)
 std.alloc.give_bytes: at != 0 && mine(int_to_ptr(at), chunk_size_for(size)) && chunk_size_for(size) >= FIRST_CHUNK
 std.alloc.grow_dedicated: Chunk keeps `at == 0 || lasting(int_to_ptr(at), 1)` when built
 std.alloc.grow_dedicated: mine(int_to_ptr(chunk.at), had)
+std.alloc.heap_at: aligned(at)
 std.alloc.holds: ready(ptr_add(p, i), 1)
 std.alloc.holds: within(p, i)
 std.alloc.is_zero: ready(ptr_add(p, i), 1)
@@ -2213,35 +2207,6 @@ std.fuzz.try_some: ready(board, 1)
 std.fuzz.try_some: within(board, 1)
 std.fuzz.what_it_says: mine(int_to_ptr(at as usize), size as usize)
 std.fuzz.work: within(shared.board(), 1)
-std.hall.guest_at: aligned(at)
-std.hall.guest_at: ensures lasting(result, 1) && lent(result, 1)
-std.hall.hall_at: aligned(at)
-std.hall.hall_at: ensures lasting(result, 1) && lent(result, 1)
-std.hall.in_hall: alone(hall_at(at), 1)
-std.hall.of_guest: alone(guest_at(at), 1)
-std.http.Block.after: alone(int_to_ptr(self.at + from), self.size - from)
-std.http.Block.after: ready(int_to_ptr(self.at + from), self.size - from)
-std.http.Block.all: ready(int_to_ptr(self.at), self.size)
-std.http.Block.grow: alone(int_to_ptr(at), size)
-std.http.Block.grow: ready(int_to_ptr(at), size)
-std.http.Block.new: alone(int_to_ptr(at), size)
-std.http.Block.new: ready(int_to_ptr(at), size)
-std.http.Block.part: alone(int_to_ptr(self.at + from), count)
-std.http.Block.part: ready(int_to_ptr(self.at + from), count)
-std.http.Block.put_at: apart(int_to_ptr(self.at + from), slice_ptr(bytes), bytes.len)
-std.http.Block.put_at: inside(int_to_ptr(self.at + from), bytes.len)
-std.http.Block.space: alone(int_to_ptr(self.at), self.size)
-std.http.Block.space: ready(int_to_ptr(self.at), self.size)
-std.http2.batch: ready(int_to_ptr(from), len)
-std.http2.call: task != 0 && lasting(fiber_at(task), 1)
-std.http2.heap_at: aligned(at)
-std.http2.heap_at: ensures lasting(result, 1) && lent(result, 1)
-std.http2.in_turn: lent(turn, 1)
-std.http2.line_at: aligned(at + HEAP_ROOM)
-std.http2.line_at: ensures lasting(result, 1) && lent(result, 1)
-std.http2.on_line: alone(line_at(at), 1)
-std.http2.stop: task != 0 && lasting(fiber_at(task), 1)
-std.httpwire.checked_text_of: is_text(bytes[from as usize..to as usize])
 std.io.OsOut.flush: ready(int_to_ptr(self.buffer), self.used)
 std.io.OsOut.leave: aligned(base)
 std.io.OsOut.leave: inside(link, 1)
@@ -3192,16 +3157,6 @@ std.roster.InDen.grow: ensures owned(result, new)
 std.roster.InDen.grow: inside(addr_of(ptr_load(d).0), 1)
 std.roster.InDen.grow: ready(d, 1)
 std.roster.InDen.grow: ready(p, old)
-std.roster.InHeap.alloc: alone(heap_at(self.heap), 1)
-std.roster.InHeap.alloc: ready(heap_at(self.heap), 1)
-std.roster.InHeap.alloc_zeroed: alone(heap_at(self.heap), 1)
-std.roster.InHeap.alloc_zeroed: ready(heap_at(self.heap), 1)
-std.roster.InHeap.forget: alone(heap_at(self.heap), 1)
-std.roster.InHeap.forget: ready(heap_at(self.heap), 1)
-std.roster.InHeap.free: alone(heap_at(self.heap), 1)
-std.roster.InHeap.free: ready(heap_at(self.heap), 1)
-std.roster.InHeap.grow: alone(heap_at(self.heap), 1)
-std.roster.InHeap.grow: ready(heap_at(self.heap), 1)
 std.roster.den_at: aligned(at)
 std.roster.drop_rooms: aligned(rooms)
 std.roster.drop_rooms: lent(given_back_at(r, kind), 1)
@@ -3238,7 +3193,6 @@ std.roster.give_room: inside(addr_of(ptr_load(span_at(span)).4), 1)
 std.roster.give_room: inside(int_to_ptr(at), 1)
 std.roster.give_room: ready(span_at(span), 1)
 std.roster.given_back_at: ensures lent(result, 1)
-std.roster.heap_at: aligned(at)
 std.roster.link_span: aligned(span)
 std.roster.link_span: within(span_at(span), 1)
 std.roster.new_chunk: aligned(chunk)

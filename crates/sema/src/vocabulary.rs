@@ -178,7 +178,7 @@ const MODULES: &[Word] = &[
     word(&["str", "strings", "fmt", "math", "cmp", "ops", "convert"], "text, numbers and traits like `Ord` and `Display` need no `use`", None),
     word(&["collections"], "`Vec`, `Map` and `Set` need no `use`; `std.collections` has `Deque`, `MinHeap` and `Bits`", None),
     word(&["random"], "use the service `Rand`: `Rand.below(6)` in a function that `needs Rand`", None),
-    word(&["net", "http"], "HTTP is in `std.http`, connections are made through the service `Net`", None),
+    word(&["net", "http"], "HTTP is the package `http`: `dream add http`; connections are made through the service `Net`", None),
 ];
 
 fn find(words: &'static [Word], name: &str) -> Option<(&'static str, Option<&'static str>)> {

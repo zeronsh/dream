@@ -1345,7 +1345,7 @@ fn answer_to(ticket: u32, stays: bool) -> Option<i32> {
     if is_answered { Some(value) } else { None }
 }
 
-@internal
+@raw
 pub fn wait_for_host(begin: fn(ticket: u32)) -> i32
     needs Io
     fails Cancelled
@@ -1529,7 +1529,7 @@ fn cancel_group(group: ptr<Group>)
 @internal
 pub fn loop_here() -> usize { thread_ptr().add(LOOP_WORD).load() }
 
-@internal
+@raw
 pub fn task_here() -> usize
     ensures result != 0 && lasting(fiber_at(result), 1)
 {
@@ -1555,7 +1555,7 @@ pub fn inbox_of_loop() -> usize {
     l.peek().inbox
 }
 
-@internal
+@raw
 pub fn call_back(at: usize)
     requires at != 0 && lasting(fiber_at(at), 1)
 {
@@ -1569,7 +1569,7 @@ pub fn has_others_ready() -> bool {
     of_loop_here(false, |l| l.ready.first != 0 || l.later.first != 0)
 }
 
-@internal
+@raw
 pub fn rest() {
     if moves() { return cores.rest() }
     let (l, f) = (active_loop(), fiber_at(this_task()))
@@ -1580,7 +1580,7 @@ pub fn rest() {
     addr_of(f.place().resting).store(false)
 }
 
-@internal
+@raw
 @inline
 pub fn is_cancelled() -> bool {
     note(current(), false)
@@ -1594,7 +1594,7 @@ pub fn this_run() -> usize
     this_task()
 }
 
-@internal
+@raw
 pub fn cancel_run(run: usize, depth: u32)
     requires run != 0 && lasting(fiber_at(run), 1)
 {
@@ -1602,7 +1602,7 @@ pub fn cancel_run(run: usize, depth: u32)
     work_on(active_loop(), |mut s| s.cancel(run, depth))
 }
 
-@internal
+@raw
 pub fn enter_scope() -> u32 {
     let f = fiber_at(this_task())
     let depth = f.peek().depth + 1
@@ -1610,7 +1610,7 @@ pub fn enter_scope() -> u32 {
     depth
 }
 
-@internal
+@raw
 pub fn leave_scope(depth: u32) -> bool {
     if moves() { return cores.leave_scope(depth) }
     let f = fiber_at(this_task())
@@ -1862,7 +1862,7 @@ pub fn close_file(fd: i32) {
     sys.close(fd as usize)
 }
 
-@internal
+@raw
 pub fn hold_cancelling() -> u32 {
     if moves() { return cores.hold_cancelling() }
     let at = current()
@@ -1873,7 +1873,7 @@ pub fn hold_cancelling() -> u32 {
     cut
 }
 
-@internal
+@raw
 pub fn resume_cancelling(cut: u32) {
     if moves() { return cores.resume_cancelling(cut) }
     if cut == NOT_CUT { return }
@@ -2181,7 +2181,7 @@ pub fn forget_fd(fd: i32) {
 @lang("Io")
 @sealed
 pub service Io {
-    @internal
+    @raw
     fn start()
 
     fn yield()

@@ -1,9 +1,9 @@
-use std.hpack.Keep
+use http.hpack.Keep
 use std.time.seconds
 use std.address.Address
 use std.fakenet.{FakeNet, Weather}
-use std.hpack.{Table, write_field}
-use std.http.{
+use http.hpack.{Table, write_field}
+use http.{
     Call, ClientSettings, Connection, HttpError, Reply, Request, Response, Settings, serve
 }
 use std.net.{Net}

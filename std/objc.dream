@@ -9,7 +9,7 @@ use std.macros.{Code, MacroError, Module, Parser, Span, Token, TokenKind, Tokens
 use std.mem.Plain
 use std.memory.agreed
 use std.option.Option
-use std.roster.in_heap
+use std.alloc.in_heap
 use std.rt.panic
 use std.string.String
 use std.task.{hold_still, move_again}
