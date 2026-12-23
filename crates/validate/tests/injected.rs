@@ -232,7 +232,7 @@ fn described(c: &Code, all: &[Decoded], r: &mut Rng) -> Option<Mutant> {
             let k = r.below(code.callees.len().max(1));
             let gone = *code.callees.get(k)?;
             first_stretch(all).iter().find(|d| d.op == Op::Call && c.relocs.iter().any(|x| (d.at..d.end()).contains(&x.offset) && x.target == RelocTarget::Sym(Sym::Func(gone))))?;
-            code.callees.remove(k);
+            code.callees.retain(|f| *f != gone);
             "hidden callee"
         }
         5 => {

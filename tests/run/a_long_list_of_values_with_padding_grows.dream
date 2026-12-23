@@ -1,0 +1,15 @@
+struct Part {
+    large: [u64; 15]
+    small: u8
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var parts: Vec<Part> = []
+    for i in 0..30_000u64 { parts.push(Part { large: [i; 15], small: (i % 7) as u8 }) }
+    let more = parts.iter().map(|p| p.large[i_of(p)] + p.small as u64).sum()
+    Out.println("{parts.len} {more}")
+}
+
+fn i_of(p: Part) -> usize { (p.large[0] % 15) as usize }

@@ -48,10 +48,9 @@ impl Host for System {
             }
             system::MREMAP => {
                 let (from, old, new) = (arg(1), arg(2), arg(3));
-                let kept = mem.read(from, old.min(new))?;
                 let at = mem.alloc(new, PAGE)?;
                 mem.write(at, &vec![0; new as usize])?;
-                mem.write(at, &kept)?;
+                mem.carry(from, at, old.min(new))?;
                 mem.free(from)?;
                 at as i64
             }
