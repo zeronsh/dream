@@ -82,7 +82,9 @@ const LATE: &[Pass] = &[
     ranges::RANGES_LATE,
     guards::JOIN_GUARDS,
     dce::DROP_FACTS,
-    entries::FREE_ENTRIES,
+];
+
+const LAST: &[Pass] = &[
     simplify::SIMPLIFY,
     simplify::SIMPLIFY_LATE,
     balance::BALANCE,
@@ -113,6 +115,10 @@ pub fn complete(cx: &ModCx, id: FuncId, f: Function, was_prepared: bool) -> Func
         b.run_all(SCALAR);
     }
     b.run_all(LATE);
+    if b.f.sig.conv != Conv::Dream {
+        b.run(entries::FREE_ENTRIES);
+    }
+    b.run_all(LAST);
     b.f.compact();
     b.finish()
 }
