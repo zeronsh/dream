@@ -45,7 +45,7 @@ std.regex 5
 std.ring 27
 std.room 11
 std.roster 167
-std.rt 97
+std.rt 93
 std.runloop 14
 std.sample 87
 std.screen 79

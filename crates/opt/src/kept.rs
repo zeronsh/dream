@@ -287,6 +287,7 @@ impl Stages<'_> {
         let third = self.graph(2, &used);
         let finished = merge(self.m, self.versions, used, &third.components, before.map(|b| (&b.finished, is_old(&third, 2))), &mut self.undo.relocs);
         self.rehomed |= before.is_some_and(|b| finished.moved_since(&b.finished));
+        self.m.homes = lowered.home.iter().map(|h| finished.home[h.0 as usize]).collect();
         let graphs = if self.records() { [Some(first), Some(second), Some(third), None] } else { [const { None }; 4] };
         Records { order: Order::default(), graphs, lowered, middle, rounds, last, finished }
     }

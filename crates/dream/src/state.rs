@@ -120,6 +120,7 @@ impl Generated {
         }
         lowered.settle(module);
         module.bodies = Default::default();
+        module.homes = Default::default();
         dream_base::alloc::start_afresh();
         lowered.gather();
         module.decls.raw = with_room(module.decls.iter().cloned());

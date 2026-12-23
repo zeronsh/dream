@@ -3,6 +3,7 @@ pub mod blocks;
 pub mod build;
 pub mod cfg;
 pub mod edit;
+pub mod entries;
 pub mod floats;
 pub mod foreign;
 pub mod legalize;
@@ -15,6 +16,7 @@ pub use build::Builder;
 use dream_base::{IndexVec, List, Pool, Span, newtype_index};
 
 pub const THREAD_BLOCK_WORDS: usize = 256;
+pub const RESUMED: &str = ".resumed";
 
 newtype_index!(pub struct FuncId, "@");
 newtype_index!(pub struct GlobalId, "g");
@@ -568,6 +570,7 @@ pub struct Module {
     pub sigs: IndexVec<SigId, Sig>,
     pub entry: Option<FuncId>,
     pub narrow: bool,
+    pub homes: Vec<FuncId>,
 }
 
 pub const fn pointer(narrow: bool) -> Type {
@@ -577,6 +580,9 @@ pub const fn pointer(narrow: bool) -> Type {
 impl Module {
     pub fn pointer(&self) -> Type {
         pointer(self.narrow)
+    }
+    pub fn home(&self, f: FuncId) -> FuncId {
+        self.homes.get(f.0 as usize).copied().unwrap_or(f)
     }
     pub fn declare(&mut self, name: impl Into<String>, sig: Sig, attrs: FuncAttrs) -> FuncId {
         let attrs = FuncAttrs { narrow: self.narrow, ..attrs };

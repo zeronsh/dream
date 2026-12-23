@@ -2,6 +2,7 @@ use crate::edit::rename;
 use crate::ssa::repair;
 use dream_base::{BitSet, FxHashMap, IndexVec};
 use dream_ir::cfg::Cfg;
+use dream_ir::entries::{enter_loops_at_one_place, zero};
 use dream_ir::*;
 
 pub const FIRST_WORD: u32 = 233;
@@ -141,7 +142,7 @@ pub fn make_pausable(m: &mut Module, on_web: bool) {
     let list: Vec<FuncId> = m.decls.ids().filter(|f| pausing.functions[f.0 as usize]).collect();
     let mut again = vec![];
     for &f in &list {
-        let name = format!("{}.resumed", m.decls[f].name);
+        let name = format!("{}{}", m.decls[f].name, dream_ir::RESUMED);
         again.push(m.declare(name, resuming(), narrow()));
     }
     let made = {
@@ -229,18 +230,6 @@ fn get(x: &mut Builder, ty: Type, p: Value, off: i32) -> Value {
     let v = x.ins(Inst::Load(Type::I8, p, off, aligned(Type::I8)));
     let zero = x.iconst(Type::I8, 0);
     x.cmp(Cc::Ne, v, zero)
-}
-
-fn zero(x: &mut Builder, ty: Type) -> Value {
-    if ty.is_vector() {
-        x.vconst(ty, &vec![0; ty.bytes() as usize])
-    } else if ty.is_float() {
-        x.ins(Inst::Fconst(ty, 0))
-    } else if ty.is_ptr() {
-        nothing(x)
-    } else {
-        x.iconst(ty, 0)
-    }
 }
 
 fn nothing(x: &mut Builder) -> Value {
@@ -636,6 +625,13 @@ impl<'a> Split<'a> {
                 x.term(Term::Switch { val, cases, default });
             }
         }
+        let gated = enter_loops_at_one_place(&mut f);
+        let cfg = Cfg::compute(&f);
+        if gated {
+            for v in no_longer_dominated(&f, &cfg) {
+                defs.entry(v).or_default();
+            }
+        }
         for (v, list) in &mut defs {
             let at = match self.f.values[*v].def {
                 Def::Param(b, _) => b,
@@ -645,7 +641,15 @@ impl<'a> Split<'a> {
                 list.push((at, *v));
             }
         }
-        let cfg = Cfg::compute(&f);
+        if gated {
+            let mut all: Vec<Value> = defs.keys().copied().collect();
+            all.sort_unstable();
+            for v in all {
+                let ty = f.ty(v);
+                let none = zero(&mut Builder::at(&mut f, Function::ENTRY), ty);
+                defs.get_mut(&v).unwrap().push((Function::ENTRY, none));
+            }
+        }
         repair(&mut f, &cfg, &defs);
         drop_needless_params(&mut f);
         f.compact();
@@ -728,6 +732,29 @@ impl<'a> Split<'a> {
 fn loaded(x: &mut Builder, types: &[Type], frame: Value) -> Vec<Value> {
     let places = lay_out(types.iter().copied(), RESULTS);
     types.iter().zip(places.offsets).map(|(ty, at)| get(x, *ty, frame, at as i32)).collect()
+}
+
+fn no_longer_dominated(f: &Function, cfg: &Cfg) -> Vec<Value> {
+    let mut homes = IndexVec::from_elem(Block::NONE, f.values.len());
+    for &b in &cfg.rpo {
+        f.blocks[b].params.iter().for_each(|v| homes[*v] = b);
+        for i in &f.blocks[b].insts {
+            f.insts[*i].results().for_each(|v| homes[v] = b);
+        }
+    }
+    let mut found: Vec<Value> = vec![];
+    for &b in &cfg.rpo {
+        let mut look = |v: Value| {
+            if homes[v].is_some() && !cfg.dominates(homes[v], b) {
+                found.push(v);
+            }
+        };
+        f.blocks[b].insts.iter().for_each(|i| f.operands(&f.insts[*i].op, &mut look));
+        f.term_operands(&f.blocks[b].term, &mut look);
+    }
+    found.sort_unstable();
+    found.dedup();
+    found
 }
 
 fn drop_needless_params(f: &mut Function) {

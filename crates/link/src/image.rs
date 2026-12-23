@@ -433,7 +433,7 @@ pub fn fill_globals(p: &Program<'_>, plan: &Plan<'_>, addresses: &Addresses, ima
         if let Some(function) = g.name.strip_prefix(STACK_NEED_PREFIX) {
             let (needs, by_name) = needs.get_or_insert_with(|| (stack_needs(p), p.module.decls.iter_enumerated().map(|(i, d)| (d.name.as_str(), i)).collect()));
             let target = by_name.get(function).ok_or_else(|| LinkError::UnknownStackNeedTarget { function: function.into() })?;
-            let need = needs[target.0 as usize].unwrap_or(0) as u64;
+            let need = needs[p.module.home(*target).0 as usize].unwrap_or(0) as u64;
             bytes[..8].copy_from_slice(&need.to_le_bytes());
         }
     }

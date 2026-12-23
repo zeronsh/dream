@@ -493,18 +493,20 @@ fn write_needs(m: &Module, globals: &[GlobalId], code: &[(Fun, Compiled)], place
     }
     let of: HashMap<Fun, &Compiled> = code.iter().map(|(f, c)| (*f, c)).collect();
     let names: HashMap<&str, FuncId> = m.decls.iter_enumerated().map(|(id, d)| (d.name.as_str(), id)).collect();
+    let twins: HashMap<Fun, Fun> = names.iter().filter_map(|(n, id)| Some((Fun::Module(*names.get(n.strip_suffix(dream_ir::RESUMED)?)?), Fun::Module(*id)))).collect();
     let mut known: HashMap<Fun, Option<u32>> = HashMap::new();
     for (g, name) in asked {
         let f = *names.get(name).ok_or_else(|| format!("the stack of the unknown function `{name}` is asked for"))?;
-        let need = need(Fun::Module(f), &of, &mut known).unwrap_or(0);
+        let need = need(Fun::Module(m.home(f)), &of, &twins, &mut known).unwrap_or(0);
         data.write(places.globals[g], &need.to_le_bytes());
     }
     Ok(())
 }
 
-fn need(root: Fun, of: &HashMap<Fun, &Compiled>, known: &mut HashMap<Fun, Option<u32>>) -> Option<u32> {
-    let calls = |f: Fun| -> Vec<Fun> { of.get(&f).map_or(vec![], |c| c.ops.iter().filter_map(|op| if let Op::Call(g) | Op::ReturnCall(g) = op { Some(*g) } else { None }).collect()) };
-    let is_open = |f: Fun| of.get(&f).is_some_and(|c| c.ops.iter().any(|op| matches!(op, Op::CallIndirect(_) | Op::ReturnCallIndirect(_))));
+fn need(root: Fun, of: &HashMap<Fun, &Compiled>, twins: &HashMap<Fun, Fun>, known: &mut HashMap<Fun, Option<u32>>) -> Option<u32> {
+    let both = |f: Fun| [Some(f), twins.get(&f).copied()].into_iter().flatten().filter_map(|f| of.get(&f));
+    let calls = |f: Fun| -> Vec<Fun> { both(f).flat_map(|c| &c.ops).filter_map(|op| if let Op::Call(g) | Op::ReturnCall(g) = op { Some(*g) } else { None }).collect() };
+    let is_open = |f: Fun| both(f).any(|c| c.ops.iter().any(|op| matches!(op, Op::CallIndirect(_) | Op::ReturnCallIndirect(_))));
     let mut work = vec![(root, calls(root), 0u32)];
     if let Some(n) = known.get(&root) {
         return *n;
@@ -522,7 +524,7 @@ fn need(root: Fun, of: &HashMap<Fun, &Compiled>, known: &mut HashMap<Fun, Option
             }
             continue;
         }
-        let own = of.get(f).map_or(0, |c| c.frame);
+        let own: u32 = both(*f).map(|c| c.frame).sum();
         let n = own.checked_add(*deepest).filter(|n| *n != u32::MAX && !is_open(*f));
         known.insert(*f, n);
         work.pop();

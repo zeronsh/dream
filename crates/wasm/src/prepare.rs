@@ -1,5 +1,6 @@
 use crate::lanes::expand_vectors;
 use dream_ir::cfg::{Cfg, Loops};
+use dream_ir::entries::{block_that_jumps, enter_loops_at_one_place};
 use dream_ir::{BinOp, Block, Builder, CastOp, Cc, Def, Function, Hint, Inst, InstId, Target, Term, Type, Value};
 use crate::select::LARGEST_FREE_OFFSET;
 use std::borrow::Cow;
@@ -29,9 +30,7 @@ pub fn prepare(f: &Function) -> Function {
     expand_vectors(&mut f);
     lower_switches(&mut f);
     settle_edges(&mut f);
-    while let Some(entries) = loop_with_several_entries(&f) {
-        enter_at_one_place(&mut f, &entries);
-    }
+    enter_loops_at_one_place(&mut f);
     fold_addresses(&mut f);
     count_from_the_lowest(&mut f);
     remove_dead(&mut f);
@@ -128,17 +127,6 @@ fn choose(x: &mut Builder, val: Value, wide: bool, list: &[(i64, Target)], group
     }
 }
 
-fn block_that_jumps(f: &mut Function, to: Target, leading: &[Type], like: Block) -> Target {
-    let b = f.add_block();
-    let mut args: Vec<Value> = leading.iter().map(|ty| f.add_param(b, *ty)).collect();
-    args.extend_from_slice(&f.vals[to.args].to_vec());
-    let args = f.vals.extend(args);
-    f.blocks[b].term = Term::Jump(Target { block: to.block, args });
-    f.blocks[b].term_span = f.blocks[like].term_span;
-    f.blocks[b].cold = f.blocks[to.block].cold;
-    Target { block: b, args: Default::default() }
-}
-
 fn settle_edges(f: &mut Function) {
     let mut entered = vec![0u32; f.blocks.len()];
     for b in f.blocks.ids() {
@@ -162,167 +150,6 @@ fn settle_edges(f: &mut Function) {
         }
         let mut targets = targets.into_iter();
         f.map_targets(b, |_| targets.next().unwrap());
-    }
-}
-
-fn loop_with_several_entries(f: &Function) -> Option<Vec<Block>> {
-    let cfg = Cfg::compute(f);
-    if !cfg.has_loops_with_several_entries() {
-        return None;
-    }
-    let mut work = vec![cfg.rpo.clone()];
-    while let Some(blocks) = work.pop() {
-        for cycle in cycles(f, &blocks) {
-            let mut inside = vec![false; f.blocks.len()];
-            cycle.iter().for_each(|b| inside[b.0 as usize] = true);
-            let entries: Vec<Block> = cycle.iter().copied().filter(|b| *b == Function::ENTRY || cfg.preds[*b].iter().any(|p| !inside[p.0 as usize])).collect();
-            if entries.len() > 1 {
-                return Some(entries);
-            }
-            let rest: Vec<Block> = cycle.into_iter().filter(|b| *b != entries[0]).collect();
-            if !rest.is_empty() {
-                work.push(rest);
-            }
-        }
-    }
-    None
-}
-
-fn cycles(f: &Function, blocks: &[Block]) -> Vec<Vec<Block>> {
-    const UNSEEN: u32 = u32::MAX;
-    let n = f.blocks.len();
-    let mut within = vec![false; n];
-    blocks.iter().for_each(|b| within[b.0 as usize] = true);
-    let next: Vec<Vec<Block>> = f
-        .blocks
-        .ids()
-        .map(|b| {
-            let mut to = vec![];
-            if within[b.0 as usize] {
-                f.successors(b, |t| to.push(t.block));
-                to.retain(|t| within[t.0 as usize]);
-            }
-            to
-        })
-        .collect();
-    let (mut number, mut low, mut open) = (vec![UNSEEN; n], vec![0u32; n], vec![false; n]);
-    let (mut count, mut stack, mut found) = (0, vec![], vec![]);
-    for &root in blocks {
-        if number[root.0 as usize] != UNSEEN {
-            continue;
-        }
-        let mut path: Vec<(Block, usize)> = vec![(root, 0)];
-        while let Some((b, k)) = path.last_mut() {
-            let i = b.0 as usize;
-            if *k == 0 {
-                (number[i], low[i], open[i]) = (count, count, true);
-                count += 1;
-                stack.push(*b);
-            }
-            if let Some(&t) = next[i].get(*k) {
-                *k += 1;
-                let j = t.0 as usize;
-                if number[j] == UNSEEN {
-                    path.push((t, 0));
-                } else if open[j] {
-                    low[i] = low[i].min(number[j]);
-                }
-                continue;
-            }
-            let b = *b;
-            path.pop();
-            if let Some((p, _)) = path.last() {
-                let p = p.0 as usize;
-                low[p] = low[p].min(low[i]);
-            }
-            if low[i] == number[i] {
-                let mut cycle = vec![];
-                loop {
-                    let x = stack.pop().unwrap();
-                    open[x.0 as usize] = false;
-                    cycle.push(x);
-                    if x == b {
-                        break;
-                    }
-                }
-                if cycle.len() > 1 || next[i].contains(&b) {
-                    found.push(cycle);
-                }
-            }
-        }
-    }
-    found
-}
-
-fn enter_at_one_place(f: &mut Function, entries: &[Block]) {
-    let gate = f.add_block();
-    let label = f.add_param(gate, Type::I32);
-    let mut places = vec![];
-    for e in entries {
-        let types: Vec<Type> = f.blocks[*e].params.iter().map(|v| f.ty(*v)).collect();
-        let from = f.blocks[gate].params.len();
-        types.iter().for_each(|ty| _ = f.add_param(gate, *ty));
-        places.push(from..f.blocks[gate].params.len());
-    }
-    let types: Vec<Type> = f.blocks[gate].params.iter().map(|v| f.ty(*v)).collect();
-    for b in f.blocks.ids().filter(|b| *b != gate).collect::<Vec<_>>() {
-        let direct = matches!(f.blocks[b].term, Term::Jump(_));
-        let leading = matches!(f.blocks[b].term, Term::Invoke { .. });
-        let mut targets = vec![];
-        f.successors(b, |t| targets.push(t));
-        for t in &mut targets {
-            let Some(k) = entries.iter().position(|e| *e == t.block) else { continue };
-            let mut from = b;
-            if !direct {
-                let lead: Vec<Type> = if leading { types[places[k].clone()].to_vec() } else { vec![] };
-                *t = block_that_jumps(f, *t, &lead, b);
-                from = t.block;
-            }
-            let Term::Jump(old) = f.blocks[from].term else { unreachable!() };
-            let given = f.vals[old.args].to_vec();
-            let (term, span) = (std::mem::replace(&mut f.blocks[from].term, Term::None), f.blocks[from].term_span);
-            debug_assert!(matches!(term, Term::Jump(_)));
-            let mut x = Builder::at(f, from);
-            x.span = span;
-            let mut args = vec![x.iconst(Type::I32, k as i64)];
-            for (at, ty) in types.iter().enumerate().skip(1) {
-                args.push(if places[k].contains(&at) { given[at - places[k].start] } else { zero(&mut x, *ty) });
-            }
-            x.jump(gate, &args);
-            if direct {
-                let Term::Jump(new) = f.blocks[from].term else { unreachable!() };
-                *t = new;
-            }
-        }
-        let mut targets = targets.into_iter();
-        f.map_targets(b, |_| targets.next().unwrap());
-    }
-    let params = f.blocks[gate].params.clone();
-    let targets: Vec<(i64, Target)> = entries
-        .iter()
-        .zip(&places)
-        .enumerate()
-        .map(|(k, (e, place))| {
-            let args = f.vals.extend(params[place.clone()].iter().copied());
-            let to = Target { block: *e, args };
-            (k as i64, if args.is_empty() { to } else { block_that_jumps(f, to, &[], gate) })
-        })
-        .collect();
-    let default = targets[0].1;
-    let cases = f.cases.extend(targets.into_iter().skip(1));
-    f.blocks[gate].term = Term::Switch { val: label, cases, default };
-}
-
-pub fn zero(x: &mut Builder, ty: Type) -> Value {
-    if ty.is_vector() {
-        x.vconst(ty, &vec![0; ty.bytes() as usize])
-    } else if ty.is_float() {
-        x.ins(Inst::Fconst(ty, 0))
-    } else if ty.is_ptr() {
-        let none = x.i64(0);
-        x.cast(CastOp::IntToPtr, ty, none)
-    } else {
-        x.iconst(ty, 0)
     }
 }
 

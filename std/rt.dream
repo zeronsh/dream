@@ -65,12 +65,22 @@ pub fn panic(message: str) -> never {
 
 @noinline
 fn write_pending(base: usize) {
-    if base <= 1 { return }
-    let link = int_to_ptr<usize>(base)
-    write_pending(link.load())
-    let pending = int_to_ptr<usize>(link.add(1).load())
-    write_bytes(1, slice_from_raw(int_to_ptr<u8>(pending.load()), pending.add(1).load()))
-    pending.add(1).store(0)
+    var written = 0usize
+    while true {
+        var (link, last, asked) = (base, 0usize, 0usize)
+        while link > 1 && link != written {
+            last = link
+            let [next, pending] = int_to_ptr<[usize; 2]>(link).load()
+            asked = pending
+            link = next
+        }
+        if last == 0 { return }
+        let pending = int_to_ptr<[usize; 2]>(asked)
+        let [text, len] = pending.load()
+        write_bytes(1, slice_from_raw(int_to_ptr<u8>(text), len))
+        pending.store([text, 0])
+        written = last
+    }
 }
 
 @internal

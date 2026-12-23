@@ -101,7 +101,7 @@ impl Same<'_> {
 pub struct Merged {
     pub given: Vec<Version>,
     hashes: Vec<u64>,
-    home: Vec<FuncId>,
+    pub home: Vec<FuncId>,
     keys: Vec<u64>,
     pub kept: Vec<Version>,
 }
