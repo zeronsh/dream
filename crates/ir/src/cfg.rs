@@ -1,39 +1,12 @@
 
 use crate::*;
-use dream_base::BitSet;
 
 pub fn reverse_postorder(f: &Function) -> Vec<Block> {
-    search(f, |_| {})
-}
-
-fn search(f: &Function, mut edge: impl FnMut(Block)) -> Vec<Block> {
+    if f.blocks.is_empty() {
+        return vec![];
+    }
     let n = f.blocks.len();
-    let mut rpo = Vec::with_capacity(n);
-    if n == 0 {
-        return rpo;
-    }
-    const DONE: u32 = 1 << 31;
-    let mut seen = BitSet::new(n);
-    let mut stack: Vec<u32> = Vec::with_capacity(32);
-    stack.push(Function::ENTRY.0);
-    while let Some(top) = stack.pop() {
-        if top & DONE != 0 {
-            rpo.push(Block(top & !DONE));
-            continue;
-        }
-        if !seen.insert(top as usize) {
-            continue;
-        }
-        stack.push(top | DONE);
-        f.successors(Block(top), |t| {
-            edge(t.block);
-            if !seen.contains(t.block.0 as usize) {
-                stack.push(t.block.0);
-            }
-        });
-    }
-    rpo.reverse();
-    rpo
+    explore(f, &mut vec![u32::MAX; n], &mut vec![0; n + 2]).0
 }
 
 #[derive(Clone, Debug, Default)]
@@ -66,68 +39,118 @@ pub struct Cfg {
     pub order: IndexVec<Block, u32>,
     pub preds: Edges,
     pub idom: IndexVec<Block, Block>,
-    pub dom_in: IndexVec<Block, u32>,
-    pub dom_out: IndexVec<Block, u32>,
+    below: IndexVec<Block, (u32, u32)>,
+}
+
+struct Ways {
+    list: Vec<Block>,
+    of: Vec<(u32, u32)>,
+}
+impl Ways {
+    fn of(&self, b: Block) -> &[Block] {
+        let (from, to) = self.of[b.0 as usize];
+        &self.list[from as usize..to as usize]
+    }
+}
+
+fn explore(f: &Function, order: &mut [u32], into: &mut [u32]) -> (Vec<Block>, Ways) {
+    const DONE: u32 = 1 << 31;
+    const SEEN: u32 = 0;
+    let n = f.blocks.len();
+    let mut rpo = Vec::with_capacity(n);
+    let mut ways = Ways { list: Vec::with_capacity(2 * n), of: vec![(0, 0); n] };
+    let mut stack: Vec<u32> = Vec::with_capacity(32);
+    stack.push(Function::ENTRY.0);
+    while let Some(top) = stack.pop() {
+        if top & DONE != 0 {
+            rpo.push(Block(top & !DONE));
+            continue;
+        }
+        if std::mem::replace(&mut order[top as usize], SEEN) == SEEN {
+            continue;
+        }
+        let from = ways.list.len();
+        let list = &mut ways.list;
+        match &f.blocks[Block(top)].term {
+            Term::Jump(t) => list.push(t.block),
+            Term::Br { then: a, els: b, .. } | Term::Invoke { ok: a, err: b, .. } => list.extend_from_slice(&[a.block, b.block]),
+            Term::Switch { cases, default, .. } => {
+                list.extend(f.cases[*cases].iter().map(|c| c.1.block));
+                list.push(default.block);
+            }
+            _ => {
+                rpo.push(Block(top));
+                ways.of[top as usize] = (from as u32, from as u32);
+                continue;
+            }
+        }
+        ways.of[top as usize] = (from as u32, list.len() as u32);
+        stack.push(top | DONE);
+        for t in &list[from..] {
+            into[t.0 as usize + 2] += 1;
+            if order[t.0 as usize] != SEEN {
+                stack.push(t.0);
+            }
+        }
+    }
+    rpo.reverse();
+    (rpo, ways)
 }
 
 impl Cfg {
     pub fn compute(f: &Function) -> Cfg {
         let n = f.blocks.len();
-        let mut c = Cfg {
-            rpo: vec![],
-            order: IndexVec::from_elem(u32::MAX, n),
-            preds: Edges::default(),
-            idom: IndexVec::from_elem(Block::NONE, n),
-            dom_in: IndexVec::from_elem(0, n),
-            dom_out: IndexVec::from_elem(0, n),
-        };
+        let mut c = Cfg { rpo: vec![], order: IndexVec::from_elem(u32::MAX, n), preds: Edges::default(), idom: IndexVec::from_elem(Block::NONE, n), below: IndexVec::from_elem((0, 0), n) };
         if n == 0 {
             c.preds.start = vec![0];
             return c;
         }
         let mut into = vec![0u32; n + 2];
-        c.rpo = search(f, |t| into[t.0 as usize + 2] += 1);
-        for i in 2..n + 2 {
-            into[i] += into[i - 1];
+        let ways;
+        (c.rpo, ways) = explore(f, &mut c.order.raw, &mut into);
+        let mut edges = 0;
+        for k in &mut into[2..] {
+            edges += *k;
+            *k = edges;
         }
-        let edges = into[n + 1] as usize;
-        c.preds.list = vec![Block::NONE; edges];
-        let count = c.rpo.len();
-        let mut room = vec![0u32; edges + 4 * count];
-        let (from, room) = room.split_at_mut(edges);
-        let (idom, room) = room.split_at_mut(count);
-        let (met, room) = room.split_at_mut(count);
-        let (size, next) = room.split_at_mut(count);
+        c.preds.list = vec![Block::NONE; edges as usize];
         for (i, &b) in c.rpo.iter().enumerate() {
             c.order[b] = i as u32;
         }
         let mut back = vec![];
         for (i, &b) in c.rpo.iter().enumerate() {
-            f.successors(b, |t| {
-                let k = &mut into[t.block.0 as usize + 1];
+            for t in ways.of(b) {
+                let k = &mut into[t.0 as usize + 1];
                 c.preds.list[*k as usize] = b;
-                from[*k as usize] = i as u32;
                 *k += 1;
-                let to = c.order[t.block];
+                let to = c.order[*t];
                 if to <= i as u32 {
                     back.push((i as u32, to));
                 }
-            });
+            }
         }
         into.truncate(n + 1);
+        c.preds.start = into;
+        c.dominators(&back);
+        c
+    }
+    fn dominators(&mut self, back: &[(u32, u32)]) {
+        let count = self.rpo.len();
+        let mut room = vec![0u32; 3 * count];
+        let (idom, room) = room.split_at_mut(count);
+        let (met, size) = room.split_at_mut(count);
         idom[1..].fill(u32::MAX);
         let mut stamp = 0;
         loop {
             let mut changed = false;
-            for (i, &b) in c.rpo.iter().enumerate().skip(1) {
-                let from = &from[into[b.0 as usize] as usize..into[b.0 as usize + 1] as usize];
+            for (i, &b) in self.rpo.iter().enumerate().skip(1) {
                 let mut new = u32::MAX;
-                if let [p] = *from {
-                    new = p;
+                if let [p] = self.preds[b] {
+                    new = self.order[p];
                 } else {
                     stamp += 1;
-                    for &p in from {
-                        let mut p = p;
+                    for p in &self.preds[b] {
+                        let mut p = self.order[*p];
                         if idom[p as usize] == u32::MAX {
                             continue;
                         }
@@ -153,24 +176,22 @@ impl Cfg {
                 break;
             }
         }
-        c.preds.start = into;
+        let next = met;
         size.fill(1);
         next.fill(1);
         for i in (1..count).rev() {
             size[idom[i] as usize] += size[i];
         }
-        c.idom[Function::ENTRY] = Function::ENTRY;
-        c.dom_out[Function::ENTRY] = size[0];
-        for (i, &b) in c.rpo.iter().enumerate().skip(1) {
+        self.idom[Function::ENTRY] = Function::ENTRY;
+        self.below[Function::ENTRY] = (0, size[0]);
+        for (i, &b) in self.rpo.iter().enumerate().skip(1) {
             let k = idom[i] as usize;
-            let p = c.rpo[k];
-            let start = c.dom_in[p] + next[k];
+            let p = self.rpo[k];
+            let start = self.below[p].0 + next[k];
             next[k] += size[i];
-            c.idom[b] = p;
-            c.dom_in[b] = start;
-            c.dom_out[b] = start + size[i];
+            self.idom[b] = p;
+            self.below[b] = (start, start + size[i]);
         }
-        c
     }
     fn intersect(&self, mut a: Block, mut b: Block) -> Block {
         while a != b {
@@ -197,7 +218,8 @@ impl Cfg {
     }
     #[inline]
     pub fn dominates(&self, a: Block, b: Block) -> bool {
-        self.dom_in[a] <= self.dom_in[b] && self.dom_in[b] < self.dom_out[a]
+        let ((from, to), (at, _)) = (self.below[a], self.below[b]);
+        from <= at && at < to
     }
     pub fn dom_children(&self) -> IndexVec<Block, Vec<Block>> {
         let mut ch = IndexVec::from_elem(vec![], self.idom.len());
