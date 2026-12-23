@@ -1,5 +1,6 @@
 use crate::Hash128;
 use crate::alloc::enter_zone;
+use crate::lock::Lock;
 use crate::system::{self, COMMITS, MAPPED_IN, Original, PAGE, Positioned, hold_folder, prefer_huge_pages};
 use std::alloc::Layout;
 use std::fs::File;
@@ -7,7 +8,7 @@ use std::hash::BuildHasher;
 use std::io::{Error, Result};
 use std::path::Path;
 use std::ptr::null_mut;
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering};
 
 const ROOTS: usize = 8;
@@ -68,8 +69,8 @@ pub(crate) fn commit(zone: Zone, end: usize) -> bool {
 }
 #[cold]
 fn commit_more(zone: Zone, end: usize) -> bool {
-    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
-    let _held = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    static ONE_AT_A_TIME: Lock<()> = Lock::new(());
+    let _held = ONE_AT_A_TIME.lock();
     let committed = &COMMITTED[zone as usize - 1];
     let now = committed.load(Ordering::Relaxed);
     if end <= now {
@@ -94,9 +95,6 @@ pub fn current() -> Zone {
 }
 pub(crate) fn switch(to: Zone) -> Zone {
     let before = current();
-    if before == Zone::System {
-        lock_once_outside_the_zones();
-    }
     CURRENT.store(to as usize, Ordering::SeqCst);
     enter_zone(to);
     before
@@ -140,19 +138,15 @@ struct Spare {
     open: [(*mut u8, usize); ZONES],
 }
 unsafe impl Send for Spare {}
-static SPARE: Mutex<Spare> = Mutex::new(Spare { lists: [[null_mut(); SIZE_CLASSES]; ZONES], open: [(null_mut(), 0); ZONES] });
-
-fn lock_once_outside_the_zones() {
-    drop(SPARE.lock().unwrap_or_else(|e| e.into_inner()));
-}
+static SPARE: Lock<Spare> = Lock::new(Spare { lists: [[null_mut(); SIZE_CLASSES]; ZONES], open: [(null_mut(), 0); ZONES] });
 
 pub(crate) fn hold_spare<T>(run: impl FnOnce() -> T) -> T {
-    let _held = SPARE.lock().unwrap_or_else(|e| e.into_inner());
+    let _held = SPARE.lock();
     crate::alloc::hold_known(run)
 }
 
 pub(crate) fn wipe_spare(zone: Zone) {
-    let mut spare = SPARE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut spare = SPARE.lock();
     for (class, list) in spare.lists[zone as usize - 1].iter_mut().enumerate() {
         unsafe { crate::alloc::wipe_list(list, large_size(class)) };
     }
@@ -163,7 +157,7 @@ pub(crate) fn wipe_spare(zone: Zone) {
 }
 
 pub(crate) fn alloc_chunk(zone: Zone, wanted: usize) -> (*mut u8, usize) {
-    let mut spare = SPARE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut spare = SPARE.lock();
     let Spare { lists, open } = &mut *spare;
     let (at, left) = &mut open[zone as usize - 1];
     if *left == 0 {
@@ -193,7 +187,7 @@ pub(crate) fn large_class(size: usize) -> (usize, usize) {
 pub(crate) fn alloc_large(zone: Zone, l: Layout) -> (*mut u8, bool) {
     let (class, size) = large_class(l.size());
     if l.align() <= PAGE {
-        let mut spare = SPARE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut spare = SPARE.lock();
         let slot = &mut spare.lists[zone as usize - 1][class];
         let p = *slot;
         if !p.is_null() && p as usize % l.align() == 0 {
@@ -208,7 +202,7 @@ pub(crate) fn free_large(p: *mut u8, size: usize) {
     if zone == Zone::Library || zone == Zone::Kept && IS_LOADED.load(Ordering::Relaxed) {
         return;
     }
-    let mut spare = SPARE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut spare = SPARE.lock();
     let slot = &mut spare.lists[zone as usize - 1][large_class(size).0];
     unsafe { *(p as *mut *mut u8) = *slot };
     *slot = p;
