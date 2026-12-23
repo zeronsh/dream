@@ -178,6 +178,7 @@ impl Machine for X64 {
     const RETURN_ADDRESS: u32 = 8;
     const EXCHANGES_VECTORS: bool = false;
     const MASKS: bool = true;
+    const FILLS: bool = true;
     fn expand(f: &Function, cpu: &Cpu) -> Option<Function> {
         expand::expand(f, cpu)
     }

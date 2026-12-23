@@ -6,6 +6,7 @@ use std::marker::PhantomData;
 
 const BYTES32: Type = Type::I8.vec(32);
 const BYTES16: Type = Type::I8.vec(16);
+const LONG_FILL: i64 = 1 << 20;
 
 pub fn expand_ops<M: Machine>(f: &Function, cpu: &Cpu, wide: bool) -> Option<Function> {
     let work: Vec<Block> = f.blocks.iter_enumerated().filter(|(_, d)| d.insts.iter().any(|i| M::needs_expansion(f, cpu, wide, d.cold, &f.insts[*i].op))).map(|b| b.0).collect();
@@ -430,6 +431,15 @@ impl<M: Machine> Expander<'_, M> {
         self.put(c, d);
         self.b.jump(done, &[]);
         self.b.switch_to(large);
+        if M::FILLS && self.b.f.as_iconst(n).is_none_or(|k| k >= LONG_FILL) {
+            let (long, loops) = (self.b.block(), self.b.block());
+            self.at_least(n, LONG_FILL, long, loops);
+            self.b.f.blocks[long].cold = true;
+            self.b.switch_to(long);
+            self.b.emit(Inst::MemSet(d, c, n, 0));
+            self.b.jump(done, &[]);
+            self.b.switch_to(loops);
+        }
         let dt = self.at(d, n, 32);
         let back = self.b.i64(32);
         let limit = self.b.bin(BinOp::Sub, n, back);

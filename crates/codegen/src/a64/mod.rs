@@ -185,6 +185,7 @@ impl Machine for A64 {
     const RETURN_ADDRESS: u32 = 0;
     const EXCHANGES_VECTORS: bool = true;
     const MASKS: bool = false;
+    const FILLS: bool = false;
     const SET_ON_ENTRY: RegSet = RegSet(1 << abi::THREAD.0);
     fn expand(f: &Function, cpu: &Cpu) -> Option<Function> {
         expand::expand(f, cpu)
