@@ -1,3 +1,4 @@
+use std.intrinsics.size_of
 use std.rand.Random
 
 const SLOTS: u32 = 24
@@ -42,21 +43,22 @@ impl Homes {
         needs Alloc
     {
         let page = slot / PAGE
-        if page >= self.pages.len || self.pages[page].len == 0 { self.open(page) }
+        if page >= self.pages.len || self.pages[page].len <= slot % PAGE { self.open(page, slot % PAGE) }
         self.pages[page][slot % PAGE] = home
         self.used[page] += 1
     }
     @cold
     @noinline
-    fn open(mut self, page: usize)
+    fn open(mut self, page: usize, at: usize)
         needs Alloc
     {
         while self.pages.len <= page {
             self.pages.push([])
             self.used.push(0)
         }
-        self.pages[page] = Vec.with_capacity(PAGE)
-        self.pages[page].resize(PAGE, 0)
+        let size = max((at + 1).next_power_of_two(), 16)
+        self.pages[page].reserve(size - self.pages[page].len)
+        self.pages[page].resize(size, 0)
     }
     fn add_all(mut self, rows: [Row], leaf: u32)
         needs Alloc
@@ -64,7 +66,8 @@ impl Homes {
         var i = 0
         while i < rows.len {
             let page = rows[i].slot() / PAGE
-            if page >= self.pages.len || self.pages[page].len == 0 { self.open(page) }
+            let most = min(PAGE - 1, rows[i].slot() % PAGE + rows.len - i - 1)
+            if page >= self.pages.len || self.pages[page].len <= most { self.open(page, most) }
             let count = settle_in(mut self.pages[page], rows[i..], page, leaf)
             self.used[page] += count as u16
             i += count
@@ -87,7 +90,7 @@ impl Homes {
 fn settle_in(mut homes: [u32], rows: [Row], page: usize, leaf: u32) -> usize {
     for i in 0..rows.len {
         let row = rows[i]
-        if row.slot() / PAGE != page { return i }
+        if row.slot() / PAGE != page || row.slot() % PAGE >= homes.len { return i }
         homes[row.slot() % PAGE] = row.name & ~SLOT | leaf
     }
     rows.len
@@ -199,6 +202,11 @@ impl Order {
             tail: 0,
             len: 0
         }
+    }
+    pub fn bytes(self) -> usize {
+        var sum = self.homes.pages.capacity() * (size_of<Vec<u32>>() + 2)
+        for page in self.homes.pages { sum += page.capacity() * 4 }
+        sum + self.leaves.capacity() * size_of<Leaf>() + self.inners.capacity() * size_of<Inner>()
     }
     @inline
     fn home(self, row: Row) -> u32 {
@@ -343,7 +351,10 @@ impl Order {
     fn new_leaf(mut self) -> u32
         needs Alloc
     {
-        if self.leaves.len == 0 { self.leaves.push(Leaf {}) }
+        if self.leaves.len == 0 {
+            self.leaves = Vec.with_capacity(2)
+            self.leaves.push(Leaf {})
+        }
         let free = self.free_leaf
         if free != 0 {
             self.free_leaf = self.leaves[free as usize].next

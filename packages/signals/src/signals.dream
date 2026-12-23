@@ -1302,14 +1302,14 @@ impl<W> Graph<W> {
     {
         let base = self.base
         let old = base.at<Comp>(me).peek().scope
+        base.hot().place().parent = base.scope_of(me)
+        base.hot().place().level = (base.at<Comp>(me).peek().flags >> LEVEL) +% 1
         if old != 0 {
             base.at<Comp>(me).place().scope = 0
             self.close(old)
         }
         let flags = base.at<Comp>(me).peek().flags
         base.at<Comp>(me).place().flags = flags & ~STATE | RUNNING
-        base.hot().place().parent = base.scope_of(me)
-        base.hot().place().level = (flags >> LEVEL) +% 1
         self.begin(me)
         (base.at<static fn(mut Graph<W>, u32)>(me +% STEP).load())(mut self, me)
         let made = base.hot().peek().scope

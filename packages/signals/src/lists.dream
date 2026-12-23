@@ -1,4 +1,4 @@
-use flow.{Cursor, Delta, Flow}
+use flow.{Cursor, Delta, Flow, cut_zeros}
 use items.Items
 use order.{END, Order, Row}
 use signals.{Area, Graph, Memo, Read, Signal}
@@ -26,6 +26,7 @@ impl<T: Owned> List<T> {
     pub fn view(self) -> View<T> { View { items: self.items, flow: self.flow.read() } }
     pub fn order<W>(self, g: Graph<W>) -> view Order from g { g.get(self.flow).order }
     pub fn len<W>(self, g: Graph<W>) -> usize { g.get(self.flow).order.len }
+    pub fn bytes<W>(self, g: Graph<W>) -> usize { g.peek(self.items).bytes() + g.peek(self.flow).bytes() }
     pub fn get<W>(self, g: Graph<W>, row: Row) -> view T? from g { self.view().get(g, row) }
 
     pub fn insert<W>(self, mut g: Graph<W>, before: Row, move item: T) -> Row
@@ -191,6 +192,7 @@ impl<T: Owned> View<T> {
         let _ = g.get(self.flow)
         g.peek(self.items).get(row)
     }
+    pub fn bytes<W>(self, g: Graph<W>) -> usize { g.peek(self.flow).bytes() }
     pub fn peek<W>(self, g: Graph<W>, row: Row) -> view T? from g { g.peek(self.items).get(row) }
 
     pub fn filter<W, P: Eq + Owned, F: move fn(Graph<W>) -> P, K: move fn(P, T) -> bool>(self, mut g: Graph<W>, move param: F, move keep: K) -> View<T>
@@ -245,6 +247,8 @@ impl<T: Owned> View<T> {
                 sum.total += share - sum.shares[row.slot()]
                 sum.shares[row.slot()] = share
             }
+            let rows = g.get(source).order.len
+            if sum.shares.len > 64 * (rows + 16) { cut_zeros(mut sum.shares, 0) }
             sum.total != was
         })
         g.memo(move |g| g.get(sums).total)

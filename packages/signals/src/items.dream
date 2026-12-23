@@ -1,4 +1,5 @@
 use order.Row
+use std.intrinsics.size_of
 use std.mem.replace
 
 const PAGE: usize = 64
@@ -19,18 +20,24 @@ pub struct Items<T> {
 }
 
 impl<T> Items<T> {
+    pub fn bytes(self) -> usize {
+        var sum = self.pages.capacity() * size_of<Page<T>>()
+        for page in self.pages { sum += page.cells.capacity() * size_of<T?>() }
+        sum
+    }
     pub fn new() -> Items<T> { Items { pages: [], open: 0, idle: 0 } }
     pub fn add(mut self, move item: T) -> Row
         needs Alloc
     {
         if self.open == 0 {
             let first = self.pages.len == 0
+            if first { self.pages = Vec.with_capacity(1) }
             self.pages.push(Page { cells: [], free: if first { ~1u64 } else { ~0u64 }, count: 0, next: 0, is_listed: true, lives: [0; 64] })
             self.open = self.pages.len as u32
         }
         let page = self.open as usize - 1
-        if self.pages[page].cells.len == 0 { self.fill(page) }
         let at = self.pages[page].free.trailing_zeros() as usize
+        if self.pages[page].cells.len <= at { self.fill(page, at) }
         self.pages[page].cells[at] = Some(move item)
         self.pages[page].count += 1
         let left = self.pages[page].free & (self.pages[page].free - 1)
@@ -67,11 +74,9 @@ impl<T> Items<T> {
     fn new_page(mut self, move cells: Vec<T?>)
         needs Alloc
     {
-        var all = move cells
-        let count = all.len
-        for _ in count..PAGE { all.push(None) }
+        let count = cells.len
         let free = if count == PAGE { 0u64 } else { ~0u64 << count }
-        self.pages.push(Page { cells: move all, free, count: count as u32, next: 0, is_listed: free != 0, lives: [0; 64] })
+        self.pages.push(Page { cells: move cells, free, count: count as u32, next: 0, is_listed: free != 0, lives: [0; 64] })
         if free != 0 { self.open = self.pages.len as u32 }
     }
     @inline
@@ -113,11 +118,13 @@ impl<T> Items<T> {
     }
     @cold
     @noinline
-    fn fill(mut self, page: usize)
+    fn fill(mut self, page: usize, at: usize)
         needs Alloc
     {
-        self.pages[page].cells = Vec.with_capacity(PAGE)
-        for _ in 0..PAGE { self.pages[page].cells.push(None) }
+        let size = max((at + 1).next_power_of_two(), 8)
+        let had = self.pages[page].cells.len
+        self.pages[page].cells.reserve(size - had)
+        for _ in had..size { self.pages[page].cells.push(None) }
     }
     @noinline
     fn rest(mut self, page: usize) {

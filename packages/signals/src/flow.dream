@@ -1,4 +1,5 @@
 use order.{END, Order, Row}
+use std.intrinsics.size_of
 use std.mem.replace
 
 const REMOVE: u32 = 0
@@ -49,9 +50,10 @@ impl Log {
             }
         }
         if self.entries.len > most {
-            let old = self.entries.len / 2
+            let old = max(self.entries.len / 2, self.entries.len - most)
             for i in 0..old { self.base += (self.entries[i].run & COUNT) as u64 }
             self.entries.drain_front(old)
+            if self.entries.capacity() > most * 4 { self.entries = self.entries.to_vec() }
         }
         self.entries.push(Entry { first: row.name, run: kind << 30 | run })
     }
@@ -74,6 +76,9 @@ impl Flow {
         Flow { order: Order.new(), log: Log { entries: [], base: 0, end: 0, is_read: false }, edits: 0, work: Work.new() }
     }
     pub fn is_read(mut self) { self.log.is_read = true }
+    pub fn bytes(self) -> usize {
+        self.order.bytes() + self.log.entries.capacity() * size_of<Entry>() + self.work.cursor.bytes() + self.work.stale.capacity() * size_of<Stale>()
+    }
     pub fn edits(self) -> u64 { self.edits }
     fn record(mut self, kind: u32, row: Row)
         needs Alloc
@@ -243,11 +248,14 @@ pub struct Cursor {
 
 impl Cursor {
     pub fn new() -> Cursor { Cursor { at: u64.MAX, states: [], touched: [], deltas: [] } }
+    pub fn bytes(self) -> usize {
+        self.states.capacity() + self.touched.capacity() * 4 + self.deltas.capacity() * size_of<Delta>()
+    }
     fn state(self, slot: usize) -> u8 { if slot < self.states.len { self.states[slot] } else { 0 } }
     fn set(mut self, slot: usize, state: u8)
         needs Alloc
     {
-        if slot >= self.states.len { self.states.resize(max(slot + 1, self.states.len * 2), 0) }
+        if slot >= self.states.len { self.states.resize((slot + 64) & ~63, 0) }
         self.states[slot] = state
     }
     pub fn read(mut self, flow: Flow)
@@ -258,9 +266,10 @@ impl Cursor {
         self.at = flow.log.end
         if from == u64.MAX || from < flow.log.base { return self.reload(flow, from != u64.MAX) }
         if from == flow.log.end { return }
-        if flow.log.end - from == 1 { return self.take_one(flow) }
+        if flow.log.end - from == 1 && self.states.len <= 64 * (flow.order.len + 16) { return self.take_one(flow) }
         self.gather(flow, from)
         self.settle(flow)
+        if self.states.len > 64 * (flow.order.len + 16) { cut_zeros(mut self.states, 0) }
     }
     @inline
     fn take_one(mut self, flow: Flow)
@@ -376,6 +385,15 @@ impl Cursor {
         }
         if self.touched.capacity() > KEPT { self.touched = [] } else { self.touched.clear() }
     }
+}
+
+pub fn cut_zeros<T: Copy + Eq>(mut all: Vec<T>, zero: T)
+    needs Alloc
+{
+    var len = all.len
+    while len > 0 && all[len - 1] == zero { len -= 1 }
+    all.truncate(len)
+    if all.capacity() > 4 * len + 64 { all = all.to_vec() }
 }
 
 struct Stale { row: Row, is_placed: bool, is_updated: bool }
