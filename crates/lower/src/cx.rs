@@ -476,7 +476,7 @@ impl<'a> Cx<'a> {
             TyKind::Simd(t, n) => {
                 let lanes = n.as_const().unwrap_or(1);
                 let laned = matches!(t.kind(), TyKind::Int(_) | TyKind::Float(_));
-                if !laned || !matches!(lanes, 2 | 4 | 8 | 16 | 32) || self.layout(t).size * lanes as u64 > WIDEST_VECTOR {
+                if !laned || !matches!(lanes, 2 | 4 | 8 | 16 | 32 | 64) || self.layout(t).size * lanes as u64 > WIDEST_VECTOR {
                     return Layout { size: WIDEST_VECTOR + 1, ..scalar(ty, Type::I8.vec(WIDEST_VECTOR as u32), None) };
                 }
                 let (e, lanes) = (self.layout(t), lanes as u32);

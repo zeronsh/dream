@@ -143,13 +143,16 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let inside = self.b.vconst(Type::I8.vec(whole), &inside);
             self.b.bin(BinOp::Add, first, inside)
         };
-        let found = if whole == 2 * BLOCK {
-            let low = self.shuffled(bytes, bytes, (0..whole as u8).map(|k| k % BLOCK as u8));
-            let high = self.shuffled(bytes, bytes, (0..whole as u8).map(|k| k % BLOCK as u8 + BLOCK as u8));
-            let one = self.every(Type::I8.vec(whole), BLOCK as i64);
-            let second = self.b.bin(BinOp::Sub, at, one);
-            let (x, y) = (self.looked_up(low, at), self.looked_up(high, second));
-            self.b.bin(BinOp::Or, x, y)
+        let found = if whole > BLOCK {
+            let mut all = None;
+            for first in (0..whole).step_by(BLOCK as usize) {
+                let part = self.shuffled(bytes, bytes, (0..whole).map(|k| (k % BLOCK + first) as u8));
+                let before = self.every(Type::I8.vec(whole), first as i64);
+                let at = if first == 0 { at } else { self.b.bin(BinOp::Sub, at, before) };
+                let found = self.looked_up(part, at);
+                all = Some(all.map_or(found, |x| self.b.bin(BinOp::Or, x, found)));
+            }
+            all.unwrap()
         } else if whole == BLOCK {
             self.looked_up(bytes, at)
         } else {

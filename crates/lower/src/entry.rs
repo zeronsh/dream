@@ -21,7 +21,12 @@ pub struct Compiled {
 }
 
 pub fn compile(cx: &Cx, cache: &mut Cache, key: InstKey) -> Compiled {
-    let (c, reads) = separately(|| translate(cx, cache, key));
+    let (mut c, reads) = separately(|| translate(cx, cache, key));
+    if c.f.passes_wide(dream_ir::Type::MAX_PASSED_BYTES) {
+        c.f = c.f.passed_in_halves(dream_ir::Type::MAX_PASSED_BYTES);
+        c.sigs = c.sigs.iter().map(|s| s.passed_in_halves(dream_ir::Type::MAX_PASSED_BYTES)).collect();
+        c.record = None;
+    }
     let mut uses = if key.part == Part::Exports { vec![] } else { crate::uses_of(&c.f) };
     if key.part == Part::Exports || key.part == Part::Entry && cx.opts.target.is_wasm() {
         uses.extend(cx.exports().map(|(def, _)| dream_ir::Sym::Func(cx.inst(InstKey { def, part: Part::Called, args: &[] }).0)));

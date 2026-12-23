@@ -22,7 +22,7 @@ intrinsics! {
     FloatBits = "float_bits", FloatFromBits = "float_from_bits",
     SimdSplat = "simd_splat", SimdLoad = "simd_load", SimdStore = "simd_store", SimdAdd = "simd_add", SimdSub = "simd_sub", SimdMul = "simd_mul", SimdDiv = "simd_div",
     SimdAnd = "simd_and", SimdOr = "simd_or", SimdXor = "simd_xor", SimdAndNot = "simd_andnot", SimdShl = "simd_shl", SimdShr = "simd_shr",
-    SimdEq = "simd_eq", SimdLt = "simd_lt", SimdGt = "simd_gt", SimdMin = "simd_min", SimdMax = "simd_max", SimdSelect = "simd_select", SimdMask = "simd_mask",
+    SimdEq = "simd_eq", SimdLt = "simd_lt", SimdGt = "simd_gt", SimdMin = "simd_min", SimdMax = "simd_max", SimdSelect = "simd_select", SimdMask = "simd_mask", SimdMaskWide = "simd_mask_wide",
     SimdShuffleBytes = "simd_shuffle_bytes", SimdExtract = "simd_extract", SimdInsert = "simd_insert", SimdReduceAdd = "simd_reduce_add", SimdFma = "simd_fma", SimdCast = "simd_cast",
     SimdAddSat = "simd_add_sat", SimdSubSat = "simd_sub_sat", SimdMulHigh = "simd_mul_high", SimdNeg = "simd_neg", SimdNarrow = "simd_narrow", SimdReinterpret = "simd_reinterpret", SimdSteps = "simd_steps",
     SimdLow = "simd_low", SimdHigh = "simd_high", SimdJoin = "simd_join", SimdPermute = "simd_permute", SimdPick = "simd_pick", SimdBits = "simd_bits", SimdReduceMin = "simd_reduce_min", SimdReduceMax = "simd_reduce_max",

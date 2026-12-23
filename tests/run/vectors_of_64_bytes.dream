@@ -1,0 +1,93 @@
+type Bytes = Simd<u8, 64>
+type Words = Simd<u64, 8>
+type Points = Simd<f64, 8>
+
+@noinline
+fn mixed(a: Bytes, b: Bytes, n: u64, c: Words) -> (Bytes, Words, u64) {
+    let same = a.lanes_eq(b)
+    (same.select(a + b, a ^ b), c + Simd.splat(n), same.mask64())
+}
+
+@noinline
+fn sum_of(points: [f64]) -> f64 {
+    var all: Points = Simd.splat(0.0)
+    var i = 0usize
+    while points.len - i >= 8
+        invariant i <= points.len
+    {
+        all = all + Simd.load(points[i..])
+        i += 8
+    }
+    all.sum() + points[i..].iter().sum()
+}
+
+struct Held {
+    first: u8
+    bytes: Bytes
+    words: Words
+}
+
+@noinline
+fn kept(mut h: Held, x: u64) -> Held {
+    h.words = h.words.with_lane(7, x)
+    h.bytes = h.bytes.reversed()
+    Held { first: h.first + 1, bytes: h.bytes, words: h.words }
+}
+
+@noinline
+fn through_calls(depth: u32, v: Bytes) -> Bytes {
+    if depth == 0 { return v }
+    through_calls(depth - 1, v + Simd.splat(1)) ^ v
+}
+
+@noinline
+fn many(
+    a: Bytes,
+    b: Bytes,
+    c: Bytes,
+    d: Bytes,
+    e: Bytes,
+    f: u8,
+    g: Bytes,
+    h: Bytes,
+    i: Bytes,
+    j: Bytes,
+    k: Bytes
+) -> Bytes {
+    a + b * Simd.splat(f) + (c - d) + (e ^ g) + h + (i & j) - k
+}
+
+fn main()
+    needs Out
+{
+    let steps: Bytes = Simd.steps()
+    let twos: Bytes = steps & Simd.splat(0xfe)
+    let (sums, words, mask) = mixed(steps, twos, 1 << 40, Simd.steps())
+    Out.println("{sums:?}")
+    Out.println("{words:?} {mask:x} {mask.count_ones()}")
+    Out.println("{steps.lanes_gt(Simd.splat(60)).any()} {steps.lanes_lt(Simd.splat(64)).all()} {steps.sum()} {steps.greatest()}")
+    var points = [0.0; 37]
+    for i in 0..37usize { points[i] = i as f64 * 0.5 }
+    Out.println("{sum_of(points)}")
+    let h = kept(mut Held { first: 1, bytes: steps, words: Simd.splat(3) }, 99)
+    Out.println("{h.first} {h.bytes:?} {h.words:?}")
+    Out.println("{through_calls(5, steps):?}")
+    Out.println("{steps.permute(steps.reversed()):?}")
+    Out.println("{steps.pick(twos, steps << 1):?}")
+    let odd = (steps & Simd.splat(1)).lanes_eq(Simd.splat(1))
+    Out.println("{steps.compress(odd):?} {steps.expand(odd):?}")
+    var out = [0u8; 64]
+    Out.println("{steps.compress_into(steps.lanes_gt(Simd.splat(40)), mut out)} {out:?}")
+    Out.println("{steps.slide(twos, 5):?}")
+    let half: Simd<u8, 32> = steps.high()
+    let whole: Bytes = half.join(steps.low())
+    Out.println("{whole:?}")
+    let wide: Simd<i32, 16> = Simd.steps()
+    Out.println("{(wide * wide - Simd.splat(50)).abs():?} {wide.to<f32>().sqrt().to<i32>():?} {wide.permute(Simd.splat(3u8)):?}")
+    let short: Simd<u16, 32> = Simd.steps()
+    Out.println("{(short * Simd.splat(2100)).mul_high(Simd.splat(7)):?} {(short * Simd.splat(2100)).narrow<u8>():?}")
+    Out.println("{steps.view_as<u64, 8>().lanes_gt(Simd.splat(1 << 61)).mask64():x}")
+    Out.println("{steps.lookup(steps.reversed()):?}")
+    let least: Bytes = Simd.splat(1)
+    Out.println("{many(steps, twos, least, steps, twos, 3, least, steps, twos, steps, least):?}")
+}

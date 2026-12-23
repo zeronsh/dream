@@ -6,6 +6,7 @@ pub mod floats;
 pub mod foreign;
 pub mod legalize;
 pub mod parse;
+pub mod passed;
 pub mod print;
 pub mod verify;
 

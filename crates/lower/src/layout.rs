@@ -3,7 +3,7 @@ use dream_thir::{CKind, Ty};
 use dream_thir::reads::Reads;
 
 pub const MAX_COMPS: usize = 6;
-pub const WIDEST_VECTOR: u64 = 32;
+pub const WIDEST_VECTOR: u64 = 64;
 pub const TOO_LARGE: u64 = 1 << 31;
 pub const MOST_ELEMENTS: u64 = i64::MAX as u64;
 
@@ -123,8 +123,12 @@ impl Layout {
     }
     pub fn class_count(&self) -> (usize, usize) {
         let g = self.comps.iter().filter(|c| c.ty.is_gpr()).count();
-        (g, self.comps.len() - g)
+        (g, registers(&self.comps) - g)
     }
+}
+
+fn registers(comps: &[Comp]) -> usize {
+    comps.iter().map(|c| if c.ty.bytes() > Type::MAX_PASSED_BYTES { (c.ty.bytes() / 16) as usize } else { 1 }).sum()
 }
 
 pub fn scalar(ty: Ty, t: Type, niche: Option<(i64, i64, u32)>) -> Layout {
@@ -320,7 +324,7 @@ fn place_in_order(fields: &[Lay]) -> Placed {
     p
 }
 fn placed(ty: Ty, fields: &[Lay], p: Placed) -> Layout {
-    let ssa = fields.iter().all(|f| f.ssa) && fields.iter().map(|f| f.n()).sum::<usize>() <= MAX_COMPS;
+    let ssa = fields.iter().all(|f| f.ssa) && fields.iter().map(|f| registers(&f.comps)).sum::<usize>() <= MAX_COMPS;
     let mut comps = vec![];
     let mut out = vec![];
     for (l, &off) in fields.iter().zip(&p.offs) {
@@ -558,7 +562,7 @@ fn merge(variants: &[Vec<Lay>], placed: &[Placed], absent: &[bool], fixed: Vec<C
         comps.push(Comp { ty, off, holds: Holds::Anything });
         end = off + size;
     }
-    (comps.len() <= MAX_COMPS).then_some(comps)
+    (registers(&comps) <= MAX_COMPS).then_some(comps)
 }
 
 fn find_leaf(comps: &[Comp], skip: usize, c: Comp) -> Leaf {

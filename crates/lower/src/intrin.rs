@@ -1,3 +1,5 @@
+use std::cmp::Ordering;
+
 use crate::cx::{InstKey, Part};
 use crate::fx::*;
 use crate::lanes::Lanes;
@@ -367,7 +369,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 };
                 self.b.ins(Inst::Select(mask, v[1], v[2]))
             }
-            I::SimdMask => self.b.ins(Inst::Un(U::MoveMask, v[0])),
+            I::SimdMask | I::SimdMaskWide => {
+                let bits = self.b.ins(Inst::Un(U::MoveMask, v[0]));
+                match self.b.ty(bits).bytes().cmp(&ty.bytes()) {
+                    Ordering::Less => self.b.cast(CastOp::Zext, ty, bits),
+                    Ordering::Equal => bits,
+                    Ordering::Greater => self.b.cast(CastOp::Trunc, ty, bits),
+                }
+            }
             I::SimdShuffleBytes => self.b.ins(Inst::ShuffleBytes(v[0], v[1])),
             I::SimdExtract | I::SimdInsert => {
                 let lanes = self.b.ty(v[0]).lanes() as i64;

@@ -3,10 +3,10 @@ use std.intrinsics.{
     ctz, popcnt, ptr_cast, prim_abs, prim_ceil, prim_floor, prim_round, prim_sqrt, prim_trunc,
     simd_add, simd_add_sat, simd_and, simd_andnot, simd_cast, simd_div, simd_eq, simd_extract,
     simd_fma, simd_gt, simd_high, simd_insert, simd_join, simd_load, simd_low, simd_lt, simd_mask,
-    simd_max, simd_min, simd_mul, simd_mul_high, simd_narrow, simd_neg, simd_or, simd_permute,
-    simd_pick, simd_reduce_add, simd_reduce_max, simd_reduce_min, simd_reinterpret, simd_select,
-    simd_shl, simd_shr, simd_shuffle_bytes, simd_splat, simd_steps, simd_store, simd_sub,
-    simd_sub_sat, simd_xor, size_of, slice_ptr
+    simd_mask_wide, simd_max, simd_min, simd_mul, simd_mul_high, simd_narrow, simd_neg, simd_or,
+    simd_permute, simd_pick, simd_reduce_add, simd_reduce_max, simd_reduce_min, simd_reinterpret,
+    simd_select, simd_shl, simd_shr, simd_shuffle_bytes, simd_splat, simd_steps, simd_store,
+    simd_sub, simd_sub_sat, simd_xor, size_of, slice_ptr
 }
 use std.num.{Float, Int, Num}
 use std.traits.{Add, BitAnd, BitOr, BitXor, Copy, Div, Mul, Neg, Not, Shl, Shr, Sub}
@@ -89,16 +89,22 @@ impl<T: Copy, const N: usize> Simd<T, N> {
         simd_or(simd_gt(self, other), simd_eq(self, other))
     }
     @inline
-    pub fn mask(self) -> u32 {
+    pub fn mask(self) -> u32
+        requires N <= 32
+    {
         simd_mask(self)
     }
     @inline
+    pub fn mask64(self) -> u64 {
+        simd_mask_wide(self)
+    }
+    @inline
     pub fn any(self) -> bool {
-        simd_mask(self) != 0
+        simd_mask_wide(self) != 0
     }
     @inline
     pub fn all(self) -> bool {
-        simd_mask(simd_xor(self, every_bit())) == 0
+        simd_mask_wide(simd_xor(self, every_bit())) == 0
     }
     @inline
     pub fn least(self) -> T {
@@ -164,18 +170,18 @@ impl<T: Copy, const N: usize> Simd<T, N> {
     }
     @inline
     pub fn compress(self, kept: Simd<T, N>) -> Simd<T, N> {
-        packed(self, simd_mask(kept))
+        packed(self, simd_mask_wide(kept))
     }
     @inline
     pub fn expand(self, into: Simd<T, N>) -> Simd<T, N> {
-        simd_permute(self, unpacked<N>(simd_mask(into)))
+        simd_permute(self, unpacked<N>(simd_mask_wide(into)))
     }
     @inline
     pub fn compress_into(self, kept: Simd<T, N>, mut out: [T]) -> usize
         requires out.len >= N
         ensures result <= N
     {
-        let bits = simd_mask(kept)
+        let bits = simd_mask_wide(kept)
         if N * size_of<T>() == 32 && size_of<T>() >= 4 {
             store_halves(self, bits, mut out)
         } else {
@@ -354,35 +360,38 @@ const PLACES: [u64; 256] = comptime places_of_set_bits()
 const RANKS: [u64; 256] = comptime ranks_of_set_bits()
 
 @inline
-fn eight(table: [u64; 256], bits: u32) -> Simd<u8, 8> {
+fn eight(table: [u64; 256], bits: u64) -> Simd<u8, 8> {
     simd_low<u8, 16, 8>(simd_reinterpret<u64, u8, 2, 16>(simd_splat<u64, 2>(
         table[(bits & 255) as usize]
     )))
 }
 
 @inline
-fn packed<T: Copy, const N: usize>(v: Simd<T, N>, bits: u32) -> Simd<T, N> {
+fn packed<T: Copy, const N: usize>(v: Simd<T, N>, bits: u64) -> Simd<T, N> {
     if N <= 8 {
         simd_permute(v, simd_low<u8, 8, N>(eight(PLACES, bits)))
     } else if N == 16 {
         let (low, high) = (simd_low<T, N, 8>(v), simd_high<T, N, 8>(v))
-        after(packed(low, bits & 255), packed(high, bits >> 8), popcnt(bits & 255))
-    } else {
+        after(packed(low, bits & 0xff), packed(high, bits >> 8), popcnt(bits & 0xff))
+    } else if N == 32 {
         let (low, high) = (simd_low<T, N, 16>(v), simd_high<T, N, 16>(v))
         after(packed(low, bits & 0xffff), packed(high, bits >> 16), popcnt(bits & 0xffff))
+    } else {
+        let (low, high) = (simd_low<T, N, 32>(v), simd_high<T, N, 32>(v))
+        after(packed(low, bits & 0xffff_ffff), packed(high, bits >> 32), popcnt(bits & 0xffff_ffff))
     }
 }
 
 @inline
-fn words(v: Simd<u8, 16>, bits: u32) -> Simd<u8, 16> {
+fn words(v: Simd<u8, 16>, bits: u64) -> Simd<u8, 16> {
     simd_shuffle_bytes(v, simd_load<u8, 16>(slice_ptr(WORDS[(bits & 15) as usize])))
 }
 
 @inline
-fn words_of_pair(bits: u32) -> u32 { (bits & 1) * 3 | (bits >> 1 & 1) * 12 }
+fn words_of_pair(bits: u64) -> u64 { (bits & 1) * 3 | (bits >> 1 & 1) * 12 }
 
 @inline
-fn store_halves<T: Copy, const N: usize>(v: Simd<T, N>, bits: u32, mut out: [T])
+fn store_halves<T: Copy, const N: usize>(v: Simd<T, N>, bits: u64, mut out: [T])
     requires out.len >= N
 {
     let half = N / 2
@@ -410,13 +419,19 @@ fn after<T: Copy, const H: usize, const N: usize>(
 }
 
 @inline
-fn unpacked<const N: usize>(bits: u32) -> Simd<u8, N> {
+fn unpacked<const N: usize>(bits: u64) -> Simd<u8, N> {
     if N <= 8 {
         simd_low<u8, 8, N>(eight(RANKS, bits))
     } else if N == 16 {
-        moved(unpacked<8>(bits & 255), unpacked<8>(bits >> 8), popcnt(bits & 255))
-    } else {
+        moved(unpacked<8>(bits & 0xff), unpacked<8>(bits >> 8), popcnt(bits & 0xff))
+    } else if N == 32 {
         moved(unpacked<16>(bits & 0xffff), unpacked<16>(bits >> 16), popcnt(bits & 0xffff))
+    } else {
+        moved(
+            unpacked<32>(bits & 0xffff_ffff),
+            unpacked<32>(bits >> 32),
+            popcnt(bits & 0xffff_ffff)
+        )
     }
 }
 

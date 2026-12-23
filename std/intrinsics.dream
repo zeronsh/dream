@@ -241,6 +241,9 @@ pub fn simd_select<T, const N: usize>(mask: Simd<T, N>, a: Simd<T, N>, b: Simd<T
 @intrinsic("simd_mask")
 pub fn simd_mask<T, const N: usize>(a: Simd<T, N>) -> u32
 
+@intrinsic("simd_mask_wide")
+pub fn simd_mask_wide<T, const N: usize>(a: Simd<T, N>) -> u64
+
 @intrinsic("simd_shuffle_bytes")
 pub fn simd_shuffle_bytes<const N: usize>(table: Simd<u8, N>, index: Simd<u8, N>) -> Simd<u8, N>
 
