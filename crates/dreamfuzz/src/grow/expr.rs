@@ -931,11 +931,24 @@ impl Grow {
             0 => Handle::Else(self.handled(ty, demand, d)),
             1 => self.scoped(|g| {
                 let l = g.declare(&error_ty, Bind::View, vec![]);
-                Handle::CatchAll(l, g.handled(ty, demand, d))
+                Handle::CatchAll(l, g.handled_apart(l, ty, demand, d))
             }),
-            _ => Handle::Catch(self.arms(&error_ty, &[], &mut |g| g.handled(ty, demand, d))),
+            _ => {
+                let first = self.f.locals.len();
+                Handle::Catch(self.arms(&error_ty, &[], &mut |g| g.handled_apart(first, ty, demand, d)))
+            }
         };
         Some(node(ty, Kind::Call(callee, args, handle)))
+    }
+    fn handled_apart(&mut self, first: usize, ty: &Ty, demand: bool, d: usize) -> Block {
+        let mut b = self.handled(ty, demand, d);
+        if self.p.views(ty)
+            && let Some(e) = &mut b.tail
+            && self.origins(e).iter().any(|l| *l >= first)
+        {
+            **e = self.simplest(ty, demand);
+        }
+        b
     }
     fn handled(&mut self, ty: &Ty, demand: bool, d: usize) -> Block {
         if self.d.chance(12)
