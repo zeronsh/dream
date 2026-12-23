@@ -130,7 +130,7 @@ impl<'a> Fcx<'a> {
     pub fn lends(&self, t: Ty) -> Option<Lends> {
         self.cx.p.adts.get(&self.see_through(t).as_adt()?.0)?.lends
     }
-    fn lent_by(&mut self, e: ExprId, t: Ty, span: Span) -> Option<ExprId> {
+    fn lending(&mut self, t: Ty) -> Option<(Target, Ty)> {
         let lends = self.lends(t)?;
         let t = self.see_through(t);
         let target = self.inherent(t, lends.method)?;
@@ -139,11 +139,18 @@ impl<'a> Fcx<'a> {
             return None;
         }
         let lent = sig.ret.subst(&target.inst);
-        if self.lends(self.s.infer.shallow(self.see_through(lent))).is_some() {
-            return None;
-        }
+        let lent = self.s.infer.shallow(self.see_through(lent));
+        self.lends(lent).is_none().then_some((target, lent))
+    }
+    fn lent_by(&mut self, e: ExprId, t: Ty, span: Span) -> Option<ExprId> {
+        let (target, _) = self.lending(t)?;
         let at = self.span_of(e);
         Some(self.call(target, Some(e), List::EMPTY, List::EMPTY, NO, at, span))
+    }
+    fn lends_field(&mut self, t: Ty, name: Symbol) -> bool {
+        let Some((d, _)) = self.lending(t).and_then(|(_, lent)| lent.as_adt()) else { return false };
+        let Some(a) = self.cx.p.adts.get(&d) else { return false };
+        !a.is_enum && self.sees_fields(d) && self.place_of(d, &a.variants[0].fields, name, |f| f.name).is_some()
     }
     pub fn as_view(&mut self, e: ExprId, t: Ty) -> Option<ExprId> {
         let span = self.span_of(e);
@@ -205,6 +212,7 @@ impl<'a> Fcx<'a> {
                     && !a.is_enum
                     && (d != self.cx.lang.reference || self.cx.in_std(self.owner))
                     && let Some(i) = self.place_of(d, &a.variants[0].fields, name.sym, |f| f.name)
+                    && (self.sees_fields(d) || !self.lends_field(t, name.sym))
                 {
                     self.check_field_access(d, name);
                     if self.cx.union_field(d).is_some() && !self.cx.in_std(self.owner) {
@@ -235,7 +243,7 @@ impl<'a> Fcx<'a> {
             _ => {}
         }
         if self.lends(t).is_some()
-            && !self.has_own(t, name.sym)
+            && (self.lends_field(t, name.sym) || !self.has_own(t, name.sym))
             && let Some(lent) = self.lent_by(b, t, name.span)
         {
             return self.member(lent, name, want, span);
@@ -293,6 +301,9 @@ impl<'a> Fcx<'a> {
             ExprKind::Intrinsic { op: Intrinsic::RefLoad, args, .. } => Some(self.body.expr_lists[args][0]),
             _ => None,
         }
+    }
+    fn sees_fields(&self, d: DefId) -> bool {
+        (self.cx.p.defs[d].is_pub || self.cx.package_of(d) == self.cx.package_of(self.owner)) && self.cx.unsealed_for(d, self.owner)
     }
     pub fn check_field_access(&mut self, d: DefId, name: ast::Ident) {
         let def = &self.cx.p.defs[d];

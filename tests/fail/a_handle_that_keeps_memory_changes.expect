@@ -1,0 +1,49 @@
+error[E0502]: `account` points into something that has changed
+  --> tests/fail/a_handle_that_keeps_memory_changes.dream:19:5
+   |
+17 |     let account = shelf.first()
+   |                   ----- `account` points into `shelf` since here
+18 |     shelf.change()
+   |     ----- `change` may change `shelf` here
+19 |     account.names.len
+   |     ^^^^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `accounts` points into something that has changed
+  --> tests/fail/a_handle_that_keeps_memory_changes.dream:25:5
+   |
+23 |     let accounts = shelf.all(3)
+   |                    ----- `accounts` points into `shelf` since here
+24 |     shelf.change()
+   |     ----- `change` may change `shelf` here
+25 |     accounts[1].names.len
+   |     ^^^^^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `names` points into something that has changed
+  --> tests/fail/a_handle_that_keeps_memory_changes.dream:31:5
+   |
+29 |     let names = shelf.first().names
+   |                 ----- `names` points into `shelf` since here
+30 |     shelf.change()
+   |     ----- `change` may change `shelf` here
+31 |     names.len
+   |     ^^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+warning[W0522]: `keep` does not need `T: Owned`
+  --> tests/fail/a_handle_that_keeps_memory_changes.dream:34:12
+   |
+34 | fn keep<T: Owned>(value: T) {}
+   |            ^^^^^
+   = without it `T` may also be a type that borrows, and callers need not copy
+   = try: fn keep<T>(value: T) {}
+
+error[E0240]: `Shelf<str>` does not implement `Owned`
+  --> tests/fail/a_handle_that_keeps_memory_changes.dream:38:5
+   |
+38 |     keep(shelf)
+   |     ^^^^
+   = `Shelf<str>` may keep values of a type that borrows
+
+4 errors, 1 warning; `dream explain E0502` tells more

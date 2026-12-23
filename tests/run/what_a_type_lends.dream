@@ -43,6 +43,13 @@ fn total(names: [String]) -> usize {
     sum
 }
 
+struct Account { balance: u64, changes: u32 }
+
+impl Guarded<Account> {
+    fn balance(self) -> u64 { self.balance * 100 }
+    fn changes(self) -> u32 { self.changes + 1 }
+}
+
 @lends(point)
 struct Moving { place: Point, speed: i32 }
 
@@ -60,4 +67,6 @@ fn main()
     for n in g.names { Out.print("{n} ") }
     let m = Moving { place: Point { x: 8, y: 9 }, speed: 3 }
     Out.println("{m.x} {m.y} {m.speed}")
+    let a = Guarded { kept: Account { balance: 5, changes: 9 }, changes: 2 }
+    Out.println("{a.balance} {a.balance()} {a.changes} {a.changes()}")
 }

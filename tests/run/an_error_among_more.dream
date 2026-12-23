@@ -1,0 +1,52 @@
+enum A { X(u64), Z }
+enum B { Y(u32) }
+enum C { V { text: str, n: u64 }, W }
+
+fn one(n: u64) -> u64
+    fails C
+{
+    if n == 1 { fail V { text: "one", n } }
+    if n == 2 { fail W }
+    n
+}
+
+fn two(n: u64) -> u64
+    fails A, C
+{
+    if n == 3 { fail X(9) }
+    if n == 4 { fail Z }
+    one(n)?
+}
+
+fn three(n: u64) -> u64
+    fails A, B, C
+{
+    if n == 5 { fail Y(5) }
+    two(n)?
+}
+
+fn wide(n: u64, from: u32) -> String
+    needs Alloc
+{
+    let r = if from == 3 {
+        try three(n)
+    } else if from == 2 {
+        match try two(n) { Ok(v) => Ok(v), Err(e) => Err(move e) }
+    } else {
+        match try one(n) { Ok(v) => Ok(v), Err(e) => Err(move e) }
+    }
+    match r {
+        Ok(v) => "{v}"
+        Err(X(v)) => "X {v}"
+        Err(Z) => "Z"
+        Err(Y(v)) => "Y {v}"
+        Err(V { text, n }) => "V {text} {n}"
+        Err(W) => "W"
+    }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    for n in 0..7 { Out.println("{wide(n, 1)}, {wide(n, 2)}, {wide(n, 3)}") }
+}

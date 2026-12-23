@@ -825,7 +825,7 @@ fn holds_callback(p: &Program, t: Ty, open: bool) -> bool {
         match t.kind() {
             TyKind::Fn(ft) => ft.kind == FnKind::Owned,
             TyKind::Param(..) | TyKind::Assoc { .. } => open,
-            TyKind::Ptr(x) | TyKind::Slice(x) => walk(p, x, open, seen),
+            TyKind::Slice(x) => walk(p, x, open, seen),
             _ if seen.contains(&t) => false,
             _ => {
                 seen.push(t);
@@ -932,7 +932,17 @@ impl<'p> Flows<'p> {
 fn is_open(t: Ty) -> bool {
     matches!(t.kind(), TyKind::Param(..) | TyKind::Assoc { .. } | TyKind::Fn(_) | TyKind::Closure(..) | TyKind::Opaque(..) | TyKind::Ptr(_) | TyKind::Error)
 }
+fn behind_address(p: &Program, t: Ty) -> Option<Ty> {
+    match t.kind() {
+        TyKind::Ptr(x) => Some(x),
+        TyKind::Adt(d, args) if p.lang.items.get(&sym::KEEPS_TYPE) == Some(&d) => Some(args[0]),
+        _ => None,
+    }
+}
 fn parts(p: &Program, t: Ty, f: &mut dyn FnMut(Ty)) {
+    if let Some(x) = behind_address(p, t) {
+        return f(x);
+    }
     match t.kind() {
         TyKind::Array(x, _) => f(x),
         TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => ts.iter().for_each(|x| f(*x)),
@@ -964,10 +974,12 @@ impl Viewed {
         if self.seen.len() > MOST_TYPES {
             self.open = [vec![Ty::ERROR], vec![Ty::ERROR]];
         }
+        if inside && let Some(x) = behind_address(p, t) {
+            return self.walk(p, x, true, true);
+        }
         let content = match t.kind() {
             TyKind::Str | TyKind::Slice(_) => t,
             TyKind::View(x) | TyKind::MutRef(x) => x,
-            TyKind::Ptr(x) if inside => return self.walk(p, x, true, true),
             _ if is_open(t) || self.seen.len() > MOST_TYPES => Ty::ERROR,
             _ => return parts(p, t, &mut |x| self.walk(p, x, behind, true)),
         };
@@ -1011,7 +1023,7 @@ pub fn contains(p: &Program, memory: Ty, wanted: Ty, recasts: bool) -> bool {
     while next < work.len() {
         let t = work[next];
         let inner = matches!(t.kind(), TyKind::Ptr(_)) && next > 0;
-        let found = if several { matches!(t.kind(), TyKind::Array(x, _) | TyKind::Ptr(x) | TyKind::Simd(x, _) if x == item) } else { t == item };
+        let found = if several { behind_address(p, t) == Some(item) || matches!(t.kind(), TyKind::Array(x, _) | TyKind::Simd(x, _) if x == item) } else { t == item };
         let recast = |x: Ty| any_plain && is_plain(p, x);
         let recast = match t.kind() {
             TyKind::Array(x, _) | TyKind::Ptr(x) | TyKind::Simd(x, _) => recast(x),
@@ -1026,7 +1038,7 @@ pub fn contains(p: &Program, memory: Ty, wanted: Ty, recasts: bool) -> bool {
             }
         };
         match t.kind() {
-            TyKind::Ptr(x) | TyKind::MutRef(x) | TyKind::Simd(x, _) => add(x),
+            TyKind::MutRef(x) | TyKind::Simd(x, _) => add(x),
             _ => parts(p, t, &mut add),
         }
         next += 1;

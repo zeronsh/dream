@@ -1,0 +1,41 @@
+@trusted
+
+use std.intrinsics.slice_from_raw
+use std.memory.Keeps
+
+struct Shelf<A> { at: usize, kept: Keeps<A> }
+
+impl<A> Shelf<A> {
+    fn first(self) -> view A from self { self.kept.at(self.at).peek() }
+    fn all(self, count: usize) -> [A] from self { slice_from_raw(self.kept.at(self.at), count) }
+    fn change(mut self) { self.at += 16 }
+}
+
+struct Account { names: Vec<String> }
+
+fn first_after_a_change(mut shelf: Shelf<Account>) -> usize {
+    let account = shelf.first()
+    shelf.change()
+    account.names.len
+}
+
+fn all_after_a_change(mut shelf: Shelf<Account>) -> usize {
+    let accounts = shelf.all(3)
+    shelf.change()
+    accounts[1].names.len
+}
+
+fn part_after_a_change(mut shelf: Shelf<Account>) -> usize {
+    let names = shelf.first().names
+    shelf.change()
+    names.len
+}
+
+fn keep<T: Owned>(value: T) {}
+
+fn keep_a_shelf_of_views(shelf: Shelf<str>, names: Shelf<String>) {
+    keep(names)
+    keep(shelf)
+}
+
+fn main() {}

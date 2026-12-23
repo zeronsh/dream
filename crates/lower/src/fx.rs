@@ -820,10 +820,14 @@ where
         if from.ty == to.ty || self.b.dead() {
             return p;
         }
-        let (TyKind::ErrorSet(a), TyKind::ErrorSet(b)) = (from.ty.kind(), to.ty.kind()) else { panic!("widening {:?} to {:?}", from.ty, to.ty) };
-        if let [one] = a {
-            let (inner, il) = self.variant_field(p, from, 0, 0);
-            let k = b.iter().position(|t| t == one).expect("error type is not in the wider set") as u32;
+        let TyKind::ErrorSet(b) = to.ty.kind() else { panic!("widening {:?} to {:?}", from.ty, to.ty) };
+        let single = match from.ty.kind() {
+            TyKind::ErrorSet([one]) => Some((*one, self.variant_field(p, from, 0, 0))),
+            TyKind::ErrorSet(_) => None,
+            _ => Some((from.ty, (p, from))),
+        };
+        if let Some((one, (inner, il))) = single {
+            let k = b.iter().position(|t| *t == one).expect("error type is not in the wider set") as u32;
             if to.ssa {
                 let v = self.read(inner, il);
                 return Place::Val(self.pack_variant(to, k, &[v]));
