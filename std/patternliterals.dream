@@ -1,3 +1,4 @@
+use std.cpu.has_newer_cpu_for
 use std.intrinsics.{
     ctz, simd_and, simd_eq, simd_load, simd_mask, simd_or, simd_shr, simd_shuffle_bytes, simd_splat,
     slice_ptr
@@ -32,6 +33,8 @@ const MOST_WEIGHED: usize = 64
 const LONGEST: usize = 128
 const MOST_BEYOND: u32 = 1300
 const BUCKETS: usize = 8
+const QUIET: u32 = 4
+const WORTH_LEAPING: usize = 1024
 const PLACES: usize = 4
 const KNOWN_BITS: usize = 65536
 const MOST_KNOWN: usize = 4096
@@ -69,6 +72,16 @@ impl ByteSet {
     }
     fn unite(mut self, other: ByteSet) {
         for i in 0..4usize { self.words[i] |= other.words[i] }
+    }
+    fn common_bits(self) -> (u8, u8) {
+        var (all, any) = (255u8, 0u8)
+        for b in 0..256u32 {
+            if self.has(b as u8) {
+                all &= b as u8
+                any |= b as u8
+            }
+        }
+        (all, any)
     }
     fn meets(self, other: ByteSet) -> bool {
         (0..4usize).any(|i| self.words[i] & other.words[i] != 0)
@@ -631,8 +644,10 @@ pub struct Finder {
     pair: Option<Shape>
     window: usize
     places: usize
-    low: [[u8; 32]; 4]
-    high: [[u8; 32]; 4]
+    low: [[u8; 64]; 4]
+    high: [[u8; 64]; 4]
+    shared: [u64; 8]
+    needed: [u64; 8]
     known: Vec<u64>
     of_places: u32
     shortest: usize
@@ -723,9 +738,11 @@ impl Finder {
             buckets: []
             pair: None
             window: 0
-            places: min(shortest, if all.len > BUCKETS { PLACES } else { 3 })
-            low: [[0; 32]; 4]
-            high: [[0; 32]; 4]
+            places: min(shortest, PLACES)
+            low: [[0; 64]; 4]
+            high: [[0; 64]; 4]
+            shared: [0; 8]
+            needed: [0; 8]
             known: []
             of_places: if shortest > 3 { u32.MAX } else { 0xFFFFFF }
             shortest
@@ -766,9 +783,10 @@ impl Finder {
         for i in 0..order.len {
             let (index, bucket) = order[i]
             self.buckets[bucket].push(index as u32)
+            self.gate(bucket, index)
             for p in 0..self.places {
                 let halves = Halves.of(self.all[index][self.window + p])
-                for k in 0..32usize {
+                for k in 0..64usize {
                     if halves.low >> (k & 15) as u32 & 1 == 1 {
                         self.low[p][k] |= 1u8 << bucket as u32
                     }
@@ -781,6 +799,40 @@ impl Finder {
         if self.all.len > BUCKETS && self.places >= 3 { self.know() }
     }
 
+    fn gate(mut self, bucket: usize, index: usize) {
+        let is_first = self.buckets[bucket].len == 1
+        for k in 0..8usize {
+            let (all, any) = if k < self.all[index].len {
+                self.all[index][k].common_bits()
+            } else {
+                (0u8, 0u8)
+            }
+            let at = 8 * k as u32
+            let same = ~(all ^ any)
+            let before = (self.needed[bucket] >> at) as u8
+            let kept = if k >= self.all[index].len {
+                0u8
+            } else if is_first {
+                same
+            } else {
+                same & (self.shared[bucket] >> at) as u8 & ~(before ^ all)
+            }
+            let clear = ~(255u64 << at)
+            self.shared[bucket] = self.shared[bucket] & clear | (kept as u64) << at
+            self.needed[bucket] = self.needed[bucket] & clear | ((all & kept) as u64) << at
+        }
+    }
+    @inline
+    fn let_in(self, word: u64, hint: u8) -> u8 {
+        var (left, bits) = (hint, hint)
+        while bits != 0 {
+            let bucket = bits.trailing_zeros() as usize
+            let bit = bits & (0u8 -% bits)
+            bits ^= bit
+            if word & self.shared[bucket] != self.needed[bucket] { left ^= bit }
+        }
+        left
+    }
     fn bucketed(self) -> Vec<(usize, usize)>
         needs Alloc
     {
@@ -1020,7 +1072,12 @@ impl Finder {
         let end = bytes.len - N - (window + places - 1)
         var i = from
         var skipped = 0u32
+        var quiet = 0u32
         loop {
+            if N == 32 && quiet >= QUIET && end -| i >= WORTH_LEAPING {
+                i = self.leap(bytes, i)
+                quiet = 0
+            }
             if i > end {
                 if i - end >= N { return None }
                 skipped = (i - end) as u32
@@ -1031,19 +1088,77 @@ impl Finder {
             if places > 2 { bits = simd_and(bits, classed(i + window + 2, low_c, high_c)) }
             if places > 3 { bits = simd_and(bits, classed(i + window + 3, low_d, high_d)) }
             var mask = ~simd_mask(simd_eq(bits, zero)) & every<N>() & (u32.MAX << skipped)
+            quiet += 1
             if mask != 0 {
+                quiet = 0
                 bits.store(mut found)
                 while mask != 0 {
                     let k = ctz(mask) as usize
                     mask &= mask -% 1
                     if !self.may_be_at(bytes, i + k) { continue }
-                    if self.any_at(bytes, i + k, found[k]) is Some(index) {
+                    var hint = found[k]
+                    if bytes.len - (i + k) >= 8 {
+                        hint = self.let_in(bytes.read<u64>(i + k), hint)
+                        if hint == 0 { continue }
+                    }
+                    if self.any_at(bytes, i + k, hint) is Some(index) {
                         return Some((i + k, index))
                     }
                 }
             }
             if skipped > 0 { return None }
             i += N
+        }
+    }
+
+    @inline
+    fn leap_by<const N: usize, const P: usize>(self, bytes: [u8], from: usize) -> usize
+        requires N <= 64 && P <= PLACES
+    {
+        let nibble: Simd<u8, N> = simd_splat(15u8)
+        let zero: Simd<u8, N> = simd_splat(0u8)
+        var low = [zero; P]
+        var high = [zero; P]
+        for k in 0..P {
+            low[k] = simd_load<u8, N>(slice_ptr(self.low[k]))
+            high[k] = simd_load<u8, N>(slice_ptr(self.high[k]))
+        }
+        let buckets = |vectors: [Simd<u8, N>; P]| {
+            var bits: Simd<u8, N> = simd_splat(255u8)
+            for k in 0..P {
+                bits = bits &
+                    simd_shuffle_bytes(low[k], vectors[k] & nibble) &
+                    simd_shuffle_bytes(high[k], simd_shr(vectors[k], 4))
+            }
+            bits
+        }
+        var i = from
+        while bytes.len - i >= 2 * N + self.window + P {
+            let here = bytes[i + self.window..]
+            let any = buckets(vectors_at<N, P>(here)) | buckets(vectors_at<N, P>(here[N..]))
+            if any.lanes_eq(zero).mask64() != u64.MAX >> (64 - N) as u32 { break }
+            i += 2 * N
+        }
+        i
+    }
+    @newer_cpu
+    @noinline
+    fn leap_wide(self, bytes: [u8], from: usize) -> usize {
+        match self.places {
+            4 => self.leap_by<64, 4>(bytes, from)
+            3 => self.leap_by<64, 3>(bytes, from)
+            2 => self.leap_by<64, 2>(bytes, from)
+            _ => from
+        }
+    }
+    @noinline
+    fn leap(self, bytes: [u8], from: usize) -> usize {
+        if has_newer_cpu_for(bytes.len) { return self.leap_wide(bytes, from) }
+        match self.places {
+            4 => self.leap_by<32, 4>(bytes, from)
+            3 => self.leap_by<32, 3>(bytes, from)
+            2 => self.leap_by<32, 2>(bytes, from)
+            _ => from
         }
     }
 
@@ -1058,6 +1173,16 @@ impl Finder {
         }
         None
     }
+}
+
+@inline
+fn vectors_at<const N: usize, const P: usize>(bytes: [u8]) -> [Simd<u8, N>; P]
+    requires bytes.len >= N + P
+{
+    let p = slice_ptr(bytes)
+    var all: [Simd<u8, N>; P] = [simd_splat(0u8); P]
+    for k in 0..P { all[k] = simd_load<u8, N>(p.add(k)) }
+    all
 }
 
 @inline
@@ -1476,6 +1601,34 @@ test "finders find what a slow search finds" {
             if finder.next(bytes, from) != slowly(all, bytes, from) {
                 panic("{text} in {str.from_utf8(bytes):?} from {from}: {finder.next(bytes, from):?} for {slowly(all, bytes, from):?}")
             }
+        }
+    }
+}
+
+test "finders leap over long texts without words" {
+    provide Rand = Random.new(17)
+    for text in [
+        "ab|ba|cc",
+        "abc|bcd|cbad",
+        "(?i)quop|terr|vel1|sura",
+        "abcd|bcde|cdea|deab|eabc|aabb|bbcc|ccdd|ddee|eeaa|abab"
+    ] {
+        let found = Extractor { tree: parse([text], Options {})? }
+        let all = found.of(found.tree.root).exact else { panic("{text} is not exact") }
+        let finder = Finder.new(all)
+        for _ in 0..60 {
+            var bytes: Vec<u8> = []
+            for _ in 0..1100 + Rand.below(3000) {
+                let b = Rand.below(256) as u8
+                bytes.push(if Rand.below(40) == 0 { b'a' + b % 5 } else { b })
+            }
+            for _ in 0..Rand.below(3) {
+                let one = all[Rand.below(64) as usize % max(all.len, 1)].as_slice()
+                let at = Rand.below(1000) as usize
+                for k in 0..one.len { if one[k].only() is Some(b) { bytes[at + k] = b } }
+            }
+            let from = Rand.below(700) as usize
+            expect finder.next(bytes, from) == slowly(all, bytes, from)
         }
     }
 }
