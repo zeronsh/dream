@@ -433,6 +433,62 @@ const MISTAKES: &[Mistake] = &[
         seeds: 20000,
         changes: &[("(secret ^ place *% 0x9e37_79b9_7f4a_7c15) >> 32", "(secret ^ (place & 0)) >> 32")],
     },
+    Mistake {
+        name: "embers: a base older than the log of a cell",
+        file: "examples/embers/host.dream",
+        tests: "examples/embers/host.dream",
+        seeds: 1000,
+        changes: &[("|| c.known_from > known_tick", "")],
+    },
+    Mistake {
+        name: "embers: a player who went out of sight is not told",
+        file: "examples/embers/host.dream",
+        tests: "examples/embers/games.dream",
+        seeds: 1000,
+        changes: &[("if was_seen { news.gone.push(i as u8) }", "")],
+    },
+    Mistake {
+        name: "embers: a shot that ended is not told",
+        file: "examples/embers/host.dream",
+        tests: "examples/embers/games.dream",
+        seeds: 1000,
+        changes: &[("if was_seen { news.over.push(slot as u16) }", "")],
+    },
+    Mistake {
+        name: "embers: the log of a cell is read one tick too short",
+        file: "examples/embers/host.dream",
+        tests: "examples/embers/games.dream",
+        seeds: 1000,
+        changes: &[("c.log[k - 1].0 > known_tick", "c.log[k - 1].0 > known_tick + 1")],
+    },
+    Mistake {
+        name: "embers: a guest who starts again keeps its old base",
+        file: "examples/embers/host.dream",
+        tests: "examples/embers/games.dream",
+        seeds: 1000,
+        changes: &[("self.seats[seat].acked = None", "")],
+    },
+    Mistake {
+        name: "embers: another shot in the slot of an old one",
+        file: "examples/embers/host.dream",
+        tests: "examples/embers/games.dream",
+        seeds: 1000,
+        changes: &[("(!was_seen || shot.born > known_tick)", "(!was_seen)")],
+    },
+    Mistake {
+        name: "embers: a difference is applied to the newest state",
+        file: "examples/embers/guest.dream",
+        tests: "examples/embers/games.dream",
+        seeds: 1000,
+        changes: &[("let at = self.states.iter().position(|s| s.tick == base) else { return false }", "let at = self.states.len - 1")],
+    },
+    Mistake {
+        name: "embers: a state that comes late replaces a newer one",
+        file: "examples/embers/guest.dream",
+        tests: "examples/embers/games.dream",
+        seeds: 1000,
+        changes: &[("if self.now() is Some(known) && known.tick >= news.tick { return false }", "")],
+    },
 ];
 
 fn repository() -> PathBuf {
