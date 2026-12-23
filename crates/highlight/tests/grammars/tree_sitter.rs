@@ -55,7 +55,7 @@ const DECLARATIONS: [&str; 13] = [
     "function_declaration", "struct_declaration", "enum_declaration", "type_declaration", "trait_declaration", "service_declaration", "macro_declaration", "const_declaration", "impl_block", "use_declaration", "law_declaration", "union_declaration", "foreign_block",
 ];
 const START_ITEMS: [&str; 11] = ["fn", "struct", "enum", "type", "trait", "service", "macro", "const", "impl", "use", "pub"];
-const WORDS: [&str; 11] = ["law", "test", "linear", "once", "static", "any", "view", "foreign", "union", "out", "when"];
+const WORDS: [&str; 10] = ["law", "test", "linear", "once", "static", "any", "view", "foreign", "union", "out"];
 const BETWEEN: [&str; 5] = ["as", "is", "in", "implies", "else"];
 const SEPARATE: [&str; 5] = ["->", "<", ",", ":", "://"];
 
@@ -98,7 +98,7 @@ pub fn grammar() -> Json {
         ("_element", choice(vec![sym("_code"), sym("labeled"), prec(-4, text(":")), text("://")])),
         ("_code", choice(code)),
         ("_head", choice(head)),
-        ("_name", choice(vec![sym("identifier"), sym("type_identifier"), alias(choice(one_of(&WORDS).into_iter().chain(symbols(&["_by", "_from", "_out", "_expect", "_become", "_like"])).collect()), "identifier"), sym("splice")])),
+        ("_name", choice(vec![sym("identifier"), sym("type_identifier"), alias(choice(one_of(&WORDS).into_iter().chain(symbols(&["_by", "_from", "_out", "_expect", "_become", "_like", "_when"])).collect()), "identifier"), sym("splice")])),
         ("labeled", prec(1, seq(vec![field("name", choice(vec![name(), alias(word_names(), "identifier")])), text(":")]))),
         ("function_declaration", right(-3, seq(vec![text("fn"), field("name", choice(vec![name(), alias(word_names(), "identifier")])), repeat(sym("_head")), optional(block())]))),
         ("struct_declaration", right(-3, seq(vec![choice(vec![text("struct"), prec(2, seq(vec![text("linear"), text("struct")]))]), field("name", name()), repeat(sym("_generic")), optional(choice(vec![block(), field("body", sym("parenthesized"))]))]))),
@@ -106,7 +106,7 @@ pub fn grammar() -> Json {
         ("union_declaration", prec(2, seq(vec![text("union"), field("name", sym("type_identifier")), block()]))),
         ("foreign_block", prec(2, seq(vec![text("foreign"), field("library", sym("string")), optional(sym("needs_clause")), optional(sym("parenthesized")), block()]))),
         ("foreign_item", prec(2, seq(vec![text("foreign"), choice([vec![alias(sym("_foreign_function"), "function_declaration")], symbols(&["struct_declaration", "enum_declaration", "type_declaration", "union_declaration"])].concat())]))),
-        ("_failure", prec(2, seq(vec![text("when"), sym("identifier")]))),
+        ("_failure", prec(2, seq(vec![as_text(sym("_when"), "when"), sym("identifier")]))),
         ("_foreign_function", right(-3, seq(vec![prec(3, seq(vec![text("fn"), field("name", name())])), repeat(sym("_head")), optional(block())]))),
         ("foreign_type", prec(1, seq(vec![text("foreign"), text("fn")]))),
         ("out_parameter", prec(2, seq(vec![as_text(sym("_out"), "out"), field("name", sym("identifier")), text(":")]))),
@@ -128,6 +128,7 @@ pub fn grammar() -> Json {
         ("by_clause", prec(2, seq(vec![as_text(sym("_by"), "by"), choice(vec![sym("call"), prec(-1, sym("identifier"))])]))),
         ("jump", prec(2, seq(vec![as_text(sym("_become"), "become"), choice(vec![sym("call"), prec(-1, choice(symbols(&["identifier", "type_identifier"])))])]))),
         ("like_clause", prec(2, seq(vec![as_text(sym("_like"), "like"), sym("identifier")]))),
+        ("_when", token(prec(1, pattern("when[ \\t]+")))),
         ("_like", token(prec(1, pattern("like[ \\t]+")))),
         ("_become", token(prec(1, pattern("become[ \\t]+")))),
         ("_by", token(prec(1, pattern("by[ \\t]+")))),

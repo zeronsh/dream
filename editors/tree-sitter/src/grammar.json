@@ -529,13 +529,13 @@
               { "type": "STRING", "value": "foreign" },
               { "type": "STRING", "value": "union" },
               { "type": "STRING", "value": "out" },
-              { "type": "STRING", "value": "when" },
               { "type": "SYMBOL", "name": "_by" },
               { "type": "SYMBOL", "name": "_from" },
               { "type": "SYMBOL", "name": "_out" },
               { "type": "SYMBOL", "name": "_expect" },
               { "type": "SYMBOL", "name": "_become" },
-              { "type": "SYMBOL", "name": "_like" }
+              { "type": "SYMBOL", "name": "_like" },
+              { "type": "SYMBOL", "name": "_when" }
             ]
           },
           "named": true,
@@ -872,7 +872,12 @@
       "content": {
         "type": "SEQ",
         "members": [
-          { "type": "STRING", "value": "when" },
+          {
+            "type": "ALIAS",
+            "content": { "type": "SYMBOL", "name": "_when" },
+            "named": false,
+            "value": "when"
+          },
           { "type": "SYMBOL", "name": "identifier" }
         ]
       }
@@ -1421,6 +1426,14 @@
           },
           { "type": "SYMBOL", "name": "identifier" }
         ]
+      }
+    },
+    "_when": {
+      "type": "TOKEN",
+      "content": {
+        "type": "PREC",
+        "value": 1,
+        "content": { "type": "PATTERN", "value": "when[ \\t]+" }
       }
     },
     "_like": {
