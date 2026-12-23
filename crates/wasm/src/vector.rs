@@ -159,7 +159,7 @@ impl Select<'_> {
             lane,
         ));
     }
-    fn two(&mut self, a: Value, b: Value, code: Code) {
+    pub fn two(&mut self, a: Value, b: Value, code: Code) {
         self.emit(a);
         self.emit(b);
         self.put(code);

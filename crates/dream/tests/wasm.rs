@@ -178,3 +178,27 @@ fn a_proven_layout_engine_runs() {
     let wanted = std::fs::read_to_string(repository().join("examples/spineless/main.expect")).unwrap();
     assert_eq!((ran.exit, ran.stdout), (0, wanted), "{}", ran.stderr);
 }
+
+#[test]
+fn levels_of_processors_change_no_result() {
+    for (level, name, lacks) in [("wasm-relaxed", "tests/wasm/relaxed.dream", "relaxed SIMD"), ("wasm-relaxed", "tests/run/vectors.dream", "relaxed SIMD"), ("wasm-wide", "tests/wasm/relaxed.dream", "wide arithmetic")] {
+        let native = compiler(&["run", name]);
+        assert_eq!((native.exit, native.stderr.as_str()), (0, ""));
+        for system in ["web", "wasi"] {
+            let output = scratch().join(format!("{level}-{}-{system}.wasm", Path::new(name).file_stem().unwrap().to_str().unwrap()));
+            let built = compiler(&["build", name, "--release", &format!("--target=wasm32-{system}"), &format!("--cpu={level}"), "-o", output.to_str().unwrap()]);
+            assert_eq!(built.exit, 0, "{}", built.stderr);
+            let run = |more: &[&str]| execute(Path::new("node"), &[more, &["--stack-size=3900", "--no-warnings", "--input-type=module", "-e", NODE, "--", output.to_str().unwrap()]].concat(), "");
+            let ran = run(&[]);
+            if ran.exit == 0 {
+                assert_eq!((&ran.stdout, ran.stderr.as_str()), (&native.stdout, ""), "{name} on {system} with {level}");
+            } else {
+                assert!(ran.stderr.contains(lacks) && !ran.stderr.contains("panic"), "{}", ran.stderr);
+            }
+            if level == "wasm-relaxed" && name.starts_with("tests/wasm") && cfg!(target_arch = "x86_64") {
+                let ran = run(&["--no-enable-fma3"]);
+                assert!(ran.exit == 101 && ran.stderr.contains("this processor has no fused multiply-add, which the program was compiled for"), "{}: {}", ran.exit, ran.stderr);
+            }
+        }
+    }
+}

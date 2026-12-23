@@ -754,6 +754,11 @@ impl Select<'_> {
     pub fn value(&mut self, v: Value, op: &Inst) {
         let ty = self.ty(v);
         match *op {
+            Inst::Bin(BinOp::Mul, a, b) if self.ty(a) != ty => self.two(a, b, i32x4_dot_i16x8_s),
+            Inst::Fma(a, b, c) if self.ty(a) != ty => {
+                [a, b, c].into_iter().for_each(|x| self.emit(x));
+                self.put(i32x4_relaxed_dot_i8x16_i7x16_add_s);
+            }
             _ if self.is_vector_work(op, ty) => self.vector_value(op, ty),
             Inst::Bin(o, a, b) => self.bin(o, ty, a, b),
             Inst::Un(o, a) => self.un(o, ty, a),

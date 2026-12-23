@@ -679,7 +679,10 @@ fn vector_cost<'a>(cpu: &'a Cpu, f: &Function, p: &Plan, vf: u32, bytes: u32) ->
                     r.vector(Kind::FAdd, r.split(vf, 8));
                 } else if let Some(how) = p.products.get(&v) {
                     let n = r.split(vf, 4);
-                    if how.summed && r.split(vf, 2) * 2.0 == n {
+                    if how.small.is_some() && r.split(vf, 1) * 4.0 == n {
+                        r.vector(Kind::VMadd, r.split(vf, 1));
+                        r.alu(2.0 * r.split(vf, 1));
+                    } else if how.summed && r.split(vf, 2) * 2.0 == n {
                         r.vector(Kind::VMadd, 0.5 * n);
                     } else {
                         r.vector(Kind::VMul16, n);

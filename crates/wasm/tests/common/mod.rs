@@ -2,13 +2,14 @@
 use dream_base::SourceMap;
 use dream_interp::diff::{Execute, FUZZ_LIMITS, Native, check_native, run, well_defined};
 use dream_interp::fuzz::{Case, MEM_ALIGN};
+use dream_cpu::{Cpu, CpuName};
 use dream_ir::parse::parse_module;
 use dream_ir::{BinOp, Callee, CastOp, FuncId, Function, Inst, Module, TrapCode, Type, Value};
 use dream_wasm::{Options, Program, TRAPPED, write};
 use std::cell::RefCell;
 use std::io::{Read, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-use std::sync::LazyLock;
+use std::sync::{LazyLock, OnceLock};
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::mpsc::{Receiver, channel};
@@ -97,11 +98,17 @@ fn joined(m: &Module, entry: FuncId, frame: &str) -> Module {
     m
 }
 
+pub static LEVEL: OnceLock<&'static Cpu> = OnceLock::new();
+
+pub fn level() -> &'static Cpu {
+    LEVEL.get_or_init(|| CpuName::WASM.get())
+}
+
 fn finished(m: &mut Module) -> Result<Vec<u8>, String> {
     if m.narrow {
         dream_opt::pause::make_pausable(m, false);
     }
-    write(&Program { module: m, sources: &SourceMap::default() }, Options::default()).map(|w| w.module)
+    write(&Program { module: m, sources: &SourceMap::default() }, Options { features: level().features, ..Options::default() }).map(|w| w.module)
 }
 
 pub fn assembled(m: &Module, entry: FuncId) -> Result<Vec<u8>, String> {

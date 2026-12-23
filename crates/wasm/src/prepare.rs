@@ -3,6 +3,7 @@ use dream_cpu::{Feature, Features};
 use dream_ir::cfg::{Cfg, Loops};
 use dream_ir::entries::{block_that_jumps, enter_loops_at_one_place};
 use dream_ir::{BinOp, Block, Builder, CastOp, Cc, Def, Function, Hint, Inst, InstId, Target, Term, Type, Value};
+use crate::pairs::join_products;
 use crate::select::LARGEST_FREE_OFFSET;
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -34,6 +35,7 @@ pub fn prepare(f: &Function, features: Features) -> Function {
     enter_loops_at_one_place(&mut f);
     fold_addresses(&mut f);
     count_from_the_lowest(&mut f);
+    join_products(&mut f, features.has(Feature::RelaxedSimd));
     remove_dead(&mut f);
     f.compact();
     f

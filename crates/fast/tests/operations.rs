@@ -500,6 +500,24 @@ fn differences_that_stop_at_zero() {
     }
 }
 #[test]
+fn sums_of_products_of_halves() {
+    for lanes in [4u8, 8, 16] {
+        patterns("sums of products", 40, Type::I16.vec(lanes as u32), 2, &|b, v, r| {
+            let (x, y) = if r.chance(20) { (v[0], v[0]) } else { (v[0], v[1]) };
+            let high = if r.chance(80) { BinOp::SMulHi } else { BinOp::UMulHi };
+            let (low, high) = (b.bin(BinOp::Mul, x, y), b.bin(high, x, y));
+            let odd = if r.chance(80) { [0, 1] } else { [1, 1] };
+            let [p, q] = odd.map(|odd| {
+                let mask = (0..lanes / 2).flat_map(|j| [2 * j + odd, lanes + 2 * j + odd]).collect();
+                let mask = b.f.consts.push(mask);
+                let both = b.ins(Inst::Shuffle(low, high, mask));
+                b.cast(CastOp::Bitcast, Type::I32.vec(lanes as u32 / 2), both)
+            });
+            b.bin(BinOp::Add, p, q)
+        });
+    }
+}
+#[test]
 fn one_more_while_a_condition_holds() {
     for ty in [Type::I8, Type::I16, Type::I32, Type::I64] {
         patterns("one more", 80, ty, 3, &|b, v, r| {
