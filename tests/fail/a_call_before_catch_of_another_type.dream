@@ -1,0 +1,19 @@
+enum E { A }
+
+fn g(n: i64) -> f64
+    fails E
+{
+    if n > 5 { fail A }
+    2.5
+}
+
+fn w(n: i64) -> Result<f64, E> { if n > 5 { Err(A) } else { Ok(1.5) } }
+
+fn main()
+    needs Out
+{
+    let a: i64 = g(2) catch e { 9 }
+    let b: i64 = w(2) catch { A => 4 }
+    let c: Option<f64> = g(2) catch { A => None }
+    Out.println("{a} {b} {c:?}")
+}

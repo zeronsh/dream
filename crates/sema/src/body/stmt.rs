@@ -566,10 +566,11 @@ impl Join {
         let fixed = want != NO && !f.s.infer.is_open(want);
         Join { ty: if fixed { want } else { NO }, fixed, lends: lends && fixed && !f.is_copy(want) }
     }
-    pub fn start(&mut self, f: &Fcx, t: Ty) {
-        if !self.fixed && t != Ty::NEVER {
-            self.ty = f.s.infer.shallow(t);
+    pub fn start(&mut self, f: &mut Fcx, t: Ty) {
+        if t == Ty::NEVER || t == Ty::ERROR || self.fixed && f.s.infer.unify(t, self.ty) {
+            return;
         }
+        *self = Join { ty: f.s.infer.shallow(t), fixed: false, lends: false };
     }
     pub fn add(&mut self, f: &mut Fcx, e: ast::ExprId) -> ExprId {
         if self.ty != NO && f.s.infer.shallow(self.ty) == Ty::UNIT {

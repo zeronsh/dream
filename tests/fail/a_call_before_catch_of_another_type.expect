@@ -1,0 +1,31 @@
+error[E0200]: expected `i64`, found `f64`
+  --> tests/fail/a_call_before_catch_of_another_type.dream:15:18
+   |
+15 |     let a: i64 = g(2) catch e { 9 }
+   |                  ^^^^^^^^^^^^^^^^^^
+   = convert it explicitly with `as i64`
+   = try: let a: i64 = (g(2) catch e { 9 }) as i64
+
+error[E0200]: expected `i64`, found `f64`
+  --> tests/fail/a_call_before_catch_of_another_type.dream:16:18
+   |
+16 |     let b: i64 = w(2) catch { A => 4 }
+   |                  ^^^^^^^^^^^^^^^^^^^^^
+   = convert it explicitly with `as i64`
+   = try: let b: i64 = (w(2) catch { A => 4 }) as i64
+
+error[E0200]: expected `Option<f64>`, found `f64`
+  --> tests/fail/a_call_before_catch_of_another_type.dream:17:26
+   |
+17 |     let c: Option<f64> = g(2) catch { A => None }
+   |                          ^^^^^^^^^^^^^^^^^^^^^^^^
+   = a value that is there is written `Some(..)`
+   = try: let c: Option<f64> = Some(g(2) catch { A => None })
+
+error[E0200]: expected `f64`, found `Option<_>`
+  --> tests/fail/a_call_before_catch_of_another_type.dream:17:44
+   |
+17 |     let c: Option<f64> = g(2) catch { A => None }
+   |                                            ^^^^
+
+4 errors; `dream explain E0200` tells more

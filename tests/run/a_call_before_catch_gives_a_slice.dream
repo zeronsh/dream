@@ -1,0 +1,18 @@
+enum E { A }
+
+fn v(n: i64) -> Vec<i64>
+    needs Alloc
+    fails E
+{
+    if n > 5 { fail A }
+    [1, 2]
+}
+
+fn main()
+    needs Out, Alloc
+{
+    for i in [2, 8] {
+        let d: [i64] = v(i) catch e { [7] }
+        Out.println("{d:?}")
+    }
+}
