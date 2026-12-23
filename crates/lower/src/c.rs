@@ -48,8 +48,9 @@ pub fn conv_of(t: Target) -> Conv {
     match (t.arch, t.os) {
         (Arch::X64, Os::Windows) => Conv::Win64,
         (Arch::X64, _) => Conv::SysV,
-        (Arch::A64, Os::Linux | Os::Windows) => Conv::Aapcs,
+        (Arch::Wasm32, _) => Conv::Wasm,
         (Arch::A64, Os::MacOs) => Conv::Apple,
+        (Arch::A64, _) => Conv::Aapcs,
     }
 }
 

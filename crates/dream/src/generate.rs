@@ -32,6 +32,9 @@ pub fn check_target(o: &Options) -> Result<(), String> {
     if o.engine == Engine::Interpreter {
         return Ok(());
     }
+    if target.is_wasm() {
+        return Err(format!("this compiler does not write programs for {target} yet; `dream check --target={target}` checks one, `--interp` runs one"));
+    }
     if target.arch == Arch::A64 && o.validate {
         return Err(format!("`--validate` does not know the machine code of {target} yet"));
     }

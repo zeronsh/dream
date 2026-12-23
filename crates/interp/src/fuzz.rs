@@ -1922,6 +1922,7 @@ impl Gen<'_> {
             cold: self.r.chance(8),
             task_entry: false,
             own_stack,
+            narrow: self.f.attrs.narrow,
             grows: 0,
             export: false,
             laws: Laws::NONE,

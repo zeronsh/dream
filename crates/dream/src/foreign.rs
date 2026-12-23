@@ -59,7 +59,7 @@ pub fn stamps(o: &Options, asts: &[Ast]) -> Vec<Stamp> {
     let find = match o.target.os {
         Os::MacOs => macos::find,
         Os::Windows => windows::find,
-        Os::Linux => linux::find,
+        _ => linux::find,
     };
     let found = |name: Symbol| find(&o.library_path, name.as_str());
     let mut all: Vec<Stamp> = libraries(asts).into_iter().chain([Symbol::intern(LIBC)]).filter_map(found).map(|p| Stamp::of(&p)).collect();
@@ -76,7 +76,7 @@ pub struct Linked {
 
 impl Linked {
     pub fn of(o: &Options, module: &Module, output: &Path) -> Result<Linked, String> {
-        if o.target.form == Form::Static {
+        if o.target.form == Form::Static || o.target.is_wasm() {
             return Ok(Linked::default());
         }
         let imports = module.decls.iter().filter_map(|d| Some((extern_of(&d.name)?, may_be_missing(&d.name))));
@@ -85,7 +85,7 @@ impl Linked {
         let library = match o.target.os {
             Os::MacOs => macos::library,
             Os::Windows => windows::library,
-            Os::Linux => linux::library,
+            _ => linux::library,
         };
         let is_here = o.target.with(Form::Static) == Target::host();
         let mut names: Vec<&str> = imports.iter().map(|i| i.1).chain((o.target.os == Os::Linux).then_some(LIBC)).collect();

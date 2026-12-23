@@ -121,6 +121,7 @@ struct P {
 
 pub fn parse_module(s: &str) -> R<Module> {
     let mut p = P { t: lex(s)?, i: 0, m: Module::default(), funcs: Default::default(), globals: Default::default(), vals: Default::default(), blocks: Default::default() };
+    p.m.narrow = p.peek() == &Tok::Id("narrow".into());
     for k in 0..p.t.len() {
         match (&p.t[k].0, p.t.get(k + 1).map(|t| t.0.clone())) {
             (Tok::Id(w), Some(Tok::Func(n))) if w == "func" || w == "declare" => {
@@ -141,6 +142,7 @@ pub fn parse_module(s: &str) -> R<Module> {
     while p.peek() != &Tok::Eof {
         let w = p.id()?;
         match w.as_str() {
+            "narrow" if p.i == 1 => {}
             "sig" => {
                 p.int()?;
                 let s = p.sig(None)?;
@@ -154,7 +156,7 @@ pub fn parse_module(s: &str) -> R<Module> {
                 let sig = p.sig(if w == "func" { Some(&mut names) } else { None })?;
                 let attrs = p.attrs()?;
                 p.m.decls[id].sig = sig;
-                p.m.decls[id].attrs = attrs;
+                p.m.decls[id].attrs = FuncAttrs { narrow: p.m.narrow, ..attrs };
                 if w == "func" {
                     p.expect('{')?;
                     bodies.push((id, names, p.i));
@@ -255,7 +257,7 @@ impl P {
             Some((b, n)) => (b, n.parse::<u32>().ok().filter(|n| n.is_power_of_two() && *n <= 64)),
             None => (s, Some(1)),
         };
-        let k = ["b1", "i8", "i16", "i32", "i64", "f32", "f64", "ptr"].iter().position(|x| *x == b);
+        let k = Type::NAMES.iter().position(|x| *x == b);
         match (k, lanes) {
             (Some(k), Some(l)) => Ok(Type(k as u8).vec(l)),
             _ => self.err(format!("unknown type `{s}`")),

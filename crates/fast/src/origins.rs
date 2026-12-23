@@ -39,6 +39,7 @@ pub fn compile_with_origins(target: Target, m: &Module, id: FuncId, f: &Function
     match target.arch {
         Arch::X64 => compile::<X64>(m, id, f, target),
         Arch::A64 => compile::<A64>(m, id, f, target),
+        Arch::Wasm32 => unreachable!("a WebAssembly module is not written by this part of the compiler"),
     }
 }
 

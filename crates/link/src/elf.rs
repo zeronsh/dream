@@ -112,6 +112,7 @@ fn machine(arch: Arch) -> Machine {
     match arch {
         Arch::X64 => Machine { number: 62, largest_page: 4 << 10 },
         Arch::A64 => Machine { number: 183, largest_page: 64 << 10 },
+        Arch::Wasm32 => unreachable!("a WebAssembly module is not written by this part of the compiler"),
     }
 }
 

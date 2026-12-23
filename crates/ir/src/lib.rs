@@ -34,6 +34,8 @@ impl Type {
     pub const F32: Type = Type(5);
     pub const F64: Type = Type(6);
     pub const PTR: Type = Type(7);
+    pub const PTR32: Type = Type(8);
+    pub const NAMES: [&'static str; 9] = ["b1", "i8", "i16", "i32", "i64", "f32", "f64", "ptr", "ptr32"];
     pub const MAX_BYTES: u32 = 64;
     pub const MAX_PASSED_BYTES: u32 = 32;
 
@@ -54,7 +56,7 @@ impl Type {
     }
     #[inline]
     pub const fn scalar_bytes(self) -> u32 {
-        0x8848_4211 >> ((self.0 & 7) * 4) & 15
+        (0x8000_0004_8848_4211u64 >> ((self.0 & 15) * 4) & 15) as u32
     }
     #[inline]
     pub const fn bytes(self) -> u32 {
@@ -77,11 +79,11 @@ impl Type {
     }
     #[inline]
     pub const fn is_ptr(self) -> bool {
-        self.0 == 7
+        self.0 == 7 || self.0 == 8
     }
     #[inline]
     pub const fn is_gpr(self) -> bool {
-        self.0 < 8 && 0b1001_1111 >> self.0 & 1 != 0
+        self.0 < 9 && 0b1_1001_1111 >> self.0 & 1 != 0
     }
     pub const fn int_of_bytes(n: u32) -> Type {
         match n {
@@ -223,7 +225,7 @@ ops! {
         Shift = "shift", Cast = "cast", StackOverflow = "stackoverflow", OutOfMemory = "oom", Expect = "expect", Panic = "panic",
     }
 }
-ops! { pub enum Conv { Dream = "dream", SysV = "sysv", Win64 = "win64", Aapcs = "aapcs", Apple = "apple", System = "system" } }
+ops! { pub enum Conv { Dream = "dream", SysV = "sysv", Win64 = "win64", Aapcs = "aapcs", Apple = "apple", System = "system", Wasm = "wasm" } }
 impl Default for Conv {
     fn default() -> Conv {
         Conv::Dream
@@ -441,6 +443,7 @@ pub struct FuncAttrs {
     pub task_entry: bool,
     pub own_stack: bool,
     pub export: bool,
+    pub narrow: bool,
     pub grows: u32,
     pub laws: Laws,
 }
@@ -524,10 +527,19 @@ pub struct Module {
     pub globals: IndexVec<GlobalId, Global>,
     pub sigs: IndexVec<SigId, Sig>,
     pub entry: Option<FuncId>,
+    pub narrow: bool,
+}
+
+pub const fn pointer(narrow: bool) -> Type {
+    if narrow { Type::PTR32 } else { Type::PTR }
 }
 
 impl Module {
+    pub fn pointer(&self) -> Type {
+        pointer(self.narrow)
+    }
     pub fn declare(&mut self, name: impl Into<String>, sig: Sig, attrs: FuncAttrs) -> FuncId {
+        let attrs = FuncAttrs { narrow: self.narrow, ..attrs };
         self.bodies.push(None);
         self.decls.push(FuncDecl { name: name.into(), sig, attrs, span: Span::NONE })
     }
@@ -605,6 +617,9 @@ impl Function {
         f.blocks[b].term_span = entry.term_span;
         f
     }
+    pub fn pointer(&self) -> Type {
+        pointer(self.attrs.narrow)
+    }
     #[inline]
     pub fn ty(&self, v: Value) -> Type {
         self.values[v].ty
@@ -669,7 +684,7 @@ impl Function {
         let t = |v: Value| self.values[v].ty;
         Some(match *op {
             Iconst(ty, _) | Fconst(ty, _) | Vconst(ty, _) | Load(ty, ..) | MaskLoad(ty, ..) | Cast(_, ty, _) | Splat(ty, _) | AtomicLoad(ty, ..) => ResultTys::one(ty),
-            GlobalAddr(..) | FuncAddr(_) | SlotAddr(..) | ThreadPtr | Addr { .. } => ResultTys::one(Type::PTR),
+            GlobalAddr(..) | FuncAddr(_) | SlotAddr(..) | ThreadPtr | Addr { .. } => ResultTys::one(self.pointer()),
             Un(UnOp::MoveMask, a) => ResultTys::one(if t(a).lanes() > 32 { Type::I64 } else { Type::I32 }),
             MemCmp(..) => ResultTys::one(Type::I32),
             Bin(_, a, _) | Un(_, a) | Fma(a, ..) | Ck(_, a, _) | Insert(a, ..) | ShuffleBytes(a, _) | Digest(_, a, _) | ShaRounds(a, ..) | BlackBox(a) => ResultTys::one(t(a)),

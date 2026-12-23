@@ -129,6 +129,7 @@ pub fn put_frame(arch: Arch, code: &Code, out: &mut Vec<u8>) {
     let entry = match arch {
         Arch::X64 => frame_entry(code),
         Arch::A64 => frame_entry_a64(code),
+        Arch::Wasm32 => vec![],
     };
     sized_entry(entry, out);
 }
@@ -146,6 +147,7 @@ pub fn common_frame_entry(arch: Arch) -> Vec<u8> {
     match arch {
         Arch::X64 => body.extend([DWARF_RETURN_ADDRESS, CFA_DEF_CFA, DWARF_RSP, 8, CFA_OFFSET | DWARF_RETURN_ADDRESS, 1]),
         Arch::A64 => body.extend([DWARF_X30, CFA_DEF_CFA, DWARF_SP, 0]),
+        Arch::Wasm32 => {}
     }
     let mut out = vec![];
     sized_entry(body, &mut out);

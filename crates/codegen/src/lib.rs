@@ -57,6 +57,7 @@ pub fn expand(f: &Function, cx: &Ctx) -> Option<Function> {
     match cx.target.arch {
         Arch::X64 => x64::X64::expand(f, cx.cpu),
         Arch::A64 => a64::A64::expand(f, cx.cpu),
+        Arch::Wasm32 => None,
     }
 }
 
@@ -65,6 +66,7 @@ pub fn compile(m: &Module, id: FuncId, f: &Function, cx: &Ctx) -> Code {
     match cx.target.arch {
         Arch::X64 => compile_with::<x64::X64>(m, id, f, cx),
         Arch::A64 => compile_with::<a64::A64>(m, id, f, cx),
+        Arch::Wasm32 => unreachable!("a WebAssembly module is not written by this part of the compiler"),
     }
 }
 
@@ -117,6 +119,7 @@ pub fn features_used(arch: Arch, has: Features) -> Features {
     let used = match arch {
         Arch::X64 => x64::timing::USED,
         Arch::A64 => a64::timing::USED,
+        Arch::Wasm32 => Features::NONE,
     };
     has.minus(has.minus(used))
 }
@@ -125,6 +128,7 @@ pub fn estimate_loops(m: &Module, f: &Function, cx: &Ctx) -> Vec<LoopEstimate> {
     match cx.target.arch {
         Arch::X64 => estimate::<x64::X64>(m, f, cx),
         Arch::A64 => estimate::<a64::A64>(m, f, cx),
+        Arch::Wasm32 => vec![],
     }
 }
 fn estimate<M: Machine>(m: &Module, f: &Function, cx: &Ctx) -> Vec<LoopEstimate>

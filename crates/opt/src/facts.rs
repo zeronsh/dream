@@ -25,10 +25,10 @@ impl Fact {
         let m = u64::MAX >> (64 - w);
         Fact { zeros: !m, ones: 0, umin: 0, umax: m, smin: -1 << (w - 1), smax: (m >> 1) as i64 }
     }
-    const TOPS: [Fact; 8] = {
-        let mut all = [Fact::EMPTY; 8];
+    const TOPS: [Fact; 16] = {
+        let mut all = [Fact::EMPTY; 16];
         let mut k = 0;
-        while k < all.len() {
+        while k < Type::NAMES.len() {
             all[k] = Fact::of_bits(Type(k as u8).scalar_bits());
             k += 1;
         }
@@ -36,8 +36,8 @@ impl Fact {
     };
     #[inline]
     fn top_of(ty: Type) -> &'static Fact {
-        static TOPS: [Fact; 8] = Fact::TOPS;
-        &TOPS[ty.0 as usize & 7]
+        static TOPS: [Fact; 16] = Fact::TOPS;
+        &TOPS[ty.scalar().0 as usize]
     }
     #[inline]
     pub fn top(ty: Type) -> Fact {

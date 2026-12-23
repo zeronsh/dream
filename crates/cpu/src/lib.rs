@@ -14,6 +14,12 @@ pub enum Arch {
     #[default]
     X64,
     A64,
+    Wasm32,
+}
+impl Arch {
+    pub const fn is_narrow(self) -> bool {
+        matches!(self, Arch::Wasm32)
+    }
 }
 
 macro_rules! kinds {
@@ -127,8 +133,9 @@ pub struct Cpu {
     costs: Vec<[Option<Cost>; 3]>,
 }
 
-const TABLES: [(&str, &str); 10] = [
+const TABLES: [(&str, &str); 11] = [
     ("x86-64-v3", include_str!("../tables/x86-64-v3.cost")),
+    (WASM, include_str!("../tables/wasm.cost")),
     ("znver3", include_str!("../tables/znver3.cost")),
     ("znver4", include_str!("../tables/znver4.cost")),
     ("znver5", include_str!("../tables/znver5.cost")),
@@ -140,6 +147,7 @@ const TABLES: [(&str, &str); 10] = [
     (APPLE_M1, include_str!("../tables/apple-m1.cost")),
 ];
 pub const ARMV8: &str = "armv8-a";
+pub const WASM: &str = "wasm";
 pub const APPLE_M1: &str = "apple-m1";
 static PARSED: [OnceLock<Cpu>; TABLES.len()] = [const { OnceLock::new() }; TABLES.len()];
 
@@ -147,6 +155,7 @@ static PARSED: [OnceLock<Cpu>; TABLES.len()] = [const { OnceLock::new() }; TABLE
 pub struct CpuName(u8);
 impl CpuName {
     pub const BASELINE: CpuName = CpuName(0);
+    pub const WASM: CpuName = CpuName(1);
     pub const ARMV8: CpuName = CpuName(TABLES.len() as u8 - 2);
     pub const APPLE_M1: CpuName = CpuName(TABLES.len() as u8 - 1);
     pub fn of(cpu: &Cpu) -> CpuName {
@@ -215,10 +224,10 @@ impl Cpu {
         }
     }
     pub fn vector_width(&self) -> Width {
-        if self.arch == Arch::A64 { Width::B16 } else { Width::B32 }
+        if self.arch == Arch::X64 { Width::B32 } else { Width::B16 }
     }
     pub fn registers_of_a_loop(&self) -> (usize, usize) {
-        if self.arch == Arch::A64 { (24, 30) } else { (13, 15) }
+        if self.arch == Arch::X64 { (13, 15) } else { (24, 30) }
     }
     pub fn latency(&self, k: Kind, w: Width) -> u32 {
         self.cost(k, w).latency as u32

@@ -166,3 +166,52 @@ fn wide_vectors_stay_inside_functions() {
         assert!(verify::module(&parse::parse_module(bad).unwrap()).is_err(), "{bad}");
     }
 }
+
+pub const NARROW: &str = r#"
+narrow
+sig 0 (ptr32, i32) -> i32
+global $word align 4 x00000000 reloc 0 @first+0
+
+func @first(v0: ptr32 readonly nonnull deref 8 align 4, v1: i32) -> i32 {
+b0:
+  v2 = zext.i64 v1
+  v3 = addr v0 + v2 * 4 + 4
+  v4 = load.ptr32 v3 + 0 align 4
+  v5 = ptrtoint.i64 v4
+  v6 = trunc.i32 v5
+  ret v6
+}
+
+declare @extern.now(ptr32) wasm -> f64
+"#;
+
+#[test]
+fn pointers_of_four_bytes_go_through_the_text_form() {
+    let m = parse::parse_module(NARROW).unwrap();
+    verify::module(&m).unwrap();
+    assert!(m.narrow && m.pointer() == Type::PTR32 && m.bodies[FuncId(0)].as_ref().unwrap().pointer().bytes() == 4);
+    let again = parse::parse_module(&m.to_string()).unwrap();
+    verify::module(&again).unwrap();
+    assert_eq!(m.to_string(), again.to_string());
+    assert_eq!(m.bodies.raw, again.bodies.raw);
+}
+
+#[test]
+fn a_module_has_pointers_of_one_size() {
+    let wide = NARROW.replacen("narrow", "", 1);
+    assert!(verify::module(&parse::parse_module(&wide).unwrap()).is_err());
+    let mixed = NARROW.replacen("load.ptr32", "load.ptr", 1);
+    assert!(verify::module(&parse::parse_module(&mixed).unwrap()).is_err());
+}
+
+#[test]
+fn a_scalar_type_has_the_size_and_name_it_says() {
+    let sizes = [1, 1, 2, 4, 8, 4, 8, 8, 4];
+    for (n, bytes) in sizes.into_iter().enumerate() {
+        let t = Type(n as u8);
+        assert_eq!((t.bytes(), t.to_string().as_str()), (bytes, Type::NAMES[n]));
+        assert_eq!(t.is_gpr(), !t.is_float());
+        assert_eq!(t.vec(4).bytes(), 4 * bytes);
+        assert_eq!(t.is_ptr(), n >= 7);
+    }
+}

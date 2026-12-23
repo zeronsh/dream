@@ -68,6 +68,9 @@ pub struct Agreement {
 }
 
 pub fn agree(conv: Conv, args: &[Shape], fixed: Option<usize>, result: Option<&Shape>) -> Result<Agreement, Refusal> {
+    if conv == Conv::Wasm {
+        return Ok(wasm(args, fixed, result));
+    }
     let mut a = Agreement { sig: Sig { conv, ..Sig::default() }, args: vec![], result: Way::Pieces(vec![]), variadic: fixed.is_some() };
     let mut left = match conv {
         Conv::SysV => Registers { ints: 6, vecs: 8 },
@@ -117,6 +120,35 @@ impl Agreement {
     pub fn vector_registers(&self) -> u32 {
         self.sig.params.iter().filter(|p| !p.ty.is_gpr() && !p.has(Param::ON_STACK)).count().min(8) as u32
     }
+}
+
+fn wasm(args: &[Shape], fixed: Option<usize>, result: Option<&Shape>) -> Agreement {
+    let way = |s: &Shape| match (&s.scalars[..], s.is_record) {
+        _ if s.size == 0 => Way::Pieces(vec![]),
+        (all, false) => Way::Pieces(all.iter().map(|(at, ty)| Piece::whole(*at, *ty)).collect()),
+        ([(at, ty)], true) if ty.bytes() == s.size => Way::Pieces(vec![Piece::whole(*at, *ty)]),
+        _ => Way::Address,
+    };
+    let mut a = Agreement { sig: Sig { conv: Conv::Wasm, ..Sig::default() }, args: vec![], result: result.map_or(Way::Pieces(vec![]), way), variadic: fixed.is_some() };
+    match (&a.result, result) {
+        (Way::Address, Some(r)) => a.sig.params.push(Param { flags: Param::NOALIAS | Param::NONNULL, deref: r.size, align_log2: r.align.trailing_zeros() as u8, ..Param::new(Type::PTR32) }),
+        (Way::Pieces(p), _) => a.sig.rets = p.iter().map(|p| p.ty).collect(),
+        _ => {}
+    }
+    for (k, s) in args.iter().enumerate() {
+        let way = way(s);
+        if fixed.is_none_or(|n| k < n) {
+            match &way {
+                Way::Address => a.sig.params.push(Param { flags: Param::NONNULL, ..Param::new(Type::PTR32) }),
+                Way::Pieces(p) => a.sig.params.extend(p.iter().map(|p| Param::new(p.ty))),
+            }
+        }
+        a.args.push(way);
+    }
+    if fixed.is_some() {
+        a.sig.params.push(Param::new(Type::PTR32));
+    }
+    a
 }
 
 struct Registers {

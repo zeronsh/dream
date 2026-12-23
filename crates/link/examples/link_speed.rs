@@ -7,7 +7,7 @@ use std::time::Instant;
 fn body(size: usize) -> Vec<u8> {
     match Target::host().arch {
         Arch::X64 => vec![0x90; size],
-        Arch::A64 => 0xd503_201f_u32.to_le_bytes().repeat(size / 4),
+        _ => 0xd503_201f_u32.to_le_bytes().repeat(size / 4),
     }
 }
 
@@ -18,7 +18,7 @@ fn program(functions: usize, size: usize) -> (Module, Vec<Code>, SourceMap) {
     let mut code = vec![];
     let (call, addend) = match Target::host().arch {
         Arch::X64 => (RelocKind::Pc32, -4),
-        Arch::A64 => (RelocKind::Branch26, 0),
+        _ => (RelocKind::Branch26, 0),
     };
     for i in 0..functions {
         m.declare(format!("module.function_{i}"), Sig::default(), FuncAttrs::default());

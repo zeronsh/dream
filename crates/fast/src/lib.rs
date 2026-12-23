@@ -35,6 +35,7 @@ pub fn compile_for(target: Target, m: &Module, id: FuncId, f: &Function) -> Code
     match target.arch {
         Arch::X64 => compile_with::<x64::X64>(m, id, f, target),
         Arch::A64 => compile_with::<a64::A64>(m, id, f, target),
+        Arch::Wasm32 => unreachable!("a WebAssembly module is not written by this part of the compiler"),
     }
 }
 

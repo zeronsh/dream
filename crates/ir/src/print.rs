@@ -4,7 +4,7 @@ use std::fmt::{Display, Formatter, Result, Write};
 
 impl Display for Type {
     fn fmt(&self, f: &mut Formatter<'_>) -> Result {
-        let s = ["b1", "i8", "i16", "i32", "i64", "f32", "f64", "ptr"][(self.0 & 7) as usize];
+        let s = Type::NAMES.get(self.scalar().0 as usize).unwrap_or(&"?");
         if self.is_vector() { write!(f, "{s}x{}", self.lanes()) } else { f.write_str(s) }
     }
 }
@@ -264,6 +264,9 @@ pub fn function(m: Option<&Module>, fname: &str, f: &Function) -> String {
 
 impl Display for Module {
     fn fmt(&self, o: &mut Formatter<'_>) -> Result {
+        if self.narrow {
+            writeln!(o, "narrow")?;
+        }
         for (i, s) in self.sigs.iter_enumerated() {
             writeln!(o, "sig {} ({}){}", i.0, s.params.iter().map(param).collect::<Vec<_>>().join(", "), sig_tail(s))?;
         }

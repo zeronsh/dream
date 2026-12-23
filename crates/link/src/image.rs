@@ -304,6 +304,7 @@ pub fn link_pieces(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result
         Os::Linux => elf::link(p, pieces, options),
         Os::MacOs => macho::link(p, pieces, options),
         Os::Windows => pe::link(p, pieces, options),
+        Os::Web | Os::Wasi => unreachable!("a WebAssembly module is not written by this part of the compiler"),
     }
 }
 

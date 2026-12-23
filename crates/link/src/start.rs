@@ -83,6 +83,7 @@ pub fn code(target: Target) -> &'static [u8] {
         Arch::X64 if target.os == Os::Windows => X86_64_WINDOWS,
         Arch::X64 => [X86_64, X86_64_HOSTED, X86_64_LIBRARY][target.form as usize],
         Arch::A64 => [AARCH64, AARCH64_HOSTED, AARCH64_LIBRARY][target.form as usize],
+        Arch::Wasm32 => &[],
     }
 }
 
@@ -137,6 +138,7 @@ pub fn put(target: Target, p: &Places, options: &Options, out: &mut [u8]) {
             }
             params
         }
+        Arch::Wasm32 => vec![],
     };
     out[code.len() - params.len()..].copy_from_slice(&params);
 }
@@ -155,7 +157,7 @@ fn needs(arch: Arch, options: &Options) -> Vec<u8> {
         match arch {
             Arch::X64 => assert!(!matches!(leaf, Leaf::Extended1 | Leaf::Arm), "the start-up code does not read this leaf"),
             Arch::A64 if leaf != Leaf::Arm => continue,
-            Arch::A64 => {}
+            Arch::A64 | Arch::Wasm32 => {}
         }
         need(leaf as u8, bit, f.name());
     }

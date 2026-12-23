@@ -31,7 +31,7 @@ fn split_vectors_and_masked_accesses_come_from_their_instruction() {
     verify::module(&m).unwrap();
     let main = m.find("main").unwrap();
     let f = m.bodies[main].as_ref().unwrap();
-    for target in Target::ALL {
+    for target in Target::MACHINES {
         let (code, origins) = compile_with_origins(target, &m, main, f);
         assert_eq!(code.bytes, compile_for(target, &m, main, f).bytes);
         let mut insts = vec![0; f.insts.len()];

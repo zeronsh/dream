@@ -153,7 +153,7 @@ fn pieces_after_an_edit_link_like_new_ones() {
         let text = format!("{}{new}{}", &old[..from], &old[from + removed..]);
         let after = build([&text, other], long, &|file, at| if file == 0 && at > from { at + new.len() - removed } else { at });
         let edit = Edit { start: from as u32 + 1, end: (from + 3) as u32, end_of_file: old.len() as u32 + 1, lines };
-        for target in Target::ALL {
+        for target in Target::MACHINES {
             let program = after.program(target);
             let mut pieces = Pieces::new(&first.program(target), true);
             pieces.update(&program, &[FuncId(0)], &[edit], false, None);

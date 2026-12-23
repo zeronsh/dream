@@ -38,8 +38,15 @@ pub fn function(m: &Module, f: &Function) -> Result<(), String> {
     if entry != f.sig.params.iter().map(|p| p.ty).collect::<Vec<_>>() {
         return Err("entry block parameters do not match the signature".into());
     }
-    if f.attrs.own_stack && entry != [Type::I64, Type::I64] && entry != [Type::I64, Type::PTR] {
+    if f.attrs.own_stack && entry != [Type::I64, Type::I64] && entry != [Type::I64, f.pointer()] {
         return Err("a function that brings its own stack takes an address and the end of the stack".into());
+    }
+    if f.attrs.narrow != m.narrow {
+        return Err("a function whose pointers have another size than those of its module".into());
+    }
+    let other = pointer(!m.narrow);
+    if f.values.iter().any(|v| v.ty == other) || f.sig.rets.iter().chain(f.sig.errs.iter().flatten()).any(|t| *t == other) {
+        return Err(format!("a value of type {other} in a module whose pointers are {}", m.pointer()));
     }
     if f.sig.params.iter().filter(|p| p.has(Param::CTX)).count() > 1 {
         return Err("more than one ctx parameter".into());
@@ -308,7 +315,7 @@ fn inst(m: &Module, f: &Function, i: InstId) -> Result<(), String> {
             ptr(p)?;
             same(a, b)
         }
-        Syscall(l) => want((1..=7).contains(&l.len()) && f.vals[l].iter().all(|v| matches!(t(*v), Type::I64 | Type::PTR)), "syscall operands"),
+        Syscall(l) => want((1..=7).contains(&l.len()) && f.vals[l].iter().all(|v| t(*v) == Type::I64 || t(*v).is_ptr()), "syscall operands"),
         SwitchStack { save, to, arg } => {
             ptr(save)?;
             ptr(to)?;
