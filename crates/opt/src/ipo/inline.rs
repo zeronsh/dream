@@ -1,5 +1,6 @@
 use super::summarize::Cost;
 use crate::pm::{Body, Change, Pass, Read};
+use dream_base::FxHashMap;
 use dream_ir::*;
 
 pub const INLINE: Pass = Pass { name: "inline", run };
@@ -11,10 +12,24 @@ const UNFOLDED_MOST: usize = 260;
 const UNFOLDED_LEVELS: usize = 3;
 const SMALL: i64 = 45;
 const IN_LOOP: i64 = 90;
+const AS_A_CALL: i64 = 8;
+const ONE_COMPARISON: i64 = 12;
+const OFTEN: i64 = 20;
+const OFTEN_IN_LOOP: i64 = 20;
+const FEW_COPIES: i64 = 100;
+const MANY_COPIES: i64 = 400;
+const COPIES_IN_ONE: i64 = 200;
 const ONLY_SITE: i64 = 400;
 const MAX_SLOT_BYTES: u64 = 4096;
 const MAX_GROWTH: usize = 6000;
 const MAX_IN_CIRCLES: usize = 2000;
+
+struct Place {
+    cold: bool,
+    depth: u32,
+    full: bool,
+    calls: i64,
+}
 
 struct Site {
     block: Block,
@@ -27,8 +42,18 @@ fn run(body: &mut Body) -> Change {
     let cx = body.cx;
     let Some(inliner) = cx.inliner else { return Change::None };
     let mut calls = false;
+    let mut times: FxHashMap<FuncId, i64> = FxHashMap::default();
     for b in body.f.blocks.iter() {
-        calls |= matches!(b.term, Term::Invoke { .. } | Term::TailCall(..)) || b.insts.iter().any(|i| matches!(body.f.insts[*i].op, Inst::Call(..)));
+        let term = if let Term::Invoke { callee, .. } | Term::TailCall(callee, _) = b.term { Some(callee) } else { None };
+        let insts = b.insts.iter().filter_map(|i| if let Inst::Call(c, _) = body.f.insts[*i].op { Some(c) } else { None });
+        for c in insts.chain(term) {
+            calls = true;
+            if let Callee::Func(g) = c
+                && !b.cold
+            {
+                *times.entry(g).or_default() += 1;
+            }
+        }
     }
     if !calls {
         return Change::None;
@@ -60,7 +85,8 @@ fn run(body: &mut Body) -> Change {
             if cost.recursive && size + n > limit_in_circles {
                 return;
             }
-            if worthwhile(&body.f, cx, g, cost, args, bd.cold, depth, size + n > limit) {
+            let place = Place { cold: bd.cold, depth, full: size + n > limit, calls: times.get(&g).copied().unwrap_or(1) };
+            if worthwhile(&body.f, cx, g, cost, args, &place) {
                 size += n;
                 sites.push(Site { block: b, at, callee: g, depth });
             }
@@ -134,8 +160,7 @@ pub fn is_too_large(m: &Module, g: FuncId, cost: &Cost) -> bool {
     m.decls[g].attrs.inline != Inline::Always && fixed_size(m, g, cost) - most > ONLY_SITE
 }
 
-#[allow(clippy::too_many_arguments)]
-fn worthwhile(f: &Function, cx: &crate::pm::ModCx, g: FuncId, cost: &Cost, args: dream_base::List<Value>, cold: bool, depth: u32, full: bool) -> bool {
+fn worthwhile(f: &Function, cx: &crate::pm::ModCx, g: FuncId, cost: &Cost, args: dream_base::List<Value>, at: &Place) -> bool {
     let attrs = &cx.m.decls[g].attrs;
     if attrs.newer && !f.attrs.newer {
         return false;
@@ -162,16 +187,22 @@ fn worthwhile(f: &Function, cx: &crate::pm::ModCx, g: FuncId, cost: &Cost, args:
     if size <= 0 {
         return true;
     }
-    if cold || attrs.cold || full || cost.slot_bytes > MAX_SLOT_BYTES {
+    if at.cold || attrs.cold || at.full || cost.slot_bytes > MAX_SLOT_BYTES {
         return false;
     }
-    let only = cx.inliner.is_some_and(|i| i.graph.called_once(g)) && !attrs.export && cx.m.entry != Some(g);
-    size <= if only {
-        ONLY_SITE
-    } else if depth > 0 {
-        IN_LOOP
-    } else {
-        SMALL
+    let copies = cx.inliner.map_or(i64::MAX, |i| i.graph.copies(g) as i64) + (attrs.export || cx.m.entry == Some(g)) as i64;
+    if copies == 1 {
+        return size <= ONLY_SITE;
+    }
+    let grows = size.saturating_mul(copies - 1);
+    if size * (at.calls - 1) > COPIES_IN_ONE {
+        return size <= if at.depth > 0 { ONE_COMPARISON } else { AS_A_CALL };
+    }
+    size <= match at.depth > 0 {
+        true if grows > MANY_COPIES => OFTEN_IN_LOOP,
+        true => IN_LOOP,
+        false if grows > FEW_COPIES => OFTEN,
+        false => SMALL,
     }
 }
 

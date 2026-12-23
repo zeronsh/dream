@@ -142,8 +142,10 @@ impl CallGraph {
         g
     }
 
-    pub fn called_once(&self, f: FuncId) -> bool {
-        self.sites[f.0 as usize] == 1 && !self.addressed[f.0 as usize]
+    pub fn copies(&self, f: FuncId) -> u32 {
+        let n = self.sites[f.0 as usize] + self.addressed[f.0 as usize] as u32;
+        let large = n.next_power_of_two();
+        if n <= large / 4 * 3 { large / 4 * 3 } else { large }
     }
 
     fn successors(&self, n: usize) -> &[u32] {

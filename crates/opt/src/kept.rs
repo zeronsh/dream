@@ -40,7 +40,7 @@ impl Reads {
 #[derive(Clone, Default)]
 struct Middle {
     places: Vec<u64>,
-    called_once: Vec<bool>,
+    copies: Vec<u32>,
     summaries: Vec<Option<Summary>>,
     costs: Vec<Option<Cost>>,
     reads: Reads,
@@ -312,7 +312,7 @@ impl Stages<'_> {
         let inliner = Inliner { graph, finished: &progress };
         let mut news = News { some: rehomed.iter().next().is_some(), summaries: BitSet::new(n), globals: rehomed.clone() };
         type Before<'a> = (&'a Middle, &'a Vec<Version>);
-        let once_as_before = |b: &Before, g: FuncId| b.0.called_once.get(g.0 as usize) == Some(&graph.called_once(g));
+        let as_often = |b: &Before, g: FuncId| b.0.copies.get(g.0 as usize) == Some(&graph.copies(g));
         let same_input = |b: &Before, i: usize| b.1.get(i) == Some(&given[i]) && b.0.places[i] == places[i];
         let same = |b: &Before, r: &Read, c: usize| {
             let g = match r {
@@ -323,12 +323,12 @@ impl Stages<'_> {
             if component[i] == c as u32 {
                 return true;
             }
-            let once = !matches!(r, Read::Cost(_)) || once_as_before(b, g);
+            let copied = !matches!(r, Read::Cost(_)) || as_often(b, g);
             match progress.done[i].get() {
-                Some(None) => once,
+                Some(None) => copied,
                 Some(Some(d)) => match r {
                     Read::Summary(_) => d.same_summary,
-                    Read::Cost(_) => once && d.same_cost,
+                    Read::Cost(_) => copied && d.same_cost,
                     Read::TooLarge(_) => is_too_large(self.m, g, &d.cost),
                     _ => d.same_body,
                 },
@@ -342,7 +342,7 @@ impl Stages<'_> {
                     Read::Global(g) => rehomed.contains(g.0 as usize),
                     Read::Summary(g) | Read::Cost(g) | Read::TooLarge(g) | Read::Body(g) => match component[g.0 as usize] {
                         u32::MAX => true,
-                        of => of != c as u32 && wanted.contains(of as usize) || matches!(r, Read::Cost(_)) && !once_as_before(b, *g),
+                        of => of != c as u32 && wanted.contains(of as usize) || matches!(r, Read::Cost(_)) && !as_often(b, *g),
                     },
                 };
                 let members = comps.members(c);
@@ -417,8 +417,8 @@ impl Stages<'_> {
             made[i] = v;
         }
         self.news = news;
-        let called_once = if records { (0..n).map(|f| graph.called_once(FuncId(f as u32))).collect() } else { vec![] };
-        (Middle { places, called_once, summaries: all_summaries, costs, reads: Reads::new(reads.into_iter()), made }, summaries)
+        let copies = if records { (0..n).map(|f| graph.copies(FuncId(f as u32))).collect() } else { vec![] };
+        (Middle { places, copies, summaries: all_summaries, costs, reads: Reads::new(reads.into_iter()), made }, summaries)
     }
 
     fn rounds(&mut self, now: &mut Vec<Version>, mut summaries: Summaries) -> (Vec<Round>, Vec<bool>, Summaries) {
