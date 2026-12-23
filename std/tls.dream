@@ -14,6 +14,7 @@ use std.hash.hash_with
 use std.intrinsics.{fn_addr, int_to_ptr, mut_slice_from_raw, on_cores, size_of, slice_from_raw}
 use std.kem.{KemSecret, PUBLIC, SEALED, seal_with}
 use std.mem.replace
+use std.memory.lasting
 use std.net.{
     Handle, Interface, Letters, Listener, Net, OsNet, Peer, Post, Security, Setting, Socket,
     read_part
@@ -374,18 +375,39 @@ const SOCKET: usize = 4096 - 64
 const TURN: usize = SOCKET - 64
 const WHOLE: usize = 4096 + IN_ROOM + OUT_ROOM
 
+@inline
+fn session_at(at: usize) -> ptr<Session>
+    ensures lasting(result, 1)
+{
+    int_to_ptr<Session>(at)
+}
+
+@inline
+fn socket_at(at: usize) -> ptr<Socket>
+    ensures lasting(result, 1)
+{
+    int_to_ptr<Socket>(at + SOCKET)
+}
+
+@inline
+fn turn_at(at: usize) -> ptr<u32>
+    ensures lasting(result, 1)
+{
+    int_to_ptr<u32>(at + TURN)
+}
+
 fn begin(move socket: Socket, serves: bool, host: str) -> Socket {
     assert size_of<Session>() <= TURN && size_of<Socket>() <= 64
     let at = take_bytes(WHOLE)
     let (host_at, host_len) = keep(host.bytes())
-    int_to_ptr<Session>(at).store(Session { serves, host_at, host_len })
-    int_to_ptr<u32>(at + TURN).store(0)
-    int_to_ptr<Socket>(at + SOCKET).store(move socket)
+    session_at(at).store(Session { serves, host_at, host_len })
+    turn_at(at).store(0)
+    socket_at(at).store(move socket)
     Socket { fd: NOWHERE, session: at }
 }
 
 @inline
-fn below(at: usize) -> view Socket { int_to_ptr<Socket>(at + SOCKET).peek() }
+fn below(at: usize) -> view Socket { socket_at(at).peek() }
 
 fn write_part(at: usize, bytes: [u8], count: usize)
     needs Net
@@ -428,11 +450,11 @@ const FILE_PART: usize = 32768
 
 @inline
 fn change<R>(at: usize, f: once fn(mut Session) -> R) -> R {
-    if !on_cores() { return int_to_ptr<Session>(at).change(f) }
-    let turn = int_to_ptr<u32>(at + TURN)
+    if !on_cores() { return session_at(at).change(f) }
+    let turn = turn_at(at)
     take_turn(turn)
     defer end_turn(turn)
-    int_to_ptr<Session>(at).change(f)
+    session_at(at).change(f)
 }
 
 @inline
@@ -456,7 +478,7 @@ fn end(move socket: Socket) -> Socket {
     drop_kept(host_at, host_len)
     drop_kept(notes_at, notes_len)
     mut_slice_from_raw(int_to_ptr<u8>(at), size_of<Session>()).fill(0)
-    let below = int_to_ptr<Socket>(at + SOCKET).load()
+    let below = socket_at(at).load()
     give_bytes(at, WHOLE)
     below
 }

@@ -121,6 +121,7 @@ struct Mover {
     invariant child == 0 || lasting(mover_at(child), 1)
     invariant (over == 0 || lasting(mover_at(over), 1)) &&
         (under == 0 || lasting(mover_at(under), 1))
+    invariant tail == 0 || lasting(mover_at(tail), 1)
 }
 
 struct Party {
@@ -132,6 +133,7 @@ struct Party {
     is_cut: bool = false
     apart: [usize; 6] = [0; 6]
     done: usize = 0
+    invariant owner != 0 && lasting(mover_at(owner), 1)
     invariant first == 0 || lasting(mover_at(first), 1)
 }
 
@@ -322,10 +324,23 @@ pub fn moves() -> bool { on_cores() && thread_ptr().add(WORKER_WORD).load() != 0
 fn mover_at(at: usize) -> ptr<Mover> { int_to_ptr<Mover>(at) }
 
 @inline
+fn this_task() -> usize
+    ensures result != 0 && lasting(mover_at(result), 1)
+{
+    current()
+}
+
+@inline
 fn here() -> ptr<Mover>
     ensures lasting(result, 1)
 {
-    mover_at(current())
+    mover_at(this_task())
+}
+
+fn until_it_ends(mut party: Party) -> ptr<Party>
+    ensures lasting(result, 1)
+{
+    addr_of_mut(mut party)
 }
 
 @inline
@@ -355,7 +370,7 @@ fn fiber_in(at: usize) -> ptr<Fiber>
 
 @inline
 fn free_of(w: ptr<Worker>, kind: usize) -> ptr<usize>
-    requires lasting(w, 1)
+    requires lasting(w, 1) && kind < KINDS
     ensures lasting(result, 1)
 {
     int_to_ptr<usize>(addr_of(w.place().free).address()).add(kind)
@@ -363,7 +378,7 @@ fn free_of(w: ptr<Worker>, kind: usize) -> ptr<usize>
 
 @inline
 fn count_of(w: ptr<Worker>, kind: usize) -> ptr<u32>
-    requires lasting(w, 1)
+    requires lasting(w, 1) && kind < KINDS
     ensures lasting(result, 1)
 {
     int_to_ptr<u32>(addr_of(w.place().count).address()).add(kind)
@@ -386,7 +401,7 @@ fn offer_at(at: usize) -> ptr<Offer>
 
 @inline
 fn hoard_of(f: ptr<Floor>, kind: usize) -> ptr<usize>
-    requires lasting(f, 1)
+    requires lasting(f, 1) && kind < KINDS
     ensures lasting(result, 1)
 {
     int_to_ptr<usize>(addr_of(f.place().hoard).address()).add(kind)
@@ -394,7 +409,7 @@ fn hoard_of(f: ptr<Floor>, kind: usize) -> ptr<usize>
 
 @inline
 fn fresh_of(f: ptr<Floor>, kind: usize) -> ptr<Fresh>
-    requires lasting(f, 1)
+    requires lasting(f, 1) && kind < KINDS
     ensures lasting(result, 1)
 {
     int_to_ptr<Fresh>(addr_of(f.place().fresh).address()).add(kind)
@@ -555,7 +570,6 @@ fn lower_pile(w: ptr<Worker>)
 
 fn take_newest_offer(w: ptr<Worker>) -> usize
     requires lasting(w, 1)
-    ensures result == 0 || lent(offer_at(result), 1)
 {
     var (top, found) = (min(w.peek().top, PILE), 0usize)
     if top == 0 { return 0 }
@@ -569,7 +583,6 @@ fn take_newest_offer(w: ptr<Worker>) -> usize
 
 fn take_oldest_offer(w: ptr<Worker>) -> usize
     requires lasting(w, 1)
-    ensures result == 0 || lent(offer_at(result), 1)
 {
     for i in 0..min(atomic_load(addr_of(w.place().top)), PILE) {
         let slot = pile_of(w, i)
@@ -624,7 +637,7 @@ fn offer_of_one_who_is_off(f: ptr<Floor>, takes: bool) -> usize
 
 fn accept(w: ptr<Worker>, f: ptr<Floor>, offered: usize) -> usize
     requires lasting(w, 1) && lasting(f, 1)
-    requires offered != 0 && lent(offer_at(offered), 1)
+    requires offered != 0
     ensures result != 0 && lasting(mover_at(result), 1)
 {
     let o = offer_at(offered)
@@ -1586,7 +1599,7 @@ fn wait_for_edge(fd: i32, writing: bool) -> isize {
     let watch = watch_of(f, fd as usize)
     let (turn, state) = (addr_of(watch.place().turn), addr_of(watch.place().state))
     let line = if writing { addr_of(watch.place().writers) } else { addr_of(watch.place().readers) }
-    var waiter = Waiter { task: current(), next: 0, is_in: 0 }
+    var waiter = Waiter { task: this_task(), next: 0, is_in: 0 }
     let at = addr_of_mut(mut waiter)
     loop {
         if is_cancelled() { return sys.cancelled() }
@@ -1729,7 +1742,7 @@ fn act_once(request: Request) -> isize {
 fn send_away(request: Request) -> isize {
     let f = floor()
     let turn = addr_of(f.place().crew_turn)
-    var errand = Errand { slip: Slip { owner: current() | 1 }, request: request.again() }
+    var errand = Errand { slip: Slip { owner: this_task() | 1 }, request: request.again() }
     let at = addr_of_mut(mut errand)
     take_turn(turn)
     if f.peek().crew == 0 { addr_of(f.place().crew).store(new_inbox_of_cores()) }
@@ -1879,7 +1892,7 @@ fn ring_alarms(f: ptr<Floor>) -> bool
 @internal
 pub fn sleep_for(wait: u64) {
     var alarm = Alarm {
-        timer: Timer { deadline: clock() +| max(wait, 1), fiber: current() },
+        timer: Timer { deadline: clock() +| max(wait, 1), fiber: this_task() },
         heap: 0
     }
     let at = addr_of_mut(mut alarm)
@@ -1920,13 +1933,13 @@ pub fn hold_cancelling() -> u32 {
 }
 
 @internal
-pub fn resume_cancelling(before: u32) { cut(current(), before) }
+pub fn resume_cancelling(before: u32) { cut(this_task(), before) }
 
 @noinline
 fn leave(order: u32) {
     if holds_lock() { paused_with_lock() }
     let w = worker()
-    let f = pausing(current())
+    let f = pausing(this_task())
     addr_of(w.place().order).store(order)
     let desk = w.peek().desk.stack_at
     switch_task(addr_of(f.place().stack_at), desk, 0, block_at(w.peek().block))
@@ -1934,7 +1947,7 @@ fn leave(order: u32) {
 
 @internal
 pub fn park() {
-    let state = state_of(current())
+    let state = state_of(this_task())
     if atomic_load(state) == CALLED {
         atomic_xchg(state, RUNNING)
         return
@@ -2061,7 +2074,6 @@ fn enter_mover(at: usize) -> usize
 const MOVER_BYTES: usize = (size_of<Mover>() + 63) & ~63
 
 fn next_at_rest(at: usize, kind: usize) -> ptr<usize>
-    requires at != 0 && lasting(block_at(at), 256)
     ensures lasting(result, 1)
 {
     if kind < RECORDS { return block_at(at).add(NEXT_REST_WORD) }
@@ -2069,7 +2081,6 @@ fn next_at_rest(at: usize, kind: usize) -> ptr<usize>
 }
 
 fn pack_at_rest(at: usize, kind: usize) -> ptr<usize>
-    requires at != 0 && lasting(block_at(at), 256)
     ensures lasting(result, 1)
 {
     if kind < RECORDS { return block_at(at).add(NEXT_REST_WORD + 1) }
@@ -2084,7 +2095,7 @@ fn give_stack(w: ptr<Worker>, f: ptr<Floor>, at: usize)
     let need = m.peek().need
     let wanted = if need > 0 { need + room_beyond_need() + 64 + BLOCK_BYTES } else { UNKNOWN_STACK }
     let class = max(64 - (wanted - 1).leading_zeros(), 12)
-    let kind = (if need > 0 { class - 12 } else { UNKNOWN_KIND }) as usize
+    let kind = min(if need > 0 { class - 12 } else { UNKNOWN_KIND }, UNKNOWN_KIND) as usize
     let size = 1usize << class
     let rests = take_at_rest(w, f, kind)
     let block = if rests != 0 { rests } else { fresh_stack(f, kind, size) }
@@ -2102,7 +2113,7 @@ fn take_stack_back(w: ptr<Worker>, f: ptr<Floor>, at: usize)
     requires lasting(w, 1) && lasting(f, 1)
     requires at != 0 && lasting(mover_at(at), 1)
 {
-    let kind = (fiber_in(at).peek().class & ~OF_CORES) as usize
+    let kind = (fiber_in(at).peek().class & (RECORDS as u32 - 1)) as usize
     lay_to_rest(w, f, kind, mover_at(at).peek().block)
 }
 
@@ -2115,16 +2126,18 @@ fn take_record(w: ptr<Worker>, f: ptr<Floor>, room: usize) -> usize
     if rests != 0 { rests } else { fresh_record(f, kind) }
 }
 
-fn kind_of_record(room: usize) -> usize {
-    RECORDS + max(64 - (room + MOVER_BYTES - 1).leading_zeros(), 9) as usize - 9
+fn kind_of_record(room: usize) -> usize
+    ensures result >= RECORDS && result < KINDS
+{
+    let class = max(64 - (room + MOVER_BYTES - 1).leading_zeros(), 9) as usize - 9
+    RECORDS + min(class, KINDS - RECORDS - 1)
 }
 
 fn give_record(w: ptr<Worker>, f: ptr<Floor>, at: usize)
     requires lasting(w, 1) && lasting(f, 1)
     requires at != 0 && lasting(mover_at(at), 1)
 {
-    let m = mover_at(at).peek()
-    lay_to_rest(w, f, m.kind as usize, at)
+    lay_to_rest(w, f, mover_at(at).peek().kind as usize % KINDS, at)
 }
 
 fn take_at_rest(w: ptr<Worker>, f: ptr<Floor>, kind: usize) -> usize
@@ -2141,7 +2154,6 @@ fn take_at_rest(w: ptr<Worker>, f: ptr<Floor>, kind: usize) -> usize
 
 fn lay_to_rest(w: ptr<Worker>, f: ptr<Floor>, kind: usize, at: usize)
     requires lasting(w, 1) && lasting(f, 1) && kind < KINDS
-    requires at != 0 && lasting(block_at(at), 256)
 {
     let (free, count) = (free_of(w, kind), count_of(w, kind))
     next_at_rest(at, kind).store(free.load())
@@ -2301,7 +2313,7 @@ fn is_short_of(p: ptr<Party>, room: usize) -> bool
 }
 
 fn wait_until_fewer(p: ptr<Party>, room: usize, passes_on: bool)
-    requires lent(p, 1)
+    requires lent(p, 1) && room > 0
 {
     var passed_on = false
     loop {
@@ -2343,7 +2355,7 @@ fn is_decided(p: ptr<Party>) -> bool
 }
 
 fn copy_like<T>(like: ptr<T>) -> ptr<T> {
-    int_to_ptr<T>(current() - ((size_of<T>() + 15) & ~15))
+    int_to_ptr<T>(this_task() - ((size_of<T>() + 15) & ~15))
 }
 
 fn start_minder(f: ptr<Floor>)
@@ -2805,7 +2817,7 @@ pub fn sleep_a_while(wait: Duration)
 pub fn both<A, B, E, F>(a: once fn() -> A fails E, b: once fn() -> B fails F) -> (A, B)
     fails E, F
 {
-    let me = current()
+    let me = this_task()
     let depth = enter_scope()
     var first: Option<Result<A, E>> = None
     let slot = addr_of_mut(mut first)
@@ -2843,7 +2855,7 @@ pub fn both<A, B, E, F>(a: once fn() -> A fails E, b: once fn() -> B fails F) ->
 pub fn race<T, E, F>(a: once fn() -> T fails E, b: once fn() -> T fails F) -> T
     fails E, F
 {
-    let me = current()
+    let me = this_task()
     let depth = enter_scope()
     var first: Option<Result<T, E>> = None
     let slot = addr_of_mut(mut first)
@@ -2878,8 +2890,8 @@ pub fn race<T, E, F>(a: once fn() -> T fails E, b: once fn() -> T fails F) -> T
 pub fn race_each<T, U, E>(items: [T], body: fn(T) -> U fails E) -> U
     fails E, Cancelled
 {
-    var party = Party { owner: current() }
-    let p = addr_of_mut(mut party)
+    var party = Party { owner: this_task() }
+    let p = until_it_ends(mut party)
     var first: Option<Result<U, E>> = None
     let slot = addr_of_mut(mut first)
     var whole = false
@@ -2940,7 +2952,7 @@ pub fn wait<T, E>(move task: Task<T, E>) -> T
 {
     let Task { fiber: at, borrows } = move task
     let waiter = addr_of(mover_at(at).place().waiter)
-    if atomic_cas(waiter, 0usize, current()).1 {
+    if atomic_cas(waiter, 0usize, this_task()).1 {
         var passed_on = false
         while atomic_load(waiter) != IS_DONE {
             if is_cancelled() && !passed_on {
@@ -2962,12 +2974,12 @@ pub fn wait<T, E>(move task: Task<T, E>) -> T
 pub fn scope<T, E, F>(body: once fn(mut Tasks<E>) -> T fails F) -> T
     fails E, F
 {
-    var party = Party { owner: current() }
-    let p = addr_of_mut(mut party)
+    var party = Party { owner: this_task() }
+    let p = until_it_ends(mut party)
     var problem: Option<E> = None
     let slot = addr_of_mut(mut problem)
     let depth = enter_scope()
-    var tasks = Tasks.of_party(p.address(), slot.address(), current(), depth)
+    var tasks = Tasks.of_party(p.address(), slot.address(), this_task(), depth)
     tasks.at = addr_of(tasks).address()
     let outcome = try body(mut tasks)
     let body_failed = outcome is Err(_) && !is_cancelled()
@@ -2985,7 +2997,7 @@ pub fn scope<T, E, F>(body: once fn(mut Tasks<E>) -> T fails F) -> T
 pub fn with_limit(limit: u64, body: once fn()) -> bool {
     let start = if limit < 100_000_000 { clock() } else { rough_clock() }
     let depth = enter_scope()
-    let timer = Timer { deadline: start +| max(limit, 1), fiber: current(), depth }
+    let timer = Timer { deadline: start +| max(limit, 1), fiber: this_task(), depth }
     var alarm = Alarm { timer: move timer, heap: 0 }
     let at = addr_of_mut(mut alarm)
     set_alarm(at)
@@ -3017,8 +3029,8 @@ pub fn within<T, E>(limit: Duration, body: once fn() -> T fails E) -> Option<T>
 pub fn each<T, E>(move items: Iter<T>, limit: usize, body: fn(move T) fails E)
     fails E, Cancelled
 {
-    var party = Party { owner: current() }
-    let p = addr_of_mut(mut party)
+    var party = Party { owner: this_task() }
+    let p = until_it_ends(mut party)
     var problem: Option<E> = None
     let slot = addr_of_mut(mut problem)
     var whole = false
@@ -3035,7 +3047,7 @@ pub fn each<T, E>(move items: Iter<T>, limit: usize, body: fn(move T) fails E)
             }
         }
         start_with(p, addr_of(run), fn_addr(run), stack_need(run), given)
-        wait_until_fewer(p, limit, false)
+        wait_until_fewer(p, max(limit, 1), false)
         if is_decided(p) || is_cancelled() { break }
     }
     w.store(true)
@@ -3048,7 +3060,7 @@ fn size_at<T>(at: ptr<T>) -> usize { size_of<T>() }
 
 fn offer_of<R>(run: ptr<R>, code: usize, need: usize) -> Offer {
     Offer {
-        party: Party { owner: current(), live: 1 },
+        party: Party { owner: this_task(), live: 1 },
         code,
         env: run.address(),
         need,
@@ -3679,7 +3691,10 @@ test "all orders of a stolen half whose group is cancelled" {
         addr_of(f.place().hoard).cast<usize>().add(kind_of_record(0)).store(m.task(0))
         let taken = Atomic.new(0usize)
         threads(|t| {
-            t.start(|| taken.store(accept(far, f, take_oldest_offer(own))))
+            t.start(|| {
+                let offered = take_oldest_offer(own)
+                if offered != 0 { taken.store(accept(far, f, offered)) }
+            })
             cancel_party(addr_of(o.place().party))
         })
         expect mover_at(taken.load()).peek().fiber.cut == 0

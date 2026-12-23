@@ -138,7 +138,9 @@ struct Patience {
     suspected: bool = false
 }
 
-fn waiters() -> (ptr<usize>, ptr<u32>) {
+fn waiters() -> (ptr<usize>, ptr<u32>)
+    ensures lasting(result.0, 1) && lasting(result.1, 1)
+{
     let first = first_block()
     (first.add(WAITERS_WORD), first.add(WAITERS_TURN_WORD).cast<u32>())
 }
