@@ -28,10 +28,21 @@ const FEATURES_WORD: usize = 16;
 const HAS_LSE: u64 = 1 << 8;
 
 fn hold_system_calls(code: &mut [u8]) {
-    for w in code.chunks_exact_mut(4) {
-        if *w == SYSTEM_CALL.to_le_bytes() {
-            w.copy_from_slice(&HELD_CALL.to_le_bytes());
+    let word = |w: &[u8]| u32::from_le_bytes(w.try_into().unwrap());
+    let mut is_read = vec![false; code.len() / 4];
+    for (i, w) in code.chunks_exact(4).map(word).enumerate() {
+        if w & 0x3b00_0000 == 0x1800_0000 {
+            let words: u32 = if w >> 26 & 1 == 1 { 1 << (w >> 30) } else { 1 + (w >> 30 & 1) };
+            let first = i as i64 + i64::from((w << 8) as i32 >> 13);
+            for k in first..first + i64::from(words) {
+                if let Some(r) = usize::try_from(k).ok().and_then(|k| is_read.get_mut(k)) {
+                    *r = true;
+                }
+            }
         }
+    }
+    for (w, _) in code.chunks_exact_mut(4).zip(is_read).filter(|(w, is_read)| !is_read && word(w) == SYSTEM_CALL) {
+        w.copy_from_slice(&HELD_CALL.to_le_bytes());
     }
 }
 #[repr(C, align(16))]
