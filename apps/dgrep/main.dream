@@ -840,6 +840,8 @@ fn main(args: [str])
                             f.groups.push_back(move group)
                             f.spares.pop() else { [] }
                         })
+                        pieces.tell()
+                        runner.worker.printer.write_held(plan.job.look, usize.MAX)
                     }
                     step
                 }
@@ -849,6 +851,7 @@ fn main(args: [str])
                     f.groups.push_back(move rest)
                     f.is_whole = true
                 })
+                pieces.tell()
                 while search_next(plan, mut walkers[0], feed, true) {}
             })
             runners.append(mut walkers)
@@ -981,14 +984,18 @@ fn search_next(plan: Plan, mut runner: Runner, feed: Lock<Feed>, waits: bool) ->
     needs Alloc, Fs, Err, Clock, Proc, Out
 {
     let look = plan.job.look
-    let is_idle = waits && feed.read(|f| f.groups.len == 0)
-    if is_idle { runner.worker.printer.write_held(look, true) }
-    let next = feed.change_when(|f| !is_idle || f.is_whole || f.groups.len > 0, |mut f| {
+    let seen = look.pieces.news()
+    var (found, is_whole) = feed.change(|mut f| {
         let group = f.groups.pop_front()
         if group is Some(_) { runner.worker.printer.begin_group(look) }
-        group
+        (move group, f.is_whole)
     })
-    let group = next else { return waits && !is_idle }
+    let group = take(mut found) else {
+        if !waits { return false }
+        runner.worker.printer.write_held(look, if is_whole { 0 } else { usize.MAX })
+        if !is_whole { look.pieces.wait_for_news(seen, runner.worker.printer.next_held()) }
+        return !is_whole
+    }
     search_kept(plan, mut runner, group)
     runner.worker.printer.end_group(look)
     feed.change(|mut f| f.spares.push(move group))
@@ -1003,7 +1010,7 @@ fn search_groups(plan: Plan, mut runner: Runner, kept: [Kept])
         let from = min(runner.worker.printer.begin_group(look) * GROUP, kept.len)
         search_kept(plan, mut runner, kept[from..min(from + GROUP, kept.len)])
         runner.worker.printer.end_group(look)
-        if from == kept.len { return runner.worker.printer.write_held(look, true) }
+        if from == kept.len { return runner.worker.printer.write_held(look, 0) }
     }
 }
 

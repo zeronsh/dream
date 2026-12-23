@@ -11,6 +11,7 @@ struct Turns {
     begun: usize = 0
     now: usize = 0
     gaps: usize = 0
+    news: usize = 0
     has_written: bool = false
 }
 
@@ -50,9 +51,9 @@ impl Pieces {
         })
     }
 
-    pub fn is_next(self, piece: Piece) -> bool {
-        piece.is_on || self.turns.read(|t| t.now == piece.number)
-    }
+    pub fn is_next(self, piece: Piece) -> bool { piece.is_on || self.is_at(piece.number) }
+
+    pub fn is_at(self, number: usize) -> bool { self.turns.read(|t| t.now == number) }
 
     pub fn write(self, mut piece: Piece, bytes: [u8], is_apart: bool = true)
         needs Out
@@ -82,6 +83,14 @@ impl Pieces {
         if piece.is_on { return }
         self.turns.change_when(|t| t.now == piece.number, |mut _| {})
         piece.is_on = true
+    }
+
+    pub fn news(self) -> usize { self.turns.read(|t| t.news) }
+
+    pub fn tell(self) { self.turns.change(|mut t| t.news += 1) }
+
+    pub fn wait_for_news(self, seen: usize, number: usize) {
+        self.turns.change_when(|t| t.news != seen || t.now == number, |mut _| {})
     }
 
     pub fn note_written(self) { self.turns.change(|mut t| t.has_written = true) }

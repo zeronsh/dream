@@ -213,7 +213,7 @@ impl Printer {
         self.holds = false
         self.mark = 0
         var piece = take(mut self.piece) else { return }
-        self.write_held(look, false)
+        self.write_held(look, usize.MAX)
         if self.held.is_empty() && look.pieces.is_next(piece) {
             look.pieces.write(mut piece, self.out, self.wants_gap)
             look.pieces.end(move piece)
@@ -226,13 +226,19 @@ impl Printer {
             })
         }
         self.out.clear()
-        if self.kept.len - self.written > HELD { self.write_held(look, true) }
+        self.write_held(look, HELD)
     }
 
-    pub fn write_held(mut self, look: Look, all: bool)
+    pub fn next_held(self) -> usize {
+        if self.held.front() is Some(first) { first.piece.number } else { usize.MAX }
+    }
+
+    pub fn write_held(mut self, look: Look, most: usize)
         needs Alloc, Out
     {
-        while self.held.front() is Some(first) && (all || look.pieces.is_next(first.piece)) {
+        while self.held.front() is Some(first) &&
+            (most == 0 || self.kept.len - self.written > most || look.pieces.is_next(first.piece))
+        {
             let Some(next) = self.held.pop_front() else { return }
             var Held { piece, len, wants_gap } = next
             let end = self.written + len
@@ -317,7 +323,7 @@ impl Printer {
         self.sent += self.out.len - self.mark
         self.mark = 0
         if look.alone && !self.holds { return self.flush(look) }
-        self.write_held(look, true)
+        self.write_held(look, 0)
         var piece = take(mut self.piece) else { look.pieces.begin_once_free() }
         look.pieces.write(mut piece, self.out, !self.holds || self.wants_gap)
         self.piece = Some(move piece)
