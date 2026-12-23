@@ -1,10 +1,12 @@
 use std.intrinsics.{
-    addr_of_mut, atomic_load, c_call, call_addr, fn_addr, int_to_ptr, on_arm, on_ios, on_libc,
-    on_macos, on_windows, ptr_set, publish, slice_ptr, switch_stack, syscall, thread_ptr
+    addr_of_mut, atomic_load, c_call, call_addr, cycle_count, fn_addr, int_to_ptr, on_arm, on_ios,
+    on_libc, on_macos, on_wasm, on_web, on_windows, ptr_set, publish, slice_ptr, switch_stack, syscall,
+    thread_ptr
 }
 use std.memory.{aligned, mine, owned, ready}
 use std.room.Space
 use std.vdso.{core_here, read_clock}
+use std.wasm
 use std.windows
 
 pub const INTERRUPTED: isize = -4
@@ -25,6 +27,7 @@ const SET_FLAGS: usize = 4
 const APPENDING: usize = 1024
 const IS_A_FOLDER: isize = -21
 const NOT_SUPPORTED: isize = -95
+const NOT_OFFERED: isize = -38
 
 const NO_SUCH_CALL: usize = 100_000
 const FIRST_COMMON_NUMBER: usize = 424
@@ -165,6 +168,7 @@ fn number_on_arm(number: usize) -> usize {
 @inline
 pub fn linux(number: usize, a: usize, b: usize, c: usize, d: usize, e: usize, f: usize) -> isize {
     if on_windows() { return NOT_SUPPORTED }
+    if on_wasm() { return NOT_OFFERED }
     if on_arm() {
         syscall(number_on_arm(number), a, b, c, d, e, f)
     } else {
@@ -239,12 +243,24 @@ pub const PATIENCE_WORD: usize = 220
 
 @inline
 pub fn patience() -> u64 {
+    if on_wasm() { return 64 }
     if !on_arm() { return 300_000 }
     if on_macos() { 2400 } else { thread_ptr().add(PATIENCE_WORD).load() as u64 }
 }
 
 @inline
+pub fn cycles() -> u64 {
+    if on_wasm() {
+        let word = thread_ptr().add(27)
+        word.store(word.load() +% 1)
+        return word.load() as u64
+    }
+    cycle_count()
+}
+
+@inline
 pub fn end_process(code: usize) -> isize {
+    if on_wasm() { return wasm.end_process(code) }
     if on_windows() { return windows.end_process(code) }
     if on_macos() {
         c_call("_exit", code, 0, 0, 0, 0, 0)
@@ -255,6 +271,7 @@ pub fn end_process(code: usize) -> isize {
 
 @inline
 pub fn read(fd: usize, at: usize, len: usize) -> isize {
+    if on_wasm() { return wasm.read(fd, at, len) }
     if on_windows() { return windows.read(fd, at, len) }
     if on_macos() {
         long(c_call("read", fd, at, len, 0, 0, 0))
@@ -265,6 +282,7 @@ pub fn read(fd: usize, at: usize, len: usize) -> isize {
 
 @inline
 pub fn write(fd: usize, at: usize, len: usize) -> isize {
+    if on_wasm() { return wasm.write(fd, at, len) }
     if on_windows() { return windows.write(fd, at, len) }
     if on_macos() {
         long(c_call("write", fd, at, len, 0, 0, 0))
@@ -317,7 +335,7 @@ fn answer_broken_pipes(how: usize, before: usize) {
 
 fn quietly(act: fn() -> isize) -> isize {
     const BROKEN_PIPE_BIT: u64 = 1 << 12
-    if on_macos() || on_windows() { return act() }
+    if on_macos() || on_windows() || on_wasm() { return act() }
     if !on_libc() {
         let is_ignored = thread_ptr().add(BROKEN_PIPE_IS_IGNORED_WORD)
         if is_ignored.load() == 0 {
@@ -341,6 +359,7 @@ fn quietly(act: fn() -> isize) -> isize {
 
 @inline
 pub fn close(fd: usize) -> isize {
+    if on_wasm() { return wasm.close(fd) }
     if on_windows() { return windows.close(fd) }
     if on_macos() {
         short(c_call("close", fd, 0, 0, 0, 0, 0))
@@ -382,6 +401,7 @@ pub fn map_private(bytes: usize) -> isize
             mine(int_to_ptr<u8>(result as usize), bytes) &&
             ready(int_to_ptr<u8>(result as usize), bytes)
 {
+    if on_wasm() { return wasm.map(bytes, true) }
     if on_windows() { return windows.map_private(bytes) }
     map(bytes, READ_WRITE, 0x22, 0x1002, NO_FILE)
 }
@@ -394,6 +414,7 @@ pub fn map_shared(bytes: usize) -> isize
             mine(int_to_ptr<u8>(result as usize), bytes) &&
             ready(int_to_ptr<u8>(result as usize), bytes)
 {
+    if on_wasm() { return wasm.map(bytes, true) }
     if on_windows() { return windows.map_private(bytes) }
     map(bytes, READ_WRITE, 0x21, 0x1001, NO_FILE)
 }
@@ -403,6 +424,7 @@ pub fn share_file(bytes: usize, fd: usize) -> isize { map(bytes, READ_WRITE, 1, 
 
 @inline
 pub fn map_reserved(bytes: usize) -> isize {
+    if on_wasm() { return wasm.map(bytes, true) }
     if on_windows() { return windows.map_reserved(bytes) }
     map(bytes, READ_WRITE, 0x4022, 0x1042, NO_FILE)
 }
@@ -435,6 +457,7 @@ pub fn unmap_file(at: usize, bytes: usize) -> isize
 pub fn unmap(at: usize, bytes: usize) -> isize
     requires mine(int_to_ptr<u8>(at), bytes)
 {
+    if on_wasm() { return wasm.unmap(at, bytes) }
     if on_windows() { return windows.unmap(at, bytes) }
     if on_macos() {
         short(c_call("munmap", at, bytes, 0, 0, 0, 0))
@@ -445,6 +468,7 @@ pub fn unmap(at: usize, bytes: usize) -> isize
 
 @inline
 pub fn forbid(at: usize, bytes: usize) -> isize {
+    if on_wasm() { return 0 }
     if on_windows() { return windows.forbid(at, bytes) }
     if on_macos() {
         short(c_call("mprotect", at, bytes, 0, 0, 0, 0))
@@ -455,6 +479,7 @@ pub fn forbid(at: usize, bytes: usize) -> isize {
 
 @inline
 pub fn forget_pages(at: usize, bytes: usize) {
+    if on_wasm() { return }
     let (at, bytes) = whole_pages(at, bytes)
     if bytes == 0 { return }
     if on_windows() {
@@ -468,6 +493,7 @@ pub fn forget_pages(at: usize, bytes: usize) {
 
 @inline
 pub fn lend_pages(at: usize, bytes: usize) {
+    if on_wasm() { return }
     if on_windows() { return }
     let (at, bytes) = whole_pages(at, bytes)
     if bytes == 0 { return }
@@ -480,6 +506,7 @@ pub fn lend_pages(at: usize, bytes: usize) {
 
 @inline
 pub fn choose_pages(at: usize, bytes: usize, large: bool) {
+    if on_wasm() { return }
     if on_windows() { return }
     if !on_macos() { linux(28, at, bytes, if large { 14 } else { 15 }, 0, 0, 0) }
 }
@@ -493,6 +520,7 @@ pub fn move_mapping(at: usize, old: usize, new: usize) -> isize
             mine(int_to_ptr<u8>(result as usize), new) &&
             ready(int_to_ptr<u8>(result as usize), new)
 {
+    if on_wasm() { return wasm.move_mapping(at, old, new) }
     if on_windows() { return windows.move_mapping(at, old, new) }
     if on_macos() { move_by_copying(at, old, new) } else { linux(25, at, old, new, 1, 0, 0) }
 }
@@ -524,6 +552,7 @@ fn move_by_copying(at: usize, old: usize, new: usize) -> isize
 
 @inline
 pub fn fork() -> isize {
+    if on_wasm() { return NOT_SUPPORTED }
     if on_windows() { return NOT_SUPPORTED }
     if on_macos() || on_libc() {
         short(c_call("fork", 0, 0, 0, 0, 0, 0))
@@ -554,6 +583,7 @@ pub fn alarm(seconds: usize) {
 }
 
 pub fn processors() -> usize {
+    if on_wasm() { return 1 }
     if on_windows() { return windows.processors() }
     if on_macos() { return max(short(c_call("sysconf", 58, 0, 0, 0, 0, 0)), 1) as usize }
     var mask = [0u64; 128]
@@ -623,6 +653,7 @@ pub fn wake(at: usize, count: usize) { wake_among(at, count, false) }
 
 @inline
 pub fn wake_among(at: usize, count: usize, processes: bool) {
+    if on_wasm() { return }
     if on_windows() { return windows.wake(at, count) }
     if on_macos() {
         let whom = if processes { 1usize } else { 0 }
@@ -638,6 +669,7 @@ pub fn wake_among(at: usize, count: usize, processes: bool) {
 
 @inline
 pub fn random(at: usize, len: usize) -> isize {
+    if on_wasm() { return wasm.random(at, len) }
     if on_windows() { return windows.random(at, len) }
     if on_macos() {
         let n = min(len, 256)
@@ -667,6 +699,10 @@ fn nanos_on_macos(which: Clocks) -> u64 {
 
 @inline
 pub fn clock(which: Clocks) -> (i64, u32) {
+    if on_wasm() {
+        let now = wasm.nanos(which is Wall | RecentWall)
+        return ((now / 1_000_000_000) as i64, (now % 1_000_000_000) as u32)
+    }
     if on_windows() {
         return match which {
             Wall => windows.time()
@@ -696,6 +732,7 @@ pub fn clock(which: Clocks) -> (i64, u32) {
 
 @inline
 pub fn nanos(which: Clocks) -> u64 {
+    if on_wasm() { return wasm.nanos(which is Wall | RecentWall) }
     if on_windows() && which is Steady { return windows.steady_nanos() }
     if on_windows() && which is RecentSteady { return windows.recent_nanos() }
     if on_macos() { return nanos_on_macos(which) }
@@ -731,6 +768,7 @@ pub fn end_thread() -> usize {
 }
 
 pub fn start_thread(stack: usize, bytes: usize, block: usize, code: usize, arg: usize) -> bool {
+    if on_wasm() { return false }
     if on_windows() { return windows.start_thread(bytes, block, code, arg) }
     let starter = thread_ptr().add(13).load()
     let words = int_to_ptr<usize>(block)
@@ -2103,6 +2141,7 @@ pub fn open_folder_inside(folder: usize, name: usize) -> isize {
 
 @inline
 pub fn remove(path: usize) -> isize {
+    if on_wasm() { return NOT_OFFERED }
     if on_windows() { return windows.remove(path) }
     if on_macos() {
         let result = short(c_call("unlink", path, 0, 0, 0, 0, 0))
@@ -2116,6 +2155,7 @@ pub fn remove(path: usize) -> isize {
 
 @inline
 pub fn rename(from: usize, to: usize) -> isize {
+    if on_wasm() { return NOT_OFFERED }
     if on_windows() { return windows.rename(from, to) }
     if on_macos() {
         short(c_call("rename", from, to, 0, 0, 0, 0))
@@ -2128,6 +2168,7 @@ pub fn rename(from: usize, to: usize) -> isize {
 
 @inline
 pub fn create_folder(path: usize, mode: usize) -> isize {
+    if on_wasm() { return NOT_OFFERED }
     if on_windows() { return windows.create_folder(path) }
     if on_macos() {
         short(c_call("mkdir", path, mode, 0, 0, 0, 0))
@@ -2140,6 +2181,7 @@ pub fn create_folder(path: usize, mode: usize) -> isize {
 
 @inline
 pub fn remove_folder(path: usize) -> isize {
+    if on_wasm() { return NOT_OFFERED }
     if on_windows() { return windows.remove_folder(path) }
     if on_macos() {
         short(c_call("rmdir", path, 0, 0, 0, 0, 0))
@@ -2162,6 +2204,7 @@ pub fn is_same_variable(a: str, b: str) -> bool {
 
 @inline
 pub fn process_id() -> u32 {
+    if on_wasm() { return 1 }
     if on_windows() { return windows.process_id() }
     if on_macos() {
         c_call("getpid", 0, 0, 0, 0, 0, 0) as u32
@@ -2792,6 +2835,7 @@ pub fn create_events() -> isize {
 
 @inline
 pub fn watch_file(events: usize, fd: usize) -> isize {
+    if on_wasm() { return NOT_OFFERED }
     if on_macos() {
         const ADDED_ONCE_PER_CHANGE_WITH_ANSWER: usize = 0x61
         const HAS_NO_SUCH_SIDE: usize = 22
@@ -2844,6 +2888,7 @@ pub fn watch_sides(events: usize, fd: usize, sides: u32) -> isize {
 
 @inline
 pub fn wait_for_events(events: usize, into: usize, limit: u64) -> isize {
+    if on_wasm() { return NOT_OFFERED }
     let longest = if on_macos() { 86400u64 } else { FOREVER }
     let timeout = [min(limit / 1_000_000_000, longest), limit % 1_000_000_000]
     let bound = if limit == FOREVER { 0 } else { slice_ptr(timeout).address() }
@@ -3586,6 +3631,7 @@ test "events are waited for with any limit" {
 
 @internal
 pub fn counter() -> (isize, isize) {
+    if on_wasm() { return (NOT_OFFERED, NOT_OFFERED) }
     if on_macos() {
         var ends = [0i32; 2]
         let result = open_pipe(addr_of_mut(mut ends).cast<i32>())

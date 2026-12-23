@@ -1,6 +1,6 @@
 use std.intrinsics.{
-    addr_of, addr_of_mut, blank, call_addr, cycle_count, fn_addr, int_to_ptr, publish, size_of,
-    slice_ptr, on_arm, on_libc, on_macos, on_windows, stack_need, switch_stack, thread_ptr, unlikely
+    addr_of, addr_of_mut, blank, call_addr, fn_addr, int_to_ptr, publish, size_of,
+    slice_ptr, on_arm, on_libc, on_macos, on_wasm, on_windows, stack_need, switch_stack, thread_ptr, unlikely
 }
 use std.cells.close_cells
 use std.dice.{has_order_at, next_number_at, order_at, rank_of, roll_at}
@@ -280,7 +280,8 @@ impl Loop {
     }
     fn soon(mut self) -> u64 {
         if self.is_virtual { return self.virtual_nanos }
-        let cycles = cycle_count()
+        if on_wasm() { return now_nanos() }
+        let cycles = sys.cycles()
         if cycles -% self.clock_cycles > sys.patience() {
             self.clock = now_nanos()
             self.clock_cycles = cycles
@@ -348,7 +349,7 @@ impl Loop {
     fn wait_for_work(mut self) {
         while self.ready.first == 0 && self.later.first == 0 {
             self.poll()
-            self.looked_at = cycle_count()
+            self.looked_at = sys.cycles()
         }
     }
     fn poll(mut self) {
@@ -414,7 +415,7 @@ impl Loop {
     fn glance(mut self) {
         if self.inbox != 0 { self.collect() }
         if self.ready.first == 0 && self.later.first == 0 { return }
-        let cycles = cycle_count()
+        let cycles = sys.cycles()
         if cycles -% self.looked_at <= sys.patience() { return }
         self.looked_at = cycles
         if self.watching > 0 { self.look(0) }
@@ -422,7 +423,7 @@ impl Loop {
     }
     @inline
     fn has_run_for_long(mut self) -> bool {
-        let cycles = cycle_count()
+        let cycles = sys.cycles()
         let long = self.is_virtual || cycles -% self.looked_at > sys.patience()
         if long && self.watching == 0 && self.timers == 0 { self.looked_at = cycles }
         long
@@ -641,7 +642,7 @@ impl Loop {
     fn stack_for(mut self, need: usize) -> (usize, u32) {
         let known = need > 0
         let wanted = if known { need + room_beyond_need() } else { UNKNOWN_STACK }
-        let class = max(64 - (wanted - 1).leading_zeros(), 12)
+        let class = max(usize.BITS - (wanted - 1).leading_zeros(), 12)
         let slot = (class - 12 + if known { 0 } else { 16 }) as usize
         let size = 1usize << class
         if self.free_stacks[slot] != 0 {

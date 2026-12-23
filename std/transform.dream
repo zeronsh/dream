@@ -133,7 +133,7 @@ fn together_first(f: Field, y0: Four, y1: Four, y2: Four, y3: Four, i: Four) -> 
 fn mirrored(j: usize) -> usize
     requires j > 0
 {
-    j ^ ((1 << (63 - j.leading_zeros())) - 1)
+    j ^ ((1 << (usize.BITS - 1 - j.leading_zeros())) - 1)
 }
 
 @checked

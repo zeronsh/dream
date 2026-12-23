@@ -656,7 +656,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         p
     }
     fn between_chars(&mut self, text: Value, len: Value, lo: Option<Value>, hi: Option<Value>) {
-        let zero = self.b.i64(0);
+        let zero = self.b.size(0);
         let ends: Vec<Value> = [lo, hi].into_iter().flatten().filter(|v| self.b.as_const(*v) != Some(0) && *v != len).collect();
         if ends.is_empty() || self.b.dead() {
             return;
@@ -668,7 +668,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let c = self.b.cmp(Cc::Ult, at, len);
             self.b.branch(c, inside, whole, Hint::None);
             self.b.seal(inside);
-            let p = self.b.addr(text, at, 1, 0);
+            let index = self.b.wide(at);
+            let p = self.b.addr(text, index, 1, 0);
             let byte = self.b.load(Type::I8, p, 0, dream_ir::Mem::align(1));
             let first = self.b.iconst(Type::I8, -64);
             let c = self.b.cmp(Cc::Sge, byte, first);

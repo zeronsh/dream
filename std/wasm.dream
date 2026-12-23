@@ -1,0 +1,452 @@
+use std.intrinsics.{
+    addr_of_mut, host_call, int_to_ptr, on_wasm, on_web, ptr_set, size_of, slice_from_raw,
+    slice_ptr, str_bytes, thread_ptr, trap
+}
+use std.rt.{c_bytes, out_of_memory, text_of_system, write_pending_output}
+use std.traits.{max, min}
+
+const PAGE: usize = 65536
+const MOST_PAGES: usize = 65535
+const STEP: usize = 4096
+const NONE_LEFT: isize = -12
+const INVALID: isize = -22
+const NO_SUCH_FILE: isize = -9
+
+const WRITE_WORD: usize = 1
+const OTHER_WORD: usize = 6
+const SCRATCH_START_WORD: usize = 11
+const SCRATCH_HALF_WORD: usize = 12
+const SCRATCH_END_WORD: usize = 2
+const LIMIT_WORD: usize = 5
+const PENDING_WORD: usize = 7
+const FREE_WORD: usize = 21
+const SAID_WORD: usize = 22
+
+pub const ROOM_FOR_TEXTS: usize = 4194304
+const LAST_STACK: usize = 16384
+const TELLER_WORD: usize = 13
+const TOLD_WORD: usize = 20
+pub const LEFT_OVER: usize = 131072
+
+fn has_failed(at: usize) -> bool { at == usize.MAX }
+
+fn more_pages(count: usize) -> usize { host_call<(usize,), usize>("memory.grow@wasm", (count,)) }
+
+fn pages_so_far() -> usize { host_call<(), usize>("memory.size@wasm", ()) }
+
+struct Run {
+    next: usize
+    bytes: usize
+    clean: usize
+}
+
+fn run_at(at: usize) -> ptr<Run> { int_to_ptr<Run>(at) }
+
+fn first_run() -> ptr<usize> { thread_ptr().add(FREE_WORD) }
+
+fn rounded(bytes: usize) -> usize { (bytes + STEP - 1) & ~(STEP - 1) }
+
+fn give(at: usize, bytes: usize, clean: usize) {
+    var link = first_run()
+    var before = 0usize
+    while link.load() != 0 && link.load() < at {
+        before = link.load()
+        link = int_to_ptr<usize>(before)
+    }
+    var run = Run { next: link.load(), bytes, clean }
+    if run.next == at + bytes {
+        let next = run_at(run.next).load()
+        run_at(run.next).store(Run { next: 0, bytes: 0, clean: 0 })
+        if next.clean > run.next { run.clean = next.clean }
+        run.next = next.next
+        run.bytes += next.bytes
+    }
+    if before != 0 {
+        let last = run_at(before).load()
+        if before + last.bytes == at {
+            let clean = if run.clean == at { last.clean } else { run.clean }
+            run_at(before).store(Run { next: run.next, bytes: last.bytes + run.bytes, clean })
+            return
+        }
+    }
+    run_at(at).store(run)
+    link.store(at)
+}
+
+fn enlarge(bytes: usize) -> bool {
+    let here = pages_so_far()
+    let needed = (bytes + PAGE - 1) / PAGE
+    if here + needed > MOST_PAGES { return false }
+    var pages = min(max(needed, here / 8), MOST_PAGES - here)
+    var at = more_pages(pages)
+    if has_failed(at) && pages > needed {
+        pages = needed
+        at = more_pages(pages)
+    }
+    if has_failed(at) || at + pages > MOST_PAGES { return false }
+    give(at * PAGE, pages * PAGE, at * PAGE)
+    true
+}
+
+fn cut_from(link: ptr<usize>, size: usize, wipes: bool) -> usize {
+    let at = link.load()
+    let run = run_at(at).load()
+    run_at(at).store(Run { next: 0, bytes: 0, clean: 0 })
+    if wipes && run.clean > at { ptr_set(int_to_ptr<u8>(at), 0, min(size, run.clean - at)) }
+    if run.bytes == size {
+        link.store(run.next)
+    } else {
+        let rest = at + size
+        run_at(rest).store(Run {
+            next: run.next,
+            bytes: run.bytes - size,
+            clean: max(run.clean, rest)
+        })
+        link.store(rest)
+    }
+    at
+}
+
+fn take(size: usize, wipes: bool) -> usize {
+    var link = first_run()
+    while link.load() != 0 {
+        if run_at(link.load()).peek().bytes >= size { return cut_from(link, size, wipes) }
+        link = int_to_ptr<usize>(link.load())
+    }
+    0
+}
+
+pub fn map(bytes: usize, wipes: bool) -> isize {
+    if bytes > isize.MAX as usize { return NONE_LEFT }
+    let size = rounded(max(bytes, 1))
+    let at = take(size, wipes)
+    if at != 0 { return at as isize }
+    if !enlarge(size) { return NONE_LEFT }
+    take(size, wipes) as isize
+}
+
+pub fn unmap(at: usize, bytes: usize) -> isize {
+    let size = rounded(bytes)
+    if size > 0 { give(at, size, at + size) }
+    0
+}
+
+fn grow_in_place(at: usize, more: usize) -> bool {
+    var link = first_run()
+    while link.load() != 0 && link.load() < at { link = int_to_ptr<usize>(link.load()) }
+    let has = if link.load() == at { run_at(at).peek().bytes } else { 0 }
+    if has >= more {
+        cut_from(link, more, false)
+        return true
+    }
+    at + has == pages_so_far() * PAGE &&
+        enlarge(more - has) &&
+        link.load() == at &&
+        run_at(at).peek().bytes >= more &&
+        cut_from(link, more, false) == at
+}
+
+pub fn move_mapping(at: usize, old: usize, new: usize) -> isize {
+    if new > isize.MAX as usize { return NONE_LEFT }
+    let (had, wanted) = (rounded(old), rounded(new))
+    if wanted < had { unmap(at + wanted, had - wanted) }
+    if wanted <= had || grow_in_place(at + had, wanted - had) { return at as isize }
+    let fresh = map(new, false)
+    if fresh == NONE_LEFT { return fresh }
+    int_to_ptr<u8>(fresh as usize).copy_from(int_to_ptr<u8>(at), old)
+    unmap(at, old)
+    fresh
+}
+
+@internal
+@noinline
+pub fn start(trapped: usize) {
+    let words = thread_ptr()
+    if !on_wasm() || words.add(SCRATCH_START_WORD).load() != 0 { return }
+    const ALL: usize = 3 * ROOM_FOR_TEXTS
+    let here = pages_so_far() * PAGE
+    let first = (here + ROOM_FOR_TEXTS - 1) & ~(ROOM_FOR_TEXTS - 1)
+    var bytes = if here == 0 { ALL } else { first + 2 * ROOM_FOR_TEXTS - here }
+    var at = more_pages(bytes / PAGE)
+    if has_failed(at) { trap() }
+    if at * PAGE != here && here != 0 {
+        give(at * PAGE, bytes, at * PAGE)
+        bytes = ALL
+        at = more_pages(bytes / PAGE)
+        if has_failed(at) { trap() }
+    }
+    at *= PAGE
+    let scratch = (at + ROOM_FOR_TEXTS - 1) & ~(ROOM_FOR_TEXTS - 1)
+    let end = scratch + 2 * ROOM_FOR_TEXTS
+    if scratch > at { give(at, scratch - at, at) }
+    if end < at + bytes { give(end, at + bytes - end, end) }
+    words.add(TELLER_WORD).store(trapped)
+    words.add(LIMIT_WORD).store(words.add(LIMIT_WORD).load() + LAST_STACK)
+    words.add(WRITE_WORD).store(scratch)
+    words.add(OTHER_WORD).store(scratch + ROOM_FOR_TEXTS)
+    words.add(SCRATCH_START_WORD).store(scratch)
+    words.add(SCRATCH_END_WORD).store(scratch + 2 * ROOM_FOR_TEXTS - 65536)
+    words.add(SCRATCH_HALF_WORD).store(scratch + ROOM_FOR_TEXTS)
+}
+
+@inline
+pub fn is_for_texts(at: usize) -> bool {
+    let words = thread_ptr()
+    let start = words.add(SCRATCH_START_WORD).load()
+    at >= start && at - start < 2 * (words.add(SCRATCH_HALF_WORD).load() - start)
+}
+
+pub fn is_room_left(at: usize, more: usize) -> bool {
+    let words = thread_ptr()
+    let start = words.add(SCRATCH_START_WORD).load()
+    let half = words.add(SCRATCH_HALF_WORD).load()
+    if !is_for_texts(at) { return true }
+    let end = half + (half - start)
+    let room = (if at < half { half } else { end }) - at
+    room > LEFT_OVER && more <= room - LEFT_OVER
+}
+
+fn as_on_linux(problem: u32) -> isize {
+    const NUMBERS: [u8; 77] = [
+        0, 7, 13, 98, 99, 97, 11, 114, 9, 74, 16, 125, 10, 103, 111, 104, 35, 89, 33, 122, 17, 14,
+        27, 113, 43, 84, 115, 4, 22, 5, 106, 21, 40, 24, 31, 90, 72, 36, 100, 102, 101, 23, 105, 19,
+        2, 8, 37, 67, 12, 42, 92, 28, 38, 107, 20, 39, 131, 88, 95, 25, 6, 75, 130, 1, 32, 71, 93,
+        91, 34, 30, 29, 3, 116, 110, 26, 18, 1
+    ]
+    if problem < 77 { -(NUMBERS[problem as usize] as isize) } else { INVALID }
+}
+
+struct Part {
+    at: usize
+    len: usize
+}
+
+pub fn write(fd: usize, at: usize, len: usize) -> isize {
+    if on_web() {
+        if fd != 1 && fd != 2 { return NO_SUCH_FILE }
+        host_call<(usize, usize, usize), ()>("write@dream", (fd, at, len))
+        return len as isize
+    }
+    var part = Part { at, len }
+    var count = 0u32
+    let problem = host_call<(usize, ptr<Part>, usize, ptr<u32>), u32>(
+        "fd_write@wasi_snapshot_preview1",
+        (fd, addr_of_mut(mut part), 1, addr_of_mut(mut count))
+    )
+    if problem == 0 { count as isize } else { as_on_linux(problem) }
+}
+
+pub fn read(fd: usize, at: usize, len: usize) -> isize {
+    if on_web() { return if fd == 0 { 0 } else { NO_SUCH_FILE } }
+    var part = Part { at, len }
+    var count = 0u32
+    let problem = host_call<(usize, ptr<Part>, usize, ptr<u32>), u32>(
+        "fd_read@wasi_snapshot_preview1",
+        (fd, addr_of_mut(mut part), 1, addr_of_mut(mut count))
+    )
+    if problem == 0 { count as isize } else { as_on_linux(problem) }
+}
+
+pub fn close(fd: usize) -> isize {
+    if on_web() { return NO_SUCH_FILE }
+    as_on_linux(host_call<(usize,), u32>("fd_close@wasi_snapshot_preview1", (fd,)))
+}
+
+pub fn random(at: usize, len: usize) -> isize {
+    if on_web() {
+        host_call<(usize, usize), ()>("random@dream", (at, len))
+        return len as isize
+    }
+    let problem = host_call<(usize, usize), u32>("random_get@wasi_snapshot_preview1", (at, len))
+    if problem == 0 { len as isize } else { as_on_linux(problem) }
+}
+
+pub fn nanos(of_day: bool) -> u64 {
+    const MILLIS: f64 = 1000000.0
+    if on_web() {
+        let now = if of_day {
+            host_call<(), f64>("wall@dream", ())
+        } else {
+            host_call<(), f64>("now@dream", ())
+        }
+        let whole = now as u64
+        return whole * 1_000_000 + ((now - whole as f64) * MILLIS) as u64
+    }
+    var now = 0u64
+    host_call<(u32, u64, ptr<u64>), u32>(
+        "clock_time_get@wasi_snapshot_preview1",
+        (if of_day { 0 } else { 1 }, 1, addr_of_mut(mut now))
+    )
+    now
+}
+
+pub fn end_process(code: usize) -> isize {
+    if on_web() {
+        host_call<(usize,), ()>("exit@dream", (code,))
+    } else {
+        host_call<(usize,), ()>("proc_exit@wasi_snapshot_preview1", (code & 0xff,))
+    }
+    trap()
+}
+
+pub fn say(message: str) { thread_ptr().add(SAID_WORD).cast<str>().store(message) }
+
+fn reason(code: u32) -> str {
+    match code {
+        0 => "index out of bounds"
+        1 => "integer overflow"
+        2 => "division by zero"
+        3 => "assertion failed"
+        4 => "entered unreachable code"
+        5 => "shift amount out of range"
+        6 => "value does not fit the target type"
+        7 => "stack overflow"
+        8 => "out of memory"
+        9 => "expected a value"
+        _ => "explicit panic"
+    }
+}
+
+struct Letters {
+    at: ptr<u8>
+    len: usize
+    room: usize
+}
+
+impl Letters {
+    fn text(mut self, text: str) {
+        let n = min(text.len, self.room - self.len)
+        self.at.add(self.len).copy_from(slice_ptr(str_bytes(text)), n)
+        self.len += n
+    }
+    fn number(mut self, x: u32) {
+        if x >= 10 { self.number(x / 10) }
+        if self.len < self.room {
+            self.at.add(self.len).store(b'0' + (x % 10) as u8)
+            self.len += 1
+        }
+    }
+}
+
+pub struct Record {
+    file: str
+    line: u32
+    column: u32
+}
+
+@internal
+@cold
+@noinline
+pub fn tell(at: ptr<Record>) {
+    let words = thread_ptr()
+    if !on_wasm() || words.add(TOLD_WORD).load() != 0 { return }
+    words.add(TOLD_WORD).store(1)
+    defer {
+        words.add(TOLD_WORD).store(0)
+        words.add(PENDING_WORD).store(0)
+        words.add(LIMIT_WORD).store(words.add(LIMIT_WORD).load() + LAST_STACK)
+    }
+    let was_said = words.add(PENDING_WORD).load() == 1
+    words.add(LIMIT_WORD).store(words.add(LIMIT_WORD).load() - LAST_STACK)
+    write_pending_output()
+    let place = at.load()
+    let said = if was_said {
+        words.add(SAID_WORD).cast<str>().load()
+    } else {
+        reason(place.column >> 24)
+    }
+    let room = said.len + place.file.len + 64
+    let memory = map(room, false)
+    if memory == NONE_LEFT { return }
+    var all = Letters { at: int_to_ptr<u8>(memory as usize), len: 0, room }
+    all.text("panic: ")
+    all.text(said)
+    if place.file.len > 0 {
+        all.text(" at ")
+        all.text(place.file)
+        all.text(":")
+        all.number(place.line)
+        all.text(":")
+        all.number(place.column & 0xff_ffff)
+    }
+    if on_web() {
+        host_call<(usize, usize), ()>("panic@dream", (all.at.address(), all.len))
+    } else {
+        all.text("\n")
+        write(2, all.at.address(), all.len)
+    }
+}
+
+const LIST_WORD: usize = 24
+const BLOCK_WORD: usize = 26
+
+pub fn args() -> [str] {
+    let kept = thread_ptr().add(LIST_WORD).cast<[str]>()
+    if thread_ptr().add(LIST_WORD).load() != 0 { return kept.load() }
+    if on_web() {
+        kept.store(args_of_page())
+        return kept.load()
+    }
+    var (count, bytes) = (0usize, 0usize)
+    host_call<(ptr<usize>, ptr<usize>), u32>(
+        "args_sizes_get@wasi_snapshot_preview1",
+        (addr_of_mut(mut count), addr_of_mut(mut bytes))
+    )
+    let at = needed(count * (size_of<str>() + size_of<usize>()) + bytes)
+    let list = int_to_ptr<str>(at)
+    let places = int_to_ptr<usize>(at + count * size_of<str>())
+    host_call<(ptr<usize>, ptr<usize>), u32>(
+        "args_get@wasi_snapshot_preview1",
+        (places, places.add(count))
+    )
+    for i in 0..count { list.add(i).store(text_of_system(places.add(i).load())) }
+    kept.store(slice_from_raw(list, count))
+    kept.load()
+}
+
+fn ask_for_args(at: usize, room: usize) -> usize {
+    host_call<(usize, usize), usize>("args@dream", (at, room))
+}
+
+fn args_of_page() -> [str] {
+    let bytes = ask_for_args(0, 0)
+    let text = needed(bytes + 1)
+    ask_for_args(text, bytes)
+    var count = 0usize
+    for i in 0..bytes { if int_to_ptr<u8>(text + i).load() == 0 { count += 1 } }
+    let list = int_to_ptr<str>(needed(count * size_of<str>()))
+    var at = text
+    for i in 0..count {
+        list.add(i).store(text_of_system(at))
+        at += c_bytes(at).len + 1
+    }
+    slice_from_raw(list, count)
+}
+
+fn needed(bytes: usize) -> usize {
+    let at = map(bytes, true)
+    if at == NONE_LEFT { out_of_memory(bytes) }
+    at as usize
+}
+
+pub fn environment() -> ptr<usize> {
+    let word = thread_ptr().add(BLOCK_WORD)
+    if word.load() == 0 {
+        var (count, bytes) = (0usize, 0usize)
+        if !on_web() {
+            host_call<(ptr<usize>, ptr<usize>), u32>(
+                "environ_sizes_get@wasi_snapshot_preview1",
+                (addr_of_mut(mut count), addr_of_mut(mut bytes))
+            )
+        }
+        let places = int_to_ptr<usize>(needed((count + 1) * size_of<usize>() + bytes))
+        if count > 0 {
+            host_call<(ptr<usize>, ptr<usize>), u32>(
+                "environ_get@wasi_snapshot_preview1",
+                (places, places.add(count + 1))
+            )
+        }
+        word.store(places.address())
+    }
+    int_to_ptr<usize>(word.load())
+}

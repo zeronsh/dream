@@ -151,7 +151,12 @@ impl FastMem {
     }
 }
 impl HostMem for FastMem {
-    fn alloc(&mut self, size: u64, _align: u64) -> Res<u64> {
+    fn alloc(&mut self, size: u64, align: u64) -> Res<u64> {
+        while self.narrow && !self.join(self.regions.len() as u32, 0).is_multiple_of(align) {
+            self.firsts.push(self.regions.len() as u32);
+            self.regions.push(DEAD);
+            self.kinds.push(Kind::Host);
+        }
         self.allocate(Kind::Heap, size, true)
     }
     fn free(&mut self, addr: u64) -> Res<()> {

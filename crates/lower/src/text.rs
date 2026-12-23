@@ -8,6 +8,8 @@ use dream_thir::*;
 
 const WRITE_WORD: i32 = 1;
 const OTHER_WORD: i32 = 6;
+const ROOM_FOR_TEXTS: i64 = 4 << 20;
+const LEFT_OVER: i64 = 128 << 10;
 const INLINE_LITERAL: usize = 32;
 const LONGEST_DECIMAL: usize = 21;
 const LONGEST_INT: usize = 80;
@@ -194,10 +196,32 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             && w.dirty
             && !self.b.dead()
         {
+            self.check_room(at, None);
             let n = self.b.number_of(at);
             self.b.store(n, w.thread, self.b.word_at(WRITE_WORD), Mem::natural(self.b.word()));
         }
         w.dirty = false;
+    }
+    fn check_room(&mut self, at: Value, more: Option<Value>) {
+        if !self.cx.opts.target.is_wasm() {
+            return;
+        }
+        let (size, wide) = (self.lay(Ty::USIZE), Type::I64);
+        let at = self.b.number_of(at);
+        let (more, mask) = (more.unwrap_or_else(|| self.b.size(0)), self.b.size(ROOM_FOR_TEXTS - 1));
+        let (into, most) = (self.b.bin(B::And, at, mask), self.b.iconst(wide, ROOM_FOR_TEXTS - LEFT_OVER));
+        let (into, count) = (self.b.wide(into), self.b.wide(more));
+        let end = self.b.bin(B::Add, into, count);
+        let is_far = self.b.cmp(Cc::Ugt, end, most);
+        let (far, on) = (self.b.join(0), self.b.join(0));
+        self.b.set_cold(far);
+        self.b.branch(is_far, far, on, dream_ir::Hint::Unlikely);
+        self.b.seal(far);
+        let ops = [at, more].map(|v| Operand { place: Place::Val(Vals::of(&[v])), lay: size, mode: Mode::Read }).to_vec();
+        let unit = self.lay(Ty::UNIT);
+        self.call_def(self.cx.lang.fmt_check_room, &[], ops, unit, None, 0);
+        self.b.goto(on, &[]);
+        self.b.seal(on);
     }
     fn position(&mut self, w: &mut Writer) -> Value {
         if let Some(at) = w.at {
@@ -213,6 +237,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let at = self.position(w);
         if s.len() > INLINE_LITERAL {
+            let n = self.b.size(s.len() as i64);
+            self.check_room(at, Some(n));
             let v = self.bytes_value(s);
             let n = self.b.i64(s.len() as i64);
             self.b.emit(Inst::MemCopy(at, v[0], n, 0));
@@ -236,6 +262,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return;
         }
         let at = self.position(w);
+        self.check_room(at, Some(n));
         let n = self.b.wide(n);
         self.b.emit(Inst::MemCopy(at, p, n, 0));
         w.at = Some(self.b.addr(at, n, 1, 0));

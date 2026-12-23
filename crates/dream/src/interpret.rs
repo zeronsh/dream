@@ -76,6 +76,7 @@ const NOT_OFFERED: i64 = -38;
 const NO_CHILDREN: i64 = -10;
 const NOT_A_TERMINAL: i64 = -25;
 const PENDING_WORD: u64 = 7;
+const SAID_WORD: u64 = 22;
 const ENTRY_STACK_WORD: u64 = 10;
 const PAGE: u64 = 4096;
 const LONGEST_PATH: u64 = 4096;
@@ -172,7 +173,56 @@ fn facts(mem: &mut dyn HostMem, at: i64, size: i64, call: impl FnOnce(i64) -> i6
     Ok(n)
 }
 
+impl Terminal {
+    fn written(&mut self, fd: i64, bytes: &[u8]) -> i64 {
+        if fd == 2 {
+            self.open_line.set(!bytes.ends_with(b"\n"));
+        }
+        really(WRITE, &[fd, bytes.as_ptr() as i64, bytes.len() as i64])
+    }
+    fn on_web(&mut self, mem: &mut dyn HostMem, name: &str, args: &[Val]) -> Option<Res<Vec<Val>>> {
+        let nanos = |clock: i64| {
+            let mut parts = [0i64; 2];
+            really(CLOCK_GETTIME, &[clock, parts.as_mut_ptr() as i64]);
+            vec![Val::f64(parts[0] as f64 * 1e3 + parts[1] as f64 / 1e6)]
+        };
+        let mut act = || {
+            Ok(match name {
+                "write" => {
+                    let bytes = mem.read(args[1].w[0], args[2].w[0])?;
+                    self.written(args[0].w[0] as i64, &bytes);
+                    vec![]
+                }
+                "now" => nanos(1),
+                "wall" => nanos(0),
+                "random" => {
+                    let mut bytes = vec![0; args[1].w[0] as usize];
+                    really(GETRANDOM, &[bytes.as_mut_ptr() as i64, bytes.len() as i64, 0]);
+                    mem.write(args[0].w[0], &bytes)?;
+                    vec![]
+                }
+                "exit" => {
+                    self.exit.set(Some(args[0].w[0] as u8));
+                    return Err(Stop::Unsupported("exit".into()));
+                }
+                _ => return Err(Stop::Unsupported(format!("the program calls the function `{name}` of the page, which only a compiled program can do"))),
+            })
+        };
+        Some(act())
+    }
+}
+
 impl Host for Terminal {
+    fn call(&mut self, mem: &mut dyn HostMem, f: dream_ir::FuncId, name: &str, args: &[Val]) -> Res<Result<Vec<Val>, Vec<Val>>> {
+        if let Some(answer) = dream_interp::wasm::memory(mem, name, args) {
+            return answer.map(Ok);
+        }
+        let of_page = dream_interp::wasm::plain(name).strip_prefix("extern.").and_then(|n| n.strip_suffix("@dream"));
+        match of_page.and_then(|n| self.on_web(mem, n, args)) {
+            Some(answer) => answer.map(Ok),
+            None => dream_interp::NoHost.call(mem, f, name, args),
+        }
+    }
     fn syscall(&mut self, mem: &mut dyn HostMem, args: &[i64]) -> Res<i64> {
         let mut all = [0; 7];
         all.iter_mut().zip(args).for_each(|(a, b)| *a = *b);
@@ -344,6 +394,15 @@ fn word_at(machine: &Machine, at: u64) -> Option<u64> {
     Some(u64::from_le_bytes(word))
 }
 
+fn said_by(machine: &Machine, thread: u64) -> Option<String> {
+    let word = |n: u64| word_at(machine, thread + n * dream_base::word::bytes() as u64);
+    if dream_base::word::bytes() != 4 || word(PENDING_WORD)? != 1 {
+        return None;
+    }
+    let bytes = machine.read(Val::ptr(word(SAID_WORD)?), word(SAID_WORD + 1)?).ok()?.0;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
 fn write_pending(machine: &Machine, base: u64) -> Option<()> {
     if base <= 1 {
         return Some(());
@@ -420,7 +479,7 @@ fn run_once(module: &Module, sources: &SourceMap, args: &[OsString], shared: &Rc
         Outcome::Trapped(code, at) => {
             let at = [at].into_iter().chain(machine.stack().iter().map(|s| s.1)).find(|at| is_of_program(sources, *at)).unwrap_or(at);
             let place = sources.loc(at.lo).map_or(String::new(), |l| format!(" at {}:{}:{}", l.file.path.display(), l.line, l.col));
-            let said = if open_line.get() { String::new() } else { format!("panic: {}", reason(code)) };
+            let said = if open_line.get() { String::new() } else { format!("panic: {}", said_by(&machine, thread.w[0]).as_deref().unwrap_or(reason(code))) };
             eprint!("{said}{place}\n{where_from}");
             TRAPPED
         }

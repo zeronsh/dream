@@ -1015,7 +1015,7 @@ fn size_class(size: usize, align: usize) -> usize {
     if align > 64 || size > 32768 { return LARGE }
     let bytes = if align <= 16 { size } else { max(size, align).next_power_of_two() }
     if bytes <= 128 { return (bytes + 15) / 16 }
-    let top = 63 - (bytes - 1).leading_zeros() as usize
+    let top = usize.BITS as usize - 1 - (bytes - 1).leading_zeros() as usize
     9 + (top - 7) * 4 + (((bytes - 1) >> (top - 2)) & 3)
 }
 

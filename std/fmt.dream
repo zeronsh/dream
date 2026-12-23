@@ -1,16 +1,18 @@
 use std.intrinsics.{
-    int_to_ptr, loose_cast, ptr_set, slice_from_raw, slice_ptr, str_bytes, str_from_bytes,
+    int_to_ptr, loose_cast, on_wasm, ptr_set, slice_from_raw, slice_ptr, str_bytes, str_from_bytes,
     thread_ptr
 }
 use std.memory.{inside, lasting, ready}
 use std.num.Int
 use std.string.String
+use std.rt
 use std.vec.Vec
+use std.wasm
 
 const WRITE_WORD: usize = 1
 const OTHER_WORD: usize = 6
-const TO_THE_GUARD: usize = i64.MAX as usize
-const FAR: usize = 1 << 62
+const TO_THE_GUARD: usize = isize.MAX as usize
+const FAR: usize = 1 << usize.BITS - 2
 const STEP: usize = 2048
 
 @lang("Fmt")
@@ -106,8 +108,11 @@ impl Fmt {
     @inline
     @internal
     pub fn advance_to(mut self, end: ptr<u8>) {
+        ensure_room(end.address(), 0)
         thread_ptr().add(WRITE_WORD).store(end.address())
     }
+    @inline
+    fn reserve(mut self, more: usize) { ensure_room(self.mark(), more) }
     @inline
     @internal
     pub fn mark(mut self) -> usize
@@ -125,6 +130,7 @@ impl Fmt {
     @lang("Fmt.write")
     @inline
     pub fn write(mut self, text: str) {
+        self.reserve(text.len)
         let to = self.tail()
         to.copy_from(slice_ptr(str_bytes(text)), text.len)
         self.advance_to(to.add(text.len))
@@ -164,6 +170,7 @@ impl Fmt {
         let from = int_to_ptr<u8>(start)
         let bytes = self.mark() - start
         if before > 0 {
+            self.reserve(before * unit)
             if before * unit > STEP { self.reach(before * unit) }
             from.add(before * unit).move_from(from, bytes)
             for i in 0..before { encode_utf8(fill, from.add(i * unit)) }
@@ -174,7 +181,7 @@ impl Fmt {
     @cold
     @noinline
     fn reach(mut self, more: usize)
-        requires more <= 1 << 40
+        requires more <= FAR
     {
         let to = self.tail()
         for k in 1..=more / STEP { to.add(k * STEP).store(0) }
@@ -194,6 +201,23 @@ impl Fmt {
             x.debug(mut self)
         }
         self.write(close)
+    }
+}
+
+@inline
+fn ensure_room(at: usize, more: usize) {
+    const ROOM: usize = wasm.ROOM_FOR_TEXTS
+    if on_wasm() && (at & (ROOM - 1)) as u64 + more as u64 > (ROOM - wasm.LEFT_OVER) as u64 {
+        check_room(at, more)
+    }
+}
+
+@lang("fmt.check_room")
+@cold
+@noinline
+fn check_room(at: usize, more: usize) {
+    if !wasm.is_room_left(at, more) {
+        rt.panic("a text is longer than the 4 MiB there are for one on this target")
     }
 }
 

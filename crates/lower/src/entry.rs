@@ -278,6 +278,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let frame = self.new_frame(def, &[], NO_ENV, 0, 0);
         self.go(frame);
     }
+    pub fn start_of_wasm(&mut self) {
+        if self.cx.opts.target.is_wasm() {
+            let unit = self.lay(Ty::UNIT);
+            self.call_def(self.cx.lang.rt_start, &[], vec![], unit, None, 0);
+        }
+    }
     fn program_entry(&mut self, tests: bool) {
         let lang = self.cx.lang;
         let never = self.lay(Ty::NEVER);
@@ -286,6 +292,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let main = self.cx.p.main.unwrap();
         self.bare_frame(main);
+        self.start_of_wasm();
         let mut ops = vec![];
         let strs = self.lay(Ty::slice(Ty::STR));
         if !self.cx.p.sig(main).params.is_empty() {
@@ -312,6 +319,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     fn tests_entry(&mut self, never: Lay) {
         self.bare_frame(self.cx.lang.run_tests);
+        self.start_of_wasm();
         let sl = self.lay(Ty::STR);
         let tests = self.cx.tests();
         let word = self.cx.word() as usize;

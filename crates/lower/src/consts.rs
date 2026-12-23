@@ -5,7 +5,7 @@ use crate::layout::*;
 use crate::ssa::*;
 use dream_base::{FxHashMap, List, SourceMap, Span};
 use dream_interp::comptime::{self, Count, Field, Shape};
-use dream_interp::{Host, HostMem, Limits, Stop, Vm};
+use dream_interp::{Host, HostMem, Limits, NoHost, Stop, Val, Vm};
 use dream_ir::{BinOp as B, Cc, Global, Hint, Inst, Sym, Type, Value};
 use crate::Assembled;
 use dream_thir::reads::{replay, tracked};
@@ -90,6 +90,18 @@ fn place(mem: &mut dyn HostMem, bytes: &[u8]) -> Result<[u64; 2], String> {
     at.map(|at| [at, bytes.len() as u64]).map_err(|_| "there is not enough memory for the file".into())
 }
 impl Host for Sandbox<'_> {
+    fn call(&mut self, mem: &mut dyn HostMem, f: dream_ir::FuncId, name: &str, args: &[Val]) -> Result<Result<Vec<Val>, Vec<Val>>, Stop> {
+        let name = dream_interp::wasm::plain(name);
+        if name == "extern.panic@dream" {
+            let text = mem.read(args[0].w[0], args[1].w[0])?;
+            return Err(Stop::Unsupported(String::from_utf8_lossy(&text).to_string()));
+        }
+        match dream_interp::wasm::memory(mem, name, args) {
+            Some(answer) => answer.map(Ok),
+            None if name.ends_with("@dream") => Err(Stop::Unsupported("the host cannot be used at compile time".into())),
+            None => NoHost.call(mem, f, name, args),
+        }
+    }
     fn syscall(&mut self, mem: &mut dyn HostMem, a: &[i64]) -> Result<i64, Stop> {
         const WRITE: i64 = 1;
         const MMAP: i64 = 9;

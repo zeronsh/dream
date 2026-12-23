@@ -452,7 +452,7 @@ fn records(sources: &SourceMap, mut spans: Vec<(Span, TrapCode)>, data: &mut Dat
     let mut files: HashMap<u32, (u32, u32)> = HashMap::new();
     let mut known: HashMap<Record, u32> = HashMap::new();
     for (span, code) in spans {
-        let at = cursor.position(span);
+        let at = cursor.position(span).filter(|p| !sources.files[p.file as usize].module.starts_with("std."));
         let r = at.map_or(Record { file: u32::MAX, line: 0, column: 0, code }, |p| Record { file: p.file, line: p.line, column: p.column, code });
         let (name, length) = *files.entry(r.file).or_insert_with(|| {
             let path = if r.file == u32::MAX { String::new() } else { sources.files[r.file as usize].path.display().to_string() };
