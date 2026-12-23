@@ -2,32 +2,35 @@ use help.HELP
 use flags.{unescaped, Binary, Flags, Order, Problem, Show, Source, When}
 use json
 use packed.packing_of
+use pieces.Pieces
 use kinds.{Kinds, TypeProblem}
 use link.{Link, encoded, link_of}
-use printer.{FULL, Held, Look, Printer, Styles}
+use printer.{Look, Printer, Styles}
 use decode.form_of
 use search.{FIRST_BLOCK, Job, PARTS_EACH, SHARE, Task, Worker}
+use std.collections.Deque
 use std.glob.GlobError
 use std.ignore.{Rules, git_excludes_file}
+use std.lock.Lock
 use std.option.Option
 use std.os.{File, IoError, Mapped}
 use std.pattern.{Matcher, Options, PatternError}
 use std.sync.Atomic
 use std.rt.cpu_count
 use std.io.SharedOut
+use std.thread
 use std.time.Time
 use std.walk.{Entry, Kind, Stat, Step, usual_workers, Walk}
 
 const HUGE: u64 = 64 << 20
 const GROUP: usize = 16
-const GROUPS: usize = 256
 
 struct Runner {
     worker: Worker
     failed: bool = false
     kept: Vec<Kept> = []
+    filled: usize = 0
     large: Vec<Large> = []
-    held: Vec<(usize, Held)> = []
 }
 
 struct Large {
@@ -35,10 +38,27 @@ struct Large {
     size: u64
 }
 
+struct Feed {
+    groups: Deque<Vec<Kept>> = Deque.new()
+    spares: Vec<Vec<Kept>> = []
+    is_whole: bool = false
+}
+
 struct Kept {
-    path: Vec<u8>
-    time: Time
-    explicit: bool
+    path: Vec<u8> = []
+    time: Time = Time { seconds: 0 }
+    explicit: bool = false
+}
+
+impl Kept {
+    fn set(mut self, path: [u8], time: Time, explicit: bool)
+        needs Alloc
+    {
+        self.path.clear()
+        self.path.extend(path)
+        self.time = time
+        self.explicit = explicit
+    }
 }
 
 struct Plan {
@@ -297,7 +317,7 @@ fn search_one(plan: Plan, mut runner: Runner, path: [u8], move file: File, expli
     defer Fs.close(move file)
     let binary = if explicit { plan.explicit } else { plan.found }
     let shown = shown_path(plan, path)
-    runner.worker.printer.target = target_of(plan.job.look, path)
+    runner.worker.printer.target = target_of(!plan.job.look.link.is_none(), path)
     let packing = if plan.job.unzip { packing_of(path) } else { None }
     runner.worker.peek = if plan.job.unzip && packing is None { 8 } else { 3 }
     if packing is Some(packing) {
@@ -377,7 +397,7 @@ fn search_big(
         }
         binary = Text
     }
-    runner.worker.printer.target = target_of(look, path)
+    runner.worker.printer.target = target_of(!look.link.is_none(), path)
     let trouble = runner.worker.search_shared(
         plan.job,
         shown,
@@ -438,7 +458,9 @@ fn visit(plan: Plan, mut runner: Runner, entry: Entry) -> Step
             Some(Created) => stat.created
             _ => stat.modified
         }
-        runner.kept.push(Kept { path: entry.path().to_vec(), time, explicit })
+        if runner.filled == runner.kept.len { runner.kept.push(Kept {}) }
+        runner.kept[runner.filled].set(entry.path(), time, explicit)
+        runner.filled += 1
         return Continue
     }
     if plan.lists {
@@ -458,10 +480,10 @@ fn visit(plan: Plan, mut runner: Runner, entry: Entry) -> Step
     }
 }
 
-fn target_of(look: Look, path: [u8]) -> Vec<u8>
+fn target_of(has_link: bool, path: [u8]) -> Vec<u8>
     needs Alloc, Fs
 {
-    if look.link.is_none() { return [] }
+    if !has_link { return [] }
     if str.from_utf8(path) is Some(name) {
         let real = Fs.real_path(name) else { return [] }
         return encoded(real.bytes())
@@ -494,7 +516,7 @@ fn list_one(plan: Plan, mut runner: Runner, path: [u8])
     runner.worker.found = true
     if plan.job.look.quiet { return }
     let look = plan.job.look
-    runner.worker.printer.target = target_of(look, path)
+    runner.worker.printer.target = target_of(!look.link.is_none(), path)
     runner.worker.printer.linked_path(look, shown_path(plan, path))
     runner.worker.printer.out.push(if look.zero_after_name { 0 } else { b'\n' })
     if plan.job.look.by_line || runner.worker.printer.out.len > 32768 {
@@ -613,7 +635,7 @@ fn main(args: [str])
         inverted: flags.inverted,
         end,
         crlf: flags.crlf,
-        begun: Atomic.new(0)
+        pieces: Pieces.new()
     }
     let first_only = (show is With || show is Without || flags.quiet) && !look.stats
     let before = flags.before.or(context.or(0))
@@ -649,8 +671,9 @@ fn main(args: [str])
         Some(Path) => flags.backwards || crew > 1
         _ => true
     }
+    let in_turn = keeps && flags.order is Some(Path) && !flags.backwards
     let by_line = flags.by_line.or(terminal)
-    look.between = move between
+    look.pieces = Pieces.new(move between)
     look.alone = threads == 1
     look.by_line = by_line
     let tallies = show is Counts &&
@@ -789,7 +812,51 @@ fn main(args: [str])
                 helpers.par_change(|mut helper| helper.do_share(plan.job, path, file, task))
             }
         }
-        if !done && roots.len > 0 && !(plan.quits && runners[0].worker.found) {
+        let is_wanted = !done && roots.len > 0 && !(plan.quits && runners[0].worker.found)
+        if is_wanted && in_turn {
+            runners[0].worker.printer.flush(plan.job.look)
+            let pieces = plan.job.look.pieces
+            if runners[0].worker.printer.wrote { pieces.note_written() }
+            let feed = Lock.new(Feed {})
+            let most = runners.len * 4
+            var walkers: Vec<Runner> = [Runner { worker: Worker {} }]
+            thread.threads(|mut t| {
+                t.start(|| {
+                    runners.par_change(|mut runner| {
+                        while search_next(plan, mut runner, feed, true) {}
+                    })
+                })
+                walk.run(mut walkers, |mut runner, failure| {
+                    complain(plan, mut runner, failure.path, "{failure.error()}")
+                }) |mut runner, entry| {
+                    let step = visit(plan, mut runner, entry)
+                    if runner.filled == GROUP {
+                        while feed.read(|f| f.groups.len >= most) {
+                            search_next(plan, mut runner, feed, false)
+                        }
+                        runner.filled = 0
+                        let group = replace(mut runner.kept, [])
+                        runner.kept = feed.change(|mut f| {
+                            f.groups.push_back(move group)
+                            f.spares.pop() else { [] }
+                        })
+                    }
+                    step
+                }
+                walkers[0].kept.truncate(walkers[0].filled)
+                let rest = replace(mut walkers[0].kept, [])
+                feed.change(|mut f| {
+                    f.groups.push_back(move rest)
+                    f.is_whole = true
+                })
+                while search_next(plan, mut walkers[0], feed, true) {}
+            })
+            runners.append(mut walkers)
+            if plan.job.look.show is Lines {
+                runners[0].worker.totals.bytes_printed +=
+                    (pieces.gaps() * pieces.between.len) as u64
+            }
+        } else if is_wanted {
             walk.run(mut runners, |mut runner, failure| {
                 complain(plan, mut runner, failure.path, "{failure.error()}")
             }) |mut runner, entry| {
@@ -831,40 +898,13 @@ fn main(args: [str])
             search_kept(plan, mut runners[0], kept)
         } else {
             runners[0].worker.printer.flush(plan.job.look)
-            var wrote = runners[0].worker.printer.wrote
-            var out: Vec<u8> = []
-            let groups = (kept.len + GROUP - 1) / GROUP
-            var gaps = 0u64
-            var first = 0usize
-            while first < groups {
-                let last = min(first + GROUPS, groups)
-                let next = Atomic.new(first)
-                let end = min(last * GROUP, kept.len)
-                runners.par_change(|mut runner| search_groups(plan, mut runner, kept, next, end))
-                var held: Vec<Held> = []
-                for _ in first..last { held.push(Held {}) }
-                for mut runner in mut runners {
-                    while runner.held.pop() is Some((group, move one)) {
-                        held[group - first] = move one
-                    }
-                }
-                for one in held {
-                    if one.out.is_empty() { continue }
-                    if replace(mut wrote, true) && one.wants_gap {
-                        out.extend(plan.job.look.between)
-                        gaps += plan.job.look.between.len as u64
-                    }
-                    out.extend(one.out)
-                    if out.len >= FULL {
-                        Out.write(out)
-                        out.clear()
-                    }
-                }
-                Out.write(out)
-                out.clear()
-                first = last
+            let pieces = plan.job.look.pieces
+            if runners[0].worker.printer.wrote { pieces.note_written() }
+            runners.par_change(|mut runner| search_groups(plan, mut runner, kept))
+            if plan.job.look.show is Lines {
+                runners[0].worker.totals.bytes_printed +=
+                    (pieces.gaps() * pieces.between.len) as u64
             }
-            if plan.job.look.show is Lines { runners[0].worker.totals.bytes_printed += gaps }
         }
     }
     var totals = json.Counts {}
@@ -895,7 +935,7 @@ fn print_stats(plan: Plan, totals: json.Counts, nanos: u64)
         )
     }
     let look = plan.job.look
-    if !look.alone && look.begun.load() == 2 { out.insert_all(0, look.between) }
+    if !look.alone && look.pieces.has_written() { out.insert_all(0, look.pieces.between) }
     Out.write(out)
 }
 
@@ -913,7 +953,6 @@ fn in_order(plan: Plan, mut runner: Runner, backwards: bool) -> Vec<Kept>
     needs Alloc
 {
     var kept = replace(mut runner.kept, [])
-    if plan.order is Some(Path) && !backwards { return kept }
     kept.sort_by(|a, b| {
         let order = if plan.order is Some(Path) {
             by_parts(a.path, b.path)
@@ -938,16 +977,33 @@ fn search_kept(plan: Plan, mut runner: Runner, kept: [Kept]) -> bool
     true
 }
 
-fn search_groups(plan: Plan, mut runner: Runner, kept: [Kept], next: Atomic<usize>, end: usize)
+fn search_next(plan: Plan, mut runner: Runner, feed: Lock<Feed>, waits: bool) -> bool
+    needs Alloc, Fs, Err, Clock, Proc, Out
+{
+    let look = plan.job.look
+    let is_idle = waits && feed.read(|f| f.groups.len == 0)
+    if is_idle { runner.worker.printer.write_held(look, true) }
+    let next = feed.change_when(|f| !is_idle || f.is_whole || f.groups.len > 0, |mut f| {
+        let group = f.groups.pop_front()
+        if group is Some(_) { runner.worker.printer.begin_group(look) }
+        group
+    })
+    let group = next else { return waits && !is_idle }
+    search_kept(plan, mut runner, group)
+    runner.worker.printer.end_group(look)
+    feed.change(|mut f| f.spares.push(move group))
+    true
+}
+
+fn search_groups(plan: Plan, mut runner: Runner, kept: [Kept])
     needs Alloc, Fs, Err, Clock, Proc, Out
 {
     loop {
-        let group = next.add(1)
-        let from = group * GROUP
-        if from >= end { return }
-        runner.worker.printer.hold_all()
-        search_kept(plan, mut runner, kept[from..min(from + GROUP, end)])
-        runner.held.push((group, runner.worker.printer.take_held()))
+        let look = plan.job.look
+        let from = min(runner.worker.printer.begin_group(look) * GROUP, kept.len)
+        search_kept(plan, mut runner, kept[from..min(from + GROUP, kept.len)])
+        runner.worker.printer.end_group(look)
+        if from == kept.len { return runner.worker.printer.write_held(look, true) }
     }
 }
 

@@ -1823,7 +1823,9 @@ impl Walk {
         var next_id = 1u64
         var count = 0u64
         while items.pop() is Some(item) {
+            defer item.path.free()
             var place = item.path.clone()
+            defer place.free()
             place.push(0)
             let (depth, path) = (item.depth, item.path.as_slice())
             var kind = item.kind
@@ -1871,6 +1873,7 @@ impl Walk {
             let folder = kind is Folder
             if depth > 0 {
                 var wide: Vec<u8> = []
+                defer wide.free()
                 let root: view Root = roots[item.root]
                 if root.outside_paths {
                     wide.extend(root.wide)
@@ -1908,6 +1911,7 @@ impl Walk {
                 if stat.size > self.max_size { continue }
             }
             var bytes: Vec<u8> = []
+            defer bytes.free()
             if !known && self.load_files && kind is File && str.from_utf8(path) is Some(text) {
                 bytes = Fs.load(text) else { [] }
             }
@@ -1941,7 +1945,7 @@ impl Walk {
                 if depth == 0 { roots[item.root].device = stat.device }
                 if stat.device != roots[item.root].device { continue }
             }
-            let found = Fs.entries_raw(path) catch {
+            var found = Fs.entries_raw(path) catch {
                 e => {
                     let code = code_of(e)
                     failed(mut state, Failure { path, depth, action: Opening, code, folder: id })
@@ -1960,8 +1964,8 @@ impl Walk {
             }
             trails.push(Trail { above: item.trail, device: stat.device, inode: stat.inode })
             let trail = trails.len - 1
-            for i in 0..found.len {
-                let e: view RawEntry = found[found.len - 1 - i]
+            while found.pop() is Some(e) {
+                defer e.name.free()
                 var whole: Vec<u8> = Vec.with_capacity(prefix + e.name.len)
                 whole.extend(path)
                 if whole.len < prefix { whole.push(b'/') }
@@ -1983,6 +1987,7 @@ impl Walk {
                     root: item.root
                 })
             }
+            found.free()
         }
     }
 

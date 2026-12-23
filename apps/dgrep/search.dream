@@ -5,7 +5,7 @@ use json.Counts
 use packed.Packing
 use std.gzip.Gunzip
 use std.zstd.Unzstd
-use printer.{FULL, Line, Look, Printer, end_of}
+use printer.{Line, Look, Printer, end_of}
 use std.os.{File, IoError}
 use std.pattern.{Cache, Matcher}
 use std.str.{count_byte, find_byte}
@@ -487,7 +487,7 @@ impl Worker {
             }
         }
         if lines > 0 { self.found = true }
-        if self.printer.out.len >= FULL || job.look.by_line { self.printer.flush(job.look) }
+        self.printer.end_file(job.look)
     }
 
     fn note_binary(mut self, look: Look, path: [u8], at: u64)
