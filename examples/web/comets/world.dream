@@ -1,0 +1,95 @@
+use shared.{NOBODY, PLAYERS, STARS, Scene, place_at, spot_of}
+use std.sync.Atomics
+
+const REACH: f32 = 0.022
+
+pub struct World {
+    places: Atomics<u32>
+    scores: Atomics<u32>
+    stars: Atomics<u32>
+}
+
+fn somewhere() -> u32
+    needs Rand
+{
+    place_at(0.04 + 0.92 * Rand.float() as f32, 0.06 + 0.88 * Rand.float() as f32)
+}
+
+impl World {
+    pub fn new() -> World
+        needs Alloc, Rand
+    {
+        let world = World {
+            places: Atomics.new(PLAYERS, NOBODY),
+            scores: Atomics.new(PLAYERS, 0),
+            stars: Atomics.new(STARS, 0)
+        }
+        for i in 0..world.stars.len { world.stars.at(i).store(somewhere()) }
+        world
+    }
+    pub fn join(self) -> Option<usize>
+        needs Rand
+    {
+        for i in 0..self.places.len {
+            if self.places.at(i).replace(NOBODY, somewhere()) {
+                if i < self.scores.len { self.scores.at(i).store(0) }
+                return Some(i)
+            }
+        }
+        None
+    }
+    pub fn leave(self, player: usize) {
+        if player < self.places.len { self.places.at(player).store(NOBODY) }
+    }
+    pub fn move_to(self, player: usize, place: u32)
+        needs Rand
+    {
+        if player >= self.places.len || player >= self.scores.len { return }
+        self.places.at(player).store(place | 1)
+        let (x, y) = spot_of(place)
+        for i in 0..self.stars.len {
+            let star = self.stars.at(i).load()
+            let (to_x, to_y) = spot_of(star)
+            let (away_x, away_y) = (to_x - x, to_y - y)
+            if away_x * away_x + away_y * away_y < REACH * REACH &&
+                self.stars.at(i).replace(star, somewhere())
+            {
+                self.scores.at(player).add(1)
+            }
+        }
+    }
+    pub fn seen_by(self, player: usize) -> Scene
+        needs Alloc
+    {
+        Scene {
+            me: player as u32,
+            places: all(self.places),
+            scores: all(self.scores),
+            stars: all(self.stars)
+        }
+    }
+}
+
+fn all(of: Atomics<u32>) -> Vec<u32>
+    needs Alloc
+{
+    var values: Vec<u32> = Vec.with_capacity(of.len)
+    for i in 0..of.len { values.push(of.at(i).load()) }
+    values
+}
+
+test "a star is taken once, by the player who comes to it" {
+    let world = World.new()
+    let (Some(one), Some(other)) = (world.join(), world.join()) else { panic("no room") }
+    expect one != other
+    let star = world.stars.at(0).load()
+    world.move_to(one, star)
+    world.move_to(other, star)
+    let scene = world.seen_by(one)
+    expect scene.scores[one] >= 1
+    expect scene.stars[0] != star
+    expect scene.stars.len == STARS
+    world.leave(one)
+    expect world.seen_by(other).places[one] == NOBODY
+    expect world.join() == Some(one)
+}

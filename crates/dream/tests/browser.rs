@@ -71,3 +71,15 @@ fn a_page_shows_why_its_program_ended() {
     drop(site);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn players_of_one_server_see_each_other() {
+    let Some(_held) = chrome() else { return };
+    let (dir, game) = (scratch("comets"), repository().join("examples/web/comets"));
+    build(&game.join("page.dream"), &dir.join("page.wasm"), &["-O"]);
+    std::fs::copy(game.join("page.html"), dir.join("page.html")).unwrap();
+    let built = std::process::Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", "--no-cache", "-O", "-o"]).arg(dir.join("server")).arg(game.join("server.dream")).output().unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    node("comets.mjs", &[&dir]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
