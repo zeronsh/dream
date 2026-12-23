@@ -214,8 +214,12 @@ pub fn restyle<S: Marks>(mut a: Side<S>, t: Tree, box: usize, rule: Rule)
     a.rules[box] = rule
     if t.first[box] == 0 {
         change(mut a, t, box, wanted(rule, t, a.size, box))
+        assert ready(a, t)
     } else {
         a.late.mark(t.first[box])
+        assert lists_only(a.late, t.owner, t.first)
+        assert forall other in 0..t.first.len: waits(a.late, t.first, other) ||
+            right(a.rules, t.owner, a.size, other)
     }
 }
 
@@ -336,7 +340,7 @@ ghost fn a_box_stays_right(
     an_empty_block_adds_nothing(owner, more, a, b)
 }
 
-ghost fn still_ready<S: Marks>(from: Tree, to: Tree, a: Side<S>, b: Side<S>, box: usize)
+ghost fn a_box_stays_ready<S: Marks>(from: Tree, to: Tree, a: Side<S>, b: Side<S>, box: usize)
     requires grown(from.owner, to.owner) &&
         same_lists(from, to) &&
         widened(a, b) &&
@@ -352,6 +356,19 @@ ghost fn still_ready<S: Marks>(from: Tree, to: Tree, a: Side<S>, b: Side<S>, box
     }
 }
 
+ghost fn a_side_stays_ready<S: Marks>(from: Tree, to: Tree, a: Side<S>, b: Side<S>)
+    requires grown(from.owner, to.owner) &&
+        same_lists(from, to) &&
+        widened(a, b) &&
+        ready(a, from) &&
+        to.owner.len <= b.late.end()
+    ensures ready(b, to)
+{
+    assert lists_only(b.late, to.owner, to.first) by still_lists_only(a.late, b.late, from, to)
+    assert forall box in 0..to.first.len: waits(b.late, to.first, box) ||
+        right(b.rules, to.owner, b.size, box) by a_box_stays_ready(from, to, a, b, box)
+}
+
 pub fn add_block<S: Marks>(mut t: Tree, mut x: Side<S>, mut y: Side<S>, box: usize)
     needs Alloc
     requires ready(x, t) && ready(y, t) && x.late.most() >= BLOCKS && y.late.most() >= BLOCKS
@@ -365,10 +382,6 @@ pub fn add_block<S: Marks>(mut t: Tree, mut x: Side<S>, mut y: Side<S>, box: usi
     t.add_block(box)
     widen(mut x, t.owner.len)
     widen(mut y, t.owner.len)
-    assert lists_only(x.late, t.owner, t.first) by still_lists_only(old(x).late, x.late, old(t), t)
-    assert lists_only(y.late, t.owner, t.first) by still_lists_only(old(y).late, y.late, old(t), t)
-    assert forall box in 0..t.first.len: waits(x.late, t.first, box) ||
-        right(x.rules, t.owner, x.size, box) by still_ready(old(t), t, old(x), x, box)
-    assert forall box in 0..t.first.len: waits(y.late, t.first, box) ||
-        right(y.rules, t.owner, y.size, box) by still_ready(old(t), t, old(y), y, box)
+    assert ready(x, t) by a_side_stays_ready(old(t), t, old(x), x)
+    assert ready(y, t) by a_side_stays_ready(old(t), t, old(y), y)
 }
