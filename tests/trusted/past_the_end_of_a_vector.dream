@@ -1,0 +1,12 @@
+@trusted
+
+use std.intrinsics.slice_ptr
+
+fn at(xs: [u32], i: usize) -> u32 { slice_ptr(xs).add(i).load() }
+
+fn main()
+    needs Out, Alloc
+{
+    let numbers = [1u32, 2, 3].iter().collect()
+    Out.println("{at(numbers, 9)}")
+}

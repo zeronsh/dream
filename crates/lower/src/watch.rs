@@ -147,18 +147,22 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
 
     pub fn watched_allocation(&mut self, service: Ty, method: DefId, ops: Vec<Operand>, l: Lay, dst: Option<Addr>) -> Result<Place, Vec<Operand>> {
-        let lang = &self.cx.lang;
-        if !self.is_watched() || !matches!(service.kind(), TyKind::Service(d, _) if d == lang.alloc) || !self.env_type(service).is_some_and(|r| self.cx.is_arena(r)) {
+        let (lang, p) = (&self.cx.lang, self.cx.p);
+        let caller = self.frames[self.fr].def;
+        let is_watched = if self.cx.opts.watches_all { self.cx.opts.watched && !self.b.dead() && p.module_of(caller) != p.module_of(lang.watch_alloc) } else { self.is_watched() };
+        if !is_watched || !matches!(service.kind(), TyKind::Service(d, _) if d == lang.alloc) || !self.env_type(service).is_some_and(|r| self.cx.is_arena(r) || self.cx.is_heap(r)) {
             return Err(ops);
         }
-        let twin = match self.cx.p.defs[method].name.as_str() {
-            "alloc" => lang.watch_alloc,
-            "grow" => lang.watch_grow,
-            "free" => lang.watch_free,
+        let twin = match (p.defs[method].name.as_str(), p.is_trusted(caller)) {
+            ("alloc", true) => lang.watch_alloc,
+            ("alloc", false) => lang.watch_alloc_written,
+            ("grow", true) => lang.watch_grow,
+            ("grow", false) => lang.watch_grow_written,
+            ("free", _) => lang.watch_free,
             _ => return Err(ops),
         };
         let owned = lang.watch_owned;
-        if twin != lang.watch_alloc {
+        if ![lang.watch_alloc, lang.watch_alloc_written].contains(&twin) {
             let (p, size) = (self.read(ops[0].place.clone(), ops[0].lay)[0], self.read(ops[1].place.clone(), ops[1].lay)[0]);
             self.asks(owned, &[p, size]);
         }

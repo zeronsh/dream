@@ -1,0 +1,11 @@
+@trusted
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let p = Alloc.alloc(16, 8).cast<u64>()
+    p.store(7)
+    Alloc.free(p.cast<u8>(), 16, 8)
+    Out.println("{p.load()}")
+}

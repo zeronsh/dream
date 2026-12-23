@@ -1,0 +1,13 @@
+@trusted
+
+use std.intrinsics.slice_ptr
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let numbers = (0..10u32).iter().collect()
+    let p = slice_ptr(numbers.as_slice())
+    numbers.free()
+    Out.println("{p.load()}")
+}

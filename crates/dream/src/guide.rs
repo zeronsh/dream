@@ -204,6 +204,19 @@ have happened: give a message a number of its own if it must not happen twice.",
         ("bank.of(from).take", "two actors, two turns: a power failure may come in between"),
         ("Io.sleep(hours(2))", "the alarm rang meanwhile, though the program had stopped in between"),
     ]),
+    topic!("testing", "tests that look for inputs, orders and worlds that fail", "\
+A test may have parameters: `test \"name\"(xs: [u8], n: u32) requires n > 0 { .. }`. `dream test` tries made up values; `dream test --fuzz FILE` tries millions, guided by the code they
+reach and by what is compared, for 10 seconds each (`--fuzz=60`). What fails is made small and shown as a line `@case(..)`: put it above the test and it is tried every time. Types of your own need
+`@derive(Sample)`. What was found stays in `.dream/fuzz`, `--replay=FILE` runs one of them. Write down what must hold for all inputs: that a way back gives the same, that a simple version agrees, that nothing panics.
+`every_order` runs a test in every order that threads, tasks and the memory of ARM allow, and says how many there are; `dream test --orders FILE` goes through them all, plain `dream test`
+through a part. Keep such a test small: two or three threads, a few steps.
+In `sim.each_seed` (`dream guide durable`) `--fuzz` looks for rare states of a whole system; `sim.saw(who, doing, [numbers])` says which state a node is in, so that new ones are looked for.
+`dream test --coverage FILE` shows lines and branches that no test reaches, and which conditions are proven, tested or only assumed. All of these have `--diagnostics=json`.", [
+        ("@case([7, 7, 7, 9])", "tried every time, before the made up values"),
+        ("expect decode(runs) == bytes", "a way there and back"),
+        ("requires steps.len < 50", "others are not tried"),
+        ("sign.publish(1)", "with `put` instead, `--orders` shows the order in which it fails"),
+    ]),
     Topic {
         name: "debugging",
         title: "panics, traces, tests, undefined behaviour, shrinking a program",
@@ -238,7 +251,7 @@ Only a module whose first line is `@trusted` may use `ptr<T>`. The rest of the p
 std.memory (`dream api ptr std.memory` lists all): `load` and `peek` need `ready(p, 1)`, `store` needs `inside(p, 1)`, `add(n)` needs `within(p, n)`, `free` needs `owned(p, n)`, `copy_from` needs `apart(a, b, n)`, a cast needs `aligned`.
 The compiler tries to prove each one from `requires`, from the `invariant` of types and loops and from what was done before; E0714 names the ones it cannot. `--accept-assume` records
 those in `dream.assume`, where a review sees them and a change is noticed; `--no-assume` or `--no-assume=MODULE` refuses a build that rests on them; `dream trust` counts them. Builds without `-O`, `dream test` and `--interp`
-check bounds, lifetime, initialization and alignment while the program runs. A type with a pointer in it cannot be built, copied or opened by other modules, stays in the region its
+check bounds, lifetime, initialization and alignment while the program runs, also for memory of a `Vec` or a `String`; past its length but inside its room nothing is noticed. A type with a pointer in it cannot be built, copied or opened by other modules, stays in the region its
 memory came from and on its thread; `impl Copy for X {}` makes it copyable, `@shared` lets threads share it. Use `std.refs` first: it is as fast and needs none of this.", [
         ("@trusted", "alone on the first line"),
         ("invariant owned(", "true whenever others see a Stack"),

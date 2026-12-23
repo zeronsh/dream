@@ -29,6 +29,7 @@ pub struct Opts {
     pub record: bool,
     pub choices: bool,
     pub watched: bool,
+    pub watches_all: bool,
     pub covered: bool,
     pub ordered: bool,
     pub points: Option<&'static crate::Points>,
@@ -36,7 +37,7 @@ pub struct Opts {
 }
 impl Default for Opts {
     fn default() -> Self {
-        Opts { target: Target::X64_LINUX, tests: false, inline: true, check_facts: false, laws: false, contracts: false, homes: false, record: false, choices: false, watched: false, covered: false, ordered: false, points: None, returning: Returning::Useful }
+        Opts { target: Target::X64_LINUX, tests: false, inline: true, check_facts: false, laws: false, contracts: false, homes: false, record: false, choices: false, watched: false, watches_all: false, covered: false, ordered: false, points: None, returning: Returning::Useful }
     }
 }
 
@@ -59,7 +60,7 @@ lang_ids! {
     page_told_display = "c.page_told_display", page_told_debug = "c.page_told_debug", page_told_name = "c.page_told_name", c_region = "c.region",
     run_tests = "rt.run_tests", expect_failed = "rt.expect_failed", runs_code = "sample.runs_code", says_nothing = "sample.says_nothing", beyond = "sample.beyond",
     watch_reads = "watch.reads", watch_writes = "watch.writes", watch_within = "watch.within", watch_aligned = "watch.aligned", watch_apart = "watch.apart", watch_below = "watch.below", watch_owned = "watch.owned",
-    watch_alloc = "watch.alloc", watch_grow = "watch.grow", watch_free = "watch.free",
+    watch_alloc = "watch.alloc", watch_grow = "watch.grow", watch_free = "watch.free", watch_alloc_written = "watch.alloc_written", watch_grow_written = "watch.grow_written",
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]

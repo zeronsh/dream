@@ -171,7 +171,7 @@ const MISTAKES: &[Mistake] = &[
         name: "actor: a lost part of the log is used again with what is in it",
         file: "std/logbook.dream",
         tests: "tests/std/actors.dream comes",
-        seeds: 100_000,
+        seeds: 400_000,
         changes: &[("    blank_out(segment.fd, PAGE as u64, got)?\n", "")],
     },
     Mistake {

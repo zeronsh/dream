@@ -25,7 +25,7 @@ Without `--release` it compiles fast; with it, the program runs fast.",
     Run "run" "compile and run a program" "[FILE | DIRECTORY] [ARGS]"
 "Everything after the file is passed to the program, apart from a `--trace` that follows it directly. The exit status is that of the program.\nA panic of a debug build shows the values involved, the calls that led there and their variables.",
     Test "test" "compile and run the `test` blocks" "[FILE | DIRECTORY] [NAME..]"
-"Runs every `test \"name\" { .. }` of the root file, or those with NAME in their name, and exits with 1 if one of them fails.\nOnly failures are shown, with the values that were compared and those of the variables used.\nA test with `sim.each_seed` names the seed that failed; `--seed` runs only that one again, `--seeds` tries more.",
+"Runs every `test \"name\" { .. }` of the root file, or those with NAME in their name, and exits with 1 if one of them fails.\nOnly failures are shown, with the values that were compared and those of the variables used.\nA test with `sim.each_seed` names the seed that failed; `--seed` runs only that one again, `--seeds` tries more.\nA test with parameters is tried with made up values; `--fuzz` looks longer for some that fail, `--orders` goes through all orders of threads and tasks,\n`--coverage` shows what no test reaches. `dream guide testing` tells more.",
     Check "check" "report errors without generating code" "[FILE | DIRECTORY]"
 "The fastest way to see whether a program is valid.",
     Fix "fix" "apply the suggested fixes to the source files" "[FILE | DIRECTORY]"

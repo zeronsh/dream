@@ -226,6 +226,26 @@ fn alloc(size: usize, align: usize) -> ptr<u8>
     p
 }
 
+@lang("watch.alloc_written")
+@noinline
+fn alloc_written(size: usize, align: usize) -> ptr<u8>
+    needs Alloc
+{
+    let p = alloc(size, align)
+    fill(p.address(), size)
+    p
+}
+
+@lang("watch.grow_written")
+@noinline
+fn grow_written(p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8>
+    needs Alloc
+{
+    let to = grow(p, old, new, align)
+    fill(to.address(), new)
+    to
+}
+
 @lang("watch.free")
 @noinline
 fn free(p: ptr<u8>, size: usize, align: usize)
