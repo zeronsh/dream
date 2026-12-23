@@ -1,0 +1,114 @@
+use brain.Brain
+use guest.Guest
+use rules.{DASH, FIELD, FIRE, Step, TICKS, UNIT, direction, length}
+use std.alloc.{Arena, Heap}
+use std.http.HttpError
+use std.os.IoError
+use std.task.{Cancelled, Channel}
+use std.time.{Duration, nanos, seconds}
+use std.websocket.{SocketSettings, connect}
+use wire.{IS_ALIVE, Look, Spot}
+
+const TICK: Duration = nanos(1_000_000_000 / TICKS as i64)
+
+struct Seen {
+    letters: u64 = 0
+    bytes: u64 = 0
+    largest: usize = 0
+    said: u64 = 0
+    lost: u64 = 0
+    points: u32 = 0
+}
+
+fn visit(address: str, number: usize, lasts: Duration, meets: bool) -> Seen
+    needs Net, Io, Alloc, Rand
+    fails IoError, HttpError, Cancelled
+{
+    var seen = Seen {}
+    let end = Io.now().after(lasts)
+    connect(address, SocketSettings {}, |mut inbox, mut outbox| {
+        let inbound: Channel<Vec<u8>> = Channel.new(64)
+        let hear = || while inbox.receive()? is Some(Binary(bytes)) {
+            inbound.send(bytes.to_vec()) else { return }
+        }
+        let run = || {
+            var guest = Guest.new(Look { name: "load {number}", hue: number as u8 })
+            var brain = Brain { courage: 1.0 + Rand.float() as f32 }
+            var step = Step {}
+            var t = number as u32
+            while Io.now().since(end) < Duration.ZERO {
+                while inbound.receive_now() is Some(bytes) {
+                    seen.letters += 1
+                    seen.bytes += bytes.len as u64
+                    seen.largest = max(seen.largest, bytes.len)
+                    if !guest.hear(bytes) { seen.lost += 1 }
+                }
+                t += 1
+                if t % 6 == 0 && guest.now() is Some(view) {
+                    step = if meets && guest.mine() is Some(me) {
+                        to_middle(me.spot)
+                    } else {
+                        brain.choose(view, guest.me.id)
+                    }
+                }
+                guest.act(step)
+                let said = guest.say()
+                seen.said += said.len as u64
+                outbox.binary(said)?
+                Io.sleep(nanos((TICK.nanos as f64 / guest.pace() as f64) as i64))?
+            }
+            if guest.mine() is Some(me) && me.is(IS_ALIVE) { seen.points = me.points as u32 }
+        }
+        Io.race(hear, run)?
+    })?
+    seen
+}
+
+fn to_middle(from: Spot) -> Step
+    needs Rand
+{
+    let (x, y) = (FIELD / 2 - from.x, FIELD / 2 - from.y)
+    if length(x, y) < 300 * UNIT {
+        return Step {
+            x: Rand.between(-127, 127) as i8,
+            y: Rand.between(-127, 127) as i8,
+            acts: FIRE
+        }
+    }
+    let (x, y) = direction(x, y, 127)
+    Step { x: x as i8, y: y as i8, acts: DASH }
+}
+
+fn main(args: [str])
+    needs Net, Io, Out, Err, Rand
+    fails IoError, HttpError, Cancelled
+{
+    provide Alloc = Heap {}
+    let address = args.at(1).or("ws://localhost:8018/play")
+    let players = args.at(2).or("100").to_usize() else { 100 }
+    let length = args.at(3).or("20").to_u32() else { 20 }
+    let meets = args.contains("--together")
+    var all = Seen {}
+    let done: Channel<Seen> = Channel.new(max(players, 1))
+    Io.each((0..players).iter(), max(players, 1), |i| {
+        Io.sleep(nanos(i as i64 * 3_000_000))?
+        let one = visit(address, i, seconds(length as i64), meets) catch {
+            Cancelled.Cancelled => fail Cancelled.Cancelled
+            e => {
+                Err.println("player {i}: {e}")
+                return
+            }
+        }
+        done.send(one) else {}
+    })?
+    while done.receive_now() is Some(one) {
+        all.letters += one.letters
+        all.bytes += one.bytes
+        all.said += one.said
+        all.lost += one.lost
+        all.largest = max(all.largest, one.largest)
+        all.points += one.points
+    }
+    let each = max(players, 1) as f64 * length as f64
+    Out.println("{players} players for {length} s: each hears {all.letters as f64 / each:.1} letters and {all.bytes as f64 / each:.0} bytes a second, the largest {all.largest} bytes, says {all.said as f64 / each:.0} bytes a second; {all.lost} letters of no use; they hold {all.points} points")
+}

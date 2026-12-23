@@ -78,6 +78,7 @@ pub struct Stage {
     sprites: Vec<Sprite> = []
     lights: Vec<Light> = []
     camera: (f32, f32) = (0.0, 0.0)
+    sight: (f32, f32) = (0.0, 0.0)
     scale: f32 = 1.0
     time: f32 = 0.0
     clock: f32 = 0.0
@@ -161,7 +162,9 @@ impl Stage {
             if self.drift.0.abs() + self.drift.1.abs() > 260.0 { self.drift = (0.0, 0.0) }
         }
         let count = guest.states.len
-        if count >= 2 { self.compare(guest.states[count - 2], guest.states[count - 1], guest.me.id) }
+        if count >= 2 {
+            self.compare(guest.states[count - 2], guest.states[count - 1], guest.me.id)
+        }
         true
     }
     fn hear_at(self, x: f32, y: f32) -> (f32, f32) {
@@ -180,15 +183,40 @@ impl Stage {
             let lost = was.points as i32 - p.points as i32
             if died {
                 self.burst(px(was.spot.x), px(was.spot.y), hue_of(p), 90, 420.0)
-                self.rings.push(Ring { x: px(was.spot.x), y: px(was.spot.y), size: 260.0, hue: hue_of(p) })
+                self.rings.push(Ring {
+                    x: px(was.spot.x),
+                    y: px(was.spot.y),
+                    size: 260.0,
+                    hue: hue_of(p)
+                })
                 if p.id == me { self.shake = 1.0 }
-                Sound.tone(Tone { from: 180.0, to: Some(34.0), seconds: 0.7, volume: 0.5 * volume, pan, wave: Triangle })
-                Sound.tone(Tone { from: 700.0, seconds: 0.5, volume: 0.35 * volume, pan, wave: Noise })
+                Sound.tone(Tone {
+                    from: 180.0,
+                    to: Some(34.0),
+                    seconds: 0.7,
+                    volume: 0.5 * volume,
+                    pan,
+                    wave: Triangle
+                })
+                Sound.tone(Tone {
+                    from: 700.0,
+                    seconds: 0.5,
+                    volume: 0.35 * volume,
+                    pan,
+                    wave: Noise
+                })
             } else if lost >= 4 && p.is(IS_ALIVE) {
                 self.burst(x, y, hue_of(p), 26, 300.0)
                 self.rings.push(Ring { x, y, size: 90.0, hue: hue_of(p) })
                 if p.id == me { self.shake = max(self.shake, 0.55) }
-                Sound.tone(Tone { from: 320.0, to: Some(90.0), seconds: 0.18, volume: 0.35 * volume, pan, wave: Square })
+                Sound.tone(Tone {
+                    from: 320.0,
+                    to: Some(90.0),
+                    seconds: 0.18,
+                    volume: 0.35 * volume,
+                    pan,
+                    wave: Square
+                })
             }
             if !was.is(IS_ALIVE) && p.is(IS_ALIVE) {
                 self.rings.push(Ring { x, y, size: 150.0, hue: hue_of(p) })
@@ -199,9 +227,18 @@ impl Stage {
             }
         }
         for (slot, shot) in new.shots {
-            if old.shots.iter().any(|s| s.0 == slot && s.1.born == shot.born) || shot.owner == me { continue }
+            if old.shots.iter().any(|s| s.0 == slot && s.1.born == shot.born) || shot.owner == me {
+                continue
+            }
             let (volume, pan) = self.hear_at(px(shot.x), px(shot.y))
-            Sound.tone(Tone { from: 900.0, to: Some(300.0), seconds: 0.09, volume: 0.12 * volume, pan, wave: Triangle })
+            Sound.tone(Tone {
+                from: 900.0,
+                to: Some(300.0),
+                seconds: 0.09,
+                volume: 0.12 * volume,
+                pan,
+                wave: Triangle
+            })
         }
         for i in 0..SEEN {
             let cell = new.region.cell(i)
@@ -215,7 +252,16 @@ impl Stage {
     {
         self.compare_lists(old, was, old.cells[was], new, at, new.cells[at], me)
     }
-    fn compare_lists(mut self, old: View, was: usize, a: [Lit], new: View, at: usize, b: [Lit], me: u8)
+    fn compare_lists(
+        mut self,
+        old: View,
+        was: usize,
+        a: [Lit],
+        new: View,
+        at: usize,
+        b: [Lit],
+        me: u8
+    )
         needs Alloc, Sound
     {
         var (i, k) = (0usize, 0usize)
@@ -230,14 +276,28 @@ impl Stage {
             if one <= other && i < a.len {
                 let from = mote_place(old, was, a[i])
                 if nearest(new, from.0, from.1) is Some((x, y, _)) {
-                    self.fly(Flight { mote: a[i].mote, from, to: (x, y), worth: a[i].worth as f32, arrives: false })
-                    if new.player(me) is Some(p) && px(p.spot.x) == x && px(p.spot.y) == y { self.sing(a[i].worth) }
+                    self.fly(Flight {
+                        mote: a[i].mote,
+                        from,
+                        to: (x, y),
+                        worth: a[i].worth as f32,
+                        arrives: false
+                    })
+                    if new.player(me) is Some(p) && px(p.spot.x) == x && px(p.spot.y) == y {
+                        self.sing(a[i].worth)
+                    }
                 }
                 i += 1
             } else {
                 let to = mote_place(new, at, b[k])
                 if nearest(new, to.0, to.1) is Some((x, y, _)) {
-                    self.fly(Flight { mote: b[k].mote, from: (x, y), to, worth: b[k].worth as f32, arrives: true })
+                    self.fly(Flight {
+                        mote: b[k].mote,
+                        from: (x, y),
+                        to,
+                        worth: b[k].worth as f32,
+                        arrives: true
+                    })
                 }
                 k += 1
             }
@@ -254,7 +314,8 @@ impl Stage {
         self.streak = min(self.streak + 1.0, 24.0)
         if self.quiet > 0.0 { return }
         self.quiet = 0.045
-        let step = [0.0f32, 2.0, 4.0, 7.0, 9.0][self.streak as usize % 5] + 12.0 * (self.streak / 5.0).floor() * 0.5
+        let step = [0.0f32, 2.0, 4.0, 7.0, 9.0][self.streak as usize % 5] +
+            12.0 * (self.streak / 5.0).floor() * 0.5
         let volume = min(0.22, 0.09 + worth as f32 * 0.02)
         Sound.tone(Tone { from: 440.0 * 2.0f32.pow(step / 12.0), seconds: 0.12, volume })
     }
@@ -308,17 +369,46 @@ impl Stage {
         for mut f in mut self.flights { f.age += step }
         self.flights.retain(|f| f.age < FLIGHT)
     }
-    fn put(mut self, kind: Kind, x: f32, y: f32, radius: f32, color: [f32; 4], seed: f32 = 0.0, heat: f32 = 0.0, axis: [f32; 2] = [1.0, 0.0])
+    fn put(
+        mut self,
+        kind: Kind,
+        x: f32,
+        y: f32,
+        radius: f32,
+        color: [f32; 4],
+        seed: f32 = 0.0,
+        heat: f32 = 0.0,
+        axis: [f32; 2] = [1.0, 0.0]
+    )
         needs Alloc
     {
-        self.sprites.push(Sprite { place: [x, y], axis, color, radius, kind: kind as u32 as f32, seed, heat })
+        self.sprites.push(Sprite {
+            place: [x, y],
+            axis,
+            color,
+            radius,
+            kind: kind as u32 as f32,
+            seed,
+            heat
+        })
     }
     fn light(mut self, x: f32, y: f32, radius: f32, power: f32, hue: f32)
         needs Alloc
     {
+        let (away, down) = ((x - self.camera.0).abs(), (y - self.camera.1).abs())
+        if away > self.sight.0 + radius || down > self.sight.1 + radius { return }
+        let light = Light { place: [x, y], radius, power, color: paint(hue, 0.9, 0.6, 1.0) }
         if self.lights.len < LIGHTS {
-            self.lights.push(Light { place: [x, y], radius, power, color: paint(hue, 0.9, 0.6, 1.0) })
+            self.lights.push(light)
+            return
         }
+        var (farthest, most) = (0usize, away + down)
+        for i in 0..self.lights.len {
+            let place = self.lights[i].place
+            let far = (place[0] - self.camera.0).abs() + (place[1] - self.camera.1).abs()
+            if far > most { (farthest, most) = (i, far) }
+        }
+        if most > away + down && farthest < self.lights.len { self.lights[farthest] = light }
     }
     pub fn compose(mut self, guest: Guest, frame: Frame)
         needs Alloc
@@ -335,14 +425,24 @@ impl Stage {
                 y + self.drift.1 + (self.time * 83.0).sin() * trembles
             )
         }
-        let (wide, high) = (frame.width / self.scale * 0.5 + 80.0, frame.height / self.scale * 0.5 + 80.0)
-        let sees = |x: f32, y: f32, camera: (f32, f32)| (x - camera.0).abs() < wide && (y - camera.1).abs() < high
+        self.sight = (frame.width / self.scale * 0.5, frame.height / self.scale * 0.5)
+        let (wide, high) = (self.sight.0 + 80.0, self.sight.1 + 80.0)
+        let sees = |x: f32, y: f32, camera: (f32, f32)| (x - camera.0).abs() < wide &&
+            (y - camera.1).abs() < high
         let camera = self.camera
-        let far = if guest.mine() is Some(p) && p.is(IS_ALIVE) { px(reach(p.points as u32)) * 1.7 } else { 0.0 }
+        let far = if guest.mine() is Some(p) && p.is(IS_ALIVE) {
+            px(reach(p.points as u32)) * 1.7
+        } else {
+            0.0
+        }
         for i in 0..SEEN {
             for lit in view.cells[i] {
                 var (x, y) = mote_place(view, i, lit)
-                if !sees(x, y, camera) || self.flights.iter().any(|f| f.arrives && f.mote == lit.mote) { continue }
+                if !sees(x, y, camera) ||
+                    self.flights.iter().any(|f| f.arrives && f.mote == lit.mote)
+                {
+                    continue
+                }
                 let (dx, dy) = (camera.0 - x, camera.1 - y)
                 let away = (dx * dx + dy * dy).sqrt()
                 if away < far {
@@ -364,13 +464,25 @@ impl Stage {
             let s = self.sparks[i]
             let left = 1.0 - s.age / s.lasts
             if sees(s.x, s.y, camera) {
-                self.put(Glow, s.x, s.y, s.size * (0.6 + left) * 2.2, paint(s.hue, 1.0, 0.55 + 0.3 * left, left))
+                self.put(
+                    Glow,
+                    s.x,
+                    s.y,
+                    s.size * (0.6 + left) * 2.2,
+                    paint(s.hue, 1.0, 0.55 + 0.3 * left, left)
+                )
             }
         }
         for i in 0..self.rings.len {
             let r = self.rings[i]
             let share = r.age / 0.6
-            self.put(Ring, r.x, r.y, r.size * (0.15 + 0.85 * (1.0 - (1.0 - share) * (1.0 - share))), paint(r.hue, 1.0, 0.7, 1.0 - share))
+            self.put(
+                Ring,
+                r.x,
+                r.y,
+                r.size * (0.15 + 0.85 * (1.0 - (1.0 - share) * (1.0 - share))),
+                paint(r.hue, 1.0, 0.7, 1.0 - share)
+            )
             self.light(r.x, r.y, r.size * 2.6, 1.6 * (1.0 - share), r.hue)
         }
         self.put_shots(guest, view, me)
@@ -391,7 +503,10 @@ impl Stage {
         let (x, y) = (px(shot.x) + px(shot.vx) * age, px(shot.y) + px(shot.vy) * age)
         let speed = max(1.0, px(shot.vx) * px(shot.vx) + px(shot.vy) * px(shot.vy)).sqrt()
         let fades = min(1.0, (SHOT_LIFE as f32 - age) * 0.25)
-        self.put(Bolt, x, y, 30.0, paint(hue, 1.0, 0.68, fades), 0.0, 0.0, [px(shot.vx) / speed, px(shot.vy) / speed])
+        self.put(Bolt, x, y, 30.0, paint(hue, 1.0, 0.68, fades), 0.0, 0.0, [
+            px(shot.vx) / speed,
+            px(shot.vy) / speed
+        ])
         self.light(x, y, 210.0, 0.8 * fades, hue)
     }
     fn put_shots(mut self, guest: Guest, view: View, me: u8)
@@ -408,7 +523,9 @@ impl Stage {
             }
         }
         if guest.ahead() is Some(ahead) {
-            for (shot, age) in ahead.shots { self.put_shot(shot, age as f32 - 1.0 + self.clock, hue_of_me) }
+            for (shot, age) in ahead.shots {
+                self.put_shot(shot, age as f32 - 1.0 + self.clock, hue_of_me)
+            }
         }
     }
     fn spot_between(self, guest: Guest, p: Known) -> (f32, f32, f32, f32)
@@ -425,7 +542,8 @@ impl Stage {
                 continue
             }
             if old is Some(o) {
-                let share = max(0.0, (self.seen - old_tick as f64) / (state.tick - old_tick) as f64) as f32
+                let share =
+                    max(0.0, (self.seen - old_tick as f64) / (state.tick - old_tick) as f64) as f32
                 return (
                     mix(px(o.spot.x), px(there.spot.x), share),
                     mix(px(o.spot.y), px(there.spot.y), share),
@@ -436,7 +554,12 @@ impl Stage {
         }
         let spot = if old is Some(o) { o.spot.clone() } else { p.spot.clone() }
         let further = max(0.0, min(3.0, (self.seen - old_tick as f64) as f32))
-        (px(spot.x) + px(spot.vx) * further, px(spot.y) + px(spot.vy) * further, px(spot.vx), px(spot.vy))
+        (
+            px(spot.x) + px(spot.vx) * further,
+            px(spot.y) + px(spot.vy) * further,
+            px(spot.vx),
+            px(spot.vy)
+        )
     }
     fn put_players(mut self, guest: Guest, view: View, me: u8)
         needs Alloc
@@ -456,7 +579,16 @@ impl Stage {
             let heat = min(1.0, speed / 13.0)
             self.trail(x, y, axis, wide, hue, if rushes { 2.0 } else { heat })
             self.put(Glow, x, y, wide * if rushes { 4.4 } else { 3.2 }, paint(hue, 1.0, 0.5, 0.4))
-            self.put(Ember, x, y, wide * 1.25, paint(hue, 0.95, 0.58, 1.0), hue + p.id as f32, heat, axis)
+            self.put(
+                Ember,
+                x,
+                y,
+                wide * 1.25,
+                paint(hue, 0.95, 0.58, 1.0),
+                hue + p.id as f32,
+                heat,
+                axis
+            )
             if p.is(IS_SHELTERED) {
                 let beat = 0.5 + 0.3 * (self.time * 9.0).sin()
                 self.put(Ring, x, y, wide * 1.9, paint(hue, 0.6, 0.8, beat))
@@ -482,7 +614,10 @@ impl Stage {
         })
     }
     pub fn on_screen(self, x: f32, y: f32, frame: Frame) -> (f32, f32) {
-        ((x - self.camera.0) * self.scale + frame.width * 0.5, (y - self.camera.1) * self.scale + frame.height * 0.5)
+        (
+            (x - self.camera.0) * self.scale + frame.width * 0.5,
+            (y - self.camera.1) * self.scale + frame.height * 0.5
+        )
     }
     pub fn write_names(self, guest: Guest, frame: Frame)
         needs Canvas, Alloc

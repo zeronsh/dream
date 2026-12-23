@@ -10,8 +10,7 @@ use std.time.Duration
 use std.tls.Tls
 use world.World
 
-const HELP: str =
-    "embers: a game for many players in the browser
+const HELP: str = "embers: a game for many players in the browser
 
     dream run -O examples/embers/main.dream             play on this machine
     dream run -O examples/embers/main.dream --friends   and let others in
@@ -133,7 +132,9 @@ fn build_page(folder: str) -> Page
 {
     let places = ["examples/embers", ".", "embers"]
     let own = places.iter().find(|p| Fs.exists("{p}/page.dream")) else {
-        fail NoPage("page.dream is not here: start in the folder of the game or above examples".to_string())
+        fail NoPage(
+            "page.dream is not here: start in the folder of the game or above examples".to_string()
+        )
     }
     let compiler = Env.get("DREAM_COMPILER").or("dream")
     Out.println("building the page")
@@ -141,7 +142,14 @@ fn build_page(folder: str) -> Page
     let module: String = "{folder}/page.wasm"
     let source: String = "{own}/page.dream"
     let child = Proc.start([
-        compiler, "build", "-O", "--target=wasm32-web", "--accept-assume", "-o", module, source
+        compiler,
+        "build",
+        "-O",
+        "--target=wasm32-web",
+        "--accept-assume",
+        "-o",
+        module,
+        source
     ])?
     if !Proc.wait(move child)?.is_good() { fail NoPage("the compiler says why".to_string()) }
     read_page(folder, own)?
@@ -212,13 +220,15 @@ fn answer(rooms: Rooms, page: Page, request: Request, mut reply: Reply)
     needs Net, Io, Rand, Clock, Alloc
     fails IoError, HttpError
 {
+    if request.path == "/play" {
+        return rooms.play(request, mut reply) catch {
+            Cancelled.Cancelled | IoError.Cancelled => fail IoError.Cancelled
+            e @ HttpError => fail e
+            _ => return
+        }
+    }
     reply.header("cache-control", "no-store")?
     match request.path {
-        "/play" => rooms.play(request, mut reply) catch {
-            Cancelled.Cancelled => fail IoError.Cancelled
-            e @ IoError => fail e
-            e @ HttpError => fail e
-        }
         "/" => reply.send("text/html; charset=utf-8", page.html)?
         "/page.js" => reply.send("text/javascript; charset=utf-8", page.script)?
         "/page.wasm" => reply.send("application/wasm", page.module)?
@@ -298,7 +308,8 @@ fn main(args: [str])
     }
     provide Alloc = Heap {}
     start(args) catch {
-        AddressInUse => Err.println("another program listens there already: choose another `--port`")
+        AddressInUse =>
+            Err.println("another program listens there already: choose another `--port`")
         e => Err.println("{e}")
     }
 }

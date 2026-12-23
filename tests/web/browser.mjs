@@ -106,6 +106,7 @@ async function attach(address, size, is_fixed) {
   if (is_fixed) await send("Page.addScriptToEvaluateOnNewDocument", { source: SAME_EVERY_TIME })
   const page = {
     said,
+    send,
     open: url => send("Page.navigate", { url }),
     async value(expression) {
       const { result, exceptionDetails } = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true })

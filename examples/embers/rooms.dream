@@ -16,6 +16,7 @@ const LINES: usize = PLAYERS + 20
 const MOST_BEHIND: usize = 3
 const THINKS_EVERY: u32 = 6
 const LONGEST_SAYING: usize = 256
+
 const NAMES: [str; 12] = [
     "cinder", "ash", "flint", "coal", "spark", "soot", "tinder", "blaze", "smoke", "char", "kiln",
     "wick"

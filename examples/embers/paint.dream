@@ -1,12 +1,11 @@
 use play.{Game, run}
 use stage.{FIELD_WIDE, LIGHTS, Light, Sprite, Stage}
 use std.gpu
-use std.gpu.{
-    Buffer, DrawPipeline, Drawing, Gpu, GpuError, Slot, Vertex, Wgsl, render
-}
+use std.gpu.{Buffer, DrawPipeline, Drawing, Gpu, GpuError, Slot, Vertex, Wgsl, render}
 use std.sound.Sound
 use std.web.{Canvas, Color, Disc, Frame, Screen}
 
+const CORNERS: usize = 48
 const MOST_SPRITES: usize = 6000
 
 @derive(Wgsl)
@@ -255,7 +254,10 @@ pub fn paint_on_canvas(stage: Stage, frame: Frame)
         stage.camera.1 - frame.height * 0.5 / stage.scale
     )
     let line = Color.hex(0x1a1a26)
-    let (from_x, from_y) = (stage.on_screen(max(0.0, left), 0.0, frame).0, stage.on_screen(0.0, max(0.0, top), frame).1)
+    let (from_x, from_y) = (
+        stage.on_screen(max(0.0, left), 0.0, frame).0,
+        stage.on_screen(0.0, max(0.0, top), frame).1
+    )
     let (to_x, to_y) = stage.on_screen(FIELD_WIDE, FIELD_WIDE, frame)
     let (to_x, to_y) = (min(to_x, frame.width), min(to_y, frame.height))
     var x = max(0.0, (left / gap).ceil() * gap)
@@ -269,10 +271,21 @@ pub fn paint_on_canvas(stage: Stage, frame: Frame)
         y += gap
     }
     var discs: Vec<Disc> = []
+    var rings: Vec<(f32, f32, f32, Color)> = []
     for light in stage.lights {
         let (x, y) = stage.on_screen(light.place[0], light.place[1], frame)
-        discs.push(Disc { x, y, radius: light.radius * 0.42 * stage.scale, color: color_of(light.color, 0.05 * light.power) })
-        discs.push(Disc { x, y, radius: light.radius * 0.24 * stage.scale, color: color_of(light.color, 0.06 * light.power) })
+        discs.push(Disc {
+            x,
+            y,
+            radius: light.radius * 0.42 * stage.scale,
+            color: color_of(light.color, 0.05 * light.power)
+        })
+        discs.push(Disc {
+            x,
+            y,
+            radius: light.radius * 0.24 * stage.scale,
+            color: color_of(light.color, 0.06 * light.power)
+        })
     }
     for s in stage.sprites {
         let (x, y) = stage.on_screen(s.place[0], s.place[1], frame)
@@ -293,7 +306,7 @@ pub fn paint_on_canvas(stage: Stage, frame: Frame)
                 discs.push(Disc { x, y, radius: radius * 0.42, color: color_of(s.color, 0.3) })
                 discs.push(Disc { x, y, radius: radius * 0.2, color: color_of(s.color, 1.0) })
             }
-            3 => discs.push(Disc { x, y, radius: radius * 0.82, color: color_of(s.color, 0.18) })
+            3 => rings.push((x, y, radius * 0.82, color_of(s.color, 0.6)))
             _ => {
                 for k in 0..4 {
                     let back = k as f32 * 0.42 - 0.8
@@ -308,4 +321,12 @@ pub fn paint_on_canvas(stage: Stage, frame: Frame)
         }
     }
     Canvas.discs(discs)
+    for (x, y, radius, color) in rings {
+        var points: Vec<(f32, f32)> = []
+        for k in 0..=CORNERS {
+            let turn = k as f32 * 6.2831855 / CORNERS as f32
+            points.push((x + turn.cos() * radius, y + turn.sin() * radius))
+        }
+        Canvas.path(points, 3.0 + radius * 0.02, color)
+    }
 }

@@ -4,6 +4,7 @@ use view.{Known, View}
 use wire.{Board, IS_ALIVE, Look, MOST_STEPS, Me, ToServer, Update, VERSION}
 
 const REMEMBERED: usize = 64
+const DRAWN_FROM: usize = 8
 const WANTED_WAITING: f32 = 1.5
 
 pub struct Guest {
@@ -40,17 +41,22 @@ impl Guest {
     {
         let news: Update = from_bytes(bytes) else { return false }
         if self.now() is Some(known) && known.tick >= news.tick { return false }
+        var older = 0usize
         let made = if news.back == 0 {
             View.empty().after(news)
         } else {
             let base = news.tick -| news.back as u32
             let at = self.states.iter().position(|s| s.tick == base) else { return false }
+            let gone = min(at, self.states.len -| DRAWN_FROM)
             let made = self.states[at].after(news)
-            self.states.drain_front(at)
+            older = at - gone
+            self.states.drain_front(gone)
             made
         }
         let Some(next) = move made else { return false }
-        if self.states.len >= REMEMBERED { self.states.remove(1) }
+        if self.states.len >= REMEMBERED {
+            self.states.remove(if older == 0 { 1 } else { 0 })
+        }
         self.states.push(move next)
         if news.board is Some(board) { self.board = Some(board.clone()) }
         self.me = news.me.clone()

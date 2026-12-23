@@ -194,7 +194,11 @@ pub fn run(game: Game, paint: fn(Stage, Frame))
             }
             if shows_meter {
                 let (frames, bytes, worst) = meter.shown
-                note(frame, 0, "{frames} frames a second, the longest {worst} ms; {bytes} bytes a second; {guest.steps.len} steps ahead, others {stage.delay:.1} behind")
+                note(
+                    frame,
+                    0,
+                    "{frames} frames a second, the longest {worst} ms; {bytes} bytes a second; {guest.steps.len} steps ahead, others {stage.delay:.1} behind"
+                )
             }
             if trouble is Some(text) {
                 middle(frame, text)
@@ -228,7 +232,14 @@ fn middle(frame: Frame, text: str)
     let size = 22.0 * frame.ratio
     let wide = Canvas.text_width(text, size) + 48.0 * frame.ratio
     let (x, y) = (frame.width * 0.5, frame.height * 0.32)
-    Canvas.round_rect(x - wide * 0.5, y - size * 1.5, wide, size * 2.2, 10.0 * frame.ratio, Color.BLACK.alpha(0.6))
+    Canvas.round_rect(
+        x - wide * 0.5,
+        y - size * 1.5,
+        wide,
+        size * 2.2,
+        10.0 * frame.ratio,
+        Color.BLACK.alpha(0.6)
+    )
     Canvas.text(text, x, y, size, Color.WHITE, Center)
 }
 
@@ -239,14 +250,26 @@ fn write_board(guest: Guest, frame: Frame)
     let unit = frame.ratio
     let right = frame.width - 18.0 * unit
     var y = 30.0 * unit
-    Canvas.text("{board.players} on the field", right, y, 12.0 * unit, Color.WHITE.alpha(0.5), Align.End)
+    Canvas.text(
+        "{board.players} on the field",
+        right,
+        y,
+        12.0 * unit,
+        Color.WHITE.alpha(0.5),
+        Align.End
+    )
     for rank in board.best {
         y += 21.0 * unit
         let is_me = rank.id == guest.me.id
         let shade = Color.WHITE.alpha(if is_me { 1.0 } else { 0.72 })
         Canvas.text("{rank.points}", right, y, 14.0 * unit, shade, Align.End)
         Canvas.text(rank.look.name, right - 54.0 * unit, y, 14.0 * unit, shade, Align.End)
-        Canvas.disc(right - 42.0 * unit, y - 5.0 * unit, 4.0 * unit, Color.hsl(rank.look.hue as f32 / 256.0, 0.9, 0.6))
+        Canvas.disc(
+            right - 42.0 * unit,
+            y - 5.0 * unit,
+            4.0 * unit,
+            Color.hsl(rank.look.hue as f32 / 256.0, 0.9, 0.6)
+        )
     }
 }
 
