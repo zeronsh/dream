@@ -1316,11 +1316,8 @@ std.btree.BTree<K, V>.walk: ready(k, 1)
 std.btree.BTree<K, V>.walk: ready(v, 1)
 std.btree.BTree<K, V>.walk_back: Node keeps `aligned(at) && aligned(at) && aligned(at)` when built
 std.btree.BTree<K, V>.walk_back: Node keeps `at != 0 && standing(int_to_ptr(at), layout().leaf)` when built
-std.btree.BTree<K, V>.walk_back: index - 1 <= CAPACITY && aligned(node.at)
-std.btree.BTree<K, V>.walk_back: ready(ptr_add(node.keys(), index - 1), 1)
-std.btree.BTree<K, V>.walk_back: ready(ptr_add(node.values(), index - 1), 1)
-std.btree.BTree<K, V>.walk_back: within(node.keys(), index - 1)
-std.btree.BTree<K, V>.walk_back: within(node.values(), index - 1)
+std.btree.BTree<K, V>.walk_back: ready(ptr_add(node.keys(), i), 1)
+std.btree.BTree<K, V>.walk_back: ready(ptr_add(node.values(), i), 1)
 std.btree.Node<K, V>.child: ready(ptr_add(self.children(), index), 1)
 std.btree.Node<K, V>.children: aligned(ptr_to_int(ptr_add(int_to_ptr(self.at), layout().children)))
 std.btree.Node<K, V>.children: ensures inside(result, CAPACITY + 1)
