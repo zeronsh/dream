@@ -299,9 +299,9 @@ pub fn conditions_of_trusted(p: &Program) -> Conditions {
     all.assumed.extend(called.into_iter().map(|owner| Assumption { span: p.defs[owner].span, owner, what: dream_base::Symbol::intern("C passes what the parameters say"), raw: true, outside: Some(p.defs[owner].name) }));
     all
 }
-pub fn assumed_by_word(p: &Program, own: impl Fn(DefId) -> bool) -> Vec<Assumption> {
+pub fn assumed_by_word(p: &Program, of: impl IntoIterator<Item = DefId>) -> Vec<Assumption> {
     let mut all = vec![];
-    for (owner, b) in p.bodies.iter_enumerated().filter_map(|(d, b)| Some((d, b.as_ref()?))).filter(|(d, _)| own(*d)) {
+    for (owner, b) in of.into_iter().filter_map(|d| Some((d, p.bodies.get(d)?.as_ref()?))) {
         for s in &b.stmts.raw {
             if let StmtKind::Assume(c) = s.kind {
                 all.push(Assumption { span: s.span, owner, what: dream_base::Symbol::intern(&words::Words { p, b, names: &Default::default() }.whole(c)), raw: false, outside: None });

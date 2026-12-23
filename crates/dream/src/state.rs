@@ -29,6 +29,7 @@ pub struct Found {
     pub borrowed: Vec<(DefId, Diag)>,
     pub proven: Vec<(DefId, Diag)>,
     pub assumptions: Vec<Assumption>,
+    pub rights: Option<crate::rights::Known>,
 }
 
 pub struct Generated {

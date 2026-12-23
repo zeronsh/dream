@@ -44,7 +44,7 @@ pub fn run(o: &Options) -> Result<ExitCode, String> {
     let p = index.program;
     let own = checked.has_a_program();
     let mut all = if own { dream_prove::conditions_of_trusted(p) } else { dream_prove::conditions_of_std(p) };
-    all.assumed.extend(dream_prove::assumed_by_word(p, |d| p.is_std(d) != own));
+    all.assumed.extend(dream_prove::assumed_by_word(p, (0..p.defs.len() as u32).map(dream_thir::DefId).filter(|d| p.is_std(*d) != own)));
     let mut modules: BTreeMap<String, Module> = BTreeMap::new();
     for (name, [stated, proven]) in &all.by_module {
         let m = modules.entry(name.clone()).or_default();

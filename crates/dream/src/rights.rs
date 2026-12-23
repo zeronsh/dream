@@ -33,8 +33,11 @@ struct Doors<'a> {
 }
 
 impl<'a> Doors<'a> {
-    fn new(p: &'a Program) -> Doors<'a> {
-        let mut doors = Doors { p, handlers: FxHashSet::default(), seen: FxHashMap::default() };
+    fn new(p: &'a Program, known: Option<&[DefId]>) -> Doors<'a> {
+        let mut doors = Doors { p, handlers: known.into_iter().flatten().copied().collect(), seen: FxHashMap::default() };
+        if known.is_some() {
+            return doors;
+        }
         for i in p.impls.values() {
             let ImplOf::Service(s, _) = i.of else { continue };
             let Some((handler, _)) = i.ty.as_adt().filter(|(a, _)| p.is_std(*a) && p.is_std(s) && Some(&s) != p.lang.items.get(&sym::ALLOC)) else { continue };
@@ -75,12 +78,25 @@ impl<'a> Doors<'a> {
     }
 }
 
+#[derive(Default)]
+pub struct Known {
+    handlers: Vec<DefId>,
+    lines: Vec<Line>,
+}
+struct Line {
+    owner: DefId,
+    member: u32,
+    what: String,
+    at: Span,
+}
+
 struct Finder<'a> {
     p: &'a Program,
     sources: &'a SourceMap,
     doors: Doors<'a>,
     homes: FxHashMap<DefId, Option<usize>>,
-    found: Vec<Rights>,
+    owner: DefId,
+    lines: Vec<Line>,
 }
 
 impl Finder<'_> {
@@ -91,8 +107,38 @@ impl Finder<'_> {
         }
         *self.homes.entry(at).or_insert_with(|| self.sources.packages.number_of(self.p.defs[at].name.as_str()))
     }
-    fn add(&mut self, member: usize, line: String, at: Span) {
-        self.found[member].entry(line).or_insert(at);
+    fn add(&mut self, member: usize, what: String, at: Span) {
+        let (owner, member) = (self.owner, member as u32);
+        if !self.lines.iter().rev().take_while(|l| l.owner == owner).any(|l| l.member == member && l.what == what) {
+            self.lines.push(Line { owner, member, what, at });
+        }
+    }
+    fn look(&mut self, d: DefId) {
+        let p = self.p;
+        if p.is_std(d) {
+            return;
+        }
+        self.owner = d;
+        let home = self.home(d);
+        if let Some(member) = home {
+            if p.defs[d].kind == DefKind::Module && p.defs[d].trusted {
+                let line = format!("trusted {}", self.shown(d));
+                self.add(member, line, p.defs[d].span);
+            }
+            self.signature(d, member);
+        }
+        if let Some(b) = p.body(d) {
+            self.body(d, b, home);
+        }
+    }
+    fn assume(&mut self, all: &[Assumption]) {
+        for a in all {
+            if let Some(member) = self.home(a.owner) {
+                self.owner = a.owner;
+                let line = format!("assume {}: {}", self.shown(a.owner), a.what);
+                self.add(member, line, a.span);
+            }
+        }
     }
     fn shown(&self, d: DefId) -> String {
         named(&self.sources.packages, &self.p.path(d))
@@ -178,52 +224,52 @@ fn named(packages: &Packages, path: &str) -> String {
 }
 
 pub fn of_packages(p: &Program, sources: &SourceMap, asts: &[Ast], raw: &[Assumption]) -> Vec<Rights> {
-    let packages = &sources.packages;
-    if packages.is_alone() {
+    found(p, sources, asts, raw, &mut None, None)
+}
+
+fn found(p: &Program, sources: &SourceMap, asts: &[Ast], raw: &[Assumption], known: &mut Option<Known>, changed: Option<&[DefId]>) -> Vec<Rights> {
+    if sources.packages.is_alone() {
         return vec![];
     }
-    let mut f = Finder { p, sources, doors: Doors::new(p), homes: FxHashMap::default(), found: vec![Rights::new(); packages.members.len()] };
-    for a in asts.iter().filter(|a| (a.file.0.0 as usize) < sources.files.len()) {
-        let Some(member) = f.sources.packages.number_of(&sources.file(a.file.0).module) else { continue };
-        for i in a.items.iter() {
-            if let ItemKind::Foreign { library, .. } = i.kind {
-                f.add(member, format!("foreign {library}"), i.span);
+    let before = known.take().zip(changed);
+    let doors = Doors::new(p, before.as_ref().map(|b| &b.0.handlers[..]));
+    let mut f = Finder { p, sources, doors, homes: FxHashMap::default(), owner: DefId::NONE, lines: vec![] };
+    match before {
+        Some((before, changed)) => {
+            let changed: FxHashSet<DefId> = changed.iter().copied().collect();
+            f.lines = before.lines;
+            f.lines.retain(|l| !changed.contains(&l.owner));
+            changed.iter().for_each(|d| f.look(*d));
+            f.assume(&dream_prove::assumed_by_word(p, changed.iter().copied().filter(|d| !p.is_std(*d))));
+        }
+        None => {
+            for a in asts.iter().filter(|a| (a.file.0.0 as usize) < sources.files.len()) {
+                let Some(member) = sources.packages.number_of(&sources.file(a.file.0).module) else { continue };
+                for i in a.items.iter() {
+                    if let ItemKind::Foreign { library, .. } = i.kind {
+                        f.add(member, format!("foreign {library}"), i.span);
+                    }
+                }
             }
+            (0..p.defs.len() as u32).for_each(|d| f.look(DefId(d)));
+            f.assume(&dream_prove::assumed_by_word(p, (0..p.defs.len() as u32).map(DefId).filter(|d| !p.is_std(*d))));
         }
     }
-    for (d, def) in p.defs.iter_enumerated() {
-        if p.is_std(d) {
-            continue;
-        }
-        let home = f.home(d);
-        if let Some(member) = home {
-            if def.kind == DefKind::Module && def.trusted {
-                let line = format!("trusted {}", f.shown(d));
-                f.add(member, line, def.span);
-            }
-            f.signature(d, member);
-        }
-        if let Some(b) = p.body(d) {
-            f.body(d, b, home);
-        }
+    f.lines.sort_by_key(|l| l.owner);
+    let settled = f.lines.len();
+    f.assume(raw);
+    let mut found = vec![Rights::new(); sources.packages.members.len()];
+    for l in &f.lines {
+        found[l.member as usize].entry(l.what.clone()).or_insert(l.at);
     }
-    assume(&mut f, raw);
-    assume(&mut f, &dream_prove::assumed_by_word(p, |d| !p.is_std(d)));
-    f.found
+    f.lines.truncate(settled);
+    *known = Some(Known { handlers: f.doors.handlers.into_iter().collect(), lines: f.lines });
+    found
 }
 
-fn assume(f: &mut Finder, all: &[Assumption]) {
-    for a in all {
-        if let Some(member) = f.home(a.owner) {
-            let line = format!("assume {}: {}", f.shown(a.owner), a.what);
-            f.add(member, line, a.span);
-        }
-    }
-}
-
-pub fn unaccepted(p: &Program, sources: &SourceMap, asts: &[Ast], raw: &[Assumption], runs_tests: bool) -> Vec<Diag> {
+pub fn unaccepted(p: &Program, sources: &SourceMap, asts: &[Ast], raw: &[Assumption], runs_tests: bool, known: &mut Option<Known>, changed: Option<&[DefId]>) -> Vec<Diag> {
     let mut diags = vec![];
-    for (m, rights) in sources.packages.members.iter().zip(of_packages(p, sources, asts, raw)) {
+    for (m, rights) in sources.packages.members.iter().zip(found(p, sources, asts, raw, known, changed)) {
         let new: Vec<(&String, &Span)> = rights.iter().filter(|(line, _)| (runs_tests || !line.starts_with(OF_TESTS)) && !m.accepted.iter().any(|a| a == *line)).collect();
         let Some((_, at)) = new.first() else { continue };
         let things = if new.len() == 1 { "a right".to_owned() } else { format!("{} rights", new.len()) };

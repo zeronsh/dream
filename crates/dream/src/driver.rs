@@ -444,7 +444,7 @@ pub struct Recorded<'a> {
     pub is_kept: bool,
 }
 
-pub fn keep_ledger(ledger: Option<Recorded>, program: &dream_thir::Program, (asts, sources): (&[dream_ast::Ast], &SourceMap), assumptions: &[dream_thir::Assumption], o: &Options) -> Result<Vec<dream_base::Diag>, String> {
+pub fn keep_ledger(ledger: Option<Recorded>, program: &dream_thir::Program, (asts, sources): (&[dream_ast::Ast], &SourceMap), assumptions: &[dream_thir::Assumption], o: &Options, known: &mut Option<rights::Known>, changed: Option<&[DefId]>) -> Result<Vec<dream_base::Diag>, String> {
     let Some(Recorded { path, is_kept }) = ledger else { return Ok(vec![]) };
     let of_std = path.parent().is_some_and(is_std);
     if of_std && !(o.check_proofs && o.engine == Engine::Optimizing) {
@@ -468,7 +468,7 @@ pub fn keep_ledger(ledger: Option<Recorded>, program: &dream_thir::Program, (ast
     if let Some(modules) = o.no_assume.as_ref().filter(|_| !of_std) {
         diags = dream_prove::ledger::refused(program, &all, modules);
     }
-    diags.extend(rights::unaccepted(program, sources, asts, &raw, o.of_packages));
+    diags.extend(rights::unaccepted(program, sources, asts, &raw, o.of_packages, known, changed));
     Ok(diags)
 }
 
@@ -573,7 +573,7 @@ impl Whole<'_> {
         );
         let Judged { failed, left_out } = judged.expect("everything was done");
         let timings = timings.into_inner();
-        let (built, lowered) = if failed || diagnostics::hold(keep_ledger(ledger, program, (&loaded.asts, sources), &found.assumptions, o)?, sources) { (Built::Nothing, Lowered::Nothing) } else { self.lower(program, sources, first, timings)? };
+        let (built, lowered) = if failed || diagnostics::hold(keep_ledger(ledger, program, (&loaded.asts, sources), &found.assumptions, o, &mut found.rights, None)?, sources) { (Built::Nothing, Lowered::Nothing) } else { self.lower(program, sources, first, timings)? };
         if keep {
             *results = Some(Results { checked, found, left_out, borrows, proofs, lowered });
         }

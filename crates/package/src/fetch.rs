@@ -4,7 +4,7 @@ use crate::version::Line;
 use crate::{Content, Source, Store, Version, name};
 use dream_base::content::hex;
 use dream_base::sha256::Digest;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 pub struct Fetcher {
@@ -47,7 +47,7 @@ impl Fetcher {
 
     pub fn content(&self, name: &str, source: &Source, root: &Path, held: Option<Digest>) -> Result<Content, String> {
         if let Source::Path(p) = source {
-            return Ok(Content::Folder(if root == Path::new(".") { p.into() } else { root.join(p) }));
+            return Ok(Content::Folder(below(root, Path::new(p))));
         }
         if let Some(digest) = held
             && let Some(kept) = self.store().open(digest)?
@@ -116,4 +116,20 @@ impl Fetcher {
         let all = Repository::open(&self.place.join("repositories"), address)?.references()?;
         self.commit_of(&all, name).ok_or_else(|| format!("{address} has no tag and no branch `{name}`; a commit is written with all of its 40 digits"))
     }
+}
+
+fn below(root: &Path, folder: &Path) -> PathBuf {
+    if root == Path::new(".") {
+        return folder.into();
+    }
+    let there = root.join(folder);
+    let mut short = PathBuf::new();
+    for c in there.components() {
+        match c {
+            Component::ParentDir if matches!(short.components().next_back(), Some(Component::Normal(_))) => _ = short.pop(),
+            c => short.push(c),
+        }
+    }
+    let leads = |p: &Path| dream_base::system::whole(p).ok();
+    if leads(&short) == leads(&there) { short } else { there }
 }

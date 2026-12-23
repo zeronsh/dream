@@ -605,7 +605,12 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
     );
     let Some(Judged { failed, .. }) = judged else { return Ok(None) };
     let timings = timings.into_inner();
-    let unassumed = keep_ledger(ledger, program, (&loaded.asts, sources), &found.assumptions, o)?;
+    let looked_at = [&changed[..], left_out_before].concat();
+    let only_bodies = !is_reshaped && headers.is_empty() && !failed;
+    let unassumed = keep_ledger(ledger, program, (&loaded.asts, sources), &found.assumptions, o, &mut found.rights, only_bodies.then_some(&looked_at))?;
+    if failed {
+        found.rights = None;
+    }
     if failed || judge.hold(unassumed) {
         return Ok(Some(Built::Nothing));
     }

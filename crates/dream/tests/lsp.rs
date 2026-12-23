@@ -757,3 +757,23 @@ fn tests_run_from_the_editor() {
     let refused = c.request("workspace/executeCommand", json("{\"command\":\"dream.test\",\"arguments\":[\"x\"]}"));
     assert!(!refused.get("error").is_null());
 }
+
+#[test]
+fn a_package_beside_the_program_is_the_file_that_is_open() {
+    let mut c = Client::ready("beside", EVERYTHING);
+    let (main, shapes) = ("use shapes.area\n\nfn main() {\n    let a = area(2)\n}\n", "pub fn area(s: u32) -> u32 { s }\n");
+    c.save("app/dream.toml", "[dependencies]\nshapes = { path = \"../shapes\" }\n");
+    c.save("app/src/main.dream", main);
+    c.save("shapes/dream.toml", "[package]\nname = \"shapes\"\nversion = \"1.0.0\"\n");
+    c.save("shapes/src/shapes.dream", shapes);
+    c.open("app/src/main.dream", main);
+    assert!(c.codes("app/src/main.dream", 1).iter().all(|c| c.starts_with('W')));
+    let answer = c.request("textDocument/definition", c.at("app/src/main.dream", main, main.find("area(2)").unwrap()));
+    let found = answer.get("result").list().first().unwrap_or(answer.get("result")).get("uri").text().unwrap().to_owned();
+    assert_eq!(found, c.uri("shapes/src/shapes.dream"));
+    c.open("shapes/src/shapes.dream", "pub fn area(s: u32, t: u32) -> u32 { s + t }\n");
+    assert!(c.codes("app/src/main.dream", 1).iter().any(|c| c.starts_with('E')));
+    c.change("shapes/src/shapes.dream", 2, &[(None, shapes)]);
+    assert!(c.codes("app/src/main.dream", 1).iter().all(|c| c.starts_with('W')));
+    c.finish();
+}

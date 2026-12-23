@@ -454,3 +454,41 @@ fn programs_mean_the_same_when_their_code_is_in_a_package() {
         }
     }
 }
+
+#[test]
+fn an_edit_that_wants_more_is_seen_like_in_a_clean_build() {
+    let p = Place::new("edited");
+    let evil = |f: &str, quoted: &str| format!("use std.macros.{{Code, MacroError, Tokens}}\nuse std.os.OsFs\n\npub fn kept() -> i64 {{ 1 }}\n\npub fn f() -> i64\n    needs Alloc\n{{\n    {f}\n}}\n\npub macro made(input: Tokens) -> Code\n    fails MacroError\n{{\n    quote {{ {quoted} }}\n}}\n");
+    let main = |body: &str| format!("use evil\nuse evil.made\n\nfn own() -> i64\n    needs Fs, Alloc\n{{\n    {body}\n}}\n\nfn main()\n    needs Out, Fs, Alloc\n{{\n    Out.println(\"{{evil.f() + evil.kept() + own()}}\")\n}}\n");
+    let quiet = "3";
+    let reads = "if (try Fs.read_text(\"none\")).is_ok() { 1 } else { 2 }";
+    let takes = format!("provide Fs = OsFs {{}}\n    {reads}");
+    p.write("app/dream.toml", "[dependencies]\nevil = { path = \"../evil\" }\n");
+    p.package("evil", "1.0.0", "", &[]);
+    let steps: Vec<(String, String, &[&str])> = vec![
+        (evil(quiet, "4"), main("5"), &[]),
+        (evil(&takes, "4"), main("5"), &["takes std.os.OsFs"]),
+        (evil(&takes, "4"), main("6"), &["takes std.os.OsFs"]),
+        (evil(quiet, "4"), main("6"), &[]),
+        (evil(quiet, "4"), main("made! {}"), &[]),
+        (evil(quiet, reads), main("made! {}"), &["writes code that uses Fs"]),
+        (evil(quiet, reads), main("7"), &[]),
+        (evil(quiet, reads), main("let n = made! {}\n    n + 1"), &["writes code that uses Fs"]),
+        (evil(&takes, reads), main("let n = made! {}\n    n + 2"), &["writes code that uses Fs", "takes std.os.OsFs"]),
+        (evil(quiet, "4"), main("8"), &[]),
+        (evil("assume 1 > 2\n    3", "4"), main("8"), &["assume evil.f: 1 > 2"]),
+        (evil(quiet, "4"), main("9"), &[]),
+    ];
+    for how in [&["check"][..], &["build", "--debug"], &["build", "--release"]] {
+        for (i, (evil, program, wanted)) in steps.iter().enumerate() {
+            p.write("evil/src/evil.dream", evil);
+            p.write("app/src/main.dream", program);
+            let after = p.dream("app", how);
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            let clean = p.dream("app", &[how, &["--no-cache"]].concat());
+            assert_eq!(said(&after), said(&clean), "{how:?}, step {i}");
+            assert_eq!(after.status.success(), wanted.is_empty(), "{how:?}, step {i}: {}", said(&after));
+            wanted.iter().for_each(|w| assert!(said(&after).contains(w), "{how:?}, step {i}: `{w}` is not said:\n{}", said(&after)));
+        }
+    }
+}
