@@ -1,9 +1,9 @@
 use crate::hash::hash_bytes_seeded;
-use crate::image::{HUGE_PAGE, IS_LOADED, ORIGINAL, ZONE, Zone, bytes_of, commit, memory, nonce, read, reserve, switch, within};
+use crate::image::{HUGE_PAGE, IS_LOADED, ORIGINAL, ZONE, Zone, bytes_of, memory, nonce, read, reserve, switch, within};
 use crate::packed::{BLOCK, Block, Packer, WORDS, unpack};
 use crate::par::par_for;
 pub use crate::system::Restart;
-use crate::system::{FAULTS_IN_THE_LIBRARY, FORKS, Facts, Faults, PAGE, Positioned, allow, boot, free_space, leave_at_once, map_over, prefer_huge_pages, watch};
+use crate::system::{self, FAULTS_IN_THE_LIBRARY, FORKS, Facts, Faults, PAGE, Positioned, allow, boot, free_space, leave_at_once, map_over, prefer_huge_pages, watch};
 use crate::{Hash128, Mapping};
 use std::cell::UnsafeCell;
 use std::fs::File;
@@ -366,7 +366,7 @@ pub fn load_state(file: &File, belongs: &Belongs, lazily: bool, restart: Restart
         loaded.fill_near(&near);
     } else {
         prefer_huge_pages(Zone::Kept.start(), len);
-        if !commit(Zone::Kept, Zone::Kept.start() + len) {
+        if !system::commit(Zone::Kept.start(), len) {
             loaded.restart.now();
         }
         par_for(count, 16, |target| loaded.unpack(target, unsafe { &mut *(loaded.layout.address(target) as *mut Block) }));

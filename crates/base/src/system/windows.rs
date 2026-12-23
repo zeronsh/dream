@@ -3,6 +3,7 @@ use crate::image::Zone;
 use std::ffi::{OsStr, OsString, c_void};
 use std::fs::File;
 use std::io::{Error, ErrorKind, Result};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::fs::{FileExt, OpenOptionsExt};
 use std::os::windows::io::AsRawHandle;
@@ -74,12 +75,22 @@ unsafe extern "system" {
     fn GetFileInformationByHandle(file: Handle, into: *mut HandleInfo) -> Bool;
     fn GetFileInformationByHandleEx(file: Handle, class: i32, into: *mut c_void, len: u32) -> Bool;
     fn GetFileType(file: Handle) -> u32;
+    fn SetHandleInformation(handle: Handle, what: u32, flags: u32) -> Bool;
     fn GetCommandLineW() -> *const u16;
     fn CreateProcessW(program: *const u16, line: *mut u16, process: *const c_void, thread: *const c_void, inherits: Bool, flags: u32, environment: *const c_void, folder: *const u16, how: *const StartUp, into: *mut Started) -> Bool;
     fn GetStdHandle(which: u32) -> Handle;
     fn WaitForSingleObject(object: Handle, millis: u32) -> u32;
     fn GetExitCodeProcess(process: Handle, code: *mut u32) -> Bool;
     fn TerminateProcess(process: Handle, code: u32) -> Bool;
+    fn CreateToolhelp32Snapshot(what: u32, process: u32) -> Handle;
+    fn Thread32First(snapshot: Handle, into: *mut ThreadOfSystem) -> Bool;
+    fn Thread32Next(snapshot: Handle, into: *mut ThreadOfSystem) -> Bool;
+    fn OpenThread(access: u32, inherits: Bool, id: u32) -> Handle;
+    fn SuspendThread(thread: Handle) -> u32;
+    fn ResumeThread(thread: Handle) -> u32;
+    fn GetCurrentThreadId() -> u32;
+    fn GetCurrentProcessId() -> u32;
+    fn Sleep(millis: u32);
 }
 #[link(name = "ntdll")]
 unsafe extern "system" {
@@ -342,6 +353,30 @@ pub fn wide(text: &OsStr) -> Vec<u16> {
     text.encode_wide().chain([0]).collect()
 }
 
+#[repr(C)]
+struct ThreadOfSystem {
+    size: u32,
+    uses: u32,
+    id: u32,
+    process: u32,
+    rest: [u32; 3],
+}
+
+unsafe fn stop_other_threads(snapshot: Handle) {
+    const TO_SUSPEND: u32 = 2;
+    let mut t = ThreadOfSystem { size: size_of::<ThreadOfSystem>() as u32, uses: 0, id: 0, process: 0, rest: [0; 3] };
+    unsafe {
+        let (me, ours) = (GetCurrentThreadId(), GetCurrentProcessId());
+        let mut more = Thread32First(snapshot, &mut t);
+        while more != 0 {
+            if t.process == ours && t.id != me {
+                SuspendThread(OpenThread(TO_SUSPEND, 0, t.id));
+            }
+            more = Thread32Next(snapshot, &mut t);
+        }
+    }
+}
+
 pub struct Restart {
     program: Vec<u16>,
     environment: Vec<u16>,
@@ -356,15 +391,25 @@ impl Restart {
     pub fn now(&self) -> ! {
         const ENVIRONMENT_IS_WIDE: u32 = 0x400;
         const GIVEN_STREAMS: u32 = 0x100;
+        const NOT_YET: u32 = 4;
+        const THREADS: u32 = 4;
+        static HAS_BEGUN: AtomicBool = AtomicBool::new(false);
+        while HAS_BEGUN.swap(true, Ordering::SeqCst) {
+            unsafe { Sleep(FOREVER) };
+        }
+        const IS_INHERITED: u32 = 1;
         const STREAMS: [u32; 3] = [-10i32 as u32, -11i32 as u32, -12i32 as u32];
         unsafe {
             let line = GetCommandLineW();
             let len = (0..).take_while(|i| *line.add(*i) != 0).count();
             let mut line = std::slice::from_raw_parts(line, len + 1).to_vec();
+            STREAMS.iter().for_each(|s| _ = SetHandleInformation(GetStdHandle(*s), IS_INHERITED, IS_INHERITED));
             let how = StartUp { size: size_of::<StartUp>() as u32, texts: [null_mut(); 3], numbers: [0, 0, 0, 0, 0, 0, 0, GIVEN_STREAMS], show: 0, reserved: 0, more: null_mut(), streams: STREAMS.map(|s| GetStdHandle(s)) };
             let mut started = Started { process: null_mut(), thread: null_mut(), ids: [0; 2] };
             let mut status = 101;
-            if CreateProcessW(self.program.as_ptr(), line.as_mut_ptr(), null(), null(), 1, ENVIRONMENT_IS_WIDE, self.environment.as_ptr().cast(), null(), &how, &mut started) != 0 {
+            if CreateProcessW(self.program.as_ptr(), line.as_mut_ptr(), null(), null(), 1, ENVIRONMENT_IS_WIDE | NOT_YET, self.environment.as_ptr().cast(), null(), &how, &mut started) != 0 {
+                stop_other_threads(CreateToolhelp32Snapshot(THREADS, 0));
+                ResumeThread(started.thread);
                 WaitForSingleObject(started.process, FOREVER);
                 GetExitCodeProcess(started.process, &mut status);
             }

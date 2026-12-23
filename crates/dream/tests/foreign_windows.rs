@@ -38,7 +38,7 @@ fn what_windows_cannot_do_says_why() {
     let refuses = |name: &str, text: &str, more: &[&str], wanted: &str| refused(&format!("windows-{name}"), text, &[PROGRAM, more].concat(), wanted);
     refuses("header", &calls("c", "printf(format: CStr, ...) -> i32", "printf(\"%d\", 1)"), &[], "the headers of C hold its code");
     refuses("other-name", &calls("c", "access(path: CStr, mode: i32) -> i32", "access(\"a\", 0)"), &[], "did you mean `_access`?");
-    let optional = calls("kernel32", "GetTickCount64() -> u64", "GetTickCount64()").replace("    fn GetTick", "    @optional\n    fn GetTick").replace("\n    GetTickCount64()\n", "\n    let _ = GetTickCount64()\n");
+    let optional = calls("kernel32", "GetTickCount64() -> u64", "GetTickCount64()").replace("    fn GetTick", "    @optional\n    fn GetTick").replace("\n    GetTickCount64()\n", "\n    if GetTickCount64() is Some(f) { f() }\n");
     refuses("optional", &optional, &[], "cannot be `@optional`");
     let right = calls("kernel32", "GetTickCount64() -> u64", "GetTickCount64()");
     refuses("rpath", &right, &["--rpath=/a"], "`--rpath` cannot add a folder");

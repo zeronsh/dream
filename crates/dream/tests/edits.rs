@@ -581,7 +581,7 @@ fn campaign(name: &str, cases: usize, steps: usize, modes: &[&[&str]], edit: imp
                     _ => {}
                 }
                 let built = if how == EDITOR { seen_in_the_editor(compiler, &dir, &now, true) } else { build_with(compiler, &dir, how, "--cache=store", "program") };
-                if seed % 4 == 1 {
+                if seed % 4 == 1 || cfg!(windows) && seed % 4 != 2 {
                     wait_for_new_states(&dir);
                 }
                 built
@@ -996,6 +996,7 @@ fn builds_with_a_damaged_store_equal_clean_builds() {
                 let reused = build(&dir, how, "--cache=store", "program");
                 assert!(reused == clean && clean.code == Some(0), "worker {worker}, step {step}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
             }
+            wait_for_new_states(&dir);
             let store = dir.join("store/store");
             let mut bytes = std::fs::read(&store).unwrap();
             match r.below(3) {
