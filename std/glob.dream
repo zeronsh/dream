@@ -1,5 +1,6 @@
 use std.fmt.{Debug, Display, Fmt}
-use std.intrinsics.slice_ptr
+use std.hash.{Hash, Hasher}
+use std.index.{Index, ignoring_case}
 use std.option.Option
 use std.vec.Vec
 
@@ -459,11 +460,21 @@ impl Glob {
 }
 
 struct Entry {
-    hash: u32
-    next: u32
     from: u32
     to: u32
-    rule: u32
+    for_files: u32
+    for_folders: u32
+}
+
+struct Key {
+    text: [u8]
+    ignore_case: bool
+}
+
+impl Hash for Key {
+    fn hash(self, mut h: Hasher) {
+        if self.ignore_case { ignoring_case(self.text).hash(mut h) } else { h.bytes(self.text) }
+    }
 }
 
 struct General {
@@ -487,54 +498,43 @@ pub struct GlobSet {
 }
 
 struct Table {
-    heads: Vec<u32> = []
+    index: Index = Index.new()
     entries: Vec<Entry> = []
     text: Vec<u8> = []
 }
 
-fn hash_of(key: [u8]) -> u32 {
-    let mask = 0x2020_2020_2020_2020u64
-    var (a, b) = (0u64, 0u64)
-    if key.len >= 8 {
-        let at = slice_ptr(key)
-        a = at.cast<u64>().load()
-        b = at.add(key.len - 8).cast<u64>().load()
-    } else {
-        for byte in key { a = a << 8 | byte as u64 }
-    }
-    let mixed = ((a | mask) *% 0x9e37_79b9_7f4a_7c15) ^ ((b | mask) *% 0xc2b2_ae3d_27d4_eb4f)
-    ((mixed ^ key.len as u64 *% 0xff51_afd7_ed55_8ccd) *% 0x9e37_79b9_7f4a_7c15 >> 32) as u32
+impl Entry {
+    @inline
+    fn of(self, text: [u8]) -> [u8] { text[self.from as usize..self.to as usize] }
 }
 
 impl Table {
-    fn add(mut self, key: [u8], rule: usize)
+    @inline
+    fn find(self, text: [u8], ignore_case: bool) -> Option<u32> {
+        self.index.find(Key { text, ignore_case }, |n| {
+            same(self.entries[n as usize].of(self.text), text, ignore_case)
+        })
+    }
+    fn add(mut self, text: [u8], rule: usize, only_folders: bool, ignore_case: bool)
         needs Alloc
     {
-        if self.entries.len * 2 >= self.heads.len { self.widen() }
-        let hash = hash_of(key)
-        let slot = hash as usize & self.heads.len - 1
+        let rule = rule as u32 + 1
+        if self.find(text, ignore_case) is Some(n) {
+            self.entries[n as usize].for_folders = rule
+            if !only_folders { self.entries[n as usize].for_files = rule }
+            return
+        }
         let from = self.text.len as u32
-        self.text.extend(key)
+        self.text.extend(text)
         self.entries.push(Entry {
-            hash,
-            next: self.heads[slot],
             from,
             to: self.text.len as u32,
-            rule: rule as u32
+            for_files: if only_folders { 0 } else { rule },
+            for_folders: rule
         })
-        self.heads[slot] = self.entries.len as u32 - 1
-    }
-    fn widen(mut self)
-        needs Alloc
-    {
-        let size = max(self.heads.len * 2, 16)
-        self.heads.clear()
-        self.heads.resize(size, NOTHING)
-        for i in 0..self.entries.len {
-            let slot = self.entries[i].hash as usize & size - 1
-            self.entries[i].next = self.heads[slot]
-            self.heads[slot] = i as u32
-        }
+        self.index.insert(self.entries.len as u32 - 1, |n, mut h| {
+            Key { text: self.entries[n as usize].of(self.text), ignore_case }.hash(mut h)
+        })
     }
 }
 
@@ -551,14 +551,18 @@ impl GlobSet {
             let (from, to) = (glob.plans[i].from as usize, glob.plans[i].to as usize)
             if to - from == 1 && glob.ops[from] is Text { from: a, to: b } {
                 let key = glob.text[a as usize..b as usize]
-                if by_name { self.names.add(key, rule) } else { self.paths.add(key, rule) }
+                if by_name {
+                    self.names.add(key, rule, only_folders, self.ignore_case)
+                } else {
+                    self.paths.add(key, rule, only_folders, self.ignore_case)
+                }
                 continue
             }
             if by_name && to - from == 2 && glob.ops[from] is Star {
                 if glob.ops[from + 1] is Text { from: a, to: b } {
                     let key = glob.text[a as usize..b as usize]
                     if key[0] == b'.' && !key[1..].contains(b'.') {
-                        self.endings.add(key, rule)
+                        self.endings.add(key, rule, only_folders, self.ignore_case)
                         continue
                     }
                 }
@@ -569,22 +573,9 @@ impl GlobSet {
     }
 
     fn look_up(self, table: Table, key: [u8], folder: bool, best: usize) -> usize {
-        let hash = hash_of(key)
-        var at = table.heads[hash as usize & table.heads.len - 1]
-        var found = best
-        while at != NOTHING {
-            let e = table.entries[at as usize]
-            let rule = e.rule as usize + 1
-            if e.hash == hash &&
-                rule > found &&
-                (folder || !self.rules[e.rule as usize].only_folders) &&
-                same(table.text[e.from as usize..e.to as usize], key, self.ignore_case)
-            {
-                found = rule
-            }
-            at = e.next
-        }
-        found
+        let n = table.find(key, self.ignore_case) else { return best }
+        let e = table.entries[n as usize]
+        max(best, if folder { e.for_folders } else { e.for_files } as usize)
     }
 
     pub fn needs_path(self) -> bool {
@@ -709,4 +700,22 @@ test "both ways to match agree" {
             }
         }
     }
+}
+
+test "names made to collide do not slow a set down" {
+    var set = GlobSet.new()
+    var name = "aaaaaaaaaaaaaaaaaaaaaaaaaa".to_string().into_bytes()
+    let count = 20000usize
+    for i in 0..count {
+        for bit in 0..16usize { name[8 + bit] = if i >> bit & 1 == 1 { b'A' } else { b'a' } }
+        set.add(Glob.new(name) catch { e => panic("{e}") }, true, i % 2 == 1)
+    }
+    for _ in 0..count { set.add(Glob.new(b"twice") catch { e => panic("{e}") }, true) }
+    expect set.names.entries.len == count + 1 && set.names.index.farthest() < 256
+    for i in 0..count {
+        for bit in 0..16usize { name[8 + bit] = if i >> bit & 1 == 1 { b'A' } else { b'a' } }
+        expect set.last_match(name, name, true) == Some(i)
+        expect set.last_match(name, name, false) == if i % 2 == 1 { None } else { Some(i) }
+    }
+    expect set.last_match(b"twice", b"twice", false) == Some(2 * count - 1)
 }
