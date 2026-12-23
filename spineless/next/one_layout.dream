@@ -1,22 +1,51 @@
 use rules.{Style, greatest, height, is_laid_out, lives, together, width}
 
-pub ghost fn same_tree(a: [usize], b: [usize], styles: [Style], others: [Style], count: [usize], counts: [usize], places: usize) -> bool {
-    places <= a.len && places <= b.len && places <= styles.len && places <= others.len && places <= count.len && places <= counts.len &&
+pub ghost fn same_tree(
+    a: [usize],
+    b: [usize],
+    styles: [Style],
+    others: [Style],
+    count: [usize],
+    counts: [usize],
+    places: usize
+) -> bool {
+    places <= a.len &&
+        places <= b.len &&
+        places <= styles.len &&
+        places <= others.len &&
+        places <= count.len &&
+        places <= counts.len &&
         (forall s in 0..places: a[s] == usize.MAX || a[s] < s) &&
         (forall s in 0..places: b[s] == usize.MAX || b[s] < s) &&
-        forall s in 0..places: lives(a, s) == lives(b, s) && (lives(a, s) implies a[s] == b[s] && identical(styles[s], others[s]) && count[s] == counts[s])
+        forall s in 0..places: lives(a, s) == lives(b, s) &&
+            (lives(a, s) implies
+                a[s] == b[s] && identical(styles[s], others[s]) && count[s] == counts[s])
 }
 
 ghost fn same_kids(a: [usize], b: [usize], x: [i32], z: [i32], s: usize, boxes: usize)
     requires boxes <= a.len && boxes <= b.len && boxes <= x.len && boxes <= z.len
     requires forall i in 0..boxes: (a[i] == s) == (b[i] == s) && (a[i] == s implies x[i] == z[i])
-    ensures together(a, x, s, boxes) == together(b, z, s, boxes) && greatest(a, x, s, boxes) == greatest(b, z, s, boxes)
+    ensures together(a, x, s, boxes) == together(b, z, s, boxes) &&
+        greatest(a, x, s, boxes) == greatest(b, z, s, boxes)
 {
     if boxes > 0 { same_kids(a, b, x, z, s, boxes - 1) }
 }
 
-ghost fn a_kid_is_a_kid(a: [usize], b: [usize], styles: [Style], others: [Style], count: [usize], counts: [usize], places: usize, s: usize, i: usize)
-    requires same_tree(a, b, styles, others, count, counts, places) && s < places && lives(a, s) && i < places
+ghost fn a_kid_is_a_kid(
+    a: [usize],
+    b: [usize],
+    styles: [Style],
+    others: [Style],
+    count: [usize],
+    counts: [usize],
+    places: usize,
+    s: usize,
+    i: usize
+)
+    requires same_tree(a, b, styles, others, count, counts, places) &&
+        s < places &&
+        lives(a, s) &&
+        i < places
     ensures (a[i] == s) == (b[i] == s) && (a[i] == s implies s < i && lives(a, i))
 {
     assert lives(b, s) && lives(a, i) == lives(b, i)
@@ -24,26 +53,73 @@ ghost fn a_kid_is_a_kid(a: [usize], b: [usize], styles: [Style], others: [Style]
     assert b[i] == s implies s < i && lives(b, i)
 }
 
-ghost fn one_box_is_the_same(a: [usize], b: [usize], styles: [Style], others: [Style], count: [usize], counts: [usize], x: [i32], y: [i32], z: [i32], w: [i32], s: usize)
-    requires is_laid_out(a, styles, count, x, y) && is_laid_out(b, others, counts, z, w) && z.len == x.len && same_tree(a, b, styles, others, count, counts, x.len)
-    requires s < x.len && lives(a, s) && forall i in s + 1..x.len: lives(a, i) implies x[i] == z[i] && y[i] == w[i]
+ghost fn one_box_is_the_same(
+    a: [usize],
+    b: [usize],
+    styles: [Style],
+    others: [Style],
+    count: [usize],
+    counts: [usize],
+    x: [i32],
+    y: [i32],
+    z: [i32],
+    w: [i32],
+    s: usize
+)
+    requires is_laid_out(a, styles, count, x, y) &&
+        is_laid_out(b, others, counts, z, w) &&
+        z.len == x.len &&
+        same_tree(a, b, styles, others, count, counts, x.len)
+    requires s < x.len &&
+        lives(a, s) &&
+        forall i in s + 1..x.len: lives(a, i) implies x[i] == z[i] && y[i] == w[i]
     ensures x[s] == z[s] && y[s] == w[s]
 {
-    assert forall i in 0..x.len: (a[i] == s) == (b[i] == s) && (a[i] == s implies s < i && lives(a, i)) by a_kid_is_a_kid(a, b, styles, others, count, counts, x.len, s, i)
+    assert forall i in 0..x.len: (a[i] == s) == (b[i] == s) &&
+        (a[i] == s implies s < i && lives(a, i)) by a_kid_is_a_kid(
+            a,
+            b,
+            styles,
+            others,
+            count,
+            counts,
+            x.len,
+            s,
+            i
+        )
     same_kids(a, b, x, z, s, x.len)
     same_kids(a, b, y, w, s, x.len)
     assert a[s] == b[s] && identical(styles[s], others[s]) && count[s] == counts[s]
-    assert x[s] == width(styles[s], a, count[s], x, s) && z[s] == width(others[s], b, counts[s], z, s)
-    assert y[s] == height(styles[s], a, count[s], y, s) && w[s] == height(others[s], b, counts[s], w, s)
+    assert x[s] == width(styles[s], a, count[s], x, s) &&
+        z[s] == width(others[s], b, counts[s], z, s)
+    assert y[s] == height(styles[s], a, count[s], y, s) &&
+        w[s] == height(others[s], b, counts[s], w, s)
 }
 
-pub ghost fn there_is_one_layout(a: [usize], b: [usize], styles: [Style], others: [Style], count: [usize], counts: [usize], x: [i32], y: [i32], z: [i32], w: [i32], from: usize)
-    requires is_laid_out(a, styles, count, x, y) && is_laid_out(b, others, counts, z, w) && z.len == x.len && same_tree(a, b, styles, others, count, counts, x.len)
+pub ghost fn there_is_one_layout(
+    a: [usize],
+    b: [usize],
+    styles: [Style],
+    others: [Style],
+    count: [usize],
+    counts: [usize],
+    x: [i32],
+    y: [i32],
+    z: [i32],
+    w: [i32],
+    from: usize
+)
+    requires is_laid_out(a, styles, count, x, y) &&
+        is_laid_out(b, others, counts, z, w) &&
+        z.len == x.len &&
+        same_tree(a, b, styles, others, count, counts, x.len)
     requires from <= x.len
     ensures forall s in from..x.len: lives(a, s) implies x[s] == z[s] && y[s] == w[s]
 {
     if from < x.len {
         there_is_one_layout(a, b, styles, others, count, counts, x, y, z, w, from + 1)
-        if lives(a, from) { one_box_is_the_same(a, b, styles, others, count, counts, x, y, z, w, from) }
+        if lives(a, from) {
+            one_box_is_the_same(a, b, styles, others, count, counts, x, y, z, w, from)
+        }
     }
 }

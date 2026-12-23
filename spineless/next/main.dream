@@ -1,3 +1,4 @@
+use random.play
 use layout.Layout
 use rules.{ANY, Kids, Span, Style, fixed, is_laid_out, lives}
 use living.is_inside
@@ -8,15 +9,34 @@ ghost fn is_right(l: Layout) -> bool {
 }
 
 ghost fn holds_the_same(a: Layout, b: Layout) -> bool {
-    same_tree(a.boxes.order.parent, b.boxes.order.parent, a.styles, b.styles, a.boxes.order.count, b.boxes.order.count, a.x.size.len)
+    same_tree(
+        a.boxes.order.parent,
+        b.boxes.order.parent,
+        a.styles,
+        b.styles,
+        a.boxes.order.count,
+        b.boxes.order.count,
+        a.x.size.len
+    )
 }
 
 ghost fn equal_trees_look_equal(a: Layout, b: Layout)
     requires is_right(a) && is_right(b) && a.x.size.len == b.x.size.len && holds_the_same(a, b)
-    ensures forall s in 0..a.x.size.len: lives(a.boxes.order.parent, s) implies a.x.size[s] == b.x.size[s] && a.y.size[s] == b.y.size[s]
+    ensures forall s in 0..a.x.size.len: lives(a.boxes.order.parent, s) implies
+        a.x.size[s] == b.x.size[s] && a.y.size[s] == b.y.size[s]
 {
     there_is_one_layout(
-        a.boxes.order.parent, b.boxes.order.parent, a.styles, b.styles, a.boxes.order.count, b.boxes.order.count, a.x.size, a.y.size, b.x.size, b.y.size, 0
+        a.boxes.order.parent,
+        b.boxes.order.parent,
+        a.styles,
+        b.styles,
+        a.boxes.order.count,
+        b.boxes.order.count,
+        a.x.size,
+        a.y.size,
+        b.x.size,
+        b.y.size,
+        0
     )
 }
 
@@ -42,7 +62,8 @@ fn without_the_head(mut page: Layout, head: usize, body: usize)
     requires head != 0 && body != 0 && body != head && page.has(head) && page.has(body)
     requires page.boxes.order.parent[head] == 0 && page.boxes.order.parent[body] == 0
 {
-    assert !is_inside(page.boxes.order.parent, 0, head) && !is_inside(page.boxes.order.parent, body, head)
+    assert !is_inside(page.boxes.order.parent, 0, head) &&
+        !is_inside(page.boxes.order.parent, body, head)
     page.remove(head)
     page.relayout()
     show(page, "body", body)
@@ -68,4 +89,8 @@ fn main()
     show(page, "title", title)
     show(page, "body", body)
     without_the_head(mut page, head, body)
+}
+
+test "a relayout gives what a layout from scratch gives" {
+    play()
 }
