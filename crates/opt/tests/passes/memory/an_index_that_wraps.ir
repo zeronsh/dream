@@ -1,0 +1,51 @@
+narrow
+
+func @below_zero(v0: ptr32, v1: f64) -> f64 {
+b0:
+  v2 = load.f64 v0 + 0 align 8
+  v3 = iconst.i32 -4
+  v4 = zext.i64 v3
+  v5 = addr v0 + v4 * 8 + 32
+  store v1, v5 + 0 align 8
+  v6 = load.f64 v0 + 0 align 8
+  v7 = fadd v2, v6
+  ret v7
+}
+
+func @past_the_first(v0: ptr32, v1: i32, v2: f64) -> f64 {
+b0:
+  v3 = load.f64 v0 + 0 align 8
+  v4 = iconst.i32 0
+  v5 = cmp.eq v1, v4
+  br v5, b1, b2
+b1:
+  ret v3
+b2:
+  v6 = zext.i64 v1
+  v7 = addr v0 + v6 * 8 + 0
+  store v2, v7 + 0 align 8
+  v8 = load.f64 v0 + 0 align 8
+  v9 = fadd v3, v8
+  ret v9
+}
+
+func @among_the_next(v0: ptr32, v1: i32, v2: f64) -> f64 {
+b0:
+  v3 = load.f64 v0 + 0 align 8
+  v4 = iconst.i32 0
+  v5 = cmp.eq v1, v4
+  br v5, b1, b2
+b1:
+  ret v3
+b2:
+  v6 = iconst.i32 1000
+  v7 = cmp.ult v1, v6
+  br v7, b3, b1
+b3:
+  v8 = zext.i64 v1
+  v9 = addr v0 + v8 * 8 + 0
+  store v2, v9 + 0 align 8
+  v10 = load.f64 v0 + 0 align 8
+  v11 = fadd v3, v10
+  ret v11
+}

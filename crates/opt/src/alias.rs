@@ -172,8 +172,9 @@ impl Place {
     pub fn indexed(&self) -> Option<Value> {
         (self.span.is_none() && self.root != Root::Unknown).then_some(self.index).and_then(|v| v.some())
     }
-    pub fn bound(&mut self, base: Option<i64>, least: u64, most: u64) {
-        let end = |k: u64| i64::try_from(k).ok()?.checked_mul(self.scale as i64)?.checked_add(self.at)?.checked_add(base?);
+    pub fn bound(&mut self, base: Option<i64>, least: u64, most: u64, narrow: bool) {
+        let reach = if narrow { 1 << 30 } else { u64::MAX };
+        let end = |k: u64| i64::try_from(k).ok()?.checked_mul(self.scale as i64)?.checked_add(self.at)?.checked_add(base?).filter(|e| e.unsigned_abs() < reach);
         self.span = end(least).zip(end(most).and_then(|e| e.checked_add(i64::try_from(self.size).ok()?)));
     }
     pub fn widen(&mut self, o: &Place) {

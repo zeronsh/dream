@@ -242,7 +242,7 @@ impl Memory<'_> {
         if let Some(index) = place.indexed()
             && let Some((least, most)) = index_range(self.f, self.cfg, index, b)
         {
-            place.bound(self.ptrs.offset(place.parts().0), least, most);
+            place.bound(self.ptrs.offset(place.parts().0), least, most, self.ptrs.cx.m.narrow);
         }
         if let Some(&l) = self.ids.get(&(ptr, off as i64, size)) {
             let known = &mut self.locs[l as usize];
