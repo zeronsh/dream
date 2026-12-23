@@ -452,10 +452,11 @@ pub fn forbid(at: usize, bytes: usize) -> isize {
 
 @inline
 pub fn forget_pages(at: usize, bytes: usize) {
-    if on_windows() { return windows.forget_pages(at, bytes) }
     let (at, bytes) = whole_pages(at, bytes)
     if bytes == 0 { return }
-    if on_macos() {
+    if on_windows() {
+        windows.forget_pages(at, bytes)
+    } else if on_macos() {
         c_call("madvise", at, bytes, 5, 0, 0, 0)
     } else {
         linux(28, at, bytes, 4, 0, 0, 0)

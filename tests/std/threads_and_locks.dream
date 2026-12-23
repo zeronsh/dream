@@ -172,7 +172,7 @@ test "threads have names" {
 test "cores" {
     provide Fs = OsFs {}
     let outcome = try threads(|mut t| t.start(|| stay_on([0])?))
-    expect if Fs.exists("/proc/self/task") {
+    expect if Fs.exists("/proc/self/task") || Fs.exists("C:/Windows") {
         outcome is Ok(_)
     } else {
         outcome is Err(NotSupported)
