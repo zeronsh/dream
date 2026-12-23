@@ -25,4 +25,3 @@ pub ghost fn nobody(of: [usize], p: usize, places: usize)
 {
     if places > 0 { nobody(of, p, places - 1) }
 }
-fn main() {}

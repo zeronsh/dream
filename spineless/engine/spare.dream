@@ -93,4 +93,3 @@ impl Spare {
         self.below.push(0)
     }
 }
-fn main() {}

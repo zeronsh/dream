@@ -24,13 +24,13 @@ pub struct Order {
 
 ghost fn at(kids: [usize; 0x0800_0000], count: usize, i: usize) -> usize { if i < min(count, PLACES) { kids[i] } else { 0 } }
 
-ghost fn in_place(kids: [usize; 0x0800_0000], count: usize, i: usize, s: usize) -> bool { i < min(count, PLACES) && kids[i] == s }
+pub ghost fn in_place(kids: [usize; 0x0800_0000], count: usize, i: usize, s: usize) -> bool { i < min(count, PLACES) && kids[i] == s }
 
 ghost fn linked(kids: [usize; 0x0800_0000], count: usize, i: usize, before: usize, after: usize) -> bool {
     i < PLACES && before == (if i == 0 { 0 } else { kids[i - 1] }) && after == at(kids, count, i + 1)
 }
 
-ghost fn was_kid(k: Order, p: usize, i: usize) -> bool { is_kid(k.kid, k.parent, k.index, k.count.len, p, i) }
+pub ghost fn was_kid(k: Order, p: usize, i: usize) -> bool { is_kid(k.kid, k.parent, k.index, k.count.len, p, i) }
 
 ghost fn is_kid(kid: [[usize; 0x0800_0000]; 0x0800_0000], parent: [usize; 0x0800_0000], index: [usize; 0x0800_0000], slots: usize, p: usize, i: usize) -> bool {
     p < PLACES && i < PLACES && 1 <= kid[p][i] && kid[p][i] < min(slots, PLACES) && parent[kid[p][i]] == p && index[kid[p][i]] == i
@@ -164,4 +164,3 @@ impl Order {
         self.after.push(0)
     }
 }
-fn main() {}

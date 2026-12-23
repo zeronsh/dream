@@ -1,0 +1,48 @@
+use order.{Order, was_kid}
+use rules.{LIMIT, PLACES, Style, start}
+
+ghost fn a_step_back(o: Order, s: usize)
+    requires 1 <= s && o.holds(s)
+    ensures o.parent[s] < PLACES && o.index[s] < PLACES && o.before[s] < o.count.len
+    ensures if o.index[s] == 0 { o.before[s] == 0 } else {
+        o.before[s] != 0 && o.holds(o.before[s]) && o.parent[o.before[s]] == o.parent[s] && o.index[o.before[s]] + 1 == o.index[s] && o.kid[o.parent[s]][o.index[s] - 1] == o.before[s]
+    }
+{
+    let p = o.parent[s]
+    assert p < o.count.len && o.index[s] < o.count[p]
+    assert o.index[s] != 0 implies was_kid(o, p, o.index[s] - 1)
+}
+
+pub fn offset(o: Order, size: [i32], gap: i32, s: usize) -> i64
+    requires 1 <= s && o.holds(s) && size.len == o.count.len && 0 <= gap && gap <= LIMIT && forall i in 0..size.len: 0 <= size[i] && size[i] <= LIMIT
+    ensures 0 <= result && result <= PLACES as i64 * 2 * LIMIT as i64
+    ensures o.parent[s] < PLACES && result == start(o.kid[o.parent[s]], size, gap, o.index[s])
+{
+    var sum: i64 = 0
+    var at = s
+    ghost let p = o.parent[s]
+    while o.before[at] != 0
+        invariant 1 <= at && o.holds(at) && o.parent[at] == p && o.index[at] <= o.index[s] && o.index[s] < PLACES
+        invariant 0 <= sum && sum <= (o.index[s] - o.index[at]) as i64 * 2 * LIMIT as i64
+        invariant sum + start(o.kid[p], size, gap, o.index[at]) == start(o.kid[p], size, gap, o.index[s])
+        decreases o.index[at]
+    {
+        assert o.index[at] != 0 && o.index[o.before[at]] + 1 == o.index[at] by a_step_back(o, at)
+        at = o.before[at]
+        sum += size[at] as i64 + gap as i64
+    }
+    assert o.index[at] == 0 by a_step_back(o, at)
+    sum
+}
+
+pub ghost fn is_at(o: Order, styles: [Style], x: [i32], y: [i32], s: usize, left: i64, top: i64) -> bool {
+    1 <= s && o.holds(s) && o.parent[s] < PLACES && o.parent[s] < styles.len && {
+        let p = o.parent[s]
+        let edge = styles[p].padding as i64
+        if styles[p].kids == Row {
+            left == edge + start(o.kid[p], x, styles[p].gap, o.index[s]) && top == edge
+        } else {
+            left == edge && top == edge + start(o.kid[p], y, styles[p].gap, o.index[s])
+        }
+    }
+}

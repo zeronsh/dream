@@ -1,6 +1,7 @@
+use blocks.{GONE, Rule, content, held, laid_out, largest, line, pile, right, sum}
 use marks.Marks
-use rules.{BLOCKS, LIMIT, GONE, Rule, content, held, laid_out, largest, line, pile, right, sum}
-use tree.{Tree, is_box}
+use rules.{BLOCKS, LIMIT}
+use tree.Tree
 
 pub struct Side<S: Marks> {
     size: Vec<i32>
