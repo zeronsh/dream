@@ -1,0 +1,282 @@
+
+func @both(v0: i64) -> i64 {
+b0:
+  v1 = iconst.i64 2
+  v2 = cmp.ult v0, v1
+  br v2, b1, b2
+b1:
+  ret v0
+b2:
+  v3 = iconst.i64 1
+  v4 = sub v0, v3
+  v5 = iconst.i64 2
+  v6 = cmp.ult v4, v5
+  br v6, b3, b4
+b3:
+  jump b23(v4)
+b4:
+  v7 = iconst.i64 1
+  v8 = sub v4, v7
+  v9 = iconst.i64 2
+  v10 = cmp.ult v8, v9
+  br v10, b5, b6
+b5:
+  jump b13(v8)
+b6:
+  v11 = iconst.i64 1
+  v12 = sub v8, v11
+  v13 = iconst.i64 2
+  v14 = cmp.ult v12, v13
+  br v14, b7, b8
+b7:
+  jump b9(v12)
+b8:
+  v15 = iconst.i64 1
+  v16 = sub v12, v15
+  v17 = call @both(v16)
+  v18 = sub v12, v13
+  v19 = call @both(v18)
+  v20 = add v17, v19
+  jump b9(v20)
+b9(v21: i64):
+  v22 = sub v8, v9
+  v23 = iconst.i64 2
+  v24 = cmp.ult v22, v23
+  br v24, b10, b11
+b10:
+  jump b12(v22)
+b11:
+  v25 = iconst.i64 1
+  v26 = sub v22, v25
+  v27 = call @both(v26)
+  v28 = sub v22, v23
+  v29 = call @both(v28)
+  v30 = add v27, v29
+  jump b12(v30)
+b12(v31: i64):
+  v32 = add v21, v31
+  jump b13(v32)
+b13(v33: i64):
+  v34 = sub v4, v5
+  v35 = iconst.i64 2
+  v36 = cmp.ult v34, v35
+  br v36, b14, b15
+b14:
+  jump b22(v34)
+b15:
+  v37 = iconst.i64 1
+  v38 = sub v34, v37
+  v39 = iconst.i64 2
+  v40 = cmp.ult v38, v39
+  br v40, b16, b17
+b16:
+  jump b18(v38)
+b17:
+  v41 = iconst.i64 1
+  v42 = sub v38, v41
+  v43 = call @both(v42)
+  v44 = sub v38, v39
+  v45 = call @both(v44)
+  v46 = add v43, v45
+  jump b18(v46)
+b18(v47: i64):
+  v48 = sub v34, v35
+  v49 = iconst.i64 2
+  v50 = cmp.ult v48, v49
+  br v50, b19, b20
+b19:
+  jump b21(v48)
+b20:
+  v51 = iconst.i64 1
+  v52 = sub v48, v51
+  v53 = call @both(v52)
+  v54 = sub v48, v49
+  v55 = call @both(v54)
+  v56 = add v53, v55
+  jump b21(v56)
+b21(v57: i64):
+  v58 = add v47, v57
+  jump b22(v58)
+b22(v59: i64):
+  v60 = add v33, v59
+  jump b23(v60)
+b23(v61: i64):
+  v62 = sub v0, v1
+  v63 = iconst.i64 2
+  v64 = cmp.ult v62, v63
+  br v64, b24, b25
+b24:
+  jump b44(v62)
+b25:
+  v65 = iconst.i64 1
+  v66 = sub v62, v65
+  v67 = iconst.i64 2
+  v68 = cmp.ult v66, v67
+  br v68, b26, b27
+b26:
+  jump b34(v66)
+b27:
+  v69 = iconst.i64 1
+  v70 = sub v66, v69
+  v71 = iconst.i64 2
+  v72 = cmp.ult v70, v71
+  br v72, b28, b29
+b28:
+  jump b30(v70)
+b29:
+  v73 = iconst.i64 1
+  v74 = sub v70, v73
+  v75 = call @both(v74)
+  v76 = sub v70, v71
+  v77 = call @both(v76)
+  v78 = add v75, v77
+  jump b30(v78)
+b30(v79: i64):
+  v80 = sub v66, v67
+  v81 = iconst.i64 2
+  v82 = cmp.ult v80, v81
+  br v82, b31, b32
+b31:
+  jump b33(v80)
+b32:
+  v83 = iconst.i64 1
+  v84 = sub v80, v83
+  v85 = call @both(v84)
+  v86 = sub v80, v81
+  v87 = call @both(v86)
+  v88 = add v85, v87
+  jump b33(v88)
+b33(v89: i64):
+  v90 = add v79, v89
+  jump b34(v90)
+b34(v91: i64):
+  v92 = sub v62, v63
+  v93 = iconst.i64 2
+  v94 = cmp.ult v92, v93
+  br v94, b35, b36
+b35:
+  jump b43(v92)
+b36:
+  v95 = iconst.i64 1
+  v96 = sub v92, v95
+  v97 = iconst.i64 2
+  v98 = cmp.ult v96, v97
+  br v98, b37, b38
+b37:
+  jump b39(v96)
+b38:
+  v99 = iconst.i64 1
+  v100 = sub v96, v99
+  v101 = call @both(v100)
+  v102 = sub v96, v97
+  v103 = call @both(v102)
+  v104 = add v101, v103
+  jump b39(v104)
+b39(v105: i64):
+  v106 = sub v92, v93
+  v107 = iconst.i64 2
+  v108 = cmp.ult v106, v107
+  br v108, b40, b41
+b40:
+  jump b42(v106)
+b41:
+  v109 = iconst.i64 1
+  v110 = sub v106, v109
+  v111 = call @both(v110)
+  v112 = sub v106, v107
+  v113 = call @both(v112)
+  v114 = add v111, v113
+  jump b42(v114)
+b42(v115: i64):
+  v116 = add v105, v115
+  jump b43(v116)
+b43(v117: i64):
+  v118 = add v91, v117
+  jump b44(v118)
+b44(v119: i64):
+  v120 = add v61, v119
+  ret v120
+}
+
+func @fails(v0: i64) -> i64 fails i32 {
+b0:
+  v1 = iconst.i64 0
+  v2 = cmp.eq v0, v1
+  br v2, b1, b2
+b1:
+  v3 = iconst.i32 7
+  fail v3
+b2:
+  v4 = iconst.i64 3
+  v5 = lshr v0, v4
+  v6 = iconst.i64 0
+  v7 = cmp.eq v5, v6
+  br v7, b3, b4
+b3:
+  v8 = iconst.i32 7
+  jump b16(v8)
+b4:
+  v9 = iconst.i64 3
+  v10 = lshr v5, v9
+  v11 = iconst.i64 0
+  v12 = cmp.eq v10, v11
+  br v12, b5, b6
+b5:
+  v13 = iconst.i32 7
+  jump b15(v13)
+b6:
+  v14 = iconst.i64 3
+  v15 = lshr v10, v14
+  v16 = iconst.i64 0
+  v17 = cmp.eq v15, v16
+  br v17, b7, b8
+b7:
+  v18 = iconst.i32 7
+  jump b14(v18)
+b8:
+  v19 = iconst.i64 3
+  v20 = lshr v15, v19
+  invoke @fails(v20) ok b9 err b13
+b9(v21: i64):
+  v22 = add v21, v15
+  jump b10(v22)
+b10(v23: i64):
+  v24 = add v23, v10
+  jump b11(v24)
+b11(v25: i64):
+  v26 = add v25, v5
+  jump b12(v26)
+b12(v27: i64):
+  v28 = add v27, v0
+  ret v28
+b13(v29: i32):
+  v30 = iconst.i32 1
+  v31 = add v29, v30
+  jump b14(v31)
+b14(v32: i32):
+  v33 = iconst.i32 1
+  v34 = add v32, v33
+  jump b15(v34)
+b15(v35: i32):
+  v36 = iconst.i32 1
+  v37 = add v35, v36
+  jump b16(v37)
+b16(v38: i32):
+  v39 = iconst.i32 1
+  v40 = add v38, v39
+  fail v40
+}
+
+func @apart(v0: i64) -> i64 noinline {
+b0:
+  v1 = iconst.i64 2
+  v2 = cmp.ult v0, v1
+  br v2, b1, b2
+b1:
+  ret v0
+b2:
+  v3 = sub v0, v1
+  v4 = call @apart(v3)
+  v5 = xor v4, v0
+  ret v5
+}

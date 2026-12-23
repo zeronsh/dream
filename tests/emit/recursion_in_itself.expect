@@ -1,0 +1,4 @@
+== release asm recursion_in_itself.height
+count 8 call
+== release asm recursion_in_itself.numbers
+count 8 ,0xa

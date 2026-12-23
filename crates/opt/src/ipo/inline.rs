@@ -4,6 +4,11 @@ use dream_ir::*;
 
 pub const INLINE: Pass = Pass { name: "inline", run };
 
+pub const UNFOLD: Pass = Pass { name: "unfold-recursion", run: unfold };
+
+const UNFOLDED: usize = 60;
+const UNFOLDED_MOST: usize = 260;
+const UNFOLDED_LEVELS: usize = 3;
 const SMALL: i64 = 45;
 const IN_LOOP: i64 = 90;
 const ONLY_SITE: i64 = 400;
@@ -81,6 +86,40 @@ fn run(body: &mut Body) -> Change {
     for s in sites.iter().rev() {
         cx.read(Read::Body(s.callee));
         splice(&mut body.f, inliner.finished.body(s.callee).expect("a function that is copied is finished"), s, claims_hold);
+    }
+    Change::Cfg
+}
+
+fn unfold(body: &mut Body) -> Change {
+    let d = &body.cx.m.decls[body.id];
+    let slots: u64 = body.f.slots.iter().map(|s| s.size as u64).sum();
+    if body.f.live_insts() > UNFOLDED || d.sig.conv != Conv::Dream || d.attrs.own_stack || d.attrs.cold || d.attrs.inline == Inline::Never || slots > 0 {
+        return Change::None;
+    }
+    let own = Callee::Func(body.id);
+    let mut once: Option<Function> = None;
+    for level in 0..UNFOLDED_LEVELS {
+        let cfg = body.cfg();
+        let loops = body.loops();
+        let mut sites = vec![];
+        for &b in cfg.rpo.iter().filter(|b| !body.f.blocks[**b].cold) {
+            let bd = &body.f.blocks[b];
+            let depth = loops.depth(b);
+            let calls = bd.insts.iter().enumerate().filter(|(_, i)| matches!(body.f.insts[**i].op, Inst::Call(c, _) if c == own));
+            sites.extend(calls.map(|(at, _)| Site { block: b, at, callee: body.id, depth }));
+            if matches!(bd.term, Term::Invoke { callee, .. } if callee == own) {
+                sites.push(Site { block: b, at: bd.insts.len(), callee: body.id, depth });
+            }
+        }
+        if sites.is_empty() || body.f.live_insts() + sites.len() * once.as_ref().unwrap_or(&body.f).live_insts() > UNFOLDED_MOST {
+            return Change::cfg(level > 0);
+        }
+        let claims_hold = !cfg.has_loops_with_several_entries();
+        let g = once.get_or_insert_with(|| body.f.clone());
+        for s in sites.iter().rev() {
+            splice(&mut body.f, g, s, claims_hold);
+        }
+        body.invalidate(Change::Cfg);
     }
     Change::Cfg
 }

@@ -1,0 +1,46 @@
+struct Pair {
+    left: u32
+    right: u32
+}
+
+fn height(pairs: [Pair], at: u32) -> u32 {
+    let p = pairs[at as usize]
+    if p.left == p.right { 1 } else { max(height(pairs, p.left), height(pairs, p.right)) +% 1 }
+}
+
+@noinline
+fn one_call(x: u64) -> u64 {
+    if x < 3 { x } else { one_call(x - 3) ^ x }
+}
+
+@noinline
+fn numbers(text: [u8]) -> u64 {
+    var (sum, x) = (0u64, 0u64)
+    for c in text {
+        if c >= b'0' && c <= b'9' {
+            x = x *% 10 +% (c - b'0') as u64
+        } else {
+            sum = sum +% x
+            x = 0
+        }
+    }
+    sum +% x
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let pairs = [
+        Pair { left: 1, right: 2 },
+        Pair { left: 3, right: 4 },
+        Pair { left: 9, right: 9 },
+        Pair { left: 5, right: 6 },
+        Pair { left: 9, right: 9 },
+        Pair { left: 9, right: 9 },
+        Pair { left: 7, right: 8 },
+        Pair { left: 9, right: 9 },
+        Pair { left: 9, right: 9 },
+    ]
+    let text: Vec<u8> = (0..500u32).map(|i| b'0' + (i *% i % 11) as u8).collect()
+    Out.println("{height(pairs, 0)} {one_call(100)} {numbers(text)}")
+}

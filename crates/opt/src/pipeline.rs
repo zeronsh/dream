@@ -21,6 +21,7 @@ pub const ALL: &[Pass] = &[
     memory::MEMORY,
     dce::DCE,
     inline::INLINE,
+    inline::UNFOLD,
     laws::LAWS,
     calls::CALLS,
     calls::HOIST_CALLS,
@@ -114,6 +115,9 @@ pub fn prepare(cx: &ModCx, id: FuncId, f: Function) -> Function {
 
 pub fn complete(cx: &ModCx, id: FuncId, f: Function, was_prepared: bool) -> Function {
     let mut b = Body::after(cx, id, f, if was_prepared { TIDY } else { SCALAR });
+    if b.run(inline::UNFOLD) {
+        b.run_all(SCALAR);
+    }
     if b.run(nests::JOIN_NESTS) | b.run(settle::SETTLE_STATES) {
         b.run_all(TIDY);
     }
