@@ -189,3 +189,72 @@ b2:
 b3:
   ret v6
 }
+
+func @last_lowest(v0: ptr, v1: i64) -> i64 {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  v4 = iconst.i32 2147483647
+  jump b1(v2, v4, v2)
+b1(v5: i64, v6: i32, v7: i64):
+  v8 = cmp.ult v5, v1
+  br v8, b2, b5(v7)
+b2:
+  v9 = addr v0 + v5 * 4 + 0
+  v10 = load.i32 v9 + 0 align 4
+  v11 = cmp.sle v10, v6
+  br v11, b3, b4(v6, v7)
+b3:
+  jump b4(v10, v5)
+b4(v12: i32, v13: i64):
+  v14 = add v5, v3
+  jump b1(v14, v12, v13)
+b5(v15: i64):
+  ret v15
+}
+
+func @first_highest_word(v0: ptr, v1: i64) -> i64 {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  v4 = iconst.i16 0
+  jump b1(v2, v4, v2)
+b1(v5: i64, v6: i16, v7: i64):
+  v8 = cmp.ult v5, v1
+  br v8, b2, b5(v7)
+b2:
+  v9 = addr v0 + v5 * 2 + 0
+  v10 = load.i16 v9 + 0 align 2
+  v11 = cmp.ugt v10, v6
+  br v11, b3, b4(v6, v7)
+b3:
+  jump b4(v10, v5)
+b4(v12: i16, v13: i64):
+  v14 = add v5, v3
+  jump b1(v14, v12, v13)
+b5(v15: i64):
+  ret v15
+}
+
+func @last_highest_byte(v0: ptr, v1: i64) -> i64 {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  v4 = iconst.i8 -128
+  jump b1(v2, v4, v2)
+b1(v5: i64, v6: i8, v7: i64):
+  v8 = cmp.ult v5, v1
+  br v8, b2, b5(v7)
+b2:
+  v9 = addr v0 + v5 * 1 + 0
+  v10 = load.i8 v9 + 0 align 1
+  v11 = cmp.sge v10, v6
+  br v11, b3, b4(v6, v7)
+b3:
+  jump b4(v10, v5)
+b4(v12: i8, v13: i64):
+  v14 = add v5, v3
+  jump b1(v14, v12, v13)
+b5(v15: i64):
+  ret v15
+}

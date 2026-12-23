@@ -260,13 +260,22 @@ impl<M: Machine> Expander<'_, M> {
                 return Inst::Cast(CastOp::SiToFp, to, w);
             }
             CastOp::UiToFp if s == Type::I32 && t == Type::F32 => {
-                let (low, sixteen) = (self.splat(from, 0xffff), self.splat(from, 16));
-                let lo = self.b.bin(BinOp::And, x, low);
+                let sixteen = self.splat(from, 16);
+                let halves = Type::I16.vec(2 * n);
+                let places: Box<[u8]> = (0..2 * n).map(|k| if k % 2 == 0 { k } else { 2 * n + k } as u8).collect();
+                let places = self.b.f.consts.push(places);
+                let take = |e: &mut Self, v: Value, top: i64| {
+                    let top = e.splat(from, top);
+                    let (v, top) = (e.b.cast(CastOp::Bitcast, halves, v), e.b.cast(CastOp::Bitcast, halves, top));
+                    let r = e.b.ins(Inst::Shuffle(v, top, places));
+                    e.b.cast(CastOp::Bitcast, to, r)
+                };
+                let lo = take(self, x, 0x4b00_0000);
                 let hi = self.b.bin(BinOp::LShr, x, sixteen);
-                let (lo, hi) = (self.b.cast(CastOp::SiToFp, to, lo), self.b.cast(CastOp::SiToFp, to, hi));
-                let k = self.b.f32(65536.0);
-                let k = self.b.ins(Inst::Splat(to, k));
-                let hi = self.b.bin(BinOp::FMul, hi, k);
+                let hi = take(self, hi, 0x5300_0000);
+                let both = self.b.f32(f32::from_bits(0x5300_0080));
+                let both = self.b.ins(Inst::Splat(to, both));
+                let hi = self.b.bin(BinOp::FSub, hi, both);
                 return Inst::Bin(BinOp::FAdd, hi, lo);
             }
             CastOp::SiToFp | CastOp::UiToFp if s == Type::I64 && t == Type::F64 => {

@@ -10,6 +10,7 @@ pub mod kernels;
 pub mod lawful;
 pub mod nests;
 pub mod sentinels;
+pub mod longest;
 pub mod machine;
 pub mod memory;
 pub mod mutate;

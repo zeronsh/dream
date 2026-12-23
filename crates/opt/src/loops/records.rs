@@ -168,7 +168,12 @@ impl Look<'_> {
             match &mut found {
                 None => found = Some(Records { happens, updates: vec![u] }),
                 Some(r) if r.happens == happens => r.updates.push(u),
-                Some(r) if self.agrees(r.happens, happens) => r.updates.push(u),
+                Some(r) if self.agrees(r.happens, happens) => {
+                    if matches!(happens, Happens::When(..)) {
+                        r.happens = happens;
+                    }
+                    r.updates.push(u);
+                }
                 _ => return None,
             }
         }
@@ -215,7 +220,15 @@ impl Look<'_> {
             Happens::When(_, false) => None,
             Happens::Exceeds(cc, x, y) => Some((cc, x, y)),
         };
-        matches!((compares(a), compares(b)), (Some((c, x, y)), Some((d, u, v))) if c == d && x == u && y == v || c == d.swap() && x == v && y == u)
+        let strict = |than: Than| match than {
+            Than::Number(Cc::Sle) => Than::Number(Cc::Slt),
+            Than::Number(Cc::Sge) => Than::Number(Cc::Sgt),
+            Than::Number(Cc::Ule) => Than::Number(Cc::Ult),
+            Than::Number(Cc::Uge) => Than::Number(Cc::Ugt),
+            _ => than,
+        };
+        let same = |c: Than, d: Than| c == d || (matches!(a, Happens::Exceeds(..)) || matches!(b, Happens::Exceeds(..))) && strict(c) == strict(d);
+        matches!((compares(a), compares(b)), (Some((c, x, y)), Some((d, u, v))) if same(c, d) && x == u && y == v || same(c, d.swap()) && x == v && y == u)
     }
 }
 
@@ -239,12 +252,22 @@ pub fn chunk(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu) -> bool {
         work.retain(|p| costs.cycles(cpu, p.shape.header).is_none());
     }
     let mut changed = false;
-    for p in work {
-        let mut trial = f.clone();
-        let check = build(&mut trial, &n, &p);
-        if Costs::new(&trial, Known::default().nest(&trial), m).cycles(cpu, check).is_some() {
-            *f = trial;
-            changed = true;
+    for mut p in work {
+        loop {
+            let mut trial = f.clone();
+            let (check, replay) = build(&mut trial, &n, &p);
+            let mut costs = Costs::new(&trial, Known::default().nest(&trial), m);
+            let mut wide = |b: Block| costs.cycles(cpu, b).is_some();
+            let checked = wide(check);
+            if checked && p.fold.is_some() && !wide(replay) {
+                p.fold = None;
+                continue;
+            }
+            if checked {
+                *f = trial;
+                changed = true;
+            }
+            break;
         }
     }
     if changed {
@@ -254,6 +277,14 @@ pub fn chunk(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu) -> bool {
     changed
 }
 
+#[derive(Clone)]
+struct Fold {
+    cc: Cc,
+    key: Value,
+    keys: Vec<InstId>,
+    places: Vec<InstId>,
+}
+
 struct Plan {
     l: LoopId,
     shape: LoopShape,
@@ -261,6 +292,7 @@ struct Plan {
     records: Records,
     steady: Vec<(usize, i64)>,
     slice: Vec<InstId>,
+    fold: Option<Fold>,
     quiet: bool,
     resumed: Option<(usize, Cc, Value)>,
 }
@@ -308,26 +340,30 @@ fn plan(s: &mut Scev, alias: &mut Alias, l: LoopId, records: Records) -> Option<
         Happens::When(c, _) => vec![c],
         Happens::Exceeds(_, x, y) => vec![x, y],
     };
-    let mut wanted: FxHashSet<InstId> = FxHashSet::default();
-    let mut work = seeds;
-    while let Some(v) = work.pop() {
-        if !n.defined_in(l, v) {
-            continue;
-        }
-        match f.values[v].def {
-            Def::Param(b, k) => {
-                let k = k as usize;
-                if b != shape.header || !steady.iter().any(|x| x.0 == k) && !records.updates.iter().any(|u| u.param == k) {
-                    return None;
+    let needed = |seeds: Vec<Value>, held: bool| {
+        let mut wanted: FxHashSet<InstId> = FxHashSet::default();
+        let mut work = seeds;
+        while let Some(v) = work.pop() {
+            if !n.defined_in(l, v) {
+                continue;
+            }
+            match f.values[v].def {
+                Def::Param(b, k) => {
+                    let k = k as usize;
+                    if b != shape.header || !steady.iter().any(|x| x.0 == k) && !(held && records.updates.iter().any(|u| u.param == k)) {
+                        return None;
+                    }
+                }
+                Def::Inst(i, _) => {
+                    if wanted.insert(i) {
+                        f.operands(&f.insts[i].op, |x| work.push(x));
+                    }
                 }
             }
-            Def::Inst(i, _) => {
-                if wanted.insert(i) {
-                    f.operands(&f.insts[i].op, |x| work.push(x));
-                }
-            }
         }
-    }
+        Some(wanted)
+    };
+    let wanted = needed(seeds, true)?;
     let record = |v: Value| records.updates.iter().any(|u| params[u.param] == v);
     let moving = |v: Value| steady.iter().any(|x| params[x.0] == v);
     let mut slice = vec![];
@@ -353,7 +389,134 @@ fn plan(s: &mut Scev, alias: &mut Alias, l: LoopId, records: Records) -> Option<
     }
     let quiet = stores.is_empty() && (0..params.len()).all(|k| steady.iter().any(|x| x.0 == k) || records.updates.iter().any(|u| u.param == k) || next[k] == params[k]);
     let resumed = s.resumption(l);
-    Some(Plan { l, shape, trip, records, steady, slice, quiet, resumed })
+    let fold = quiet.then(|| compared_key(f, &records, |v| look.reads(v, &record, 0))).flatten().and_then(|(cc, key)| {
+        let wanted = needed(records.updates.iter().map(|u| u.new).collect(), false)?;
+        let compared = needed(vec![key], false)?;
+        let keys: Vec<InstId> = slice.iter().filter(|i| compared.contains(i)).copied().collect();
+        let order = n.cfg.rpo.iter().filter(|b| n.loops.contains(l, **b)).flat_map(|b| &f.blocks[*b].insts);
+        let places: Vec<InstId> = order.filter(|i| wanted.contains(i)).copied().collect();
+        let plain = |i: &InstId| matches!(f.insts[*i].op, Inst::Load(_, _, _, m) if !m.has(Mem::VOLATILE)) || f.insts[*i].op.is_pure();
+        places.iter().all(plain).then_some(Fold { cc, key, keys, places })
+    });
+    Some(Plan { l, shape, trip, records, steady, slice, fold, quiet, resumed })
+}
+
+fn compared_key(f: &Function, records: &Records, held: impl Fn(Value) -> bool) -> Option<(Cc, Value)> {
+    let (cc, x, y) = match records.happens {
+        Happens::When(c, truth) => match f.def_inst(c)? {
+            Inst::Cmp(cc, x, y) => (if truth { cc } else { cc.negate() }, x, y),
+            _ => return None,
+        },
+        Happens::Exceeds(Than::Number(cc), x, y) => (cc, x, y),
+        Happens::Exceeds(..) => return None,
+    };
+    let ty = f.ty(x);
+    let fits = ty.is_int() && !ty.is_vector() && matches!(ty.scalar_bits(), 8 | 16 | 32);
+    fits.then(|| if held(y) { (cc, x) } else { (cc.swap(), y) })
+}
+
+fn lift_constants(f: &mut Function, body: Block, before: Block) {
+    let all = std::mem::take(&mut f.blocks[body].insts);
+    let (fixed, rest): (Vec<InstId>, Vec<InstId>) = all.into_iter().partition(|i| matches!(f.insts[*i].op, Inst::Iconst(..)));
+    f.blocks[body].insts = rest;
+    f.blocks[before].insts.splice(0..0, fixed);
+}
+
+fn copied(f: &mut Function, c: &mut Cloner, i: InstId, to: Block) {
+    let i = c.inst(f, i);
+    if let Inst::Load(_, _, _, m) = &mut f.insts[i].op {
+        *m = Mem { flags: 0, alias: AliasId::NONE, ..*m };
+    }
+    f.blocks[to].insts.push(i);
+}
+
+fn folded(f: &mut Function, p: &Plan, fold: &Fold, params: &[Value], at: &[Value], join: Block, span: Span) -> (Block, Block) {
+    let (body, moving) = like(f, &p.steady.iter().map(|x| params[x.0]).collect::<Vec<_>>());
+    let small = f.ty(fold.key);
+    let wide = if small.scalar_bits() == 32 { Type::I64 } else { Type::I32 };
+    let half = wide.scalar_bits() as i64 / 2;
+    let signed = matches!(fold.cc, Cc::Slt | Cc::Sle | Cc::Sgt | Cc::Sge);
+    let least = matches!(fold.cc, Cc::Slt | Cc::Sle | Cc::Ult | Cc::Ule);
+    let first = matches!(fold.cc, Cc::Slt | Cc::Ult | Cc::Sgt | Cc::Ugt);
+    let best = f.add_param(body, wide);
+    let k = f.add_param(body, Type::I64);
+    let mut c = Cloner::default();
+    p.steady.iter().zip(&moving).for_each(|(x, v)| c.vals.set(params[x.0], *v));
+    for i in &fold.keys {
+        copied(f, &mut c, *i, body);
+    }
+    let mut e = Emit::new(f, span);
+    let key = e.cast(if signed { CastOp::Sext } else { CastOp::Zext }, wide, c.vals.get(fold.key));
+    let high = e.bini(BinOp::Shl, key, half);
+    let low = if first == least { k } else { e.bini(BinOp::Xor, k, CHUNK - 1) };
+    let low = if wide == Type::I64 { low } else { e.cast(CastOp::Trunc, wide, low) };
+    let both = e.bin(BinOp::Or, high, low);
+    let op = match (signed, least) {
+        (true, true) => BinOp::SMin,
+        (true, false) => BinOp::SMax,
+        (false, true) => BinOp::UMin,
+        (false, false) => BinOp::UMax,
+    };
+    let better = e.bin(op, best, both);
+    let mut again: Vec<Value> = p.steady.iter().zip(&moving).map(|(x, v)| e.bini(BinOp::Add, *v, x.1)).collect();
+    let next = e.bini(BinOp::Add, k, 1);
+    again.extend([better, next]);
+    let limit = e.iconst(Type::I64, CHUNK);
+    let more = e.cmp(Cc::Ult, next, limit);
+    let done = e.f.add_block();
+    let (then, els) = (e.target(body, &again), e.target(done, &[]));
+    e.append_to(body);
+    f.blocks[body].term = Term::Br { cond: more, then, els, hint: Hint::Likely };
+
+    let mut e = Emit::new(f, span);
+    let top = 1i64 << (wide.scalar_bits() - 1);
+    let worst = match op {
+        BinOp::SMin => top.wrapping_sub(1),
+        BinOp::SMax => top,
+        BinOp::UMin => -1,
+        _ => 0,
+    };
+    let worst = if wide == Type::I32 { worst as i32 as i64 } else { worst };
+    let (worst, zero) = (e.iconst(wide, worst), e.iconst(Type::I64, 0));
+    let mut start: Vec<Value> = p.steady.iter().map(|x| at[x.0]).collect();
+    start.extend([worst, zero]);
+    let into = e.target(body, &start);
+    let enter = e.f.add_block();
+    e.append_to(enter);
+    f.blocks[enter].term = Term::Jump(into);
+    lift_constants(f, body, enter);
+
+    let mut e = Emit::new(f, span);
+    let place = if wide == Type::I64 { better } else { e.cast(CastOp::Zext, Type::I64, better) };
+    let place = e.bini(BinOp::And, place, CHUNK - 1);
+    let place = if first == least { place } else { e.bini(BinOp::Xor, place, CHUNK - 1) };
+    let mut c = Cloner::default();
+    for x in &p.steady {
+        let by = e.bini(BinOp::Mul, place, x.1);
+        let ty = e.f.ty(at[x.0]);
+        let by = if ty == Type::I64 { by } else { e.cast(CastOp::Trunc, ty, by) };
+        let there = e.bin(BinOp::Add, at[x.0], by);
+        c.vals.set(params[x.0], there);
+    }
+    e.append_to(done);
+    for i in &fold.places {
+        copied(f, &mut c, *i, done);
+    }
+    let mut e = Emit::new(f, span);
+    let moved: Vec<Value> = (0..at.len())
+        .map(|k| match (p.steady.iter().find(|x| x.0 == k), p.records.updates.iter().find(|u| u.param == k)) {
+            (Some(x), _) => e.bini(BinOp::Add, at[k], x.1.wrapping_mul(CHUNK)),
+            (_, Some(u)) => c.vals.get(u.new),
+            _ => at[k],
+        })
+        .collect();
+    let t = e.target(join, &moved);
+    e.append_to(done);
+    f.blocks[done].term = Term::Jump(t);
+    for b in [enter, body, done] {
+        f.blocks[b].term_span = span;
+    }
+    (enter, body)
 }
 
 fn like(f: &mut Function, model: &[Value]) -> (Block, Vec<Value>) {
@@ -392,7 +555,7 @@ fn counted(f: &mut Function, n: &Nest, p: &Plan, frozen: bool, join: Block, span
     header
 }
 
-fn build(f: &mut Function, n: &Nest, p: &Plan) -> Block {
+fn build(f: &mut Function, n: &Nest, p: &Plan) -> (Block, Block) {
     let sh = &p.shape;
     let depth = n.loops.loops[p.l].depth;
     f.alias.iter_mut().filter(|a| a.depth >= depth).for_each(|a| a.depth += 1);
@@ -408,11 +571,7 @@ fn build(f: &mut Function, n: &Nest, p: &Plan) -> Block {
     p.steady.iter().zip(&moving).for_each(|(x, v)| c.vals.set(params[x.0], *v));
     p.records.updates.iter().for_each(|u| c.vals.set(params[u.param], at[u.param]));
     for i in &p.slice {
-        let i = c.inst(f, *i);
-        if let Inst::Load(_, _, _, m) = &mut f.insts[i].op {
-            *m = Mem { flags: 0, alias: AliasId::NONE, ..*m };
-        }
-        f.blocks[check].insts.push(i);
+        copied(f, &mut c, *i, check);
     }
     let key = match p.records.happens {
         Happens::When(c, _) => f.def_inst(c).and_then(compared).unwrap().0,
@@ -455,9 +614,19 @@ fn build(f: &mut Function, n: &Nest, p: &Plan) -> Block {
     let into = e.target(check, &start);
     e.append_to(outer);
     f.blocks[outer].term = Term::Jump(into);
+    lift_constants(f, check, outer);
 
     let begin: Vec<Value> = at.iter().copied().chain([zero]).collect();
-    let replay = counted(f, n, p, false, join, span);
+    let (replay, args, fold) = match &p.fold {
+        Some(x) => {
+            let (enter, body) = folded(f, p, x, &params, &at, join, span);
+            (enter, vec![], body)
+        }
+        None => {
+            let header = counted(f, n, p, false, join, span);
+            (header, begin.clone(), header)
+        }
+    };
     let calm = if p.quiet {
         let calm = f.add_block();
         let mut e = Emit::new(f, span);
@@ -472,7 +641,7 @@ fn build(f: &mut Function, n: &Nest, p: &Plan) -> Block {
     };
     let mut e = Emit::new(f, span);
     let hit = e.cmp(Cc::Ne, found, none);
-    let then = e.target(replay, &begin);
+    let then = e.target(replay, &args);
     e.append_to(decide);
     f.blocks[decide].term = Term::Br { cond: hit, then, els: calm, hint: Hint::None };
 
@@ -500,7 +669,7 @@ fn build(f: &mut Function, n: &Nest, p: &Plan) -> Block {
     for b in [outer, join, rest, check, decide] {
         f.blocks[b].term_span = span;
     }
-    check
+    (check, fold)
 }
 
 pub fn branches(f: &mut Function, known: &mut Known, skip: &FxHashSet<Block>) -> bool {
