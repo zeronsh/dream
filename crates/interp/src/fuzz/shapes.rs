@@ -827,7 +827,7 @@ impl Gen<'_> {
     fn vector_shape(&mut self) {
         let ty = self.any_vector();
         let (s, lanes) = (ty.scalar(), ty.lanes());
-        let v = match self.r.below(14) {
+        let v = match self.r.below(16) {
             0 => {
                 let op = if s.is_float() { self.r.pick(&[BinOp::FAdd, BinOp::FSub, BinOp::FMul, BinOp::FDiv, BinOp::FMin, BinOp::FMax]) } else { self.r.pick(&BinOp::ALL[..25]) };
                 if op.is_div() {
@@ -949,9 +949,66 @@ impl Gen<'_> {
                 let x = self.canon(x);
                 self.raw(Inst::Un(UnOp::MoveMask, x))
             }
+            13 => return self.high_words(),
+            14 => return self.thirds(),
             _ => return self.lane_flags(),
         };
         self.keep(v);
+    }
+    fn high_words(&mut self) {
+        let lanes = self.r.pick(if self.c.wide_vectors { &[4, 8, 16] } else { &[4, 4, 8] });
+        let ty = self.r.pick(&[Type::I32, Type::I32, Type::I16]).vec(lanes);
+        let bits = ty.scalar_bits();
+        let factor = self.r.int(bits);
+        let (x, y) = (self.operand(ty), self.lanes_const(ty, |_| factor));
+        let (x, y) = if self.r.chance(80) { (x, y) } else { (y, x) };
+        let op = self.r.pick(&[BinOp::UMulHi, BinOp::SMulHi]);
+        let high = self.bin(op, x, y);
+        if self.r.chance(15) {
+            self.keep(high);
+        }
+        let by = 1 + self.r.below(bits as usize - 1) as u64;
+        let by = self.lanes_const(ty, |_| by);
+        let op = self.r.pick(&[BinOp::LShr, BinOp::AShr, BinOp::Shl, BinOp::Rotl]);
+        let v = self.bin(op, high, by);
+        self.keep(v);
+    }
+    fn thirds(&mut self) {
+        let sizes: &[Type] = if self.c.floats { &[Type::I8, Type::I16, Type::I32, Type::I64, Type::F32] } else { &[Type::I8, Type::I16, Type::I32, Type::I64] };
+        let s = self.r.pick(sizes);
+        let ty = s.vec(16 / s.bytes());
+        let Some(r) = self.region(false, 48) else { return };
+        let (p, off, align, valid) = self.place(r, 48, 16);
+        let m = self.mem_attr(r, align, valid, true);
+        let from: [Value; 3] = std::array::from_fn(|k| self.raw(Inst::Load(ty, p, off + 16 * k as i32, m)));
+        if self.r.chance(10) {
+            let v = self.r.pick(&from);
+            self.keep(v);
+        }
+        let n = ty.lanes() as usize;
+        let mut order = [0, 1, 2];
+        for k in 0..3 {
+            order.swap(k, self.r.below(3));
+        }
+        if self.r.chance(10) {
+            order[0] = order[1];
+        }
+        let mut parts: Vec<Value> = vec![];
+        for which in order {
+            let at = |j: usize| 3 * j + which;
+            let first: Box<[u8]> = (0..n).map(|j| if at(j) < 2 * n { at(j) as u8 } else { 0 }).collect();
+            let last: Box<[u8]> = (0..n).map(|j| if at(j) < 2 * n { j as u8 } else { (at(j) - n) as u8 }).collect();
+            let (first, last) = (self.f.consts.push(first), self.f.consts.push(last));
+            let part = self.raw(Inst::Shuffle(from[0], from[1], first));
+            let part = self.raw(Inst::Shuffle(part, from[2], last));
+            if self.r.chance(15) {
+                let other = parts.last().copied().unwrap_or(part);
+                let v = self.bin(if s.is_float() { BinOp::FMin } else { BinOp::Add }, part, other);
+                self.keep(v);
+            }
+            parts.push(part);
+        }
+        parts.into_iter().for_each(|v| self.keep(v));
     }
     fn lane_flags(&mut self) {
         let lanes = self.r.pick(if self.c.wide_vectors { &[2, 4, 8, 16, 32, 64] } else { &[2, 4, 8, 16, 32] });
