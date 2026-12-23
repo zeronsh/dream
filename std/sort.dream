@@ -7,7 +7,8 @@ use std.option.Option
 use std.rt.{map_memory, unmap_memory}
 use std.traits.{Copy, Ord, Ordering}
 
-const RADIX_SMALLEST: usize = 800
+const RADIX_SMALLEST: usize = 100
+const RADIX_SMALLEST_STABLE: usize = 60
 const PIECE: usize = 8192
 const FEW_RUNS: usize = 2
 const MOST_COUNTS: usize = 4096
@@ -651,7 +652,13 @@ fn sort_piece<T, F>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, order: F)
     let differs = differing_bits(p, n, order)
     let width = width_of(differs)
     if width == 0 { return }
-    let bits = if width <= 22 { max((width + 1) / 2, 4) } else if n > 1200 { 9u32 } else { 8 }
+    let bits = if width <= 16 || width <= 22 && n >= 300 {
+        max((width + 1) / 2, 4)
+    } else if n > 1200 {
+        9u32
+    } else {
+        8
+    }
     let high = if width > bits { width - bits } else { 0 }
     let below = width_of(differs & (1 << high) - 1)
     let low = if below > bits { below - bits } else { 0 }
@@ -810,7 +817,7 @@ fn sort_group<T, F>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, order: F)
 {
     if n > PIECE {
         sort_digits_stable(p, n, space, order)
-    } else if n >= RADIX_SMALLEST {
+    } else if n >= RADIX_SMALLEST_STABLE {
         sort_piece(p, n, space, order)
     } else if n > few<T>() {
         stable_quicksort(
@@ -1084,7 +1091,8 @@ fn sort_numbers<T, F>(p: ptr<Held<T>>, n: usize, order: F)
     if n < RADIX_SMALLEST || n >= u32.MAX as usize {
         sort_unstable_with(p, n, false, |a, b| order_number(a, order) < order_number(b, order))
     } else if is_far_from_order(p, n, order) {
-        let space = borrow_space(p, n, MOST_COUNTS * size_of<u32>() / size_of<T>() + PIECE, false)
+        let space =
+            borrow_space(p, n, MOST_COUNTS * size_of<u32>() / size_of<T>() + min(n, PIECE), false)
         var finished = false
         defer { space.end(p, finished) }
         sort_digits(p, n, space.at.add(space.kept), order)
@@ -1096,11 +1104,10 @@ fn sort_by_numbers<T, F>(p: ptr<Held<T>>, n: usize, order: F)
     requires n <= isize.MAX as usize
     requires lent(p, n)
 {
-    if n < RADIX_SMALLEST || n >= u32.MAX as usize {
+    if n < RADIX_SMALLEST_STABLE || n >= u32.MAX as usize {
         sort_with<T, Stable>(p, n, false, |a, b| order_number(a, order) < order_number(b, order))
     } else if is_far_from_order(p, n, order) {
-        let piece = MOST_COUNTS * size_of<u32>() / size_of<T>() + PIECE
-        let space = borrow_space(p, n, max(n, piece), false)
+        let space = borrow_space(p, n, n + MOST_COUNTS * size_of<u32>() / size_of<T>(), false)
         var finished = false
         defer { space.end(p, finished) }
         sort_group(p, n, space.at.add(space.kept), order)
@@ -1112,8 +1119,9 @@ fn is_far_from_order<T, F>(p: ptr<Held<T>>, n: usize, order: F) -> bool
     requires n <= isize.MAX as usize
     requires lent(p, n)
 {
+    let few = if n < 2000 { 1usize } else { FEW_RUNS }
     let runs = runs_up_to(p, n, FEW_RUNS, |a, b| order_number(a, order) < order_number(b, order))
-    if runs > FEW_RUNS { return true }
+    if runs > few { return true }
     if runs > 1 {
         sort_with<T, Stable>(p, n, false, |a, b| order_number(a, order) < order_number(b, order))
     }
