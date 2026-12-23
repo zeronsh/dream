@@ -294,7 +294,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn address_of_c(&mut self, key: InstKey) -> Place {
         let (f, _) = self.cx.inst(key);
         let p = self.b.ins(Inst::FuncAddr(f));
-        Place::Val(Vals::of(&[self.b.cast(CastOp::PtrToInt, Type::I64, p)]))
+        Place::Val(Vals::of(&[self.b.cast(CastOp::PtrToInt, self.b.word(), p)]))
     }
 
     pub fn called_from_c(&mut self, key: InstKey) {
@@ -373,7 +373,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let pointer = self.cx.layout(Ty::ptr(Ty::U8));
                 let mut env = self.read(user, pointer)[0];
                 if matches!(key.part, Part::Served { user, .. } if user & IN_BLOCK != 0) {
-                    env = self.load(Addr::ptr(env).add(CLOSURE_IN_BLOCK), Type::PTR);
+                    env = self.load(Addr::ptr(env).add(CLOSURE_IN_BLOCK), self.b.pointer());
                 }
                 self.call_value(Place::Mem(Addr::ptr(env)), l, ops, ret, dst_of_result, 0)
             }
@@ -677,6 +677,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.b.call(callee, v, &sig.rets)
     }
     fn call_c_on_stack(&mut self, pointer: Option<Value>, name: Symbol, sig: &'static Sig, v: &[Value], manner: Manner, lent: Lent) -> Vals {
+        if manner == Manner::Waits && self.cx.opts.target.is_wasm() {
+            return self.wait_for_page(name, sig, v);
+        }
         let way = if manner == Manner::Waits { self.cx.lang.beside } else { self.cx.lang.through };
         if way.is_none() || self.cx.opts.target.form == Form::Static || name.as_str().ends_with('@') {
             return self.call_c_here(pointer, name, sig, v);
@@ -731,6 +734,39 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let r = self.call_c_here(pointer, name, sig, v);
         self.b.goto(after, &r);
         self.b.seal(after)
+    }
+    fn wait_for_page(&mut self, name: Symbol, sig: &'static Sig, v: &[Value]) -> Vals {
+        let (host_ticket, wait) = (self.cx.lang.host_ticket, self.cx.lang.wait_for_ticket);
+        if host_ticket.is_none() || wait.is_none() {
+            self.unsupported("a function of the page that waits");
+            return sig.rets.iter().map(|t| self.zero_of(*t)).collect();
+        }
+        let (number, answer) = (self.lay(Ty::U32), self.lay(Ty::I32));
+        let ticket = self.call_def(host_ticket, &[], vec![], number, None, 0);
+        let ticket = self.read(ticket, number)[0];
+        let mut begins = Sig { rets: vec![], ..sig.clone() };
+        begins.params.insert(0, Param::new(Type::I32));
+        let given: Vec<Value> = std::iter::once(ticket).chain(v.iter().copied()).collect();
+        self.call_c_here(None, name, kept(begins), &given);
+        let has_thrown = self.cx.lang.has_thrown;
+        let tells = self.body().exprs.iter().any(|x| matches!(x.kind, ExprKind::Call { callee: dream_thir::Callee::Fn { def, .. }, .. } if def == has_thrown));
+        let stays = self.b.iconst(Type::B1, !tells as i64);
+        let waits = [(ticket, number), (stays, self.lay(Ty::BOOL))].map(|(v, lay)| Operand { place: Place::Val(Vals::of(&[v])), lay, mode: Mode::Read });
+        self.call_def(wait, &[], waits.into(), answer, None, 0);
+        let wide = sig.rets.first() == Some(&Type::I64);
+        let (function, ty) = if wide { ("answer_wide@dream", Type::I64) } else { ("answer@dream", Type::F64) };
+        let takes = Sig { conv: sig.conv, params: vec![Param::new(Type::I32)], rets: vec![ty], ..Sig::default() };
+        let given = self.call_c_here(None, Symbol::intern(function), kept(takes), &[ticket])[0];
+        let taken = match sig.rets.first() {
+            None => return Vals::of(&[]),
+            Some(&t) if t == ty => given,
+            Some(&Type::F32) => self.b.cast(CastOp::FpTrunc, Type::F32, given),
+            Some(&t) => {
+                let whole = self.b.cast(CastOp::FpToSi, Type::I64, given);
+                self.b.cast(CastOp::Trunc, t, whole)
+            }
+        };
+        Vals::of(&[taken])
     }
     pub fn call_away(&mut self, name: Symbol, sig: &'static Sig) {
         let env = self.b.param(0);

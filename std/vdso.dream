@@ -1,4 +1,4 @@
-use std.intrinsics.{addr_of_mut, call_system, int_to_ptr, on_arm, on_macos, thread_ptr}
+use std.intrinsics.{addr_of_mut, call_system, int_to_ptr, on_arm, on_macos, on_wasm, thread_ptr}
 use std.rt.{c_bytes, entry_is_known, env_block}
 use std.sys
 
@@ -128,7 +128,7 @@ pub fn core_here() -> usize {
 }
 
 test "the clocks of the kernel's library and of the kernel agree" {
-    if on_macos() { return }
+    if on_macos() || on_wasm() { return }
     for clock in [0usize, 1, 5, 6] {
         var (before, quick, after) = ([0i64; 2], [0i64; 2], [0i64; 2])
         ask_kernel(clock, addr_of_mut(mut before).address())

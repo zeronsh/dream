@@ -304,6 +304,38 @@ fn errno_place() -> ptr<i32> {
     if on_macos() { __error() } else { __errno_location() }
 }
 
+const MOST_THROWN: usize = 240
+
+pub struct Thrown {
+    text: [u8; MOST_THROWN]
+    len: usize
+}
+
+impl Thrown {
+    pub fn message(self) -> str from self { str_from_bytes(self.text[..self.len.min(MOST_THROWN)]) }
+}
+
+impl Debug for Thrown {
+    fn debug(self, mut out: Fmt) { out.write("Thrown({self.message():?})") }
+}
+
+impl Display for Thrown {
+    fn fmt(self, mut out: Fmt) { out.write("{self.message()}") }
+}
+
+@internal
+@inline
+@lang("c.has_thrown")
+pub fn has_thrown() -> bool { thrown() != 0 }
+
+@internal
+@cold
+pub fn last_thrown() -> Thrown {
+    var error = Thrown { text: [0; MOST_THROWN], len: 0 }
+    error.len = problem(addr_of_mut(mut error.text).cast<u8>(), MOST_THROWN)
+    error
+}
+
 pub struct WinError {
     code: u32
 }
@@ -360,6 +392,8 @@ pub fn region() -> Arena { Arena {} }
 
 foreign "dream" needs () {
     fn failed(at: ptr<u8>, len: usize)
+    fn thrown() -> i32
+    fn problem(at: ptr<u8>, most: usize) -> usize
 }
 
 fn tell_page(text: str) { failed(slice_ptr(str_bytes(text)), text.len) }

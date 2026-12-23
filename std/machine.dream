@@ -1,9 +1,10 @@
-use std.intrinsics.{addr_of_mut, int_to_ptr, on_macos, on_windows}
+use std.intrinsics.{addr_of_mut, int_to_ptr, on_macos, on_wasm, on_web, on_windows}
 use std.os.OsFs
 use std.room.Space
 use std.rt.{cpu_count, text_of_system}
 use std.sys
-use std.time.{Duration, seconds}
+use std.time.{Duration, nanos, seconds}
+use std.wasm
 
 pub struct About {
     host: String
@@ -43,6 +44,15 @@ impl Machine for OsMachine {
     fn about(self) -> About
         needs Alloc
     {
+        if on_wasm() {
+            let (host, release) = if on_web() { ("page", "1") } else { ("wasi", "preview1") }
+            return About {
+                host: host.to_string(),
+                system: "WebAssembly".to_string(),
+                release: release.to_string(),
+                processor: "wasm32".to_string()
+            }
+        }
         var names: Space<u8, 1280> = Space.new()
         let at = names.start().address()
         sys.describe_system(at)
@@ -53,6 +63,10 @@ impl Machine for OsMachine {
     @inline
     fn core(self) -> usize { sys.core() }
     fn memory(self) -> Memory {
+        if on_wasm() {
+            let (total, taken) = wasm.memory()
+            return Memory { total, available: total - taken, swap: 0, free_swap: 0 }
+        }
         if on_macos() || on_windows() {
             let f = facts()
             return Memory { total: f[4], available: f[5], swap: f[8], free_swap: f[9] }
@@ -68,12 +82,14 @@ impl Machine for OsMachine {
         }
     }
     fn load(self) -> Option<(f64, f64, f64)> {
-        if on_windows() { return None }
+        if on_windows() || on_wasm() { return None }
         let f = facts()
         let share = |x: u64| x as f64 / 65536.0
         Some((share(f[1]), share(f[2]), share(f[3])))
     }
-    fn up(self) -> Duration { seconds(facts()[0] as i64) }
+    fn up(self) -> Duration {
+        if on_wasm() { nanos(wasm.nanos(false) as i64) } else { seconds(facts()[0] as i64) }
+    }
 }
 
 @internal

@@ -272,6 +272,10 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
             let attrs = FuncAttrs { inline: Inline::Never, export: true, ..FuncAttrs::default() };
             build(cx, Shape { params: &[(Mode::Read, Ty::ptr(Ty::U8), Role::Plain)], ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[] }, attrs)
         }
+        Part::TestsPlace => {
+            let attrs = FuncAttrs { inline: Inline::Never, export: true, ..FuncAttrs::default() };
+            build(cx, Shape { params: &[], ret: Ty::USIZE, errs: Ty::error_set(&[]), needs: &[] }, attrs)
+        }
         Part::TestTable => build(cx, Shape { params: &[(Mode::Read, Ty::USIZE, Role::Plain)], ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[] }, FuncAttrs { inline: Inline::Never, ..FuncAttrs::default() }),
         Part::Extern(_, params) => {
             let mut abi = FnAbi { attrs: FuncAttrs { inline: Inline::Never, ..FuncAttrs::default() }, ..of_system(cx, params as usize) };

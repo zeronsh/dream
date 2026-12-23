@@ -47,32 +47,42 @@ const dream = {
   },
 }
 
-const given = { dream }
-if (asked.some(i => i.module === "wasi_snapshot_preview1")) {
-  const { WASI } = await import("node:wasi")
-  const wasi = new WASI({
-    version: "preview1",
-    args: [file, ...args],
-    env: process.env,
-    preopens: { "/": "/", ".": "." },
-    returnOnExit: false,
-  })
-  given.wasi_snapshot_preview1 = wasi.wasiImport
-  given.bind = wasi
-}
-for (const { module: from, name, kind } of asked) {
-  given[from] ??= {}
-  if (kind !== "function" || given[from][name]) continue
-  given[from][name] = () => {
-    say(`panic: the program calls \`${name}\` of the module \`${from}\`, which only its page has`)
-    process.exit(ABORTED)
+const PREVIEW = "wasi_snapshot_preview1"
+const PROGRESS = 20
+const WASI = asked.some(i => i.module === PREVIEW) && (await import("node:wasi")).WASI
+let instance
+let tests
+
+function load() {
+  const given = { dream }
+  let wasi
+  if (WASI) {
+    const preopens = { "/": "/", ".": "." }
+    wasi = new WASI({ version: "preview1", args: [file, ...args], env: process.env, preopens, returnOnExit: false })
+    given[PREVIEW] = wasi.wasiImport
   }
+  for (const { module: from, name, kind } of asked) {
+    given[from] ??= {}
+    if (kind !== "function" || given[from][name]) continue
+    given[from][name] = () => {
+      say(`panic: the program calls \`${name}\` of the module \`${from}\`, which only its page has`)
+      process.exit(ABORTED)
+    }
+  }
+  instance = new WebAssembly.Instance(module, given)
+  memory = instance.exports.memory
+  wasi?.finalizeBindings(instance, { memory })
+  tests = instance.exports.tests?.()
 }
 
-const { bind, ...imports } = given
-const instance = new WebAssembly.Instance(module, imports)
-memory = instance.exports.memory
-bind?.finalizeBindings(instance, { memory })
+function test_the_rest() {
+  const progress = bytes(tests, PROGRESS).slice()
+  if (new Uint32Array(progress.buffer)[0] === 0) process.exit(ABORTED)
+  clearTimeout(timer)
+  load()
+  bytes(tests, PROGRESS).set(progress)
+  enter("start")
+}
 
 function enter(name) {
   try {
@@ -81,8 +91,10 @@ function enter(name) {
     if (e instanceof RangeError) say("panic: stack overflow")
     else if (!(e instanceof WebAssembly.RuntimeError)) say(String(e?.stack ?? e))
     else if (e.message !== "unreachable") say(`panic: ${e.message}`)
-    process.exit(ABORTED)
+    if (tests === undefined) process.exit(ABORTED)
+    setImmediate(test_the_rest)
   }
 }
 
+load()
 enter("start")

@@ -4,7 +4,7 @@ use std.intrinsics.{
 }
 use std.rt.{map_memory, report}
 
-const FARTHEST: usize = 1 << usize.BITS - 17
+const FARTHEST: usize = if usize.BITS == 64 { 1 << 47 } else { 1 << 31 }
 const PIECE: usize = 65536
 const PLACES: usize = 65536
 const TRIES: usize = 64

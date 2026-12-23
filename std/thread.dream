@@ -6,7 +6,7 @@ use std.intrinsics.{
 use std.alloc.empty_cache
 use std.option.Option
 use std.orders
-use std.rt.{cpu_count, map_memory, patience, unmap_memory, write_pending_output}
+use std.rt.{cpu_count, map_memory, patience, refuse, unmap_memory, write_pending_output}
 use std.sync.{end_turn, futex_wait, futex_wake, take_turn}
 use std.crew.{Slip, drop_in}
 use std.os.{IoError, check}
@@ -193,7 +193,7 @@ fn size_of_room(stack_bytes: usize, scratch_bytes: usize) -> usize {
 }
 
 fn refuse_thread() -> never {
-    if on_wasm() { panic("a program for WebAssembly has one thread: use tasks") }
+    if on_wasm() { refuse("a program for WebAssembly has one thread: use tasks") }
     panic("the system gives no more threads")
 }
 

@@ -603,6 +603,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.b.call(dream_ir::Callee::Indirect(f, sig), &[v[1]], &[]);
                 return Self::unit();
             }
+            I::CallSystem if self.cx.opts.target.is_wasm() => {
+                self.b.trap(TrapCode::Unreachable);
+                return self.dead_place(l);
+            }
             I::CallSystem => {
                 let word = Param::new(Type::I64);
                 let sig = Sig { params: vec![word; 2], rets: vec![Type::I64], conv: Conv::System, errs: None };

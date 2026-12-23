@@ -1,14 +1,15 @@
 use std.intrinsics.{
-    addr_of, addr_of_mut, host_call, int_to_ptr, memory_grow, memory_size, on_wasm, on_web, ptr_set, size_of, slice_from_raw,
-    slice_ptr, str_bytes, switch_stack, thread_ptr, trap
+    addr_of, addr_of_mut, host_call, int_to_ptr, memory_grow, memory_size, on_wasm, on_web, ptr_set,
+    size_of, slice_from_raw, slice_ptr, str_bytes, switch_stack, thread_ptr, trap
 }
-use std.rt.{c_bytes, out_of_memory, panic, text_of_system, write_pending_output}
+use std.rt.{c_bytes, is_testing, out_of_memory, panic, refuse, text_of_system, write_pending_output}
 use std.traits.{max, min}
 
 const PAGE: usize = 65536
 const MOST_PAGES: usize = 65535
 const STEP: usize = 4096
 const NONE_LEFT: isize = -12
+const NOT_OFFERED: isize = -38
 const INVALID: isize = -22
 const NO_SUCH_FILE: isize = -9
 
@@ -24,13 +25,25 @@ const SAID_WORD: usize = 227
 
 @internal
 pub const ROOM_FOR_TEXTS: usize = 4194304
+
 const LAST_STACK: usize = 16384
 const TELLER_WORD: usize = 224
 const TOLD_WORD: usize = 225
 @internal
 pub const LEFT_OVER: usize = 131072
 
+@internal
+pub fn lacks_call() -> isize {
+    if is_testing() { refuse("it asks the system for something WebAssembly has no way to do") }
+    NOT_OFFERED
+}
+
 fn has_failed(at: usize) -> bool { at == usize.MAX }
+
+@internal
+pub fn memory() -> (u64, u64) {
+    ((MOST_PAGES * PAGE) as u64, (memory_size() * PAGE) as u64)
+}
 
 struct Run {
     next: usize
@@ -208,6 +221,8 @@ const FLOOR_WORD: usize = 242
 const TICKETS_WORD: usize = 243
 const TICKETS_COUNT_WORD: usize = 244
 const UNUSED_WORD: usize = 245
+const ANSWERED_WORD: usize = 246
+const LAST_ANSWERED_WORD: usize = 247
 const FOREVER: u64 = 0xffff_ffff_ffff_ffff
 
 @internal
@@ -232,7 +247,11 @@ fn wait_for_page(time: u64) {
     if words.add(NESTED_WORD).load() != 0 {
         panic("a function that the page calls cannot wait: the page stands still below it")
     }
-    let at = if time == FOREVER { -1.0 } else { host_call<(), f64>("now@dream", ()) + time as f64 / MILLIS }
+    let at = if time == FOREVER {
+        -1.0
+    } else {
+        host_call<(), f64>("now@dream", ()) + time as f64 / MILLIS
+    }
     host_call<(f64,), ()>("wake_at@dream", (at,))
     let limit = words.add(LIMIT_WORD).load()
     let (current, tasks) = (words.add(CURRENT_WORD).load(), words.add(LOOP_WORD).load())
@@ -269,11 +288,14 @@ struct Ticket {
     turn: u32
     value: u32
     waiter: usize
+    next: u32
 }
 
 const FREE: u32 = 0
 const OPEN: u32 = 1
-const DONE: u32 = 2
+const LISTED: u32 = 2
+const DONE: u32 = 3
+const LEFT: u32 = 4
 const MOST_TICKETS: usize = 65536
 
 fn ticket_at(i: usize) -> ptr<Ticket> {
@@ -303,24 +325,50 @@ pub fn new_ticket(woken: usize) -> u32 {
     words.add(UNUSED_WORD).store(i + 1)
     let t = ticket_at(i)
     let turn = (t.peek().turn + 1) & 0x7fff
-    t.store(Ticket { state: OPEN, turn, value: 0, waiter: 0 })
+    t.store(Ticket { state: OPEN, turn, value: 0, waiter: 0, next: 0 })
     turn << 16 | i as u32
 }
 
 @internal
-pub fn answer(ticket: u32, value: u32) -> usize {
+pub fn answer(ticket: u32, value: u32) {
+    let words = thread_ptr()
     let i = (ticket & 0xffff) as usize
-    if i >= thread_ptr().add(TICKETS_COUNT_WORD).load() { return 0 }
+    if i >= words.add(TICKETS_COUNT_WORD).load() { return }
     let t = ticket_at(i)
     let now = t.peek()
-    if now.state != OPEN || now.turn != ticket >> 16 { return 0 }
-    t.store(Ticket { state: DONE, turn: now.turn, value, waiter: 0 })
-    now.waiter
+    if now.state != OPEN || now.turn != ticket >> 16 { return }
+    let state = if now.waiter == 0 { DONE } else { LISTED }
+    t.store(Ticket { state, turn: now.turn, value, waiter: now.waiter, next: 0 })
+    if state == DONE { return }
+    let last = words.add(LAST_ANSWERED_WORD).load()
+    if words.add(ANSWERED_WORD).load() == 0 {
+        words.add(ANSWERED_WORD).store(i + 1)
+    } else {
+        addr_of(ticket_at(last - 1).place().next).store(i as u32 + 1)
+    }
+    words.add(LAST_ANSWERED_WORD).store(i + 1)
+}
+
+@internal
+pub fn next_answered() -> usize {
+    let first = thread_ptr().add(ANSWERED_WORD)
+    while first.load() != 0 {
+        let t = ticket_at(first.load() - 1)
+        let now = t.peek()
+        first.store(now.next as usize)
+        if now.state == LISTED {
+            addr_of(t.place().state).store(DONE)
+            return now.waiter
+        }
+        free_ticket(t)
+    }
+    0
 }
 
 @internal
 pub fn is_answered(ticket: u32) -> bool {
-    ticket_at((ticket & 0xffff) as usize).peek().state == DONE
+    let state = ticket_at((ticket & 0xffff) as usize).peek().state
+    state == DONE || state == LISTED
 }
 
 @internal
@@ -330,13 +378,17 @@ pub fn waits_with(ticket: u32, waiter: usize) {
 
 @internal
 pub fn give_back(ticket: u32) -> u32 {
-    let i = (ticket & 0xffff) as usize
-    let t = ticket_at(i)
+    let t = ticket_at((ticket & 0xffff) as usize)
     let now = t.peek()
-    t.store(Ticket { state: FREE, turn: now.turn, value: 0, waiter: 0 })
-    let unused = thread_ptr().add(UNUSED_WORD)
-    unused.store(min(unused.load(), i))
+    if now.state == LISTED { addr_of(t.place().state).store(LEFT) } else { free_ticket(t) }
     now.value
+}
+
+fn free_ticket(t: ptr<Ticket>) {
+    let words = thread_ptr()
+    addr_of(t.place().state).store(FREE)
+    let i = (t.address() - words.add(TICKETS_WORD).load()) / size_of<Ticket>()
+    words.add(UNUSED_WORD).store(min(words.add(UNUSED_WORD).load(), i))
 }
 
 @internal
@@ -422,10 +474,11 @@ pub fn nanos(of_day: bool) -> u64 {
         return whole * 1_000_000 + ((now - whole as f64) * MILLIS) as u64
     }
     var now = 0u64
-    host_call<(u32, u64, ptr<u64>), u32>(
-        "clock_time_get@wasi_snapshot_preview1",
-        (if of_day { 0 } else { 1 }, 1, addr_of_mut(mut now))
-    )
+    host_call<(u32, u64, ptr<u64>), u32>("clock_time_get@wasi_snapshot_preview1", (
+        if of_day { 0 } else { 1 },
+        1,
+        addr_of_mut(mut now)
+    ))
     now
 }
 
@@ -547,10 +600,10 @@ pub fn args() -> [str] {
         return kept.load()
     }
     var (count, bytes) = (0usize, 0usize)
-    host_call<(ptr<usize>, ptr<usize>), u32>(
-        "args_sizes_get@wasi_snapshot_preview1",
-        (addr_of_mut(mut count), addr_of_mut(mut bytes))
-    )
+    host_call<(ptr<usize>, ptr<usize>), u32>("args_sizes_get@wasi_snapshot_preview1", (
+        addr_of_mut(mut count),
+        addr_of_mut(mut bytes)
+    ))
     let at = needed(count * (size_of<str>() + size_of<usize>()) + bytes)
     let list = int_to_ptr<str>(at)
     let places = int_to_ptr<usize>(at + count * size_of<str>())
@@ -594,17 +647,17 @@ pub fn environment() -> ptr<usize> {
     if word.load() == 0 {
         var (count, bytes) = (0usize, 0usize)
         if !on_web() {
-            host_call<(ptr<usize>, ptr<usize>), u32>(
-                "environ_sizes_get@wasi_snapshot_preview1",
-                (addr_of_mut(mut count), addr_of_mut(mut bytes))
-            )
+            host_call<(ptr<usize>, ptr<usize>), u32>("environ_sizes_get@wasi_snapshot_preview1", (
+                addr_of_mut(mut count),
+                addr_of_mut(mut bytes)
+            ))
         }
         let places = int_to_ptr<usize>(needed((count + 1) * size_of<usize>() + bytes))
         if count > 0 {
-            host_call<(ptr<usize>, ptr<usize>), u32>(
-                "environ_get@wasi_snapshot_preview1",
-                (places, places.add(count + 1))
-            )
+            host_call<(ptr<usize>, ptr<usize>), u32>("environ_get@wasi_snapshot_preview1", (
+                places,
+                places.add(count + 1)
+            ))
         }
         word.store(places.address())
     }

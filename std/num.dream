@@ -852,7 +852,7 @@ test "bits of integers" {
         2.mib() == 2097152 &&
         1.gib() == 1 << 30 &&
         u8.bit_width() == 8 &&
-        isize.bit_width() == 64
+        isize.bit_width() == usize.BITS
 }
 
 test "greatest common divisor and signs" {

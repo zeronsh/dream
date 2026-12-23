@@ -168,7 +168,7 @@ fn number_on_arm(number: usize) -> usize {
 @inline
 pub fn linux(number: usize, a: usize, b: usize, c: usize, d: usize, e: usize, f: usize) -> isize {
     if on_windows() { return NOT_SUPPORTED }
-    if on_wasm() { return NOT_OFFERED }
+    if on_wasm() { return wasm.lacks_call() }
     if on_arm() {
         syscall(number_on_arm(number), a, b, c, d, e, f)
     } else {
@@ -598,6 +598,7 @@ pub fn processors() -> usize {
 @inline
 pub fn core() -> usize {
     if on_windows() { return windows.core() }
+    if on_wasm() { return 0 }
     if !on_macos() { return core_here() }
     var number = 0u64
     let into = addr_of_mut(mut number)
@@ -2149,7 +2150,7 @@ pub fn open_folder_inside(folder: usize, name: usize) -> isize {
 
 @inline
 pub fn remove(path: usize) -> isize {
-    if on_wasm() { return NOT_OFFERED }
+    if on_wasm() { return wasm.lacks_call() }
     if on_windows() { return windows.remove(path) }
     if on_macos() {
         let result = short(c_call("unlink", path, 0, 0, 0, 0, 0))
@@ -2163,7 +2164,7 @@ pub fn remove(path: usize) -> isize {
 
 @inline
 pub fn rename(from: usize, to: usize) -> isize {
-    if on_wasm() { return NOT_OFFERED }
+    if on_wasm() { return wasm.lacks_call() }
     if on_windows() { return windows.rename(from, to) }
     if on_macos() {
         short(c_call("rename", from, to, 0, 0, 0, 0))
@@ -2176,7 +2177,7 @@ pub fn rename(from: usize, to: usize) -> isize {
 
 @inline
 pub fn create_folder(path: usize, mode: usize) -> isize {
-    if on_wasm() { return NOT_OFFERED }
+    if on_wasm() { return wasm.lacks_call() }
     if on_windows() { return windows.create_folder(path) }
     if on_macos() {
         short(c_call("mkdir", path, mode, 0, 0, 0, 0))
@@ -2189,7 +2190,7 @@ pub fn create_folder(path: usize, mode: usize) -> isize {
 
 @inline
 pub fn remove_folder(path: usize) -> isize {
-    if on_wasm() { return NOT_OFFERED }
+    if on_wasm() { return wasm.lacks_call() }
     if on_windows() { return windows.remove_folder(path) }
     if on_macos() {
         short(c_call("rmdir", path, 0, 0, 0, 0, 0))
@@ -2843,7 +2844,7 @@ pub fn create_events() -> isize {
 
 @inline
 pub fn watch_file(events: usize, fd: usize) -> isize {
-    if on_wasm() { return NOT_OFFERED }
+    if on_wasm() { return wasm.lacks_call() }
     if on_macos() {
         const ADDED_ONCE_PER_CHANGE_WITH_ANSWER: usize = 0x61
         const HAS_NO_SUCH_SIDE: usize = 22
@@ -2896,7 +2897,7 @@ pub fn watch_sides(events: usize, fd: usize, sides: u32) -> isize {
 
 @inline
 pub fn wait_for_events(events: usize, into: usize, limit: u64) -> isize {
-    if on_wasm() { return NOT_OFFERED }
+    if on_wasm() { return wasm.lacks_call() }
     let longest = if on_macos() { 86400u64 } else { FOREVER }
     let timeout = [min(limit / 1_000_000_000, longest), limit % 1_000_000_000]
     let bound = if limit == FOREVER { 0 } else { slice_ptr(timeout).address() }

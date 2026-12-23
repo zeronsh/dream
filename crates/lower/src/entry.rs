@@ -31,6 +31,9 @@ pub fn compile(cx: &Cx, cache: &mut Cache, key: InstKey) -> Compiled {
     if key.part == Part::Exports || key.part == Part::Entry && cx.opts.target.is_wasm() {
         uses.extend(cx.exports().map(|(def, _)| dream_ir::Sym::Func(cx.inst(InstKey { def, part: Part::Called, args: &[] }).0)));
     }
+    if key.part == Part::TestEntry && cx.opts.target.is_wasm() {
+        uses.push(dream_ir::Sym::Func(cx.inst(InstKey { def: DefId::NONE, part: Part::TestsPlace, args: &[] }).0));
+    }
     Compiled { reads, uses, ..c }
 }
 
@@ -62,6 +65,7 @@ fn lower_body(cx: &Cx, cache: &mut Cache, key: InstKey, in_memory: bool) -> Opti
         Part::Entry => fx.program_entry(false),
         Part::TestEntry => fx.program_entry(true),
         Part::TestTable => fx.test_table(),
+        Part::TestsPlace => fx.tests_place(),
         Part::Attaches(_) => fx.attaches(key),
         Part::Called | Part::Served { .. } => fx.called_from_c(key),
         Part::Exports => fx.b.ret(&[]),
@@ -341,6 +345,21 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.call_def(self.cx.lang.run_tests, intern_tys(&[table]), ops, never, None, 0);
         self.b.unreachable();
     }
+    fn tests_place(&mut self) {
+        let l = self.lay(Ty::USIZE);
+        let place = self.call_def(self.cx.lang.tests_place, &[], vec![], l, None, 0);
+        let at = self.read(place, l);
+        self.b.ret(&at.to_vec());
+    }
+    fn is_refused(&self, test: DefId) -> Option<String> {
+        let lacks = self.cx.opts.target.lacks();
+        let p = self.cx.p;
+        p.sig(test).needs.iter().find_map(|n| {
+            let TyKind::Service(s, _) = n.kind() else { return None };
+            let (name, why) = lacks.iter().find(|l| p.is_std(s) && p.defs[s].name.as_str() == l.0)?;
+            Some(format!("it needs `{name}`: {why}"))
+        })
+    }
     fn test_table(&mut self) {
         let i = self.b.param(self.abi.params[0].at as usize);
         let tests = self.cx.tests();
@@ -353,6 +372,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         for ((_, j), t) in joins.into_iter().zip(&tests) {
             self.b.seal(j);
             if self.b.dead() {
+                continue;
+            }
+            if let Some(why) = self.is_refused(*t) {
+                let (sl, unit) = (self.lay(Ty::STR), self.lay(Ty::UNIT));
+                let why = self.str_value(&why);
+                self.call_def(self.cx.lang.refuse_test, &[], vec![Operand { place: Place::Val(why), lay: sl, mode: Mode::Read }], unit, None, 0);
+                self.b.goto(end, &[]);
                 continue;
             }
             self.bare_frame(*t);

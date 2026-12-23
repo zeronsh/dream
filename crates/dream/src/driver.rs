@@ -477,7 +477,7 @@ impl Whole<'_> {
         let sources = &loaded.sources;
         let first = judge.first;
         let looks_at_files = matches!(o.command, Command::Test | Command::Check | Command::Fix);
-        let options = dream_sema::Options { check_all: o.check_all, tested_files: if looks_at_files { tested } else { 0 }, all_of_tested: o.command != Command::Test, for_wasm: o.target.is_wasm(), lacks: o.target.lacks(), ..Default::default() };
+        let options = dream_sema::Options { check_all: o.check_all, tested_files: if looks_at_files { tested } else { 0 }, all_of_tested: o.command != Command::Test, for_wasm: o.target.is_wasm(), lacks: if o.command == Command::Test { &[] } else { o.target.lacks() }, ..Default::default() };
         let (checked, noted) = timings.phase("check", || dream_sema::check_noting(library, &loaded.asts, sources, options, listener.uses));
         (found.headers, found.checked) = (noted.headers, noted.bodies);
         let mut checked = ManuallyDrop::new(checked);

@@ -434,8 +434,8 @@ impl Loop {
     }
     fn look(mut self, limit: u64) -> bool {
         if on_wasm() {
-            if limit != 0 { wasm.rest(limit) }
-            return self.ready.first != 0
+            if limit != 0 && !self.hear_page() { wasm.rest(limit) }
+            return self.hear_page() || self.ready.first != 0
         }
         if self.watching == 0 {
             if self.inbox == 0 {
@@ -482,6 +482,15 @@ impl Loop {
             at = next
         }
         any
+    }
+    fn hear_page(mut self) -> bool {
+        var any = false
+        loop {
+            let at = wasm.next_answered()
+            if at == 0 { return any }
+            if self.is_waiting(at) { self.wake(at) }
+            any = true
+        }
     }
     fn complete(mut self, at: usize, result: isize) {
         let f = fiber_at(at)
@@ -1045,17 +1054,11 @@ impl Loop {
 @lang("task.host_ticket")
 pub fn host_ticket() -> u32 { wasm.new_ticket(fn_addr(woken)) }
 
-fn woken(ticket: u32, value: u32) {
-    let at = wasm.answer(ticket, value)
-    if at != 0 {
-        let home = int_to_ptr<Loop>(fiber_at(at).peek().home)
-        home.change(|mut l| l.wake(at))
-    }
-}
+fn woken(ticket: u32, value: u32) { wasm.answer(ticket, value) }
 
 @internal
 @lang("task.wait_for_ticket")
-pub fn wait_for_ticket(ticket: u32) -> i32
+pub fn wait_for_ticket(ticket: u32, stays: bool) -> i32
     needs Io
 {
     let me = current()
@@ -1067,13 +1070,11 @@ pub fn wait_for_ticket(ticket: u32) -> i32
     let l = active_loop()
     addr_of(l.place().watching).store(l.peek().watching + 1)
     wasm.waits_with(ticket, me)
-    while !wasm.is_answered(ticket) && f.peek().cut == NOT_CUT { suspend() }
+    while !wasm.is_answered(ticket) && (stays || f.peek().cut == NOT_CUT) { suspend() }
     addr_of(l.place().watching).store(l.peek().watching - 1)
-    if !wasm.is_answered(ticket) {
-        wasm.give_back(ticket)
-        return sys.cancelled() as i32
-    }
-    wasm.give_back(ticket) as i32
+    let is_answered = wasm.is_answered(ticket)
+    let value = wasm.give_back(ticket) as i32
+    if is_answered { value } else { sys.cancelled() as i32 }
 }
 
 @internal
@@ -1082,7 +1083,7 @@ pub fn wait_for_host(begin: fn(ticket: u32)) -> i32
 {
     let ticket = host_ticket()
     begin(ticket)
-    wait_for_ticket(ticket)
+    wait_for_ticket(ticket, false)
 }
 
 @internal

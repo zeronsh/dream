@@ -30,7 +30,9 @@ pub fn start() { if on_wasm() { wasm.start(fn_addr(trapped)) } }
 
 @cold
 @noinline
-fn trapped(at: ptr<wasm.Record>) { wasm.tell(at) }
+fn trapped(at: ptr<wasm.Record>) {
+    if progress().peek().status != TEST_REFUSED as usize { wasm.tell(at) }
+}
 
 @internal
 pub fn write_all(fd: i32, text: str) -> bool { write_bytes(fd, str_bytes(text)) }
@@ -75,7 +77,7 @@ pub fn write_pending_output() {
 }
 
 const BLAME_WORD: usize = 32
-const MOST_BLAME: usize = 1024
+const MOST_BLAME: usize = 128 * (usize.BITS as usize / 8)
 
 @internal
 @cold
@@ -438,6 +440,7 @@ const TEST_RUNNING: u8 = 1
 const TEST_PASSED: u8 = 2
 const TEST_FAILED: u8 = 3
 const TEST_LEFT_OUT: u8 = 4
+const TEST_REFUSED: u8 = 5
 const MOST_TEST_WORKERS: usize = 64
 const POINTS_FILE: usize = 200
 const MOST_TEST_OUTPUT: usize = 16384
@@ -542,9 +545,108 @@ fn share_points() {
     }
 }
 
+const TESTS_WORD: usize = 248
+
+struct Progress {
+    next: usize
+    status: usize
+    passed: usize
+    failed: usize
+    refused: usize
+}
+
+fn progress() -> ptr<Progress> { thread_ptr().add(TESTS_WORD).cast<Progress>() }
+
+@internal
+@lang("rt.tests_place")
+pub fn tests_place() -> usize { progress().address() }
+
+@internal
+@lang("rt.refuse_test")
+pub fn refuse_test(why: str) {
+    addr_of(progress().place().status).store(TEST_REFUSED as usize)
+    if !wants_json() { write_err("  refused: {why}\n") }
+}
+
+@internal
+@inline
+pub fn is_testing() -> bool { on_wasm() && progress().peek().next != 0 }
+
+@internal
+@cold
+pub fn refuse(why: str) -> never {
+    if is_testing() {
+        refuse_test(why)
+        trap()
+    }
+    panic(why)
+}
+
+fn end_test(name: str) {
+    let all = progress()
+    var now = all.load()
+    let state = now.status as u8
+    now.status = TEST_WAITING as usize
+    if state == TEST_WAITING { return }
+    if state == TEST_REFUSED {
+        now.refused += 1
+    } else if state == TEST_PASSED {
+        now.passed += 1
+    } else {
+        now.failed += 1
+    }
+    all.store(now)
+    if wants_json() {
+        write_all(1, "\{")
+        write_json("test", name)
+        if state == TEST_REFUSED {
+            write_all(1, ",\"refused\":true\}\n")
+        } else {
+            write_all(1, ",\"passed\":{state == TEST_PASSED}\}\n")
+        }
+    } else if state == TEST_REFUSED {
+        write_err("REFUSED {name}\n")
+    } else if state != TEST_PASSED {
+        write_err("FAILED {name}\n")
+    }
+}
+
+fn run_tests_one_by_one(names: [str], run: fn(usize)) -> never {
+    let all = progress()
+    let wanted = args()
+    if all.peek().next > 0 { end_test(names[all.peek().next - 1]) }
+    loop {
+        let i = all.peek().next
+        if i >= names.len { break }
+        addr_of(all.place().next).store(i + 1)
+        if !is_chosen(names[i], wanted) { continue }
+        let status = addr_of(all.place().status)
+        status.store(TEST_RUNNING as usize)
+        thread_ptr().add(TEST_WORD).store(status.address())
+        run(i)
+        if status.load() == TEST_RUNNING as usize { status.store(TEST_PASSED as usize) }
+        end_test(names[i])
+    }
+    let now = all.load()
+    if now.passed + now.failed + now.refused == 0 && names.len > 0 {
+        write_err("no test has this in its name; there are:\n")
+        for name in names { write_err("  {name}\n") }
+        exit(1)
+    }
+    if !wants_json() {
+        if now.refused > 0 {
+            write_err("{now.passed} passed, {now.failed} failed, {now.refused} refused\n")
+        } else {
+            write_err("{now.passed} passed, {now.failed} failed\n")
+        }
+    }
+    exit(if now.failed == 0 { 0 } else { 1 })
+}
+
 @lang("rt.run_tests")
 @internal
 pub fn run_tests(names: [str], run: fn(usize)) -> never {
+    if on_wasm() { run_tests_one_by_one(names, run) }
     if on_windows() {
         let (shared, log, _) = windows.given_to_worker()
         if shared != 0 { test_worker(tests_at(shared, names), run, log) }
