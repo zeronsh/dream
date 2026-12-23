@@ -6,9 +6,9 @@ line(owner, size, box, blocks - 1) + sum(size, 0)
 %%
 rules.dream seven lanes in the sum
 --
- + size[8 * b + 6] as i64 + size[8 * b + 7] as i64
+        size[8 * b + 7] as i64
 --
- + size[8 * b + 6] as i64
+        0
 %%
 rules.dream held without the most
 --
@@ -83,9 +83,9 @@ if rule.along { pile_of(t, size, box) } else { line_of(t, size, box) }
 %%
 side.dream own size forgotten
 --
-held(rule.own as i64 + if
+        rule.own as i64 + if rule.along { line_of
 --
-held(if
+        if rule.along { line_of
 %%
 side.dream nobody marked
 --
@@ -118,11 +118,8 @@ side.dream children of the root never marked
 %%
 side.dream restyle marks nothing
 --
-else { a.late.mark(t.first[box]) }
-}
+        a.late.mark(t.first[box])
 --
-else {}
-}
 %%
 side.dream restyle forgets the rule
 --
@@ -131,9 +128,10 @@ side.dream restyle forgets the rule
 %%
 side.dream leaf keeps its size
 --
-    if t.first[box] == 0 { change(mut a, t, box, wanted(rule, t, a.size, box)) } else
+        change(mut a, t, box, wanted(rule, t, a.size, box))
+        assert ready(a, t)
 --
-    if t.first[box] == 0 {} else
+        assert ready(a, t)
 %%
 side.dream set not grown
 --
