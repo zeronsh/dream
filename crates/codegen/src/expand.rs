@@ -17,12 +17,15 @@ pub fn expand_ops<M: Machine>(f: &Function, cpu: &Cpu, wide: bool) -> Option<Fun
     for b in work {
         let d = &mut f.blocks[b];
         let (insts, term, span, cold) = (std::mem::take(&mut d.insts), std::mem::replace(&mut d.term, Term::None), d.term_span, d.cold);
+        let first = Block(f.blocks.len() as u32);
+        let mut answer = None;
         let mut x = Expander { b: Builder::at(&mut f, b), cpu, wide, machine: PhantomData::<M> };
         for i in insts {
             let op = x.b.f.insts[i].op;
             if M::needs_expansion(x.b.f, cpu, wide, cold, &op) {
                 x.b.span = x.b.f.spans[i];
                 let new = x.lower(op);
+                answer = matches!(op, Inst::MemEq(..)).then_some(i);
                 x.b.f.insts[i].op = new;
                 if new == Inst::Nop {
                     continue;
@@ -35,9 +38,48 @@ pub fn expand_ops<M: Machine>(f: &Function, cpu: &Cpu, wide: bool) -> Option<Fun
         let d = &mut f.blocks[last];
         d.term = term;
         d.term_span = span;
-        f.blocks[last].cold = cold;
+        d.cold = cold;
+        if let (Some(i), [_, end]) = (answer, &d.insts[..])
+            && i == *end
+        {
+            branch_at_once(&mut f, first, last, i);
+        }
     }
     Some(f)
+}
+
+fn branch_at_once(f: &mut Function, first: Block, last: Block, i: InstId) {
+    let r = f.insts[i].first;
+    let Term::Br { cond, then, els, hint } = f.blocks[last].term else { return };
+    if cond != r {
+        return;
+    }
+    let mut uses = 0;
+    for d in f.blocks.iter() {
+        d.insts.iter().for_each(|i| f.operands(&f.insts[*i].op, |v| uses += (v == r) as u32));
+        f.term_operands(&d.term, |v| uses += (v == r) as u32);
+    }
+    if uses != 1 {
+        return;
+    }
+    let same = |f: &mut Function, t: Target| {
+        let args = f.vals[t.args].to_vec();
+        Target { args: f.vals.extend(args), ..t }
+    };
+    for b in (first.0..f.blocks.len() as u32).map(Block).filter(|b| *b != last) {
+        let known = |f: &Function, t: Target| if t.block == last { f.as_iconst(f.vals[t.args][0]).map(|k| if k & 1 != 0 { then } else { els }) } else { None };
+        f.blocks[b].term = match f.blocks[b].term {
+            Term::Jump(t) if t.block == last => match known(f, t) {
+                Some(to) => Term::Jump(same(f, to)),
+                None => Term::Br { cond: f.vals[t.args][0], then: same(f, then), els: same(f, els), hint },
+            },
+            Term::Br { cond, then: a, els: c, hint } => {
+                let [a, c] = [a, c].map(|t| known(f, t).map_or(t, |to| same(f, to)));
+                Term::Br { cond, then: a, els: c, hint }
+            }
+            t => t,
+        };
+    }
 }
 
 pub fn splat_bits(f: &Function, v: Value) -> Option<u64> {
@@ -582,8 +624,7 @@ impl<M: Machine> Expander<'_, M> {
         self.b.switch_to(next);
         let step = self.b.i64(32);
         let i = self.b.bin(BinOp::Add, i, step);
-        let i = self.b.bin(BinOp::UMin, i, last);
-        let more = self.b.cmp(Cc::Ne, last, i);
+        let more = self.b.cmp(Cc::Ult, i, last);
         let repeat = self.b.block();
         self.b.br(more, top, &[i], repeat, &[]);
         self.b.switch_to(repeat);

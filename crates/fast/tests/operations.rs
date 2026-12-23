@@ -304,8 +304,8 @@ fn memory_program(op: u8, size: i64, dynamic: bool, near: i32) -> (Module, FuncI
     let mem = b.param(0);
     let n = if dynamic { b.load(Type::I64, mem, 1016) } else { b.i64(size) };
     let keep = b.load(Type::I64, mem, 1008);
-    let x = b.addr(mem, Value::NONE, 1, 33);
-    let y = b.addr(mem, Value::NONE, 1, if op == 1 { 33 + near } else { 513 });
+    let x = b.addr(mem, Value::NONE, 1, if op == 1 { 103 } else { 33 });
+    let y = b.addr(mem, Value::NONE, 1, if op == 1 { 103 + near } else { 513 });
     let mut result = keep;
     match op {
         0 => drop(b.emit(Inst::MemCopy(x, y, n, 0))),
@@ -322,6 +322,16 @@ fn memory_program(op: u8, size: i64, dynamic: bool, near: i32) -> (Module, FuncI
             let e = b.ins(Inst::MemEq(x, y, n));
             let e = b.cast(CastOp::Zext, Type::I64, e);
             result = b.bin(BinOp::Add, result, e);
+        }
+        7 => {
+            let e = b.ins(Inst::MemEq(x, y, n));
+            let (other, join) = (b.block(), b.block());
+            result = b.f.add_param(join, Type::I64);
+            b.br(e, join, &[keep], other, &[]);
+            b.switch_to(other);
+            let e = b.un(UnOp::Not, keep);
+            b.jump(join, &[e]);
+            b.switch_to(join);
         }
         _ => {
             let e = b.ins(Inst::MemCmp(x, y, n));
@@ -345,9 +355,9 @@ fn memory_blocks() {
     let mut r = Rng::new(5);
     let sizes = (0..=140).chain([159, 160, 161, 191, 192, 193, 255, 256, 257, 300, 383, 384, 400, 441]);
     for size in sizes {
-        for op in 0..7 {
+        for op in 0..8 {
             for dynamic in [false, true] {
-                for near in if op == 1 { [-33, -8, 1, 16, 40].as_slice() } else { &[0] } {
+                for near in if op == 1 { [-70, -33, -8, 1, 16, 40, 65].as_slice() } else { &[0] } {
                     let (m, main) = memory_program(op, size, dynamic, *near);
                     if size % 7 == 0 && size < 100 {
                         valid(&m);
