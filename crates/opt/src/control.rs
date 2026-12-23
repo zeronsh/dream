@@ -377,7 +377,12 @@ enum Known {
 struct Threader<'a> {
     f: &'a Function,
     cfg: &'a Cfg,
+    home: std::cell::OnceCell<Vec<Block>>,
 }
+
+const JOINS_BACK: u32 = 2;
+const HOPS_BACK: u32 = 6;
+
 impl Threader<'_> {
     fn settles(&self, b: Block, args: List<Value>, p: Block) -> bool {
         let f = self.f;
@@ -412,6 +417,12 @@ impl Threader<'_> {
                 if let Some(k) = evaluate(self.f, &self.f.insts[i].op, get) {
                     return Known::Const(k);
                 }
+                if let Inst::Cmp(cc, x, y) = self.f.insts[i].op
+                    && let (Some(x), Some(y)) = (self.arrives(x, b, args), self.arrives(y, b, args))
+                    && let Some(holds) = self.holds((cc, x, y), p, b, JOINS_BACK)
+                {
+                    return Known::Const(holds as u64);
+                }
                 v
             }
             _ => v,
@@ -420,6 +431,82 @@ impl Threader<'_> {
             return Known::Const(k);
         }
         self.implied(v, p, b).map_or(Known::Nothing, Known::Const)
+    }
+
+    fn is_above(&self, v: Value, b: Block) -> bool {
+        let home = self.home.get_or_init(|| {
+            let mut home = vec![Block::NONE; self.f.values.len()];
+            for &b in &self.cfg.rpo {
+                let made = self.f.blocks[b].insts.iter().flat_map(|i| self.f.insts[*i].results());
+                self.f.blocks[b].params.iter().copied().chain(made).for_each(|v| home[v.0 as usize] = b);
+            }
+            home
+        });
+        let from = home[v.0 as usize];
+        from.is_some() && from != b && self.cfg.dominates(from, b)
+    }
+
+    fn arrives(&self, v: Value, b: Block, args: List<Value>) -> Option<Value> {
+        match self.f.values[v].def {
+            Def::Param(at, k) if at == b => (self.f.blocks[b].params.len() == args.len()).then(|| self.f.vals[args][k as usize]),
+            _ => self.is_above(v, b).then_some(v),
+        }
+    }
+
+    fn holds(&self, (cc, x, y): (Cc, Value, Value), mut p: Block, mut to: Block, joins: u32) -> Option<bool> {
+        for _ in 0..HOPS_BACK {
+            match self.f.blocks[p].term {
+                Term::Br { cond, then, els, .. } if then.block != els.block => {
+                    if let Some(Inst::Cmp(have, a, b)) = self.f.def_inst(cond) {
+                        let have = if then.block == to { have } else { have.negate() };
+                        let known = if (a, b) == (x, y) { implication(have, cc) } else if (b, a) == (x, y) { implication(have.swap(), cc) } else { None };
+                        if known.is_some() {
+                            return known;
+                        }
+                    }
+                }
+                Term::Invoke { .. } => return None,
+                _ => {}
+            }
+            match self.cfg.preds[p][..] {
+                [q] => (to, p) = (p, q),
+                [] => return None,
+                _ => return if joins > 0 { self.holds_at((cc, x, y), p, joins - 1) } else { None },
+            }
+        }
+        None
+    }
+
+    fn holds_at(&self, (cc, x, y): (Cc, Value, Value), b: Block, joins: u32) -> Option<bool> {
+        let given = |v: Value| matches!(self.f.values[v].def, Def::Param(at, _) if at == b);
+        if !given(x) && !given(y) || b == Function::ENTRY {
+            return None;
+        }
+        let mut all = None;
+        for &q in &self.cfg.preds[b] {
+            if matches!(self.f.blocks[q].term, Term::Invoke { .. }) {
+                return None;
+            }
+            let mut agree = true;
+            self.f.successors(q, |t| {
+                if t.block != b || !agree {
+                    return;
+                }
+                let here = match (self.arrives(x, b, t.args), self.arrives(y, b, t.args)) {
+                    (Some(x), Some(y)) => match (constant(self.f, x), constant(self.f, y)) {
+                        (Some(k), Some(l)) => Some(fold::cmp(cc, self.f.ty(x), k, l)),
+                        _ => self.holds((cc, x, y), q, b, joins),
+                    },
+                    _ => None,
+                };
+                agree = here.is_some() && all.is_none_or(|a| Some(a) == here);
+                all = here;
+            });
+            if !agree {
+                return None;
+            }
+        }
+        all
     }
 
     fn implied(&self, v: Value, mut p: Block, mut to: Block) -> Option<u64> {
@@ -550,7 +637,7 @@ pub fn thread_edges(f: &mut Function, cfg: &Cfg, whole: bool) -> bool {
     let mut budget = f.live_insts() / 3 + 64;
     {
         let f = &*f;
-        let t = Threader { f, cfg };
+        let t = Threader { f, cfg, home: Default::default() };
         let fans = Fans::of(f, &cfg.rpo);
         for &b in &cfg.rpo[1..] {
             let bd = &f.blocks[b];
@@ -641,7 +728,7 @@ fn split_returns(f: &mut Function, cfg: &Cfg) -> bool {
     let shared = |f: &Function, b: Block| matches!(f.blocks[b].term, Term::Ret(_)) && !f.blocks[b].params.is_empty() && (2..=MAX_THREADED).contains(&f.blocks[b].insts.len());
     let mut plans: Vec<(Block, Block, u32)> = vec![];
     for &b in cfg.rpo.iter().filter(|b| cfg.preds[**b].len() > 1 && shared(f, **b)) {
-        let t = Threader { f, cfg };
+        let t = Threader { f, cfg, home: Default::default() };
         for &p in &cfg.preds[b] {
             let mut index = 0;
             f.successors(p, |to| {

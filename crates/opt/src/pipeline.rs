@@ -93,6 +93,7 @@ const LATE: &[Pass] = &[
     chosen::CHOOSE_LOADED,
     loops::MAIN,
     simplify::SIMPLIFY,
+    control::THREAD_DECIDED,
     promote::PROMOTE,
     memory::MEMORY,
     simplify::SIMPLIFY,
