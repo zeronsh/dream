@@ -1046,6 +1046,9 @@ impl f32 {
             if self == 0.0 {
                 return if x.to_bits() >> 31 == 1 { 3.1415927f32.copysign(self) } else { self }
             }
+            if self.abs() == f32.INFINITY && x.abs() == f32.INFINITY {
+                return (if x > 0.0 { 0.7853982f32 } else { 2.3561945 }).copysign(self)
+            }
             if x == 0.0 { return 1.5707964f32.copysign(self) }
             return card_call<(f32, f32), f32>("gpu.atan2", (self, x))
         }
