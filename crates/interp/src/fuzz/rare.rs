@@ -214,7 +214,7 @@ impl Gen<'_> {
         }
     }
     fn long_number(&mut self, depth: usize, nest: bool) -> bool {
-        let words = self.r.range(2, 6);
+        let words = self.r.pick(&[2, 3, 3, 4, 6, 12]);
         let subtracts = self.r.chance(50);
         let place = if self.c.memory && self.r.chance(65) {
             let slot = self.b().slot(8 * words as u32, 8);
@@ -250,10 +250,17 @@ impl Gen<'_> {
                 Some(p) if self.r.chance(85) => self.eff(Inst::Store(v, p, at, Mem::align(8))),
                 _ => self.keep(v),
             }
-            if self.r.chance(25) {
+            for _ in 0..self.r.pick(&[0, 0, 0, 1, 2]) {
                 let (x, y) = (self.val(Type::I64), self.val(Type::I64));
                 let (op, by) = (self.r.pick(&[BinOp::Add, BinOp::Mul, BinOp::Shl, BinOp::Xor]), self.r.pick(&[0, 0, 1, 3]));
-                let between = match self.r.below(3) {
+                let between = match self.r.below(4) {
+                    3 if let Some(p) = place => {
+                        let base = self.raw(Inst::Addr { base: p, index: x, scale: 1, disp: 0 });
+                        let disp = self.r.pick(&[0, 8, 24]);
+                        let end = self.raw(Inst::Addr { base, index: y, scale: 1, disp });
+                        let [from, to] = [p, end].map(|v| self.raw(Inst::Cast(CastOp::Bitcast, Type::I64, v)));
+                        self.raw(Inst::Bin(BinOp::Sub, to, from))
+                    }
                     0 => {
                         let by = self.iconst(Type::I64, by);
                         let y = self.raw(Inst::Bin(BinOp::Shl, y, by));

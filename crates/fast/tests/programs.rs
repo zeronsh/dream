@@ -1056,6 +1056,44 @@ b0:
 }
 
 #[test]
+fn an_address_between_two_words_leaves_the_carry() {
+    agrees(
+        "func @add(v0: ptr, v1: ptr, v2: i64, v20: i64, v21: i64, v22: i64) -> i64 noinline {
+b0:
+  v3 = load.i64 v0 + 0 align 8
+  v4 = load.i64 v1 + 0 align 8
+  v5, v6 = ovf.uadd v3, v4
+  v7 = addr v1 + v2 * 1 + 24
+  v8 = load.i64 v0 + 8 align 8
+  v9 = load.i64 v7 + 0 align 8
+  v10, v11 = carry.add v8, v9, v6
+  store v10, v7 + 8 align 8
+  v12 = zext.i64 v11
+  v16 = cmp.ugt v7, v0
+  v13 = zext.i64 v16
+  v14 = xor v13, v12
+  v15 = add v14, v5
+  v30 = mul v15, v20
+  v31 = mul v30, v21
+  v32 = mul v31, v22
+  v33 = mul v32, v2
+  ret v33
+}
+func @main(v0: ptr) -> i64 {
+b0:
+  v1 = addr v0 + 256
+  v2 = iconst.i64 40
+  v3 = iconst.i64 3
+  v4 = blackbox v2
+  v5 = blackbox v3
+  v6 = call @add(v0, v1, v4, v5, v5, v5)
+  ret v6
+}
+",
+    );
+}
+
+#[test]
 fn a_pointer_takes_the_register_of_the_one_it_came_from() {
     for (next, value) in [(0, 8), (8, 0)] {
         for later in [false, true] {
