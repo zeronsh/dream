@@ -71,6 +71,7 @@ fn put<T>(move x: T, mut out: Vec<T>)
 {
     out.push(move x)
 }
+fn stays(before: i64, after: i64) { if before != after { panic("a view shows something else") } }
 fn made(n: i64) -> String
     needs Alloc
 {
@@ -409,8 +410,10 @@ class Gen:
         else:
             v = None
             out.append(self.line(text))
+        held = [(self.fresh("sum"), h) for h in [*holders, *([v] if v else [])]]
+        out += [self.line(f"let {x} = {h}.sum()") for x, h in held]
         out += self.after(f, args)
-        out += [self.line(f"n = n *% 31 +% {h}.sum()") for h in [*holders, *([v] if v else [])]]
+        out += [self.line(f"stays({x}, {h}.sum())\nn = n *% 31 +% {x}") for x, h in held]
         if v and r.random() < 0.3:
             self.known.append((v, {"Iter<str>": "Vec<str>"}.get(f.result, f.result)))
         return out
@@ -480,6 +483,19 @@ def written_clauses_differ(path, text):
     return f"clauses differ: {'; '.join(wrong)}" if wrong else None
 
 
+def repaired_where_it_began(tree, said):
+    lines = {int(n) for n in re.findall(r"^ *(\d+) \|", said, re.M)}
+    text, spans = shown(tree)
+    starts = [0]
+    for line in text.splitlines(True):
+        starts.append(starts[-1] + len(line))
+    for _, lo, hi, node in spans:
+        if any(starts[n - 1] <= lo < starts[n] for n in lines if n < len(starts)) and "\n" not in text[lo:hi - 1] and not node.gone:
+            node.gone = True
+            return True
+    return False
+
+
 def judge(seeds):
     trees = {str(KEEP / f"{seed}.dream"): Gen(seed).program() for seed in seeds}
     done, open_, turns = {}, dict(trees), 0
@@ -492,7 +508,7 @@ def judge(seeds):
         again = {}
         for path, tree in open_.items():
             refused.update(re.findall(r"error\[(E\d+)\]", said[path]))
-            if said[path].startswith("rejected") and repaired(tree, said[path]):
+            if said[path].startswith("rejected") and (repaired(tree, said[path]) or repaired_where_it_began(tree, said[path])):
                 again[path] = tree
             else:
                 done[path] = said[path]
@@ -500,6 +516,9 @@ def judge(seeds):
     done.update({path: "rejected, too often" for path in open_})
     for path, said in done.items():
         if not said.startswith("agreed"):
+            continue
+        if "Exit(0)" not in said:
+            done[path] = f"stopped, {said}"
             continue
         twin = pathlib.Path(path).with_suffix(".twin.dream")
         wrong = written_clauses_differ(twin, shown(trees[path])[0])

@@ -1341,14 +1341,6 @@ impl<'a> Checker<'a> {
     pub fn unlisted(&self, views: [Set; 2], sources: u32) -> Option<u32> {
         views.into_iter().find_map(|set| self.s.sets.get(set).iter().copied().find(|t| self.is_unlisted(*t, sources)))
     }
-    fn as_declared(&mut self, v: Val) -> Val {
-        let Some(sources) = self.flow.and_then(|f| f.sources(Origin::RESULT)) else { return v };
-        let [top, deep] = [v.top, v.deep].map(|set| {
-            let listed: Vec<u32> = self.s.sets.get(set).iter().copied().filter(|t| !self.is_unlisted(*t, sources)).collect();
-            self.s.sets.intern(&listed)
-        });
-        Val { top, deep, ..v }
-    }
     pub fn note_sources(&mut self, into: u32, views: [Set; 2]) {
         for set in views {
             for t in self.s.sets.get(set) {
@@ -1367,7 +1359,7 @@ impl<'a> Checker<'a> {
         }
     }
     pub fn check_result_sources(&mut self, v: Val, e: ExprId, hidden: Option<Ty>) {
-        let Some(sources) = self.flow.and_then(|f| f.sources(Origin::RESULT)) else { return };
+        let Some(sources) = self.flow.and_then(|f| f.sources(Origin::RESULT)).filter(|_| !self.is_written_in_c()) else { return };
         let v = match hidden {
             Some(item) => {
                 let t = match self.b.exprs[e].kind {
@@ -1479,7 +1471,6 @@ impl<'a> Checker<'a> {
         let v = match op {
             PtrLoad | PtrPeek | AtomicLoad | AtomicPeek | AtomicObserve | AtomicAdd | AtomicSub | AtomicAnd | AtomicOr | AtomicXchg | AtomicCas => Val { owned: first.owned, top: first.deep, deep: first.deep, home: Set::EMPTY },
             SliceFromRaw | MutSliceFromRaw => Val { owned: Set::EMPTY, top: self.union(first.top, first.owned), deep: first.deep, home: Set::EMPTY },
-            Foreign | ForeignWaits | ForeignVariadic => self.as_declared(all),
             _ => all,
         };
         self.mask(v, t)
