@@ -231,10 +231,13 @@ impl Whole {
                 let place = sources.loc(sources.called(*at).lo).map_or(String::new(), |l| format!(", {}:{}", l.file.path.display(), l.line));
                 println!("  {state:<12}  {line}   ({}{place})", rights::meaning(line));
             }
+            let is_known = self.checked.errors == 0;
             for line in m.accepted.iter().filter(|a| !rights.contains_key(*a)) {
-                println!("  no longer     {line}");
+                println!("  {:<12}  {line}", if is_known { "no longer" } else { "accepted" });
             }
-            if rights.is_empty() {
+            if !is_known {
+                println!("  what else it asks for is not known before the errors are gone");
+            } else if rights.is_empty() {
                 println!("  it asks for nothing: no trusted module, no C, no service of the system");
             }
             accepted.insert((m.name.clone(), m.version.clone()), rights.keys().cloned().collect());

@@ -87,6 +87,9 @@ fn what_dream_new_writes_works() {
     assert_eq!(p.succeeds("app/hello", &["run"]), "8\n");
     p.write("app/numbers/src/numbers.dream", "pub fn double(n: i64) -> i64 { n *% 3 }\n");
     assert_eq!(p.succeeds("app/hello", &["run"]), "12\n");
+    p.write("app/numbers/src/numbers.dream", "pub fn double(n: i64) -> i64 { triple(n) }\n");
+    let told = p.succeeds("app/hello", &["trust"]);
+    assert!(told.contains("is not known before the errors are gone") && !told.contains("it asks for nothing"), "{told}");
     p.succeeds("app/hello", &["remove", "numbers"]);
     assert!(!p.folder.join("app/hello/dream.lock").exists());
     p.fails("app/hello", &["check"], &["E0101", "there is no module `numbers`"]);
