@@ -348,6 +348,35 @@ fn write_radix(mut out: Fmt, x: u64, bits_per_digit: u32, letters: u8) {
     out.advance_to(to.add(count as usize))
 }
 
+fn put_hex_digits(to: ptr<u8>, value: u64, count: usize, step: u16) {
+    var x = value
+    var at = count
+    while at >= 2 {
+        at -= 2
+        ptr_cast<u8, u16>(to.add(at)).store(hex_pair(x, step))
+        x >>= 8
+    }
+    if at == 1 { to.store((hex_pair(x, step) >> 8) as u8) }
+}
+
+@inline
+fn hex_pair(x: u64, step: u16) -> u16 {
+    let pair = (x >> 4 & 15 | (x & 15) << 8) as u16
+    pair +% 0x3030 +% (pair +% 0x0606 >> 4 & 0x0101) *% step
+}
+
+@inline
+fn write_hex(mut out: Fmt, x: u64, least: usize, step: u16) {
+    let count = max(least, (67 - (x | 1).leading_zeros() as usize) / 4)
+    let to = out.tail()
+    if count == 2 {
+        ptr_cast<u8, u16>(to).store(hex_pair(x, step))
+    } else {
+        put_hex_digits(to, x, count, step)
+    }
+    out.advance_to(to.add(count))
+}
+
 @noinline
 fn write_int_with(mut out: Fmt, magnitude: u64, wrapped: u64, negative: bool, spec: Spec) {
     let start = out.mark()
@@ -405,6 +434,11 @@ fn write_int<T: Int>(mut out: Fmt, x: T) {
 fn write_int_spec<T: Int>(mut out: Fmt, x: T, spec: Spec) {
     let width = T.bit_width()
     let wrapped = if width == 64 { x.widen() } else { x.widen() & (1 << width) - 1 }
+    let kind = spec.kind()
+    if (kind == b'x' || kind == b'X') && !spec.alternate() && (spec.zero() || spec.width() == 0) {
+        write_hex(mut out, wrapped, spec.width(), if kind == b'x' { 39 } else { 7 })
+        return
+    }
     write_int_with(mut out, x.magnitude(), wrapped, x.is_negative(), spec)
 }
 
@@ -721,6 +755,26 @@ test "integer specs" {
     expect "[{42:5}] [{42:<5}] [{42:^5}] [{42:05}] [{-42:05}] [{42:+}]" ==
         "[   42] [42   ] [ 42  ] [00042] [-0042] [+42]"
     expect "{7:*>4}{7:-<4}" == "***77---"
+}
+
+test "hexadecimal numbers of every width" {
+    var value = 0u64
+    for digits in 1..17usize {
+        value = value << 4 | (digits % 15 + 1) as u64
+        let plain = "{value:x}"
+        expect plain.len == digits && "{value:X}" == plain.to_upper()
+        expect "{value:03x}" == "{"0".repeat(max(digits, 3) - digits)}{plain}"
+        expect "{value:020x}" == "{"0".repeat(20 - digits)}{plain}"
+        expect "{value:20x}" == "{" ".repeat(20 - digits)}{plain}"
+        expect "{value:#x}" == "0x{plain}"
+    }
+    expect "{0:x} {0:02x} {0u8:04X} {u64.MAX:x}" == "0 00 0000 {"f".repeat(16)}"
+    expect "{-1i8:04x} {i64.MIN:x} {-2i32:X}" == "00ff 8{"0".repeat(15)} FFFFFFFE"
+    let digits = "0123456789abcdef"
+    for byte in 0..256u32 {
+        let (high, low) = ((byte / 16) as usize, (byte % 16) as usize)
+        expect "{byte as u8:02x}" == "{digits[high..high + 1]}{digits[low..low + 1]}"
+    }
 }
 
 test "strings and padding" {
