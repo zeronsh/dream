@@ -1,0 +1,95 @@
+func @mat4_mul(v0: ptr readonly nonnull, v1: i64, v2: ptr readonly nonnull, v3: i64, v4: ptr noalias nonnull, v5: i64) export {
+  alias a0 domain 0 class 6
+  alias a1 domain 1 class 0 in a0
+  alias a2 domain 0 class 4 owned
+  alias a3 domain 1 class 1 in a2
+b0:
+  v6 = iconst.i64 0
+  v9 = iconst.i64 1
+  v198 = vconst.f32x4 x00000000000000000000000000000000
+  v48 = cmp.ne v5, v6
+  br v48, b13, b12
+b13:
+  jump b2(v6)
+b2(v46: i64):
+  v21 = addr v0 + v46 * 64 + 0
+  v25 = addr v2 + v46 * 64 + 0
+  v32 = addr v4 + v46 * 64 + 0
+  v96 = load.f32x4 v25 + 48 align 4 alias a1
+  v100 = load.f32x4 v25 + 32 align 4 alias a1
+  v104 = load.f32x4 v25 + 16 align 4 alias a1
+  v108 = load.f32x4 v25 + 0 align 4 alias a1
+  v24 = load.f32 v21 + 0 align 4 alias a1
+  v54 = load.f32 v21 + 4 align 4 alias a1
+  v65 = load.f32 v21 + 8 align 4 alias a1
+  v76 = load.f32 v21 + 12 align 4 alias a1
+  v91 = splat.f32x4 v76
+  v98 = splat.f32x4 v65
+  v102 = splat.f32x4 v54
+  v106 = splat.f32x4 v24
+  v97 = fmul v91, v96
+  v101 = fmul v98, v100
+  v105 = fmul v102, v104
+  v109 = fmul v106, v108
+  v111 = fadd v109, v198
+  v112 = fadd v105, v111
+  v113 = fadd v101, v112
+  v114 = fadd v97, v113
+  store v114, v32 + 0 align 4 plain alias a3
+  v124 = load.f32 v21 + 16 align 4 alias a1
+  v126 = load.f32 v21 + 20 align 4 alias a1
+  v128 = load.f32 v21 + 24 align 4 alias a1
+  v130 = load.f32 v21 + 28 align 4 alias a1
+  v131 = splat.f32x4 v130
+  v132 = splat.f32x4 v128
+  v133 = splat.f32x4 v126
+  v134 = splat.f32x4 v124
+  v135 = fmul v96, v131
+  v136 = fmul v100, v132
+  v137 = fmul v104, v133
+  v138 = fmul v108, v134
+  v139 = fadd v138, v198
+  v140 = fadd v137, v139
+  v141 = fadd v136, v140
+  v142 = fadd v135, v141
+  store v142, v32 + 16 align 4 plain alias a3
+  v150 = load.f32 v21 + 32 align 4 alias a1
+  v152 = load.f32 v21 + 36 align 4 alias a1
+  v154 = load.f32 v21 + 40 align 4 alias a1
+  v156 = load.f32 v21 + 44 align 4 alias a1
+  v157 = splat.f32x4 v156
+  v158 = splat.f32x4 v154
+  v159 = splat.f32x4 v152
+  v160 = splat.f32x4 v150
+  v161 = fmul v96, v157
+  v162 = fmul v100, v158
+  v163 = fmul v104, v159
+  v164 = fmul v108, v160
+  v165 = fadd v164, v198
+  v166 = fadd v163, v165
+  v167 = fadd v162, v166
+  v168 = fadd v161, v167
+  store v168, v32 + 32 align 4 plain alias a3
+  v176 = load.f32 v21 + 48 align 4 alias a1
+  v178 = load.f32 v21 + 52 align 4 alias a1
+  v180 = load.f32 v21 + 56 align 4 alias a1
+  v182 = load.f32 v21 + 60 align 4 alias a1
+  v183 = splat.f32x4 v182
+  v184 = splat.f32x4 v180
+  v185 = splat.f32x4 v178
+  v186 = splat.f32x4 v176
+  v187 = fmul v96, v183
+  v188 = fmul v100, v184
+  v189 = fmul v104, v185
+  v190 = fmul v108, v186
+  v191 = fadd v190, v198
+  v192 = fadd v189, v191
+  v193 = fadd v188, v192
+  v194 = fadd v187, v193
+  store v194, v32 + 48 align 4 plain alias a3
+  v37 = add v46, v9
+  v13 = cmp.ult v37, v5
+  br v13, b2(v37), b12
+b12:
+  ret
+}

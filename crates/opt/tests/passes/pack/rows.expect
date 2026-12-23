@@ -1,0 +1,61 @@
+
+func @mat4_mul(v0: ptr readonly nonnull, v1: i64, v2: ptr readonly nonnull, v3: i64, v4: ptr noalias nonnull, v5: i64) export {
+  alias a0 domain 0 class 6
+  alias a1 domain 1 class 0 in a0
+  alias a2 domain 0 class 4 owned
+  alias a3 domain 1 class 1 in a2
+b0:
+  v6 = iconst.i64 0
+  v7 = iconst.i64 1
+  v8 = vconst.f32x4 x00000000000000000000000000000000
+  v9 = cmp.ne v5, v6
+  br v9, b1, b3
+b1:
+  jump b2(v6)
+b2(v10: i64):
+  v11 = addr v0 + v10 * 64 + 0
+  v12 = addr v2 + v10 * 64 + 0
+  v13 = addr v4 + v10 * 64 + 0
+  v14 = load.f32x4 v12 + 48 align 4 alias a1
+  v15 = load.f32x4 v12 + 32 align 4 alias a1
+  v16 = load.f32x4 v12 + 16 align 4 alias a1
+  v17 = load.f32x4 v12 + 0 align 4 alias a1
+  v18 = load.f32x8 v11 + 0 align 4 alias a1
+  v19 = shuffle v18, v18, x0303030307070707
+  v20 = shuffle v18, v18, x0202020206060606
+  v21 = shuffle v18, v18, x0101010105050505
+  v22 = shuffle v18, v18, x0000000004040404
+  v23 = shuffle v14, v14, x0001020300010203
+  v24 = fmul v19, v23
+  v25 = shuffle v15, v15, x0001020300010203
+  v26 = fmul v20, v25
+  v27 = shuffle v16, v16, x0001020300010203
+  v28 = fmul v21, v27
+  v29 = shuffle v17, v17, x0001020300010203
+  v30 = fmul v22, v29
+  v31 = vconst.f32x8 x0000000000000000000000000000000000000000000000000000000000000000
+  v32 = fadd v30, v31
+  v33 = fadd v28, v32
+  v34 = fadd v26, v33
+  v35 = fadd v24, v34
+  store v35, v13 + 0 align 4 plain alias a3
+  v36 = load.f32x8 v11 + 32 align 4 alias a1
+  v37 = shuffle v36, v36, x0303030307070707
+  v38 = shuffle v36, v36, x0202020206060606
+  v39 = shuffle v36, v36, x0101010105050505
+  v40 = shuffle v36, v36, x0000000004040404
+  v41 = fmul v23, v37
+  v42 = fmul v25, v38
+  v43 = fmul v27, v39
+  v44 = fmul v29, v40
+  v45 = fadd v44, v31
+  v46 = fadd v43, v45
+  v47 = fadd v42, v46
+  v48 = fadd v41, v47
+  store v48, v13 + 32 align 4 plain alias a3
+  v49 = add v10, v7
+  v50 = cmp.ult v49, v5
+  br v50, b2(v49), b3
+b3:
+  ret
+}

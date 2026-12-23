@@ -34,6 +34,9 @@ impl Isel<'_, X64> {
             let am = self.amode(p, off).within(from);
             return self.load_am(r, self.ty(r), am, MInst::READS);
         }
+        if self.repeated_row(r, a, m) {
+            return;
+        }
         if self.narrow_both(r, a, b, m) {
             return;
         }
@@ -58,6 +61,28 @@ impl Isel<'_, X64> {
             }
             self.shuffle_part(d, &bytes);
         }
+    }
+
+    fn repeated_row(&mut self, r: Value, a: Value, m: ConstId) -> bool {
+        let (from, to) = (self.ty(a), self.ty(r));
+        let (sb, w) = (from.scalar_bytes(), to.bytes());
+        if self.needed(a) || !matches!(w, 32 | 64) || w == 64 && !self.wide {
+            return false;
+        }
+        let picks = &self.f.consts[m];
+        let per = (16 / sb) as usize;
+        let first = picks[0] as u32;
+        if first + per as u32 > from.lanes() || !picks.iter().enumerate().all(|(k, p)| *p as u32 == first + (k % per) as u32) {
+            return false;
+        }
+        let Def::Inst(i, _) = self.f.values[a].def else { return false };
+        let Some((p, off)) = self.readable(i) else { return false };
+        let Some(off) = off.checked_add((first * sb) as i32) else { return false };
+        let mem = self.memory_behind(a);
+        let am = self.amode(p, off).within(mem);
+        let d = self.part(r, 0);
+        self.v2m(if to.is_float() { vop::VBROADCASTF128 } else { vop::VBROADCASTI128 }, w as u8, d, Src::M(am));
+        true
     }
 
     fn beside_zeros(&mut self, r: Value, a: Value, b: Value, m: ConstId) -> bool {
@@ -192,6 +217,9 @@ impl Isel<'_, X64> {
             let am = self.amode(p, off).within(from);
             return self.load_am(r, self.ty(r), am, MInst::READS);
         }
+        if self.repeated_row(r, a, m) {
+            return;
+        }
         if self.beside_zeros(r, a, b, m) {
             return;
         }
@@ -269,6 +297,11 @@ impl Isel<'_, X64> {
         };
         if let Some(one) = elements(m, 4).and_then(|el| same(&el, 4)) {
             return self.v2i(vop::VPSHUFD, w as u8, d, x, imm4(&one));
+        }
+        if w == 64
+            && let Some(el) = elements(m, 16)
+        {
+            return self.v3i(vop::VSHUFI64X2, 64, d, x, x, imm4(&el));
         }
         if let Some(el) = elements(m, 8) {
             if let Some(one) = same(&el, 4) {

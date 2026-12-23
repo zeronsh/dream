@@ -74,7 +74,7 @@ fn probe(r: &mut Rng, p: &Probe, prove: bool) -> Option<bool> {
     let id = b.emit(op);
     let results: Vec<Value> = b.f.insts[id].results().collect();
     for (k, v) in results.iter().enumerate() {
-        b.store(*v, mem, RESULTS + k as i32 * 32);
+        b.emit(Inst::Store(*v, mem, RESULTS + k as i32 * 32, Mem::align(b.f.ty(*v).bytes().min(32))));
     }
     if r.chance(50) {
         for (k, v) in args.iter().enumerate() {
@@ -266,13 +266,14 @@ fn shuffles() {
     check("shuffles", 500, |go| {
         let mut r = Rng::new(9);
         for ty in types().into_iter().filter(|t| t.is_vector()) {
-            for lanes in [2, 4, 8, 16, 32] {
-                if ty.scalar().vec(lanes).bytes() > 32 {
+            for lanes in [2, 4, 8, 16, 32, 64] {
+                if ty.scalar().vec(lanes).bytes() > if ty.scalar() == Type::B1 { 32 } else { 64 } {
                     continue;
                 }
-                for kind in 0..12 {
+                for kind in 0..13 {
                     let n = ty.lanes() as usize;
                     let start = r.below(2 * n);
+                    let per = n.min(16 / ty.scalar_bytes() as usize);
                     let mask: Vec<u8> = (0..lanes as usize)
                         .map(|i| match kind {
                             0 => i % n,
@@ -282,6 +283,7 @@ fn shuffles() {
                             4 | 5 => r.below(n),
                             6 => n + r.below(n),
                             7 => start,
+                            8 => start / per * per + i % per,
                             _ => r.below(2 * n),
                         } as u8)
                         .collect();

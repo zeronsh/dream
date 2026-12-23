@@ -10,6 +10,7 @@ use std::collections::BinaryHeap;
 pub const PACK: Pass = Pass { name: "pack", run };
 
 const WIDTHS: [u32; 2] = [32, 16];
+const ROW_WIDTHS: [u32; 2] = [64, 32];
 const LARGEST_BLOCK: usize = 4096;
 const MOST_ACCESSES: usize = 512;
 const FEWEST_INT_LANES: usize = 4;
@@ -23,8 +24,9 @@ const FAR_APART: u32 = 160;
 
 fn run(body: &mut Body) -> Change {
     let cfg = body.cfg();
+    let widest = body.cx.opts.cpu.vector_bytes();
     let f = &body.f;
-    let seeds = |b: Block| turning(f, &cfg, b).is_some() || f.blocks[b].insts.iter().filter(|i| matches!(f.insts[**i].op, Inst::Store(v, ..) if packable(f.ty(v))) || is_slow(&f.insts[**i].op)).nth(1).is_some();
+    let seeds = |b: Block| turning(f, &cfg, b).is_some() || f.blocks[b].insts.iter().filter(|i| matches!(f.insts[**i].op, Inst::Store(v, ..) if packable(f.ty(v)) || is_row(f.ty(v), widest)) || is_slow(&f.insts[**i].op)).nth(1).is_some();
     let blocks: Vec<Block> = cfg.rpo.iter().copied().filter(|b| f.blocks[*b].insts.len() <= LARGEST_BLOCK && seeds(*b)).collect();
     if blocks.is_empty() {
         return Change::None;
@@ -38,7 +40,7 @@ fn run(body: &mut Body) -> Change {
     }
     let pointers = Pointers::compute(f, &cfg, body.cx);
     let mut notes = Notes { lanes: vec![(u32::MAX, 0); f.values.len()], marks: vec![Mark::default(); f.values.len()], turn: 0 };
-    let plans: Vec<(Block, Packs)> = blocks.into_iter().filter_map(|b| Some((b, plan(f, &mut notes, &pointers, &uses, b, turning(f, &cfg, b))?))).collect();
+    let plans: Vec<(Block, Packs)> = blocks.into_iter().filter_map(|b| Some((b, plan(f, &mut notes, &pointers, &uses, b, turning(f, &cfg, b), widest)?))).collect();
     if plans.is_empty() {
         return Change::None;
     }
@@ -52,6 +54,12 @@ fn run(body: &mut Body) -> Change {
 
 fn packable(ty: Type) -> bool {
     !ty.is_vector() && ty != Type::B1 && (ty.is_int() || ty.is_float())
+}
+fn is_row(ty: Type, widest: u32) -> bool {
+    ty.is_vector() && ty.scalar() != Type::B1 && (16..=widest / 2).contains(&ty.bytes())
+}
+fn joined(ty: Type, count: usize) -> Type {
+    ty.scalar().vec(ty.lanes() * count as u32)
 }
 fn turning(f: &Function, cfg: &Cfg, b: Block) -> Option<Vec<Value>> {
     let params = &f.blocks[b].params;
@@ -79,6 +87,7 @@ enum Kind {
     Store,
     Param,
     Dropped,
+    Splat,
 }
 
 struct Node {
@@ -147,6 +156,10 @@ struct Packer<'a> {
     again: Vec<Value>,
     param: FxHashMap<Value, usize>,
     inside: FxHashMap<Value, u32>,
+    widest: u32,
+    loads: Option<FxHashMap<(Value, Value, u32, Type, i64), u32>>,
+    splats: FxHashMap<Value, u32>,
+    lowest: FxHashMap<(Value, Value, u32, Type), i64>,
 }
 
 enum Seed {
@@ -154,7 +167,7 @@ enum Seed {
     Params(Vec<Value>),
 }
 
-fn plan(f: &Function, notes: &mut Notes, pointers: &Pointers, uses: &[u32], b: Block, again: Option<Vec<Value>>) -> Option<Packs> {
+fn plan(f: &Function, notes: &mut Notes, pointers: &Pointers, uses: &[u32], b: Block, again: Option<Vec<Value>>, widest: u32) -> Option<Packs> {
     let insts = &f.blocks[b].insts;
     let mut inside: FxHashMap<Value, u32> = FxHashMap::default();
     if again.is_some() {
@@ -178,6 +191,10 @@ fn plan(f: &Function, notes: &mut Notes, pointers: &Pointers, uses: &[u32], b: B
         again: again.unwrap_or_default(),
         param: params.iter().enumerate().map(|(k, v)| (*v, k)).collect(),
         inside,
+        widest,
+        loads: None,
+        splats: FxHashMap::default(),
+        lowest: FxHashMap::default(),
     };
     p.order_of_effects(pointers)?;
     p.stores();
@@ -303,7 +320,7 @@ impl Packer<'_> {
         let mut keys = vec![];
         for at in 0..self.insts.len() as u32 {
             let (Inst::Store(v, _, _, m), Some((place, _))) = (self.op(at), &self.places[at as usize]) else { continue };
-            if !packable(f.ty(v)) || m.has(Mem::NONTEMPORAL | Mem::AHEAD) {
+            if !packable(f.ty(v)) && !is_row(f.ty(v), self.widest) || m.has(Mem::NONTEMPORAL | Mem::AHEAD) {
                 continue;
             }
             let (base, index, scale, offset) = place.parts();
@@ -313,6 +330,9 @@ impl Packer<'_> {
                 vec![]
             }).push((offset, at));
         }
+        if keys.iter().any(|k| k.3.is_vector()) {
+            self.find_loads();
+        }
         for key in keys {
             let size = key.3.bytes() as i64;
             let mut all = groups.remove(&key).unwrap();
@@ -320,7 +340,8 @@ impl Packer<'_> {
             let mut k = 0;
             while k < all.len() {
                 let run = (k + 1..all.len()).take_while(|j| all[*j].0 == all[j - 1].0 + size).count() + 1;
-                let found = WIDTHS.iter().map(|w| (*w as i64 / size) as usize).find(|n| *n <= run && self.tree(Seed::At(all[k..k + n].iter().map(|s| s.1).collect())));
+                let widths = if packable(key.3) { WIDTHS } else { ROW_WIDTHS };
+                let found = widths.iter().map(|w| (*w as i64 / size) as usize).find(|n| (2..=run).contains(n) && self.tree(Seed::At(all[k..k + n].iter().map(|s| s.1).collect())));
                 k += found.unwrap_or(1);
             }
         }
@@ -471,6 +492,10 @@ impl Packer<'_> {
                 return false;
             }
         }
+        if self.nodes[k].kind == Kind::Splat {
+            self.loads_behind(k, depth);
+            return true;
+        }
         for part in order {
             let lanes = self.nodes[k].parts[part].clone();
             self.value_node(&lanes, depth - 1);
@@ -485,7 +510,7 @@ impl Packer<'_> {
             return None;
         }
         let results = || -> Vec<Value> { at.iter().map(|a| f.insts[self.insts[*a as usize]].first).collect() };
-        let small = |ty: Type| ty.is_int() && at.len() < FEWEST_INT_LANES;
+        let small = |ty: Type| !ty.is_vector() && ty.is_int() && at.len() < FEWEST_INT_LANES;
         if let Inst::Store(v, ..) = ops[0] {
             let ty = f.ty(v);
             let stored = ops.iter().map(|o| if let Inst::Store(v, ..) = o { Some(*v) } else { None }).collect::<Option<Vec<Value>>>()?;
@@ -495,7 +520,10 @@ impl Packer<'_> {
             return Some((Node { kind: Kind::Store, lanes: vec![], at: at.to_vec(), ty, parts: vec![stored] }, vec![0]));
         }
         let ty = f.ty(f.insts[self.insts[at[0] as usize]].first.some()?);
-        if !packable(ty) || small(ty) || !matches!(at.len() as u32 * ty.bytes(), 16 | 32) || results().iter().any(|v| f.ty(*v) != ty) {
+        let row = is_row(ty, self.widest);
+        let whole = at.len() as u32 * ty.bytes();
+        let fits = matches!(whole, 16 | 32) || whole == 64 && self.widest == 64 && matches!(ops[0], Inst::Load(..));
+        if !(packable(ty) && fits || row && whole <= self.widest) || small(ty) || results().iter().any(|v| f.ty(*v) != ty) {
             return None;
         }
         let made = |kind, parts| Node { kind, lanes: results(), at: at.to_vec(), ty, parts };
@@ -509,7 +537,8 @@ impl Packer<'_> {
                 let lanewise = match o {
                     BinOp::FAdd | BinOp::FSub | BinOp::FMul | BinOp::FDiv | BinOp::FMin | BinOp::FMax => true,
                     BinOp::Add | BinOp::Sub | BinOp::And | BinOp::Or | BinOp::Xor => true,
-                    BinOp::Mul => matches!(ty, Type::I16 | Type::I32),
+                    BinOp::Mul => matches!(ty.scalar(), Type::I16 | Type::I32),
+                    BinOp::SMin | BinOp::SMax | BinOp::UMin | BinOp::UMax => row && ty.scalar_bytes() < 8,
                     _ => false,
                 };
                 if !lanewise || f.ty(a) != ty {
@@ -545,8 +574,77 @@ impl Packer<'_> {
                 }
                 Some((made(Kind::Op, parts), vec![0, 1, 2]))
             }
+            Inst::Splat(..) => {
+                let part = ops.iter().map(|x| if let Inst::Splat(_, a) = x { Some(*a) } else { None }).collect::<Option<Vec<Value>>>()?;
+                let same = part.iter().all(|v| *v == part[0]);
+                (same || self.behind(&part, ty).is_some()).then(|| (made(Kind::Splat, vec![part]), vec![]))
+            }
+            Inst::Shuffle(a, b, picks) if f.ty(a) == ty => {
+                let mut parts = vec![vec![], vec![]];
+                for op in &ops {
+                    let Inst::Shuffle(p, q, m) = *op else { return None };
+                    if f.ty(p) != ty || f.consts[m] != f.consts[picks] {
+                        return None;
+                    }
+                    parts[0].push(p);
+                    parts[1].push(if a == b { p } else { q });
+                    if a == b && p != q {
+                        return None;
+                    }
+                }
+                Some((made(Kind::Op, parts), vec![0, 1]))
+            }
             _ => None,
         }
+    }
+
+    fn behind(&self, lanes: &[Value], ty: Type) -> Option<Vec<u32>> {
+        let loads = self.loads.as_ref()?;
+        let place = |v: Value| self.places[*self.local.get(&v)? as usize].as_ref().filter(|p| !p.1).map(|p| p.0);
+        let first = place(lanes[0])?;
+        let (base, index, scale, from) = first.parts();
+        let (one, row) = (ty.scalar_bytes() as i64, ty.bytes() as i64);
+        for (k, v) in lanes.iter().enumerate() {
+            let (b, i, s, at) = place(*v)?.parts();
+            if (b, i, s) != (base, index, scale) || at != from.checked_add(k as i64 * row)? {
+                return None;
+            }
+        }
+        let lowest = self.lowest.get(&(base, index, scale, ty.scalar())).copied()?;
+        let starts = (0..row / one).filter_map(|j| from.checked_sub(j * one));
+        let (even, odd): (Vec<i64>, Vec<i64>) = starts.partition(|s| s.wrapping_sub(lowest) % row == 0);
+        even.into_iter().chain(odd).find_map(|start| {
+            (0..lanes.len() as i64 * row / one).map(|k| loads.get(&(base, index, scale, ty.scalar(), start.checked_add(k * one)?)).copied()).collect()
+        })
+    }
+    fn loads_behind(&mut self, k: usize, depth: u32) {
+        let (lanes, ty) = (self.nodes[k].parts[0].clone(), self.nodes[k].ty);
+        if lanes.iter().any(|v| self.taken(*v)) || lanes.iter().all(|v| *v == lanes[0]) {
+            return;
+        }
+        let Some(at) = self.behind(&lanes, ty) else { return };
+        let row = ty.lanes() as usize;
+        let columns: Vec<Vec<u32>> = (0..row).filter_map(|j| at.iter().skip(j).step_by(row).map(|a| self.splats.get(&self.f.insts[self.insts[*a as usize]].first).copied()).collect()).collect();
+        if self.node(at, depth) {
+            for c in columns {
+                self.node(c, depth);
+            }
+        }
+    }
+    fn find_loads(&mut self) {
+        let mut loads = FxHashMap::default();
+        for at in 0..self.insts.len() as u32 {
+            if let Inst::Splat(_, x) = self.op(at) {
+                self.splats.insert(x, at);
+            }
+            let (Inst::Load(ty, .., m), Some((place, false))) = (self.op(at), &self.places[at as usize]) else { continue };
+            if packable(ty) && !m.has(Mem::NONTEMPORAL | Mem::AHEAD) {
+                let (base, index, scale, from) = place.parts();
+                loads.entry((base, index, scale, ty, from)).or_insert(at);
+                self.lowest.entry((base, index, scale, ty)).and_modify(|l| *l = from.min(*l)).or_insert(from);
+            }
+        }
+        self.loads = Some(loads);
     }
 
     fn follows(&self, first: u32, other: u32, k: i64) -> bool {
@@ -581,10 +679,14 @@ impl Packer<'_> {
                 2 + if o.commutative() { straight.max(deeper(a, d) + deeper(b, c)) } else { straight }
             }
             (Inst::Un(o, a), Inst::Un(p, b)) if o == p => 2 + deeper(a, b),
+            (Inst::Splat(..), Inst::Splat(..)) => 2,
             _ => 0,
         }
     }
 
+    fn splat_of(&self, n: &Node) -> Option<Wide> {
+        wide_splat(|v| self.notes.lane(v), &self.nodes, n)
+    }
     fn source(&self, lanes: &[Value], ty: Type) -> Source {
         source(self.f, |v| self.notes.lane(v), &self.nodes, lanes, ty)
     }
@@ -614,6 +716,14 @@ impl Packer<'_> {
                 }
             }
             match n.at.first() {
+                Some(_) if n.kind == Kind::Splat => {
+                    let from = self.splat_of(n);
+                    if !matches!(from, Some(Wide::Picks(_))) {
+                        n.parts[0].iter().for_each(|v| self.notes.mark(*v).wanted = true);
+                    }
+                    total += if from.is_some() { 1.0 } else { 2.0 * n.at.len() as f32 };
+                    continue;
+                }
                 Some(at) => total += weight(&f.insts[self.insts[*at as usize]].op, n.ty, n.at.len() as u32),
                 None => n.parts[0].iter().for_each(|v| self.notes.mark(*v).taken += 1),
             }
@@ -688,10 +798,24 @@ impl Packer<'_> {
     }
 }
 
+enum Wide {
+    Same,
+    Picks(usize),
+}
+fn wide_splat(lane: impl Fn(Value) -> Option<(usize, usize)>, nodes: &[Node], n: &Node) -> Option<Wide> {
+    let lanes = &n.parts[0];
+    if lanes.iter().all(|v| *v == lanes[0]) {
+        return Some(Wide::Same);
+    }
+    let (from, _) = lane(lanes[0])?;
+    let whole = lanes.len() as u32 * n.ty.bytes();
+    (nodes[from].lanes.len() as u32 * nodes[from].ty.bytes() == whole && lanes.iter().all(|v| lane(*v).is_some_and(|x| x.0 == from))).then_some(Wide::Picks(from))
+}
+
 fn weight(op: &Inst, ty: Type, lanes: u32) -> f32 {
     let halves = if lanes * ty.bytes() > 16 { 2.0 } else { 1.0 };
     match op {
-        op if is_slow(op) => if ty == Type::F64 { 5.0 * halves } else { 3.0 * halves },
+        op if is_slow(op) => if ty.scalar() == Type::F64 { 5.0 * halves } else { 3.0 * halves },
         Inst::Load(..) => 0.5,
         _ => 1.0,
     }
@@ -703,7 +827,7 @@ fn source(f: &Function, lane: impl Fn(Value) -> Option<(usize, usize)>, nodes: &
     {
         return Source::Node(n);
     }
-    if lanes.iter().all(|v| bits(f, *v).is_some()) {
+    if lanes.iter().all(|v| constant(f, *v).is_some()) {
         return Source::Const;
     }
     if lanes.iter().all(|v| *v == lanes[0]) {
@@ -722,10 +846,11 @@ fn source(f: &Function, lane: impl Fn(Value) -> Option<(usize, usize)>, nodes: &
     Source::Shuffle(from[0], *from.last().unwrap())
 }
 
-fn bits(f: &Function, v: Value) -> Option<u64> {
+fn constant(f: &Function, v: Value) -> Option<Vec<u8>> {
     match f.def_inst(v)? {
-        Inst::Iconst(_, k) => Some(k as u64),
-        Inst::Fconst(_, k) => Some(k),
+        Inst::Iconst(ty, k) => Some(k.to_le_bytes()[..ty.bytes() as usize].to_vec()),
+        Inst::Fconst(ty, k) => Some(k.to_le_bytes()[..ty.bytes() as usize].to_vec()),
+        Inst::Vconst(_, c) => Some(f.consts[c].to_vec()),
         _ => None,
     }
 }
@@ -779,10 +904,27 @@ fn put(f: &mut Function, out: &mut Vec<InstId>, op: Inst, ty: Type, span: Span) 
 }
 
 fn together(f: &mut Function, out: &mut Vec<InstId>, lanes: &[Value], ty: Type, span: Span) -> Value {
-    let wide = ty.vec(lanes.len() as u32);
-    if let Some(known) = lanes.iter().map(|v| bits(f, *v)).collect::<Option<Vec<u64>>>() {
-        let c = f.consts.push(known.iter().flat_map(|k| k.to_le_bytes()[..ty.bytes() as usize].to_vec()).collect());
+    let wide = joined(ty, lanes.len());
+    if let Some(known) = lanes.iter().map(|v| constant(f, *v)).collect::<Option<Vec<Vec<u8>>>>() {
+        let c = f.consts.push(known.concat().into());
         return put(f, out, Inst::Vconst(wide, c), wide, span);
+    }
+    if ty.is_vector() {
+        let row = ty.lanes();
+        let mut mix = |f: &mut Function, a: Value, b: Value, picks: Vec<u8>| {
+            let to = ty.scalar().vec(picks.len() as u32);
+            let c = f.consts.push(picks.into());
+            put(f, out, Inst::Shuffle(a, b, c), to, span)
+        };
+        if lanes.iter().all(|v| *v == lanes[0]) {
+            return mix(f, lanes[0], lanes[0], (0..wide.lanes()).map(|k| (k % row) as u8).collect());
+        }
+        let mut parts = lanes.to_vec();
+        while parts.len() > 1 {
+            let both = 2 * f.ty(parts[0]).lanes();
+            parts = parts.chunks(2).map(|c| mix(f, c[0], c[1], (0..both as u8).collect())).collect();
+        }
+        return parts[0];
     }
     let first = put(f, out, Inst::Splat(wide, lanes[0]), wide, span);
     let others = if lanes.iter().all(|v| *v == lanes[0]) { &[] } else { &lanes[1..] };
@@ -797,9 +939,14 @@ impl Emitter<'_> {
     fn node(&mut self, k: usize, with: &mut Subst) {
         let n = &self.p.nodes[k];
         let count = n.at.len();
-        let ty = n.ty.vec(count as u32);
+        let ty = joined(n.ty, count);
         let ids: Vec<InstId> = n.at.iter().map(|a| self.p.insts[*a as usize]).collect();
         let span = self.f.spans[ids[0]];
+        if n.kind == Kind::Splat {
+            self.vectors[k] = self.splat(n, ty, span);
+            self.lanes_alone(k, span, with);
+            return;
+        }
         let parts: Vec<Value> = n.parts.iter().map(|lanes| self.part(lanes, n.ty, span)).collect();
         let first = self.f.insts[ids[0]].op;
         let shared = |f: &Function| {
@@ -821,6 +968,12 @@ impl Emitter<'_> {
             Inst::Bin(o, ..) => Inst::Bin(o, parts[0], parts[1]),
             Inst::Un(o, _) => Inst::Un(o, parts[0]),
             Inst::Fma(..) => Inst::Fma(parts[0], parts[1], parts[2]),
+            Inst::Shuffle(.., m) => {
+                let row = n.ty.lanes() as u8;
+                let one = self.f.consts[m].clone();
+                let all = (0..count as u8).flat_map(|k| one.iter().map(move |x| if *x < row { x + k * row } else { x - row + (k + count as u8) * row })).collect();
+                Inst::Shuffle(parts[0], parts[1], self.f.consts.push(all))
+            }
             _ => unreachable!(),
         };
         if n.kind == Kind::Store {
@@ -835,28 +988,51 @@ impl Emitter<'_> {
         let n = &self.p.nodes[k];
         for (at, lane) in n.lanes.iter().enumerate() {
             if self.p.scalars.contains(lane) {
-                let x = self.ins(Inst::Extract(self.vectors[k], at as u8), n.ty, span);
+                let x = if n.ty.is_vector() {
+                    let row = n.ty.lanes() as usize;
+                    let c = self.f.consts.push((at * row..(at + 1) * row).map(|k| k as u8).collect());
+                    self.ins(Inst::Shuffle(self.vectors[k], self.vectors[k], c), n.ty, span)
+                } else {
+                    self.ins(Inst::Extract(self.vectors[k], at as u8), n.ty, span)
+                };
                 with.insert(*lane, x);
             }
         }
     }
     fn param(&mut self, k: usize, with: &mut Subst) {
         let n = &self.p.nodes[k];
-        self.vectors[k] = self.f.add_param(self.b, n.ty.vec(n.lanes.len() as u32));
+        self.vectors[k] = self.f.add_param(self.b, joined(n.ty, n.lanes.len()));
         let span = self.p.insts.first().map_or(Span::NONE, |i| self.f.spans[*i]);
         self.lanes_alone(k, span, with);
+    }
+
+    fn splat(&mut self, n: &Node, ty: Type, span: Span) -> Value {
+        let lanes = &n.parts[0];
+        match wide_splat(|v| self.p.lane_of.get(&v).copied(), &self.p.nodes, n) {
+            Some(Wide::Same) => self.ins(Inst::Splat(ty, lanes[0]), ty, span),
+            Some(Wide::Picks(from)) => {
+                let picks = lanes.iter().flat_map(|v| std::iter::repeat_n(self.p.lane_of[v].1 as u8, n.ty.lanes() as usize)).collect();
+                let c = self.f.consts.push(picks);
+                self.ins(Inst::Shuffle(self.vectors[from], self.vectors[from], c), ty, span)
+            }
+            None => {
+                let alone: Vec<Value> = lanes.iter().map(|v| self.ins(Inst::Splat(n.ty, *v), n.ty, span)).collect();
+                together(self.f, &mut self.out, &alone, n.ty, span)
+            }
+        }
     }
 
     fn part(&mut self, lanes: &[Value], ty: Type, span: Span) -> Value {
         if let Some(v) = self.made.get(lanes) {
             return *v;
         }
-        let wide = ty.vec(lanes.len() as u32);
+        let wide = joined(ty, lanes.len());
+        let row = ty.lanes() as usize;
         let v = match source(self.f, |v| self.p.lane_of.get(&v).copied(), &self.p.nodes, lanes, ty) {
             Source::Node(k) => return self.vectors[k],
             Source::Const | Source::Splat | Source::Gather => together(self.f, &mut self.out, lanes, ty, span),
             Source::Shuffle(a, b) => {
-                let picks = lanes.iter().map(|v| self.p.lane_of[v]).map(|(n, k)| (k + if n == a { 0 } else { lanes.len() }) as u8).collect();
+                let picks = lanes.iter().map(|v| self.p.lane_of[v]).flat_map(|(n, k)| (0..row).map(move |j| ((k + if n == a { 0 } else { lanes.len() }) * row + j) as u8)).collect();
                 let c = self.f.consts.push(picks);
                 self.ins(Inst::Shuffle(self.vectors[a], self.vectors[b], c), wide, span)
             }
