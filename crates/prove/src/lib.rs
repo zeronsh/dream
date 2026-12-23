@@ -298,7 +298,7 @@ pub fn conditions_of_trusted(p: &Program) -> Conditions {
     }
     let own = |d: DefId| p.is_trusted(d) && !p.is_std(d);
     let mut all = conditions(p, own);
-    believe_shared(p, own, &mut all);
+    believe_marked(p, own, &mut all);
     let mut called: Vec<DefId> = p.fns.keys().copied().filter(|d| p.is_trusted(*d) && believes_c(p, *d)).collect();
     called.sort();
     all.assumed.extend(called.into_iter().map(|owner| Assumption { span: p.defs[owner].span, owner, what: dream_base::Symbol::intern("C passes what the parameters say"), raw: true, outside: Some(p.defs[owner].name) }));
@@ -318,7 +318,7 @@ pub fn assumed_by_word(p: &Program, of: impl IntoIterator<Item = DefId>) -> Vec<
 pub fn conditions_of_std(p: &Program) -> Conditions {
     let own = |d: DefId| p.is_std(d);
     let mut all = conditions(p, own);
-    believe_shared(p, own, &mut all);
+    believe_marked(p, own, &mut all);
     let promised = |d: &DefId| own(*d) && p.fns[d].intrinsic.is_some() && p.contract(*d).is_some_and(|b| !b.raw_ensures.is_empty());
     let mut promised: Vec<DefId> = p.fns.keys().copied().filter(promised).collect();
     promised.sort();
@@ -331,10 +331,14 @@ pub fn conditions_of_std(p: &Program) -> Conditions {
     }
     all
 }
-fn believe_shared(p: &Program, own: impl Fn(DefId) -> bool, all: &mut Conditions) {
-    let mut shared: Vec<DefId> = p.adts.keys().copied().filter(|d| p.defs[*d].shared && own(*d)).collect();
-    shared.sort();
-    all.assumed.extend(shared.into_iter().map(|owner| Assumption { span: p.defs[owner].span, owner, what: dream_base::Symbol::intern("several threads may use it at once"), raw: true, outside: None }));
+fn believe_marked(p: &Program, own: impl Fn(DefId) -> bool, all: &mut Conditions) {
+    let marks = |d: DefId| [(p.defs[d].shared, "several threads may use it at once"), (p.defs[d].exclusive, "it changes only through mut")];
+    let mut marked: Vec<DefId> = p.adts.keys().copied().filter(|d| marks(*d).iter().any(|m| m.0) && own(*d)).collect();
+    marked.sort();
+    for owner in marked {
+        let said = marks(owner).into_iter().filter(|m| m.0);
+        all.assumed.extend(said.map(|m| Assumption { span: p.defs[owner].span, owner, what: dream_base::Symbol::intern(m.1), raw: true, outside: None }));
+    }
 }
 pub fn conditions(p: &Program, of: impl Fn(DefId) -> bool) -> Conditions {
     let sh = Shared::new(p);

@@ -118,8 +118,9 @@ impl Props {
                 let Some(a) = p.adts.get(&d) else { return UNKNOWN_CONTENT };
                 let confined = ["Confined", "OfTasks"].iter().any(|n| p.lang.items.get(&Symbol::intern(n)) == Some(&d));
                 let handle = p.is_handle(d);
+                let exclusive = p.defs[d].exclusive;
                 let bound = if confined || handle && !p.defs[d].shared { CONFINED } else { 0 };
-                let mut r = if a.linear { LINEAR } else { 0 } | bound | if confined || handle { SHARED | CHANNELS } else { 0 };
+                let mut r = if a.linear { LINEAR } else { 0 } | bound | if confined || handle && !exclusive { SHARED | CHANNELS } else { 0 };
                 for f in a.variants.iter().flat_map(|v| &v.fields) {
                     r |= self.field(p, f.ty, args, handle);
                 }
@@ -129,7 +130,7 @@ impl Props {
                 if p.lang.items.get(&sym::REF) == Some(&d) {
                     r = r & !(GROWS | CHANNELS) | REFS;
                     r |= if self.of(p, args[0]) & (REFS | GENERIC) != 0 { LINKS } else { 0 };
-                } else if handle && self.keeps_only_cells(p, a) {
+                } else if handle && !exclusive && self.keeps_only_cells(p, a) {
                     r = r & !(GROWS | CHANNELS) | REFS | LINKS;
                 }
                 if r & O != 0 && dream_sema::resolve::is_copy(p, t) {

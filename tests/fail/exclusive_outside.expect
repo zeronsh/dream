@@ -1,0 +1,7 @@
+error[E0104]: `@exclusive` can only be used inside std
+ --> tests/fail/exclusive_outside.dream:1:2
+  |
+1 | @exclusive
+  |  ^^^^^^^^^
+
+1 error; `dream explain E0104` tells more

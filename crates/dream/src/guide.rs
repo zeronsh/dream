@@ -255,7 +255,7 @@ std.memory (`dream api ptr std.memory` lists all): `load` and `peek` need `ready
 The compiler tries to prove each one from `requires`, from the `invariant` of types and loops and from what was done before; E0714 names the ones it cannot. `--accept-assume` records
 those in `dream.assume`, where a review sees them and a change is noticed; `--no-assume` or `--no-assume=MODULE` refuses a build that rests on them; `dream trust` counts them. Builds without `-O`, `dream test` and `--interp`
 check bounds, lifetime, initialization and alignment while the program runs, also for memory of a `Vec` or a `String`; past its length but inside its room nothing is noticed. A type with a pointer in it cannot be built, copied or opened by other modules, stays in the region its
-memory came from and on its thread; `impl Copy for X {}` makes it copyable, `@shared` lets threads share it. Use `std.refs` first: it is as fast and needs none of this.", [
+memory came from and on its thread; `impl Copy for X {}` makes it copyable, `@shared` lets threads share it, and `@exclusive` says that it changes only through `mut`, as a `Vec` does, so that it may keep what a `Ref` may not. Use `std.refs` first: it is as fast and needs none of this.", [
         ("@trusted", "alone on the first line"),
         ("invariant owned(", "true whenever others see a Stack"),
         (".store(value)", "follows from `len < room` and the invariant"),

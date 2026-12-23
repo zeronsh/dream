@@ -1,0 +1,56 @@
+@trusted
+
+use std.alloc.Arena
+use std.intrinsics.{addr_of, align_of, size_of}
+
+struct Slot<W: Owned> { run: move fn(mut Bag<W>) }
+
+struct Bag<W: Owned> {
+    at: ptr<Slot<W>>
+    pub world: W
+}
+
+@exclusive
+struct Tagged<T> { at: ptr<T> }
+impl<T> Copy for Tagged<T> {}
+
+impl<W: Owned> Bag<W> {
+    fn new(move world: W, move run: move fn(mut Bag<W>)) -> Bag<W>
+        needs Alloc
+    {
+        let at = Alloc.alloc(size_of<Slot<W>>(), align_of<Slot<W>>()).cast<Slot<W>>()
+        at.store(Slot { run: move run })
+        Bag { at, world: move world }
+    }
+    fn put(mut self, move run: move fn(mut Bag<W>)) { self.at.store(Slot { run: move run }) }
+    fn tag(self) -> Tagged<Slot<W>> { Tagged { at: self.at } }
+}
+
+struct Told { tag: Tagged<Slot<i64>>? = None }
+
+fn leaves() -> Bag<i64> {
+    provide Alloc = Arena {}
+    Bag.new(1, move |mut b| b.world += 1)
+}
+fn tagged() -> Tagged<Slot<i64>> {
+    provide Alloc = Arena {}
+    Bag.new(1, move |mut b| b.world += 1).tag()
+}
+fn kept(mut told: Told) {
+    provide Alloc = Arena {}
+    told.tag = Some(Bag.new(1, move |mut b| b.world += 1).tag())
+}
+fn put(mut bag: Bag<i64>) {
+    provide Alloc = Arena {}
+    let name = "a".to_string()
+    bag.put(move |mut b| b.world += name.len as i64)
+}
+fn lent(mut bag: Bag<i64>, name: String)
+    needs Alloc
+{
+    bag.put(move |mut b| b.world += name.len as i64)
+}
+fn said(x: view i64) -> Tagged<i64> {
+    Tagged { at: addr_of(x) }
+}
+fn main() {}

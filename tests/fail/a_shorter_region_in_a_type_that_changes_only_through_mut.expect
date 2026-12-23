@@ -1,0 +1,58 @@
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_shorter_region_in_a_type_that_changes_only_through_mut.dream:33:5
+   |
+32 |     provide Alloc = Arena {}
+   |                     -------- the block's memory comes from here
+33 |     Bag.new(1, move |mut b| b.world += 1)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_shorter_region_in_a_type_that_changes_only_through_mut.dream:37:5
+   |
+36 |     provide Alloc = Arena {}
+   |                     -------- the block's memory comes from here
+37 |     Bag.new(1, move |mut b| b.world += 1).tag()
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0505]: this stores memory of this `provide` block in `told`, which the caller keeps
+  --> tests/fail/a_shorter_region_in_a_type_that_changes_only_through_mut.dream:41:5
+   |
+40 |     provide Alloc = Arena {}
+   |                     -------- freed when this block ends
+41 |     told.tag = Some(Bag.new(1, move |mut b| b.world += 1).tag())
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = fill `told` outside the `provide` block, or build a local value and copy the result
+
+error[E0505]: this stores memory of this `provide` block in `bag`, which the caller keeps
+  --> tests/fail/a_shorter_region_in_a_type_that_changes_only_through_mut.dream:46:5
+   |
+44 |     provide Alloc = Arena {}
+   |                     -------- freed when this block ends
+45 |     let name = "a".to_string()
+46 |     bag.put(move |mut b| b.world += name.len as i64)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = fill `bag` outside the `provide` block, or build a local value and copy the result
+
+error[E0506]: `name` is only borrowed here, so its `String` cannot be moved out
+  --> tests/fail/a_shorter_region_in_a_type_that_changes_only_through_mut.dream:51:18
+   |
+48 | fn lent(mut bag: Bag<i64>, name: String)
+   |                            ---- write `move name` to take ownership
+...
+51 |     bag.put(move |mut b| b.world += name.len as i64)
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = copy it with `.clone()`, pass it on as a plain argument, or swap in a replacement with `replace(mut place, new)`
+
+error[E0504]: this keeps an address in `x`, which is only lent here
+  --> tests/fail/a_shorter_region_in_a_type_that_changes_only_through_mut.dream:54:18
+   |
+54 |     Tagged { at: addr_of(x) }
+   |                  ^^^^^^^^^^
+   |                          |
+   |                          borrowed here
+   = a type with a pointer in it owns its memory or shares that of the region: nothing would stop its user from keeping it longer than the loan
+   = keep a view (`view T`, `[T]`) instead of the pointer, or take the memory from `Alloc`
+
+6 errors; `dream explain E0504` tells more

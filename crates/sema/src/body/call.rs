@@ -198,7 +198,7 @@ impl<'a> Fcx<'a> {
         }
         let from = sig.generics.parent_count as usize;
         let own = &sig.generics.params[from..];
-        let declared = own.iter().filter(|p| matches!(p.kind, GenericKind::Type | GenericKind::Const(_))).count();
+        let declared = own.iter().filter(|p| matches!(p.kind, GenericKind::Type | GenericKind::Const(_)) || p.is_named && matches!(p.kind, GenericKind::Implicit(_))).count();
         let given = &self.ast.generic_args[targs];
         if given.len() != declared {
             let plural = if declared == 1 { "" } else { "s" };
@@ -210,6 +210,28 @@ impl<'a> Fcx<'a> {
             let t = self.cx.generic_arg(self.ast, env, *g, own[i].kind.constant(), &mut Sink { diags: &mut self.diags, infer: Some(&mut self.s.infer) }, 0);
             self.well_formed(t, span);
             self.s.infer.unify(inst[from + i], t);
+            if let GenericKind::Implicit(bound) = own[i].kind {
+                self.fits_callback(t, bound.subst(inst), span);
+            }
+        }
+    }
+
+    fn fits_callback(&mut self, t: Ty, bound: Ty, span: Span) {
+        let bound = self.normalize(bound);
+        let t = self.s.infer.shallow(t);
+        let TyKind::Fn(want) = bound.kind() else { return };
+        if t == Ty::ERROR {
+            return;
+        }
+        let is_owned = match t.kind() {
+            TyKind::Closure(..) => true,
+            TyKind::Fn(f) => f.kind == FnKind::Owned,
+            TyKind::Param(i, _) => matches!(self.generics.params[i as usize].kind, GenericKind::Implicit(b) if matches!(b.kind(), TyKind::Fn(f) if f.kind == FnKind::Owned)),
+            _ => false,
+        };
+        let is_same = self.callable(t).is_some_and(|(ps, ret, _, fails)| ps.len() == want.params.len() && ps.iter().zip(want.params).all(|(a, b)| a.0 == b.0 && self.s.infer.unify(b.1, a.1)) && self.s.infer.unify(want.ret, ret) && fails.iter().all(|f| want.fails.contains(f)));
+        if !is_owned || !is_same {
+            self.mismatch(span, bound, t);
         }
     }
 
@@ -669,7 +691,10 @@ impl<'a> Fcx<'a> {
 
     pub fn call_value(&mut self, f: ExprId, args: List<ast::Arg>, want: Ty, span: Span) -> ExprId {
         let _ = want;
-        let t = self.shallow_ty(f);
+        let t = match self.shallow_ty(f) {
+            t if let TyKind::View(x) = t.kind() && let x = self.s.infer.shallow(x) && matches!(x.kind(), TyKind::Fn(_) | TyKind::Param(..)) => x,
+            t => t,
+        };
         let given = &self.ast.args[args];
         if t == Ty::ERROR {
             self.check_args_loosely(args);
@@ -803,7 +828,15 @@ impl<'a> Fcx<'a> {
             ast::ExprKind::Paren(x) => return self.callback(x, ft, slot, hidden, receiver),
             ast::ExprKind::Closure { .. } => {
                 let lent = receiver.and_then(|r| self.receiver_lent_to_block(e, ft, r));
-                self.closure(e, Some(ft), lent)
+                let id = self.body.closures.next_id();
+                if ft.kind == FnKind::Owned {
+                    self.in_place.push(id);
+                }
+                let made = self.closure(e, Some(ft), lent);
+                if ft.kind == FnKind::Owned && matches!(self.body.exprs[made].kind, ExprKind::Closure(_)) {
+                    self.owns_what_it_uses(id, span);
+                }
+                made
             }
             _ => match self.function_value(e) {
                 Some(f) => self.eta(f, ft, span),
@@ -1104,7 +1137,7 @@ impl<'a> Fcx<'a> {
     fn end_closure(&mut self, id: ClosureId, kind: FnKind, params: Vec<ClosureParam>, body: ExprId, span: Span) -> ExprId {
         let f = self.frames.pop().unwrap();
         self.closure_ranges[id.0 as usize].1 = self.body.exprs.len() as u32;
-        if kind == FnKind::Owned && self.captures_anything(id) {
+        if kind == FnKind::Owned && !self.in_place.contains(&id) && self.captures_anything(id) {
             self.need_alloc(span, "an owned callback that captures");
         }
         self.services.truncate(f.services_base);
@@ -1141,10 +1174,14 @@ impl<'a> Fcx<'a> {
         if let Some(t) = extra.first() {
             self.diags.push(Diag::error("E0301", span, format!("this callback can fail with `{}`, which its type `{}` does not allow", self.show(*t), self.show(to))));
         }
+        self.owns_what_it_uses(id, span);
+        self.push(ExprKind::Coerce(Coercion::Closure, e), to, span)
+    }
+    fn owns_what_it_uses(&mut self, id: ClosureId, span: Span) {
+        let alloc = Ty::new(TyKind::Service(self.cx.lang.alloc, &[]));
         if let Some(s) = self.body.closures[id].needs.iter().find(|s| **s != alloc) {
             self.diags.push(Diag::error("E0300", span, format!("an owned callback cannot capture the service `{}`", self.show(*s))).note("it may be called where the service no longer exists: let it return what is to be done, or take the callback as `fn(..)`, which may use the services of the function it is written in"));
         }
-        self.push(ExprKind::Coerce(Coercion::Closure, e), to, span)
     }
 
     fn old(&mut self, args: List<ast::Arg>, want: Ty, span: Span) -> ExprId {

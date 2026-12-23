@@ -162,7 +162,7 @@ impl Cx<'_> {
             }
             ItemKind::Trait { generics, supers, items } => {
                 let me = Ty::param(0, sym::SELF_TYPE);
-                let base = Generics { params: vec![GenericParam { name: sym::SELF_TYPE, kind: GenericKind::Type, at: written(a, it.name.span, supers) }], parent_count: 0, bounds: vec![] };
+                let base = Generics { params: vec![GenericParam { name: sym::SELF_TYPE, kind: GenericKind::Type, at: written(a, it.name.span, supers), is_named: true }], parent_count: 0, bounds: vec![] };
                 let mut g = self.generics(a, src.scope, Some(&base), generics, (Some(me), &[]), &[], diags);
                 g.parent_count = 0;
                 let own: Vec<Ty> = g.params.iter().enumerate().skip(1).map(|(i, p)| Ty::param(i as u32, p.name)).collect();
@@ -308,12 +308,25 @@ impl Cx<'_> {
             } else {
                 GenericKind::Type
             };
-            out.params.push(GenericParam { name: p.name.sym, kind, at: written(a, p.name.span, p.bounds) });
+            out.params.push(GenericParam { name: p.name.sym, kind, at: written(a, p.name.span, p.bounds), is_named: true });
         }
         for (i, p) in own.iter().enumerate() {
-            let me = Ty::param(out.parent_count + i as u32, p.name.sym);
+            let at = out.parent_count as usize + i;
+            let me = Ty::param(at as u32, p.name.sym);
             for b in &a.ty_lists[p.bounds] {
                 let env = TyEnv { scope, generics: &out, self_ty, assoc };
+                if let A::Fn { .. } = a.tys[*b].kind {
+                    let called = self.lower_ty(a, env, *b, &mut Sink { diags, infer: None });
+                    let is_owned = matches!(called.kind(), TyKind::Fn(f) if f.kind == FnKind::Owned);
+                    if !is_owned && called != Ty::ERROR {
+                        diags.push(Diag::error("E0220", a.tys[*b].span, "a type parameter for a callback is an owned one").note(format!("write `{}: move fn(..)`; a callback that is only called needs no name: take it as `body: fn(..)`", p.name.sym)));
+                    } else if a.ty_lists[p.bounds].len() > 1 {
+                        diags.push(Diag::error("E0220", a.tys[*b].span, format!("`{}` is a callback, so it has no other bounds", p.name.sym)));
+                    } else if is_owned {
+                        out.params[at].kind = GenericKind::Implicit(called);
+                    }
+                    continue;
+                }
                 if let Some(trait_) = self.lower_bound(a, env, me, *b, &mut Sink { diags, infer: None }) {
                     out.bounds.push(Bound { ty: me, trait_ });
                 }
@@ -507,12 +520,12 @@ impl Cx<'_> {
                     diags.push(Diag::error("E0211", a.tys[p.ty].span, "an owned callback cannot return an `Iter`").note("return a `Vec` instead"));
                 }
                 let at = (g.params.len() + implicit.len()) as u32;
-                implicit.push(GenericParam { name: p.name.sym, kind: GenericKind::Implicit(ft.ret), at: Written(p.name.span) });
+                implicit.push(GenericParam { name: p.name.sym, kind: GenericKind::Implicit(ft.ret), at: Written(p.name.span), is_named: false });
                 ty = Ty::func_like(ft.kind, ft.params, Ty::param(at, p.name.sym), ft.needs, ft.fails, ft.from, ft.like);
             }
             if by_bound {
                 let at = (g.params.len() + implicit.len()) as u32;
-                implicit.push(GenericParam { name: p.name.sym, kind: GenericKind::Implicit(ty), at: Written(p.name.span) });
+                implicit.push(GenericParam { name: p.name.sym, kind: GenericKind::Implicit(ty), at: Written(p.name.span), is_named: false });
                 ty = Ty::param(at, p.name.sym);
             }
             params.push(Param { name: p.name.sym, mode: mode(p.mode), ty, default: self.thunks.get(&(src.ast, p.default)).copied() });
@@ -664,10 +677,15 @@ impl Cx<'_> {
             }
         }
     }
+    fn is_always_copy(&self, t: Ty) -> bool {
+        let known = head_key(t).and_then(|k| self.p.impl_index.get(&(self.lang.copy, k)));
+        known.is_some_and(|all| all.iter().any(|d| self.p.impls[d].generics.bounds.is_empty()))
+    }
     fn owns(&self, t: Ty, x: Ty) -> bool {
         match t.kind() {
             _ if t == x => true,
             TyKind::Tuple(ts) => ts.iter().any(|t| self.owns(*t, x)),
+            TyKind::Adt(..) if self.is_always_copy(t) => false,
             TyKind::Adt(d, ts) => ts.iter().enumerate().any(|(i, t)| self.owns(*t, x) && self.holds_argument(d, i as u32, &mut vec![])),
             TyKind::Array(t, _) => self.owns(t, x),
             _ => false,

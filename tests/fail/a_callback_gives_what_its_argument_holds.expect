@@ -1,0 +1,58 @@
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_callback_gives_what_its_argument_holds.dream:14:5
+   |
+11 |     provide Alloc = Arena {}
+   |                     -------- the block's memory comes from here
+...
+14 |     r
+   |     ^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_callback_gives_what_its_argument_holds.dream:19:5
+   |
+17 |     provide Alloc = Arena {}
+   |                     -------- the block's memory comes from here
+18 |     var g = G { all: [], name: "a".to_string() }
+19 |     hidden(mut g, |mut g| make(mut g))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the closure's result would point into `g.name`, which ends here
+  --> tests/fail/a_callback_gives_what_its_argument_holds.dream:25:43
+   |
+25 |     let (n, name) = within(mut g, |mut g| g.name.trim())
+   |                                        -  ^^^^^^^^^^^^^
+   |                                        |  |
+   |                                        |  borrowed here
+   |                                        local variable
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the closure's result would point into `own`, which ends here
+  --> tests/fail/a_callback_gives_what_its_argument_holds.dream:33:72
+   |
+33 |     let (n, name) = within(mut g, |mut g| { let own = "b".to_string(); own.trim() })
+   |                                                 ---                    ^^^^^^^^^^
+   |                                                 |                      |
+   |                                                 |                      borrowed here
+   |                                                 local variable
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the closure's result would keep a view of `g`, which only lives during this call of the closure
+  --> tests/fail/a_callback_gives_what_its_argument_holds.dream:38:25
+   |
+38 | { untold(mut g, |mut g| make(mut g)) }
+   |                         ^^^^^^^^^^^
+   = return an owned copy (`.clone()`, `.to_string()`)
+
+error[E0505]: this stores memory of this `provide` block in `out`, which the caller keeps
+  --> tests/fail/a_callback_gives_what_its_argument_holds.dream:44:5
+   |
+42 |     provide Alloc = Arena {}
+   |                     -------- freed when this block ends
+43 |     var own = G { all: [], name: "a".to_string() }
+44 |     out.push(hidden(mut own, |mut g| make(mut g)))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = fill `out` outside the `provide` block, or build a local value and copy the result
+
+6 errors; `dream explain E0504` tells more

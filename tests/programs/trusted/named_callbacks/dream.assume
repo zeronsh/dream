@@ -1,0 +1,4 @@
+tasks.Tasks.add: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+tasks.Tasks.add: Vec keeps `owned(ptr, cap)` when passed
+tasks.run: aligned(ptr_to_int(at))
+tasks.run: ready(ptr_cast(at), 1)

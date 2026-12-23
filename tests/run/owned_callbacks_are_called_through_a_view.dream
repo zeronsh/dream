@@ -1,0 +1,16 @@
+struct Row { f: move fn(i64) -> i64 }
+fn first(xs: Vec<Row>) -> view Row { xs[0] }
+fn pick(xs: Vec<Row>) -> view (move fn(i64) -> i64) { xs[1].f }
+fn main()
+    needs Alloc, Out
+{
+    let k = 3
+    var all: Vec<Row> = []
+    all.push(Row { f: move |x| x + k })
+    all.push(Row { f: move |x| x * k })
+    let f = all[0].f
+    let g = first(all).f
+    let h = pick(all)
+    Out.println("{f(1)} {g(2)} {(first(all).f)(3)} {h(4)} {pick(all)(5)}")
+    if all.iter().map(|r| r.f).next() is Some(z) { Out.println("{z(6)}") }
+}

@@ -1,0 +1,3 @@
+@exclusive
+struct Plain { n: i64 }
+fn main() {}

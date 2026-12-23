@@ -134,6 +134,16 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let (unit, out, mode) = (self.lay(Ty::UNIT), self.frames[self.fr].out, self.cx.p.sig(def).params[0].mode);
         self.call_def(def, args, vec![Operand { place, lay, mode }], unit, None, out);
     }
+    pub fn dispose_in_place(&mut self, place: Place, lay: Lay) {
+        let TyKind::Closure(d, ..) = lay.ty.kind() else { return self.dispose(place, lay) };
+        if d.is_none() || !self.frees_all() || !self.cx.owns_in_place(lay.ty) {
+            return;
+        }
+        for k in 0..lay.fields().len() as u32 {
+            let (place, lay) = self.field(place, lay, k);
+            self.dispose_in_place(place, lay);
+        }
+    }
     pub fn dispose(&mut self, place: Place, lay: Lay) {
         if self.b.dead() || !self.frees_all() || self.cx.owns(lay.ty) == Owns::Nothing {
             return;

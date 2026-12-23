@@ -1,0 +1,31 @@
+struct S { keeps: Vec<move fn()>, world: i64 }
+struct G<W> { keeps: Vec<move fn()>, world: W }
+fn s(mut x: S, body: once fn(mut S)) { body(mut x) }
+fn g<W>(mut x: G<W>, body: once fn(mut G<W>)) { body(mut x) }
+fn v<W>(mut x: Vec<W>, body: once fn(mut Vec<W>)) { body(mut x) }
+fn ns(mut b: S, n: u64) { b.world += n as i64 }
+fn ng(mut b: G<i64>, n: u64) { b.world += n as i64 }
+fn nv(mut b: Vec<move fn()>, n: u64) { if n > 100 { b.clear() } }
+fn a() -> i64 needs Alloc {
+    var x = S { keeps: [], world: 1 }
+    { let next = 3u64; s(mut x, |mut g| ns(mut g, next)) }
+    x.world += 1
+    x.world
+}
+fn b() -> i64 needs Alloc {
+    var x = G { keeps: [], world: 1 }
+    { let next = 3u64; g(mut x, |mut g| ng(mut g, next)) }
+    x.world += 1
+    x.world
+}
+fn c() -> usize needs Alloc {
+    var x: Vec<move fn()> = []
+    { let next = 3u64; v(mut x, |mut g| nv(mut g, next)) }
+    x.push(move || {})
+    x.len
+}
+fn main()
+    needs Out, Alloc
+{
+    Out.println("{a()} {b()} {c()}")
+}

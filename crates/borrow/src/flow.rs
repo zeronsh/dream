@@ -530,9 +530,11 @@ impl Builder<'_> {
             let Some(ft) = ft else { continue };
             let mut makes = self.shape(&cx, ft.ret).generics() | self.shape_of_all(&cx, ft.fails).generics();
             let mut from = Need { callee: source(i, OWNED) | source(i, DEEP), ..Need::default() };
-            for (m, t) in ft.params {
+            let named = Origin::of(ft.from, Origin::RESULT);
+            for (j, (m, t)) in ft.params.iter().enumerate() {
                 let s = self.shape(&cx, *t);
-                from.explicit |= s.explicit & VIEWS != 0;
+                let is_named = named.is_some_and(|set| set >> j & 1 != 0);
+                from.explicit |= s.explicit & VIEWS != 0 || is_named && s.explicit != 0;
                 from.generics |= s.generics();
                 let filled = *m == Mode::Mut || told.as_mut().unwrap_or(self.props).of(self.p, *t) & props::SHARED != 0;
                 makes |= if filled { s.generics() } else { 0 };
@@ -596,7 +598,9 @@ impl Builder<'_> {
         let unnamed = shapes.iter().enumerate().take(MAX_PARAMS).filter(|(_, s)| opaque(s)).fold(0u32, |a, (i, _)| a | 1 << i);
         let opaque = bits(unnamed as u64).fold(0, |a, i| a | source(i, OWNED) | source(i, DEEP));
         let mut made = Made::default();
-        let generic: Vec<Sink> = (0..generics.params.len()).map(|g| generic_sink(g, &cx, &shapes, all, sig.ambient, &mut made)).collect();
+        let is_only_called = |i: &usize| sig.params[*i].0 != Mode::Move && fn_types[*i].is_some_and(|ft| ft.kind != FnKind::Owned);
+        let captured = (0..n).filter(is_only_called).fold(0, |a, i| a | source(i, TOP));
+        let generic: Vec<Sink> = (0..generics.params.len()).map(|g| generic_sink(g, &cx, &shapes, all & !captured, sig.ambient, &mut made)).collect();
         let sink = |s: &Shape, own: Option<usize>, unable: [Sources; 3], shares: bool| -> Sink {
             let explicit = |slot: usize| match own {
                 Some(i) if slot == OWNED && s.top != 0 => source(i, OWNED) | handed_over,
@@ -718,6 +722,10 @@ impl Builder<'_> {
                 result[DEEP] = item[0] | item[1] | item[2];
             } else {
                 result = narrowed(result, set);
+                if sig.in_callback && ret.generics() != 0 {
+                    let given = sources_of(set) & all & !PLACES;
+                    result = [result[OWNED] | given & REGIONS, result[TOP] | given, result[DEEP] | given];
+                }
             }
         }
         if self.calls_handlers(sig.ret, sig.services) {
@@ -752,6 +760,7 @@ fn narrowed(sink: Sink, params: u32) -> Sink {
 }
 
 pub fn callback_type(t: Ty, generics: &Generics) -> Option<&'static FnTy> {
+    let t = if let TyKind::View(x) = t.kind() { x } else { t };
     let bound = match t.kind() {
         TyKind::Param(k, _) => match generics.params.get(k as usize)?.kind {
             GenericKind::Implicit(b) => b,

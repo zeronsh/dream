@@ -636,6 +636,11 @@ pub fn order_number<T, F>(x: T, order: F) -> u64
 pub fn spent_buffer<T, I>(items: I) -> Vec<T>
 
 @intrinsic("dispose")
-@internal
+@raw
 pub fn dispose<T>(value: T)
+    needs Alloc
+
+@intrinsic("owns_memory")
+@raw
+pub fn owns_memory<T>() -> bool
     needs Alloc

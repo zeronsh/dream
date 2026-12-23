@@ -1,0 +1,4 @@
+bag.Bag<W>.end: ready(self.base.at, 1)
+bag.Bag<W>.go: ready(self.base.at, 1)
+bag.Base: it changes only through mut
+bag.Tagged: it changes only through mut

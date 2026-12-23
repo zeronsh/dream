@@ -1,0 +1,13 @@
+fn lent<F: fn() -> i64>(move f: F) {}
+fn bounded<F: move fn() -> i64 + Copy>(move f: F) {}
+fn call<F: move fn(i64) -> i64>(move f: F) -> i64 { f(1) }
+
+fn main()
+    needs Out
+{
+    let a = 3
+    call(|x| x + a)
+    call<i64>(move |x| x)
+    call(move |x: i64| "a")
+    call(move |x| { Out.println("a"); x })
+}

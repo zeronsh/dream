@@ -1,0 +1,20 @@
+use tasks.Tasks
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var tasks = Tasks {}
+    let name = "four".to_string()
+    let by = 10
+    let other: move fn(i64) -> i64 = move |x| x + by
+    Out.println(tasks.add(move |x| x + name.len as i64))
+    Out.println(tasks.add(move |x| x * by))
+    Out.println(tasks.add(move |x| other(x)))
+    Out.println(tasks.add(move |x| "{x}{by}".to_string().len as i64))
+    Out.println(tasks.add(move |x| x))
+    tasks.run(3)
+    tasks.run(1)
+    Out.println("{tasks.total}")
+    tasks.end()
+}

@@ -142,7 +142,7 @@ impl Fcx<'_> {
         let name = self.cx.name(d);
         let why = if let Some(s) = sig.needs.first() {
             Some((format!("`{name}` needs `{}`, so it has no single address", self.show(*s)), "its code is made for the handler of each caller: hand over what it works on as a parameter".to_string()))
-        } else if sig.generics.params.iter().any(|g| matches!(g.kind, GenericKind::Implicit(_))) {
+        } else if sig.generics.params.iter().any(|g| matches!(g.kind, GenericKind::Implicit(_)) && !g.is_named) {
             Some((format!("`{name}` takes a callback, so it has no single address"), "its code is made for each callback: take a `static fn(..)` instead".to_string()))
         } else if sig.generator.is_some() || matches!(sig.ret.kind(), TyKind::Opaque(..)) {
             Some((format!("`{name}` returns an iterator, so it has no address"), "its code is made for the loop that runs it".to_string()))

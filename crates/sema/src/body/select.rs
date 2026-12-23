@@ -88,6 +88,15 @@ impl<'a> Fcx<'a> {
         if ty.has(flags::ERROR) {
             return Sel::Builtin;
         }
+        if t.args.iter().any(|a| a.has(flags::ASSOC)) {
+            let args: Vec<Ty> = t.args.iter().map(|a| self.normalize(*a)).collect();
+            if args != t.args {
+                return self.select(ty, TraitRef { def: t.def, args: intern_tys(&args) });
+            }
+            if args.iter().any(|a| a.has(flags::ASSOC) && a.has(flags::INFER)) {
+                return Sel::Unknown;
+            }
+        }
         if let TyKind::View(x) = ty.kind() {
             return if t.def == self.cx.lang.copy {
                 Sel::Builtin

@@ -1,0 +1,34 @@
+struct Named<F> { body: F, runs: i64 }
+
+fn named<F: move fn(i64) -> i64>(move body: F) -> Named<F> { Named { move body, runs: 0 } }
+
+impl<F: move fn(i64) -> i64> Named<F> {
+    fn run(mut self, n: i64) -> i64 {
+        self.runs += 1
+        (self.body)(n)
+    }
+}
+
+fn twice<F: move fn(i64) -> i64>(body: F, n: i64) -> i64 { body(body(n)) }
+
+fn text<F: move fn() -> String>(move body: F) -> String { body() }
+
+fn main()
+    needs Out
+{
+    let by = 3
+    var n = named(move |x| x * by)
+    Out.println("{n.run(5)} {n.run(6)} {n.runs}")
+    provide Alloc = Heap {}
+    let add = move |x: i64| x + by
+    Out.println("{twice(add, 1)} {twice(move |x| x * 2, 5)}")
+    let outer = named_text(move || "x{by}".to_string())
+    let made = {
+        provide Alloc = Heap {}
+        (outer.body)()
+    }
+    Out.println("{made} {text(move || "y{by}".to_string())}")
+}
+
+struct Text<F> { body: F }
+fn named_text<F: move fn() -> String>(move body: F) -> Text<F> { Text { move body } }

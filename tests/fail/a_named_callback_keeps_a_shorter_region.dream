@@ -1,0 +1,45 @@
+struct Kept<F> { body: F }
+
+fn keep<F: move fn() -> String>(move body: F) -> Kept<F> { Kept { move body } }
+fn call<F: move fn() -> String>(move body: F) -> String { body() }
+fn push<F: move fn() -> usize>(move body: F, mut all: Vec<move fn() -> usize>)
+    needs Alloc
+{
+    all.push(move || body())
+}
+
+fn allocates_in_the_block()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let kept = {
+        provide Alloc = Heap {}
+        keep(move || "x".to_string())
+    }
+    Out.println((kept.body)())
+}
+
+fn gives_what_it_allocates() -> String {
+    provide Alloc = Heap {}
+    call(move || "x".to_string())
+}
+
+fn looks_into_the_block()
+    needs Out, Alloc
+{
+    var all: Vec<move fn() -> usize> = []
+    {
+        let s = "abc".to_string()
+        let v: view str = s
+        push(move || v.len, mut all)
+    }
+    for f in all { Out.println("{f()}") }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    allocates_in_the_block()
+    Out.println(gives_what_it_allocates())
+    looks_into_the_block()
+}

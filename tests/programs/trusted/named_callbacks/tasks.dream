@@ -1,0 +1,33 @@
+@trusted
+
+use std.intrinsics.{align_of, dispose, owns_memory, size_of}
+
+pub struct Tasks {
+    core: Core = Core {}
+    pub total: i64 = 0
+}
+
+struct Core { all: Vec<Task> = [] }
+struct Task { at: ptr<u8>, run: static fn(i64, ptr<u8>) -> i64, ends: (move fn())? }
+
+fn run<F: move fn(i64) -> i64>(n: i64, at: ptr<u8>) -> i64 { (at.cast<F>().peek())(n) }
+
+impl Tasks {
+    pub fn add<F: move fn(i64) -> i64>(mut self, move body: F) -> str
+        needs Alloc
+    {
+        let at = Alloc.alloc(size_of<F>(), align_of<F>())
+        at.cast<F>().store(move body)
+        self.core.all.push(Task { at, run: run<F>, ends: if owns_memory<F>() { Some(move || dispose(at.cast<F>().peek())) } else { None } })
+        if owns_memory<F>() { "owns" } else { "plain" }
+    }
+    pub fn run(mut self, n: i64) {
+        for t in self.core.all { self.total += (t.run)(n, t.at) }
+    }
+    pub fn end(mut self)
+        needs Alloc
+    {
+        for t in self.core.all { if t.ends is Some(f) { f() } }
+        self.core.all.clear()
+    }
+}

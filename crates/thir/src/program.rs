@@ -35,6 +35,7 @@ pub struct Def {
     pub trusted: bool,
     pub raw: bool,
     pub shared: bool,
+    pub exclusive: bool,
     pub hash: Hash128,
 }
 
@@ -176,6 +177,7 @@ pub struct GenericParam {
     pub name: Symbol,
     pub kind: GenericKind,
     pub at: Written,
+    pub is_named: bool,
 }
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Written(pub Span);

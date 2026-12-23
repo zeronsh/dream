@@ -1,0 +1,43 @@
+trait Source {
+    type Value
+    fn now(self) -> Self.Value
+}
+trait Port<W, T> {
+    fn put(mut world: W, value: T)
+}
+struct One<T> { value: T }
+impl<T: Copy> Source for One<T> {
+    type Value = T
+    fn now(self) -> T { self.value }
+}
+struct Two<T> { a: T, b: T }
+impl<T: Copy> Source for Two<T> {
+    type Value = (T, T)
+    fn now(self) -> (T, T) { (self.a, self.b) }
+}
+struct Sum
+impl Port<i64, i64> for Sum {
+    fn put(mut world: i64, value: i64) { world += value }
+}
+impl Port<i64, (i64, i64)> for Sum {
+    fn put(mut world: i64, value: (i64, i64)) { world += value.0 * value.1 }
+}
+fn bind<W, S: Source, P: Port<W, S.Value>>(mut world: W, _port: P, source: S) {
+    P.put(mut world, source.now())
+}
+fn twice<W, S: Source, P: Port<W, S.Value>>(mut world: W, port: P, source: S) {
+    bind(mut world, port, source)
+    bind(mut world, port, source)
+}
+fn main()
+    needs Out
+{
+    var sum = 0
+    bind(mut sum, Sum {}, One { value: 5 })
+    let two = Two { a: 3, b: 4 }
+    bind(mut sum, Sum {}, two)
+    twice(mut sum, Sum {}, two)
+    let late = One { value: 7 }
+    bind(mut sum, Sum {}, late)
+    Out.println("{sum}")
+}

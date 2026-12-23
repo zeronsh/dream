@@ -1,0 +1,43 @@
+@trusted
+
+use std.intrinsics.{align_of, dispose, size_of}
+
+@exclusive
+struct Base<W: Owned> { at: ptr<Slot<W>> }
+
+pub struct Bag<W: Owned> {
+    base: Base<W>
+    pub world: W
+}
+
+struct Slot<W: Owned> { run: move fn(mut Bag<W>) }
+
+pub struct Place<T> { at: ptr<T> }
+impl<T> Copy for Place<T> {}
+
+pub struct Known<T> { at: ptr<T>, is_new: bool }
+impl<T> Copy for Known<T> {}
+
+@exclusive
+pub struct Tagged { at: ptr<u8> }
+impl Copy for Tagged {}
+
+pub fn seen<T>(k: Known<T>) -> Place<T> { Place { at: k.at } }
+pub fn both(k: Known<String>) -> Place<String> { seen(k) }
+
+impl<W: Owned> Bag<W> {
+    pub fn new(move world: W, move run: move fn(mut Bag<W>)) -> Bag<W>
+        needs Alloc
+    {
+        let at = Alloc.alloc(size_of<Slot<W>>(), align_of<Slot<W>>()).cast<Slot<W>>()
+        at.store(Slot { run: move run })
+        Bag { base: Base { at }, world: move world }
+    }
+    pub fn go(mut self) { (self.base.at.peek().run)(mut self) }
+    pub fn tag(self) -> Tagged { Tagged { at: self.base.at.cast<u8>() } }
+    pub fn end(mut self)
+        needs Alloc
+    {
+        dispose(self.base.at.peek().run)
+    }
+}

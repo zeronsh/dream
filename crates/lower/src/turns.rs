@@ -209,6 +209,12 @@ impl<'a> Cx<'a> {
     pub fn owns(&self, t: Ty) -> Owns {
         self.owned_by(t, &mut vec![])
     }
+    pub fn owns_in_place(&self, t: Ty) -> bool {
+        match t.kind() {
+            TyKind::Closure(d, id, args) if d.is_some() => self.closure_fields(d, id, args).iter().any(|t| self.owns_in_place(*t)),
+            _ => self.owns(t) != Owns::Nothing,
+        }
+    }
     fn owned_by(&self, t: Ty, open: &mut Vec<Ty>) -> Owns {
         let nested = |o: Owns| if o == Owns::Nothing { o } else { Owns::Nested };
         match t.kind() {

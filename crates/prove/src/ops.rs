@@ -1082,7 +1082,7 @@ impl<'p> Ops<'p> {
             }
             (Intrinsic::SizeOf, _) => self.size_of(targs[0]),
             (Intrinsic::AlignOf, _) => self.align_of(targs[0]),
-            (Intrinsic::IsCopy | Intrinsic::TypeName, _) => {
+            (Intrinsic::IsCopy | Intrinsic::OwnsMemory | Intrinsic::TypeName, _) => {
                 let k = self.kind(ret);
                 self.app(Key::Prim(op.name(), targs.first().copied().unwrap_or(Ty::UNIT)), &[], k)
             }

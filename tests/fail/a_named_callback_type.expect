@@ -1,0 +1,39 @@
+error[E0220]: a type parameter for a callback is an owned one
+ --> tests/fail/a_named_callback_type.dream:1:12
+  |
+1 | fn lent<F: fn() -> i64>(move f: F) {}
+  |            ^^^^^^^^^^^
+  = write `F: move fn(..)`; a callback that is only called needs no name: take it as `body: fn(..)`
+
+error[E0220]: `F` is a callback, so it has no other bounds
+ --> tests/fail/a_named_callback_type.dream:2:15
+  |
+2 | fn bounded<F: move fn() -> i64 + Copy>(move f: F) {}
+  |               ^^^^^^^^^^^^^^^^
+
+error[E0206]: an owned callback must capture by move: write `move` before it
+ --> tests/fail/a_named_callback_type.dream:9:10
+  |
+9 |     call(|x| x + a)
+  |          ^^^^^^^^^
+
+error[E0200]: expected `move fn(i64) -> i64`, found `i64`
+  --> tests/fail/a_named_callback_type.dream:10:5
+   |
+10 |     call<i64>(move |x| x)
+   |     ^^^^
+
+error[E0200]: expected `i64`, found `str`
+  --> tests/fail/a_named_callback_type.dream:11:24
+   |
+11 |     call(move |x: i64| "a")
+   |                        ^^^
+
+error[E0300]: an owned callback cannot capture the service `Out`
+  --> tests/fail/a_named_callback_type.dream:12:15
+   |
+12 |     call(move |x| { Out.println("a"); x })
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = it may be called where the service no longer exists: let it return what is to be done, or take the callback as `fn(..)`, which may use the services of the function it is written in
+
+6 errors; `dream explain E0220` tells more

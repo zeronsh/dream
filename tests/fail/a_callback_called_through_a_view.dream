@@ -1,0 +1,17 @@
+struct Row { f: move fn(mut Vec<str>, str) }
+fn grown(rows: Vec<Row>)
+    needs Alloc
+{
+    provide Alloc = Arena {}
+    var w: Vec<str> = ["b"]
+    let f = rows[0].f
+    f(mut w, "a")
+}
+fn stays(rows: Vec<Row>, mut w: Vec<str>)
+    needs Alloc
+{
+    let t = "local".to_string()
+    let f = rows[0].f
+    f(mut w, t)
+}
+fn main() {}

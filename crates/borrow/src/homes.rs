@@ -161,7 +161,8 @@ impl<'a> Checker<'a> {
         if mode == Mode::Read { self.shares_grown(t) } else { self.grows(t, mode) }
     }
     pub fn is_callback_operand(&self, op: &Operand) -> bool {
-        !op.ty.is_address() && matches!(op.ty.kind(), TyKind::Closure(..) | TyKind::Fn(_)) || self.is_callback(op.ty)
+        let t = if let TyKind::View(x) = op.ty.kind() { x } else { op.ty };
+        !t.is_address() && matches!(t.kind(), TyKind::Closure(..) | TyKind::Fn(_)) || self.is_callback(t)
     }
 
     pub fn homes_given(&mut self, callee: Callee, contract: &Flow, sig: Option<&FnSig>, targs: Tys, list: &[Arg], first: usize) -> Set {
@@ -215,6 +216,9 @@ impl<'a> Checker<'a> {
             let (own, made_here) = if from_caller { self.kept_by_handler() } else { (None, false) };
             let (sets, tokens) = (&self.s.sets, &self.s.tokens);
             let known = sets.get(op.val.home);
+            if known.is_empty() && self.p.is_trusted(self.def) {
+                continue;
+            }
             let foreign = sets.get(handed).iter().copied().find(|t| {
                 let is_announced = match tokens.all[*t as usize] {
                     Token::Param { local, .. } => from_caller && own != Some(local),

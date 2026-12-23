@@ -1,0 +1,17 @@
+use bag.{Bag, Tagged}
+
+struct Told { said: Vec<String> = [], tag: Tagged? = None }
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let name = "bag".to_string()
+    var bag = Bag.new(Told {}, move |mut b| b.world.said.push("{name} {b.world.said.len}".to_string()))
+    bag.go()
+    bag.go()
+    let tag = bag.tag()
+    bag.world.tag = Some(tag)
+    Out.println("{bag.world.said:?} {bag.world.tag is Some(_)}")
+    bag.end()
+}

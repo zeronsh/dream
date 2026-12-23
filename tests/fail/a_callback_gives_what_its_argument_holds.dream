@@ -1,0 +1,46 @@
+use std.alloc.Arena
+use std.refs.Ref
+struct G { all: Vec<Ref<i64>>, name: String }
+fn within<R>(mut g: G, body: once fn(mut g: G) -> R from g) -> (i64, R) { (1, body(mut g)) }
+fn hidden<R>(mut g: G, body: once fn(mut g: G) -> R from g) -> R { body(mut g) }
+fn untold<R>(mut g: G, body: once fn(mut G) -> R) -> R { body(mut g) }
+fn make(mut g: G) -> Ref<i64>
+    needs Alloc
+{ let r = Ref.new(1); g.all.push(r); r }
+fn leaves() -> Ref<i64> {
+    provide Alloc = Arena {}
+    var g = G { all: [], name: "a".to_string() }
+    let (n, r) = within(mut g, |mut g| make(mut g))
+    r
+}
+fn leaves_alone() -> Ref<i64> {
+    provide Alloc = Arena {}
+    var g = G { all: [], name: "a".to_string() }
+    hidden(mut g, |mut g| make(mut g))
+}
+fn seen() -> usize
+    needs Alloc
+{
+    var g = G { all: [], name: "a".to_string() }
+    let (n, name) = within(mut g, |mut g| g.name.trim())
+    g.name.push('c')
+    name.len
+}
+fn local() -> usize
+    needs Alloc
+{
+    var g = G { all: [], name: "a".to_string() }
+    let (n, name) = within(mut g, |mut g| { let own = "b".to_string(); own.trim() })
+    name.len
+}
+fn not_said(mut g: G) -> Ref<i64>
+    needs Alloc
+{ untold(mut g, |mut g| make(mut g)) }
+fn stored(mut g: G, mut out: Vec<Ref<i64>>)
+    needs Alloc
+{
+    provide Alloc = Arena {}
+    var own = G { all: [], name: "a".to_string() }
+    out.push(hidden(mut own, |mut g| make(mut g)))
+}
+fn main() {}

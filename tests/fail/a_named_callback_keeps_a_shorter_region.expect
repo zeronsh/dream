@@ -1,0 +1,31 @@
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/a_named_callback_keeps_a_shorter_region.dream:17:9
+   |
+16 |         provide Alloc = Heap {}
+   |                         ------- the memory belongs to this `provide` block
+17 |         keep(move || "x".to_string())
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `the block's memory` ends with this block
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_named_callback_keeps_a_shorter_region.dream:24:5
+   |
+23 |     provide Alloc = Heap {}
+   |                     ------- the block's memory comes from here
+24 |     call(move || "x".to_string())
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0502]: `all` points into memory that no longer exists
+  --> tests/fail/a_named_callback_keeps_a_shorter_region.dream:36:14
+   |
+33 |         let v: view str = s
+   |                           - `all` points into `s` since here
+34 |         push(move || v.len, mut all)
+   |         ---------------------------- `s` ends with this block
+35 |     }
+36 |     for f in all { Out.println("{f()}") }
+   |              ^^^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+3 errors; `dream explain E0503` tells more

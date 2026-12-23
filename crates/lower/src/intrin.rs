@@ -184,7 +184,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
             I::Dispose => {
                 let (p, al) = self.operand(args[0]);
-                self.dispose(p, al);
+                self.dispose_in_place(p, al);
                 return Self::unit();
             }
             I::FnAddr | I::StackNeed => return self.code_address(op, args[0], l),
@@ -250,6 +250,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             I::IsCopy => {
                 let c = resolve::is_copy(self.cx.p, t0);
                 self.b.iconst(Type::B1, c as i64)
+            }
+            I::OwnsMemory => {
+                let owns = self.frees_all() && self.cx.owns_in_place(t0);
+                self.b.iconst(Type::B1, owns as i64)
             }
             I::TypeName => return Place::Val(self.str_value(&self.cx.p.ty_str(t0))),
             I::PtrAdd => {

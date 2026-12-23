@@ -1194,7 +1194,14 @@ impl<'a> Checker<'a> {
         let error = self.outside_closure(error, c);
         for k in 0..self.served.len() {
             let (user, service) = self.served[k];
-            if user == c && !(keeps_alloc && matches!(service.kind(), TyKind::Service(d, _) if self.p.lang.items.get(&sym::ALLOC) == Some(&d))) {
+            if user != c {
+                continue;
+            }
+            let is_alloc = matches!(service.kind(), TyKind::Service(d, _) if self.p.lang.items.get(&sym::ALLOC) == Some(&d));
+            if is_alloc && closure.kind == FnKind::Owned {
+                let region = self.alloc_region();
+                captured.owned = self.union(captured.owned, region);
+            } else if !(keeps_alloc && is_alloc) {
                 let used = self.service_views(service);
                 captured.top = self.union(captured.top, used);
             }
