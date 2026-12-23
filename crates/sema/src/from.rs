@@ -3,13 +3,14 @@ use dream_ast::{self as ast, Ast, Ident};
 use dream_base::similar::Closest;
 use dream_base::written::base_name;
 use dream_base::{Diag, List, Span, Symbol, sym};
-use dream_thir::{DefKind, ImplOf, Mode, Origin, Ty};
+use dream_thir::{DefKind, ImplOf, Mode, Origin, Ty, TyKind};
 use dream_thir::{DefId, Program};
 
 pub(crate) struct Stated {
     pub into: u32,
     pub name: Symbol,
     pub is_open: bool,
+    pub may_hold_places: bool,
     pub from: List<Ident>,
 }
 
@@ -17,8 +18,12 @@ pub(crate) fn may_store(mode: Mode, t: Ty) -> bool {
     mode == Mode::Mut || !t.always_copy()
 }
 
+pub(crate) fn may_hold_places(t: Ty) -> bool {
+    t.any(&mut |t| matches!(t.kind(), TyKind::MutRef(_) | TyKind::Param(..) | TyKind::Assoc { .. } | TyKind::Any(_)))
+}
+
 pub(crate) fn clauses(a: &Ast, params: &[Stated], result: List<Ident>, of_service: bool, diags: &mut Vec<Diag>) -> Vec<Origin> {
-    let result = Stated { into: Origin::RESULT, name: sym::EMPTY, is_open: true, from: result };
+    let result = Stated { into: Origin::RESULT, name: sym::EMPTY, is_open: true, may_hold_places: false, from: result };
     let stated = params.iter().chain([&result]).filter(|s| !s.from.is_empty());
     let mut out = vec![];
     for s in stated {
@@ -32,7 +37,7 @@ pub(crate) fn clauses(a: &Ast, params: &[Stated], result: List<Ident>, of_servic
         let is_handler = |n: &Ident| of_service && s.into == Origin::RESULT && n.sym == sym::SELF_VALUE;
         for (i, n) in names.iter().enumerate() {
             match params.iter().find(|p| p.name == n.sym).or_else(|| params.iter().find(|p| base_name(p.name) == base_name(n.sym))) {
-                Some(p) if p.into == s.into && names.len() > 1 => diags.push(Diag::error("E0254", n.span, format!("`{}` always keeps what it holds, `from` lists the other parameters", n.sym)).note("its own name alone says that nothing else is stored in it")),
+                Some(p) if p.into == s.into && names.len() > 1 && !s.may_hold_places => diags.push(Diag::error("E0254", n.span, format!("`{}` always keeps what it holds, `from` lists the other parameters", n.sym)).note("its own name alone says that nothing else is stored in it")),
                 Some(p) if p.into as usize >= Origin::MOST => {}
                 Some(p) if from >> p.into & 1 != 0 => diags.push(Diag::error("E0254", n.span, format!("`{}` is listed twice", n.sym))),
                 Some(p) => from |= 1 << p.into,

@@ -334,3 +334,10 @@ needs Io, Alloc
         c.send(own.as_str()) else {}
     })
 }
+fn e0505_own_views_in_own_places(mut p: (mut str, str) from line, line: str) { p.0 = p.1 }
+fn own_views_in_own_places(mut p: (mut str, str) from (p, line), line: str) {
+    p.0 = p.1
+    p.0 = line
+}
+fn e0505_given_on_to_own_places(mut p: (mut str, str) from line, line: str) { own_views_in_own_places(mut p, line) }
+fn given_on_to_own_places(mut p: (mut str, str) from (p, line), line: str) { own_views_in_own_places(mut p, line) }

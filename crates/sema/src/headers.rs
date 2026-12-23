@@ -46,12 +46,15 @@ impl Starts {
 
 impl Cx<'_> {
     pub fn build_headers(&mut self, found: &mut Vec<Owned>, again: bool) {
+        self.knows_impls = false;
         self.pass(found, |k| matches!(k, DefKind::Struct | DefKind::Enum | DefKind::Trait | DefKind::Service | DefKind::Impl), false);
         let packages = self.sm.packages.clone();
         if !packages.is_alone() || !packages.name.is_empty() {
             found.extend(self.p.impls.iter_from(self.old.impls).filter(|(_, i)| i.ty != Ty::ERROR).filter_map(|(d, i)| Some((*d, self.outside_of_its_package(*d, i)?))));
         }
         self.index_impls(found);
+        self.knows_impls = true;
+        self.settle_projections(found);
         self.pass(found, |k| matches!(k, DefKind::Fn | DefKind::Const | DefKind::Law | DefKind::Test | DefKind::Alias), false);
         self.pass(found, |k| k == DefKind::Fn, true);
         self.index_what_gives_back(found);
@@ -316,7 +319,7 @@ impl Cx<'_> {
         }
     }
 
-    fn generics(&self, a: &Ast, scope: ScopeId, parent: Option<&Generics>, g: ast::Generics, (self_ty, assoc): (Option<Ty>, &[(Symbol, Ty)]), errors: &[Symbol], diags: &mut Vec<Diag>) -> Generics {
+    pub fn generics(&self, a: &Ast, scope: ScopeId, parent: Option<&Generics>, g: ast::Generics, (self_ty, assoc): (Option<Ty>, &[(Symbol, Ty)]), errors: &[Symbol], diags: &mut Vec<Diag>) -> Generics {
         let mut out = parent.cloned().unwrap_or_default();
         out.parent_count = out.params.len() as u32;
         let own = &a.generic_params[g.params];
@@ -620,7 +623,7 @@ impl Cx<'_> {
             diags.push(Diag::error("E0212", a.tys[f.ret].span, "a borrowed callback cannot be returned").note("write `move fn(..)` for an owned callback"));
             ret = Ty::ERROR;
         }
-        let stated: Vec<Stated> = a.params[f.params].iter().zip(&params).zip(0..).map(|((p, q), into)| Stated { into, name: p.name.sym, is_open: crate::from::may_store(q.mode, q.ty), from: p.from }).collect();
+        let stated: Vec<Stated> = a.params[f.params].iter().zip(&params).zip(0..).map(|((p, q), into)| Stated { into, name: p.name.sym, is_open: crate::from::may_store(q.mode, q.ty), may_hold_places: crate::from::may_hold_places(q.ty), from: p.from }).collect();
         let from = crate::from::clauses(a, &stated, f.from, self.p.defs[self.p.defs[d].parent].kind == DefKind::Service, diags);
         let mut sig = FnSig {
             generics: g,
@@ -1070,6 +1073,38 @@ impl Cx<'_> {
             s.from = all.into();
         }
     }
+    fn settle_projections(&mut self, found: &mut Vec<Owned>) {
+        let mut open = vec![];
+        for (d, a) in self.p.adts.iter_from(self.old.adts) {
+            for (v, x) in a.variants.iter().enumerate() {
+                for (i, f) in x.fields.iter().enumerate().filter(|(_, f)| f.ty.has(flags::ASSOC)) {
+                    let ty = crate::resolve::normalize_in(&self.p, &a.generics.bounds, f.ty);
+                    if let Some(diag) = self.missing_projection(ty, f.span) {
+                        found.push((*d, diag));
+                        open.push((*d, v, i, Ty::ERROR));
+                    } else if ty != f.ty {
+                        open.push((*d, v, i, ty));
+                    }
+                }
+            }
+        }
+        for (d, v, i, ty) in open {
+            self.p.adts.get_mut(&d).unwrap().variants[v].fields[i].ty = ty;
+        }
+    }
+    pub fn missing_projection(&self, t: Ty, span: Span) -> Option<Diag> {
+        let mut missing = None;
+        t.any(&mut |x| {
+            if let TyKind::Assoc { of, name, .. } = x.kind()
+                && !of.has(flags::PARAM | flags::ASSOC | flags::INFER)
+            {
+                missing = Some((of, name));
+            }
+            missing.is_some()
+        });
+        missing.map(|(of, name)| self.no_projection(of, ast::Ident { sym: name, span }))
+    }
+
     fn settle_views(&mut self) {
         let settle = |p: &Program, env: &[Bound], t: Ty| crate::resolve::normalize_in(p, env, t);
         let is = self.lang.is;

@@ -1,0 +1,40 @@
+trait Kept {
+    type Place
+}
+
+struct Slot { at: i64 = 3 }
+
+impl Slot {
+    fn new() -> Slot { Slot {} }
+}
+
+impl Kept for String { type Place = Slot }
+impl Kept for u32 { type Place = Slot }
+impl<T: Kept> Kept for Vec<T> { type Place = T.Place }
+impl<T: Kept> Kept for Option<T> { type Place = Vec<T.Place> }
+impl<T: Kept, const N: usize> Kept for [T; N] { type Place = [T.Place; N] }
+
+type PlaceOf<T: Kept> = T.Place
+
+struct Many { a: String.Place, b: u32.Place, c: Vec<u32>.Place, d: Option<Vec<u32>>.Place, e: PlaceOf<[String; 2]> }
+
+enum Either { One(String.Place), Two(PlaceOf<Option<u32>>) }
+
+fn first(m: Many) -> u32.Place { Slot { at: m.a.at + m.d.len as i64 + m.e[1].at } }
+
+fn count(e: Either) -> i64 {
+    match e {
+        One(s) => s.at
+        Two(all) => all.len as i64
+    }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let a = String.Place.new()
+    let b = PlaceOf<Vec<u32>>.new()
+    let c: Vec<String>.Place = a
+    let many = Many { a, b, c, d: [b, b], e: [a, Slot { at: 40 }] }
+    Out.println("{first(many).at} {count(One(a))} {count(Two([a]))} {Vec<u32>.Place.new().at}")
+}

@@ -104,7 +104,7 @@ impl<'a> Checker<'a> {
         }
         let known = self.diags.len();
         self.check_param_store(l, v, span);
-        if self.diags.len() == known && self.flow.is_some_and(|f| f.sources(i as u32).is_none()) {
+        if self.diags.len() == known && self.flow.is_some_and(|f| !f.gives_itself(i as u32)) {
             let all = v.all(&mut self.s.sets);
             let own = self.s.sets.get(all).iter().copied().find(|t| matches!(self.s.tokens.all[*t as usize], Token::Param { local, .. } if local == l));
             if let Some(own) = own {

@@ -67,7 +67,7 @@ impl<'a> Fcx<'a> {
                 Base::Ty(t) if name.sym.as_str().starts_with(|c: char| c.is_ascii_uppercase()) && self.variant_named(t, name.sym).is_none() => {
                     let env = self.env();
                     let of = self.cx.projection(env, t, name, &mut vec![]);
-                    (of != Ty::ERROR).then(|| Base::Ty(self.normalize(of)))
+                    (of != Ty::ERROR).then(|| Base::Ty(of))
                 }
                 _ => None,
             },

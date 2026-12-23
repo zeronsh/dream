@@ -486,8 +486,10 @@ impl<'a> Checker<'a> {
         for (k, into, source) in std::mem::take(&mut self.unannounced) {
             let Some(at) = self.b.sinks.iter().find(|s| s.into == into).map(|s| s.at) else { continue };
             let own = if into == Origin::RESULT { 0 } else { 1 << into };
-            let sources = (self.flow.and_then(|f| f.sources(into)).unwrap_or(0) | Origin::of(&self.stored, into).unwrap_or(0) | 1 << source) & !own;
-            let text = self.clause(if sources == 0 { own } else { sources });
+            let listed = self.flow.and_then(|f| f.sources(into)).unwrap_or(0);
+            let own = if source == into || listed & own != 0 { 0 } else { own };
+            let sources = (listed | Origin::of(&self.stored, into).unwrap_or(0) | 1 << source) & !own;
+            let text = self.clause(if sources == 0 { 1 << into } else { sources });
             self.diags[k].fix.push((at, text));
         }
     }

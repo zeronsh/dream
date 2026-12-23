@@ -322,6 +322,9 @@ impl<'a> Fcx<'a> {
         if !a.is_enum {
             return None;
         }
-        self.place_of(d, &a.variants, name, |v| v.name)
+        self.place_of(d, &a.variants, name, |v| v.name).or_else(|| {
+            let plain = crate::mentions::plain(name);
+            if plain == name { None } else { self.place_of(d, &a.variants, plain, |v| v.name) }
+        })
     }
 }

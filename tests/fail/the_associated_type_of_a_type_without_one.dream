@@ -1,0 +1,30 @@
+trait Kept {
+    type Place
+}
+
+trait Held {
+    type Place
+}
+
+trait Named {
+    type Name
+}
+
+impl Kept for u32 { type Place = i64 }
+impl Held for u32 { type Place = u8 }
+impl Named for u32 { type Name = u32 }
+
+type NameOf<T: Named> = T.Name
+
+struct Many { a: String.Name, b: NameOf<Vec<u32>>, c: u32.Name }
+
+fn both(x: u32.Place) {}
+
+fn none(x: String.Place) {}
+
+fn known(x: u32.Name) -> u64 { x }
+
+fn main() {
+    let a: NameOf<String> = 1
+    let b: u64.Name = 1
+}

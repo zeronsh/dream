@@ -360,6 +360,12 @@ impl Resolver {
             }
             fail NoType(first)
         }
+        if self.world.lookup(self.scope, first.symbol, MODULE).module.is_none() &&
+            (self.world.lookup(self.scope, first.symbol, TYPE).kind.is_some() ||
+                is_builtin_type(first.symbol))
+        {
+            return Other
+        }
         let e = self.module_path(segments)?
         if e.kind.is_none() { fail NotType { span, text: self.joined(segments) } }
         Declared(e.kind)

@@ -1,0 +1,59 @@
+struct Leaf { a: [i64; 32] }
+
+struct Tree { leaves: Vec<Leaf>, first: Leaf, n: i64 }
+
+impl Tree {
+    @noinline
+    fn sum(self, i: usize) -> i64 {
+        let x = self.leaves[i]
+        x.a[3] + x.a[i & 31]
+    }
+    @noinline
+    fn leaf(self, i: usize) -> Leaf {
+        let x = self.leaves[i]
+        let y = self.first
+        if x.a[0] > y.a[0] { x } else { y }
+    }
+    @noinline
+    fn kept(self, i: usize) -> move fn() -> i64
+        needs Alloc
+    {
+        let x = self.leaves[i]
+        move || x.a[5]
+    }
+    @noinline
+    fn changed(mut self, i: usize) -> i64 {
+        let x = self.leaves[i]
+        self.leaves[i].a[4] = 100
+        x.a[4]
+    }
+}
+
+@noinline
+fn both(t: Tree, mut into: Tree) -> i64 {
+    let x = t.first
+    into.first.a[0] = 50
+    into.leaves[0] = x
+    x.a[0] + into.leaves[0].a[1]
+}
+
+fn shifted(t: Tree) -> Leaf {
+    let x = t.leaves[1]
+    var y = x
+    y.a[1] += x.a[1]
+    y
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var t = Tree { leaves: [Leaf { a: [1; 32] }, Leaf { a: [2; 32] }], first: Leaf { a: [1; 32] }, n: 0 }
+    var taken = t.leaf(1)
+    let kept = t.kept(1)()
+    t.leaves[1].a[5] = 9
+    taken.a[0] = 7
+    var u = Tree { leaves: [t.first], first: t.first, n: 1 }
+    let moved = shifted(t)
+    t.leaves[1].a[1] = 30
+    Out.println("{t.sum(1)} {taken.a[0]} {taken.a[5]} {t.leaves[1].a[0]} {kept} {t.changed(1)} {t.leaves[1].a[4]} {both(t, mut u)} {u.first.a[0]} {moved.a[1]}")
+}

@@ -1,0 +1,22 @@
+trait Put { fn put(mut self from line, line: str) }
+
+impl Put for (mut str, str) {
+    fn put(mut self from line, line: str) { self.0 = self.1 }
+}
+
+fn own(mut p: (mut str, str) from line, line: str) { p.0 = p.1 }
+
+fn both(mut p: (mut str, str) from (p, line), line: str) {
+    p.0 = p.1
+    p.0 = line
+}
+
+fn given_on(mut p: (mut str, str) from line, line: str) { both(mut p, line) }
+
+fn list(mut out: Vec<str> from (out, line), line: str)
+    needs Alloc
+{
+    out.push(line)
+}
+
+fn main() {}

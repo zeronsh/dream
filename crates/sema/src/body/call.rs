@@ -1249,7 +1249,7 @@ impl<'a> Fcx<'a> {
                 ty = self.s.infer.fresh(Kind::Any, pspan);
             }
             let name = if let ast::PatKind::Bind { name, .. } = self.ast.pats[p.pat].kind { name.sym } else { sym::UNDERSCORE };
-            stated.push(Stated { into: first + i as u32, name, is_open: crate::from::may_store(mode, ty), from: p.from });
+            stated.push(Stated { into: first + i as u32, name, is_open: crate::from::may_store(mode, ty), may_hold_places: crate::from::may_hold_places(ty), from: p.from });
             match self.ast.pats[p.pat].kind {
                 ast::PatKind::Bind { name, sub: ast::PatId::NONE, .. } if !handed => {
                     let l = self.local(name.sym, ty, mode == Mode::Mut, LocalKind::Param(mode), pspan);

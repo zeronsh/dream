@@ -107,6 +107,9 @@ impl Flow {
     pub fn sources(&self, into: u32) -> Option<u32> {
         Origin::of(&self.from, into)
     }
+    pub fn gives_itself(&self, param: u32) -> bool {
+        self.sources(param).is_some_and(|s| s >> param & 1 != 0)
+    }
     pub fn shows_captured(&self, into: u32) -> bool {
         self.params.get(into as usize).is_some_and(|s| (s[TOP] | s[DEEP]) & PRODUCED != 0)
     }

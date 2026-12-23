@@ -140,6 +140,19 @@ fn a_table_of_marked_functions_follows_every_change_of_the_modules_it_lists() {
 }
 
 #[test]
+fn a_variant_that_a_macro_names_is_the_one_of_its_module() {
+    let dir = fresh("variants");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/parts.dream"),
+        "use std.macros.{Code, Tokens}\n\npub trait Many { fn count(self) -> i64 }\npub enum Part { One(i64), Many(i64) }\npub fn read(part: Part) -> i64 { if part is Many(n) { n } else { 0 } }\npub macro many(input: Tokens) -> Code { quote { read(Many($(input.code()))) } }\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("src/main.dream"), "use parts.many\n\nenum Other { Many }\n\nfn main() needs Out {\n    let other = Other.Many\n    if other is Many { Out.println(\"{many! { 5 }}\") }\n}\n").unwrap();
+    assert_eq!(succeeds(&dir, &["run"]), "5\n");
+}
+
+#[test]
 fn files_read_while_compiling_are_followed_and_lie_in_the_program_once() {
     let dir = fresh("files");
     let write = |name: &str, text: &str| {

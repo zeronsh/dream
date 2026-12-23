@@ -33,6 +33,8 @@ pub fn on_target(op: Intrinsic, target: Target, card: bool) -> Option<bool> {
     }
 }
 
+const SMALL_COPY: u64 = 64;
+
 impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn dead_place(&mut self, l: Lay) -> Place {
         if l.ssa { Place::Val(Vals::dead(l.n())) } else { Place::Mem(Addr::ptr(Value::NONE)) }
@@ -599,6 +601,24 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn adopts(&mut self, e: ExprId, mode: Mode, p: Place) -> bool {
         let t = self.type_of(e);
         mode == Mode::Move && !p.is_refilled() && !dream_sema::resolve::is_copy(self.cx.p, t)
+    }
+    fn lies_still(&mut self, pat: PatId, init: ExprId, l: Lay) -> bool {
+        let (b, def) = (self.body(), self.frames[self.fr].def);
+        let PatKind::Bind { local, sub: PatId::NONE } = b.pats[pat].kind else { return false };
+        if l.size <= SMALL_COPY || b.locals[local].mutable || !dream_sema::resolve::is_copy(self.cx.p, l.ty) || self.cx.p.is_trusted(def) {
+            return false;
+        }
+        let mut at = init;
+        let root = loop {
+            match b.exprs[at].kind {
+                ExprKind::Local(root) => break root,
+                ExprKind::Field(x, _) | ExprKind::Index(x, _) if !matches!(self.type_of(x).kind(), TyKind::Ptr(_) | TyKind::MutRef(_)) => at = x,
+                ExprKind::Coerce(Coercion::VecToSlice | Coercion::ArrayToSlice, x) => at = x,
+                _ => return false,
+            }
+        };
+        let handles = self.cx.p.impls.get(&self.cx.p.defs[def].parent).is_some_and(|i| matches!(i.of, dream_thir::ImplOf::Service(..)));
+        b.locals[root].kind == LocalKind::Param(Mode::Read) && at != init && !handles && b.closures.raw.iter().all(|c| c.captures.iter().all(|x| x.local != root || x.mode == Mode::Read))
     }
     pub fn is_place(&mut self, e: ExprId) -> bool {
         match self.kind(e) {
@@ -1345,7 +1365,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     if els.is_none() {
                         let loose = s.loose.len();
                         let p = s.eval(init, None);
-                        let adopts = s.adopts(init, mode, p);
+                        let adopts = s.adopts(init, mode, p) || s.lies_still(pat, init, l);
                         if !s.b.dead() {
                             let ours = adopts && s.is_left_to_us(init, l, loose);
                             let p = if ours { s.settle(p, l) } else { p };

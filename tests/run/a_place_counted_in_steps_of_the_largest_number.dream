@@ -1,7 +1,7 @@
 @noinline
-fn turns(mut xs: [i32], n: usize, m: usize) {
-    for i in 0usize..=n {
-        xs[((i * 9223372036854775807usize) % 13usize)] = xs[((i * 9223372036854775807usize) % 13usize)] +% xs[m]
+fn turns(mut xs: [i32], n: u64, m: usize) {
+    for i in 0u64..=n {
+        xs[((i * 9223372036854775807u64) % 13u64) as usize] = xs[((i * 9223372036854775807u64) % 13u64) as usize] +% xs[m]
     }
 }
 

@@ -941,7 +941,7 @@ impl<'a> Checker<'a> {
                 let own = (OWNED..=PLACE).filter(|_| i - first < flow::MAX_PARAMS).fold(0, |a, slot| a | source(i - first, slot));
                 let sink = sink.map(|s| s & !own);
                 let v = self.gather_all(&sink, op.ty, &site, false);
-                self.store_in_places_held(op.val, v, contract.sources((i - first) as u32).is_some(), self.span(e));
+                self.store_in_places_held(op.val, v, contract.gives_itself((i - first) as u32), self.span(e));
             }
             let (Some(pl), Mode::Mut) = (op.place, op.mode) else { continue };
             if names_refs(i) && self.props(op.ty) & props::REFS != 0 && let Some(sink) = contract.params.get(i - first) {
