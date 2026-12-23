@@ -8,13 +8,13 @@ use dream_x64::asm::{Alu, Cond, vop};
 pub const INLINE_COPY: i64 = 256;
 pub const INLINE_EQ: i64 = 128;
 
-fn chunks(n: u32) -> Vec<(u32, u32)> {
+fn chunks(n: u32, widest: u32) -> Vec<(u32, u32)> {
     let mut out = vec![];
     let mut at = 0;
     while at < n {
         let rem = n - at;
-        let fit = if rem >= 32 { 32 } else { rem.next_power_of_two() };
-        if fit <= n && fit != rem && rem < 32 {
+        let fit = rem.next_power_of_two().min(widest);
+        if fit <= n && fit > rem {
             out.push((n - fit, fit));
             break;
         }
@@ -28,6 +28,9 @@ fn chunks(n: u32) -> Vec<(u32, u32)> {
 const MEM_EFFECT: u8 = MInst::EFFECT | MInst::READS | MInst::WRITES;
 
 impl Isel<'_, X64> {
+    fn widest_copy(&self) -> u32 {
+        if self.wide { self.cx.cpu.vector_bytes().max(32) } else { 32 }
+    }
     fn load_chunk(&mut self, am: Am, size: u32) -> VReg {
         let flags = MInst::READS;
         if size >= 16 {
@@ -52,7 +55,7 @@ impl Isel<'_, X64> {
                     return;
                 }
                 let (dm, sm) = (self.amode(d, 0), self.amode(s, 0));
-                for (o, size) in chunks(k as u32) {
+                for (o, size) in chunks(k as u32, self.widest_copy()) {
                     let t = self.load_chunk(sm.offset(o as i32), size);
                     self.store_chunk(t, dm.offset(o as i32), size);
                 }
@@ -71,7 +74,7 @@ impl Isel<'_, X64> {
             return;
         }
         let (dm, sm) = (self.amode(d, 0), self.amode(s, 0));
-        let loaded: Vec<(VReg, u32, u32)> = chunks(k as u32).into_iter().map(|(o, size)| (self.load_chunk(sm.offset(o as i32), size), o, size)).collect();
+        let loaded: Vec<(VReg, u32, u32)> = chunks(k as u32, self.widest_copy()).into_iter().map(|(o, size)| (self.load_chunk(sm.offset(o as i32), size), o, size)).collect();
         for (t, o, size) in loaded {
             self.store_chunk(t, dm.offset(o as i32), size);
         }
@@ -84,7 +87,7 @@ impl Isel<'_, X64> {
                 }
                 let dm = self.amode(d, 0);
                 let k = k as u32;
-                let cs = chunks(k);
+                let cs = chunks(k, self.widest_copy());
                 let widest = cs.iter().map(|c| c.1).max().unwrap();
                 let c = self.iconst(b).map(|c| c as u8);
                 let word = c.map(|c| c as u64 * 0x0101_0101_0101_0101);
@@ -147,7 +150,7 @@ impl Isel<'_, X64> {
         }
         if k < 16 {
             let mut acc: Option<VReg> = None;
-            for (o, size) in chunks(k) {
+            for (o, size) in chunks(k, 32) {
                 let x = self.load_chunk(am.offset(o as i32), size);
                 let d = self.gpr();
                 if size >= 4 {
@@ -304,10 +307,10 @@ impl Isel<'_, X64> {
 mod tests {
     #[test]
     fn chunks_cover_exactly() {
-        for n in 1..=256u32 {
+        for (n, widest) in (1..=256u32).flat_map(|n| [(n, 32), (n, 64)]) {
             let mut seen = vec![false; n as usize];
-            for (o, s) in super::chunks(n) {
-                assert!(s.is_power_of_two() && s <= 32);
+            for (o, s) in super::chunks(n, widest) {
+                assert!(s.is_power_of_two() && s <= widest);
                 seen[o as usize..(o + s) as usize].fill(true);
             }
             assert!(seen.iter().all(|x| *x), "{n}");

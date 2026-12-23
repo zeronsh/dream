@@ -369,7 +369,7 @@ impl Promoter<'_> {
             if hi - lo != a.ty.bytes() {
                 v.2 = true;
                 let part = a.ty.scalar_bytes();
-                v.3 = if a.ty.is_vector() || v.3 != 0 && v.3 != part || (a.lo - lo) % part != 0 { u32::MAX } else { part };
+                v.3 = if v.3 != 0 && v.3 != part || (a.lo - lo) % a.ty.bytes() != 0 || a.ty.scalar() == Type::B1 { u32::MAX } else { part };
             } else if v.1 == 0 {
                 (v.0, v.1) = (a.ty, 1);
             } else if v.0 == Type::B1 && a.ty == Type::I8 {
@@ -386,8 +386,9 @@ impl Promoter<'_> {
                 let ty = match size {
                     1 | 2 | 4 | 8 if !partial && exact > 0 => Some(ty),
                     1 | 2 | 4 | 8 => Some(Type::int_of_bytes(size)),
-                    16 | 32 if !partial && exact > 0 => Some(ty),
+                    16 | 32 | 64 if !partial && exact > 0 => Some(ty),
                     16 | 32 if part == 4 || part == 8 => Some(Type::int_of_bytes(part).vec(size / part)),
+                    64 if exact > 0 && (part == 4 || part == 8) => Some(Type::int_of_bytes(part).vec(size / part)),
                     16 | 32 if !partial => Some(Type::I64.vec(size / 8)),
                     _ => None,
                 };

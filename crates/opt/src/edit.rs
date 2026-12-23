@@ -76,6 +76,10 @@ impl<'a> Emitter<'a> {
     pub fn bin(&mut self, op: BinOp, a: Value, b: Value) -> Value {
         self.emit(Inst::Bin(op, a, b))
     }
+    fn shuffle(&mut self, a: Value, b: Value, lanes: Vec<u8>) -> Value {
+        let c = self.f.consts.push(lanes.into());
+        self.emit(Inst::Shuffle(a, b, c))
+    }
     pub fn coerce(&mut self, v: Value, to: Type) -> Value {
         let from = self.f.ty(v);
         if from == to {
@@ -107,6 +111,11 @@ impl<'a> Emitter<'a> {
         if from.is_vector() && from.scalar() == ty {
             return self.emit(Inst::Extract(v, (at / ty.bytes()) as u8));
         }
+        if ty.bytes() > 8 {
+            let (n, first) = (ty.lanes(), at / ty.scalar_bytes());
+            let v = self.coerce(v, ty.scalar().vec(from.bytes() / ty.scalar_bytes()));
+            return self.shuffle(v, v, (first..first + n).map(|l| l as u8).collect());
+        }
         let int = Type::int_of_bytes(ty.bytes());
         let part = if from.is_vector() {
             let v = self.coerce(v, int.vec(from.bytes() / ty.bytes()));
@@ -126,6 +135,14 @@ impl<'a> Emitter<'a> {
         let (whole_ty, ty) = (self.f.ty(old), self.f.ty(v));
         if whole_ty.bytes() == ty.bytes() {
             return self.coerce(v, whole_ty);
+        }
+        if ty.bytes() > 8 {
+            let lanes = whole_ty.bytes() / ty.scalar_bytes();
+            let (n, first) = (ty.lanes(), at / ty.scalar_bytes());
+            let old = self.coerce(old, ty.scalar().vec(lanes));
+            let wide = self.shuffle(v, v, (0..lanes).map(|l| (l % n) as u8).collect());
+            let new = self.shuffle(old, wide, (0..lanes).map(|l| if (first..first + n).contains(&l) { lanes + l } else { l } as u8).collect());
+            return self.coerce(new, whole_ty);
         }
         let int = Type::int_of_bytes(ty.bytes());
         let part = self.coerce(v, int);

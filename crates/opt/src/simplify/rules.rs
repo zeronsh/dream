@@ -1490,6 +1490,18 @@ impl Simplifier<'_> {
                 let (x, y) = (self.cast(CastOp::Bitcast, whole, x), self.cast(CastOp::Bitcast, whole, y));
                 Some(self.cmp(cc, x, y))
             }
+            Inst::Reduce(o @ (RedOp::Or | RedOp::And), x) if t != Type::B1 && self.single(a) => {
+                let negative = match cc {
+                    Cc::Slt if k == 0 => true,
+                    Cc::Sgt if k == m => false,
+                    Cc::Eq | Cc::Ne if (k == 0 || k == m) && self.f.holds_whole_lanes(x, 4) => (cc == Cc::Eq) == (k == m),
+                    _ => return None,
+                };
+                let bits = if self.f.ty(x).lanes() > 32 { Type::I64 } else { Type::I32 };
+                let full = if o == RedOp::Or { 0 } else { mask(self.f.ty(x).lanes()) };
+                let set = self.build(Inst::Un(UnOp::MoveMask, x), bits, None);
+                Some(self.cmp_k(if negative == (o == RedOp::And) { Cc::Eq } else { Cc::Ne }, set, full))
+            }
             Inst::Cast(o @ (CastOp::Zext | CastOp::Sext), _, x) => {
                 let xt = self.f.ty(x);
                 let xw = xt.scalar_bits();

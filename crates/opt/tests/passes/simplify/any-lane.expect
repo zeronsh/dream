@@ -1,0 +1,41 @@
+
+func @any_is_negative(v0: i32x8) -> b1 export {
+b0:
+  v1 = iconst.i32 0
+  v2 = movemask v0
+  v3 = cmp.ne v2, v1
+  ret v3
+}
+
+func @all_are_negative(v0: i32x8) -> b1 export {
+b0:
+  v1 = iconst.i32 255
+  v2 = movemask v0
+  v3 = cmp.eq v2, v1
+  ret v3
+}
+
+func @some_is_not_negative(v0: i64x2) -> b1 export {
+b0:
+  v1 = iconst.i32 3
+  v2 = movemask v0
+  v3 = cmp.ne v2, v1
+  ret v3
+}
+
+func @any_is_small(v0: f64x4, v1: f64x4) -> b1 export {
+b0:
+  v2 = iconst.i32 0
+  v3 = fcmp.ole v0, v1
+  v4 = movemask v3
+  v5 = cmp.ne v4, v2
+  ret v5
+}
+
+func @not_a_mask(v0: i32x8) -> b1 export {
+b0:
+  v1 = iconst.i32 0
+  v2 = reduce.or v0
+  v3 = cmp.ne v2, v1
+  ret v3
+}
