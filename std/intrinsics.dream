@@ -1,3 +1,6 @@
+use std.cpu.{
+    AES, AES_IN_VECTORS, CARRYLESS, CARRYLESS_PAIRS, CRC32C, SHA256, on_cpu_with, on_newer_cpu
+}
 use std.memory.{agreed, aligned, alone, apart, inside, is_text, lasting, ready, within}
 
 @intrinsic("size_of")
@@ -318,66 +321,87 @@ pub fn cpu_features() -> u64
 
 @intrinsic("carryless_low")
 pub fn carryless_low(a: Simd<u64, 2>, b: Simd<u64, 2>) -> Simd<u64, 2>
+    requires on_cpu_with(CARRYLESS)
 
 @intrinsic("carryless_high")
 pub fn carryless_high(a: Simd<u64, 2>, b: Simd<u64, 2>) -> Simd<u64, 2>
+    requires on_cpu_with(CARRYLESS)
 
 @intrinsic("carryless_low")
 pub fn carryless_low_pairs(a: Simd<u64, 4>, b: Simd<u64, 4>) -> Simd<u64, 4>
+    requires on_cpu_with(CARRYLESS_PAIRS)
 
 @intrinsic("carryless_high")
 pub fn carryless_high_pairs(a: Simd<u64, 4>, b: Simd<u64, 4>) -> Simd<u64, 4>
+    requires on_cpu_with(CARRYLESS_PAIRS)
 
 @intrinsic("carryless_low")
 pub fn carryless_low_wide(a: Simd<u64, 8>, b: Simd<u64, 8>) -> Simd<u64, 8>
+    requires on_cpu_with(AES_IN_VECTORS)
 
 @intrinsic("carryless_high")
 pub fn carryless_high_wide(a: Simd<u64, 8>, b: Simd<u64, 8>) -> Simd<u64, 8>
+    requires on_cpu_with(AES_IN_VECTORS)
 
 @intrinsic("multiply_low_52")
 pub fn multiply_low_52(a: Simd<u64, 8>, b: Simd<u64, 8>) -> Simd<u64, 8>
+    requires on_newer_cpu()
 
 @intrinsic("multiply_high_52")
 pub fn multiply_high_52(a: Simd<u64, 8>, b: Simd<u64, 8>) -> Simd<u64, 8>
+    requires on_newer_cpu()
 
 @intrinsic("crc32c_word")
 pub fn crc32c_word(crc: u64, word: u64) -> u64
+    requires on_cpu_with(CRC32C)
 
 @intrinsic("sha_message_first")
 pub fn sha_message_first(a: Simd<u32, 4>, b: Simd<u32, 4>) -> Simd<u32, 4>
+    requires on_cpu_with(SHA256)
 
 @intrinsic("sha_message_second")
 pub fn sha_message_second(a: Simd<u32, 4>, b: Simd<u32, 4>) -> Simd<u32, 4>
+    requires on_cpu_with(SHA256)
 
 @intrinsic("sha_rounds")
 pub fn sha_rounds(cdgh: Simd<u32, 4>, abef: Simd<u32, 4>, words: Simd<u32, 4>) -> Simd<u32, 4>
+    requires on_cpu_with(SHA256)
 
 @intrinsic("sha_hash")
 pub fn sha_hash(abcd: Simd<u32, 4>, efgh: Simd<u32, 4>, words: Simd<u32, 4>) -> Simd<u32, 4>
+    requires on_cpu_with(SHA256)
 
 @intrinsic("sha_hash_second")
 pub fn sha_hash_second(efgh: Simd<u32, 4>, abcd: Simd<u32, 4>, words: Simd<u32, 4>) -> Simd<u32, 4>
+    requires on_cpu_with(SHA256)
 
 @intrinsic("sha_schedule")
 pub fn sha_schedule(a: Simd<u32, 4>, c: Simd<u32, 4>, d: Simd<u32, 4>) -> Simd<u32, 4>
+    requires on_cpu_with(SHA256)
 
 @intrinsic("aes_round")
 pub fn aes_round(state: Simd<u8, 16>, key: Simd<u8, 16>) -> Simd<u8, 16>
+    requires on_cpu_with(AES)
 
 @intrinsic("aes_last_round")
 pub fn aes_last_round(state: Simd<u8, 16>, key: Simd<u8, 16>) -> Simd<u8, 16>
+    requires on_cpu_with(AES)
 
 @intrinsic("aes_round")
 pub fn aes_round_wide(state: Simd<u8, 64>, key: Simd<u8, 64>) -> Simd<u8, 64>
+    requires on_cpu_with(AES_IN_VECTORS)
 
 @intrinsic("aes_last_round")
 pub fn aes_last_round_wide(state: Simd<u8, 64>, key: Simd<u8, 64>) -> Simd<u8, 64>
+    requires on_cpu_with(AES_IN_VECTORS)
 
 @intrinsic("aes_undo_round")
 pub fn aes_undo_round(state: Simd<u8, 16>, key: Simd<u8, 16>) -> Simd<u8, 16>
+    requires on_cpu_with(AES)
 
 @intrinsic("aes_undo_last_round")
 pub fn aes_undo_last_round(state: Simd<u8, 16>, key: Simd<u8, 16>) -> Simd<u8, 16>
+    requires on_cpu_with(AES)
 
 @intrinsic("atomic_load")
 @raw

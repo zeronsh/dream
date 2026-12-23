@@ -62,7 +62,7 @@ pub struct Shared<'p> {
     infos: Slots<(FnInfo, Reads)>,
     demands: Slots<bool>,
     own: Slots<(Own, Reads)>,
-    pub conditions: OnceLock<FxHashMap<(Intrinsic, bool), DefId>>,
+    pub conditions: OnceLock<FxHashMap<(Intrinsic, i128), DefId>>,
     shared: Mutex<FxHashMap<Ty, bool>>,
     pub lawful: Mutex<FxHashMap<DefId, crate::law::Answer>>,
     pub terminates: Mutex<FxHashMap<DefId, crate::law::Answer>>,

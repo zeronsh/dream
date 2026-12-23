@@ -1,6 +1,9 @@
 use std.aes.Aes
 use std.checksum.{from_hex, to_hex}
-use std.cpu.{has_aes, has_carryless, has_newer_cpu, has_wide_aes}
+use std.cpu.{
+    AES_IN_VECTORS, CARRYLESS, has_aes, has_carryless, has_newer_cpu, has_wide_aes, on_cpu_with,
+    on_newer_cpu
+}
 use std.intrinsics.{
     aes_last_round, aes_last_round_wide, aes_round, aes_round_wide, black_box, bswap,
     carryless_high, carryless_high_wide, carryless_low, carryless_low_wide, mul_wide,
@@ -71,7 +74,9 @@ impl Product {
         Product { low: Pair.splat(0), high: Pair.splat(0), middle: Pair.splat(0) }
     }
     @inline
-    fn add(self, a: Pair, by: Pair, folded: Pair) -> Product {
+    fn add(self, a: Pair, by: Pair, folded: Pair) -> Product
+        requires on_cpu_with(CARRYLESS)
+    {
         Product {
             low: self.low ^ carryless_low(a, by),
             high: self.high ^ carryless_high(a, by),
@@ -79,7 +84,9 @@ impl Product {
         }
     }
     @inline
-    fn reduced(self) -> Pair {
+    fn reduced(self) -> Pair
+        requires on_cpu_with(CARRYLESS)
+    {
         let middle = self.middle ^ self.low ^ self.high
         let low = self.low ^ arranged(middle, LOW_UP)
         let high = self.high ^ arranged(middle, HIGH_DOWN)
@@ -102,7 +109,9 @@ fn gathered(x: WidePair) -> Pair {
 }
 
 @inline
-fn reduced_wide(low: WidePair, high: WidePair, middle: WidePair) -> WidePair {
+fn reduced_wide(low: WidePair, high: WidePair, middle: WidePair) -> WidePair
+    requires on_cpu_with(CARRYLESS)
+{
     let all = Product { low: gathered(low), high: gathered(high), middle: gathered(middle) }
     alone(all.reduced())
 }
@@ -193,7 +202,7 @@ impl Counted {
     }
     @inline
     fn times(self, all: Product, x: Pair, left: usize) -> Product
-        requires left < POWERS
+        requires left < POWERS && on_cpu_with(CARRYLESS)
     {
         let at = 2 * (POWERS - 1 - left)
         all.add(x, Pair.load(self.powers[at..at + 2]), Pair.load(self.folded[at..at + 2]))
@@ -240,6 +249,7 @@ impl Counted {
         seals: bool
     ) -> Pair
         requires from.len <= data.len && ROUNDS < 15
+        requires on_cpu_with(AES_IN_VECTORS) && on_cpu_with(CARRYLESS)
     {
         let direct = from.len / WIDE_BATCH * WIDE_BATCH
         data[direct..from.len].copy_from(from[direct..])
@@ -274,8 +284,7 @@ impl Counted {
                 } else {
                     data[at..][..WIDE_BATCH]
                 }
-                var (low, high, middle) =
-                    (WidePair.splat(0), WidePair.splat(0), WidePair.splat(0))
+                var (low, high, middle) = (WidePair.splat(0), WidePair.splat(0), WidePair.splat(0))
                 for step in 0..WIDE_STEPS {
                     for i in 0..WIDE_STEPS { b[i] = aes_round_wide(b[i], key[step + 1]) }
                     let part = WideBlock.load(coded[step * WIDE..][..WIDE])
@@ -498,7 +507,9 @@ fn taken_in(h: [WidePair; 3], data: [u8]) -> [WidePair; 3]
 }
 
 @inline
-fn multiplied(h: [WidePair; 3], r: [WidePair; 3]) -> [WidePair; 3] {
+fn multiplied(h: [WidePair; 3], r: [WidePair; 3]) -> [WidePair; 3]
+    requires on_newer_cpu()
+{
     let low44 = WidePair.splat(LOW44)
     let twenty = WidePair.splat(20)
     let (s1, s2) = (r[1] * twenty, r[2] * twenty)

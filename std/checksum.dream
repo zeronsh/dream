@@ -1,4 +1,7 @@
-use std.cpu.{has_carryless, has_carryless_pairs, has_crc32c, has_newer_cpu_for, has_sha256}
+use std.cpu.{
+    CARRYLESS, CARRYLESS_PAIRS, CRC32C, SHA256, has_carryless, has_carryless_pairs, has_crc32c,
+    has_newer_cpu_for, has_sha256, on_cpu_with
+}
 use std.intrinsics.{
     bswap, carryless_high, carryless_high_pairs, carryless_low, carryless_low_pairs, crc32c_word,
     on_arm, ptr_cast, sha_hash, sha_hash_second, sha_message_first, sha_message_second, sha_rounds,
@@ -44,12 +47,16 @@ const CASTAGNOLI_DISTANCES: [[u64; 4]; 4] = comptime distances(0x82f6_3b78)
 const FOLDED: usize = 64
 
 @inline
-fn fold(x: Simd<u64, 2>, by: Simd<u64, 2>, next: Simd<u64, 2>) -> Simd<u64, 2> {
+fn fold(x: Simd<u64, 2>, by: Simd<u64, 2>, next: Simd<u64, 2>) -> Simd<u64, 2>
+    requires on_cpu_with(CARRYLESS)
+{
     carryless_low(x, by) ^ carryless_high(x, by) ^ next
 }
 
 @inline
-fn fold_pairs(x: Simd<u64, 4>, by: Simd<u64, 4>, next: Simd<u64, 4>) -> Simd<u64, 4> {
+fn fold_pairs(x: Simd<u64, 4>, by: Simd<u64, 4>, next: Simd<u64, 4>) -> Simd<u64, 4>
+    requires on_cpu_with(CARRYLESS_PAIRS)
+{
     carryless_low_pairs(x, by) ^ carryless_high_pairs(x, by) ^ next
 }
 
@@ -68,7 +75,7 @@ fn four_at(data: [u8], i: usize) -> Simd<u64, 4>
 }
 
 fn folded(distances: [[u64; 4]; 4], start: u32, data: [u8]) -> ([u64; 2], usize)
-    requires data.len >= FOLDED
+    requires data.len >= FOLDED && on_cpu_with(CARRYLESS)
 {
     let by = |i: usize| Simd<u64, 2>.load(distances[i])
     let by_pairs = |i: usize| Simd<u64, 4>.load(distances[i])
@@ -134,7 +141,9 @@ fn update(tables: [[u32; 256]; 8], distances: [[u64; 4]; 4], start: u32, data: [
     by_tables(tables, by_tables(tables, 0, bytes), data[done..])
 }
 
-fn by_words(start: u32, data: [u8]) -> u32 {
+fn by_words(start: u32, data: [u8]) -> u32
+    requires on_cpu_with(CRC32C)
+{
     var c = start as u64
     var i = 0usize
     while data.len - i >= 8 {
@@ -249,7 +258,9 @@ fn across(first: Simd<u32, 4>, second: Simd<u32, 4>) -> Simd<u32, 4> {
 }
 
 @inline
-fn next_words(w: [Simd<u32, 4>; 4]) -> Simd<u32, 4> {
+fn next_words(w: [Simd<u32, 4>; 4]) -> Simd<u32, 4>
+    requires on_cpu_with(SHA256)
+{
     sha_message_second(sha_message_first(w[0], w[1]) + across(w[2], w[3]), w[3])
 }
 
@@ -259,7 +270,7 @@ fn four_rounds(
     words: Simd<u32, 4>,
     i: usize
 ) -> (Simd<u32, 4>, Simd<u32, 4>)
-    requires i < 16
+    requires i < 16 && on_cpu_with(SHA256)
 {
     let (abef, cdgh) = state
     let sums = words + simd_load<u32, 4>(slice_ptr(ROUND).add(i * 4))
@@ -275,7 +286,9 @@ fn words_at(data: [u8], i: usize) -> Simd<u32, 4>
     arranged(simd_reinterpret<u8, u32, 16, 4>(bytes), EACH_WORD_REVERSED)
 }
 
-fn mix_by_instructions(mut state: [u32; 8], data: [u8]) {
+fn mix_by_instructions(mut state: [u32; 8], data: [u8])
+    requires on_cpu_with(SHA256)
+{
     let [a, b, c, d, e, f, g, h] = state
     var both = (Simd<u32, 4>.load([f, e, b, a]), Simd<u32, 4>.load([h, g, d, c]))
     var at = 0usize
@@ -310,7 +323,9 @@ fn mix_by_instructions(mut state: [u32; 8], data: [u8]) {
     ]
 }
 
-fn mix_by_instructions_of_arm(mut state: [u32; 8], data: [u8]) {
+fn mix_by_instructions_of_arm(mut state: [u32; 8], data: [u8])
+    requires on_cpu_with(SHA256)
+{
     let [a, b, c, d, e, f, g, h] = state
     var (abcd, efgh) = (Simd<u32, 4>.load([a, b, c, d]), Simd<u32, 4>.load([e, f, g, h]))
     var at = 0usize

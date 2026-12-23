@@ -86,7 +86,9 @@ fn step<const V: usize>(
     digit: u64,
     n_firsts: (u64, u64),
     factor: u64
-) -> (u64, u64) {
+) -> (u64, u64)
+    requires on_newer_cpu()
+{
     let (low, high) = mul_wide(firsts.0, digit)
     let (start, carry) = low.overflowing_add(lowest.0)
     let times = start *% factor & LOW

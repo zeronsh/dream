@@ -403,18 +403,23 @@ impl<'p> Shared<'p> {
         let d = &self.p.defs[method];
         method == self.ids.system_memory[0] || d.parent == self.ids.alloc && matches!(d.name.as_str(), "alloc" | "alloc_zeroed")
     }
-    fn condition_of(&self, op: Intrinsic, lends: bool) -> Option<DefId> {
+    fn condition_of(&self, op: Intrinsic, ret: Ty) -> Option<DefId> {
+        let form = |op: Intrinsic, ret: Ty| match ret.kind() {
+            TyKind::MutRef(_) if op == Intrinsic::PtrLoad => 1,
+            TyKind::Simd(_, n) => n.as_const().unwrap_or(0),
+            _ => 0,
+        };
         let all = self.conditions.get_or_init(|| {
-            let mut all: FxHashMap<(Intrinsic, bool), DefId> = FxHashMap::default();
+            let mut all: FxHashMap<(Intrinsic, i128), DefId> = FxHashMap::default();
             for (d, s) in self.p.fns.iter() {
                 if let Some(op) = s.intrinsic.filter(|_| self.p.contract(*d).is_some_and(|b| !b.raw_requires.is_empty() || !b.raw_ensures.is_empty())) {
-                    let slot = all.entry((op, matches!(s.ret.kind(), TyKind::MutRef(_)) && op == Intrinsic::PtrLoad)).or_insert(*d);
+                    let slot = all.entry((op, form(op, s.ret))).or_insert(*d);
                     *slot = (*slot).min(*d);
                 }
             }
             all
         });
-        all.get(&(op, lends)).copied()
+        all.get(&(op, form(op, ret))).or_else(|| all.get(&(op, 0))).copied()
     }
     pub fn touches_memory(&self, b: &Body) -> bool {
         self.does_with_memory(b, |d| !self.raw_contracts(d, &[]).is_empty())
@@ -424,7 +429,7 @@ impl<'p> Shared<'p> {
     }
     fn does_with_memory(&self, b: &Body, stated: impl Fn(DefId) -> bool) -> bool {
         b.exprs.raw.iter().any(|e| match e.kind {
-            ExprKind::Intrinsic { op, .. } => self.condition_of(op, false).is_some(),
+            ExprKind::Intrinsic { op, .. } => self.condition_of(op, e.ty).is_some(),
             ExprKind::Call { callee: Callee::Fn { def, .. } | Callee::Service { method: def, .. }, .. } => stated(def),
             ExprKind::Adt { .. } => self.promises_memory(e.ty),
             ExprKind::Assign { place, .. } | ExprKind::AssignOp { place, .. } => self.changes_a_part(b, place),
@@ -3903,7 +3908,7 @@ impl<'p> Exec<'_, 'p> {
             _ => None,
         };
         self.o.memory.written = written.is_some();
-        for def in if at_once { [self.o.sh.condition_of(PtrLoad, false), self.o.sh.condition_of(PtrStore, false)] } else { [self.o.sh.condition_of(op, lends), None] }.into_iter().flatten() {
+        for def in if at_once { [self.o.sh.condition_of(PtrLoad, of), self.o.sh.condition_of(PtrStore, Ty::UNIT)] } else { [self.o.sh.condition_of(op, self.fr.subst(ty)), None] }.into_iter().flatten() {
             let targs: Vec<Ty> = targs.iter().map(|t| self.fr.subst(*t)).collect();
             let s = Source { def, body: self.o.sh.p.contract(def).unwrap(), targs: intern_tys(&targs), requires: true, skip: 0, own_words: false };
             self.asks_before(Asker::Operation, &s, v, args, at);
@@ -3934,7 +3939,7 @@ impl<'p> Exec<'_, 'p> {
             PtrToInt => self.o.address(v[0], of),
             ThreadPtr | OwnPlace => {
                 let r = if op == ThreadPtr { self.o.prim("thread_ptr", Ty::UNIT, &[], K::VAL) } else { self.o.prim("own_place", of, &v[..1], K::VAL) };
-                if let Some(def) = self.o.sh.condition_of(op, false).filter(|_| op == ThreadPtr || self.o.stays(of)) {
+                if let Some(def) = self.o.sh.condition_of(op, ty).filter(|_| op == ThreadPtr || self.o.stays(of)) {
                     let targs: Vec<Ty> = targs.iter().map(|t| self.fr.subst(*t)).collect();
                     let s = Source { def, body: self.o.sh.p.contract(def).unwrap(), targs: intern_tys(&targs), requires: false, skip: 0, own_words: false };
                     self.told_after(&[s], v, r);

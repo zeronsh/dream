@@ -75,6 +75,10 @@ pub struct Ran {
 }
 
 pub fn execute(program: &Path, args: &[&str], stdin: &str) -> Ran {
+    execute_with(program, args, stdin, |_| ())
+}
+
+pub fn execute_with(program: &Path, args: &[&str], stdin: &str, prepare: impl FnOnce(&mut Command)) -> Ran {
     use std::io::{Seek, Write};
     let mut input = tempfile();
     input.write_all(stdin.as_bytes()).unwrap();
@@ -84,6 +88,7 @@ pub fn execute(program: &Path, args: &[&str], stdin: &str) -> Ran {
         command.env("QEMU_LD_PREFIX", place);
     }
     command.args(args).current_dir(repository()).stdin(Stdio::from(input)).env("NO_COLOR", "1").env("DREAM_DIAGNOSTICS", "text");
+    prepare(&mut command);
     let output = loop {
         match command.output() {
             Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => std::thread::yield_now(),
