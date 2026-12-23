@@ -843,15 +843,29 @@ pub fn short_f64(b: [u8], from: usize) -> Option<(f64, usize)>
     requires from < b.len
     ensures result is Some((_, end)) implies from <= end && end <= b.len
 {
+    if b.len - from < 48 { return None }
     let negative = b[from] == b'-'
     let first = from + negative as usize
-    let (whole, point) = digits(b, first, 0)
-    if point >= b.len || b[point] != b'.' { return None }
-    let (all, end) = more_digits(b, point + 1, whole)
-    if end >= b.len || end - first > 16 || b[end] | 32 == b'e' { return None }
-    let places = end - (point + 1)
-    if places == 0 || places >= EXACT_POWERS.len { return None }
-    let x = all as i64 as f64 / EXACT_POWERS[places]
+    var whole = (b[first] -% 48) as u64
+    if whole > 9 { return None }
+    var point = first + 1
+    if b[point] != b'.' {
+        let (value, count) = leading_digits(b.read<u64>(point))
+        whole = whole * TENS[count] + value
+        point += count
+        if b[point] != b'.' { return None }
+    }
+    let (value, count) = leading_digits(b.read<u64>(point + 1))
+    if count == 0 { return None }
+    var all = whole *% TENS[count] +% value
+    var end = point + 1 + count
+    if count == 8 {
+        let (value, count) = leading_digits(b.read<u64>(end))
+        all = all *% TENS[count] +% value
+        end += count
+    }
+    if end - first > 16 || b[end] | 32 == b'e' { return None }
+    let x = all as i64 as f64 / EXACT_POWERS[end - point - 1]
     Some((if negative { -x } else { x }, end))
 }
 
@@ -1249,16 +1263,21 @@ test "short numbers are read as long ones are" {
         let places = (seed & 15) as usize + 1
         let part = "{seed >> 9:020}"
         let sign = if seed >> 4 & 1 == 1 { "-" } else { "" }
-        let text = "{sign}{whole}.{part[20 - places..]},"
+        let number = "{whole}.{part[20 - places..]}"
+        let text = "{sign}{number:<60},"
         let b = text.bytes()
         let Some((x, end)) = parse_f64_prefix(b, 0) else { panic("not a number: {text}") }
         if b.len > 0 && short_f64(b, 0) is Some((y, last)) {
             expect y.to_bits() == x.to_bits() && last == end
         } else {
-            expect end - sign.len > 16
+            expect number.len > 16 || whole >= 1_000_000_000
         }
     }
-    expect short_f64(b"0.5", 0) is None && short_f64(b"1.5e3 ", 0) is None
-    expect short_f64(b"17,", 0) is None && short_f64(b"1.x", 0) is None
-    expect short_f64(b"-0.0,", 0)?.0.to_bits() == 1 << 63
+    expect short_f64(b"0.5", 0) is None
+    for text in ["1.5e3", "17,", "1.x", ".5", "-.5", "x"] {
+        let padded = "{text:<60}".bytes()
+        expect padded.len > 0 && short_f64(padded, 0) is None
+    }
+    let zero = "{"-0.0,":<60}".bytes()
+    expect zero.len > 0 && short_f64(zero, 0)?.0.to_bits() == 1 << 63
 }

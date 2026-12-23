@@ -2607,7 +2607,6 @@ std.pattern.Matcher.run_forward: Vec keeps `inside(ptr, cap) && len <= cap` when
 std.pattern.Matcher.run_forward: Vec keeps `inside(ptr, cap) && len <= cap` when passed
 std.pattern.Matcher.run_forward: Vec keeps `inside(ptr, cap) && len <= cap` when passed
 std.pattern.Matcher.run_forward: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.pattern.Matcher.run_forward: Vec keeps `inside(ptr, cap) && len <= cap` when passed
 std.pattern.Matcher.run_forward: Vec keeps `owned(ptr, cap)` when left
 std.pattern.Matcher.run_forward: Vec keeps `owned(ptr, cap)` when passed
 std.pattern.Matcher.run_forward: Vec keeps `owned(ptr, cap)` when passed
@@ -2622,9 +2621,7 @@ std.pattern.Matcher.run_forward: Vec keeps `owned(ptr, cap)` when passed
 std.pattern.Matcher.run_forward: Vec keeps `owned(ptr, cap)` when passed
 std.pattern.Matcher.run_forward: Vec keeps `owned(ptr, cap)` when passed
 std.pattern.Matcher.run_forward: Vec keeps `owned(ptr, cap)` when passed
-std.pattern.Matcher.run_forward: Vec keeps `owned(ptr, cap)` when passed
 std.pattern.Matcher.run_forward: Vec keeps `ready(ptr, len)` when left
-std.pattern.Matcher.run_forward: Vec keeps `ready(ptr, len)` when passed
 std.pattern.Matcher.run_forward: Vec keeps `ready(ptr, len)` when passed
 std.pattern.Matcher.run_forward: Vec keeps `ready(ptr, len)` when passed
 std.pattern.Matcher.run_forward: Vec keeps `ready(ptr, len)` when passed
@@ -2660,22 +2657,21 @@ std.patternliterals.Stretch.back: ready(ptr_add(p, at), N)
 std.patternliterals.Stretch.back: within(p, at)
 std.patternliterals.Stretch.next: ready(ptr_add(p, at), N)
 std.patternliterals.Stretch.next: within(p, at)
-std.patterntracks.Tracks.walk: Vec keeps `inside(ptr, cap) && len <= cap` when left
 std.patterntracks.Tracks.walk: Vec keeps `inside(ptr, cap) && len <= cap` when passed
 std.patterntracks.Tracks.walk: Vec keeps `inside(ptr, cap) && len <= cap` when passed
 std.patterntracks.Tracks.walk: Vec keeps `inside(ptr, cap) && len <= cap` when passed
 std.patterntracks.Tracks.walk: Vec keeps `inside(ptr, cap) && len <= cap` when passed
 std.patterntracks.Tracks.walk: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.patterntracks.Tracks.walk: Vec keeps `owned(ptr, cap)` when left
-std.patterntracks.Tracks.walk: Vec keeps `owned(ptr, cap)` when left
-std.patterntracks.Tracks.walk: Vec keeps `owned(ptr, cap)` when left
+std.patterntracks.Tracks.walk: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.patterntracks.Tracks.walk: Vec keeps `inside(ptr, cap) && len <= cap` when passed
 std.patterntracks.Tracks.walk: Vec keeps `owned(ptr, cap)` when passed
 std.patterntracks.Tracks.walk: Vec keeps `owned(ptr, cap)` when passed
 std.patterntracks.Tracks.walk: Vec keeps `owned(ptr, cap)` when passed
 std.patterntracks.Tracks.walk: Vec keeps `owned(ptr, cap)` when passed
 std.patterntracks.Tracks.walk: Vec keeps `owned(ptr, cap)` when passed
 std.patterntracks.Tracks.walk: Vec keeps `owned(ptr, cap)` when passed
-std.patterntracks.Tracks.walk: Vec keeps `ready(ptr, len)` when left
+std.patterntracks.Tracks.walk: Vec keeps `owned(ptr, cap)` when passed
+std.patterntracks.Tracks.walk: Vec keeps `ready(ptr, len)` when passed
 std.patterntracks.Tracks.walk: Vec keeps `ready(ptr, len)` when passed
 std.patterntracks.Tracks.walk: Vec keeps `ready(ptr, len)` when passed
 std.patterntracks.Tracks.walk: Vec keeps `ready(ptr, len)` when passed

@@ -1,5 +1,6 @@
 use std.alloc.Alloc
 use std.char.is_space_byte
+use std.cpu.has_newer_cpu
 use std.float.{digits, digits_in, eight_digits}
 use std.hash.{Hash, Hasher}
 use std.intrinsics.{
@@ -919,36 +920,65 @@ const NEXT_HIGH: [u8; 16] = [
 ]
 
 @inline
-fn both_halves(table: [u8]) -> Simd<u8, 32>
+fn repeated<const N: usize>(table: [u8]) -> Simd<u8, N>
     requires table.len == 16
 {
-    var twice = [0u8; 32]
-    for i in 0..32usize { twice[i] = table[i & 15] }
-    simd_load<u8, 32>(slice_ptr(twice))
+    var all = [0u8; N]
+    for i in 0..N { all[i] = table[i & 15] }
+    simd_load<u8, N>(slice_ptr(all))
 }
 
-struct Pairs {
-    lead_high: Simd<u8, 32>
-    lead_low: Simd<u8, 32>
-    next_high: Simd<u8, 32>
+struct Pairs<const N: usize> {
+    lead_high: Simd<u8, N>
+    lead_low: Simd<u8, N>
+    next_high: Simd<u8, N>
 }
 
 @inline
-fn mistakes(pairs: Pairs, p: ptr<u8>) -> Simd<u8, 32>
-    requires ready(p, 35)
+fn pairs<const N: usize>() -> Pairs<N> {
+    Pairs {
+        lead_high: repeated(LEAD_HIGH),
+        lead_low: repeated(LEAD_LOW),
+        next_high: repeated(NEXT_HIGH)
+    }
+}
+
+@inline
+fn mistakes<const N: usize>(pairs: Pairs<N>, p: ptr<u8>) -> Simd<u8, N>
+    requires N <= 64 && ready(p, N + 3)
 {
-    let nibble: Simd<u8, 32> = Simd.splat(15)
-    let now = simd_load<u8, 32>(p.add(3))
+    let nibble: Simd<u8, N> = Simd.splat(15)
+    let now = simd_load<u8, N>(p.add(3))
     let (one, two, three) = (
-        simd_load<u8, 32>(p.add(2)),
-        simd_load<u8, 32>(p.add(1)),
-        simd_load<u8, 32>(p)
+        simd_load<u8, N>(p.add(2)),
+        simd_load<u8, N>(p.add(1)),
+        simd_load<u8, N>(p)
     )
-    let pairs = simd_shuffle_bytes(pairs.lead_high, simd_shr(one, 4) & nibble) &
+    let pairs = simd_shuffle_bytes(pairs.lead_high, simd_shr(one, 4)) &
         simd_shuffle_bytes(pairs.lead_low, one & nibble) &
-        simd_shuffle_bytes(pairs.next_high, simd_shr(now, 4) & nibble)
+        simd_shuffle_bytes(pairs.next_high, simd_shr(now, 4))
     let tails = two.sub_saturating(Simd.splat(0x60)) | three.sub_saturating(Simd.splat(0x70))
     pairs ^ tails & Simd.splat(0x80)
+}
+
+@newer_cpu
+@noinline
+fn check_wide(b: [u8], from: usize) -> (usize, bool)
+    requires from >= 3 && from <= b.len
+    ensures 3 <= result.0 && result.0 <= b.len
+{
+    let p = slice_ptr(b)
+    let pairs = pairs<64>()
+    var wrong: Simd<u8, 64> = Simd.splat(0)
+    var i = from
+    while b.len - i >= 64
+        invariant 3 <= i && i <= b.len
+    {
+        let (before, here) = (simd_load<u8, 64>(p.add(i - 3)), simd_load<u8, 64>(p.add(i)))
+        if (before | here).mask64() != 0 { wrong = wrong | mistakes(pairs, p.add(i - 3)) }
+        i += 64
+    }
+    (i, wrong.lanes_eq(Simd.splat(0)).mask64() == u64.MAX)
 }
 
 fn check_utf8(b: [u8], from: usize) -> (usize, bool)
@@ -956,13 +986,14 @@ fn check_utf8(b: [u8], from: usize) -> (usize, bool)
     ensures 3 <= result.0 && result.0 <= b.len
 {
     let p = slice_ptr(b)
-    let pairs = Pairs {
-        lead_high: both_halves(LEAD_HIGH),
-        lead_low: both_halves(LEAD_LOW),
-        next_high: both_halves(NEXT_HIGH)
-    }
-    var wrong: Simd<u8, 32> = Simd.splat(0)
     var i = from
+    if b.len - from >= 256 && has_newer_cpu() {
+        let (end, is_right) = check_wide(b, from)
+        if !is_right { return (end, false) }
+        i = end
+    }
+    let pairs = pairs<32>()
+    var wrong: Simd<u8, 32> = Simd.splat(0)
     while b.len - i >= 64
         invariant 3 <= i && i <= b.len
     {

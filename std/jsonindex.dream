@@ -1,12 +1,9 @@
+use std.cpu.has_newer_cpu
 use std.intrinsics.{ctz, popcnt, simd_shuffle_bytes}
 use std.room.Space
 
-type Half = Simd<u8, 32>
-type Words = Simd<u64, 4>
-
 pub const DEEPEST: usize = 512
 pub const BLOCKS: usize = 64
-const LANES: usize = 4
 pub const LINKS: usize = 1024
 const ODD: u64 = 0xaaaa_aaaa_aaaa_aaaa
 
@@ -18,9 +15,9 @@ const COLON: u8 = 8
 const DIGIT: u8 = 4
 const ZERO: u8 = 2
 
-comptime fn kinds_by_low() -> [u8; 32] {
-    var t = [CONTROL; 32]
-    for k in [0usize, 16] {
+comptime fn kinds_by_low() -> [u8; 64] {
+    var t = [CONTROL; 64]
+    for k in [0usize, 16, 32, 48] {
         t[k + 0xb] |= OPEN
         t[k + 0xd] |= CLOSE
         t[k + 0xc] |= COMMA
@@ -31,9 +28,9 @@ comptime fn kinds_by_low() -> [u8; 32] {
     t
 }
 
-comptime fn kinds_by_high() -> [u8; 32] {
-    var t = [0u8; 32]
-    for k in [0usize, 16] {
+comptime fn kinds_by_high() -> [u8; 64] {
+    var t = [0u8; 64]
+    for k in [0usize, 16, 32, 48] {
         t[k] = CONTROL
         t[k + 1] = CONTROL
         t[k + 2] = COMMA
@@ -44,37 +41,37 @@ comptime fn kinds_by_high() -> [u8; 32] {
     t
 }
 
-comptime fn blank_by_low() -> [u8; 32] {
-    var t = [0u8; 32]
-    for k in [0usize, 16] {
+comptime fn blank_by_low() -> [u8; 64] {
+    var t = [0u8; 64]
+    for k in [0usize, 16, 32, 48] {
         for i in 0..16usize { t[k + i] = 0xff }
         for b in " \t\n\r".bytes() { t[k + (b & 15) as usize] = b }
     }
     t
 }
 
-comptime fn escapes_by_low() -> [u8; 32] {
-    var t = [0u8; 32]
+comptime fn escapes_by_low() -> [u8; 64] {
+    var t = [0u8; 64]
     for b in "\"/\\bfnrtu".bytes() {
-        for k in [0usize, 16] { t[k + (b & 15) as usize] |= 1 << (b >> 4) }
+        for k in [0usize, 16, 32, 48] { t[k + (b & 15) as usize] |= 1 << (b >> 4) }
     }
     t
 }
 
-comptime fn escapes_by_high() -> [u8; 32] {
-    var t = [0u8; 32]
-    for k in [0usize, 16] {
+comptime fn escapes_by_high() -> [u8; 64] {
+    var t = [0u8; 64]
+    for k in [0usize, 16, 32, 48] {
         for i in 0..8usize { t[k + i] = 1 << i as u8 }
     }
     t
 }
 
-const KINDS_BY_LOW: [u8; 32] = comptime kinds_by_low()
-const KINDS_BY_HIGH: [u8; 32] = comptime kinds_by_high()
-const BLANK_BY_LOW: [u8; 32] = comptime blank_by_low()
-const ESCAPES_BY_LOW: [u8; 32] = comptime escapes_by_low()
-const ESCAPES_BY_HIGH: [u8; 32] = comptime escapes_by_high()
-const BIT_OF_LANE: [u64; 4] = [1, 2, 4, 8]
+const KINDS_BY_LOW: [u8; 64] = comptime kinds_by_low()
+const KINDS_BY_HIGH: [u8; 64] = comptime kinds_by_high()
+const BLANK_BY_LOW: [u8; 64] = comptime blank_by_low()
+const ESCAPES_BY_LOW: [u8; 64] = comptime escapes_by_low()
+const ESCAPES_BY_HIGH: [u8; 64] = comptime escapes_by_high()
+const BIT_OF_LANE: [u64; 8] = [1, 2, 4, 8, 16, 32, 64, 128]
 
 struct Table<T, const N: usize> { held: Space<T, N> }
 
@@ -103,10 +100,10 @@ fn change<T: Copy>(mut all: [T], i: usize, x: T)
 }
 
 @inline
-fn lay(mut all: [u64], at: usize, x: Words)
-    requires at <= all.len && all.len - at >= LANES
+fn lay<const L: usize>(mut all: [u64], at: usize, x: Simd<u64, L>)
+    requires at <= all.len && all.len - at >= L
 {
-    x.store(mut all[at..at + LANES])
+    x.store(mut all[at..at + L])
 }
 
 type Row = Table<u64, BLOCKS>
@@ -162,61 +159,100 @@ pub struct Index {
 }
 
 @inline
-fn both(a: Half, b: Half) -> u64 { a.mask() as u64 | (b.mask() as u64) << 32 }
-
-@inline
-fn words(row: Row, at: usize) -> Words
-    requires at <= BLOCKS - LANES
-{
-    Simd.load(row.held.filled(BLOCKS)[at..at + LANES])
+fn both<const W: usize>(a: Simd<u8, W>, b: Simd<u8, W>) -> u64 {
+    if W == 64 { a.mask64() } else { a.mask64() | b.mask64() << 32 }
 }
 
 @inline
-fn keep(mut row: Row, at: usize, x: Words)
-    requires at <= BLOCKS - LANES
+fn table<const W: usize>(t: [u8; 64]) -> Simd<u8, W>
+    requires W <= 64
+{
+    Simd.load(t)
+}
+
+@inline
+fn pair<const W: usize>(part: [u8]) -> (Simd<u8, W>, Simd<u8, W>)
+    requires W <= 64 && part.len >= 64
+{
+    let v: Simd<u8, W> = Simd.load(part)
+    (v, if W <= 32 { Simd.load(part[32..]) } else { v })
+}
+
+@inline
+fn words<const L: usize>(row: Row, at: usize) -> Simd<u64, L>
+    requires L <= BLOCKS && at <= BLOCKS - L
+{
+    Simd.load(row.held.filled(BLOCKS)[at..at + L])
+}
+
+@inline
+fn keep<const L: usize>(mut row: Row, at: usize, x: Simd<u64, L>)
+    requires L <= BLOCKS && at <= BLOCKS - L
 {
     lay(mut row.held.spare(), at, x)
 }
 
 @inline
-fn put(mut row: Row, k: usize, a: Half, b: Half)
+fn put<const W: usize>(mut row: Row, k: usize, a: Simd<u8, W>, b: Simd<u8, W>)
     requires k < BLOCKS
 {
     row.set(k, both(a, b))
 }
 
 @inline
-fn spread(bits: u64) -> Words {
-    let one: Words = Simd.load(BIT_OF_LANE)
-    let all: Words = Simd.splat(bits)
+fn spread<const L: usize>(bits: u64) -> Simd<u64, L>
+    requires L <= 8
+{
+    let one: Simd<u64, L> = Simd.load(BIT_OF_LANE)
+    let all: Simd<u64, L> = Simd.splat(bits)
     (all & one).lanes_eq(one)
 }
 
 @inline
-fn moved(last: Words, x: Words) -> Words { x << 1 | last.slide(x, LANES - 1) >> 63 }
+fn moved<const L: usize>(last: Simd<u64, L>, x: Simd<u64, L>) -> Simd<u64, L>
+    requires L >= 1
+{
+    x << 1 | last.slide(x, L - 1) >> 63
+}
 
 @inline
-fn top(x: Words) -> u64 { x.view_as<f64, LANES>().mask() as u64 }
+fn top<const L: usize>(x: Simd<u64, L>) -> u64 { x.view_as<f64, L>().mask64() }
 
 @inline
-fn after(from: Words, passed: Words, mut carry: u64) -> Words {
+fn after<const L: usize>(from: Simd<u64, L>, passed: Simd<u64, L>, mut carry: u64) -> Simd<u64, L>
+    requires L <= 8
+{
     let sum = from + passed
     let over = top(passed & ~sum)
     let full = top(sum.lanes_eq(Simd.splat(u64.MAX)))
     let all = (over << 1 | carry) + full
-    carry = all >> LANES & 1
+    carry = all >> L as u32 & 1
     (sum - spread(all ^ full)) & ~passed
 }
 
 @inline
-fn some(x: Words) -> bool { top(x.lanes_eq(Simd.splat(0))) != (1 << LANES) - 1 }
+fn some<const L: usize>(x: Simd<u64, L>) -> bool
+    requires L <= 8
+{
+    top(x.lanes_eq(Simd.splat(0))) != (1 << L as u32) - 1
+}
 
 @inline
-fn last_lane(x: u64) -> Words { Simd.splat(x) }
+fn last_lane<const L: usize>(x: u64) -> Simd<u64, L> { Simd.splat(x) }
 
 impl Index {
-    @noinline
     pub fn fill(mut self, b: [u8]) {
+        if has_newer_cpu() { self.fill_wide(b) } else { self.fill_by<32, 4>(b) }
+    }
+
+    @newer_cpu
+    @noinline
+    fn fill_wide(mut self, b: [u8]) { self.fill_by<64, 8>(b) }
+
+    @inline
+    fn fill_by<const W: usize, const L: usize>(mut self, b: [u8])
+        requires W <= 64 && L >= 1 && L <= 8
+    {
         let from = min(self.next, b.len)
         let full = min(BLOCKS, (b.len - from) / 64)
         let end = from + full * 64
@@ -224,23 +260,23 @@ impl Index {
         self.next = end
         var m = Masks {}
         var tail = [b' '; 64]
-        var slashes = self.classify(mut m, b[from..end], 0)
+        var slashes = self.classify<W, L>(mut m, b[from..end], 0)
         var blocks = full
         if full < BLOCKS && b.len - end < 64 {
             tail[..b.len - end].copy_from(b[end..])
-            slashes |= self.classify(mut m, tail, full)
+            slashes |= self.classify<W, L>(mut m, tail, full)
             blocks += 1
             self.next = b.len
             self.ended = true
         }
         self.blocks = blocks
-        blocks = min(BLOCKS, (blocks + LANES - 1) & ~(LANES - 1))
+        blocks = min(BLOCKS, (blocks + L - 1) & ~(L - 1))
         for k in self.blocks..blocks { clear(mut m, k) }
-        self.wrong = !self.judge(mut m, b, tail, full, blocks, slashes)
+        self.wrong = !self.judge<W, L>(mut m, b, tail, full, blocks, slashes)
     }
 
     @inline
-    fn judge(
+    fn judge<const W: usize, const L: usize>(
         mut self,
         mut m: Masks,
         b: [u8],
@@ -248,30 +284,43 @@ impl Index {
         full: usize,
         blocks: usize,
         slashes: u64
-    ) -> bool {
-        if slashes | self.escape | self.unicode != 0 && !self.escapes(mut m, b, tail, full) {
+    ) -> bool
+        requires W <= 64 && L >= 1 && L <= 8
+    {
+        if slashes | self.escape | self.unicode != 0 && !self.escapes<W, L>(mut m, b, tail, full) {
             return false
         }
-        self.structure(mut m, blocks)
+        self.structure<W, L>(mut m, blocks)
         if !self.nest(mut m, b) { return false }
-        let (right, other) = self.order(m, blocks)
+        let (right, others) = self.order<W, L>(m, blocks)
         if !right { return false }
-        if (other || self.word | self.pending != 0) && !self.scalars(m, b, tail, full) {
+        let carried = (self.word | self.word_ended | self.pending != 0) as u64
+        if others | carried != 0 && !self.scalars<W, L>(m, b, tail, full, others | carried) {
             return false
+        }
+        if !self.ended {
+            self.digit = (m.digit.get(BLOCKS - 1) & m.plain.get(BLOCKS - 1)) >> 63
         }
         !self.ended || self.inside | self.expected | self.depth as u64 == 0
     }
 
     @inline
-    fn classify(mut self, mut m: Masks, b: [u8], first: usize) -> u64 {
-        let mark: Half = Simd.splat(b'"')
-        let slash: Half = Simd.splat(b'\\')
-        let blank: Half = Simd.load(BLANK_BY_LOW)
-        let (low, high): (Half, Half) = (Simd.load(KINDS_BY_LOW), Simd.load(KINDS_BY_HIGH))
+    fn classify<const W: usize, const L: usize>(
+        mut self,
+        mut m: Masks,
+        b: [u8],
+        first: usize
+    ) -> u64
+        requires W <= 64 && L >= 1 && L <= 8
+    {
+        let mark: Simd<u8, W> = Simd.splat(b'"')
+        let slash: Simd<u8, W> = Simd.splat(b'\\')
+        let blank: Simd<u8, W> = table(BLANK_BY_LOW)
+        let (low, high): (Simd<u8, W>, Simd<u8, W>) = (table(KINDS_BY_LOW), table(KINDS_BY_HIGH))
         var any = 0u64
         for k in first..min(BLOCKS, first + b.len / 64) {
             let part = b[64 * (k - first)..][..64]
-            let (v, w): (Half, Half) = (Simd.load(part), Simd.load(part[32..]))
+            let (v, w) = pair<W>(part)
             let slashes = both(v.lanes_eq(slash), w.lanes_eq(slash))
             any |= slashes
             self.slashes.set(k, slashes)
@@ -296,9 +345,20 @@ impl Index {
     }
 
     @noinline
-    fn escapes(mut self, mut m: Masks, b: [u8], tail: [u8; 64], full: usize) -> bool {
+    fn escapes<const W: usize, const L: usize>(
+        mut self,
+        mut m: Masks,
+        b: [u8],
+        tail: [u8; 64],
+        full: usize
+    ) -> bool
+        requires W <= 64 && L >= 1 && L <= 8
+    {
         var wrong = 0u64
-        let (low, high): (Half, Half) = (Simd.load(ESCAPES_BY_LOW), Simd.load(ESCAPES_BY_HIGH))
+        let (low, high): (Simd<u8, W>, Simd<u8, W>) = (
+            table(ESCAPES_BY_LOW),
+            table(ESCAPES_BY_HIGH)
+        )
         for k in 0..min(BLOCKS, self.blocks) {
             let slashes = self.slashes.get(k)
             if slashes | self.escape | self.unicode == 0 { continue }
@@ -309,12 +369,12 @@ impl Index {
             m.quotes.set(k, m.quotes.get(k) & ~escaped)
             let at = self.from + 64 * k
             let part = if k < full && b.len - 64 >= at { b[at..][..64] } else { tail[..] }
-            let (v, w): (Half, Half) = (Simd.load(part), Simd.load(part[32..]))
-            let none: Half = Simd.splat(0)
+            let (v, w) = pair<W>(part)
+            let none: Simd<u8, W> = Simd.splat(0)
             let x = simd_shuffle_bytes(low, v) & simd_shuffle_bytes(high, v >> 4)
             let y = simd_shuffle_bytes(low, w) & simd_shuffle_bytes(high, w >> 4)
             wrong |= both(x.lanes_eq(none), y.lanes_eq(none)) & escaped
-            let u: Half = Simd.splat(b'u')
+            let u: Simd<u8, W> = Simd.splat(b'u')
             let unicode = both(v.lanes_eq(u), w.lanes_eq(u)) & escaped
             if unicode | self.unicode != 0 {
                 let hex = both(hex_digits(v), hex_digits(w))
@@ -322,8 +382,8 @@ impl Index {
                     unicode << 1 | unicode << 2 | unicode << 3 | unicode << 4 | self.unicode
                 self.unicode = unicode >> 63 | unicode >> 62 | unicode >> 61 | unicode >> 60
                 wrong |= wanted & ~hex
-                let d: Half = Simd.splat(b'd')
-                let small: Half = Simd.splat(32)
+                let d: Simd<u8, W> = Simd.splat(b'd')
+                let small: Simd<u8, W> = Simd.splat(32)
                 let halves = both((v | small).lanes_eq(d), (w | small).lanes_eq(d))
                 var rest = unicode & (halves >> 1 | 1 << 63)
                 while rest != 0 {
@@ -346,13 +406,18 @@ impl Index {
     }
 
     @inline
-    fn structure(mut self, mut m: Masks, blocks: usize) {
+    fn structure<const W: usize, const L: usize>(mut self, mut m: Masks, blocks: usize)
+        requires W <= 64 && L >= 1 && L <= 8
+    {
         var expected_over = self.expected
         var was_inside = self.inside
-        var (last_plain, last_source) = (last_lane(self.last_plain), last_lane(self.last_source))
+        var (last_plain, last_source) = (
+            last_lane<L>(self.last_plain),
+            last_lane<L>(self.last_source)
+        )
         var at = 0usize
-        while at < blocks && at <= BLOCKS - LANES {
-            let quotes = words(m.quotes, at)
+        while at < blocks && at <= BLOCKS - L {
+            let quotes = words<L>(m.quotes, at)
             var inside = quotes ^ quotes << 1
             inside ^= inside << 2
             inside ^= inside << 4
@@ -361,13 +426,15 @@ impl Index {
             inside ^= inside << 32
             var odd = top(inside)
             odd ^= odd << 1
-            odd = odd ^ odd << 2 ^ 0u64 -% was_inside
+            odd ^= odd << 2
+            if L == 8 { odd ^= odd << 4 }
+            odd ^= 0u64 -% was_inside
             let before = odd << 1 ^ was_inside
-            was_inside = odd >> LANES - 1 & 1
-            inside ^= spread(before)
-            let blank = words(m.blank, at) & ~inside
-            let (open, close) = (words(m.open, at) & ~inside, words(m.close, at) & ~inside)
-            let (comma, colon) = (words(m.comma, at) & ~inside, words(m.colon, at) & ~inside)
+            was_inside = odd >> L - 1 & 1
+            inside ^= spread<L>(before)
+            let blank = words<L>(m.blank, at) & ~inside
+            let (open, close) = (words<L>(m.open, at) & ~inside, words<L>(m.close, at) & ~inside)
+            let (comma, colon) = (words<L>(m.comma, at) & ~inside, words<L>(m.colon, at) & ~inside)
             let brackets = open | close
             let marks = brackets | comma | colon
             let plain = ~(inside | blank | marks | quotes)
@@ -383,12 +450,12 @@ impl Index {
             keep(mut m.inside, at, inside)
             keep(mut m.expected, at, expected)
             keep(mut m.plain, at, plain)
-            at += LANES
+            at += L
         }
-        self.expected = expected_over | last_source.lane(LANES - 1) >> 63
+        self.expected = expected_over | last_source.lane(L - 1) >> 63
         self.inside = was_inside
-        self.last_plain = last_plain.lane(LANES - 1)
-        self.last_source = last_source.lane(LANES - 1)
+        self.last_plain = last_plain.lane(L - 1)
+        self.last_source = last_source.lane(L - 1)
         self.expected = expected_over
     }
 
@@ -477,64 +544,91 @@ impl Index {
     }
 
     @inline
-    fn order(mut self, m: Masks, blocks: usize) -> (bool, bool) {
+    fn order<const W: usize, const L: usize>(mut self, m: Masks, blocks: usize) -> (bool, u64)
+        requires W <= 64 && L >= 1 && L <= 8
+    {
         var named_over = self.named
-        var (last_zero, last_name) = (last_lane(self.last_zero), last_lane(self.last_name))
-        var wrong: Words = Simd.splat(0)
-        var others: Words = Simd.splat(0)
+        var (last_zero, last_name) = (last_lane<L>(self.last_zero), last_lane<L>(self.last_name))
+        var wrong: Simd<u64, L> = Simd.splat(0)
+        var others = 0u64
         var at = 0usize
-        while at < blocks && at <= BLOCKS - LANES {
-            let (begun, expected) = (words(m.begun, at), words(m.expected, at))
-            let (plain, inside) = (words(m.plain, at), words(m.inside, at))
-            let close = words(m.close, at)
-            let colon = words(m.colon, at) & ~inside
-            let name = (words(m.open, at) | words(m.comma, at)) & ~inside & words(m.objects, at)
-            let named = after(moved(last_name, name), words(m.blank, at), mut named_over)
+        while at < blocks && at <= BLOCKS - L {
+            let (begun, expected) = (words<L>(m.begun, at), words<L>(m.expected, at))
+            let (plain, inside) = (words<L>(m.plain, at), words<L>(m.inside, at))
+            let close = words<L>(m.close, at)
+            let colon = words<L>(m.colon, at) & ~inside
+            let name =
+                (words<L>(m.open, at) | words<L>(m.comma, at)) & ~inside & words<L>(m.objects, at)
+            let named = after(moved(last_name, name), words<L>(m.blank, at), mut named_over)
             last_name = name
-            let digit = words(m.digit, at)
-            let zero = plain & begun & words(m.zero, at)
-            wrong |= words(m.control, at) & inside
+            let digit = words<L>(m.digit, at)
+            let zero = plain & begun & words<L>(m.zero, at)
+            wrong |= words<L>(m.control, at) & inside
             wrong |= (expected ^ begun) & ~close
             wrong |= (named ^ colon) & ~(close & expected)
             wrong |= moved(last_zero, zero) & digit & plain
             last_zero = zero
-            others |= plain & ~digit
-            at += LANES
+            let none = top((plain & ~digit).lanes_eq(Simd.splat(0)))
+            others |= (none ^ (1 << L as u32) - 1) << (at & 63) as u32
+            at += L
         }
         self.named = named_over
-        self.last_name = last_name.lane(LANES - 1)
-        self.last_zero = last_zero.lane(LANES - 1)
-        (!some(wrong), some(others))
+        self.last_name = last_name.lane(L - 1)
+        self.last_zero = last_zero.lane(L - 1)
+        (!some(wrong), others)
     }
 
     @noinline
-    fn scalars(mut self, m: Masks, b: [u8], tail: [u8; 64], full: usize) -> bool {
+    fn scalars<const W: usize, const L: usize>(
+        mut self,
+        m: Masks,
+        b: [u8],
+        tail: [u8; 64],
+        full: usize,
+        others: u64
+    ) -> bool
+        requires W <= 64 && L >= 1 && L <= 8
+    {
         var wrong = 0u64
-        for k in 0..min(BLOCKS, self.blocks) {
+        var rest = others
+        while rest != 0 {
+            let k = ctz(rest) as usize
+            rest &= rest -% 1
             let plain = m.plain.get(k)
             let digit = m.digit.get(k) & plain
-            let other = plain & ~digit
-            let before = digit << 1 | self.digit
-            self.digit = digit >> 63
-            if other | self.word | self.word_ended | self.pending == 0 { continue }
-            let starts = other & m.begun.get(k)
+            let starts = plain & ~digit & m.begun.get(k)
             let at = self.from + 64 * k
-            let (words, over) = literals(b, at, starts)
-            let words = words | self.word
-            let beside = words << 1 | self.word_ended
+            let (found, over) = literals(b, at, starts)
+            let words = found | self.word
+            wrong |= (words << 1 | self.word_ended) & plain & ~words
             self.word = over
             self.word_ended = words >> 63
             let number = plain & ~words
-            wrong |= beside & number
-            if number & ~digit | self.pending == 0 { continue }
-            let part = if k < full && b.len - 64 >= at { b[at..][..64] } else { tail[..] }
-            wrong |= self.numbers(part, number, starts, digit, m.zero.get(k), before)
+            if number & ~digit | self.pending != 0 {
+                let before = if k > 0 {
+                    (m.digit.get(k - 1) & m.plain.get(k - 1)) >> 63
+                } else {
+                    self.digit
+                }
+                let part = if k < full && b.len - 64 >= at { b[at..][..64] } else { tail[..] }
+                wrong |= self.numbers<W, L>(
+                    part,
+                    number,
+                    starts,
+                    digit,
+                    m.zero.get(k),
+                    digit << 1 | before
+                )
+            }
+            if self.word | self.word_ended | self.pending != 0 && k + 1 < self.blocks {
+                rest |= 1 << (k as u32 +% 1 & 63)
+            }
         }
         wrong == 0
     }
 
     @inline
-    fn numbers(
+    fn numbers<const W: usize, const L: usize>(
         mut self,
         part: [u8],
         number: u64,
@@ -543,20 +637,28 @@ impl Index {
         zero: u64,
         before: u64
     ) -> u64
-        requires part.len == 64
+        requires part.len == 64 && W <= 64 && L >= 1 && L <= 8
     {
-        let (v, w): (Half, Half) = (Simd.load(part), Simd.load(part[32..]))
-        let small: Half = Simd.splat(32)
-        let point: Half = Simd.splat(b'.')
-        let e: Half = Simd.splat(b'e')
-        let (dash, cross): (Half, Half) = (Simd.splat(b'-'), Simd.splat(b'+'))
+        let (v, w) = pair<W>(part)
+        let small: Simd<u8, W> = Simd.splat(32)
+        let point: Simd<u8, W> = Simd.splat(b'.')
+        let e: Simd<u8, W> = Simd.splat(b'e')
+        let (dash, cross): (Simd<u8, W>, Simd<u8, W>) = (Simd.splat(b'-'), Simd.splat(b'+'))
         let dot = both(v.lanes_eq(point), w.lanes_eq(point)) & number
         let power = both((v | small).lanes_eq(e), (w | small).lanes_eq(e)) & number
         let minus = both(v.lanes_eq(dash), w.lanes_eq(dash)) & number
         let plus = both(v.lanes_eq(cross), w.lanes_eq(cross)) & number
+        let pending = self.pending
+        if power | minus | plus | pending & ~18 == 0 {
+            let after_dot = dot << 1 | pending >> 1 & 1
+            let (fraction, longer) = (after_dot | pending >> 4 & 1).overflowing_add(digit)
+            self.pending = dot >> 63 << 1 | (longer as u64) << 4
+            return after_dot & ~digit |
+                dot & (fraction & ~digit | ~before) |
+                number & ~(digit | dot)
+        }
         let lead = minus & starts
         let sign = (minus | plus) & ~lead
-        let pending = self.pending
         let after_lead = lead << 1 | pending & 1
         let after_dot = dot << 1 | pending >> 1 & 1
         let after_power = power << 1 | pending >> 2 & 1
@@ -637,8 +739,8 @@ fn clear(mut m: Masks, k: usize)
 }
 
 @inline
-fn hex_digits(v: Half) -> Half {
-    let small: Half = Simd.splat(32)
+fn hex_digits<const W: usize>(v: Simd<u8, W>) -> Simd<u8, W> {
+    let small: Simd<u8, W> = Simd.splat(32)
     let digits = (v - Simd.splat(b'0')).min(Simd.splat(9)).lanes_eq(v - Simd.splat(b'0'))
     let letters = (v | small) - Simd.splat(b'a')
     digits | letters.min(Simd.splat(5)).lanes_eq(letters)
@@ -662,6 +764,9 @@ fn is_empty(b: [u8], at: usize) -> bool {
     false
 }
 
+const LITERALS: [u64; 4] = [0x65_736c_6166, 0x6c6c_756e, 0x6575_7274, 1]
+const LITERAL_BITS: [u32; 4] = [40, 32, 32, 64]
+
 @inline
 fn literals(b: [u8], at: usize, starts: u64) -> (u64, u64) {
     var (words, over) = (0u64, 0u64)
@@ -670,11 +775,12 @@ fn literals(b: [u8], at: usize, starts: u64) -> (u64, u64) {
         let k = ctz(rest)
         rest &= rest -% 1
         let x = eight(b, at + k as usize)
-        let long = x & 0xff_ffff_ffff == 0x65_736c_6166
-        if long || x as u32 == 0x6c6c_756e || x as u32 == 0x6575_7274 {
-            let word = 15u64 | (long as u64) << 4
+        let which = (x >> 3 & 3) as usize
+        let bits = LITERAL_BITS[which]
+        if (x ^ LITERALS[which]) << (64 -% bits & 63) == 0 {
+            let word = (1u64 << (bits / 8 & 63)) - 1
             words |= word << k
-            if k > 59 { over = word >> 64 - k }
+            over |= word >> 1 >> (63 - k & 63)
         }
     }
     (words, over)
