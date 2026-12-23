@@ -144,6 +144,14 @@ fn a_chain_that_begins_with_a_type_and_its_arguments_is_broken_behind_them() {
 }
 
 #[test]
+fn the_length_of_an_element_does_not_depend_on_where_its_lines_end() {
+    let text = "fn main() {\n    f([a[self.at].x, a[0].x, a[i %\n                                a.len].y])\n}\n";
+    let once = within(text, 30).text;
+    assert_eq!(within(&once, 30).text, once);
+    assert_eq!(within(&once.split_whitespace().collect::<Vec<_>>().join(" "), 30).text, once);
+}
+
+#[test]
 fn a_range_changes_only_what_it_touches() {
     let text = "fn  a( ){\n  let x=1\n  let y=2\n  let z=3\n}\n\nfn  b( ){ }\n";
     let ranged = |part: &str| {

@@ -154,6 +154,10 @@ impl Planner<'_> {
     fn end_of(&mut self, e: ExprId) -> usize {
         self.at(self.ast.exprs[e].span.hi)
     }
+    fn letters(&mut self, e: ExprId) -> u32 {
+        let (start, end) = (self.first_of(e), self.end_of(e));
+        self.toks.all[start..end].iter().map(|t| t.hi - t.lo).sum()
+    }
     fn set(&mut self, i: usize, flag: u16) {
         self.plan.flags[i] |= flag;
     }
@@ -710,8 +714,10 @@ impl Planner<'_> {
         let elements = &ast.expr_lists[list];
         let number = |e: ExprId| matches!(ast.exprs[e].kind, ExprKind::Int { .. } | ExprKind::Float { .. } | ExprKind::Bool(_) | ExprKind::Char(_) | ExprKind::Byte(_));
         let numbers = elements.iter().all(|e| number(*e) || matches!(ast.exprs[*e].kind, ExprKind::Unary(UnOp::Neg, e) if number(e)));
-        let atom = |e: &ExprId| number(*e) || matches!(ast.exprs[*e].kind, ExprKind::Path(_) | ExprKind::Field(..) | ExprKind::Str(_) | ExprKind::Unary(..)) && ast.exprs[*e].span.hi - ast.exprs[*e].span.lo <= LONGEST_FILLED;
-        let filled = numbers || self.kind(close - 1) != Comma && n > 1 && elements.iter().all(atom);
+        let filled = numbers || self.kind(close - 1) != Comma && n > 1 && elements.iter().all(|e| {
+            let is_atom = || matches!(ast.exprs[*e].kind, ExprKind::Path(_) | ExprKind::Field(..) | ExprKind::Str(_) | ExprKind::Unary(..));
+            number(*e) || is_atom() && self.letters(*e) <= LONGEST_FILLED
+        });
         let group = self.bracket(if filled { Kind::Fill } else { Kind::List }, open);
         self.expr_list(list, group);
         if n == 1 {
