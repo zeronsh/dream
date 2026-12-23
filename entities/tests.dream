@@ -1,0 +1,390 @@
+use world.{World, Entity, Read, Write, With, Without, Satisfies, Or, Prepared, Parts, Model, Batch, Commands, bundle}
+
+fn text(s: str) -> String
+    needs Alloc
+{
+    s.to_string()
+}
+fn pair(mut w: World) -> (Entity, Entity)
+    needs Alloc
+{
+    (w.spawn((text("abc"), 123)), w.spawn((text("def"), 456)))
+}
+fn pair_and_flag(mut w: World) -> (Entity, Entity)
+    needs Alloc
+{
+    (w.spawn((text("abc"), 123)), w.spawn((text("def"), 456, true)))
+}
+
+test "random access" {
+    var w = World.new()
+    let (e, f) = pair_and_flag(mut w)
+    expect w.get<String>(e) == Some("abc")
+    expect w.get<i64>(e) == Some(123)
+    expect w.get<String>(f) == Some("def")
+    expect w.get<i64>(f) == Some(456)
+    if w.get_mut<i64>(f) is Some(mut x) { x = 42 }
+    expect w.get<i64>(f) == Some(42)
+}
+test "despawn" {
+    var w = World.new()
+    let (e, f) = pair(mut w)
+    expect w.read<()>().count() == 2
+    expect (try w.despawn(e)) is Ok(_)
+    expect w.read<()>().count() == 1
+    expect w.get<String>(e) is None
+    expect w.get<i64>(e) is None
+    expect w.get<String>(f) == Some("def")
+    expect w.get<i64>(f) == Some(456)
+}
+test "query all" {
+    var w = World.new()
+    let (e, f) = pair(mut w)
+    let found: Vec<(Entity, i64, view String)> = w.read<(Entity, Read<i64>, Read<String>)>().collect()
+    expect found.len == 2
+    expect found.contains((e, 123, "abc"))
+    expect found.contains((f, 456, "def"))
+    let ids: Vec<Entity> = w.read<Entity>().collect()
+    expect ids == [e, f]
+}
+@bundle(clone)
+struct Labeled<T: Owned + Clone> { x: i64, y: bool, z: T }
+
+test "a bundle from a struct, cloned" {
+    var w = World.new()
+    var model = Model.new()
+    model.add_bundle(Labeled { x: 42, y: false, z: text("Foo") })
+    let e = w.spawn(model.build())
+    expect w.read_one<(Read<i64>, Read<bool>, Read<String>)>(e) == Some((42, false, "Foo"))
+}
+test "query a single component" {
+    var w = World.new()
+    let (e, f) = pair_and_flag(mut w)
+    let found: Vec<(Entity, i64)> = w.read<(Entity, Read<i64>)>().collect()
+    expect found == [(e, 123), (f, 456)]
+}
+test "query a missing component" {
+    var w = World.new()
+    pair(mut w)
+    expect w.read<(Read<bool>, Read<i64>)>().next() is None
+}
+test "query a rare component" {
+    var w = World.new()
+    let (e, f) = pair_and_flag(mut w)
+    let found: Vec<(Entity, bool)> = w.read<(Entity, Read<bool>)>().collect()
+    expect found == [(f, true)]
+}
+test "query an optional component" {
+    var w = World.new()
+    let (e, f) = pair_and_flag(mut w)
+    let found: Vec<(Entity, bool?, i64)> = w.read<(Entity, Option<Read<bool>>, Read<i64>)>().collect()
+    expect found.len == 2
+    expect found.contains((e, None, 123))
+    expect found.contains((f, Some(true), 456))
+}
+test "a prepared query sees what is new" {
+    var w = World.new()
+    let (e, f) = pair(mut w)
+    var query = Prepared<(Entity, Read<i64>, Read<String>)>.new()
+    expect query.query(mut w).count() == 2
+    let found: Vec<(Entity, i64, view String)> = query.query(mut w).collect()
+    expect found == [(e, 123, "abc"), (f, 456, "def")]
+    w.spawn((true,))
+    let g = w.spawn((text("ghi"), 789))
+    let found: Vec<(Entity, i64, view String)> = query.query(mut w).collect()
+    expect found.len == 3
+    expect found.contains((g, 789, "ghi"))
+}
+test "one entity by a query" {
+    var w = World.new()
+    let e0 = w.spawn((3, text("hello")))
+    let e1 = w.spawn((6.0, text("world")))
+    let e2 = w.spawn((12,))
+    expect w.read_one<Read<String>>(e0) == Some("hello")
+    expect w.read_one<Read<String>>(e1) == Some("world")
+    expect w.read_one<Read<String>>(e2) is None
+    if w.query_one<Write<i64>>(e0) is Some(mut x) { x = 100 }
+    expect w.query_one<Write<i64>>(e1) is None
+    expect w.get<i64>(e2) == Some(12)
+    if w.query_one<(Read<String>, Write<i64>)>(e0) is Some((s, mut i)) {
+        expect s == "hello"
+        expect i == 100
+    }
+    expect w.query_one<(Read<String>, Write<i64>)>(e1) is None
+    expect w.query_one<(Read<String>, Write<i64>)>(e2) is None
+}
+test "build an entity" {
+    var w = World.new()
+    var parts = Parts.new()
+    parts.add(text("abc"))
+    parts.add(123)
+    let e = w.spawn(move parts)
+    parts = Parts.new()
+    parts.add(text("def"))
+    parts.add([0u8; 1024])
+    parts.add(456)
+    parts.add(789)
+    let f = w.spawn(move parts)
+    expect w.get<String>(e) == Some("abc")
+    expect w.get<i64>(e) == Some(123)
+    expect w.get<String>(f) == Some("def")
+    expect w.get<i64>(f) == Some(789)
+}
+test "build an entity many times" {
+    var w = World.new()
+    var model = Model.new()
+    model.add(text("def"))
+    model.add([0u8; 1024])
+    model.add(456)
+    model.add(789)
+    model.add_bundle((text("yup"), 67usize))
+    model.add_bundle((5.0f32, text("Foo")))
+    model.add_bundle((7.0f32, text("Bar"), 42usize))
+    let e = w.spawn(model.build())
+    let f = w.spawn(model.build())
+    let g = w.spawn(model.build())
+    expect (try w.insert(g, ('a',))) is Ok(_)
+    for e in [e, f, g] {
+        expect w.get<i64>(e) == Some(789)
+        expect w.get<usize>(e) == Some(42)
+        expect w.get<f32>(e) == Some(7.0)
+        expect w.get<String>(e) == Some("Bar")
+    }
+    expect w.get<char>(g) == Some('a')
+}
+test "a model into a model" {
+    var a = Model.new()
+    a.add(text("abc"))
+    a.add(123)
+    var b = Model.new()
+    b.add(text("def"))
+    b.add_model(a)
+    expect b.get<String>() == Some("abc")
+    expect b.get<i64>() == Some(123)
+}
+test "what stands in the parts" {
+    var w = World.new()
+    var parts = Parts.new()
+    parts.add(text("abc"))
+    parts.add(123)
+    expect parts.has<String>()
+    expect parts.has<i64>()
+    expect !parts.has<usize>()
+    expect parts.get<String>() == Some("abc")
+    expect parts.get<usize>() is None
+    if parts.get_mut<i64>() is Some(mut x) { x = 456 }
+    expect parts.get<i64>() == Some(456)
+    let g = w.spawn(move parts)
+    expect w.get<String>(g) == Some("abc")
+    expect w.get<i64>(g) == Some(456)
+}
+test "parts from a bundle" {
+    var w = World.new()
+    var parts = Parts.new()
+    parts.add(456)
+    parts.add_bundle((text("def"), [0u8; 1024], 789))
+    let f = w.spawn(move parts)
+    expect w.get<String>(f) == Some("def")
+    expect w.get<i64>(f) == Some(789)
+}
+test "components come and go" {
+    var w = World.new()
+    let e = w.spawn((42,))
+    expect (try w.insert(e, (true, text("abc")))) is Ok(_)
+    let found: Vec<(Entity, i64, bool)> = w.read<(Entity, Read<i64>, Read<bool>)>().collect()
+    expect found == [(e, 42, true)]
+    expect (try w.remove<(i64,)>(e)) is Ok((42,))
+    expect w.read<(Read<i64>, Read<bool>)>().next() is None
+    let found: Vec<(Entity, bool, view String)> = w.read<(Entity, Read<bool>, Read<String>)>().collect()
+    expect found == [(e, true, "abc")]
+}
+test "commands are carried out later" {
+    var w = World.new()
+    var later = Commands.new()
+    let ids: Vec<Entity> = (0..4).map(|_| w.reserve_entity()).collect()
+    later.insert(ids[0], (1, true))
+    later.insert(ids[1], (13, 7.11, text("hecs")))
+    later.insert(ids[2], (17i8, false, 'o'))
+    later.insert(ids[3], (2u8, text("qwe"), 101.103, false))
+    later.run_on(mut w)
+    expect w.get<bool>(ids[0]) == Some(true)
+    expect w.get<bool>(ids[2]) == Some(false)
+    expect w.get<String>(ids[1]) == Some("hecs")
+    expect w.get<i64>(ids[1]) == Some(13)
+    expect w.get<u8>(ids[3]) == Some(2)
+}
+test "a command to despawn" {
+    var w = World.new()
+    var later = Commands.new()
+    let e = w.spawn((1, true))
+    later.despawn(e)
+    later.run_on(mut w)
+    expect !w.contains(e)
+}
+test "a command to remove" {
+    var w = World.new()
+    var later = Commands.new()
+    let e = w.spawn((7, true, text("hecs")))
+    later.remove<(i64, String)>(e)
+    later.run_on(mut w)
+    expect w.get<String>(e) is None
+    expect w.get<i64>(e) is None
+    expect w.get<bool>(e) == Some(true)
+}
+test "what is only read may be read twice" {
+    var w = World.new()
+    pair(mut w)
+    expect w.read<(Read<i64>, Read<i64>)>().map(|(a, b)| a + b).sum() == 1158
+}
+@bundle(clone)
+struct Letter { x: i64, y: char }
+test "a bundle from a struct" {
+    var w = World.new()
+    let e = w.spawn(Letter { x: 42, y: 'a' })
+    expect w.get<i64>(e) == Some(42)
+    expect w.get<char>(e) == Some('a')
+}
+test "spawn many" {
+    var w = World.new()
+    for _ in 0..100_000 { w.spawn(((42u64, 0u64),)) }
+    expect w.read<Entity>().count() == 100_000
+}
+test "clear" {
+    var w = World.new()
+    pair_and_flag(mut w)
+    w.clear()
+    expect w.read<Entity>().count() == 0
+}
+test "remove what is missing" {
+    var w = World.new()
+    let e = w.spawn((text("abc"), 123))
+    expect (try w.remove<(bool,)>(e)) is Err(_)
+    expect w.get<i64>(e) == Some(123)
+}
+test "exchange components" {
+    var w = World.new()
+    let e = w.spawn((text("abc"), 123))
+    expect (try w.exchange<(String,), (bool,)>(e, (true,))) is Ok(_)
+    expect w.get<String>(e) is None
+    expect w.get<i64>(e) == Some(123)
+    expect w.get<bool>(e) == Some(true)
+}
+test "reserve an entity" {
+    var w = World.new()
+    let a = w.reserve_entity()
+    let b = w.reserve_entity()
+    let found: Vec<Entity> = w.read<Entity>().collect()
+    expect found == [a, b]
+}
+test "batches" {
+    var w = World.new()
+    let ids = [w.spawn(()), w.spawn(()), w.spawn((42,))]
+    expect w.batches<()>(1).count() == 3
+    expect w.batches<()>(2).count() == 2
+    expect w.batches<()>(3).count() == 2
+    expect w.batches<()>(4).count() == 2
+    var found: Vec<Entity> = []
+    for some in w.batches<Entity>(2) { for e in some { found.push(e) } }
+    expect found == ids
+}
+test "spawn a batch" {
+    var w = World.new()
+    w.spawn_batch((0..10).map(|x| (x as i64, 'a')))
+    expect w.read<Read<i64>>().count() == 10
+}
+test "query one" {
+    var w = World.new()
+    let (a, b) = pair(mut w)
+    let c = w.spawn((text("ghi"), 789, true))
+    expect w.read_one<Read<i64>>(a) == Some(123)
+    expect w.read_one<Read<i64>>(b) == Some(456)
+    expect w.read_one<(Read<i64>, Read<bool>)>(a) is None
+    expect w.read_one<(Read<i64>, Read<bool>)>(c) == Some((789, true))
+    expect (try w.despawn(a)) is Ok(_)
+    expect w.read_one<Read<i64>>(a) is None
+}
+test "spawn columns" {
+    var w = World.new()
+    var batch = Batch.new()
+    batch.add([true, false])
+    batch.add([42, 43])
+    let ids = w.spawn_columns(move batch)
+    expect ids.len == 2
+    expect w.read_one<(Read<i64>, Read<bool>)>(ids[0]) == Some((42, true))
+    expect w.read_one<(Read<i64>, Read<bool>)>(ids[1]) == Some((43, false))
+    expect (try w.despawn(ids[0])) is Ok(_)
+    batch = Batch.new()
+    batch.add([true, false])
+    batch.add([44, 45])
+    let more = w.spawn_columns(move batch)
+    expect w.get<i64>(ids[1]) == Some(43)
+    expect w.get<i64>(more[0]) == Some(44)
+    expect w.get<i64>(more[1]) == Some(45)
+}
+test "access by columns" {
+    var w = World.new()
+    let (e, f) = pair_and_flag(mut w)
+    let g = w.spawn((text("ghi"), 789, false))
+    let all = w.archetypes()
+    expect all.len == 3
+    expect all[1].ids() == [e]
+    expect all[1].get<i64>() == Some([123])
+    expect all[1].get<bool>() is None
+    expect all[2].ids() == [f, g]
+    expect all[2].get<i64>() == Some([456, 789])
+}
+test "one or the other" {
+    var w = World.new()
+    let e = w.spawn((text("abc"), 123))
+    w.spawn((text("def"),))
+    let f = w.spawn((text("ghi"), true))
+    let g = w.spawn((text("jkl"), 456, false))
+    let found: Vec<(Entity, view String, Or<i64, bool>)> = w.read<(Entity, Read<String>, Or<Read<i64>, Read<bool>>)>().collect()
+    expect found.len == 3
+    expect found.contains((e, "abc", Left(123)))
+    expect found.contains((f, "ghi", Right(true)))
+    expect found.contains((g, "jkl", Both(456, false)))
+}
+test "with, without, satisfies" {
+    var w = World.new()
+    let (e, f) = pair_and_flag(mut w)
+    let with: Vec<Entity> = w.read<With<Entity, bool>>().collect()
+    expect with == [f]
+    let without: Vec<Entity> = w.read<Without<Entity, bool>>().collect()
+    expect without == [e]
+    let fits: Vec<(Entity, bool)> = w.read<(Entity, Satisfies<Read<bool>>)>().collect()
+    expect fits == [(e, false), (f, true)]
+}
+test "the number of entities" {
+    var w = World.new()
+    let e = w.spawn(())
+    w.spawn(())
+    w.spawn(())
+    expect w.len() == 3
+    expect (try w.despawn(e)) is Ok(_)
+    expect w.len() == 2
+    w.clear()
+    expect w.len() == 0
+}
+test "take an entity into another world" {
+    var a = World.new()
+    let e = a.spawn((text("abc"), 42))
+    let f = a.spawn((text("def"), 17))
+    var b = World.new()
+    let parts = a.take(e) catch _ { panic("it lives") }
+    let e2 = b.spawn(move parts)
+    expect !a.contains(e)
+    expect b.get<String>(e2) == Some("abc")
+    expect b.get<i64>(e2) == Some(42)
+    expect a.get<String>(f) == Some("def")
+    expect a.get<i64>(f) == Some(17)
+    expect (try b.take(e2)) is Ok(_)
+    expect !b.contains(e2)
+}
+test "query many" {
+    var w = World.new()
+    let a = w.spawn((42, true))
+    let b = w.spawn((17,))
+    let found = w.query_many<Read<i64>>([a, b])
+    expect found == [Some(42), Some(17)]
+}

@@ -1,0 +1,26 @@
+use std.io.Out
+struct App { count: i64, last: i64, shown: [i64; 64] }
+enum Act { Add(i64), Show(usize), Last(i64), Swap(usize, usize) }
+struct Button { act: Act }
+fn carry_out(mut app: App, act: Act) {
+    match act {
+        Add(n) => { app.count += n }
+        Show(i) => { app.shown[i & 63] += 1 }
+        Last(n) => { app.last = n ^ app.count }
+        Swap(a, b) => {
+            let kept = app.shown[a & 63]
+            app.shown[a & 63] = app.shown[b & 63]
+            app.shown[b & 63] = kept
+        }
+    }
+}
+fn main() needs Out {
+    provide Alloc = Heap {}
+    var app = App { count: 0, last: 0, shown: [0; 64] }
+    var all: Vec<Button> = []
+    for i in 0..1024 {
+        all.push(Button { act: match i * 7 % 4 { 0 => Add(i as i64), 1 => Show(i), 2 => Last(i as i64), _ => Swap(i, i * 3) } })
+    }
+    for turn in 0..100_000 { for b in all { carry_out(mut app, b.act) } }
+    Out.println("{app.count} {app.last} {app.shown[5]}")
+}

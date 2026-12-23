@@ -1,0 +1,46 @@
+use nom.{Bad, Error, In, alt}
+
+type Text = In<str, Error<str>>
+type Wrong = Bad<Error<str>>
+
+fn parens(mut i: Text) -> i64 needs Alloc fails Wrong {
+    i.space0()?
+    i.tag("(")?
+    let x = expr(mut i)?
+    i.tag(")")?
+    i.space0()?
+    x
+}
+
+fn number(mut i: Text) -> i64 needs Alloc fails Wrong {
+    i.map_opt(|mut i| i.delimited(|mut i| i.space0()?, |mut i| i.digit1()?, |mut i| i.space0()?)?, |s| s.to_i64())?
+}
+
+fn factor(mut i: Text) -> i64 needs Alloc fails Wrong { alt! { i, number, parens }? }
+
+fn term(mut i: Text) -> i64 needs Alloc fails Wrong {
+    let first = factor(mut i)?
+    i.fold_many0(|mut i| (i.one_of("*/")?, factor(mut i)?), first, |mut all, move step| {
+        if step.0 == '*' { all *= step.1 } else { all /= step.1 }
+    })?
+}
+
+pub fn expr(mut i: Text) -> i64 needs Alloc fails Wrong {
+    let first = term(mut i)?
+    i.fold_many0(|mut i| (i.one_of("+-")?, term(mut i)?), first, |mut all, move step| {
+        if step.0 == '+' { all += step.1 } else { all -= step.1 }
+    })?
+}
+
+fn of(text: str, parse: fn(mut Text) -> i64 fails Wrong) -> i64? {
+    var i: Text = In.new(text)
+    let x = parse(mut i) else { return None }
+    if i.rest.len == 0 { Some(x) } else { None }
+}
+
+test "arithmetic" {
+    for (text, x) in [("3", 3), (" 12", 12), ("537  ", 537), ("  24   ", 24)] { expect of(text, factor) == Some(x) }
+    for (text, x) in [(" 12 *2 /  3", 8), (" 2* 3  *2 *2 /  3", 8), (" 48 /  3/2", 8)] { expect of(text, term) == Some(x) }
+    for (text, x) in [(" 1 +  2 ", 3), (" 12 + 6 - 4+  3", 17), (" 1 + 2*3 + 4", 11)] { expect of(text, expr) == Some(x) }
+    for (text, x) in [(" (  2 )", 2), (" 2* (  3 + 4 ) ", 14), ("  2*2 / ( 5 - 1) + 3", 4)] { expect of(text, expr) == Some(x) }
+}

@@ -1,0 +1,19 @@
+use std.io.Out
+use std.refs.Ref
+struct Node { left: Option<Ref<Node>>, right: Option<Ref<Node>>, n: i64 }
+fn make(d: i64) -> Ref<Node> needs Alloc {
+    if d == 0 { return Ref.new(Node { left: None, right: None, n: 1 }) }
+    Ref.new(Node { left: Some(make(d - 1)), right: Some(make(d - 1)), n: d })
+}
+fn sum(t: Ref<Node>) -> i64 {
+    let n = t.get()
+    n.n + (if n.left is Some(l) { sum(l) } else { 0 }) + (if n.right is Some(r) { sum(r) } else { 0 })
+}
+fn main() needs Out {
+    var all = 0
+    for _ in 0..20 {
+        provide Alloc = Arena {}
+        all += sum(make(18))
+    }
+    Out.println("{all}")
+}

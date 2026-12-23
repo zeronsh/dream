@@ -1,0 +1,153 @@
+use nom.{Bad, Error, In, alt}
+use std.io.Out
+
+@derive(Eq, Debug)
+pub enum Json {
+    Null
+    Bool(bool)
+    Str(String)
+    Num(f64)
+    Array(Vec<Json>)
+    Object(Map<String, Json>)
+}
+
+type Text = In<str, Error<str>>
+type Wrong = Bad<Error<str>>
+
+fn boolean(mut i: Text) -> bool needs Alloc fails Wrong {
+    alt! { i, |mut i| { i.tag("false")?; false }, |mut i| { i.tag("true")?; true } }?
+}
+
+fn u16_hex(mut i: Text) -> u32 needs Alloc fails Wrong { i.map_opt(|mut i| i.take(4)?, |s| s.to_int<u32>(16))? }
+
+fn unicode_escape(mut i: Text) -> char needs Alloc fails Wrong {
+    i.map_opt(|mut i| {
+        let high = u16_hex(mut i)?
+        if high < 0xd800 || high >= 0xe000 { return high }
+        i.tag("\\u")?
+        let low = i.verify(u16_hex, |low| low >= 0xdc00 && low < 0xe000)?
+        if high >= 0xdc00 { fail i.bad(Verify) }
+        ((high - 0xd800) << 10) + (low - 0xdc00) + 0x10000
+    }, |code| char.from_u32(code))?
+}
+
+fn character(mut i: Text) -> char needs Alloc fails Wrong {
+    let c = i.none_of("\"")?
+    if c != '\\' { return c }
+    match i.anychar()? {
+        '"' => '"'
+        '\\' => '\\'
+        '/' => '/'
+        'b' => '\x08'
+        'f' => '\x0c'
+        'n' => '\n'
+        'r' => '\r'
+        't' => '\t'
+        'u' => unicode_escape(mut i)?
+        _ => fail i.bad(MapRes)
+    }
+}
+
+fn string(mut i: Text) -> String needs Alloc fails Wrong {
+    i.char('"')?
+    let s = i.fold_many0(character, String.new(), |mut s, move c| s.push(c))?
+    i.char('"')?
+    s
+}
+
+fn comma(mut i: Text) needs Alloc fails Wrong {
+    i.multispace0()?
+    i.char(',')?
+    i.multispace0()?
+}
+
+fn array(mut i: Text) -> Vec<Json> needs Alloc fails Wrong {
+    i.char('[')?
+    i.multispace0()?
+    let all = i.separated0(comma, value)?
+    i.multispace0()?
+    i.char(']')?
+    all
+}
+
+fn field(mut i: Text) -> (String, Json) needs Alloc fails Wrong {
+    let name = string(mut i)?
+    i.multispace0()?
+    i.char(':')?
+    i.multispace0()?
+    (move name, value(mut i)?)
+}
+
+fn object(mut i: Text) -> Map<String, Json> needs Alloc fails Wrong {
+    i.char('{')?
+    i.multispace0()?
+    let all = i.separated0(comma, field)?
+    i.multispace0()?
+    i.char('}')?
+    Map.from_iter(all.into_iter())
+}
+
+fn value(mut i: Text) -> Json needs Alloc fails Wrong {
+    alt! {
+        i,
+        |mut i| { i.tag("null")?; Null },
+        |mut i| Json.Bool(boolean(mut i)?),
+        |mut i| Json.Str(string(mut i)?),
+        |mut i| Json.Num(i.double()?),
+        |mut i| Json.Array(array(mut i)?),
+        |mut i| Json.Object(object(mut i)?)
+    }?
+}
+
+pub fn json(mut i: Text) -> Json needs Alloc fails Wrong {
+    i.multispace0()?
+    let x = value(mut i)?
+    i.multispace0()?
+    x
+}
+
+fn of<O>(text: str, parse: fn(mut Text) -> O fails Wrong) -> O?
+{
+    var i: Text = In.new(text)
+    let x = parse(mut i) else { return None }
+    if i.rest.len == 0 { Some(move x) } else { None }
+}
+
+test "strings" {
+    expect of("\"\"", string)? == ""
+    expect of("\"abc\"", string)? == "abc"
+    expect of("\"abc\\\"\\\\\\/\\b\\f\\n\\r\\t\\u0001\\u2014\u{2014}def\"", string)? == "abc\"\\/\x08\x0c\n\r\t\x01——def"
+    expect of("\"\\uD83D\\uDE10\"", string)? == "😐"
+    for bad in ["\"", "\"abc", "\"\\\"", "\"\\u123\"", "\"\\uD800\"", "\"\\uD800\\uD800\"", "\"\\uDC00\""] { expect of(bad, string) is None }
+}
+
+test "values" {
+    expect of(r#"{"a":42,"b":"x"}"#, json)? == Object(Map.from_iter([("a".to_string(), Num(42.0)), ("b".to_string(), Str("x".to_string()))].into_iter()))
+    expect of("[42,\"x\"]", json)? == Array([Num(42.0), Str("x".to_string())])
+}
+
+test "white space" {
+    let text = r#"
+  {
+    "null" : null,
+    "true"  :true ,
+    "false":  false  ,
+    "number" : 123e4 ,
+    "string" : " abc 123 " ,
+    "array" : [ false , 1 , "two" ] ,
+    "object" : { "a" : 1.0 , "b" : "c" } ,
+    "empty_array" : [  ] ,
+    "empty_object" : {   }
+  }
+  "#
+    let Object(all) = of(text, json)? else { panic("no object") }
+    expect all.len == 9
+    expect all.get("null")? == Null
+    expect all.get("true")? == Json.Bool(true)
+    expect all.get("number")? == Num(1230000.0)
+    expect all.get("string")? == Str(" abc 123 ".to_string())
+    expect all.get("array")? == Array([Json.Bool(false), Num(1.0), Str("two".to_string())])
+    expect all.get("object")? is Object(m) && m.len == 2 && m.get("a")? == Num(1.0) && m.get("b")? == Str("c".to_string())
+    expect all.get("empty_array")? == Array([])
+    expect all.get("empty_object")? == Object(Map.new())
+}

@@ -1,0 +1,38 @@
+use mini.{Serialize, Deserialize, Value, parse, to_text}
+
+@derive(Debug, Eq, Serialize, Deserialize)
+struct Row { id: u64, name: String, score: f64, tags: Vec<String>, on: bool, next: Option<u32>, at: Place }
+@derive(Debug, Eq, Serialize, Deserialize)
+struct Place { x: i64, y: i64 }
+
+fn timed(name: str, body: fn())
+    needs Out, Clock
+{
+    var best = 1.0e18
+    for r in 0..9 {
+        let t = Clock.now()
+        body()
+        best = min(best, (Clock.now() - t).as_nanos() as f64)
+    }
+    Out.println("{name}: {best / 1000000.0:.2} ms")
+}
+
+fn main()
+    needs Out, Alloc, Clock, Fs
+{
+    var rows: Vec<Row> = []
+    for i in 0..20000u64 {
+        let next = if i % 3 == 0 { None } else { Some(i as u32 * 7) }
+        rows.push(Row { id: i * 7919, name: "row number {i}", score: i as f64 * 0.37, tags: ["red".to_string(), "tag{i % 17}".to_string()], on: i % 2 == 0, next, at: Place { x: i as i64 - 500, y: 77 } })
+    }
+    let text = to_text(rows)
+    Fs.write_text("rows.json", text) else { return }
+    Out.println("{text.len} bytes")
+    let again = parse<Vec<Row>>(text) else { return }
+    Out.println("{again == rows}")
+    timed("read rows", || { provide Alloc = Arena.new(1 << 24); let all = parse<Vec<Row>>(text) else { return }; assert all.len == 20000 })
+    timed("write rows", || { assert to_text(rows).len == text.len })
+    let value = parse<Value>(text) else { return }
+    timed("read a value", || { provide Alloc = Arena.new(1 << 24); let v = parse<Value>(text) else { return }; assert v is List(_) })
+    timed("write a value", || { assert to_text(value).len > 0 })
+}

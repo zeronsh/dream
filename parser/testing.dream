@@ -1,0 +1,18 @@
+use nom.{Bad, Error, In, Kind}
+
+pub type E = Error<[u8]>
+pub type Bin = In<[u8], E>
+pub type Got<O> = (Result<O, Bad<E>>, [u8])
+
+pub fn run<O>(text: [u8], parse: fn(mut i: Bin) -> O from i fails Bad<E>) -> Got<O> {
+    var i: Bin = In.streaming(text)
+    let got = try parse(mut i)
+    (move got, i.rest)
+}
+pub fn whole<O>(text: [u8], parse: fn(mut i: Bin) -> O from i fails Bad<E>) -> Got<O> {
+    var i: Bin = In.new(text)
+    let got = try parse(mut i)
+    (move got, i.rest)
+}
+pub fn is_bad<O>(got: Got<O>, at: [u8], kind: Kind) -> bool { got.0 is Err(Error(e)) && e.at == at && e.kind == kind }
+pub fn is_short<O>(got: Got<O>, n: usize) -> bool { got.0 is Err(Incomplete(m)) && m == n }

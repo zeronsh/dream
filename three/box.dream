@@ -1,0 +1,35 @@
+use std.io.Out
+enum Expr { Num(i64), Add(Box<Expr>, Box<Expr>), Mul(Box<Expr>, Box<Expr>), Neg(Box<Expr>) }
+fn eval(e: Expr) -> i64 {
+    match e {
+        Num(n) => n
+        Add(a, b) => eval(a) +% eval(b)
+        Mul(a, b) => eval(a) *% eval(b)
+        Neg(a) => 0 -% eval(a)
+    }
+}
+fn simpler(move e: Expr) -> Expr needs Alloc {
+    match move e {
+        Mul(a, b) => match (simpler(a.unbox()), simpler(b.unbox())) {
+            (Num(x), Num(y)) => Num(x *% y)
+            (a, b) => Mul(move a, move b)
+        }
+        Add(a, b) => Add(simpler(a.unbox()), simpler(b.unbox()))
+        Neg(a) => match simpler(a.unbox()) { Neg(b) => b.unbox(), a => Neg(move a) }
+        n => n
+    }
+}
+fn build(d: usize) -> Expr needs Alloc {
+    if d == 0 { Num(3) } else { Add(Mul(build(d - 1), Num(2)), Neg(build(d - 1))) }
+}
+fn main() needs Out {
+    provide Alloc = Heap {}
+    var s = 0
+    for _ in 0..20 {
+        var e = build(14)
+        s = s +% eval(e)
+        e = simpler(move e)
+        s = s +% eval(e)
+    }
+    Out.println("{s}")
+}

@@ -1,0 +1,37 @@
+use std.io.Out
+use std.lock.Lock
+use std.thread.threads
+linear struct Conn { id: u32, uses: u32 }
+struct Pool { free: Lock<Vec<Conn>>, made: u32 }
+fn open(id: u32) -> Conn { Conn { id, uses: 0 } }
+fn shut(move c: Conn) -> u32 { let Conn { uses, .. } = move c; uses }
+impl Pool {
+    fn new(n: u32) -> Pool needs Alloc {
+        var all: Vec<Conn> = Vec.with_capacity(n as usize)
+        for i in 0..n { all.push(open(i)) }
+        Pool { free: Lock.new(move all), made: n }
+    }
+    fn with<R, E>(self, body: once fn(mut Conn) -> R fails E) -> R needs Alloc fails E {
+        var c = self.free.change_when(|all| !all.is_empty, |mut all| all.pop()).unwrap()
+        let r = try body(mut c)
+        self.free.change(|mut all| all.push(move c))
+        r?
+    }
+    fn close(move self) -> u32 {
+        let Pool { free, .. } = move self
+        var n: u32 = 0
+        for c in move free.end() { n += shut(move c) }
+        n
+    }
+}
+fn main() needs Out {
+    provide Alloc = SharedArena.new()
+    let pool = Pool.new(3)
+    let sum = Lock.new(0u64)
+    threads(|mut t| {
+        for w in 0..8 { t.start(|| {
+            for _ in 0..200_000 { let n = pool.with(|mut c| { c.uses += 1; c.uses }); sum.change(|mut s| s += n as u64) }
+        }) }
+    })
+    Out.println("{sum.read(|s| s) > 0} {pool.close()}")
+}

@@ -1,0 +1,589 @@
+use std.macros.{Code, MacroError, Parser, Tokens}
+
+@derive(Eq, Debug)
+pub enum Kind {
+    Tag, IsNot, IsA, TakeWhile1, TakeWhileMN, TakeUntil, Alpha, Digit, HexDigit, OctDigit, AlphaNumeric, Space, MultiSpace
+    Char, OneOf, NoneOf, Satisfy, CrLf, Eof, Complete, Alt, Permutation, MapOpt, MapRes, Verify, Not, Many0, Many1, ManyTill
+    ManyMN, SeparatedList, Count, Many0Count, Many1Count, Float, Fail, NonEmpty, Escaped, TakeUntil1, LengthValue
+}
+
+@derive(Eq, Debug)
+pub enum Bad<E> {
+    Incomplete(usize)
+    Error(E)
+    Failure(E)
+}
+
+pub macro alt(input: Tokens) -> Code
+    fails MacroError
+{
+    var p = Parser.new(input)
+    let i = p.ident()?
+    var ways: Vec<Code> = []
+    while p.eat(",") && !p.is_empty() { ways.push(p.expr()?) }
+    if ways.is_empty { fail p.error("`alt!` needs a cursor and at least one way") }
+    var all = ways.pop().unwrap()
+    while ways.pop() is Some(way) { all = quote { |mut i| i.either($way, $all)? } }
+    quote { $i.alt_of($all) }
+}
+
+pub trait ParseError<S> {
+    fn of(at: S, kind: Kind) -> Self
+        needs Alloc
+    fn append(at: S, kind: Kind, move other: Self) -> Self
+        needs Alloc
+    {
+        other
+    }
+    fn or(move self, move other: Self) -> Self { other }
+    fn context(at: S, name: str, move other: Self) -> Self
+        needs Alloc
+    {
+        other
+    }
+}
+
+@derive(Eq, Debug)
+pub struct Error<S> { at: S, kind: Kind }
+impl<S: Copy> ParseError<S> for Error<S> {
+    fn of(at: S, kind: Kind) -> Self needs Alloc { Error { at, kind } }
+}
+
+pub trait Letter: Copy + Eq {
+    fn code(self) -> u32
+}
+impl Letter for char { fn code(self) -> u32 { self as u32 } }
+impl Letter for u8 { fn code(self) -> u32 { self as u32 } }
+
+pub enum Begins { Yes, No, More(usize) }
+
+pub trait Stream: Copy + Eq {
+    type Item: Letter
+    fn size(self) -> usize
+    fn first(self) -> (Self.Item, usize)?
+    fn split(self, at: usize) -> (Self, Self)
+    fn end_of(self, count: usize) -> usize?
+    fn begins(self, with: Self) -> Begins
+    fn find_part(self, part: Self) -> usize?
+    fn part_from(self, at: usize) -> Self { self.split(at).1 }
+}
+
+fn bytes_begin(s: [u8], with: [u8]) -> Begins {
+    let n = min(s.len, with.len)
+    if s[..n] != with[..n] { return No }
+    if n < with.len { More(with.len - n) } else { Yes }
+}
+
+impl Stream for str {
+    type Item = char
+    fn size(self) -> usize { self.len }
+    fn first(self) -> (char, usize)? {
+        let c = self.chars().next()?
+        Some((c, c.utf8_len()))
+    }
+    fn split(self, at: usize) -> (str, str) { (self[..at], self[at..]) }
+    fn end_of(self, count: usize) -> usize? {
+        var at = 0
+        var left = count
+        for c in self.chars() {
+            if left == 0 { break }
+            at += c.utf8_len()
+            left -= 1
+        }
+        if left == 0 { Some(at) } else { None }
+    }
+    fn begins(self, with: str) -> Begins { bytes_begin(self.bytes(), with.bytes()) }
+    fn find_part(self, part: str) -> usize? { self.find(part) }
+}
+
+impl Stream for [u8] {
+    type Item = u8
+    fn size(self) -> usize { self.len }
+    fn first(self) -> (u8, usize)? { if self.len > 0 { Some((self[0], 1)) } else { None } }
+    fn split(self, at: usize) -> ([u8], [u8]) { (self[..at], self[at..]) }
+    fn end_of(self, count: usize) -> usize? { if count <= self.len { Some(count) } else { None } }
+    fn begins(self, with: [u8]) -> Begins { bytes_begin(self, with) }
+    fn find_part(self, part: [u8]) -> usize? { self.find_bytes(part) }
+}
+
+pub struct In<S, E> {
+    rest: S
+    streaming: bool = false
+}
+
+impl<S: Stream, E: ParseError<S>> In<S, E> {
+    pub fn new(rest: S) -> In<S, E> { In { rest } }
+    pub fn streaming(rest: S) -> In<S, E> { In { rest, streaming: true } }
+
+    pub fn bad(self, kind: Kind) -> Bad<E>
+        needs Alloc
+    {
+        Error(E.of(self.rest, kind))
+    }
+
+    fn advance(mut self, n: usize) -> S {
+        let (taken, rest) = self.rest.split(n)
+        self.rest = rest
+        taken
+    }
+
+    fn short(self, kind: Kind, missing: usize) -> Bad<E>
+        needs Alloc
+    {
+        if self.streaming { Incomplete(missing) } else { self.bad(kind) }
+    }
+
+    pub fn tag(mut self, want: S) -> S
+        needs Alloc
+        fails Bad<E>
+    {
+        match self.rest.begins(want) {
+            Yes => self.advance(want.size())
+            No => fail self.bad(Tag)
+            More(n) => fail self.short(Tag, n)
+        }
+    }
+
+    pub fn take(mut self, count: usize) -> S
+        needs Alloc
+        fails Bad<E>
+    {
+        let Some(n) = self.rest.end_of(count) else { fail self.short(Eof, count - self.rest.size()) }
+        self.advance(n)
+    }
+
+    fn span(self, inside: fn(S.Item) -> bool) -> usize {
+        var at = 0
+        while self.rest.part_from(at).first() is Some((c, n)) && inside(c) { at += n }
+        at
+    }
+
+    pub fn take_while(mut self, inside: fn(S.Item) -> bool) -> S
+        needs Alloc
+        fails Bad<E>
+    {
+        let n = self.span(inside)
+        if self.streaming && n == self.rest.size() { fail Incomplete(1) }
+        self.advance(n)
+    }
+
+    pub fn take_while1(mut self, kind: Kind, inside: fn(S.Item) -> bool) -> S
+        needs Alloc
+        fails Bad<E>
+    {
+        let n = self.span(inside)
+        if self.streaming && n == self.rest.size() { fail Incomplete(1) }
+        if n == 0 { fail self.bad(kind) }
+        self.advance(n)
+    }
+
+    pub fn take_till(mut self, end: fn(S.Item) -> bool) -> S
+        needs Alloc
+        fails Bad<E>
+    {
+        self.take_while(|c| !end(c))?
+    }
+
+    pub fn take_until(mut self, part: S) -> S
+        needs Alloc
+        fails Bad<E>
+    {
+        let Some(n) = self.rest.find_part(part) else { fail self.short(TakeUntil, 1) }
+        self.advance(n)
+    }
+
+    pub fn alpha0(mut self) -> S needs Alloc fails Bad<E> { self.take_while(is_alpha)? }
+    pub fn alpha1(mut self) -> S needs Alloc fails Bad<E> { self.take_while1(Alpha, is_alpha)? }
+    pub fn digit0(mut self) -> S needs Alloc fails Bad<E> { self.take_while(is_digit)? }
+    pub fn digit1(mut self) -> S needs Alloc fails Bad<E> { self.take_while1(Digit, is_digit)? }
+    pub fn alphanumeric1(mut self) -> S needs Alloc fails Bad<E> { self.take_while1(AlphaNumeric, |c| is_alpha(c) || is_digit(c))? }
+    pub fn hex_digit1(mut self) -> S needs Alloc fails Bad<E> { self.take_while1(HexDigit, is_hex)? }
+    pub fn space0(mut self) -> S needs Alloc fails Bad<E> { self.take_while(is_space)? }
+    pub fn space1(mut self) -> S needs Alloc fails Bad<E> { self.take_while1(Space, is_space)? }
+    pub fn multispace0(mut self) -> S needs Alloc fails Bad<E> { self.take_while(is_multispace)? }
+    pub fn multispace1(mut self) -> S needs Alloc fails Bad<E> { self.take_while1(MultiSpace, is_multispace)? }
+
+    pub fn satisfy(mut self, kind: Kind, good: fn(S.Item) -> bool) -> S.Item
+        needs Alloc
+        fails Bad<E>
+    {
+        let Some((c, n)) = self.rest.first() else { fail self.short(kind, 1) }
+        if !good(c) { fail self.bad(kind) }
+        self.advance(n)
+        c
+    }
+    pub fn char(mut self, want: char) -> S.Item needs Alloc fails Bad<E> { self.satisfy(Char, |c| c.code() == want as u32)? }
+    pub fn anychar(mut self) -> S.Item needs Alloc fails Bad<E> { self.satisfy(Eof, |_| true)? }
+    pub fn one_of(mut self, set: str) -> S.Item needs Alloc fails Bad<E> { self.satisfy(OneOf, |c| set.chars().any(|x| x as u32 == c.code()))? }
+    pub fn none_of(mut self, set: str) -> S.Item needs Alloc fails Bad<E> { self.satisfy(NoneOf, |c| !set.chars().any(|x| x as u32 == c.code()))? }
+
+    pub fn eof(self) -> S needs Alloc fails Bad<E> {
+        if self.rest.size() != 0 { fail self.bad(Eof) }
+        self.rest
+    }
+    pub fn all_rest(mut self) -> S { self.advance(self.rest.size()) }
+
+    pub fn opt<O>(mut self, parse: fn(mut In<S, E>) -> O fails Bad<E>) -> O?
+        fails Bad<E>
+    {
+        let start = self.rest
+        match try parse(mut self) {
+            Ok(x) => Some(move x)
+            Err(Error(_)) => {
+                self.rest = start
+                None
+            }
+            Err(e) => fail e
+        }
+    }
+
+    pub fn either<O>(mut self, a: fn(mut In<S, E>) -> O fails Bad<E>, b: fn(mut In<S, E>) -> O fails Bad<E>) -> O
+        fails Bad<E>
+    {
+        let start = self.rest
+        a(mut self) catch {
+            Error(first) => {
+                self.rest = start
+                b(mut self) catch {
+                    Error(second) => fail Error(first.or(move second))
+                    e => fail move e
+                }
+            }
+            e => fail move e
+        }
+    }
+
+    pub fn alt_of<O>(mut self, ways: fn(mut In<S, E>) -> O fails Bad<E>) -> O
+        needs Alloc
+        fails Bad<E>
+    {
+        let start = self.rest
+        ways(mut self) catch {
+            Error(e) => fail Error(E.append(start, Alt, move e))
+            e => fail move e
+        }
+    }
+
+    pub fn all_consuming<O>(mut self, parse: fn(mut In<S, E>) -> O fails Bad<E>) -> O
+        needs Alloc
+        fails Bad<E>
+    {
+        let x = parse(mut self)?
+        self.eof()?
+        x
+    }
+    pub fn cut<O>(mut self, parse: fn(mut In<S, E>) -> O fails Bad<E>) -> O
+        fails Bad<E>
+    {
+        parse(mut self) catch {
+            Error(e) => fail Failure(move e)
+            e => fail e
+        }
+    }
+    pub fn peek<O>(self, parse: fn(mut In<S, E>) -> O fails Bad<E>) -> O
+        fails Bad<E>
+    {
+        var ahead = In { rest: self.rest, streaming: self.streaming }
+        parse(mut ahead)?
+    }
+    pub fn not<O>(self, parse: fn(mut In<S, E>) -> O fails Bad<E>)
+        needs Alloc
+        fails Bad<E>
+    {
+        match try self.peek(parse) {
+            Ok(_) => fail self.bad(Not)
+            Err(Error(_)) => {}
+            Err(e) => fail e
+        }
+    }
+    pub fn recognize<O>(mut self, parse: fn(mut In<S, E>) -> O fails Bad<E>) -> S
+        fails Bad<E>
+    {
+        let start = self.rest
+        parse(mut self)?
+        start.split(start.size() - self.rest.size()).0
+    }
+    pub fn map_opt<O, R>(mut self, parse: fn(mut In<S, E>) -> O fails Bad<E>, f: fn(move O) -> R?) -> R
+        needs Alloc
+        fails Bad<E>
+    {
+        let start = self.rest
+        let x = parse(mut self)?
+        f(move x) else {
+            self.rest = start
+            fail self.bad(MapOpt)
+        }
+    }
+    pub fn verify<O>(mut self, parse: fn(mut In<S, E>) -> O fails Bad<E>, good: fn(O) -> bool) -> O
+        needs Alloc
+        fails Bad<E>
+    {
+        let start = self.rest
+        let x = parse(mut self)?
+        if !good(x) {
+            self.rest = start
+            fail self.bad(Verify)
+        }
+        x
+    }
+    pub fn context<O>(mut self, name: str, parse: fn(mut In<S, E>) -> O fails Bad<E>) -> O
+        needs Alloc
+        fails Bad<E>
+    {
+        let start = self.rest
+        parse(mut self) catch {
+            Error(e) => fail Error(E.context(start, name, move e))
+            Failure(e) => fail Failure(E.context(start, name, move e))
+            Incomplete(n) => fail Incomplete(n)
+        }
+    }
+
+    pub fn delimited<A, O, B>(
+        mut self,
+        open: fn(mut In<S, E>) -> A fails Bad<E>,
+        parse: fn(mut In<S, E>) -> O fails Bad<E>,
+        close: fn(mut In<S, E>) -> B fails Bad<E>
+    ) -> O
+        fails Bad<E>
+    {
+        open(mut self)?
+        let x = parse(mut self)?
+        close(mut self)?
+        x
+    }
+    pub fn separated_pair<A, X, B>(
+        mut self,
+        first: fn(mut In<S, E>) -> A fails Bad<E>,
+        between: fn(mut In<S, E>) -> X fails Bad<E>,
+        second: fn(mut In<S, E>) -> B fails Bad<E>
+    ) -> (A, B)
+        fails Bad<E>
+    {
+        let a = first(mut self)?
+        between(mut self)?
+        (move a, second(mut self)?)
+    }
+
+    fn step<O>(mut self, kind: Kind, parse: fn(mut In<S, E>) -> O fails Bad<E>) -> O?
+        needs Alloc
+        fails Bad<E>
+    {
+        let before = self.rest
+        let x = self.opt(parse)?
+        if x is Some(_) && self.rest.size() == before.size() { fail self.bad(kind) }
+        x
+    }
+    pub fn fold_many0<O, A>(mut self, parse: fn(mut In<S, E>) -> O fails Bad<E>, move start: A, f: fn(mut A, move O)) -> A
+        needs Alloc
+        fails Bad<E>
+    {
+        var all = move start
+        while self.step(Many0, parse)? is Some(x) { f(mut all, move x) }
+        all
+    }
+    pub fn fold_many1<O, A>(mut self, parse: fn(mut In<S, E>) -> O fails Bad<E>, move start: A, f: fn(mut A, move O)) -> A
+        needs Alloc
+        fails Bad<E>
+    {
+        var all = move start
+        let Some(x) = self.step(Many1, parse)? else { fail self.bad(Many1) }
+        f(mut all, move x)
+        while self.step(Many1, parse)? is Some(x) { f(mut all, move x) }
+        all
+    }
+    pub fn fold_many_m_n<O, A>(mut self, least: usize, most: usize, parse: fn(mut In<S, E>) -> O fails Bad<E>, move start: A, f: fn(mut A, move O)) -> A
+        needs Alloc
+        fails Bad<E>
+    {
+        var all = move start
+        for i in 0..most {
+            if i < least {
+                let x = parse(mut self)?
+                f(mut all, move x)
+            } else {
+                let Some(x) = self.step(ManyMN, parse)? else { break }
+                f(mut all, move x)
+            }
+        }
+        all
+    }
+    pub fn many0<O>(mut self, parse: fn(mut In<S, E>) -> O fails Bad<E>) -> Vec<O>
+        needs Alloc
+        fails Bad<E>
+    {
+        self.fold_many0(parse, Vec.new(), |mut all, move x| all.push(move x))?
+    }
+    pub fn many1<O>(mut self, parse: fn(mut In<S, E>) -> O fails Bad<E>) -> Vec<O>
+        needs Alloc
+        fails Bad<E>
+    {
+        let first: Vec<O> = [parse(mut self)?]
+        self.fold_many0(parse, move first, |mut all, move x| all.push(move x))?
+    }
+    pub fn many_m_n<O>(mut self, least: usize, most: usize, parse: fn(mut In<S, E>) -> O fails Bad<E>) -> Vec<O>
+        needs Alloc
+        fails Bad<E>
+    {
+        self.fold_many_m_n(least, most, parse, Vec.new(), |mut all, move x| all.push(move x))?
+    }
+    pub fn count<O>(mut self, parse: fn(mut In<S, E>) -> O fails Bad<E>, n: usize) -> Vec<O>
+        needs Alloc
+        fails Bad<E>
+    {
+        var all = Vec.with_capacity(min(n, 4096))
+        for _ in 0..n { all.push(parse(mut self)?) }
+        all
+    }
+    pub fn many0_count<O>(mut self, parse: fn(mut In<S, E>) -> O fails Bad<E>) -> usize
+        needs Alloc
+        fails Bad<E>
+    {
+        self.fold_many0(parse, 0usize, |mut n, move _| n += 1)?
+    }
+    pub fn many1_count<O>(mut self, parse: fn(mut In<S, E>) -> O fails Bad<E>) -> usize
+        needs Alloc
+        fails Bad<E>
+    {
+        let n = self.many0_count(parse)?
+        if n == 0 { fail self.bad(Many1Count) }
+        n
+    }
+    pub fn many_till<O, F>(mut self, parse: fn(mut In<S, E>) -> O fails Bad<E>, end: fn(mut In<S, E>) -> F fails Bad<E>) -> (Vec<O>, F)
+        needs Alloc
+        fails Bad<E>
+    {
+        var all: Vec<O> = []
+        loop {
+            if self.opt(end)? is Some(f) { return (move all, move f) }
+            let before = self.rest
+            let x = parse(mut self) catch {
+                Error(e) => fail Error(E.append(before, ManyTill, move e))
+                e => fail e
+            }
+            if self.rest.size() == before.size() { fail self.bad(ManyTill) }
+            all.push(move x)
+        }
+    }
+    pub fn separated1<X, O>(mut self, between: fn(mut In<S, E>) -> X fails Bad<E>, parse: fn(mut In<S, E>) -> O fails Bad<E>) -> Vec<O>
+        needs Alloc
+        fails Bad<E>
+    {
+        let first = parse(mut self)?
+        self.separated_after(move first, between, parse)?
+    }
+    pub fn separated0<X, O>(mut self, between: fn(mut In<S, E>) -> X fails Bad<E>, parse: fn(mut In<S, E>) -> O fails Bad<E>) -> Vec<O>
+        needs Alloc
+        fails Bad<E>
+    {
+        let Some(first) = self.opt(parse)? else { return [] }
+        self.separated_after(move first, between, parse)?
+    }
+    fn separated_after<X, O>(mut self, move first: O, between: fn(mut In<S, E>) -> X fails Bad<E>, parse: fn(mut In<S, E>) -> O fails Bad<E>) -> Vec<O>
+        needs Alloc
+        fails Bad<E>
+    {
+        var all: Vec<O> = [move first]
+        loop {
+            let before = self.rest
+            if self.opt(between)? is None { return all }
+            if self.rest.size() == before.size() { fail self.bad(SeparatedList) }
+            let Some(x) = self.opt(parse)? else {
+                self.rest = before
+                return all
+            }
+            all.push(move x)
+        }
+    }
+    pub fn length_data(mut self, length: fn(mut In<S, E>) -> usize fails Bad<E>) -> S
+        needs Alloc
+        fails Bad<E>
+    {
+        let n = length(mut self)?
+        self.take(n)?
+    }
+    pub fn length_value<O>(mut self, length: fn(mut In<S, E>) -> usize fails Bad<E>, parse: fn(mut In<S, E>) -> O fails Bad<E>) -> O
+        needs Alloc
+        fails Bad<E>
+    {
+        var part = In { rest: self.length_data(length)?, streaming: self.streaming }
+        parse(mut part) catch {
+            Incomplete(_) => fail part.bad(Complete)
+            e => fail e
+        }
+    }
+    pub fn permutation<A, B, C>(
+        mut self,
+        a: fn(mut In<S, E>) -> A fails Bad<E>,
+        b: fn(mut In<S, E>) -> B fails Bad<E>,
+        c: fn(mut In<S, E>) -> C fails Bad<E>
+    ) -> (A, B, C)
+        needs Alloc
+        fails Bad<E>
+    {
+        let start = self.rest
+        var (x, y, z): (A?, B?, C?) = (None, None, None)
+        var last: E? = None
+        while x is None || y is None || z is None {
+            last = None
+            if self.one_more(a, mut x, mut last)? || self.one_more(b, mut y, mut last)? || self.one_more(c, mut z, mut last)? { continue }
+            self.rest = start
+            fail Error(E.append(start, Permutation, last.unwrap()))
+        }
+        (x.unwrap(), y.unwrap(), z.unwrap())
+    }
+    fn one_more<O>(mut self, parse: fn(mut In<S, E>) -> O fails Bad<E>, mut place: O?, mut last: E?) -> bool
+        fails Bad<E>
+    {
+        if place is Some(_) { return false }
+        let start = self.rest
+        match try parse(mut self) {
+            Ok(x) => {
+                place = Some(move x)
+                true
+            }
+            Err(Error(e)) => {
+                self.rest = start
+                last = Some(if last.take() is Some(old) { old.or(move e) } else { move e })
+                false
+            }
+            Err(e) => fail e
+        }
+    }
+}
+
+impl<E: ParseError<[u8]>> In<[u8], E> {
+    pub fn be_uint(mut self, size: usize) -> u64
+        needs Alloc
+        fails Bad<E>
+    {
+        self.take(size)?.iter().fold(0u64, |n, b| n << 8 | b as u64)
+    }
+    pub fn be_u8(mut self) -> u8 needs Alloc fails Bad<E> { self.be_uint(1)? as u8 }
+    pub fn be_u16(mut self) -> u16 needs Alloc fails Bad<E> { self.be_uint(2)? as u16 }
+    pub fn be_u32(mut self) -> u32 needs Alloc fails Bad<E> { self.be_uint(4)? as u32 }
+}
+
+impl<E: ParseError<str>> In<str, E> {
+    pub fn double(mut self) -> f64
+        needs Alloc
+        fails Bad<E>
+    {
+        let Some((x, rest)) = self.rest.bytes().first_f64() else { fail self.bad(Float) }
+        self.advance(self.rest.len - rest.len)
+        x
+    }
+}
+
+fn is_alpha<T: Letter>(c: T) -> bool { let c = c.code() | 32; c >= 97 && c <= 122 }
+fn is_digit<T: Letter>(c: T) -> bool { let c = c.code(); c >= 48 && c <= 57 }
+fn is_hex<T: Letter>(c: T) -> bool { let l = c.code() | 32; is_digit(c) || l >= 97 && l <= 102 }
+fn is_space<T: Letter>(c: T) -> bool { let c = c.code(); c == 32 || c == 9 }
+fn is_multispace<T: Letter>(c: T) -> bool { let c = c.code(); c == 32 || c == 9 || c == 10 || c == 13 }
+
+test "tag" {
+    var i: In<str, Error<str>> = In.new("abcd")
+    expect i.tag("ab")? == "ab"
+    expect i.rest == "cd"
+    expect i.opt(|mut i| i.tag("x")?)? == None
+    expect i.opt(|mut i| i.tag("cd")?)? is Some(_)
+}

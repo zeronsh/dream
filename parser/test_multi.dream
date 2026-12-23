@@ -1,0 +1,153 @@
+use nom.{Bad, In, Kind, alt}
+use testing.{Bin, E, is_bad, is_short, run, whole}
+
+fn comma(mut i: Bin) -> [u8] needs Alloc fails Bad<E> { i.tag(b",")? }
+fn dots(mut i: Bin) -> [u8] needs Alloc fails Bad<E> { i.tag(b"..")? }
+fn nothing(mut i: Bin) -> [u8] needs Alloc fails Bad<E> { i.tag(b"")? }
+fn abc(mut i: Bin) -> [u8] needs Alloc fails Bad<E> { i.tag(b"abc")? }
+fn abcd(mut i: Bin) -> [u8] needs Alloc fails Bad<E> { i.tag(b"abcd")? }
+fn efgh(mut i: Bin) -> [u8] needs Alloc fails Bad<E> { i.tag(b"efgh")? }
+fn cap(mut i: Bin) -> [u8] needs Alloc fails Bad<E> { i.tag(b"Abcd")? }
+fn number(mut i: Bin) -> usize needs Alloc fails Bad<E> { i.map_opt(|mut i| i.digit1()?, |text| text.to_usize())? }
+
+test "separated_list0" {
+    let multi = |mut i: Bin| i.separated0(comma, abcd)?
+    expect run(b"abcdef", multi) == (Ok([b"abcd"]), b"ef")
+    expect run(b"abcd,abcdef", multi) == (Ok([b"abcd", b"abcd"]), b"ef")
+    expect run(b"azerty", multi) == (Ok([]), b"azerty")
+    expect run(b",,abc", |mut i| i.separated0(comma, nothing)?) == (Ok([b"", b"", b""]), b"abc")
+    expect is_bad(run(b"abcabc", |mut i| i.separated0(nothing, abc)?), b"abc", SeparatedList)
+    expect run(b"abcd,abcd,ef", multi) == (Ok([b"abcd", b"abcd"]), b",ef")
+    expect is_short(run(b"abc", multi), 1)
+    expect is_short(run(b"abcd.", |mut i| i.separated0(dots, abcd)?), 1)
+    expect is_short(run(b"abcd,abc", multi), 1)
+}
+
+test "separated_list1" {
+    let multi = |mut i: Bin| i.separated1(comma, abcd)?
+    expect run(b"abcdef", multi) == (Ok([b"abcd"]), b"ef")
+    expect run(b"abcd,abcdef", multi) == (Ok([b"abcd", b"abcd"]), b"ef")
+    expect is_bad(run(b"azerty", multi), b"azerty", Tag)
+    expect run(b"abcd,abcd,ef", multi) == (Ok([b"abcd", b"abcd"]), b",ef")
+    expect is_short(run(b"abc", multi), 1)
+    expect is_short(run(b"abcd.", |mut i| i.separated1(dots, abcd)?), 1)
+    expect is_short(run(b"abcd,abc", multi), 1)
+}
+
+test "many0" {
+    let multi = |mut i: Bin| i.many0(abcd)?
+    expect run(b"abcdef", multi) == (Ok([b"abcd"]), b"ef")
+    expect run(b"abcdabcdefgh", multi) == (Ok([b"abcd", b"abcd"]), b"efgh")
+    expect run(b"azerty", multi) == (Ok([]), b"azerty")
+    expect is_short(run(b"abcdab", multi), 2)
+    expect is_short(run(b"abcd", multi), 4)
+    expect is_short(run(b"", multi), 4)
+    expect is_bad(run(b"abcdef", |mut i| i.many0(nothing)?), b"abcdef", Many0)
+}
+
+test "many1" {
+    let multi = |mut i: Bin| i.many1(abcd)?
+    expect run(b"abcdef", multi) == (Ok([b"abcd"]), b"ef")
+    expect run(b"abcdabcdefgh", multi) == (Ok([b"abcd", b"abcd"]), b"efgh")
+    expect is_bad(run(b"azerty", multi), b"azerty", Tag)
+    expect is_short(run(b"abcdab", multi), 2)
+}
+
+test "many_till" {
+    let multi = |mut i: Bin| i.many_till(abcd, efgh)?
+    expect run(b"abcdabcdefghabcd", multi) == (Ok(([b"abcd", b"abcd"], b"efgh")), b"abcd")
+    expect run(b"efghabcd", multi) == (Ok(([], b"efgh")), b"abcd")
+    expect is_bad(run(b"azerty", multi), b"azerty", Tag)
+}
+
+fn never(mut i: Bin) -> [u8] needs Alloc fails Bad<E> { fail i.bad(Tag) }
+
+test "many ends when nothing matches" {
+    expect run(b"abcdef", |mut i| i.many0(never)?) == (Ok([]), b"abcdef")
+    expect is_bad(run(b"abcdef", |mut i| i.many1(never)?), b"abcdef", Tag)
+}
+
+test "many_m_n" {
+    let multi = |mut i: Bin| i.many_m_n(2, 4, cap)?
+    expect is_bad(run(b"Abcdef", multi), b"ef", Tag)
+    expect run(b"AbcdAbcdefgh", multi) == (Ok([b"Abcd", b"Abcd"]), b"efgh")
+    expect run(b"AbcdAbcdAbcdAbcdefgh", multi) == (Ok([b"Abcd", b"Abcd", b"Abcd", b"Abcd"]), b"efgh")
+    expect run(b"AbcdAbcdAbcdAbcdAbcdefgh", multi) == (Ok([b"Abcd", b"Abcd", b"Abcd", b"Abcd"]), b"Abcdefgh")
+    expect is_short(run(b"AbcdAb", multi), 2)
+}
+
+test "count" {
+    let two = |mut i: Bin| i.count(abc, 2)?
+    expect run(b"abcabcabcdef", two) == (Ok([b"abc", b"abc"]), b"abcdef")
+    expect is_short(run(b"ab", two), 1)
+    expect is_short(run(b"abcab", two), 1)
+    expect is_bad(run(b"xxx", two), b"xxx", Tag)
+    expect is_bad(run(b"xxxabcabcdef", two), b"xxxabcabcdef", Tag)
+    expect is_bad(run(b"abcxxxabcdef", two), b"xxxabcdef", Tag)
+}
+
+test "count nothing" {
+    for text in [b"abcabcabcdef", b"ab", b"abcab", b"xxx", b"xxxabcabcdef", b"abcxxxabcdef"] {
+        expect run(text, |mut i| i.count(abc, 0)?) == (Ok([]), text)
+    }
+}
+
+test "length_count" {
+    let counted = |mut i: Bin| {
+        let n = number(mut i)?
+        i.count(abc, n)?
+    }
+    expect run(b"2abcabcabcdef", counted) == (Ok([b"abc", b"abc"]), b"abcdef")
+    expect is_short(run(b"2ab", counted), 1)
+    expect is_short(run(b"3abcab", counted), 1)
+    expect is_bad(run(b"xxx", counted), b"xxx", Digit)
+    expect is_bad(run(b"2abcxxx", counted), b"xxx", Tag)
+}
+
+test "length_data" {
+    let taken = |mut i: Bin| i.length_data(number)?
+    expect run(b"6abcabcabcdef", taken) == (Ok(b"abcabc"), b"abcdef")
+    expect is_short(run(b"3ab", taken), 1)
+    expect is_bad(run(b"xxx", taken), b"xxx", Digit)
+    expect run(b"2abcxxx", taken) == (Ok(b"ab"), b"cxxx")
+}
+
+test "length_value" {
+    let one = |mut i: Bin| i.length_value(|mut i| i.be_u8()? as usize, |mut i| i.be_u16()?)?
+    let two = |mut i: Bin| i.length_value(|mut i| i.be_u8()? as usize, |mut i| (i.be_u8()?, i.be_u8()?))?
+    expect is_bad(run([0, 5, 6], one), b"", Complete)
+    expect is_bad(run([0, 5, 6], two), b"", Complete)
+    expect is_bad(run([1, 5, 6, 3], one), [5], Complete)
+    expect run([2, 5, 6, 3, 4, 5, 7], one) == (Ok(1286), [3, 4, 5, 7])
+    expect run([2, 5, 6, 3, 4, 5, 7], two) == (Ok((5, 6)), [3, 4, 5, 7])
+    expect run([3, 5, 6, 3, 4, 5], one) == (Ok(1286), [4, 5])
+    expect run([3, 5, 6, 3, 4, 5], two) == (Ok((5, 6)), [4, 5])
+}
+
+test "fold_many" {
+    let push = |mut all: Vec<[u8]> from x, move x: [u8]| all.push(x)
+    let some = |mut i: Bin| i.fold_many0(abcd, Vec.new(), push)?
+    expect run(b"abcdef", some) == (Ok([b"abcd"]), b"ef")
+    expect run(b"azerty", some) == (Ok([]), b"azerty")
+    expect is_short(run(b"abcdab", some), 2)
+    expect is_bad(run(b"abcdef", |mut i| i.fold_many0(nothing, Vec.new(), push)?), b"abcdef", Many0)
+    let more = |mut i: Bin| i.fold_many1(abcd, Vec.new(), push)?
+    expect run(b"abcdabcdefgh", more) == (Ok([b"abcd", b"abcd"]), b"efgh")
+    expect is_bad(run(b"azerty", more), b"azerty", Many1)
+    let few = |mut i: Bin| i.fold_many_m_n(2, 4, cap, Vec.new(), push)?
+    expect is_bad(run(b"Abcdef", few), b"ef", Tag)
+    expect run(b"AbcdAbcdAbcdAbcdAbcdefgh", few) == (Ok([b"Abcd", b"Abcd", b"Abcd", b"Abcd"]), b"Abcdefgh")
+    expect is_short(run(b"AbcdAb", few), 2)
+}
+
+test "counting" {
+    let one = |mut i: Bin| (i.digit1()?, i.tag(b",")?)
+    let any = |mut i: Bin| i.many0_count(one)?
+    expect run(b"123,junk", any) == (Ok(1), b"junk")
+    expect run(b"123,45,junk", any) == (Ok(2), b"junk")
+    expect run(b"1,2,3,4,5,6,7,8,9,0,junk", any) == (Ok(10), b"junk")
+    expect run(b"hello", any) == (Ok(0), b"hello")
+    let some = |mut i: Bin| i.many1_count(one)?
+    expect run(b"123,45,junk", some) == (Ok(2), b"junk")
+    expect is_bad(run(b"hello", some), b"hello", Many1Count)
+}

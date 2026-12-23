@@ -1,0 +1,401 @@
+use std.box.Box
+use std.btree.BTree
+use std.fmt.{Debug, Fmt}
+use std.json
+use std.json.{Json, JsonError, Reader, Writer}
+use std.macros.{Attr, Code, Type}
+
+@derive(Debug, Eq)
+pub struct Bad {}
+
+pub enum Fragment { Null, Bool(bool), Text(str), Unsigned(u64), Signed(i64), Float(f64), Items(Box<any Items>), Entries(Box<any Entries>) }
+pub trait Items { fn each(self, f: fn(any Serialize)) needs Alloc }
+pub trait Entries { fn each(self, f: fn(str, any Serialize)) needs Alloc }
+pub trait Serialize: Owned { fn begin(self) -> Fragment from self needs Alloc }
+
+pub trait Visitor: Owned {
+    fn null(mut self) fails Bad { fail Bad {} }
+    fn boolean(mut self, b: bool) fails Bad { fail Bad {} }
+    fn text(mut self, s: str) needs Alloc fails Bad { fail Bad {} }
+    fn unsigned(mut self, n: u64) fails Bad { fail Bad {} }
+    fn signed(mut self, n: i64) fails Bad { fail Bad {} }
+    fn float(mut self, x: f64) fails Bad { fail Bad {} }
+    fn items(mut self) needs Alloc fails Bad { fail Bad {} }
+    fn entries(mut self) needs Alloc fails Bad { fail Bad {} }
+    fn element(mut self) -> mut any Visitor from self needs Alloc fails Bad { fail Bad {} }
+    fn entry(mut self, name: str) -> mut any Visitor from self needs Alloc fails Bad { fail Bad {} }
+    fn finish(mut self) needs Alloc fails Bad {}
+}
+pub trait Slot<T>: Visitor {
+    fn new() -> Self needs Alloc
+    fn take(mut self) -> Option<T> needs Alloc
+}
+pub trait Deserialize: Owned { type Place: Slot<Self> }
+
+pub struct Ignored {}
+impl Visitor for Ignored {
+    fn null(mut self) {}
+    fn boolean(mut self, b: bool) {}
+    fn text(mut self, s: str) needs Alloc {}
+    fn unsigned(mut self, n: u64) {}
+    fn signed(mut self, n: i64) {}
+    fn float(mut self, x: f64) {}
+    fn items(mut self) needs Alloc {}
+    fn entries(mut self) needs Alloc {}
+    fn element(mut self) -> mut any Visitor from self needs Alloc { self }
+    fn entry(mut self, name: str) -> mut any Visitor from self needs Alloc { self }
+}
+
+pub struct Flag { value: Option<bool> = None }
+impl Visitor for Flag { fn boolean(mut self, b: bool) { self.value = Some(b) } }
+impl Slot<bool> for Flag {
+    fn new() -> Self { Flag {} }
+    fn take(mut self) -> Option<bool> needs Alloc { self.value.take() }
+}
+impl Deserialize for bool { type Place = Flag }
+impl Serialize for bool { fn begin(self) -> Fragment from self needs Alloc { Bool(self) } }
+
+pub struct Words { value: Option<String> = None }
+impl Visitor for Words { fn text(mut self, s: str) needs Alloc { self.value = Some(s.to_string()) } }
+impl Slot<String> for Words {
+    fn new() -> Self { Words {} }
+    fn take(mut self) -> Option<String> needs Alloc { self.value.take() }
+}
+impl Deserialize for String { type Place = Words }
+impl Serialize for String { fn begin(self) -> Fragment from self needs Alloc { Text(self) } }
+
+fn whole<T: Int>(bits: u64, below: bool) -> T fails Bad {
+    let n = T.wrap_from(bits)
+    if n.widen() == bits && n.is_negative() == below { n } else { fail Bad {} }
+}
+pub struct Whole<T> { value: Option<T> = None }
+impl<T: Int + Owned> Visitor for Whole<T> {
+    fn unsigned(mut self, n: u64) fails Bad { self.value = Some(whole<T>(n, false)?) }
+    fn signed(mut self, n: i64) fails Bad { self.value = Some(whole<T>(n as u64, n < 0)?) }
+}
+impl<T: Int + Owned> Slot<T> for Whole<T> {
+    fn new() -> Self { Whole {} }
+    fn take(mut self) -> Option<T> needs Alloc { self.value.take() }
+}
+impl Deserialize for u32 { type Place = Whole<u32> }
+impl Deserialize for u64 { type Place = Whole<u64> }
+impl Deserialize for i64 { type Place = Whole<i64> }
+impl Serialize for u32 { fn begin(self) -> Fragment from self needs Alloc { Unsigned(self as u64) } }
+impl Serialize for u64 { fn begin(self) -> Fragment from self needs Alloc { Unsigned(self) } }
+impl Serialize for i64 { fn begin(self) -> Fragment from self needs Alloc { Signed(self) } }
+
+pub struct Real { value: Option<f64> = None }
+impl Visitor for Real {
+    fn unsigned(mut self, n: u64) { self.value = Some(n as f64) }
+    fn signed(mut self, n: i64) { self.value = Some(n as f64) }
+    fn float(mut self, x: f64) { self.value = Some(x) }
+}
+impl Slot<f64> for Real {
+    fn new() -> Self { Real {} }
+    fn take(mut self) -> Option<f64> needs Alloc { self.value.take() }
+}
+impl Deserialize for f64 { type Place = Real }
+impl Serialize for f64 { fn begin(self) -> Fragment from self needs Alloc { Float(self) } }
+
+pub struct Listed<T: Deserialize> { list: Option<Vec<T>> = None, now: Option<Box<T.Place>> = None }
+impl<T: Deserialize> Listed<T> {
+    fn shift(mut self) needs Alloc fails Bad {
+        if self.now is Some(mut now) && self.list is Some(mut list) { list.push(now.take() else { fail Bad {} }) }
+    }
+}
+impl<T: Deserialize> Visitor for Listed<T> {
+    fn items(mut self) needs Alloc { self.list = Some([]) }
+    fn element(mut self) -> mut any Visitor from self needs Alloc fails Bad {
+        self.shift()?
+        self.now = Some(Box.new(T.Place.new()))
+        if self.now is Some(mut now) { now.contents_mut() } else { fail Bad {} }
+    }
+    fn finish(mut self) needs Alloc fails Bad { self.shift()? }
+}
+impl<T: Deserialize> Slot<Vec<T>> for Listed<T> {
+    fn new() -> Self { Listed {} }
+    fn take(mut self) -> Option<Vec<T>> needs Alloc { self.list.take() }
+}
+pub struct Row<T: Deserialize, const N: usize> { all: Listed<T> }
+impl<T: Deserialize, const N: usize> Visitor for Row<T, N> {
+    fn items(mut self) needs Alloc fails Bad { self.all.items() }
+    fn element(mut self) -> mut any Visitor from self needs Alloc fails Bad { self.all.element()? }
+    fn finish(mut self) needs Alloc fails Bad { self.all.finish()? }
+}
+impl<T: Deserialize + Copy + Default, const N: usize> Slot<[T; N]> for Row<T, N> {
+    fn new() -> Self needs Alloc { Row { all: Listed {} } }
+    fn take(mut self) -> Option<[T; N]> needs Alloc {
+        let list = self.all.take()?
+        if list.len != N { return None }
+        var out = [T.default(); N]
+        for (i, x) in list.iter().enumerate() { out[i] = x }
+        Some(out)
+    }
+}
+impl<T: Deserialize + Copy + Default, const N: usize> Deserialize for [T; N] { type Place = Row<T, N> }
+impl<T: Serialize, const N: usize> Serialize for [T; N] { fn begin(self) -> Fragment from self needs Alloc { Items(Box.new(Elements { list: self })) } }
+impl<T: Deserialize> Deserialize for Vec<T> { type Place = Listed<T> }
+
+pub struct Maybe<T: Deserialize> { null: bool = true, now: Box<T.Place> }
+impl<T: Deserialize> Visitor for Maybe<T> {
+    fn null(mut self) { self.null = true }
+    fn boolean(mut self, b: bool) fails Bad { self.null = false; self.now.contents_mut().boolean(b)? }
+    fn text(mut self, s: str) needs Alloc fails Bad { self.null = false; self.now.contents_mut().text(s)? }
+    fn unsigned(mut self, n: u64) fails Bad { self.null = false; self.now.contents_mut().unsigned(n)? }
+    fn signed(mut self, n: i64) fails Bad { self.null = false; self.now.contents_mut().signed(n)? }
+    fn float(mut self, x: f64) fails Bad { self.null = false; self.now.contents_mut().float(x)? }
+    fn items(mut self) needs Alloc fails Bad { self.null = false; self.now.contents_mut().items()? }
+    fn entries(mut self) needs Alloc fails Bad { self.null = false; self.now.contents_mut().entries()? }
+    fn element(mut self) -> mut any Visitor from self needs Alloc fails Bad { self.now.contents_mut().element()? }
+    fn entry(mut self, name: str) -> mut any Visitor from self needs Alloc fails Bad { self.now.contents_mut().entry(name)? }
+    fn finish(mut self) needs Alloc fails Bad { self.now.contents_mut().finish()? }
+}
+
+impl<T: Deserialize> Slot<Option<T>> for Maybe<T> {
+    fn new() -> Self needs Alloc { Maybe { now: Box.new(T.Place.new()) } }
+    fn take(mut self) -> Option<Option<T>> needs Alloc { if self.null { Some(None) } else { Some(Some(self.now.contents_mut().take()?)) } }
+}
+impl<T: Deserialize> Deserialize for Option<T> { type Place = Maybe<T> }
+impl<T: Serialize> Serialize for Option<T> { fn begin(self) -> Fragment from self needs Alloc { if self is Some(x) { x.begin() } else { Null } } }
+
+impl<T: Deserialize> Deserialize for Box<T> { type Place = Boxed<T> }
+pub struct Boxed<T: Deserialize> { now: Box<T.Place> }
+impl<T: Deserialize> Visitor for Boxed<T> {
+    fn null(mut self) fails Bad { self.now.contents_mut().null()? }
+    fn boolean(mut self, b: bool) fails Bad { self.now.contents_mut().boolean(b)? }
+    fn text(mut self, s: str) needs Alloc fails Bad { self.now.contents_mut().text(s)? }
+    fn unsigned(mut self, n: u64) fails Bad { self.now.contents_mut().unsigned(n)? }
+    fn signed(mut self, n: i64) fails Bad { self.now.contents_mut().signed(n)? }
+    fn float(mut self, x: f64) fails Bad { self.now.contents_mut().float(x)? }
+    fn items(mut self) needs Alloc fails Bad { self.now.contents_mut().items()? }
+    fn entries(mut self) needs Alloc fails Bad { self.now.contents_mut().entries()? }
+    fn element(mut self) -> mut any Visitor from self needs Alloc fails Bad { self.now.contents_mut().element()? }
+    fn entry(mut self, name: str) -> mut any Visitor from self needs Alloc fails Bad { self.now.contents_mut().entry(name)? }
+    fn finish(mut self) needs Alloc fails Bad { self.now.contents_mut().finish()? }
+}
+impl<T: Deserialize> Slot<Box<T>> for Boxed<T> {
+    fn new() -> Self needs Alloc { Boxed { now: Box.new(T.Place.new()) } }
+    fn take(mut self) -> Option<Box<T>> needs Alloc { Some(Box.new(self.now.contents_mut().take()?)) }
+}
+impl<T: Serialize> Serialize for Box<T> { fn begin(self) -> Fragment from self needs Alloc { self.contents().begin() } }
+
+struct Elements<T> { list: [T] }
+impl<T: Serialize> Items for Elements<T> {
+    fn each(self, f: fn(any Serialize)) needs Alloc { for x in self.list { f(x) } }
+}
+impl<T: Serialize> Serialize for Vec<T> { fn begin(self) -> Fragment from self needs Alloc { Items(Box.new(Elements { list: self })) } }
+
+@derive(Debug, Eq)
+pub enum Value { Null, Bool(bool), Whole(u64), Negative(i64), Number(f64), Text(String), List(Vec<Value>), Object(BTree<String, Value>) }
+pub struct Anything { value: Option<Value> = None, now: Option<Box<Anything>> = None, name: Option<String> = None }
+impl Anything {
+    fn shift(mut self) needs Alloc fails Bad {
+        let now = self.now.take() else { return }
+        let found = now.unbox().value else { fail Bad {} }
+        if self.value is Some(mut value) {
+            match mut value {
+                List(mut list) => list.push(move found)
+                Object(mut all) => _ = all.insert(self.name.take() else { fail Bad {} }, move found)
+                _ => fail Bad {}
+            }
+        }
+    }
+    fn begun(mut self) -> mut any Visitor from self needs Alloc fails Bad {
+        self.now = Some(Box.new(Anything {}))
+        if self.now is Some(mut now) { now.contents_mut() } else { fail Bad {} }
+    }
+}
+impl Visitor for Anything {
+    fn null(mut self) { self.value = Some(Null) }
+    fn boolean(mut self, b: bool) { self.value = Some(Bool(b)) }
+    fn text(mut self, s: str) needs Alloc { self.value = Some(Text(s.to_string())) }
+    fn unsigned(mut self, n: u64) { self.value = Some(Whole(n)) }
+    fn signed(mut self, n: i64) { self.value = Some(Negative(n)) }
+    fn float(mut self, x: f64) { self.value = Some(Number(x)) }
+    fn items(mut self) needs Alloc { self.value = Some(List([])) }
+    fn entries(mut self) needs Alloc { self.value = Some(Object(BTree.new())) }
+    fn element(mut self) -> mut any Visitor from self needs Alloc fails Bad { self.shift()?; self.begun()? }
+    fn entry(mut self, name: str) -> mut any Visitor from self needs Alloc fails Bad { self.shift()?; self.name = Some(name.to_string()); self.begun()? }
+    fn finish(mut self) needs Alloc fails Bad { self.shift()? }
+}
+impl Slot<Value> for Anything {
+    fn new() -> Self { Anything {} }
+    fn take(mut self) -> Option<Value> needs Alloc { self.value.take() }
+}
+impl Deserialize for Value { type Place = Anything }
+struct Members { all: view BTree<String, Value> }
+impl Entries for Members { fn each(self, f: fn(str, any Serialize)) needs Alloc { for (k, v) in self.all.iter() { f(k, v) } } }
+impl Serialize for Value {
+    fn begin(self) -> Fragment from self needs Alloc {
+        match self {
+            Null => Null
+            Bool(b) => Bool(b)
+            Whole(n) => Unsigned(n)
+            Negative(n) => Signed(n)
+            Number(x) => Float(x)
+            Text(s) => Text(s)
+            List(all) => all.begin()
+            Object(all) => Entries(Box.new(Members { all }))
+        }
+    }
+}
+
+fn read_into(mut from: Reader, mut into: any Visitor) needs Alloc fails Bad, JsonError {
+    match from.peek()? {
+        b'"' => into.text(from.string()?)?
+        b'[' => {
+            into.items()?
+            from.begin_list()?
+            while from.next_item()? { read_into(mut from, mut into.element()?)? }
+            into.finish()?
+        }
+        b'\{' => {
+            into.entries()?
+            from.begin_object()?
+            while from.next_key()? is Some(name) { read_into(mut from, mut into.entry(name)?)? }
+            into.finish()?
+        }
+        b't' | b'f' => into.boolean(bool.read(mut from)?)?
+        b'n' => { if from.literal("null")? { into.null()? } else { fail Bad {} } }
+        _ => {
+            if try from.int<u64>() is Ok(n) { into.unsigned(n)? } else if try from.int<i64>() is Ok(n) { into.signed(n)? } else { into.float(from.float()?)? }
+        }
+    }
+}
+struct Held<T> { value: T }
+impl<T: Deserialize> Json for Held<T> {
+    fn write(self, mut out: Writer) needs Alloc {}
+    fn read(mut from: Reader) -> Self needs Alloc fails JsonError {
+        var place = T.Place.new()
+        let read = try read_into(mut from, mut place)
+        if read is Ok(_) && place.take() is Some(value) { return Held { move value } }
+        fail Unexpected { at: from.place(), wanted: "another value" }
+    }
+}
+pub fn parse<T: Deserialize>(text: str) -> T needs Alloc fails JsonError { json.parse<Held<T>>(text)?.value }
+fn write_from(value: any Serialize, mut out: Writer) needs Alloc {
+    match value.begin() {
+        Null => out.raw("null")
+        Bool(b) => out.raw(if b { "true" } else { "false" })
+        Text(s) => out.string(s)
+        Unsigned(n) => out.raw("{n}")
+        Signed(n) => out.raw("{n}")
+        Float(x) => if x.is_finite() { out.raw("{x:?}") } else { out.raw("null") }
+        Items(all) => {
+            out.begin_list()
+            all.contents().each(|x| { out.item(); write_from(x, mut out) })
+            out.end_list()
+        }
+        Entries(all) => {
+            out.begin_object()
+            all.contents().each(|name, x| { out.key(name); write_from(x, mut out) })
+            out.end_object()
+        }
+    }
+}
+pub fn to_text(value: any Serialize) -> String needs Alloc {
+    var out = Writer.new()
+    write_from(value, mut out)
+    out.finish()
+}
+
+
+comptime fn called(name: str, attr: Option<Attr>) -> Code {
+    if attr is Some(a) { a.args.code() } else { quote { $name } }
+}
+pub comptime fn derive_deserialize(t: Type) -> Code {
+    let place = Code.ident("{t.name}Place")
+    if t.kind is Enum {
+        return quote {
+            pub struct $place { value: Option<$t> = None }
+            impl Visitor for $place {
+                fn text(mut self, s: str) needs Alloc fails Bad {
+                    self.value = Some(match s {
+                        $for v in t.variants { $(called(v.name, v.attr("rename"))) => $t.$(Code.ident(v.name)) }
+                        _ => fail Bad {}
+                    })
+                }
+            }
+            impl Slot<$t> for $place {
+                fn new() -> Self { $place {} }
+                fn take(mut self) -> Option<$t> needs Alloc { self.value.take() }
+            }
+            impl Deserialize for $t { type Place = $place }
+        }
+    }
+    quote {
+        pub struct $place { $for f in t.fields { $(Code.ident(f.name)): $(f.ty).Place, } ignored: Ignored = Ignored {} }
+        impl Visitor for $place {
+            fn entries(mut self) needs Alloc fails Bad {}
+            fn entry(mut self, name: str) -> mut any Visitor from self needs Alloc fails Bad {
+                match name {
+                    $for f in t.fields { $(called(f.name, f.attr("rename"))) => self.$(Code.ident(f.name)) }
+                    _ => self.ignored
+                }
+            }
+        }
+        impl Slot<$t> for $place {
+            fn new() -> Self needs Alloc { $place { $for f in t.fields { $(Code.ident(f.name)): $(f.ty).Place.new(), } } }
+            fn take(mut self) -> Option<$t> needs Alloc { Some($t { $for f in t.fields { $(Code.ident(f.name)): self.$(Code.ident(f.name)).take()?, } }) }
+        }
+        impl Deserialize for $t { type Place = $place }
+    }
+}
+pub comptime fn derive_serialize(t: Type) -> Code {
+    if t.kind is Enum {
+        return quote {
+            impl Serialize for $t {
+                fn begin(self) -> Fragment from self needs Alloc {
+                    match self { $for v in t.variants { $(Code.ident(v.name)) => Text($(called(v.name, v.attr("rename")))) } }
+                }
+            }
+        }
+    }
+    let fields = Code.ident("{t.name}Fields")
+    quote {
+        struct $fields { of: view $t }
+        impl Entries for $fields {
+            fn each(self, f: fn(str, any Serialize)) needs Alloc {
+                $for f in t.fields { f($(called(f.name, f.attr("rename"))), self.of.$(Code.ident(f.name))) }
+            }
+        }
+        impl Serialize for $t { fn begin(self) -> Fragment from self needs Alloc { Entries(Box.new($fields { of: self })) } }
+    }
+}
+
+@derive(Debug, Eq, Serialize, Deserialize)
+enum Tag { A, @rename("renamedB") B, @rename("enum") C }
+@derive(Debug, Eq, Serialize, Deserialize)
+struct Example { x: String, t1: Tag, t2: Box<Tag>, t3: Vec<Tag>, @rename("struct") inner: Box<Nested> }
+@derive(Debug, Eq, Serialize, Deserialize)
+struct Nested { y: Option<Vec<String>>, z: Option<String> }
+@derive(Debug, Eq, Deserialize)
+struct Point { x: u32, y: u32 }
+
+test "de" {
+    let e = parse<Example>(" \{\"x\": \"X\", \"t1\": \"A\", \"t2\": \"renamedB\", \"t3\": [\"enum\"], \"struct\": \{\"y\": [\"Y\", \"Y\"]\}\} ")?
+    expect e == Example { x: "X".to_string(), t1: A, t2: Box.new(B), t3: [C], inner: Box.new(Nested { y: Some(["Y".to_string(), "Y".to_string()]), z: None }) }
+    expect to_text(e) == "\{\"x\":\"X\",\"t1\":\"A\",\"t2\":\"renamedB\",\"t3\":[\"enum\"],\"struct\":\{\"y\":[\"Y\",\"Y\"],\"z\":null\}\}"
+}
+test "arrays" {
+    expect to_text(parse<[u32; 3]>("[1,2,3]")?) == "[1,2,3]"
+    expect try parse<[u32; 3]>("[1,2]") is Err(_)
+    expect try parse<[u32; 3]>("[1,2,3,4]") is Err(_)
+}
+test "numbers" {
+    for (x, text) in [(1.0, "1.0"), (f64.NAN, "null"), (-f64.NAN, "null"), (f64.INFINITY, "null"), (-f64.INFINITY, "null")] { expect to_text(x) == text }
+    expect try parse<u32>("4294967296") is Err(_)
+    expect try parse<u32>("-1") is Err(_)
+}
+test "deeply nested" {
+    var text = String.new()
+    for _ in 0..60 { text.push_str("\{\"x\":[") }
+    for _ in 0..60 { text.push_str("]\}") }
+    expect to_text(parse<Value>(text)?) == text
+}
+test "debug" {
+    let v = parse<Value>("\{\"Null\": null, \"Bool\": true, \"Number\": 1, \"String\": \"...\", \"Array\": [true], \"EmptyArray\": [], \"EmptyObject\": \{\}\}")?
+    expect "{v:?}" == "Object(\{\"Array\": List([Bool(true)]), \"Bool\": Bool(true), \"EmptyArray\": List([]), \"EmptyObject\": Object(\{\}), \"Null\": Null, \"Number\": Whole(1), \"String\": Text(\"...\")\})"
+}
+test "a field nobody asked for" { expect parse<Point>("\{\"x\": 1, \"y\": 2, \"z\": 3\}")? == Point { x: 1, y: 2 } }
+test "text after the value" { expect try parse<bool>(" true && false ") is Err(_) }

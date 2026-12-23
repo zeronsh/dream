@@ -1,0 +1,24 @@
+use std.io.Out
+struct App { count: i64, last: i64, shown: [i64; 64] }
+struct Button { act: move fn(mut App) }
+fn main() needs Out {
+    provide Alloc = Heap {}
+    var app = App { count: 0, last: 0, shown: [0; 64] }
+    var all: Vec<Button> = []
+    for i in 0..1024 {
+        let n = i as i64
+        all.push(Button { act: match i * 7 % 4 {
+            0 => move |app| app.count += n,
+            1 => move |app| app.shown[i & 63] += 1,
+            2 => move |app| app.last = n ^ app.count,
+            _ => move |app| {
+                let (a, b) = (i & 63, i * 3 & 63)
+                let kept = app.shown[a]
+                app.shown[a] = app.shown[b]
+                app.shown[b] = kept
+            }
+        } })
+    }
+    for turn in 0..100_000 { for b in all { (b.act)(mut app) } }
+    Out.println("{app.count} {app.last} {app.shown[5]}")
+}

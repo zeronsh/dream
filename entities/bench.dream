@@ -1,0 +1,55 @@
+use world.{World, Entity, Read, Write, Without}
+
+struct Position { x: f32, y: f32, z: f32 }
+struct Velocity { x: f32, y: f32, z: f32 }
+struct Mark<const N: usize> { n: u32 }
+
+fn timed(name: str, times: usize, body: fn(usize))
+    needs Out, Clock
+{
+    var best = 1.0e18
+    for r in 0..7 {
+        let t = Clock.now()
+        for i in 0..times { body(i) }
+        let took = (Clock.now() - t).as_nanos() as f64 / times as f64
+        best = min(best, took)
+    }
+    Out.println("{name}: {best / 1000.0:.2} us")
+}
+fn main()
+    needs Out, Alloc, Clock
+{
+    timed("spawn 10000", 50, |_| {
+        var w = World.new()
+        for i in 0..10000 { w.spawn((Position { x: i as f32, y: 0.0, z: 0.0 }, Velocity { x: 1.0, y: 0.0, z: 0.0 })) }
+    })
+    var w = World.new()
+    var all: Vec<Entity> = []
+    for i in 0..100000 { all.push(w.spawn((Position { x: i as f32, y: 0.0, z: 0.0 }, Velocity { x: 1.0, y: 0.0, z: 0.0 }))) }
+    timed("iterate 100000", 100, |_| {
+        for (mut p, v) in w.query<(Write<Position>, Read<Velocity>)>() {
+            p.x += v.x
+            p.y += v.y
+            p.z += v.z
+        }
+    })
+    var sum = 0.0f32
+    timed("get 100000", 20, |_| {
+        for e in all { if w.get<Position>(e) is Some(p) { sum += p.x } }
+    })
+    timed("insert and remove 10000", 10, |_| {
+        for e in all[..10000] {
+            w.insert(e, (Mark<1> { n: 1 },)) catch _ {}
+        }
+        for e in all[..10000] {
+            w.remove<(Mark<1>,)>(e) catch _ { continue }
+        }
+    })
+    timed("despawn and spawn 10000", 10, |_| {
+        for i in 0..10000 {
+            w.despawn(all[i]) catch _ {}
+            all[i] = w.spawn((Position { x: 0.0, y: 0.0, z: 0.0 }, Velocity { x: 1.0, y: 0.0, z: 0.0 }))
+        }
+    })
+    Out.println("{sum}")
+}

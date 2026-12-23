@@ -1,0 +1,1165 @@
+use std.macros.{Code, Item, Tokens}
+use std.types.{Downcast, TypeId}
+
+@derive(Eq, Ord, Hash, Debug)
+pub struct Entity { id: u32, generation: u32 }
+
+@derive(Eq, Debug)
+pub struct NoSuchEntity {}
+
+@derive(Eq, Debug)
+pub enum ComponentError { NoSuchEntity, MissingComponent }
+
+pub trait Column: Owned {
+    fn kind(self) -> TypeId
+    fn len(self) -> usize
+    fn fresh(self) -> any Column
+        needs Alloc
+    fn drop_row(mut self, row: usize)
+        needs Alloc
+    fn drop_all(mut self)
+        needs Alloc
+    fn turn(mut self, row: usize)
+        needs Alloc
+    fn leave(mut self, row: usize, mut to: Archetype)
+        needs Alloc
+    fn reserve(mut self, extra: usize)
+        needs Alloc
+    fn append(mut self, mut from: any Column)
+        needs Alloc
+    fn part(mut self, row: usize) -> (any Part)?
+        needs Alloc
+}
+impl<T: Owned> Column for Vec<T> {
+    fn kind(self) -> TypeId { TypeId.of<T>() }
+    fn len(self) -> usize { self.len }
+    fn fresh(self) -> any Column
+        needs Alloc
+    {
+        let empty: Vec<T> = []
+        empty
+    }
+    fn drop_row(mut self, row: usize)
+        needs Alloc
+    {
+        if row < self.len { self.swap_remove(row) }
+    }
+    fn drop_all(mut self)
+        needs Alloc
+    {
+        self.clear()
+    }
+    fn turn(mut self, row: usize)
+        needs Alloc
+    {
+        if row < self.len { self.push(self.swap_remove(row)) }
+    }
+    fn leave(mut self, row: usize, mut to: Archetype)
+        needs Alloc
+    {
+        if row < self.len { to.put(self.swap_remove(row)) }
+    }
+    fn reserve(mut self, extra: usize)
+        needs Alloc
+    {
+        self.reserve(extra)
+    }
+    fn append(mut self, mut from: any Column)
+        needs Alloc
+    {
+        if from.downcast_mut<Vec<T>>() is Some(mut more) { self.append(mut more) }
+    }
+    fn part(mut self, row: usize) -> (any Part)?
+        needs Alloc
+    {
+        if row < self.len { Some(One { value: self.swap_remove(row) }) } else { None }
+    }
+}
+
+pub struct One<T> { value: T }
+
+pub trait Part: Owned {
+    fn kind(self) -> TypeId
+    fn column(self) -> any Column
+        needs Alloc
+    fn put(move self, mut to: Archetype)
+        needs Alloc
+}
+impl<T: Owned> Part for One<T> {
+    fn kind(self) -> TypeId { TypeId.of<T>() }
+    fn column(self) -> any Column
+        needs Alloc
+    {
+        let empty: Vec<T> = []
+        empty
+    }
+    fn put(move self, mut to: Archetype)
+        needs Alloc
+    {
+        to.put(move self.value)
+    }
+}
+
+pub struct Archetype {
+    kinds: Vec<TypeId>
+    columns: Vec<any Column>
+    entities: Vec<Entity>
+    moves: Map<TypeId, usize>
+    invariant kinds.len == columns.len
+}
+impl Archetype {
+    fn of(move columns: Vec<any Column>) -> Archetype
+        needs Alloc
+    {
+        var kinds: Vec<TypeId> = []
+        for i in 0..columns.len
+            invariant kinds.len == i
+        { kinds.push(columns[i].kind()) }
+        Archetype { move kinds, move columns, entities: [], moves: Map.new() }
+    }
+    pub fn len(self) -> usize { self.entities.len }
+    pub fn ids(self) -> [Entity] { self.entities }
+    pub fn has(self, kind: TypeId) -> bool { self.kinds.find(kind) is Some(_) }
+    pub fn holds<T>(self) -> bool { self.has(TypeId.of<T>()) }
+    pub fn get<T: Owned>(self) -> Option<[T]> {
+        let i = self.kinds.find(TypeId.of<T>())?
+        let all = self.columns[i].downcast<Vec<T>>()?
+        Some(all)
+    }
+    pub fn get_mut<T: Owned>(mut self) -> Option<mut Vec<T>> {
+        let i = self.kinds.find(TypeId.of<T>())?
+        self.columns[i].downcast_mut<Vec<T>>()
+    }
+    fn reserve(mut self, extra: usize)
+        needs Alloc
+    {
+        for mut c in mut self.columns { c.reserve(extra) }
+        self.entities.reserve(extra)
+    }
+    pub fn put<T: Owned>(mut self, move value: T)
+        needs Alloc
+    {
+        if self.get_mut<T>() is Some(mut all) { all.push(move value) }
+    }
+}
+
+@derive(Eq, Debug)
+struct Place { archetype: usize, row: usize }
+struct Slot { generation: u32, place: Place? }
+
+struct Entities { slots: Vec<Slot>, free: Vec<u32>, len: usize }
+impl Entities {
+    fn reserve(mut self) -> Entity
+        needs Alloc
+    {
+        self.len += 1
+        if self.free.pop() is Some(id) { return Entity { id, generation: self.slots[id as usize].generation } }
+        self.slots.push(Slot { generation: 1, place: None })
+        Entity { id: (self.slots.len - 1) as u32, generation: 1 }
+    }
+    fn holds(self, e: Entity) -> bool { e.id as usize < self.slots.len && self.slots[e.id as usize].generation == e.generation }
+    fn place(self, e: Entity) -> Option<Place> {
+        if self.holds(e) { self.slots[e.id as usize].place } else { None }
+    }
+    fn end(mut self, e: Entity)
+        needs Alloc
+    {
+        self.slots[e.id as usize].generation +%= 1
+        self.slots[e.id as usize].place = None
+        self.free.push(e.id)
+        self.len -= 1
+    }
+    fn end_all(mut self)
+        needs Alloc
+    {
+        self.free.clear()
+        for i in 0..self.slots.len {
+            self.slots[i].generation +%= 1
+            self.slots[i].place = None
+            self.free.push(i as u32)
+        }
+        self.len = 0
+    }
+    fn claim(mut self, e: Entity) -> Place?
+        needs Alloc
+    {
+        while self.slots.len <= e.id as usize {
+            self.free.push(self.slots.len as u32)
+            self.slots.push(Slot { generation: 1, place: None })
+        }
+        if self.free.iter().position(|id| id == e.id) is Some(i) {
+            self.free.swap_remove(i)
+            self.len += 1
+        }
+        let old = self.slots[e.id as usize].place
+        self.slots[e.id as usize] = Slot { generation: e.generation, place: None }
+        old
+    }
+    fn settle(mut self, e: Entity, place: Place) {
+        if self.slots.at_mut(e.id as usize) is Some(mut slot) { slot.place = Some(place) }
+    }
+}
+
+pub trait Bundle: Owned {
+    fn key() -> TypeId?
+    fn columns(self, mut out: Vec<any Column>)
+        needs Alloc
+    fn put(move self, mut to: Archetype)
+        needs Alloc
+    fn part(move self, mut to: Parts)
+        needs Alloc
+}
+pub trait Taken: Bundle {
+    fn empty(mut out: Vec<any Column>)
+        needs Alloc
+    fn kinds(mut out: Vec<TypeId>)
+        needs Alloc
+    fn take(mut from: Archetype, row: usize) -> Option<Self>
+}
+
+fn taken<T: Owned>(mut from: Archetype, row: usize) -> Option<T> {
+    if from.get_mut<T>() is Some(mut all) && row < all.len { Some(all.swap_remove(row)) } else { None }
+}
+
+macro bundles(input: Tokens) -> Code {
+    let all = "ABCDEFGHIJ"
+    var out = Code.empty
+    for n in 0..all.len + 1 {
+        let names: Vec<Code> = (0..n).map(|i| Code.ident(all[i..i + 1])).collect()
+        out += quote {
+            impl<$for t in names { $t: Owned, }> Bundle for ($for t in names { $t, }) {
+                fn key() -> TypeId? { Some(TypeId.of<Self>()) }
+                fn columns(self, mut out: Vec<any Column>)
+                    needs Alloc
+                {
+                    Self.empty(mut out)
+                }
+                fn put(move self, mut to: Archetype)
+                    needs Alloc
+                {
+                    $for i in 0..n { to.put(move self.$i) }
+                }
+                fn part(move self, mut to: Parts)
+                    needs Alloc
+                {
+                    $for i in 0..n { to.add(move self.$i) }
+                }
+            }
+            impl<$for t in names { $t: Owned + Clone, }> ClonedBundle for ($for t in names { $t, }) {
+                fn copied(move self, mut to: Model)
+                    needs Alloc
+                {
+                    $for i in 0..n { to.add(move self.$i) }
+                }
+            }
+            impl<$for t in names { $t: Owned, }> Taken for ($for t in names { $t, }) {
+                fn empty(mut out: Vec<any Column>)
+                    needs Alloc
+                {
+                    $for t in names {
+                        let empty: Vec<$t> = []
+                        out.push(move empty)
+                    }
+                }
+                fn kinds(mut out: Vec<TypeId>)
+                    needs Alloc
+                {
+                    $for t in names { out.push(TypeId.of<$t>()) }
+                }
+                fn take(mut from: Archetype, row: usize) -> Option<Self> {
+                    Some(($for t in names { taken<$t>(mut from, row)?, }))
+                }
+            }
+        }
+    }
+    out
+}
+bundles! {}
+
+pub struct Parts { parts: Vec<any Part> }
+impl Parts {
+    pub fn new() -> Parts { Parts { parts: [] } }
+    fn place(self, kind: TypeId) -> usize? { self.parts.iter().position(|p| p.kind() == kind) }
+    fn add_part(mut self, move part: any Part)
+        needs Alloc
+    {
+        if self.place(part.kind()) is Some(i) && self.parts.at_mut(i) is Some(mut old) { old = move part } else { self.parts.push(move part) }
+    }
+    pub fn add<T: Owned>(mut self, move value: T)
+        needs Alloc
+    {
+        self.add_part(One { move value })
+    }
+    pub fn add_bundle<B: Bundle>(mut self, move bundle: B)
+        needs Alloc
+    {
+        bundle.part(mut self)
+    }
+    pub fn has<T>(self) -> bool { self.place(TypeId.of<T>()) is Some(_) }
+    pub fn get<T: Owned>(self) -> Option<view T> {
+        let one = self.parts.at(self.place(TypeId.of<T>())?)?.downcast<One<T>>()?
+        Some(one.value)
+    }
+    pub fn get_mut<T: Owned>(mut self) -> Option<mut T> {
+        let i = self.place(TypeId.of<T>())?
+        let part = mut self.parts.at_mut(i)?
+        let one = mut part.downcast_mut<One<T>>()?
+        Some(mut one.value)
+    }
+}
+impl Bundle for Parts {
+    fn key() -> TypeId? { None }
+    fn columns(self, mut out: Vec<any Column>)
+        needs Alloc
+    {
+        for p in self.parts { out.push(p.column()) }
+    }
+    fn put(move self, mut to: Archetype)
+        needs Alloc
+    {
+        for p in move self.parts { p.put(mut to) }
+    }
+    fn part(move self, mut to: Parts)
+        needs Alloc
+    {
+        for p in move self.parts { to.add_part(move p) }
+    }
+}
+
+pub trait ClonedBundle: Bundle {
+    fn copied(move self, mut to: Model)
+        needs Alloc
+}
+trait Copied: Owned {
+    fn kind(self) -> TypeId
+    fn again(self) -> any Copied
+        needs Alloc
+    fn copy(self) -> any Part
+        needs Alloc
+}
+impl<T: Owned + Clone> Copied for One<T> {
+    fn kind(self) -> TypeId { TypeId.of<T>() }
+    fn again(self) -> any Copied
+        needs Alloc
+    {
+        One { value: self.value.clone() }
+    }
+    fn copy(self) -> any Part
+        needs Alloc
+    {
+        One { value: self.value.clone() }
+    }
+}
+
+pub struct Model { parts: Vec<any Copied> }
+impl Model {
+    pub fn new() -> Model { Model { parts: [] } }
+    pub fn add<T: Owned + Clone>(mut self, move value: T)
+        needs Alloc
+    {
+        let kind = TypeId.of<T>()
+        self.parts.retain(|p| p.kind() != kind)
+        self.parts.push(One { move value })
+    }
+    pub fn add_bundle<B: ClonedBundle>(mut self, move bundle: B)
+        needs Alloc
+    {
+        bundle.copied(mut self)
+    }
+    pub fn add_model(mut self, other: Model)
+        needs Alloc
+    {
+        for p in other.parts {
+            let kind = p.kind()
+            self.parts.retain(|q| q.kind() != kind)
+            self.parts.push(p.again())
+        }
+    }
+    pub fn get<T: Owned + Clone>(self) -> Option<view T> {
+        for p in self.parts { if p.downcast<One<T>>() is Some(one) { return Some(one.value) } }
+        None
+    }
+    pub fn build(self) -> Parts
+        needs Alloc
+    {
+        var out = Parts.new()
+        for p in self.parts { out.add_part(p.copy()) }
+        out
+    }
+}
+
+pub macro bundle(args: Tokens, item: Item) -> Code
+    fails str
+{
+    let t = item.ty else { fail "`@bundle` stands before a struct" }
+    quote {
+        impl<$for g in t.generics { $(Code.ident(g)), }> Bundle for $t {
+            fn key() -> TypeId? { Some(TypeId.of<Self>()) }
+            fn columns(self, mut out: Vec<any Column>)
+                needs Alloc
+            {
+                $for f in item.fields {
+                    let empty: Vec<$(f.ty)> = []
+                    out.push(move empty)
+                }
+            }
+            fn put(move self, mut to: Archetype)
+                needs Alloc
+            {
+                $for f in item.fields { to.put(move self.$(f.name)) }
+            }
+            fn part(move self, mut to: Parts)
+                needs Alloc
+            {
+                $for f in item.fields { to.add(move self.$(f.name)) }
+            }
+        }
+        $if args.iter().any(|t| t.text == "clone") {
+            impl<$for g in t.generics { $(Code.ident(g)), }> ClonedBundle for $t {
+                fn copied(move self, mut to: Model)
+                    needs Alloc
+                {
+                    $for f in item.fields { to.add(move self.$(f.name)) }
+                }
+            }
+        }
+    }
+}
+
+pub struct Batch { columns: Vec<any Column> }
+impl Batch {
+    pub fn new() -> Batch { Batch { columns: [] } }
+    pub fn add<T: Owned>(mut self, move values: Vec<T>)
+        needs Alloc
+    {
+        self.columns.push(move values)
+    }
+}
+
+trait Command: Owned {
+    fn run(move self, mut on: World)
+        needs Alloc
+}
+struct Insert<B> { entity: Entity, given: B }
+impl<B: Bundle> Command for Insert<B> {
+    fn run(move self, mut on: World)
+        needs Alloc
+    {
+        let Insert { entity, given } = move self
+        on.insert(entity, move given) catch _ {}
+    }
+}
+struct Spawn<B> { given: B }
+impl<B: Bundle> Command for Spawn<B> {
+    fn run(move self, mut on: World)
+        needs Alloc
+    {
+        on.spawn(move self.given)
+    }
+}
+struct Remove<S> { entity: Entity, what: S? }
+impl<S: Taken> Command for Remove<S> {
+    fn run(move self, mut on: World)
+        needs Alloc
+    {
+        on.remove<S>(self.entity) catch _ { return }
+    }
+}
+struct Despawn { entity: Entity }
+impl Command for Despawn {
+    fn run(move self, mut on: World)
+        needs Alloc
+    {
+        on.despawn(self.entity) catch _ {}
+    }
+}
+
+pub struct Commands { all: Vec<any Command> }
+impl Commands {
+    pub fn new() -> Commands { Commands { all: [] } }
+    pub fn insert<B: Bundle>(mut self, entity: Entity, move given: B)
+        needs Alloc
+    {
+        self.all.push(Insert { entity, move given })
+    }
+    pub fn spawn<B: Bundle>(mut self, move given: B)
+        needs Alloc
+    {
+        self.all.push(Spawn { move given })
+    }
+    pub fn remove<S: Taken>(mut self, entity: Entity)
+        needs Alloc
+    {
+        self.all.push(Remove<S> { entity, what: None })
+    }
+    pub fn despawn(mut self, entity: Entity)
+        needs Alloc
+    {
+        self.all.push(Despawn { entity })
+    }
+    pub fn run_on(move self, mut world: World)
+        needs Alloc
+    {
+        for c in move self.all { c.run(mut world) }
+    }
+}
+
+enum Loan { Missing, Shared(view any Column), Unique(mut any Column) }
+type Lent = Vec<Loan>
+
+struct Wish { kind: TypeId, changes: bool }
+
+pub trait Query {
+    type Item
+    const COUNT: usize
+    fn matches(kinds: [TypeId]) -> bool
+    fn wishes(mut out: Vec<Wish>)
+        needs Alloc
+    fn rows(move of: Lent, entities: [Entity], kinds: [TypeId]) -> Iter<Self.Item> from (of, entities, kinds)
+        needs Alloc
+    fn one(move of: Lent, entity: Entity, row: usize, kinds: [TypeId]) -> Option<Self.Item> from of
+        needs Alloc
+}
+pub trait Reading: Query {}
+
+pub struct Read<T> {}
+pub struct Write<T> {}
+pub struct With<Q, T> {}
+pub struct Without<Q, T> {}
+pub struct Satisfies<Q> {}
+@derive(Eq, Debug)
+pub enum Or<A, B> { Left(A), Right(B), Both(A, B) }
+
+fn has<T>(kinds: [TypeId]) -> bool { kinds.find(TypeId.of<T>()) is Some(_) }
+fn front<T>(mut all: Vec<T>, n: usize) -> Vec<T>
+    needs Alloc
+{
+    let n = min(n, all.len)
+    all.drain(0, n)
+}
+fn shared<T: Owned>(move of: Lent) -> Option<[T]> from of {
+    var of = move of
+    match of.pop()? {
+        Missing => None
+        Shared(c) => { let all = c.downcast<Vec<T>>()?; Some(all) }
+        Unique(mut c) => { let all = c.downcast<Vec<T>>()?; Some(all) }
+    }
+}
+fn unique<T: Owned>(move of: Lent) -> Option<mut Vec<T>> from of {
+    var of = move of
+    match of.pop()? {
+        Unique(mut c) => c.downcast_mut<Vec<T>>()
+        _ => None
+    }
+}
+fn is_there(of: Lent) -> bool { of.iter().all(|l| !(l is Missing)) }
+
+impl Reading for Entity {}
+impl Query for Entity {
+    type Item = Entity
+    const COUNT: usize = 0
+    fn matches(kinds: [TypeId]) -> bool { true }
+    fn wishes(mut out: Vec<Wish>)
+        needs Alloc
+    {
+    }
+    fn rows(move of: Lent, entities: [Entity], kinds: [TypeId]) -> Iter<Entity> from (of, entities, kinds)
+        needs Alloc
+    {
+        for e in entities { yield e }
+    }
+    fn one(move of: Lent, entity: Entity, row: usize, kinds: [TypeId]) -> Option<Entity> from of
+        needs Alloc
+    {
+        Some(entity)
+    }
+}
+impl<T: Owned> Reading for Read<T> {}
+impl<T: Owned> Query for Read<T> {
+    type Item = view T
+    const COUNT: usize = 1
+    fn matches(kinds: [TypeId]) -> bool { has<T>(kinds) }
+    fn wishes(mut out: Vec<Wish>)
+        needs Alloc
+    {
+        out.push(Wish { kind: TypeId.of<T>(), changes: false })
+    }
+    fn rows(move of: Lent, entities: [Entity], kinds: [TypeId]) -> Iter<view T> from (of, entities, kinds)
+        needs Alloc
+    {
+        if shared<T>(move of) is Some(all) { for x in all { yield x } }
+    }
+    fn one(move of: Lent, entity: Entity, row: usize, kinds: [TypeId]) -> Option<view T> from of
+        needs Alloc
+    {
+        shared<T>(move of)?.at(row)
+    }
+}
+impl<T: Owned> Query for Write<T> {
+    type Item = mut T
+    const COUNT: usize = 1
+    fn matches(kinds: [TypeId]) -> bool { has<T>(kinds) }
+    fn wishes(mut out: Vec<Wish>)
+        needs Alloc
+    {
+        out.push(Wish { kind: TypeId.of<T>(), changes: true })
+    }
+    fn rows(move of: Lent, entities: [Entity], kinds: [TypeId]) -> Iter<mut T> from (of, entities, kinds)
+        needs Alloc
+    {
+        if unique<T>(move of) is Some(mut all) { for mut x in mut all { yield x } }
+    }
+    fn one(move of: Lent, entity: Entity, row: usize, kinds: [TypeId]) -> Option<mut T> from of
+        needs Alloc
+    {
+        let all = mut unique<T>(move of)?
+        all.at_mut(row)
+    }
+}
+impl<Q: Reading> Reading for Option<Q> {}
+impl<Q: Query> Query for Option<Q> {
+    type Item = Q.Item?
+    const COUNT: usize = Q.COUNT
+    fn matches(kinds: [TypeId]) -> bool { true }
+    fn wishes(mut out: Vec<Wish>)
+        needs Alloc
+    {
+        Q.wishes(mut out)
+    }
+    fn rows(move of: Lent, entities: [Entity], kinds: [TypeId]) -> Iter<Q.Item?> from (of, entities, kinds)
+        needs Alloc
+    {
+        if is_there(of) {
+            for x in Q.rows(move of, entities, kinds) { yield Some(move x) }
+        } else {
+            for _ in entities { yield None }
+        }
+    }
+    fn one(move of: Lent, entity: Entity, row: usize, kinds: [TypeId]) -> Option<Q.Item?> from of
+        needs Alloc
+    {
+        if is_there(of) { Some(Q.one(move of, entity, row, kinds)) } else { Some(None) }
+    }
+}
+impl<Q: Query> Reading for Satisfies<Q> {}
+impl<Q: Query> Query for Satisfies<Q> {
+    type Item = bool
+    const COUNT: usize = 0
+    fn matches(kinds: [TypeId]) -> bool { true }
+    fn wishes(mut out: Vec<Wish>)
+        needs Alloc
+    {
+    }
+    fn rows(move of: Lent, entities: [Entity], kinds: [TypeId]) -> Iter<bool> from (of, entities, kinds)
+        needs Alloc
+    {
+        let fits = Q.matches(kinds)
+        for _ in entities { yield fits }
+    }
+    fn one(move of: Lent, entity: Entity, row: usize, kinds: [TypeId]) -> Option<bool> from of
+        needs Alloc
+    {
+        Some(Q.matches(kinds))
+    }
+}
+impl<A: Reading, B: Reading> Reading for Or<A, B> {}
+impl<A: Query, B: Query> Query for Or<A, B> {
+    type Item = Or<A.Item, B.Item>
+    const COUNT: usize = A.COUNT + B.COUNT
+    fn matches(kinds: [TypeId]) -> bool { A.matches(kinds) || B.matches(kinds) }
+    fn wishes(mut out: Vec<Wish>)
+        needs Alloc
+    {
+        A.wishes(mut out)
+        B.wishes(mut out)
+    }
+    fn rows(move of: Lent, entities: [Entity], kinds: [TypeId]) -> Iter<Self.Item> from (of, entities, kinds)
+        needs Alloc
+    {
+        var second = move of
+        let first = front(mut second, A.COUNT)
+        let (a, b) = (is_there(first), is_there(second))
+        if a && b {
+            var others = B.rows(move second, entities, kinds)
+            for x in A.rows(move first, entities, kinds) { yield Both(move x, others.next() else { return }) }
+        } else if a {
+            for x in A.rows(move first, entities, kinds) { yield Left(move x) }
+        } else {
+            for x in B.rows(move second, entities, kinds) { yield Right(move x) }
+        }
+    }
+    fn one(move of: Lent, entity: Entity, row: usize, kinds: [TypeId]) -> Option<Self.Item> from of
+        needs Alloc
+    {
+        var second = move of
+        let first = front(mut second, A.COUNT)
+        let (a, b) = (is_there(first), is_there(second))
+        let x = if a { A.one(move first, entity, row, kinds) } else { None }
+        let y = if b { B.one(move second, entity, row, kinds) } else { None }
+        match (move x, move y) {
+            (Some(x), Some(y)) => Some(Both(move x, move y))
+            (Some(x), None) => Some(Left(move x))
+            (None, Some(y)) => Some(Right(move y))
+            (None, None) => None
+        }
+    }
+}
+
+impl<Q: Reading, T: Owned> Reading for With<Q, T> {}
+impl<Q: Query, T: Owned> Query for With<Q, T> {
+    type Item = Q.Item
+    const COUNT: usize = Q.COUNT
+    fn matches(kinds: [TypeId]) -> bool { has<T>(kinds) && Q.matches(kinds) }
+    fn wishes(mut out: Vec<Wish>)
+        needs Alloc
+    {
+        Q.wishes(mut out)
+    }
+    fn rows(move of: Lent, entities: [Entity], kinds: [TypeId]) -> Iter<Q.Item> from (of, entities, kinds)
+        needs Alloc
+    {
+        for x in Q.rows(move of, entities, kinds) { yield move x }
+    }
+    fn one(move of: Lent, entity: Entity, row: usize, kinds: [TypeId]) -> Option<Q.Item> from of
+        needs Alloc
+    {
+        Q.one(move of, entity, row, kinds)
+    }
+}
+impl<Q: Reading, T: Owned> Reading for Without<Q, T> {}
+impl<Q: Query, T: Owned> Query for Without<Q, T> {
+    type Item = Q.Item
+    const COUNT: usize = Q.COUNT
+    fn matches(kinds: [TypeId]) -> bool { !has<T>(kinds) && Q.matches(kinds) }
+    fn wishes(mut out: Vec<Wish>)
+        needs Alloc
+    {
+        Q.wishes(mut out)
+    }
+    fn rows(move of: Lent, entities: [Entity], kinds: [TypeId]) -> Iter<Q.Item> from (of, entities, kinds)
+        needs Alloc
+    {
+        for x in Q.rows(move of, entities, kinds) { yield move x }
+    }
+    fn one(move of: Lent, entity: Entity, row: usize, kinds: [TypeId]) -> Option<Q.Item> from of
+        needs Alloc
+    {
+        Q.one(move of, entity, row, kinds)
+    }
+}
+
+macro queries(input: Tokens) -> Code {
+    let all = "ABCDEFGHIJ"
+    var out = Code.empty
+    for n in 0..all.len + 1 {
+        let names: Vec<Code> = (0..n).map(|i| Code.ident(all[i..i + 1])).collect()
+        let parts: Vec<Code> = (0..n).map(|i| Code.ident("of_{i}")).collect()
+        out += quote {
+            impl<$for t in names { $t: Reading, }> Reading for ($for t in names { $t, }) {}
+            impl<$for t in names { $t: Query, }> Query for ($for t in names { $t, }) {
+                type Item = ($for t in names { $t.Item, })
+                const COUNT: usize = 0 $for t in names { + $t.COUNT }
+                fn matches(kinds: [TypeId]) -> bool { true $for t in names { && $t.matches(kinds) } }
+                fn wishes(mut out: Vec<Wish>)
+                    needs Alloc
+                {
+                    $for t in names { $t.wishes(mut out) }
+                }
+                fn rows(move of: Lent, entities: [Entity], kinds: [TypeId]) -> Iter<Self.Item> from (of, entities, kinds)
+                    needs Alloc
+                {
+                    var of = move of
+                    $for i in 0..n { var $(parts[i]) = $(names[i]).rows(front(mut of, $(names[i]).COUNT), entities, kinds) }
+                    for _ in entities {
+                        yield ($for i in 0..n { $(parts[i]).next() else { return }, })
+                    }
+                }
+                fn one(move of: Lent, entity: Entity, row: usize, kinds: [TypeId]) -> Option<Self.Item> from of
+                    needs Alloc
+                {
+                    var of = move of
+                    Some(($for t in names { $t.one(front(mut of, $t.COUNT), entity, row, kinds)?, }))
+                }
+            }
+        }
+    }
+    out
+}
+queries! {}
+
+fn wished<Q: Query>() -> Vec<Wish>
+    needs Alloc
+{
+    var out: Vec<Wish> = []
+    Q.wishes(mut out)
+    for i in 0..out.len {
+        for j in 0..i {
+            if out[i].kind == out[j].kind && (out[i].changes || out[j].changes) { panic("query violates a unique borrow") }
+        }
+    }
+    out
+}
+fn lend(mut columns: [any Column], wishes: [Wish]) -> Lent from columns
+    needs Alloc
+{
+    var out: Lent = []
+    for _ in wishes { out.push(Missing) }
+    for mut c in mut columns {
+        let kind = c.kind()
+        if wishes.iter().any(|w| w.kind == kind && w.changes) {
+            for j in 0..min(wishes.len, out.len) { if wishes[j].kind == kind { out[j] = Unique(mut c); break } }
+        } else {
+            let c: view any Column = c
+            for j in 0..min(wishes.len, out.len) { if wishes[j].kind == kind { out[j] = Shared(c) } }
+        }
+    }
+    out
+}
+fn show(at: Archetype, wishes: [Wish]) -> Lent from at
+    needs Alloc
+{
+    var out: Lent = []
+    for w in wishes {
+        out.push(match at.kinds.find(w.kind) {
+            Some(i) => Shared(at.columns[i])
+            None => Missing
+        })
+    }
+    out
+}
+
+pub struct World {
+    entities: Entities
+    archetypes: Vec<Archetype>
+    index: Map<Vec<TypeId>, usize>
+    bundles: Map<TypeId, usize>
+}
+
+fn sorted_kinds(columns: [any Column]) -> Vec<TypeId>
+    needs Alloc
+{
+    var kinds: Vec<TypeId> = []
+    for c in columns { kinds.push(c.kind()) }
+    kinds.sort()
+    kinds
+}
+fn two<T>(mut xs: [T], i: usize, j: usize) -> (mut T, mut T)
+    requires i < xs.len && j < xs.len && i != j
+{
+    if i < j {
+        let (mut a, mut b) = xs.split_at_mut(j)
+        (mut a[i], mut b[0])
+    } else {
+        let (mut a, mut b) = xs.split_at_mut(i)
+        (mut b[0], mut a[j])
+    }
+}
+
+impl World {
+    pub fn new() -> World
+        needs Alloc
+    {
+        var w = World { entities: Entities { slots: [], free: [], len: 0 }, archetypes: [], index: Map.new(), bundles: Map.new() }
+        w.archetype([])
+        w
+    }
+    fn archetype(mut self, move columns: Vec<any Column>) -> usize
+        needs Alloc
+    {
+        let kinds = sorted_kinds(columns)
+        for (a, b) in kinds.iter().zip(kinds.iter().skip(1)) {
+            if a == b { panic("attempted to allocate entity with duplicate components; each type must occur at most once!") }
+        }
+        if self.index.get(kinds) is Some(i) { return i }
+        self.archetypes.push(Archetype.of(move columns))
+        self.index.insert(move kinds, self.archetypes.len - 1)
+        self.archetypes.len - 1
+    }
+    fn home<B: Bundle>(mut self, of: B) -> usize
+        needs Alloc
+    {
+        let key = B.key()
+        if key is Some(k) && self.bundles.get(k) is Some(i) { return i }
+        var columns: Vec<any Column> = []
+        of.columns(mut columns)
+        let i = self.archetype(move columns)
+        if key is Some(k) { self.bundles.insert(k, i) }
+        i
+    }
+    fn fill<B: Bundle>(mut self, e: Entity, move components: B)
+        needs Alloc
+    {
+        let i = self.home(components)
+        let Some(mut at) = self.archetypes.at_mut(i) else { return }
+        let row = at.entities.len
+        at.entities.push(e)
+        components.put(mut at)
+        self.entities.settle(e, Place { archetype: i, row })
+    }
+    fn vacate(mut self, place: Place) {
+        let Some(mut at) = self.archetypes.at_mut(place.archetype) else { return }
+        if place.row >= at.entities.len { return }
+        at.entities.swap_remove(place.row)
+        if at.entities.at(place.row) is Some(moved) { self.entities.settle(moved, place) }
+    }
+
+    pub fn len(self) -> usize { self.entities.len }
+    pub fn contains(self, e: Entity) -> bool { self.entities.holds(e) }
+    pub fn archetypes(self) -> [Archetype] { self.archetypes }
+
+    pub fn spawn<B: Bundle>(mut self, move components: B) -> Entity
+        needs Alloc
+    {
+        let e = self.entities.reserve()
+        self.fill(e, move components)
+        e
+    }
+    pub fn spawn_at<B: Bundle>(mut self, e: Entity, move components: B)
+        needs Alloc
+    {
+        if self.entities.claim(e) is Some(old) { self.drop_at(old) }
+        self.fill(e, move components)
+    }
+    pub fn spawn_batch<B: Bundle>(mut self, move all: Iter<B>) -> Vec<Entity>
+        needs Alloc
+    {
+        var out: Vec<Entity> = []
+        for b in all { out.push(self.spawn(move b)) }
+        out
+    }
+    pub fn reserve<B: Taken>(mut self, extra: usize)
+        needs Alloc
+    {
+        var columns: Vec<any Column> = []
+        B.empty(mut columns)
+        let i = self.archetype(move columns)
+        if self.archetypes.at_mut(i) is Some(mut at) { at.reserve(extra) }
+    }
+    pub fn reserve_entity(mut self) -> Entity
+        needs Alloc
+    {
+        self.spawn(())
+    }
+    fn drop_at(mut self, place: Place)
+        needs Alloc
+    {
+        if self.archetypes.at_mut(place.archetype) is Some(mut at) { for mut c in mut at.columns { c.drop_row(place.row) } }
+        self.vacate(place)
+    }
+    pub fn despawn(mut self, e: Entity) -> () fails NoSuchEntity
+        needs Alloc
+    {
+        let place = self.entities.place(e) else { fail NoSuchEntity {} }
+        self.drop_at(place)
+        self.entities.end(e)
+    }
+    pub fn clear(mut self)
+        needs Alloc
+    {
+        for mut at in mut self.archetypes {
+            for mut c in mut at.columns { c.drop_all() }
+            at.entities.clear()
+        }
+        self.entities.end_all()
+    }
+    pub fn take(mut self, e: Entity) -> Parts fails NoSuchEntity
+        needs Alloc
+    {
+        let place = self.entities.place(e) else { fail NoSuchEntity {} }
+        var parts: Vec<any Part> = []
+        if self.archetypes.at_mut(place.archetype) is Some(mut at) { for mut c in mut at.columns { if c.part(place.row) is Some(p) { parts.push(move p) } } }
+        self.vacate(place)
+        self.entities.end(e)
+        Parts { move parts }
+    }
+}
+
+impl World {
+    fn target<S: Taken, B: Bundle>(mut self, of: B, from: usize) -> usize fails ComponentError
+        needs Alloc
+        requires from < self.archetypes.len
+    {
+        let key = if B.key() is Some(_) { Some(TypeId.of<(S, B)>()) } else { None }
+        if key is Some(k) && self.archetypes[from].moves.get(k) is Some(i) { return i }
+        var gone: Vec<TypeId> = []
+        S.kinds(mut gone)
+        for k in gone { if !self.archetypes[from].has(k) { fail MissingComponent } }
+        var columns: Vec<any Column> = []
+        of.columns(mut columns)
+        for c in columns { gone.push(c.kind()) }
+        for c in self.archetypes[from].columns { if gone.find(c.kind()) is None { columns.push(c.fresh()) } }
+        let i = self.archetype(move columns)
+        if key is Some(k) { self.archetypes[from].moves.insert(k, i) }
+        i
+    }
+    pub fn exchange<S: Taken, B: Bundle>(mut self, e: Entity, move given: B) -> S fails ComponentError
+        needs Alloc
+    {
+        let place = self.entities.place(e) else { fail NoSuchEntity }
+        let (from, row) = (place.archetype, place.row)
+        if from >= self.archetypes.len { fail NoSuchEntity }
+        let to = self.target<S, B>(given, from)?
+        let taken = S.take(mut self.archetypes[from], row) else { fail MissingComponent }
+        var gone: Vec<TypeId> = []
+        S.kinds(mut gone)
+        self.vacate(place)
+        if from == to {
+            let at = mut self.archetypes[from]
+            var fresh: Vec<any Column> = []
+            given.columns(mut fresh)
+            for mut c in mut at.columns {
+                let kind = c.kind()
+                if gone.find(kind) is Some(_) { continue }
+                if fresh.iter().any(|f| f.kind() == kind) { c.drop_row(row) } else { c.turn(row) }
+            }
+            self.settle(e, to, move given)
+            return taken
+        }
+        if from >= self.archetypes.len || to >= self.archetypes.len { fail NoSuchEntity }
+        let (mut a, mut b) = two(mut self.archetypes, from, to)
+        for mut c in mut a.columns {
+            let kind = c.kind()
+            if gone.find(kind) is Some(_) { continue }
+            c.leave(row, mut b)
+        }
+        self.settle(e, to, move given)
+        taken
+    }
+    fn settle<B: Bundle>(mut self, e: Entity, to: usize, move given: B)
+        needs Alloc
+    {
+        let Some(mut at) = self.archetypes.at_mut(to) else { return }
+        self.entities.settle(e, Place { archetype: to, row: at.entities.len })
+        at.entities.push(e)
+        given.put(mut at)
+    }
+    pub fn insert<B: Bundle>(mut self, e: Entity, move given: B) -> () fails NoSuchEntity
+        needs Alloc
+    {
+        self.exchange<(), B>(e, move given) catch _ { fail NoSuchEntity {} }
+    }
+    pub fn remove<S: Taken>(mut self, e: Entity) -> S fails ComponentError
+        needs Alloc
+    {
+        self.exchange<S, ()>(e, ())?
+    }
+
+    pub fn query<Q: Query>(mut self) -> Iter<Q.Item> from self
+        needs Alloc
+    {
+        let wishes = wished<Q>()
+        for mut at in mut self.archetypes {
+            if at.entities.len > 0 && Q.matches(at.kinds) {
+                for x in Q.rows(lend(mut at.columns, wishes), at.entities, at.kinds) { yield move x }
+            }
+        }
+    }
+    pub fn read<Q: Reading>(self) -> Iter<Q.Item> from self
+        needs Alloc
+    {
+        let wishes = wished<Q>()
+        for at in self.archetypes {
+            if at.entities.len > 0 && Q.matches(at.kinds) {
+                for x in Q.rows(show(at, wishes), at.entities, at.kinds) { yield move x }
+            }
+        }
+    }
+    pub fn query_one<Q: Query>(mut self, e: Entity) -> Option<Q.Item> from self
+        needs Alloc
+    {
+        let wishes = wished<Q>()
+        let place = self.entities.place(e)?
+        let at = mut self.archetypes.at_mut(place.archetype)?
+        if !Q.matches(at.kinds) { return None }
+        Q.one(lend(mut at.columns, wishes), e, place.row, at.kinds)
+    }
+    pub fn read_one<Q: Reading>(self, e: Entity) -> Option<Q.Item> from self
+        needs Alloc
+    {
+        let place = self.entities.place(e)?
+        let at = self.archetypes.at(place.archetype)?
+        if !Q.matches(at.kinds) { return None }
+        Q.one(show(at, wished<Q>()), e, place.row, at.kinds)
+    }
+    pub fn get<T: Owned>(self, e: Entity) -> Option<view T> {
+        let place = self.entities.place(e)?
+        self.archetypes.at(place.archetype)?.get<T>()?.at(place.row)
+    }
+    pub fn get_mut<T: Owned>(mut self, e: Entity) -> Option<mut T> {
+        let place = self.entities.place(e)?
+        let at = mut self.archetypes.at_mut(place.archetype)?
+        let all = mut at.get_mut<T>()?
+        all.at_mut(place.row)
+    }
+}
+
+impl World {
+    pub fn spawn_columns(mut self, move batch: Batch) -> Vec<Entity>
+        needs Alloc
+    {
+        let count = if batch.columns.len > 0 { batch.columns[0].len() } else { 0 }
+        if batch.columns.iter().any(|c| c.len() != count) { panic("the columns of a batch have the same length") }
+        var empty: Vec<any Column> = []
+        for c in batch.columns { empty.push(c.fresh()) }
+        let i = self.archetype(move empty)
+        var out: Vec<Entity> = []
+        let Some(mut at) = self.archetypes.at_mut(i) else { return out }
+        for mut c in move batch.columns {
+            let kind = c.kind()
+            for mut to in mut at.columns { if to.kind() == kind { to.append(mut c) } }
+        }
+        for _ in 0..count {
+            let e = self.entities.reserve()
+            self.entities.settle(e, Place { archetype: i, row: at.entities.len })
+            at.entities.push(e)
+            out.push(e)
+        }
+        out
+    }
+    pub fn batches<Q: Query>(mut self, size: usize) -> Iter<Vec<Q.Item>> from self
+        needs Alloc
+    {
+        let wishes = wished<Q>()
+        for mut at in mut self.archetypes {
+            if at.entities.len > 0 && Q.matches(at.kinds) {
+                var some: Vec<Q.Item> = []
+                for x in Q.rows(lend(mut at.columns, wishes), at.entities, at.kinds) {
+                    some.push(move x)
+                    if some.len >= size { yield replace(mut some, []) }
+                }
+                if some.len > 0 { yield move some }
+            }
+        }
+    }
+    pub fn query_many<Q: Query>(mut self, wanted: [Entity]) -> Vec<Q.Item?> from self
+        needs Alloc
+    {
+        for i in 0..wanted.len { for j in 0..i { if wanted[i] == wanted[j] { panic("one entity is asked for twice") } } }
+        var out: Vec<Q.Item?> = []
+        for _ in wanted { out.push(None) }
+        for (e, x) in self.query<(Entity, Q)>() {
+            if wanted.find(e) is Some(i) && i < out.len { out[i] = Some(move x) }
+        }
+        out
+    }
+}
+
+pub struct Prepared<Q> { seen: usize, hits: Vec<bool>, wishes: Vec<Wish>, of: Q? }
+impl<Q: Query> Prepared<Q> {
+    pub fn new() -> Prepared<Q>
+        needs Alloc
+    {
+        Prepared { seen: 0, hits: [], wishes: wished<Q>(), of: None }
+    }
+    pub fn query(mut self, mut world: World) -> Iter<Q.Item> from world
+        needs Alloc
+    {
+        while self.seen < world.archetypes.len {
+            self.hits.push(Q.matches(world.archetypes[self.seen].kinds))
+            self.seen += 1
+        }
+        for (hit, mut at) in self.hits.iter().zip(world.archetypes.iter_mut()) {
+            if hit { for x in Q.rows(lend(mut at.columns, self.wishes), at.entities, at.kinds) { yield move x } }
+        }
+    }
+}

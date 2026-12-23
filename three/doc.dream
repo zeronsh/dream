@@ -1,0 +1,85 @@
+use std.io.Out
+use std.refs.{Key, Slots}
+
+struct Node {
+    tag: String
+    text: String
+    parent: Key<Node>? = None
+    children: Vec<Key<Node>> = []
+}
+
+struct Document { nodes: Slots<Node> = Slots.new() }
+
+impl Document {
+    fn create(mut self, tag: str, text: str) -> Key<Node>
+        needs Alloc
+    {
+        self.nodes.insert(Node { tag: tag.to_string(), text: text.to_string() })
+    }
+    fn detach(mut self, id: Key<Node>) {
+        let parent = self.nodes[id].parent else { return }
+        self.nodes[parent].children.retain(|c| c != id)
+        self.nodes[id].parent = None
+    }
+    fn append(mut self, parent: Key<Node>, child: Key<Node>)
+        needs Alloc
+    {
+        self.detach(child)
+        self.nodes[parent].children.push(child)
+        self.nodes[child].parent = Some(parent)
+    }
+    fn remove(mut self, id: Key<Node>) {
+        self.detach(id)
+        self.drop_all(id)
+    }
+    fn drop_all(mut self, id: Key<Node>) {
+        let node = self.nodes.remove(id) else { return }
+        for c in node.children { self.drop_all(c) }
+    }
+    fn depth(self, id: Key<Node>) -> usize {
+        var n = 0
+        var at = id
+        while self.nodes[at].parent is Some(p) {
+            at = p
+            n += 1
+        }
+        n
+    }
+    fn text_len(self, id: Key<Node>) -> usize {
+        let node = self.nodes[id]
+        node.text.len + node.children.iter().map(|c| self.text_len(c)).sum()
+    }
+}
+
+fn main()
+    needs Alloc, Out
+{
+    var doc = Document {}
+    let root = doc.create("root", "")
+    var all: Vec<Key<Node>> = [root]
+    var seed: u64 = 1
+    for i in 0..200_000 {
+        seed = seed *% 6364136223846793005 +% 1442695040888963407
+        let parent = all[(seed >> 33) as usize % all.len]
+        let node = doc.create("div", "node {i}")
+        doc.append(parent, node)
+        all.push(node)
+    }
+    var deep: usize = 0
+    for round in 0..5 {
+        for i in 1..20_000 {
+            let (a, b) = (all[i * 7], all[i * 3])
+            var up = Some(b)
+            var inside = false
+            while up is Some(x) {
+                if x == a { inside = true; break }
+                up = doc.nodes[x].parent
+            }
+            if !inside { doc.append(b, a) }
+        }
+        for n in all { deep += doc.depth(n) }
+        deep += doc.text_len(root)
+    }
+    doc.remove(all[5])
+    Out.println("{deep} {doc.nodes.len} {doc.text_len(root)}")
+}

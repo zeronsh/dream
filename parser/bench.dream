@@ -1,0 +1,21 @@
+use json.{Json, json}
+use nom.In
+
+fn main()
+    needs Out, Clock, Fs
+{
+    provide Alloc = Heap {}
+    let text = Fs.read_text("rows.json") else { return }
+    var best = 1.0e18
+    for r in 0..9 {
+        let t = Clock.now()
+        {
+            provide Alloc = Arena.new(1 << 26)
+            var i: In<str, _> = In.new(text)
+            let x = json(mut i) else { return }
+            if !(x is Array(all) && all.len == 20000) { Out.println("wrong") }
+        }
+        best = min(best, (Clock.now() - t).as_nanos() as f64)
+    }
+    Out.println("{best / 1000000.0:.2} ms")
+}

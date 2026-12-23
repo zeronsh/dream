@@ -1,0 +1,26 @@
+use std.io.Out
+const NONE: u32 = u32.MAX
+struct Node { left: u32, right: u32, n: i64 }
+struct Tree { nodes: Vec<Node> }
+impl Tree {
+    fn make(mut self, d: i64) -> u32 needs Alloc {
+        let (left, right) = if d == 0 { (NONE, NONE) } else { (self.make(d - 1), self.make(d - 1)) }
+        self.nodes.push(Node { left, right, n: if d == 0 { 1 } else { d } })
+        (self.nodes.len - 1) as u32
+    }
+    fn sum(self, at: u32) -> i64 {
+        if at == NONE { return 0 }
+        let t = self.nodes[at as usize]
+        t.n + self.sum(t.left) + self.sum(t.right)
+    }
+}
+fn main() needs Out {
+    var all = 0
+    for _ in 0..20 {
+        provide Alloc = Arena {}
+        var t = Tree { nodes: [] }
+        let root = t.make(18)
+        all += t.sum(root)
+    }
+    Out.println("{all}")
+}

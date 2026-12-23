@@ -1,0 +1,138 @@
+use nom.{Bad, Error, In, Kind, ParseError, alt}
+use testing.{Bin, E, is_bad, is_short, run, whole}
+
+fn is_at(got: Result<[u8], Bad<E>>, at: [u8], kind: Kind) -> bool { got is Err(Error(e)) && e.at == at && e.kind == kind }
+
+test "pair" {
+    let both = |mut i: Bin| (i.tag(b"abc")?, i.tag(b"def")?)
+    expect run(b"abcdefghijkl", both) == (Ok((b"abc", b"def")), b"ghijkl")
+    expect is_short(run(b"ab", both), 1)
+    expect is_short(run(b"abcd", both), 2)
+    expect is_bad(run(b"xxx", both), b"xxx", Tag)
+    expect is_bad(run(b"xxxdef", both), b"xxxdef", Tag)
+    expect is_bad(run(b"abcxxx", both), b"xxx", Tag)
+}
+
+test "separated_pair" {
+    let both = |mut i: Bin| i.separated_pair(|mut i| i.tag(b"abc")?, |mut i| i.tag(b",")?, |mut i| i.tag(b"def")?)?
+    expect run(b"abc,defghijkl", both) == (Ok((b"abc", b"def")), b"ghijkl")
+    expect is_short(run(b"ab", both), 1)
+    expect is_short(run(b"abc,d", both), 2)
+    expect is_bad(run(b"xxx", both), b"xxx", Tag)
+    expect is_bad(run(b"xxx,def", both), b"xxx,def", Tag)
+    expect is_bad(run(b"abc,xxx", both), b"xxx", Tag)
+}
+
+test "preceded and terminated" {
+    let second = |mut i: Bin| { i.tag(b"abcd")?; i.tag(b"efgh")? }
+    expect run(b"abcdefghijkl", second) == (Ok(b"efgh"), b"ijkl")
+    expect is_short(run(b"ab", second), 2)
+    expect is_short(run(b"abcde", second), 3)
+    expect is_bad(run(b"xxx", second), b"xxx", Tag)
+    expect is_bad(run(b"xxxxdef", second), b"xxxxdef", Tag)
+    expect is_bad(run(b"abcdxxx", second), b"xxx", Tag)
+    let first = |mut i: Bin| {
+        let x = i.tag(b"abcd")?
+        i.tag(b"efgh")?
+        x
+    }
+    expect run(b"abcdefghijkl", first) == (Ok(b"abcd"), b"ijkl")
+    expect is_short(run(b"abcde", first), 3)
+    expect is_bad(run(b"abcdxxxx", first), b"xxxx", Tag)
+}
+
+test "delimited" {
+    let inner = |mut i: Bin| i.delimited(|mut i| i.tag(b"abc")?, |mut i| i.tag(b"def")?, |mut i| i.tag(b"ghi")?)?
+    expect run(b"abcdefghijkl", inner) == (Ok(b"def"), b"jkl")
+    expect is_short(run(b"ab", inner), 1)
+    expect is_short(run(b"abcde", inner), 1)
+    expect is_short(run(b"abcdefgh", inner), 1)
+    expect is_bad(run(b"xxx", inner), b"xxx", Tag)
+    expect is_bad(run(b"xxxdefghi", inner), b"xxxdefghi", Tag)
+    expect is_bad(run(b"abcxxxghi", inner), b"xxxghi", Tag)
+    expect is_bad(run(b"abcdefxxx", inner), b"xxx", Tag)
+}
+
+test "tuple" {
+    let three = |mut i: Bin| (i.be_u16()?, i.take(3)?, i.tag(b"fg")?)
+    expect run(b"abcdefgh", three) == (Ok((0x6162, b"cde", b"fg")), b"h")
+    expect is_short(run(b"abcd", three), 1)
+    expect is_short(run(b"abcde", three), 2)
+    expect is_bad(run(b"abcdejk", three), b"jk", Tag)
+}
+
+struct Text { text: String }
+impl<S: Debug> ParseError<S> for Text {
+    fn of(at: S, kind: Kind) -> Self needs Alloc { Text { text: "custom error message: ({at:?}, {kind:?})" } }
+    fn append(at: S, kind: Kind, move other: Self) -> Self needs Alloc { Text { text: "custom error message: ({at:?}, {kind:?}) - {other.text:?}" } }
+}
+
+fn fails_with<O>(got: Result<O, Bad<Text>>, text: str) -> bool { got is Err(Error(e)) && e.text == text }
+
+test "alt" {
+    let work = |mut i: In<str, Text>| i.all_rest()
+    let not_work = |mut i: In<str, Text>| i.failing("abcd")?
+    var i: In<str, Text> = In.new("abcd")
+    expect fails_with(try alt! { i, not_work, not_work }, "custom error message: (\"abcd\", Alt) - \"abcd\"")
+    expect i.rest == "abcd"
+    expect alt! { i, not_work, work }? == "abcd"
+    var j: In<str, Text> = In.new("abcd")
+    expect alt! { j, not_work, not_work, |mut j| "", not_work }? == ""
+    expect j.rest == "abcd"
+}
+
+impl In<str, Text> {
+    fn failing(self, text: str) -> str needs Alloc fails Bad<Text> { fail Error(Text { text: text.to_string() }) }
+}
+
+test "alt and too little input" {
+    let one = |mut i: Bin| alt! { i, |mut i| i.tag(b"a")?, |mut i| i.tag(b"bc")?, |mut i| i.tag(b"def")? }?
+    expect is_short(run(b"", one), 1)
+    expect is_short(run(b"b", one), 1)
+    expect run(b"bcd", one) == (Ok(b"bc"), b"d")
+    expect is_bad(run(b"cde", one), b"cde", Tag)
+    expect is_short(run(b"de", one), 1)
+    expect run(b"defg", one) == (Ok(b"def"), b"g")
+}
+
+test "permutation" {
+    let any = |mut i: Bin| i.permutation(|mut i| i.tag(b"abcd")?, |mut i| i.tag(b"efg")?, |mut i| i.tag(b"hi")?)?
+    for text in [b"abcdefghijk", b"efgabcdhijk", b"hiefgabcdjk"] {
+        expect run(text, any) == (Ok((b"abcd", b"efg", b"hi")), b"jk")
+    }
+    expect is_bad(run(b"efgxyzabcdefghi", any), b"xyzabcdefghi", Tag)
+    expect is_short(run(b"efgabc", any), 1)
+}
+
+test "eof and rest" {
+    expect is_bad(whole(b"Hello, world!", |mut i| i.eof()?), b"Hello, world!", Eof)
+    expect whole(b"", |mut i| i.eof()?) == (Ok(b""), b"")
+    expect whole(b"Hello, world!", |mut i| i.all_rest()) == (Ok(b"Hello, world!"), b"")
+}
+
+test "map_opt, map_parser, all_consuming, verify" {
+    expect is_bad(run([50], |mut i| i.map_opt(|mut i| i.be_u8()?, |u| if u < 20 { Some(u) } else { None })?), [50], MapOpt)
+    expect run([50], |mut i| i.map_opt(|mut i| i.be_u8()?, |u| if u > 20 { Some(u) } else { None })?) == (Ok(50), [])
+    expect whole([3, 100, 101, 102, 103, 104], |mut i| { let n = i.be_u8()?; i.take(n as usize)? }) == (Ok([100, 101, 102]), [103, 104])
+    expect is_bad(whole([100, 101, 102], |mut i| i.all_consuming(|mut i| i.take(2)?)?), [102], Eof)
+    expect whole([100, 101, 102], |mut i| i.all_consuming(|mut i| i.take(3)?)?) == (Ok([100, 101, 102]), [])
+    let abc = |mut i: Bin| i.verify(|mut i| i.take(3)?, |s| s == b"abc")?
+    expect whole(b"abcd", abc) == (Ok(b"abc"), b"d")
+    expect is_bad(whole(b"defg", abc), b"defg", Verify)
+}
+
+test "opt, peek, not, recognize, cut" {
+    let maybe = |mut i: Bin| i.opt(|mut i| i.tag(b"abcd")?)?
+    expect run(b"abcdef", maybe) == (Ok(Some(b"abcd")), b"ef")
+    expect run(b"bcdefg", maybe) == (Ok(None), b"bcdefg")
+    expect is_short(run(b"ab", maybe), 2)
+    let ahead = |mut i: Bin| i.peek(|mut i| i.tag(b"abcd")?)?
+    expect run(b"abcdef", ahead) == (Ok(b"abcd"), b"abcdef")
+    expect is_bad(run(b"xxx", ahead), b"xxx", Tag)
+    let other = |mut i: Bin| i.not(|mut i| i.tag(b"aaa")?)?
+    expect is_bad(run(b"aaa", other), b"aaa", Not)
+    expect is_short(run(b"aa", other), 1)
+    expect run(b"abcd", other) == (Ok(()), b"abcd")
+    expect whole(b"<!--abc--> xyz", |mut i| i.recognize(|mut i| { i.tag(b"<!--")?; i.take_until(b"-->")?; i.tag(b"-->")? })?) == (Ok(b"<!--abc-->"), b" xyz")
+    expect run(b"xyz", |mut i| i.cut(|mut i| i.tag(b"abc")?)?).0 is Err(Failure(_))
+}

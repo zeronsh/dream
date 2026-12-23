@@ -1,0 +1,48 @@
+use std.io.Out
+use std.lock.Lock
+use std.thread.threads
+
+struct Cache {
+    parts: Vec<Lock<Map<u64, String>>>
+}
+impl Cache {
+    fn new() -> Cache
+        needs Alloc
+    {
+        var parts: Vec<Lock<Map<u64, String>>> = []
+        for _ in 0..16 {
+            parts.push(Lock.new(Map.new()))
+        }
+        Cache { parts: move parts }
+    }
+    fn len_of(self, key: u64) -> usize
+        needs Alloc
+    {
+        self.parts[(key & 15) as usize].change(|m| {
+            if m.get(key) is Some(t) { return t.len }
+            let made: String = "value {key}"
+            let n = made.len
+            m.insert(key, move made)
+            n
+        })
+    }
+}
+fn main()
+    needs Out
+{
+    provide Alloc = SharedArena.new()
+    let c = Cache.new()
+    let sum = Lock.new(0usize)
+    threads(|t| {
+        for w in 0..4u64 {
+            t.start(|| {
+                var n = 0usize
+                for i in 0..2_000_000u64 {
+                    n += c.len_of((i *% 7919 +% w) % 50_000)
+                }
+                sum.change(|s| s += n)
+            })
+        }
+    })
+    Out.println("{sum.read(|s| s)}")
+}

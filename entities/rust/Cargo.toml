@@ -1,0 +1,8 @@
+[package]
+name = "hecsbench"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+hecs = "=0.10.5"
+[profile.release]
+opt-level = 3

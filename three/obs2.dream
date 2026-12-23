@@ -1,0 +1,48 @@
+use std.io.Out
+use std.refs.{Key, Slots}
+
+struct Event { kind: u32, value: i64 }
+
+type Listener<S> = move fn(mut Bus<S>, mut S, Event)
+struct Bus<S> {
+    listeners: Slots<Option<Listener<S>>> = Slots.new()
+    order: Vec<Key<Option<Listener<S>>>> = []
+}
+
+impl<S> Bus<S> {
+    fn listen(mut self, move f: Listener<S>) -> Key<Option<Listener<S>>>
+        needs Alloc
+    {
+        let key = self.listeners.insert(Some(move f))
+        self.order.push(key)
+        key
+    }
+    fn silence(mut self, key: Key<Option<Listener<S>>>) {
+        self.listeners.remove(key)
+        self.order.retain(|k| k != key)
+    }
+    fn emit(mut self, mut state: S, e: Event) needs Alloc {
+        let now = self.order.clone()
+        for k in now {
+            var f: Option<Listener<S>> = None
+            if self.listeners.get_mut(k) is Some(mut slot) { swap(mut slot, mut f) }
+            if f is Some(g) { g(mut self, mut state, e) }
+            if self.listeners.get_mut(k) is Some(mut slot) { swap(mut slot, mut f) }
+        }
+    }
+}
+
+struct App { total: i64, me: Key<Option<Listener<App>>>? }
+
+fn main() needs Out {
+    provide Alloc = Heap {}
+    var bus: Bus<App> = Bus {}
+    var app = App { total: 0, me: None }
+    for k in 0..20 { bus.listen(move |mut _bus, mut app, e| { app.total += e.value + k }) }
+    app.me = Some(bus.listen(move |mut bus, mut app, e| {
+        app.total += 100
+        if e.value > 5 && app.me is Some(k) { bus.silence(k) }
+    }))
+    for i in 0..1_000_000 { bus.emit(mut app, Event { kind: 1, value: i % 10 }) }
+    Out.println("{app.total}")
+}

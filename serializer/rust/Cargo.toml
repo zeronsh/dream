@@ -1,0 +1,10 @@
+[package]
+name = "minibench"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+miniserde = "=0.1.41"
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
