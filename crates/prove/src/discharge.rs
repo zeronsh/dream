@@ -528,6 +528,9 @@ impl Engine {
                 return verdict;
             }
         }
+        if deeper && matches!(self.attempt(o, facts, Limits::NEAR), Verdict::Unsat) {
+            return Verdict::Unsat;
+        }
         let verdict = self.attempt(o, facts, limits);
         if deeper && matches!(verdict, Verdict::Unsat) {
             self.helped = Some(limits);
