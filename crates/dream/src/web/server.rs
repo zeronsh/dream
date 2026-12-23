@@ -38,7 +38,7 @@ fn kind_of(path: &Path) -> &'static str {
         "html" => "text/html; charset=utf-8",
         "js" | "mjs" => "text/javascript; charset=utf-8",
         "css" => "text/css; charset=utf-8",
-        "json" => "application/json",
+        "json" | "map" => "application/json",
         "wasm" => "application/wasm",
         "svg" => "image/svg+xml",
         "png" => "image/png",
@@ -64,7 +64,7 @@ fn file_for(site: &Site, path: &str) -> Option<PathBuf> {
     if !path.components().all(|c| matches!(c, Component::Normal(n) if !n.to_string_lossy().starts_with('.'))) {
         return None;
     }
-    let is_made = path.components().count() == 1 && path.to_str().and_then(|p| p.strip_prefix(site.name.as_str())).is_some_and(|end| matches!(end, ".js" | ".wasm" | ".d.ts"));
+    let is_made = path.components().count() == 1 && path.to_str().and_then(|p| p.strip_prefix(site.name.as_str())).is_some_and(|end| matches!(end, ".js" | ".wasm" | ".wasm.map" | ".d.ts"));
     Some(if is_made { site.built.join(path) } else { site.sources.join(path) })
 }
 
@@ -171,6 +171,7 @@ mod tests {
         let built = folder.join(".dream/run");
         std::fs::create_dir_all(&built).unwrap();
         std::fs::write(built.join("shapes.wasm"), "module").unwrap();
+        std::fs::write(built.join("shapes.wasm.map"), "{}").unwrap();
         std::fs::write(folder.join("a picture.svg"), "<svg/>").unwrap();
         std::fs::write(folder.join(".secret"), "secret").unwrap();
         let state = State { version: 1, is_broken: false }.into();
@@ -182,6 +183,7 @@ mod tests {
         assert!(page.starts_with("HTTP/1.1 200 OK\r\n") && page.contains("./shapes.js") && page.contains("/.changes"), "{page}");
         let module = get("/shapes.wasm?1");
         assert!(module.contains("application/wasm") && module.ends_with("\r\n\r\nmodule"), "{module}");
+        assert!(get("/shapes.wasm.map").contains("application/json"));
         assert!(get("/a%20picture.svg").contains("image/svg+xml"));
         for path in ["/.secret", "/../shapes.wasm", "/%2e%2e/x", "/.dream/run/shapes.wasm", "/nothing", "/%zz"] {
             assert!(get(path).starts_with("HTTP/1.1 404"), "{path}");

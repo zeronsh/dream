@@ -4,7 +4,8 @@ use token::link_brackets;
 
 const INTRINSICS: &str = "std.intrinsics";
 const C: &str = "std.c";
-const LAST_ERRORS: [(&str, &str); 2] = [("Errno", "last_errno"), ("WinError", "last_win_error")];
+const LAST_ERRORS: [(&str, &str); 3] = [("Errno", "last_errno"), ("WinError", "last_win_error"), (THROWN, "last_thrown")];
+const THROWN: &str = "Thrown";
 const MORE: &str = "...";
 const AT_HOME: [(&str, &str); 11] = [
     ("Eq", "std.traits"),
@@ -416,6 +417,12 @@ impl Parser<'_> {
                     let ty = self.ty()?;
                     if !self.eat_word(sym::WHEN) {
                         let s = self.ast.tys[ty].span;
+                        if let TyKind::Path(p) = self.ast.tys[ty].kind
+                            && self.ast.segs[p.segs].last().is_some_and(|l| l.name.sym.as_str() == THROWN)
+                        {
+                            failures.push(Failure { ty, cond: self.made_call(at_home("has_thrown", C), &[], s) });
+                            continue;
+                        }
                         return self.err("E0017", s, "C does not say when a function fails: write the condition, as in `fails Status when result != Status.OK`");
                     }
                     failures.push(Failure { ty, cond: self.in_head(|p| p.expr())? });

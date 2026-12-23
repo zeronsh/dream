@@ -1,8 +1,14 @@
 @trusted
 
-foreign "./page.js" needs () {
+use std.c.Thrown
+
+foreign "./page.js"
+    needs ()
+{
     fn shown(n: i32) -> bool
     fn say(text: str, mut into: [u8], numbers: [f32]) -> i32
+    fn risky(n: i32) -> i32
+        fails Thrown
 }
 
 pub struct NotANumber
@@ -36,6 +42,16 @@ pub foreign fn parsed(text: str) -> i64
 }
 
 pub foreign fn first(text: str) -> str { text[..1] }
+
+pub foreign fn tried(n: i32) -> String
+    needs Alloc
+{
+    let answer = try risky(n)
+    match answer {
+        Ok(n) => "{n}"
+        Err(e) => e.message().to_string()
+    }
+}
 
 fn main() {
     var room = [0u8; 16]

@@ -4,6 +4,7 @@ use std::time::Duration;
 
 const MOST_FILES: usize = 20_000;
 const LEFT_OUT: [&str; 2] = ["node_modules", "target"];
+const OF_A_PAGE: [&str; 14] = ["dream", "toml", "html", "css", "js", "mjs", "json", "wgsl", "svg", "png", "jpg", "jpeg", "webp", "csv"];
 
 #[derive(PartialEq)]
 pub struct Files(Vec<Stamp>);
@@ -21,7 +22,7 @@ impl Files {
                 }
                 match entry.file_type() {
                     Ok(t) if t.is_dir() => folders.push(entry.path()),
-                    Ok(_) if !name.ends_with(".assume") => found.push(entry.path()),
+                    Ok(_) if name.rsplit_once('.').is_some_and(|(_, end)| OF_A_PAGE.contains(&end)) => found.push(entry.path()),
                     _ => {}
                 }
             }
@@ -43,5 +44,25 @@ impl Files {
                 last = Files(vec![]);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_page_uses_is_watched_and_what_programs_write_is_not() {
+        let folder = std::env::temp_dir().join(format!("dream-watch-{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("art")).unwrap();
+        std::fs::write(folder.join("page.dream"), "fn main() {}").unwrap();
+        let before = Files::of(&folder);
+        for name in ["out.log", "dream.assume", "notes", ".hidden.dream"] {
+            std::fs::write(folder.join(name), "x").unwrap();
+        }
+        assert!(before == Files::of(&folder));
+        std::fs::write(folder.join("art/sky.png"), "x").unwrap();
+        assert!(before != Files::of(&folder));
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 }

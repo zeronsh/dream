@@ -1,16 +1,9 @@
-use std::path::{Path, PathBuf};
+#[path = "common/page.rs"]
+mod page;
+
+use page::{build, node, repository, scratch};
+use std::path::Path;
 use std::process::Command;
-
-fn repository() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
-}
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("dream-web-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
 
 fn intermediate(dir: &Path, program: &str) -> (String, String) {
     let copy = dir.join("page.dream");
@@ -44,11 +37,30 @@ fn a_page_and_a_program_agree_on_what_they_call() {
 }
 
 #[test]
+fn a_page_calls_a_program_and_is_called() {
+    let program = repository().join("tests/web/border.dream");
+    std::thread::scope(|all| {
+        for more in [&["-O"][..], &[]] {
+            let program = &program;
+            all.spawn(move || {
+                let dir = scratch(if more.is_empty() { "called-plain" } else { "called" });
+                std::fs::copy(repository().join("tests/web/page.js"), dir.join("page.js")).unwrap();
+                build(program, &dir.join("border.wasm"), more);
+                node("border.mjs", &[&dir]);
+                std::fs::remove_dir_all(&dir).unwrap();
+            });
+        }
+    });
+}
+
+#[test]
 fn what_cannot_cross_is_refused() {
     let dir = scratch("refused");
     let cases = [
         ("@trusted\nforeign \"./page.js\" needs () { fn name() -> str }\nfn main() { _ = name() }", "E0718"),
         ("@trusted\nforeign \"./page.js\" { fn fill(mut into: [u8]) -> i32 needs Io }\nfn main() needs Io { var room = [0u8; 4]\n _ = fill(mut room) }", "fills a slice after it returned"),
+        ("@trusted\nforeign \"c\" needs () { fn abs(n: i32) -> i32 }\nfn main() { _ = abs(1) }", "which WebAssembly runs without"),
+        ("@trusted\nforeign \"./page.js\" needs () { fn say(n: i32, ...) }\nfn main() { say(1, 2) }", "give it a slice"),
         ("@trusted\npub foreign fn a() {}\n@symbol(\"a\")\npub foreign fn b() {}\nfn main() {}", "E0722"),
     ];
     for (program, wanted) in cases {

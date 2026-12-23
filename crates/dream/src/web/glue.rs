@@ -1,5 +1,5 @@
 use dream_base::Symbol;
-use dream_thir::{Body, CFn, CKind, DefId, ExprId, ExprKind, FloatTy, FnTy, IntTy, Intrinsic, Mode, Program, Ty, TyKind};
+use dream_thir::{Body, CFn, CKind, Callee, DefId, ExprId, ExprKind, FloatTy, FnTy, IntTy, Intrinsic, Mode, Program, Ty, TyKind};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
@@ -174,11 +174,13 @@ impl Import {
                 all[at].1 = Given::Callback { of, user: *user };
             }
         }
+        let has_thrown = p.lang.get("c.has_thrown");
+        let throws = b.exprs.iter().any(|x| matches!(x.kind, ExprKind::Call { callee: Callee::Fn { def, .. }, .. } if Some(def) == has_thrown));
         let answers = kind_of(p, answer);
         if matches!(answers, Kind::Text | Kind::List(_)) {
             return refuse("returns a value that has no room in a result: let it return the length, and copy with a second function that takes `mut into: [u8]`");
         }
-        Ok(Some(Import { module: place_of.0.to_owned(), symbol: place_of.1.to_owned(), name: name.to_owned(), given: all, answers, waits, throws: !sig.fails.is_empty() }))
+        Ok(Some(Import { module: place_of.0.to_owned(), symbol: place_of.1.to_owned(), name: name.to_owned(), given: all, answers, waits, throws }))
     }
 
     fn takes(&self) -> Vec<String> {
@@ -346,7 +348,7 @@ impl Glue {
             all.iter().for_each(|x| _ = writeln!(out, "{}", x.type_line()));
             out.push_str("}\n\n");
         }
-        out.push_str("export interface Options {\n  canvas?: HTMLCanvasElement\n  module?: string | URL | Response | BufferSource | WebAssembly.Module | Promise<Response>\n}\n\nexport class Panic extends Error {}\nexport class Failure extends Error {}\nexport function start(options?: Options): Promise<App>\n");
+        out.push_str("export interface Options {\n  canvas?: HTMLCanvasElement\n  module?: string | URL | Response | BufferSource | WebAssembly.Module | Promise<Response>\n  args?: string[]\n  say?: (text: string, is_error: boolean) => void\n}\n\nexport class Panic extends Error {}\nexport class Failure extends Error {}\nexport function start(options?: Options): Promise<App>\n");
         out
     }
 }

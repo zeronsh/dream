@@ -33,6 +33,8 @@ class Program {
 
   constructor(given) {
     this.canvas = given.canvas ?? null
+    this.tell = given.say ?? ((text, is_error) => (is_error ? console.error : console.log)(text))
+    this.args = encoder.encode(["page", ...(given.args ?? [])].map(arg => arg + "\0").join(""))
     this.done = new Promise((ended, failed) => { this.end = ended; this.fail = failed })
     this.done.catch(() => {})
   }
@@ -59,7 +61,12 @@ class Program {
   }
   text(at, count) {
     const all = this.see().u8
-    if (count > 24) return decoder.decode(all.subarray(at >>> 0, (at >>> 0) + count))
+    if (count > 12) {
+      const part = all.subarray(at >>> 0, (at >>> 0) + count)
+      if (count > 64) return decoder.decode(part)
+      for (let i = 0; i < count; i++) if (part[i] > 127) return decoder.decode(part)
+      return String.fromCharCode.apply(null, part)
+    }
     let out = ""
     for (let i = at >>> 0, end = i + count; i < end; i++) {
       const byte = all[i]
@@ -96,7 +103,7 @@ class Program {
   lend_text(text) {
     text = String(text)
     const most = text.length
-    if (most <= 24) {
+    if (most <= 256) {
       const at = this.lend(most), all = this.see().u8
       let i = 0
       for (; i < most; i++) {
@@ -160,16 +167,23 @@ class Program {
     }
   }
   later(ticket, tells, work) {
-    const done = value => {
-      this.answers.set(ticket, { value, problem: null })
-      this.wake(ticket, typeof value === "bigint" ? 0 : Number(value ?? 0) | 0)
+    const wake = (value, problem) => {
+      if (this.ended) return
+      this.answers.set(ticket, { value, problem })
+      this.wake(ticket)
+      this.answers.delete(ticket)
     }
     const failed = problem => {
       if (!tells) return this.call(() => { throw problem })
-      this.answers.set(ticket, { value: 0, problem: problem ?? new Error("nothing was thrown") })
-      this.wake(ticket, 0)
+      wake(0, problem ?? new Error("nothing was thrown"))
     }
-    new Promise(ended => ended(work())).then(done, failed)
+    new Promise(ended => ended(work())).then(value => wake(value, null), failed)
+  }
+  answered(ticket) {
+    const { value, problem } = this.answers.get(ticket) ?? { value: 0, problem: new Error("the wait was cancelled") }
+    this.answers.delete(ticket)
+    this.problem = problem
+    return value
   }
   call(work) {
     if (this.ended) return
@@ -202,7 +216,7 @@ class Program {
   say(channel, text) {
     const all = (this.said[channel] + text).split("\n")
     this.said[channel] = all.pop()
-    if (all.length > 0) (channel === 2 ? console.error : console.log)(all.join("\n"))
+    if (all.length > 0) this.tell(all.join("\n"), channel === 2)
   }
   flush() {
     for (const channel of [1, 2]) if (this.said[channel] !== "") this.say(channel, "\n")
@@ -224,6 +238,10 @@ const core = d => ({
   },
   exit(code) {
     throw new Exit(code)
+  },
+  args(at, most) {
+    if (d.args.length <= most) d.bytes(at, d.args.length).set(d.args)
+    return d.args.length
   },
   now: () => performance.now(),
   wall: () => Date.now(),
@@ -249,10 +267,6 @@ const core = d => ({
     const text = String(d.problem?.message ?? d.problem ?? "")
     return encoder.encodeInto(text, d.bytes(at, most)).written
   },
-  answer(ticket) {
-    const { value, problem } = d.answers.get(ticket) ?? { value: 0, problem: null }
-    d.answers.delete(ticket)
-    d.problem = problem
-    return Number(value ?? 0)
-  },
+  answer: ticket => Number(d.answered(ticket) ?? 0),
+  answer_wide: ticket => BigInt.asIntN(64, BigInt(d.answered(ticket) ?? 0)),
 })
