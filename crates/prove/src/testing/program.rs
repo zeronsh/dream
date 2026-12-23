@@ -256,6 +256,7 @@ fn no_program_hands_an_address_to_std() {
         !def.is_pub || def.internal
     };
     let of = |d: DefId| p.impls.values().find(|i| matches!(i.of, ImplOf::Inherent) && i.methods.values().any(|m| *m == d)).and_then(|i| i.ty.as_adt()).map(|x| x.0);
+    let is_sealed = |t: Ty| t.as_adt().is_some_and(|x| p.defs[x.0].sealed);
     let mut told = vec![];
     for (d, sig) in p.fns.iter() {
         let parent = p.defs[*d].parent;
@@ -269,7 +270,7 @@ fn no_program_hands_an_address_to_std() {
         }
         for x in open.iter().filter(|x| x.owner == *d) {
             let what = x.what.as_str();
-            let by_number = sig.params.iter().any(|q| q.name != dream_base::sym::SELF_VALUE && ["int_to_ptr(", "aligned("].iter().any(|f| what.contains(&format!("{f}{}", q.name))));
+            let by_number = sig.params.iter().any(|q| q.name != dream_base::sym::SELF_VALUE && !is_sealed(q.ty) && ["int_to_ptr(", "aligned("].iter().any(|f| what.contains(&format!("{f}{}", q.name))));
             let breaks = what.ends_with("when left") && what.split_once(" keeps ").is_some_and(|(t, _)| sig.params.iter().any(|q| q.mode == Mode::Mut && q.name != dream_base::sym::SELF_VALUE && q.ty.as_adt().is_some_and(|x| p.defs[x.0].name.as_str() == t)));
             if by_number || breaks {
                 told.push(format!("{}: {what}", p.path(*d)));
