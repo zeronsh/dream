@@ -287,7 +287,7 @@ fn no_program_hands_an_address_to_std() {
     assert!(told.is_empty(), "every program can call this with numbers of its own, and std takes them for addresses; `@internal`, `@sealed` or `@raw` before the first `use` keeps it in std:\n{}", told.join("\n"));
 }
 
-const MISTAKES: [(&str, &str, &str); 32] = [
+const MISTAKES: [(&str, &str, &str); 34] = [
     ("std.vec", "self.ptr.add(n).store(move value)", "self.ptr.add(n + 1).store(move value)"),
     ("std.vec", "if n == self.cap { self.grow_for(1) }", ""),
     ("std.vec", "p.add(1).move_from(p, self.len -% index)", "p.add(1).move_from(p, self.len -% index +% 1)"),
@@ -312,9 +312,11 @@ const MISTAKES: [(&str, &str, &str); 32] = [
     ("std.collections", "if self.len == self.cap { self.grow() }", ""),
     ("std.collections", "self.cap = cap\n        self.mask = cap - 1", "self.cap = cap\n        self.mask = cap"),
     ("std.collections", "Alloc.free(self.ptr.cast<u8>(), self.cap * size_of<T>(), align_of<T>())", "Alloc.free(self.ptr.cast<u8>(), self.mask * size_of<T>(), align_of<T>())"),
-    ("std.map", "at = (at +% stride) & self.mask", "at = at +% stride"),
-    ("std.map", "((at -% GROUP) & self.mask) +% GROUP).store(tag)", "(at & self.mask) +% GROUP +% 1).store(tag)"),
-    ("std.map", "ptr_set(self.control(), EMPTY, self.mask + 1 + GROUP)", "ptr_set(self.control(), EMPTY, self.mask + 2 + GROUP)"),
+    ("std.map", "(hash >> 4) as usize & self.mask", "(hash >> 4) as usize"),
+    ("std.map", "(at +% GROUP) & self.mask", "at +% GROUP"),
+    ("std.map", "count.div_ceil(STEP) * STEP", "count / STEP * STEP"),
+    ("std.btree", "move_from(items.add(index), count - index)", "move_from(items.add(index), count - index + 1)"),
+    ("std.btree", "move_from(items.add(index + 1), count - index - 1)", "move_from(items.add(index + 1), count - index)"),
     ("std.alloc", "self.pos = p +% taken", "self.pos = p"),
     ("std.alloc", "taken <= self.end -% p", "taken <= self.end"),
     ("std.alloc", "max((size +% 7) & ~7, SMALLEST_HOLE)", "max((size +% 7) & ~3, SMALLEST_HOLE)"),
