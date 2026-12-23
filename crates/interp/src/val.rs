@@ -15,6 +15,68 @@ pub struct Val {
     pub undef: Words,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Small {
+    pub w: u64,
+    pub undef: u64,
+    pub prov: u32,
+    of: u32,
+}
+impl Small {
+    pub const ZERO: Small = Small::new(Type::B1, 0);
+
+    #[inline]
+    pub const fn new(ty: Type, w: u64) -> Small {
+        Small { w, undef: 0, prov: 0, of: ty.0 as u32 }
+    }
+    #[inline]
+    pub fn known(ty: Type, w: u64, undef: u64) -> Small {
+        Small { w: w & !undef, undef, prov: 0, of: ty.0 as u32 }
+    }
+    #[inline]
+    pub fn ty(self) -> Type {
+        Type(self.of as u8)
+    }
+    #[inline]
+    pub fn typed(self, ty: Type) -> Small {
+        Small { of: ty.0 as u32, ..self }
+    }
+    #[inline]
+    pub fn from_nowhere(self) -> Small {
+        Small { prov: 0, ..self }
+    }
+    #[inline]
+    pub fn is_undef(self) -> bool {
+        self.undef != 0
+    }
+    #[inline]
+    pub fn moved(self, by: i64) -> Small {
+        Small { w: self.w.wrapping_add(by as u64) & sem::mask(self.ty().scalar_bits()), ..self }
+    }
+    pub fn val(self) -> Val {
+        let mut v = Val::new(self.ty(), self.w);
+        v.undef[0] = self.undef;
+        v.prov = self.prov;
+        v
+    }
+}
+
+pub trait Pointer {
+    fn small(&self) -> Small;
+}
+impl Pointer for Small {
+    #[inline]
+    fn small(&self) -> Small {
+        *self
+    }
+}
+impl Pointer for Val {
+    #[inline]
+    fn small(&self) -> Small {
+        Small { w: self.w[0], undef: self.undef[0], prov: self.prov, of: self.ty.0 as u32 }
+    }
+}
+
 impl Val {
     pub const fn new(ty: Type, bits: u64) -> Val {
         let mut w = [0; WORDS];
@@ -82,7 +144,7 @@ impl Val {
     }
     #[inline]
     pub fn is_undef(&self) -> bool {
-        self.undef != [0; WORDS]
+        self.undef.iter().fold(0, |all, w| all | w) != 0
     }
     #[inline]
     pub fn lane(&self, i: u32) -> u64 {

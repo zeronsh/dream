@@ -112,6 +112,110 @@ pub fn eval(f: &Function, op: &Inst, ty: Type, get: impl Fn(Value) -> Val) -> Re
     Ok((first, second))
 }
 
+#[inline]
+fn lane(v: Small) -> (u64, u64) {
+    let m = sem::mask(v.ty().scalar_bytes() * 8);
+    (v.w & m, v.undef & m)
+}
+
+#[inline(always)]
+pub fn quick(op: &Inst, ty: Type, first: Value, regs: &mut [Small]) -> Res<bool> {
+    use Inst::*;
+    if ty.is_vector() {
+        return Ok(false);
+    }
+    let get = |v: Value| regs[v.0 as usize];
+    let out = match *op {
+        Iconst(ty, v) => Small::new(ty, v as u64 & sem::mask(ty.scalar_bits())),
+        Fconst(ty, b) => Small::new(ty, b & sem::mask(ty.scalar_bits())),
+        Bin(op, a, b) if !op.is_div() => {
+            let (a, b) = (get(a), get(b));
+            let ((x, ux), (y, uy)) = (lane(a), lane(b));
+            Small::known(a.ty(), sem::bin(op, a.ty(), x, y).unwrap_or(0), if ux | uy == 0 { 0 } else { sem::bin_undef(op, a.ty(), x, ux, y, uy) })
+        }
+        Un(op, a) if op != UnOp::MoveMask => {
+            let a = get(a);
+            let (x, u) = lane(a);
+            Small::known(a.ty(), sem::un(op, a.ty(), x), sem::un_undef(op, a.ty(), u))
+        }
+        Cast(op, to, a) => {
+            let a = get(a);
+            if a.ty().is_vector() {
+                return Ok(false);
+            }
+            if op == CastOp::Bitcast {
+                a.typed(to).from_nowhere()
+            } else {
+                let (x, u) = lane(a);
+                if op == CastOp::Exact && x > u32::MAX as u64 {
+                    return Ok(false);
+                }
+                Small::known(to, sem::cast(op, a.ty(), to, x), if u == 0 { 0 } else { sem::cast_undef(op, a.ty(), to, u) })
+            }
+        }
+        Cmp(cc, a, b) => {
+            let (a, b) = (get(a), get(b));
+            let ((x, ux), (y, uy)) = (lane(a), lane(b));
+            let m = sem::mask(ty.scalar_bits());
+            Small::known(ty, if sem::cmp(cc, a.ty().scalar_bits(), x, y) { m } else { 0 }, if sem::cmp_undef(cc, x, ux, y, uy) { m } else { 0 })
+        }
+        Fcmp(cc, a, b) => {
+            let (a, b) = (get(a), get(b));
+            let ((x, ux), (y, uy)) = (lane(a), lane(b));
+            let m = sem::mask(ty.scalar_bits());
+            Small::known(ty, if sem::fcmp(cc, a.ty(), x, y) { m } else { 0 }, whole(ty, ux | uy))
+        }
+        Select(c, a, b) => {
+            let (c, a, b) = (get(c), get(a), get(b));
+            if c.ty() != Type::B1 {
+                return Ok(false);
+            }
+            if c.is_undef() {
+                let ((x, ux), (y, uy)) = (lane(a), lane(b));
+                Small::known(a.ty(), x, ux | uy | (x ^ y))
+            } else if c.w != 0 {
+                a
+            } else {
+                b
+            }
+        }
+        Ck(op, a, b) => {
+            let (a, b) = (get(a), get(b));
+            if a.is_undef() || b.is_undef() {
+                return ub("checked arithmetic on an uninitialized value");
+            }
+            let (v, o) = sem::ovf(op, ty.scalar_bits(), a.w, b.w);
+            if o {
+                return Err(Stop::Trap(TrapCode::Overflow));
+            }
+            Small::new(ty, v)
+        }
+        Ovf(op, a, b) => {
+            let (a, b) = (get(a), get(b));
+            let (v, o) = sem::ovf(op, ty.scalar_bits(), a.w, b.w);
+            let u = (a.is_undef() || b.is_undef()) as u64;
+            regs[first.0 as usize + 1] = Small::known(Type::B1, o as u64, u);
+            Small::known(ty, v, sem::bin_undef(op.wrapping(), ty, a.w, a.undef, b.w, b.undef))
+        }
+        Addr { base, index, scale, disp } => {
+            let mut p = get(base);
+            let mut d = disp as i64 as u64;
+            if index.is_some() {
+                let ix = get(index);
+                d = d.wrapping_add(ix.w.wrapping_mul(scale as u64));
+                if ix.is_undef() {
+                    p.undef = u64::MAX;
+                }
+            }
+            p.moved(d as i64)
+        }
+        BlackBox(a) => get(a),
+        _ => return Ok(false),
+    };
+    regs[first.0 as usize] = out;
+    Ok(true)
+}
+
 pub fn natural(ty: Type) -> u8 {
     ty.bytes().trailing_zeros() as u8
 }

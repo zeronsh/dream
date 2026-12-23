@@ -43,6 +43,7 @@ pub fn is_nan(ty: Type, lane: u64) -> bool {
     }
 }
 
+#[inline]
 pub fn bin(op: BinOp, ty: Type, a: u64, b: u64) -> Option<u64> {
     use BinOp::*;
     let ty = ty.scalar();
@@ -149,6 +150,7 @@ pub fn fma(ty: Type, a: u64, b: u64, c: u64) -> u64 {
     if ty.scalar() == Type::F32 { r32(f32_of(a).mul_add(f32_of(b), f32_of(c))) } else { r64(f64_of(a).mul_add(f64_of(b), f64_of(c))) }
 }
 
+#[inline]
 pub fn cast(op: CastOp, from: Type, to: Type, a: u64) -> u64 {
     let (fb, tb) = (from.scalar_bits(), to.scalar_bits());
     let single = to.scalar() == Type::F32;
@@ -171,6 +173,7 @@ pub fn cast(op: CastOp, from: Type, to: Type, a: u64) -> u64 {
     }
 }
 
+#[inline]
 pub fn cmp(cc: Cc, bits: u32, a: u64, b: u64) -> bool {
     let (sa, sb) = (sx(a, bits), sx(b, bits));
     match cc {
@@ -203,6 +206,7 @@ pub fn fcmp(cc: Fcc, ty: Type, a: u64, b: u64) -> bool {
     if ty.scalar() == Type::F32 { fcmp_f64(cc, f32_of(a) as f64, f32_of(b) as f64) } else { fcmp_f64(cc, f64_of(a), f64_of(b)) }
 }
 
+#[inline]
 pub fn ovf(op: CkOp, bits: u32, a: u64, b: u64) -> (u64, bool) {
     let signed = matches!(op, CkOp::SAdd | CkOp::SSub | CkOp::SMul);
     let (x, y) = if signed { (sx(a, bits) as i128, sx(b, bits) as i128) } else { (a as i128, b as i128) };
@@ -293,6 +297,7 @@ pub fn cast_undef(op: CastOp, from: Type, to: Type, ua: u64) -> u64 {
         _ => all(ua, mask(to.scalar_bits())),
     }
 }
+#[inline]
 pub fn cmp_undef(cc: Cc, a: u64, ua: u64, b: u64, ub: u64) -> bool {
     let u = ua | ub;
     u != 0 && !(matches!(cc, Cc::Eq | Cc::Ne) && (a ^ b) & !u != 0)
