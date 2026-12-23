@@ -30,6 +30,7 @@ pub struct Place {
     index: Value,
     at: i64,
     from_root: i64,
+    span: Option<(i64, i64)>,
 }
 pub const UNBOUNDED: u64 = u64::MAX;
 
@@ -92,7 +93,7 @@ impl Overlaps {
             put(&mut o.groups[g].members, l, true);
             put(&mut o.frozen, l, p.frozen);
             put(&mut o.shared, l, !p.private);
-            if p.fixed && p.root != Root::Unknown {
+            if p.span.is_some() && p.root != Root::Unknown {
                 o.by_root.entry(p.root).or_default().push(l);
             }
             o.by_base.entry(p.base).or_default().push(l);
@@ -122,10 +123,14 @@ impl Overlaps {
                 put(own, l, false);
             }
         }
-        if p.fixed {
+        if p.span.is_some() {
             for &l in self.by_root.get(&p.root).map_or(&[][..], |v| v) {
                 let q = &self.places[l as usize];
-                put(own, l, !apart(p.from_root, p.size, q.from_root, q.size));
+                if p.fixed && q.fixed {
+                    put(own, l, !apart(p.from_root, p.size, q.from_root, q.size));
+                } else if p.beyond(q) {
+                    put(own, l, false);
+                }
             }
         }
         row.iter_mut().zip(own).for_each(|(r, o)| *r |= *o);
@@ -147,6 +152,9 @@ pub fn meet(f: &Function, a: &Place, b: &Place) -> bool {
     if a.same_origin(b) {
         return !apart(a.at, a.size, b.at, b.size);
     }
+    if a.beyond(b) {
+        return false;
+    }
     if a.fixed && b.fixed && a.root == b.root && a.root != Root::Unknown {
         return !apart(a.from_root, a.size, b.from_root, b.size);
     }
@@ -158,6 +166,19 @@ pub fn overlap_for_sure(a: &Place, b: &Place) -> bool {
 }
 
 impl Place {
+    fn beyond(&self, o: &Place) -> bool {
+        self.span.zip(o.span).is_some_and(|(a, b)| self.root == o.root && self.root != Root::Unknown && (a.1 <= b.0 || b.1 <= a.0))
+    }
+    pub fn indexed(&self) -> Option<Value> {
+        (self.span.is_none() && self.root != Root::Unknown).then_some(self.index).and_then(|v| v.some())
+    }
+    pub fn bound(&mut self, base: Option<i64>, least: u64, most: u64) {
+        let end = |k: u64| i64::try_from(k).ok()?.checked_mul(self.scale as i64)?.checked_add(self.at)?.checked_add(base?);
+        self.span = end(least).zip(end(most).and_then(|e| e.checked_add(i64::try_from(self.size).ok()?)));
+    }
+    pub fn widen(&mut self, o: &Place) {
+        self.span = self.span.zip(o.span).map(|(a, b)| (a.0.min(b.0), a.1.max(b.1)));
+    }
     fn same_origin(&self, o: &Place) -> bool {
         self.base == o.base && self.index == o.index && self.scale == o.scale
     }
@@ -312,7 +333,8 @@ impl<'a> Pointers<'a> {
             at += disp as i64;
         }
         let from_root = self.offset(ptr);
-        Place { ptr, off, size, alias: mem.alias, frozen, private: self.private(root), apart: mem.has(Mem::APART), context: self.is_context(root), noalias: self.is_noalias(root), fixed: from_root.is_some(), scale, root, base, index, at, from_root: from_root.unwrap_or(0) + off }
+        let span = from_root.and_then(|o| o.checked_add(off)).and_then(|o| Some((o, o.checked_add(i64::try_from(size).ok()?)?)));
+        Place { ptr, off, size, alias: mem.alias, frozen, private: self.private(root), apart: mem.has(Mem::APART), context: self.is_context(root), noalias: self.is_noalias(root), fixed: from_root.is_some(), scale, root, base, index, at, from_root: from_root.unwrap_or(0) + off, span }
     }
     pub fn anywhere(&self, f: &Function, ptr: Value) -> Place {
         self.place(f, ptr, i64::MIN / 4, UNBOUNDED / 2, Mem::align(1))

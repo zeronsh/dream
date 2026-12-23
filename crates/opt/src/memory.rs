@@ -1,4 +1,5 @@
 use crate::alias::{Overlaps, Place, Pointers, Root, UNBOUNDED};
+use crate::facts::Fact;
 use crate::edit::{Emitter, append_args, rename};
 use crate::pm::{Body, Change, Pass};
 use crate::loops::licm::speculative;
@@ -13,6 +14,9 @@ const MAX_TABLE: usize = 1 << 20;
 const MAX_CLIMB: usize = 8;
 const MAX_REGION: usize = 16;
 const MAX_INSERTED: usize = 8;
+const MOST_GUARDS: usize = 24;
+const MOST_WAYS: usize = 4;
+const FARTHEST_INDEX: u64 = 1 << 40;
 
 #[derive(Clone, Copy)]
 struct Loc {
@@ -147,10 +151,99 @@ fn clear(row: &mut [u64], l: u32) {
     row[l as usize / 64] &= !(1 << (l % 64));
 }
 
+fn index_range(f: &Function, cfg: &Cfg, index: Value, b: Block) -> Option<(u64, u64)> {
+    let mut moved = vec![];
+    let here = guarded(f, cfg, index, b, None, &mut moved);
+    let mut known = match f.values[index].def {
+        Def::Param(home, k) if home != Function::ENTRY && cfg.preds[home].len() <= MOST_WAYS => {
+            let mut into = Fact::EMPTY;
+            for &p in &cfg.preds[home] {
+                f.successors(p, |t| {
+                    let lead = f.blocks[home].params.len() - if t.block == home { t.args.len() } else { 0 };
+                    if t.block == home && k as usize >= lead {
+                        into = into.join(&guarded(f, cfg, f.vals[t.args][k as usize - lead], p, Some(home), &mut vec![]));
+                    } else if t.block == home {
+                        into = into.join(&Fact::top(f.ty(index)));
+                    }
+                });
+            }
+            if into.is_empty() { here } else { here.meet(&into, f.ty(index)) }
+        }
+        _ => here,
+    };
+    let ty = f.ty(index);
+    for (cc, by, k) in moved.into_iter().rev() {
+        let end = |v: u64| v.checked_add_signed(by).filter(|v| *v <= FARTHEST_INDEX);
+        if known.umax <= FARTHEST_INDEX
+            && let (Some(least), Some(most)) = (end(known.umin), end(known.umax))
+        {
+            let next = Fact::unsigned(ty, least, most).refine(cc, &Fact::constant(ty, k), ty);
+            if next.is_empty() {
+                return None;
+            }
+            known = known.meet(&Fact::unsigned(ty, next.umin.wrapping_add_signed(-by), next.umax.wrapping_add_signed(-by)), ty);
+        }
+    }
+    (!known.is_empty() && known.umax <= FARTHEST_INDEX).then_some((known.umin, known.umax))
+}
+fn guarded(f: &Function, cfg: &Cfg, v: Value, b: Block, onto: Option<Block>, moved: &mut Vec<(Cc, i64, u64)>) -> Fact {
+    let ty = f.ty(v);
+    if let Some(k) = f.as_iconst(v) {
+        return Fact::constant(ty, k as u64);
+    }
+    let narrow = match f.def_inst(v) {
+        Some(Inst::Cast(CastOp::Zext, _, x)) if Fact::tracks(f.ty(x)) => Some(x),
+        _ => None,
+    };
+    let mut wide = Fact::top(ty);
+    let mut inner = narrow.map(|x| Fact::top(f.ty(x)));
+    let mut learn = |from: Block, to: Block| {
+        if let Term::Br { cond, then, els, .. } = &f.blocks[from].term
+            && then.block != els.block
+            && let Some(Inst::Cmp(cc, x, y)) = f.def_inst(*cond)
+            && let Some(k) = f.as_iconst(y)
+        {
+            let cc = if then.block == to { cc } else { cc.negate() };
+            let known = Fact::constant(f.ty(x), k as u64);
+            if x == v {
+                wide = wide.refine(cc, &known, ty);
+            } else if Some(x) == narrow {
+                inner = inner.map(|i| i.refine(cc, &known, f.ty(x)));
+            } else if let Some(Inst::Bin(BinOp::Add, y, by)) = f.def_inst(x)
+                && y == v
+                && ty == Type::I64
+                && let Some(by) = f.as_iconst(by).filter(|by| by.unsigned_abs() <= FARTHEST_INDEX)
+            {
+                moved.push((cc, by, k as u64));
+            }
+        }
+    };
+    if let Some(to) = onto {
+        learn(b, to);
+    }
+    let mut at = b;
+    for _ in 0..MOST_GUARDS {
+        let above = cfg.idom[at];
+        if above.is_none() || above == at {
+            break;
+        }
+        if cfg.preds[at].len() == 1 {
+            learn(above, at);
+        }
+        at = above;
+    }
+    inner.map_or(wide, |i| wide.meet(&Fact::unsigned(ty, i.umin, i.umax), ty))
+}
+
 impl Memory<'_> {
-    fn loc(&mut self, ptr: Value, off: i32, ty: Type, mem: Mem, load: bool) -> Option<u32> {
+    fn loc(&mut self, b: Block, ptr: Value, off: i32, ty: Type, mem: Mem, load: bool) -> Option<u32> {
         let size = ty.bytes() as u64;
-        let place = self.ptrs.place(self.f, ptr, off as i64, size, mem);
+        let mut place = self.ptrs.place(self.f, ptr, off as i64, size, mem);
+        if let Some(index) = place.indexed()
+            && let Some((least, most)) = index_range(self.f, self.cfg, index, b)
+        {
+            place.bound(self.ptrs.offset(place.parts().0), least, most);
+        }
         if let Some(&l) = self.ids.get(&(ptr, off as i64, size)) {
             let known = &mut self.locs[l as usize];
             known.loaded |= load;
@@ -158,6 +251,7 @@ impl Memory<'_> {
             if known.ty == Type::B1 {
                 known.ty = ty;
             }
+            known.place.widen(&place);
             known.place.frozen &= place.frozen;
             known.place.apart &= place.apart;
             if known.place.alias != place.alias {
@@ -185,11 +279,11 @@ impl Memory<'_> {
                 self.homes[i.0 as usize] = b;
                 match self.f.insts[i].op {
                     Inst::Load(ty, p, off, m) if !m.has(Mem::VOLATILE) => {
-                        self.loc(p, off, ty, m, true);
+                        self.loc(b, p, off, ty, m, true);
                     }
                     Inst::Store(v, p, off, m) if !m.has(Mem::VOLATILE) => {
                         let ty = self.f.ty(v);
-                        self.loc(p, off, ty, m, false);
+                        self.loc(b, p, off, ty, m, false);
                     }
                     _ => {}
                 }
