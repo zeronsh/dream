@@ -9,18 +9,20 @@ use std.cpu.has_aes
 use std.curve25519.{x25519, x25519_public}
 use std.digest.{Digest, HashKind, Hasher, hkdf_expand, hkdf_extract, hmac}
 use std.dns.{Record, RecordKind}
-use std.intrinsics.{int_to_ptr, mut_slice_from_raw, size_of, slice_from_raw}
+use std.fmt.Fmt
+use std.intrinsics.{fn_addr, int_to_ptr, mut_slice_from_raw, size_of, slice_from_raw}
 use std.net.{
     Handle, Interface, Letters, Listener, Net, OsNet, Peer, Post, Security, Setting, Socket,
     read_part
 }
 use std.nist.NistCurve
-use std.os.{File, Fs, IoError, blame}
+use std.os.{File, Fs, IoError, Reason}
 use std.rand.{Random, system_random}
 use std.room.Space
+use std.rt.keep_blame
 use std.seal.{Cipher, SealKey, is_equal_in_constant_time}
 use std.task.{Cancelled, Io}
-use std.time.{Duration, millis, seconds}
+use std.time.{Date, Duration, millis, seconds}
 
 const CHANGE: u8 = 20
 const ALERT: u8 = 21
@@ -69,6 +71,7 @@ const RETRY: [u8; 32] = [
     0xc2, 0xa2, 0x11, 0x16, 0x7a, 0xbb, 0x8c, 0x5e, 0x07, 0x9e, 0x09, 0xe2, 0xc8, 0xa8, 0x33, 0x9c
 ]
 
+@derive(Eq)
 pub enum TlsError {
     Refused(CertificateError)
     Told(u8)
@@ -93,31 +96,44 @@ pub enum TlsError {
     HandshakeChanged
 }
 
+impl TlsError {
+    pub fn of(error: IoError) -> Option<TlsError> {
+        if error is (NotTrusted(why) | Garbled(why)) { error_of(why.code()) } else { None }
+    }
+
+    fn text(self) -> str {
+        match self {
+            Refused(e) => e.text()
+            Told(_) => "the other side ended the handshake: "
+            NotTls => "the other side does not speak TLS"
+            OtherVersion => "the other side does not speak TLS 1.3"
+            RecordTooLong => "a record is too long"
+            RecordDamaged => "a record is damaged"
+            RecordChanged => "a record was changed on its way"
+            Unreadable => "a message of the handshake cannot be read"
+            OutOfPlace => "a message came at the wrong time"
+            NotAsked => "the other side answers what was not asked"
+            NotOffered => "the other side chose what was not offered"
+            ChangesItsMind => "the other side does not keep to what was said before"
+            ImpossibleKey => "the other side sent an impossible key"
+            NoKeySent => "the other side sends no key"
+            NoCommonCipher => "the other side knows none of our ciphers"
+            NoCommonCurve => "the other side knows none of our curves"
+            NoCommonProtocol => "the other side speaks none of our protocols"
+            NoFittingCertificate => "there is no certificate here that the other side can check"
+            NothingShown => "the other side shows no certificate"
+            NotItsKey => "the other side does not hold the key of its certificate"
+            HandshakeChanged => "the handshake was changed on its way"
+        }
+    }
+}
+
 impl Display for TlsError {
     fn fmt(self, mut out: Fmt) {
         match self {
-            Refused(e) => e.fmt(mut out)
-            Told(alert) => out.write("the other side ended the handshake: {name_of(alert)}")
-            NotTls => out.write("the other side does not speak TLS")
-            OtherVersion => out.write("the other side does not speak TLS 1.3")
-            RecordTooLong => out.write("a record is too long")
-            RecordDamaged => out.write("a record is damaged")
-            RecordChanged => out.write("a record was changed on its way")
-            Unreadable => out.write("a message of the handshake cannot be read")
-            OutOfPlace => out.write("a message came at the wrong time")
-            NotAsked => out.write("the other side answers what was not asked")
-            NotOffered => out.write("the other side chose what was not offered")
-            ChangesItsMind => out.write("the other side does not keep to what was said before")
-            ImpossibleKey => out.write("the other side sent an impossible key")
-            NoKeySent => out.write("the other side sends no key")
-            NoCommonCipher => out.write("the other side knows none of our ciphers")
-            NoCommonCurve => out.write("the other side knows none of our curves")
-            NoCommonProtocol => out.write("the other side speaks none of our protocols")
-            NoFittingCertificate =>
-                out.write("there is no certificate here that the other side can check")
-            NothingShown => out.write("the other side shows no certificate")
-            NotItsKey => out.write("the other side does not hold the key of its certificate")
-            HandshakeChanged => out.write("the handshake was changed on its way")
+            Refused(e) => return e.fmt(mut out)
+            Told(alert) => out.write("{self.text()}{name_of(alert)}")
+            _ => out.write(self.text())
         }
     }
 }
@@ -1480,7 +1496,7 @@ impl Tls {
             let next = next_record(at) catch {
                 e => {
                     self.give_up(at, e)
-                    fail Garbled
+                    fail error_for(e)
                 }
             }
             match next {
@@ -1489,7 +1505,7 @@ impl Tls {
                     self.take(at, kind, from, to) catch {
                         e => {
                             self.give_up(at, e)
-                            fail Garbled
+                            fail error_for(e)
                         }
                     }
                 }
@@ -1646,13 +1662,67 @@ fn write_server_hello(
     message
 }
 
-fn error_for(e: TlsError) -> IoError { if e is Refused(_) { NotTrusted } else { Garbled } }
+fn error_for(e: TlsError) -> IoError {
+    let why = Reason.of(code_of(e), fn_addr(tell_reason))
+    if e is Refused(_) { NotTrusted(why) } else { Garbled(why) }
+}
+
+fn tell_reason(code: usize) -> usize {
+    if error_of(code as u32) is Some(e) {
+        var out = Fmt.of_thread()
+        e.fmt(mut out)
+        1
+    } else {
+        0
+    }
+}
+
+const ENDED: [TlsError] = [
+    NotTls, OtherVersion, RecordTooLong, RecordDamaged, RecordChanged, Unreadable, OutOfPlace,
+    NotAsked, NotOffered, ChangesItsMind, ImpossibleKey, NoKeySent, NoCommonCipher, NoCommonCurve,
+    NoCommonProtocol, NoFittingCertificate, NothingShown, NotItsKey, HandshakeChanged
+]
+
+const REFUSED: [CertificateError] = [
+    Malformed, NotForHost, Unknown, NotAllowed, BadSignature, NoCertificate, NoKey, OtherKey
+]
+
+const TOLD: u32 = 64
+const TOO_EARLY: u32 = 65
+const TOO_LATE: u32 = 66
+const OF_CERTIFICATES: u32 = 32
+
+fn code_of(e: TlsError) -> u32 {
+    match e {
+        Told(alert) => TOLD | (alert as u32) << 8
+        Refused(NotYetValid(date)) =>
+            TOO_EARLY | (date.days_since(Date { year: 1970, month: 1, day: 1 }) as u32) << 8
+        Refused(Ended(date)) =>
+            TOO_LATE | (date.days_since(Date { year: 1970, month: 1, day: 1 }) as u32) << 8
+        Refused(why) => OF_CERTIFICATES + REFUSED.iter().position(|x| x == why).or(0) as u32
+        _ => ENDED.iter().position(|x| x == e).or(0) as u32
+    }
+}
+
+fn error_of(code: u32) -> Option<TlsError> {
+    let kind = code & 0xff
+    let first = Date { year: 1970, month: 1, day: 1 }
+    let date = first.add_days((code as i32 >> 8) as i64)
+    if kind == TOLD { return Some(Told((code >> 8) as u8)) }
+    if kind == TOO_EARLY { return Some(Refused(NotYetValid(date))) }
+    if kind == TOO_LATE { return Some(Refused(Ended(date))) }
+    let at = (kind % OF_CERTIFICATES) as usize
+    if kind < OF_CERTIFICATES {
+        if at < ENDED.len { Some(ENDED[at]) } else { None }
+    } else {
+        if at < REFUSED.len { Some(Refused(REFUSED[at])) } else { None }
+    }
+}
 
 fn explain(at: usize, e: TlsError) {
     provide Alloc = Heap {}
     let host = str.from_utf8(host_of(at)).or("")
-    let text: String = if host.len == 0 || ask(at, |s| s.serves) { "{e}" } else { "{host}: {e}" }
-    blame(text.bytes(), error_for(e))
+    if host.len > 0 && !ask(at, |s| s.serves) { keep_blame(host.bytes(), e.text()) }
 }
 
 fn tell(at: usize, e: TlsError)

@@ -3,11 +3,11 @@ use std.certificates.{Identity, Roots}
 use std.fakenet.{FakeNet, Weather}
 use std.http.{Call, Connection, HttpError, Settings, fetch, serve}
 use std.net.{Net, OsNet, Socket}
-use std.os.{FakeClock, IoError, MemFs}
+use std.os.{FakeClock, IoError, MemFs, Reason}
 use std.rand.Random
 use std.task.{Cancelled, Task, TaskIo}
 use std.time.{Duration, Time, millis, seconds}
-use std.tls.Tls
+use std.tls.{Tls, TlsError}
 
 const ROOT: str =
     "\n-----BEGIN CERTIFICATE-----\nMIIBSDCB76ADAgECAhRIVCzrlSVkNSnt3GvFgMPQ3m+TojAKBggqhkjOPQQDAjAZMRcwFQYDVQQDDA5yb290IG9mIGEgdGVzdDAgFw0yMDAxMDEwMDAwMDBaGA8yMTIwMDEwMTAwMDAwMFowGTEXMBUGA1UEAwwOcm9vdCBvZiBhIHRlc3QwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAASbPmV5z8jjxndzb6oeioNJ9OHMpwmXSi2ckYu+18gBURK67FcD4EotsNFf77rwxurpYbTBnbtHmewBVdUfmQp7oxMwETAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0gAMEUCIQDQAADIATQ5lTmr8gVQNJHEejdKS2JZsR88gHYbjl/QCAIgPgoIePaicAnbuvvq61fW93Wekec/2O8UXVbnbKpT9/Q=\n-----END CERTIFICATE-----\n"
@@ -150,6 +150,30 @@ test "bytes go both ways, whatever the network makes of them" {
     }
 }
 
+test "an error that was caught still says why" {
+    provide Io = TaskIo.with_fake_time()
+    let net = FakeNet.new()
+    provide Net = net.handler()
+    let why = |move server: Tls, host: str, now: Time| {
+        let (server, client) = meet(move server, client(), host, b"x", now)?
+        match (server, client) {
+            (Err(server), Err(client)) => "{server} / {client}"
+            _ => "fine"
+        }
+    }
+    let late = Time { seconds: 1_900_000_000, nanos: 0 }
+    expect why(servant(), "localhost", NOW)? == "fine"
+    expect why(servant(), "example.org", NOW)? ==
+        "the other side ended the handshake: it does not accept our certificate / the certificate was made for another name"
+    expect why(servant(), "localhost", late)? ==
+        "the other side ended the handshake: our certificate ended / the certificate ended on 2030-01-01"
+    let (_, client) = meet(servant(), client(), "localhost", b"x", late)?
+    expect client is Err(e) && TlsError.of(e) is Some(Refused(Ended(date))) && date.year == 2030
+    expect TlsError.of(TimedOut) is None
+    let same = |a: Reason, b: IoError| b is NotTrusted(b) && a == b
+    expect client is Err(NotTrusted(why)) && same(why, NotTrusted(why))
+}
+
 test "what does not fit is refused, and both sides know why" {
     let nothing = |move server: Tls, move client: Tls, host: str, now: Time| {
         provide Io = TaskIo.with_fake_time()
@@ -157,7 +181,7 @@ test "what does not fit is refused, and both sides know why" {
         provide Net = net.handler()
         let (server, client) = meet(move server, move client, host, b"x", now)?
         expect net.open_sockets() == 0
-        (server is Ok(_), client is Ok(_), client is Err(IoError.NotTrusted))
+        (server is Ok(_), client is Ok(_), client is Err(IoError.NotTrusted(_)))
     }
     let later = Time { seconds: 1_900_000_000, nanos: 0 }
     expect nothing(servant(), client(), "localhost", NOW)? == (true, true, false)
@@ -275,8 +299,8 @@ test "http and https beside each other" {
     var c = Connection.open("other.test", 443, secure: true)?
     defer c.close()
     for _ in 0..5 { expect c.exchange(Call { method: "POST", body: page })?.body == page }
-    expect try fetch("https://127.0.0.1/") is Err(IoError.NotTrusted)
-    expect try fetch("https://other.test:80/") is Err(IoError.Garbled)
+    expect try fetch("https://127.0.0.1/") is Err(IoError.NotTrusted(_))
+    expect try fetch("https://other.test:80/") is Err(IoError.Garbled(_))
     Io.cancel(servers)
     try Io.wait(move servers)
 }

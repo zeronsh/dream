@@ -26,6 +26,7 @@ const CPU_FEATURES_WORD: usize = 16
 const ASK_CPU_WORD: usize = 218
 const CLOCK_WORD: usize = 18
 const CORE_WORD: usize = 221
+const TELLER_WORD: usize = 222
 const PIECE_WORD: usize = 15
 const GIVEN_WORD: usize = 24
 const BESIDE_WORD: usize = 27
@@ -254,6 +255,11 @@ pub fn give_up_rooms() {
     }
 }
 
+const INHERITED: [usize; 10] = [
+    10, 13, POOL_WORD, CPU_FEATURES_WORD, ASK_CPU_WORD, CLOCK_WORD, CORE_WORD, TELLER_WORD,
+    sys.PATIENCE_WORD, sys.PAGE_WORD
+]
+
 fn furnish(block_at: usize, stack_bytes: usize, scratch_bytes: usize) {
     let guard = sys.guard_bytes()
     let base = block_at + SIGNAL_BYTES - guard - own_stack(stack_bytes)
@@ -265,17 +271,9 @@ fn furnish(block_at: usize, stack_bytes: usize, scratch_bytes: usize) {
     block.add(2).store(limit)
     block.add(5).store(base + guard + 61440)
     block.add(6).store(scratch + scratch_bytes / 2)
-    block.add(10).store(thread_ptr().add(10).load())
     block.add(SCRATCH_START_WORD).store(scratch)
     block.add(MIDDLE_WORD).store(scratch + scratch_bytes / 2)
-    block.add(13).store(thread_ptr().add(13).load())
-    block.add(14).store(thread_ptr().add(POOL_WORD).load())
-    block.add(CPU_FEATURES_WORD).store(thread_ptr().add(CPU_FEATURES_WORD).load())
-    block.add(ASK_CPU_WORD).store(thread_ptr().add(ASK_CPU_WORD).load())
-    block.add(CLOCK_WORD).store(thread_ptr().add(CLOCK_WORD).load())
-    block.add(CORE_WORD).store(thread_ptr().add(CORE_WORD).load())
-    block.add(sys.PATIENCE_WORD).store(thread_ptr().add(sys.PATIENCE_WORD).load())
-    block.add(sys.PAGE_WORD).store(thread_ptr().add(sys.PAGE_WORD).load())
+    for word in INHERITED { block.add(word).store(thread_ptr().add(word).load()) }
     block.add(FIRST_WORD).store(first_block().address())
     block.add(MAPPED_WORD).store(base)
     block.add(STACK_SIZE_WORD).store(stack_bytes)

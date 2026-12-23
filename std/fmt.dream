@@ -95,6 +95,9 @@ impl Spec {
 impl Fmt {
     @inline
     @internal
+    pub fn of_thread() -> Fmt { Fmt {} }
+    @inline
+    @internal
     pub fn tail(mut self) -> ptr<u8>
         ensures lasting(result, TO_THE_GUARD)
     {

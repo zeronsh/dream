@@ -1,7 +1,7 @@
 use std.fmt.{Debug, Display, Fmt}
 use std.intrinsics.{
-    addr_of, addr_of_mut, fn_addr, int_to_ptr, mut_slice_from_raw, on_macos, on_windows, ptr_set,
-    simd_load, slice_from_raw, slice_ptr, str_from_bytes
+    addr_of, addr_of_mut, call_addr, fn_addr, int_to_ptr, mut_slice_from_raw, on_macos, on_windows,
+    ptr_set, simd_load, slice_from_raw, slice_ptr, str_from_bytes, thread_ptr
 }
 use std.map.Map
 use std.option.Option
@@ -59,9 +59,33 @@ pub enum IoError {
     FileTooLarge
     Busy
     DeviceFailed
-    NotTrusted
-    Garbled
+    NotTrusted(Reason)
+    Garbled(Reason)
     Other(i32)
+}
+
+const TELLER_WORD: usize = 222
+
+@sealed
+@derive(Eq)
+pub struct Reason { code: u32 }
+
+impl Copy for Reason {}
+
+impl Reason {
+    @internal
+    pub fn of(code: u32, tell: usize) -> Reason {
+        thread_ptr().add(TELLER_WORD).store(tell)
+        Reason { code }
+    }
+    @internal
+    pub fn code(self) -> u32 { self.code }
+
+    fn tell(self) -> bool {
+        let teller = thread_ptr().add(TELLER_WORD).load()
+        if teller == 0 { return false }
+        call_addr(teller, self.code as usize) != 0
+    }
 }
 
 impl IoError {
@@ -160,8 +184,8 @@ impl IoError {
             FileTooLarge => "file too large"
             Busy => "in use"
             DeviceFailed => "the device failed"
-            NotTrusted => "the other side is not trusted"
-            Garbled => "the other side does not keep to the protocol"
+            NotTrusted(_) => "the other side is not trusted"
+            Garbled(_) => "the other side does not keep to the protocol"
             Other(_) => "system error"
         }
     }
@@ -169,7 +193,11 @@ impl IoError {
 
 impl Display for IoError {
     fn fmt(self, mut out: Fmt) {
-        if self is Other(code) { return out.write("system error {code}") }
+        match self {
+            Other(code) => return out.write("system error {code}")
+            NotTrusted(why) | Garbled(why) => { if why.tell() { return } }
+            _ => {}
+        }
         out.write(self.text())
     }
 }

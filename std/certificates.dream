@@ -8,7 +8,7 @@ use std.os.{IoError, check}
 use std.rand.Random
 use std.rsa.{Padding, RsaPublic, RsaSecret}
 use std.sys
-use std.time.Time
+use std.time.{Date, Time}
 
 const BOOLEAN: u8 = 1
 const INTEGER: u8 = 2
@@ -253,11 +253,14 @@ pub fn is_signed(
     }
 }
 
+const MOST_EXTENSIONS: usize = 100
+
+@derive(Eq)
 pub enum CertificateError {
     Malformed
     NotForHost
-    NotYetValid(Time)
-    Ended(Time)
+    NotYetValid(Date)
+    Ended(Date)
     Unknown
     NotAllowed
     BadSignature
@@ -266,19 +269,31 @@ pub enum CertificateError {
     OtherKey
 }
 
+impl CertificateError {
+    @internal
+    pub fn text(self) -> str {
+        match self {
+            Malformed => "the certificate cannot be read"
+            NotForHost => "the certificate was made for another name"
+            NotYetValid(_) => "the certificate is valid only from "
+            Ended(_) => "the certificate ended on "
+            Unknown => "the certificate does not lead to a root that is trusted here"
+            NotAllowed => "the certificate was not made for this use"
+            BadSignature => "the certificate was changed after it was signed"
+            NoCertificate => "there is no certificate"
+            NoKey => "there is no key of a kind that is known here"
+            OtherKey => "the key does not belong to the certificate"
+        }
+    }
+}
+
 impl Display for CertificateError {
     fn fmt(self, mut out: Fmt) {
+        out.write(self.text())
         match self {
-            Malformed => out.write("the certificate cannot be read")
-            NotForHost => out.write("the certificate was made for another name")
-            NotYetValid(time) => out.write("the certificate is valid only from {time} on")
-            Ended(time) => out.write("the certificate ended at {time}")
-            Unknown => out.write("the certificate does not lead to a root that is trusted here")
-            NotAllowed => out.write("the certificate was not made for this use")
-            BadSignature => out.write("the certificate was changed after it was signed")
-            NoCertificate => out.write("there is no certificate")
-            NoKey => out.write("there is no key of a kind that is known here")
-            OtherKey => out.write("the key does not belong to the certificate")
+            NotYetValid(date) => out.write("{date} on")
+            Ended(date) => out.write("{date}")
+            _ => {}
         }
     }
 }
@@ -310,6 +325,19 @@ pub struct Certificate {
     names: [u8]
     limits: [u8]
     has_unknown_demand: bool
+}
+
+fn has_same(list: [u8], extension: [u8], seen: usize) -> bool {
+    var der = Der { data: extension }
+    let oid = der.take(OID)
+    var before = Der { data: list }
+    for _ in 0..seen {
+        if before.take(SEQUENCE) is Some(other) {
+            var der = Der { data: other }
+            if der.take(OID) == oid { return true }
+        }
+    }
+    false
 }
 
 impl Certificate {
@@ -352,7 +380,14 @@ impl Certificate {
         body.take_if(0x82)
         if body.take_if(0xa3) is Some(more) {
             var list = Der { data: only(more, SEQUENCE)? }
-            while !list.ended() { made = made.with(list.take(SEQUENCE)?)? }
+            let whole = list.data
+            var seen = 0
+            while !list.ended() {
+                let extension = list.take(SEQUENCE)?
+                if seen == MOST_EXTENSIONS || has_same(whole, extension, seen) { return None }
+                seen += 1
+                made = made.with(extension)?
+            }
         }
         if body.ended() { Some(move made) } else { None }
     }
@@ -443,8 +478,8 @@ impl Certificate {
     }
 
     fn trouble(self, now: i64, purpose: Purpose) -> Option<CertificateError> {
-        if now < self.begins { return Some(NotYetValid(self.begins())) }
-        if now > self.ends { return Some(Ended(self.ends())) }
+        if now < self.begins { return Some(NotYetValid(self.begins().civil().date)) }
+        if now > self.ends { return Some(Ended(self.ends().civil().date)) }
         let fits = if purpose == Server { self.for_server } else { self.for_client }
         if self.has_unknown_demand || !fits { Some(NotAllowed) } else { None }
     }
@@ -984,6 +1019,15 @@ const MID: str =
 const LEAF: str =
     "\n-----BEGIN CERTIFICATE-----\nMIIBSzCB0qADAgECAhQpqXItjDv6OCfrvqxX7RiK4lcFhjAKBggqhkjOPQQDAzARMQ8wDQYDVQQDDAZtaWRkbGUwIBcNMjAwMTAxMDAwMDAwWhgPMjEyMDAxMDEwMDAwMDBaMA8xDTALBgNVBAMMBGxlYWYwKjAFBgMrZXADIQAwI35puQyTW22PTnL/Rrf+T1wv6Nkx5n81SeDNRpZ2SaM3MDUwDAYDVR0TAQH/BAIwADAlBgNVHREEHjAcggtleGFtcGxlLm9yZ4INKi5leGFtcGxlLm9yZzAKBggqhkjOPQQDAwNoADBlAjAqxWZKr0keCHkihQDtWdBTQNLCtSB+y3PCB9x7VRDka8RB4SNflvBcRUJCxevRZfUCMQCBSxXLbQeMtxnqfebu6fSeC41oKKQv099kaB8GoVW64lgTPPFF++kP8uN5ubsIBwM=\n-----END CERTIFICATE-----\n"
 
+const ODD: str =
+    "\n-----BEGIN CERTIFICATE-----\nMIIBVTCB3KADAgECAhQpqXItjDv6OCfrvqxX7RiK4lcFhjAKBggqhkjOPQQDAzARMQ8wDQYDVQQDDAZtaWRkbGUwIBcNMjAwMTAxMDAwMDAwWhgPMjEyMDAxMDEwMDAwMDBaMA8xDTALBgNVBAMMBGxlYWYwKjAFBgMrZXADIQAwI35puQyTW22PTnL/Rrf+T1wv6Nkx5n81SeDNRpZ2SaNBMD8wDAYDVR0TAQH/BAIwADAlBgNVHREEHjAcggtleGFtcGxlLm9yZ4INKi5leGFtcGxlLm9yZzAIBgIqAwQCBQAwCgYIKoZIzj0EAwMDaAAwZQIwKsVmSq9JHgh5IoUA7VnQU0DSwrUgfstzwgfce1UQ5GvEQeEjX5bwXEVCQsXr0WX1AjEAgUsVy20HjLcZ6n3m7un0nguNaCikL9PfZGgfBqFVuuJYEzzxRfvpD/Ljebm7CAcD\n-----END CERTIFICATE-----\n"
+
+const ODD_TWICE: str =
+    "\n-----BEGIN CERTIFICATE-----\nMIIBXzCB5qADAgECAhQpqXItjDv6OCfrvqxX7RiK4lcFhjAKBggqhkjOPQQDAzARMQ8wDQYDVQQDDAZtaWRkbGUwIBcNMjAwMTAxMDAwMDAwWhgPMjEyMDAxMDEwMDAwMDBaMA8xDTALBgNVBAMMBGxlYWYwKjAFBgMrZXADIQAwI35puQyTW22PTnL/Rrf+T1wv6Nkx5n81SeDNRpZ2SaNLMEkwDAYDVR0TAQH/BAIwADAlBgNVHREEHjAcggtleGFtcGxlLm9yZ4INKi5leGFtcGxlLm9yZzAIBgIqAwQCBQAwCAYCKgMEAgUAMAoGCCqGSM49BAMDA2gAMGUCMCrFZkqvSR4IeSKFAO1Z0FNA0sK1IH7Lc8IH3HtVEORrxEHhI1+W8FxFQkLF69Fl9QIxAIFLFcttB4y3Gep95u7p9J4LjWgopC/T32RoHwahVbriWBM88UX76Q/y43m5uwgHAw==\n-----END CERTIFICATE-----\n"
+
+const NAMES_TWICE: str =
+    "\n-----BEGIN CERTIFICATE-----\nMIIBcjCB+aADAgECAhQpqXItjDv6OCfrvqxX7RiK4lcFhjAKBggqhkjOPQQDAzARMQ8wDQYDVQQDDAZtaWRkbGUwIBcNMjAwMTAxMDAwMDAwWhgPMjEyMDAxMDEwMDAwMDBaMA8xDTALBgNVBAMMBGxlYWYwKjAFBgMrZXADIQAwI35puQyTW22PTnL/Rrf+T1wv6Nkx5n81SeDNRpZ2SaNeMFwwDAYDVR0TAQH/BAIwADAlBgNVHREEHjAcggtleGFtcGxlLm9yZ4INKi5leGFtcGxlLm9yZzAlBgNVHREEHjAcggtleGFtcGxlLm9yZ4INKi5leGFtcGxlLm9yZzAKBggqhkjOPQQDAwNoADBlAjAqxWZKr0keCHkihQDtWdBTQNLCtSB+y3PCB9x7VRDka8RB4SNflvBcRUJCxevRZfUCMQCBSxXLbQeMtxnqfebu6fSeC41oKKQv099kaB8GoVW64lgTPPFF++kP8uN5ubsIBwM=\n-----END CERTIFICATE-----\n"
+
 const BAD: str =
     "\n-----BEGIN CERTIFICATE-----\nMIIBQjCByKADAgECAhQGeVraK4Iog/XtCno1f3crCqjHvjAKBggqhkjOPQQDAzARMQ8wDQYDVQQDDAZtaWRkbGUwIBcNMjAwMTAxMDAwMDAwWhgPMjEyMDAxMDEwMDAwMDBaMA4xDDAKBgNVBAMMA2JhZDAqMAUGAytlcAMhADAjfmm5DJNbbY9Ocv9Gt/5PXC/o2THmfzVJ4M1GlnZJoy4wLDAMBgNVHRMBAf8EAjAAMBwGA1UdEQQVMBOCESouYmFkLmV4YW1wbGUub3JnMAoGCCqGSM49BAMDA2kAMGYCMQC51hU+Om0u0xirAsF8h8MmcQfZFPRPK785IRLlPDSAUIi4alaphOioluy8FsrG9k0CMQDes53+t68a6bxv2D7Bi5QOgpak+/ypXxR5PVv+19TqfAWWUvDJ0vwO/a4DN9udQFQ=\n-----END CERTIFICATE-----\n"
 
@@ -1037,11 +1081,10 @@ test "a chain leads to a root, for a name, a use and a time" {
     expect ask([CLIENT, MID], Server, "example.org", now) == wrong_use
     expect ask([CLIENT, MID], Client, "example.org", now) == "fine"
     expect ask([NOTCA, LEAF, MID], Server, "example.org", now) == wrong_use
-    expect ask([OLD, MID], Server, "example.org", now) ==
-        "the certificate ended at 2021-01-01T00:00:00Z"
+    expect ask([OLD, MID], Server, "example.org", now) == "the certificate ended on 2021-01-01"
     let early = Time { seconds: 1000, nanos: 0 }
     expect ask([LEAF, MID], Server, "example.org", early) ==
-        "the certificate is valid only from 2020-01-01T00:00:00Z on"
+        "the certificate is valid only from 2020-01-01 on"
     var changed = ders([LEAF, MID])
     for i in [40usize, 200, changed[0].len - 1] {
         changed[0][i] ^= 1
@@ -1058,6 +1101,15 @@ test "a chain leads to a root, for a name, a use and a time" {
     expect try Identity.from_pem(MID, KEY) is Err(OtherKey)
     expect try Identity.from_pem(KEY, KEY) is Err(NoCertificate)
     expect try Identity.from_pem(LEAF, LEAF) is Err(NoKey)
+}
+
+test "an extension stands in a certificate once" {
+    let read = |text: str| {
+        let der = ders([text])
+        Certificate.parse(der[0]) is Some(_)
+    }
+    expect read(LEAF) && read(ODD)
+    expect !read(ODD_TWICE) && !read(NAMES_TWICE)
 }
 
 test "a limit on names holds for all names a star stands for" {

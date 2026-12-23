@@ -317,6 +317,7 @@ sealed std.os.Mapped by std/os.dream
 sealed std.os.OsIn by std/os.dream
 sealed std.os.Pages by std/os.dream, tests/std/files.dream
 sealed std.os.Reader by tests/run/buffers_a_handler_may_read.dream
+sealed std.os.Reason by tests/std/tls.dream
 sealed std.os.Writer by std/os.dream
 sealed std.pattern.Cache by std/pattern.dream
 sealed std.pattern.Matcher by std/pattern.dream
