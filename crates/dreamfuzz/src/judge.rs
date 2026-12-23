@@ -3,7 +3,7 @@ use crate::behaviour::{Behaviour, End};
 use crate::isolate::{self, Ending};
 use crate::pipeline::{self, Rejected, Std, Tuning};
 use dream::cli::Engine;
-use dream_ir::Module;
+use dream_ir::{Inst, Module};
 
 const FUEL: u64 = 1 << 24;
 const FUEL_OF_DAMAGED: u64 = 1 << 21;
@@ -57,6 +57,9 @@ pub enum Depth {
     Interpreted,
     Facts,
     Optimized,
+}
+fn needs_a_bare_machine(m: &Module) -> bool {
+    m.bodies.iter().flatten().any(|f| f.insts.iter().any(|i| matches!(i.op, Inst::Privileged(..))))
 }
 fn calls_foreign_code(m: &Module) -> bool {
     m.decls.iter().zip(m.bodies.iter()).any(|(d, b)| b.is_none() && d.name.starts_with(dream_obj::EXTERN_PREFIX))
@@ -113,7 +116,7 @@ impl Trial<'_> {
         checked.check_constants()?;
         isolate::mark(isolate::PROGRAM);
         let plain = checked.lower(false, true)?;
-        if calls_foreign_code(&plain) {
+        if calls_foreign_code(&plain) || needs_a_bare_machine(&plain) {
             return Ok(Verdict::Discarded);
         }
         checked.prove(true)?;
