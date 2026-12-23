@@ -4,7 +4,9 @@ use std.intrinsics.{
 use std.machine.{beginning_of, kilobytes_after}
 use std.option.Option
 use std.os.{Env, File, Fs, IoError, OsEnv, OsFs, blame, check, on_path, retrying}
-use std.rt.{env_block, map_memory, text_of_system, unmap_memory, write_and_exit, write_pending_output}
+use std.rt.{
+    env_block, map_memory, text_of_system, unmap_memory, write_and_exit, write_pending_output
+}
 use std.room.Space
 use std.space.{LONGEST_PATH, SystemPath}
 use std.string.String
@@ -489,17 +491,20 @@ fn programs_on_windows(name: [u8], environment: Environment) -> Vec<usize>
     found
 }
 
+fn leaked(move words: Vec<usize>) -> usize { slice_ptr(words.leak()).address() }
+
 fn plan_of(command: [[u8]], folder: str, environment: Environment) -> sys.Launch
     needs Alloc
     fails IoError
 {
     if command.len == 0 { fail NotFound }
     let (programs, words) = (programs_for(command[0], environment)?, list_of(command)?)
-    let block = block_of(environment)?
+    let is_ours = environment is Same
+    let block = if is_ours { env_block().address() } else { leaked(block_of(environment)?) }
     sys.Launch {
         programs: slice_ptr(programs.leak()).address(),
         words: slice_ptr(words.leak()).address(),
-        environment: slice_ptr(block.leak()).address(),
+        environment: block,
         folder: if folder == "." || folder == "" { 0 } else { ended_by_zero(folder.bytes())? },
         streams: [0, 1, 2],
         group: sys.SAME_GROUP
