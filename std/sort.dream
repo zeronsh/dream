@@ -728,6 +728,28 @@ fn sort_piece<T, F>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, order: F)
     }
 }
 
+fn write_runs<T, F>(p: ptr<Held<T>>, n: usize, order: F)
+    requires n > 0
+    requires n <= isize.MAX as usize
+    requires lent(p, n)
+{
+    var counts = [0u32; 1024]
+    var kinds = [p.load(); 256]
+    for i in 0..n {
+        let x = p.add(i).load()
+        let d = order_number(x.it, order) as usize & 255
+        counts[(i & 3) << 8 | d] +%= 1
+        kinds[d] = x
+    }
+    var at = 0usize
+    for d in 0..256usize {
+        let many = counts[d] +% counts[256 + d] +% counts[512 + d] +% counts[768 + d]
+        let end = min(at + many as usize, n)
+        for i in at..end { p.add(i).store(kinds[d]) }
+        at = max(at, end)
+    }
+}
+
 fn sort_digits<T, F>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, order: F)
     requires n <= isize.MAX as usize
     requires lent(p, n)
@@ -750,6 +772,7 @@ fn sort_digits<T, F>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, order: F)
     }
     let width = width_of(differing_bits(p, n, order))
     if width == 0 { return }
+    if width <= 8 && orders_numbers(order) { return write_runs(p, n, order) }
     let shift = if width > 8 { width - 8 } else { 0 }
     let mask = 255u64
     let size = 256usize
@@ -1766,5 +1789,32 @@ test "every small input is sorted" {
     }
     for digits in 0..1u32 << 16 {
         if !sorts_right(8, |i| digits >> i * 2 & 3) { expect digits == 0 }
+    }
+}
+
+test "many numbers of few kinds" {
+    var x = 88172645463325252u64
+    for n in [8193usize, 30000] {
+        var bytes: Vec<i8> = []
+        var wide: Vec<u64> = []
+        var broken: Vec<f32> = []
+        for _ in 0..n {
+            x ^= x << 13
+            x ^= x >> 7
+            x ^= x << 17
+            bytes.push(x as i8)
+            wide.push(7 << 40 | x % 20)
+            broken.push([1.0, 1.0000001, 1.0000002][(x % 3) as usize])
+        }
+        var sums = (0i64, 0u64)
+        for i in 0..n { sums = (sums.0 + bytes[i] as i64, sums.1 +% wide[i] *% wide[i]) }
+        bytes.sort_by(|a, b| b.cmp(a))
+        wide.sort()
+        broken.sort_unstable_by(|a, b| b.total_cmp(a))
+        for i in 1..n {
+            expect bytes[i - 1] >= bytes[i] && wide[i - 1] <= wide[i] && broken[i - 1] >= broken[i]
+        }
+        for i in 0..n { sums = (sums.0 - bytes[i] as i64, sums.1 -% wide[i] *% wide[i]) }
+        expect sums == (0, 0)
     }
 }

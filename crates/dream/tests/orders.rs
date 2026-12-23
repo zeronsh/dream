@@ -156,8 +156,8 @@ const MISTAKES: [(&str, &str, &str, &str); 9] = [
     ),
     (
         "thread",
-        "    if atomic_load(sleeping) > 0 { futex_wake(round, MOST_WORKERS) }",
-        "    if sleeping.load() > 0 { futex_wake(round, MOST_WORKERS) }",
+        "    if atomic_load(sleeping) > 0 { futex_wake(round, WOKEN_BY_ONE) }",
+        "    if sleeping.load() > 0 { futex_wake(round, WOKEN_BY_ONE) }",
         "nothing orders the two",
     ),
     (
