@@ -489,7 +489,7 @@ impl Engine {
     fn by_cases(&mut self, o: &mut Ops, facts: &[T], limits: Limits, more: u32) -> Verdict {
         let (deeper, layered) = (limits.depth > Limits::NEAR.depth, o.layered);
         let split = facts.last().filter(|_| deeper && more > 0).and_then(|goal| undecided(&o.ar, *goal));
-        for first in [Limits::BARE, Limits::NEAR, Limits::OPEN, Limits::DEEP].into_iter().filter(|l| deeper && (layered || [Limits::NEAR, Limits::DEEP].contains(l))) {
+        for first in [Limits::BARE, Limits::LIKE, Limits::NEAR, Limits::OPEN, Limits::DEEP].into_iter().filter(|l| deeper && (layered || [Limits::LIKE, Limits::NEAR, Limits::DEEP].contains(l))) {
             if first.depth > Limits::NEAR.depth
                 && let Some(c) = split
             {
