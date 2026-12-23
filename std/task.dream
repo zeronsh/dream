@@ -823,6 +823,13 @@ fn this_task() -> usize
 }
 
 @inline
+fn loop_or_none() -> ptr<Loop>
+    ensures result.address() == 0 || lasting(result, 1)
+{
+    int_to_ptr<Loop>(thread_ptr().add(LOOP_WORD).load())
+}
+
+@inline
 fn active_loop() -> ptr<Loop>
     ensures lasting(result, 1)
 {
@@ -1006,7 +1013,7 @@ fn switch_with_scratch(me: usize, next: usize) {
 @internal
 @inline
 pub fn works_alone() -> bool {
-    let l = active_loop()
+    let l = loop_or_none()
     if l.address() == 0 || on_libc() && is_below_c() { return true }
     l.peek().is_quiet() && !is_cancelled() || is_in_loop_of_pool() || holds_lock()
 }
@@ -1017,15 +1024,15 @@ pub fn has_company() -> bool { of_loop_here(false, |l| l.others != 0) }
 
 @inline
 fn of_loop_here<R>(move without: R, look: once fn(Loop) -> R) -> R {
-    let l = active_loop()
+    let l = loop_or_none()
     if l.address() == 0 { without } else { look(l.peek()) }
 }
 
 @inline
-fn outcome_here() -> usize { fiber_at(current()).peek().outcome }
+fn outcome_here() -> usize { fiber_at(this_task()).peek().outcome }
 
 @inline
-fn scratch_here() -> [usize; 2] { fiber_at(current()).peek().scratch_start }
+fn scratch_here() -> [usize; 2] { fiber_at(this_task()).peek().scratch_start }
 
 @inline
 fn is_in_loop_of_pool() -> bool { thread_ptr().add(POOL_WORD).load() == 1 }
@@ -1041,7 +1048,7 @@ fn paused_with_lock() -> never {
 
 @internal
 pub fn is_alone_in_real_time() -> bool {
-    let l = active_loop()
+    let l = loop_or_none()
     if l.address() == 0 { return true }
     works_alone() && l.peek().is_alone_in_real_time() && !is_cancelled()
 }
@@ -1552,7 +1559,7 @@ fn epoll_is_wanted() -> bool {
 pub fn wait_ready(fd: i32, writing: bool)
     fails IoError
 {
-    let l = active_loop()
+    let l = loop_or_none()
     if l.address() == 0 {
         let watched = [fd as u32 as u64 | (if writing { 4u64 } else { 1 }) << 32]
         let at = slice_ptr(watched).address()
@@ -1585,7 +1592,7 @@ pub fn wait_ready_within(fd: i32, writing: bool, limit: u64) -> bool
         wait_ready(fd, writing)?
         return true
     }
-    let l = active_loop()
+    let l = loop_or_none()
     if l.address() == 0 {
         let watched = [fd as u32 as u64 | (if writing { 4u64 } else { 1 }) << 32]
         return wait_for_any(slice_ptr(watched).address(), 1, limit)? > 0
@@ -1670,7 +1677,7 @@ fn close_queue(queue: usize) {
 pub fn pause(wait: u64)
     fails Cancelled
 {
-    let l = active_loop()
+    let l = loop_or_none()
     if l.address() == 0 {
         let time = [wait / 1_000_000_000, wait % 1_000_000_000]
         sys.sleep(slice_ptr(time).address(), 0)
@@ -1984,7 +1991,7 @@ fn wait_for_edge(l: ptr<Loop>, fd: i32, writing: bool) -> isize {
 
 @internal
 pub fn forget_fd(fd: i32) {
-    var l = active_loop()
+    var l = loop_or_none()
     while l.address() != 0 {
         if l.peek().watches != 0 { addr_of(l.peek().watch_of(fd as usize).place().state).store(0) }
         l = int_to_ptr<Loop>(l.peek().outer)

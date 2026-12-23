@@ -1,6 +1,6 @@
 std.actor 145
-std.alloc 181
-std.appkit 225
+std.alloc 177
+std.appkit 211
 std.big 2
 std.btree 125
 std.bytes 7
@@ -29,7 +29,7 @@ std.mail 40
 std.map 36
 std.mem 3
 std.memory 1
-std.metal 40
+std.metal 39
 std.net 5
 std.objc 39
 std.orders 470
@@ -47,7 +47,7 @@ std.roster 108
 std.rt 93
 std.runloop 14
 std.sample 9
-std.screen 79
+std.screen 77
 std.seal 4
 std.shared 34
 std.sim 21
@@ -60,7 +60,7 @@ std.string 3
 std.sync 5
 std.sys 241
 std.tape 23
-std.task 197
+std.task 198
 std.thread 186
 std.tls 28
 std.users 3

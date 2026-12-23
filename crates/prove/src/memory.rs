@@ -500,6 +500,7 @@ impl<'p> Shared<'p> {
     fn mine_in(&self, b: &Body, c: ExprId) -> Option<ExprId> {
         match b.exprs[c].kind {
             ExprKind::Call { callee: Callee::Fn { def, .. }, args, .. } if self.p.states_of_memory(def) && self.p.defs[def].name.as_str() == "mine" => b.args[args].get(1).map(|a| a.value),
+            ExprKind::Logic(LogicOp::And, p, q) => self.mine_in(b, p).or_else(|| self.mine_in(b, q)),
             _ => None,
         }
     }
@@ -1121,7 +1122,7 @@ impl<'p> Ops<'p> {
             "lent" => self.lent(targs[0], a[0], one),
             "room" => self.room(targs[0], a[0], one),
             "mine" => self.mine(targs[0], a[0], one),
-            "owned" if self.memory.own_words => Arena::TRUE,
+            "owned" if self.memory.own_words && (self.memory.starts || !self.memory.assuming) => Arena::TRUE,
             "owned" => {
                 if self.memory.assuming {
                     self.own(a[0]);
