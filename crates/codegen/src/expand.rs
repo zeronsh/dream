@@ -380,10 +380,11 @@ impl<M: Machine> Expander<'_, M> {
             let c = self.b.cmp(Cc::Sgt, i, zero);
             self.b.br(c, body, &[], last, &[]);
             self.b.switch_to(body);
-            let (p, q) = (self.b.addr(s, i, 1, 0), self.b.addr(d, i, 1, 0));
-            let v = self.get(BYTES32, p);
-            self.put(v, q);
             let step = self.b.i64(32);
+            let below = self.b.bin(BinOp::Sub, i, step);
+            let below = self.b.bin(BinOp::SMax, below, zero);
+            self.copy_both(d, s, [i, below]);
+            let step = self.b.i64(64);
             let i = self.b.bin(BinOp::Sub, i, step);
             self.b.jump(top, &[i]);
             self.b.switch_to(last);
@@ -393,25 +394,34 @@ impl<M: Machine> Expander<'_, M> {
             self.b.jump(forward, &[]);
         }
         self.b.switch_to(forward);
-        self.loop32(limit, &mut |e, i| {
-            let (p, q) = (e.b.addr(s, i, 1, 0), e.b.addr(d, i, 1, 0));
-            let v = e.get(BYTES32, p);
-            e.put(v, q);
-        });
+        self.in_pairs(limit, &mut |e, at| e.copy_both(d, s, at));
         self.put(tail, dt);
         self.b.jump(done, &[]);
         self.b.switch_to(done);
         Inst::Nop
     }
-    fn loop32(&mut self, limit: Value, f: &mut dyn FnMut(&mut Self, Value)) {
+    fn copy_both(&mut self, d: Value, s: Value, at: [Value; 2]) {
+        let read = at.map(|i| {
+            let p = self.b.addr(s, i, 1, 0);
+            self.get(BYTES32, p)
+        });
+        for (v, i) in read.into_iter().zip(at) {
+            let q = self.b.addr(d, i, 1, 0);
+            self.put(v, q);
+        }
+    }
+    fn in_pairs(&mut self, limit: Value, f: &mut dyn FnMut(&mut Self, [Value; 2])) {
         let (body, out) = (self.b.block(), self.b.block());
         let zero = self.b.i64(0);
         let c = self.b.cmp(Cc::Ne, limit, zero);
         self.b.br(c, body, &[zero], out, &[]);
         self.b.switch_to(body);
         let i = self.b.f.add_param(body, Type::I64);
-        f(self, i);
-        let step = self.b.i64(32);
+        let half = self.b.i64(32);
+        let above = self.b.bin(BinOp::Add, i, half);
+        let above = self.b.bin(BinOp::UMin, above, limit);
+        f(self, [i, above]);
+        let step = self.b.i64(64);
         let next = self.b.bin(BinOp::Add, i, step);
         let c = self.b.cmp(Cc::Ult, next, limit);
         self.b.br(c, body, &[next], out, &[]);
@@ -455,9 +465,11 @@ impl<M: Machine> Expander<'_, M> {
         let dt = self.at(d, n, 32);
         let back = self.b.i64(32);
         let limit = self.b.bin(BinOp::Sub, n, back);
-        self.loop32(limit, &mut |e, i| {
-            let q = e.b.addr(d, i, 1, 0);
-            e.put(v, q);
+        self.in_pairs(limit, &mut |e, at| {
+            for i in at {
+                let q = e.b.addr(d, i, 1, 0);
+                e.put(v, q);
+            }
         });
         self.put(v, dt);
         self.b.jump(done, &[]);
