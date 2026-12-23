@@ -241,8 +241,7 @@ b2:
 fn what_is_prepared_for_this_machine_is_sound() {
     let mut changed = 0;
     for seed in 0..3000 {
-        let campaign = if seed % 3 == 0 { Campaign::native(seed, 1) } else { Campaign::kernels(seed, 1) };
-        let mut m = campaign.case(seed).module;
+        let mut m = if seed % 3 == 0 { generate(seed, &Config { digests: false, ..Config::native(seed) }) } else { Campaign::kernels(seed, 1).case(seed) }.module;
         let in_halves = |t: &dream_ir::Type| t.bytes() > 16;
         if m.decls.iter().any(|d| d.sig.rets.iter().chain(d.sig.errs.iter().flatten()).any(in_halves) || d.sig.params.iter().any(|p| in_halves(&p.ty))) {
             continue;
