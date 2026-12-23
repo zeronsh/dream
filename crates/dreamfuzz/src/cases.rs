@@ -73,6 +73,9 @@ impl Bench {
         if text.len() < LARGEST_FORMATTED && let Ok(once) = pipeline::formatted(text) {
             assert!(pipeline::formatted(&once).is_ok(), "the formatter breaks a program");
         }
+        let other = without_a_line(text, seed);
+        dream::outline::is_found(text, &other);
+        dream::outline::is_found(&other, text);
         self.trial(None, seed, wanted).judge(text)
     }
 
@@ -88,6 +91,11 @@ impl Bench {
         }
         Trial { std: &self.std, processors, depth: wanted.map_or_else(|| std::env::var("DREAMFUZZ_UP_TO").map_or(Depth::Optimized, |stage| Depth::showing(&stage)), Depth::showing), expected, validate: cfg!(target_arch = "x86_64") && seed % VALIDATED == 0 }
     }
+}
+
+fn without_a_line(text: &str, seed: u64) -> String {
+    let gone = seed as usize % text.split_inclusive('\n').count().max(1);
+    text.split_inclusive('\n').enumerate().filter(|(i, _)| *i != gone).map(|(_, line)| line).collect()
 }
 
 fn tidy(text: &str) -> String {

@@ -214,6 +214,15 @@ pub struct Edited<'a> {
     pub new_base: u32,
 }
 
+pub fn is_found(old: &str, new: &str) -> bool {
+    let mut sources = SourceMap::default();
+    let id = sources.add("a.dream", "a", old);
+    let (ast, diags) = dream_parse::parse_file(id, sources.file(id));
+    let outline = Outline::new(&ast, &sources, &Default::default(), |i| Some(DefId(i.0)));
+    let e = Edited { id, outline: &outline, old: sources.file(id), old_ast: &ast, old_index: 0, new_index: 1, diags: &diags, new: new.into(), new_base: 1 };
+    e.change(1 << 30, &mut vec![], false).is_some()
+}
+
 fn common_prefix(a: &[u8], b: &[u8]) -> usize {
     const BLOCK: usize = 256;
     let blocks = a.chunks_exact(BLOCK).zip(b.chunks_exact(BLOCK)).take_while(|(x, y)| x == y).count() * BLOCK;
@@ -828,6 +837,16 @@ mod tests {
         assert_eq!(seen.broken, 1);
         assert!(seen.read < BEFORE.len() / 2, "{} of {}", seen.read, BEFORE.len());
         assert!(!seen.units.unwrap().iter().any(|u| u.contains("fn two")));
+    }
+
+    #[test]
+    fn a_macro_whose_brace_is_never_closed_covers_the_rest_of_the_file() {
+        for (from, to) in [("fn one()", "m!{ fn one()"), ("{ 1 }", "{ \"{a!({}\" }"), ("struct S", "m!(\nstruct S"), ("test \"a\"", "m!{ [")] {
+            let broken = BEFORE.replace(from, to);
+            assert!(broken != BEFORE);
+            assert!(edited(&broken, BEFORE, false).is_none_or(|e| e.broken == 0));
+            assert!(edited(BEFORE, &broken, false).is_none_or(|e| e.broken > 0));
+        }
     }
 
     #[test]

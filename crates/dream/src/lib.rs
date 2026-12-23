@@ -27,7 +27,7 @@ pub mod library;
 mod live;
 pub mod lsp;
 pub mod modules;
-mod outline;
+pub mod outline;
 pub mod process;
 mod query;
 mod rebuild;
