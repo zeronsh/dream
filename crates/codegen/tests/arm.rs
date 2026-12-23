@@ -3,7 +3,7 @@ use dream_codegen::{Ctx, compile};
 use dream_cpu::{Cpu, Feature};
 use dream_interp::fuzz::{Config, generate};
 use dream_ir::parse::parse_module;
-use dream_ir::{Inst, Sym, verify};
+use dream_ir::{Sym, verify};
 use dream_obj::{Code, RelocKind, RelocTarget, Target};
 
 const SIZES: [(&str, &str); 4] = [("i8", "b"), ("i16", "h"), ("i32", ""), ("i64", "")];

@@ -1,0 +1,31 @@
+@noinline
+fn sums(a: [i32], mut b: [i32])
+    requires a.len == b.len
+{
+    var s = 0i32
+    for i in 0..a.len {
+        s = s +% a[i]
+        b[i] = s
+    }
+}
+
+@noinline
+fn highest(a: [i32], mut b: [i32])
+    requires a.len == b.len
+{
+    var m = 0i32
+    for i in 0..a.len {
+        m = max(m, a[i])
+        b[i] = m
+    }
+}
+
+fn main(args: [str])
+    needs Out
+{
+    var (a, b) = ([1i32; 100], [0i32; 100])
+    a[args.len] = 5
+    sums(a, mut b)
+    highest(b, mut a)
+    Out.println("{a[99]} {b[99]}")
+}

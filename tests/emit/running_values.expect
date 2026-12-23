@@ -1,0 +1,7 @@
+== release asm running_values.sums
+has vpsllq
+has vpshufb
+has vpaddd ymm
+== release asm running_values.highest
+has vpmaxsd ymm
+has vpshufd ymm

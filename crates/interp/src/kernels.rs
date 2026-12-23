@@ -901,6 +901,18 @@ impl Kernel<'_> {
             }
         }
     }
+    fn carry(&mut self, acc: Value) -> Value {
+        let ty = self.b.f.ty(acc);
+        let next = self.reduce(acc);
+        let same: Vec<usize> = (0..REGIONS).filter(|k| self.writes[*k] && self.tys[*k] == ty).collect();
+        if !same.is_empty() && self.r.chance(30) {
+            let k = self.r.pick(&same);
+            let (p, off) = self.place(k);
+            let v = if self.r.chance(70) { next } else { acc };
+            self.b.store(v, p, off);
+        }
+        next
+    }
     fn reduce(&mut self, acc: Value) -> Value {
         let ty = self.b.f.ty(acc);
         if self.gathers && ty.is_int() && ty != Type::B1 && self.r.chance(70) {
@@ -1046,7 +1058,7 @@ impl Kernel<'_> {
             let v = match ps.get(k + 2) {
                 Some(q) if turned && self.r.chance(80) => *q,
                 None if turned && self.r.chance(20) => ps[1],
-                _ => self.reduce(*p),
+                _ => self.carry(*p),
             };
             next.push(v);
         }

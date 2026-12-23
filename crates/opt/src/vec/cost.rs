@@ -375,7 +375,7 @@ pub fn choose(pl: &mut Planner, p: &Plan, max_vf: u32) -> Option<(f64, u32, u32)
             }
         }
     }
-    let chain = p.reds.iter().map(|r| r.terms.len()).max().unwrap_or(0) as f64;
+    let chain = p.reds.iter().map(|r| r.terms.len()).chain(p.scans.values().map(|s| s.terms.len())).max().unwrap_or(0) as f64;
     let scalar_cycles = scalar.cycles().max(chain * cpu.latency(Kind::Alu, Width::B16) as f64).max(1.0) + branches;
     let (small, big) = widths(f, p);
     let most = pl.most_turns(&p.trip);
@@ -550,8 +550,17 @@ fn vector_cost<'a>(cpu: &'a Cpu, f: &Function, p: &Plan, vf: u32, bytes: u32) ->
     for c in p.cuts.values() {
         r.alu(c.operations() * r.split(vf, 1));
     }
-    for h in &p.headers {
-        if let Header::Rec(v) = h {
+    for (v, s) in &p.scans {
+        let bytes = f.ty(*v).scalar_bytes();
+        let n = r.split(vf, bytes);
+        let steps = (vf.min(r.width.bytes() / bytes)).ilog2() as f64;
+        r.shuffle((steps + 1.0 + (r.width == Width::B32) as u32 as f64) * n);
+        r.alu((steps + 1.0 + s.terms.len() as f64) * n);
+    }
+    for (h, param) in p.headers.iter().zip(&f.blocks[p.shape.header].params) {
+        if let Header::Rec(v) = h
+            && (p.scans.get(v).is_none_or(|s| s.param != *param) || p.need.contains(param))
+        {
             r.shuffle(2.0 * r.split(vf, f.ty(*v).scalar_bytes()));
         }
     }

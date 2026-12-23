@@ -386,6 +386,11 @@ impl Isel<'_, X64> {
             }
         }
     }
+    pub fn v3_where(&mut self, op: Vop, w: u8, d: VReg, a: VReg, b: VReg, kept: u64, lanes: u32) {
+        let k = self.mask_const(kept, lanes);
+        self.v3(op, w, d, a, b);
+        self.mask_last(k, None);
+    }
     pub fn blend_const(&mut self, sb: u32, w: u8, d: VReg, a: VReg, b: VReg, bits: u64) {
         let k = self.mask_const(bits, w as u32 / sb);
         self.blend_by(sb, w, d, k, Some(a), Src::R(b));

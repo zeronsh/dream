@@ -6,6 +6,7 @@ use dream_fast::jit::Edge;
 use dream_codegen::{Ctx, estimate_loops};
 use dream_cpu::{Arch, Cpu, Feature, Kind, Width};
 use dream_interp::fuzz::{Config, generate};
+use dream_interp::rng::Rng;
 use dream_ir::parse::parse_module;
 use dream_ir::{BinOp, FuncId, Module};
 use dream_opt::{Opts, optimize};
@@ -157,6 +158,49 @@ fn agree_on_every_cpu(m: &Module) {
 fn every_cpu_computes_the_same() {
     agree_on_every_cpu(&wide_operations());
     agree_on_every_cpu(&masked_operations());
+}
+
+#[test]
+fn shuffles_beside_zeros() {
+    let mut r = Rng::new(5);
+    let input: Vec<u8> = (0..160u32).map(|i| (i.wrapping_mul(0x9e37_79b1) >> 13) as u8 | 1).collect();
+    let (mut text, mut expected) = (String::new(), vec![]);
+    for (size, width) in [1usize, 2, 4, 8].into_iter().flat_map(|s| [16usize, 32, 64].map(|w| (s, w))) {
+        let n = width / size;
+        for round in 0..90 {
+            let group = 1 << r.below(n.ilog2() as usize);
+            let (groups, by) = (n / group, r.below(n / group));
+            let picks: Vec<Option<usize>> = (0..groups)
+                .map(|k| match round % 5 {
+                    0 => k.checked_sub(by),
+                    1 => Some(k + by).filter(|k| *k < groups),
+                    _ if r.chance(40) => None,
+                    2 => Some(k ^ by),
+                    3 => Some(k ^ by & 1),
+                    _ => Some(r.below(groups)),
+                })
+                .collect();
+            let first = r.chance(50);
+            let lane = |k: usize| picks[k / group].map(|p| p * group + k % group);
+            let mask: String = (0..n).map(|k| format!("{:02x}", lane(k).map_or(k + if first { 0 } else { n }, |l| l + if first { n } else { 0 }))).collect();
+            let ty = format!("i{}x{n}", 8 * size);
+            let sources = if first { "v2, v1" } else { "v1, v2" };
+            let zeros = "00".repeat(width);
+            text += &format!("func @f{}(v0: ptr) -> i64 export {{\nb0:\n  v1 = load.{ty} v0 + 0 align 8\n  v2 = vconst.{ty} x{zeros}\n  v3 = shuffle {sources}, x{mask}\n  store v3, v0 + 64 align 8\n  v4 = iconst.i64 0\n  ret v4\n}}\n", expected.len());
+            let mut mem = input.clone();
+            (0..width).for_each(|b| mem[64 + b] = lane(b / size).map_or(0, |l| input[l * size + b % size]));
+            expected.push((mask, ty, mem));
+        }
+    }
+    let m = parse_module(&text).unwrap();
+    for cpu in runnable() {
+        let code = compile_all(&m, cpu, 0);
+        for (i, (mask, ty, after)) in expected.iter().enumerate() {
+            let mut mem = input.clone();
+            run_code(&m, &code, FuncId(i as u32), &mut mem, Edge::Start);
+            assert!(mem == *after, "{} {ty} {mask}", cpu.name);
+        }
+    }
 }
 
 #[test]

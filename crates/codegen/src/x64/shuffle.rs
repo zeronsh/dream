@@ -2,7 +2,7 @@ use crate::isel::*;
 use crate::mir::*;
 use super::{MInst, Op, X64};
 use dream_ir::*;
-use dream_x64::asm::{Vop, vop};
+use dream_x64::asm::{VShift, Vop, vop};
 
 type Pick = Option<(usize, u8)>;
 
@@ -37,6 +37,9 @@ impl Isel<'_, X64> {
         if self.narrow_both(r, a, b, m) {
             return;
         }
+        if self.beside_zeros(r, a, b, m) {
+            return;
+        }
         let sb = ty.scalar_bytes();
         let lanes = ty.lanes();
         let mask = &self.f.consts[m];
@@ -55,6 +58,64 @@ impl Isel<'_, X64> {
             }
             self.shuffle_part(d, &bytes);
         }
+    }
+
+    fn beside_zeros(&mut self, r: Value, a: Value, b: Value, m: ConstId) -> bool {
+        let ty = self.ty(a);
+        let (x, first) = match (self.is_zero(a), self.is_zero(b)) {
+            (false, true) => (a, 0),
+            (true, false) => (b, ty.lanes()),
+            _ => return false,
+        };
+        let w = ty.bytes() as usize;
+        if self.ty(r) != ty || w < 16 || w > 32 && !self.wide {
+            return false;
+        }
+        let sb = ty.scalar_bytes();
+        let own = first..first + ty.lanes();
+        let picks: Vec<Pick> = self.f.consts[m].iter().flat_map(|&l| (0..sb).map(move |j| (l as u32, j))).map(|(l, j)| own.contains(&l).then(|| (0, ((l - first) * sb + j) as u8))).collect();
+        if picks.iter().enumerate().all(|(i, p)| p.is_none_or(|p| p.1 as usize == i)) {
+            return false;
+        }
+        let (d, x) = (self.part(r, 0), self.part(x, 0));
+        for (e, n) in [2usize, 4, 8].into_iter().flat_map(|e| (1..e).map(move |n| (e, n))) {
+            let moved = |up: bool| {
+                picks.iter().enumerate().all(|(i, p)| {
+                    let from = if up { (i % e).checked_sub(n) } else { Some(i % e + n).filter(|k| *k < e) };
+                    p.map(|p| p.1 as usize) == from.map(|k| i / e * e + k)
+                })
+            };
+            for (up, by) in [(true, [VShift::Wll, VShift::Dll, VShift::Qll]), (false, [VShift::Wrl, VShift::Drl, VShift::Qrl])] {
+                if moved(up) {
+                    self.vshift(by[e.ilog2() as usize - 1], w as u8, d, x, 8 * n as u8);
+                    return true;
+                }
+            }
+        }
+        if picks.iter().enumerate().all(|(i, p)| p.is_none_or(|p| p.1 as usize / 16 == i / 16)) {
+            let c = self.byte_mask(&picks, |p| p.1 & 15);
+            self.v3(vop::VPSHUFB, w as u8, d, x, c);
+            return true;
+        }
+        if self.wide {
+            for (e, op) in [(8, vop::VPERMQV), (4, vop::VPERMD), (2, vop::VPERMW), (1, vop::VPERMB)] {
+                if (e > 1 || self.has(op))
+                    && picks.chunks(e).all(|c| c.iter().all(|p| p.is_some() == c[0].is_some()))
+                    && let Some(el) = elements(&picks, e)
+                {
+                    let i = self.indices(&el, w);
+                    let kept = el.iter().enumerate().fold(0u64, |x, (k, p)| x | (p.is_some() as u64) << k);
+                    self.v3_where(op, w as u8, d, i, x, kept, el.len() as u32);
+                    return true;
+                }
+            }
+        }
+        let t = self.vec(w as u8);
+        self.permute(t, x, &picks);
+        let z = self.constant(Remat::Zero, w as u8);
+        let merged: Vec<Pick> = picks.iter().enumerate().map(|(i, p)| Some((p.is_none() as usize, i as u8))).collect();
+        assert!(self.blend(d, t, z, &merged));
+        true
     }
 
     pub fn shuffle_part(&mut self, d: VReg, m: &[Option<(VReg, u8)>]) {
@@ -130,6 +191,9 @@ impl Isel<'_, X64> {
             let from = self.memory_behind(a);
             let am = self.amode(p, off).within(from);
             return self.load_am(r, self.ty(r), am, MInst::READS);
+        }
+        if self.beside_zeros(r, a, b, m) {
+            return;
         }
         let (sb, lanes) = (ty.scalar_bytes(), ty.lanes());
         let d = self.reg(r);

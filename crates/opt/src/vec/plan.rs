@@ -52,6 +52,13 @@ pub struct Red {
     pub late: bool,
 }
 
+#[derive(Clone, Debug)]
+pub struct Scan {
+    pub param: Value,
+    pub op: RedOp,
+    pub terms: Vec<(Value, bool)>,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum Header {
     Iv(Poly),
@@ -120,6 +127,7 @@ pub struct Plan {
     pub in_steps: bool,
     pub headers: Vec<Header>,
     pub reds: Vec<Red>,
+    pub scans: FxHashMap<Value, Scan>,
     pub mem: FxHashMap<InstId, MemOp>,
     pub stores: Vec<InstId>,
     pub limits: Vec<Trip>,
@@ -306,6 +314,7 @@ impl<'a> Planner<'a, '_> {
             in_steps: self.cpu.arch == dream_cpu::Arch::A64,
             headers: vec![],
             reds: vec![],
+            scans: FxHashMap::default(),
             mem: FxHashMap::default(),
             stores: vec![],
             limits: vec![],
@@ -545,6 +554,9 @@ impl<'a> Planner<'a, '_> {
             if !self.inside(next) || next == v {
                 no!("header parameter {v}");
             }
+            if let Some(s) = self.scan(p, v, next) {
+                p.scans.insert(next, s);
+            }
             p.headers.push(Header::Rec(next));
         }
         for k in 0..p.reds.len() {
@@ -553,6 +565,45 @@ impl<'a> Planner<'a, '_> {
             }
         }
         Some(())
+    }
+
+    fn scan(&self, p: &Plan, v: Value, next: Value) -> Option<Scan> {
+        let f = self.f();
+        if !f.ty(v).is_int() {
+            return None;
+        }
+        let mut links: FxHashMap<Value, (Value, RedOp, Value, bool)> = FxHashMap::default();
+        for &b in p.blocks.iter().filter(|b| self.unconditional(p, **b)) {
+            let params = if b == p.shape.header { &[][..] } else { &f.blocks[b].params[..] };
+            for x in params.iter().copied().chain(f.blocks[b].insts.iter().map(|i| f.insts[*i].first)).filter(|x| x.is_some()) {
+                let (o, a, t) = match (p.minmax.get(&x), f.def_inst(x)) {
+                    (Some(m), _) => *m,
+                    (None, Some(Inst::Bin(o, a, t))) => (o, a, t),
+                    (None, Some(Inst::Ck(o, a, t))) => (o.wrapping(), a, t),
+                    _ => continue,
+                };
+                let follows = |x: Value| x == v || links.contains_key(&x);
+                let (o, neg) = if o == BinOp::Sub { (BinOp::Add, true) } else { (o, false) };
+                let link = match (follows(a), follows(t), red_of(o)) {
+                    (true, false, Some(o)) => (a, o, t, neg),
+                    (false, true, Some(o)) if !neg => (t, o, a, false),
+                    _ => continue,
+                };
+                links.insert(x, link);
+            }
+        }
+        let (_, op, ..) = *links.get(&next)?;
+        let mut terms = vec![];
+        let mut at = next;
+        while at != v {
+            let &(before, o, term, neg) = links.get(&at)?;
+            if o != op {
+                return None;
+            }
+            terms.push((term, neg));
+            at = before;
+        }
+        Some(Scan { param: v, op, terms })
     }
 
     fn reduction(&mut self, p: &mut Plan, v: Value, next: Value, start: Value, index: usize) -> Option<Red> {
@@ -1113,6 +1164,14 @@ impl<'a> Planner<'a, '_> {
             if !self.inside(v) || !p.need.insert(v) {
                 continue;
             }
+            if let Some(s) = p.scans.get(&v) {
+                work.extend(s.terms.iter().map(|t| t.0));
+                let checked = |i: &InstId| f.insts[*i].first == v;
+                if let Some(Inst::Ck(_, a, _)) = f.def_inst(v).filter(|_| p.flagged.iter().any(checked)) {
+                    work.push(a);
+                }
+                continue;
+            }
             let ty = f.ty(v);
             if ty.is_vector() {
                 no!("already a vector: {v}");
@@ -1248,6 +1307,10 @@ impl<'a> Planner<'a, '_> {
                     no!("recurrence through {v}");
                 }
                 if !self.inside(x) || !seen.insert(x) {
+                    continue;
+                }
+                if let Some(s) = p.scans.get(&x) {
+                    work.extend(s.terms.iter().map(|t| t.0));
                     continue;
                 }
                 match f.values[x].def {

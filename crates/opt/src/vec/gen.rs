@@ -230,6 +230,8 @@ impl Gen<'_> {
                 _ => self.splat(v, lanes),
             };
             vec![s; count as usize]
+        } else if self.p.scans.contains_key(&v) {
+            self.scanned(v)
         } else if let Some(&(op, x, y)) = self.p.minmax.get(&v) {
             self.lanewise(&[x, y], |g, a| g.ins(Inst::Bin(op, a[0], a[1])))
         } else if self.p.polys.contains_key(&v) {
@@ -265,6 +267,47 @@ impl Gen<'_> {
             }
             Header::Iv(_) => unreachable!("induction variable {v} without a constant step"),
         }
+    }
+    fn scanned(&mut self, next: Value) -> Parts {
+        let Scan { param, op, terms } = self.p.scans[&next].clone();
+        let ty = self.f.ty(next);
+        let (count, lanes) = self.split(ty.scalar_bytes());
+        let idempotent = !matches!(op, RedOp::Add | RedOp::Mul | RedOp::Xor);
+        let none = (!idempotent).then(|| self.splat_const(ty, lanes, identity(op, ty)));
+        let mut sums: Option<Parts> = None;
+        for (t, neg) in terms {
+            let mut x = self.vec(t);
+            if neg {
+                x = x.into_iter().map(|x| self.ins(Inst::Un(UnOp::Neg, x))).collect();
+            }
+            sums = Some(match sums {
+                None => x,
+                Some(s) => s.into_iter().zip(x).map(|(a, b)| self.ins(Inst::Bin(bin_of(op), a, b))).collect(),
+            });
+        }
+        let mut before = self.rec_phi[&param];
+        let mut out = vec![];
+        for mut x in sums.unwrap() {
+            let mut half = 1;
+            while half < lanes {
+                let below = |t: u32| if t & half != 0 { (t & !(half - 1)) - 1 } else if idempotent { t } else { lanes };
+                let lower = self.emit(|e| e.shuffle(x, none.unwrap_or(x), (0..lanes).map(|t| below(t) as u8).collect()));
+                x = self.ins(Inst::Bin(bin_of(op), x, lower));
+                half *= 2;
+            }
+            let all = self.emit(|e| e.shuffle(x, x, vec![lanes as u8 - 1; lanes as usize]));
+            out.push(self.ins(Inst::Bin(bin_of(op), before, x)));
+            before = self.ins(Inst::Bin(bin_of(op), before, all));
+        }
+        debug_assert_eq!(out.len(), count as usize);
+        self.set_next(self.rec_phi[&param], before);
+        self.parts.insert(next, out.clone());
+        if let Def::Inst(i, _) = self.f.values[next].def
+            && self.p.flagged.contains(&i)
+        {
+            self.inst_vec(i);
+        }
+        out
     }
     fn lanewise(&mut self, xs: &[Value], mut g: impl FnMut(&mut Self, &[Value]) -> Value) -> Parts {
         let ps: Vec<Parts> = xs.iter().map(|x| self.vec(*x)).collect();
@@ -1505,6 +1548,9 @@ pub fn build(f: &mut Function, n: &Nest, p: &Plan, follows: Option<Block>) -> Do
         if let Header::Rec(next) = hd {
             let v = g.f.blocks[h].params[k];
             let last = *g.vec(*next).last().unwrap();
+            if p.scans.get(next).is_some_and(|s| s.param == v) {
+                continue;
+            }
             let phi = g.rec_phi[&v];
             g.set_next(phi, last);
         }

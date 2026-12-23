@@ -1,0 +1,130 @@
+@noinline
+fn sums(a: [i32], mut b: [i32])
+    requires a.len <= b.len
+{
+    var s = 7i32
+    for i in 0..a.len {
+        s = s +% a[i]
+        b[i] = s
+    }
+}
+
+@noinline
+fn starts(a: [u32], mut b: [u64]) -> u64
+    requires a.len <= b.len
+{
+    var s = 0u64
+    for i in 0..a.len {
+        b[i] = s
+        s += a[i] as u64
+    }
+    s
+}
+
+@noinline
+fn highest(a: [i32], mut b: [i32]) -> i32
+    requires a.len <= b.len
+{
+    var m = -100i32
+    for i in 0..a.len {
+        m = max(m, a[i])
+        b[i] = m
+    }
+    m
+}
+
+@noinline
+fn lowest(a: [u8], mut b: [u8])
+    requires a.len <= b.len
+{
+    var m = 255u8
+    for i in 0..a.len {
+        b[i] = m
+        m = min(m, a[i])
+    }
+}
+
+@noinline
+fn checked(a: [i32], mut b: [i32]) -> i32
+    requires a.len <= b.len
+{
+    var s = 0i32
+    for i in 0..a.len {
+        s += a[i]
+        b[i] = s
+    }
+    s
+}
+
+@noinline
+fn left(a: [u16], b: [u16], mut c: [u16])
+    requires a.len <= b.len && a.len <= c.len
+{
+    var s = 9u16
+    for i in 0..a.len {
+        s = s -% a[i]
+        s = s +% b[i]
+        c[i] = s ^ a[i]
+    }
+}
+
+@noinline
+fn undo_xor(mut a: [u8]) {
+    var x = 0u8
+    for i in 0..a.len {
+        x = x ^ a[i]
+        a[i] = x
+    }
+}
+
+@noinline
+fn both(a: [i64], mut b: [i64], mut c: [i64])
+    requires a.len <= b.len && a.len <= c.len
+{
+    var (s, m) = (0i64, 1i64)
+    for i in 0..a.len {
+        s = s +% a[i]
+        m = max(m, s)
+        b[i] = s
+        c[i] = m - s
+    }
+}
+
+fn main(args: [str])
+    needs Out
+{
+    for n in [0usize, 1, 7, 16, 31, 64, 65, 200, 513] {
+        let n = n + args.len / 9
+        var (a, u, y, w, v) = ([0i32; 520], [0u32; 520], [0u8; 520], [0u16; 520], [0i64; 520])
+        var x = 12345u32
+        for i in 0..n {
+            x = x *% 1103515245 +% 12345
+            a[i] = (x >> 12) as i32 - 500000
+            u[i] = x
+            y[i] = (x >> 9) as u8 | 1
+            w[i] = (x >> 7) as u16
+            v[i] = (x >> 3) as i64 - 268435456
+        }
+        var (p, q, r, t, z) = ([0i32; 520], [0u64; 520], [0u8; 520], [0u16; 520], [0i64; 520])
+        var f = [0i64; 520]
+        var h = 0u64
+        sums(a[..n], mut p)
+        for k in p { h = h *% 31 +% k as i64 as u64 }
+        h = h *% 31 +% starts(u[..n], mut q)
+        for k in q { h = h *% 31 +% k }
+        h = h *% 31 +% highest(a[..n], mut p) as i64 as u64
+        for k in p { h = h *% 31 +% k as i64 as u64 }
+        lowest(y[..n], mut r)
+        for k in r { h = h *% 31 +% k as u64 }
+        h = h *% 31 +% checked(a[..n], mut p) as i64 as u64
+        for k in p { h = h *% 31 +% k as i64 as u64 }
+        left(w[..n], w[3..n + 3], mut t)
+        for k in t { h = h *% 31 +% k as u64 }
+        undo_xor(mut y[..n])
+        for k in y { h = h *% 31 +% k as u64 }
+        both(v[..n], mut z, mut f)
+        for k in z { h = h *% 31 +% k as u64 }
+        for k in f { h = h *% 31 +% k as u64 }
+        Out.println("{n} {h:x}")
+    }
+}

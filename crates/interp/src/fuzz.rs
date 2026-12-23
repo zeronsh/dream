@@ -670,6 +670,28 @@ impl Gen<'_> {
                 let v = self.val(s);
                 self.ins(Inst::Insert(a, v, l));
             }
+            3 if self.r.chance(30) => {
+                let n = ty.lanes() as usize;
+                let zeros = self.f.consts.push(vec![0; ty.bytes() as usize].into());
+                let zeros = self.raw(Inst::Vconst(ty, zeros));
+                let first = self.r.chance(50);
+                let group = 1 << self.r.below(n.ilog2() as usize);
+                let (kind, by) = (self.r.below(3), self.r.below(n / group));
+                let mut idx = vec![0; n];
+                for (k, lanes) in idx.chunks_mut(group).enumerate() {
+                    let from = match kind {
+                        0 => k + by,
+                        1 => k ^ by,
+                        _ => self.r.below(n / group),
+                    };
+                    let zero = from >= n / group || self.r.chance(25);
+                    let start = from % (n / group) * group + if zero == first { 0 } else { n };
+                    lanes.iter_mut().enumerate().for_each(|(j, l)| *l = (start + j) as u8);
+                }
+                let c = self.f.consts.push(idx.into());
+                let (x, y) = if first { (zeros, a) } else { (a, zeros) };
+                self.ins(Inst::Shuffle(x, y, c));
+            }
             3 | 4 => {
                 let b = self.val(ty);
                 let n = ty.lanes() as usize;
