@@ -17,11 +17,12 @@ use std.windows
 
 const STACK_BYTES: usize = 8388608
 const SIGNAL_BYTES: usize = 65536
-const SCRATCH_BYTES: usize = 17179869184
+const SCRATCH_BYTES: usize = usize.MAX / 1073741824 + 1
 const HELPER_STACK_BYTES: usize = 262144
 const HELPER_SCRATCH_BYTES: usize = 1048576
 const SCRATCH_START_WORD: usize = 11
 const MIDDLE_WORD: usize = 12
+const INDEX_SHIFT: u32 = usize.BITS - 16
 const POOL_WORD: usize = 14
 const CPU_FEATURES_WORD: usize = 16
 const ASK_CPU_WORD: usize = 218
@@ -468,7 +469,7 @@ fn new_pool() -> usize {
     let wanted = min(min(cpu_count(), MOST_WORKERS), 1 + room / 8 / max(stack_for(room), 1))
     p.store(Pool { workers: 1, round: 0, sleeping: 0, left: 0, code: 0, job: 0, busy: 0 })
     for i in 1..wanted {
-        if !start_thread(fn_addr(work), p.address() | i << 48) { break }
+        if !start_thread(fn_addr(work), p.address() | i << INDEX_SHIFT) { break }
         addr_of(p.place().workers).store(i + 1)
     }
     p.address()
@@ -481,8 +482,8 @@ fn is_free(p: ptr<Pool>) -> bool {
 }
 
 fn work(arg: usize) -> usize {
-    let index = arg >> 48
-    let p = int_to_ptr<Pool>(arg & 0xffff_ffff_ffff)
+    let index = arg >> INDEX_SHIFT
+    let p = int_to_ptr<Pool>(arg & usize.MAX >> 16)
     thread_ptr().add(POOL_WORD).store(1)
     let (round, sleeping, left) = (
         addr_of(p.place().round),
@@ -792,11 +793,11 @@ fn wait_a_while(turns: usize) {
 }
 
 fn exercise_pool(rounds: usize, seed: usize) {
-    var state = seed
+    var state = seed as u64
     for round in 0..rounds {
         provide Alloc = SharedArena.new()
         state = state *% 0x5851_f42d_4c95_7f2d +% 0x1405_7b7e_f767_814f
-        let count = (state >> 40) % 300 + 1
+        let count = ((state >> 40) % 300) as usize + 1
         let numbers = (0..count).map(|i| i +% round).collect()
         let doubled = numbers.par_map(|x| {
             let text = "{x}"
@@ -806,7 +807,7 @@ fn exercise_pool(rounds: usize, seed: usize) {
             let x = i + round
             expect doubled[i].0 == x * 2 && doubled[i].1 == "{x}".len
         }
-        wait_a_while((state >> 50) % 9000)
+        wait_a_while(((state >> 50) % 9000) as usize)
     }
 }
 

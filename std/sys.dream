@@ -15,10 +15,10 @@ pub const FINISHED: u32 = 8
 pub const EVENTS_BYTES: usize = 3072
 pub const FOREVER: u64 = 0xffff_ffff_ffff_ffff
 
-pub const HERE: usize = 0xffff_ffff_ffff_ff9c
-const HERE_ON_MACOS: usize = 0xffff_ffff_ffff_fffe
-pub const UNLIMITED: usize = 1 << 62
-const NO_FILE: usize = 0xffff_ffff_ffff_ffff
+pub const HERE: usize = -100 as usize
+const HERE_ON_MACOS: usize = -2 as usize
+pub const UNLIMITED: usize = 1 << usize.BITS - 2
+const NO_FILE: usize = usize.MAX
 const READ_WRITE: usize = 3
 const NOT_PERMITTED: isize = -1
 const SET_FLAGS: usize = 4
@@ -988,7 +988,7 @@ pub fn watch_signals(signals: u64) -> isize {
         return queue
     }
     let given = [signals]
-    let fd = linux(289, 0xffff_ffff_ffff_ffff, slice_ptr(given).address(), 8, 0o2004000, 0, 0)
+    let fd = linux(289, usize.MAX, slice_ptr(given).address(), 8, 0o2004000, 0, 0)
     if fd < 0 { return fd }
     change_blocked(ADDED, signals)
     thread_ptr().add(WATCHED_SIGNALS_WORD).store((watched_signals() | signals) as usize)
@@ -2333,7 +2333,7 @@ fn set_up_streams(streams: [usize; 3]) -> isize {
     0
 }
 
-const RAISED: usize = 1 << 32
+const RAISED: usize = 1 << usize.BITS / 2
 
 fn raise_files(files: ptr<usize>, count: usize) -> isize {
     for i in 0..count {

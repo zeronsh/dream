@@ -413,7 +413,7 @@ pub fn clause(ar: &mut Arena, r: Rule) -> Vec<T> {
         Rule::LenRep(n) => {
             let u = b.ar.arg(n, 0);
             let m = b.ar.arg(u, 1);
-            let top = b.k(i64::MAX as i128);
+            let top = b.k(dream_base::word::longest());
             b.when_nonneg(m).when_le(m, top).eq(n, m);
         }
         Rule::SelStoreSame(o) => {
@@ -454,7 +454,7 @@ pub fn clause(ar: &mut Arena, r: Rule) -> Vec<T> {
         Rule::SelRep(o) => {
             let (u, j) = (b.ar.arg(o, 0), b.ar.arg(o, 1));
             let (v, n) = (b.ar.arg(u, 0), b.ar.arg(u, 1));
-            let top = b.k(i64::MAX as i128);
+            let top = b.k(dream_base::word::longest());
             b.when_nonneg(j).when_lt(j, n).when_le(n, top).eq(o, v);
         }
         Rule::SelLit(o, k) => {

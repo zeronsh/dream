@@ -39,6 +39,7 @@ pub service Alloc {
 
 const CHUNK_HEADER: usize = 64
 const FIRST_CHUNK: usize = 65536
+const LARGEST: usize = if usize.BITS == 64 { 1 << 46 } else { 1 << 30 }
 const LARGEST_STEP: usize = 67108864
 const DEDICATED: usize = 1048576
 const LARGEST_KEPT: usize = 4194304
@@ -266,7 +267,7 @@ impl Arena {
     fn refill(mut self, size: usize, align: usize) -> ptr<u8>
         ensures mine(result, room_for(size)) && result.address() % 8 == 0
     {
-        if size > 1 << 46 || align > 4096 { out_of_memory(size) }
+        if size > LARGEST || align > 4096 { out_of_memory(size) }
         let taken = room_for(size)
         let edge = if size >= LONG { LINE } else { max(align, 16) }
         var line = (self.pos +% (edge - 1)) & ~(edge - 1)
@@ -826,7 +827,7 @@ impl SharedArena {
         ensures lasting(result, 1)
     {
         let me = thread_ptr().address()
-        var i = ((me >> 12) *% 0x9e37_79b9_7f4a_7c15) >> 55
+        var i = (((me >> 12) as u64 *% 0x9e37_79b9_7f4a_7c15) >> 55) as usize
         for _ in 0..SHARED_SLOTS {
             if i >= SHARED_SLOTS { i = 0 }
             let slot = int_to_ptr<Slot>(addr_of(self.table.place().slots[i]).address())
@@ -842,7 +843,7 @@ impl SharedArena {
     fn refill(self, slot: ptr<Slot>, size: usize, align: usize) -> ptr<u8>
         requires lasting(slot, 1)
     {
-        if size > 1 << 46 || align > 4096 { out_of_memory(size) }
+        if size > LARGEST || align > 4096 { out_of_memory(size) }
         let needed = size + align + CHUNK_HEADER
         if size >= DEDICATED {
             atomic_store(addr_of(self.table.place().has_dedicated), 1)
@@ -1033,7 +1034,7 @@ impl Heap {
     }
     @noinline
     fn take_large(mut self, size: usize, align: usize) -> ptr<u8> {
-        if size > 1 << 46 || align > 4096 { out_of_memory(size) }
+        if size > LARGEST || align > 4096 { out_of_memory(size) }
         let needed = size + max(align, CHUNK_HEADER)
         let bytes = chunk_size_for(needed)
         let (chunk, _) = take_chunk(bytes, needed, false)
@@ -1077,7 +1078,7 @@ impl Heap {
         let chunk = large_at(p.address() - offset)
         let bytes = chunk.bytes()
         if new <= bytes - offset { return p }
-        if new > 1 << 46 { out_of_memory(new) }
+        if new > LARGEST { out_of_memory(new) }
         let wanted = chunk_size_for(new + offset)
         self.unlink(chunk)
         if has_chunk(wanted) {

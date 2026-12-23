@@ -57,7 +57,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let (slot, off, through) = match place {
             Place::Mem(Addr { base: Base::Slot(s), off, .. }) => (s, off, None),
             Place::Mem(Addr { base: Base::Ptr(p), off, .. }) => {
-                let slot = self.home_slot(l, 8, 8);
+                let slot = self.home_slot(l, self.cx.word() as u64, self.cx.word() as u32);
                 self.store(Addr::slot(slot), p);
                 (slot, 0, Some(off))
             }

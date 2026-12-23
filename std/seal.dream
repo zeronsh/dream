@@ -13,7 +13,7 @@ type Words = Simd<u32, 8>
 
 const BLOCK: usize = 16
 const BATCH: usize = 8
-const LONGEST: usize = 0xf_ffff_ffe0
+const LONGEST: u64 = 0xf_ffff_ffe0
 
 const BYTES_REVERSED: [u8; 16] = [15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0]
 const HALVES_SWAPPED: [u8; 16] = [8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7]
@@ -470,11 +470,11 @@ impl SealKey {
         }
     }
     pub fn seal(self, nonce: [u8; 12], extra: [u8], mut data: [u8]) -> [u8; 16] {
-        assert data.len <= LONGEST
+        assert data.len as u64 <= LONGEST
         self.run(nonce, extra, mut data, true)
     }
     pub fn open(self, nonce: [u8; 12], extra: [u8], mut data: [u8], tag: [u8]) -> bool {
-        if data.len > LONGEST { return false }
+        if data.len as u64 > LONGEST { return false }
         let real = self.run(nonce, extra, mut data, false)
         if is_equal_in_constant_time(real, tag) { return true }
         data.fill(0)

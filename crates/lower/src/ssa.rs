@@ -136,6 +136,7 @@ pub struct BaseMark {
 
 impl Ssa {
     pub fn new(sig: Sig, attrs: FuncAttrs) -> Ssa {
+        let attrs = FuncAttrs { narrow: dream_base::word::bits() == 32, ..attrs };
         let mut f = Function { sig, attrs, ..Function::default() };
         let entry = f.add_block();
         for i in 0..f.sig.params.len() {
@@ -166,6 +167,9 @@ impl Ssa {
             spare: vec![],
             spare_edges: vec![],
         }
+    }
+    pub fn word_at(&self, n: i32) -> i32 {
+        n * self.word().bytes() as i32
     }
     pub fn dead(&self) -> bool {
         self.cur.is_none()
@@ -402,7 +406,7 @@ impl Ssa {
             let c = self.cmp(Cc::Eq, val, k);
             return self.branch(c, j, default, Hint::None);
         }
-        let val = if self.f.ty(val) == Type::PTR { self.cast(CastOp::PtrToInt, Type::I64, val) } else { val };
+        let val = if self.f.ty(val).is_ptr() { self.number_of(val) } else { val };
         let b = self.cur;
         let none = Target { block: Block::NONE, args: List::EMPTY };
         for (i, (_, j)) in cases.iter().enumerate() {
@@ -812,6 +816,30 @@ impl Ssa {
     pub fn i64(&mut self, v: i64) -> Value {
         self.iconst(Type::I64, v)
     }
+    pub fn pointer(&self) -> Type {
+        self.f.pointer()
+    }
+    pub fn word(&self) -> Type {
+        if self.f.attrs.narrow { Type::I32 } else { Type::I64 }
+    }
+    pub fn size(&mut self, v: i64) -> Value {
+        self.iconst(self.word(), v)
+    }
+    pub fn wide(&mut self, v: Value) -> Value {
+        self.resize(v, Type::I64, false)
+    }
+    pub fn times(&mut self, n: Value, size: u64) -> Value {
+        let (n, size) = (self.wide(n), self.i64(size as i64));
+        self.bin(BinOp::Mul, n, size)
+    }
+    pub fn number_of(&mut self, p: Value) -> Value {
+        let n = self.cast(CastOp::PtrToInt, Type::I64, p);
+        self.resize(n, self.word(), false)
+    }
+    pub fn pointer_at(&mut self, n: Value) -> Value {
+        let n = self.wide(n);
+        self.cast(CastOp::IntToPtr, self.pointer(), n)
+    }
     pub fn fconst(&mut self, ty: Type, bits: u64) -> Value {
         self.ins(Inst::Fconst(ty, bits))
     }
@@ -1044,6 +1072,7 @@ impl Ssa {
         if self.dead() {
             return Value::NONE;
         }
+        let index = if index.is_some() { self.wide(index) } else { index };
         if index.is_some()
             && let Some(i) = self.as_const(index)
             && let Ok(d) = i32::try_from(i as i128 * scale as i128 + disp as i128)

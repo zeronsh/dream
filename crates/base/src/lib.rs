@@ -21,6 +21,7 @@ pub mod symbol;
 pub mod system;
 pub mod token;
 pub mod wide;
+pub mod word;
 pub mod written;
 
 pub use diag::{Diag, Severity};

@@ -142,7 +142,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             TyKind::Array(x, n) => {
                 let slice = self.lay(Ty::slice(x));
                 let Place::Mem(at) = self.settle(place, lay) else { return };
-                let (at, n) = (self.pointer(at), self.b.i64(n.as_const().unwrap_or(0) as i64));
+                let (at, n) = (self.pointer(at), self.b.size(n.as_const().unwrap_or(0) as i64));
                 self.hand_to(lang.slice_dispose, intern_tys(&[x]), Place::Val(Vals::of(&[at, n])), slice);
             }
             TyKind::Adt(d, args) => {

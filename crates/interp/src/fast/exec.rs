@@ -1,6 +1,5 @@
 use super::decode::{Code, GenericOp, Opc};
 use super::*;
-use crate::memory::HostMem;
 use crate::pure::{active_lanes, eval};
 use crate::sem::{self, r32, r64};
 use super::vector::{self, V};
@@ -39,7 +38,7 @@ impl Vm<'_> {
             let mut r = self.stacks[0].regs.start().cast::<u64>();
             let mut limit = r.add(reg_words);
             let mut sp = self.stacks[0].region;
-            if r.wrapping_add((*code).regs as usize) > limit || sp as u32 as u64 + (*code).frame > stack_bytes {
+            if r.wrapping_add((*code).regs as usize) > limit || (*code).frame > stack_bytes {
                 return Err(Stop::Trap(TrapCode::StackOverflow));
             }
             let depth = self.limits.depth as usize;
@@ -481,7 +480,8 @@ impl Vm<'_> {
                         let c = &*callee;
                         let top = (top + c.frame_align - 1) & !(c.frame_align - 1);
                         let stack = self.stacks.as_mut_ptr().add(self.stack);
-                        if base.wrapping_add(c.regs as usize) > limit || (top & 0xffff_ffff) + c.frame > stack_bytes || (*stack).frames.len() + 1 >= depth {
+                        let used = top - (*stack).region;
+                        if base.wrapping_add(c.regs as usize) > limit || used + c.frame > stack_bytes || (*stack).frames.len() + 1 >= depth {
                             stop!(Stop::Trap(TrapCode::StackOverflow));
                         }
                         if !tail {
@@ -529,7 +529,7 @@ impl Vm<'_> {
                         let to = reg!(i.c);
                         let save = reg!(i.b);
                         let token = self.park(Parked { pc: pc.add(2), r, sp, code, dst: i.a });
-                        tri!(HostMem::write(&mut self.mem, save, &token.to_le_bytes()));
+                        tri!(self.mem.write_word(save, token));
                         match tri!(self.find_stack(to)) {
                             Ok(k) => {
                                 let p = self.stacks[k].parked.take().unwrap();
@@ -596,7 +596,7 @@ impl Vm<'_> {
         Ok(if failed { Err(v) } else { Ok(v) })
     }
     fn indirect(&self, p: u64, s: SigId) -> Res<FuncId> {
-        let Some(f) = addr_func(p).filter(|f| (f.0 as usize) < self.m.decls.len()) else { return ub("call through a pointer that is not a function") };
+        let Some(f) = addr_func(self.m.narrow, p).filter(|f| (f.0 as usize) < self.m.decls.len()) else { return ub("call through a pointer that is not a function") };
         let (d, s) = (&self.m.decls[f].sig, &self.m.sigs[s]);
         if !std::ptr::eq(d, s) && !can_be_called_as(d, s) {
             return ub("indirect call with a signature that differs from the callee's");

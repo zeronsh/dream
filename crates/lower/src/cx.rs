@@ -247,10 +247,11 @@ impl<'a> Cx<'a> {
         Cx::with(p, bodies, sources, opts, LangIds::load(p), Arc::new(shared), Tables::default())
     }
     pub fn child(cx: &Cx<'a>, only_names: bool) -> Cx<'a> {
-        let opts = Opts { target: Opts::default().target, returning: Returning::Never, ..cx.opts };
+        let opts = Opts { target: Target::for_comptime(cx.opts.target.is_narrow()), returning: Returning::Never, ..cx.opts };
         Cx { only_names, ..Cx::with(cx.p, cx.bodies, cx.sources, opts, cx.lang, cx.shared.clone(), Tables::default()) }
     }
     pub(crate) fn with(p: &'a Program, bodies: &'a dyn Bodies, sources: &'a SourceMap, opts: Opts, lang: LangIds, shared: Arc<Shared>, t: Tables) -> Cx<'a> {
+        assert_eq!(opts.target.is_narrow(), dream_base::word::bits() == 32, "the types of this process have words of another size than {}", opts.target);
         let freeing = p.lang.items.iter().filter_map(|(name, d)| Some((p.lang.get(name.as_str().strip_suffix("_freeing")?)?, *d))).collect();
         Cx {
             p,
@@ -267,6 +268,12 @@ impl<'a> Cx<'a> {
             turns: crate::turns::Turns::new(p, bodies),
             only_names: false,
         }
+    }
+    pub fn pointer(&self) -> Type {
+        dream_ir::pointer(self.opts.target.is_narrow())
+    }
+    pub fn word(&self) -> i64 {
+        self.pointer().bytes() as i64
     }
     pub fn warn(&self, d: Diag) {
         self.diags.lock().unwrap().push(d);
@@ -293,11 +300,11 @@ impl<'a> Cx<'a> {
         if g.writable {
             return None;
         }
-        let k = g.relocs.partition_point(|r| (r.0 as usize) + 8 <= off);
+        let k = g.relocs.partition_point(|r| (r.0 as usize) + self.word() as usize <= off);
         if let Some(r) = g.relocs.get(k)
             && (r.0 as usize) < off + len
         {
-            return (r.0 as usize == off && len == 8).then_some(Word::Symbol(r.1, r.2));
+            return (r.0 as usize == off && len == self.word() as usize).then_some(Word::Symbol(r.1, r.2));
         }
         let mut w = [0; 8];
         w[..len].copy_from_slice(g.data.get(off..off + len)?);
@@ -318,7 +325,7 @@ impl<'a> Cx<'a> {
             return g;
         }
         let g = self.reserve_global();
-        self.fill_global(g, Global { data: vec![0; 8], align_log2: 3, writable: true, ..Global::default() });
+        self.fill_global(g, Global { data: vec![0; self.word() as usize], align_log2: self.word().trailing_zeros() as u8, writable: true, ..Global::default() });
         needs.add(f, g);
         g
     }
@@ -467,15 +474,15 @@ impl<'a> Cx<'a> {
         matches!(t.kind(), TyKind::Opaque(d, args) if self.lacks_handlers(d, args))
     }
     fn compute_layout(&self, ty: Ty) -> Layout {
-        let pointer = |niche| scalar(ty, Type::PTR, niche);
+        let pointer = |niche| scalar(ty, self.pointer(), niche);
         match ty.kind() {
             TyKind::Bool => plain(ty, Type::B1, Some((2, 1, 254))),
             TyKind::Char => plain(ty, Type::I32, Some((0x11_0000, 1, 1 << 20))),
             TyKind::Int(i) => plain(ty, Type::int_of_bytes(i.bits() / 8), None),
             TyKind::Float(FloatTy::F32) => plain(ty, Type::F32, None),
             TyKind::Float(FloatTy::F64) => plain(ty, Type::F64, None),
-            TyKind::Str | TyKind::Slice(_) => fat(ty),
-            TyKind::MutRef(t) if matches!(t.kind(), TyKind::Slice(_)) => fat(ty),
+            TyKind::Str | TyKind::Slice(_) => fat(ty, self.pointer()),
+            TyKind::MutRef(t) if matches!(t.kind(), TyKind::Slice(_)) => fat(ty, self.pointer()),
             TyKind::MutRef(_) => pointer(NONNULL),
             TyKind::Ptr(_) => pointer(if self.opts.target.has_libc() { NONNULL } else { RAW }),
             TyKind::View(t) => {
@@ -487,7 +494,9 @@ impl<'a> Cx<'a> {
             }
             TyKind::Never => empty(ty, true),
             TyKind::Array(t, n) => {
-                array(ty, self.layout(t), n.as_const().unwrap_or(0) as u64)
+                let count = n.as_const().unwrap_or(0) as u64;
+                let most = if self.word() == 4 { i32::MAX as u64 } else { MOST_ELEMENTS };
+                array(ty, self.layout(t), if count > most { u64::MAX } else { count })
             }
             TyKind::Simd(t, n) => {
                 let lanes = n.as_const().unwrap_or(1);
@@ -514,7 +523,7 @@ impl<'a> Cx<'a> {
                 let vs: Vec<Vec<Lay>> = a.variants.iter().map(|v| v.fields.iter().map(|f| self.layout(self.mono(f.ty, args))).collect()).collect();
                 let is_address = [sym::CSTR, sym::C_FUNCTION].iter().any(|s| self.p.lang.items.get(s) == Some(&d));
                 match a.is_enum {
-                    false if is_address => Layout { niche: NONNULL.map(|(first, step, count)| Niche { ty: Type::I64, off: 0, first, step, count }), ..structure(ty, &vs[0]) },
+                    false if is_address => Layout { niche: NONNULL.map(|(first, step, count)| Niche { ty: Type::int_of_bytes(self.word() as u32), off: 0, first, step, count }), ..structure(ty, &vs[0]) },
                     true => enumeration(ty, &vs, Tagging::Any),
                     false if d == self.lang.vec => holding(Holds::Header, structure(ty, &vs[0])),
                     false if let Some(kind) = a.c => as_in_c(ty, &vs[0], kind, a.align),
@@ -529,7 +538,7 @@ impl<'a> Cx<'a> {
                 }
             }
             TyKind::Fn(f) if f.kind == FnKind::Address => pointer(NONNULL),
-            TyKind::Fn(_) => code_and_env(ty),
+            TyKind::Fn(_) => code_and_env(ty, self.pointer()),
             TyKind::ErrorSet(ts) => {
                 let vs: Vec<Vec<Lay>> = ts.iter().map(|t| vec![self.layout(*t)]).collect();
                 match ts.len() {

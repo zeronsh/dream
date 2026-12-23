@@ -493,7 +493,7 @@ impl<'p> Ops<'p> {
             self.fact(counted);
             clones
         };
-        let top = self.ar.int(i64::MAX as i128);
+        let top = self.ar.int(dream_base::word::longest());
         let f = self.ar.le(n, top);
         self.fact(f);
         self.vec_from(s, ty)

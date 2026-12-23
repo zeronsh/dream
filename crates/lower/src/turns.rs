@@ -591,7 +591,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let own = self.temp(lay).kept();
         let used = self.b.join(1);
         let (marked, apart) = (self.b.join(0), self.b.join(0));
-        let nothing = self.b.i64(0);
+        let nothing = self.b.size(0);
         let is_apart = self.b.cmp(Cc::Eq, at, nothing);
         self.b.branch(is_apart, apart, marked, Hint::Unlikely);
         self.b.seal(marked);
@@ -611,7 +611,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     pub fn end_turn(&mut self, at: Value, own: Addr, record: Ty) {
         let (after, apart) = (self.b.join(0), self.b.join(0));
-        let nothing = self.b.i64(0);
+        let nothing = self.b.size(0);
         let is_apart = self.b.cmp(Cc::Eq, at, nothing);
         self.b.branch(is_apart, apart, after, Hint::Unlikely);
         self.b.seal(apart);

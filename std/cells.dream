@@ -10,7 +10,7 @@ use std.thread.threads
 
 const BLOCK_BYTES: usize = 4096
 const CELL_BYTES: usize = 64
-const ALIVE: isize = 0x4000_0000_0000_0000
+const ALIVE: isize = isize.MAX / 2 + 1
 
 @sealed
 pub struct Block {

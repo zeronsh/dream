@@ -153,9 +153,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let (ptr, n, el) = self.elements(p, l);
         self.assume_mapped(ptr, n, el);
-        let zero = self.b.i64(0);
+        let zero = self.b.size(0);
         let brk = self.b.join(0);
-        let iv = self.b.new_var(dream_ir::Type::I64, zero);
+        let iv = self.b.new_var(self.b.word(), zero);
         self.b.loop_begin();
         let cont = self.b.join(0);
         let i = self.b.get(iv);
@@ -170,7 +170,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.consume(c, Place::Mem(a), el, moved, Some(brk), cont);
         }
         if !self.b.dead() {
-            let one = self.b.i64(1);
+            let one = self.b.size(1);
             let next = self.b.bin(B::Add, i, one);
             self.b.set(iv, next);
         }
@@ -270,12 +270,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     return;
                 }
                 let n = self.b.get(count);
-                let limit = self.b.i64(want as i64);
+                let limit = self.b.size(want as i64);
                 let (room, full) = (self.b.join(0), self.b.join(0));
                 let c = self.b.cmp(Cc::Ult, n, limit);
                 self.b.branch(c, room, full, Hint::None);
                 self.b.seal(full);
-                let more = self.b.i64(want as i64 + 1);
+                let more = self.b.size(want as i64 + 1);
                 self.b.set(count, more);
                 self.exit(Exit::Break(scope), &[]);
                 self.b.seal(room);
@@ -285,7 +285,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let base = self.pointer(items);
                 let at = self.b.addr(base, n, stride, 0);
                 self.put(Addr::ptr(at), p, l);
-                let one = self.b.i64(1);
+                let one = self.b.size(1);
                 let next = self.b.bin(B::Add, n, one);
                 self.b.set(count, next);
             }
@@ -362,8 +362,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let el = self.solid(el);
         let stride = el.stride();
         let items = Addr::slot(self.b.slot(stride as u64 * n.max(1) as u64, el.align)).kept();
-        let zero = self.b.i64(0);
-        let count = self.b.new_var(dream_ir::Type::I64, zero);
+        let zero = self.b.size(0);
+        let count = self.b.new_var(self.b.word(), zero);
         let unit = self.lay(Ty::UNIT);
         let over = self.b.join(0);
         let mut closed = None;
@@ -395,7 +395,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     let (q, ql) = self.variant_field(r, ol, 1, 0);
                     self.put(items.add(i * stride), q, ql);
                 }
-                let have = self.b.i64(i as i64 + 1);
+                let have = self.b.size(i as i64 + 1);
                 self.b.set(count, have);
             }
         }

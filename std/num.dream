@@ -484,22 +484,24 @@ impl Int for i64 {
     fn is_negative(self) -> bool { self < 0 }
 }
 
+const WORD_BYTES: usize = 4 + 4 * (usize.MAX / u32.MAX as usize / u32.MAX as usize)
+
 impl isize {
-    pub const MIN: isize = -0x7fffffffffffffff - 1
-    pub const MAX: isize = 0x7fffffffffffffff
-    pub const BITS: u32 = 64
+    pub const MIN: isize = -isize.MAX - 1
+    pub const MAX: isize = (usize.MAX >> 1) as isize
+    pub const BITS: u32 = usize.BITS
     @inline
-    pub fn to_be_bytes(self) -> [u8; 8] { self.swap_bytes().to_le_bytes() }
+    pub fn to_be_bytes(self) -> [u8; WORD_BYTES] { self.swap_bytes().to_le_bytes() }
     @inline
-    pub fn to_le_bytes(self) -> [u8; 8] {
-        var bytes = [0u8; 8]
+    pub fn to_le_bytes(self) -> [u8; WORD_BYTES] {
+        var bytes = [0u8; WORD_BYTES]
         bytes.write(0, self)
         bytes
     }
     @inline
-    pub fn from_be_bytes(bytes: [u8; 8]) -> isize { bytes.read_be<isize>(0) }
+    pub fn from_be_bytes(bytes: [u8; WORD_BYTES]) -> isize { bytes.read_be<isize>(0) }
     @inline
-    pub fn from_le_bytes(bytes: [u8; 8]) -> isize { bytes.read<isize>(0) }
+    pub fn from_le_bytes(bytes: [u8; WORD_BYTES]) -> isize { bytes.read<isize>(0) }
     @inline
     pub fn abs(self) -> isize { if self < 0 { -self } else { self } }
     @inline
@@ -707,20 +709,20 @@ impl Int for u64 {
 
 impl usize {
     pub const MIN: usize = 0
-    pub const MAX: usize = 0xffffffffffffffff
-    pub const BITS: u32 = 64
+    pub const MAX: usize = u64.MAX as usize
+    pub const BITS: u32 = 8 * WORD_BYTES as u32
     @inline
-    pub fn to_be_bytes(self) -> [u8; 8] { self.swap_bytes().to_le_bytes() }
+    pub fn to_be_bytes(self) -> [u8; WORD_BYTES] { self.swap_bytes().to_le_bytes() }
     @inline
-    pub fn to_le_bytes(self) -> [u8; 8] {
-        var bytes = [0u8; 8]
+    pub fn to_le_bytes(self) -> [u8; WORD_BYTES] {
+        var bytes = [0u8; WORD_BYTES]
         bytes.write(0, self)
         bytes
     }
     @inline
-    pub fn from_be_bytes(bytes: [u8; 8]) -> usize { bytes.read_be<usize>(0) }
+    pub fn from_be_bytes(bytes: [u8; WORD_BYTES]) -> usize { bytes.read_be<usize>(0) }
     @inline
-    pub fn from_le_bytes(bytes: [u8; 8]) -> usize { bytes.read<usize>(0) }
+    pub fn from_le_bytes(bytes: [u8; WORD_BYTES]) -> usize { bytes.read<usize>(0) }
     @inline
     pub fn div_ceil(self, by: usize) -> usize { self / by + (self % by != 0) as usize }
     @inline
@@ -730,7 +732,7 @@ impl usize {
     }
     @inline
     pub fn next_power_of_two(self) -> usize {
-        if self <= 1 { 1 } else { 1 << (64 - (self - 1).leading_zeros()) }
+        if self <= 1 { 1 } else { 1 << (usize.BITS - (self - 1).leading_zeros()) }
     }
 }
 
@@ -920,7 +922,7 @@ test "numbers as bytes" {
         (-2i32).to_be_bytes() == [0xff, 0xff, 0xff, 0xfe] &&
         i32.from_be_bytes([0xff, 0xff, 0xff, 0xfe]) == -2 &&
         i64.from_le_bytes(i64.MIN.to_le_bytes()) == i64.MIN &&
-        usize.from_be_bytes([0, 0, 0, 0, 0, 0, 1, 0]) == 256
+        u64.from_be_bytes([0, 0, 0, 0, 0, 0, 1, 0]) == 256 && usize.from_be_bytes(256usize.to_be_bytes()) == 256
 }
 
 test "every float has its place" {

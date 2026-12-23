@@ -63,6 +63,9 @@ impl Target {
             form: Form::Static,
         }
     }
+    pub const fn for_comptime(narrow: bool) -> Target {
+        if narrow { Target::WASM32_WEB } else { Target::X64_LINUX }
+    }
     pub const fn with(self, form: Form) -> Target {
         Target { form, ..self }
     }

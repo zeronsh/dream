@@ -155,14 +155,15 @@ fn round_up(v: u64, a: u32) -> u64 {
     v.div_ceil(a as u64) * a as u64
 }
 
-pub fn fat(ty: Ty) -> Layout {
-    let n = NONNULL.map(|(first, step, count)| Niche { ty: Type::PTR, off: 0, first, step, count });
-    Layout { ty, size: 16, align: 8, ssa: true, dead: false, comps: Box::new([Comp { ty: Type::PTR, off: 0, holds: Holds::Header }, Comp { ty: Type::I64, off: 8, holds: Holds::Header }]), niche: n, kind: Kind::Scalar, reads: Reads::default(), endless: false }
+pub fn fat(ty: Ty, pointer: Type) -> Layout {
+    let n = NONNULL.map(|(first, step, count)| Niche { ty: pointer, off: 0, first, step, count });
+    let word = pointer.bytes();
+    Layout { ty, size: 2 * word as u64, align: word, ssa: true, dead: false, comps: Box::new([Comp { ty: pointer, off: 0, holds: Holds::Header }, Comp { ty: Type::int_of_bytes(word), off: word, holds: Holds::Header }]), niche: n, kind: Kind::Scalar, reads: Reads::default(), endless: false }
 }
 
-pub fn code_and_env(ty: Ty) -> Layout {
-    let mut l = fat(ty);
-    l.comps[1].ty = Type::PTR;
+pub fn code_and_env(ty: Ty, pointer: Type) -> Layout {
+    let mut l = fat(ty, pointer);
+    l.comps[1].ty = pointer;
     l
 }
 
@@ -554,8 +555,8 @@ fn merge(variants: &[Vec<Lay>], placed: &[Placed], absent: &[bool], fixed: Vec<C
                 if last.ty.is_vector() || ty.is_vector() {
                     return None;
                 }
-                let pointer = last.off == off && (last.ty == Type::PTR || ty == Type::PTR);
-                last.ty = if pointer { Type::PTR } else { Type::int_of_bytes(last.ty.bytes()) };
+                let pointer = [last.ty, ty].into_iter().find(|t| t.is_ptr()).filter(|t| last.off == off && t.bytes() == last.ty.bytes());
+                last.ty = if let Some(pointer) = pointer { pointer } else { Type::int_of_bytes(last.ty.bytes()) };
             }
             continue;
         }

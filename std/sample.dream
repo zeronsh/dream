@@ -31,13 +31,13 @@ const MOST_CASES: usize = 20000
 const MOST_LEFT_OUT: usize = 4000
 const MOST_ATTEMPTS: usize = 4000
 
-const RUNNING: usize = 0x5341_4d50_4c45_0001
-const SAYS_NOTHING: usize = 0x5341_4d50_4c45_0002
-const LEFT_OUT: usize = 0x5341_4d50_4c45_0003
-const REFUTED: usize = 0x5341_4d50_4c45_0004
-const DONE: usize = 0x5341_4d50_4c45_0005
-const SHOWING: usize = 0x5341_4d50_4c45_0006
-const CRASHED: usize = 0x5341_4d50_4c45_0007
+const RUNNING: usize = 0x5341_4d50_4c45_0001 as usize
+const SAYS_NOTHING: usize = 0x5341_4d50_4c45_0002 as usize
+const LEFT_OUT: usize = 0x5341_4d50_4c45_0003 as usize
+const REFUTED: usize = 0x5341_4d50_4c45_0004 as usize
+const DONE: usize = 0x5341_4d50_4c45_0005 as usize
+const SHOWING: usize = 0x5341_4d50_4c45_0006 as usize
+const CRASHED: usize = 0x5341_4d50_4c45_0007 as usize
 
 pub trait Sample {
     fn sample(size: usize) -> Self

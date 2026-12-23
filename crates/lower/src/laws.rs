@@ -2,7 +2,7 @@ use crate::consts;
 use crate::cx::*;
 use crate::layout::*;
 use dream_base::{FxHashMap, SourceMap};
-use dream_ir::{Laws, Type};
+use dream_ir::Laws;
 use dream_sema::resolve;
 use dream_thir::*;
 
@@ -46,7 +46,7 @@ pub fn of(cx: &Cx, key: InstKey) -> Laws {
     let sig = cx.p.sig(key.def);
     let ret = cx.layout(sig.ret);
     let given: Vec<Lay> = sig.params.iter().map(|p| cx.layout(p.ty)).collect();
-    let plain = |l: &Lay| l.ssa && l.n() > 0 && l.comps.iter().all(|c| c.ty != Type::PTR) && (!cx.opts.check_facts || exact(l));
+    let plain = |l: &Lay| l.ssa && l.n() > 0 && l.comps.iter().all(|c| !c.ty.is_ptr()) && (!cx.opts.check_facts || exact(l));
     let values = given.iter().all(plain) && plain(&ret) && sig.params.iter().all(|p| p.mode != Mode::Mut);
     if !values {
         return Laws::NONE;

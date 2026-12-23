@@ -564,7 +564,7 @@ pub fn run_tests(names: [str], run: fn(usize)) -> never {
         let child = if on_windows() {
             windows.wait_for_worker(children[..], place_of_code)
         } else {
-            sys.wait_for_child(0xffff_ffff_ffff_ffff, place_of_code)
+            sys.wait_for_child(usize.MAX, place_of_code)
         }
         if child == -4 { continue }
         if child < 0 { break }

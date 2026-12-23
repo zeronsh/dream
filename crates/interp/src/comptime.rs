@@ -72,7 +72,7 @@ impl std::fmt::Display for Error {
 pub fn evaluate(vm: &mut Vm, f: FuncId, returns: Returns, shapes: &[Shape], root: usize) -> Result<Image, Error> {
     let size = shapes[root].size;
     let out = vm.mem.allocate(Kind::Host, size, true).map_err(stopped)?;
-    let args = if matches!(returns, Returns::Pointer) { vec![Val::ptr(out)] } else { vec![] };
+    let args = if matches!(returns, Returns::Pointer) { vec![Val::pointer(vm.mem.narrow, out)] } else { vec![] };
     let vals = match vm.call(f, &args) {
         Outcome::Returned(v) => v,
         Outcome::Failed(v) => return Err(Error::Failed(v)),
@@ -109,14 +109,15 @@ struct Range {
 
 pub fn extract(vm: &Vm, root: u64, shapes: &[Shape], shape: usize) -> Result<Image, Error> {
     let bad = |s: &str| Err(Error::DanglingResult(s.into()));
-    let word = |at: u64| -> Result<u64, Error> { Ok(u64::from_le_bytes(vm.mem.slice(at, 8).map_err(stopped)?.try_into().unwrap())) };
+    let word = |at: u64| -> Result<u64, Error> { vm.mem.read_word(at).map_err(stopped) };
+    let word_size = vm.mem.word() as usize;
     let mut ranges: FxHashMap<u32, Vec<Range>> = FxHashMap::default();
     let mut order: Vec<u32> = vec![];
     let mut seen: FxHashSet<(u64, usize)> = FxHashSet::default();
     let mut links: Vec<(u64, Target)> = vec![];
     let mut empty: Vec<(u64, u8)> = vec![];
     let mut note = |addr: u64, len: u64, align_log2: u8| {
-        let (region, start) = ((addr >> 32) as u32, addr & 0xffff_ffff);
+        let (region, start) = vm.mem.split(addr);
         if !ranges.contains_key(&region) {
             order.push(region);
         }
@@ -200,7 +201,7 @@ pub fn extract(vm: &Vm, root: u64, shapes: &[Shape], shape: usize) -> Result<Ima
         }
         for r in merged {
             let base = r.start >> r.align_log2 << r.align_log2;
-            let data = vm.mem.slice((region as u64) << 32 | base, r.end - base).map_err(stopped)?.to_vec();
+            let data = vm.mem.slice(vm.mem.join(region, base), r.end - base).map_err(stopped)?.to_vec();
             placed.entry(region).or_default().push((base, r.end, blobs.len()));
             blobs.push(Blob { data, align_log2: r.align_log2, links: vec![] });
         }
@@ -210,11 +211,13 @@ pub fn extract(vm: &Vm, root: u64, shapes: &[Shape], shape: usize) -> Result<Ima
         (*k, at - base)
     };
     for (at, align_log2) in empty {
-        let (k, o) = find((at >> 32) as u32, at & 0xffff_ffff);
-        blobs[k].data[o as usize..o as usize + 8].copy_from_slice(&(1u64 << align_log2).to_le_bytes());
+        let (region, o) = vm.mem.split(at);
+        let (k, o) = find(region, o);
+        blobs[k].data[o as usize..][..word_size].copy_from_slice(&(1u64 << align_log2).to_le_bytes()[..word_size]);
     }
     for (at, t) in links {
-        let (k, o) = find((at >> 32) as u32, at & 0xffff_ffff);
+        let (region, o) = vm.mem.split(at);
+        let (k, o) = find(region, o);
         let link = match t {
             Target::Func(f) => (Link::Sym(Sym::Func(f)), 0),
             Target::Data { global: Some(g), offset, .. } => (Link::Sym(Sym::Global(g)), offset as i64),
@@ -224,7 +227,7 @@ pub fn extract(vm: &Vm, root: u64, shapes: &[Shape], shape: usize) -> Result<Ima
             }
             _ => unreachable!(),
         };
-        blobs[k].data[o as usize..o as usize + 8].fill(0);
+        blobs[k].data[o as usize..][..word_size].fill(0);
         blobs[k].links.push((o as u32, link.0, link.1));
     }
     for b in &mut blobs {

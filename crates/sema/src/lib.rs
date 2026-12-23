@@ -480,7 +480,7 @@ fn hash_defs(cx: &mut Cx) {
         h.str(&this.p.path(d));
         if let Ok(length) = this.p.lengths.binary_search_by_key(&d, |l| l.0) {
             h.u64(this.p.lengths[length].1 as u64);
-        } else if this.p.defs[d].kind != DefKind::Module {
+        } else if this.p.defs[d].kind != DefKind::Module && this.src[d].item.is_some() {
             let a = this.ast(d);
             for t in &a.tokens[this.item(d).tokens.range()] {
                 h.u64(t.kind as u64);

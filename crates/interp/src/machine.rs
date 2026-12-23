@@ -94,7 +94,7 @@ impl<'m> Machine<'m> {
         Machine::with(m, Limits::default(), Box::new(NoHost)).expect("globals exceed the default memory limit")
     }
     pub fn with(m: &'m Module, limits: Limits, host: Box<dyn Host + 'm>) -> Res<Machine<'m>> {
-        let mut mem = Memory::new(limits.memory);
+        let mut mem = Memory::new(limits.memory, m.narrow);
         mem.track_stamps = m.bodies.iter().flatten().any(|f| f.insts.iter().any(|n| matches!(n.op, Inst::Load(.., a) | Inst::MaskLoad(.., a) if a.has(Mem::INVARIANT))));
         let mut globals = vec![];
         for (g, d) in m.globals.iter_enumerated() {
@@ -107,7 +107,7 @@ impl<'m> Machine<'m> {
         for (g, d) in m.globals.iter_enumerated() {
             for &(off, sym, add) in &d.relocs {
                 let mut v = match sym {
-                    Sym::Func(f) => Val::ptr(func_addr(f)),
+                    Sym::Func(f) => Val::pointer(m.narrow, func_addr(m.narrow, f)),
                     Sym::Global(t) => globals[t.0 as usize],
                 };
                 v.w[0] = v.w[0].wrapping_add(add as u64);
@@ -493,7 +493,7 @@ impl<'m> Machine<'m> {
                 if p.is_undef() {
                     return ub("call through an uninitialized pointer");
                 }
-                let Some(f) = addr_func(p.w[0]).filter(|f| (f.0 as usize) < self.m.decls.len()) else { return ub("call through a pointer that is not a function") };
+                let Some(f) = addr_func(self.m.narrow, p.w[0]).filter(|f| (f.0 as usize) < self.m.decls.len()) else { return ub("call through a pointer that is not a function") };
                 let (d, s) = (&self.m.decls[f].sig, &self.m.sigs[s]);
                 if !can_be_called_as(d, s) {
                     return ub("indirect call with a signature that differs from the callee's");
@@ -575,7 +575,7 @@ impl<'m> Machine<'m> {
         let out = match n.op {
             Nop | Prefetch(_) | Pause | Fence(_) => return Ok(Flow::Next),
             GlobalAddr(g, o) => offset(self.globals[g.0 as usize], o as i64),
-            FuncAddr(g) => Val::ptr(func_addr(g)),
+            FuncAddr(g) => Val::pointer(self.m.narrow, func_addr(self.m.narrow, g)),
             SlotAddr(s, o) => offset(self.frames.last().unwrap().slots[s.0 as usize], o as i64),
             ThreadPtr => self.thread_block()?,
             Check(c, code) => {
@@ -751,15 +751,18 @@ impl<'m> Machine<'m> {
         let t = self.mem.allocate(Kind::Thread, dream_ir::THREAD_BLOCK_WORDS as u64 * 8, 6, true)?;
         let s = self.mem.allocate(Kind::Thread, scratch, 6, true)?;
         let half = offset(s, scratch as i64 / 2);
+        let word = if self.m.narrow { 4 } else { 8 };
         for (k, v) in [(0, t), (1, s), (2, offset(s, scratch as i64)), (6, half), (11, s), (12, half)] {
-            self.mem.poke_ptr(t.w[0] + k * 8, &v)?;
+            self.mem.poke_ptr(t.w[0] + k * word, &v)?;
         }
         self.thread = Some(t);
         Ok(t)
     }
 
     fn switch_stack(&mut self, save: Val, to: Val, arg: Val) -> Res<()> {
-        self.mem.store(&Val::ptr(cont_addr(self.fiber as u32)), &save, 0, 3)?;
+        let narrow = self.m.narrow;
+        let (pointer, int, word, align) = if narrow { (Type::PTR32, Type::I32, 4, 2) } else { (Type::PTR, Type::I64, 8, 3) };
+        self.mem.store(&Val::pointer(narrow, cont_addr(narrow, self.fiber as u32)), &save, 0, align)?;
         let frames = std::mem::take(&mut self.frames);
         let regs = std::mem::take(&mut self.regs);
         let from = std::mem::replace(&mut self.fibers[self.fiber], Fiber::Parked(frames, regs));
@@ -767,7 +770,7 @@ impl<'m> Machine<'m> {
         if to.is_undef() {
             return ub("switch to an uninitialized stack pointer");
         }
-        if let Some(n) = addr_cont(to.w[0]) {
+        if let Some(n) = addr_cont(narrow, to.w[0]) {
             let Some(slot) = self.fibers.get_mut(n as usize) else { return ub("switch to an unknown stack") };
             let Fiber::Parked(frames, regs) = std::mem::replace(slot, Fiber::Resumed) else { return ub("switch to a stack that is not suspended") };
             *slot = Fiber::Running;
@@ -781,18 +784,18 @@ impl<'m> Machine<'m> {
             self.set(result, Val { ty: Type::I64, ..arg });
             return Ok(());
         }
-        let mut entry = self.mem.load(Type::PTR, &to, 8, 3, false)?;
+        let mut entry = self.mem.load(pointer, &to, word, align, false)?;
         let arm = !entry.is_undef() && entry.w[0] != 0;
         for k in (0..if arm { 20 } else { 6 }).filter(|k| !arm || *k != 1) {
-            let w = self.mem.load(Type::I64, &to, k * 8, 3, false)?;
+            let w = self.mem.load(int, &to, k * word, align, false)?;
             if w.is_undef() || w.w[0] != 0 {
                 return ub("switch to a stack that was not prepared");
             }
         }
         if !arm {
-            entry = self.mem.load(Type::PTR, &to, 48, 3, false)?;
+            entry = self.mem.load(pointer, &to, 6 * word, align, false)?;
         }
-        let Some(f) = addr_func(entry.w[0]).filter(|f| !entry.is_undef() && (f.0 as usize) < self.m.decls.len()) else { return ub("a prepared stack does not hold a function address") };
+        let Some(f) = addr_func(narrow, entry.w[0]).filter(|f| !entry.is_undef() && (f.0 as usize) < self.m.decls.len()) else { return ub("a prepared stack does not hold a function address") };
         let ps = &self.m.decls[f].sig.params;
         let [p] = &ps[..] else { return ub("the entry function of a switched stack takes one argument") };
         self.fiber = self.fibers.len();

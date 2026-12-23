@@ -518,6 +518,16 @@ pub fn on_ios() -> bool
 @intrinsic("on_arm")
 pub fn on_arm() -> bool
 
+@intrinsic("on_wasm")
+pub fn on_wasm() -> bool
+
+@intrinsic("on_web")
+pub fn on_web() -> bool
+
+@intrinsic("host_call")
+pub fn host_call<A, R>(name: str, args: A) -> R
+    requires agreed()
+
 @intrinsic("thread_ptr")
 pub fn thread_ptr() -> ptr<usize>
     ensures lasting(result, 256)

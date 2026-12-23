@@ -4,6 +4,7 @@ use std.intrinsics.{
 }
 use std.rt.{map_memory, report}
 
+const FARTHEST: usize = 1 << usize.BITS - 17
 const PIECE: usize = 65536
 const PLACES: usize = 65536
 const TRIES: usize = 64
@@ -23,7 +24,7 @@ const ONES: u64 = 0x0101_0101_0101_0101
 fn states(at: usize, make: bool) -> usize {
     let table = watch_table()
     let key = at / PIECE + 1
-    let first = (key *% 0x9e37_79b9_7f4a_7c15) >> 48
+    let first = ((key as u64 *% 0x9e37_79b9_7f4a_7c15) >> 48) as usize
     for n in 0..TRIES {
         let place = table.add((first + n) % PLACES * 2)
         var found = atomic_load(place)
@@ -162,7 +163,7 @@ fn writes(at: usize, size: usize, align: usize) -> bool {
 @noinline
 fn within(at: usize, size: usize) -> bool {
     if size == 0 { return true }
-    let bad = if size > 1 << 47 {
+    let bad = if size > FARTHEST {
         BEYOND
     } else if size <= 2 * NEAR {
         wrong(at, size, true)

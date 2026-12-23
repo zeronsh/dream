@@ -330,7 +330,7 @@ const FIRST_FREE_WORD: usize = 256
 const CPU_FEATURES_WORD: usize = 16
 const BYTES_WORD: usize = 19
 const HELPER_WORD: usize = 210
-const TOO_DEEP: usize = 0xffff_ffff_ffff_ffff
+const TOO_DEEP: usize = usize.MAX
 const KERNEL_LIBRARY: usize = 33
 
 foreign ""

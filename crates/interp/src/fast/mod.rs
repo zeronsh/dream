@@ -69,7 +69,7 @@ impl<'m> Vm<'m> {
             m,
             codes: (0..n).map(|_| None).collect(),
             table: vec![std::ptr::null(); n],
-            mem: FastMem::new(limits.memory),
+            mem: FastMem::new(limits.memory, m.narrow),
             globals: vec![0; m.globals.len()],
             limits,
             fuel: limits.fuel,
@@ -87,7 +87,7 @@ impl<'m> Vm<'m> {
     pub fn buffer(&mut self, bytes: &[u8]) -> Res<Val> {
         let p = self.mem.allocate(Kind::Host, bytes.len() as u64, true)?;
         self.mem.slice_mut(p, bytes.len() as u64)?.copy_from_slice(bytes);
-        Ok(Val::ptr(p))
+        Ok(Val::pointer(self.m.narrow, p))
     }
     pub fn read(&self, p: Val, len: u64) -> Res<&[u8]> {
         self.mem.slice(p.w[0], len)
@@ -99,18 +99,17 @@ impl<'m> Vm<'m> {
         if addr == 0 {
             return Target::Null;
         }
-        if let Some(f) = addr_func(addr) {
+        if let Some(f) = addr_func(self.m.narrow, addr) {
             return if (f.0 as usize) < self.m.decls.len() { Target::Func(f) } else { Target::Invalid };
         }
-        if addr_cont(addr).is_some() {
+        if addr_cont(self.m.narrow, addr).is_some() {
             return Target::Invalid;
         }
-        let region = (addr >> 32) as u32;
-        let offset = addr & 0xffff_ffff;
-        match self.mem.kinds.get(region as usize) {
+        let (region, offset) = self.mem.split(addr);
+        match self.mem.kind(region) {
             Some(Kind::Slot | Kind::Thread) => Target::Transient,
-            Some(k) if self.mem.regions[region as usize].len >= offset && region != 0 => {
-                let global = if let Kind::Global(g) = k { Some(*g) } else { None };
+            Some(k) if self.mem.len(region) >= offset && region != 0 => {
+                let global = if let Kind::Global(g) = k { Some(g) } else { None };
                 Target::Data { global, region, offset }
             }
             _ => Target::Invalid,
@@ -223,29 +222,29 @@ impl<'m> Vm<'m> {
             let s = self.mem.allocate(Kind::Thread, scratch, true)?;
             let half = s + scratch / 2;
             for (k, v) in [(0, t), (1, s), (2, s + scratch), (6, half), (11, s), (12, half)] {
-                self.mem.slice_mut(t + k * 8, 8)?.copy_from_slice(&v.to_le_bytes());
+                self.mem.write_word(t + k * self.mem.word(), v)?;
             }
             self.thread = t;
         }
         Ok(self.thread)
     }
     fn find_stack(&mut self, to: u64) -> Res<Result<usize, FuncId>> {
-        if let Some(n) = addr_cont(to) {
+        if let Some(n) = addr_cont(self.m.narrow, to) {
             let ok = self.stacks.get(n as usize).is_some_and(|s| s.parked.is_some());
             return if ok { Ok(Ok(n as usize)) } else { ub("switch to a stack that is not suspended") };
         }
-        let word = |b: &[u8], k: usize| u64::from_le_bytes(b[8 * k..8 * k + 8].try_into().unwrap());
-        let arm = word(self.mem.slice(to, 56)?, 1) != 0;
+        let words = |n: u64| (0..n).map(|k| self.mem.read_word(to + k * self.mem.word())).collect::<Res<Vec<u64>>>();
+        let arm = words(7)?[1] != 0;
         let (size, at) = if arm { (20, 1) } else { (7, 6) };
-        let b = self.mem.slice(to, 8 * size as u64)?;
-        match addr_func(word(b, at)) {
-            Some(f) if (0..size).all(|k| k == at || word(b, k) == 0) && (f.0 as usize) < self.m.decls.len() && !self.is_external(f) => Ok(Err(f)),
+        let all = words(size)?;
+        match addr_func(self.m.narrow, all[at]) {
+            Some(f) if (0..all.len()).all(|k| k == at || all[k] == 0) && (f.0 as usize) < self.m.decls.len() && !self.is_external(f) => Ok(Err(f)),
             _ => ub("switch to a stack that was not prepared"),
         }
     }
     fn park(&mut self, p: Parked) -> u64 {
         self.stacks[self.stack].parked = Some(p);
-        cont_addr(self.stack as u32)
+        cont_addr(self.m.narrow, self.stack as u32)
     }
 }
 
@@ -283,15 +282,15 @@ fn materialize(m: &Module, map: &mut [u64], mem: &mut FastMem, g: GlobalId) -> R
         }
         work.pop();
         let p = map[g.0 as usize];
-        if mem.regions[(p >> 32) as usize].writable_len == 0 && !d.writable {
+        if mem.is_sealed(p) && !d.writable {
             continue;
         }
         for (off, s, add) in &d.relocs {
             let to = match s {
-                Sym::Func(f) => crate::memory::func_addr(*f),
+                Sym::Func(f) => crate::memory::func_addr(m.narrow, *f),
                 Sym::Global(t) => map[t.0 as usize],
             };
-            mem.slice_mut(p + *off as u64, 8)?.copy_from_slice(&to.wrapping_add(*add as u64).to_le_bytes());
+            mem.write_word(p + *off as u64, to.wrapping_add(*add as u64))?;
         }
         if !d.writable {
             mem.seal(p);

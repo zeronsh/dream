@@ -285,7 +285,7 @@ pub fn write(p: &Program, options: Options) -> Result<Written, String> {
     if uses_thread {
         places.thread = data.place(&[0; THREAD_BLOCK_WORDS * 8], 64);
         data.write(places.thread, &places.thread.to_le_bytes());
-        data.write(places.thread + STACK_LIMIT_WORD * 8, &FIRST_STACK_ADDRESS.to_le_bytes());
+        data.write(places.thread + STACK_LIMIT_WORD * 4, &FIRST_STACK_ADDRESS.to_le_bytes());
     }
     records(p.sources, spans, &mut data, &mut places);
     let mut end = data.base as u64 + data.bytes.len() as u64;

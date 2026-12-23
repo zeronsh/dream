@@ -142,7 +142,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let vars = if lay.ssa {
                 self.new_vars(lay, &[])
             } else {
-                let v = self.b.new_var(Type::PTR, Value::NONE);
+                let v = self.b.new_var(self.b.pointer(), Value::NONE);
                 Place::Vars(v)
             };
             shared.push((*x, lay, vars));
@@ -193,7 +193,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         match body.pats[pat].kind {
             PatKind::Wild => {}
             PatKind::IterSeq { items, .. } => {
-                let want = self.b.i64(items.len as i64);
+                let want = self.b.size(items.len as i64);
                 let c = self.b.cmp(Cc::Eq, g.2, want);
                 let mut next = self.b.join(0);
                 self.b.branch(c, next, no, Hint::None);
@@ -354,12 +354,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             Step::Through => self.through(p, l),
             Step::Elem(i) => {
                 let (ptr, _, el) = self.elements(p, l);
-                let i = self.b.i64(i as i64);
+                let i = self.b.size(i as i64);
                 (Place::Mem(self.elem_addr(ptr, i, el)), el)
             }
             Step::Back(i) => {
                 let (ptr, n, el) = self.elements(p, l);
-                let k = self.b.i64(i as i64 + 1);
+                let k = self.b.size(i as i64 + 1);
                 let i = self.b.bin(B::Sub, n, k);
                 (Place::Mem(self.elem_addr(ptr, i, el)), el)
             }
@@ -905,7 +905,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
             Test::Len { min, exact } => {
                 let n = self.length(p, l);
-                let k = self.b.i64(min as i64);
+                let k = self.b.size(min as i64);
                 let c = self.b.cmp(if exact { Cc::Eq } else { Cc::Uge }, n, k);
                 self.b.branch(c, yes, no, Hint::None);
             }
@@ -983,7 +983,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 }
                 if has_rest && rest.is_some() && !self.binds_nothing(rest) {
                     let (ptr, n, el) = self.elements(p, l);
-                    let k = self.b.i64(before.len as i64);
+                    let k = self.b.size(before.len as i64);
                     let a = self.elem_addr(ptr, k, el);
                     let t = self.mono(b.pats[rest].ty);
                     let rl = self.lay(t);
@@ -991,7 +991,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                         if rl.ssa { Self::unit() } else { Place::Mem(a) }
                     } else {
                         let q = self.pointer(a);
-                        let used = self.b.i64((before.len + after.len) as i64);
+                        let used = self.b.size((before.len + after.len) as i64);
                         let len = self.b.bin(B::Sub, n, used);
                         Place::Val(self.pair(q, len))
                     };

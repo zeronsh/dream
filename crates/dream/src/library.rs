@@ -59,8 +59,9 @@ impl Library {
 }
 
 fn image_paths() -> Vec<PathBuf> {
-    let beside = std::env::current_exe().ok().map(|p| p.with_extension("std"));
-    beside.into_iter().chain(cache_directory().map(|c| c.join("std"))).collect()
+    let name = if dream_base::word::bits() == 32 { "std32" } else { "std" };
+    let beside = std::env::current_exe().ok().map(|p| p.with_extension(name));
+    beside.into_iter().chain(cache_directory().map(|c| c.join(name))).collect()
 }
 
 pub fn cache_directory() -> Option<PathBuf> {

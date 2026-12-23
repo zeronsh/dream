@@ -1,6 +1,6 @@
 use crate::diff::val_refines;
 use crate::machine::{Event, Host, Machine};
-use crate::memory::{HostMem, INPUT_BASE, Kind};
+use crate::memory::{HostMem, INPUT_BASE, Kind, NARROW_DATA, NARROW_INPUTS};
 use crate::rng::Rng;
 use crate::sem;
 use crate::val::*;
@@ -48,7 +48,7 @@ impl Host for Oracle {
     fn call(&mut self, _: &mut dyn HostMem, f: FuncId, _: &str, args: &[Val]) -> Res<Result<Vec<Val>, Vec<Val>>> {
         let mut r = self.rng(args.iter().filter(|a| !a.ty.is_ptr()).map(|a| a.w[0]).chain([f.0 as u64]));
         let sig = unsafe { &(&(*self.m).decls)[f].sig };
-        let mut give = |tys: &[Type]| tys.iter().map(|t| if t.is_ptr() { Val::ptr(0) } else { scalar(&mut r, *t) }).collect::<Vec<_>>();
+        let mut give = |tys: &[Type]| tys.iter().map(|t| if t.is_ptr() { Val::new(*t, 0) } else { scalar(&mut r, *t) }).collect::<Vec<_>>();
         let ok = give(&sig.rets);
         Ok(match &sig.errs {
             Some(e) if ok.iter().fold(self.calls, |h, v| h ^ v.w[0]) % 3 == 0 => Err(give(e)),
@@ -124,8 +124,8 @@ fn run(m: &Module, id: FuncId, f: &Function, st: &State, fuel: u64, watch: bool)
         bases.push(p);
     }
     let resolve = |i: Input| match i {
-        Input::Null => Val::ptr(0),
-        Input::Func(f) => Val::ptr(crate::memory::func_addr(f)),
+        Input::Null => Val::pointer(m.narrow, 0),
+        Input::Func(f) => Val::pointer(m.narrow, crate::memory::func_addr(m.narrow, f)),
         Input::Object(n, off) => {
             let mut p = bases[n as usize];
             p.w[0] += off as u64;
@@ -154,12 +154,12 @@ fn run(m: &Module, id: FuncId, f: &Function, st: &State, fuel: u64, watch: bool)
 
 fn dangling(v: &Val) -> bool {
     let id = (v.w[0] >> 32) as u32;
-    v.ty.is_ptr() && id != 0 && id < INPUT_BASE
+    if v.ty == Type::PTR32 { (NARROW_DATA as u64..NARROW_INPUTS as u64).contains(&v.w[0]) } else { v.ty.is_ptr() && id != 0 && id < INPUT_BASE }
 }
-fn memory_differs(b: &(Vec<u8>, Vec<u8>), a: &(Vec<u8>, Vec<u8>)) -> Option<usize> {
+fn memory_differs(pointer: Type, b: &(Vec<u8>, Vec<u8>), a: &(Vec<u8>, Vec<u8>)) -> Option<usize> {
     let differs = |i: &usize| a.1[*i] & !b.1[*i] != 0 || (a.0[*i] ^ b.0[*i]) & !b.1[*i] != 0;
     let excused = |i: usize| {
-        [Type::F64, Type::F32, Type::PTR].into_iter().any(|ty| {
+        [Type::F64, Type::F32, pointer].into_iter().any(|ty| {
             let n = ty.bytes() as usize;
             let s = i / n * n;
             let word = |x: &(Vec<u8>, Vec<u8>)| x.0.get(s..s + n).map(|w| Val::from_bytes(ty, w));
@@ -173,7 +173,7 @@ fn memory_differs(b: &(Vec<u8>, Vec<u8>), a: &(Vec<u8>, Vec<u8>)) -> Option<usiz
     (0..b.0.len()).find(|i| differs(i) && !excused(*i))
 }
 
-fn compare(b: &Finish, a: &Finish) -> Result<(), String> {
+fn compare(m: &Module, b: &Finish, a: &Finish) -> Result<(), String> {
     use Outcome::*;
     let vals = |b: &[Val], a: &[Val]| b.len() == a.len() && b.iter().zip(a).all(|(b, a)| val_refines(b, a) || dangling(b) && dangling(a));
     let same = match (&b.outcome, &a.outcome) {
@@ -191,7 +191,7 @@ fn compare(b: &Finish, a: &Finish) -> Result<(), String> {
         return Ok(());
     }
     for (k, (x, y)) in b.memory.iter().zip(&a.memory).enumerate() {
-        if let Some(i) = memory_differs(x, y) {
+        if let Some(i) = memory_differs(m.pointer(), x, y) {
             let s = i / 8 * 8;
             return Err(format!("memory differs in object {k} at byte {i}\n  before: {:02x?}\n  after:  {:02x?}", &x.0[s..s + 8], &y.0[s..s + 8]));
         }
@@ -220,7 +220,8 @@ pub fn test_refinement(m: &Module, id: FuncId, before: &Function, after: &Functi
             };
             let target = if r.chance(10) && !m.decls.is_empty() { Input::Func(FuncId(r.below(m.decls.len()) as u32)) } else { pointer(&mut r, &mut st, OBJECT, None) };
             let o = &mut st.objects[(object - INPUT_BASE) as usize];
-            o.pointers.retain(|p| p.0 + 8 <= off || off + 8 <= p.0);
+            let word = m.pointer().bytes();
+            o.pointers.retain(|p| p.0 + word <= off || off + word <= p.0);
             o.pointers.push((off, target));
         }
         let Some(b) = reference else { continue };
@@ -228,7 +229,7 @@ pub fn test_refinement(m: &Module, id: FuncId, before: &Function, after: &Functi
             continue;
         }
         let Ok(a) = run(m, id, after, &st, b.steps * 256 + 10_000, false) else { continue };
-        compare(&b, &a).map_err(|e| format!("{e}\n  arguments: {:?}\n  {} input objects", st.args, st.objects.len()))?;
+        compare(m, &b, &a).map_err(|e| format!("{e}\n  arguments: {:?}\n  {} input objects", st.args, st.objects.len()))?;
         ran += 1;
     }
     Ok(ran)

@@ -58,7 +58,7 @@ fn builtin_kinds() -> Vec<Kind> {
         let (lo, hi) = int_bounds(int_ty_of(t));
         v.push(int(lo, hi));
     }
-    v.extend([int(0, 0x10ffff), int(0, i64::MAX as i128), int(0, INF), other(Sort::Val, K::int(IntTy::U8)), other(Sort::Val, K::VAL)]);
+    v.extend([int(0, 0x10ffff), int(0, dream_base::word::longest()), int(0, INF), other(Sort::Val, K::int(IntTy::U8)), other(Sort::Val, K::VAL)]);
     v
 }
 
@@ -1397,7 +1397,7 @@ impl Arena {
     }
 
     pub fn len_raw(&mut self, s: T) -> T {
-        let (lo, hi) = (0, i64::MAX as i128);
+        let (lo, hi) = (0, dream_base::word::longest());
         self.intern(Op::Len, K::LEN, 0, &[s], lo, hi)
     }
     pub fn seq_len(&mut self, s: T) -> T {

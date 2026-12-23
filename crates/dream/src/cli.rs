@@ -543,7 +543,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
             _ => return Err(format!("unknown option `{name}`")),
         }
     }
-    if o.engine == Engine::Interpreter {
+    if o.engine == Engine::Interpreter && !o.target.is_narrow() {
         o.target = Target::X64_LINUX;
     }
     if o.fuzz as u8 + o.orders as u8 + o.coverage as u8 > 1 {

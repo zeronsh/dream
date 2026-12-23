@@ -31,7 +31,7 @@ impl IntTy {
         self <= IntTy::Isize
     }
     pub fn bits(self) -> u32 {
-        [8, 16, 32, 64, 64][self as usize % 5]
+        [8, 16, 32, 64, dream_base::word::bits()][self as usize % 5]
     }
     pub fn name(self) -> &'static str {
         ["i8", "i16", "i32", "i64", "isize", "u8", "u16", "u32", "u64", "usize"][self as usize]

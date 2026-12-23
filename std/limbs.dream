@@ -41,7 +41,7 @@ pub ghost fn value(a: [u64]) -> u64
 { if a.len == 0 { 0 } else { value(a[..a.len - 1]) + a[a.len - 1] * power(a.len - 1) } }
 
 ghost fn next(i: usize)
-    requires i < 9223372036854775807
+    requires i < isize.MAX as usize
     ensures power(i + 1) == HALF * HALF * power(i)
 {}
 
@@ -92,7 +92,7 @@ ghost fn changed(r: [u64], s: [u64], i: usize)
 }
 
 ghost fn powers(i: usize, k: usize)
-    requires i + k <= 9223372036854775807
+    requires i + k <= isize.MAX as usize
     ensures power(i + k) == power(i) * power(k)
 {
     if k > 0 {
@@ -150,14 +150,14 @@ ghost fn one_taken(x: u64, d: bool, y: u64, z: u64, c: bool, i: usize)
 {}
 
 ghost fn flag_moves(d: bool, i: usize)
-    requires i < 9223372036854775807
+    requires i < isize.MAX as usize
     ensures d as u64 * power(i + 1) == d as u64 * (HALF * HALF * power(i))
 {
     assert power(i + 1) == HALF * HALF * power(i) by next(i)
 }
 
 ghost fn limb_moves(x: u64, i: usize)
-    requires i < 9223372036854775807
+    requires i < isize.MAX as usize
     ensures x * power(i + 1) == x * (HALF * HALF * power(i))
 {
     assert power(i + 1) == HALF * HALF * power(i) by next(i)
@@ -890,7 +890,7 @@ ghost fn never_over(r: [u64], b: [u64], a: [u64], f: u64, high: u64, up: u64, c:
 }
 
 ghost fn out_moves(out: u64, i: usize, k: usize, j: usize)
-    requires i + k == j && j <= 9223372036854775807
+    requires i + k == j && j <= isize.MAX as usize
     ensures out * power(j) == out * power(k) * power(i)
 {
     assert power(i + k) == power(i) * power(k) by powers(i, k)
@@ -902,7 +902,7 @@ ghost fn add_times_scaled(r: [u64], b: [u64], a: [u64], k: usize, i: usize, f: u
 {}
 
 ghost fn add_times_sum(r: [u64], b: [u64], a: [u64], i: usize, j: usize, f: u64, high: u64, out: u64)
-    requires i <= j && j <= a.len && j <= 9223372036854775807 && r.len == a.len && b.len == a.len && r[..i] == b[..i]
+    requires i <= j && j <= a.len && j <= isize.MAX as usize && r.len == a.len && b.len == a.len && r[..i] == b[..i]
     requires value(r[i..j]) + out * power(j - i) == value(b[i..j]) + value(a[i..j]) * f + high
     ensures value(r[..j]) + out * power(j) + value(a[..i]) * f == value(b[..j]) + value(a[..j]) * f + high * power(i)
 {
@@ -1033,7 +1033,7 @@ ghost fn sub_times_scaled(r: [u64], b: [u64], a: [u64], k: usize, i: usize, f: u
 {}
 
 ghost fn sub_times_sum(r: [u64], b: [u64], a: [u64], i: usize, j: usize, f: u64, high: u64, out: u64)
-    requires i <= j && j <= a.len && j <= 9223372036854775807 && r.len == a.len && b.len == a.len && r[..i] == b[..i]
+    requires i <= j && j <= a.len && j <= isize.MAX as usize && r.len == a.len && b.len == a.len && r[..i] == b[..i]
     requires value(r[i..j]) + value(a[i..j]) * f + high == value(b[i..j]) + out * power(j - i)
     ensures value(r[..j]) + value(a[..j]) * f + high * power(i) == value(b[..j]) + value(a[..i]) * f + out * power(j)
 {
@@ -1281,7 +1281,7 @@ ghost fn shifted(w: [u64], x: [u64], top: u64)
 }
 
 ghost fn window_moves(x: u64, w: [u64], v: [u64], a: [u64], f: u64, j: usize)
-    requires value(v) + value(a) * f == x + HALF * HALF * value(w) && j < 9223372036854775807
+    requires value(v) + value(a) * f == x + HALF * HALF * value(w) && j < isize.MAX as usize
     ensures x * power(j) + value(w) * power(j + 1) == value(v) * power(j) + value(a) * (f * power(j))
 {
     assert power(j + 1) == HALF * HALF * power(j) by next(j)

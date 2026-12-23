@@ -36,7 +36,7 @@ thread_local! {
     static OPEN: RefCell<Vec<(DefId, Tys, u32)>> = const { RefCell::new(vec![]) };
 }
 
-pub const READ_PACKAGE: i64 = 1 << 40;
+pub const READ_PACKAGE: i64 = 1 << 30;
 
 pub struct Failure {
     pub code: &'static str,
@@ -64,23 +64,26 @@ impl Sandbox<'_> {
             2 => package.list(self.source, &name).and_then(|names| {
                 let mut table = vec![];
                 for n in names.iter() {
-                    table.extend(place(mem, n.as_bytes())?.map(u64::to_le_bytes).concat());
+                    table.extend(words(place(mem, n.as_bytes())?));
                 }
                 Ok([place(mem, &table)?[0], names.len() as u64])
             }),
             _ => package.has(self.source, &name).map(|found| [found as u64, 0]),
         };
         match answer {
-            Ok(words) => {
-                mem.write(a[4] as u64, &words.map(u64::to_le_bytes).concat())?;
+            Ok(answer) => {
+                mem.write(a[4] as u64, &words(answer))?;
                 Ok(0)
             }
             Err(message) => {
-                *self.refused.borrow_mut() = Some(Failure { code: "E0318", span: Span::new(a[5] as u32, (a[5] >> 32) as u32), message: message.clone() });
+                *self.refused.borrow_mut() = Some(Failure { code: "E0318", span: Span::new(a[5] as u32, a[6] as u32), message: message.clone() });
                 Err(Stop::Unsupported(message))
             }
         }
     }
+}
+fn words(two: [u64; 2]) -> Vec<u8> {
+    two.iter().flat_map(|w| w.to_le_bytes().into_iter().take(dream_base::word::bytes() as usize)).collect()
 }
 fn place(mem: &mut dyn HostMem, bytes: &[u8]) -> Result<[u64; 2], String> {
     let at = mem.alloc(bytes.len().max(1) as u64, 16).and_then(|at| mem.write(at, bytes).map(|()| at));
@@ -140,8 +143,8 @@ impl Shapes<'_, '_> {
         let elements = |s: &mut Self, t: Ty, d: i64| Field::Ptr { to: s.of(t), count: Count::At(d) };
         match (l.ty.kind(), &l.kind) {
             (TyKind::Fn(f), _) if f.kind == FnKind::Address => out.push((at, Field::Func)),
-            (TyKind::Str, _) => out.push((at, elements(self, Ty::U8, 8))),
-            (TyKind::Slice(t), _) => out.push((at, elements(self, t, 8))),
+            (TyKind::Str, _) => out.push((at, elements(self, Ty::U8, self.cx.word()))),
+            (TyKind::Slice(t), _) => out.push((at, elements(self, t, self.cx.word()))),
             (TyKind::View(t), _) if !self.cx.layout(t).ssa => {
                 let to = self.of(t);
                 out.push((at, Field::Ptr { to, count: Count::Fixed(1) }));
@@ -355,7 +358,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     fn global_const(&mut self, key: (DefId, Tys, u32), l: Lay) -> Place {
         if l.zero() {
-            return if l.ssa { Self::unit() } else { Place::Mem(Addr::ptr(self.b.iconst(Type::PTR, l.align as i64))) };
+            return if l.ssa { Self::unit() } else { Place::Mem(Addr::ptr(self.b.iconst(self.b.pointer(), l.align as i64))) };
         }
         let Some(g) = global_of(self.cx, key, l.ty, self.b.span) else {
             self.errors += 1;
@@ -390,7 +393,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let (f, _) = self.cx.inst(InstKey { def: d, part: Part::ItemCode, args });
         let code = self.b.ins(Inst::FuncAddr(f));
-        let env = self.b.iconst(Type::PTR, 0);
+        let env = self.b.iconst(self.b.pointer(), 0);
         Place::Val(Vals::of(&[code, env]))
     }
 
@@ -433,13 +436,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 true
             }
             ExprKind::Str(s) if l.ty == Ty::STR => {
-                let b = s.as_str().as_bytes();
+                let (b, word) = (s.as_str().as_bytes(), self.cx.word() as usize);
                 if b.is_empty() {
-                    put(g, at, 1, 8);
+                    put(g, at, 1, word);
                 } else {
                     g.relocs.push((at as u32, Sym::Global(self.cx.bytes_global(b)), 0));
                 }
-                put(g, at + 8, b.len() as u64, 8);
+                put(g, at + word, b.len() as u64, word);
                 true
             }
             ExprKind::Tuple(items) => {
@@ -486,11 +489,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let elem = self.cx.layout(args[0]);
         if items.is_empty() {
             let p = self.dangling(elem);
-            let z = self.b.i64(0);
+            let z = self.b.size(0);
             return Place::Val(self.vec_value(l, p, z, z));
         }
         let ul = self.lay(Ty::USIZE);
-        let n = self.b.i64(items.len() as i64);
+        let n = self.b.size(items.len() as i64);
         let out = self.frames[self.fr].out;
         let v = self.call_def(self.cx.lang.vec_with_len, args, vec![Operand { place: Place::Val(Vals::of(&[n])), lay: ul, mode: Mode::Read }], l, None, out);
         let v = Place::Val(self.read(v, l));
@@ -559,15 +562,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if el.ssa {
             let v = self.read(x, el);
             if let Some(b) = self.byte_of(&v, el) {
-                let size = self.b.i64(el.size as i64);
-                let bytes = self.b.bin(B::Mul, n, size);
+                let bytes = self.b.times(n, el.size);
                 self.b.emit(Inst::MemSet(ptr, b, bytes, el.align.trailing_zeros() as u8));
                 return;
             }
         }
         let x = if el.ssa { Place::Val(self.read(x, el)) } else { x };
-        let zero = self.b.i64(0);
-        let iv = self.b.new_var(Type::I64, zero);
+        let zero = self.b.size(0);
+        let iv = self.b.new_var(self.b.word(), zero);
         let done = self.b.join(0);
         self.b.loop_begin();
         let i = self.b.get(iv);
@@ -578,7 +580,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if !self.b.dead() {
             let a = self.elem_addr(ptr, i, el);
             self.put(a, x, el);
-            let one = self.b.i64(1);
+            let one = self.b.size(1);
             let k = self.b.bin(B::Add, i, one);
             self.b.set(iv, k);
         }
@@ -650,7 +652,12 @@ impl Cx<'_> {
             ExprKind::Bool(v) => Some(v as i128),
             ExprKind::Char(c) => Some(c as i128),
             ExprKind::Unary(UnOp::Neg, Overflow::Trap, a) => fits(-self.fold(b, a, args, depth + 1)?),
-            ExprKind::Cast(a) => fits(self.fold(b, a, args, depth + 1)?),
+            ExprKind::Cast(a) => {
+                let v = self.fold(b, a, args, depth + 1)?;
+                let TyKind::Int(to) = t.kind() else { return fits(v) };
+                let low = v & ((1 << to.bits()) - 1);
+                Some(if to.signed() && low >> (to.bits() - 1) != 0 { low - (1 << to.bits()) } else { low })
+            }
             ExprKind::Binary(op, Overflow::Trap, x, y) => {
                 let (x, y) = (self.fold(b, x, args, depth + 1)?, self.fold(b, y, args, depth + 1)?);
                 let TyKind::Int(int) = t.kind() else { return None };

@@ -74,7 +74,7 @@ pub const OUT_OF_A_FILE: u32 = 1
 
 pub const HERE: i32 = -100
 pub const HERE_AS_LENGTH: usize = 0xffff_ff9c
-pub const AT_ITS_PLACE: usize = 0xffff_ffff_ffff_ffff
+pub const AT_ITS_PLACE: usize = usize.MAX
 pub const ONLY_DATA: u32 = 1
 const SYNCED_AS_WELL: u32 = 2
 pub const A_FOLDER: u32 = 0x200

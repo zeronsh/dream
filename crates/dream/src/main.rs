@@ -59,6 +59,7 @@ fn run() -> ExitCode {
         diagnostics::failure(&process::start_over_as(name, value));
         return ExitCode::from(EXIT_FAILURE);
     }
+    dream_base::word::set_bits(if options.target.is_narrow() { 32 } else { 64 });
     if let Some(jobs) = options.jobs {
         dream_base::par::set_threads(jobs);
     }

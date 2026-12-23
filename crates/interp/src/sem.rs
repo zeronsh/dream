@@ -153,9 +153,9 @@ pub fn cast(op: CastOp, from: Type, to: Type, a: u64) -> u64 {
     let (fb, tb) = (from.scalar_bits(), to.scalar_bits());
     let single = to.scalar() == Type::F32;
     match op {
-        CastOp::Zext | CastOp::Bitcast | CastOp::PtrToInt | CastOp::IntToPtr => a,
+        CastOp::Zext | CastOp::Bitcast | CastOp::PtrToInt => a,
         CastOp::Sext => sx(a, fb) as u64 & mask(tb),
-        CastOp::Trunc => a & mask(tb),
+        CastOp::Trunc | CastOp::IntToPtr => a & mask(tb),
         CastOp::FpToSi => {
             let v = if from.scalar() == Type::F32 { f32_of(a) as i64 } else { f64_of(a) as i64 };
             v.clamp(smin(tb), smax(tb)) as u64 & mask(tb)

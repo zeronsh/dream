@@ -244,7 +244,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let d = dst.unwrap_or_else(|| self.temp(l));
                 let x = self.eval(v, None);
                 let p = self.pointer(d);
-                let n = self.b.i64(count as i64);
+                let n = self.b.size(count as i64);
                 self.fill(p, x, elem, n);
                 Place::Mem(d)
             }
@@ -614,7 +614,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                             let c = self.b.cmp(Cc::Ult, h, n);
                             self.b.check(c, code);
                         }
-                        let one = self.b.i64(1);
+                        let one = self.b.size(1);
                         Some(self.b.bin(B::Add, h, one))
                     }
                     Some(h) => {
@@ -708,7 +708,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     pub fn to_index(&mut self, v: Value, t: Ty) -> Value {
         let signed = matches!(t.kind(), TyKind::Int(i) if i.signed());
-        self.b.resize(v, Type::I64, signed)
+        if !self.b.f.attrs.narrow || self.b.dead() || self.b.ty(v).scalar_bits() <= 32 {
+            return self.b.resize(v, self.b.word(), signed);
+        }
+        let most = self.b.i64(u32::MAX as i64);
+        let v = self.b.bin(B::UMin, v, most);
+        self.b.resize(v, Type::I32, false)
     }
     fn indexed(&mut self, e: ExprId) -> ((Place, Lay), [Value; 2]) {
         let mut base = None;
@@ -742,7 +747,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     Place::Mem(a) => self.pointer(a),
                     _ => self.dangling(elem),
                 };
-                (ptr, self.b.i64(*count as i64), self.solid(elem))
+                (ptr, self.b.size(*count as i64), self.solid(elem))
             }
             (_, TyKind::Slice(t)) => {
                 let v = self.read(p, l);
@@ -766,6 +771,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if el.zero() || self.b.dead() || self.b.as_const(n).is_some() {
             return;
         }
+        let n = self.b.wide(n);
         self.b.emit(dream_ir::Inst::Valid(ptr, n, el.size as u32));
     }
     fn vec_parts(&mut self, p: Place, l: Lay) -> (Value, Value) {
@@ -776,12 +782,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if self.b.dead() { (Value::NONE, Value::NONE) } else { (x[0], y[0]) }
     }
     pub fn dangling(&mut self, l: Lay) -> Value {
-        self.b.iconst(Type::PTR, l.align.max(1) as i64)
+        self.b.iconst(self.b.pointer(), l.align.max(1) as i64)
     }
     pub fn elem_addr(&mut self, ptr: Value, i: Value, el: Lay) -> Addr {
         if el.zero() {
             return Addr::ptr(ptr);
         }
+        let i = self.b.wide(i);
         if let Some(c) = self.b.as_const(i)
             && let Ok(off) = i32::try_from(c as i128 * el.size as i128)
             && off <= i32::MAX - el.size as i32
@@ -802,12 +809,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     pub fn bytes_value(&mut self, b: &[u8]) -> Vals {
         let ptr = if b.is_empty() {
-            self.b.iconst(Type::PTR, 1)
+            self.b.iconst(self.b.pointer(), 1)
         } else {
             let g = self.cx.bytes_global(b);
             self.b.ins(dream_ir::Inst::GlobalAddr(g, 0))
         };
-        let n = self.b.i64(b.len() as i64);
+        let n = self.b.size(b.len() as i64);
         self.pair(ptr, n)
     }
     pub fn str_value(&mut self, s: &str) -> Vals {
@@ -889,6 +896,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             Intrinsic::OnMacos => Some(self.cx.opts.target.os.is_apple()),
             Intrinsic::OnIos => Some(self.cx.opts.target.os.is_ios()),
             Intrinsic::OnArm => Some(self.cx.opts.target.arch == Arch::A64),
+            Intrinsic::OnWasm => Some(self.cx.opts.target.arch == Arch::Wasm32),
+            Intrinsic::OnWeb => Some(self.cx.opts.target.os == Os::Web),
             Intrinsic::IsAssociative => {
                 let of = self.type_of(first?);
                 Some(crate::laws::associative(self.cx, of))
@@ -1621,7 +1630,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 if self.b.dead() {
                     return self.dead_place(l);
                 }
-                let zero = self.b.i64(0);
+                let zero = self.b.size(0);
                 Place::Val(Vals::of(&[v[0], v[1], zero]))
             }
             Coercion::Subset => {

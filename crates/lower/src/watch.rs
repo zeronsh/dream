@@ -2,7 +2,7 @@ use crate::call::Operand;
 use crate::fx::*;
 use crate::layout::*;
 use crate::ssa::*;
-use dream_ir::{BinOp, CastOp, Global, Hint, Inst, TrapCode, Type, Value};
+use dream_ir::{BinOp, Global, Hint, Inst, TrapCode, Value};
 use dream_thir::Intrinsic as I;
 use dream_thir::*;
 
@@ -18,8 +18,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     pub fn watch_table(&mut self) -> Value {
         if !self.cx.opts.watched {
-            let none = self.b.i64(0);
-            return self.b.cast(CastOp::IntToPtr, Type::PTR, none);
+            return self.b.iconst(self.b.pointer(), 0);
         }
         let g = self.cx.global(Global { name: "std.watch.table".into(), zeroed: TABLE_BYTES, align_log2: 4, writable: true, ..Global::default() });
         self.b.ins(Inst::GlobalAddr(g, 0))
@@ -30,8 +29,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return self.points_table();
         }
         if !self.cx.opts.covered {
-            let none = self.b.i64(0);
-            return self.b.cast(CastOp::IntToPtr, Type::PTR, none);
+            return self.b.iconst(self.b.pointer(), 0);
         }
         let g = self.cx.global(Global { name: COVER_TABLE.into(), zeroed: COVER_BYTES, align_log2: 6, writable: true, ..Global::default() });
         self.b.ins(Inst::GlobalAddr(g, 0))
@@ -54,7 +52,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let ops = args
             .iter()
             .map(|v| {
-                let v = if self.b.ty(*v) == Type::PTR { self.b.cast(CastOp::PtrToInt, Type::I64, *v) } else { *v };
+                let v = if self.b.ty(*v).is_ptr() { self.b.number_of(*v) } else { *v };
                 Operand { place: Place::Val(Vals::of(&[v])), lay: word, mode: Mode::Read }
             })
             .collect();
@@ -69,7 +67,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.b.seal(goes_on);
     }
     fn many(&mut self, l: Lay, count: Value) -> Value {
-        let size = self.b.i64(l.size as i64);
+        let size = self.b.size(l.size as i64);
         self.b.bin(BinOp::Mul, size, count)
     }
     pub fn watch_reads(&mut self, p: Value, t: Ty, count: Option<Value>) {
@@ -77,8 +75,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return;
         }
         let l = self.solid_lay(t);
-        let count = count.unwrap_or_else(|| self.b.i64(1));
-        let (bytes, align) = (self.many(l, count), self.b.i64(l.align as i64));
+        let count = count.unwrap_or_else(|| self.b.size(1));
+        let (bytes, align) = (self.many(l, count), self.b.size(l.align as i64));
         self.asks(self.cx.lang.watch_reads, &[p, bytes, align]);
     }
     pub fn watch_value(&mut self, p: Value, t: Ty) {
@@ -92,7 +90,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             _ => None,
         };
         if let Some(most) = most {
-            let (size, most) = (self.b.i64(l.size as i64), self.b.i64(most));
+            let (size, most) = (self.b.size(l.size as i64), self.b.size(most));
             self.asks(self.cx.lang.watch_below, &[p, size, most]);
         }
     }
@@ -101,8 +99,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return;
         }
         let l = self.solid_lay(t);
-        let count = count.unwrap_or_else(|| self.b.i64(1));
-        let (bytes, align) = (self.many(l, count), self.b.i64(l.align as i64));
+        let count = count.unwrap_or_else(|| self.b.size(1));
+        let (bytes, align) = (self.many(l, count), self.b.size(l.align as i64));
         self.asks(self.cx.lang.watch_writes, &[p, bytes, align]);
     }
 
@@ -119,7 +117,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             I::PtrCast => {
                 let align = self.solid_lay(targs[1]).align;
                 if align > self.solid_lay(t).align {
-                    let align = self.b.i64(align as i64);
+                    let align = self.b.size(align as i64);
                     self.asks(self.cx.lang.watch_aligned, &[v[0], align]);
                 }
             }
@@ -137,7 +135,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             I::SliceFromRaw | I::MutSliceFromRaw => self.watch_reads(v[0], t, Some(v[1])),
             I::SimdLoad | I::SimdStore => {
                 let TyKind::ConstInt(lanes) = targs[1].kind() else { return };
-                let lanes = self.b.i64(lanes as i64);
+                let lanes = self.b.size(lanes as i64);
                 if op == I::SimdLoad { self.watch_reads(v[0], t, Some(lanes)) } else { self.watch_writes(v[0], t, Some(lanes)) }
             }
             I::AtomicStore | I::AtomicPut | I::AtomicPublish | I::VolatileStore => self.watch_writes(v[0], t, None),

@@ -282,12 +282,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.b.seal(over);
     }
     fn close_all(&mut self, elem: Lay, count: u64, at: Addr) {
-        let zero = self.b.i64(0);
-        let i = self.b.new_var(Type::I64, zero);
+        let zero = self.b.size(0);
+        let i = self.b.new_var(self.b.word(), zero);
         let over = self.b.join(0);
         self.b.loop_begin();
         let k = self.b.get(i);
-        let all = self.b.i64(count as i64);
+        let all = self.b.size(count as i64);
         let more = self.b.cmp(Cc::Ult, k, all);
         let inside = self.b.join(0);
         self.b.branch(more, inside, over, Hint::None);
@@ -295,7 +295,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let from = self.pointer(at);
         let item = self.b.addr(from, k, elem.stride(), 0);
         self.close_iterator(elem.ty, Addr::ptr(item));
-        let one = self.b.i64(1);
+        let one = self.b.size(1);
         let next = self.b.bin(BinOp::Add, k, one);
         self.b.set(i, next);
         self.b.loop_end();

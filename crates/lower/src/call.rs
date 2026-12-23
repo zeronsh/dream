@@ -1017,7 +1017,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let node = self.env_find(Ty::new(TyKind::Service(self.cx.lang.alloc, &[])));
         let method = self.cx.p.services[&self.cx.lang.alloc].methods.iter().find(|m| m.0.as_str() == method).unwrap().1;
         let (ul, pl) = (self.lay(Ty::USIZE), self.lay(Ty::ptr(Ty::U8)));
-        let (n, a) = (self.b.i64(size as i64), self.b.i64(align as i64));
+        let (n, a) = (self.b.size(size as i64), self.b.size(align as i64));
         let read = |v, lay| Operand { place: Place::Val(Vals::of(&[v])), lay, mode: Mode::Read };
         let ops = p.map(|p| read(p, pl)).into_iter().chain([read(n, ul), read(a, ul)]).collect();
         let out = self.frames[self.fr].out;

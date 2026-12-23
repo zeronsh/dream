@@ -335,7 +335,7 @@ fn sound(m: &Model, s: T) -> Option<bool> {
             let (lo, hi) = (int(1)?, int(2)?);
             sound(m, ar.arg(s, 0))? && 0 <= lo && lo <= hi && hi <= m.value(ar.arg(s, 0))?.seq()?.len()
         }
-        Op::Rep => (0..=value::LONGEST).contains(&int(1)?),
+        Op::Rep => (0..=value::longest()).contains(&int(1)?),
         Op::Store => sound(m, ar.arg(s, 0))? && (0..m.value(ar.arg(s, 0))?.seq()?.len()).contains(&int(1)?),
         Op::Cat => sound(m, ar.arg(s, 0))? && sound(m, ar.arg(s, 1))?,
         _ => true,

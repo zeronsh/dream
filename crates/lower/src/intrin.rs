@@ -157,7 +157,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 }
                 let TyKind::Adt(_, &[item]) = l.ty.kind() else { unreachable!() };
                 let item = self.lay(item);
-                let (none, zero) = (self.dangling(item), self.b.i64(0));
+                let (none, zero) = (self.dangling(item), self.b.size(0));
                 let (ptr, cap) = self.spent_buffer(p, il, item).unwrap_or((none, zero));
                 return Place::Val(Vals::of(&[ptr, zero, cap]));
             }
@@ -173,6 +173,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             I::ForeignPlace => return self.place_of_c(args, l),
             I::ForeignEntry => return self.entry_of_c(args[0]),
             I::ForeignClosure => return self.entry_of_closure(args[0], args[1]),
+            I::HostCall => return self.call_host(args, l),
             I::WindowsCall | I::WindowsCallAt => return self.call_windows(op, args, l),
             I::BlackBox if !l.ssa || l.n() != 1 => {
                 let p = self.eval(args[0], dst);
@@ -209,11 +210,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let r = match op {
             I::SizeOf => {
                 let x = self.solid_lay(t0).size;
-                self.b.i64(x as i64)
+                self.b.size(x as i64)
             }
             I::AlignOf => {
                 let x = self.solid_lay(t0).align;
-                self.b.i64(x as i64)
+                self.b.size(x as i64)
             }
             I::IsCopy => {
                 let c = resolve::is_copy(self.cx.p, t0);
@@ -225,24 +226,30 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 if el.zero() { v[0] } else { self.b.addr(v[0], v[1], el.stride(), 0) }
             }
             I::PtrCast | I::LooseCast => v[0],
-            I::PtrToInt => self.b.cast(CastOp::PtrToInt, Type::I64, v[0]),
-            I::IntToPtr => self.b.cast(CastOp::IntToPtr, Type::PTR, v[0]),
+            I::PtrToInt => self.b.number_of(v[0]),
+            I::IntToPtr => self.b.pointer_at(v[0]),
             I::PtrCopy | I::PtrMove => {
                 let el = self.solid_lay(t0);
                 if !el.zero() {
-                    let size = self.b.i64(el.size as i64);
-                    let n = self.b.bin(B::Mul, v[2], size);
+                    let n = self.b.times(v[2], el.size);
                     let a = el.align.trailing_zeros() as u8;
                     self.b.emit(if op == I::PtrCopy { Inst::MemCopy(v[0], v[1], n, a) } else { Inst::MemMove(v[0], v[1], n, a) });
                 }
                 return Self::unit();
             }
             I::PtrSet => {
-                self.b.emit(Inst::MemSet(v[0], v[1], v[2], 0));
+                let n = self.b.wide(v[2]);
+                self.b.emit(Inst::MemSet(v[0], v[1], n, 0));
                 return Self::unit();
             }
-            I::PtrEqBytes => self.b.ins(Inst::MemEq(v[0], v[1], v[2])),
-            I::PtrCmpBytes => self.b.ins(Inst::MemCmp(v[0], v[1], v[2])),
+            I::PtrEqBytes => {
+                let n = self.b.wide(v[2]);
+                self.b.ins(Inst::MemEq(v[0], v[1], n))
+            }
+            I::PtrCmpBytes => {
+                let n = self.b.wide(v[2]);
+                self.b.ins(Inst::MemCmp(v[0], v[1], n))
+            }
             I::SliceFromRaw | I::MutSliceFromRaw | I::StrFromBytes | I::StrBytes => return Place::Val(v),
             I::SlicePtr => v[0],
             I::Clz | I::Ctz | I::Popcnt => {
@@ -516,12 +523,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let is = self.cx.opts.target.form != Form::Static;
                 self.b.iconst(Type::B1, is as i64)
             }
-            I::OnMacos | I::OnIos | I::OnArm | I::OnWindows => {
+            I::OnMacos | I::OnIos | I::OnArm | I::OnWindows | I::OnWasm | I::OnWeb => {
                 let target = self.cx.opts.target;
                 let is = match op {
                     I::OnMacos => target.os.is_apple(),
                     I::OnIos => target.os.is_ios(),
                     I::OnWindows => target.os == Os::Windows,
+                    I::OnWasm => target.arch == Arch::Wasm32,
+                    I::OnWeb => target.os == Os::Web,
                     _ => target.arch == Arch::A64,
                 };
                 self.b.iconst(Type::B1, is as i64)
@@ -533,7 +542,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             I::CpuFeatures if self.cx.opts.target.arch == Arch::A64 && self.cx.opts.target.os.is_apple() => self.b.iconst(ty, EVERY_APPLE_PROCESSOR),
             I::CpuFeatures => {
                 let t = self.b.ins(Inst::ThreadPtr);
-                self.b.load(ty, t, CPU_FEATURES_WORD * 8, Mem::natural(ty).with(Mem::DEREF))
+                self.b.load(ty, t, self.b.word_at(CPU_FEATURES_WORD), Mem::natural(ty).with(Mem::DEREF))
             }
             I::ShaMessageSecond | I::ShaRounds | I::ShaHash | I::ShaHashSecond | I::ShaSchedule | I::CarrylessLow | I::CarrylessHigh if self.has_no_instruction(op, ty) => {
                 self.b.trap(TrapCode::Unreachable);
@@ -565,18 +574,19 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             I::AesUndoLastRound => self.b.ins(Inst::Digest(DigestOp::AesDecLast, v[0], v[1])),
             I::EntryStack => {
                 let t = self.b.ins(Inst::ThreadPtr);
-                self.b.load(ty, t, ENTRY_STACK_WORD * 8, Mem::natural(ty))
+                self.b.load(ty, t, self.b.word_at(ENTRY_STACK_WORD), Mem::natural(ty))
             }
             I::SwitchStack | I::SwitchTask => {
-                let to = self.b.cast(CastOp::IntToPtr, Type::PTR, v[1]);
+                let to = self.b.pointer_at(v[1]);
                 let block = if op == I::SwitchTask { v[3] } else { Value::NONE };
                 self.b.ins(Inst::SwitchStack { save: v[0], to, arg: v[2], block })
             }
             I::CallAddr => {
                 let abi = crate::abi::plain(self.cx, &[Ty::USIZE], Ty::USIZE);
                 let sig = self.local_sig(&abi.sig);
-                let f = self.b.cast(CastOp::IntToPtr, Type::PTR, v[0]);
-                self.b.call(dream_ir::Callee::Indirect(f, sig), &[v[1]], &[Type::I64])[0]
+                let f = self.b.pointer_at(v[0]);
+                let word = self.b.word();
+                self.b.call(dream_ir::Callee::Indirect(f, sig), &[v[1]], &[word])[0]
             }
             I::CallSystem => {
                 let word = Param::new(Type::I64);
@@ -617,15 +627,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             I::ServiceData => match self.env_find(t0).addr {
                 Some(a) => {
                     let p = self.pointer(a);
-                    self.b.cast(CastOp::PtrToInt, Type::I64, p)
+                    self.b.number_of(p)
                 }
-                None => self.b.i64(0),
+                None => self.b.size(0),
             },
             I::TypeInfo | I::TokenOp | I::CodeOp => {
                 self.unsupported("a compile-time operation in running code");
                 return self.dead_place(l);
             }
-            I::Zeroed | I::Blank | I::RefPlace | I::RefLoad | I::PtrLoad | I::PtrPeek | I::PtrStore | I::AddrOf | I::SpentBuffer | I::Dispose | I::FnAddr | I::StackNeed | I::CCall | I::WindowsCall | I::WindowsCallAt | I::Foreign | I::ForeignWaits | I::ForeignVariadic | I::ForeignPointer | I::ForeignPlace | I::ForeignEntry | I::ForeignClosure => unreachable!(),
+            I::Zeroed | I::Blank | I::RefPlace | I::RefLoad | I::PtrLoad | I::PtrPeek | I::PtrStore | I::AddrOf | I::SpentBuffer | I::Dispose | I::FnAddr | I::StackNeed | I::CCall | I::WindowsCall | I::WindowsCallAt | I::HostCall | I::Foreign | I::ForeignWaits | I::ForeignVariadic | I::ForeignPointer | I::ForeignPlace | I::ForeignEntry | I::ForeignClosure => unreachable!(),
         };
         one(r)
     }
@@ -758,7 +768,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let ty = self.b.ty(v);
         let (bytes, whole) = (ty.scalar_bytes(), Mem::align(ty.bytes()));
-        let count = self.b.i64(ty.lanes() as i64);
+        let count = self.b.size(ty.lanes() as i64);
         let inside = self.b.cmp(Cc::Ult, lane, count);
         self.b.check(inside, TrapCode::Bounds);
         let slot = self.b.slot(ty.bytes() as u64, ty.bytes());
@@ -805,6 +815,29 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let (f, _) = self.cx.inst(InstKey { def: DefId::NONE, part: Part::Extern(name, given.len() as u8), args: &[] });
         Place::Val(Vals::of(&self.b.call(dream_ir::Callee::Func(f), &given, &[Type::I64])))
+    }
+    fn call_host(&mut self, args: &[ExprId], l: Lay) -> Place {
+        if self.cx.opts.target.arch != Arch::Wasm32 {
+            self.b.trap(TrapCode::Unreachable);
+            return self.dead_place(l);
+        }
+        let ExprKind::Str(name) = self.kind(args[0]) else {
+            self.unsupported("a function of the host whose name is not written out");
+            return self.dead_place(l);
+        };
+        let words = match self.kind(args[1]) {
+            ExprKind::Tuple(words) => self.body().expr_lists[words].to_vec(),
+            _ => vec![args[1]],
+        };
+        let given: Vec<Value> = words.iter().flat_map(|w| self.value(*w).to_vec()).collect();
+        if self.b.dead() {
+            return self.dead_place(l);
+        }
+        let params = given.iter().map(|v| Param::new(self.b.f.ty(*v))).collect();
+        let rets: Vec<Type> = l.comps.iter().map(|c| c.ty).collect();
+        let sig = crate::c::kept(Sig { params, rets: rets.clone(), conv: dream_ir::Conv::Wasm, ..Sig::default() });
+        let (f, _) = self.cx.inst(InstKey { def: DefId::NONE, part: Part::Import(name, sig), args: &[] });
+        Place::Val(Vals::of(&self.b.call(dream_ir::Callee::Func(f), &given, &rets)))
     }
     fn call_windows(&mut self, op: Intrinsic, args: &[ExprId], l: Lay) -> Place {
         if self.cx.opts.target.os != Os::Windows {
@@ -856,11 +889,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let (id, _) = self.cx.inst(key);
         let r = if op == Intrinsic::FnAddr {
             let p = self.b.ins(Inst::FuncAddr(id));
-            self.b.cast(CastOp::PtrToInt, Type::I64, p)
+            self.b.number_of(p)
         } else {
             let g = self.cx.stack_need(id);
             let p = self.b.ins(Inst::GlobalAddr(g, 0));
-            self.b.load(Type::I64, p, 0, Mem::natural(Type::I64))
+            let word = self.b.word();
+            self.b.load(word, p, 0, Mem::natural(word))
         };
         Place::Val(Vals::of(&[r]))
     }

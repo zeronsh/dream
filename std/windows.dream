@@ -11,7 +11,7 @@ const RELEASE: usize = 0x8000
 const READ_WRITE: usize = 4
 const NO_ACCESS: usize = 1
 
-const HERE: usize = 0xffff_ffff_ffff_ff9c
+const HERE: usize = -100 as usize
 const HANDLE_WORD: usize = 21
 const NOT_FOUND: isize = -2
 const NOT_PERMITTED: isize = -1
@@ -174,7 +174,7 @@ pub fn become(fd: usize, other: usize) -> isize {
 
 pub fn alarm(seconds: usize) {
     const ONCE: usize = 8
-    const THIS_PROCESS: usize = 0xffff_ffff_ffff_ffff
+    const THIS_PROCESS: usize = usize.MAX
     let timer = word_of_process(ALARM)
     if timer.load() != 0 {
         windows_call("ChangeTimerQueueTimer@kernel32", [0, timer.load(), seconds * 1000, 0])
@@ -291,7 +291,7 @@ pub fn core() -> usize {
 }
 
 pub fn processors() -> usize {
-    const THIS_PROCESS: usize = 0xffff_ffff_ffff_ffff
+    const THIS_PROCESS: usize = usize.MAX
     var masks = [0u64; 2]
     let at = addr_of_mut(mut masks)
     windows_call("GetProcessAffinityMask@kernel32", [THIS_PROCESS, at.address(), at.address() + 8])
@@ -1232,7 +1232,7 @@ pub fn forget_lookup(at: ptr<Lookup>) {
 const OF_BELL: usize = 1
 const OF_CLOCK: usize = 2
 const OF_OPERATIONS: usize = 3
-const NOWHERE: usize = 0xffff_ffff_ffff_ffff
+const NOWHERE: usize = usize.MAX
 
 @internal
 pub fn open_port() -> (isize, u32) {
@@ -1797,7 +1797,7 @@ pub fn write_to(fd: usize, at: usize, len: usize, position: usize) -> isize {
 }
 
 pub fn write_parts(fd: usize, parts: usize, count: usize, position: usize) -> isize {
-    const AT_ITS_PLACE: usize = 0xffff_ffff_ffff_ffff
+    const AT_ITS_PLACE: usize = usize.MAX
     var total = 0usize
     for i in 0..count {
         let [at, len] = int_to_ptr<[usize; 2]>(parts + i * 16).load()
@@ -2451,7 +2451,7 @@ fn mark(fd: usize, mark: u32) {
     atomic_store(facts, atomic_load(facts) | mark)
 }
 
-const PLACE_OF_LOCK: usize = 0x7fff_ffff_ffff_fffe
+const PLACE_OF_LOCK: usize = usize.MAX / 2 - 1
 
 pub fn unlock_file(fd: usize) -> isize {
     const NOT_LOCKED: isize = -5
@@ -2777,7 +2777,7 @@ pub enum Failing {
 
 pub const OWN_GROUP: usize = 1
 pub const OWN_SESSION: usize = 2
-pub const GROUP_OF: usize = 1 << 62
+pub const GROUP_OF: usize = 1 << usize.BITS - 2
 
 pub fn launch(start: Start) -> (isize, Failing) {
     let environment_units = list_size(start.environment) + 2
@@ -2913,7 +2913,7 @@ fn place_of_program(path: usize, folder: usize, folder_at: ptr<u16>, into: ptr<u
     if result == 0 || result >= PLACE_UNITS { TOO_LONG } else { 0 }
 }
 
-const THIS_PROCESS: usize = 0xffff_ffff_ffff_ffff
+const THIS_PROCESS: usize = usize.MAX
 const SAME_RIGHTS: usize = 2
 
 fn duplicated(handle: usize, inherited: bool) -> usize {
@@ -3135,7 +3135,7 @@ fn end_screen_with(screen: usize, process: usize) {
 }
 
 pub fn leave_screen(screen: usize, child: usize) {
-    const UNTIL_IT_IS_DONE: usize = 0xffff_ffff_ffff_ffff
+    const UNTIL_IT_IS_DONE: usize = usize.MAX
     let known = screen_at(screen)
     let Screen { typed, wait, process, .. } = known.load()
     if wait != 0 { windows_call("UnregisterWaitEx@kernel32", [wait, UNTIL_IT_IS_DONE]) }
@@ -3530,7 +3530,7 @@ pub fn own_usage(usage: usize) -> isize {
     0
 }
 
-const THIS_THREAD: usize = 0xffff_ffff_ffff_fffe
+const THIS_THREAD: usize = -2 as usize
 
 pub fn name_thread(name: usize) {
     var units: [u16; 32] = blank()

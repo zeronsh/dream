@@ -88,6 +88,7 @@ const END: u32 = u32::MAX - 1;
 
 struct Dec<'a> {
     m: &'a Module,
+    narrow: bool,
     f: &'a Function,
     cfg: Cfg,
     code: Code,
@@ -135,6 +136,7 @@ pub fn decode(m: &Module, id: FuncId, f: &Function, global: &mut dyn FnMut(Globa
     let n = f.values.len();
     let mut d = Dec {
         m,
+        narrow: m.narrow,
         f,
         cfg: Cfg::compute(f),
         code: Code { id, ops: vec![], pool: vec![], words: vec![], generic: vec![], regs: 0, frame: 0, frame_align: 16, spans: vec![] },
@@ -908,6 +910,12 @@ impl Dec<'_> {
         (None, 0, t, disp as u32)
     }
 
+    fn cut(&mut self, d: u32) {
+        if self.narrow {
+            self.op(Opc::Trunc32, 0, d, d, 0);
+        }
+    }
+
     fn inst(&mut self, i: InstId, global: &mut dyn FnMut(GlobalId) -> u64) {
         use Inst::*;
         let f = self.f;
@@ -936,12 +944,13 @@ impl Dec<'_> {
             Nop | Prefetch(_) | Pause | Fence(_) | Assume(_) | Valid(..) => {}
             Iconst(..) | Fconst(..) | Vconst(..) => unreachable!(),
             GlobalAddr(g, o) => {
-                let a = global(g).wrapping_add(o as i64 as u64);
+                let a = global(g).wrapping_add(o as i64 as u64) & sem::mask(bits);
                 self.word(d, a);
             }
-            FuncAddr(g) => self.word(d, crate::memory::func_addr(g)),
+            FuncAddr(g) => self.word(d, crate::memory::func_addr(self.narrow, g)),
             SlotAddr(s, o) => {
                 self.op(Opc::SlotAddr, 0, d, (self.slots[s.0 as usize] as i64 + o as i64) as u32, 0);
+                self.cut(d);
             }
             ThreadPtr => {
                 self.op(Opc::ThreadPtr, 0, d, 0, 0);
@@ -981,8 +990,8 @@ impl Dec<'_> {
                     return self.generic(i, d);
                 } else {
                     match o {
-                        CastOp::Zext | CastOp::Bitcast | CastOp::PtrToInt | CastOp::IntToPtr => self.op(Opc::Mov, 0, d, r, 0),
-                        CastOp::Trunc if bits == 32 => self.op(Opc::Trunc32, 0, d, r, 0),
+                        CastOp::Zext | CastOp::Bitcast | CastOp::PtrToInt | CastOp::IntToPtr if bits >= from.scalar_bits() => self.op(Opc::Mov, 0, d, r, 0),
+                        CastOp::Trunc | CastOp::IntToPtr if bits == 32 => self.op(Opc::Trunc32, 0, d, r, 0),
                         CastOp::Trunc => self.op(Opc::AndI, 0, d, r, sem::mask(bits) as u32),
                         CastOp::Sext => self.op(Opc::Sext, 64 - from.scalar_bits() as u16, d, r, 64 - bits),
                         _ => self.op(Opc::Cast, o as u16, d, r, from.0 as u32 | (to.0 as u32) << 8),
@@ -1058,6 +1067,7 @@ impl Dec<'_> {
                 let b = self.r(base);
                 if index.is_none() {
                     self.op(Opc::AddI64, 0, d, b, disp as u32);
+                    self.cut(d);
                     return;
                 }
                 let ix = self.r(index);
@@ -1073,6 +1083,7 @@ impl Dec<'_> {
                 if disp != 0 {
                     self.op(Opc::AddI64, 0, d, d, disp as u32);
                 }
+                self.cut(d);
             }
             Load(ty, p, o, _) => self.load(ty, d, p, o),
             Store(v, p, o, _) => self.store(v, p, o),

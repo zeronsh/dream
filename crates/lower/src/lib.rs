@@ -348,7 +348,7 @@ pub(crate) fn assemble(cx: &Cx, bodies: Lowered, root: FuncId) -> Assembled {
     order.iter().enumerate().for_each(|(k, f)| func[f.0 as usize] = FuncId(k as u32));
     kept.iter().enumerate().for_each(|(k, g)| global[g.0 as usize] = GlobalId(k as u32));
 
-    let mut m = Module::default();
+    let mut m = Module { narrow: cx.opts.target.is_narrow(), ..Module::default() };
     let mut sigs: FxHashMap<Sig, SigId> = FxHashMap::default();
     let mut sig_ids: FxHashMap<FuncId, Vec<SigId>> = FxHashMap::default();
     for f in with_sigs {
@@ -359,7 +359,7 @@ pub(crate) fn assemble(cx: &Cx, bodies: Lowered, root: FuncId) -> Assembled {
     let (decls, bodies, reads) = dream_base::par::par_unzip(ordered, FUNCTIONS_PER_TASK, |_, (f, c)| {
         let inst = cx.inst_of(f);
         let span = cx.placed(cx.p.defs.get(inst.key.def).map_or(dream_base::Span::NONE, |d| d.span));
-        let decl = FuncDecl { name: cx.name_of(&inst.key), sig: inst.abi.sig.passed_in_halves(dream_ir::Type::MAX_PASSED_BYTES), attrs: inst.abi.attrs, span };
+        let decl = FuncDecl { name: cx.name_of(&inst.key), sig: inst.abi.sig.passed_in_halves(dream_ir::Type::MAX_PASSED_BYTES), attrs: dream_ir::FuncAttrs { narrow: m.narrow, ..inst.abi.attrs }, span };
         let Some(c) = c else { return (decl, None, Default::default()) };
         let Compiled { f: mut body, reads, .. } = *c;
         renumber(&mut body, |s| {

@@ -126,7 +126,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.b.branch(ended, over, running, Hint::None);
 
         self.b.seal(running);
-        let p = self.load(frame_at, Type::PTR);
+        let p = self.load(frame_at, self.b.pointer());
         let inner = Addr::ptr(p).add(small.fields()[0].off);
         self.scopes.push(Scope::Defer { frame, env, action: Action::EndState { frame: p, size, align }, base: self.b.base(), exits: vec![] });
         let state = self.load(state_at, Type::I32);

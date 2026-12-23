@@ -383,7 +383,7 @@ fn steady(op: Intrinsic) -> bool {
     use Intrinsic::*;
     !matches!(
         op,
-        AtomicLoad | AtomicPeek | AtomicObserve | AtomicStore | AtomicPut | AtomicPublish | AtomicTally | AtomicAdd | AtomicSub | AtomicAnd | AtomicOr | AtomicXchg | AtomicCas | AtomicChange | AtomicReplace | VolatileLoad | VolatileStore | Fence | FenceOf | Syscall | CCall | WindowsCall | WindowsCallAt | Foreign | ForeignWaits | ForeignVariadic | ForeignPointer | ThreadPtr | WatchTable | CoverTable | OrderTable | SwitchStack | SwitchTask | CallAddr | CallSystem | StackNeed | EntryStack | CycleCount | Pause | BlackBox | ServiceData | SpentBuffer | Dispose | IsAssociative | PtrLoad | PtrPeek | PtrStore | PtrCopy | PtrMove | PtrSet | RefPlace
+        AtomicLoad | AtomicPeek | AtomicObserve | AtomicStore | AtomicPut | AtomicPublish | AtomicTally | AtomicAdd | AtomicSub | AtomicAnd | AtomicOr | AtomicXchg | AtomicCas | AtomicChange | AtomicReplace | VolatileLoad | VolatileStore | Fence | FenceOf | Syscall | CCall | WindowsCall | WindowsCallAt | HostCall | Foreign | ForeignWaits | ForeignVariadic | ForeignPointer | ThreadPtr | WatchTable | CoverTable | OrderTable | SwitchStack | SwitchTask | CallAddr | CallSystem | StackNeed | EntryStack | CycleCount | Pause | BlackBox | ServiceData | SpentBuffer | Dispose | IsAssociative | PtrLoad | PtrPeek | PtrStore | PtrCopy | PtrMove | PtrSet | RefPlace
     )
 }
 
@@ -398,7 +398,7 @@ enum Touch {
 fn touch(op: Intrinsic) -> Touch {
     use Intrinsic::*;
     match op {
-        AtomicStore | AtomicPut | AtomicPublish | AtomicTally | AtomicAdd | AtomicSub | AtomicAnd | AtomicOr | AtomicXchg | AtomicCas | AtomicChange | AtomicReplace | VolatileStore | Syscall | CCall | WindowsCall | WindowsCallAt | Foreign | ForeignWaits | ForeignVariadic | ForeignPointer | SwitchStack | SwitchTask | CallAddr | CallSystem => Touch::Acts,
+        AtomicStore | AtomicPut | AtomicPublish | AtomicTally | AtomicAdd | AtomicSub | AtomicAnd | AtomicOr | AtomicXchg | AtomicCas | AtomicChange | AtomicReplace | VolatileStore | Syscall | CCall | WindowsCall | WindowsCallAt | HostCall | Foreign | ForeignWaits | ForeignVariadic | ForeignPointer | SwitchStack | SwitchTask | CallAddr | CallSystem => Touch::Acts,
         AtomicLoad | AtomicPeek | AtomicObserve | VolatileLoad | RefPlace | ThreadPtr | WatchTable | StackNeed | EntryStack | CycleCount | ServiceData => Touch::Varies,
         PtrStore | PtrCopy | PtrMove | PtrSet | SimdStore => Touch::Writes,
         PtrLoad | PtrPeek | PtrEqBytes | PtrCmpBytes | SimdLoad => Touch::Reads,

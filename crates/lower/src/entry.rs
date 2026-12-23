@@ -314,18 +314,19 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.bare_frame(self.cx.lang.run_tests);
         let sl = self.lay(Ty::STR);
         let tests = self.cx.tests();
-        let mut g = dream_ir::Global { data: vec![0; 16 * tests.len()], align_log2: 3, ..Default::default() };
+        let word = self.cx.word() as usize;
+        let mut g = dream_ir::Global { data: vec![0; 2 * word * tests.len()], align_log2: word.trailing_zeros() as u8, ..Default::default() };
         for (i, t) in tests.iter().enumerate() {
             let name = self.cx.p.defs[*t].name;
             if name.as_str().is_empty() {
-                g.data[16 * i] = 1;
+                g.data[2 * word * i] = 1;
             } else {
-                g.relocs.push((16 * i as u32, Sym::Global(self.cx.bytes_global(name.as_str().as_bytes())), 0));
+                g.relocs.push(((2 * word * i) as u32, Sym::Global(self.cx.bytes_global(name.as_str().as_bytes())), 0));
             }
-            g.data[16 * i + 8..16 * i + 16].copy_from_slice(&(name.as_str().len() as u64).to_le_bytes());
+            g.data[(2 * i + 1) * word..][..word].copy_from_slice(&(name.as_str().len() as u64).to_le_bytes()[..word]);
         }
         let ptr = if tests.is_empty() { self.dangling(sl) } else { self.pointer(Addr::global(self.cx.global(g))) };
-        let n = self.b.i64(tests.len() as i64);
+        let n = self.b.size(tests.len() as i64);
         let table = Ty::new(TyKind::Closure(DefId::NONE, TEST_TABLE, &[]));
         let (names, tl) = (self.lay(Ty::slice(Ty::STR)), self.lay(table));
         let ops = vec![Operand { place: Place::Val(self.pair(ptr, n)), lay: names, mode: Mode::Read }, Operand { place: Self::unit(), lay: tl, mode: Mode::Read }];

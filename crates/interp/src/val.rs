@@ -45,6 +45,9 @@ impl Val {
     pub fn ptr(v: u64) -> Val {
         Val::new(Type::PTR, v)
     }
+    pub fn pointer(narrow: bool, v: u64) -> Val {
+        if narrow { Val::new(Type::PTR32, v as u32 as u64) } else { Val::ptr(v) }
+    }
     pub fn uninit(ty: Type) -> Val {
         let mut v = Val::new(ty, 0);
         for i in 0..ty.lanes() {
@@ -139,7 +142,7 @@ impl std::fmt::Debug for Val {
             let mut s = match self.ty.scalar() {
                 Type::F32 => format!("{:?}", f32::from_bits(v as u32)),
                 Type::F64 => format!("{:?}", f64::from_bits(v)),
-                Type::PTR => format!("{v:#x}"),
+                Type::PTR | Type::PTR32 => format!("{v:#x}"),
                 t => sem::sx(v, if t == Type::B1 { 8 } else { t.scalar_bits() }).to_string(),
             };
             match self.lane_undef(i) {
@@ -206,6 +209,10 @@ impl Default for Limits {
 }
 
 pub(crate) fn can_be_called_as(callee: &Sig, call: &Sig) -> bool {
-    let word = |t: Type| if t == Type::PTR { Type::I64 } else { t };
+    let word = |t: Type| match t {
+        Type::PTR => Type::I64,
+        Type::PTR32 => Type::I32,
+        t => t,
+    };
     callee.params.iter().map(|p| word(p.ty)).eq(call.params.iter().map(|p| word(p.ty))) && callee.errs == call.errs && (callee.rets == call.rets || callee.rets.is_empty() && callee.errs.is_none())
 }

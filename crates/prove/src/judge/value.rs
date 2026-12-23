@@ -2,7 +2,7 @@ use dream_base::hash::FxHasher;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
-pub const LONGEST: i128 = i64::MAX as i128;
+pub use dream_base::word::longest;
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
 pub enum V {

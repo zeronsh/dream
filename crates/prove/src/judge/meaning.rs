@@ -1,4 +1,4 @@
-use super::value::{LONGEST, Seq, V, all, mix};
+use super::value::{Seq, V, all, longest, mix};
 use crate::term::{Arena, K, Op, Sort, T};
 use dream_base::{FxHashMap, Symbol};
 
@@ -6,10 +6,13 @@ const DEEPEST: u32 = 3;
 const FUEL: u32 = 30_000;
 const ROUNDS: usize = 6;
 pub const DOMAIN: [i128; 9] = [0, 1, 2, 3, 4, -1, 5, 6, 9];
-const BITS: [u32; 10] = [8, 16, 32, 64, 64, 8, 16, 32, 64, 64];
+
+fn bits(ty: u64) -> u32 {
+    [8, 16, 32, 64, dream_base::word::bits()][ty as usize % 5]
+}
 
 pub fn wrapped(ty: u64, x: i128) -> i128 {
-    let size = 1i128 << BITS[ty as usize];
+    let size = 1i128 << bits(ty);
     let low = x.rem_euclid(size);
     if ty < 5 && low >= size / 2 { low - size } else { low }
 }
@@ -113,7 +116,7 @@ impl<'a> Model<'a> {
                     let huge = matches!(self.style, 3 | 4) && pick & 7 == 0;
                     let runs = (pick >> 8) % 5;
                     let one = |i: u64| {
-                        let n = if huge && i == 0 { [LONGEST - 8, 1 << 40, LONGEST / 2][(pick >> 16) as usize % 3] } else { 1 };
+                        let n = if huge && i == 0 { [longest() - 8, (longest() + 1) >> 23, longest() / 2][(pick >> 16) as usize % 3] } else { 1 };
                         let of = mix((self.salt, kind.elem.0, (pick >> (20 + i * 4)) & if self.style == 1 { 1 } else { 3 }));
                         (self.sample(kind.elem, of, depth + 1), n)
                     };
@@ -303,7 +306,7 @@ impl<'a> Model<'a> {
                 _ => return None,
             },
             Op::Len => V::Int(match a[0] {
-                V::Seq(s) if s.len() <= LONGEST => s.len(),
+                V::Seq(s) if s.len() <= longest() => s.len(),
                 V::Seq(_) => return None,
                 x => (mix((self.salt, x, 6u8)) % 5) as i128,
             }),
@@ -331,7 +334,7 @@ impl<'a> Model<'a> {
             }
             Op::Cat => V::Seq(seq(0)?.then(seq(1)?)),
             Op::Rep => match int(1)? {
-                n if !(0..=LONGEST).contains(&n) => V::Seq(Seq::of([(a[0].clone(), (mix((self.salt, n)) % 4) as i128)])),
+                n if !(0..=longest()).contains(&n) => V::Seq(Seq::of([(a[0].clone(), (mix((self.salt, n)) % 4) as i128)])),
                 n => V::Seq(Seq::of([(a[0].clone(), n)])),
             },
             Op::Lit => V::Seq(Seq::of(a.into_iter().map(|v| (v.clone(), 1)))),
@@ -363,7 +366,7 @@ impl<'a> Model<'a> {
             Op::Sorted => V::Bool(seq(0)?.runs().windows(2).all(|w| self.rank(payload, &w[0].0) <= self.rank(payload, &w[1].0))),
             Op::App if payload > u64::MAX - 10 => {
                 let (ty, x) = (u64::MAX - payload, int(0)?);
-                V::Int((x - wrapped(ty, x)) >> BITS[ty as usize])
+                V::Int((x - wrapped(ty, x)) >> bits(ty))
             }
             Op::App => {
                 let args: Vec<V> = a.into_iter().cloned().collect();

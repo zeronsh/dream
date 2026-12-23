@@ -100,8 +100,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if self.b.as_const(n) == Some(0) {
             return self.b.goto(yes, &[]);
         }
-        let size = self.b.i64(size as i64);
-        let n = self.b.bin(B::Mul, n, size);
+        let n = self.b.times(n, size as u64);
         let c = self.b.ins(Inst::MemEq(a.0, b.0, n));
         self.b.branch(c, yes, no, Hint::None);
     }
@@ -151,9 +150,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if self.b.dead() {
             return;
         }
-        let zero = self.b.i64(0);
+        let zero = self.b.size(0);
         let done = self.b.join(0);
-        let iv = self.b.new_var(Type::I64, zero);
+        let iv = self.b.new_var(self.b.word(), zero);
         self.b.loop_begin();
         let i = self.b.get(iv);
         let body = self.b.join(0);
@@ -167,7 +166,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         self.b.seal(next);
         if !self.b.dead() {
-            let one = self.b.i64(1);
+            let one = self.b.size(1);
             let k = self.b.bin(B::Add, i, one);
             self.b.set(iv, k);
         }
@@ -201,6 +200,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let (pb, nb, _) = self.elements(b.0, b.1);
                 let shorter = self.b.bin(B::UMin, na, nb);
                 if el.ty == Ty::U8 {
+                    let shorter = self.b.wide(shorter);
                     let c = self.b.ins(Inst::MemCmp(pa, pb, shorter));
                     let zero = self.b.iconst(Type::I32, 0);
                     let c = self.three_way(Ty::I32, c, zero, floats);
@@ -212,7 +212,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                         s.b.goto(next, &[]);
                     });
                 }
-                let c = self.three_way(Ty::U64, na, nb, floats);
+                let c = self.three_way(Ty::USIZE, na, nb, floats);
                 self.b.goto(end, &[c]);
             }
             _ if matches!(a.1.kind, Kind::Scalar) && a.1.n() == 1 => {

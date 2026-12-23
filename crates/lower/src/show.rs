@@ -50,7 +50,7 @@ impl Shower<'_> {
         self.memory.read(at, &mut b[..bytes as usize]).then(|| u64::from_le_bytes(b))
     }
     fn word(&self, at: u64) -> Option<u64> {
-        self.number(at, 8)
+        self.number(at, self.cx.word() as u32)
     }
     fn name(&self, d: DefId) -> &'static str {
         self.cx.p.defs[d].name.as_str()
@@ -132,9 +132,9 @@ impl Shower<'_> {
                 *out += &if i.signed() { extended(bits, lay.size as u32).to_string() } else { bits.to_string() };
             }
             TyKind::Float(FloatTy::F32) => *out += &format!("{:?}", f32::from_bits(self.number(at, 4)? as u32)),
-            TyKind::Float(FloatTy::F64) => *out += &format!("{:?}", f64::from_bits(self.word(at)?)),
-            TyKind::Str => self.text(self.word(at)?, self.word(at + 8)?, out)?,
-            TyKind::Slice(t) => self.items(t, self.word(at)?, self.word(at + 8)?, depth, out)?,
+            TyKind::Float(FloatTy::F64) => *out += &format!("{:?}", f64::from_bits(self.number(at, 8)?)),
+            TyKind::Str => self.text(self.word(at)?, self.word(at + self.cx.word() as u64)?, out)?,
+            TyKind::Slice(t) => self.items(t, self.word(at)?, self.word(at + self.cx.word() as u64)?, depth, out)?,
             TyKind::View(t) => {
                 let inner = self.cx.layout(t);
                 let at = if inner.ssa { at } else { self.word(at)? };

@@ -68,7 +68,7 @@ fn build_as(cx: &Cx, s: Shape, attrs: FuncAttrs, conv: Conv) -> FnAbi {
     let errs = fallible.then(|| cx.layout(s.errs));
     let mut sig = Sig { conv, ..Sig::default() };
     let mut hidden = |l: Lay| {
-        sig.params.push(Param { flags: Param::NOALIAS | Param::NONNULL, deref: l.size as u32, align_log2: l.align.trailing_zeros() as u8, ..Param::new(Type::PTR) });
+        sig.params.push(Param { flags: Param::NOALIAS | Param::NONNULL, deref: l.size as u32, align_log2: l.align.trailing_zeros() as u8, ..Param::new(cx.pointer()) });
         sig.params.len() as u32 - 1
     };
     let ret_ptr = (!ret.ssa).then(|| hidden(ret));
@@ -80,7 +80,7 @@ fn build_as(cx: &Cx, s: Shape, attrs: FuncAttrs, conv: Conv) -> FnAbi {
         let at = (!l.zero()).then(|| {
             let pinned = if ctx == Some(i) && conv == Conv::Dream { Param::CTX } else { 0 };
             let unshared = if cx.handler_changes(*service, *h) { Param::UNSHARED } else { 0 };
-            sig.params.push(Param { flags: Param::NONNULL | pinned | unshared, deref: l.size as u32, align_log2: l.align.trailing_zeros() as u8, ..Param::new(Type::PTR) });
+            sig.params.push(Param { flags: Param::NONNULL | pinned | unshared, deref: l.size as u32, align_log2: l.align.trailing_zeros() as u8, ..Param::new(cx.pointer()) });
             sig.params.len() as u32 - 1
         });
         handlers.push(HandlerAbi { service: *service, ty: *h, at });
@@ -120,7 +120,7 @@ fn build_as(cx: &Cx, s: Shape, attrs: FuncAttrs, conv: Conv) -> FnAbi {
                 Mode::Read => Param::READONLY,
                 _ => Param::NOALIAS,
             };
-            sig.params.push(Param { flags: flags | Param::NONNULL, deref: if lay.lazy() { 0 } else { lay.size as u32 }, align_log2: if lay.lazy() { 0 } else { lay.align.trailing_zeros() as u8 }, ..Param::new(Type::PTR) });
+            sig.params.push(Param { flags: flags | Param::NONNULL, deref: if lay.lazy() { 0 } else { lay.size as u32 }, align_log2: if lay.lazy() { 0 } else { lay.align.trailing_zeros() as u8 }, ..Param::new(cx.pointer()) });
         } else {
             for (k, c) in lay.comps.iter().enumerate() {
                 let mut p = Param::new(c.ty);

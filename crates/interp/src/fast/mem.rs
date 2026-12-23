@@ -1,5 +1,6 @@
-use crate::memory::{HostMem, Kind};
+use crate::memory::{HostMem, Kind, NARROW_CONTS, NARROW_DATA};
 use crate::val::*;
+use dream_base::FxHashMap;
 use dream_base::alloc::Transient;
 
 #[derive(Clone, Copy)]
@@ -10,35 +11,86 @@ pub struct Region {
 }
 const DEAD: Region = Region { ptr: std::ptr::null_mut(), len: 0, writable_len: 0 };
 
+const NARROW_PAGE: u32 = 12;
+
 pub struct FastMem {
-    pub regions: Vec<Region>,
-    pub kinds: Vec<Kind>,
-    blocks: Vec<Option<Transient>>,
+    pub narrow: bool,
+    page: u32,
+    space: u64,
+    regions: Vec<Region>,
+    kinds: Vec<Kind>,
+    firsts: Vec<u32>,
+    blocks: FxHashMap<u32, Transient>,
     used: u64,
     limit: u64,
 }
 
 impl FastMem {
-    pub fn new(limit: u64) -> FastMem {
-        FastMem { regions: vec![DEAD], kinds: vec![Kind::Host], blocks: vec![None], used: 0, limit }
+    pub fn new(limit: u64, narrow: bool) -> FastMem {
+        let (page, space, first) = if narrow { (NARROW_PAGE, u32::MAX as u64, (NARROW_DATA >> NARROW_PAGE) as usize) } else { (32, u64::MAX, 1) };
+        let firsts = if narrow { vec![0; first] } else { vec![] };
+        FastMem { narrow, page, space, regions: vec![DEAD; first], kinds: vec![Kind::Host; first], firsts, blocks: FxHashMap::default(), used: 0, limit }
     }
     pub fn allocate(&mut self, kind: Kind, size: u64, writable: bool) -> Res<u64> {
         let charge = if kind == Kind::Slot { 0 } else { size + 64 };
-        if size >= 1 << 31 || self.used + charge > self.limit || self.regions.len() >= 1 << 31 {
+        let first = self.regions.len();
+        let pages = if self.narrow { (size >> self.page) as usize + 1 } else { 1 };
+        let most = if self.narrow { NARROW_CONTS as usize >> self.page } else { 1 << 31 };
+        if size >= 1 << 31 || self.used + charge > self.limit || first + pages > most {
             return Err(Stop::Memory);
         }
         self.used += charge;
         let block = Transient::zeroed(size as usize);
-        let id = self.regions.len() as u64;
-        self.regions.push(Region { ptr: block.start(), len: size, writable_len: if writable { size } else { 0 } });
-        self.kinds.push(kind);
-        self.blocks.push(Some(block));
-        Ok(id << 32)
+        for k in 0..pages {
+            let before = (k as u64) << (self.page & 31);
+            let len = size - before;
+            self.regions.push(Region { ptr: unsafe { block.start().add(before as usize) }, len, writable_len: if writable { len } else { 0 } });
+            self.kinds.push(kind);
+        }
+        if self.narrow {
+            self.firsts.resize(first + pages, first as u32);
+        }
+        self.blocks.insert(first as u32, block);
+        Ok(self.join(first as u32, 0))
+    }
+    pub fn split(&self, addr: u64) -> (u32, u64) {
+        let page = ((addr & self.space) >> self.page) as usize;
+        let offset = addr & ((1 << self.page) - 1);
+        match self.firsts.get(page) {
+            Some(first) => (*first, offset + ((page as u64 - *first as u64) << self.page)),
+            None => (page as u32, offset),
+        }
+    }
+    pub fn join(&self, region: u32, offset: u64) -> u64 {
+        ((region as u64) << self.page) + offset
+    }
+    pub fn kind(&self, region: u32) -> Option<Kind> {
+        self.kinds.get(region as usize).copied()
+    }
+    pub fn len(&self, region: u32) -> u64 {
+        self.regions.get(region as usize).map_or(0, |r| r.len)
+    }
+    pub fn is_sealed(&self, addr: u64) -> bool {
+        self.regions[self.split(addr).0 as usize].writable_len == 0
+    }
+    pub fn word(&self) -> u64 {
+        if self.narrow { 4 } else { 8 }
+    }
+    pub fn read_word(&self, addr: u64) -> Res<u64> {
+        let mut w = [0; 8];
+        let n = self.word();
+        w[..n as usize].copy_from_slice(self.slice(addr, n)?);
+        Ok(u64::from_le_bytes(w))
+    }
+    pub fn write_word(&mut self, addr: u64, v: u64) -> Res<()> {
+        let n = self.word();
+        self.slice_mut(addr, n)?.copy_from_slice(&v.to_le_bytes()[..n as usize]);
+        Ok(())
     }
     #[inline(always)]
     pub fn at(&self, addr: u64, len: u64, write: bool) -> Option<*mut u8> {
-        let r = self.regions.get((addr >> 32) as usize)?;
-        let off = addr & 0xffff_ffff;
+        let r = self.regions.get(((addr & self.space) >> (self.page & 63)) as usize)?;
+        let off = addr & ((1 << (self.page & 63)) - 1);
         let have = if write { r.writable_len } else { r.len };
         if off + len <= have { Some(unsafe { r.ptr.add(off as usize) }) } else { None }
     }
@@ -68,28 +120,34 @@ impl FastMem {
     }
     #[cold]
     pub fn fault<T>(&self, addr: u64, len: u64, write: bool) -> Res<T> {
-        let id = (addr >> 32) as usize;
-        ub(match self.regions.get(id) {
-            _ if addr < 1 << 32 => format!("access through null or a non-pointer ({addr:#x})"),
+        let (id, offset) = self.split(addr);
+        ub(match self.regions.get(id as usize) {
+            _ if id == 0 => format!("access through null or a non-pointer ({addr:#x})"),
             None => format!("access through an address that is not data ({addr:#x})"),
             Some(r) if r.ptr.is_null() => "access to freed memory".into(),
-            Some(r) if write && (addr & 0xffff_ffff) + len <= r.len => "write to read-only memory".into(),
-            Some(r) => format!("out-of-bounds access: {len} bytes at offset {} of a {}-byte allocation ({:?})", addr & 0xffff_ffff, r.len, self.kinds[id]),
+            Some(r) if write && offset + len <= r.len => "write to read-only memory".into(),
+            Some(r) => format!("out-of-bounds access: {len} bytes at offset {offset} of a {}-byte allocation ({:?})", r.len, self.kinds[id as usize]),
         })
     }
+    fn pages(&self, first: u32) -> std::ops::Range<usize> {
+        let first = first as usize;
+        first..first + self.firsts.get(first..).map_or(1, |f| f.iter().take_while(|p| **p as usize == first).count())
+    }
     pub fn release(&mut self, addr: u64) -> Res<()> {
-        let id = (addr >> 32) as usize;
-        let live = self.regions.get(id).is_some_and(|r| !r.ptr.is_null() && self.kinds[id] == Kind::Heap);
-        if !live || addr as u32 != 0 {
+        let (id, offset) = self.split(addr);
+        let live = self.regions.get(id as usize).is_some_and(|r| !r.ptr.is_null() && self.kinds[id as usize] == Kind::Heap);
+        if !live || offset != 0 {
             return ub("freeing memory that is not a live allocation");
         }
-        self.used -= self.regions[id].len + 64;
-        self.blocks[id] = None;
-        self.regions[id] = DEAD;
+        self.used -= self.regions[id as usize].len + 64;
+        self.blocks.remove(&id);
+        let pages = self.pages(id);
+        self.regions[pages].fill(DEAD);
         Ok(())
     }
     pub fn seal(&mut self, addr: u64) {
-        self.regions[(addr >> 32) as usize].writable_len = 0;
+        let pages = self.pages(self.split(addr).0);
+        self.regions[pages].iter_mut().for_each(|r| r.writable_len = 0);
     }
 }
 impl HostMem for FastMem {

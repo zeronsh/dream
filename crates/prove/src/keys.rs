@@ -325,7 +325,7 @@ pub fn keys(sh: &Shared, work: &[DefId], configuration: u64) -> (Vec<Key>, Closu
     let impls = sh.settled().map_or_else(|| k.impls(), |s| s.impls);
     let keys = par_map(roots.len(), 32, |i| {
         let r = roots[i];
-        let hash = StableHasher::default().u64(configuration | (sh.any_invariant as u64) << 1 | (sh.any_ghost() as u64) << 2).hash(impls).hash(closed[&r]).finish();
+        let hash = StableHasher::default().u64(configuration | (sh.any_invariant as u64) << 1 | (sh.any_ghost() as u64) << 2 | ((dream_base::word::bits() == 32) as u64) << 62).hash(impls).hash(closed[&r]).finish();
         Key { hash, mentions: own[&r].0.mentions.clone(), node: r }
     });
     (keys, Closures(own))

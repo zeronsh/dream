@@ -471,14 +471,11 @@ where
                         dream_ir::Sym::Global(g) => self.b.ins(Inst::GlobalAddr(g, add as i32)),
                         dream_ir::Sym::Func(f) => self.b.ins(Inst::FuncAddr(f)),
                     };
-                    match ty {
-                        Type::PTR => p,
-                        Type::I64 => self.b.cast(dream_ir::CastOp::PtrToInt, Type::I64, p),
-                        _ => {
-                            let bits = self.b.cast(dream_ir::CastOp::PtrToInt, Type::I64, p);
-                            self.b.cast(dream_ir::CastOp::Bitcast, ty, bits)
-                        }
+                    if ty.is_ptr() {
+                        return p;
                     }
+                    let bits = self.b.number_of(p);
+                    if ty.is_float() { self.b.cast(dream_ir::CastOp::Bitcast, ty, bits) } else { bits }
                 }
             };
         }
@@ -556,14 +553,14 @@ where
     fn to_int(&mut self, v: Value) -> Value {
         let ty = self.b.ty(v);
         match ty {
-            Type::PTR => self.b.cast(CastOp::PtrToInt, Type::I64, v),
+            t if t.is_ptr() => self.b.number_of(v),
             t if t.is_float() => self.b.cast(CastOp::Bitcast, Type::int_of_bytes(t.bytes()), v),
             _ => v,
         }
     }
     fn from_int(&mut self, v: Value, ty: Type) -> Value {
         match ty {
-            Type::PTR => self.b.cast(CastOp::IntToPtr, ty, v),
+            t if t.is_ptr() => self.b.pointer_at(v),
             t if t.is_float() => self.b.cast(CastOp::Bitcast, ty, v),
             _ => v,
         }
@@ -759,7 +756,7 @@ where
                     }
                 } else {
                     let several = cases.len() + rest.is_some() as usize > 2;
-                    let t = if several && ty == Type::PTR { self.b.cast(CastOp::PtrToInt, Type::I64, t) } else { t };
+                    let t = if several && ty.is_ptr() { self.b.number_of(t) } else { t };
                     self.b.switch(t, &cases, rest);
                 }
             }

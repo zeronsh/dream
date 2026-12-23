@@ -119,7 +119,7 @@ pub fn whole(ty: Type, u: u64) -> u64 {
     if u == 0 { 0 } else { sem::mask(ty.scalar_bits()) }
 }
 pub fn offset(mut p: Val, d: i64) -> Val {
-    p.w[0] = p.w[0].wrapping_add(d as u64);
+    p.w[0] = p.w[0].wrapping_add(d as u64) & sem::mask(p.ty.scalar_bits());
     p
 }
 

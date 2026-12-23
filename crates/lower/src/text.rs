@@ -3,7 +3,7 @@ use crate::fx::*;
 use crate::layout::*;
 use crate::ssa::*;
 use dream_base::{List, Symbol};
-use dream_ir::{BinOp as B, CastOp, Cc, Inst, Mem, Type, Value};
+use dream_ir::{BinOp as B, Cc, Inst, Mem, Type, Value};
 use dream_thir::*;
 
 const WRITE_WORD: i32 = 1;
@@ -30,12 +30,13 @@ enum Piece {
 impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn thread_word(&mut self, w: i32) -> Value {
         let t = self.b.ins(Inst::ThreadPtr);
-        self.b.load(Type::I64, t, w * 8, Mem::natural(Type::I64))
+        let word = self.b.word();
+        self.b.load(word, t, self.b.word_at(w), Mem::natural(word))
     }
     fn set_thread_word(&mut self, w: i32, v: Value) {
         if !self.b.dead() {
             let t = self.b.ins(Inst::ThreadPtr);
-            self.b.store(v, t, w * 8, Mem::natural(Type::I64));
+            self.b.store(v, t, self.b.word_at(w), Mem::natural(self.b.word()));
         }
     }
     pub fn release_scratch(&mut self, start: Value) {
@@ -139,7 +140,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 }
             }
         }
-        let mut room = self.b.i64(room as i64);
+        let mut room = self.b.size(room as i64);
         for (_, n) in &texts {
             room = self.b.bin(B::Add, room, *n);
         }
@@ -161,7 +162,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 && let Place::Val(v) = &op.place
             {
                 let (at, n) = (v[0], v[1]);
-                let (from, to) = (self.b.cast(CastOp::PtrToInt, Type::I64, before), self.b.cast(CastOp::PtrToInt, Type::I64, at));
+                let (from, to) = (self.b.number_of(before), self.b.number_of(at));
                 let from_start = self.b.bin(B::Sub, to, from);
                 let own = self.b.cmp(Cc::Ult, from_start, len);
                 let moved = self.b.addr(after, from_start, 1, 0);
@@ -193,8 +194,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             && w.dirty
             && !self.b.dead()
         {
-            let n = self.b.cast(CastOp::PtrToInt, Type::I64, at);
-            self.b.store(n, w.thread, WRITE_WORD * 8, Mem::natural(Type::I64));
+            let n = self.b.number_of(at);
+            self.b.store(n, w.thread, self.b.word_at(WRITE_WORD), Mem::natural(self.b.word()));
         }
         w.dirty = false;
     }
@@ -202,7 +203,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if let Some(at) = w.at {
             return at;
         }
-        let n = self.b.load(Type::PTR, w.thread, WRITE_WORD * 8, Mem::natural(Type::I64));
+        let n = self.b.load(self.b.pointer(), w.thread, self.b.word_at(WRITE_WORD), Mem::natural(self.b.word()));
         w.at = Some(n);
         n
     }
@@ -213,7 +214,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let at = self.position(w);
         if s.len() > INLINE_LITERAL {
             let v = self.bytes_value(s);
-            self.b.emit(Inst::MemCopy(at, v[0], v[1], 0));
+            let n = self.b.i64(s.len() as i64);
+            self.b.emit(Inst::MemCopy(at, v[0], n, 0));
         } else {
             let mut k = 0;
             while k < s.len() {
@@ -234,6 +236,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return;
         }
         let at = self.position(w);
+        let n = self.b.wide(n);
         self.b.emit(Inst::MemCopy(at, p, n, 0));
         w.at = Some(self.b.addr(at, n, 1, 0));
         w.dirty = true;
@@ -407,7 +410,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let outer = self.thread_word(OTHER_WORD);
         self.set_thread_word(WRITE_WORD, outer);
         self.set_thread_word(OTHER_WORD, end);
-        let p = self.b.cast(CastOp::IntToPtr, Type::PTR, start);
+        let p = self.b.pointer_at(start);
         let n = self.b.bin(B::Sub, end, start);
         self.pair(p, n)
     }
@@ -432,7 +435,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if self.b.dead() {
             return self.dead_place(l);
         }
-        let p = self.b.cast(CastOp::IntToPtr, Type::PTR, start);
+        let p = self.b.pointer_at(start);
         let pl = self.lay(Ty::ptr(Ty::U8));
         let sl = self.lay(Ty::adt(self.cx.lang.string, &[]));
         let out = self.frames[self.fr].out;

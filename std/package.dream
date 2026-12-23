@@ -5,7 +5,7 @@ use std.macros.{Code, MacroError, Span, Token, TokenKind, Tokens}
 
 pub struct Package {}
 
-const READ: usize = 1 << 40
+const READ: usize = 1 << 30
 const TEXT: usize = 0
 const BYTES: usize = 1
 const NAMES: usize = 2
@@ -16,15 +16,14 @@ const NOWHERE: Span = Span { low: 0, high: 0 }
 comptime fn asked(what: usize, path: str, at: Span) -> [usize; 2] {
     var answer = [0usize, 0]
     let name = str_bytes(path)
-    let place = at.low as usize | (at.high as usize) << 32
     syscall(
         READ,
         what,
         slice_ptr(name).address(),
         name.len(),
         addr_of_mut(mut answer).address(),
-        place,
-        0
+        at.low as usize,
+        at.high as usize
     )
     answer
 }

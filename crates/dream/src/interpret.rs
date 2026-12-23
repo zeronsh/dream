@@ -337,14 +337,22 @@ fn start_block(machine: &mut Machine, program: &str, args: &[OsString]) -> Res<V
     machine.buffer(&bytes, 16)
 }
 
+fn word_at(machine: &Machine, at: u64) -> Option<u64> {
+    let mut word = [0; 8];
+    let n = dream_base::word::bytes() as usize;
+    word[..n].copy_from_slice(&machine.read(Val::ptr(at), n as u64).ok()?.0);
+    Some(u64::from_le_bytes(word))
+}
+
 fn write_pending(machine: &Machine, base: u64) -> Option<()> {
-    let word = |at: u64| machine.read(Val::ptr(at), 8).ok().map(|b| u64::from_le_bytes(b.0.try_into().unwrap()));
     if base <= 1 {
         return Some(());
     }
+    let word = |at: u64| word_at(machine, at);
+    let next = dream_base::word::bytes() as u64;
     write_pending(machine, word(base)?)?;
-    let pending = word(base + 8)?;
-    let bytes = machine.read(Val::ptr(word(pending)?), word(pending + 8)?).ok()?.0;
+    let pending = word(base + next)?;
+    let bytes = machine.read(Val::ptr(word(pending)?), word(pending + next)?).ok()?.0;
     really(WRITE, &[1, bytes.as_ptr() as i64, bytes.len() as i64]);
     Some(())
 }
@@ -396,14 +404,16 @@ fn run_once(module: &Module, sources: &SourceMap, args: &[OsString], shared: &Rc
     };
     let start = start_block(&mut machine, "program", args).map_err(failed)?;
     let thread = machine.thread_block().map_err(failed)?;
-    machine.mem.poke(thread.w[0] + ENTRY_STACK_WORD * 8, &start.w[0].to_le_bytes()).map_err(failed)?;
+    if !module.narrow {
+        machine.mem.poke(thread.w[0] + ENTRY_STACK_WORD * 8, &start.w[0].to_le_bytes()).map_err(failed)?;
+    }
     let outcome = machine.call(entry, &given);
     if let Some(status) = exit.get() {
         return Ok((status, false));
     }
     let where_from = calls(&machine, module, sources, name);
     if matches!(outcome, Outcome::Trapped(..) | Outcome::UndefinedBehaviour(_)) {
-        let base = machine.read(Val::ptr(thread.w[0] + PENDING_WORD * 8), 8).map_or(0, |b| u64::from_le_bytes(b.0.try_into().unwrap()));
+        let base = word_at(&machine, thread.w[0] + PENDING_WORD * dream_base::word::bytes() as u64).unwrap_or(0);
         write_pending(&machine, base);
     }
     let stopped = match outcome {

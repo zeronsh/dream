@@ -18,8 +18,8 @@ use std.tape.{Tape, Taken, head_of_bytes, is_bytes, is_signed, tape_address, use
 const TEST_WORD: usize = 9
 const TEST_RUNNING: u8 = 1
 const TEST_FAILED: u8 = 3
-const NONE: usize = 0xffff_ffff_ffff_ffff
-const ANY_CHILD: usize = 0xffff_ffff_ffff_ffff
+const NONE: usize = usize.MAX
+const ANY_CHILD: usize = usize.MAX
 const INTERRUPTED: isize = -4
 const SIGNAL_OF_ALARM: i32 = 14
 const ALREADY: usize = 0
