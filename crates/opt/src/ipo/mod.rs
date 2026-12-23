@@ -7,5 +7,6 @@ pub mod schedule;
 pub mod signature;
 pub mod summarize;
 pub mod tail;
+pub mod ways;
 
 pub use graph::CallGraph;

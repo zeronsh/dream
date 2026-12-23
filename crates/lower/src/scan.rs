@@ -1,4 +1,5 @@
 use dream_base::{BitSet, FxHashMap};
+use dream_obj::Target;
 use dream_thir::*;
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -233,15 +234,17 @@ struct Scan<'a> {
     viewed: Vec<(LocalId, LocalId)>,
     stays: BitSet,
     last: ExprId,
+    target: Target,
+    unused: BitSet,
     info: Info,
 }
 
-pub fn scan(p: &Program, bodies: &dyn Bodies, d: DefId) -> Info {
+pub fn scan(p: &Program, bodies: &dyn Bodies, target: Target, d: DefId) -> Info {
     let Some(b) = bodies.body(d) else { return Info::default() };
     let needs = p.fns.get(&d).map_or(&[][..], |s| &s.needs);
     let writer = p.lang.get("Fmt.write").unwrap_or(DefId::NONE);
     let provides = if p.fns.contains_key(&d) { vec![] } else { while_compiling(p) };
-    let mut s = Scan { b, needs, program: p, writer, provides, lent: BitSet::default(), named: vec![], owned: vec![], looked: BitSet::default(), read: BitSet::default(), left: BitSet::default(), handed: vec![], viewed: vec![], stays: BitSet::default(), last: if p.main == Some(d) { b.value.0 } else { ExprId::NONE }, info: Info { closure_env: vec![vec![]; b.closures.len()], ..Info::default() } };
+    let mut s = Scan { b, needs, program: p, writer, provides, lent: BitSet::default(), named: vec![], owned: vec![], looked: BitSet::default(), read: BitSet::default(), left: BitSet::default(), handed: vec![], viewed: vec![], stays: BitSet::default(), last: if p.main == Some(d) { b.value.0 } else { ExprId::NONE }, target, unused: BitSet::default(), info: Info { closure_env: vec![vec![]; b.closures.len()], ..Info::default() } };
     s.settle(b);
     if b.value.0.is_some() {
         s.expr(b.value.0);
@@ -670,11 +673,24 @@ impl Scan<'_> {
         }
     }
     fn expr(&mut self, e: ExprId) -> bool {
+        let size = self.info.size;
         let text = self.visit(e);
+        if self.unused.contains(e.0 as usize) {
+            self.info.size = size;
+        }
         if text {
             self.info.scratch.insert(e.0 as usize);
         }
         text
+    }
+    fn on_target(&self, e: ExprId) -> Option<bool> {
+        let op = match self.b.exprs[e].kind {
+            ExprKind::Unary(UnOp::Not, _, a) => return Some(!self.on_target(a)?),
+            ExprKind::Intrinsic { op, .. } => op,
+            ExprKind::Call { callee: Callee::Fn { def, .. }, .. } => self.program.fns.get(&def)?.intrinsic?,
+            _ => return None,
+        };
+        crate::expr::on_target(op, self.target)
     }
     fn all(&mut self, e: ExprId) -> bool {
         let mut text = false;
@@ -686,6 +702,14 @@ impl Scan<'_> {
         self.info.size += 1;
         self.look_at_operands(e);
         self.keep_buffers(e);
+        if let ExprKind::If { cond, then, els } = b.exprs[e].kind
+            && let Some(holds) = self.on_target(cond)
+        {
+            let unused = if holds { els } else { then };
+            if unused.is_some() {
+                self.unused.insert(unused.0 as usize);
+            }
+        }
         if let ExprKind::Local(l) = b.exprs[e].kind
             && !self.stays.contains(e.0 as usize)
         {

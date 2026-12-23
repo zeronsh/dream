@@ -2482,8 +2482,9 @@ fn be_child(at: usize) -> usize {
 
 @noinline
 fn part(launch: ptr<Launch>, stack: usize) -> isize {
+    if on_wasm() { return wasm.lacks_call() }
     const SHARES_MEMORY_AND_WAITS: usize = 0x4111
-    let child = linux(56, SHARES_MEMORY_AND_WAITS, 0, 0, 0, 0, 0)
+    let child = syscall(if on_arm() { 220 } else { 56 }, SHARES_MEMORY_AND_WAITS, 0, 0, 0, 0, 0)
     if child == 0 {
         switch_stack(addr_of_mut(mut launch.place().parent_stack), stack, launch.address())
     }
@@ -2881,6 +2882,7 @@ pub fn watch_file(events: usize, fd: usize) -> isize {
 }
 
 pub fn watch_sides(events: usize, fd: usize, sides: u32) -> isize {
+    if on_wasm() { return wasm.lacks_call() }
     if on_macos() {
         const ADDED_WITH_ANSWER: u32 = 0x41
         for (side, filter) in [(1u32, 0xffffu32), (4, 0xfffe)] {

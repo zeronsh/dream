@@ -1,4 +1,5 @@
 use super::heads;
+use super::ways::{Ways, ways};
 use crate::alias::{Pointers, Root};
 use crate::loops::known::Known;
 use crate::loops::{canon, licm::finite, scev::Scev};
@@ -25,6 +26,7 @@ pub struct Cost {
     pub slot_bytes: u64,
     pub recursive: bool,
     pub head: Option<u32>,
+    pub ways: Option<Ways>,
 }
 
 pub fn finish(body: &mut Body) -> (Summary, Cost) {
@@ -203,10 +205,11 @@ fn calls_unfinished(body: &Body) -> bool {
 
 fn measure(f: &Function) -> Cost {
     let entry = &f.blocks[Function::ENTRY].params;
-    let mut c = Cost { size: 0, live: f.live_insts(), gains: vec![Gain::default(); entry.len()], slot_bytes: f.slots.iter().map(|s| s.size as u64).sum(), recursive: false, head: heads::size(f) };
+    let mut c = Cost { size: 0, live: f.live_insts(), gains: vec![Gain::default(); entry.len()], slot_bytes: f.slots.iter().map(|s| s.size as u64).sum(), recursive: false, head: heads::size(f), ways: None };
     let mut from: Vec<u32> = vec![u32::MAX; f.values.len()];
     entry.iter().enumerate().for_each(|(k, v)| from[v.0 as usize] = k as u32);
     let mut escaped = vec![false; entry.len()];
+    let mut sizes = Vec::with_capacity(f.blocks.len());
     for bd in f.blocks.iter() {
         let mut size = 0;
         for &i in &bd.insts {
@@ -264,8 +267,11 @@ fn measure(f: &Function) -> Cost {
                 t.func += g.func;
             }
         }
-        c.size += if bd.cold { size.div_ceil(3) } else { size };
+        let size = if bd.cold { size.div_ceil(3) } else { size };
+        c.size += size;
+        sizes.push(size);
     }
+    c.ways = ways(f, &sizes);
     for (g, e) in c.gains.iter_mut().zip(escaped) {
         if e {
             g.slot = 0;

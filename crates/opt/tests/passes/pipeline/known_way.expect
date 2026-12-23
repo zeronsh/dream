@@ -1,0 +1,173 @@
+
+func @act(v0: i32, v1: i64, v2: i64) -> i64 inline {
+b0:
+  v3 = iconst.i64 5
+  v4 = iconst.i64 595056260442243601
+  v5 = iconst.i64 1
+  v6 = iconst.i64 4
+  v7 = iconst.i64 1117984489315730401
+  v8 = iconst.i64 -1563232362949911173
+  v9 = iconst.i64 43
+  switch v0 [0: b1, 1: b2, 2: b3, else b4]
+b1:
+  v10 = xor v1, v2
+  v11 = sub v10, v2
+  v12 = mul v2, v11
+  v13 = add v2, v12
+  v14 = umulhi v13, v4
+  v15 = sub v13, v14
+  v16 = lshr v15, v5
+  v17 = add v14, v16
+  v18 = lshr v17, v6
+  v19 = xor v2, v18
+  v20 = sub v19, v2
+  v21 = mul v2, v20
+  v22 = add v2, v21
+  ret v22
+b2:
+  v23 = add v1, v2
+  v24 = mul v2, v23
+  v25 = sub v24, v2
+  v26 = xor v2, v25
+  v27 = lshr v26, v3
+  v28 = add v2, v27
+  v29 = mul v2, v28
+  v30 = sub v29, v2
+  v31 = xor v2, v30
+  ret v31
+b3:
+  v32 = xor v1, v2
+  v33 = mul v2, v32
+  v34 = umulhi v33, v7
+  v35 = lshr v34, v5
+  v36 = xor v2, v35
+  v37 = mul v2, v36
+  ret v37
+b4:
+  v38 = umulhi v1, v8
+  v39 = lshr v38, v9
+  ret v39
+}
+
+func @use0(v0: i64, v1: i64, v2: i32) -> i64 export {
+b0:
+  v3 = iconst.i64 5
+  v4 = iconst.i64 595056260442243601
+  v5 = iconst.i64 1
+  v6 = iconst.i64 4
+  v7 = xor v0, v1
+  v8 = sub v7, v1
+  v9 = mul v1, v8
+  v10 = add v1, v9
+  v11 = umulhi v10, v4
+  v12 = sub v10, v11
+  v13 = lshr v12, v5
+  v14 = add v11, v13
+  v15 = lshr v14, v6
+  v16 = xor v1, v15
+  v17 = sub v16, v1
+  v18 = mul v1, v17
+  v19 = add v1, v18
+  v20 = add v1, v19
+  v21 = mul v1, v20
+  v22 = sub v21, v1
+  v23 = xor v1, v22
+  v24 = lshr v23, v3
+  v25 = add v1, v24
+  v26 = mul v1, v25
+  v27 = sub v26, v1
+  v28 = xor v1, v27
+  tailcall @act(v2, v28, v1)
+}
+
+func @use1(v0: i64, v1: i64, v2: i32) -> i64 export {
+b0:
+  v3 = iconst.i64 5
+  v4 = iconst.i64 1117984489315730401
+  v5 = iconst.i64 1
+  v6 = add v0, v1
+  v7 = mul v1, v6
+  v8 = sub v7, v1
+  v9 = xor v1, v8
+  v10 = lshr v9, v3
+  v11 = add v1, v10
+  v12 = mul v1, v11
+  v13 = sub v12, v1
+  v14 = mul v1, v13
+  v15 = umulhi v14, v4
+  v16 = lshr v15, v5
+  v17 = xor v1, v16
+  v18 = mul v1, v17
+  tailcall @act(v2, v18, v1)
+}
+
+func @use2(v0: i64, v1: i64, v2: i32) -> i64 export {
+b0:
+  v3 = iconst.i64 1117984489315730401
+  v4 = iconst.i64 1
+  v5 = iconst.i64 -1563232362949911173
+  v6 = iconst.i64 43
+  v7 = xor v0, v1
+  v8 = mul v1, v7
+  v9 = umulhi v8, v3
+  v10 = lshr v9, v4
+  v11 = xor v1, v10
+  v12 = mul v1, v11
+  v13 = umulhi v12, v5
+  v14 = lshr v13, v6
+  tailcall @act(v2, v14, v1)
+}
+
+func @use3(v0: i64, v1: i64, v2: i32) -> i64 export {
+b0:
+  v3 = iconst.i64 3
+  v4 = call @act(v2, v0, v1)
+  v5 = call @act(v2, v4, v1)
+  v6 = add v5, v3
+  ret v6
+}
+
+func @use4(v0: i64, v1: i64, v2: i32) -> i64 export {
+b0:
+  v3 = iconst.i64 4
+  v4 = call @act(v2, v0, v1)
+  v5 = call @act(v2, v4, v1)
+  v6 = add v5, v3
+  ret v6
+}
+
+func @use5(v0: i64, v1: i64, v2: i32) -> i64 export {
+b0:
+  v3 = iconst.i64 5
+  v4 = call @act(v2, v0, v1)
+  v5 = call @act(v2, v4, v1)
+  v6 = add v5, v3
+  ret v6
+}
+
+func @use6(v0: i64, v1: i64, v2: i32) -> i64 export {
+b0:
+  v3 = iconst.i64 6
+  v4 = call @act(v2, v0, v1)
+  v5 = call @act(v2, v4, v1)
+  v6 = add v5, v3
+  ret v6
+}
+
+func @use7(v0: i64, v1: i64, v2: i32) -> i64 export {
+b0:
+  v3 = iconst.i64 7
+  v4 = call @act(v2, v0, v1)
+  v5 = call @act(v2, v4, v1)
+  v6 = add v5, v3
+  ret v6
+}
+
+func @use8(v0: i64, v1: i64, v2: i32) -> i64 export {
+b0:
+  v3 = iconst.i64 8
+  v4 = call @act(v2, v0, v1)
+  v5 = call @act(v2, v4, v1)
+  v6 = add v5, v3
+  ret v6
+}

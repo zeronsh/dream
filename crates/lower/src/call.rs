@@ -20,6 +20,7 @@ const TINY: u32 = 14;
 const WITH_CLOSURE: u32 = 220;
 const WORTH_SHARING: u32 = 40;
 const FORCED: u32 = 400;
+const FORCED_FROM_MEMORY: u32 = 30;
 const MAX_DEPTH: usize = 24;
 const MAX_SPLICES: u32 = 3000;
 const NESTED_SPLICES: u32 = 12;
@@ -511,7 +512,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if self.active.contains(&def) {
             return false;
         }
-        let forced = sig.inline == InlineHint::Always && info.size <= FORCED;
+        let in_registers = |o: &Operand| o.mode == Mode::Mut && matches!(o.place, Place::Vars(_) | Place::Packed(..));
+        let forced = sig.inline == InlineHint::Always && info.size <= if ops.iter().any(in_registers) { FORCED } else { FORCED_FROM_MEMORY };
         forced || info.size <= TINY && info.loops == 0 && (self.small_depth == 0 || self.small_splices < NESTED_SPLICES)
     }
 

@@ -393,7 +393,7 @@ impl<'a> Cx<'a> {
     }
     pub fn info(&self, d: DefId) -> &crate::scan::Info {
         self.p.changeable.note_summary(d);
-        self.shared.infos.get_or_init(d.0 as usize, || separately(|| crate::scan::scan(self.p, self.bodies, d)).0)
+        self.shared.infos.get_or_init(d.0 as usize, || separately(|| crate::scan::scan(self.p, self.bodies, self.opts.target, d)).0)
     }
 
     pub fn layout(&self, ty: Ty) -> Lay {

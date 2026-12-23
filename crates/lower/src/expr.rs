@@ -6,11 +6,23 @@ use crate::points::Event;
 use crate::scan::{self, Until};
 use crate::ssa::*;
 use dream_ir::{BinOp as B, CastOp, Cc, CkOp, Fcc, Hint, Inst, TrapCode, Type, UnOp as U, Value};
-use dream_obj::{Arch, Os};
+use dream_obj::{Arch, Os, Target};
 use dream_thir::order::{self, Turn};
 use dream_thir::*;
 
 const WORTH_BUILDING_IN_PLACE: u64 = 128;
+
+pub fn on_target(op: Intrinsic, target: Target) -> Option<bool> {
+    match op {
+        Intrinsic::OnWindows => Some(target.os == Os::Windows),
+        Intrinsic::OnMacos => Some(target.os.is_apple()),
+        Intrinsic::OnIos => Some(target.os.is_ios()),
+        Intrinsic::OnArm => Some(target.arch == Arch::A64),
+        Intrinsic::OnWasm => Some(target.arch == Arch::Wasm32),
+        Intrinsic::OnWeb => Some(target.os == Os::Web),
+        _ => None,
+    }
+}
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn dead_place(&mut self, l: Lay) -> Place {
@@ -898,12 +910,6 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             _ => return None,
         };
         match op {
-            Intrinsic::OnWindows => Some(self.cx.opts.target.os == Os::Windows),
-            Intrinsic::OnMacos => Some(self.cx.opts.target.os.is_apple()),
-            Intrinsic::OnIos => Some(self.cx.opts.target.os.is_ios()),
-            Intrinsic::OnArm => Some(self.cx.opts.target.arch == Arch::A64),
-            Intrinsic::OnWasm => Some(self.cx.opts.target.arch == Arch::Wasm32),
-            Intrinsic::OnWeb => Some(self.cx.opts.target.os == Os::Web),
             Intrinsic::IsAssociative => {
                 let of = self.type_of(first?);
                 Some(crate::laws::associative(self.cx, of))
@@ -912,7 +918,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let of = self.type_of(first?);
                 Some(crate::laws::order_of_numbers(self.cx, of).is_some_and(|o| o.path.is_empty() || op == Intrinsic::OrdersByNumber))
             }
-            _ => None,
+            _ => on_target(op, self.cx.opts.target),
         }
     }
     pub fn cond(&mut self, e: ExprId, t: JoinId, f: JoinId) {

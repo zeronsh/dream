@@ -262,6 +262,7 @@ outside std.sys: syscall 82
 outside std.sys: syscall 83
 outside std.sys: syscall 84
 outside std.sys: syscall 87
+outside std.sys: syscall if on_arm() { 220 } else { 56 }
 outside std.sys: syscall number
 outside std.sys: syscall number_on_arm(number)
 outside std.sys: sysconf

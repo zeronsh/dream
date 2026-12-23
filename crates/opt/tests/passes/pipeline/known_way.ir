@@ -1,0 +1,144 @@
+func @act(v0: i32, v1: i64, v2: i64) -> i64 inline {
+b0:
+  switch v0 [0: b1, 1: b2, 2: b3, else b4]
+b1:
+  v3 = xor v1, v2
+  v4 = sub v3, v2
+  v5 = mul v4, v2
+  v6 = add v5, v2
+  v7 = iconst.i64 31
+  v8 = udiv v6, v7
+  v9 = xor v8, v2
+  v10 = sub v9, v2
+  v11 = mul v10, v2
+  v12 = add v11, v2
+  ret v12
+b2:
+  v13 = add v1, v2
+  v14 = mul v13, v2
+  v15 = sub v14, v2
+  v16 = xor v15, v2
+  v17 = iconst.i64 32
+  v18 = udiv v16, v17
+  v19 = add v18, v2
+  v20 = mul v19, v2
+  v21 = sub v20, v2
+  v22 = xor v21, v2
+  ret v22
+b3:
+  v23 = sub v1, v2
+  v24 = add v23, v2
+  v25 = xor v24, v2
+  v26 = mul v25, v2
+  v27 = iconst.i64 33
+  v28 = udiv v26, v27
+  v29 = sub v28, v2
+  v30 = add v29, v2
+  v31 = xor v30, v2
+  v32 = mul v31, v2
+  ret v32
+b4:
+  v33 = iconst.i64 6
+  v34 = udiv v1, v33
+  v35 = iconst.i64 13
+  v36 = udiv v34, v35
+  v37 = iconst.i64 20
+  v38 = udiv v36, v37
+  v39 = iconst.i64 27
+  v40 = udiv v38, v39
+  v41 = iconst.i64 34
+  v42 = udiv v40, v41
+  v43 = iconst.i64 41
+  v44 = udiv v42, v43
+  v45 = iconst.i64 48
+  v46 = udiv v44, v45
+  v47 = iconst.i64 55
+  v48 = udiv v46, v47
+  v49 = iconst.i64 62
+  v50 = udiv v48, v49
+  ret v50
+}
+
+func @use0(v0: i64, v1: i64, v2: i32) -> i64 export {
+b0:
+  v3 = iconst.i32 0
+  v4 = iconst.i32 1
+  v5 = call @act(v3, v0, v1)
+  v6 = call @act(v4, v5, v1)
+  v7 = call @act(v2, v6, v1)
+  ret v7
+}
+
+func @use1(v0: i64, v1: i64, v2: i32) -> i64 export {
+b0:
+  v3 = iconst.i32 1
+  v4 = iconst.i32 2
+  v5 = call @act(v3, v0, v1)
+  v6 = call @act(v4, v5, v1)
+  v7 = call @act(v2, v6, v1)
+  ret v7
+}
+
+func @use2(v0: i64, v1: i64, v2: i32) -> i64 export {
+b0:
+  v3 = iconst.i32 2
+  v4 = iconst.i32 3
+  v5 = call @act(v3, v0, v1)
+  v6 = call @act(v4, v5, v1)
+  v7 = call @act(v2, v6, v1)
+  ret v7
+}
+
+func @use3(v0: i64, v1: i64, v2: i32) -> i64 export {
+b0:
+  v3 = call @act(v2, v0, v1)
+  v4 = call @act(v2, v3, v1)
+  v5 = iconst.i64 3
+  v6 = add v4, v5
+  ret v6
+}
+
+func @use4(v0: i64, v1: i64, v2: i32) -> i64 export {
+b0:
+  v3 = call @act(v2, v0, v1)
+  v4 = call @act(v2, v3, v1)
+  v5 = iconst.i64 4
+  v6 = add v4, v5
+  ret v6
+}
+
+func @use5(v0: i64, v1: i64, v2: i32) -> i64 export {
+b0:
+  v3 = call @act(v2, v0, v1)
+  v4 = call @act(v2, v3, v1)
+  v5 = iconst.i64 5
+  v6 = add v4, v5
+  ret v6
+}
+
+func @use6(v0: i64, v1: i64, v2: i32) -> i64 export {
+b0:
+  v3 = call @act(v2, v0, v1)
+  v4 = call @act(v2, v3, v1)
+  v5 = iconst.i64 6
+  v6 = add v4, v5
+  ret v6
+}
+
+func @use7(v0: i64, v1: i64, v2: i32) -> i64 export {
+b0:
+  v3 = call @act(v2, v0, v1)
+  v4 = call @act(v2, v3, v1)
+  v5 = iconst.i64 7
+  v6 = add v4, v5
+  ret v6
+}
+
+func @use8(v0: i64, v1: i64, v2: i32) -> i64 export {
+b0:
+  v3 = call @act(v2, v0, v1)
+  v4 = call @act(v2, v3, v1)
+  v5 = iconst.i64 8
+  v6 = add v4, v5
+  ret v6
+}

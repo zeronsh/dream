@@ -1,5 +1,6 @@
 use super::heads;
-use super::summarize::Cost;
+use super::summarize::{Cost, Gain};
+use super::ways::Ways;
 use crate::pm::{Body, Change, Pass, Read};
 use dream_base::FxHashMap;
 use dream_ir::*;
@@ -160,19 +161,31 @@ fn unfold(body: &mut Body) -> Change {
     Change::Cfg
 }
 
-fn fixed_size(m: &Module, g: FuncId, cost: &Cost) -> i64 {
+fn fixed_size(m: &Module, g: FuncId, size: u32) -> i64 {
     let sig = &m.decls[g].sig;
-    cost.size as i64 - 3 - sig.params.len() as i64 - sig.rets.len() as i64
+    size as i64 - 3 - sig.params.len() as i64 - sig.rets.len() as i64
 }
 
 pub fn is_too_large(m: &Module, g: FuncId, cost: &Cost) -> bool {
     let most: i64 = cost.gains.iter().map(|g| (g.constant + g.func).max(g.slot) as i64).sum();
-    cost.head.is_none() && m.decls[g].attrs.inline != Inline::Always && fixed_size(m, g, cost) - most > ONLY_SITE
+    cost.head.is_none() && m.decls[g].attrs.inline != Inline::Always && fixed_size(m, g, cost.size) - most > ONLY_SITE
+}
+
+fn copies_of(cx: &crate::pm::ModCx, g: FuncId) -> i64 {
+    cx.inliner.map_or(i64::MAX, |i| i.graph.copies(g) as i64) + (cx.m.decls[g].attrs.export || cx.m.entry == Some(g)) as i64
+}
+
+fn known(f: &Function, w: &Ways, arg: Value) -> Option<i64> {
+    let Some(field) = w.field else { return f.as_iconst(arg) };
+    let Some(Inst::SlotAddr(slot, at)) = f.def_inst(arg) else { return None };
+    let to_field = |p: Value, off: i32| matches!(f.def_inst(p), Some(Inst::SlotAddr(s, o)) if s == slot && o + off == at + field);
+    let mut stored = f.blocks.iter().flat_map(|b| &b.insts).filter_map(|i| if let Inst::Store(v, p, off, _) = f.insts[*i].op { to_field(p, off).then(|| f.as_iconst(v)) } else { None });
+    stored.next().flatten().filter(|k| stored.all(|x| x == Some(*k)))
 }
 
 fn quick_ways_help(cx: &crate::pm::ModCx, g: FuncId, cost: &Cost, at: &Place) -> bool {
     let attrs = &cx.m.decls[g].attrs;
-    cost.head.is_some() && attrs.inline == Inline::Auto && !(cost.recursive || at.cold || attrs.cold || at.full)
+    cost.head.is_some() && attrs.inline != Inline::Never && !(cost.recursive || at.cold || attrs.cold || at.full)
 }
 
 fn worthwhile(f: &Function, cx: &crate::pm::ModCx, g: FuncId, cost: &Cost, args: dream_base::List<Value>, at: &Place) -> bool {
@@ -180,36 +193,40 @@ fn worthwhile(f: &Function, cx: &crate::pm::ModCx, g: FuncId, cost: &Cost, args:
     if attrs.newer && !f.attrs.newer {
         return false;
     }
-    match attrs.inline {
-        Inline::Never => return false,
-        Inline::Always => return true,
-        Inline::Auto => {}
+    if attrs.inline == Inline::Never || cost.recursive {
+        return attrs.inline == Inline::Always;
     }
-    if cost.recursive {
-        return false;
-    }
-    let mut size = fixed_size(cx.m, g, cost);
-    for (v, g) in f.vals[args].iter().zip(&cost.gains) {
-        size -= match f.def_inst(*v) {
-            Some(Inst::Iconst(..) | Inst::Fconst(..)) => g.constant,
-            Some(Inst::GlobalAddr(..)) => g.constant,
-            Some(Inst::FuncAddr(_)) => g.func + g.constant,
-            Some(Inst::SlotAddr(..)) => g.slot,
-            Some(Inst::Addr { base, index, .. }) if index.is_none() && matches!(f.def_inst(base), Some(Inst::SlotAddr(..))) => g.slot,
-            _ => 0,
-        } as i64;
+    let gain = |(v, g): (&Value, &Gain)| match f.def_inst(*v) {
+        Some(Inst::Iconst(..) | Inst::Fconst(..) | Inst::GlobalAddr(..)) => g.constant as i64,
+        Some(Inst::FuncAddr(_)) => (g.func + g.constant) as i64,
+        Some(Inst::SlotAddr(..)) => g.slot as i64,
+        Some(Inst::Addr { base, index, .. }) if index.is_none() && matches!(f.def_inst(base), Some(Inst::SlotAddr(..))) => g.slot as i64,
+        _ => 0,
+    };
+    let args = &f.vals[args];
+    let mut size = fixed_size(cx.m, g, cost.size) - args.iter().zip(&cost.gains).map(gain).sum::<i64>();
+    let mut most = OFTEN;
+    if attrs.inline == Inline::Always
+        && let Some(w) = &cost.ways
+        && let Some(k) = known(f, w, args[w.param as usize])
+    {
+        size = size.min(fixed_size(cx.m, g, w.size(k)));
+        most = if at.depth > 0 { IN_LOOP } else { SMALL };
     }
     if size <= 0 {
         return true;
     }
+    let copies = copies_of(cx, g);
+    let grows = size.saturating_mul(copies - 1);
+    if attrs.inline == Inline::Always {
+        return size <= if at.cold { AS_A_CALL } else if grows > MANY_COPIES { most } else { i64::MAX };
+    }
     if at.cold || attrs.cold || at.full || cost.slot_bytes > MAX_SLOT_BYTES {
         return false;
     }
-    let copies = cx.inliner.map_or(i64::MAX, |i| i.graph.copies(g) as i64) + (attrs.export || cx.m.entry == Some(g)) as i64;
     if copies == 1 {
         return size <= ONLY_SITE;
     }
-    let grows = size.saturating_mul(copies - 1);
     if size * (at.calls - 1) > COPIES_IN_ONE {
         return size <= if at.depth > 0 { ONE_COMPARISON } else { AS_A_CALL };
     }

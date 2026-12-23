@@ -60,14 +60,14 @@ fn shared_dependents(shared: &Shared, t: &mut Tables, add: &mut impl FnMut(&[Rea
     t.consts.get_mut().unwrap().iter().for_each(|(k, c)| add(&c.1, Dependent::Constant(*k)));
 }
 
-fn with_summaries(shared: &mut Arc<Shared>, p: &Program, changed: &[Read]) -> Option<Vec<Read>> {
+fn with_summaries(shared: &mut Arc<Shared>, p: &Program, target: Target, changed: &[Read]) -> Option<Vec<Read>> {
     let mut all = changed.to_vec();
     let summaries = &mut Arc::get_mut(shared)?.infos;
     for r in changed {
         if let What::Body(d) = r.what()
             && let Some(old) = summaries.get(d.0 as usize)
         {
-            let new = crate::scan::scan(p, p, d);
+            let new = crate::scan::scan(p, p, target, d);
             if *old != new {
                 summaries.replace(d.0 as usize, new);
                 all.push(Read::summary(d));
@@ -141,7 +141,7 @@ impl Checked {
 
     pub fn redo(mut self, p: &Program, sources: &SourceMap, target: Target, bodies: &[DefId], headers: &[DefId], reads: &[Read]) -> Option<()> {
         Arc::get_mut(&mut self.shared)?.take_in(p, sources, Opts::default());
-        let changed = with_summaries(&mut self.shared, p, reads)?;
+        let changed = with_summaries(&mut self.shared, p, target, reads)?;
         let cx = Cx::with(p, p, sources, Opts { target, ..Opts::default() }, LangIds::load(p), self.shared, self.t);
         let old = cx.inst_count();
         let (mut again, mut gone) = (BitSet::new(old), BitSet::new(old));
@@ -281,7 +281,7 @@ impl Kept {
         }
         let lawful = Arc::get_mut(&mut self.shared)?.take_in(p, sources, opts);
         let headers = &[headers, &lawful].concat();
-        let mut changed = with_summaries(&mut self.shared, p, changed)?;
+        let mut changed = with_summaries(&mut self.shared, p, opts.target, changed)?;
         changed.extend(lawful.iter().map(|d| Read::summary(*d)));
         let t = std::mem::take(&mut self.t);
         let old = module.decls.len();
