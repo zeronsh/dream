@@ -293,7 +293,7 @@ impl Isel<'_, Rv64> {
             if m.count_ones() == 1 {
                 return self.bit(x, m.trailing_zeros(), k == Cc::Ne);
             }
-            if m != 0 && m & (m + 1) == 0 && !fits12(m as i64) {
+            if m != 0 && m & m.wrapping_add(1) == 0 && !fits12(m as i64) {
                 let (x, t) = (self.reg(x), self.gpr());
                 self.by(SLLI, t, x, m.leading_zeros());
                 return branch(k, t, zero);

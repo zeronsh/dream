@@ -365,7 +365,7 @@ impl Walks {
         for k in order {
             let p = &places[k];
             let saved = p.often * (self.cost(p.inst) + p.form.steps as f32);
-            let same = |w: &&mut Walk| w.base == p.base && w.form.by == p.form.by && w.form.counter == p.form.counter && w.form.factor == p.form.factor && w.form.terms == p.form.terms && p.form.more.wrapping_sub(w.form.more) <= farthest / 2;
+            let same = |w: &&mut Walk| w.base == p.base && w.form.by == p.form.by && w.form.counter == p.form.counter && w.form.factor == p.form.factor && w.form.terms == p.form.terms && (0..=farthest / 2).contains(&p.form.more.wrapping_sub(w.form.more));
             match walks.iter_mut().find(same) {
                 Some(w) => {
                     w.places.push(k);
@@ -539,7 +539,7 @@ impl Walks {
         if let Some(k) = self.f.as_iconst(v) {
             return self.hoisted(from, Inst::Iconst(Type::I64, k.wrapping_mul(by)));
         }
-        if by < 0 {
+        if by < 0 && by != i64::MIN {
             let v = self.times(from, v, by.wrapping_neg());
             let zero = self.hoisted(from, Inst::Iconst(Type::I64, 0));
             return self.hoisted(from, Inst::Bin(BinOp::Sub, zero, v));
@@ -635,7 +635,7 @@ impl Walks {
             return *made;
         }
         let op = match w.form.factor {
-            None if k.abs() <= self.reach.farthest => Inst::Addr { base: w.pointer, index: Value::NONE, scale: 1, disp: k as i32 },
+            None if k.unsigned_abs() <= self.reach.farthest as u64 => Inst::Addr { base: w.pointer, index: Value::NONE, scale: 1, disp: k as i32 },
             factor => {
                 let before = self.before(l);
                 let index = match factor {

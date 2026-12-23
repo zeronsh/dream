@@ -348,7 +348,7 @@ impl Isel<'_, Rv64> {
             return self.vvv(f.same.unwrap(), s, d, x, c);
         }
         let x = self.reg(a);
-        let same = self.splat_const(b).is_some() || self.splat_of(b).is_some();
+        let same = self.splat_const(b).is_some() || ty.scalar() != Type::B1 && self.splat_of(b).is_some();
         if matches!(k, Cc::Sgt | Cc::Ugt) && !same || matches!(k, Cc::Sge | Cc::Uge) {
             let y = self.reg(b);
             return self.vvv(compared_by(k).lanes, s, d, y, x);

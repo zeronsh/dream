@@ -1029,6 +1029,78 @@ b0:
 }
 
 #[test]
+fn places_in_a_loop_lie_as_far_apart_as_numbers_go() {
+    let half = 1i64 << 62;
+    for (one, other, step) in [(0, 8, i64::MIN), (-half - 5, half + 9, 8), (i64::MIN, i64::MAX, 8), (0, 16, 8), (0, 8, half), (i64::MIN, i64::MIN + 8, 3)] {
+        agrees(&format!(
+            "func @main(v0: ptr) -> i64 {{
+b0:
+  v1 = load.i64 v0 + 0 align 8
+  v2 = iconst.i64 31
+  v3 = and v1, v2
+  v4 = iconst.i64 0
+  v5 = iconst.i64 1
+  v6 = iconst.i64 {one}
+  v7 = iconst.i64 {other}
+  v8 = iconst.i64 {step}
+  v9 = iconst.i64 9
+  v10 = ptrtoint.i64 v0
+  jump b1(v3, v4, v4)
+b1(v11: i64, v12: i64, v13: i64):
+  v14 = mul v11, v8
+  v15 = add v14, v6
+  v16 = addr v0 + v15 * 1 + 0
+  v17 = ptrtoint.i64 v16
+  v18 = sub v17, v10
+  v19 = add v14, v7
+  v20 = addr v0 + v19 * 1 + 0
+  v21 = ptrtoint.i64 v20
+  v22 = sub v21, v10
+  v23 = add v12, v18
+  v24 = xor v23, v22
+  v25 = add v11, v5
+  v26 = add v13, v5
+  v27 = cmp.ne v26, v9
+  br v27, b1(v25, v24, v26), b2
+b2:
+  ret v24
+}}
+"
+        ));
+    }
+}
+
+#[test]
+fn lanes_of_single_bits_are_compared_with_one_bit() {
+    for k in ["eq", "ne", "slt", "sle", "sgt", "sge", "ult", "ule", "ugt", "uge"] {
+        for (x, y) in [("v3", "v6"), ("v6", "v3"), ("v3", "v8"), ("v8", "v3"), ("v3", "v10"), ("v10", "v3")] {
+            agrees(&format!(
+                "func @main(v0: ptr) -> i64 {{
+b0:
+  v1 = load.i8x8 v0 + 0
+  v2 = load.i8 v0 + 9
+  v3 = trunc.b1x8 v1
+  v4 = trunc.b1 v2
+  v5 = load.i8x8 v0 + 16
+  v6 = splat.b1x8 v4
+  v7 = iconst.b1 0
+  v8 = splat.b1x8 v7
+  v9 = iconst.b1 1
+  v10 = splat.b1x8 v9
+  v11 = cmp.{k} {x}, {y}
+  v12 = select v11, v1, v5
+  v13 = bitcast.i64 v12
+  v15 = bitcast.i64 v11
+  v16 = add v13, v15
+  ret v16
+}}
+"
+            ));
+        }
+    }
+}
+
+#[test]
 fn a_comparison_is_asked_again_after_its_flags_are_gone() {
     let between = [
         "  v20 = add v3, v1\n  v21 = cmp.eq v20, v9\n  v22 = select v21, v3, v20\n",

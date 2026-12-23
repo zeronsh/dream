@@ -506,19 +506,21 @@ impl Gen<'_> {
         }
         let x = self.operand(bytes);
         let some = self.raw(Inst::Cast(CastOp::Trunc, flags, x));
+        let mut varies = false;
         let fixed = if self.r.chance(25) {
             let x = self.operand(bytes);
             self.raw(Inst::Cast(CastOp::Trunc, flags, x))
         } else if self.r.chance(60) {
-            let k = self.r.below(2) as i64;
-            let k = self.iconst(Type::B1, k);
+            let k = self.r.below(4) as i64;
+            varies = k > 1;
+            let k = if varies { self.val(Type::B1) } else { self.iconst(Type::B1, k) };
             self.raw(Inst::Splat(flags, k))
         } else {
             self.lanes_const(flags, |r| r.below(2) as u64)
         };
         let (a, b) = if self.r.chance(50) { (some, fixed) } else { (fixed, some) };
         let v = match self.r.below(4) {
-            0 => {
+            k if k == 0 || varies && k < 3 => {
                 let cc = self.r.pick(Cc::ALL);
                 self.raw(Inst::Cmp(cc, a, b))
             }
