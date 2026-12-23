@@ -20,10 +20,7 @@ address std.cores.Alarm.heap by std/cores.dream
 address std.cores.Asked.order by std/cores.dream
 address std.cores.Floor.blocks by std/cores.dream
 address std.cores.Floor.watches by std/cores.dream
-address std.cores.Mover.block by std/cores.dream
-address std.cores.Mover.party by std/cores.dream
 address std.cores.Slot.at by std/cores.dream
-address std.cores.Worker.block by std/cores.dream
 address std.crew.Errand.request by std/crew.dream
 address std.dice.State.next by std/dice.dream
 address std.direct.Buffer.chunk by tests/fail/on_x86_64-windows/gpus_made_by_hand.dream
