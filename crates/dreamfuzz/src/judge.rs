@@ -105,7 +105,7 @@ pub fn probed(std: &Std, text: &str, seed: u64) -> Verdict {
         isolate::mark(isolate::CONSTANTS);
         checked.check_constants()?;
         isolate::mark(isolate::PROGRAM);
-        let tested = checked.lower(true, false)?;
+        let tested = checked.lower(true, false, false)?;
         if calls_foreign_code(&tested) {
             return Ok(Verdict::Discarded);
         }
@@ -115,7 +115,7 @@ pub fn probed(std: &Std, text: &str, seed: u64) -> Verdict {
         if !matches!(facts.end, End::Crash(_)) && !said.contains(UNREACHABLE) {
             return Ok(if facts.end == End::TooLong || facts.end == End::Waits { Verdict::Endless } else { Verdict::Agreed { end: format!("{:?}, {}", facts.end, checked.asked()), trapped: said.contains("panic: ") } });
         }
-        let plain = checked.lower(false, true)?;
+        let plain = checked.lower(false, true, false)?;
         let debug = checked.run_native(&plain, Engine::Fast, baseline, false, PROCESSOR_TIME);
         let Some(d) = debug.difference(&facts) else { return Ok(Verdict::Discarded) };
         Ok(Verdict::Failed(Failure { signature: "probe".into(), detail: format!("{}\n{}", checked.disproved(&said).join("\n"), d.detail) }))
@@ -140,13 +140,14 @@ impl Trial<'_> {
         isolate::mark(isolate::CONSTANTS);
         checked.check_constants()?;
         isolate::mark(isolate::PROGRAM);
-        let plain = checked.lower(false, true)?;
+        let plain = checked.lower(false, true, false)?;
         if calls_foreign_code(&plain) || needs_a_bare_machine(&plain) {
             return Ok(Verdict::Discarded);
         }
         checked.prove(true)?;
-        let assumed = checked.lower(false, false)?;
-        let tested = checked.lower(true, false)?;
+        let assumed = checked.lower(false, false, false)?;
+        let smaller = checked.lower(false, false, true)?;
+        let tested = checked.lower(true, false, false)?;
         if self.depth == Depth::Compiled {
             return Ok(Verdict::Discarded);
         }
@@ -209,7 +210,7 @@ impl Trial<'_> {
             return Ok(differs(format!("facts {}", d.what), d.detail));
         }
         for (i, tuning) in self.tunings.iter().copied().enumerate() {
-            let module = pipeline::optimized(&assumed, tuning);
+            let module = pipeline::optimized(if tuning.small { &smaller } else { &assumed }, tuning);
             let is_validated = self.validated.is_some_and(|v| v % self.tunings.len() == i);
             let optimized = checked.run_native(&module, Engine::Optimizing, tuning, is_validated, PROCESSOR_TIME_TO_COMPARE);
             let alike = |b: &Behaviour| debug.without_places().difference(&b.without_places());

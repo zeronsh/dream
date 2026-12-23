@@ -141,14 +141,14 @@ impl Checked {
         diags.extend(dream_prove::ledger::Ledger::default().update(self.known.program(), &assumptions, false, true, |_| None));
         if rejects(&diags) { Err(self.refuse("prove", diags)) } else { Ok(()) }
     }
-    pub fn lower(&mut self, check_facts: bool, choices: bool) -> Result<Module, Rejected> {
+    pub fn lower(&mut self, check_facts: bool, choices: bool, small: bool) -> Result<Module, Rejected> {
         let relies = !choices;
         let returning = match (choices, check_facts) {
             (true, _) => Returning::Never,
             (_, true) => Returning::Everywhere,
             _ => Returning::Useful,
         };
-        let options = dream_lower::Opts { target: target(), check_facts, choices, returning, laws: relies, contracts: relies, ..Default::default() };
+        let options = dream_lower::Opts { target: target(), small, check_facts, choices, returning, laws: relies, contracts: relies, ..Default::default() };
         let (module, diags) = dream_lower::lower(self.known.program(), &self.loaded.sources, options);
         if rejects(&diags) {
             return Err(self.refuse("lower", diags));
@@ -181,7 +181,7 @@ fn instructions(module: &Module) -> usize {
 
 fn runs_an_empty_program(std: &Std, cpu: &'static Cpu) -> String {
     let ran = check(std, "fn main() {}").and_then(|mut checked| {
-        let module = checked.lower(false, true)?;
+        let module = checked.lower(false, true, false)?;
         Ok(checked.run_native(&module, Engine::Fast, Tuning::fast(cpu), false, execute::PROCESSOR_TIME))
     });
     if ran.is_ok_and(|b| b.end == End::Exit(0)) { "runs".into() } else { String::new() }
