@@ -144,7 +144,7 @@ fn form(body: &mut Body) -> Change {
 
 fn loop_back(body: &mut Body) -> Change {
     let id = body.id;
-    if body.f.sig.conv != Conv::Dream {
+    if !body.f.sig.conv.is_own() {
         return Change::None;
     }
     let found = sites(body, |s| s.callee == Callee::Func(id));

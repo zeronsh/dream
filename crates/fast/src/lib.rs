@@ -248,7 +248,7 @@ where
         code.callees = self.callees.as_slice().into();
         code.has_indirect_calls = self.indirect;
         code.asks_system = self.asks_system;
-        code.clobbers = M::CLOBBERS;
+        code.clobbers = if self.f.sig.conv == Conv::Chain { M::clobbers(Conv::Chain) } else { M::CLOBBERS };
         code.slots = self.slot_at.iter().map(|at| Some(at - frame.below)).collect();
         code
     }

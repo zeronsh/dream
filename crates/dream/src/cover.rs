@@ -1,6 +1,6 @@
 use dream_base::{SourceMap, Span};
 use dream_ir::cfg::Cfg;
-use dream_ir::{Block, Callee, CastOp, Cc, Conv, FuncId, Function, Global, GlobalId, Hint, Inst, InstId, Mem, Module, Param, Sig, SigId, Sym, Target, Term, Type, Value};
+use dream_ir::{Block, Callee, CastOp, Cc, FuncId, Function, Global, GlobalId, Hint, Inst, InstId, Mem, Module, Param, Sig, SigId, Sym, Target, Term, Type, Value};
 use dream_lower::COVER_TABLE;
 
 const NEVER: [&str; 15] = ["std.states.", "std.tape.", "std.fuzz.", "std.sample.", "std.rt.", "std.watch.", "std.alloc.", "std.sys.", "std.windows.", "std.rand.", "std.dice.", "start", "run_test", "dream.", "std.shrink."];
@@ -56,7 +56,7 @@ pub fn insert(m: &mut Module, words: Vec<u8>, sources: &SourceMap) {
     let mut twins = vec![None; m.bodies.len()];
     for f in &counted {
         let d = &m.decls[*f];
-        if d.attrs.own_stack || d.attrs.task_entry || d.sig.conv != Conv::Dream {
+        if d.attrs.own_stack || d.attrs.task_entry || !d.sig.conv.is_own() {
             continue;
         }
         let (name, sig, mut attrs) = (format!("{}.told", d.name), d.sig.clone(), d.attrs);

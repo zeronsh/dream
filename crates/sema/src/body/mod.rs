@@ -4,6 +4,7 @@ mod effects;
 mod exhaust;
 mod expr;
 mod finish;
+mod jump;
 mod lend;
 mod method;
 mod offer;

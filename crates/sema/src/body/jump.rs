@@ -1,0 +1,161 @@
+use super::path::Value;
+use super::*;
+use crate::types::TypeRes;
+
+const SHAPE: &str = "a jump replaces this function by the one it names: write `become f(..)` or `become table[i](..)`";
+const NO_CAPTURES: &str = "write a function and take its address: whatever it works on is a parameter";
+
+impl Fcx<'_> {
+    pub fn become_expr(&mut self, x: ast::ExprId, span: Span) -> ExprId {
+        let frame = self.frames.last().unwrap();
+        let (in_closure, ret, fails) = (frame.closure.is_some(), frame.ret, frame.fails);
+        let is_test = self.cx.p.defs[self.owner].kind == dream_thir::DefKind::Test;
+        let refused = if self.in_defer() {
+            Some(("`become` cannot leave a `defer`", "the function that is being left goes on after its `defer`s"))
+        } else if ret == NO {
+            Some(("`become` needs a function to leave", "a constant or a `comptime` expression has a value and no caller to return to"))
+        } else if in_closure {
+            Some(("`become` cannot leave a closure", "a closure returns to the function that runs it, which waits for it: write `return f(..)`, or make the closure a function"))
+        } else if frame.item != NO {
+            Some(("an iterator cannot be left by `become`", "it goes on after each `yield`, and the loop that asks it for items waits for them"))
+        } else if is_test {
+            Some(("a test cannot be left by `become`", "what runs the tests waits for this one: call the function"))
+        } else {
+            None
+        };
+        if let Some((what, why)) = refused {
+            self.diags.push(Diag::error("E0307", span, what).note(why));
+            self.expr(x, NO);
+            return self.push(ExprKind::Error, Ty::NEVER, span);
+        }
+        let call = match self.ast.exprs[x].kind {
+            ast::ExprKind::Paren(y) => y,
+            _ => x,
+        };
+        let v = self.fallible(call, ret);
+        let v = self.jumping(v, ret, fails, span);
+        self.push(v, Ty::NEVER, span)
+    }
+
+    fn jumping(&mut self, v: ExprId, ret: Ty, own: Tys, span: Span) -> ExprKind {
+        let ty = self.shallow_ty(v);
+        if ty == Ty::ERROR || matches!(self.body.exprs[v].kind, ExprKind::Error) {
+            return ExprKind::Error;
+        }
+        let ExprKind::Call { callee, args, fails, .. } = self.body.exprs[v].kind else {
+            self.diags.push(Diag::error("E0307", self.span_of(v), "`become` needs the call of a function").note(SHAPE));
+            return ExprKind::Error;
+        };
+        let why = match callee {
+            Callee::Value(f) => {
+                let t = self.shallow_ty(f);
+                (!t.is_address()).then_some(("a closure cannot be jumped to", "it may hold views of this function's variables, which end with the jump: name a function, or take a `static fn(..)`, the address of one"))
+            }
+            Callee::Service { .. } => Some(("a method of a service cannot be jumped to", "its handler belongs to a function that waits: call it, and jump afterwards")),
+            _ => None,
+        };
+        if let Some((what, note)) = why {
+            self.diags.push(Diag::error("E0307", self.span_of(v), what).note(note));
+            return ExprKind::Error;
+        }
+        if !(ty == Ty::NEVER || self.s.infer.unify(ret, ty)) {
+            let (own, other) = (self.show(ret), self.show(ty));
+            self.diags.push(Diag::error("E0307", span, format!("this function returns `{own}`, the one it becomes returns `{other}`")).note("after a jump the other function answers the caller of this one, so both must return the same type"));
+            return ExprKind::Error;
+        }
+        self.body.exprs[v].kind = ExprKind::Call { callee, args, fails, jumps: true };
+        let set = self.fails_of(v);
+        let theirs = set.map_or(&[][..], |s| self.error_types(s));
+        if theirs.len() != own.len() || !theirs.iter().all(|t| own.contains(t)) {
+            let list = |f: &Self, ts: &[Ty]| if ts.is_empty() { "cannot fail".to_string() } else { format!("fails with {}", ts.iter().map(|t| format!("`{}`", f.show(*t))).collect::<Vec<_>>().join(", ")) };
+            let (mine, other) = (list(self, own), list(self, theirs));
+            self.diags.push(Diag::error("E0307", span, format!("this function {mine}, the one it becomes {other}")).note("after a jump the other function answers the caller of this one, who asks for the errors in `fails` of this one: both must list the same"));
+            return ExprKind::Error;
+        }
+        let v = match set {
+            Some(s) => self.propagate(v, s, span),
+            None => v,
+        };
+        ExprKind::Return(v)
+    }
+
+    fn function_with_args(&mut self, p: ast::Path) -> Option<Value> {
+        let segs = &self.ast.segs[p.segs];
+        let value = match segs {
+            [seg] => self.value_name(seg.name, NO)?,
+            _ => {
+                let env = self.env();
+                let head = ast::Path { segs: p.segs.sub(0, segs.len() - 1), span: p.span };
+                if let TypeRes::Def(_) | TypeRes::Ty(_) = self.cx.type_path(self.ast, env, head, &mut vec![]) {
+                    return None;
+                }
+                let (n, _) = self.cx.module_path(self.scope, segs, &mut vec![])?;
+                self.names_value(n)?
+            }
+        };
+        matches!(value, Value::Fn(_)).then_some(value)
+    }
+
+    pub fn address_of(&mut self, e: ast::ExprId, want: Ty) -> Option<ExprId> {
+        let span = self.ast.exprs[e].span;
+        let TyKind::Fn(wanted) = want.kind() else { return None };
+        if let ast::ExprKind::Closure { .. } = self.ast.exprs[e].kind {
+            self.diags.push(Diag::error("E0308", span, "a closure has no address of its own").note(NO_CAPTURES));
+            return Some(self.error(span));
+        }
+        let named = match self.ast.exprs[e].kind {
+            ast::ExprKind::Path(p) if self.ast.single_ident(p).is_none() => self.function_with_args(p),
+            _ => self.function_value(e),
+        };
+        let d = match named? {
+            Value::Fn(d) => d,
+            _ => {
+                self.diags.push(Diag::error("E0308", span, "a variant is no function with an address").note("write a function that builds it"));
+                return Some(self.error(span));
+            }
+        };
+        if self.runs_too_late(d, span) {
+            return Some(self.error(span));
+        }
+        let sig = &self.cx.p.fns[&d];
+        let name = self.cx.name(d);
+        let why = if let Some(s) = sig.needs.first() {
+            Some((format!("`{name}` needs `{}`, so it has no single address", self.show(*s)), "its code is made for the handler of each caller: hand over what it works on as a parameter".to_string()))
+        } else if sig.generics.params.iter().any(|g| matches!(g.kind, GenericKind::Implicit(_))) {
+            Some((format!("`{name}` takes a callback, so it has no single address"), "its code is made for each callback: take a `static fn(..)` instead".to_string()))
+        } else if sig.generator.is_some() || matches!(sig.ret.kind(), TyKind::Opaque(..)) {
+            Some((format!("`{name}` returns an iterator, so it has no address"), "its code is made for the loop that runs it".to_string()))
+        } else if sig.intrinsic.is_some() {
+            Some((format!("`{name}` is an instruction and no function with an address"), "write a function that calls it".to_string()))
+        } else if sig.c.is_some() {
+            Some((format!("`{name}` is called the way C calls"), "`static fn(..)` is the address of a function of Dream; the type of this one is `foreign fn(..)`".to_string()))
+        } else if self.cx.p.defs[self.cx.p.defs[d].parent].kind == DefKind::Service {
+            Some((format!("`{name}` is a method of a service, so it has no address"), "the handler in scope decides what runs".to_string()))
+        } else {
+            None
+        };
+        if let Some((what, note)) = why {
+            self.diags.push(Diag::error("E0308", span, what).note(note).label(def_span(self.cx, d), "defined here"));
+            return Some(self.error(span));
+        }
+        self.check_ghost(d, sig, span);
+        let mut inst = self.fresh_args(&sig.generics);
+        if let ast::ExprKind::Path(p) = self.ast.exprs[e].kind
+            && let Some(last) = self.ast.segs[p.segs].last()
+        {
+            self.explicit_args(d, sig, &mut inst, last.args, span);
+        }
+        self.require_bounds(sig, &inst, span);
+        let ps: Vec<(Mode, Ty)> = sig.params.iter().map(|p| (p.mode, p.ty.subst(&inst))).collect();
+        let fails: Vec<Ty> = sig.fails.iter().map(|t| t.subst(&inst)).collect();
+        let made = Ty::func_from(FnKind::Address, &ps, sig.ret.subst(&inst), &[], &fails, if wanted.from.is_empty() { &[] } else { &sig.from });
+        if !self.s.infer.unify(want, made) {
+            self.mismatch(span, want, made);
+            return Some(self.error(span));
+        }
+        if wanted.from.is_empty() && sig.from.iter().any(|o| o.into != Origin::RESULT) {
+            self.diags.push(Diag::error("E0308", span, format!("the `from` of `{name}` is missing in the type of the address")).note("it stores views in what it is given, and callers only know what the type says: write the same `from` there").label(def_span(self.cx, d), "defined here"));
+        }
+        Some(self.push(ExprKind::FnItem(d, intern_tys(&inst)), want, span))
+    }
+}

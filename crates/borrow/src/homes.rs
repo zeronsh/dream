@@ -161,7 +161,7 @@ impl<'a> Checker<'a> {
         if mode == Mode::Read { self.shares_grown(t) } else { self.grows(t, mode) }
     }
     pub fn is_callback_operand(&self, op: &Operand) -> bool {
-        matches!(op.ty.kind(), TyKind::Closure(..) | TyKind::Fn(_)) || self.is_callback(op.ty)
+        !op.ty.is_address() && matches!(op.ty.kind(), TyKind::Closure(..) | TyKind::Fn(_)) || self.is_callback(op.ty)
     }
 
     pub fn homes_given(&mut self, callee: Callee, contract: &Flow, sig: Option<&FnSig>, targs: Tys, list: &[Arg], first: usize) -> Set {
@@ -208,7 +208,7 @@ impl<'a> Checker<'a> {
         let from = first - matches!(callee, Callee::Value(_)) as usize;
         for i in from..self.pending.len() {
             let op = self.pending[i];
-            if i >= first && (self.closure_in(op.expr).is_some() || !self.is_callback_operand(&op)) || !self.changes_grown(op.ty) {
+            if op.ty.is_address() || i >= first && (self.closure_in(op.expr).is_some() || !self.is_callback_operand(&op)) || !self.changes_grown(op.ty) {
                 continue;
             }
             let from_caller = self.is_callback(op.ty);
@@ -266,7 +266,7 @@ impl<'a> Checker<'a> {
                 },
                 _ => g.bounds.iter().filter(|b| b.ty == declared).any(|b| self.grows_through(b.trait_, g, 0)),
             },
-            TyKind::Fn(ft) => self.may_grow(ft.ret, g) || ft.fails.iter().any(|t| self.may_grow(*t, g)) || ft.params.iter().any(|q| q.0 != Mode::Read && self.may_grow(q.1, g)),
+            TyKind::Fn(ft) if ft.kind != FnKind::Address => self.may_grow(ft.ret, g) || ft.fails.iter().any(|t| self.may_grow(*t, g)) || ft.params.iter().any(|q| q.0 != Mode::Read && self.may_grow(q.1, g)),
             TyKind::Slice(x) | TyKind::MutRef(x) | TyKind::Array(x, _) => self.may_grow(x, g),
             TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => ts.iter().any(|t| self.may_grow(*t, g)),
             TyKind::Adt(d, args) => {

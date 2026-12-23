@@ -1,8 +1,10 @@
 use crate::flow::{Flow, NO_LOOP};
 use crate::frame::quiet_blocks;
 use crate::mir::*;
-use crate::spill::{Frag, MEM, Plan};
+use crate::spill::{Frag, MEM, Plan, SELDOM};
 use std::ops::Range;
+
+const SHARES: [f32; 4] = [SELDOM / 64.0, SELDOM / 16.0, SELDOM / 4.0, SELDOM];
 
 #[derive(Clone, Copy, Debug)]
 pub struct Piece {
@@ -165,7 +167,7 @@ pub fn color<M: Machine>(f: &MFunc<M>, fl: &Flow, p: &Plan) -> Option<Coloring> 
         fl,
         p,
         out: Coloring {
-            quiet: if p.avail.inter(M::CALLEE_SAVED).is_empty() { None } else { quiet_blocks(f) },
+            quiet: if p.avail.inter(f.kept()).is_empty() { None } else { quiet_blocks(f) },
             reg: vec![UNSET; n],
             occ: vec![0; 2 * f.insts.len()],
             ..Default::default()
@@ -618,7 +620,7 @@ impl<M: Machine> Colorer<'_, M> {
             }
             left &= !(1 << r);
             let mut s = score[r as usize];
-            if M::CALLEE_SAVED.has(Reg(r)) {
+            if self.f.kept().has(Reg(r)) {
                 s -= if self.out.used.has(Reg(r)) { 0.001 } else { 2.0 };
             }
             if s > best.0 {
@@ -643,7 +645,7 @@ impl<M: Machine> Colorer<'_, M> {
         if self.follow_uses(frags, fixed, free, r) {
             return true;
         }
-        if M::CALLEE_SAVED.has(r) && self.leave_quiet_blocks(frags, fixed, free) {
+        if self.f.kept().has(r) && self.leave_quiet_blocks(frags, fixed, free) {
             return true;
         }
         self.settle(frags, r);
@@ -672,21 +674,29 @@ impl<M: Machine> Colorer<'_, M> {
         }
         let (reg, home) = (self.fixed[wanted.1 as usize].reg, self.frag(self.fixed[wanted.1 as usize].frag).block);
         let l = self.fl.loop_of[home];
-        if l == NO_LOOP {
+        if l == NO_LOOP && !self.f.chained() {
             return false;
         }
-        let within = |b: MBlock| {
+        let within = |b: MBlock, share: f32| {
+            if l == NO_LOOP {
+                return self.f.blocks[b].freq >= self.f.blocks[home].freq * share;
+            }
             let mut m = self.fl.loop_of[b];
             while m != l && m != NO_LOOP {
                 m = self.fl.loops[m as usize].parent;
             }
             m == l
         };
-        let (near, rest): (Vec<u32>, Vec<u32>) = frags.iter().partition(|&&i| within(self.frag(i).block));
-        let near_fixed = self.fixed_in(&near, fixed);
+        let shares: &[f32] = if l == NO_LOOP { &SHARES } else { &[SELDOM] };
+        let kept_in = shares.iter().find_map(|&share| {
+            let (near, rest): (Vec<u32>, Vec<u32>) = frags.iter().partition(|&&i| within(self.frag(i).block, share));
+            let near_fixed = self.fixed_in(&near, fixed);
+            (!rest.is_empty() && self.free_mask(&near, &near_fixed) >> reg & 1 != 0).then_some((near, rest, near_fixed))
+        });
+        let Some((near, rest, near_fixed)) = kept_in else { return false };
         let weight = |to: u8| near_fixed.iter().map(|&k| &self.fixed[k as usize]).filter(|x| x.reg == to).map(|x| x.weight).sum::<f32>();
         let around = rest.iter().map(|&i| self.f.blocks[self.frag(i).block].freq).fold(0.0, f32::max);
-        if rest.is_empty() || weight(reg) <= weight(r.0) + 2.0 * around || self.free_mask(&near, &near_fixed) >> reg & 1 == 0 {
+        if weight(reg) <= weight(r.0) + 2.0 * around {
             return false;
         }
         self.settle(&near, Reg(reg));
@@ -703,7 +713,7 @@ impl<M: Machine> Colorer<'_, M> {
             return false;
         }
         let calm_fixed = self.fixed_in(&calm, fixed);
-        let scratch = self.free_mask(&calm, &calm_fixed) & !M::CALLEE_SAVED.0;
+        let scratch = self.free_mask(&calm, &calm_fixed) & !self.f.kept().0;
         if scratch == 0 {
             return false;
         }

@@ -273,6 +273,9 @@ impl<'a> Checker<'a> {
             self.siblings = usize::MAX;
         }
         self.activate(e, first);
+        if matches!(self.b.exprs[e].kind, ExprKind::Call { jumps: true, .. }) {
+            self.check_jump(e, first);
+        }
         let homes = self.homes_given(callee, &contract, sig, targs, list, first);
         let known = self.diags.len();
         let out = self.finish_call(e, callee, &contract, sig, targs, first, thrown, homes);
@@ -345,7 +348,7 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
-            TyKind::Fn(FnTy { kind: FnKind::Owned, .. }) => {}
+            TyKind::Fn(FnTy { kind: FnKind::Owned | FnKind::Address, .. }) => {}
             _ if !self.is_callback(self.ty(f)) => {}
             _ => {
                 if self.callbacks < overlap {
@@ -386,7 +389,7 @@ impl<'a> Checker<'a> {
         }
     }
     pub fn is_callback(&self, t: Ty) -> bool {
-        flow::callback_type(t, self.sig.map_or(&Generics::default(), |s| &s.generics)).is_some()
+        !t.is_address() && flow::callback_type(t, self.sig.map_or(&Generics::default(), |s| &s.generics)).is_some()
     }
     fn check_running_arguments(&mut self, sig: &FnSig, targs: Tys, first: usize) {
         for (i, q) in sig.params.iter().enumerate() {

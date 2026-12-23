@@ -166,6 +166,7 @@ impl Machine for X64 {
     const CALLER_SAVED: RegSet = RegSet(abi::CALLER_SAVED.bits());
     const CALLEE_SAVED: RegSet = RegSet(abi::CALLEE_SAVED.bits());
     const HALF_SAVED: RegSet = RegSet(0);
+    const CHAINED: RegSet = Self::CALLEE_SAVED;
     const CALLEE_ORDER: &'static [Reg] = &regs([R::RBX, R::RBP, R::R14, R::R12, R::R13, R::R15]);
     const SAVE_ORDER: &'static [Reg] = &regs([R::RBX, R::RBP, R::R12, R::R13, R::R14, R::R15]);
     const ORDER: &'static [u8] = &[0, 1, 2, 6, 7, 8, 9, 10, 11, 3, 5, 14, 12, 13, 15, 4, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55];
@@ -180,6 +181,7 @@ impl Machine for X64 {
     const MASKS: bool = true;
     const FILLS: Option<i64> = Some(1 << 20);
     const COPIES: Option<i64> = None;
+    const JUMPS_THROUGH_MEMORY: bool = true;
     fn expand(f: &Function, cpu: &Cpu) -> Option<Function> {
         expand::expand(f, cpu)
     }

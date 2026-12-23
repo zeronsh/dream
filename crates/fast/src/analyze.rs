@@ -331,7 +331,7 @@ impl<A: Assign> Scan<'_, A> {
             for p in &sig.params {
                 (0..A::parts(p.ty)).for_each(|_| _ = a.arg(p));
             }
-            self.out = self.out.max(a.stack_bytes());
+            self.out = self.out.max(if sig.conv == Conv::Chain { Conv::CHAIN_STACK } else { a.stack_bytes() });
         }
         if cold {
             self.calls += 1;

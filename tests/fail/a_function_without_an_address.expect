@@ -1,0 +1,64 @@
+error[E0308]: `prints` needs `Out`, so it has no single address
+  --> tests/fail/a_function_without_an_address.dream:13:29
+   |
+ 3 | fn prints(x: u64)
+   |    ------ defined here
+...
+13 |     let a: static fn(u64) = prints
+   |                             ^^^^^^
+   = its code is made for the handler of each caller: hand over what it works on as a parameter
+
+error[E0212]: a borrowed callback can only be a parameter
+  --> tests/fail/a_function_without_an_address.dream:14:29
+   |
+14 |     let b: static fn([u64], fn(u64)) = each
+   |                             ^^^^^^^
+   = write `move fn(..)` for an owned callback, which can be stored
+
+error[E0308]: `each` takes a callback, so it has no single address
+  --> tests/fail/a_function_without_an_address.dream:14:40
+   |
+ 8 | fn each(xs: [u64], f: fn(u64)) { for x in xs { f(x) } }
+   |    ---- defined here
+...
+14 |     let b: static fn([u64], fn(u64)) = each
+   |                                        ^^^^
+   = its code is made for each callback: take a `static fn(..)` instead
+
+error[E0308]: `items` returns an iterator, so it has no address
+  --> tests/fail/a_function_without_an_address.dream:15:42
+   |
+ 9 | fn items(n: u64) -> Iter<u64> { for i in 0..n { yield i } }
+   |    ----- defined here
+...
+15 |     let c: static fn(u64) -> Iter<u64> = items
+   |                                          ^^^^^
+   = its code is made for the loop that runs it
+
+error[E0200]: expected `static fn(u32) -> u64`, found `static fn(u64) -> u64`
+  --> tests/fail/a_function_without_an_address.dream:16:36
+   |
+16 |     let d: static fn(u32) -> u64 = plain
+   |                                    ^^^^^
+
+error[E0308]: a variant is no function with an address
+  --> tests/fail/a_function_without_an_address.dream:17:36
+   |
+17 |     let e: static fn(u64) -> u64 = Some
+   |                                    ^^^^
+   = write a function that builds it
+
+error[E0308]: a closure has no address of its own
+  --> tests/fail/a_function_without_an_address.dream:18:36
+   |
+18 |     let f: static fn(u64) -> u64 = |x| x + 1
+   |                                    ^^^^^^^^^
+   = write a function and take its address: whatever it works on is a parameter
+
+error[E0200]: expected `static fn(u64) -> u64 fails Bad`, found `static fn(u64) -> u64`
+  --> tests/fail/a_function_without_an_address.dream:20:46
+   |
+20 |     let h: static fn(u64) -> u64 fails Bad = plain
+   |                                              ^^^^^
+
+8 errors; `dream explain E0308` tells more

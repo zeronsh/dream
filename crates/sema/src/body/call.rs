@@ -584,7 +584,7 @@ impl<'a> Fcx<'a> {
         }
         let n = self.cx.p.fns[&thunk].generics.params.len();
         let args = intern_tys(&inst[..n]);
-        self.push(ExprKind::Call { callee: Callee::Fn { def: thunk, args }, args: List::EMPTY, fails: self.no_fails }, ty, span)
+        self.push(ExprKind::Call { callee: Callee::Fn { def: thunk, args }, args: List::EMPTY, fails: self.no_fails, jumps: false }, ty, span)
     }
 
     pub fn require_bounds(&mut self, sig: &'a FnSig, inst: &[Ty], span: Span) {
@@ -664,7 +664,7 @@ impl<'a> Fcx<'a> {
         } else {
             Callee::Fn { def, args: targs }
         };
-        self.push(ExprKind::Call { callee, args, fails }, ret, span)
+        self.push(ExprKind::Call { callee, args, fails, jumps: false }, ret, span)
     }
 
     pub fn call_value(&mut self, f: ExprId, args: List<ast::Arg>, want: Ty, span: Span) -> ExprId {
@@ -710,7 +710,7 @@ impl<'a> Fcx<'a> {
             }
         }
         let fails = if flat.is_empty() { self.no_fails } else { Ty::error_set(&flat) };
-        self.push(ExprKind::Call { callee: Callee::Value(f), args, fails }, ret, span)
+        self.push(ExprKind::Call { callee: Callee::Value(f), args, fails, jumps: false }, ret, span)
     }
     fn call_c_function(&mut self, f: ExprId, of: Tys, args: List<ast::Arg>, span: Span) -> ExprId {
         let given = &self.ast.args[args];

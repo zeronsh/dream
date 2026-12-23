@@ -547,6 +547,7 @@ impl Tree {
             Break { label, .. } => "break {Names.text(label.symbol)}"
             Continue { label } => "continue {Names.text(label.symbol)}"
             Return(_) => "return".to_string()
+            Become(_) => "become".to_string()
             Fail(_) => "fail".to_string()
             Yield(_) => "yield".to_string()
             Propagate(_) => "propagate".to_string()
@@ -588,7 +589,7 @@ impl Tree {
             }
             Named(path) => self.path_args(path)
             Unary(_, e) | Paren(e) | Move(e) | Propagate(e) | ToResult(e) | Comptime(e) |
-                Member(e, _) | Fail(e) | Yield(e) => self.expr(e)
+                Member(e, _) | Become(e) | Fail(e) | Yield(e) => self.expr(e)
             Return(e) | Break { value: e, .. } => if e.is_some() { self.expr(e) }
             Binary(_, a, b) | Assign { place: a, value: b, .. } | Index(a, b) | Repeat(a, b) |
                 OrElse { value: a, block: b } | Quantified { range: a, body: b, .. } => {

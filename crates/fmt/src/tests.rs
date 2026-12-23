@@ -93,6 +93,9 @@ fn spacing() {
     becomes("fn f() {\n    let x = (a\n -b, 7.5\n -2.0)\n    a\n    -b\n}\n", "fn f() {\n    let x = (a - b, 7.5 - 2.0)\n    a\n    -b\n}\n");
     becomes("fn f() { g(|\n| 1, move | | 2) }\n", "fn f() { g(| | 1, move | | 2) }\n");
     stays("fn f() { type(1) + macro(2) }\n");
+    becomes("type R=static  fn( i32,mut  A )->u8 fails E\nfn f() { become   a . g( 1,mut  x) }\n", "type R = static fn(i32, mut A) -> u8 fails E\nfn f() { become a.g(1, mut x) }\n");
+    becomes("fn f() { [ one< A,0 >,two<A , B>] }\nfn g() { h(a<b,c> (d)) }\nfn i() {\nlet x=one<A >\nx }\n", "fn f() { [one<A, 0>, two<A, B>] }\nfn g() { h(a<b, c>(d)) }\n\nfn i() {\n    let x = one<A>\n    x\n}\n");
+    becomes("fn f() { if become==1 { become( 2 ) } }\n", "fn f() { if become == 1 { become(2) } }\n");
     stays("fn f() { g(- |x| x, - || 1, !|x| x, -y) }\n");
     stays("");
     becomes("\n\n", "");

@@ -1,7 +1,7 @@
 use arena.List
 use diag.{Diag, Report}
 use source.Span
-use symbol.{COMES_FROM, EMPTY, FOREIGN, Names, ONCE, PTR, UNDERSCORE, VIEW}
+use symbol.{COMES_FROM, EMPTY, FOREIGN, Names, ONCE, PTR, STATIC, UNDERSCORE, VIEW}
 use syntax.ast.{
     Calls, FnTypeParam, Function, GenericArg, Name, Path, Segment, TypeId, TypeKind, TypeNode
 }
@@ -36,7 +36,7 @@ impl Parser {
                     self.bump()
                     return Infer
                 }
-                if name == ONCE && next == KwFn { return self.function_type()? }
+                if (name == ONCE || name == STATIC) && next == KwFn { return self.function_type()? }
                 if name == FOREIGN && next == KwFn {
                     self.bump()
                     let kind = self.function_type()?
@@ -99,6 +99,9 @@ impl Parser {
         } else if self.at_word(ONCE) {
             self.bump()
             Once
+        } else if self.at_word(STATIC) {
+            self.bump()
+            Address
         } else {
             Many
         }
@@ -251,8 +254,12 @@ impl Parser {
             if depth <= 0 {
                 let next = self.token_at(i + 1)
                 let same_line = !(next.first_on_line && self.cx.newlines)
-                return depth == 0 &&
-                    (next.kind == Dot || same_line && (next.kind == LParen || next.kind == LBrace))
+                let opens = next.kind == LParen || next.kind == LBrace
+                let ends_here = match next.kind {
+                    Comma | RParen | RBracket | RBrace => true
+                    _ => !same_line && !opens
+                }
+                return depth == 0 && (next.kind == Dot || ends_here || same_line && opens)
             }
             i += 1
         }

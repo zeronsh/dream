@@ -28,7 +28,7 @@ impl Parser<'_> {
                 self.bump();
                 TyKind::Infer
             }
-            Ident if self.cur.val == word::ONCE.0 && self.nth(1).kind == KwFn => self.fn_ty()?,
+            Ident if (self.cur.val == word::ONCE.0 || self.cur.val == word::STATIC.0) && self.nth(1).kind == KwFn => self.fn_ty()?,
             Ident if self.cur.val == word::VIEW.0 && matches!(self.nth(1).kind, Ident | LBracket | LParen | GroupOpen) => {
                 self.bump();
                 let s = self.span();
@@ -89,6 +89,8 @@ impl Parser<'_> {
             FnTyKind::Owned
         } else if self.eat_word(word::ONCE) {
             FnTyKind::Once
+        } else if self.eat_word(word::STATIC) {
+            FnTyKind::Address
         } else {
             FnTyKind::Many
         };
@@ -233,7 +235,8 @@ impl Parser<'_> {
             }
             if depth <= 0 {
                 let n = self.token_at(j.saturating_add(1));
-                return depth == 0 && (n.kind == Dot || matches!(n.kind, LParen | LBrace) && !(n.nl && self.cx.newlines));
+                let ends_here = matches!(n.kind, Comma | RParen | RBracket | RBrace) || n.nl && self.cx.newlines && !matches!(n.kind, LParen | LBrace);
+                return depth == 0 && (n.kind == Dot || ends_here || matches!(n.kind, LParen | LBrace) && !(n.nl && self.cx.newlines));
             }
             j = j.saturating_add(1);
         }

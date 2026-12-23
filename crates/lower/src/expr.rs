@@ -359,7 +359,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.dead_place(l)
             }
             ExprKind::Return(v) => {
-                self.return_value(v);
+                match self.jump_in(v) {
+                    Some(call) => self.jump(call),
+                    None => self.return_value(v),
+                }
                 self.dead_place(l)
             }
             ExprKind::Fail { value, .. } => {
@@ -1064,7 +1067,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
         }
     }
-    fn run_action(&mut self, frame: usize, env: u32, action: Action) {
+    pub fn run_action(&mut self, frame: usize, env: u32, action: Action) {
         if self.b.dead() {
             return;
         }
@@ -1143,7 +1146,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let (unit, out) = (self.lay(Ty::UNIT), self.frames[self.fr].out);
         self.call_def(drop, args, vec![crate::call::Operand { place, lay, mode: Mode::Read }], unit, None, out);
     }
-    fn take_loose(&mut self, from: usize, until: Until) -> Vec<Action> {
+    pub fn take_loose(&mut self, from: usize, until: Until) -> Vec<Action> {
         if self.loose.len() == from {
             return vec![];
         }
@@ -1831,6 +1834,6 @@ pub fn latin(s: &str) -> Vec<u8> {
 
 impl Layout {
     pub fn is_owned_fn(&self) -> bool {
-        matches!(self.ty.kind(), TyKind::Fn(_))
+        matches!(self.ty.kind(), TyKind::Fn(f) if f.kind != FnKind::Address)
     }
 }

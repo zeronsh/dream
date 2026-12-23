@@ -167,10 +167,11 @@ pub enum Exit {
     Continue(usize),
     Return(usize),
     Fail(usize),
+    Jump(usize, u32),
 }
 impl Exit {
     fn target(self) -> usize {
-        let (Exit::Break(t) | Exit::Continue(t) | Exit::Return(t) | Exit::Fail(t)) = self;
+        let (Exit::Break(t) | Exit::Continue(t) | Exit::Return(t) | Exit::Fail(t) | Exit::Jump(t, _)) = self;
         t
     }
 }
@@ -219,6 +220,9 @@ pub struct Fx<'a, 'c> {
     pub pieces: Vec<Piece>,
     pub abi: &'static FnAbi,
     pub outs: Vec<Bind>,
+    pub jumps: Vec<dream_ir::Callee>,
+    pub jumping: bool,
+    pub jumped: (ExprId, usize),
     pub errors: u32,
     pub splices: u32,
     pub unrolled: u32,
@@ -260,6 +264,9 @@ where
             pieces: vec![],
             abi,
             outs: vec![],
+            jumps: vec![],
+            jumping: false,
+            jumped: (ExprId::NONE, 0),
             errors: 0,
             splices: 0,
             unrolled: 0,
@@ -972,6 +979,7 @@ where
             (Exit::Return(_), Scope::Body { join: Some(j), .. }) => self.b.goto(*j, args),
             (Exit::Fail(_), Scope::Catch { join, .. }) => self.b.goto(*join, args),
             (Exit::Return(_), Scope::Body { join: None, .. }) => self.leave(args, false),
+            (Exit::Jump(_, k), Scope::Body { join: None, .. }) => self.leave_for(k, args),
             (Exit::Fail(_), Scope::Body { join: None, .. }) => self.leave(args, true),
             _ => panic!("exit to the wrong scope"),
         }

@@ -24,6 +24,7 @@ pub struct Info {
     pub calls: u32,
     pub loops: u32,
     pub returns: u32,
+    pub jumps: u32,
     pub scratch: BitSet,
     pub replaced: BitSet,
     pub released: BitSet,
@@ -446,7 +447,7 @@ impl Scan<'_> {
                     self.loosen(base, Until::EndOf(by));
                     x = base;
                 }
-                ExprKind::Call { callee, args, fails } if self.passes_on(callee, &b.args[args], fails) => {
+                ExprKind::Call { callee, args, fails, .. } if self.passes_on(callee, &b.args[args], fails) => {
                     for a in &b.args[args] {
                         self.loosen(a.value, Until::EndOf(by));
                         self.views(a.value, by);
@@ -506,7 +507,7 @@ impl Scan<'_> {
         match b.exprs[x].kind {
             ExprKind::Slice { base, .. } | ExprKind::Field(base, _) | ExprKind::Index(base, _) => self.loosen(base, until),
             ExprKind::Array(items) => b.expr_lists[items].iter().for_each(|x| self.loosen(*x, until)),
-            ExprKind::Call { callee, args, fails } if self.passes_on(callee, &b.args[args], fails) => b.args[args].iter().for_each(|a| self.loosen(a.value, until)),
+            ExprKind::Call { callee, args, fails, .. } if self.passes_on(callee, &b.args[args], fails) => b.args[args].iter().for_each(|a| self.loosen(a.value, until)),
             _ => {}
         }
     }
@@ -602,7 +603,7 @@ impl Scan<'_> {
                     }
                 }
             }
-            ExprKind::Call { callee, args, fails } => {
+            ExprKind::Call { callee, args, fails, .. } => {
                 let args = &b.args[args];
                 let reads = self.only_reads(callee, args, fails, b.exprs[e].ty);
                 if reads || self.gives_nothing_back(callee, args, fails, b.exprs[e].ty) {
@@ -799,8 +800,9 @@ impl Scan<'_> {
             ExprKind::Match { scrut, mode: Mode::Mut, .. } => self.replace(scrut),
             ExprKind::Yield(_) => self.info.yields += 1,
             ExprKind::Intrinsic { op: Intrinsic::AddrOf, args, .. } => b.expr_lists[args].iter().for_each(|a| self.pin(*a)),
-            ExprKind::Call { callee, args, .. } => {
+            ExprKind::Call { callee, args, jumps, .. } => {
                 self.info.calls += 1;
+                self.info.jumps += jumps as u32;
                 if let Callee::Value(v) = callee {
                     self.lend(v);
                 }

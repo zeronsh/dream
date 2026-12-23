@@ -1,0 +1,8 @@
+error[E0308]: a closure has no address of its own
+ --> tests/fail/codes/E0308.dream:5:53
+  |
+5 |     let steps: [static fn(u64) -> u64; 2] = [twice, |x| x * by]
+  |                                                     ^^^^^^^^^^
+  = write a function and take its address: whatever it works on is a parameter
+
+1 error; `dream explain E0308` tells more

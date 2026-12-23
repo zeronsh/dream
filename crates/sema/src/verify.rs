@@ -390,7 +390,7 @@ impl Verifier<'_> {
                 self.opt(lo);
                 self.opt(hi);
             }
-            ExprKind::Call { callee, args, fails } => self.call(callee, args, x, fails),
+            ExprKind::Call { callee, args, fails, .. } => self.call(callee, args, x, fails),
             ExprKind::Intrinsic { targs, args, .. } => {
                 self.tys(targs, x.span, "an intrinsic's argument");
                 self.list(args);

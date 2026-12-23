@@ -394,7 +394,10 @@ impl Printer<'_> {
                 self.range(lo, hi, inclusive);
                 self.o.push(')');
             }
-            ExprKind::Call { callee, args, fails } => {
+            ExprKind::Call { callee, args, fails, jumps } => {
+                if jumps {
+                    self.o += "become ";
+                }
                 self.callee(callee);
                 self.o.push('(');
                 for (i, a) in b.args[args].iter().enumerate() {
@@ -538,6 +541,7 @@ impl Printer<'_> {
                     FnKind::Many => "",
                     FnKind::Once => "once ",
                     FnKind::Owned => "move ",
+                    FnKind::Address => "static ",
                 };
                 let ps: Vec<String> = c.params.iter().map(|p| self.param(p.local)).collect();
                 let _ = write!(self.o, "|{}|", ps.join(", "));

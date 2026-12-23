@@ -761,7 +761,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn code_address(&mut self, op: Intrinsic, f: ExprId, l: Lay) -> Place {
         if let ExprKind::FnItem(def, args) = self.kind(f) {
             let args = self.mono_list(args);
-            return self.address_of(op, InstKey { def, part: Part::Fn, args });
+            return self.address_of(op, self.cx.whole(def, args));
         }
         let ty = self.type_of(f);
         let TyKind::Closure(def, id, args) = ty.kind() else {

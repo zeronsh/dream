@@ -250,7 +250,7 @@ impl<'a> Lifter<'a> {
             restored: vec![],
             frames: vec![],
             room: 0,
-            incoming: abi::args(t.f.sig.conv, &t.f.sig.params).stack as i64,
+            incoming: abi::room_for_args(t.f.sig.conv, &t.f.sig.params) as i64,
             aligned_at: None,
             strays: strays(t.f),
             leaving: leaving(t.f),
@@ -1328,7 +1328,7 @@ impl<'a> Lifter<'a> {
     fn lost(&self, c: Callee) -> RegSet {
         match c {
             Callee::Func(f) => (self.t.clobbers)(f),
-            Callee::Indirect(..) => abi::CALLER_SAVED,
+            Callee::Indirect(_, s) => abi::clobbers(self.t.m.sigs[s].conv),
         }
     }
     fn returned(&mut self, c: Callee, place: Place, ty: Type, v: Value) {
@@ -1356,7 +1356,7 @@ impl<'a> Lifter<'a> {
             }
         }
         self.s.flags = Flags::all(Flag::Undef);
-        let n = abi::args(sig.conv, &sig.params).stack as i64;
+        let n = abi::room_for_args(sig.conv, &sig.params) as i64;
         if n > 0 {
             self.s.forget(stack, n);
         }
@@ -1444,7 +1444,7 @@ impl<'a> Lifter<'a> {
         if !restored {
             return bad(self.describe("the stack pointer is not restored"));
         }
-        for r in CALLEE_SAVED.iter() {
+        for r in CALLEE_SAVED.minus(abi::clobbers(self.f.sig.conv)).iter() {
             let p = self.reg_parts(r, 8);
             if let [(Piece::Frame(_), _)] = p[..] {
                 return bad(format!("{r:?} is not restored at {:#x}", self.at));
@@ -1520,7 +1520,7 @@ impl<'a> Lifter<'a> {
             End::Tail => {
                 let (c, sig) = self.call_shape(last)?;
                 self.leave()?;
-                let own = abi::args(self.f.sig.conv, &self.f.sig.params).stack;
+                let own = abi::room_for_args(self.f.sig.conv, &self.f.sig.params);
                 if abi::args(sig.conv, &sig.params).stack > own {
                     return bad(self.describe("a tail call needs more argument space than the caller got"));
                 }
@@ -1754,7 +1754,7 @@ impl Lifter<'_> {
         if self.deepest + 8 > c.frame_size as i64 {
             return bad(format!("the frame uses {} bytes, more than the {} it reports", self.deepest + 8, c.frame_size));
         }
-        let hidden = self.written.inter(abi::CALLER_SAVED).minus(RegSet::from_bits(c.clobbers));
+        let hidden = self.written.inter(abi::clobbers(self.f.sig.conv)).minus(RegSet::from_bits(c.clobbers));
         if let Some(r) = hidden.iter().next() {
             return bad(format!("{r:?} is changed but not listed as clobbered"));
         }

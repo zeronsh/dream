@@ -398,12 +398,13 @@ impl Emit<X64> for Emitter<'_> {
                 self.asm.call_rm(t);
             }
             TailCall | TailCallInd => {
-                let size = i.disp;
+                let size = if i.has(MInst::HAS_MEM) { 0 } else { i.disp };
                 for o in (0..size).step_by(16) {
                     self.asm.v2(vop::VMOVUPS, L::X, COPY_TEMP, Mem::base(Reg::RSP, o));
                     let to = self.incoming(o as u32);
                     self.asm.v_st(vop::VMOVUPS_ST, L::X, Mem::base(Reg::RSP, to), COPY_TEMP);
                 }
+                let through = i.has(MInst::HAS_MEM).then(|| self.mem(i));
                 self.epilogue(false);
                 match self.f.calls[i.imm as usize].target {
                     Some(id) => {
@@ -412,7 +413,10 @@ impl Emit<X64> for Emitter<'_> {
                     }
                     None => {
                         self.leave_program(i.imm);
-                        self.asm.jmp_rm(Reg::RAX);
+                        match through {
+                            Some(m) => self.asm.jmp_rm(m),
+                            None => self.asm.jmp_rm(Reg::RAX),
+                        }
                     }
                 }
             }

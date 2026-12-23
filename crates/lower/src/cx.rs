@@ -66,6 +66,8 @@ lang_ids! {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Part {
     Fn,
+    Chained,
+    Named,
     Closure(u32),
     OwnedCode(u32),
     ItemCode,
@@ -177,6 +179,7 @@ pub struct Cx<'a> {
     pub queue: Queue<FuncId>,
     pub diags: Mutex<Vec<Diag>>,
     pub turns: crate::turns::Turns<'a>,
+    pub only_names: bool,
 }
 
 pub type Fill<'f> = dyn Fn(DefId, Tys) -> Option<Tys> + 'f;
@@ -243,9 +246,9 @@ impl<'a> Cx<'a> {
         };
         Cx::with(p, bodies, sources, opts, LangIds::load(p), Arc::new(shared), Tables::default())
     }
-    pub fn child(cx: &Cx<'a>) -> Cx<'a> {
+    pub fn child(cx: &Cx<'a>, only_names: bool) -> Cx<'a> {
         let opts = Opts { target: Opts::default().target, returning: Returning::Never, ..cx.opts };
-        Cx::with(cx.p, cx.bodies, cx.sources, opts, cx.lang, cx.shared.clone(), Tables::default())
+        Cx { only_names, ..Cx::with(cx.p, cx.bodies, cx.sources, opts, cx.lang, cx.shared.clone(), Tables::default()) }
     }
     pub(crate) fn with(p: &'a Program, bodies: &'a dyn Bodies, sources: &'a SourceMap, opts: Opts, lang: LangIds, shared: Arc<Shared>, t: Tables) -> Cx<'a> {
         let freeing = p.lang.items.iter().filter_map(|(name, d)| Some((p.lang.get(name.as_str().strip_suffix("_freeing")?)?, *d))).collect();
@@ -262,6 +265,7 @@ impl<'a> Cx<'a> {
             queue: Queue::default(),
             diags: Mutex::default(),
             turns: crate::turns::Turns::new(p, bodies),
+            only_names: false,
         }
     }
     pub fn warn(&self, d: Diag) {
@@ -370,6 +374,10 @@ impl<'a> Cx<'a> {
     }
     pub fn inst_count(&self) -> usize {
         self.t.table.read().unwrap().len()
+    }
+    pub fn whole(&self, def: DefId, args: Tys) -> InstKey {
+        let jumps = self.bodies.body(def).is_some() && self.info(def).jumps > 0;
+        InstKey { def, part: if jumps { Part::Chained } else { Part::Fn }, args }
     }
     pub fn info(&self, d: DefId) -> &crate::scan::Info {
         self.p.changeable.note_summary(d);
@@ -520,6 +528,7 @@ impl<'a> Cx<'a> {
                     false => structure(ty, &vs[0]),
                 }
             }
+            TyKind::Fn(f) if f.kind == FnKind::Address => pointer(NONNULL),
             TyKind::Fn(_) => code_and_env(ty),
             TyKind::ErrorSet(ts) => {
                 let vs: Vec<Vec<Lay>> = ts.iter().map(|t| vec![self.layout(*t)]).collect();
@@ -890,6 +899,8 @@ impl<'a> Cx<'a> {
         }
         match k.part {
             Part::Fn => {}
+            Part::Chained => s += ".link",
+            Part::Named => s += ".named",
             Part::Closure(i) => s += &format!(".closure{i}"),
             Part::OwnedCode(i) => s += &format!(".callback{i}"),
             Part::ItemCode => s += ".callback",

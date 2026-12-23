@@ -543,8 +543,8 @@ impl Resolver {
             Named(path) => {
                 self.value_path(path, false)
             }
-            Unary(_, a) | Paren(a) | Move(a) | Return(a) | Fail(a) | Yield(a) | Propagate(a) |
-                ToResult(a) | Comptime(a) => self.expr(a)
+            Unary(_, a) | Paren(a) | Move(a) | Return(a) | Become(a) | Fail(a) | Yield(a) |
+                Propagate(a) | ToResult(a) | Comptime(a) => self.expr(a)
             Binary(op, a, b) => {
                 if op == And || op == Implies {
                     self.condition(id)

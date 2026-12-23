@@ -469,6 +469,7 @@ impl Dump<'_> {
             ExprKind::Break { label, .. } => format!("break {}", label.sym),
             ExprKind::Continue { label } => format!("continue {}", label.sym),
             ExprKind::Return(_) => "return".into(),
+            ExprKind::Become(_) => "become".into(),
             ExprKind::Fail(_) => "fail".into(),
             ExprKind::Yield(_) => "yield".into(),
             ExprKind::Propagate(_) => "propagate".into(),
@@ -496,7 +497,7 @@ impl Dump<'_> {
                 }
             }
             ExprKind::Path(p) => self.path_args(p),
-            ExprKind::Unary(_, e) | ExprKind::Paren(e) | ExprKind::Move(e) | ExprKind::Propagate(e) | ExprKind::ToResult(e) | ExprKind::Comptime(e) | ExprKind::Field(e, _) | ExprKind::Fail(e) | ExprKind::Yield(e) => self.expr(e),
+            ExprKind::Unary(_, e) | ExprKind::Paren(e) | ExprKind::Move(e) | ExprKind::Propagate(e) | ExprKind::ToResult(e) | ExprKind::Comptime(e) | ExprKind::Field(e, _) | ExprKind::Become(e) | ExprKind::Fail(e) | ExprKind::Yield(e) => self.expr(e),
             ExprKind::Return(e) | ExprKind::Break { value: e, .. } => {
                 if e.is_some() {
                     self.expr(e);

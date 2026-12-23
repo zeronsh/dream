@@ -393,7 +393,7 @@ impl<M: Machine> Resolver<'_, M> {
             let taken = |l: Loc, by: u64| matches!(l, Loc::Reg(r) if by >> r.0 & 1 != 0);
             let steps = &edges[likely].steps;
             let calm = |x: MBlock| self.c.quiet.as_ref().is_some_and(|q| q[x.0 as usize]);
-            let saved = |l: Loc| matches!(l, Loc::Reg(r) if M::CALLEE_SAVED.has(r));
+            let saved = |l: Loc| matches!(l, Loc::Reg(r) if self.f.kept().has(r));
             let costs_a_frame = calm(b) && calm(f.succs.raw[edges[1 - likely].succ].block) && steps.iter().any(|s| saved(s.dst));
             if !costs_a_frame && steps.iter().all(|s| !s.swap && s.dst.is_reg() && !taken(s.dst, read)) {
                 let back: Option<Vec<Step>> = steps.iter().filter(|s| taken(s.dst, needed_elsewhere)).map(|s| self.restored(s.dst, steps, &edges[1 - likely], needed_elsewhere)).collect();

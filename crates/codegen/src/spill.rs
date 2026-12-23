@@ -35,7 +35,7 @@ pub struct Plan {
 
 const PUSH_AND_POP: f32 = 2.0;
 const MANY_ARMS: usize = 4;
-const SELDOM: f32 = 0.25;
+pub const SELDOM: f32 = 0.25;
 
 impl Plan {
     pub fn worth_more_registers<M: Machine>(&self, f: &MFunc<M>, left: usize) -> bool {
@@ -115,6 +115,9 @@ pub fn pressure<M: Machine>(f: &MFunc<M>, live: &Live) -> Pressure {
 
 pub fn callee_saved_wanted<M: Machine>(f: &MFunc<M>, p: &Pressure) -> usize {
     let most = M::CALLEE_ORDER.len();
+    if f.chained() {
+        return most;
+    }
     let mut weight = [0.0f32; 12];
     for &(freq, across) in &p.calls {
         weight[across.min(most as u32) as usize] += freq;

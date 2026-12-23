@@ -1,0 +1,76 @@
+fn half(n: u64, sum: u64) -> u64
+    requires sum <= 1000
+    ensures result <= 1000
+{
+    if n == 0 { return sum }
+    become half(n - 1, sum / 2)
+}
+
+fn too_much(n: u64, sum: u64) -> u64
+    requires sum <= 1000
+{
+    if n == 0 { return sum }
+    become too_much(n - 1, sum + 1)
+}
+
+fn promises_more(n: u64) -> u64
+    ensures result < 1000
+{
+    become half(n / 2, 0)
+}
+
+fn promises_less(n: u64) -> u64
+    ensures result <= 1000
+{
+    become half(n / 2, 0)
+}
+
+fn changed(mut xs: [u64; 4], i: usize)
+    requires i < 4
+    ensures xs[i] == 7
+{
+    xs[i] = 7
+}
+
+fn changed_after(mut xs: [u64; 4])
+    ensures xs[2] == 7
+{
+    become changed(mut xs, 2)
+}
+
+fn wrongly_changed_after(mut xs: [u64; 4])
+    ensures xs[1] == 7
+{
+    become changed(mut xs, 2)
+}
+
+fn through_an_address(f: static fn(u64) -> u64, x: u64) -> u64
+    ensures result <= 1000
+{
+    become f(x)
+}
+
+const EACH: [static fn(u64) -> u64; 2] = [promises_less, promises_less]
+
+fn out_of_the_table(i: usize, x: u64) -> u64 {
+    become EACH[i](x)
+}
+
+struct Small { n: u64, invariant n < 100 }
+
+fn keeps(mut e: Small) -> u64 {
+    e.n += 1
+    become seen(mut e)
+}
+
+fn seen(mut e: Small) -> u64 { if e.n < 50 { e.n += 2 }; e.n }
+
+fn below(i: usize) -> u8
+    requires i < 4
+{
+    [1u8, 2, 3, 4][i]
+}
+
+fn an_address_that_asks_for_more() -> static fn(usize) -> u8 { below }
+
+fn main() {}

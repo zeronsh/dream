@@ -1,7 +1,7 @@
 use arena.List
 use diag.{Diag, Report}
 use source.Span
-use symbol.{EMPTY, EXPECT, BY, F32, F64, Names, Symbol}
+use symbol.{BECOME, BY, EMPTY, EXPECT, F32, F64, Names, Symbol}
 use syntax.ast.{
     Arg, Arm, BinaryOp, ClosureParam, Expr, ExprId, ExprKind, FieldValue, GenericArg, LoopSpec,
     Name, Path, Piece, Segment, Statement, StatementKind, TypeId
@@ -483,6 +483,10 @@ impl Parser {
             span: name.span
         })
     }
+    fn jump_ahead(self) -> bool {
+        let next = self.nth(1)
+        !next.first_on_line && next.kind == Ident
+    }
     pub fn primary(mut self) -> ExprId
         needs Alloc, Names, Report
         fails Syntax
@@ -495,6 +499,11 @@ impl Parser {
                 self.bump()
                 let tokens = self.token_block()?
                 return self.add_expr(MacroCall { path, tokens }, start)
+            }
+            if self.at_word(BECOME) && self.jump_ahead() {
+                self.bump()
+                let call = self.expr()?
+                return self.add_expr(Become(call), start)
             }
             let path = self.path(false)?
             if self.at(LBrace) && !self.cx.head && !self.line_break() && is_type_name(t.name()) {

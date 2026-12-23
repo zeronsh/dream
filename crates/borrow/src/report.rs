@@ -11,7 +11,7 @@ use dream_thir::*;
 const KEPT_BY_C: &str = "C passes no `Alloc`, so what a function called by C allocates ends with the call: a closure given with `user` allocates from the code around it, or write into memory that C gave";
 
 impl<'a> Checker<'a> {
-    fn report(&mut self, d: Diag) {
+    pub fn report(&mut self, d: Diag) {
         if self.reach && self.reported.insert((d.code, d.span)) {
             self.diags.push(d);
         }
@@ -57,7 +57,7 @@ impl<'a> Checker<'a> {
             None => "this temporary value".into(),
         }
     }
-    fn path_text(&self, root: u32, path: Path) -> String {
+    pub fn path_text(&self, root: u32, path: Path) -> String {
         let mut out = self.root_text(root);
         if self.kind_of(root).is_none() {
             return out;

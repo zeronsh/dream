@@ -169,7 +169,7 @@ impl<'a> Fcx<'a> {
         let home = self.cx.scopes[self.scope].module;
         self.cx.own_variants.get(&(home, name)).copied().filter(|v| v.0.is_some())
     }
-    fn names_value(&self, n: Names) -> Option<Value> {
+    pub fn names_value(&self, n: Names) -> Option<Value> {
         if n.val.is_some() {
             return match self.cx.p.defs[n.val].kind {
                 DefKind::Fn => Some(Value::Fn(n.val)),
@@ -359,7 +359,7 @@ impl<'a> Fcx<'a> {
                 },
                 _ => t,
             };
-            matches!(bound.kind(), TyKind::Fn(f) if f.kind != FnKind::Owned)
+            matches!(bound.kind(), TyKind::Fn(f) if f.kind.is_borrowed())
         };
         if sig.params.iter().any(|q| borrows_callback(q.ty)) {
             let name = self.cx.name(d);

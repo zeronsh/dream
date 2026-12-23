@@ -60,10 +60,13 @@ pub struct Shape<'s> {
 }
 
 pub fn build(cx: &Cx, s: Shape, attrs: FuncAttrs) -> FnAbi {
+    build_as(cx, s, attrs, Conv::Dream)
+}
+fn build_as(cx: &Cx, s: Shape, attrs: FuncAttrs, conv: Conv) -> FnAbi {
     let ret = cx.layout(s.ret);
     let fallible = !matches!(s.errs.kind(), TyKind::ErrorSet([]));
     let errs = fallible.then(|| cx.layout(s.errs));
-    let mut sig = Sig::default();
+    let mut sig = Sig { conv, ..Sig::default() };
     let mut hidden = |l: Lay| {
         sig.params.push(Param { flags: Param::NOALIAS | Param::NONNULL, deref: l.size as u32, align_log2: l.align.trailing_zeros() as u8, ..Param::new(Type::PTR) });
         sig.params.len() as u32 - 1
@@ -75,7 +78,7 @@ pub fn build(cx: &Cx, s: Shape, attrs: FuncAttrs) -> FnAbi {
     for (i, (service, h)) in s.needs.iter().enumerate() {
         let l = cx.layout(*h);
         let at = (!l.zero()).then(|| {
-            let pinned = if ctx == Some(i) { Param::CTX } else { 0 };
+            let pinned = if ctx == Some(i) && conv == Conv::Dream { Param::CTX } else { 0 };
             let unshared = if cx.handler_changes(*service, *h) { Param::UNSHARED } else { 0 };
             sig.params.push(Param { flags: Param::NONNULL | pinned | unshared, deref: l.size as u32, align_log2: l.align.trailing_zeros() as u8, ..Param::new(Type::PTR) });
             sig.params.len() as u32 - 1
@@ -102,7 +105,7 @@ pub fn build(cx: &Cx, s: Shape, attrs: FuncAttrs) -> FnAbi {
             Pass::Pointer
         } else if mode != Mode::Mut || lay.zero() || lends {
             Pass::Value
-        } else if lay.n() <= MAX_IN_OUT && used.0 + g + used.1 + f <= MAX_REGS {
+        } else if conv == Conv::Dream && lay.n() <= MAX_IN_OUT && used.0 + g + used.1 + f <= MAX_REGS {
             used = (used.0 + g, used.1 + f);
             outs.extend(lay.comps.iter().map(|c| c.ty));
             Pass::InOut
@@ -206,7 +209,7 @@ fn role(cx: &Cx, d: DefId, declared: Ty, local: Option<&LocalId>) -> Role {
 pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
     let n = cx.generic_count(k.def);
     match k.part {
-        Part::Fn => {
+        Part::Fn | Part::Chained | Part::Named => {
             if cx.p.defs[k.def].kind == DefKind::Test {
                 let needs: Vec<(Ty, Ty)> = cx.needs(k.def, k.args).into_iter().zip(k.args[n..].iter().copied()).collect();
                 let errs = cx.p.fns.get(&k.def).map_or(vec![], |s| flat_errors(cx, &s.fails, k.args));
@@ -215,7 +218,17 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
             let sig = cx.p.sig(k.def);
             let handles = sig.has_self && cx.handles_service(cx.mono(sig.params[0].ty, k.args));
             let locals = cx.bodies.body(k.def).map_or(&[][..], |b| &b.params);
-            let params: Vec<_> = sig.params.iter().enumerate().map(|(i, p)| (p.mode, cx.mono(p.ty, k.args), if i == 0 && handles { Role::Handler } else { role(cx, k.def, p.ty, locals.get(i)) })).collect();
+            let chained = k.part != Part::Fn;
+            let params: Vec<_> = sig
+                .params
+                .iter()
+                .enumerate()
+                .map(|(i, p)| {
+                    let ty = cx.mono(p.ty, k.args);
+                    let role = if chained { link_role(cx, i, ty) } else if i == 0 && handles { Role::Handler } else { role(cx, k.def, p.ty, locals.get(i)) };
+                    (p.mode, ty, role)
+                })
+                .collect();
             let needs: Vec<(Ty, Ty)> = cx.needs(k.def, k.args).into_iter().zip(k.args[n..].iter().copied()).collect();
             let attrs = FuncAttrs {
                 inline: match sig.inline {
@@ -229,7 +242,7 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
                 laws: crate::laws::of(cx, k),
                 ..FuncAttrs::default()
             };
-            build(cx, Shape { params: &params, ret: cx.mono_inside(k.def, sig.ret, k.args), errs: Ty::error_set(&fn_errors(cx, k.def, k.args)), needs: &needs }, attrs)
+            build_as(cx, Shape { params: &params, ret: cx.mono_inside(k.def, sig.ret, k.args), errs: Ty::error_set(&fn_errors(cx, k.def, k.args)), needs: &needs }, attrs, if chained { Conv::Chain } else { Conv::Dream })
         }
         Part::Closure(id) => {
             let env = Ty::new(TyKind::Closure(k.def, id, k.args));
@@ -281,6 +294,18 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
         }
         Part::ConstEval(_) => build(cx, Shape { params: &[(Mode::Read, Ty::ptr(Ty::U8), Role::Plain)], ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[] }, FuncAttrs::default()),
     }
+}
+
+fn link_role(cx: &Cx, i: usize, ty: Ty) -> Role {
+    match ty.kind() {
+        TyKind::Slice(_) => Role::Lender,
+        _ if i == 0 && cx.handles_service(ty) => Role::Handler,
+        _ => Role::Plain,
+    }
+}
+pub fn link(cx: &Cx, f: &FnTy) -> FnAbi {
+    let params: Vec<_> = f.params.iter().enumerate().map(|(i, (m, t))| (*m, *t, link_role(cx, i, *t))).collect();
+    build_as(cx, Shape { params: &params, ret: f.ret, errs: Ty::error_set(f.fails), needs: &[] }, FuncAttrs::default(), Conv::Chain)
 }
 
 pub fn owned(cx: &Cx, params: &[(Mode, Ty)], ret: Ty, errs: &[Ty]) -> FnAbi {

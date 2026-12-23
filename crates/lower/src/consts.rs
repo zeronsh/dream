@@ -139,6 +139,7 @@ impl Shapes<'_, '_> {
         }
         let elements = |s: &mut Self, t: Ty, d: i64| Field::Ptr { to: s.of(t), count: Count::At(d) };
         match (l.ty.kind(), &l.kind) {
+            (TyKind::Fn(f), _) if f.kind == FnKind::Address => out.push((at, Field::Func)),
             (TyKind::Str, _) => out.push((at, elements(self, Ty::U8, 8))),
             (TyKind::Slice(t), _) => out.push((at, elements(self, t, 8))),
             (TyKind::View(t), _) if !self.cx.layout(t).ssa => {
@@ -192,7 +193,12 @@ impl Shapes<'_, '_> {
 }
 
 fn evaluate(cx: &Cx, key: (DefId, Tys, u32), ty: Ty) -> Result<ConstImage, Failure> {
-    let child = Cx::child(cx);
+    let mut called = false;
+    let image = evaluate_with(cx, key, ty, true, &mut called);
+    if called { evaluate_with(cx, key, ty, false, &mut called) } else { image }
+}
+fn evaluate_with(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, only_names: bool, called: &mut bool) -> Result<ConstImage, Failure> {
+    let child = Cx::child(cx, only_names);
     let (root, _) = child.inst(InstKey { def: key.0, part: Part::ConstEval(key.2), args: key.1 });
     let bodies = crate::run_queue(&child);
     bodies.iter().for_each(|b| replay(&b.1.reads));
@@ -211,12 +217,17 @@ fn evaluate(cx: &Cx, key: (DefId, Tys, u32), ty: Ty) -> Result<ConstImage, Failu
     let refused = Rc::new(RefCell::new(None));
     let source = cx.sources.file_of(cx.p.defs[key.0].span.lo).map_or(Path::new(""), |f| &cx.sources.file(f).path);
     let mut vm = Vm::with(&module, limits, Box::new(Sandbox { sources: cx.sources, source, refused: refused.clone() }));
-    let image = comptime::evaluate(&mut vm, module.entry.unwrap(), comptime::Returns::Pointer, &shapes.list, shape).map_err(|e| refused.take().unwrap_or_else(|| Failure::plain(e.to_string())))?;
+    let image = comptime::evaluate(&mut vm, module.entry.unwrap(), comptime::Returns::Pointer, &shapes.list, shape);
+    *called = image.is_err() && order.iter().any(|f| child.inst_of(*f).key.part == Part::Named);
+    let image = image.map_err(|e| refused.take().unwrap_or_else(|| Failure::plain(e.to_string())))?;
     let mut out: ConstImage = image.blobs.iter().map(|b| ConstBlob { data: b.data.clone(), align_log2: b.align_log2, links: vec![] }).collect();
     let mut copied: FxHashMap<u32, usize> = FxHashMap::default();
     let mut work: Vec<u32> = vec![];
     let mut link = |out: &mut ConstImage, work: &mut Vec<u32>, s: Sym| match s {
-        Sym::Func(f) => ConstLink::Func(child.inst_of(order[f.0 as usize]).key),
+        Sym::Func(f) => {
+            let key = child.inst_of(order[f.0 as usize]).key;
+            ConstLink::Func(if key.part == Part::Named { InstKey { part: Part::Chained, ..key } } else { key })
+        }
         Sym::Global(g) => ConstLink::Blob(*copied.entry(g.0).or_insert_with(|| {
             let d = &module.globals[g];
             let mut data = d.data.clone();
@@ -301,6 +312,7 @@ fn import(cx: &Cx, image: &ConstImage) -> dream_ir::GlobalId {
             .map(|(o, l, add)| {
                 let s = match l {
                     ConstLink::Blob(b) => Sym::Global(place(cx, image, ids, open, *b)),
+                    ConstLink::Func(key) if cx.only_names && key.part == Part::Chained => Sym::Func(cx.inst(InstKey { part: Part::Named, ..*key }).0),
                     ConstLink::Func(key) => Sym::Func(cx.inst(*key).0),
                 };
                 (*o, s, *add)
@@ -370,10 +382,27 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.unsupported(&format!("`{}` as a value: it needs services, so wrap it in a callback; this", self.cx.p.defs[d].name));
             return self.dead_place(l);
         }
+        if let TyKind::Fn(want) = l.ty.kind()
+            && want.kind == FnKind::Address
+        {
+            let Some(f) = self.link_to(d, args, want) else { return self.dead_place(l) };
+            return Place::Val(Vals::of(&[self.b.ins(Inst::FuncAddr(f))]));
+        }
         let (f, _) = self.cx.inst(InstKey { def: d, part: Part::ItemCode, args });
         let code = self.b.ins(Inst::FuncAddr(f));
         let env = self.b.iconst(Type::PTR, 0);
         Place::Val(Vals::of(&[code, env]))
+    }
+
+    fn link_to(&mut self, d: DefId, args: Tys, want: &'static FnTy) -> Option<dream_ir::FuncId> {
+        let (f, abi) = self.cx.inst(InstKey { def: d, part: if self.cx.only_names { Part::Named } else { Part::Chained }, args });
+        let wanted = crate::abi::link(self.cx, want);
+        let way = |a: &crate::abi::FnAbi| a.params.iter().map(|p| (p.mode, p.pass, p.lay.ty)).collect::<Vec<_>>();
+        if way(abi) != way(&wanted) || abi.ret.ty != wanted.ret.ty || abi.errs.map(|e| e.ty) != wanted.errs.map(|e| e.ty) {
+            self.unsupported(&format!("the address of `{}` as `{}`", self.cx.p.defs[d].name, self.cx.p.ty_str(Ty::new(TyKind::Fn(want)))));
+            return None;
+        }
+        self.has_room(&wanted.sig).then_some(f)
     }
 
     fn static_bytes(&mut self, e: ExprId, l: Lay, at: usize, g: &mut Global) -> bool {
@@ -393,6 +422,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     v as u64
                 };
                 put(g, at, v, ty.bytes() as usize);
+                true
+            }
+            ExprKind::FnItem(d, args) if let TyKind::Fn(want) = l.ty.kind()
+                && want.kind == FnKind::Address =>
+            {
+                let args = self.mono_list(args);
+                let Some(f) = self.link_to(d, args, want) else { return false };
+                g.relocs.push((at as u32, Sym::Func(f), 0));
                 true
             }
             ExprKind::Str(s) if l.ty == Ty::STR => {

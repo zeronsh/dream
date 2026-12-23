@@ -679,7 +679,7 @@ impl Digest<'_, '_> {
             }
             ExprKind::VecRepeat(a, n) => self.ids(&[27, a.0, n.0]),
             ExprKind::Range { lo, hi, inclusive } => self.ids(&[28, lo.0, hi.0, inclusive as u32]),
-            ExprKind::Call { callee, args, fails } => {
+            ExprKind::Call { callee, args, fails, .. } => {
                 self.n(29);
                 self.callee(callee);
                 self.n(b.args[args].len() as u32);

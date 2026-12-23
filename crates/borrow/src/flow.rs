@@ -224,6 +224,7 @@ impl Builder<'_> {
                 let any = s.generics();
                 (s.top, s.deep, s.owned, s.viewed, s.lends) = (any, any, any, true, true);
             }
+            TyKind::Fn(f) if f.kind == FnKind::Address => {}
             TyKind::Fn(_) | TyKind::Closure(..) | TyKind::Opaque(..) | TyKind::Param(..) => {
                 s.explicit = 0b111;
                 s.viewed = true;
@@ -932,7 +933,7 @@ impl<'p> Flows<'p> {
 }
 
 fn is_open(t: Ty) -> bool {
-    matches!(t.kind(), TyKind::Param(..) | TyKind::Assoc { .. } | TyKind::Fn(_) | TyKind::Closure(..) | TyKind::Opaque(..) | TyKind::Ptr(_) | TyKind::Error)
+    !t.is_address() && matches!(t.kind(), TyKind::Param(..) | TyKind::Assoc { .. } | TyKind::Fn(_) | TyKind::Closure(..) | TyKind::Opaque(..) | TyKind::Ptr(_) | TyKind::Error)
 }
 fn behind_address(p: &Program, t: Ty) -> Option<Ty> {
     match t.kind() {

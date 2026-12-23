@@ -1,0 +1,12 @@
+fn total(xs: [u64], at: usize, sum: u64) -> u64 {
+    if at == xs.len { return sum }
+    become total(xs, at + 1, sum + xs[at])
+}
+
+fn average(xs: [u64]) -> u32 {
+    become total(xs, 0, 0)
+}
+
+fn main() {
+    let _ = average([1, 2, 3])
+}

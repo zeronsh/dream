@@ -730,6 +730,10 @@ impl Ssa {
         let l = self.f.vals.extend(v.iter().copied());
         self.term(Term::Fail(l));
     }
+    pub fn tail_call(&mut self, callee: Callee, args: &[Value]) {
+        let l = self.f.vals.extend(args.iter().copied());
+        self.term(Term::TailCall(callee, l));
+    }
     pub fn invoke(&mut self, callee: Callee, args: &[Value], rets: &[Type], errs: &[Type]) -> Option<(Vals, Block, Vals)> {
         if self.dead() {
             return None;

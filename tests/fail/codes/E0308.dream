@@ -1,0 +1,7 @@
+fn twice(x: u64) -> u64 { x * 2 }
+
+fn main() {
+    let by: u64 = 3
+    let steps: [static fn(u64) -> u64; 2] = [twice, |x| x * by]
+    let _ = steps[0](1) + steps[1](1)
+}

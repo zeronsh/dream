@@ -7,7 +7,7 @@ mod vector;
 
 use dream_interp::validate as passes;
 use dream_ir::{Callee, CastOp, FuncId, Function, Inst, Mem, Module, Order, RmwOp, SigId, Term, Type};
-use dream_x64::abi::{self, CALLER_SAVED, Place};
+use dream_x64::abi::{self, Place};
 use dream_x64::{Cond, RegSet};
 use dream_x64::decode::{Arg, Decoded, Op};
 use dream_x64::obj::{Code, RelocTarget};
@@ -396,7 +396,7 @@ impl Machine<'_> {
                 return failed(why);
             }
         }
-        let clobbers = |f: FuncId| self.code.get(f.0 as usize).and_then(|c| c.as_ref()).map_or(CALLER_SAVED, |c| RegSet::from_bits(c.clobbers));
+        let clobbers = |f: FuncId| self.code.get(f.0 as usize).and_then(|c| c.as_ref()).map_or(abi::clobbers(self.m.decls[f].sig.conv), |c| RegSet::from_bits(c.clobbers));
         let t = Target { m: self.m, id, f: source(f, expanded.as_ref()), code, clobbers: &clobbers, helpers: self.helpers };
         match report.check(backend, &t) {
             Verdict::Failed(why) => failed(why),

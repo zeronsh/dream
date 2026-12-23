@@ -188,7 +188,7 @@ pub enum ExprKind {
     VecLit(List<ExprId>),
     VecRepeat(ExprId, ExprId),
     Range { lo: ExprId, hi: ExprId, inclusive: bool },
-    Call { callee: Callee, args: List<Arg>, fails: Ty },
+    Call { callee: Callee, args: List<Arg>, fails: Ty, jumps: bool },
     Intrinsic { op: Intrinsic, targs: Tys, args: List<ExprId> },
     Block { stmts: List<Stmt>, tail: ExprId },
     If { cond: ExprId, then: ExprId, els: ExprId },

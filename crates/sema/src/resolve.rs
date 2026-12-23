@@ -331,7 +331,7 @@ fn copyable(p: &Program, env: &[Bound], t: Ty, depth: u32) -> bool {
         TyKind::Error | TyKind::View(_) | TyKind::Never | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Str | TyKind::Slice(_) | TyKind::Ptr(_) | TyKind::Simd(..) | TyKind::ConstInt(_) => true,
         TyKind::Array(x, _) => copyable(p, env, x, depth),
         TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => ts.iter().all(|x| copyable(p, env, *x, depth)),
-        TyKind::Fn(f) => f.kind == FnKind::Many,
+        TyKind::Fn(f) => matches!(f.kind, FnKind::Many | FnKind::Address),
         TyKind::MutRef(_) | TyKind::Closure(..) | TyKind::Opaque(..) | TyKind::Service(..) | TyKind::Infer(_) => false,
         TyKind::Param(..) | TyKind::Assoc { .. } => copy.is_some_and(|c| in_env(p, env, t, TraitRef { def: c, args: &[] })),
         TyKind::Adt(d, args) => {

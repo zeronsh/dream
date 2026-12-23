@@ -68,6 +68,12 @@ impl<'a> Fcx<'a> {
         {
             return f;
         }
+        if matches!(kind, E::Path(_) | E::Field(..) | E::Closure { .. })
+            && let Some(TyKind::Fn(FnTy { kind: FnKind::Address, .. })) = self.hint_kind(want)
+            && let Some(f) = self.address_of(e, self.s.infer.shallow(want))
+        {
+            return f;
+        }
         match kind {
             E::Error => self.error(span),
             E::Int { value, suffix } => self.int(value as i128, suffix, want, span),
@@ -189,6 +195,7 @@ impl<'a> Fcx<'a> {
                 None => self.push(ExprKind::Error, Ty::NEVER, span),
             },
             E::Return(x) => self.return_expr(x, span),
+            E::Become(x) => self.become_expr(x, span),
             E::Fail(x) => self.fail(x, span),
             E::Yield(x) => {
                 let item = self.frames.last().unwrap().item;

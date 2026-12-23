@@ -42,7 +42,9 @@
         { "type": "SYMBOL", "name": "from_clause" },
         { "type": "SYMBOL", "name": "view_type" },
         { "type": "SYMBOL", "name": "once_type" },
+        { "type": "SYMBOL", "name": "static_type" },
         { "type": "SYMBOL", "name": "foreign_type" },
+        { "type": "SYMBOL", "name": "jump" },
         { "type": "SYMBOL", "name": "_failure" },
         { "type": "SYMBOL", "name": "_name" },
         { "type": "SYMBOL", "name": "operator" },
@@ -378,7 +380,9 @@
         { "type": "SYMBOL", "name": "from_clause" },
         { "type": "SYMBOL", "name": "view_type" },
         { "type": "SYMBOL", "name": "once_type" },
+        { "type": "SYMBOL", "name": "static_type" },
         { "type": "SYMBOL", "name": "foreign_type" },
+        { "type": "SYMBOL", "name": "jump" },
         { "type": "SYMBOL", "name": "_failure" },
         { "type": "SYMBOL", "name": "_name" },
         { "type": "SYMBOL", "name": "operator" },
@@ -517,6 +521,7 @@
               { "type": "STRING", "value": "test" },
               { "type": "STRING", "value": "linear" },
               { "type": "STRING", "value": "once" },
+              { "type": "STRING", "value": "static" },
               { "type": "STRING", "value": "any" },
               { "type": "STRING", "value": "view" },
               { "type": "STRING", "value": "foreign" },
@@ -526,7 +531,8 @@
               { "type": "SYMBOL", "name": "_by" },
               { "type": "SYMBOL", "name": "_from" },
               { "type": "SYMBOL", "name": "_out" },
-              { "type": "SYMBOL", "name": "_expect" }
+              { "type": "SYMBOL", "name": "_expect" },
+              { "type": "SYMBOL", "name": "_become" }
             ]
           },
           "named": true,
@@ -1366,6 +1372,46 @@
         ]
       }
     },
+    "jump": {
+      "type": "PREC",
+      "value": 2,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "ALIAS",
+            "content": { "type": "SYMBOL", "name": "_become" },
+            "named": false,
+            "value": "become"
+          },
+          {
+            "type": "CHOICE",
+            "members": [
+              { "type": "SYMBOL", "name": "call" },
+              {
+                "type": "PREC",
+                "value": -1,
+                "content": {
+                  "type": "CHOICE",
+                  "members": [
+                    { "type": "SYMBOL", "name": "identifier" },
+                    { "type": "SYMBOL", "name": "type_identifier" }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "_become": {
+      "type": "TOKEN",
+      "content": {
+        "type": "PREC",
+        "value": 1,
+        "content": { "type": "PATTERN", "value": "become[ \\t]+" }
+      }
+    },
     "_by": {
       "type": "TOKEN",
       "content": {
@@ -1525,6 +1571,17 @@
         "type": "SEQ",
         "members": [
           { "type": "STRING", "value": "once" },
+          { "type": "STRING", "value": "fn" }
+        ]
+      }
+    },
+    "static_type": {
+      "type": "PREC",
+      "value": 2,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          { "type": "STRING", "value": "static" },
           { "type": "STRING", "value": "fn" }
         ]
       }

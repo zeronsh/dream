@@ -230,7 +230,27 @@ ops! {
         Shift = "shift", Cast = "cast", StackOverflow = "stackoverflow", OutOfMemory = "oom", Expect = "expect", Panic = "panic",
     }
 }
-ops! { pub enum Conv { Dream = "dream", SysV = "sysv", Win64 = "win64", Aapcs = "aapcs", Apple = "apple", System = "system", Wasm = "wasm" } }
+ops! { pub enum Conv { Dream = "dream", SysV = "sysv", Win64 = "win64", Aapcs = "aapcs", Apple = "apple", System = "system", Wasm = "wasm", Chain = "chain" } }
+impl Conv {
+    pub const CHAIN_STACK: u32 = 256;
+    pub const CHAIN_WORDS: usize = 11;
+    pub const CHAIN_VECTORS: usize = 8;
+    pub fn is_own(self) -> bool {
+        matches!(self, Conv::Dream | Conv::Chain)
+    }
+    pub fn chains(params: &[Param]) -> bool {
+        let (mut words, mut vectors, mut stack) = (0, 0, 0u32);
+        for p in params {
+            let (n, most) = if p.ty.is_gpr() { (&mut words, Conv::CHAIN_WORDS) } else { (&mut vectors, Conv::CHAIN_VECTORS) };
+            *n += 1;
+            if *n > most {
+                let size = if p.ty.bytes() > 8 { 32 } else { 8 };
+                stack = stack.next_multiple_of(size) + size;
+            }
+        }
+        stack <= Conv::CHAIN_STACK
+    }
+}
 impl Default for Conv {
     fn default() -> Conv {
         Conv::Dream

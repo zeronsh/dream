@@ -1,0 +1,80 @@
+sig 0 (ptr, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64) chain -> i64
+global $table align 8 x00000000000000000000000000000000 reloc 0 @mix+0 reloc 8 @done+0
+func @mix(v0: ptr, v1: i64, v2: i64, v3: i64, v4: i64, v5: i64, v6: i64, v7: i64, v8: i64, v9: i64, v10: i64, v11: i64, v12: i64) chain -> i64 {
+b0:
+  v13 = iconst.i64 1
+  v14 = sub v1, v13
+  v15 = add v2, v12
+  v16 = iconst.i64 0
+  v17 = cmp.eq v14, v16
+  v18 = zext.i64 v17
+  v19 = addr v0 + v18 * 8 + 0
+  v20 = load.ptr v19 + 0 align 8
+  tailcall v20:sig0(v0, v14, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v15)
+}
+func @done(v0: ptr, v1: i64, v2: i64, v3: i64, v4: i64, v5: i64, v6: i64, v7: i64, v8: i64, v9: i64, v10: i64, v11: i64, v12: i64) chain -> i64 {
+b0:
+  v13 = iconst.i64 3
+  v14 = mul v12, v13
+  v15 = xor v14, v2
+  v16 = mul v15, v13
+  v17 = xor v16, v11
+  ret v17
+}
+func @realigned(v0: i64, v1: i64) -> i64 {
+  slot s0 128 align 64
+b0:
+  v2 = slotaddr s0+0
+  store v0, v2 + 64 align 64
+  v3 = global $table+0
+  v4 = load.ptr v3 + 0 align 8
+  v5 = call v4:sig0(v3, v1, v0, v1, v0, v1, v0, v1, v0, v1, v0, v1, v0)
+  v6 = load.i64 v2 + 64 align 64
+  v7 = add v5, v6
+  v8 = add v7, v0
+  v9 = add v8, v1
+  ret v9
+}
+func @many_alive(v0: i64) -> i64 {
+b0:
+  v1 = iconst.i64 5
+  v2 = add v0, v1
+  v3 = mul v2, v1
+  v4 = add v3, v2
+  v5 = mul v4, v1
+  v6 = xor v5, v3
+  v7 = add v6, v4
+  v8 = xor v7, v5
+  v9 = call @realigned(v7, v1)
+  v10 = xor v9, v2
+  v11 = add v10, v3
+  v12 = xor v11, v4
+  v13 = add v12, v5
+  v14 = xor v13, v6
+  v15 = add v14, v7
+  v16 = xor v15, v8
+  v17 = global $table+0
+  v18 = call @mix(v17, v1, v16, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11)
+  v19 = xor v18, v2
+  v20 = add v19, v3
+  v21 = xor v20, v4
+  v22 = add v21, v16
+  ret v22
+}
+func @main(v0: ptr) {
+b0:
+  v1 = iconst.i64 7
+  v2 = call @many_alive(v1)
+  v3 = iconst.i64 16
+  v4 = lshr v2, v3
+  v5 = xor v2, v4
+  v6 = iconst.i64 8
+  v7 = lshr v5, v6
+  v8 = xor v5, v7
+  v9 = iconst.i64 231
+  v10 = iconst.i64 127
+  v11 = and v8, v10
+  v12 = syscall(v9, v11)
+  unreachable
+}
+entry @main

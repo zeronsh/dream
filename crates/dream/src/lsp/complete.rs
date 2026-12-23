@@ -18,7 +18,7 @@ const ATTRIBUTES: [&str; 7] = ["derive", "inline", "noinline", "cold", "ordered"
 const ITEMS: [&str; 15] = ["fn", "struct", "enum", "trait", "service", "impl", "const", "type", "use", "pub", "test", "law", "macro", "comptime", "linear"];
 const MEMBERS: [&str; 5] = ["fn", "pub", "const", "type", "comptime"];
 const CLAUSES: [&str; 5] = ["needs", "fails", "requires", "ensures", "where"];
-const STATEMENTS: [&str; 13] = ["let", "var", "for", "while", "return", "break", "continue", "defer", "provide", "fail", "assert", "yield", "expect"];
+const STATEMENTS: [&str; 14] = ["let", "var", "for", "while", "return", "become", "break", "continue", "defer", "provide", "fail", "assert", "yield", "expect"];
 const EXPRESSIONS: [&str; 8] = ["if", "match", "loop", "try", "move", "mut", "true", "false"];
 const AFTER_VALUES: [&str; 6] = ["else", "catch", "is", "as", "in", "by"];
 

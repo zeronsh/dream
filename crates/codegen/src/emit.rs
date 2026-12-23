@@ -99,7 +99,7 @@ where
     c.callees.dedup();
     c.has_indirect_calls = e.indirect;
     c.asks_system = e.asks_system;
-    c.clobbers = written.union(halves_lost).inter(M::CALLER_SAVED).0;
+    c.clobbers = if e.f.chained() { M::clobbered_by(dream_ir::Conv::Chain).0 } else { written.union(halves_lost).inter(M::CALLER_SAVED).0 };
     c
 }
 

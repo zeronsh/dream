@@ -11,7 +11,7 @@ fn finds_thread(f: &Function, mut v: Value) -> bool {
 }
 
 fn run(body: &mut Body) -> Change {
-    if body.f.sig.conv == Conv::Dream {
+    if body.f.sig.conv.is_own() {
         return Change::None;
     }
     let cfg = body.cfg();

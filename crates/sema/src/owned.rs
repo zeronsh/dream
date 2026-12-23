@@ -89,6 +89,7 @@ impl Search<'_> {
             TyKind::Infer(_) if self.certain => None,
             TyKind::Error | TyKind::Never | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Simd(..) | TyKind::ConstInt(_) => None,
             TyKind::Str | TyKind::Slice(_) | TyKind::View(_) | TyKind::MutRef(_) => borrowed(Why::View),
+            TyKind::Fn(f) if f.kind == FnKind::Address => None,
             TyKind::Fn(_) | TyKind::Closure(..) => borrowed(Why::Callback),
             TyKind::Opaque(..) => borrowed(Why::Iterator),
             TyKind::Ptr(_) => borrowed(Why::Pointer),

@@ -191,6 +191,12 @@ fn never_ends(b: &Body, turn: ExprId) -> bool {
     !ends
 }
 
+fn jumps_in(b: &Body, e: ExprId) -> bool {
+    let mut found = false;
+    within(b, e, &mut |x| found |= matches!(b.exprs[x].kind, ExprKind::Call { jumps: true, .. }));
+    found
+}
+
 fn has_pointers(b: &Body) -> bool {
     b.exprs.iter().any(|x| matches!(x.ty.kind(), TyKind::Ptr(_)))
 }
@@ -245,6 +251,7 @@ impl<'a> Cx<'a> {
             TyKind::Never | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Simd(..) | TyKind::ConstInt(_) | TyKind::Str => {}
             TyKind::Slice(x) | TyKind::Array(x, _) | TyKind::MutRef(x) | TyKind::View(x) | TyKind::Ptr(x) => self.held_by(x, open, h),
             TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => ts.iter().for_each(|t| self.held_by(*t, open, h)),
+            TyKind::Fn(f) if f.kind == FnKind::Address => {}
             _ if open.contains(&t) => {}
             _ if open.len() > MOST_TYPES => h.code = true,
             TyKind::Adt(d, args) => {
@@ -280,6 +287,7 @@ impl<'a> Cx<'a> {
             TyKind::Never | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Simd(..) | TyKind::ConstInt(_) | TyKind::Str => false,
             TyKind::Slice(x) | TyKind::Array(x, _) | TyKind::MutRef(x) | TyKind::View(x) | TyKind::Ptr(x) => self.runs_code(x, open),
             TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => ts.iter().any(|t| self.runs_code(*t, open)),
+            TyKind::Fn(f) if f.kind == FnKind::Address => false,
             _ if open.contains(&t) => false,
             TyKind::Adt(d, args) if open.len() <= MOST_TYPES => {
                 open.push(t);
@@ -662,6 +670,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let is_body = e == b.value.0;
         if is_body && self.cx.p.main == Some(def) {
+            return None;
+        }
+        if self.frames[self.fr].info.jumps > 0 && jumps_in(b, e) {
             return None;
         }
         if returning == Returning::Useful && !self.leaves_garbage(e, is_arena) {

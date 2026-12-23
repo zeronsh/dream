@@ -168,7 +168,7 @@ impl Frame {
             }
         }
         let also_saved = f.also_saved.inter(written);
-        let mut saved: Vec<Reg> = M::SAVE_ORDER.iter().copied().filter(|r| written.inter(M::CALLEE_SAVED).has(*r)).collect();
+        let mut saved: Vec<Reg> = M::SAVE_ORDER.iter().copied().filter(|r| written.inter(f.kept()).has(*r)).collect();
         saved.extend(also_saved.inter(M::GPRS).iter());
         let mut saved_vectors = vec![];
         for r in also_saved.inter(M::VECS).iter() {

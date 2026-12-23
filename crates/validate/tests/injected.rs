@@ -56,7 +56,8 @@ fn reached(c: &Code) -> Result<Vec<Decoded>, String> {
         while !found.contains_key(&at) && (at as usize) < c.bytes.len() {
             let d = decode(&c.bytes, at)?;
             found.insert(at, d);
-            work.extend(d.args().iter().filter_map(|a| if let Arg::Code(to) = a.0 { (0..c.bytes.len() as i64).contains(&to).then_some(to as u32) } else { None }));
+            let leaves = c.relocs.iter().any(|r| (at..d.end()).contains(&r.offset));
+            work.extend(d.args().iter().filter(|_| !leaves).filter_map(|a| if let Arg::Code(to) = a.0 { (0..c.bytes.len() as i64).contains(&to).then_some(to as u32) } else { None }));
             if d.op == Op::Jmp && !matches!(d.arg(0), Arg::Code(_)) {
                 work.append(&mut tables);
             }
@@ -489,7 +490,7 @@ fn exchanges_before_a_branch(code: &Code) -> bool {
 #[test]
 fn registers_exchanged_between_a_call_and_the_branch_on_its_failure() {
     let mut proven = 0;
-    for seed in 0..2000 {
+    for seed in 0..4000 {
         let m = dream_interp::fuzz::generate(seed, &dream_interp::fuzz::Config::default()).module;
         let code = compile(&m, Some(Cpu::baseline()));
         let clobbers = |f: FuncId| code[f.0 as usize].as_ref().map_or(CALLER_SAVED, |c| RegSet::from_bits(c.clobbers));

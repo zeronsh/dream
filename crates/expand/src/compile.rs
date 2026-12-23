@@ -898,6 +898,11 @@ impl<'c, 'w> Compiler<'c, 'w> {
                 });
                 Node::Return(v)
             }
+            ExprKind::Become(v) => {
+                let t = if self.cx.len() == 1 { self.ret.clone() } else { TyLite::Any };
+                let n = self.expr_as(src, v, &t);
+                Node::Return(Some(self.coerced(n, t)))
+            }
             ExprKind::Fail(v) => {
                 let first = self.fails.first().copied();
                 self.want = first.map_or(TyLite::Any, TyLite::Adt);

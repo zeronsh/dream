@@ -110,13 +110,18 @@ impl Cx<'_> {
                 if let Some(n) = a.ty_lists[needs].first() {
                     let borrowed = "a callback uses the services of the function it is written in: leave `needs` out";
                     let owned = "an owned callback may be called where the service no longer exists: let it return what is to be done, or take the callback as `fn(..)`, which uses the services of the function it is written in";
-                    s.diags.push(Diag::error("E0300", a.tys[*n].span, "a callback type does not list services").note(if kind == ast::FnTyKind::Owned { owned } else { borrowed }));
+                    s.diags.push(Diag::error("E0300", a.tys[*n].span, "a callback type does not list services").note(match kind {
+                        ast::FnTyKind::Owned => owned,
+                        ast::FnTyKind::Address => "the address of a function says nothing about who serves it: hand over what the function works on as a parameter",
+                        _ => borrowed,
+                    }));
                 }
                 let fails = self.lower_fails(a, env, fails, s);
                 let kind = match kind {
                     ast::FnTyKind::Many => FnKind::Many,
                     ast::FnTyKind::Once => FnKind::Once,
                     ast::FnTyKind::Owned => FnKind::Owned,
+                    ast::FnTyKind::Address => FnKind::Address,
                 };
                 let stated: Vec<Stated> = a.fn_ty_params[params].iter().zip(0..).map(|(p, into)| Stated { into, name: p.name.sym, mode: mode(p.mode), from: p.from }).collect();
                 let known = s.diags.len();
@@ -140,7 +145,7 @@ impl Cx<'_> {
                 s.diags.push(Diag::error("E0211", a.tys[t].span, "an `Iter` cannot be stored inside another type").note("collect it into a `Vec`, or make the enclosing item generic over the iterator"));
                 Ty::ERROR
             }
-            TyKind::Fn(f) if f.kind != FnKind::Owned => {
+            TyKind::Fn(f) if f.kind.is_borrowed() => {
                 s.diags.push(Diag::error("E0212", a.tys[t].span, "a borrowed callback can only be a parameter").note("write `move fn(..)` for an owned callback, which can be stored"));
                 Ty::ERROR
             }

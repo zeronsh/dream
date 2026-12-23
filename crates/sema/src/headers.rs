@@ -342,7 +342,7 @@ impl Cx<'_> {
             }
             let mut ty = self.lower_ty(a, env, f.ty, &mut Sink { diags, infer: None });
             if let TyKind::Fn(ft) = ty.kind()
-                && ft.kind != FnKind::Owned
+                && ft.kind.is_borrowed()
             {
                 diags.push(Diag::error("E0212", a.tys[f.ty].span, "a borrowed callback cannot be stored in a field").note("write `move fn(..)` for an owned callback"));
                 ty = Ty::ERROR;
@@ -490,7 +490,7 @@ impl Cx<'_> {
                 self.lower_top_ty(a, env, p.ty, &mut Sink { diags, infer: None })
             };
             let by_bound = match ty.kind() {
-                TyKind::Fn(ft) => ft.kind != FnKind::Owned,
+                TyKind::Fn(ft) => ft.kind.is_borrowed(),
                 TyKind::Adt(x, _) => x == self.lang.iter && x.is_some(),
                 _ => false,
             };
@@ -549,7 +549,7 @@ impl Cx<'_> {
                 generator = Some(args[0]);
             }
         } else if let TyKind::Fn(ft) = ret.kind()
-            && ft.kind != FnKind::Owned
+            && ft.kind.is_borrowed()
         {
             diags.push(Diag::error("E0212", a.tys[f.ret].span, "a borrowed callback cannot be returned").note("write `move fn(..)` for an owned callback"));
             ret = Ty::ERROR;

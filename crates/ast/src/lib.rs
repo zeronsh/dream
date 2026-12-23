@@ -132,6 +132,7 @@ pub enum FnTyKind {
     Many,
     Once,
     Owned,
+    Address,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FnTyParam {
@@ -307,6 +308,7 @@ pub enum ExprKind {
     Break { label: Ident, value: ExprId },
     Continue { label: Ident },
     Return(ExprId),
+    Become(ExprId),
     Fail(ExprId),
     Yield(ExprId),
     Propagate(ExprId),

@@ -60,7 +60,7 @@ impl Index<'_> {
         let ast = self.item(d).map(|i| i.0);
         let mut out = vec![];
         for e in b.exprs.iter() {
-            if let ExprKind::Call { callee, args, fails } = e.kind {
+            if let ExprKind::Call { callee, args, fails, .. } = e.kind {
                 let (def, service) = match callee {
                     Callee::Fn { def, .. } => (def, None),
                     Callee::Trait { method, .. } => (method, None),

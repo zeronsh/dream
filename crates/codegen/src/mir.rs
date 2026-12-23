@@ -249,7 +249,13 @@ pub struct MFunc<M: Machine> {
 }
 impl<M: Machine> MFunc<M> {
     pub fn saved(&self) -> RegSet {
-        M::CALLEE_SAVED.union(self.also_saved)
+        self.kept().union(self.also_saved)
+    }
+    pub fn chained(&self) -> bool {
+        self.conv == Conv::Chain
+    }
+    pub fn kept(&self) -> RegSet {
+        if self.chained() { M::CALLEE_SAVED.minus(M::CHAINED) } else { M::CALLEE_SAVED }
     }
     pub fn vreg(&mut self, class: Class, bytes: u8) -> VReg {
         self.vregs.push(VData { class, bytes, remat: u32::MAX })

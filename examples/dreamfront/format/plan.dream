@@ -481,7 +481,8 @@ impl Planner {
     fn hangs(self, e: ExprId) -> bool {
         match self.ast.exprs.at(e).kind {
             Comptime(inner) | Move(inner) | ToResult(inner) => self.hangs(inner)
-            Return(inner) | Fail(inner) | Yield(inner) if inner.is_some() => self.hangs(inner)
+            Return(inner) | Become(inner) | Fail(inner) | Yield(inner) if inner.is_some() =>
+                self.hangs(inner)
             Catch { .. } | OrElse { .. } | Repeat(_, _) => true
             _ => self.huggable(e)
         }

@@ -1,0 +1,21 @@
+struct Bad {}
+
+fn prints(x: u64)
+    needs Out
+{
+    Out.println("{x}")
+}
+fn each(xs: [u64], f: fn(u64)) { for x in xs { f(x) } }
+fn items(n: u64) -> Iter<u64> { for i in 0..n { yield i } }
+fn plain(x: u64) -> u64 { x }
+
+fn main() {
+    let a: static fn(u64) = prints
+    let b: static fn([u64], fn(u64)) = each
+    let c: static fn(u64) -> Iter<u64> = items
+    let d: static fn(u32) -> u64 = plain
+    let e: static fn(u64) -> u64 = Some
+    let f: static fn(u64) -> u64 = |x| x + 1
+    let g: static fn(u64) -> u64 = plain
+    let h: static fn(u64) -> u64 fails Bad = plain
+}

@@ -113,7 +113,7 @@ pub struct Isel<'a, M: Machine> {
 }
 
 fn needs_thread(m: &Module, f: &Function) -> bool {
-    let is_own = |c: Callee| m.callee_sig(c).conv == Conv::Dream;
+    let is_own = |c: Callee| m.callee_sig(c).conv.is_own();
     f.blocks.iter().any(|b| {
         let ends = matches!(b.term, Term::Invoke { callee, .. } | Term::TailCall(callee, _) if is_own(callee));
         ends || b.insts.iter().any(|i| match f.insts[*i].op {
@@ -137,7 +137,7 @@ where
         m,
         f,
         cx,
-        out: MFunc { conv: f.sig.conv, fallible: f.sig.errs.is_some(), own_stack: f.attrs.own_stack, also_saved: if f.sig.conv == Conv::Dream || needs_thread(m, f) { M::also_saved(f.sig.conv) } else { M::also_saved(f.sig.conv).minus(M::SET_ON_ENTRY) }, returns_to_c: f.sig.conv != Conv::Dream && f.sig.rets.iter().all(|t| t.bytes() <= 16), wide, alias: f.alias.clone(), ..Default::default() },
+        out: MFunc { conv: f.sig.conv, fallible: f.sig.errs.is_some(), own_stack: f.attrs.own_stack, also_saved: if f.sig.conv.is_own() || needs_thread(m, f) { M::also_saved(f.sig.conv) } else { M::also_saved(f.sig.conv).minus(M::SET_ON_ENTRY) }, returns_to_c: !f.sig.conv.is_own() && f.sig.rets.iter().all(|t| t.bytes() <= 16), wide, alias: f.alias.clone(), ..Default::default() },
         vmap: vec![VReg::NONE; nv],
         kmap: if wide { vec![VReg::NONE; nv] } else { vec![] },
         masks: if wide { Isel::<M>::mask_values(f) } else { BitSet::new(0) },
@@ -1107,7 +1107,7 @@ where
             Callee::Func(id) => (self.cx.clobbers)(id).map_or(M::clobbered_by(sig.conv), RegSet),
             Callee::Indirect(..) => M::clobbered_by(sig.conv),
         };
-        self.out.calls.push(CallInfo { target: if let Callee::Func(id) = callee { Some(id) } else { None }, clobbers, asks_system: sig.conv == Conv::System, enters_c: !matches!(sig.conv, Conv::Dream | Conv::System) && sig.params.iter().all(|p| p.ty.bytes() <= 16), through_slot: matches!(callee, Callee::Func(id) if self.is_import(id)) });
+        self.out.calls.push(CallInfo { target: if let Callee::Func(id) = callee { Some(id) } else { None }, clobbers, asks_system: sig.conv == Conv::System, enters_c: !(sig.conv.is_own() || sig.conv == Conv::System) && sig.params.iter().all(|p| p.ty.bytes() <= 16), through_slot: matches!(callee, Callee::Func(id) if self.is_import(id)) });
         let imm = self.out.calls.len() as i32 - 1;
         let i = MInst { imm, flags: MInst::<M>::EFFECT | MInst::<M>::READS | MInst::<M>::WRITES, ..MInst::new(M::Op::CALL, 8) };
         let ind = match callee {
@@ -1126,7 +1126,7 @@ where
     }
     pub fn call(&mut self, callee: Callee, args: List<Value>, defs: &[Opnd]) {
         let (uses, mut i, ind, stack, size) = self.call_uses(callee, args);
-        self.out.out_args = self.out.out_args.max(size);
+        self.out.out_args = self.out.out_args.max(if self.m.callee_sig(callee).conv == Conv::Chain { Conv::CHAIN_STACK } else { size });
         self.store_args(&stack);
         match ind {
             None => self.push(i, defs, &uses),
@@ -1143,13 +1143,29 @@ where
             Some(Src::I(_)) => unreachable!(),
         }
     }
+    fn from_an_argument(&mut self, am: Am, args: List<Value>) -> Am {
+        let f = self.f;
+        for &v in &f.vals[args] {
+            if let Some(Inst::Addr { base, index, disp, .. }) = self.def(v)
+                && index.is_none()
+                && am.index.is_none()
+                && am.sym == MSym::None
+                && am.base == Some(self.reg(base))
+                && let Some(disp) = am.disp.checked_sub(disp)
+            {
+                return Am { base: Some(self.reg(v)), disp, ..am };
+            }
+        }
+        am
+    }
     fn tail_call(&mut self, callee: Callee, args: List<Value>) {
         let sig = self.m.callee_sig(callee);
         let need = M::args(sig.conv, &sig.params).stack;
         let f = self.f;
         let own = f.sig.params.iter().position(|p| p.has(Param::CTX)).map(|k| f.blocks[Function::ENTRY].params[k]);
         let other_context = sig.params.iter().zip(&f.vals[args]).any(|(p, v)| p.has(Param::CTX) && Some(*v) != own);
-        if other_context || need > M::args(f.sig.conv, &f.sig.params).stack {
+        let room = if f.sig.conv == Conv::Chain { Conv::CHAIN_STACK } else { M::args(f.sig.conv, &f.sig.params).stack };
+        if other_context || need > room {
             let rets = M::rets(sig.conv, &sig.rets);
             let errs = sig.errs.as_ref().map(|e| M::rets(sig.conv, e));
             let mut defs: Vec<Opnd> = vec![];
@@ -1184,6 +1200,10 @@ where
             i.op = M::Op::TAIL_CALL_IND;
             let r = match s {
                 Src::R(r) => r,
+                Src::M(am) if M::JUMPS_THROUGH_MEMORY && self.out.chained() && size == 0 && !matches!(am.sym, MSym::Slot | MSym::Out) => {
+                    let am = self.from_an_argument(am, args);
+                    return self.push_mem(i, &[], &uses, am);
+                }
                 Src::M(am) => {
                     let t = self.gpr();
                     self.load_callee(t, am);

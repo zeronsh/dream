@@ -21,10 +21,13 @@ fn signature(s: &Sig) -> Result<(), String> {
         return Err(format!("a vector wider than {} bytes in a signature", Type::MAX_PASSED_BYTES));
     }
     let of_c = Param::ON_STACK | Param::RESULT_ADDRESS | Param::VECTOR_COUNT;
-    if s.conv == Conv::Dream && s.params.iter().any(|p| p.has(of_c)) {
+    if s.conv.is_own() && s.params.iter().any(|p| p.has(of_c)) {
         return Err("a place of a C convention in a signature of Dream".into());
     }
-    if s.conv != Conv::Dream && (s.errs.is_some() || s.params.iter().any(|p| p.has(Param::CTX))) {
+    if s.conv == Conv::Chain && (s.params.iter().any(|p| p.has(Param::CTX)) || !Conv::chains(&s.params)) {
+        return Err("a function of a chain has no context and no more parameters than every link has room for".into());
+    }
+    if !s.conv.is_own() && (s.errs.is_some() || s.params.iter().any(|p| p.has(Param::CTX))) {
         return Err("a C function neither fails nor has a context".into());
     }
     Ok(())

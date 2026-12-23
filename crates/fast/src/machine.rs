@@ -87,6 +87,7 @@ pub trait Machine: Sized + 'static {
     const LATE: u64;
     const CTX: Self::Reg;
     const VIA: Self::Reg;
+    const FRAME: Option<Self::Reg> = None;
     const VEC_SCRATCH: Self::Reg;
     const INT_SCRATCH: Option<Self::Reg>;
     const WIDEST_SLOT: usize;

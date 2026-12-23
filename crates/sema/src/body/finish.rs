@@ -347,7 +347,7 @@ impl<'a> Fcx<'a> {
                     Some(&v) => ExprKind::Float((f32::from_bits(v) as f64).copysign(f64::from_bits(bits)).to_bits()),
                     None => x.kind,
                 },
-                ExprKind::Call { callee, args, fails } => ExprKind::Call { callee: self.final_callee(callee), args, fails: self.final_ty(fails) },
+                ExprKind::Call { callee, args, fails, jumps } => ExprKind::Call { callee: self.final_callee(callee), args, fails: self.final_ty(fails), jumps },
                 ExprKind::Intrinsic { op, targs, args } => ExprKind::Intrinsic { op, targs: self.final_tys(targs), args },
                 ExprKind::Const(d, args) => ExprKind::Const(d, self.final_tys(args)),
                 ExprKind::FnItem(d, args) => ExprKind::FnItem(d, self.final_tys(args)),

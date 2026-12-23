@@ -262,7 +262,7 @@ impl<M: Machine> Checker<'_, M> {
                 return Err(format!("operand {} is clobbered while in use", u.v));
             }
         }
-        if !clobbers.inter(M::CALLEE_SAVED).minus(M::HALF_SAVED).is_empty() {
+        if !clobbers.inter(M::CALLEE_SAVED).minus(M::HALF_SAVED).minus(if ins.op.is_call() { M::CHAINED } else { RegSet::default() }).is_empty() {
             return Err(format!("instruction {i} clobbers callee-saved registers"));
         }
         Ok(())

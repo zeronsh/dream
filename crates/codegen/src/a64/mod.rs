@@ -174,6 +174,7 @@ impl Machine for A64 {
     const CALLER_SAVED: RegSet = RegSet(abi::CALLER_SAVED.0 & !SCRATCH.0);
     const CALLEE_SAVED: RegSet = RegSet(0xff << 19 | 1 << 28 | abi::CALLEE_SAVED_LOW_HALVES.0);
     const HALF_SAVED: RegSet = RegSet(abi::CALLEE_SAVED_LOW_HALVES.0);
+    const CHAINED: RegSet = RegSet(abi::CHAINED.0);
     const CALLEE_ORDER: &'static [Reg] = &numbered([19, 20, 21, 22, 23, 24, 25, 26]);
     const SAVE_ORDER: &'static [Reg] = &numbered([19, 20, 21, 22, 23, 24, 25, 26, 28, 40, 41, 42, 43, 44, 45, 46, 47]);
     const ORDER: &'static [u8] = &[
@@ -255,8 +256,8 @@ impl Machine for A64 {
         assert_eq!(a.stack, 0, "too many results for registers");
         Assignment { places, stack: 0 }
     }
-    fn clobbered_by(_: Conv) -> RegSet {
-        Self::CALLER_SAVED
+    fn clobbered_by(conv: Conv) -> RegSet {
+        RegSet(abi::clobbers(conv).0 & !SCRATCH.0)
     }
     fn also_saved(conv: Conv) -> RegSet {
         RegSet((abi::is_entered_by_c(conv) as u64) << abi::THREAD.0)

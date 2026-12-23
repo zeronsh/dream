@@ -89,6 +89,7 @@ pub const INT_ARGS: [Reg; 8] = [Reg::RDI, Reg::RSI, Reg::RDX, Reg::RCX, Reg::R8,
 pub const VEC_ARGS: [Reg; 8] = [Reg::v(0), Reg::v(1), Reg::v(2), Reg::v(3), Reg::v(4), Reg::v(5), Reg::v(6), Reg::v(7)];
 pub const INT_RETS: [Reg; 8] = [Reg::RAX, Reg::RDI, Reg::RSI, Reg::RDX, Reg::RCX, Reg::R8, Reg::R9, Reg::R10];
 pub const VEC_RETS: [Reg; 8] = VEC_ARGS;
+pub const CHAIN_INT_ARGS: [Reg; Conv::CHAIN_WORDS] = [Reg::RBX, Reg::R14, Reg::R12, Reg::R13, Reg::RDI, Reg::RSI, Reg::R8, Reg::R9, Reg::R10, Reg::R11, Reg::RDX];
 pub const CTX: Reg = Reg::R15;
 pub const CALLEE_SAVED: RegSet = RegSet::of(&[Reg::RBX, Reg::RBP, Reg::R12, Reg::R13, Reg::R14, Reg::R15]);
 pub const CALLER_SAVED: RegSet = RegSet((1 << Reg::COUNT) - 1 & !CALLEE_SAVED.0 & !(1 << 4));
@@ -104,9 +105,14 @@ pub fn also_saved(conv: Conv) -> RegSet {
     if conv == Conv::Win64 { RegSet::of(&WIN64_ALSO_PUSHED).union(WIN64_SAVED_VECTORS) } else { RegSet::default() }
 }
 
+pub fn room_for_args(conv: Conv, params: &[Param]) -> u32 {
+    if conv == Conv::Chain { Conv::CHAIN_STACK } else { args(conv, params).stack }
+}
+
 pub const fn clobbers(conv: Conv) -> RegSet {
     match conv {
         Conv::Win64 => CALLER_SAVED.minus(RegSet::of(&WIN64_ALSO_PUSHED)),
+        Conv::Chain => CALLER_SAVED.union(CALLEE_SAVED),
         _ => CALLER_SAVED,
     }
 }
@@ -152,6 +158,8 @@ impl Assigner {
             Place::Reg(CTX)
         } else if self.conv == Conv::Dream {
             self.next(p.ty, &INT_ARGS, &VEC_ARGS)
+        } else if self.conv == Conv::Chain {
+            self.next(p.ty, &CHAIN_INT_ARGS, &VEC_ARGS)
         } else {
             self.arg_of_c(p)
         }
@@ -183,7 +191,7 @@ impl Assigner {
     }
     #[inline]
     pub fn ret(&mut self, ty: Type) -> Place {
-        if self.conv == Conv::Dream { self.next(ty, &INT_RETS, &VEC_RETS) } else { self.next(ty, &C_INT_RETS, &VEC_RETS[..2]) }
+        if self.conv.is_own() { self.next(ty, &INT_RETS, &VEC_RETS) } else { self.next(ty, &C_INT_RETS, &VEC_RETS[..2]) }
     }
     pub fn stack_bytes(&self) -> u32 {
         self.stack.next_multiple_of(16)

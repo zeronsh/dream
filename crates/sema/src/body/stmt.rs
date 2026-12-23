@@ -225,7 +225,7 @@ impl<'a> Fcx<'a> {
         let service = Ty::new(TyKind::Service(self.cx.lang.alloc, &[]));
         let def = self.cx.lang.c_region;
         let (t, span) = (self.cx.p.fns[&def].ret, item_span(self.cx, self.owner));
-        let arena = self.push(ExprKind::Call { callee: Callee::Fn { def, args: &[] }, args: List::EMPTY, fails: self.no_fails }, t, span);
+        let arena = self.push(ExprKind::Call { callee: Callee::Fn { def, args: &[] }, args: List::EMPTY, fails: self.no_fails, jumps: false }, t, span);
         let Some(kind) = self.provided(service, arena) else { return body };
         let stmts = self.body.stmts.extend([Stmt { kind, span }]);
         let e = self.body.exprs[body];

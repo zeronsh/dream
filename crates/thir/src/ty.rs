@@ -53,6 +53,12 @@ pub enum FnKind {
     Many,
     Once,
     Owned,
+    Address,
+}
+impl FnKind {
+    pub fn is_borrowed(self) -> bool {
+        matches!(self, FnKind::Many | FnKind::Once)
+    }
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct FnTy {
@@ -378,6 +384,9 @@ impl Ty {
     pub fn is_numeric(self) -> bool {
         matches!(self.kind(), TyKind::Int(_) | TyKind::Float(_))
     }
+    pub fn is_address(self) -> bool {
+        matches!(self.kind(), TyKind::Fn(f) if f.kind == FnKind::Address)
+    }
     pub fn is_unit(self) -> bool {
         self == Ty::UNIT
     }
@@ -541,6 +550,7 @@ impl Ty {
                     FnKind::Many => "",
                     FnKind::Once => "once ",
                     FnKind::Owned => "move ",
+                    FnKind::Address => "static ",
                 };
                 let letter = |i: u32| (b'a' + (i % 26) as u8) as char;
                 let from = |into: u32| Origin::of(ft.from, into).map_or(String::new(), |set| match (0..32).filter(|i| set >> i & 1 != 0).map(|i| letter(i).to_string()).collect::<Vec<_>>() {

@@ -1,0 +1,7 @@
+13: E0700 cannot prove what `too_much` requires
+17: E0701 cannot prove this `ensures`
+42: E0701 cannot prove this `ensures`
+48: E0701 cannot prove this `ensures`
+56: open bounds
+63: E0710 cannot prove the `invariant` of the `Small` handed on here
+74: E0700 cannot prove what `below` requires

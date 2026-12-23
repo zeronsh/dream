@@ -54,7 +54,8 @@ fn lower_body(cx: &Cx, cache: &mut Cache, key: InstKey, in_memory: bool) -> Opti
     let dst = abi.ret_ptr.map(|i| Addr::ptr(fx.b.param(i as usize)));
     fx.scopes.push(Scope::Body { join: None, dst, lay: abi.ret });
     match key.part {
-        Part::Fn => fx.function(key),
+        Part::Fn | Part::Chained => fx.function(key),
+        Part::Named => fx.b.trap(dream_ir::TrapCode::Unreachable),
         Part::Closure(id) => fx.closure(key, id, false),
         Part::OwnedCode(id) => fx.closure(key, id, true),
         Part::ItemCode => fx.item_code(key),
@@ -229,7 +230,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.scopes.push(Scope::Catch { join, set: errs, lay: el, dst, next: 0 });
         let scope = self.scopes.len() - 1;
         let unit = self.lay(Ty::UNIT);
-        self.call_inst(InstKey { def: key, part: Part::Fn, args }, &ops, &env, unit, None, scope);
+        self.call_inst(self.cx.whole(key, args), &ops, &env, unit, None, scope);
         self.scopes.pop();
         self.b.goto(after, &[]);
         let v = self.b.seal(join);

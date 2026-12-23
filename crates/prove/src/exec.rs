@@ -1057,7 +1057,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                 }
                 self.o.fresh(ty, sym::EMPTY)
             }
-            ExprKind::Call { callee, args, fails } => self.call(e, callee, &b.args[args], fails, ty),
+            ExprKind::Call { callee, args, fails, .. } => self.call(e, callee, &b.args[args], fails, ty),
             ExprKind::Intrinsic { op, targs, args } => {
                 if self.o.memory.on
                     && op == Intrinsic::AddrOf

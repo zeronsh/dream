@@ -15,6 +15,7 @@ mod forbidden;
 mod fx;
 mod homes;
 mod intrin;
+mod jump;
 mod iter;
 mod kept;
 mod lanes;
@@ -131,7 +132,7 @@ pub fn lower_recorded<'a>(p: &'a Program, sources: &'a SourceMap, opts: Opts) ->
     let mut bodies = run_queue(&cx);
     let mut made: FxHashMap<FuncId, Option<Box<Record>>> = bodies.iter_mut().map(|(id, c)| (*id, c.record.take())).collect();
     let Assembled { module, order, .. } = assemble(&cx, bodies, root);
-    let records = order.iter().map(|f| made.remove(f).flatten().filter(|_| matches!(cx.inst_of(*f).key.part, Part::Fn | Part::Closure(_) | Part::OwnedCode(_)))).collect();
+    let records = order.iter().map(|f| made.remove(f).flatten().filter(|_| matches!(cx.inst_of(*f).key.part, Part::Fn | Part::Chained | Part::Closure(_) | Part::OwnedCode(_)))).collect();
     Some(Recorded { cx, module, records })
 }
 
@@ -168,7 +169,7 @@ pub(crate) fn check_instances(cx: &Cx, p: &Program, sources: &SourceMap, of: imp
     } else {
         let alone = |d: DefId, s: &FnSig| s.flavor == FnFlavor::Normal && s.generator.is_none() && s.intrinsic.is_none() && s.needs.is_empty() && !is_generic(p, d) && is_users(p, sources, d) && !p.services.contains_key(&p.defs[d].parent);
         for d in of.into_iter().filter(|d| p.body(*d).is_some() && p.fns.get(d).is_some_and(|s| alone(*d, s))) {
-            cx.inst(InstKey { def: d, part: Part::Fn, args: &[] });
+            cx.inst(cx.whole(d, &[]));
         }
     }
     for d in of_c {

@@ -94,7 +94,7 @@ impl<'a> Checker<'a> {
                 continue;
             }
             let op = self.pending[i];
-            let is_callback = matches!(op.ty.kind(), TyKind::Closure(..) | TyKind::Fn(_)) || self.is_callback(op.ty);
+            let is_callback = !op.ty.is_address() && matches!(op.ty.kind(), TyKind::Closure(..) | TyKind::Fn(_)) || self.is_callback(op.ty);
             let slots: &[usize] = match op.mode {
                 _ if is_callback => &[OWNED, DEEP],
                 Mode::Read if self.is_copy(op.ty) => &[OWNED, TOP, DEEP],

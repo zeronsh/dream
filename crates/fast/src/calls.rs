@@ -45,7 +45,7 @@ where
                 Place::Stack(_) => on_stack = true,
             }
         }
-        self.incoming_bytes = a.stack_bytes();
+        self.incoming_bytes = if sig.conv == Conv::Chain { Conv::CHAIN_STACK } else { a.stack_bytes() };
         if !on_stack {
             return;
         }
@@ -117,7 +117,7 @@ where
             }
             if i.uses > 0 || i.last > self.cur * 2 {
                 if i.flags & CROSSES_CALL != 0 && !i.kind.is_remat() {
-                    let free = self.class_of(i.ty) & M::callee_saved_for(i.ty) & !(self.r.occ | sources);
+                    let free = self.class_of(i.ty) & M::callee_saved_for(i.ty) & !(self.r.occ | sources | clobbers);
                     if free != 0 {
                         let known = free & self.used;
                         let d = M::Reg::new(if known != 0 { known } else { free }.trailing_zeros() as u8);
@@ -156,7 +156,7 @@ where
         let mut moves = std::mem::take(&mut self.moves);
         moves.clear();
         let mut a = M::Assigner::of(sig.conv);
-        let mut own_ctx = true;
+        let mut own_ctx = sig.conv != Conv::Chain;
         let mut rest = vals.iter();
         for p in &sig.params {
             for _ in 0..M::Assigner::parts(p.ty) {
@@ -190,13 +190,17 @@ where
         }
         self.settle_args(vals);
         self.moves = moves;
-        self.save_across(M::clobbers(sig.conv));
+        let clobbers = M::clobbers(sig.conv);
+        self.used |= clobbers & M::CALLEE;
+        self.save_across(clobbers);
         self.packs_args = sig.conv == Conv::Apple;
-        let mut ctx_slot = -1;
-        if !own_ctx {
-            ctx_slot = self.new_slot(0);
-            self.store_slot(ctx_slot, Type::I64, M::CTX);
-        }
+        let frame = M::FRAME.filter(|r| self.realign != 0 && clobbers & bit(*r) != 0);
+        let kept = [(!own_ctx).then_some(M::CTX), frame].map(|r| {
+            let r = r?;
+            let slot = self.new_slot(0);
+            self.store_slot(slot, Type::I64, r);
+            Some((r, slot))
+        });
         self.run_moves();
         self.call_to(direct, sig);
         match direct {
@@ -208,9 +212,9 @@ where
             None if sig.conv == Conv::System => self.asks_system = true,
             None => self.indirect = true,
         }
-        if !own_ctx {
-            self.load_slot(M::CTX, Type::I64, ctx_slot);
-            self.free_slots[0].push(ctx_slot);
+        for (r, slot) in kept.into_iter().flatten() {
+            self.load_slot(r, Type::I64, slot);
+            self.free_slots[0].push(slot);
         }
         if via[0].is_some() && self.inf(via[0]).uses == 0 && !vals.contains(&via[0]) {
             self.dead(via[0]);

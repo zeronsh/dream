@@ -163,6 +163,9 @@ impl Machine for A64 {
         a.set_target(target);
         own.os = target.os;
     }
+    fn clobbers(conv: Conv) -> u64 {
+        abi::clobbers(conv).0
+    }
     #[inline(always)]
     fn keeps(r: Reg, ty: Type) -> bool {
         abi::CALLEE_SAVED_LOW_HALVES.has(r) && ty.bytes() <= 8
@@ -261,7 +264,8 @@ impl Compiler64<'_> {
         abi::is_entered_by_c(self.f.sig.conv)
     }
     fn pairs(&self) -> impl DoubleEndedIterator<Item = usize> + Clone + use<> {
-        let used = self.used & A64::CALLEE | if self.is_entered_by_c() { bit(THREAD) } else { 0 };
+        let saved = if self.f.sig.conv == Conv::Chain { !abi::CHAINED.0 } else { !0 };
+        let used = self.used & A64::CALLEE & saved | if self.is_entered_by_c() { bit(THREAD) } else { 0 };
         (0..SAVED_PAIRS.len()).filter(move |k| {
             let (a, b) = SAVED_PAIRS[*k];
             used & (bit(a) | bit(b)) != 0

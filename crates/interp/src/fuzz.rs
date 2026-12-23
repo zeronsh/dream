@@ -1273,7 +1273,7 @@ impl Gen<'_> {
             self.go(turn);
             return false;
         }
-        match self.r.weighted(&[60, 30, if self.c.traps { 4 } else { 0 }, 40]) {
+        match self.r.weighted(&[60, 30, if self.c.traps { 4 } else { 0 }, if self.f.sig.conv == Conv::Chain { 200 } else { 40 }]) {
             1 if self.f.sig.errs.is_some() => {
                 let tys = self.f.sig.errs.clone().unwrap();
                 let a = self.args(&tys);
@@ -1297,7 +1297,7 @@ impl Gen<'_> {
             return false;
         }
         let room = self.c.dynamic.saturating_sub(self.cost) / self.mult;
-        let ok: Vec<Proto> = self.protos.iter().filter(|p| p.sig.rets == self.f.sig.rets && p.sig.errs == self.f.sig.errs && p.cost < room).cloned().collect();
+        let ok: Vec<Proto> = self.protos.iter().filter(|p| p.sig.rets == self.f.sig.rets && p.sig.errs == self.f.sig.errs && p.sig.conv == self.f.sig.conv && p.cost < room).cloned().collect();
         if ok.is_empty() {
             return false;
         }
@@ -1788,8 +1788,11 @@ impl Gen<'_> {
             sig.params.push(Param::new(Type::I64));
             regions.push(None);
         }
+        let chained = self.r.chance(25);
         let mut count = self.r.weighted(&[5, 20, 25, 20, 10, 5, 5, 3, 3, 2, 2]);
-        if self.c.long_signatures && self.r.chance(50) {
+        if chained && self.r.chance(50) {
+            count = self.r.range(8, 24);
+        } else if self.c.long_signatures && self.r.chance(50) {
             count = self.r.range(6, 28);
         }
         for _ in 0..count {
@@ -1803,7 +1806,7 @@ impl Gen<'_> {
                 if writable && size >= 32 {
                     p.flags |= Param::UNSHARED;
                 }
-                if !sig.params.iter().any(|p| p.has(Param::CTX)) && self.r.chance(15) {
+                if !chained && !sig.params.iter().any(|p| p.has(Param::CTX)) && self.r.chance(15) {
                     p.flags |= Param::CTX;
                 }
                 p.align_log2 = align.trailing_zeros() as u8;
@@ -1827,8 +1830,11 @@ impl Gen<'_> {
                 sig.errs = Some(self.many_results());
             }
         }
-        if self.r.chance(30) {
-            if let Some(p) = self.protos.last() {
+        if chained && Conv::chains(&sig.params) {
+            sig.conv = Conv::Chain;
+        }
+        if self.r.chance(if sig.conv == Conv::Chain { 70 } else { 30 }) {
+            if let Some(p) = self.protos.iter().rev().find(|p| p.sig.conv == sig.conv).or(self.protos.last()) {
                 sig.rets = p.sig.rets.clone();
                 sig.errs = p.sig.errs.clone();
             }

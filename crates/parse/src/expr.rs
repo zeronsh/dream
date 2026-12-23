@@ -431,10 +431,18 @@ impl Parser<'_> {
     pub(crate) fn macro_ahead(&self) -> bool {
         self.at(Ident) && self.nth(1).kind == Bang && !self.nth(1).ws && self.nth(2).kind == LBrace
     }
+    fn jump_ahead(&self) -> bool {
+        let next = self.nth(1);
+        !next.nl && next.kind == Ident
+    }
     pub(crate) fn primary(&mut self) -> R<ExprId> {
         let t = self.tok();
         let s = t.span();
         let kind = match t.kind {
+            Ident if t.sym() == word::BECOME && self.jump_ahead() => {
+                self.bump();
+                ExprKind::Become(self.expr()?)
+            }
             Ident => {
                 if self.nth(1).kind == Bang && self.macro_ahead() {
                     let path = self.path(false)?;

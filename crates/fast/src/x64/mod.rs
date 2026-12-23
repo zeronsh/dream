@@ -141,6 +141,7 @@ impl Machine for X64 {
     const LATE: u64 = !7;
     const CTX: Reg = CTX;
     const VIA: Reg = Reg::RAX;
+    const FRAME: Option<Reg> = Some(Reg::RBP);
     const VEC_SCRATCH: Reg = V15;
     const INT_SCRATCH: Option<Reg> = None;
     const WIDEST_SLOT: usize = 2;
@@ -233,7 +234,7 @@ impl Compiler64<'_> {
         abi::also_saved(self.f.sig.conv).inter(abi::RegSet::VECTORS).iter().enumerate().map(move |(k, r)| (r, at + 16 * k as i32))
     }
     pub fn pushes(&self) -> impl DoubleEndedIterator<Item = Reg> + use<> {
-        let used = self.used & X64::CALLEE | if self.realign != 0 { bit(Reg::RBP) } else { 0 };
+        let used = if self.f.sig.conv == Conv::Chain { 0 } else { self.used & X64::CALLEE } | if self.realign != 0 { bit(Reg::RBP) } else { 0 };
         let also = if self.is_called_by_windows() { WIN64_ALSO_PUSHED.as_slice() } else { &[] };
         PUSH_ORDER.into_iter().filter(move |r| used & bit(*r) != 0).chain(also.iter().copied())
     }
@@ -700,7 +701,7 @@ impl Control<X64> for Compiler64<'_> {
         self.a.jmp(l);
     }
     fn call_to(&mut self, direct: Option<FuncId>, sig: &Sig) {
-        if !matches!(sig.conv, Conv::Dream | Conv::System) && sig.params.iter().all(|p| p.ty.bytes() <= 16) {
+        if !sig.conv.is_own() && sig.conv != Conv::System && sig.params.iter().all(|p| p.ty.bytes() <= 16) {
             self.a.vzeroupper();
         }
         match direct {
@@ -710,7 +711,7 @@ impl Control<X64> for Compiler64<'_> {
         }
     }
     fn before_return(&mut self) {
-        if self.f.sig.conv != Conv::Dream && self.f.sig.rets.iter().all(|t| t.bytes() <= 16) {
+        if !self.f.sig.conv.is_own() && self.f.sig.rets.iter().all(|t| t.bytes() <= 16) {
             self.a.vzeroupper();
         }
         if self.is_called_by_windows() {

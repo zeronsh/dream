@@ -1,0 +1,81 @@
+error[E0504]: what the jump takes along would point into `xs`, which ends here
+  --> tests/fail/a_jump_that_cannot_be_one.dream:14:17
+   |
+13 |     let xs: [u8; 4] = [1, 2, 3, 4]
+   |         -- local variable
+14 |     become show(xs)
+   |                 ^^
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0307]: the jump would lend `x`, which ends with this function
+  --> tests/fail/a_jump_that_cannot_be_one.dream:18:23
+   |
+17 |     var x: u64 = 1
+   |         - local variable
+18 |     become change(mut x)
+   |                       ^
+   = what a function changes after a jump must come from the caller: take it as a `mut` parameter
+
+error[E0307]: a jump cannot leave a function whose `defer` still waits
+  --> tests/fail/a_jump_that_cannot_be_one.dream:22:12
+   |
+21 |     defer { n += 1 }
+   |           ---------- runs when the function is left
+22 |     become plain(1)
+   |            ^^^^^^^^
+   = nothing of this function is left after `become`: do the work before the jump, or write `return f(..)`
+
+error[E0307]: this function cannot fail, the one it becomes fails with `Bad`
+  --> tests/fail/a_jump_that_cannot_be_one.dream:25:5
+   |
+25 |     become fails_late(x)
+   |     ^^^^^^^^^^^^^^^^^^^^
+   = after a jump the other function answers the caller of this one, who asks for the errors in `fails` of this one: both must list the same
+
+error[E0307]: this function fails with `Bad`, the one it becomes cannot fail
+  --> tests/fail/a_jump_that_cannot_be_one.dream:29:5
+   |
+29 |     become plain(x)
+   |     ^^^^^^^^^^^^^^^
+   = after a jump the other function answers the caller of this one, who asks for the errors in `fails` of this one: both must list the same
+
+error[E0508]: `t` is linear and is not consumed on every path
+  --> tests/fail/a_jump_that_cannot_be_one.dream:32:9
+   |
+32 |     let t = Ticket { id: 1 }
+   |         ^
+33 |     become plain(1)
+   |            -------- still there when this path ends
+   = consume `t` on this path too, or right after creating it write `defer` with the call that consumes it
+
+error[E0307]: `become` needs the call of a function
+  --> tests/fail/a_jump_that_cannot_be_one.dream:36:12
+   |
+36 |     become x as usize
+   |            ^^^^^^^^^^
+   = a jump replaces this function by the one it names: write `become f(..)` or `become table[i](..)`
+
+error[E0307]: `become` cannot leave a closure
+  --> tests/fail/a_jump_that_cannot_be_one.dream:39:24
+   |
+39 |     let f = |x: u64| { become plain(x) }
+   |                        ^^^^^^^^^^^^^^^
+   = a closure returns to the function that runs it, which waits for it: write `return f(..)`, or make the closure a function
+
+error[E0307]: a closure cannot be jumped to
+  --> tests/fail/a_jump_that_cannot_be_one.dream:43:12
+   |
+43 |     become f(1)
+   |            ^^^^
+   = it may hold views of this function's variables, which end with the jump: name a function, or take a `static fn(..)`, the address of one
+
+error[E0504]: what the jump takes along would point into `xs`, which ends here
+  --> tests/fail/a_jump_that_cannot_be_one.dream:46:17
+   |
+45 | fn owned(move xs: Vec<u8>) -> usize {
+   |               -- owned by this function
+46 |     become show(xs)
+   |                 ^^
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+10 errors; `dream explain E0504` tells more

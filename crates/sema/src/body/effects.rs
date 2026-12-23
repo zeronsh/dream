@@ -235,7 +235,7 @@ impl<'a> Fcx<'a> {
             single = sig.ret.subst(args);
             let Some(mode) = sig.params.first().map(|p| p.mode) else { return self.error(span) };
             let list = self.body.args.extend([Arg { mode, value }]);
-            value = self.push(ExprKind::Call { callee: Callee::Fn { def, args }, args: list, fails: self.no_fails }, single, span);
+            value = self.push(ExprKind::Call { callee: Callee::Fn { def, args }, args: list, fails: self.no_fails, jumps: false }, single, span);
         }
         self.push(ExprKind::Fail { value, set: Ty::error_set(&[single]) }, Ty::NEVER, span)
     }

@@ -1,0 +1,107 @@
+struct Machine {
+    words: Vec<u64>,
+    calls: Vec<Step>,
+    seen: String,
+}
+
+type Step = static fn(mut Machine, u64, [Row]) -> Asks
+
+struct Row { steps: [Step; 3], name: str, more: Option<Step> }
+enum Asks { Room(u64), Line, Nothing(u64) }
+
+const FIRST: Row = Row { steps: [add, twice, stop], name: "first", more: None }
+const ROWS: [Row; 2] = [FIRST, Row { steps: [ask, add, line], name: "second", more: Some(stop) }]
+const LAST: Step = ROWS[1].more.or(add)
+
+fn go(mut m: Machine, x: u64, rows: [Row]) -> Asks {
+    let row = rows[(x % 2) as usize]
+    become row.steps[(x / 2 % 3) as usize](mut m, x, rows)
+}
+
+fn add(mut m: Machine, x: u64, rows: [Row]) -> Asks {
+    m.words[0] += x
+    if m.words[0] > 1000 { become LAST(mut m, x, rows) }
+    become go(mut m, x + 3, rows)
+}
+
+fn twice(mut m: Machine, x: u64, rows: [Row]) -> Asks {
+    let at = m.words.len - 1
+    m.words[at] = m.words[at] * 2 + 1
+    become go(mut m, x + 1, rows)
+}
+
+fn ask(mut _m: Machine, x: u64, _rows: [Row]) -> Asks { Asks.Room(x) }
+fn line(mut _m: Machine, _x: u64, _rows: [Row]) -> Asks { Asks.Line }
+
+fn stop(mut m: Machine, x: u64, _rows: [Row]) -> Asks {
+    m.words[0] ^= x
+    Asks.Nothing(m.words[0])
+}
+
+fn run(mut m: Machine, from: u64) -> u64
+    needs Alloc
+{
+    var x = from
+    loop {
+        let next = go(mut m, x, ROWS)
+        match next {
+            Asks.Room(at) => {
+                m.words.push(at)
+                m.calls.push(add)
+                x = at + 1
+            }
+            Asks.Line => {
+                m.seen.push_str("{m.words.len};")
+                x += m.words.len as u64
+            }
+            Asks.Nothing(sum) => return sum + m.calls.len as u64
+        }
+    }
+}
+
+trait Part { fn work(x: u64, last: u64) -> u64 }
+struct Triples {}
+struct Adds {}
+impl Part for Triples { fn work(x: u64, _last: u64) -> u64 { x * 3 } }
+impl Part for Adds { fn work(x: u64, last: u64) -> u64 { x + last } }
+
+type Next = static fn([Link], u64, u64) -> u64
+struct Link { run: Next }
+
+fn after(rest: [Link], x: u64, last: u64) -> u64 {
+    if rest.len == 0 { return x + last }
+    become rest[0].run(rest[1..], x, last)
+}
+
+fn one<A: Part, const COPY: usize>(rest: [Link], x: u64, last: u64) -> u64 {
+    become after(rest, x, A.work(x, last))
+}
+
+fn two<A: Part, B: Part>(rest: [Link], x: u64, last: u64) -> u64 {
+    become after(rest, x, B.work(x, A.work(x, last)))
+}
+
+const ONES: [Link; 3] = [
+    Link { run: one<Triples, 0> },
+    Link { run: one<Adds, 0> },
+    Link { run: one<Triples, 1> }
+]
+
+const TWOS: [Link; 2] = [Link { run: two<Triples, Adds> }, Link { run: one<Triples, 0> }]
+
+fn compared(a: u64, b: u64, c: u64, d: u64) -> (bool, bool) { (a < b, c > d) }
+
+fn main()
+    needs Out, Alloc
+{
+    var m = Machine { words: [5], calls: [], seen: "".to_string() }
+    let sum = run(mut m, 1)
+    Out.println("{sum} {m.words:?} {m.seen} {ROWS[1].name}")
+    let again = run(mut m, 2)
+    Out.println("{again} {m.words.len} {m.calls.len}")
+    let last = run(mut m, 5)
+    Out.println("{last} {m.words.len} {m.seen}")
+    let picked: static fn([Link], u64, u64) -> u64 = two<Adds, Adds>
+    Out.println("{after(ONES, 5, 1)} {after(TWOS, 5, 1)} {picked([], 5, 1)}")
+    Out.println("{compared(1, 2, 3, 4):?}")
+}

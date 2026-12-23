@@ -1,0 +1,188 @@
+struct Empty {}
+struct TooDeep { depth: u64 }
+
+struct Machine {
+    stack: [i64; 16],
+    top: usize,
+    steps: u64,
+}
+
+type Op = static fn(mut Machine, [u8], usize, i64) -> i64 fails Empty, TooDeep
+
+const OPS: [Op; 8] = [halt, push, add, mul, dup, drop_one, loop_back, halt]
+
+fn next(mut m: Machine, code: [u8], pc: usize, acc: i64) -> i64
+    fails Empty, TooDeep
+{
+    m.steps += 1
+    become OPS[code[pc] as usize & 7](mut m, code, pc + 1, acc)
+}
+fn halt(mut m: Machine, code: [u8], pc: usize, acc: i64) -> i64
+    fails Empty, TooDeep
+{
+    m.steps += code.len as u64 + pc as u64
+    if m.top != 0 { fail TooDeep { depth: m.top as u64 } }
+    acc
+}
+fn push(mut m: Machine, code: [u8], pc: usize, acc: i64) -> i64
+    fails Empty, TooDeep
+{
+    if m.top == m.stack.len { fail TooDeep { depth: 16 } }
+    m.stack[m.top] = acc
+    m.top += 1
+    become next(mut m, code, pc + 1, code[pc] as i64)
+}
+fn pop(mut m: Machine) -> i64
+    fails Empty
+{
+    if m.top == 0 { fail Empty {} }
+    m.top -= 1
+    m.stack[m.top]
+}
+fn add(mut m: Machine, code: [u8], pc: usize, acc: i64) -> i64
+    fails Empty, TooDeep
+{
+    let x = pop(mut m)?
+    become next(mut m, code, pc, acc +% x)
+}
+fn mul(mut m: Machine, code: [u8], pc: usize, acc: i64) -> i64
+    fails Empty, TooDeep
+{
+    let x = pop(mut m)?
+    become next(mut m, code, pc, acc *% x)
+}
+fn dup(mut m: Machine, code: [u8], pc: usize, acc: i64) -> i64
+    fails Empty, TooDeep
+{
+    if m.top == 16 { fail TooDeep { depth: 16 } }
+    m.stack[m.top] = acc
+    m.top += 1
+    become next(mut m, code, pc, acc)
+}
+fn drop_one(mut m: Machine, code: [u8], pc: usize, acc: i64) -> i64
+    fails Empty, TooDeep
+{
+    let _ = acc
+    let x = pop(mut m)?
+    become next(mut m, code, pc, x)
+}
+fn loop_back(mut m: Machine, code: [u8], pc: usize, acc: i64) -> i64
+    fails Empty, TooDeep
+{
+    if m.steps < 100000 {
+        become next(mut m, code, 0, acc)
+    }
+    become next(mut m, code, pc, acc)
+}
+
+fn even(n: u64) -> bool {
+    if n == 0 { return true }
+    become odd(n - 1)
+}
+fn odd(n: u64) -> bool {
+    if n == 0 { return false }
+    become even(n - 1)
+}
+
+fn many(a: u64, b: f64, c: u64, d: u64, e: f32, f: u64, g: u64, h: u64, i: u64, j: u64, k: u64, l: u64, m: u64, n: u64, o: f64, p: u8) -> f64 {
+    if a == 0 { return b + e as f64 + o + (c ^ d ^ f ^ g ^ h ^ i ^ j ^ k ^ l ^ m ^ n) as f64 + p as f64 }
+    become many(a - 1, o, d, c +% a, e + 1.0, g, f, i, h, k, j, m, l +% 3, n, b, p ^ 1)
+}
+fn few(a: u64) -> f64 {
+    become many(a, 0.5, 1, 2, 3.0, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13.0, 14)
+}
+
+struct Wide { a: [u64; 6] }
+fn fill(n: u64, w: Wide) -> Wide {
+    if n == 0 { return w }
+    become fill_from(n, w)
+}
+fn fill_from(n: u64, w: Wide) -> Wide {
+    if n % 2 == 0 { become fill(n - 1, w) }
+    let more = step(n, w)
+    fill(n - 1, more)
+}
+fn step(n: u64, w: Wide) -> Wide {
+    var out = w
+    out.a[(n % 6) as usize] += n
+    out
+}
+
+struct Tree { below: Vec<Tree>, value: i64 }
+
+fn walk(t: Tree, sum: i64) -> i64 {
+    match t.below {
+        [first, ..] => become walk(first, sum + t.value),
+        [] => sum + t.value,
+    }
+}
+
+fn count(move given: Vec<String>, sum: usize) -> usize {
+    var words = move given
+    let last = words.pop() else { return sum }
+    let n = last.len
+    become count(move words, sum + n)
+}
+
+fn longest<T: Ord>(xs: [T], at: usize, best: T) -> T {
+    if at == xs.len { return best }
+    become longest(xs, at + 1, if xs[at] > best { xs[at] } else { best })
+}
+
+fn told(n: u64, move given: Vec<u8>)
+    needs Out, Alloc
+{
+    var so_far = move given
+    if n == 0 { return Out.println("{so_far:?}") }
+    so_far.push(n as u8)
+    become told(n - 1, move so_far)
+}
+
+struct Counter { n: u64 }
+impl Counter {
+    fn down(mut self, less: u64) -> u64 {
+        if self.n < less { return self.n }
+        self.n -= less
+        become self.down(less + 1)
+    }
+}
+
+fn outcome(code: [u8], start: i64) -> String
+    needs Alloc
+{
+    var m = Machine { stack: [0; 16], top: 0, steps: 0 }
+    let r = next(mut m, code, 0, start) catch {
+        Empty => return "empty after {m.steps}".to_string(),
+        TooDeep { depth } => return "{depth} left after {m.steps}".to_string(),
+    }
+    "{r} after {m.steps}".to_string()
+}
+
+fn pick(which: (static fn(u64) -> bool)?, n: u64) -> bool {
+    let f = which else { return false }
+    f(n)
+}
+
+fn main()
+    needs Out, Alloc
+{
+    Out.println(outcome([1, 5, 4, 3, 1, 2, 2, 5, 5, 6, 0], 3))
+    Out.println(outcome([2, 0], 3))
+    Out.println(outcome([4, 4, 0], 3))
+    Out.println(outcome([4, 6], 3))
+    Out.println("{even(3000001)} {odd(3000001)}")
+    Out.println("{few(0)} {few(1)} {few(2)} {few(100001)}")
+    Out.println("{fill(20, Wide { a: [1, 2, 3, 4, 5, 6] }).a:?}")
+    let tree = Tree { below: [Tree { below: [Tree { below: [], value: 5 }], value: 7 }], value: 1 }
+    Out.println("{walk(tree, 0)}")
+    Out.println("{count(["a".to_string(), "bcd".to_string(), "".to_string()], 0)}")
+    Out.println("{longest([3, 9, 4], 0, 1)} {longest([2.5, 0.5], 0, 1.0)}")
+    told(4, [9])
+    var c = Counter { n: 100 }
+    Out.println("{c.down(1)} {c.n}")
+    Out.println("{pick(Some(even), 10)} {pick(None, 10)} {pick(Some(odd), 10)}")
+    let same: [static fn(u64) -> bool; 2] = [even, odd]
+    var hits = 0
+    for f in same { if f(7) { hits += 1 } }
+    Out.println("{hits}")
+}

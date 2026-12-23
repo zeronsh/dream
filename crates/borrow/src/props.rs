@@ -137,6 +137,7 @@ impl Props {
                 }
                 r
             }
+            TyKind::Fn(f) if f.kind == FnKind::Address => 0,
             TyKind::Fn(_) => UNKNOWN_CONTENT | CONFINED,
             TyKind::Closure(..) => UNKNOWN_CONTENT | EXCLUSIVE,
             TyKind::Opaque(f, args) => {

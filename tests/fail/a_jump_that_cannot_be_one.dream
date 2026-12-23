@@ -1,0 +1,49 @@
+struct Bad {}
+
+linear struct Ticket { id: u32 }
+
+fn ends(move t: Ticket) { let Ticket { .. } = move t }
+
+fn show(xs: [u8]) -> usize { xs.len }
+fn change(mut x: u64) -> usize { x += 1; 0 }
+fn fails_late(x: u64) -> usize fails Bad { if x == 0 { fail Bad {} }; 1 }
+fn plain(x: u64) -> usize { x as usize }
+
+fn a_view_of_a_local() -> usize {
+    let xs: [u8; 4] = [1, 2, 3, 4]
+    become show(xs)
+}
+fn a_changed_local() -> usize {
+    var x: u64 = 1
+    become change(mut x)
+}
+fn a_defer_that_waits(mut n: u64) -> usize {
+    defer { n += 1 }
+    become plain(1)
+}
+fn one_that_fails(x: u64) -> usize {
+    become fails_late(x)
+}
+fn one_that_does_not(x: u64) -> usize fails Bad {
+    if x == 1 { fail Bad {} }
+    become plain(x)
+}
+fn something_left_over() -> usize {
+    let t = Ticket { id: 1 }
+    become plain(1)
+}
+fn no_call(x: u64) -> usize {
+    become x as usize
+}
+fn in_a_closure(xs: [u64]) -> usize {
+    let f = |x: u64| { become plain(x) }
+    f(xs[0])
+}
+fn a_closure(f: fn(u64) -> usize) -> usize {
+    become f(1)
+}
+fn owned(move xs: Vec<u8>) -> usize {
+    become show(xs)
+}
+
+fn main() {}

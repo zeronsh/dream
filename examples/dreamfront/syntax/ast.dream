@@ -140,6 +140,7 @@ pub enum Calls {
     Many
     Once
     Owned
+    Address
 }
 
 @derive(Eq)
@@ -329,6 +330,7 @@ pub enum ExprKind {
     Break { label: Name, value: ExprId }
     Continue { label: Name }
     Return(ExprId)
+    Become(ExprId)
     Fail(ExprId)
     Yield(ExprId)
     Propagate(ExprId)

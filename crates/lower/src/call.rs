@@ -26,7 +26,7 @@ const NESTED_SPLICES: u32 = 12;
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn call(&mut self, e: ExprId, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
-        let ExprKind::Call { callee, args, .. } = self.kind(e) else { panic!("not a call") };
+        let ExprKind::Call { callee, args, jumps, .. } = self.kind(e) else { panic!("not a call") };
         let args = &self.body().args[args];
         let loose = self.loose.len();
         let r = match callee {
@@ -34,13 +34,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let targs = self.mono_list(targs);
                 let unmet = self.unmet(e, def, targs);
                 let def = self.freeing(def, targs, args);
-                self.call_fn(def, targs, args, unmet, l, dst, on_fail)
+                self.call_fn(def, targs, args, jumps, unmet, l, dst, on_fail)
             }
             Callee::Trait { method, args: targs, .. } => {
                 let targs = self.mono_list(targs);
                 let unmet = self.unmet(e, method, targs);
                 match self.resolve_trait(method, targs) {
-                    Some((d, a)) => self.call_fn(d, a, args, unmet, l, dst, on_fail),
+                    Some((d, a)) => self.call_fn(d, a, args, jumps, unmet, l, dst, on_fail),
                     None => self.builtin_method(method, targs, args, l, dst, on_fail),
                 }
             }
@@ -61,6 +61,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let vl = self.lay_of(v);
                 let p = self.place_or_value(v);
                 let ops = self.arguments(args);
+                self.jumping = jumps;
                 self.call_value(p, vl, ops, l, dst, on_fail)
             }
         };
@@ -179,7 +180,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
     }
 
-    pub fn call_fn(&mut self, def: DefId, targs: Tys, args: &[Arg], unmet: Option<(DefId, Tys)>, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
+    pub fn call_fn(&mut self, def: DefId, targs: Tys, args: &[Arg], jumps: bool, unmet: Option<(DefId, Tys)>, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
         let sig = self.cx.p.sig(def);
         if sig.flavor == FnFlavor::Ghost {
             if l.zero() {
@@ -194,14 +195,16 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let ids: Vec<ExprId> = args.iter().map(|a| a.value).collect();
             return self.intrinsic(op, targs, &ids, l, dst);
         }
-        if def == self.cx.lang.fmt_write
+        if !jumps
+            && def == self.cx.lang.fmt_write
             && let ExprKind::Interp { parts, .. } = self.kind(args[1].value)
         {
             self.effect(args[0].value);
             self.append_parts(parts);
             return Self::unit();
         }
-        if def == self.cx.lang.string_push_str
+        if !jumps
+            && def == self.cx.lang.string_push_str
             && let ExprKind::Interp { parts, scratch: true } = self.kind(args[1].value)
             && let Some(room) = self.room_for(parts)
             && self.is_place(args[0].value)
@@ -221,6 +224,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if aside && sig.flavor == FnFlavor::Ghost {
             self.runs_code(false);
         }
+        self.jumping = jumps;
         let r = self.call_def(def, targs, ops, l, dst, on_fail);
         if aside {
             self.runs_code(false);
@@ -459,10 +463,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
         }
         let is_loose = |o: &Operand| matches!(o.place, Place::Mem(Addr { loose: true, .. }));
-        let r = if !ops.iter().any(is_loose) && self.should_splice(def, args, &ops) {
+        let r = if !self.jumping && !ops.iter().any(is_loose) && self.should_splice(def, args, &ops) {
             self.splice(def, args, &ops, &env, l, dst, on_fail)
         } else {
-            let r = self.call_inst(InstKey { def, part: Part::Fn, args }, &ops, &env, l, dst, on_fail);
+            let key = if self.jumping { InstKey { def, part: Part::Chained, args } } else { self.cx.whole(def, args) };
+            let r = self.call_inst(key, &ops, &env, l, dst, on_fail);
             self.claim_results(def, args, &ops, r, l);
             r
         };
@@ -486,6 +491,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return false;
         }
         let info = self.cx.info(def);
+        if info.jumps > 0 {
+            return false;
+        }
         if !sig.fails.is_empty() {
             let homeless = |p: &LocalId, o: &Operand| o.mode == Mode::Mut && matches!(o.place, Place::Vars(_) | Place::Packed(..)) && info.pinned.contains(p.0 as usize);
             if self.cx.bodies.contract(def).is_some_and(|b| b.params.iter().zip(ops).any(|(p, o)| homeless(p, o))) {
@@ -643,6 +651,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 all.extend(ops);
                 self.call_inst(InstKey { def: d, part: Part::Closure(id), args }, &all, &[], l, dst, on_fail)
             }
+            TyKind::Fn(f) if f.kind == FnKind::Address => {
+                let at = self.read(p, vl)[0];
+                let abi = abi::link(self.cx, f);
+                if !self.has_room(&abi.sig) {
+                    return self.dead_place(l);
+                }
+                let sig = self.local_sig(&abi.sig);
+                self.call_abi(Target::Indirect(at, sig), &abi, &ops, &[], l, dst, on_fail)
+            }
             TyKind::Fn(f) => {
                 let v = self.read(p, vl);
                 let abi = abi::owned(self.cx, f.params, f.ret, f.fails);
@@ -717,6 +734,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
 
     pub fn call_abi(&mut self, target: Target, abi: &FnAbi, ops: &[Operand], env: &[EnvNode], l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
+        if std::mem::take(&mut self.jumping) {
+            self.jump_to(target, abi, ops, env, dst, on_fail);
+            return self.dead_place(l);
+        }
         let first_back = self.writebacks.len();
         let mut args = vec![];
         let ret_at = abi.ret_ptr.map(|_| dst.unwrap_or_else(|| self.temp(abi.ret)));

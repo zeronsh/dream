@@ -485,7 +485,7 @@ impl Planner<'_> {
     }
     fn hangs(&self, e: ExprId) -> bool {
         match self.ast.exprs[e].kind {
-            ExprKind::Comptime(e) | ExprKind::Move(e) | ExprKind::ToResult(e) | ExprKind::Return(e) | ExprKind::Fail(e) | ExprKind::Yield(e) if e.is_some() => self.hangs(e),
+            ExprKind::Comptime(e) | ExprKind::Move(e) | ExprKind::ToResult(e) | ExprKind::Return(e) | ExprKind::Become(e) | ExprKind::Fail(e) | ExprKind::Yield(e) if e.is_some() => self.hangs(e),
             ExprKind::Catch { .. } | ExprKind::Else { .. } | ExprKind::Repeat(..) => true,
             _ => self.huggable(e),
         }

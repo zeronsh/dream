@@ -111,6 +111,7 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     const CALLER_SAVED: RegSet;
     const CALLEE_SAVED: RegSet;
     const HALF_SAVED: RegSet;
+    const CHAINED: RegSet;
     const CALLEE_ORDER: &'static [Reg];
     const SAVE_ORDER: &'static [Reg];
     const ORDER: &'static [u8];
@@ -128,6 +129,7 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     const MASKS: bool;
     const FILLS: Option<i64>;
     const COPIES: Option<i64>;
+    const JUMPS_THROUGH_MEMORY: bool = false;
     const SET_ON_ENTRY: RegSet = RegSet(0);
     fn registers(c: Class) -> RegSet {
         [Self::GPRS, Self::VECS, Self::MASK_REGS][c as usize]

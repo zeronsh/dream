@@ -64,6 +64,7 @@ const fn vecs<const N: usize>(numbers: [u8; N]) -> [Reg; N] {
 }
 
 pub const INT_ARGS: [Reg; 8] = [Reg::X0, Reg::X1, Reg::X2, Reg::X3, Reg::X4, Reg::X5, Reg::X6, Reg::X7];
+pub const CHAIN_INT_ARGS: [Reg; Conv::CHAIN_WORDS] = [Reg::X19, Reg::X20, Reg::X21, Reg::X22, Reg::X23, Reg::X24, Reg::X25, Reg::X26, Reg::X0, Reg::X1, Reg::X2];
 pub const VEC_ARGS: [Reg; 16] = vecs([0, 1, 2, 3, 4, 5, 6, 7, 16, 17, 18, 19, 20, 21, 22, 23]);
 pub const CTX: Reg = Reg::X28;
 pub const THREAD: Reg = Reg::X27;
@@ -82,6 +83,10 @@ pub const SAVED_PAIRS: [(Reg, Reg); 9] = [
 pub const CALLEE_SAVED_INTS: RegSet = RegSet(0x3ff << 19 | 1 << 29);
 pub const CALLEE_SAVED_LOW_HALVES: RegSet = RegSet(0xff << (32 + 8));
 pub const CALLER_SAVED: RegSet = RegSet(!(CALLEE_SAVED_INTS.0 | 1 << 18 | 1 << 31));
+pub const CHAINED: RegSet = RegSet(0xff << 19 | 1 << 28);
+pub const fn clobbers(conv: Conv) -> RegSet {
+    if matches!(conv, Conv::Chain) { RegSet(CALLER_SAVED.0 | CHAINED.0) } else { CALLER_SAVED }
+}
 pub const fn is_entered_by_c(conv: Conv) -> bool {
     matches!(conv, Conv::Aapcs | Conv::Apple)
 }
@@ -118,8 +123,12 @@ impl Assigner {
     }
     #[inline]
     pub fn part(&mut self, ty: Type) -> Place {
+        self.part_in(ty, &INT_ARGS)
+    }
+    #[inline]
+    fn part_in(&mut self, ty: Type, ints: &[Reg]) -> Place {
         debug_assert!(ty.bytes() <= PART);
-        let (pool, n): (&[Reg], _) = if ty.is_gpr() { (&INT_ARGS, &mut self.ints) } else { (&VEC_ARGS, &mut self.vecs) };
+        let (pool, n): (&[Reg], _) = if ty.is_gpr() { (ints, &mut self.ints) } else { (&VEC_ARGS, &mut self.vecs) };
         if *n < pool.len() {
             *n += 1;
             return Place::Reg(pool[*n - 1]);
@@ -134,6 +143,8 @@ impl Assigner {
             Place::Reg(CTX)
         } else if self.conv == Conv::Dream {
             self.part(p.ty)
+        } else if self.conv == Conv::Chain {
+            self.part_in(p.ty, &CHAIN_INT_ARGS)
         } else {
             self.arg_of_c(p)
         }
