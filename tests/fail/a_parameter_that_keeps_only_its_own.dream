@@ -1,0 +1,35 @@
+struct Shelf { texts: Vec<str>, calls: Vec<move fn()> }
+
+impl Shelf {
+    fn size(mut self from self, text: str) -> usize { text.len + self.texts.len }
+    fn change(mut self from self, text: str, body: once fn(mut Vec<str>)) { body(mut self.texts) }
+    fn steals(mut self from self, text: str)
+        needs Alloc
+    {
+        self.texts.push(text)
+    }
+    fn both(mut self from (self, text), text: str)
+        needs Alloc
+    {
+        self.texts.push(text)
+    }
+}
+
+fn used(mut shelf: Shelf from shelf, text: str) -> usize { shelf.size(text) }
+
+fn main()
+    needs Out, Alloc
+{
+    var shelf = Shelf { texts: [], calls: [] }
+    {
+        let text = "abc".to_string()
+        Out.println("{shelf.size(text)} {used(mut shelf, text)}")
+        shelf.change(text, |mut all| all.clear())
+    }
+    Out.println("{shelf.texts.len}")
+    {
+        let text = "abc".to_string()
+        shelf.change("", |mut all| all.push(text))
+    }
+    Out.println("{shelf.texts.len}")
+}

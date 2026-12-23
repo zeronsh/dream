@@ -1,0 +1,18 @@
+struct Handle<T: Owned> { all: Vec<T> }
+
+fn first<T: Owned>(handle: Handle<T>, mut all: Vec<T>, body: fn(mut T)) {
+    if handle.all.len() < all.len() + 9 { body(mut all[0]) }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var all: Vec<Vec<i64>> = [[1, 2]]
+    {
+        provide Alloc = Arena.new(65536)
+        let handle: Handle<Vec<i64>> = Handle { all: [[3]] }
+        first(handle, mut all, |mut numbers| numbers.push(3))
+        first(handle, mut all, |mut numbers| { numbers = [1, 2, 3] })
+    }
+    Out.println("{all[0].len()}")
+}

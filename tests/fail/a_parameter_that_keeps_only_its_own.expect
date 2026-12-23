@@ -1,0 +1,31 @@
+warning[W0521]: `self` is `mut` but never changed
+ --> tests/fail/a_parameter_that_keeps_only_its_own.dream:4:17
+  |
+4 |     fn size(mut self from self, text: str) -> usize { text.len + self.texts.len }
+  |                 ^^^^
+  = a plain parameter `self` lets callers keep using it
+
+error[E0505]: this stores a view from `body` in `self`, which the caller keeps
+ --> tests/fail/a_parameter_that_keeps_only_its_own.dream:5:77
+  |
+5 |     fn change(mut self from self, text: str, body: once fn(mut Vec<str>)) { body(mut self.texts) }
+  |                                                                             ^^^^^^^^^^^^^^^^^^^^
+  = the signature has to say it: `from body` after the type of `self`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+  = try: fn change(mut self from body, text: str, body: once fn(mut Vec<str>)) { body(mut self.texts) }
+
+error[E0505]: this stores a view from `text` in `self`, which the caller keeps
+ --> tests/fail/a_parameter_that_keeps_only_its_own.dream:9:9
+  |
+9 |         self.texts.push(text)
+  |         ^^^^^^^^^^^^^^^^^^^^^
+  = the signature has to say it: `from text` after the type of `self`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+  = try: fn steals(mut self from text, text: str)
+
+error[E0254]: `self` always keeps what it holds, `from` lists the other parameters
+  --> tests/fail/a_parameter_that_keeps_only_its_own.dream:11:28
+   |
+11 |     fn both(mut self from (self, text), text: str)
+   |                            ^^^^
+   = its own name alone says that nothing else is stored in it
+
+3 errors, 1 warning; `dream explain E0505` tells more

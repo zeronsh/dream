@@ -454,7 +454,7 @@ impl<'a> Checker<'a> {
         for (k, into) in std::mem::take(&mut self.unannounced) {
             let Some(at) = self.b.sinks.iter().find(|s| s.into == into).map(|s| s.at) else { continue };
             let own = if into == Origin::RESULT { 0 } else { 1 << into };
-            let sources = self.flow.and_then(|f| f.sources(into)).unwrap_or(0) | Origin::of(&self.stored, into).unwrap_or(0) & !own;
+            let sources = (self.flow.and_then(|f| f.sources(into)).unwrap_or(0) | Origin::of(&self.stored, into).unwrap_or(0)) & !own;
             let text = self.clause(sources);
             self.diags[k].fix.push((at, text));
         }
@@ -828,7 +828,7 @@ impl<'a> Checker<'a> {
         }
         for o in self.sig.map_or(&[][..], |s| &s.from) {
             let used = Origin::of(&self.stored, o.into).unwrap_or(0) & o.from;
-            let wide = o.from & !used;
+            let wide = o.from & !used & !(if o.into == Origin::RESULT { 0 } else { 1 << o.into });
             let Some(at) = self.b.sinks.iter().find(|s| s.into == o.into).map(|s| s.at).filter(|_| wide != 0) else { continue };
             if o.into == Origin::RESULT && used == 0 {
                 continue;

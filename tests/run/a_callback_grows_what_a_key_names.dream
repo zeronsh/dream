@@ -1,0 +1,38 @@
+struct Key<T> { at: usize, of: Of<T> }
+struct Of<T> {}
+struct Store<T: Owned> { all: Vec<T> }
+
+impl<T: Owned> Store<T> {
+    fn add(mut self, move value: T) -> Key<T>
+        needs Alloc
+    {
+        self.all.push(move value)
+        Key { at: self.all.len() - 1, of: Of {} }
+    }
+    fn change<R>(mut self from self, key: Key<T>, body: once fn(mut T) -> R) -> R from (self, body) { body(mut self.all[key.at]) }
+}
+
+fn grow(key: Key<Vec<i64>>, mut store: Store<Vec<i64>>)
+    needs Alloc
+{
+    store.change(key, |mut numbers| numbers.push(3))
+}
+
+fn replace(key: Key<Vec<i64>>, mut store: Store<Vec<i64>>)
+    needs Alloc
+{
+    store.change(key, |mut numbers| { numbers = [7, 8] })
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var store: Store<Vec<i64>> = Store { all: [] }
+    let one = store.add([1])
+    let two = store.add([])
+    grow(one, mut store)
+    grow(two, mut store)
+    Out.println("{store.all[0]:?} {store.all[1]:?}")
+    replace(two, mut store)
+    Out.println("{store.all[0]:?} {store.all[1]:?}")
+}

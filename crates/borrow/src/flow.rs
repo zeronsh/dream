@@ -696,7 +696,7 @@ impl Builder<'_> {
             };
             let s = self.shape(&cx, content);
             let unable = if s.generics() == 0 { self.unable(sig, generics, content) } else { [0; 3] };
-            let given = sources_of(o.from) & all;
+            let given = sources_of(o.from & !(1 << i)) & all;
             let owned = sink(&s, None, unable, true)[OWNED] & given;
             let taken = |slot: usize| if s.generics() != 0 || s.explicit >> slot & 1 != 0 { given & !unable[slot] } else { 0 };
             let own = sources_of(1 << i);

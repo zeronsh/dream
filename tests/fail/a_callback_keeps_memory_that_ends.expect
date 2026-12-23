@@ -1,0 +1,24 @@
+error[E0519]: `push` may grow or free the memory of `numbers`, but it is from the `Alloc` around the current one
+  --> tests/fail/a_callback_keeps_memory_that_ends.dream:14:46
+   |
+12 |         provide Alloc = Arena.new(65536)
+   |                         ---------------- the current `Alloc`
+13 |         let handle: Handle<Vec<i64>> = Handle { all: [[3]] }
+14 |         first(handle, mut all, |mut numbers| numbers.push(3))
+   |                                              ^^^^^^^
+   = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `numbers` inside of it, or go on with a copy (`.clone()`)
+
+error[E0502]: `all` points into memory that no longer exists
+  --> tests/fail/a_callback_keeps_memory_that_ends.dream:17:19
+   |
+12 |         provide Alloc = Arena.new(65536)
+   |                         ---------------- the memory belongs to this `provide` block
+...
+15 |         first(handle, mut all, |mut numbers| { numbers = [1, 2, 3] })
+   |         ------------------------------------------------------------- `the block's memory` ends with this block
+16 |     }
+17 |     Out.println("{all[0].len()}")
+   |                   ^^^^^^^^^^^^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+2 errors; `dream explain E0519` tells more

@@ -27,7 +27,7 @@ pub(crate) fn clauses(a: &Ast, params: &[Stated], result: List<Ident>, of_servic
         let is_handler = |n: &Ident| of_service && s.into == Origin::RESULT && n.sym == sym::SELF_VALUE;
         for (i, n) in names.iter().enumerate() {
             match params.iter().find(|p| p.name == n.sym) {
-                Some(p) if p.into == s.into => diags.push(Diag::error("E0254", n.span, format!("`{}` always keeps what it holds, `from` lists the other parameters", n.sym))),
+                Some(p) if p.into == s.into && names.len() > 1 => diags.push(Diag::error("E0254", n.span, format!("`{}` always keeps what it holds, `from` lists the other parameters", n.sym)).note("its own name alone says that nothing else is stored in it")),
                 Some(p) if p.into as usize >= Origin::MOST => {}
                 Some(p) if from >> p.into & 1 != 0 => diags.push(Diag::error("E0254", n.span, format!("`{}` is listed twice", n.sym))),
                 Some(p) => from |= 1 << p.into,
