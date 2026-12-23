@@ -317,7 +317,7 @@ fn answers_as_recorded(app: &str) {
     let tree = outside.join("t");
     make_tree(&std::fs::read_to_string(folder.join("tests/tree")).unwrap(), &tree);
     let cases = read_cases(&std::fs::read_to_string(folder.join("tests/cases")).unwrap());
-    let host = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap();
+    let host = String::from_utf8(Command::new("uname").arg("-n").output().unwrap().stdout).unwrap();
     for mode in &modes(&["--debug", "--release"]) {
         let program = scratch().join(format!("{app}{mode}"));
         dream(&["build", mode, &format!("apps/{app}/main.dream"), "-o", program.to_str().unwrap()]);

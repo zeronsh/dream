@@ -22,8 +22,9 @@ PORT = int(os.environ.get("DREAM_FREEBSD_PORT", "2298")) + ON_ARM
 CORES = max(1, min(6, (os.cpu_count() or 2) - 2))
 MEMORY = "3G" if ON_ARM else "6G"
 USER = "user"
-SHARED = ["crates", "std", "tests", "examples", "apps", "packages", "bench", "editors", "Cargo.toml", "Cargo.lock"]
+SHARED = ["crates", "std", "tests", "examples", "apps", "packages", "bench", "editors", "Cargo.toml", "Cargo.lock", "install.sh"]
 ALONE = {"budget", "cost", "waiting", "growth", "memory"}
+NEED_RUST = {"gpu"}
 LIMIT = 1500
 SURROUNDINGS = "ulimit -s 8192 && PATH=/usr/local/bin:$PATH"
 TOOLS = {"node": "node", "git": "git", "python3": "python3", "objdump": "binutils", "bash": "bash"}
@@ -37,7 +38,7 @@ echo 'PermitRootLogin prohibit-password' >> /etc/ssh/sshd_config
 echo 'UseDNS no' >> /etc/ssh/sshd_config
 echo 'MaxStartups 100' >> /etc/ssh/sshd_config
 echo 'MaxSessions 100' >> /etc/ssh/sshd_config
-sysrc sshd_enable=YES sendmail_enable=NONE
+sysrc sshd_enable=YES sendmail_enable=NONE fsck_y_enable=YES
 service sshd restart
 """
 
@@ -67,6 +68,14 @@ def is_up():
     return there("true", capture_output=True, stdin=subprocess.DEVNULL).returncode == 0
 
 
+def is_running():
+    try:
+        os.kill(int((HOME / "pid").read_text()), 0)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
 def make_disk():
     packed = fetched(f"{SITE}/VM-IMAGES/{RELEASE}/{SYSTEM.split("/")[1]}/Latest/{IMAGE}.xz", HOME / f"{IMAGE}.xz")
     image = HOME / IMAGE
@@ -85,17 +94,22 @@ def make_disk():
         run(["genisoimage", "-quiet", "-output", HOME / "seed.iso", "-volid", "cidata", "-joliet", "-rock", seed / "user-data", seed / "meta-data"])
 
 
+def start():
+    firmware = ["-bios", "/usr/share/qemu-efi-aarch64/QEMU_EFI.fd"] if ON_ARM else []
+    run([f"qemu-system-{ARCH}", "-machine", "virt,accel=kvm:tcg" if ON_ARM else "q35,accel=kvm:tcg", *firmware, "-cpu", "neoverse-n1" if ON_ARM else "max", "-smp", CORES, "-m", MEMORY, "-display", "none", "-daemonize",
+         "-serial", f"file:{HOME}/console", "-pidfile", HOME / "pid", "-drive", f"file={HOME}/disk.qcow2,if=virtio,cache=unsafe,discard=unmap",
+         "-drive", f"file={HOME}/seed.iso,{'if=virtio,format=raw' if ON_ARM else 'media=cdrom'},readonly=on", "-netdev", f"user,id=n,hostfwd=tcp:127.0.0.1:{PORT}-:22",
+         "-device", "virtio-net-pci,netdev=n", "-device", "virtio-rng-pci"])
+
+
 def up():
     if is_up():
         return
     HOME.mkdir(parents=True, exist_ok=True)
     if not (HOME / "disk.qcow2").exists():
         make_disk()
-    firmware = ["-bios", "/usr/share/qemu-efi-aarch64/QEMU_EFI.fd"] if ON_ARM else []
-    run([f"qemu-system-{ARCH}", "-machine", "virt,accel=kvm:tcg" if ON_ARM else "q35,accel=kvm:tcg", *firmware, "-cpu", "neoverse-n1" if ON_ARM else "max", "-smp", CORES, "-m", MEMORY, "-display", "none", "-daemonize",
-         "-serial", f"file:{HOME}/console", "-pidfile", HOME / "pid", "-drive", f"file={HOME}/disk.qcow2,if=virtio,cache=unsafe,discard=unmap",
-         "-drive", f"file={HOME}/seed.iso,{'if=virtio,format=raw' if ON_ARM else 'media=cdrom'},readonly=on", "-netdev", f"user,id=n,hostfwd=tcp:127.0.0.1:{PORT}-:22",
-         "-device", "virtio-net-pci,netdev=n", "-device", "virtio-rng-pci"])
+    if not is_running():
+        start()
     for _ in range(600 if ON_ARM else 120):
         if is_up():
             return
@@ -105,6 +119,11 @@ def up():
 
 def down():
     there("shutdown -p now", user="root", capture_output=True)
+    for _ in range(120):
+        if not is_running():
+            return
+        time.sleep(1)
+    sys.exit("the machine does not end")
 
 
 def system_files():
@@ -161,6 +180,9 @@ def suite(arguments, only, threads):
     bring_tools()
     programs, tests = built(arguments)
     tests = [t for t in tests if not only or any(o in f"{t[1].name}/{t[0]}" for o in only)]
+    for test in [t for t in tests if t[1].name in NEED_RUST]:
+        tests.remove(test)
+        print(f"SKIPPED {test[1].name}/{test[0]}: it asks for rustc, which the machine does not have", flush=True)
     send(programs + [t[2] for t in tests])
 
     def one(test, threads):
@@ -200,7 +222,7 @@ def expected(text):
 def programs(dream, only, threads):
     up()
     bring_tools()
-    found = [("test", p) for d in ("std", "tests/std") for p in sorted((ROOT / d).rglob("?*.dream"))]
+    found = [("test", p) for d in ("std", "tests/std", "packages", "tests/packages") for p in sorted((ROOT / d).rglob("?*.dream"))]
     found += [("build", p) for d in ("tests/run", "tests/programs", "examples") for p in sorted((ROOT / d).rglob("*.dream")) if p.with_suffix(".expect").exists()]
     found = [(what, p.relative_to(ROOT), mode) for what, p in found for mode in ("--debug", "--release")]
     found = [c for c in found if not only or any(o in str(c[1]) for o in only)]

@@ -1,4 +1,4 @@
-#![cfg(all(target_arch = "x86_64", any(target_os = "linux", target_os = "freebsd")))]
+#![cfg(all(target_arch = "x86_64", target_os = "linux"))]
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
