@@ -528,7 +528,7 @@ fn math<const OP: u8>(mut en: Engine, a: Args, mut e: Epoch)
         0 => x.abs()
         1 => x.floor()
         2 => x.ceil()
-        3 => if x.abs() < 4503599627370496.0 { let f = x.floor(); if x - f >= 0.5 { f + 1.0 } else if f == 0.0 && x < 0.0 { -0.0 } else { f } } else { x }
+        3 => if x.abs() < 4503599627370496.0 { let f = x.floor(); (if x - f >= 0.5 { f + 1.0 } else { f }).copysign(x) } else { x }
         4 => x.trunc()
         5 => x.sqrt()
         6 => x.sin()

@@ -4,3 +4,7 @@
 3
 3
 6
+1 1 2 2 true
+1 1 2 2 true
+1 1 2 2 true
+-Infinity,-Infinity,Infinity,-1,Infinity,-Infinity -1.5707963267948966 1.5707963267948966

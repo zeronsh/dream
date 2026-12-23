@@ -504,6 +504,7 @@ fn atan2(y: f64, x: f64) -> f64 {
     let left = x.to_bits() >> 63 == 1
     let a = x.abs()
     let b = y.abs()
+    if left && b > a { return (HALF_PI_HI + (atan(a / b) + HALF_PI_LO)).copysign(y) }
     let r = if b == 0.0 {
         0.0
     } else if a == 0.0 {
@@ -950,7 +951,11 @@ test "trigonometry" {
         near(2.0.atan(), 1.1071487177940904)
     expect near(1.0.atan2(-1.0), 2.356194490192345) &&
         0.0.atan2(-1.0) == 3.141592653589793 &&
-        (-0.0).atan2(1.0) == 0.0
+        (-0.0).atan2(1.0) == 0.0 &&
+        1.0.atan2(-0.0) == 1.5707963267948966 &&
+        f64.NEG_INFINITY.atan2(-3.0) == -1.5707963267948966 &&
+        1e300.atan2(-1e-300) == 1.5707963267948966 &&
+        3.0.atan2(-2.0) == 2.1587989303424644
     expect near(1.0.sinh(), 1.1752011936438014) &&
         near(1.0.cosh(), 1.5430806348152437) &&
         near(1.0.tanh(), 0.7615941559557649)
