@@ -218,11 +218,11 @@ impl<'m> Vm<'m> {
     }
     fn thread_block(&mut self) -> Res<u64> {
         if self.thread == 0 {
-            const SCRATCH: u64 = 1 << 20;
+            let scratch = crate::memory::scratch_size(self.limits.memory);
             let t = self.mem.allocate(Kind::Thread, dream_ir::THREAD_BLOCK_WORDS as u64 * 8, true)?;
-            let s = self.mem.allocate(Kind::Thread, SCRATCH, true)?;
-            let half = s + SCRATCH / 2;
-            for (k, v) in [(0, t), (1, s), (2, s + SCRATCH), (6, half), (11, s), (12, half)] {
+            let s = self.mem.allocate(Kind::Thread, scratch, true)?;
+            let half = s + scratch / 2;
+            for (k, v) in [(0, t), (1, s), (2, s + scratch), (6, half), (11, s), (12, half)] {
                 self.mem.slice_mut(t + k * 8, 8)?.copy_from_slice(&v.to_le_bytes());
             }
             self.thread = t;

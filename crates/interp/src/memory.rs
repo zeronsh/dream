@@ -7,6 +7,9 @@ pub const INPUT_BASE: u32 = 0x4000_0000;
 pub const FUNC_BASE: u32 = 0x8000_0000;
 pub const CONT_BASE: u32 = 0xc000_0000;
 
+pub(crate) fn scratch_size(limit: u64) -> u64 {
+    (limit / 16).clamp(1 << 20, 1 << 28)
+}
 pub fn func_addr(f: FuncId) -> u64 {
     ((FUNC_BASE | f.0) as u64) << 32
 }

@@ -25,6 +25,15 @@ fn interpreted_programs_use_the_files_of_this_system() {
 }
 
 #[test]
+fn interpreted_programs_may_make_long_texts() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("long-texts");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.dream"), "fn main()\n    needs Out, Alloc\n{\n    let big = \"0123456789\".repeat(100_000)\n    let twice = \"{big}{big}\".len\n    Out.println(\"{twice}\")\n}\n").unwrap();
+    let said = ran(&dir, "run --interp a.dream");
+    assert!(said.ends_with("--- output\n2000000\n--- exit status 0\n"), "{said}");
+}
+
+#[test]
 #[cfg(any(target_os = "linux", windows, all(target_os = "macos", target_arch = "aarch64")))]
 fn reports_and_traces_are_as_written() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("debugging");

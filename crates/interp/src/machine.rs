@@ -744,11 +744,11 @@ impl<'m> Machine<'m> {
         if let Some(t) = self.thread {
             return Ok(t);
         }
-        const SCRATCH: u64 = 1 << 20;
+        let scratch = scratch_size(self.limits.memory);
         let t = self.mem.allocate(Kind::Thread, dream_ir::THREAD_BLOCK_WORDS as u64 * 8, 6, true)?;
-        let s = self.mem.allocate(Kind::Thread, SCRATCH, 6, true)?;
-        let half = offset(s, SCRATCH as i64 / 2);
-        for (k, v) in [(0, t), (1, s), (2, offset(s, SCRATCH as i64)), (6, half), (11, s), (12, half)] {
+        let s = self.mem.allocate(Kind::Thread, scratch, 6, true)?;
+        let half = offset(s, scratch as i64 / 2);
+        for (k, v) in [(0, t), (1, s), (2, offset(s, scratch as i64)), (6, half), (11, s), (12, half)] {
             self.mem.poke_ptr(t.w[0] + k * 8, &v)?;
         }
         self.thread = Some(t);
