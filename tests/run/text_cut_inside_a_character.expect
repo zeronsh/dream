@@ -1,0 +1,5 @@
+== exit 101
+== stderr cannot cut a `str` inside of a character: byte 3 is in the middle of 'ö' in "smörgåsbord"
+== stderr text_cut_inside_a_character.dream:2:
+== stdout
+smö

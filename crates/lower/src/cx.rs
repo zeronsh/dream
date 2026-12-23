@@ -53,7 +53,7 @@ lang_ids! {
     float_rem = "float.rem", fmt = "Fmt", fmt_write = "Fmt.write", fmt_pad_left = "Fmt.pad_left", spec = "Spec",
     vec_with_len = "Vec.with_len", vec_drop = "Vec.drop", vec_dispose = "Vec.dispose", map_dispose = "Map.dispose", deque_dispose = "Deque.dispose", slice_dispose = "Slice.dispose", dispose_apart = "dispose_apart", map_drop = "Map.drop", deque = "Deque", deque_drop = "Deque.drop", vec_grow_for = "Vec.grow_for", vec_into_iter = "Vec.into_iter", vec_repeat = "Vec.repeat", vec_repeat_clones = "Vec.repeat_clones",
     fmt_to_string = "fmt.to_string", fmt_begin_in = "fmt.begin_in", fmt_end_in = "fmt.end_in", string_push_str = "String.push_str", ghost = "Ghost",
-    rt_args = "rt.args", attach = "c.attach", through = "c.through", free_stack = "c.free_stack", beside = "c.beside", rt_exit = "rt.exit", report = "rt.report", fail_display = "rt.fail_display", fail_debug = "rt.fail_debug", fail_name = "rt.fail_name",
+    rt_args = "rt.args", attach = "c.attach", through = "c.through", free_stack = "c.free_stack", beside = "c.beside", rt_exit = "rt.exit", report = "rt.report", cut_inside = "str.cut_inside", fail_display = "rt.fail_display", fail_debug = "rt.fail_debug", fail_name = "rt.fail_name",
     page_told_display = "c.page_told_display", page_told_debug = "c.page_told_debug", page_told_name = "c.page_told_name", c_region = "c.region",
     run_tests = "rt.run_tests", expect_failed = "rt.expect_failed", runs_code = "sample.runs_code", says_nothing = "sample.says_nothing", beyond = "sample.beyond",
     watch_reads = "watch.reads", watch_writes = "watch.writes", watch_within = "watch.within", watch_aligned = "watch.aligned", watch_apart = "watch.apart", watch_below = "watch.below", watch_owned = "watch.owned",

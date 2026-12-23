@@ -103,6 +103,7 @@ callback std.thread.par_ranges by std/thread.dream
 callback std.thread.par_workers by std/walk.dream
 checked std.bytes.copy_back by tests/promises/broken_requirements.dream
 checked std.bytes.copy_over by tests/promises/broken_requirements.dream
+checked std.fmt.Fmt.byte by tests/promises/broken_requirements.dream
 checked std.http.Block.after by std/http.dream
 checked std.http.Block.part by std/http.dream
 checked std.http.Block.put_at by std/http.dream
@@ -170,6 +171,7 @@ checked std.string.String.insert_str by tests/promises/broken_requirements.dream
 checked std.string.String.push_byte by tests/promises/broken_requirements.dream
 checked std.string.String.remove by tests/promises/broken_requirements.dream
 checked std.string.String.replace_range by tests/promises/broken_requirements.dream
+checked std.string.String.truncate by tests/promises/broken_requirements.dream
 checked std.sync.Atomics<T>.at by tests/promises/broken_requirements.dream
 checked std.transform.Field.of by std/transform.dream
 checked std.transform.backward by std/transform.dream

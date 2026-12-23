@@ -3,6 +3,7 @@ use crate::ops::Ops;
 use crate::term::{Arena, INF, Lin, NEG_INF, Op, Sort, T, gcd};
 use dream_base::FxHashSet;
 
+const MOST_PLACES: usize = 16;
 const CANDIDATES: usize = 48;
 const ENTRY_FACTS: usize = 24;
 const PATHS: usize = 12;
@@ -270,6 +271,29 @@ fn atoms(ar: &Arena, t: T, out: &mut Vec<T>) {
     }
 }
 
+fn places(ar: &Arena, t: T, out: &mut dyn FnMut(T)) {
+    let reads = |a: &T| ar.op(*a) == Op::Le && ar.args(*a).iter().any(|x| ar.op(*x) == Op::Sel || ar.args(*x).iter().any(|y| ar.op(*y) == Op::Sel));
+    match ar.op(t) {
+        Op::And => ar.args(t).iter().for_each(|a| places(ar, *a, out)),
+        Op::Or if ar.args(t).iter().any(reads) => out(t),
+        _ => {}
+    }
+}
+
+pub fn wanted_places(ar: &Arena, loops: &mut [Loop], goals: impl Iterator<Item = T>) {
+    for goal in goals {
+        places(ar, goal, &mut |c| {
+            for l in loops.iter_mut().filter(|l| l.wanted.len() < MOST_PLACES && !l.wanted.contains(&c)) {
+                let mut named = false;
+                syms(ar, c, &mut |s| named |= l.heads.contains(&s));
+                if named {
+                    l.wanted.push(c);
+                }
+            }
+        });
+    }
+}
+
 pub fn candidates(o: &mut Ops, tree: &Tree, loops: &[Loop], at: usize) -> (Vec<T>, FxHashSet<T>) {
     let ar = &mut o.ar;
     let l = &loops[at];
@@ -289,7 +313,14 @@ pub fn candidates(o: &mut Ops, tree: &Tree, loops: &[Loop], at: usize) -> (Vec<T
             out.push(*f);
         }
     }
-    l.wanted.iter().for_each(|h| atoms(ar, *h, &mut found));
+    for h in &l.wanted {
+        places(ar, *h, &mut |c| {
+            if wanted.insert(c) {
+                out.push(c);
+            }
+        });
+        atoms(ar, *h, &mut found);
+    }
     for a in std::mem::take(&mut found) {
         for c in weaker(ar, a) {
             if wanted.insert(c) {

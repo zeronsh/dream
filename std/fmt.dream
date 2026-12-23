@@ -87,10 +87,12 @@ impl Spec {
 
 impl Fmt {
     @inline
+    @internal
     pub fn tail(mut self) -> ptr<u8> {
         int_to_ptr<u8>(thread_ptr().add(WRITE_WORD).load())
     }
     @inline
+    @internal
     pub fn advance_to(mut self, end: ptr<u8>) {
         thread_ptr().add(WRITE_WORD).store(end.address())
     }
@@ -112,7 +114,10 @@ impl Fmt {
         self.advance_to(to.add(text.len))
     }
     @inline
-    pub fn byte(mut self, b: u8) {
+    @checked
+    pub fn byte(mut self, b: u8)
+        requires b < 0x80
+    {
         let to = self.tail()
         to.store(b)
         self.advance_to(to.add(1))

@@ -1,6 +1,6 @@
 use std.intrinsics.{addr_of, slice_ptr}
 use std.os.{IoError, blame}
-use std.rt.c_str
+use std.rt.c_bytes
 use std.room.Space
 
 pub const LONGEST_PATH: usize = 4096
@@ -83,15 +83,13 @@ impl SystemPath {
 
 test "a path for the system ends with a zero, and nothing in it does" {
     let p = SystemPath.of(b"/some/place") else { panic("a path") }
-    expect c_str(p.address()) == "/some/place"
+    expect c_bytes(p.address()) == b"/some/place"
     expect try SystemPath.of(b"a\0b") is Err(BadPath)
     let inside = SystemPath.inside(b"/some", b"place") else { panic("a path") }
-    expect c_str(inside.address()) == "/some/place"
-    let joined = SystemPath.joined(b"user.", b"name") else { panic("a path") }
-    expect c_str(joined.address()) == "user.name"
+    expect c_bytes(inside.address()) == b"/some/place"
     expect try SystemPath.inside(b"/so\0me", b"place") is Err(BadPath)
     let joined = SystemPath.joined(b"user.", b"name") else { panic("a path") }
-    expect c_str(joined.address()) == "user.name"
+    expect c_bytes(joined.address()) == b"user.name"
     expect try SystemPath.inside(b"/some", b"pl\0ace") is Err(BadPath)
 }
 
@@ -99,7 +97,7 @@ test "a path has to leave room for its end" {
     var long: Vec<u8> = []
     for _ in 0..LONGEST_PATH - 1 { long.push(b'a') }
     let fits = SystemPath.of(long) else { panic("a path") }
-    expect c_str(fits.address()).len == LONGEST_PATH - 1
+    expect c_bytes(fits.address()).len == LONGEST_PATH - 1
     expect try SystemPath.inside(long[2..], b"b") is Ok(_)
     expect try SystemPath.inside(long[1..], b"b") is Err(BadPath)
     long.push(b'a')

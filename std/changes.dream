@@ -2,7 +2,7 @@ use std.intrinsics.{addr_of_mut, int_to_ptr, on_macos, on_windows}
 use std.os.{FileKind, Info, IoError, OsFs, blame, check}
 use std.path.{file_name, join, parent}
 use std.room.Space
-use std.rt.c_str
+use std.rt.c_bytes
 use std.space.{LONGEST_PATH, SystemPath}
 use std.sys
 use std.task.{Channel, TaskIo, close_file, pause, wait_ready, wait_ready_within}
@@ -221,8 +221,8 @@ impl Watching {
             var at = start
             while at < end {
                 let head = int_to_ptr<[u32; 4]>(at).load()
-                let name = if head[3] == 0 { "" } else { c_str(at + 16) }
-                self.hear(head[0] as i32, head[1], String.from_utf8_lossy(name.bytes().to_vec()))
+                let name = if head[3] == 0 { b"" } else { c_bytes(at + 16) }
+                self.hear(head[0] as i32, head[1], String.from_utf8_lossy(name.to_vec()))
                 at += 16 + head[3] as usize
             }
             if count + LONGEST_EVENT <= ROOM { return }

@@ -408,6 +408,14 @@ impl<'p> Ops<'p> {
         let ok = self.ar.and(&ok);
         self.need(Need::InBounds, ok);
     }
+    pub fn between_chars(&mut self, text: T, at: T, n: T) -> T {
+        let z = self.ar.int(0);
+        let (ascii, first) = (self.ar.int(0x80), self.ar.int(0xc0));
+        let before = self.ar.add_k(at, -1);
+        let (here, before) = (self.ar.sel(text, at), self.ar.sel(text, before));
+        let ways = [self.ar.le(at, z), self.ar.le(n, at), self.ar.lt(here, ascii), self.ar.le(first, here), self.ar.lt(before, ascii)];
+        self.ar.or(&ways)
+    }
     pub fn slice(&mut self, v: T, lo: T, hi: T, n: T) -> T {
         if self.ar.as_int(lo) == Some(0) && hi == n { v } else { self.ar.sub_seq(v, lo, hi) }
     }

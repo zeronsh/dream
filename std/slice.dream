@@ -140,14 +140,19 @@ impl<T> [T] {
     @inline
     pub fn find(self, wanted: T) -> Option<usize>
         where T: Eq
-        ensures result is Some(i) implies i < self.len
+        ensures result is Some(i) implies i < self.len && self[i] == wanted
     {
         let i = wanted.first_place(self)
-        if i < self.len { Some(i) } else { None }
+        if i < self.len {
+            assume self[i] == wanted
+            Some(i)
+        } else {
+            None
+        }
     }
     pub fn rfind(self, wanted: T) -> Option<usize>
         where T: Eq
-        ensures result is Some(i) implies i < self.len
+        ensures result is Some(i) implies i < self.len && self[i] == wanted
     {
         var i = self.len
         while i > 0

@@ -187,19 +187,43 @@ impl Pattern for Regex {
         }
     }
     fn find_in(self, text: str) -> Option<(usize, usize)> {
-        self.find_from(text, 0)
+        whole(text, self.find_from(text, 0)?)
     }
     fn rfind_in(self, text: str) -> Option<(usize, usize)> {
         var last: Option<(usize, usize)> = None
         for found in self.matches_in(text) { last = Some(found) }
-        last
+        whole(text, last?)
     }
     fn prefix_len(self, text: str) -> Option<usize> {
-        self.run_forward(str_bytes(text), 0, 1, false)
+        let n = self.run_forward(str_bytes(text), 0, 1, false)?
+        assert text.is_boundary(n)
+        Some(n)
     }
     fn suffix_len(self, text: str) -> Option<usize> {
         let start = self.suffix_from(text, 0) else { return None }
+        assert start <= text.len && text.is_boundary(start)
         Some(text.len - start)
+    }
+}
+
+@inline
+fn whole(text: str, found: (usize, usize)) -> Option<(usize, usize)>
+    ensures result is Some(r) implies
+        r.0 <= r.1 && text.is_boundary(r.0) && text.is_boundary(r.1)
+{
+    assert found.0 <= found.1 && text.is_boundary(found.0) && text.is_boundary(found.1)
+    Some(found)
+}
+
+test "matches lie between characters" {
+    for text in ["\u{e9}", "a\u{e9}\u{65e5}", "\u{65e5}\nx"] {
+        for r in [regex! { "" }, regex! { "x*" }, regex! { "." }, regex! { "\\W?" }, regex! { "\\B" }] {
+            for (from, to) in r.matches_in(text) {
+                expect text.is_boundary(from) && text.is_boundary(to)
+            }
+            let parts: Vec<str> = text.split(r).collect()
+            for part in parts { expect part.bytes().is_utf8() }
+        }
     }
 }
 

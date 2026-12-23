@@ -1,8 +1,8 @@
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, blank, call_addr,
-    int_to_ptr, slice_from_raw, slice_ptr, str_from_bytes, thread_ptr, trap, windows_call,
-    windows_call_at
+    int_to_ptr, slice_from_raw, slice_ptr, thread_ptr, trap, windows_call, windows_call_at
 }
+use std.rt.whole_text
 
 const RESERVE: usize = 0x2000
 const COMMIT: usize = 0x1000
@@ -2542,7 +2542,7 @@ pub fn arguments(place: usize) -> (ptr<str>, usize, usize) {
         }
         let len = narrow(units, n, out)
         out.add(len).store(0)
-        list.add(count).store(str_from_bytes(slice_from_raw(out, len)))
+        list.add(count).store(whole_text(slice_from_raw(out, len)))
         out = out.add(len + 1)
         count += 1
         while i < size && is_gap(i) { i += 1 }
@@ -2622,7 +2622,7 @@ fn value_by_folding(entry: usize, name: str) -> usize {
     let text = int_to_ptr<u8>(entry)
     var len = 0usize
     while text.add(len).load() != 0 && text.add(len).load() != b'=' { len += 1 }
-    let key = str_from_bytes(slice_from_raw(text, len))
+    let key = whole_text(slice_from_raw(text, len))
     if text.add(len).load() != 0 && key.eq_ignore_case(name) { entry + len + 1 } else { 0 }
 }
 

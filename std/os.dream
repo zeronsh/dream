@@ -15,7 +15,10 @@ use std.ring.{
     SET_OWNER, SET_TIMES, SPACE, SYNC, TARGET_OF_LINK, WRITE, WRITE_ATTRIBUTE, WRITE_PARTS
 }
 use std.process.{OsProc, no_shell}
-use std.rt.{blamed, c_str, env_block, keep_blame, map_memory, text_of_system, unmap_memory}
+use std.rt.{
+    argument_behind, blamed, c_bytes, env_block, keep_blame, map_memory, text_of_system,
+    unmap_memory, whole_text
+}
 use std.str.{is_utf8, utf8_prefix}
 use std.space.{LONGEST_PATH, SystemPath}
 use std.room.Space as Blank
@@ -236,7 +239,7 @@ fn run_on(request: Request) -> usize
 @noinline
 fn failed_on(path: usize, done: isize) -> IoError {
     let error = IoError.from_errno(-done as i32)
-    keep_blame(c_str(path).bytes(), error.text())
+    keep_blame(c_bytes(path), error.text())
     error
 }
 
@@ -244,7 +247,7 @@ fn failed_on(path: usize, done: isize) -> IoError {
 @noinline
 fn failure_of(request: Request, done: isize) -> IoError {
     let error = IoError.from_errno(-done as i32)
-    if request.names_a_path() { keep_blame(c_str(request.at).bytes(), error.text()) }
+    if request.names_a_path() { keep_blame(c_bytes(request.at), error.text()) }
     error
 }
 
@@ -1096,6 +1099,13 @@ impl Writer {
         defer Fs.close(move file)
         Fs.write_all(file, block)?
     }
+}
+
+fn more_or_nothing(filled: Result<bool, IoError>, mut line: String) -> bool
+    fails IoError
+{
+    if filled is Err(_) { line.clear() }
+    filled?
 }
 
 fn finish_line(mut line: String)
@@ -2125,10 +2135,10 @@ impl Removal {
                 at += sys.size_of_entry(entry)
                 if sys.is_left_empty(entry) { continue }
                 let place = sys.name_of_entry(entry)
-                let name = c_str(place)
-                if name == "." || name == ".." { continue }
+                let name = c_bytes(place)
+                if name == b"." || name == b".." { continue }
                 if sys.kind_of_entry(entry) == 4 || !remove_name(fd, place, 0)? {
-                    self.levels[top].folders.extend(name.bytes())
+                    self.levels[top].folders.extend(name)
                     self.levels[top].folders.push(0)
                 }
             }
@@ -2161,7 +2171,7 @@ impl Removal {
             let next = self.levels[top].next
             if next < self.levels[top].folders.len {
                 let name = slice_ptr(self.levels[top].folders).address() + next
-                self.levels[top].next += c_str(name).len + 1
+                self.levels[top].next += c_bytes(name).len + 1
                 if self.descend(name, next)? {
                     if self.top() > top { self.empty(block)? }
                 } else if !remove_name(self.levels[top].fd, name, 0)? {
@@ -2184,7 +2194,7 @@ impl Removal {
         for i in 1..self.levels.len {
             whole.push(b'/')
             let names = slice_ptr(self.levels[i - 1].folders).address()
-            whole.extend(c_str(names + self.levels[i].name).bytes())
+            whole.extend(c_bytes(names + self.levels[i].name))
         }
         blame(whole, error)
     }
@@ -2557,7 +2567,7 @@ impl In for OsIn {
         }
         var any = false
         loop {
-            if self.place.at == self.end && !self.refill()? { break }
+            if self.place.at == self.end && !more_or_nothing(try self.refill(), mut line)? { break }
             any = true
             let at = self.place.at
             let (used, done) = take_line(self.held()[at..], mut line)
@@ -2571,6 +2581,7 @@ impl In for OsIn {
 
 pub struct TextIn {
     text: str
+    at: usize = 0
 }
 
 impl In for TextIn {
@@ -2578,9 +2589,10 @@ impl In for TextIn {
     fn read(mut self, mut into: [u8]) -> usize
         fails IoError
     {
-        let n = min(into.len, self.text.len)
-        into[..n].copy_from(self.text.bytes()[..n])
-        self.text = self.text[n..]
+        let left = self.text.bytes()[self.at..]
+        let n = min(into.len, left.len)
+        into[..n].copy_from(left[..n])
+        self.at += n
         n
     }
     fn read_line(mut self, mut line: String) -> bool
@@ -2588,9 +2600,9 @@ impl In for TextIn {
         fails IoError
     {
         line.clear()
-        if self.text.len == 0 { return false }
-        let (used, _) = take_line(self.text.bytes(), mut line)
-        self.text = self.text[used..]
+        if self.at == self.text.len { return false }
+        let (used, _) = take_line(self.text.bytes()[self.at..], mut line)
+        self.at += used
         finish_line(mut line)?
         true
     }
@@ -2600,6 +2612,7 @@ impl In for TextIn {
 pub service Env {
     fn get(name: str) -> Option<str> from self
     fn all() -> Iter<(str, str)>
+    fn raw_argument(word: str) -> [u8] from word { word.bytes() }
 }
 
 pub struct OsEnv {}
@@ -2620,7 +2633,8 @@ impl Env for OsEnv {
         if on_windows() {
             let (at, len) = sys.variable_on_windows(name)
             if at == 0 { return None }
-            return Some(str_from_bytes(slice_from_raw(int_to_ptr<u8>(at), len)))
+            let value = slice_from_raw(int_to_ptr<u8>(at), len)
+            return Some(if is_utf8(value) { str_from_bytes(value) } else { whole_text(value) })
         }
         for b in name.bytes() { if b == b'=' || b == 0 { return None } }
         if name.is_empty() { return None }
@@ -2642,6 +2656,9 @@ impl Env for OsEnv {
             if text_of_system(block.add(i).load()).split_once('=') is Some(pair) { yield pair }
             i += 1
         }
+    }
+    fn raw_argument(self, word: str) -> [u8] {
+        if word.contains('\u{fffd}') { argument_behind(word.bytes()) } else { word.bytes() }
     }
 }
 
@@ -3072,6 +3089,13 @@ test "what a database needs of files in memory" {
 test "lines of input" {
     provide In = TextIn { text: "alpha\r\nbeta\n\nlast" }
     expect In.lines().collect() == ["alpha", "beta", "", "last"]
+}
+
+test "input in pieces smaller than a character" {
+    var input = TextIn { text: "日本\n" }
+    var (all, piece): (Vec<u8>, [u8; 2]) = ([], [0; 2])
+    while input.read(mut piece)? is n && n > 0 { all.extend(piece[..n]) }
+    expect all == "日本\n".bytes()
 }
 
 test "clocks" {

@@ -53,6 +53,7 @@ enum Items {
     Elements(T),
     Windows(T, T),
     Chunks(T, T),
+    Chars(T),
     Enumerate(Box<Items>),
     Some(Box<Items>),
     Zip(Box<Items>, Box<Option<Items>>),
@@ -95,6 +96,7 @@ pub fn bit(n: Need) -> u8 {
         Need::NoOverflow => fact::NO_OVERFLOW,
         Need::Nonzero => fact::NONZERO,
         Need::ShiftOk => fact::SHIFT_OK,
+        Need::BetweenChars => fact::BETWEEN_CHARS,
         Need::Ends => 0,
     }
 }
@@ -780,6 +782,15 @@ impl<'a, 'p> Exec<'a, 'p> {
             o.range_need(l, h, n);
             JUNK
         });
+        if self.o.bare(t) == Ty::STR {
+            self.check(e, fact::BETWEEN_CHARS, |o| {
+                for at in [l, h] {
+                    let whole = o.between_chars(v, at, n);
+                    o.need(Need::BetweenChars, whole);
+                }
+                JUNK
+            });
+        }
         (v, l, h, n)
     }
     pub fn ex(&mut self, e: ExprId) -> T {
@@ -1902,6 +1913,7 @@ impl<'a, 'p> Exec<'a, 'p> {
             (TyKind::Slice(_), "iter") => Some(Items::Elements(v[0])),
             (TyKind::Slice(_), "rev") => Some(Items::Some(Box::new(Items::Elements(v[0])))),
             (TyKind::Slice(_), "windows") => Some(Items::Windows(v[0], v[1])),
+            (TyKind::Str, "char_indices" | "char_indices_rev") => Some(Items::Some(Box::new(Items::Chars(v[0])))),
             (TyKind::Slice(_), "chunks") => Some(Items::Chunks(v[0], v[1])),
             (TyKind::Adt(d, a), "iter" | "rev" | "step_by") if d == self.o.sh.ids.range && self.o.bare(a[0]).is_int() => {
                 let k = self.o.kind(a[0]);
@@ -1931,6 +1943,17 @@ impl<'a, 'p> Exec<'a, 'p> {
                 let n = o.ar.seq_len(*s);
                 let j = at(o, n);
                 (o.element(*s, j), Some(j), Some(n))
+            }
+            Items::Chars(s) => {
+                let n = o.ar.seq_len(*s);
+                let j = at(o, n);
+                let c = o.fresh(Ty::CHAR, sym::EMPTY);
+                let (ascii, here, begins) = (o.ar.int(0x80), o.ar.sel(*s, j), o.between_chars(*s, j, n));
+                let short = [o.ar.le(ascii, c), o.ar.eq(here, c)];
+                let f = [begins, o.ar.or(&short)];
+                let f = o.ar.and(&f);
+                o.fact(f);
+                (o.ar.mk(0, 1, &[j, c]), None, Some(n))
             }
             Items::Windows(s, size) | Items::Chunks(s, size) => {
                 let n = o.ar.seq_len(*s);
@@ -2022,6 +2045,9 @@ impl<'a, 'p> Exec<'a, 'p> {
             && let Some(v) = self.o.twin(vals[0], ty)
         {
             return v;
+        }
+        if def == self.o.sh.ids.is_boundary {
+            return self.o.call(def, targs, vals, ty);
         }
         let info = self.o.sh.info(def);
         if !info.deterministic || !self.o.runs(def, targs) {

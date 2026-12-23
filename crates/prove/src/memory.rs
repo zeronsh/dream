@@ -65,10 +65,11 @@ pub struct Memory {
     owned: FxHashSet<T>,
     lies_at: FxHashMap<T, T>,
     carrying: FxHashMap<Ty, bool>,
+    texts: FxHashMap<T, bool>,
 }
 impl Default for Memory {
     fn default() -> Memory {
-        Memory { on: false, now: Arena::TRUE, earlier: Arena::TRUE, answers: FxHashMap::default(), work: 0, carried: vec![], assuming: false, plain: false, at_once: ExprId::NONE, lending: false, provided: Arena::TRUE, held: FxHashSet::default(), marks: vec![], owned: FxHashSet::default(), lies_at: FxHashMap::default(), carrying: FxHashMap::default() }
+        Memory { on: false, now: Arena::TRUE, earlier: Arena::TRUE, answers: FxHashMap::default(), work: 0, carried: vec![], assuming: false, plain: false, at_once: ExprId::NONE, lending: false, provided: Arena::TRUE, held: FxHashSet::default(), marks: vec![], owned: FxHashSet::default(), lies_at: FxHashMap::default(), carrying: FxHashMap::default(), texts: FxHashMap::default() }
     }
 }
 
@@ -446,12 +447,31 @@ impl<'p> Ops<'p> {
                 Arena::TRUE
             }
             "aligned" => self.aligned(a[0], targs[0]),
-            "is_text" => {
-                let whole = self.ar.node(a[0]).k == K::STR && matches!(self.ar.op(a[0]), Op::Sym | Op::Fld | Op::Str);
-                Arena::boolean(whole || self.memory.assuming)
+            "is_text" if self.memory.assuming => {
+                self.memory.texts.insert(a[0], true);
+                Arena::TRUE
             }
+            "is_text" => self.is_text(a[0]),
             _ => Arena::boolean(self.memory.assuming),
         }
+    }
+    fn is_text(&mut self, bytes: T) -> T {
+        if self.memory.texts.get(&bytes) == Some(&true) {
+            return Arena::TRUE;
+        }
+        match self.ar.op(bytes) {
+            Op::Str => Arena::TRUE,
+            Op::Sub => {
+                let [of, lo, hi] = self.ar.args(bytes)[..] else { return Arena::FALSE };
+                let n = self.ar.seq_len_valid(of);
+                let all = [self.is_text(of), self.between_chars(of, lo, n), self.between_chars(of, hi, n)];
+                self.ar.and(&all)
+            }
+            _ => Arena::FALSE,
+        }
+    }
+    pub fn is_text_by_type(&mut self, bytes: T, sure: bool) {
+        self.memory.texts.entry(bytes).or_insert(sure);
     }
     fn aligned(&mut self, address: T, t: Ty) -> T {
         let t = self.bare(t);

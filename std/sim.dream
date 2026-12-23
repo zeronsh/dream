@@ -10,7 +10,7 @@ use std.intrinsics.{
     ptr_copy, ptr_move, size_of, slice_ptr, thread_ptr, call_addr, fn_addr
 }
 use std.rand.Random
-use std.rt.{c_str, cpu_count, env_block, exit, write_all, write_err}
+use std.rt.{cpu_count, env_block, exit, text_at, write_all, write_err}
 use std.states
 use std.states.{choose_place, count_states, look_at_code, new_archive, steps_to, watch_states}
 use std.sys
@@ -242,7 +242,7 @@ fn setting(name: str) -> Option<str> {
     let block = env_block()
     var i = 0usize
     while block.add(i).load() != 0 {
-        if c_str(block.add(i).load()).strip_prefix(name) is Some(value) { return Some(value) }
+        if text_at(block.add(i).load()).strip_prefix(name) is Some(value) { return Some(value) }
         i += 1
     }
     None

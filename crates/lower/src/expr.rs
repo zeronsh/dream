@@ -620,6 +620,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     None => None,
                 };
                 let end = hi_v.unwrap_or(n);
+                if l.ty == Ty::STR && !self.fact(e, fact::BETWEEN_CHARS) {
+                    self.between_chars(ptr, n, lo_v, hi_v);
+                }
                 match lo_v {
                     None => Place::Val(self.pair(ptr, end)),
                     Some(s) => {
@@ -644,6 +647,36 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         };
         self.b.span = old;
         p
+    }
+    fn between_chars(&mut self, text: Value, len: Value, lo: Option<Value>, hi: Option<Value>) {
+        let zero = self.b.i64(0);
+        let ends: Vec<Value> = [lo, hi].into_iter().flatten().filter(|v| self.b.as_const(*v) != Some(0) && *v != len).collect();
+        if ends.is_empty() || self.b.dead() {
+            return;
+        }
+        let bad = self.b.join(0);
+        self.b.set_cold(bad);
+        for at in ends {
+            let (inside, whole) = (self.b.join(0), self.b.join(0));
+            let c = self.b.cmp(Cc::Ult, at, len);
+            self.b.branch(c, inside, whole, Hint::None);
+            self.b.seal(inside);
+            let p = self.b.addr(text, at, 1, 0);
+            let byte = self.b.load(Type::I8, p, 0, dream_ir::Mem::align(1));
+            let first = self.b.iconst(Type::I8, -64);
+            let c = self.b.cmp(Cc::Sge, byte, first);
+            self.b.branch(c, whole, bad, Hint::Likely);
+            self.b.seal(whole);
+        }
+        let next = self.b.join(0);
+        self.b.goto(next, &[]);
+        self.b.seal(bad);
+        let known = |s: &mut Self, vals: &[Value], t: Ty| crate::call::Operand { place: Place::Val(Vals::of(vals)), lay: s.lay(t), mode: Mode::Read };
+        let ops = vec![known(self, &[text, len], Ty::STR), known(self, &[lo.unwrap_or(zero)], Ty::USIZE), known(self, &[hi.unwrap_or(len)], Ty::USIZE)];
+        let (unit, out) = (self.lay(Ty::UNIT), self.frames[self.fr].out);
+        self.call_def(self.cx.lang.cut_inside, &[], ops, unit, None, out);
+        self.b.trap(TrapCode::Panic);
+        self.b.seal(next);
     }
     pub fn pair(&mut self, a: Value, b: Value) -> Vals {
         Vals::of(&[a, b])

@@ -8,7 +8,7 @@ use std.intrinsics.{
 }
 use std.macros.{Code, MacroError, Module, Parser, Tokens}
 use std.rand.{Random, system_seed}
-use std.rt.{wants_json, write_json, c_str, cpu_count, env_block, exit, write_all, write_err}
+use std.rt.{wants_json, write_json, cpu_count, env_block, exit, text_of_system, write_all, write_err}
 use std.sample.{Sample, write_text}
 use std.sys
 use std.tape.{Tape, Taken, head_of_bytes, is_bytes, is_signed, tape_address, use_tape, words_of}
@@ -163,7 +163,7 @@ fn setting(name: str) -> Option<str> {
     let block = env_block()
     var i = 0usize
     while block.add(i).load() != 0 {
-        if c_str(block.add(i).load()).strip_prefix(name) is Some(value) { return Some(value) }
+        if text_of_system(block.add(i).load()).strip_prefix(name) is Some(value) { return Some(value) }
         i += 1
     }
     None

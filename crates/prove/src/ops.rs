@@ -78,6 +78,7 @@ pub enum Need {
     NoOverflow,
     Nonzero,
     ShiftOk,
+    BetweenChars,
     Ends,
 }
 
@@ -985,7 +986,11 @@ impl<'p> Ops<'p> {
     pub fn intrinsic(&mut self, op: Intrinsic, targs: Tys, a: &[T], ret: Ty) -> Option<T> {
         let int = targs.first().and_then(|t| if let TyKind::Int(i) = self.bare(*t).kind() { Some(i) } else { None });
         Some(match (op, int) {
-            (Intrinsic::RefLoad | Intrinsic::Likely | Intrinsic::Unlikely | Intrinsic::StrBytes | Intrinsic::StrFromBytes | Intrinsic::BlackBox, _) => a[0],
+            (Intrinsic::RefLoad | Intrinsic::Likely | Intrinsic::Unlikely | Intrinsic::BlackBox, _) => a[0],
+            (Intrinsic::StrBytes | Intrinsic::StrFromBytes, _) => {
+                self.is_text_by_type(a[0], op == Intrinsic::StrBytes);
+                a[0]
+            }
             (Intrinsic::Min | Intrinsic::Max, Some(_)) => {
                 let c = self.ar.le(a[0], a[1]);
                 if op == Intrinsic::Min { self.ar.ite(c, a[0], a[1]) } else { self.ar.ite(c, a[1], a[0]) }
@@ -1129,6 +1134,11 @@ impl<'p> Ops<'p> {
         let ids = &self.sh.ids;
         if def == ids.permutation {
             return self.ar.perm(args[0], args[1]);
+        }
+        if def == ids.is_boundary {
+            let n = self.ar.seq_len_valid(args[0]);
+            let ends = [self.ar.le(args[1], n), self.between_chars(args[0], args[1], n)];
+            return self.ar.and(&ends);
         }
         if def == ids.sorted
             && let Some(key) = self.order_key(targs[0])

@@ -364,7 +364,7 @@ impl Writer {
         var at = 0usize
         loop {
             let end = plain_end(b, at)
-            self.text.push_str(value[at..end])
+            self.text.push_str(str_from_bytes(b[at..end]))
             if end == b.len { break }
             self.escape(b[end])
             at = end + 1

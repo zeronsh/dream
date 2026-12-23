@@ -6,6 +6,7 @@ use std.intrinsics.{
 }
 use std.room.Space
 use std.sys
+use std.traits.max
 use std.windows
 use std.watch.forget
 
@@ -21,8 +22,10 @@ pub fn exit(code: i32) -> never {
 }
 
 @internal
-pub fn write_all(fd: i32, text: str) -> bool {
-    let bytes = str_bytes(text)
+pub fn write_all(fd: i32, text: str) -> bool { write_bytes(fd, str_bytes(text)) }
+
+@internal
+pub fn write_bytes(fd: i32, bytes: [u8]) -> bool {
     var at = slice_ptr(bytes).address()
     var left = bytes.len
     while left > 0 {
@@ -51,10 +54,7 @@ fn write_pending(base: usize) {
     let link = int_to_ptr<usize>(base)
     write_pending(link.load())
     let pending = int_to_ptr<usize>(link.add(1).load())
-    write_all(
-        1,
-        str_from_bytes(slice_from_raw(int_to_ptr<u8>(pending.load()), pending.add(1).load()))
-    )
+    write_bytes(1, slice_from_raw(int_to_ptr<u8>(pending.load()), pending.add(1).load()))
     pending.add(1).store(0)
 }
 
@@ -87,7 +87,7 @@ fn write_failure(said: str) {
     let word = thread_ptr().add(BLAME_WORD)
     let path = blamed()
     if path.len > 0 && said.starts_with(word.add(1).cast<str>().load()) {
-        write_err("error: {str_from_bytes(path)}: {said}\n")
+        write_err("error: {whole_text(path)}: {said}\n")
     } else {
         write_err("error: {said}\n")
     }
@@ -179,29 +179,101 @@ fn entry_stack() -> ptr<usize> {
 }
 
 @internal
-pub fn c_str(at: usize) -> str {
+pub fn c_bytes(at: usize) -> [u8] {
     let p = int_to_ptr<u8>(at)
     var n = 0usize
     while p.add(n).load() != 0 { n +%= 1 }
-    str_from_bytes(slice_from_raw(p, n))
+    slice_from_raw(p, n)
+}
+
+@internal
+@cold
+@noinline
+pub fn whole_text(bytes: [u8]) -> str {
+    var (place, n, i) = (0usize, 0usize, 0usize)
+    while i < bytes.len {
+        let size = whole_char(bytes, i)
+        if place != 0 {
+            let part = if size == 0 { "\u{fffd}".bytes() } else { bytes[i..i + size] }
+            for b in part {
+                int_to_ptr<u8>(place +% n).store(b)
+                n +%= 1
+            }
+        } else if size == 0 {
+            place = map_memory(bytes.len * 3)
+            i = 0
+            continue
+        }
+        i += max(size, 1)
+    }
+    str_from_bytes(if place == 0 { bytes } else { slice_from_raw(int_to_ptr<u8>(place), n) })
+}
+
+@cold
+@noinline
+fn whole_char(bytes: [u8], at: usize) -> usize
+    requires at < bytes.len
+    ensures result <= bytes.len - at
+{
+    let first = bytes[at]
+    let size = (first ^ 0xff).leading_zeros() as usize
+    if size == 0 { return 1 }
+    if size == 1 || size > 4 || size > bytes.len - at { return 0 }
+    var x = first as u32 & 0x7f >> size
+    for b in bytes[at + 1..at + size] {
+        if b & 0xc0 != 0x80 { return 0 }
+        x = x << 6 | b as u32 & 63
+    }
+    let least = size *% 9 / 2 -% 2
+    if x >> least == 0 || x >> 11 == 27 || x >= 0x110000 { 0 } else { size }
+}
+
+fn reads_as(bytes: [u8], word: [u8]) -> bool {
+    var (i, n) = (0usize, 0usize)
+    while i < bytes.len {
+        let size = whole_char(bytes, i)
+        let part = if size == 0 { "\u{fffd}".bytes() } else { bytes[i..i + size] }
+        if word.len - n < part.len || word[n..n + part.len] != part { return false }
+        n += part.len
+        i += max(size, 1)
+    }
+    n == word.len
+}
+
+@internal
+@noinline
+pub fn argument_behind(word: [u8]) -> [u8] {
+    if !on_windows() && entry_is_known() {
+        let stack = entry_stack()
+        for i in 0..stack.load() {
+            let bytes = c_bytes(stack.add(i + 1).load())
+            if reads_as(bytes, word) { return bytes }
+        }
+    }
+    word
 }
 
 const LANES: usize = 32
 
 @internal
 pub fn text_of_system(at: usize) -> str {
-    let none: Simd<u8, 32> = Simd.splat(0)
+    let (none, high): (Simd<u8, 32>, Simd<u8, 32>) = (Simd.splat(0), Simd.splat(0x80))
     let into = at % LANES
     var block = at -% into
-    var ends = simd_mask(simd_eq(simd_load<u8, 32>(int_to_ptr<u8>(block)), none)) >> into as u32
+    var here = simd_load<u8, 32>(int_to_ptr<u8>(block))
+    var all = here
+    var ends = simd_mask(simd_eq(here, none)) >> into as u32
     var before = 0usize
     while ends == 0 {
         block +%= LANES
         before = block -% at
-        ends = simd_mask(simd_eq(simd_load<u8, 32>(int_to_ptr<u8>(block)), none))
+        here = simd_load<u8, 32>(int_to_ptr<u8>(block))
+        all = all | here
+        ends = simd_mask(simd_eq(here, none))
     }
     let n = before +% ctz(ends) as usize
-    str_from_bytes(slice_from_raw(int_to_ptr<u8>(at), n))
+    let bytes = slice_from_raw(int_to_ptr<u8>(at), n)
+    if simd_mask(simd_eq(all & high, none)) == 0xffff_ffff { str_from_bytes(bytes) } else { whole_text(bytes) }
 }
 
 @internal
@@ -264,7 +336,7 @@ fn is_set(name: str) -> bool {
     let block = env_block()
     var i = 0usize
     while block.add(i).load() != 0 {
-        if c_str(block.add(i).load()).strip_prefix(name) is Some(_) { return true }
+        if text_of_system(block.add(i).load()).strip_prefix(name) is Some(_) { return true }
         i += 1
     }
     false
@@ -325,12 +397,12 @@ fn show_output(file: usize, from: usize, to: usize, json: bool) {
     let at = sys.map_file(file, to)
     if sys.failed(at) { return }
     let shown = min(to - from, MOST_TEST_OUTPUT)
-    let text = str_from_bytes(slice_from_raw(int_to_ptr<u8>(at as usize + from), shown))
+    let bytes = slice_from_raw(int_to_ptr<u8>(at as usize + from), shown)
     if json {
         write_all(1, ",")
-        write_json("output", text)
+        write_json("output", whole_text(bytes))
     } else {
-        write_err(text)
+        write_bytes(2, bytes)
     }
     if !json && shown < to - from { write_err("\n.. {to - from - shown} more bytes\n") }
     unmap_memory(at as usize, to)
@@ -490,5 +562,30 @@ pub fn expect_failed(text: str, left: str, right: str, place: str) {
         write_err("  {place}: expected {text}\n")
     } else {
         write_err("  {place}: expected {text}\n    left:  {left}\n    right: {right}\n")
+    }
+}
+
+test "bytes of the system become text" {
+    for (given, wanted) in [
+        (b"", ""),
+        (b"plain", "plain"),
+        ("h\u{e9}\u{20ac}\u{1f600}".bytes(), "h\u{e9}\u{20ac}\u{1f600}"),
+        (b"a\xffb", "a\u{fffd}b"),
+        (b"\x80\xc3", "\u{fffd}\u{fffd}"),
+        (b"\xc0\x80", "\u{fffd}\u{fffd}"),
+        (b"\xed\xa0\x80!", "\u{fffd}\u{fffd}\u{fffd}!"),
+        (b"\xf4\x90\x80\x80", "\u{fffd}\u{fffd}\u{fffd}\u{fffd}"),
+        (b"\xe2\x82", "\u{fffd}\u{fffd}")
+    ] {
+        expect whole_text(given) == wanted
+    }
+    for a in 0..=255u8 {
+        for b in 0..=255u8 {
+            let near = [a, b, 0x80, 0x80]
+            for n in 1..=4usize {
+                let text = whole_text(near[..n]).bytes()
+                assert text.is_utf8() && (text == near[..n]) == near[..n].is_utf8()
+            }
+        }
     }
 }

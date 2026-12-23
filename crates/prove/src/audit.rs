@@ -1,5 +1,12 @@
 use dream_thir::*;
 
+fn is_text(mut t: Ty) -> bool {
+    while let TyKind::View(x) | TyKind::MutRef(x) = t.kind() {
+        t = x;
+    }
+    t == Ty::STR
+}
+
 pub fn checks(b: &Body, e: &Expr) -> u8 {
     let int = |x: ExprId| if let TyKind::Int(i) = b.ty(x).kind() { Some(i) } else { None };
     let op = |op: BinOp, ov: Overflow, x: ExprId| match (op, int(x)) {
@@ -10,6 +17,7 @@ pub fn checks(b: &Body, e: &Expr) -> u8 {
         _ => 0,
     };
     match e.kind {
+        ExprKind::Slice { base, .. } if is_text(b.ty(base)) => fact::IN_BOUNDS | fact::BETWEEN_CHARS,
         ExprKind::Index(..) | ExprKind::Slice { .. } => fact::IN_BOUNDS,
         ExprKind::Binary(o, ov, x, _) => op(o, ov, x),
         ExprKind::AssignOp { op: o, ov, place, .. } => op(o, ov, place),

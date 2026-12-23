@@ -6,6 +6,12 @@ use std.sync.Atomics
 use std.transform
 use std.wide.Wide
 
+struct HalfWritten { byte: u8 }
+
+impl Display for HalfWritten {
+    fn fmt(self, mut out: Fmt) { out.byte(self.byte) }
+}
+
 fn broken(which: usize, one: usize)
     needs Out, Alloc
 {
@@ -97,6 +103,8 @@ fn broken(which: usize, one: usize)
             let (a, b) = (Wide<65>.of(one as u64), Wide<65>.of(3));
             let _ = a.times_modulo(a, b)
         }
+        68 => { s = "é".to_string(); s.truncate(one) }
+        69 => Out.println("{HalfWritten { byte: 0x7f + one as u8 }}")
         _ => { Out.println("none left"); return }
     }
     Out.println("it went on")

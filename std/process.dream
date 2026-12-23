@@ -4,7 +4,7 @@ use std.intrinsics.{
 use std.machine.{beginning_of, kilobytes_after}
 use std.option.Option
 use std.os.{Env, File, Fs, IoError, OsEnv, OsFs, blame, check, on_path, retrying}
-use std.rt.{c_str, env_block, map_memory, unmap_memory, write_and_exit, write_pending_output}
+use std.rt.{env_block, map_memory, text_at, unmap_memory, write_and_exit, write_pending_output}
 use std.room.Space
 use std.space.{LONGEST_PATH, SystemPath}
 use std.string.String
@@ -399,8 +399,14 @@ fn block_of(environment: Environment) -> Vec<usize>
         var i = 0usize
         while ours.add(i).load() != 0 {
             let entry = ours.add(i).load()
-            let name = c_str(entry).split('=').first().or("")
-            if !changes.iter().any(|(key, _)| sys.is_same_variable(key, name)) { block.push(entry) }
+            if changes.is_empty() {
+                block.push(entry)
+            } else {
+                let name = text_at(entry).split('=').first().or("")
+                if !changes.iter().any(|(key, _)| sys.is_same_variable(key, name)) {
+                    block.push(entry)
+                }
+            }
             i += 1
         }
     }

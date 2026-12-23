@@ -1,0 +1,17 @@
+struct Half {
+    byte: u8
+}
+
+impl Display for Half {
+    fn fmt(self, mut out: Fmt) {
+        out.byte(b'x')
+        out.byte(self.byte)
+    }
+}
+
+fn main(args: [str])
+    needs Out
+{
+    Out.println("{Half { byte: args.len as u8 + 64 }}")
+    Out.println("{Half { byte: args.len as u8 + 200 }}")
+}

@@ -3,7 +3,7 @@ use std.fmt.{Debug, Display, Fmt}
 use std.ignore.{Rules, Verdict}
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, atomic_sub, fence,
-    int_to_ptr, on_macos, on_windows, size_of, slice_from_raw, slice_ptr, str_from_bytes
+    int_to_ptr, on_macos, on_windows, size_of, slice_from_raw, slice_ptr
 }
 use std.option.Option
 use std.os.{File, Fs, Info, IoError, MemFs, OsFs, RawEntry, no_links, place_for_test}
@@ -235,7 +235,8 @@ impl Entry {
 }
 
 pub struct Walk {
-    roots: [str]
+    roots: [str] = []
+    raw_roots: [[u8]] = []
     hidden: bool = false
     custom_names: [str] = []
     dot_ignore: bool = true
@@ -748,10 +749,10 @@ fn add_excludes(level: ptr<Level>, folder: isize, ignore_case: bool) {
         return
     }
     if !link.starts_with(b"gitdir: ") { return }
-    let real = str_from_bytes(link[8..]).trim()
+    let real = str.from_utf8_lossy(link[8..].trim())
     var common: Vec<u8> = []
     let shared = if read_beside(folder, "{real}/commondir", mut common) {
-        let name = str_from_bytes(common).trim()
+        let name = str.from_utf8_lossy(common.trim())
         path.join(real, name)
     } else {
         real.to_string()
@@ -768,18 +769,28 @@ struct Seen {
 }
 
 impl Walk {
+    fn count(self) -> usize
+        ensures result == self.roots.len + self.raw_roots.len
+    {
+        self.roots.len + self.raw_roots.len
+    }
+    fn root_path(self, i: usize) -> [u8]
+        requires i < self.roots.len + self.raw_roots.len
+    {
+        if i < self.roots.len { self.roots[i].bytes() } else { self.raw_roots[i - self.roots.len] }
+    }
     fn reads_rules(self) -> bool {
         self.dot_ignore || self.git_ignore || self.git_exclude || self.custom_names.len > 0
     }
 
     fn notice(self, mut seen: Seen, name: [u8]) {
-        match str_from_bytes(name) {
-            ".git" | ".jj" => {
+        match name {
+            b".git" | b".jj" => {
                 if self.git_ignore || self.git_exclude { seen.repository = true }
                 return
             }
-            ".gitignore" => if self.git_ignore { seen.git = true }
-            ".ignore" => if self.dot_ignore { seen.ignore = true }
+            b".gitignore" => if self.git_ignore { seen.git = true }
+            b".ignore" => if self.dot_ignore { seen.ignore = true }
             _ => {}
         }
         for wanted in self.custom_names {
@@ -1664,7 +1675,7 @@ impl Walk {
             if q.room > 0 { unmap_memory(q.buffer, q.room * 8) }
         }
         if s.peek().roots != 0 {
-            for i in 0..self.roots.len {
+            for i in 0..self.count() {
                 leave_level(int_to_ptr<Root>(s.peek().roots).add(i).peek().top)
             }
         }
@@ -1682,10 +1693,10 @@ impl Walk {
     )
         needs Alloc
     {
-        var roots: Vec<Root> = Vec.with_capacity(self.roots.len)
+        var roots: Vec<Root> = Vec.with_capacity(self.count())
         var nodes: Vec<usize> = []
-        for (i, text) in self.roots.iter().enumerate() {
-            let path = text.bytes()
+        for i in 0..self.count() {
+            let path = self.root_path(i)
             roots.push(Root { top: 0, wide: [], start: 0, device: 0, outside_paths: false })
             if path.len == 0 || path.len >= LONGEST_PLACE || path.contains(0) {
                 let code = if path.len == 0 { 2 } else { -sys.too_long() as i32 }
@@ -1749,8 +1760,8 @@ impl Walk {
         var trails: Vec<Trail> = [Trail { above: 0, device: 0, inode: 0 }]
         var items: Vec<Item> = []
         var roots: Vec<Root> = []
-        for i in 0..self.roots.len {
-            let path = self.roots[self.roots.len - 1 - i].bytes()
+        for i in 0..self.count() {
+            let path = self.root_path(self.count() - 1 - i)
             roots.push(if disk {
                 self.root(path)
             } else {
@@ -1969,7 +1980,8 @@ fn add_from(level: ptr<Level>, at: ptr<Rules>, folder: [u8], name: str, ignore_c
     needs Fs
 {
     provide Alloc = Kept { arena: addr_of(level.place().memory).address() }
-    let path = "{str_from_bytes(folder)}/{name}"
+    let folder = str.from_utf8(folder) else { return }
+    let path = "{folder}/{name}"
     let text = Fs.load(path) else { return }
     add_text(at, text, ignore_case)
 }
@@ -1996,7 +2008,7 @@ fn check(walk: Walk, threads: usize, root: str, wanted: str)
     var states: Vec<String> = []
     for _ in 0..threads { states.push(String.new()) }
     walk.run(mut states, |mut found, f| {
-        found.push_str("!{str_from_bytes(f.path)} {f.action:?} {f.code}\n")
+        found.push_str("!{str.from_utf8_lossy(f.path)} {f.action:?} {f.code}\n")
     }) |mut found, entry| {
         if entry.depth == 0 { return Continue }
         let mark = match entry.kind {
@@ -2004,7 +2016,7 @@ fn check(walk: Walk, threads: usize, root: str, wanted: str)
             Link => "@"
             _ => ""
         }
-        found.push_str("{str_from_bytes(entry.path)}{mark}\n")
+        found.push_str("{str.from_utf8_lossy(entry.path)}{mark}\n")
         Continue
     }
     var lines: Vec<str> = []

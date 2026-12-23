@@ -1,0 +1,5 @@
+== exit 101
+== stderr `truncate` requires
+== stderr text_shortened_inside_a_character.dream:8:
+== stdout
+日

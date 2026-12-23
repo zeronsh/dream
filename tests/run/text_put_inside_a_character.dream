@@ -1,0 +1,8 @@
+fn main(args: [str])
+    needs Out, Alloc
+{
+    var text = "aé".to_string()
+    text.insert_str(args.len, "-")
+    Out.println(text)
+    text.insert(args.len + 2, '-')
+}

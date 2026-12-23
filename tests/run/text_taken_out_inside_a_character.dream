@@ -1,0 +1,9 @@
+fn main(args: [str])
+    needs Out, Alloc
+{
+    var text = "aébc".to_string()
+    text.replace_range(args.len, args.len + 2, "x")
+    Out.println(text)
+    text.push('é')
+    text.remove(args.len, args.len + 4)
+}

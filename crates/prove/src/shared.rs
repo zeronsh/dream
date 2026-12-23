@@ -21,6 +21,7 @@ pub struct Ids {
     pub alloc: DefId,
     pub confined: DefId,
     pub sorted: DefId,
+    pub is_boundary: DefId,
     pub permutation: DefId,
     pub identical: DefId,
 }
@@ -112,6 +113,7 @@ impl<'p> Shared<'p> {
             alloc: id(sym::ALLOC),
             confined: id(Symbol::intern("Confined")),
             sorted: id(sym::SORTED),
+            is_boundary: id(Symbol::intern("str.is_boundary")),
             permutation: id(sym::PERMUTATION),
             identical: id(Symbol::intern("identical")),
         };

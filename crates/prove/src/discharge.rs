@@ -1,6 +1,6 @@
 use crate::ctx::*;
 use crate::exec::bit;
-use crate::infer::{candidates, pairs};
+use crate::infer::{candidates, pairs, wanted_places};
 use crate::judge::Judge;
 use crate::ops::{Ops, Unfolder};
 use crate::quick::{Mark, Quick};
@@ -112,6 +112,7 @@ impl Engine {
         let mut failures = vec![];
         let (mut tries, mut misses) = ([0; 2], [0; 2]);
         let open = self.first_pass(o, tree, loops, obligations, facts);
+        wanted_places(&o.ar, loops, open.iter().map(|i| obligations[*i].goal));
         for ob in open.into_iter().map(|i| &obligations[i]) {
             let (raw, contract) = (matches!(ob.why, Why::Raw(_)), self.must_hold(ob.why));
             let assertion = matches!(ob.why, Why::Assert(_) | Why::Exists { .. });

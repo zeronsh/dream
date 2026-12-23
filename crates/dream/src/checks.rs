@@ -11,7 +11,7 @@ use std::io::{Read, Seek};
 use std::path::Path;
 use std::process::ExitCode;
 
-const KINDS: [(u8, &str); 4] = [(fact::IN_BOUNDS, "bounds"), (fact::NO_OVERFLOW, "overflow"), (fact::NONZERO, "zero"), (fact::SHIFT_OK, "shift")];
+const KINDS: [(u8, &str); 5] = [(fact::IN_BOUNDS, "bounds"), (fact::NO_OVERFLOW, "overflow"), (fact::NONZERO, "zero"), (fact::SHIFT_OK, "shift"), (fact::BETWEEN_CHARS, "characters")];
 const COUNTED: [TrapCode; 4] = [TrapCode::Bounds, TrapCode::Overflow, TrapCode::DivZero, TrapCode::Shift];
 const COUNTS_FILE: i32 = 200;
 const EXIT: &str = "_exit";

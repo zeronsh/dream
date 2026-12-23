@@ -1,0 +1,69 @@
+use std.vec.Vec
+
+const PIECES: [str; 8] = ["a", "é", "日", "😀", " ", "\n", "x\r\n", "\u{7ff}"]
+
+fn starts_of(bytes: [u8]) -> Vec<usize>
+    needs Alloc
+{
+    var all: Vec<usize> = []
+    for (i, b) in bytes.iter().enumerate() { if b < 0x80 || b >= 0xc0 { all.push(i) } }
+    all.push(bytes.len)
+    all
+}
+
+fn whole(text: str) -> bool {
+    str.from_utf8(text.bytes()) is Some(_)
+}
+
+fn after_ascii(text: str, i: usize) -> str {
+    if i > 0 && i <= text.len && text[i - 1] < 0x80 { text[i..] } else { text }
+}
+
+fn at_ascii(text: str, i: usize) -> str {
+    if i < text.len && text[i] < 0x80 { text[..i] } else { text }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var seed = 1u64
+    var cuts = 0usize
+    for round in 0..400usize {
+        var text = String.new()
+        for _ in 0..round % 9 {
+            seed = seed *% 6364136223846793005 +% 1442695040888963407
+            text.push_str(PIECES[(seed >> 40) as usize % 8])
+        }
+        let starts = starts_of(text.bytes())
+        for a in 0..=text.len + 1 {
+            assert text.is_boundary(a) == starts.contains(a)
+            assert whole(after_ascii(text, a)) && whole(at_ascii(text, a))
+            if !text.is_boundary(a) { continue }
+            for b in starts {
+                if b < a { continue }
+                let part = text[a..b]
+                assert part.len == b - a && whole(part)
+                var shorter = text.clone()
+                shorter.remove(a, b)
+                assert whole(shorter)
+                shorter.insert_str(a, part)
+                assert shorter == text
+                shorter.truncate(b)
+                assert whole(shorter) && shorter.len == b
+                cuts += 1
+            }
+        }
+        for (i, c) in text.char_indices() { assert text[i..].first_char() == Some(c) }
+        for part in PIECES {
+            if text.find(part) is Some(i) { assert whole(text[i..]) && whole(text[..i]) }
+            if text.strip_prefix(part) is Some(rest) { assert whole(rest) }
+            if text.strip_suffix(part) is Some(rest) { assert whole(rest) }
+            for piece in text.split(part) { assert whole(piece) }
+        }
+        for line in text.lines() { assert whole(line) }
+        for word in text.words() { assert whole(word) }
+        assert whole(text.trim()) && whole(text.first_chars(round % 5))
+        while text.pop() is Some(_) { assert whole(text) }
+    }
+    Out.println("{cuts > 5000}")
+}

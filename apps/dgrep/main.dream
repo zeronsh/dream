@@ -125,13 +125,13 @@ fn read_all(path: str) -> Vec<u8>
     }
 }
 
-fn places_of(flags: Flags) -> Vec<String>
-    needs Alloc, Fs, In, Err, Proc
+fn places_of(flags: Flags) -> Vec<Vec<u8>>
+    needs Alloc, Env, Fs, In, Err, Proc
 {
-    var paths: Vec<String> = []
+    var paths: Vec<Vec<u8>> = []
     for place in flags.places {
         match place {
-            One { path } => paths.push(path.clone())
+            One { path } => paths.push(Env.raw_argument(path).to_vec())
             Listed { path, end } => {
                 let bytes = read_all(path) catch { e => refuse("{path}: {e}") }
                 for piece in bytes.split_by(|b| b == end) {
@@ -139,7 +139,7 @@ fn places_of(flags: Flags) -> Vec<String>
                     if end == b'\n' && name.len > 0 && name[name.len - 1] == b'\r' {
                         name = name[..name.len - 1]
                     }
-                    if name.len > 0 { paths.push(str.from_utf8(name).or("").to_string()) }
+                    if name.len > 0 { paths.push(name.to_vec()) }
                 }
             }
         }
@@ -561,10 +561,10 @@ fn main(args: [str])
     let default = paths.is_empty()
     if default {
         let piped = !(flags.mode is Files) && stdin_has_text()
-        paths.push(if piped { "-" } else { "./" })
+        paths.push((if piped { "-" } else { "./" }).bytes().to_vec())
     }
-    let one_file = paths.len == 1 && (paths[0] == "-" || !Fs.is_dir(paths[0]))
-    let all_files = paths.len <= 10 && paths.iter().all(|p| p != "-" && is_file(p))
+    let one_file = paths.len == 1 && (paths[0] == b"-" || !is_folder(paths[0]))
+    let all_files = paths.len <= 10 && paths.iter().all(|p| p != b"-" && is_file(p))
 
     var show = flags.show
     if show is Matches && flags.inverted { show = Counts }
@@ -574,7 +574,7 @@ fn main(args: [str])
     let numbers = match show {
         Json => flags.numbers.or(true)
         Lines => flags.numbers.or(
-            columns || flags.each || terminal && !(paths.len == 1 && paths[0] == "-")
+            columns || flags.each || terminal && !(paths.len == 1 && paths[0] == b"-")
         )
         _ => false
     }
@@ -738,11 +738,11 @@ fn main(args: [str])
     } else {
         flags.rule_files.iter().map(|p| p.as_str()).collect()
     }
-    var roots: Vec<str> = []
-    for path in paths { if path != "-" { roots.push(path) } }
+    var roots: Vec<[u8]> = []
+    for path in paths { if path != b"-" { roots.push(path) } }
     let custom: [str; 1] = [".rgignore"]
     let walk = Walk {
-        roots,
+        raw_roots: roots,
         hidden: flags.hidden,
         custom_names: if flags.no_dot_rules { [] } else { custom },
         dot_ignore: !flags.no_dot_rules,
@@ -769,7 +769,7 @@ fn main(args: [str])
     let hopeless = plan.job.limit == 0 || patterns.is_empty() && !flags.inverted
     if hopeless && !plan.lists { Proc.exit(1) }
     if true {
-        if paths.contains("-") {
+        if paths.iter().any(|p| p == b"-") {
             if plan.lists {
                 list_one(plan, mut runners[0], "<stdin>".bytes())
             } else {
@@ -782,7 +782,7 @@ fn main(args: [str])
             done = search_big(
                 plan,
                 mut runners[0],
-                roots[0].bytes(),
+                roots[0],
                 true,
                 mut helpers
             ) |mut helpers, path, file, task| {
@@ -993,10 +993,19 @@ fn is_colored(wish: When, terminal: bool) -> bool
     }
 }
 
-fn is_file(path: str) -> bool
+fn is_folder(path: [u8]) -> bool
     needs Fs
 {
-    match try Fs.info(path) {
+    match try Fs.info_raw(path) {
+        Ok(info) => info.kind is Directory
+        Err(_) => false
+    }
+}
+
+fn is_file(path: [u8]) -> bool
+    needs Fs
+{
+    match try Fs.info_raw(path) {
         Ok(info) => info.kind is Regular
         Err(_) => false
     }

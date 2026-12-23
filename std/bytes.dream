@@ -3,12 +3,19 @@ use std.float.{parse_f32, parse_f64, parse_f64_prefix}
 use std.intrinsics.{simd_load, simd_shuffle_bytes, simd_store, slice_ptr, str_from_bytes}
 use std.simd.scan
 use std.str.{
-    broken_part, count_starts, decode_char, end_of_chars, find_bytes, is_utf8, parse_int,
-    parse_int_prefix, parse_radix, utf8_prefix
+    broken_part, count_starts, decode_char, end_of_chars, find_bytes, is_utf8, line_ranges,
+    parse_int, parse_int_prefix, parse_radix, utf8_prefix, word_ranges
 }
 
 impl [u8] {
-    pub fn is_ascii(self) -> bool {
+    pub fn is_ascii(self) -> bool
+        ensures result implies forall i in 0..self.len: self[i] < 0x80
+    {
+        let is_small = self.is_below_80()
+        assume is_small implies forall i in 0..self.len: self[i] < 0x80
+        is_small
+    }
+    fn is_below_80(self) -> bool {
         let n = self.len
         if n >= 32 { return scan(self, 0, |v| v, |b| b >= 0x80) == n }
         if n >= 8 {
@@ -87,10 +94,10 @@ impl [u8] {
         self.trim_start().trim_end()
     }
     pub fn lines(self) -> Iter<[u8]> {
-        for line in str_from_bytes(self).lines() { yield line.bytes() }
+        for (from, to) in line_ranges(self) { yield self[from..to] }
     }
     pub fn words(self) -> Iter<[u8]> {
-        for word in str_from_bytes(self).words() { yield word.bytes() }
+        for (from, to) in word_ranges(self) { yield self[from..to] }
     }
     pub fn eq_ignore_case(self, other: [u8]) -> bool {
         if self.len != other.len { return false }

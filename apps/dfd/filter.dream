@@ -148,12 +148,13 @@ fn read_span(text: str) -> Option<(i64, i64)> {
     Some((months, seconds))
 }
 
-fn digits_of(text: str, size: usize) -> Option<u32> {
-    if text.len != size || text.bytes().first_digits().len != size { return None }
+fn digits_of(text: [u8], size: usize) -> Option<u32> {
+    if text.len != size || text.first_digits().len != size { return None }
     text.to_u32()
 }
 
-fn read_date(text: str) -> Option<Date> {
+fn read_date(given: str) -> Option<Date> {
+    let text = given.bytes()
     if text.len == 10 && text[4] == b'-' && text[7] == b'-' {
         return Date.new(
             digits_of(text[..4], 4)? as i32,
@@ -172,7 +173,7 @@ fn read_date(text: str) -> Option<Date> {
 }
 
 fn read_clock(text: str) -> Option<(i64, u32)> {
-    let (whole, part) = text.split_once('.').or((text, ""))
+    let (whole, part) = text.bytes().split_once(b'.').or((text.bytes(), b""))
     var nanos = 0u32
     if part.len > 0 {
         if part.len > 9 { return None }
@@ -197,8 +198,9 @@ fn read_clock(text: str) -> Option<(i64, u32)> {
     Some((hour * 3600 + minute * 60 + min(second, 59), nanos))
 }
 
-fn read_offset(text: str) -> Option<i64> {
-    if text == "Z" || text == "z" { return Some(0) }
+fn read_offset(given: str) -> Option<i64> {
+    if given == "Z" || given == "z" { return Some(0) }
+    let text = given.bytes()
     let sign = match text.at(0)? {
         b'+' => 1i64
         b'-' => -1
@@ -206,7 +208,7 @@ fn read_offset(text: str) -> Option<i64> {
     }
     let rest = text[1..]
     let hours = digits_of(rest.at(1).map(|_| rest[..2])?, 2)? as i64
-    let tail = rest[2..].strip_prefix(":").or(rest[2..])
+    let tail = rest[2..].strip_prefix(b":").or(rest[2..])
     let minutes = if tail.len == 0 { 0 } else { digits_of(tail, 2)? as i64 }
     if hours > 25 || minutes > 59 { return None }
     Some(sign * (hours * 3600 + minutes * 60))
@@ -343,6 +345,14 @@ test "moments" {
     expect of("2020-09-13T14:26:40+02:00") == Some(0) && of("20200913") == of("2020-09-13")
     for bad in ["", "x", "1", "1M", "1.5w", "2020-13-01", "2020-01-01 25:00:00", "@"] {
         expect of(bad) is None
+    }
+}
+
+test "moments of characters of several bytes" {
+    provide Fs = MemFs {}
+    provide Env = FakeEnv { entries: [] }
+    for odd in ["aaa\u{e9}aaa", "2024-01-01 a\u{e9}:00", "2024-01-01 10:0\u{e9}", "2024-01-01 10:00+a\u{e9}"] {
+        expect read_moment(odd, 0) is None
     }
 }
 

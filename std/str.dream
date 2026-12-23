@@ -9,6 +9,7 @@ use std.intrinsics.{
 use std.memory.ready
 use std.num.Int
 use std.option.Option
+use std.rt.report
 use std.simd.scan
 use std.string.String
 use std.traits.{Clone, Default, Eq, Ord, Ordering, max, min}
@@ -17,9 +18,15 @@ use std.vec.Vec
 pub trait Pattern {
     fn matches_in(self, text: str) -> Iter<(usize, usize)>
     fn find_in(self, text: str) -> Option<(usize, usize)>
+        ensures result is Some(r) implies
+            r.0 <= r.1 && text.is_boundary(r.0) && text.is_boundary(r.1)
     fn rfind_in(self, text: str) -> Option<(usize, usize)>
+        ensures result is Some(r) implies
+            r.0 <= r.1 && text.is_boundary(r.0) && text.is_boundary(r.1)
     fn prefix_len(self, text: str) -> Option<usize>
+        ensures result is Some(n) implies text.is_boundary(n)
     fn suffix_len(self, text: str) -> Option<usize>
+        ensures result is Some(n) implies n <= text.len && text.is_boundary(text.len - n)
     @inline
     fn count_in(self, text: str) -> usize {
         self.matches_in(text).count()
@@ -47,7 +54,10 @@ impl Pattern for char {
                 None => None
             }
         }
-        self.matches_in(text).first()
+        let found = self.matches_in(text).first()
+        assume found is Some(r) implies
+            r.0 <= r.1 && text.is_boundary(r.0) && text.is_boundary(r.1)
+        found
     }
     fn count_in(self, text: str) -> usize {
         if self.is_ascii() {
@@ -67,7 +77,10 @@ impl Pattern for char {
             return None
         }
         for (start, c) in text.char_indices_rev() {
-            if c == self { return Some((start, end)) }
+            if c == self {
+                assume start <= end && text.is_boundary(end)
+                return Some((start, end))
+            }
             end = start
         }
         None
@@ -75,10 +88,12 @@ impl Pattern for char {
     fn prefix_len(self, text: str) -> Option<usize> {
         if text.is_empty() { return None }
         let (c, n) = decode_char(str_bytes(text), 0)
+        assume text.is_boundary(n)
         if c == self { Some(n) } else { None }
     }
     fn suffix_len(self, text: str) -> Option<usize> {
         let (start, c) = text.char_indices_rev().first()?
+        assume start <= text.len && text.is_boundary(start)
         if c == self { Some(text.len - start) } else { None }
     }
 }
@@ -94,27 +109,52 @@ impl Pattern for str {
         }
     }
     fn find_in(self, text: str) -> Option<(usize, usize)> {
-        match find_bytes(str_bytes(text), str_bytes(self)) {
-            Some(i) => Some((i, i + self.len))
-            None => None
-        }
+        let i = find_bytes(str_bytes(text), str_bytes(self))?
+        assume text.is_boundary(i) && text.is_boundary(i + self.len)
+        Some((i, i + self.len))
     }
     fn rfind_in(self, text: str) -> Option<(usize, usize)> {
-        match rfind_bytes(str_bytes(text), str_bytes(self)) {
-            Some(i) => Some((i, i + self.len))
-            None => None
-        }
+        let i = rfind_bytes(str_bytes(text), str_bytes(self))?
+        assume text.is_boundary(i) && text.is_boundary(i + self.len)
+        Some((i, i + self.len))
     }
     fn prefix_len(self, text: str) -> Option<usize> {
-        if text.len >= self.len && text[..self.len] == self { Some(self.len) } else { None }
-    }
-    fn suffix_len(self, text: str) -> Option<usize> {
-        if text.len >= self.len && text[text.len - self.len..] == self {
+        if text.len >= self.len && str_bytes(text)[..self.len] == str_bytes(self) {
+            assume text.is_boundary(self.len)
             Some(self.len)
         } else {
             None
         }
     }
+    fn suffix_len(self, text: str) -> Option<usize> {
+        if text.len >= self.len && str_bytes(text)[text.len - self.len..] == str_bytes(self) {
+            assume text.is_boundary(text.len - self.len)
+            Some(self.len)
+        } else {
+            None
+        }
+    }
+}
+
+@internal
+@cold
+@noinline
+@lang("str.cut_inside")
+pub fn cut_inside(text: str, from: usize, to: usize) {
+    let at = if text.is_boundary(from) { to } else { from }
+    var start = at - 1
+    while start > 0 && text[start] & 0xc0 == 0x80 { start -= 1 }
+    var end = at + 1
+    while end < text.len && text[end] & 0xc0 == 0x80 { end += 1 }
+    let b = text.bytes()
+    var low = if start > 20 { start - 20 } else { 0 }
+    while b[low] & 0xc0 == 0x80 { low += 1 }
+    var high = min(end + 20, text.len)
+    while high < text.len && b[high] & 0xc0 == 0x80 { high -= 1 }
+    let (before, after) = (if low > 0 { ".." } else { "" }, if high < text.len { ".." } else { "" })
+    let around = str_from_bytes(b[low..high])
+    let c = str_from_bytes(b[start..end])
+    report("cannot cut a `str` inside of a character: byte {at} is in the middle of '{c}' in {before}{around:?}{after}")
 }
 
 pub fn byte_positions(bytes: [u8], wanted: u8) -> Iter<usize> {
@@ -136,11 +176,16 @@ pub fn byte_positions(bytes: [u8], wanted: u8) -> Iter<usize> {
 }
 
 pub fn find_byte(bytes: [u8], wanted: u8) -> Option<usize>
-    ensures result is Some(i) implies i < bytes.len
+    ensures result is Some(i) implies i < bytes.len && bytes[i] == wanted
 {
     let all: Simd<u8, 32> = Simd.splat(wanted)
     let i = scan(bytes, 0, |v| v.lanes_eq(all), |b| b == wanted)
-    if i < bytes.len { Some(i) } else { None }
+    if i < bytes.len {
+        assume bytes[i] == wanted
+        Some(i)
+    } else {
+        None
+    }
 }
 
 const PATIENCE: usize = 1024
@@ -363,11 +408,13 @@ impl str {
     pub fn last_char(self) -> Option<char> {
         self.chars_rev().first()
     }
+    @lang("str.is_boundary")
+    @inline
     pub fn is_boundary(self, index: usize) -> bool {
         index == self.len || index < self.len && self[index] & 0xc0 != 0x80
     }
     pub fn first_chars(self, count: usize) -> str {
-        self[..end_of_chars(self.bytes(), count)]
+        str_from_bytes(self.bytes()[..end_of_chars(self.bytes(), count)])
     }
 
     pub fn split<P: Pattern>(self, separator: P, limit: usize = usize.MAX) -> Iter<str> from self {
@@ -383,7 +430,7 @@ impl str {
     }
     @checked
     pub fn split_at(self, index: usize) -> (str, str)
-        requires index <= self.len
+        requires self.is_boundary(index)
     {
         (self[..index], self[index..])
     }
@@ -405,58 +452,23 @@ impl str {
         Some((self[..a], self[b..]))
     }
     pub fn lines(self) -> Iter<str> {
-        var start = 0usize
-        for i in byte_positions(self.bytes(), b'\n') {
-            yield without_cr(self[start..i])
-            start = i + 1
-        }
-        if start < self.len { yield without_cr(self[start..]) }
+        for (from, to) in line_ranges(self.bytes()) { yield str_from_bytes(self.bytes()[from..to]) }
     }
     pub fn words(self) -> Iter<str> {
-        let b = self.bytes()
-        let p = slice_ptr(b)
-        let (space, tab, four): (Simd<u8, 32>, Simd<u8, 32>, Simd<u8, 32>) = (
-            Simd.splat(b' '),
-            Simd.splat(b'\t'),
-            Simd.splat(4)
-        )
-        var (i, start) = (0usize, 0usize)
-        var apart = 1u32
-        while b.len - i >= 32 {
-            let v = simd_load<u8, 32>(p.add(i))
-            let spaces = simd_mask(v.lanes_eq(space) | (v - tab).lanes_le(four)) as u32
-            let behind = spaces << 1 | apart
-            let starts = behind & ~spaces
-            var ends = spaces & ~behind
-            while ends != 0 {
-                let before = starts & ~ends & (ends -% 1)
-                if before != 0 { start = i + 31 - before.leading_zeros() as usize }
-                yield self[start..i + ends.trailing_zeros() as usize]
-                ends &= ends -% 1
-            }
-            if starts != 0 { start = i + 31 - starts.leading_zeros() as usize }
-            apart = spaces >> 31
-            i += 32
-        }
-        loop {
-            if apart == 1 {
-                while i < b.len && is_space_byte(b[i]) { i += 1 }
-                if i == b.len { break }
-                start = i
-            }
-            while i < b.len && !is_space_byte(b[i]) { i += 1 }
-            yield self[start..i]
-            apart = 1
-        }
+        for (from, to) in word_ranges(self.bytes()) { yield str_from_bytes(self.bytes()[from..to]) }
     }
 
-    pub fn find<P: Pattern>(self, wanted: P) -> Option<usize> {
+    pub fn find<P: Pattern>(self, wanted: P) -> Option<usize>
+        ensures result is Some(i) implies self.is_boundary(i)
+    {
         match wanted.find_in(self) {
             Some((i, _)) => Some(i)
             None => None
         }
     }
-    pub fn rfind<P: Pattern>(self, wanted: P) -> Option<usize> {
+    pub fn rfind<P: Pattern>(self, wanted: P) -> Option<usize>
+        ensures result is Some(i) implies self.is_boundary(i)
+    {
         match wanted.rfind_in(self) {
             Some((i, _)) => Some(i)
             None => None
@@ -498,12 +510,20 @@ impl str {
     }
     pub fn trim_start(self) -> str {
         var i = 0usize
-        while i < self.len && is_space_byte(self[i]) { i += 1 }
+        while i < self.len && is_space_byte(self[i])
+            invariant i <= self.len && (i == 0 || self[i - 1] < 0x80)
+        {
+            i += 1
+        }
         self[i..]
     }
     pub fn trim_end(self) -> str {
         var n = self.len
-        while n > 0 && is_space_byte(self[n - 1]) { n -= 1 }
+        while n > 0 && is_space_byte(self[n - 1])
+            invariant n <= self.len && (n == self.len || self[n] < 0x80)
+        {
+            n -= 1
+        }
         self[..n]
     }
 
@@ -580,9 +600,55 @@ impl str {
     }
 }
 
+pub fn line_ranges(b: [u8]) -> Iter<(usize, usize)> {
+    var start = 0usize
+    for i in byte_positions(b, b'\n') {
+        yield (start, without_cr(b, start, i))
+        start = i + 1
+    }
+    if start < b.len { yield (start, without_cr(b, start, b.len)) }
+}
+
 @inline
-fn without_cr(line: str) -> str {
-    if line.len > 0 && line[line.len - 1] == b'\r' { line[..line.len - 1] } else { line }
+fn without_cr(b: [u8], start: usize, end: usize) -> usize {
+    if end > start && b[end - 1] == b'\r' { end - 1 } else { end }
+}
+
+pub fn word_ranges(b: [u8]) -> Iter<(usize, usize)> {
+    let p = slice_ptr(b)
+    let (space, tab, four): (Simd<u8, 32>, Simd<u8, 32>, Simd<u8, 32>) = (
+        Simd.splat(b' '),
+        Simd.splat(b'\t'),
+        Simd.splat(4)
+    )
+    var (i, start) = (0usize, 0usize)
+    var apart = 1u32
+    while b.len - i >= 32 {
+        let v = simd_load<u8, 32>(p.add(i))
+        let spaces = simd_mask(v.lanes_eq(space) | (v - tab).lanes_le(four)) as u32
+        let behind = spaces << 1 | apart
+        let starts = behind & ~spaces
+        var ends = spaces & ~behind
+        while ends != 0 {
+            let before = starts & ~ends & (ends -% 1)
+            if before != 0 { start = i + 31 - before.leading_zeros() as usize }
+            yield (start, i + ends.trailing_zeros() as usize)
+            ends &= ends -% 1
+        }
+        if starts != 0 { start = i + 31 - starts.leading_zeros() as usize }
+        apart = spaces >> 31
+        i += 32
+    }
+    loop {
+        if apart == 1 {
+            while i < b.len && is_space_byte(b[i]) { i += 1 }
+            if i == b.len { break }
+            start = i
+        }
+        while i < b.len && !is_space_byte(b[i]) { i += 1 }
+        yield (start, i)
+        apart = 1
+    }
 }
 
 pub fn parse_int<T: Int>(text: [u8]) -> Option<T> {
@@ -1199,16 +1265,24 @@ test "integers from text" {
     expect "ff".to_int<u32>(16) == Some(255) && "-101".to_int<i8>(2) == Some(-5)
 }
 
-test "positions in malformed text" {
-    let cut = "\u{e9}\n\u{e9}"[1..4]
-    expect cut.len == 3 && cut.rfind('\n') == Some(1) && cut.rfind('\u{e9}') == None
-    expect cut.find('\u{fffd}') == Some(0) && cut.count('\u{fffd}') == 2
-    expect cut.strip_prefix('\u{fffd}') == Some("\n\u{e9}"[..2]) &&
-        cut.strip_suffix('\u{fffd}') == Some("\u{e9}\n"[1..])
-    expect cut.char_indices_rev().map(|(i, _)| i).collect() == [2, 1, 0]
-    var text = cut.to_string()
-    text.pop()
-    expect text.len == 2 && text.ends_with('\n')
+test "positions between characters of several bytes" {
+    let text = "\u{e9}\n\u{e9}"
+    expect text.len == 5 && text.rfind('\n') == Some(2) && text.rfind('\u{e9}') == Some(3)
+    expect text.find('\u{fffd}') == None && text.count('\u{e9}') == 2
+    expect text.strip_prefix('\u{e9}') == Some("\n\u{e9}") &&
+        text.strip_suffix('\u{e9}') == Some("\u{e9}\n")
+    expect text.char_indices_rev().map(|(i, _)| i).collect() == [3, 2, 0]
+    expect "\u{e9}a".strip_prefix("\u{e8}") == None && "\u{e9}".strip_suffix("\u{20ac}") == None
+    var whole = text.to_string()
+    whole.pop()
+    expect whole.len == 3 && whole.ends_with('\n')
+}
+
+test "malformed bytes are words and lines too" {
+    let bytes = b"\xa9 \xc3\r\n\xa9"
+    expect bytes.words().map(|w| w.len).collect() == [1, 1, 1]
+    expect bytes.lines().map(|l| l.len).collect() == [3, 1]
+    expect bytes.char_count() == 6
 }
 
 test "more ways to split" {

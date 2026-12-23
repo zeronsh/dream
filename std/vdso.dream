@@ -1,5 +1,5 @@
 use std.intrinsics.{addr_of_mut, call_system, int_to_ptr, on_arm, on_macos, thread_ptr}
-use std.rt.{c_str, entry_is_known, env_block}
+use std.rt.{c_bytes, entry_is_known, env_block}
 use std.sys
 
 const CLOCK_WORD: usize = 18
@@ -73,7 +73,7 @@ fn find(name: str) -> usize {
     if names == 0 || symbols == 0 { return 0 }
     for i in 0..count {
         let symbol = symbols +% i *% SYMBOL_BYTES
-        if half(symbol +% 6) != 0 && c_str(names +% small(symbol)) == name {
+        if half(symbol +% 6) != 0 && c_bytes(names +% small(symbol)) == name.bytes() {
             return base +% word(symbol +% 8)
         }
     }

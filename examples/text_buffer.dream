@@ -676,6 +676,12 @@ test "positions outside the text are refused" {
     expect b.text() == "abc"
 }
 
+fn char_start(text: str, from: usize) -> usize {
+    var at = min(from, text.len)
+    while !text.is_boundary(at) { at -= 1 }
+    at
+}
+
 test "random edits agree with a plain string" {
     provide Rand = Random.new(7)
     var b = Buffer.new("the quick brown fox\njumps over\nthe lazy dog\n")
@@ -684,20 +690,20 @@ test "random edits agree with a plain string" {
     let words = ["a", "\n", "xyz", "one two\nthree", "é"]
     for step in 0..400usize {
         if Rand.chance(0.6) || model.is_empty() {
-            let at = Rand.below(model.len as u64 + 1) as usize
+            let at = char_start(model, Rand.below(model.len as u64 + 1) as usize)
             let word = words[Rand.below(5) as usize]
             b.typing_at = None
             b.insert(at, word)?
             model.insert_str(at, word)
         } else {
-            let from = Rand.below(model.len as u64) as usize
-            let to = min(model.len, from + 1 + Rand.below(12) as usize)
+            let from = char_start(model, Rand.below(model.len as u64) as usize)
+            let to = char_start(model, from + 1 + Rand.below(12) as usize)
             b.delete(from, to)?
             model = "{model[..from]}{model[to..]}"
         }
         expect b.text() == model
         expect b.check()
-        let at = Rand.below(model.len as u64 + 1) as usize
+        let at = char_start(model, Rand.below(model.len as u64 + 1) as usize)
         let line = count_lines(model[..at])
         let start = match model[..at].rfind('\n') { Some(i) => i + 1, None => 0 }
         expect b.position(at) == Position { line, column: at - start }

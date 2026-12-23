@@ -1,7 +1,7 @@
 use std.intrinsics.{addr_of_mut, int_to_ptr, on_macos, slice_ptr, on_windows}
 use std.os.{IoError, OsEnv, OsFs, check}
 use std.process.OsProc
-use std.rt.c_str
+use std.rt.text_of_system
 use std.sys
 
 @derive(Debug, Eq)
@@ -173,7 +173,7 @@ fn asked(what: usize, key: usize, mut words: [u64; 10], mut texts: Vec<u8>) -> b
 fn text_at(at: u64) -> String
     needs Alloc
 {
-    if at == 0 { "".to_string() } else { c_str(at as usize).to_string() }
+    if at == 0 { "".to_string() } else { text_of_system(at as usize).to_string() }
 }
 
 fn user_of_macos(what: usize, key: usize) -> Option<User>

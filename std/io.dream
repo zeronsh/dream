@@ -1,9 +1,9 @@
 use std.alloc.Alloc
 use std.fmt.{Debug, Display, Fmt}
 use std.intrinsics.{
-    addr_of_mut, int_to_ptr, publish, slice_from_raw, slice_ptr, str_from_bytes, thread_ptr
+    addr_of_mut, int_to_ptr, publish, slice_from_raw, slice_ptr, thread_ptr
 }
-use std.rt.{exit, map_memory, unmap_memory, write_all}
+use std.rt.{exit, map_memory, unmap_memory, write_all, write_bytes}
 use std.room.Space
 use std.str.broken_part
 use std.string.String
@@ -87,15 +87,25 @@ impl OsOut {
         self.room = if is_enough { FIRST_ROOM } else { ROOM }
     }
     @noinline
-    fn spill(mut self, text: str) {
-        if self.room != ROOM { self.widen(text.len) }
-        if text.len > self.room -% self.used { self.flush() }
-        if text.len >= ROOM {
-            if !write_all(1, text) { exit(1) }
+    fn spill(mut self, bytes: [u8]) {
+        if self.room != ROOM { self.widen(bytes.len) }
+        if bytes.len > self.room -% self.used { self.flush() }
+        if bytes.len >= ROOM {
+            if !write_bytes(1, bytes) { exit(1) }
             return
         }
-        int_to_ptr<u8>(self.buffer +% self.used).copy_from(slice_ptr(text.bytes()), text.len)
-        self.used +%= text.len
+        int_to_ptr<u8>(self.buffer +% self.used).copy_from(slice_ptr(bytes), bytes.len)
+        self.used +%= bytes.len
+        publish()
+    }
+    @inline
+    fn put(mut self, bytes: [u8]) {
+        if self.buffer == 0 || bytes.len > self.room -% self.used {
+            self.spill(bytes)
+            return
+        }
+        int_to_ptr<u8>(self.buffer +% self.used).copy_from(slice_ptr(bytes), bytes.len)
+        self.used +%= bytes.len
         publish()
     }
     @noinline
@@ -114,21 +124,13 @@ impl OsOut {
 @root
 impl Out for OsOut {
     @inline
-    fn print(mut self, text: str) {
-        if self.buffer == 0 || text.len > self.room -% self.used {
-            self.spill(text)
-            return
-        }
-        int_to_ptr<u8>(self.buffer +% self.used).copy_from(slice_ptr(text.bytes()), text.len)
-        self.used +%= text.len
-        publish()
-    }
-    fn write(mut self, bytes: [u8]) { self.print(str_from_bytes(bytes)) }
+    fn print(mut self, text: str) { self.put(text.bytes()) }
+    fn write(mut self, bytes: [u8]) { self.put(bytes) }
     fn flush(mut self) {
         if self.used > 0 {
-            let pending = str_from_bytes(slice_from_raw(int_to_ptr<u8>(self.buffer), self.used))
+            let pending = slice_from_raw(int_to_ptr<u8>(self.buffer), self.used)
             self.used = 0
-            if !write_all(1, pending) { exit(1) }
+            if !write_bytes(1, pending) { exit(1) }
         }
     }
 }
@@ -150,10 +152,11 @@ impl SharedOut {
 }
 
 impl Out for SharedOut {
-    fn print(self, text: str) {
-        if text.len == 0 { return }
+    fn print(self, text: str) { self.write(text.bytes()) }
+    fn write(self, bytes: [u8]) {
+        if bytes.len == 0 { return }
         take_turn(self.lock)
-        let done = write_all(1, text)
+        let done = write_bytes(1, bytes)
         end_turn(self.lock)
         if !done { exit(1) }
     }
@@ -163,7 +166,6 @@ impl Out for SharedOut {
         end_turn(self.lock)
         if !done { exit(1) }
     }
-    fn write(self, bytes: [u8]) { self.print(str_from_bytes(bytes)) }
 }
 
 impl Release for SharedOut {
@@ -177,7 +179,7 @@ fn write_line(fd: i32, text: str) -> bool {
     var line: Space<u8, LINE_AT_ONCE> = Space.new()
     line.start().copy_from(slice_ptr(text.bytes()), text.len)
     line.start().add(text.len).store(b'\n')
-    write_all(fd, str_from_bytes(line.filled(text.len + 1)))
+    write_bytes(fd, line.filled(text.len + 1))
 }
 
 pub struct OsErr {}
@@ -188,7 +190,7 @@ impl Err for OsErr {
         write_all(2, text)
     }
     fn println(self, text: str) { write_line(2, text) }
-    fn write(self, bytes: [u8]) { self.print(str_from_bytes(bytes)) }
+    fn write(self, bytes: [u8]) { write_bytes(2, bytes) }
 }
 
 pub struct CollectOut {

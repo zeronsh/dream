@@ -1,0 +1,11 @@
+fn head(text: str, len: usize) -> str {
+    text[..len]
+}
+
+fn main(args: [str])
+    needs Out
+{
+    let text = "smörgåsbord"
+    Out.println(head(text, args.len + 3))
+    Out.println(head(text, args.len + 2))
+}

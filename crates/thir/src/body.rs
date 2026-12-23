@@ -69,6 +69,7 @@ pub mod fact {
     pub const HOLDS: u8 = 32;
     pub const CAST_EXACT: u8 = 64;
     pub const REQUIREMENTS_MET: u8 = 128;
+    pub const BETWEEN_CHARS: u8 = CAST_EXACT;
 }
 
 #[derive(Clone, Debug)]

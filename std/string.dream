@@ -69,7 +69,7 @@ impl String {
     @checked
     pub fn insert_str(mut self, at: usize, text: str)
         needs Alloc
-        requires at <= self.len
+        requires self.as_str().is_boundary(at)
         ensures self.len == old(self.len) + text.len
     {
         self.bytes.reserve(text.len)
@@ -81,7 +81,7 @@ impl String {
     @checked
     pub fn insert(mut self, at: usize, c: char)
         needs Alloc
-        requires at <= self.len
+        requires self.as_str().is_boundary(at)
     {
         var encoded = [0u8; 4]
         let n = encode_utf8(c, addr_of_mut(mut encoded).cast<u8>())
@@ -90,7 +90,8 @@ impl String {
     @checked
     pub fn remove(mut self, from: usize, to: usize)
         requires from <= to
-        requires to <= self.len
+        requires self.as_str().is_boundary(from)
+        requires self.as_str().is_boundary(to)
         ensures self.len == old(self.len) - (to - from)
     {
         let p = self.bytes.ptr
@@ -101,7 +102,8 @@ impl String {
     pub fn replace_range(mut self, from: usize, to: usize, text: str)
         needs Alloc
         requires from <= to
-        requires to <= self.len
+        requires self.as_str().is_boundary(from)
+        requires self.as_str().is_boundary(to)
     {
         self.remove(from, to)
         self.insert_str(from, text)
@@ -125,7 +127,10 @@ impl String {
         self.bytes.clear()
     }
     @inline
-    pub fn truncate(mut self, len: usize) {
+    @checked
+    pub fn truncate(mut self, len: usize)
+        requires len >= self.len || self.as_str().is_boundary(len)
+    {
         self.bytes.truncate(len)
     }
     pub fn reserve(mut self, extra: usize)

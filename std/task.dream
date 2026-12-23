@@ -15,7 +15,7 @@ use std.ring.{
     AT_ITS_PLACE, CALL, FOREVER, ONLY_DATA, OPEN, POLL, RECEIVE, Request, Ring, SEND, SYNC, WHOLE,
     WRITE, WRITE_PARTS, READ
 }
-use std.rt.{c_str, env_block, map_memory, unmap_memory}
+use std.rt.{c_bytes, env_block, map_memory, unmap_memory}
 use std.sync.Confined
 use std.sys
 use std.thread.runs_beside_others
@@ -1222,7 +1222,7 @@ fn epoll_is_wanted() -> bool {
     let block = env_block()
     var i = 0usize
     while block.add(i).load() != 0 {
-        if c_str(block.add(i).load()) == "DREAM_IO=epoll" { return true }
+        if c_bytes(block.add(i).load()) == b"DREAM_IO=epoll" { return true }
         i += 1
     }
     false

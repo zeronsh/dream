@@ -148,7 +148,7 @@ The `law`s and `ghost fn`s of shapes.dream may stand in shapes.proof.dream next 
         ("ghost self.steps", "ghost state changes only where `ghost` stands before it"),
     ]),
     topic!("collections", "Vec, Map, Set, MinHeap, iterators, generators", "\
-`[a, b]` is an array, or a Vec where one is expected. `Map` and `Set` keep the order of insertion; std.btree has sorted ones. Methods of `[T]` also work on Vec,
+`[a, b]` is an array, or a Vec where one is expected. `Map` and `Set` have no order to rely on; std.btree has sorted ones, `std.index.Index` finds entries that a list of your own keeps. Methods of `[T]` also work on Vec,
 those of `str` also on String. Iterators are lazy; `collect()` makes a Vec. The elements of `for x in xs` are borrowed. A function that returns `Iter<T>`
 and contains `yield` is a generator.", [
         ("ages.update(", "insert the start value if missing, then change it"),
@@ -156,6 +156,8 @@ and contains `yield` is a generator.", [
     ]),
     topic!("text", "str, String, char, bytes, formatting", "\
 Text is UTF-8; `len`, indices and slices count bytes, and `text[i]` is a `u8`: compare it with `b'x'`. `chars()` gives `char`s: compare them with `'x'`.
+A `str` is always whole characters: `text[a..b]` stops the program when an end is inside of one, `text.is_boundary(i)` asks. Ends from `find`, `len`
+and `char_indices` are right; for parts of something else cut `text.bytes()`, and `str.from_utf8(bytes)` gives an `Option`.
 Conversions give an `Option`: to_i64 to_u32 to_usize to_f64. `words()` splits at white space, `lines()` at line ends, `split(p)` at a char, a str or a function.
 Formats: `{x:>8}` right, `{x:<8}` left, `{x:^8}` middle, `{x:08}` zeros, `{x:x}` hex, `{x:b}` binary, `{x:.2}` decimals, `{x:?}` debug.", [
         ("r\"raw", "nothing is replaced in a raw string"),
