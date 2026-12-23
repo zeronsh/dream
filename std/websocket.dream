@@ -1,0 +1,550 @@
+use std.checksum.{from_base64, to_base64}
+use std.http.{Block, HttpError, Url}
+use std.httpwire.{Head, Limits, checked_text_of}
+use std.net.{Net, Socket}
+use std.os.IoError
+use std.sync.Atomic
+use std.task.{Cancelled, Channel}
+use std.time.{Duration, seconds}
+
+const MORE: u8 = 0
+const TEXT: u8 = 1
+const BINARY: u8 = 2
+const CLOSE: u8 = 8
+const PING: u8 = 9
+const PONG: u8 = 10
+const LAST: u8 = 0x80
+const MASKED: u8 = 0x80
+const LARGEST_HEAD: usize = 14
+const LARGEST_NOTE: usize = 125
+const GUID: str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+pub const NORMAL: u16 = 1000
+pub const GOING_AWAY: u16 = 1001
+const WRONG_PROTOCOL: u16 = 1002
+const NO_CODE: u16 = 1005
+const NO_TEXT: u16 = 1007
+const TOO_LARGE: u16 = 1009
+
+pub struct SocketSettings {
+    message: usize = 1048576
+    buffer: usize = 4096
+    quiet: Duration = seconds(30)
+    write_time: Duration = seconds(30)
+    origins: [str] = []
+    protocol: str = ""
+}
+
+pub enum Message {
+    Text(str)
+    Binary([u8])
+}
+
+struct Wire {
+    socket: view Socket
+    turn: Channel<bool>
+    closing: Atomic<u32>
+    write_time: Duration
+    masks: bool
+}
+
+impl Wire {
+    fn deliver(self, bytes: [u8])
+        needs Net, Io
+        fails IoError
+    {
+        self.turn.send(true) else { fail IoError.Cancelled }
+        defer self.leave()
+        let sent = try Io.within(self.write_time, || Net.write_all(self.socket, bytes)?)
+        match sent {
+            Ok(Some(_)) => {}
+            Ok(None) => { self.closing.store(1); fail IoError.TimedOut }
+            Err(Cancelled.Cancelled) => { self.closing.store(1); fail IoError.Cancelled }
+            Err(e @ IoError) => { self.closing.store(1); fail e }
+        }
+    }
+    fn leave(self)
+        needs Io
+    {
+        try self.turn.receive()
+    }
+    fn note(self, code: u8, bytes: [u8])
+        needs Net, Io, Rand
+        fails IoError
+    {
+        var frame = [0u8; LARGEST_HEAD + LARGEST_NOTE]
+        let count = min(bytes.len, LARGEST_NOTE)
+        let at = write_head(
+            mut frame,
+            code | LAST,
+            count,
+            if self.masks { Some(new_mask()) } else { None }
+        )
+        frame[at..at + count].copy_from(bytes[..count])
+        if self.masks {
+            let mask = [frame[at - 4], frame[at - 3], frame[at - 2], frame[at - 1]]
+            unmask(mut frame[at..at + count], mask)
+        }
+        self.deliver(frame[..at + count])?
+    }
+    fn close(self, code: u16, why: str)
+        needs Net, Io, Rand
+        fails IoError
+    {
+        if self.closing.swap(1) != 0 { return }
+        var body = [0u8; LARGEST_NOTE]
+        if code == NO_CODE {
+            self.note(CLOSE, [])?
+            return
+        }
+        let said = first_whole(why, LARGEST_NOTE - 2)
+        body[0] = (code >> 8) as u8
+        body[1] = (code & 0xff) as u8
+        body[2..2 + said.len].copy_from(said)
+        self.note(CLOSE, body[..2 + said.len])?
+    }
+}
+
+fn first_whole(text: str, most: usize) -> [u8]
+    ensures result.len <= most
+{
+    let bytes = text.bytes()
+    if bytes.len <= most { return bytes }
+    var end = most
+    while end > 0 && bytes[end] & 0xc0 == 0x80
+        invariant end <= most
+    {
+        end -= 1
+    }
+    bytes[..end]
+}
+
+fn new_mask() -> [u8; 4]
+    needs Rand
+{
+    (Rand.next() as u32).to_le_bytes()
+}
+
+fn write_head(mut into: [u8], first: u8, count: usize, mask: Option<[u8; 4]>) -> usize {
+    let flag = if mask is Some(_) { MASKED } else { 0 }
+    into[0] = first
+    var at = 2usize
+    if count < 126 {
+        into[1] = count as u8 | flag
+    } else if count < 65536 {
+        into[1] = 126 | flag
+        into.write_be(2, count as u16)
+        at = 4
+    } else {
+        into[1] = 127 | flag
+        into.write_be(2, count as u64)
+        at = 10
+    }
+    if mask is Some(m) {
+        into[at..at + 4].copy_from(m)
+        at += 4
+    }
+    at
+}
+
+fn unmask(mut bytes: [u8], mask: [u8; 4]) {
+    let half = u32.from_le_bytes(mask) as u64
+    let word = half | half << 32
+    let whole = bytes.len / 8
+    for i in 0..whole { bytes.write(i * 8, bytes.read<u64>(i * 8) ^ word) }
+    for i in whole * 8..bytes.len { bytes[i] ^= mask[i % 4] }
+}
+
+pub struct Outbox {
+    wire: view Wire
+    frame: Block
+}
+
+impl Outbox {
+    pub fn text(mut self, text: str)
+        needs Net, Io, Rand
+        fails IoError
+    {
+        self.send(TEXT, text.bytes())?
+    }
+    pub fn binary(mut self, bytes: [u8])
+        needs Net, Io, Rand
+        fails IoError
+    {
+        self.send(BINARY, bytes)?
+    }
+    pub fn close(self, code: u16 = NORMAL, why: str = "")
+        needs Net, Io, Rand
+        fails IoError
+    {
+        self.wire.close(code, why)?
+    }
+    pub fn is_open(self) -> bool { self.wire.closing.load() == 0 }
+    fn send(mut self, code: u8, bytes: [u8])
+        needs Net, Io, Rand
+        fails IoError
+    {
+        if self.wire.closing.load() != 0 { fail BrokenPipe }
+        var head = [0u8; LARGEST_HEAD]
+        let mask = if self.wire.masks { Some(new_mask()) } else { None }
+        let at = write_head(mut head, code | LAST, bytes.len, mask)
+        let size = at + bytes.len
+        if self.frame.size < size {
+            self.frame.free()
+            self.frame = Block.new(size.next_power_of_two())
+        }
+        self.frame.put_at(0, head[..at])
+        self.frame.put_at(at, bytes)
+        if mask is Some(m) { unmask(mut self.frame.part(at, bytes.len), m) }
+        self.wire.deliver(self.frame.all()[..size])?
+    }
+}
+
+struct Frame {
+    first: u8
+    head: usize
+    count: usize
+    mask: [u8; 4]
+}
+
+pub struct Inbox {
+    wire: view Wire
+    settings: SocketSettings
+    raw: Block
+    at: usize
+    end: usize
+    message: usize
+    filled: usize
+    code: u8
+    closed_with: u16
+}
+
+impl Inbox {
+    pub fn code(self) -> u16 { self.closed_with }
+    pub fn receive(mut self) -> Option<Message> from self
+        needs Net, Io, Rand
+        fails IoError, HttpError
+    {
+        let code = self.next_message() catch {
+            Malformed => {
+                try self.wire.close(WRONG_PROTOCOL, "")
+                fail Malformed
+            }
+            TooLarge => {
+                try self.wire.close(TOO_LARGE, "")
+                fail TooLarge
+            }
+            e @ HttpError => fail e
+            e @ IoError => fail e
+        }
+        if code == CLOSE { return None }
+        if code == TEXT &&
+            str.from_utf8(self.raw.all()[self.message..self.message + self.filled]) is None
+        {
+            try self.wire.close(NO_TEXT, "")
+            fail Malformed
+        }
+        let bytes = self.raw.all()[self.message..self.message + self.filled]
+        if code == BINARY { return Some(Binary(bytes)) }
+        Some(Text(str.from_utf8(bytes) else { "" }))
+    }
+    fn next_message(mut self) -> u8
+        needs Net, Io, Rand
+        fails IoError, HttpError
+    {
+        self.message = self.at
+        self.filled = 0
+        self.code = MORE
+        loop {
+            let frame = self.next_head()?
+            let code = frame.first & 0x0f
+            if code >= CLOSE {
+                self.fill(frame.head + frame.count)?
+                if self.take_note(code, frame)? { return CLOSE }
+                continue
+            }
+            if (code == MORE) != (self.code != MORE) { fail Malformed }
+            if code != MORE { self.code = code }
+            if frame.count > self.settings.message -| self.filled { fail TooLarge }
+            self.fill(frame.head + frame.count)?
+            let from = self.at + frame.head
+            if self.wire.masks == false { unmask(mut self.raw.part(from, frame.count), frame.mask) }
+            if self.filled == 0 {
+                self.message = from
+            } else {
+                self.raw.space().copy_within(from, frame.count, self.message + self.filled)
+            }
+            self.filled += frame.count
+            self.at = from + frame.count
+            if frame.first & LAST != 0 { return self.code }
+        }
+    }
+    fn take_note(mut self, code: u8, frame: Frame) -> bool
+        needs Net, Io, Rand
+        fails IoError, HttpError
+    {
+        let from = self.at + frame.head
+        self.at = from + frame.count
+        if self.wire.masks == false { unmask(mut self.raw.part(from, frame.count), frame.mask) }
+        let body = self.raw.all()[from..from + frame.count]
+        if code == PING {
+            if self.wire.closing.load() == 0 { self.wire.note(PONG, body)? }
+            return false
+        }
+        if code == PONG { return false }
+        if body.len == 1 { fail Malformed }
+        self.closed_with = if body.len == 0 { NO_CODE } else { body.read_be<u16>(0) }
+        if body.len > 2 && str.from_utf8(body[2..]) is None { fail Malformed }
+        if body.len > 0 && !may_be_sent(self.closed_with) { fail Malformed }
+        try self.wire.close(self.closed_with, "")
+        true
+    }
+    fn next_head(mut self) -> Frame
+        needs Net, Io, Rand
+        fails IoError, HttpError
+    {
+        self.fill(2)?
+        let first = self.raw.all()[self.at]
+        let second = self.raw.all()[self.at + 1]
+        let code = first & 0x0f
+        let is_note = code >= CLOSE
+        if first & 0x70 != 0 || code > PONG || code > BINARY && code < CLOSE { fail Malformed }
+        if (second & MASKED != 0) == self.wire.masks { fail Malformed }
+        let short = (second & 0x7f) as usize
+        if is_note && (short > LARGEST_NOTE || first & LAST == 0) { fail Malformed }
+        let sized = if short == 126 { 4usize } else if short == 127 { 10 } else { 2 }
+        let head = sized + if self.wire.masks { 0 } else { 4 }
+        self.fill(head)?
+        let bytes = self.raw.all()[self.at..self.at + head]
+        let count = match short {
+            126 => bytes.read_be<u16>(2) as u64
+            127 => bytes.read_be<u64>(2)
+            n => n as u64
+        }
+        if short == 126 && count < 126 || short == 127 && (count < 65536 || count >> 63 != 0) {
+            fail Malformed
+        }
+        if count > self.settings.message as u64 && !is_note { fail TooLarge }
+        let mask = if self.wire.masks {
+            [0u8; 4]
+        } else {
+            [bytes[head - 4], bytes[head - 3], bytes[head - 2], bytes[head - 1]]
+        }
+        Frame { first, head, count: count as usize, mask }
+    }
+    fn fill(mut self, count: usize)
+        needs Net, Io, Rand
+        fails IoError, HttpError
+    {
+        while self.end - self.at < count {
+            if self.raw.size - self.at < count { self.make_room(count) }
+            self.read_some()?
+        }
+    }
+    fn make_room(mut self, count: usize) {
+        if self.message + self.filled < self.at || self.message > 0 {
+            if self.filled > 0 { self.raw.space().copy_within(self.message, self.filled, 0) }
+            self.raw.space().copy_within(self.at, self.end - self.at, self.filled)
+            self.end -= self.at - self.filled
+            self.at = self.filled
+            self.message = 0
+        }
+        let needed = self.at + count
+        if self.raw.size < needed {
+            let most = self.settings.message + 2 * LARGEST_HEAD + LARGEST_NOTE
+            self.raw.grow(max(needed, min(self.raw.size * 2, most)))
+        }
+    }
+    fn read_some(mut self)
+        needs Net, Io, Rand
+        fails IoError, HttpError
+    {
+        var asked = false
+        loop {
+            let got = Io.within(
+                self.settings.quiet,
+                || Net.read(self.wire.socket, mut self.raw.after(self.end))?
+            ) catch {
+                Cancelled.Cancelled => fail IoError.Cancelled
+                e @ IoError => fail e
+            }
+            match got {
+                Some(0) => fail Ended
+                Some(n) => { self.end += n; return }
+                None => {
+                    if asked { fail HttpError.TimedOut }
+                    asked = true
+                    if self.wire.closing.load() == 0 { self.wire.note(PING, [])? }
+                }
+            }
+        }
+    }
+}
+
+fn may_be_sent(code: u16) -> bool {
+    code >= 1000 && code <= 1014 && code != 1004 && code != NO_CODE && code != 1006 ||
+        code >= 3000 && code < 5000
+}
+
+@internal
+pub fn converse<E>(
+    socket: Socket,
+    settings: SocketSettings,
+    masks: bool,
+    early: [u8],
+    body: once fn(mut Inbox, mut Outbox) fails E
+)
+    needs Net, Io, Alloc, Rand
+    fails E, IoError
+{
+    let wire = Wire {
+        socket,
+        turn: Channel.new(1),
+        closing: Atomic.new(0),
+        write_time: settings.write_time,
+        masks
+    }
+    var raw = Block.new(max(settings.buffer, 2 * LARGEST_HEAD + LARGEST_NOTE + early.len))
+    raw.put_at(0, early)
+    var inbox = Inbox {
+        wire,
+        settings,
+        raw,
+        at: 0,
+        end: early.len,
+        message: 0,
+        filled: 0,
+        code: MORE,
+        closed_with: 1006
+    }
+    var outbox = Outbox { wire, frame: Block.new(0) }
+    let outcome = try body(mut inbox, mut outbox)
+    try wire.close(if outcome is Ok(_) { NORMAL } else { 1011 }, "")
+    inbox.raw.free()
+    outbox.frame.free()
+    outcome?
+}
+
+@internal
+pub fn accept_key(key: str) -> Option<String>
+    needs Alloc
+{
+    if key.len != 24 || from_base64(key)?.len != 16 { return None }
+    Some(to_base64(sha1("{key}{GUID}".bytes())))
+}
+
+fn sha1(data: [u8]) -> [u8; 20]
+    needs Alloc
+{
+    var all = data.to_vec()
+    all.push(0x80)
+    while all.len % 64 != 56 { all.push(0) }
+    all.extend((data.len as u64 * 8).to_be_bytes())
+    var state = [0x67452301u32, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0]
+    for block in all.chunks(64) {
+        var w = [0u32; 80]
+        for i in 0..16usize { w[i] = block.read_be<u32>(i * 4) }
+        for i in 16..80usize {
+            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1)
+        }
+        var a = state[0]
+        var b = state[1]
+        var c = state[2]
+        var d = state[3]
+        var e = state[4]
+        for i in 0..80usize {
+            let (f, k) = if i < 20 {
+                (b & c | ~b & d, 0x5a827999u32)
+            } else if i < 40 {
+                (b ^ c ^ d, 0x6ed9eba1)
+            } else if i < 60 {
+                (b & c | b & d | c & d, 0x8f1bbcdc)
+            } else {
+                (b ^ c ^ d, 0xca62c1d6)
+            }
+            let next = a.rotate_left(5) +% f +% e +% k +% w[i]
+            e = d
+            d = c
+            c = b.rotate_left(30)
+            b = a
+            a = next
+        }
+        let added = [a, b, c, d, e]
+        for i in 0..5usize { state[i] +%= added[i] }
+    }
+    var out = [0u8; 20]
+    for i in 0..5usize { out.write_be(i * 4, state[i]) }
+    out
+}
+
+pub fn connect<E: Owned>(
+    url: str,
+    settings: SocketSettings,
+    body: once fn(mut Inbox, mut Outbox) fails E
+)
+    needs Net, Io, Alloc, Rand
+    fails E, IoError, HttpError
+{
+    let (secure, rest) = if url.strip_prefix("wss://") is Some(rest) {
+        (true, rest)
+    } else if url.strip_prefix("ws://") is Some(rest) {
+        (false, rest)
+    } else {
+        fail BadAddress
+    }
+    let plain: String = if secure { "https://{rest}" } else { "http://{rest}" }
+    let at = Url.parse(plain)?
+    let socket = if secure {
+        Net.dial_secure(at.host, at.port)?
+    } else {
+        Net.dial(at.host, at.port)?
+    }
+    defer Net.close(move socket)
+    var seed = [0u8; 16]
+    for i in 0..4usize { seed.write(i * 4, Rand.next() as u32) }
+    let key = to_base64(seed)
+    let host: String = if at.port == if secure { 443 } else { 80 } {
+        at.host.to_string()
+    } else {
+        "{at.host}:{at.port}"
+    }
+    var ask: String =
+        "GET {at.target} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n"
+    if settings.protocol.len > 0 { ask.push_str("Sec-WebSocket-Protocol: {settings.protocol}\r\n") }
+    ask.push_str("\r\n")
+    Net.write_all(socket, ask.bytes())?
+    let early = Io.within(settings.write_time, || read_answer(socket, key)?) catch {
+        Cancelled.Cancelled => fail IoError.Cancelled
+        e @ IoError => fail e
+        e @ HttpError => fail e
+    }
+    let Some(early) = move early else { fail HttpError.TimedOut }
+    converse(socket, settings, true, early, body)?
+}
+
+fn read_answer(socket: Socket, key: str) -> Vec<u8>
+    needs Net, Io, Alloc
+    fails IoError, HttpError
+{
+    var raw: Vec<u8> = [0; 4096]
+    var end = 0usize
+    var head = Head {}
+    head.begin(Response)
+    loop {
+        let whole = head.read(raw[..end], Limits {}) catch { _ => fail Malformed }
+        if whole { break }
+        if end == raw.len { raw.resize(raw.len * 2, 0) }
+        let n = Net.read(socket, mut raw[end..])?
+        if n == 0 { fail Ended }
+        end += n
+    }
+    if head.status != 101 { fail Refuse(head.status) }
+    var given = false
+    for f in head.fields {
+        if checked_text_of(raw, f.name, f.name_end).eq_ignore_case("sec-websocket-accept") {
+            given = Some(checked_text_of(raw, f.value, f.value_end).to_string()) == accept_key(key)
+        }
+    }
+    if !given { fail Malformed }
+    raw[head.at..end].to_vec()
+}

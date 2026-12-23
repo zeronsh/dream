@@ -10,6 +10,7 @@ use std.net.{Listener, Net, Socket}
 use std.os.{File, Fs, IoError}
 use std.task.{Cancelled, Channel}
 use std.time.{Duration, Weekday, millis, seconds}
+use std.websocket.{Inbox, Outbox, SocketSettings, accept_key, converse as converse_by_frames}
 
 const FILE_PART: u64 = 1 << 23
 
@@ -165,19 +166,20 @@ pub fn encode_text(text: str) -> String
     out
 }
 
-struct Block {
+@internal
+pub struct Block {
     at: usize
     size: usize
 }
 
 impl Block {
-    fn new(size: usize) -> Block {
+    pub fn new(size: usize) -> Block {
         if size == 0 { return Block { at: 1, size: 0 } }
         let at = take_bytes(size)
         mut_slice_from_raw(int_to_ptr<u8>(at), size).fill(0)
         Block { at, size }
     }
-    fn grow(mut self, size: usize)
+    pub fn grow(mut self, size: usize)
         requires size >= self.size
     {
         let more = Block.new(size)
@@ -186,21 +188,27 @@ impl Block {
         self.at = more.at
         self.size = more.size
     }
-    fn free(self) {
+    pub fn free(self) {
         if self.size > 0 { give_bytes(self.at, self.size) }
     }
     @inline
-    fn all(self) -> [u8] { slice_from_raw(int_to_ptr<u8>(self.at), self.size) }
+    pub fn all(self) -> [u8] { slice_from_raw(int_to_ptr<u8>(self.at), self.size) }
     @inline
-    fn space(mut self) -> mut [u8] { mut_slice_from_raw(int_to_ptr<u8>(self.at), self.size) }
+    pub fn space(mut self) -> mut [u8] { mut_slice_from_raw(int_to_ptr<u8>(self.at), self.size) }
     @checked
-    fn after(mut self, at: usize) -> mut [u8]
+    pub fn after(mut self, at: usize) -> mut [u8]
         requires at <= self.size
     {
         mut_slice_from_raw(int_to_ptr<u8>(self.at + at), self.size - at)
     }
     @checked
-    fn put_at(mut self, at: usize, bytes: [u8])
+    pub fn part(mut self, at: usize, count: usize) -> mut [u8]
+        requires at <= self.size && count <= self.size - at
+    {
+        mut_slice_from_raw(int_to_ptr<u8>(self.at + at), count)
+    }
+    @checked
+    pub fn put_at(mut self, at: usize, bytes: [u8])
         requires at <= self.size && bytes.len <= self.size - at
     {
         int_to_ptr<u8>(self.at + at).copy_from(slice_ptr(bytes), bytes.len)
@@ -244,9 +252,35 @@ pub linear struct Reply {
     body: Body
     received: u64
     waits: bool
+    has_more: bool
     settings: Settings
     second: i64
     date: [u8; 29]
+}
+
+fn has_word(request: Request, name: str, word: str) -> bool {
+    for (field, value) in request.headers() {
+        if !field.eq_ignore_case(name) { continue }
+        for part in value.split(',') {
+            if part.trim().eq_ignore_case(word) { return true }
+        }
+    }
+    false
+}
+
+fn without_port(host: str) -> str {
+    let end = if host.starts_with("[") { host.find("]") } else { host.find(":") }
+    match end {
+        Some(n) => host[..n]
+        None => host
+    }
+}
+
+fn may_come_from(request: Request, origins: [str]) -> bool {
+    let Some(origin) = request.header("origin") else { return true }
+    if origins.contains("*") || origins.contains(origin) { return true }
+    let Some((_, host)) = origin.split_once("://") else { return false }
+    without_port(host).eq_ignore_case(without_port(request.host))
 }
 
 fn has_no_body(status: u16) -> bool {
@@ -291,6 +325,7 @@ impl Reply {
             body: Body {}
             received: 0
             waits: false
+            has_more: false
             settings
             second: -1
             date: [0; 29]
@@ -425,6 +460,38 @@ impl Reply {
         fails IoError
     {
         Net.far(self.socket)?
+    }
+    pub fn websocket<E>(
+        mut self,
+        request: Request,
+        settings: SocketSettings,
+        body: once fn(mut Inbox, mut Outbox) fails E
+    )
+        needs Net, Io, Alloc, Rand
+        fails E, IoError, HttpError
+    {
+        if self.stage != Fresh { fail TooLate }
+        let key = request.header("sec-websocket-key").and_then(|k| accept_key(k))
+        let is_asked =
+            has_word(request, "upgrade", "websocket") && has_word(request, "connection", "upgrade")
+        if !is_asked || request.method != "GET" || request.minor == 0 { fail Refuse(426) }
+        if request.header("sec-websocket-version") != Some("13") { fail Refuse(426) }
+        let Some(key) = move key else { fail Refuse(400) }
+        if self.has_more { fail Refuse(400) }
+        if !may_come_from(request, settings.origins) { fail Refuse(403) }
+        self.room(256)?
+        self.put_text("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {key}\r\n")
+        if settings.protocol.len > 0 &&
+            has_word(request, "sec-websocket-protocol", settings.protocol)
+        {
+            self.room(settings.protocol.len + 32)?
+            self.put_text("Sec-WebSocket-Protocol: {settings.protocol}\r\n")
+        }
+        self.put(b"\r\n")
+        self.stage = Finished
+        self.closes = true
+        self.send_until(self.filled)?
+        converse_by_frames(self.socket, settings, false, [], body)?
     }
     fn end_head(mut self, length: Option<u64>) {
         if !has_no_body(self.status) {
@@ -837,6 +904,7 @@ fn exchange(
         }
         let head_end = start + head.at
         reply.begin(head, input[start..].starts_with(b"HEAD "))
+        reply.has_more = end > head_end
         var body_end = head_end
         var elsewhere = false
         var trouble: Option<HttpError> = None
