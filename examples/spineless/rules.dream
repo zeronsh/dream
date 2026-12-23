@@ -4,6 +4,8 @@ pub const PLACES: usize = 0x0800_0000
 
 pub const BLOCKS: usize = 0x0100_0000
 
+pub const PULL: i32 = 1000
+
 pub const ALL_GAPS: i64 = PLACES as i64 * LIMIT as i64
 
 @derive(Eq)
@@ -13,8 +15,9 @@ pub enum Kids { Row, Column }
 pub struct Span {
     least: i32
     most: i32
+    pull: i32
 
-    invariant 0 <= least && least <= most && most <= LIMIT
+    invariant 0 <= least && least <= most && most <= LIMIT && 0 <= pull && pull <= PULL
 }
 
 @derive(Eq)
@@ -28,12 +31,14 @@ pub struct Style {
     invariant 0 <= padding && padding <= LIMIT / 2 && 0 <= gap && gap <= LIMIT
 }
 
-pub const ANY: Span = Span { least: 0, most: LIMIT }
+pub const ANY: Span = Span { least: 0, most: LIMIT, pull: 0 }
+
+pub const FILL: Span = Span { least: 0, most: LIMIT, pull: 1 }
 
 pub fn fixed(size: i32) -> Span
     requires 0 <= size && size <= LIMIT
 {
-    Span { least: size, most: size }
+    Span { least: size, most: size, pull: 0 }
 }
 
 pub fn gaps(gap: i32, kids: usize) -> i64
@@ -45,7 +50,19 @@ pub fn gaps(gap: i32, kids: usize) -> i64
     if kids <= 1 { 0 } else { gap as i64 * (kids as i64 - 1) }
 }
 
-fn within(span: Span, v: i64) -> i32 { max(span.least as i64, min(v, span.most as i64)) as i32 }
+pub fn within(least: i32, most: i32, v: i64) -> i32 {
+    max(least as i64, min(v, most as i64)) as i32
+}
+
+pub fn span(style: Style, wide: bool) -> Span { if wide { style.width } else { style.height } }
+
+pub fn is_line(style: Style, wide: bool) -> bool { (style.kids == Row) == wide }
+
+pub fn edges(style: Style, wide: bool, kids: usize) -> i64
+    requires kids <= PLACES
+{
+    2 * style.padding as i64 + if is_line(style, wide) { gaps(style.gap, kids) } else { 0 }
+}
 
 pub ghost fn together(parent: [usize], size: [i32], p: usize, boxes: usize) -> i64
     requires boxes <= parent.len && boxes <= size.len
@@ -71,55 +88,171 @@ pub ghost fn greatest(parent: [usize], size: [i32], p: usize, boxes: usize) -> i
     }
 }
 
-pub ghost fn width(style: Style, parent: [usize], kids: usize, x: [i32], s: usize) -> i32
-    requires x.len <= parent.len && kids <= PLACES
+pub ghost fn natural_size(
+    style: Style,
+    wide: bool,
+    parent: [usize],
+    kids: usize,
+    size: [i32],
+    s: usize
+) -> i32
+    requires size.len <= parent.len && kids <= PLACES
 {
-    let inside = if style.kids == Row {
-        gaps(style.gap, kids) + together(parent, x, s, x.len)
+    let inside = if is_line(style, wide) {
+        together(parent, size, s, size.len)
     } else {
-        greatest(parent, x, s, x.len)
+        greatest(parent, size, s, size.len)
     }
-    within(style.width, 2 * style.padding as i64 + inside)
+    within(span(style, wide).least, span(style, wide).most, edges(style, wide, kids) + inside)
 }
 
-pub ghost fn height(style: Style, parent: [usize], kids: usize, y: [i32], s: usize) -> i32
-    requires y.len <= parent.len && kids <= PLACES
+pub fn pulled(size: i32, pull: i32, least: i32, most: i32, level: i64) -> i32
+    requires 0 <= least && least <= most && most <= LIMIT && 0 <= pull && pull <= PULL
+    requires 0 <= size && size <= LIMIT && -(LIMIT as i64) <= level && level <= LIMIT as i64
+    ensures 0 <= result && result <= LIMIT
 {
-    let inside = if style.kids == Column {
-        gaps(style.gap, kids) + together(parent, y, s, y.len)
+    max(least as i64, min(size as i64 + pull as i64 * level, most as i64)) as i32
+}
+
+pub ghost fn all_sizes(size: [i32]) -> bool {
+    forall s in 0..size.len: 0 <= size[s] && size[s] <= LIMIT
+}
+
+pub ghost fn in_reach(level: i64) -> bool { -(LIMIT as i64) <= level && level <= LIMIT as i64 }
+
+pub ghost fn handed_out(
+    parent: [usize],
+    styles: [Style],
+    wide: bool,
+    size: [i32],
+    p: usize,
+    level: i64,
+    boxes: usize
+) -> i64
+    requires boxes <= parent.len &&
+        boxes <= size.len &&
+        boxes <= styles.len &&
+        all_sizes(size) &&
+        in_reach(level)
+{
+    if boxes == 0 {
+        0
     } else {
-        greatest(parent, y, s, y.len)
+        let s = boxes - 1
+        let one = span(styles[s], wide)
+        handed_out(parent, styles, wide, size, p, level, s) + if parent[s] == p {
+            pulled(size[s], one.pull, one.least, one.most, level) as i64
+        } else {
+            0
+        }
     }
-    within(style.height, 2 * style.padding as i64 + inside)
+}
+
+pub ghost fn is_highest(
+    parent: [usize],
+    styles: [Style],
+    wide: bool,
+    size: [i32],
+    p: usize,
+    room: i64,
+    level: i64
+) -> bool
+    requires size.len <= parent.len && size.len <= styles.len && all_sizes(size)
+{
+    in_reach(level) &&
+        (level == -(LIMIT as i64) ||
+            handed_out(parent, styles, wide, size, p, level, size.len) <= room) &&
+        (level == LIMIT as i64 ||
+            handed_out(parent, styles, wide, size, p, level + 1, size.len) > room)
+}
+
+pub ghost fn is_stretched(styles: [Style], wide: bool, s: usize) -> bool
+    requires s < styles.len
+{
+    s != 0 && span(styles[s], wide).pull != 0
+}
+
+pub ghost fn final_size(styles: [Style], wide: bool, natural: [i32], given: [i32], s: usize) -> i32
+    requires s < styles.len && s < natural.len && s < given.len
+{
+    if is_stretched(styles, wide, s) { given[s] } else { natural[s] }
+}
+
+pub ghost fn has_its_share(
+    parent: [usize],
+    styles: [Style],
+    count: [usize],
+    wide: bool,
+    natural: [i32],
+    given: [i32],
+    level: [i64],
+    s: usize
+) -> bool
+    requires natural.len <= parent.len &&
+        natural.len <= styles.len &&
+        natural.len <= count.len &&
+        given.len == natural.len &&
+        all_sizes(natural) &&
+        s < natural.len
+{
+    parent[s] < natural.len && parent[s] < level.len && {
+        let p = parent[s]
+        let one = span(styles[s], wide)
+        count[p] <= PLACES && {
+            let room = final_size(styles, wide, natural, given, p) as i64 -
+                edges(styles[p], wide, count[p])
+            if is_line(styles[p], wide) {
+                is_highest(parent, styles, wide, natural, p, room, level[p]) &&
+                    given[s] == pulled(natural[s], one.pull, one.least, one.most, level[p])
+            } else {
+                given[s] == within(one.least, one.most, room)
+            }
+        }
+    }
 }
 
 pub ghost fn is_laid_out(
     parent: [usize],
     styles: [Style],
     count: [usize],
-    x: [i32],
-    y: [i32]
+    wide: bool,
+    natural: [i32],
+    given: [i32],
+    level: [i64]
 ) -> bool {
-    x.len <= parent.len &&
-        y.len == x.len &&
-        x.len <= styles.len &&
-        x.len <= count.len &&
-        forall s in 0..x.len: s == 0 || parent[s] != usize.MAX implies
+    natural.len <= parent.len &&
+        natural.len <= styles.len &&
+        natural.len <= count.len &&
+        given.len == natural.len &&
+        all_sizes(natural) &&
+        forall s in 0..natural.len: lives(parent, s) implies
             count[s] <= PLACES &&
-                x[s] == width(styles[s], parent, count[s], x, s) &&
-                y[s] == height(styles[s], parent, count[s], y, s)
+                natural[s] == natural_size(styles[s], wide, parent, count[s], natural, s) &&
+                (is_stretched(styles, wide, s) implies
+                    has_its_share(parent, styles, count, wide, natural, given, level, s))
 }
 
 pub ghost fn lives(parent: [usize], s: usize) -> bool {
     s == 0 || s < parent.len && parent[s] < s && lives(parent, parent[s])
 }
 
-pub ghost fn start(kids: [usize; 0x0800_0000], size: [i32], gap: i32, i: usize) -> i64 {
+pub ghost fn start(
+    kids: [usize; 0x0800_0000],
+    styles: [Style],
+    wide: bool,
+    natural: [i32],
+    given: [i32],
+    gap: i32,
+    i: usize
+) -> i64
+    requires natural.len <= styles.len && given.len == natural.len
+{
     if i == 0 || i > PLACES {
         0
     } else {
-        start(kids, size, gap, i - 1) +
-            (if kids[i - 1] < size.len { size[kids[i - 1]] as i64 } else { 0 }) +
+        let s = kids[i - 1]
+        start(kids, styles, wide, natural, given, gap, i - 1) +
+            (if s < natural.len { final_size(styles, wide, natural, given, s) as i64 } else { 0 }) +
             gap as i64
     }
 }

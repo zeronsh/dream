@@ -1,0 +1,835 @@
+use blocks.{Rule, held}
+use level.{all_pull, eight, four, is_level, level, spread}
+use marks.Marks
+use rules.{BLOCKS, LIMIT, pulled}
+use side.{
+    NEVER, Trace, all_are_told, how_many, is_told, knows, lists_only, none_is_seen,
+    one_more_is_seen, small
+}
+use tree.Tree
+
+pub struct Share<S: Marks> {
+    pull: Vec<i32>
+    given: Vec<i32>
+    bends: Vec<bool>
+    low: S
+    ghost level: [i64; 0x0800_0000]
+    ghost trace: Trace
+}
+
+pub fn whole(size: [i32], pull: [i32], given: [i32], s: usize) -> i32
+    requires s < size.len && s < pull.len && s < given.len
+{
+    if pull[s] == 0 { size[s] } else { given[s] }
+}
+
+pub ghost fn all_known(
+    owner: [usize],
+    rules: [Rule],
+    size: [i32],
+    pull: [i32],
+    given: [i32]
+) -> bool {
+    all_pull(size, pull, rules) &&
+        given.len == size.len &&
+        size.len == 8 * owner.len &&
+        small(size) &&
+        small(given)
+}
+
+pub ghost fn gets_its_share(
+    owner: [usize],
+    rules: [Rule],
+    size: [i32],
+    pull: [i32],
+    given: [i32],
+    level: [i64; 0x0800_0000],
+    s: usize
+) -> bool
+    requires all_known(owner, rules, size, pull, given) && s < size.len
+{
+    owner[s / 8] < min(size.len, level.len) && {
+        let p = owner[s / 8]
+        let room = whole(size, pull, given, p) as i64 - rules[p].own
+        if rules[p].along {
+            is_level(owner, size, pull, rules, p, room, level[p]) &&
+                given[s] == pulled(size[s], pull[s], rules[s].least, rules[s].most, level[p])
+        } else {
+            given[s] == held(room, rules[s])
+        }
+    }
+}
+
+pub ghost fn fitting<S: Marks>(r: Share<S>, t: Tree, rules: [Rule], size: [i32]) -> bool {
+    size.len == t.first.len &&
+        all_known(t.owner, rules, size, r.pull, r.given) &&
+        r.bends.len == size.len &&
+        lists_only(r.low, t.owner, t.first) &&
+        forall s in 0..size.len: r.pull[s] != 0 implies s >= 8
+}
+
+pub ghost fn is_fine<S: Marks>(r: Share<S>, t: Tree, rules: [Rule], size: [i32], s: usize) -> bool
+    requires fitting(r, t, rules, size) && s < size.len
+{
+    r.pull[s] == 0 ||
+        !r.bends[t.owner[s / 8]] ||
+        r.low.has(t.first[t.owner[s / 8]]) ||
+        gets_its_share(t.owner, rules, size, r.pull, r.given, r.level, s)
+}
+
+ghost fn others_keep_their_share(
+    owner: [usize],
+    rules: [Rule],
+    size: [i32],
+    pull: [i32],
+    was: [i32],
+    given: [i32],
+    level: [i64; 0x0800_0000],
+    s: usize,
+    i: usize
+)
+    requires all_known(owner, rules, size, pull, was) &&
+        all_known(owner, rules, size, pull, given) &&
+        s < size.len &&
+        i < size.len
+    requires i != s &&
+        owner[i / 8] != s &&
+        was[i] == given[i] &&
+        forall j in 0..size.len: j != s implies given[j] == was[j]
+    requires gets_its_share(owner, rules, size, pull, was, level, i)
+    ensures gets_its_share(owner, rules, size, pull, given, level, i)
+{}
+
+pub ghost fn is_passed_on<S: Marks>(was: S, t: Tree, before: [i32], now: [i32], b: usize) -> bool {
+    was.has(b) ||
+        b < t.owner.len &&
+            t.owner[b] < before.len &&
+            t.owner[b] < now.len &&
+            now[t.owner[b]] != before[t.owner[b]]
+}
+
+ghost fn it_stays_passed_on<S: Marks>(
+    was: S,
+    t: Tree,
+    before: [i32],
+    mid: [i32],
+    now: [i32],
+    from: usize,
+    to: usize,
+    b: usize
+)
+    requires mid.len == before.len && now.len == before.len && is_passed_on(was, t, before, mid, b)
+    requires forall i in 0..now.len: i < from || to <= i implies now[i] == mid[i]
+    requires forall i in from..min(to, now.len): mid[i] == before[i]
+    ensures is_passed_on(was, t, before, now, b)
+{}
+
+ghost fn a_list_passes_on<S: Marks>(
+    was: S,
+    mid: S,
+    t: Tree,
+    before: [i32],
+    between: [i32],
+    now: [i32],
+    p: usize,
+    b: usize
+)
+    requires between.len == before.len && now.len == before.len && before.len == 8 * t.owner.len
+    requires is_passed_on(was, t, before, between, b) ||
+        is_passed_on(mid, t, between, now, b) && !mid.has(b)
+    requires forall i in 0..now.len: if t.owner[i / 8] == p {
+        between[i] == before[i]
+    } else {
+        now[i] == between[i]
+    }
+    ensures is_passed_on(was, t, before, now, b)
+{}
+
+fn hand_out<S: Marks>(mut r: Share<S>, t: Tree, rules: [Rule], size: [i32], s: usize, v: i32)
+    requires fitting(r, t, rules, size) &&
+        8 <= s &&
+        s < size.len &&
+        r.pull[s] != 0 &&
+        0 <= v &&
+        v <= LIMIT
+    ensures fitting(r, t, rules, size) &&
+        identical(r.pull, old(r).pull) &&
+        identical(r.bends, old(r).bends) &&
+        identical(r.level, old(r).level)
+    ensures r.given[s] == v && forall i in 0..size.len: i != s implies r.given[i] == old(r).given[i]
+    ensures r.low.end() == old(r).low.end() && r.low.most() == old(r).low.most()
+    ensures forall b in 0..s / 8 + 1: r.low.has(b) == old(r).low.has(b)
+    ensures forall b in 0..r.low.end(): r.low.has(b) implies
+        old(r).low.has(b) || b < t.owner.len && t.owner[b] == s && v != old(r).given[s]
+    ensures forall i in 0..size.len: i != s && is_fine(old(r), t, rules, size, i) implies
+        is_fine(r, t, rules, size, i)
+{
+    assert r.given.len == size.len
+    if v != r.given[s] {
+        r.given[s] = v
+        if r.bends[s] && t.first[s] != 0 { r.low.mark(t.first[s]) }
+        assert small(r.given)
+        assert lists_only(r.low, t.owner, t.first)
+        assert all_known(t.owner, rules, size, r.pull, r.given)
+        assert fitting(r, t, rules, size)
+        assert forall i in 0..size.len: r.pull[i] != 0 && r.bends[s] && t.owner[i / 8] == s implies
+            r.low.has(t.first[t.owner[i / 8]])
+        assert forall i in 0..size.len: i != s &&
+            t.owner[i / 8] != s &&
+            gets_its_share(t.owner, rules, size, r.pull, old(r).given, r.level, i) implies
+            gets_its_share(
+                t.owner,
+                rules,
+                size,
+                r.pull,
+                r.given,
+                r.level,
+                i
+            ) by others_keep_their_share(
+                t.owner,
+                rules,
+                size,
+                r.pull,
+                old(r).given,
+                r.given,
+                r.level,
+                s,
+                i
+            )
+    }
+}
+
+ghost fn a_level_is_set(
+    owner: [usize],
+    rules: [Rule],
+    size: [i32],
+    pull: [i32],
+    given: [i32],
+    was: [i64; 0x0800_0000],
+    now: [i64; 0x0800_0000],
+    p: usize,
+    s: usize
+)
+    requires all_known(owner, rules, size, pull, given) &&
+        s < size.len &&
+        owner[s / 8] != p &&
+        gets_its_share(owner, rules, size, pull, given, was, s)
+    requires forall i in 0..was.len: i != p implies now[i] == was[i]
+    ensures gets_its_share(owner, rules, size, pull, given, now, s)
+{}
+
+pub ghost fn is_turned<S: Marks>(
+    r: Share<S>,
+    t: Tree,
+    rules: [Rule],
+    size: [i32],
+    p: usize,
+    from: usize,
+    s: usize
+) -> bool
+    requires fitting(r, t, rules, size) && s < size.len
+{
+    is_fine(r, t, rules, size, s) || t.owner[s / 8] == p && from <= s
+}
+
+fn share_block<S: Marks>(
+    mut r: Share<S>,
+    t: Tree,
+    rules: [Rule],
+    size: [i32],
+    b: usize,
+    room: i64,
+    lvl: i64
+)
+    requires fitting(r, t, rules, size) &&
+        1 <= b &&
+        b < t.owner.len &&
+        t.owner[b] < size.len &&
+        r.level[t.owner[b]] == lvl &&
+        -(LIMIT as i64) <= lvl &&
+        lvl <= LIMIT as i64
+    requires room == whole(size, r.pull, r.given, t.owner[b]) as i64 - rules[t.owner[b]].own
+    requires rules[t.owner[b]].along implies
+        is_level(t.owner, size, r.pull, rules, t.owner[b], room, lvl)
+    requires forall i in 0..size.len: is_turned(r, t, rules, size, t.owner[b], 8 * b, i)
+    ensures fitting(r, t, rules, size) &&
+        identical(r.pull, old(r).pull) &&
+        identical(r.bends, old(r).bends) &&
+        identical(r.level, old(r).level)
+    ensures r.low.end() == old(r).low.end() && r.low.most() == old(r).low.most()
+    ensures forall i in 0..size.len: i / 8 != b implies r.given[i] == old(r).given[i]
+    ensures forall c in 0..b + 1: r.low.has(c) == old(r).low.has(c)
+    ensures forall c in 0..r.low.end(): r.low.has(c) implies
+        is_passed_on(old(r).low, t, old(r).given, r.given, c)
+    ensures forall i in 0..size.len: is_turned(r, t, rules, size, t.owner[b], 8 * b + 8, i)
+{
+    assert rules.len == size.len
+    let along = rules[t.owner[b]].along
+    for k in 0..8
+        invariant fitting(r, t, rules, size) &&
+            identical(r.pull, old(r).pull) &&
+            identical(r.bends, old(r).bends) &&
+            identical(r.level, old(r).level)
+        invariant r.low.end() == old(r).low.end() && r.low.most() == old(r).low.most()
+        invariant forall i in 0..size.len: i / 8 != b implies r.given[i] == old(r).given[i]
+        invariant forall c in 0..b + 1: r.low.has(c) == old(r).low.has(c)
+        invariant forall i in 8 * b + k..8 * b + 8: r.given[i] == old(r).given[i]
+        invariant forall c in 0..r.low.end(): r.low.has(c) implies
+            is_passed_on(old(r).low, t, old(r).given, r.given, c)
+        invariant forall i in 0..size.len: is_turned(r, t, rules, size, t.owner[b], 8 * b + k, i)
+    {
+        let s = 8 * b + k
+        assert r.pull.len == size.len && rules.len == size.len
+        if r.pull[s] != 0 {
+            ghost let mid = r
+            hand_out(mut r, t, rules, size, s, if along {
+                pulled(size[s], r.pull[s], rules[s].least, rules[s].most, lvl)
+            } else {
+                held(room, rules[s])
+            })
+            assert gets_its_share(t.owner, rules, size, r.pull, r.given, r.level, s)
+            assert forall c in 0..r.low.end(): r.low.has(c) && mid.low.has(c) implies
+                is_passed_on(old(r).low, t, old(r).given, r.given, c) by it_stays_passed_on(
+                    old(r).low,
+                    t,
+                    old(r).given,
+                    mid.given,
+                    r.given,
+                    s,
+                    s + 1,
+                    c
+                )
+        }
+    }
+}
+
+ghost fn the_others_stay_fine<S: Marks>(
+    was: Share<S>,
+    r: Share<S>,
+    t: Tree,
+    rules: [Rule],
+    size: [i32],
+    list: usize,
+    i: usize
+)
+    requires fitting(was, t, rules, size) &&
+        fitting(r, t, rules, size) &&
+        identical(r.pull, was.pull) &&
+        identical(r.given, was.given)
+    requires 1 <= list &&
+        list < t.owner.len &&
+        t.owner[list] < size.len &&
+        t.first[t.owner[list]] == list &&
+        r.low.end() == was.low.end()
+    requires forall b in 0..r.low.end(): r.low.has(b) == (b != list && was.low.has(b))
+    requires forall q in 0..r.level.len: q != t.owner[list] implies r.level[q] == was.level[q]
+    requires identical(r.bends, was.bends) &&
+        i < size.len &&
+        t.owner[i / 8] != t.owner[list] &&
+        is_fine(was, t, rules, size, i)
+    ensures is_fine(r, t, rules, size, i)
+{
+    if r.pull[i] != 0 {
+        assert t.owner[t.first[t.owner[i / 8]]] == t.owner[i / 8]
+        if gets_its_share(t.owner, rules, size, was.pull, was.given, was.level, i) {
+            a_level_is_set(
+                t.owner,
+                rules,
+                size,
+                r.pull,
+                r.given,
+                was.level,
+                r.level,
+                t.owner[list],
+                i
+            )
+        }
+    }
+}
+
+fn open_list<S: Marks>(mut r: Share<S>, t: Tree, rules: [Rule], size: [i32], list: usize) -> i64
+    requires fitting(r, t, rules, size) &&
+        list < r.low.end() &&
+        r.low.has(list) &&
+        forall i in 0..size.len: is_fine(r, t, rules, size, i)
+    ensures fitting(r, t, rules, size) &&
+        identical(r.pull, old(r).pull) &&
+        identical(r.bends, old(r).bends) &&
+        identical(r.given, old(r).given)
+    ensures r.low.end() == old(r).low.end() && r.low.most() == old(r).low.most()
+    ensures 1 <= list &&
+        list < t.owner.len &&
+        t.owner[list] < size.len &&
+        t.first[t.owner[list]] == list
+    ensures forall b in 0..r.low.end(): r.low.has(b) == (b != list && old(r).low.has(b))
+    ensures r.level[t.owner[list]] == result && -(LIMIT as i64) <= result && result <= LIMIT as i64
+    ensures rules[t.owner[list]].along implies
+        is_level(
+            t.owner,
+            size,
+            r.pull,
+            rules,
+            t.owner[list],
+            whole(size, r.pull, r.given, t.owner[list]) as i64 - rules[t.owner[list]].own,
+            result
+        )
+    ensures forall i in 0..size.len: is_turned(r, t, rules, size, t.owner[list], 0, i)
+{
+    let p = t.owner[list]
+    assert 1 <= list && list < t.owner.len && p < size.len && t.first[p] == list
+    assert rules.len == size.len && r.pull.len == size.len && r.given.len == size.len
+    r.low.clear(list)
+    let t0 = if rules[p].along {
+        level(t, size, r.pull, rules, p, whole(size, r.pull, r.given, p) as i64 - rules[p].own)
+    } else {
+        0
+    }
+    ghost r.level[p] = t0
+    assert fitting(r, t, rules, size)
+    assert forall i in 0..size.len: t.owner[i / 8] != p implies
+        is_fine(r, t, rules, size, i) by the_others_stay_fine(old(r), r, t, rules, size, list, i)
+    t0
+}
+
+ghost fn the_next_block_is_turned<S: Marks>(
+    r: Share<S>,
+    t: Tree,
+    rules: [Rule],
+    size: [i32],
+    p: usize,
+    last: usize,
+    seen: usize,
+    i: usize
+)
+    requires fitting(r, t, rules, size) &&
+        i < size.len &&
+        is_turned(r, t, rules, size, p, 8 * last + 8, i)
+    requires last < seen && seen <= t.owner.len && forall c in last + 1..seen: t.owner[c] != p
+    ensures is_turned(r, t, rules, size, p, 8 * seen, i)
+{
+    if last < i / 8 && i / 8 < seen { assert t.owner[i / 8] != p }
+}
+
+fn share_list<S: Marks>(mut r: Share<S>, t: Tree, rules: [Rule], size: [i32], list: usize)
+    requires fitting(r, t, rules, size) &&
+        list < r.low.end() &&
+        r.low.has(list) &&
+        forall i in 0..size.len: is_fine(r, t, rules, size, i)
+    requires forall b in 0..list: !r.low.has(b)
+    ensures fitting(r, t, rules, size) &&
+        identical(r.pull, old(r).pull) &&
+        identical(r.bends, old(r).bends)
+    ensures r.low.end() == old(r).low.end() && r.low.most() == old(r).low.most()
+    ensures list < t.owner.len && forall b in 0..list + 1: !r.low.has(b)
+    ensures forall i in 0..size.len: t.owner[i / 8] != t.owner[list] implies
+        r.given[i] == old(r).given[i]
+    ensures forall c in 0..r.low.end(): r.low.has(c) implies
+        is_passed_on(old(r).low, t, old(r).given, r.given, c)
+    ensures t.owner[list] < size.len && t.first[t.owner[list]] == list
+    ensures forall i in 0..size.len: is_fine(r, t, rules, size, i)
+{
+    let lvl = open_list(mut r, t, rules, size, list)
+    let p = t.owner[list]
+    assert rules.len == size.len && r.pull.len == size.len && r.given.len == size.len
+    let room = whole(size, r.pull, r.given, p) as i64 - rules[p].own
+    var b = list
+    ghost var seen = b
+    while b != 0
+        invariant fitting(r, t, rules, size) &&
+            identical(r.pull, old(r).pull) &&
+            identical(r.bends, old(r).bends) &&
+            r.level[p] == lvl
+        invariant r.low.end() == old(r).low.end() && r.low.most() == old(r).low.most()
+        invariant b < t.owner.len &&
+            seen <= t.owner.len &&
+            if b == 0 { seen == t.owner.len } else { seen == b && t.owner[b] == p && list <= b }
+        invariant room == whole(size, r.pull, r.given, p) as i64 - rules[p].own
+        invariant forall c in 0..list + 1: !r.low.has(c)
+        invariant forall i in 0..size.len: r.given[i] != old(r).given[i] implies
+            t.owner[i / 8] == p && i / 8 < seen
+        invariant forall c in 0..r.low.end(): r.low.has(c) implies
+            is_passed_on(old(r).low, t, old(r).given, r.given, c)
+        invariant forall i in 0..size.len: is_turned(r, t, rules, size, p, 8 * seen, i)
+        decreases t.owner.len - seen
+    {
+        ghost let mid = r
+        share_block(mut r, t, rules, size, b, room, lvl)
+        assert forall c in 0..r.low.end(): r.low.has(c) &&
+            is_passed_on(old(r).low, t, old(r).given, mid.given, c) implies
+            is_passed_on(old(r).low, t, old(r).given, r.given, c) by it_stays_passed_on(
+                old(r).low,
+                t,
+                old(r).given,
+                mid.given,
+                r.given,
+                8 * b,
+                8 * b + 8,
+                c
+            )
+        let last = b
+        b = t.next[b]
+        ghost seen = if b == 0 { t.owner.len } else { b }
+        assert forall c in last + 1..seen: t.owner[c] != p
+        assert forall i in 0..size.len: is_turned(
+            r,
+            t,
+            rules,
+            size,
+            p,
+            8 * seen,
+            i
+        ) by the_next_block_is_turned(r, t, rules, size, p, last, seen, i)
+    }
+}
+
+pub ghost fn shared(
+    owner: [usize],
+    rules: [Rule],
+    size: [i32],
+    pull: [i32],
+    given: [i32],
+    bends: [bool],
+    level: [i64; 0x0800_0000]
+) -> bool {
+    all_known(owner, rules, size, pull, given) &&
+        bends.len == size.len &&
+        forall s in 0..size.len: pull[s] != 0 implies
+            s >= 8 &&
+                owner[s / 8] < size.len &&
+                (bends[owner[s / 8]] implies
+                    gets_its_share(owner, rules, size, pull, given, level, s))
+}
+
+pub ghost fn only_what_was_passed_on<S: Marks>(
+    was: S,
+    t: Tree,
+    before: [i32],
+    after: [i32],
+    trace: Trace
+) -> bool {
+    t.owner.len <= BLOCKS &&
+        trace.turns == how_many(trace.seen, t.owner.len) &&
+        forall b in 0..t.owner.len: trace.seen[b] implies is_passed_on(was, t, before, after, b)
+}
+
+pub fn share<S: Marks>(mut r: Share<S>, t: Tree, rules: [Rule], size: [i32])
+    requires fitting(r, t, rules, size) && forall i in 0..size.len: is_fine(r, t, rules, size, i)
+    ensures fitting(r, t, rules, size) &&
+        identical(r.pull, old(r).pull) &&
+        identical(r.bends, old(r).bends)
+    ensures r.low.end() == old(r).low.end() && r.low.most() == old(r).low.most()
+    ensures shared(t.owner, rules, size, r.pull, r.given, r.bends, r.level) &&
+        forall b in 0..r.low.end(): !r.low.has(b)
+    ensures only_what_was_passed_on(old(r).low, t, old(r).given, r.given, r.trace)
+{
+    ghost var trace = NEVER
+    ghost var bottom: usize = 0
+    assert trace.turns == how_many(trace.seen, t.owner.len) by none_is_seen(trace.seen, t.owner.len)
+    while r.low.first() is Some(list)
+        invariant fitting(r, t, rules, size) &&
+            identical(r.pull, old(r).pull) &&
+            identical(r.bends, old(r).bends)
+        invariant r.low.end() == old(r).low.end() && r.low.most() == old(r).low.most()
+        invariant bottom <= t.owner.len && forall b in 0..min(bottom, r.low.end()): !r.low.has(b)
+        invariant forall i in 0..size.len: is_fine(r, t, rules, size, i)
+        invariant forall b in bottom..t.owner.len: !trace.seen[b]
+        invariant trace.turns == how_many(trace.seen, t.owner.len)
+        invariant forall i in 0..size.len: r.given[i] != old(r).given[i] implies
+            t.owner[i / 8] < size.len && t.first[t.owner[i / 8]] < bottom
+        invariant forall b in 0..t.owner.len: r.low.has(b) || trace.seen[b] implies
+            is_passed_on(old(r).low, t, old(r).given, r.given, b)
+        decreases t.owner.len - bottom
+    {
+        ghost let had = trace
+        ghost let mid = r
+        share_list(mut r, t, rules, size, list)
+        assert forall b in 0..t.owner.len: r.low.has(b) || had.seen[b] || b == list implies
+            is_passed_on(old(r).low, t, old(r).given, r.given, b) by a_list_passes_on(
+                old(r).low,
+                mid.low,
+                t,
+                old(r).given,
+                mid.given,
+                r.given,
+                t.owner[list],
+                b
+            )
+        ghost trace.seen[list] = true
+        ghost trace.turns = had.turns + 1
+        assert how_many(trace.seen, t.owner.len) ==
+            how_many(had.seen, t.owner.len) + 1 by one_more_is_seen(
+                had.seen,
+                trace.seen,
+                list,
+                t.owner.len
+            )
+        ghost bottom = list + 1
+    }
+    assert forall i in 0..size.len: r.pull[i] != 0 implies
+        is_fine(r, t, rules, size, i) && !r.low.has(t.first[t.owner[i / 8]])
+    ghost r.trace = trace
+}
+
+pub ghost fn is_fine_or_late<S: Marks>(
+    r: Share<S>,
+    late: S,
+    t: Tree,
+    rules: [Rule],
+    size: [i32],
+    s: usize
+) -> bool
+    requires fitting(r, t, rules, size) && s < size.len
+{
+    r.pull[s] == 0 || late.has(t.first[t.owner[s / 8]]) || is_fine(r, t, rules, size, s)
+}
+
+ghost fn four_alike(
+    a: [i32],
+    b: [i32],
+    pull: [i32],
+    pulls: [i32],
+    rules: [Rule],
+    more: [Rule],
+    at: i64,
+    s: usize
+)
+    requires all_pull(a, pull, rules) &&
+        all_pull(b, pulls, more) &&
+        s + 4 <= a.len &&
+        s + 4 <= b.len &&
+        -(LIMIT as i64) <= at &&
+        at <= LIMIT as i64
+    requires forall i in s..s + 4: is_same_kid(a, b, pull, pulls, rules, more, i)
+    ensures four(a, pull, rules, at, s) == four(b, pulls, more, at, s)
+{
+    assert is_same_kid(a, b, pull, pulls, rules, more, s) &&
+        is_same_kid(a, b, pull, pulls, rules, more, s + 1)
+    assert is_same_kid(a, b, pull, pulls, rules, more, s + 2) &&
+        is_same_kid(a, b, pull, pulls, rules, more, s + 3)
+}
+
+pub ghost fn eight_alike(
+    a: [i32],
+    b: [i32],
+    pull: [i32],
+    pulls: [i32],
+    rules: [Rule],
+    more: [Rule],
+    at: i64,
+    block: usize
+)
+    requires all_pull(a, pull, rules) &&
+        all_pull(b, pulls, more) &&
+        8 * block + 8 <= a.len &&
+        8 * block + 8 <= b.len &&
+        -(LIMIT as i64) <= at &&
+        at <= LIMIT as i64
+    requires forall i in 8 * block..8 * block + 8: is_same_kid(a, b, pull, pulls, rules, more, i)
+    ensures eight(a, pull, rules, at, block) == eight(b, pulls, more, at, block)
+{
+    four_alike(a, b, pull, pulls, rules, more, at, 8 * block)
+    four_alike(a, b, pull, pulls, rules, more, at, 8 * block + 4)
+}
+
+pub ghost fn is_same_kid(
+    a: [i32],
+    b: [i32],
+    pull: [i32],
+    pulls: [i32],
+    rules: [Rule],
+    more: [Rule],
+    s: usize
+) -> bool {
+    s < a.len &&
+        s < b.len &&
+        s < pull.len &&
+        s < pulls.len &&
+        s < rules.len &&
+        s < more.len &&
+        a[s] == b[s] &&
+        pull[s] == pulls[s] &&
+        rules[s].least == more[s].least &&
+        rules[s].most == more[s].most
+}
+
+ghost fn same_kids_same_spread(
+    owner: [usize],
+    a: [i32],
+    b: [i32],
+    pull: [i32],
+    pulls: [i32],
+    rules: [Rule],
+    more: [Rule],
+    p: usize,
+    at: i64,
+    blocks: usize
+)
+    requires all_pull(a, pull, rules) &&
+        all_pull(b, pulls, more) &&
+        blocks <= owner.len &&
+        a.len == 8 * owner.len &&
+        b.len == a.len &&
+        -(LIMIT as i64) <= at &&
+        at <= LIMIT as i64
+    requires forall s in 0..a.len: owner[s / 8] == p implies
+        is_same_kid(a, b, pull, pulls, rules, more, s)
+    ensures spread(owner, a, pull, rules, p, at, blocks) ==
+        spread(owner, b, pulls, more, p, at, blocks)
+{
+    if blocks > 0 {
+        same_kids_same_spread(owner, a, b, pull, pulls, rules, more, p, at, blocks - 1)
+        let n = 8 * (blocks - 1)
+        if owner[blocks - 1] == p {
+            assert forall s in n..n + 8: owner[s / 8] == p &&
+                is_same_kid(a, b, pull, pulls, rules, more, s)
+            eight_alike(a, b, pull, pulls, rules, more, at, blocks - 1)
+        }
+    }
+}
+
+ghost fn same_kids_same_level(
+    owner: [usize],
+    a: [i32],
+    b: [i32],
+    pull: [i32],
+    pulls: [i32],
+    rules: [Rule],
+    more: [Rule],
+    p: usize,
+    room: i64,
+    at: i64
+)
+    requires all_pull(b, pulls, more) &&
+        b.len == a.len &&
+        is_level(owner, a, pull, rules, p, room, at)
+    requires forall s in 0..a.len: owner[s / 8] == p implies
+        is_same_kid(a, b, pull, pulls, rules, more, s)
+    ensures is_level(owner, b, pulls, more, p, room, at)
+{
+    if at != -(LIMIT as i64) {
+        same_kids_same_spread(owner, a, b, pull, pulls, rules, more, p, at, owner.len)
+    }
+    if at != LIMIT as i64 {
+        same_kids_same_spread(owner, a, b, pull, pulls, rules, more, p, at + 1, owner.len)
+    }
+}
+
+pub ghost fn same_kids_same_share(
+    owner: [usize],
+    rules: [Rule],
+    more: [Rule],
+    a: [i32],
+    b: [i32],
+    pull: [i32],
+    pulls: [i32],
+    given: [i32],
+    level: [i64; 0x0800_0000],
+    s: usize
+)
+    requires all_known(owner, rules, a, pull, given) &&
+        all_known(owner, more, b, pulls, given) &&
+        s < a.len &&
+        owner[s / 8] < a.len
+    requires is_same_kid(a, b, pull, pulls, rules, more, owner[s / 8]) &&
+        forall i in 0..a.len: owner[i / 8] == owner[s / 8] implies
+            is_same_kid(a, b, pull, pulls, rules, more, i)
+    requires rules[owner[s / 8]].own == more[owner[s / 8]].own &&
+        rules[owner[s / 8]].along == more[owner[s / 8]].along
+    requires gets_its_share(owner, rules, a, pull, given, level, s)
+    ensures gets_its_share(owner, more, b, pulls, given, level, s)
+{
+    let p = owner[s / 8]
+    assert is_same_kid(a, b, pull, pulls, rules, more, s)
+    if rules[p].along {
+        same_kids_same_level(
+            owner,
+            a,
+            b,
+            pull,
+            pulls,
+            rules,
+            more,
+            p,
+            whole(a, pull, given, p) as i64 - rules[p].own,
+            level[p]
+        )
+    }
+}
+
+ghost fn an_untold_list_is_the_same<S: Marks>(
+    low: S,
+    bends: [bool],
+    t: Tree,
+    before: [i32],
+    now: [i32],
+    p: usize
+)
+    requires all_are_told(low, bends, t, before, now) &&
+        p < now.len &&
+        bends.len == t.first.len &&
+        bends[p] &&
+        t.first[p] != 0 &&
+        !low.has(t.first[p])
+    ensures before[p] == now[p] &&
+        forall i in 8..now.len: t.owner[i / 8] == p implies before[i] == now[i]
+{
+    assert t.owner[t.first[p]] == p && !knows(low, bends, t, t.first[p])
+    assert before[p] == now[p] || is_told(low, bends, t, p)
+    assert forall i in 8..now.len: t.owner[i / 8] == p implies
+        before[i] == now[i] || is_told(low, bends, t, i)
+}
+
+pub ghost fn who_was_not_told_is_fine<S: Marks>(
+    was: Share<S>,
+    r: Share<S>,
+    late: S,
+    t: Tree,
+    rules: [Rule],
+    before: [i32],
+    now: [i32],
+    s: usize
+)
+    requires fitting(was, t, rules, before) &&
+        fitting(r, t, rules, now) &&
+        s < now.len &&
+        is_fine_or_late(was, late, t, rules, before, s)
+    requires identical(r.pull, was.pull) &&
+        identical(r.given, was.given) &&
+        identical(r.bends, was.bends) &&
+        identical(r.level, was.level)
+    requires forall b in 0..t.owner.len: was.low.has(b) implies r.low.has(b)
+    requires forall b in 0..t.owner.len: late.has(b) implies knows(r.low, r.bends, t, b)
+    requires all_are_told(r.low, r.bends, t, before, now)
+    ensures is_fine(r, t, rules, now, s)
+{
+    if r.pull[s] != 0 && r.bends[t.owner[s / 8]] && !r.low.has(t.first[t.owner[s / 8]]) {
+        let p = t.owner[s / 8]
+        let b = t.first[p]
+        assert b != 0 &&
+            b < t.owner.len &&
+            t.owner[b] == p &&
+            r.bends[p] &&
+            !knows(r.low, r.bends, t, b)
+        assert !was.low.has(b) && !late.has(b)
+        assert gets_its_share(t.owner, rules, before, r.pull, r.given, r.level, s)
+        an_untold_list_is_the_same(r.low, r.bends, t, before, now, p)
+        assert forall i in 0..now.len: t.owner[i / 8] == p implies
+            is_same_kid(before, now, r.pull, r.pull, rules, rules, i)
+        same_kids_same_share(
+            t.owner,
+            rules,
+            rules,
+            before,
+            now,
+            r.pull,
+            r.pull,
+            r.given,
+            r.level,
+            s
+        )
+        assert gets_its_share(t.owner, rules, now, r.pull, r.given, r.level, s)
+        assert is_fine(r, t, rules, now, s)
+    } else {
+        assert is_fine(r, t, rules, now, s)
+    }
+}

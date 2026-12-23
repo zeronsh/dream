@@ -20,6 +20,12 @@ pub trait Marks {
             None => forall j in 0..self.end(): !self.has(j)
         }
 
+    fn first(self) -> Option<usize>
+        ensures match result {
+            Some(i) => i < self.end() && self.has(i) && forall j in 0..i: !self.has(j)
+            None => forall j in 0..self.end(): !self.has(j)
+        }
+
     fn mark(mut self, i: usize)
         requires i < self.end()
         ensures self.end() == old(self).end() && self.most() == old(self).most()
@@ -49,6 +55,14 @@ fn last_of(w: u64) -> usize
     (63 - w.leading_zeros()) as usize
 }
 
+fn first_of(w: u64) -> usize
+    requires w != 0
+    ensures result < 64 && set(w, result)
+    ensures forall i in 0..result: !set(w, i)
+{
+    w.trailing_zeros() as usize
+}
+
 pub struct Word { bits: u64 }
 
 impl Marks for Word {
@@ -64,6 +78,9 @@ impl Marks for Word {
 
     fn size(self) -> usize { 64 }
     fn last(self) -> Option<usize> { if self.bits == 0 { None } else { Some(last_of(self.bits)) } }
+    fn first(self) -> Option<usize> {
+        if self.bits == 0 { None } else { Some(first_of(self.bits)) }
+    }
     fn mark(mut self, i: usize) { self.bits |= 1 << i as u32 }
     fn clear(mut self, i: usize) { self.bits &= ~(1u64 << i as u32) }
     fn grow(mut self)
@@ -96,6 +113,10 @@ impl<A: Marks> Marks for Layer<A> {
     fn last(self) -> Option<usize> {
         let w = self.above.last()?
         Some(64 * w + last_of(self.words[w]))
+    }
+    fn first(self) -> Option<usize> {
+        let w = self.above.first()?
+        Some(64 * w + first_of(self.words[w]))
     }
     fn mark(mut self, i: usize) {
         let w = i / 64
@@ -142,6 +163,12 @@ impl<A: Marks> Marks for Near<A> {
 
     fn size(self) -> usize { self.rest.size() }
     fn last(self) -> Option<usize> { self.top }
+    fn first(self) -> Option<usize> {
+        match self.rest.first() {
+            Some(i) => Some(i)
+            None => self.top
+        }
+    }
     fn mark(mut self, i: usize) {
         let Some(t) = self.top else {
             self.top = Some(i)

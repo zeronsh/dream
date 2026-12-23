@@ -1,53 +1,145 @@
-use blocks.{GONE, across, down}
+use axis.{Axis, in_order, lay_out, looked_only_where_needed}
 use boxes.{Boxes, as_before}
 use living.{
     all_cleared, came_in, cleared, first_room_then_order, half_cleared, is_inside, kept_in,
     made_room, one_less, that_is_coming_in, took_place, was_free, who_is_inside_goes,
     who_lived_is_kept, who_lives_keeps_its_place, who_lives_now_lived
 }
+use linking.an_axis_is_laid_out
 use marks.Set
-use order.adopted
-use places.{is_at, offset}
-use rules.{BLOCKS, Style, is_laid_out, lives}
-use side.{
-    Side, a_side_stays_ready, one_box, only_what_changed, ready, restyle, same_lists_same_state,
-    settle, widen, widened
-}
+use order.{Order, adopted}
+use places.{is_at, is_measured, offset, reached, that_is_at}
+use rules.{BLOCKS, PLACES, Style, final_size, is_laid_out, is_line, lives}
+use share.whole
+use side.{small, widened}
 use styling.{
-    a_gap_fits, a_gap_is_there, all_styled, dress, drops_a_gap, every_box_has_its_size, gone,
-    one_is_gone, one_is_styled_anew, one_kid_less, one_more_kid, says, still_styled, styled,
-    styled_says, takes_a_gap, two_are_styled_anew, undress
+    a_first_box, a_gap_fits, a_gap_is_there, a_wider_one_is_worn, both_are_worn,
+    an_edit_keeps_it_worn, can_gain, can_lose, drop_a_kid, is_held, is_untouched, is_worn,
+    is_worn_by, it_is_taken_off, it_is_worn_anew, it_is_worn_first, put_on, take_a_kid, take_off,
+    wears
 }
+use widening.{an_axis_stays_in_order, same_lists_same_order, share_widened, widen_axis}
 
 pub struct Layout {
     boxes: Boxes
-    x: Side<Set>
-    y: Side<Set>
+    x: Axis<Set>
+    y: Axis<Set>
     gap: Vec<i32>
     ghost styles: [Style; 0x0800_0000]
 
-    invariant ready(x, boxes.tree) &&
-        ready(y, boxes.tree) &&
-        x.late.most() >= BLOCKS &&
-        y.late.most() >= BLOCKS
-    invariant gap.len == boxes.tree.first.len
-    invariant all_styled(
-        boxes.order.parent,
-        x.rules,
-        y.rules,
-        gap,
-        styles,
-        boxes.order.count,
-        boxes.tree.first.len
-    )
+    invariant in_order(x, boxes.tree) && in_order(y, boxes.tree)
+    invariant x.side.late.most() >= BLOCKS &&
+        y.side.late.most() >= BLOCKS &&
+        x.share.low.most() >= BLOCKS &&
+        y.share.low.most() >= BLOCKS
+    invariant gaps_are_known(boxes.order, gap, styles)
+    invariant is_worn(x, boxes.order, styles, true)
+    invariant is_worn(y, boxes.order, styles, false)
 }
 
-@inline
+ghost fn gaps_are_known(o: Order, gap: [i32], styles: [Style]) -> bool {
+    gap.len == o.count.len &&
+        gap.len <= styles.len &&
+        forall s in 0..gap.len: is_held(o.parent, s) implies gap[s] == styles[s].gap
+}
+
+ghost fn gaps_stay_known(
+    was: Order,
+    now: Order,
+    gap: [i32],
+    gaps: [i32],
+    old_styles: [Style],
+    styles: [Style],
+    s: usize
+)
+    requires gaps_are_known(was, gap, old_styles) &&
+        gaps.len == gap.len &&
+        now.count.len == gap.len &&
+        gap.len <= styles.len
+    requires forall i in 0..gap.len: i != s implies
+        now.parent[i] == was.parent[i] && gaps[i] == gap[i] && identical(styles[i], old_styles[i])
+    requires s < gap.len && is_held(now.parent, s) implies gaps[s] == styles[s].gap
+    ensures gaps_are_known(now, gaps, styles)
+{
+    assert forall i in 0..gap.len: i != s && is_held(now.parent, i) implies
+        is_held(was.parent, i) && gap[i] == old_styles[i].gap
+}
+
+ghost fn wider_gaps_are_known(was: Order, now: Order, gap: [i32], gaps: [i32], styles: [Style])
+    requires gaps_are_known(was, gap, styles) &&
+        gaps.len == gap.len + 8 &&
+        now.count.len == gaps.len &&
+        gaps.len <= styles.len
+    requires (forall i in 0..gap.len: gaps[i] == gap[i] && now.parent[i] == was.parent[i]) &&
+        forall i in gap.len..gaps.len: !is_held(now.parent, i)
+    ensures gaps_are_known(now, gaps, styles)
+{
+    assert forall i in 0..gap.len: is_held(now.parent, i) implies
+        is_held(was.parent, i) && gaps[i] == styles[i].gap
+}
+
 fn half(v: i64) -> i64
     requires 0 <= v
     ensures 2 * result <= v && v < 2 * result + 2
 {
     v / 2
+}
+
+ghost fn lives_is_held(o: Order, s: usize)
+    requires lives(o.parent, s) && s < o.count.len && s != 0
+    ensures o.holds(s)
+{}
+
+ghost fn nobody_is_held(o: Order, s: usize)
+    requires 1 <= s && s < o.count.len && !o.holds(s)
+    ensures !is_held(o.parent, s)
+{}
+
+ghost fn a_first_one_is_worn(a: Axis<Set>, o: Order, styles: [Style], wide: bool)
+    requires a.side.rules.len == 8 &&
+        a.share.pull.len == 8 &&
+        a.share.bends.len == 8 &&
+        o.count.len == 8 &&
+        8 <= styles.len &&
+        is_worn_by(a, o, styles, wide, 0)
+    requires forall s in 1..8: !is_held(o.parent, s) &&
+        a.side.rules[s].most == 0 &&
+        a.share.pull[s] == 0 &&
+        !a.share.bends[s]
+    ensures is_worn(a, o, styles, wide)
+{
+    assert forall s in 1..8: is_worn_by(a, o, styles, wide, s)
+}
+
+ghost fn a_wide_one_is_worn(
+    a: Axis<Set>,
+    b: Axis<Set>,
+    was: Order,
+    now: Order,
+    styles: [Style],
+    wide: bool,
+    places: usize
+)
+    requires is_worn(a, was, styles, wide) &&
+        widened(a.side, b.side) &&
+        share_widened(a.share, b.share) &&
+        was.count.len == places &&
+        now.count.len == places + 8
+    requires a.side.rules.len == places &&
+        a.share.bends.len == places &&
+        a.share.pull.len == places &&
+        places + 8 <= styles.len &&
+        1 <= places
+    requires (forall i in 0..places: as_before(now, was, i)) &&
+        forall i in places..places + 8: !now.holds(i)
+    ensures is_worn(b, now, styles, wide)
+{
+    assert forall i in 0..places: was.parent[i] < places || was.parent[i] == usize.MAX
+    assert forall i in 0..places: was.parent[i] < places implies as_before(now, was, was.parent[i])
+    assert forall i in 0..places: as_before(now, was, i) &&
+        is_untouched(a, b, was, now, styles, styles, i)
+    assert forall i in places..places + 8: is_worn_by(b, now, styles, wide, i)
+    a_wider_one_is_worn(a, b, was, now, styles, wide)
 }
 
 impl Layout {
@@ -62,10 +154,22 @@ impl Layout {
             forall s in 1..result.boxes.tree.first.len: !result.has(s)
     {
         let boxes = Boxes.new()
-        var x = one_box<Set>(boxes.tree)
-        var y = one_box<Set>(boxes.tree)
-        restyle(mut x, boxes.tree, 0, across(style, 0))
-        restyle(mut y, boxes.tree, 0, down(style, 0))
+        assert forall s in 1..8: !is_held(boxes.order.parent, s) by nobody_is_held(boxes.order, s)
+        let x = a_first_box(boxes.tree, style, true)
+        let y = a_first_box(boxes.tree, style, false)
+        ghost let styles: [Style; 0x0800_0000] = [style; 0x0800_0000]
+        assert is_worn(x, boxes.order, styles, true) by a_first_one_is_worn(
+            x,
+            boxes.order,
+            styles,
+            true
+        )
+        assert is_worn(y, boxes.order, styles, false) by a_first_one_is_worn(
+            y,
+            boxes.order,
+            styles,
+            false
+        )
         Layout {
             boxes: move boxes,
             x: move x,
@@ -73,6 +177,16 @@ impl Layout {
             gap: [style.gap, 0, 0, 0, 0, 0, 0, 0],
             styles: [style; 0x0800_0000]
         }
+    }
+
+    ghost fn its_parent_is_there(self, s: usize)
+        requires self.has(s) && s != 0
+        ensures self.boxes.tree.owner[s / 8] == self.boxes.order.parent[s] &&
+            self.has(self.boxes.order.parent[s]) &&
+            self.boxes.has(self.boxes.order.parent[s])
+    {
+        assert lives(self.boxes.order.parent, s) &&
+            lives(self.boxes.order.parent, self.boxes.order.parent[s])
     }
 
     fn vanish(mut self, p: usize, s: usize)
@@ -83,7 +197,8 @@ impl Layout {
             !self.boxes.order.holds(p)
         ensures identical(self.boxes.tree, old(self).boxes.tree) &&
             self.boxes.order.count.len == old(self).boxes.order.count.len &&
-            identical(self.styles, old(self).styles)
+            identical(self.styles, old(self).styles) &&
+            identical(self.gap, old(self).gap)
         ensures !self.boxes.order.holds(s) &&
             self.boxes.spare.of[s] == p &&
             self.boxes.order.count[p] + 1 == old(self).boxes.order.count[p]
@@ -96,30 +211,58 @@ impl Layout {
                 self.boxes.spare.of[i] == old(self).boxes.spare.of[i]
     {
         self.boxes.give_up(p, s)
-        restyle(mut self.x, self.boxes.tree, s, GONE)
-        restyle(mut self.y, self.boxes.tree, s, GONE)
-        assert all_styled(
-            self.boxes.order.parent,
-            self.x.rules,
-            self.y.rules,
-            self.gap,
-            self.styles,
-            self.boxes.order.count,
-            self.boxes.tree.first.len
-        ) by still_styled(
-            old(self).boxes.order.parent,
-            old(self).x.rules,
-            old(self).y.rules,
+        assert forall i in 0..self.boxes.tree.first.len: i != s &&
+            i != p &&
+            old(self).boxes.order.parent[i] != p implies
+            as_before(self.boxes.order, old(self).boxes.order, i)
+        take_off(mut self.x, self.boxes.tree, s)
+        take_off(mut self.y, self.boxes.tree, s)
+        assert gaps_are_known(self.boxes.order, self.gap, self.styles) by gaps_stay_known(
+            old(self).boxes.order,
+            self.boxes.order,
             old(self).gap,
-            self.styles,
-            old(self).boxes.order.count,
-            self.boxes.tree.first.len,
-            self.boxes.order.parent,
-            self.x.rules,
-            self.y.rules,
             self.gap,
-            self.boxes.order.count,
-            self.boxes.tree.first.len
+            self.styles,
+            self.styles,
+            s
+        )
+        assert is_worn_by(self.x, self.boxes.order, self.styles, true, s) by it_is_taken_off(
+            self.x,
+            self.boxes.order,
+            self.styles,
+            true,
+            s
+        )
+        assert is_worn(self.x, self.boxes.order, self.styles, true) by an_edit_keeps_it_worn(
+            old(self).x,
+            self.x,
+            old(self).boxes.order,
+            self.boxes.order,
+            self.styles,
+            self.styles,
+            true,
+            s,
+            s,
+            usize.MAX
+        )
+        assert is_worn_by(self.y, self.boxes.order, self.styles, false, s) by it_is_taken_off(
+            self.y,
+            self.boxes.order,
+            self.styles,
+            false,
+            s
+        )
+        assert is_worn(self.y, self.boxes.order, self.styles, false) by an_edit_keeps_it_worn(
+            old(self).y,
+            self.y,
+            old(self).boxes.order,
+            self.boxes.order,
+            self.styles,
+            self.styles,
+            false,
+            s,
+            s,
+            usize.MAX
         )
     }
 
@@ -137,7 +280,8 @@ impl Layout {
             invariant identical(self.boxes.tree, old(self).boxes.tree) &&
                 self.boxes.order.count.len == old(self).boxes.order.count.len &&
                 identical(self.styles, old(self).styles)
-            invariant !self.boxes.order.holds(p) &&
+            invariant identical(self.gap, old(self).gap) &&
+                !self.boxes.order.holds(p) &&
                 self.boxes.spare.of[p] == old(self).boxes.spare.of[p]
             invariant half_cleared(
                 self.boxes.order,
@@ -192,16 +336,16 @@ impl Layout {
             self.boxes.tree.first.len
         )
     {
-        widen(mut self.x, self.boxes.tree.owner.len + 1)
-        widen(mut self.y, self.boxes.tree.owner.len + 1)
+        widen_axis(mut self.x, self.boxes.tree.owner.len + 1)
+        widen_axis(mut self.y, self.boxes.tree.owner.len + 1)
         let s = self.boxes.take_block(p)
-        assert ready(self.x, self.boxes.tree) by a_side_stays_ready(
+        assert in_order(self.x, self.boxes.tree) by an_axis_stays_in_order(
             old(self).boxes.tree,
             self.boxes.tree,
             old(self).x,
             self.x
         )
-        assert ready(self.y, self.boxes.tree) by a_side_stays_ready(
+        assert in_order(self.y, self.boxes.tree) by an_axis_stays_in_order(
             old(self).boxes.tree,
             self.boxes.tree,
             old(self).y,
@@ -212,38 +356,36 @@ impl Layout {
         {
             self.gap.push(0)
         }
-        assert widened(old(self).x, self.x) && widened(old(self).y, self.y)
-        assert forall i in s..self.boxes.tree.first.len: gone(self.x.rules[i], self.y.rules[i])
-        assert made_room(self.boxes.order, old(self).boxes.order, s, self.boxes.tree.first.len)
-        assert forall i in 0..s: identical(self.x.rules[i], old(self).x.rules[i])
-        assert forall i in 0..s: identical(self.y.rules[i], old(self).y.rules[i])
-        assert 1 <= s && self.boxes.tree.first.len <= self.styles.len
-        assert forall i in 0..s: self.gap[i] == old(self).gap[i]
-        assert forall i in 0..self.boxes.tree.first.len: i == 0 ||
-            self.boxes.order.parent[i] != usize.MAX implies
-            i < s && as_before(self.boxes.order, old(self).boxes.order, i)
-        assert all_styled(
-            self.boxes.order.parent,
-            self.x.rules,
-            self.y.rules,
-            self.gap,
-            self.styles,
-            self.boxes.order.count,
-            self.boxes.tree.first.len
-        ) by still_styled(
-            old(self).boxes.order.parent,
-            old(self).x.rules,
-            old(self).y.rules,
+        assert forall i in 0..s: as_before(self.boxes.order, old(self).boxes.order, i) &&
+            self.boxes.order.parent[i] == old(self).boxes.order.parent[i]
+        assert forall i in s..s + 8: !is_held(self.boxes.order.parent, i) by nobody_is_held(
+            self.boxes.order,
+            i
+        )
+        assert gaps_are_known(self.boxes.order, self.gap, self.styles) by wider_gaps_are_known(
+            old(self).boxes.order,
+            self.boxes.order,
             old(self).gap,
-            self.styles,
-            old(self).boxes.order.count,
-            s,
-            self.boxes.order.parent,
-            self.x.rules,
-            self.y.rules,
             self.gap,
-            self.boxes.order.count,
-            self.boxes.tree.first.len
+            self.styles
+        )
+        assert is_worn(self.x, self.boxes.order, self.styles, true) by a_wide_one_is_worn(
+            old(self).x,
+            self.x,
+            old(self).boxes.order,
+            self.boxes.order,
+            self.styles,
+            true,
+            s
+        )
+        assert is_worn(self.y, self.boxes.order, self.styles, false) by a_wide_one_is_worn(
+            old(self).y,
+            self.y,
+            old(self).boxes.order,
+            self.boxes.order,
+            self.styles,
+            false,
+            s
         )
         s
     }
@@ -266,12 +408,12 @@ impl Layout {
         if self.boxes.spare.top[p] != 0 { return Some(self.boxes.take_spare(p)) }
         if !self.boxes.tree.needs_block(p) {
             let s = self.boxes.take_lane(p)
-            assert ready(self.x, self.boxes.tree) by same_lists_same_state(
+            assert in_order(self.x, self.boxes.tree) by same_lists_same_order(
                 self.x,
                 old(self).boxes.tree,
                 self.boxes.tree
             )
-            assert ready(self.y, self.boxes.tree) by same_lists_same_state(
+            assert in_order(self.y, self.boxes.tree) by same_lists_same_order(
                 self.y,
                 old(self).boxes.tree,
                 self.boxes.tree
@@ -317,65 +459,121 @@ impl Layout {
             identical(self.styles[i], old(self).styles[i])
     {
         let kids = self.boxes.order.count[p]
-        assert styled(self.x.rules[p], self.y.rules[p], self.gap[p], self.styles[p], kids)
-        self.boxes.take_in(p, left, s)
         let gap = self.gap[p]
-        ghost let wide = self.x.rules[p]
-        ghost let tall = self.y.rules[p]
-        ghost let theirs = self.styles[p]
-        assert styled(wide, tall, gap, theirs, kids)
-        assert takes_a_gap(wide, tall, gap, kids) by a_gap_fits(wide, tall, gap, theirs, kids)
-        dress(mut self.x, mut self.y, self.boxes.tree, p, s, gap, kids, style)
+        assert is_worn_by(self.x, self.boxes.order, self.styles, true, p) &&
+            is_worn_by(self.y, self.boxes.order, self.styles, false, p)
+        assert forall i in 0..self.boxes.order.count.len: self.boxes.order.parent[i] !=
+            s by self.boxes.order.no_kids_left(s)
+        assert gap == self.styles[p].gap
+        assert is_worn_by(self.x, self.boxes.order, self.styles, true, s) &&
+            is_worn_by(self.y, self.boxes.order, self.styles, false, s)
+        self.boxes.take_in(p, left, s)
+        assert kids < PLACES
+        assert can_gain(self.x.side.rules[p], gap, self.styles[p], true, kids) by a_gap_fits(
+            self.x.side.rules[p],
+            self.styles[p],
+            true,
+            kids
+        )
+        assert can_gain(self.y.side.rules[p], gap, self.styles[p], false, kids) by a_gap_fits(
+            self.y.side.rules[p],
+            self.styles[p],
+            false,
+            kids
+        )
+        take_a_kid(mut self.x, self.boxes.tree, p, s, gap, kids, style, true)
+        take_a_kid(mut self.y, self.boxes.tree, p, s, gap, kids, style, false)
+        assert self.gap.len == self.boxes.tree.first.len
         self.gap[s] = style.gap
         ghost self.styles[s] = style
-        assert styled(self.x.rules[p], self.y.rules[p], gap, theirs, kids + 1) by one_more_kid(
-            wide,
-            tall,
-            gap,
-            theirs,
-            kids,
-            self.x.rules[p],
-            self.y.rules[p]
-        )
-        assert styled(
-            self.x.rules[s],
-            self.y.rules[s],
-            self.gap[s],
-            self.styles[s],
-            self.boxes.order.count[s]
-        )
-        assert forall i in 0..self.boxes.tree.first.len: i != p && i != s implies
-            self.boxes.order.parent[i] == old(self).boxes.order.parent[i]
-        assert forall i in 0..self.boxes.tree.first.len: i != p && i != s implies
-            self.boxes.order.count[i] == old(self).boxes.order.count[i]
-        assert forall i in 0..self.boxes.tree.first.len: i != p && i != s implies
-            self.gap[i] == old(self).gap[i]
-        assert forall i in 0..self.boxes.tree.first.len: i != p && i != s implies
-            identical(self.styles[i], old(self).styles[i])
-        assert all_styled(
-            self.boxes.order.parent,
-            self.x.rules,
-            self.y.rules,
-            self.gap,
-            self.styles,
-            self.boxes.order.count,
-            self.boxes.tree.first.len
-        ) by two_are_styled_anew(
-            old(self).boxes.order.parent,
-            old(self).x.rules,
-            old(self).y.rules,
+        assert gaps_are_known(self.boxes.order, self.gap, self.styles) by gaps_stay_known(
+            old(self).boxes.order,
+            self.boxes.order,
             old(self).gap,
-            old(self).styles,
-            old(self).boxes.order.count,
-            self.boxes.order.parent,
-            self.x.rules,
-            self.y.rules,
             self.gap,
+            old(self).styles,
             self.styles,
-            self.boxes.order.count,
-            self.boxes.tree.first.len,
-            p,
             s
+        )
+        assert wears(
+            self.x.side.rules[p],
+            self.x.share.pull[p],
+            self.styles[p],
+            true,
+            self.boxes.order.count[p],
+            p
+        )
+        assert wears(
+            self.y.side.rules[p],
+            self.y.share.pull[p],
+            self.styles[p],
+            false,
+            self.boxes.order.count[p],
+            p
+        )
+        assert is_worn_by(self.x, self.boxes.order, self.styles, true, p) by it_is_worn_anew(
+            old(self).x,
+            self.x,
+            old(self).boxes.order,
+            self.boxes.order,
+            old(self).styles,
+            self.styles,
+            true,
+            p,
+            s,
+            p,
+            p
+        )
+        assert is_worn_by(self.x, self.boxes.order, self.styles, true, s) by it_is_worn_first(
+            self.x,
+            self.boxes.order,
+            self.styles,
+            true,
+            s
+        )
+        assert is_worn(self.x, self.boxes.order, self.styles, true) by an_edit_keeps_it_worn(
+            old(self).x,
+            self.x,
+            old(self).boxes.order,
+            self.boxes.order,
+            old(self).styles,
+            self.styles,
+            true,
+            p,
+            s,
+            p
+        )
+        assert is_worn_by(self.y, self.boxes.order, self.styles, false, p) by it_is_worn_anew(
+            old(self).y,
+            self.y,
+            old(self).boxes.order,
+            self.boxes.order,
+            old(self).styles,
+            self.styles,
+            false,
+            p,
+            s,
+            p,
+            p
+        )
+        assert is_worn_by(self.y, self.boxes.order, self.styles, false, s) by it_is_worn_first(
+            self.y,
+            self.boxes.order,
+            self.styles,
+            false,
+            s
+        )
+        assert is_worn(self.y, self.boxes.order, self.styles, false) by an_edit_keeps_it_worn(
+            old(self).y,
+            self.y,
+            old(self).boxes.order,
+            self.boxes.order,
+            old(self).styles,
+            self.styles,
+            false,
+            p,
+            s,
+            p
         )
     }
 
@@ -386,6 +584,7 @@ impl Layout {
             None => identical(self, old(self)) && self.boxes.tree.owner.len == BLOCKS
             Some(s) => !old(self).has(s) &&
                 self.has(s) &&
+                self.boxes.order.parent[s] == p &&
                 came_in(self.boxes.order, old(self).boxes.order, p, left, s) &&
                 identical(self.styles[s], style) &&
                 (forall i in 0..self.styles.len: i != s implies
@@ -471,44 +670,96 @@ impl Layout {
         let p = self.parent(s)
         let kids = self.boxes.order.count[p]
         let gap = self.gap[p]
-        ghost let wide = self.x.rules[p]
-        ghost let tall = self.y.rules[p]
-        ghost let theirs = self.styles[p]
-        assert styled(wide, tall, gap, theirs, kids)
-        assert drops_a_gap(wide, tall, gap, kids) by a_gap_is_there(wide, tall, gap, theirs, kids)
+        assert is_worn_by(self.x, self.boxes.order, self.styles, true, p) &&
+            is_worn_by(self.y, self.boxes.order, self.styles, false, p)
+        assert gap == self.styles[p].gap && 1 <= kids
         self.boxes.give_up(p, s)
-        undress(mut self.x, mut self.y, self.boxes.tree, p, s, gap, kids)
-        assert styled(self.x.rules[p], self.y.rules[p], gap, theirs, kids - 1) by one_kid_less(
-            wide,
-            tall,
-            gap,
-            theirs,
-            kids,
-            self.x.rules[p],
-            self.y.rules[p]
+        assert can_lose(self.x.side.rules[p], gap, self.styles[p], true, kids) by a_gap_is_there(
+            self.x.side.rules[p],
+            self.styles[p],
+            true,
+            kids
         )
-        assert all_styled(
-            self.boxes.order.parent,
-            self.x.rules,
-            self.y.rules,
+        assert can_lose(self.y.side.rules[p], gap, self.styles[p], false, kids) by a_gap_is_there(
+            self.y.side.rules[p],
+            self.styles[p],
+            false,
+            kids
+        )
+        drop_a_kid(mut self.x, self.boxes.tree, p, s, gap, kids)
+        drop_a_kid(mut self.y, self.boxes.tree, p, s, gap, kids)
+        assert gaps_are_known(self.boxes.order, self.gap, self.styles) by gaps_stay_known(
+            old(self).boxes.order,
+            self.boxes.order,
+            old(self).gap,
             self.gap,
             self.styles,
-            self.boxes.order.count,
-            self.boxes.tree.first.len
-        ) by one_is_gone(
-            old(self).boxes.order.parent,
-            old(self).x.rules,
-            old(self).y.rules,
-            self.gap,
             self.styles,
-            old(self).boxes.order.count,
-            self.boxes.order.parent,
-            self.x.rules,
-            self.y.rules,
-            self.boxes.order.count,
-            self.boxes.tree.first.len,
-            p,
             s
+        )
+        assert is_worn_by(self.x, self.boxes.order, self.styles, true, p) by it_is_worn_anew(
+            old(self).x,
+            self.x,
+            old(self).boxes.order,
+            self.boxes.order,
+            self.styles,
+            self.styles,
+            true,
+            p,
+            s,
+            usize.MAX,
+            p
+        )
+        assert is_worn_by(self.x, self.boxes.order, self.styles, true, s) by it_is_taken_off(
+            self.x,
+            self.boxes.order,
+            self.styles,
+            true,
+            s
+        )
+        assert is_worn(self.x, self.boxes.order, self.styles, true) by an_edit_keeps_it_worn(
+            old(self).x,
+            self.x,
+            old(self).boxes.order,
+            self.boxes.order,
+            self.styles,
+            self.styles,
+            true,
+            p,
+            s,
+            usize.MAX
+        )
+        assert is_worn_by(self.y, self.boxes.order, self.styles, false, p) by it_is_worn_anew(
+            old(self).y,
+            self.y,
+            old(self).boxes.order,
+            self.boxes.order,
+            self.styles,
+            self.styles,
+            false,
+            p,
+            s,
+            usize.MAX,
+            p
+        )
+        assert is_worn_by(self.y, self.boxes.order, self.styles, false, s) by it_is_taken_off(
+            self.y,
+            self.boxes.order,
+            self.styles,
+            false,
+            s
+        )
+        assert is_worn(self.y, self.boxes.order, self.styles, false) by an_edit_keeps_it_worn(
+            old(self).y,
+            self.y,
+            old(self).boxes.order,
+            self.boxes.order,
+            self.styles,
+            self.styles,
+            false,
+            p,
+            s,
+            usize.MAX
         )
         assert forall i in 0..self.boxes.tree.first.len: lives(self.boxes.order.parent, i) ==
             (lives(old(self).boxes.order.parent, i) &&
@@ -527,89 +778,76 @@ impl Layout {
         ensures forall i in 0..self.styles.len: i != s implies
             identical(self.styles[i], old(self).styles[i])
     {
-        assert self.boxes.has(s) &&
-            styled(
-                self.x.rules[s],
-                self.y.rules[s],
-                self.gap[s],
-                self.styles[s],
-                self.boxes.order.count[s]
-            )
         let kids = self.boxes.order.count[s]
-        restyle(mut self.x, self.boxes.tree, s, across(style, kids))
-        restyle(mut self.y, self.boxes.tree, s, down(style, kids))
+        assert self.boxes.has(s) &&
+            is_worn_by(self.x, self.boxes.order, self.styles, true, s) &&
+            is_worn_by(self.y, self.boxes.order, self.styles, false, s)
+        assert s >= 8 implies
+            self.boxes.tree.owner[s / 8] == self.boxes.order.parent[s] &&
+                self.boxes.has(self.boxes.tree.owner[s / 8]) by self.its_parent_is_there(s)
+        put_on(mut self.x, self.boxes.tree, s, style, true, kids)
+        put_on(mut self.y, self.boxes.tree, s, style, false, kids)
+        assert self.gap.len == self.boxes.tree.first.len
         self.gap[s] = style.gap
         ghost self.styles[s] = style
-        assert all_styled(
-            self.boxes.order.parent,
-            self.x.rules,
-            self.y.rules,
-            self.gap,
-            self.styles,
-            self.boxes.order.count,
-            self.boxes.tree.first.len
-        ) by one_is_styled_anew(
-            self.boxes.order.parent,
-            old(self).x.rules,
-            old(self).y.rules,
+        assert gaps_are_known(self.boxes.order, self.gap, self.styles) by gaps_stay_known(
+            self.boxes.order,
+            self.boxes.order,
             old(self).gap,
-            old(self).styles,
-            self.x.rules,
-            self.y.rules,
             self.gap,
+            old(self).styles,
             self.styles,
-            self.boxes.order.count,
-            self.boxes.tree.first.len,
             s
         )
-    }
-
-    pub fn relayout(mut self)
-        ensures identical(self.boxes, old(self).boxes) &&
-            identical(self.styles, old(self).styles) &&
-            identical(self.gap, old(self).gap)
-        ensures is_laid_out(
-            self.boxes.order.parent,
+        assert is_worn_by(self.x, self.boxes.order, self.styles, true, s) by it_is_worn_anew(
+            old(self).x,
+            self.x,
+            self.boxes.order,
+            self.boxes.order,
+            old(self).styles,
             self.styles,
-            self.boxes.order.count,
-            self.x.size,
-            self.y.size
+            true,
+            s,
+            s,
+            self.boxes.tree.owner[s / 8],
+            s
         )
-        ensures only_what_changed(
-            old(self).x.late,
-            self.boxes.tree,
-            old(self).x.size,
-            self.x.size,
-            self.x.trace
-        )
-        ensures only_what_changed(
-            old(self).y.late,
-            self.boxes.tree,
-            old(self).y.size,
-            self.y.size,
-            self.y.trace
-        )
-    {
-        settle(mut self.x, self.boxes.tree)
-        settle(mut self.y, self.boxes.tree)
-        assert is_laid_out(
-            self.boxes.order.parent,
+        assert is_worn(self.x, self.boxes.order, self.styles, true) by an_edit_keeps_it_worn(
+            old(self).x,
+            self.x,
+            self.boxes.order,
+            self.boxes.order,
+            old(self).styles,
             self.styles,
-            self.boxes.order.count,
-            self.x.size,
-            self.y.size
-        ) by every_box_has_its_size(
-            self.boxes.tree.used,
-            self.boxes.order.parent,
-            self.boxes.tree.owner,
-            self.boxes.spare.of,
-            self.x.rules,
-            self.y.rules,
-            self.gap,
+            true,
+            s,
+            s,
+            self.boxes.tree.owner[s / 8]
+        )
+        assert is_worn_by(self.y, self.boxes.order, self.styles, false, s) by it_is_worn_anew(
+            old(self).y,
+            self.y,
+            self.boxes.order,
+            self.boxes.order,
+            old(self).styles,
             self.styles,
-            self.boxes.order.count,
-            self.x.size,
-            self.y.size
+            false,
+            s,
+            s,
+            self.boxes.tree.owner[s / 8],
+            s
+        )
+        assert is_worn(self.y, self.boxes.order, self.styles, false) by an_edit_keeps_it_worn(
+            old(self).y,
+            self.y,
+            self.boxes.order,
+            self.boxes.order,
+            old(self).styles,
+            self.styles,
+            false,
+            s,
+            s,
+            self.boxes.tree.owner[s / 8]
         )
     }
 
@@ -631,11 +869,115 @@ impl Layout {
         p
     }
 
+    pub ghost fn is_right(self, wide: bool) -> bool {
+        if wide {
+            is_laid_out(
+                self.boxes.order.parent,
+                self.styles,
+                self.boxes.order.count,
+                true,
+                self.x.side.size,
+                self.x.share.given,
+                self.x.share.level
+            )
+        } else {
+            is_laid_out(
+                self.boxes.order.parent,
+                self.styles,
+                self.boxes.order.count,
+                false,
+                self.y.side.size,
+                self.y.share.given,
+                self.y.share.level
+            )
+        }
+    }
+
+    pub fn relayout(mut self)
+        ensures identical(self.boxes, old(self).boxes) &&
+            identical(self.styles, old(self).styles) &&
+            identical(self.gap, old(self).gap)
+        ensures self.is_right(true) && self.is_right(false)
+        ensures looked_only_where_needed(old(self).x, self.x, self.boxes.tree) &&
+            looked_only_where_needed(old(self).y, self.y, self.boxes.tree)
+    {
+        lay_out(mut self.x, self.boxes.tree)
+        lay_out(mut self.y, self.boxes.tree)
+        assert forall s in 0..8: self.boxes.order.parent[s] ==
+            usize.MAX by self.boxes.the_first_block_is_empty(s)
+        assert is_worn(self.x, self.boxes.order, self.styles, true) &&
+            is_worn(self.y, self.boxes.order, self.styles, false)
+        assert self.is_right(true) by an_axis_is_laid_out(self.boxes, self.x, self.styles, true)
+        assert self.is_right(false) by an_axis_is_laid_out(self.boxes, self.y, self.styles, false)
+    }
+
+    pub ghost fn width(self, s: usize) -> i32
+        requires self.has(s)
+    {
+        final_size(self.styles, true, self.x.side.size, self.x.share.given, s)
+    }
+
+    pub ghost fn height(self, s: usize) -> i32
+        requires self.has(s)
+    {
+        final_size(self.styles, false, self.y.side.size, self.y.share.given, s)
+    }
+
+    ghost fn all_measured(self, i: usize)
+        requires i < self.boxes.tree.first.len
+        ensures is_measured(
+            self.boxes.order,
+            self.styles,
+            true,
+            self.x.side.size,
+            self.x.share.pull,
+            self.x.share.given,
+            i
+        )
+        ensures is_measured(
+            self.boxes.order,
+            self.styles,
+            false,
+            self.y.side.size,
+            self.y.share.pull,
+            self.y.share.given,
+            i
+        )
+    {
+        if i < 8 { self.boxes.the_first_block_is_empty(i) }
+        assert is_worn_by(self.x, self.boxes.order, self.styles, true, i) &&
+            is_worn_by(self.y, self.boxes.order, self.styles, false, i)
+    }
+
     pub fn size(self, s: usize) -> (i32, i32)
         requires self.has(s)
-        ensures result.0 == self.x.size[s] && result.1 == self.y.size[s]
+        ensures result.0 == self.width(s) && result.1 == self.height(s)
     {
-        (self.x.size[s], self.y.size[s])
+        assert s != 0 implies self.boxes.order.holds(s) by lives_is_held(self.boxes.order, s)
+        assert is_worn_by(self.x, self.boxes.order, self.styles, true, s) &&
+            is_worn_by(self.y, self.boxes.order, self.styles, false, s)
+        assert is_measured(
+            self.boxes.order,
+            self.styles,
+            true,
+            self.x.side.size,
+            self.x.share.pull,
+            self.x.share.given,
+            s
+        ) &&
+            is_measured(
+                self.boxes.order,
+                self.styles,
+                false,
+                self.y.side.size,
+                self.y.share.pull,
+                self.y.share.given,
+                s
+            ) by self.all_measured(s)
+        (
+            whole(self.x.side.size, self.x.share.pull, self.x.share.given, s),
+            whole(self.y.side.size, self.y.share.pull, self.y.share.given, s)
+        )
     }
 
     pub fn position(self, s: usize) -> (i64, i64)
@@ -643,33 +985,119 @@ impl Layout {
         ensures is_at(
             self.boxes.order,
             self.styles,
-            self.x.size,
-            self.y.size,
+            true,
+            self.x.side.size,
+            self.x.share.given,
             s,
-            result.0,
+            result.0
+        )
+        ensures is_at(
+            self.boxes.order,
+            self.styles,
+            false,
+            self.y.side.size,
+            self.y.share.given,
+            s,
             result.1
         )
     {
         let p = self.parent(s)
-        assert says(self.x.rules[p], self.y.rules[p], self.styles[p], self.boxes.order.count[p]) &&
-            self.gap[p] == self.styles[p].gap by styled_says(
-                self.x.rules[p],
-                self.y.rules[p],
-                self.gap[p],
+        assert is_worn_by(self.x, self.boxes.order, self.styles, true, p) &&
+            is_worn_by(self.y, self.boxes.order, self.styles, false, p)
+        assert self.gap[p] == self.styles[p].gap
+        assert forall i in 0..self.boxes.tree.first.len: is_measured(
+            self.boxes.order,
+            self.styles,
+            true,
+            self.x.side.size,
+            self.x.share.pull,
+            self.x.share.given,
+            i
+        ) &&
+            is_measured(
+                self.boxes.order,
+                self.styles,
+                false,
+                self.y.side.size,
+                self.y.share.pull,
+                self.y.share.given,
+                i
+            ) by self.all_measured(i)
+        let row = self.x.side.rules[p].along
+        let edge = half(min(self.x.side.rules[p].own, self.y.side.rules[p].own))
+        assert row == (self.styles[p].kids == Row) &&
+            edge == self.styles[p].padding as i64 by both_are_worn(
+                self.x.side.rules[p],
+                self.y.side.rules[p],
+                self.x.share.pull[p],
+                self.y.share.pull[p],
                 self.styles[p],
-                self.boxes.order.count[p]
+                self.boxes.order.count[p],
+                p
             )
-        assert self.x.rules[p].along == (self.styles[p].kids == Row)
-        if self.x.rules[p].along {
-            assert self.y.rules[p].own == 2 * self.styles[p].padding as i64
-            let edge = half(self.y.rules[p].own)
-            assert edge == self.styles[p].padding as i64
-            (edge + offset(self.boxes.order, self.x.size, self.gap[p], s), edge)
+        assert small(self.x.side.size) &&
+            small(self.x.share.given) &&
+            small(self.y.side.size) &&
+            small(self.y.share.given)
+        let along = if row {
+            offset(
+                self.boxes.order,
+                self.x.side.size,
+                self.x.share.pull,
+                self.x.share.given,
+                self.gap[p],
+                s
+            )
         } else {
-            assert self.x.rules[p].own == 2 * self.styles[p].padding as i64
-            let edge = half(self.x.rules[p].own)
-            assert edge == self.styles[p].padding as i64
-            (edge, edge + offset(self.boxes.order, self.y.size, self.gap[p], s))
+            offset(
+                self.boxes.order,
+                self.y.side.size,
+                self.y.share.pull,
+                self.y.share.given,
+                self.gap[p],
+                s
+            )
         }
+        let left = if row { edge + along } else { edge }
+        let top = if row { edge } else { edge + along }
+        assert is_at(
+            self.boxes.order,
+            self.styles,
+            true,
+            self.x.side.size,
+            self.x.share.given,
+            s,
+            left
+        ) by that_is_at(
+            self.boxes.order,
+            self.styles,
+            true,
+            self.x.side.size,
+            self.x.share.pull,
+            self.x.share.given,
+            p,
+            s,
+            left
+        )
+        assert is_at(
+            self.boxes.order,
+            self.styles,
+            false,
+            self.y.side.size,
+            self.y.share.given,
+            s,
+            top
+        ) by that_is_at(
+            self.boxes.order,
+            self.styles,
+            false,
+            self.y.side.size,
+            self.y.share.pull,
+            self.y.share.given,
+            p,
+            s,
+            top
+        )
+        (left, top)
     }
 }

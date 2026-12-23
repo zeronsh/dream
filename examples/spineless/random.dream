@@ -1,6 +1,6 @@
 use layout.Layout
 use living.is_inside
-use rules.{Kids, LIMIT, Span, Style}
+use rules.{Kids, LIMIT, Span, Style, is_line, span}
 
 struct Dice { state: u64 }
 
@@ -22,11 +22,12 @@ impl Dice {
 
     fn span(mut self) -> Span {
         let a = self.size(100)
+        let pull = if self.below(2) == 0 { 0 } else { self.size(3) }
         match self.below(4) {
-            0 => Span { least: a, most: a }
-            1 => Span { least: a, most: LIMIT }
-            2 => Span { least: a, most: a + 200 }
-            _ => Span { least: 0, most: LIMIT }
+            0 => Span { least: a, most: a, pull: pull }
+            1 => Span { least: a, most: LIMIT, pull: pull }
+            2 => Span { least: a, most: a + 200, pull: pull }
+            _ => Span { least: 0, most: LIMIT, pull: pull }
         }
     }
 
@@ -67,6 +68,57 @@ fn joined(all: i64, one: i64, gap: i32, along: bool) -> i64 {
     if !along { max(all, one) } else if all < 0 { one } else { all + gap as i64 + one }
 }
 
+fn stretched(size: i64, span: Span, level: i64) -> i64 {
+    fitted(size + span.pull as i64 * level, span)
+}
+
+fn handed(p: Plain, size: Vec<i64>, wide: bool, up: usize, level: i64) -> i64 {
+    var all: i64 = 0
+    for s in p.line {
+        if s != 0 && p.parent[s] == up { all += stretched(size[s], span(p.styles[s], wide), level) }
+    }
+    all
+}
+
+fn highest(p: Plain, size: Vec<i64>, wide: bool, up: usize, room: i64) -> i64 {
+    var low = -(LIMIT as i64)
+    var high = LIMIT as i64 + 1
+    while low + 1 < high
+        decreases high - low
+    {
+        let mid = low + (high - low) / 2
+        if handed(p, size, wide, up, mid) <= room { low = mid } else { high = mid }
+    }
+    low
+}
+
+fn grown(p: Plain, natural: Vec<i64>, wide: bool) -> Vec<i64>
+    needs Alloc
+{
+    var size: Vec<i64> = []
+    for v in natural { size.push(v) }
+    for up in 0..p.parent.len {
+        if !p.line.contains(up) { continue }
+        let style = p.styles[up]
+        var kids: i64 = 0
+        for s in p.line { if s != 0 && p.parent[s] == up { kids += 1 } }
+        let along = is_line(style, wide)
+        let room = size[up] -
+            2 * style.padding as i64 -
+            if along { max(kids - 1, 0) * style.gap as i64 } else { 0 }
+        let level = if along { highest(p, natural, wide, up, room) } else { 0 }
+        for s in p.line {
+            if s == 0 || p.parent[s] != up || span(p.styles[s], wide).pull == 0 { continue }
+            size[s] = if along {
+                stretched(natural[s], span(p.styles[s], wide), level)
+            } else {
+                fitted(room, span(p.styles[s], wide))
+            }
+        }
+    }
+    size
+}
+
 fn from_scratch(p: Plain) -> Look
     needs Alloc
 {
@@ -84,6 +136,8 @@ fn from_scratch(p: Plain) -> Look
             l.h[up] = joined(l.h[up], l.h[s], p.styles[up].gap, p.styles[up].kids == Column)
         }
     }
+    l.w = grown(p, l.w, true)
+    l.h = grown(p, l.h, false)
     var at = numbers(n, 0)
     for s in p.line {
         if s == 0 { continue }
