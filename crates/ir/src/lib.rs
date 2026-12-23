@@ -213,9 +213,9 @@ impl DigestOp {
         match self {
             Crc32c => ty == Type::I64,
             ExtractBits | DepositBits => ty == Type::I64 || ty == Type::I32,
-            ClmulLow | ClmulHigh => ty == Type::I64.vec(2) || ty == Type::I64.vec(4),
+            ClmulLow | ClmulHigh => [2, 4, 8].iter().any(|n| ty == Type::I64.vec(*n)),
             ShaMsg1 | ShaMsg2 => ty == Type::I32.vec(4),
-            AesEnc | AesEncLast | AesDec | AesDecLast => ty == Type::I8.vec(16) || ty == Type::I8.vec(32),
+            AesEnc | AesEncLast | AesDec | AesDecLast => [16, 32, 64].iter().any(|n| ty == Type::I8.vec(*n)),
             AesKeyed | AesKeyedLast | AesUnkeyed | AesUnkeyedLast => ty == Type::I8.vec(16),
         }
     }

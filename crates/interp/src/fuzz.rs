@@ -667,8 +667,9 @@ impl Gen<'_> {
             self.ins(Inst::Sha(op, a, b, c));
             return;
         }
-        let all = [Type::I32, Type::I64, words, Type::I64.vec(2), Type::I64.vec(4), Type::I8.vec(16), Type::I8.vec(32)];
-        let fits = |op: DigestOp| all.into_iter().filter(move |t| machine_knows(op, *t));
+        let all = [Type::I32, Type::I64, words, Type::I64.vec(2), Type::I64.vec(4), Type::I8.vec(16), Type::I8.vec(32), Type::I64.vec(8), Type::I8.vec(64)];
+        let widest = self.widest();
+        let fits = |op: DigestOp| all.into_iter().filter(move |t| t.bytes() <= widest && machine_knows(op, *t));
         let known: Vec<DigestOp> = DigestOp::ALL.iter().copied().filter(|op| fits(*op).next().is_some()).collect();
         let op = self.r.pick(&known);
         let fit: Vec<Type> = fits(op).collect();

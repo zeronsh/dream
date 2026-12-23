@@ -718,7 +718,7 @@ fn vectors_of_64_bytes_and_high_registers() {
         VPSUBSW VPSUBUSB VPSUBUSW VPMULLW VPMULLD VPMULLQ VPMULHW VPMULHUW VPMULUDQ VPMULDQ VPMADDWD VPMADDUBSW VPSADBW VPMINUB VPMINSW VPMAXUB VPMAXSW VPMINSB VPMINSD VPMINUW VPMINUD VPMAXSB
         VPMAXSD VPMAXUW VPMAXUD VPMINSQ VPMAXUQ VPSLLVD VPSLLVQ VPSRLVD VPSRLVQ VPSRAVD VPSRAVQ VPSLLVW VPSRLVW VPSRAVW VPROLVD VPRORVQ VPSHUFB VUNPCKLPD VPUNPCKLBW VPUNPCKLWD VPUNPCKLDQ
         VPUNPCKLQDQ VPUNPCKHBW VPUNPCKHWD VPUNPCKHDQ VPUNPCKHQDQ VPACKSSWB VPACKSSDW VPACKUSWB VPACKUSDW VFMADD132PS VFMADD213PD VFMADD231PS VFNMADD231PD VFMSUB213PS VFNMSUB132PD VPBLENDMB VPBLENDMW
-        VPBLENDMD VPBLENDMQ VPERMB VPERMW VPERMT2B VPERMT2W VPERMT2D VPERMT2Q);
+        VPBLENDMD VPBLENDMQ VPERMB VPERMW VPERMT2B VPERMT2W VPERMT2D VPERMT2Q VAESENC VAESENCLAST VAESDEC VAESDECLAST);
     let renamed = [("vpandd", vop::VPAND), ("vpandnd", vop::VPANDN), ("vpord", vop::VPOR), ("vpxord", vop::VPXOR)];
     for (n, o) in same.into_iter().chain(renamed.map(|(n, o)| (n.to_string(), o))) {
         for l in ALL_LS {
@@ -733,6 +733,11 @@ fn vectors_of_64_bytes_and_high_registers() {
     }
     for l in ALL_LS {
         let whole = 16 << l as i32;
+        for (a, b, c) in high_vecs() {
+            for (n, k) in [("vpclmullqlqdq", 0x00), ("vpclmulhqhqdq", 0x11)] {
+                t.t(format!("{n} {},{},{}", v(l, a), v(l, b), v(l, c)), |x| x.v3i(vop::VPCLMULQDQ, l, a, b, c, k));
+            }
+        }
         for (m, s) in near_mems(whole) {
             t.t(format!("vpaddd {},{},{}{s}", v(l, Reg::v(18)), v(l, Reg::v(1)), size(whole as u32)), |x| x.v3(vop::VPADDD, l, Reg::v(18), Reg::v(1), m));
             t.t(format!("vmovups {}{s},{}", size(whole as u32), v(l, Reg::v(30))), |x| x.v_st(vop::VMOVUPS_ST, l, m, Reg::v(30)));
