@@ -179,6 +179,7 @@ impl State {
         checked.index_mentions(&loaded.asts, self.first_file);
         self.unfinished = crate::damage::unfinished(checked.program(), checked.program().changeable.first.0 as usize);
         loaded.sources.keep_forever();
+        loaded.stamps = with_room(loaded.stamps.iter().cloned());
         self.ranks = checked.program().ranks_of_types(checked.program().changeable.first);
         self.borrows.settle();
         self.proofs.settle(checked.program());

@@ -199,7 +199,52 @@ func unit_{i}(seed uint32) uint32 {{
 	return before + mix_{i}(xs[:], ys[:]) + uint32(sum_{i}(ys[:])) + xs[{c // 2}]
 }}
 """
-    return dream, cc, rust, go
+    zig = f"""
+fn fill_{i}(xs: []u32, seed: u32) void {{
+    var x = seed;
+    for (xs) |*v| {{
+        x = x *% 1664525 +% {a};
+        v.* = x >> 16;
+    }}
+}}
+
+fn sum_{i}(xs: []const u32) u64 {{
+    var total: u64 = 0;
+    for (xs) |v| total += v;
+    return total;
+}}
+
+fn mix_{i}(xs: []const u32, ys: []const u32) u32 {{
+    var total: u32 = {b};
+    for (0..xs.len) |i| {{
+        if (i < ys.len) total = (total ^ xs[i]) +% ys[i] *% {a};
+    }}
+    return total;
+}}
+
+fn sort_{i}(xs: []u32) void {{
+    for (1..xs.len) |i| {{
+        const v = xs[i];
+        var j = i;
+        while (j > 0 and xs[j - 1] > v) {{
+            xs[j] = xs[j - 1];
+            j -= 1;
+        }}
+        xs[j] = v;
+    }}
+}}
+
+fn unit_{i}(seed: u32) u32 {{
+    var xs = [_]u32{{0}} ** {c};
+    var ys = [_]u32{{0}} ** {c};
+    fill_{i}(&xs, seed);
+    fill_{i}(&ys, seed ^ {a});
+    const before = mix_{i}(&xs, &ys);
+    sort_{i}(&xs);
+    return before +% mix_{i}(&xs, &ys) +% @as(u32, @truncate(sum_{i}(&ys))) +% xs[{c // 2}];
+}}
+"""
+    return dream, cc, rust, go, zig
 
 
 @kind
@@ -457,7 +502,65 @@ func unit_{i}(seed uint32) uint32 {{
 	return t.area + t.count*t.widest
 }}
 """
-    return dream, cc, rust, go
+    zig = f"""
+const Shape{i} = union(enum) {{
+    circle: u32,
+    rect: struct {{ w: u32, h: u32 }},
+    line: u32,
+    empty,
+}};
+
+const Tally{i} = struct {{
+    count: u32 = 0,
+    area: u32 = 0,
+    widest: u32 = 0,
+}};
+
+fn shape_{i}(n: u32) Shape{i} {{
+    return switch (n % 4) {{
+        0 => .{{ .circle = n % {a} }},
+        1 => .{{ .rect = .{{ .w = n % {b} + 1, .h = n % {c} + {b} }} }},
+        2 => .{{ .line = n % 100 }},
+        else => .empty,
+    }};
+}}
+
+fn area_{i}(s: Shape{i}) u32 {{
+    return switch (s) {{
+        .circle => |r| 3 * r * r,
+        .rect => |r| r.w * r.h,
+        .line => |n| if (n > {a}) 1 else 0,
+        .empty => 0,
+    }};
+}}
+
+fn width_{i}(s: Shape{i}) u32 {{
+    return switch (s) {{
+        .circle => |r| 2 * r,
+        .rect => |r| if (r.w > r.h) r.w else r.h,
+        .line => |n| n,
+        .empty => {b},
+    }};
+}}
+
+fn add_{i}(t: *Tally{i}, s: Shape{i}) void {{
+    const w = width_{i}(s);
+    t.count += 1;
+    t.area += area_{i}(s);
+    if (w > t.widest) t.widest = w;
+}}
+
+fn unit_{i}(seed: u32) u32 {{
+    var t = Tally{i}{{}};
+    var x = seed;
+    for (0..{c}) |_| {{
+        x = x *% 69069 +% {a};
+        add_{i}(&t, shape_{i}(x >> 8));
+    }}
+    return t.area +% t.count *% t.widest;
+}}
+"""
+    return dream, cc, rust, go, zig
 
 
 @kind
@@ -1182,22 +1285,26 @@ def group(g, members, r):
     cc = f"\nstatic uint32_t group_{g}(uint32_t seed, uint32_t depth) {{\n    uint32_t total = seed;\n"
     rust = f"\npub fn group_{g}(seed: u32, depth: u32) -> u32 {{\n    let mut total = seed;\n"
     go = f"\nfunc group_{g}(seed, depth uint32) uint32 {{\n\ttotal := seed\n"
+    zig = f"\nfn group_{g}(seed: u32, depth: u32) u32 {{\n    var total = seed;\n" + ("" if earlier else "    _ = depth;\n")
     for name in calls:
         dream += f"    total = total *% 31 +% {name}(total)\n"
         cc += f"    total = total * 31 + {name}(total);\n"
         rust += f"    total = total.wrapping_mul(31).wrapping_add({name}(total));\n"
         go += f"\ttotal = total*31 + {name}(total)\n"
+        zig += f"    total = total *% 31 +% {name}(total);\n"
     for e in earlier:
         dream += f"    if depth > 0 {{ total = total ^ group_{e}(total, depth - 1) }}\n"
         cc += f"    if (depth > 0) total = total ^ group_{e}(total, depth - 1);\n"
         rust += f"    if depth > 0 {{\n        total = total ^ group_{e}(total, depth - 1);\n    }}\n"
         go += f"\tif depth > 0 {{\n\t\ttotal = total ^ group_{e}(total, depth-1)\n\t}}\n"
-    return dream + "    total\n}\n", cc + "    return total;\n}\n", rust + "    total\n}\n", go + "\treturn total\n}\n"
+        zig += f"    if (depth > 0) total = total ^ group_{e}(total, depth - 1);\n"
+    return dream + "    total\n}\n", cc + "    return total;\n}\n", rust + "    total\n}\n", go + "\treturn total\n}\n", zig + "    return total;\n}\n"
 
 
-def program(lines, seed):
+def program(lines, seed, kinds=None):
     r = random.Random(seed)
-    parts = [[], [], [], []]
+    kinds = [KINDS[k] for k in kinds or KINDS]
+    parts = [[], [], [], [], []]
     written, unit, groups = 0, 0, 0
     members = []
 
@@ -1207,7 +1314,7 @@ def program(lines, seed):
         return texts[0].count("\n")
 
     while written < lines or members:
-        written += add(r.choice(list(KINDS.values()))(unit, r))
+        written += add(r.choice(kinds)(unit, r))
         members.append(unit)
         unit += 1
         if len(members) == UNITS_PER_GROUP or written >= lines:
@@ -1219,13 +1326,14 @@ def program(lines, seed):
     cc = "#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\n#include <stdio.h>\n" + "".join(parts[1]) + "\nint main(void) {\n    uint32_t total = 1;\n" + "".join(f"    total = total ^ group_{g}(total, 1);\n" for g in calls) + '    printf("%u\\n", total);\n}\n'
     rust = "".join(parts[2]) + "\nfn main() {\n    let mut total = 1u32;\n" + "".join(f"    total = total ^ group_{g}(total, 1);\n" for g in calls) + '    println!("{total}");\n}\n'
     go = 'package main\n\nimport "fmt"\n' + "".join(parts[3]) + "\nfunc main() {\n\ttotal := uint32(1)\n" + "".join(f"\ttotal = total ^ group_{g}(total, 1)\n" for g in calls) + '\tfmt.Println(total)\n}\n'
-    return dream, cc, rust, go
+    zig = 'const std = @import("std");\n' + "".join(parts[4]) + "\npub fn main() !void {\n    var total: u32 = 1;\n" + "".join(f"    total = total ^ group_{g}(total, 1);\n" for g in calls) + '    var text: [32]u8 = undefined;\n    try std.fs.File.stdout().writeAll(try std.fmt.bufPrint(&text, "{d}\\n", .{total}));\n}\n'
+    return (dream, cc, rust, go, zig) if len(parts[4]) == len(parts[0]) else (dream, cc, rust, go)
 
 
 def main():
     lines, out = int(sys.argv[1]), Path(sys.argv[2])
     out.parent.mkdir(parents=True, exist_ok=True)
-    for text, extension in zip(program(lines, 1), ["dream", "c", "rs", "go"]):
+    for text, extension in zip(program(lines, 1, sys.argv[3:]), ["dream", "c", "rs", "go", "zig"]):
         out.with_suffix("." + extension).write_text(text)
 
 

@@ -273,12 +273,15 @@ impl Damage {
         let broken = |t: Ty| t.has(flags::ERROR) || !lost.is_empty() && t.any(&mut |t| matches!(t.kind(), TyKind::Adt(d, _) if lost.contains(&d)));
         let whole = |b: &Body| !b.exprs.iter().any(|e| broken(e.ty)) && !b.locals.iter().any(|l| broken(l.ty));
         let looked_at = |d: DefId| !lost.is_empty() || unfinished.is_none_or(|u| u.binary_search(&d).is_ok());
+        let all: Vec<DefId> = match unfinished {
+            Some(u) if lost.is_empty() && !self.is_damaged => u.iter().copied().filter(|d| d.0 as usize >= first).collect(),
+            _ => (first as u32..p.defs.len() as u32).map(DefId).collect(),
+        };
         let program = &*p;
         let unsound = |d: DefId| (self.covers(program.defs[d].span, sources) || looked_at(d)) && program.contract(d).is_some_and(|b| self.covers(program.defs[d].span, sources) || !whole(b));
-        let n = p.defs.len() - first;
-        let found = par_map(n.div_ceil(BODIES_PER_TASK), 1, |i| {
-            let defs = (first + i * BODIES_PER_TASK..first + ((i + 1) * BODIES_PER_TASK).min(n)).map(|d| DefId(d as u32));
-            defs.filter(|d| unsound(*d)).collect::<Vec<_>>()
+        let found = par_map(all.len().div_ceil(BODIES_PER_TASK), 1, |i| {
+            let some = &all[i * BODIES_PER_TASK..all.len().min((i + 1) * BODIES_PER_TASK)];
+            some.iter().copied().filter(|d| unsound(*d)).collect::<Vec<_>>()
         });
         let unsound = found.concat();
         for d in &unsound {
