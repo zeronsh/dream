@@ -1,8 +1,6 @@
 wasi std/cells.dream: a program for WebAssembly has one thread: use tasks
 wasi std/changes.dream: it asks the system for something WebAssembly has no way to do
 wasi std/crew.dream: a program for WebAssembly has no threads that help; a program for WebAssembly has one thread: use tasks
-wasi std/hpack.dream: 2 tests
-wasi std/http2.dream: 2 tests
 wasi std/lock.dream: a program for WebAssembly has one thread: use tasks
 wasi std/mail.dream: a program for WebAssembly has one thread: use tasks
 wasi std/os.dream: it asks the system for something WebAssembly has no way to do
@@ -18,7 +16,6 @@ wasi std/tls.dream: it asks the system for something WebAssembly has no way to d
 wasi std/users.dream: it asks the system for something WebAssembly has no way to do
 wasi std/walk.dream: a program for WebAssembly has one thread: use tasks; it asks the system for something WebAssembly has no way to do
 wasi std/wire.dream: it asks the system for something WebAssembly has no way to do
-wasi std/wire.dream: 1 tests
 wasi tests/std/dns.dream: it asks the system for something WebAssembly has no way to do; it needs `Net`: WASI preview 1 opens no connections
 wasi tests/std/fairness.dream: it asks the system for something WebAssembly has no way to do
 wasi tests/std/files.dream: it asks the system for something WebAssembly has no way to do
@@ -33,8 +30,6 @@ wasi tests/std/websocket.dream: it needs `Net`: WASI preview 1 opens no connecti
 web std/cells.dream: a program for WebAssembly has one thread: use tasks
 web std/changes.dream: it asks the system for something WebAssembly has no way to do
 web std/crew.dream: a program for WebAssembly has no threads that help; a program for WebAssembly has one thread: use tasks
-web std/hpack.dream: 2 tests
-web std/http2.dream: 2 tests
 web std/json.dream: it needs `Fs`: a page has no files
 web std/lock.dream: a program for WebAssembly has one thread: use tasks
 web std/mail.dream: a program for WebAssembly has one thread: use tasks
@@ -51,7 +46,6 @@ web std/tls.dream: it asks the system for something WebAssembly has no way to do
 web std/users.dream: it asks the system for something WebAssembly has no way to do
 web std/walk.dream: a program for WebAssembly has one thread: use tasks; it asks the system for something WebAssembly has no way to do
 web std/wire.dream: it asks the system for something WebAssembly has no way to do
-web std/wire.dream: 1 tests
 web tests/std/dns.dream: it asks the system for something WebAssembly has no way to do; it needs `Net`: a page has no sockets of its own, `std.web` has what it offers
 web tests/std/fairness.dream: it asks the system for something WebAssembly has no way to do
 web tests/std/files.dream: it asks the system for something WebAssembly has no way to do
