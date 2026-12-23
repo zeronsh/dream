@@ -50,7 +50,8 @@ pub fn compile(cx: &Cx, cache: &mut Cache, key: InstKey) -> Compiled {
     }
     if key.part == Part::Exports {
         for (moment, section) in [(Moment::Loaded, AT_LOAD), (Moment::Unloaded, AT_UNLOAD)] {
-            let called = cx.p.of_c().filter(|(_, s)| matches!(s.c, Some(CFn::Called { moment: m, .. }) if m == moment)).map(|f| f.0);
+            let known = |def: DefId| cx.built_for.os.has_elf_programs() || !cx.p.is_std(def);
+            let called = cx.p.of_c().filter(|(def, s)| matches!(s.c, Some(CFn::Called { moment: m, .. }) if m == moment) && known(*def)).map(|f| f.0);
             let mut called: Vec<DefId> = called.collect();
             if called.is_empty() {
                 continue;
