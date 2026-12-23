@@ -175,14 +175,16 @@ impl Boxes {
         ensures result.tree.owner.len == 1 &&
             result.tree.first.len == 8 &&
             result.order.count[0] == 0
-        ensures forall s in 0..8: result.tree.first[s] == 0 && !result.order.holds(s)
+        ensures forall s in 0..8: result.tree.first[s] == 0 &&
+            !result.order.holds(s) &&
+            result.order.count[s] == 0
     {
         let tree = Tree.new()
         var order = Order.new()
         var spare = Spare.new()
         for n in 1..8
             invariant order.count.len == n && spare.top.len == n && order.count[0] == 0
-            invariant forall s in 0..n: !order.holds(s) && !spare.has(s)
+            invariant forall s in 0..n: !order.holds(s) && !spare.has(s) && order.count[s] == 0
         {
             order.grow()
             spare.grow()
@@ -194,6 +196,7 @@ impl Boxes {
         requires s < self.tree.first.len && self.order.holds(s) && self.order.parent[s] == p
         ensures identical(self.tree, old(self).tree) &&
             self.order.count.len == old(self).order.count.len
+        ensures adopted(old(self).order, self.order, p, old(self).order.before[s], s)
         ensures !self.order.holds(s) &&
             self.spare.of[s] == p &&
             self.order.count[p] + 1 == old(self).order.count[p]

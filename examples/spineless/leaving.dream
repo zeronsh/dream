@@ -1,0 +1,675 @@
+use bunches.{
+    Bunches, a_loose_one_is_sound, a_sound_one_is_loose, apart, carried, chained, fit, has_a_rank,
+    has_place, is_loose, is_over, is_sound, same_shape, stands, who_holds_it_is_the_one
+}
+use order.{Order, adopted, was_kid}
+use rules.PLACES
+
+pub ghost fn is_narrower(was: Bunches, now: Bunches, p: usize, c: usize, k: usize) -> bool {
+    k < was.up.len &&
+        k < now.up.len &&
+        k < was.many.len &&
+        k < now.many.len &&
+        k < PLACES &&
+        was.from[k] == now.from[k] + (if was.list[k] == p && was.from[k] > c { 1 } else { 0 }) &&
+        was.many[k] == now.many[k] + if has_place(was, p, c, k) { 1 } else { 0 }
+}
+
+pub ghost fn left(was: Bunches, now: Bunches, p: usize, c: usize) -> bool {
+    same_shape(was, now) &&
+        identical(was.over, now.over) &&
+        p < PLACES &&
+        was.length[p] == now.length[p] + 1 &&
+        (forall q in 0..PLACES: q != p implies now.length[q] == was.length[q]) &&
+        forall k in 1..now.up.len: is_narrower(was, now, p, c, k)
+}
+
+ghost fn it_stands_narrower(was: Bunches, now: Bunches, p: usize, c: usize, k: usize)
+    requires is_sound(was) &&
+        left(was, now, p, c) &&
+        1 <= k &&
+        k < now.up.len &&
+        was.list[k] != usize.MAX
+    requires now.many.len == now.up.len && c < was.length[p]
+    ensures has_a_rank(now.list, now.level, now.from, now.height, now.many, k) &&
+        chained(now.list, now.length, now.level, now.from, now.many, now.before, now.after, k) &&
+        carried(
+            now.list,
+            now.level,
+            now.from,
+            now.height,
+            now.many,
+            now.before,
+            now.after,
+            now.up,
+            k
+        )
+{
+    let l = was.before[k]
+    let above = was.up[k]
+    assert stands(was.list, was.level, was.from, was.height, was.many, k)
+    assert chained(was.list, was.length, was.level, was.from, was.many, was.before, was.after, k)
+    assert is_narrower(was, now, p, c, k)
+    assert l != 0 implies is_narrower(was, now, p, c, l)
+    assert above != 0 implies is_narrower(was, now, p, c, above)
+}
+
+ghost fn they_stay_apart(was: Bunches, now: Bunches, p: usize, c: usize, k: usize, m: usize)
+    requires is_sound(was) &&
+        left(was, now, p, c) &&
+        1 <= k &&
+        k < now.up.len &&
+        1 <= m &&
+        m < now.up.len &&
+        k != m &&
+        was.list[k] != usize.MAX
+    ensures apart(now.list, now.level, now.from, now.many, k, m)
+{
+    assert apart(was.list, was.level, was.from, was.many, k, m)
+    assert is_narrower(was, now, p, c, k) && is_narrower(was, now, p, c, m)
+}
+
+fn leave(mut b: Bunches, o: Order, p: usize, s: usize)
+    requires fit(b, o) && s != 0 && o.holds(s) && o.parent[s] == p
+    ensures is_loose(b) && left(old(b), b, p, o.index[s])
+{
+    ghost let c = o.index[s]
+    assert is_over(b, o, s) && b.length[p] == o.count[p]
+    assert c < o.count[p] by o.who_has_a_place_is_there(s)
+    ghost let old_from = b.from
+    ghost b.length[p] = b.length[p] - 1
+    for k in 1..b.up.len
+        invariant same_shape(old(b), b) && b.many.len == b.up.len
+        invariant forall m in 1..b.up.len: old_from[m] ==
+            b.from[m] + if m < k && b.list[m] == p && old_from[m] > c { 1 } else { 0 }
+    {
+        ghost b.from[k] = if b.list[k] == p && b.from[k] > c { b.from[k] - 1 } else { b.from[k] }
+    }
+    var k = b.over[s]
+    while k != 0
+        invariant same_shape(old(b), b) && b.many.len == b.up.len && k < b.up.len
+        invariant k != 0 implies has_place(old(b), p, c, k)
+        invariant forall m in 1..b.up.len: old(b).many[m] ==
+            b.many[m] + if has_place(old(b), p, c, m) && (k == 0 || b.level[m] < b.level[k]) {
+                1
+            } else {
+                0
+            }
+        decreases if k == 0 { 0 } else { b.height[p] + 1 - b.level[k] }
+    {
+        assert forall m in 1..b.up.len: has_place(old(b), p, c, m) &&
+            b.level[m] == b.level[k] implies m == k by who_holds_it_is_the_one(old(b), k, m, c)
+        b.many[k] -= 1
+        k = b.up[k]
+    }
+    assert forall m in 1..b.up.len: is_narrower(old(b), b, p, c, m)
+    assert left(old(b), b, p, c)
+    assert forall m in 1..b.up.len: b.list[m] != usize.MAX implies
+        has_a_rank(b.list, b.level, b.from, b.height, b.many, m) &&
+            chained(b.list, b.length, b.level, b.from, b.many, b.before, b.after, m) &&
+            carried(
+                b.list,
+                b.level,
+                b.from,
+                b.height,
+                b.many,
+                b.before,
+                b.after,
+                b.up,
+                m
+            ) by it_stands_narrower(old(b), b, p, c, m)
+    assert forall m in 1..b.up.len: forall n in 1..b.up.len: b.list[m] != usize.MAX &&
+        m != n implies apart(b.list, b.level, b.from, b.many, m, n) by they_stay_apart(
+            old(b),
+            b,
+            p,
+            c,
+            m,
+            n
+        )
+    assert is_loose(b)
+}
+
+ghost fn is_dropped(was: Bunches, now: Bunches, k: usize) -> bool {
+    1 <= k &&
+        k < was.up.len &&
+        k < PLACES &&
+        now.up.len == was.up.len &&
+        now.many.len == was.many.len &&
+        was.list[k] < PLACES &&
+        was.before[k] < was.up.len &&
+        identical(now.over, was.over) &&
+        identical(now.from, was.from) &&
+        identical(now.level, was.level) &&
+        identical(now.many, was.many) &&
+        identical(now.length, was.length) &&
+        identical(now.up, was.up) &&
+        now.list[k] == usize.MAX &&
+        (forall q in 0..PLACES: now.height[q] ==
+            if q == was.list[k] && was.up[k] == 0 { 0 } else { was.height[q] }) &&
+        forall m in 0..PLACES: m != k implies now.list[m] == was.list[m]
+}
+
+ghost fn is_linked_past(was: Bunches, now: Bunches, k: usize, m: usize) -> bool {
+    k < was.up.len &&
+        m < was.up.len &&
+        now.up.len == was.up.len &&
+        now.before[m] ==
+            (if m != 0 && m == was.after[k] { was.before[k] } else { was.before[m] }) &&
+        (m == k ||
+            now.after[m] == if m != 0 && m == was.before[k] { was.after[k] } else { was.after[m] })
+}
+
+ghost fn who_stood_stands_without_it(was: Bunches, now: Bunches, k: usize, m: usize)
+    requires is_loose(was) &&
+        is_dropped(was, now, k) &&
+        was.many[k] == 0 &&
+        1 <= m &&
+        m < was.up.len &&
+        now.list[m] != usize.MAX
+    requires is_linked_past(was, now, k, k) &&
+        is_linked_past(was, now, k, m) &&
+        (was.before[m] < was.up.len implies is_linked_past(was, now, k, was.before[m])) &&
+        (was.after[m] < was.up.len implies is_linked_past(was, now, k, was.after[m])) &&
+        is_linked_past(was, now, k, was.after[k]) &&
+        is_linked_past(was, now, k, was.before[k])
+    requires was.up[m] != k && (was.up[k] == 0 implies was.list[m] != was.list[k])
+    ensures has_a_rank(now.list, now.level, now.from, now.height, now.many, m) &&
+        chained(now.list, now.length, now.level, now.from, now.many, now.before, now.after, m) &&
+        carried(
+            now.list,
+            now.level,
+            now.from,
+            now.height,
+            now.many,
+            now.before,
+            now.after,
+            now.up,
+            m
+        )
+{
+    let l = was.before[k]
+    let r = was.after[k]
+    assert m != k
+    assert has_a_rank(was.list, was.level, was.from, was.height, was.many, m)
+    assert chained(was.list, was.length, was.level, was.from, was.many, was.before, was.after, m)
+    assert chained(was.list, was.length, was.level, was.from, was.many, was.before, was.after, k)
+    assert carried(
+        was.list,
+        was.level,
+        was.from,
+        was.height,
+        was.many,
+        was.before,
+        was.after,
+        was.up,
+        m
+    )
+    if l != 0 {
+        assert chained(
+            was.list,
+            was.length,
+            was.level,
+            was.from,
+            was.many,
+            was.before,
+            was.after,
+            l
+        )
+    }
+    if r != 0 {
+        assert chained(
+            was.list,
+            was.length,
+            was.level,
+            was.from,
+            was.many,
+            was.before,
+            was.after,
+            r
+        )
+    }
+}
+
+fn drop(mut b: Bunches, k: usize)
+    requires is_loose(b) &&
+        1 <= k &&
+        k < b.up.len &&
+        b.list[k] != usize.MAX &&
+        b.many[k] == 0 &&
+        forall m in 1..b.up.len: b.list[m] != usize.MAX && m != k implies
+            b.up[m] != k && (b.up[k] == 0 implies b.list[m] != b.list[k])
+    ensures is_loose(b) && is_dropped(old(b), b, k)
+{
+    assert has_a_rank(b.list, b.level, b.from, b.height, b.many, k) &&
+        chained(b.list, b.length, b.level, b.from, b.many, b.before, b.after, k) &&
+        carried(b.list, b.level, b.from, b.height, b.many, b.before, b.after, b.up, k)
+    let l = b.before[k]
+    let r = b.after[k]
+    let above = b.up[k]
+    if l != 0 { b.after[l] = r }
+    if r != 0 { b.before[r] = l }
+    if above != 0 { b.members[above] -%= 1 }
+    b.after[k] = b.free
+    b.free = k
+    ghost b.height[b.list[k]] = if above == 0 { 0 } else { b.height[b.list[k]] }
+    ghost b.list[k] = usize.MAX
+    assert is_dropped(old(b), b, k)
+    assert forall m in 0..b.up.len: is_linked_past(old(b), b, k, m)
+    assert forall m in 1..b.up.len: b.list[m] != usize.MAX implies
+        has_a_rank(b.list, b.level, b.from, b.height, b.many, m) &&
+            chained(b.list, b.length, b.level, b.from, b.many, b.before, b.after, m) &&
+            carried(
+                b.list,
+                b.level,
+                b.from,
+                b.height,
+                b.many,
+                b.before,
+                b.after,
+                b.up,
+                m
+            ) by who_stood_stands_without_it(old(b), b, k, m)
+    assert forall m in 1..b.up.len: forall n in 1..b.up.len: b.list[m] != usize.MAX &&
+        m != n implies
+        apart(b.list, b.level, b.from, b.many, m, n) by who_was_apart_is_apart_without_it(
+            old(b),
+            b,
+            k,
+            m,
+            n
+        )
+    assert is_loose(b)
+}
+
+ghost fn who_was_apart_is_apart_without_it(was: Bunches, now: Bunches, k: usize, m: usize, n: usize)
+    requires is_loose(was) &&
+        is_dropped(was, now, k) &&
+        1 <= m &&
+        m < was.up.len &&
+        1 <= n &&
+        n < was.up.len &&
+        m != n &&
+        now.list[m] != usize.MAX
+    ensures apart(now.list, now.level, now.from, now.many, m, n)
+{
+    assert apart(was.list, was.level, was.from, was.many, m, n)
+}
+
+pub ghost fn keeps_its_kids(was: Bunches, now: Bunches, p: usize, c: usize, k: usize) -> bool {
+    k < was.up.len &&
+        k < now.up.len &&
+        k < PLACES &&
+        k < was.many.len &&
+        k < now.many.len &&
+        was.from[k] == now.from[k] + (if was.list[k] == p && was.from[k] > c { 1 } else { 0 }) &&
+        was.many[k] == now.many[k] + (if has_place(was, p, c, k) { 1 } else { 0 }) &&
+        was.level[k] == now.level[k] &&
+        was.up[k] == now.up[k] &&
+        if now.list[k] == usize.MAX {
+            was.list[k] == usize.MAX || now.many[k] == 0 && has_place(was, p, c, k)
+        } else {
+            now.list[k] == was.list[k]
+        }
+}
+
+pub ghost fn is_gone(was: Bunches, now: Bunches, p: usize, c: usize, s: usize) -> bool {
+    was.over.len == now.over.len &&
+        (forall i in 0..now.over.len: now.over[i] == if i == s { 0 } else { was.over[i] }) &&
+        was.up.len == now.up.len &&
+        now.many.len == now.up.len &&
+        p < PLACES &&
+        was.length[p] == now.length[p] + 1 &&
+        (forall q in 0..PLACES: q != p implies
+            now.length[q] == was.length[q] && now.height[q] == was.height[q]) &&
+        now.height[p] == (if now.length[p] == 0 { 0 } else { was.height[p] }) &&
+        forall k in 1..now.up.len: keeps_its_kids(was, now, p, c, k)
+}
+
+ghost fn who_is_above_is_not_empty(
+    was: Bunches,
+    now: Bunches,
+    p: usize,
+    c: usize,
+    k: usize,
+    m: usize,
+    levels: usize
+)
+    requires is_sound(was) &&
+        is_loose(now) &&
+        1 <= k &&
+        k < now.up.len &&
+        1 <= m &&
+        m < now.up.len &&
+        now.list[k] != usize.MAX &&
+        now.list[m] != usize.MAX &&
+        now.many[k] != 0 &&
+        now.up.len == was.up.len
+    requires forall n in 1..now.up.len: keeps_its_kids(was, now, p, c, n)
+    requires has_place(was, p, c, k) &&
+        has_place(was, p, c, m) &&
+        now.level[k] + levels == now.level[m]
+    ensures now.many[m] != 0
+{
+    assert keeps_its_kids(was, now, p, c, k) && keeps_its_kids(was, now, p, c, m)
+    assert carried(
+        was.list,
+        was.level,
+        was.from,
+        was.height,
+        was.many,
+        was.before,
+        was.after,
+        was.up,
+        k
+    )
+    assert stands(was.list, was.level, was.from, was.height, was.many, m)
+    assert carried(
+        now.list,
+        now.level,
+        now.from,
+        now.height,
+        now.many,
+        now.before,
+        now.after,
+        now.up,
+        k
+    )
+    if levels == 0 {
+        who_holds_it_is_the_one(was, k, m, c)
+    } else {
+        who_is_above_is_not_empty(was, now, p, c, now.up[k], m, levels - 1)
+    }
+}
+
+ghost fn only_the_way_up_is_empty(
+    was: Bunches,
+    now: Bunches,
+    p: usize,
+    c: usize,
+    k: usize,
+    m: usize
+) -> bool {
+    m < now.up.len &&
+        m < now.many.len &&
+        k < now.up.len &&
+        (now.list[m] != usize.MAX && now.many[m] == 0 implies
+            k != 0 && has_place(was, p, c, m) && now.level[k] <= now.level[m])
+}
+
+ghost fn nobody_is_below(was: Bunches, now: Bunches, p: usize, c: usize, k: usize, m: usize)
+    requires is_sound(was) &&
+        is_loose(now) &&
+        1 <= k &&
+        k < now.up.len &&
+        now.list[k] != usize.MAX &&
+        now.many[k] == 0 &&
+        now.up.len == was.up.len &&
+        has_place(was, p, c, k)
+    requires forall n in 1..now.up.len: keeps_its_kids(was, now, p, c, n)
+    requires only_the_way_up_is_empty(was, now, p, c, k, m) &&
+        1 <= m &&
+        m != k &&
+        now.list[m] != usize.MAX
+    ensures now.up[m] != k && (now.up[k] == 0 implies now.list[m] != now.list[k])
+{
+    assert keeps_its_kids(was, now, p, c, k) && keeps_its_kids(was, now, p, c, m)
+    assert has_a_rank(now.list, now.level, now.from, now.height, now.many, m)
+    assert chained(now.list, now.length, now.level, now.from, now.many, now.before, now.after, m)
+    assert chained(now.list, now.length, now.level, now.from, now.many, now.before, now.after, k)
+    assert carried(
+        now.list,
+        now.level,
+        now.from,
+        now.height,
+        now.many,
+        now.before,
+        now.after,
+        now.up,
+        m
+    )
+    assert carried(
+        now.list,
+        now.level,
+        now.from,
+        now.height,
+        now.many,
+        now.before,
+        now.after,
+        now.up,
+        k
+    )
+    if now.many[m] == 0 && now.level[m] == now.level[k] {
+        who_holds_it_is_the_one(was, k, m, c)
+    }
+}
+
+ghost fn the_way_goes_on(was: Bunches, now: Bunches, p: usize, c: usize, k: usize)
+    requires is_sound(was) &&
+        is_loose(now) &&
+        1 <= k &&
+        k < now.up.len &&
+        now.list[k] != usize.MAX &&
+        now.up.len == was.up.len &&
+        has_place(was, p, c, k) &&
+        keeps_its_kids(was, now, p, c, k)
+    ensures now.up[k] < now.up.len && now.list[k] == p && now.level[k] <= now.height[p]
+    ensures if now.up[k] == 0 {
+        now.many[k] == now.length[p]
+    } else {
+        now.list[now.up[k]] == p &&
+            now.level[now.up[k]] == now.level[k] + 1 &&
+            has_place(was, p, c, now.up[k])
+    }
+{
+    assert has_a_rank(now.list, now.level, now.from, now.height, now.many, k)
+    assert chained(now.list, now.length, now.level, now.from, now.many, now.before, now.after, k)
+    assert carried(
+        now.list,
+        now.level,
+        now.from,
+        now.height,
+        now.many,
+        now.before,
+        now.after,
+        now.up,
+        k
+    )
+    assert carried(
+        was.list,
+        was.level,
+        was.from,
+        was.height,
+        was.many,
+        was.before,
+        was.after,
+        was.up,
+        k
+    )
+}
+
+ghost fn others_stay_when_it_goes(
+    was: Bunches,
+    mid: Bunches,
+    now: Bunches,
+    p: usize,
+    c: usize,
+    k: usize,
+    m: usize
+)
+    requires is_sound(was) &&
+        is_dropped(mid, now, k) &&
+        mid.many[k] == 0 &&
+        has_place(was, p, c, k) &&
+        mid.list[k] == p &&
+        1 <= m &&
+        m < now.up.len
+    requires keeps_its_kids(was, mid, p, c, m) &&
+        keeps_its_kids(was, mid, p, c, k) &&
+        only_the_way_up_is_empty(was, mid, p, c, k, m)
+    requires mid.up[k] < mid.up.len &&
+        (mid.up[k] != 0 implies mid.level[mid.up[k]] == mid.level[k] + 1)
+    requires mid.up[k] == 0 implies
+        forall n in 1..mid.up.len: mid.list[n] != usize.MAX && n != k implies mid.list[n] != p
+    ensures keeps_its_kids(was, now, p, c, m) &&
+        only_the_way_up_is_empty(was, now, p, c, mid.up[k], m)
+{
+    if m != k && mid.list[m] != usize.MAX && mid.many[m] == 0 {
+        assert mid.level[m] == mid.level[k] implies m == k by who_holds_it_is_the_one(was, k, m, c)
+    }
+}
+
+pub fn take_out(mut b: Bunches, o: Order, p: usize, s: usize)
+    requires fit(b, o) && s != 0 && o.holds(s) && o.parent[s] == p
+    ensures is_sound(b) && is_gone(old(b), b, p, o.index[s], s)
+{
+    ghost let c = o.index[s]
+    assert is_over(b, o, s)
+    leave(mut b, o, p, s)
+    assert forall m in 1..b.up.len: is_narrower(old(b), b, p, c, m) &&
+        keeps_its_kids(old(b), b, p, c, m)
+    assert forall m in 1..b.up.len: b.list[m] != usize.MAX implies
+        stands(old(b).list, old(b).level, old(b).from, old(b).height, old(b).many, m)
+    var k = b.over[s]
+    ghost let top = b.height[p]
+    while k != 0 && b.many[k] == 0
+        invariant is_loose(b) &&
+            identical(old(b).over, b.over) &&
+            b.up.len == old(b).up.len &&
+            k < b.up.len &&
+            b.length[p] + 1 == old(b).length[p]
+        invariant (forall q in 0..PLACES: q != p implies
+            b.length[q] == old(b).length[q] && b.height[q] == old(b).height[q])
+        invariant k != 0 implies b.list[k] == p && has_place(old(b), p, c, k) && b.level[k] <= top
+        invariant if k == 0 {
+            b.height[p] == 0 && (b.length[p] == 0 || top == 0)
+        } else {
+            b.height[p] == top
+        }
+        invariant forall m in 1..b.up.len: keeps_its_kids(old(b), b, p, c, m) &&
+            only_the_way_up_is_empty(old(b), b, p, c, k, m)
+        decreases if k == 0 { 0 } else { top + 1 - b.level[k] }
+    {
+        ghost let mid = b
+        let above = b.up[k]
+        assert forall m in 1..b.up.len: b.list[m] != usize.MAX && m != k implies
+            b.up[m] != k && (b.up[k] == 0 implies b.list[m] != b.list[k]) by nobody_is_below(
+                old(b),
+                b,
+                p,
+                c,
+                k,
+                m
+            )
+        assert b.up[k] < b.up.len && b.list[k] == p && if b.up[k] == 0 {
+            b.many[k] == b.length[p]
+        } else {
+            b.list[b.up[k]] == p &&
+                b.level[b.up[k]] == b.level[k] + 1 &&
+                has_place(old(b), p, c, b.up[k])
+        } by the_way_goes_on(old(b), b, p, c, k)
+        assert above != 0 implies
+            has_a_rank(b.list, b.level, b.from, b.height, b.many, above) && b.level[above] <= top
+        drop(mut b, k)
+        assert forall m in 1..b.up.len: keeps_its_kids(old(b), b, p, c, m) &&
+            only_the_way_up_is_empty(old(b), b, p, c, above, m) by others_stay_when_it_goes(
+                old(b),
+                mid,
+                b,
+                p,
+                c,
+                k,
+                m
+            )
+        k = above
+    }
+    if k != 0 {
+        assert b.many[k] <= b.length[p]
+        assert forall m in 1..b.up.len: b.list[m] != usize.MAX &&
+            has_place(old(b), p, c, m) &&
+            b.level[k] <= b.level[m] implies b.many[m] != 0 by who_is_above_is_not_empty(
+                old(b),
+                b,
+                p,
+                c,
+                k,
+                m,
+                b.level[m] - b.level[k]
+            )
+    }
+    assert forall m in 1..b.up.len: b.list[m] != usize.MAX implies
+        only_the_way_up_is_empty(old(b), b, p, c, k, m) && 1 <= b.many[m]
+    assert is_sound(b) by a_loose_one_is_sound(b)
+    ghost let done = b
+    assert s < b.over.len
+    b.over[s] = 0
+    assert forall m in 1..b.up.len: keeps_its_kids(old(b), done, p, c, m) &&
+        keeps_its_kids(old(b), b, p, c, m)
+    assert is_gone(old(b), b, p, c, s)
+}
+
+ghost fn each_box_keeps_its_bunch(
+    was: Bunches,
+    now: Bunches,
+    o: Order,
+    less: Order,
+    p: usize,
+    left: usize,
+    s: usize,
+    i: usize
+)
+    requires fit(was, o) &&
+        is_loose(now) &&
+        adopted(o, less, p, left, s) &&
+        is_gone(was, now, p, o.index[s], s) &&
+        i < o.count.len
+    ensures is_over(now, less, i)
+{
+    assert is_over(was, o, i)
+    let k = was.over[i]
+    assert k != 0 implies keeps_its_kids(was, now, p, o.index[s], k)
+    if less.holds(i) && k == 0 && less.parent[i] == p { assert was.height[p] == 0 }
+    if less.holds(i) && k != 0 {
+        o.who_has_a_place_is_there(i)
+        o.who_has_a_place_is_there(s)
+        less.who_has_a_place_is_there(i)
+    }
+}
+
+pub ghost fn it_fits_with_one_less(
+    was: Bunches,
+    now: Bunches,
+    o: Order,
+    less: Order,
+    p: usize,
+    left: usize,
+    s: usize
+)
+    requires fit(was, o) &&
+        adopted(o, less, p, left, s) &&
+        is_sound(now) &&
+        is_gone(was, now, p, o.index[s], s)
+    ensures fit(now, less)
+{
+    a_sound_one_is_loose(now)
+    assert forall i in 0..o.count.len: is_over(now, less, i) by each_box_keeps_its_bunch(
+        was,
+        now,
+        o,
+        less,
+        p,
+        left,
+        s,
+        i
+    )
+    assert forall q in 0..less.count.len: now.length[q] == less.count[q]
+    assert forall k in 1..now.up.len: keeps_its_kids(was, now, p, o.index[s], k)
+    assert forall k in 1..now.up.len: now.list[k] != usize.MAX implies
+        chained(now.list, now.length, now.level, now.from, now.many, now.before, now.after, k)
+    assert forall k in 1..now.up.len: now.list[k] != usize.MAX implies
+        keeps_its_kids(was, now, p, o.index[s], k) &&
+            now.list[k] == was.list[k] &&
+            was.list[k] < o.count.len
+    assert forall k in 1..now.up.len: now.list[k] != usize.MAX implies
+        now.list[k] < less.count.len && now.from[k] + now.many[k] <= less.count[now.list[k]]
+}

@@ -51,6 +51,14 @@ const BROKEN: &[(&str, &str, &str)] = &[
     ("page.dream", "        self.measure()\n", ""),
     ("page.dream", "max(0, width - 2 * (look.margin + look.padding))", "max(0, width - 2 * look.padding)"),
     ("print.dream", "if next <= room as i64 {", "if next < room as i64 {"),
+    ("sums.dream", "        total[k] += d\n        k = b.up[k]\n", "        total[k] += d\n        k = 0\n"),
+    ("sums.dream", "        sum += told[at] as i64\n        n += 1\n", "        n += 1\n"),
+    ("telling.dream", "    tell(mut total, b, o, box, a.side.size[box], was)\n", ""),
+    ("telling.dream", "    lighten(mut wide, b, o, x, s)\n", ""),
+    ("growing.dream", "    tall[n] = tall[g]\n", ""),
+    ("leaving.dream", "    if r != 0 { b.before[r] = l }\n", ""),
+    ("bunches.dream", "            self.many[k] += 1\n", ""),
+    ("places.dream", "    if pulls || b.over[s] == 0 { return walk_back", "    if b.over[s] == 0 { return walk_back"),
 ];
 
 #[test]

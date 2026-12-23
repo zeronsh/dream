@@ -132,6 +132,13 @@ impl Order {
             in_place(self.kid[p], self.count[p], self.index[i], i)
     }
 
+    pub ghost fn has_room_for_two(self, p: usize, s: usize)
+        requires p < self.count.len && 1 <= s && s < self.count.len && !self.holds(s)
+        ensures self.count[p] + 2 <= PLACES
+    {
+        two_are_not(self.parent, p, s, self.count.len)
+    }
+
     pub fn new() -> Order
         needs Alloc
         ensures result.count.len == 1 && result.count[0] == 0 && !result.holds(0)
@@ -228,6 +235,7 @@ impl Order {
                 }
         ensures forall i in 0..self.count.len: self.count[i] ==
             old(self).count[i] - if i == p { 1 } else { 0 }
+        ensures adopted(old(self), self, p, old(self).before[s], s)
     {
         let n = self.count.len
         ghost let here = self.index[s]

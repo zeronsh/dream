@@ -1,3 +1,6 @@
+use bunches.Bunches
+use order.Order
+use telling.{dress_and_tell, is_kept}
 use axis.{Axis, all_heard, heard_twice, in_order, is_roomy}
 use dressing.{all_but, dress, is_worn_by as wears_it, let_go, only_box_changed, same_limits}
 use blocks.{GONE, Rule, rule_of}
@@ -203,7 +206,18 @@ ghost fn one_more_edge(style: Style, wide: bool, kids: usize)
     one_more_gap(style.gap, kids)
 }
 
-pub fn gain_a_kid(mut a: Axis<Set>, t: Tree, p: usize, gap: i32, kids: usize)
+pub fn gain_a_kid(
+    mut a: Axis<Set>,
+    t: Tree,
+    mut total: [i64],
+    b: Bunches,
+    o: Order,
+    p: usize,
+    gap: i32,
+    kids: usize
+)
+    requires is_kept(b, o, a.side.size, total)
+    ensures is_kept(b, o, a.side.size, total)
     requires in_order(a, t) &&
         p < t.first.len &&
         0 <= gap &&
@@ -230,10 +244,21 @@ pub fn gain_a_kid(mut a: Axis<Set>, t: Tree, p: usize, gap: i32, kids: usize)
     if kids == 0 || !a.side.rules[p].along { return }
     let rule = with_gap(a.side.rules[p], gap)
     let pull = a.share.pull[p]
-    dress(mut a, t, p, rule, pull)
+    dress_and_tell(mut a, t, mut total, b, o, p, rule, pull)
 }
 
-pub fn lose_a_kid(mut a: Axis<Set>, t: Tree, p: usize, gap: i32, kids: usize)
+pub fn lose_a_kid(
+    mut a: Axis<Set>,
+    t: Tree,
+    mut total: [i64],
+    b: Bunches,
+    o: Order,
+    p: usize,
+    gap: i32,
+    kids: usize
+)
+    requires is_kept(b, o, a.side.size, total)
+    ensures is_kept(b, o, a.side.size, total)
     requires in_order(a, t) && p < t.first.len && 0 <= gap && (p < 8 implies a.share.pull[p] == 0)
     requires kids > 1 && a.side.rules[p].along implies gap as i64 <= a.side.rules[p].own
     ensures in_order(a, t) &&
@@ -256,7 +281,7 @@ pub fn lose_a_kid(mut a: Axis<Set>, t: Tree, p: usize, gap: i32, kids: usize)
     if kids <= 1 || !a.side.rules[p].along { return }
     let rule = without_gap(a.side.rules[p], gap)
     let pull = a.share.pull[p]
-    dress(mut a, t, p, rule, pull)
+    dress_and_tell(mut a, t, mut total, b, o, p, rule, pull)
 }
 
 pub ghost fn can_gain(rule: Rule, gap: i32, style: Style, wide: bool, kids: usize) -> bool {
@@ -372,7 +397,20 @@ pub ghost fn a_gap_is_there(rule: Rule, style: Style, wide: bool, kids: usize)
     if kids > 1 { one_more_edge(style, wide, kids - 1) }
 }
 
-pub fn put_on(mut a: Axis<Set>, t: Tree, s: usize, style: Style, wide: bool, kids: usize)
+@inline
+pub fn put_on(
+    mut a: Axis<Set>,
+    t: Tree,
+    mut total: [i64],
+    b: Bunches,
+    o: Order,
+    s: usize,
+    style: Style,
+    wide: bool,
+    kids: usize
+)
+    requires is_kept(b, o, a.side.size, total)
+    ensures is_kept(b, o, a.side.size, total)
     requires in_order(a, t) && s < t.first.len && kids <= PLACES
     ensures in_order(a, t) && wears(a.side.rules[s], a.share.pull[s], style, wide, kids, s)
     ensures only_these(old(a), a, s, s, t.owner[s / 8]) &&
@@ -383,8 +421,24 @@ pub fn put_on(mut a: Axis<Set>, t: Tree, s: usize, style: Style, wide: bool, kid
         identical(a.share.asks, old(a).share.asks) &&
         (a.share.asks[s] implies a.share.asked.has(s / 8))
 {
-    dress(mut a, t, s, rule_of(style, wide, kids), if s < 8 { 0 } else { span(style, wide).pull })
+    dress_and_tell(
+        mut a,
+        t,
+        mut total,
+        b,
+        o,
+        s,
+        rule_of(style, wide, kids),
+        if s < 8 { 0 } else { span(style, wide).pull }
+    )
+    assert only_these(old(a), a, s, s, t.owner[s / 8]) by only_one_was_dressed(old(a), a, t, s)
 }
+
+ghost fn only_one_was_dressed(was: Axis<Set>, now: Axis<Set>, t: Tree, s: usize)
+    requires only_box_changed(was, now, t, s) && was.side.rules.len == t.first.len
+    ensures only_these(was, now, s, s, t.owner[s / 8])
+    ensures now.share.pull[s] == 0 implies only_these(was, now, s, s, usize.MAX)
+{}
 
 pub fn a_first_box(t: Tree, style: Style, wide: bool) -> Axis<Set>
     needs Alloc
@@ -404,12 +458,32 @@ pub fn a_first_box(t: Tree, style: Style, wide: bool) -> Axis<Set>
     var a = one_axis<Set>(t)
     ghost let bare = a
     assert forall s in 0..8: bare.side.rules[s].most == 0
-    put_on(mut a, t, 0, style, wide, 0)
+    dress(mut a, t, 0, rule_of(style, wide, 0), 0)
     assert only_these(bare, a, 0, 0, t.owner[0])
     a
 }
 
-pub fn take_off(mut a: Axis<Set>, t: Tree, s: usize)
+ghost fn a_box_and_a_kid_changed(
+    was: Axis<Set>,
+    mid: Axis<Set>,
+    now: Axis<Set>,
+    p: usize,
+    s: usize,
+    q: usize
+)
+    requires was.side.rules.len == mid.side.rules.len &&
+        was.share.pull.len == mid.share.pull.len &&
+        was.share.bends.len == mid.share.bends.len &&
+        all_but(p, mid.side.rules, was.side.rules) &&
+        (forall i in 0..mid.share.pull.len: mid.share.pull[i] == was.share.pull[i]) &&
+        forall i in 0..mid.share.bends.len: mid.share.bends[i] == was.share.bends[i]
+    requires only_these(mid, now, s, s, q)
+    ensures only_these(was, now, p, s, q)
+{}
+
+pub fn take_off(mut a: Axis<Set>, t: Tree, mut total: [i64], b: Bunches, o: Order, s: usize)
+    requires is_kept(b, o, a.side.size, total)
+    ensures is_kept(b, o, a.side.size, total)
     requires in_order(a, t) && s < t.first.len
     ensures in_order(a, t) && a.side.rules[s].most == 0 && a.share.pull[s] == 0 && !a.share.bends[s]
     ensures only_these(old(a), a, s, s, usize.MAX)
@@ -420,8 +494,10 @@ pub fn take_off(mut a: Axis<Set>, t: Tree, s: usize)
     let_go(mut a, t, s)
     ghost let mid = a
     assert only_these(old(a), mid, s, s, usize.MAX)
-    dress(mut a, t, s, GONE, 0)
-    assert only_these(mid, a, s, s, usize.MAX)
+    dress_and_tell(mut a, t, mut total, b, o, s, GONE, 0)
+    assert only_these(mid, a, s, s, usize.MAX) by only_one_was_dressed(mid, a, t, s)
+    assert only_these(old(a), a, s, s, usize.MAX)
+    assert !mid.share.bends[s] && a.share.bends[s] == mid.share.bends[s]
     assert all_heard(old(a), a, t.first.len) by heard_twice(old(a), mid, a, t.first.len)
 }
 
@@ -663,6 +739,9 @@ pub ghost fn a_wider_one_is_worn(
 pub fn take_a_kid(
     mut a: Axis<Set>,
     t: Tree,
+    mut total: [i64],
+    b: Bunches,
+    o: Order,
     p: usize,
     s: usize,
     gap: i32,
@@ -670,6 +749,8 @@ pub fn take_a_kid(
     style: Style,
     wide: bool
 )
+    requires is_kept(b, o, a.side.size, total)
+    ensures is_kept(b, o, a.side.size, total)
     requires in_order(a, t) &&
         p < t.first.len &&
         s < t.first.len &&
@@ -691,13 +772,26 @@ pub fn take_a_kid(
         (old(a).share.bends[p] implies a.share.bends[p])
     ensures all_heard(old(a), a, t.first.len) && identical(a.share.asks, old(a).share.asks)
 {
-    gain_a_kid(mut a, t, p, gap, kids)
+    gain_a_kid(mut a, t, mut total, b, o, p, gap, kids)
     ghost let mid = a
-    put_on(mut a, t, s, style, wide, 0)
+    put_on(mut a, t, mut total, b, o, s, style, wide, 0)
+    assert only_these(old(a), a, p, s, p) by a_box_and_a_kid_changed(old(a), mid, a, p, s, p)
     assert all_heard(old(a), a, t.first.len) by heard_twice(old(a), mid, a, t.first.len)
 }
 
-pub fn drop_a_kid(mut a: Axis<Set>, t: Tree, p: usize, s: usize, gap: i32, kids: usize)
+pub fn drop_a_kid(
+    mut a: Axis<Set>,
+    t: Tree,
+    mut total: [i64],
+    b: Bunches,
+    o: Order,
+    p: usize,
+    s: usize,
+    gap: i32,
+    kids: usize
+)
+    requires is_kept(b, o, a.side.size, total)
+    ensures is_kept(b, o, a.side.size, total)
     requires in_order(a, t) &&
         p < t.first.len &&
         s < t.first.len &&
@@ -719,8 +813,16 @@ pub fn drop_a_kid(mut a: Axis<Set>, t: Tree, p: usize, s: usize, gap: i32, kids:
         a.share.asks.len == t.first.len &&
         forall i in 0..t.first.len: a.share.asks[i] == (i != s && old(a).share.asks[i])
 {
-    lose_a_kid(mut a, t, p, gap, kids)
+    lose_a_kid(mut a, t, mut total, b, o, p, gap, kids)
     ghost let mid = a
-    take_off(mut a, t, s)
+    take_off(mut a, t, mut total, b, o, s)
+    assert only_these(old(a), a, p, s, usize.MAX) by a_box_and_a_kid_changed(
+        old(a),
+        mid,
+        a,
+        p,
+        s,
+        usize.MAX
+    )
     assert all_heard(old(a), a, t.first.len) by heard_twice(old(a), mid, a, t.first.len)
 }

@@ -1,0 +1,921 @@
+use boxes.as_before
+use axis.{Axis, all_heard, in_order}
+use blocks.{Rule, is_same}
+use dressing.{dress, is_worn_by, only_box_changed, same_limits}
+use marks.Set
+use rules.PULL
+use side.small
+use tree.Tree
+use bunches.{Bunches, fit, has_place, is_over, is_sound, is_wider, joined, stands}
+use growing.make_room
+use joining.it_fits_with_one_more
+use leaving.{keeps_its_kids, is_gone, it_fits_with_one_less, take_out}
+use order.{Order, adopted, was_kid}
+use rules.{LIMIT, PLACES}
+use sums.{
+    a_total_follows_a_size, a_total_grows_by_one, a_total_is_small, a_total_shrinks_by_one,
+    altogether, offset, all_small, all_total, between, is_known, is_total, reach, tell_them
+}
+
+pub ghost fn differs_at(was: [i32], now: [i32], s: usize) -> bool {
+    now.len == was.len && s < now.len && forall j in 0..was.len: j != s implies now[j] == was[j]
+}
+
+ghost fn nobody_else_moved(o: Order, was: [i32], now: [i32], q: usize) -> bool {
+    was.len == o.count.len &&
+        now.len == was.len &&
+        forall j in 1..was.len: o.holds(j) && o.parent[j] == q implies now[j] == was[j]
+}
+
+ghost fn it_reaches_no_further(o: Order, was: [i32], now: [i32], q: usize, i: usize)
+    requires q < o.count.len && i <= o.count[q] && nobody_else_moved(o, was, now, q)
+    ensures reach(o.kid[q], now, i) == reach(o.kid[q], was, i)
+{
+    if i > 0 {
+        it_reaches_no_further(o, was, now, q, i - 1)
+        assert was_kid(o, q, i - 1)
+        let k = o.kid[q][i - 1]
+        assert reach(o.kid[q], now, i) == reach(o.kid[q], now, i - 1) + now[k] as i64
+        assert reach(o.kid[q], was, i) == reach(o.kid[q], was, i - 1) + was[k] as i64
+        assert reach(o.kid[q], now, i) == reach(o.kid[q], was, i)
+    } else {
+        assert reach(o.kid[q], now, i) == 0 && reach(o.kid[q], was, i) == 0
+    }
+}
+
+pub ghost fn is_behind(
+    b: Bunches,
+    o: Order,
+    now: [i32],
+    total: [i64],
+    s: usize,
+    was: i32,
+    k: usize
+) -> bool {
+    k < b.up.len &&
+        k < PLACES &&
+        k < b.many.len &&
+        k < total.len &&
+        s < now.len &&
+        s < PLACES &&
+        b.list[k] < PLACES &&
+        total[k] ==
+            between(b, o, now, k) - if s != 0 &&
+                o.holds(s) &&
+                has_place(b, o.parent[s], o.index[s], k)
+            {
+                now[s] as i64 - was as i64
+            } else {
+                0
+            }
+}
+
+@folded
+pub ghost fn is_kept(b: Bunches, o: Order, told: [i32], total: [i64]) -> bool {
+    is_known(b, o, told, total)
+}
+
+@folded
+pub ghost fn all_behind(
+    b: Bunches,
+    o: Order,
+    now: [i32],
+    total: [i64],
+    s: usize,
+    was: i32
+) -> bool {
+    fit(b, o) &&
+        all_small(now) &&
+        now.len == o.count.len &&
+        total.len == b.up.len &&
+        s < now.len &&
+        forall k in 1..b.up.len: b.list[k] != usize.MAX implies
+            is_behind(b, o, now, total, s, was, k)
+}
+
+ghost fn a_change_leaves_one_behind(
+    b: Bunches,
+    o: Order,
+    was: [i32],
+    now: [i32],
+    total: [i64],
+    s: usize,
+    k: usize
+)
+    requires is_known(b, o, was, total) &&
+        differs_at(was, now, s) &&
+        1 <= k &&
+        k < b.up.len &&
+        b.list[k] != usize.MAX
+    ensures is_behind(b, o, now, total, s, was[s], k)
+{
+    let q = b.list[k]
+    assert is_total(b, o, was, total, k) && stands(b.list, b.level, b.from, b.height, b.many, k)
+    if s != 0 && o.holds(s) {
+        a_total_follows_a_size(b, o, was, now, total, s, k)
+        assert is_behind(b, o, now, total, s, was[s], k)
+    } else {
+        assert nobody_else_moved(o, was, now, q)
+        it_reaches_no_further(o, was, now, q, b.from[k])
+        it_reaches_no_further(o, was, now, q, b.from[k] + b.many[k])
+        assert is_behind(b, o, now, total, s, was[s], k)
+    }
+}
+
+pub ghost fn a_change_leaves_all_behind(
+    b: Bunches,
+    o: Order,
+    was: [i32],
+    now: [i32],
+    total: [i64],
+    s: usize
+)
+    requires is_known(b, o, was, total) && differs_at(was, now, s) && all_small(now)
+    ensures all_behind(b, o, now, total, s, was[s])
+{
+    assert forall k in 1..b.up.len: b.list[k] != usize.MAX implies
+        is_behind(b, o, now, total, s, was[s], k) by a_change_leaves_one_behind(
+            b,
+            o,
+            was,
+            now,
+            total,
+            s,
+            k
+        )
+}
+
+ghost fn who_has_none_is_in_none(b: Bunches, o: Order, s: usize, k: usize)
+    requires fit(b, o) &&
+        s < o.count.len &&
+        b.over[s] == 0 &&
+        1 <= k &&
+        k < b.up.len &&
+        b.list[k] != usize.MAX
+    ensures s != 0 && o.holds(s) implies !has_place(b, o.parent[s], o.index[s], k)
+{
+    assert is_over(b, o, s) && stands(b.list, b.level, b.from, b.height, b.many, k)
+}
+
+pub fn catch_up(mut total: [i64], b: Bunches, o: Order, now: [i32], s: usize, was: i32)
+    requires all_behind(b, o, now, total, s, was) && 0 <= was && was <= LIMIT
+    ensures is_known(b, o, now, total)
+{
+    let d = now[s] as i64 - was as i64
+    assert is_over(b, o, s) && b.over[0] == 0
+    assert !o.holds(s) implies b.over[s] == 0
+    assert forall k in 1..b.up.len: b.list[k] != usize.MAX implies
+        is_behind(b, o, now, total, s, was, k) &&
+            -(1 << 60) <= total[k] &&
+            total[k] <= 1 << 60 by who_is_behind_is_small(b, o, now, total, s, was, k)
+    assert b.over[s] == 0 implies
+        forall k in 1..b.up.len: b.list[k] != usize.MAX implies
+            is_total(b, o, now, total, k) by who_has_none_is_in_none(b, o, s, k)
+    if d != 0 && b.over[s] != 0 { tell_them(mut total, b, o, s, d) }
+    assert forall k in 1..b.up.len: b.list[k] != usize.MAX implies is_total(b, o, now, total, k)
+}
+
+ghost fn who_is_behind_is_small(
+    b: Bunches,
+    o: Order,
+    now: [i32],
+    total: [i64],
+    s: usize,
+    was: i32,
+    k: usize
+)
+    requires all_behind(b, o, now, total, s, was) &&
+        0 <= was &&
+        was <= LIMIT &&
+        1 <= k &&
+        k < b.up.len &&
+        b.list[k] != usize.MAX
+    ensures -(1 << 60) <= total[k] && total[k] <= 1 << 60
+{
+    assert stands(b.list, b.level, b.from, b.height, b.many, k)
+    a_total_is_small(b, o, now, k)
+}
+
+ghost fn who_came_in_is_behind(
+    was: Bunches,
+    now: Bunches,
+    o: Order,
+    more: Order,
+    p: usize,
+    left: usize,
+    s: usize,
+    told: [i32],
+    total: [i64],
+    k: usize
+)
+    requires is_known(was, o, told, total) &&
+        fit(now, more) &&
+        adopted(more, o, p, left, s) &&
+        now.up.len == was.up.len &&
+        identical(now.list, was.list) &&
+        1 <= k &&
+        k < was.up.len &&
+        was.list[k] != usize.MAX
+    requires is_wider(was, now, p, if left == 0 { 0 } else { o.index[left] }, k)
+    ensures is_behind(now, more, told, total, s, 0, k)
+{
+    assert is_total(was, o, told, total, k)
+    a_total_grows_by_one(was, now, o, more, p, left, s, told, k)
+}
+
+@folded
+pub ghost fn has_joined(
+    was: Bunches,
+    now: Bunches,
+    o: Order,
+    p: usize,
+    left: usize,
+    s: usize
+) -> bool {
+    p < o.count.len &&
+        left < o.count.len &&
+        was.over.len == o.count.len &&
+        o.head[p] < o.count.len &&
+        joined(
+            was,
+            now,
+            p,
+            if left == 0 { 0 } else { o.index[left] },
+            s,
+            was.over[if left == 0 { o.head[p] } else { left }]
+        ) &&
+        is_sound(now)
+}
+
+pub fn let_in(mut b: Bunches, o: Order, x: [i32], wide: [i64], p: usize, left: usize, s: usize)
+    requires is_kept(b, o, x, wide) &&
+        p < o.count.len &&
+        1 <= s &&
+        s < o.count.len &&
+        !o.holds(s) &&
+        (left == 0 || o.holds(left) && o.parent[left] == p)
+    ensures has_joined(old(b), b, o, p, left, s)
+{
+    assert o.count[p] + 2 <= PLACES by o.has_room_for_two(p, s)
+    assert o.head[p] < o.count.len by o.first_is_a_kid(p)
+    b.join(o, p, left, s)
+}
+
+pub ghost fn who_joined_is_behind(
+    was: Bunches,
+    now: Bunches,
+    o: Order,
+    more: Order,
+    p: usize,
+    left: usize,
+    s: usize,
+    told: [i32],
+    total: [i64]
+)
+    requires is_kept(was, o, told, total) &&
+        adopted(more, o, p, left, s) &&
+        (left == 0 || o.holds(left) && o.parent[left] == p) &&
+        has_joined(was, now, o, p, left, s)
+    ensures all_behind(now, more, told, total, s, 0)
+{
+    let near = if left == 0 { o.head[p] } else { left }
+    it_fits_with_one_more(was, now, o, more, p, left, near, s)
+    let c = if left == 0 { 0 } else { o.index[left] }
+    assert joined(was, now, p, c, s, was.over[near])
+    assert forall k in 1..now.up.len: is_wider(was, now, p, c, k)
+    assert forall k in 1..now.up.len: now.list[k] != usize.MAX implies
+        is_wider(was, now, p, if left == 0 { 0 } else { o.index[left] }, k) &&
+            is_behind(now, more, told, total, s, 0, k) by who_came_in_is_behind(
+                was,
+                now,
+                o,
+                more,
+                p,
+                left,
+                s,
+                told,
+                total,
+                k
+            )
+}
+
+pub fn welcome(
+    mut b: Bunches,
+    mut wide: Vec<i64>,
+    mut tall: Vec<i64>,
+    o: Order,
+    x: [i32],
+    y: [i32],
+    p: usize,
+    s: usize
+)
+    needs Alloc
+    requires all_behind(b, o, x, wide, s, 0) && all_behind(b, o, y, tall, s, 0)
+    requires s != 0 && o.holds(s) && o.parent[s] == p
+    ensures is_kept(b, o, x, wide) && is_kept(b, o, y, tall)
+{
+    catch_up(mut wide, b, o, x, s, 0)
+    catch_up(mut tall, b, o, y, s, 0)
+    make_room(mut b, mut wide, mut tall, o, x, y, p, s)
+}
+
+pub ghost fn is_lighter(
+    b: Bunches,
+    o: Order,
+    told: [i32],
+    total: [i64],
+    s: usize,
+    k: usize
+) -> bool {
+    k < b.up.len &&
+        k < PLACES &&
+        k < b.many.len &&
+        k < total.len &&
+        s < told.len &&
+        s < PLACES &&
+        o.parent[s] < PLACES &&
+        b.list[k] < PLACES &&
+        total[k] ==
+            between(b, o, told, k) -
+                if has_place(b, o.parent[s], o.index[s], k) { told[s] as i64 } else { 0 }
+}
+
+@folded
+pub ghost fn all_lighter(b: Bunches, o: Order, told: [i32], total: [i64], s: usize) -> bool {
+    fit(b, o) &&
+        all_small(told) &&
+        told.len == o.count.len &&
+        total.len == b.up.len &&
+        forall k in 1..b.up.len: b.list[k] != usize.MAX implies is_lighter(b, o, told, total, s, k)
+}
+
+fn lighten(mut total: [i64], b: Bunches, o: Order, told: [i32], s: usize)
+    requires is_known(b, o, told, total) && s != 0 && o.holds(s)
+    ensures all_lighter(b, o, told, total, s)
+{
+    assert o.parent[s] < PLACES && told[s] >= 0 && told[s] <= LIMIT
+    assert forall k in 1..b.up.len: b.list[k] != usize.MAX implies
+        is_total(b, o, told, total, k) &&
+            0 <= between(b, o, told, k) &&
+            between(b, o, told, k) <= 1 << 59 by a_known_one_is_small(b, o, told, total, k)
+    tell_them(mut total, b, o, s, -(told[s] as i64))
+    assert forall k in 1..b.up.len: b.list[k] != usize.MAX implies
+        is_lighter(b, o, told, total, s, k)
+}
+
+ghost fn a_known_one_is_small(b: Bunches, o: Order, told: [i32], total: [i64], k: usize)
+    requires is_known(b, o, told, total) && 1 <= k && k < b.up.len && b.list[k] != usize.MAX
+    ensures 0 <= between(b, o, told, k) && between(b, o, told, k) <= 1 << 59
+{
+    assert stands(b.list, b.level, b.from, b.height, b.many, k)
+    a_total_is_small(b, o, told, k)
+}
+
+@folded
+pub ghost fn is_without(was: Bunches, now: Bunches, o: Order, p: usize, s: usize) -> bool {
+    s < o.count.len && is_sound(now) && is_gone(was, now, p, o.index[s], s)
+}
+
+pub fn see_off(
+    mut b: Bunches,
+    mut wide: Vec<i64>,
+    mut tall: Vec<i64>,
+    o: Order,
+    x: [i32],
+    y: [i32],
+    p: usize,
+    s: usize
+)
+    requires is_kept(b, o, x, wide) && is_kept(b, o, y, tall)
+    requires s != 0 && o.holds(s) && o.parent[s] == p
+    ensures all_lighter(old(b), o, x, wide, s) && all_lighter(old(b), o, y, tall, s)
+    ensures is_without(old(b), b, o, p, s)
+{
+    lighten(mut wide, b, o, x, s)
+    lighten(mut tall, b, o, y, s)
+    take_out(mut b, o, p, s)
+}
+
+ghost fn it_is_known_without_one(
+    was: Bunches,
+    now: Bunches,
+    o: Order,
+    less: Order,
+    p: usize,
+    left: usize,
+    s: usize,
+    told: [i32],
+    total: [i64],
+    k: usize
+)
+    requires all_lighter(was, o, told, total, s) &&
+        fit(now, less) &&
+        adopted(o, less, p, left, s) &&
+        is_gone(was, now, p, o.index[s], s) &&
+        1 <= k &&
+        k < now.up.len &&
+        now.list[k] != usize.MAX
+    ensures is_total(now, less, told, total, k)
+{
+    assert keeps_its_kids(was, now, p, o.index[s], k)
+    assert is_lighter(was, o, told, total, s, k)
+    a_total_shrinks_by_one(was, now, o, less, p, left, s, told, k)
+}
+
+pub ghost fn it_is_known_without_it(
+    was: Bunches,
+    now: Bunches,
+    o: Order,
+    less: Order,
+    p: usize,
+    left: usize,
+    s: usize,
+    told: [i32],
+    total: [i64]
+)
+    requires all_lighter(was, o, told, total, s) &&
+        is_without(was, now, o, p, s) &&
+        adopted(o, less, p, left, s)
+    ensures is_kept(now, less, told, total)
+{
+    it_fits_with_one_less(was, now, o, less, p, left, s)
+    assert forall k in 1..now.up.len: now.list[k] != usize.MAX implies
+        is_total(now, less, told, total, k) by it_is_known_without_one(
+            was,
+            now,
+            o,
+            less,
+            p,
+            left,
+            s,
+            told,
+            total,
+            k
+        )
+}
+
+pub ghost fn is_longer(was: Order, now: Order) -> bool {
+    was.count.len <= now.count.len &&
+        (forall i in 0..was.count.len: now.parent[i] == was.parent[i] &&
+            now.index[i] == was.index[i] &&
+            now.count[i] == was.count[i]) &&
+        forall i in was.count.len..now.count.len: now.parent[i] == usize.MAX && now.count[i] == 0
+}
+
+@folded
+pub ghost fn only_wider(was: Bunches, now: Bunches) -> bool {
+    was.over.len <= now.over.len &&
+        (forall i in 0..was.over.len: now.over[i] == was.over[i]) &&
+        (forall i in was.over.len..now.over.len: now.over[i] == 0) &&
+        identical(now.up, was.up) &&
+        identical(now.before, was.before) &&
+        identical(now.after, was.after) &&
+        identical(now.many, was.many) &&
+        identical(now.level, was.level) &&
+        identical(now.list, was.list) &&
+        identical(now.from, was.from) &&
+        identical(now.height, was.height) &&
+        identical(now.length, was.length)
+}
+
+ghost fn an_older_box_fits(was: Bunches, now: Bunches, o: Order, more: Order, s: usize)
+    requires fit(was, o) &&
+        only_wider(was, now) &&
+        is_longer(o, more) &&
+        now.over.len == more.count.len &&
+        s < o.count.len
+    ensures is_over(now, more, s)
+{
+    assert is_over(was, o, s)
+}
+
+ghost fn it_reaches_as_before(o: Order, more: Order, was: [i32], now: [i32], q: usize, i: usize)
+    requires is_longer(o, more) &&
+        q < o.count.len &&
+        i <= o.count[q] &&
+        was.len == o.count.len &&
+        now.len == more.count.len &&
+        forall j in 0..was.len: now[j] == was[j]
+    ensures reach(more.kid[q], now, i) == reach(o.kid[q], was, i)
+{
+    if i > 0 {
+        it_reaches_as_before(o, more, was, now, q, i - 1)
+        assert was_kid(o, q, i - 1)
+        let k = o.kid[q][i - 1]
+        assert more.kid[q][i - 1] == k by more.who_has_a_place_is_there(k)
+        assert reach(more.kid[q], now, i) == reach(more.kid[q], now, i - 1) + now[k] as i64
+        assert reach(o.kid[q], was, i) == reach(o.kid[q], was, i - 1) + was[k] as i64
+        assert reach(more.kid[q], now, i) == reach(o.kid[q], was, i)
+    } else {
+        assert reach(more.kid[q], now, i) == 0 && reach(o.kid[q], was, i) == 0
+    }
+}
+
+ghost fn an_older_total_stays(
+    was: Bunches,
+    now: Bunches,
+    o: Order,
+    more: Order,
+    told: [i32],
+    longer: [i32],
+    total: [i64],
+    k: usize
+)
+    requires is_known(was, o, told, total) &&
+        only_wider(was, now) &&
+        is_longer(o, more) &&
+        longer.len == more.count.len &&
+        (forall j in 0..told.len: longer[j] == told[j]) &&
+        1 <= k &&
+        k < was.up.len &&
+        was.list[k] != usize.MAX
+    ensures is_total(now, more, longer, total, k)
+{
+    let q = was.list[k]
+    assert is_total(was, o, told, total, k)
+    it_reaches_as_before(o, more, told, longer, q, was.from[k])
+    it_reaches_as_before(o, more, told, longer, q, was.from[k] + was.many[k])
+}
+
+pub ghost fn it_is_known_when_longer(
+    was: Bunches,
+    now: Bunches,
+    o: Order,
+    more: Order,
+    told: [i32],
+    longer: [i32],
+    total: [i64]
+)
+    requires is_kept(was, o, told, total) &&
+        only_wider(was, now) &&
+        is_longer(o, more) &&
+        now.over.len == more.count.len &&
+        longer.len == more.count.len &&
+        (forall j in 0..told.len: longer[j] == told[j]) &&
+        all_small(longer)
+    ensures is_kept(now, more, longer, total)
+{
+    assert forall s in 0..o.count.len: is_over(now, more, s) by an_older_box_fits(
+        was,
+        now,
+        o,
+        more,
+        s
+    )
+    assert is_sound(now) by the_same_is_sound(was, now)
+    assert forall s in 0..more.count.len: is_over(now, more, s)
+    assert forall k in 1..now.up.len: now.list[k] != usize.MAX implies
+        is_total(now, more, longer, total, k) by an_older_total_stays(
+            was,
+            now,
+            o,
+            more,
+            told,
+            longer,
+            total,
+            k
+        )
+}
+
+ghost fn the_same_is_sound(was: Bunches, now: Bunches)
+    requires is_sound(was) && only_wider(was, now)
+    ensures is_sound(now)
+{}
+
+pub ghost fn is_owed(b: Bunches, o: Order, s: usize, k: usize, now: i32, was: i32) -> i64 {
+    if s != 0 && s < PLACES && o.holds(s) && has_place(b, o.parent[s], o.index[s], k) {
+        now as i64 - was as i64
+    } else {
+        0
+    }
+}
+
+@folded
+pub ghost fn is_told(
+    b: Bunches,
+    o: Order,
+    before: [i64],
+    total: [i64],
+    s: usize,
+    now: i32,
+    was: i32
+) -> bool {
+    before.len == b.up.len &&
+        total.len == b.up.len &&
+        forall k in 1..b.up.len: b.list[k] != usize.MAX implies
+            total[k] == before[k] + is_owed(b, o, s, k, now, was)
+}
+
+@folded
+pub ghost fn can_be_told(b: Bunches, o: Order, total: [i64]) -> bool {
+    fit(b, o) && all_low(b, total)
+}
+
+pub ghost fn all_low(b: Bunches, total: [i64]) -> bool {
+    total.len == b.up.len &&
+        forall k in 1..b.up.len: b.list[k] != usize.MAX implies 0 <= total[k] && total[k] <= 1 << 59
+}
+
+pub ghost fn what_is_known_is_low(b: Bunches, o: Order, told: [i32], total: [i64])
+    requires is_kept(b, o, told, total)
+    ensures can_be_told(b, o, total) && told.len == o.count.len
+{
+    assert forall k in 1..b.up.len: b.list[k] != usize.MAX implies
+        is_total(b, o, told, total, k) &&
+            0 <= total[k] &&
+            total[k] <= 1 << 59 by a_known_one_is_small(b, o, told, total, k)
+}
+
+pub fn tell(mut total: [i64], b: Bunches, o: Order, s: usize, now: i32, was: i32)
+    requires can_be_told(b, o, total) &&
+        s < o.count.len &&
+        0 <= now &&
+        now <= LIMIT &&
+        0 <= was &&
+        was <= LIMIT
+    ensures is_told(b, o, old(total), total, s, now, was)
+{
+    assert is_over(b, o, s) && b.over[0] == 0
+    assert !o.holds(s) implies b.over[s] == 0
+    assert b.over[s] == 0 implies
+        forall k in 1..b.up.len: b.list[k] != usize.MAX implies
+            is_owed(b, o, s, k, now, was) == 0 by who_has_none_is_in_none(b, o, s, k)
+    if now == was || b.over[s] == 0 { return }
+    tell_them(mut total, b, o, s, now as i64 - was as i64)
+}
+
+ghost fn one_is_known_after(
+    b: Bunches,
+    o: Order,
+    was: [i32],
+    now: [i32],
+    before: [i64],
+    total: [i64],
+    s: usize,
+    k: usize
+)
+    requires is_known(b, o, was, before) &&
+        differs_at(was, now, s) &&
+        is_told(b, o, before, total, s, now[s], was[s]) &&
+        1 <= k &&
+        k < b.up.len &&
+        b.list[k] != usize.MAX
+    ensures is_total(b, o, now, total, k)
+{
+    a_change_leaves_one_behind(b, o, was, now, before, s, k)
+    assert is_total(b, o, was, before, k)
+}
+
+pub ghost fn it_is_known_after(
+    b: Bunches,
+    o: Order,
+    was: [i32],
+    now: [i32],
+    before: [i64],
+    total: [i64],
+    s: usize
+)
+    requires is_kept(b, o, was, before) &&
+        differs_at(was, now, s) &&
+        all_small(now) &&
+        is_told(b, o, before, total, s, now[s], was[s])
+    ensures is_kept(b, o, now, total)
+{
+    assert forall k in 1..b.up.len: b.list[k] != usize.MAX implies
+        is_total(b, o, now, total, k) by one_is_known_after(b, o, was, now, before, total, s, k)
+}
+
+pub fn widen(mut b: Bunches)
+    needs Alloc
+    requires b.over.len < PLACES
+    ensures b.over.len == old(b).over.len + 1 && only_wider(old(b), b)
+{
+    b.over.push(0)
+}
+
+pub ghost fn nothing_is_told_yet(b: Bunches, o: Order, told: [i32], total: [i64])
+    requires is_empty_still(b, o) && total.len == 1 && told.len == o.count.len && all_small(told)
+    ensures is_kept(b, o, told, total)
+{}
+
+pub fn widen_by_eight(mut b: Bunches, places: usize)
+    needs Alloc
+    requires b.over.len == places && places + 8 <= PLACES
+    ensures only_wider(old(b), b) && b.over.len == places + 8
+{
+    for n in 0..8
+        invariant only_wider(old(b), b) && b.over.len == places + n
+    {
+        widen(mut b)
+    }
+}
+
+@folded
+pub ghost fn is_empty_still(b: Bunches, o: Order) -> bool { fit(b, o) && b.up.len == 1 }
+
+pub fn no_bunches(o: Order) -> Bunches
+    needs Alloc
+    requires o.count.len == 8 && forall s in 0..8: !o.holds(s) && o.count[s] == 0
+    ensures is_empty_still(result, o)
+{
+    var b = Bunches.new()
+    for n in 0..8
+        invariant is_sound(b) &&
+            b.up.len == 1 &&
+            b.over.len == n &&
+            (forall i in 0..n: b.over[i] == 0) &&
+            forall p in 0..PLACES: b.length[p] == 0 && b.height[p] == 0
+    {
+        ghost let before = b
+        widen(mut b)
+        assert is_sound(b) by the_same_is_sound(before, b)
+    }
+    assert forall s in 0..8: is_over(b, o, s)
+    b
+}
+
+@noinline
+fn dress_anew_and_tell(
+    mut a: Axis<Set>,
+    t: Tree,
+    mut total: [i64],
+    b: Bunches,
+    o: Order,
+    box: usize,
+    rule: Rule,
+    pull: i32
+)
+    requires in_order(a, t) &&
+        box < t.first.len &&
+        0 <= pull &&
+        pull <= PULL &&
+        (box < 8 implies pull == 0)
+    requires is_kept(b, o, a.side.size, total)
+    ensures is_kept(b, o, a.side.size, total)
+    ensures in_order(a, t) &&
+        is_worn_by(a, t, box, rule, pull) &&
+        only_box_changed(old(a), a, t, box)
+    ensures pull == old(a).share.pull[box] && same_limits(old(a).side.rules[box], rule) implies
+        identical(a.share.bends, old(a).share.bends)
+    ensures all_heard(old(a), a, t.first.len) &&
+        identical(a.share.asks, old(a).share.asks) &&
+        (a.share.asks[box] implies a.share.asked.has(box / 8))
+{
+    assert a.side.size.len == t.first.len && small(a.side.size)
+    let was = a.side.size[box]
+    assert can_be_told(b, o, total) by what_is_known_is_low(b, o, a.side.size, total)
+    dress(mut a, t, box, rule, pull)
+    assert small(a.side.size) && a.side.size.len == t.first.len
+    tell(mut total, b, o, box, a.side.size[box], was)
+    assert is_kept(b, o, a.side.size, total) by it_is_known_after(
+        b,
+        o,
+        old(a).side.size,
+        a.side.size,
+        old(total),
+        total,
+        box
+    )
+}
+
+@inline
+pub fn dress_and_tell(
+    mut a: Axis<Set>,
+    t: Tree,
+    mut total: [i64],
+    b: Bunches,
+    o: Order,
+    box: usize,
+    rule: Rule,
+    pull: i32
+)
+    requires in_order(a, t) &&
+        box < t.first.len &&
+        0 <= pull &&
+        pull <= PULL &&
+        (box < 8 implies pull == 0)
+    requires is_kept(b, o, a.side.size, total)
+    ensures is_kept(b, o, a.side.size, total)
+    ensures in_order(a, t) &&
+        is_worn_by(a, t, box, rule, pull) &&
+        only_box_changed(old(a), a, t, box)
+    ensures pull == old(a).share.pull[box] && same_limits(old(a).side.rules[box], rule) implies
+        identical(a.share.bends, old(a).share.bends)
+    ensures all_heard(old(a), a, t.first.len) &&
+        identical(a.share.asks, old(a).share.asks) &&
+        (a.share.asks[box] implies a.share.asked.has(box / 8))
+{
+    assert a.side.rules.len == t.first.len && a.share.pull.len == t.first.len
+    if is_same(rule, a.side.rules[box]) && pull == a.share.pull[box] {
+        dress(mut a, t, box, rule, pull)
+        assert is_kept(b, o, a.side.size, total)
+    } else {
+        dress_anew_and_tell(mut a, t, mut total, b, o, box, rule, pull)
+    }
+}
+
+pub ghost fn both_stay_kept(
+    was: Bunches,
+    now: Bunches,
+    o: Order,
+    less: Order,
+    x: [i32],
+    y: [i32],
+    wide: [i64],
+    tall: [i64],
+    p: usize,
+    s: usize
+)
+    requires all_lighter(was, o, x, wide, s) &&
+        all_lighter(was, o, y, tall, s) &&
+        is_without(was, now, o, p, s) &&
+        s < o.count.len &&
+        adopted(o, less, p, o.before[s], s)
+    ensures is_kept(now, less, x, wide) && is_kept(now, less, y, tall)
+{
+    it_is_known_without_it(was, now, o, less, p, o.before[s], s, x, wide)
+    it_is_known_without_it(was, now, o, less, p, o.before[s], s, y, tall)
+}
+
+pub ghost fn both_are_behind(
+    was: Bunches,
+    now: Bunches,
+    o: Order,
+    more: Order,
+    x: [i32],
+    y: [i32],
+    wide: [i64],
+    tall: [i64],
+    p: usize,
+    left: usize,
+    s: usize
+)
+    requires is_kept(was, o, x, wide) &&
+        is_kept(was, o, y, tall) &&
+        adopted(more, o, p, left, s) &&
+        (left == 0 || o.holds(left) && o.parent[left] == p) &&
+        has_joined(was, now, o, p, left, s)
+    ensures all_behind(now, more, x, wide, s, 0) && all_behind(now, more, y, tall, s, 0)
+{
+    who_joined_is_behind(was, now, o, more, p, left, s, x, wide)
+    who_joined_is_behind(was, now, o, more, p, left, s, y, tall)
+}
+
+pub ghost fn grew_by_zeros(was: [i32], now: [i32]) -> bool {
+    now.len == was.len + 8 && small(now) && forall i in 0..was.len: now[i] == was[i]
+}
+
+pub ghost fn both_stay_kept_when_longer(
+    was: Bunches,
+    now: Bunches,
+    o: Order,
+    more: Order,
+    x: [i32],
+    longer_x: [i32],
+    y: [i32],
+    longer_y: [i32],
+    wide: [i64],
+    tall: [i64]
+)
+    requires is_kept(was, o, x, wide) &&
+        is_kept(was, o, y, tall) &&
+        only_wider(was, now) &&
+        now.over.len == more.count.len &&
+        more.count.len == o.count.len + 8 &&
+        x.len == o.count.len &&
+        y.len == o.count.len &&
+        grew_by_zeros(x, longer_x) &&
+        grew_by_zeros(y, longer_y)
+    requires (forall i in 0..o.count.len: as_before(more, o, i)) &&
+        forall i in o.count.len..more.count.len: !more.holds(i) && more.count[i] == 0
+    ensures is_kept(now, more, longer_x, wide) && is_kept(now, more, longer_y, tall)
+{
+    assert forall i in 0..o.count.len: as_before(more, o, i) &&
+        more.parent[i] == o.parent[i] &&
+        more.index[i] == o.index[i] &&
+        more.count[i] == o.count[i]
+    assert is_longer(o, more)
+    it_is_known_when_longer(was, now, o, more, x, longer_x, wide)
+    it_is_known_when_longer(was, now, o, more, y, longer_y, tall)
+}
+
+pub ghost fn as_many_as_boxes(b: Bunches, o: Order, told: [i32], total: [i64])
+    requires is_kept(b, o, told, total)
+    ensures b.over.len == o.count.len && told.len == o.count.len
+{}
+
+pub fn how_far(o: Order, b: Bunches, told: [i32], total: [i64], s: usize) -> (i64, usize)
+    requires is_kept(b, o, told, total) && s != 0 && o.holds(s)
+    ensures result.0 == reach(o.kid[o.parent[s]], told, o.index[s]) && result.1 == o.index[s]
+    ensures 0 <= result.0 && result.0 <= PLACES as i64 * LIMIT as i64
+{
+    offset(o, b, told, total, s)
+}
+
+pub fn how_long(o: Order, b: Bunches, told: [i32], total: [i64], s: usize) -> i64
+    requires is_kept(b, o, told, total) && s != 0 && o.holds(s) && s < b.over.len && b.over[s] != 0
+    ensures result == reach(o.kid[o.parent[s]], told, o.count[o.parent[s]])
+    ensures 0 <= result && result <= PLACES as i64 * LIMIT as i64
+{
+    altogether(o, b, told, total, s)
+}

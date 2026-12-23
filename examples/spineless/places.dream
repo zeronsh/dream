@@ -1,3 +1,6 @@
+use bunches.Bunches
+use sums.reach
+use telling.{as_many_as_boxes, how_far, how_long, is_kept}
 use rules.own_words
 use order.{Order, was_kid}
 use rules.{
@@ -95,7 +98,96 @@ pub ghost fn what_is_reached_is_the_start(
     }
 }
 
-pub fn offset(o: Order, size: [i32], pull: [i32], given: [i32], gap: i32, s: usize) -> i64
+pub ghost fn nobody_pulls(o: Order, pull: [i32], p: usize) -> bool {
+    pull.len == o.count.len &&
+        forall i in 1..pull.len: o.holds(i) && o.parent[i] == p implies pull[i] == 0
+}
+
+ghost fn one_more_gap(i: usize, gap: i32)
+    requires 1 <= i && i <= PLACES
+    ensures (i - 1) as i64 * gap as i64 + gap as i64 == i as i64 * gap as i64
+{}
+
+ghost fn it_reaches_by_size(
+    o: Order,
+    size: [i32],
+    pull: [i32],
+    given: [i32],
+    gap: i32,
+    p: usize,
+    i: usize
+)
+    requires nobody_pulls(o, pull, p) &&
+        size.len == pull.len &&
+        given.len == pull.len &&
+        p < o.count.len &&
+        i <= o.count[p] &&
+        i <= PLACES
+    ensures reached(o.kid[p], size, pull, given, gap, i) ==
+        reach(o.kid[p], size, i) + i as i64 * gap as i64
+{
+    if i > 0 {
+        it_reaches_by_size(o, size, pull, given, gap, p, i - 1)
+        assert was_kid(o, p, i - 1)
+        let k = o.kid[p][i - 1]
+        assert reach(o.kid[p], size, i) == reach(o.kid[p], size, i - 1) + size[k] as i64
+        assert reached(o.kid[p], size, pull, given, gap, i) ==
+            reached(o.kid[p], size, pull, given, gap, i - 1) + size[k] as i64 + gap as i64
+        one_more_gap(i, gap)
+        assert reached(o.kid[p], size, pull, given, gap, i) ==
+            reach(o.kid[p], size, i) + i as i64 * gap as i64
+    } else {
+        assert reached(o.kid[p], size, pull, given, gap, i) == 0 && reach(o.kid[p], size, i) == 0
+    }
+}
+
+pub fn offset(
+    o: Order,
+    b: Bunches,
+    total: [i64],
+    pulls: bool,
+    size: [i32],
+    pull: [i32],
+    given: [i32],
+    gap: i32,
+    s: usize
+) -> i64
+    requires 1 <= s &&
+        o.holds(s) &&
+        size.len == o.count.len &&
+        pull.len == size.len &&
+        given.len == size.len &&
+        0 <= gap &&
+        gap <= LIMIT
+    requires is_kept(b, o, size, total) && (pulls || nobody_pulls(o, pull, o.parent[s]))
+    requires forall i in 0..size.len: 0 <= size[i] &&
+        size[i] <= LIMIT &&
+        0 <= given[i] &&
+        given[i] <= LIMIT
+    ensures 0 <= result && result <= PLACES as i64 * 2 * LIMIT as i64
+    ensures o.parent[s] < PLACES &&
+        result == reached(o.kid[o.parent[s]], size, pull, given, gap, o.index[s])
+{
+    assert s < b.over.len by as_many_as_boxes(b, o, size, total)
+    if pulls || b.over[s] == 0 { return walk_back(o, size, pull, given, gap, s) }
+    let (sum, n) = how_far(o, b, size, total, s)
+    ghost let p = o.parent[s]
+    assert o.index[s] < o.count[p] && o.count[p] <= PLACES by o.who_has_a_place_is_there(s)
+    assert reached(o.kid[p], size, pull, given, gap, o.index[s]) ==
+        reach(o.kid[p], size, o.index[s]) + o.index[s] as i64 * gap as i64 by it_reaches_by_size(
+            o,
+            size,
+            pull,
+            given,
+            gap,
+            p,
+            o.index[s]
+        )
+    assert 0 <= n as i64 * gap as i64 && n as i64 * gap as i64 <= PLACES as i64 * LIMIT as i64
+    sum + n as i64 * gap as i64
+}
+
+fn walk_back(o: Order, size: [i32], pull: [i32], given: [i32], gap: i32, s: usize) -> i64
     requires 1 <= s &&
         o.holds(s) &&
         size.len == o.count.len &&
@@ -371,7 +463,17 @@ pub ghost fn is_set_alike(a: Style, b: Style, wide: bool) -> bool {
         own_words(a, wide) == own_words(b, wide)
 }
 
-fn all_kids(o: Order, size: [i32], pull: [i32], given: [i32], gap: i32, p: usize) -> i64
+fn all_kids(
+    o: Order,
+    b: Bunches,
+    total: [i64],
+    pulls: bool,
+    size: [i32],
+    pull: [i32],
+    given: [i32],
+    gap: i32,
+    p: usize
+) -> i64
     requires p < o.count.len &&
         0 < o.count[p] &&
         size.len == o.count.len &&
@@ -379,6 +481,7 @@ fn all_kids(o: Order, size: [i32], pull: [i32], given: [i32], gap: i32, p: usize
         given.len == size.len &&
         0 <= gap &&
         gap <= LIMIT
+    requires is_kept(b, o, size, total) && (pulls || nobody_pulls(o, pull, p))
     requires forall i in 0..size.len: 0 <= size[i] &&
         size[i] <= LIMIT &&
         0 <= given[i] &&
@@ -393,11 +496,28 @@ fn all_kids(o: Order, size: [i32], pull: [i32], given: [i32], gap: i32, p: usize
         o.parent[last] == p &&
         1 <= last &&
         o.index[last] + 1 == o.count[p] by o.last_is_a_kid(p)
-    offset(o, size, pull, given, gap, last) + whole(size, pull, given, last) as i64
+    assert last < b.over.len by as_many_as_boxes(b, o, size, total)
+    if pulls || b.over[last] == 0 {
+        return walk_back(o, size, pull, given, gap, last) + whole(size, pull, given, last) as i64
+    }
+    assert reached(o.kid[p], size, pull, given, gap, o.count[p]) ==
+        reach(o.kid[p], size, o.count[p]) + o.count[p] as i64 * gap as i64 by it_reaches_by_size(
+            o,
+            size,
+            pull,
+            given,
+            gap,
+            p,
+            o.count[p]
+        )
+    how_long(o, b, size, total, last) + (o.count[p] as i64 - 1) * gap as i64
 }
 
 pub fn place_on(
     o: Order,
+    b: Bunches,
+    total: [i64],
+    pulls: bool,
     size: [i32],
     pull: [i32],
     given: [i32],
@@ -419,6 +539,7 @@ pub fn place_on(
         words <= WIDEST &&
         0 <= margin &&
         margin <= WIDEST / 2
+    requires is_kept(b, o, size, total) && (pulls || nobody_pulls(o, pull, p))
     requires forall i in 0..size.len: 0 <= size[i] &&
         size[i] <= LIMIT &&
         0 <= given[i] &&
@@ -448,10 +569,10 @@ pub fn place_on(
     let room =
         whole(size, pull, given, p) as i64 - 2 * (look.margin + look.padding) as i64 - words as i64
     let at = if line {
-        offset(o, size, pull, given, look.gap, s) + if look.along == Start {
+        offset(o, b, total, pulls, size, pull, given, look.gap, s) + if look.along == Start {
             0
         } else {
-            shift(look.along, room - all_kids(o, size, pull, given, look.gap, p))
+            shift(look.along, room - all_kids(o, b, total, pulls, size, pull, given, look.gap, p))
         }
     } else {
         shift(look.across, room - whole(size, pull, given, s) as i64)

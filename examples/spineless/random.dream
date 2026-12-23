@@ -72,6 +72,7 @@ struct Plain {
     parent: Vec<usize>
     styles: Vec<Style>
     text: Vec<usize>
+    crowd: usize
 }
 
 fn a_print(mut d: Dice) -> Print
@@ -296,7 +297,7 @@ fn add(mut page: Page<Print>, mut p: Plain, mut d: Dice)
     requires all_there(page, p.line)
     ensures all_there(page, p.line)
 {
-    let k = d.below(p.line.len)
+    let k = d.below(if p.crowd == 0 { p.line.len } else { min(p.crowd, p.line.len) })
     let near = p.line[k]
     var up = near
     var left = 0
@@ -405,6 +406,7 @@ fn one_tree(seed: u64)
         parent: [0],
         styles: [first],
         text: [TEXTS],
+        crowd: if seed % 3 == 0 { 1 + d.below(4) } else { 0 }
     }
     for _ in 0..60
         invariant all_there(page, p.line)

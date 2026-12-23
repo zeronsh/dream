@@ -570,6 +570,7 @@ fn dress_anew<S: Marks>(mut a: Axis<S>, t: Tree, box: usize, rule: Rule, pull: i
         only_box_changed(old(a), a, t, box)
     ensures pull == old(a).share.pull[box] && same_limits(old(a).side.rules[box], rule) implies
         identical(a.share.bends, old(a).share.bends)
+    ensures others_are_the_same(old(a).side.size, a.side.size, box)
     ensures all_heard(old(a), a, t.first.len) &&
         identical(a.share.asks, old(a).share.asks) &&
         (a.share.asks[box] implies a.share.asked.has(box / 8))
@@ -595,6 +596,7 @@ fn dress_anew<S: Marks>(mut a: Axis<S>, t: Tree, box: usize, rule: Rule, pull: i
     assert all_heard(old(a), a, t.first.len) by heard_twice(old(a), mid, a, t.first.len)
 }
 
+@inline
 pub fn dress<S: Marks>(mut a: Axis<S>, t: Tree, box: usize, rule: Rule, pull: i32)
     requires in_order(a, t) &&
         box < t.first.len &&
@@ -606,6 +608,9 @@ pub fn dress<S: Marks>(mut a: Axis<S>, t: Tree, box: usize, rule: Rule, pull: i3
         only_box_changed(old(a), a, t, box)
     ensures pull == old(a).share.pull[box] && same_limits(old(a).side.rules[box], rule) implies
         identical(a.share.bends, old(a).share.bends)
+    ensures others_are_the_same(old(a).side.size, a.side.size, box)
+    ensures is_same(rule, old(a).side.rules[box]) && pull == old(a).share.pull[box] implies
+        identical(a.side.size, old(a).side.size)
     ensures all_heard(old(a), a, t.first.len) &&
         identical(a.share.asks, old(a).share.asks) &&
         (a.share.asks[box] implies a.share.asked.has(box / 8))

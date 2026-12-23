@@ -1,6 +1,12 @@
+use bunches.Bunches
+use telling.{
+    all_behind, as_many_as_boxes, both_are_behind, both_stay_kept, both_stay_kept_when_longer,
+    dress_and_tell, grew_by_zeros, is_kept, let_in, no_bunches, nothing_is_told_yet, see_off,
+    welcome, widen_by_eight
+}
 use one_layout.it_is_laid_out_still
 use axis.{Axis, in_order, is_heard, is_roomy, texts_stay, texts_stay_twice, what_is_heard_stays}
-use dressing.{ask, dress, only_box_changed, who_heard_is_in_order}
+use dressing.{ask, only_box_changed, who_heard_is_in_order}
 use passes.{lay_out, looked_only_where_needed}
 use rules.is_alike
 use blocks.Rule
@@ -13,7 +19,7 @@ use living.{
 use linking.an_axis_is_laid_out
 use marks.Set
 use order.{Order, adopted}
-use places.{Look, is_measured, look_of, place_of, place_on, that_is_at}
+use places.{nobody_pulls, Look, is_measured, look_of, place_of, place_on, that_is_at}
 use rules.{
     BLOCKS, Kids, NOTHING, PLACES, Place, Size, Style, WIDEST, filled, final_size, fixed,
     is_laid_out, lives, resized
@@ -37,6 +43,9 @@ pub struct Layout {
     x: Axis<Set>
     y: Axis<Set>
     looks: Vec<Look>
+    bunches: Bunches
+    wide: Vec<i64>
+    tall: Vec<i64>
     ghost styles: [Style; 0x0800_0000]
 
     invariant in_order(x, boxes.tree) && in_order(y, boxes.tree)
@@ -45,6 +54,8 @@ pub struct Layout {
     invariant is_worn(x, boxes.order, styles, true)
     invariant is_worn(y, boxes.order, styles, false)
     invariant who_asks_is_held(x, boxes.order)
+    invariant is_kept(bunches, boxes.order, x.side.size, wide)
+    invariant is_kept(bunches, boxes.order, y.side.size, tall)
 }
 
 ghost fn looks_are_known(o: Order, looks: [Look], styles: [Style]) -> bool {
@@ -283,6 +294,19 @@ ghost fn who_still_asks_is_held(a: Axis<Set>, b: Axis<Set>, was: Order, now: Ord
         is_held(was.parent, i) && is_held(now.parent, i)
 }
 
+ghost fn who_bends_not_has_no_pull(a: Axis<Set>, o: Order, styles: [Style], wide: bool, p: usize)
+    requires is_worn(a, o, styles, wide) &&
+        a.share.pull.len == o.count.len &&
+        p < o.count.len &&
+        p < a.share.bends.len &&
+        is_held(o.parent, p) &&
+        !a.share.bends[p]
+    ensures nobody_pulls(o, a.share.pull, p)
+{
+    assert forall i in 1..o.count.len: o.holds(i) && o.parent[i] == p implies
+        is_worn_by(a, o, styles, wide, i) && a.share.pull[i] == 0
+}
+
 impl Layout {
     pub ghost fn has(self, s: usize) -> bool {
         s < self.boxes.tree.first.len && lives(self.boxes.order.parent, s)
@@ -314,11 +338,28 @@ impl Layout {
             styles,
             false
         )
+        let bunches = no_bunches(boxes.order)
+        assert small(x.side.size) && small(y.side.size)
+        assert is_kept(bunches, boxes.order, x.side.size, [0]) by nothing_is_told_yet(
+            bunches,
+            boxes.order,
+            x.side.size,
+            [0]
+        )
+        assert is_kept(bunches, boxes.order, y.side.size, [0]) by nothing_is_told_yet(
+            bunches,
+            boxes.order,
+            y.side.size,
+            [0]
+        )
         Layout {
             boxes: move boxes,
             x: move x,
             y: move y,
             looks: [look_of(style), PLAIN, PLAIN, PLAIN, PLAIN, PLAIN, PLAIN, PLAIN],
+            bunches: move bunches,
+            wide: [0],
+            tall: [0],
             styles: [style; 0x0800_0000]
         }
     }
@@ -369,13 +410,48 @@ impl Layout {
             old(self).boxes.tree.first.len
         )
     {
+        assert self.boxes.order.holds(s) && s != 0
+        ghost let bunched = self.bunches
+        ghost let before = self.boxes.order
+        see_off(
+            mut self.bunches,
+            mut self.wide,
+            mut self.tall,
+            self.boxes.order,
+            self.x.side.size,
+            self.y.side.size,
+            p,
+            s
+        )
         self.boxes.give_up(p, s)
+        assert is_kept(self.bunches, self.boxes.order, self.x.side.size, self.wide) &&
+            is_kept(self.bunches, self.boxes.order, self.y.side.size, self.tall) by both_stay_kept(
+                bunched,
+                self.bunches,
+                before,
+                self.boxes.order,
+                self.x.side.size,
+                self.y.side.size,
+                self.wide,
+                self.tall,
+                p,
+                s
+            )
         assert forall i in 0..self.boxes.tree.first.len: i != s &&
             i != p &&
             old(self).boxes.order.parent[i] != p implies
             as_before(self.boxes.order, old(self).boxes.order, i)
-        take_off(mut self.x, self.boxes.tree, s)
-        take_off(mut self.y, self.boxes.tree, s)
+        take_off(mut self.x, self.boxes.tree, mut self.wide, self.bunches, self.boxes.order, s)
+        assert !is_held(self.boxes.order.parent, s) &&
+            forall i in 0..self.boxes.tree.first.len: i != s implies
+                self.x.share.asks[i] == old(self).x.share.asks[i]
+        assert texts_are_kept(
+            self.boxes.order,
+            old(self).x.share.asks,
+            self.x.share.asks,
+            old(self).boxes.tree.first.len
+        )
+        take_off(mut self.y, self.boxes.tree, mut self.tall, self.bunches, self.boxes.order, s)
         assert looks_are_known(self.boxes.order, self.looks, self.styles) by looks_stay_known(
             old(self).boxes.order,
             self.boxes.order,
@@ -550,7 +626,15 @@ impl Layout {
     {
         widen_axis(mut self.x, self.boxes.tree.owner.len + 1)
         widen_axis(mut self.y, self.boxes.tree.owner.len + 1)
+        ghost let before = self.boxes.order
         let s = self.boxes.take_block(p)
+        assert self.bunches.over.len == s by as_many_as_boxes(
+            self.bunches,
+            before,
+            old(self).x.side.size,
+            self.wide
+        )
+        widen_by_eight(mut self.bunches, s)
         assert in_order(self.x, self.boxes.tree) by an_axis_stays_in_order(
             old(self).boxes.tree,
             self.boxes.tree,
@@ -563,6 +647,26 @@ impl Layout {
             old(self).y,
             self.y
         )
+        assert grew_by_zeros(old(self).x.side.size, self.x.side.size) &&
+            grew_by_zeros(old(self).y.side.size, self.y.side.size)
+        assert is_kept(self.bunches, self.boxes.order, self.x.side.size, self.wide) &&
+            is_kept(
+                self.bunches,
+                self.boxes.order,
+                self.y.side.size,
+                self.tall
+            ) by both_stay_kept_when_longer(
+                old(self).bunches,
+                self.bunches,
+                before,
+                self.boxes.order,
+                old(self).x.side.size,
+                self.x.side.size,
+                old(self).y.side.size,
+                self.y.side.size,
+                self.wide,
+                self.tall
+            )
         for k in 0..8
             invariant self.looks.len == s + k &&
                 forall i in 0..s: identical(self.looks[i], old(self).looks[i])
@@ -707,6 +811,7 @@ impl Layout {
     }
 
     fn adopt(mut self, p: usize, left: usize, s: usize, style: Style)
+        needs Alloc
         requires self.boxes.has(p) && self.boxes.is_free(s, p) && self.boxes.order.count[s] == 0
         requires left == 0 || self.boxes.order.holds(left) && self.boxes.order.parent[left] == p
         ensures identical(self.boxes.tree, old(self).boxes.tree)
@@ -729,7 +834,41 @@ impl Layout {
         assert is_worn_by(self.x, self.boxes.order, self.styles, true, s) &&
             is_worn_by(self.y, self.boxes.order, self.styles, false, s)
         assert !self.x.share.asks[s]
+        ghost let bunched = self.bunches
+        ghost let before = self.boxes.order
+        let_in(mut self.bunches, self.boxes.order, self.x.side.size, self.wide, p, left, s)
         self.boxes.take_in(p, left, s)
+        assert all_behind(self.bunches, self.boxes.order, self.x.side.size, self.wide, s, 0) &&
+            all_behind(
+                self.bunches,
+                self.boxes.order,
+                self.y.side.size,
+                self.tall,
+                s,
+                0
+            ) by both_are_behind(
+                bunched,
+                self.bunches,
+                before,
+                self.boxes.order,
+                self.x.side.size,
+                self.y.side.size,
+                self.wide,
+                self.tall,
+                p,
+                left,
+                s
+            )
+        welcome(
+            mut self.bunches,
+            mut self.wide,
+            mut self.tall,
+            self.boxes.order,
+            self.x.side.size,
+            self.y.side.size,
+            p,
+            s
+        )
         assert kids < PLACES
         assert can_gain(self.x.side.rules[p], gap, self.styles[p], true, kids) by a_gap_fits(
             self.x.side.rules[p],
@@ -743,8 +882,32 @@ impl Layout {
             false,
             kids
         )
-        take_a_kid(mut self.x, self.boxes.tree, p, s, gap, kids, style, true)
-        take_a_kid(mut self.y, self.boxes.tree, p, s, gap, kids, style, false)
+        take_a_kid(
+            mut self.x,
+            self.boxes.tree,
+            mut self.wide,
+            self.bunches,
+            self.boxes.order,
+            p,
+            s,
+            gap,
+            kids,
+            style,
+            true
+        )
+        take_a_kid(
+            mut self.y,
+            self.boxes.tree,
+            mut self.tall,
+            self.bunches,
+            self.boxes.order,
+            p,
+            s,
+            gap,
+            kids,
+            style,
+            false
+        )
         assert self.looks.len == self.boxes.tree.first.len
         self.looks[s] = look_of(style)
         ghost self.styles[s] = style
@@ -996,7 +1159,33 @@ impl Layout {
         assert is_worn_by(self.x, self.boxes.order, self.styles, true, p) &&
             is_worn_by(self.y, self.boxes.order, self.styles, false, p)
         assert gap == self.styles[p].gap && 1 <= kids
+        assert self.boxes.order.holds(s) && s != 0
+        ghost let bunched = self.bunches
+        ghost let before = self.boxes.order
+        see_off(
+            mut self.bunches,
+            mut self.wide,
+            mut self.tall,
+            self.boxes.order,
+            self.x.side.size,
+            self.y.side.size,
+            p,
+            s
+        )
         self.boxes.give_up(p, s)
+        assert is_kept(self.bunches, self.boxes.order, self.x.side.size, self.wide) &&
+            is_kept(self.bunches, self.boxes.order, self.y.side.size, self.tall) by both_stay_kept(
+                bunched,
+                self.bunches,
+                before,
+                self.boxes.order,
+                self.x.side.size,
+                self.y.side.size,
+                self.wide,
+                self.tall,
+                p,
+                s
+            )
         assert can_lose(self.x.side.rules[p], gap, self.styles[p], true, kids) by a_gap_is_there(
             self.x.side.rules[p],
             self.styles[p],
@@ -1009,8 +1198,28 @@ impl Layout {
             false,
             kids
         )
-        drop_a_kid(mut self.x, self.boxes.tree, p, s, gap, kids)
-        drop_a_kid(mut self.y, self.boxes.tree, p, s, gap, kids)
+        drop_a_kid(
+            mut self.x,
+            self.boxes.tree,
+            mut self.wide,
+            self.bunches,
+            self.boxes.order,
+            p,
+            s,
+            gap,
+            kids
+        )
+        drop_a_kid(
+            mut self.y,
+            self.boxes.tree,
+            mut self.tall,
+            self.bunches,
+            self.boxes.order,
+            p,
+            s,
+            gap,
+            kids
+        )
         assert looks_are_known(self.boxes.order, self.looks, self.styles) by looks_stay_known(
             old(self).boxes.order,
             self.boxes.order,
@@ -1132,8 +1341,28 @@ impl Layout {
         assert s >= 8 implies
             self.boxes.tree.owner[s / 8] == self.boxes.order.parent[s] &&
                 self.boxes.has(self.boxes.tree.owner[s / 8]) by self.its_parent_is_there(s)
-        put_on(mut self.x, self.boxes.tree, s, style, true, kids)
-        put_on(mut self.y, self.boxes.tree, s, style, false, kids)
+        put_on(
+            mut self.x,
+            self.boxes.tree,
+            mut self.wide,
+            self.bunches,
+            self.boxes.order,
+            s,
+            style,
+            true,
+            kids
+        )
+        put_on(
+            mut self.y,
+            self.boxes.tree,
+            mut self.tall,
+            self.bunches,
+            self.boxes.order,
+            s,
+            style,
+            false,
+            kids
+        )
         assert self.looks.len == self.boxes.tree.first.len
         self.looks[s] = look_of(style)
         ghost self.styles[s] = style
@@ -1254,9 +1483,12 @@ impl Layout {
             s
         ) by new_words_are_worn(rule, self.x.share.pull[s], self.styles[s], words, true, kids, s)
         let pull = self.x.share.pull[s]
-        dress(
+        dress_and_tell(
             mut self.x,
             self.boxes.tree,
+            mut self.wide,
+            self.bunches,
+            self.boxes.order,
             s,
             Rule {
                 own: rule.own + v as i64 - self.looks[s].words.width as i64,
@@ -1396,9 +1628,12 @@ impl Layout {
             s
         ) by new_words_are_worn(rule, self.y.share.pull[s], self.styles[s], words, false, kids, s)
         let pull = self.y.share.pull[s]
-        dress(
+        dress_and_tell(
             mut self.y,
             self.boxes.tree,
+            mut self.tall,
+            self.bunches,
+            self.boxes.order,
             s,
             Rule {
                 own: rule.own + v as i64 - self.looks[s].words.height as i64,
@@ -1595,7 +1830,7 @@ impl Layout {
         ensures texts_stay(old(self).x, self.x) &&
             identical(self.x.share.asks, old(self).x.share.asks)
     {
-        lay_out(mut self.x, self.boxes.tree)
+        lay_out(mut self.x, self.boxes.tree, mut self.wide, self.bunches, self.boxes.order)
         assert forall s in 0..8: self.boxes.order.parent[s] ==
             usize.MAX by self.boxes.the_first_block_is_empty(s)
         assert is_worn(self.x, self.boxes.order, self.styles, true) by who_wears_the_same_is_worn(
@@ -1629,7 +1864,7 @@ impl Layout {
         ensures self.is_right(false) &&
             looked_only_where_needed(old(self).y, self.y, self.boxes.tree)
     {
-        lay_out(mut self.y, self.boxes.tree)
+        lay_out(mut self.y, self.boxes.tree, mut self.tall, self.bunches, self.boxes.order)
         assert forall s in 0..8: self.boxes.order.parent[s] ==
             usize.MAX by self.boxes.the_first_block_is_empty(s)
         assert is_worn(self.y, self.boxes.order, self.styles, false) by who_wears_the_same_is_worn(
@@ -1769,8 +2004,27 @@ impl Layout {
         assert whole(self.x.side.size, self.x.share.pull, self.x.share.given, p) == self.width(p) &&
             whole(self.y.side.size, self.y.share.pull, self.y.share.given, p) ==
                 self.height(p) by self.is_whole(p)
+        assert !self.x.share.bends[p] implies
+            nobody_pulls(self.boxes.order, self.x.share.pull, p) by who_bends_not_has_no_pull(
+                self.x,
+                self.boxes.order,
+                self.styles,
+                true,
+                p
+            )
+        assert !self.y.share.bends[p] implies
+            nobody_pulls(self.boxes.order, self.y.share.pull, p) by who_bends_not_has_no_pull(
+                self.y,
+                self.boxes.order,
+                self.styles,
+                false,
+                p
+            )
         let left = place_on(
             self.boxes.order,
+            self.bunches,
+            self.wide,
+            self.x.share.bends[p],
             self.x.side.size,
             self.x.share.pull,
             self.x.share.given,
@@ -1783,6 +2037,9 @@ impl Layout {
         )
         let top = place_on(
             self.boxes.order,
+            self.bunches,
+            self.tall,
+            self.y.share.bends[p],
             self.y.side.size,
             self.y.share.pull,
             self.y.share.given,
