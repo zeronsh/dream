@@ -190,7 +190,12 @@ pub fn copy_over(from: [u8], at: usize, mut into: [u8], to: usize, len: usize)
     let source = slice_ptr(from).add(at)
     let target = slice_ptr(into).add(to)
     simd_store<u8, 16>(target, simd_load<u8, 16>(source))
-    var i = 16usize
+    if len > 16 { copy_on(target.add(16), source.add(16), len -% 16) }
+}
+
+@noinline
+fn copy_on(target: ptr<u8>, source: ptr<u8>, len: usize) {
+    var i = 0usize
     while i < len {
         simd_store<u8, 16>(target.add(i), simd_load<u8, 16>(source.add(i)))
         i +%= 16
@@ -222,27 +227,18 @@ pub fn copy_back(mut out: [u8], to: usize, distance: usize, len: usize)
     requires to <= out.len && len <= out.len - to && 32 <= out.len - to - len
 {
     let target = slice_ptr(out).add(to)
-    var i = 32usize
-    var source = slice_ptr(out).add(to -% distance)
+    let source = slice_ptr(out).add(to -% distance)
     if distance >= 16 {
         simd_store<u8, 16>(target, simd_load<u8, 16>(source))
         simd_store<u8, 16>(target.add(16), simd_load<u8, 16>(source.add(16)))
+        if len > 32 { copy_on(target.add(32), source.add(32), len -% 32) }
     } else {
         let turned: Simd<u8, 16> = Simd.load(REPEATED[distance & 15])
         simd_store<u8, 16>(target, simd_shuffle_bytes(simd_load<u8, 16>(source), turned))
-        if len <= 16 { return }
-        source = slice_ptr(out).add(to +% 16 -% STEPS_OF_SIXTEEN[distance & 15] as usize)
-        var k = 0usize
-        while k +% 16 < len {
-            simd_store<u8, 16>(target.add(16 +% k), simd_load<u8, 16>(source.add(k)))
-            k +%= 16
+        if len > 16 {
+            let steps = STEPS_OF_SIXTEEN[distance & 15] as usize
+            copy_on(target.add(16), slice_ptr(out).add(to +% 16 -% steps), len -% 16)
         }
-        return
-    }
-    while i < len {
-        simd_store<u8, 16>(target.add(i), simd_load<u8, 16>(source.add(i)))
-        simd_store<u8, 16>(target.add(i +% 16), simd_load<u8, 16>(source.add(i +% 16)))
-        i +%= 32
     }
 }
 
