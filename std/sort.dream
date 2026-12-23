@@ -1,6 +1,6 @@
 use std.intrinsics.{
-    addr_of, align_of, int_to_ptr, is_copy, order_number, orders_by_number, orders_numbers,
-    slice_ptr, size_of, thread_ptr
+    align_of, int_to_ptr, is_copy, order_number, orders_by_number, orders_numbers, slice_ptr,
+    size_of, thread_ptr
 }
 use std.mem.dangling
 use std.memory.{aligned, inside, lent, mine, ready, room}
@@ -10,9 +10,8 @@ use std.traits.{Copy, Ord, Ordering}
 
 const RADIX_SMALLEST: usize = 100
 const RADIX_SMALLEST_STABLE: usize = 60
-const PLACE_BITS: u32 = 40
 const FEW_ALIKE: usize = 24
-const FARTHEST: u64 = 0xff_ffff
+const ENDED: usize = usize.MAX
 const PIECE: usize = 8192
 const FEW_RUNS: usize = 2
 const MOST_COUNTS: usize = 4096
@@ -1173,13 +1172,13 @@ fn is_far_from_order<T, F>(p: ptr<Held<T>>, n: usize, order: F) -> bool
     false
 }
 
-struct Headed {
+struct Headed<T> {
     head: u64
-    text: str
-    from: u64
+    from: usize
+    held: Held<T>
 }
 
-impl Copy for Headed {}
+impl<T> Copy for Headed<T> {}
 
 fn head_at(text: [u8], from: usize) -> u64 {
     if from < text.len && text.len - from >= 8 { return text.read_be<u64>(from) }
@@ -1189,7 +1188,7 @@ fn head_at(text: [u8], from: usize) -> u64 {
     head << (8 - (text.len - from) as u32) * 8
 }
 
-fn take_next_heads(all: ptr<Held<Headed>>, n: usize) -> usize
+fn take_next_heads<T: Ord>(all: ptr<Held<Headed<T>>>, n: usize) -> usize
     requires lent(all, n)
     ensures result <= n
 {
@@ -1198,31 +1197,31 @@ fn take_next_heads(all: ptr<Held<Headed>>, n: usize) -> usize
         invariant ended <= i
     {
         var x = all.add(i).load()
-        let next = (x.it.from >> PLACE_BITS) + 1
-        let at = next as usize *% 8
-        if x.it.text.len <= at {
-            x.it.head = x.it.text.len as u64
-            x.it.from |= FARTHEST << PLACE_BITS
+        let next = x.it.from +% 8
+        let text = all.add(i).peek().it.held.it.sort_text().bytes()
+        if text.len <= next {
+            x.it.head = text.len as u64
+            x.it.from = ENDED
             all.add(i).store(all.add(ended).load())
             all.add(ended).store(x)
             ended += 1
         } else {
-            x.it.head = head_at(x.it.text.bytes(), at)
-            x.it.from = x.it.from & (1 << PLACE_BITS) - 1 | next << PLACE_BITS
+            x.it.head = head_at(text, next)
+            x.it.from = next
             all.add(i).store(x)
         }
     }
     ended
 }
 
-fn sort_heads(all: ptr<Held<Headed>>, n: usize, space: ptr<Held<Headed>>)
+fn sort_heads<T>(all: ptr<Held<Headed<T>>>, n: usize, space: ptr<Held<Headed<T>>>)
     requires n <= isize.MAX as usize
     requires lent(all, n)
 {
-    sort_digits(all, n, space, |a: Headed, b: Headed| a.head.cmp(b.head))
+    sort_digits(all, n, space, |a: Headed<T>, b: Headed<T>| a.head.cmp(b.head))
 }
 
-fn sort_headed(all: ptr<Held<Headed>>, n: usize, space: ptr<Held<Headed>>)
+fn sort_headed<T: Ord>(all: ptr<Held<Headed<T>>>, n: usize, space: ptr<Held<Headed<T>>>)
     requires n <= isize.MAX as usize
     requires lent(all, n)
 {
@@ -1238,20 +1237,19 @@ fn sort_headed(all: ptr<Held<Headed>>, n: usize, space: ptr<Held<Headed>>)
             invariant start <= n
         {
             if start >= n { return }
-            let first = all.add(start).peek().it
-            let from = first.from >> PLACE_BITS
+            let (head, from) = (all.add(start).peek().it.head, all.add(start).peek().it.from)
             end = start + 1
-            while end < n
+            while end < n &&
+                all.add(end).peek().it.head == head &&
+                all.add(end).peek().it.from == from
                 invariant start < end && end <= n
             {
-                let next = all.add(end).peek().it
-                if next.head != first.head || next.from >> PLACE_BITS != from { break }
                 end += 1
             }
             many = end - start
-            if from != FARTHEST && many > 1 {
-                if many > FEW_ALIKE && from < FARTHEST - 1 { break }
-                insert_tail(all.add(start), 1, many, |a, b| a.text < b.text)
+            if from != ENDED && many > 1 {
+                if many > FEW_ALIKE { break }
+                insert_tail(all.add(start), 1, many, |a, b| a.held.it < b.held.it)
             }
             start = end
         }
@@ -1259,50 +1257,25 @@ fn sort_headed(all: ptr<Held<Headed>>, n: usize, space: ptr<Held<Headed>>)
     }
 }
 
-fn bring_home<T>(p: ptr<Held<T>>, n: usize, all: ptr<Held<Headed>>)
-    requires lent(p, n)
-    requires lent(all, n)
-{
-    let mask = (1u64 << PLACE_BITS) - 1
-    for i in 0..n {
-        if all.add(i).peek().it.from & mask == i as u64 { continue }
-        let held = p.add(i).load()
-        var to = i
-        loop
-            invariant to < n
-        {
-            let x = addr_of(all.add(to).place().it.from)
-            let next = (x.load() & mask) as usize
-            x.store(to as u64)
-            if next == i || next >= n { break }
-            p.add(to).store(p.add(next).load())
-            to = next
-        }
-        p.add(to).store(held)
-    }
-}
-
 fn sort_texts<T: Ord>(p: ptr<Held<T>>, n: usize)
     requires n <= isize.MAX as usize
     requires lent(p, n)
 {
-    if n <= TINY || n as u64 >> PLACE_BITS != 0 { return insert_tail(p, 1, n, |a, b| a < b) }
+    if n <= TINY { return insert_tail(p, 1, n, |a, b| a < b) }
     if runs_up_to(p, n, 1, |a, b| a < b) <= 1 { return }
-    let nothing = dangling<Held<Headed>>()
-    let more = MOST_COUNTS * size_of<u32>() / size_of<Headed>() + min(n, PIECE)
+    let nothing = dangling<Held<Headed<T>>>()
+    let more = MOST_COUNTS * size_of<u32>() / size_of<Headed<T>>() + min(n, PIECE)
     let space = borrow_space(nothing, 0, n + more, false)
     defer { space.end(nothing, true) }
     let all = space.at
     for i in 0..n
         invariant ready(all, i)
     {
-        let x = p.add(i).peek().it.sort_text()
-        all.add(i).store(Held {
-            it: Headed { head: head_at(x.bytes(), 0), text: x, from: i as u64 }
-        })
+        let head = head_at(p.add(i).peek().it.sort_text().bytes(), 0)
+        all.add(i).store(Held { it: Headed { head, from: 0, held: p.add(i).load() } })
     }
     sort_headed(all, n, all.add(n))
-    bring_home(p, n, all)
+    for i in 0..n { p.add(i).store(all.add(i).peek().it.held) }
 }
 
 impl<T> [T] {
