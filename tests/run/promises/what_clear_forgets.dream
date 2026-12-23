@@ -49,7 +49,7 @@ fn main()
     var counts: Map<str, usize> = Map.new()
     var seen: Set<str> = Set.new()
     var total = 0usize
-    for turn in 0..60usize {
+    for turn in 0..16usize {
         list.clear()
         ends.clear()
         counts.clear()

@@ -369,7 +369,7 @@ impl str {
         self[..end_of_chars(self.bytes(), count)]
     }
 
-    pub fn split<P: Pattern>(self, separator: P, limit: usize = usize.MAX) -> Iter<str> {
+    pub fn split<P: Pattern>(self, separator: P, limit: usize = usize.MAX) -> Iter<str> from self {
         var start = 0usize
         var left = limit
         for (a, b) in separator.matches_in(self) {
@@ -386,7 +386,7 @@ impl str {
     {
         (self[..index], self[index..])
     }
-    pub fn rsplit<P: Pattern>(self, separator: P) -> Iter<str> {
+    pub fn rsplit<P: Pattern>(self, separator: P) -> Iter<str> from self {
         var rest = self
         while separator.rfind_in(rest) is Some((a, b)) {
             if a == b { break }
@@ -395,11 +395,11 @@ impl str {
         }
         yield rest
     }
-    pub fn split_once<P: Pattern>(self, separator: P) -> Option<(str, str)> {
+    pub fn split_once<P: Pattern>(self, separator: P) -> Option<(str, str)> from self {
         let (a, b) = separator.find_in(self)?
         Some((self[..a], self[b..]))
     }
-    pub fn rsplit_once<P: Pattern>(self, separator: P) -> Option<(str, str)> {
+    pub fn rsplit_once<P: Pattern>(self, separator: P) -> Option<(str, str)> from self {
         let (a, b) = separator.rfind_in(self)?
         Some((self[..a], self[b..]))
     }
@@ -473,10 +473,10 @@ impl str {
     pub fn ends_with<P: Pattern>(self, suffix: P) -> bool {
         suffix.suffix_len(self) is Some(_)
     }
-    pub fn strip_prefix<P: Pattern>(self, prefix: P) -> Option<str> {
+    pub fn strip_prefix<P: Pattern>(self, prefix: P) -> Option<str> from self {
         Some(self[prefix.prefix_len(self)?..])
     }
-    pub fn strip_suffix<P: Pattern>(self, suffix: P) -> Option<str> {
+    pub fn strip_suffix<P: Pattern>(self, suffix: P) -> Option<str> from self {
         Some(self[..self.len - suffix.suffix_len(self)?])
     }
 

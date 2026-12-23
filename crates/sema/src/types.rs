@@ -120,7 +120,7 @@ impl Cx<'_> {
                 };
                 let stated: Vec<Stated> = a.fn_ty_params[params].iter().zip(0..).map(|(p, into)| Stated { into, name: p.name.sym, mode: mode(p.mode), from: p.from }).collect();
                 let known = s.diags.len();
-                let from = crate::from::clauses(a, &stated, from, s.diags);
+                let from = crate::from::clauses(a, &stated, from, false, s.diags);
                 s.diags[known..].iter_mut().for_each(|d| d.notes.push("in a type `fn(..)`, `from` speaks of the parameters of that type; brackets around it end that: `(fn() -> str) from text`".to_string()));
                 Ty::func_from(kind, &ps, ret, &[], &fails, &from)
             }

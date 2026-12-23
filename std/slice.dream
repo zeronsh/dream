@@ -97,7 +97,7 @@ impl<T> [T] {
         }
         yield self[start..]
     }
-    pub fn split(self, separator: T, limit: usize = usize.MAX) -> Iter<[T]>
+    pub fn split(self, separator: T, limit: usize = usize.MAX) -> Iter<[T]> from self
         where T: Eq
     {
         var start = 0usize
@@ -110,24 +110,24 @@ impl<T> [T] {
         }
         yield self[start..]
     }
-    pub fn split_once(self, separator: T) -> Option<([T], [T])>
+    pub fn split_once(self, separator: T) -> Option<([T], [T])> from self
         where T: Eq
     {
         let i = self.find(separator)?
         Some((self[..i], self[i + 1..]))
     }
-    pub fn rsplit_once(self, separator: T) -> Option<([T], [T])>
+    pub fn rsplit_once(self, separator: T) -> Option<([T], [T])> from self
         where T: Eq
     {
         let i = self.rfind(separator)?
         Some((self[..i], self[i + 1..]))
     }
-    pub fn strip_prefix(self, prefix: [T]) -> Option<[T]>
+    pub fn strip_prefix(self, prefix: [T]) -> Option<[T]> from self
         where T: Eq
     {
         if self.starts_with(prefix) { Some(self[prefix.len..]) } else { None }
     }
-    pub fn strip_suffix(self, suffix: [T]) -> Option<[T]>
+    pub fn strip_suffix(self, suffix: [T]) -> Option<[T]> from self
         where T: Eq
     {
         if self.ends_with(suffix) { Some(self[..self.len - suffix.len]) } else { None }

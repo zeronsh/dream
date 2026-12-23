@@ -139,12 +139,12 @@ impl Regex {
         Some((start, end))
     }
 
-    pub fn find(self, text: str) -> Option<str> {
+    pub fn find(self, text: str) -> Option<str> from text {
         let (start, end) = self.find_from(text, 0) else { return None }
         Some(text[start..end])
     }
 
-    pub fn find_all(self, text: str) -> Iter<str> {
+    pub fn find_all(self, text: str) -> Iter<str> from text {
         for (start, end) in self.matches_in(text) { yield text[start..end] }
     }
 

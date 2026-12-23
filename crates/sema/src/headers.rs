@@ -545,7 +545,7 @@ impl Cx<'_> {
             ret = Ty::ERROR;
         }
         let stated: Vec<Stated> = a.params[f.params].iter().zip(0..).map(|(p, into)| Stated { into, name: p.name.sym, mode: mode(p.mode), from: p.from }).collect();
-        let from = crate::from::clauses(a, &stated, f.from, diags);
+        let from = crate::from::clauses(a, &stated, f.from, self.p.defs[self.p.defs[d].parent].kind == DefKind::Service, diags);
         let mut sig = FnSig {
             generics: g,
             flavor: match f.flavor {

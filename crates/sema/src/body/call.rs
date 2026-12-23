@@ -1050,7 +1050,7 @@ impl<'a> Fcx<'a> {
             self.coverage.push(Coverage { kind: CoverKind::Irrefutable(q, "a callback parameter"), span: self.ast.pats[p].span, ty });
             ps[i].pat = q;
         }
-        let mut from = crate::from::clauses(self.ast, &stated, List::EMPTY, &mut self.diags);
+        let mut from = crate::from::clauses(self.ast, &stated, List::EMPTY, false, &mut self.diags);
         let known = expected.map_or(&[][..], |f| f.from);
         from.extend(known.iter().filter(|c| Origin::of(&from, c.into).is_none()).copied().collect::<Vec<_>>());
         from.sort_unstable();

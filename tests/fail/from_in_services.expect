@@ -1,0 +1,39 @@
+error[E0254]: there is no parameter `self`
+ --> tests/fail/from_in_services.dream:3:46
+  |
+3 |     fn into(key: str, mut out: Vec<str> from self)
+  |                                              ^^^^
+  = only a method can name `self`, and the result of a function of a service, where it is the handler
+
+error[E0254]: `self` is listed twice
+ --> tests/fail/from_in_services.dream:4:43
+  |
+4 |     fn twice(key: str) -> str from (self, self)
+  |                                           ^^^^
+
+error[E0238]: the result of `of` may hold views of `key`, which its declaration does not say
+  --> tests/fail/from_in_services.dream:10:8
+   |
+ 2 |     fn of(key: str) -> str from self
+   |        -- declared here
+...
+10 |     fn of(self, key: str) -> str from key { key }
+   |        ^^
+
+error[E0238]: `out` of `into` may hold views of `key`, which its declaration does not say
+  --> tests/fail/from_in_services.dream:11:8
+   |
+ 3 |     fn into(key: str, mut out: Vec<str> from self)
+   |        ---- declared here
+...
+11 |     fn into(self, key: str, mut out: Vec<str> from key) {}
+   |        ^^^^
+
+error[E0254]: there is no parameter `self`
+  --> tests/fail/from_in_services.dream:15:31
+   |
+15 | fn free(key: str) -> str from self { key }
+   |                               ^^^^
+   = only a method can name `self`, and the result of a function of a service, where it is the handler
+
+5 errors; `dream explain E0254` tells more

@@ -1,0 +1,68 @@
+use std.btree.BTree
+use std.os.Env
+
+fn after_prefix(text: str) -> str
+    needs Alloc
+{
+    let p = "ab{text.len}".to_string()
+    text.strip_prefix(p.as_str()) else { "none" }
+}
+
+fn before_suffix(text: str) -> str
+    needs Alloc
+{
+    let p = " {text.len}".to_string()
+    let r = text.strip_suffix(p.as_str()) else { return "none" }
+    let (_, last) = r.rsplit_once(p[..1]) else { return r }
+    last
+}
+
+fn first_long(text: str) -> str
+    needs Alloc
+{
+    let p = "ab{text.len}".to_string()
+    let (a, _) = text.split_once(p.as_str()) else { return "none" }
+    for x in text.split(p.as_str()) { if x.len > 3 { return x } }
+    a
+}
+
+fn bytes_after(t: [u8]) -> [u8]
+    needs Alloc
+{
+    let p = "ab{t.len}".to_string()
+    t.strip_prefix(p.bytes()) else { [] }
+}
+
+fn looked_up(m: Map<str, str>, k: usize) -> str
+    needs Alloc
+{
+    let key = "{k}".to_string()
+    m.get(key) else { "none" }
+}
+
+fn next_in(m: BTree<str, str>, k: usize) -> str
+    needs Alloc
+{
+    let key = "{k}".to_string()
+    for (_, v) in m.from(key) { return v }
+    "none"
+}
+
+fn variable(k: usize) -> str
+    needs Alloc, Env
+{
+    Env.get("THERE_IS_NO_{k}") else { "none" }
+}
+
+fn main()
+    needs Alloc, Env, Out
+{
+    let own = "one ab16 two! x".to_string()
+    Out.println("<{after_prefix("ab5 y")}> <{before_suffix("a year of 12")}>")
+    Out.println("<{first_long("oneab13 two x")}> <{first_long(own)}> {bytes_after("ab7 hey".bytes()).len}")
+    var m: Map<str, str> = Map.new()
+    m.insert("7", own[..3])
+    var tree: BTree<str, str> = BTree.new()
+    tree.insert("5", own[4..8])
+    Out.println("{looked_up(m, 7)} {looked_up(m, 8)} {next_in(tree, 4)} {next_in(tree, 6)} {variable(3)}")
+}

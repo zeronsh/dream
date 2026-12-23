@@ -357,7 +357,7 @@ impl<K: Hash + Eq, V> Map<K, V> {
         self.place_far(hash, move key, move value)
     }
 
-    pub fn get(self, key: view K) -> Option<view V> {
+    pub fn get(self, key: view K) -> Option<view V> from self {
         match self.find(key, self.hash_of(key)) {
             Some(i) => Some(self.slot_view(i).value)
             None => None

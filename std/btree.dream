@@ -266,7 +266,7 @@ impl<K: Ord, V> BTree<K, V> {
             height -= 1
         }
     }
-    pub fn get(self, key: view K) -> Option<view V> {
+    pub fn get(self, key: view K) -> Option<view V> from self {
         let p = self.find(key)?
         Some(p.peek())
     }
@@ -560,13 +560,13 @@ impl<K: Ord, V> BTree<K, V> {
         }
         path
     }
-    pub fn from(self, key: view K) -> Iter<(view K, view V)> {
+    pub fn from(self, key: view K) -> Iter<(view K, view V)> from self {
         for pair in self.walk(self.seek(key, false)) { yield pair }
     }
-    pub fn after(self, key: view K) -> Iter<(view K, view V)> {
+    pub fn after(self, key: view K) -> Iter<(view K, view V)> from self {
         for pair in self.walk(self.seek(key, true)) { yield pair }
     }
-    pub fn before(self, key: view K) -> Iter<(view K, view V)> {
+    pub fn before(self, key: view K) -> Iter<(view K, view V)> from self {
         var path = self.seek(key, false)
         if path.depth == 0 { return }
         let Step { node, index } = path.steps[path.depth - 1]
@@ -575,7 +575,7 @@ impl<K: Ord, V> BTree<K, V> {
         }
         for pair in self.walk_back(path) { yield pair }
     }
-    pub fn range(self, start: view K, end: view K) -> Iter<(view K, view V)> {
+    pub fn range(self, start: view K, end: view K) -> Iter<(view K, view V)> from self {
         for (k, v) in self.from(start) {
             if !(k < end) { break }
             yield (k, v)
@@ -710,13 +710,13 @@ impl<K: Ord> SortedSet<K> {
         let (k, _) = self.tree.pop_last()?
         Some(move k)
     }
-    pub fn from(self, key: view K) -> Iter<view K> {
+    pub fn from(self, key: view K) -> Iter<view K> from self {
         for (k, _) in self.tree.from(key) { yield k }
     }
-    pub fn before(self, key: view K) -> Iter<view K> {
+    pub fn before(self, key: view K) -> Iter<view K> from self {
         for (k, _) in self.tree.before(key) { yield k }
     }
-    pub fn range(self, start: view K, end: view K) -> Iter<view K> {
+    pub fn range(self, start: view K, end: view K) -> Iter<view K> from self {
         for (k, _) in self.tree.range(start, end) { yield k }
     }
     pub fn from_iter(move items: Iter<K>) -> SortedSet<K>

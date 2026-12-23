@@ -68,7 +68,7 @@ pub struct Request {
     fields: [Field]
 }
 
-fn find_field(bytes: [u8], fields: [Field], name: str) -> Option<str> {
+fn find_field(bytes: [u8], fields: [Field], name: str) -> Option<str> from bytes {
     for f in fields {
         if (f.name_end - f.name) as usize == name.len &&
             checked_text_of(bytes, f.name, f.name_end).eq_ignore_case(name)
@@ -80,7 +80,7 @@ fn find_field(bytes: [u8], fields: [Field], name: str) -> Option<str> {
 }
 
 impl Request {
-    pub fn header(self, name: str) -> Option<str> {
+    pub fn header(self, name: str) -> Option<str> from self {
         find_field(self.bytes, self.fields, name)
     }
     pub fn headers(self) -> Iter<(str, str)> {
@@ -989,7 +989,7 @@ pub struct Response {
 }
 
 impl Response {
-    pub fn header(self, name: str) -> Option<str> {
+    pub fn header(self, name: str) -> Option<str> from self {
         find_field(self.bytes, self.fields, name)
     }
     pub fn headers(self) -> Iter<(str, str)> {

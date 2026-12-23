@@ -116,9 +116,7 @@ pub fn format_time(mut h: Heap, v: u64, format: u64, local: bool) -> u64
     }
     var out: Vec<u8> = []
     defer out.free()
-    let pattern: Vec<u8> = h.bytes(format).to_vec()
-    defer pattern.free()
-    time.write(mut out, pattern, h.zones[zone])
+    time.write(mut out, h.bytes(format), h.zones[zone])
     h.new_text(out)
 }
 
@@ -129,25 +127,19 @@ pub fn parse_time(mut h: Heap, v: u64, format: u64) -> u64
     if !is_text(v) || !is_text(format) {
         fail wrong(mut h, "strptime/1 requires string inputs and arguments")
     }
-    let pattern: Vec<u8> = h.bytes(format).to_vec()
-    defer pattern.free()
-    let text: Vec<u8> = h.bytes(v).to_vec()
-    defer text.free()
-    let zone = zone_of(mut h, pattern.contains(b's'))
+    let zone = zone_of(mut h, h.bytes(format).contains(b's'))
     var t = Moment { year: 1900, day: 0, weekday: 8, yearday: 367 }
-    let left = if t.read(text, pattern, h.zones[zone]) is Some(rest) {
-        rest.len
-    } else {
-        text.len + 1
-    }
-    let rest = text[text.len - min(left, text.len)..]
-    if left > text.len || left > 0 && !rest[0].is_space() {
+    let (text, pattern) = (h.bytes(v), h.bytes(format))
+    let rest = t.read(text, pattern, h.zones[zone])
+    if !(rest is Some(r) && (r.len == 0 || r[0].is_space())) {
         let message: String = "date \"{str.from_utf8(text) else { "" }}\" does not match format \"{str.from_utf8(pattern) else { "" }}\""
         defer message.free()
         fail wrong(mut h, message)
     }
+    let left: Vec<u8> = (rest else { [] }).to_vec()
+    defer left.free()
     let list = listed(mut h, t, 0.0)
-    if rest.len == 0 { return list }
-    let more = h.new_text(rest)
+    if left.len == 0 { return list }
+    let more = h.new_text(left)
     h.push(list, more)
 }
