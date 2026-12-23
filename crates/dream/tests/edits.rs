@@ -626,6 +626,12 @@ fn remove(dir: &Path) {
     }
 }
 
+fn write_when_free(path: &Path, bytes: &[u8]) {
+    const ROUNDS: usize = 400;
+    let is_done = |_| std::fs::write(path, bytes).is_ok() || !cfg!(windows) || { std::thread::sleep(std::time::Duration::from_millis(5)); false };
+    assert!((0..ROUNDS).any(is_done) && std::fs::read(path).unwrap() == bytes);
+}
+
 fn wait_for_new_states(dir: &Path) {
     let files = ["store", ".dream/store"].iter().flat_map(|d| std::fs::read_dir(dir.join(d))).flatten().flatten().map(|e| e.path());
     files.filter(|p| p.extension().is_some_and(|x| x == "next")).for_each(|p| {
@@ -834,6 +840,25 @@ fn a_branch_taken_over_from_the_last_build_is_as_long_as_in_a_clean_one() {
 }
 
 #[test]
+fn a_program_that_no_longer_speaks_c_is_linked_as_a_clean_one() {
+    let dir = fresh("edits-no-more-c");
+    let main = |body: &str| format!("fn main()\n    needs Out\n{{\n    {body}\n    Out.println(\"a\")\n}}\n");
+    let plain = main("");
+    let speaks = [format!("foreign \"c\" {{\n    fn labs(a: i64) -> i64\n}}\n{plain}"), format!("use std.c\n{plain}"), format!("foreign struct Pair {{ a: i32 }}\n{plain}"), main("let f: ?foreign fn(i32) -> i32 = none")];
+    for (i, text) in speaks.iter().enumerate() {
+        for how in &MODES[..2] {
+            let cache = format!("--cache=store{i}{}", how.len());
+            for now in [text, &text.replace("println", "print"), &plain, text] {
+                save(&dir, &vec![("main.dream".into(), now.clone())]);
+                let (clean, reused) = (build(&dir, how, "--no-cache", "clean"), build(&dir, how, &cache, "program"));
+                assert!(reused == clean, "{how:?} of {now}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+            }
+        }
+    }
+    remove(&dir);
+}
+
+#[test]
 fn code_made_by_a_macro_inside_of_a_macro_names_the_place_where_it_is_written() {
     let dir = fresh("edits-made-twice");
     let macros = "macro inner(input: Tokens) -> Code {\n    quote { quote { let kept = 4\n        P { size: kept + LIMIT }.size } }\n}\n\nmacro outer(input: Tokens) -> Code { inner! {} }\nstruct P { size: u32 }\n";
@@ -1013,7 +1038,7 @@ fn builds_with_a_damaged_store_equal_clean_builds() {
                     bytes[at..end].fill(r.next() as u8);
                 }
             }
-            std::fs::write(&store, bytes).unwrap();
+            write_when_free(&store, &bytes);
         }
     });
     remove(&root);

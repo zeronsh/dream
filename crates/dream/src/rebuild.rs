@@ -255,6 +255,25 @@ fn changes_an_import(state: &State, shape: &Shape) -> bool {
     })
 }
 
+fn speaks_c(state: &State, texts: &Changed, shape: &Shape, first_piece: usize) -> bool {
+    let Loaded { asts, sources, .. } = &*state.loaded;
+    let is_of_c = |ast: usize, item: ItemId| match &asts[ast].items[item].kind {
+        ItemKind::Foreign { .. } => true,
+        ItemKind::Use(tree) => matches!(asts[ast].idents[tree.path], [a, b, ..] if a.sym.as_str() == "std" && b.sym.as_str() == "c"),
+        _ => false,
+    };
+    asts.iter().enumerate().skip(state.first_file).filter(|a| a.1.speaks_c).any(|(i, a)| {
+        if i >= first_piece || !texts.changed.iter().any(|c| c.0 == i) && !texts.vanished.contains(&i) {
+            return true;
+        }
+        let keeps_an_item = match &shape[i - state.first_file] {
+            Some(units) => units.iter().any(|u| is_of_c(u.ast, u.item)),
+            None => a.root.iter().any(|item| is_of_c(i, *item)),
+        };
+        keeps_an_item || sources.files.get(a.file.0.0 as usize).is_some_and(|f| dream_parse::parse_file(a.file.0, f).0.speaks_c)
+    })
+}
+
 struct Listed {
     files: Vec<(String, Found)>,
     fresh: Vec<(Ast, u32)>,
@@ -528,10 +547,11 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
         return Ok(None);
     }
     let mut old = SourceMap { files: state.loaded.sources.files.clone(), ..SourceMap::default() };
+    let first_piece = state.loaded.asts.len();
     dream_thir::ty::rank_from(state.checked.program().changeable.first, state.ranks.clone());
     let (had_main, defs_before, had_tests) = (state.checked.program().main, state.checked.program().defs.len(), state.checked.program().tests.clone());
-    let Some((Remade { mut changed, reads_names: headers, around, is_reshaped }, Taken { edits, numbers, .. })) = front(job, state, stamps, &texts, timings) else { return Ok(None) };
-    if foreign::form(job.o, &state.loaded.asts[state.first_file..]) != form {
+    let Some((Remade { mut changed, reads_names: headers, around, is_reshaped }, Taken { edits, numbers, shape, .. })) = front(job, state, stamps, &texts, timings) else { return Ok(None) };
+    if foreign::form(job.o, &state.loaded.asts[state.first_file..]) != form || form == Form::Hosted && !speaks_c(state, &texts, &shape, first_piece) {
         return Ok(None);
     }
     let State { loaded, checked, found, borrows, proofs, lowered, first_file, unfinished, read, .. } = state;
