@@ -187,9 +187,12 @@ impl Live {
                 scratch[v.0 as usize] = NEVER;
             }
         }
-        let rounds = if fl.loops.is_empty() { 1 } else { 2 };
+        let deepest = fl.loops.iter().map(|l| fl.depth(MBlock(l.start))).max().unwrap_or(0);
         let mut moved = vec![false; nb];
-        for round in 0..rounds {
+        for round in 0..=deepest {
+            if round > 0 && !moved.contains(&true) {
+                break;
+            }
             for i in (0..nb).rev() {
                 let b = MBlock(i as u32);
                 let d = &f.blocks[b];

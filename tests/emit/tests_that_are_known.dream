@@ -1,0 +1,27 @@
+@noinline
+fn left(all: u32, used: u32) -> u32 {
+    let free = all & ~used
+    if free == 0 { return 7 }
+    free *% 3
+}
+
+@noinline
+fn places(xs: [u32], mask: u32) -> u32 {
+    var bits = mask
+    var sum = 0u32
+    while bits != 0 {
+        let at = bits.trailing_zeros() as usize
+        bits &= bits -% 1
+        if at >= xs.len { return sum }
+        sum = sum *% 31 +% xs[at]
+    }
+    sum
+}
+
+fn main(args: [str])
+    needs Out
+{
+    let n = args.len as u32
+    Out.println("{left(n + 12, 4)} {left(n + 3, 7)}")
+    Out.println("{places([1, 2, 3, 4], n + 10)} {places([1, 2, 3, 4], n + 32)} {places([], n)}")
+}

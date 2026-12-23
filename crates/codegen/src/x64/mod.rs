@@ -212,8 +212,8 @@ impl Machine for X64 {
         timing::reaches_high_registers(i)
     }
     fn share(_: &mut crate::mir::MFunc<X64>) {}
-    fn worth_keeping(_: crate::mir::Remat) -> bool {
-        false
+    fn worth_keeping(r: crate::mir::Remat) -> bool {
+        matches!(r, crate::mir::Remat::Rodata { .. })
     }
     fn set_target(asm: &mut Asm, target: dream_obj::Target) {
         asm.form = target.form;

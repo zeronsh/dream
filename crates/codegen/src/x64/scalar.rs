@@ -698,7 +698,7 @@ impl Isel<'_, X64> {
             return native;
         }
         if size >= 4
-            && matches!(self.def(a), Some(Inst::Bin(BinOp::Add | BinOp::Sub | BinOp::And | BinOp::Or | BinOp::Xor, ..)))
+            && matches!(self.def(a), Some(Inst::Bin(BinOp::Add | BinOp::Sub | BinOp::And | BinOp::Or | BinOp::Xor | BinOp::AndNot, ..)))
             && (eq || !matches!(self.def(a), Some(Inst::Bin(BinOp::Add | BinOp::Sub, ..))) || matches!(k, Cc::Slt | Cc::Sge))
             && self.can_sink_value(a)
         {
@@ -735,12 +735,13 @@ impl Isel<'_, X64> {
             Op::Alu if sub == Alu::Add as u8 || sub == Alu::Sub as u8 => matches!(k, Cc::Eq | Cc::Ne | Cc::Slt | Cc::Sge),
             Op::Alu => matches!(sub, 1 | 4 | 6),
             Op::Bls => true,
+            Op::Bmi3 => last.vop == vop::ANDN,
             _ => false,
         };
         if ok {
             let commutes = last.nuses == 2 && !last.has(MInst::HAS_MEM);
             let d = &mut self.out.ops[last.ops as usize];
-            if d.con == Con::Reg && last.op != Op::Bls {
+            if d.con == Con::Reg && !matches!(last.op, Op::Bls | Op::Bmi3) {
                 *d = Opnd::tied(d.v, if commutes { 3 } else { 1 });
             }
         }

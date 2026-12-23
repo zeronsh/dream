@@ -1,0 +1,6 @@
+== release asm tests_that_are_known.left
+has andn
+lacks test eax
+== release asm tests_that_are_known.places
+has blsr
+count 1 test edx
