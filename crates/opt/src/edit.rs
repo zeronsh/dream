@@ -1,6 +1,31 @@
 use crate::fold;
-use dream_base::Span;
+use dream_base::{FxHashMap, Span};
 use dream_ir::*;
+
+pub fn rename(f: &mut Function, blocks: &[Block], names: &FxHashMap<Value, Value>) {
+    if names.is_empty() {
+        return;
+    }
+    let mut now: Vec<Value> = f.values.ids().collect();
+    for (&old, &new) in names {
+        let mut new = new;
+        while let Some(next) = names.get(&new) {
+            new = *next;
+        }
+        now[old.0 as usize] = new;
+    }
+    rename_all(f, blocks.iter().copied(), &now);
+}
+
+pub fn rename_all(f: &mut Function, blocks: impl IntoIterator<Item = Block>, now: &[Value]) {
+    for b in blocks {
+        for k in 0..f.blocks[b].insts.len() {
+            let i = f.blocks[b].insts[k];
+            f.map_operands(i, |v| now[v.0 as usize]);
+        }
+        f.map_term_operands(b, |v| now[v.0 as usize]);
+    }
+}
 
 pub struct Emitter<'a> {
     pub f: &'a mut Function,

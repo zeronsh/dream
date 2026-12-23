@@ -1,4 +1,5 @@
 use crate::alias::{Pointers, Root};
+use crate::edit::rename;
 use super::graph::{GLOBAL, Links, Order};
 use crate::pm::ModCx;
 use crate::summary::{Summary, Touch};
@@ -579,21 +580,8 @@ pub fn apply(f: &mut Function, id: FuncId, changes: &[Option<&Change>]) -> bool 
     let Edit { f, repl, mut front } = e;
     front.append(&mut f.blocks[Function::ENTRY].insts);
     f.blocks[Function::ENTRY].insts = front;
-    if !repl.is_empty() {
-        let find = |mut v: Value| {
-            while let Some(n) = repl.get(&v) {
-                v = *n;
-            }
-            v
-        };
-        for b in f.blocks.ids() {
-            for k in 0..f.blocks[b].insts.len() {
-                let i = f.blocks[b].insts[k];
-                f.map_operands(i, find);
-            }
-            f.map_term_operands(b, find);
-        }
-    }
+    let all: Vec<Block> = f.blocks.ids().collect();
+    rename(f, &all, &repl);
     true
 }
 

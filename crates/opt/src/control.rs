@@ -1,4 +1,5 @@
 use crate::clone::Cloner;
+use crate::edit::rename;
 use crate::fan::Fans;
 use crate::fold;
 use crate::pm::{Body, Change, ModCx, Pass};
@@ -277,21 +278,7 @@ fn merge_chains(body: &mut Body, cfg: Rc<Cfg>) -> bool {
         into[b.0 as usize] = home;
         absorbed = true;
     }
-    if !repl.is_empty() {
-        let find = |mut v: Value| {
-            while let Some(n) = repl.get(&v) {
-                v = *n;
-            }
-            v
-        };
-        for &b in &cfg.rpo {
-            for k in 0..f.blocks[b].insts.len() {
-                let i = f.blocks[b].insts[k];
-                f.map_operands(i, find);
-            }
-            f.map_term_operands(b, find);
-        }
-    }
+    rename(f, &cfg.rpo, &repl);
     drop(cfg);
     if absorbed {
         body.absorb(&into);

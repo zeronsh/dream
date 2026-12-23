@@ -1,5 +1,5 @@
 use crate::alias::{Overlaps, Place, Pointers, Root, UNBOUNDED};
-use crate::edit::{Emitter, append_args};
+use crate::edit::{Emitter, append_args, rename};
 use crate::pm::{Body, Change, Pass};
 use crate::loops::licm::speculative;
 use dream_base::{BitSet, FxHashMap, List};
@@ -53,7 +53,10 @@ struct Memory<'a> {
     contained: Vec<Vec<u32>>,
     events: Vec<Event>,
     ranges: Vec<(u32, u32)>,
-    gen_values: FxHashMap<(Block, u32), Source>,
+    known: Vec<(u32, Source)>,
+    known_in: Vec<(u32, u32)>,
+    added: FxHashMap<(Block, u32), Source>,
+    pointers: BitSet,
     made: Vec<u64>,
     killed: Vec<u64>,
     avail_in: Vec<u64>,
@@ -88,7 +91,10 @@ fn run(b: &mut Body) -> Change {
         contained: vec![],
         events: vec![],
         ranges: vec![],
-        gen_values: FxHashMap::default(),
+        known: vec![],
+        known_in: vec![],
+        added: FxHashMap::default(),
+        pointers: BitSet::default(),
         made: vec![],
         killed: vec![],
         avail_in: vec![],
@@ -138,6 +144,7 @@ impl Memory<'_> {
         self.locs.push(Loc { place, ty, loaded: load, header: load && mem.has(Mem::HEADER) });
         self.ids.insert((ptr, off as i64, size), l);
         self.by_ptr.entry(ptr).or_default().push(l);
+        self.pointers.insert(ptr.0 as usize);
         Some(l)
     }
 
@@ -223,7 +230,7 @@ impl Memory<'_> {
         id
     }
     fn redefined(&mut self, ptr: Value) {
-        if self.by_ptr.contains_key(&ptr) {
+        if self.pointers.contains(ptr.0 as usize) {
             let row = self.new_row(|m, row| m.by_ptr[&ptr].iter().for_each(|l| set(row, *l)));
             self.events.push(Event::Effect(row, row));
         }
@@ -339,6 +346,7 @@ impl Memory<'_> {
         let cfg = self.cfg;
         self.made = vec![0; nb * w];
         self.killed = vec![0; nb * w];
+        self.known_in = vec![(0, 0); nb];
         let mut exposed: Vec<(Block, u32, InstId, bool)> = vec![];
         let mut replaced: Vec<(InstId, Source)> = vec![];
         let mut dropped: Vec<InstId> = vec![];
@@ -449,9 +457,9 @@ impl Memory<'_> {
                     Event::Barrier => early = false,
                 }
             }
-            for l in bits(&made) {
-                self.gen_values.insert((b, l), values[l as usize].unwrap());
-            }
+            let from = self.known.len() as u32;
+            self.known.extend(bits(&made).map(|l| (l, values[l as usize].unwrap())));
+            self.known_in[b.0 as usize] = (from, self.known.len() as u32);
             self.made[row..row + w].copy_from_slice(&made);
             self.killed[row..row + w].copy_from_slice(&killed);
         }
@@ -484,17 +492,17 @@ impl Memory<'_> {
         while changed {
             changed = false;
             for &b in &cfg.rpo[1..] {
+                let (preds, row) = (&cfg.preds[b], b.0 as usize * w);
                 for x in 0..w {
-                    let mut v = u64::MAX;
-                    for &p in &cfg.preds[b] {
+                    let v = preds.iter().fold(u64::MAX, |v, p| {
                         let r = p.0 as usize * w + x;
-                        v &= self.made[r] | self.avail_in[r] & !self.killed[r];
-                    }
-                    let at = &mut self.avail_in[b.0 as usize * w + x];
-                    changed |= self.cyclic && *at != v;
-                    *at = v;
+                        v & (self.made[r] | self.avail_in[r] & !self.killed[r])
+                    });
+                    changed |= self.avail_in[row + x] != v;
+                    self.avail_in[row + x] = v;
                 }
             }
+            changed &= self.cyclic;
         }
     }
     fn available_out(&self, b: Block, l: u32) -> bool {
@@ -528,7 +536,7 @@ impl Memory<'_> {
             let n = self.f.make_inst(Inst::Load(ty, ptr, off, mem), &[ty], self.f.spans[i]);
             inserted.entry(p).or_default().push((n, l));
             set(&mut self.made[p.0 as usize * self.words..], l);
-            self.gen_values.insert((p, l), Source::Value(self.f.insts[n].first));
+            self.added.insert((p, l), Source::Value(self.f.insts[n].first));
             any = true;
         }
         any
@@ -566,13 +574,18 @@ impl Memory<'_> {
         }
         None
     }
+    fn known_at_end(&self, b: Block, l: u32) -> Option<Source> {
+        let (from, to) = self.known_in[b.0 as usize];
+        let list = &self.known[from as usize..to as usize];
+        list.binary_search_by_key(&l, |k| k.0).ok().map(|at| list[at].1).or_else(|| self.added.get(&(b, l)).copied())
+    }
     fn incoming(&mut self, b: Block, l: u32, params: &mut FxHashMap<(Block, u32), Value>, order: &mut Vec<(Block, u32)>) -> Source {
         let cfg = self.cfg;
         let mut b = b;
         loop {
             if let [p] = cfg.preds[b] {
-                if let Some(s) = self.gen_values.get(&(p, l)) {
-                    return *s;
+                if let Some(s) = self.known_at_end(p, l) {
+                    return s;
                 }
                 b = p;
                 continue;
@@ -600,8 +613,8 @@ impl Memory<'_> {
                     continue;
                 }
                 last = p;
-                let src = match self.gen_values.get(&(p, l)) {
-                    Some(s) => *s,
+                let src = match self.known_at_end(p, l) {
+                    Some(s) => s,
                     None => self.incoming(p, l, &mut params, &mut order),
                 };
                 edges.entry((p, b)).or_default().push((ty, src));
@@ -655,19 +668,7 @@ impl Memory<'_> {
             e.f.blocks[b].insts = out;
         }
         e.flush_leaves();
-        let find = |mut v: Value| {
-            while let Some(n) = repl.get(&v) {
-                v = *n;
-            }
-            v
-        };
-        for &b in &cfg.rpo {
-            for k in 0..self.f.blocks[b].insts.len() {
-                let i = self.f.blocks[b].insts[k];
-                self.f.map_operands(i, find);
-            }
-            self.f.map_term_operands(b, find);
-        }
+        rename(self.f, &cfg.rpo, &repl);
         for ev in &mut self.events {
             match *ev {
                 Event::Load(_, i) if swap.contains_key(&i) => *ev = Event::Barrier,

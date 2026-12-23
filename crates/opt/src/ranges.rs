@@ -1,3 +1,4 @@
+use crate::edit::rename;
 use crate::facts::{Fact, transfer};
 use crate::fan::Fans;
 use crate::fold;
@@ -1073,21 +1074,7 @@ impl Ranges<'_> {
             front.append(&mut f.blocks[Function::ENTRY].insts);
             f.blocks[Function::ENTRY].insts = front;
         }
-        if !repl.is_empty() {
-            let find = |mut v: Value| {
-                while let Some(n) = repl.get(&v) {
-                    v = *n;
-                }
-                v
-            };
-            for &b in &cfg.rpo {
-                for k in 0..f.blocks[b].insts.len() {
-                    let i = f.blocks[b].insts[k];
-                    f.map_operands(i, find);
-                }
-                f.map_term_operands(b, find);
-            }
-        }
+        rename(f, &cfg.rpo, &repl);
         if cfg_changed { Change::Cfg } else { Change::insts(changed || !repl.is_empty()) }
     }
 }
