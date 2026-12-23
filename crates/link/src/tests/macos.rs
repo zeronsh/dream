@@ -2,6 +2,7 @@ use super::*;
 use dream_a64::op::{self, LDR_W, LDR_X, LDRB, STP_X, STR_W, STR_X, STRB};
 use dream_a64::{Asm, Encode, Cond, Mem, Reg, Width::*, abi};
 use dream_ir::{Global, GlobalId};
+use std::process::Stdio;
 
 impl Case {
     fn asm(&mut self, name: &str, write: impl FnOnce(&mut Asm)) -> FuncId {
@@ -402,6 +403,27 @@ fn a_program_replaces_one_that_runs() {
         assert_eq!(Command::new(&path).status().unwrap().code(), Some(status - 1));
         write_executable(&path, &exits_with(status as u64).link(Options::default()).unwrap()).unwrap();
     }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn a_program_written_again_unchanged_starts_beside_the_one_that_runs() {
+    let mut c = Case::default();
+    let (read, exit) = (Sym::Func(FuncId(1)), Sym::Func(FuncId(2)));
+    c.asm("main", |a| {
+        a.bl_sym(read);
+        a.mov_imm(Reg::X0, 7);
+        a.bl_sym(exit);
+    });
+    assert_eq!(Sym::Func(c.declare("extern.getchar")), read);
+    assert_eq!(c.exit(), exit);
+    let image = c.link(Options::default()).unwrap();
+    let path = written(&image, "again");
+    let mut first = Command::new(&path).stdin(Stdio::piped()).spawn().unwrap();
+    write_executable(&path, &image).unwrap();
+    let second = Command::new(&path).stdin(Stdio::null()).status().unwrap();
+    drop(first.stdin.take());
+    assert_eq!((first.wait().unwrap().code(), second.code()), (Some(7), Some(7)));
     std::fs::remove_file(path).unwrap();
 }
 

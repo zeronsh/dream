@@ -56,7 +56,7 @@ fn is_device(path: &Path) -> bool {
 fn reusable(path: &Path) -> Option<File> {
     let meta = std::fs::symlink_metadata(path).ok()?;
     let owned = meta.is_file() && is_runnable(&meta);
-    let file = owned.then(|| OpenOptions::new().read(true).write(true).open(path).ok())??;
+    let file = owned.then(|| OpenOptions::new().read(true).write(RUNNING_PROGRAMS_KEEP_THEIR_FILE).open(path).ok())??;
     has_one_name(&file).then_some(file)
 }
 
