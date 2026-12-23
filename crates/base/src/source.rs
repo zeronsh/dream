@@ -170,11 +170,15 @@ impl SourceMap {
     pub fn module_at(&self, position: u32) -> &str {
         self.file_of(position).map_or("", |f| &self.file(f).module)
     }
-    pub fn files_for(&self, writer: Option<FileId>) -> (&Package, &Path) {
+    pub fn files_for(&self, writer: Option<FileId>) -> (&Package, PathBuf) {
         match writer {
-            Some(f) => (self.packages.files_of(&self.file(f).module), &self.file(f).path),
-            None => (&self.packages.own, Path::new("")),
+            Some(f) => (self.packages.files_of(&self.file(f).module), self.place_of(self.file(f))),
+            None => (&self.packages.own, PathBuf::new()),
         }
+    }
+    pub fn place_of(&self, file: &SourceFile) -> PathBuf {
+        let kept = self.packages.member_of(&file.module).and_then(|m| Some((m, m.kept()?)));
+        kept.and_then(|(m, k)| Some(k.path(file.path.to_str()?.strip_prefix(&m.shown(""))?))).unwrap_or_else(|| file.path.clone())
     }
     pub fn keep_forever(&mut self) {
         self.files.iter_mut().for_each(|f| f.text.keep_forever());

@@ -16,7 +16,7 @@ use std.crew.{
     Errand, HEARS_BELL, Slip, bell_of, break_off, close_inbox, errand_at, falls_asleep, has_bell,
     has_visitors, nap, new_inbox, send_errand, slip_at, take_all, take_back, wakes_up
 }
-use std.mail.{Line, all_in, call, call_all, first_in, hold_turn, pass_turn, wait_in_line}
+use std.line.{Line, all_in, call, call_all, first_in, hold_turn, pass_turn, wait_in_line}
 use std.port
 use std.port.Operation
 use std.ring.{
@@ -1148,7 +1148,7 @@ pub fn paused_with_lock() -> never {
     panic("a task cannot wait while it holds a lock: the whole thread would stop")
 }
 
-@internal
+@raw
 pub fn is_alone_in_real_time() -> bool {
     if moves() { return false }
     let l = loop_or_none()
@@ -1364,7 +1364,7 @@ pub fn wait_for_page(begin: fn(ticket: u32)) -> i32
     wait_for_ticket(ticket, true)
 }
 
-@internal
+@raw
 pub fn let_others_first() {
     if moves() { return cores.yield_now() }
     push_back(addr_of(active_loop().place().ready), this_task())
@@ -1526,7 +1526,7 @@ fn cancel_group(group: ptr<Group>)
     }
 }
 
-@internal
+@raw
 pub fn loop_here() -> usize { thread_ptr().add(LOOP_WORD).load() }
 
 @raw
@@ -1544,10 +1544,10 @@ pub fn cells_of_loop() -> ptr<usize>
     int_to_ptr<usize>(addr_of(active_loop().place().cells).address())
 }
 
-@internal
+@raw
 pub fn home_of_cells() -> usize { if moves() { cores.cells().address() } else { loop_here() } }
 
-@internal
+@raw
 pub fn inbox_of_loop() -> usize {
     if moves() { return CORES }
     let l = active_loop()
@@ -1563,7 +1563,7 @@ pub fn call_back(at: usize)
     work_on(active_loop(), |mut l| l.call_back(at))
 }
 
-@internal
+@raw
 pub fn has_others_ready() -> bool {
     if moves() { return cores.has_company_here() }
     of_loop_here(false, |l| l.ready.first != 0 || l.later.first != 0)

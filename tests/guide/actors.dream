@@ -1,4 +1,4 @@
-use std.actor.{Actors, Failure, Options, StartError, actor}
+use actor.{Actors, Failure, Options, StartError, actor}
 use std.os.MemFs
 use std.pack.Pack
 use std.sim

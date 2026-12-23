@@ -1,0 +1,229 @@
+use actor.mail.{Answer, Letter, Mailbox, Unanswered, ask}
+use std.task.{Cancelled, Channel, SendError, TaskIo}
+
+@derive(Letter)
+struct Q { answer: Answer<String> }
+
+enum F { X }
+impl From<Cancelled> for F { fn from(move e: Cancelled) -> F { X } }
+impl From<SendError> for F { fn from(move e: SendError) -> F { X } }
+impl From<Unanswered> for F { fn from(move e: Unanswered) -> F { X } }
+
+fn mine(f: once fn(move Answer<String>)) -> String
+    needs Io
+    fails F
+{
+    ask(|a| f(move a))?
+}
+
+fn case_bad1() -> String
+    needs Io
+    fails F
+{
+    provide Alloc = Arena(65536)
+    let door: Mailbox<Q> = Mailbox.new(1)
+    ask(|a| door.send(Q { answer: move a })?)?
+}
+
+fn case_bad2()
+    needs Io, Alloc
+    fails F
+{
+    let t = "outer".to_string()
+    provide Alloc = Arena(65536)
+    var s = ask(|a| { a.give(move t) })?
+    s.push_str("x")
+}
+
+fn case_bad3(door: Mailbox<Q>)
+    needs Io, Alloc
+    fails F
+{
+    provide Alloc = Arena(65536)
+    var s = mine(|a| { door.send(Q { answer: move a }) catch { _ => {} } })?
+    s.push_str("x")
+}
+
+fn case_bad4() -> String
+    needs Io
+    fails F
+{
+    provide Alloc = Arena(65536)
+    let door: Mailbox<Q> = Mailbox.new(1)
+    mine(|a| { door.send(Q { answer: move a }) catch { _ => {} } })?
+}
+
+fn case_bad5(other: Mailbox<Q>, which: bool) -> String
+    needs Io
+    fails F
+{
+    provide Alloc = Arena(65536)
+    let door: Mailbox<Q> = Mailbox.new(1)
+    ask(|a| {
+        if which { door.send(Q { answer: move a })? } else { other.send(Q { answer: move a })? }
+    })?
+}
+
+service Bank {
+    fn post(move q: Q)
+        needs Io
+        fails F
+}
+
+struct B { door: Mailbox<Q> }
+
+impl Bank for B {
+    fn post(self, move q: Q)
+        needs Io
+        fails F
+    {
+        self.door.send(move q)?
+    }
+}
+
+fn case_bad6()
+    needs Io, Alloc
+    fails F
+{
+    let b = B { door: Mailbox.new(1) }
+    provide Alloc = Arena(65536)
+    provide Bank = b
+    var s = ask(|a| Bank.post(Q { answer: move a })?)?
+    s.push_str("x")
+}
+
+fn each(door: Mailbox<Q>, body: fn(move Answer<String>))
+    needs Io
+    fails F
+{
+    while door.receive()? is Some(q) {
+        let Q { answer } = move q
+        body(move answer)
+    }
+}
+
+fn case_bad7(door: Mailbox<Q>)
+    needs Io
+    fails F
+{
+    provide Alloc = Arena(65536)
+    let texts: Channel<String> = Channel.new(1)
+    each(door, |a| {
+        let t = texts.receive() catch { _ => None }
+        match move t { Some(s) => { a.give(move s) }, None => a.decline() }
+    })?
+}
+
+fn case_bad8(door: Mailbox<Q>)
+    needs Io
+    fails F
+{
+    provide Alloc = Arena(65536)
+    door.serve(|q| { q.answer.give("x".to_string()) })?
+}
+
+fn case_bad9(door: Mailbox<Q>) -> String
+    needs Io
+    fails F
+{
+    provide Alloc = Arena(65536)
+    let texts: Channel<String> = Channel.new(1)
+    texts.send("x".to_string())?
+    ask(|a| {
+        let t = texts.receive() catch { _ => None }
+        match move t { Some(s) => { a.give(move s) }, None => a.decline() }
+    })?
+}
+
+fn case_bad13(move t: String, door: Mailbox<Q>)
+    needs Io
+    fails F
+{
+    provide Alloc = Arena(65536)
+    let mine: Mailbox<Q> = Mailbox.new(1)
+    let q = mine.receive()? else { return }
+    q.answer.give(move t)
+}
+
+fn case_bad14() -> String
+    needs Io
+    fails F
+{
+    let r = Io.both(
+        || {
+            provide Alloc = Arena(65536)
+            let door: Mailbox<Q> = Mailbox.new(1)
+            ask(|a| door.send(Q { answer: move a })?)?
+        },
+        || 1
+    )?
+    r.0
+}
+
+fn case_bad15(door: Mailbox<Q>)
+    needs Io, Alloc
+    fails F
+{
+    provide Alloc = Arena(65536)
+    Io.scope(|mut tasks| {
+        tasks.spawn(|| {
+            var s = ask(|a| door.send(Q { answer: move a })?)?
+            s.push_str("y")
+        })
+    })?
+}
+
+fn case_bad17(outer: Mailbox<Q>)
+    needs Io
+    fails F
+{
+    let q = outer.receive()? else { return }
+    provide Alloc = Arena(65536)
+    let inner: Mailbox<Q> = Mailbox.new(1)
+    inner.send(move q)?
+}
+
+fn case_bad18(outer: Mailbox<Q>)
+    needs Io, Alloc
+    fails F
+{
+    let q = outer.receive()? else { return }
+    provide Alloc = Arena(65536)
+    let inner: Mailbox<Q> = Mailbox.new(1)
+    inner.send(move q)?
+}
+
+fn pass(outer: Mailbox<Q>, inner: Mailbox<Q>)
+    needs Io
+    fails F
+{
+    let q = outer.receive()? else { return }
+    inner.send(move q)?
+}
+
+fn case_bad19(outer: Mailbox<Q>)
+    needs Io, Alloc
+    fails F
+{
+    provide Alloc = Arena(65536)
+    let inner: Mailbox<Q> = Mailbox.new(1)
+    pass(outer, inner)?
+}
+
+fn put(inner: Mailbox<Q>, move a: Answer<String>)
+    needs Io
+    fails F
+{
+    inner.send(Q { answer: move a })?
+}
+
+fn case_bad20() -> String
+    needs Io, Alloc
+    fails F
+{
+    provide Alloc = Arena(65536)
+    let inner: Mailbox<Q> = Mailbox.new(1)
+    ask(|a| put(inner, move a)?)?
+}
+
+fn main() {}

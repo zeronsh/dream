@@ -215,7 +215,7 @@ pub fn map_memory(bytes: usize) -> usize
     settled(sys.map_private(room_for(bytes)), bytes)
 }
 
-@internal
+@raw
 pub fn map_plain(bytes: usize) -> usize
     ensures aligned_to(result, 4096)
     ensures result != 0 && mine(int_to_ptr<u8>(result), bytes)

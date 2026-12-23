@@ -1,0 +1,145 @@
+use actor.{Actors, Failure, Options, StartError, Turn, actor}
+use std.os.MemFs
+use std.pack.Pack
+use std.sim
+use std.task.TaskIo
+use std.time.{Time, millis, seconds}
+
+@derive(Pack)
+struct Shelf {
+    name: String
+    card: u32 = 7
+    stock: Vec<(String, u32)> = []
+    recheck: Option<Time> = None
+}
+
+@derive(Pack)
+enum Change {
+    Brought { what: String, count: u32 }
+    Took(String)
+    WillLook(Time)
+    Looked
+}
+
+@derive(Display)
+enum No { SoldOut }
+
+@actor
+impl Shelf {
+    fn new(name: str) -> Shelf
+        needs Alloc
+    {
+        Shelf { name: name.to_upper() }
+    }
+    fn apply(mut self, event: Change)
+        needs Alloc
+    {
+        match event {
+            Brought { what, count } => {
+                let i = self.stock.iter().position(|s| s.0 == what)
+                if i is Some(i) {
+                    self.stock[i].1 += count
+                } else {
+                    self.stock.push((what.clone(), count))
+                }
+            }
+            Took(what) => {
+                let i = self.stock.iter().position(|s| s.0 == what).unwrap()
+                self.stock[i].1 -= 1
+            }
+            WillLook(time) => self.recheck = Some(time)
+            Looked => {
+                self.recheck = None
+                self.card += 1
+            }
+        }
+    }
+    fn alarm(self) -> Option<Time> { self.recheck }
+    fn ring(mut self) { self.apply(Looked) }
+    fn count(self, what: str) -> u32 {
+        for (kept, count) in self.stock { if kept == what { return count } }
+        0
+    }
+    fn take_all(mut self, what: str)
+        needs Alloc
+    {
+        while self.count(what) > 0 { self.apply(Took(what.to_string())) }
+    }
+    pub fn bring(mut self, what: str, count: u32 = 1) -> u32
+        needs Alloc
+    {
+        self.apply(Brought { what: what.to_string(), count })
+        self.count(what)
+    }
+    pub fn take(mut self, what: str) -> u32
+        needs Alloc
+        fails No
+    {
+        if self.count(what) == 0 { fail SoldOut }
+        self.apply(Took(what.to_string()))
+        self.count(what)
+    }
+    pub fn clear(mut self, what: str)
+        needs Alloc
+    {
+        self.take_all(what)
+    }
+    pub fn look_later(mut self)
+        needs Alloc, Clock
+    {
+        self.apply(WillLook(Clock.time().after(millis(50))))
+    }
+    pub fn stock(self) -> usize { self.stock.len }
+    pub fn card(self) -> u32 { self.card }
+    pub fn title(self) -> String
+        needs Alloc
+    {
+        "{self.name()} is {self.name}"
+    }
+}
+
+fn first_day(shop: Actors<Shelf>)
+    needs Out, Alloc, Io, Clock
+    fails Failure, No
+{
+    let shelf = shop.of("pears")
+    Out.println("{shelf.bring("green", 3)?} {shelf.bring("green")?} {shelf.take("green")?} {shelf.bring("red")?}")
+    let outcome = try shelf.take("blue")
+    Out.println(match outcome {
+        Err(SoldOut) => "sold out",
+        Err(_) => "failed",
+        Ok(_) => "taken"
+    })
+    shelf.clear("red")?
+    Out.println("{shelf.title()?}: {shelf.stock()?} kinds, card {shelf.card()?}, {shop.count()} known")
+    shelf.look_later()?
+    let both = shelf.unless_full().act(|mut turn| (turn.count("green"), turn.stock.len))?
+    Out.println("{both.0} {both.1}")
+}
+
+fn both_days()
+    needs Out, Alloc, Io, Clock, Fs
+    fails Failure, StartError, No
+{
+    Shelf.host("shop", |shop| first_day(shop)?)?
+    Shelf.host(
+        "shop",
+        |shop| {
+            Out.println("{shop.awake()} of {shop.count()} awake")
+            Io.sleep(seconds(1))?
+            Out.println("card {shop.of("pears").card()?}, {shop.of("pears").take("green")?} left")
+            Io.sleep(seconds(60))?
+            Out.println("{shop.awake()} of {shop.count()} awake")
+        },
+        Options { idle: seconds(5) }
+    )?
+}
+
+fn main()
+    needs Out, Alloc
+{
+    provide Fs = MemFs {}
+    provide Io = TaskIo.with_fake_time()
+    provide Clock = sim.FakeTime {}
+    both_days() catch { e => Out.println("{e}") }
+}

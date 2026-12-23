@@ -1,0 +1,10 @@
+[package]
+name = "actor"
+version = "0.1.0"
+public = ["actor", "actor.journal", "actor.logbook", "actor.mail"]
+
+[from_std]
+actor = "actor"
+journal = "actor.journal"
+logbook = "actor.logbook"
+mail = "actor.mail"

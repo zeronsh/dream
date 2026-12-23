@@ -34,6 +34,14 @@ pub struct Cell {
     slip: Slip
 }
 
+impl Cell {
+    @raw
+    @inline
+    pub fn of(state: u32, asker: usize, place: usize) -> Cell {
+        Cell { state, asker, place, next: 0, slip: Slip.of(asker | 1) }
+    }
+}
+
 fn block_at(at: usize) -> ptr<Block>
     ensures lent(result, 1)
 {
@@ -104,10 +112,10 @@ pub fn put_back(cell: usize) {
     addr_of(block.place().free).store(cell)
 }
 
-@internal
+@raw
 pub fn leave_cell(cell: usize) { count_left(block_of(cell), 1) }
 
-@internal
+@raw
 pub fn put_back_from(cell: usize, home: usize) {
     if on_cores() && block_of(cell).peek().home != home {
         leave_cell(cell)
@@ -151,7 +159,7 @@ pub fn close_cells(first: usize) {
     }
 }
 
-@internal
+@raw
 pub fn give_up(cell: usize) {
     let block = block_of(cell)
     let returned = addr_of(block.place().returned)

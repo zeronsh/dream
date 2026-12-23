@@ -1,0 +1,204 @@
+@trusted
+
+use std.crew.{Slip, drop_in}
+use std.intrinsics.{addr_of, addr_of_mut, atomic_load, int_to_ptr}
+use std.memory.{lasting, lent}
+use std.sync.{end_turn, take_turn}
+use std.task.{call_back, fiber_at, inbox_of_loop, is_cancelled, loop_here, rest, task_here}
+use std.thread.runs_beside_others
+
+@raw
+@sealed
+pub struct Line {
+    first: usize = 0
+    last: usize = 0
+    invariant first == 0 || lasting(waiter_at(first), 1)
+    invariant last == 0 || lasting(waiter_at(last), 1)
+}
+
+@raw
+@sealed
+pub struct Waiter {
+    slip: Slip
+    next: usize = 0
+    previous: usize = 0
+    line: usize = 0
+    home: usize
+    inbox: usize
+    called: bool = false
+    invariant next == 0 || lasting(waiter_at(next), 1)
+    invariant previous == 0 || lasting(waiter_at(previous), 1)
+    invariant slip.owner != 1 && lasting(fiber_at(slip.owner -% 1), 1)
+}
+
+@raw
+pub fn waiter_at(at: usize) -> ptr<Waiter> { int_to_ptr<Waiter>(at) }
+
+@raw
+@inline
+pub fn at_waiter(mut waiter: Waiter) -> usize
+    ensures result != 0 && lasting(waiter_at(result), 1)
+{
+    addr_of_mut(mut waiter).address()
+}
+
+@raw
+@inline
+pub fn waiting_here() -> Waiter {
+    Waiter {
+        slip: Slip { owner: task_here() +% 1 },
+        home: loop_here(),
+        inbox: inbox_of_loop()
+    }
+}
+
+@raw
+@inline
+pub fn is_empty(line: ptr<Line>) -> bool
+    requires lasting(line, 1)
+{
+    line.peek().first == 0
+}
+
+@raw
+@inline
+pub fn is_in_line(w: ptr<Waiter>) -> bool
+    requires lent(w, 1)
+{
+    w.peek().line != 0
+}
+
+@raw
+pub fn line_up(line: ptr<Line>, at: usize)
+    requires lasting(line, 1) && at != 0 && lasting(waiter_at(at), 1)
+{
+    let last = line.peek().last
+    let w = waiter_at(at)
+    addr_of(w.place().previous).store(last)
+    addr_of(w.place().next).store(0)
+    addr_of(w.place().line).store(line.address())
+    if last == 0 {
+        addr_of(line.place().first).store(at)
+    } else {
+        addr_of(waiter_at(last).place().next).store(at)
+    }
+    addr_of(line.place().last).store(at)
+}
+
+@raw
+pub fn step_out(line: ptr<Line>, at: usize)
+    requires lasting(line, 1) && at != 0 && lasting(waiter_at(at), 1)
+{
+    let w = waiter_at(at)
+    let (next, previous) = (w.peek().next, w.peek().previous)
+    if previous == 0 {
+        addr_of(line.place().first).store(next)
+    } else {
+        addr_of(waiter_at(previous).place().next).store(next)
+    }
+    if next == 0 {
+        addr_of(line.place().last).store(previous)
+    } else {
+        addr_of(waiter_at(next).place().previous).store(previous)
+    }
+    addr_of(w.place().line).store(0)
+}
+
+@raw
+pub fn first_in(line: ptr<Line>) -> usize
+    requires lasting(line, 1)
+    ensures result == 0 || lasting(waiter_at(result), 1)
+{
+    let at = line.peek().first
+    if at != 0 { step_out(line, at) }
+    at
+}
+
+@raw
+pub fn all_in(line: ptr<Line>) -> usize
+    requires lasting(line, 1)
+    ensures result == 0 || lasting(waiter_at(result), 1)
+{
+    let first = line.peek().first
+    var at = first
+    while at != 0
+        invariant at == 0 || lasting(waiter_at(at), 1)
+    {
+        addr_of(waiter_at(at).place().line).store(0)
+        at = waiter_at(at).peek().next
+    }
+    line.store(Line {})
+    first
+}
+
+@raw
+pub fn call(at: usize)
+    requires at == 0 || lasting(waiter_at(at), 1)
+{
+    if at == 0 { return }
+    let w = waiter_at(at)
+    if w.peek().home == loop_here() {
+        let task = w.peek().slip.owner -% 1
+        addr_of(w.place().called).store(true)
+        call_back(task)
+    } else {
+        drop_in(w.peek().inbox, addr_of(w.place().slip).address())
+    }
+}
+
+@raw
+pub fn call_all(first: usize)
+    requires first == 0 || lasting(waiter_at(first), 1)
+{
+    var at = first
+    while at != 0
+        invariant at == 0 || lasting(waiter_at(at), 1)
+    {
+        let next = waiter_at(at).peek().next
+        call(at)
+        at = next
+    }
+}
+
+@raw
+pub fn is_called(w: ptr<Waiter>) -> bool
+    requires lent(w, 1)
+{
+    w.peek().called || w.peek().slip.owner == 0
+}
+
+@raw
+pub fn hold_turn(turn: ptr<u32>)
+    requires lent(turn, 1)
+{
+    if runs_beside_others() { take_turn(turn) }
+}
+
+@raw
+pub fn pass_turn(turn: ptr<u32>)
+    requires lent(turn, 1)
+{
+    if runs_beside_others() { end_turn(turn) }
+}
+
+@raw
+pub fn wait_in_line(line: ptr<Line>, turn: ptr<u32>) -> bool
+    needs Io
+    requires lasting(line, 1) && lasting(turn, 1)
+{
+    var waiter = waiting_here()
+    let me = at_waiter(mut waiter)
+    let w = waiter_at(me)
+    line_up(line, me)
+    pass_turn(turn)
+    while !is_called(w) && !is_cancelled() { rest() }
+    if !is_cancelled() { return true }
+    hold_turn(turn)
+    let was_called = !is_in_line(w)
+    if !was_called { step_out(line, me) }
+    let next = if was_called { first_in(line) } else { 0 }
+    pass_turn(turn)
+    call(next)
+    while was_called && !is_called(w) { rest() }
+    false
+}

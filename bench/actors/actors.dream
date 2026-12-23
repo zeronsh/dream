@@ -1,4 +1,4 @@
-use std.actor.{Actors, Failure, One, Options, StartError, actor}
+use actor.{Actors, Failure, One, Options, StartError, actor}
 use std.cores.Cores
 use std.pack.Pack
 use std.sync.Atomics

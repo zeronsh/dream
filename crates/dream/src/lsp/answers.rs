@@ -238,7 +238,8 @@ impl<'a> Answers<'a> {
 
     fn location(&self, span: Span, units: Units) -> Option<Json> {
         let file = self.file_at(span.lo)?;
-        let path = if file.path.is_absolute() { file.path.clone() } else { modules::on_disk(&file.path)? };
+        let place = self.sources.place_of(file);
+        let path = if place.is_absolute() { place } else { modules::on_disk(&file.path)? };
         let range = Lines::new(&file.text, units).range((span.lo - file.base) as usize..(span.hi - file.base) as usize);
         Some(Json::object([("path", (*path.to_string_lossy()).into()), ("range", range)]))
     }

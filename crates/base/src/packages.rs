@@ -43,7 +43,7 @@ pub enum Reach<'p> {
 }
 
 pub enum Place {
-    Kept(PathBuf, String),
+    Kept(String),
     Loose(PathBuf),
 }
 
@@ -133,12 +133,15 @@ impl Member {
     pub fn place_of(&self, module: &str) -> Place {
         let path = format!("{}{}{}.dream", self.sources, self.name, module[self.global.len()..].replace('.', "/"));
         match self.files.kept() {
-            Some(k) => Place::Kept(k.path(&path), path),
+            Some(_) => Place::Kept(path),
             None => Place::Loose(self.files.folder().join(path)),
         }
     }
     pub fn kept(&self) -> Option<&Arc<Kept>> {
         self.files.kept()
+    }
+    pub fn shown(&self, path: &str) -> String {
+        format!("{}@{}/{path}", self.name, self.version)
     }
     pub fn title(&self) -> String {
         format!("{} {}", self.name, self.version)

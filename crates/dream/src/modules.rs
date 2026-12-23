@@ -183,10 +183,10 @@ impl Loader {
         let mut proofs = vec![];
         for (module, f) in found.iter() {
             let embedded = self.std_override.is_none() && module.starts_with("std.");
-            if let Some(kept) = self.loaded.sources.packages.member_of(module).and_then(|m| m.kept()) {
-                let within = f.path.strip_prefix(kept.path("")).ok().and_then(|p| p.to_str()).and_then(|p| p.strip_suffix(".dream")).filter(|n| !n.contains(".proof"));
+            if let Some((kept, before)) = self.loaded.sources.packages.member_of(module).and_then(|m| Some((m.kept()?, m.shown("")))) {
+                let within = f.path.strip_prefix(&before).ok().and_then(|p| p.to_str()).and_then(|p| p.strip_suffix(".dream")).filter(|n| !n.contains(".proof"));
                 if let Some(proof) = within.map(|n| format!("{n}{}", dream_sema::PROOF_FILE)).filter(|p| kept.listing.0.contains_key(p)) {
-                    proofs.push((format!("{module}{}", dream_sema::PROOF), Found { path: kept.path(&proof), text: text_of(kept, &proof)? }));
+                    proofs.push((format!("{module}{}", dream_sema::PROOF), Found { path: format!("{before}{proof}").into(), text: text_of(kept, &proof)? }));
                 }
                 continue;
             }
@@ -219,9 +219,9 @@ impl Loader {
                 let member = if is_std { None } else { packages.member_of(&segments[0]) };
                 let path = match (member.map(|m| m.place_of(&module)), std_override) {
                     (Some(Place::Loose(path)), _) => path,
-                    (Some(Place::Kept(path, within)), _) => {
-                        let kept = member.and_then(Member::kept).filter(|k| k.listing.0.contains_key(&within));
-                        if let Some(kept) = kept {
+                    (Some(Place::Kept(within)), _) => {
+                        let kept = member.and_then(|m| Some((m.shown(&within).into(), m.kept()?))).filter(|k| k.1.listing.0.contains_key(&within));
+                        if let Some((path, kept)) = kept {
                             let lookup = text_of(kept, &within).map_or_else(Lookup::Failed, |text| Lookup::Module(module, Found { path, text }));
                             return (stamps, lookup);
                         }

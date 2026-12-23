@@ -66,7 +66,7 @@ impl Project {
         if let Some(std) = &project.std {
             diagnostics::std_is_at(&std.canonicalize().unwrap_or(std.clone()), *std != project.modules_root);
         }
-        Ok(if project.std.is_some() { project } else { project.in_its_program() })
+        Ok(if project.std.as_ref() == Some(&project.modules_root) { project } else { project.in_its_program() })
     }
     fn in_its_program(self) -> Project {
         let around = |file: &Path| {

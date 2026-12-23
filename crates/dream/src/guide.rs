@@ -180,7 +180,7 @@ over by then. `Io.within(limit, || ..)` gives `None` when the time is up. `par_m
     ]),
     topic!("durable", "files that survive a power failure, journals, tests in a made up world", "\
 A write reaches the disk with `Fs.sync(file)`; a new, renamed or removed name with `Fs.sync_folder(folder)`. `Fs.replace(path, bytes)` changes a small file whole or not at
-all and needs no sync after it; `Fs.write_synced(file, parts)` appends and syncs, with a position only what it wrote itself. Inside of tasks these pause only the task. `Journal` puts the records of all tasks that wait
+all and needs no sync after it; `Fs.write_synced(file, parts)` appends and syncs, with a position only what it wrote itself. Inside of tasks these pause only the task. `Journal` of the package `actor` (`dream add actor`) puts the records of all tasks that wait
 into one write and one sync. After a sync that failed nothing written since the last one can be trusted, also if the next sync succeeds: start again from what the disk has.
 A program that was only stopped leaves data that is not synced yet: sync what was read before relying on it.
 `sim.each_seed` runs a test many times; the seed decides which task runs next, time, delays and what the disk keeps. After a power failure each sector of 512 bytes holds any
@@ -192,7 +192,7 @@ failed again. Everything in such a test must come from the world: `world.tasks()
         ("journal.append(record(n)", "returns when it is on the disk"),
     ]),
     topic!("actors", "state that survives: many actors with a name, their events on the disk", "\
-An actor is a state with a name that changes only by events. `@actor` above an `impl` makes every `pub fn` a message: `bank.of(name).pay(5)?` wakes the actor, waits for its
+Actors are the package `actor`, which comes with the compiler: `dream add actor`. An actor is a state with a name that changes only by events. `@actor` above an `impl` makes every `pub fn` a message: `bank.of(name).pay(5)?` wakes the actor, waits for its
 turn, runs the method and returns when its events are on the disk; `Account.host(folder, |bank| ..)` runs them all. `apply` is the one place where the state changes; a method
 calls `self.apply(event)` and looks at the state through `self`. State and events are `@derive(Pack)`. One message at a time for each actor, all others go on meanwhile, and all
 of them share one sync. A method that fails leaves nothing behind. After `Full`, `Closed` or `Deadlock` (actors ask

@@ -56,6 +56,7 @@ impl Sandbox<'_> {
         let name = mem.read(a[2] as u64, a[3] as u64)?;
         let name = String::from_utf8_lossy(&name);
         let (package, source) = self.sources.files_for(self.sources.writer(a[5] as u32));
+        let source = source.as_path();
         let answer = match a[1] {
             0 => package.text(source, &name).and_then(|t| place(mem, &t)),
             1 => package.bytes(source, &name).and_then(|t| place(mem, &t)),

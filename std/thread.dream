@@ -110,7 +110,7 @@ fn enter_thread(arg: usize) -> usize {
     sys.end_thread()
 }
 
-@internal
+@raw
 @inline
 pub fn runs_beside_others() -> bool {
     thread_ptr().add(BESIDE_WORD).load() != 0 || thread_ptr().add(POOL_WORD).load() == 1

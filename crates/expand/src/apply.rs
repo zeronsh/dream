@@ -3,7 +3,7 @@ use crate::eval::{Ctl, Evaluator, Limits, R};
 use crate::quote::input;
 use crate::settle::{MarkMap, Marks, Names, Settler, Sizes, import_items};
 use crate::value::*;
-use crate::world::{Def, ItemRef, ModId, World};
+use crate::world::{Def, ItemRef, ModId, Module, World};
 use crate::{Expansion, MAX_DEPTH, Options};
 use dream_ast::attribute::is_of_the_language;
 use dream_ast::*;
@@ -589,7 +589,8 @@ fn find_derive(world: &World, here: ModId, segs: &[Symbol], name: Symbol) -> Opt
     };
     is_fn(world.lookup(here, name)).or_else(|| {
         let Some(Def::Item(t)) = world.resolve_path(here, segs) else { return None };
-        world.module_of(t).items.get(&name).and_then(|r| is_fn(Some(Def::Item(*r))))
+        let beside = |m: &Module| m.items.get(&name).and_then(|r| is_fn(Some(Def::Item(*r))));
+        beside(world.module_of(t)).or_else(|| beside(world.module(world.module_it_is_taken_from(here, segs)?)))
     })
 }
 

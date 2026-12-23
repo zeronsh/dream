@@ -1,0 +1,72 @@
+use actor.mail.{Answer, Letter, Mailbox, ask}
+use std.task.TaskIo
+
+@derive(Letter)
+struct Name { answer: Answer<String> }
+
+fn serve(box: Mailbox<Name>)
+    needs Io
+{
+    provide Alloc = Arena(65536)
+    let name = box.receive() catch { _ => return } else { return }
+    name.answer.give("made in memory that ends".to_string())
+}
+
+fn inner(box: Mailbox<Name>)
+    needs Io, Out
+{
+    provide Alloc = Arena(65536)
+    let s = ask(|answer| box.send(Name { move answer })?) catch { _ => return }
+    Out.println(s)
+}
+
+fn forget(box: Mailbox<Name>)
+    needs Io
+{
+    let name = box.receive() catch { _ => return } else { return }
+}
+
+fn twice(box: Mailbox<Name>)
+    needs Io, Alloc
+{
+    let Some(Name { answer }) = box.receive() catch { _ => return } else { return }
+    answer.give("a".to_string())
+    answer.give("b".to_string())
+}
+
+fn lose(box: Mailbox<Name>)
+    needs Io
+{
+    box.receive() catch { _ => return }
+}
+
+fn half(box: Mailbox<Name>, really: bool)
+    needs Io, Alloc
+{
+    let Some(Name { answer }) = box.receive() catch { _ => return } else { return }
+    if really { answer.give("a".to_string()) }
+}
+
+fn on_failure(box: Mailbox<Name>, path: str)
+    needs Io, Fs, Alloc
+    fails IoError
+{
+    let Some(Name { answer }) = box.receive()? else { return }
+    answer.give(Fs.read_text(path)?)
+}
+
+fn right(box: Mailbox<Name>, path: str)
+    needs Io, Fs, Alloc
+    fails IoError
+{
+    let Some(Name { answer }) = box.receive()? else { return }
+    answer.by(|| Fs.read_text(path)?)?
+}
+
+fn kept() -> Vec<Answer<u32>>
+    needs Alloc
+{
+    []
+}
+
+fn main() {}

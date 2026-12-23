@@ -1,5 +1,5 @@
 use std.checksum.crc32c
-use std.journal.Journal
+use actor.journal.Journal
 use std.os.{IoError, MemFs}
 use std.sim
 use std.task.{Cancelled, TaskIo}

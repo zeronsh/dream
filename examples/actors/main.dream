@@ -1,5 +1,5 @@
 use reservation.Reservation
-use std.actor.{Actors, Failure, StartError, actor, Options}
+use actor.{Actors, Failure, StartError, actor, Options}
 use std.os.MemFs
 use std.pack.Pack
 use std.sim

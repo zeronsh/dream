@@ -1,5 +1,5 @@
 use std.address.{Address, Ip}
-use std.journal.Journal
+use actor.journal.Journal
 use std.net.Net
 use std.os.{IoError, Pages}
 use std.rand.Random

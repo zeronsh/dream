@@ -442,12 +442,13 @@ fn copy(from: &Path, to: &Path) {
 fn programs_mean_the_same_when_their_code_is_in_a_package() {
     let p = Place::new("moved");
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/run");
-    for name in ["actors_in_short", "two_programs_and_one_folder", "ghost_state", "generators", "contracts", "derives", "closures", "services", "linear_values", "tasks", "compile_time", "iterator_control"] {
+    for name in ["packages/actors_in_short", "packages/two_programs_and_one_folder", "ghost_state", "generators", "contracts", "derives", "closures", "services", "linear_values", "tasks", "compile_time", "iterator_control"] {
         let Ok(text) = std::fs::read_to_string(tests.join(name).with_added_extension("dream")) else { panic!("{name}") };
         let at = text.find("\nfn main()").unwrap() + 1;
         let head = &text[at + "fn main()".len()..at + text[at..].find('{').unwrap()];
         assert!(!head.contains("fails"), "{name}");
-        p.package("whole", "1.0.0", "", &[("src/whole.dream", &format!("{}pub {}", &text[..at], &text[at..]))]);
+        let needs = if name.starts_with("packages/") { "[dependencies]\nactor = \"0.1.0\"\n" } else { "" };
+        p.package("whole", "1.0.0", needs, &[("src/whole.dream", &format!("{}pub {}", &text[..at], &text[at..]))]);
         p.write("app/src/main.dream", &format!("use whole\n\nfn main(){head}{{\n    whole.main()\n}}\n"));
         p.write("app/dream.toml", "[dependencies]\nwhole = { path = \"../whole\" }\n");
         p.succeeds("app", &["trust", "--accept", "whole"]);

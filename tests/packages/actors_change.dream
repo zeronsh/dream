@@ -1,0 +1,243 @@
+use actor.{Actors, Failure, One, Options, StartError, actor}
+use std.fakedisk.Wear
+use std.os.MemFs
+use std.pack.Pack
+use std.sim
+use std.sim.World
+use std.sync.Atomic
+use std.task.TaskIo
+use std.time.{micros, millis}
+
+const NAMES: [str; 3] = ["ann", "bob", "cy"]
+
+@derive(Pack)
+struct Bag1 { ids: Vec<u32> = [] }
+
+@derive(Pack)
+enum Event1 { Put(u32), Emptied }
+
+@actor
+impl Bag1 {
+    fn apply(mut self, event: Event1)
+        needs Alloc
+    {
+        match event {
+            Put(id) => self.ids.push(id)
+            Emptied => self.ids.clear()
+        }
+    }
+    pub fn put(mut self, id: u32) -> u64
+        needs Alloc
+    {
+        self.apply(Put(id))
+        self.ids.iter().map(|i| i as u64).sum()
+    }
+    pub fn sum(self) -> u64 { self.ids.iter().map(|i| i as u64).sum() }
+    pub fn empty(mut self)
+        needs Alloc
+    {
+        self.apply(Emptied)
+    }
+}
+
+@derive(Pack)
+enum Event2 { Put { id: u64, by: String }, Emptied }
+
+@derive(Pack)
+struct Bag2 { ids: Vec<u32> = [] }
+
+@actor
+impl Bag2 {
+    fn apply(mut self, event: Event2)
+        needs Alloc
+    {
+        match event {
+            Put { id, .. } => self.ids.push(id as u32)
+            Emptied => self.ids.clear()
+        }
+    }
+    @from(1)
+    fn named(old: Event1) -> Event2
+        needs Alloc
+    {
+        match old { Put(id) => Put { id: id as u64, by: "nobody" }, Emptied => Emptied }
+    }
+    pub fn put(mut self, id: u32) -> u64
+        needs Alloc
+    {
+        self.apply(Put { id: id as u64, by: "somebody" })
+        self.ids.iter().map(|i| i as u64).sum()
+    }
+    pub fn sum(self) -> u64 { self.ids.iter().map(|i| i as u64).sum() }
+}
+
+@derive(Pack)
+enum Event3 { Put { twice: u64 }, Emptied, Doubled }
+
+@derive(Pack)
+struct Bag3 { twice: u64 = 0 }
+
+@actor
+impl Bag3 {
+    fn apply(mut self, event: Event3) {
+        match event {
+            Put { twice } => self.twice += twice
+            Emptied => self.twice = 0
+            Doubled => self.twice *= 2
+        }
+    }
+    @from(1)
+    fn named(old: Event1) -> Event2
+        needs Alloc
+    {
+        match old { Put(id) => Put { id: id as u64, by: "nobody" }, Emptied => Emptied }
+    }
+    @from(2)
+    fn twice(old: Event2) -> Event3 {
+        match old { Put { id, .. } => Put { twice: id * 2 }, Emptied => Emptied }
+    }
+    @from(2)
+    fn summed(old: Bag2) -> Bag3 { Bag3 { twice: old.ids.iter().map(|i| i as u64 * 2).sum() } }
+    pub fn put(mut self, id: u32) -> u64 {
+        self.apply(Put { twice: id as u64 * 2 })
+        self.twice / 2
+    }
+    pub fn sum(self) -> u64 { self.twice / 2 }
+}
+
+@derive(Pack)
+struct Lost { total: u64 = 0 }
+
+@actor
+impl Lost {
+    fn apply(mut self, event: Event3) {}
+    pub fn sum(self) -> u64 { self.total }
+}
+
+struct Sums { least: [Atomic<u64>; 3], most: [Atomic<u64>; 3], written: Atomic<u64> }
+
+fn some_options(world: World) -> Options {
+    Options {
+        idle: micros(200 + world.roll(5_000) as i64),
+        most_awake: 1 + world.roll(3) as usize,
+        smallest_part: 1 << 12 + world.roll(2),
+        largest_part: 1 << 13 + world.roll(2)
+    }
+}
+
+fn go_on(
+    world: World,
+    sums: Sums,
+    who: usize,
+    version: u64,
+    sum: once fn() -> u64 fails Failure,
+    put: once fn(u32) -> u64 fails Failure
+)
+    needs Io
+{
+    let (least, most): (view Atomic<u64>, view Atomic<u64>) = (sums.least[who], sums.most[who])
+    if world.chance(0.1) { Io.sleep(micros(world.roll(20_000) as i64)) else { return } }
+    let now = sum() catch {
+        e => {
+            expect e is Disk(_) || e is Cancelled
+            return
+        }
+    }
+    expect now >= least.load() && now <= most.load()
+    least.store(now)
+    most.store(now)
+    let by = world.roll(1000) as u32 + 1
+    most.store(now + by as u64)
+    let then = put(by) else { return }
+    expect then == now + by as u64
+    least.store(then)
+    sums.written.store(version)
+}
+
+fn live(world: World, sums: Sums, version: u64)
+    needs Io, Alloc, Clock, Fs
+    fails StartError
+{
+    let rounds = world.roll(60)
+    let options = some_options(world)
+    if version == 1 {
+        Bag1.host(
+            "bags",
+            |bags| {
+                for _ in 0..rounds {
+                    let who = world.roll(3) as usize
+                    let one = bags.of(NAMES[who])
+                    go_on(world, sums, who, version, || one.sum()?, |by| one.put(by)?)
+                }
+            },
+            options
+        )?
+    } else if version == 2 {
+        Bag2.host(
+            "bags",
+            |bags| {
+                for _ in 0..rounds {
+                    let who = world.roll(3) as usize
+                    let one = bags.of(NAMES[who])
+                    go_on(world, sums, who, version, || one.sum()?, |by| one.put(by)?)
+                }
+            },
+            options
+        )?
+    } else {
+        Bag3.host(
+            "bags",
+            |bags| {
+                for _ in 0..rounds {
+                    let who = world.roll(3) as usize
+                    let one = bags.of(NAMES[who])
+                    go_on(world, sums, who, version, || one.sum()?, |by| one.put(by)?)
+                }
+            },
+            options
+        )?
+    }
+}
+
+test "a program reads what an older one wrote" {
+    sim.each_seed(300, |world| {
+        provide Alloc = Arena(65536)
+        provide Io = world.tasks()
+        provide Clock = world.clock()
+        let disk = world.disk()
+        provide Fs = disk.files()
+        let sums = Sums {
+            least: [Atomic.new(0), Atomic.new(0), Atomic.new(0)],
+            most: [Atomic.new(0), Atomic.new(0), Atomic.new(0)],
+            written: Atomic.new(0)
+        }
+        var version = 1u64
+        for _ in 0..6 {
+            let ended = if world.chance(0.5) {
+                try sim.until_power_fails(disk, millis(40), || live(world, sums, version)?)
+            } else {
+                match try live(world, sums, version) {
+                    Ok(_) => Ok(Some(())),
+                    Err(e) => Err(move e)
+                }
+            }
+            expect ended is Ok(_)
+            if sums.written.load() > 1 {
+                expect try live(world, sums, 1) is Err(Unfit { .. })
+            }
+            if world.chance(0.5) { version = min(version + 1, 3) }
+        }
+    })
+}
+
+test "a missing step is an error at the start and loses nothing" {
+    provide Io = TaskIo.with_fake_time()
+    provide Fs = MemFs {}
+    Bag1.host("bags", |bags| bags.of("ann").put(5)?)?
+    let ended = try Lost.host("bags", |bags| bags.of("ann").sum()?)
+    expect ended is Err(Unfit { why })
+    expect why ==
+        "an event of version 1 was written as [Put(u32)|Emptied], and this program reads it as [Put\{twice:u64\}|Emptied|Doubled]: keep the old type and say what becomes of it with `@from(1) fn (old: ..) -> ..`"
+    expect Bag1.host("bags", |bags| bags.of("ann").sum()?)? == 5
+    expect Bag3.host("bags", |bags| bags.of("ann").sum()?)? == 5
+}

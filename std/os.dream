@@ -319,6 +319,11 @@ impl File {
     pub fn of_number(fd: i32) -> File { File { fd } }
     @raw
     pub fn number(self) -> i32 { self.fd }
+    @raw
+    pub fn into_number(move self) -> i32 {
+        let File { fd } = move self
+        fd
+    }
 }
 
 pub enum Mode {

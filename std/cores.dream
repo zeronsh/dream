@@ -313,10 +313,10 @@ struct Asked {
     core: usize
 }
 
-@internal
+@raw
 pub fn count_here() -> usize { if moves() { floor().peek().count } else { 1 } }
 
-@internal
+@raw
 @lang("moves")
 @inline
 pub fn moves() -> bool { on_cores() && thread_ptr().add(WORKER_WORD).load() != 0 }

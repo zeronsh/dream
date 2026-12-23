@@ -320,3 +320,8 @@ test "orderings" {
     expect (-0.0f64).cmp(0.0) is Equal
     expect !(f64.NAN < 1.0) && !(f64.NAN >= 1.0) && -0.0f64 == 0.0
 }
+
+@lang("Letter")
+pub trait Letter {
+    fn undelivered(move self)
+}

@@ -1,4 +1,3 @@
-std.actor 105
 std.alloc 181
 std.appkit 203
 std.attached 31
@@ -25,12 +24,10 @@ std.fonts 7
 std.freebsd 17
 std.fuzz 345
 std.io 26
-std.journal 23
 std.json 5
 std.linuxscreen 17
+std.line 1
 std.lock 28
-std.logbook 30
-std.mail 14
 std.map 28
 std.mem 3
 std.memory 1
@@ -47,7 +44,6 @@ std.process 27
 std.ptr 2
 std.ring 27
 std.room 11
-std.roster 81
 std.rt 93
 std.runloop 14
 std.sample 9

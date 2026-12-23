@@ -1,0 +1,11 @@
+error[E0519]: `push_str` may grow or free the memory of `s`, but it is from the `Alloc` around the current one
+  --> tests/fail/packages/an_answer_from_an_inner_arena.dream:13:5
+   |
+11 |     provide Alloc = Arena(65536)
+   |                     ------------ the current `Alloc`
+12 |     var s = ask(|answer| box.send(Name { move answer })?) catch { _ => return 0 }
+13 |     s.push_str("and grown")
+   |     ^
+   = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `s` inside of it, or go on with a copy (`.clone()`)
+
+1 error; `dream explain E0519` tells more

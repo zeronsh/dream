@@ -195,6 +195,21 @@ fn what_reaches_the_system_stays_within_its_budget() {
     assert!(rows.iter().all(|r| !r.1), "more reaches the system than tests/system/budgets allows, or something else\n{}", table.join("\n"));
 }
 
+fn modules_of_std_and_packages() -> Vec<std::path::PathBuf> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let (mut pending, mut found) = (vec![root.join("std"), root.join("packages")], vec![]);
+    while let Some(folder) = pending.pop() {
+        for path in std::fs::read_dir(&folder).unwrap().map(|f| f.unwrap().path()) {
+            if path.is_dir() {
+                pending.push(path);
+            } else if path.extension().is_some_and(|x| x == "dream") {
+                found.push(path);
+            }
+        }
+    }
+    found
+}
+
 #[test]
 fn every_call_of_linux_by_number_has_a_number_on_other_machines() {
     let std = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
@@ -203,7 +218,7 @@ fn every_call_of_linux_by_number_has_a_number_on_other_machines() {
     let known: Vec<usize> = table.lines().filter_map(|l| l.split_once("=>")).flat_map(|l| l.0.split('|')).filter_map(|n| n.trim().parse().ok()).collect();
     let is_common = |n: usize| n >= 424;
     let (mut found, mut missing) = (0, vec![]);
-    for file in std::fs::read_dir(&std).unwrap().map(|f| f.unwrap().path()).filter(|f| f.extension().is_some_and(|x| x == "dream")) {
+    for file in modules_of_std_and_packages() {
         let text = std::fs::read_to_string(&file).unwrap();
         for call in text.split(|c: char| !(c.is_alphanumeric() || "_(,".contains(c))).filter_map(|w| w.strip_prefix("linux(")) {
             let Some(number) = call.split(',').next().and_then(|n| n.parse().ok()) else { continue };
@@ -217,7 +232,7 @@ fn every_call_of_linux_by_number_has_a_number_on_other_machines() {
         let direct = function.split(" syscall(").skip(1).filter_map(|c| c.split(',').next()?.trim().parse().ok());
         !function.contains("on_x64()") && direct.into_iter().any(|n: usize| !is_common(n))
     };
-    for file in std::fs::read_dir(&std).unwrap().map(|f| f.unwrap().path()).filter(|f| f.extension().is_some_and(|x| x == "dream")) {
+    for file in modules_of_std_and_packages() {
         let text = std::fs::read_to_string(&file).unwrap();
         missing.extend(text.split("\n}\n").filter(|f| of_one_machine(f)).map(|f| format!("{}: a number of x86-64 in {f}", file.display())));
     }
@@ -229,7 +244,7 @@ fn every_call_of_linux_by_number_has_a_number_on_other_machines() {
 fn every_word_of_a_thread_has_one_name() {
     let std = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
     let mut names: BTreeMap<usize, String> = BTreeMap::new();
-    for file in std::fs::read_dir(&std).unwrap().map(|f| f.unwrap().path()).filter(|f| f.extension().is_some_and(|x| x == "dream")) {
+    for file in modules_of_std_and_packages() {
         for line in std::fs::read_to_string(&file).unwrap().lines() {
             let Some((name, at)) = line.trim_start_matches("pub ").strip_prefix("const ").and_then(|l| l.split_once("_WORD: usize = ")) else { continue };
             let known = names.entry(at.parse().unwrap()).or_insert_with(|| name.to_owned());

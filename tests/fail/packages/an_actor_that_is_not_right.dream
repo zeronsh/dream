@@ -1,0 +1,121 @@
+use actor.actor
+use std.pack.Pack
+
+@derive(Pack)
+struct Account { balance: u64 = 0 }
+
+@derive(Pack)
+enum Booking { Deposited(u64) }
+
+@actor
+impl Account {
+    fn apply(mut self, event: Booking) {
+        match event { Deposited(amount) => self.balance += amount }
+    }
+    pub fn deposit(mut self, amount: u64) -> u64 {
+        self.balance += amount
+        self.balance
+    }
+    pub fn reset(mut self) { self.balance = 0 }
+    pub fn peek(self) -> u64 { self.balance }
+    pub fn sneak(self) { self.apply(Deposited(1)) }
+}
+
+struct Unwritten { total: u64 = 0 }
+
+@actor
+impl Unwritten {
+    fn apply(mut self, event: Booking) { self.total += 1 }
+    pub fn total(self) -> u64 { self.total }
+}
+
+enum Told { Something(u64) }
+
+@derive(Pack)
+struct Listener { total: u64 = 0 }
+
+@actor
+impl Listener {
+    fn apply(mut self, event: Told) { self.total += 1 }
+    pub fn total(self) -> u64 { self.total }
+}
+
+@derive(Pack)
+struct Twice { total: u64 = 0 }
+
+@actor
+impl Twice {
+    fn apply(mut self, event: Booking) { self.total += 1 }
+    pub fn total(self) -> u64 { self.total }
+    pub fn total(mut self, more: u64) { self.apply(Deposited(more)) }
+}
+
+@derive(Pack)
+struct Still { total: u64 = 0 }
+
+@actor
+impl Still { pub fn total(self) -> u64 { self.total } }
+
+@derive(Pack)
+struct Sealed { total: u64 = 0 }
+
+@actor
+impl Sealed {
+    fn apply(mut self, event: Booking) { self.total += 1 }
+    pub fn act(self) -> u64 { self.total }
+}
+
+@derive(Pack)
+struct Alone { total: u64 = 0 }
+
+@actor
+impl Alone {
+    fn apply(mut self, event: Booking) { self.total += 1 }
+    pub fn made() -> u64 { 0 }
+}
+
+@derive(Pack)
+struct Changer { total: u64 = 0 }
+
+@actor
+impl Changer {
+    fn apply(mut self, event: Booking) { self.total += 1 }
+    pub fn fill(self, mut into: Vec<u64>) { into.push(self.total) }
+}
+
+@derive(Pack)
+struct Clock { total: u64 = 0 }
+
+@actor
+impl Clock {
+    fn apply(mut self, event: Booking) { self.total += 1 }
+    fn ring(mut self) { self.apply(Deposited(1)) }
+}
+
+@derive(Pack)
+struct Careful { total: u64 = 0 }
+
+@actor
+impl Careful {
+    fn apply(mut self, event: Booking) { self.total += 1 }
+    pub fn take(mut self, amount: u64)
+        requires amount <= self.total
+    {
+        self.apply(Deposited(amount))
+    }
+}
+
+@derive(Pack)
+struct Older { total: u64 = 0 }
+
+@actor
+impl Older {
+    fn apply(mut self, event: Booking) { self.total += 1 }
+    @from(1)
+    fn named(old: Told) -> Unwritten { Unwritten {} }
+}
+
+@actor
+struct Odd { total: u64 = 0 }
+
+fn main() {}

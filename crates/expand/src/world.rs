@@ -210,7 +210,7 @@ impl<'a> World<'a> {
     }
     pub fn module_that_derives(&self, from: ModId, derive: Symbol, shown: Symbol) -> Option<String> {
         let (packages, home) = (&self.sm.packages, &self.module(from).name[..]);
-        let mut all: Vec<&str> = self.old.modules.iter().chain(&self.new.modules).filter(|m| m.items.contains_key(&shown) && m.items.get(&derive).is_some_and(|r| self.item(*r).is_pub)).map(|m| &m.name[..]).collect();
+        let mut all: Vec<&str> = self.old.modules.iter().chain(&self.new.modules).filter(|m| (m.items.contains_key(&shown) || m.uses.contains_key(&shown)) && m.items.get(&derive).is_some_and(|r| self.item(*r).is_pub)).map(|m| &m.name[..]).collect();
         all.retain(|m| packages.is_alone() || packages.sees(home, m));
         all.into_iter().min().map(|m| packages.called_from(home, m))
     }
@@ -438,6 +438,17 @@ impl<'a> World<'a> {
             Some(d) => self.descend(d, &path[1..], 0),
             None => self.absolute_from(m, path),
         }
+    }
+    pub fn module_it_is_taken_from(&self, here: ModId, segs: &[Symbol]) -> Option<ModId> {
+        let (last, before) = segs.split_last()?;
+        let found = if before.is_empty() {
+            let (name, m) = self.alias(*last).unwrap_or((*last, here));
+            let path = self.module(m).uses.get(&name)?;
+            self.absolute(&path[..path.len() - 1], 0)
+        } else {
+            self.resolve_path(here, before)
+        };
+        match found { Some(Def::Module(m)) => Some(m), _ => None }
     }
     pub fn find_macro(&self, m: ModId, name: Symbol) -> Option<ItemRef> {
         let (name, m) = self.alias(name).unwrap_or((name, m));

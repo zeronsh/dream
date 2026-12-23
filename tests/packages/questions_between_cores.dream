@@ -1,0 +1,69 @@
+use actor.mail.{Answer, Letter, Mailbox, Unanswered, ask}
+use std.alloc.SharedArena
+use std.cores.Cores
+use std.task.{Cancelled, TaskIo}
+use std.thread.outside
+use std.time.nanos
+
+@derive(Letter)
+enum Question {
+    Double(u64, Answer<u64>)
+    Ignore(Answer<u64>)
+}
+
+fn clerk(box: Mailbox<Question>)
+    needs Io
+    fails Cancelled
+{
+    while box.receive()? is Some(question) {
+        match move question {
+            Double(n, answer) => answer.give(n * 2)
+            Ignore(answer) => { answer.decline(); true }
+        }
+    }
+}
+
+test "questions and answers between cores and threads" {
+    provide Io = Cores.new(4)
+    provide Alloc = SharedArena.new()
+    let box: Mailbox<Question> = Mailbox.new(8)
+    Io.scope(|mut tasks| {
+        tasks.spawn(|| clerk(box)?)
+        tasks.spawn(|| clerk(box)?)
+        let all = try Io.scope(|mut askers| {
+            for k in 0..8u64 {
+                askers.spawn(|| {
+                    for i in 0..1000u64 {
+                        expect ask(|a| box.send(Double(i * k, move a))?)? == i * k * 2
+                        if i % 100 == 0 {
+                            expect try ask(|a| box.send(Ignore(move a))?) is Err(Declined)
+                        }
+                        if i % 50 == 0 {
+                            Io.within(
+                                nanos(1000 * k as i64),
+                                || ask(|a| box.send(Double(i, move a))?)?
+                            )?
+                        }
+                    }
+                })
+            }
+        })
+        box.close()
+        all?
+    })?
+    let beyond: Mailbox<Question> = Mailbox.new(8)
+    Io.scope(|mut tasks| {
+        for _ in 0..2 {
+            tasks.spawn(
+                || outside(|| {
+                    provide Io = TaskIo.new()
+                    clerk(beyond)?
+                })?
+            )
+        }
+        Io.each((0..2000u64).iter(), 16, |i| {
+            expect ask(|a| beyond.send(Double(i, move a))?)? == i * 2
+        })?
+        beyond.close()
+    })?
+}

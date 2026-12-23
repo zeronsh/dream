@@ -104,6 +104,12 @@ pub struct Slip {
     result: isize = 0
 }
 
+impl Slip {
+    @raw
+    @inline
+    pub fn of(owner: usize) -> Slip { Slip { owner } }
+}
+
 @sealed
 pub struct Errand {
     slip: Slip
@@ -143,7 +149,7 @@ fn is_of_cores(inbox: usize) -> bool {
     inbox == CORES || inbox_at(inbox).peek().bell_in == HAS_CORES
 }
 
-@internal
+@raw
 pub fn drop_in(inbox: usize, at: usize) {
     if on_cores() && is_of_cores(inbox) { return deliver(addr_of(slip_at(at).place().owner)) }
     let inbox = inbox_at(inbox)
