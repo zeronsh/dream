@@ -406,7 +406,10 @@ pub fn enumeration(ty: Ty, variants: &[Vec<Lay>], tagging: Tagging) -> Layout {
     {
         return l;
     }
-    let placed = share_slots(variants, placed, &absent, start, size);
+    let placed = match tagging {
+        Tagging::Any => share_slots(variants, placed, &absent, start, size),
+        Tagging::Fixed(_) => placed,
+    };
     let comps = merge(variants, &placed, &absent, vec![Comp { ty: tag_ty, off: 0, holds: Holds::Anything }], None);
     let n = variants.len();
     let tag_of = |i: usize| match &tagging {

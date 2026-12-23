@@ -1,0 +1,48 @@
+enum Small { A, B(u32), C(u32, u32) }
+enum Cut { Cut, Deep(u8, u64) }
+enum Start { X(u8, u64, u64), Y(u32, u64) }
+enum Odd { P(u8, u16), Q(u64, u8), R }
+
+fn a(n: i32) -> i32
+    fails Small, Cut
+{
+    if n == 1 { fail B(30) }
+    if n == 2 { fail Cut.Cut }
+    if n == 3 { fail C(40, 50) }
+    if n == 4 { fail Deep(6, 70) }
+    n
+}
+
+fn b(n: i32) -> i32
+    fails Small, Start, Cut
+{
+    if n == 5 { fail X(7, 80, 90) }
+    if n == 6 { fail Y(8, 91) }
+    a(n)?
+}
+
+fn c(n: i32) -> i32
+    fails Small, Odd, Start, Cut
+{
+    if n == 7 { fail P(3, 400) }
+    if n == 8 { fail Q(500, 4) }
+    b(n)?
+}
+
+fn main()
+    needs Out
+{
+    for n in 0..10 {
+        c(n) catch {
+            B(k) => { Out.println("B {k}"); 0 }
+            C(k, l) => { Out.println("C {k} {l}"); 0 }
+            Deep(k, l) => { Out.println("Deep {k} {l}"); 0 }
+            X(k, l, m) => { Out.println("X {k} {l} {m}"); 0 }
+            Y(k, l) => { Out.println("Y {k} {l}"); 0 }
+            P(k, l) => { Out.println("P {k} {l}"); 0 }
+            Q(k, l) => { Out.println("Q {k} {l}"); 0 }
+            Cut.Cut => { Out.println("cut"); 0 }
+            _ => 0
+        }
+    }
+}
