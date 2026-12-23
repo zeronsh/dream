@@ -690,13 +690,13 @@ impl Trial {
         self.copy(HEADER + MOST_CHOICES, self.block.add(KEPT).load())
     }
     fn write(self, from: usize, all: [u64]) {
-        assert(from <= WORDS && all.len <= WORDS - from)
+        assert (from <= WORDS && all.len <= WORDS - from)
         for i in 0..all.len { self.block.add(from + i).store(all[i] as usize) }
     }
     fn copy(self, from: usize, count: usize) -> Vec<u64>
         needs Alloc
     {
-        assert(from <= WORDS && count <= WORDS - from)
+        assert (from <= WORDS && count <= WORDS - from)
         var all: Vec<u64> = []
         for i in 0..count { all.push(self.block.add(from + i).load() as u64) }
         all
