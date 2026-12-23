@@ -359,24 +359,6 @@ pub fn put_pair(to: ptr<u8>, pair: u64)
         .store(loose_cast<u8, u16>(slice_ptr(PAIRS).add(pair as usize * 2)).load())
 }
 
-pub fn put_digits(to: ptr<u8>, value: u64, count: usize)
-    requires inside(to, count)
-{
-    var x = value
-    var at = count
-    while x >= 100 {
-        let q = x / 100
-        at -%= 2
-        put_pair(to.add(at), x -% q *% 100)
-        x = q
-    }
-    if x >= 10 {
-        put_pair(to.add(at -% 2), x)
-    } else {
-        to.add(at -% 1).store(48 + x as u8)
-    }
-}
-
 @inline
 pub fn eight_places(x: u64) -> u64 {
     let fours = x / 10000 | (x % 10000) << 32
@@ -407,6 +389,30 @@ pub fn ten_to_the(count: usize) -> u64
     requires count < 20
 {
     POWERS[count]
+}
+
+const ZEROS: u64 = 0x3030_3030_3030_3030
+
+pub fn put_digits(to: ptr<u8>, value: u64, count: usize)
+    requires inside(to, count)
+{
+    var x = value
+    var at = count
+    while at > 8 {
+        at -= 8
+        loose_cast<u8, u64>(to.add(at)).store(eight_places(x % 100_000_000) | ZEROS)
+        x /= 100_000_000
+    }
+    while at > 2 {
+        at -= 2
+        put_pair(to.add(at), x % 100)
+        x /= 100
+    }
+    if at == 2 {
+        put_pair(to, min(x, 99))
+    } else if at == 1 {
+        to.store(48 + min(x, 9) as u8)
+    }
 }
 
 @inline

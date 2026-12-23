@@ -1,8 +1,10 @@
 use std.fmt.{
-    Align, Debug, Display, Fmt, Spec, digit_count, eight_places, put_all_digits, put_digits,
-    ten_to_the, write_u64, zero_fill
+    Align, Debug, Display, Fmt, Spec, digit_count, eight_places, put_digits, ten_to_the, write_u64,
+    zero_fill
 }
-use std.intrinsics.{int_to_ptr, loose_cast, mul_wide, ptr_set, simd_shuffle_bytes, slice_ptr}
+use std.intrinsics.{
+    int_to_ptr, loose_cast, mul_wide, ptr_set, simd_load, simd_shuffle_bytes, simd_store, slice_ptr
+}
 use std.mem.Loose
 use std.option.Option
 use std.pow10.{HIGHEST, LOWEST, POWERS_OF_FIVE}
@@ -39,6 +41,7 @@ const SINGLE: Format = Format {
 
 const LEAST_EXPONENT: i32 = 1023 - 9
 const MOST_EXPONENT: i32 = 1023 + 25
+const FARTHEST_OFF: f64 = 0.01
 const ZEROS: u64 = 0x3030303030303030
 
 struct Decimal {
@@ -112,6 +115,7 @@ fn widen(low: u64, high: u64, bump: bool) -> (u64, u64) {
 }
 
 fn strip_zeros(digits: u64, exponent: i32) -> Decimal {
+    if digits % 10 != 0 { return Decimal { digits, exponent } }
     var d = digits
     var e = exponent
     if d % 100000000 == 0 { d /= 100000000; e += 8 }
@@ -135,24 +139,26 @@ fn write_shortest(mut out: Fmt, d: Decimal, whole: bool) {
         return
     }
     if point <= 0 {
-        out.write("0.")
-        out.repeat('0', -point as usize)
-        write_u64(mut out, d.digits)
+        let to = out.tail()
+        loose_cast<u8, u64>(to).store(ZEROS -% (2 << 8))
+        let first = to.add(2 + -point as usize)
+        put_digits(first, d.digits, n as usize)
+        out.advance_to(first.add(n as usize))
         return
     }
     let to = out.tail()
-    let after = -d.exponent as usize
-    let scale = ten_to_the(after)
-    let whole_part = d.digits / scale
-    put_digits(to, whole_part, point as usize)
+    put_digits(to, d.digits, n as usize)
+    let places = simd_load<u8, 16>(to.add(point as usize))
+    simd_store(to.add(point as usize + 1), places)
     to.add(point as usize).store(b'.')
-    put_all_digits(to.add(point as usize + 1), d.digits -% whole_part *% scale, after)
     out.advance_to(to.add(n as usize + 1))
 }
 
 @inline
 fn write_few_places(mut out: Fmt, x: f64) -> bool {
-    let millionths = (x * 1000000.0 + 0.5) as u64
+    let exact = x * 1000000.0
+    let millionths = (exact + 0.5) as u64
+    if (exact - millionths as f64).abs() > FARTHEST_OFF { return false }
     if millionths as f64 / 1000000.0 != x { return false }
     let whole = millionths / 1000000
     let places = eight_places((millionths -% whole *% 1000000) * 100)
