@@ -1,33 +1,77 @@
 use crate::flow::Flow;
+use crate::live::Live;
 use crate::mir::*;
 use crate::resolve::{Allocation, Loc, Step, Tie, tie};
+use dream_base::FxHashMap;
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 
-type Names = Vec<u32>;
+type Names = u32;
 type State = BTreeMap<Loc, Names>;
+const NONE: Names = 0;
 const REMAT: u32 = 1 << 31;
+
+struct Sets {
+    all: Vec<Vec<u32>>,
+    ids: FxHashMap<Vec<u32>, Names>,
+}
+impl Sets {
+    fn of(&mut self, mut names: Vec<u32>) -> Names {
+        names.sort_unstable();
+        names.dedup();
+        if let Some(id) = self.ids.get(&names) {
+            return *id;
+        }
+        let id = self.all.len() as Names;
+        self.all.push(names.clone());
+        self.ids.insert(names, id);
+        id
+    }
+    fn has(&self, set: Names, name: u32) -> bool {
+        self.all[set as usize].binary_search(&name).is_ok()
+    }
+    fn only(&mut self, set: Names, keep: impl Fn(u32) -> bool) -> Names {
+        let kept = self.all[set as usize].iter().copied().filter(|n| keep(*n)).collect();
+        self.of(kept)
+    }
+    fn common(&mut self, a: Names, b: Names) -> Names {
+        if a == b {
+            return a;
+        }
+        let kept = self.all[a as usize].iter().copied().filter(|n| self.has(b, *n)).collect();
+        self.of(kept)
+    }
+}
 
 struct Checker<'a, M: Machine> {
     f: &'a MFunc<M>,
     a: &'a Allocation,
     remat_bytes: Vec<u8>,
+    sets: RefCell<Sets>,
 }
 
-pub fn check<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, avail: RegSet) -> Result<(), String> {
+pub fn check<M: Machine>(f: &MFunc<M>, fl: &Flow, live: &Live, a: &Allocation, avail: RegSet) -> Result<(), String> {
     let mut remat_bytes = vec![0; f.remats.len()];
     f.vregs.iter().filter(|d| d.is_remat()).for_each(|d| remat_bytes[d.remat as usize] = d.bytes);
-    let c = Checker { f, a, remat_bytes };
+    let mut sets = Sets { all: vec![], ids: FxHashMap::default() };
+    sets.of(vec![]);
+    let c = Checker { f, a, remat_bytes, sets: RefCell::new(sets) };
     let nb = f.blocks.len();
     let mut entry: Vec<Option<State>> = vec![None; nb];
-    let mut start = State::new();
+    let mut homes: BTreeMap<Loc, Vec<u32>> = BTreeMap::new();
     for &(v, o) in &f.in_homes {
-        start.entry(Loc::In(o)).or_default().push(c.name(v));
+        homes.entry(Loc::In(o)).or_default().push(c.name(v));
     }
-    entry[0] = Some(start);
-    let mut changed = true;
-    while changed {
-        changed = false;
+    entry[0] = Some(homes.into_iter().map(|(l, names)| (l, c.sets.borrow_mut().of(names))).collect());
+    let mut is_new = vec![false; nb];
+    is_new[0] = true;
+    let mut lives_on = vec![(u32::MAX, u32::MAX); f.vregs.len()];
+    let mut visit = 0;
+    while is_new.contains(&true) {
         for (b, d) in f.blocks.iter_enumerated() {
+            if !std::mem::take(&mut is_new[b.0 as usize]) {
+                continue;
+            }
             let Some(mut s) = entry[b.0 as usize].clone() else { continue };
             c.block(b, &mut s, None)?;
             for k in d.succs.range() {
@@ -36,30 +80,36 @@ pub fn check<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, avail: RegSet)
                 c.steps(&mut t, a.edge(k as u32));
                 let params = &f.regs[f.blocks[succ.block].params];
                 let args: Vec<u32> = f.regs[succ.args].iter().map(|v| c.name(*v)).collect();
-                for names in t.values_mut() {
-                    let old = std::mem::take(names);
-                    *names = old.iter().copied().filter(|n| !params.iter().any(|p| p.0 == *n)).collect();
-                    for (p, a) in params.iter().zip(&args) {
-                        if old.contains(a) {
-                            names.push(p.0);
-                        }
-                    }
-                    names.sort();
-                }
-                t.retain(|_, n| !n.is_empty());
+                visit += 1;
+                live.at(succ.block).iter().for_each(|l| lives_on[l.v.0 as usize].0 = visit);
+                params.iter().for_each(|p| lives_on[p.0 as usize].1 = visit);
+                let stays = |n: &u32| n & REMAT != 0 || matches!(lives_on[*n as usize], (read, given) if read == visit && given != visit);
+                let sets = &mut *c.sets.borrow_mut();
+                let mut moved: FxHashMap<Names, Names> = FxHashMap::default();
+                t.retain(|_, names| {
+                    *names = *moved.entry(*names).or_insert_with_key(|old| {
+                        let given = params.iter().zip(&args).filter(|(_, a)| sets.has(*old, **a)).map(|(p, _)| p.0);
+                        let after = sets.all[*old as usize].iter().copied().filter(stays).chain(given).collect();
+                        sets.of(after)
+                    });
+                    *names != NONE
+                });
                 match &mut entry[succ.block.0 as usize] {
                     Some(e) => {
-                        let before: usize = e.values().map(|n| n.len()).sum();
+                        let mut met: FxHashMap<(Names, Names), Names> = FxHashMap::default();
+                        let mut is_less = false;
                         e.retain(|l, n| {
-                            let other = t.get(l);
-                            n.retain(|x| other.is_some_and(|o| o.contains(x)));
-                            !n.is_empty()
+                            let other = t.get(l).copied().unwrap_or(NONE);
+                            let both = *met.entry((*n, other)).or_insert_with(|| sets.common(*n, other));
+                            is_less |= both != *n;
+                            *n = both;
+                            both != NONE
                         });
-                        changed |= before != e.values().map(|n| n.len()).sum::<usize>();
+                        is_new[succ.block.0 as usize] |= is_less;
                     }
                     e => {
                         *e = Some(t);
-                        changed = true;
+                        is_new[succ.block.0 as usize] = true;
                     }
                 }
             }
@@ -86,13 +136,13 @@ impl<M: Machine> Checker<'_, M> {
     fn holds(&self, s: &State, l: Loc, v: VReg) -> bool {
         match l {
             Loc::Remat(k) => self.f.vregs[v].remat == k,
-            l => s.get(&l).is_some_and(|n| n.contains(&self.name(v))),
+            l => s.get(&l).is_some_and(|n| self.sets.borrow().has(*n, self.name(v))),
         }
     }
     fn read(&self, s: &State, l: Loc) -> Names {
         match l {
-            Loc::Remat(k) => vec![REMAT | k],
-            l => s.get(&l).cloned().unwrap_or_default(),
+            Loc::Remat(k) => self.sets.borrow_mut().of(vec![REMAT | k]),
+            l => s.get(&l).copied().unwrap_or(NONE),
         }
     }
     fn steps(&self, s: &mut State, steps: &[Step]) {
@@ -110,6 +160,13 @@ impl<M: Machine> Checker<'_, M> {
         let (f, a) = (self.f, self.a);
         let d = &f.blocks[b];
         let mut at = a.before.partition_point(|x| x.0 < d.insts.start);
+        let mut is_known = vec![false; f.vregs.len()];
+        let mut there: Vec<Names> = s.values().copied().collect();
+        there.sort_unstable();
+        there.dedup();
+        for set in there {
+            self.sets.borrow().all[set as usize].iter().filter(|n| **n & REMAT == 0).for_each(|n| is_known[*n as usize] = true);
+        }
         for i in d.insts.clone() {
             while at < a.before.len() && a.before[at].0 == i {
                 self.steps(s, &a.steps[a.before[at].1 as usize..a.before[at].2 as usize]);
@@ -131,15 +188,18 @@ impl<M: Machine> Checker<'_, M> {
             }
             for r in clobbers.iter() {
                 match s.get_mut(&Loc::Reg(r)) {
-                    Some(names) if M::HALF_SAVED.has(r) => names.retain(|n| self.bytes(*n) <= 8),
+                    Some(names) if M::HALF_SAVED.has(r) => *names = self.sets.borrow_mut().only(*names, |n| self.bytes(n) <= 8),
                     _ => drop(s.remove(&Loc::Reg(r))),
                 }
             }
             for (o, l) in ops[..nd].iter().zip(locs) {
-                for n in s.values_mut() {
-                    n.retain(|x| *x != o.v.0);
+                if std::mem::replace(&mut is_known[o.v.0 as usize], true) {
+                    let sets = &mut *self.sets.borrow_mut();
+                    for n in s.values_mut().filter(|n| sets.has(**n, o.v.0)).collect::<Vec<_>>() {
+                        *n = sets.only(*n, |x| x != o.v.0);
+                    }
                 }
-                s.insert(*l, vec![o.v.0]);
+                s.insert(*l, self.sets.borrow_mut().of(vec![o.v.0]));
             }
         }
         Ok(())
@@ -169,7 +229,8 @@ impl<M: Machine> Checker<'_, M> {
                 memory += 1;
             }
             if k >= nd && !self.holds(s, *l, o.v) {
-                return Err(format!("operand {k} should hold {} but {l:?} holds {:?}", o.v, self.read(s, *l)));
+                let held = self.read(s, *l);
+                return Err(format!("operand {k} should hold {} but {l:?} holds {:?}", o.v, self.sets.borrow().all[held as usize]));
             }
         }
         if memory > 1 {

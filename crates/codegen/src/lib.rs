@@ -149,7 +149,7 @@ fn allocate<M: Machine>(f: &MFunc<M>, fl: &flow::Flow, live: &live::Live, pressu
         let Some(colors) = color::color(f, fl, &plan) else { continue };
         let a = resolve::resolve(f, live, &mut plan, &colors);
         if cx.check {
-            check::check(f, fl, &a, avail).map_err(|e| format!("{e}\n{}", dump::dump(f, Some(&a))))?;
+            check::check(f, fl, live, &a, avail).map_err(|e| format!("{e}\n{}", dump::dump(f, Some(&a))))?;
         }
         return Ok(a);
     }
