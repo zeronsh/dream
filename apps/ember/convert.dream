@@ -40,6 +40,7 @@ pub fn place_of(x: f64, len: usize) -> usize {
     min(w, len as f64) as usize
 }
 
+@inline
 pub fn is_truthy(v: Value) -> bool {
     if v.is_truth() { return v.is_true() }
     if v.is_int(INT) { return v.to_int() != 0 }
