@@ -8,13 +8,14 @@ pub struct Shape {
     pub size: u32,
     pub align: u32,
     pub is_record: bool,
+    pub has_gaps: bool,
     pub narrow: Option<Type>,
     pub scalars: Vec<(u32, Type)>,
 }
 impl Shape {
     pub fn scalar(ty: Type) -> Shape {
         let wide = if ty.is_gpr() && ty.bytes() < 4 { Type::I32 } else { ty };
-        Shape { size: wide.bytes(), align: wide.bytes(), is_record: false, narrow: (wide != ty).then_some(if ty == Type::B1 { Type::I8 } else { ty }), scalars: vec![(0, wide)] }
+        Shape { size: wide.bytes(), align: wide.bytes(), is_record: false, has_gaps: false, narrow: (wide != ty).then_some(if ty == Type::B1 { Type::I8 } else { ty }), scalars: vec![(0, wide)] }
     }
     fn natural_align(&self) -> u32 {
         self.scalars.iter().map(|s| s.1.bytes()).max().unwrap_or(1)
@@ -275,7 +276,7 @@ fn win64_way(s: &Shape, is_variable: bool) -> Way {
 fn equal_floats(s: &Shape) -> Option<Vec<Piece>> {
     let first = s.scalars.first()?.1;
     let is_like_it = |ty: Type| ty == first || ty.is_vector() && first.is_vector() && ty.bytes() == first.bytes();
-    if first.is_gpr() || first.bytes() > 2 * WORD || !s.scalars.iter().all(|x| is_like_it(x.1)) {
+    if s.has_gaps || first.is_gpr() || first.bytes() > 2 * WORD || !s.scalars.iter().all(|x| is_like_it(x.1)) {
         return None;
     }
     let mut places: Vec<u32> = s.scalars.iter().map(|x| x.0).collect();

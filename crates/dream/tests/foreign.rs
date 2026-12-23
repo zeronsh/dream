@@ -22,7 +22,11 @@ fn has_library(name: &str) -> bool {
     unsafe extern "C" {
         fn dlopen(name: *const std::ffi::c_char, how: i32) -> *const u8;
     }
-    let file = std::ffi::CString::new(format!("/usr/lib/lib{name}.dylib")).unwrap();
+    if name == "objc selector" {
+        return true;
+    }
+    let file = if name.ends_with(".framework") { format!("/System/Library/Frameworks/{name}/{}", name.trim_end_matches(".framework")) } else { format!("/usr/lib/lib{name}.dylib") };
+    let file = std::ffi::CString::new(file).unwrap();
     !unsafe { dlopen(file.as_ptr(), 1) }.is_null()
 }
 fn is_here(source: &str) -> bool {
@@ -39,11 +43,14 @@ const BESIDE_IT: &str = if IS_MACOS { "-Wl,-rpath,@loader_path" } else { "-Wl,-r
 fn programs_use_libraries_of_c() {
     let root = repository();
     let mut all: Vec<(String, PathBuf, String, PathBuf)> = vec![];
-    for e in std::fs::read_dir(root.join("tests/foreign")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "dream")) {
-        let name = e.file_stem().unwrap().to_str().unwrap().to_owned();
-        let own = root.join("tests/foreign/macos");
-        let from = if IS_MACOS && own.join(format!("{name}.dream")).exists() { own } else { root.join("tests/foreign") };
-        all.push((name.clone(), from.clone(), format!("{name}.dream"), from.join(format!("{name}.expect"))));
+    let places: &[&str] = if IS_MACOS { &["tests/foreign/macos", "tests/foreign"] } else { &["tests/foreign"] };
+    for from in places.iter().map(|p| root.join(p)) {
+        for e in std::fs::read_dir(&from).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "dream")) {
+            let name = e.file_stem().unwrap().to_str().unwrap().to_owned();
+            if all.iter().all(|a| a.0 != name) {
+                all.push((name.clone(), from.clone(), format!("{name}.dream"), from.join(format!("{name}.expect"))));
+            }
+        }
     }
     let example = root.join("examples/sqlite");
     all.push(("sqlite".into(), example.clone(), "main.dream".into(), example.join("main.output")));
@@ -65,7 +72,7 @@ fn programs_use_libraries_of_c() {
         assert_eq!(said, std::fs::read_to_string(expected).unwrap(), "{name} {:?}", MODES[i % 2]);
         true
     });
-    assert!(ran.iter().filter(|r| **r).count() >= if IS_MACOS { 14 } else { 10 });
+    assert!(ran.iter().filter(|r| **r).count() >= if IS_MACOS { 16 } else { 10 });
 }
 
 #[test]
@@ -208,4 +215,66 @@ fn a_library_that_was_closed_stays_for_the_threads_that_used_it() {
     good(run("cc", &["-dynamiclib", "more.c", "libone.a", "-o", "libmore.dylib"], &dir), "cc");
     assert_eq!(good(run("./use", &["./libone.dylib", "one"], &dir), "use"), "1\n");
     assert_eq!(good(run("./use", &["./libmore.dylib", "two"], &dir), "use"), "2\n");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_gpu_counts_what_the_processor_counts() {
+    const WITHOUT: &str = "this machine has no GPU that Metal can use\n";
+    let from = repository().join("examples/gpu");
+    let whole = std::fs::read_to_string(from.join("main.output")).unwrap();
+    par_map(MODES.len(), 1, |i| {
+        let dir = folder(&format!("gpu-{i}"), &from);
+        good(dream(&dir, &[&["build", "main.dream", "-o", "program"], MODES[i]].concat()), "the program");
+        let said = good(run("./program", &[], &dir), "the program");
+        assert!(said == whole || said == format!("{}\n{WITHOUT}", whole.lines().next().unwrap()), "{said}");
+    });
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn objective_c_uses_classes_of_dream() {
+    if !has("cc") {
+        return;
+    }
+    let from = repository().join("tests/foreign/objects");
+    par_map(4, 1, |i| {
+        let dir = folder(&format!("objects-{i}"), &from);
+        let library = ["libcounting.dylib", "libcounting.a"][i / 2];
+        good(dream(&dir, &[&["build", "--accept-assume", "counting.dream", "-o", library], MODES[i % 2]].concat()), library);
+        good(run("cc", &["-fobjc-arc", "-Wall", "-Werror", "use.m", library, "-framework", "Foundation", BESIDE_IT, "-o", "use"], &dir), "cc");
+        assert_eq!(good(run("./use", &[], &dir), "the program in Objective-C"), "1 2 1 7\n");
+    });
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn what_an_object_must_not_do_stops_the_program() {
+    let from = repository().join("tests/foreign/objects");
+    par_map(MODES.len(), 1, |i| {
+        let dir = folder(&format!("stops-{i}"), &from);
+        good(dream(&dir, &[&["build", "--accept-assume", "stops.dream", "-o", "a"], MODES[i]].concat()), "the program");
+        for (args, printed, wanted) in [(&[][..], "before\n", "panic: a method changes the state of an object while another method of it still runs"), (&["in tasks"], "before\n2\n", "panic: a task cannot wait for others inside of an autorelease pool")] {
+            let o = run("./a", args, &dir);
+            let said = String::from_utf8_lossy(&o.stderr);
+            assert!(o.status.code() == Some(101) && o.stdout == printed.as_bytes() && said.starts_with(wanted), "{args:?} {:?} {said}", o.status);
+        }
+    });
+}
+
+#[test]
+fn a_call_to_nowhere_says_where_it_went() {
+    use std::os::unix::process::ExitStatusExt;
+    const PROGRAM: &str = "@trusted\n\nuse std.c.Foreign\nuse std.intrinsics.addr_of\n\nfn main(args: [str])\n    needs Foreign, Out\n{\n    let at = args.len * 0x10_0000\n    let nowhere = addr_of(at).cast<foreign fn()>().load()\n    Out.println(\"before\")\n    nowhere()\n}\n";
+    par_map(MODES.len(), 1, |i| {
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("foreign").join(format!("nowhere-{i}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.dream"), PROGRAM).unwrap();
+        good(dream(&dir, &[&["build", "--accept-assume", "a.dream", "-o", "a"], MODES[i]].concat()), "the program");
+        let o = run("./a", &[], &dir);
+        let said = String::from_utf8_lossy(&o.stderr);
+        assert!(o.status.signal() == Some(11) || o.status.code() == Some(139), "{:?}", o.status);
+        assert!(o.stdout == b"before\n" && said.contains("0000000000100000"), "{:?} {said}", o.status);
+    });
 }

@@ -1,0 +1,22 @@
+@trusted
+
+use std.c.{CStr, Foreign}
+
+macro numbers(input: Tokens) -> Code {
+    quote {
+        foreign "c" {
+            fn abs(ptr: i32) -> i32
+            @symbol("labs")
+            fn long_abs(symbol: i64) -> i64
+            fn strtol(text: CStr, end: ptr<ptr<u8>>?, base: i32) -> i64
+        }
+    }
+}
+
+numbers! {}
+
+fn main()
+    needs Out, Foreign
+{
+    Out.println("{abs(-3)} {long_abs(-4)} {strtol("12", None, 10)}")
+}

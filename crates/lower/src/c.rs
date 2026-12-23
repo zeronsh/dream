@@ -6,7 +6,7 @@ use crate::ssa::*;
 use dream_base::{FxHashSet, Symbol};
 use dream_ir::foreign::{Agreement, Piece as Word, Refusal, Shape, Way, agree};
 use dream_ir::{Callee, CastOp, Cc, Conv, Global, Hint, Inst, Mem, Param, Sig, Sym, Type, Value};
-use dream_obj::{Arch, Form, Os, Target};
+use dream_obj::{Arch, Form, Os, SELECTORS, SELECTOR_PREFIX, Target};
 use dream_thir::order;
 use dream_thir::*;
 use std::sync::{Mutex, OnceLock};
@@ -34,6 +34,8 @@ impl Lent {
         }
     }
 }
+const IN_BLOCK: u32 = 1 << 7;
+const CLOSURE_IN_BLOCK: u32 = 48;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Manner {
@@ -70,6 +72,20 @@ fn collect(l: Lay, at: u64, out: &mut Vec<(u32, Type)>) {
     }
 }
 
+fn has_gaps(l: Lay) -> bool {
+    match &l.kind {
+        Kind::Struct(fields) => {
+            let mut all = vec![];
+            collect(l, 0, &mut all);
+            all.sort_unstable_by_key(|s| s.0);
+            let end = all.iter().try_fold(0, |end, s| (s.0 <= end).then_some(end.max(s.0 + s.1.bytes())));
+            end != Some(l.size as u32) || fields.iter().any(|f| has_gaps(f.lay))
+        }
+        Kind::Array { elem, .. } => has_gaps(elem),
+        _ => false,
+    }
+}
+
 fn is_small(ty: Type) -> bool {
     matches!(ty, Type::B1 | Type::I8 | Type::I16)
 }
@@ -94,7 +110,7 @@ fn shape(cx: &Cx, l: Lay) -> Option<Shape> {
     if is_record(cx, l) {
         let mut scalars = vec![];
         collect(l, 0, &mut scalars);
-        return Some(Shape { size: l.size as u32, align: l.align, is_record: true, narrow: None, scalars });
+        return Some(Shape { size: l.size as u32, align: l.align, is_record: true, has_gaps: has_gaps(l), narrow: None, scalars });
     }
     match l.comps[..] {
         [c] if l.ssa => Some(Shape::scalar(c.ty)),
@@ -174,7 +190,7 @@ pub fn called(cx: &Cx, k: InstKey) -> Called {
         }
         Part::Served { user, by_address } => {
             let TyKind::Fn(f) = k.args[1].kind() else { unreachable!("a callback has the type of a function") };
-            Called { params: f.params.to_vec(), ret: f.ret, user: Some(user as usize), by_address }
+            Called { params: f.params.to_vec(), ret: f.ret, user: Some((user & !IN_BLOCK) as usize), by_address }
         }
         _ => unreachable!("only a function that C calls has a C convention"),
     }
@@ -306,7 +322,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             Some(user) => {
                 let l = self.lay(key.args[0]);
                 let pointer = self.cx.layout(Ty::ptr(Ty::U8));
-                let env = self.read(user, pointer)[0];
+                let mut env = self.read(user, pointer)[0];
+                if matches!(key.part, Part::Served { user, .. } if user & IN_BLOCK != 0) {
+                    env = self.load(Addr::ptr(env).add(CLOSURE_IN_BLOCK), Type::PTR);
+                }
                 self.call_value(Place::Mem(Addr::ptr(env)), l, ops, ret, dst, 0)
             }
         };
@@ -440,7 +459,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 if self.b.dead() {
                     return;
                 }
-                let Kind::Struct(fields) = &l.kind else { return };
+                let (Kind::Struct(fields), TyKind::Tuple(_)) = (&l.kind, l.ty.kind()) else {
+                    return self.unsupported("what a C function takes, as something else than a tuple,");
+                };
                 for k in 0..fields.len() as u32 {
                     out.push(self.field(p.clone(), l, k));
                 }
@@ -486,6 +507,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return self.dead_place(l);
         }
         given.retain(|g| !g.1.zero());
+        for (p, l) in &mut given {
+            if let Place::Mem(at) = *p
+                && l.ty.as_adt().is_some_and(|(d, _)| self.cx.p.adts[&d].c == Some(CKind::Opaque))
+            {
+                (*p, *l) = (Place::Val(Vals::of(&[self.pointer(at)])), self.lay(Ty::ptr(l.ty)));
+            }
+        }
         if let Some(n) = fixed {
             for (p, l) in given.iter_mut().skip(n) {
                 self.promote(p, l);
@@ -620,6 +648,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.unsupported("a C variable whose name is not written out");
             return self.dead_place(l);
         };
+        if let Some((selector, SELECTORS)) = name.as_str().split_once('@') {
+            if self.cx.opts.target.os != Os::MacOs {
+                self.cx.error("E0900", self.b.span, "only macOS has the runtime of Objective-C".to_string());
+            }
+            let g = self.cx.global(Global { name: format!("{SELECTOR_PREFIX}{selector}"), data: vec![0; 8], align_log2: 3, writable: true, ..Global::default() });
+            return Place::Val(Vals::of(&[self.b.ins(Inst::GlobalAddr(g, 0))]));
+        }
         let sig = Sig { conv: conv_of(self.cx.opts.target), ..Sig::default() };
         let (f, _) = self.cx.inst(InstKey { def: DefId::NONE, part: Part::Import(name, kept(sig)), args: &[] });
         if self.cx.opts.target.os == Os::Windows {

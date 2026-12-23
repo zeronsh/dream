@@ -240,7 +240,13 @@ impl<'a> World<'a> {
         };
         let path = name.split('.').map(Symbol::intern).collect();
         let mut m = Module { path, name: name.clone(), ..Default::default() };
-        for &r in root {
+        let of_c = |r: &ItemRef| {
+            let ast = &self.asts[r.file as usize];
+            let ItemKind::Foreign { items, .. } = ast.items[r.item].kind else { return vec![] };
+            ast.item_lists[items].iter().map(|i| ItemRef { file: r.file, item: *i }).collect()
+        };
+        let root: Vec<ItemRef> = root.iter().flat_map(|r| std::iter::once(*r).chain(of_c(r))).collect();
+        for r in root {
             let ast = &self.asts[r.file as usize];
             let it = &ast.items[r.item];
             match it.kind {
@@ -248,7 +254,7 @@ impl<'a> World<'a> {
                     m.macros.entry(it.name.sym).or_insert(r);
                 }
                 ItemKind::Use(u) => add_use(ast, &u, &mut vec![], &mut m.uses),
-                ItemKind::Impl { .. } | ItemKind::Test { .. } | ItemKind::MacroCall { .. } | ItemKind::Error => {}
+                ItemKind::Impl { .. } | ItemKind::Test { .. } | ItemKind::MacroCall { .. } | ItemKind::Foreign { .. } | ItemKind::Error => {}
                 _ => {
                     m.items.entry(it.name.sym).or_insert(r);
                 }

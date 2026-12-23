@@ -1,0 +1,43 @@
+@trusted
+
+use std.c.Foreign
+use std.objc.{NSString, Own, objc, pool}
+
+@ordered
+struct Times { n: isize = 0 }
+
+impl Times {
+    fn more(mut self) -> isize {
+        self.n += 1
+        self.n
+    }
+}
+
+objc! {
+    from "Foundation.framework"
+
+    class NSProcessInfo {
+        fn processInfo() -> Own<NSProcessInfo>
+        fn processorCount(self) -> usize
+    }
+
+    class Counter with Times {
+        fn more(mut self) -> isize
+    }
+}
+
+pub foreign fn counter() -> ptr<Counter>
+    needs Foreign
+{
+    Counter.new(Times {}).give_up()
+}
+
+pub foreign fn processors() -> usize
+    needs Foreign
+{
+    pool(|| {
+        let info = NSProcessInfo.processInfo()
+        defer info.release()
+        info.processorCount()
+    })
+}

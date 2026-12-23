@@ -4,7 +4,7 @@ use crate::{LinkError, Options, Program, STACK_NEED_PREFIX, archive, debug, elf,
 use dream_base::par::par_for;
 use dream_base::{BitSet, FxHashMap, SourceMap};
 use dream_ir::{FuncId, Global, GlobalId, Sym};
-use dream_obj::{EXTERN_PREFIX, Form, Os, Reloc, RelocTarget};
+use dream_obj::{EXTERN_PREFIX, SELECTOR_PREFIX, Form, Os, Reloc, RelocTarget};
 use std::ops::Range;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -166,8 +166,22 @@ fn file_names(sources: &SourceMap, used: &BitSet) -> Vec<u8> {
 pub struct Globals {
     pub homes: Vec<(GlobalId, Home, u64)>,
     pub sizes: [u64; 4],
+    pub selectors: usize,
 }
 impl Globals {
+    pub fn selectors(&self) -> &[(GlobalId, Home, u64)] {
+        &self.homes[..self.selectors]
+    }
+    pub fn names_of_selectors(&self, p: &Program<'_>) -> (Vec<u8>, Vec<u64>) {
+        let mut texts = vec![];
+        let starts = self.selectors().iter().map(|&(id, ..)| {
+            let start = texts.len() as u64;
+            texts.extend(p.module.globals[id].name[SELECTOR_PREFIX.len()..].bytes().chain([0]));
+            start
+        });
+        let starts = starts.collect();
+        (texts, starts)
+    }
     pub fn size(&self, home: Home) -> u64 {
         self.sizes[home as usize]
     }
@@ -186,8 +200,11 @@ fn place_globals(p: &Program<'_>, order: &[GlobalId], readonly_start: u64, reado
     sizes[Home::Readonly as usize] = readonly_start;
     sizes[Home::Writable as usize] = start::slot_in_data(p.target);
     sizes[Home::Zeroed as usize] = start::thread_block_size(p.target) + SIGNAL_STACK_SIZE;
-    let mut g = Globals { homes: Vec::with_capacity(order.len()), sizes };
-    for &id in order {
+    let is_selector = |id: &GlobalId| p.module.globals[*id].name.starts_with(SELECTOR_PREFIX);
+    let selectors: Vec<GlobalId> = if start::slot_in_data(p.target) > 0 { order.iter().copied().filter(is_selector).collect() } else { vec![] };
+    let mut g = Globals { homes: Vec::with_capacity(order.len()), sizes, selectors: selectors.len() };
+    let others = order.iter().copied().filter(|id| selectors.is_empty() || !is_selector(id));
+    for id in selectors.iter().copied().chain(others) {
         let d = &p.module.globals[id];
         if d.align_log2 > LARGEST_ALIGNMENT_LOG2 {
             return Err(LinkError::TooLarge);

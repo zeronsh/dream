@@ -1430,6 +1430,11 @@ impl<'a> Fcx<'a> {
     }
     fn check_struct_access(&mut self, d: DefId, path: ast::Path, by_defaults: bool) {
         let (def, span) = (&self.cx.p.defs[d], path.span);
+        if self.cx.p.adts.get(&d).is_some_and(|a| a.c == Some(CKind::Opaque)) {
+            let e = Diag::error("E0103", span, format!("only C can make a `{}`", def.name));
+            self.diags.push(e.note("its name is all that is known of it here; a function of its library gives its address"));
+            return;
+        }
         let expanded = self.ast.segs[path.segs].iter().any(|s| Cx::written_in_std(s.name.sym));
         if !expanded && !by_defaults && !self.cx.unsealed_for(d, self.owner) {
             self.diags.push(Diag::error("E0103", span, format!("{} can build `{}` from its fields", self.cx.who_may(d), def.name)).note("use one of its functions, such as `new`"));

@@ -1,0 +1,1093 @@
+use std.alloc.Alloc
+use std.c.{CStr, Foreign, Function}
+use std.fmt.{Debug, Display, Fmt}
+use std.intrinsics.{
+    addr_of, addr_of_mut, foreign_closure, atomic_cas, atomic_load, atomic_store, int_to_ptr,
+    size_of, thread_ptr
+}
+use std.macros.{Code, MacroError, Module, Parser, Span, Token, TokenKind, Tokens}
+use std.mem.Plain
+use std.memory.agreed
+use std.option.Option
+use std.rt.panic
+use std.string.String
+use std.task.{hold_still, move_again}
+
+foreign "objc" {
+    pub type Object
+    pub type Selector
+    type Class
+    type Protocol
+    type Super
+    fn objc_retain(object: ptr<Object>) -> ptr<Object>
+    fn objc_release(object: ptr<Object>)
+    fn objc_claimAutoreleasedReturnValue(object: ptr<Object>?) -> ptr<Object>?
+    fn objc_autoreleasePoolPush() -> ptr<Object>
+    fn objc_autoreleasePoolPop(pool: ptr<Object>)
+    fn object_getClassName(object: view Object) -> CStr
+    fn object_getIndexedIvars(object: ptr<Object>) -> ptr<u8>
+    fn objc_getClass(name: CStr) -> ptr<Class>?
+    fn objc_getProtocol(name: CStr) -> ptr<Protocol>?
+    fn objc_allocateClassPair(base: ptr<Object>, name: CStr, extra: usize) -> ptr<Class>?
+    fn objc_registerClassPair(class: ptr<Class>)
+    fn object_getClass(object: ptr<Class>) -> ptr<Class>
+    fn class_addMethod(
+        class: ptr<Class>,
+        selector: ptr<Selector>,
+        code: ptr<u8>,
+        types: CStr
+    ) -> bool
+    fn class_addProtocol(class: ptr<Class>, protocol: ptr<Protocol>) -> bool
+    fn class_createInstance(class: ptr<Class>, extra: usize) -> ptr<Object>?
+    fn sel_registerName(name: CStr) -> ptr<Selector>
+}
+
+@lends(get)
+pub linear struct Own<T> {
+    at: ptr<Object>
+}
+
+impl<T> Own<T> {
+    @raw
+    @inline
+    pub fn of(object: ptr<T>) -> Own<T>
+        requires agreed()
+    {
+        Own { at: object.cast<Object>() }
+    }
+    @inline
+    pub fn get(self) -> view T { self.at.cast<T>().peek() }
+    @inline
+    pub fn release(move self)
+        needs Foreign
+    {
+        let Own { at } = move self
+        objc_release(at)
+    }
+    @inline
+    pub fn give_up(move self) -> ptr<T> {
+        let Own { at } = move self
+        at.cast<T>()
+    }
+}
+
+@inline
+pub fn keep<T>(object: view T) -> Own<T>
+    needs Foreign
+{
+    Own { at: objc_retain(addr_of(object).cast<Object>()) }
+}
+
+@inline
+pub fn pool<R, E>(run: once fn() -> R fails E) -> R
+    needs Foreign
+    fails E
+{
+    let before = hold_still()
+    let opened = objc_autoreleasePoolPush()
+    defer {
+        objc_autoreleasePoolPop(opened)
+        move_again(before)
+    }
+    run()?
+}
+
+impl Object {
+    pub fn class_name(self) -> CStr
+        needs Foreign
+    {
+        object_getClassName(self)
+    }
+}
+
+impl Debug for Object {
+    fn debug(self, mut out: Fmt) { out.write("object {addr_of(self).address():x}") }
+}
+
+@internal
+@inline
+pub fn known(place: ptr<ptr<Selector>>) -> ptr<Selector> { place.load() }
+
+@internal
+@inline
+pub fn code_at<A, R>(code: Function<A, R>) -> usize { code.address() }
+
+@internal
+@inline
+pub fn made<T>(object: ptr<T>?) -> Own<T>? {
+    match object {
+        Some(at) => Some(Own { at: at.cast<Object>() })
+        None => None
+    }
+}
+
+@internal
+@inline
+pub fn claimed<T>(object: ptr<T>?) -> Own<T>?
+    needs Foreign
+{
+    let given = match object {
+        Some(at) => Some(at.cast<Object>())
+        None => None
+    }
+    match objc_claimAutoreleasedReturnValue(given) {
+        Some(at) => Some(Own { at })
+        None => None
+    }
+}
+
+@internal
+@inline
+pub fn there<T>(move object: Own<T>?, message: str) -> Own<T> {
+    match move object {
+        Some(own) => own
+        None => nothing(message)
+    }
+}
+
+@cold
+@noinline
+fn nothing(message: str) -> never { panic("`{message}` gave no object") }
+
+pub struct Problem {
+    domain: String
+    code: isize
+    message: String
+}
+
+impl Display for Problem {
+    fn fmt(self, mut out: Fmt) { out.write(self.message) }
+}
+
+impl Debug for Problem {
+    fn debug(self, mut out: Fmt) { out.write("{self.domain} {self.code}: {self.message}") }
+}
+
+objc! {
+    from "Foundation.framework"
+
+    pub class NSString {
+        fn initWithBytes(bytes: [u8], length: usize, encoding: usize) -> Own<NSString>?
+        fn UTF8String(self) -> CStr?
+        fn length(self) -> usize
+        fn isEqualToString(self, other: view NSString) -> bool
+    }
+
+    pub class NSError {
+        fn domain(self) -> view NSString
+        fn code(self) -> isize
+        fn localizedDescription(self) -> Own<NSString>
+    }
+}
+
+const UTF8: usize = 4
+
+impl NSString {
+    pub fn of(text: str) -> Own<NSString>
+        needs Foreign
+    {
+        there(
+            NSString.initWithBytes(text.bytes(), text.len, UTF8),
+            "initWithBytes:length:encoding:"
+        )
+    }
+    pub fn text(self) -> String
+        needs Foreign, Alloc
+    {
+        match self.UTF8String() {
+            Some(text) => text.to_string()
+            None => String.new()
+        }
+    }
+}
+
+@internal
+@cold
+pub fn problem(error: ptr<Object>?) -> Problem
+    needs Foreign, Alloc
+{
+    let Some(at) = error else {
+        return Problem { domain: String.new(), code: 0, message: "no reason was given".to_string() }
+    }
+    let e = at.cast<NSError>().peek()
+    let said = e.localizedDescription()
+    defer said.release()
+    Problem { domain: e.domain().text(), code: e.code(), message: said.text() }
+}
+
+foreign "c"
+    needs ()
+{
+    let _NSConcreteGlobalBlock: u8
+    let _NSConcreteMallocBlock: u8
+    fn sched_yield() -> i32
+    fn malloc(bytes: usize) -> ptr<u8>?
+    fn _Block_release(block: ptr<Object>)
+}
+
+const GLOBAL_THAT_STAYS: u32 = 1 << 28 | 1 << 23
+const ON_THE_HEAP: u32 = 1 << 24 | 1 << 25 | 2
+
+@internal
+@ordered
+pub struct Block {
+    class: usize
+    flags: u32
+    unused: u32
+    invoke: usize
+    about: usize
+    zero: usize
+    size: usize
+    closure: ptr<Object>
+}
+
+@internal
+@inline
+pub fn block_of(code: ptr<u8>, closure: usize) -> Block {
+    Block {
+        class: _NSConcreteGlobalBlock().address(),
+        flags: GLOBAL_THAT_STAYS,
+        unused: 0,
+        invoke: code.address(),
+        about: 0,
+        zero: 0,
+        size: size_of<Block>(),
+        closure: int_to_ptr<Object>(closure)
+    }
+}
+
+@internal
+@inline
+pub fn place_of(mut b: Block) -> ptr<Object> {
+    let at = addr_of_mut(mut b)
+    b.about = at.address() + 32
+    at.cast<Object>()
+}
+
+@internal
+@ordered
+pub struct Later {
+    class: usize
+    flags: u32
+    unused: u32
+    invoke: usize
+    about: usize
+    zero: usize
+    size: usize
+    copy: usize
+    dispose: usize
+    run: ptr<u8>
+    target: ptr<Object>
+}
+
+foreign fn copied(to: ptr<Later>, from: ptr<Later>) {}
+
+foreign fn disposed(block: ptr<Later>)
+    needs Foreign
+{
+    objc_release(block.load().target)
+}
+
+@internal
+pub fn later<T>(invoke: usize, target: view T, run: usize) -> ptr<Object>
+    needs Foreign
+{
+    let Some(memory) = malloc(size_of<Later>()) else { panic("no memory for a block") }
+    let at = memory.cast<Later>()
+    at.store(Later {
+        class: _NSConcreteMallocBlock().address(),
+        flags: ON_THE_HEAP,
+        unused: 0,
+        invoke,
+        about: at.address() + 32,
+        zero: 0,
+        size: size_of<Later>(),
+        copy: code_at(copied),
+        dispose: code_at(disposed),
+        run: int_to_ptr<u8>(run),
+        target: objc_retain(addr_of(target).cast<Object>())
+    })
+    at.cast<Object>()
+}
+
+@internal
+pub fn done_with(block: ptr<Object>) { _Block_release(block) }
+
+@internal
+@inline
+pub fn target_of(at: ptr<Later>) -> ptr<Object> { at.load().target }
+
+@internal
+@inline
+pub fn run_later<A: Copy, R: Copy>(at: ptr<Later>, args: A) -> R
+    needs Foreign
+{
+    let run: Function<A, R> = Function.at(at.load().run)
+    run.call(args)
+}
+
+struct Room {
+    owner: usize
+    depth: usize
+}
+
+const HOLDS_STILL: usize = 1 << 32
+
+@inline
+fn room_of(object: ptr<Object>) -> ptr<Room>
+    needs Foreign
+{
+    int_to_ptr<Room>(object_getIndexedIvars(object).address() + 15 & ~15)
+}
+
+@inline
+fn enter(object: ptr<Object>, more: usize) -> ptr<Room>
+    needs Foreign
+{
+    let at = room_of(object)
+    let owner = at.cast<usize>()
+    let me = thread_ptr().address()
+    if atomic_load(owner) == me {
+        let held = at.load()
+        if held.depth >= HOLDS_STILL || more >= HOLDS_STILL {
+            panic("a method changes the state of an object while another method of it still runs")
+        }
+        at.store(Room { owner: me, depth: held.depth + 1 })
+        return at
+    }
+    loop {
+        let (_, is_mine) = atomic_cas(owner, 0, me)
+        if is_mine { break }
+        sched_yield()
+    }
+    owner.add(1).store(more)
+    at
+}
+
+@inline
+fn leave(at: ptr<Room>) {
+    let held = at.load()
+    if held.depth % HOLDS_STILL == 1 {
+        atomic_store(at.cast<usize>(), 0)
+    } else {
+        at.store(Room { owner: held.owner, depth: held.depth - 1 })
+    }
+}
+
+@internal
+@inline
+pub fn reading<S, R>(object: ptr<Object>, run: once fn(S) -> R) -> R
+    needs Foreign
+{
+    let at = enter(object, 1)
+    defer leave(at)
+    run(at.add(1).cast<S>().peek())
+}
+
+@internal
+@inline
+pub fn changing<S, R>(object: ptr<Object>, run: once fn(mut S) -> R) -> R
+    needs Foreign
+{
+    let at = enter(object, HOLDS_STILL + 1)
+    defer leave(at)
+    run(mut at.add(1).cast<S>().place())
+}
+
+@internal
+pub fn state_of<T, S: Plain>(object: view T) -> S
+    needs Foreign
+{
+    reading(addr_of(object).cast<Object>(), |s: S| s)
+}
+
+@internal
+pub fn defined<T, S: Plain>(
+    base: ptr<Object>,
+    name: str,
+    mark: usize,
+    state: S,
+    methods: [(ptr<Selector>, usize, str)],
+    protocols: [str]
+) -> Own<T>
+    needs Foreign
+{
+    let class = loop {
+        if objc_getClass("{name}@{mark}") is Some(known) { break known }
+        let Some(made) = objc_allocateClassPair(base, "{name}@{mark}", 0) else {
+            sched_yield()
+            continue
+        }
+        for (selector, code, types) in methods {
+            class_addMethod(made, selector, int_to_ptr<u8>(code), "{types}")
+        }
+        class_addMethod(
+            object_getClass(made),
+            sel_registerName("allocWithZone:"),
+            int_to_ptr<u8>(code_at(gives_nothing)),
+            "@@:^v"
+        )
+        for p in protocols {
+            if objc_getProtocol("{p}") is Some(known) { class_addProtocol(made, known) }
+        }
+        objc_registerClassPair(made)
+        break made
+    }
+    let Some(object) = class_createInstance(class, size_of<Room>() + size_of<S>() + 16) else {
+        panic("no memory for an object")
+    }
+    let at = room_of(object)
+    at.store(Room { owner: 0, depth: 0 })
+    at.add(1).cast<S>().store(state)
+    let Some(ready) = init(object, sel_registerName("init")) else { panic("`init` gave no object") }
+    if ready != object { panic("`init` gave another object") }
+    Own { at: object }
+}
+
+foreign fn gives_nothing(
+    class: ptr<Class>,
+    selector: ptr<Selector>,
+    zone: ptr<u8>?
+) -> ptr<Object>? { None }
+
+foreign "objc" {
+    @symbol("objc_msgSend")
+    fn init(object: ptr<Object>, selector: ptr<Selector>) -> ptr<Object>?
+    fn objc_alloc(class: ptr<Object>) -> ptr<Object>?
+}
+
+foreign "objc"
+    needs ()
+{
+    @symbol("OBJC_CLASS_$_NSObject")
+    let ns_object: Object
+}
+
+@internal
+@inline
+pub fn root_class() -> ptr<Object> { ns_object() }
+
+@internal
+@inline
+pub fn fresh(class: ptr<Object>) -> ptr<Object>
+    needs Foreign
+{
+    match objc_alloc(class) {
+        Some(at) => at
+        None => panic("no memory for an object")
+    }
+}
+
+@raw
+@inline
+pub fn cast<T, U>(object: view T) -> view U
+    requires agreed()
+{
+    seen_as(object)
+}
+
+@internal
+@inline
+pub fn seen_as<T, U>(object: view T) -> view U { addr_of(object).cast<U>().peek() }
+
+enum Shape {
+    Value
+    View
+    Own
+    Block
+    Later
+}
+
+struct Ty {
+    shape: Shape
+    written: Code
+    of: Code
+    is_optional: bool = false
+    given: Vec<Ty> = []
+    result: Vec<Ty> = []
+}
+
+struct Given {
+    name: Token
+    is_mut: bool
+    ty: Ty
+}
+
+struct Method {
+    name: Token
+    selector: str
+    has_self: bool
+    changes: bool
+    params: Vec<Given>
+    result: Option<Ty>
+    services: Code
+    failure: Option<Code>
+}
+
+struct Declared {
+    name: Token
+    base: Option<Token>
+    is_pub: bool
+    is_protocol: bool
+    library: str
+    state: Option<Code>
+    protocols: Vec<str>
+    methods: Vec<Method>
+}
+
+comptime fn after_question(code: Code, is_optional: bool) -> Code {
+    if is_optional { quote { $code? } } else { code }
+}
+
+comptime fn type_of(mut p: Parser) -> Ty
+    fails MacroError
+{
+    if p.eat("later") {
+        let block = type_of(mut p)?
+        if !(block.shape is Block) {
+            fail p.error("`later` stands before the type of a block, as in `later fn(isize)`")
+        }
+        return Ty { shape: Shape.Later, ..block }
+    }
+    if p.at("fn") {
+        let start = p.next().unwrap()
+        var given: Vec<Ty> = []
+        let inside = p.group()?
+        for part in inside.parts(",") {
+            if part.is_empty() { continue }
+            var each = Parser(part)
+            given.push(type_of(mut each)?)
+        }
+        var result: Vec<Ty> = []
+        var written = quote { fn($(inside.code())) }
+        if p.eat("->") {
+            result.push(type_of(mut p)?)
+            written = quote { fn($(inside.code())) -> $(result[0].written) }
+        }
+        for t in given {
+            if !(t.shape is Value) && !(t.shape is View) {
+                fail MacroError { msg: "a block takes values of C and `view T`", span: start.span }
+            }
+        }
+        if result.len == 1 && !(result[0].shape is Value) {
+            fail MacroError { msg: "a block gives values of C", span: start.span }
+        }
+        return Ty {
+            shape: Shape.Block,
+            written,
+            of: Code.empty(),
+            given: move given,
+            result: move result
+        }
+    }
+    if p.eat("view") {
+        let of = p.ident()?.code()
+        let is_optional = p.eat("?")
+        return Ty {
+            shape: Shape.View,
+            written: after_question(quote { view $of }, is_optional),
+            of,
+            is_optional
+        }
+    }
+    if p.at("Own") {
+        p.next()
+        p.expect("<")?
+        let of = p.ident()?.code()
+        p.expect(">")?
+        let is_optional = p.eat("?")
+        return Ty {
+            shape: Shape.Own,
+            written: after_question(quote { Own<$of> }, is_optional),
+            of,
+            is_optional
+        }
+    }
+    let written = p.ty()?
+    Ty { shape: Shape.Value, written, of: Code.empty() }
+}
+
+comptime fn address_of(t: Ty) -> Code {
+    match t.shape {
+        Value => t.written
+        _ => after_question(quote { ptr<$(t.of)> }, t.is_optional)
+    }
+}
+
+comptime fn encoding(t: Ty) -> str {
+    if !(t.shape is Value) { return "@" }
+    match t.written.to_string() {
+        "bool" => "B"
+        "i8" => "c"
+        "u8" => "C"
+        "i16" => "s"
+        "u16" => "S"
+        "i32" => "i"
+        "u32" => "I"
+        "i64" | "isize" => "q"
+        "u64" | "usize" => "Q"
+        "f32" => "f"
+        "f64" => "d"
+        "CStr" | "CStr?" => "*"
+        _ => "^v"
+    }
+}
+
+comptime fn method_of(mut p: Parser) -> Method
+    fails MacroError
+{
+    var selector = ""
+    if p.eat("@") {
+        p.expect("selector")?
+        let given = p.group()?
+        if given.len != 1 || !(given[0].kind is Str) {
+            fail p.error("write the name of the message: `@selector(\"length\")`")
+        }
+        selector = given[0].text
+    }
+    p.expect("fn")?
+    let name = p.ident()?
+    let is_named = selector.len > 0
+    if !is_named { selector = name.text }
+    var method = Method {
+        name,
+        selector: "",
+        has_self: false,
+        changes: false,
+        params: [],
+        result: None,
+        services: Code.empty(),
+        failure: None
+    }
+    var colons = 0usize
+    for (i, part) in p.group()?.parts(",").iter().enumerate() {
+        if part.is_empty() { continue }
+        var each = Parser(part)
+        let is_mut = each.eat("mut")
+        if i == 0 && each.eat("self") {
+            method.has_self = true
+            method.changes = is_mut
+            continue
+        }
+        if each.at("out") && each.peek_at(1) is Some(t) && t.kind is Name {
+            fail each.error("write `mut` for what the method stores: `out` belongs to `foreign` blocks")
+        }
+        if each.at(".") || each.at("...") {
+            fail each.error("a message with `...` is declared in a `foreign \"objc\"` block, as the C function `objc_msgSend`")
+        }
+        let word = each.ident()?
+        each.expect(":")?
+        let ty = type_of(mut each)?
+        if ty.shape is Own {
+            fail each.error("a method takes `view T`; what it keeps it retains itself")
+        }
+        if !each.is_empty() { fail each.error("expected the end of the parameter") }
+        if !is_named {
+            selector = if colons == 0 { "{selector}:" } else { "{selector}{word.text}:" }
+        }
+        colons += 1
+        method.params.push(Given { name: word, is_mut, ty: move ty })
+    }
+    if p.eat("->") { method.result = Some(type_of(mut p)?) }
+    if p.eat("needs") {
+        var all: Vec<Code> = [p.ty()?]
+        while p.eat(",") { all.push(p.ty()?) }
+        method.services = quote { , $(all.join(",")) }
+    }
+    if p.eat("fails") {
+        method.failure = Some(p.ty()?)
+        if !is_named {
+            selector = if colons == 0 { "{selector}:" } else { "{selector}error:" }
+        }
+    }
+    method.selector = selector
+    method
+}
+
+comptime fn class_of(mut p: Parser, library: str) -> Declared
+    fails MacroError
+{
+    let is_pub = p.eat("pub")
+    let is_protocol = p.eat("protocol")
+    if !is_protocol { p.expect("class")? }
+    var class = Declared {
+        name: p.ident()?,
+        base: None,
+        is_pub,
+        is_protocol,
+        library,
+        state: None,
+        protocols: [],
+        methods: []
+    }
+    if p.eat(":") { class.base = Some(p.ident()?) }
+    if p.eat("with") {
+        class.state = Some(p.ty()?)
+        while p.eat(",") { class.protocols.push(p.ident()?.text) }
+    }
+    var body = Parser(p.group()?)
+    while !body.is_empty() { class.methods.push(method_of(mut body)?) }
+    if library == "" && !is_protocol && class.state is None && class.base is None {
+        fail MacroError {
+            msg: "say where `{class.name}` is from, as in `from \"Foundation.framework\"`",
+            span: class.name.span
+        }
+    }
+    class
+}
+
+struct Names {
+    selector: Code
+    sent: Code
+    called: Code
+}
+
+comptime fn names(class: Declared, m: Method, i: usize) -> Names {
+    let start = "objc_{class.name.text}_{m.name.text}_{i}"
+    Names {
+        selector: Code.ident("{start}_selector"),
+        sent: Code.ident("{start}_sent"),
+        called: Code.ident("{start}_called")
+    }
+}
+
+comptime fn block_name(class: Declared, m: Method, i: usize, g: Given) -> Code {
+    Code.ident("objc_{class.name.text}_{m.name.text}_{i}_{g.name.text}_block")
+}
+
+comptime fn entry_of(t: Ty) -> i64 {
+    var how = 128i64
+    for (i, of) in t.given.iter().enumerate() {
+        if of.shape is View && !of.is_optional { how |= 256 << i as i64 }
+    }
+    how
+}
+
+comptime fn blocks_of(class: Declared, m: Method, i: usize) -> Code {
+    var out = Code.empty()
+    for g in m.params {
+        let name = block_name(class, m, i, g)
+        let result = if g.ty.result.len == 1 {
+            quote { -> $(g.ty.result[0].written) }
+        } else {
+            Code.empty()
+        }
+        let unit = if g.ty.result.len == 1 { g.ty.result[0].written } else { quote { () } }
+        let words = g.ty.given.iter().enumerate().map(|(k, t)| (Code.ident("a{k}"), t)).collect()
+        if g.ty.shape is Later {
+            out = out + quote {
+                foreign fn $name(block: ptr<Later>$for (word, t) in words { , $word: $(address_of(t)) }) $result
+                    needs Foreign
+                {
+                    run_later<(ptr<Object>, $for (word, t) in words { $(address_of(t)), }), $unit>(block, (target_of(block), $for (word, t) in words { $word, }))
+                }
+            }
+        }
+    }
+    out
+}
+
+comptime fn method_code(class: Declared, m: Method, i: usize) -> Code
+    fails MacroError
+{
+    let n = names(class, m, i)
+    let name = m.name.code()
+    let vis = if class.is_pub { quote { pub } } else { Code.empty() }
+    let starts_new = !m.has_self && m.name.text.starts_with("init")
+    var takes: Vec<Code> = []
+    var gives: Vec<Code> = []
+    var first = Code.empty()
+    var last = Code.empty()
+    var before = Code.empty()
+    var raw = Code.empty()
+    if m.has_self { takes.push(quote { self }) }
+    for g in m.params {
+        let word = g.name.code()
+        match g.ty.shape {
+            Value | View | Own => {
+                takes.push(if g.is_mut {
+                    quote { mut $word: $(g.ty.written) }
+                } else {
+                    quote { $word: $(g.ty.written) }
+                })
+                gives.push(if g.is_mut { quote { mut $word } } else { word })
+                raw = raw + if g.is_mut {
+                    quote { , mut $word: $(g.ty.written) }
+                } else {
+                    quote { , $word: $(g.ty.written) }
+                }
+            }
+            Block => {
+                let made = Code.ident("block_{g.name.text}")
+                takes.push(quote { $word: $(g.ty.written) })
+                before = before +
+                    quote { var $made = block_of(foreign_closure($word, $(entry_of(g.ty))), addr_of($word).address()); }
+                gives.push(quote { place_of(mut $made) })
+                raw = raw + quote { , $word: ptr<Object> }
+            }
+            Later => {
+                let target = Code.ident("target_of_{g.name.text}")
+                let made = Code.ident("block_{g.name.text}")
+                let given = g.ty.given.iter().map(|t| t.written).collect()
+                let result = if g.ty.result.len == 1 {
+                    quote { -> $(g.ty.result[0].written) }
+                } else {
+                    Code.empty()
+                }
+                let kind = Code.ident("T{gives.len}")
+                first = first + quote { $kind, }
+                takes.push(
+                    quote { $target: view $kind, $word: foreign fn(view $kind$for t in given { , $t }) $result }
+                )
+                before = before +
+                    quote { let $made = later(code_at($(block_name(class, m, i, g))), $target, code_at($word)); }
+                last = last + quote { done_with($made); }
+                gives.push(made)
+                raw = raw + quote { , $word: ptr<Object> }
+            }
+        }
+    }
+    let generics = if first.is_empty() { first } else { quote { <$first> } }
+    var result = Code.empty()
+    var raw_result = Code.empty()
+    var after = quote { answer }
+    if m.result is Some(t) {
+        match t.shape {
+            Value | View => {
+                result = quote { -> $(t.written) }
+                raw_result = result
+                if m.failure is Some(_) {
+                    fail MacroError {
+                        msg: "a message that can fail gives an `Own<..>` or nothing",
+                        span: m.name.span
+                    }
+                }
+            }
+            Own => {
+                result = quote { -> $(t.written) }
+                raw_result = quote { -> ptr<$(t.of)>? }
+                let families = ["alloc", "new", "copy", "mutableCopy", "init"]
+                let gives_own = families
+                    .iter()
+                    .any(
+                        |f| m.selector.starts_with(f) &&
+                            !(m.selector.len > f.len && m.selector.bytes()[f.len].is_lower())
+                    )
+                let own = if gives_own { quote { made(answer) } } else { quote { claimed(answer) } }
+                after = if t.is_optional {
+                    own
+                } else {
+                    quote { there($own, $(Code.str(m.selector))) }
+                }
+                if m.failure is Some(_) {
+                    if t.is_optional {
+                        fail MacroError {
+                            msg: "a message that can fail gives an `Own<..>` without `?`: no object is the failure",
+                            span: m.name.span
+                        }
+                    }
+                    after = quote {
+                        let Some(own) = $own else { fail problem(error) }
+                        own
+                    }
+                }
+            }
+            _ => fail MacroError {
+                msg: "a method gives values of C, `view T` or `Own<T>`",
+                span: m.name.span
+            }
+        }
+    } else if m.failure is Some(_) {
+        raw_result = quote { -> bool }
+        after = quote { if !answer { fail problem(error) } }
+    } else {
+        after = Code.empty()
+    }
+    let sends_to = if m.has_self { quote { view $(class.name) } } else { quote { ptr<Object> } }
+    let class_place = quote { $(Code.ident("objc_{class.name.text}_class"))() }
+    let target = if m.has_self {
+        quote { self }
+    } else if starts_new {
+        quote { fresh($class_place) }
+    } else {
+        class_place
+    }
+    let services = if m.failure is Some(_) { quote { Foreign, Alloc } } else { quote { Foreign } }
+    let failure = match m.failure {
+        Some(e) => quote { fails $e }
+        None => Code.empty()
+    }
+    let answer = if m.failure is Some(_) {
+        quote { let (answer, error) = }
+    } else if m.result is Some(_) {
+        quote { let answer = }
+    } else {
+        Code.empty()
+    }
+    let error = if m.failure is Some(_) {
+        quote { , out error: ptr<Object>? }
+    } else {
+        Code.empty()
+    }
+    quote {
+        foreign "objc" {
+            @symbol("objc_msgSend")
+            fn $(n.sent)(object: $sends_to, selector: ptr<Selector>$raw$error) $raw_result
+        }
+        impl $(class.name) {
+            @inline
+            $vis fn $name$generics($(takes.join(","))) $result
+                needs $services
+            $failure
+            {
+                $before
+                $answer $(n.sent)($target, known($(n.selector)())$for g in gives { , $g })
+                $last
+                $after
+            }
+        }
+    }
+}
+
+comptime fn definition(class: Declared, state: Code) -> Code
+    fails MacroError
+{
+    let own = class.name.code()
+    let vis = if class.is_pub { quote { pub } } else { Code.empty() }
+    let base = match class.base {
+        Some(b) => quote { $b.class_object() }
+        None => quote { root_class() }
+    }
+    var out = Code.empty()
+    var rows = Code.empty()
+    for (i, m) in class.methods.iter().enumerate() {
+        if !m.has_self {
+            fail MacroError { msg: "a class made here has methods with `self`", span: m.name.span }
+        }
+        let n = names(class, m, i)
+        var types = String.new()
+        types.push_str("v")
+        var result = Code.empty()
+        if m.result is Some(t) {
+            if !(t.shape is Value) {
+                fail MacroError {
+                    msg: "a method written in Dream gives values of C",
+                    span: m.name.span
+                }
+            }
+            types = encoding(t).to_string()
+            result = quote { -> $(t.written) }
+        }
+        types.push_str("@:")
+        for g in m.params {
+            if g.is_mut || !(g.ty.shape is Value) && !(g.ty.shape is View) {
+                fail MacroError {
+                    msg: "a method written in Dream takes values of C and `view T`",
+                    span: g.name.span
+                }
+            }
+            types.push_str(encoding(g.ty))
+        }
+        let state_word = if m.changes {
+            quote { mut state: $state }
+        } else {
+            quote { state: $state }
+        }
+        let runs = if m.changes { quote { changing } } else { quote { reading } }
+        out = out + quote {
+            foreign fn $(n.called)(object: ptr<Object>, selector: ptr<Selector>$for g in m.params { , $(g.name): $(g.ty.written) }) $result
+                needs Foreign$(m.services)
+            {
+                $runs(object, |$state_word| state.$(m.name)($for g in m.params { $(g.name), }))
+            }
+        }
+        rows = rows + quote { (known($(n.selector)()), code_at($(n.called)), $(Code.str(types))), }
+    }
+    let protocols = class.protocols.iter().map(|p| Code.str(p)).collect()
+    let shown = "{Module.here().name}.{class.name.text}"
+    out + quote {
+        foreign fn $(Code.ident("objc_{class.name.text}_mark"))() {}
+        impl $own {
+            $vis fn new(state: $state) -> Own<$own>
+                needs Foreign
+            {
+                defined($base, $(Code.str(shown)), code_at($(Code.ident("objc_{class.name.text}_mark"))), state, [$rows], [$(protocols.join(","))])
+            }
+            $vis fn state(self) -> $state
+                needs Foreign
+            {
+                state_of(self)
+            }
+        }
+    }
+}
+
+comptime fn class_code(class: Declared) -> Code
+    fails MacroError
+{
+    let own = class.name.code()
+    let vis = if class.is_pub { quote { pub } } else { Code.empty() }
+    let base = match class.base {
+        Some(b) => b.code()
+        None => quote { Object }
+    }
+    var out = quote {
+        foreign "objc" {
+            @lends(as_base)
+            $vis type $own
+        }
+        impl $own {
+            @inline
+            $vis fn as_base(self) -> view $base { seen_as<$own, $base>(self) }
+        }
+    }
+    if !class.is_protocol && class.state is None {
+        out = out + quote {
+            foreign $(Code.str(class.library)) {
+                @symbol($(Code.str("OBJC_CLASS_$_{class.name.text}")))
+                let $(Code.ident("objc_{class.name.text}_class")): Object
+            }
+            impl $own {
+                @inline
+                $vis fn class_object() -> ptr<Object> { $(Code.ident("objc_{class.name.text}_class"))() }
+            }
+        }
+    }
+    for (i, m) in class.methods.iter().enumerate() {
+        out = out +
+            quote {
+                foreign "objc selector" {
+                    @symbol($(Code.str(m.selector)))
+                    let $(names(class, m, i).selector): ptr<Selector>
+                }
+            } +
+            blocks_of(class, m, i) +
+            method_code(class, m, i)?
+    }
+    if class.state is Some(state) { out = out + definition(class, state)? }
+    out
+}
+
+pub macro objc(input: Tokens) -> Code
+    fails MacroError
+{
+    var p = Parser(input)
+    var library = ""
+    var out = Code.empty()
+    while !p.is_empty() {
+        if p.eat("from") {
+            let t = p.next().unwrap()
+            if !(t.kind is Str) {
+                fail MacroError {
+                    msg: "`from` names a framework: `from \"Metal.framework\"`",
+                    span: t.span
+                }
+            }
+            library = t.text
+            continue
+        }
+        let class = class_of(mut p, library)?
+        out = out + class_code(class)?
+    }
+    out
+}

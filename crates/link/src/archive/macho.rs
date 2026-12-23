@@ -1,6 +1,6 @@
 use crate::dynamic::exported;
 use crate::image::{Addresses, Home, Places, Plan, Position, fill, fill_globals, largest_alignment, text_alignment};
-use crate::macho::{BUILT_FOR, CPU_ARM64, HEADER_SIZE, INSTRUCTIONS, MAGIC, PLATFORM_MACOS, REGULAR, SECTION_SIZE, SEGMENT_SIZE, SYMBOL_SIZE, WEAK_REFERENCE, ZERO_FILL, name, put_symbol, words};
+use crate::macho::{ABOUT_OBJECTIVE_C, SELECTOR_REFERENCES, TEXTS, BUILT_FOR, CPU_ARM64, HEADER_SIZE, INSTRUCTIONS, MAGIC, PLATFORM_MACOS, REGULAR, SECTION_SIZE, SEGMENT_SIZE, SYMBOL_SIZE, WEAK_REFERENCE, ZERO_FILL, name, put_symbol, words};
 use crate::pieces::{Pieces, code_of};
 use crate::unwind::of_function;
 use crate::{LinkError, Options, Program, SharedLibrary, start};
@@ -48,9 +48,12 @@ const IMPORTS: usize = 4;
 const WRITABLE: usize = 5;
 const UNWIND: usize = 6;
 const THREAD_VARIABLES: usize = 7;
-const ZEROED: usize = 8;
-const THREAD_MEMORY: usize = 9;
-const SECTIONS: usize = 10;
+const SELECTORS: usize = 8;
+const SELECTOR_NAMES: usize = 9;
+const ABOUT: usize = 10;
+const ZEROED: usize = 11;
+const THREAD_MEMORY: usize = 12;
+const SECTIONS: usize = 13;
 const HOMES: [usize; 4] = [READONLY, REBASED, WRITABLE, ZEROED];
 
 #[derive(Clone, Copy)]
@@ -189,6 +192,7 @@ pub fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_
 
     let alignment = largest_alignment(p, plan.live).max(64);
     let of_home = |h: Home| if h == Home::Readonly { plan.readonly_size } else { plan.globals.size(h) };
+    let (selector_names, starts_of_names) = plan.globals.names_of_selectors(p);
     let sections: [(&str, &str, u64, u64, u32); SECTIONS] = [
         ("__TEXT", "__text", text.size, 1 << text_alignment(plan.live, pieces), INSTRUCTIONS),
         ("__TEXT", "__dream_stubs", stubs.len() as u64 * STUB_SIZE, 4, INSTRUCTIONS),
@@ -198,6 +202,9 @@ pub fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_
         ("__DATA", "__data", of_home(Home::Writable), alignment, REGULAR),
         ("__LD", "__compact_unwind", unwind.len() as u64 * UNWIND_SIZE, 8, DEBUG),
         ("__DATA", "__thread_vars", 24, 8, THREAD_DESCRIPTORS | KEPT),
+        ("__DATA", "__objc_selrefs", starts_of_names.len() as u64 * 8, 8, SELECTOR_REFERENCES),
+        ("__TEXT", "__objc_methname", selector_names.len() as u64, 1, TEXTS),
+        ("__DATA", "__objc_imageinfo", if starts_of_names.is_empty() { 0 } else { size_of_val(&ABOUT_OBJECTIVE_C) as u64 }, 4, KEPT),
         ("__DATA", "__bss", of_home(Home::Zeroed), alignment, ZERO_FILL),
         ("__DATA", "__thread_bss", 8, 8, THREAD_ZERO_FILL),
     ];
@@ -232,6 +239,9 @@ pub fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_
     let mut of_globals = vec![(0usize, 0u64); p.module.globals.len()];
     for &(id, home, offset) in &plan.globals.homes {
         of_globals[id.0 as usize] = (HOMES[home as usize], offset);
+    }
+    for (i, (id, ..)) in plan.globals.selectors().iter().enumerate() {
+        of_globals[id.0 as usize] = (SELECTORS, i as u64 * 8);
     }
     let mut relocations: [Vec<Relocation>; SECTIONS] = Default::default();
     let beginning = here.at(TEXT, 0);
@@ -278,6 +288,14 @@ pub fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_
     let unsigned = |place, symbol| Relocation { place, symbol, kind: UNSIGNED, size_log2: 3 };
     relocations[THREAD_VARIABLES].extend([unsigned(0, Symbol::Elsewhere(of_thread_variables)), unsigned(16, here.at(THREAD_MEMORY, 0))]);
     here.at(THREAD_VARIABLES, 0);
+    if !starts_of_names.is_empty() {
+        image[(base + at[SELECTOR_NAMES]) as usize..][..selector_names.len()].copy_from_slice(&selector_names);
+        image[(base + at[ABOUT]) as usize..][..size_of_val(&ABOUT_OBJECTIVE_C)].copy_from_slice(&ABOUT_OBJECTIVE_C.map(u32::to_le_bytes).concat());
+        for (i, start) in starts_of_names.iter().enumerate() {
+            image[(base + at[SELECTORS]) as usize + i * 8..][..8].copy_from_slice(&(at[SELECTOR_NAMES] + start).to_le_bytes());
+            relocations[SELECTORS].push(unsigned(i as u64 * 8, Symbol::Section(SELECTOR_NAMES)));
+        }
+    }
     relocations[IMPORTS].extend((0..start_imports).map(|i| unsigned(i as u64 * 8, Symbol::Elsewhere(i))));
     for &(id, home, offset) in &plan.globals.homes {
         for &(o, target, _) in &p.module.globals[id].relocs {

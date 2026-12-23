@@ -1,0 +1,59 @@
+use metal.Gpu
+use std.c.Foreign
+use std.objc.{Problem, pool}
+use text.in_latin
+
+const STEPS: str = r"
+#include <metal_stdlib>
+using namespace metal;
+kernel void steps(device uint *numbers [[buffer(0)]], uint at [[thread_position_in_grid]]) {
+    ulong n = numbers[at];
+    uint count = 0;
+    while (n > 1) {
+        n = n & 1 ? 3 * n + 1 : n / 2;
+        count += 1;
+    }
+    numbers[at] = count;
+}
+"
+
+const COUNT: usize = 1000000
+
+fn steps(start: u32) -> u32 {
+    var n = start as u64
+    var count = 0u32
+    while n > 1 {
+        n = if n & 1 == 1 { 3 * n + 1 } else { n / 2 }
+        count += 1
+    }
+    count
+}
+
+fn main()
+    needs Out, Alloc, Foreign
+    fails Problem
+{
+    pool(|| {
+        Out.println(in_latin("Москва, Αθήνα, 東京"))
+        let Some(gpu) = Gpu.open() else {
+            Out.println("this machine has no GPU that Metal can use")
+            return
+        }
+        defer gpu.close()
+        match try gpu.compile("kernel void steps(", "steps") {
+            Ok(kernel) => kernel.release()
+            Err(e) => Out.println("{e.domain} {e.code}")
+        }
+        let kernel = gpu.compile(STEPS, "steps")?
+        defer kernel.release()
+        var numbers = [0u32; COUNT].to_vec()
+        for i in 0..COUNT { numbers[i] = i as u32 }
+        gpu.run(kernel, mut numbers)
+        var best = 0usize
+        for i in 1..COUNT {
+            if numbers[i] != steps(i as u32) { panic("the GPU counts {numbers[i]} steps for {i}") }
+            if numbers[i] > numbers[best] { best = i }
+        }
+        Out.println("{best} takes {numbers[best]} steps, the most below {COUNT}; runs: {gpu.runs()}")
+    })?
+}

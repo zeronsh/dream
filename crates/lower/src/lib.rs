@@ -38,7 +38,7 @@ pub use show::{Memory, Recorded};
 use kept::Numbering;
 use dream_base::{BitSet, Diag, FxHashMap, IndexVec, SourceMap};
 use dream_ir::*;
-use dream_obj::{Form, Target};
+use dream_obj::{Form, SELECTOR_PREFIX, Target};
 use dream_thir::{Bodies, CFn, DefId, ExprKind, FnFlavor, FnSig, Program};
 use entry::Compiled;
 
@@ -376,7 +376,7 @@ pub(crate) fn assemble(cx: &Cx, bodies: Lowered, root: FuncId) -> Assembled {
         }
         d.name = match needs.function(*g) {
             Some(f) => need_name(&m.decls[func[f.0 as usize]].name),
-            None if d.name == COVER_TABLE => d.name,
+            None if d.name == COVER_TABLE || d.name.starts_with(SELECTOR_PREFIX) => d.name,
             None => format!("data{k}"),
         };
         m.globals.push(d);

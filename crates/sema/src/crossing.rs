@@ -19,9 +19,19 @@ impl Cx<'_> {
     fn is_address(&self, t: Ty) -> bool {
         match t.kind() {
             TyKind::Ptr(_) | TyKind::Error => true,
-            TyKind::Adt(d, _) => self.is_item(d, sym::CSTR) || self.is_item(d, sym::C_FUNCTION),
+            TyKind::View(t) => self.is_opaque(t),
+            TyKind::Adt(d, _) => self.is_item(d, sym::CSTR) || self.is_item(d, sym::C_FUNCTION) || self.is_around_address(d),
             _ => false,
         }
+    }
+    fn is_opaque(&self, t: Ty) -> bool {
+        let t = if let TyKind::View(inner) = t.kind() { inner } else { t };
+        t.as_adt().is_some_and(|(d, _)| self.p.adts.get(&d).is_some_and(|a| a.c == Some(CKind::Opaque)))
+    }
+    fn is_around_address(&self, d: DefId) -> bool {
+        let Some(Adt { is_enum: false, c: None, variants, .. }) = self.p.adts.get(&d) else { return false };
+        let mut fields = variants.iter().flat_map(|v| &v.fields).filter(|f| !matches!(f.ty.kind(), TyKind::Array(_, n) if n.kind() == TyKind::ConstInt(0)));
+        fields.next().is_some_and(|f| matches!(f.ty.kind(), TyKind::Ptr(_))) && fields.next().is_none()
     }
     fn advice(&self, t: Ty, at: At) -> Option<String> {
         let name = |d: DefId| self.name(d);
@@ -38,6 +48,8 @@ impl Cx<'_> {
             TyKind::Adt(d, _) if at == At::Given && d == self.lang.string => "write `\"{text}\"` with the text inside: that has the zero at its end that C looks for".into(),
             TyKind::Str => "C cannot see where a `str` ends: `CStr` is a text with a zero behind it, and `[u8]` with its length beside it is for functions that take a length".into(),
             TyKind::Slice(_) => "C cannot see how long a slice is: write `ptr<T>`, and the length on its own".into(),
+            TyKind::View(_) if self.is_address(t) => return None,
+            TyKind::Adt(..) if at == At::Given && self.is_opaque(t) => return None,
             TyKind::View(_) | TyKind::MutRef(_) => "an address that C keeps or gives is a `ptr<T>`".into(),
             TyKind::Tuple([]) if at == At::Result => return None,
             TyKind::Tuple(_) => "C has no tuples: declare a `foreign struct`".into(),
@@ -113,6 +125,7 @@ impl Cx<'_> {
                 (TyKind::Fn(_), CFn::Imported) => {}
                 (TyKind::Slice(_) | TyKind::Str, CFn::Called { .. }) => self.crosses(p.ty, At::Result, span, diags),
                 (_, CFn::Called { .. }) if p.mode == Mode::Mut || is_view => {}
+                (_, CFn::Imported) if self.is_opaque(p.ty) => {}
                 _ if p.mode == Mode::Mut || is_view => self.crosses(p.ty, if matches!(p.ty.kind(), TyKind::Slice(_)) { At::Param } else { At::Element }, span, diags),
                 _ => self.crosses(p.ty, At::Param, span, diags),
             }

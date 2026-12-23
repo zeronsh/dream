@@ -345,7 +345,10 @@ fn copyable(p: &Program, env: &[Bound], t: Ty, depth: u32) -> bool {
                 return true;
             }
             let Some(a) = p.adts.get(&d) else { return false };
-            if a.c.is_some_and(|c| c != CKind::Opaque) || p.lang.items.get(&sym::C_FUNCTION) == Some(&d) {
+            if a.c == Some(CKind::Opaque) {
+                return false;
+            }
+            if a.c.is_some() || p.lang.items.get(&sym::C_FUNCTION) == Some(&d) {
                 return true;
             }
             let declared = copy.is_some_and(|c| p.impl_index.contains_key(&(c, head_key(t).unwrap())));

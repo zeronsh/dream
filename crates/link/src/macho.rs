@@ -50,6 +50,9 @@ const POINTERS: u32 = 6;
 const STUBS: u32 = 8;
 pub const INSTRUCTIONS: u32 = 0x8000_0400;
 const DEBUG: u32 = 0x0200_0000;
+pub const TEXTS: u32 = 2;
+pub const SELECTOR_REFERENCES: u32 = 0x1000_0005;
+pub const ABOUT_OBJECTIVE_C: [u32; 2] = [0, 64];
 
 pub const PLATFORM_MACOS: u32 = 1;
 const OLDEST_SYSTEM: u32 = 14 << 16 | 4 << 8;
@@ -356,12 +359,13 @@ fn put_stub(out: &mut [u8], address: u64, slot: u64) -> bool {
 const DEBUG_SECTIONS: [&str; 4] = ["__debug_line", "__debug_frame", "__debug_abbrev", "__debug_info"];
 
 const SECTIONS_IN_MEMORY: usize = 8;
+const SECTIONS_OF_SELECTORS: usize = 4;
 
-fn size_of_commands(is_library: bool, debug_sections: usize, texts: usize) -> usize {
+fn size_of_commands(is_library: bool, has_selectors: bool, debug_sections: usize, texts: usize) -> usize {
     let segments = 4 + !is_library as usize + (debug_sections > 0) as usize;
     let fixups_symbols_uuid_version_signature = 16 + 24 + 80 + 24 + 24 + 16;
     let main_or_exports = if is_library { 16 } else { 24 };
-    segments * SEGMENT_SIZE + (SECTIONS_IN_MEMORY + debug_sections) * SECTION_SIZE + fixups_symbols_uuid_version_signature + main_or_exports + texts
+    segments * SEGMENT_SIZE + (SECTIONS_IN_MEMORY + if has_selectors { SECTIONS_OF_SELECTORS } else { 0 } + debug_sections) * SECTION_SIZE + fixups_symbols_uuid_version_signature + main_or_exports + texts
 }
 
 struct Layout {
@@ -403,19 +407,24 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     })));
     let alignment = largest_alignment(p, live).max(64);
 
-    let commands_size = size_of_commands(is_library, if options.debug_info { DEBUG_SECTIONS.len() } else { 0 }, named.len() + libraries.len());
+    let (selector_names, starts_of_names) = plan.globals.names_of_selectors(p);
+    let has_selectors = !starts_of_names.is_empty();
+    let commands_size = size_of_commands(is_library, has_selectors, if options.debug_info { DEBUG_SECTIONS.len() } else { 0 }, named.len() + libraries.len());
     let mut file = Layout { next: (HEADER_SIZE + commands_size) as u64 };
     let text_align = text_alignment(live, pieces);
     let text_at = file.place(text.size, 1 << text_align);
     let debug_blobs = if options.debug_info { blobs_of_debug_info(p, &plan, base + text_at).to_vec() } else { vec![] };
     let stubs_at = file.place(imports.in_code.len() as u64 * STUB_SIZE, 4);
     let readonly_at = file.place(readonly_size, alignment);
+    let selector_names_at = file.place(selector_names.len() as u64, 1);
     let unwind_at = file.place(unwind.size() as u64, 4);
     let constants_at = file.place(0, PAGE);
     let got_size = imports.all.len() as u64 * POINTER_SIZE;
     file.place(got_size, 1);
     let rebased_size = plan.globals.size(Home::Rebased);
     let rebased_at = file.place(rebased_size, alignment);
+    let about_size = if has_selectors { size_of_val(&ABOUT_OBJECTIVE_C) as u64 } else { 0 };
+    let about_at = file.place(about_size, 4);
     let data_at = file.place(0, PAGE);
     let writable_size = plan.globals.size(Home::Writable);
     file.place(writable_size, 1);
@@ -427,7 +436,7 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     }
     let chains = [
         Chain { segment: 1 + !is_library as usize, pointers: (0..imports.all.len() as u64).map(|i| i * POINTER_SIZE).chain(chain_of(p, &plan, Home::Rebased, rebased_at - constants_at)).collect() },
-        Chain { segment: 2 + !is_library as usize, pointers: chain_of(p, &plan, Home::Writable, 0) },
+        Chain { segment: 2 + !is_library as usize, pointers: plan.globals.selectors().iter().map(|s| s.2).chain(chain_of(p, &plan, Home::Writable, 0)).collect() },
     ];
     if chains.iter().any(|c| c.pages() >= NO_POINTERS_IN_PAGE as usize) {
         return Err(LinkError::TooLarge);
@@ -438,20 +447,26 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     let stubs = Section { reserved: [0, STUB_SIZE as u32], ..section("__stubs", stubs_at, imports.in_code.len() as u64 * STUB_SIZE, 4, STUBS | INSTRUCTIONS) };
     let got = Section { reserved: [imports.in_code.len() as u32, 0], ..section("__got", constants_at, got_size, POINTER_SIZE, POINTERS) };
     let nothing_at_zero = Segment { name: "__PAGEZERO", address: 0, memory_size: base, offset: 0, file_size: 0, protection: 0, flags: 0, sections: vec![] };
+    let mut data = vec![section("__data", data_at, writable_size, alignment, REGULAR)];
+    let mut constants = vec![got, section("__const", rebased_at, rebased_size, alignment, REGULAR)];
+    let mut code_and_constants = vec![section("__text", text_at, text.size, 1 << text_align, INSTRUCTIONS), stubs, section("__const", readonly_at, readonly_size, alignment, REGULAR)];
+    if let [(_, _, first), ..] = *plan.globals.selectors() {
+        let end = first + starts_of_names.len() as u64 * POINTER_SIZE;
+        data = vec![
+            section("__dream_slot", data_at, first, POINTER_SIZE, REGULAR),
+            section("__objc_selrefs", data_at + first, end - first, POINTER_SIZE, SELECTOR_REFERENCES),
+            section("__data", data_at + end, writable_size - end, POINTER_SIZE, REGULAR),
+        ];
+        constants.push(section("__objc_imageinfo", about_at, about_size, 4, REGULAR));
+        code_and_constants.push(section("__objc_methname", selector_names_at, selector_names.len() as u64, 1, TEXTS));
+    }
+    code_and_constants.push(section("__unwind_info", unwind_at, unwind.size() as u64, 4, REGULAR));
+    data.push(Section { offset: 0, ..section("__bss", zeroed_at, zeroed_size, alignment, ZERO_FILL) });
     let mut segments = Vec::from_iter((!is_library).then_some(nothing_at_zero));
     segments.extend([
-        segment(
-            "__TEXT",
-            0,
-            constants_at,
-            READ | EXECUTABLE,
-            vec![section("__text", text_at, text.size, 1 << text_align, INSTRUCTIONS), stubs, section("__const", readonly_at, readonly_size, alignment, REGULAR), section("__unwind_info", unwind_at, unwind.size() as u64, 4, REGULAR)],
-        ),
-        Segment { flags: READ_ONLY_AFTER_FIXUPS, ..segment("__DATA_CONST", constants_at, data_at, READ | WRITE, vec![got, section("__const", rebased_at, rebased_size, alignment, REGULAR)]) },
-        Segment {
-            file_size: writable_size.next_multiple_of(PAGE),
-            ..segment("__DATA", data_at, address, READ | WRITE, vec![section("__data", data_at, writable_size, alignment, REGULAR), Section { offset: 0, ..section("__bss", zeroed_at, zeroed_size, alignment, ZERO_FILL) }])
-        },
+        segment("__TEXT", 0, constants_at, READ | EXECUTABLE, code_and_constants),
+        Segment { flags: READ_ONLY_AFTER_FIXUPS, ..segment("__DATA_CONST", constants_at, data_at, READ | WRITE, constants) },
+        Segment { file_size: writable_size.next_multiple_of(PAGE), ..segment("__DATA", data_at, address, READ | WRITE, data) },
     ]);
     address = address.next_multiple_of(PAGE);
     let mut debug_at = vec![];
@@ -605,6 +620,13 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     }
     for i in 0..imports.all.len() {
         image[constants_at as usize + i * POINTER_SIZE as usize..][..8].copy_from_slice(&(IS_IMPORT | i as u64).to_le_bytes());
+    }
+    if has_selectors {
+        image[selector_names_at as usize..][..selector_names.len()].copy_from_slice(&selector_names);
+        image[about_at as usize..][..about_size as usize].copy_from_slice(&ABOUT_OBJECTIVE_C.map(u32::to_le_bytes).concat());
+        for ((_, _, at), start) in plan.globals.selectors().iter().zip(&starts_of_names) {
+            image[(data_at + at) as usize..][..8].copy_from_slice(&(selector_names_at + start).to_le_bytes());
+        }
     }
     chains.iter().for_each(|c| c.tie(&mut image[segments[c.segment].offset as usize..]));
     signature::sign(&mut image, signed as usize, constants_at, uuid_at, !is_library);

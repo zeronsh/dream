@@ -17,7 +17,7 @@ foreign "x" {
     struct Named { name: String }
     struct Pair { both: (i32, i32) }
     fn takes_shape(shape: Shape)
-    fn takes_handle(handle: Handle)
+    fn gives_handle() -> Handle
     fn takes_list(list: Vec<i32>)
     fn takes_maybe(number: i32?)
     fn gives_text() -> str

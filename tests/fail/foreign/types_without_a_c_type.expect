@@ -34,10 +34,10 @@ error[E0718]: C has no type like `Shape`
    = the compiler chooses how `Shape` lies in memory: declare it with `foreign enum Shape: i32 { .. }`
 
 error[E0718]: C has no type like `Handle`
-  --> tests/fail/foreign/types_without_a_c_type.dream:20:29
+  --> tests/fail/foreign/types_without_a_c_type.dream:20:26
    |
-20 |     fn takes_handle(handle: Handle)
-   |                             ^^^^^^
+20 |     fn gives_handle() -> Handle
+   |                          ^^^^^^
    = only the name of `Handle` is known, so C hands out its address: `ptr<Handle>`
 
 error[E0718]: C has no type like `Vec<i32>`

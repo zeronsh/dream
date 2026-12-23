@@ -1,0 +1,45 @@
+@trusted
+
+use std.c.Foreign
+use std.time.millis
+use std.objc.{Own, objc, pool}
+
+@ordered
+struct Sum { total: isize = 0 }
+
+impl Sum {
+    fn run(mut self, again: view Nested)
+        needs Foreign
+    {
+        again.run(again)
+    }
+}
+
+objc! {
+    from "Foundation.framework"
+    class Nested with Sum { fn run(mut self, again: view Nested) }
+}
+
+fn waits(n: i32) -> i32
+    needs Foreign, Io, Alloc
+{
+    pool(|| {
+        let r = Io.map([1, 2], 2, |x| { Io.sleep(millis(1))?; x }) catch { _ => return 0 }
+        r[0] + n
+    })
+}
+
+fn main(args: [str])
+    needs Foreign, Out, Io, Alloc
+{
+    Out.println("before")
+    if args.len == 1 {
+        let n = Nested.new(Sum {})
+        defer n.release()
+        n.run(n.get())
+    } else {
+        Out.println("{waits(1)}")
+        Io.map([2, 1, 2], 3, |n| waits(n)) catch { _ => return }
+    }
+    Out.println("after")
+}

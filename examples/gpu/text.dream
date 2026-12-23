@@ -1,0 +1,37 @@
+@trusted
+
+use std.c.Foreign
+use std.objc.{NSString, Own, cast, objc}
+
+foreign "CoreFoundation.framework" {
+    type CFString
+    let kCFStringTransformToLatin: ptr<CFString>
+    let kCFStringTransformStripCombiningMarks: ptr<CFString>
+    fn CFStringTransform(
+        text: view NSMutableString,
+        range: ptr<u8>?,
+        transform: ptr<CFString>,
+        backwards: bool
+    ) -> bool
+}
+
+objc! {
+    from "Foundation.framework"
+
+    class NSMutableString: NSString {
+        fn stringWithString(text: view NSString) -> Own<NSMutableString>
+    }
+}
+
+pub fn in_latin(text: str) -> String
+    needs Foreign, Alloc
+{
+    let given = NSString.of(text)
+    defer given.release()
+    let changed = NSMutableString.stringWithString(given.get())
+    defer changed.release()
+    for step in [kCFStringTransformToLatin(), kCFStringTransformStripCombiningMarks()] {
+        CFStringTransform(changed.get(), None, step.load(), false)
+    }
+    changed.text()
+}

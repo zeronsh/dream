@@ -1,0 +1,38 @@
+error[E0502]: `node` points into a value that has moved
+  --> tests/fail/foreign/objects_of_c.dream:44:16
+   |
+42 |     let node = a.inside()
+   |                - `node` points into `a` since here
+43 |     a.free()
+   |     - `a` is moved away here
+44 |     node_value(node)
+   |                ^^^^
+   = finish using the view before the move, or keep an owned copy
+
+error[E0502]: `next` points into a value that has moved
+  --> tests/fail/foreign/objects_of_c.dream:55:16
+   |
+50 |     let next = a.next() else {
+   |                - `next` points into `a` since here
+...
+54 |     a.free()
+   |     - `a` is moved away here
+55 |     node_value(next)
+   |                ^^^^
+   = finish using the view before the move, or keep an owned copy
+
+error[E0200]: expected `Node`, found `view Node`
+  --> tests/fail/foreign/objects_of_c.dream:58:35
+   |
+58 | fn copied(a: view Node) -> Node { a }
+   |                                   ^
+   = this is only a view of a value owned elsewhere: `.clone()` it to get one of your own
+
+error[E0103]: only C can make a `Node`
+  --> tests/fail/foreign/objects_of_c.dream:61:16
+   |
+61 |     let node = Node {}
+   |                ^^^^
+   = its name is all that is known of it here; a function of its library gives its address
+
+4 errors; `dream explain E0502` tells more

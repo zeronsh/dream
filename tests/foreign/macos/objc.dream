@@ -1,0 +1,165 @@
+@trusted
+
+use std.c.Foreign
+use std.objc.{NSString, Object, Own, Problem, Selector, keep, objc, pool}
+
+@ordered
+struct Sum { total: isize = 0, calls: isize = 0 }
+
+impl Sum {
+    fn add(mut self, n: isize) -> isize {
+        self.total += n
+        self.calls += 1
+        self.total
+    }
+    fn heard(mut self, note: view NSNotification) { self.calls += 100 }
+    fn scale(self) -> f64 { self.total as f64 / 2.0 }
+}
+
+foreign struct Range { from: usize, len: usize }
+
+objc! {
+    from "Foundation.framework"
+
+    class NSObject {}
+
+    class NSNumber {
+        fn numberWithInteger(n: isize) -> Own<NSNumber>
+        fn integerValue(self) -> isize
+        fn doubleValue(self) -> f64
+    }
+
+    class NSMutableArray {
+        fn new() -> Own<NSMutableArray>
+        fn addObject(self, object: view NSNumber)
+        fn count(self) -> usize
+        fn objectAtIndex(self, at: usize) -> view NSNumber
+        fn firstObject(self) -> Own<NSNumber>?
+        fn sortUsingComparator(self, order: fn(view NSNumber, view NSNumber) -> isize)
+        fn enumerateObjectsUsingBlock(self, each: fn(view NSNumber, usize, ptr<bool>))
+    }
+
+    class NSFileManager {
+        fn defaultManager() -> Own<NSFileManager>
+        @selector("contentsOfDirectoryAtPath:error:")
+        fn contents(self, path: view NSString) -> Own<NSMutableArray> fails Problem
+        fn removeItemAtPath(self, path: view NSString) fails Problem
+    }
+
+    class NSValue {
+        fn valueWithRange(range: Range) -> Own<NSValue>
+        fn rangeValue(self) -> Range
+    }
+
+    class NSNotification {}
+
+    class NSNotificationCenter {
+        fn new() -> Own<NSNotificationCenter>
+        @selector("addObserver:selector:name:object:")
+        fn add(
+            self,
+            observer: view Adder,
+            selector: ptr<Selector>,
+            name: view NSString,
+            object: ptr<Object>?
+        )
+        fn postNotificationName(self, name: view NSString, object: ptr<Object>?)
+    }
+
+    class NSOperationQueue {
+        fn new() -> Own<NSOperationQueue>
+        fn addOperationWithBlock(self, run: later fn())
+        fn waitUntilAllOperationsAreFinished(self)
+    }
+
+    class Adder: NSObject with Sum, NSCopying {
+        fn add(mut self, n: isize) -> isize
+        fn heard(mut self, note: view NSNotification)
+        fn scale(self) -> f64
+    }
+}
+
+foreign "objc selector" {
+    @symbol("heard:")
+    let heard: ptr<Selector>
+}
+
+foreign fn beside(a: view Adder)
+    needs Foreign
+{
+    a.add(1000)
+}
+
+fn number(n: isize) -> Own<NSNumber>
+    needs Foreign
+{
+    let made = NSNumber.numberWithInteger(n)
+    defer made.release()
+    keep(made.get())
+}
+
+fn lists()
+    needs Out, Alloc, Foreign
+{
+    let list = NSMutableArray.new()
+    defer list.release()
+    match list.firstObject() {
+        Some(first) => first.release()
+        None => Out.println("empty")
+    }
+    for n in [5isize, 3, 9, 1] {
+        let x = number(n)
+        list.addObject(x.get())
+        x.release()
+    }
+    list.sortUsingComparator(|a, b| a.integerValue().cmp(b.integerValue()) as i8 as isize - 1)
+    var text = String.new()
+    list.enumerateObjectsUsingBlock(|x, i, stop| {
+        text.push_str(" {i}:{x.integerValue()}")
+        if i == 2 { stop.store(true) }
+    })
+    Out.println("{list.count()}{text} {list.objectAtIndex(3).doubleValue()}")
+    let value = NSValue.valueWithRange(Range { from: 7, len: 11 })
+    defer value.release()
+    let range = value.rangeValue()
+    Out.println("{range.from} {range.len}")
+}
+
+fn remove(path: str)
+    needs Foreign, Alloc
+    fails Problem
+{
+    pool(|| {
+        let files = NSFileManager.defaultManager()
+        defer files.release()
+        let name = NSString.of(path)
+        defer name.release()
+        files.removeItemAtPath(name.get())?
+    })?
+}
+
+fn main()
+    needs Out, Alloc, Foreign
+{
+    pool(|| lists())
+    match try remove("/tmp/nothing/there") {
+        Ok(_) => Out.println("removed")
+        Err(e) => Out.println("{e.domain} {e.code} {e.message.len > 0}")
+    }
+    let word = NSString.of("Übergröße 日本")
+    defer word.release()
+    Out.println("{word.length()} {word.text()}")
+    let adder = Adder.new(Sum {})
+    defer adder.release()
+    Out.println("{adder.add(4)} {adder.add(5)} {adder.state().calls} {adder.scale()}")
+    let center = NSNotificationCenter.new()
+    defer center.release()
+    center.add(adder.get(), heard().load(), word.get(), None)
+    center.postNotificationName(word.get(), None)
+    Out.println("{adder.state().calls}")
+    let queue = NSOperationQueue.new()
+    defer queue.release()
+    for _ in 0..50 { queue.addOperationWithBlock(adder.get(), beside) }
+    queue.waitUntilAllOperationsAreFinished()
+    Out.println("{adder.state().total} {adder.state().calls}")
+}

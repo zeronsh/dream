@@ -284,6 +284,9 @@ pub fn arranged(ty: Ty, fields: &[Lay], ordered: bool, align: u32) -> Layout {
     placed(ty, fields, p)
 }
 pub fn as_in_c(ty: Ty, fields: &[Lay], kind: CKind, align: u32) -> Layout {
+    if kind == CKind::Opaque {
+        return opaque_bytes(ty, 1, 1);
+    }
     let mut p = match kind {
         CKind::Union => Placed { offs: vec![0; fields.len()], size: fields.iter().map(|f| f.size).max().unwrap_or(0), align: fields.iter().map(|f| f.align).max().unwrap_or(1) },
         CKind::Packed => fields.iter().fold(Placed { offs: vec![], size: 0, align: 1 }, |mut p, f| {

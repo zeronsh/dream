@@ -1,0 +1,64 @@
+@trusted
+
+use std.c.Foreign
+
+foreign "c" {
+    type Node
+    fn node_new() -> ptr<Node>
+    fn node_free(at: ptr<Node>)
+    fn node_next(at: view Node) -> view Node?
+    fn node_value(at: view Node) -> i32
+}
+
+@lends(inside)
+linear struct Own { at: ptr<Node> }
+
+impl Own {
+    fn new() -> Own
+        needs Foreign
+    {
+        Own { at: node_new() }
+    }
+    fn inside(self) -> view Node { self.at.peek() }
+    fn free(move self)
+        needs Foreign
+    {
+        let Own { at } = move self
+        node_free(at)
+    }
+}
+
+impl Node {
+    fn next(self) -> view Node?
+        needs Foreign
+    {
+        node_next(self)
+    }
+}
+
+fn after_its_end(move a: Own) -> i32
+    needs Foreign
+{
+    let node = a.inside()
+    a.free()
+    node_value(node)
+}
+
+fn next_after_its_end(move a: Own) -> i32
+    needs Foreign
+{
+    let next = a.next() else {
+        a.free()
+        return 0
+    }
+    a.free()
+    node_value(next)
+}
+
+fn copied(a: view Node) -> Node { a }
+
+fn made() {
+    let node = Node {}
+}
+
+fn main() {}

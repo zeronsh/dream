@@ -2513,6 +2513,7 @@ test "operations that never wait take one turn for each of a task that gives way
 }
 
 const STACK_WORD: usize = 17
+const STILL_WORD: usize = 211
 
 @inline
 fn owner_of_stack() -> usize {
@@ -2535,8 +2536,9 @@ fn end_on_stack(owner: usize, before: usize) -> usize {
 
 @inline
 fn pausing(me: usize) -> ptr<Fiber> {
-    if on_libc() && is_below_c() {
-        panic("a function that C calls cannot wait for other tasks: C stands on the stack between")
+    if on_libc() {
+        if is_below_c() { panic("a function that C calls cannot wait for other tasks: C stands on the stack between") }
+        if thread_ptr().add(STILL_WORD).load() != 0 { panic("a task cannot wait for others inside of an autorelease pool") }
     }
     fiber_at(me)
 }
@@ -2544,6 +2546,17 @@ fn pausing(me: usize) -> ptr<Fiber> {
 @internal
 @inline
 pub fn stands_on_own_stack() -> bool { current() == owner_of_stack() }
+
+pub fn hold_still() -> usize {
+    let at = thread_ptr().add(STILL_WORD)
+    let before = at.load()
+    let me = current()
+    if me != 0 && fiber_at(me).peek().memory != 0 { at.store(1) }
+    before
+}
+
+@internal
+pub fn move_again(before: usize) { thread_ptr().add(STILL_WORD).store(before) }
 
 @internal
 pub fn is_below_c() -> bool {

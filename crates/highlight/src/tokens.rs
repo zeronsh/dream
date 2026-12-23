@@ -75,8 +75,8 @@ fn name(before: &[Token], t: Token, after: &[Token]) -> Mark {
     let kind = |i: usize| after.get(i).map_or(Eof, |t| t.kind);
     let previous = before.last().map_or(Eof, |t| t.kind);
     let guess = shape(t.sym());
-    let is_once = t.sym() == sym::ONCE && kind(0) == KwFn && !after[0].nl;
-    if is_once || is_word_of_c(before, t.sym(), after) {
+    let is_quoted = matches!((t.sym(), kind(0)), (sym::ONCE, KwFn) | (sym::VIEW, Ident)) && !after[0].nl;
+    if is_quoted || is_word_of_c(before, t.sym(), after) {
         return Class::Keyword.into();
     }
     if previous == Ident && before.last().is_some_and(|p| p.sym() == sym::UNION) && kind(0) == LBrace {

@@ -33,6 +33,14 @@ pub foreign struct Tight {
     at: Point
 }
 
+@align(16)
+pub foreign struct Apart { first: f32 }
+
+pub foreign union Row {
+    apart: Apart
+    all: [f32; 4]
+}
+
 pub struct Counter {
     count: i64
     names: [i32]
@@ -42,6 +50,11 @@ pub foreign fn add(a: i32, b: i32) -> i32 { a +% b }
 
 pub foreign fn middle(a: Point, b: view Point) -> Point {
     Point { x: (a.x + b.x) / 2.0, y: (a.y + b.y) / 2.0 }
+}
+
+pub foreign fn turned(n: f32, row: Row) -> Row {
+    let x = row.all()
+    Row.of_all([x[3] * n, x[2] * n, x[1] * n, x[0] * n])
 }
 
 pub foreign fn move_by(mut p: Point, by: f64) {

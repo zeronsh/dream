@@ -130,7 +130,7 @@ impl<'a> Fcx<'a> {
     pub fn lends(&self, t: Ty) -> Option<Lends> {
         self.cx.p.adts.get(&self.see_through(t).as_adt()?.0)?.lends
     }
-    fn lending(&mut self, t: Ty) -> Option<(Target, Ty)> {
+    fn lent(&mut self, t: Ty) -> Option<(Target, Ty)> {
         let lends = self.lends(t)?;
         let t = self.see_through(t);
         let target = self.inherent(t, lends.method)?;
@@ -139,8 +139,20 @@ impl<'a> Fcx<'a> {
             return None;
         }
         let lent = sig.ret.subst(&target.inst);
-        let lent = self.s.infer.shallow(self.see_through(lent));
-        self.lends(lent).is_none().then_some((target, lent))
+        Some((target, self.s.infer.shallow(self.see_through(lent))))
+    }
+    fn lending(&mut self, t: Ty) -> Option<(Target, Vec<Ty>)> {
+        const MOST_IN_A_ROW: usize = 16;
+        let (target, mut last) = self.lent(t)?;
+        let mut all = vec![last];
+        while self.lends(last).is_some() {
+            if all.len() == MOST_IN_A_ROW {
+                return None;
+            }
+            last = self.lent(last)?.1;
+            all.push(last);
+        }
+        Some((target, all))
     }
     fn lent_by(&mut self, e: ExprId, t: Ty, span: Span) -> Option<ExprId> {
         let (target, _) = self.lending(t)?;
@@ -148,9 +160,10 @@ impl<'a> Fcx<'a> {
         Some(self.call(target, Some(e), List::EMPTY, List::EMPTY, NO, at, span))
     }
     fn lends_field(&mut self, t: Ty, name: Symbol) -> bool {
-        let Some((d, _)) = self.lending(t).and_then(|(_, lent)| lent.as_adt()) else { return false };
-        let Some(a) = self.cx.p.adts.get(&d) else { return false };
-        !a.is_enum && self.sees_fields(d) && self.place_of(d, &a.variants[0].fields, name, |f| f.name).is_some()
+        let Some((_, all)) = self.lending(t) else { return false };
+        all.iter().filter_map(|lent| lent.as_adt()).any(|(d, _)| {
+            self.cx.p.adts.get(&d).is_some_and(|a| !a.is_enum && self.sees_fields(d) && self.place_of(d, &a.variants[0].fields, name, |f| f.name).is_some())
+        })
     }
     pub fn as_view(&mut self, e: ExprId, t: Ty) -> Option<ExprId> {
         let span = self.span_of(e);

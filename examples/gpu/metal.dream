@@ -1,0 +1,161 @@
+@trusted
+
+use std.c.Foreign
+use std.intrinsics.slice_from_raw
+use std.objc.{NSError, NSString, Own, Problem, objc}
+
+foreign "Metal.framework" {
+    fn MTLCreateSystemDefaultDevice() -> ptr<MTLDevice>?
+}
+
+foreign struct Size { width: usize, height: usize, depth: usize }
+
+objc! {
+    from "Metal.framework"
+
+    pub protocol MTLDevice {
+        fn name(self) -> Own<NSString>
+        fn newLibraryWithSource(self, source: view NSString, options: view MTLCompileOptions?) -> Own<MTLLibrary>
+            fails Problem
+        fn newComputePipelineStateWithFunction(self, function: view MTLFunction) -> Own<MTLComputePipelineState>
+            fails Problem
+        fn newCommandQueue(self) -> Own<MTLCommandQueue>?
+        fn newBufferWithBytes(self, bytes: [u32], length: usize, options: usize) -> Own<MTLBuffer>?
+    }
+    pub class MTLCompileOptions {}
+    pub protocol MTLLibrary {
+        fn newFunctionWithName(self, name: view NSString) -> Own<MTLFunction>?
+    }
+    pub protocol MTLFunction {}
+    pub protocol MTLComputePipelineState {
+        fn threadExecutionWidth(self) -> usize
+    }
+    pub protocol MTLCommandQueue {
+        fn commandBuffer(self) -> Own<MTLCommandBuffer>?
+    }
+    pub protocol MTLCommandBuffer {
+        fn computeCommandEncoder(self) -> Own<MTLComputeCommandEncoder>?
+        fn addCompletedHandler(self, done: later fn(view MTLCommandBuffer))
+        fn commit(self)
+        fn waitUntilCompleted(self)
+        fn error(self) -> view NSError?
+    }
+    pub protocol MTLComputeCommandEncoder {
+        fn setComputePipelineState(self, state: view MTLComputePipelineState)
+        fn setBuffer(self, buffer: view MTLBuffer, offset: usize, atIndex: usize)
+        fn dispatchThreads(self, threads: Size, threadsPerThreadgroup: Size)
+        fn endEncoding(self)
+    }
+    pub protocol MTLBuffer {
+        fn contents(self) -> ptr<u32>
+        fn length(self) -> usize
+    }
+}
+
+@ordered
+pub struct Runs { completed: u32 = 0 }
+
+impl Runs {
+    fn add(mut self) { self.completed += 1 }
+}
+
+objc! {
+    pub class RunCounter with Runs {
+        fn add(mut self)
+    }
+}
+
+foreign fn completed(counter: view RunCounter, buffer: view MTLCommandBuffer)
+    needs Foreign
+{
+    if buffer.error() is None { counter.add() }
+}
+
+pub linear struct Gpu {
+    device: Own<MTLDevice>
+    queue: Own<MTLCommandQueue>
+    runs: Own<RunCounter>
+}
+
+pub linear struct Kernel {
+    state: Own<MTLComputePipelineState>
+}
+
+impl Gpu {
+    pub fn open() -> Gpu?
+        needs Foreign
+    {
+        let device: Own<MTLDevice> = Own.of(MTLCreateSystemDefaultDevice()?)
+        let Some(queue) = device.newCommandQueue() else {
+            device.release()
+            return None
+        }
+        Some(Gpu { device: move device, queue: move queue, runs: RunCounter.new(Runs {}) })
+    }
+    pub fn compile(self, source: str, name: str) -> Kernel
+        needs Foreign, Alloc
+        fails Problem
+    {
+        let text = NSString.of(source)
+        defer text.release()
+        let library = self.device.newLibraryWithSource(text.get(), None)?
+        defer library.release()
+        let title = NSString.of(name)
+        defer title.release()
+        let Some(function) = library.newFunctionWithName(title.get()) else {
+            panic("the library has no function `{name}`")
+        }
+        defer function.release()
+        Kernel { state: self.device.newComputePipelineStateWithFunction(function.get())? }
+    }
+    pub fn runs(self) -> u32
+        needs Foreign
+    {
+        self.runs.state().completed
+    }
+    pub fn run(self, kernel: Kernel, mut numbers: [u32])
+        needs Foreign
+    {
+        let Some(buffer) = self.device.newBufferWithBytes(numbers, numbers.len * 4, 0) else {
+            panic("no memory on the GPU")
+        }
+        defer buffer.release()
+        let Some(commands) = self.queue.commandBuffer() else {
+            panic("the queue takes no more work")
+        }
+        defer commands.release()
+        let Some(encoder) = commands.computeCommandEncoder() else {
+            panic("the queue takes no more work")
+        }
+        encoder.setComputePipelineState(kernel.state.get())
+        encoder.setBuffer(buffer.get(), 0, 0)
+        encoder.dispatchThreads(Size { width: numbers.len, height: 1, depth: 1 }, Size {
+            width: kernel.state.threadExecutionWidth(),
+            height: 1,
+            depth: 1
+        })
+        encoder.endEncoding()
+        encoder.release()
+        commands.addCompletedHandler(self.runs.get(), completed)
+        commands.commit()
+        commands.waitUntilCompleted()
+        numbers.copy_from(slice_from_raw(buffer.contents(), numbers.len))
+    }
+    pub fn close(move self)
+        needs Foreign
+    {
+        let Gpu { device, queue, runs } = move self
+        runs.release()
+        queue.release()
+        device.release()
+    }
+}
+
+impl Kernel {
+    pub fn release(move self)
+        needs Foreign
+    {
+        let Kernel { state } = move self
+        state.release()
+    }
+}

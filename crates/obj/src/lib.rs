@@ -8,6 +8,8 @@ pub const EXTERN_PREFIX: &str = "extern.";
 pub const EXPORT_PREFIX: &str = "export.";
 pub const MAY_BE_MISSING: char = '?';
 pub const THREAD_SLOT: i32 = -8;
+pub const SELECTORS: &str = "objc selector";
+pub const SELECTOR_PREFIX: &str = "objc.selector.";
 
 pub fn extern_name(symbol: &str, library: &str) -> String {
     format!("{EXTERN_PREFIX}{symbol}@{library}")
