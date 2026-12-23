@@ -100,7 +100,7 @@ fn execute(program: &Path, args: &[&str], stdin: &str) -> Ran {
 fn tempfile() -> std::fs::File {
     use std::sync::atomic::{AtomicU32, Ordering};
     static NEXT: AtomicU32 = AtomicU32::new(0);
-    let path = scratch().join(format!("stdin-{}", NEXT.fetch_add(1, Ordering::Relaxed)));
+    let path = scratch().join(format!("stdin-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
     let file = std::fs::File::options().read(true).write(true).create(true).truncate(true).open(&path).unwrap();
     std::fs::remove_file(path).unwrap();
     file

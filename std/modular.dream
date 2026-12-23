@@ -1,47 +1,9 @@
 use std.intrinsics.{black_box, mul_wide}
+use std.limbs.add_times
 
 @internal
 @inline
 pub fn mask_of(bit: u64) -> u64 { black_box(0 -% bit) }
-
-@internal
-@inline
-pub fn add_product(mut t: [u64], a: [u64], f: u64) -> u64
-    requires t.len == a.len
-{
-    var high = 0u64
-    var i = 0usize
-    while i + 4 <= t.len {
-        let (low0, high0) = mul_wide(a[i], f)
-        let (low1, high1) = mul_wide(a[i + 1], f)
-        let (low2, high2) = mul_wide(a[i + 2], f)
-        let (low3, high3) = mul_wide(a[i + 3], f)
-        let (p0, c0) = low0.overflowing_add(high)
-        let (p1, c1) = low1.carrying_add(high0, c0)
-        let (p2, c2) = low2.carrying_add(high1, c1)
-        let (p3, c3) = low3.carrying_add(high2, c2)
-        let top = high3 +% c3 as u64
-        let (s0, d0) = p0.overflowing_add(t[i])
-        let (s1, d1) = p1.carrying_add(t[i + 1], d0)
-        let (s2, d2) = p2.carrying_add(t[i + 2], d1)
-        let (s3, d3) = p3.carrying_add(t[i + 3], d2)
-        t[i] = s0
-        t[i + 1] = s1
-        t[i + 2] = s2
-        t[i + 3] = s3
-        high = top +% d3 as u64
-        i += 4
-    }
-    while i < t.len {
-        let (low, more) = mul_wide(a[i], f)
-        let (p, c) = low.overflowing_add(high)
-        let (s, d) = p.overflowing_add(t[i])
-        t[i] = s
-        high = more +% c as u64 +% d as u64
-        i += 1
-    }
-    high
-}
 
 const MOST: usize = 6
 const P256_TOP: u64 = 0xffffffff00000001
@@ -109,9 +71,9 @@ impl<const N: usize> Modulus<N> {
         var t = [0u64; MOST * 2]
         var top = 0u64
         for i in 0..N {
-            let carry = add_product(mut t[i..i + N], b[..], a[i])
+            let carry = add_times(mut t[i..i + N], b[..], a[i])
             let factor = t[i] *% self.inverse
-            let passed = add_product(mut t[i..i + N], self.m[..], factor)
+            let passed = add_times(mut t[i..i + N], self.m[..], factor)
             let (high, over) = top.overflowing_add(carry)
             let (last, more) = high.overflowing_add(passed)
             t[i + N] = last

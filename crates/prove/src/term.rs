@@ -6,8 +6,7 @@ newtype_index!(pub struct T, "t");
 
 pub const INF: i128 = i128::MAX;
 pub const NEG_INF: i128 = i128::MIN;
-const LARGEST_COEF: u128 = 1 << 100;
-const LARGEST_CONSTANT: u128 = LARGEST_COEF << 20;
+const COEF_LIMIT: i128 = 1 << 100;
 const MOST_TERMS: usize = 64;
 const MOST_UNWRAPPED: usize = 64;
 
@@ -167,13 +166,13 @@ impl Lin {
                 (self.v[i - 1].0, self.v[i - 1].1.checked_add(o.v[j - 1].1.checked_mul(c)?)?)
             };
             if n != 0 {
-                if n.unsigned_abs() > LARGEST_COEF {
+                if n.unsigned_abs() > COEF_LIMIT.unsigned_abs() {
                     return None;
                 }
                 r.v.push((t, n));
             }
         }
-        (r.k.unsigned_abs() <= LARGEST_CONSTANT).then_some(r)
+        (r.k.unsigned_abs() <= COEF_LIMIT.unsigned_abs() << 20).then_some(r)
     }
     fn sum(k: i128, mut terms: Vec<(T, i128)>) -> Option<Lin> {
         terms.sort_unstable_by_key(|x| x.0);
@@ -185,7 +184,7 @@ impl Lin {
             }
         }
         v.retain(|x| x.1 != 0);
-        (k.unsigned_abs() <= LARGEST_CONSTANT && v.iter().all(|x| x.1.unsigned_abs() <= LARGEST_COEF)).then_some(Lin { k, v })
+        (k.unsigned_abs() <= COEF_LIMIT.unsigned_abs() << 20 && v.iter().all(|x| x.1.unsigned_abs() <= COEF_LIMIT.unsigned_abs())).then_some(Lin { k, v })
     }
     pub fn coef(&self, t: T) -> i128 {
         self.v.iter().find(|x| x.0 == t).map_or(0, |x| x.1)

@@ -1,7 +1,9 @@
 use std.bytes.{copy_back, copy_over}
+use std.limbs
 use std.refs.Cells
 use std.room.Room
 use std.sync.Atomics
+use std.transform
 
 fn broken(which: usize, one: usize)
     needs Out, Alloc
@@ -10,6 +12,8 @@ fn broken(which: usize, one: usize)
     var v = [1, 2, 3].to_vec()
     var s: String = "abc".to_string()
     var b = [1u8; 4]
+    var w = [1u64; 8]
+    let u = [1u64; 8]
     match which {
         0 => { let _ = v.iter().step_by(one - 1).count() }
         1 => { let _ = v.iter().chunks(one - 1).count() }
@@ -62,6 +66,24 @@ fn broken(which: usize, one: usize)
             r.push(1)
             r.extend([7; 3])
         }
+        44 => { let _ = limbs.add(mut w[..big], u[..3], u[..big]) }
+        45 => { let _ = limbs.sub(mut w[..3], u[..3], u[..big]) }
+        46 => { let _ = limbs.add_to(mut w[..3], u[..big]) }
+        47 => { let _ = limbs.sub_from(mut w[..3], u[..big]) }
+        48 => { let _ = limbs.times(mut w[..big], u[..3], 5) }
+        49 => { let _ = limbs.add_times(mut w[..3], u[..big], 5) }
+        50 => { let _ = limbs.sub_times(mut w[..big], u[..3], 5) }
+        51 => { let _ = limbs.shift_up(mut w[..3], u[..3], one as u32 - 1) }
+        52 => { let _ = limbs.shift_down(mut w[..big], u[..3], 1) }
+        53 => { let _ = limbs.shift_up_here(mut w, one as u32 + 63) }
+        54 => limbs.shift_down_here(mut w, one as u32 - 1)
+        55 => limbs.square(mut w[..big], u[..3])
+        56 => limbs.multiply(mut w[..big], u[..3], u[..big])
+        57 => { let _ = limbs.reciprocal(one as u64) }
+        58 => { let _ = limbs.divide_one(mut w[..3], u[..big], limbs.Divisor.of(3)) }
+        59 => { let _ = limbs.Divisor.of(one as u64 - 1) }
+        60 => { let (mut a, d) = (u, u); limbs.divide(mut w[..3], mut a[..big + 1], d[..2]) }
+        61 => transform.multiply(mut w[..big], u[..3], u[..big])
         _ => { Out.println("none left"); return }
     }
     Out.println("it went on")

@@ -597,7 +597,8 @@ impl Grow {
         let fields: Vec<Expr> = fields.iter().map(|t| self.own(t, true, d.min(1))).collect();
         if let Some(l) = chosen.as_ref().and_then(root) {
             self.f.locals[l].hidden -= 1;
-            if fields.iter().any(|f| Uses::of(f).named.contains(&l)) {
+            let seen = &self.f.locals[l].origins;
+            if fields.iter().map(Uses::of).any(|u| u.named.contains(&l) || seen.iter().any(|o| u.takes(*o))) {
                 return None;
             }
             self.changed(l);

@@ -1,6 +1,7 @@
 use std.checksum.from_hex
 use std.digest.{Digest, HashKind, Hasher}
-use std.modular.{add_product, is_nothing, is_same, mask_of}
+use std.limbs.add_times
+use std.modular.{is_nothing, is_same, mask_of}
 use std.option.Option
 
 const MOST: usize = 128
@@ -86,9 +87,9 @@ impl Ring {
         var t = [0u64; MOST * 2]
         var top = 0u64
         for i in 0..size {
-            let carry = add_product(mut t[i..i + size], b[..size], a[i])
+            let carry = add_times(mut t[i..i + size], b[..size], a[i])
             let factor = t[i] *% self.inverse
-            let passed = add_product(mut t[i..i + size], self.n[..size], factor)
+            let passed = add_times(mut t[i..i + size], self.n[..size], factor)
             let (high, over) = top.overflowing_add(carry)
             let (last, more) = high.overflowing_add(passed)
             t[i + size] = last
@@ -325,7 +326,7 @@ impl RsaSecret {
         var sum: Number = [0; MOST]
         sum[..q.size].copy_from(b[..q.size])
         for i in 0..p.size {
-            let over = add_product(mut sum[i..i + q.size], q.n[..q.size], h[i])
+            let over = add_times(mut sum[i..i + q.size], q.n[..q.size], h[i])
             sum[i + q.size] = over
         }
         let ring = self.public.ring

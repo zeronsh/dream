@@ -166,7 +166,7 @@ pub fn holds(p: &Program, env: &[Bound], ty: Ty, t: TraitRef) -> bool {
     holds_in(p, env, ty, t, 0)
 }
 pub fn holds_in(p: &Program, env: &[Bound], ty: Ty, t: TraitRef, depth: u32) -> bool {
-    ty.has(flags::ERROR) || in_env(p, env, ty, t) || find_impl_in(p, env, t.def, ty, t.args, depth).is_some_and(|(im, _)| asks_more(p, im).is_none()) || builtin(p, env, ty, t)
+    ty.has(flags::ERROR) || in_env(p, env, ty, t) || find_impl_in(p, env, t.def, ty, t.args, depth).is_some_and(|(im, _)| asks_more(p, im).is_none()) || builtin(p, env, ty, t) || matches!(ty.kind(), TyKind::View(x) if only_reads(p, t.def) && holds_in(p, env, x, t, depth))
 }
 
 const OPERATORS: [&str; 22] = [

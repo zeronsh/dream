@@ -170,5 +170,11 @@ test "threads have names" {
 }
 
 test "cores" {
-    threads(|mut t| t.start(|| stay_on([0])?))?
+    provide Fs = OsFs {}
+    let outcome = try threads(|mut t| t.start(|| stay_on([0])?))
+    expect if Fs.exists("/proc/self/task") {
+        outcome is Ok(_)
+    } else {
+        outcome is Err(NotSupported)
+    }
 }

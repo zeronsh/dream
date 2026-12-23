@@ -269,13 +269,16 @@ pub fn write_quietly(fd: usize, at: usize, len: usize) -> isize {
     quietly(|| write(fd, at, len))
 }
 
+const NOT_CONNECTED_ON_MACOS: isize = -57
+
 pub fn send_file(socket: usize, file: usize, from: u64, len: usize) -> isize {
     if on_windows() { return NOT_SUPPORTED }
     if on_macos() {
         var sent = [len]
         let count = addr_of_mut(mut sent).address()
         let result = short(c_call("sendfile", file, socket, from as usize, count, 0, 0))
-        return if sent[0] > 0 || result == 0 { sent[0] as isize } else { result }
+        if sent[0] > 0 || result == 0 { return sent[0] as isize }
+        return if result == NOT_CONNECTED_ON_MACOS { BROKEN_PIPE } else { result }
     }
     let place = [from]
     quietly(|| linux(40, socket, file, slice_ptr(place).address(), len, 0, 0))
@@ -485,6 +488,9 @@ pub fn wait_among(at: usize, expected: u32, nanos: u64, processes: bool) {
         linux(202, at, how, expected as usize, slice_ptr(limit).address(), 0, 0)
     }
 }
+
+@inline
+pub fn wakes_in_order() -> bool { !on_macos() }
 
 @inline
 pub fn wake(at: usize, count: usize) { wake_among(at, count, false) }
@@ -2681,7 +2687,8 @@ pub fn listen(fd: usize) -> isize {
 pub fn finish_sending(fd: usize) -> isize {
     if on_windows() { return windows.finish_sending(fd) }
     if on_macos() {
-        short(c_call("shutdown", fd, 1, 0, 0, 0, 0))
+        let result = short(c_call("shutdown", fd, 1, 0, 0, 0, 0))
+        if result == NOT_CONNECTED_ON_MACOS { 0 } else { result }
     } else {
         linux(48, fd, 1, 0, 0, 0, 0)
     }
@@ -2895,8 +2902,8 @@ fn place_of_tuning(which: Tuning, v6: bool) -> (usize, usize) {
             MulticastEcho => if v6 { (V6, 11) } else { (0, 11) }
             MulticastHops => if v6 { (V6, 10) } else { (0, 10) }
             MulticastFrom => if v6 { (V6, 9) } else { (0, 9) }
-            JoinsGroup => if v6 { (V6, 12) } else { (0, 12) }
-            LeavesGroup => if v6 { (V6, 13) } else { (0, 13) }
+            JoinsGroup => if v6 { (V6, 12) } else { (0, 80) }
+            LeavesGroup => if v6 { (V6, 13) } else { (0, 81) }
         }
     }
     match which {
@@ -2920,10 +2927,31 @@ fn place_of_tuning(which: Tuning, v6: bool) -> (usize, usize) {
     }
 }
 
+const INVALID: isize = -22
+
+fn is_left_by_peer(fd: usize) -> bool {
+    var name = [0u8; 128]
+    var len = [128u32]
+    let into = addr_of_mut(mut name).address()
+    let bytes = addr_of_mut(mut len).address()
+    short(c_call("getpeername", fd, into, bytes, 0, 0, 0)) == INVALID
+}
+
 pub fn tune(fd: usize, which: Tuning, v6: bool, at: usize, len: usize) -> isize {
     let (level, option) = place_of_tuning(which, v6)
     if on_macos() {
-        short(c_call("setsockopt", fd, level, option, at, len, 0))
+        if !v6 && (which is JoinsGroup || which is LeavesGroup) {
+            const ADDRESS_OF_16_BYTES: u32 = 0x210
+            let [group, _, interface] = int_to_ptr<[u32; 3]>(at).load()
+            var asked = [0u32; 33]
+            asked[0] = interface
+            asked[1] = ADDRESS_OF_16_BYTES
+            asked[2] = group
+            let from = slice_ptr(asked).address()
+            return short(c_call("setsockopt", fd, level, option, from, 132, 0))
+        }
+        let result = short(c_call("setsockopt", fd, level, option, at, len, 0))
+        if result == INVALID && is_left_by_peer(fd) { 0 } else { result }
     } else {
         linux(54, fd, level, option, at, len, 0)
     }

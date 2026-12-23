@@ -119,6 +119,8 @@ fn size(t: Tree) -> usize { match t { Leaf => 1, Node(b) => b.items.iter().map(|
 #[test]
 fn accepts_generics_and_traits() {
     accept(&[
+        "trait Key { fn key(self) -> u64 }\nfn low<T: Key>(x: T, mask: u64) -> u64 { x.key() & mask }\nfn first<T: Key>(xs: [T]) -> u64 { low(xs[0], 7) }\nstruct Held<T> { x: T }\nimpl<T> Held<T> { fn seen(self) -> view T { self.x } }\nfn second<T: Key>(h: Held<T>) -> u64 { low(h.seen(), 7) }",
+        "fn five(stop: bool) -> i32 {\n let f = || { loop { if stop { return 4 } }\n 5 }\n f()\n}",
         "fn id<T>(x: T) -> T { x }\nfn two() -> (i32, str) { (id(1), id(\"a\")) }",
         "struct Pair<A, B> { a: A\n b: B }
 impl<A, B> Pair<A, B> { fn swap(self) -> Pair<B, A> where A: Copy, B: Copy { Pair { a: self.b, b: self.a } } }
