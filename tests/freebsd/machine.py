@@ -25,7 +25,8 @@ USER = "user"
 SHARED = ["crates", "std", "tests", "examples", "apps", "packages", "bench", "editors", "Cargo.toml", "Cargo.lock"]
 ALONE = {"budget", "cost", "waiting", "growth", "memory"}
 LIMIT = 1500
-TOOLS = {"node": "node", "git": "git", "python3": "python3", "objdump": "binutils"}
+SURROUNDINGS = "ulimit -s 8192 && PATH=/usr/local/bin:$PATH"
+TOOLS = {"node": "node", "git": "git", "python3": "python3", "objdump": "binutils", "bash": "bash"}
 
 FIRST_START = """#!/bin/sh
 pw useradd -n {user} -u 1000 -m -d /home/{user} -s /bin/sh -G wheel
@@ -139,6 +140,7 @@ def built(arguments):
 
 
 def send(programs):
+    there(f"mkdir -p {shlex.quote(str(ROOT))} && chown {USER}:{USER} {shlex.quote(str(ROOT))}", user="root", check=True)
     there_now = there(f"cd {shlex.quote(str(ROOT))} && find target -type f -exec stat -f '%N %z %m' {{}} +", capture_output=True, text=True).stdout.splitlines()
     facts = lambda name: f"{name} {(s := (ROOT / name).stat()).st_size} {int(s.st_mtime)}"
     listed = SHARED + [n for n in (str(p.relative_to(ROOT)) for p in programs) if facts(n) not in there_now]
@@ -164,7 +166,7 @@ def suite(arguments, only, threads):
     def one(test, threads):
         name, folder, file = test
         start = time.time()
-        line = f"cd {shlex.quote(str(folder))} && PATH=/usr/local/bin:$PATH RUST_TEST_THREADS={threads} RUST_BACKTRACE=0 timeout {LIMIT} {shlex.quote(str(file))} 2>&1"
+        line = f"cd {shlex.quote(str(folder))} && {SURROUNDINGS} RUST_TEST_THREADS={threads} RUST_BACKTRACE=0 timeout {LIMIT} {shlex.quote(str(file))} 2>&1"
         done = there(line, capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL)
         verdict = "passed" if done.returncode == 0 else "FAILED"
         counted = next((l for l in reversed(done.stdout.splitlines()) if l.startswith("test result")), "no result")
@@ -197,7 +199,8 @@ def expected(text):
 
 def programs(dream, only, threads):
     up()
-    found = [("test", p) for d in ("std", "tests/std") for p in sorted((ROOT / d).rglob("*.dream"))]
+    bring_tools()
+    found = [("test", p) for d in ("std", "tests/std") for p in sorted((ROOT / d).rglob("?*.dream"))]
     found += [("build", p) for d in ("tests/run", "tests/programs", "examples") for p in sorted((ROOT / d).rglob("*.dream")) if p.with_suffix(".expect").exists()]
     found = [(what, p.relative_to(ROOT), mode) for what, p in found for mode in ("--debug", "--release")]
     found = [c for c in found if not only or any(o in str(c[1]) for o in only)]
@@ -221,7 +224,7 @@ def programs(dream, only, threads):
             there(f"cat > {place}/{file.name} && chmod +x {place}/{file.name}", stdin=code, check=True)
         file.unlink()
         want = expected((ROOT / source).with_suffix(".expect").read_text()) if what == "build" else {"exit": 0, "args": "", "stdin": "", "stdout": None, "stderr": []}
-        line = f"cd {shlex.quote(str(ROOT))} && NO_COLOR=1 timeout {LIMIT} {place}/{file.name} {want['args']}; status=$?; rm {place}/{file.name}; exit $status"
+        line = f"cd {shlex.quote(str(ROOT))} && {SURROUNDINGS} NO_COLOR=1 timeout {LIMIT} {place}/{file.name} {want['args']}; status=$?; rm {place}/{file.name}; exit $status"
         ran = there(line, input=want["stdin"], capture_output=True, text=True, errors="replace")
         right = ran.returncode == want["exit"] and want["stdout"] in (None, ran.stdout) and all(s in ran.stderr for s in want["stderr"])
         return case, None if right else f"exit status {ran.returncode}\n{ran.stdout[-3000:]}{ran.stderr[-3000:]}"

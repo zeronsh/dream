@@ -129,7 +129,7 @@ impl Target {
         Target { form: Form::Static, moves_tasks: false, ..self }
     }
     pub const fn can_move_tasks(self) -> bool {
-        matches!((self.arch, self.os), (Arch::X64 | Arch::A64, Os::Linux) | (Arch::A64, Os::MacOs))
+        matches!((self.arch, self.os), (Arch::X64 | Arch::A64, Os::Linux | Os::FreeBsd) | (Arch::A64, Os::MacOs))
     }
     pub const fn is_bare(self) -> bool {
         matches!(self.os, Os::None)

@@ -337,10 +337,11 @@ pub fn send_file(socket: usize, file: usize, from: u64, len: usize) -> isize {
 }
 
 pub fn moves_between_sockets() -> bool {
-    !on_windows() && !on_macos() && !on_wasm()
+    !on_windows() && !on_bsd() && !on_wasm()
 }
 
 pub fn open_wide_pipe(bytes: usize) -> (isize, i32, i32) {
+    if on_bsd() { return (NOT_SUPPORTED, 0, 0) }
     var ends = [0i32; 2]
     let result = open_pipe(addr_of_mut(mut ends).cast<i32>())
     if result == 0 { linux(72, ends[1] as usize, 1031, bytes, 0, 0, 0) }
@@ -348,6 +349,7 @@ pub fn open_wide_pipe(bytes: usize) -> (isize, i32, i32) {
 }
 
 pub fn move_between(from: usize, to: usize, len: usize) -> isize {
+    if on_bsd() { return NOT_SUPPORTED }
     quietly(|| linux(275, from, 0, to, 0, len, 1))
 }
 
@@ -521,7 +523,7 @@ pub fn unmap(at: usize, bytes: usize) -> isize
 
 pub fn guard(at: usize, bytes: usize) {
     const INSTALLS_A_GUARD: usize = 102
-    if on_macos() || on_windows() || linux(28, at, bytes, INSTALLS_A_GUARD, 0, 0, 0) < 0 {
+    if on_bsd() || on_windows() || linux(28, at, bytes, INSTALLS_A_GUARD, 0, 0, 0) < 0 {
         forbid(at, bytes)
     }
 }
@@ -3819,7 +3821,9 @@ pub fn write_passed_file(control: usize, fd: usize) -> usize {
     }
 }
 
-pub fn room_for_passed_file() -> usize { if on_macos() { 16 } else { 20 } }
+pub fn room_for_passed_file() -> usize {
+    if on_macos() { 16 } else if on_freebsd() { 24 } else { 20 }
+}
 
 pub fn read_passed_file(message: ptr<u64>, control: usize) -> isize {
     let head = int_to_ptr<[u32; 5]>(control).load()
