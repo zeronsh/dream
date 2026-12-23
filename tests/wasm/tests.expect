@@ -25,6 +25,7 @@ wasi tests/std/cores_http.dream: tasks that move between cores
 wasi tests/std/cores_linear.dream: tasks that move between cores
 wasi tests/std/cores_net.dream: tasks that move between cores
 wasi tests/std/cores_sim.dream: tasks that move between cores
+wasi tests/std/cores_websocket.dream: tasks that move between cores
 wasi tests/std/dns.dream: it asks the system for something WebAssembly has no way to do; it needs `Net`: WASI preview 1 opens no connections
 wasi tests/std/fairness.dream: it asks the system for something WebAssembly has no way to do
 wasi tests/std/files.dream: it asks the system for something WebAssembly has no way to do
@@ -64,6 +65,7 @@ web tests/std/cores_http.dream: tasks that move between cores
 web tests/std/cores_linear.dream: tasks that move between cores
 web tests/std/cores_net.dream: tasks that move between cores
 web tests/std/cores_sim.dream: tasks that move between cores
+web tests/std/cores_websocket.dream: tasks that move between cores
 web tests/std/dns.dream: it asks the system for something WebAssembly has no way to do
 web tests/std/fairness.dream: it asks the system for something WebAssembly has no way to do
 web tests/std/files.dream: it asks the system for something WebAssembly has no way to do
