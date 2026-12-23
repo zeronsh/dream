@@ -127,6 +127,13 @@ callback std.thread.par_workers by std/walk.dream
 checked std.bytes.copy_back by tests/promises/broken_requirements.dream
 checked std.bytes.copy_over by tests/promises/broken_requirements.dream
 checked std.fmt.Fmt.byte by tests/promises/broken_requirements.dream
+checked std.gpu.Buffer<T>.read by tests/web/gpu.dream
+checked std.gpu.Buffer<T>.set by std/gpu.dream
+checked std.gpu.Buffer<T>.write by tests/web/gpu.dream
+checked std.gpu.ComputePass.dispatch by tests/web/gpu.dream
+checked std.gpu.DrawPass.draw by tests/fail/gpu_objects_end_once_and_are_not_used_after.dream
+checked std.gpu.DrawPass.draw_indexed by tests/web/gpu.dream
+checked std.gpu.Texture.of_pixels by tests/web/gpu.dream
 checked std.http.Block.after by std/http.dream
 checked std.http.Block.part by std/http.dream
 checked std.http.Block.put_at by std/http.dream
@@ -309,6 +316,14 @@ sealed std.fakenet.Kept by std/fakenet.dream
 sealed std.fmt.Fmt by tests/run/formatting.dream
 sealed std.fmt.Spec by std/fmt.dream
 sealed std.fonts.Fonts by tests/fail/on_aarch64-macos/pictures_made_by_hand.dream
+sealed std.gpu.Bindings by std/gpu.dream
+sealed std.gpu.Buffer by tests/web/gpu.dream
+sealed std.gpu.ComputePass by std/gpu.dream
+sealed std.gpu.ComputePipeline by tests/web/gpu.dream
+sealed std.gpu.DrawPass by tests/fail/gpu_objects_end_once_and_are_not_used_after.dream
+sealed std.gpu.DrawPipeline by tests/web/gpu.dream
+sealed std.gpu.Sampler by tests/web/gpu.dream
+sealed std.gpu.Texture by tests/web/gpu.dream
 sealed std.hash.Hasher by std/hash.dream
 sealed std.http.Block by std/http.dream
 sealed std.http.Connection by tests/std/http.dream
@@ -356,6 +371,7 @@ sealed std.os.Writer by std/os.dream
 sealed std.pattern.Cache by std/pattern.dream
 sealed std.pattern.Matcher by std/pattern.dream
 sealed std.patternliterals.Finder by std/patternliterals.dream
+sealed std.peer.Peer by tests/web/services.dream
 sealed std.port.Operation by std/port.dream
 sealed std.process.Child by std/process.dream
 sealed std.process.Children by std/process.dream

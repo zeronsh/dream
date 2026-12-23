@@ -50,7 +50,7 @@ std.sample 9
 std.screen 77
 std.seal 4
 std.shared 34
-std.sim 21
+std.sim 17
 std.simd 4
 std.slice 8
 std.sort 54
