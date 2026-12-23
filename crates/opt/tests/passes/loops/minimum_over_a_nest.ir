@@ -1,0 +1,31 @@
+func @closest(v0: ptr readonly nonnull) -> i32 export {
+b0:
+  v1 = iconst.i64 64
+  v2 = iconst.i32 2147483647
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  valid v0, v1 * 4
+  jump b2(v3, v2)
+b2(v25: i64, v26: i32):
+  v8 = add v25, v4
+  v21 = cmp.ult v8, v1
+  br v21, b8, b6(v26)
+b8:
+  v12 = addr v0 + v25 * 4 + 0
+  v13 = load.i32 v12 + 0 align 4
+  jump b4(v8, v26)
+b4(v22: i64, v23: i32):
+  v14 = addr v0 + v22 * 4 + 0
+  v15 = load.i32 v14 + 0 align 4
+  v16 = xor v13, v15
+  v31 = smin v16, v23
+  v19 = add v22, v4
+  v11 = cmp.ult v19, v1
+  br v11, b4(v19, v31), b9
+b9:
+  jump b6(v31)
+b6(v24: i32):
+  br v21, b2(v8, v24), b7
+b7:
+  ret v24
+}

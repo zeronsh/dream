@@ -1,0 +1,110 @@
+
+func @closest(v0: ptr readonly nonnull) -> i32 export {
+b0:
+  v1 = iconst.i64 64
+  v2 = iconst.i32 2147483647
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  valid v0, v1 * 4
+  jump b1(v3, v2)
+b1(v5: i64, v6: i32):
+  v7 = add v5, v4
+  v8 = cmp.ult v7, v1
+  br v8, b2, b15(v6)
+b2:
+  v9 = addr v0 + v5 * 4 + 0
+  v10 = load.i32 v9 + 0 align 4
+  v11 = iconst.i64 -1
+  v12 = mul v5, v11
+  v13 = iconst.i64 63
+  v14 = add v12, v13
+  v15 = iconst.i64 -32
+  v16 = and v14, v15
+  v17 = iconst.i64 32
+  v18 = cmp.uge v14, v17
+  br v18, b3, b6(v7, v6)
+b3:
+  v19 = vconst.i32x8 xffffff7fffffff7fffffff7fffffff7fffffff7fffffff7fffffff7fffffff7f
+  v20 = splat.i32x8 v10
+  v21 = iconst.i64 32
+  v22 = add v7, v16
+  jump b4(v19, v19, v19, v19, v7)
+b4(v23: i32x8, v24: i32x8, v25: i32x8, v26: i32x8, v27: i64):
+  v28 = addr v0 + v27 * 4 + 0
+  v29 = load.i32x8 v28 + 0 align 4
+  v30 = load.i32x8 v28 + 32 align 4
+  v31 = load.i32x8 v28 + 64 align 4
+  v32 = load.i32x8 v28 + 96 align 4
+  v33 = xor v20, v29
+  v34 = xor v20, v30
+  v35 = xor v20, v31
+  v36 = xor v20, v32
+  v37 = smin v33, v23
+  v38 = smin v34, v24
+  v39 = smin v35, v25
+  v40 = smin v36, v26
+  v41 = add v27, v21
+  v42 = cmp.ne v41, v22
+  br v42, b4(v37, v38, v39, v40, v41), b5(v37, v38, v39, v40, v41)
+b5(v43: i32x8, v44: i32x8, v45: i32x8, v46: i32x8, v47: i64):
+  v48 = smin v43, v44
+  v49 = smin v45, v46
+  v50 = smin v48, v49
+  v51 = reduce.smin v50
+  v52 = smin v6, v51
+  v53 = cmp.eq v16, v14
+  br v53, b14(v52), b6(v47, v52)
+b6(v54: i64, v55: i32):
+  v56 = cmp.ult v54, v1
+  assume v56
+  v57 = iconst.i64 -1
+  v58 = mul v54, v57
+  v59 = iconst.i64 64
+  v60 = add v58, v59
+  v61 = iconst.i64 -8
+  v62 = and v60, v61
+  v63 = iconst.i64 8
+  v64 = cmp.uge v60, v63
+  br v64, b7, b10(v54, v55)
+b7:
+  v65 = vconst.i32x8 xffffff7fffffff7fffffff7fffffff7fffffff7fffffff7fffffff7fffffff7f
+  v66 = splat.i32x8 v10
+  v67 = iconst.i64 8
+  v68 = add v54, v62
+  jump b8(v65, v54)
+b8(v69: i32x8, v70: i64):
+  v71 = addr v0 + v70 * 4 + 0
+  v72 = load.i32x8 v71 + 0 align 4
+  v73 = xor v66, v72
+  v74 = smin v73, v69
+  v75 = add v70, v67
+  v76 = cmp.ne v75, v68
+  br v76, b8(v74, v75), b9(v74, v75)
+b9(v77: i32x8, v78: i64):
+  v79 = reduce.smin v77
+  v80 = smin v55, v79
+  v81 = cmp.eq v62, v60
+  br v81, b13(v80), b10(v78, v80)
+b10(v82: i64, v83: i32):
+  v84 = cmp.ult v82, v1
+  assume v84
+  jump b11(v82, v83)
+b11(v85: i64, v86: i32):
+  v87 = addr v0 + v85 * 4 + 0
+  v88 = load.i32 v87 + 0 align 4
+  v89 = xor v10, v88
+  v90 = smin v89, v86
+  v91 = add v85, v4
+  v92 = cmp.ult v91, v1
+  br v92, b11(v91, v90), b12(v90)
+b12(v93: i32):
+  jump b13(v93)
+b13(v94: i32):
+  jump b14(v94)
+b14(v95: i32):
+  jump b15(v95)
+b15(v96: i32):
+  br v8, b1(v7, v96), b16(v96)
+b16(v97: i32):
+  ret v97
+}

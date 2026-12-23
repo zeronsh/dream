@@ -1110,8 +1110,7 @@ impl Gen<'_> {
                 continue;
             }
             let id = identity(r.op, ty);
-            let idempotent = matches!(r.op, RedOp::SMin | RedOp::SMax | RedOp::UMin | RedOp::UMax);
-            let init = if idempotent { self.splat(r.start, lanes) } else { self.splat_const(ty, lanes, id) };
+            let init = if carries_its_start(self.f, self.n, self.p, r) { self.splat(r.start, lanes) } else { self.splat_const(ty, lanes, id) };
             let count = if self.folds_masks(r) { 1 } else { count };
             let phis: Parts = (0..count).map(|_| self.phi(ty.vec(lanes), init)).collect();
             self.red_acc[k].phis = phis;
@@ -2170,7 +2169,7 @@ fn resume(g: &mut Gen, entry: &[Value], whole: Value, end: bool) -> Vec<Value> {
                 } else {
                     let parts = if end { g.red_acc[r].next.clone() } else { g.red_acc[r].phis.clone() };
                     let x = if g.folds_masks(red) { g.whole_mask(red.op, parts[0]) } else { sum_parts(g, red.op, parts) };
-                    if matches!(red.op, RedOp::SMin | RedOp::SMax | RedOp::UMin | RedOp::UMax) { x } else { g.emit(|e| e.bin(bin_of(red.op), red.start, x)) }
+                    if carries_its_start(g.f, g.n, p, red) { x } else { g.emit(|e| e.bin(bin_of(red.op), red.start, x)) }
                 }
             }
             Header::Rec(next) => {
@@ -2181,6 +2180,10 @@ fn resume(g: &mut Gen, entry: &[Value], whole: Value, end: bool) -> Vec<Value> {
         });
     }
     out
+}
+
+fn carries_its_start(f: &Function, n: &Nest, p: &Plan, r: &Red) -> bool {
+    matches!(r.op, RedOp::SMin | RedOp::SMax | RedOp::UMin | RedOp::UMax) && (n.loops.loops[p.l].parent.is_none() || f.as_iconst(r.start).is_some())
 }
 
 fn sum_parts(g: &mut Gen, op: RedOp, mut parts: Parts) -> Value {
