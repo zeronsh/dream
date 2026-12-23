@@ -2087,3 +2087,11 @@ pub ghost fn another_shape(
         (link == 0 || open[now as usize] == (shape < open.len as i64 && open[shape as usize]))
     ensures leaf_rule(open, s, m, c, q, now, link, name)
 {}
+
+pub ghost fn a_rule_says(s: Sense, m: usize, c: i64, q: i64, l: usize, o: i64)
+    requires m < BATCHES && l < BATCHES && group_rule(s, no_gap(), m, c, q, l as i64, o)
+    ensures s.list[l] == s.list[m] &&
+        s.base[l] == (if q == 0 { s.base[m] } else { end_of(s, o) }) &&
+        end_of(s, l as i64) == s.base[l] + s.size[l] &&
+        (q == c - 1 implies end_of(s, l as i64) == s.base[m] + s.size[m])
+{}

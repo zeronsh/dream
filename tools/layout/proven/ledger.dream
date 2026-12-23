@@ -479,3 +479,47 @@ pub ghost fn another_pitch_is_right<F: Font>(
         e.shape != 0
     ensures is_entry_right(font, shapes, at, e, h, opened, p, p, under, held, x)
 {}
+
+pub ghost fn a_group_entry<F: Font>(
+    font: F,
+    shapes: [Shape],
+    at: Spot,
+    e: Seen,
+    h: Head,
+    opened: bool,
+    pitch: i64,
+    gap: i64,
+    under: i64,
+    held: i64,
+    x: Work
+)
+    requires is_entry_right(font, shapes, at, e, h, opened, pitch, gap, under, held, x) &&
+        e.shape == 0
+    ensures gap == 0 && under == pitch && is_group_worth(at, bare(e), h)
+{}
+
+pub ghost fn an_entry_is_flagged<F: Font>(
+    font: F,
+    shapes: [Shape],
+    at: Spot,
+    e: Seen,
+    h: Head,
+    opened: bool,
+    pitch: i64,
+    gap: i64,
+    under: i64,
+    held: i64,
+    x: Work
+)
+    requires is_entry_right(font, shapes, at, e, h, opened, pitch, gap, under, held, x) &&
+        e.shape != 0
+    ensures 0 < e.shape &&
+        e.shape < shapes.len as i64 &&
+        gap == pitch &&
+        (opened implies under == gap_of(shapes[e.shape as usize])) &&
+        is_flagged(shapes[e.shape as usize], at, bare(e), h)
+    ensures is_broad(font, shapes[e.shape as usize], at, bare(e), h, x.gw, x.wide) &&
+        is_high(font, shapes[e.shape as usize], at, bare(e), h, x.wide, x.gh, x.tall, x.gr) &&
+        is_meant(shapes[e.shape as usize], at, bare(e), h, held, x.wide, x.gr) &&
+        is_stretched(shapes[e.shape as usize], x.wide, x.gr)
+{}

@@ -362,3 +362,26 @@ pub ghost fn it_is_bent<F: Font>(
     assert forall w in 0 - FAR..FAR + 1: is_offer(bt, w) == is_offer(at, w) &&
         own_of(s, bt, e, wide, w) == own_of(s, at, e, wide, w)
 }
+
+pub ghost fn what_is_flagged(s: Shape, at: Spot, e: Seen, h: Head)
+    requires is_flagged(s, at, e, h)
+    ensures at.root || at.bent || lies_along(s, at.row).pull == 0
+    ensures at.row && lies_along(s, true).pull == 0 implies e.low == 0 && e.high == 0
+    ensures 0 <= e.long &&
+        e.long <= LIMIT &&
+        0 <= e.deep &&
+        e.deep <= LIMIT &&
+        0 <= e.low &&
+        0 <= e.high &&
+        (s.open < 4096 && e.link != 0 implies h.row == (s.parts[s.open % 4096].look.kids == Row))
+{}
+
+pub ghost fn a_group_says(at: Spot, e: Seen, h: Head)
+    requires is_group_worth(at, e, h)
+    ensures e.long == h.extent &&
+        (at.row || at.known implies e.deep == h.peak && (h.known || h.row)) &&
+        e.low == h.low &&
+        e.high == h.high &&
+        h.row == at.row &&
+        (at.bent || !h.bent)
+{}

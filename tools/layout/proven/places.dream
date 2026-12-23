@@ -627,3 +627,21 @@ pub ghost fn the_run_is_known(t: Tree, s: Sense, g: Gap, x: usize)
 {
     assert is_known_run(t, x)
 }
+
+pub ghost fn a_link_is_lower(t: Tree, s: Sense, g: Gap, x: usize, q: usize)
+    requires all_hold(t, s, g) &&
+        x < t.store.batches.len &&
+        q < t.store.batches[x].count as usize &&
+        t.store.batches[x].count as usize <= FULL &&
+        is_opened(t.open, t.store.batches[x], q)
+    ensures 0 < nth(t.store.batches[x], LINK, q) &&
+        nth(t.store.batches[x], LINK, q) < t.store.batches.len as i64 &&
+        if nth(t.store.batches[x], SHAPE, q) == 0 {
+            t.level[x] > t.level[nth(t.store.batches[x], LINK, q) as usize] &&
+                t.depth[x] == t.depth[nth(t.store.batches[x], LINK, q) as usize]
+        } else {
+            t.depth[nth(t.store.batches[x], LINK, q) as usize] > t.depth[x]
+        }
+{
+    all_tells(t, s, g, x, q)
+}
