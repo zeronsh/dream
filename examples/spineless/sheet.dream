@@ -1,0 +1,723 @@
+use field.{Change, Field}
+use layout.Layout
+use rules.{ANY, FILL, Kids, NOTHING, Span, Style, WIDEST, fixed}
+use std.c.Foreign
+use std.fonts.{Font, Fonts, Line}
+use std.metal.Gpu
+use std.paint.{Color, Look, Painter}
+use std.screen.{Act, Area, Cursor, Edit, Event, Held, Node, Phase, Place, Role, Size, State}
+
+pub struct Item {
+    words: String
+    is_done: bool = false
+}
+
+@derive(Eq, Debug)
+pub enum Show { All, Open, Finished }
+
+const SHOWS: [Show; 3] = [All, Open, Finished]
+const SIDE: i32 = 208
+const EDGE: i32 = 36
+const ROW: i32 = 46
+const TOP: i32 = 52
+const FIELD: i32 = 42
+const LARGEST: i32 = 16384
+const FIRST_ITEM: u32 = 100
+const FIELD_NODE: u32 = 10
+const HEAD_NODE: u32 = 11
+const LIST_NODE: u32 = 12
+const COUNT_NODE: u32 = 13
+const FIRST_SHOW: u32 = 1
+
+struct Colors {
+    back: Color
+    side: Color
+    line: Color
+    card: Color
+    words: Color
+    quiet: Color
+    faint: Color
+    accent: Color
+    on_accent: Color
+    chosen: Color
+    shade: Color
+}
+
+fn colors(is_dark: bool) -> Colors {
+    if is_dark {
+        Colors {
+            back: Color.of(0x17171b),
+            side: Color.of(0x1f1f25),
+            line: Color.of(0xffffff, 0.09),
+            card: Color.of(0x24242b),
+            words: Color.of(0xf0f0f4),
+            quiet: Color.of(0x9d9dab),
+            faint: Color.of(0x6c6c79),
+            accent: Color.of(0xff8a5c),
+            on_accent: Color.of(0x26120a),
+            chosen: Color.of(0xffffff, 0.08),
+            shade: Color.of(0x000000, 0.35)
+        }
+    } else {
+        Colors {
+            back: Color.of(0xfbfaf8),
+            side: Color.of(0xf1efeb),
+            line: Color.of(0x1d1408, 0.10),
+            card: Color.of(0xffffff),
+            words: Color.of(0x211d19),
+            quiet: Color.of(0x77706a),
+            faint: Color.of(0xa8a19a),
+            accent: Color.of(0xe0592a),
+            on_accent: Color.of(0xffffff),
+            chosen: Color.of(0x1d1408, 0.07),
+            shade: Color.of(0x1d1408, 0.10)
+        }
+    }
+}
+
+@derive(Eq)
+enum Under {
+    Nothing
+    Show(usize)
+    Field
+    Check(usize)
+    Remove(usize)
+    Row(usize)
+}
+
+fn heading(show: Show) -> str {
+    match show {
+        All => "Everything"
+        Open => "Still open"
+        Finished => "Finished"
+    }
+}
+
+const ROOT: usize = 0
+const SIDE_BOX: usize = 1
+const SPACE: usize = 2
+const SHOW: usize = 3
+const MAIN: usize = 6
+const TITLES: usize = 7
+const HEAD: usize = 8
+const BAR: usize = 9
+const FIELD_BOX: usize = 10
+const LIST: usize = 11
+const ROWS: usize = 12
+
+struct Boxes {
+    layout: Layout
+    all: Vec<usize>
+
+    invariant forall i in 0..all.len: layout.has(all[i])
+}
+
+fn box(width: Span, height: Span, padding: i32, gap: i32, kids: Kids) -> Style
+    requires width.most <= WIDEST && height.most <= WIDEST
+    requires 0 <= padding && padding <= WIDEST / 2 && 0 <= gap && gap <= WIDEST
+{
+    Style {
+        width,
+        height,
+        words: NOTHING,
+        margin: 0,
+        padding,
+        gap,
+        kids,
+        along: Start,
+        across: Start
+    }
+}
+
+fn column(width: Span, height: Span, padding: i32 = 0, gap: i32 = 0) -> Style
+    requires width.most <= WIDEST && height.most <= WIDEST
+    requires 0 <= padding && padding <= WIDEST / 2 && 0 <= gap && gap <= WIDEST
+{
+    box(width, height, padding, gap, Column)
+}
+
+fn new_boxes() -> Boxes
+    needs Alloc
+{
+    let layout = Layout.new(box(ANY, ANY, 0, 0, Row))
+    var b = Boxes { layout: move layout, all: [0] }
+    b.add(ROOT, ROOT, column(fixed(SIDE), FILL, 12, 4))
+    b.add(SIDE_BOX, ROOT, column(FILL, fixed(TOP - 4)))
+    for i in 0..3 { b.add(SIDE_BOX, SPACE + i, column(FILL, fixed(32))) }
+    b.add(ROOT, SIDE_BOX, column(FILL, FILL, EDGE, 18))
+    b.add(MAIN, ROOT, column(FILL, ANY, 0, 10))
+    b.add(TITLES, ROOT, column(FILL, fixed(44)))
+    b.add(TITLES, HEAD, column(FILL, fixed(6)))
+    b.add(MAIN, TITLES, column(FILL, fixed(FIELD)))
+    b.add(MAIN, FIELD_BOX, column(FILL, ANY))
+    b
+}
+
+fn place_of(l: Layout, box: usize) -> Place
+    requires l.has(box)
+{
+    if box == 0 { return Place {} }
+    let around = place_of(l, l.parent(box))
+    let (x, y) = l.position(box)
+    Place { x: around.x + x as f64, y: around.y + y as f64 }
+}
+
+impl Boxes {
+    fn box(self, i: usize) -> usize
+        ensures self.layout.has(result)
+    {
+        if i >= self.all.len { panic("the page has no box {i}") }
+        self.all[i]
+    }
+    fn add(mut self, in_box: usize, after: usize, style: Style)
+        needs Alloc
+    {
+        let (p, left) = (self.box(in_box), self.box(after))
+        if left != 0 && self.layout.parent(left) != p { panic("box {after} is not in {in_box}") }
+        let Some(made) = self.layout.add(p, left, style) else { panic("the page is full") }
+        self.all.push(made)
+    }
+    fn style(mut self, i: usize, style: Style) {
+        let box = self.box(i)
+        self.layout.style(box, style)
+    }
+    fn area(self, i: usize) -> Area {
+        let box = self.box(i)
+        let (width, height) = self.layout.size(box)
+        Area {
+            at: place_of(self.layout, box),
+            size: Size { width: width as f64, height: height as f64 }
+        }
+    }
+    fn resize(mut self, width: i32, height: i32)
+        requires 0 <= width && width <= WIDEST && 0 <= height && height <= WIDEST
+    {
+        self.layout.resize(width, height)
+    }
+    fn settle(mut self) { self.layout.relayout() }
+    fn arrange(mut self, size: Size, rows: usize)
+        needs Alloc
+    {
+        let width = (size.width as i32).clamp(SIDE + 200, LARGEST)
+        let height = (size.height as i32).clamp(200, LARGEST)
+        self.resize(width, height)
+        for i in ROWS..max(self.all.len, ROWS + rows) {
+            let style = column(FILL, fixed(if i < ROWS + rows { ROW } else { 0 }))
+            if i < self.all.len {
+                self.style(i, style)
+            } else {
+                self.add(LIST, if i == ROWS { ROOT } else { i - 1 }, style)
+            }
+        }
+        self.settle()
+    }
+}
+
+pub linear struct Page {
+    items: Vec<Item>
+    field: Field
+    show: Show = All
+    state: State
+    boxes: Boxes
+    fonts: Fonts
+    under: Under = Nothing
+    scrolled: f64 = 0.0
+    done_part: f64 = 0.0
+    has_field: bool = true
+    title: Font
+    text: Font
+    small: Font
+    mark: Font
+}
+
+pub struct Answer {
+    draws: bool = false
+    asks: Edit? = None
+    cursor: Cursor = Arrow
+    tells: bool = false
+}
+
+fn middle(area: Area, line: Line) -> f64 {
+    area.at.y + (area.size.height + line.ascent - line.descent) / 2.0
+}
+
+impl Page {
+    pub fn new(state: State) -> Page
+        needs Foreign, Alloc
+    {
+        var fonts = Fonts.new()
+        let title = fonts.system(28.0, Bold)
+        let text = fonts.system(14.0)
+        let small = fonts.system(12.0, Medium)
+        let mark = fonts.system(11.0, Bold)
+        var page = Page {
+            items: [],
+            field: Field {},
+            state,
+            boxes: new_boxes(),
+            fonts: move fonts,
+            title,
+            text,
+            small,
+            mark
+        }
+        page.arrange()
+        page
+    }
+    pub fn close(move self)
+        needs Foreign
+    {
+        let Page { fonts, .. } = move self
+        fonts.close()
+    }
+    pub fn add_item(mut self, words: str, is_done: bool = false)
+        needs Alloc
+    {
+        if words.trim().is_empty() { return }
+        self.items.push(Item { words: words.trim().to_string(), is_done })
+        self.arrange()
+    }
+    pub fn clear_finished(mut self)
+        needs Alloc
+    {
+        self.items.retain(|i| !i.is_done)
+        self.arrange()
+    }
+    pub fn list(self) -> Vec<usize>
+        needs Alloc
+    {
+        self.items
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| match self.show {
+                All => true
+                Open => !item.is_done
+                Finished => item.is_done
+            })
+            .map(|(i, _)| i)
+            .collect()
+    }
+    pub fn arrange(mut self)
+        needs Alloc
+    {
+        self.boxes.arrange(self.state.size, self.list().len)
+        self.scrolled = self.scrolled.clamp(0.0, self.farthest())
+    }
+    fn count(self, show: Show) -> usize {
+        self.items.iter().filter(|i| show == All || i.is_done == (show == Finished)).count()
+    }
+    fn view_of_list(self) -> Area {
+        let a = self.boxes.area(LIST)
+        Area.of(
+            a.at.x,
+            a.at.y,
+            self.boxes.area(FIELD_BOX).size.width,
+            max(self.state.size.height - a.at.y, 0.0)
+        )
+    }
+    fn farthest(self) -> f64 {
+        let content = self.boxes.area(LIST).size.height + 20.0
+        max(content - self.view_of_list().size.height, 0.0)
+    }
+    fn row(self, i: usize) -> Area {
+        let a = self.boxes.area(ROWS + i)
+        Area.of(a.at.x, a.at.y - self.scrolled, a.size.width, a.size.height)
+    }
+    fn check(self, i: usize) -> Area {
+        let r = self.row(i)
+        Area.of(r.at.x + 14.0, r.at.y + (r.size.height - 20.0) / 2.0, 20.0, 20.0)
+    }
+    fn remove(self, i: usize) -> Area {
+        let r = self.row(i)
+        Area.of(r.at.x + r.size.width - 36.0, r.at.y + (r.size.height - 24.0) / 2.0, 24.0, 24.0)
+    }
+    fn under(self, at: Place) -> Under
+        needs Alloc
+    {
+        for i in 0..3 {
+            if self.boxes.area(SHOW + i).has(at) { return Show(i) }
+        }
+        if self.boxes.area(FIELD_BOX).has(at) { return Field }
+        if !self.view_of_list().has(at) { return Nothing }
+        for i in 0..self.list().len {
+            if self.remove(i).has(at) { return Remove(i) }
+            if self.check(i).has(at) { return Check(i) }
+            if self.row(i).has(at) { return Row(i) }
+        }
+        Nothing
+    }
+    fn toggle(mut self, i: usize)
+        needs Alloc
+    {
+        let item = self.list()[i]
+        self.items[item].is_done = !self.items[item].is_done
+        self.arrange()
+    }
+    fn words_start(self) -> f64 { self.boxes.area(FIELD_BOX).at.x + 14.0 }
+    fn turn_to(mut self, i: usize)
+        needs Alloc
+    {
+        self.show = SHOWS[i]
+        self.scrolled = 0.0
+        self.arrange()
+    }
+    pub fn caret(mut self) -> Area?
+        needs Foreign, Alloc
+    {
+        if !self.has_field { return None }
+        let line = self.fonts.line(self.text, self.field.shown())
+        let a = self.boxes.area(FIELD_BOX)
+        Some(Area.of(
+            self.words_start() + line.x_of(self.field.caret()),
+            a.at.y + 11.0,
+            1.0,
+            a.size.height - 22.0
+        ))
+    }
+    pub fn take(mut self, event: Event) -> Answer
+        needs Foreign, Alloc
+    {
+        match event {
+            Changed(state) => {
+                self.state = state
+                self.arrange()
+                Answer { draws: true, tells: true }
+            }
+            Moved { at, .. } => {
+                let under = self.under(at)
+                let draws = under != self.under
+                self.under = under
+                let cursor = match under {
+                    Field => Cursor.Text
+                    Nothing | Row(_) => Cursor.Arrow
+                    Show(_) | Check(_) | Remove(_) => Cursor.Hand
+                }
+                Answer { draws, cursor }
+            }
+            PointerLeft => {
+                let draws = self.under != Nothing
+                self.under = Nothing
+                Answer { draws }
+            }
+            Pushed { at, button, clicks, held } => {
+                if button != Main { return Answer {} }
+                match self.under(at) {
+                    Show(i) => self.turn_to(i)
+                    Check(i) => self.toggle(i)
+                    Remove(i) => {
+                        let item = self.list()[i]
+                        self.items.remove(item)
+                        self.arrange()
+                    }
+                    Row(i) => if clicks == 2 { self.toggle(i) }
+                    Field => {
+                        let line = self.fonts.line(self.text, self.field.text)
+                        let to = line.nearest(at.x - self.words_start())
+                        self.field.to = to
+                        if !held.shift { self.field.from = to }
+                        if clicks > 1 { self.field.take(Edit { what: SelectAll, selects: false }) }
+                        self.has_field = true
+                    }
+                    Nothing => self.has_field = false
+                }
+                self.under = self.under(at)
+                Answer {
+                    draws: true,
+                    tells: true,
+                    cursor: if self.under == Field { Text } else { Arrow }
+                }
+            }
+            Scrolled { y, .. } => {
+                let to = (self.scrolled - y).clamp(0.0, self.farthest())
+                let draws = to != self.scrolled
+                self.scrolled = to
+                Answer { draws, tells: draws }
+            }
+            Text(_) | Composing { .. } | Edit { .. } => {
+                if !self.has_field { return Answer {} }
+                match self.field.take(event) {
+                    Nothing => Answer {}
+                    Looks => Answer { draws: true }
+                    Words => Answer { draws: true, tells: true }
+                    Done => {
+                        let words = self.field.text.clone()
+                        self.field.set("")
+                        self.add_item(words)
+                        if self.show == Finished { self.turn_to(0) }
+                        self.scrolled = self.farthest()
+                        Answer { draws: true, tells: true }
+                    }
+                    GivenUp => {
+                        self.field.set("")
+                        Answer { draws: true, tells: true }
+                    }
+                    Wants(what) => Answer { asks: Some(what) }
+                }
+            }
+            Dropped { clip, .. } => {
+                for file in clip.files { self.add_item(file.rsplit("/").next().or(file)) }
+                if clip.text is Some(text) { for line in text.lines() { self.add_item(line) } }
+                Answer { draws: true, tells: true }
+            }
+            Act { node, what } => {
+                match what {
+                    Press if node >= FIRST_ITEM => self.toggle((node - FIRST_ITEM) as usize)
+                    Press if node >= FIRST_SHOW && node < FIRST_SHOW + 3 => {
+                        self.turn_to((node - FIRST_SHOW) as usize)
+                    }
+                    Focus if node == FIELD_NODE => self.has_field = true
+                    SetText(words) if node == FIELD_NODE => self.field.set(words)
+                    _ => {}
+                }
+                Answer { draws: true, tells: true }
+            }
+            Read => Answer { tells: true }
+            _ => Answer {}
+        }
+    }
+    fn say(mut self, mut p: Painter, font: Font, text: str, x: f64, area: Area, color: Color) -> f64
+        needs Foreign, Alloc
+    {
+        let line = self.fonts.line(font, text)
+        p.text(self.fonts, line, Place { x, y: middle(area, line) }, color)
+        line.width
+    }
+    fn paint_side(mut self, mut p: Painter, c: Colors)
+        needs Foreign, Alloc
+    {
+        let side = self.boxes.area(SIDE_BOX)
+        p.fill(side, Look { fill: c.side })
+        p.fill(Area.of(side.size.width - 1.0, 0.0, 1.0, side.size.height), Look { fill: c.line })
+        for (i, show) in SHOWS.iter().enumerate() {
+            let name = heading(show)
+            let a = self.boxes.area(SHOW + i)
+            let is_shown = self.show == SHOWS[i]
+            if is_shown || self.under == Show(i) {
+                let fill = if is_shown { c.chosen } else { c.chosen.fade(0.5) }
+                p.fill(a, Look { fill, round: 8.0 })
+            }
+            let color = if is_shown { c.words } else { c.quiet }
+            self.say(mut p, self.text, name, a.at.x + 12.0, a, color)
+            let number = "{self.count(SHOWS[i])}"
+            let width = self.fonts.line(self.small, number).width
+            self.say(mut p, self.small, number, a.at.x + a.size.width - 12.0 - width, a, c.faint)
+        }
+    }
+    fn paint_field(mut self, mut p: Painter, c: Colors)
+        needs Foreign, Alloc
+    {
+        let a = self.boxes.area(FIELD_BOX)
+        let has_focus = self.has_field && self.state.is_focused
+        if has_focus {
+            let ring = Area.of(a.at.x - 3.0, a.at.y - 3.0, a.size.width + 6.0, a.size.height + 6.0)
+            p.fill(ring, Look { fill: c.accent.fade(0.22), round: 13.0 })
+        }
+        let edge_color = if has_focus { c.accent } else { c.line }
+        p.fill(a, Look { fill: c.card, round: 10.0, edge: 1.0, edge_color })
+        p.clip(Some(Area.of(a.at.x + 8.0, a.at.y, a.size.width - 16.0, a.size.height)))
+        let start = self.words_start()
+        let shown = self.field.shown()
+        let line = self.fonts.line(self.text, shown)
+        let base = middle(a, line)
+        let (top, height) = (a.at.y + 11.0, a.size.height - 22.0)
+        let is_composing = !self.field.composing.is_empty()
+        if has_focus && !is_composing && self.field.from != self.field.to {
+            let (from, to) = (line.x_of(self.field.low()), line.x_of(self.field.high()))
+            p.fill(Area.of(start + from, top, to - from, height), Look {
+                fill: c.accent.fade(0.28),
+                round: 3.0
+            })
+        }
+        if shown.is_empty() {
+            self.say(mut p, self.text, "Add something and press return", start, a, c.faint)
+        } else {
+            p.text(self.fonts, line, Place { x: start, y: base }, c.words)
+        }
+        if is_composing {
+            let from = line.x_of(self.field.low())
+            let to = line.x_of(self.field.low() + self.field.composing.len)
+            p.fill(Area.of(start + from, base + 3.0, to - from, 1.5), Look { fill: c.accent })
+        }
+        if has_focus {
+            let x = start + line.x_of(self.field.caret())
+            p.fill(Area.of(x - 1.5, top, 1.5, height), Look { fill: c.accent })
+        }
+        p.clip(None)
+    }
+    fn paint_rows(mut self, mut p: Painter, c: Colors)
+        needs Foreign, Alloc
+    {
+        let list = self.list()
+        let seen = self.view_of_list()
+        if list.is_empty() {
+            let words = if self.items.is_empty() { "Nothing to do yet" } else { "Nothing here" }
+            let a = Area.of(seen.at.x, seen.at.y, seen.size.width, 90.0)
+            let width = self.fonts.line(self.text, words).width
+            self.say(mut p, self.text, words, a.at.x + (a.size.width - width) / 2.0, a, c.faint)
+            return
+        }
+        p.clip(Some(Area.of(seen.at.x, seen.at.y, seen.size.width, seen.size.height)))
+        for (i, item) in list.iter().enumerate() {
+            let a = self.row(i)
+            if a.at.y > seen.at.y + seen.size.height || a.at.y + a.size.height < seen.at.y {
+                continue
+            }
+            let is_done = self.items[item].is_done
+            let is_under = self.under == Row(i) || self.under == Check(i) || self.under == Remove(i)
+            if is_under { p.fill(a, Look { fill: c.chosen.fade(0.7), round: 10.0 }) }
+            if i > 0 && !is_under && self.under != Row(i - 1) {
+                p.fill(Area.of(a.at.x + 46.0, a.at.y, a.size.width - 46.0, 1.0), Look {
+                    fill: c.line.fade(0.7)
+                })
+            }
+            let check = self.check(i)
+            if is_done {
+                p.fill(check, Look { fill: c.accent, round: 10.0 })
+                self.say(mut p, self.mark, "✓", check.at.x + 5.5, check, c.on_accent)
+            } else {
+                let edge_color = if self.under == Check(i) { c.accent } else { c.faint }
+                p.fill(check, Look { edge: 1.5, edge_color, round: 10.0 })
+            }
+            let words = self.items[item].words.clone()
+            let x = a.at.x + 46.0
+            p.clip(Some(Area.of(x, max(a.at.y, seen.at.y), a.size.width - 90.0, a.size.height)))
+            let width =
+                self.say(mut p, self.text, words, x, a, if is_done { c.faint } else { c.words })
+            if is_done {
+                p.fill(Area.of(x, a.at.y + a.size.height / 2.0 + 0.5, width, 1.0), Look {
+                    fill: c.faint
+                })
+            }
+            p.clip(Some(seen))
+            if is_under {
+                let r = self.remove(i)
+                if self.under == Remove(i) { p.fill(r, Look { fill: c.chosen, round: 12.0 }) }
+                let half = self.fonts.line(self.text, "×").width / 2.0
+                self.say(mut p, self.text, "×", r.at.x + 12.0 - half, r, c.quiet)
+            }
+        }
+        p.clip(None)
+    }
+    pub fn paint(mut self, mut p: Painter, gpu: Gpu) -> bool
+        needs Foreign, Alloc
+    {
+        let c = colors(self.state.is_dark)
+        p.begin(gpu, self.state.size, self.state.scale)
+        self.paint_side(mut p, c)
+        let head = self.boxes.area(HEAD)
+        let heading = heading(self.show)
+        self.say(mut p, self.title, heading, head.at.x, head, c.words)
+        let (done, all) = (self.count(Finished), self.items.len)
+        let counted = "{done} of {all} done"
+        let width = self.fonts.line(self.small, counted).width
+        let low = Area.of(head.at.x, head.at.y + 8.0, head.size.width, head.size.height - 8.0)
+        self.say(mut p, self.small, counted, head.at.x + head.size.width - width, low, c.quiet)
+        let bar = self.boxes.area(BAR)
+        p.fill(bar, Look { fill: c.chosen, round: 3.0 })
+        let wanted = if all == 0 { 0.0 } else { done as f64 / all as f64 }
+        let step = (wanted - self.done_part) * 0.2
+        self.done_part = if step.abs() < 0.0005 { wanted } else { self.done_part + step }
+        if self.done_part > 0.0 {
+            let part = max(bar.size.width * self.done_part, 6.0)
+            p.fill(Area.of(bar.at.x, bar.at.y, part, bar.size.height), Look {
+                fill: c.accent,
+                round: 3.0
+            })
+        }
+        self.paint_field(mut p, c)
+        self.paint_rows(mut p, c)
+        self.done_part != wanted
+    }
+    pub fn background(self) -> [f64; 4] {
+        let b = colors(self.state.is_dark).back
+        [b.red as f64, b.green as f64, b.blue as f64, 1.0]
+    }
+    pub fn nodes(self) -> Vec<Node> from self
+        needs Alloc
+    {
+        let b = self.boxes
+        var all: Vec<Node> = []
+        for (i, show) in SHOWS.iter().enumerate() {
+            let name = heading(show)
+            all.push(Node {
+                id: FIRST_SHOW + i as u32,
+                role: Button,
+                name,
+                area: b.area(SHOW + i),
+                is_on: self.show == SHOWS[i]
+            })
+        }
+        all.push(Node {
+            id: HEAD_NODE,
+            role: Heading,
+            name: heading(self.show),
+            area: b.area(HEAD)
+        })
+        all.push(Node {
+            id: FIELD_NODE,
+            role: TextField,
+            name: "Something to add",
+            value: self.field.text,
+            area: b.area(FIELD_BOX),
+            is_focused: self.has_field
+        })
+        all.push(Node {
+            id: LIST_NODE,
+            role: List,
+            name: "Things to do",
+            area: self.view_of_list()
+        })
+        for (i, item) in self.list().iter().enumerate() {
+            all.push(Node {
+                id: FIRST_ITEM + i as u32,
+                parent: LIST_NODE,
+                role: CheckBox,
+                name: self.items[item].words,
+                area: self.row(i),
+                is_on: self.items[item].is_done
+            })
+        }
+        all
+    }
+}
+
+test "a page is changed by keys, by the pointer and by what a screen reader asks" {
+    let state = State { size: Size { width: 780.0, height: 400.0 }, is_focused: true }
+    var page = Page.new(state)
+    defer page.close()
+    for i in 0..12 {
+        page.take(Text("number {i}"))
+        page.take(Edit { what: NewLine, selects: false })
+    }
+    expect page.items.len == 12
+    expect page.scrolled == page.farthest()
+    expect page.scrolled > 0.0
+    page.take(Scrolled {
+        at: Place {},
+        x: 0.0,
+        y: 10000.0,
+        is_smooth: true,
+        phase: Goes,
+        held: Held {}
+    })
+    expect page.scrolled == 0.0
+    let row = page.check(1).at
+    page.take(Pushed {
+        at: Place { x: row.x + 3.0, y: row.y + 3.0 },
+        button: Main,
+        clicks: 1,
+        held: Held {}
+    })
+    expect page.items[1].is_done
+    page.take(Act { node: FIRST_SHOW + 2, what: Press })
+    expect page.list() == [1]
+    let finished: Vec<String> =
+        page.nodes().iter().filter(|n| n.role == CheckBox).map(|n| n.name.to_string()).collect()
+    expect finished == ["number 1".to_string()]
+    page.take(Act { node: FIRST_ITEM, what: Press })
+    expect page.count(Finished) == 0
+    page.take(Act { node: FIELD_NODE, what: SetText("typed for me") })
+    expect page.field.text == "typed for me"
+    page.take(Changed(State { size: Size { width: 1000.0, ..state.size }, ..state }))
+    expect page.boxes.area(FIELD_BOX).size.width == 1000.0 - (SIDE + 2 * EDGE) as f64
+}

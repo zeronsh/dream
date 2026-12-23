@@ -1,0 +1,110 @@
+use sheet.{Answer, Item, Page}
+use std.c.Foreign
+use std.metal.Gpu
+use std.objc.Problem
+use std.paint.Painter
+use std.screen.{
+    Board, Border, Choice, Clip, Cursor, Edit, Event, Held, Key, Menu, Press, Screen, ScreenError,
+    Size, Window, Wish
+}
+
+const CLEAR: u32 = 1
+
+fn answer(mut page: Page, window: Window, answer: Answer)
+    needs Screen, Foreign, Alloc
+{
+    var tells = answer.tells
+    if answer.asks is Some(what) {
+        let words = page.field.selected()
+        match what {
+            Copy => if !words.is_empty() { Screen.copy(Clip { text: Some(words.to_string()) }) }
+            Cut => if !words.is_empty() {
+                Screen.copy(Clip { text: Some(words.to_string()) })
+                page.field.put("")
+            }
+            Paste => {
+                let clip = Screen.paste()
+                if clip.text is Some(text) { page.field.put(text.lines().next().or("")) }
+            }
+            _ => {}
+        }
+        tells = true
+    }
+    if answer.draws || tells { Screen.ask_frame(window) }
+    if tells { Screen.describe(window, page.nodes()) }
+}
+
+fn main()
+    needs Screen, Foreign, Alloc, Err
+    fails ScreenError, Problem, Cancelled
+{
+    let Some(gpu) = Gpu.open() else {
+        Err.println("this machine has no GPU that Metal can use")
+        return
+    }
+    defer gpu.close()
+    var painter = Painter.new(gpu)?
+    defer painter.close()
+    let window = Screen.open(Wish {
+        title: "Planner",
+        size: Size { width: 780.0, height: 560.0 },
+        least: Size { width: 560.0, height: 360.0 },
+        border: ContentToTheTop
+    })?
+    defer Screen.close(move window)
+    var layer = gpu.layer(window)
+    defer layer.close()
+    var page = Page.new(Screen.state(window))
+    defer page.close()
+    for (words, is_done) in [
+        ("Windows, keys and the pointer", true),
+        ("Draw boxes and text in one pass", true),
+        ("Let a screen reader find every row", true),
+        ("Try 日本語 and 🎨 in the field above", false),
+        ("Drop files on this window", false),
+        ("Let it rest and look at the processor time", false)
+    ] {
+        page.add_item(words, is_done)
+    }
+    Screen.set_menus([Menu {
+        title: "List",
+        choices: [Choice {
+            id: CLEAR,
+            title: "Remove What Is Finished",
+            shortcut: Some(Press { key: Backspace, held: Held { command: true, shift: true } })
+        }]
+    }])
+    Screen.take_drops(window, true)
+    Screen.take_text(window, page.caret())
+    Screen.ask_frame(window)
+    loop {
+        match Screen.next(window)? {
+            Closing => return
+            Chosen(CLEAR) => {
+                page.clear_finished()
+                Screen.ask_frame(window)
+                Screen.describe(window, page.nodes())
+            }
+            Frame(_) => {
+                let state = page.state
+                let width = (state.size.width * state.scale) as usize
+                let height = (state.size.height * state.scale) as usize
+                let Some(picture) = layer.next(width, height, state.scale) else { continue }
+                let goes_on = page.paint(mut painter, gpu)
+                let commands = gpu.begin()
+                var pass = commands.draw_picture(picture, Some(page.background()))
+                let is_whole = painter.finish(mut pass)
+                pass.end().show(move picture)
+                Screen.take_text(window, page.caret())
+                if goes_on || !is_whole { Screen.ask_frame(window) }
+            }
+            event => {
+                let answered = page.take(event)
+                if event is Moved { .. } | Pushed { .. } {
+                    Screen.set_cursor(window, answered.cursor)
+                }
+                answer(mut page, window, answered)
+            }
+        }
+    }
+}
