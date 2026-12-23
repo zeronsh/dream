@@ -1,0 +1,33 @@
+trait Sized {
+    ghost fn weight(self) -> i64
+    ghost fn steps(self, n: usize) -> i64
+}
+
+struct Leaf { n: i32 }
+struct Pair<A: Sized, B: Sized> { a: A, b: B }
+struct Maybe<A: Sized> { a: Option<A> }
+
+ghost fn counted<A: Sized>(a: A, n: usize) -> i64 { if n == 0 { 0 } else { a.steps(n - 1) + 1 } }
+
+impl Sized for Leaf {
+    ghost fn weight(self) -> i64 { 1 }
+    ghost fn steps(self, n: usize) -> i64 { counted(self, n) }
+}
+impl<A: Sized, B: Sized> Sized for Pair<A, B> {
+    ghost fn weight(self) -> i64 { self.a.weight() + self.b.weight() }
+    ghost fn steps(self, n: usize) -> i64 { counted(self.b, n) }
+}
+impl<A: Sized> Sized for Maybe<A> {
+    ghost fn weight(self) -> i64 { match self.a { Some(a) => a.weight() + 1, None => 0 } }
+    ghost fn steps(self, n: usize) -> i64 { 0 }
+}
+
+fn swapped<A: Sized, B: Sized>(p: Pair<A, B>) -> Pair<B, A>
+    ensures result.weight() == p.weight()
+{ Pair { a: p.b, b: p.a } }
+
+fn wrapped<A: Sized>(a: A) -> Maybe<A>
+    ensures result.weight() == a.weight() + 1
+{ Maybe { a: Some(a) } }
+
+fn main() {}

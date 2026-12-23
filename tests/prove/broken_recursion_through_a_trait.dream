@@ -1,0 +1,43 @@
+trait Sized {
+    ghost fn weight(self) -> i64
+}
+trait Steps {
+    ghost fn steps(self, n: usize) -> i64
+}
+trait Both {
+    ghost fn one(self) -> i64 { self.two() + 1 }
+    ghost fn two(self) -> i64
+}
+
+struct Leaf { n: i32 }
+struct Same<A: Sized> { a: A }
+struct Grows { n: i32 }
+struct Number { n: i64 }
+
+ghost fn again<A: Sized>(a: A) -> i64 { a.weight() + 1 }
+
+impl Sized for Leaf {
+    ghost fn weight(self) -> i64 { again(self) }
+}
+impl<A: Sized> Sized for Same<A> {
+    ghost fn weight(self) -> i64 { self.a.weight() }
+}
+impl Sized for Grows {
+    ghost fn weight(self) -> i64 { again(Same { a: self }) }
+}
+
+ghost fn counted<A: Steps>(a: A, n: usize) -> i64 { if n == 0 { 0 } else { a.steps(n - 1) + 1 } }
+
+impl Steps for Leaf {
+    ghost fn steps(self, n: usize) -> i64 { counted(self, n + 1) }
+}
+
+impl Steps for i64 {
+    ghost fn steps(self, n: usize) -> i64 { if self <= 0 { 0 } else { counted(self, 1) } }
+}
+
+impl Both for Number {
+    ghost fn two(self) -> i64 { self.one() + 1 }
+}
+
+fn main() {}
