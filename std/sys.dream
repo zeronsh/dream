@@ -312,6 +312,21 @@ pub fn send_file(socket: usize, file: usize, from: u64, len: usize) -> isize {
     quietly(|| linux(40, socket, file, slice_ptr(place).address(), len, 0, 0))
 }
 
+pub fn moves_between_sockets() -> bool {
+    !on_windows() && !on_macos() && !on_wasm()
+}
+
+pub fn open_wide_pipe(bytes: usize) -> (isize, i32, i32) {
+    var ends = [0i32; 2]
+    let result = open_pipe(addr_of_mut(mut ends).cast<i32>())
+    if result == 0 { linux(72, ends[1] as usize, 1031, bytes, 0, 0, 0) }
+    (result, ends[0], ends[1])
+}
+
+pub fn move_between(from: usize, to: usize, len: usize) -> isize {
+    quietly(|| linux(275, from, 0, to, 0, len, 1))
+}
+
 pub const PAGE_WORD: usize = 219
 
 @inline

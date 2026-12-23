@@ -391,6 +391,12 @@ pub service Net {
     {
         send_by_reading(socket, file, from, len)?
     }
+    fn relay(from: Socket, to: Socket, most: u64 = u64.MAX) -> u64
+        fails IoError
+        ensures result <= most
+    {
+        relay_by_copying(from, to, most, usize.MAX)?.0
+    }
     fn inherited(place: usize = 0) -> Option<Listener> { None }
     fn read_exact(socket: Socket, mut into: [u8])
         fails IoError
@@ -466,6 +472,86 @@ fn send_by_reading(socket: Socket, file: File, from: u64, len: u64) -> u64
         sent += n as u64
     }
     sent
+}
+
+@internal
+pub fn read_most(from: Socket, most: usize, mut into: [u8]) -> usize
+    needs Net
+    fails IoError
+    ensures result <= into.len && result <= most
+{
+    Net.read(from, mut into[..min(most, into.len)])?
+}
+
+const MOST_IN_PIPE: usize = 1048576
+
+fn relay_inside(from: i32, to: i32, most: u64) -> u64
+    needs Io
+    fails IoError
+    ensures result <= most
+{
+    let (made, out, into) = sys.open_wide_pipe(MOST_IN_PIPE)
+    checked(made)?
+    defer { end(out); end(into) }
+    if !works_alone() {
+        checked(sys.never_block(from as usize, 2))?
+        checked(sys.never_block(to as usize, 2))?
+    }
+    var sent = 0u64
+    while sent < most
+        invariant sent <= most
+    {
+        rest_after_long_work()?
+        let part = min(most - sent, MOST_IN_PIPE as u64) as usize
+        let n = moved(from, into, part, from, false)?
+        if n == 0 { break }
+        var left = n
+        while left > 0
+            invariant left <= n
+        {
+            let k = moved(out, to, left, to, true)?
+            if k == 0 { fail IoError.BrokenPipe }
+            left -= k
+        }
+        sent += n as u64
+    }
+    sent
+}
+
+fn moved(from: i32, to: i32, most: usize, waits_for: i32, writes: bool) -> usize
+    needs Io
+    fails IoError
+    ensures result <= most
+{
+    loop {
+        let n = sys.move_between(from as usize, to as usize, most)
+        if n == sys.again() {
+            wait_ready(waits_for, writes)?
+        } else if n != sys.INTERRUPTED {
+            return min(checked(n)?, most)
+        }
+    }
+}
+
+fn relay_by_copying(from: Socket, to: Socket, most: u64, patience: usize) -> (u64, bool)
+    needs Net
+    fails IoError
+    ensures result.0 <= most
+{
+    var block: Space<u8, 65536> = Space.new()
+    if !Net.only_fills() { block.spare().fill(0) }
+    var (sent, full) = (0u64, 0usize)
+    while sent < most && full < patience
+        invariant sent <= most
+    {
+        let part = min(most - sent, 65536) as usize
+        let n = read_most(from, part, mut block.spare())?
+        if n == 0 { return (sent, true) }
+        Net.write_all(to, block.filled(n))?
+        sent += n as u64
+        full = if n == 65536 { full + 1 } else { 0 }
+    }
+    (sent, sent == most)
 }
 
 const SETTINGS: str = "/etc/resolv.conf"
@@ -923,6 +1009,21 @@ impl Net for OsNet {
             }
         }
         sent
+    }
+    fn relay(self, from: Socket, to: Socket, most: u64) -> u64
+        needs Io
+        fails IoError
+    {
+        Io.start()
+        provide Net = OsNet {}
+        let (copied, ended) = relay_by_copying(
+            from,
+            to,
+            most,
+            if sys.moves_between_sockets() { 3 } else { usize.MAX }
+        )?
+        if ended { return copied }
+        copied + relay_inside(from.fd, to.fd, most - copied)?
     }
     fn inherited(self, place: usize) -> Option<Listener> {
         let env = OsEnv {}

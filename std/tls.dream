@@ -1397,6 +1397,13 @@ fn chosen_protocol(body: [u8]) -> Option<[u8]> {
 }
 
 impl Tls {
+    fn read_most_of(self, from: Socket, most: usize, mut into: [u8]) -> usize
+        needs Net, Io, Clock
+        fails IoError
+        ensures result <= into.len && result <= most
+    {
+        min(self.read(from, mut into[..min(most, into.len)])?, min(most, into.len))
+    }
     fn wanted(self, at: usize) -> Vec<String>
         needs Alloc
     {
@@ -2455,6 +2462,26 @@ impl Net for Tls {
             if n == 0 { break }
             var written = 0usize
             while written < n { written += self.write(socket, block.filled(n)[written..])? }
+            sent += n as u64
+        }
+        sent
+    }
+    fn relay(self, from: Socket, to: Socket, most: u64) -> u64
+        needs Net, Io, Clock
+        fails IoError
+    {
+        if from.session == 0 && to.session == 0 { return Net.relay(from, to, most)? }
+        var block: Space<u8, FILE_PART> = Space.new()
+        block.spare().fill(0)
+        var sent = 0u64
+        while sent < most
+            invariant sent <= most
+        {
+            let part = min(most - sent, FILE_PART as u64) as usize
+            let n = self.read_most_of(from, part, mut block.spare())?
+            if n == 0 { break }
+            var written = 0usize
+            while written < n { written += self.write(to, block.filled(n)[written..])? }
             sent += n as u64
         }
         sent

@@ -395,3 +395,27 @@ test "http and https beside each other" {
     Io.cancel(servers)
     try Io.wait(move servers)
 }
+
+test "what is passed on is read and secured again" {
+    provide Io = TaskIo.with_fake_time()
+    provide Clock = FakeClock { start: NOW }
+    let net = FakeNet.new()
+    provide Net = net.handler()
+    let at = Address.local(4433)
+    let text = long_text(100000)
+    let (passed, heard) = Io.both(
+        || {
+            provide Net = servant()
+            let listener = Net.listen_secure(at)?
+            defer Net.unlisten(move listener)
+            let socket = Net.accept(listener)?
+            defer Net.close(move socket)
+            let first = Net.relay(socket, socket, 5)?
+            let rest = Net.relay(socket, socket)?
+            Net.finish(socket)?
+            (first, rest)
+        },
+        || ask(client(), at, "localhost", text)?
+    )?
+    expect passed == (5u64, 99995u64) && heard == text
+}

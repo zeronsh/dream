@@ -18,6 +18,13 @@ fn echo(move socket: Socket)
     fails IoError
 {
     defer Net.close(move socket)
+    repeat(socket)?
+}
+
+fn repeat(socket: Socket)
+    needs Net
+    fails IoError
+{
     var block = [0u8; 4096]
     loop {
         let n = Net.read(socket, mut block)?
@@ -76,6 +83,46 @@ fn exercise_streams(clients: usize)
         let good = Io.map((0..clients).iter().collect(), 40, |i| talk(at, i)?)?
         expect good.iter().all(|x| x)
     })?
+}
+
+fn exercise_relays(size: usize)
+    needs Net, Io, Alloc
+    fails IoError
+{
+    let listener = Net.listen(Address.local(0))?
+    defer Net.unlisten(move listener)
+    let (guest, near) = pair(listener)?
+    defer { Net.close(move guest); Net.close(move near) }
+    let (far, host) = pair(listener)?
+    defer { Net.close(move far); Net.close(move host) }
+    let sent = pattern(size, size)
+    let relays = || Io.both(
+        || {
+            let first = Net.relay(near, far, 10)?
+            let passed = Net.relay(near, far)?
+            Net.finish(far)?
+            first + passed
+        },
+        || {
+            let passed = Net.relay(far, near)?
+            Net.finish(near)?
+            passed
+        }
+    )?
+    let talks = || Io.both(
+        || {
+            Net.write_all(guest, sent)?
+            Net.finish(guest)?
+        },
+        || {
+            var got: Vec<u8> = []
+            Net.read_to_end(guest, mut got, size + 1)?
+            expect got == sent
+        }
+    )?
+    let ends = || Io.both(talks, || repeat(host)?)?
+    let ((there, back), _) = Io.both(relays, ends)?
+    expect there == size as u64 && back == size as u64
 }
 
 fn exercise_cancelling()
@@ -267,6 +314,7 @@ fn exercise_all()
     needs Net, Io, Alloc
     fails IoError, Cancelled
 {
+    for size in [10usize, 70000, 3000000] { exercise_relays(size)? }
     exercise_streams(60)?
     exercise_cancelling()?
     exercise_errors()?
@@ -382,6 +430,7 @@ test "a slow network that cuts everything into pieces" {
         })
         provide Net = net.handler()
         exercise_streams(30)?
+        exercise_relays(20000)?
         exercise_errors()?
         expect net.open_sockets() == 0
     }
