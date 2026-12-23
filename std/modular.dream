@@ -1,4 +1,4 @@
-use std.intrinsics.{add_overflow, black_box, mul_wide, sub_overflow}
+use std.intrinsics.{black_box, mul_wide}
 
 @internal
 @inline
@@ -6,29 +6,44 @@ pub fn mask_of(bit: u64) -> u64 { black_box(0 -% bit) }
 
 @internal
 @inline
-pub fn multiply_add(a: u64, b: u64, c: u64, d: u64) -> (u64, u64) {
-    let (low, high) = mul_wide(a, b)
-    let (x, one) = add_overflow(low, c)
-    let (y, two) = add_overflow(x, d)
-    (y, high +% one as u64 +% two as u64)
+pub fn add_product(mut t: [u64], a: [u64], f: u64) -> u64
+    requires t.len == a.len
+{
+    var high = 0u64
+    var i = 0usize
+    while i + 4 <= t.len {
+        let (low0, high0) = mul_wide(a[i], f)
+        let (low1, high1) = mul_wide(a[i + 1], f)
+        let (low2, high2) = mul_wide(a[i + 2], f)
+        let (low3, high3) = mul_wide(a[i + 3], f)
+        let (p0, c0) = low0.overflowing_add(high)
+        let (p1, c1) = low1.carrying_add(high0, c0)
+        let (p2, c2) = low2.carrying_add(high1, c1)
+        let (p3, c3) = low3.carrying_add(high2, c2)
+        let top = high3 +% c3 as u64
+        let (s0, d0) = p0.overflowing_add(t[i])
+        let (s1, d1) = p1.carrying_add(t[i + 1], d0)
+        let (s2, d2) = p2.carrying_add(t[i + 2], d1)
+        let (s3, d3) = p3.carrying_add(t[i + 3], d2)
+        t[i] = s0
+        t[i + 1] = s1
+        t[i + 2] = s2
+        t[i + 3] = s3
+        high = top +% d3 as u64
+        i += 4
+    }
+    while i < t.len {
+        let (low, more) = mul_wide(a[i], f)
+        let (p, c) = low.overflowing_add(high)
+        let (s, d) = p.overflowing_add(t[i])
+        t[i] = s
+        high = more +% c as u64 +% d as u64
+        i += 1
+    }
+    high
 }
 
-@internal
-@inline
-pub fn add_with(a: u64, b: u64, carry: u64) -> (u64, u64) {
-    let (x, one) = add_overflow(a, b)
-    let (y, two) = add_overflow(x, carry)
-    (y, one as u64 | two as u64)
-}
-
-@internal
-@inline
-pub fn sub_with(a: u64, b: u64, borrow: u64) -> (u64, u64) {
-    let (x, one) = sub_overflow(a, b)
-    let (y, two) = sub_overflow(x, borrow)
-    (y, one as u64 | two as u64)
-}
-
+const MOST: usize = 6
 const P256_TOP: u64 = 0xffffffff00000001
 
 @internal
@@ -58,28 +73,32 @@ impl<const N: usize> Modulus<N> {
     @inline
     fn below(self, x: [u64; N], extra: u64) -> [u64; N] {
         var less = x
-        var borrow = 0u64
-        for i in 0..N { (less[i], borrow) = sub_with(x[i], self.m[i], borrow) }
-        let back = mask_of(borrow & (extra ^ 1))
-        var carry = 0u64
-        for i in 0..N { (less[i], carry) = add_with(less[i], self.m[i] & back, carry) }
+        var borrow = false
+        for i in 0..N { (less[i], borrow) = x[i].borrowing_sub(self.m[i], borrow) }
+        let back = mask_of(borrow as u64 & (extra ^ 1))
+        var added = self.m
+        for i in 0..N { added[i] &= back }
+        var carry = false
+        for i in 0..N { (less[i], carry) = less[i].carrying_add(added[i], carry) }
         less
     }
     @inline
     pub fn add(self, a: [u64; N], b: [u64; N]) -> [u64; N] {
         var sum = a
-        var carry = 0u64
-        for i in 0..N { (sum[i], carry) = add_with(a[i], b[i], carry) }
-        self.below(sum, carry)
+        var carry = false
+        for i in 0..N { (sum[i], carry) = a[i].carrying_add(b[i], carry) }
+        self.below(sum, carry as u64)
     }
     @inline
     pub fn sub(self, a: [u64; N], b: [u64; N]) -> [u64; N] {
         var rest = a
-        var borrow = 0u64
-        for i in 0..N { (rest[i], borrow) = sub_with(a[i], b[i], borrow) }
-        let more = mask_of(borrow)
-        var carry = 0u64
-        for i in 0..N { (rest[i], carry) = add_with(rest[i], self.m[i] & more, carry) }
+        var borrow = false
+        for i in 0..N { (rest[i], borrow) = a[i].borrowing_sub(b[i], borrow) }
+        let more = mask_of(borrow as u64)
+        var added = self.m
+        for i in 0..N { added[i] &= more }
+        var carry = false
+        for i in 0..N { (rest[i], carry) = rest[i].carrying_add(added[i], carry) }
         rest
     }
     @inline
@@ -87,20 +106,20 @@ impl<const N: usize> Modulus<N> {
         if N == 4 && self.m[3] == P256_TOP && self.m[2] == 0 {
             return self.times_for_p256(a, b)
         }
-        var t = [0u64; N]
+        var t = [0u64; MOST * 2]
         var top = 0u64
         for i in 0..N {
-            var carry = 0u64
-            for j in 0..N { (t[j], carry) = multiply_add(a[i], b[j], t[j], carry) }
-            let (sum, over) = add_with(top, carry, 0)
-            let factor = t[0] *% self.inverse
-            var (_, passed) = multiply_add(factor, self.m[0], t[0], 0)
-            for j in 1..N { (t[j - 1], passed) = multiply_add(factor, self.m[j], t[j], passed) }
-            let (last, more) = add_with(sum, passed, 0)
-            t[N - 1] = last
-            top = over +% more
+            let carry = add_product(mut t[i..i + N], b[..], a[i])
+            let factor = t[i] *% self.inverse
+            let passed = add_product(mut t[i..i + N], self.m[..], factor)
+            let (high, over) = top.overflowing_add(carry)
+            let (last, more) = high.overflowing_add(passed)
+            t[i + N] = last
+            top = over as u64 +% more as u64
         }
-        self.below(t, top)
+        var rest = a
+        rest[..].copy_from(t[N..N * 2])
+        self.below(rest, top)
     }
     @inline
     fn times_for_p256(self, a: [u64; N], b: [u64; N]) -> [u64; N]
@@ -108,21 +127,30 @@ impl<const N: usize> Modulus<N> {
     {
         var (t0, t1, t2, t3, t4) = (0u64, 0u64, 0u64, 0u64, 0u64)
         for i in 0..4usize {
-            let (r0, c0) = multiply_add(a[i], b[0], t0, 0)
-            let (r1, c1) = multiply_add(a[i], b[1], t1, c0)
-            let (r2, c2) = multiply_add(a[i], b[2], t2, c1)
-            let (r3, c3) = multiply_add(a[i], b[3], t3, c2)
-            let (r4, r5) = add_with(t4, c3, 0)
+            let (low0, high0) = mul_wide(a[i], b[0])
+            let (low1, high1) = mul_wide(a[i], b[1])
+            let (low2, high2) = mul_wide(a[i], b[2])
+            let (low3, high3) = mul_wide(a[i], b[3])
+            let (r0, c0) = t0.overflowing_add(low0)
+            let (r1, c1) = t1.carrying_add(low1, c0)
+            let (r2, c2) = t2.carrying_add(low2, c1)
+            let (r3, c3) = t3.carrying_add(low3, c2)
+            let r4 = t4 +% c3 as u64
+            let (s1, d1) = r1.overflowing_add(high0)
+            let (s2, d2) = r2.carrying_add(high1, d1)
+            let (s3, d3) = r3.carrying_add(high2, d2)
+            let s4 = r4 +% high3 +% d3 as u64
             let (low, high) = mul_wide(r0, P256_TOP)
-            let (s1, d1) = add_with(r1, r0 << 32, 0)
-            let (s2, d2) = add_with(r2, r0 >> 32, d1)
-            let (s3, d3) = add_with(r3, low, d2)
-            let (s4, d4) = add_with(r4, high, d3)
-            t0 = s1
-            t1 = s2
-            t2 = s3
-            t3 = s4
-            t4 = r5 +% d4
+            let (lower, upper) = (r0 << 32, r0 >> 32)
+            let (u1, e1) = s1.overflowing_add(lower)
+            let (u2, e2) = s2.carrying_add(upper, e1)
+            let (u3, e3) = s3.carrying_add(low, e2)
+            let (u4, e4) = s4.carrying_add(high, e3)
+            t0 = u1
+            t1 = u2
+            t2 = u3
+            t3 = u4
+            t4 = e4 as u64
         }
         var whole = a
         whole[0] = t0
@@ -156,9 +184,9 @@ impl<const N: usize> Modulus<N> {
         self.power(x, exponent)
     }
     pub fn is_below(self, x: [u64; N]) -> bool {
-        var borrow = 0u64
-        for i in 0..N { (_, borrow) = sub_with(x[i], self.m[i], borrow) }
-        borrow == 1
+        var borrow = false
+        for i in 0..N { (_, borrow) = x[i].borrowing_sub(self.m[i], borrow) }
+        borrow
     }
 }
 

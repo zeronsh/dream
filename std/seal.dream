@@ -5,7 +5,7 @@ use std.intrinsics.{
     aes_last_round, aes_round, black_box, bswap, carryless_high, carryless_low, mul_wide, ptr_cast,
     simd_load, simd_shuffle_bytes, simd_store, slice_ptr
 }
-use std.modular.{add_with, mask_of}
+use std.modular.mask_of
 
 type Block = Simd<u8, 16>
 type Pair = Simd<u64, 2>
@@ -235,14 +235,14 @@ const LOW42: u64 = (1 << 42) - 1
 @inline
 fn plus(sum: (u64, u64), a: u64, b: u64) -> (u64, u64) {
     let (low, high) = mul_wide(a, b)
-    let (total, carry) = add_with(sum.0, low, 0)
-    (total, sum.1 +% high +% carry)
+    let (total, carry) = sum.0.overflowing_add(low)
+    (total, sum.1 +% high +% carry as u64)
 }
 
 @inline
 fn raised(sum: (u64, u64), by: u64) -> (u64, u64) {
-    let (total, carry) = add_with(sum.0, by, 0)
-    (total, sum.1 +% carry)
+    let (total, carry) = sum.0.overflowing_add(by)
+    (total, sum.1 +% carry as u64)
 }
 
 impl Sum {
@@ -307,8 +307,8 @@ impl Sum {
         h0 = h0 & keep | g0 & LOW44 & ~keep
         h1 = h1 & keep | g1 & LOW44 & ~keep
         h2 = h2 & keep | g2 & LOW42 & ~keep
-        let (low, carry) = add_with(h0 | h1 << 44, self.pad[0], 0)
-        let (high, _) = add_with(h1 >> 20 | h2 << 24, self.pad[1], carry)
+        let (low, carry) = (h0 | h1 << 44).overflowing_add(self.pad[0])
+        let (high, _) = (h1 >> 20 | h2 << 24).carrying_add(self.pad[1], carry)
         var tag = [0u8; 16]
         tag[..].write<u64>(0, low)
         tag[..].write<u64>(8, high)

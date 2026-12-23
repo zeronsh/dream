@@ -103,6 +103,7 @@ impl Watching {
         needs Alloc
     {
         let all = replace(mut self.waiting, [])
+        if all.len <= 1 { return all }
         var last: Map<String, ChangeKind> = Map.new()
         var kept: Vec<Change> = []
         for change in all.into_iter() {

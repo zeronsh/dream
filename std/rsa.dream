@@ -1,6 +1,6 @@
 use std.checksum.from_hex
 use std.digest.{Digest, HashKind, Hasher}
-use std.modular.{add_with, is_nothing, is_same, mask_of, multiply_add, sub_with}
+use std.modular.{add_product, is_nothing, is_same, mask_of}
 use std.option.Option
 
 const MOST: usize = 128
@@ -60,48 +60,43 @@ impl Ring {
     }
     fn below(self, x: Number, extra: u64) -> Number {
         var less: Number = [0; MOST]
-        var borrow = 0u64
-        for i in 0..self.size { (less[i], borrow) = sub_with(x[i], self.n[i], borrow) }
-        let keep = mask_of(borrow & (extra ^ 1))
+        var borrow = false
+        for i in 0..self.size { (less[i], borrow) = x[i].borrowing_sub(self.n[i], borrow) }
+        let keep = mask_of(borrow as u64 & (extra ^ 1))
         for i in 0..self.size { less[i] ^= keep & (less[i] ^ x[i]) }
         less
     }
     fn doubled(self, x: Number) -> Number {
         var twice: Number = [0; MOST]
-        var carry = 0u64
-        for i in 0..self.size { (twice[i], carry) = add_with(x[i], x[i], carry) }
-        self.below(twice, carry)
+        var carry = false
+        for i in 0..self.size { (twice[i], carry) = x[i].carrying_add(x[i], carry) }
+        self.below(twice, carry as u64)
     }
     fn sub(self, a: Number, b: Number) -> Number {
         var rest: Number = [0; MOST]
-        var borrow = 0u64
-        for i in 0..self.size { (rest[i], borrow) = sub_with(a[i], b[i], borrow) }
-        let more = mask_of(borrow)
-        var carry = 0u64
-        for i in 0..self.size { (rest[i], carry) = add_with(rest[i], self.n[i] & more, carry) }
+        var borrow = false
+        for i in 0..self.size { (rest[i], borrow) = a[i].borrowing_sub(b[i], borrow) }
+        let more = mask_of(borrow as u64)
+        var carry = false
+        for i in 0..self.size { (rest[i], carry) = rest[i].carrying_add(self.n[i] & more, carry) }
         rest
     }
     fn times(self, a: Number, b: Number) -> Number {
         let size = self.size
-        var t: Number = [0; MOST]
+        var t = [0u64; MOST * 2]
         var top = 0u64
         for i in 0..size {
-            let x = a[i]
-            let (first, begun) = multiply_add(x, b[0], t[0], 0)
-            let factor = first *% self.inverse
-            var carry = begun
-            var (_, passed) = multiply_add(factor, self.n[0], first, 0)
-            for j in 1..size {
-                let (sum, next) = multiply_add(x, b[j], t[j], carry)
-                carry = next
-                (t[j - 1], passed) = multiply_add(factor, self.n[j], sum, passed)
-            }
-            let (high, over) = add_with(top, carry, 0)
-            let (last, more) = add_with(high, passed, 0)
-            t[size - 1] = last
-            top = over +% more
+            let carry = add_product(mut t[i..i + size], b[..size], a[i])
+            let factor = t[i] *% self.inverse
+            let passed = add_product(mut t[i..i + size], self.n[..size], factor)
+            let (high, over) = top.overflowing_add(carry)
+            let (last, more) = high.overflowing_add(passed)
+            t[i + size] = last
+            top = over as u64 +% more as u64
         }
-        self.below(t, top)
+        var rest: Number = [0; MOST]
+        rest[..size].copy_from(t[size..size * 2])
+        self.below(rest, top)
     }
     fn enter(self, x: Number) -> Number { self.times(x, self.square) }
     fn leave(self, x: Number) -> Number {
@@ -110,9 +105,9 @@ impl Ring {
         self.times(x, one)
     }
     fn is_below(self, x: Number) -> bool {
-        var borrow = 0u64
-        for i in 0..self.size { (_, borrow) = sub_with(x[i], self.n[i], borrow) }
-        borrow == 1 && is_nothing(x[self.size..])
+        var borrow = false
+        for i in 0..self.size { (_, borrow) = x[i].borrowing_sub(self.n[i], borrow) }
+        borrow && is_nothing(x[self.size..])
     }
     fn public_power(self, x: Number, exponent: u64) -> Number {
         let base = self.enter(x)
@@ -154,10 +149,12 @@ impl Ring {
             while bit > 0 {
                 bit -= 1
                 var twice: Number = [0; MOST]
-                var carry = 0u64
-                for i in 0..self.size { (twice[i], carry) = add_with(result[i], result[i], carry) }
+                var carry = false
+                for i in 0..self.size {
+                    (twice[i], carry) = result[i].carrying_add(result[i], carry)
+                }
                 twice[0] |= x[at] >> bit & 1
-                result = self.below(twice, carry)
+                result = self.below(twice, carry as u64)
             }
         }
         result
@@ -328,15 +325,8 @@ impl RsaSecret {
         var sum: Number = [0; MOST]
         sum[..q.size].copy_from(b[..q.size])
         for i in 0..p.size {
-            var carry = 0u64
-            for j in 0..q.size {
-                (sum[i + j], carry) = multiply_add(h[i], q.n[j], sum[i + j], carry)
-            }
-            var at = i + q.size
-            while at < MOST {
-                (sum[at], carry) = add_with(sum[at], carry, 0)
-                at += 1
-            }
+            let over = add_product(mut sum[i..i + q.size], q.n[..q.size], h[i])
+            sum[i + q.size] = over
         }
         let ring = self.public.ring
         if !ring.is_below(sum) || ring.public_power(sum, self.public.exponent) != x { return None }
