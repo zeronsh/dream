@@ -41,7 +41,10 @@ mod counting {
         for _ in 0..ATTEMPTS {
             let counter = counter();
             let result = run();
-            let Some(mut counter) = counter else { return (result, None) };
+            let Some(mut counter) = counter else {
+                super::tell_that_nothing_counts();
+                return (result, None);
+            };
             let mut read = [0; 8];
             counter.read_exact(&mut read).unwrap();
             let count = u64::from_le_bytes(read);
@@ -58,5 +61,14 @@ pub use counting::counted;
 
 #[cfg(not(target_os = "linux"))]
 pub fn counted<T>(mut run: impl FnMut() -> T) -> (T, Option<u64>) {
+    tell_that_nothing_counts();
     (run(), None)
+}
+
+fn tell_that_nothing_counts() {
+    static TELL: std::sync::Once = std::sync::Once::new();
+    TELL.call_once(|| {
+        let line = format!("\nNOT MEASURED: {} passes without a check of its instructions, this machine does not count them\n", env!("CARGO_CRATE_NAME"));
+        _ = std::io::Write::write_all(&mut std::io::stderr(), line.as_bytes());
+    });
 }
