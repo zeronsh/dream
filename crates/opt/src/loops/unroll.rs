@@ -258,6 +258,8 @@ fn full_within(f: &mut Function, known: &mut Known, wanted: impl Fn(Block) -> bo
                 FULL_CALL_SIZE
             } else if vector {
                 FULL_VECTOR_SIZE
+            } else if insts().any(|i| matches!(f.insts[*i].op, Inst::Carry(..))) {
+                FULL_NEST_SIZE
             } else {
                 plain
             };

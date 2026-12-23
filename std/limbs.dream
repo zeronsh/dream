@@ -218,8 +218,9 @@ fn add_one(mut r: [u64], a: [u64], b: [u64], i: usize, c: bool, start: bool) -> 
     d
 }
 
+@internal
 @inline
-fn add_block<const N: usize>(mut r: [u64], a: [u64], b: [u64], at: usize, c: bool, start: bool) -> bool
+pub fn add_block<const N: usize>(mut r: [u64], a: [u64], b: [u64], at: usize, c: bool, start: bool) -> bool
     requires a.len == r.len && b.len == r.len && at + N <= r.len
     requires value(r[..at]) + c as u64 * power(at) == value(a[..at]) + value(b[..at]) + start as u64
     ensures value(r[..at + N]) + result as u64 * power(at + N) == value(a[..at + N]) + value(b[..at + N]) + start as u64
@@ -304,8 +305,9 @@ fn sub_one(mut r: [u64], a: [u64], b: [u64], i: usize, c: bool, start: bool) -> 
     d
 }
 
+@internal
 @inline
-fn sub_block<const N: usize>(mut r: [u64], a: [u64], b: [u64], at: usize, c: bool, start: bool) -> bool
+pub fn sub_block<const N: usize>(mut r: [u64], a: [u64], b: [u64], at: usize, c: bool, start: bool) -> bool
     requires a.len == r.len && b.len == r.len && at + N <= r.len
     requires value(r[..at]) + value(b[..at]) + start as u64 == value(a[..at]) + c as u64 * power(at)
     ensures value(r[..at + N]) + value(b[..at + N]) + start as u64 == value(a[..at + N]) + result as u64 * power(at + N)
@@ -387,8 +389,9 @@ fn times_one(mut r: [u64], a: [u64], i: usize, f: u64, high: u64, c: bool, start
     (up, d)
 }
 
+@internal
 @inline
-fn times_block<const N: usize>(mut r: [u64], a: [u64], at: usize, f: u64, high: u64, start: u64) -> u64
+pub fn times_block<const N: usize>(mut r: [u64], a: [u64], at: usize, f: u64, high: u64, start: u64) -> u64
     requires a.len == r.len && at + N <= r.len
     requires value(r[..at]) + high * power(at) == value(a[..at]) * f + start
     ensures value(r[..at + N]) + result * power(at + N) == value(a[..at + N]) * f + start
@@ -470,8 +473,9 @@ fn add_to_one(mut r: [u64], a: [u64], i: usize, c: bool) -> bool
     d
 }
 
+@internal
 @inline
-fn add_to_block<const N: usize>(mut r: [u64], a: [u64], at: usize, c: bool) -> bool
+pub fn add_to_block<const N: usize>(mut r: [u64], a: [u64], at: usize, c: bool) -> bool
     requires at + N <= r.len && at + N <= a.len
     ensures value(r) + result as u64 * power(at + N) + value(a[..at]) == value(old(r)) + value(a[..at + N]) + c as u64 * power(at)
 {
@@ -921,8 +925,9 @@ fn add_to_blocks<const N: usize>(mut r: [u64], a: [u64]) -> bool
     add_to_block<N>(mut r, a, 0, false)
 }
 
+@internal
 @inline
-fn add_times_block<const N: usize>(mut r: [u64], a: [u64], at: usize, f: u64, high: u64) -> u64
+pub fn add_times_block<const N: usize>(mut r: [u64], a: [u64], at: usize, f: u64, high: u64) -> u64
     requires a.len == r.len && at + N <= r.len
     ensures r[..at] == old(r)[..at] && r[at + N..] == old(r)[at + N..]
     ensures value(r[..at + N]) + result * power(at + N) + value(a[..at]) * f == value(old(r)[..at + N]) + value(a[..at + N]) * f + high * power(at)
@@ -1152,6 +1157,17 @@ pub fn sub_times(mut r: [u64], a: [u64], f: u64, start: u64 = 0) -> u64
     high
 }
 
+ghost fn all_zero(a: [u64])
+    requires forall x in a: x == 0
+    ensures value(a) == 0
+{
+    if a.len > 0 {
+        let n = a.len - 1
+        assert value(a) == value(a[..n]) + a[n] * power(n) by unfolded(a, n)
+        assert value(a[..n]) == 0 by all_zero(a[..n])
+    }
+}
+
 ghost fn times_same(a: [u64], b: [u64], x: u64)
     requires value(b) == x
     ensures value(a) * value(b) == value(a) * x
@@ -1223,6 +1239,98 @@ fn multiply_short(mut r: [u64], a: [u64], b: [u64])
     }
 }
 
+ghost fn by_a_limb(a: [u64])
+    ensures value(a) * power(1) == value(a) * (HALF * HALF)
+{
+    assert power(1) == HALF * HALF * power(0) by next(0)
+    assert power(0) == 1
+}
+
+@inline
+fn times_whole<const N: usize>(mut r: [u64], a: [u64], f: u64) -> u64
+    requires r.len == N && a.len == N
+    ensures value(r) + result * power(N) == value(a) * f
+{
+    assert a[..0 + N] == a && value(a[..0]) == 0
+    let up = times_block<N>(mut r, a, 0, f, 0, 0)
+    assert r[..0 + N] == r
+    assert value(r[..0 + N]) == value(r)
+    assert 0 + N == N && power(0 + N) == power(N)
+    up
+}
+
+ghost fn shifted(w: [u64], x: [u64], top: u64)
+    requires w.len == x.len && x.len > 0
+    requires w[..x.len - 1] == x[1..] && w[x.len - 1] == top
+    ensures value(x) + top * power(x.len) == x[0] + HALF * HALF * value(w)
+{
+    let n = x.len - 1
+    assert value(x) == value(x[..1]) + value(x[1..]) * power(1) by joined(x, 1)
+    assert power(1) == HALF * HALF * power(0) by next(0)
+    assert power(0) == 1
+    assert value(x[..1]) == value(x[..0]) + x[0] * power(0) by longer(x, 0)
+    assert value(x[..0]) == 0
+    assert value(x[..1]) == x[0]
+    assert value(w) == value(w[..n]) + w[n] * power(n) by unfolded(w, n)
+    assert value(w[..n]) == value(x[1..])
+    assert top * power(n + 1) == top * (HALF * HALF * power(n)) by limb_moves(top, n)
+    assert top * power(x.len) == top * power(n + 1) by powers_same(top, x.len, n + 1)
+    assert value(x[1..]) * power(1) == value(x[1..]) * (HALF * HALF) by by_a_limb(x[1..])
+    assert value(x) == x[0] + value(x[1..]) * (HALF * HALF)
+    assert value(w) == value(x[1..]) + top * power(n)
+}
+
+ghost fn window_moves(x: u64, w: [u64], v: [u64], a: [u64], f: u64, j: usize)
+    requires value(v) + value(a) * f == x + HALF * HALF * value(w) && j < 9223372036854775807
+    ensures x * power(j) + value(w) * power(j + 1) == value(v) * power(j) + value(a) * (f * power(j))
+{
+    assert power(j + 1) == HALF * HALF * power(j) by next(j)
+    assert value(w) * power(j + 1) == value(w) * (HALF * HALF * power(j))
+}
+
+@internal
+@inline
+@checked
+pub fn multiply_fixed<const N: usize>(mut low: [u64], mut high: [u64], a: [u64], b: [u64])
+    requires low.len == N && high.len == N && a.len == N && b.len == N && N > 0
+    ensures value(low) + value(high) * power(N) == value(a) * value(b)
+{
+    var w = [0u64; N]
+    assert value(w) == 0 by all_zero(w)
+    assert value(b[..0]) == 0 && value(low[..0]) == 0
+    for j in 0..N
+        invariant value(low[..j]) + value(w) * power(j) == value(a) * value(b[..j])
+    {
+        ghost let v = w
+        var x = [0u64; N]
+        let up = times_whole<N>(mut x, a, b[j])
+        assert value(x) + up * power(N) == value(a) * b[j]
+        let c = add_to_blocks<N>(mut x, w)
+        assert value(x) + (up + c as u64) * power(N) == value(v) + value(a) * b[j]
+        assert up + c as u64 <= u64.MAX by never_over(x, v, a, b[j], 0, up, c)
+        let top = up + c as u64
+        low[j] = x[0]
+        for i in 1..N
+            invariant w[..i - 1] == x[1..i]
+        {
+            w[i - 1] = x[i]
+        }
+        w[N - 1] = top
+        assert w[..x.len - 1] == x[1..]
+        assert value(x) + top * power(x.len) == x[0] + HALF * HALF * value(w) by shifted(w, x, top)
+        assert value(v) + value(a) * b[j] == x[0] + HALF * HALF * value(w)
+        assert x[0] * power(j) + value(w) * power(j + 1) == value(v) * power(j) + value(a) * (b[j] * power(j)) by window_moves(x[0], w, v, a, b[j], j)
+        assert value(low[..j + 1]) == value(low[..j]) + low[j] * power(j) by longer(low, j)
+        assert low[j] * power(j) == x[0] * power(j)
+        assert value(a) * value(b[..j + 1]) == value(a) * value(b[..j]) + value(a) * (b[j] * power(j)) by rows_joined(a, b, j)
+    }
+    assert low[..N] == low && b[..N] == b
+    assert value(low) + value(w) * power(N) == value(a) * value(b)
+    high.copy_from(w)
+    assert high == w
+    assert value(high) * power(N) == value(w) * power(N) by moved(high, w, N)
+}
+
 @checked
 pub fn shift_up(mut r: [u64], a: [u64], by: u32) -> u64
     requires r.len == a.len && by > 0 && by < 64
@@ -1266,9 +1374,10 @@ pub fn shift_down_here(mut r: [u64], by: u32)
     r[n - 1] >>= by
 }
 
+@internal
 @inline
 @checked
-fn square_fixed<const N: usize>(mut t: [u64], a: [u64])
+pub fn square_fixed<const N: usize>(mut t: [u64], a: [u64])
     requires t.len == 2 * N && a.len == N && N > 0
 {
     var high = 0u64
@@ -1447,6 +1556,25 @@ fn square_short(mut r: [u64], a: [u64])
 }
 
 @checked
+fn multiply_base(mut r: [u64], a: [u64], b: [u64])
+    requires r.len == a.len + b.len && b.len > 0
+{
+    if a.len == b.len {
+        match a.len {
+            1 => return r.split_change(1, |mut low, mut high| multiply_fixed<1>(mut low, mut high, a, b))
+            2 => return r.split_change(2, |mut low, mut high| multiply_fixed<2>(mut low, mut high, a, b))
+            3 => return r.split_change(3, |mut low, mut high| multiply_fixed<3>(mut low, mut high, a, b))
+            4 => return r.split_change(4, |mut low, mut high| multiply_fixed<4>(mut low, mut high, a, b))
+            5 => return r.split_change(5, |mut low, mut high| multiply_fixed<5>(mut low, mut high, a, b))
+            6 => return r.split_change(6, |mut low, mut high| multiply_fixed<6>(mut low, mut high, a, b))
+            7 => return r.split_change(7, |mut low, mut high| multiply_fixed<7>(mut low, mut high, a, b))
+            _ => {}
+        }
+    }
+    multiply_short(mut r, a, b)
+}
+
+@checked
 fn apart(mut r: [u64], a: [u64], b: [u64]) -> bool
     requires r.len == a.len && b.len <= a.len
 {
@@ -1473,7 +1601,7 @@ fn multiply_halves(mut r: [u64], a: [u64], b: [u64], mut t: [u64])
     requires a.len == b.len && r.len == 2 * a.len && a.len > 0 && t.len >= 4 * a.len + 256
 {
     let n = a.len
-    if n < KARATSUBA { return multiply_short(mut r, a, b) }
+    if n < KARATSUBA { return multiply_base(mut r, a, b) }
     let h = n - n / 2
     let less = apart(mut r[..h], a[..h], a[h..])
     let other = apart(mut r[h..2 * h], b[..h], b[h..])
@@ -1559,7 +1687,7 @@ pub fn multiply(mut r: [u64], a: [u64], b: [u64])
         r.fill(0)
         return
     }
-    if m < KARATSUBA { return multiply_short(mut r, a, b) }
+    if m < KARATSUBA { return multiply_base(mut r, a, b) }
     if m >= TRANSFORM && n < 3 * m && n + m <= transform.LONGEST { return transform.multiply(mut r, a, b) }
     if n == m && m <= transform.LONGEST / 2 {
         var t: Vec<u64> = [0; room_for(n)]
@@ -1712,8 +1840,9 @@ pub fn remainder_one(a: [u64], by: Divisor, start: u64 = 0) -> u64 {
     r >>% s
 }
 
+@internal
 @checked
-fn reciprocal_of_two(d1: u64, d0: u64) -> u64
+pub fn reciprocal_of_two(d1: u64, d0: u64) -> u64
     requires d1 >= 1 << 63
 {
     var v = reciprocal(d1)
@@ -1735,8 +1864,9 @@ fn reciprocal_of_two(d1: u64, d0: u64) -> u64
     v
 }
 
+@internal
 @checked
-fn divide_short(mut q: [u64], mut u: [u64], d: [u64], v: u64) -> bool
+pub fn divide_short(mut q: [u64], mut u: [u64], d: [u64], v: u64) -> bool
     requires d.len >= 2 && u.len == q.len + d.len
 {
     let n = d.len

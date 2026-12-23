@@ -158,12 +158,18 @@ pub fn leaves_with_value(b: &Body, e: ExprId) -> bool {
     found
 }
 
+fn multiplies_without_end(def: DefId, b: &Body) -> bool {
+    let again = b.exprs.iter().any(|e| matches!(e.kind, ExprKind::Call { callee: Callee::Fn { def: d, .. }, .. } if d == def));
+    again && b.exprs.iter().any(|e| matches!(e.kind, ExprKind::Binary(BinOp::Mul, ..)))
+}
+
 pub fn runs(p: &Program, bodies: &dyn crate::Bodies, b: &Body, e: ExprId, called: &mut Vec<DefId>) -> bool {
     let mut all = match b.exprs[e].kind {
         ExprKind::Old(_) | ExprKind::Coerce(Coercion::ToGhost | Coercion::FromGhost, _) => false,
         ExprKind::Quant { lo, .. } => lo.is_some(),
         ExprKind::Call { callee: Callee::Fn { def, .. }, .. } if p.fns.get(&def).is_some_and(|s| s.flavor == FnFlavor::Ghost) => match bodies.contract(def).filter(|b| b.value.0.is_some()) {
             Some(_) if called.contains(&def) => true,
+            Some(of) if multiplies_without_end(def, of) => false,
             Some(of) => {
                 called.push(def);
                 runs(p, bodies, of, of.value.0, called)
