@@ -1023,6 +1023,15 @@ impl Gen<'_> {
                 let low = g.lanes_const(ty, |_| u32::MAX as u64);
                 return g.bin(BinOp::And, x, low);
             }
+            if g.r.chance(15) {
+                let c = g.r.pick(&[3, 1 << 31, u32::MAX as u64, 1 << 32, 0x9e37_79b1, u64::MAX]);
+                return g.lanes_const(ty, |_| c);
+            }
+            if g.r.chance(20) {
+                let by = if g.r.chance(60) { 32 } else { 28 + g.r.below(20) as u64 };
+                let by = g.lanes_const(ty, |_| by);
+                return g.bin(BinOp::LShr, x, by);
+            }
             let up = if g.r.chance(75) { 32 } else { 24 + g.r.below(16) as u64 };
             let down = if g.r.chance(85) { 32 } else { up };
             let (up, down) = (g.lanes_const(ty, |_| up), g.lanes_const(ty, |_| down));
