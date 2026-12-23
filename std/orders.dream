@@ -3,9 +3,11 @@
 use std.memory.{aligned, lasting}
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_sub, atomic_load, atomic_store, black_box,
-    call_addr, cycle_count, fence, fn_addr, int_to_ptr, on_macos, on_windows, order_table, pause,
-    ptr_copy, ptr_set, slice_from_raw, slice_ptr, str_from_bytes, switch_stack, thread_ptr
+    call_addr, cycle_count, fence, fn_addr, int_to_ptr, on_freebsd, on_macos, on_windows,
+    order_table, pause, ptr_copy, ptr_set, slice_from_raw, slice_ptr, str_from_bytes, switch_stack,
+    thread_ptr
 }
+use std.freebsd
 use std.memory.{inside, ready}
 use std.rt.{
     cpu_count, exit, forget_memory, map_plain, map_memory, remap_memory, unmap_memory, wants_json,
@@ -2107,7 +2109,11 @@ fn prepare(e: ptr<Engine>, code: usize, arg: usize) {
     let region = e.peek().region
     for i in 0..MOST_THREADS {
         let used = thread(e, i).peek().next_byte
-        if used > 0 { sys.forget_pages(region + i * SHARE_BYTES, used) }
+        if used > 0 && on_freebsd() {
+            freebsd.map_again(region + i * SHARE_BYTES, used)
+        } else if used > 0 {
+            sys.forget_pages(region + i * SHARE_BYTES, used)
+        }
         thread(e, i).store(Thread {})
     }
     e.place().run = e.peek().run + 1
@@ -2152,7 +2158,12 @@ fn time_worked() -> u64 {
     const CLOCK_GETTIME: usize = 228
     const OF_THIS_THREAD: usize = 3
     var time = [0u64; 2]
-    sys.linux(CLOCK_GETTIME, OF_THIS_THREAD, addr_of_mut(mut time).address(), 0, 0, 0, 0)
+    let into = addr_of_mut(mut time).address()
+    if on_freebsd() {
+        freebsd.time_of_this_thread(into)
+    } else {
+        sys.linux(CLOCK_GETTIME, OF_THIS_THREAD, into, 0, 0, 0, 0)
+    }
     time[0] * 1_000_000_000 + time[1]
 }
 
@@ -2469,7 +2480,6 @@ fn report(e: ptr<Engine>, code: i32, took: u64) {
     } else if code == 0 {
         let what = if is_whole { "all" } else { "the first" }
         let more = if is_whole { "" } else { ", there are more" }
-        write_all(1, test_name())
         let within = match limits {
             0 => ""
             LIMIT_OF_READS => " that read an outdated value at most twice in a row"
@@ -2477,7 +2487,7 @@ fn report(e: ptr<Engine>, code: i32, took: u64) {
             _ =>
                 " that read an outdated value at most twice in a row and in which a thread waits too long at most once"
         }
-        write_all(1, ": {what} {orders} orders{within} are right{more} ({took} ms)\n")
+        write_all(1, "{test_name()}: {what} {orders} orders{within} are right{more} ({took} ms)\n")
     }
     if loose != 0 {
         write_err("some processors let this read see a write that comes after it, and such orders are not looked at: ")

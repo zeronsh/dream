@@ -534,7 +534,11 @@ const ONLY_FORBIDS: u32 = 3
 pub fn guard_all(pieces: [usize], before: u32) -> u32 {
     const INSTALLS_A_GUARD: usize = 102
     const THIS_PROCESS: isize = -10000
-    var way = if on_macos() || on_windows() || on_wasm() { ONLY_FORBIDS } else { before }
+    if on_bsd() || on_windows() || on_wasm() {
+        for i in 0..pieces.len / 2 { forbid(pieces[2 * i], pieces[2 * i + 1]) }
+        return ONLY_FORBIDS
+    }
+    var way = before
     if way <= ALL_IN_ONE_CALL {
         var wanted = 0usize
         for i in 0..pieces.len / 2 { wanted +%= pieces[2 * i + 1] }
@@ -3225,6 +3229,7 @@ pub fn leave_screen(screen: usize, child: usize) {
 }
 
 pub fn open_screen(into: ptr<NewScreen>) -> isize {
+    if on_wasm() { return wasm.lacks_call() }
     let name = addr_of_mut(mut into.place().name).address()
     let ours = if on_bsd() {
         short(c_call("posix_openpt", flags_on_bsd(0x102_0002), 0, 0, 0, 0, 0))

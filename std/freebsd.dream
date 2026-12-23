@@ -213,6 +213,22 @@ fn high(word: u64) -> u32 { (word >> 32) as u32 }
 pub fn ask_kernel(clock: usize, into: usize) { c_call("clock_gettime", clock, into, 0, 0, 0, 0) }
 
 @internal
+pub fn map_again(at: usize, bytes: usize) {
+    const READ_WRITE: usize = 3
+    const PRIVATE_FIXED_ANONYMOUS: usize = 0x1012
+    const NO_FILE: usize = usize.MAX
+    if c_call("mmap", at, bytes, READ_WRITE, PRIVATE_FIXED_ANONYMOUS, NO_FILE, 0) != at as isize {
+        panic("the memory cannot be emptied")
+    }
+}
+
+@internal
+pub fn time_of_this_thread(into: usize) {
+    const CLOCK_THREAD_CPUTIME_ID: usize = 14
+    ask_kernel(CLOCK_THREAD_CPUTIME_ID, into)
+}
+
+@internal
 @inline
 pub fn read_clock(clock: usize, into: usize) {
     var kept = thread_ptr().add(CLOCK_WORD).load()

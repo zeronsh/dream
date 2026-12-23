@@ -280,6 +280,18 @@ fn std_modules() {
 }
 
 #[test]
+fn std_is_built_for_freebsd() {
+    let modules = ["std", "tests/std", "packages", "tests/packages"].map(|d| cases(d, "dream", false)).concat();
+    summarize("modules of std for FreeBSD", &modules, |path| {
+        let relative = path.strip_prefix(repository()).unwrap().to_str().unwrap();
+        let output = scratch().join(format!("{}-freebsd", relative.replace('/', "-")));
+        let built = compiler(&["test", "--no-run", "--debug", "--target=x86_64-freebsd", relative, "-o", output.to_str().unwrap()]);
+        let _ = std::fs::remove_file(&output);
+        if built.exit == 0 { Verdict::Passed } else { Verdict::Failed(format!("{relative}: {}", built.stderr)) }
+    });
+}
+
+#[test]
 fn what_std_rests_on_is_recorded() {
     let copy = scratch().join("recorded/std");
     let _ = std::fs::remove_dir_all(&copy);
