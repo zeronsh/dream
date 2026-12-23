@@ -1,7 +1,7 @@
 mod common;
 
 use dream_thir::*;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 const LIST: &str = include_str!("../../../tests/promises/list");
@@ -168,4 +168,28 @@ fn sealed_types_show_what_they_hold() {
     wrong += &differences("fields that hold an address as a number", &addresses, &listed("address"));
     wrong += &differences("addresses a program can write", &open, &listed("open"));
     assert!(wrong.is_empty(), "{wrong}");
+}
+
+fn modules_of_std(p: &Program) -> BTreeMap<String, &'static str> {
+    let mut found: BTreeMap<String, &'static str> = BTreeMap::new();
+    for (d, def) in p.defs.iter_enumerated() {
+        let module = p.module_of(d);
+        let path = p.path(module);
+        if d == module || def.parent != module || !path.starts_with("std.") || !def.is_pub || def.name.as_str().contains('#') {
+            continue;
+        }
+        let kind = if def.raw { "raw" } else if def.internal { "internal" } else { "open" };
+        let known = found.entry(path).or_insert("internal");
+        *known = if [*known, kind].contains(&"open") { "open" } else if [*known, kind].contains(&"raw") { "raw" } else { "internal" };
+    }
+    found
+}
+
+#[test]
+fn a_module_becomes_public_on_purpose() {
+    let (p, ..) = common::compile(&[]);
+    let found: BTreeSet<String> = modules_of_std(&p).into_iter().map(|(module, kind)| format!("{kind} {module}")).collect();
+    let listed: BTreeSet<String> = include_str!("../../../tests/promises/modules").lines().map(str::to_owned).collect();
+    let wrong = differences("modules of std, by who may use them: everybody, trusted modules, std alone (tests/promises/modules)", &found, &listed);
+    assert!(wrong.is_empty(), "{wrong}what a program does not need every day is a package below packages/, not a module of std");
 }

@@ -1,6 +1,9 @@
+@internal
 pub const LOWEST: i32 = -342
+@internal
 pub const HIGHEST: i32 = 324
 
+@internal
 pub const POWERS_OF_FIVE: [u64; 1334] = [
     0x113faa2906a13b40, 0xeef453d6923bd65a, 0x4ac7ca59a424c508, 0x9558b4661b6565f8,
     0x5d79bcf00d2df64a, 0xbaaee17fa23ebf76, 0xf4d82c2c107973dd, 0xe95a99df8ace6f53,

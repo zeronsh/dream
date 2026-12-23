@@ -13,13 +13,16 @@ use std.sys
 use std.thread.{end_of_thread, start_helper, threads}
 use std.windows
 
+@internal
 pub const MOST_HELPERS: usize = 16
 const OFFICE_BYTES: usize = 4096
 const NAPS: u32 = 1
+@internal
 pub const HEARS_BELL: u32 = 2
 const NO_BELL: u32 = 0xffff_ffff
 const CREW_PLACE: usize = 1024
 
+@raw
 @sealed
 pub struct Inbox {
     first: usize = 0
@@ -97,6 +100,7 @@ pub fn nap(at: usize, limit: u64) {
 @internal
 pub fn wakes_up(at: usize) { atomic_store(addr_of(inbox_at(at).place().asleep), 0u32) }
 
+@raw
 @sealed
 pub struct Slip {
     next: usize = 0
@@ -110,6 +114,7 @@ impl Slip {
     pub fn of(owner: usize) -> Slip { Slip { owner } }
 }
 
+@raw
 @sealed
 pub struct Errand {
     slip: Slip

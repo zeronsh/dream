@@ -20,6 +20,7 @@ const BOTH_HIGH: u64 = 68719411200
 
 const NEAR: usize = 4096
 
+@internal
 pub const LONGEST: usize = 1 << 23
 
 @inline

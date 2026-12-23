@@ -33,21 +33,19 @@ fn a_broken_requirement_of_std_stops_the_program() {
 }
 
 fn names_of_tests(module: &str) -> Vec<String> {
-    let text = std::fs::read_to_string(repository().join(format!("std/{module}.dream"))).unwrap();
+    let text = std::fs::read_to_string(repository().join(format!("{module}.dream"))).unwrap();
     text.lines().filter_map(|l| l.strip_prefix("test \"")?.split_once('"')).map(|(name, _)| name.to_string()).collect()
 }
 
 #[test]
 fn std_does_nothing_undefined_in_its_tests() {
-    let long = ["sort", "json", "alloc", "map", "glob", "index"];
+    let long = ["std/sort", "std/json", "std/alloc", "std/map", "packages/regex/src/regex/glob", "std/index"];
     let takes_too_long = [
         "documents of a file", "the index judges as a careful walk does", "texts in every pattern", "sorting integers", "sorting integers whose digits are few, far apart or in clumps", "every small input is sorted", "every sequence of answers keeps every element",
         "sorting inside a sort",
     ];
     let short = [
-        "address", "aes", "big", "btree", "bytes", "calendar", "char", "checksum", "collections", "derive", "dice", "digest", "flags", "float", "fmt", "gzip", "hash", "ignore", "io", "iter", "jsonindex", "math", "mem", "modular", "num", "option", "pack",
-        "path", "patternexact", "patternliterals", "patternsteps", "patternsyntax", "places", "ptr", "rand", "range", "refs", "regex", "result", "ring", "room", "rt", "seal", "simd", "slice", "space", "special", "str", "string", "sync", "terminal", "time",
-        "traits", "vdso", "vec", "wide",
+        "std/address", "std/aes", "std/big", "std/btree", "std/bytes", "std/calendar", "std/char", "std/checksum", "std/collections", "std/derive", "std/dice", "std/digest", "std/flags", "std/float", "std/fmt", "std/gzip", "std/hash", "packages/walk/src/walk/ignore", "std/io", "std/iter", "std/jsonindex", "std/math", "std/mem", "std/modular", "std/num", "std/option", "std/pack", "std/path", "packages/regex/src/regex/patternexact", "packages/regex/src/regex/patternliterals", "packages/regex/src/regex/patternsteps", "packages/regex/src/regex/patternsyntax", "std/places", "std/ptr", "std/rand", "std/range", "std/refs", "packages/regex/src/regex", "std/result", "std/ring", "std/room", "std/rt", "std/seal", "std/simd", "std/slice", "std/space", "std/special", "std/str", "std/string", "std/sync", "packages/terminal/src/terminal", "std/time", "std/traits", "std/vdso", "std/vec", "std/wide", "std/url",
     ];
     let mut runs: Vec<(&str, Option<String>)> = long.iter().flat_map(|m| names_of_tests(m).into_iter().map(move |name| (*m, Some(name)))).collect();
     let all = runs.len();
@@ -57,7 +55,7 @@ fn std_does_nothing_undefined_in_its_tests() {
     runs.extend(short.map(|m| (m, None)));
     let ran = par_map(runs.len(), 1, |i| {
         let (module, name) = &runs[i];
-        let file = format!("std/{module}.dream");
+        let file = format!("{module}.dream");
         dream(&["test", "--interp", &file].into_iter().chain(name.as_deref()).collect::<Vec<_>>())
     });
     for (run, ran) in runs.iter().zip(&ran) {

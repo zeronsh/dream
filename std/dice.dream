@@ -3,6 +3,7 @@
 use std.intrinsics.{addr_of, addr_of_mut, int_to_ptr, size_of}
 use std.rand.Random
 
+@internal
 pub const MOST_STEPS: usize = 64
 const PLAIN: u64 = 0
 
@@ -12,6 +13,7 @@ pub struct Step {
     until: u64 = u64.MAX
 }
 
+@internal
 @sealed
 pub struct Dice {
     at: usize
