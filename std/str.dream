@@ -1,6 +1,6 @@
 use std.alloc.Alloc
 use std.char.is_space_byte
-use std.cpu.has_newer_cpu
+use std.cpu.has_newer_cpu_for
 use std.float.{digits, digits_in, eight_digits}
 use std.hash.{Hash, Hasher}
 use std.intrinsics.{
@@ -987,7 +987,7 @@ fn check_utf8(b: [u8], from: usize) -> (usize, bool)
 {
     let p = slice_ptr(b)
     var i = from
-    if b.len - from >= 256 && has_newer_cpu() {
+    if b.len - from >= 256 && has_newer_cpu_for(b.len) {
         let (end, is_right) = check_wide(b, from)
         if !is_right { return (end, false) }
         i = end

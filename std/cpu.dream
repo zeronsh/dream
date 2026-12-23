@@ -48,3 +48,10 @@ pub fn has_sha256() -> bool { all(SHA256) }
 
 @inline
 pub fn has_newer_cpu() -> bool { !on_arm() && all(NEWER) }
+
+const WORTH_ASKING: usize = 16384
+
+@inline
+pub fn has_newer_cpu_for(bytes: usize) -> bool {
+    (bytes >= WORTH_ASKING || cpu_features() != 0) && has_newer_cpu()
+}

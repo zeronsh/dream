@@ -1,4 +1,4 @@
-use std.cpu.has_newer_cpu
+use std.cpu.has_newer_cpu_for
 use std.intrinsics.{ctz, popcnt, simd_shuffle_bytes}
 use std.room.Space
 
@@ -245,7 +245,7 @@ fn last_lane<const L: usize>(x: u64) -> Simd<u64, L> { Simd.splat(x) }
 
 impl Index {
     pub fn fill(mut self, b: [u8]) {
-        if has_newer_cpu() { self.fill_wide(b) } else { self.fill_by<32, 4>(b) }
+        if has_newer_cpu_for(b.len) { self.fill_wide(b) } else { self.fill_by<32, 4>(b) }
     }
 
     @newer_cpu
