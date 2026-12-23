@@ -35,6 +35,15 @@ foreign union Either {
     bytes: [u8; 12]
 }
 
+foreign union InEvenRegisters {
+    lanes: Simd<f64, 2>
+    whole: i64
+}
+
+foreign fn after_one(a: i64, by: f32, x: InEvenRegisters, n: u8) -> f64 {
+    a as f64 + by as f64 + x.lanes().lane(0) + x.lanes().lane(1) + n as f64
+}
+
 foreign fn count(n: u64, sum: u64) -> u64 {
     if n == 0 { sum } else { count(n - 1, sum + n) }
 }
@@ -99,6 +108,8 @@ fn check_records()
     let v: foreign fn(Simd<f32, 4>, i16) -> Simd<f32, 4> = vector
     let w = v(Simd.load([1.0f32, 2.0, 3.0, 4.0]), -3)
     Out.println("{w.lane(0)} {w.lane(3)}")
+    let even: foreign fn(i64, f32, InEvenRegisters, u8) -> f64 = after_one
+    Out.println("{even(1000, 0.5, InEvenRegisters.of_lanes(Simd.load([20.0, 3.0])), 100)}")
     var tight = Tight { a: 1, b: u32.MAX - 1, c: Pair { a: 0.5, b: 2 }, d: 3 }
     let by = Pair { a: 0.25, b: 1 }
     let more: foreign fn(ptr<Tight>, ptr<Pair>) = grow

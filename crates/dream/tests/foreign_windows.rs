@@ -7,7 +7,7 @@ use dream_base::par::par_map;
 use shared::*;
 use std::path::PathBuf;
 
-const MODES: [&[&str]; 2] = [&[], &["-O"]];
+const MODES: [&[&str]; 3] = [&[], &["-O"], &["--small"]];
 
 fn programs_for_windows() -> Vec<PathBuf> {
     let files = std::fs::read_dir(repository().join("tests/foreign/windows")).unwrap().map(|e| e.unwrap().path());
@@ -19,10 +19,10 @@ fn programs_for_windows() -> Vec<PathBuf> {
 #[test]
 fn programs_use_libraries_of_windows() {
     let all = programs_for_windows();
-    par_map(all.len() * 2, 1, |i| {
-        let (path, mode) = (&all[i / 2], MODES[i % 2]);
+    par_map(all.len() * MODES.len(), 1, |i| {
+        let (path, mode) = (&all[i / MODES.len()], MODES[i % MODES.len()]);
         let file = path.file_name().unwrap().to_str().unwrap();
-        let dir = folder(&format!("windows-{file}-{}", i % 2), path.parent().unwrap());
+        let dir = folder(&format!("windows-{file}-{}", i % MODES.len()), path.parent().unwrap());
         good(dream(&dir, &[&["build", "--accept-assume", "--target=x86_64-windows"], mode, &[file, "-o", "program.exe"]].concat()), file);
         if cfg!(windows) {
             let said = good(run(dir.join("program.exe").to_str().unwrap(), &[], &dir), file);

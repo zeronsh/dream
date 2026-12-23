@@ -10,6 +10,7 @@ import sys
 DREAM = os.environ.get("DREAM") or sys.exit("DREAM must name the compiler")
 KEEP = pathlib.Path(os.environ.get("DREAM_FUZZ_KEEP") or sys.exit("DREAM_FUZZ_KEEP must name a directory for the programs"))
 SIGNATURES = 150
+SMALLER = os.environ.get("DREAM_FUZZ_OPTIMIZED", "-O")
 APPLE = platform.machine() == "arm64"
 LINUX_ON_ARM = platform.machine() == "aarch64" or os.environ.get("DREAM_FUZZ_TARGET") == "aarch64-linux"
 RISCV = platform.machine() == "riscv64" or os.environ.get("DREAM_FUZZ_TARGET") == "riscv64-linux"
@@ -695,7 +696,7 @@ def steps_on_windows(b, folder):
     (folder / "probe.asm").write_text(assembled_on_windows())
     (folder / "probe.s").write_text(assembled_on_windows())
     (folder / "fuzzed.def").write_text(exported_on_windows())
-    made = [DREAM, "build", "made.dream", "--accept-assume", "--no-cache", "--target=x86_64-windows", "--library-path=.", "-o", "run.exe"] + ["-O"] * b.optimized + ["--cpu=x86-64-v3"] * b.wide
+    made = [DREAM, "build", "made.dream", "--accept-assume", "--no-cache", "--target=x86_64-windows", "--library-path=.", "-o", "run.exe"] + [SMALLER] * b.optimized + ["--cpu=x86-64-v3"] * b.wide
     if WITH_CL:
         level = "/Od" if b.c_level == "-O0" else "/O2"
         made_by_c = [["ml64", "/nologo", "/c", "probe.asm"], ["cl", "/nologo", "/w", "/std:c11", level, "/LD", *["/arch:AVX2"] * b.wide, "fuzzed.c", "probe.obj", "/link", "/DEF:fuzzed.def"]]
@@ -721,7 +722,7 @@ def judge(seed):
     (folder / "fuzzed.c").write_text(c)
     (folder / "made.dream").write_text(dream)
     flags = ["-w", b.c_level, "-Wno-psabi"] + ["-mavx2"] * (b.wide and X86)
-    made = [DREAM, "build", "made.dream", "--accept-assume", "--no-cache", "--library-path=.", f"--rpath={HERE}", *FOR_OTHER] + ["-O"] * (b.optimized and not os.environ.get("DREAM_FUZZ_DEBUG")) + ["--cpu=x86-64-v3"] * (b.wide and X86)
+    made = [DREAM, "build", "made.dream", "--accept-assume", "--no-cache", "--library-path=.", f"--rpath={HERE}", *FOR_OTHER] + [SMALLER] * (b.optimized and not os.environ.get("DREAM_FUZZ_DEBUG")) + ["--cpu=x86-64-v3"] * (b.wide and X86)
     steps = [[*b.compiler.split(), *flags, "-shared", "-fPIC", "fuzzed.c", "-o", f"libfuzzed.{SHARED}"]]
     if WINDOWS:
         steps = steps_on_windows(b, folder)

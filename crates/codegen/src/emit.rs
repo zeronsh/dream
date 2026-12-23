@@ -35,6 +35,7 @@ pub struct Emitter<'a, M: Machine> {
     pub at: MBlock,
     pub cpu: &'a Cpu,
     small: bool,
+    pub is_packed: bool,
     pub asm: &'a mut M::Asm,
     pub frame: Frame,
     blocks: Label,
@@ -73,7 +74,7 @@ pub trait Emit<M: Machine> {
     fn leave(&mut self, _: u32, _: &Node, _: &Layout) {}
 }
 
-pub fn emit<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, cpu: &Cpu, small: bool, asm: &mut M::Asm) -> Code
+pub fn emit<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, cpu: &Cpu, small: bool, is_packed: bool, asm: &mut M::Asm) -> Code
 where
     for<'a> Emitter<'a, M>: Emit<M>,
 {
@@ -89,6 +90,7 @@ where
         at: MBlock(0),
         cpu,
         small,
+        is_packed,
         asm,
         frame,
         blocks,

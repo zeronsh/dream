@@ -580,7 +580,7 @@ impl Emit<X64> for Emitter<'_> {
     }
     fn finish(&mut self) -> Code {
         let mut c = self.asm.finish(true);
-        c.align_log2 = c.align_log2.max(4);
+        c.align_log2 = c.align_log2.max(if self.is_packed { 1 } else { 4 });
         c
     }
 }

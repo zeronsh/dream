@@ -140,7 +140,8 @@ where
     let (_, mf, fl, allocation) = best.unwrap_or_else(|| panic!("register allocation of @{} failed: {failure}", m.decls[id].name));
     M::idle().with_borrow_mut(|asm| {
         M::set_target(asm, cx.target);
-        Code { makes_no_texts: texts::makes_none(f), ..emit::emit(&mf, &fl, &allocation, cx.cpu, cx.small || f.attrs.small, asm) }
+        let small = cx.small || f.attrs.small;
+        Code { makes_no_texts: texts::makes_none(f), ..emit::emit(&mf, &fl, &allocation, cx.cpu, small, small || f.attrs.cold, asm) }
     })
 }
 

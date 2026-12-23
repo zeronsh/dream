@@ -219,6 +219,27 @@ pub struct Called {
     is_wasm: bool,
 }
 
+fn in_order_of_registers(target: Target, sig: &Sig) -> Option<(Vec<usize>, Sig)> {
+    const PASSED: u8 = Param::ON_STACK | Param::RESULT_ADDRESS | Param::VECTOR_COUNT;
+    let is_float = |t: Type| matches!(t, Type::F32 | Type::F64);
+    let word = |t: Type| if matches!(t, Type::PTR | Type::I32) { Type::I64 } else { t };
+    let ints = sig.params.iter().filter(|p| word(p.ty) == Type::I64).count();
+    let in_registers = target.os == Os::Windows || ints <= if target.arch == Arch::X64 { 6 } else { 8 } && sig.params.len() - ints <= 8;
+    if !in_registers || sig.params.iter().any(|p| p.flags & PASSED != 0 || p.align_log2 == Param::EVEN_REGISTER || !is_float(p.ty) && word(p.ty) != Type::I64) {
+        return None;
+    }
+    let mut order: Vec<usize> = (0..sig.params.len()).collect();
+    if target.os != Os::Windows {
+        order.sort_by_key(|i| is_float(sig.params[*i].ty));
+    }
+    let rets = match &sig.rets[..] {
+        [] => vec![Type::I64],
+        all => all.iter().map(|t| if matches!(*t, Type::I8 | Type::I16) { Type::I64 } else { word(*t) }).collect(),
+    };
+    let params = order.iter().map(|i| Param::new(word(sig.params[*i].ty))).collect();
+    Some((order, Sig { params, rets, ..sig.clone() }))
+}
+
 pub fn attaching(sig: &Sig) -> Sig {
     let mut sig = sig.clone();
     sig.params.push(Param::new(Type::PTR));
@@ -766,16 +787,47 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return self.call_c_here(pointer, name, sig, v);
         }
         if manner != Manner::Waits && (self.cx.opts.small || self.cx.p.defs[self.cx.p.module_of(self.frames[self.fr].def)].small) {
-            let (f, _) = self.cx.inst(InstKey { def: DefId::NONE, part: Part::Through(name, sig), args: &[] });
-            let given: Vec<Value> = pointer.iter().chain(v).copied().collect();
-            return self.b.call(Callee::Func(f), &given, &sig.rets);
+            return self.call_by_shim(pointer, name, sig, v);
         }
         self.call_c_from_any_stack(pointer, name, sig, v, manner, lent)
     }
+    fn call_by_shim(&mut self, pointer: Option<Value>, name: Symbol, sig: &'static Sig, v: &[Value]) -> Vals {
+        let (name, sig, given, rets) = match in_order_of_registers(self.cx.opts.target, sig) {
+            None => (name, sig, v.iter().chain(&pointer).copied().collect(), None),
+            Some((order, wide)) => {
+                let f = pointer.unwrap_or_else(|| {
+                    let (f, _) = self.cx.inst(InstKey { def: DefId::NONE, part: Part::Import(name, sig), args: &[] });
+                    self.b.ins(Inst::FuncAddr(f))
+                });
+                let given: Vec<Value> = order.iter().map(|i| self.as_word(v[*i])).chain([f]).collect();
+                (dream_base::sym::EMPTY, kept(wide), given, Some(&sig.rets))
+            }
+        };
+        let (shim, _) = self.cx.inst(InstKey { def: DefId::NONE, part: Part::Through(name, sig), args: &[] });
+        let r = self.b.call(Callee::Func(shim), &given, &sig.rets);
+        match rets {
+            None => r,
+            Some(rets) => Vals::of(&rets.iter().zip(r.iter()).map(|(ty, v)| self.of_word(*ty, *v)).collect::<Vec<_>>()),
+        }
+    }
+    fn as_word(&mut self, v: Value) -> Value {
+        match self.b.f.ty(v) {
+            Type::PTR => self.b.cast(CastOp::PtrToInt, Type::I64, v),
+            Type::I32 => self.b.cast(CastOp::Zext, Type::I64, v),
+            _ => v,
+        }
+    }
+    fn of_word(&mut self, ty: Type, v: Value) -> Value {
+        match ty {
+            Type::PTR => self.b.cast(CastOp::IntToPtr, ty, v),
+            Type::I8 | Type::I16 | Type::I32 => self.b.cast(CastOp::Trunc, ty, v),
+            _ => v,
+        }
+    }
     pub fn call_through(&mut self, name: Symbol, sig: &'static Sig) {
-        let first = (name == dream_base::sym::EMPTY) as usize;
-        let given: Vec<Value> = (0..first + sig.params.len()).map(|k| self.b.param(k)).collect();
-        let r = self.call_c_from_any_stack((first == 1).then(|| given[0]), name, sig, &given[first..], Manner::Plain, Lent::default());
+        let given: Vec<Value> = (0..sig.params.len()).map(|k| self.b.param(k)).collect();
+        let pointer = (name == dream_base::sym::EMPTY).then(|| self.b.param(given.len()));
+        let r = self.call_c_from_any_stack(pointer, name, sig, &given, Manner::Plain, Lent::default());
         self.b.ret(&r);
     }
     fn call_c_from_any_stack(&mut self, pointer: Option<Value>, name: Symbol, sig: &'static Sig, v: &[Value], manner: Manner, lent: Lent) -> Vals {

@@ -261,13 +261,13 @@ fn programs_and_libraries_meet_c(machine: &str, modes: &[&[&str]]) {
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
 fn programs_and_libraries_for_arm_linux_meet_c() {
-    programs_and_libraries_meet_c("aarch64", &MODES);
+    programs_and_libraries_meet_c("aarch64", &ALL_MODES);
 }
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
 fn programs_and_libraries_for_riscv_linux_meet_c() {
-    programs_and_libraries_meet_c("riscv64", &MODES);
+    programs_and_libraries_meet_c("riscv64", &ALL_MODES);
 }
 
 #[test]
@@ -278,8 +278,10 @@ fn random_signatures_agree_with_c() {
     let root = repository();
     let kept = Path::new(env!("CARGO_TARGET_TMPDIR")).join("signatures");
     let programs = std::env::var("DREAM_ROUNDS").unwrap_or("8".into());
-    let o = Command::new("python3").args(["crates/dreamfuzz/foreign.py", "1", &programs, "4"]).current_dir(&root).env("DREAM", env!("CARGO_BIN_EXE_dream")).env("DREAM_FUZZ_KEEP", kept).output().unwrap();
-    assert!(o.status.success(), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    for mode in ["-O", "--small"] {
+        let o = Command::new("python3").args(["crates/dreamfuzz/foreign.py", "1", &programs, "4"]).current_dir(&root).env("DREAM", env!("CARGO_BIN_EXE_dream")).env("DREAM_FUZZ_KEEP", kept.join(mode)).env("DREAM_FUZZ_OPTIMIZED", mode).output().unwrap();
+        assert!(o.status.success(), "{mode}: {}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    }
 }
 
 #[test]

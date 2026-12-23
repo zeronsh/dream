@@ -17,6 +17,7 @@ use dream_obj::{Code, Label, RelocTarget, Tail};
 const LARGEST_FRAMELESS: u32 = 0xfff * 16;
 const FURTHEST_PAIR: u32 = 504;
 const FUNCTION_ALIGN: u8 = 4;
+const PACKED_ALIGN: u8 = 2;
 const CPU_FEATURES_WORD: i32 = 16;
 const HAS_LSE: u32 = 8;
 const MOST_PARTS: usize = 3;
@@ -291,7 +292,7 @@ impl Emit<A64> for Emitter<'_> {
         }
         c.prologue = prologue;
         c.unframed = changes.as_chunks::<2>().0.iter().map(|r| (r[0], r[1])).filter(|r| r.0 != r.1).collect();
-        c.align_log2 = c.align_log2.max(FUNCTION_ALIGN);
+        c.align_log2 = c.align_log2.max(if self.is_packed { PACKED_ALIGN } else { FUNCTION_ALIGN });
         c.unwind = if keeps_record(&self.frame) { pairs(&self.frame).fold(UNWIND_FRAME, |u, k| u | UNWIND_PAIRS[k]) } else { UNWIND_FRAMELESS | (self.frame.size / 16) << 12 };
         c
     }

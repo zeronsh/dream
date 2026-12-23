@@ -307,7 +307,7 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
         Part::AwayOnStack(..) => build(cx, Shape { params: &[(Mode::Read, Ty::USIZE, Role::Plain); 2], ret: Ty::USIZE, errs: Ty::error_set(&[]), needs: &[] }, FuncAttrs { inline: Inline::Never, own_stack: true, ..FuncAttrs::default() }),
         Part::Through(name, sig) => {
             let pointer = (name == dream_base::sym::EMPTY).then_some(Type::PTR);
-            let params = pointer.into_iter().chain(sig.params.iter().map(|p| p.ty)).map(Param::new).collect();
+            let params = sig.params.iter().map(|p| p.ty).chain(pointer).map(Param::new).collect();
             let attrs = FuncAttrs { inline: Inline::Never, ..FuncAttrs::default() };
             FnAbi { sig: Sig { params, rets: sig.rets.clone(), ..Sig::default() }, ..build(cx, Shape { params: &[], ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[] }, attrs) }
         }
