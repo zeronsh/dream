@@ -3,6 +3,8 @@ use std.option.Option
 use std.traits.{Copy, Ord, Ordering}
 
 const RADIX_SMALLEST: usize = 800
+const PIECE: usize = 8192
+const MOST_COUNTS: usize = 4096
 const SPARE: usize = 16
 const TINY: usize = 20
 
@@ -416,48 +418,141 @@ fn merge_runs<T>(p: ptr<T>, n: usize, space: ptr<T>, quick_depth: u32, less: fn(
     }
 }
 
-fn radix_sort<T: Ord>(p: ptr<T>, n: usize, space: ptr<T>) -> bool {
-    let counts = space.cast<u32>()
-    let digits = (T.key_bits() / 8) as usize
-    for i in 0..digits * 256 { counts.add(i).store(0) }
+@inline
+fn digit<T: Ord>(x: T, shift: u32, mask: u64) -> usize {
+    (x.sort_key() >> shift & mask) as usize
+}
+
+fn differing_bits<T: Ord>(p: ptr<T>, n: usize) -> u64 {
+    let first = p.peek().sort_key()
+    var differs = 0u64
+    for i in 1..n { differs |= p.add(i).peek().sort_key() ^ first }
+    differs
+}
+
+@inline
+fn width_of(bits: u64) -> u32 {
+    64 - bits.leading_zeros()
+}
+
+fn starts_of_digits(counts: ptr<u32>, n: usize) {
+    var sum = 0u32
     for i in 0..n {
-        let key = p.add(i).peek().sort_key()
-        for d in 0..digits {
-            let c = counts.add(d * 256 + (key >> (d * 8) as u32 & 255) as usize)
-            c.store(c.load() +% 1)
+        let here = counts.add(i).load()
+        counts.add(i).store(sum)
+        sum +%= here
+    }
+}
+
+fn scatter<T: Ord>(from: ptr<T>, n: usize, to: ptr<T>, starts: ptr<u32>, shift: u32, mask: u64) {
+    for i in 0..n {
+        let slot = starts.add(digit(from.add(i).peek(), shift, mask))
+        let at = slot.load()
+        slot.store(at +% 1)
+        to.add(at as usize).copy_from(from.add(i), 1)
+    }
+}
+
+fn sort_piece<T: Ord>(p: ptr<T>, n: usize, space: ptr<T>) {
+    let differs = differing_bits(p, n)
+    let width = width_of(differs)
+    if width == 0 { return }
+    let bits = if width <= 22 { max((width + 1) / 2, 4) } else if n > 1200 { 9u32 } else { 8 }
+    let high = if width > bits { width - bits } else { 0 }
+    let below = width_of(differs & (1 << high) - 1)
+    let low = if below > bits { below - bits } else { 0 }
+    let mask = (1u64 << bits) - 1
+    let size = 1usize << bits
+    let first = space.cast<u32>()
+    let second = first.add(size)
+    let room = int_to_ptr<T>(space.address() + 2 * size * size_of<u32>())
+    for i in 0..2 * size { first.add(i).store(0) }
+    for i in 0..n {
+        let x = p.add(i).peek()
+        let a = first.add(digit(x, low, mask))
+        a.store(a.load() +% 1)
+        let b = second.add(digit(x, high, mask))
+        b.store(b.load() +% 1)
+    }
+    starts_of_digits(first, size)
+    starts_of_digits(second, size)
+    scatter(p, n, room, first, low, mask)
+    scatter(room, n, p, second, high, mask)
+    if low == 0 { return }
+    var i = 1usize
+    while i < n {
+        let same = p.add(i).peek().sort_key() >> low
+        if same != p.add(i -% 1).peek().sort_key() >> low {
+            i +%= 1
+            continue
+        }
+        let start = i -% 1
+        i +%= 1
+        while i < n && p.add(i).peek().sort_key() >> low == same { i +%= 1 }
+        if i -% start < 40 {
+            insert_tail(p.add(start), 1, i -% start, |a, b| a < b)
+        } else {
+            sort_piece(p.add(start), i -% start, space)
+        }
+        i +%= 1
+    }
+}
+
+fn sort_digits<T: Ord>(p: ptr<T>, n: usize, space: ptr<T>) {
+    if n <= PIECE {
+        if n < RADIX_SMALLEST {
+            if n > 1 { unstable_quicksort(p, n, space, depth_for(n), |a, b| a < b) }
+        } else {
+            sort_piece(p, n, space)
+        }
+        return
+    }
+    let width = width_of(differing_bits(p, n))
+    if width == 0 { return }
+    let shift = if width > 8 { width - 8 } else { 0 }
+    let mask = 255u64
+    let size = 256usize
+    var heads = [0u32; 256]
+    var ends = [0u32; 256]
+    for i in 0..n {
+        let d = digit(p.add(i).peek(), shift, mask)
+        ends[d & 255] +%= 1
+    }
+    var sum = 0u32
+    for d in 0..size {
+        heads[d & 255] = sum
+        sum +%= ends[d & 255]
+        ends[d & 255] = sum
+    }
+    var open = true
+    while open {
+        open = false
+        for d in 0..size {
+            let (from, to) = (heads[d & 255] as usize, ends[d & 255] as usize)
+            if from >= to { continue }
+            open = true
+            for i in from..to {
+                let at = p.add(i)
+                let e = digit(at.peek(), shift, mask) & 255
+                let home = p.add(heads[e] as usize)
+                heads[e] +%= 1
+                let held = at.load()
+                at.copy_from(home, 1)
+                home.store(move held)
+            }
         }
     }
-    let key = p.peek().sort_key()
-    var passes = 0usize
-    for d in 0..digits {
-        passes += (counts.add(d * 256 + (key >> (d * 8) as u32 & 255) as usize).load() !=
-            n as u32) as usize
-    }
-    if passes > 4 && n < 1 << 16 || passes > 5 { return false }
-    var from = p
-    var to = int_to_ptr<T>(space.address() + digits * 1024)
-    for d in 0..digits {
-        let c = counts.add(d * 256)
-        let shift = (d * 8) as u32
-        if c.add((key >> shift & 255) as usize).load() == n as u32 { continue }
-        var sum = 0u32
-        for i in 0..256usize {
-            let here = c.add(i).load()
-            c.add(i).store(sum)
-            sum +%= here
+    if shift == 0 { return }
+    var (start, end) = (0usize, 0usize)
+    for d in 0..size {
+        let next = ends[d & 255] as usize
+        if next - start > PIECE || end - start > 1000 {
+            if end > start { sort_digits(p.add(start), end - start, space) }
+            start = end
         }
-        for i in 0..n {
-            let slot = c.add((from.add(i).peek().sort_key() >> shift & 255) as usize)
-            let at = slot.load()
-            slot.store(at +% 1)
-            to.add(at as usize).copy_from(from.add(i), 1)
-        }
-        let held = from
-        from = to
-        to = held
+        end = next
     }
-    if from.address() != p.address() { p.copy_from(from, n) }
-    true
+    sort_digits(p.add(start), end - start, space)
 }
 
 @inline
@@ -685,13 +780,12 @@ fn sort_unstable_with<T>(p: ptr<T>, n: usize, less: fn(T, T) -> bool)
 fn sort_numbers<T: Ord>(p: ptr<T>, n: usize)
     requires n <= i64.MAX as usize
 {
-    if n >= RADIX_SMALLEST && n < u32.MAX as usize && run_length(p, n, |a, b| a < b) < n {
-        let (space, before) = borrow_space<T>(n + 8192)
-        let sorted = radix_sort(p, n, space)
-        return_space(before)
-        if sorted { return }
+    if n < RADIX_SMALLEST || n >= u32.MAX as usize {
+        sort_unstable_with(p, n, |a, b| a < b)
+    } else if run_length(p, n, |a, b| a < b) < n {
+        let counts = MOST_COUNTS * size_of<u32>() / size_of<T>()
+        with_space(p, n, counts + PIECE) |space| { sort_digits(p, n, space) }
     }
-    sort_unstable_with(p, n, |a, b| a < b)
 }
 
 impl<T> [T] {
@@ -730,7 +824,11 @@ impl<T> [T] {
         where T: Ord
         ensures permutation(old(self), self)
     {
-        sort_unstable_with(slice_ptr(self), self.len, |a, b| a < b)
+        if T.key_bits() != 0 {
+            sort_numbers(slice_ptr(self), self.len)
+        } else {
+            sort_unstable_with(slice_ptr(self), self.len, |a, b| a < b)
+        }
         assume permutation(old(self), self)
     }
     @checked
@@ -817,6 +915,38 @@ test "sorting integers" {
             check(mut v, |k| k)
             v.reverse()
             check(mut v, |k| k)
+        }
+    }
+}
+
+test "sorting integers whose digits are few, far apart or in clumps" {
+    var x = 88172645463325252u64
+    for n in [800usize, 1300, 8191, 8192, 8193, 20000, 70000] {
+        for kind in 0..8u32 {
+            var wide: Vec<i64> = []
+            var short: Vec<u16> = []
+            var tiny: Vec<i8> = []
+            for i in 0..n as u64 {
+                x ^= x << 13
+                x ^= x >> 7
+                x ^= x << 17
+                let one = match kind {
+                    0 => x % 16 << 60 | x >> 40
+                    1 => if i % 100 == 0 { x % 1000000 } else { i }
+                    2 => 1 << (x % 64) as u32
+                    3 => if x % 5000 == 0 { x } else { x >> 62 }
+                    4 => x >> 50 << 50 | i % 3
+                    5 => n as u64 -% i ^ 1
+                    6 => (i % 40) << 56 | (x >> 63) << 20 | x >> 61
+                    _ => x >> (x % 61) as u32
+                }
+                wide.push(one as i64)
+                short.push(one as u16)
+                tiny.push((one >> 56) as i8)
+            }
+            check(mut wide, |k| k as u64)
+            check(mut short, |k| k as u64)
+            check(mut tiny, |k| k as u64)
         }
     }
 }
