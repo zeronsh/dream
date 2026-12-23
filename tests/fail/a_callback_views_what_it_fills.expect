@@ -1,0 +1,17 @@
+error[E0505]: this stores a view from `near` in `g`, which the caller keeps
+  --> tests/fail/a_callback_views_what_it_fills.dream:13:49
+   |
+13 | fn fill(mut g: Graph<str>, move near: String) { run(mut g, |mut g| g.world = near.as_str()) }
+   |                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from near` after the type of `g`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn fill(mut g: Graph<str> from near, move near: String) { run(mut g, |mut g| g.world = near.as_str()) }
+
+error[E0505]: this stores a view into `g.world.text` in `g`, which the caller keeps
+  --> tests/fail/a_callback_views_what_it_fills.dream:19:24
+   |
+19 |     run(mut g, |mut g| g.world.words.push(g.world.text.as_str()))
+   |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the caller cannot see from the signature that the two are connected
+   = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+2 errors; `dream explain E0505` tells more

@@ -1,0 +1,42 @@
+struct Graph<W> {
+    world: W
+    keeps: Vec<move fn(mut W)>
+}
+
+impl<W> Graph<W> {
+    fn later(mut self, move body: move fn(mut Graph<W>))
+        needs Alloc
+    {
+        body(mut self)
+    }
+    fn keep(mut self, move body: move fn(mut W))
+        needs Alloc
+    {
+        self.keeps.push(move body)
+    }
+    fn end(mut self) { while self.keeps.pop() is Some(body) { body(mut self.world) } }
+}
+
+struct Part { name: String, size: u32 }
+
+fn part(mut g: Graph<Vec<Part>>, move new: Part) -> usize
+    needs Alloc
+{
+    g.world.push(move new)
+    let id = g.world.len - 1
+    g.later(move |mut g| g.world[id].size += 1)
+    g.keep(move |mut world| world[id].name = "gone".to_string())
+    id
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var g: Graph<Vec<Part>> = Graph { world: [], keeps: [] }
+    for i in 0..3u32 {
+        let id = part(mut g, Part { name: "part {i}".to_string(), size: i })
+        Out.println("{id} {g.world[id].name} {g.world[id].size}")
+    }
+    g.end()
+    for one in g.world { Out.println("{one.name} {one.size}") }
+}

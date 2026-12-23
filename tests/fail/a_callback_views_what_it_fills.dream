@@ -1,0 +1,22 @@
+struct Held {
+    text: String
+    words: Vec<str>
+}
+
+struct Graph<W> {
+    world: W
+    keeps: Vec<move fn()>
+}
+
+fn run<W>(mut g: Graph<W>, body: fn(mut Graph<W>)) { body(mut g) }
+
+fn fill(mut g: Graph<str>, move near: String) { run(mut g, |mut g| g.world = near.as_str()) }
+
+fn main()
+    needs Out, Alloc
+{
+    var g = Graph { world: Held { text: "abc".to_string(), words: [] }, keeps: [] }
+    run(mut g, |mut g| g.world.words.push(g.world.text.as_str()))
+    g.world.text = "other".to_string()
+    Out.println(g.world.words[0])
+}

@@ -639,6 +639,8 @@ impl Builder<'_> {
                     let mut s = sink(&shapes[i], Some(i), [0; 3], true);
                     if !shapes[i].viewed {
                         s[OWNED] &= !source(i, DEEP);
+                        s[TOP] &= !source(i, OWNED);
+                        s[DEEP] &= !source(i, OWNED);
                     }
                     s
                 }
