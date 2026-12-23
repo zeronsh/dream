@@ -1,5 +1,6 @@
 std.actor 163
 std.alloc 190
+std.appkit 225
 std.big 2
 std.btree 125
 std.bytes 7
@@ -45,6 +46,7 @@ std.roster 167
 std.rt 97
 std.runloop 14
 std.sample 87
+std.screen 79
 std.seal 5
 std.shared 34
 std.sim 33

@@ -1,0 +1,305 @@
+@trusted
+
+use std.c.Foreign
+use std.intrinsics.addr_of
+use std.objc.{NSString, Object, Own, objc, pool}
+use std.screen.{
+    Area, Board, Choice, Clip, Held, Menu, Node, Press, Screen, ScreenError, Size, Window, Wish
+}
+use std.time.millis
+
+foreign "c" {
+    fn getpid() -> i32
+}
+
+foreign struct Point { x: f64, y: f64 }
+
+@ordered
+struct Carries { x: f64, y: f64, board: usize }
+
+impl Carries {
+    fn draggingLocation(self) -> Point { Point { x: self.x, y: self.y } }
+    fn draggingPasteboard(self) -> usize { self.board }
+}
+
+objc! {
+    from "AppKit.framework"
+
+    class NSArray {
+        fn count(self) -> usize
+        fn objectAtIndex(self, at: usize) -> view Element
+        fn firstObject(self) -> Own<Element>?
+    }
+    class NSView {
+        fn window(self) -> view NSWindow?
+        fn accessibilityChildren(self) -> view NSArray
+        fn accessibilityFocusedUIElement(self) -> view Element
+        @selector("setMarkedText:selectedRange:replacementRange:")
+        fn mark(self, text: view NSString, selected: Range, over: Range)
+        @selector("insertText:replacementRange:")
+        fn insert(self, text: view NSString, over: Range)
+        fn chosen(self, item: view NSMenuItem)
+        fn draggingEntered(self, from: view Hand) -> usize
+        fn performDragOperation(self, from: view Hand) -> bool
+        fn windowShouldClose(self, window: view NSWindow) -> bool
+        fn applicationShouldTerminate(self, app: ptr<Object>?) -> usize
+        fn mouseDown(self, event: view NSEvent)
+        fn mouseUp(self, event: view NSEvent)
+    }
+    class NSWindow {
+        fn sendEvent(self, event: view NSEvent)
+        fn windowNumber(self) -> isize
+        fn isVisible(self) -> bool
+    }
+    class NSMenu {
+        fn itemAtIndex(self, at: isize) -> view NSMenuItem
+        fn numberOfItems(self) -> isize
+    }
+    class NSMenuItem {
+        fn submenu(self) -> view NSMenu
+        fn keyEquivalent(self) -> Own<NSString>
+        fn title(self) -> Own<NSString>
+    }
+    class Hand with Carries {
+        fn draggingLocation(self) -> Point
+        fn draggingPasteboard(self) -> usize
+    }
+    class NSPasteboard {
+        fn pasteboardWithName(name: view NSString) -> view NSPasteboard
+        fn releaseGlobally(self)
+    }
+    class NSApplication {
+        fn sharedApplication() -> view NSApplication
+        fn isActive(self) -> bool
+        fn activationPolicy(self) -> isize
+        fn mainMenu(self) -> view NSMenu
+    }
+    class Element {
+        fn accessibilityRole(self) -> Own<NSString>
+        fn accessibilityLabel(self) -> Own<NSString>?
+        fn accessibilityValue(self) -> Own<NSString>?
+        fn accessibilityPerformPress(self) -> bool
+        fn accessibilityChildren(self) -> view NSArray
+    }
+    class NSEvent {
+        @selector("keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:")
+        fn key(
+            kind: usize,
+            at: Point,
+            held: usize,
+            time: f64,
+            window: isize,
+            context: ptr<Object>?,
+            letters: view NSString,
+            plain: view NSString,
+            again: bool,
+            code: u16
+        ) -> Own<NSEvent>
+        @selector("mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:")
+        fn mouse(
+            kind: usize,
+            at: Point,
+            held: usize,
+            time: f64,
+            window: isize,
+            context: ptr<Object>?,
+            number: isize,
+            clicks: isize,
+            pressure: f32
+        ) -> Own<NSEvent>
+    }
+}
+
+foreign struct Range { at: usize, len: usize }
+
+fn press(window: view NSWindow, letters: str, plain: str, code: u16, held: usize)
+    needs Foreign
+{
+    let a = NSString.of(letters)
+    defer a.release()
+    let b = NSString.of(plain)
+    defer b.release()
+    for kind in [10usize, 11] {
+        let e = NSEvent.key(
+            kind,
+            Point { x: 0.0, y: 0.0 },
+            held,
+            0.0,
+            window.windowNumber(),
+            None,
+            a.get(),
+            b.get(),
+            false,
+            code
+        )
+        defer e.release()
+        window.sendEvent(e.get())
+    }
+}
+
+fn click(to: view NSView, window: view NSWindow, x: f64, y: f64)
+    needs Foreign
+{
+    for kind in [1usize, 2] {
+        let e = NSEvent.mouse(kind, Point { x, y }, 0, 0.0, window.windowNumber(), None, 0, 1, 1.0)
+        defer e.release()
+        if kind == 1 { to.mouseDown(e.get()) } else { to.mouseUp(e.get()) }
+    }
+}
+
+fn show_all(window: Window)
+    needs Screen, Out, Alloc, Io
+    fails Cancelled
+{
+    while Io.within(millis(150), || Screen.next(window)?)? is Some(event) {
+        match event {
+            Frame(f) => Out.println("Frame {f.every > millis(0)}")
+            Changed(state) => Out.println("Changed {state.size:?} {state.is_visible}")
+            Down(p) => Out.println("Down {p.key:?} {p.code} {p.held.shift} {p.held.command}")
+            Up(p) => Out.println("Up {p.key:?}")
+            Pushed { at, button, clicks, .. } => Out.println("Pushed {at:?} {button:?} {clicks}")
+            Released { at, .. } => Out.println("Released {at:?}")
+            other => Out.println("{other:?}")
+        }
+    }
+}
+
+fn spoken(e: view Element) -> String
+    needs Foreign, Alloc
+{
+    let role = e.accessibilityRole()
+    defer role.release()
+    var out = role.text()
+    if e.accessibilityLabel() is Some(name) {
+        out.push_str(" {name.text()}")
+        name.release()
+    }
+    if e.accessibilityValue() is Some(value) {
+        out.push_str(" = {value.text()}")
+        value.release()
+    }
+    out
+}
+
+fn main()
+    needs Foreign, Io, Out, Alloc, Screen
+    fails Cancelled, ScreenError
+{
+    let window = Screen.open(Wish {
+        title: "Hidden",
+        size: Size { width: 300.0, height: 200.0 },
+        is_hidden: true
+    })?
+    defer Screen.close(move window)
+    let view_ = Screen.surface(window).cast<NSView>().peek()
+    let Some(own) = view_.window() else { panic("no window") }
+    let app = NSApplication.sharedApplication()
+    Out.println("{own.isVisible()} {app.isActive()} {app.activationPolicy()} {Screen.state(window).size:?}")
+
+    Out.println("- keys")
+    press(own, "a", "a", 0, 0)
+    press(own, "\r", "\r", 36, 0)
+    show_all(window)?
+    Out.println("- text")
+    Screen.take_text(window, Some(Area.of(10.0, 10.0, 1.0, 16.0)))
+    press(own, "é", "e", 14, 0)
+    press(own, "\u{f702}", "\u{f702}", 123, 1 << 17 | 1 << 21 | 1 << 23)
+    press(own, "\r", "\r", 36, 0)
+    press(own, "c", "c", 8, 1 << 20)
+    let far = Range { at: 0x7fff_ffff_ffff_ffff, len: 0 }
+    let half = NSString.of("にほ")
+    defer half.release()
+    let whole = NSString.of("日本")
+    defer whole.release()
+    view_.mark(half.get(), Range { at: 1, len: 1 }, far)
+    view_.insert(whole.get(), far)
+    show_all(window)?
+    Out.println("- pointer, frame, size")
+    click(view_, own, 40.0, 150.0)
+    Screen.ask_frame(window)
+    Screen.ask_frame(window)
+    Screen.set_size(window, Size { width: 320.0, height: 200.0 })
+    show_all(window)?
+    Out.println("- menus")
+    let gone = Press { key: Backspace, held: Held { command: true } }
+    Screen.set_menus([Menu {
+        title: "List",
+        choices: [
+            Choice { id: 7, title: "Remove", shortcut: Some(gone) },
+            Choice { id: 8, title: "Other" }
+        ]
+    }])
+    pool(|| {
+        let bar = app.mainMenu()
+        for i in 0..bar.numberOfItems() {
+            let menu = bar.itemAtIndex(i).submenu()
+            for j in 0..menu.numberOfItems() {
+                let item = menu.itemAtIndex(j)
+                let title = item.title()
+                defer title.release()
+                let letter = item.keyEquivalent()
+                defer letter.release()
+                if title.length() > 0 { Out.println("{i} {title.text()} {letter.text():?}") }
+                if title.text() == "Remove" { view_.chosen(item) }
+            }
+        }
+    })
+    show_all(window)?
+    Out.println("- closing")
+    Out.println("{view_.windowShouldClose(own)}")
+    show_all(window)?
+    let beside = Screen.open(Wish { title: "Beside", is_hidden: true })?
+    defer Screen.close(move beside)
+    Out.println("{view_.applicationShouldTerminate(None)}")
+    show_all(window)?
+    show_all(beside)?
+
+    Out.println("- read aloud")
+    Out.println("{view_.accessibilityChildren().count()}")
+    show_all(window)?
+    Screen.describe(window, [
+        Node { id: 1, role: Group, name: "form", area: Area.of(0.0, 0.0, 300.0, 100.0) },
+        Node { id: 2, parent: 1, role: Label, name: "Name" },
+        Node { id: 3, parent: 1, role: TextField, name: "Name", value: "Ann", is_focused: true },
+        Node { id: 4, role: Button, name: "Save" }
+    ])
+    pool(|| {
+        for i in 0..view_.accessibilityChildren().count() {
+            let e = view_.accessibilityChildren().objectAtIndex(i)
+            Out.println(spoken(e))
+            for k in 0..e.accessibilityChildren().count() {
+                Out.println("  {spoken(e.accessibilityChildren().objectAtIndex(k))}")
+            }
+        }
+        Out.println("focus: {spoken(view_.accessibilityFocusedUIElement())}")
+        view_.accessibilityChildren().objectAtIndex(1).accessibilityPerformPress()
+    })
+    show_all(window)?
+
+    Out.println("- clipboard")
+    let own_board = "dream.tests.windows.{getpid()}"
+    let board = Board.Named(own_board)
+    Screen.copy(
+        Clip {
+            text: Some("Grüße".to_string()),
+            files: ["/tmp/a b".to_string(), "/tmp/ü".to_string()]
+        },
+        board
+    )
+    Out.println("{Screen.paste(board):?}")
+    let name = NSString.of(own_board)
+    defer name.release()
+    let carried = addr_of(NSPasteboard.pasteboardWithName(name.get())).address()
+    let hand = Hand.new(Carries { x: 30.0, y: 150.0, board: carried })
+    Out.println("{view_.draggingEntered(hand.get())}")
+    Screen.take_drops(window, true)
+    Out.println("{view_.draggingEntered(hand.get())} {view_.performDragOperation(hand.get())}")
+    hand.release()
+    show_all(window)?
+    Screen.copy(Clip {}, board)
+    Out.println("{Screen.paste(board):?}")
+    pool(|| {
+        NSPasteboard.pasteboardWithName(name.get()).releaseGlobally()
+    })
+    Out.println("{own.isVisible()} {app.isActive()}")
+}
