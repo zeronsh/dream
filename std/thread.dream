@@ -313,8 +313,11 @@ fn give_room(room: Room)
     let guard = sys.guard_bytes()
     let stack = base + guard
     let scratch = scratch_beside(block_at)
-    if !on_windows() { sys.forget_pages(stack, block_at - WARM_BYTES - stack) }
-    sys.forget_pages(scratch + WARM_BYTES, base + total - guard - scratch - WARM_BYTES)
+    let kept = max(sys.end_of_hardly_used(stack, block_at), scratch + WARM_BYTES)
+    if !on_windows() && kept == scratch + WARM_BYTES {
+        sys.forget_pages(stack, block_at - WARM_BYTES - stack)
+    }
+    sys.forget_pages(kept, base + total - guard -| kept)
     if on_windows() {
         sys.forbid(block.add(MIDDLE_WORD).load() - guard, guard)
     }

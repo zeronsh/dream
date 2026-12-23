@@ -1,7 +1,8 @@
 use std.intrinsics.{
-    addr_of_mut, atomic_load, c_call, call_addr, cycle_count, fn_addr, int_to_ptr, on_android,
-    on_arm, on_bare, on_bsd, on_freebsd, on_ios, on_libc, on_macos, on_riscv, on_wasm, on_web,
-    on_windows, on_x64, ptr_set, publish, slice_ptr, switch_stack, syscall, thread_ptr
+    addr_of_mut, atomic_load, c_call, call_addr, cycle_count, fn_addr, foreign, int_to_ptr,
+    on_android, on_arm, on_bare, on_bsd, on_freebsd, on_ios, on_libc, on_macos, on_riscv, on_wasm,
+    on_web, on_windows, on_x64, ptr_set, publish, size_of, slice_ptr, switch_stack, syscall,
+    thread_ptr
 }
 use std.bare
 use std.freebsd
@@ -651,6 +652,26 @@ pub fn forget_pages(at: usize, bytes: usize) {
     } else {
         linux(28, at, bytes, 4, 0, 0, 0)
     }
+}
+
+pub fn end_of_hardly_used(first: usize, at: usize) -> usize {
+    const SHORT_FACTS: i32 = 12
+    const HARDLY: u32 = 16
+    if !on_macos() { return 0 }
+    var place = [at, 0]
+    var facts = [0u32; 5]
+    var (count, name) = ([5u32], [0u32])
+    let result = foreign<(usize, usize, usize, i32, usize, usize, usize), i32>("vm_region_64", (
+        c_call("mach_task_self", 0, 0, 0, 0, 0, 0) as u32 as usize,
+        addr_of_mut(mut place).address(),
+        addr_of_mut(mut place).address() + size_of<usize>(),
+        SHORT_FACTS,
+        addr_of_mut(mut facts).address(),
+        addr_of_mut(mut count).address(),
+        addr_of_mut(mut name).address()
+    ))
+    let is_known = result == 0 && place[0] <= first && place[0] + place[1] > at
+    if is_known && facts[2] + facts[3] <= HARDLY { place[0] + place[1] } else { 0 }
 }
 
 @inline

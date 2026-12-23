@@ -1,8 +1,9 @@
 @trusted
 
 use std.intrinsics.{
-    addr_of, addr_of_mut, align_of, atomic_add, atomic_cas, atomic_load, atomic_peek, atomic_put,
-    atomic_store, atomic_sub, atomic_xchg, int_to_ptr, pause, size_of, thread_ptr, unlikely
+    addr_of, addr_of_mut, align_of, atomic_add, atomic_cas, atomic_change, atomic_load, atomic_peek,
+    atomic_put, atomic_replace, atomic_store, atomic_xchg, int_to_ptr, pause, size_of, thread_ptr,
+    unlikely
 }
 use std.memory.{Passes, aligned, inside, lasting, lent, ready, within}
 use std.rt.patience
@@ -13,6 +14,9 @@ use std.orders
 use std.thread.{first_block, runs_beside_others, threads}
 use std.time.Duration
 
+const ACQUIRE: usize = 1
+const RELEASE: usize = 2
+const SUBTRACT: usize = 1
 const CHANGED_BY_ONE: u32 = 0x3fff_ffff
 const HOLDERS: u32 = 0x3fff_ffff
 const READERS_WAIT: u32 = 0x4000_0000
@@ -299,12 +303,21 @@ fn call_next(g: ptr<Gate>, seen: u32)
 }
 
 @inline
+fn released(state: ptr<u32>, what: u32) -> u32
+    requires lasting(state, 1)
+{
+    atomic_change<u32, SUBTRACT, RELEASE>(state, what) - what
+}
+
+@inline
 fn enter_to_change(g: ptr<Gate>)
     requires lasting(g, 1)
 {
     let state = state_of(g)
     if runs_beside_others() {
-        if unlikely(!atomic_cas(state, 0u32, CHANGED_BY_ONE).1) { wait_to_change(g) }
+        if unlikely(!atomic_replace<u32, ACQUIRE>(state, 0u32, CHANGED_BY_ONE).1) {
+            wait_to_change(g)
+        }
     } else {
         if unlikely(state.load() != 0) { refuse_second_time() }
         state.store(CHANGED_BY_ONE)
@@ -317,7 +330,7 @@ fn open_after_change(g: ptr<Gate>)
 {
     let state = state_of(g)
     if runs_beside_others() {
-        let left = atomic_sub(state, CHANGED_BY_ONE) - CHANGED_BY_ONE
+        let left = released(state, CHANGED_BY_ONE)
         if unlikely(left != 0) { call_next(g, left) }
     } else {
         state.store(0)
@@ -352,7 +365,9 @@ fn enter_to_read(g: ptr<Gate>)
     let state = state_of(g)
     if runs_beside_others() {
         let now = atomic_peek(state)
-        if unlikely(!admits_reader(now) || !atomic_cas(state, now, now + 1).1) { wait_to_read(g) }
+        if unlikely(!admits_reader(now) || !atomic_replace<u32, ACQUIRE>(state, now, now + 1).1) {
+            wait_to_read(g)
+        }
     } else {
         if unlikely(state.load() == CHANGED_BY_ONE) { refuse_second_time() }
         state.store(state.load() + 1)
@@ -365,7 +380,7 @@ fn leave_after_read(g: ptr<Gate>)
 {
     let state = state_of(g)
     if runs_beside_others() {
-        let left = atomic_sub(state, 1u32) - 1
+        let left = released(state, 1)
         if unlikely(is_free(left) && left & CHANGERS_WAIT != 0) { call_next(g, left) }
     } else {
         state.store(state.load() - 1)

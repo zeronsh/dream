@@ -23,7 +23,7 @@ pub fn futex_wake(at: ptr<u32>, count: usize) {
 pub fn take_turn(at: ptr<u32>)
     requires lent(at, 1)
 {
-    if !atomic_cas(at, 0u32, 1u32).1 { wait_for_turn(at) }
+    if !replaced(at, 0u32, 1u32, Acquire).1 { wait_for_turn(at) }
 }
 
 @cold
@@ -47,7 +47,7 @@ fn wait_for_turn(at: ptr<u32>)
 pub fn end_turn(at: ptr<u32>)
     requires lent(at, 1)
 {
-    if atomic_xchg(at, 0u32) == 2 { futex_wake(at, 1) }
+    if changed<u32, SWAP>(at, 0, Release) == 2 { futex_wake(at, 1) }
 }
 
 pub enum Order {
