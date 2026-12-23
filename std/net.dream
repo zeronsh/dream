@@ -7,8 +7,8 @@ use std.room.Space
 use std.sync.Confined
 use std.sys
 use std.task.{
-    forget_fd, is_alone_in_real_time, perform, rest_after_long_work, wait_for_any, wait_ready,
-    works_alone
+    forget_fd, is_alone_in_real_time, perform, perform_both, rest_after_long_work, wait_for_any,
+    wait_ready, works_alone
 }
 use std.time.{Duration, seconds}
 use std.windows
@@ -18,12 +18,18 @@ const DATAGRAMS: usize = 2
 const CLOSE_ON_EXEC: u32 = 0o2000000
 const NO_SIGNAL: u32 = 0x4000
 const MOST_INHERITED: usize = 1024
+const MOST_AT_ONCE: usize = 65536
 
 @sealed
 pub linear struct Socket {
     fd: i32
     session: usize = 0
     thread: Confined = Confined {}
+}
+
+impl Socket {
+    @internal
+    pub fn same(self) -> Socket { Socket { fd: self.fd, session: self.session } }
 }
 
 @sealed
@@ -325,6 +331,18 @@ pub service Net {
 
     @internal
     fn only_fills() -> bool { false }
+    @internal
+    fn speaks(socket: Socket) -> Option<str>
+        fails IoError
+    {
+        None
+    }
+    @internal
+    fn secure_web(move socket: Socket, host: str) -> Socket
+        fails IoError
+    {
+        Net.secure(move socket, Some(host))?
+    }
     fn write_all(socket: Socket, bytes: [u8])
         fails IoError
     {
@@ -334,6 +352,18 @@ pub service Net {
             if n == 0 { fail BrokenPipe }
             at += n
         }
+    }
+    @internal
+    fn exchange(socket: Socket, bytes: [u8], mut sent: usize, mut into: [u8]) -> usize
+        fails IoError
+        ensures result <= into.len
+    {
+        while sent < bytes.len {
+            let n = Net.write(socket, bytes[sent..])?
+            if n == 0 { fail BrokenPipe }
+            sent += n
+        }
+        Net.read(socket, mut into)?
     }
     fn send_file(socket: Socket, file: File, from: u64, len: u64) -> u64
         needs Fs
@@ -781,6 +811,40 @@ impl Net for OsNet {
         }))?
         assert n <= bytes.len
         n
+    }
+    fn exchange(self, socket: Socket, bytes: [u8], mut sent: usize, mut into: [u8]) -> usize
+        needs Io
+        fails IoError
+    {
+        Io.start()
+        let rest = if sent < bytes.len { bytes[sent..] } else { bytes[..0] }
+        if rest.len > 0 && rest.len <= MOST_AT_ONCE && into.len > 0 {
+            let (written, read) = perform_both(
+                Request {
+                    code: SEND,
+                    fd: socket.fd,
+                    at: slice_ptr(rest).address(),
+                    len: rest.len,
+                    flags: NO_SIGNAL
+                },
+                Request {
+                    code: RECEIVE,
+                    fd: socket.fd,
+                    at: slice_ptr(into).address(),
+                    len: min(into.len, 0x7fff_f000),
+                    hint: 1
+                }
+            )
+            if written != sys.again() { sent += checked(written)? }
+            if read != sys.again() {
+                let n = checked(read)?
+                assert n <= into.len
+                return n
+            }
+        }
+        provide Net = OsNet {}
+        while sent < bytes.len { sent += Net.write(socket, bytes[sent..])? }
+        Net.read(socket, mut into)?
     }
     fn send_file(self, socket: Socket, file: File, from: u64, len: u64) -> u64
         needs Io, Fs

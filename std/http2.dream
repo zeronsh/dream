@@ -1,0 +1,1418 @@
+use std.alloc.{Heap, give_bytes, take_bytes}
+use std.hpack.{Fields, Keep, Table, read_fields, write_field, write_limit, write_status}
+use std.httpwire.{
+    Field, Head, Limits, is_host_run, is_lower_token, is_target_run, is_token_run, is_value,
+    read_length, same_word
+}
+use std.intrinsics.{addr_of, int_to_ptr, size_of, slice_from_raw, slice_ptr}
+use std.mem.swap
+use std.net.{Net, Socket}
+use std.os.IoError
+use std.roster.{InHeap, in_heap}
+use std.str.find_byte
+use std.task.{Cancelled, call_back, cancel_run, is_cancelled, rest, task_here}
+use std.time.Duration
+
+pub const PREFACE: [u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+pub const FRAME_HEAD: usize = 9
+pub const FRAME_MOST: usize = 16384
+
+const DATA: u8 = 0
+const HEADERS: u8 = 1
+const PRIORITY: u8 = 2
+const RESET: u8 = 3
+const SETTINGS: u8 = 4
+const PROMISE: u8 = 5
+const PING: u8 = 6
+const LEAVE: u8 = 7
+const WINDOW: u8 = 8
+const CONTINUATION: u8 = 9
+
+const LAST: u8 = 1
+const ANSWERS: u8 = 1
+const HEAD_ENDS: u8 = 4
+const PADDED: u8 = 8
+const RANKED: u8 = 32
+
+pub const FINE: u32 = 0
+pub const WRONG_PROTOCOL: u32 = 1
+pub const INTERNAL: u32 = 2
+const WRONG_FLOW: u32 = 3
+const STREAM_ENDED: u32 = 5
+const WRONG_SIZE: u32 = 6
+pub const REFUSED: u32 = 7
+pub const CANCELLED: u32 = 8
+const WRONG_COMPRESSION: u32 = 9
+const TOO_MUCH: u32 = 11
+
+const FIRST_WINDOW: i64 = 65535
+const LARGEST_WINDOW: i64 = 0x7fff_ffff
+const STREAM_WINDOW: i64 = 1 << 18
+const LINE_WINDOW: i64 = 1 << 20
+const MOST_WAITING: usize = 1 << 17
+const MOST_CONTINUATIONS: u32 = 32
+const MOST_RESETS: u32 = 200
+const MOST_IDLE: u32 = 10_000
+const REMEMBERED: usize = 32
+
+const MOST_ANSWERS_WAITING: usize = 1 << 18
+
+pub struct Fault {
+    code: u32
+}
+
+pub enum Event {
+    More
+    Nothing
+    Ready(usize)
+    Moved(usize)
+    Cut(usize)
+    Opened
+}
+
+pub struct Stream {
+    id: u32 = 0
+    there_ended: bool = false
+    here_ended: bool = false
+    cut: bool = false
+    running: bool = false
+    waits: bool = false
+    too_large: bool = false
+    refused: u16 = 0
+    window: i64 = 0
+    given: i64 = 0
+    credit: i64 = 0
+    received: u64 = 0
+    began: u64 = 0
+    task: usize = 0
+    head: Head = Head {}
+    fields: Fields = Fields {}
+    own_fields: usize = 0
+    body: Vec<u8> = []
+    body_at: usize = 0
+}
+
+pub struct Line {
+    serves: bool
+    gathers: bool
+    limits: Limits
+    most_streams: usize
+    hears: Table = Table {}
+    speaks: Table = Table {}
+    out: Vec<u8> = []
+    sending: Vec<u8> = []
+    window: i64 = FIRST_WINDOW
+    given: i64 = LINE_WINDOW
+    credit: i64 = 0
+    first_window: i64 = FIRST_WINDOW
+    frame_most: usize = FRAME_MOST
+    last_id: u32 = 0
+    next_id: u32 = 1
+    on: Vec<Stream> = []
+    open: usize = 0
+    awaiting: usize = 0
+    held: usize = 0
+    block: Vec<u8> = []
+    block_id: u32 = 0
+    block_flags: u8 = 0
+    block_parts: u32 = 0
+    settled: bool = false
+    leaves: bool = false
+    left_by_peer: bool = false
+    resets: u32 = 0
+    idle: u32 = 0
+    own_resets: [u32; REMEMBERED] = [0; REMEMBERED]
+    next_reset: usize = 0
+    table_limit: Option<usize> = None
+    is_over: bool = false
+    has_failed: bool = false
+    writer: usize = 0
+    now: u64 = 0
+    second: i64 = -1
+    date: [u8; 29] = [0; 29]
+}
+
+fn put_head(mut out: Vec<u8>, len: usize, kind: u8, flags: u8, id: u32)
+    needs Alloc
+{
+    out.extend([
+        (len >> 16) as u8,
+        (len >> 8) as u8,
+        len as u8,
+        kind,
+        flags,
+        (id >> 24) as u8,
+        (id >> 16) as u8,
+        (id >> 8) as u8,
+        id as u8
+    ])
+}
+
+fn set_len(mut out: Vec<u8>, at: usize) {
+    let len = out.len - at - FRAME_HEAD
+    out[at] = (len >> 16) as u8
+    out[at + 1] = (len >> 8) as u8
+    out[at + 2] = len as u8
+}
+
+fn is_own_affair(name: [u8]) -> bool {
+    match name.len {
+        7 => name == b"upgrade"
+        10 => name == b"connection" || name == b"keep-alive"
+        16 => name == b"proxy-connection"
+        17 => name == b"transfer-encoding"
+        _ => false
+    }
+}
+
+fn keep_for(name: [u8]) -> Keep {
+    match name.len {
+        4 => if name == b"etag" { Passing } else { Kept }
+        8 => if name == b"location" { Passing } else { Kept }
+        10 => if name == b"set-cookie" { Secret } else { Kept }
+        13 => if name == b"authorization" { Secret } else { Kept }
+        14 => if name == b"content-length" { Passing } else { Kept }
+        _ => Kept
+    }
+}
+
+fn unpadded(flags: u8, body: [u8]) -> [u8]
+    fails Fault
+{
+    if flags & PADDED == 0 { return body }
+    if body.len == 0 { fail Fault { code: WRONG_SIZE } }
+    let pad = body[0] as usize
+    if pad >= body.len { fail Fault { code: WRONG_PROTOCOL } }
+    body[1..body.len - pad]
+}
+
+fn read_block(block: [u8], mut table: Table, mut into: Fields, limits: Limits)
+    needs Alloc
+    fails Fault
+{
+    read_fields(block, mut table, mut into, limits.head, limits.fields) catch {
+        _ => fail Fault { code: WRONG_COMPRESSION }
+    }
+}
+
+impl Line {
+    pub fn new(serves: bool, gathers: bool, limits: Limits, most_streams: usize) -> Line
+        needs Alloc
+    {
+        var line = Line {
+            serves,
+            gathers,
+            limits,
+            most_streams,
+            on: Vec.with_capacity(most_streams)
+        }
+        line.start()
+        line
+    }
+    fn start(mut self)
+        needs Alloc
+    {
+        if !self.serves { self.out.extend(PREFACE) }
+        let wishes = [
+            (
+                if self.serves { 3u16 } else { 2 },
+                if self.serves { self.most_streams as u32 } else { 0 }
+            ),
+            (4u16, STREAM_WINDOW as u32),
+            (6u16, self.limits.head as u32)
+        ]
+        put_head(mut self.out, wishes.len * 6, SETTINGS, 0, 0)
+        for (name, value) in wishes {
+            self.out.extend(name.to_be_bytes())
+            self.out.extend(value.to_be_bytes())
+        }
+        self.put_word(WINDOW, 0, (LINE_WINDOW - FIRST_WINDOW) as u32)
+    }
+    fn put_word(mut self, kind: u8, id: u32, word: u32)
+        needs Alloc
+    {
+        put_head(mut self.out, 4, kind, 0, id)
+        self.out.extend(word.to_be_bytes())
+    }
+    pub fn leave(mut self, code: u32)
+        needs Alloc
+    {
+        if self.leaves && code == FINE { return }
+        self.leaves = true
+        if code != FINE { self.has_failed = true }
+        put_head(mut self.out, 8, LEAVE, 0, 0)
+        self.out.extend((if self.serves { self.last_id } else { 0 }).to_be_bytes())
+        self.out.extend(code.to_be_bytes())
+    }
+    pub fn place_of(self, id: u32) -> Option<usize> {
+        for i in 0..self.on.len { if self.on[i].id == id { return Some(i) } }
+        None
+    }
+    fn free_place(mut self) -> usize
+        needs Alloc
+    {
+        for i in 0..self.on.len { if self.on[i].id == 0 { return i } }
+        self.on.push(Stream {})
+        self.on.len - 1
+    }
+    pub fn begin(mut self, id: u32) -> usize
+        needs Alloc
+    {
+        let at = self.free_place()
+        self.on[at].id = id
+        self.on[at].there_ended = false
+        self.on[at].here_ended = false
+        self.on[at].cut = false
+        self.on[at].running = false
+        self.on[at].waits = false
+        self.on[at].too_large = false
+        self.on[at].refused = 0
+        self.on[at].window = self.first_window
+        self.on[at].given = STREAM_WINDOW
+        self.on[at].credit = 0
+        self.on[at].received = 0
+        self.on[at].began = self.now
+        self.on[at].task = 0
+        self.on[at].body.clear()
+        self.on[at].body_at = 0
+        self.open += 1
+        at
+    }
+    pub fn release(mut self, at: usize)
+        needs Alloc
+    {
+        if self.on[at].id == 0 { return }
+        let left = self.on[at].body.len - self.on[at].body_at
+        if self.has_failed {
+            self.on[at].cut = true
+        } else if !self.on[at].cut && !(self.on[at].here_ended && self.on[at].there_ended) {
+            let code = if self.on[at].here_ended { FINE } else { INTERNAL }
+            self.reset(at, code)
+        } else if !self.on[at].cut {
+            self.resets = self.resets -| 1
+        }
+        if self.on[at].body.capacity() > 65536 { self.on[at].body = [] }
+        self.on[at].id = 0
+        self.on[at].task = 0
+        self.held -= left
+        self.open -= 1
+        if !self.gathers { self.give_back(left) }
+    }
+    fn give_back(mut self, count: usize)
+        needs Alloc
+    {
+        self.credit += count as i64
+        if self.credit < LINE_WINDOW / 4 { return }
+        self.put_word(WINDOW, 0, self.credit as u32)
+        self.given += self.credit
+        self.credit = 0
+    }
+    fn give_back_to(mut self, at: usize, count: usize)
+        needs Alloc
+    {
+        self.on[at].credit += count as i64
+        if self.on[at].there_ended || self.on[at].cut || self.on[at].credit < STREAM_WINDOW / 4 {
+            return
+        }
+        let credit = self.on[at].credit
+        self.on[at].given += credit
+        self.on[at].credit = 0
+        self.put_word(WINDOW, self.on[at].id, credit as u32)
+    }
+    pub fn reset(mut self, at: usize, code: u32)
+        needs Alloc
+    {
+        if self.on[at].cut { return }
+        self.on[at].cut = true
+        self.remember(self.on[at].id)
+        self.put_word(RESET, self.on[at].id, code)
+    }
+    fn remember(mut self, id: u32) {
+        self.own_resets[self.next_reset % REMEMBERED] = id
+        self.next_reset += 1
+    }
+    fn refuse(mut self, id: u32, code: u32) -> Event
+        needs Alloc
+        fails Fault
+    {
+        self.count_reset()?
+        if self.place_of(id) is Some(at) {
+            self.reset(at, code)
+            return self.after_cut(at)
+        }
+        if !self.own_resets.contains(id) {
+            self.remember(id)
+            self.put_word(RESET, id, code)
+        }
+        Nothing
+    }
+    fn after_cut(mut self, at: usize) -> Event
+        needs Alloc
+    {
+        if !self.on[at].there_ended && !self.on[at].running && self.serves && self.gathers {
+            self.awaiting = self.awaiting -| 1
+        }
+        self.on[at].there_ended = true
+        if self.on[at].running || !self.serves { return Cut(at) }
+        self.release(at)
+        Nothing
+    }
+    fn count_reset(mut self)
+        fails Fault
+    {
+        self.resets += 1
+        if self.serves && self.resets > MOST_RESETS { fail Fault { code: TOO_MUCH } }
+    }
+    fn count_idle(mut self)
+        fails Fault
+    {
+        self.idle += 1
+        if self.idle > MOST_IDLE { fail Fault { code: TOO_MUCH } }
+    }
+
+    pub fn take(mut self, bytes: [u8], mut used: usize) -> Event
+        needs Alloc
+        fails Fault
+    {
+        used = 0
+        if bytes.len < FRAME_HEAD { return More }
+        let word = bytes.read_be<u32>(0)
+        let len = (word >> 8) as usize
+        let kind = word as u8
+        let flags = bytes[4]
+        let id = bytes.read_be<u32>(5) & 0x7fff_ffff
+        if len > FRAME_MOST { fail Fault { code: WRONG_SIZE } }
+        if !self.settled && (kind != SETTINGS || flags & ANSWERS != 0) {
+            fail Fault { code: WRONG_PROTOCOL }
+        }
+        if self.block_id != 0 && (kind != CONTINUATION || id != self.block_id) {
+            fail Fault { code: WRONG_PROTOCOL }
+        }
+        if bytes.len - FRAME_HEAD < len { return More }
+        used = FRAME_HEAD + len
+        let body = bytes[FRAME_HEAD..FRAME_HEAD + len]
+        match kind {
+            DATA => self.take_data(id, flags, body)?
+            HEADERS => self.take_headers(id, flags, body)?
+            PRIORITY => self.take_rank(id, body)?
+            RESET => self.take_reset(id, body)?
+            SETTINGS => self.take_settings(id, flags, body)?
+            PROMISE => fail Fault { code: WRONG_PROTOCOL }
+            PING => self.take_ping(id, flags, body)?
+            LEAVE => self.take_leave(id, body)?
+            WINDOW => self.take_window(id, body)?
+            CONTINUATION => self.take_continuation(id, flags, body)?
+            _ => {
+                self.count_idle()?
+                Nothing
+            }
+        }
+    }
+    fn is_idle(self, id: u32) -> bool {
+        if (id & 1 == 1) == self.serves { id > self.last_id } else { id >= self.next_id }
+    }
+    fn take_data(mut self, id: u32, flags: u8, body: [u8]) -> Event
+        needs Alloc
+        fails Fault
+    {
+        if id == 0 || self.is_idle(id) { fail Fault { code: WRONG_PROTOCOL } }
+        let part = unpadded(flags, body)?
+        self.given -= body.len as i64
+        if self.given < 0 { fail Fault { code: WRONG_FLOW } }
+        let Some(at) = self.place_of(id) else {
+            self.give_back(body.len)
+            return self.refuse(id, STREAM_ENDED)?
+        }
+        if self.on[at].cut {
+            self.give_back(body.len)
+            return Nothing
+        }
+        if self.on[at].there_ended {
+            self.give_back(body.len)
+            return self.refuse(id, STREAM_ENDED)?
+        }
+        self.on[at].given -= body.len as i64
+        if self.on[at].given < 0 {
+            self.give_back(body.len)
+            return self.refuse(id, WRONG_FLOW)?
+        }
+        let ends = flags & LAST != 0
+        if part.len == 0 && !ends { self.count_idle()? } else { self.idle = 0 }
+        self.on[at].received += part.len as u64
+        let is_wrong = match self.on[at].head.length {
+            Some(n) => self.on[at].received > n || ends && self.on[at].received != n
+            None => false
+        }
+        if is_wrong {
+            self.give_back(body.len)
+            return self.refuse(id, WRONG_PROTOCOL)?
+        }
+        if self.on[at].received > self.limits.body && !self.on[at].too_large {
+            self.on[at].too_large = true
+            if self.gathers {
+                self.give_back(body.len)
+                return self.make_ready(at)
+            }
+        }
+        if self.on[at].too_large {
+            self.give_back(body.len)
+            if ends { self.on[at].there_ended = true }
+            return Moved(at)
+        }
+        if self.held + part.len > max(self.limits.body as usize, 1 << 22) {
+            self.give_back(body.len)
+            return self.refuse(id, TOO_MUCH)?
+        }
+        if self.on[at].body_at == self.on[at].body.len {
+            self.on[at].body.clear()
+            self.on[at].body_at = 0
+        }
+        self.on[at].body.extend(part)
+        self.held += part.len
+        self.give_back(if self.gathers { body.len } else { body.len - part.len })
+        if self.gathers {
+            self.give_back_to(at, body.len)
+        } else {
+            self.give_back_to(at, body.len - part.len)
+        }
+        if ends {
+            self.on[at].there_ended = true
+            if self.gathers { return self.make_ready(at) }
+        }
+        Moved(at)
+    }
+    fn make_ready(mut self, at: usize) -> Event {
+        self.awaiting = self.awaiting -| 1
+        if !self.serves { return Moved(at) }
+        if self.on[at].running { return Moved(at) }
+        self.on[at].running = true
+        Ready(at)
+    }
+    pub fn read(mut self, at: usize, mut into: [u8]) -> usize
+        needs Alloc
+        ensures result <= into.len
+    {
+        let n = min(self.on[at].body.len - self.on[at].body_at, into.len)
+        into[..n].copy_from(self.on[at].body[self.on[at].body_at..self.on[at].body_at + n])
+        self.on[at].body_at += n
+        self.held -= n
+        if !self.gathers {
+            self.give_back(n)
+            self.give_back_to(at, n)
+        }
+        n
+    }
+    fn take_headers(mut self, id: u32, flags: u8, body: [u8]) -> Event
+        needs Alloc
+        fails Fault
+    {
+        if id == 0 || (id & 1 == 1) != true { fail Fault { code: WRONG_PROTOCOL } }
+        var part = unpadded(flags, body)?
+        var depends_on_itself = false
+        if flags & RANKED != 0 {
+            if part.len < 5 { fail Fault { code: WRONG_SIZE } }
+            depends_on_itself = part.read_be<u32>(0) & 0x7fff_ffff == id
+            part = part[5..]
+        }
+        if flags & HEAD_ENDS != 0 {
+            return self.take_block(id, flags, part, depends_on_itself)?
+        }
+        self.block.clear()
+        self.block.extend(part)
+        self.block_id = id
+        self.block_flags = flags
+        self.block_parts = 0
+        self.check_block()?
+        Nothing
+    }
+    fn check_block(self)
+        fails Fault
+    {
+        if self.block.len > self.limits.head * 2 || self.block_parts > MOST_CONTINUATIONS {
+            fail Fault { code: TOO_MUCH }
+        }
+    }
+    fn take_continuation(mut self, id: u32, flags: u8, body: [u8]) -> Event
+        needs Alloc
+        fails Fault
+    {
+        if self.block_id == 0 || id != self.block_id { fail Fault { code: WRONG_PROTOCOL } }
+        self.block.extend(body)
+        self.block_parts += 1
+        self.check_block()?
+        if flags & HEAD_ENDS == 0 { return Nothing }
+        self.block_id = 0
+        let block = replace(mut self.block, [])
+        let event = try self.take_block(id, self.block_flags, block, false)
+        self.block = move block
+        event?
+    }
+    fn take_block(mut self, id: u32, flags: u8, block: [u8], is_circular: bool) -> Event
+        needs Alloc
+        fails Fault
+    {
+        let ends = flags & LAST != 0
+        let known = self.place_of(id)
+        if self.serves && known is None && id > self.last_id {
+            self.last_id = id
+            if self.leaves || self.open >= self.most_streams {
+                self.skip_block(block)?
+                return self.refuse(id, REFUSED)?
+            }
+            let at = self.begin(id)
+            self.on[at].fields.clear()
+            read_block(block, mut self.hears, mut self.on[at].fields, self.limits)?
+            if is_circular || !take_request_head(mut self.on[at], self.limits) {
+                return self.refuse(id, WRONG_PROTOCOL)?
+            }
+            self.idle = 0
+            self.on[at].there_ended = ends
+            if ends && self.on[at].head.length is Some(n) && n != 0 {
+                return self.refuse(id, WRONG_PROTOCOL)?
+            }
+            if self.on[at].head.length is Some(n) &&
+                n > self.limits.body &&
+                self.on[at].refused == 0
+            {
+                self.on[at].too_large = true
+            }
+            if ends || !self.gathers || self.on[at].refused != 0 || self.on[at].too_large {
+                self.on[at].running = true
+                return Ready(at)
+            }
+            self.awaiting += 1
+            if self.on[at].head.waits { self.interim(at) }
+            return Nothing
+        }
+        let Some(at) = known else {
+            self.skip_block(block)?
+            if !self.serves && self.is_idle(id) { fail Fault { code: WRONG_PROTOCOL } }
+            if self.own_resets.contains(id) { return Nothing }
+            fail Fault { code: if self.serves { WRONG_PROTOCOL } else { STREAM_ENDED } }
+        }
+        if self.on[at].there_ended && !self.on[at].cut { fail Fault { code: STREAM_ENDED } }
+        if self.on[at].cut || is_circular {
+            self.skip_block(block)?
+            return if self.on[at].cut { Nothing } else { self.refuse(id, WRONG_PROTOCOL)? }
+        }
+        if !self.serves && self.on[at].head.status < 200 {
+            return self.take_answer(at, block, ends)?
+        }
+        var trailers = Fields {}
+        read_block(block, mut self.hears, mut trailers, self.limits)?
+        let is_fine = ends && trailers.fields.iter().all(|f| {
+            is_lower_token(trailers.name(f)) && is_value(trailers.value(f))
+        })
+        if !is_fine || self.on[at].head.length is Some(n) && n != self.on[at].received {
+            return self.refuse(id, WRONG_PROTOCOL)?
+        }
+        self.on[at].there_ended = true
+        if self.gathers { self.make_ready(at) } else { Moved(at) }
+    }
+    fn take_answer(mut self, at: usize, block: [u8], ends: bool) -> Event
+        needs Alloc
+        fails Fault
+    {
+        self.on[at].fields.clear()
+        read_block(block, mut self.hears, mut self.on[at].fields, self.limits)?
+        if !take_answer_head(mut self.on[at]) || self.on[at].head.status < 200 && ends {
+            return self.refuse(self.on[at].id, WRONG_PROTOCOL)?
+        }
+        if ends { self.on[at].there_ended = true }
+        Moved(at)
+    }
+    fn skip_block(mut self, block: [u8])
+        needs Alloc
+        fails Fault
+    {
+        var nothing = Fields {}
+        read_block(block, mut self.hears, mut nothing, self.limits)?
+    }
+    fn take_rank(mut self, id: u32, body: [u8]) -> Event
+        needs Alloc
+        fails Fault
+    {
+        if id == 0 { fail Fault { code: WRONG_PROTOCOL } }
+        self.count_idle()?
+        if body.len != 5 {
+            if self.is_idle(id) { fail Fault { code: WRONG_SIZE } }
+            return self.refuse(id, WRONG_SIZE)?
+        }
+        if body.read_be<u32>(0) & 0x7fff_ffff == id {
+            if self.is_idle(id) { fail Fault { code: WRONG_PROTOCOL } }
+            return self.refuse(id, WRONG_PROTOCOL)?
+        }
+        Nothing
+    }
+    fn take_reset(mut self, id: u32, body: [u8]) -> Event
+        needs Alloc
+        fails Fault
+    {
+        if body.len != 4 { fail Fault { code: WRONG_SIZE } }
+        if id == 0 || self.is_idle(id) { fail Fault { code: WRONG_PROTOCOL } }
+        self.count_reset()?
+        let Some(at) = self.place_of(id) else { return Nothing }
+        if self.on[at].cut { return Nothing }
+        self.on[at].refused = if body.read_be<u32>(0) == REFUSED { 503 } else { 0 }
+        self.on[at].cut = true
+        self.after_cut(at)
+    }
+    fn take_settings(mut self, id: u32, flags: u8, body: [u8]) -> Event
+        needs Alloc
+        fails Fault
+    {
+        if id != 0 { fail Fault { code: WRONG_PROTOCOL } }
+        if flags & ANSWERS != 0 {
+            if body.len != 0 { fail Fault { code: WRONG_SIZE } }
+            return Nothing
+        }
+        if body.len % 6 != 0 { fail Fault { code: WRONG_SIZE } }
+        self.count_idle()?
+        self.settled = true
+        var table: Option<usize> = None
+        for i in 0..body.len / 6 {
+            let value = body.read_be<u32>(i * 6 + 2)
+            match body.read_be<u16>(i * 6) {
+                1 => table = Some(min(value as usize, 4096))
+                2 => if value > 1 || !self.serves && value != 0 {
+                    fail Fault { code: WRONG_PROTOCOL }
+                }
+                3 => if !self.serves { self.most_streams = value as usize }
+                4 => {
+                    if value as i64 > LARGEST_WINDOW { fail Fault { code: WRONG_FLOW } }
+                    let change = value as i64 - self.first_window
+                    self.first_window = value as i64
+                    for i in 0..self.on.len {
+                        if self.on[i].id == 0 { continue }
+                        self.on[i].window += change
+                        if self.on[i].window > LARGEST_WINDOW {
+                            fail Fault { code: WRONG_FLOW }
+                        }
+                    }
+                }
+                5 => {
+                    if value < 16384 || value > 0xff_ffff { fail Fault { code: WRONG_PROTOCOL } }
+                    self.frame_most = min(value as usize, 65536)
+                }
+                _ => {}
+            }
+        }
+        put_head(mut self.out, 0, SETTINGS, ANSWERS, 0)
+        if table is Some(most) { self.table_limit = Some(most) }
+        Opened
+    }
+    fn take_ping(mut self, id: u32, flags: u8, body: [u8]) -> Event
+        needs Alloc
+        fails Fault
+    {
+        if id != 0 { fail Fault { code: WRONG_PROTOCOL } }
+        if body.len != 8 { fail Fault { code: WRONG_SIZE } }
+        self.count_idle()?
+        if flags & ANSWERS == 0 {
+            put_head(mut self.out, 8, PING, ANSWERS, 0)
+            self.out.extend(body)
+        }
+        Nothing
+    }
+    fn take_leave(mut self, id: u32, body: [u8]) -> Event
+        needs Alloc
+        fails Fault
+    {
+        if id != 0 { fail Fault { code: WRONG_PROTOCOL } }
+        if body.len < 8 { fail Fault { code: WRONG_SIZE } }
+        self.left_by_peer = true
+        let last = body.read_be<u32>(0) & 0x7fff_ffff
+        if !self.serves {
+            for i in 0..self.on.len {
+                if self.on[i].id > last && !self.on[i].cut {
+                    self.on[i].cut = true
+                    self.on[i].there_ended = true
+                    self.on[i].refused = 503
+                }
+            }
+        }
+        Opened
+    }
+    fn take_window(mut self, id: u32, body: [u8]) -> Event
+        needs Alloc
+        fails Fault
+    {
+        if body.len != 4 { fail Fault { code: WRONG_SIZE } }
+        let more = (body.read_be<u32>(0) & 0x7fff_ffff) as i64
+        if id == 0 {
+            if more == 0 { fail Fault { code: WRONG_PROTOCOL } }
+            self.window += more
+            if self.window > LARGEST_WINDOW { fail Fault { code: WRONG_FLOW } }
+            return Opened
+        }
+        if self.is_idle(id) { fail Fault { code: WRONG_PROTOCOL } }
+        let Some(at) = self.place_of(id) else { return Nothing }
+        if self.on[at].cut { return Nothing }
+        if more == 0 { return self.refuse(id, WRONG_PROTOCOL)? }
+        self.on[at].window += more
+        if self.on[at].window > LARGEST_WINDOW { return self.refuse(id, WRONG_FLOW)? }
+        Moved(at)
+    }
+
+    pub fn interim(mut self, at: usize)
+        needs Alloc
+    {
+        let start = self.out.len
+        put_head(mut self.out, 0, HEADERS, HEAD_ENDS, self.on[at].id)
+        self.settle_table()
+        write_status(mut self.out, 100)
+        set_len(mut self.out, start)
+    }
+    fn settle_table(mut self)
+        needs Alloc
+    {
+        if self.table_limit is Some(most) {
+            self.table_limit = None
+            write_limit(mut self.out, mut self.speaks, most)
+        }
+    }
+    pub fn answer(mut self, at: usize, status: u16, lines: [u8], length: Option<u64>, ends: bool)
+        needs Alloc
+    {
+        if self.on[at].cut || self.on[at].here_ended { return }
+        let start = self.out.len
+        put_head(mut self.out, 0, HEADERS, HEAD_ENDS | if ends { LAST } else { 0 }, self.on[at].id)
+        self.settle_table()
+        write_status(mut self.out, status)
+        self.put_lines(lines)
+        if length is Some(n) { self.put_length(n) }
+        self.split_head(start)
+        if ends { self.on[at].here_ended = true }
+    }
+    fn put_length(mut self, length: u64)
+        needs Alloc
+    {
+        var digits = [0u8; 20]
+        var from = 20usize
+        var left = length
+        loop {
+            from -= 1
+            digits[from] = b'0' + (left % 10) as u8
+            left /= 10
+            if left == 0 { break }
+        }
+        write_field(mut self.out, mut self.speaks, b"content-length", digits[from..], Passing)
+    }
+    fn put_lines(mut self, lines: [u8])
+        needs Alloc
+    {
+        var at = 0usize
+        var name = [0u8; 64]
+        while at < lines.len {
+            let end = at + (find_byte(lines[at..], b'\r').or(lines.len - at))
+            let line = lines[at..end]
+            at = end + 2
+            let colon = find_byte(line, b':') else { continue }
+            let value = line[min(colon + 2, line.len)..]
+            if colon <= 64 {
+                for i in 0..colon {
+                    let b = line[i]
+                    name[i] = if b >= b'A' && b <= b'Z' { b + 32 } else { b }
+                }
+                self.put_field(name[..colon], value)
+            } else {
+                var low: Vec<u8> = []
+                for b in line[..colon] {
+                    low.push(if b >= b'A' && b <= b'Z' { b + 32 } else { b })
+                }
+                self.put_field(low, value)
+            }
+        }
+    }
+    pub fn put_field(mut self, name: [u8], value: [u8])
+        needs Alloc
+    {
+        if is_own_affair(name) { return }
+        write_field(mut self.out, mut self.speaks, name, value, keep_for(name))
+    }
+    fn split_head(mut self, start: usize)
+        needs Alloc
+    {
+        let len = self.out.len - start - FRAME_HEAD
+        if len <= self.frame_most {
+            set_len(mut self.out, start)
+            return
+        }
+        let id = self.out.read_be<u32>(start + 5)
+        let flags = self.out[start + 4]
+        let rest = self.out[start + FRAME_HEAD + self.frame_most..].to_vec()
+        self.out.truncate(start + FRAME_HEAD + self.frame_most)
+        self.out[start + 4] = flags & ~HEAD_ENDS
+        set_len(mut self.out, start)
+        var at = 0usize
+        while at < rest.len {
+            let n = min(rest.len - at, self.frame_most)
+            put_head(
+                mut self.out,
+                n,
+                CONTINUATION,
+                if at + n == rest.len { HEAD_ENDS } else { 0 },
+                id
+            )
+            self.out.extend(rest[at..at + n])
+            at += n
+        }
+    }
+    pub fn has_room(self) -> bool { self.out.len < MOST_WAITING }
+    pub fn send(mut self, at: usize, bytes: [u8], ends: bool) -> usize
+        needs Alloc
+        ensures result <= bytes.len
+    {
+        if self.on[at].cut || self.on[at].here_ended { return bytes.len }
+        var sent = 0usize
+        while sent < bytes.len {
+            let open = min(self.window, self.on[at].window)
+            if open <= 0 || !self.has_room() { return sent }
+            let n = min(min(bytes.len - sent, self.frame_most), open as usize)
+            let is_last = ends && sent + n == bytes.len
+            put_head(mut self.out, n, DATA, if is_last { LAST } else { 0 }, self.on[at].id)
+            self.out.extend(bytes[sent..sent + n])
+            self.window -= n as i64
+            self.on[at].window -= n as i64
+            sent += n
+            if is_last { self.on[at].here_ended = true }
+        }
+        if ends && !self.on[at].here_ended {
+            put_head(mut self.out, 0, DATA, LAST, self.on[at].id)
+            self.on[at].here_ended = true
+        }
+        sent
+    }
+    pub fn is_done(self) -> bool { self.is_over && self.open == 0 && self.out.len == 0 }
+    pub fn next_batch(mut self) -> bool {
+        self.sending.clear()
+        if self.out.len == 0 { return false }
+        swap(mut self.sending, mut self.out)
+        true
+    }
+}
+
+fn take_request_head(mut s: Stream, limits: Limits) -> bool
+    needs Alloc
+{
+    s.head.begin(Request)
+    s.head.minor = 1
+    if s.fields.is_cut {
+        s.refused = 431
+        return true
+    }
+    var found = 0u32
+    var pseudo = 0usize
+    var cookies = 0usize
+    var host: Option<Field> = None
+    for i in 0..s.fields.fields.len {
+        let f = s.fields.fields[i]
+        let (name, value) = (s.fields.name(f), s.fields.value(f))
+        if name.len > 0 && name[0] == b':' {
+            if pseudo != i { return false }
+            pseudo += 1
+            let mark = match name.len {
+                5 => if name == b":path" { 1u32 } else { return false }
+                7 => if name == b":method" {
+                    2
+                } else if name == b":scheme" {
+                    4
+                } else {
+                    return false
+                }
+                10 => if name == b":authority" { 8 } else { return false }
+                _ => return false
+            }
+            if found & mark != 0 { return false }
+            found |= mark
+            match mark {
+                1 => {
+                    s.head.target = f.value
+                    s.head.target_end = f.value_end
+                }
+                2 => {
+                    s.head.method = f.value
+                    s.head.method_end = f.value_end
+                }
+                8 => {
+                    s.head.host = f.value
+                    s.head.host_end = f.value_end
+                }
+                _ => {}
+            }
+            continue
+        }
+        if !is_lower_token(name) || !is_value(value) || is_padded(value) { return false }
+        if is_own_affair(name) { return false }
+        match name.len {
+            2 => if name == b"te" && value != b"trailers" { return false }
+            4 => if name == b"host" {
+                if host is Some(_) { return false }
+                host = Some(f)
+            }
+            6 => {
+                if name == b"cookie" { cookies += 1 }
+                if name == b"expect" {
+                    if same_word(value, "100-continue") {
+                        s.head.waits = true
+                    } else {
+                        s.refused = 417
+                    }
+                }
+            }
+            14 => if name == b"content-length" {
+                if s.head.length is Some(_) { return false }
+                s.head.length = Some(read_length(value) catch { _ => return false })
+            }
+            _ => {}
+        }
+    }
+    s.own_fields = pseudo
+    let bytes = s.fields.bytes
+    let method = bytes[s.head.method as usize..s.head.method_end as usize]
+    let target = bytes[s.head.target as usize..s.head.target_end as usize]
+    if found & 2 == 0 || !is_token_run(method) { return false }
+    if method == b"CONNECT" {
+        if found & 5 != 0 { return false }
+        s.refused = 501
+        return true
+    }
+    if found & 7 != 7 || !is_target_run(target) { return false }
+    if target.len > limits.target { s.refused = 414 }
+    if target[0] != b'/' && !(target == b"*" && method == b"OPTIONS") { return false }
+    s.head.path = s.head.target
+    s.head.path_end = s.head.target_end
+    if found & 8 != 0 {
+        let authority = bytes[s.head.host as usize..s.head.host_end as usize]
+        if !is_host_run(authority) { return false }
+        if host is Some(f) && s.fields.value(f) != authority { return false }
+        if host is None {
+            let at = s.fields.bytes.len as u32
+            let (value, value_end) = (s.head.host, s.head.host_end)
+            s.fields.bytes.extend(b"host")
+            s.fields.fields.push(Field { name: at, name_end: at + 4, value, value_end })
+        }
+    } else if host is Some(f) {
+        if !is_host_run(s.fields.value(f)) { return false }
+        s.head.host = f.value
+        s.head.host_end = f.value_end
+    }
+    if cookies > 1 { join_cookies(mut s.fields) }
+    true
+}
+
+fn is_padded(value: [u8]) -> bool {
+    value.len > 0 &&
+        (value[0] == b' ' ||
+            value[0] == 9 ||
+            value[value.len - 1] == b' ' ||
+            value[value.len - 1] == 9)
+}
+
+fn join_cookies(mut all: Fields)
+    needs Alloc
+{
+    var first: Option<usize> = None
+    var joined: Vec<u8> = []
+    var kept = 0usize
+    for i in 0..all.fields.len {
+        let f = all.fields[i]
+        if all.name(f) == b"cookie" {
+            if joined.len > 0 { joined.extend(b"; ") }
+            joined.extend(all.value(f))
+            if first is Some(_) { continue }
+            first = Some(kept)
+        }
+        all.fields[kept] = f
+        kept += 1
+    }
+    all.fields.truncate(kept)
+    if first is Some(i) {
+        all.fields[i].value = all.bytes.len as u32
+        all.bytes.extend(joined)
+        all.fields[i].value_end = all.bytes.len as u32
+    }
+}
+
+fn take_answer_head(mut s: Stream) -> bool {
+    s.head.begin(Response)
+    if s.fields.is_cut || s.fields.fields.len == 0 { return false }
+    for i in 0..s.fields.fields.len {
+        let f = s.fields.fields[i]
+        let (name, value) = (s.fields.name(f), s.fields.value(f))
+        if i == 0 {
+            if name != b":status" || value.len != 3 { return false }
+            var status = 0u16
+            for b in value {
+                if b < b'0' || b > b'9' { return false }
+                status = status * 10 + (b - b'0') as u16
+            }
+            if status < 100 || status == 101 { return false }
+            s.head.status = status
+            continue
+        }
+        if !is_lower_token(name) || !is_value(value) || is_own_affair(name) { return false }
+        if name == b"content-length" {
+            if s.head.length is Some(_) { return false }
+            s.head.length = Some(read_length(value) catch { _ => return false })
+        }
+    }
+    s.own_fields = 1
+    true
+}
+
+const HEAP_ROOM: usize = 1024
+
+pub fn begin_line(
+    gathers: bool,
+    limits: Limits,
+    most_streams: usize,
+    serves: bool = true
+) -> usize {
+    assert size_of<Heap>() <= HEAP_ROOM
+    let at = take_bytes(HEAP_ROOM + size_of<Line>())
+    int_to_ptr<Heap>(at).store(Heap {})
+    provide Alloc = heap_of(at)
+    let line = Line.new(serves, gathers, limits, most_streams)
+    int_to_ptr<Line>(at + HEAP_ROOM).store(move line)
+    at
+}
+
+pub fn end_line(at: usize) {
+    var heap = int_to_ptr<Heap>(at).load()
+    {
+        provide Alloc = heap
+        let _ = int_to_ptr<Line>(at + HEAP_ROOM).load()
+    }
+    give_bytes(at, HEAP_ROOM + size_of<Line>())
+}
+
+@inline
+pub fn heap_of(at: usize) -> InHeap { in_heap(at) }
+
+@inline
+fn line_at(at: usize) -> ptr<Line> { int_to_ptr<Line>(at + HEAP_ROOM) }
+
+@inline
+pub fn ask<R>(at: usize, f: once fn(Line) -> R) -> R { line_at(at).change(|mut l| f(l)) }
+
+@inline
+pub fn change<R>(at: usize, f: once fn(mut Line) -> R) -> R { line_at(at).change(f) }
+
+pub fn place_at(at: usize, place: usize) -> view Stream {
+    let place = line_at(at).peek().on[place]
+    addr_of(place).peek()
+}
+
+pub fn stir(at: usize) {
+    let writer = ask(at, |l| if l.out.len > 0 || l.is_done() { l.writer } else { 0 })
+    if writer != 0 { call_back(writer) }
+}
+
+fn wake(at: usize, place: usize) {
+    let task = ask(at, |l| if l.on[place].waits { l.on[place].task } else { 0 })
+    if task != 0 { call_back(task) }
+}
+
+fn wake_all(at: usize) {
+    let count = ask(at, |l| l.on.len)
+    for i in 0..count { wake(at, i) }
+}
+
+fn wait_here(at: usize, place: usize)
+    needs Io
+    fails IoError
+{
+    if is_cancelled() { fail IoError.Cancelled }
+    change(at, |mut l| {
+        l.on[place].waits = true
+        l.on[place].task = task_here()
+    })
+    rest()
+    change(at, |mut l| l.on[place].waits = false)
+    if is_cancelled() { fail IoError.Cancelled }
+}
+
+pub fn write_out(at: usize, socket: Socket, limit: Duration)
+    needs Net, Io
+    fails IoError
+{
+    Io.start()
+    change(at, |mut l| l.writer = task_here())
+    defer change(at, |mut l| l.writer = 0)
+    loop {
+        if !change(at, |mut l| l.next_batch()) {
+            if ask(at, |l| l.is_done()) { break }
+            rest()
+            if is_cancelled() { fail IoError.Cancelled }
+            continue
+        }
+        let (from, len) = ask(at, |l| (slice_ptr(l.sending).address(), l.sending.len))
+        let sent = Io.within(
+            limit,
+            || Net.write_all(socket, slice_from_raw(int_to_ptr<u8>(from), len))?
+        ) catch {
+            Cancelled.Cancelled => fail IoError.Cancelled
+            e @ IoError => fail e
+        }
+        if sent is None { fail IoError.TimedOut }
+        wake_all(at)
+    }
+}
+
+pub fn send_all(at: usize, place: usize, bytes: [u8], ends: bool, limit: Duration)
+    needs Io
+    fails IoError
+{
+    provide Alloc = heap_of(at)
+    var sent = 0usize
+    let goes_on = |mut sent: usize| {
+        sent += change(at, |mut l| l.send(place, bytes[min(sent, bytes.len)..], ends))
+        stir(at)
+        if ask(at, |l| l.on[place].cut) { fail IoError.ConnectionReset }
+        sent < bytes.len
+    }
+    if !goes_on(mut sent)? { return }
+    let done = Io.within(limit, || {
+        loop {
+            wait_here(at, place)?
+            if !goes_on(mut sent)? { break }
+        }
+    }) catch {
+        Cancelled.Cancelled => fail IoError.Cancelled
+        e @ IoError => fail e
+    }
+    if done is None {
+        change(at, |mut l| l.reset(place, CANCELLED))
+        stir(at)
+        fail IoError.TimedOut
+    }
+}
+
+pub fn read_some(at: usize, place: usize, mut into: [u8]) -> usize
+    needs Io
+    fails IoError
+    ensures result <= into.len
+{
+    provide Alloc = heap_of(at)
+    loop {
+        let n = change(at, |mut l| l.read(place, mut into))
+        stir(at)
+        assert n <= into.len
+        if n > 0 { return n }
+        let (cut, ended) = ask(at, |l| (l.on[place].cut, l.on[place].there_ended))
+        if cut { fail IoError.ConnectionReset }
+        if ended { return 0 }
+        wait_here(at, place)?
+    }
+}
+
+pub struct Times {
+    idle: Duration
+    head: Duration
+    body: Duration
+}
+
+pub struct Intake {
+    bytes: Vec<u8>
+    start: usize = 0
+    end: usize = 0
+    began: Option<u64> = None
+}
+
+pub enum Got {
+    Stream(usize)
+    Over
+    Gone
+}
+
+fn act(at: usize, event: Event) {
+    match event {
+        Moved(i) => wake(at, i)
+        Cut(i) => {
+            let task = ask(at, |l| l.on[i].task)
+            if task != 0 { cancel_run(task, 0) }
+        }
+        Opened => wake_all(at)
+        _ => {}
+    }
+}
+
+pub fn next(at: usize, socket: Socket, mut from: Intake, times: Times) -> Got
+    needs Net, Io
+    fails IoError
+{
+    provide Alloc = heap_of(at)
+    if ask(at, |l| l.now) == 0 {
+        let now = Io.roughly_now().nanos
+        change(at, |mut l| l.now = now)
+    }
+    loop {
+        loop {
+            var used = 0usize
+            let event = try change(at, |mut l| l.take(from.bytes[from.start..from.end], mut used)?)
+            match event {
+                Err(e) => {
+                    change(at, |mut l| l.leave(e.code))
+                    return Over
+                }
+                Ok(More) => break
+                Ok(event) => {
+                    from.start += used
+                    if event is Ready(i) { return Stream(i) }
+                    act(at, event)
+                }
+            }
+        }
+        stir(at)
+        let (open, awaiting, waiting, partial, leaves) =
+            ask(at, |l| (l.open, l.awaiting, l.out.len, l.block_id != 0 || !l.settled, l.leaves))
+        if open == 0 && leaves { return Over }
+        if waiting > MOST_ANSWERS_WAITING {
+            Io.yield()?
+            continue
+        }
+        if from.start > 0 {
+            from.bytes.copy_within(from.start, from.end - from.start, 0)
+            from.end -= from.start
+            from.start = 0
+        }
+        let now = Io.roughly_now().nanos
+        change(at, |mut l| l.now = now)
+        if from.end > 0 || partial {
+            if from.began is None { from.began = Some(now) }
+        } else {
+            from.began = None
+        }
+        var wait = times.idle
+        if awaiting > 0 { wait = min(wait, until_late(at, now, times.body)) }
+        if from.began is Some(t) {
+            wait = min(wait, Duration { nanos: times.head.nanos - (now - t) as i64 })
+        }
+        let got = Io.within(wait, || Net.read(socket, mut from.bytes[from.end..])?) catch {
+            Cancelled.Cancelled => fail IoError.Cancelled
+            e @ IoError => fail e
+        }
+        match got {
+            Some(0) => return Gone
+            Some(n) => {
+                from.end += n
+                let now = Io.roughly_now().nanos
+                change(at, |mut l| l.now = now)
+            }
+            None => {
+                let now = Io.roughly_now().nanos
+                if from.began is Some(t) && (now - t) as i64 >= times.head.nanos {
+                    change(at, |mut l| l.leave(TOO_MUCH))
+                    return Over
+                }
+                if awaiting > 0 { drop_late(at, now, times.body) }
+                if open == 0 {
+                    change(at, |mut l| l.leave(FINE))
+                    return Over
+                }
+            }
+        }
+    }
+}
+
+fn until_late(at: usize, now: u64, limit: Duration) -> Duration {
+    ask(at, |l| {
+        var least = limit.nanos
+        for s in l.on {
+            if s.id == 0 || s.running || s.there_ended { continue }
+            least = min(least, limit.nanos - (now - s.began) as i64)
+        }
+        Duration { nanos: max(least, 1) }
+    })
+}
+
+fn drop_late(at: usize, now: u64, limit: Duration) {
+    provide Alloc = heap_of(at)
+    change(at, |mut l| {
+        for i in 0..l.on.len {
+            if l.on[i].id == 0 || l.on[i].running || l.on[i].there_ended { continue }
+            if (now - l.on[i].began) as i64 < limit.nanos { continue }
+            l.reset(i, CANCELLED)
+            l.after_cut(i)
+        }
+    })
+}
+
+pub fn finish(at: usize, stops: bool) {
+    provide Alloc = heap_of(at)
+    change(at, |mut l| l.is_over = true)
+    let count = ask(at, |l| l.on.len)
+    for i in 0..count {
+        let (id, running, task) = ask(at, |l| (l.on[i].id, l.on[i].running, l.on[i].task))
+        if id == 0 { continue }
+        if !running {
+            change(at, |mut l| l.release(i))
+        } else if stops && task != 0 {
+            change(at, |mut l| l.on[i].cut = true)
+            cancel_run(task, 0)
+        }
+    }
+    stir(at)
+}
+
+fn fed(line: Line, bytes: [u8], cuts: [u8]) -> (Vec<u8>, String)
+    needs Alloc
+{
+    var own = Line.new(line.serves, line.gathers, line.limits, line.most_streams)
+    var story = String.new()
+    var end = 0usize
+    var at = 0usize
+    var turn = 0usize
+    while at < bytes.len || end < bytes.len {
+        let step = if cuts.len == 0 { bytes.len } else { cuts[turn % cuts.len] as usize + 1 }
+        turn += 1
+        end = min(end + step, bytes.len)
+        loop {
+            var used = 0usize
+            let event = try own.take(bytes[at..end], mut used)
+            at += used
+            match event {
+                Err(e) => {
+                    own.leave(e.code)
+                    story.push_str("fault {e.code}")
+                    return (move own.out, move story)
+                }
+                Ok(More) => break
+                Ok(Ready(i)) => {
+                    story.push_str("ready {own.on[i].id} {own.on[i].received};")
+                    own.answer(i, 200, b"Date: now\r\nX-Y: z\r\n", Some(3), false)
+                    own.send(i, b"abc", true)
+                    own.release(i)
+                }
+                Ok(Cut(i)) => own.release(i)
+                Ok(_) => {}
+            }
+            expect own.open <= own.most_streams && own.held <= 1 << 23 && own.awaiting <= own.open
+        }
+        if end == bytes.len { break }
+    }
+    (move own.out, move story)
+}
+
+test "frames mean the same however they are cut"(frames: Vec<(u8, u8, u8, Vec<u8>)>, cuts: [u8]) {
+    var bytes: Vec<u8> = []
+    put_head(mut bytes, 0, SETTINGS, 0, 0)
+    for (kind, flags, id, body) in frames {
+        put_head(mut bytes, min(body.len, 60000), kind % 11, flags, id as u32 % 8)
+        bytes.extend(body[..min(body.len, 60000)])
+    }
+    for gathers in [true, false] {
+        let line = Line.new(true, gathers, Limits { body: 5000 }, 3)
+        let (whole, first) = fed(line, bytes, [])
+        let (cut, second) = fed(line, bytes, cuts)
+        expect first == second && whole == cut
+    }
+}
+
+test "whatever a server hears, it goes on or says goodbye"(bytes: [u8], cuts: [u8]) {
+    let line = Line.new(true, true, Limits {}, 3)
+    let (whole, first) = fed(line, bytes, [])
+    let (cut, second) = fed(line, bytes, cuts)
+    expect first == second && whole == cut
+}

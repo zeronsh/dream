@@ -21,6 +21,7 @@ pub struct Limits {
 const TOKEN: u8 = 1
 const TARGET: u8 = 2
 const HOST: u8 = 4
+const LOWER: u8 = 8
 
 const CLASS: [u8; 256] = comptime classes()
 
@@ -34,6 +35,7 @@ fn classes() -> [u8; 256] {
         if b >= b'0' && b <= b'9' || b >= b'a' && b <= b'z' || b >= b'A' && b <= b'Z' {
             table[c] |= TOKEN | HOST
         }
+        if table[c] & TOKEN != 0 && !(b >= b'A' && b <= b'Z') { table[c] |= LOWER }
     }
     table
 }
@@ -44,17 +46,19 @@ fn run_of(bytes: [u8], class: u8) -> usize {
     i
 }
 
-pub fn is_token(text: str) -> bool {
-    text.len > 0 && run_of(text.bytes(), TOKEN) == text.len
-}
+pub fn is_token_run(text: [u8]) -> bool { text.len > 0 && run_of(text, TOKEN) == text.len }
 
-pub fn is_target(text: str) -> bool {
-    text.len > 0 && run_of(text.bytes(), TARGET) == text.len
-}
+pub fn is_target_run(text: [u8]) -> bool { text.len > 0 && run_of(text, TARGET) == text.len }
 
-pub fn is_host(text: str) -> bool {
-    run_of(text.bytes(), HOST) == text.len
-}
+pub fn is_host_run(text: [u8]) -> bool { run_of(text, HOST) == text.len }
+
+pub fn is_lower_token(text: [u8]) -> bool { text.len > 0 && run_of(text, LOWER) == text.len }
+
+pub fn is_token(text: str) -> bool { is_token_run(text.bytes()) }
+
+pub fn is_target(text: str) -> bool { is_target_run(text.bytes()) }
+
+pub fn is_host(text: str) -> bool { is_host_run(text.bytes()) }
 
 pub fn is_value(bytes: [u8]) -> bool {
     let (space, tab, delete): (Simd<u8, 32>, Simd<u8, 32>, Simd<u8, 32>) = (
@@ -376,7 +380,8 @@ impl Head {
 
 fn is_digit(b: u8) -> bool { b >= b'0' && b <= b'9' }
 
-fn read_length(value: [u8]) -> u64
+@internal
+pub fn read_length(value: [u8]) -> u64
     fails Refused
 {
     if value.len == 0 || value.len > 18 {

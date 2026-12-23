@@ -22,6 +22,7 @@ const TASKS_PENDING: u32 = 4
 const COMPLETIONS_PENDING: u32 = 2
 const QUIET: u32 = 64
 const FOLLOWED: u32 = 4
+const WHOLE_OR_NEVER: u32 = 0x140
 const NO_FD: i32 = -1
 
 pub const WRITE_PARTS: u32 = 2
@@ -216,6 +217,13 @@ impl Ring {
     @noinline
     fn make_room(mut self) {
         while self.waiting_entries() > self.entry_mask { self.enter(0, 0) }
+    }
+    pub fn submit_both(mut self, first: Request, second: Request, owner: usize) {
+        while self.waiting_entries() + 1 > self.entry_mask { self.enter(0, 0) }
+        var whole = first.again()
+        whole.flags |= WHOLE_OR_NEVER
+        self.add(whole, owner, FOLLOWED | QUIET)
+        self.add(second, owner | 1, 0)
     }
     fn add(mut self, request: Request, owner: usize, link: u32) {
         if self.waiting_entries() > self.entry_mask { self.make_room() }

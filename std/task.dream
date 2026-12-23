@@ -1449,23 +1449,33 @@ pub fn resume_cancelling(cut: u32) {
 }
 
 @internal
-pub fn perform(request: Request) -> isize {
-    if is_cancelled() { return sys.cancelled() }
+pub fn perform(request: Request) -> isize { perform_with(request, None).0 }
+
+@internal
+pub fn perform_both(first: Request, move second: Request) -> (isize, isize) {
+    perform_with(first, Some(move second))
+}
+
+@inline
+fn perform_with(request: Request, after: Option<Request>) -> (isize, isize) {
+    if is_cancelled() { return (sys.cancelled(), sys.again()) }
     let l = active_loop()
     if !on_windows() && l.peek().others == 0 && l.peek().timers == 0 {
         let result = request.at_length()
-        if result != sys.again() && result != sys.in_progress() { return result }
+        if result != sys.again() && result != sys.in_progress() { return (result, sys.again()) }
     }
     l.change(|mut s| s.start_driver())
-    let result = if on_windows() {
-        on_port(l, request)
-    } else if l.peek().driver is Completion {
-        on_ring(l, request)
+    let outcome = if on_windows() {
+        (on_port(l, request), sys.again())
+    } else if !(l.peek().driver is Completion) {
+        (by_readiness(l, request), sys.again())
+    } else if after is Some(second) && !is_scratch(request.at) && !is_scratch(second.at) {
+        complete(l, request, after)
     } else {
-        by_readiness(l, request)
+        (on_ring(l, request), sys.again())
     }
     give_way_after_long_work(l)
-    result
+    outcome
 }
 
 @inline
@@ -1583,7 +1593,7 @@ fn wait_for_handles(watched: usize, count: usize)
 fn on_ring(l: ptr<Loop>, request: Request) -> isize {
     let moves_away = is_scratch(request.at) || is_scratch(request.payload)
     loop {
-        let result = if moves_away { request.attempt() } else { complete(l, request) }
+        let result = if moves_away { request.attempt() } else { complete(l, request).0 }
         if result != sys.again() { return result }
         let waited = wait_on_ring(l, request.fd, request.writes())
         if waited < 0 { return waited }
@@ -1591,30 +1601,41 @@ fn on_ring(l: ptr<Loop>, request: Request) -> isize {
 }
 
 fn wait_on_ring(l: ptr<Loop>, fd: i32, writing: bool) -> isize {
-    min(complete(l, Request { code: POLL, fd, flags: if writing { 4 } else { 1 } }), 0)
+    min(complete(l, Request { code: POLL, fd, flags: if writing { 4 } else { 1 } }).0, 0)
 }
 
-fn complete(l: ptr<Loop>, request: Request) -> isize {
+fn complete(l: ptr<Loop>, request: Request, after: Option<Request> = None) -> (isize, isize) {
     let me = current()
     let f = fiber_at(me)
     loop {
         addr_of(f.place().phase).store(UNDER_WAY)
         l.change(|mut s| {
-            s.ring.submit(request, me)
+            match after {
+                Some(second) => s.ring.submit_both(request, second, me)
+                None => s.ring.submit(request, me)
+            }
             s.watching += 1
         })
         var asked = false
         while f.peek().phase == UNDER_WAY {
             if is_cancelled() && !asked {
                 asked = true
-                l.change(|mut s| s.ring.cancel(me))
+                l.change(|mut s| s.ring.cancel(me | (after is Some(_)) as usize))
             }
             suspend()
         }
         addr_of(f.place().phase).store(0)
         let result = f.peek().result as isize
+        if after is Some(_) && f.peek().result == WHOLE {
+            let later = f.peek().synced as isize
+            addr_of(f.place().synced).store(0)
+            let is_open = later == sys.INTERRUPTED || later == sys.cancelled() && !is_cancelled()
+            return (request.len as isize, if is_open { sys.again() } else { later })
+        }
         let ended_by_another = result == sys.cancelled() && !is_cancelled()
-        if result != sys.INTERRUPTED && !ended_by_another { return result }
+        if after is Some(_) || result != sys.INTERRUPTED && !ended_by_another {
+            return (result, sys.again())
+        }
     }
 }
 

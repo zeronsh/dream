@@ -1,18 +1,22 @@
 use std.address.{Address, split_port}
 use std.alloc.{Heap, give_bytes, take_bytes}
+use std.http2
+use std.http2.{Intake, PREFACE, Times}
 use std.httpwire.{
     Body, Field, Framing, Head, Kind, Limits, Refused, is_host, is_target, is_token, is_value,
     reason, same_word, checked_text_of
 }
 use std.intrinsics.{int_to_ptr, mut_slice_from_raw, slice_from_raw, slice_ptr}
 use std.json.{Json, JsonError, parse}
-use std.net.{Listener, Net, Socket}
+use std.net.{Listener, Net, Socket, read_part}
 use std.os.{File, Fs, IoError}
-use std.task.{Cancelled, Channel}
+use std.task.{Cancelled, Channel, task_here}
 use std.time.{Duration, Weekday, millis, seconds}
 use std.websocket.{Inbox, Outbox, SocketSettings, accept_key, converse as converse_by_frames}
 
 const FILE_PART: u64 = 1 << 23
+const STREAM_FILE_PART: usize = 32768
+const INTAKE: usize = 32768
 
 pub enum HttpError {
     BadAddress
@@ -57,6 +61,8 @@ pub struct Settings {
     body_time: Duration = seconds(30)
     write_time: Duration = seconds(30)
     streams: bool = false
+    http2: bool = true
+    streams_at_once: usize = 100
 }
 
 pub struct Request {
@@ -65,6 +71,7 @@ pub struct Request {
     path: str
     query: str
     host: str
+    major: u8
     minor: u8
     body: [u8]
     bytes: [u8]
@@ -257,6 +264,8 @@ pub linear struct Reply {
     settings: Settings
     second: i64
     date: [u8; 29]
+    line: usize
+    place: usize
 }
 
 fn has_word(request: Request, name: str, word: str) -> bool {
@@ -330,6 +339,28 @@ impl Reply {
             settings
             second: -1
             date: [0; 29]
+            line: 0
+            place: 0
+        }
+    }
+    fn on_stream(line: usize, place: usize, move socket: Socket, settings: Settings) -> Reply {
+        var reply = Reply.new(move socket, settings)
+        reply.line = line
+        reply.place = place
+        let (second, date) = http2.ask(line, |l| (l.second, l.date))
+        reply.second = second
+        reply.date = date
+        reply
+    }
+    fn send_on_stream(mut self, bytes: [u8], ends: bool)
+        needs Io
+        fails IoError
+    {
+        http2.send_all(self.line, self.place, bytes, ends, self.settings.write_time) catch {
+            e => {
+                self.broken = true
+                fail e
+            }
         }
     }
     fn begin(mut self, head: Head, head_only: bool) {
@@ -346,6 +377,7 @@ impl Reply {
         needs Net, Io
         fails IoError
     {
+        if self.line != 0 { return self.send_on_stream(bytes, false)? }
         let sent = try Io.within(self.settings.write_time, || Net.write_all(self.socket, bytes)?)
         match sent {
             Ok(Some(_)) => {}
@@ -358,7 +390,20 @@ impl Reply {
         needs Net, Io
         fails IoError
     {
-        if end > 0 {
+        if end > 0 && self.line != 0 {
+            http2.send_all(
+                self.line,
+                self.place,
+                self.out.all()[..end],
+                false,
+                self.settings.write_time
+            ) catch {
+                e => {
+                    self.broken = true
+                    fail e
+                }
+            }
+        } else if end > 0 {
             let sent = try Io.within(
                 self.settings.write_time,
                 || Net.write_all(self.socket, self.out.all()[..end])?
@@ -375,6 +420,22 @@ impl Reply {
         self.mark = self.mark -| end
         self.body_at = self.body_at -| end
         self.status_end = self.status_end -| end
+    }
+    fn turn(mut self, mut into: [u8]) -> usize
+        needs Net, Io
+        fails IoError
+    {
+        if self.filled == 0 { return Net.read(self.socket, mut into)? }
+        let filled = self.filled
+        self.filled = 0
+        self.mark = 0
+        var sent = 0usize
+        Net.exchange(self.socket, self.out.all()[..filled], mut sent, mut into) catch {
+            e => {
+                if sent < filled { self.broken = true }
+                fail e
+            }
+        }
     }
     fn room(mut self, count: usize)
         needs Net, Io
@@ -395,6 +456,13 @@ impl Reply {
         let second = (Io.roughly_now().nanos / 1_000_000_000) as i64
         if second == self.second { return }
         self.second = second
+        defer if self.line != 0 {
+            let date = self.date
+            http2.change(self.line, |mut l| {
+                l.second = second
+                l.date = date
+            })
+        }
         let c = Clock.time().civil()
         self.keep_date("{name_of_day(c.date.weekday())}, {c.date.day:02} {MONTHS[(c.date.month - 1) as usize]} {c.date.year:04} {c.hour:02}:{c.minute:02}:{c.second:02} GMT")
     }
@@ -407,7 +475,9 @@ impl Reply {
     {
         self.room(128)?
         self.refresh_date()
-        self.put_text("HTTP/1.1 {self.status} {reason(self.status)}\r\n")
+        if self.line == 0 {
+            self.put_text("HTTP/1.1 {self.status} {reason(self.status)}\r\n")
+        }
         self.status_end = self.filled
         self.put(b"Date: ")
         let date = self.date
@@ -422,7 +492,7 @@ impl Reply {
         fails IoError, HttpError
     {
         if self.stage == Heading {
-            self.replace_line("HTTP/1.1 {status} {reason(status)}\r\n")?
+            if self.line == 0 { self.replace_line("HTTP/1.1 {status} {reason(status)}\r\n")? }
         } else if self.stage != Fresh {
             fail TooLate
         }
@@ -495,6 +565,7 @@ impl Reply {
         converse_by_frames(self.socket, settings, false, [], body)?
     }
     fn end_head(mut self, length: Option<u64>) {
+        if self.line != 0 { return self.end_head_on_stream(length) }
         if !has_no_body(self.status) {
             match length {
                 Some(n) => self.put_text("Content-Length: {n}\r\n")
@@ -511,6 +582,15 @@ impl Reply {
             self.put(b"Connection: keep-alive\r\n")
         }
         self.put(b"\r\n")
+    }
+    fn end_head_on_stream(mut self, length: Option<u64>) {
+        provide Alloc = http2.heap_of(self.line)
+        let empty = has_no_body(self.status)
+        let length = if empty { None } else { length }
+        let ends = self.head_only || empty || length == Some(0)
+        let lines = self.out.all()[self.mark..self.filled]
+        http2.change(self.line, |mut l| l.answer(self.place, self.status, lines, length, ends))
+        self.filled = self.mark
     }
     pub fn length(mut self, length: u64)
         needs Net, Io, Clock
@@ -532,6 +612,7 @@ impl Reply {
         self.end_head(Some(bytes.len as u64))
         self.stage = Finished
         if self.head_only || has_no_body(self.status) { return }
+        if self.line != 0 { return self.send_on_stream(bytes, true)? }
         if self.out.size - self.filled >= bytes.len {
             self.put(bytes)
             return
@@ -547,6 +628,7 @@ impl Reply {
         self.length(len)?
         if self.head_only || has_no_body(self.status) { return }
         self.send_until(self.filled)?
+        if self.line != 0 { return self.file_on_stream(file, from, len)? }
         while self.left > 0 {
             let (at, part) = (from + (len - self.left), min(self.left, FILE_PART))
             let sent = try Io.within(
@@ -561,6 +643,29 @@ impl Reply {
                 Err(e @ IoError) => { self.broken = true; fail e }
             }
         }
+    }
+    fn file_on_stream(mut self, file: File, from: u64, len: u64)
+        needs Io, Fs
+        fails IoError, HttpError
+    {
+        var part = Block.new(min(len, STREAM_FILE_PART as u64) as usize)
+        defer part.free()
+        while self.left > 0 {
+            let most = min(self.left, part.size as u64) as usize
+            let n = read_part(file, from + (len - self.left), most, mut part.space())?
+            if n == 0 {
+                self.cut_stream()
+                fail WrongLength
+            }
+            self.left -= n as u64
+            self.send_on_stream(part.all()[..n], self.left == 0)?
+        }
+    }
+    fn cut_stream(mut self) {
+        provide Alloc = http2.heap_of(self.line)
+        http2.change(self.line, |mut l| l.reset(self.place, http2.INTERNAL))
+        http2.stir(self.line)
+        self.broken = true
     }
     pub fn text(mut self, text: str)
         needs Net, Io, Clock
@@ -636,7 +741,7 @@ impl Reply {
         let (from, count) = (self.body_at, self.filled - self.body_at)
         self.filled = from - FRAMING_ROOM
         self.end_head(None)
-        if self.minor == 1 {
+        if self.minor == 1 && self.line == 0 {
             self.stage = Chunks
             self.body_at = self.filled
             self.filled += CHUNK_HEAD
@@ -705,6 +810,17 @@ impl Reply {
             _ => {}
         }
         self.stage = Finished
+        if self.line != 0 {
+            let filled = self.filled
+            self.filled = 0
+            if !http2.ask(self.line, |l| l.on[self.place].here_ended) {
+                let bytes = self.out.all()[..filled]
+                http2.send_all(self.line, self.place, bytes, true, self.settings.write_time)?
+            }
+        }
+    }
+    fn is_cut_by_peer(self) -> bool {
+        self.line != 0 && http2.ask(self.line, |l| l.on[self.place].cut)
     }
     fn take_back(mut self) -> bool {
         if self.stage != Fresh && self.stage != Heading && self.stage != Held { return false }
@@ -718,6 +834,7 @@ impl Reply {
         fails IoError
     {
         if self.broken { return }
+        if self.line != 0 { return self.cut_stream() }
         self.send_until(if self.stage == Chunks { self.body_at } else { self.filled })?
         self.filled = 0
         self.closes = true
@@ -730,7 +847,7 @@ impl Reply {
             self.cut_off()?
             return
         }
-        if closes { self.closes = true }
+        if closes && self.line == 0 { self.closes = true }
         self.status = if status >= 400 && status <= 599 { status } else { 500 }
         self.send("text/plain; charset=utf-8", why.bytes())?
     }
@@ -740,6 +857,7 @@ impl Reply {
         ensures result <= into.len
     {
         if into.len == 0 { return 0 }
+        if self.line != 0 { return self.read_on_stream(mut into)? }
         loop {
             if self.body.ended() { return 0 }
             if self.raw_at < self.raw_end {
@@ -782,6 +900,26 @@ impl Reply {
             self.raw_at = 0
             self.raw_end = n
         }
+    }
+    fn read_on_stream(mut self, mut into: [u8]) -> usize
+        needs Io
+        fails IoError, HttpError
+        ensures result <= into.len
+    {
+        if self.waits {
+            self.waits = false
+            provide Alloc = http2.heap_of(self.line)
+            http2.change(self.line, |mut l| l.interim(self.place))
+        }
+        let n = http2.read_some(self.line, self.place, mut into)?
+        if http2.ask(self.line, |l| l.on[self.place].too_large) { fail TooLarge }
+        n
+    }
+    fn leave_stream(move self) {
+        let Reply { socket, out, raw, .. } = move self
+        out.free()
+        raw.free()
+        let Socket { .. } = move socket
     }
     fn hang_up(move self)
         needs Net
@@ -838,6 +976,7 @@ fn gather(mut reply: Reply, mut body: Block) -> usize
 
 fn refusal(e: Refused) -> HttpError { if e.status == 413 { TooLarge } else { Malformed } }
 
+@overlapping
 fn converse(
     move socket: Socket,
     settings: Settings,
@@ -845,11 +984,167 @@ fn converse(
 )
     needs Net, Io, Alloc, Clock, Err
 {
+    if settings.http2 {
+        let spoken = try Net.speaks(socket)
+        if !(spoken is Ok(None)) {
+            if spoken is Ok(_) { try converse_on_streams(socket, [], settings, handler) }
+            Net.close(move socket)
+            return
+        }
+    }
     var reply = Reply.new(move socket, settings)
     defer reply.hang_up()
     try exchange(mut reply, settings, handler)
 }
 
+fn requests(line: usize, socket: Socket, mut from: Intake, times: Times) -> Iter<usize>
+    needs Net, Io, Alloc
+{
+    loop {
+        let got = try http2.next(line, socket, mut from, times)
+        if got is Ok(Stream(place)) {
+            yield place
+            continue
+        }
+        http2.finish(line, !(got is Ok(Over)) || http2.ask(line, |l| l.has_failed))
+        return
+    }
+}
+
+@overlapping
+fn converse_on_streams(
+    socket: Socket,
+    early: [u8],
+    settings: Settings,
+    handler: fn(Request, mut Reply) fails IoError, HttpError
+)
+    needs Net, Io, Alloc, Clock, Err
+    fails IoError, HttpError, Cancelled
+{
+    var from = Intake { bytes: Vec.with_capacity(INTAKE) }
+    from.bytes.resize(INTAKE, 0)
+    from.bytes[..early.len].copy_from(early)
+    from.end = early.len
+    let is_known = Io.within(settings.head_time, || {
+        while from.end < PREFACE.len && PREFACE.starts_with(from.bytes[..from.end]) {
+            let n = Net.read(socket, mut from.bytes[from.end..])?
+            if n == 0 { break }
+            from.end += n
+        }
+        from.bytes[..from.end].starts_with(PREFACE)
+    })?
+    if is_known != Some(true) { return }
+    from.start = PREFACE.len
+    let line =
+        http2.begin_line(!settings.streams, settings.limits, max(settings.streams_at_once, 1))
+    defer http2.end_line(line)
+    let times = Times {
+        idle: settings.idle,
+        head: settings.head_time,
+        body: settings.body_time
+    }
+    let limit = settings.write_time
+    Io.both(
+        || http2.write_out(line, socket, limit)?,
+        || Io.each(
+            requests(line, socket, mut from, times),
+            max(settings.streams_at_once, 1) + 1,
+            |place| answer_stream(line, place, socket, settings, handler)
+        )?
+    )?
+    try Net.finish(socket)
+    Io.within(millis(500), || {
+        var left = 65536usize
+        loop {
+            let n = Net.read(socket, mut from.bytes)?
+            if n == 0 || n >= left { break }
+            left -= n
+        }
+    })?
+}
+
+fn answer_stream(
+    line: usize,
+    place: usize,
+    socket: Socket,
+    settings: Settings,
+    handler: fn(Request, mut Reply) fails IoError, HttpError
+)
+    needs Net, Io, Alloc, Clock, Err
+{
+    http2.change(line, |mut l| l.on[place].task = task_here())
+    var reply = Reply.on_stream(line, place, socket.same(), settings)
+    try answer_on_stream(mut reply, handler)
+    reply.leave_stream()
+    provide Alloc = http2.heap_of(line)
+    http2.change(line, |mut l| l.release(place))
+    http2.stir(line)
+}
+
+fn answer_on_stream(mut reply: Reply, handler: fn(Request, mut Reply) fails IoError, HttpError)
+    needs Net, Io, Alloc, Clock, Err
+    fails IoError, HttpError
+{
+    let s = http2.place_at(reply.line, reply.place)
+    let head = s.head
+    let bytes = s.fields.bytes
+    reply.begin(head, bytes[head.method as usize..head.method_end as usize] == b"HEAD")
+    if s.refused != 0 { return reply.refuse(s.refused, reason(s.refused))? }
+    if s.too_large { return reply.refuse(413, "{HttpError.TooLarge}")? }
+    let (path, query) = split_target(checked_text_of(bytes, head.path, head.path_end))
+    let request = Request {
+        method: checked_text_of(bytes, head.method, head.method_end)
+        target: checked_text_of(bytes, head.target, head.target_end)
+        path
+        query
+        host: checked_text_of(bytes, head.host, head.host_end)
+        major: 2
+        minor: 0
+        body: if reply.settings.streams { [] } else { s.body }
+        bytes
+        fields: s.fields.fields[s.own_fields..]
+    }
+    let outcome = try respond(request, mut reply, handler)
+    if reply.closes {
+        provide Alloc = http2.heap_of(reply.line)
+        http2.change(reply.line, |mut l| l.leave(http2.FINE))
+    }
+    outcome?
+}
+
+fn split_target(path: str) -> (str, str) {
+    let (path, query) = path.split_once('?').or((path, ""))
+    (if path.len == 0 { "/" } else { path }, query)
+}
+
+fn respond(
+    request: Request,
+    mut reply: Reply,
+    handler: fn(Request, mut Reply) fails IoError, HttpError
+)
+    needs Net, Io, Alloc, Clock, Err
+    fails IoError, HttpError
+{
+    match try handler(request, mut reply) {
+        Ok(_) => {
+            let done = try reply.complete()
+            if done is Err(e @ HttpError) {
+                Err.println("http: {request.method} {request.path}: {e}")
+            }
+            if done is Err(IoError) { reply.broken = true }
+        }
+        Err(Refuse(status)) => reply.refuse(status, reason(status), false)?
+        Err(e @ HttpError) => reply.refuse(status_for(e), "{e}")?
+        Err(e @ IoError) => {
+            if !reply.broken && !reply.is_cut_by_peer() {
+                Err.println("http: {request.method} {request.path} failed: {e}")
+            }
+            reply.refuse(500, "something went wrong here")?
+        }
+    }
+}
+
+@overlapping
 fn exchange(
     mut reply: Reply,
     settings: Settings,
@@ -870,6 +1165,13 @@ fn exchange(
         var began: Option<u64> = None
         loop {
             let whole = try head.read(input[start..end], settings.limits)
+            if whole is Err(e) && e.status == 505 && settings.http2 && reply.filled == 0 {
+                let early = input[start..end]
+                if early.starts_with(b"PRI ") {
+                    converse_on_streams(reply.socket, early, settings, handler)?
+                    return
+                }
+            }
             if whole is Err(e) {
                 reply.begin(NOTHING, false)
                 reply.refuse(e.status, e.why)?
@@ -877,7 +1179,6 @@ fn exchange(
                 return
             }
             if whole is Ok(true) { break }
-            if reply.filled > 0 { reply.send_until(reply.filled)? }
             if start > 0 {
                 input.copy_within(start, end - start, 0)
                 end -= start
@@ -890,7 +1191,7 @@ fn exchange(
                 Some(t) => Duration { nanos: settings.head_time.nanos - (now - t) as i64 }
                 None => settings.idle
             }
-            let got = Io.within(wait, || Net.read(reply.socket, mut input[end..])?)?
+            let got = Io.within(wait, || reply.turn(mut input[end..])?)?
             match got {
                 Some(0) => return
                 Some(n) => end += n
@@ -948,36 +1249,20 @@ fn exchange(
             return
         }
         let bytes = input[start..head_end]
-        let path = checked_text_of(bytes, head.path, head.path_end)
-        let (path, query) = path.split_once('?').or((path, ""))
+        let (path, query) = split_target(checked_text_of(bytes, head.path, head.path_end))
         let request = Request {
             method: checked_text_of(bytes, head.method, head.method_end)
             target: checked_text_of(bytes, head.target, head.target_end)
-            path: if path.len == 0 { "/" } else { path }
+            path
             query
             host: checked_text_of(bytes, head.host, head.host_end)
+            major: 1
             minor: head.minor
             body: if elsewhere { gathered.all()[..gathered_len] } else { input[head_end..body_end] }
             bytes
             fields: head.fields
         }
-        match try handler(request, mut reply) {
-            Ok(_) => {
-                let done = try reply.complete()
-                if done is Err(e @ HttpError) {
-                    Err.println("http: {request.method} {request.path}: {e}")
-                }
-                if done is Err(IoError) { return }
-            }
-            Err(Refuse(status)) => reply.refuse(status, reason(status), false)?
-            Err(e @ HttpError) => reply.refuse(status_for(e), "{e}")?
-            Err(e @ IoError) => {
-                if !reply.broken {
-                    Err.println("http: {request.method} {request.path} failed: {e}")
-                }
-                reply.refuse(500, "something went wrong here")?
-            }
-        }
+        respond(request, mut reply, handler)?
         if reply.broken { return }
         if !reply.body.ended() { reply.closes = true }
         if reply.closes {

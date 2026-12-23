@@ -16,6 +16,7 @@ std.fmt 24
 std.fuzz 350
 std.html 1
 std.http 14
+std.http2 15
 std.httpwire 1
 std.io 28
 std.journal 28

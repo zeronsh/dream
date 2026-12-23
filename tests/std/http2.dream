@@ -1,0 +1,364 @@
+use std.address.Address
+use std.fakenet.{FakeNet, Weather}
+use std.hpack.{Fields, Keep, Table, read_fields, write_field}
+use std.http.{HttpError, Reply, Request, Settings, serve}
+use std.httpwire.Limits
+use std.net.{Net, Socket}
+use std.os.{FakeClock, IoError}
+use std.task.{Cancelled, Task, TaskIo}
+use std.time.{Duration, Time, millis, seconds}
+
+const PREFACE: [u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+const DATA: u8 = 0
+const HEADERS: u8 = 1
+const RESET: u8 = 3
+const SETTINGS: u8 = 4
+const LEAVE: u8 = 7
+const WINDOW: u8 = 8
+
+fn answer(request: Request, mut reply: Reply)
+    needs Net, Io, Clock
+    fails IoError, HttpError
+{
+    provide Alloc = Arena {}
+    match request.path {
+        "/" => reply.text("Hello, World!")?
+        "/echo" => {
+            reply.header("X-Method", request.method)?
+            reply.send(request.header("content-type").or("none"), request.body)?
+        }
+        "/cookie" => reply.text(request.header("cookie").or("none"))?
+        "/host" => reply.text("{request.host} {request.header("host").or("")} {request.query}")?
+        "/lines" => for i in 0..1000 { reply.write("line {i}\n".bytes())? }
+        "/large" => {
+            let bytes: Vec<u8> = [b'x'; 300_000]
+            reply.send("a/b", bytes)?
+        }
+        "/slow" => {
+            Io.sleep(seconds(5))?
+            reply.text("late")?
+        }
+        "/nothing" => reply.status(204)?
+        "/broken" => {
+            reply.length(10)?
+            reply.write(b"half")?
+        }
+        "/refuse" => fail HttpError.Refuse(403)
+        _ => reply.status(404)?
+    }
+}
+
+struct Silent {}
+
+impl Err for Silent {
+    fn print(self, text: str) {}
+}
+
+fn with_server(settings: Settings, body: once fn(Address) fails IoError, HttpError, Cancelled)
+    needs Net, Io, Alloc
+    fails IoError, HttpError, Cancelled
+{
+    provide Err = Silent {}
+    provide Clock = FakeClock { start: Time { seconds: 784111777, nanos: 0 } }
+    let listener = Net.listen(Address.local(0))?
+    defer Net.unlisten(move listener)
+    let at = Net.listens_at(listener)?
+    let server: Task<(), _> = Io.spawn(|| serve(listener, settings, answer)?)
+    let outcome = try body(at)
+    Io.cancel(server)
+    try Io.wait(move server)
+    outcome?
+}
+
+fn frame(kind: u8, flags: u8, id: u32, body: [u8]) -> Vec<u8>
+    needs Alloc
+{
+    var out: Vec<u8> = []
+    out.extend([(body.len >> 16) as u8, (body.len >> 8) as u8, body.len as u8, kind, flags])
+    out.extend(id.to_be_bytes())
+    out.extend(body)
+    out
+}
+
+fn fields(list: [(str, str)]) -> Vec<u8>
+    needs Alloc
+{
+    var out: Vec<u8> = []
+    var none = Table {}
+    for (name, value) in list {
+        write_field(mut out, mut none, name.bytes(), value.bytes(), Keep.Passing)
+    }
+    out
+}
+
+fn asking(method: str, path: str) -> Vec<u8>
+    needs Alloc
+{
+    fields([(":method", method), (":scheme", "http"), (":authority", "a"), (":path", path)])
+}
+
+fn describe(bytes: [u8]) -> String
+    needs Alloc
+{
+    var out = String.new()
+    var at = 0usize
+    var table = Table {}
+    while bytes.len - at >= 9 {
+        let len = (bytes.read_be<u32>(at) >> 8) as usize
+        let (kind, flags, id) = (bytes[at + 3], bytes[at + 4], bytes.read_be<u32>(at + 5))
+        let body = bytes[at + 9..at + 9 + len]
+        at += 9 + len
+        let ends = if flags & 1 != 0 { "." } else { "" }
+        match kind {
+            DATA => out.push_str("{id}={if len > 40 { "{len}" } else { str.from_utf8(body).unwrap() }}{ends} ")
+            HEADERS => {
+                var found = Fields {}
+                try read_fields(body, mut table, mut found)
+                out.push_str("{id}[")
+                for f in found.fields {
+                    let name = str.from_utf8(found.name(f)).unwrap()
+                    let value = str.from_utf8(found.value(f)).unwrap()
+                    if name == "date" || value.starts_with("text/plain") { continue }
+                    out.push_str(if name == ":status" { value } else { " {name}:{value}" })
+                }
+                out.push_str("]{ends} ")
+            }
+            RESET => out.push_str("reset {id}:{body.read_be<u32>(0)} ")
+            LEAVE => out.push_str("leave {body.read_be<u32>(0)}:{body.read_be<u32>(4)} ")
+            _ => {}
+        }
+    }
+    out
+}
+
+fn talk(at: Address, bytes: [u8], limit: Duration = seconds(1)) -> String
+    needs Net, Io, Alloc
+    fails IoError, Cancelled
+{
+    let socket = Net.connect(at)?
+    defer Net.close(move socket)
+    var all: Vec<u8> = []
+    var whole = PREFACE.to_vec()
+    whole.extend(frame(SETTINGS, 0, 0, []))
+    whole.extend(bytes)
+    try Io.within(limit, || {
+        Io.both(
+            || try Net.write_all(socket, whole),
+            || try Net.read_to_end(socket, mut all, 10_000_000)
+        )
+    })
+    describe(all)
+}
+
+fn post(id: u32, path: str, more: [(str, str)], parts: [str]) -> Vec<u8>
+    needs Alloc
+{
+    var head = asking("POST", path)
+    head.extend(fields(more))
+    var out = frame(HEADERS, if parts.len == 0 { 5 } else { 4 }, id, head)
+    for i in 0..parts.len {
+        out.extend(frame(DATA, if i + 1 == parts.len { 1 } else { 0 }, id, parts[i].bytes()))
+    }
+    out
+}
+
+fn get(id: u32, path: str) -> Vec<u8>
+    needs Alloc
+{
+    frame(HEADERS, 5, id, asking("GET", path))
+}
+
+fn joined(parts: [Vec<u8>]) -> Vec<u8>
+    needs Alloc
+{
+    var out: Vec<u8> = []
+    for p in parts { out.extend(p) }
+    out
+}
+
+test "many requests come at once" {
+    provide Io = TaskIo.with_fake_time()
+    let net = FakeNet.new()
+    provide Net = net.handler()
+    with_server(Settings {}, |at| {
+        var all: Vec<u8> = []
+        var wanted = String.new()
+        for i in 0..100u32 {
+            all.extend(get(i * 2 + 1, "/"))
+            wanted.push_str("{i * 2 + 1}[200 content-length:13] {i * 2 + 1}=Hello, World!. ")
+        }
+        expect talk(at, all)? == wanted
+    })?
+}
+
+test "a request carries what HTTP/1 carries" {
+    provide Io = TaskIo.with_fake_time()
+    let net = FakeNet.new()
+    provide Net = net.handler()
+    with_server(Settings {}, |at| {
+        let kind = [("content-type", "a/b"), ("content-length", "6")]
+        expect talk(at, post(1, "/echo", kind, ["abc", "", "def"]))? ==
+            "1[200 x-method:POST content-type:a/b content-length:6] 1=abcdef. "
+        expect talk(
+            at,
+            post(1, "/cookie", [("cookie", "a=1"), ("x", ""), ("cookie", "b=2")], [])
+        )? == "1[200 content-length:8] 1=a=1; b=2. "
+        expect talk(at, get(1, "/host?x=y"))? == "1[200 content-length:7] 1=a a x=y. "
+        expect talk(at, frame(HEADERS, 5, 1, asking("HEAD", "/")))? == "1[200 content-length:13]. "
+        expect talk(at, get(1, "/nothing"))? == "1[204]. "
+        expect talk(at, get(1, "/else"))? == "1[404 content-length:0]. "
+        expect talk(at, get(1, "/refuse"))? == "1[403 content-length:9] 1=Forbidden. "
+        expect talk(at, get(1, "/broken"))?.starts_with("1[200 content-length:10] ")
+        expect talk(at, get(1, "/broken"))?.ends_with("reset 1:2 ")
+        let trailers = fields([("x-sum", "1")])
+        let whole = joined([
+            frame(HEADERS, 4, 1, asking("POST", "/echo")),
+            frame(DATA, 0, 1, b"ab"),
+            frame(HEADERS, 5, 1, trailers)
+        ])
+        expect talk(at, whole)? == "1[200 x-method:POST content-type:none content-length:2] 1=ab. "
+    })?
+}
+
+test "a head may come in parts, but not in endless ones" {
+    provide Io = TaskIo.with_fake_time()
+    let net = FakeNet.new()
+    provide Net = net.handler()
+    with_server(Settings {}, |at| {
+        let head = asking("GET", "/")
+        var parts: Vec<u8> = frame(HEADERS, 1, 1, head[..1])
+        for i in 1..head.len {
+            parts.extend(frame(9, if i + 1 == head.len { 4 } else { 0 }, 1, [head[i]]))
+        }
+        expect talk(at, parts)? == "1[200 content-length:13] 1=Hello, World!. "
+        var endless: Vec<u8> = frame(HEADERS, 1, 1, head)
+        for _ in 0..100 { endless.extend(frame(9, 0, 1, [])) }
+        expect talk(at, endless)? == "leave 0:11 "
+        let long: Vec<u8> = [0; 16000]
+        let large = joined([
+            frame(HEADERS, 1, 1, head),
+            frame(9, 0, 1, long),
+            frame(9, 0, 1, long),
+            frame(9, 0, 1, long)
+        ])
+        expect talk(at, large)? == "leave 0:11 "
+        let between = joined([
+            frame(HEADERS, 1, 1, head[..3]),
+            frame(DATA, 0, 1, []),
+            frame(9, 4, 1, head[3..])
+        ])
+        expect talk(at, between)? == "leave 0:1 "
+        let many: Vec<u8> = [0x82; 200]
+        let refused =
+            joined([frame(HEADERS, 5, 1, joined([asking("GET", "/"), fields([("a", "b"); 200])]))])
+        expect talk(at, refused)?.starts_with("1[431")
+        expect many.len == 200
+    })?
+}
+
+test "what is malformed ends the stream, what breaks the frames ends the connection" {
+    provide Io = TaskIo.with_fake_time()
+    let net = FakeNet.new()
+    provide Net = net.handler()
+    with_server(Settings {}, |at| {
+        let bad = [
+            [("x-a", "b"), (":path", "/")],
+            [("X-A", "b"), ("a", "b")],
+            [("connection", "close"), ("a", "b")],
+            [("te", "gzip"), ("a", "b")],
+            [("a", "b\n"), ("c", "d")],
+            [("a", " b"), ("c", "d")],
+            [("host", "b"), ("c", "d")],
+            [("transfer-encoding", "chunked"), ("a", "b")],
+            [(":status", "200"), ("a", "b")],
+            [("content-length", "1"), ("content-length", "1")],
+            [("content-length", "x"), ("a", "b")],
+            [("content-length", "5"), ("a", "b")]
+        ]
+        for more in bad { expect talk(at, post(1, "/", more, []))? == "reset 1:1 " }
+        let incomplete = [
+            [(":method", "GET"), (":scheme", "http")],
+            [(":path", "/"), (":scheme", "http")],
+            [(":path", "/"), (":method", "GET")]
+        ]
+        for some in incomplete {
+            expect talk(at, frame(HEADERS, 5, 1, fields(some)))? == "reset 1:1 "
+        }
+        expect talk(at, post(1, "/echo", [("content-length", "3")], ["ab"]))? == "reset 1:1 "
+        expect talk(at, post(1, "/echo", [("content-length", "3")], ["abcd"]))? == "reset 1:1 "
+        expect talk(at, frame(HEADERS, 5, 2, asking("GET", "/")))? == "leave 0:1 "
+        expect talk(at, frame(DATA, 0, 0, b"a"))? == "leave 0:1 "
+        expect talk(at, frame(DATA, 0, 1, b"a"))? == "leave 0:1 "
+        expect talk(at, frame(5, 4, 1, b"abcd"))? == "leave 0:1 "
+        expect talk(at, frame(HEADERS, 5, 1, [0xff, 0xff, 0xff, 0xff, 0xff, 0xff]))? == "leave 1:9 "
+        expect talk(at, frame(WINDOW, 0, 0, [0x7f, 0xff, 0xff, 0xff]))? == "leave 0:3 "
+        expect talk(at, frame(WINDOW, 0, 0, [0, 0, 0, 0]))? == "leave 0:1 "
+        expect talk(at, frame(SETTINGS, 0, 0, [0]))? == "leave 0:6 "
+        expect talk(at, frame(6, 0, 0, [0]))? == "leave 0:6 "
+        let huge: Vec<u8> = [0; 16385]
+        expect talk(at, frame(DATA, 0, 1, huge))? == "leave 0:6 "
+    })?
+}
+
+test "a body waits for the window of the other side" {
+    provide Io = TaskIo.with_fake_time()
+    let net = FakeNet.new()
+    provide Net = net.handler()
+    with_server(Settings {}, |at| {
+        let much = [0, 16, 0, 0]
+        let opened = joined([
+            frame(WINDOW, 0, 0, much),
+            frame(SETTINGS, 0, 0, [0, 4, 0, 16, 0, 0]),
+            get(1, "/large"),
+            get(3, "/")
+        ])
+        let got = talk(at, opened)?
+        expect got.starts_with("1[200 content-type:a/b content-length:300000] ")
+        expect got.contains("3=Hello, World!. ") &&
+            got.count("1=16384 ") == 18 &&
+            got.contains("1=5088. ")
+        let narrow = joined([frame(SETTINGS, 0, 0, [0, 4, 0, 0, 0, 10]), get(1, "/large")])
+        expect talk(at, narrow)? == "1[200 content-type:a/b content-length:300000] 1=xxxxxxxxxx "
+        expect talk(at, narrow, seconds(40))? ==
+            "1[200 content-type:a/b content-length:300000] 1=xxxxxxxxxx reset 1:8 "
+        let more = joined([move narrow, frame(WINDOW, 0, 1, [0, 0, 0, 5])])
+        expect talk(at, more)?.ends_with("1=xxxxxxxxxx 1=xxxxx ")
+    })?
+}
+
+test "who asks and gives up, asks too much or says nothing is sent away" {
+    provide Io = TaskIo.with_fake_time()
+    let net = FakeNet.new()
+    provide Net = net.handler()
+    with_server(Settings { streams_at_once: 4 }, |at| {
+        let slow = [
+            get(1, "/slow"),
+            get(3, "/slow"),
+            get(5, "/slow"),
+            get(7, "/slow"),
+            get(9, "/slow")
+        ]
+        expect talk(at, joined(slow))? == "reset 9:7 "
+        let gone = joined([get(1, "/slow"), frame(RESET, 0, 1, [0, 0, 0, 8]), get(3, "/")])
+        expect talk(at, gone, seconds(20))? == "3[200 content-length:13] 3=Hello, World!. "
+        var rapid: Vec<u8> = []
+        for i in 0..1000u32 {
+            rapid.extend(get(i * 2 + 1, "/slow"))
+            rapid.extend(frame(RESET, 0, i * 2 + 1, [0, 0, 0, 8]))
+        }
+        expect talk(at, rapid)?.ends_with(":11 ")
+        var idle: Vec<u8> = []
+        for _ in 0..20_000 { idle.extend(frame(6, 0, 0, [0; 8])) }
+        expect talk(at, idle)? == "leave 0:11 "
+        expect talk(at, [0, 0, 5, 1], seconds(20))? == "leave 0:11 "
+        expect talk(at, post(1, "/echo", [], []), seconds(100))?.ends_with("leave 1:0 ")
+        expect talk(at, frame(HEADERS, 4, 1, asking("POST", "/echo")), seconds(50))?
+            .starts_with("reset 1:8 ")
+    })?
+    with_server(Settings { limits: Limits { body: 10 } }, |at| {
+        expect talk(at, post(1, "/echo", [], ["abcdef", "ghijkl"]))?.starts_with("1[413 ")
+        expect talk(at, post(1, "/echo", [("content-length", "11")], ["abcdefghijk"]))?
+            .starts_with("1[413 ")
+        expect talk(at, post(1, "/echo", [], ["abcdefghij"]))?.starts_with("1[200 ")
+    })?
+}

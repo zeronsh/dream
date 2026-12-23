@@ -336,6 +336,7 @@ struct Session {
     notes_at: usize = 0
     notes_len: usize = 0
     protocol_len: usize = 0
+    is_web: bool = false
     certificate_len: usize = 0
 }
 
@@ -386,9 +387,9 @@ fn ask<R>(at: usize, f: once fn(Session) -> R) -> R {
     int_to_ptr<Session>(at).change(|mut s| f(s))
 }
 
-@inline
 const FILE_PART: usize = 32768
 
+@inline
 fn change<R>(at: usize, f: once fn(mut Session) -> R) -> R { int_to_ptr<Session>(at).change(f) }
 
 @inline
@@ -510,6 +511,22 @@ fn fill(at: usize)
     let n = Net.read(below(at), mut room)?
     if n == 0 { fail UnexpectedEnd }
     change(at, |mut s| s.raw_end = min(end + n, IN_ROOM))
+}
+
+fn fill_after(at: usize, records: [u8], used: usize)
+    needs Net
+    fails IoError
+{
+    var room = incoming(at)
+    var sent = 0usize
+    let n = Net.exchange(below(at), records[..used], mut sent, mut room) catch {
+        e => {
+            if sent < used { change(at, |mut s| s.stage = Broken) }
+            fail e
+        }
+    }
+    if n == 0 { fail UnexpectedEnd }
+    change(at, |mut s| s.raw_end = min(n, IN_ROOM))
 }
 
 struct Reading {
@@ -1066,7 +1083,7 @@ pub struct Tls {
 }
 
 fn write_client_hello(
-    settings: Tls,
+    protocols: [String],
     host: str,
     random: [u8],
     session: [u8],
@@ -1105,11 +1122,11 @@ fn write_client_hello(
             within(mut out, 2, |mut out| {
                 within(mut out, 2, |mut out| for s in SCHEMES { put(mut out, s as usize, 2) })
             })
-            if settings.protocols.len > 0 {
+            if protocols.len > 0 {
                 put(mut out, 16, 2)
                 within(mut out, 2, |mut out| {
                     within(mut out, 2, |mut out| {
-                        for p in settings.protocols { put_block(mut out, 1, p.bytes()) }
+                        for p in protocols { put_block(mut out, 1, p.bytes()) }
                     })
                 })
             }
@@ -1139,8 +1156,16 @@ fn chosen_protocol(body: [u8]) -> Option<[u8]> {
 }
 
 impl Tls {
-    fn offers(self, protocol: [u8]) -> bool {
-        for p in self.protocols { if p.bytes() == protocol { return true } }
+    fn wanted(self, at: usize) -> Vec<String>
+        needs Alloc
+    {
+        if self.protocols.len > 0 || !ask(at, |s| s.is_web) { return self.protocols.clone() }
+        ["h2".to_string(), "http/1.1".to_string()]
+    }
+    fn offers(self, at: usize, protocol: [u8]) -> bool
+        needs Alloc
+    {
+        for p in self.wanted(at) { if p.bytes() == protocol { return true } }
         false
     }
 
@@ -1153,7 +1178,7 @@ impl Tls {
         hands.chance.fill(mut random)
         hands.chance.fill(mut session)
         var exchange = hands.chance.exchange(self.first_curve)
-        hands.say(write_client_hello(self, host, random, session, exchange, []))
+        hands.say(write_client_hello(self.wanted(at), host, random, session, exchange, []))
         hands.send()?
         var message = hands.expect_kind(SERVER_HELLO)?
         var answer = read_server_hello(message[4..], session)?
@@ -1168,7 +1193,14 @@ impl Tls {
             hands.start_again(answer.suite.kind())
             hands.log.extend(message)
             if changes { exchange = hands.chance.exchange(group as u16) }
-            hands.say(write_client_hello(self, host, random, session, exchange, answer.cookie))
+            hands.say(write_client_hello(
+                self.wanted(at),
+                host,
+                random,
+                session,
+                exchange,
+                answer.cookie
+            ))
             hands.send()?
             message = hands.expect_kind(SERVER_HELLO)?
             answer = read_server_hello(message[4..], session)?
@@ -1193,7 +1225,7 @@ impl Tls {
         hands.speaks_with(Flow.of(suite, ours))
         let extensions = hands.expect_kind(ENCRYPTED_EXTENSIONS)?
         hands.log.extend(extensions)
-        let protocol = self.read_extensions(extensions[4..])?
+        let protocol = self.read_extensions(at, extensions[4..])?
         var next = hands.hear()?
         var asked: Option<Vec<u8>> = None
         var schemes: Vec<u8> = []
@@ -1242,7 +1274,7 @@ impl Tls {
         note(at, protocol, chain[0])
     }
 
-    fn read_extensions(self, body: [u8]) -> Vec<u8>
+    fn read_extensions(self, at: usize, body: [u8]) -> Vec<u8>
         needs Alloc
         fails TlsError
     {
@@ -1255,7 +1287,7 @@ impl Tls {
             match kind {
                 16 => {
                     let name = chosen_protocol(data) else { fail Unreadable }
-                    if !self.offers(name) {
+                    if !self.offers(at, name) {
                         fail NotOffered
                     }
                     protocol = name.to_vec()
@@ -1283,19 +1315,21 @@ impl Tls {
         found else { fail NoFittingCertificate }
     }
 
-    fn choose_protocol(self, hello: Hello) -> Vec<u8>
+    fn choose_protocol(self, at: usize, hello: Hello) -> Vec<u8>
         needs Alloc
         fails TlsError
     {
         let theirs = hello.protocols else { return [] }
-        if self.protocols.len == 0 { return [] }
-        for p in self.protocols {
+        let wanted = self.wanted(at)
+        if wanted.len == 0 { return [] }
+        for p in wanted {
             var list = Reading { data: theirs }
             while !list.ended() {
                 let name = list.block(1) else { fail Unreadable }
                 if name == p.bytes() { return name.to_vec() }
             }
         }
+        if self.protocols.len == 0 { return [] }
         fail NoCommonProtocol
     }
 
@@ -1347,7 +1381,7 @@ impl Tls {
         }
         let Some((group, share)) = chosen else { fail Unreadable }
         let identity = self.identities[self.choose_identity(hello)?]
-        let protocol = self.choose_protocol(hello)?
+        let protocol = self.choose_protocol(at, hello)?
         let exchange = hands.chance.exchange(group)
         let (shared, size) = exchange.agree(share) else {
             fail ImpossibleKey
@@ -1585,6 +1619,31 @@ impl Tls {
         done
     }
 
+    fn exchange_some(self, at: usize, bytes: [u8], mut sent: usize, mut into: [u8]) -> usize
+        needs Net
+        fails IoError
+        ensures result <= into.len
+    {
+        while sent < bytes.len {
+            let last = bytes.len - sent <= PLAIN_MOST && into.len > 0
+            let held = ask(at, |s| s.raw_end > s.raw_at || s.plain_end > s.plain_at || s.ended)
+            if held || !last {
+                sent += self.write_some(at, bytes[sent..])?
+                continue
+            }
+            let (used, done) = change(at, |mut s| {
+                s.raw_at = 0
+                s.raw_end = 0
+                fill_records(mut s, bytes[sent..], mut outgoing(at))
+            })
+            assert used <= OUT_ROOM && done <= bytes.len - sent
+            sent += done
+            fill_after(at, outgoing(at), used)?
+        }
+        change(at, |mut s| s.writing = false)
+        self.read_some(at, mut into)?
+    }
+
     fn finish_session(self, at: usize)
         needs Net
     {
@@ -1755,6 +1814,37 @@ fn plain(socket: Socket) -> view Socket {
 }
 
 impl Net for Tls {
+    fn speaks(self, socket: Socket) -> Option<str>
+        needs Net, Io, Clock
+        fails IoError
+    {
+        let at = socket.session
+        if at == 0 { return None }
+        if ask(at, |s| s.stage) != Open {
+            change(at, |mut s| s.is_web = true)
+            self.shake(at)?
+        }
+        let (from, len, split) = ask(at, |s| (s.notes_at, s.notes_len, s.protocol_len))
+        if split == b"h2".len && kept(from, len)[..split] == b"h2" { Some("h2") } else { None }
+    }
+    fn secure_web(self, move socket: Socket, host: str) -> Socket
+        needs Net, Io, Clock
+        fails IoError
+    {
+        if socket.session != 0 {
+            Net.close(move socket)
+            fail NotSupported
+        }
+        let made = begin(move socket, false, host)
+        change(made.session, |mut s| s.is_web = true)
+        self.shake(made.session) catch {
+            e => {
+                Net.close(end(move made))
+                fail e
+            }
+        }
+        made
+    }
     fn secure(self, move socket: Socket, host: Option<str>) -> Socket
         needs Net, Io, Clock
         fails IoError
@@ -1832,6 +1922,19 @@ impl Net for Tls {
         change(at, |mut s| s.writing = true)
         defer change(at, |mut s| s.writing = false)
         self.write_some(at, bytes)?
+    }
+    fn exchange(self, socket: Socket, bytes: [u8], mut sent: usize, mut into: [u8]) -> usize
+        needs Net, Io, Clock
+        fails IoError
+    {
+        let at = socket.session
+        if at == 0 { return Net.exchange(socket, bytes, mut sent, mut into)? }
+        if ask(at, |s| s.stage) != Open { self.shake(at)? }
+        if ask(at, |s| s.reading || s.writing) { fail Busy }
+        if ask(at, |s| s.finished) { fail BrokenPipe }
+        change(at, |mut s| { s.reading = true; s.writing = true })
+        defer change(at, |mut s| { s.reading = false; s.writing = false })
+        self.exchange_some(at, bytes, mut sent, mut into)?
     }
     fn send_file(self, socket: Socket, file: File, from: u64, len: u64) -> u64
         needs Net, Io, Clock, Fs
@@ -2158,7 +2261,8 @@ test "a hostile peer cannot stop the program" {
     let random = Random.new(5)
     let settings = Tls { protocols: ["h2", "http/1.1"] }
     let key = Exchange { group: X25519, size: 32 }
-    let hello = write_client_hello(settings, "example.org", [1u8; 32], [2u8; 32], key, [3u8; 9])
+    let hello =
+        write_client_hello(settings.protocols, "example.org", [1u8; 32], [2u8; 32], key, [3u8; 9])
     let answer = write_server_hello([4u8; 32], [2u8; 32], Suite.Aes256, X25519, Some([5u8; 32]))
     var shown: Vec<u8> = []
     write_certificates(mut shown, [hello.clone(), answer.clone()], [])
@@ -2187,7 +2291,7 @@ test "a hostile peer cannot stop the program" {
                 share_for(hello.shares.or([]), 29) is Some(_)
             1 => try read_server_hello(bytes, [2u8; 32]) is Ok(_)
             2 => read_certificates(bytes) is Some(_)
-            _ => try settings.read_extensions(bytes) is Ok(_)
+            _ => try settings.read_extensions(0, bytes) is Ok(_)
         }
         if fine { read += 1 } else { refused += 1 }
     }
