@@ -2,7 +2,13 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/io_uring.h>
+#ifdef __aarch64__
+#include <arm_acle.h>
+#define _mm_crc32_u64 __crc32cd
+#define _mm_crc32_u8 __crc32cb
+#else
 #include <nmmintrin.h>
+#endif
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
