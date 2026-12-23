@@ -304,6 +304,12 @@ fn cached_programs_are_byte_identical_to_clean_ones() {
         let dir = root.join(format!("{name}-{i}"));
         std::fs::create_dir_all(&dir).unwrap();
         let text = std::fs::read_to_string(&programs[i]).unwrap();
+        for beside in programs.iter().filter(|p| p.parent() == programs[i].parent()) {
+            let module = beside.file_stem().unwrap().to_str().unwrap();
+            if text.lines().any(|l| l.strip_prefix("use ").and_then(|l| l.strip_prefix(module)).is_some_and(|l| l.starts_with('.'))) {
+                std::fs::copy(beside, dir.join(format!("{module}.dream"))).unwrap();
+            }
+        }
         let build = |cache: &str, output: &str| {
             let _ = std::fs::remove_file(dir.join(output));
             succeeds(&dir, &["build", "--release", "--target=x86_64-linux", "main.dream", cache, "-o", output]);
