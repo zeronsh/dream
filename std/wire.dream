@@ -14,8 +14,7 @@ const CLOSED_ON_EXEC: usize = 0x4000_0000
 const FOREVER: u64 = 0xffff_ffff_ffff_ffff
 const ROOM: usize = 8192
 const MOST_FILES: usize = 28
-const CONTROL_WORDS: usize = 18
-const FILES: u64 = 1 | 1 << 32
+const CONTROL_WORDS: usize = 36
 
 pub struct Wire {
     fd: i32
@@ -30,7 +29,6 @@ pub struct Wire {
 fn connect(path: [u8]) -> i32? {
     if path.len + 1 > sys.longest_local_name() { return None }
     var name = [0u8; 112]
-    name[0] = 1
     name[2..2 + path.len].copy_from(path)
     let at = addr_of_mut(mut name).address()
     for kind in [path.len > 0 && path[0] == b'@', false] {
@@ -38,7 +36,8 @@ fn connect(path: [u8]) -> i32? {
         let fd = sys.create_local_socket(STREAM)
         if fd < 0 { return None }
         let len = 2 + path.len + if kind { 0 } else { 1 }
-        if sys.linux(42, fd as usize, at, len, 0, 0, 0) == 0 { return Some(fd as i32) }
+        name[..2].copy_from(sys.start_of_local_name(len))
+        if sys.connect_at_once(fd as usize, at, len) == 0 { return Some(fd as i32) }
         sys.close(fd as usize)
     }
     None
@@ -46,24 +45,24 @@ fn connect(path: [u8]) -> i32? {
 
 fn send(fd: i32, bytes: [u8], files: [i32]) -> isize {
     let part = [slice_ptr(bytes).address(), bytes.len]
-    var control = [0u64; CONTROL_WORDS]
+    var control = [0u32; CONTROL_WORDS]
     let count = min(files.len, MOST_FILES)
-    let size = if count > 0 { 16 + count * 4 } else { 0 }
-    control[0] = size as u64
-    control[1] = FILES
-    for i in 0..count { control[2 + i / 2] |= (files[i] as u32 as u64) << (i % 2 * 32) as u32 }
+    let before = sys.words_before_passed_files()
+    let size = if count > 0 { (before + count) * 4 } else { 0 }
+    control[..4].copy_from(sys.start_of_passed_files(count))
+    for i in 0..count { control[before + i] = files[i] as u32 }
     let held = if count > 0 { slice_ptr(control).address() } else { 0 }
     let message = [0, 0, slice_ptr(part).address(), 1, held, size, 0]
     sys.send_message_at_once(fd as usize, slice_ptr(message).address(), NO_SIGNAL)
 }
 
-fn receive(fd: i32, into: ptr<u8>, mut control: [u64; CONTROL_WORDS]) -> isize {
+fn receive(fd: i32, into: ptr<u8>, mut control: [u32; CONTROL_WORDS]) -> isize {
     let part = [into.address(), ROOM]
     let held = addr_of_mut(mut control).address()
-    var message = [0, 0, slice_ptr(part).address(), 1, held, CONTROL_WORDS * 8, 0]
+    var message = [0, 0, slice_ptr(part).address(), 1, held, CONTROL_WORDS * 4, 0]
     let at = addr_of_mut(mut message).address()
     let n = sys.receive_message_at_once(fd as usize, at, CLOSED_ON_EXEC)
-    if message[5] < 20 { control[1] = 0 }
+    control[0] = min(control[0], message[5] as u32)
     n
 }
 
@@ -124,7 +123,7 @@ impl Wire {
             self.held.drain_front(self.taken)
             self.taken = 0
         }
-        var control = [0u64; CONTROL_WORDS]
+        var control = [0u32; CONTROL_WORDS]
         var room: Space<u8, ROOM> = Space.new()
         let into = room.start()
         let n = receive(self.fd, into, mut control)
@@ -134,10 +133,12 @@ impl Wire {
             return false
         }
         self.held.extend(slice_from_raw(into, n as usize))
-        if control[1] == FILES {
-            let count = (min(control[0] as usize, CONTROL_WORDS * 8) -| 16) / 4
-            for i in 0..count {
-                self.files.push((control[2 + i / 2] >> (i % 2 * 32) as u32) as u32 as i32)
+        let before = sys.words_before_passed_files()
+        let head = sys.start_of_passed_files(0)
+        if control[0] > head[0] && control[1..before] == head[1..before] {
+            for word in control[before..min(control[0] as usize / 4, CONTROL_WORDS)] {
+                sys.keep_passed_file(word as usize)
+                self.files.push(word as i32)
             }
         }
         true
@@ -228,15 +229,18 @@ test "bytes and files travel together" {
     defer b.close()
     expect !b.fill()
     a.out.extend(b"hello")
-    a.give_file(copy_of_file(there.file()))
+    for i in 0..2 { a.give_file(copy_of_file(there.file())) }
     a.flush()
+    expect !a.is_cut
     expect b.wait(FOREVER)?
     expect b.fill()
     expect b.unread() == b"hello"
     b.take(3)
     expect b.unread() == b"lo"
     let file = b.take_file()
-    expect file > 0 && b.take_file() == -1
+    let other = b.take_file()
+    expect file > 0 && other > 0 && other != file && b.take_file() == -1
+    close_file(other)
     let here = SharedBytes.of_file(file, there.len())?
     here.close()
     a.close()

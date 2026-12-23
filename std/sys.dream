@@ -3216,6 +3216,15 @@ pub fn read_passed_file(message: ptr<u64>, control: usize) -> isize {
     head[4] as isize
 }
 
+pub fn words_before_passed_files() -> usize { if on_macos() { 3 } else { 4 } }
+
+pub fn start_of_passed_files(count: usize) -> [u32; 4] {
+    let size = ((words_before_passed_files() + count) * 4) as u32
+    if on_macos() { [size, 0xffff, 1, 0] } else { [size, 0, 1, 1] }
+}
+
+pub fn keep_passed_file(fd: usize) { if on_macos() { close_on_exec(fd) } }
+
 pub fn peer_of(fd: usize) -> Option<[u32; 3]> {
     var about = [0xffff_ffffu32; 3]
     let at = addr_of_mut(mut about).address()
