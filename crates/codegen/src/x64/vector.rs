@@ -293,6 +293,11 @@ impl Isel<'_, X64> {
         }
         let (a, b) = if (o.commutative() && self.load_foldable(a)) && !self.load_foldable(b) { (b, a) } else { (a, b) };
         let shift_count = if matches!(o, BinOp::Shl | BinOp::LShr | BinOp::AShr | BinOp::Rotl | BinOp::Rotr) { self.splat_const(b) } else { None };
+        if let Some(n) = shift_count
+            && self.shifted_high_words(r, o, a, n as u32 & (sb * 8 - 1))
+        {
+            return;
+        }
         let widened = if o == BinOp::Mul && sb == 8 { self.widened_mul(a, b) } else { None };
         let (a, b) = if widened == Some(vop::VPMULUDQ) { (self.low_halves(a), self.low_halves(b)) } else { (a, b) };
         let foldable = shift_count.is_none() && (ty.is_vector() && o.is_float() && o != BinOp::FCopysign || int_op(o, sb).is_some());
@@ -349,6 +354,29 @@ impl Isel<'_, X64> {
         }
         self.v3i(vop::VPBLENDD, w, d, t[3], t[2], 0xaa);
     }
+    fn shifted_high_words(&mut self, r: Value, o: BinOp, a: Value, n: u32) -> bool {
+        let Some(Inst::Bin(m, x, y)) = self.def(a) else { return false };
+        let signed = o == BinOp::AShr;
+        if !self.wide || n == 0 || self.ty(a).scalar_bytes() != 4 || !self.single(a) || self.needed(a) || (o, m) != if signed { (o, BinOp::SMulHi) } else { (BinOp::LShr, BinOp::UMulHi) } {
+            return false;
+        }
+        let (x, y) = if self.splat_const(x).is_some() { (y, x) } else { (x, y) };
+        if self.splat_const(y).is_none() {
+            return false;
+        }
+        let w = self.width(self.ty(a));
+        let op = if signed { vop::VPMULDQ } else { vop::VPMULUDQ };
+        for k in 0..self.parts_of(self.ty(a)) {
+            let (d, x, y) = (self.part(r, k), self.part(x, k), self.part(y, k));
+            let t: [VReg; 4] = std::array::from_fn(|_| self.vec(w));
+            self.v3(op, w, t[0], x, y);
+            self.vshift(VShift::Qrl, w, t[1], x, 32);
+            self.v3(op, w, t[2], t[1], y);
+            self.shift_const(o, 8, w, t[3], t[0], 32 + n as u8);
+            self.shift_const_over(o, 4, w, d, t[2], n as u8, 0xaaaa & (1 << (w / 4)) - 1, t[3]);
+        }
+        true
+    }
     fn low_halves(&self, v: Value) -> Value {
         match self.def(v) {
             Some(Inst::Bin(BinOp::And, x, m)) if self.splat_const(m) == Some(u32::MAX as i64) => x,
@@ -371,7 +399,7 @@ impl Isel<'_, X64> {
             None
         }
     }
-    fn shift_const(&mut self, o: BinOp, sb: u32, w: u8, d: VReg, x: VReg, n: u8) {
+    pub fn shift_const(&mut self, o: BinOp, sb: u32, w: u8, d: VReg, x: VReg, n: u8) {
         if n == 0 {
             return self.copy(d, x);
         }

@@ -204,6 +204,41 @@ fn shuffles_beside_zeros() {
 }
 
 #[test]
+fn quotients_by_constants() {
+    let edges = [0i32, 1, -1, 2, 9, 10, 11, i32::MAX, i32::MIN, i32::MIN + 1, 0x7fff, -0x8000, 1_999_999_999, -1_999_999_999, 0x6666_6667, 0x3333_3333];
+    let mut input: Vec<u8> = edges.iter().flat_map(|x| x.to_le_bytes()).collect();
+    input.resize(192, 0);
+    let (mut text, mut expected) = (String::new(), vec![]);
+    for n in [4, 8, 16] {
+        for by in [3u32, 0x6666_6667, 0xcccc_cccd, u32::MAX, 1 << 31] {
+            for shift in [1, 2, 7, 30, 31] {
+                for (high, right) in [("umulhi", "lshr"), ("smulhi", "ashr"), ("umulhi", "ashr"), ("smulhi", "lshr")] {
+                    let splat = |x: u32| x.to_le_bytes().iter().map(|b| format!("{b:02x}")).collect::<String>().repeat(n);
+                    let id = expected.len();
+                    text += &format!("func @f{id}(v0: ptr) -> i64 export {{\nb0:\n  v1 = load.i32x{n} v0 + 0 align 4\n  v2 = vconst.i32x{n} x{}\n  v3 = vconst.i32x{n} x{}\n  v4 = {high} v1, v2\n  v5 = {right} v4, v3\n  store v5, v0 + 64 align 4\n  v6 = iconst.i64 0\n  ret v6\n}}\n", splat(by), splat(shift));
+                    let mut mem = input.clone();
+                    for (k, x) in edges[..n].iter().enumerate() {
+                        let h = if high == "umulhi" { (*x as u32 as u64 * by as u64 >> 32) as u32 } else { (*x as i64 * by as i32 as i64 >> 32) as u32 };
+                        let q = if right == "lshr" { h >> shift } else { (h as i32 >> shift) as u32 };
+                        mem[64 + 4 * k..][..4].copy_from_slice(&q.to_le_bytes());
+                    }
+                    expected.push((format!("{high} {by} {right} {shift} x{n}"), mem));
+                }
+            }
+        }
+    }
+    let m = parse_module(&text).unwrap();
+    for cpu in runnable() {
+        let code = compile_all(&m, cpu, 0);
+        for (i, (what, after)) in expected.iter().enumerate() {
+            let mut mem = input.clone();
+            run_code(&m, &code, FuncId(i as u32), &mut mem, Edge::Start);
+            assert!(mem == *after, "{} {what}", cpu.name);
+        }
+    }
+}
+
+#[test]
 fn no_cpu_gets_instructions_it_does_not_have() {
     let narrow = Config { wide_vectors: false, ..Config::default() };
     let mut modules: Vec<Module> = (0..60).map(|seed| generate(seed, &narrow).module).collect();
