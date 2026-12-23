@@ -28,6 +28,7 @@ std.mem 3
 std.memory 1
 std.net 5
 std.objc 40
+std.orders 478
 std.os 27
 std.pattern 65
 std.patternliterals 12
@@ -39,7 +40,7 @@ std.regex 5
 std.ring 27
 std.room 11
 std.roster 167
-std.rt 98
+std.rt 97
 std.sample 87
 std.seal 5
 std.shared 34

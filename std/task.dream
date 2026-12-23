@@ -16,6 +16,7 @@ use std.ring.{
     AT_ITS_PLACE, CALL, FOREVER, ONLY_DATA, OPEN, POLL, RECEIVE, Request, Ring, SEND, SYNC, WHOLE,
     WRITE, WRITE_PARTS, READ
 }
+use std.memory.{ready, within as inside_room}
 use std.rt.{c_bytes, env_block, map_memory, unmap_memory}
 use std.sync.Confined
 use std.sync.Atomic
@@ -63,7 +64,9 @@ struct Queue {
     last: usize
 }
 
-struct Fiber {
+@sealed
+@internal
+pub struct Fiber {
     home: usize
     stack_at: usize
     next: usize
@@ -157,8 +160,9 @@ pub struct Loop {
     port_clock: Clock = Clock {}
 }
 
+@internal
 @inline
-fn fiber_at(at: usize) -> ptr<Fiber> {
+pub fn fiber_at(at: usize) -> ptr<Fiber> {
     int_to_ptr<Fiber>(at)
 }
 
@@ -767,21 +771,23 @@ fn restore_scratch(at: usize) {
 pub fn note(at: usize, writes: bool) {}
 
 @internal
-pub fn ready_tasks(l: ptr<Loop>, into: ptr<usize>, most: usize) -> usize {
-    var count = 0usize
-    for q in [l.peek().ready.first, l.peek().later.first] {
-        var at = q
-        while at != 0 {
-            if count < most { into.add(count).store(at) }
-            count += 1
-            at = fiber_at(at).peek().next
-        }
-    }
-    count
+pub fn first_ready(l: ptr<Loop>) -> [usize; 2]
+    requires ready(l, 1)
+{
+    [l.peek().ready.first, l.peek().later.first]
 }
 
 @internal
-pub fn go_first(l: ptr<Loop>, at: usize) {
+pub fn next_of(f: ptr<Fiber>) -> usize
+    requires ready(f, 1)
+{
+    f.peek().next
+}
+
+@internal
+pub fn go_first(l: ptr<Loop>, at: usize)
+    requires inside_room(l, 1)
+{
     unlink(at)
     push_front(addr_of(l.place().ready), at)
 }
@@ -790,8 +796,10 @@ pub fn go_first(l: ptr<Loop>, at: usize) {
 pub fn take_ready(at: usize) { unlink(at) }
 
 @internal
-pub fn number_of_task(at: usize) -> ptr<i32> {
-    int_to_ptr<i32>(addr_of(fiber_at(at).place().synced).address())
+pub fn number_of_task(f: ptr<Fiber>) -> ptr<i32>
+    requires inside_room(f, 1)
+{
+    int_to_ptr<i32>(addr_of(f.place().synced).address())
 }
 
 @internal
@@ -1986,7 +1994,7 @@ impl<E> Tasks<E> {
                 int_to_ptr<usize>(fiber_at(current()).peek().outcome).add(3).load()
             )
             let outcome = try mine()
-            if outcome is Err(_) { note(shared.peek().problem.address(), true) }
+            if outcome is Err(_) { note(shared.address(), true) }
             if outcome.err() is Some(e) && shared.peek().problem.peek() is None {
                 shared.peek().problem.store(Some(move e))
                 cancel_group(shared.peek().group)

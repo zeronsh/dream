@@ -5,12 +5,15 @@ use std.intrinsics.{
     call_addr, cycle_count, fence, fn_addr, int_to_ptr, on_macos, on_windows, order_table, pause,
     ptr_copy, ptr_set, slice_from_raw, slice_ptr, str_from_bytes, switch_stack, thread_ptr
 }
+use std.memory.{inside, ready}
 use std.rt.{
-    cpu_count, env_block, exit, forget_memory, map_plain, map_memory, remap_memory, text_of_system,
-    unmap_memory, wants_json, write_all, write_err, write_json, test_name
+    cpu_count, exit, forget_memory, map_plain, map_memory, remap_memory, unmap_memory, wants_json,
+    write_all, write_err, write_json, NAME_WORD, setting
 }
 use std.sys
-use std.task.{Loop, go_first, next_ready, number_of_task, ready_tasks, take_ready}
+use std.task.{
+    Loop, fiber_at, first_ready, go_first, next_of, next_ready, number_of_task, take_ready
+}
 use std.sys.Clocks
 
 const MOST_THREADS: usize = 8
@@ -1345,7 +1348,7 @@ fn meet_tasks(e: ptr<Engine>, list: ptr<usize>, count: usize) -> bool {
     let t = addr_of(e.place().tasks)
     let now = now_of_tasks(e)
     for k in 0..count {
-        let number = number_of_task(list.add(k).load())
+        let number = number_of_task(fiber_at(list.add(k).load()))
         if number.load() == 0 {
             let me = task(e, t.peek().current as usize)
             me.place().children = me.peek().children + 1
@@ -1360,6 +1363,22 @@ fn meet_tasks(e: ptr<Engine>, list: ptr<usize>, count: usize) -> bool {
         }
     }
     true
+}
+
+fn ready_tasks(l: ptr<Loop>, into: ptr<usize>, most: usize) -> usize
+    requires ready(l, 1)
+    requires inside(into, most)
+{
+    var count = 0usize
+    for first in first_ready(l) {
+        var at = first
+        while at != 0 {
+            if count < most { into.add(count).store(at) }
+            count += 1
+            at = next_of(fiber_at(at))
+        }
+    }
+    count
 }
 
 fn is_only_thread(e: ptr<Engine>) -> bool {
@@ -1405,7 +1424,7 @@ pub fn task_next_ready(l: ptr<Loop>) -> usize {
     turn(e, slot)
     if next_known(e, slot) == NONE && !is_new_trace(e, t.peek().trace) { give_up(e, slot, KNOWN) }
     let chosen = ready.add(choose(e, slot, count as u64) as usize).load()
-    let i = number_of_task(chosen).load() as usize - 1
+    let i = number_of_task(fiber_at(chosen)).load() as usize - 1
     t.place().choice = thread(e, slot).peek().last
     event(e, t.peek().choice).place().size = i as u8
     begin_step(e, i)
@@ -2309,16 +2328,13 @@ fn site_text(site: u32) -> str {
     str_from_bytes(slice_from_raw(int_to_ptr<u8>(texts + from as usize), len as usize))
 }
 
-fn setting(name: str) -> Option<u64> {
-    let block = env_block()
-    var i = 0usize
-    while block.add(i).load() != 0 {
-        if text_of_system(block.add(i).load()).strip_prefix(name) is Some(value) {
-            return value.to_u64()
-        }
-        i += 1
-    }
-    None
+fn number_of(name: str) -> Option<u64> {
+    if setting(name) is Some(value) { value.to_u64() } else { None }
+}
+
+fn test_name() -> str {
+    let at = thread_ptr().add(NAME_WORD).load()
+    if at == 0 { "" } else { int_to_ptr<str>(at).load() }
 }
 
 fn name_of_place(place: u16) -> char { (b'a' + (place % 26) as u8) as char }
@@ -2498,7 +2514,7 @@ pub fn every_order<E>(body: fn() fails E) {
     if sys.failed(shared) { panic("there is no memory to look at all orders") }
     let e = int_to_ptr<Engine>(shared as usize)
     let start = sys.nanos(Steady)
-    let seconds = setting("DREAM_ORDERS=").or(SECONDS)
+    let seconds = number_of("DREAM_ORDERS=").or(SECONDS)
     let at = e.address()
     e.store(Engine {
         until: if seconds == 0 { u64.MAX } else { start + seconds * 1_000_000_000 },

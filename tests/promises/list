@@ -366,6 +366,7 @@ sealed std.systemlog.OsSystemLog by std/systemlog.dream
 sealed std.tape.Tape by std/fuzz.dream, std/tape.dream
 sealed std.task.Apart by std/task.dream
 sealed std.task.Channel by tests/run/buffers_through_channels.dream
+sealed std.task.Fiber by std/task.dream
 sealed std.task.Io by std/task.dream
 sealed std.task.Loop by std/task.dream
 sealed std.task.Task by tests/run/promises/linear_values_come_out_once.dream

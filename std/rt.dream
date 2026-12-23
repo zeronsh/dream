@@ -155,7 +155,9 @@ fn whole_pages(bytes: usize) -> usize { (bytes +% (LARGE_PAGE - 1)) & ~(LARGE_PA
 fn takes_large_pages(bytes: usize) -> bool { bytes % UNIT == 0 }
 
 fn room_for(bytes: usize) -> usize {
-    if on_windows() || on_macos() || bytes < LARGE_PAGE || !takes_large_pages(bytes) { return bytes }
+    if on_windows() || on_macos() || bytes < LARGE_PAGE || !takes_large_pages(bytes) {
+        return bytes
+    }
     whole_pages(bytes)
 }
 
@@ -365,24 +367,19 @@ pub fn fail_name(name: str) {
 }
 
 fn wanted_processors() -> usize {
-    let block = env_block()
-    var i = 0usize
-    while block.add(i).load() != 0 {
-        if text_of_system(block.add(i).load()).strip_prefix("DREAM_CPUS=") is Some(count) {
-            return count.to_u32().or(0) as usize
-        }
-        i += 1
-    }
-    0
+    if setting("DREAM_CPUS=") is Some(count) { count.to_u32().or(0) as usize } else { 0 }
 }
 
 fn is_set(name: str) -> bool { setting(name).is_some() }
 
-fn setting(name: str) -> Option<str> {
+@internal
+pub fn setting(name: str) -> Option<str> {
     let block = env_block()
     var i = 0usize
     while block.add(i).load() != 0 {
-        if text_of_system(block.add(i).load()).strip_prefix(name) is Some(value) { return Some(value) }
+        if text_of_system(block.add(i).load()).strip_prefix(name) is Some(value) {
+            return Some(value)
+        }
         i += 1
     }
     None
@@ -432,7 +429,8 @@ const TEST_LEFT_OUT: u8 = 4
 const MOST_TEST_WORKERS: usize = 64
 const POINTS_FILE: usize = 200
 const MOST_TEST_OUTPUT: usize = 16384
-const NAME_WORD: usize = 222
+@internal
+pub const NAME_WORD: usize = 222
 
 fn end_of_file(file: usize) -> usize {
     let at = sys.end_of(file)
@@ -464,12 +462,6 @@ fn is_chosen(name: str, wanted: [str]) -> bool {
     if wanted.len < 2 { return true }
     for w in wanted[1..] { if name.contains(w) { return true } }
     false
-}
-
-@internal
-pub fn test_name() -> str {
-    let at = thread_ptr().add(NAME_WORD).load()
-    if at == 0 { "" } else { int_to_ptr<str>(at).load() }
 }
 
 struct Tests {
