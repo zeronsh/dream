@@ -16,6 +16,7 @@ const ROOM: usize = 8192
 const MOST_FILES: usize = 28
 const CONTROL_WORDS: usize = 36
 
+@internal
 pub struct Wire {
     fd: i32
     out: Vec<u8> = []
@@ -158,10 +159,13 @@ impl Wire {
     pub fn take(mut self, count: usize) { self.taken = min(self.taken + count, self.held.len) }
 }
 
+@internal
 pub fn close_file(file: i32) { if file >= 0 { sys.close(file as usize) } }
 
+@internal
 pub fn copy_of_file(file: i32) -> i32 { sys.duplicate_above(file as usize, 3) as i32 }
 
+@internal
 @sealed
 pub linear struct SharedBytes {
     fd: i32
@@ -247,6 +251,7 @@ test "bytes and files travel together" {
     expect !b.fill() && b.is_cut
 }
 
+@internal
 pub struct Gift {
     file: i32
     bytes: Vec<u8>
@@ -264,6 +269,7 @@ impl Gift {
     }
 }
 
+@internal
 pub fn give_on(mut gifts: Vec<Gift>, write: fn(i32, [u8]) -> isize) {
     var i = 0usize
     while i < gifts.len {

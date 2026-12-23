@@ -40,6 +40,7 @@ address std.io.OsOut.used by std/io.dream
 address std.journal.Batch.at by std/journal.dream
 address std.journal.Batch.len by std/journal.dream
 address std.journal.Desk.leaving by std/journal.dream
+address std.linuxscreen.Hub.address by std/linuxscreen.dream
 address std.lock.Innermost.at by std/lock.dream
 address std.logbook.Buffer.at by std/logbook.dream
 address std.logbook.Buffer.len by std/logbook.dream
@@ -57,6 +58,7 @@ address std.orders.Said.len by std/orders.dream
 address std.orders.Shown.copy by std/orders.dream
 address std.orders.Shown.from by std/orders.dream
 address std.os.OsIn.buffer by std/os.dream
+address std.pixels.Pixels.plain by tests/foreign/linux/window.dream
 address std.ring.Request.at by std/ring.dream
 address std.ring.Ring.completion_mask by std/ring.dream
 address std.ring.Ring.completions by std/ring.dream
@@ -71,7 +73,6 @@ address std.roster.Den.pos by std/roster.dream
 address std.roster.Pile.at by std/roster.dream
 address std.roster.Roster.slots by std/roster.dream
 address std.roster.Span.free by std/roster.dream
-address std.screen.SystemScreen.desk by std/screen.dream
 address std.sys.Launch.files by std/process.dream
 address std.sys.Launch.programs by std/process.dream
 address std.tape.Tape.words by std/tape.dream
@@ -109,6 +110,9 @@ address std.walk.Worker.here by std/walk.dream
 address std.walk.Worker.shared by std/walk.dream
 address std.windows.Place.attributes by std/windows.dream
 address std.windows.Start.programs by std/windows.dream
+address std.winscreen.Dragging.clip by std/winscreen.dream
+address std.winscreen.Opening.wish by std/winscreen.dream
+address std.winscreen.PopUp.choices by std/winscreen.dream
 address std.wire.SharedBytes.at by std/wire.dream
 callback std.c.Callback<T>.lend by tests/foreign/expat.dream
 callback std.fuzz.run by std/fuzz.dream
@@ -332,6 +336,8 @@ sealed std.index.Index by std/index.dream
 sealed std.io.OsOut by tests/run/output_handlers_inside_each_other.dream
 sealed std.io.SharedOut by tests/run/out_shared_by_threads.dream
 sealed std.journal.Journal by tests/std/journal.dream
+sealed std.linuxscreen.Held by std/linuxscreen.dream
+sealed std.linuxscreen.Hub by std/linuxscreen.dream
 sealed std.lock.Lock by std/lock.dream
 sealed std.lock.Once by std/lock.dream
 sealed std.logbook.Buffer by std/logbook.dream
@@ -372,6 +378,7 @@ sealed std.pattern.Cache by std/pattern.dream
 sealed std.pattern.Matcher by std/pattern.dream
 sealed std.patternliterals.Finder by std/patternliterals.dream
 sealed std.peer.Peer by tests/web/services.dream
+sealed std.pixels.Pixels by tests/foreign/linux/window.dream
 sealed std.port.Operation by std/port.dream
 sealed std.process.Child by std/process.dream
 sealed std.process.Children by std/process.dream

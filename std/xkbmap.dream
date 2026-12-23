@@ -1,0 +1,149 @@
+use std.typing.Typist
+
+const REAL: [str; 8] = ["Shift", "Lock", "Control", "Mod1", "Mod2", "Mod3", "Mod4", "Mod5"]
+
+const TOLD: [(str, u32, u32); 6] = [
+    ("NumLock", 0xff7f, 0xff7f),
+    ("Alt", 0xffe9, 0xffea),
+    ("Super", 0xffeb, 0xffec),
+    ("LevelThree", 0xfe03, 0xfe03),
+    ("LevelFive", 0xfe11, 0xfe11),
+    ("Meta", 0xffe7, 0xffe8)
+]
+
+fn byte(b: [u8], at: usize) -> u32 { if at < b.len { b[at] as u32 } else { 0 } }
+fn two(b: [u8], at: usize) -> usize { (byte(b, at) | byte(b, at + 1) << 8) as usize }
+fn four(b: [u8], at: usize) -> u32 { two(b, at) as u32 | (two(b, at + 2) as u32) << 16 }
+
+fn put_mask(mut out: String, mask: u32)
+    needs Alloc
+{
+    if mask & 255 == 0 {
+        out.push_str("none")
+        return
+    }
+    var is_first = true
+    for i in 0..8usize {
+        if mask >> i as u32 & 1 == 0 { continue }
+        if !is_first { out.push('+') }
+        out.push_str(REAL[i])
+        is_first = false
+    }
+}
+
+@cold
+pub fn text_of_map(b: [u8]) -> String
+    needs Alloc
+{
+    let (first, last) = (byte(b, 10), byte(b, 11))
+    var out: String = "xkb_keymap \{\nxkb_keycodes \{\nminimum = {first};\nmaximum = {last};\n"
+    for code in first..last + 1 { out.push_str("<K{code}> = {code};\n") }
+    out.push_str("\};\n")
+    var at = 40usize
+    var kinds: String = "xkb_types \{\n"
+    for i in 0..byte(b, 15) {
+        let (mask, levels, entries, keeps) = (
+            byte(b, at),
+            byte(b, at + 4),
+            byte(b, at + 5) as usize,
+            byte(b, at + 6)
+        )
+        kinds.push_str("type \"T{i}\" \{ modifiers = ")
+        put_mask(mut kinds, mask)
+        kinds.push_str(";\n")
+        for e in 0..entries {
+            let entry = at + 8 + e * 8
+            if byte(b, entry) == 0 { continue }
+            kinds.push_str("map[")
+            put_mask(mut kinds, byte(b, entry + 1))
+            kinds.push_str("] = Level{min(byte(b, entry + 2), levels -| 1) + 1};\n")
+            if keeps == 0 { continue }
+            let kept = byte(b, at + 8 + entries * 8 + e * 4)
+            if kept == 0 { continue }
+            kinds.push_str("preserve[")
+            put_mask(mut kinds, byte(b, entry + 1))
+            kinds.push_str("] = ")
+            put_mask(mut kinds, kept)
+            kinds.push_str(";\n")
+        }
+        kinds.push_str("\};\n")
+        at += 8 + entries * 8 + if keeps != 0 { entries * 4 } else { 0 }
+    }
+    kinds.push_str("\};\n")
+    var gives: Vec<u32> = [0; 256]
+    var symbols: String = "xkb_symbols \{\n"
+    let keys_at = at
+    var told = [0u32; 6]
+    for _ in 0..byte(b, 20) { at += 8 + two(b, at + 6) * 4 }
+    let total = byte(b, 33) as usize
+    let map_at = at
+    for i in 0..total { gives[byte(b, map_at + i * 2) as usize] = byte(b, map_at + i * 2 + 1) }
+    at = keys_at
+    for i in 0..byte(b, 20) {
+        let code = byte(b, 17) + i
+        let (groups, wide, count) = (byte(b, at + 4) & 15, byte(b, at + 5) as usize, two(b, at + 6))
+        if count > 0 && wide > 0 {
+            symbols.push_str("key <K{code}> \{ ")
+            for g in 0..min(groups, 4) {
+                if g > 0 { symbols.push_str(", ") }
+                symbols.push_str("type[group{g + 1}] = \"T{byte(b, at + g as usize)}\", symbols[Group{g + 1}] = [ ")
+                for level in 0..wide {
+                    let symbol = four(b, at + 8 + (g as usize * wide + level) * 4)
+                    if level > 0 { symbols.push_str(", ") }
+                    symbols.push_str("0x{symbol:x}")
+                    for (n, (_, a, c)) in TOLD.iter().enumerate() {
+                        if symbol == a || symbol == c { told[n] |= gives[code as usize & 255] }
+                    }
+                }
+                symbols.push_str(" ]")
+            }
+            symbols.push_str(" \};\n")
+        }
+        at += 8 + count * 4
+    }
+    for i in 0..total {
+        let mods = byte(b, map_at + i * 2 + 1)
+        for m in 0..8usize {
+            if mods >> m as u32 & 1 != 0 {
+                symbols.push_str("modifier_map {REAL[m]} \{ <K{byte(b, map_at + i * 2)}> \};\n")
+            }
+        }
+    }
+    let marks =
+        "virtual_modifiers NumLock=0x{told[0]:x},Alt=0x{told[1]:x},Super=0x{told[2]:x},LevelThree=0x{told[3]:x},LevelFive=0x{told[4]:x},Meta=0x{told[5]:x};\n"
+    out.push_str(kinds.replace("xkb_types \{\n", "xkb_types \{\n{marks}"))
+    out.push_str("xkb_compatibility \{\n{marks}\};\n")
+    out.push_str(symbols)
+    out.push_str("\};\n\};\n")
+    out
+}
+
+fn words(mut out: Vec<u8>, values: [u32])
+    needs Alloc
+{
+    out.extend(values.as_bytes())
+}
+
+test "the map of a server becomes a layout" {
+    var b: Vec<u8> = [0; 40]
+    (b[10], b[11], b[15], b[17], b[20], b[31], b[32], b[33]) = (77, 87, 2, 77, 11, 77, 11, 1)
+    b.extend([0, 0, 0, 0, 1, 0, 0, 0])
+    b.extend([0x11, 0x11, 0, 0, 2, 1, 0, 0, 1, 0x10, 1, 0x10, 0, 0, 0, 0])
+    b.extend([0, 0, 0, 0, 1, 1, 1, 0])
+    words(mut b, [0xff7f])
+    for _ in 78..87 { b.extend([0; 8]) }
+    b.extend([1, 0, 0, 0, 1, 2, 2, 0])
+    words(mut b, [0xff9c, 0xffb1])
+    b.extend([77, 0x10])
+    var typist = Typist { takes_text: true, has_looked: true }
+    typist.learn(text_of_map(b))
+    var seen: Vec<String> = []
+    for held in [0u32, 0x10, 0x11] {
+        typist.hold(held, 0)
+        typist.press(79, |e| {
+            if e is Down(p) { seen.push("{p.key:?}") }
+            if e is Text(t) { seen.push("text {t}") }
+        })
+    }
+    expect seen.join(", ") == "End, Char('1'), text 1, End"
+}

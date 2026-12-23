@@ -92,6 +92,16 @@ pub fn start_thread(code: usize, arg: usize) -> bool {
 }
 
 @internal
+pub fn start_beside(code: usize, arg: usize) -> bool {
+    let beside = thread_ptr().add(BESIDE_WORD)
+    beside.store(beside.load() + 1)
+    start_thread(code, arg)
+}
+
+@internal
+pub fn mark_as_beside() { thread_ptr().add(BESIDE_WORD).store(1) }
+
+@internal
 pub fn start_helper(code: usize, arg: usize) -> usize {
     let stack = if on_windows() && on_libc() { STACK_BYTES } else { HELPER_STACK_BYTES }
     prepare_thread(code, arg, stack, HELPER_SCRATCH_BYTES)

@@ -8,6 +8,7 @@ std.c 40
 std.cells 15
 std.changes 2
 std.collections 20
+std.com 5
 std.crew 23
 std.dice 22
 std.fakedisk 27
@@ -23,6 +24,7 @@ std.httpwire 1
 std.io 28
 std.journal 23
 std.json 5
+std.linuxscreen 36
 std.lock 36
 std.logbook 56
 std.mail 26
@@ -32,11 +34,13 @@ std.memory 1
 std.metal 39
 std.net 5
 std.objc 39
+std.oledrop 39
 std.orders 470
 std.os 27
 std.pattern 65
 std.patternliterals 12
 std.patterntracks 16
+std.pixels 8
 std.port 18
 std.process 31
 std.ptr 2
@@ -71,4 +75,5 @@ std.wasi 62
 std.wasm 87
 std.watch 32
 std.windows 585
+std.winscreen 75
 std.wire 13

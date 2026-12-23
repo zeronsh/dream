@@ -3,12 +3,14 @@
 use std.alloc.{Arena, Heap}
 use std.appkit
 use std.c.Foreign
-use std.intrinsics.{addr_of, int_to_ptr, on_ios, on_macos, size_of}
+use std.intrinsics.{addr_of, int_to_ptr, on_ios, on_macos, on_wasm, on_windows, size_of}
+use std.linuxscreen
 use std.roster.in_heap
 use std.rt.{map_memory, panic}
 use std.sync.Confined
 use std.task.{call_back, is_cancelled, rest, this_run}
 use std.time.{Duration, Instant, millis}
+use std.winscreen
 
 @derive(Eq, Debug)
 pub struct Size {
@@ -55,6 +57,7 @@ pub struct Wish {
     border: Border = Usual
     is_resizable: bool = true
     is_hidden: bool = false
+    takes_touch: bool = false
 }
 
 @derive(Eq, Debug)
@@ -213,6 +216,8 @@ pub enum Event {
     Scrolled { at: Place, x: f64, y: f64, is_smooth: bool, phase: Phase, held: Held }
     Pinched { at: Place, by: f64, phase: Phase }
     Turned { at: Place, by: f64, phase: Phase }
+    Touched { finger: u32, at: Place, phase: Phase }
+    TouchLost
     DragOver { at: Place }
     DragLeft
     Dropped { at: Place, clip: Clip }
@@ -340,7 +345,7 @@ pub struct Waiting {
 }
 
 impl Waiting {
-    fn is_empty(self) -> bool { self.taken == self.events.len && self.frame is None }
+    pub fn is_empty(self) -> bool { self.taken == self.events.len && self.frame is None }
     pub fn add(mut self, move event: Event)
         needs Alloc
     {
@@ -421,41 +426,56 @@ pub fn end_of(move window: Window) -> usize {
 
 @sealed
 pub struct SystemScreen {
-    desk: usize = 0
+    desk: usize = new_desk()
     thread: Confined = Confined {}
 }
 
 impl SystemScreen {
     pub fn new() -> SystemScreen { SystemScreen {} }
-    fn desk(mut self) -> usize {
-        if self.desk == 0 {
-            self.desk = map_memory(4096)
-            int_to_ptr<appkit.Desk>(self.desk).store(appkit.Desk {})
-        }
-        self.desk
-    }
+    fn desk(self) -> usize { self.desk }
+}
+
+fn new_desk() -> usize {
+    if on_linux() { return linuxscreen.new_desk() }
+    if on_windows() { return winscreen.new_desk() }
+    if !has_appkit() { return 0 }
+    let desk = map_memory(4096)
+    int_to_ptr<appkit.Desk>(desk).store(appkit.Desk {})
+    desk
 }
 
 @cold
 fn has_appkit() -> bool { on_macos() && !on_ios() }
 
-@noinline
-fn no_screen() -> never { panic("there is no window here: this system gave none") }
+@cold
+fn on_linux() -> bool { !on_macos() && !on_windows() && !on_wasm() }
+
+fn no_screen() -> never { panic("there is no window: this system has none for programs of Dream") }
 
 @root
 impl Screen for SystemScreen {
-    fn open(mut self, wish: Wish) -> Window
+    fn open(self, wish: Wish) -> Window
         needs Foreign, Io
         fails ScreenError
     {
         if has_appkit() { return window_at(appkit.open(self.desk(), wish)?) }
+        if on_linux() { return window_at(linuxscreen.open(self.desk(), wish)?) }
+        if on_windows() { return window_at(winscreen.open(self.desk(), wish)?) }
         fail NoScreen
     }
     fn close(self, move window: Window)
         needs Foreign
     {
         let pane = end_of(move window)
-        if has_appkit() { appkit.close(pane) } else { no_screen() }
+        if has_appkit() {
+            appkit.close(pane)
+        } else if on_linux() {
+            linuxscreen.close(pane)
+        } else if on_windows() {
+            winscreen.close(pane)
+        } else {
+            no_screen()
+        }
     }
     fn next(self, window: Window) -> Event
         needs Alloc
@@ -465,88 +485,196 @@ impl Screen for SystemScreen {
             let (waiting, heap) = appkit.waiting_at(pane_of(window))
             return wait_for(int_to_ptr<Waiting>(waiting), heap)?
         }
+        if on_linux() { return linuxscreen.next(pane_of(window))? }
+        if on_windows() { return winscreen.next(pane_of(window))? }
         no_screen()
     }
     fn state(self, window: Window) -> State
         needs Foreign
     {
-        if has_appkit() { appkit.state(pane_of(window)) } else { no_screen() }
+        if has_appkit() {
+            appkit.state(pane_of(window))
+        } else if on_linux() {
+            linuxscreen.state(pane_of(window))
+        } else if on_windows() {
+            winscreen.state(pane_of(window))
+        } else {
+            no_screen()
+        }
     }
     fn ask_frame(self, window: Window)
         needs Foreign
     {
-        if has_appkit() { appkit.ask_frame(pane_of(window)) } else { no_screen() }
+        if has_appkit() {
+            appkit.ask_frame(pane_of(window))
+        } else if on_linux() {
+            linuxscreen.ask_frame(pane_of(window))
+        } else if on_windows() {
+            winscreen.ask_frame(pane_of(window))
+        } else {
+            no_screen()
+        }
     }
     fn set_title(self, window: Window, title: str)
         needs Foreign
     {
-        if has_appkit() { appkit.set_title(pane_of(window), title) } else { no_screen() }
+        if has_appkit() {
+            appkit.set_title(pane_of(window), title)
+        } else if on_linux() {
+            linuxscreen.set_title(pane_of(window), title)
+        } else if on_windows() {
+            winscreen.set_title(pane_of(window), title)
+        } else {
+            no_screen()
+        }
     }
     fn set_size(self, window: Window, size: Size)
         needs Foreign
     {
-        if has_appkit() { appkit.set_size(pane_of(window), size) } else { no_screen() }
+        if has_appkit() {
+            appkit.set_size(pane_of(window), size)
+        } else if on_linux() {
+            linuxscreen.set_size(pane_of(window), size)
+        } else if on_windows() {
+            winscreen.set_size(pane_of(window), size)
+        } else {
+            no_screen()
+        }
     }
     fn set_full(self, window: Window, full: bool)
         needs Foreign
     {
-        if has_appkit() { appkit.set_full(pane_of(window), full) } else { no_screen() }
+        if has_appkit() {
+            appkit.set_full(pane_of(window), full)
+        } else if on_linux() {
+            linuxscreen.set_full(pane_of(window), full)
+        } else if on_windows() {
+            winscreen.set_full(pane_of(window), full)
+        } else {
+            no_screen()
+        }
     }
     fn set_unsaved(self, window: Window, unsaved: bool)
         needs Foreign
     {
-        if has_appkit() { appkit.set_unsaved(pane_of(window), unsaved) } else { no_screen() }
+        if has_appkit() { appkit.set_unsaved(pane_of(window), unsaved) }
     }
     fn set_cursor(self, window: Window, cursor: Cursor)
         needs Foreign
     {
-        if has_appkit() { appkit.set_cursor(pane_of(window), cursor) } else { no_screen() }
+        if has_appkit() {
+            appkit.set_cursor(pane_of(window), cursor)
+        } else if on_linux() {
+            linuxscreen.set_cursor(pane_of(window), cursor)
+        } else if on_windows() {
+            winscreen.set_cursor(pane_of(window), cursor)
+        } else {
+            no_screen()
+        }
     }
     fn take_text(self, window: Window, caret: Area?)
         needs Foreign
     {
-        if has_appkit() { appkit.take_text(pane_of(window), caret) } else { no_screen() }
+        if has_appkit() {
+            appkit.take_text(pane_of(window), caret)
+        } else if on_linux() {
+            linuxscreen.take_text(pane_of(window), caret)
+        } else if on_windows() {
+            winscreen.take_text(pane_of(window), caret)
+        } else {
+            no_screen()
+        }
     }
-    fn set_menus(mut self, menus: [Menu])
+    fn set_menus(self, menus: [Menu])
         needs Foreign
     {
-        if has_appkit() { appkit.set_menus(self.desk(), menus) } else { no_screen() }
+        if has_appkit() {
+            appkit.set_menus(self.desk(), menus)
+        } else if on_linux() {
+            linuxscreen.set_menus(self.desk(), menus)
+        } else if on_windows() {
+            winscreen.set_menus(self.desk(), menus)
+        } else {
+            no_screen()
+        }
     }
     fn pop_up(self, window: Window, at: Place, choices: [Choice])
         needs Foreign
     {
-        if has_appkit() { appkit.pop_up(pane_of(window), at, choices) } else { no_screen() }
+        if has_appkit() {
+            appkit.pop_up(pane_of(window), at, choices)
+        } else if on_linux() {
+            linuxscreen.pop_up(pane_of(window), at, choices)
+        } else if on_windows() {
+            winscreen.pop_up(pane_of(window), at, choices)
+        } else {
+            no_screen()
+        }
     }
     fn describe(self, window: Window, nodes: [Node])
         needs Foreign
     {
-        if has_appkit() { appkit.describe(pane_of(window), nodes) } else { no_screen() }
+        if has_appkit() { appkit.describe(pane_of(window), nodes) }
     }
     fn copy(self, clip: Clip, to: Board)
         needs Foreign
     {
-        if has_appkit() { appkit.copy(clip, to) } else { no_screen() }
+        if has_appkit() {
+            appkit.copy(clip, to)
+        } else if on_linux() {
+            linuxscreen.copy(self.desk(), clip, to)
+        } else if on_windows() {
+            winscreen.copy(self.desk(), clip, to)
+        } else {
+            no_screen()
+        }
     }
     fn paste(self, from: Board) -> Clip
         needs Alloc, Foreign
     {
-        if has_appkit() { appkit.paste(from) } else { no_screen() }
+        if has_appkit() {
+            appkit.paste(from)
+        } else if on_linux() {
+            linuxscreen.paste(self.desk(), from)
+        } else if on_windows() {
+            winscreen.paste(self.desk(), from)
+        } else {
+            no_screen()
+        }
     }
     fn take_drops(self, window: Window, takes: bool)
         needs Foreign
     {
-        if has_appkit() { appkit.take_drops(pane_of(window), takes) } else { no_screen() }
+        if has_appkit() {
+            appkit.take_drops(pane_of(window), takes)
+        } else if on_linux() {
+            linuxscreen.take_drops(pane_of(window), takes)
+        } else if on_windows() {
+            winscreen.take_drops(pane_of(window), takes)
+        } else {
+            no_screen()
+        }
     }
     fn drag(self, window: Window, clip: Clip)
         needs Foreign
     {
-        if has_appkit() { appkit.drag(pane_of(window), clip) } else { no_screen() }
+        if has_appkit() {
+            appkit.drag(pane_of(window), clip)
+        } else if on_linux() {
+            linuxscreen.drag(pane_of(window), clip)
+        } else if on_windows() {
+            winscreen.drag(pane_of(window), clip)
+        } else {
+            no_screen()
+        }
     }
     fn ask(self, window: Window, question: str, about: str, answers: [str]) -> usize
         needs Foreign
         fails Cancelled
     {
         if has_appkit() { return appkit.ask(pane_of(window), question, about, answers)? }
+        if on_windows() { return winscreen.ask(pane_of(window), question, about, answers)? }
+        if on_linux() { return linuxscreen.ask(pane_of(window), question, about, answers)? }
         no_screen()
     }
     fn pick_files(self, window: Window, pick: Pick) -> Vec<String>
@@ -554,6 +682,8 @@ impl Screen for SystemScreen {
         fails Cancelled
     {
         if has_appkit() { return appkit.pick_files(pane_of(window), pick)? }
+        if on_windows() { return winscreen.pick_files(pane_of(window), pick)? }
+        if on_linux() { return linuxscreen.pick(pane_of(window), pick, None)? }
         no_screen()
     }
     fn pick_place(self, window: Window, name: str) -> String?
@@ -561,10 +691,20 @@ impl Screen for SystemScreen {
         fails Cancelled
     {
         if has_appkit() { return appkit.pick_place(pane_of(window), name)? }
+        if on_windows() { return winscreen.pick_place(pane_of(window), name)? }
+        if on_linux() { return linuxscreen.pick(pane_of(window), Pick {}, Some(name))?.pop() }
         no_screen()
     }
     fn surface(self, window: Window) -> ptr<u8> {
-        if has_appkit() { appkit.surface(pane_of(window)) } else { no_screen() }
+        if has_appkit() {
+            appkit.surface(pane_of(window))
+        } else if on_linux() {
+            linuxscreen.surface(pane_of(window))
+        } else if on_windows() {
+            winscreen.surface(pane_of(window))
+        } else {
+            no_screen()
+        }
     }
 }
 

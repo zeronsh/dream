@@ -31,6 +31,7 @@ outside std.c: getauxval@c
 outside std.c: problem@dream
 outside std.c: std.c.foreign fn(..) -> R.at
 outside std.c: thrown@dream
+outside std.com: std.c.foreign fn(..) -> R.at
 outside std.cpu: call_addr
 outside std.fonts: CFArrayGetCount@CoreFoundation.framework
 outside std.fonts: CFArrayGetValueAtIndex@CoreFoundation.framework
@@ -117,6 +118,23 @@ outside std.objc: object_getIndexedIvars@objc
 outside std.objc: sched_yield@c
 outside std.objc: sel_registerName@objc
 outside std.objc: std.c.foreign fn(..) -> R.at
+outside std.oledrop: ActivateActCtx@kernel32
+outside std.oledrop: CoTaskMemAlloc@ole32
+outside std.oledrop: CoTaskMemFree@ole32
+outside std.oledrop: CreateActCtxW@kernel32
+outside std.oledrop: DeactivateActCtx@kernel32
+outside std.oledrop: DoDragDrop@ole32
+outside std.oledrop: GetSystemDirectoryW@kernel32
+outside std.oledrop: GlobalAlloc@kernel32
+outside std.oledrop: GlobalFree@kernel32
+outside std.oledrop: GlobalLock@kernel32
+outside std.oledrop: GlobalSize@kernel32
+outside std.oledrop: GlobalUnlock@kernel32
+outside std.oledrop: RegisterDragDrop@ole32
+outside std.oledrop: ReleaseStgMedium@ole32
+outside std.oledrop: RevokeDragDrop@ole32
+outside std.oledrop: SHCreateStdEnumFmtEtc@shell32
+outside std.oledrop: std.c.foreign fn(..) -> R.at
 outside std.orders: call_addr
 outside std.orders: switch_stack
 outside std.os: call_addr
@@ -565,6 +583,87 @@ outside std.windows: listen@ws2_32
 outside std.windows: setsockopt@ws2_32
 outside std.windows: shutdown@ws2_32
 outside std.windows: windows_call_at
+outside std.winscreen: AdjustWindowRectExForDpi@user32
+outside std.winscreen: AppendMenuW@user32
+outside std.winscreen: ClientToScreen@user32
+outside std.winscreen: CloseClipboard@user32
+outside std.winscreen: CoTaskMemFree@ole32
+outside std.winscreen: CreatePopupMenu@user32
+outside std.winscreen: CreateWindowExW@user32
+outside std.winscreen: DefWindowProcW@user32
+outside std.winscreen: DestroyMenu@user32
+outside std.winscreen: DestroyWindow@user32
+outside std.winscreen: DispatchMessageW@user32
+outside std.winscreen: DwmFlush@dwmapi
+outside std.winscreen: DwmGetCompositionTimingInfo@dwmapi
+outside std.winscreen: DwmSetWindowAttribute@dwmapi
+outside std.winscreen: EmptyClipboard@user32
+outside std.winscreen: EnumDisplaySettingsW@user32
+outside std.winscreen: GetClientRect@user32
+outside std.winscreen: GetClipboardData@user32
+outside std.winscreen: GetDC@user32
+outside std.winscreen: GetDoubleClickTime@user32
+outside std.winscreen: GetDpiForSystem@user32
+outside std.winscreen: GetDpiForWindow@user32
+outside std.winscreen: GetForegroundWindow@user32
+outside std.winscreen: GetKeyState@user32
+outside std.winscreen: GetMessageW@user32
+outside std.winscreen: GetModuleHandleW@kernel32
+outside std.winscreen: GetMonitorInfoW@user32
+outside std.winscreen: GetOpenFileNameW@comdlg32
+outside std.winscreen: GetPointerType@user32
+outside std.winscreen: GetSaveFileNameW@comdlg32
+outside std.winscreen: GetWindowLongPtrW@user32
+outside std.winscreen: GetWindowPlacement@user32
+outside std.winscreen: GetWindowRect@user32
+outside std.winscreen: GlobalAlloc@kernel32
+outside std.winscreen: GlobalFree@kernel32
+outside std.winscreen: GlobalLock@kernel32
+outside std.winscreen: GlobalSize@kernel32
+outside std.winscreen: GlobalUnlock@kernel32
+outside std.winscreen: ImmAssociateContextEx@imm32
+outside std.winscreen: ImmGetCompositionStringW@imm32
+outside std.winscreen: ImmGetContext@imm32
+outside std.winscreen: ImmReleaseContext@imm32
+outside std.winscreen: ImmSetCandidateWindow@imm32
+outside std.winscreen: ImmSetCompositionWindow@imm32
+outside std.winscreen: IsIconic@user32
+outside std.winscreen: IsWindowVisible@user32
+outside std.winscreen: LoadCursorW@user32
+outside std.winscreen: LoadIconW@user32
+outside std.winscreen: MapVirtualKeyW@user32
+outside std.winscreen: MessageBoxW@user32
+outside std.winscreen: MonitorFromWindow@user32
+outside std.winscreen: OleInitialize@ole32
+outside std.winscreen: OpenClipboard@user32
+outside std.winscreen: PeekMessageW@user32
+outside std.winscreen: PostMessageW@user32
+outside std.winscreen: RegGetValueW@advapi32
+outside std.winscreen: RegisterClassExW@user32
+outside std.winscreen: RegisterClipboardFormatW@user32
+outside std.winscreen: ReleaseCapture@user32
+outside std.winscreen: ReleaseDC@user32
+outside std.winscreen: SHBrowseForFolderW@shell32
+outside std.winscreen: SHGetPathFromIDListW@shell32
+outside std.winscreen: ScreenToClient@user32
+outside std.winscreen: SendMessageW@user32
+outside std.winscreen: SetCapture@user32
+outside std.winscreen: SetClipboardData@user32
+outside std.winscreen: SetCursor@user32
+outside std.winscreen: SetDIBitsToDevice@gdi32
+outside std.winscreen: SetForegroundWindow@user32
+outside std.winscreen: SetProcessDpiAwarenessContext@user32
+outside std.winscreen: SetWindowLongPtrW@user32
+outside std.winscreen: SetWindowPlacement@user32
+outside std.winscreen: SetWindowPos@user32
+outside std.winscreen: SetWindowTextW@user32
+outside std.winscreen: ShowWindow@user32
+outside std.winscreen: Sleep@kernel32
+outside std.winscreen: TrackMouseEvent@user32
+outside std.winscreen: TrackPopupMenuEx@user32
+outside std.winscreen: TranslateMessage@user32
+outside std.winscreen: ValidateRect@user32
+outside std.winscreen: call_addr
 std.actor.Actors<A>.awake: ready(shard_at(self.door.shard), 1)
 std.actor.Actors<A>.bytes_on_disk: lent(book_of(self.door.shard), 1)
 std.actor.Actors<A>.count: ready(roster_of(self.door.shard), 1)
@@ -1309,6 +1408,11 @@ std.collections.MinHeap<T>.sift_down: ready(ptr_add(p, parent), 1)
 std.collections.MinHeap<T>.sift_down: within(p, i)
 std.collections.MinHeap<T>.sift_down: within(p, i)
 std.collections.MinHeap<T>.sift_down: within(p, parent)
+std.com.method: aligned(object)
+std.com.method: aligned(ptr_load(int_to_ptr(object)))
+std.com.method: ready(int_to_ptr(object), 1)
+std.com.method: ready(ptr_add(table, index), 1)
+std.com.method: within(table, index)
 std.crew.append: within(errand_at(at), 1)
 std.crew.break_off: ready(c, 1)
 std.crew.break_off: ready(doing, 1) && inside(doing, 1)
@@ -1958,6 +2062,42 @@ std.json.Reader.unescaped: is_text(part)
 std.json.Reader.unescaped: is_text(part[..from])
 std.json.Reader.unescaped: is_text(part[min(end, from)..from])
 std.json.Writer.string_with_escapes: is_text(b[at..end])
+std.linuxscreen.asked: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.linuxscreen.asked: Vec keeps `owned(ptr, cap)` when passed
+std.linuxscreen.asked: Vec keeps `ready(ptr, len)` when passed
+std.linuxscreen.asked: ready(place_of_link(d), 1)
+std.linuxscreen.desk: aligned(at)
+std.linuxscreen.desk: ready(int_to_ptr(at), 1)
+std.linuxscreen.event_for: aligned(waiting_in(d, number))
+std.linuxscreen.fetch_one: Vec keeps `inside(ptr, cap) && len <= cap` when left
+std.linuxscreen.fetch_one: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.linuxscreen.fetch_one: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.linuxscreen.fetch_one: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.linuxscreen.fetch_one: Vec keeps `owned(ptr, cap)` when left
+std.linuxscreen.fetch_one: Vec keeps `owned(ptr, cap)` when passed
+std.linuxscreen.fetch_one: Vec keeps `owned(ptr, cap)` when passed
+std.linuxscreen.fetch_one: Vec keeps `owned(ptr, cap)` when passed
+std.linuxscreen.fetch_one: Vec keeps `ready(ptr, len)` when left
+std.linuxscreen.fetch_one: Vec keeps `ready(ptr, len)` when passed
+std.linuxscreen.fetch_one: Vec keeps `ready(ptr, len)` when passed
+std.linuxscreen.fetch_one: Vec keeps `ready(ptr, len)` when passed
+std.linuxscreen.keep: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.linuxscreen.keep: Vec keeps `owned(ptr, cap)` when passed
+std.linuxscreen.keep: Vec keeps `ready(ptr, len)` when passed
+std.linuxscreen.keep: aligned(ptr_to_int(alloc(size_of(), 64)))
+std.linuxscreen.new_desk: aligned(at)
+std.linuxscreen.set: aligned(at)
+std.linuxscreen.set: alone(int_to_ptr(at), 1)
+std.linuxscreen.set: ready(int_to_ptr(at), 1)
+std.linuxscreen.set_waiter: aligned(waiting_in(d, number))
+std.linuxscreen.set_waiter: alone(int_to_ptr(waiting_in(d, number)), 1)
+std.linuxscreen.set_waiter: ready(int_to_ptr(waiting_in(d, number)), 1)
+std.linuxscreen.sheet: aligned(at)
+std.linuxscreen.sheet: ready(int_to_ptr(at), 1)
+std.linuxscreen.waiting: aligned(at)
+std.linuxscreen.waiting: ready(int_to_ptr(at), 1)
+std.linuxscreen.with_link: alone(place_of_link(d), 1)
+std.linuxscreen.with_link: ready(place_of_link(d), 1)
 std.lock.Cradle: several threads may use it at once
 std.lock.Gate: several threads may use it at once
 std.lock.Lock: several threads may use it at once
@@ -2199,6 +2339,45 @@ std.objc.seen_as: ready(ptr_cast(addr_of(object)), 1)
 std.objc.state_at: aligned(at)
 std.objc.target_of: ready(at, 1)
 std.objc.with_room: inside(at, 1)
+std.oledrop.answer: inside(into, 1)
+std.oledrop.ask: aligned(texts)
+std.oledrop.ask: ready(int_to_ptr(texts), answers as usize + 2)
+std.oledrop.ask_data: within(own, 1)
+std.oledrop.drag: aligned(CoTaskMemAlloc(size_of()))
+std.oledrop.drag: aligned(clip)
+std.oledrop.drag: ready(int_to_ptr(clip), 1)
+std.oledrop.drag: within(place, 1)
+std.oledrop.drop: inside(effect, 1)
+std.oledrop.drop: ready(own, 1)
+std.oledrop.enter: ready(own, 1)
+std.oledrop.enter: within(own, 1)
+std.oledrop.find: ready(own, 1)
+std.oledrop.find: ready(wanted, 1)
+std.oledrop.get: apart(int_to_ptr(GlobalLock(copy)), int_to_ptr(GlobalLock(from)), bytes)
+std.oledrop.get: inside(int_to_ptr(GlobalLock(copy)), bytes)
+std.oledrop.get: inside(into, 1)
+std.oledrop.get: inside(into, 1)
+std.oledrop.get: ready(int_to_ptr(GlobalLock(from)), bytes)
+std.oledrop.get: ready(own, 1)
+std.oledrop.is_known: aligned(ptr_to_int(id))
+std.oledrop.is_known: ready(ptr_add(words, 1), 1)
+std.oledrop.is_known: ready(ptr_add(words, 2), 1)
+std.oledrop.is_known: ready(ptr_add(words, 3), 1)
+std.oledrop.is_known: ready(words, 1)
+std.oledrop.keep_data: within(own, 1)
+std.oledrop.leave: ready(own, 1)
+std.oledrop.list: aligned(ptr_to_int(addr_of(ptr_load(own).3)))
+std.oledrop.list: inside(into, 1)
+std.oledrop.list: ready(own, 1)
+std.oledrop.low_place: ready(own, 1)
+std.oledrop.over: inside(addr_of(ptr_load(own).3), 1)
+std.oledrop.over: inside(effect, 1)
+std.oledrop.over: ready(own, 1)
+std.oledrop.over: within(own, 1)
+std.oledrop.plain: within(into, 1)
+std.oledrop.release_data: within(own, 1)
+std.oledrop.watch: aligned(CoTaskMemAlloc(size_of()))
+std.oledrop.watch: within(place, 1)
 std.orders.Said.number: inside(int_to_ptr(self.at + self.len), 1)
 std.orders.Said.text: apart(int_to_ptr(self.at + self.len), slice_ptr(text.bytes()), n)
 std.orders.Said.text: inside(int_to_ptr(self.at + self.len), n)
@@ -2789,6 +2968,14 @@ std.patterntracks.Tracks.walk: ready(ptr_add(text, at), 1)
 std.patterntracks.Tracks.walk: within(class, ptr_load(ptr_add(text, at)) as usize)
 std.patterntracks.Tracks.walk: within(table, row as usize + ptr_load(ptr_add(class, ptr_load(ptr_add(text, at)) as usize)) as usize)
 std.patterntracks.Tracks.walk: within(text, at)
+std.pixels.Pixels.draw: aligned(ptr_to_int(bytes.start()))
+std.pixels.Pixels.draw: aligned(self.plain)
+std.pixels.Pixels.draw: alone(place, width as usize * height as usize)
+std.pixels.Pixels.draw: alone(start, count)
+std.pixels.Pixels.draw: ready(place, width as usize * height as usize)
+std.pixels.Pixels.draw: ready(start, count)
+std.pixels.Pixels.draw: within(ptr_cast(bytes.start()), sheet * count)
+std.pixels.Pixels.drop_all: mine(int_to_ptr(self.plain), self.width as usize * self.height as usize * 4)
 std.port.accepted: ready(op, 1)
 std.port.accepted: within(op, 1)
 std.port.finish: ready(op, 1)
@@ -5077,6 +5264,81 @@ std.windows.write_to_console: within(out, n)
 std.windows.write_to_console: within(out, n)
 std.windows.write_to_console: within(out, n)
 std.windows.write_units: within(units, at)
+std.winscreen.ask: ready(own, 1)
+std.winscreen.ask_there: aligned(at)
+std.winscreen.ask_there: ready(q, 1)
+std.winscreen.ask_there: within(q, 1)
+std.winscreen.begin: inside(addr_of(desk(d).inbox), 1)
+std.winscreen.begin: ready(begun, 1)
+std.winscreen.change_at: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.winscreen.change_at: Vec keeps `owned(ptr, cap)` when passed
+std.winscreen.change_at: alone(s, 1)
+std.winscreen.change_at: lasting(turn, 1)
+std.winscreen.change_at: ready(s, 1)
+std.winscreen.desk: ready(d, 1)
+std.winscreen.desk_at: aligned(at)
+std.winscreen.drag: aligned(ptr_to_int(alloc(size_of(), 16)))
+std.winscreen.drag: ready(sheet(s).desk, 1)
+std.winscreen.drag_there: aligned(at)
+std.winscreen.drag_there: aligned(g.clip)
+std.winscreen.drag_there: alone(int_to_ptr(g.clip), 1)
+std.winscreen.drag_there: ready(int_to_ptr(at), 1)
+std.winscreen.drag_there: ready(int_to_ptr(g.clip), 1)
+std.winscreen.hear: aligned(first)
+std.winscreen.hear: aligned(second as usize)
+std.winscreen.hear: ready(int_to_ptr(second as usize), 1)
+std.winscreen.hear: ready(order, 1)
+std.winscreen.hear: ready(order, 1)
+std.winscreen.hear_text: Vec keeps `inside(ptr, cap) && len <= cap` when built
+std.winscreen.hear_text: Vec keeps `owned(ptr, cap)` when built
+std.winscreen.hear_text: Vec keeps `ready(ptr, len)` when built
+std.winscreen.hear_window: Vec keeps `inside(ptr, cap) && len <= cap` when built
+std.winscreen.hear_window: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.winscreen.hear_window: Vec keeps `owned(ptr, cap)` when built
+std.winscreen.hear_window: Vec keeps `owned(ptr, cap)` when passed
+std.winscreen.hear_window: Vec keeps `ready(ptr, len)` when built
+std.winscreen.hear_window: aligned(second as usize)
+std.winscreen.hear_window: aligned(second as usize)
+std.winscreen.hear_window: alone(limits, 1)
+std.winscreen.hear_window: ready(int_to_ptr(second as usize), 1)
+std.winscreen.hear_window: ready(limits, 1)
+std.winscreen.locked: alone(d, 1)
+std.winscreen.locked: lasting(turn, 1)
+std.winscreen.locked: ready(d, 1)
+std.winscreen.memory_with: apart(int_to_ptr(GlobalLock(memory)), slice_ptr(bytes), bytes.len)
+std.winscreen.memory_with: inside(int_to_ptr(GlobalLock(memory)), bytes.len)
+std.winscreen.next: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.winscreen.next: Vec keeps `owned(ptr, cap)` when passed
+std.winscreen.next: Vec keeps `ready(ptr, len)` when passed
+std.winscreen.next: lasting(turn, 1)
+std.winscreen.next: ready(own, 1)
+std.winscreen.open: ready(own, 1)
+std.winscreen.open_there: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.winscreen.open_there: Vec keeps `owned(ptr, cap)` when passed
+std.winscreen.open_there: aligned(at)
+std.winscreen.open_there: aligned(ptr_peek(o).wish)
+std.winscreen.open_there: aligned(ptr_to_int(alloc(size_of(), 64)))
+std.winscreen.open_there: ready(int_to_ptr(ptr_peek(o).wish), 1)
+std.winscreen.open_there: ready(o, 1)
+std.winscreen.open_there: within(o, 1)
+std.winscreen.pace_thread: inside(addr_of(desk(d).flushed_at), 1)
+std.winscreen.pick: ready(own, 1)
+std.winscreen.pick_there: aligned(at)
+std.winscreen.pick_there: ready(g, 1)
+std.winscreen.pick_there: within(g, 1)
+std.winscreen.pick_there: within(g, 1)
+std.winscreen.png_of: ready(sheet(sheet_at(at)).desk, 1)
+std.winscreen.pop_up_there: aligned(at)
+std.winscreen.pop_up_there: aligned(p.choices)
+std.winscreen.pop_up_there: ready(int_to_ptr(at), 1)
+std.winscreen.pop_up_there: ready(int_to_ptr(p.choices), p.count)
+std.winscreen.put_memory: ready(int_to_ptr(place), GlobalSize(memory))
+std.winscreen.set: alone(s, 1)
+std.winscreen.set: ready(s, 1)
+std.winscreen.sheet: ready(s, 1)
+std.winscreen.sheet_at: aligned(at)
+std.winscreen.window_thread: alone(d, 1)
+std.winscreen.window_thread: ready(d, 1)
 std.wire.SharedBytes.bytes: ready(self.start(), self.len)
 std.wire.SharedBytes.change: alone(self.start(), self.len)
 std.wire.SharedBytes.change: ready(self.start(), self.len)

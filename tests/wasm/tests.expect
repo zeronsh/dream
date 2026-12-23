@@ -1,6 +1,7 @@
 wasi std/cells.dream: a program for WebAssembly has one thread: use tasks
 wasi std/changes.dream: it asks the system for something WebAssembly has no way to do
 wasi std/crew.dream: a program for WebAssembly has no threads that help; a program for WebAssembly has one thread: use tasks
+wasi std/desktop.dream: it asks the system for something WebAssembly has no way to do
 wasi std/lock.dream: a program for WebAssembly has one thread: use tasks
 wasi std/mail.dream: a program for WebAssembly has one thread: use tasks
 wasi std/os.dream: it asks the system for something WebAssembly has no way to do
@@ -30,6 +31,7 @@ wasi tests/std/websocket.dream: it needs `Net`: WASI preview 1 opens no connecti
 web std/cells.dream: a program for WebAssembly has one thread: use tasks
 web std/changes.dream: it asks the system for something WebAssembly has no way to do
 web std/crew.dream: a program for WebAssembly has no threads that help; a program for WebAssembly has one thread: use tasks
+web std/desktop.dream: it asks the system for something WebAssembly has no way to do
 web std/json.dream: it needs `Fs`: a page has no files
 web std/lock.dream: a program for WebAssembly has one thread: use tasks
 web std/mail.dream: a program for WebAssembly has one thread: use tasks

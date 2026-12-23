@@ -1,0 +1,7 @@
+use std.screen.Screen
+
+fn main()
+    needs Screen, Alloc
+{
+    Screen.set_menus([])
+}

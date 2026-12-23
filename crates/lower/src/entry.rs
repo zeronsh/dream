@@ -358,8 +358,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let p = self.cx.p;
         p.sig(test).needs.iter().find_map(|n| {
             let TyKind::Service(s, _) = n.kind() else { return None };
-            let (name, why) = lacks.iter().find(|l| p.is_std(s) && p.defs[s].name.as_str() == l.0)?;
-            Some(format!("it needs `{name}`: {why}"))
+            let (_, why) = lacks.iter().find(|l| p.is_named_in_std(s, l.0))?;
+            Some(format!("it needs `{}`: {why}", p.defs[s].name))
         })
     }
     fn test_table(&mut self) {
