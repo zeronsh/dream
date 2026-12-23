@@ -1,0 +1,16 @@
+listen:
+  port: @PORT@
+listen:
+  port: @SECURE@
+  ssl:
+    certificate-file: @ROOT@/cert.pem
+    key-file: @ROOT@/key.pem
+    minimum-version: TLSv1.3
+num-threads: 1
+max-connections: 8192
+http2-max-concurrent-requests-per-connection: 256
+hosts:
+  default:
+    paths:
+      /:
+        file.dir: @ROOT@/files

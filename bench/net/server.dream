@@ -1,8 +1,15 @@
 use std.address.Address
-use std.http.{HttpError, Settings, serve}
+use std.certificates.Identity
+use std.http.{HttpError, Reply, Request, Settings, serve}
+use std.httpwire.Limits
+use std.json.Json
 use std.net.{Listener, Net, Socket}
 use std.os.IoError
 use std.task.Cancelled
+use std.tls.Tls
+
+@derive(Json)
+struct Message { message: str }
 
 fn arrivals(listener: Listener) -> Iter<Socket>
     needs Net
@@ -26,20 +33,41 @@ fn echo(listener: Listener)
     })?
 }
 
+fn answer(request: Request, mut reply: Reply, blocks: [Vec<u8>])
+    needs Net, Io, Clock
+    fails IoError, HttpError
+{
+    provide Alloc = Arena {}
+    match request.path {
+        "/plaintext" => reply.send("text/plain", b"Hello, World!")?
+        "/json" => reply.json(Message { message: "Hello, World!" })?
+        "/bytes/1024" => reply.send("application/octet-stream", blocks[0])?
+        "/bytes/65536" => reply.send("application/octet-stream", blocks[1])?
+        "/bytes/1048576" => reply.send("application/octet-stream", blocks[2])?
+        "/upload" => reply.send("text/plain", "{request.body.len}".bytes())?
+        _ => fail HttpError.Refuse(404)
+    }
+}
+
 fn main(args: [str])
-    needs Net, Io, Clock, Out, Err, Alloc
+    needs Net, Io, Clock, Out, Err, Alloc, Fs
     fails IoError, Cancelled
 {
     let port = args[1].to_u16() else { 8080 }
-    let echoes = args.len > 2 && args[2] == "echo"
+    let folder = args[3]
     let listener = Net.listen(Address.local(port))?
     defer Net.unlisten(move listener)
-    if echoes { echo(listener)?; return }
-    serve(listener, Settings {}, |request, mut reply| {
-        if request.path == "/plaintext" {
-            reply.text("Hello, World!")?
-        } else {
-            fail HttpError.Refuse(404)
-        }
-    })?
+    if folder == "echo" { echo(listener)?; return }
+    let blocks: [Vec<u8>] = [[b'x'; 1024], [b'x'; 65536], [b'x'; 1048576]]
+    let settings = Settings { limits: Limits { body: 1 << 26 } }
+    let certificate = Fs.read_text("{folder}/cert.pem")?
+    let key = Fs.read_text("{folder}/key.pem")?
+    let identity = Identity.from_pem(certificate, key) catch { e => panic("{e}") }
+    provide Net = Tls { identities: [move identity] }
+    let secure = Net.listen_secure(Address.local(args[2].to_u16() else { 8443 }))?
+    defer Net.unlisten(move secure)
+    Io.both(
+        || { try serve(listener, settings, |request, mut reply| answer(request, mut reply, blocks)?) },
+        || { try serve(secure, settings, |request, mut reply| answer(request, mut reply, blocks)?) }
+    )
 }
