@@ -23,8 +23,8 @@ fn is_builder(op: Op) -> bool {
 
 impl Solver {
     pub(super) fn final_check(&mut self, ar: &mut Arena) -> Option<bool> {
-        let stages: [fn(&mut Solver, &mut Arena) -> Option<Vec<Lemma>>; 10] =
-            [|s, ar| s.integrality(ar, SPLITS_AT_FIRST), Solver::equalities, Solver::observers, Solver::parts, Solver::sequences, Solver::factors, Solver::scaled, Solver::quantifiers, Solver::nonlinear, |s, ar| s.integrality(ar, u32::MAX)];
+        let stages: [fn(&mut Solver, &mut Arena) -> Option<Vec<Lemma>>; 11] =
+            [|s, ar| s.integrality(ar, SPLITS_AT_FIRST), Solver::cuts_of_joined, Solver::equalities, Solver::observers, Solver::parts, Solver::sequences, Solver::factors, Solver::scaled, Solver::quantifiers, Solver::nonlinear, |s, ar| s.integrality(ar, u32::MAX)];
         for stage in stages {
             let mut ls = stage(self, ar)?;
             ls.retain(|l| if let Lemma::Rule(r, _) = l { !self.done.contains(&Task::Rule(*r)) } else { true });
@@ -310,6 +310,32 @@ impl Solver {
             }
         }
         self.multisets(ar, &mut out);
+        Some(out)
+    }
+
+    fn cuts_of_joined(&mut self, ar: &mut Arena) -> Option<Vec<Lemma>> {
+        let mut out = vec![];
+        for i in 0..self.eg.by_op[Op::Sub as usize].len() {
+            let o = self.eg.by_op[Op::Sub as usize][i];
+            let (t, g) = (self.eg.nodes[o as usize].t, self.node_gen[o as usize]);
+            let cat = ar.arg(t, 0);
+            if g > 4 || ar.op(cat) != Op::Cat {
+                continue;
+            }
+            let root = self.eg.root(o);
+            let whole = |p: &u32| matches!(ar.op(self.eg.nodes[*p as usize].t), Op::App | Op::Eq | Op::Perm | Op::Cnt | Op::Sorted);
+            if !self.eg.nodes[root as usize].parents.iter().any(whole) {
+                continue;
+            }
+            let first = ar.arg(cat, 0);
+            let edge = ar.seq_len(first);
+            let within = |s: &Self, a: T, b: T| Some(!s.arith_value(ar, b)?.less(s.arith_value(ar, a)?));
+            if within(self, ar.arg(t, 2), edge) == Some(true) {
+                out.push(Lemma::Rule(Rule::SubCatLeft(t), g));
+            } else if within(self, edge, ar.arg(t, 1)) == Some(true) {
+                out.push(Lemma::Rule(Rule::SubCatRight(t), g));
+            }
+        }
         Some(out)
     }
 

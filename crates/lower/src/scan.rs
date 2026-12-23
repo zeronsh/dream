@@ -158,12 +158,6 @@ pub fn leaves_with_value(b: &Body, e: ExprId) -> bool {
     found
 }
 
-pub fn reads_ghosts(b: &Body, e: ExprId) -> bool {
-    let mut found = matches!(b.exprs[e].kind, ExprKind::Coerce(Coercion::FromGhost, _));
-    children(b, e, &mut |x| found = found || reads_ghosts(b, x));
-    found
-}
-
 pub fn runs(p: &Program, bodies: &dyn crate::Bodies, b: &Body, e: ExprId, called: &mut Vec<DefId>) -> bool {
     let mut all = match b.exprs[e].kind {
         ExprKind::Old(_) | ExprKind::Coerce(Coercion::ToGhost | Coercion::FromGhost, _) => false,
@@ -180,6 +174,22 @@ pub fn runs(p: &Program, bodies: &dyn crate::Bodies, b: &Body, e: ExprId, called
     };
     children(b, e, &mut |x| all = all && runs(p, bodies, b, x, called));
     all
+}
+
+pub fn reads_ghosts(b: &Body, e: ExprId) -> bool {
+    let mut found = matches!(b.exprs[e].kind, ExprKind::Coerce(Coercion::FromGhost, _));
+    children(b, e, &mut |x| found = found || reads_ghosts(b, x));
+    found
+}
+
+pub fn only_states(p: &Program, b: &Body, e: ExprId) -> bool {
+    let mut found = match b.exprs[e].kind {
+        ExprKind::Old(_) | ExprKind::Coerce(Coercion::ToGhost | Coercion::FromGhost, _) => true,
+        ExprKind::Call { callee: Callee::Fn { def, .. }, .. } => p.fns.get(&def).is_some_and(|s| s.flavor == FnFlavor::Ghost),
+        _ => false,
+    };
+    children(b, e, &mut |x| found = found || only_states(p, b, x));
+    found
 }
 
 pub fn root_local(b: &Body, mut e: ExprId) -> Option<LocalId> {

@@ -1172,8 +1172,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             StmtKind::Defer(e) => self.defer(Action::Expr(e)),
             StmtKind::Assert { cond, .. } => {
                 if let Some(code) = self.guard(cond, fact::HOLDS, TrapCode::Assert)
-                    && !crate::scan::reads_ghosts(self.body(), cond)
-                    && (code == TrapCode::Assert || crate::scan::runs(self.cx.p, self.cx.bodies, self.body(), cond, &mut vec![]))
+                    && match code {
+                        TrapCode::Assert => !crate::scan::only_states(self.cx.p, self.body(), cond),
+                        _ => crate::scan::runs(self.cx.p, self.cx.bodies, self.body(), cond, &mut vec![]),
+                    }
                 {
                     self.require(cond, code, None);
                 }

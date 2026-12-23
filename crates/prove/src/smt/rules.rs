@@ -64,6 +64,8 @@ pub enum Rule {
     SubSub(T),
     SubWhole(T),
     SubStore(T, bool),
+    SubCatLeft(T),
+    SubCatRight(T),
     Skolem(T),
     RankInjective(T, T),
 }
@@ -139,7 +141,7 @@ impl B<'_> {
 impl Rule {
     pub fn descends(self) -> bool {
         use Rule::*;
-        matches!(self, Observe(..) | SubSub(_) | SubWhole(_) | SubStore(..) | SelStoreSame(_) | SelStoreOther(_) | SelSub(_) | SelCatLeft(_) | SelCatRight(_) | SelRep(_) | SelLit(..) | LenSub(_) | LenRep(_) | CntStore(_) | CntCat(_) | CntRep(_) | CntLit(_))
+        matches!(self, Observe(..) | SubSub(_) | SubWhole(_) | SubStore(..) | SubCatLeft(_) | SubCatRight(_) | SelStoreSame(_) | SelStoreOther(_) | SelSub(_) | SelCatLeft(_) | SelCatRight(_) | SelRep(_) | SelLit(..) | LenSub(_) | LenRep(_) | CntStore(_) | CntCat(_) | CntRep(_) | CntLit(_))
     }
 }
 
@@ -645,6 +647,21 @@ pub fn clause(ar: &mut Arena, r: Rule) -> Vec<T> {
             let r = b.ar.sub_seq(s, lo, hi);
             b.when_slice(s, lo, hi);
             if below { b.when_lt(i, lo) } else { b.when_le(hi, i) }.eq(t, r);
+        }
+        Rule::SubCatLeft(t) => {
+            let (cat, lo, hi) = (b.ar.arg(t, 0), b.ar.arg(t, 1), b.ar.arg(t, 2));
+            let s = b.ar.arg(cat, 0);
+            let r = b.ar.sub_seq(s, lo, hi);
+            b.when_slice(s, lo, hi).eq(t, r);
+        }
+        Rule::SubCatRight(t) => {
+            let (cat, lo, hi) = (b.ar.arg(t, 0), b.ar.arg(t, 1), b.ar.arg(t, 2));
+            let (s, u) = (b.ar.arg(cat, 0), b.ar.arg(cat, 1));
+            let (n, m) = (b.ar.seq_len(s), b.ar.seq_len_valid(s));
+            let known = b.ar.eq(n, m);
+            let (from, to) = (b.ar.sub(lo, m), b.ar.sub(hi, m));
+            let r = b.ar.sub_seq(u, from, to);
+            b.unless(known).when_slice(u, from, to).eq(t, r);
         }
         Rule::Skolem(f) => {
             let (_, n) = b.ar.forall_shape(f);
