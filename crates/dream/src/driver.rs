@@ -100,7 +100,12 @@ impl Project {
         }
     }
     fn output(&self, o: &Options) -> PathBuf {
-        let suffix = if o.target.os == Os::Windows && o.engine != Engine::Interpreter { "exe" } else { "" };
+        let suffix = match o.target {
+            _ if o.engine == Engine::Interpreter => "",
+            t if t.is_wasm() => "wasm",
+            t if t.os == Os::Windows => "exe",
+            _ => "",
+        };
         match (&o.output, self.cache_directory(o)) {
             (Some(out), _) => out.clone(),
             (None, Some(cache)) if o.command != Command::Build => cache.join(if o.fuzz { "fuzzing" } else { o.command.name() }).join(&self.name).with_added_extension(suffix),
@@ -209,7 +214,7 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
     let files = project.files(o)?;
     let texts = Texts::default();
     let library = if project.reads_std(o) { Library::default() } else { timings.phase("std", Library::std)? };
-    let place = library.made.zip(build_key).zip(project.cache_directory(o)).filter(|_| !o.fuzz && (o.engine == Engine::Fast || generate::opt_options(o).are_plain())).and_then(|((made, key), directory)| state::Place::new(&directory, key, made));
+    let place = library.made.zip(build_key).zip(project.cache_directory(o)).filter(|_| !o.fuzz && !o.target.is_wasm() && (o.engine == Engine::Fast || generate::opt_options(o).are_plain())).and_then(|((made, key), directory)| state::Place::new(&directory, key, made));
     let ledger = project.modules_root.join("dream.assume");
     let next = refresh.as_ref().map(|_| process::input_as_file());
     let (output, ledger_kept) = match &next {
@@ -560,6 +565,9 @@ impl Whole<'_> {
             };
             let status = interpret::run(&module, sources, &o.program_args, o.command == Command::Test, &around)?;
             return Ok((Built::Counted(status), Lowered::Nothing));
+        }
+        if o.target.is_wasm() {
+            return Ok((Built::Program(generate::web_assembly(o, &module, sources, output, timings)?), Lowered::Nothing));
         }
         if o.count_checks {
             let counters = checks::Counters::insert(&mut module);

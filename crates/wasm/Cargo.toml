@@ -1,0 +1,18 @@
+[package]
+name = "dream-wasm"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+[features]
+default = ["arm"]
+arm = []
+[dependencies]
+dream-base.workspace = true
+dream-ir.workspace = true
+dream-link.workspace = true
+dream-obj.workspace = true
+[dev-dependencies]
+dream-interp.workspace = true
+dream-opt.workspace = true
+[lints]
+workspace = true

@@ -1,0 +1,639 @@
+use crate::code::{Fun, Label, Num, Op};
+use crate::helpers::Helper;
+use crate::locals;
+use crate::op::{memory_copy, memory_fill, unreachable_};
+use crate::prepare::{loops, prepare, unknown_to_engines};
+use crate::select::select;
+use crate::shape::Shape;
+use crate::structure::{finish, shape};
+use crate::write::Bytes;
+use dream_base::par::par_map_large;
+use dream_base::{IndexVec, SourceMap, Span};
+use dream_ir::{Callee, FuncId, Function, GlobalId, Inst, Module, Sym, THREAD_BLOCK_WORDS, Term, TrapCode};
+use dream_link::LineIndex;
+use std::collections::HashMap;
+
+pub const TRAPPED: &str = "std.rt.trapped";
+pub const START: &str = "start";
+const PAGE: u32 = 1 << 16;
+const FIRST_STACK_ADDRESS: u32 = 1 << 16;
+const STACK_LIMIT_WORD: u32 = 5;
+const LONGEST_GAP: usize = 8;
+
+#[derive(Clone, Copy, Debug)]
+pub struct Options {
+    pub names: bool,
+    pub stack: u32,
+}
+impl Default for Options {
+    fn default() -> Self {
+        Options { names: true, stack: 1 << 20 }
+    }
+}
+
+pub struct Program<'a> {
+    pub module: &'a Module,
+    pub sources: &'a SourceMap,
+}
+
+struct Compiled {
+    ops: Vec<Op>,
+    tables: Vec<Vec<Label>>,
+    vectors: Vec<[u8; 16]>,
+    params: usize,
+    locals: Vec<Num>,
+}
+
+type Signature = (Vec<Num>, Vec<Num>);
+
+#[derive(Default)]
+struct Types {
+    list: Vec<Signature>,
+    of: HashMap<Signature, u32>,
+}
+impl Types {
+    fn index(&mut self, s: Signature) -> u32 {
+        *self.of.entry(s).or_insert_with_key(|s| {
+            self.list.push(s.clone());
+            self.list.len() as u32 - 1
+        })
+    }
+}
+
+fn compile(m: &Module, f: &Function) -> Result<Compiled, String> {
+    if let Some(op) = unknown_to_engines(f) {
+        return Err(format!("{op} has no instruction in WebAssembly"));
+    }
+    let f = prepare(f);
+    let mut body = select(m, &f, false)?;
+    let (cfg, loops) = loops(&f);
+    let locals = locals::assign(&mut body, &cfg, &loops);
+    let shaped = shape(&mut body, &cfg, &loops);
+    let mut ops = finish(&shaped, &locals);
+    if ops.last() == Some(&Op::End) && Shape::of(&f.sig).signature().1 != [] {
+        ops.push(Op::Plain(unreachable_));
+    }
+    Ok(Compiled { ops, tables: shaped.tables, vectors: body.vectors, params: body.params, locals: locals.types })
+}
+
+struct Reached {
+    functions: Vec<FuncId>,
+    globals: Vec<GlobalId>,
+}
+
+fn reach(m: &Module, roots: Vec<FuncId>) -> Reached {
+    let (mut functions, mut globals) = (vec![false; m.decls.len()], vec![false; m.globals.len()]);
+    let mut work: Vec<Sym> = roots.into_iter().map(Sym::Func).collect();
+    while let Some(s) = work.pop() {
+        match s {
+            Sym::Func(id) => {
+                if std::mem::replace(&mut functions[id.0 as usize], true) {
+                    continue;
+                }
+                let Some(f) = &m.bodies[id] else { continue };
+                for b in f.blocks.iter() {
+                    for i in &b.insts {
+                        match f.insts[*i].op {
+                            Inst::Call(Callee::Func(g), _) | Inst::FuncAddr(g) => work.push(Sym::Func(g)),
+                            Inst::GlobalAddr(g, _) => work.push(Sym::Global(g)),
+                            _ => {}
+                        }
+                    }
+                    if let Term::Invoke { callee: Callee::Func(g), .. } | Term::TailCall(Callee::Func(g), _) = b.term {
+                        work.push(Sym::Func(g));
+                    }
+                }
+            }
+            Sym::Global(id) => {
+                if !std::mem::replace(&mut globals[id.0 as usize], true) {
+                    work.extend(m.globals[id].relocs.iter().map(|r| r.1));
+                }
+            }
+        }
+    }
+    Reached { functions: m.decls.ids().filter(|f| functions[f.0 as usize]).collect(), globals: m.globals.ids().filter(|g| globals[g.0 as usize]).collect() }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Record {
+    file: u32,
+    line: u32,
+    column: u32,
+    code: TrapCode,
+}
+
+#[derive(Default)]
+struct Data {
+    base: u32,
+    bytes: Vec<u8>,
+}
+impl Data {
+    fn place(&mut self, bytes: &[u8], align: u32) -> u32 {
+        while !(self.base + self.bytes.len() as u32).is_multiple_of(align) {
+            self.bytes.push(0);
+        }
+        let at = self.base + self.bytes.len() as u32;
+        self.bytes.extend_from_slice(bytes);
+        at
+    }
+    fn write(&mut self, at: u32, bytes: &[u8]) {
+        let k = (at - self.base) as usize;
+        self.bytes[k..k + bytes.len()].copy_from_slice(bytes);
+    }
+}
+
+struct Places {
+    functions: HashMap<Fun, u32>,
+    globals: IndexVec<GlobalId, u32>,
+    records: HashMap<(Span, TrapCode), u32>,
+    trapped: Option<u32>,
+    thread: u32,
+    table: HashMap<FuncId, u32>,
+    sigs: Vec<u32>,
+    hidden: Vec<Num>,
+}
+
+pub fn write(p: &Program, options: Options) -> Result<Vec<u8>, String> {
+    let m = p.module;
+    let exports: Vec<(FuncId, &str)> = m.decls.iter_enumerated().filter(|(id, _)| m.bodies[*id].is_some()).filter_map(|(id, d)| Some((id, d.name.strip_prefix(dream_obj::EXPORT_PREFIX)?))).collect();
+    let trapped = m.find(TRAPPED);
+    let mut roots: Vec<FuncId> = exports.iter().map(|e| e.0).collect();
+    roots.extend(m.entry);
+    roots.extend(trapped);
+    let reached = reach(m, roots);
+    let (defined, declared): (Vec<FuncId>, Vec<FuncId>) = reached.functions.iter().partition(|f| m.bodies[**f].is_some());
+    let compiled = par_map_large(defined.len(), |k| {
+        let id = defined[k];
+        compile(m, m.bodies[id].as_ref().unwrap()).map_err(|why| format!("`{}`: {why}", m.decls[id].name))
+    });
+    let mut code: Vec<(Fun, Compiled)> = vec![];
+    for (id, c) in defined.iter().zip(compiled) {
+        code.push((Fun::Module(*id), c?));
+    }
+
+    let mut done = 0;
+    while done < code.len() {
+        let mut wanted = vec![];
+        for (_, c) in &code[done..] {
+            wanted.extend(c.ops.iter().filter_map(|op| if let Op::Call(Fun::Helper(h)) = op { Some(*h) } else { None }));
+        }
+        done = code.len();
+        wanted.sort_unstable();
+        wanted.dedup();
+        for h in wanted {
+            if !code.iter().any(|c| c.0 == Fun::Helper(h)) {
+                code.push((Fun::Helper(h), compile(m, &Helper::ALL[h as usize].body())?));
+            }
+        }
+    }
+
+    let mut calls: HashMap<Fun, u32> = HashMap::new();
+    let (mut hidden, mut table) = (vec![], vec![]);
+    let (mut uses_thread, mut spans) = (false, vec![]);
+    for (_, c) in &code {
+        for op in &c.ops {
+            match *op {
+                Op::Call(f) | Op::ReturnCall(f) => *calls.entry(f).or_default() += 1,
+                Op::Func(f) => table.push(f),
+                Op::ThreadBlock => uses_thread = true,
+                Op::TrapIf(code, span) | Op::Trap(code, span) if trapped.is_some() => spans.push((span, code)),
+                Op::GetHidden(n) if !hidden.contains(&n) => hidden.push(n),
+                _ => {}
+            }
+        }
+    }
+    for g in &reached.globals {
+        table.extend(m.globals[*g].relocs.iter().filter_map(|r| if let Sym::Func(f) = r.1 { Some(f) } else { None }));
+    }
+    table.sort_unstable();
+    table.dedup();
+    code.sort_by_key(|c| std::cmp::Reverse(calls.get(&c.0).copied().unwrap_or(0)));
+
+    let mut types = Types::default();
+    let mut places = Places {
+        functions: HashMap::new(),
+        globals: IndexVec::from_elem(0, m.globals.len()),
+        records: HashMap::new(),
+        trapped: None,
+        thread: 0,
+        table: table.iter().enumerate().map(|(k, f)| (*f, k as u32 + 1)).collect(),
+        sigs: vec![],
+        hidden,
+    };
+    let mut imports = Bytes::default();
+    let mut imported = 0;
+    for id in &declared {
+        let d = &m.decls[*id];
+        let Some((name, from)) = dream_obj::extern_of(&d.name) else { return Err(format!("`{}` is used but has no code", d.name)) };
+        if from == Some("wasm") {
+            continue;
+        }
+        imports.name(from.unwrap_or("env"));
+        imports.name(name);
+        imports.byte(0);
+        imports.u32(types.index(Shape::of(&d.sig).signature()));
+        places.functions.insert(Fun::Module(*id), imported);
+        imported += 1;
+    }
+    let mut functions = Bytes::default();
+    let start = m.entry.map(|id| (id, Shape::of(&m.decls[id].sig).signature()));
+    let wrapped = start.as_ref().is_some_and(|(_, s)| *s != (vec![], vec![]));
+    functions.u32((code.len() + wrapped as usize) as u32);
+    for (k, (f, _)) in code.iter().enumerate() {
+        let sig = match f {
+            Fun::Module(id) => Shape::of(&m.decls[*id].sig),
+            Fun::Helper(h) => Shape::of(&Helper::ALL[*h as usize].sig()),
+        };
+        functions.u32(types.index(sig.signature()));
+        places.functions.insert(*f, imported + k as u32);
+    }
+    if wrapped {
+        functions.u32(types.index((vec![], vec![])));
+    }
+    places.trapped = trapped.map(|t| places.functions[&Fun::Module(t)]);
+    let mut used_sigs = vec![false; m.sigs.len()];
+    for (_, c) in &code {
+        for op in &c.ops {
+            if let Op::CallIndirect(s) | Op::ReturnCallIndirect(s) = op {
+                used_sigs[s.0 as usize] = true;
+            }
+        }
+    }
+    places.sigs = m.sigs.iter().zip(&used_sigs).map(|(s, used)| if *used { types.index(Shape::of(s).signature()) } else { 0 }).collect();
+
+    let top = FIRST_STACK_ADDRESS.max(options.stack.next_multiple_of(16));
+    let mut data = Data { base: top, bytes: vec![] };
+    let is_zero = |g: &GlobalId| m.globals[*g].data.iter().all(|b| *b == 0) && m.globals[*g].relocs.is_empty();
+    let (zeroed, filled): (Vec<GlobalId>, Vec<GlobalId>) = reached.globals.iter().partition(|g| is_zero(g));
+    for &g in &filled {
+        let v = &m.globals[g];
+        places.globals[g] = data.place(&v.data, 1 << v.align_log2);
+        let rest = data.bytes.len() + v.zeroed as usize;
+        data.bytes.resize(rest, 0);
+    }
+    if uses_thread {
+        places.thread = data.place(&[0; THREAD_BLOCK_WORDS * 8], 64);
+        data.write(places.thread, &places.thread.to_le_bytes());
+        data.write(places.thread + STACK_LIMIT_WORD * 8, &FIRST_STACK_ADDRESS.to_le_bytes());
+    }
+    records(p.sources, spans, &mut data, &mut places);
+    let mut end = data.base as u64 + data.bytes.len() as u64;
+    for &g in &zeroed {
+        let v = &m.globals[g];
+        end = end.next_multiple_of(1 << v.align_log2);
+        places.globals[g] = end as u32;
+        end += v.data.len() as u64 + v.zeroed;
+        if end > u32::MAX as u64 {
+            return Err("the static data does not fit into 4 GB".into());
+        }
+    }
+    let pointer = pointer_bytes(m);
+    for &g in &filled {
+        for (at, s, add) in &m.globals[g].relocs {
+            let value = match s {
+                Sym::Func(f) => places.table[f],
+                Sym::Global(g) => (places.globals[*g] as i64 + add) as u32,
+            };
+            data.write(places.globals[g] + at, &(value as u64).to_le_bytes()[..pointer]);
+        }
+    }
+
+    let bodies: Vec<Bytes> = par_map_large(code.len(), |k| body(&code[k].1, &places));
+    let mut whole = Bytes(b"\0asm\x01\0\0\0".to_vec());
+    let mut s = Bytes::default();
+    s.u32(types.list.len() as u32);
+    for (params, results) in &types.list {
+        s.byte(0x60);
+        s.nums(params);
+        s.nums(results);
+    }
+    whole.section(1, &s);
+    if imported > 0 {
+        let mut s = Bytes::default();
+        s.u32(imported);
+        s.0.extend_from_slice(&imports.0);
+        whole.section(2, &s);
+    }
+    whole.section(3, &functions);
+    if !table.is_empty() {
+        let mut s = Bytes::default();
+        s.0.extend_from_slice(&[1, 0x70, 0]);
+        s.u32(table.len() as u32 + 1);
+        whole.section(4, &s);
+    }
+    let mut s = Bytes::default();
+    s.0.extend_from_slice(&[1, 0]);
+    s.u32(end.div_ceil(PAGE as u64) as u32);
+    whole.section(5, &s);
+    let mut s = Bytes::default();
+    s.u32(1 + places.hidden.len() as u32);
+    s.0.extend_from_slice(&[Num::I32 as u8, 1]);
+    s.constant(top as i32);
+    s.byte(0x0b);
+    for n in &places.hidden {
+        s.0.extend_from_slice(&[*n as u8, 1]);
+        nothing(&mut s, *n);
+        s.byte(0x0b);
+    }
+    whole.section(6, &s);
+
+    let mut s = Bytes::default();
+    s.u32(1 + !table.is_empty() as u32 + start.is_some() as u32 + exports.len() as u32);
+    s.name("memory");
+    s.0.extend_from_slice(&[2, 0]);
+    if !table.is_empty() {
+        s.name("table");
+        s.0.extend_from_slice(&[1, 0]);
+    }
+    if let Some((id, _)) = &start {
+        s.name(START);
+        s.byte(0);
+        s.u32(if wrapped { imported + code.len() as u32 } else { places.functions[&Fun::Module(*id)] });
+    }
+    for (id, name) in &exports {
+        s.name(name);
+        s.byte(0);
+        s.u32(places.functions[&Fun::Module(*id)]);
+    }
+    whole.section(7, &s);
+    if !table.is_empty() {
+        let mut s = Bytes::default();
+        s.0.extend_from_slice(&[1, 0]);
+        s.constant(1);
+        s.byte(0x0b);
+        s.u32(table.len() as u32);
+        table.iter().for_each(|f| s.u32(places.functions[&Fun::Module(*f)]));
+        whole.section(9, &s);
+    }
+    let mut s = Bytes::default();
+    s.u32((bodies.len() + wrapped as usize) as u32);
+    for b in &bodies {
+        s.u32(b.0.len() as u32);
+        s.0.extend_from_slice(&b.0);
+    }
+    if let Some((id, (params, results))) = start.as_ref().filter(|_| wrapped) {
+        let mut b = Bytes::default();
+        b.byte(0);
+        params.iter().for_each(|n| nothing(&mut b, *n));
+        b.byte(0x10);
+        b.u32(places.functions[&Fun::Module(*id)]);
+        results.iter().for_each(|_| b.byte(0x1a));
+        b.byte(0x0b);
+        s.u32(b.0.len() as u32);
+        s.0.extend_from_slice(&b.0);
+    }
+    whole.section(10, &s);
+    segments(&data, &mut whole);
+    if options.names {
+        let mut list: Vec<(u32, String)> = places.functions.iter().map(|(f, k)| (*k, name_of(m, *f))).collect();
+        list.sort_unstable();
+        let mut names = Bytes::default();
+        names.u32(list.len() as u32);
+        for (k, name) in list {
+            names.u32(k);
+            names.name(&name);
+        }
+        let mut s = Bytes::default();
+        s.section(1, &names);
+        whole.custom("name", &s);
+    }
+    Ok(whole.0)
+}
+
+pub fn pointer_bytes(m: &Module) -> usize {
+    m.pointer().bytes() as usize
+}
+
+fn name_of(m: &Module, f: Fun) -> String {
+    match f {
+        Fun::Module(id) => m.decls[id].name.clone(),
+        Fun::Helper(h) => Helper::ALL[h as usize].name().into(),
+    }
+}
+
+fn nothing(s: &mut Bytes, n: Num) {
+    match n {
+        Num::I32 | Num::I64 => s.0.extend_from_slice(&[if n == Num::I32 { 0x41 } else { 0x42 }, 0]),
+        Num::F32 => s.0.extend_from_slice(&[0x43, 0, 0, 0, 0]),
+        Num::F64 => s.0.extend_from_slice(&[0x44, 0, 0, 0, 0, 0, 0, 0, 0]),
+        Num::V128 => {
+            s.0.extend_from_slice(&[0xfd, 12]);
+            s.0.extend_from_slice(&[0; 16]);
+        }
+    }
+}
+
+fn records(sources: &SourceMap, mut spans: Vec<(Span, TrapCode)>, data: &mut Data, places: &mut Places) {
+    spans.sort_unstable_by_key(|s| (s.0.lo, s.0.hi, s.1));
+    spans.dedup();
+    let index = LineIndex::new(sources);
+    let mut cursor = index.cursor();
+    let mut files: HashMap<u32, (u32, u32)> = HashMap::new();
+    let mut known: HashMap<Record, u32> = HashMap::new();
+    for (span, code) in spans {
+        let at = cursor.position(span);
+        let r = at.map_or(Record { file: u32::MAX, line: 0, column: 0, code }, |p| Record { file: p.file, line: p.line, column: p.column, code });
+        let (name, length) = *files.entry(r.file).or_insert_with(|| {
+            let path = if r.file == u32::MAX { String::new() } else { sources.files[r.file as usize].path.display().to_string() };
+            (data.place(path.as_bytes(), 1), path.len() as u32)
+        });
+        let place = *known.entry(r).or_insert_with(|| {
+            let words = [name, length, r.line, r.column.min(0xff_ffff) | (code as u32) << 24];
+            data.place(words.map(u32::to_le_bytes).as_flattened(), 4)
+        });
+        places.records.insert((span, code), place);
+    }
+}
+
+fn segments(data: &Data, whole: &mut Bytes) {
+    let mut list: Vec<(usize, usize)> = vec![];
+    let mut k = 0;
+    while k < data.bytes.len() {
+        if data.bytes[k] == 0 {
+            k += 1;
+            continue;
+        }
+        let end = data.bytes[k..].iter().position(|b| *b == 0).map_or(data.bytes.len(), |n| k + n);
+        match list.last_mut() {
+            Some(last) if k - last.1 <= LONGEST_GAP => last.1 = end,
+            _ => list.push((k, end)),
+        }
+        k = end;
+    }
+    if list.is_empty() {
+        return;
+    }
+    const MOST_SEGMENTS: usize = 50_000;
+    if list.len() > MOST_SEGMENTS {
+        list = vec![(list[0].0, list[list.len() - 1].1)];
+    }
+    let mut s = Bytes::default();
+    s.u32(list.len() as u32);
+    for (from, to) in list {
+        s.byte(0);
+        s.constant((data.base + from as u32) as i32);
+        s.byte(0x0b);
+        s.u32((to - from) as u32);
+        s.0.extend_from_slice(&data.bytes[from..to]);
+    }
+    whole.section(11, &s);
+}
+
+fn body(c: &Compiled, places: &Places) -> Bytes {
+    let mut b = Bytes::default();
+    let mut groups: Vec<(u32, Num)> = vec![];
+    for n in &c.locals {
+        match groups.last_mut() {
+            Some(g) if g.1 == *n => g.0 += 1,
+            _ => groups.push((1, *n)),
+        }
+    }
+    b.u32(groups.len() as u32);
+    for (count, n) in groups {
+        b.u32(count);
+        b.byte(n as u8);
+    }
+    let _ = c.params;
+    let mut open: Vec<Option<Label>> = vec![];
+    let depth = |open: &[Option<Label>], l: Label| open.iter().rev().position(|o| *o == Some(l)).expect("a label that is open") as u32;
+    let trap = |b: &mut Bytes, span: Span, code: TrapCode| {
+        if let Some(trapped) = places.trapped {
+            b.constant(places.records[&(span, code)] as i32);
+            b.byte(0x10);
+            b.u32(trapped);
+        }
+        b.code(unreachable_);
+    };
+    const EMPTY: u8 = 0x40;
+    for op in &c.ops {
+        match *op {
+            Op::Plain(code) => {
+                b.code(code);
+                if code == memory_copy {
+                    b.0.extend_from_slice(&[0, 0]);
+                } else if code == memory_fill {
+                    b.byte(0);
+                }
+            }
+            Op::I32(v) => b.constant(v),
+            Op::I64(v) => {
+                b.byte(0x42);
+                b.i64(v);
+            }
+            Op::F32(v) => {
+                b.byte(0x43);
+                b.0.extend_from_slice(&v.to_le_bytes());
+            }
+            Op::F64(v) => {
+                b.byte(0x44);
+                b.0.extend_from_slice(&v.to_le_bytes());
+            }
+            Op::V128(k) => {
+                b.0.extend_from_slice(&[0xfd, 12]);
+                b.0.extend_from_slice(&c.vectors[k as usize]);
+            }
+            Op::Shuffle(k) => {
+                b.0.extend_from_slice(&[0xfd, 13]);
+                b.0.extend_from_slice(&c.vectors[k as usize]);
+            }
+            Op::Get(v) | Op::Set(v) | Op::Tee(v) => {
+                b.byte(match op {
+                    Op::Get(_) => 0x20,
+                    Op::Set(_) => 0x21,
+                    _ => 0x22,
+                });
+                b.u32(v.0);
+            }
+            Op::Mem(code, offset, align) => {
+                b.code(code);
+                b.u32(align as u32);
+                b.u32(offset);
+            }
+            Op::MemOfGlobal(code, g, o, align) => {
+                b.code(code);
+                b.u32(align as u32);
+                b.u32((places.globals[g] as i64 + o as i64) as u32);
+            }
+            Op::MemLane(code, offset, align, lane) => {
+                b.code(code);
+                b.u32(align as u32);
+                b.u32(offset);
+                b.byte(lane);
+            }
+            Op::MemLaneOfGlobal(code, g, o, align, lane) => {
+                b.code(code);
+                b.u32(align as u32);
+                b.u32((places.globals[g] as i64 + o as i64) as u32);
+                b.byte(lane);
+            }
+            Op::Lane(code, lane) => {
+                b.code(code);
+                b.byte(lane);
+            }
+            Op::Block(l) => {
+                open.push(Some(l));
+                b.0.extend_from_slice(&[0x02, EMPTY]);
+            }
+            Op::Loop(l) => {
+                open.push(Some(l));
+                b.0.extend_from_slice(&[0x03, EMPTY]);
+            }
+            Op::If => {
+                open.push(None);
+                b.0.extend_from_slice(&[0x04, EMPTY]);
+            }
+            Op::Else => b.byte(0x05),
+            Op::End => {
+                open.pop();
+                b.byte(0x0b);
+            }
+            Op::Br(l) => {
+                b.byte(0x0c);
+                b.u32(depth(&open, l));
+            }
+            Op::BrIf(l) => {
+                b.byte(0x0d);
+                b.u32(depth(&open, l));
+            }
+            Op::Table(k) => {
+                let list = &c.tables[k as usize];
+                b.byte(0x0e);
+                b.u32(list.len() as u32 - 1);
+                list.iter().for_each(|l| b.u32(depth(&open, *l)));
+            }
+            Op::TrapIf(code, span) => {
+                b.0.extend_from_slice(&[0x04, EMPTY]);
+                trap(&mut b, span, code);
+                b.byte(0x0b);
+            }
+            Op::Trap(code, span) => trap(&mut b, span, code),
+            Op::Call(f) => {
+                b.byte(0x10);
+                b.u32(places.functions[&f]);
+            }
+            Op::ReturnCall(f) => {
+                b.byte(0x12);
+                b.u32(places.functions[&f]);
+            }
+            Op::CallIndirect(s) | Op::ReturnCallIndirect(s) => {
+                b.byte(if matches!(op, Op::CallIndirect(_)) { 0x11 } else { 0x13 });
+                b.u32(places.sigs[s.0 as usize]);
+                b.byte(0);
+            }
+            Op::Global(g, o) => b.constant((places.globals[g] as i64 + o as i64) as i32),
+            Op::Func(f) => b.constant(places.table[&f] as i32),
+            Op::ThreadBlock => b.constant(places.thread as i32),
+            Op::GetStack => b.0.extend_from_slice(&[0x23, 0]),
+            Op::SetStack => b.0.extend_from_slice(&[0x24, 0]),
+            Op::GetHidden(n) | Op::SetHidden(n) => {
+                b.byte(if matches!(op, Op::GetHidden(_)) { 0x23 } else { 0x24 });
+                b.u32(1 + places.hidden.iter().position(|h| *h == n).unwrap() as u32);
+            }
+            Op::MemorySize => b.0.extend_from_slice(&[0x3f, 0]),
+            Op::MemoryGrow => b.0.extend_from_slice(&[0x40, 0]),
+            Op::At(_) => {}
+        }
+    }
+    b.byte(0x0b);
+    b
+}

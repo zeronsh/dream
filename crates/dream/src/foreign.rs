@@ -30,7 +30,7 @@ pub fn form(o: &Options, asts: &[Ast]) -> Form {
     if o.output.as_deref().is_some_and(|f| is_library(f) || of_windows(f)) {
         return Form::Library;
     }
-    if asts.iter().any(|a| a.speaks_c) { Form::Hosted } else { Form::Static }
+    if !o.target.is_wasm() && asts.iter().any(|a| a.speaks_c) { Form::Hosted } else { Form::Static }
 }
 
 pub fn formed(o: &Options, asts: &[Ast]) -> Result<Options, String> {

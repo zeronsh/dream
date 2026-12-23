@@ -21,6 +21,7 @@ pub use image::{link, link_archive, link_pieces};
 pub use dynamic::{ATTACH, LIBC, Needs};
 pub use output::{write_executable, write_library};
 pub use pe::{BASE_OF_WINDOWS_PROGRAMS, functions_of_windows_program};
+pub use lines::{Cursor, LineIndex, Position};
 pub use pieces::{Edit, Pieces};
 pub use shared::{Found, SharedLibrary, SymbolKind};
 pub use stack::stack_needs;

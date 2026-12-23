@@ -32,10 +32,10 @@ pub fn check_target(o: &Options) -> Result<(), String> {
     if o.engine == Engine::Interpreter {
         return Ok(());
     }
-    if target.is_wasm() {
-        return Err(format!("this compiler does not write programs for {target} yet; `dream check --target={target}` checks one, `--interp` runs one"));
+    if target.is_wasm() && (o.count_checks || o.fuzz || o.emit.contains(&Emit::Asm)) {
+        return Err(format!("`--count-checks`, `--fuzz` and `--emit=asm` do not know programs for {target}"));
     }
-    if target.arch == Arch::A64 && o.validate {
+    if target.arch != Arch::X64 && o.validate {
         return Err(format!("`--validate` does not know the machine code of {target} yet"));
     }
     if runs && target.with(Form::Static) != Target::host() {
@@ -84,6 +84,14 @@ pub fn executable(o: &Options, module: &Module, sources: &SourceMap, store: Opti
     Ok((stamp, code, pieces))
 }
 
+pub fn web_assembly(o: &Options, module: &Module, sources: &SourceMap, output: &Path, timings: &mut Timings) -> Result<Stamp, String> {
+    let options = dream_wasm::Options { names: !o.strip, ..Default::default() };
+    let program = dream_wasm::Program { module, sources };
+    let image = timings.phase("codegen", || dream_wasm::write(&program, options))?;
+    timings.work(image.len(), "bytes");
+    write_image(output, &image, timings)
+}
+
 fn has_debug_info(o: &Options) -> bool {
     o.debug_info.unwrap_or(o.engine != Engine::Optimizing) && !o.strip
 }
@@ -93,15 +101,24 @@ pub fn link(o: &Options, program: &Program<'_>, pieces: &Pieces, output: &Path, 
     let options = dream_link::Options { compiled_for: cpu.as_str(), needs: dream_codegen::features_used(o.target.arch, cpu.features()), symbols: !o.strip, debug_info: has_debug_info(o) };
     let image = timings.phase("link", || if is_archive(output) { dream_link::link_archive(program, pieces, options) } else { dream_link::link_pieces(program, pieces, options) }).map_err(|e| e.to_string())?;
     timings.work(image.len(), "bytes");
+    let stamp = write_image(output, &image, timings)?;
+    if o.emit.contains(&Emit::Asm) {
+        print!("{}", process::disassemble(output)?);
+    }
+    Ok(stamp)
+}
+
+fn is_module(output: &Path) -> bool {
+    output.extension().is_some_and(|e| e == "wasm")
+}
+
+fn write_image(output: &Path, image: &[u8], timings: &mut Timings) -> Result<Stamp, String> {
     let cannot_write = |e: std::io::Error| format!("cannot write {}: {e}", output.display());
     let written = timings.phase("write", || {
         if let Some(directory) = output.parent().filter(|d| !d.as_os_str().is_empty()) {
             std::fs::create_dir_all(directory)?;
         }
-        if is_library(output) { dream_link::write_library(output, &image) } else { dream_link::write_executable(output, &image) }
+        if is_library(output) || is_module(output) { dream_link::write_library(output, image) } else { dream_link::write_executable(output, image) }
     }).map_err(cannot_write)?;
-    if o.emit.contains(&Emit::Asm) {
-        print!("{}", process::disassemble(output)?);
-    }
     Ok(Stamp { path: output.into(), state: FileState::from(&written) })
 }

@@ -1,0 +1,65 @@
+mod common;
+use common::{BACKENDS, can_run};
+use dream_interp::diff::{Campaign, check_natives, check_natives_after};
+use dream_interp::fuzz::Case;
+use dream_ir::Module;
+use dream_opt::{Opts, optimize};
+
+fn setting(name: &str, default: u64) -> u64 {
+    std::env::var(name).map_or(default, |s| s.parse().unwrap())
+}
+fn first() -> u64 {
+    setting("FUZZ_FIRST", 0)
+}
+fn count(default: u64) -> u64 {
+    setting("FUZZ_COUNT", default)
+}
+fn plain(c: &Case) -> Result<(), String> {
+    if can_run(c) { check_natives(c, BACKENDS) } else { Ok(()) }
+}
+fn optimized(c: &Case) -> Result<(), String> {
+    let better = |m: &mut Module| _ = optimize(m, &Opts::default());
+    if can_run(c) { check_natives_after(c, &better, BACKENDS) } else { Ok(()) }
+}
+
+#[test]
+fn random_programs() {
+    Campaign::new(first(), count(4000)).expect_clean(&plain);
+}
+#[test]
+fn optimized_random_programs() {
+    Campaign::new(first(), count(1000)).expect_clean(&optimized);
+}
+#[test]
+fn loop_kernels() {
+    Campaign::kernels(first(), count(1000)).expect_clean(&plain);
+}
+#[test]
+fn optimized_loop_kernels() {
+    Campaign::kernels(first(), count(500)).expect_clean(&optimized);
+}
+#[test]
+fn edge_cases() {
+    Campaign::edges(first(), count(1000)).expect_clean(&plain);
+}
+#[test]
+fn optimized_edge_cases() {
+    Campaign::edges(first(), count(500)).expect_clean(&optimized);
+}
+#[test]
+fn native_programs() {
+    Campaign::native(first(), count(2000)).expect_clean(&plain);
+}
+#[test]
+fn optimized_native_programs() {
+    Campaign::native(first(), count(500)).expect_clean(&optimized);
+}
+
+#[test]
+fn most_programs_are_run() {
+    const LOOKS: u64 = 400;
+    for (name, campaign, least) in [("random", Campaign::new(0, 0), 50), ("kernels", Campaign::kernels(0, 0), 50), ("edges", Campaign::edges(0, 0), 50), ("native", Campaign::native(0, 0), 50)] {
+        let run = (0..LOOKS).filter(|seed| can_run(&campaign.case(*seed))).count() as u64 * 100 / LOOKS;
+        assert!(run >= least, "{run}% of the programs of {name} are run");
+    }
+}

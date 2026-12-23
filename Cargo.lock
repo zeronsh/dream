@@ -28,6 +28,7 @@ dependencies = [
  "dream-store",
  "dream-thir",
  "dream-validate",
+ "dream-wasm",
  "dream-x64",
 ]
 
@@ -259,6 +260,18 @@ dependencies = [
  "dream-ir",
  "dream-opt",
  "dream-x64",
+]
+
+[[package]]
+name = "dream-wasm"
+version = "0.1.0"
+dependencies = [
+ "dream-base",
+ "dream-interp",
+ "dream-ir",
+ "dream-link",
+ "dream-obj",
+ "dream-opt",
 ]
 
 [[package]]
