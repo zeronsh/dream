@@ -85,7 +85,7 @@ std.vulkan 32
 std.walk 224
 std.wasi 61
 std.wasm 87
-std.watch 32
+std.watch 31
 std.windows 566
 std.winscreen 68
 std.wire 7
