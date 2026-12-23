@@ -517,10 +517,7 @@ where
                 first
             }
             Inst::GlobalAddr(g, o) if near(o) => self.constant(Remat::Global(g, o), 8),
-            Inst::FuncAddr(g) => {
-                assert!(!self.is_import(g), "the address of a function of a library is in a slot");
-                self.constant(Remat::Func(g), 8)
-            }
+            Inst::FuncAddr(g) => self.constant(if self.is_import(g) { Remat::Import(g) } else { Remat::Func(g) }, 8),
             Inst::SlotAddr(s, o) if self.f.slots[s].align_log2 <= 4 && near(o) => self.constant(Remat::Slot(s.0, o), 8),
             _ => return None,
         })

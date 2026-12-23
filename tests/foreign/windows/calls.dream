@@ -1,0 +1,117 @@
+@trusted
+
+use std.c.{CStr, Errno, Foreign, WinError}
+use std.intrinsics.{addr_of_mut, slice_ptr}
+
+foreign "kernel32" {
+    type Module
+
+    fn GetModuleHandleA(name: CStr?) -> ptr<Module>?
+    fn lstrlenA(text: CStr) -> i32
+    fn MulDiv(a: i32, b: i32, c: i32) -> i32
+    fn SetEnvironmentVariableA(name: CStr, value: CStr?) -> i32
+        fails WinError when result == 0
+    fn GetFileAttributesA(name: CStr) -> u32
+        fails WinError when result == 0xffff_ffff
+    fn QueryPerformanceFrequency(out speed: i64) -> i32
+    fn RtlLookupFunctionEntry(at: usize, out base: usize, table: ptr<u8>?) -> ptr<u8>?
+}
+
+foreign "ntdll" {
+    let NlsAnsiCodePage: u16
+}
+
+foreign "msvcrt" {
+    fn _snprintf(mut to: [u8], size: usize, format: CStr, ...) -> i32
+}
+
+foreign "c" {
+    fn qsort(
+        mut base: [i32],
+        count: usize,
+        size: usize,
+        compare: foreign fn(ptr<i32>, ptr<i32>) -> i32
+    )
+    fn qsort_s(
+        mut base: [i32],
+        count: usize,
+        size: usize,
+        compare: fn(user, view i32, view i32) -> i32,
+        user
+    )
+    fn div(a: i32, b: i32) -> Division
+    fn abs(x: i32) -> i32
+    fn puts(text: CStr) -> i32
+    fn strstr(text: CStr, wanted: CStr) -> CStr? from text
+    fn strtod(text: CStr, end: ptr<ptr<u8>>?) -> f64
+    fn _access(path: CStr, mode: i32) -> i32
+        fails Errno when result == -1
+    struct Division { quot: i32, rem: i32 }
+}
+
+foreign "m" {
+    fn hypot(a: f64, b: f64) -> f64
+    fn frexp(x: f64, out power: i32) -> f64
+    fn powf(x: f32, y: f32) -> f32
+}
+
+foreign fn compare(a: ptr<i32>, b: ptr<i32>) -> i32 { a.load() - b.load() }
+
+foreign fn backwards(a: view i32, b: view i32) -> i32
+    needs Out
+{
+    Out.println("{a} {b}")
+    b - a
+}
+
+fn sorted()
+    needs Out, Foreign
+{
+    var list = [5, 3, 9, 1, 7]
+    qsort(mut list, list.len, 4, compare)
+    Out.println("{list:?}")
+    qsort(mut list, 3, 4, backwards)
+    var steps = 0
+    let sign = -1
+    qsort_s(mut list, list.len, 4, |a, b| {
+        steps += 1
+        sign * (a - b)
+    })
+    Out.println("{list:?} {steps > 3}")
+}
+
+fn main()
+    needs Out, Foreign
+{
+    puts("what C keeps comes at the end")
+    let of_program = GetModuleHandleA(None)
+    let of_system = GetModuleHandleA(Some("kernel32.dll"))
+    Out.println("{of_program is Some(_)} {of_system is Some(_)} {of_program == of_system}")
+    Out.println("{lstrlenA("four")} {MulDiv(1 << 30, 6, -4)}")
+    let (is_known, speed) = QueryPerformanceFrequency()
+    Out.println("{is_known} {speed > 0} {NlsAnsiCodePage().load() > 0}")
+    if try SetEnvironmentVariableA("", None) is Err(e) { Out.println("{e:?}") }
+    if try GetFileAttributesA("no such file {is_known}") is Err(e) { Out.println("{e}") }
+    if try _access("no such file", 0) is Err(e) { Out.println("{e:?}") }
+    let d = div(17, 5)
+    Out.println("{d.quot} {d.rem} {abs(-7)} {hypot(3.0, 4.0)} {powf(2.0, 0.5)}")
+    let (m, power) = frexp(48.0)
+    Out.println("{m} {power} {strtod("2.5e3x", None)}")
+    if strstr("one two", "tw{"o"}") is Some(found) { Out.println("{found.text().unwrap()}") }
+    sorted()
+    var room = [0u8; 80]
+    let small = 7u8
+    let n = _snprintf(
+        mut room,
+        80,
+        "%s-%d-%.2f-%I64d-%d-%.1f-%.3f",
+        "{is_known}!",
+        -1,
+        2.5,
+        1i64 << 40,
+        small,
+        0.5f32,
+        1.125
+    )
+    Out.println("{n} {CStr.at(slice_ptr(room)).text().unwrap()}")
+}

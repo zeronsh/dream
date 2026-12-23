@@ -641,6 +641,7 @@ impl Emitter<'_> {
             }
             Remat::Global(g, o) => self.asm.mov_addr(d, RelocTarget::Sym(Sym::Global(g)), o as i64),
             Remat::Func(g) => self.asm.mov_addr(d, RelocTarget::Sym(Sym::Func(g)), 0),
+            Remat::Import(g) => self.asm.mov(Sz::Q, d, Mem::sym(Sym::Func(g), 0)),
             Remat::Slot(s, o) => {
                 let o = self.frame.slots[s as usize].unwrap() as i32 + o;
                 if o == 0 {

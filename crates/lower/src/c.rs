@@ -16,6 +16,25 @@ const EACH_IN_ENV: u64 = 64;
 const CURRENT_WORD: i32 = 3;
 const STACK_WORD: i32 = 17;
 
+const DEEP: u32 = 3;
+const TOO_DEEP: u64 = u64::MAX;
+
+#[derive(Clone, Copy, Default)]
+struct Lent {
+    pointers: u64,
+    deeper: u64,
+}
+impl Lent {
+    fn add(&mut self, cell: usize, depth: u32, is_result: bool) {
+        match depth {
+            0 => {}
+            1 if cell < 64 => self.pointers |= 1 << cell,
+            2 if cell < 63 && !is_result => (self.pointers, self.deeper) = (self.pointers | 1 << cell, self.deeper | 1 << cell),
+            _ => self.deeper = TOO_DEEP,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Manner {
     Plain,
@@ -67,6 +86,10 @@ fn is_disputed(cx: &Cx, l: Lay) -> bool {
     let is_union = l.ty.as_adt().is_some_and(|(d, _)| cx.p.adts[&d].c == Some(CKind::Union));
     is_union && scalars.iter().any(|&(at, ty)| at == 0 && ty.bytes() == 16) || l.fields().iter().any(|f| f.lay.size == l.size && is_disputed(cx, f.lay))
 }
+fn is_packed_in_two_ways(cx: &Cx, l: Lay) -> bool {
+    let is_packed = l.ty.as_adt().is_some_and(|(d, _)| cx.p.adts[&d].c == Some(CKind::Packed));
+    is_record(cx, l) && l.fields().iter().any(|f| is_packed && f.lay.align >= 16 || is_packed_in_two_ways(cx, f.lay))
+}
 fn shape(cx: &Cx, l: Lay) -> Option<Shape> {
     if is_record(cx, l) {
         let mut scalars = vec![];
@@ -89,6 +112,11 @@ fn agreed(cx: &Cx, args: &[Lay], fixed: Option<usize>, result: Lay) -> Result<Ag
     {
         return Err((*l, "gcc and clang do not pass such a union in the same way; pass a pointer to it"));
     }
+    if conv == Conv::Win64
+        && let Some(l) = args.iter().chain([&result]).find(|l| is_packed_in_two_ways(cx, l))
+    {
+        return Err((*l, "the compilers of C for Windows do not agree on where the parts of such a packed record lie"));
+    }
     let (given, returned) = shapes.split_at(args.len());
     agree(conv, given, fixed, returned.first()).map_err(|why| {
         let which = (0..args.len()).find(|n| agree(conv, &given[..=*n], fixed, returned.first()).is_err()).map_or(result, |n| args[n]);
@@ -99,6 +127,24 @@ fn agreed(cx: &Cx, args: &[Lay], fixed: Option<usize>, result: Lay) -> Result<Ag
         };
         (which, why)
     })
+}
+fn pointers_within(cx: &Cx, ty: Ty, most: u32) -> u32 {
+    let deepest = |tys: &mut dyn Iterator<Item = Ty>| tys.map(|t| pointers_within(cx, t, most)).max().unwrap_or(0);
+    let next = |t: Ty| if most == 0 { 1 } else { 1 + pointers_within(cx, t, most - 1) };
+    match ty.kind() {
+        TyKind::Ptr(t) | TyKind::MutRef(t) | TyKind::View(t) | TyKind::Slice(t) => next(t),
+        TyKind::Str => 1,
+        TyKind::Array(t, _) => pointers_within(cx, t, most),
+        TyKind::Tuple(tys) => deepest(&mut tys.iter().copied()),
+        TyKind::Adt(d, _) if cx.p.lang.items.get(&dream_base::sym::CSTR) == Some(&d) => 1,
+        TyKind::Adt(d, _) if cx.p.lang.items.get(&dream_base::sym::C_FUNCTION) == Some(&d) || cx.p.adts[&d].c == Some(CKind::Opaque) => 0,
+        TyKind::Adt(_, args) => match &cx.layout(ty).kind {
+            Kind::Struct(fields) => deepest(&mut fields.iter().map(|f| f.lay.ty)),
+            _ => deepest(&mut args.iter().copied()),
+        },
+        TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Simd(..) => 0,
+        _ => DEEP,
+    }
 }
 fn refusal(cx: &Cx, l: Lay, why: &str) -> String {
     format!("a value of type `{}` cannot be passed to C or returned from it: {why}", cx.p.ty_str(l.ty))
@@ -283,7 +329,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let (known, unknown) = (self.b.join(0), self.b.join(0));
         self.b.set_cold(unknown);
         let block = self.b.ins(Inst::ThreadPtr);
-        let block = self.b.cast(CastOp::PtrToInt, Type::I64, block);
+        let block = match self.cx.opts.target.os {
+            Os::Windows => self.b.load(Type::I64, block, 0, Mem::natural(Type::I64)),
+            _ => self.b.cast(CastOp::PtrToInt, Type::I64, block),
+        };
         let none = self.b.i64(0);
         let is_unknown = self.b.cmp(Cc::Eq, block, none);
         self.b.branch(is_unknown, unknown, known, Hint::Unlikely);
@@ -331,13 +380,25 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
     }
     fn padded(&mut self, l: Lay) -> Addr {
+        self.placed(l, WORD as u32)
+    }
+    fn placed(&mut self, l: Lay, align: u32) -> Addr {
         let size = l.size.next_multiple_of(WORD).max(WORD);
-        Addr::slot(self.b.slot(size, l.align.max(WORD as u32)))
+        Addr::slot(self.b.slot(size, l.align.max(align)))
+    }
+    fn lent_to_c(&mut self, l: Lay) -> Addr {
+        self.placed(l, if self.cx.opts.target.os == Os::Windows { 16 } else { WORD as u32 })
     }
     fn words(&mut self, l: Lay, p: Place, pieces: &[Word], out: &mut Vec<Value>) {
         if !is_record(self.cx, l) {
             let v = self.read(p, l)[0];
-            let v = if pieces[0].ty == self.b.ty(v) { v } else if pieces[0].ty == Type::I8 { self.b.cast(CastOp::Zext, Type::I8, v) } else { self.widened(l, v) };
+            let ty = self.b.ty(v);
+            let v = match pieces.first() {
+                Some(p) if p.ty == ty => v,
+                Some(p) if p.ty.is_gpr() && !ty.is_gpr() => self.b.cast(CastOp::Bitcast, p.ty, v),
+                Some(p) if p.ty == Type::I8 => self.b.cast(CastOp::Zext, Type::I8, v),
+                _ => self.widened(l, v),
+            };
             out.push(v);
             return;
         }
@@ -434,15 +495,22 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let Some(a) = self.agreement(&lays, fixed, l) else { return self.dead_place(l) };
         let mut v = vec![];
         let returned = matches!(a.result, Way::Address).then(|| {
-            let at = self.padded(l);
+            let at = self.lent_to_c(l);
             v.push(self.pointer(at));
             at
         });
+        let mut lent = Lent::default();
+        let within = |cx: &Cx, l: Lay, passes_alone: bool| match pointers_within(cx, l.ty, DEEP) {
+            0 => 0,
+            n if passes_alone => n,
+            _ => DEEP,
+        };
         for ((p, l), way) in given.into_iter().zip(&a.args) {
+            lent.add(v.len(), within(self.cx, l, !is_record(self.cx, l)), false);
             match way {
                 Way::Pieces(pieces) => self.words(l, p, pieces, &mut v),
                 Way::Address => {
-                    let at = self.padded(l);
+                    let at = self.lent_to_c(l);
                     self.put(at, p, l);
                     v.push(self.pointer(at));
                 }
@@ -451,7 +519,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if a.sig.params.last().is_some_and(|p| p.has(Param::VECTOR_COUNT)) {
             v.push(self.b.iconst(Type::I32, a.vector_registers() as i64));
         }
-        let r = self.call_c_on_stack(pointer, name, kept(a.sig.clone()), &v, manner);
+        lent.add(v.len(), within(self.cx, l, !is_record(self.cx, l)), true);
+        let r = self.call_c_on_stack(pointer, name, kept(a.sig.clone()), &v, manner, lent);
         match (&a.result, returned) {
             (_, Some(at)) => self.taken(at, l, dst),
             (Way::Pieces(pieces), _) => self.from_words(l, pieces, &r, dst),
@@ -468,7 +537,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         };
         self.b.call(callee, v, &sig.rets)
     }
-    fn call_c_on_stack(&mut self, pointer: Option<Value>, name: Symbol, sig: &'static Sig, v: &[Value], manner: Manner) -> Vals {
+    fn call_c_on_stack(&mut self, pointer: Option<Value>, name: Symbol, sig: &'static Sig, v: &[Value], manner: Manner, lent: Lent) -> Vals {
         let way = if manner == Manner::Waits { self.cx.lang.beside } else { self.cx.lang.through };
         if way.is_none() || self.cx.opts.target.form == Form::Static || name.as_str().ends_with('@') {
             return self.call_c_here(pointer, name, sig, v);
@@ -492,7 +561,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let env = self.b.cast(CastOp::PtrToInt, Type::I64, env);
         let word = self.lay(Ty::USIZE);
         let given = |v: Value| Operand { place: Place::Val(Vals::of(&[v])), lay: word, mode: Mode::Read };
-        let changes_itself = manner != Manner::Waits;
+        let changes_itself = manner != Manner::Waits && self.cx.opts.target.os != Os::Windows;
         let part = if changes_itself { Part::AwayOnStack(name, sig) } else { Part::Away(name, sig) };
         let (thunk, thunk_sig) = self.cx.inst(InstKey { def: DefId::NONE, part, args: &[] });
         if changes_itself {
@@ -505,7 +574,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let code = self.b.ins(Inst::FuncAddr(thunk));
             let code = self.b.cast(CastOp::PtrToInt, Type::I64, code);
             let answer = self.lay(if manner == Manner::Waits { Ty::BOOL } else { Ty::UNIT });
-            let done = self.call_def(way, &[], vec![given(code), given(env)], answer, None, 0);
+            let mut args = vec![given(code), given(env)];
+            if manner == Manner::Waits {
+                args.extend([lent.pointers, lent.deeper].map(|word| given(self.b.i64(word as i64))));
+            }
+            let done = self.call_def(way, &[], args, answer, None, 0);
             if manner == Manner::Waits {
                 let done = self.read(done, answer)[0];
                 let results = self.b.join(0);
@@ -549,6 +622,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         };
         let sig = Sig { conv: conv_of(self.cx.opts.target), ..Sig::default() };
         let (f, _) = self.cx.inst(InstKey { def: DefId::NONE, part: Part::Import(name, kept(sig)), args: &[] });
+        if self.cx.opts.target.os == Os::Windows {
+            return Place::Val(Vals::of(&[self.b.ins(Inst::FuncAddr(f))]));
+        }
         let g = self.cx.global(Global { name: format!("place.{name}"), data: vec![0; 8], align_log2: 3, writable: true, relocs: vec![(0, Sym::Func(f), 0)], ..Global::default() });
         let p = self.b.ins(Inst::GlobalAddr(g, 0));
         Place::Val(Vals::of(&[self.b.load(Type::PTR, p, 0, Mem::natural(Type::PTR))]))

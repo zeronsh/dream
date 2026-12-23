@@ -1,0 +1,72 @@
+use super::{Folders, Wanted};
+use crate::cli::Options;
+use dream_link::{LIBC, SharedLibrary};
+use dream_obj::Os;
+use std::path::{Path, PathBuf};
+
+const UCRT: &str = "ucrtbase.dll";
+const KNOWN_FILES: [(&str, &str); 2] = [(LIBC, UCRT), ("m", UCRT)];
+const FUNCTIONS_OF_UCRT: &str = include_str!("../ucrtbase.txt");
+const ONLY_NAMES: [&str; 2] = ["api-ms-win-", "ext-ms-"];
+const WRITTEN_IN_HEADERS: [&str; 20] = [
+    "printf", "fprintf", "sprintf", "snprintf", "vprintf", "vfprintf", "vsprintf", "vsnprintf", "scanf", "fscanf", "sscanf", "vscanf", "vfscanf", "vsscanf", "wprintf", "fwprintf", "swprintf", "wscanf", "fwscanf", "swscanf",
+];
+
+fn file_of(name: &str) -> String {
+    let known = KNOWN_FILES.iter().find(|k| k.0 == name).map(|k| k.1.to_owned());
+    known.unwrap_or_else(|| if name.to_ascii_lowercase().ends_with(".dll") { name.to_owned() } else { format!("{name}.dll") })
+}
+
+fn is_program(path: &Path) -> bool {
+    use std::io::Read;
+    let mut head = [0; 2];
+    std::fs::File::open(path).is_ok_and(|mut f| f.read_exact(&mut head).is_ok() && head == *b"MZ")
+}
+
+fn is_only_a_name(name: &str) -> bool {
+    ONLY_NAMES.iter().any(|n| name.to_ascii_lowercase().starts_with(n))
+}
+
+fn unseen(name: &str) -> SharedLibrary {
+    let file = file_of(name);
+    if file == UCRT { SharedLibrary::with_functions(name, &file, FUNCTIONS_OF_UCRT.lines()) } else { SharedLibrary::unchecked(name, &file) }
+}
+
+pub fn find(folders: Folders<'_>, name: &str) -> Option<PathBuf> {
+    let file = file_of(name);
+    folders.iter().cloned().chain(dream_base::system::folder_of_libraries()).map(|d| d.join(&file)).find(|p| is_program(p))
+}
+
+pub fn library(folders: Folders<'_>, name: &str, is_here: bool) -> Result<SharedLibrary, String> {
+    if let Some(path) = find(folders, name) {
+        let bytes = std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        let file = path.file_name().and_then(|f| f.to_str()).ok_or("the file of a library needs a name in UTF-8")?;
+        return SharedLibrary::read_of_windows(name, file, &bytes).ok_or_else(|| format!("{} is no shared library for this target", path.display()));
+    }
+    if !is_here || is_only_a_name(name) {
+        return Ok(unseen(name));
+    }
+    Err(format!("the library `{name}` is not installed: there is no `{}` in the folder of the system; `--library-path=FOLDER` names another one", file_of(name)))
+}
+
+pub fn check_functions(imports: &[Wanted<'_>]) -> Result<(), String> {
+    match imports.iter().find(|i| i.2) {
+        Some((symbol, ..)) => Err(format!("Windows starts no program that names a function it lacks, so `{symbol}` cannot be `@optional`: open its library with `Library.open` and ask that")),
+        None => Ok(()),
+    }
+}
+
+pub fn is_written_in_headers(library: &SharedLibrary, symbol: &str) -> bool {
+    library.file == UCRT && WRITTEN_IN_HEADERS.contains(&symbol)
+}
+
+pub fn add_folders_of_libraries(o: &Options) {
+    if o.target.os != Os::Windows || o.library_path.is_empty() {
+        return;
+    }
+    let before = std::env::var_os("PATH").unwrap_or_default();
+    let whole = o.library_path.iter().filter_map(|p| dream_base::system::whole(p).ok());
+    if let Ok(all) = std::env::join_paths(whole.chain(std::env::split_paths(&before))) {
+        unsafe { std::env::set_var("PATH", all) };
+    }
+}

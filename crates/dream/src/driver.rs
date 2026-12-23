@@ -145,7 +145,9 @@ fn compile(o: &Options) -> Result<ExitCode, String> {
         eprint!("{}", timings.table());
     }
     diagnostics::summarize();
-    match (result?, o.command) {
+    let result = result?;
+    foreign::add_folders_of_libraries(o);
+    match (result, o.command) {
         (Built::Program(program), Command::Bench) => {
             let ended = bench::run(&program.path, &o.program_args);
             process::forget_program(o, &program.path);

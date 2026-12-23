@@ -661,7 +661,7 @@ impl Frames<X64> for Compiler64<'_> {
                     self.a.lea(Sz::Q, r, Mem::base(r, off));
                 }
             }
-            Kind::FuncAddr if self.is_import(FuncId(i.aux as u32)) => panic!("the address of a function of a library is in a slot"),
+            Kind::FuncAddr if self.is_import(FuncId(i.aux as u32)) => self.a.mov(Sz::Q, r, Mem::sym(Sym::Func(FuncId(i.aux as u32)), 0)),
             Kind::FuncAddr => self.a.mov_addr(r, obj::RelocTarget::Sym(Sym::Func(FuncId(i.aux as u32))), 0),
             Kind::Ctx => self.a.mov(Sz::Q, r, CTX),
             Kind::Load => {

@@ -17,7 +17,7 @@ const STACK_RESERVED: u64 = 8 << 20;
 const STACK_AT_ONCE: u64 = 64 << 10;
 const OWN_LIBRARY: &str = "kernel32";
 const SIZE_OF_THREAD_BLOCKS: u64 = 2048;
-const EMPTY_THREAD_BLOCK: u64 = 256;
+const FIRST_THREAD_BLOCK: u64 = 256;
 const DIRECTORY_OF_THREAD_BLOCKS: u64 = 40;
 const DESCRIPTOR: usize = 20;
 const ALIGNED_TO_64: u64 = 64;
@@ -93,6 +93,7 @@ impl<'a> Imports<'a> {
         for &f in externs {
             let (symbol, library) = extern_of(&p.module.decls[f].name).expect("imports have the prefix");
             let library = library.ok_or_else(|| LinkError::UnknownSymbol { symbol: symbol.into(), library: "?".into() })?;
+            let library = p.needs.libraries.iter().find(|l| l.name == library).map_or(library, |l| l.file.strip_suffix(".dll").unwrap_or(&l.file));
             let l = i.libraries.iter().position(|l| l.0 == library).unwrap_or_else(|| {
                 i.libraries.push((library, vec![]));
                 i.libraries.len() - 1
@@ -381,7 +382,7 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     put(relocs.offset as usize, &relocation_table);
     debug_blobs.iter().for_each(|(at, blob)| put(*at, blob));
     let index_of_blocks = BASE + zeroed.address;
-    let template = index_of_blocks + EMPTY_THREAD_BLOCK;
+    let template = index_of_blocks + FIRST_THREAD_BLOCK;
     put((directory - readonly.address + readonly.offset) as usize, &[template, template + SIZE_OF_THREAD_BLOCKS, index_of_blocks, 0, (ALIGNED_TO_16 as u64) << 32].map(u64::to_le_bytes).concat());
     if has_symbols {
         put(names_offset - 4, &((file_size - names_offset + 4) as u32).to_le_bytes());

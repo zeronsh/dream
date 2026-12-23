@@ -1,0 +1,50 @@
+@trusted
+
+use std.c.{CStr, Foreign}
+
+foreign "c" {
+    fn pipe(mut ends: [i32]) -> i32
+    fn write(fd: i32, text: CStr, size: usize) -> isize
+        needs Io
+    fn read(fd: i32, mut into: [u8], size: usize) -> isize
+        needs Io
+}
+
+const SIZE: usize = 300_000
+
+fn writes(into: i32)
+    needs Foreign, Io
+{
+    provide Alloc = SharedArena.new()
+    for i in 0..3u32 {
+        let line = "{i}".repeat(SIZE / 2)
+        write(into, "{line}{line}", SIZE)
+    }
+}
+
+fn reads(from: i32) -> usize
+    needs Foreign, Io
+{
+    provide Alloc = SharedArena.new()
+    var (wrong, got) = (0usize, 0usize)
+    while got < 3 * SIZE {
+        var part = [0u8; 5000]
+        let n = read(from, mut part, 5000)
+        let other = "{got}".repeat(20000)
+        if other.len < 20000 { wrong += 1 }
+        for b in part[..n as usize] {
+            if b != b'0' + (got / SIZE) as u8 { wrong += 1 }
+            got += 1
+        }
+    }
+    wrong
+}
+
+fn main()
+    needs Out, Foreign, Io
+{
+    var ends = [0i32; 2]
+    pipe(mut ends)
+    let (_, wrong) = Io.both(|| writes(ends[1]), || reads(ends[0]))
+    Out.println("{wrong} wrong")
+}

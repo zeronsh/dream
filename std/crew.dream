@@ -1,8 +1,8 @@
 use std.intrinsics.{
     addr_of, atomic_add, atomic_cas, atomic_load, atomic_peek, atomic_store, atomic_sub,
-    atomic_xchg, fn_addr, int_to_ptr, on_windows, pause, slice_ptr, str_bytes
+    atomic_xchg, fn_addr, int_to_ptr, on_libc, on_windows, pause, slice_ptr, str_bytes
 }
-use std.ring.{READ, Request}
+use std.ring.{CALL, READ, Request}
 use std.rt.{args, map_memory, unmap_memory}
 use std.sync.{end_turn, futex_wait, futex_wake, take_turn}
 use std.sys
@@ -260,7 +260,13 @@ fn help(place: usize) -> usize {
         end_turn(turn)
         if at != 0 {
             let errand = errand_at(at)
-            addr_of(errand.place().slip.result).store(errand.peek().request.act())
+            let request = errand.peek().request
+            let result = if on_libc() && on_windows() && request.code == CALL {
+                windows.call_c(request.at)
+            } else {
+                request.act()
+            }
+            addr_of(errand.place().slip.result).store(result)
             if on_windows() { is_over(doing_of(c, helper), at) }
             drop_in(crew, addr_of(errand.place().slip).address())
             continue

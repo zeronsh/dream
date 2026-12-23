@@ -1,6 +1,6 @@
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, atomic_sub, black_box,
-    call_addr, fn_addr, int_to_ptr, is_associative, on_macos, on_windows, publish, size_of,
+    call_addr, fn_addr, int_to_ptr, is_associative, on_libc, on_macos, on_windows, publish, size_of,
     slice_ptr, thread_ptr
 }
 use std.alloc.empty_cache
@@ -84,7 +84,8 @@ pub fn start_thread(code: usize, arg: usize) -> bool {
 
 @internal
 pub fn start_helper(code: usize, arg: usize) -> usize {
-    prepare_thread(code, arg, HELPER_STACK_BYTES, HELPER_SCRATCH_BYTES)
+    let stack = if on_windows() && on_libc() { STACK_BYTES } else { HELPER_STACK_BYTES }
+    prepare_thread(code, arg, stack, HELPER_SCRATCH_BYTES)
 }
 
 @internal

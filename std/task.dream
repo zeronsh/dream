@@ -12,8 +12,8 @@ use std.crew.{
 use std.port
 use std.port.Operation
 use std.ring.{
-    AT_ITS_PLACE, READ, FOREVER, ONLY_DATA, OPEN, POLL, RECEIVE, Request, Ring, SEND, SYNC, WHOLE,
-    WRITE, WRITE_PARTS
+    AT_ITS_PLACE, CALL, FOREVER, ONLY_DATA, OPEN, POLL, RECEIVE, Request, Ring, SEND, SYNC, WHOLE,
+    WRITE, WRITE_PARTS, READ
 }
 use std.rt.{c_str, env_block, map_memory, unmap_memory}
 use std.sync.Confined
@@ -878,7 +878,7 @@ fn kept_place(f: ptr<Fiber>, at: usize) -> usize {
 }
 
 fn has_an_end(request: Request) -> bool {
-    if request.fd < 0 { return request.code != OPEN }
+    if request.fd < 0 { return request.code != OPEN && !(on_libc() && request.code == CALL) }
     var stat = [0u64; 18]
     let into = addr_of_mut(mut stat)
     if sys.describe_file(request.fd as usize, into.address()) < 0 { return true }
@@ -2262,10 +2262,10 @@ test "an error that comes first ends a race too" {
         Cancelled => { seen = 2; 0 }
     }
     expect seen == 1
-    let late = Io.within(seconds(3), || Io.race(
-        || { Io.sleep(seconds(9))?; 1 },
-        || { Io.sleep(seconds(8))?; 2 }
-    )?)?
+    let late = Io.within(
+        seconds(3),
+        || Io.race(|| { Io.sleep(seconds(9))?; 1 }, || { Io.sleep(seconds(8))?; 2 })?
+    )?
     expect late == None
     Io.yield()?
 }
@@ -2525,6 +2525,10 @@ fn pausing(me: usize) -> ptr<Fiber> {
 }
 
 @internal
+@inline
+pub fn stands_on_own_stack() -> bool { current() == owner_of_stack() }
+
+@internal
 pub fn is_below_c() -> bool {
     let me = current()
     me != 0 && owner_of_stack() == me && fiber_at(me).peek().memory != 0
@@ -2541,20 +2545,129 @@ pub fn free_stack(owner: usize) -> usize { fiber_at(owner).peek().stack_at - 256
 pub fn on_own_stack(code: usize, env: usize) {
     let me = current()
     let owner = owner_of_stack()
-    var job = [code, env, 0]
+    var job = [code, env, 0, 0]
     let at = addr_of_mut(mut job).cast<usize>()
     let free = if me == owner { at.address() - 4096 } else { fiber_at(owner).peek().stack_at - 256 }
     let top = free & ~63
+    let first = sys.prepare_stack(top, 0, 0, fn_addr(run_on_own_stack))
+    if on_windows() { copy_limits(fiber_at(owner).peek().stack_at, first) }
     thread_ptr().add(STACK_WORD).store(me)
-    switch_stack(at.add(2), sys.prepare_stack(top, 0, 0, fn_addr(run_on_own_stack)), at.address())
+    switch_stack(at.add(2), first, at.address())
+    if on_windows() { copy_limits(at.add(3).load(), fiber_at(owner).peek().stack_at) }
     thread_ptr().add(STACK_WORD).store(owner)
+}
+
+@inline
+fn copy_limits(from: usize, to: usize) {
+    int_to_ptr<[usize; 3]>(to).store(int_to_ptr<[usize; 3]>(from).load())
 }
 
 fn run_on_own_stack(at: usize) -> usize {
     let job = int_to_ptr<usize>(at)
     call_addr(job.load(), job.add(1).load())
-    var left = 0usize
-    switch_stack(addr_of_mut(mut left), job.add(2).load(), 0)
+    switch_stack(job.add(3), job.add(2).load(), 0)
+}
+
+@internal
+@sealed
+pub struct Apart {
+    start: [usize; 2]
+    size: [usize; 2]
+    memory: [usize; 2]
+    class: [u32; 2]
+}
+
+@internal
+pub fn uses_scratch() -> bool {
+    let start = fiber_at(current()).peek().scratch_start
+    thread_ptr().add(1).load() > start[0] || thread_ptr().add(6).load() > start[1]
+}
+
+@internal
+pub fn put_scratch_apart(env: usize, pointers: usize, deeper: usize) -> Apart {
+    let f = fiber_at(current())
+    var apart = Apart { start: [0; 2], size: [0; 2], memory: [0; 2], class: [0; 2] }
+    for i in 0..2usize {
+        let end = thread_ptr().add(1 + i * 5).load()
+        let start = min(f.peek().scratch_start[i], end)
+        let size = end - start
+        apart.start[i] = start
+        if size == 0 { continue }
+        let (memory, class) = if size < LARGEST_KEPT {
+            active_loop().change(|mut s| s.stack_for(size + 1))
+        } else {
+            (map_memory(size + 1), 0)
+        }
+        int_to_ptr<u8>(memory).copy_from(int_to_ptr<u8>(start), size)
+        apart.size[i] = size
+        apart.memory[i] = memory
+        apart.class[i] = class
+        addr_of(f.place().scratch_start).cast<usize>().add(i).store(end)
+    }
+    each_pointer(env, pointers, |cell, k| {
+        translate(cell, apart.start, apart.size, apart.memory)
+        if deeper >> k & 1 != 0 {
+            translate(int_to_ptr<usize>(cell.load()), apart.start, apart.size, apart.memory)
+        }
+    })
+    apart
+}
+
+@internal
+pub fn take_scratch_back(apart: Apart, env: usize, pointers: usize, deeper: usize) {
+    let f = fiber_at(current())
+    each_pointer(env, pointers, |cell, k| {
+        if deeper >> k & 1 != 0 {
+            translate(int_to_ptr<usize>(cell.load()), apart.memory, apart.size, apart.start)
+        }
+        translate(cell, apart.memory, apart.size, apart.start)
+    })
+    for i in 0..2usize {
+        let (size, memory) = (apart.size[i], apart.memory[i])
+        if size == 0 { continue }
+        int_to_ptr<u8>(apart.start[i]).copy_from(int_to_ptr<u8>(memory), size)
+        addr_of(f.place().scratch_start).cast<usize>().add(i).store(apart.start[i])
+        if apart.class[i] == 0 {
+            unmap_memory(memory, size + 1)
+        } else {
+            active_loop().change(|mut s| s.free_stack(memory, apart.class[i]))
+        }
+    }
+}
+
+fn each_pointer(env: usize, pointers: usize, visit: fn(ptr<usize>, usize)) {
+    const EACH_IN_ENV: usize = 64
+    var left = pointers
+    while left != 0 {
+        let k = left.trailing_zeros() as usize
+        visit(int_to_ptr<usize>(env + k * EACH_IN_ENV), k)
+        left &= left - 1
+    }
+}
+
+fn translate(at: ptr<usize>, from: [usize; 2], size: [usize; 2], to: [usize; 2]) {
+    if at.address() == 0 { return }
+    for i in 0..2usize {
+        let offset = at.load() -% from[i]
+        if size[i] != 0 && offset <= size[i] {
+            at.store(to[i] + offset)
+            return
+        }
+    }
+}
+
+@internal
+pub fn call_on_helper(job: usize) {
+    let cut = addr_of(fiber_at(current()).place().cut)
+    var before = NOT_CUT
+    loop {
+        before = min(before, cut.load())
+        cut.store(NOT_CUT)
+        let result = wait_for(Request { code: CALL, fd: -1, at: job })
+        before = min(before, cut.load())
+        cut.store(before)
+        if result != sys.cancelled() { return }
+    }
 }
 
 @internal

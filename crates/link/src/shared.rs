@@ -12,6 +12,12 @@ const HIDDEN: u16 = 0x8000;
 const FIRST_NAMED_VERSION: u16 = 2;
 const ANY_VERSION: u32 = 1 << 16;
 
+const PLACE_OF_HEADER: usize = 0x3c;
+const PE_X86_64: u16 = 0x8664;
+const PE_SECTION_SIZE: usize = 40;
+const PLACE_OF_EXPORTS: usize = 24 + 112;
+const EXECUTABLE: u32 = 0x2000_0000;
+
 const DT_HASH: u64 = 4;
 const DT_STRTAB: u64 = 5;
 const DT_SYMTAB: u64 = 6;
@@ -114,6 +120,10 @@ impl SharedLibrary {
         Some(SharedLibrary { file: s.install_name.clone(), current: s.versions, reexported: s.reexported.clone(), symbols: Symbols::Stubs(s), ..SharedLibrary::unchecked(name, "") })
     }
 
+    pub fn with_functions<'a>(name: &str, file: &str, functions: impl Iterator<Item = &'a str>) -> SharedLibrary {
+        SharedLibrary { name: name.into(), file: file.into(), symbols: Symbols::Table(functions.map(|f| (f.into(), (SymbolKind::Function, 0))).collect()), ..Default::default() }
+    }
+
     pub fn read(name: &str, file: &str, bytes: &[u8]) -> Option<SharedLibrary> {
         if !bytes.starts_with(b"\x7fELF") {
             return dylib::read(name, file, bytes);
@@ -182,6 +192,43 @@ impl SharedLibrary {
         }
         let own = entries.get(&DT_SONAME).and_then(|o| text(*o));
         Some(SharedLibrary { name: name.into(), file: own.unwrap_or(file).into(), symbols: Symbols::Table(known), versions, ..Default::default() })
+    }
+
+    pub fn read_of_windows(name: &str, file: &str, bytes: &[u8]) -> Option<SharedLibrary> {
+        let mut image = Image { bytes, segments: vec![] };
+        let header = image.u32(PLACE_OF_HEADER)? as usize;
+        if !bytes.starts_with(b"MZ") || bytes.get(header..header.checked_add(4)?)? != b"PE\0\0" || image.u16(header + 4)? != PE_X86_64 {
+            return None;
+        }
+        let (count, optional) = (image.u16(header + 6)? as usize, image.u16(header + 20)? as usize);
+        let sections = header + 24 + optional;
+        let mut code = vec![];
+        for at in (0..count).map(|i| sections + i * PE_SECTION_SIZE) {
+            let [size, address, in_file, offset, flags] = [8, 12, 16, 20, 36].map(|o| image.u32(at + o));
+            let (size, address) = (size? as u64, address? as u64);
+            image.segments.push([address, size.min(in_file? as u64), offset? as u64]);
+            if flags? & EXECUTABLE != 0 {
+                code.push(address..address + size);
+            }
+        }
+        let (table, size) = (image.u32(header + PLACE_OF_EXPORTS)? as u64, image.u32(header + PLACE_OF_EXPORTS + 4)? as u64);
+        let mut known = FxHashMap::default();
+        if table != 0 {
+            let at = image.at(table)?;
+            let [count, functions, names, numbers] = [24, 28, 32, 36].map(|o| image.u32(at + o));
+            let count = count? as usize;
+            let place = |table: Option<u32>| if count == 0 { Some(0) } else { image.at(table? as u64) };
+            let (functions, names, numbers) = (place(functions)?, place(names)?, place(numbers)?);
+            for i in 0..count {
+                let place = image.at(image.u32(names + i * 4)? as u64)?;
+                let address = image.u32(functions + image.u16(numbers + i * 2)? as usize * 4)? as u64;
+                let is_function = (table..table + size).contains(&address) || code.iter().any(|c| c.contains(&address));
+                if let Some(name) = image.text(place, bytes.len()) {
+                    known.insert(name.into(), (if is_function { SymbolKind::Function } else { SymbolKind::Data }, 0));
+                }
+            }
+        }
+        Some(SharedLibrary { name: name.into(), file: file.into(), symbols: Symbols::Table(known), ..Default::default() })
     }
 
     pub fn is_checked(&self) -> bool {

@@ -1,6 +1,7 @@
 use std.intrinsics.{
-    addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, blank, int_to_ptr,
-    slice_from_raw, slice_ptr, str_from_bytes, thread_ptr, trap, windows_call
+    addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, blank, call_addr,
+    int_to_ptr, slice_from_raw, slice_ptr, str_from_bytes, thread_ptr, trap, windows_call,
+    windows_call_at
 }
 
 const RESERVE: usize = 0x2000
@@ -146,6 +147,8 @@ const ALL_TESTS: usize = 15
 const SEAT: usize = 16
 const BOARD: usize = 17
 const CALLS_OF_TEST: usize = 18
+const ERRNO_FUNCTION: usize = 19
+const ENDS_OF_THREADS_OF_C: usize = 20
 
 @cold
 @noinline
@@ -417,6 +420,164 @@ pub fn give_way() -> isize {
 
 pub fn process_id() -> u32 {
     windows_call("GetCurrentProcessId@kernel32", []) as u32
+}
+
+@internal
+pub fn prepare_thread_of_c(block: ptr<usize>, release: usize) -> bool {
+    const SCRATCH_BYTES: usize = 0x4000_0000
+    const LEAST_SCRATCH_BYTES: usize = 0x10_0000
+    const PAGE: usize = 4096
+    const KEPT_FOR_HANDLER: u32 = 0x8000
+    let ends = word_of_process(ENDS_OF_THREADS_OF_C)
+    var index = atomic_load(ends)
+    if index == 0 {
+        let fresh = (windows_call("FlsAlloc@kernel32", [release]) as u32 +% 1) as usize
+        if fresh == 0 { return false }
+        let (before, is_first) = atomic_cas(ends, 0usize, fresh)
+        if !is_first { windows_call("FlsFree@kernel32", [fresh - 1]) }
+        index = if is_first { fresh } else { before }
+    }
+    var size = SCRATCH_BYTES
+    var scratch = map_reserved(size)
+    while scratch < 0 && size > LEAST_SCRATCH_BYTES {
+        size /= 2
+        scratch = map_reserved(size)
+    }
+    if scratch < 0 { return false }
+    let start = scratch as usize
+    let middle = start + size / 2
+    forbid(middle - PAGE, PAGE)
+    forbid(start + size - PAGE, PAGE)
+    var limits = [0usize; 2]
+    let at = addr_of_mut(mut limits)
+    windows_call("GetCurrentThreadStackLimits@kernel32", [at.address(), at.address() + 8])
+    var kept = [KEPT_FOR_HANDLER]
+    windows_call("SetThreadStackGuarantee@kernel32", [addr_of_mut(mut kept).address()])
+    block.add(1).store(start)
+    block.add(2).store(start + size - PAGE)
+    block.add(5).store(at.load()[0] + 0x1_0000)
+    block.add(6).store(middle)
+    block.add(11).store(start)
+    block.add(12).store(middle)
+    block.add(14).store(1)
+    windows_call("FlsSetValue@kernel32", [index - 1, block.address()]) != 0
+}
+
+@internal
+pub fn forget_thread_of_c(block: ptr<usize>) {
+    block.store(0)
+    unmap(block.add(11).load())
+}
+
+fn runtime_of_c(name: [u8]) -> usize {
+    let library = b"ucrtbase.dll\0"
+    let place = windows_call("GetModuleHandleA@kernel32", [slice_ptr(library).address()])
+    if place == 0 { return 0 }
+    windows_call("GetProcAddress@kernel32", [place as usize, slice_ptr(name).address()]) as usize
+}
+
+fn place_of_errno() -> usize {
+    let known = word_of_process(ERRNO_FUNCTION)
+    if atomic_load(known) == 0 { atomic_store(known, runtime_of_c(b"_errno\0")) }
+    let code = atomic_load(known)
+    if code == 0 { 0 } else { windows_call_at(code, []) as usize }
+}
+
+@internal
+pub fn call_c(job: usize) -> isize {
+    let words = int_to_ptr<usize>(job)
+    call_addr(words.load(), words.add(1).load())
+    words.add(2).store(last_error_of_c() as usize)
+    let errno = place_of_errno()
+    if errno != 0 { words.add(3).store(int_to_ptr<u32>(errno).load() as usize) }
+    0
+}
+
+@internal
+pub fn set_errors_of_c(job: usize) {
+    let words = int_to_ptr<usize>(job)
+    let errno = place_of_errno()
+    if errno != 0 { int_to_ptr<u32>(errno).store(words.add(3).load() as u32) }
+    windows_call("SetLastError@kernel32", [words.add(2).load()])
+}
+
+@internal
+@inline
+pub fn last_error_of_c() -> u32 { windows_call("GetLastError@kernel32", []) as u32 }
+
+@internal
+pub fn end_beside_c(code: usize) -> usize {
+    let exit = runtime_of_c(b"exit\0")
+    if exit != 0 { windows_call_at(exit, [code & 0xff]) }
+    end_process(code) as usize
+}
+
+@internal
+pub fn open_library(name: usize) -> usize {
+    const WITHOUT_WINDOW: usize = 1
+    var wide: [u16; PLACE_UNITS] = blank()
+    let at = addr_of_mut(mut wide).cast<u16>()
+    let count = widen(name, at, PLACE_UNITS)
+    if count < 0 {
+        windows_call("SetLastError@kernel32", [206])
+        return 0
+    }
+    for i in 0..count as usize {
+        if at.add(i).load() == b'/' as u16 { at.add(i).store(b'\\' as u16) }
+    }
+    at.add(count as usize).store(0)
+    var before = [0u32]
+    windows_call("SetThreadErrorMode@kernel32", [WITHOUT_WINDOW, addr_of_mut(mut before).address()])
+    let library = windows_call("LoadLibraryExW@kernel32", [at.address(), 0, 0])
+    let error = last_error_of_c()
+    windows_call("SetThreadErrorMode@kernel32", [addr_of(before).load()[0] as usize, 0])
+    windows_call("SetLastError@kernel32", [error as usize])
+    library as usize
+}
+
+@internal
+pub fn reason(into: usize) -> (u32, usize) {
+    const OF_THE_SYSTEM: usize = 0x1200
+    const ON_ONE_LINE: usize = 0xff
+    const MOST: usize = 512
+    let code = last_error_of_c()
+    var wide: [u16; MOST] = blank()
+    let at = addr_of_mut(mut wide).cast<u16>()
+    let count = windows_call("FormatMessageW@kernel32", [
+        OF_THE_SYSTEM | ON_ONE_LINE,
+        0,
+        code as usize,
+        0,
+        at.address(),
+        MOST,
+        0
+    ])
+    (code, narrow(at, count as u32 as usize, int_to_ptr<u8>(into)))
+}
+
+@internal
+pub fn find_in_library(place: usize, name: usize) -> usize {
+    const MOST: usize = 1024
+    if place != 0 { return windows_call("GetProcAddress@kernel32", [place, name]) as usize }
+    var all: [usize; MOST] = blank()
+    let at = addr_of_mut(mut all).cast<usize>()
+    var bytes = [0u32]
+    windows_call("K32EnumProcessModules@kernel32", [
+        THIS_PROCESS,
+        at.address(),
+        MOST * 8,
+        addr_of_mut(mut bytes).address()
+    ])
+    for i in 0..min(addr_of(bytes).load()[0] as usize / 8, MOST) {
+        let found = windows_call("GetProcAddress@kernel32", [at.add(i).load(), name])
+        if found != 0 { return found as usize }
+    }
+    0
+}
+
+@internal
+pub fn close_library(place: usize) {
+    if place != 0 { windows_call("FreeLibrary@kernel32", [place]) }
 }
 
 fn widen(from: usize, into: ptr<u16>, room: usize) -> isize {

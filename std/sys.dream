@@ -3191,12 +3191,18 @@ pub fn leaving(code: usize) -> usize {
 }
 
 @noinline
-fn leave(code: usize) { on_own_stack(fn_addr(end_beside_c), code) }
+fn leave(code: usize) {
+    if on_windows() && stands_on_own_stack() { windows.end_beside_c(code) }
+    on_own_stack(fn_addr(end_beside_c), code)
+}
 
-fn end_beside_c(code: usize) -> usize { c_call("exit", code, 0, 0, 0, 0, 0) as usize }
+fn end_beside_c(code: usize) -> usize {
+    if on_windows() { return windows.end_beside_c(code) }
+    c_call("exit", code, 0, 0, 0, 0, 0) as usize
+}
 
 use std.intrinsics.fn_addr
-use std.task.on_own_stack
+use std.task.{on_own_stack, stands_on_own_stack}
 
 pub fn place_of_roots(turn: usize) -> Option<str> {
     if on_macos() { return if turn == 0 { Some("/etc/ssl/cert.pem") } else { None } }

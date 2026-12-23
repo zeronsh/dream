@@ -62,6 +62,7 @@ pub const MOVE_TO_FREE: u32 = 84
 pub const OPEN_NAMELESS: u32 = 85
 pub const REMOVE_INSIDE: u32 = 86
 pub const OPEN_FOLDER_INSIDE: u32 = 87
+pub const CALL: u32 = 88
 
 pub const HERE: i32 = -100
 pub const HERE_AS_LENGTH: usize = 0xffff_ff9c

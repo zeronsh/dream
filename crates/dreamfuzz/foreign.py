@@ -13,9 +13,17 @@ SIGNATURES = 150
 ARM = platform.machine() == "arm64"
 SHARED = "dylib" if ARM else "so"
 HERE = "@loader_path" if ARM else "$ORIGIN"
-COMPILERS = ["clang"] if ARM else ["gcc", "clang"]
+WINDOWS = os.name == "nt" or os.environ.get("DREAM_FUZZ_TARGET") == "x86_64-windows"
+ON_WINDOWS = os.name == "nt"
+WITH_CL = ON_WINDOWS and not os.environ.get("DREAM_FUZZ_GCC")
+COMPILERS = ["cl"] if WITH_CL else ["x86_64-w64-mingw32-gcc", "clang --target=x86_64-w64-mingw32"] if WINDOWS else ["clang"] if ARM else ["gcc", "clang"]
+MEMBERS_OF_CL = {"v4f32": ("__m128", "m128_f32"), "v2f64": ("__m128d", "m128d_f64"), "v4i32": ("__m128i", "m128i_i32"), "v16u8": ("__m128i", "m128i_u8"), "v8f32": ("__m256", "m256_f32"), "v4i64": ("__m256i", "m256i_i64")}
 INTS = {"i8": ("int8_t", 8, True), "i16": ("int16_t", 16, True), "i32": ("int32_t", 32, True), "i64": ("int64_t", 64, True), "isize": ("ptrdiff_t", 64, True), "u8": ("uint8_t", 8, False), "u16": ("uint16_t", 16, False), "u32": ("uint32_t", 32, False), "u64": ("uint64_t", 64, False), "usize": ("size_t", 64, False)}
 SAVED = ["rbx", "rbp", "r12", "r13", "r14", "r15"]
+
+
+def cl_changes_as_float(v):
+    return v & 0x7FC00000 == 0x7F800000 and v & 0x3FFFFF != 0
 
 
 class Int:
@@ -25,7 +33,8 @@ class Int:
 
     def value(self, r):
         low, high = (-(1 << self.bits - 1), (1 << self.bits - 1) - 1) if self.signed else (0, (1 << self.bits) - 1)
-        return r.choice([0, 1, high, low + (self.bits == 64 and self.signed), r.randint(low + 1, high), r.randint(low + 1, high), r.randint(max(low, -100), 100)])
+        v = r.choice([0, 1, high, low + (self.bits == 64 and self.signed), r.randint(low + 1, high), r.randint(low + 1, high), r.randint(max(low, -100), 100)])
+        return v & ~0x7F800000 if WITH_CL and self.bits == 32 and cl_changes_as_float(v) else v
 
     def in_dream(self, v):
         return f"({v}{self.dream})" if v < 0 else f"{v}{self.dream}"
@@ -170,13 +179,23 @@ class Vector:
         return f"Simd.load([{', '.join(self.of.in_dream(x) for x in v)}])"
 
     def in_c(self, v):
-        return f"(({self.c}){{{', '.join(self.of.in_c(x) for x in v)}}})"
+        items = ", ".join(self.of.in_c(x) for x in v)
+        return f"make_{self.c}({items})" if WITH_CL else f"(({self.c}){{{items}}})"
+
+    def declared_in_c(self):
+        if not WITH_CL:
+            return f"typedef {self.of.c} {self.c} __attribute__((vector_size({self.size})));\n"
+        of, member = MEMBERS_OF_CL[self.c]
+        given = ", ".join(f"{self.of.c} a{i}" for i in range(self.lanes))
+        stored = " ".join(f"v.{member}[{i}] = a{i};" for i in range(self.lanes))
+        return f"typedef {of} {self.c};\nstatic {self.c} make_{self.c}({given}) {{ {self.c} v; {stored} return v; }}\n"
 
     def tests(self, at, v, g):
         return [f"{at}.lane({i}) == {self.of.in_dream(x)}" for i, x in enumerate(v)]
 
     def c_tests(self, at, v):
-        return [f"{at}[{i}] == {self.of.in_c(x)}" for i, x in enumerate(v)]
+        member = f".{MEMBERS_OF_CL[self.c][1]}" if WITH_CL else ""
+        return [f"{at}{member}[{i}] == {self.of.in_c(x)}" for i, x in enumerate(v)]
 
     def promoted(self):
         return self.c
@@ -220,6 +239,10 @@ def clang_loses_half(fields):
     stored = max((t for _, t in fields), key=lambda t: (t.align, t.size))
     kept, all_floats = set(floats(stored)), {x for _, t in fields for x in floats(t)}
     return any((e, 4) in kept and (e + 4, 4) not in kept and ((e, 8) in all_floats or (e + 4, 4) in all_floats) for e in (0, 8))
+
+
+def cl_starts_at_the_wrong_place(last_fixed):
+    return WITH_CL and isinstance(last_fixed, Struct)
 
 
 class Struct:
@@ -280,6 +303,10 @@ class Struct:
         marks = ["packed"] * self.packed + [f"aligned({self.least})"] * (self.least > 1)
         fields = "".join(f"    {t.of.c} {f}[{t.n}];\n" if isinstance(t, Array) else f"    {t.c} {f};\n" for f, t in self.fields)
         word = "union" if self.union else "struct"
+        if WITH_CL:
+            aligned = f"__declspec(align({self.least})) " if self.least > 1 else ""
+            text = f"typedef {word} {aligned}{self.name} {{\n{fields}}} {self.name};\n"
+            return f"#pragma pack(push, 1)\n{text}#pragma pack(pop)\n" if self.packed else text
         return f"typedef {word} {f'__attribute__(({chr(44).join(marks)})) ' if marks else ''}{self.name} {{\n{fields}}} {self.name};\n"
 
 
@@ -287,7 +314,7 @@ class Batch:
     def __init__(self, seed):
         self.r = r = random.Random(seed)
         self.wide = r.random() < 0.15
-        self.library = r.random() < 0.4
+        self.library = r.random() < 0.4 and not WINDOWS
         self.optimized = r.random() < 0.6
         self.compiler = r.choice(COMPILERS)
         self.c_level = r.choice(["-O0", "-O2", "-O2"])
@@ -327,6 +354,7 @@ class Batch:
                 continue
             at += t.size
             fields.append((f"f{k}", t))
+        packed = packed and not (WINDOWS and any(t.align >= 16 for _, t in fields))
         fields = fields or [("f", r.choice([Int("i32"), Float(32), Int("u8")]))]
         if union and not ARM and clang_loses_half(fields):
             fields = fields[:1]
@@ -373,6 +401,8 @@ class Batch:
             values, result = [t.value(r) for t in args], ret and ret.value(r)
             variadic = r.random() < 0.15 and args and not any(isinstance(t, Vector) and t.size == 32 and not ARM or isinstance(t, Struct) and t.align >= (32 if ARM else 16) for t in args)
             fixed = r.randrange(1, len(args) + 1) if variadic else len(args)
+            if variadic and cl_starts_at_the_wrong_place(args[fixed - 1]):
+                variadic, fixed = False, len(args)
             c_ret = ret.c if ret else "void"
             params = ", ".join([f"{t.c} a{k}" for k, t in enumerate(args[:fixed])] + ["..."] * bool(variadic)) or "void"
             body = f"    va_list more;\n    va_start(more, a{fixed - 1});\n" * bool(variadic)
@@ -380,7 +410,10 @@ class Batch:
                 body += f"    {t.c} a{k} = ({t.c})va_arg(more, {t.promoted()});\n" if not isinstance(t, (Struct, Vector)) else f"    {t.c} a{k} = va_arg(more, {t.c});\n"
             body += "".join(f"    if (!({x})) wrong({i}, {k}, {n});\n" for k, (t, v) in enumerate(zip(args, values)) for n, x in enumerate(t.c_tests(f"a{k}", v)))
             body += "    va_end(more);\n" * bool(variadic) + (f"    return {ret.in_c(result)};\n" if ret else "")
-            c.append(f'__asm__("{ENTRY.format(i=i)}");\n__attribute__((visibility("hidden"))) {c_ret} real_f{i}({params}) {{\n{body}}}\n')
+            if WINDOWS:
+                c.append(f"{c_ret} real_f{i}({params}) {{\n{body}}}\n")
+            else:
+                c.append(f'__asm__("{ENTRY.format(i=i)}");\n__attribute__((visibility("hidden"))) {c_ret} real_f{i}({params}) {{\n{body}}}\n')
             by_mode = ", ".join([f"a{k}: {t.dream}" for k, t in enumerate(args[:fixed])] + ["..."] * bool(variadic))
             imports.append(f"    fn f{i}({by_mode})" + (f" -> {ret.dream}" if ret else "") + "\n")
             lets = "".join(f"    let a{k}: {t.dream} = {t.in_dream(v)}\n" for k, (t, v) in enumerate(zip(args, values)))
@@ -432,8 +465,9 @@ class Batch:
         return self.numbers + self.structs
 
     def in_c(self, parts):
-        vectors = "".join(f"typedef {v.of.c} {v.c} __attribute__((vector_size({v.size})));\n" for v in self.vectors)
-        types = vectors + "".join(t.declared_in_c() for t in self.types())
+        types = "".join(t.declared_in_c() for t in self.vectors + self.types())
+        if WINDOWS:
+            return HEAD_ON_WINDOWS + types + PROBE_ON_WINDOWS + "\n".join(parts)
         return HEAD + types + PROBE + "\n".join(parts)
 
     def in_dream(self, parts, imports, runs):
@@ -452,7 +486,7 @@ class Batch:
     def main_in_c(self, checks, exports):
         if not self.library:
             return None
-        vectors = "".join(f"typedef {v.of.c} {v.c} __attribute__((vector_size({v.size})));\n" for v in self.vectors)
+        vectors = "".join(v.declared_in_c() for v in self.vectors)
         extern = "void aim(void *);\nvoid probe(void);\nvoid wrong(int, int, int);\nint failures(void);\n"
         body = "    all_calls();\n" + "".join(exports)
         thread = f"static void *all(void *x) {{\n{body}    return x;\n}}\n"
@@ -546,6 +580,87 @@ DREAM_MAIN = """fn main()
 """
 
 
+HEAD_ON_WINDOWS = HEAD.replace("#include <pthread.h>\n", "#include <immintrin.h>\n")
+SAVED_ON_WINDOWS = ["rbx", "rbp", "rdi", "rsi", "r12", "r13", "r14", "r15"]
+VALUES_ON_WINDOWS = {r: 0x1111111111111111 * (k + 3) + k for k, r in enumerate(SAVED_ON_WINDOWS)}
+VECTORS_ON_WINDOWS = {k: 0x0101010101010101 * k + 0x40 for k in range(6, 16)}
+KEPT_ON_WINDOWS = 8 * len(SAVED_ON_WINDOWS) + 8 + 16 * len(VECTORS_ON_WINDOWS)
+PROBE_ON_WINDOWS = """
+static int failed;
+void wrong(int which, int at, int test) {
+    if (failed++ < 20) printf("wrong: signature %d, place %d, test %d\\n", which, at, test);
+    fflush(stdout);
+}
+int failures(void) { return failed; }
+void *pointer(size_t address) { return (void *)address; }
+void probe(void);
+extern void *target;
+static uint64_t shadow[""" + str(KEPT_ON_WINDOWS // 8) + """ * 1000];
+uint64_t *top = shadow;
+void changed(void) { wrong(-1, 0, 0); }
+void askew(void) { wrong(-2, 0, 0); }
+"""
+
+
+def assembled_on_windows():
+    ends = [8 * k for k in range(len(SAVED_ON_WINDOWS))]
+    at_return = 8 * len(SAVED_ON_WINDOWS)
+    vectors = {k: at_return + 8 + 16 * i for i, k in enumerate(VECTORS_ON_WINDOWS)}
+    lines = ["lea r11, [rsp + 8]", "test r11, 15", "jz aligned", "and rsp, -16", "sub rsp, 32", "call askew", "ud2", "aligned:"]
+    lines += ["ADDRESS r11, top", "mov r10, [r11]", f"add qword ptr [r11], {KEPT_ON_WINDOWS}"]
+    lines += [f"mov [r10 + {o}], {r}" for o, r in zip(ends, SAVED_ON_WINDOWS)] + [f"movups xmmword ptr [r10 + {o}], xmm{k}" for k, o in vectors.items()]
+    lines += [f"pop qword ptr [r10 + {at_return}]"]
+    for k, v in VECTORS_ON_WINDOWS.items():
+        lines += [f"CONSTANT r11, {v}", f"MOVE xmm{k}, r11", f"punpcklqdq xmm{k}, xmm{k}"]
+    lines += [f"CONSTANT {r}, {v}" for r, v in VALUES_ON_WINDOWS.items()]
+    lines += ["ADDRESS r11, target", "call qword ptr [r11]"]
+    for r, v in VALUES_ON_WINDOWS.items():
+        lines += [f"CONSTANT r11, {v}", f"cmp {r}, r11", "jne spoiled"]
+    for k, v in VECTORS_ON_WINDOWS.items():
+        lines += [f"CONSTANT r11, {v}", f"MOVE r10, xmm{k}", "cmp r10, r11", "jne spoiled", f"movhlps xmm5, xmm{k}", "MOVE r10, xmm5", "cmp r10, r11", "jne spoiled"]
+    lines += ["ADDRESS r11, top", f"sub qword ptr [r11], {KEPT_ON_WINDOWS}", "mov r10, [r11]"]
+    lines += [f"mov {r}, [r10 + {o}]" for o, r in zip(ends, SAVED_ON_WINDOWS)] + [f"movups xmm{k}, xmmword ptr [r10 + {o}]" for k, o in vectors.items()]
+    lines += [f"CONSTANT {r}, {0x5A5A5A5A5A5A5A5A}" for r in ["rcx", "rdx", "r8", "r9"]] + [f"MOVE xmm{k}, r8" for k in range(1, 6)]
+    lines += [f"push qword ptr [r10 + {at_return}]", "mov r10, r8", "mov r11, r8", "ret", "spoiled:", "and rsp, -16", "sub rsp, 32", "call changed", "ud2"]
+    entries = [line for i in range(SIGNATURES) for line in (f"f{i}:", f"ADDRESS r10, real_f{i}", "jmp onward")]
+    onward = ["onward:", "ADDRESS r11, target", "mov [r11], r10", "jmp probe"]
+    names = {"ADDRESS": "mov" if WITH_CL else "movabs", "CONSTANT": "mov" if WITH_CL else "movabs", "MOVE": "movd" if WITH_CL else "movq"}
+    out = []
+    for line in ["probe:"] + lines + entries + onward:
+        word, _, rest = line.partition(" ")
+        if word == "ADDRESS":
+            register, _, name = rest.partition(", ")
+            rest = f"{register}, offset {name}"
+        if WITH_CL and line.endswith(":"):
+            line += ":"
+        out.append(f"{names[word]} {rest}" if word in names else line)
+    exported = ["probe"] + [f"f{i}" for i in range(SIGNATURES)]
+    needed = ["top", "changed", "askew"] + [f"real_f{i}" for i in range(SIGNATURES)]
+    if WITH_CL:
+        head = [f"public {n}" for n in exported + ["target"]] + [f"extern {n}:{'qword' if n == 'top' else 'proc'}" for n in needed]
+        return "\n".join(head + [".data", "target dq 0", ".code"] + out + ["end"]) + "\n"
+    head = [".intel_syntax noprefix"] + [f".globl {n}" for n in exported + ["target"]] + [".data", ".balign 8", "target: .quad 0", ".text"]
+    return "\n".join(head + out) + "\n"
+
+
+def exported_on_windows():
+    names = ["wrong", "failures", "pointer"] + [f"{k}{i}" for i in range(SIGNATURES) for k in ("f", "drive")]
+    return "LIBRARY fuzzed\nEXPORTS\n" + "".join(f"    {n}\n" for n in names)
+
+
+def steps_on_windows(b, folder):
+    (folder / "probe.asm").write_text(assembled_on_windows())
+    (folder / "probe.s").write_text(assembled_on_windows())
+    (folder / "fuzzed.def").write_text(exported_on_windows())
+    made = [DREAM, "build", "made.dream", "--accept-assume", "--no-cache", "--target=x86_64-windows", "--library-path=.", "-o", "run.exe"] + ["-O"] * b.optimized + ["--cpu=x86-64-v3"] * b.wide
+    if WITH_CL:
+        level = "/Od" if b.c_level == "-O0" else "/O2"
+        made_by_c = [["ml64", "/nologo", "/c", "probe.asm"], ["cl", "/nologo", "/w", "/std:c11", level, "/LD", *["/arch:AVX2"] * b.wide, "fuzzed.c", "probe.obj", "/link", "/DEF:fuzzed.def"]]
+    else:
+        made_by_c = [[*b.compiler.split(), "-w", b.c_level, "-Wno-psabi", *["-mavx2"] * b.wide, "-shared", "fuzzed.c", "probe.s", "fuzzed.def", "-o", "fuzzed.dll"]]
+    return [*made_by_c, made, [str(folder / "run.exe")] if ON_WINDOWS else ["wine", "run.exe"]]
+
+
 def attempt(folder, command, limit=120):
     try:
         done = subprocess.run(command, capture_output=True, text=True, timeout=limit, cwd=folder)
@@ -565,14 +680,17 @@ def judge(seed):
     flags = ["-w", b.c_level, "-Wno-psabi"] + ["-mavx2"] * (b.wide and not ARM)
     made = [DREAM, "build", "made.dream", "--accept-assume", "--no-cache", "--library-path=.", f"--rpath={HERE}"] + ["-O"] * b.optimized + ["--cpu=x86-64-v3"] * (b.wide and not ARM)
     steps = [[b.compiler, *flags, "-shared", "-fPIC", "fuzzed.c", "-o", f"libfuzzed.{SHARED}"]]
-    if b.library:
+    if WINDOWS:
+        steps = steps_on_windows(b, folder)
+    elif b.library:
         (folder / "main.c").write_text(main)
         static = b.r.random() < 0.5
         name = "libmade.a" if static else f"libmade.{SHARED}"
         steps += [[*made, "-o", name], [b.r.choice(COMPILERS), *flags, "main.c", name, f"libfuzzed.{SHARED}", f"-Wl,-rpath,{HERE}", "-pthread", "-o", "run"]]
     else:
         steps += [[*made, "-o", "run"]]
-    steps += [["./run"]]
+    if not WINDOWS:
+        steps += [["./run"]]
     for s in steps:
         failed = attempt(folder, s)
         if failed:

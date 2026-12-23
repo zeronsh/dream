@@ -41,6 +41,7 @@ address std.roster.Roster.slots by std/roster.dream
 address std.roster.Span.free by std/roster.dream
 address std.sys.Launch.files by std/process.dream
 address std.sys.Launch.programs by std/process.dream
+address std.task.Apart.start by std/task.dream
 address std.task.Fiber.home by std/task.dream
 address std.task.Fiber.kept by std/task.dream
 address std.task.Fiber.outcome by std/task.dream

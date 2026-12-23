@@ -123,6 +123,10 @@ impl Restart {
     }
 }
 
+pub fn folder_of_libraries() -> Option<std::path::PathBuf> {
+    None
+}
+
 pub fn whole(path: &Path) -> Result<std::path::PathBuf> {
     path.canonicalize()
 }

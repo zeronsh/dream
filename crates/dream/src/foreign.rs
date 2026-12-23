@@ -1,5 +1,6 @@
 mod linux;
 mod macos;
+mod windows;
 
 use crate::cli::Options;
 use crate::modules::Stamp;
@@ -18,12 +19,15 @@ type Folders<'a> = &'a [PathBuf];
 pub fn is_archive(output: &Path) -> bool {
     output.extension().is_some_and(|e| e == "a")
 }
+pub use windows::add_folders_of_libraries;
+
 pub fn is_library(output: &Path) -> bool {
     output.extension().is_some_and(|e| e == "so" || e == "a" || e == "dylib")
 }
 
 pub fn form(o: &Options, asts: &[Ast]) -> Form {
-    if o.output.as_deref().is_some_and(is_library) {
+    let of_windows = |f: &Path| o.target.os == Os::Windows && f.extension().is_some_and(|e| e == "dll" || e == "lib");
+    if o.output.as_deref().is_some_and(|f| is_library(f) || of_windows(f)) {
         return Form::Library;
     }
     if asts.iter().any(|a| a.speaks_c) { Form::Hosted } else { Form::Static }
@@ -31,8 +35,11 @@ pub fn form(o: &Options, asts: &[Ast]) -> Form {
 
 pub fn formed(o: &Options, asts: &[Ast]) -> Result<Options, String> {
     let form = form(o, asts);
-    if form != Form::Static && ![Target::X64_LINUX, Target::A64_MACOS].contains(&o.target.with(Form::Static)) {
+    if form != Form::Static && ![Target::X64_LINUX, Target::X64_WINDOWS, Target::A64_MACOS].contains(&o.target.with(Form::Static)) {
         return Err(format!("programs for {} that use or are libraries of C are not part of this compiler yet", o.target));
+    }
+    if form == Form::Library && o.target.os == Os::Windows {
+        return Err(format!("libraries for {} cannot be made yet, only programs that use them", o.target));
     }
     Ok(Options { target: o.target.with(form), ..o.clone() })
 }
@@ -49,7 +56,11 @@ pub fn stamps(o: &Options, asts: &[Ast]) -> Vec<Stamp> {
     if form(o, asts) == Form::Static || o.target.with(Form::Static) != Target::host() {
         return vec![];
     }
-    let find = if o.target.os == Os::MacOs { macos::find } else { linux::find };
+    let find = match o.target.os {
+        Os::MacOs => macos::find,
+        Os::Windows => windows::find,
+        Os::Linux => linux::find,
+    };
     let found = |name: Symbol| find(&o.library_path, name.as_str());
     let mut all: Vec<Stamp> = libraries(asts).into_iter().chain([Symbol::intern(LIBC)]).filter_map(found).map(|p| Stamp::of(&p)).collect();
     all.extend(o.library_path.iter().map(|d| Stamp::of(d)));
@@ -71,9 +82,13 @@ impl Linked {
         let imports = module.decls.iter().filter_map(|d| Some((extern_of(&d.name)?, may_be_missing(&d.name))));
         let imports: Vec<Wanted> = imports.map(|((symbol, from), may_miss)| (symbol, from.unwrap_or(LIBC), may_miss)).filter(|i| i.0 != ATTACH || !i.1.is_empty()).collect();
         let is_macos = o.target.os == Os::MacOs;
-        let library = if is_macos { macos::library } else { linux::library };
+        let library = match o.target.os {
+            Os::MacOs => macos::library,
+            Os::Windows => windows::library,
+            Os::Linux => linux::library,
+        };
         let is_here = o.target.with(Form::Static) == Target::host();
-        let mut names: Vec<&str> = imports.iter().map(|i| i.1).chain((!is_macos).then_some(LIBC)).collect();
+        let mut names: Vec<&str> = imports.iter().map(|i| i.1).chain((o.target.os == Os::Linux).then_some(LIBC)).collect();
         names.sort_unstable();
         names.dedup();
         let mut libraries = vec![];
@@ -82,6 +97,9 @@ impl Linked {
         }
         if is_macos {
             macos::check_places(&libraries, o)?;
+        }
+        if o.target.os == Os::Windows {
+            windows::check_functions(&imports)?;
         }
         missing(&libraries, &imports)?;
         let name = output.file_name().filter(|_| o.target.form == Form::Library).map(|n| n.to_string_lossy().into_owned());
@@ -103,7 +121,9 @@ fn missing(libraries: &[SharedLibrary], imports: &[Wanted<'_>]) -> Result<(), St
             continue;
         }
         let mut text = format!("the library `{from}` ({}) has no function `{symbol}`", library.file);
-        if let Some(other) = libraries.iter().find(|l| l.is_checked() && l.find(symbol).is_some()) {
+        if windows::is_written_in_headers(library, symbol) {
+            text += ": on Windows the headers of C hold its code";
+        } else if let Some(other) = libraries.iter().find(|l| l.is_checked() && l.find(symbol).is_some()) {
             text += &format!("; `{}` has it", other.name);
         } else {
             let mut closest = Closest::new(symbol);
@@ -128,6 +148,9 @@ fn missing(libraries: &[SharedLibrary], imports: &[Wanted<'_>]) -> Result<(), St
 fn search(o: &Options) -> Result<Vec<String>, String> {
     use crate::cli::Command;
     let mut all = vec![];
+    if o.target.os == Os::Windows {
+        return if o.rpath.is_empty() { Ok(all) } else { Err("programs for Windows find their libraries in the folder of the program, in the folders of the system and in PATH; `--rpath` cannot add a folder".into()) };
+    }
     let (allowed, here) = if o.target.os == Os::MacOs { (macos::folder_at_start as fn(&str) -> Option<String>, "@loader_path") } else { (linux::folder_at_start as _, "$ORIGIN") };
     for folder in &o.rpath {
         let known = allowed(folder).filter(|f| !f.contains(':'));

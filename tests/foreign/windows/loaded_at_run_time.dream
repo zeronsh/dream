@@ -1,0 +1,18 @@
+@trusted
+
+use std.c.{CStr, Foreign, Library}
+
+fn main()
+    needs Out, Foreign, Alloc
+{
+    let math = try Library.open("ucrtbase.dll") else { panic("no ucrtbase") }
+    let cosine: foreign fn(f64) -> f64 = math.function("cos") else { panic("no cos") }
+    Out.println("{cosine(0.0)} {cosine(3.141592653589793)} {math.find("nothing_{1}").is_none()}")
+    let whole = Library.of_program() catch { _ => panic("no program") }
+    Out.println("{whole.find("GetTickCount64").is_some()} {whole.find("nothing").is_none()}")
+    match try Library.open("no_such_library.dll") {
+        Ok(_) => Out.println("found")
+        Err(e) => Out.println("{"{e}".len > 5}")
+    }
+    math.close()
+}

@@ -4,6 +4,7 @@ use token::link_brackets;
 
 const INTRINSICS: &str = "std.intrinsics";
 const C: &str = "std.c";
+const LAST_ERRORS: [(&str, &str); 2] = [("Errno", "last_errno"), ("WinError", "last_win_error")];
 const MORE: &str = "...";
 const AT_HOME: [(&str, &str); 11] = [
     ("Eq", "std.traits"),
@@ -543,10 +544,10 @@ impl Parser<'_> {
         for f in failures {
             let named = |t: TyId| if t.is_some() && let TyKind::Path(p) = self.ast.tys[t].kind { self.ast.segs[p.segs].last().map(|s| s.name.sym) } else { None };
             let span = self.ast.tys[f.ty].span;
-            let error = if named(f.ty).is_some_and(|n| n.as_str() == "Errno") && named(result) != named(f.ty) {
-                self.made_call(at_home("last_errno", C), &[], span)
-            } else {
-                self.made_name(sym::RESULT, span)
+            let of_thread = named(f.ty).filter(|_| named(result) != named(f.ty)).and_then(|n| LAST_ERRORS.iter().find(|e| e.0 == n.as_str()));
+            let error = match of_thread {
+                Some((_, function)) => self.made_call(at_home(function, C), &[], span),
+                None => self.made_name(sym::RESULT, span),
             };
             let fail = self.made(ExprKind::Fail(error), span);
             let then = self.made_block(vec![], fail, span);

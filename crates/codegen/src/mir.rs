@@ -27,6 +27,7 @@ pub enum Remat {
     Lanes(u8),
     Global(GlobalId, i32),
     Func(FuncId),
+    Import(FuncId),
     Slot(u32, i32),
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]

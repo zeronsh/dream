@@ -14,6 +14,7 @@
 .set AT_ONCE, 0x100000
 .set ROOM_FOR_HANDLER, 0x8000
 .set BLOCK_WORDS, 18
+.set FIRST_BLOCK, 192
 
 .macro SYSTEM function
     lea rax, [rip + .Lbegin]
@@ -69,6 +70,8 @@ dream_windows_begin:
     movsxd rcx, dword ptr [rip + .Lwords_of_process]
     add rax, rcx
     mov qword ptr [rbp + 80], rax
+    mov qword ptr [rax + FIRST_BLOCK + 80], rax
+    mov qword ptr [rax + FIRST_BLOCK + 128], r13
 
     mov r12, qword ptr [rip + .Lscratch_size]
 .Lreserve_scratch:
@@ -108,6 +111,8 @@ dream_windows_begin:
     call .Lcommit_first
     lea rax, [rip + .Lstart_thread]
     mov qword ptr [rbp + 104], rax
+    mov rcx, qword ptr [rbp + 80]
+    mov qword ptr [rcx + FIRST_BLOCK + 104], rax
     PREPARE_STACK_OF_THREAD
     mov ecx, 1
     lea rdx, [rip + .Lon_exception]

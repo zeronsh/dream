@@ -507,6 +507,7 @@ impl Emitter<'_> {
                 }
             }
             Remat::Func(g) => self.asm.address(d, Sym::Func(g), 0),
+            Remat::Import(_) => unreachable!("only programs for Windows call through slots"),
             Remat::Lanes(_) => unreachable!("no mask registers"),
             Remat::Slot(s, o) => {
                 let at = self.frame.slots[s as usize].unwrap() as i64 + o as i64;

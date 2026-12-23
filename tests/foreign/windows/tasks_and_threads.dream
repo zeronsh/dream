@@ -1,0 +1,158 @@
+@trusted
+
+use std.c.{CStr, Foreign, WinError}
+use std.intrinsics.addr_of_mut
+use std.time.{Instant, millis}
+
+foreign "kernel32" {
+    type Handle
+
+    fn Sleep(millis: u32)
+        needs Io
+    fn CreateThread(
+        security: ptr<u8>?,
+        stack: usize,
+        start: foreign fn(ptr<u32>) -> u32,
+        given: ptr<u32>,
+        flags: u32,
+        out number: u32
+    ) -> ptr<Handle>?
+    fn WaitForSingleObject(handle: ptr<Handle>, millis: u32) -> u32
+        needs Io
+    fn GetExitCodeThread(handle: ptr<Handle>, out code: u32) -> i32
+    fn CloseHandle(handle: ptr<Handle>) -> i32
+    fn GetFileAttributesA(name: CStr) -> u32
+        needs Io
+        fails WinError when result == 0xffff_ffff
+    fn CreatePipe(
+        out from: ptr<Handle>,
+        out into: ptr<Handle>,
+        security: ptr<u8>?,
+        size: u32
+    ) -> i32
+    fn WriteFile(
+        file: ptr<Handle>,
+        text: CStr,
+        size: u32,
+        out written: u32,
+        overlapped: ptr<u8>?
+    ) -> i32
+        needs Io
+    fn ReadFile(
+        file: ptr<Handle>,
+        mut into: [u8],
+        size: u32,
+        out read: u32,
+        overlapped: ptr<u8>?
+    ) -> i32
+        needs Io
+}
+
+foreign "c" {
+    fn qsort_s(
+        mut base: [i32],
+        count: usize,
+        size: usize,
+        compare: fn(user, view i32, view i32) -> i32,
+        user
+    )
+}
+
+foreign fn adds(at: ptr<u32>) -> u32
+    needs Alloc
+{
+    var words: Vec<String> = []
+    for i in 0..1000 { words.push("{i}") }
+    var sum = 0u32
+    for w in words { sum += w.to_u32().or(0) }
+    at.store(at.load() + sum)
+    at.load() / 1000
+}
+
+fn sorted(n: i32) -> i32
+    needs Foreign
+{
+    var list = [0i32; 64]
+    for i in 0..64 { list[i] = (i as i32 * 37 + n) % 64 }
+    var steps = 0
+    qsort_s(mut list, 64, 4, |a, b| {
+        steps += 1
+        a - b
+    })
+    for i in 0..64 { if list[i] != i as i32 { return -1 } }
+    min(steps, 1)
+}
+
+fn threads_of_c()
+    needs Out, Foreign, Io
+{
+    for round in 0..3 {
+        var numbers = [1u32, 2, 3, 4]
+        var threads: [ptr<Handle>?; 4] = [None; 4]
+        for i in 0..4 { threads[i] = CreateThread(None, 0, adds, addr_of_mut(mut numbers[i]), 0).0 }
+        var good = 0
+        for t in threads {
+            let Some(t) = t else { panic("no thread") }
+            WaitForSingleObject(t, 0xffff_ffff)
+            good += GetExitCodeThread(t).1
+            CloseHandle(t)
+        }
+        if round == 2 { Out.println("{numbers:?} {good}") }
+    }
+}
+
+fn long_texts()
+    needs Out, Foreign, Io
+{
+    provide Alloc = SharedArena.new()
+    const SIZE: usize = 300_000
+    let (_, from, into) = CreatePipe(None, 4096)
+    var bad = 0
+    Io.both(
+        || for i in 0..3u32 {
+            let line = "{i}".repeat(SIZE / 2)
+            WriteFile(into, "{line}{line}", SIZE as u32, None)
+        },
+        || {
+            var got = 0usize
+            while got < 3 * SIZE {
+                var part = [0u8; 5000]
+                let (_, n) = ReadFile(from, mut part, 5000, None)
+                let other = "{got}".repeat(20000)
+                if other.len < 20000 { bad += 1 }
+                for b in part[..n as usize] {
+                    if b != b'0' + (got / SIZE) as u8 { bad += 1 }
+                    got += 1
+                }
+            }
+        }
+    )
+    Out.println("{bad} wrong")
+}
+
+fn main()
+    needs Out, Foreign, Alloc, Io, Clock
+{
+    let start = Clock.now()
+    let jobs = [0i32; 70]
+    let done = Io.map(jobs, 70, |_| {
+        Sleep(50)
+        var good = sorted(3)
+        for _ in 0..20 {
+            good += sorted(5)
+            Io.yield()?
+        }
+        good
+    }) catch { _ => return }
+    var good = 0
+    for d in done { good += d }
+    let took = Clock.now().since(start)
+    Out.println("{good} {took < millis(1500)}")
+    let (a, b) = Io.both(
+        || try GetFileAttributesA("nothing {good}") is Err(WinError { code: 2 }),
+        || try GetFileAttributesA("no/such/folder {good}") is Err(WinError { code: 3 })
+    )
+    Out.println("{a} {b}")
+    threads_of_c()
+    long_texts()
+}

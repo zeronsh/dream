@@ -450,7 +450,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.b.iconst(Type::B1, is as i64)
             }
             I::OnLibc => {
-                let is = self.cx.opts.target.os != Os::Windows && self.cx.opts.target.form != Form::Static;
+                let is = self.cx.opts.target.form != Form::Static;
                 self.b.iconst(Type::B1, is as i64)
             }
             I::OnMacos | I::OnArm | I::OnWindows => {

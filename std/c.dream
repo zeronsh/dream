@@ -3,8 +3,8 @@ use std.fmt.{Debug, Display, Fmt}
 use std.alloc.give_up_chunks
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_load, atomic_store, call_addr, fn_addr,
-    foreign_closure, foreign_pointer, int_to_ptr, on_macos, ptr_cast, slice_from_raw, slice_ptr, str_bytes,
-    str_from_bytes, thread_ptr, trap, zeroed
+    foreign_closure, foreign_pointer, int_to_ptr, on_macos, on_windows, ptr_cast, slice_from_raw,
+    slice_ptr, str_bytes, str_from_bytes, thread_ptr, trap, zeroed
 }
 use std.memory.agreed
 use std.option.Option
@@ -12,9 +12,13 @@ use std.rt.panic
 use std.string.String
 use std.sync.{futex_wait, futex_wake}
 use std.sys
-use std.task.{is_alone, wait_through}
+use std.task.{
+    call_on_helper, is_alone, on_own_stack, put_scratch_apart, stands_on_own_stack,
+    take_scratch_back, uses_scratch, wait_through
+}
 use std.thread.{give_up_rooms, start_thread}
 use std.traits.Eq
+use std.windows
 
 pub service Foreign {}
 
@@ -196,6 +200,7 @@ foreign "c"
 {
     fn __errno_location() -> ptr<i32>
     fn __error() -> ptr<i32>
+    fn _errno() -> ptr<i32>
     fn dlopen(file: CStr?, how: i32) -> ptr<u8>?
     fn dlsym(library: ptr<u8>, name: CStr) -> ptr<u8>?
     fn dlclose(library: ptr<u8>) -> i32
@@ -226,16 +231,24 @@ impl Library {
         needs Foreign, Alloc
         fails NotLoaded
     {
+        if on_windows() { return opened_on_windows(windows.open_library(file.address()))? }
         opened(dlopen(Some(file), BIND_NOW))?
     }
     pub fn of_program() -> Library
         needs Foreign, Alloc
         fails NotLoaded
     {
+        if on_windows() { return Library { place: 0 } }
         opened(dlopen(None, BIND_NOW))?
     }
     @raw
-    pub fn find(self, name: CStr) -> Option<ptr<u8>> { dlsym(int_to_ptr<u8>(self.place), name) }
+    pub fn find(self, name: CStr) -> Option<ptr<u8>> {
+        if on_windows() {
+            let found = windows.find_in_library(self.place, name.address())
+            return if found == 0 { None } else { Some(int_to_ptr<u8>(found)) }
+        }
+        dlsym(int_to_ptr<u8>(self.place), name)
+    }
     @raw
     pub fn function<A, R>(self, name: CStr) -> Option<Function<A, R>>
         requires agreed()
@@ -247,6 +260,7 @@ impl Library {
     pub fn close(move self)
         requires agreed()
     {
+        if on_windows() { return windows.close_library(self.place) }
         dlclose(int_to_ptr<u8>(self.place))
     }
 }
@@ -262,6 +276,19 @@ fn opened(found: Option<ptr<u8>>) -> Library
     Library { place: library.address() }
 }
 
+fn opened_on_windows(place: usize) -> Library
+    needs Alloc
+    fails NotLoaded
+{
+    if place != 0 { return Library { place } }
+    var words = [0u8; 1600]
+    let (code, len) = windows.reason(addr_of_mut(mut words).address())
+    let text = str.from_utf8_prefix(slice_from_raw(addr_of(words).cast<u8>(), len)).trim()
+    fail NotLoaded {
+        reason: if text.len == 0 { "error {code} of Windows".to_string() } else { text.to_string() }
+    }
+}
+
 @internal
 @inline
 pub fn found<A, R>(code: ptr<u8>) -> Option<Function<A, R>> {
@@ -272,13 +299,37 @@ pub fn found<A, R>(code: ptr<u8>) -> Option<Function<A, R>> {
 pub fn last_errno() -> Errno { Errno { code: errno_place().load() } }
 
 @inline
-fn errno_place() -> ptr<i32> { if on_macos() { __error() } else { __errno_location() } }
+fn errno_place() -> ptr<i32> {
+    if on_windows() { return _errno() }
+    if on_macos() { __error() } else { __errno_location() }
+}
+
+pub struct WinError {
+    code: u32
+}
+
+impl Eq for WinError {
+    @inline
+    fn eq(self, other: WinError) -> bool { self.code == other.code }
+}
+
+impl Debug for WinError {
+    fn debug(self, mut out: Fmt) { out.write("WinError({self.code})") }
+}
+
+impl Display for WinError {
+    fn fmt(self, mut out: Fmt) { out.write("error {self.code} of Windows") }
+}
+
+@internal
+pub fn last_win_error() -> WinError { WinError { code: windows.last_error_of_c() } }
 
 const SCRATCH_BYTES: usize = 1073741824
 const LEAST_SCRATCH_BYTES: usize = 1048576
 const FIRST_FREE_WORD: usize = 256
 const BYTES_WORD: usize = 19
 const HELPER_WORD: usize = 210
+const TOO_DEEP: usize = 0xffff_ffff_ffff_ffff
 const KERNEL_LIBRARY: usize = 33
 
 foreign ""
@@ -311,6 +362,7 @@ pub fn region() -> Arena { Arena {} }
 @cold
 @noinline
 pub fn attach() {
+    if on_windows() { return attach_on_windows() }
     var size = SCRATCH_BYTES
     var scratch = sys.map_reserved(size)
     while sys.failed(scratch) && size > LEAST_SCRATCH_BYTES {
@@ -344,6 +396,14 @@ pub fn attach() {
 }
 
 @noinline
+fn attach_on_windows() {
+    let block = thread_ptr()
+    let release: foreign fn(ptr<usize>) = detach
+    if !windows.prepare_thread_of_c(block, release.address()) { trap() }
+    block.store(block.address())
+}
+
+@noinline
 fn tell_where_the_clock_is(at: ptr<usize>) {
     at.add(1).store(getauxval(KERNEL_LIBRARY))
     at.store(KERNEL_LIBRARY)
@@ -369,6 +429,7 @@ fn variables() -> (usize, usize) {
 
 foreign fn detach(block: ptr<usize>) {
     give_up_chunks()
+    if on_windows() { return windows.forget_thread_of_c(block) }
     dismiss_helpers()
     give_up_rooms()
     let start = block.add(11).load()
@@ -393,11 +454,23 @@ struct Helper {
 @internal
 @lang("c.beside")
 @noinline
-pub fn beside(code: usize, env: usize) -> bool {
+pub fn beside(code: usize, env: usize, pointers: usize, deeper: usize) -> bool {
     if is_alone() { return false }
+    if deeper == TOO_DEEP && uses_scratch() {
+        if stands_on_own_stack() { return false }
+        on_own_stack(code, env)
+        return true
+    }
+    let apart = put_scratch_apart(env, pointers, deeper)
+    if on_windows() { call_on_windows(code, env) } else { call_beside(code, env) }
+    take_scratch_back(apart, env, pointers, deeper)
+    true
+}
+
+fn call_beside(code: usize, env: usize) {
     let list = thread_ptr().add(HELPER_WORD)
     let at = if list.load() == 0 { new_helper() } else { list.load() }
-    if at == 0 { return false }
+    if at == 0 { panic("the system gives no thread for a function of C that may wait") }
     let helper = int_to_ptr<Helper>(at)
     list.store(helper.peek().next)
     addr_of(helper.place().code).store(code)
@@ -415,7 +488,13 @@ pub fn beside(code: usize, env: usize) -> bool {
     addr_of(helper.place().next).store(list.load())
     list.store(at)
     errno_place().store(errno)
-    true
+}
+
+fn call_on_windows(code: usize, env: usize) {
+    var job = [code, env, 0, 0]
+    let at = addr_of_mut(mut job).address()
+    call_on_helper(at)
+    windows.set_errors_of_c(at)
 }
 
 fn new_helper() -> usize {

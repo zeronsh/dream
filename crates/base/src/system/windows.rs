@@ -3,7 +3,7 @@ use crate::image::Zone;
 use std::ffi::{OsStr, OsString, c_void};
 use std::fs::File;
 use std::io::{Error, ErrorKind, Result};
-use std::os::windows::ffi::OsStrExt;
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::fs::{FileExt, OpenOptionsExt};
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
@@ -70,6 +70,7 @@ unsafe extern "system" {
     fn GetCurrentProcess() -> Handle;
     fn SetPriorityClass(process: Handle, class: u32) -> Bool;
     fn GetModuleHandleW(name: *const u16) -> *const u8;
+    fn GetSystemDirectoryW(into: *mut u16, len: u32) -> u32;
     fn GetFileInformationByHandle(file: Handle, into: *mut HandleInfo) -> Bool;
     fn GetFileInformationByHandleEx(file: Handle, class: i32, into: *mut c_void, len: u32) -> Bool;
     fn GetCommandLineW() -> *const u16;
@@ -365,6 +366,12 @@ impl Restart {
             leave_at_once(status as i32)
         }
     }
+}
+
+pub fn folder_of_libraries() -> Option<PathBuf> {
+    let mut name = [0; 300];
+    let len = unsafe { GetSystemDirectoryW(name.as_mut_ptr(), name.len() as u32) } as usize;
+    name.get(..len).filter(|n| !n.is_empty()).map(|n| PathBuf::from(OsString::from_wide(n)))
 }
 
 pub fn whole(path: &Path) -> Result<PathBuf> {
