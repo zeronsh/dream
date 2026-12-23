@@ -159,6 +159,8 @@ pub struct Solver {
     pub(super) cur_gen: u8,
     pub(super) pending: Vec<(Task, u8)>,
     pub(super) done: FxHashSet<Task>,
+    sums: Vec<(T, i128, Vec<T>, u8)>,
+    divided: FxHashSet<(T, i128)>,
     pub(super) factored: FxHashMap<(T, T, T), T>,
     pub(super) instances: FxHashSet<(T, Vec<T>)>,
     pub(super) splits: FxHashMap<T, u32>,
@@ -205,6 +207,8 @@ impl Solver {
         self.cur_gen = 0;
         self.pending.clear();
         self.done.clear();
+        self.sums.clear();
+        self.divided.clear();
         self.factored.clear();
         self.instances.clear();
         self.splits.clear();
@@ -540,6 +544,24 @@ impl Solver {
         Some(r)
     }
 
+    fn wholes(&mut self, ar: &Arena, t: T, d: i128, g: u8) {
+        let first = ar.arg(t, 0);
+        if ar.op(first) == Op::Lin {
+            let parts: Vec<T> = ar.lin(first).v.iter().filter(|x| x.1 % d != 0).map(|x| x.0).collect();
+            if !matches!(parts.len(), 2..=MOST_WHOLES) {
+                return;
+            }
+            self.sums.push((t, d, parts, g));
+        } else {
+            self.divided.insert((first, d));
+        }
+        for i in 0..self.sums.len() {
+            let (t, by, parts, g) = &self.sums[i];
+            if *by == d && parts.iter().all(|x| self.divided.contains(&(*x, d))) {
+                self.later(Rule::DivOfWholes(*t), *g);
+            }
+        }
+    }
     fn on_node(&mut self, ar: &mut Arena, t: T) {
         let g = self.cur_gen;
         let first = if ar.args(t).is_empty() { t } else { ar.arg(t, 0) };
@@ -567,8 +589,8 @@ impl Solver {
                     Some(d) if d > 0 => {
                         let left = ar.lin(first).add_scaled(-d, &ar.lin(t));
                         left.filter(|l| l.v.len() > 1).and_then(|l| self.form(ar, &l));
-                        if d > 1 && matches!(ar.lin(first).v.iter().filter(|x| x.1 % d != 0).count(), 2..=MOST_WHOLES) {
-                            self.later(Rule::DivOfWholes(t), g);
+                        if d > 1 {
+                            self.wholes(ar, t, d, g);
                         }
                     }
                     _ => {}

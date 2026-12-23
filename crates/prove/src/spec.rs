@@ -48,7 +48,9 @@ impl<'p> Ops<'p> {
                 let given = if op == LogicOp::Or { self.ar.not(u) } else { u };
                 self.path.push(given);
                 let before = self.memory.provided;
-                self.memory.provided = self.ar.and(&[before, given]);
+                if self.memory.on {
+                    self.memory.provided = self.ar.and(&[before, given]);
+                }
                 let v = self.eval(fr, q);
                 self.memory.provided = before;
                 self.path.pop();

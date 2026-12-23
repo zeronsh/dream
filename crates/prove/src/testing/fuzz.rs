@@ -72,6 +72,21 @@ impl Gen {
         let v = self.ar.bit(Op::Shr, word, j);
         self.ar.rem(v, two)
     }
+    fn sum_of_wholes(&mut self) -> T {
+        let by = self.ar.int(2 + self.r.below(2) as i128);
+        let (ints, k) = (self.ints.clone(), self.r.below(3) as i128);
+        let i = self.r.below(ints.len() as u64) as usize;
+        let parts = [ints[i], ints[(i + 1) % ints.len()]];
+        let sum = self.ar.add(parts[0], parts[1]);
+        let sum = self.ar.add_k(sum, k);
+        let all = self.ar.div(sum, by);
+        let mut said = vec![];
+        for x in [parts[0], parts[1], all] {
+            let (some, q) = (self.int(0), if x == all { all } else { self.ar.div(x, by) });
+            said.push(if self.r.below(2) == 0 { self.ar.le(q, some) } else { self.ar.le(some, q) });
+        }
+        self.ar.and(&said)
+    }
     fn pick(&mut self, v: &[T]) -> T {
         v[self.r.below(v.len() as u64) as usize]
     }
@@ -471,7 +486,10 @@ fn judged_round(seed: u64) -> (Option<String>, Tally) {
     g.ar.made = Some(FxHashSet::default());
     g.shifts = true;
     let n = 2 + g.r.below(5);
-    let facts: Vec<T> = (0..n).map(|_| g.formula(3)).collect();
+    let mut facts: Vec<T> = (0..n).map(|_| g.formula(3)).collect();
+    if seed.is_multiple_of(8) {
+        facts.push(g.sum_of_wholes());
+    }
     let small = Limits { conflicts: 100, rounds: 30, instances: 60, work: 50_000, nodes: 1000, depth: 2, large: true, alike: false };
     let mut judge = Judge::default();
     let (_, p) = Solver::default().solve_with_proof(&mut g.ar, &facts, &mut (), small);
