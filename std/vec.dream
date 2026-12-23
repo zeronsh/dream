@@ -2,13 +2,15 @@ use std.alloc.Alloc
 use std.fmt.{Debug, Fmt}
 use std.hash.{Hash, Hasher}
 use std.intrinsics.{
-    align_of, dispose, is_copy, mut_slice_from_raw, size_of, slice_from_raw, slice_ptr
+    align_of, dispose, is_copy, mut_slice_from_raw, ptr_set, size_of, slice_from_raw, slice_ptr
 }
 use std.mem.dangling
 use std.memory.{alone, inside, owned, ready}
 use std.option.Option
 use std.rt.panic
 use std.traits.{Clone, Copy, Default, Eq, From, Ord, Ordering, max}
+
+const LONG: usize = 65536
 
 @lang("Vec")
 @sealed
@@ -434,6 +436,25 @@ pub fn vec_with_len<T>(n: usize) -> Vec<T>
     if n == 0 { return Vec.new() }
     let p = Alloc.alloc(n * size_of<T>(), align_of<T>()).cast<T>()
     Vec { ptr: p, len: n, cap: n }
+}
+
+@lang("Vec.zeroed")
+@internal
+pub fn vec_zeroed<T>(n: usize) -> Vec<T>
+    needs Alloc
+    ensures result.len == n
+{
+    assert n <= i64.MAX as usize
+    if n == 0 { return Vec.new() }
+    let size = n * size_of<T>()
+    let p = if size < LONG {
+        let q = Alloc.alloc(size, align_of<T>())
+        ptr_set(q, 0, size)
+        q
+    } else {
+        Alloc.alloc_zeroed(size, align_of<T>())
+    }
+    Vec { ptr: p.cast<T>(), len: n, cap: n }
 }
 
 @lang("Vec.repeat")

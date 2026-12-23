@@ -147,7 +147,7 @@ impl<'p> Shared<'p> {
     }
     fn only_allocates(&self, method: DefId) -> bool {
         let d = &self.p.defs[method];
-        d.parent == self.ids.alloc && d.name.as_str() == "alloc"
+        d.parent == self.ids.alloc && matches!(d.name.as_str(), "alloc" | "alloc_zeroed")
     }
     fn condition_of(&self, op: Intrinsic, lends: bool) -> Option<DefId> {
         let all = self.conditions.get_or_init(|| {

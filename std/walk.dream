@@ -313,6 +313,9 @@ impl Alloc for Kept {
     fn free(self, p: ptr<u8>, size: usize, align: usize) {
         int_to_ptr<Arena>(self.arena).place().free(p, size, align)
     }
+    fn alloc_zeroed(self, size: usize, align: usize) -> ptr<u8> {
+        int_to_ptr<Arena>(self.arena).place().alloc_zeroed(size, align)
+    }
 }
 
 struct Level {

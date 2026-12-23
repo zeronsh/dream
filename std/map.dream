@@ -8,7 +8,6 @@ use std.intrinsics.{
 use std.mem.{dangling, replace}
 use std.memory.{inside, ready}
 use std.option.Option
-use std.rt.forget_memory
 use std.traits.{Clone, Default, Eq, max}
 use std.vec.Vec
 
@@ -354,7 +353,7 @@ impl<K: Hash + Eq, V> Map<K, V> {
         var left = self.slots.address()
         for i in self.occupied() {
             let p = self.slots.add(i)
-            if is_long && p.address() - left > LONG { left = forget_memory(left, p.address()) }
+            if is_long && p.address() - left > LONG { left = Alloc.forget(left, p.address()) }
             let (hash, word) = next.hash_again(self.slot_view(i), self.seed)
             let at = next.vacancy(hash)
             next.mark(at, tag_of(hash))

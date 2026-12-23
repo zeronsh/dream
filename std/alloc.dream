@@ -2,7 +2,7 @@ use std.intrinsics.{
     addr_of_mut, atomic_cas, atomic_load, atomic_store, int_to_ptr, on_macos, on_windows, ptr_set,
     slice_ptr, thread_ptr, watch_table
 }
-use std.rt.{map_memory, map_plain, out_of_memory, remap_memory, unmap_memory}
+use std.rt.{forget_memory, map_memory, map_plain, out_of_memory, remap_memory, unmap_memory}
 use std.memory.{carried, inside, owned}
 use std.rt.panic
 use std.sys
@@ -24,6 +24,12 @@ pub service Alloc {
         ensures carried(result, p, old)
     fn free(p: ptr<u8>, size: usize, align: usize)
         requires owned(p, size)
+    @internal
+    fn alloc_zeroed(size: usize, align: usize) -> ptr<u8>
+        ensures owned(result, size)
+        ensures inside(result, size) && result.address() % align == 0
+    @internal
+    fn forget(from: usize, to: usize) -> usize { from }
 }
 
 const CHUNK_HEADER: usize = 64
@@ -39,6 +45,7 @@ const SPOILED: u8 = 0xa5
 const MOST_PASSED: usize = 4
 const CACHED_CLASSES: usize = 11
 const CACHE_WORD: usize = 8
+const USED_WORD: usize = 7
 const LINE: usize = 64
 const LONG: usize = 1024
 const SPARE: usize = 2
@@ -118,6 +125,7 @@ fn give_dedicated(first: ptr<usize>, previous: ptr<usize>) {
         drop_dedicated(previous)
     } else {
         header.add(2).store(SPARE)
+        header.add(USED_WORD).store(1)
     }
 }
 
@@ -399,6 +407,19 @@ impl Alloc for Arena {
             self.free_inside(p, taken)
         }
     }
+    @noinline
+    fn alloc_zeroed(mut self, size: usize, align: usize) -> ptr<u8> {
+        let before = self.chunk
+        let p = self.alloc(size, align)
+        let untouched = if self.chunk != before {
+            begins_new(self.chunk, p)
+        } else {
+            size >= DEDICATED && begins_new(int_to_ptr<usize>(self.chunk).load(), p)
+        }
+        if !untouched { ptr_set(p, 0, size) }
+        p
+    }
+    fn forget(mut self, from: usize, to: usize) -> usize { forget_memory(from, to) }
 }
 
 impl Release for Arena {
@@ -515,6 +536,10 @@ fn keep_chunk(chunk: usize, bytes: usize) {
     }
 }
 
+fn begins_new(chunk: usize, p: ptr<u8>) -> bool {
+    p.address() == chunk + CHUNK_HEADER && int_to_ptr<usize>(chunk).add(USED_WORD).load() == 0
+}
+
 fn wipe_bytes(from: usize, to: usize, spoils: bool) {
     if to <= from { return }
     if spoils { ptr_set(int_to_ptr<u8>(from), SPOILED, to - from) }
@@ -527,6 +552,7 @@ fn give_chunk(chunk: usize, bytes: usize) {
     if class >= CACHED_CLASSES || !bytes.is_power_of_two() { return lay_to_rest(chunk, bytes) }
     let head = cache_table().add(class)
     int_to_ptr<usize>(chunk).store(head.load())
+    int_to_ptr<usize>(chunk).add(USED_WORD).store(1)
     head.store(chunk)
 }
 
@@ -675,6 +701,12 @@ impl Alloc for SharedArena {
             self.free_dedicated(slot, p)
         }
     }
+    fn alloc_zeroed(self, size: usize, align: usize) -> ptr<u8> {
+        let p = self.alloc(size, align)
+        if size < DEDICATED || !begins_new(self.slot().add(4).load(), p) { ptr_set(p, 0, size) }
+        p
+    }
+    fn forget(self, from: usize, to: usize) -> usize { forget_memory(from, to) }
 }
 
 @noinline
@@ -806,6 +838,13 @@ impl Alloc for Heap {
         p.cast<usize>().store(self.lists[class])
         self.lists[class] = p.address()
     }
+    @noinline
+    fn alloc_zeroed(mut self, size: usize, align: usize) -> ptr<u8> {
+        let p = self.alloc(size, align)
+        if size_class(size, align) < SIZE_CLASSES || !begins_new(self.large, p) { ptr_set(p, 0, size) }
+        p
+    }
+    fn forget(mut self, from: usize, to: usize) -> usize { forget_memory(from, to) }
 }
 
 @lang("Heap.free_spoiled")
@@ -858,6 +897,11 @@ impl Alloc for Fixed {
     fn free(mut self, p: ptr<u8>, size: usize, align: usize) {
         let at = p.address() - slice_ptr(self.buffer).address()
         if at + size == self.used { self.used = at }
+    }
+    fn alloc_zeroed(mut self, size: usize, align: usize) -> ptr<u8> {
+        let p = self.alloc(size, align)
+        ptr_set(p, 0, size)
+        p
     }
 }
 
@@ -1133,6 +1177,53 @@ fn leaves_a_long_chunk() -> usize {
     let at = Alloc.alloc(900_000, 8)
     at.add(899_999).store(1)
     at.address()
+}
+
+fn is_zero(p: ptr<u8>, size: usize) -> bool {
+    var i = 0usize
+    while i < size {
+        if p.add(i).load() != 0 { return false }
+        i += if i < 100 || size - i < 100 { 1 } else { min(509, size - 99 - i) }
+    }
+    true
+}
+
+fn exercise_zeroed()
+    needs Alloc
+{
+    var x = 5u32
+    for turn in 0..90usize {
+        x = x *% 1664525 +% 1013904223
+        let size = match x >> 30 {
+            0 => (x >> 16 & 1023) as usize + 1
+            1 => (x >> 12 & 0x1ffff) as usize + 1
+            2 => (x >> 10 & 0xfffff) as usize + 1
+            _ => (x >> 8 & 0x3fffff) as usize + 1
+        }
+        let align = if turn % 7 == 0 { 256usize } else { 8usize }
+        let p = Alloc.alloc_zeroed(size, align)
+        expect is_zero(p, size) && p.address() % align == 0
+        ptr_set(p, 0x77, size)
+        if turn % 3 != 0 { Alloc.free(p, size, align) }
+    }
+}
+
+test "memory asked for as zeros is zero, new or used before" {
+    for _ in 0..3 {
+        provide Alloc = Arena(1.kib)
+        exercise_zeroed()
+    }
+    for _ in 0..2 {
+        provide Alloc = Heap {}
+        exercise_zeroed()
+    }
+    for _ in 0..2 {
+        provide Alloc = SharedArena.new()
+        exercise_zeroed()
+    }
+    var room = [0x55u8; 5000]
+    provide Alloc = Fixed { buffer: mut room }
+    expect is_zero(Alloc.alloc_zeroed(4000, 8), 4000)
 }
 
 test "an arena uses a longer chunk that another left behind" {

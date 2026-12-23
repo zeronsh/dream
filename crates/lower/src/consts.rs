@@ -484,11 +484,19 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         order::turns(self.body(), e, &mut |k, _, x| ops.push(self.argument(x, if k == 0 { mode } else { Mode::Read })));
         let out = self.frames[self.fr].out;
         let elem = self.lay(args[0]);
-        if self.cx.opts.choices && copied && elem.ssa && !elem.zero() && !self.b.dead() {
+        if copied && elem.ssa && !elem.zero() && !self.b.dead() {
             let value = self.settle(ops[0].place, elem);
             let value = self.read(value, elem);
-            if self.byte_of(&value, elem).is_some() {
+            if let Some(byte) = self.byte_of(&value, elem) {
                 let n = ops.remove(1);
+                if !self.is_watched() && matches!(self.b.f.def_inst(byte), Some(Inst::Iconst(_, 0))) {
+                    return self.call_def(self.cx.lang.vec_zeroed, args, vec![n], l, dst, out);
+                }
+                if !self.cx.opts.choices {
+                    ops.push(n);
+                    ops[0].place = Place::Val(value);
+                    return self.call_def(repeat, args, ops, l, dst, out);
+                }
                 let len = self.read(n.place, n.lay)[0];
                 let v = self.call_def(self.cx.lang.vec_with_len, args, vec![n], l, None, out);
                 let v = Place::Val(self.read(v, l));

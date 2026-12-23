@@ -2,7 +2,7 @@
 
 use std.alloc.Heap
 use std.hash.Hasher
-use std.intrinsics.{addr_of, addr_of_mut, int_to_ptr, size_of}
+use std.intrinsics.{addr_of, addr_of_mut, int_to_ptr, ptr_set, size_of}
 use std.rt.{map_memory, unmap_memory}
 use std.sys.forget_pages
 
@@ -515,6 +515,11 @@ impl Alloc for InDen {
             addr_of(d.place().pos).store(p.address())
         }
     }
+    fn alloc_zeroed(self, size: usize, align: usize) -> ptr<u8> {
+        let p = self.alloc(size, align)
+        ptr_set(p, 0, size)
+        p
+    }
 }
 
 impl Alloc for InHeap {
@@ -527,6 +532,10 @@ impl Alloc for InHeap {
     fn free(self, p: ptr<u8>, size: usize, align: usize) {
         heap_at(self.heap).place().free(p, size, align)
     }
+    fn alloc_zeroed(self, size: usize, align: usize) -> ptr<u8> {
+        heap_at(self.heap).place().alloc_zeroed(size, align)
+    }
+    fn forget(self, from: usize, to: usize) -> usize { heap_at(self.heap).place().forget(from, to) }
 }
 
 @internal

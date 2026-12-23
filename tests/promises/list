@@ -209,6 +209,7 @@ empties std.map.Set<K>.clear by tests/run/promises/what_clear_forgets.dream
 empties std.vec.Vec<T>.clear by tests/run/promises/what_clear_forgets.dream
 hidden_type std.actor.Actors.A by tests/fail/an_actor_outside_its_host.dream
 hidden_type std.actor.One.A by tests/fail/an_actor_outside_its_host.dream
+hidden_type std.map.Beside.K by std/map.dream
 hidden_type std.task.Task.E by tests/run/promises/linear_values_come_out_once.dream
 hidden_type std.task.Task.T by tests/run/promises/linear_values_come_out_once.dream
 keeps std.fuzz.run by std/fuzz.dream
@@ -293,6 +294,7 @@ sealed std.logbook.Logbook by std/logbook.dream
 sealed std.logbook.Spot by std/logbook.dream
 sealed std.mail.Answer by std/mail.dream
 sealed std.mail.Mailbox by std/mail.dream
+sealed std.map.Beside by std/map.dream
 sealed std.map.Map by std/map.dream
 sealed std.mem.Loose by tests/run/plain_bytes.dream
 sealed std.net.Letters by tests/std/net.dream
