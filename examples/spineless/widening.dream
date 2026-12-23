@@ -5,6 +5,7 @@ use blocks.{GONE, Rule}
 use level.{all_pull, eight, four, is_level, spread}
 use pulling.{nobody, nobody_pulls_yet, one_block_more, tells}
 use marks.{Marks, Word}
+use quiet.{is_noted, more_rest, nobody_asks_yet, what_is_noted}
 use rules.{BLOCKS, LIMIT}
 use share.{
     Share, all_known, eight_alike, fitting, has_base, is_based, is_fine, is_handed, is_same_kid,
@@ -177,8 +178,14 @@ fn widen_share<S: Marks>(mut r: Share<S>, blocks: usize)
         r.asked.most() >= BLOCKS
     ensures share_widened(old(r), r) && blocks <= r.low.end() && blocks <= r.asked.end()
 {
+    assert tells(r.who, r.pull) &&
+        r.quiet.len == r.pull.len &&
+        r.bends.len == r.pull.len &&
+        r.asks.len == r.pull.len by what_is_noted(r.who, r.quiet, r.pull, r.bends, r.asks)
     for n in 0..8
         invariant identical(r.who, old(r).who)
+        invariant r.quiet.len == old(r).quiet.len + n &&
+            forall s in 0..old(r).quiet.len: r.quiet[s] == old(r).quiet[s]
         invariant r.pull.len == old(r).pull.len + n &&
             r.given.len == old(r).given.len + n &&
             r.bends.len == old(r).bends.len + n &&
@@ -199,9 +206,22 @@ fn widen_share<S: Marks>(mut r: Share<S>, blocks: usize)
         r.given.push(0)
         r.bends.push(false)
         r.asks.push(false)
+        r.quiet.push(true)
     }
     r.who.push(Word.none())
     assert tells(r.who, r.pull) by one_block_more(old(r).who, r.who, old(r).pull, r.pull)
+    assert is_noted(r.who, r.quiet, r.pull, r.bends, r.asks) by more_rest(
+        old(r).who,
+        r.who,
+        old(r).quiet,
+        old(r).pull,
+        old(r).bends,
+        old(r).asks,
+        r.quiet,
+        r.pull,
+        r.bends,
+        r.asks
+    )
     r.base.push(0)
     if r.low.size() < blocks { r.low.grow() }
     if r.asked.size() < blocks { r.asked.grow() }
@@ -424,14 +444,19 @@ pub fn one_axis<S: Marks>(t: Tree) -> Axis<S>
     let who = nobody()
     let pull: Vec<i32> = [0; 8]
     assert tells(who, pull) by nobody_pulls_yet(who, pull)
+    let quiet: Vec<bool> = [true; 8]
+    let bends: Vec<bool> = [false; 8]
+    let asks: Vec<bool> = [false; 8]
+    assert is_noted(who, quiet, pull, bends, asks) by nobody_asks_yet(who, quiet, pull, bends, asks)
     let a = Axis {
         side: move side,
         share: Share {
             pull: move pull,
             who: move who,
             given: [0; 8],
-            bends: [false; 8],
-            asks: [false; 8],
+            bends: move bends,
+            asks: move asks,
+            quiet: move quiet,
             asked: S.none(),
             low: S.none(),
             base: [0],

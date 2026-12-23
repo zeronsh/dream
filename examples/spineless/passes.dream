@@ -265,7 +265,7 @@ fn rise<S: Marks>(mut a: Axis<S>, t: Tree, mut total: [i64], g: Bunches, o: Orde
         assert 0 <= was && was <= LIMIT
         ghost let before = total
         assert can_be_told(g, o, total) by what_is_known_is_low(g, o, a.side.size, total)
-        turn(mut a, t, b)
+        let now = turn(mut a, t, b, box, was)
         assert more_is_low(
             mid.share.low,
             a.share.low,
@@ -274,7 +274,7 @@ fn rise<S: Marks>(mut a: Axis<S>, t: Tree, mut total: [i64], g: Bunches, o: Orde
             box
         ) && others_are_the_same(mid.side.size, a.side.size, box)
         assert small(a.side.size) && 0 <= a.side.size[box] && a.side.size[box] <= LIMIT
-        tell(mut total, g, o, box, a.side.size[box], was)
+        tell(mut total, g, o, box, now, was)
         assert is_kept(g, o, a.side.size, total) by it_is_known_after(
             g,
             o,

@@ -105,6 +105,58 @@ ghost fn who_lives_has_its_size(
         natural[s] == natural_size(styles[s], wide, parent, count[s], natural, s)
 {}
 
+ghost fn alike_with_the_same_inside(
+    style: Style,
+    other: Style,
+    wide: bool,
+    a: [usize],
+    b: [usize],
+    kids: usize,
+    x: [i32],
+    z: [i32],
+    s: usize
+)
+    requires is_alike(style, other, wide) && kids <= PLACES && z.len == x.len
+    requires x.len <= a.len && x.len <= b.len
+    requires together(a, x, s, x.len) == together(b, z, s, x.len) &&
+        greatest(a, x, s, x.len) == greatest(b, z, s, x.len)
+    ensures natural_size(style, wide, a, kids, x, s) == natural_size(other, wide, b, kids, z, s)
+{
+    who_is_alike_fits_alike(style, other, wide, kids)
+}
+
+ghost fn the_kids_are_the_kids(
+    a: [usize],
+    b: [usize],
+    styles: [Style],
+    others: [Style],
+    count: [usize],
+    counts: [usize],
+    wide: bool,
+    places: usize,
+    s: usize
+)
+    requires same_tree(a, b, styles, others, count, counts, wide, places) &&
+        s < places &&
+        lives(a, s)
+    ensures forall i in 0..places: (a[i] == s) == (b[i] == s)
+    ensures forall i in 0..places: a[i] == s implies s + 1 <= i && lives(a, i)
+{
+    assert forall i in 0..places: (a[i] == s) == (b[i] == s) &&
+        (a[i] == s implies s < i && lives(a, i)) by a_kid_is_a_kid(
+            a,
+            b,
+            styles,
+            others,
+            count,
+            counts,
+            wide,
+            places,
+            s,
+            i
+        )
+}
+
 ghost fn same_natural_size(
     a: [usize],
     b: [usize],
@@ -127,21 +179,11 @@ ghost fn same_natural_size(
     requires forall i in s + 1..x.len: lives(a, i) implies x[i] == z[i]
     ensures x[s] == z[s]
 {
-    assert forall i in 0..x.len: (a[i] == s) == (b[i] == s) &&
-        (a[i] == s implies s < i && lives(a, i)) by a_kid_is_a_kid(
-            a,
-            b,
-            styles,
-            others,
-            count,
-            counts,
-            wide,
-            x.len,
-            s,
-            i
-        )
+    the_kids_are_the_kids(a, b, styles, others, count, counts, wide, x.len, s)
+    assert forall i in 0..x.len: a[i] == s implies x[i] == z[i]
     same_kids(a, b, x, z, s, x.len)
-    who_is_alike_fits_alike(styles[s], others[s], wide, count[s])
+    assert is_alike(styles[s], others[s], wide) && count[s] == counts[s]
+    alike_with_the_same_inside(styles[s], others[s], wide, a, b, count[s], x, z, s)
 }
 
 ghost fn same_natural_sizes(
@@ -356,6 +398,41 @@ ghost fn an_alike_kid_is_the_same(
         is_the_same_kid(b, a, others, styles, wide, z, x, p, i)
 {}
 
+ghost fn they_look_the_same(
+    a: [usize],
+    b: [usize],
+    styles: [Style],
+    others: [Style],
+    count: [usize],
+    counts: [usize],
+    wide: bool,
+    x: [i32],
+    z: [i32],
+    p: usize
+)
+    requires same_tree(a, b, styles, others, count, counts, wide, x.len) &&
+        z.len == x.len &&
+        p < x.len &&
+        lives(a, p)
+    requires forall i in 0..x.len: lives(a, i) implies x[i] == z[i]
+    ensures forall i in 0..x.len: is_the_same_kid(a, b, styles, others, wide, x, z, p, i) &&
+        is_the_same_kid(b, a, others, styles, wide, z, x, p, i)
+{
+    assert forall i in 0..x.len: is_the_same_kid(a, b, styles, others, wide, x, z, p, i) &&
+        is_the_same_kid(b, a, others, styles, wide, z, x, p, i) by a_kid_is_a_kid(
+            a,
+            b,
+            styles,
+            others,
+            count,
+            counts,
+            wide,
+            x.len,
+            p,
+            i
+        )
+}
+
 ghost fn same_share(
     a: [usize],
     b: [usize],
@@ -400,19 +477,7 @@ ghost fn same_share(
     if is_line(styles[p], wide) {
         assert is_highest(a, styles, wide, x, p, room, level[p]) &&
             is_highest(b, others, wide, z, p, room, levels[p])
-        assert forall i in 0..x.len: is_the_same_kid(a, b, styles, others, wide, x, z, p, i) &&
-            is_the_same_kid(b, a, others, styles, wide, z, x, p, i) by a_kid_is_a_kid(
-                a,
-                b,
-                styles,
-                others,
-                count,
-                counts,
-                wide,
-                x.len,
-                p,
-                i
-            )
+        they_look_the_same(a, b, styles, others, count, counts, wide, x, z, p)
         same_level(a, b, styles, others, wide, x, z, p, room, level[p], levels[p])
         assert level[p] == levels[p]
     }

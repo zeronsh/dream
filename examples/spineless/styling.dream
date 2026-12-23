@@ -481,6 +481,11 @@ ghost fn a_box_and_a_kid_changed(
     ensures only_these(was, now, p, s, q)
 {}
 
+ghost fn these_twice(was: Axis<Set>, mid: Axis<Set>, now: Axis<Set>, s: usize)
+    requires only_these(was, mid, s, s, usize.MAX) && only_these(mid, now, s, s, usize.MAX)
+    ensures only_these(was, now, s, s, usize.MAX)
+{}
+
 pub fn take_off(mut a: Axis<Set>, t: Tree, mut total: [i64], b: Bunches, o: Order, s: usize)
     requires is_kept(b, o, a.side.size, total)
     ensures is_kept(b, o, a.side.size, total)
@@ -496,7 +501,7 @@ pub fn take_off(mut a: Axis<Set>, t: Tree, mut total: [i64], b: Bunches, o: Orde
     assert only_these(old(a), mid, s, s, usize.MAX)
     dress_and_tell(mut a, t, mut total, b, o, s, GONE, 0)
     assert only_these(mid, a, s, s, usize.MAX) by only_one_was_dressed(mid, a, t, s)
-    assert only_these(old(a), a, s, s, usize.MAX)
+    assert only_these(old(a), a, s, s, usize.MAX) by these_twice(old(a), mid, a, s)
     assert !mid.share.bends[s] && a.share.bends[s] == mid.share.bends[s]
     assert all_heard(old(a), a, t.first.len) by heard_twice(old(a), mid, a, t.first.len)
 }

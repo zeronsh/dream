@@ -83,6 +83,21 @@ ghost fn is_as_measured(
                 (now.share.asked.has(s / 8) || frame(styles[s]) == frame(before[s])))
 }
 
+ghost fn who_is_left_is_as_measured(
+    was: Axis<Set>,
+    now: Axis<Set>,
+    before: [Style],
+    styles: [Style],
+    s: usize
+)
+    requires s < before.len &&
+        s < styles.len &&
+        is_there(now, s) &&
+        identical(styles[s], before[s]) &&
+        (now.share.asks[s] implies is_heard(was, now, s))
+    ensures is_as_measured(was, now, before, styles, s)
+{}
+
 ghost fn it_stays_measured<F: Font>(
     font: F,
     was: Axis<Set>,
@@ -378,6 +393,12 @@ impl<F: Font> Page<F> {
             is_heard(old(self).layout.x, self.layout.x, i)
         assert forall i in 0..self.text.len: i != s implies
             is_as_measured(
+                old(self).layout.x,
+                self.layout.x,
+                old(self).layout.styles,
+                self.layout.styles,
+                i
+            ) by who_is_left_is_as_measured(
                 old(self).layout.x,
                 self.layout.x,
                 old(self).layout.styles,

@@ -138,19 +138,19 @@ impl<A: Marks> Marks for Layer<A> {
     }
 }
 
+const NONE: usize = usize.MAX
+
 pub struct Near<A: Marks> {
-    top: Option<usize>
+    top: usize
     rest: A
 
-    invariant match top {
-        Some(t) => t < rest.end() && forall i in t..rest.end(): !rest.has(i)
-        None => forall i in 0..rest.end(): !rest.has(i)
-    }
+    invariant forall i in 0..rest.end(): rest.has(i) implies i < top && top != NONE
+    invariant top == NONE || top < rest.end()
 }
 
 impl<A: Marks> Marks for Near<A> {
     ghost fn has(self, i: usize) -> bool {
-        self.top == Some(i) || i < self.rest.end() && self.rest.has(i)
+        self.top == i && i != NONE || i < self.rest.end() && self.rest.has(i)
     }
     ghost fn end(self) -> usize { self.rest.end() }
     ghost fn most(self) -> usize { self.rest.most() }
@@ -158,41 +158,64 @@ impl<A: Marks> Marks for Near<A> {
     fn none() -> Near<A>
         needs Alloc
     {
-        Near { top: None, rest: A.none() }
+        Near { top: NONE, rest: A.none() }
     }
 
     fn size(self) -> usize { self.rest.size() }
-    fn last(self) -> Option<usize> { self.top }
+    fn last(self) -> Option<usize> { if self.top == NONE { None } else { Some(self.top) } }
     fn first(self) -> Option<usize> {
         match self.rest.first() {
             Some(i) => Some(i)
-            None => self.top
+            None => self.last()
         }
     }
+    @inline
     fn mark(mut self, i: usize) {
-        let Some(t) = self.top else {
-            self.top = Some(i)
-            return
-        }
-        if i > t {
-            self.rest.mark(t)
-            self.top = Some(i)
-        } else if i < t {
-            self.rest.mark(i)
-        }
+        if self.top == NONE { self.top = i } else { mark_beside(mut self, i) }
     }
+    @inline
     fn clear(mut self, i: usize) {
-        if self.top == Some(i) {
-            self.top = self.rest.last()
-            if self.top is Some(t) { self.rest.clear(t) }
+        if self.top == i && self.rest.last() is None {
+            self.top = NONE
         } else {
-            self.rest.clear(i)
+            clear_beside(mut self, i)
         }
     }
     fn grow(mut self)
         needs Alloc
     {
         self.rest.grow()
+    }
+}
+
+@cold
+fn mark_beside<A: Marks>(mut near: Near<A>, i: usize)
+    requires i < near.end() && near.top != NONE
+    ensures near.end() == old(near).end() && near.most() == old(near).most()
+    ensures forall j in 0..near.end(): near.has(j) == (j == i || old(near).has(j))
+{
+    let t = near.top
+    if i > t {
+        near.rest.mark(t)
+        near.top = i
+    } else if i < t {
+        near.rest.mark(i)
+    }
+}
+
+@cold
+fn clear_beside<A: Marks>(mut near: Near<A>, i: usize)
+    requires i < near.end()
+    ensures near.end() == old(near).end() && near.most() == old(near).most()
+    ensures forall j in 0..near.end(): near.has(j) == (j != i && old(near).has(j))
+{
+    if near.top != i {
+        near.rest.clear(i)
+    } else if near.rest.last() is Some(t) {
+        near.top = t
+        near.rest.clear(t)
+    } else {
+        near.top = NONE
     }
 }
 

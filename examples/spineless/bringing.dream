@@ -84,7 +84,8 @@ fn bring_kid<F: Font>(
     ensures match result {
         None => is_half_done(trip, page)
         Some(on) => walks(trip, page, k, up, place, on.0, on.1) &&
-            has_come_to(page, place) == has_come_to(old(page), place) + 1
+            has_come_to(page, place) == has_come_to(old(page), place) + 1 &&
+            has_come_to(old(page), place) < is_to_come(old(trip), up)
     }
 {
     ghost let mid = page
@@ -138,6 +139,66 @@ fn bring_kid<F: Font>(
     Some((next, t))
 }
 
+fn bring_kids<F: Font>(
+    mut page: Page<F>,
+    mut trip: Trip<F>,
+    k: usize,
+    up: usize,
+    place: usize,
+    first: usize
+) -> bool
+    needs Alloc
+    requires walks(trip, page, k, up, place, first, 0)
+    ensures is_the_same_trip(old(trip), trip)
+    ensures if result {
+        goes_on(trip, page, k + 1) && k < trip.bag.all.len
+    } else {
+        is_half_done(trip, page)
+    }
+{
+    ghost let set_out = trip
+    assert k < trip.bag.all.len &&
+        has_come_to(page, place) <= is_to_come(trip, up) by a_kid_can_be_copied(
+            trip,
+            page,
+            k,
+            up,
+            place,
+            first,
+            0
+        )
+    assert is_the_same_trip(set_out, trip) by it_is_itself(trip)
+    var c = first
+    var last = 0
+    while c != 0
+        invariant walks(trip, page, k, up, place, c, last) && is_the_same_trip(set_out, trip)
+        invariant has_come_to(page, place) <= is_to_come(set_out, up) &&
+            is_to_come(trip, up) == is_to_come(set_out, up)
+        decreases is_to_come(set_out, up) - has_come_to(page, place)
+    {
+        ghost let before = trip
+        let on = bring_kid(mut page, mut trip, k, up, place, c, last)
+        assert is_the_same_trip(set_out, trip) by it_is_the_same_trip_twice(set_out, before, trip)
+        assert is_to_come(trip, up) == is_to_come(set_out, up) by it_takes_as_long(
+            set_out,
+            trip,
+            up
+        )
+        let Some((next, t)) = on else { return false }
+        c = next
+        last = t
+    }
+    assert goes_on(trip, page, k + 1) && k < trip.bag.all.len by a_list_ends(
+        trip,
+        page,
+        k,
+        up,
+        place,
+        last
+    )
+    true
+}
+
 fn bring_list<F: Font>(mut page: Page<F>, mut trip: Trip<F>, k: usize) -> bool
     needs Alloc
     requires k < trip.bag.all.len && goes_on(trip, page, k)
@@ -152,7 +213,7 @@ fn bring_list<F: Font>(mut page: Page<F>, mut trip: Trip<F>, k: usize) -> bool
     let up = trip.bag.all[k].was
     let place = trip.bag.all[k].now
     assert page.layout.has(up) by the_next_list_is_there(trip, page, k)
-    var c = first_kid(page, up)
+    let c = first_kid(page, up)
     open_list(mut trip.bag, k)
     assert walks(trip, page, k, up, place, c, 0) && is_the_same_trip(first, trip) by a_list_begins(
         first,
@@ -161,52 +222,10 @@ fn bring_list<F: Font>(mut page: Page<F>, mut trip: Trip<F>, k: usize) -> bool
         k,
         c
     )
-    var last = 0
-    assert is_to_come(trip, up) == is_to_come(first, up) by it_takes_as_long(first, trip, up)
-    assert has_come_to(page, place) <= is_to_come(trip, up) by a_kid_can_be_copied(
-        trip,
-        page,
-        k,
-        up,
-        place,
-        c,
-        0
-    )
-    while c != 0
-        invariant walks(trip, page, k, up, place, c, last) &&
-            is_the_same_trip(first, trip) &&
-            has_come_to(page, place) <= is_to_come(first, up)
-        decreases is_to_come(first, up) - has_come_to(page, place)
-    {
-        assert has_come_to(page, place) < is_to_come(trip, up) by a_kid_can_be_copied(
-            trip,
-            page,
-            k,
-            up,
-            place,
-            c,
-            last
-        )
-        assert is_to_come(trip, up) == is_to_come(first, up) by it_takes_as_long(first, trip, up)
-        ghost let before = trip
-        ghost let come = has_come_to(page, place)
-        assert come < is_to_come(first, up)
-        let on = bring_kid(mut page, mut trip, k, up, place, c, last)
-        assert is_the_same_trip(first, trip) by it_is_the_same_trip_twice(first, before, trip)
-        let Some((next, t)) = on else { return false }
-        assert has_come_to(page, place) == come + 1
-        c = next
-        last = t
-    }
-    assert goes_on(trip, page, k + 1) && k < trip.bag.all.len by a_list_ends(
-        trip,
-        page,
-        k,
-        up,
-        place,
-        last
-    )
-    true
+    ghost let mid = trip
+    let is_done = bring_kids(mut page, mut trip, k, up, place, c)
+    assert is_the_same_trip(first, trip) by it_is_the_same_trip_twice(first, mid, trip)
+    is_done
 }
 
 fn give_back<F: Font>(mut page: Page<F>, trip: Trip<F>)

@@ -2,6 +2,7 @@ use blocks.{Rule, held, line}
 use level.{all_fit, all_pull, eight, four, is_level, level, spread}
 use marks.{Marks, Word}
 use pulling.tells
+use quiet.{is_noted, what_is_noted}
 use rules.{BLOCKS, LIMIT, PULL, pulled}
 use settled.{is_all, that_is_all}
 use side.{blocks_only, small}
@@ -17,8 +18,9 @@ pub struct Share<S: Marks> {
     asked: S
     ghost level: [i64; 0x0800_0000]
     who: Vec<Word>
+    quiet: Vec<bool>
 
-    invariant tells(who, pull)
+    invariant is_noted(who, quiet, pull, bends, asks)
 }
 
 pub fn whole(size: [i32], pull: [i32], given: [i32], s: usize) -> i32
@@ -425,6 +427,7 @@ fn base_of<S: Marks>(r: Share<S>, t: Tree, rules: [Rule], size: [i32], p: usize,
             all == line(t.owner, size, p, t.owner.len) &&
             all_fit(size, rules) by that_is_all(t, rules, size, p, all)
     let room = whole(size, r.pull, r.given, p) as i64 - rules[p].own
+    assert tells(r.who, r.pull) by what_is_noted(r.who, r.quiet, r.pull, r.bends, r.asks)
     if rules[p].along {
         level(t, size, r.pull, r.who, rules, p, room, all, r.base[t.first[p]]) as i32
     } else {
