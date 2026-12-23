@@ -1,6 +1,6 @@
 use crate::dice::Dice;
 use dream_base::{Diag, List, Span, Symbol};
-use dream_prove::visit::{children, pat_nodes};
+use dream_prove::visit::children;
 use dream_thir::*;
 
 const ROUNDS: usize = 60;
@@ -8,33 +8,34 @@ const MOST_LEAVES: usize = 400;
 const DEEPEST: usize = 2;
 
 #[derive(Clone, Copy, PartialEq)]
-enum Root {
+pub enum Root {
     Local(LocalId),
+    Before(LocalId),
     Kept(usize),
 }
 #[derive(Clone, Copy, PartialEq)]
-enum Leaf {
+pub enum Leaf {
     Value,
     Length,
     Is(u32),
 }
 #[derive(Clone)]
-struct Seen {
+pub struct Seen {
     root: Root,
     whole: Ty,
     steps: Vec<(u32, Ty)>,
-    leaf: Leaf,
+    pub leaf: Leaf,
     ty: Ty,
 }
 #[derive(Clone)]
-enum Side {
+pub enum Side {
     Of(Seen),
     Number(i128),
     Next(Seen),
     Item(Seen, Box<Side>),
 }
 #[derive(Clone)]
-enum Said {
+pub enum Said {
     Compared(BinOp, Side, Side, Ty),
     Holds(Seen),
     Either(Box<Said>, Box<Said>),
@@ -57,11 +58,12 @@ struct Plan {
     items: Vec<Item>,
 }
 
-struct Walk<'a> {
+pub struct Walk<'a> {
     p: &'a Program,
     b: &'a Body,
     d: &'a mut Dice,
     items: Vec<Item>,
+    pub loops: Vec<(ExprId, Vec<Seen>)>,
     numbers: Vec<i128>,
     often: usize,
 }
@@ -71,8 +73,12 @@ fn bounds(t: IntTy) -> (i128, i128) {
     if t.signed() { (-(1 << (bits - 1)), (1 << (bits - 1)) - 1) } else { (0, (1 << bits) - 1) }
 }
 
-impl Walk<'_> {
-    fn leaves(&self, root: Root, whole: Ty) -> Vec<Seen> {
+impl<'a> Walk<'a> {
+    pub fn over(p: &'a Program, b: &'a Body, d: &'a mut Dice, often: usize) -> Walk<'a> {
+        let numbers = b.exprs.raw.iter().filter_map(|e| if let ExprKind::Int(n) = e.kind { Some(n) } else { None }).collect();
+        Walk { p, b, d, items: vec![], loops: vec![], numbers, often }
+    }
+    pub fn leaves(&self, root: Root, whole: Ty) -> Vec<Seen> {
         let mut out = vec![];
         self.leaves_of(root, whole, whole, &mut vec![], &mut out);
         out
@@ -113,7 +119,7 @@ impl Walk<'_> {
             }
         });
     }
-    fn enter(&self, l: LocalId, scope: &mut Vec<Seen>) {
+    pub fn enter(&self, l: LocalId, scope: &mut Vec<Seen>) {
         if scope.len() < MOST_LEAVES {
             scope.extend(self.leaves(Root::Local(l), self.b.locals[l].ty));
         }
@@ -128,7 +134,7 @@ impl Walk<'_> {
             _ => {}
         }
     }
-    fn walk(&mut self, e: ExprId, scope: &[Seen]) {
+    pub fn walk(&mut self, e: ExprId, scope: &[Seen]) {
         if e.is_none() {
             return;
         }
@@ -160,16 +166,21 @@ impl Walk<'_> {
                 self.walk(els, scope);
             }
             ExprKind::While { cond, body, .. } => {
+                self.loops.push((e, scope.to_vec()));
                 self.walk(cond, scope);
                 let mut inside = scope.to_vec();
                 self.found_true(cond, &mut inside);
                 self.walk(body, &inside);
             }
-            ExprKind::Loop { body, .. } => self.walk(body, scope),
+            ExprKind::Loop { body, .. } => {
+                self.loops.push((e, scope.to_vec()));
+                self.walk(body, scope);
+            }
             ExprKind::For { pat, iter, body, .. } => {
                 self.walk(iter, scope);
                 let mut inside = scope.to_vec();
                 self.bind(pat, &mut inside);
+                self.loops.push((e, inside.clone()));
                 self.walk(body, &inside);
             }
             ExprKind::Match { scrut: value, arms, .. } | ExprKind::Catch { value, arms } | ExprKind::CatchResult { value, arms } => {
@@ -223,7 +234,7 @@ impl Walk<'_> {
             self.items.push(Item { block, at, what, span, gone: false });
         }
     }
-    fn recent(&mut self, scope: &[Seen]) -> Seen {
+    pub fn recent(&mut self, scope: &[Seen]) -> Seen {
         let from = if self.d.chance(50) { scope.len().saturating_sub(8) } else { 0 };
         self.d.pick(&scope[from..])
     }
@@ -251,7 +262,7 @@ impl Walk<'_> {
             None => Side::Number(self.number(i)),
         }
     }
-    fn said(&mut self, x: Seen, scope: &[Seen]) -> Said {
+    pub fn said(&mut self, x: Seen, scope: &[Seen]) -> Said {
         if matches!(x.leaf, Leaf::Is(_)) {
             return Said::Holds(x);
         }
@@ -279,10 +290,10 @@ impl Walk<'_> {
     }
 }
 
-struct Build<'a> {
-    b: &'a mut Body,
-    kept: Vec<Option<LocalId>>,
-    span: Span,
+pub struct Build<'a> {
+    pub b: &'a mut Body,
+    pub kept: Vec<Option<LocalId>>,
+    pub span: Span,
 }
 impl Build<'_> {
     fn push(&mut self, kind: ExprKind, ty: Ty) -> ExprId {
@@ -290,12 +301,16 @@ impl Build<'_> {
     }
     fn place(&mut self, s: &Seen) -> Option<ExprId> {
         let l = match s.root {
-            Root::Local(l) => l,
+            Root::Local(l) | Root::Before(l) => l,
             Root::Kept(i) => self.kept[i]?,
         };
         let mut e = self.push(ExprKind::Local(l), s.whole);
         for (i, t) in &s.steps {
             e = self.push(ExprKind::Field(e, *i), *t);
+        }
+        if let Root::Before(_) = s.root {
+            let t = self.b.exprs[e].ty;
+            e = self.push(ExprKind::Old(e), t);
         }
         Some(e)
     }
@@ -345,7 +360,7 @@ impl Build<'_> {
             }
         })
     }
-    fn said(&mut self, s: &Said) -> Option<ExprId> {
+    pub fn said(&mut self, s: &Said) -> Option<ExprId> {
         Some(match s {
             Said::Holds(s) => self.seen(s)?,
             Said::Compared(op, x, y, t) => {
@@ -386,9 +401,10 @@ impl Build<'_> {
 }
 
 impl Seen {
-    fn show(&self, p: &Program, b: &Body) -> String {
+    pub fn show(&self, p: &Program, b: &Body) -> String {
         let mut out = match self.root {
             Root::Local(l) => b.locals[l].name.as_str().to_owned(),
+            Root::Before(l) => format!("old {}", b.locals[l].name),
             Root::Kept(i) => format!("kept{i}"),
         };
         self.steps.iter().for_each(|s| out += &format!(".{}", s.0));
@@ -400,7 +416,7 @@ impl Seen {
     }
 }
 impl Side {
-    fn show(&self, p: &Program, b: &Body) -> String {
+    pub fn show(&self, p: &Program, b: &Body) -> String {
         match self {
             Side::Of(s) => s.show(p, b),
             Side::Number(n) => n.to_string(),
@@ -410,7 +426,7 @@ impl Side {
     }
 }
 impl Said {
-    fn show(&self, p: &Program, b: &Body) -> String {
+    pub fn show(&self, p: &Program, b: &Body) -> String {
         match self {
             Said::Compared(op, x, y, _) => format!("{} {op:?} {}", x.show(p, b), y.show(p, b)),
             Said::Holds(s) => s.show(p, b),
@@ -430,7 +446,7 @@ impl Plan {
                 What::Asked(s) => s.show(p, b),
                 What::Kept(s) => format!("let kept{i} = {}", s.show(p, b)),
             };
-            out.push(Probe { span: x.span, near, what: format!("{}: {what}", p.path(self.def)) });
+            out.push(Probe { span: x.span, near, what: format!("{}: {what}", p.path(self.def)), is_promise: false });
         }
         out
     }
@@ -476,7 +492,7 @@ impl Plan {
     }
 }
 
-fn is_code(p: &Program, d: DefId) -> bool {
+pub fn is_code(p: &Program, d: DefId) -> bool {
     p.defs[d].kind == DefKind::Fn && p.fns.get(&d).is_some_and(|s| s.flavor == FnFlavor::Normal) && !p.is_trusted(d) && p.body(d).is_some_and(|b| b.value.0.is_some())
 }
 
@@ -484,9 +500,10 @@ pub struct Probe {
     pub span: Span,
     pub near: u32,
     pub what: String,
+    pub is_promise: bool,
 }
 
-fn stated(p: &Program, own: &[DefId]) -> Vec<DefId> {
+pub fn stated(p: &Program, own: &[DefId]) -> Vec<DefId> {
     let (mut found, mut todo): (Vec<DefId>, Vec<(DefId, ExprId)>) = (vec![], vec![]);
     for d in own {
         let Some(b) = p.body(*d) else { continue };
@@ -525,13 +542,13 @@ fn stated(p: &Program, own: &[DefId]) -> Vec<DefId> {
 
 pub fn put_into(p: &mut Program, own: &[DefId], seed: u64) -> Vec<Probe> {
     let mut d = Dice::new(seed);
+    let mut promised = if d.chance(70) { crate::promises::put_into(p, own, &mut d) } else { vec![] };
     let often = d.pick(&[15, 30, 45, 60]);
     let mut plans = vec![];
     let stated = stated(p, own);
     for def in own.iter().copied().filter(|d| is_code(p, *d) && !stated.contains(d)) {
         let before = Box::new(p.body(def).expect("this function has a body").clone());
-        let numbers: Vec<i128> = before.exprs.raw.iter().filter_map(|e| if let ExprKind::Int(n) = e.kind { Some(n) } else { None }).collect();
-        let mut w = Walk { p, b: &before, d: &mut d, items: vec![], numbers, often };
+        let mut w = Walk::over(p, &before, &mut d, often);
         let mut scope = vec![];
         before.params.iter().for_each(|l| w.enter(*l, &mut scope));
         w.walk(before.value.0, &scope);
@@ -555,5 +572,6 @@ pub fn put_into(p: &mut Program, own: &[DefId], seed: u64) -> Vec<Probe> {
         }
     }
     changed.iter().for_each(|i| p.bodies[plans[*i].def] = Some(plans[*i].before.clone()));
-    plans.iter().enumerate().filter(|(i, _)| !changed.contains(i)).flat_map(|(_, plan)| plan.probes(p)).collect()
+    promised.extend(plans.iter().enumerate().filter(|(i, _)| !changed.contains(i)).flat_map(|(_, plan)| plan.probes(p)));
+    promised
 }

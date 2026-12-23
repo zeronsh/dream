@@ -17,6 +17,7 @@ mod library;
 mod model;
 mod pipeline;
 mod probes;
+mod promises;
 mod records;
 mod reduce;
 mod strides;

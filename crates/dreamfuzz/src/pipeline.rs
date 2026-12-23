@@ -122,7 +122,10 @@ impl Checked {
     }
     pub fn disproved(&self, stderr: &str) -> Vec<String> {
         let place = |at: u32| self.loaded.sources.loc(at).map_or(String::new(), |l| format!("{}:{}", l.line, l.col));
-        self.probes.iter().filter(|p| stderr.lines().any(|l| l.ends_with(&format!(".dream:{}", place(p.span.lo))))).map(|p| format!("line {}: {}", place(p.near), p.what)).collect()
+        let is_named = |p: &&Probe| stderr.lines().any(|l| l.ends_with(&format!(".dream:{}", place(p.span.lo))));
+        let show = |p: &Probe| format!("line {}: {}", place(p.near), p.what);
+        let named: Vec<String> = self.probes.iter().filter(is_named).map(show).collect();
+        if named.is_empty() { self.probes.iter().filter(|p| p.is_promise).map(show).collect() } else { named }
     }
     fn refuse(&mut self, phase: &'static str, diags: Vec<Diag>) -> Rejected {
         Rejected { phase, diags, sources: std::mem::take(&mut self.loaded.sources) }
