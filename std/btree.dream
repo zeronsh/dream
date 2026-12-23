@@ -1,21 +1,18 @@
 use std.fmt.{Debug, Fmt}
-use std.intrinsics.{align_of, int_to_ptr, ptr_cast, size_of}
-use std.memory.{aligned, inside, lent, ready, room, standing}
+use std.intrinsics.{addr_of, align_of, int_to_ptr, likely, loose_cast, size_of}
+use std.memory.{aligned, inside, ready}
 use std.option.Option
-use std.traits.{Clone, Copy, Default, Eq, Ord, Ordering}
+use std.traits.{Clone, Copy, Default, Eq, Ord, Ordering, max, min}
 
-const CAPACITY: usize = 15
-const LEAST: usize = 7
-const DEEPEST: usize = 24
 const LINE: usize = 64
-
-struct Layout {
-    keys: usize
-    values: usize
-    children: usize
-    leaf: usize
-    branch: usize
-}
+const DEEPEST: usize = 24
+const LEAF_HEAD: usize = 24
+const BRANCH_HEAD: usize = 8
+const FEWEST: usize = 8
+const MOST_IN_A_LEAF: usize = 64
+const MOST_IN_A_BRANCH: usize = 32
+const FIRST_ROOM: usize = 4
+const BLOCK: usize = 8
 
 @sealed
 pub struct BTree<K, V> {
@@ -24,245 +21,97 @@ pub struct BTree<K, V> {
     len: usize = 0
 }
 
+struct Head {
+    count: u32
+    room: u32
+}
+
+impl Copy for Head {}
+
 struct Node<K, V> {
     at: usize
-    invariant aligned<K>(at) && aligned<V>(at) && aligned<usize>(at)
-    invariant at != 0 && standing(int_to_ptr<u8>(at), layout<K, V>().leaf)
 }
 
 impl<K, V> Copy for Node<K, V> {}
 
-impl<K, V> Node<K, V> {
-    fn new(leaf: bool) -> Node<K, V>
-        needs Alloc
-        ensures inside(result.keys(), CAPACITY) && inside(result.values(), CAPACITY)
-        ensures !leaf implies inside(result.children(), CAPACITY + 1)
-    {
-        let shape = layout<K, V>()
-        let at = Alloc.alloc(
-            if leaf { shape.leaf } else { shape.branch },
-            max(max(align_of<K>(), align_of<V>()), LINE)
-        ).address()
-        let node = Node { at }
-        node.set_count(0)
-        node
-    }
-    fn free(self, leaf: bool)
-        needs Alloc
-    {
-        let shape = layout<K, V>()
-        Alloc.free(
-            int_to_ptr<u8>(self.at),
-            if leaf { shape.leaf } else { shape.branch },
-            max(max(align_of<K>(), align_of<V>()), LINE)
-        )
-    }
-    @inline
-    fn keys(self) -> ptr<K>
-        ensures inside(result, CAPACITY)
-    {
-        int_to_ptr<u8>(self.at).add(layout<K, V>().keys).cast<K>()
-    }
-    @inline
-    fn values(self) -> ptr<V>
-        ensures inside(result, CAPACITY)
-    {
-        int_to_ptr<u8>(self.at).add(layout<K, V>().values).cast<V>()
-    }
-    @inline
-    fn count_at(self) -> ptr<usize>
-        ensures inside(result, 1)
-    {
-        int_to_ptr<usize>(self.at)
-    }
-    @inline
-    fn children(self) -> ptr<Node<K, V>>
-        ensures inside(result, CAPACITY + 1)
-    {
-        int_to_ptr<u8>(self.at).add(layout<K, V>().children).cast<Node<K, V>>()
-    }
-    @inline
-    fn count(self) -> usize
-        ensures result <= CAPACITY && ready(self.keys(), result) && ready(self.values(), result)
-    {
-        self.count_at().load()
-    }
-    @inline
-    fn set_count(self, count: usize)
-        requires count <= CAPACITY && aligned<usize>(self.at)
-        requires ready(self.keys(), count) && ready(self.values(), count)
-    {
-        self.count_at().store(count)
-    }
-    @inline
-    fn child(self, index: usize) -> Node<K, V>
-        requires index <= CAPACITY && aligned<usize>(self.at)
-    {
-        self.children().add(index).load()
-    }
+struct Seat<K, V> {
+    leaf: Node<K, V>
+    index: usize
 }
 
-struct Split<K, V> {
-    key: K
-    value: V
-    right: Node<K, V>
-}
+impl<K, V> Copy for Seat<K, V> {}
 
 struct Step {
     at: usize
     index: usize
 }
 
+impl Copy for Step {}
+
 struct Path {
     steps: [Step; 24]
-    depth: usize
-}
-
-impl<K, V> BTree<K, V> {
-    pub fn new() -> BTree<K, V> {
-        BTree {}
-    }
-    pub fn is_empty(self) -> bool {
-        self.len == 0
-    }
-    @inline
-    fn has_root(self) -> bool { self.entries.address() != 0 }
-    @inline
-    fn root(self) -> Node<K, V> { Node { at: self.entries.address() } }
-    @inline
-    fn set_root(mut self, at: usize) { self.entries = int_to_ptr<(K, V)>(at) }
-    fn descend_first(self, mut path: Path, start: Node<K, V>, depth: usize) {
-        var node = start
-        for d in depth..self.height + 1 {
-            path.steps[d] = Step { at: node.at, index: 0 }
-            if d < self.height { node = node.child(0) }
-        }
-        path.depth = self.height + 1
-    }
-    fn descend_last(self, mut path: Path, start: Node<K, V>, depth: usize) {
-        var node = start
-        for d in depth..self.height + 1 {
-            let index = node.count()
-            path.steps[d] = Step { at: node.at, index }
-            if d < self.height { node = node.child(index) }
-        }
-        path.depth = self.height + 1
-    }
-    fn walk(self, move from: Path) -> Iter<(view K, view V)> {
-        for (k, v) in self.places(move from) { yield (k.peek(), v.peek()) }
-    }
-    fn places(self, move from: Path) -> Iter<(ptr<K>, ptr<V>)> {
-        var path = move from
-        while path.depth > 0 {
-            let d = path.depth - 1
-            let step = path.steps[d]
-            let node = Node<K, V> { at: step.at }
-            path.depth = d
-            if d == self.height {
-                for i in step.index..node.count() {
-                    yield (node.keys().add(i), node.values().add(i))
-                }
-            } else if step.index < node.count() {
-                yield (node.keys().add(step.index), node.values().add(step.index))
-                path.steps[d].index = step.index + 1
-                self.descend_first(mut path, node.child(step.index + 1), d + 1)
-            }
-        }
-    }
-    fn walk_back(self, move from: Path) -> Iter<(view K, view V)> {
-        var path = move from
-        while path.depth > 0 {
-            let d = path.depth - 1
-            let Step { at, index } = path.steps[d]
-            let node = Node<K, V> { at }
-            let n = index.min(node.count())
-            path.depth = d
-            if d == self.height {
-                for i in (0..n).rev() {
-                    yield (node.keys().add(i).peek(), node.values().add(i).peek())
-                }
-            } else if n > 0 {
-                yield (node.keys().add(n - 1).peek(), node.values().add(n - 1).peek())
-                path.steps[d].index = n - 1
-                self.descend_last(mut path, node.child(n - 1), d + 1)
-            }
-        }
-    }
-    fn start(self) -> Path {
-        var path = Path { steps: [Step { at: 0, index: 0 }; 24], depth: 0 }
-        if self.has_root() { self.descend_first(mut path, self.root(), 0) }
-        path
-    }
-    pub fn iter(self) -> Iter<(view K, view V)> {
-        for pair in self.walk(self.start()) { yield pair }
-    }
-    pub fn rev(self) -> Iter<(view K, view V)> {
-        if !self.has_root() { return }
-        var path = Path { steps: [Step { at: 0, index: 0 }; 24], depth: 0 }
-        self.descend_last(mut path, self.root(), 0)
-        for pair in self.walk_back(move path) { yield pair }
-    }
-    pub fn into_iter(move self) -> Iter<(K, V)> {
-        for (k, v) in self.places(self.start()) { yield (k.load(), v.load()) }
-    }
-    pub fn each_mut(mut self, change: fn(K, mut V)) {
-        for (k, v) in self.places(self.start()) { change(k.peek(), mut v.place()) }
-    }
-    pub fn keys(self) -> Iter<view K> {
-        for (k, _) in self.iter() { yield k }
-    }
-    pub fn values(self) -> Iter<view V> {
-        for (_, v) in self.iter() { yield v }
-    }
-    pub fn first(self) -> Option<(view K, view V)> {
-        self.iter().first()
-    }
-    pub fn last(self) -> Option<(view K, view V)> {
-        if self.len == 0 { return None }
-        var node = self.root()
-        for _ in 0..self.height {
-            node = node.child(node.count())
-        }
-        let i = node.count() - 1
-        Some((node.keys().add(i).peek(), node.values().add(i).peek()))
-    }
-    pub fn clear(mut self)
-        needs Alloc
-    {
-        if self.has_root() { Self.free_below(self.root(), self.height) }
-        self.set_root(0)
-        self.height = 0
-        self.len = 0
-    }
-    fn free_below(node: Node<K, V>, height: usize)
-        needs Alloc
-    {
-        if height > 0 {
-            for i in 0..node.count() + 1 {
-                Self.free_below(node.child(i), height - 1)
-            }
-        }
-        node.free(height == 0)
-    }
-}
-
-@inline
-fn layout<K, V>() -> Layout {
-    let keys = round_up(8, align_of<K>())
-    let values = round_up(keys + size_of<K>() * CAPACITY, align_of<V>())
-    let children = round_up(values + size_of<V>() * CAPACITY, 8)
-    Layout {
-        keys,
-        values,
-        children,
-        leaf: round_up(children, LINE),
-        branch: round_up(children + 8 * (CAPACITY + 1), LINE)
-    }
 }
 
 @inline
 fn round_up(size: usize, align: usize) -> usize {
     (size + align - 1) & ~(align - 1)
+}
+
+@inline
+fn slots<K>(room: usize) -> usize {
+    if size_of<K>() <= 8 { round_up(room, BLOCK) } else { room }
+}
+
+@inline
+fn that_fit<K>(bytes: usize, other: usize, most: usize) -> usize
+    ensures result >= FEWEST && result <= most
+    requires most >= FEWEST
+{
+    let key = size_of<K>()
+    let few = min(bytes / max(key + other, 1), most)
+    let fitting = if key > 8 {
+        few
+    } else if other == 0 {
+        few & ~(BLOCK - 1)
+    } else {
+        (bytes - min(slots<K>(few) * key, bytes)) / other
+    }
+    max(min(fitting, most), FEWEST)
+}
+
+@inline
+fn leaf_room<K, V>() -> usize
+    ensures result >= FEWEST && result <= MOST_IN_A_LEAF
+{
+    let bytes = if size_of<K>() + size_of<V>() <= 8 { 512 } else { 1024usize }
+    that_fit<K>(bytes - LEAF_HEAD, size_of<V>(), MOST_IN_A_LEAF)
+}
+
+@inline
+fn branch_room<K>() -> usize
+    ensures result >= FEWEST && result <= MOST_IN_A_BRANCH
+{
+    that_fit<K>(512 - BRANCH_HEAD - 8, 8, MOST_IN_A_BRANCH)
+}
+
+@inline
+fn keys_from<K>(head: usize) -> usize {
+    round_up(head, align_of<K>())
+}
+
+@inline
+fn values_from<K, V>(room: usize) -> usize {
+    round_up(keys_from<K>(LEAF_HEAD) + size_of<K>() * slots<K>(room), align_of<V>())
+}
+
+@inline
+fn children_from<K>() -> usize {
+    round_up(keys_from<K>(BRANCH_HEAD) + size_of<K>() * slots<K>(branch_room<K>()), 8)
+}
+
+@inline
+fn align_for<K, V>() -> usize {
+    max(max(align_of<K>(), align_of<V>()), 16)
 }
 
 fn open_gap<T>(items: ptr<T>, index: usize, count: usize, move value: T)
@@ -282,42 +131,344 @@ fn close_gap<T>(items: ptr<T>, index: usize, count: usize) -> T
     taken
 }
 
-impl<K: Ord, V> BTree<K, V> {
-    @inline
-    fn search(node: Node<K, V>, key: view K) -> (usize, bool)
-        ensures result.0 <= CAPACITY &&
-            ready(node.keys(), result.0) &&
-            ready(node.values(), result.0)
-        ensures result.1 implies
-            ready(node.keys(), result.0 + 1) && ready(node.values(), result.0 + 1)
+impl<K, V> Node<K, V> {
+    fn leaf(room: usize) -> Node<K, V>
+        needs Alloc
     {
-        let keys = node.keys()
-        let n = node.count()
-        var i = 0usize
-        if K.key_bits() != 0 {
-            for at in 0..n { i +%= (keys.add(at).peek() < key) as usize }
-            return (i, i < n && keys.add(i).peek() == key)
+        let block = Alloc.alloc(Self.leaf_bytes(room), align_for<K, V>())
+        let leaf = Node<K, V> { at: block.address() }
+        leaf.set_head(0, room)
+        leaf.set_next(0)
+        leaf.set_prev(0)
+        leaf
+    }
+    fn branch() -> Node<K, V>
+        needs Alloc
+    {
+        let block = Alloc.alloc(Self.branch_bytes(), align_for<K, V>())
+        let branch = Node<K, V> { at: block.address() }
+        branch.set_head(0, branch_room<K>())
+        branch
+    }
+    @inline
+    fn leaf_bytes(room: usize) -> usize {
+        values_from<K, V>(room) + size_of<V>() * room
+    }
+    @inline
+    fn branch_bytes() -> usize {
+        children_from<K>() + 8 * (branch_room<K>() + 1)
+    }
+    fn free(self, is_leaf: bool)
+        needs Alloc
+    {
+        let bytes = if is_leaf { Self.leaf_bytes(self.head().room as usize) } else { Self.branch_bytes() }
+        Alloc.free(int_to_ptr<u8>(self.at), bytes, align_for<K, V>())
+    }
+    @inline
+    fn part<T>(self, from: usize, at: usize) -> ptr<T>
+        ensures inside(result, 1) && ready(result, 1)
+    {
+        int_to_ptr<u8>(self.at).add(from).cast<T>().add(at)
+    }
+    @inline
+    fn head(self) -> Head {
+        self.part<Head>(0, 0).load()
+    }
+    @inline
+    fn count(self) -> usize {
+        self.head().count as usize
+    }
+    @inline
+    fn set_head(self, count: usize, room: usize) {
+        self.part<Head>(0, 0).store(Head { count: count as u32, room: room as u32 })
+    }
+    @inline
+    fn set_count(self, count: usize) {
+        self.part<u32>(0, 0).store(count as u32)
+    }
+    @inline
+    fn next(self) -> usize {
+        self.part<usize>(0, 1).load()
+    }
+    @inline
+    fn prev(self) -> usize {
+        self.part<usize>(0, 2).load()
+    }
+    @inline
+    fn set_next(self, at: usize) {
+        self.part<usize>(0, 1).store(at)
+    }
+    @inline
+    fn set_prev(self, at: usize) {
+        self.part<usize>(0, 2).store(at)
+    }
+    @inline
+    fn key(self, at: usize) -> ptr<K>
+        ensures inside(result, 1) && ready(result, 1)
+    {
+        self.part(keys_from<K>(LEAF_HEAD), at)
+    }
+    @inline
+    fn value(self, at: usize, room: usize) -> ptr<V>
+        ensures inside(result, 1) && ready(result, 1)
+    {
+        self.part(values_from<K, V>(room), at)
+    }
+    @inline
+    fn fence(self, at: usize) -> ptr<K>
+        ensures inside(result, 1) && ready(result, 1)
+    {
+        self.part(keys_from<K>(BRANCH_HEAD), at)
+    }
+    @inline
+    fn child(self, at: usize) -> ptr<usize>
+        ensures inside(result, 1) && ready(result, 1)
+    {
+        self.part(children_from<K>(), at)
+    }
+    @inline
+    fn below(self, at: usize) -> Node<K, V> {
+        Node<K, V> { at: self.child(at).load() }
+    }
+    fn put(self, at: usize, count: usize, move key: K, move value: V)
+        requires at <= count
+    {
+        let room = self.head().room as usize
+        open_gap(self.key(0), at, count, move key)
+        open_gap(self.value(0, room), at, count, move value)
+        self.set_count(count + 1)
+    }
+    fn take(self, at: usize, count: usize) -> (K, V)
+        requires at < count
+    {
+        let room = self.head().room as usize
+        let key = close_gap(self.key(0), at, count)
+        let value = close_gap(self.value(0, room), at, count)
+        self.set_count(count - 1)
+        (move key, move value)
+    }
+    fn send(self, from: usize, to: Node<K, V>, at: usize, count: usize) {
+        let (mine, other) = (self.head().room as usize, to.head().room as usize)
+        to.key(at).copy_from(self.key(from), count)
+        to.value(at, other).copy_from(self.value(from, mine), count)
+    }
+    fn slide(self, from: usize, to: usize, count: usize) {
+        let room = self.head().room as usize
+        self.key(to).move_from(self.key(from), count)
+        self.value(to, room).move_from(self.value(from, room), count)
+    }
+    fn hand(self, from: usize, to: Node<K, V>, at: usize, count: usize) {
+        to.fence(at).copy_from(self.fence(from), count)
+        to.child(at).copy_from(self.child(from), count + 1)
+    }
+    fn link(self, right: Node<K, V>) {
+        let after = self.next()
+        right.set_next(after)
+        right.set_prev(self.at)
+        self.set_next(right.at)
+        if after != 0 { Node<K, V> { at: after }.set_prev(right.at) }
+    }
+    fn unlink(self) {
+        let (before, after) = (self.prev(), self.next())
+        if before != 0 { Node<K, V> { at: before }.set_next(after) }
+        if after != 0 { Node<K, V> { at: after }.set_prev(before) }
+    }
+}
+
+impl<K, V> BTree<K, V> {
+    pub fn new() -> BTree<K, V> {
+        BTree {}
+    }
+    pub fn is_empty(self) -> bool {
+        self.len == 0
+    }
+    @inline
+    fn root(self) -> Node<K, V> { Node<K, V> { at: self.entries.address() } }
+    @inline
+    fn has_root(self) -> bool { self.entries.address() != 0 }
+    @inline
+    fn set_root(mut self, at: usize) { self.entries = int_to_ptr<(K, V)>(at) }
+    fn first_leaf(self) -> Node<K, V> {
+        var node = self.root()
+        for _ in 0..self.height { node = node.below(0) }
+        node
+    }
+    fn last_leaf(self) -> Node<K, V> {
+        var node = self.root()
+        for _ in 0..self.height { node = node.below(node.count()) }
+        node
+    }
+    fn walk(self, from: Seat<K, V>) -> Iter<(ptr<K>, ptr<V>)> {
+        var Seat { leaf, index } = from
+        while leaf.at != 0 {
+            let Head { count, room } = leaf.head()
+            for i in index..count as usize { yield (leaf.key(i), leaf.value(i, room as usize)) }
+            leaf = Node<K, V> { at: leaf.next() }
+            index = 0
         }
-        while i < n {
-            match keys.add(i).peek().cmp(key) {
-                Less => i += 1
-                Equal => return (i, true)
-                Greater => break
+    }
+    fn walk_back(self, from: Seat<K, V>) -> Iter<(ptr<K>, ptr<V>)> {
+        var Seat { leaf, index } = from
+        while leaf.at != 0 {
+            let room = leaf.head().room as usize
+            for i in (0..index).rev() { yield (leaf.key(i), leaf.value(i, room)) }
+            leaf = Node<K, V> { at: leaf.prev() }
+            if leaf.at != 0 { index = leaf.count() }
+        }
+    }
+    fn start(self) -> Seat<K, V> {
+        if self.has_root() { Seat { leaf: self.first_leaf(), index: 0 } } else { self.nowhere() }
+    }
+    fn nowhere(self) -> Seat<K, V> {
+        Seat { leaf: Node<K, V> { at: 0 }, index: 0 }
+    }
+    pub fn iter(self) -> Iter<(view K, view V)> {
+        for (k, v) in self.walk(self.start()) { yield (k.peek(), v.peek()) }
+    }
+    pub fn rev(self) -> Iter<(view K, view V)> {
+        if !self.has_root() { return }
+        let leaf = self.last_leaf()
+        for (k, v) in self.walk_back(Seat { leaf, index: leaf.count() }) { yield (k.peek(), v.peek()) }
+    }
+    pub fn into_iter(move self) -> Iter<(K, V)> {
+        for (k, v) in self.walk(self.start()) { yield (k.load(), v.load()) }
+    }
+    pub fn each_mut(mut self, change: fn(K, mut V)) {
+        for (k, v) in self.walk(self.start()) { change(k.peek(), mut v.place()) }
+    }
+    pub fn keys(self) -> Iter<view K> {
+        for (k, _) in self.iter() { yield k }
+    }
+    pub fn values(self) -> Iter<view V> {
+        for (_, v) in self.iter() { yield v }
+    }
+    pub fn first(self) -> Option<(view K, view V)> {
+        if self.len == 0 { return None }
+        let leaf = self.first_leaf()
+        Some((leaf.key(0).peek(), leaf.value(0, leaf.head().room as usize).peek()))
+    }
+    pub fn last(self) -> Option<(view K, view V)> {
+        if self.len == 0 { return None }
+        let leaf = self.last_leaf()
+        let Head { count, room } = leaf.head()
+        let i = count as usize - 1
+        Some((leaf.key(i).peek(), leaf.value(i, room as usize).peek()))
+    }
+    pub fn clear(mut self)
+        needs Alloc
+    {
+        if self.has_root() { Self.free_below(self.root(), self.height) }
+        self.set_root(0)
+        self.height = 0
+        self.len = 0
+    }
+    fn free_below(node: Node<K, V>, height: usize)
+        needs Alloc
+    {
+        if height > 0 {
+            for i in 0..node.count() + 1 { Self.free_below(node.below(i), height - 1) }
+        }
+        node.free(height == 0)
+    }
+}
+
+impl<K: Ord, V> Node<K, V> {
+    fn padded_leaf(room: usize) -> Node<K, V>
+        needs Alloc
+    {
+        let leaf = Self.leaf(room)
+        Self.pad(leaf.key(0), 0, slots<K>(room))
+        leaf
+    }
+    fn padded_branch() -> Node<K, V>
+        needs Alloc
+    {
+        let branch = Self.branch()
+        Self.pad(branch.fence(0), 0, slots<K>(branch_room<K>()))
+        branch
+    }
+    @inline
+    fn pad_keys(self, from: usize, to: usize) {
+        Self.pad(self.key(0), from, to)
+    }
+    @inline
+    fn pad_fences(self, from: usize) {
+        Self.pad(self.fence(0), from, round_up(branch_room<K>(), BLOCK))
+    }
+    @inline
+    fn pad(keys: ptr<K>, from: usize, to: usize) {
+        if K.key_bits() == 0 { return }
+        let top = K.top_key()
+        for i in from..to { keys.add(i).copy_from(loose_cast<u64, K>(addr_of(top)), 1) }
+    }
+    @inline
+    fn rank(keys: ptr<K>, blocks: usize, key: view K, with_equal: bool) -> usize {
+        var block = 0usize
+        for b in 1..min(blocks, MOST_IN_A_LEAF / BLOCK) { block +%= Self.is_before(keys.add(b *% BLOCK -% 1), key, with_equal) }
+        let from = block *% BLOCK
+        var rank = from
+        let rest = keys.add(from)
+        for i in 0..BLOCK { rank +%= Self.is_before(rest.add(i), key, with_equal) }
+        rank
+    }
+    @inline
+    fn is_before(at: ptr<K>, key: view K, with_equal: bool) -> usize {
+        if with_equal { !(key < at.peek()) as usize } else { (at.peek() < key) as usize }
+    }
+    fn halve(keys: ptr<K>, count: usize, key: view K) -> (usize, bool)
+        ensures result.0 <= count && (result.1 implies result.0 < count)
+    {
+        var (low, high) = (0usize, count)
+        while low < high
+            invariant high <= count
+        {
+            let middle = low + (high - low) / 2
+            match keys.add(middle).peek().cmp(key) {
+                Less => low = middle + 1
+                Equal => return (middle, true)
+                Greater => high = middle
             }
         }
-        (i, false)
+        (low, false)
     }
-    fn find(self, key: view K) -> Option<ptr<V>> {
-        if !self.has_root() { return None }
-        var node = self.root()
-        var height = self.height
-        loop {
-            let (i, found) = Self.search(node, key)
-            if found { return Some(node.values().add(i)) }
-            if height == 0 { return None }
-            node = node.child(i)
-            height -= 1
+    @inline
+    fn way(self, key: view K) -> usize {
+        if K.key_bits() == 0 {
+            let (i, is_there) = Self.halve(self.fence(0), self.count(), key)
+            return i + is_there as usize
         }
+        min(Self.rank(self.fence(0), round_up(branch_room<K>(), BLOCK) / BLOCK, key, true), self.count())
+    }
+    @inline
+    fn search(self, key: view K, room: usize) -> (usize, bool) {
+        let n = self.count()
+        if K.key_bits() == 0 { return Self.halve(self.key(0), n, key) }
+        let i = Self.rank(self.key(0), round_up(room, BLOCK) / BLOCK, key, false)
+        (i, i < n && self.key(i).peek() == key)
+    }
+}
+
+impl<K: Ord, V> BTree<K, V> {
+    @inline
+    fn seek(self, key: view K) -> (Seat<K, V>, bool)
+    {
+        var node = self.root()
+        if self.height == 0 {
+            let (index, is_there) = node.search(key, node.head().room as usize)
+            return (Seat { leaf: node, index }, is_there)
+        }
+        for _ in 0..self.height { node = node.below(node.way(key)) }
+        let (index, is_there) = node.search(key, leaf_room<K, V>())
+        (Seat { leaf: node, index }, is_there)
+    }
+    @inline
+    fn find(self, key: view K) -> Option<ptr<V>>
+        ensures result is Some(p) implies inside(p, 1) && ready(p, 1)
+    {
+        if !self.has_root() { return None }
+        let (Seat { leaf, index }, is_there) = self.seek(key)
+        if !is_there { return None }
+        Some(leaf.value(index, if self.height == 0 { leaf.head().room as usize } else { leaf_room<K, V>() }))
     }
     pub fn get(self, key: view K) -> Option<view V> from self {
         let p = self.find(key)?
@@ -334,140 +485,323 @@ impl<K: Ord, V> BTree<K, V> {
     pub fn insert(mut self, move key: K, move value: V) -> Option<V>
         needs Alloc
     {
-        if !self.has_root() { self.set_root(Node<K, V>.new(true).at) }
-        var old: Option<V> = None
-        if Self.insert_below(
-            self.root(),
-            self.height,
-            move key,
-            move value,
-            mut old
-        ) is Some(split) {
-            let Split { key: middle, value: held, right } = move split
-            let top = Node.new(false)
-            top.keys().store(move middle)
-            top.values().store(move held)
-            top.children().store(self.root())
-            top.children().add(1).store(right)
-            top.set_count(1)
-            self.set_root(top.at)
-            self.height += 1
+        if !self.has_root() {
+            self.set_root(Node<K, V>.padded_leaf(FIRST_ROOM).at)
         }
-        if old.is_none() { self.len += 1 }
-        old
-    }
-    fn insert_below(
-        node: Node<K, V>,
-        height: usize,
-        move key: K,
-        move value: V,
-        mut old: Option<V>
-    ) -> Option<Split<K, V>>
-        needs Alloc
-    {
-        let (i, found) = Self.search(node, key)
-        if found {
-            let p = node.values().add(i)
-            old = Some(p.load())
+        let (Seat { leaf, index }, is_there) = self.seek(key)
+        let Head { count, room } = leaf.head()
+        let n = count as usize
+        if is_there {
+            let p = leaf.value(index, room as usize)
+            let old = p.load()
             p.store(move value)
-            return None
+            return Some(move old)
         }
-        if height == 0 { return Self.insert_here(node, true, i, move key, move value, 0) }
-        let below = Self.insert_below(node.child(i), height - 1, move key, move value, mut old)?
-        let Split { key: middle, value: held, right } = move below
-        Self.insert_here(node, false, i, move middle, move held, right.at)
+        self.len += 1
+        if likely(count < room) {
+            assume index <= n
+            leaf.put(index, n, move key, move value)
+        } else {
+            self.insert_far(leaf, index, move key, move value)
+        }
+        None
     }
-    fn insert_here(
-        node: Node<K, V>,
-        leaf: bool,
-        at: usize,
-        move key: K,
-        move value: V,
-        child: usize
-    ) -> Option<Split<K, V>>
+    fn path_to(self, key: view K) -> Path {
+        var path = Path { steps: [Step { at: 0, index: 0 }; 24] }
+        var node = self.root()
+        for d in 0..min(self.height, DEEPEST) {
+            let index = node.way(key)
+            path.steps[d] = Step { at: node.at, index }
+            node = node.below(index)
+        }
+        path
+    }
+    @noinline
+    fn insert_far(mut self, leaf: Node<K, V>, index: usize, move key: K, move value: V)
         needs Alloc
     {
-        let n = node.count()
-        if n < CAPACITY {
-            Self.place(node, leaf, at, n, move key, move value, child)
-            return None
+        let most = leaf_room<K, V>()
+        let n = leaf.count()
+        assume index <= n
+        if n < most {
+            let wide = Node<K, V>.padded_leaf(min(n * 2, most))
+            leaf.send(0, wide, 0, n)
+            leaf.free(true)
+            wide.put(index, n, move key, move value)
+            self.set_root(wide.at)
+            return
         }
-        let right = Node.new(leaf)
-        let middle = if at == CAPACITY { CAPACITY - 1 } else { CAPACITY / 2 }
-        let moved = CAPACITY - middle - 1
-        right.keys().copy_from(node.keys().add(middle + 1), moved)
-        right.values().copy_from(node.values().add(middle + 1), moved)
-        if !leaf {
-            right.children().copy_from(node.children().add(middle + 1), moved + 1)
+        let path = self.path_to(key)
+        if self.height != 0 {
+            let Step { at, index: way } = path.steps[self.height - 1]
+            let above = Node<K, V> { at }
+            if way < above.count() {
+                let right = above.below(way + 1)
+                let m = right.count()
+                if m < most - most / 8 {
+                    let moved = (most - m + 1) / 2
+                    let left = n - moved
+                    right.slide(0, moved, m)
+                    leaf.send(left, right, 0, moved)
+                    right.set_count(m + moved)
+                    leaf.set_count(left)
+                    leaf.pad_keys(left, most)
+                    if index > left {
+                        right.put(index - left, m + moved, move key, move value)
+                    } else {
+                        leaf.put(index, left, move key, move value)
+                    }
+                    above.fence(way).copy_from(right.key(0), 1)
+                    return
+                }
+            }
+            if way > 0 {
+                let left = above.below(way - 1)
+                let m = left.count()
+                if m < most - most / 8 {
+                    let moved = (most - m + 1) / 2
+                    let rest = n - moved
+                    leaf.send(0, left, m, moved)
+                    leaf.slide(moved, 0, rest)
+                    left.set_count(m + moved)
+                    leaf.set_count(rest)
+                    leaf.pad_keys(rest, most)
+                    if index <= moved {
+                        left.put(m + index, m + moved, move key, move value)
+                    } else {
+                        leaf.put(index - moved, rest, move key, move value)
+                    }
+                    above.fence(way - 1).copy_from(leaf.key(0), 1)
+                    return
+                }
+            }
         }
-        node.set_count(middle)
-        right.set_count(moved)
-        let split = Split {
-            key: node.keys().add(middle).load(),
-            value: node.values().add(middle).load(),
-            right
-        }
-        if at <= middle {
-            Self.place(node, leaf, at, middle, move key, move value, child)
+        let right = Node<K, V>.padded_leaf(most)
+        let left = if index == n && leaf.next() == 0 { n - 1 } else { n / 2 }
+        leaf.send(left, right, 0, n - left)
+        right.set_count(n - left)
+        leaf.set_count(left)
+        leaf.pad_keys(left, most)
+        leaf.link(right)
+        if index > left {
+            right.put(index - left, n - left, move key, move value)
         } else {
-            Self.place(right, leaf, at - middle - 1, moved, move key, move value, child)
+            leaf.put(index, left, move key, move value)
         }
-        Some(move split)
+        self.grow_above(path, right)
     }
-    fn place(
-        node: Node<K, V>,
-        leaf: bool,
-        at: usize,
-        count: usize,
-        move key: K,
-        move value: V,
-        child: usize
-    )
-        requires at <= count && count < CAPACITY && aligned<usize>(node.at)
-        requires ready(node.keys(), count) && ready(node.values(), count)
-        requires leaf || ready(node.children(), count + 1)
+    @inline
+    fn lowest(node: Node<K, V>, height: usize) -> ptr<K>
+        ensures inside(result, 1) && ready(result, 1)
     {
-        open_gap(node.keys(), at, count, move key)
-        open_gap(node.values(), at, count, move value)
-        if !leaf { open_gap(node.children().cast<usize>(), at + 1, count + 1, child) }
+        var at = node
+        for _ in 0..height { at = at.below(0) }
+        at.key(0)
+    }
+    fn grow_above(mut self, path: Path, from: Node<K, V>)
+        needs Alloc
+    {
+        let most = branch_room<K>()
+        var right = from
+        for level in 0..min(self.height, DEEPEST) {
+            let Step { at, index: way } = path.steps[self.height - 1 - level]
+            let node = Node<K, V> { at }
+            let n = node.count()
+            let index = min(way, n)
+            if n < most {
+                Self.join(node, index, n, right, level)
+                return
+            }
+            let half = most / 2
+            let moved = n - half - 1
+            let other = Node<K, V>.padded_branch()
+            node.hand(half + 1, other, 0, moved)
+            node.set_count(half)
+            other.set_count(moved)
+            if index > half {
+                Self.join(other, index - half - 1, moved, right, level)
+            } else {
+                Self.join(node, index, half, right, level)
+            }
+            node.pad_fences(node.count())
+            right = other
+        }
+        let top = Node<K, V>.padded_branch()
+        top.child(0).store(self.entries.address())
+        self.height += 1
+        self.set_root(top.at)
+        Self.join(top, 0, 0, right, self.height - 1)
+    }
+    fn join(node: Node<K, V>, index: usize, count: usize, right: Node<K, V>, level: usize)
+        requires index <= count
+    {
+        node.fence(index + 1).move_from(node.fence(index), count - index)
+        node.fence(index).copy_from(Self.lowest(right, level), 1)
+        node.child(index + 2).move_from(node.child(index + 1), count - index)
+        node.child(index + 1).store(right.at)
         node.set_count(count + 1)
+    }
+    fn part(node: Node<K, V>, index: usize, count: usize)
+        requires index < count
+    {
+        node.fence(index).move_from(node.fence(index + 1), count - index - 1)
+        node.child(index + 1).move_from(node.child(index + 2), count - index - 1)
+        node.set_count(count - 1)
+        node.pad_fences(count - 1)
+    }
+    @inline
+    fn take_from(mut self, leaf: Node<K, V>, index: usize) -> (K, V, bool)
+        needs Alloc
+    {
+        let n = leaf.count()
+        assume index < n
+        let (key, value) = leaf.take(index, n)
+        leaf.pad_keys(n - 1, n)
+        self.len -%= 1
+        if self.height == 0 {
+            if n == 1 {
+                self.set_root(0)
+                leaf.free(true)
+            }
+            return (move key, move value, false)
+        }
+        (move key, move value, n - 1 < leaf_room<K, V>() / 4 || (index == 0 && leaf.prev() != 0))
+    }
+    @noinline
+    fn mend(mut self, leaf: Node<K, V>, index: usize, path: Path)
+        needs Alloc
+    {
+        let height = min(self.height, DEEPEST)
+        if index == 0 {
+            for level in 0..height {
+                let Step { at, index: way } = path.steps[height - 1 - level]
+                if way > 0 {
+                    Node<K, V> { at }.fence(way - 1).copy_from(leaf.key(0), 1)
+                    break
+                }
+            }
+        }
+        for level in 0..height {
+            let Step { at, index: way } = path.steps[height - 1 - level]
+            let above = Node<K, V> { at }
+            if above.below(way).count() >= (if level == 0 { leaf_room<K, V>() } else { branch_room<K>() }) / 4 { return }
+            let n = above.count()
+            if n == 0 { break }
+            let first = if way > 0 { min(way, n) - 1 } else { 0 }
+            let (left, right) = (above.below(first), above.below(first + 1))
+            let is_one = if level == 0 { Self.even_leaves(left, right) } else { Self.even_branches(left, right, level) }
+            if !is_one {
+                above.fence(first).copy_from(Self.lowest(right, level), 1)
+                return
+            }
+            Self.part(above, first, n)
+            right.free(level == 0)
+        }
+        let top = self.root()
+        if top.count() == 0 {
+            self.set_root(top.child(0).load())
+            self.height -= 1
+            top.free(false)
+        }
+    }
+    fn even_leaves(left: Node<K, V>, right: Node<K, V>) -> bool {
+        let most = leaf_room<K, V>()
+        let (n, m) = (left.count(), right.count())
+        if n + m <= most * 3 / 4 {
+            right.send(0, left, n, m)
+            left.set_count(n + m)
+            right.unlink()
+            return true
+        }
+        let half = (n + m) / 2
+        if n < half {
+            let moved = half - n
+            right.send(0, left, n, moved)
+            right.slide(moved, 0, m - moved)
+            right.pad_keys(m - moved, m)
+        } else {
+            let moved = n - half
+            right.slide(0, moved, m)
+            left.send(half, right, 0, moved)
+            left.pad_keys(half, n)
+        }
+        left.set_count(half)
+        right.set_count(n + m - half)
+        false
+    }
+    fn even_branches(left: Node<K, V>, right: Node<K, V>, level: usize) -> bool {
+        let (n, m) = (left.count(), right.count())
+        let all = n + m + 1
+        let middle = Self.lowest(right, level)
+        if all <= branch_room<K>() * 3 / 4 {
+            left.fence(n).copy_from(middle, 1)
+            right.hand(0, left, n + 1, m)
+            left.set_count(all)
+            return true
+        }
+        let half = (all - 1) / 2
+        if n < half {
+            let moved = half - n
+            left.fence(n).copy_from(middle, 1)
+            right.hand(0, left, n + 1, moved - 1)
+            right.fence(0).move_from(right.fence(moved), m - moved)
+            right.child(0).move_from(right.child(moved), m - moved + 1)
+        } else if n > half {
+            let moved = n - half
+            right.fence(moved).move_from(right.fence(0), m)
+            right.child(moved).move_from(right.child(0), m + 1)
+            right.fence(moved - 1).copy_from(middle, 1)
+            left.hand(half + 1, right, 0, moved - 1)
+        }
+        left.set_count(half)
+        right.set_count(all - 1 - half)
+        left.pad_fences(half)
+        right.pad_fences(all - 1 - half)
+        false
     }
     pub fn remove(mut self, key: view K) -> Option<V>
         needs Alloc
     {
         if !self.has_root() { return None }
-        var taken: Option<(K, V)> = None
-        if !Self.remove_below(self.root(), self.height, key, mut taken) { return None }
-        self.shrink()
-        let (_, value) = taken.take()?
-        Some(move value)
-    }
-    fn shrink(mut self)
-        needs Alloc
-    {
-        self.len -= 1
-        if self.root().count() == 0 {
-            let old = self.root()
-            self.set_root(if self.height == 0 { 0 } else { old.child(0).at })
-            old.free(self.height == 0)
-            if self.height > 0 { self.height -= 1 }
+        let (Seat { leaf, index }, is_there) = self.seek(key)
+        if !is_there { return None }
+        let path = if self.height != 0 && (index == 0 || leaf.count() <= leaf_room<K, V>() / 4) {
+            Some(self.path_to(key))
+        } else {
+            None
         }
+        let (_, value, is_open) = self.take_from(leaf, index)
+        if is_open && path is Some(way) { self.mend(leaf, index, way) }
+        Some(move value)
     }
     pub fn pop_first(mut self) -> Option<(K, V)>
         needs Alloc
     {
         if self.len == 0 { return None }
-        let taken = Self.remove_first(self.root(), self.height)
-        self.shrink()
-        Some(move taken)
+        let leaf = self.first_leaf()
+        let (key, value, is_open) = self.take_from(leaf, 0)
+        if is_open { self.mend(leaf, 0, self.path_along(false)) }
+        Some((move key, move value))
     }
     pub fn pop_last(mut self) -> Option<(K, V)>
         needs Alloc
     {
         if self.len == 0 { return None }
-        let taken = Self.remove_last(self.root(), self.height)
-        self.shrink()
-        Some(move taken)
+        let leaf = self.last_leaf()
+        let index = leaf.count() - 1
+        let (key, value, is_open) = self.take_from(leaf, index)
+        if is_open { self.mend(leaf, index, self.path_along(true)) }
+        Some((move key, move value))
+    }
+    fn path_along(self, is_last: bool) -> Path {
+        var path = Path { steps: [Step { at: 0, index: 0 }; 24] }
+        var node = self.root()
+        for d in 0..min(self.height, DEEPEST) {
+            let index = if is_last { node.count() } else { 0 }
+            path.steps[d] = Step { at: node.at, index }
+            node = node.below(index)
+        }
+        path
     }
     pub fn update(mut self, move key: K, move start: V, change: once fn(mut V))
         needs Alloc
@@ -487,139 +821,19 @@ impl<K: Ord, V> BTree<K, V> {
         for (k, v) in move items { tree.insert(move k, move v) }
         tree
     }
-    fn remove_below(node: Node<K, V>, height: usize, key: view K, mut taken: Option<(K, V)>) -> bool
-        needs Alloc
-    {
-        let (i, found) = Self.search(node, key)
-        if height == 0 {
-            if found { taken = Some(Self.take_at(node, i)) }
-            return found
-        }
-        let child = node.child(i)
-        if !found {
-            if !Self.remove_below(child, height - 1, key, mut taken) { return false }
-            Self.refill(node, i, height)
-            return true
-        }
-        let (k, v) = Self.remove_last(child, height - 1)
-        taken = Some((node.keys().add(i).load(), node.values().add(i).load()))
-        node.keys().add(i).store(move k)
-        node.values().add(i).store(move v)
-        Self.refill(node, i, height)
-        true
-    }
-    fn take_at(move node: Node<K, V>, i: usize) -> (K, V) {
-        let n = node.count()
-        node.set_count(n - 1)
-        (close_gap(node.keys(), i, n), close_gap(node.values(), i, n))
-    }
-    fn remove_first(move node: Node<K, V>, height: usize) -> (K, V)
-        needs Alloc
-    {
-        if height == 0 { return Self.take_at(node, 0) }
-        let taken = Self.remove_first(node.child(0), height - 1)
-        Self.refill(node, 0, height)
-        taken
-    }
-    fn remove_last(move node: Node<K, V>, height: usize) -> (K, V)
-        needs Alloc
-    {
-        let n = node.count()
-        if height == 0 { return Self.take_at(node, n - 1) }
-        let taken = Self.remove_last(node.child(n), height - 1)
-        Self.refill(node, n, height)
-        taken
-    }
-    fn refill(node: Node<K, V>, i: usize, height: usize)
-        needs Alloc
-    {
-        let children = node.children()
-        let child = node.child(i)
-        let n = child.count()
-        if n >= LEAST { return }
-        let leaf = height == 1
-        let count = node.count()
-        if i > 0 {
-            let left = node.child(i - 1)
-            let m = left.count()
-            if m > LEAST {
-                let moved = if leaf { 0 } else { left.child(m).at }
-                open_gap(child.keys(), 0, n, node.keys().add(i - 1).load())
-                open_gap(child.values(), 0, n, node.values().add(i - 1).load())
-                if !leaf { open_gap(child.children().cast<usize>(), 0, n + 1, moved) }
-                node.keys().add(i - 1).copy_from(left.keys().add(m - 1), 1)
-                node.values().add(i - 1).copy_from(left.values().add(m - 1), 1)
-                left.set_count(m - 1)
-                child.set_count(n + 1)
-                return
-            }
-        }
-        if i < count {
-            let right = node.child(i + 1)
-            let m = right.count()
-            if m > LEAST {
-                child.keys().add(n).copy_from(node.keys().add(i), 1)
-                child.values().add(n).copy_from(node.values().add(i), 1)
-                node.keys().add(i).store(close_gap(right.keys(), 0, m))
-                node.values().add(i).store(close_gap(right.values(), 0, m))
-                if !leaf {
-                    child.children().add(n + 1).store(close_gap(right.children(), 0, m + 1))
-                }
-                right.set_count(m - 1)
-                child.set_count(n + 1)
-                return
-            }
-        }
-        let at = if i > 0 { i - 1 } else { i }
-        let left = node.child(at)
-        let right = node.child(at + 1)
-        let (a, b) = (left.count(), right.count())
-        left.keys().add(a).store(close_gap(node.keys(), at, count))
-        left.values().add(a).store(close_gap(node.values(), at, count))
-        close_gap(children, at + 1, count + 1)
-        left.keys().add(a + 1).copy_from(right.keys(), b)
-        left.values().add(a + 1).copy_from(right.values(), b)
-        if !leaf { left.children().add(a + 1).copy_from(right.children(), b + 1) }
-        left.set_count(a + b + 1)
-        node.set_count(count - 1)
-        right.free(leaf)
-    }
-    fn seek(self, key: view K, after: bool) -> Path {
-        var path = Path { steps: [Step { at: 0, index: 0 }; 24], depth: 0 }
-        if !self.has_root() { return path }
-        var node = self.root()
-        for d in 0..self.height + 1 {
-            let (i, found) = Self.search(node, key)
-            path.steps[d] = Step { at: node.at, index: i }
-            path.depth = d + 1
-            if found {
-                if after {
-                    path.steps[d].index = i + 1
-                    if d < self.height {
-                        self.descend_first(mut path, node.child(i + 1), d + 1)
-                    }
-                }
-                break
-            }
-            if d < self.height { node = node.child(i) }
-        }
-        path
+    fn place_of(self, key: view K, is_after: bool) -> Seat<K, V> {
+        if !self.has_root() { return self.nowhere() }
+        let (Seat { leaf, index }, is_there) = self.seek(key)
+        Seat { leaf, index: index + (is_there && is_after) as usize }
     }
     pub fn from(self, key: view K) -> Iter<(view K, view V)> from self {
-        for pair in self.walk(self.seek(key, false)) { yield pair }
+        for (k, v) in self.walk(self.place_of(key, false)) { yield (k.peek(), v.peek()) }
     }
     pub fn after(self, key: view K) -> Iter<(view K, view V)> from self {
-        for pair in self.walk(self.seek(key, true)) { yield pair }
+        for (k, v) in self.walk(self.place_of(key, true)) { yield (k.peek(), v.peek()) }
     }
     pub fn before(self, key: view K) -> Iter<(view K, view V)> from self {
-        var path = self.seek(key, false)
-        if path.depth == 0 { return }
-        let Step { at, index } = path.steps[path.depth - 1]
-        let node = Node<K, V> { at }
-        if path.depth <= self.height {
-            self.descend_last(mut path, node.child(index), path.depth)
-        }
-        for pair in self.walk_back(move path) { yield pair }
+        for (k, v) in self.walk_back(self.place_of(key, false)) { yield (k.peek(), v.peek()) }
     }
     pub fn range(self, start: view K, end: view K) -> Iter<(view K, view V)> from self {
         for (k, v) in self.from(start) {
@@ -636,22 +850,35 @@ impl<K, V> Default for BTree<K, V> {
 }
 
 impl<K: Clone, V: Clone> BTree<K, V> {
-    fn clone_below(node: Node<K, V>, height: usize) -> Node<K, V>
+    fn clone_below(node: Node<K, V>, height: usize, mut last: usize) -> (Node<K, V>, usize)
         needs Alloc
     {
-        let copy = Node.new(height == 0)
         let n = node.count()
-        for i in 0..n {
-            copy.keys().add(i).store(node.keys().add(i).peek().clone())
-            copy.values().add(i).store(node.values().add(i).peek().clone())
-        }
-        if height > 0 {
-            for i in 0..n + 1 {
-                copy.children().add(i).store(Self.clone_below(node.child(i), height - 1))
+        if height == 0 {
+            let room = node.head().room as usize
+            let copy = Node<K, V>.leaf(room)
+            copy.set_head(n, room)
+            for i in 0..n {
+                copy.key(i).store(node.key(i).peek().clone())
+                copy.value(i, room).store(node.value(i, room).peek().clone())
             }
+            copy.key(n).cast<u8>().copy_from(node.key(n).cast<u8>(), (slots<K>(room) - n) * size_of<K>())
+            copy.set_prev(last)
+            if last != 0 { Node<K, V> { at: last }.set_next(copy.at) }
+            last = copy.at
+            return (copy, copy.at)
         }
-        copy.set_count(n)
-        copy
+        let copy = Node<K, V>.branch()
+        let most = branch_room<K>()
+        copy.set_head(n, most)
+        copy.fence(n).cast<u8>().copy_from(node.fence(n).cast<u8>(), (slots<K>(most) - n) * size_of<K>())
+        var first = 0usize
+        for i in 0..n + 1 {
+            let (below, lowest) = Self.clone_below(node.below(i), height - 1, mut last)
+            copy.child(i).store(below.at)
+            if i == 0 { first = lowest } else { copy.fence(i - 1).copy_from(Node<K, V> { at: lowest }.key(0), 1) }
+        }
+        (copy, first)
     }
 }
 
@@ -660,11 +887,9 @@ impl<K: Clone, V: Clone> Clone for BTree<K, V> {
         needs Alloc
     {
         if !self.has_root() { return BTree {} }
-        BTree {
-            entries: int_to_ptr<(K, V)>(Self.clone_below(self.root(), self.height).at),
-            height: self.height,
-            len: self.len
-        }
+        var last = 0usize
+        let (root, _) = Self.clone_below(self.root(), self.height, mut last)
+        BTree { entries: int_to_ptr<(K, V)>(root.at), height: self.height, len: self.len }
     }
 }
 

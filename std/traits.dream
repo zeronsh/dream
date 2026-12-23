@@ -120,6 +120,11 @@ pub trait Ord: Eq {
     }
     @inline
     @internal
+    fn top_key() -> u64 {
+        0
+    }
+    @inline
+    @internal
     fn sort_key(self) -> u64 {
         0
     }

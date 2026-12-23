@@ -3,7 +3,7 @@ std.alloc 170
 std.appkit 203
 std.attached 31
 std.bare 54
-std.btree 109
+std.btree 93
 std.bytes 7
 std.c 18
 std.cells 17

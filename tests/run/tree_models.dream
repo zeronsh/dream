@@ -1,0 +1,233 @@
+use std.btree.{BTree, SortedSet}
+use std.traits.Ord
+use std.vec.Vec
+
+struct Dice {
+    state: u64
+}
+
+impl Dice {
+    fn roll(mut self, sides: usize) -> usize {
+        self.state = self.state *% 6364136223846793005 +% 1442695040888963407
+        (self.state >> 33) as usize % sides
+    }
+}
+
+trait Made: Ord + Clone {
+    fn made(n: usize) -> Self
+        needs Alloc
+}
+
+impl Made for u64 {
+    fn made(n: usize) -> u64 { u64.MAX - (100_000 - n) as u64 * 3 }
+}
+
+impl Made for i64 {
+    fn made(n: usize) -> i64 { if n < 500 { i64.MIN + n as i64 } else { i64.MAX - (100_000 - n) as i64 } }
+}
+
+impl Made for u8 {
+    fn made(n: usize) -> u8 { n as u8 }
+}
+
+impl Made for String {
+    fn made(n: usize) -> String
+        needs Alloc
+    {
+        "{n + 100_000}{"-".repeat(n % 5 * 5)}"
+    }
+}
+
+impl Made for (u32, u32) {
+    fn made(n: usize) -> (u32, u32) { (n as u32 / 7, n as u32 % 7) }
+}
+
+trait Held: Eq + Clone {
+    fn held(n: u32) -> Self
+        needs Alloc
+}
+
+impl Held for u32 {
+    fn held(n: u32) -> u32 { n }
+}
+
+impl Held for String {
+    fn held(n: u32) -> String
+        needs Alloc
+    {
+        "value {n}"
+    }
+}
+
+impl Held for [u64; 40] {
+    fn held(n: u32) -> [u64; 40] { [n as u64; 40] }
+}
+
+impl Held for () {
+    fn held(n: u32) -> () { () }
+}
+
+fn whole<K: Made, V: Held>(tree: BTree<K, V>, there: Vec<Option<u32>>)
+    needs Alloc
+{
+    var at = 0usize
+    var count = 0usize
+    for (k, v) in tree.iter() {
+        while at < there.len && there[at] is None { at += 1 }
+        assert at < there.len
+        let Some(stamp) = there[at] else { panic("unreachable") }
+        assert k == K.made(at) && v == V.held(stamp)
+        at += 1
+        count += 1
+    }
+    assert count == tree.len
+    while at < there.len { assert there[at] is None; at += 1 }
+    var back = tree.len
+    var last: Option<K> = None
+    for (k, _) in tree.rev() {
+        if last is Some(l) { assert k < l }
+        last = Some(k.clone())
+        back -= 1
+    }
+    assert back == 0
+}
+
+fn play<K: Made, V: Held>(seed: u64, most: usize, steps: usize)
+    needs Alloc
+{
+    var d = Dice { state: seed }
+    var tree: BTree<K, V> = BTree.new()
+    var there: Vec<Option<u32>> = (0..most).map(|_| { let none: Option<u32> = None; none }).collect()
+    var stamp = 0u32
+    var bias = 7usize
+    var walk = 0usize
+    var way = 0usize
+    for step in 0..steps {
+        if step % (steps / 9 + 1) == 0 { bias = 1 + d.roll(9); way = d.roll(4) }
+        let n = match way {
+            0 => { walk = (walk + 1) % most; walk }
+            1 => { walk = (walk + most - 1) % most; walk }
+            _ => d.roll(most)
+        }
+        stamp += 1
+        assert n < there.len
+        let was = there[n]
+        if d.roll(10) < bias {
+            let old = tree.insert(K.made(n), V.held(stamp))
+            assert old == (if was is Some(v) { Some(V.held(v)) } else { None })
+            there[n] = Some(stamp)
+        } else {
+            let old = tree.remove(K.made(n))
+            assert old == (if was is Some(v) { Some(V.held(v)) } else { None })
+            there[n] = None
+        }
+        let other = d.roll(most)
+        assert other < there.len
+        let wanted = there[other]
+        let sought = K.made(other)
+        if wanted is Some(v) {
+            let held = V.held(v)
+            assert tree.get(sought) == Some(held)
+        } else {
+            assert tree.get(sought) is None && !tree.contains(sought)
+        }
+        match d.roll(2 * most + 40) {
+            0 | 1 => whole(tree, there)
+            2 => {
+                let copy = tree.clone()
+                assert copy == tree
+                whole(copy, there)
+                tree = move copy
+            }
+            3 | 4 | 5 => {
+                var wanted = other
+                for (k, _) in tree.from(K.made(other)).take(90) {
+                    while wanted < there.len && there[wanted] is None { wanted += 1 }
+                    assert k == K.made(wanted)
+                    wanted += 1
+                }
+            }
+            6 | 7 => {
+                var wanted = other
+                for (k, _) in tree.before(K.made(other)).take(90) {
+                    wanted -= 1
+                    while there[wanted] is None { wanted -= 1 }
+                    assert k == K.made(wanted)
+                }
+            }
+            8 | 9 => {
+                var wanted = other + 1
+                for (k, _) in tree.after(K.made(other)).take(90) {
+                    while wanted < there.len && there[wanted] is None { wanted += 1 }
+                    assert k == K.made(wanted)
+                    wanted += 1
+                }
+            }
+            10 | 11 | 12 | 13 => {
+                for i in 0..most {
+                    if there[i] is Some(v) {
+                        let gone = tree.pop_first()
+                        assert gone == Some((K.made(i), V.held(v)))
+                        there[i] = None
+                        break
+                    }
+                }
+            }
+            14 | 15 | 16 | 17 => {
+                for i in (0..most).rev() {
+                    if there[i] is Some(v) {
+                        let gone = tree.pop_last()
+                        assert gone == Some((K.made(i), V.held(v)))
+                        there[i] = None
+                        break
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    whole(tree, there)
+    if seed % 2 == 0 {
+        for i in 0..most {
+            if there[i] is Some(v) {
+                let gone = tree.pop_first()
+                assert gone == Some((K.made(i), V.held(v)))
+                there[i] = None
+                if i % 199 == 0 { whole(tree, there) }
+            }
+        }
+    } else {
+        for _ in 0..most * 3 {
+            let i = d.roll(most)
+            assert i < there.len
+            let gone = tree.remove(K.made(i))
+            let was = there[i]
+            assert (gone is Some(_)) == (was is Some(_))
+            there[i] = None
+            if i % 199 == 0 { whole(tree, there) }
+        }
+    }
+    whole(tree, there)
+}
+
+fn main()
+    needs Alloc, Out
+{
+    for seed in 1..5u64 {
+        for most in [2usize, 7, 30, 90, 250] {
+            play<u64, u32>(seed, most, 1500)
+            play<i64, String>(seed + 10, most, 1500)
+            play<String, u32>(seed + 20, most, 1500)
+            play<String, String>(seed + 30, most, 1500)
+            play<u8, u32>(seed + 40, most, 1500)
+            play<u8, ()>(seed + 50, most, 1500)
+            play<(u32, u32), String>(seed + 60, most, 1500)
+            play<u64, [u64; 40]>(seed + 70, most, 1500)
+            play<String, ()>(seed + 80, most, 1500)
+        }
+    }
+    play<u64, u32>(99, 20_000, 60_000)
+    play<String, String>(98, 9_000, 30_000)
+    play<i64, [u64; 40]>(97, 3_000, 20_000)
+    Out.println("all trees agree with their models")
+}

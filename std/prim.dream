@@ -18,6 +18,8 @@ impl Ord for i8 {
     @inline
     fn key_bits() -> u32 { 8 }
     @inline
+    fn top_key() -> u64 { Self.MAX as u64 }
+    @inline
     fn sort_key(self) -> u64 { (self as u8 ^ 1 << 7) as u64 }
     @inline
     fn cmp(self, other: i8) -> Ordering {
@@ -74,6 +76,8 @@ impl Eq for i16 {
 impl Ord for i16 {
     @inline
     fn key_bits() -> u32 { 16 }
+    @inline
+    fn top_key() -> u64 { Self.MAX as u64 }
     @inline
     fn sort_key(self) -> u64 { (self as u16 ^ 1 << 15) as u64 }
     @inline
@@ -132,6 +136,8 @@ impl Ord for i32 {
     @inline
     fn key_bits() -> u32 { 32 }
     @inline
+    fn top_key() -> u64 { Self.MAX as u64 }
+    @inline
     fn sort_key(self) -> u64 { (self as u32 ^ 1 << 31) as u64 }
     @inline
     fn cmp(self, other: i32) -> Ordering {
@@ -189,6 +195,8 @@ impl Ord for i64 {
     @inline
     fn key_bits() -> u32 { 64 }
     @inline
+    fn top_key() -> u64 { Self.MAX as u64 }
+    @inline
     fn sort_key(self) -> u64 { (self as u64 ^ 1 << 63) as u64 }
     @inline
     fn cmp(self, other: i64) -> Ordering {
@@ -245,6 +253,8 @@ impl Eq for isize {
 impl Ord for isize {
     @inline
     fn key_bits() -> u32 { 64 }
+    @inline
+    fn top_key() -> u64 { Self.MAX as u64 }
     @inline
     fn sort_key(self) -> u64 { (self as u64 ^ 1 << 63) as u64 }
     @inline
@@ -311,6 +321,8 @@ impl Ord for u8 {
     @inline
     fn key_bits() -> u32 { 8 }
     @inline
+    fn top_key() -> u64 { Self.MAX as u64 }
+    @inline
     fn sort_key(self) -> u64 { self as u64 }
     @inline
     fn cmp(self, other: u8) -> Ordering {
@@ -366,6 +378,8 @@ impl Eq for u16 {
 impl Ord for u16 {
     @inline
     fn key_bits() -> u32 { 16 }
+    @inline
+    fn top_key() -> u64 { Self.MAX as u64 }
     @inline
     fn sort_key(self) -> u64 { self as u64 }
     @inline
@@ -423,6 +437,8 @@ impl Ord for u32 {
     @inline
     fn key_bits() -> u32 { 32 }
     @inline
+    fn top_key() -> u64 { Self.MAX as u64 }
+    @inline
     fn sort_key(self) -> u64 { self as u64 }
     @inline
     fn cmp(self, other: u32) -> Ordering {
@@ -479,6 +495,8 @@ impl Ord for u64 {
     @inline
     fn key_bits() -> u32 { 64 }
     @inline
+    fn top_key() -> u64 { Self.MAX as u64 }
+    @inline
     fn sort_key(self) -> u64 { self as u64 }
     @inline
     fn cmp(self, other: u64) -> Ordering {
@@ -534,6 +552,8 @@ impl Eq for usize {
 impl Ord for usize {
     @inline
     fn key_bits() -> u32 { 64 }
+    @inline
+    fn top_key() -> u64 { Self.MAX as u64 }
     @inline
     fn sort_key(self) -> u64 { self as u64 }
     @inline
