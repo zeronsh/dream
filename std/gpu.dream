@@ -1,0 +1,769 @@
+@trusted
+
+use std.intrinsics.{size_of, slice_ptr, str_bytes}
+use std.macros.{Code, Field, MacroError, Type}
+use std.mem.Plain
+use std.task.wait_for_page
+use std.web.{Color, open_screen}
+
+foreign "dream"
+    needs ()
+{
+    fn gpu_open(screen: i32, ticket: u32)
+    fn gpu_problem(at: usize) -> usize
+    fn gpu_buffer(size: usize, kind: u32, name: ptr<u8>, len: usize) -> i32
+    fn gpu_write(buffer: i32, offset: usize, at: ptr<u8>, size: usize)
+    fn gpu_read(buffer: i32, offset: usize, size: usize, ticket: u32)
+    fn gpu_take(copy: i32, at: ptr<u8>, size: usize)
+    fn gpu_destroy(object: i32)
+    fn gpu_texture(width: u32, height: u32, at: ptr<u8>, size: usize) -> i32
+    fn gpu_sampler(smooth: i32, repeats: i32) -> i32
+    fn gpu_drawing(at: ptr<u8>, len: usize, ticket: u32)
+    fn gpu_computing(at: ptr<u8>, len: usize, ticket: u32)
+    fn gpu_bind(pipeline: i32, group: u32, at: ptr<i32>, count: usize, ticket: u32)
+    fn gpu_begin(red: f32, green: f32, blue: f32, alpha: f32, samples: u32, has_depth: i32)
+    fn gpu_begin_computing()
+    fn gpu_pipeline(pipeline: i32)
+    fn gpu_bindings(group: u32, bindings: i32)
+    fn gpu_vertices(slot: u32, buffer: i32)
+    fn gpu_indices(buffer: i32)
+    fn gpu_draw(vertices: u32, instances: u32, first_vertex: u32, first_instance: u32)
+    fn gpu_draw_indexed(
+        indices: u32,
+        instances: u32,
+        first_index: u32,
+        base: i32,
+        first_instance: u32
+    )
+    fn gpu_dispatch(x: u32, y: u32, z: u32)
+    fn gpu_end()
+    @symbol("drop")
+    fn drop_object(object: i32)
+}
+
+pub enum GpuError {
+    Missing(String)
+    Wrong(String)
+}
+
+impl Display for GpuError {
+    fn fmt(self, mut out: Fmt) {
+        match self {
+            Missing(why) => out.write("no GPU: {why}")
+            Wrong(why) => out.write("the GPU refuses this: {why}")
+        }
+    }
+}
+
+impl Debug for GpuError {
+    fn debug(self, mut out: Fmt) { self.fmt(mut out) }
+}
+
+pub service Gpu {
+    fn open()
+        needs Io, Alloc
+        fails GpuError
+    @internal
+    fn buffer(size: usize, kind: u32, name: str) -> i32
+    @internal
+    fn write(buffer: i32, offset: usize, bytes: [u8])
+    @internal
+    fn read(buffer: i32, offset: usize, mut into: [u8])
+        needs Io, Alloc
+        fails GpuError
+    @internal
+    fn destroy(object: i32)
+    @internal
+    fn drop(object: i32)
+    @internal
+    fn texture(width: u32, height: u32, pixels: [u8]) -> i32
+    @internal
+    fn sampler(smooth: bool, repeats: bool) -> i32
+    @internal
+    fn pipeline(settings: str, computes: bool) -> i32
+        needs Io, Alloc
+        fails GpuError
+    @internal
+    fn bind(pipeline: i32, group: u32, objects: [i32]) -> i32
+        needs Io, Alloc
+        fails GpuError
+    @internal
+    fn begin(clear: (f32, f32, f32, f32), samples: u32, depth: bool)
+    @internal
+    fn begin_computing()
+    @internal
+    fn set_pipeline(pipeline: i32)
+    @internal
+    fn set_bindings(group: u32, bindings: i32)
+    @internal
+    fn set_vertices(slot: u32, buffer: i32)
+    @internal
+    fn set_indices(buffer: i32)
+    @internal
+    fn draw(vertices: Range<u32>, instances: Range<u32>)
+    @internal
+    fn draw_indexed(indices: Range<u32>, instances: Range<u32>)
+    @internal
+    fn dispatch(x: u32, y: u32, z: u32)
+    @internal
+    fn end()
+}
+
+pub struct PageGpu {
+    is_open: bool = false
+}
+
+fn problem() -> String
+    needs Alloc
+{
+    var bytes: Vec<u8> = [0; gpu_problem(0)]
+    gpu_problem(slice_ptr(bytes).address())
+    String.from_utf8_lossy(move bytes)
+}
+
+fn start(range: Range<u32>) -> u32 { range.start as u32 }
+
+fn count(range: Range<u32>) -> u32 { (range.end - range.start) as u32 }
+
+@root
+impl Gpu for PageGpu {
+    fn open(mut self)
+        needs Io, Alloc
+        fails GpuError
+    {
+        if self.is_open { return }
+        let screen = open_screen()
+        if wait_for_page(|ticket| gpu_open(screen, ticket)) == 0 { fail Missing(problem()) }
+        self.is_open = true
+    }
+    fn buffer(self, size: usize, kind: u32, name: str) -> i32 {
+        gpu_buffer(size, kind, slice_ptr(str_bytes(name)), name.len)
+    }
+    @inline
+    fn write(self, buffer: i32, offset: usize, bytes: [u8]) {
+        gpu_write(buffer, offset, slice_ptr(bytes), bytes.len)
+    }
+    fn read(self, buffer: i32, offset: usize, mut into: [u8])
+        needs Io, Alloc
+        fails GpuError
+    {
+        let size = into.len
+        let copy = wait_for_page(|ticket| gpu_read(buffer, offset, size, ticket))
+        if copy == 0 { fail Wrong(problem()) }
+        gpu_take(copy, slice_ptr(into), size)
+    }
+    fn destroy(self, object: i32) { gpu_destroy(object) }
+    fn drop(self, object: i32) { drop_object(object) }
+    fn texture(self, width: u32, height: u32, pixels: [u8]) -> i32 {
+        gpu_texture(width, height, slice_ptr(pixels), pixels.len)
+    }
+    fn sampler(self, smooth: bool, repeats: bool) -> i32 {
+        gpu_sampler(smooth as i32, repeats as i32)
+    }
+    fn pipeline(self, settings: str, computes: bool) -> i32
+        needs Io, Alloc
+        fails GpuError
+    {
+        let at = slice_ptr(str_bytes(settings))
+        let made = wait_for_page(|ticket| {
+            if computes {
+                gpu_computing(at, settings.len, ticket)
+            } else {
+                gpu_drawing(at, settings.len, ticket)
+            }
+        })
+        if made == 0 { fail Wrong(problem()) }
+        made
+    }
+    fn bind(self, pipeline: i32, group: u32, objects: [i32]) -> i32
+        needs Io, Alloc
+        fails GpuError
+    {
+        let made = wait_for_page(
+            |ticket| gpu_bind(pipeline, group, slice_ptr(objects), objects.len, ticket)
+        )
+        if made == 0 { fail Wrong(problem()) }
+        made
+    }
+    fn begin(self, clear: (f32, f32, f32, f32), samples: u32, depth: bool) {
+        gpu_begin(clear.0, clear.1, clear.2, clear.3, samples, depth as i32)
+    }
+    fn begin_computing(self) { gpu_begin_computing() }
+    @inline
+    fn set_pipeline(self, pipeline: i32) { gpu_pipeline(pipeline) }
+    @inline
+    fn set_bindings(self, group: u32, bindings: i32) { gpu_bindings(group, bindings) }
+    @inline
+    fn set_vertices(self, slot: u32, buffer: i32) { gpu_vertices(slot, buffer) }
+    @inline
+    fn set_indices(self, buffer: i32) { gpu_indices(buffer) }
+    @inline
+    fn draw(self, vertices: Range<u32>, instances: Range<u32>) {
+        gpu_draw(count(vertices), count(instances), start(vertices), start(instances))
+    }
+    @inline
+    fn draw_indexed(self, indices: Range<u32>, instances: Range<u32>) {
+        gpu_draw_indexed(count(indices), count(instances), start(indices), 0, start(instances))
+    }
+    @inline
+    fn dispatch(self, x: u32, y: u32, z: u32) { gpu_dispatch(x, y, z) }
+    fn end(self) { gpu_end() }
+}
+
+pub struct FakeGpu {
+    drawn: usize = 0
+    frames: usize = 0
+    written: usize = 0
+    made: i32 = 0
+}
+
+impl FakeGpu {
+    fn next(mut self) -> i32 {
+        self.made += 1
+        self.made
+    }
+}
+
+impl Gpu for FakeGpu {
+    fn open(self) {}
+    fn buffer(mut self, size: usize, kind: u32, name: str) -> i32 { self.next() }
+    fn write(mut self, buffer: i32, offset: usize, bytes: [u8]) { self.written += bytes.len }
+    fn read(self, buffer: i32, offset: usize, mut into: [u8]) { into.fill(0) }
+    fn destroy(self, object: i32) {}
+    fn drop(self, object: i32) {}
+    fn texture(mut self, width: u32, height: u32, pixels: [u8]) -> i32 { self.next() }
+    fn sampler(mut self, smooth: bool, repeats: bool) -> i32 { self.next() }
+    fn pipeline(mut self, settings: str, computes: bool) -> i32 { self.next() }
+    fn bind(mut self, pipeline: i32, group: u32, objects: [i32]) -> i32 { self.next() }
+    fn begin(mut self, clear: (f32, f32, f32, f32), samples: u32, depth: bool) {
+        self.frames += 1
+    }
+    fn begin_computing(self) {}
+    fn set_pipeline(self, pipeline: i32) {}
+    fn set_bindings(self, group: u32, bindings: i32) {}
+    fn set_vertices(self, slot: u32, buffer: i32) {}
+    fn set_indices(self, buffer: i32) {}
+    fn draw(mut self, vertices: Range<u32>, instances: Range<u32>) {
+        self.drawn += (instances.end - instances.start) as usize
+    }
+    fn draw_indexed(mut self, indices: Range<u32>, instances: Range<u32>) {
+        self.drawn += (instances.end - instances.start) as usize
+    }
+    fn dispatch(self, x: u32, y: u32, z: u32) {}
+    fn end(self) {}
+}
+
+const INDEX: u32 = 16
+const VERTEX: u32 = 32
+const UNIFORM: u32 = 64
+const STORAGE: u32 = 128
+
+@sealed
+pub linear struct Buffer<T> {
+    handle: i32
+    len: usize
+    of: [T; 0]
+}
+
+impl<T: Plain> Buffer<T> {
+    fn new(items: [T], kind: u32, name: str) -> Buffer<T>
+        needs Gpu
+    {
+        let bytes = items.as_bytes()
+        let handle = Gpu.buffer(max(bytes.len, 4), kind, name)
+        if bytes.len > 0 { Gpu.write(handle, 0, bytes) }
+        Buffer { handle, len: items.len, of: [] }
+    }
+    pub fn vertices(items: [T], name: str = "vertices") -> Buffer<T>
+        needs Gpu
+    {
+        Buffer.new(items, VERTEX | STORAGE, name)
+    }
+    pub fn storage(items: [T], name: str = "storage") -> Buffer<T>
+        needs Gpu
+    {
+        Buffer.new(items, STORAGE | VERTEX, name)
+    }
+    pub fn uniform(value: T, name: str = "uniform") -> Buffer<T>
+        needs Gpu
+    {
+        Buffer.new([value], UNIFORM, name)
+    }
+    @checked
+    pub fn write(self, items: [T], at: usize = 0)
+        needs Gpu
+        requires at <= self.len && items.len <= self.len - at
+    {
+        Gpu.write(self.handle, at * size_of<T>(), items.as_bytes())
+    }
+    @checked
+    pub fn set(self, value: T)
+        needs Gpu
+        requires self.len > 0
+    {
+        Gpu.write(self.handle, 0, [value].as_bytes())
+    }
+    @checked
+    pub fn read(self, mut into: [T], at: usize = 0)
+        needs Gpu, Io, Alloc
+        requires at <= self.len && into.len <= self.len - at
+        fails GpuError
+    {
+        let from = at * size_of<T>()
+        into.change_bytes(|mut bytes| Gpu.read(self.handle, from, mut bytes)?)?
+    }
+    pub fn binding(self) -> Binding from self { Binding { handle: self.handle, of: [] } }
+    pub fn destroy(move self)
+        needs Gpu
+    {
+        let Buffer { handle, .. } = move self
+        Gpu.destroy(handle)
+    }
+}
+
+impl Buffer<u32> {
+    pub fn indices(items: [u32], name: str = "indices") -> Buffer<u32>
+        needs Gpu
+    {
+        Buffer.new(items, INDEX, name)
+    }
+}
+
+pub struct Binding {
+    handle: i32
+    of: [u8]
+}
+
+@sealed
+pub linear struct Texture {
+    handle: i32
+    width: u32
+    height: u32
+}
+
+impl Texture {
+    @checked
+    pub fn of_pixels(width: u32, height: u32, rgba: [u8]) -> Texture
+        needs Gpu
+        requires rgba.len as u64 == width as u64 * height as u64 * 4
+    {
+        Texture { handle: Gpu.texture(width, height, rgba), width, height }
+    }
+    pub fn binding(self) -> Binding from self { Binding { handle: self.handle, of: [] } }
+    pub fn destroy(move self)
+        needs Gpu
+    {
+        let Texture { handle, .. } = move self
+        Gpu.destroy(handle)
+    }
+}
+
+@sealed
+pub linear struct Sampler {
+    handle: i32
+}
+
+impl Sampler {
+    pub fn new(smooth: bool = true, repeats: bool = false) -> Sampler
+        needs Gpu
+    {
+        Sampler { handle: Gpu.sampler(smooth, repeats) }
+    }
+    pub fn binding(self) -> Binding from self { Binding { handle: self.handle, of: [] } }
+    pub fn release(move self)
+        needs Gpu
+    {
+        let Sampler { handle } = move self
+        Gpu.drop(handle)
+    }
+}
+
+@sealed
+pub linear struct Bindings {
+    handle: i32
+    group: u32
+    of: [u8]
+}
+
+impl Bindings {
+    pub fn release(move self)
+        needs Gpu
+    {
+        let Bindings { handle, .. } = move self
+        Gpu.drop(handle)
+    }
+}
+
+pub trait Wgsl: Plain {
+    fn wgsl() -> str
+}
+
+pub trait Vertex: Plain {
+    fn formats() -> [(str, usize)]
+}
+
+struct Spot {
+    name: str
+    format: str
+    align: usize
+    size: usize
+}
+
+comptime fn spot(text: str) -> Option<Spot> {
+    let (inner, count) = match text.strip_prefix("[") {
+        Some(rest) => rest.strip_suffix("]")?.rsplit_once("; ")?
+        None => (text, "1")
+    }
+    if inner == "[f32; 4]" && count == "4" {
+        return Some(Spot { name: "mat4x4f", format: "", align: 16, size: 64 })
+    }
+    let letter = match inner {
+        "f32" => "f"
+        "u32" => "u"
+        "i32" => "i"
+        _ => return None
+    }
+    let kind = match letter {
+        "f" => "float32"
+        "u" => "uint32"
+        _ => "sint32"
+    }
+    match count {
+        "1" => Some(Spot { name: inner, format: kind, align: 4, size: 4 })
+        "2" => Some(Spot {
+            name: "vec2{letter}".to_string(),
+            format: "{kind}x2".to_string(),
+            align: 8,
+            size: 8
+        })
+        "3" => Some(Spot {
+            name: "vec3{letter}".to_string(),
+            format: "{kind}x3".to_string(),
+            align: 16,
+            size: 12
+        })
+        "4" => Some(Spot {
+            name: "vec4{letter}".to_string(),
+            format: "{kind}x4".to_string(),
+            align: 16,
+            size: 16
+        })
+        _ => None
+    }
+}
+
+comptime fn spot_of(t: Type, f: Field) -> Spot
+    fails MacroError
+{
+    if !t.has("ordered") {
+        fail MacroError {
+            msg: "`{t.name}` needs `@ordered`: the GPU reads its fields in the order they are written",
+            span: t.span
+        }
+    }
+    spot(f.ty.text) else {
+        fail MacroError {
+            msg: "the GPU has no type for `{f.name}: {f.ty.text}`; it knows f32, u32, i32, arrays of 2, 3 or 4 of them, and [[f32; 4]; 4]",
+            span: f.span
+        }
+    }
+}
+
+pub comptime fn derive_wgsl(t: Type) -> Code
+    fails MacroError
+{
+    var text: String = "struct {t.name} \{\n"
+    var at = 0usize
+    var widest = 4usize
+    for f in t.fields {
+        let s = spot_of(t, f)?
+        let place = (at + s.align - 1) / s.align * s.align
+        if place != at {
+            fail MacroError {
+                msg: "`{f.name}` lies at byte {at}, but WGSL puts a {s.name} at {place}: write `gap: [f32; {(place - at) / 4}] = [0.0; {(place - at) / 4}]` before it, or a smaller field"
+                span: f.span
+            }
+        }
+        text.push_str("    {f.name}: {s.name},\n")
+        at += s.size
+        widest = max(widest, s.align)
+    }
+    let whole = (at + widest - 1) / widest * widest
+    if whole != at {
+        fail MacroError {
+            msg: "`{t.name}` has {at} bytes, but {whole} in WGSL: write `gap: [f32; {(whole - at) / 4}] = [0.0; {(whole - at) / 4}]` at its end"
+            span: t.span
+        }
+    }
+    text.push_str("\}\n")
+    quote { impl Wgsl for $t { fn wgsl() -> str { $(text.as_str()) } } }
+}
+
+pub comptime fn derive_vertex(t: Type) -> Code
+    fails MacroError
+{
+    var parts: Vec<Code> = []
+    var at = 0usize
+    for f in t.fields {
+        let s = spot_of(t, f)?
+        if s.format == "" { fail MacroError { msg: "a vertex cannot hold a matrix", span: f.span } }
+        parts.push(quote { ($(s.format), $at) })
+        at += s.size
+    }
+    let count = parts.len
+    quote {
+        impl Vertex for $t {
+            fn formats() -> [(str, usize)] {
+                const ALL: [(str, usize); $count] = [$(parts.join(","))]
+                ALL
+            }
+        }
+    }
+}
+
+pub struct Slot {
+    formats: [(str, usize)]
+    size: usize
+    per_instance: bool
+}
+
+impl Slot {
+    pub fn vertices<T: Vertex>() -> Slot {
+        Slot { formats: T.formats(), size: size_of<T>(), per_instance: false }
+    }
+    pub fn instances<T: Vertex>() -> Slot {
+        Slot { formats: T.formats(), size: size_of<T>(), per_instance: true }
+    }
+}
+
+@derive(Eq)
+pub enum Shape {
+    Triangles
+    Strip
+    Lines
+    Points
+}
+
+@derive(Eq)
+pub enum Blend {
+    Replace
+    Over
+    Add
+}
+
+pub struct Drawing {
+    shader: str
+    vertex: str = "vertex"
+    fragment: str = "fragment"
+    slots: [Slot] = []
+    shape: Shape = Triangles
+    blend: Blend = Replace
+    depth: bool = false
+    samples: u32 = 1
+    culls: bool = false
+}
+
+@sealed
+pub linear struct DrawPipeline {
+    handle: i32
+}
+
+@sealed
+pub linear struct ComputePipeline {
+    handle: i32
+}
+
+fn settings_of(d: Drawing) -> String
+    needs Alloc
+{
+    var slots = String.new()
+    var location = 0
+    for (i, slot) in d.slots.iter().enumerate() {
+        if i > 0 { slots.push(',') }
+        var all = String.new()
+        for (k, (format, offset)) in slot.formats.iter().enumerate() {
+            if k > 0 { all.push(',') }
+            all.push_str("\{\"shaderLocation\":{location},\"offset\":{offset},\"format\":\"{format}\"\}")
+            location += 1
+        }
+        let mode = if slot.per_instance { "instance" } else { "vertex" }
+        slots.push_str("\{\"arrayStride\":{slot.size},\"stepMode\":\"{mode}\",\"attributes\":[{all}]\}")
+    }
+    let topology = match d.shape {
+        Triangles => "triangle-list"
+        Strip => "triangle-strip"
+        Lines => "line-list"
+        Points => "point-list"
+    }
+    let part =
+        |from: str, to: str| "\{\"operation\":\"add\",\"srcFactor\":\"{from}\",\"dstFactor\":\"{to}\"\}".to_string()
+    let mixing: Option<(String, String)> = match d.blend {
+        Replace => None
+        Over => Some((part("src-alpha", "one-minus-src-alpha"), part("one", "one-minus-src-alpha")))
+        Blend.Add => Some((part("src-alpha", "one"), part("one", "one")))
+    }
+    let blend: String = match mixing {
+        Some((color, alpha)) => "\"blend\":\{\"color\":{color},\"alpha\":{alpha}\}"
+        None => ""
+    }
+    let depth = if d.depth {
+        ",\"depthStencil\":\{\"format\":\"depth24plus\",\"depthWriteEnabled\":true,\"depthCompare\":\"less\"\}"
+    } else {
+        ""
+    }
+    let culls = if d.culls { "back" } else { "none" }
+    let vertex = "\{\"entryPoint\":{d.vertex.to_json()},\"buffers\":[{slots}]\}".to_string()
+    let fragment = "\{\"entryPoint\":{d.fragment.to_json()},\"targets\":[\{{blend}\}]\}".to_string()
+    "\{\"shader\":{d.shader.to_json()},\"settings\":\{\"layout\":\"auto\",\"vertex\":{vertex},\"fragment\":{fragment},\"primitive\":\{\"topology\":\"{topology}\",\"cullMode\":\"{culls}\"\},\"multisample\":\{\"count\":{d.samples}\}{depth}\}\}"
+}
+
+fn bound(pipeline: i32, group: u32, objects: [Binding]) -> Bindings from objects
+    needs Gpu, Io, Alloc
+    fails GpuError
+{
+    let handles: Vec<i32> = objects.iter().map(|b| b.handle).collect()
+    let of = if objects.first() is Some(b) { b.of } else { [] }
+    Bindings { handle: Gpu.bind(pipeline, group, handles)?, group, of }
+}
+
+impl DrawPipeline {
+    pub fn new(drawing: Drawing) -> DrawPipeline
+        needs Gpu, Io, Alloc
+        fails GpuError
+    {
+        Gpu.open()?
+        DrawPipeline { handle: Gpu.pipeline(settings_of(drawing), false)? }
+    }
+    pub fn bind(self, objects: [Binding], group: u32 = 0) -> Bindings from objects
+        needs Gpu, Io, Alloc
+        fails GpuError
+    {
+        bound(self.handle, group, objects)?
+    }
+    pub fn release(move self)
+        needs Gpu
+    {
+        let DrawPipeline { handle } = move self
+        Gpu.drop(handle)
+    }
+}
+
+impl ComputePipeline {
+    pub fn new(shader: str, entry: str = "main") -> ComputePipeline
+        needs Gpu, Io, Alloc
+        fails GpuError
+    {
+        Gpu.open()?
+        let settings = "\{\"shader\":{shader.to_json()},\"entry\":{entry.to_json()}\}"
+        ComputePipeline { handle: Gpu.pipeline(settings, true)? }
+    }
+    pub fn bind(self, objects: [Binding], group: u32 = 0) -> Bindings from objects
+        needs Gpu, Io, Alloc
+        fails GpuError
+    {
+        bound(self.handle, group, objects)?
+    }
+    pub fn release(move self)
+        needs Gpu
+    {
+        let ComputePipeline { handle } = move self
+        Gpu.drop(handle)
+    }
+}
+
+@sealed
+pub struct DrawPass {
+    has_pipeline: bool
+    indices: usize
+}
+
+@sealed
+pub struct ComputePass {
+    has_pipeline: bool
+}
+
+impl DrawPass {
+    pub fn use(mut self, pipeline: DrawPipeline)
+        needs Gpu
+    {
+        self.has_pipeline = true
+        Gpu.set_pipeline(pipeline.handle)
+    }
+    pub fn bind(self, bindings: Bindings)
+        needs Gpu
+    {
+        Gpu.set_bindings(bindings.group, bindings.handle)
+    }
+    pub fn vertices<T: Vertex>(self, buffer: Buffer<T>, slot: u32 = 0)
+        needs Gpu
+    {
+        Gpu.set_vertices(slot, buffer.handle)
+    }
+    pub fn indices(mut self, buffer: Buffer<u32>)
+        needs Gpu
+    {
+        self.indices = buffer.len
+        Gpu.set_indices(buffer.handle)
+    }
+    @checked
+    pub fn draw(self, vertices: Range<u32>, instances: Range<u32> = 0..1)
+        needs Gpu
+        requires self.has_pipeline
+    {
+        Gpu.draw(vertices, instances)
+    }
+    @checked
+    pub fn draw_indexed(self, indices: Range<u32>, instances: Range<u32> = 0..1)
+        needs Gpu
+        requires self.has_pipeline && indices.end as usize <= self.indices
+    {
+        Gpu.draw_indexed(indices, instances)
+    }
+}
+
+impl ComputePass {
+    pub fn use(mut self, pipeline: ComputePipeline)
+        needs Gpu
+    {
+        self.has_pipeline = true
+        Gpu.set_pipeline(pipeline.handle)
+    }
+    pub fn bind(self, bindings: Bindings)
+        needs Gpu
+    {
+        Gpu.set_bindings(bindings.group, bindings.handle)
+    }
+    @checked
+    pub fn dispatch(self, x: u32, y: u32 = 1, z: u32 = 1)
+        needs Gpu
+        requires self.has_pipeline
+    {
+        Gpu.dispatch(x, y, z)
+    }
+}
+
+pub struct Target {
+    clear: Color = Color.BLACK
+    samples: u32 = 1
+    depth: bool = false
+}
+
+pub fn render<E>(target: Target, body: once fn(mut DrawPass) fails E)
+    needs Gpu
+    fails E
+{
+    Gpu.begin(target.clear.parts(), target.samples, target.depth)
+    defer Gpu.end()
+    var pass = DrawPass { has_pipeline: false, indices: 0 }
+    body(mut pass)?
+}
+
+pub fn compute<E>(body: once fn(mut ComputePass) fails E)
+    needs Gpu
+    fails E
+{
+    Gpu.begin_computing()
+    defer Gpu.end()
+    var pass = ComputePass { has_pipeline: false }
+    body(mut pass)?
+}

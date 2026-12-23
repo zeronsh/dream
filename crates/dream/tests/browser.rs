@@ -37,6 +37,11 @@ fn moving_shapes_follow_the_mouse() {
     looks_as_before("shapes", "shapes.dream");
 }
 
+#[test]
+fn the_gpu_moves_and_draws_many_stars() {
+    looks_as_before("stars", "stars.dream");
+}
+
 fn says(name: &str, last: &str) {
     let Some(_held) = chrome() else { return };
     let (dir, own) = (scratch(name), repository().join("tests/web"));
@@ -50,6 +55,11 @@ fn says(name: &str, last: &str) {
 #[test]
 fn a_program_reaches_what_a_page_offers() {
     says("services", "done");
+}
+
+#[test]
+fn the_gpu_counts_paints_and_names_mistakes() {
+    says("gpu", "painted");
 }
 
 #[test]

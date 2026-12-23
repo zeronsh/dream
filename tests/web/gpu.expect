@@ -1,0 +1,7 @@
+counted true
+wrote 16 7 8 5
+the GPU refuses this: line 4 of the shader: unresolved value 'idx'
+  if (id.x < arrayLength(&all)) { all[id.x] = all[id.x] * 2u + idx; }
+no entry true
+no fit true
+painted

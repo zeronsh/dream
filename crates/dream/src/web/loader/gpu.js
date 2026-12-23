@@ -1,10 +1,8 @@
-const words = new TextEncoder()
-
 const gpu = d => {
-  let device, context, format, encoder, pass, multi, depth, lost = null
+  let device, context, format, commands, pass, multi, depth, lost = null, said = encoder.encode("")
   const COPIES = 12, READS_BACK = 9, DRAWN_ON = 16, PICTURE = 22
   const fail = problem => {
-    d.problem = words.encode(String(problem?.message ?? problem))
+    said = encoder.encode(String(problem?.message ?? problem))
     return 0
   }
   const checked = async (ticket, make) => {
@@ -30,13 +28,27 @@ const gpu = d => {
     old?.destroy()
     return device.createTexture({ size: [width, height], format: wanted, usage: use, sampleCount: samples })
   }
-  const commands = () => encoder ??= device.createCommandEncoder()
+  const ready = () => {
+    if (device) return device
+    throw new Panic("the GPU is used before it is open: `Gpu.open()?` comes first")
+  }
+  const submit = () => {
+    if (!commands || pass) return
+    device.queue.submit([commands.finish()])
+    commands = undefined
+  }
+  const recorded = () => {
+    if (commands) return commands
+    queueMicrotask(submit)
+    return commands = ready().createCommandEncoder()
+  }
   return {
     async gpu_open(screen, ticket) {
       try {
-        if (!navigator.gpu) throw new Error("this browser has no WebGPU")
+        if (!globalThis.isSecureContext) throw new Error("a browser gives WebGPU only to pages from https or localhost")
+        if (!navigator.gpu) throw new Error("this browser has no WebGPU, a current Chrome, Edge, Safari or Firefox has it")
         const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" })
-        if (!adapter) throw new Error("this machine has no GPU that the browser can use")
+        if (!adapter) throw new Error("the browser finds none that it may use: turn on graphics acceleration in its settings, chrome://gpu says what is missing; without a window or a GPU Chrome needs --enable-unsafe-webgpu --use-webgpu-adapter=swiftshader --use-angle=swiftshader")
         const { maxStorageBufferBindingSize, maxBufferSize } = adapter.limits
         device = await adapter.requestDevice({ requiredLimits: { maxStorageBufferBindingSize, maxBufferSize } })
         device.lost.then(info => {
@@ -58,23 +70,22 @@ const gpu = d => {
         d.wake(ticket, fail(problem))
       }
     },
-    gpu_is_lost: () => lost ? 1 : 0,
     gpu_problem(at) {
-      if (at !== 0) d.bytes(at, d.problem.length).set(d.problem)
-      return d.problem.length
+      if (at !== 0) d.bytes(at, said.length).set(said)
+      return said.length
     },
     gpu_buffer(size, kind, at, length) {
       const uses = kind | COPIES
-      return d.put(device.createBuffer({ size: size + 3 & ~3, usage: uses, label: d.text(at, length) }))
+      return d.put(ready().createBuffer({ size: size + 3 & ~3, usage: uses, label: d.text(at, length) }))
     },
     gpu_write(buffer, offset, at, size) {
+      submit()
       device.queue.writeBuffer(d.objects[buffer], offset, d.memory.buffer, at >>> 0, size)
     },
     gpu_read(buffer, offset, size, ticket) {
       const copy = device.createBuffer({ size, usage: READS_BACK })
-      commands().copyBufferToBuffer(d.objects[buffer], offset, copy, 0, size)
-      device.queue.submit([encoder.finish()])
-      encoder = undefined
+      recorded().copyBufferToBuffer(d.objects[buffer], offset, copy, 0, size)
+      submit()
       copy.mapAsync(1).then(() => d.wake(ticket, d.put(copy)), problem => d.wake(ticket, fail(problem)))
     },
     gpu_take(copy, at, size) {
@@ -83,16 +94,17 @@ const gpu = d => {
       buffer.destroy()
     },
     gpu_destroy(handle) {
+      submit()
       d.take(handle).destroy()
     },
     gpu_texture(width, height, at, size) {
-      const made = device.createTexture({ size: [width, height], format: "rgba8unorm", usage: PICTURE })
+      const made = ready().createTexture({ size: [width, height], format: "rgba8unorm", usage: PICTURE })
       if (size > 0) device.queue.writeTexture({ texture: made }, d.memory.buffer, { offset: at >>> 0, bytesPerRow: width * 4 }, [width, height])
       return d.put(made)
     },
     gpu_sampler: (smooth, repeats) => {
       const filter = smooth ? "linear" : "nearest", mode = repeats ? "repeat" : "clamp-to-edge"
-      return d.put(device.createSampler({ magFilter: filter, minFilter: filter, addressModeU: mode, addressModeV: mode }))
+      return d.put(ready().createSampler({ magFilter: filter, minFilter: filter, addressModeU: mode, addressModeV: mode }))
     },
     gpu_drawing(at, length, ticket) {
       const { shader, settings } = JSON.parse(d.text(at, length))
@@ -118,6 +130,7 @@ const gpu = d => {
       }))
     },
     gpu_begin(red, green, blue, alpha, samples, has_depth) {
+      ready()
       const target = context.getCurrentTexture().createView()
       const clearValue = [red, green, blue, alpha]
       if (samples > 1) multi = kept(multi, format, DRAWN_ON, samples)
@@ -127,10 +140,10 @@ const gpu = d => {
         depth = kept(depth, "depth24plus", DRAWN_ON, samples)
         settings.depthStencilAttachment = { view: depth.createView(), depthClearValue: 1, depthLoadOp: "clear", depthStoreOp: "discard" }
       }
-      pass = commands().beginRenderPass(settings)
+      pass = recorded().beginRenderPass(settings)
     },
     gpu_begin_computing() {
-      pass = commands().beginComputePass()
+      pass = recorded().beginComputePass()
     },
     gpu_pipeline(pipeline) {
       pass.setPipeline(d.objects[pipeline])
@@ -156,14 +169,6 @@ const gpu = d => {
     gpu_end() {
       pass.end()
       pass = null
-    },
-    gpu_submit() {
-      if (!encoder) return
-      device.queue.submit([encoder.finish()])
-      encoder = undefined
-    },
-    gpu_idle(ticket) {
-      device.queue.onSubmittedWorkDone().then(() => d.wake(ticket, 1))
     },
   }
 }
