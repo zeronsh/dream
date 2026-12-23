@@ -358,7 +358,7 @@ macro_rules! kinds {
         })*
     };
 }
-kinds! { Conv BinOp UnOp CastOp Cc Fcc CkOp RedOp DigestOp ShaOp RmwOp Order TrapCode Hint }
+kinds! { Conv BinOp UnOp CastOp Cc Fcc CkOp RedOp DigestOp ShaOp RmwOp Order TrapCode Hint BlockOp }
 
 macro_rules! fields {
     ($($t:ident { $($f:ident),* })*) => {
@@ -380,7 +380,7 @@ fields! {
     Param { ty, flags, align_log2, deref }
     SlotData { size, align_log2 }
     AliasClass { domain, class, depth, parent, owned }
-    FuncAttrs { inline, pure_, cold, task_entry, own_stack, newer, export, narrow, grows, laws }
+    FuncAttrs { inline, pure_, cold, task_entry, own_stack, newer, export, narrow, grows, block, laws }
     Laws { hold, defined_alike, identity, name, undoes }
 }
 impl Packed for Sig {

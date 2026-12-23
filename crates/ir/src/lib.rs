@@ -1,4 +1,5 @@
 
+pub mod blocks;
 pub mod build;
 pub mod cfg;
 pub mod edit;
@@ -123,6 +124,9 @@ ops! {
         FMin = "fmin", FMax = "fmax", FCopysign = "fcopysign",
         AndNot = "andnot",
     }
+}
+ops! {
+    pub enum BlockOp { Copy = "copy", Move = "move", Fill = "fill", Same = "same", Order = "order" }
 }
 impl BinOp {
     pub fn is_float(self) -> bool {
@@ -480,6 +484,7 @@ pub struct FuncAttrs {
     pub export: bool,
     pub narrow: bool,
     pub grows: u32,
+    pub block: Option<BlockOp>,
     pub laws: Laws,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

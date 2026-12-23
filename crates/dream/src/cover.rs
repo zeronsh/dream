@@ -14,7 +14,7 @@ const MOST_CASES: usize = 64;
 
 fn is_counted(m: &Module, f: FuncId) -> bool {
     let name = m.decls[f].name.trim_start_matches('"');
-    m.bodies[f].is_some() && (name.starts_with(BODY) && name.ends_with(".callback0") || !NEVER.iter().any(|n| name.starts_with(n)))
+    m.bodies[f].is_some() && m.decls[f].attrs.block.is_none() && (name.starts_with(BODY) && name.ends_with(".callback0") || !NEVER.iter().any(|n| name.starts_with(n)))
 }
 
 pub fn words(m: &Module) -> Vec<u8> {

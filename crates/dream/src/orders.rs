@@ -48,7 +48,7 @@ pub fn insert(m: &mut Module, sources: &SourceMap) -> Result<(), String> {
         instead,
     };
     let mut sites = Sites { sources, found: HashMap::new(), texts: vec![], of_site: vec![] };
-    let watched: Vec<FuncId> = m.bodies.ids().filter(|f| m.bodies[*f].is_some() && m.decls[*f].sig.conv == Conv::Dream && !starts_with_any(&m.decls[*f].name, &NEVER)).collect();
+    let watched: Vec<FuncId> = m.bodies.ids().filter(|f| m.bodies[*f].is_some() && m.decls[*f].attrs.block.is_none() && m.decls[*f].sig.conv == Conv::Dream && !starts_with_any(&m.decls[*f].name, &NEVER)).collect();
     for f in watched {
         let is_shared = !starts_with_any(&m.decls[f].name, &OF_ONE_THREAD)
             || starts_with_any(&m.decls[f].name, &["std.task.Channel<"]);

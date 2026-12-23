@@ -1,3 +1,4 @@
+use crate::blocks::Shared;
 use crate::ipo::graph::{CallGraph, Components, Order};
 use crate::ipo::merge::{Merged, merge};
 use crate::ipo::reach::reachable;
@@ -128,6 +129,7 @@ struct Stages<'a> {
     rehomed: bool,
     resigned: Option<BitSet>,
     news: News,
+    shared: Shared,
 }
 
 #[derive(Default)]
@@ -234,7 +236,7 @@ impl Stages<'_> {
     }
 
     fn cx<'s>(&'s self, summaries: &'s Summaries, inliner: Option<&'s Inliner<'s>>) -> ModCx<'s> {
-        ModCx { m: self.m, opts: self.opts, reference: self.reference.as_ref(), timing: &self.spent, summaries, inliner, reads: self.records().then(Default::default) }
+        ModCx { m: self.m, opts: self.opts, reference: self.reference.as_ref(), timing: &self.spent, summaries, inliner, shared: self.shared, reads: self.records().then(Default::default) }
     }
 
     fn calls_resigned(&self, v: Version) -> bool {
@@ -275,8 +277,15 @@ impl Stages<'_> {
         let mut now = middle.made.clone();
         let (rounds, prepared, summaries) = self.rounds(&mut now, summaries);
         let last = self.last(now, prepared, summaries);
-        let third = self.graph(2, &last.made);
-        let finished = merge(self.m, self.versions, last.made.clone(), &third.components, before.map(|b| (&b.finished, is_old(&third, 2))), &mut self.undo.relocs);
+        let mut used = last.made.clone();
+        for f in self.shared.functions() {
+            let f_is_called = used.iter().any(|v| v.is_some() && self.versions.links(*v).calls.contains(&f.0));
+            if !f_is_called {
+                used[f.0 as usize] = Version::NONE;
+            }
+        }
+        let third = self.graph(2, &used);
+        let finished = merge(self.m, self.versions, used, &third.components, before.map(|b| (&b.finished, is_old(&third, 2))), &mut self.undo.relocs);
         self.rehomed |= before.is_some_and(|b| finished.moved_since(&b.finished));
         let graphs = if self.records() { [Some(first), Some(second), Some(third), None] } else { [const { None }; 4] };
         Records { order: Order::default(), graphs, lowered, middle, rounds, last, finished }
@@ -427,7 +436,7 @@ impl Stages<'_> {
         let (mut rounds, mut prepared, mut ran) = (vec![], vec![false; n], 0);
         for r in 0..SIGNATURE_ROUNDS {
             let before = self.before.and_then(|b| b.rounds.get(r));
-            let live = reachable(self.m, self.order, |f| self.versions.links(now[f.0 as usize]));
+            let live = reachable(self.m, self.order, self.shared.functions(), |f| self.versions.links(now[f.0 as usize]));
             (0..n).filter(|i| !live.contains(*i)).for_each(|i| now[i] = Version::NONE);
             let is_taken = |i: usize| before.is_some_and(|b| b.given.get(i) == Some(&now[i]) && self.news.is_old(&b.scan_reads, i));
             let which: Vec<usize> = (0..n).filter(|i| now[*i].is_some() && !is_taken(*i)).collect();
@@ -589,7 +598,8 @@ pub fn run(m: &mut Module, opts: &Opts, timing: &mut Timing, keep: bool) -> Opti
     let given = versions.add_all(std::mem::take(&mut m.bodies.raw));
     m.bodies.raw = (0..n).map(|_| None).collect();
     let mut undo = Undo::default();
-    let mut stages = Stages { m, opts, spent: Mutex::new(std::mem::take(timing)), versions: &mut versions, undo: &mut undo, order: None, before: None, reference: None, rehomed: false, resigned: None, news: News::default() };
+    let shared = Shared::find(m, m.decls.ids());
+    let mut stages = Stages { m, opts, spent: Mutex::new(std::mem::take(timing)), versions: &mut versions, undo: &mut undo, order: None, before: None, reference: None, rehomed: false, resigned: None, news: News::default(), shared };
     let records = stages.run(given);
     *timing = stages.spent.into_inner().unwrap();
     for (body, v) in m.bodies.iter_mut().zip(&records.finished.kept) {
@@ -639,7 +649,8 @@ impl Kept {
         for (f, v) in ids.iter().zip(self.versions.add_all(bodies)) {
             now[f.0 as usize] = v;
         }
-        let mut stages = Stages { m, opts, spent: Mutex::default(), versions: &mut self.versions, undo: &mut self.undo, order: Some(order), before: Some(&self.records), reference: None, rehomed: false, resigned: None, news: News::default() };
+        let shared = Shared::find(m, order.functions.iter().copied());
+        let mut stages = Stages { m, opts, spent: Mutex::default(), versions: &mut self.versions, undo: &mut self.undo, order: Some(order), before: Some(&self.records), reference: None, rehomed: false, resigned: None, news: News::default(), shared };
         let finished = stages.run(now).finished.kept;
         let graph = stages.graph(3, &finished);
         let resigned = stages.resigned.unwrap_or_else(|| BitSet::new(finished.len()));

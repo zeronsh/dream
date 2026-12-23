@@ -2,6 +2,7 @@ pub mod abreast;
 pub mod alias;
 pub mod balance;
 pub mod bits;
+pub mod blocks;
 pub mod bytes;
 pub mod calls;
 pub mod carries;

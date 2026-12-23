@@ -191,6 +191,9 @@ fn attrs(a: &FuncAttrs) -> String {
             s += n;
         }
     }
+    if let Some(op) = a.block {
+        let _ = write!(s, " block {op}");
+    }
     if a.grows != 0 {
         let _ = write!(s, " grows {}", a.grows);
     }

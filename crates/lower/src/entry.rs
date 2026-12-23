@@ -8,7 +8,7 @@ use crate::homes::Record;
 use crate::layout::*;
 use crate::ssa::*;
 use dream_base::{FxHashMap, IndexVec};
-use dream_ir::{FuncDecl, FuncId, Function, Sig, Sym, Type};
+use dream_ir::{BlockOp, FuncDecl, FuncId, Function, Sig, Sym, Type};
 use dream_thir::reads::{Reads, separately};
 use dream_thir::*;
 
@@ -28,8 +28,12 @@ pub fn compile(cx: &Cx, cache: &mut Cache, key: InstKey) -> Compiled {
         c.record = None;
     }
     let mut uses = if key.part == Part::Exports { vec![] } else { crate::uses_of(&c.f) };
+    let mut also = |def: DefId, part: Part| uses.push(Sym::Func(cx.inst(InstKey { def, part, args: &[] }).0));
     if key.part == Part::Exports || key.part == Part::Entry && cx.opts.target.is_wasm() {
-        uses.extend(cx.exports().map(|(def, _)| dream_ir::Sym::Func(cx.inst(InstKey { def, part: Part::Called, args: &[] }).0)));
+        cx.exports().for_each(|(def, _)| also(def, Part::Called));
+    }
+    if cx.opts.shared_blocks && matches!(key.part, Part::Entry | Part::TestEntry | Part::Exports) {
+        BlockOp::ALL.iter().for_each(|op| also(DefId::NONE, Part::Block(*op)));
     }
     if key.part == Part::TestEntry && cx.opts.target.is_wasm() {
         uses.push(dream_ir::Sym::Func(cx.inst(InstKey { def: DefId::NONE, part: Part::TestsPlace, args: &[] }).0));
@@ -38,6 +42,9 @@ pub fn compile(cx: &Cx, cache: &mut Cache, key: InstKey) -> Compiled {
 }
 
 fn translate(cx: &Cx, cache: &mut Cache, key: InstKey) -> Compiled {
+    if let Part::Block(op) = key.part {
+        return Compiled { f: op.function(), sigs: vec![], uses: vec![], reads: Reads::default(), record: None };
+    }
     let iterator = || Ty::new(TyKind::Opaque(key.def, key.args));
     if key.part == Part::State || key.part == Part::Next && !cx.is_boxed(iterator()) {
         let m = cx.machine(iterator());
@@ -72,7 +79,7 @@ fn lower_body(cx: &Cx, cache: &mut Cache, key: InstKey, in_memory: bool) -> Opti
         Part::Away(name, sig) | Part::AwayOnStack(name, sig) => fx.call_away(name, sig),
         Part::ConstEval(k) => fx.const_eval(key, k),
         Part::Next => fx.boxed_next(key),
-        Part::State | Part::Extern(..) | Part::Import(..) => unreachable!(),
+        Part::State | Part::Extern(..) | Part::Import(..) | Part::Block(_) => unreachable!(),
     }
     if fx.starts_over {
         return None;

@@ -1952,6 +1952,7 @@ impl Gen<'_> {
             own_stack,
             newer: self.c.newer && self.r.chance(12),
             narrow: self.f.attrs.narrow,
+            block: None,
             grows: 0,
             export: false,
             laws: Laws::NONE,

@@ -24,6 +24,7 @@ pub struct Opts {
     pub inline: bool,
     pub check_facts: bool,
     pub laws: bool,
+    pub shared_blocks: bool,
     pub contracts: bool,
     pub homes: bool,
     pub record: bool,
@@ -38,7 +39,7 @@ pub struct Opts {
 }
 impl Default for Opts {
     fn default() -> Self {
-        Opts { target: Target::X64_LINUX, tests: false, inline: true, check_facts: false, laws: false, contracts: false, homes: false, record: false, choices: false, watched: false, watches_all: false, covered: false, ordered: false, widens_words: false, points: None, returning: Returning::Useful }
+        Opts { target: Target::X64_LINUX, tests: false, inline: true, check_facts: false, laws: false, shared_blocks: false, contracts: false, homes: false, record: false, choices: false, watched: false, watches_all: false, covered: false, ordered: false, widens_words: false, points: None, returning: Returning::Useful }
     }
 }
 
@@ -80,6 +81,7 @@ pub enum Part {
     TestTable,
     TestsPlace,
     Exports,
+    Block(dream_ir::BlockOp),
     ConstEval(u32),
     Extern(Symbol, u8),
     Import(Symbol, &'static dream_ir::Sig),
@@ -935,6 +937,7 @@ impl<'a> Cx<'a> {
             Part::Exports => s = "exports".into(),
             Part::TestTable => s = "run_test".into(),
             Part::TestsPlace => s = format!("{EXPORT_PREFIX}tests"),
+            Part::Block(op) => s = format!("bytes.{op}"),
             Part::ConstEval(i) => s += &format!(".const{i}"),
             Part::Called => match self.exported(k.def) {
                 Some(name) => s = format!("{EXPORT_PREFIX}{name}"),

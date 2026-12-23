@@ -1,5 +1,6 @@
 
 use crate::Opts;
+use crate::blocks::Shared;
 use crate::ipo::graph::CallGraph;
 use crate::ipo::summarize::Cost;
 use crate::summary::{Summaries, Summary};
@@ -51,6 +52,7 @@ pub struct ModCx<'a> {
     pub timing: &'a Mutex<Timing>,
     pub summaries: &'a Summaries,
     pub inliner: Option<&'a Inliner<'a>>,
+    pub shared: Shared,
     pub reads: Option<RefCell<FxHashSet<Read>>>,
 }
 
@@ -216,6 +218,7 @@ impl<'a> Body<'a> {
 
 pub fn run_functions(m: &mut Module, opts: &Opts, timing: &mut Timing, pipelines: &[&[Pass]]) {
     let reference = opts.validate.map(|_| m.clone());
+    let shared = Shared::find(m, m.bodies.iter_enumerated().filter(|b| b.1.is_some()).map(|b| b.0));
     let n = m.bodies.len();
     let bodies = std::mem::replace(&mut m.bodies, dream_base::IndexVec::from_raw((0..n).map(|_| None).collect()));
     let bodies: Vec<Mutex<Option<Function>>> = bodies.raw.into_iter().map(Mutex::new).collect();
@@ -223,7 +226,7 @@ pub fn run_functions(m: &mut Module, opts: &Opts, timing: &mut Timing, pipelines
     par::par_for(n, 4, |i| {
         let mut slot = bodies[i].lock().unwrap();
         if let Some(f) = slot.take() {
-            let cx = ModCx { m, opts, reference: reference.as_ref(), timing: &spent, summaries: &summaries, inliner: None, reads: None };
+            let cx = ModCx { m, opts, reference: reference.as_ref(), timing: &spent, summaries: &summaries, inliner: None, shared, reads: None };
             let mut b = Body::new(&cx, FuncId(i as u32), f);
             pipelines.iter().for_each(|p| b.run_all(p));
             *slot = Some(b.finish());

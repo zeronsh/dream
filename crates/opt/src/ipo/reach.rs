@@ -2,7 +2,7 @@ use super::graph::{GLOBAL, Links, Order};
 use dream_base::BitSet;
 use dream_ir::*;
 
-pub fn reachable<'l>(m: &Module, order: Option<&Order>, links: impl Fn(FuncId) -> Links<'l>) -> BitSet {
+pub fn reachable<'l>(m: &Module, order: Option<&Order>, also: impl Iterator<Item = FuncId>, links: impl Fn(FuncId) -> Links<'l>) -> BitSet {
     let nf = m.decls.len();
     let mut seen = BitSet::new(nf + m.globals.len());
     let all = || order.map_or_else(|| m.decls.ids().collect(), |o| o.functions.clone());
@@ -10,6 +10,7 @@ pub fn reachable<'l>(m: &Module, order: Option<&Order>, links: impl Fn(FuncId) -
     if work.is_empty() {
         work = all().into_iter().map(|f| f.0 as usize).collect();
     }
+    work.extend(also.map(|f| f.0 as usize));
     work.iter().for_each(|i| {
         seen.insert(*i);
     });

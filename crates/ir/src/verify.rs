@@ -44,6 +44,9 @@ pub fn function(m: &Module, f: &Function) -> Result<(), String> {
     if f.attrs.own_stack && entry != [Type::I64, Type::I64] && entry != [Type::I64, f.pointer()] {
         return Err("a function that brings its own stack takes an address and the end of the stack".into());
     }
+    if f.attrs.block.is_some_and(|op| op.sig() != f.sig) {
+        return Err("a function that stands for a block operation has other parameters or results".into());
+    }
     if f.attrs.narrow != m.narrow {
         return Err("a function whose pointers have another size than those of its module".into());
     }

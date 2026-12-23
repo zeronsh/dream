@@ -67,7 +67,7 @@ struct Way {
 }
 const CHUNK: u64 = 256;
 const WAYS: [Way; 3] = [
-    Way { name: "whole", run: |m, _, o| drop(optimize(m, o)) },
+    Way { name: "whole", run: whole },
     Way { name: "loops", run: |m, _, o| only_loops(m, o.cpu) },
     Way { name: "passes", run: some_passes },
 ];
@@ -79,6 +79,13 @@ fn options(turn: u64) -> Opts<'static> {
         o.cpu = Cpu::named(CPUS[turn as usize % CPUS.len()]).unwrap();
     }
     o
+}
+
+fn whole(m: &mut Module, turn: u64, o: &Opts) {
+    if turn % 2 == 1 {
+        dream_ir::blocks::share_all(m);
+    }
+    optimize(m, o);
 }
 
 fn only_loops(m: &mut Module, cpu: &Cpu) {

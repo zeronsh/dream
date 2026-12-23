@@ -355,6 +355,9 @@ impl P {
                 a.newer = true
             } else if self.eat_id("export") {
                 a.export = true
+            } else if self.eat_id("block") {
+                let Some(op) = BlockOp::ALL.iter().find(|o| self.eat_id(o.name())) else { return self.err("expected a block operation") };
+                a.block = Some(*op)
             } else if self.eat_id("grows") {
                 a.grows = self.int()? as u32
             } else if self.eat_id("law") {

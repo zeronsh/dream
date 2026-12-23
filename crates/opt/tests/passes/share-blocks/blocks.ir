@@ -1,0 +1,69 @@
+func @bytes.copy(v0: ptr, v1: ptr, v2: i64) noinline block copy {
+b0:
+  memcopy v0, v1, v2 align 1
+  ret
+}
+
+func @bytes.order(v0: ptr, v1: ptr, v2: i64) -> i32 noinline block order {
+b0:
+  v3 = memcmp v0, v1, v2
+  ret v3
+}
+
+func @unknown_lengths(v0: ptr, v1: ptr, v2: i64) -> i32 export {
+b0:
+  memcopy v0, v1, v2 align 1
+  v3 = memcmp v0, v1, v2
+  ret v3
+}
+
+func @no_routine_is_there(v0: ptr, v1: ptr, v2: i64) -> b1 export {
+b0:
+  v3 = memeq v0, v1, v2
+  ret v3
+}
+
+func @known_lengths(v0: ptr, v1: ptr) export {
+b0:
+  v2 = iconst.i64 256
+  memcopy v0, v1, v2 align 1
+  v3 = iconst.i64 257
+  memcopy v0, v1, v3 align 1
+  ret
+}
+
+func @cold_copies_are_short(v0: ptr, v1: ptr, v2: i64, v3: b1) -> i32 export {
+b0:
+  br v3, b1, b2
+b1 cold:
+  memcopy v0, v1, v2 align 1
+  v4 = memcmp v0, v1, v2
+  ret v4
+b2:
+  v5 = iconst.i32 0
+  ret v5
+}
+
+func @in_the_innermost_of_three_loops(v0: ptr, v1: ptr, v2: i64) export {
+b0:
+  memcopy v0, v1, v2 align 1
+  jump b1
+b1:
+  memcopy v0, v1, v2 align 1
+  jump b2
+b2:
+  memcopy v0, v1, v2 align 1
+  jump b3
+b3:
+  memcopy v0, v1, v2 align 1
+  v3 = load.b1 v0 + 0
+  br v3, b3, b4
+b4:
+  v4 = load.b1 v0 + 1
+  br v4, b2, b5
+b5:
+  v5 = load.b1 v0 + 2
+  br v5, b1, b6
+b6:
+  ret
+}

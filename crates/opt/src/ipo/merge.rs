@@ -123,7 +123,7 @@ impl Merged {
 
 fn is_merged_alone(m: &Module, f: FuncId) -> bool {
     let d = &m.decls[f].attrs;
-    d.export || d.task_entry || m.entry == Some(f) || m.decls[f].sig.conv == Conv::Chain
+    d.export || d.task_entry || d.block.is_some() || m.entry == Some(f) || m.decls[f].sig.conv == Conv::Chain
 }
 
 fn key(hash: u64, functions: impl Iterator<Item = FuncId>, home: &[FuncId]) -> u64 {

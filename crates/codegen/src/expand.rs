@@ -377,17 +377,27 @@ impl<M: Machine> Expander<'_, M> {
         self.b.br(c, yes, &[], no, &[]);
     }
 
-    fn small_sizes(&mut self, n: Value, done: Block, f: &mut dyn FnMut(&mut Self, Type)) {
-        for ty in [BYTES16, Type::I64, Type::I32, Type::I16] {
-            let (yes, no) = (self.b.block(), self.b.block());
-            self.at_least(n, ty.bytes() as i64, yes, no);
-            self.b.switch_to(yes);
-            f(self, ty);
-            if !self.b.terminated() {
-                self.b.jump(done, &[]);
+    fn below_32(&mut self, n: Value, large: Block, done: Block, f: &mut dyn FnMut(&mut Self, Type)) {
+        let mut part = |e: &mut Self, ty, at| {
+            e.b.switch_to(at);
+            f(e, ty);
+            if !e.b.terminated() {
+                e.b.jump(done, &[]);
             }
-            self.b.switch_to(no);
+        };
+        let (middle, half, mut small) = (self.b.block(), self.b.block(), self.b.block());
+        self.at_least(n, 16, middle, small);
+        self.b.switch_to(middle);
+        self.at_least(n, 32, large, half);
+        part(self, BYTES16, half);
+        for ty in [Type::I64, Type::I32, Type::I16] {
+            self.b.switch_to(small);
+            let yes = self.b.block();
+            small = self.b.block();
+            self.at_least(n, ty.bytes() as i64, yes, small);
+            part(self, ty, yes);
         }
+        self.b.switch_to(small);
     }
 
     fn left_whole(&mut self, from: Option<i64>, n: Value, op: Inst, done: Block) {
@@ -403,11 +413,9 @@ impl<M: Machine> Expander<'_, M> {
 
     fn copy_bytes(&mut self, d: Value, s: Value, n: Value, overlap: bool) -> Inst {
         let done = self.b.block();
-        let (large, small) = (self.b.block(), self.b.block());
+        let large = self.b.block();
         let zero = self.b.i64(0);
-        self.at_least(n, 32, large, small);
-        self.b.switch_to(small);
-        self.small_sizes(n, done, &mut |e, ty| {
+        self.below_32(n, large, done, &mut |e, ty| {
             let w = ty.bytes() as i32;
             let (st, dt) = (e.at(s, n, w), e.at(d, n, w));
             let (a, c) = (e.get(ty, s), e.get(ty, st));
@@ -519,11 +527,9 @@ impl<M: Machine> Expander<'_, M> {
 
     fn set_bytes(&mut self, d: Value, c: Value, n: Value) -> Inst {
         let done = self.b.block();
-        let (large, small) = (self.b.block(), self.b.block());
+        let large = self.b.block();
         let v = self.b.ins(Inst::Splat(BYTES32, c));
-        self.at_least(n, 32, large, small);
-        self.b.switch_to(small);
-        self.small_sizes(n, done, &mut |e, ty| {
+        self.below_32(n, large, done, &mut |e, ty| {
             let part = if ty == BYTES16 {
                 e.b.ins(Inst::Splat(BYTES16, c))
             } else {
@@ -565,11 +571,9 @@ impl<M: Machine> Expander<'_, M> {
     fn equal_bytes(&mut self, p: Value, q: Value, n: Value) -> Inst {
         let done = self.b.block();
         let r = self.b.f.add_param(done, Type::B1);
-        let (large, small) = (self.b.block(), self.b.block());
+        let large = self.b.block();
         let (zero, yes, no) = (self.b.i64(0), self.b.iconst(Type::B1, 1), self.b.iconst(Type::B1, 0));
-        self.at_least(n, 32, large, small);
-        self.b.switch_to(small);
-        self.small_sizes(n, done, &mut |e, ty| {
+        self.below_32(n, large, done, &mut |e, ty| {
             let w = ty.bytes() as i32;
             let (pt, qt) = (e.at(p, n, w), e.at(q, n, w));
             let (a, c) = (e.get(ty, p), e.get(ty, pt));
@@ -663,7 +667,8 @@ impl<M: Machine> Expander<'_, M> {
         let r = self.b.f.add_param(done, Type::I32);
         let (large, small) = (self.b.block(), self.b.block());
         let equal = self.b.iconst(Type::I32, 0);
-        let (top, words, bytes) = (self.b.block(), self.b.block(), self.b.block());
+        let top = self.b.block();
+        let (zero, eight) = (self.b.i64(0), self.b.i64(8));
         self.at_least(n, 32, large, small);
         self.b.switch_to(large);
         let last = self.b.i64(32);
@@ -682,41 +687,74 @@ impl<M: Machine> Expander<'_, M> {
         self.b.jump(done, &[equal]);
 
         self.b.switch_to(small);
-        let zero = self.b.i64(0);
+        let (words, few, halves, bytes, some) = (self.b.block(), self.b.block(), self.b.block(), self.b.block(), self.b.block());
+        self.at_least(n, 8, words, few);
+        self.b.switch_to(words);
         self.b.jump(top, &[zero]);
         self.b.switch_to(top);
         let i = self.b.f.add_param(top, Type::I64);
-        let eight = self.b.i64(8);
-        let end = self.b.bin(BinOp::Add, i, eight);
-        let c = self.b.cmp(Cc::Ule, end, n);
-        self.b.br(c, words, &[], bytes, &[i]);
-        self.b.switch_to(words);
         let (pi, qi) = (self.b.addr(p, i, 1, 0), self.b.addr(q, i, 1, 0));
         let (a, c) = (self.get(Type::I64, pi), self.get(Type::I64, qi));
         let same = self.b.cmp(Cc::Eq, a, c);
-        let found = self.b.block();
-        self.b.br(same, top, &[end], found, &[]);
+        let (found, next) = (self.b.block(), self.b.block());
+        self.b.br(same, next, &[], found, &[]);
+        self.b.switch_to(next);
+        let last = self.b.bin(BinOp::Sub, n, eight);
+        let at_end = self.b.cmp(Cc::Eq, i, last);
+        let i = self.b.bin(BinOp::Add, i, eight);
+        let i = self.b.bin(BinOp::UMin, i, last);
+        self.b.br(at_end, done, &[equal], top, &[i]);
         self.b.switch_to(found);
         let (a, c) = (self.b.un(UnOp::Bswap, a), self.b.un(UnOp::Bswap, c));
-        let below = self.b.cmp(Cc::Ult, a, c);
-        let (neg, pos) = (self.b.iconst(Type::I32, -1), self.b.iconst(Type::I32, 1));
-        let v = self.b.ins(Inst::Select(below, neg, pos));
+        let v = self.word_order(a, c);
         self.b.jump(done, &[v]);
 
+        self.b.switch_to(few);
+        self.at_least(n, 4, halves, bytes);
+        self.b.switch_to(halves);
+        let (a, c) = (self.first_and_last(p, n), self.first_and_last(q, n));
+        let v = self.word_order(a, c);
+        let same = self.b.cmp(Cc::Eq, a, c);
+        let v = self.b.ins(Inst::Select(same, equal, v));
+        self.b.jump(done, &[v]);
         self.b.switch_to(bytes);
-        let j = self.b.f.add_param(bytes, Type::I64);
-        let c = self.b.cmp(Cc::Ult, j, n);
-        let each = self.b.block();
-        self.b.br(c, each, &[], done, &[equal]);
-        self.b.switch_to(each);
-        let (pj, qj) = (self.b.addr(p, j, 1, 0), self.b.addr(q, j, 1, 0));
-        let v = self.byte_order(pj, qj);
-        let one = self.b.i64(1);
-        let next = self.b.bin(BinOp::Add, j, one);
-        let same = self.b.cmp(Cc::Eq, v, equal);
-        self.b.br(same, bytes, &[next], done, &[v]);
+        let c = self.b.cmp(Cc::Ne, n, zero);
+        self.b.br(c, some, &[], done, &[equal]);
+        self.b.switch_to(some);
+        let (a, c) = (self.up_to_three(p, n), self.up_to_three(q, n));
+        let v = self.b.bin(BinOp::Sub, a, c);
+        self.b.jump(done, &[v]);
         self.b.switch_to(done);
         self.copy(r)
+    }
+    fn word_order(&mut self, a: Value, c: Value) -> Value {
+        let below = self.b.cmp(Cc::Ult, a, c);
+        let (neg, pos) = (self.b.iconst(Type::I32, -1), self.b.iconst(Type::I32, 1));
+        self.b.ins(Inst::Select(below, neg, pos))
+    }
+    fn first_and_last(&mut self, p: Value, n: Value) -> Value {
+        let last = self.at(p, n, 4);
+        let [high, low] = [p, last].map(|p| {
+            let v = self.get(Type::I32, p);
+            let v = self.b.un(UnOp::Bswap, v);
+            self.b.cast(CastOp::Zext, Type::I64, v)
+        });
+        let half = self.b.i64(32);
+        let high = self.b.bin(BinOp::Shl, high, half);
+        self.b.bin(BinOp::Or, high, low)
+    }
+    fn up_to_three(&mut self, p: Value, n: Value) -> Value {
+        let one = self.b.i64(1);
+        let middle = self.b.bin(BinOp::LShr, n, one);
+        let (middle, last) = (self.b.addr(p, middle, 1, 0), self.at(p, n, 1));
+        let [first, middle, last] = [p, middle, last].map(|p| {
+            let v = self.get(Type::I8, p);
+            self.b.cast(CastOp::Zext, Type::I32, v)
+        });
+        let (far, near) = (self.b.iconst(Type::I32, 16), self.b.iconst(Type::I32, 8));
+        let (first, middle) = (self.b.bin(BinOp::Shl, first, far), self.b.bin(BinOp::Shl, middle, near));
+        let v = self.b.bin(BinOp::Or, first, middle);
+        self.b.bin(BinOp::Or, v, last)
     }
     fn byte_order(&mut self, p: Value, q: Value) -> Value {
         let (a, c) = (self.get(Type::I8, p), self.get(Type::I8, q));
