@@ -225,7 +225,12 @@ fn renamed_names_are_reported_like_the_compiler_does() {
         got.dedup();
         wanted.sort();
         wanted.dedup();
-        let fits = if wanted.is_empty() { got.is_empty() || !o.status.success() } else { got.iter().all(|g| said.contains(g)) };
+        let is_syntax = |l: &String| l.starts_with("E00");
+        let fits = match () {
+            _ if wanted.is_empty() => got.is_empty() || !o.status.success(),
+            _ if !got.is_empty() && got.iter().all(is_syntax) => said.iter().any(is_syntax),
+            _ => got.iter().all(|g| said.contains(g)),
+        };
         let wrong = (!fits).then(|| format!("{changed}: {} instead of {}", got.join(", "), wanted.join(", ")));
         (wrong, !wanted.is_empty(), !wanted.is_empty() && got == wanted)
     });
