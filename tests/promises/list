@@ -278,6 +278,7 @@ moves std.actor.take_pending by std/actor.dream
 moves std.mail.Mailbox<M>.receive by std/mail.dream
 moves std.mail.Mailbox<M>.take_first by std/mail.dream
 moves std.task.Channel<T>.receive by tests/run/buffers_through_channels.dream
+moves std.task.Channel<T>.receive_now by std/task.dream
 moves std.task.Channel<T>.take_one by std/task.dream
 never_loses std.cores.each T by tests/std/cores_linear.dream
 never_loses std.cores.spawn T E by tests/std/cores_linear.dream

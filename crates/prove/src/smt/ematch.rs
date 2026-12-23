@@ -74,14 +74,37 @@ fn collect(ar: &Arena, t: T, base: u32, out: &mut Vec<T>, seen: &mut Vec<T>) {
     }
 }
 
+fn behind_a_name(ar: &Arena, t: T, base: u32, out: &mut Vec<T>, seen: &mut Vec<T>) {
+    if !has_vars(ar, t, base) || seen.contains(&t) || ar.op(t) == Op::Forall {
+        return;
+    }
+    seen.push(t);
+    if ar.op(t) == Op::Ite && ar.op(ar.arg(t, 2)) == Op::App {
+        out.push(ar.arg(t, 1));
+    }
+    for &a in ar.args(t) {
+        behind_a_name(ar, a, base, out, seen);
+    }
+}
+
 pub fn triggers(ar: &Arena, f: T) -> Vec<Vec<T>> {
     let (base, n) = ar.forall_shape(f);
     let all = (1u64 << n) - 1;
     let mut c = vec![];
     collect(ar, ar.arg(f, 0), base, &mut c, &mut vec![]);
     let strong = |t: &T| !matches!(ar.op(*t), Op::Fld | Op::Tag | Op::Len | Op::Rank | Op::Div | Op::Mul);
-    let full: Vec<Vec<T>> = c.iter().filter(|t| strong(t) && vars_in(ar, **t, base, n) == all).map(|t| vec![*t]).collect();
+    let whole = |t: &T| vars_in(ar, *t, base, n) == all;
+    let mut full: Vec<Vec<T>> = c.iter().filter(|t| strong(t) && whole(t)).map(|t| vec![*t]).collect();
     if !full.is_empty() {
+        let mut opened = vec![];
+        behind_a_name(ar, ar.arg(f, 0), base, &mut opened, &mut vec![]);
+        for body in opened {
+            let mut inner = vec![];
+            collect(ar, body, base, &mut inner, &mut vec![]);
+            if !inner.iter().any(strong) {
+                full.extend(inner.into_iter().filter(whole).map(|t| vec![t]));
+            }
+        }
         return full;
     }
     let mut multi = vec![];
@@ -164,6 +187,10 @@ impl Matcher<'_> {
             let value = ar.scale(c, d);
             let i = ar.payload(v) as u32 - self.base;
             return self.bind(ar, i, value, envs);
+        }
+        let within = |(low, high): (i128, i128), (l, h): (i128, i128)| low <= l && h <= high;
+        if nd.op == Op::Wrap && ar.op(target) != Op::Wrap && within(ar.range(pat), ar.range(target)) {
+            return self.unify(ar, ar.arg(pat, 0), target, envs);
         }
         let Some(&t) = self.s.eg.of.get(&target) else { return vec![] };
         let members: Vec<u32> = self.s.eg.members(t).filter(|&m| self.shape(ar, pat, self.s.eg.nodes[m as usize].t)).collect();

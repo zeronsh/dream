@@ -1,0 +1,2 @@
+33: E0706 cannot prove this `assert`, and it cannot be checked at runtime
+33: open assert

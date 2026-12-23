@@ -1,0 +1,39 @@
+ghost fn set(w: u64, i: usize) -> bool { i < 64 && w >> i as u32 & 1 == 1 }
+
+fn first_of(w: u64) -> usize
+    requires w != 0
+    ensures result < 64 && set(w, result)
+{
+    w.trailing_zeros() as usize
+}
+
+fn one(who: u64, left: u64, past: usize)
+    requires left != 0
+    requires forall j in 0..64: set(left, j) == (past <= j && set(who, j))
+{
+    let k = first_of(left)
+    assert set(left, k) && past <= k
+}
+
+ghost fn marked(w: u64, i: u32) -> bool { i < 64 && w >> i & 1 == 1 }
+
+fn lowest(who: u64, left: u64, past: u32)
+    requires left != 0
+    requires forall j in 0..64: marked(left, j) == (past <= j && marked(who, j))
+{
+    let k = left.trailing_zeros()
+    assert marked(left, k) && past <= k
+}
+
+fn wrong(who: u64, left: u64, past: usize)
+    requires left != 0
+    requires forall j in 0..64: set(left, j) == (past <= j && set(who, j))
+{
+    let k = first_of(left)
+    assert set(left, k) && past < k
+}
+
+fn main() {
+    one(1, 1, 0)
+    lowest(1, 1, 0)
+}
