@@ -1,0 +1,31 @@
+ghost fn everything(a: [i32], b: [i32], from: usize, to: usize) -> bool {
+    a.len == 100 && b.len == 100 && from < to && to < 100 &&
+        a[0] == b[0] && a[1] == b[1] && a[2] == b[2] && a[3] == b[3] && a[4] == b[4] &&
+        a[from] == (if from == 0 { b[0] } else { b[from - 1] }) &&
+        a[to] == (if to == 99 { b[99] } else { b[to + 1] }) &&
+        (forall i in 0..100: i != from && i != to implies a[i] == b[i]) &&
+        (forall i in 0..100: 0 <= a[i] && a[i] <= 1000) &&
+        (forall i in 0..100: 0 <= b[i] && b[i] <= 1000) &&
+        (forall i in 1..100: b[i - 1] <= b[i] || i == from || i == to) &&
+        (forall i in 1..100: a[i - 1] <= a[i] || i == from || i == to || i == to + 1)
+}
+
+fn first_part(a: [i32], b: [i32], from: usize, to: usize)
+    requires everything(a, b, from, to)
+{
+    assert from < 99 && a.len == b.len
+}
+
+fn last_part(a: [i32], b: [i32], from: usize, to: usize)
+    requires everything(a, b, from, to) && from > 50
+{
+    assert a[9] <= a[10]
+}
+
+fn broken_part(a: [i32], b: [i32], from: usize, to: usize)
+    requires everything(a, b, from, to)
+{
+    assert forall i in 1..100: a[i - 1] <= a[i]
+}
+
+fn main() {}
