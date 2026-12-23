@@ -348,8 +348,19 @@ fn section_names(program: &[u8]) -> String {
     (0..count).map(|k| name(k) + "\n").collect()
 }
 
+fn as_gnu_writes_it(line: &str) -> String {
+    let Some((before, place)) = line.split_once('[') else { return line.into() };
+    let Some((place, after)) = place.split_once(']') else { return line.into() };
+    let terms = place.replace(" + ", "+").replace(" - ", "-");
+    let scaled = |term: &str| match term.split_once('*') {
+        Some((scale, index)) if scale.starts_with(|c: char| c.is_ascii_digit()) => format!("{index}*{scale}"),
+        _ => term.into(),
+    };
+    format!("{before}[{}]{after}", terms.split('+').map(scaled).collect::<Vec<_>>().join("+"))
+}
+
 fn listed(asm: &str) -> String {
-    let lines = asm.lines().map(|l| l.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase());
+    let lines = asm.lines().map(|l| as_gnu_writes_it(&l.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()));
     lines.collect::<Vec<_>>().join("\n")
 }
 
@@ -425,6 +436,25 @@ fn programs_for_macos_have_no_system_calls_by_number() {
         assert_eq!(ran.exit, 0, "{}", ran.stderr);
         assert_eq!(ran.stdout.contains("= syscall("), calls, "{target}");
     }
+}
+
+#[test]
+fn what_std_asks_of_linux_has_a_side_for_macos() {
+    let only_on_linux = ["linux", "set_up_streams", "join_group", "run_first", "prepare_child", "be_child", "part", "launch_on_linux", "connect_within"];
+    let text = std::fs::read_to_string(repository().join("std/sys.dream")).unwrap();
+    let starts = |l: &str| l.starts_with("fn ") || l.starts_with("pub fn ");
+    let mut functions: Vec<(&str, String)> = vec![];
+    for line in text.lines() {
+        if starts(line) {
+            functions.push((line.split("fn ").nth(1).unwrap().split(['(', '<']).next().unwrap(), String::new()));
+        }
+        if let Some((_, body)) = functions.last_mut() {
+            *body += line;
+        }
+    }
+    let calls_linux = |body: &str| ["linux(", "syscall("].iter().any(|call| body.contains(call));
+    let one_sided: Vec<&str> = functions.iter().filter(|(_, body)| calls_linux(body) && !body.contains("on_macos()")).map(|(name, _)| *name).collect();
+    assert_eq!(one_sided, only_on_linux, "a function of std/sys.dream that calls Linux by number answers \"no such call\" on macOS: give it a side for macOS, or name it here when only the Linux side of others calls it");
 }
 
 #[test]
