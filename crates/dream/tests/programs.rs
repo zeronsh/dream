@@ -197,7 +197,8 @@ fn std_modules() {
 #[test]
 fn example_tests() {
     let has_tests = |path: &PathBuf| std::fs::read_to_string(path).unwrap().lines().any(|l| l.starts_with("test \""));
-    let modules: Vec<PathBuf> = cases("examples", "dream", false).into_iter().filter(has_tests).filter(|p| !belongs_to_a_program(p)).collect();
+    let is_run_by_its_program = |path: &PathBuf| belongs_to_a_program(path) && path.ancestors().skip(1).map(|d| d.join("main.dream")).any(|main| main.exists() && has_tests(&main));
+    let modules: Vec<PathBuf> = cases("examples", "dream", false).into_iter().filter(has_tests).filter(|p| !is_run_by_its_program(p)).collect();
     summarize("examples with tests", &modules, tests_pass);
 }
 
