@@ -124,49 +124,59 @@ pub fn demands<M: Machine>(f: &MFunc<M>, a: &Allocation) -> (RegSet, RegSet, Nee
     (M::restored(written), halves_lost, Needs { blocks, edges })
 }
 
+struct Place {
+    size: u32,
+    align: u32,
+    uses: u32,
+    at: u32,
+}
+impl Place {
+    fn new(size: u32, align: u32) -> Place {
+        Place { size: size.next_multiple_of(8), align: align.max(8), uses: 0, at: 0 }
+    }
+    fn arrange<'a>(places: impl Iterator<Item = &'a mut Place>, mut at: u32, align: &mut u32) -> u32 {
+        let mut places: Vec<&mut Place> = places.collect();
+        places.sort_by_key(|p| std::cmp::Reverse(((p.uses as u64) << 32) / p.size.max(1) as u64));
+        let mut hole = None;
+        at = at.next_multiple_of(8);
+        for p in places {
+            *align = p.align.max(*align);
+            if p.size == 8 && p.align == 8 && let Some(h) = hole.take() {
+                p.at = h;
+                continue;
+            }
+            p.at = at.next_multiple_of(p.align);
+            if p.at > at {
+                hole = Some(at);
+            }
+            at = p.at + p.size;
+        }
+        at
+    }
+}
+
 impl Frame {
     pub fn plan<M: Machine>(f: &MFunc<M>, a: &Allocation, written: RegSet) -> Frame {
-        let mut used = vec![false; f.slots.len()];
         let mut calls = false;
+        let mut spills: Vec<Place> = a.slots.iter().map(|&n| Place::new(n as u32, n.min(16) as u32)).collect();
+        let mut slots: Vec<Place> = f.slots.iter().map(|&(size, log2)| Place::new(size + (1u32 << log2).max(16) - 16, (1u32 << log2).min(16))).collect();
         for i in &f.insts {
             if i.msym == MSym::Slot {
-                used[i.mtarget as usize] = true;
+                slots[i.mtarget as usize].uses += 1;
             }
             calls |= i.op.enters_callee();
         }
-        let mut remat = |l: Loc| {
-            if let Loc::Remat(k) = l
-                && let Remat::Slot(s, _) = f.remats[k as usize]
-            {
-                used[s as usize] = true;
-            }
+        let mut read = |l: Loc| match l {
+            Loc::Spill(k) => spills[k as usize].uses += 1,
+            Loc::Remat(k) if let Remat::Slot(s, _) = f.remats[k as usize] => slots[s as usize].uses += 1,
+            _ => {}
         };
-        a.steps.iter().for_each(|s| remat(s.src));
-        a.loc.iter().for_each(|l| remat(*l));
-        let mut at = f.out_args;
+        a.steps.iter().for_each(|s| [s.src, s.dst].into_iter().for_each(&mut read));
+        a.loc.iter().for_each(|l| read(*l));
         let mut align = if calls || f.out_args > 0 { 16 } else { 8 };
-        let mut spills = vec![0; a.slots.len()];
-        for size in [8u8, 16, 32, 64] {
-            for (k, &s) in a.slots.iter().enumerate() {
-                if s == size {
-                    let al = size.min(16) as u32;
-                    align = align.max(al);
-                    at = at.next_multiple_of(al);
-                    spills[k] = at;
-                    at += size as u32;
-                }
-            }
-        }
-        let mut slots = vec![None; f.slots.len()];
-        for (k, &(size, log2)) in f.slots.iter().enumerate() {
-            if used[k] {
-                let al = (1u32 << log2).clamp(1, 16);
-                align = align.max(al);
-                at = at.next_multiple_of(al);
-                slots[k] = Some(at);
-                at += size + (1u32 << log2).max(16) - 16;
-            }
-        }
+        let mut at = Place::arrange(spills.iter_mut().chain(slots.iter_mut().filter(|s| s.uses > 0)), f.out_args, &mut align);
+        let spills = spills.iter().map(|s| s.at).collect();
+        let slots = slots.iter().map(|s| (s.uses > 0).then_some(s.at)).collect();
         let also_saved = f.also_saved.inter(written);
         let mut saved: Vec<Reg> = M::SAVE_ORDER.iter().copied().filter(|r| written.inter(f.kept()).has(*r)).collect();
         saved.extend(also_saved.inter(M::GPRS).iter());

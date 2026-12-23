@@ -214,6 +214,7 @@ where
         let last = || &f.insts[f.blocks[node.block.unwrap()].insts.end as usize - 1];
         match node.term {
             Terminal::None => {}
+            Terminal::Jump(t) if next != Some(t) && self.only_returns(&lay.nodes[t as usize]) => self.node(&lay.nodes[t as usize], None, lay),
             Terminal::Jump(t) => self.jump(t, next),
             Terminal::Branch(t, e) if t == e => self.jump(t, next),
             Terminal::Branch(t, e) => {
@@ -238,6 +239,13 @@ where
                 }
             }
         }
+    }
+    fn only_returns(&self, n: &Node) -> bool {
+        let bare = !self.framed || self.frame.size == 0 && !self.frame.calls && self.frame.saved.is_empty();
+        let Some(b) = n.block.filter(|_| bare && n.enter.is_none() && n.frame != FrameState::Starts) else { return false };
+        let d = &self.f.blocks[b];
+        let at = self.a.before.partition_point(|x| x.0 < d.insts.start);
+        d.insts.len() == 1 && self.f.insts[d.insts.start as usize].op == M::Op::RET && self.a.before.get(at).is_none_or(|x| x.0 != d.insts.start)
     }
     pub fn jump(&mut self, t: u32, next: Option<u32>) {
         if next != Some(t) {
