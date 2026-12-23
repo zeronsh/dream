@@ -1,0 +1,5 @@
+1: E0705 cannot prove that `never_ends` terminates
+5: E0705 cannot prove that `past_the_end` terminates
+7: E0705 cannot prove that `other_list` terminates
+11: E0705 cannot prove that `back_and_forth` terminates
+15: E0705 cannot prove that `swaps` terminates

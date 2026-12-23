@@ -161,6 +161,7 @@ struct Edge {
 enum Measure {
     Part(u8),
     Number(u8),
+    Ahead(u8, u8),
 }
 
 pub fn terminates<'p>(sh: &'p Shared<'p>, def: DefId) -> bool {
@@ -230,9 +231,14 @@ fn ends<'p>(sh: &'p Shared<'p>, family: &[DefId]) -> bool {
                     all.push(Measure::Number(i as u8));
                 }
             }
+            let values: Vec<T> = m.params.iter().map(|p| p.0).collect();
+            let ends: Vec<u8> = lengths(&mut m.ops, &m.params, &values).iter().enumerate().filter(|(_, x)| x.is_some()).map(|(i, _)| i as u8).take(8).collect();
+            let numbers = (0..values.len().min(64)).filter(|i| m.ops.ar.sort(values[*i]) == Sort::Int);
+            all.extend(numbers.flat_map(|i| ends.iter().map(move |end| Measure::Ahead(*end, i as u8))));
             all
         })
         .collect();
+    let asked: Vec<Vec<(T, Ty)>> = members.iter().map(|m| m.params.clone()).collect();
     let mut known = FxHashMap::default();
     let mut left: Vec<usize> = (0..edges.len()).collect();
     loop {
@@ -242,7 +248,7 @@ fn ends<'p>(sh: &'p Shared<'p>, family: &[DefId]) -> bool {
         }
         let mut chosen = vec![None; family.len()];
         let mut tries = 4000;
-        let mut compare = |e: usize, a: Measure, b: Measure| *known.entry((e, a, b)).or_insert_with(|| compared(&mut members[edges[e].from], &edges[e].call, a, b));
+        let mut compare = |e: usize, a: Measure, b: Measure| *known.entry((e, a, b)).or_insert_with(|| compared(&mut members[edges[e].from], &edges[e].call, &asked[edges[e].to], a, b));
         if !choose(&edges, &left, &measures, &mut chosen, &mut tries, &mut compare) {
             return false;
         }
@@ -282,7 +288,7 @@ fn choose(edges: &[Edge], left: &[usize], measures: &[Vec<Measure>], chosen: &mu
     chosen[next] = None;
     false
 }
-fn compared(m: &mut Member, call: &Watched, from: Measure, to: Measure) -> (bool, bool) {
+fn compared(m: &mut Member, call: &Watched, asked: &[(T, Ty)], from: Measure, to: Measure) -> (bool, bool) {
     let o = &mut m.ops;
     let (stays, falls) = match (from, to) {
         (Measure::Part(i), Measure::Part(j)) => {
@@ -290,15 +296,14 @@ fn compared(m: &mut Member, call: &Watched, from: Measure, to: Measure) -> (bool
             let Some((fits, less, _)) = within(o, call.args[j as usize], x, t) else { return (false, false) };
             (fits, o.ar.and(&[fits, less]))
         }
-        (Measure::Number(i), Measure::Number(j)) => {
-            let (x, t) = m.params[i as usize];
-            let y = call.args[j as usize];
-            let (Some(a), Some(b)) = (measure(o, x, t), measure(o, y, t)) else { return (false, false) };
+        (Measure::Part(_), _) | (_, Measure::Part(_)) => return (false, false),
+        _ => {
+            let values: Vec<T> = m.params.iter().map(|p| p.0).collect();
+            let (Some(a), Some(b)) = (amount(o, from, &m.params, &values), amount(o, to, asked, &call.args)) else { return (false, false) };
             let zero = o.ar.int(0);
             let falls = [o.ar.le(zero, b), o.ar.lt(b, a)];
             (o.ar.le(b, a), o.ar.and(&falls))
         }
-        _ => return (false, false),
     };
     let mut facts = m.facts.clone();
     facts.push(call.path);
@@ -312,10 +317,40 @@ fn compared(m: &mut Member, call: &Watched, from: Measure, to: Measure) -> (bool
     };
     if holds(falls) { (true, true) } else { (holds(stays), false) }
 }
+fn amount(o: &mut Ops, m: Measure, params: &[(T, Ty)], values: &[T]) -> Option<T> {
+    match m {
+        Measure::Part(_) => None,
+        Measure::Number(i) => measure(o, *values.get(i as usize)?, params.get(i as usize)?.1),
+        Measure::Ahead(end, i) => {
+            let end = (*lengths(o, params, values).get(end as usize)?)?;
+            Some(o.ar.sub(end, *values.get(i as usize)?))
+        }
+    }
+}
+fn lengths(o: &mut Ops, params: &[(T, Ty)], values: &[T]) -> Vec<Option<T>> {
+    let mut all = vec![];
+    for (v, (_, t)) in values.iter().zip(params) {
+        all.push(length(o, *v, *t));
+        let bare = o.bare(*t);
+        let TyKind::Adt(d, _) = bare.kind() else { continue };
+        if o.is_vec(bare) || !o.sh.p.adts.contains_key(&d) || o.variants(bare) != 1 {
+            continue;
+        }
+        for f in 0..o.field_count(bare, 0).min(32) {
+            let (ft, p) = (o.field_ty(bare, 0, f), o.field_proj(bare, 0, f));
+            let part = o.get(*v, p);
+            all.push(length(o, part, ft));
+        }
+    }
+    all
+}
 fn measure(o: &mut Ops, v: T, t: Ty) -> Option<T> {
     if o.ar.sort(v) == Sort::Int {
         return Some(v);
     }
+    length(o, v, t)
+}
+fn length(o: &mut Ops, v: T, t: Ty) -> Option<T> {
     let seq = o.is_vec(t) || o.ar.is_seq(v) || matches!(o.bare(t).kind(), TyKind::Adt(d, _) if d == o.sh.ids.string);
     if !seq {
         return None;

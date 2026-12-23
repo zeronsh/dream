@@ -1,0 +1,82 @@
+struct Block {
+    owner: usize
+    seat: usize
+    need: i64
+    natural: [i32; 8]
+    least: [i32; 8]
+    up: bool
+
+    invariant seat < 8
+}
+
+struct Doc {
+    blocks: Vec<Block>
+
+    invariant blocks.len >= 1
+    invariant forall b in 1..blocks.len: blocks[b].owner < b
+    invariant forall b in 1..blocks.len: forall c in 1..blocks.len: b != c implies blocks[b].owner != blocks[c].owner || blocks[b].seat != blocks[c].seat
+    invariant forall b in 1..blocks.len: !blocks[b].up implies settled(blocks, b)
+}
+
+fn within(v: i64, least: i32) -> i32 { max(least as i64, min(v, 0x7fff_ffff)) as i32 }
+
+ghost fn settled(bs: [Block], b: usize) -> bool
+    requires b < bs.len && bs[b].owner < bs.len
+{
+    let a = bs[b].owner
+    let l = bs[b].seat
+    bs[a].natural[l] == within(bs[b].need, bs[a].least[l])
+}
+
+fn lift(mut d: Doc, b: usize)
+    requires b >= 1 && b < d.blocks.len
+    ensures !d.blocks[b].up
+{
+    let a = d.blocks[b].owner
+    let l = d.blocks[b].seat
+    let n = within(d.blocks[b].need, d.blocks[a].least[l])
+    let change = n as i64 - d.blocks[a].natural[l] as i64
+    d.blocks[b].up = false
+    d.blocks[a].natural[l] = n
+    d.blocks[a].need += change
+    d.blocks[a].up = true
+}
+
+fn lift_without_a_mark(mut d: Doc, b: usize)
+    requires b >= 1 && b < d.blocks.len
+{
+    let a = d.blocks[b].owner
+    let l = d.blocks[b].seat
+    let n = within(d.blocks[b].need, d.blocks[a].least[l])
+    let change = n as i64 - d.blocks[a].natural[l] as i64
+    d.blocks[b].up = false
+    d.blocks[a].natural[l] = n
+    d.blocks[a].need += change
+}
+
+fn lift_beside(mut d: Doc, b: usize)
+    requires b >= 1 && b < d.blocks.len
+{
+    let a = d.blocks[b].owner
+    let l = d.blocks[b].seat
+    d.blocks[b].up = false
+    d.blocks[a].natural[l] = within(d.blocks[b].need, d.blocks[a].least[l]) +% 1
+    d.blocks[a].up = true
+}
+
+fn other_elements_stay(mut v: Vec<i32>, i: usize, j: usize, by: i32)
+    requires i < v.len && j < v.len && i != j
+    ensures v[j] == old(v)[j]
+    ensures v[i] as i64 == old(v)[i] as i64 + by as i64
+{
+    v[i] += by
+}
+
+fn the_element_changes(mut v: Vec<i32>, i: usize, by: i32)
+    requires i < v.len
+    ensures v[i] == old(v)[i]
+{
+    v[i] += by
+}
+
+fn main() {}

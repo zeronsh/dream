@@ -1,0 +1,19 @@
+ghost fn never_ends(v: [i64], i: usize) -> i64 {
+    if i > v.len { 0 } else { never_ends(v, i) + 1 }
+}
+
+ghost fn past_the_end(v: [i64], i: i64) -> i64 { past_the_end(v, i + 1) + 1 }
+
+ghost fn other_list(v: [i64], w: [i64], i: usize) -> i64 {
+    if i >= v.len { 0 } else { other_list(w, w, i + 1) }
+}
+
+ghost fn back_and_forth(v: [i64], i: usize) -> i64 {
+    if i >= v.len { 0 } else if i == 0 { back_and_forth(v, 1) } else { back_and_forth(v, i - 1) }
+}
+
+ghost fn swaps(v: [i64], w: [i64], i: usize) -> i64 {
+    if i >= v.len { 0 } else { swaps(w, v, i + 1) }
+}
+
+fn main() {}
