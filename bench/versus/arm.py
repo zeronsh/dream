@@ -13,6 +13,7 @@ FILES = "/usr/aarch64-linux-gnu"
 CROSS = "aarch64-linux-gnu-gcc"
 QEMU = [TOOLS / "qemu/qemu-aarch64", "-L", FILES, "-cpu", CPU]
 LEAST = 1.1
+MOVED = 0xAAAAAAAA0000
 
 
 def commands(who, source, out):
@@ -93,6 +94,7 @@ def hottest(path, args, most=3):
     whole = sum(n * r for _, n, r in blocks)
     said = []
     for at, n, runs in sorted(blocks, key=lambda b: -b[1] * b[2])[:most]:
+        at -= MOVED if at >= MOVED else 0
         job = [LLVM / "llvm-objdump", "-d", "--no-show-raw-insn", f"--start-address={at}", f"--stop-address={at + 4 * n}", path]
         text = subprocess.run([str(x) for x in job], capture_output=True, text=True).stdout
         code = [line.split(":", 1)[1].strip().expandtabs(1) for line in text.splitlines() if line.startswith((" ", "\t")) and ":" in line]

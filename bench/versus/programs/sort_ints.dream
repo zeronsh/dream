@@ -1,0 +1,37 @@
+struct Dice { state: u64 }
+
+impl Dice {
+    fn next(mut self) -> u64 {
+        self.state = self.state *% 6364136223846793005 +% 1442695040888963407
+        self.state ^ self.state >> 29
+    }
+}
+
+fn digest(xs: [i64]) -> u64 {
+    var h = 0u64
+    for x in xs { h = h *% 31 +% x as u64 }
+    h
+}
+
+fn main(args: [str])
+    needs Out, Alloc
+{
+    let count = if args.len > 1 { args[1].to_usize() else { 0 } } else { 1000000 }
+    var dice = Dice { state: 5 }
+    var wide: Vec<i64> = []
+    for _ in 0..count { wide.push(dice.next() as i64) }
+    var narrow: Vec<i64> = []
+    for _ in 0..count { narrow.push((dice.next() % 1000000) as i64) }
+    var nearly: Vec<i64> = []
+    for i in 0..count {
+        nearly.push(if i % 100 == 0 { (dice.next() % 1000000) as i64 } else { i as i64 })
+    }
+    sort(mut wide)
+    sort(mut narrow)
+    sort(mut nearly)
+    Out.println("{digest(wide)} {digest(narrow)} {digest(nearly)}")
+}
+
+fn sort(mut xs: Vec<i64>) {
+    xs.sort_unstable()
+}

@@ -13,8 +13,8 @@ SMALL = {
 
 
 def source(who, name):
-    folder = OLD if who in ("dream", "rust", "clang", "gcc") else HERE / "programs"
-    return folder / f"{name}{ENDINGS[who]}"
+    own = HERE / f"programs/{name}{ENDINGS[who]}"
+    return own if own.exists() else OLD / own.name
 
 
 def near(a, b):
