@@ -1810,14 +1810,7 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
     fn owns(&self, p: &Plan, m: &MemOp) -> bool {
         let f = self.f();
         let depth = self.s.n.loops.loops[self.l].depth;
-        self.alias.exclusive(f, m.loc.root)
-            || match m.loc.root {
-                Root::Slot(_) => true,
-                Root::Global(g) => self.alias.m.globals[g].writable,
-                Root::Param(k) => f.sig.params[k as usize].has(Param::UNSHARED),
-                Root::Foreign => false,
-            }
-            || f.alias_chain(m.mem.alias).any(|c| c.owned && c.depth < depth)
+        self.alias.owned(f, &m.loc, m.mem, depth)
             || p.mem.values().any(|o| o.store.is_some() && o.base == m.base && o.stride == m.stride && self.unconditional(p, o.block))
     }
     fn starts_with(&self, p: &Plan, m: &MemOp) -> bool {

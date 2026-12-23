@@ -1,3 +1,4 @@
+mod alike;
 pub mod answers;
 pub mod cost;
 mod cuts;
@@ -114,6 +115,7 @@ pub fn open_nests(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu) -> boo
         }
         let mut open = Costs::new(&trial, known.nest(&trial), m);
         let open: Vec<Option<f64>> = nests.iter().map(|x| open.cycles(cpu, x.outer)).collect();
+        let open: Vec<Option<f64>> = nests.iter().zip(open).map(|(x, o)| alike::cycles(&mut trial, &mut known, m, cpu, x.outer, o).or(o)).collect();
         let tried = nests.len();
         if open.iter().any(|o| o.is_some()) {
             let mut closed = Costs::new(f, k.nest(f), m);
@@ -178,7 +180,7 @@ fn round(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu, out: &mut Vecto
     if n.loops.loops.is_empty() {
         return vec![];
     }
-    let mut plans = vec![];
+    let (mut plans, mut groups) = (vec![], vec![]);
     {
         let mut alias = Alias::new(f, &n, m);
         let mut s = Scev::new(f, &n);
@@ -195,13 +197,25 @@ fn round(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu, out: &mut Vecto
             alias.depth = n.loops.loops[l].depth;
             let most_left = only.and_then(|o| o.get(&shape.header)).map(|x| x.most_left);
             let mut pl = plan::Planner { s: &mut s, alias: &alias, l, users: FxHashMap::default(), max_vf, most_left, cpu };
-            plans.extend(pl.plan());
+            let plan = pl.plan();
+            if only.is_none() {
+                s.assume_turns(l, None);
+                groups.extend(alike::survey(&mut s, &alias, l).map(|t| (t, plan.as_ref().map(|p| p.cycles))));
+            }
+            plans.extend(plan);
         }
     }
-    if !plans.is_empty() {
+    let mut built = vec![];
+    for (t, cycles) in &groups {
+        let Some(d) = alike::build(f, t, *cycles, cpu) else { continue };
+        plans.retain(|p| p.shape.header != d.header);
+        out.remainders.push(d.header);
+        out.vector_headers.push(d.vector);
+        built.push(Built { header: d.header, narrower: Some(d.rest) });
+    }
+    if !plans.is_empty() || !built.is_empty() {
         k.blocks();
     }
-    let mut built = vec![];
     for p in &plans {
         let follows = only.and_then(|o| o[&p.shape.header].wide).filter(|_| p.masked.is_none() && p.covers_whole_trips());
         let d = r#gen::build(f, &n, p, follows);

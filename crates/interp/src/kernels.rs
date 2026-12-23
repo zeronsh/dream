@@ -8,6 +8,7 @@ const REGION: usize = 2304;
 const BASE: usize = 128;
 const RESULTS: usize = 256;
 const MAX_TRIP: i64 = 70;
+const WIDEST_GROUP: usize = 28;
 const INTS: [Type; 4] = [Type::I8, Type::I16, Type::I32, Type::I64];
 
 #[derive(Clone, Copy, PartialEq)]
@@ -34,6 +35,7 @@ struct Kernel<'a> {
     tables: Vec<(GlobalId, usize, Type)>,
     gathers: bool,
     bit: Option<Value>,
+    group: usize,
 }
 
 pub fn generate(seed: u64) -> Case {
@@ -111,7 +113,7 @@ pub fn generate(seed: u64) -> Case {
         let fixed: Vec<(Type, Value)> = extra.iter().enumerate().map(|(k, t)| (*t, b.param(REGIONS + 2 + k))).collect();
         let writes = std::array::from_fn(|k| !readonly[k] || overlap && k == 1);
         let traps = r.chance(if looks_up { 10 } else { 45 });
-        let mut g = Kernel { r: Rng::new(seed), b, ptrs, tys, n, len, vals: vec![], i: Value::NONE, top: n, fixed, writes, exit_block: Block::NONE, traps, size: 0, tables, gathers: false, bit: None };
+        let mut g = Kernel { r: Rng::new(seed), b, ptrs, tys, n, len, vals: vec![], i: Value::NONE, top: n, fixed, writes, exit_block: Block::NONE, traps, size: 0, tables, gathers: false, bit: None, group: 0 };
         g.kernel()
     };
     f.sig.rets = rets.clone();
@@ -207,6 +209,9 @@ impl Kernel<'_> {
         }
         if self.r.chance(4) {
             return self.lowest_bits();
+        }
+        if self.r.chance(6) {
+            return self.groups();
         }
         let outer = self.r.chance(12);
         if !outer {
@@ -306,6 +311,25 @@ impl Kernel<'_> {
         self.b.switch_to(exit);
         self.b.ret(&[out]);
         vec![Type::I64]
+    }
+    fn groups(&mut self) -> Vec<Type> {
+        let (zero, one) = (self.b.i64(0), self.b.i64(1));
+        let (body, done) = (self.b.block(), self.b.block());
+        let some = self.b.cmp(Cc::Ne, self.n, zero);
+        self.b.br(some, body, &[zero], done, &[]);
+        self.b.switch_to(body);
+        let i = self.b.f.add_param(body, Type::I64);
+        self.group = self.r.pick(&[2usize, 3, 3, 3, 4, 5, 6, 6, 7, 8, 12]);
+        self.i = i;
+        for _ in 0..self.r.pick(&[1, 1, 1, 2]) {
+            self.side_by_side();
+        }
+        let next = self.b.bin(BinOp::Add, i, one);
+        let more = self.b.cmp(Cc::Ult, next, self.n);
+        self.b.br(more, body, &[next], done, &[]);
+        self.b.switch_to(done);
+        self.b.ret(&[]);
+        vec![]
     }
     fn finish(&mut self) -> Vec<Type> {
         let (out, tys) = self.inner();
@@ -557,14 +581,21 @@ impl Kernel<'_> {
         self.b.store(v, p, if ahead { off + far } else { off });
     }
     fn side_by_side(&mut self) {
-        let ks: Vec<usize> = (0..REGIONS).filter(|k| self.writes[*k] && self.tys[*k] != Type::B1).collect();
+        let grouped = self.group > 0;
+        let fits = |t: Type| !grouped || self.group * t.bytes() as usize <= WIDEST_GROUP;
+        let ks: Vec<usize> = (0..REGIONS).filter(|k| self.writes[*k] && self.tys[*k] != Type::B1 && fits(self.tys[*k])).collect();
         if ks.is_empty() {
-            return self.load();
+            return if grouped { () } else { self.load() };
         }
         let to = self.r.pick(&ks);
         let ty = self.tys[to];
         let w = ty.bytes() as i32;
-        let lanes = self.r.pick(&[2usize, 2, 4, 4, 8]);
+        let (lanes, index) = if grouped {
+            let step = self.b.i64(self.group as i64);
+            (self.group, self.b.bin(BinOp::Mul, self.i, step))
+        } else {
+            (self.r.pick(&[2usize, 2, 4, 4, 8]), self.i)
+        };
         let alike: Vec<usize> = (0..REGIONS).filter(|k| self.tys[*k] == ty).collect();
         let mut columns: Vec<Vec<Value>> = vec![];
         for _ in 0..self.r.range(2, 4) {
@@ -576,7 +607,7 @@ impl Kernel<'_> {
                 1 => (0..lanes).map(|_| self.constant(ty)).collect(),
                 way => {
                     let k = self.r.pick(&alike);
-                    let p = self.b.addr(self.ptrs[k], self.i, w as u32, 0);
+                    let p = self.b.addr(self.ptrs[k], index, w as u32, 0);
                     let off = self.r.pick(&[0i32, 0, 0, 1, 2, -1]);
                     (0..lanes).map(|n| {
                         let n = if way == 2 { lanes - 1 - n } else if way == 3 { self.r.below(lanes) } else { n };
@@ -592,6 +623,7 @@ impl Kernel<'_> {
             let ops: &[BinOp] = if ty.is_float() { &[BinOp::FAdd, BinOp::FSub, BinOp::FMul, BinOp::FDiv, BinOp::FMin, BinOp::FMax] } else { &[BinOp::Add, BinOp::Sub, BinOp::And, BinOp::Or, BinOp::Xor, BinOp::Mul] };
             let op = self.r.pick(ops);
             let root = ty.is_float() && self.r.chance(15);
+            let turned = self.r.chance(20);
             let odd = if self.r.chance(10) { self.r.below(lanes) } else { lanes };
             let column = (0..lanes).map(|n| {
                 let (mut a, mut b) = (columns[x][n], columns[y][n]);
@@ -601,7 +633,16 @@ impl Kernel<'_> {
                 if root && n != odd {
                     return self.b.un(UnOp::FSqrt, a);
                 }
-                let op = if n == odd { self.r.pick(ops) } else { op };
+                let op = match op {
+                    _ if n == odd => self.r.pick(ops),
+                    BinOp::FAdd if turned && n % 2 == 0 => BinOp::FSub,
+                    BinOp::FSub if turned && n % 2 == 0 => BinOp::FAdd,
+                    BinOp::Add if turned && n % 3 == 0 => BinOp::Sub,
+                    op => op,
+                };
+                if !op.commutative() && (a, b) == (columns[y][n], columns[x][n]) {
+                    (a, b) = (b, a);
+                }
                 self.b.bin(op, a, b)
             }).collect();
             columns.push(column);
@@ -613,9 +654,10 @@ impl Kernel<'_> {
             let k = columns.len() - 1 - self.r.below(2);
             let to = if self.r.chance(80) { to } else { self.r.pick(&ks) };
             if self.tys[to] == ty {
-                let p = self.b.addr(self.ptrs[to], self.i, w as u32, 0);
+                let p = self.b.addr(self.ptrs[to], index, w as u32, 0);
                 let off = self.r.pick(&[0i32, 0, 0, 1, 4, -2]);
-                (0..lanes).for_each(|n| self.b.store(columns[k][n], p, (off + n as i32) * w));
+                let left_out = if grouped && self.r.chance(30) { self.r.below(1 << lanes) } else { 0 };
+                (0..lanes).filter(|n| left_out >> n & 1 == 0).for_each(|n| self.b.store(columns[k][n], p, (off + n as i32) * w));
             }
         }
         let (k, n) = (self.r.below(columns.len()), self.r.below(lanes));

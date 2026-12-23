@@ -1,0 +1,7 @@
+== release asm groups_in_place.turn
+has vaddsubps ymm
+lacks vinserti128
+lacks vperm2i128
+== release asm groups_in_place.move_all
+has vaddps ymm
+has vpblendd ymm

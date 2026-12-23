@@ -85,7 +85,7 @@ fn vector_kind(v: Vop, narrow: bool) -> Kind {
         VMOVD_ST | VMOVQ_GPR_ST => Kind::VToGpr,
         VPEXTRB_ST | VPEXTRW_ST | VPEXTRD_ST | VPEXTRQ_ST => Kind::VExtractLane,
         VPINSRB | VPINSRW | VPINSRD | VPINSRQ => Kind::VInsertLane,
-        VADDPS | VADDPD | VADDSS | VADDSD | VSUBPS | VSUBPD | VSUBSS | VSUBSD => Kind::FAdd,
+        VADDPS | VADDPD | VADDSS | VADDSD | VADDSUBPS | VADDSUBPD | VSUBPS | VSUBPD | VSUBSS | VSUBSD => Kind::FAdd,
         VMULPS | VMULPD | VMULSS | VMULSD => Kind::FMul,
         VMINPS | VMINPD | VMINSS | VMINSD | VMAXPS | VMAXPD | VMAXSS | VMAXSD => Kind::FMinMax,
         VCMPPS | VCMPPD | VCMPSS | VCMPSD => Kind::FCmp,

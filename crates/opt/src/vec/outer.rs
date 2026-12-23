@@ -198,7 +198,7 @@ pub fn run(f: &mut Function, known: &mut Known, m: &Module, cpu: &Cpu) -> Done {
     done
 }
 
-struct Mark {
+pub(super) struct Mark {
     blocks: usize,
     insts: usize,
     values: usize,
@@ -206,10 +206,10 @@ struct Mark {
     consts: usize,
 }
 impl Mark {
-    fn of(f: &Function) -> Mark {
+    pub(super) fn of(f: &Function) -> Mark {
         Mark { blocks: f.blocks.len(), insts: f.insts.len(), values: f.values.len(), vals: f.vals.raw.len(), consts: f.consts.len() }
     }
-    fn restore(&self, f: &mut Function) {
+    pub(super) fn restore(&self, f: &mut Function) {
         f.blocks.raw.truncate(self.blocks);
         f.insts.raw.truncate(self.insts);
         f.spans.raw.truncate(self.insts);

@@ -37,6 +37,9 @@ impl Isel<'_, X64> {
         if self.repeated_row(r, a, m) {
             return;
         }
+        if self.differences_beside_sums(r, a, b, m) {
+            return;
+        }
         if self.narrow_both(r, a, b, m) {
             return;
         }
@@ -82,6 +85,27 @@ impl Isel<'_, X64> {
         let am = self.amode(p, off).within(mem);
         let d = self.part(r, 0);
         self.v2m(if to.is_float() { vop::VBROADCASTF128 } else { vop::VBROADCASTI128 }, w as u8, d, Src::M(am));
+        true
+    }
+
+    fn differences_beside_sums(&mut self, r: Value, a: Value, b: Value, m: ConstId) -> bool {
+        let ty = self.ty(r);
+        let lanes = ty.lanes();
+        if !ty.is_float() || ty != self.ty(a) || ty.bytes() < 16 || ty.bytes() > 32 || self.needed(a) || self.needed(b) {
+            return false;
+        }
+        let (Some(Inst::Bin(o, x, y)), Some(Inst::Bin(p, z, w))) = (self.f.def_inst(a), self.f.def_inst(b)) else { return false };
+        let odd = match (o, p) {
+            (BinOp::FSub, BinOp::FAdd) => 1,
+            (BinOp::FAdd, BinOp::FSub) => 0,
+            _ => return false,
+        };
+        if (x, y) != (z, w) || !self.f.consts[m].iter().enumerate().all(|(j, p)| *p as u32 == j as u32 + if j % 2 == odd { lanes } else { 0 }) {
+            return false;
+        }
+        let d = self.part(r, 0);
+        let (x, y) = (self.part(x, 0), self.part(y, 0));
+        self.v3(if ty.scalar_bytes() == 4 { vop::VADDSUBPS } else { vop::VADDSUBPD }, ty.bytes() as u8, d, x, y);
         true
     }
 
@@ -218,6 +242,9 @@ impl Isel<'_, X64> {
             return self.load_am(r, self.ty(r), am, MInst::READS);
         }
         if self.repeated_row(r, a, m) {
+            return;
+        }
+        if self.differences_beside_sums(r, a, b, m) {
             return;
         }
         if self.beside_zeros(r, a, b, m) {

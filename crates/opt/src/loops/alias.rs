@@ -227,6 +227,16 @@ impl<'a> Alias<'a> {
     pub fn exclusive(&self, f: &Function, r: Root) -> bool {
         matches!(r, Root::Param(k) if f.sig.params[k as usize].has(Param::NOALIAS) && !f.sig.params[k as usize].has(Param::READONLY))
     }
+    pub fn owned(&self, f: &Function, l: &Loc, mem: Mem, depth: u32) -> bool {
+        self.exclusive(f, l.root)
+            || match l.root {
+                Root::Slot(_) => true,
+                Root::Global(g) => self.m.globals[g].writable,
+                Root::Param(k) => f.sig.params[k as usize].has(Param::UNSHARED),
+                Root::Foreign => false,
+            }
+            || f.alias_chain(mem.alias).any(|c| c.owned && c.depth < depth)
+    }
     pub fn roots_disjoint(&self, f: &Function, a: Root, b: Root) -> bool {
         if a == b {
             return false;

@@ -1,0 +1,32 @@
+struct Body { at: [f32; 3], speed: [f32; 3] }
+
+@noinline
+fn turn(a: [f32], b: [f32], mut c: [f32])
+    requires a.len == c.len && b.len == c.len
+{
+    for i in 0..c.len / 2 {
+        let (x, y, p, q) = (a[2 * i], a[2 * i + 1], b[2 * i], b[2 * i + 1])
+        c[2 * i] = x * p - y * q
+        c[2 * i + 1] = x * q + y * p
+    }
+}
+
+@noinline
+fn move_all(mut all: [Body], by: f32) {
+    for mut b in mut all {
+        for k in 0..3usize { b.at[k] += by * b.speed[k] }
+    }
+}
+
+fn main(args: [str])
+    needs Out, Alloc
+{
+    let n = args.len as f32
+    var a = [0.0f32; 64]
+    for k in 0..64usize { a[k] = k as f32 + n }
+    var c = [0.0f32; 64]
+    turn(a, a, mut c)
+    var all: Vec<Body> = (0..21).map(|k| Body { at: [0.0, 1.0, 2.0], speed: [k as f32, n, 3.0] }).collect()
+    move_all(mut all, n + 0.5)
+    Out.println("{c[62]} {c[63]} {all[20].at:?} {all[20].speed:?}")
+}
