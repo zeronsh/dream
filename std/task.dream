@@ -2754,6 +2754,14 @@ impl<T> Channel<T> {
             push_back(addr_of(s.place().receivers), this_task())
             suspend()
         }
+        self.receive_now()
+    }
+    @moves
+    pub fn receive_now(self) -> Option<T>
+        needs Io
+    {
+        Io.start()
+        let s = self.state
         if s.peek().len == 0 { return None }
         let value = self.take_one()
         wake_one(addr_of(s.place().senders))
@@ -2964,6 +2972,17 @@ test "a race of many" {
         s
     })
     expect outcome is Err(Broken) && Io.now().since(start).as_secs() == 4
+}
+
+test "what lies in a channel can be taken without waiting" {
+    let words: Channel<String> = Channel.new(2)
+    expect words.receive_now() is None
+    words.send("one".to_string())?
+    words.send("two".to_string())?
+    expect words.receive_now().unwrap() == "one"
+    expect words.receive()?.unwrap() == "two"
+    words.close()
+    expect words.receive_now() is None
 }
 
 test "a full channel makes its sender wait" {
