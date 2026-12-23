@@ -1,7 +1,8 @@
 use arena.List
+use syntax.assembly
 use diag.{Diag, Report}
 use source.{Source, Span}
-use symbol.{ANY, DERIVE, EMPTY, FOREIGN, LAW, LINEAR, Names, SELF_VALUE, Symbol, TEST, TRUSTED}
+use symbol.{ANY, ASM, DERIVE, EMPTY, FOREIGN, LAW, LINEAR, Names, SELF_VALUE, Symbol, TEST, TRUSTED}
 use syntax.exprs
 use syntax.foreign
 use syntax.patterns
@@ -14,13 +15,14 @@ use syntax.lexer.{Lexed, lex}
 use syntax.parser.{Context, Parser, Syntax}
 use syntax.token.{Kind, Token, TokenRange}
 
-pub const ATTRIBUTES: [str; 16] = [
+pub const ATTRIBUTES: [str; 23] = [
     "case", "inline", "cold", "noinline", "parallel", "overlapping", "keeps", "checked", "ordered",
-    "align", "lends", "packed", "symbol", "folded", "optional", "sampled"
+    "align", "lends", "packed", "symbol", "folded", "optional", "sampled", "bits", "at_load",
+    "at_unload", "thread", "weak", "section", "newer_cpu"
 ]
 
-pub const STD_ATTRIBUTES: [str; 12] = [
-    "newer_cpu", "raw", "shared", "intrinsic", "lang", "root", "native", "internal", "sealed",
+pub const STD_ATTRIBUTES: [str; 11] = [
+    "raw", "shared", "intrinsic", "lang", "root", "native", "internal", "sealed",
     "moves", "never_loses", "empties"
 ]
 
@@ -131,6 +133,7 @@ impl Parser {
             Ident => {
                 if t.name() == LINEAR { return self.token_at(i + 1).kind == KwStruct }
                 if t.name() == FOREIGN { return self.at_foreign(i) }
+                if t.name() == ASM { return self.at_assembly(i) }
                 if t.name() == TEST { return self.token_at(i + 1).kind == Str }
                 t.name() == LAW &&
                     self.token_at(i + 1).kind == Ident &&
@@ -151,6 +154,8 @@ impl Parser {
         let is_pub = self.eat(KwPub)
         let (name, kind) = if self.at_foreign(self.i) {
             self.foreign_item(start, attributes, is_pub)?
+        } else if self.at_assembly(self.i) {
+            self.assembly()?
         } else {
             self.item_kind(start)?
         }

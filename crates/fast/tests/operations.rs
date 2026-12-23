@@ -982,3 +982,86 @@ fn rows_of_three_are_taken_apart() {
         });
     }
 }
+
+#[test]
+fn comparisons_of_whole_vectors() {
+    let mut r = Rng::new(3);
+    for (one, lanes) in [(Type::I8, 16), (Type::I16, 8), (Type::I32, 4), (Type::I64, 2), (Type::I8, 32), (Type::I16, 16), (Type::I32, 8), (Type::I64, 4)] {
+        let ty = one.vec(lanes);
+        let mut body = String::from("b0:\n");
+        let mut n = 10;
+        for each in ["eq", "ne"] {
+            for other in ["v2", "v4"] {
+                for value in ["or", "and"] {
+                    for bits in [0i64, (1 << lanes) - 1, 1 << lanes, -1] {
+                        for whole in ["eq", "ne"] {
+                            let bits = bits as i32;
+                            body += &format!("  v{} = {value} v1, v3\n  v{n} = cmp.{each} v{}, {other}\n  v{} = movemask v{n}\n  v{} = iconst.i32 {bits}\n  v{} = cmp.{whole} v{}, v{}\n  v{} = zext.i64 v{}\n", n + 5, n + 5, n + 1, n + 2, n + 3, n + 1, n + 2, n + 4, n + 3);
+                            body += &format!("  store v{}, v0 + {} align 8\n", n + 4, 96 + (n - 10) / 6 * 8);
+                            n += 6;
+                        }
+                    }
+                }
+            }
+        }
+        let zero = one.scalar_bytes();
+        let text = format!("func @f(v0: ptr) -> i64 export {{\n{}  v6 = iconst.i64 0\n  ret v6\n}}\n", body.replacen("b0:\n", &format!("b0:\n  v1 = load.{ty} v0 + 0 align 8\n  v2 = load.{ty} v0 + 32 align 8\n  v3 = load.{ty} v0 + 64 align 8\n  v7 = iconst.i{} 0\n  v4 = splat.{ty} v7\n", zero * 8), 1));
+        let m = dream_ir::parse::parse_module(&text).unwrap();
+        valid(&m);
+        let size = ty.bytes() as usize;
+        for turn in 0..16 {
+            let mut mem = vec![0u8; 96 + 64 * 8];
+            mem[..96].iter_mut().for_each(|b| *b = r.next() as u8);
+            if turn % 2 == 0 {
+                mem.copy_within(..32, 32);
+            }
+            match turn / 2 % 4 {
+                0 => {}
+                1 => mem[..size].fill(0),
+                2 => mem[64..96].fill(0),
+                _ => mem[..96].fill(0),
+            }
+            if turn >= 8 {
+                mem[turn % size] ^= 1;
+            }
+            agree(m.clone(), FuncId(0), mem).unwrap();
+        }
+    }
+}
+
+#[test]
+fn products_of_the_low_halves_of_lanes() {
+    let mut r = Rng::new(4);
+    for lanes in [2, 4] {
+        let text = format!("func @f(v0: ptr) -> i64 export {{
+b0:
+  v1 = load.i64x{lanes} v0 + 0 align 8
+  v2 = load.i64x{lanes} v0 + 32 align 8
+  v3 = iconst.i64 32
+  v4 = splat.i64x{lanes} v3
+  v5 = shl v1, v4
+  v6 = ashr v5, v4
+  v7 = shl v2, v4
+  v8 = ashr v7, v4
+  v9 = mul v6, v8
+  store v9, v0 + 64 align 8
+  v10 = iconst.i64 4294967295
+  v11 = splat.i64x{lanes} v10
+  v12 = and v2, v11
+  v13 = mul v6, v12
+  store v13, v0 + 96 align 8
+  v14 = and v1, v11
+  v15 = mul v14, v12
+  store v15, v0 + 128 align 8
+  v16 = iconst.i64 0
+  ret v16
+}}
+");
+        let m = dream_ir::parse::parse_module(&text).unwrap();
+        for _ in 0..20 {
+            let mut mem = vec![0u8; 160];
+            mem[..64].iter_mut().for_each(|b| *b = r.next() as u8);
+            agree(m.clone(), FuncId(0), mem).unwrap();
+        }
+    }
+}

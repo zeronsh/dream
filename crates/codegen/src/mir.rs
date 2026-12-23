@@ -221,6 +221,21 @@ pub struct CallInfo {
     pub through_slot: bool,
 }
 
+#[derive(Clone, Debug)]
+pub struct Machined {
+    pub template: dream_asm::Template,
+    pub clobbers: RegSet,
+    pub places: Vec<u8>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum UpperHalves {
+    #[default]
+    Kept,
+    ClearedAfterCalls,
+    Cleared,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct MFunc<M: Machine> {
     pub insts: Vec<MInst<M>>,
@@ -231,6 +246,7 @@ pub struct MFunc<M: Machine> {
     pub regs: Pool<VReg>,
     pub succs: Pool<Succ>,
     pub calls: Vec<CallInfo>,
+    pub machined: Vec<Machined>,
     pub traps: Vec<(TrapCode, Span)>,
     pub spans: Vec<Span>,
     pub rodata: crate::rodata::Rodata,
@@ -239,7 +255,7 @@ pub struct MFunc<M: Machine> {
     pub in_homes: Vec<(VReg, u32)>,
     pub ctx: Option<VReg>,
     pub fallible: bool,
-    pub returns_to_c: bool,
+    pub upper_halves: UpperHalves,
     pub conv: Conv,
     pub own_stack: bool,
     pub also_saved: RegSet,
@@ -293,6 +309,12 @@ impl<M: Machine> MFunc<M> {
         &self.ops[i.range()]
     }
     pub fn clobbers(&self, i: &MInst<M>) -> RegSet {
-        if i.op.is_call() { self.calls[i.imm as usize].clobbers } else { M::clobbers(i) }
+        if i.op.is_call() {
+            self.calls[i.imm as usize].clobbers
+        } else if i.op.is_machine() {
+            self.machined[i.imm as usize].clobbers
+        } else {
+            M::clobbers(i)
+        }
     }
 }

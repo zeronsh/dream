@@ -120,3 +120,24 @@ pub foreign fn time_goes_on(count: usize) -> bool
     }
     last > start
 }
+
+pub foreign let moves: i64 = 40
+
+@symbol("last_row")
+@align(64)
+pub foreign let kept_row: Row = Row.of_all([1.0f32, 2.0, 3.0, 4.0])
+
+@thread
+foreign let visits: i64 = 100
+
+pub foreign fn count_a_move() -> i64 {
+    moves().store(moves().load() + 1)
+    moves().load() + kept_row().load().all()[1] as i64
+}
+
+pub foreign fn visit() -> i64 {
+    visits().store(visits().load() + 1)
+    visits().load()
+}
+
+pub foreign fn visits_here() -> i64 { visits().load() }

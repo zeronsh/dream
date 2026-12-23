@@ -317,7 +317,7 @@ impl Stages<'_> {
         let rehomed = self.rehomed_globals(lowered);
         let inputs: Vec<Mutex<Option<Function>>> = if !self.versions.are_new() { vec![] } else { given.iter().map(|v| Mutex::new(v.is_some().then(|| self.versions.lend(*v)))).collect() };
         let packed: Vec<OnceLock<Box<[u8]>>> = if self.records() { (0..n).map(|_| OnceLock::new()).collect() } else { vec![] };
-        let summaries = Summaries::unknown(n);
+        let summaries = Summaries::of_declared(self.m);
         let progress = Progress { done: (0..n).map(|_| OnceLock::new()).collect(), before: before.map(|b| b.0), versions: self.versions };
         let inliner = Inliner { graph, finished: &progress };
         let mut news = News { some: rehomed.iter().next().is_some(), summaries: BitSet::new(n), globals: rehomed.clone() };

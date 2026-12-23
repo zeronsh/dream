@@ -258,6 +258,14 @@ fn whitespace_does_not_change_the_result() {
 }
 
 #[test]
+fn assembly_keeps_its_lines() {
+    let good = "asm x64 fn sum(a: ptr<u32>, n: u64) -> (sum: u32, left: u64)\n    reads\n    changes rdx\n    stack 8\n{\n    xor sum.d, sum.d\nagain:\n    add sum.d, [a + n * 4 - 4]\n    dec n\n    jnz again\n}\n";
+    becomes("asm x64 fn sum( a:ptr<u32>,n : u64 )->(sum:u32,left:u64) reads changes rdx stack 8 {\nxor sum . d,sum.d\n  again :\n add sum.d,[a+n*4-4]\n      dec n\n  jnz again }\n", good);
+    becomes("asm x64 fn f(a: u64) -> u64\n    pure\n{\n    lea result, [\n a\n+ 8]\n}\n", "asm x64 fn f(a: u64) -> u64\n    pure\n{\n    lea result, [a + 8]\n}\n");
+    stays("foreign let count: u64 = 0\n@thread\nforeign let mine: u64 = 0\n");
+}
+
+#[test]
 fn a_range_without_an_end_stays_one_when_lines_are_joined() {
     becomes("fn f(xs: [u32]) {\n    assert forall i in 0..\n: xs[i] < 3\n}\n", "fn f(xs: [u32]) {\n    assert forall i in 0..: xs[i] < 3\n}\n");
 }

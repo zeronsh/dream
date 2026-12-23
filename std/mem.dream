@@ -1,5 +1,8 @@
 use std.fmt.{Debug, Fmt}
-use std.intrinsics.{addr_of, addr_of_mut, align_of, int_to_ptr, loose_cast, size_of, slice_ptr}
+use std.intrinsics.{
+    addr_of, addr_of_mut, align_of, black_box, int_to_ptr, loose_cast, size_of, slice_ptr
+}
+use std.sync.fence
 use std.traits.{Copy, Default, Eq, Ord, Ordering}
 
 @lang("Plain")
@@ -34,6 +37,13 @@ pub fn replace<T>(mut place: T, move value: T) -> T {
 @inline
 pub fn take<T: Default>(mut place: T) -> T {
     replace(mut place, T.default())
+}
+
+@noinline
+pub fn erase(mut bytes: [u8]) {
+    bytes.fill(0)
+    _ = black_box(slice_ptr(bytes))
+    fence(Release)
 }
 
 @lang("Loose")
@@ -105,4 +115,21 @@ test "numbers without alignment" {
     x.set(x.get() + 1)
     expect x.get() == 0x0102_0305 && align_of<Loose<u64>>() == 1 && size_of<Loose<u64>>() == 8
     expect x > Loose.of(3) && x == Loose.of(0x0102_0305) && "{x:?}" == "16909061"
+}
+
+@noinline
+fn sum_with_a_key(seed: u8) -> u64 {
+    var key = [seed; 32]
+    for i in 0..key.len { key[i] ^= i as u8 }
+    var sum = 0u64
+    for b in key { sum += b as u64 }
+    erase(mut key)
+    sum
+}
+
+test "nothing is left of what is erased" {
+    expect sum_with_a_key(0) == 496
+    var bytes = [7u8; 100]
+    erase(mut bytes[1..99])
+    expect bytes[0] == 7 && bytes[99] == 7 && bytes[1..99].iter().all(|b| b == 0)
 }

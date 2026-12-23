@@ -1,0 +1,131 @@
+add x1, x2, x3, lsl #4
+add w1, w2, w3, asr #7
+adds x1, x2, x3
+sub x1, x2, x3, lsr #63
+subs w1, w2, #17
+add x1, x2, #4095
+add x1, sp, #16
+add sp, sp, #32
+sub x1, x2, #8192
+add x1, x2, #1, lsl #12
+add x1, x2, #-3
+add x1, x2, w3, uxtw #2
+add x1, x2, w3, sxtw
+add x1, sp, x3, lsl #2
+add x1, sp, x3
+subs x1, x2, w3, uxtb #1
+cmp x1, x2
+cmp w1, #5
+cmp x1, x2, lsl #3
+cmp x1, w2, sxtw #2
+cmp sp, x2
+cmp x1, #-4
+cmn x1, #4
+cmn w3, w9
+tst x1, x2
+tst w1, #0xf0
+tst x1, x2, ror #9
+neg x1, x2
+neg w1, w2, lsl #3
+negs x1, x2
+mvn x1, x2
+mvn w1, w2, asr #3
+and x1, x2, x3, ror #7
+orr w1, w2, w3, lsl #7
+eor x1, x2, x3
+bic x1, x2, x3, lsl #1
+bic x1, x2, #0xff
+orn w1, w2, w3
+eon x1, x2, x3
+bics x1, x2, x3
+mov x1, #0
+mov x1, #65535
+mov x1, #0x12340000
+mov x1, #-1
+mov x1, #-5
+mov w1, #-5
+mov x1, #0x5555555555555555
+mov w1, #0x0f0f0f0f
+mov x1, x2
+mov sp, x2
+mov x1, sp
+movz x1, #17, lsl #16
+movk x1, #17, lsl #48
+movn w1, #3, lsl #16
+lsl x1, x2, #3
+lsl w1, w2, #31
+lsl x1, x2, x3
+lsr x1, x2, #7
+asr w1, w2, #7
+ror x1, x2, #7
+bfi x1, x2, #7, #9
+bfxil x1, x2, #7, #9
+ubfx x1, x2, #7, #9
+sbfiz w1, w2, #7, #9
+bfc x1, #3, #5
+movi d1, #0xff00ff00ff00ff00
+movi v1.2d, #0xffffffff
+movi v1.4s, #1, lsl #8
+movi v1.8h, #1, lsl #8
+movi v1.4s, #1, msl #16
+mvni v1.4s, #1, lsl #24
+orr v1.4s, #1, lsl #8
+bic v1.8h, #200, lsl #8
+ldr x1, [x2]
+ldr x1, [x2, #8]
+ldr x1, [x2, #32760]
+ldr x1, [x2, #3]
+ldr w1, [sp, #4]
+ldr q1, [x2, #65520]
+ldr x1, [x2, x3, lsl #3]
+ldr x1, [x2, x3]
+ldr w1, [x2, w3, uxtw #2]
+ldr w1, [x2, w3, sxtw]
+ldrb w1, [x2, x3]
+ldrb w1, [x2, #4095]
+ldrsw x1, [x2, #16380]
+ldrsh w1, [x2, #-2]
+ldrsb x1, [x2, #2]
+strh w1, [x2, x3, lsl #1]
+str q1, [x2, x3, lsl #4]
+str x1, [sp, #-16]!
+ldr x1, [sp], #16
+str d1, [x2, #-256]
+prfm pldl1keep, [x1]
+prfm pstl1strm, [x1, #64]
+prfm pldl2keep, [x1, x2, lsl #3]
+ld1 {v1.16b}, [x1], #16
+ld1 {v1.16b, v2.16b, v3.16b, v4.16b}, [x1], #64
+ld1 {v1.16b-v4.16b}, [x1]
+ld4 {v1.8b, v2.8b, v3.8b, v4.8b}, [x1], #32
+st3 {v1.h, v2.h, v3.h}[3], [x1], #6
+ld1r {v1.4s}, [x1], #4
+ld2r {v1.2d, v2.2d}, [x1], #16
+ld1 {v31.16b, v0.16b}, [x1]
+mrs x1, cntvct_el0
+mrs x1, tpidr_el0
+msr tpidr_el0, x1
+msr fpcr, x3
+mrs x1, s3_3_c4_c2_0
+dmb ish
+dmb ishld
+dmb sy
+dsb ish
+isb
+isb sy
+dc zva, x1
+dc cvau, x1
+ic ivau, x1
+ic iallu
+bti c
+bti
+clrex
+nop
+yield
+wfe
+sevl
+fcmp d1, #0.0
+fcmeq v1.4s, v2.4s, #0.0
+cset w1, hi
+cinc x1, x2, lo
+csel x1, x2, x3, hs

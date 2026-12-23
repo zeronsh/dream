@@ -1,0 +1,59 @@
+@trusted
+
+use std.thread.threads
+
+struct Point { x: i32, y: i32 }
+
+foreign let count: u64 = 0
+foreign let table: [u32; 8] = [1, 2, 3, 4, 5, 6, 7, 8]
+foreign let names: [str; 2] = ["one", "two"]
+@align(64)
+foreign let point: Point = Point { x: 3, y: 4 }
+foreign let list: Vec<u32> = Vec.new()
+foreign let results: [u64; 2] = [0; 2]
+@thread
+foreign let mine: u64 = 0
+@thread
+foreign let first: [u32; 3] = [7, 8, 9]
+@thread
+@align(128)
+foreign let last: u8 = 250
+
+fn bump() -> u64 {
+    count().store(count().load() + 1)
+    count().load()
+}
+
+@noinline
+fn of_this_thread(n: u64) -> u64 {
+    let m = mine()
+    for i in 0..n { m.store(m.load() + i) }
+    let f = first()
+    f.store([f.load()[0] + 1, 8, 9])
+    last().store(last().load() -% 1)
+    if last().address() % 128 != 0 { return 0 }
+    m.load() * 1000 + f.load()[0] as u64 * 10 + (250 - last().load()) as u64
+}
+
+fn main()
+    needs Out, Alloc
+{
+    bump()
+    bump()
+    table().store([9; 8])
+    Out.println("{count().load()} {table().load()[7]} {names().load()[1]} {point().load().x} {point().address() % 64}")
+    var taken = list().load()
+    taken.push(5)
+    taken.push(6)
+    list().store(move taken)
+    Out.println("{list().load().iter().sum()}")
+    Out.println("{of_this_thread(10)} {of_this_thread(10)}")
+    for _ in 0..3 {
+        threads(|mut t| {
+            t.start(|| results().cast<u64>().store(of_this_thread(10)))
+            t.start(|| results().cast<u64>().add(1).store(of_this_thread(5)))
+        })
+        Out.println("{results().load():?}")
+    }
+    Out.println("{of_this_thread(0)}")
+}

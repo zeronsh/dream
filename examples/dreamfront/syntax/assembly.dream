@@ -1,0 +1,277 @@
+use arena.List
+use diag.Report
+use symbol.{ASM, CHANGES, Names, PURE, READS, RESULT, STACK, STR, Symbol}
+use syntax.exprs
+use syntax.items
+use syntax.types
+use syntax.ast.{ExprId, Function, ItemKind, Name, Param, TypeId, TypeNode}
+use syntax.parser.{Parser, Syntax}
+use syntax.token.TokenRange
+
+struct Operand {
+    name: Symbol
+    place: u32
+    is_value: bool
+    is_returned: bool
+}
+
+const LARGEST_STACK: u64 = 65536
+
+const NOWHERE: u32 = 1000
+const VECTORS: u32 = 100
+const MASKS: u32 = 200
+const OLD: [str; 8] = ["ax", "cx", "dx", "bx", "sp", "bp", "si", "di"]
+const LOW: [str; 8] = ["al", "cl", "dl", "bl", "spl", "bpl", "sil", "dil"]
+const HIGH: [str; 4] = ["ah", "ch", "dh", "bh"]
+
+fn number(text: str, limit: u32) -> u32 {
+    if text.len == 0 || text.len > 2 || text.len == 2 && text.bytes()[0] == b'0' {
+        return NOWHERE
+    }
+    var n = 0u32
+    for c in text.bytes() {
+        if c < b'0' || c > b'9' { return NOWHERE }
+        n = n * 10 + (c - b'0') as u32
+    }
+    if n < limit { n } else { NOWHERE }
+}
+
+fn among(names: [str], name: str) -> u32 {
+    for i in 0..names.len { if names[i] == name { return i as u32 } }
+    NOWHERE
+}
+
+fn place_on_x64(name: str) -> u32 {
+    for names in [LOW[..], HIGH[..], OLD[..]] {
+        let n = among(names, name)
+        if n != NOWHERE { return n }
+    }
+    for prefix in ["xmm", "ymm", "zmm"] {
+        if name.strip_prefix(prefix) is Some(rest) {
+            let n = number(rest, 32)
+            if n != NOWHERE { return VECTORS + n }
+        }
+    }
+    if name.strip_prefix("k") is Some(rest) {
+        let n = number(rest, 8)
+        if n != NOWHERE { return MASKS + n }
+    }
+    if name.strip_prefix("e") is Some(rest) { return among(OLD, rest) }
+    let rest = name.strip_prefix("r") else { return NOWHERE }
+    let n = among(OLD, rest)
+    if n != NOWHERE { return n }
+    var digits = rest
+    for size in ["b", "w", "d"] { if rest.strip_suffix(size) is Some(n) { digits = n } }
+    let n = number(digits, 16)
+    if n >= 8 { n } else { NOWHERE }
+}
+
+fn place_on_arm(name: str) -> u32 {
+    match name {
+        "sp" | "wsp" => return 32
+        "xzr" | "wzr" => return 31
+        "lr" => return 30
+        "fp" => return 29
+        _ => {}
+    }
+    for kind in ["x", "w"] {
+        if name.strip_prefix(kind) is Some(rest) { return number(rest, 31) }
+    }
+    for kind in ["b", "h", "s", "d", "q", "v"] {
+        if name.strip_prefix(kind) is Some(rest) {
+            let n = number(rest, 32)
+            return if n == NOWHERE { n } else { VECTORS + n }
+        }
+    }
+    NOWHERE
+}
+
+impl Parser {
+    pub fn at_assembly(self, i: usize) -> bool {
+        let t = self.token_at(i)
+        t.kind == Ident &&
+            t.name() == ASM &&
+            self.token_at(i + 1).kind == Ident &&
+            self.token_at(i + 2).kind == KwFn
+    }
+    fn place(mut self, on_arm: bool) -> u32
+        needs Alloc, Names, Report
+        fails Syntax
+    {
+        let name = self.ident()?
+        let text = Names.text(name.symbol)
+        let place = if on_arm { place_on_arm(text) } else { place_on_x64(text) }
+        if place == NOWHERE { self.wrong(17, name.span, "`{text}` is not a register")? }
+        place
+    }
+    fn bound(mut self, on_arm: bool) -> u32
+        needs Alloc, Names, Report
+        fails Syntax
+    {
+        if self.eat(KwIn) { self.place(on_arm)? } else { NOWHERE }
+    }
+    fn is_text(self, id: TypeId) -> bool {
+        let Named(path) = self.ast.types.at(id).kind else { return false }
+        let all = self.ast.segments.of(path.segments)
+        all.len == 1 && all[0].name.symbol == STR && all[0].args.is_empty()
+    }
+    pub fn assembly(mut self) -> (Name, ItemKind)
+        needs Alloc, Names, Report
+        fails Syntax
+    {
+        self.bump()
+        let arch = self.ident()?
+        let on_arm = match Names.text(arch.symbol) {
+            "x64" => false
+            "arm64" => true
+            _ => self.wrong(17, arch.span, "assembly is written for one kind of processor")?
+        }
+        self.expect_token(KwFn)?
+        let name = self.ident()?
+        var generics = self.generics()?
+        let from = self.params.len
+        var operands: Vec<Operand> = []
+        self.delimited(LParen, false, |mut p| {
+            let mode = p.mode()
+            let name = p.ident()?
+            p.expect_token(Colon)?
+            let declared = p.type_node()?
+            let place = p.bound(on_arm)?
+            let by_address = p.ast.types.at(declared).kind is Slice(_) | View(_)
+            operands.push(Operand {
+                name: name.symbol,
+                place,
+                is_value: !by_address && mode != Mut && !p.is_text(declared),
+                is_returned: false
+            })
+            p.params.push(Param {
+                name,
+                mode,
+                declared,
+                origins: List.empty(),
+                default: ExprId.none()
+            })
+        })?
+        let params = self.ast.params.commit(mut self.params, from)
+        var results: Vec<TypeId> = []
+        var returned: Vec<(Name, u32)> = []
+        if self.eat(Arrow) {
+            if self.at(LParen) && self.nth(1).kind == Ident && self.nth(2).kind == Colon {
+                self.delimited(LParen, false, |mut p| {
+                    let name = p.ident()?
+                    p.expect_token(Colon)?
+                    results.push(p.type_node()?)
+                    returned.push((name, p.bound(on_arm)?))
+                })?
+            } else {
+                let span = self.cur.span()
+                results.push(self.type_node()?)
+                returned.push((Name { symbol: RESULT, span }, self.bound(on_arm)?))
+            }
+        }
+        for (own, place) in returned {
+            var known = false
+            for mut o in mut operands {
+                if o.name != own.symbol { continue }
+                known = true
+                if o.is_returned { self.wrong(17, own.span, "this is returned twice")? }
+                if !o.is_value { self.wrong(17, own.span, "an address is not returned")? }
+                if o.place != NOWHERE && place != NOWHERE && o.place != place {
+                    self.wrong(17, own.span, "this comes and leaves in different registers")?
+                }
+                o.is_returned = true
+                break
+            }
+            if !known {
+                operands.push(Operand {
+                    name: own.symbol,
+                    place,
+                    is_value: true,
+                    is_returned: true
+                })
+            }
+        }
+        var conditions: Vec<ExprId> = []
+        var promises: Vec<ExprId> = []
+        loop {
+            match self.cur.kind {
+                KwRequires => {
+                    self.bump()
+                    conditions.push(self.head()?)
+                }
+                KwEnsures => {
+                    self.bump()
+                    promises.push(self.head()?)
+                }
+                KwWhere => self.wheres(mut generics)?
+                Ident if self.at_word(PURE) || self.at_word(READS) => self.bump()
+                Ident if self.at_word(CHANGES) => {
+                    self.bump()
+                    self.changes(mut operands, on_arm)?
+                }
+                Ident if self.at_word(STACK) => {
+                    self.bump()
+                    let size = self.cur
+                    self.bump()
+                    if size.kind != Int || !is_size_of_stack(Names.text(size.name())) {
+                        self.wrong(17, size.span(), "`stack` takes a number of bytes")?
+                    }
+                }
+                _ => break
+            }
+        }
+        if !self.at(LBrace) { self.unexpected("a clause or the instructions in `\{ \}`")? }
+        let start = self.i as u32
+        self.token_block()?
+        let result = if results.len > 1 {
+            let types = self.ast.type_lists.add(results)
+            self.ast.types.push(TypeNode { kind: Tuple(types), span: name.span })
+        } else if results.len == 1 {
+            results[0]
+        } else {
+            TypeId.none()
+        }
+        let f = Function {
+            flavor: Normal,
+            generics,
+            params,
+            result,
+            origins: List.empty(),
+            services: List.empty(),
+            errors: List.empty(),
+            conditions: self.ast.expr_lists.add(conditions),
+            promises: self.ast.expr_lists.add(promises),
+            body: ExprId.none(),
+            assembly: TokenRange { start, end: self.i as u32 }
+        }
+        (name, Function(f))
+    }
+    fn changes(mut self, mut operands: Vec<Operand>, on_arm: bool)
+        needs Alloc, Names, Report
+        fails Syntax
+    {
+        loop {
+            var known = false
+            for mut o in mut operands {
+                if !self.at(Ident) || o.name != self.cur.name() { continue }
+                known = true
+                if o.is_returned { self.wrong(17, self.cur.span(), "this is returned")? }
+                o.is_returned = true
+                break
+            }
+            if known { self.bump() } else { self.place(on_arm)? }
+            if !self.eat(Comma) { break }
+        }
+    }
+}
+
+fn is_size_of_stack(text: str) -> bool {
+    var n = 0u64
+    for c in text.bytes() {
+        if c == b'_' { continue }
+        if c < b'0' || c > b'9' { return false }
+        n = n * 10 + (c - b'0') as u64
+        if n > LARGEST_STACK { return false }
+    }
+    n > 0
+}

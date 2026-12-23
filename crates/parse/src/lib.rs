@@ -1,3 +1,5 @@
+mod asm;
+mod bits;
 mod c;
 pub mod comments;
 pub mod dump;

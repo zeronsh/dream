@@ -1,0 +1,13 @@
+fn twice(n: i32, end: fn(i32) -> never) -> i32 { if n > 2 { end(n) } else { 2 * n } }
+
+fn main()
+    needs Out
+{
+    let stop = |n: i32| panic("no place for {n}")
+    let forever = || {
+        var i = 0
+        loop { i +%= 1 }
+    }
+    if twice(1, stop) > 2 { forever() }
+    Out.println("{twice(2, stop)}")
+}

@@ -1,6 +1,6 @@
 use crate::dynamic::exported;
 use crate::image::{Addresses, Home, Places, Plan, Position, fill, fill_globals, largest_alignment, text_alignment};
-use crate::macho::{ABOUT_OBJECTIVE_C, SELECTOR_REFERENCES, TEXTS, CPU_ARM64, HEADER_SIZE, INSTRUCTIONS, MAGIC, REGULAR, SECTION_SIZE, SEGMENT_SIZE, SYMBOL_SIZE, WEAK_REFERENCE, ZERO_FILL, name, platform, put_symbol, words};
+use crate::macho::{ABOUT_OBJECTIVE_C, SELECTOR_REFERENCES, TEXTS, CPU_ARM64, HEADER_SIZE, INSTRUCTIONS, MAGIC, REGULAR, SECTION_SIZE, SEGMENT_SIZE, SYMBOL_SIZE, WEAK_DEFINITION, WEAK_REFERENCE, ZERO_FILL, name, platform, put_symbol, words};
 use crate::pieces::{Pieces, code_of};
 use crate::unwind::of_function;
 use crate::{LinkError, Options, Program, SharedLibrary, start};
@@ -335,7 +335,13 @@ pub fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_
     let first_export = here.places.len() + named.len();
     let first_undefined = first_export + exports.len();
     let offsets: FxHashMap<FuncId, u64> = text.functions.iter().map(|f| (f.function, f.offset as u64)).collect();
-    exports.iter().for_each(|(name, f)| add(format_args!("_{name}"), EXPORTED, Some((TEXT, offsets[f])), 0));
+    exports.iter().for_each(|e| {
+        let place = match e.is {
+            Sym::Func(f) => (TEXT, offsets[&f]),
+            Sym::Global(g) => of_globals[g.0 as usize],
+        };
+        add(format_args!("_{}", e.name), EXPORTED, Some(place), if e.is_weak { WEAK_DEFINITION } else { 0 });
+    });
     elsewhere.names.iter().for_each(|(name, is_weak)| add(format_args!("_{name}"), UNDEFINED, None, if *is_weak { WEAK_REFERENCE } else { 0 }));
     let count = first_undefined + elsewhere.names.len();
     if count >= MOST_SYMBOLS {

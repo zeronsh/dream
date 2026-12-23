@@ -193,6 +193,14 @@ impl Emit<A64> for Emitter<'_> {
                     }
                 }
             }
+            Op::Machine | Op::MachineOnStack => {
+                if self.f.opnds(i).first().is_some_and(|o| o.con == crate::mir::Con::Tied) {
+                    self.tied(i);
+                }
+                for w in self.machine(i).chunks(4) {
+                    self.asm.word(u32::from_le_bytes(w.try_into().unwrap()));
+                }
+            }
             Op::Syscall => {
                 if i.imm != 0 {
                     self.asm.mov(Width::X, Reg::X16, Reg::X8);
@@ -355,33 +363,39 @@ impl Emitter<'_> {
             l => panic!("operand {k} is in {l:?}, not in a register"),
         }
     }
+    fn tied(&mut self, i: &MInst) -> usize {
+        let (n, nd) = (i.n(), i.ndefs as usize);
+        let ops = self.f.opnds(i);
+        let k = match tie(i, ops, &self.loc[..n]) {
+            Tie::Same(k) => k,
+            Tie::Move(k) => {
+                self.mov(self.r(0), self.r(nd + k));
+                k
+            }
+            Tie::Exchange(k) => {
+                let (d, from) = (self.r(0), self.r(nd + k));
+                let t = if d.is_vec() { V31 } else { FAR };
+                self.mov(t, d);
+                self.mov(d, from);
+                let held = self.loc[0];
+                for l in &mut self.loc[nd..n] {
+                    if *l == held {
+                        *l = Loc::Reg(t.into());
+                    }
+                }
+                k
+            }
+        };
+        self.loc[nd + k] = self.loc[0];
+        k
+    }
     fn plain(&mut self, i: &MInst) {
         let n = i.n();
         let ops = self.f.opnds(i);
         let mut w = i.vop.0;
         let mut at = i.disp as u32;
         if i.ndefs > 0 && ops[0].con == crate::mir::Con::Tied {
-            let k = match tie(i, ops, &self.loc[..n]) {
-                Tie::Same(k) => k,
-                Tie::Move(k) => {
-                    self.mov(self.r(0), self.r(1 + k));
-                    k
-                }
-                Tie::Exchange(k) => {
-                    let (d, from) = (self.r(0), self.r(1 + k));
-                    let t = if d.is_vec() { V31 } else { FAR };
-                    self.mov(t, d);
-                    self.mov(d, from);
-                    let held = self.loc[0];
-                    for l in &mut self.loc[1..n] {
-                        if *l == held {
-                            *l = Loc::Reg(t.into());
-                        }
-                    }
-                    k
-                }
-            };
-            self.loc[1 + k] = self.loc[0];
+            let k = self.tied(i);
             if i.imm == BY_MASK {
                 let [m, x, y] = [self.r(1), self.r(2), self.r(3)];
                 let d = self.r(0);

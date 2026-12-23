@@ -1,0 +1,10 @@
+@trusted
+
+@section("registry")
+foreign let entry: u64 = 0
+
+fn main()
+    needs Out
+{
+    Out.println("{entry().load()}")
+}

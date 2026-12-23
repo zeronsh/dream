@@ -253,7 +253,7 @@ fn no_program_hands_an_address_to_std() {
     let open = crate::conditions_of_std(&p).assumed;
     let is_hidden = |d: DefId| {
         let def = &p.defs[d];
-        !def.is_pub || def.internal
+        !def.is_pub || def.internal || def.raw
     };
     let of = |d: DefId| p.impls.values().find(|i| matches!(i.of, ImplOf::Inherent) && i.methods.values().any(|m| *m == d)).and_then(|i| i.ty.as_adt()).map(|x| x.0);
     let is_sealed = |t: Ty| t.as_adt().is_some_and(|x| p.defs[x.0].sealed);

@@ -1,6 +1,6 @@
 use super::{MASK_TEMP, MInst, Op, X64};
 use crate::emit::{Assembler, Emit};
-use crate::mir::{Class, Con, ConstLoad, MSym, Machine, NO_OPND, Remat, cc};
+use crate::mir::{Class, Con, ConstLoad, MSym, Machine, NO_OPND, Remat, UpperHalves, cc};
 use crate::resolve::{Loc, Step, Tie, tie};
 use crate::x64::timing::{USED, feature};
 use crate::x64::wide::has_masks;
@@ -430,6 +430,13 @@ impl Emit<X64> for Emitter<'_> {
                 }
             }
             Syscall => self.asm.syscall(),
+            Machine | MachineOnStack => {
+                if self.f.opnds(i).first().is_some_and(|o| o.con == Con::Tied) {
+                    self.tied(i);
+                }
+                let code = self.machine(i);
+                self.asm.bytes(&code);
+            }
             Xchg => {
                 self.tied(i);
                 self.asm.xchg(sz, self.mem(i), self.r(0));
@@ -502,7 +509,7 @@ impl Emit<X64> for Emitter<'_> {
                 self.tied(i);
             }
             Ret => {
-                if self.f.returns_to_c {
+                if self.f.upper_halves == UpperHalves::Cleared || self.f.upper_halves == UpperHalves::ClearedAfterCalls && self.framed {
                     self.asm.vzeroupper();
                 }
                 let cleared = self.epilogue(i.sub == 3);

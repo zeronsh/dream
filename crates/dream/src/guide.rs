@@ -260,6 +260,24 @@ memory came from and on its thread; `impl Copy for X {}` makes it copyable, `@sh
         ("invariant owned(", "true whenever others see a Stack"),
         (".store(value)", "follows from `len < room` and the invariant"),
     ]),
+    topic!("assembly", "what only C and assembly have: instructions, own symbols, code that is made", "\
+Look first: `std.bits` and the methods of numbers count, rotate and swap; `Simd` has the vector instructions that all machines share, `std.sync` the atomic ones and fences, `std.cpu` prefetch, pause and what the machine can do.
+For the rest a module marked `@trusted` has `asm x64 fn` and `asm arm64 fn`: one function for a few instructions, assembled into its caller, no call and no fixed registers unless you name them. The compiler assembles by itself, in Intel's order on x64 and
+ARM's own on arm64, and checks each operand. The parameters and results are the operands, by their names; a single result without a name is `result`; a result with the name of a parameter is the same register.
+`a.d`, `a.w`, `a.b` are the lower 32, 16 and 8 bits on x64 and `v.x`, `v.y` parts of a vector, `a.w`, `v.4s`, `v.d[1]` those on arm64. `in rax` fixes a register, `changes rcx, a` lists what is lost. `const` parameters stand for numbers. Labels belong to the text, code cannot jump out of it.
+`pure`: only registers, so equal calls are made once and unused ones never. `reads`: memory is read and not changed. Neither: all memory may change, and nothing is moved across it. The compiler checks both words, and all registers that are named or implied.
+What it cannot check is what the instructions mean: a function that is not `pure` is recorded in `dream.assume` as `agreed()`. Numbers, `bool`, `ptr<T>` and `Simd` are operands; `[T]`, `str` and `mut x: T` pass their address.
+`@newer_cpu` before any function compiles it for processors with AVX2, AVX-512 and BMI2. It is called only where it is known that this is one: `if has_newer_cpu() { fast(xs) } else { slow(xs) }` with `std.cpu.has_newer_cpu`, which costs a load and a branch.
+`foreign let count: u64 = 0` is a variable of the program, as `static` in C: `count()` is its address, a `ptr<u64>`; other languages need one, here a parameter, a service or a `Mutex` is nearly always better. `@thread` before it gives each thread one, `@align(64)` a line of the cache,
+`pub` shows it to C with `extern` in the header, `@weak` lets a program that links the library define its own instead (also before `pub foreign fn`), `@section(\"name\")` puts it apart in a static library. `@at_load foreign fn start() {}` runs when the library is loaded, `@at_unload` when it goes.
+`@bits(3) kind: u32` in a `foreign struct` is a bit field: `x.kind()` reads it, `x.set_kind(5)` changes it, `Name.new(kind: 5, ..)` fills all; a `ptr<T>?` in it begins as None. The name of a function of C is its address where a `foreign fn(..)` is wanted. A library that leaves its errors by `longjmp`, as libpng and Lua do, is called in `std.c.landing(buffer, || ..)`, which gives `Err(number)` then; what was allocated on the way is lost.
+`std.code` runs code that is written while the program runs: `Code.from(bytes)?` is memory that is never writable and executable at once, `code.change(|to| ..)` writes, `let f: Entry<(i64, i64), i64> = code.entry(at)` and `f.call((1, 2))` call as C does.
+`std.context` is for a library of coroutines: `Room.new(bytes)?` a stack, `room.begin(fn_addr(run), addr_of(run).address())` a flow of control that runs a closure without an end, `switch(from, to, value)` goes on there in a few nanoseconds, in the same thread. First see whether `yield` in a function `-> Iter<T>` or a task of `Io` does.
+`dream build --emit=asm` shows what became of it, `dream explain E0908` what is refused.", [
+        ("if on_arm() { sum_arm", "known while compiling: the other branch is gone"),
+        ("in rdx", "where the processor puts the high half"),
+        ("dec count", "why `changes` has it"),
+    ]),
     topic!("foreign", "C libraries, libraries for C", "\
 `foreign \"NAME\" { .. }` in a module marked `@trusted` declares what libNAME has (`foreign \"Metal.framework\"` a framework of macOS); the program is linked with it. Nobody checks a declaration against the header of the library, so each one is recorded in `dream.assume`
 as `agreed()`. Calls need the service `Foreign`, unless the declaration says `needs ()` (pure) or names its own; one with `Io` may block, and other tasks run meanwhile. Wrap a library so that its users see no `ptr`:

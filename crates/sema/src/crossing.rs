@@ -124,6 +124,12 @@ impl Cx<'_> {
         let ItemKind::Fn(f) = self.item(d).kind else { return };
         let a = self.ast(d);
         let (span, name) = (def_span(self, d), self.name(d));
+        if let CFn::Own { .. } = c {
+            if self.p.shown_place(d).is_some() {
+                self.crosses(s.ret, At::Result, span, diags);
+            }
+            return;
+        }
         for (i, p) in s.params.iter().enumerate() {
             if p.name.as_str() == "..." {
                 continue;
@@ -147,6 +153,11 @@ impl Cx<'_> {
             _ => self.crosses(s.ret, At::Result, ret, diags),
         }
         let CFn::Called { .. } = c else { return };
+        if let CFn::Called { moment: Moment::Loaded | Moment::Unloaded, .. } = c
+            && (!s.params.is_empty() || s.ret != Ty::UNIT)
+        {
+            diags.push(Diag::error("E0722", span, format!("`{name}` is called when the library is loaded or unloaded: nobody passes it anything or takes a result")));
+        }
         let is_method = matches!(self.p.defs[self.p.defs[d].parent].kind, DefKind::Impl | DefKind::Trait | DefKind::Service);
         if is_method || s.has_self {
             diags.push(Diag::error("E0722", span, format!("`{name}` is a method, and C calls functions by one name")).note("write a `foreign fn` outside of the `impl` that calls it"));

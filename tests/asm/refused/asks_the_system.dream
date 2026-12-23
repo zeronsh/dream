@@ -1,0 +1,14 @@
+@trusted
+
+asm x64 fn f(a: u64) -> (a: u64 in rax)
+    pure
+    changes rcx, r11
+{
+    syscall
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{f(3)}")
+}

@@ -1,0 +1,15 @@
+@trusted
+
+@thread
+fn one() {}
+
+@weak
+fn two() {}
+
+@section
+foreign let three: u64 = 0
+
+@align(3)
+foreign let four: u64 = 0
+
+fn main() {}

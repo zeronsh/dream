@@ -1,4 +1,5 @@
 mod abi;
+mod asm;
 mod boxed;
 mod c;
 mod call;
@@ -43,7 +44,7 @@ pub use show::{Memory, Recorded};
 use kept::Numbering;
 use dream_base::{BitSet, Diag, FxHashMap, IndexVec, SourceMap};
 use dream_ir::*;
-use dream_obj::{Form, SELECTOR_PREFIX, Target};
+use dream_obj::{Form, OwnPlace, SELECTOR_PREFIX, THREAD_SIZES, THREAD_START, Target};
 use dream_thir::{Bodies, CFn, DefId, ExprKind, FnFlavor, FnSig, Program};
 use entry::Compiled;
 
@@ -66,7 +67,12 @@ pub fn lower_and_keep(p: &Program, bodies: &dyn Bodies, sources: &SourceMap, opt
             }
             (Part::Exports, DefId::NONE)
         }
-        Some(main) => (Part::Entry, main),
+        Some(main) => {
+            if let Some(d) = called_by_nobody(p) {
+                return (Module::default(), None, vec![d]);
+            }
+            (Part::Entry, main)
+        }
         None if opts.target.is_wasm() && cx.exports().next().is_some() => (Part::Exports, DefId::NONE),
         None => return (Module::default(), None, vec![Diag::error("E0904", dream_base::Span::NONE, "the program has no `main` function")]),
     };
@@ -112,12 +118,21 @@ pub fn numbers(p: &Program, sources: &SourceMap, target: Target, of: &[DefId]) -
 
 fn two_of_one_name(cx: &Cx, p: &Program) -> Option<Diag> {
     let mut seen: FxHashMap<dream_base::Symbol, DefId> = FxHashMap::default();
-    for (d, name) in cx.exports() {
+    for (d, name) in cx.exports().chain(cx.places()) {
+        let name = dream_base::Symbol::intern(name.as_str().trim_end_matches(dream_obj::MAY_BE_MISSING));
         if let Some(old) = seen.insert(name, d) {
-            return Some(Diag::error("E0722", p.defs[d].span, format!("two functions leave the library as `{name}`; `@symbol(\"..\")` gives one of them another name")).label(p.defs[old].span, "the other one"));
+            let what = if p.shown_place(d).is_some() || p.shown_place(old).is_some() { "names" } else { "functions" };
+            return Some(Diag::error("E0722", p.defs[d].span, format!("two {what} leave the library as `{name}`; `@symbol(\"..\")` gives one of them another name")).label(p.defs[old].span, "the other one"));
         }
     }
     None
+}
+
+fn called_by_nobody(p: &Program) -> Option<Diag> {
+    let mut all: Vec<DefId> = p.fns.keys().copied().filter(|d| p.is_called_by_the_system(*d) && !p.is_std(*d)).collect();
+    all.sort();
+    let d = *all.first()?;
+    Some(Diag::error("E0909", p.defs[d].span, format!("`{}` would run when a library is loaded or unloaded, and this is a program", p.defs[d].name)).note("a program begins in `main`: call it there; constants are computed while compiling"))
 }
 
 fn wrong_exports(cx: &Cx, p: &Program) -> Option<Diag> {
@@ -395,7 +410,7 @@ pub(crate) fn assemble(cx: &Cx, bodies: Lowered, root: FuncId) -> Assembled {
         }
         d.name = match needs.function(*g) {
             Some(f) => need_name(&m.decls[func[f.0 as usize]].name),
-            None if d.name == COVER_TABLE || d.name == ORDER_TABLE || d.name.starts_with(SELECTOR_PREFIX) => d.name,
+            None if d.name == COVER_TABLE || d.name == ORDER_TABLE || d.name.starts_with(SELECTOR_PREFIX) || [THREAD_START, THREAD_SIZES].contains(&&*d.name) || OwnPlace::read(&d.name).is_some() => d.name,
             None => format!("data{k}"),
         };
         m.globals.push(d);

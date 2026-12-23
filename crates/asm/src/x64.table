@@ -1,0 +1,1463 @@
+aadd L0200fc-0.mr.m32,d L0210fc-0.mr.m64,q
+aand L1200fc-0.mr.m32,d L1210fc-0.mr.m64,q
+adc L000010-0.mr.b|m8,b L000012-0.rm.b,m8 L00008021.mi.b|m8,i L100011-0.mr.w|m16,w L100013-0.rm.w,m16 L10008321.mi.w|m16,i L10008122.mi.w|m16,i L000011-0.mr.d|m32,d L000013-0.rm.d,m32 L00008321.mi.d|m32,i L00008124.mi.d|m32,i L001011-0.mr.q|m64,q L001013-0.rm.q,m64 L00108321.mi.q|m64,i L00108124.mi.q|m64,i
+adcx L1200f6-0.rm.d,d|m32 L1210f6-0.rm.q,q|m64
+add L000000-0.mr.b|m8,b L000002-0.rm.b,m8 L00008001.mi.b|m8,i L100001-0.mr.w|m16,w L100003-0.rm.w,m16 L10008301.mi.w|m16,i L10008102.mi.w|m16,i L000001-0.mr.d|m32,d L000003-0.rm.d,m32 L00008301.mi.d|m32,i L00008104.mi.d|m32,i L001001-0.mr.q|m64,q L001003-0.rm.q,m64 L00108301.mi.q|m64,i L00108104.mi.q|m64,i
+addpd L110058-0.rm.x,m128 L110058-0.rm.x,x
+addps L010058-0.rm.x,m128 L010058-0.rm.x,x
+addsd L310058-0.rm.x,m64 L310058-0.rm.x,x
+addss L210058-0.rm.x,m32 L210058-0.rm.x,x
+addsubpd L1100d0-0.rm.x,m128 L1100d0-0.rm.x,x
+addsubps L3100d0-0.rm.x,m128 L3100d0-0.rm.x,x
+adox L2200f6-0.rm.d,d|m32 L2210f6-0.rm.q,q|m64
+aesdec L1200de-0.rm.x,m128 L1200de-0.rm.x,x
+aesdeclast L1200df-0.rm.x,m128 L1200df-0.rm.x,x
+aesenc L1200dc-0.rm.x,m128 L1200dc-0.rm.x,x
+aesenclast L1200dd-0.rm.x,m128 L1200dd-0.rm.x,x
+aesimc L1200db-0.rm.x,m128 L1200db-0.rm.x,x
+aeskeygenassist L1300df-1.rmi.x,x|m128,i
+and L000020-0.mr.b|m8,b L000022-0.rm.b,m8 L00008041.mi.b|m8,i L100021-0.mr.w|m16,w L100023-0.rm.w,m16 L10008341.mi.w|m16,i L10008142.mi.w|m16,i L000021-0.mr.d|m32,d L000023-0.rm.d,m32 L00008341.mi.d|m32,i L00008144.mi.d|m32,i L001021-0.mr.q|m64,q L001023-0.rm.q,m64 L00108341.mi.q|m64,i L00108144.mi.q|m64,i
+andn V0200f2-0.rvm.d,d,d|m32 V0210f2-0.rvm.q,q,q|m64
+andnpd L110055-0.rm.x,m128 L110055-0.rm.x,x
+andnps L010055-0.rm.x,m128 L010055-0.rm.x,x
+andpd L110054-0.rm.x,m128 L110054-0.rm.x,x
+andps L010054-0.rm.x,m128 L010054-0.rm.x,x
+aor L3200fc-0.mr.m32,d L3210fc-0.mr.m64,q
+axor L2200fc-0.mr.m32,d L2210fc-0.mr.m64,q
+bextr V0200f7-0.rmv.d,d|m32,d V0210f7-0.rmv.q,q|m64,q
+blendpd L13000d-1.rmi.x,x|m128,i
+blendps L13000c-1.rmi.x,x|m128,i
+blendvpd L120015-0.rm.x,m128 L120015-0.rm.x,x
+blendvps L120014-0.rm.x,m128 L120014-0.rm.x,x
+blsi V0200f330.vm.d,d|m32 V0210f330.vm.q,q|m64
+blsmsk V0200f320.vm.d,d|m32 V0210f320.vm.q,q|m64
+blsr V0200f310.vm.d,d|m32 V0210f310.vm.q,q|m64
+bsf L1100bc-0.rm.w,w|m16 L0100bc-0.rm.d,d|m32 L0110bc-0.rm.q,q|m64
+bsr L1100bd-0.rm.w,w|m16 L0100bd-0.rm.d,d|m32 L0110bd-0.rm.q,q|m64
+bswap L0100c8-0.+.d L0110c8-0.+.q
+bt L1100a3-0.mr.w|m16,w L1100ba41.mi.w|m16,i L0100a3-0.mr.d|m32,d L0100ba41.mi.d|m32,i L0110a3-0.mr.q|m64,q L0110ba41.mi.q|m64,i
+btc L1100bb-0.mr.w|m16,w L1100ba71.mi.w|m16,i L0100bb-0.mr.d|m32,d L0100ba71.mi.d|m32,i L0110bb-0.mr.q|m64,q L0110ba71.mi.q|m64,i
+btr L1100b3-0.mr.w|m16,w L1100ba61.mi.w|m16,i L0100b3-0.mr.d|m32,d L0100ba61.mi.d|m32,i L0110b3-0.mr.q|m64,q L0110ba61.mi.q|m64,i
+bts L1100ab-0.mr.w|m16,w L1100ba51.mi.w|m16,i L0100ab-0.mr.d|m32,d L0100ba51.mi.d|m32,i L0110ab-0.mr.q|m64,q L0110ba51.mi.q|m64,i
+bzhi V0200f5-0.rmv.d,d|m32,d V0210f5-0.rmv.q,q|m64,q
+cbw R6698
+cdq R99
+cdqe R4898
+clac R0f01ca
+clc Rf8
+cld Rfc
+cldemote L01001c00.m.m
+clflush L0100ae70.m.m
+clflushopt L1100ae70.m.m
+cli Rfa
+clrssbsy L2100ae60.m.m64
+clui Rf30f01ee
+clwb L1100ae60.m.m
+clzero R0f01fc
+cmc Rf5
+cmova L110047-0.rm.w,w|m16 L010047-0.rm.d,d|m32 L011047-0.rm.q,q|m64
+cmovae L110043-0.rm.w,w|m16 L010043-0.rm.d,d|m32 L011043-0.rm.q,q|m64
+cmovb L110042-0.rm.w,w|m16 L010042-0.rm.d,d|m32 L011042-0.rm.q,q|m64
+cmovbe L110046-0.rm.w,w|m16 L010046-0.rm.d,d|m32 L011046-0.rm.q,q|m64
+cmovc L110042-0.rm.w,w|m16 L010042-0.rm.d,d|m32 L011042-0.rm.q,q|m64
+cmove L110044-0.rm.w,w|m16 L010044-0.rm.d,d|m32 L011044-0.rm.q,q|m64
+cmovg L11004f-0.rm.w,w|m16 L01004f-0.rm.d,d|m32 L01104f-0.rm.q,q|m64
+cmovge L11004d-0.rm.w,w|m16 L01004d-0.rm.d,d|m32 L01104d-0.rm.q,q|m64
+cmovl L11004c-0.rm.w,w|m16 L01004c-0.rm.d,d|m32 L01104c-0.rm.q,q|m64
+cmovle L11004e-0.rm.w,w|m16 L01004e-0.rm.d,d|m32 L01104e-0.rm.q,q|m64
+cmovna L110046-0.rm.w,w|m16 L010046-0.rm.d,d|m32 L011046-0.rm.q,q|m64
+cmovnae L110042-0.rm.w,w|m16 L010042-0.rm.d,d|m32 L011042-0.rm.q,q|m64
+cmovnb L110043-0.rm.w,w|m16 L010043-0.rm.d,d|m32 L011043-0.rm.q,q|m64
+cmovnbe L110047-0.rm.w,w|m16 L010047-0.rm.d,d|m32 L011047-0.rm.q,q|m64
+cmovnc L110043-0.rm.w,w|m16 L010043-0.rm.d,d|m32 L011043-0.rm.q,q|m64
+cmovne L110045-0.rm.w,w|m16 L010045-0.rm.d,d|m32 L011045-0.rm.q,q|m64
+cmovng L11004e-0.rm.w,w|m16 L01004e-0.rm.d,d|m32 L01104e-0.rm.q,q|m64
+cmovnge L11004c-0.rm.w,w|m16 L01004c-0.rm.d,d|m32 L01104c-0.rm.q,q|m64
+cmovnl L11004d-0.rm.w,w|m16 L01004d-0.rm.d,d|m32 L01104d-0.rm.q,q|m64
+cmovnle L11004f-0.rm.w,w|m16 L01004f-0.rm.d,d|m32 L01104f-0.rm.q,q|m64
+cmovno L110041-0.rm.w,w|m16 L010041-0.rm.d,d|m32 L011041-0.rm.q,q|m64
+cmovnp L11004b-0.rm.w,w|m16 L01004b-0.rm.d,d|m32 L01104b-0.rm.q,q|m64
+cmovns L110049-0.rm.w,w|m16 L010049-0.rm.d,d|m32 L011049-0.rm.q,q|m64
+cmovnz L110045-0.rm.w,w|m16 L010045-0.rm.d,d|m32 L011045-0.rm.q,q|m64
+cmovo L110040-0.rm.w,w|m16 L010040-0.rm.d,d|m32 L011040-0.rm.q,q|m64
+cmovp L11004a-0.rm.w,w|m16 L01004a-0.rm.d,d|m32 L01104a-0.rm.q,q|m64
+cmovpe L11004a-0.rm.w,w|m16 L01004a-0.rm.d,d|m32 L01104a-0.rm.q,q|m64
+cmovpo L11004b-0.rm.w,w|m16 L01004b-0.rm.d,d|m32 L01104b-0.rm.q,q|m64
+cmovs L110048-0.rm.w,w|m16 L010048-0.rm.d,d|m32 L011048-0.rm.q,q|m64
+cmovz L110044-0.rm.w,w|m16 L010044-0.rm.d,d|m32 L011044-0.rm.q,q|m64
+cmp L000038-0.mr.b|m8,b L00003a-0.rm.b,m8 L00008071.mi.b|m8,i L100039-0.mr.w|m16,w L10003b-0.rm.w,m16 L10008371.mi.w|m16,i L10008172.mi.w|m16,i L000039-0.mr.d|m32,d L00003b-0.rm.d,m32 L00008371.mi.d|m32,i L00008174.mi.d|m32,i L001039-0.mr.q|m64,q L00103b-0.rm.q,m64 L00108371.mi.q|m64,i L00108174.mi.q|m64,i
+cmpaexadd V1200e3-0.mrv.m32,d,d V1210e3-0.mrv.m64,q,q
+cmpaxadd V1200e7-0.mrv.m32,d,d V1210e7-0.mrv.m64,q,q
+cmpbexadd V1200e6-0.mrv.m32,d,d V1210e6-0.mrv.m64,q,q
+cmpbxadd V1200e2-0.mrv.m32,d,d V1210e2-0.mrv.m64,q,q
+cmpcxadd V1200e2-0.mrv.m32,d,d V1210e2-0.mrv.m64,q,q
+cmpexadd V1200e4-0.mrv.m32,d,d V1210e4-0.mrv.m64,q,q
+cmpgexadd V1200ed-0.mrv.m32,d,d V1210ed-0.mrv.m64,q,q
+cmpgxadd V1200ef-0.mrv.m32,d,d V1210ef-0.mrv.m64,q,q
+cmplexadd V1200ee-0.mrv.m32,d,d V1210ee-0.mrv.m64,q,q
+cmplxadd V1200ec-0.mrv.m32,d,d V1210ec-0.mrv.m64,q,q
+cmpnaexadd V1200e2-0.mrv.m32,d,d V1210e2-0.mrv.m64,q,q
+cmpnaxadd V1200e6-0.mrv.m32,d,d V1210e6-0.mrv.m64,q,q
+cmpnbexadd V1200e7-0.mrv.m32,d,d V1210e7-0.mrv.m64,q,q
+cmpnbxadd V1200e3-0.mrv.m32,d,d V1210e3-0.mrv.m64,q,q
+cmpncxadd V1200e3-0.mrv.m32,d,d V1210e3-0.mrv.m64,q,q
+cmpnexadd V1200e5-0.mrv.m32,d,d V1210e5-0.mrv.m64,q,q
+cmpngexadd V1200ec-0.mrv.m32,d,d V1210ec-0.mrv.m64,q,q
+cmpngxadd V1200ee-0.mrv.m32,d,d V1210ee-0.mrv.m64,q,q
+cmpnlexadd V1200ef-0.mrv.m32,d,d V1210ef-0.mrv.m64,q,q
+cmpnlxadd V1200ed-0.mrv.m32,d,d V1210ed-0.mrv.m64,q,q
+cmpnoxadd V1200e1-0.mrv.m32,d,d V1210e1-0.mrv.m64,q,q
+cmpnpxadd V1200eb-0.mrv.m32,d,d V1210eb-0.mrv.m64,q,q
+cmpnsxadd V1200e9-0.mrv.m32,d,d V1210e9-0.mrv.m64,q,q
+cmpnzxadd V1200e5-0.mrv.m32,d,d V1210e5-0.mrv.m64,q,q
+cmpoxadd V1200e0-0.mrv.m32,d,d V1210e0-0.mrv.m64,q,q
+cmppd L1100c2-1.rmi.x,x|m128,i
+cmppexadd V1200ea-0.mrv.m32,d,d V1210ea-0.mrv.m64,q,q
+cmppoxadd V1200eb-0.mrv.m32,d,d V1210eb-0.mrv.m64,q,q
+cmpps L0100c2-1.rmi.x,x|m128,i
+cmppxadd V1200ea-0.mrv.m32,d,d V1210ea-0.mrv.m64,q,q
+cmpsb Ra6
+cmpsd L3100c2-1.rmi.x,x|m64,i
+cmpsq R48a7
+cmpss L2100c2-1.rmi.x,x|m32,i
+cmpsw R66a7
+cmpsxadd V1200e8-0.mrv.m32,d,d V1210e8-0.mrv.m64,q,q
+cmpxchg L0100b0-0.mr.b|m8,b L1100b1-0.mr.w|m16,w L0100b1-0.mr.d|m32,d L0110b1-0.mr.q|m64,q
+cmpxchg16b L0110c710.m.m128
+cmpxchg8b L0100c710.m.m64
+cmpzxadd V1200e4-0.mrv.m32,d,d V1210e4-0.mrv.m64,q,q
+comisd L11002f-0.rm.x,m64 L11002f-0.rm.x,x
+comiss L01002f-0.rm.x,m32 L01002f-0.rm.x,x
+cpuid R0fa2
+cqo R4899
+crc32 L3200f0-0.rm.d,b|m8 L5200f1-0.rm.d,w|m16 L3200f1-0.rm.d,d|m32 L3210f0-0.rm.q,b|m8 L3210f1-0.rm.q,q|m64
+cvtdq2pd L2100e6-0.rm.x,m64 L2100e6-0.rm.x,x
+cvtdq2ps L01005b-0.rm.x,m128 L01005b-0.rm.x,x
+cvtpd2dq L3100e6-0.rm.x,m128 L3100e6-0.rm.x,x
+cvtpd2ps L11005a-0.rm.x,m128 L11005a-0.rm.x,x
+cvtpi2pd L11002a-0.rm.x,m64
+cvtpi2ps L01002a-0.rm.x,m64
+cvtps2dq L11005b-0.rm.x,m128 L11005b-0.rm.x,x
+cvtps2pd L01005a-0.rm.x,m64 L01005a-0.rm.x,x
+cvtsd2si L31002d-0.rm.d,m64 L31002d-0.rm.d,x L31102d-0.rm.q,m64 L31102d-0.rm.q,x
+cvtsd2ss L31005a-0.rm.x,m64 L31005a-0.rm.x,x
+cvtsi2sd L31002a-0.rm.x,d|m32 L31102a-0.rm.x,q|m64
+cvtsi2ss L21002a-0.rm.x,d|m32 L21102a-0.rm.x,q|m64
+cvtss2sd L21005a-0.rm.x,m32 L21005a-0.rm.x,x
+cvtss2si L21002d-0.rm.d,m32 L21002d-0.rm.d,x L21102d-0.rm.q,m32 L21102d-0.rm.q,x
+cvttpd2dq L1100e6-0.rm.x,m128 L1100e6-0.rm.x,x
+cvttps2dq L21005b-0.rm.x,m128 L21005b-0.rm.x,x
+cvttsd2si L31002c-0.rm.d,m64 L31002c-0.rm.d,x L31102c-0.rm.q,m64 L31102c-0.rm.q,x
+cvttss2si L21002c-0.rm.d,m32 L21002c-0.rm.d,x L21102c-0.rm.q,m32 L21102c-0.rm.q,x
+cwd R6699
+cwde R98
+dec L0000fe10.m.b|m8 L1000ff10.m.w|m16 L0000ff10.m.d|m32 L0010ff10.m.q|m64
+div L0000f660.m.b|m8 L1000f760.m.w|m16 L0000f760.m.d|m32 L0010f760.m.q|m64
+divpd L11005e-0.rm.x,m128 L11005e-0.rm.x,x
+divps L01005e-0.rm.x,m128 L01005e-0.rm.x,x
+divsd L31005e-0.rm.x,m64 L31005e-0.rm.x,x
+divss L21005e-0.rm.x,m32 L21005e-0.rm.x,x
+dppd L130041-1.rmi.x,x|m128,i
+dpps L130040-1.rmi.x,x|m128,i
+emms R0f77
+encodekey128 L2200fa-0.rm.d,d
+encodekey256 L2200fb-0.rm.d,d
+endbr64 Rf30f1efa
+extractps L130017-1.mri.d|m32,x,i L130017-1.mri.q,x,i
+f2xm1 Rd9f0
+fabs Rd9e1
+fadd L0000d800.m.m32 L0000dc00.m.m64
+faddp Rdec1
+fchs Rd9e0
+fcom L0000d820.m.m32 L0000dc20.m.m64
+fcomip Rdff1
+fcomp L0000d830.m.m32 L0000dc30.m.m64
+fcos Rd9ff
+fdecstp Rd9f6
+fdiv L0000d860.m.m32 L0000dc60.m.m64
+fdivp Rdef9
+fdivr L0000d870.m.m32 L0000dc70.m.m64
+fdivrp Rdef1
+fiadd L0000de00.m.m16 L0000da00.m.m32
+ficom L0000de20.m.m16 L0000da20.m.m32
+ficomp L0000de30.m.m16 L0000da30.m.m32
+fidiv L0000de60.m.m16 L0000da60.m.m32
+fidivr L0000de70.m.m16 L0000da70.m.m32
+fild L0000df00.m.m16 L0000db00.m.m32 L0000df50.m.m64
+fimul L0000de10.m.m16 L0000da10.m.m32
+fincstp Rd9f7
+fist L0000df20.m.m16 L0000db20.m.m32
+fistp L0000df30.m.m16 L0000db30.m.m32 L0000df70.m.m64
+fisttp L0000df10.m.m16 L0000db10.m.m32 L0000dd10.m.m64
+fisub L0000de40.m.m16 L0000da40.m.m32
+fisubr L0000de50.m.m16 L0000da50.m.m32
+fld L0000d900.m.m32 L0000dd00.m.m64 L0000db50.m.m80
+fld1 Rd9e8
+fldcw L0000d950.m.m16
+fldpi Rd9eb
+fldz Rd9ee
+fmul L0000d810.m.m32 L0000dc10.m.m64
+fmulp Rdec9
+fnclex Rdbe2
+fninit Rdbe3
+fnstcw L0000d970.m.m16
+fnstsw L0000dd70.m.m16
+fpatan Rd9f3
+fprem Rd9f8
+fprem1 Rd9f5
+fptan Rd9f2
+frndint Rd9fc
+fscale Rd9fd
+fsin Rd9fe
+fsincos Rd9fb
+fsqrt Rd9fa
+fst L0000d920.m.m32 L0000dd20.m.m64
+fstcw L4000d970.m.m16
+fstp L0000d930.m.m32 L0000dd30.m.m64 L0000db70.m.m80
+fstsw L4000dd70.m.m16
+fsub L0000d840.m.m32 L0000dc40.m.m64
+fsubp Rdee9
+fsubrp Rdee1
+fucomip Rdfe9
+fwait R9b
+fxch Rd9c9
+fxrstor L0100ae10.m.m
+fxrstor64 L0110ae10.m.m
+fxsave L0100ae00.m.m
+fxsave64 L0110ae00.m.m
+fyl2x Rd9f1
+gf2p8affineinvqb L1300cf-1.rmi.x,x|m128,i
+gf2p8affineqb L1300ce-1.rmi.x,x|m128,i
+gf2p8mulb L1200cf-0.rm.x,m128 L1200cf-0.rm.x,x
+haddpd L11007c-0.rm.x,m128 L11007c-0.rm.x,x
+haddps L31007c-0.rm.x,m128 L31007c-0.rm.x,x
+hlt Rf4
+hsubpd L11007d-0.rm.x,m128 L11007d-0.rm.x,x
+hsubps L31007d-0.rm.x,m128 L31007d-0.rm.x,x
+idiv L0000f670.m.b|m8 L1000f770.m.w|m16 L0000f770.m.d|m32 L0010f770.m.q|m64
+imul L0000f650.m.b|m8 L1000f750.m.w|m16 L0000f750.m.d|m32 L0010f750.m.q|m64 L1100af-0.rm.w,w|m16 L0100af-0.rm.d,d|m32 L0110af-0.rm.q,q|m64 L10006b-1.rmi.w,w,i L00006b-1.rmi.d,d|m32,i L000069-4.rmi.d,d|m32,i L00106b-1.rmi.q,q|m64,i L001069-4.rmi.q,q|m64,i
+inc L0000fe00.m.b|m8 L1000ff00.m.w|m16 L0000ff00.m.d|m32 L0010ff00.m.q|m64
+incsspd L2100ae50.m.d
+incsspq L2110ae50.m.q
+insertps L130021-1.rmi.x,x|m32,i
+insertq L310079-0.rm.x,x
+int L0000cd-1.i.i
+int3 Rcc
+invd R0f08
+invept L120080-0.rm.q,m128
+invlpg L01000170.m.m
+invpcid L120082-0.rm.q,m128
+invvpid L120081-0.rm.q,m128
+iretq R48cf
+kaddb V11014a-0.rvm.k,k,k
+kaddd V11114a-0.rvm.k,k,k
+kaddq V01114a-0.rvm.k,k,k
+kaddw V01014a-0.rvm.k,k,k
+kandb V110141-0.rvm.k,k,k
+kandd V111141-0.rvm.k,k,k
+kandnb V110142-0.rvm.k,k,k
+kandnd V111142-0.rvm.k,k,k
+kandnq V011142-0.rvm.k,k,k
+kandnw V010142-0.rvm.k,k,k
+kandq V011141-0.rvm.k,k,k
+kandw V010141-0.rvm.k,k,k
+kmovb V110090-0.rm.k,k|m8 V110092-0.rm.k,d V110093-0.rm.d,k V110091-0.mr.m8,k
+kmovw V010090-0.rm.k,k|m16 V010092-0.rm.k,d V010093-0.rm.d,k V010091-0.mr.m16,k
+knotb V110044-0.rm.k,k
+knotd V111044-0.rm.k,k
+knotq V011044-0.rm.k,k
+knotw V010044-0.rm.k,k
+korb V110145-0.rvm.k,k,k
+kord V111145-0.rvm.k,k,k
+korq V011145-0.rvm.k,k,k
+kortestb V110098-0.rm.k,k
+kortestd V111098-0.rm.k,k
+kortestq V011098-0.rm.k,k
+kortestw V010098-0.rm.k,k
+korw V010145-0.rvm.k,k,k
+kshiftlb V130032-1.rmi.k,k,i
+kshiftld V130033-1.rmi.k,k,i
+kshiftlq V131033-1.rmi.k,k,i
+kshiftlw V131032-1.rmi.k,k,i
+kshiftrb V130030-1.rmi.k,k,i
+kshiftrd V130031-1.rmi.k,k,i
+kshiftrq V131031-1.rmi.k,k,i
+kshiftrw V131030-1.rmi.k,k,i
+ktestb V110099-0.rm.k,k
+ktestd V111099-0.rm.k,k
+ktestq V011099-0.rm.k,k
+ktestw V010099-0.rm.k,k
+kunpckbw V11014b-0.rvm.k,k,k
+kunpckdq V01114b-0.rvm.k,k,k
+kunpckwd V01014b-0.rvm.k,k,k
+kxnorb V110146-0.rvm.k,k,k
+kxnord V111146-0.rvm.k,k,k
+kxnorq V011146-0.rvm.k,k,k
+kxnorw V010146-0.rvm.k,k,k
+kxorb V110147-0.rvm.k,k,k
+kxord V111147-0.rvm.k,k,k
+kxorq V011147-0.rvm.k,k,k
+kxorw V010147-0.rvm.k,k,k
+lahf R9f
+lar L110002-0.rm.w,w|m16 L010002-0.rm.d,w|m16 L010002-0.rm.d,d L010002-0.rm.q,w|m16 L010002-0.rm.q,q
+lddqu L3100f0-0.rm.x,m128
+ldmxcsr L0100ae20.m.m32
+lea L10008d-0.rm.w,m L00008d-0.rm.d,m L00108d-0.rm.q,m
+leave Rc9
+lfence R0faee8
+lfs L1100b4-0.rm.w,m32
+lgdt L01000120.m.m
+lgs L1100b5-0.rm.w,m32
+lidt L01000130.m.m
+lkgs L31000060.m.w|m16 L31000060.m.d L31000060.m.q
+lldt L01000020.m.w|m16 L01000020.m.d L01000020.m.q
+lmsw L01000160.m.w|m16
+loadiwkey L2200dc-0.rm.x,x
+lodsb Rac
+lodsd Rad
+lodsq R48ad
+lodsw R66ad
+lsl L110003-0.rm.w,w|m16 L010003-0.rm.d,w|m16 L010003-0.rm.d,d L010003-0.rm.q,w|m16 L010003-0.rm.q,q
+ltr L01000030.m.w|m16 L01000030.m.d L01000030.m.q
+lzcnt L6100bd-0.rm.w,w|m16 L2100bd-0.rm.d,d|m32 L2110bd-0.rm.q,q|m64
+maskmovdqu L1100f7-0.rm.x,x
+maxpd L11005f-0.rm.x,m128 L11005f-0.rm.x,x
+maxps L01005f-0.rm.x,m128 L01005f-0.rm.x,x
+maxsd L31005f-0.rm.x,m64 L31005f-0.rm.x,x
+maxss L21005f-0.rm.x,m32 L21005f-0.rm.x,x
+mfence R0faef0
+minpd L11005d-0.rm.x,m128 L11005d-0.rm.x,x
+minps L01005d-0.rm.x,m128 L01005d-0.rm.x,x
+minsd L31005d-0.rm.x,m64 L31005d-0.rm.x,x
+minss L21005d-0.rm.x,m32 L21005d-0.rm.x,x
+monitor R0f01c8
+monitorx R0f01fa
+mov L000088-0.mr.b|m8,b L00008a-0.rm.b,m8 L0000b0-1.+i.b,i L100089-0.mr.w|m16,w L10008b-0.rm.w,m16 L1000b8-2.+i.w,i L000089-0.mr.d|m32,d L00008b-0.rm.d,m32 L0000b8-4.+i.d,i L001089-0.mr.q|m64,q L00108b-0.rm.q,m64 L0010c704.mi.q|m64,i L0010b8-8.+i.q,i L0000c601.mi.m8,i L1000c702.mi.m16,i L0000c704.mi.m32,i
+movapd L110028-0.rm.x,m128 L110028-0.rm.x,x L110029-0.mr.m128,x
+movaps L010028-0.rm.x,m128 L010028-0.rm.x,x L010029-0.mr.m128,x
+movbe L1200f0-0.rm.w,m16 L0200f0-0.rm.d,m32 L0210f0-0.rm.q,m64 L1200f1-0.mr.m16,w L0200f1-0.mr.m32,d L0210f1-0.mr.m64,q
+movd L000089-0.mr.d|m32,d L00008b-0.rm.d,m32 L0000b8-4.+i.d,i L11007e-0.mr.d|m32,x L11107e-0.mr.q|m64,x L11006e-0.rm.x,d|m32 L11106e-0.rm.x,q|m64 L0000c704.mi.m32,i
+movddup L310012-0.rm.x,m64 L310012-0.rm.x,x
+movdiri L0200f9-0.mr.m32,d L0210f9-0.mr.m64,q
+movdqa L11006f-0.rm.x,m128 L11006f-0.rm.x,x L11007f-0.mr.m128,x
+movdqu L21006f-0.rm.x,m128 L21006f-0.rm.x,x L21007f-0.mr.m128,x
+movhlps L010012-0.rm.x,x
+movhpd L110016-0.rm.x,m64 L110017-0.mr.m64,x
+movhps L010016-0.rm.x,m64 L010017-0.mr.m64,x
+movlhps L010016-0.rm.x,x
+movlpd L110012-0.rm.x,m64 L110013-0.mr.m64,x
+movlps L010012-0.rm.x,m64 L010013-0.mr.m64,x
+movmskpd L110050-0.rm.d,x L110050-0.rm.q,x
+movmskps L010050-0.rm.d,x L010050-0.rm.q,x
+movntdq L1100e7-0.mr.m128,x
+movntdqa L12002a-0.rm.x,m128
+movnti L0100c3-0.mr.m32,d L0110c3-0.mr.m64,q
+movntpd L11002b-0.mr.m128,x
+movntps L01002b-0.mr.m128,x
+movntsd L31002b-0.mr.m64,x
+movntss L21002b-0.mr.m32,x
+movq L001089-0.mr.q|m64,q L00108b-0.rm.q,m64 L0010c704.mi.q|m64,i L0010b8-8.+i.q,i L11107e-0.mr.q,x L11106e-0.rm.x,q L21007e-0.rm.x,m64 L21007e-0.rm.x,x L1100d6-0.mr.m64,x
+movsb Ra4 L1100be-0.rm.w,b|m8 L0100be-0.rm.d,b|m8 L0110be-0.rm.q,b|m8
+movsd L310010-0.rm.x,m64 L310010-0.rm.x,x L310011-0.mr.m64,x
+movshdup L210016-0.rm.x,m128 L210016-0.rm.x,x
+movsl L001063-0.rm.q,d|m32
+movsldup L210012-0.rm.x,m128 L210012-0.rm.x,x
+movsq R48a5
+movss L210010-0.rm.x,m32 L210010-0.rm.x,x L210011-0.mr.m32,x
+movsw R66a5 L0100bf-0.rm.d,w|m16 L0110bf-0.rm.q,w|m16
+movsx L1100be-0.rm.w,b|m8 L1100bf-0.rm.w,w|m16 L0100be-0.rm.d,b|m8 L0100bf-0.rm.d,w|m16 L000063-0.rm.d,d|m32 L0110be-0.rm.q,b|m8 L0110bf-0.rm.q,w|m16 L001063-0.rm.q,d|m32
+movsxd L100063-0.rm.w,d|m32 L000063-0.rm.d,d|m32 L001063-0.rm.q,d|m32
+movupd L110010-0.rm.x,m128 L110010-0.rm.x,x L110011-0.mr.m128,x
+movups L010010-0.rm.x,m128 L010010-0.rm.x,x L010011-0.mr.m128,x
+movw L100089-0.mr.w|m16,w L10008b-0.rm.w,m16 L1000b8-2.+i.w,i L1000c702.mi.m16,i
+movzb L1100b6-0.rm.w,b|m8 L0100b6-0.rm.d,b|m8 L0110b6-0.rm.q,b|m8
+movzw L0100b7-0.rm.d,w|m16 L0110b7-0.rm.q,w|m16
+movzx L1100b6-0.rm.w,b|m8 L1100b7-0.rm.w,w|m16 L0100b6-0.rm.d,b|m8 L0100b7-0.rm.d,w|m16 L0110b6-0.rm.q,b|m8 L0110b7-0.rm.q,w|m16
+mpsadbw L130042-1.rmi.x,x|m128,i
+mul L0000f640.m.b|m8 L1000f740.m.w|m16 L0000f740.m.d|m32 L0010f740.m.q|m64
+mulpd L110059-0.rm.x,m128 L110059-0.rm.x,x
+mulps L010059-0.rm.x,m128 L010059-0.rm.x,x
+mulsd L310059-0.rm.x,m64 L310059-0.rm.x,x
+mulss L210059-0.rm.x,m32 L210059-0.rm.x,x
+mulx V3200f6-0.rvm.d,d,d|m32 V3210f6-0.rvm.q,q,q|m64
+mwait R0f01c9
+mwaitx R0f01fb
+neg L0000f630.m.b|m8 L1000f730.m.w|m16 L0000f730.m.d|m32 L0010f730.m.q|m64
+nop R90 L11001f00.m.w|m16 L01001f00.m.d|m32 L01101f00.m.q|m64
+not L0000f620.m.b|m8 L1000f720.m.w|m16 L0000f720.m.d|m32 L0010f720.m.q|m64
+or L000008-0.mr.b|m8,b L00000a-0.rm.b,m8 L00008011.mi.b|m8,i L100009-0.mr.w|m16,w L10000b-0.rm.w,m16 L10008311.mi.w|m16,i L10008112.mi.w|m16,i L000009-0.mr.d|m32,d L00000b-0.rm.d,m32 L00008311.mi.d|m32,i L00008114.mi.d|m32,i L001009-0.mr.q|m64,q L00100b-0.rm.q,m64 L00108311.mi.q|m64,i L00108114.mi.q|m64,i
+orpd L110056-0.rm.x,m128 L110056-0.rm.x,x
+orps L010056-0.rm.x,m128 L010056-0.rm.x,x
+pabsb L12001c-0.rm.x,m128 L12001c-0.rm.x,x
+pabsd L12001e-0.rm.x,m128 L12001e-0.rm.x,x
+pabsw L12001d-0.rm.x,m128 L12001d-0.rm.x,x
+packssdw L11006b-0.rm.x,m128 L11006b-0.rm.x,x
+packsswb L110063-0.rm.x,m128 L110063-0.rm.x,x
+packusdw L12002b-0.rm.x,m128 L12002b-0.rm.x,x
+packuswb L110067-0.rm.x,m128 L110067-0.rm.x,x
+paddb L1100fc-0.rm.x,m128 L1100fc-0.rm.x,x
+paddd L1100fe-0.rm.x,m128 L1100fe-0.rm.x,x
+paddq L1100d4-0.rm.x,m128 L1100d4-0.rm.x,x
+paddsb L1100ec-0.rm.x,m128 L1100ec-0.rm.x,x
+paddsw L1100ed-0.rm.x,m128 L1100ed-0.rm.x,x
+paddusb L1100dc-0.rm.x,m128 L1100dc-0.rm.x,x
+paddusw L1100dd-0.rm.x,m128 L1100dd-0.rm.x,x
+paddw L1100fd-0.rm.x,m128 L1100fd-0.rm.x,x
+palignr L13000f-1.rmi.x,x|m128,i
+pand L1100db-0.rm.x,m128 L1100db-0.rm.x,x
+pandn L1100df-0.rm.x,m128 L1100df-0.rm.x,x
+pause Rf390
+pavgb L1100e0-0.rm.x,m128 L1100e0-0.rm.x,x
+pavgw L1100e3-0.rm.x,m128 L1100e3-0.rm.x,x
+pblendvb L120010-0.rm.x,m128 L120010-0.rm.x,x
+pblendw L13000e-1.rmi.x,x|m128,i
+pclmulqdq L130044-1.rmi.x,x|m128,i
+pcmpeqb L110074-0.rm.x,m128 L110074-0.rm.x,x
+pcmpeqd L110076-0.rm.x,m128 L110076-0.rm.x,x
+pcmpeqq L120029-0.rm.x,m128 L120029-0.rm.x,x
+pcmpeqw L110075-0.rm.x,m128 L110075-0.rm.x,x
+pcmpestri L130061-1.rmi.x,x|m128,i
+pcmpestrm L130060-1.rmi.x,x|m128,i
+pcmpgtb L110064-0.rm.x,m128 L110064-0.rm.x,x
+pcmpgtd L110066-0.rm.x,m128 L110066-0.rm.x,x
+pcmpgtq L120037-0.rm.x,m128 L120037-0.rm.x,x
+pcmpgtw L110065-0.rm.x,m128 L110065-0.rm.x,x
+pcmpistri L130063-1.rmi.x,x|m128,i
+pcmpistrm L130062-1.rmi.x,x|m128,i
+pdep V3200f5-0.rvm.d,d,d|m32 V3210f5-0.rvm.q,q,q|m64
+pext V2200f5-0.rvm.d,d,d|m32 V2210f5-0.rvm.q,q,q|m64
+pextrb L130014-1.mri.d|m8,x,i L130014-1.mri.q,x,i
+pextrd L130016-1.mri.d|m32,x,i
+pextrq L131016-1.mri.q|m64,x,i
+pextrw L1100c5-1.rmi.d,x,i L1100c5-1.rmi.q,x,i L130015-1.mri.m16,x,i
+phaddd L120002-0.rm.x,m128 L120002-0.rm.x,x
+phaddsw L120003-0.rm.x,m128 L120003-0.rm.x,x
+phaddw L120001-0.rm.x,m128 L120001-0.rm.x,x
+phminposuw L120041-0.rm.x,m128 L120041-0.rm.x,x
+phsubd L120006-0.rm.x,m128 L120006-0.rm.x,x
+phsubsw L120007-0.rm.x,m128 L120007-0.rm.x,x
+phsubw L120005-0.rm.x,m128 L120005-0.rm.x,x
+pinsrb L130020-1.rmi.x,d,i L130020-1.rmi.x,q,i
+pinsrd L130022-1.rmi.x,d|m32,i
+pinsrq L131022-1.rmi.x,q|m64,i
+pinsrw L1100c4-1.rmi.x,d,i L1100c4-1.rmi.x,q,i
+pmaddubsw L120004-0.rm.x,m128 L120004-0.rm.x,x
+pmaddwd L1100f5-0.rm.x,m128 L1100f5-0.rm.x,x
+pmaxsb L12003c-0.rm.x,m128 L12003c-0.rm.x,x
+pmaxsd L12003d-0.rm.x,m128 L12003d-0.rm.x,x
+pmaxsw L1100ee-0.rm.x,m128 L1100ee-0.rm.x,x
+pmaxub L1100de-0.rm.x,m128 L1100de-0.rm.x,x
+pmaxud L12003f-0.rm.x,m128 L12003f-0.rm.x,x
+pmaxuw L12003e-0.rm.x,m128 L12003e-0.rm.x,x
+pminsb L120038-0.rm.x,m128 L120038-0.rm.x,x
+pminsd L120039-0.rm.x,m128 L120039-0.rm.x,x
+pminsw L1100ea-0.rm.x,m128 L1100ea-0.rm.x,x
+pminub L1100da-0.rm.x,m128 L1100da-0.rm.x,x
+pminud L12003b-0.rm.x,m128 L12003b-0.rm.x,x
+pminuw L12003a-0.rm.x,m128 L12003a-0.rm.x,x
+pmovmskb L1100d7-0.rm.d,x L1100d7-0.rm.q,x
+pmovsxbd L120021-0.rm.x,m32 L120021-0.rm.x,x
+pmovsxbq L120022-0.rm.x,m16 L120022-0.rm.x,x
+pmovsxbw L120020-0.rm.x,m64 L120020-0.rm.x,x
+pmovsxdq L120025-0.rm.x,m64 L120025-0.rm.x,x
+pmovsxwd L120023-0.rm.x,m64 L120023-0.rm.x,x
+pmovsxwq L120024-0.rm.x,m32 L120024-0.rm.x,x
+pmovzxbd L120031-0.rm.x,m32 L120031-0.rm.x,x
+pmovzxbq L120032-0.rm.x,m16 L120032-0.rm.x,x
+pmovzxbw L120030-0.rm.x,m64 L120030-0.rm.x,x
+pmovzxdq L120035-0.rm.x,m64 L120035-0.rm.x,x
+pmovzxwd L120033-0.rm.x,m64 L120033-0.rm.x,x
+pmovzxwq L120034-0.rm.x,m32 L120034-0.rm.x,x
+pmuldq L120028-0.rm.x,m128 L120028-0.rm.x,x
+pmulhrsw L12000b-0.rm.x,m128 L12000b-0.rm.x,x
+pmulhuw L1100e4-0.rm.x,m128 L1100e4-0.rm.x,x
+pmulhw L1100e5-0.rm.x,m128 L1100e5-0.rm.x,x
+pmulld L120040-0.rm.x,m128 L120040-0.rm.x,x
+pmullw L1100d5-0.rm.x,m128 L1100d5-0.rm.x,x
+pmuludq L1100f4-0.rm.x,m128 L1100f4-0.rm.x,x
+pop L100058-0.+.w L000058-0.+.q L10008f00.m.m16 L00008f00.m.m64
+popcnt L6100b8-0.rm.w,w|m16 L2100b8-0.rm.d,d|m32 L2110b8-0.rm.q,q|m64
+popcntd L2100b8-0.rm.d,d|m32
+popcntq L2110b8-0.rm.q,q|m64
+popcntw L6100b8-0.rm.w,w|m16
+popfq R9d
+por L1100eb-0.rm.x,m128 L1100eb-0.rm.x,x
+prefetch L01000d00.m.m
+prefetchnta L01001800.m.m
+prefetcht0 L01001810.m.m
+prefetcht1 L01001820.m.m
+prefetcht2 L01001830.m.m
+prefetchw L01000d10.m.m
+prefetchwt1 L01000d20.m.m
+psadbw L1100f6-0.rm.x,m128 L1100f6-0.rm.x,x
+pshufb L120000-0.rm.x,m128 L120000-0.rm.x,x
+pshufd L110070-1.rmi.x,x|m128,i
+pshufhw L210070-1.rmi.x,x|m128,i
+pshuflw L310070-1.rmi.x,x|m128,i
+psignb L120008-0.rm.x,m128 L120008-0.rm.x,x
+psignd L12000a-0.rm.x,m128 L12000a-0.rm.x,x
+psignw L120009-0.rm.x,m128 L120009-0.rm.x,x
+pslld L1100f2-0.rm.x,m128 L11007261.mi.x,i L1100f2-0.rm.x,x
+pslldq L11007371.mi.x,i
+psllq L1100f3-0.rm.x,m128 L11007361.mi.x,i L1100f3-0.rm.x,x
+psllw L1100f1-0.rm.x,m128 L11007161.mi.x,i L1100f1-0.rm.x,x
+psrad L1100e2-0.rm.x,m128 L11007241.mi.x,i L1100e2-0.rm.x,x
+psraw L1100e1-0.rm.x,m128 L11007141.mi.x,i L1100e1-0.rm.x,x
+psrld L1100d2-0.rm.x,m128 L11007221.mi.x,i L1100d2-0.rm.x,x
+psrldq L11007331.mi.x,i
+psrlq L1100d3-0.rm.x,m128 L11007321.mi.x,i L1100d3-0.rm.x,x
+psrlw L1100d1-0.rm.x,m128 L11007121.mi.x,i L1100d1-0.rm.x,x
+psubb L1100f8-0.rm.x,m128 L1100f8-0.rm.x,x
+psubd L1100fa-0.rm.x,m128 L1100fa-0.rm.x,x
+psubq L1100fb-0.rm.x,m128 L1100fb-0.rm.x,x
+psubsb L1100e8-0.rm.x,m128 L1100e8-0.rm.x,x
+psubsw L1100e9-0.rm.x,m128 L1100e9-0.rm.x,x
+psubusb L1100d8-0.rm.x,m128 L1100d8-0.rm.x,x
+psubusw L1100d9-0.rm.x,m128 L1100d9-0.rm.x,x
+psubw L1100f9-0.rm.x,m128 L1100f9-0.rm.x,x
+ptest L120017-0.rm.x,m128 L120017-0.rm.x,x
+ptwrite L2100ae40.m.d|m32 L2110ae40.m.q|m64
+punpckhbw L110068-0.rm.x,m128 L110068-0.rm.x,x
+punpckhdq L11006a-0.rm.x,m128 L11006a-0.rm.x,x
+punpckhqdq L11006d-0.rm.x,m128 L11006d-0.rm.x,x
+punpckhwd L110069-0.rm.x,m128 L110069-0.rm.x,x
+punpcklbw L110060-0.rm.x,m128 L110060-0.rm.x,x
+punpckldq L110062-0.rm.x,m128 L110062-0.rm.x,x
+punpcklqdq L11006c-0.rm.x,m128 L11006c-0.rm.x,x
+punpcklwd L110061-0.rm.x,m128 L110061-0.rm.x,x
+push L100050-0.+.w L000050-0.+.q L1000ff60.m.m16 L0000ff60.m.m64 L00006a-1.i.i L000068-4.i.i
+pushfq R9c
+pxor L1100ef-0.rm.x,m128 L1100ef-0.rm.x,x
+rcl L0000d020.m.b|m8 L1000d120.m.w|m16 L0000d120.m.d|m32 L0010d120.m.q|m64 L0000c021.mi.b|m8,i L0000d220.mc.b|m8,c L1000c121.mi.w|m16,i L1000d320.mc.w|m16,c L0000c121.mi.d|m32,i L0000d320.mc.d|m32,c L0010c121.mi.q|m64,i L0010d320.mc.q|m64,c
+rcpps L010053-0.rm.x,m128 L010053-0.rm.x,x
+rcpss L210053-0.rm.x,m32 L210053-0.rm.x,x
+rcr L0000d030.m.b|m8 L1000d130.m.w|m16 L0000d130.m.d|m32 L0010d130.m.q|m64 L0000c031.mi.b|m8,i L0000d230.mc.b|m8,c L1000c131.mi.w|m16,i L1000d330.mc.w|m16,c L0000c131.mi.d|m32,i L0000d330.mc.d|m32,c L0010c131.mi.q|m64,i L0010d330.mc.q|m64,c
+rdfsbase L2100ae00.m.d L2110ae00.m.q
+rdgsbase L2100ae10.m.d L2110ae10.m.q
+rdmsr R0f32
+rdpid L2100c770.m.q
+rdpmc R0f33
+rdrand L1100c760.m.w L0100c760.m.d L0110c760.m.q
+rdseed L1100c770.m.w L0100c770.m.d L0110c770.m.q
+rdsspd L21001e10.m.d
+rdsspq L21101e10.m.q
+rdtsc R0f31
+rdtscp R0f01f9
+ret Rc3 L0000c2-2.i.i
+rol L0000d000.m.b|m8 L1000d100.m.w|m16 L0000d100.m.d|m32 L0010d100.m.q|m64 L0000c001.mi.b|m8,i L0000d200.mc.b|m8,c L1000c101.mi.w|m16,i L1000d300.mc.w|m16,c L0000c101.mi.d|m32,i L0000d300.mc.d|m32,c L0010c101.mi.q|m64,i L0010d300.mc.q|m64,c
+ror L0000d010.m.b|m8 L1000d110.m.w|m16 L0000d110.m.d|m32 L0010d110.m.q|m64 L0000c011.mi.b|m8,i L0000d210.mc.b|m8,c L1000c111.mi.w|m16,i L1000d310.mc.w|m16,c L0000c111.mi.d|m32,i L0000d310.mc.d|m32,c L0010c111.mi.q|m64,i L0010d310.mc.q|m64,c
+rorx V3300f0-1.rmi.d,d|m32,i V3310f0-1.rmi.q,q|m64,i
+roundpd L130009-1.rmi.x,x|m128,i
+roundps L130008-1.rmi.x,x|m128,i
+roundsd L13000b-1.rmi.x,x|m64,i
+roundss L13000a-1.rmi.x,x|m32,i
+rsqrtps L010052-0.rm.x,m128 L010052-0.rm.x,x
+rsqrtss L210052-0.rm.x,m32 L210052-0.rm.x,x
+rstorssp L21000150.m.m64
+sahf R9e
+sal L0000d040.m.b|m8 L1000d140.m.w|m16 L0000d140.m.d|m32 L0010d140.m.q|m64 L0000c041.mi.b|m8,i L0000d240.mc.b|m8,c L1000c141.mi.w|m16,i L1000d340.mc.w|m16,c L0000c141.mi.d|m32,i L0000d340.mc.d|m32,c L0010c141.mi.q|m64,i L0010d340.mc.q|m64,c
+sar L0000d070.m.b|m8 L1000d170.m.w|m16 L0000d170.m.d|m32 L0010d170.m.q|m64 L0000c071.mi.b|m8,i L0000d270.mc.b|m8,c L1000c171.mi.w|m16,i L1000d370.mc.w|m16,c L0000c171.mi.d|m32,i L0000d370.mc.d|m32,c L0010c171.mi.q|m64,i L0010d370.mc.q|m64,c
+sarx V2200f7-0.rmv.d,d|m32,d V2210f7-0.rmv.q,q|m64,q
+sbb L000018-0.mr.b|m8,b L00001a-0.rm.b,m8 L00008031.mi.b|m8,i L100019-0.mr.w|m16,w L10001b-0.rm.w,m16 L10008331.mi.w|m16,i L10008132.mi.w|m16,i L000019-0.mr.d|m32,d L00001b-0.rm.d,m32 L00008331.mi.d|m32,i L00008134.mi.d|m32,i L001019-0.mr.q|m64,q L00101b-0.rm.q,m64 L00108331.mi.q|m64,i L00108134.mi.q|m64,i
+scasb Rae
+scasd Raf
+scasq R48af
+scasw R66af
+senduipi L2100c760.m.q
+serialize R0f01e8
+seta L01009700.m.b|m8
+setae L01009300.m.b|m8
+setb L01009200.m.b|m8
+setbe L01009600.m.b|m8
+setc L01009200.m.b|m8
+sete L01009400.m.b|m8
+setg L01009f00.m.b|m8
+setge L01009d00.m.b|m8
+setl L01009c00.m.b|m8
+setle L01009e00.m.b|m8
+setna L01009600.m.b|m8
+setnae L01009200.m.b|m8
+setnb L01009300.m.b|m8
+setnbe L01009700.m.b|m8
+setnc L01009300.m.b|m8
+setne L01009500.m.b|m8
+setng L01009e00.m.b|m8
+setnge L01009c00.m.b|m8
+setnl L01009d00.m.b|m8
+setnle L01009f00.m.b|m8
+setno L01009100.m.b|m8
+setnp L01009b00.m.b|m8
+setns L01009900.m.b|m8
+setnz L01009500.m.b|m8
+seto L01009000.m.b|m8
+setp L01009a00.m.b|m8
+setpe L01009a00.m.b|m8
+setpo L01009b00.m.b|m8
+sets L01009800.m.b|m8
+setz L01009400.m.b|m8
+sfence R0faef8
+sgdt L01000100.m.m
+sha1msg1 L0200c9-0.rm.x,m128 L0200c9-0.rm.x,x
+sha1msg2 L0200ca-0.rm.x,m128 L0200ca-0.rm.x,x
+sha1nexte L0200c8-0.rm.x,m128 L0200c8-0.rm.x,x
+sha1rnds4 L0300cc-1.rmi.x,x|m128,i
+sha256msg1 L0200cc-0.rm.x,m128 L0200cc-0.rm.x,x
+sha256msg2 L0200cd-0.rm.x,m128 L0200cd-0.rm.x,x
+sha256rnds2 L0200cb-0.rm.x,m128 L0200cb-0.rm.x,x
+shl L0000d040.m.b|m8 L1000d140.m.w|m16 L0000d140.m.d|m32 L0010d140.m.q|m64 L0000c041.mi.b|m8,i L0000d240.mc.b|m8,c L1000c141.mi.w|m16,i L1000d340.mc.w|m16,c L0000c141.mi.d|m32,i L0000d340.mc.d|m32,c L0010c141.mi.q|m64,i L0010d340.mc.q|m64,c
+shld L1100a5-0.mr.w|m16,w L0100a5-0.mr.d|m32,d L0110a5-0.mr.q|m64,q L1100a4-1.mri.w|m16,w,i L1100a5-0.mrc.w|m16,w,c L0100a4-1.mri.d|m32,d,i L0100a5-0.mrc.d|m32,d,c L0110a4-1.mri.q|m64,q,i L0110a5-0.mrc.q|m64,q,c
+shlx V1200f7-0.rmv.d,d|m32,d V1210f7-0.rmv.q,q|m64,q
+shr L0000d050.m.b|m8 L1000d150.m.w|m16 L0000d150.m.d|m32 L0010d150.m.q|m64 L0000c051.mi.b|m8,i L0000d250.mc.b|m8,c L1000c151.mi.w|m16,i L1000d350.mc.w|m16,c L0000c151.mi.d|m32,i L0000d350.mc.d|m32,c L0010c151.mi.q|m64,i L0010d350.mc.q|m64,c
+shrd L1100ad-0.mr.w|m16,w L0100ad-0.mr.d|m32,d L0110ad-0.mr.q|m64,q L1100ac-1.mri.w|m16,w,i L1100ad-0.mrc.w|m16,w,c L0100ac-1.mri.d|m32,d,i L0100ad-0.mrc.d|m32,d,c L0110ac-1.mri.q|m64,q,i L0110ad-0.mrc.q|m64,q,c
+shrx V3200f7-0.rmv.d,d|m32,d V3210f7-0.rmv.q,q|m64,q
+shufpd L1100c6-1.rmi.x,x|m128,i
+shufps L0100c6-1.rmi.x,x|m128,i
+sidt L01000110.m.m
+sldt L11000000.m.w L01000000.m.d|m16 L01000000.m.q
+smsw L11000140.m.w L01000140.m.d|m16 L01100140.m.q
+sqrtpd L110051-0.rm.x,m128 L110051-0.rm.x,x
+sqrtps L010051-0.rm.x,m128 L010051-0.rm.x,x
+sqrtsd L310051-0.rm.x,m64 L310051-0.rm.x,x
+sqrtss L210051-0.rm.x,m32 L210051-0.rm.x,x
+stac R0f01cb
+stc Rf9
+std Rfd
+sti Rfb
+stmxcsr L0100ae30.m.m32
+stosb Raa
+stosd Rab
+stosq R48ab
+stosw R66ab
+str L11000010.m.w L01000010.m.d|m16 L01000010.m.q
+stui Rf30f01ef
+sub L000028-0.mr.b|m8,b L00002a-0.rm.b,m8 L00008051.mi.b|m8,i L100029-0.mr.w|m16,w L10002b-0.rm.w,m16 L10008351.mi.w|m16,i L10008152.mi.w|m16,i L000029-0.mr.d|m32,d L00002b-0.rm.d,m32 L00008351.mi.d|m32,i L00008154.mi.d|m32,i L001029-0.mr.q|m64,q L00102b-0.rm.q,m64 L00108351.mi.q|m64,i L00108154.mi.q|m64,i
+subpd L11005c-0.rm.x,m128 L11005c-0.rm.x,x
+subps L01005c-0.rm.x,m128 L01005c-0.rm.x,x
+subsd L31005c-0.rm.x,m64 L31005c-0.rm.x,x
+subss L21005c-0.rm.x,m32 L21005c-0.rm.x,x
+swapgs R0f01f8
+syscall R0f05
+sysenter R0f34
+test L000084-0.mr.b|m8,b L000084-0.rm.b,m8 L0000f601.mi.b|m8,i L100085-0.mr.w|m16,w L100085-0.rm.w,m16 L1000f702.mi.w|m16,i L000085-0.mr.d|m32,d L000085-0.rm.d,m32 L0000f704.mi.d|m32,i L001085-0.mr.q|m64,q L001085-0.rm.q,m64 L0010f704.mi.q|m64,i
+testui Rf30f01ed
+tzcnt L2100bc-0.rm.d,d|m32 L2110bc-0.rm.q,q|m64
+ucomisd L11002e-0.rm.x,m64 L11002e-0.rm.x,x
+ucomiss L01002e-0.rm.x,m32 L01002e-0.rm.x,x
+ud0 L1100ff-0.rm.w,w|m16 L0100ff-0.rm.d,d|m32 L0110ff-0.rm.q,q|m64
+ud1 L1100b9-0.rm.w,w|m16 L0100b9-0.rm.d,d|m32 L0110b9-0.rm.q,q|m64
+ud2 R0f0b
+ud2b L1100b9-0.rm.w,w|m16 L0100b9-0.rm.d,d|m32 L0110b9-0.rm.q,q|m64
+umonitor L2100ae60.m.q
+umwait L3100ae60.m.d
+unpckhpd L110015-0.rm.x,m128 L110015-0.rm.x,x
+unpckhps L010015-0.rm.x,m128 L010015-0.rm.x,x
+unpcklpd L110014-0.rm.x,m128 L110014-0.rm.x,x
+unpcklps L010014-0.rm.x,m128 L010014-0.rm.x,x
+urdmsr L3200f8-0.mr.q,q V3700f804.mi.q,i
+uwrmsr L2200f8-0.rm.q,q
+vaddpd V110058-0.rvm.x,x,x|m128 E111058-0.rvm.x,x,x|m128.16b8kz V110158-0.rvm.y,y,y|m256 E111158-0.rvm.y,y,y|m256.32b8kz E111258-0.rvm.z,z,z|m512.64b8Rkz
+vaddph E050058-0.rvm.x,x,x|m128.16b2kz E050158-0.rvm.y,y,y|m256.32b2kz E050258-0.rvm.z,z,z|m512.64b2Rkz
+vaddps V010058-0.rvm.x,x,x|m128 E010058-0.rvm.x,x,x|m128.16b4kz V010158-0.rvm.y,y,y|m256 E010158-0.rvm.y,y,y|m256.32b4kz E010258-0.rvm.z,z,z|m512.64b4Rkz
+vaddsd V310058-0.rvm.x,x,x|m64 E311058-0.rvm.x,x,x|m64.8Rkz
+vaddsh E250058-0.rvm.x,x,x|m16.2Rkz
+vaddss V210058-0.rvm.x,x,x|m32 E210058-0.rvm.x,x,x|m32.4Rkz
+vaddsubpd V1100d0-0.rvm.x,x,x|m128 V1101d0-0.rvm.y,y,y|m256
+vaddsubps V3100d0-0.rvm.x,x,x|m128 V3101d0-0.rvm.y,y,y|m256
+vaesdec V1200de-0.rvm.x,x,x|m128 E1200de-0.rvm.x,x,x|m128.16 V1201de-0.rvm.y,y,y|m256 E1201de-0.rvm.y,y,y|m256.32 E1202de-0.rvm.z,z,z|m512.64
+vaesdeclast V1200df-0.rvm.x,x,x|m128 E1200df-0.rvm.x,x,x|m128.16 V1201df-0.rvm.y,y,y|m256 E1201df-0.rvm.y,y,y|m256.32 E1202df-0.rvm.z,z,z|m512.64
+vaesenc V1200dc-0.rvm.x,x,x|m128 E1200dc-0.rvm.x,x,x|m128.16 V1201dc-0.rvm.y,y,y|m256 E1201dc-0.rvm.y,y,y|m256.32 E1202dc-0.rvm.z,z,z|m512.64
+vaesenclast V1200dd-0.rvm.x,x,x|m128 E1200dd-0.rvm.x,x,x|m128.16 V1201dd-0.rvm.y,y,y|m256 E1201dd-0.rvm.y,y,y|m256.32 E1202dd-0.rvm.z,z,z|m512.64
+vaesimc V1200db-0.rm.x,x|m128
+vaeskeygenassist V1300df-1.rmi.x,x|m128,i
+valignd E130003-1.rvmi.x,x,x|m128,i.16b4kz E130103-1.rvmi.y,y,y|m256,i.32b4kz E130203-1.rvmi.z,z,z|m512,i.64b4kz
+valignq E131003-1.rvmi.x,x,x|m128,i.16b8kz E131103-1.rvmi.y,y,y|m256,i.32b8kz E131203-1.rvmi.z,z,z|m512,i.64b8kz
+vandnpd V110055-0.rvm.x,x,x|m128 E111055-0.rvm.x,x,x|m128.16b8kz V110155-0.rvm.y,y,y|m256 E111155-0.rvm.y,y,y|m256.32b8kz E111255-0.rvm.z,z,z|m512.64b8kz
+vandnps V010055-0.rvm.x,x,x|m128 E010055-0.rvm.x,x,x|m128.16b4kz V010155-0.rvm.y,y,y|m256 E010155-0.rvm.y,y,y|m256.32b4kz E010255-0.rvm.z,z,z|m512.64b4kz
+vandpd V110054-0.rvm.x,x,x|m128 E111054-0.rvm.x,x,x|m128.16b8kz V110154-0.rvm.y,y,y|m256 E111154-0.rvm.y,y,y|m256.32b8kz E111254-0.rvm.z,z,z|m512.64b8kz
+vandps V010054-0.rvm.x,x,x|m128 E010054-0.rvm.x,x,x|m128.16b4kz V010154-0.rvm.y,y,y|m256 E010154-0.rvm.y,y,y|m256.32b4kz E010254-0.rvm.z,z,z|m512.64b4kz
+vbcstnebf162ps V2200b1-0.rm.x,m16 V2201b1-0.rm.y,m16
+vbcstnesh2ps V1200b1-0.rm.x,m16 V1201b1-0.rm.y,m16
+vblendmpd E121065-0.rvm.x,x,x|m128.16b8kz E121165-0.rvm.y,y,y|m256.32b8kz E121265-0.rvm.z,z,z|m512.64b8kz
+vblendmps E120065-0.rvm.x,x,x|m128.16b4kz E120165-0.rvm.y,y,y|m256.32b4kz E120265-0.rvm.z,z,z|m512.64b4kz
+vblendpd V13000d-1.rvmi.x,x,x|m128,i V13010d-1.rvmi.y,y,y|m256,i
+vblendps V13000c-1.rvmi.x,x,x|m128,i V13010c-1.rvmi.y,y,y|m256,i
+vblendvpd V13004b-0i.rvm4.x,x,x|m128,x V13014b-0i.rvm4.y,y,y|m256,y
+vblendvps V13004a-0i.rvm4.x,x,x|m128,x V13014a-0i.rvm4.y,y,y|m256,y
+vbroadcastf128 V12011a-0.rm.y,m128
+vbroadcastf32x2 E120119-0.rm.y,x|m64.8kz E120219-0.rm.z,x|m64.8kz
+vbroadcastf32x4 E12011a-0.rm.y,m128.16kz E12021a-0.rm.z,m128.16kz
+vbroadcastf32x8 E12021b-0.rm.z,m256.32kz
+vbroadcastf64x2 E12111a-0.rm.y,m128.16kz E12121a-0.rm.z,m128.16kz
+vbroadcastf64x4 E12121b-0.rm.z,m256.32kz
+vbroadcasti128 V12015a-0.rm.y,m128
+vbroadcasti32x2 E120059-0.rm.x,x|m64.8kz E120159-0.rm.y,x|m64.8kz E120259-0.rm.z,x|m64.8kz
+vbroadcasti32x4 E12015a-0.rm.y,m128.16kz E12025a-0.rm.z,m128.16kz
+vbroadcasti32x8 E12025b-0.rm.z,m256.32kz
+vbroadcasti64x2 E12115a-0.rm.y,m128.16kz E12125a-0.rm.z,m128.16kz
+vbroadcasti64x4 E12125b-0.rm.z,m256.32kz
+vbroadcastsd V120119-0.rm.y,x|m64 E121119-0.rm.y,x|m64.8kz E121219-0.rm.z,x|m64.8kz
+vbroadcastss V120018-0.rm.x,x|m32 E120018-0.rm.x,x|m32.4kz V120118-0.rm.y,x|m32 E120118-0.rm.y,x|m32.4kz E120218-0.rm.z,x|m32.4kz
+vcmppd V1100c2-1.rvmi.x,x,x|m128,i V1101c2-1.rvmi.y,y,y|m256,i E1110c2-1.rvmi.k,x,x|m128,i.16b8k E1111c2-1.rvmi.k,y,y|m256,i.32b8k E1112c2-1.rvmi.k,z,z|m512,i.64b8Sk
+vcmpph E0300c2-1.rvmi.k,x,x|m128,i.16b2k E0301c2-1.rvmi.k,y,y|m256,i.32b2k E0302c2-1.rvmi.k,z,z|m512,i.64b2Sk
+vcmpps V0100c2-1.rvmi.x,x,x|m128,i V0101c2-1.rvmi.y,y,y|m256,i E0100c2-1.rvmi.k,x,x|m128,i.16b4k E0101c2-1.rvmi.k,y,y|m256,i.32b4k E0102c2-1.rvmi.k,z,z|m512,i.64b4Sk
+vcmpsd V3100c2-1.rvmi.x,x,x|m64,i E3110c2-1.rvmi.k,x,x|m64,i.8Sk
+vcmpsh E2300c2-1.rvmi.k,x,x|m16,i.2Sk
+vcmpss V2100c2-1.rvmi.x,x,x|m32,i E2100c2-1.rvmi.k,x,x|m32,i.4Sk
+vcomisd V11002f-0.rm.x,x|m64 E11102f-0.rm.x,x|m64.8S
+vcomish E05002f-0.rm.x,x|m16.2S
+vcomiss V01002f-0.rm.x,x|m32 E01002f-0.rm.x,x|m32.4S
+vcompresspd E12108a-0.mr.x|m128,x.8kz E12118a-0.mr.y|m256,y.8kz E12128a-0.mr.z|m512,z.8kz
+vcompressps E12008a-0.mr.x|m128,x.4kz E12018a-0.mr.y|m256,y.4kz E12028a-0.mr.z|m512,z.4kz
+vcvtdq2pd V2100e6-0.rm.x,x|m64 E2100e6-0.rm.x,x|m64.8b4kz V2101e6-0.rm.y,x|m128 E2101e6-0.rm.y,x|m128.16b4kz E2102e6-0.rm.z,y|m256.32b4kz
+vcvtdq2ph E05005b-0.rm.x,x|m128.16b4kz E05015b-0.rm.x,y|m256.32b4kz E05025b-0.rm.y,z|m512.64b4Rkz
+vcvtdq2ps V01005b-0.rm.x,x|m128 E01005b-0.rm.x,x|m128.16b4kz V01015b-0.rm.y,y|m256 E01015b-0.rm.y,y|m256.32b4kz E01025b-0.rm.z,z|m512.64b4Rkz
+vcvtne2ps2bf16 E320072-0.rvm.x,x,x|m128.16b4kz E320172-0.rvm.y,y,y|m256.32b4kz E320272-0.rvm.z,z,z|m512.64b4kz
+vcvtneebf162ps V2200b0-0.rm.x,m128 V2201b0-0.rm.y,m256
+vcvtneeph2ps V1200b0-0.rm.x,m128 V1201b0-0.rm.y,m256
+vcvtneobf162ps V3200b0-0.rm.x,m128 V3201b0-0.rm.y,m256
+vcvtneoph2ps V0200b0-0.rm.x,m128 V0201b0-0.rm.y,m256
+vcvtneps2bf16 E220072-0.rm.x,x|m128.16b4kz V220072-0.rm.x,x|m128 E220172-0.rm.x,y|m256.32b4kz V220172-0.rm.x,y|m256 E220272-0.rm.y,z|m512.64b4kz
+vcvtpd2dq V3100e6-0.rm.x,x|m128 E3110e6-0.rm.x,x|m128.16b8kz V3101e6-0.rm.x,y|m256 E3111e6-0.rm.x,y|m256.32b8kz E3112e6-0.rm.y,z|m512.64b8Rkz
+vcvtpd2ph E15105a-0.rm.x,x|m128.16b8kz E15115a-0.rm.x,y|m256.32b8kz E15125a-0.rm.x,z|m512.64b8Rkz
+vcvtpd2ps V11005a-0.rm.x,x|m128 E11105a-0.rm.x,x|m128.16b8kz V11015a-0.rm.x,y|m256 E11115a-0.rm.x,y|m256.32b8kz E11125a-0.rm.y,z|m512.64b8Rkz
+vcvtpd2qq E11107b-0.rm.x,x|m128.16b8kz E11117b-0.rm.y,y|m256.32b8kz E11127b-0.rm.z,z|m512.64b8Rkz
+vcvtpd2udq E011079-0.rm.x,x|m128.16b8kz E011179-0.rm.x,y|m256.32b8kz E011279-0.rm.y,z|m512.64b8Rkz
+vcvtpd2uqq E111079-0.rm.x,x|m128.16b8kz E111179-0.rm.y,y|m256.32b8kz E111279-0.rm.z,z|m512.64b8Rkz
+vcvtph2dq E15005b-0.rm.x,x|m64.8b2kz E15015b-0.rm.y,x|m128.16b2kz E15025b-0.rm.z,y|m256.32b2Rkz
+vcvtph2pd E05005a-0.rm.x,x|m32.4kz E05015a-0.rm.y,x|m64.8b2kz E05025a-0.rm.z,x|m128.16b2Skz
+vcvtph2ps V120013-0.rm.x,x|m64 E120013-0.rm.x,x|m64.8kz V120113-0.rm.y,x|m128 E120113-0.rm.y,x|m128.16kz E120213-0.rm.z,y|m256.32Skz
+vcvtph2psx E160013-0.rm.x,x|m64.8b2kz E160113-0.rm.y,x|m128.16b2kz E160213-0.rm.z,y|m256.32b2Skz
+vcvtph2qq E15007b-0.rm.x,x|m32.4kz E15017b-0.rm.y,x|m64.8b2kz E15027b-0.rm.z,x|m128.16b2Rkz
+vcvtph2udq E050079-0.rm.x,x|m64.8b2kz E050179-0.rm.y,x|m128.16b2kz E050279-0.rm.z,y|m256.32b2Rkz
+vcvtph2uqq E150079-0.rm.x,x|m32.4kz E150179-0.rm.y,x|m64.8b2kz E150279-0.rm.z,x|m128.16b2Rkz
+vcvtph2uw E05007d-0.rm.x,x|m128.16b2kz E05017d-0.rm.y,y|m256.32b2kz E05027d-0.rm.z,z|m512.64b2Rkz
+vcvtph2w E15007d-0.rm.x,x|m128.16b2kz E15017d-0.rm.y,y|m256.32b2kz E15027d-0.rm.z,z|m512.64b2Rkz
+vcvtps2dq V11005b-0.rm.x,x|m128 E11005b-0.rm.x,x|m128.16b4kz V11015b-0.rm.y,y|m256 E11015b-0.rm.y,y|m256.32b4kz E11025b-0.rm.z,z|m512.64b4Rkz
+vcvtps2pd V01005a-0.rm.x,x|m64 E01005a-0.rm.x,x|m64.8b4kz V01015a-0.rm.y,x|m128 E01015a-0.rm.y,x|m128.16b4kz E01025a-0.rm.z,y|m256.32b4Skz
+vcvtps2ph V13001d-1.mri.x|m64,x,i E13001d-1.mri.x|m64,x,i.8kz V13011d-1.mri.x|m128,y,i E13011d-1.mri.x|m128,y,i.16kz E13021d-1.mri.y|m256,z,i.32Skz
+vcvtps2phx E15001d-0.rm.x,x|m128.16b4kz E15011d-0.rm.x,y|m256.32b4kz E15021d-0.rm.y,z|m512.64b4Rkz
+vcvtps2qq E11007b-0.rm.x,x|m64.8b4kz E11017b-0.rm.y,x|m128.16b4kz E11027b-0.rm.z,y|m256.32b4Rkz
+vcvtps2udq E010079-0.rm.x,x|m128.16b4kz E010179-0.rm.y,y|m256.32b4kz E010279-0.rm.z,z|m512.64b4Rkz
+vcvtps2uqq E110079-0.rm.x,x|m64.8b4kz E110179-0.rm.y,x|m128.16b4kz E110279-0.rm.z,y|m256.32b4Rkz
+vcvtqq2pd E2110e6-0.rm.x,x|m128.16b8kz E2111e6-0.rm.y,y|m256.32b8kz E2112e6-0.rm.z,z|m512.64b8Rkz
+vcvtqq2ph E05105b-0.rm.x,x|m128.16b8kz E05115b-0.rm.x,y|m256.32b8kz E05125b-0.rm.x,z|m512.64b8Rkz
+vcvtqq2ps E01105b-0.rm.x,x|m128.16b8kz E01115b-0.rm.x,y|m256.32b8kz E01125b-0.rm.y,z|m512.64b8Rkz
+vcvtsd2sh E35105a-0.rvm.x,x,x|m64.8Rkz
+vcvtsd2si V31002d-0.rm.d,x|m64 E31002d-0.rm.d,x|m64.8R V31102d-0.rm.q,x|m64 E31102d-0.rm.q,x|m64.8R
+vcvtsd2ss V31005a-0.rvm.x,x,x|m64 E31105a-0.rvm.x,x,x|m64.8Rkz
+vcvtsd2usi E310079-0.rm.d,x|m64.8R E311079-0.rm.q,x|m64.8R
+vcvtsh2sd E25005a-0.rvm.x,x,x|m16.2Skz
+vcvtsh2si E25002d-0.rm.d,x|m16.2R E25102d-0.rm.q,x|m16.2R
+vcvtsh2ss E060013-0.rvm.x,x,x|m16.2Skz
+vcvtsh2usi E250079-0.rm.d,x|m16.2R E251079-0.rm.q,x|m16.2R
+vcvtsi2sd V31002a-0.rvm.x,x,d|m32 E31002a-0.rvm.x,x,d|m32.4 V31102a-0.rvm.x,x,q|m64 E31102a-0.rvm.x,x,q|m64.8R
+vcvtsi2sh E25002a-0.rvm.x,x,d|m32.4R E25102a-0.rvm.x,x,q|m64.8R
+vcvtsi2ss V21002a-0.rvm.x,x,d|m32 E21002a-0.rvm.x,x,d|m32.4R V21102a-0.rvm.x,x,q|m64 E21102a-0.rvm.x,x,q|m64.8R
+vcvtss2sd V21005a-0.rvm.x,x,x|m32 E21005a-0.rvm.x,x,x|m32.4Skz
+vcvtss2sh E05001d-0.rvm.x,x,x|m32.4Rkz
+vcvtss2si V21002d-0.rm.d,x|m32 E21002d-0.rm.d,x|m32.4R V21102d-0.rm.q,x|m32 E21102d-0.rm.q,x|m32.4R
+vcvtss2usi E210079-0.rm.d,x|m32.4R E211079-0.rm.q,x|m32.4R
+vcvttpd2dq V1100e6-0.rm.x,x|m128 E1110e6-0.rm.x,x|m128.16b8kz V1101e6-0.rm.x,y|m256 E1111e6-0.rm.x,y|m256.32b8kz E1112e6-0.rm.y,z|m512.64b8Skz
+vcvttpd2qq E11107a-0.rm.x,x|m128.16b8kz E11117a-0.rm.y,y|m256.32b8kz E11127a-0.rm.z,z|m512.64b8Skz
+vcvttpd2udq E011078-0.rm.x,x|m128.16b8kz E011178-0.rm.x,y|m256.32b8kz E011278-0.rm.y,z|m512.64b8Skz
+vcvttpd2uqq E111078-0.rm.x,x|m128.16b8kz E111178-0.rm.y,y|m256.32b8kz E111278-0.rm.z,z|m512.64b8Skz
+vcvttph2dq E25005b-0.rm.x,x|m64.8b2kz E25015b-0.rm.y,x|m128.16b2kz E25025b-0.rm.z,y|m256.32b2Skz
+vcvttph2qq E15007a-0.rm.x,x|m32.4kz E15017a-0.rm.y,x|m64.8b2kz E15027a-0.rm.z,x|m128.16b2Skz
+vcvttph2udq E050078-0.rm.x,x|m64.8b2kz E050178-0.rm.y,x|m128.16b2kz E050278-0.rm.z,y|m256.32b2Skz
+vcvttph2uqq E150078-0.rm.x,x|m32.4kz E150178-0.rm.y,x|m64.8b2kz E150278-0.rm.z,x|m128.16b2Skz
+vcvttph2uw E05007c-0.rm.x,x|m128.16b2kz E05017c-0.rm.y,y|m256.32b2kz E05027c-0.rm.z,z|m512.64b2Skz
+vcvttph2w E15007c-0.rm.x,x|m128.16b2kz E15017c-0.rm.y,y|m256.32b2kz E15027c-0.rm.z,z|m512.64b2Skz
+vcvttps2dq V21005b-0.rm.x,x|m128 E21005b-0.rm.x,x|m128.16b4kz V21015b-0.rm.x,y|m256 V21015b-0.rm.y,x|m128 V21015b-0.rm.y,y|m256 E21015b-0.rm.y,y|m256.32b4kz E21025b-0.rm.z,z|m512.64b4Skz
+vcvttps2qq E11007a-0.rm.x,x|m64.8b4kz E11017a-0.rm.y,x|m128.16b4kz E11027a-0.rm.z,y|m256.32b4Skz
+vcvttps2udq E010078-0.rm.x,x|m128.16b4kz E010178-0.rm.y,y|m256.32b4kz E010278-0.rm.z,z|m512.64b4Skz
+vcvttps2uqq E110078-0.rm.x,x|m64.8b4kz E110178-0.rm.y,x|m128.16b4kz E110278-0.rm.z,y|m256.32b4Skz
+vcvttsd2si V31002c-0.rm.d,x|m64 E31002c-0.rm.d,x|m64.8S V31102c-0.rm.q,x|m64 E31102c-0.rm.q,x|m64.8S
+vcvttsd2usi E310078-0.rm.d,x|m64.8S E311078-0.rm.q,x|m64.8S
+vcvttsh2si E25002c-0.rm.d,x|m16.2S E25102c-0.rm.q,x|m16.2S
+vcvttsh2usi E250078-0.rm.d,x|m16.2S E251078-0.rm.q,x|m16.2S
+vcvttss2si V21002c-0.rm.d,x|m32 E21002c-0.rm.d,x|m32.4S V21102c-0.rm.q,x|m32 E21102c-0.rm.q,x|m32.4S
+vcvttss2usi E210078-0.rm.d,x|m32.4S E211078-0.rm.q,x|m32.4S
+vcvtudq2pd E21007a-0.rm.x,x|m64.8b4kz E21017a-0.rm.y,x|m128.16b4kz E21027a-0.rm.z,y|m256.32b4kz
+vcvtudq2ph E35007a-0.rm.x,x|m128.16b4kz E35017a-0.rm.x,y|m256.32b4kz E35027a-0.rm.y,z|m512.64b4Rkz
+vcvtudq2ps E31007a-0.rm.x,x|m128.16b4kz E31017a-0.rm.y,y|m256.32b4kz E31027a-0.rm.z,z|m512.64b4Rkz
+vcvtuqq2pd E21107a-0.rm.x,x|m128.16b8kz E21117a-0.rm.y,y|m256.32b8kz E21127a-0.rm.z,z|m512.64b8Rkz
+vcvtuqq2ph E35107a-0.rm.x,x|m128.16b8kz E35117a-0.rm.x,y|m256.32b8kz E35127a-0.rm.x,z|m512.64b8Rkz
+vcvtuqq2ps E31107a-0.rm.x,x|m128.16b8kz E31117a-0.rm.x,y|m256.32b8kz E31127a-0.rm.y,z|m512.64b8Rkz
+vcvtusi2sd E31007b-0.rvm.x,x,d|m32.4 E31107b-0.rvm.x,x,q|m64.8R
+vcvtusi2sh E25007b-0.rvm.x,x,d|m32.4R E25107b-0.rvm.x,x,q|m64.8R
+vcvtusi2ss E21007b-0.rvm.x,x,d|m32.4R E21107b-0.rvm.x,x,q|m64.8R
+vcvtuw2ph E35007d-0.rm.x,x|m128.16b2kz E35017d-0.rm.y,y|m256.32b2kz E35027d-0.rm.z,z|m512.64b2Rkz
+vcvtw2ph E25007d-0.rm.x,x|m128.16b2kz E25017d-0.rm.y,y|m256.32b2kz E25027d-0.rm.z,z|m512.64b2Rkz
+vdbpsadbw E130042-1.rvmi.x,x,x|m128,i.16kz E130142-1.rvmi.y,y,y|m256,i.32kz E130242-1.rvmi.z,z,z|m512,i.64kz
+vdivpd V11005e-0.rvm.x,x,x|m128 E11105e-0.rvm.x,x,x|m128.16b8kz V11015e-0.rvm.y,y,y|m256 E11115e-0.rvm.y,y,y|m256.32b8kz E11125e-0.rvm.z,z,z|m512.64b8Rkz
+vdivph E05005e-0.rvm.x,x,x|m128.16b2kz E05015e-0.rvm.y,y,y|m256.32b2kz E05025e-0.rvm.z,z,z|m512.64b2Rkz
+vdivps V01005e-0.rvm.x,x,x|m128 E01005e-0.rvm.x,x,x|m128.16b4kz V01015e-0.rvm.y,y,y|m256 E01015e-0.rvm.y,y,y|m256.32b4kz E01025e-0.rvm.z,z,z|m512.64b4Rkz
+vdivsd V31005e-0.rvm.x,x,x|m64 E31105e-0.rvm.x,x,x|m64.8Rkz
+vdivsh E25005e-0.rvm.x,x,x|m16.2Rkz
+vdivss V21005e-0.rvm.x,x,x|m32 E21005e-0.rvm.x,x,x|m32.4Rkz
+vdpbf16ps E220052-0.rvm.x,x,x|m128.16b4kz E220152-0.rvm.y,y,y|m256.32b4kz E220252-0.rvm.z,z,z|m512.64b4kz
+vdppd V130041-1.rvmi.x,x,x|m128,i
+vdpps V130040-1.rvmi.x,x,x|m128,i V130140-1.rvmi.y,y,y|m256,i
+verr L01000040.m.m16
+verw L01000050.m.m16
+vexp2pd E1212c8-0.rm.z,z|m512.64b8Skz
+vexp2ps E1202c8-0.rm.z,z|m512.64b4Skz
+vexpandpd E121088-0.rm.x,x|m128.8kz E121188-0.rm.y,y|m256.8kz E121288-0.rm.z,z|m512.8kz
+vexpandps E120088-0.rm.x,x|m128.4kz E120188-0.rm.y,y|m256.4kz E120288-0.rm.z,z|m512.4kz
+vextractf128 V130119-1.mri.x|m128,y,i
+vextractf32x4 E130119-1.mri.x|m128,y,i.16kz E130219-1.mri.x|m128,z,i.16kz
+vextractf32x8 E13021b-1.mri.y|m256,z,i.32kz
+vextractf64x2 E131119-1.mri.x|m128,y,i.16kz E131219-1.mri.x|m128,z,i.16kz
+vextractf64x4 E13121b-1.mri.y|m256,z,i.32kz
+vextracti128 V130139-1.mri.x|m128,y,i
+vextracti32x4 E130139-1.mri.x|m128,y,i.16kz E130239-1.mri.x|m128,z,i.16kz
+vextracti32x8 E13023b-1.mri.y|m256,z,i.32kz
+vextracti64x2 E131139-1.mri.x|m128,y,i.16kz E131239-1.mri.x|m128,z,i.16kz
+vextracti64x4 E13123b-1.mri.y|m256,z,i.32kz
+vextractps V130017-1.mri.d|m32,x,i E130017-1.mri.d|m32,x,i.4 V130017-1.mri.q,x,i E130017-1.mri.q,x,i.1
+vfcmaddcph E360056-0.rvm.x,x,x|m128.16b4kz E360156-0.rvm.y,y,y|m256.32b4kz E360256-0.rvm.z,z,z|m512.64b4Rkz
+vfcmaddcsh E360057-0.rvm.x,x,x|m32.4Rkz
+vfcmulcph E3600d6-0.rvm.x,x,x|m128.16b4kz E3601d6-0.rvm.y,y,y|m256.32b4kz E3602d6-0.rvm.z,z,z|m512.64b4Rkz
+vfcmulcsh E3600d7-0.rvm.x,x,x|m32.4Rkz
+vfixupimmpd E131054-1.rvmi.x,x,x|m128,i.16b8kz E131154-1.rvmi.y,y,y|m256,i.32b8kz E131254-1.rvmi.z,z,z|m512,i.64b8Skz
+vfixupimmps E130054-1.rvmi.x,x,x|m128,i.16b4kz E130154-1.rvmi.y,y,y|m256,i.32b4kz E130254-1.rvmi.z,z,z|m512,i.64b4Skz
+vfixupimmsd E131055-1.rvmi.x,x,x|m64,i.8Skz
+vfixupimmss E130055-1.rvmi.x,x,x|m32,i.4Skz
+vfmadd132pd V121098-0.rvm.x,x,x|m128 E121098-0.rvm.x,x,x|m128.16b8kz V121198-0.rvm.y,y,y|m256 E121198-0.rvm.y,y,y|m256.32b8kz E121298-0.rvm.z,z,z|m512.64b8Rkz
+vfmadd132ph E160098-0.rvm.x,x,x|m128.16b2kz E160198-0.rvm.y,y,y|m256.32b2kz E160298-0.rvm.z,z,z|m512.64b2Rkz
+vfmadd132ps V120098-0.rvm.x,x,x|m128 E120098-0.rvm.x,x,x|m128.16b4kz V120198-0.rvm.y,y,y|m256 E120198-0.rvm.y,y,y|m256.32b4kz E120298-0.rvm.z,z,z|m512.64b4Rkz
+vfmadd132sd V121099-0.rvm.x,x,x|m64 E121099-0.rvm.x,x,x|m64.8Rkz
+vfmadd132sh E160099-0.rvm.x,x,x|m16.2Rkz
+vfmadd132ss V120099-0.rvm.x,x,x|m32 E120099-0.rvm.x,x,x|m32.4Rkz
+vfmadd213pd V1210a8-0.rvm.x,x,x|m128 E1210a8-0.rvm.x,x,x|m128.16b8kz V1211a8-0.rvm.y,y,y|m256 E1211a8-0.rvm.y,y,y|m256.32b8kz E1212a8-0.rvm.z,z,z|m512.64b8Rkz
+vfmadd213ph E1600a8-0.rvm.x,x,x|m128.16b2kz E1601a8-0.rvm.y,y,y|m256.32b2kz E1602a8-0.rvm.z,z,z|m512.64b2Rkz
+vfmadd213ps V1200a8-0.rvm.x,x,x|m128 E1200a8-0.rvm.x,x,x|m128.16b4kz V1201a8-0.rvm.y,y,y|m256 E1201a8-0.rvm.y,y,y|m256.32b4kz E1202a8-0.rvm.z,z,z|m512.64b4Rkz
+vfmadd213sd V1210a9-0.rvm.x,x,x|m64 E1210a9-0.rvm.x,x,x|m64.8Rkz
+vfmadd213sh E1600a9-0.rvm.x,x,x|m16.2Rkz
+vfmadd213ss V1200a9-0.rvm.x,x,x|m32 E1200a9-0.rvm.x,x,x|m32.4Rkz
+vfmadd231pd V1210b8-0.rvm.x,x,x|m128 E1210b8-0.rvm.x,x,x|m128.16b8kz V1211b8-0.rvm.y,y,y|m256 E1211b8-0.rvm.y,y,y|m256.32b8kz E1212b8-0.rvm.z,z,z|m512.64b8Rkz
+vfmadd231ph E1600b8-0.rvm.x,x,x|m128.16b2kz E1601b8-0.rvm.y,y,y|m256.32b2kz E1602b8-0.rvm.z,z,z|m512.64b2Rkz
+vfmadd231ps V1200b8-0.rvm.x,x,x|m128 E1200b8-0.rvm.x,x,x|m128.16b4kz V1201b8-0.rvm.y,y,y|m256 E1201b8-0.rvm.y,y,y|m256.32b4kz E1202b8-0.rvm.z,z,z|m512.64b4Rkz
+vfmadd231sd V1210b9-0.rvm.x,x,x|m64 E1210b9-0.rvm.x,x,x|m64.8Rkz
+vfmadd231sh E1600b9-0.rvm.x,x,x|m16.2Rkz
+vfmadd231ss V1200b9-0.rvm.x,x,x|m32 E1200b9-0.rvm.x,x,x|m32.4Rkz
+vfmaddcph E260056-0.rvm.x,x,x|m128.16b4kz E260156-0.rvm.y,y,y|m256.32b4kz E260256-0.rvm.z,z,z|m512.64b4Rkz
+vfmaddcsh E260057-0.rvm.x,x,x|m32.4Rkz
+vfmaddpd V131069-0i.rv4m.x,x,x,x V130069-0i.rvm4.x,x,m128,x V131169-0i.rv4m.y,y,y,y V130169-0i.rvm4.y,y,m256,y
+vfmaddps V131068-0i.rv4m.x,x,x,x V130068-0i.rvm4.x,x,m128,x V131168-0i.rv4m.y,y,y,y V130168-0i.rvm4.y,y,m256,y
+vfmaddsd V13106b-0i.rv4m.x,x,x,x V13006b-0i.rvm4.x,x,m64,x
+vfmaddss V13106a-0i.rv4m.x,x,x,x V13006a-0i.rvm4.x,x,m32,x
+vfmaddsub132pd V121096-0.rvm.x,x,x|m128 E121096-0.rvm.x,x,x|m128.16b8kz V121196-0.rvm.y,y,y|m256 E121196-0.rvm.y,y,y|m256.32b8kz E121296-0.rvm.z,z,z|m512.64b8Rkz
+vfmaddsub132ph E160096-0.rvm.x,x,x|m128.16b2kz E160196-0.rvm.y,y,y|m256.32b2kz E160296-0.rvm.z,z,z|m512.64b2Rkz
+vfmaddsub132ps V120096-0.rvm.x,x,x|m128 E120096-0.rvm.x,x,x|m128.16b4kz V120196-0.rvm.y,y,y|m256 E120196-0.rvm.y,y,y|m256.32b4kz E120296-0.rvm.z,z,z|m512.64b4Rkz
+vfmaddsub213pd V1210a6-0.rvm.x,x,x|m128 E1210a6-0.rvm.x,x,x|m128.16b8kz V1211a6-0.rvm.y,y,y|m256 E1211a6-0.rvm.y,y,y|m256.32b8kz E1212a6-0.rvm.z,z,z|m512.64b8Rkz
+vfmaddsub213ph E1600a6-0.rvm.x,x,x|m128.16b2kz E1601a6-0.rvm.y,y,y|m256.32b2kz E1602a6-0.rvm.z,z,z|m512.64b2Rkz
+vfmaddsub213ps V1200a6-0.rvm.x,x,x|m128 E1200a6-0.rvm.x,x,x|m128.16b4kz V1201a6-0.rvm.y,y,y|m256 E1201a6-0.rvm.y,y,y|m256.32b4kz E1202a6-0.rvm.z,z,z|m512.64b4Rkz
+vfmaddsub231pd V1210b6-0.rvm.x,x,x|m128 E1210b6-0.rvm.x,x,x|m128.16b8kz V1211b6-0.rvm.y,y,y|m256 E1211b6-0.rvm.y,y,y|m256.32b8kz E1212b6-0.rvm.z,z,z|m512.64b8Rkz
+vfmaddsub231ph E1600b6-0.rvm.x,x,x|m128.16b2kz E1601b6-0.rvm.y,y,y|m256.32b2kz E1602b6-0.rvm.z,z,z|m512.64b2Rkz
+vfmaddsub231ps V1200b6-0.rvm.x,x,x|m128 E1200b6-0.rvm.x,x,x|m128.16b4kz V1201b6-0.rvm.y,y,y|m256 E1201b6-0.rvm.y,y,y|m256.32b4kz E1202b6-0.rvm.z,z,z|m512.64b4Rkz
+vfmaddsubpd V13105d-0i.rv4m.x,x,x,x V13005d-0i.rvm4.x,x,m128,x V13115d-0i.rv4m.y,y,y,y V13015d-0i.rvm4.y,y,m256,y
+vfmaddsubps V13105c-0i.rv4m.x,x,x,x V13005c-0i.rvm4.x,x,m128,x V13115c-0i.rv4m.y,y,y,y V13015c-0i.rvm4.y,y,m256,y
+vfmsub132pd V12109a-0.rvm.x,x,x|m128 E12109a-0.rvm.x,x,x|m128.16b8kz V12119a-0.rvm.y,y,y|m256 E12119a-0.rvm.y,y,y|m256.32b8kz E12129a-0.rvm.z,z,z|m512.64b8Rkz
+vfmsub132ph E16009a-0.rvm.x,x,x|m128.16b2kz E16019a-0.rvm.y,y,y|m256.32b2kz E16029a-0.rvm.z,z,z|m512.64b2Rkz
+vfmsub132ps V12009a-0.rvm.x,x,x|m128 E12009a-0.rvm.x,x,x|m128.16b4kz V12019a-0.rvm.y,y,y|m256 E12019a-0.rvm.y,y,y|m256.32b4kz E12029a-0.rvm.z,z,z|m512.64b4Rkz
+vfmsub132sd V12109b-0.rvm.x,x,x|m64 E12109b-0.rvm.x,x,x|m64.8Rkz
+vfmsub132sh E16009b-0.rvm.x,x,x|m16.2Rkz
+vfmsub132ss V12009b-0.rvm.x,x,x|m32 E12009b-0.rvm.x,x,x|m32.4Rkz
+vfmsub213pd V1210aa-0.rvm.x,x,x|m128 E1210aa-0.rvm.x,x,x|m128.16b8kz V1211aa-0.rvm.y,y,y|m256 E1211aa-0.rvm.y,y,y|m256.32b8kz E1212aa-0.rvm.z,z,z|m512.64b8Rkz
+vfmsub213ph E1600aa-0.rvm.x,x,x|m128.16b2kz E1601aa-0.rvm.y,y,y|m256.32b2kz E1602aa-0.rvm.z,z,z|m512.64b2Rkz
+vfmsub213ps V1200aa-0.rvm.x,x,x|m128 E1200aa-0.rvm.x,x,x|m128.16b4kz V1201aa-0.rvm.y,y,y|m256 E1201aa-0.rvm.y,y,y|m256.32b4kz E1202aa-0.rvm.z,z,z|m512.64b4Rkz
+vfmsub213sd V1210ab-0.rvm.x,x,x|m64 E1210ab-0.rvm.x,x,x|m64.8Rkz
+vfmsub213sh E1600ab-0.rvm.x,x,x|m16.2Rkz
+vfmsub213ss V1200ab-0.rvm.x,x,x|m32 E1200ab-0.rvm.x,x,x|m32.4Rkz
+vfmsub231pd V1210ba-0.rvm.x,x,x|m128 E1210ba-0.rvm.x,x,x|m128.16b8kz V1211ba-0.rvm.y,y,y|m256 E1211ba-0.rvm.y,y,y|m256.32b8kz E1212ba-0.rvm.z,z,z|m512.64b8Rkz
+vfmsub231ph E1600ba-0.rvm.x,x,x|m128.16b2kz E1601ba-0.rvm.y,y,y|m256.32b2kz E1602ba-0.rvm.z,z,z|m512.64b2Rkz
+vfmsub231ps V1200ba-0.rvm.x,x,x|m128 E1200ba-0.rvm.x,x,x|m128.16b4kz V1201ba-0.rvm.y,y,y|m256 E1201ba-0.rvm.y,y,y|m256.32b4kz E1202ba-0.rvm.z,z,z|m512.64b4Rkz
+vfmsub231sd V1210bb-0.rvm.x,x,x|m64 E1210bb-0.rvm.x,x,x|m64.8Rkz
+vfmsub231sh E1600bb-0.rvm.x,x,x|m16.2Rkz
+vfmsub231ss V1200bb-0.rvm.x,x,x|m32 E1200bb-0.rvm.x,x,x|m32.4Rkz
+vfmsubadd132pd V121097-0.rvm.x,x,x|m128 E121097-0.rvm.x,x,x|m128.16b8kz V121197-0.rvm.y,y,y|m256 E121197-0.rvm.y,y,y|m256.32b8kz E121297-0.rvm.z,z,z|m512.64b8Rkz
+vfmsubadd132ph E160097-0.rvm.x,x,x|m128.16b2kz E160197-0.rvm.y,y,y|m256.32b2kz E160297-0.rvm.z,z,z|m512.64b2Rkz
+vfmsubadd132ps V120097-0.rvm.x,x,x|m128 E120097-0.rvm.x,x,x|m128.16b4kz V120197-0.rvm.y,y,y|m256 E120197-0.rvm.y,y,y|m256.32b4kz E120297-0.rvm.z,z,z|m512.64b4Rkz
+vfmsubadd213pd V1210a7-0.rvm.x,x,x|m128 E1210a7-0.rvm.x,x,x|m128.16b8kz V1211a7-0.rvm.y,y,y|m256 E1211a7-0.rvm.y,y,y|m256.32b8kz E1212a7-0.rvm.z,z,z|m512.64b8Rkz
+vfmsubadd213ph E1600a7-0.rvm.x,x,x|m128.16b2kz E1601a7-0.rvm.y,y,y|m256.32b2kz E1602a7-0.rvm.z,z,z|m512.64b2Rkz
+vfmsubadd213ps V1200a7-0.rvm.x,x,x|m128 E1200a7-0.rvm.x,x,x|m128.16b4kz V1201a7-0.rvm.y,y,y|m256 E1201a7-0.rvm.y,y,y|m256.32b4kz E1202a7-0.rvm.z,z,z|m512.64b4Rkz
+vfmsubadd231pd V1210b7-0.rvm.x,x,x|m128 E1210b7-0.rvm.x,x,x|m128.16b8kz V1211b7-0.rvm.y,y,y|m256 E1211b7-0.rvm.y,y,y|m256.32b8kz E1212b7-0.rvm.z,z,z|m512.64b8Rkz
+vfmsubadd231ph E1600b7-0.rvm.x,x,x|m128.16b2kz E1601b7-0.rvm.y,y,y|m256.32b2kz E1602b7-0.rvm.z,z,z|m512.64b2Rkz
+vfmsubadd231ps V1200b7-0.rvm.x,x,x|m128 E1200b7-0.rvm.x,x,x|m128.16b4kz V1201b7-0.rvm.y,y,y|m256 E1201b7-0.rvm.y,y,y|m256.32b4kz E1202b7-0.rvm.z,z,z|m512.64b4Rkz
+vfmsubaddpd V13105f-0i.rv4m.x,x,x,x V13005f-0i.rvm4.x,x,m128,x V13115f-0i.rv4m.y,y,y,y V13015f-0i.rvm4.y,y,m256,y
+vfmsubaddps V13105e-0i.rv4m.x,x,x,x V13005e-0i.rvm4.x,x,m128,x V13115e-0i.rv4m.y,y,y,y V13015e-0i.rvm4.y,y,m256,y
+vfmsubpd V13106d-0i.rv4m.x,x,x,x V13006d-0i.rvm4.x,x,m128,x V13116d-0i.rv4m.y,y,y,y V13016d-0i.rvm4.y,y,m256,y
+vfmsubps V13106c-0i.rv4m.x,x,x,x V13006c-0i.rvm4.x,x,m128,x V13116c-0i.rv4m.y,y,y,y V13016c-0i.rvm4.y,y,m256,y
+vfmsubsd V13106f-0i.rv4m.x,x,x,x V13006f-0i.rvm4.x,x,m64,x
+vfmsubss V13106e-0i.rv4m.x,x,x,x V13006e-0i.rvm4.x,x,m32,x
+vfmulcph E2600d6-0.rvm.x,x,x|m128.16b4kz E2601d6-0.rvm.y,y,y|m256.32b4kz E2602d6-0.rvm.z,z,z|m512.64b4Rkz
+vfmulcsh E2600d7-0.rvm.x,x,x|m32.4Rkz
+vfnmadd132pd V12109c-0.rvm.x,x,x|m128 E12109c-0.rvm.x,x,x|m128.16b8kz V12119c-0.rvm.y,y,y|m256 E12119c-0.rvm.y,y,y|m256.32b8kz E12129c-0.rvm.z,z,z|m512.64b8Rkz
+vfnmadd132ph E16009c-0.rvm.x,x,x|m128.16b2kz E16019c-0.rvm.y,y,y|m256.32b2kz E16029c-0.rvm.z,z,z|m512.64b2Rkz
+vfnmadd132ps V12009c-0.rvm.x,x,x|m128 E12009c-0.rvm.x,x,x|m128.16b4kz V12019c-0.rvm.y,y,y|m256 E12019c-0.rvm.y,y,y|m256.32b4kz E12029c-0.rvm.z,z,z|m512.64b4Rkz
+vfnmadd132sd V12109d-0.rvm.x,x,x|m64 E12109d-0.rvm.x,x,x|m64.8Rkz
+vfnmadd132sh E16009d-0.rvm.x,x,x|m16.2Rkz
+vfnmadd132ss V12009d-0.rvm.x,x,x|m32 E12009d-0.rvm.x,x,x|m32.4Rkz
+vfnmadd213pd V1210ac-0.rvm.x,x,x|m128 E1210ac-0.rvm.x,x,x|m128.16b8kz V1211ac-0.rvm.y,y,y|m256 E1211ac-0.rvm.y,y,y|m256.32b8kz E1212ac-0.rvm.z,z,z|m512.64b8Rkz
+vfnmadd213ph E1600ac-0.rvm.x,x,x|m128.16b2kz E1601ac-0.rvm.y,y,y|m256.32b2kz E1602ac-0.rvm.z,z,z|m512.64b2Rkz
+vfnmadd213ps V1200ac-0.rvm.x,x,x|m128 E1200ac-0.rvm.x,x,x|m128.16b4kz V1201ac-0.rvm.y,y,y|m256 E1201ac-0.rvm.y,y,y|m256.32b4kz E1202ac-0.rvm.z,z,z|m512.64b4Rkz
+vfnmadd213sd V1210ad-0.rvm.x,x,x|m64 E1210ad-0.rvm.x,x,x|m64.8Rkz
+vfnmadd213sh E1600ad-0.rvm.x,x,x|m16.2Rkz
+vfnmadd213ss V1200ad-0.rvm.x,x,x|m32 E1200ad-0.rvm.x,x,x|m32.4Rkz
+vfnmadd231pd V1210bc-0.rvm.x,x,x|m128 E1210bc-0.rvm.x,x,x|m128.16b8kz V1211bc-0.rvm.y,y,y|m256 E1211bc-0.rvm.y,y,y|m256.32b8kz E1212bc-0.rvm.z,z,z|m512.64b8Rkz
+vfnmadd231ph E1600bc-0.rvm.x,x,x|m128.16b2kz E1601bc-0.rvm.y,y,y|m256.32b2kz E1602bc-0.rvm.z,z,z|m512.64b2Rkz
+vfnmadd231ps V1200bc-0.rvm.x,x,x|m128 E1200bc-0.rvm.x,x,x|m128.16b4kz V1201bc-0.rvm.y,y,y|m256 E1201bc-0.rvm.y,y,y|m256.32b4kz E1202bc-0.rvm.z,z,z|m512.64b4Rkz
+vfnmadd231sd V1210bd-0.rvm.x,x,x|m64 E1210bd-0.rvm.x,x,x|m64.8Rkz
+vfnmadd231sh E1600bd-0.rvm.x,x,x|m16.2Rkz
+vfnmadd231ss V1200bd-0.rvm.x,x,x|m32 E1200bd-0.rvm.x,x,x|m32.4Rkz
+vfnmaddpd V131079-0i.rv4m.x,x,x,x V130079-0i.rvm4.x,x,m128,x V131179-0i.rv4m.y,y,y,y V130179-0i.rvm4.y,y,m256,y
+vfnmaddps V131078-0i.rv4m.x,x,x,x V130078-0i.rvm4.x,x,m128,x V131178-0i.rv4m.y,y,y,y V130178-0i.rvm4.y,y,m256,y
+vfnmaddsd V13107b-0i.rv4m.x,x,x,x V13007b-0i.rvm4.x,x,m64,x
+vfnmaddss V13107a-0i.rv4m.x,x,x,x V13007a-0i.rvm4.x,x,m32,x
+vfnmsub132pd V12109e-0.rvm.x,x,x|m128 E12109e-0.rvm.x,x,x|m128.16b8kz V12119e-0.rvm.y,y,y|m256 E12119e-0.rvm.y,y,y|m256.32b8kz E12129e-0.rvm.z,z,z|m512.64b8Rkz
+vfnmsub132ph E16009e-0.rvm.x,x,x|m128.16b2kz E16019e-0.rvm.y,y,y|m256.32b2kz E16029e-0.rvm.z,z,z|m512.64b2Rkz
+vfnmsub132ps V12009e-0.rvm.x,x,x|m128 E12009e-0.rvm.x,x,x|m128.16b4kz V12019e-0.rvm.y,y,y|m256 E12019e-0.rvm.y,y,y|m256.32b4kz E12029e-0.rvm.z,z,z|m512.64b4Rkz
+vfnmsub132sd V12109f-0.rvm.x,x,x|m64 E12109f-0.rvm.x,x,x|m64.8Rkz
+vfnmsub132sh E16009f-0.rvm.x,x,x|m16.2Rkz
+vfnmsub132ss V12009f-0.rvm.x,x,x|m32 E12009f-0.rvm.x,x,x|m32.4Rkz
+vfnmsub213pd V1210ae-0.rvm.x,x,x|m128 E1210ae-0.rvm.x,x,x|m128.16b8kz V1211ae-0.rvm.y,y,y|m256 E1211ae-0.rvm.y,y,y|m256.32b8kz E1212ae-0.rvm.z,z,z|m512.64b8Rkz
+vfnmsub213ph E1600ae-0.rvm.x,x,x|m128.16b2kz E1601ae-0.rvm.y,y,y|m256.32b2kz E1602ae-0.rvm.z,z,z|m512.64b2Rkz
+vfnmsub213ps V1200ae-0.rvm.x,x,x|m128 E1200ae-0.rvm.x,x,x|m128.16b4kz V1201ae-0.rvm.y,y,y|m256 E1201ae-0.rvm.y,y,y|m256.32b4kz E1202ae-0.rvm.z,z,z|m512.64b4Rkz
+vfnmsub213sd V1210af-0.rvm.x,x,x|m64 E1210af-0.rvm.x,x,x|m64.8Rkz
+vfnmsub213sh E1600af-0.rvm.x,x,x|m16.2Rkz
+vfnmsub213ss V1200af-0.rvm.x,x,x|m32 E1200af-0.rvm.x,x,x|m32.4Rkz
+vfnmsub231pd V1210be-0.rvm.x,x,x|m128 E1210be-0.rvm.x,x,x|m128.16b8kz V1211be-0.rvm.y,y,y|m256 E1211be-0.rvm.y,y,y|m256.32b8kz E1212be-0.rvm.z,z,z|m512.64b8Rkz
+vfnmsub231ph E1600be-0.rvm.x,x,x|m128.16b2kz E1601be-0.rvm.y,y,y|m256.32b2kz E1602be-0.rvm.z,z,z|m512.64b2Rkz
+vfnmsub231ps V1200be-0.rvm.x,x,x|m128 E1200be-0.rvm.x,x,x|m128.16b4kz V1201be-0.rvm.y,y,y|m256 E1201be-0.rvm.y,y,y|m256.32b4kz E1202be-0.rvm.z,z,z|m512.64b4Rkz
+vfnmsub231sd V1210bf-0.rvm.x,x,x|m64 E1210bf-0.rvm.x,x,x|m64.8Rkz
+vfnmsub231sh E1600bf-0.rvm.x,x,x|m16.2Rkz
+vfnmsub231ss V1200bf-0.rvm.x,x,x|m32 E1200bf-0.rvm.x,x,x|m32.4Rkz
+vfnmsubpd V13107d-0i.rv4m.x,x,x,x V13007d-0i.rvm4.x,x,m128,x V13117d-0i.rv4m.y,y,y,y V13017d-0i.rvm4.y,y,m256,y
+vfnmsubps V13107c-0i.rv4m.x,x,x,x V13007c-0i.rvm4.x,x,m128,x V13117c-0i.rv4m.y,y,y,y V13017c-0i.rvm4.y,y,m256,y
+vfnmsubsd V13107f-0i.rv4m.x,x,x,x V13007f-0i.rvm4.x,x,m64,x
+vfnmsubss V13107e-0i.rv4m.x,x,x,x V13007e-0i.rvm4.x,x,m32,x
+vfpclasspd E131066-1.rmi.k,x|m128,i.16b8k E131166-1.rmi.k,y|m256,i.32b8k E131266-1.rmi.k,z|m512,i.64b8k
+vfpclasspdx E131066-1.rmi.k,x|m128,i.16b8k
+vfpclasspdy E131166-1.rmi.k,y|m256,i.32b8k
+vfpclasspdz E131266-1.rmi.k,z|m512,i.64b8k
+vfpclassph E030066-1.rmi.k,x|m128,i.16b2k E030166-1.rmi.k,y|m256,i.32b2k E030266-1.rmi.k,z|m512,i.64b2k
+vfpclassps E130066-1.rmi.k,x|m128,i.16b4k E130166-1.rmi.k,y|m256,i.32b4k E130266-1.rmi.k,z|m512,i.64b4k
+vfpclasspsx E130066-1.rmi.k,x|m128,i.16b4k
+vfpclasspsy E130166-1.rmi.k,y|m256,i.32b4k
+vfpclasspsz E130266-1.rmi.k,z|m512,i.64b4k
+vfpclasssd E131067-1.rmi.k,x|m64,i.8k
+vfpclasssh E030067-1.rmi.k,x|m16,i.2k
+vfpclassss E130067-1.rmi.k,x|m32,i.4k
+vgatherdpd V121092-0.rmv.x,vx,x V121192-0.rmv.y,vx,y E121092-0.rm.x,vx.8K E121192-0.rm.y,vx.8K E121292-0.rm.z,vy.8K
+vgatherdps V120092-0.rmv.x,vx,x V120192-0.rmv.y,vy,y E120092-0.rm.x,vx.4K E120192-0.rm.y,vy.4K E120292-0.rm.z,vz.4K
+vgatherqpd V121093-0.rmv.x,vx,x V121193-0.rmv.y,vy,y E121093-0.rm.x,vx.8K E121193-0.rm.y,vy.8K E121293-0.rm.z,vz.8K
+vgatherqps V120093-0.rmv.x,vx,x V120193-0.rmv.x,vy,x E120093-0.rm.x,vx.4K E120193-0.rm.x,vy.4K E120293-0.rm.y,vz.4K
+vgetexppd E121042-0.rm.x,x|m128.16b8kz E121142-0.rm.y,y|m256.32b8kz E121242-0.rm.z,z|m512.64b8Skz
+vgetexpph E160042-0.rm.x,x|m128.16b2kz E160142-0.rm.y,y|m256.32b2kz E160242-0.rm.z,z|m512.64b2Skz
+vgetexpps E120042-0.rm.x,x|m128.16b4kz E120142-0.rm.y,y|m256.32b4kz E120242-0.rm.z,z|m512.64b4Skz
+vgetexpsd E121043-0.rvm.x,x,x|m64.8Skz
+vgetexpsh E160043-0.rvm.x,x,x|m16.2Skz
+vgetexpss E120043-0.rvm.x,x,x|m32.4Skz
+vgetmantpd E131026-1.rmi.x,x|m128,i.16b8kz E131126-1.rmi.y,y|m256,i.32b8kz E131226-1.rmi.z,z|m512,i.64b8Skz
+vgetmantph E030026-1.rmi.x,x|m128,i.16b2kz E030126-1.rmi.y,y|m256,i.32b2kz E030226-1.rmi.z,z|m512,i.64b2Skz
+vgetmantps E130026-1.rmi.x,x|m128,i.16b4kz E130126-1.rmi.y,y|m256,i.32b4kz E130226-1.rmi.z,z|m512,i.64b4Skz
+vgetmantsd E131027-1.rvmi.x,x,x|m64,i.8Skz
+vgetmantsh E030027-1.rvmi.x,x,x|m16,i.2Skz
+vgetmantss E130027-1.rvmi.x,x,x|m32,i.4Skz
+vgf2p8affineinvqb V1310cf-1.rvmi.x,x,x|m128,i E1310cf-1.rvmi.x,x,x|m128,i.16b8kz V1311cf-1.rvmi.y,y,y|m256,i E1311cf-1.rvmi.y,y,y|m256,i.32b8kz E1312cf-1.rvmi.z,z,z|m512,i.64b8kz
+vgf2p8affineqb V1310ce-1.rvmi.x,x,x|m128,i E1310ce-1.rvmi.x,x,x|m128,i.16b8kz V1311ce-1.rvmi.y,y,y|m256,i E1311ce-1.rvmi.y,y,y|m256,i.32b8kz E1312ce-1.rvmi.z,z,z|m512,i.64b8kz
+vgf2p8mulb V1200cf-0.rvm.x,x,x|m128 E1200cf-0.rvm.x,x,x|m128.16kz V1201cf-0.rvm.y,y,y|m256 E1201cf-0.rvm.y,y,y|m256.32kz E1202cf-0.rvm.z,z,z|m512.64kz
+vhaddpd V11007c-0.rvm.x,x,x|m128 V11017c-0.rvm.y,y,y|m256
+vhaddps V31007c-0.rvm.x,x,x|m128 V31017c-0.rvm.y,y,y|m256
+vhsubpd V11007d-0.rvm.x,x,x|m128 V11017d-0.rvm.y,y,y|m256
+vhsubps V31007d-0.rvm.x,x,x|m128 V31017d-0.rvm.y,y,y|m256
+vinsertf128 V130118-1.rvmi.y,y,x|m128,i
+vinsertf32x4 E130118-1.rvmi.y,y,x|m128,i.16kz E130218-1.rvmi.z,z,x|m128,i.16kz
+vinsertf32x8 E13021a-1.rvmi.z,z,y|m256,i.32kz
+vinsertf64x2 E131118-1.rvmi.y,y,x|m128,i.16kz E131218-1.rvmi.z,z,x|m128,i.16kz
+vinsertf64x4 E13121a-1.rvmi.z,z,y|m256,i.32kz
+vinserti128 V130138-1.rvmi.y,y,x|m128,i
+vinserti32x4 E130138-1.rvmi.y,y,x|m128,i.16kz E130238-1.rvmi.z,z,x|m128,i.16kz
+vinserti32x8 E13023a-1.rvmi.z,z,y|m256,i.32kz
+vinserti64x2 E131138-1.rvmi.y,y,x|m128,i.16kz E131238-1.rvmi.z,z,x|m128,i.16kz
+vinserti64x4 E13123a-1.rvmi.z,z,y|m256,i.32kz
+vinsertps V130021-1.rvmi.x,x,x|m32,i E130021-1.rvmi.x,x,x|m32,i.4
+vlddqu V3100f0-0.rm.x,m128 V3101f0-0.rm.y,m256
+vldmxcsr V0100ae20.m.m32
+vmaskmovdqu V1100f7-0.rm.x,x
+vmaskmovpd V12002d-0.rvm.x,x,m128 V12012d-0.rvm.y,y,m256 V12002f-0.mvr.m128,x,x V12012f-0.mvr.m256,y,y
+vmaskmovps V12002c-0.rvm.x,x,m128 V12012c-0.rvm.y,y,m256 V12002e-0.mvr.m128,x,x V12012e-0.mvr.m256,y,y
+vmaxpd V11005f-0.rvm.x,x,x|m128 E11105f-0.rvm.x,x,x|m128.16b8kz V11015f-0.rvm.y,y,y|m256 E11115f-0.rvm.y,y,y|m256.32b8kz E11125f-0.rvm.z,z,z|m512.64b8Skz
+vmaxph E05005f-0.rvm.x,x,x|m128.16b2kz E05015f-0.rvm.y,y,y|m256.32b2kz E05025f-0.rvm.z,z,z|m512.64b2Skz
+vmaxps V01005f-0.rvm.x,x,x|m128 E01005f-0.rvm.x,x,x|m128.16b4kz V01015f-0.rvm.y,y,y|m256 E01015f-0.rvm.y,y,y|m256.32b4kz E01025f-0.rvm.z,z,z|m512.64b4Skz
+vmaxsd V31005f-0.rvm.x,x,x|m64 E31105f-0.rvm.x,x,x|m64.8Skz
+vmaxsh E25005f-0.rvm.x,x,x|m16.2Skz
+vmaxss V21005f-0.rvm.x,x,x|m32 E21005f-0.rvm.x,x,x|m32.4Skz
+vmclear L1100c760.m.m64
+vminpd V11005d-0.rvm.x,x,x|m128 E11105d-0.rvm.x,x,x|m128.16b8kz V11015d-0.rvm.y,y,y|m256 E11115d-0.rvm.y,y,y|m256.32b8kz E11125d-0.rvm.z,z,z|m512.64b8Skz
+vminph E05005d-0.rvm.x,x,x|m128.16b2kz E05015d-0.rvm.y,y,y|m256.32b2kz E05025d-0.rvm.z,z,z|m512.64b2Skz
+vminps V01005d-0.rvm.x,x,x|m128 E01005d-0.rvm.x,x,x|m128.16b4kz V01015d-0.rvm.y,y,y|m256 E01015d-0.rvm.y,y,y|m256.32b4kz E01025d-0.rvm.z,z,z|m512.64b4Skz
+vminsd V31005d-0.rvm.x,x,x|m64 E31105d-0.rvm.x,x,x|m64.8Skz
+vminsh E25005d-0.rvm.x,x,x|m16.2Skz
+vminss V21005d-0.rvm.x,x,x|m32 E21005d-0.rvm.x,x,x|m32.4Skz
+vmovapd V110028-0.rm.x,x|m128 E111028-0.rm.x,x|m128.16kz V110128-0.rm.y,y|m256 E111128-0.rm.y,y|m256.32kz E111228-0.rm.z,z|m512.64kz V110029-0.mr.m128,x E111029-0.mr.m128,x.16k V110129-0.mr.m256,y E111129-0.mr.m256,y.32k E111229-0.mr.m512,z.64k
+vmovaps V010028-0.rm.x,x|m128 E010028-0.rm.x,x|m128.16kz V010128-0.rm.y,y|m256 E010128-0.rm.y,y|m256.32kz E010228-0.rm.z,z|m512.64kz V010029-0.mr.m128,x E010029-0.mr.m128,x.16k V010129-0.mr.m256,y E010129-0.mr.m256,y.32k E010229-0.mr.m512,z.64k
+vmovd V11006e-0.rm.x,d|m32 E11006e-0.rm.x,d|m32.4 V11106e-0.rm.x,q V11007e-0.mr.d|m32,x E11007e-0.mr.d|m32,x.4 V11107e-0.mr.q,x
+vmovddup V310012-0.rm.x,x|m64 E311012-0.rm.x,x|m64.8kz V310112-0.rm.y,y|m256 E311112-0.rm.y,y|m256.32kz E311212-0.rm.z,z|m512.64kz
+vmovdqa V11006f-0.rm.x,x|m128 V11016f-0.rm.y,y|m256 V11007f-0.mr.m128,x V11017f-0.mr.m256,y
+vmovdqa32 E11006f-0.rm.x,x|m128.16kz E11016f-0.rm.y,y|m256.32kz E11026f-0.rm.z,z|m512.64kz E11007f-0.mr.m128,x.16k E11017f-0.mr.m256,y.32k E11027f-0.mr.m512,z.64k
+vmovdqa64 E11106f-0.rm.x,x|m128.16kz E11116f-0.rm.y,y|m256.32kz E11126f-0.rm.z,z|m512.64kz E11107f-0.mr.m128,x.16k E11117f-0.mr.m256,y.32k E11127f-0.mr.m512,z.64k
+vmovdqu V21006f-0.rm.x,x|m128 V21016f-0.rm.y,y|m256 V21007f-0.mr.m128,x V21017f-0.mr.m256,y
+vmovdqu16 E31106f-0.rm.x,x|m128.16kz E31116f-0.rm.y,y|m256.32kz E31126f-0.rm.z,z|m512.64kz E31107f-0.mr.m128,x.16k E31117f-0.mr.m256,y.32k E31127f-0.mr.m512,z.64k
+vmovdqu32 E21006f-0.rm.x,x|m128.16kz E21016f-0.rm.y,y|m256.32kz E21026f-0.rm.z,z|m512.64kz E21007f-0.mr.m128,x.16k E21017f-0.mr.m256,y.32k E21027f-0.mr.m512,z.64k
+vmovdqu64 E21106f-0.rm.x,x|m128.16kz E21116f-0.rm.y,y|m256.32kz E21126f-0.rm.z,z|m512.64kz E21107f-0.mr.m128,x.16k E21117f-0.mr.m256,y.32k E21127f-0.mr.m512,z.64k
+vmovdqu8 E31006f-0.rm.x,x|m128.16kz E31016f-0.rm.y,y|m256.32kz E31026f-0.rm.z,z|m512.64kz E31007f-0.mr.m128,x.16k E31017f-0.mr.m256,y.32k E31027f-0.mr.m512,z.64k
+vmovhlps V010012-0.rvm.x,x,x E010012-0.rvm.x,x,x.1
+vmovhpd V110017-0.mr.m64,x E111017-0.mr.m64,x.8 V110016-0.rvm.x,x,m64 E111016-0.rvm.x,x,m64.8
+vmovhps V010017-0.mr.m64,x E010017-0.mr.m64,x.8 V010016-0.rvm.x,x,m64 E010016-0.rvm.x,x,m64.8
+vmovlhps V010016-0.rvm.x,x,x E010016-0.rvm.x,x,x.1
+vmovlpd V110013-0.mr.m64,x E111013-0.mr.m64,x.8 V110012-0.rvm.x,x,m64 E111012-0.rvm.x,x,m64.8
+vmovlps V010013-0.mr.m64,x E010013-0.mr.m64,x.8 V010012-0.rvm.x,x,m64 E010012-0.rvm.x,x,m64.8
+vmovmskpd V110050-0.rm.d,x V110150-0.rm.d,y V110050-0.rm.q,x V110150-0.rm.q,y
+vmovmskps V010050-0.rm.d,x V010150-0.rm.d,y V010050-0.rm.q,x V010150-0.rm.q,y
+vmovntdq V1100e7-0.mr.m128,x E1100e7-0.mr.m128,x.16 V1101e7-0.mr.m256,y E1101e7-0.mr.m256,y.32 E1102e7-0.mr.m512,z.64
+vmovntdqa V12002a-0.rm.x,m128 E12002a-0.rm.x,m128.16 V12012a-0.rm.y,m256 E12012a-0.rm.y,m256.32 E12022a-0.rm.z,m512.64
+vmovntpd V11002b-0.mr.m128,x E11102b-0.mr.m128,x.16 V11012b-0.mr.m256,y E11112b-0.mr.m256,y.32 E11122b-0.mr.m512,z.64
+vmovntps V01002b-0.mr.m128,x E01002b-0.mr.m128,x.16 V01012b-0.mr.m256,y E01012b-0.mr.m256,y.32 E01022b-0.mr.m512,z.64
+vmovq V21007e-0.rm.x,x|m64 E21107e-0.rm.x,x.1 V11106e-0.rm.x,q E11106e-0.rm.x,q|m64.8 V11107e-0.mr.q,x E11107e-0.mr.q|m64,x.8 V1100d6-0.mr.m64,x
+vmovsd V310010-0.rm.x,m64 E311010-0.rm.x,m64.8kz V310011-0.mr.m64,x E311011-0.mr.m64,x.8k V310010-0.rvm.x,x,x E311010-0.rvm.x,x,x.1kz
+vmovsh E250010-0.rm.x,m16.2kz E250011-0.mr.m16,x.2k E250010-0.rvm.x,x,x.1kz
+vmovshdup V210016-0.rm.x,x|m128 E210016-0.rm.x,x|m128.16kz V210116-0.rm.y,y|m256 E210116-0.rm.y,y|m256.32kz E210216-0.rm.z,z|m512.64kz
+vmovsldup V210012-0.rm.x,x|m128 E210012-0.rm.x,x|m128.16kz V210112-0.rm.y,y|m256 E210112-0.rm.y,y|m256.32kz E210212-0.rm.z,z|m512.64kz
+vmovss V210010-0.rm.x,m32 E210010-0.rm.x,m32.4kz V210011-0.mr.m32,x E210011-0.mr.m32,x.4k V210010-0.rvm.x,x,x E210010-0.rvm.x,x,x.1kz
+vmovupd V110010-0.rm.x,x|m128 E111010-0.rm.x,x|m128.16kz V110110-0.rm.y,y|m256 E111110-0.rm.y,y|m256.32kz E111210-0.rm.z,z|m512.64kz V110011-0.mr.m128,x E111011-0.mr.m128,x.16k V110111-0.mr.m256,y E111111-0.mr.m256,y.32k E111211-0.mr.m512,z.64k
+vmovups V010010-0.rm.x,x|m128 E010010-0.rm.x,x|m128.16kz V010110-0.rm.y,y|m256 E010110-0.rm.y,y|m256.32kz E010210-0.rm.z,z|m512.64kz V010011-0.mr.m128,x E010011-0.mr.m128,x.16k V010111-0.mr.m256,y E010111-0.mr.m256,y.32k E010211-0.mr.m512,z.64k
+vmovw E15006e-0.rm.x,d|m16.2 E15007e-0.mr.d|m16,x.2
+vmpsadbw V130042-1.rvmi.x,x,x|m128,i V130142-1.rvmi.y,y,y|m256,i
+vmptrld L0100c760.m.m64
+vmptrst L0100c770.m.m64
+vmread L010078-0.mr.q|m64,q
+vmulpd V110059-0.rvm.x,x,x|m128 E111059-0.rvm.x,x,x|m128.16b8kz V110159-0.rvm.y,y,y|m256 E111159-0.rvm.y,y,y|m256.32b8kz E111259-0.rvm.z,z,z|m512.64b8Rkz
+vmulph E050059-0.rvm.x,x,x|m128.16b2kz E050159-0.rvm.y,y,y|m256.32b2kz E050259-0.rvm.z,z,z|m512.64b2Rkz
+vmulps V010059-0.rvm.x,x,x|m128 E010059-0.rvm.x,x,x|m128.16b4kz V010159-0.rvm.y,y,y|m256 E010159-0.rvm.y,y,y|m256.32b4kz E010259-0.rvm.z,z,z|m512.64b4Rkz
+vmulsd V310059-0.rvm.x,x,x|m64 E311059-0.rvm.x,x,x|m64.8Rkz
+vmulsh E250059-0.rvm.x,x,x|m16.2Rkz
+vmulss V210059-0.rvm.x,x,x|m32 E210059-0.rvm.x,x,x|m32.4Rkz
+vmwrite L010079-0.rm.q,q|m64
+vmxon L2100c760.m.m64
+vorpd V110056-0.rvm.x,x,x|m128 E111056-0.rvm.x,x,x|m128.16b8kz V110156-0.rvm.y,y,y|m256 E111156-0.rvm.y,y,y|m256.32b8kz E111256-0.rvm.z,z,z|m512.64b8kz
+vorps V010056-0.rvm.x,x,x|m128 E010056-0.rvm.x,x,x|m128.16b4kz V010156-0.rvm.y,y,y|m256 E010156-0.rvm.y,y,y|m256.32b4kz E010256-0.rvm.z,z,z|m512.64b4kz
+vp2intersectd E320068-0.rvm.k,x,x|m128.16b4 E320168-0.rvm.k,y,y|m256.32b4 E320268-0.rvm.k,z,z|m512.64b4
+vp2intersectq E321068-0.rvm.k,x,x|m128.16b8 E321168-0.rvm.k,y,y|m256.32b8 E321268-0.rvm.k,z,z|m512.64b8
+vpabsb V12001c-0.rm.x,x|m128 E12001c-0.rm.x,x|m128.16kz V12011c-0.rm.y,y|m256 E12011c-0.rm.y,y|m256.32kz E12021c-0.rm.z,z|m512.64kz
+vpabsd V12001e-0.rm.x,x|m128 E12001e-0.rm.x,x|m128.16b4kz V12011e-0.rm.y,y|m256 E12011e-0.rm.y,y|m256.32b4kz E12021e-0.rm.z,z|m512.64b4kz
+vpabsq E12101f-0.rm.x,x|m128.16b8kz E12111f-0.rm.y,y|m256.32b8kz E12121f-0.rm.z,z|m512.64b8kz
+vpabsw V12001d-0.rm.x,x|m128 E12001d-0.rm.x,x|m128.16kz V12011d-0.rm.y,y|m256 E12011d-0.rm.y,y|m256.32kz E12021d-0.rm.z,z|m512.64kz
+vpackssdw V11006b-0.rvm.x,x,x|m128 E11006b-0.rvm.x,x,x|m128.16b4kz V11016b-0.rvm.y,y,y|m256 E11016b-0.rvm.y,y,y|m256.32b4kz E11026b-0.rvm.z,z,z|m512.64b4kz
+vpacksswb V110063-0.rvm.x,x,x|m128 E110063-0.rvm.x,x,x|m128.16kz V110163-0.rvm.y,y,y|m256 E110163-0.rvm.y,y,y|m256.32kz E110263-0.rvm.z,z,z|m512.64kz
+vpackusdw V12002b-0.rvm.x,x,x|m128 E12002b-0.rvm.x,x,x|m128.16b4kz V12012b-0.rvm.y,y,y|m256 E12012b-0.rvm.y,y,y|m256.32b4kz E12022b-0.rvm.z,z,z|m512.64b4kz
+vpackuswb V110067-0.rvm.x,x,x|m128 E110067-0.rvm.x,x,x|m128.16kz V110167-0.rvm.y,y,y|m256 E110167-0.rvm.y,y,y|m256.32kz E110267-0.rvm.z,z,z|m512.64kz
+vpaddb V1100fc-0.rvm.x,x,x|m128 E1100fc-0.rvm.x,x,x|m128.16kz V1101fc-0.rvm.y,y,y|m256 E1101fc-0.rvm.y,y,y|m256.32kz E1102fc-0.rvm.z,z,z|m512.64kz
+vpaddd V1100fe-0.rvm.x,x,x|m128 E1100fe-0.rvm.x,x,x|m128.16b4kz V1101fe-0.rvm.y,y,y|m256 E1101fe-0.rvm.y,y,y|m256.32b4kz E1102fe-0.rvm.z,z,z|m512.64b4kz
+vpaddq V1100d4-0.rvm.x,x,x|m128 E1110d4-0.rvm.x,x,x|m128.16b8kz V1101d4-0.rvm.y,y,y|m256 E1111d4-0.rvm.y,y,y|m256.32b8kz E1112d4-0.rvm.z,z,z|m512.64b8kz
+vpaddsb V1100ec-0.rvm.x,x,x|m128 E1100ec-0.rvm.x,x,x|m128.16kz V1101ec-0.rvm.y,y,y|m256 E1101ec-0.rvm.y,y,y|m256.32kz E1102ec-0.rvm.z,z,z|m512.64kz
+vpaddsw V1100ed-0.rvm.x,x,x|m128 E1100ed-0.rvm.x,x,x|m128.16kz V1101ed-0.rvm.y,y,y|m256 E1101ed-0.rvm.y,y,y|m256.32kz E1102ed-0.rvm.z,z,z|m512.64kz
+vpaddusb V1100dc-0.rvm.x,x,x|m128 E1100dc-0.rvm.x,x,x|m128.16kz V1101dc-0.rvm.y,y,y|m256 E1101dc-0.rvm.y,y,y|m256.32kz E1102dc-0.rvm.z,z,z|m512.64kz
+vpaddusw V1100dd-0.rvm.x,x,x|m128 E1100dd-0.rvm.x,x,x|m128.16kz V1101dd-0.rvm.y,y,y|m256 E1101dd-0.rvm.y,y,y|m256.32kz E1102dd-0.rvm.z,z,z|m512.64kz
+vpaddw V1100fd-0.rvm.x,x,x|m128 E1100fd-0.rvm.x,x,x|m128.16kz V1101fd-0.rvm.y,y,y|m256 E1101fd-0.rvm.y,y,y|m256.32kz E1102fd-0.rvm.z,z,z|m512.64kz
+vpalignr V13000f-1.rvmi.x,x,x|m128,i E13000f-1.rvmi.x,x,x|m128,i.16kz V13010f-1.rvmi.y,y,y|m256,i E13010f-1.rvmi.y,y,y|m256,i.32kz E13020f-1.rvmi.z,z,z|m512,i.64kz
+vpand V1100db-0.rvm.x,x,x|m128 V1101db-0.rvm.y,y,y|m256
+vpandd E1100db-0.rvm.x,x,x|m128.16b4kz E1101db-0.rvm.y,y,y|m256.32b4kz E1102db-0.rvm.z,z,z|m512.64b4kz
+vpandn V1100df-0.rvm.x,x,x|m128 V1101df-0.rvm.y,y,y|m256
+vpandnd E1100df-0.rvm.x,x,x|m128.16b4kz E1101df-0.rvm.y,y,y|m256.32b4kz E1102df-0.rvm.z,z,z|m512.64b4kz
+vpandnq E1110df-0.rvm.x,x,x|m128.16b8kz E1111df-0.rvm.y,y,y|m256.32b8kz E1112df-0.rvm.z,z,z|m512.64b8kz
+vpandq E1110db-0.rvm.x,x,x|m128.16b8kz E1111db-0.rvm.y,y,y|m256.32b8kz E1112db-0.rvm.z,z,z|m512.64b8kz
+vpavgb V1100e0-0.rvm.x,x,x|m128 E1100e0-0.rvm.x,x,x|m128.16kz V1101e0-0.rvm.y,y,y|m256 E1101e0-0.rvm.y,y,y|m256.32kz E1102e0-0.rvm.z,z,z|m512.64kz
+vpavgw V1100e3-0.rvm.x,x,x|m128 E1100e3-0.rvm.x,x,x|m128.16kz V1101e3-0.rvm.y,y,y|m256 E1101e3-0.rvm.y,y,y|m256.32kz E1102e3-0.rvm.z,z,z|m512.64kz
+vpblendd V130002-1.rvmi.x,x,x|m128,i V130102-1.rvmi.y,y,y|m256,i
+vpblendmb E120066-0.rvm.x,x,x|m128.16kz E120166-0.rvm.y,y,y|m256.32kz E120266-0.rvm.z,z,z|m512.64kz
+vpblendmd E120064-0.rvm.x,x,x|m128.16b4kz E120164-0.rvm.y,y,y|m256.32b4kz E120264-0.rvm.z,z,z|m512.64b4kz
+vpblendmq E121064-0.rvm.x,x,x|m128.16b8kz E121164-0.rvm.y,y,y|m256.32b8kz E121264-0.rvm.z,z,z|m512.64b8kz
+vpblendmw E121066-0.rvm.x,x,x|m128.16kz E121166-0.rvm.y,y,y|m256.32kz E121266-0.rvm.z,z,z|m512.64kz
+vpblendvb V13004c-0i.rvm4.x,x,x|m128,x V13014c-0i.rvm4.y,y,y|m256,y
+vpblendw V13000e-1.rvmi.x,x,x|m128,i V13010e-1.rvmi.y,y,y|m256,i
+vpbroadcastb V120078-0.rm.x,x|m8 E120078-0.rm.x,x|m8.1kz E12007a-0.rm.x,d.1kz V120178-0.rm.y,x|m8 E120178-0.rm.y,x|m8.1kz E12017a-0.rm.y,d.1kz E120278-0.rm.z,x|m8.1kz E12027a-0.rm.z,d.1kz
+vpbroadcastd V120058-0.rm.x,x|m32 E120058-0.rm.x,x|m32.4kz E12007c-0.rm.x,d.1kz V120158-0.rm.y,x|m32 E120158-0.rm.y,x|m32.4kz E12017c-0.rm.y,d.1kz E120258-0.rm.z,x|m32.4kz E12027c-0.rm.z,d.1kz
+vpbroadcastmb2q E22102a-0.rm.x,k.1 E22112a-0.rm.y,k.1 E22122a-0.rm.z,k.1
+vpbroadcastmw2d E22003a-0.rm.x,k.1 E22013a-0.rm.y,k.1 E22023a-0.rm.z,k.1
+vpbroadcastq V120059-0.rm.x,x|m64 E121059-0.rm.x,x|m64.8kz E12107c-0.rm.x,q.1kz V120159-0.rm.y,x|m64 E121159-0.rm.y,x|m64.8kz E12117c-0.rm.y,q.1kz E121259-0.rm.z,x|m64.8kz E12127c-0.rm.z,q.1kz
+vpbroadcastw V120079-0.rm.x,x|m16 E120079-0.rm.x,x|m16.2kz E12007b-0.rm.x,d.1kz V120179-0.rm.y,x|m16 E120179-0.rm.y,x|m16.2kz E12017b-0.rm.y,d.1kz E120279-0.rm.z,x|m16.2kz E12027b-0.rm.z,d.1kz
+vpclmulqdq V130044-1.rvmi.x,x,x|m128,i E130044-1.rvmi.x,x,x|m128,i.16 V130144-1.rvmi.y,y,y|m256,i E130144-1.rvmi.y,y,y|m256,i.32 E130244-1.rvmi.z,z,z|m512,i.64
+vpcmpb E13003f-1.rvmi.k,x,x|m128,i.16k E13013f-1.rvmi.k,y,y|m256,i.32k E13023f-1.rvmi.k,z,z|m512,i.64k
+vpcmpd E13001f-1.rvmi.k,x,x|m128,i.16b4k E13011f-1.rvmi.k,y,y|m256,i.32b4k E13021f-1.rvmi.k,z,z|m512,i.64b4k
+vpcmpeqb V110074-0.rvm.x,x,x|m128 V110174-0.rvm.y,y,y|m256 E110074-0.rvm.k,x,x|m128.16k E110174-0.rvm.k,y,y|m256.32k E110274-0.rvm.k,z,z|m512.64k
+vpcmpeqd V110076-0.rvm.x,x,x|m128 V110176-0.rvm.y,y,y|m256 E110076-0.rvm.k,x,x|m128.16b4k E110176-0.rvm.k,y,y|m256.32b4k E110276-0.rvm.k,z,z|m512.64b4k
+vpcmpeqq V120029-0.rvm.x,x,x|m128 V120129-0.rvm.y,y,y|m256 E121029-0.rvm.k,x,x|m128.16b8k E121129-0.rvm.k,y,y|m256.32b8k E121229-0.rvm.k,z,z|m512.64b8k
+vpcmpeqw V110075-0.rvm.x,x,x|m128 V110175-0.rvm.y,y,y|m256 E110075-0.rvm.k,x,x|m128.16k E110175-0.rvm.k,y,y|m256.32k E110275-0.rvm.k,z,z|m512.64k
+vpcmpestri V130061-1.rmi.x,x|m128,i
+vpcmpestrm V130060-1.rmi.x,x|m128,i
+vpcmpgtb V110064-0.rvm.x,x,x|m128 V110164-0.rvm.y,y,y|m256 E110064-0.rvm.k,x,x|m128.16k E110164-0.rvm.k,y,y|m256.32k E110264-0.rvm.k,z,z|m512.64k
+vpcmpgtd V110066-0.rvm.x,x,x|m128 V110166-0.rvm.y,y,y|m256 E110066-0.rvm.k,x,x|m128.16b4k E110166-0.rvm.k,y,y|m256.32b4k E110266-0.rvm.k,z,z|m512.64b4k
+vpcmpgtq V120037-0.rvm.x,x,x|m128 V120137-0.rvm.y,y,y|m256 E121037-0.rvm.k,x,x|m128.16b8k E121137-0.rvm.k,y,y|m256.32b8k E121237-0.rvm.k,z,z|m512.64b8k
+vpcmpgtw V110065-0.rvm.x,x,x|m128 V110165-0.rvm.y,y,y|m256 E110065-0.rvm.k,x,x|m128.16k E110165-0.rvm.k,y,y|m256.32k E110265-0.rvm.k,z,z|m512.64k
+vpcmpistri V130063-1.rmi.x,x|m128,i
+vpcmpistrm V130062-1.rmi.x,x|m128,i
+vpcmpq E13101f-1.rvmi.k,x,x|m128,i.16b8k E13111f-1.rvmi.k,y,y|m256,i.32b8k E13121f-1.rvmi.k,z,z|m512,i.64b8k
+vpcmpub E13003e-1.rvmi.k,x,x|m128,i.16k E13013e-1.rvmi.k,y,y|m256,i.32k E13023e-1.rvmi.k,z,z|m512,i.64k
+vpcmpud E13001e-1.rvmi.k,x,x|m128,i.16b4k E13011e-1.rvmi.k,y,y|m256,i.32b4k E13021e-1.rvmi.k,z,z|m512,i.64b4k
+vpcmpuq E13101e-1.rvmi.k,x,x|m128,i.16b8k E13111e-1.rvmi.k,y,y|m256,i.32b8k E13121e-1.rvmi.k,z,z|m512,i.64b8k
+vpcmpuw E13103e-1.rvmi.k,x,x|m128,i.16k E13113e-1.rvmi.k,y,y|m256,i.32k E13123e-1.rvmi.k,z,z|m512,i.64k
+vpcmpw E13103f-1.rvmi.k,x,x|m128,i.16k E13113f-1.rvmi.k,y,y|m256,i.32k E13123f-1.rvmi.k,z,z|m512,i.64k
+vpcompressb E120063-0.mr.x|m128,x.1kz E120163-0.mr.y|m256,y.1kz E120263-0.mr.z|m512,z.1kz
+vpcompressd E12008b-0.mr.x|m128,x.4kz E12018b-0.mr.y|m256,y.4kz E12028b-0.mr.z|m512,z.4kz
+vpcompressq E12108b-0.mr.x|m128,x.8kz E12118b-0.mr.y|m256,y.8kz E12128b-0.mr.z|m512,z.8kz
+vpcompressw E121063-0.mr.x|m128,x.2kz E121163-0.mr.y|m256,y.2kz E121263-0.mr.z|m512,z.2kz
+vpconflictd E1200c4-0.rm.x,x|m128.16b4kz E1201c4-0.rm.y,y|m256.32b4kz E1202c4-0.rm.z,z|m512.64b4kz
+vpconflictq E1210c4-0.rm.x,x|m128.16b8kz E1211c4-0.rm.y,y|m256.32b8kz E1212c4-0.rm.z,z|m512.64b8kz
+vpdpbssd V320050-0.rvm.x,x,x|m128 V320150-0.rvm.y,y,y|m256
+vpdpbssds V320051-0.rvm.x,x,x|m128 V320151-0.rvm.y,y,y|m256
+vpdpbsud V220050-0.rvm.x,x,x|m128 V220150-0.rvm.y,y,y|m256
+vpdpbsuds V220051-0.rvm.x,x,x|m128 V220151-0.rvm.y,y,y|m256
+vpdpbusd E120050-0.rvm.x,x,x|m128.16b4kz V120050-0.rvm.x,x,x|m128 E120150-0.rvm.y,y,y|m256.32b4kz V120150-0.rvm.y,y,y|m256 E120250-0.rvm.z,z,z|m512.64b4kz
+vpdpbusds E120051-0.rvm.x,x,x|m128.16b4kz V120051-0.rvm.x,x,x|m128 E120151-0.rvm.y,y,y|m256.32b4kz V120151-0.rvm.y,y,y|m256 E120251-0.rvm.z,z,z|m512.64b4kz
+vpdpbuud V020050-0.rvm.x,x,x|m128 V020150-0.rvm.y,y,y|m256
+vpdpbuuds V020051-0.rvm.x,x,x|m128 V020151-0.rvm.y,y,y|m256
+vpdpwssd E120052-0.rvm.x,x,x|m128.16b4kz V120052-0.rvm.x,x,x|m128 E120152-0.rvm.y,y,y|m256.32b4kz V120152-0.rvm.y,y,y|m256 E120252-0.rvm.z,z,z|m512.64b4kz
+vpdpwssds E120053-0.rvm.x,x,x|m128.16b4kz V120053-0.rvm.x,x,x|m128 E120153-0.rvm.y,y,y|m256.32b4kz V120153-0.rvm.y,y,y|m256 E120253-0.rvm.z,z,z|m512.64b4kz
+vpdpwsud V2200d2-0.rvm.x,x,x|m128 V2201d2-0.rvm.y,y,y|m256
+vpdpwsuds V2200d3-0.rvm.x,x,x|m128 V2201d3-0.rvm.y,y,y|m256
+vpdpwusd V1200d2-0.rvm.x,x,x|m128 V1201d2-0.rvm.y,y,y|m256
+vpdpwusds V1200d3-0.rvm.x,x,x|m128 V1201d3-0.rvm.y,y,y|m256
+vpdpwuud V0200d2-0.rvm.x,x,x|m128 V0201d2-0.rvm.y,y,y|m256
+vpdpwuuds V0200d3-0.rvm.x,x,x|m128 V0201d3-0.rvm.y,y,y|m256
+vperm2f128 V130106-1.rvmi.y,y,y|m256,i
+vperm2i128 V130146-1.rvmi.y,y,y|m256,i
+vpermb E12008d-0.rvm.x,x,x|m128.16kz E12018d-0.rvm.y,y,y|m256.32kz E12028d-0.rvm.z,z,z|m512.64kz
+vpermd V120136-0.rvm.y,y,y|m256 E120136-0.rvm.y,y,y|m256.32b4kz E120236-0.rvm.z,z,z|m512.64b4kz
+vpermi2b E120075-0.rvm.x,x,x|m128.16kz E120175-0.rvm.y,y,y|m256.32kz E120275-0.rvm.z,z,z|m512.64kz
+vpermi2d E120076-0.rvm.x,x,x|m128.16b4kz E120176-0.rvm.y,y,y|m256.32b4kz E120276-0.rvm.z,z,z|m512.64b4kz
+vpermi2pd E121077-0.rvm.x,x,x|m128.16b8kz E121177-0.rvm.y,y,y|m256.32b8kz E121277-0.rvm.z,z,z|m512.64b8kz
+vpermi2ps E120077-0.rvm.x,x,x|m128.16b4kz E120177-0.rvm.y,y,y|m256.32b4kz E120277-0.rvm.z,z,z|m512.64b4kz
+vpermi2q E121076-0.rvm.x,x,x|m128.16b8kz E121176-0.rvm.y,y,y|m256.32b8kz E121276-0.rvm.z,z,z|m512.64b8kz
+vpermi2w E121075-0.rvm.x,x,x|m128.16kz E121175-0.rvm.y,y,y|m256.32kz E121275-0.rvm.z,z,z|m512.64kz
+vpermilpd V12000d-0.rvm.x,x,x|m128 E12100d-0.rvm.x,x,x|m128.16b8kz V130005-1.rmi.x,x|m128,i E131005-1.rmi.x,x|m128,i.16b8kz V12010d-0.rvm.y,y,y|m256 E12110d-0.rvm.y,y,y|m256.32b8kz V130105-1.rmi.y,y|m256,i E131105-1.rmi.y,y|m256,i.32b8kz E12120d-0.rvm.z,z,z|m512.64b8kz E131205-1.rmi.z,z|m512,i.64b8kz
+vpermilps V12000c-0.rvm.x,x,x|m128 E12000c-0.rvm.x,x,x|m128.16b4kz V130004-1.rmi.x,x|m128,i E130004-1.rmi.x,x|m128,i.16b4kz V12010c-0.rvm.y,y,y|m256 E12010c-0.rvm.y,y,y|m256.32b4kz V130104-1.rmi.y,y|m256,i E130104-1.rmi.y,y|m256,i.32b4kz E12020c-0.rvm.z,z,z|m512.64b4kz E130204-1.rmi.z,z|m512,i.64b4kz
+vpermpd E121116-0.rvm.y,y,y|m256.32b8kz V131101-1.rmi.y,y|m256,i E131101-1.rmi.y,y|m256,i.32b8kz E121216-0.rvm.z,z,z|m512.64b8kz E131201-1.rmi.z,z|m512,i.64b8kz
+vpermps V120116-0.rvm.y,y,y|m256 E120116-0.rvm.y,y,y|m256.32b4kz E120216-0.rvm.z,z,z|m512.64b4kz
+vpermq E121136-0.rvm.y,y,y|m256.32b8kz V131100-1.rmi.y,y|m256,i E131100-1.rmi.y,y|m256,i.32b8kz E121236-0.rvm.z,z,z|m512.64b8kz E131200-1.rmi.z,z|m512,i.64b8kz
+vpermt2b E12007d-0.rvm.x,x,x|m128.16kz E12017d-0.rvm.y,y,y|m256.32kz E12027d-0.rvm.z,z,z|m512.64kz
+vpermt2d E12007e-0.rvm.x,x,x|m128.16b4kz E12017e-0.rvm.y,y,y|m256.32b4kz E12027e-0.rvm.z,z,z|m512.64b4kz
+vpermt2pd E12107f-0.rvm.x,x,x|m128.16b8kz E12117f-0.rvm.y,y,y|m256.32b8kz E12127f-0.rvm.z,z,z|m512.64b8kz
+vpermt2ps E12007f-0.rvm.x,x,x|m128.16b4kz E12017f-0.rvm.y,y,y|m256.32b4kz E12027f-0.rvm.z,z,z|m512.64b4kz
+vpermt2q E12107e-0.rvm.x,x,x|m128.16b8kz E12117e-0.rvm.y,y,y|m256.32b8kz E12127e-0.rvm.z,z,z|m512.64b8kz
+vpermt2w E12107d-0.rvm.x,x,x|m128.16kz E12117d-0.rvm.y,y,y|m256.32kz E12127d-0.rvm.z,z,z|m512.64kz
+vpermw E12108d-0.rvm.x,x,x|m128.16kz E12118d-0.rvm.y,y,y|m256.32kz E12128d-0.rvm.z,z,z|m512.64kz
+vpexpandb E120062-0.rm.x,x|m128.1kz E120162-0.rm.y,y|m256.1kz E120262-0.rm.z,z|m512.1kz
+vpexpandd E120089-0.rm.x,x|m128.4kz E120189-0.rm.y,y|m256.4kz E120289-0.rm.z,z|m512.4kz
+vpexpandq E121089-0.rm.x,x|m128.8kz E121189-0.rm.y,y|m256.8kz E121289-0.rm.z,z|m512.8kz
+vpexpandw E121062-0.rm.x,x|m128.2kz E121162-0.rm.y,y|m256.2kz E121262-0.rm.z,z|m512.2kz
+vpextrb V130014-1.mri.d|m8,x,i E130014-1.mri.d|m8,x,i.1 V130014-1.mri.q,x,i E130014-1.mri.q,x,i.1
+vpextrd V130016-1.mri.d|m32,x,i E130016-1.mri.d|m32,x,i.4
+vpextrq V131016-1.mri.q|m64,x,i E131016-1.mri.q|m64,x,i.8
+vpextrw V1100c5-1.rmi.d,x,i E1100c5-1.rmi.d,x,i.1 V1100c5-1.rmi.q,x,i E1100c5-1.rmi.q,x,i.1 V130015-1.mri.m16,x,i E130015-1.mri.m16,x,i.2
+vpgatherdd V120090-0.rmv.x,vx,x V120190-0.rmv.y,vy,y E120090-0.rm.x,vx.4K E120190-0.rm.y,vy.4K E120290-0.rm.z,vz.4K
+vpgatherdq V121090-0.rmv.x,vx,x V121190-0.rmv.y,vx,y E121090-0.rm.x,vx.8K E121190-0.rm.y,vx.8K E121290-0.rm.z,vy.8K
+vpgatherqd V120091-0.rmv.x,vx,x V120191-0.rmv.x,vy,x E120091-0.rm.x,vx.4K E120191-0.rm.x,vy.4K E120291-0.rm.y,vz.4K
+vpgatherqq V121091-0.rmv.x,vx,x V121191-0.rmv.y,vy,y E121091-0.rm.x,vx.8K E121191-0.rm.y,vy.8K E121291-0.rm.z,vz.8K
+vphaddd V120002-0.rvm.x,x,x|m128 V120102-0.rvm.y,y,y|m256
+vphaddsw V120003-0.rvm.x,x,x|m128 V120103-0.rvm.y,y,y|m256
+vphaddw V120001-0.rvm.x,x,x|m128 V120101-0.rvm.y,y,y|m256
+vphminposuw V120041-0.rm.x,x|m128
+vphsubd V120006-0.rvm.x,x,x|m128 V120106-0.rvm.y,y,y|m256
+vphsubsw V120007-0.rvm.x,x,x|m128 V120107-0.rvm.y,y,y|m256
+vphsubw V120005-0.rvm.x,x,x|m128 V120105-0.rvm.y,y,y|m256
+vpinsrb V130020-1.rvmi.x,x,m8,i E130020-1.rvmi.x,x,m8,i.1 V130020-1.rvmi.x,x,d,i E130020-1.rvmi.x,x,d,i.1 V130020-1.rvmi.x,x,q,i E130020-1.rvmi.x,x,q,i.1
+vpinsrd V130022-1.rvmi.x,x,m32,i E130022-1.rvmi.x,x,m32,i.4 V130022-1.rvmi.x,x,d,i E130022-1.rvmi.x,x,d,i.1
+vpinsrq V131022-1.rvmi.x,x,m64,i E131022-1.rvmi.x,x,m64,i.8 V131022-1.rvmi.x,x,q,i E131022-1.rvmi.x,x,q,i.1
+vpinsrw V1100c4-1.rvmi.x,x,m16,i E1100c4-1.rvmi.x,x,m16,i.2 V1100c4-1.rvmi.x,x,d,i E1100c4-1.rvmi.x,x,d,i.1 V1100c4-1.rvmi.x,x,q,i E1100c4-1.rvmi.x,x,q,i.1
+vplzcntd E120044-0.rm.x,x|m128.16b4kz E120144-0.rm.y,y|m256.32b4kz E120244-0.rm.z,z|m512.64b4kz
+vplzcntq E121044-0.rm.x,x|m128.16b8kz E121144-0.rm.y,y|m256.32b8kz E121244-0.rm.z,z|m512.64b8kz
+vpmadd52huq E1210b5-0.rvm.x,x,x|m128.16b8kz V1210b5-0.rvm.x,x,x|m128 E1211b5-0.rvm.y,y,y|m256.32b8kz V1211b5-0.rvm.y,y,y|m256 E1212b5-0.rvm.z,z,z|m512.64b8kz
+vpmadd52luq E1210b4-0.rvm.x,x,x|m128.16b8kz V1210b4-0.rvm.x,x,x|m128 E1211b4-0.rvm.y,y,y|m256.32b8kz V1211b4-0.rvm.y,y,y|m256 E1212b4-0.rvm.z,z,z|m512.64b8kz
+vpmaddubsw V120004-0.rvm.x,x,x|m128 E120004-0.rvm.x,x,x|m128.16kz V120104-0.rvm.y,y,y|m256 E120104-0.rvm.y,y,y|m256.32kz E120204-0.rvm.z,z,z|m512.64kz
+vpmaddwd V1100f5-0.rvm.x,x,x|m128 E1100f5-0.rvm.x,x,x|m128.16kz V1101f5-0.rvm.y,y,y|m256 E1101f5-0.rvm.y,y,y|m256.32kz E1102f5-0.rvm.z,z,z|m512.64kz
+vpmaskmovd V12008c-0.rvm.x,x,m128 V12018c-0.rvm.y,y,m256 V12008e-0.mvr.m128,x,x V12018e-0.mvr.m256,y,y
+vpmaskmovq V12108c-0.rvm.x,x,m128 V12118c-0.rvm.y,y,m256 V12108e-0.mvr.m128,x,x V12118e-0.mvr.m256,y,y
+vpmaxsb V12003c-0.rvm.x,x,x|m128 E12003c-0.rvm.x,x,x|m128.16kz V12013c-0.rvm.y,y,y|m256 E12013c-0.rvm.y,y,y|m256.32kz E12023c-0.rvm.z,z,z|m512.64kz
+vpmaxsd V12003d-0.rvm.x,x,x|m128 E12003d-0.rvm.x,x,x|m128.16b4kz V12013d-0.rvm.y,y,y|m256 E12013d-0.rvm.y,y,y|m256.32b4kz E12023d-0.rvm.z,z,z|m512.64b4kz
+vpmaxsq E12103d-0.rvm.x,x,x|m128.16b8kz E12113d-0.rvm.y,y,y|m256.32b8kz E12123d-0.rvm.z,z,z|m512.64b8kz
+vpmaxsw V1100ee-0.rvm.x,x,x|m128 E1100ee-0.rvm.x,x,x|m128.16kz V1101ee-0.rvm.y,y,y|m256 E1101ee-0.rvm.y,y,y|m256.32kz E1102ee-0.rvm.z,z,z|m512.64kz
+vpmaxub V1100de-0.rvm.x,x,x|m128 E1100de-0.rvm.x,x,x|m128.16kz V1101de-0.rvm.y,y,y|m256 E1101de-0.rvm.y,y,y|m256.32kz E1102de-0.rvm.z,z,z|m512.64kz
+vpmaxud V12003f-0.rvm.x,x,x|m128 E12003f-0.rvm.x,x,x|m128.16b4kz V12013f-0.rvm.y,y,y|m256 E12013f-0.rvm.y,y,y|m256.32b4kz E12023f-0.rvm.z,z,z|m512.64b4kz
+vpmaxuq E12103f-0.rvm.x,x,x|m128.16b8kz E12113f-0.rvm.y,y,y|m256.32b8kz E12123f-0.rvm.z,z,z|m512.64b8kz
+vpmaxuw V12003e-0.rvm.x,x,x|m128 E12003e-0.rvm.x,x,x|m128.16kz V12013e-0.rvm.y,y,y|m256 E12013e-0.rvm.y,y,y|m256.32kz E12023e-0.rvm.z,z,z|m512.64kz
+vpminsb V120038-0.rvm.x,x,x|m128 E120038-0.rvm.x,x,x|m128.16kz V120138-0.rvm.y,y,y|m256 E120138-0.rvm.y,y,y|m256.32kz E120238-0.rvm.z,z,z|m512.64kz
+vpminsd V120039-0.rvm.x,x,x|m128 E120039-0.rvm.x,x,x|m128.16b4kz V120139-0.rvm.y,y,y|m256 E120139-0.rvm.y,y,y|m256.32b4kz E120239-0.rvm.z,z,z|m512.64b4kz
+vpminsq E121039-0.rvm.x,x,x|m128.16b8kz E121139-0.rvm.y,y,y|m256.32b8kz E121239-0.rvm.z,z,z|m512.64b8kz
+vpminsw V1100ea-0.rvm.x,x,x|m128 E1100ea-0.rvm.x,x,x|m128.16kz V1101ea-0.rvm.y,y,y|m256 E1101ea-0.rvm.y,y,y|m256.32kz E1102ea-0.rvm.z,z,z|m512.64kz
+vpminub V1100da-0.rvm.x,x,x|m128 E1100da-0.rvm.x,x,x|m128.16kz V1101da-0.rvm.y,y,y|m256 E1101da-0.rvm.y,y,y|m256.32kz E1102da-0.rvm.z,z,z|m512.64kz
+vpminud V12003b-0.rvm.x,x,x|m128 E12003b-0.rvm.x,x,x|m128.16b4kz V12013b-0.rvm.y,y,y|m256 E12013b-0.rvm.y,y,y|m256.32b4kz E12023b-0.rvm.z,z,z|m512.64b4kz
+vpminuq E12103b-0.rvm.x,x,x|m128.16b8kz E12113b-0.rvm.y,y,y|m256.32b8kz E12123b-0.rvm.z,z,z|m512.64b8kz
+vpminuw V12003a-0.rvm.x,x,x|m128 E12003a-0.rvm.x,x,x|m128.16kz V12013a-0.rvm.y,y,y|m256 E12013a-0.rvm.y,y,y|m256.32kz E12023a-0.rvm.z,z,z|m512.64kz
+vpmovb2m E220029-0.rm.k,x.1 E220129-0.rm.k,y.1 E220229-0.rm.k,z.1
+vpmovd2m E220039-0.rm.k,x.1 E220139-0.rm.k,y.1 E220239-0.rm.k,z.1
+vpmovdb E220031-0.mr.x|m32,x.4kz E220131-0.mr.x|m64,y.8kz E220231-0.mr.x|m128,z.16kz
+vpmovdw E220033-0.mr.x|m64,x.8kz E220133-0.mr.x|m128,y.16kz E220233-0.mr.y|m256,z.32kz
+vpmovm2b E220028-0.rm.x,k.1 E220128-0.rm.y,k.1 E220228-0.rm.z,k.1
+vpmovm2d E220038-0.rm.x,k.1 E220138-0.rm.y,k.1 E220238-0.rm.z,k.1
+vpmovm2q E221038-0.rm.x,k.1 E221138-0.rm.y,k.1 E221238-0.rm.z,k.1
+vpmovm2w E221028-0.rm.x,k.1 E221128-0.rm.y,k.1 E221228-0.rm.z,k.1
+vpmovmskb V1100d7-0.rm.d,x V1101d7-0.rm.d,y V1100d7-0.rm.q,x V1101d7-0.rm.q,y
+vpmovq2m E221039-0.rm.k,x.1 E221139-0.rm.k,y.1 E221239-0.rm.k,z.1
+vpmovqb E220032-0.mr.x|m16,x.2kz E220132-0.mr.x|m32,y.4kz E220232-0.mr.x|m64,z.8kz
+vpmovqd E220035-0.mr.x|m64,x.8kz E220135-0.mr.x|m128,y.16kz E220235-0.mr.y|m256,z.32kz
+vpmovqw E220034-0.mr.x|m32,x.4kz E220134-0.mr.x|m64,y.8kz E220234-0.mr.x|m128,z.16kz
+vpmovsdb E220021-0.mr.x|m32,x.4kz E220121-0.mr.x|m64,y.8kz E220221-0.mr.x|m128,z.16kz
+vpmovsdw E220023-0.mr.x|m64,x.8kz E220123-0.mr.x|m128,y.16kz E220223-0.mr.y|m256,z.32kz
+vpmovsqb E220022-0.mr.x|m16,x.2kz E220122-0.mr.x|m32,y.4kz E220222-0.mr.x|m64,z.8kz
+vpmovsqd E220025-0.mr.x|m64,x.8kz E220125-0.mr.x|m128,y.16kz E220225-0.mr.y|m256,z.32kz
+vpmovsqw E220024-0.mr.x|m32,x.4kz E220124-0.mr.x|m64,y.8kz E220224-0.mr.x|m128,z.16kz
+vpmovswb E220020-0.mr.x|m64,x.8kz E220120-0.mr.x|m128,y.16kz E220220-0.mr.y|m256,z.32kz
+vpmovsxbd V120021-0.rm.x,x|m32 E120021-0.rm.x,x|m32.4kz V120121-0.rm.y,x|m64 E120121-0.rm.y,x|m64.8kz E120221-0.rm.z,x|m128.16kz
+vpmovsxbq V120022-0.rm.x,x|m16 E120022-0.rm.x,x|m16.2kz V120122-0.rm.y,x|m32 E120122-0.rm.y,x|m32.4kz E120222-0.rm.z,x|m64.8kz
+vpmovsxbw V120020-0.rm.x,x|m64 E120020-0.rm.x,x|m64.8kz V120120-0.rm.y,x|m128 E120120-0.rm.y,x|m128.16kz E120220-0.rm.z,y|m256.32kz
+vpmovsxdq V120025-0.rm.x,x|m64 E120025-0.rm.x,x|m64.8kz V120125-0.rm.y,x|m128 E120125-0.rm.y,x|m128.16kz E120225-0.rm.z,y|m256.32kz
+vpmovsxwd V120023-0.rm.x,x|m64 E120023-0.rm.x,x|m64.8kz V120123-0.rm.y,x|m128 E120123-0.rm.y,x|m128.16kz E120223-0.rm.z,y|m256.32kz
+vpmovsxwq V120024-0.rm.x,x|m32 E120024-0.rm.x,x|m32.4kz V120124-0.rm.y,x|m64 E120124-0.rm.y,x|m64.8kz E120224-0.rm.z,x|m128.16kz
+vpmovusdb E220011-0.mr.x|m32,x.4kz E220111-0.mr.x|m64,y.8kz E220211-0.mr.x|m128,z.16kz
+vpmovusdw E220013-0.mr.x|m64,x.8kz E220113-0.mr.x|m128,y.16kz E220213-0.mr.y|m256,z.32kz
+vpmovusqb E220012-0.mr.x|m16,x.2kz E220112-0.mr.x|m32,y.4kz E220212-0.mr.x|m64,z.8kz
+vpmovusqd E220015-0.mr.x|m64,x.8kz E220115-0.mr.x|m128,y.16kz E220215-0.mr.y|m256,z.32kz
+vpmovusqw E220014-0.mr.x|m32,x.4kz E220114-0.mr.x|m64,y.8kz E220214-0.mr.x|m128,z.16kz
+vpmovuswb E220010-0.mr.x|m64,x.8kz E220110-0.mr.x|m128,y.16kz E220210-0.mr.y|m256,z.32kz
+vpmovw2m E221029-0.rm.k,x.1 E221129-0.rm.k,y.1 E221229-0.rm.k,z.1
+vpmovwb E220030-0.mr.x|m64,x.8kz E220130-0.mr.x|m128,y.16kz E220230-0.mr.y|m256,z.32kz
+vpmovzxbd V120031-0.rm.x,x|m32 E120031-0.rm.x,x|m32.4kz V120131-0.rm.y,x|m64 E120131-0.rm.y,x|m64.8kz E120231-0.rm.z,x|m128.16kz
+vpmovzxbq V120032-0.rm.x,x|m16 E120032-0.rm.x,x|m16.2kz V120132-0.rm.y,x|m32 E120132-0.rm.y,x|m32.4kz E120232-0.rm.z,x|m64.8kz
+vpmovzxbw V120030-0.rm.x,x|m64 E120030-0.rm.x,x|m64.8kz V120130-0.rm.y,x|m128 E120130-0.rm.y,x|m128.16kz E120230-0.rm.z,y|m256.32kz
+vpmovzxdq V120035-0.rm.x,x|m64 E120035-0.rm.x,x|m64.8kz V120135-0.rm.y,x|m128 E120135-0.rm.y,x|m128.16kz E120235-0.rm.z,y|m256.32kz
+vpmovzxwd V120033-0.rm.x,x|m64 E120033-0.rm.x,x|m64.8kz V120133-0.rm.y,x|m128 E120133-0.rm.y,x|m128.16kz E120233-0.rm.z,y|m256.32kz
+vpmovzxwq V120034-0.rm.x,x|m32 E120034-0.rm.x,x|m32.4kz V120134-0.rm.y,x|m64 E120134-0.rm.y,x|m64.8kz E120234-0.rm.z,x|m128.16kz
+vpmuldq V120028-0.rvm.x,x,x|m128 E121028-0.rvm.x,x,x|m128.16b8kz V120128-0.rvm.y,y,y|m256 E121128-0.rvm.y,y,y|m256.32b8kz E121228-0.rvm.z,z,z|m512.64b8kz
+vpmulhrsw V12000b-0.rvm.x,x,x|m128 E12000b-0.rvm.x,x,x|m128.16kz V12010b-0.rvm.y,y,y|m256 E12010b-0.rvm.y,y,y|m256.32kz E12020b-0.rvm.z,z,z|m512.64kz
+vpmulhuw V1100e4-0.rvm.x,x,x|m128 E1100e4-0.rvm.x,x,x|m128.16kz V1101e4-0.rvm.y,y,y|m256 E1101e4-0.rvm.y,y,y|m256.32kz E1102e4-0.rvm.z,z,z|m512.64kz
+vpmulhw V1100e5-0.rvm.x,x,x|m128 E1100e5-0.rvm.x,x,x|m128.16kz V1101e5-0.rvm.y,y,y|m256 E1101e5-0.rvm.y,y,y|m256.32kz E1102e5-0.rvm.z,z,z|m512.64kz
+vpmulld V120040-0.rvm.x,x,x|m128 E120040-0.rvm.x,x,x|m128.16b4kz V120140-0.rvm.y,y,y|m256 E120140-0.rvm.y,y,y|m256.32b4kz E120240-0.rvm.z,z,z|m512.64b4kz
+vpmullq E121040-0.rvm.x,x,x|m128.16b8kz E121140-0.rvm.y,y,y|m256.32b8kz E121240-0.rvm.z,z,z|m512.64b8kz
+vpmullw V1100d5-0.rvm.x,x,x|m128 E1100d5-0.rvm.x,x,x|m128.16kz V1101d5-0.rvm.y,y,y|m256 E1101d5-0.rvm.y,y,y|m256.32kz E1102d5-0.rvm.z,z,z|m512.64kz
+vpmultishiftqb E121083-0.rvm.x,x,x|m128.16b8kz E121183-0.rvm.y,y,y|m256.32b8kz E121283-0.rvm.z,z,z|m512.64b8kz
+vpmuludq V1100f4-0.rvm.x,x,x|m128 E1110f4-0.rvm.x,x,x|m128.16b8kz V1101f4-0.rvm.y,y,y|m256 E1111f4-0.rvm.y,y,y|m256.32b8kz E1112f4-0.rvm.z,z,z|m512.64b8kz
+vpopcntb E120054-0.rm.x,x|m128.16kz E120154-0.rm.y,y|m256.32kz E120254-0.rm.z,z|m512.64kz
+vpopcntd E120055-0.rm.x,x|m128.16b4kz E120155-0.rm.y,y|m256.32b4kz E120255-0.rm.z,z|m512.64b4kz
+vpopcntq E121055-0.rm.x,x|m128.16b8kz E121155-0.rm.y,y|m256.32b8kz E121255-0.rm.z,z|m512.64b8kz
+vpopcntw E121054-0.rm.x,x|m128.16kz E121154-0.rm.y,y|m256.32kz E121254-0.rm.z,z|m512.64kz
+vpor V1100eb-0.rvm.x,x,x|m128 V1101eb-0.rvm.y,y,y|m256
+vpord E1100eb-0.rvm.x,x,x|m128.16b4kz E1101eb-0.rvm.y,y,y|m256.32b4kz E1102eb-0.rvm.z,z,z|m512.64b4kz
+vporq E1110eb-0.rvm.x,x,x|m128.16b8kz E1111eb-0.rvm.y,y,y|m256.32b8kz E1112eb-0.rvm.z,z,z|m512.64b8kz
+vprolvd E120015-0.rvm.x,x,x|m128.16b4kz E120115-0.rvm.y,y,y|m256.32b4kz E120215-0.rvm.z,z,z|m512.64b4kz
+vprolvq E121015-0.rvm.x,x,x|m128.16b8kz E121115-0.rvm.y,y,y|m256.32b8kz E121215-0.rvm.z,z,z|m512.64b8kz
+vprord E11007201.vmi.x,x|m128,i.16b4kz E11017201.vmi.y,y|m256,i.32b4kz E11027201.vmi.z,z|m512,i.64b4kz
+vprorq E11107201.vmi.x,x|m128,i.16b8kz E11117201.vmi.y,y|m256,i.32b8kz E11127201.vmi.z,z|m512,i.64b8kz
+vprorvd E120014-0.rvm.x,x,x|m128.16b4kz E120114-0.rvm.y,y,y|m256.32b4kz E120214-0.rvm.z,z,z|m512.64b4kz
+vprorvq E121014-0.rvm.x,x,x|m128.16b8kz E121114-0.rvm.y,y,y|m256.32b8kz E121214-0.rvm.z,z,z|m512.64b8kz
+vpsadbw V1100f6-0.rvm.x,x,x|m128 E1100f6-0.rvm.x,x,x|m128.16 V1101f6-0.rvm.y,y,y|m256 E1101f6-0.rvm.y,y,y|m256.32 E1102f6-0.rvm.z,z,z|m512.64
+vpscatterdd E1200a0-0.mr.vx,x.4K E1201a0-0.mr.vy,y.4K E1202a0-0.mr.vz,z.4K
+vpscatterdq E1210a0-0.mr.vx,x.8K E1211a0-0.mr.vx,y.8K E1212a0-0.mr.vy,z.8K
+vpscatterqd E1200a1-0.mr.vx,x.4K E1201a1-0.mr.vy,x.4K E1202a1-0.mr.vz,y.4K
+vpscatterqq E1210a1-0.mr.vx,x.8K E1211a1-0.mr.vy,y.8K E1212a1-0.mr.vz,z.8K
+vpshldd E130071-1.rvmi.x,x,x|m128,i.16b4kz E130171-1.rvmi.y,y,y|m256,i.32b4kz E130271-1.rvmi.z,z,z|m512,i.64b4kz
+vpshldq E131071-1.rvmi.x,x,x|m128,i.16b8kz E131171-1.rvmi.y,y,y|m256,i.32b8kz E131271-1.rvmi.z,z,z|m512,i.64b8kz
+vpshldvd E120071-0.rvm.x,x,x|m128.16b4kz E120171-0.rvm.y,y,y|m256.32b4kz E120271-0.rvm.z,z,z|m512.64b4kz
+vpshldvq E121071-0.rvm.x,x,x|m128.16b8kz E121171-0.rvm.y,y,y|m256.32b8kz E121271-0.rvm.z,z,z|m512.64b8kz
+vpshldvw E121070-0.rvm.x,x,x|m128.16kz E121170-0.rvm.y,y,y|m256.32kz E121270-0.rvm.z,z,z|m512.64kz
+vpshldw E131070-1.rvmi.x,x,x|m128,i.16kz E131170-1.rvmi.y,y,y|m256,i.32kz E131270-1.rvmi.z,z,z|m512,i.64kz
+vpshrdd E130073-1.rvmi.x,x,x|m128,i.16b4kz E130173-1.rvmi.y,y,y|m256,i.32b4kz E130273-1.rvmi.z,z,z|m512,i.64b4kz
+vpshrdq E131073-1.rvmi.x,x,x|m128,i.16b8kz E131173-1.rvmi.y,y,y|m256,i.32b8kz E131273-1.rvmi.z,z,z|m512,i.64b8kz
+vpshrdvd E120073-0.rvm.x,x,x|m128.16b4kz E120173-0.rvm.y,y,y|m256.32b4kz E120273-0.rvm.z,z,z|m512.64b4kz
+vpshrdvq E121073-0.rvm.x,x,x|m128.16b8kz E121173-0.rvm.y,y,y|m256.32b8kz E121273-0.rvm.z,z,z|m512.64b8kz
+vpshrdvw E121072-0.rvm.x,x,x|m128.16kz E121172-0.rvm.y,y,y|m256.32kz E121272-0.rvm.z,z,z|m512.64kz
+vpshrdw E131072-1.rvmi.x,x,x|m128,i.16kz E131172-1.rvmi.y,y,y|m256,i.32kz E131272-1.rvmi.z,z,z|m512,i.64kz
+vpshufb V120000-0.rvm.x,x,x|m128 E120000-0.rvm.x,x,x|m128.16kz V120100-0.rvm.y,y,y|m256 E120100-0.rvm.y,y,y|m256.32kz E120200-0.rvm.z,z,z|m512.64kz
+vpshufbitqmb E12008f-0.rvm.k,x,x|m128.16k E12018f-0.rvm.k,y,y|m256.32k E12028f-0.rvm.k,z,z|m512.64k
+vpshufd V110070-1.rmi.x,x|m128,i E110070-1.rmi.x,x|m128,i.16b4kz V110170-1.rmi.y,y|m256,i E110170-1.rmi.y,y|m256,i.32b4kz E110270-1.rmi.z,z|m512,i.64b4kz
+vpshufhw V210070-1.rmi.x,x|m128,i E210070-1.rmi.x,x|m128,i.16kz V210170-1.rmi.y,y|m256,i E210170-1.rmi.y,y|m256,i.32kz E210270-1.rmi.z,z|m512,i.64kz
+vpshuflw V310070-1.rmi.x,x|m128,i E310070-1.rmi.x,x|m128,i.16kz V310170-1.rmi.y,y|m256,i E310170-1.rmi.y,y|m256,i.32kz E310270-1.rmi.z,z|m512,i.64kz
+vpsignb V120008-0.rvm.x,x,x|m128 V120108-0.rvm.y,y,y|m256
+vpsignd V12000a-0.rvm.x,x,x|m128 V12010a-0.rvm.y,y,y|m256
+vpsignw V120009-0.rvm.x,x,x|m128 V120109-0.rvm.y,y,y|m256
+vpslld V1100f2-0.rvm.x,x,x|m128 E1100f2-0.rvm.x,x,x|m128.16kz V11007261.vmi.x,x,i E11007261.vmi.x,x|m128,i.16b4kz V1101f2-0.rvm.y,y,x|m128 E1101f2-0.rvm.y,y,x|m128.16kz V11017261.vmi.y,y,i E11017261.vmi.y,y|m256,i.32b4kz E1102f2-0.rvm.z,z,x|m128.16kz E11027261.vmi.z,z|m512,i.64b4kz
+vpslldq V11007371.vmi.x,x,i E11007371.vmi.x,x|m128,i.16 V11017371.vmi.y,y,i E11017371.vmi.y,y|m256,i.32 E11027371.vmi.z,z|m512,i.64
+vpsllq V1100f3-0.rvm.x,x,x|m128 E1110f3-0.rvm.x,x,x|m128.16kz V11007361.vmi.x,x,i E11107361.vmi.x,x|m128,i.16b8kz V1101f3-0.rvm.y,y,x|m128 E1111f3-0.rvm.y,y,x|m128.16kz V11017361.vmi.y,y,i E11117361.vmi.y,y|m256,i.32b8kz E1112f3-0.rvm.z,z,x|m128.16kz E11127361.vmi.z,z|m512,i.64b8kz
+vpsllvd V120047-0.rvm.x,x,x|m128 E120047-0.rvm.x,x,x|m128.16b4kz V120147-0.rvm.y,y,y|m256 E120147-0.rvm.y,y,y|m256.32b4kz E120247-0.rvm.z,z,z|m512.64b4kz
+vpsllvq V121047-0.rvm.x,x,x|m128 E121047-0.rvm.x,x,x|m128.16b8kz V121147-0.rvm.y,y,y|m256 E121147-0.rvm.y,y,y|m256.32b8kz E121247-0.rvm.z,z,z|m512.64b8kz
+vpsllvw E121012-0.rvm.x,x,x|m128.16kz E121112-0.rvm.y,y,y|m256.32kz E121212-0.rvm.z,z,z|m512.64kz
+vpsllw V1100f1-0.rvm.x,x,x|m128 E1100f1-0.rvm.x,x,x|m128.16kz V11007161.vmi.x,x,i E11007161.vmi.x,x|m128,i.16kz V1101f1-0.rvm.y,y,x|m128 E1101f1-0.rvm.y,y,x|m128.16kz V11017161.vmi.y,y,i E11017161.vmi.y,y|m256,i.32kz E1102f1-0.rvm.z,z,x|m128.16kz E11027161.vmi.z,z|m512,i.64kz
+vpsrad V1100e2-0.rvm.x,x,x|m128 E1100e2-0.rvm.x,x,x|m128.16kz V11007241.vmi.x,x,i E11007241.vmi.x,x|m128,i.16b4kz V1101e2-0.rvm.y,y,x|m128 E1101e2-0.rvm.y,y,x|m128.16kz V11017241.vmi.y,y,i E11017241.vmi.y,y|m256,i.32b4kz E1102e2-0.rvm.z,z,x|m128.16kz E11027241.vmi.z,z|m512,i.64b4kz
+vpsraq E1110e2-0.rvm.x,x,x|m128.16kz E11107241.vmi.x,x|m128,i.16b8kz E1111e2-0.rvm.y,y,x|m128.16kz E11117241.vmi.y,y|m256,i.32b8kz E1112e2-0.rvm.z,z,x|m128.16kz E11127241.vmi.z,z|m512,i.64b8kz
+vpsravd V120046-0.rvm.x,x,x|m128 E120046-0.rvm.x,x,x|m128.16b4kz V120146-0.rvm.y,y,y|m256 E120146-0.rvm.y,y,y|m256.32b4kz E120246-0.rvm.z,z,z|m512.64b4kz
+vpsravq E121046-0.rvm.x,x,x|m128.16b8kz E121146-0.rvm.y,y,y|m256.32b8kz E121246-0.rvm.z,z,z|m512.64b8kz
+vpsravw E121011-0.rvm.x,x,x|m128.16kz E121111-0.rvm.y,y,y|m256.32kz E121211-0.rvm.z,z,z|m512.64kz
+vpsraw V1100e1-0.rvm.x,x,x|m128 E1100e1-0.rvm.x,x,x|m128.16kz V11007141.vmi.x,x,i E11007141.vmi.x,x|m128,i.16kz V1101e1-0.rvm.y,y,x|m128 E1101e1-0.rvm.y,y,x|m128.16kz V11017141.vmi.y,y,i E11017141.vmi.y,y|m256,i.32kz E1102e1-0.rvm.z,z,x|m128.16kz E11027141.vmi.z,z|m512,i.64kz
+vpsrld V1100d2-0.rvm.x,x,x|m128 E1100d2-0.rvm.x,x,x|m128.16kz V11007221.vmi.x,x,i E11007221.vmi.x,x|m128,i.16b4kz V1101d2-0.rvm.y,y,x|m128 E1101d2-0.rvm.y,y,x|m128.16kz V11017221.vmi.y,y,i E11017221.vmi.y,y|m256,i.32b4kz E1102d2-0.rvm.z,z,x|m128.16kz E11027221.vmi.z,z|m512,i.64b4kz
+vpsrldq V11007331.vmi.x,x,i E11007331.vmi.x,x|m128,i.16 V11017331.vmi.y,y,i E11017331.vmi.y,y|m256,i.32 E11027331.vmi.z,z|m512,i.64
+vpsrlq V1100d3-0.rvm.x,x,x|m128 E1110d3-0.rvm.x,x,x|m128.16kz V11007321.vmi.x,x,i E11107321.vmi.x,x|m128,i.16b8kz V1101d3-0.rvm.y,y,x|m128 E1111d3-0.rvm.y,y,x|m128.16kz V11017321.vmi.y,y,i E11117321.vmi.y,y|m256,i.32b8kz E1112d3-0.rvm.z,z,x|m128.16kz E11127321.vmi.z,z|m512,i.64b8kz
+vpsrlvd V120045-0.rvm.x,x,x|m128 E120045-0.rvm.x,x,x|m128.16b4kz V120145-0.rvm.y,y,y|m256 E120145-0.rvm.y,y,y|m256.32b4kz E120245-0.rvm.z,z,z|m512.64b4kz
+vpsrlvq V121045-0.rvm.x,x,x|m128 E121045-0.rvm.x,x,x|m128.16b8kz V121145-0.rvm.y,y,y|m256 E121145-0.rvm.y,y,y|m256.32b8kz E121245-0.rvm.z,z,z|m512.64b8kz
+vpsrlvw E121010-0.rvm.x,x,x|m128.16kz E121110-0.rvm.y,y,y|m256.32kz E121210-0.rvm.z,z,z|m512.64kz
+vpsrlw V1100d1-0.rvm.x,x,x|m128 E1100d1-0.rvm.x,x,x|m128.16kz V11007121.vmi.x,x,i E11007121.vmi.x,x|m128,i.16kz V1101d1-0.rvm.y,y,x|m128 E1101d1-0.rvm.y,y,x|m128.16kz V11017121.vmi.y,y,i E11017121.vmi.y,y|m256,i.32kz E1102d1-0.rvm.z,z,x|m128.16kz E11027121.vmi.z,z|m512,i.64kz
+vpsubb V1100f8-0.rvm.x,x,x|m128 E1100f8-0.rvm.x,x,x|m128.16kz V1101f8-0.rvm.y,y,y|m256 E1101f8-0.rvm.y,y,y|m256.32kz E1102f8-0.rvm.z,z,z|m512.64kz
+vpsubd V1100fa-0.rvm.x,x,x|m128 E1100fa-0.rvm.x,x,x|m128.16b4kz V1101fa-0.rvm.y,y,y|m256 E1101fa-0.rvm.y,y,y|m256.32b4kz E1102fa-0.rvm.z,z,z|m512.64b4kz
+vpsubq V1100fb-0.rvm.x,x,x|m128 E1110fb-0.rvm.x,x,x|m128.16b8kz V1101fb-0.rvm.y,y,y|m256 E1111fb-0.rvm.y,y,y|m256.32b8kz E1112fb-0.rvm.z,z,z|m512.64b8kz
+vpsubsb V1100e8-0.rvm.x,x,x|m128 E1100e8-0.rvm.x,x,x|m128.16kz V1101e8-0.rvm.y,y,y|m256 E1101e8-0.rvm.y,y,y|m256.32kz E1102e8-0.rvm.z,z,z|m512.64kz
+vpsubsw V1100e9-0.rvm.x,x,x|m128 E1100e9-0.rvm.x,x,x|m128.16kz V1101e9-0.rvm.y,y,y|m256 E1101e9-0.rvm.y,y,y|m256.32kz E1102e9-0.rvm.z,z,z|m512.64kz
+vpsubusb V1100d8-0.rvm.x,x,x|m128 E1100d8-0.rvm.x,x,x|m128.16kz V1101d8-0.rvm.y,y,y|m256 E1101d8-0.rvm.y,y,y|m256.32kz E1102d8-0.rvm.z,z,z|m512.64kz
+vpsubusw V1100d9-0.rvm.x,x,x|m128 E1100d9-0.rvm.x,x,x|m128.16kz V1101d9-0.rvm.y,y,y|m256 E1101d9-0.rvm.y,y,y|m256.32kz E1102d9-0.rvm.z,z,z|m512.64kz
+vpsubw V1100f9-0.rvm.x,x,x|m128 E1100f9-0.rvm.x,x,x|m128.16kz V1101f9-0.rvm.y,y,y|m256 E1101f9-0.rvm.y,y,y|m256.32kz E1102f9-0.rvm.z,z,z|m512.64kz
+vpternlogd E130025-1.rvmi.x,x,x|m128,i.16b4kz E130125-1.rvmi.y,y,y|m256,i.32b4kz E130225-1.rvmi.z,z,z|m512,i.64b4kz
+vpternlogq E131025-1.rvmi.x,x,x|m128,i.16b8kz E131125-1.rvmi.y,y,y|m256,i.32b8kz E131225-1.rvmi.z,z,z|m512,i.64b8kz
+vptest V120017-0.rm.x,x|m128 V120117-0.rm.y,y|m256
+vptestmb E120026-0.rvm.k,x,x|m128.16k E120126-0.rvm.k,y,y|m256.32k E120226-0.rvm.k,z,z|m512.64k
+vptestmd E120027-0.rvm.k,x,x|m128.16b4k E120127-0.rvm.k,y,y|m256.32b4k E120227-0.rvm.k,z,z|m512.64b4k
+vptestmq E121027-0.rvm.k,x,x|m128.16b8k E121127-0.rvm.k,y,y|m256.32b8k E121227-0.rvm.k,z,z|m512.64b8k
+vptestmw E121026-0.rvm.k,x,x|m128.16k E121126-0.rvm.k,y,y|m256.32k E121226-0.rvm.k,z,z|m512.64k
+vptestnmb E220026-0.rvm.k,x,x|m128.16k E220126-0.rvm.k,y,y|m256.32k E220226-0.rvm.k,z,z|m512.64k
+vptestnmd E220027-0.rvm.k,x,x|m128.16b4k E220127-0.rvm.k,y,y|m256.32b4k E220227-0.rvm.k,z,z|m512.64b4k
+vptestnmq E221027-0.rvm.k,x,x|m128.16b8k E221127-0.rvm.k,y,y|m256.32b8k E221227-0.rvm.k,z,z|m512.64b8k
+vptestnmw E221026-0.rvm.k,x,x|m128.16k E221126-0.rvm.k,y,y|m256.32k E221226-0.rvm.k,z,z|m512.64k
+vpunpckhbw V110068-0.rvm.x,x,x|m128 E110068-0.rvm.x,x,x|m128.16kz V110168-0.rvm.y,y,y|m256 E110168-0.rvm.y,y,y|m256.32kz E110268-0.rvm.z,z,z|m512.64kz
+vpunpckhdq V11006a-0.rvm.x,x,x|m128 E11006a-0.rvm.x,x,x|m128.16b4kz V11016a-0.rvm.y,y,y|m256 E11016a-0.rvm.y,y,y|m256.32b4kz E11026a-0.rvm.z,z,z|m512.64b4kz
+vpunpckhqdq V11006d-0.rvm.x,x,x|m128 E11106d-0.rvm.x,x,x|m128.16b8kz V11016d-0.rvm.y,y,y|m256 E11116d-0.rvm.y,y,y|m256.32b8kz E11126d-0.rvm.z,z,z|m512.64b8kz
+vpunpckhwd V110069-0.rvm.x,x,x|m128 E110069-0.rvm.x,x,x|m128.16kz V110169-0.rvm.y,y,y|m256 E110169-0.rvm.y,y,y|m256.32kz E110269-0.rvm.z,z,z|m512.64kz
+vpunpcklbw V110060-0.rvm.x,x,x|m128 E110060-0.rvm.x,x,x|m128.16kz V110160-0.rvm.y,y,y|m256 E110160-0.rvm.y,y,y|m256.32kz E110260-0.rvm.z,z,z|m512.64kz
+vpunpckldq V110062-0.rvm.x,x,x|m128 E110062-0.rvm.x,x,x|m128.16b4kz V110162-0.rvm.y,y,y|m256 E110162-0.rvm.y,y,y|m256.32b4kz E110262-0.rvm.z,z,z|m512.64b4kz
+vpunpcklqdq V11006c-0.rvm.x,x,x|m128 E11106c-0.rvm.x,x,x|m128.16b8kz V11016c-0.rvm.y,y,y|m256 E11116c-0.rvm.y,y,y|m256.32b8kz E11126c-0.rvm.z,z,z|m512.64b8kz
+vpunpcklwd V110061-0.rvm.x,x,x|m128 E110061-0.rvm.x,x,x|m128.16kz V110161-0.rvm.y,y,y|m256 E110161-0.rvm.y,y,y|m256.32kz E110261-0.rvm.z,z,z|m512.64kz
+vpxor V1100ef-0.rvm.x,x,x|m128 V1101ef-0.rvm.y,y,y|m256
+vpxord E1100ef-0.rvm.x,x,x|m128.16b4kz E1101ef-0.rvm.y,y,y|m256.32b4kz E1102ef-0.rvm.z,z,z|m512.64b4kz
+vpxorq E1110ef-0.rvm.x,x,x|m128.16b8kz E1111ef-0.rvm.y,y,y|m256.32b8kz E1112ef-0.rvm.z,z,z|m512.64b8kz
+vrangepd E131050-1.rvmi.x,x,x|m128,i.16b8kz E131150-1.rvmi.y,y,y|m256,i.32b8kz E131250-1.rvmi.z,z,z|m512,i.64b8Skz
+vrangeps E130050-1.rvmi.x,x,x|m128,i.16b4kz E130150-1.rvmi.y,y,y|m256,i.32b4kz E130250-1.rvmi.z,z,z|m512,i.64b4Skz
+vrangesd E131051-1.rvmi.x,x,x|m64,i.8Skz
+vrangess E130051-1.rvmi.x,x,x|m32,i.4Skz
+vrcp14pd E12104c-0.rm.x,x|m128.16b8kz E12114c-0.rm.y,y|m256.32b8kz E12124c-0.rm.z,z|m512.64b8kz
+vrcp14ps E12004c-0.rm.x,x|m128.16b4kz E12014c-0.rm.y,y|m256.32b4kz E12024c-0.rm.z,z|m512.64b4kz
+vrcp14sd E12104d-0.rvm.x,x,x|m64.8kz
+vrcp14ss E12004d-0.rvm.x,x,x|m32.4kz
+vrcp28pd E1212ca-0.rm.z,z|m512.64b8Skz
+vrcp28ps E1202ca-0.rm.z,z|m512.64b4Skz
+vrcp28sd E1210cb-0.rvm.x,x,x|m64.8Skz
+vrcp28ss E1200cb-0.rvm.x,x,x|m32.4Skz
+vrcpph E16004c-0.rm.x,x|m128.16b2kz E16014c-0.rm.y,y|m256.32b2kz E16024c-0.rm.z,z|m512.64b2kz
+vrcpps V010053-0.rm.x,x|m128 V010153-0.rm.y,y|m256
+vrcpsh E16004d-0.rvm.x,x,x|m16.2kz
+vrcpss V210053-0.rvm.x,x,x|m32
+vreducepd E131056-1.rmi.x,x|m128,i.16b8kz E131156-1.rmi.y,y|m256,i.32b8kz E131256-1.rmi.z,z|m512,i.64b8Skz
+vreduceph E030056-1.rmi.x,x|m128,i.16b2kz E030156-1.rmi.y,y|m256,i.32b2kz E030256-1.rmi.z,z|m512,i.64b2Skz
+vreduceps E130056-1.rmi.x,x|m128,i.16b4kz E130156-1.rmi.y,y|m256,i.32b4kz E130256-1.rmi.z,z|m512,i.64b4Skz
+vreducesd E131057-1.rvmi.x,x,x|m64,i.8Skz
+vreducesh E030057-1.rvmi.x,x,x|m16,i.2Skz
+vreducess E130057-1.rvmi.x,x,x|m32,i.4Skz
+vrndscalepd E131009-1.rmi.x,x|m128,i.16b8kz E131109-1.rmi.y,y|m256,i.32b8kz E131209-1.rmi.z,z|m512,i.64b8Skz
+vrndscaleph E030008-1.rmi.x,x|m128,i.16b2kz E030108-1.rmi.y,y|m256,i.32b2kz E030208-1.rmi.z,z|m512,i.64b2Skz
+vrndscaleps E130008-1.rmi.x,x|m128,i.16b4kz E130108-1.rmi.y,y|m256,i.32b4kz E130208-1.rmi.z,z|m512,i.64b4Skz
+vrndscalesd E13100b-1.rvmi.x,x,x|m64,i.8Skz
+vrndscalesh E03000a-1.rvmi.x,x,x|m16,i.2Skz
+vrndscaless E13000a-1.rvmi.x,x,x|m32,i.4Skz
+vroundpd V130009-1.rmi.x,x|m128,i V130109-1.rmi.y,y|m256,i
+vroundps V130008-1.rmi.x,x|m128,i V130108-1.rmi.y,y|m256,i
+vroundsd V13000b-1.rvmi.x,x,x|m64,i
+vroundss V13000a-1.rvmi.x,x,x|m32,i
+vrsqrt14pd E12104e-0.rm.x,x|m128.16b8kz E12114e-0.rm.y,y|m256.32b8kz E12124e-0.rm.z,z|m512.64b8kz
+vrsqrt14ps E12004e-0.rm.x,x|m128.16b4kz E12014e-0.rm.y,y|m256.32b4kz E12024e-0.rm.z,z|m512.64b4kz
+vrsqrt14sd E12104f-0.rvm.x,x,x|m64.8kz
+vrsqrt14ss E12004f-0.rvm.x,x,x|m32.4kz
+vrsqrt28pd E1212cc-0.rm.z,z|m512.64b8Skz
+vrsqrt28ps E1202cc-0.rm.z,z|m512.64b4Skz
+vrsqrt28sd E1210cd-0.rvm.x,x,x|m64.8Skz
+vrsqrt28ss E1200cd-0.rvm.x,x,x|m32.4Skz
+vrsqrtph E16004e-0.rm.x,x|m128.16b2kz E16014e-0.rm.y,y|m256.32b2kz E16024e-0.rm.z,z|m512.64b2kz
+vrsqrtps V010052-0.rm.x,x|m128 V010152-0.rm.y,y|m256
+vrsqrtsh E16004f-0.rvm.x,x,x|m16.2kz
+vrsqrtss V210052-0.rvm.x,x,x|m32
+vscalefpd E12102c-0.rvm.x,x,x|m128.16b8kz E12112c-0.rvm.y,y,y|m256.32b8kz E12122c-0.rvm.z,z,z|m512.64b8Rkz
+vscalefph E16002c-0.rvm.x,x,x|m128.16b2kz E16012c-0.rvm.y,y,y|m256.32b2kz E16022c-0.rvm.z,z,z|m512.64b2Rkz
+vscalefps E12002c-0.rvm.x,x,x|m128.16b4kz E12012c-0.rvm.y,y,y|m256.32b4kz E12022c-0.rvm.z,z,z|m512.64b4Rkz
+vscalefsd E12102d-0.rvm.x,x,x|m64.8Rkz
+vscalefsh E16002d-0.rvm.x,x,x|m16.2Rkz
+vscalefss E12002d-0.rvm.x,x,x|m32.4Rkz
+vscatterdpd E1210a2-0.mr.vx,x.8K E1211a2-0.mr.vx,y.8K E1212a2-0.mr.vy,z.8K
+vscatterdps E1200a2-0.mr.vx,x.4K E1201a2-0.mr.vy,y.4K E1202a2-0.mr.vz,z.4K
+vscatterqpd E1210a3-0.mr.vx,x.8K E1211a3-0.mr.vy,y.8K E1212a3-0.mr.vz,z.8K
+vscatterqps E1200a3-0.mr.vx,x.4K E1201a3-0.mr.vy,x.4K E1202a3-0.mr.vz,y.4K
+vsha512msg1 V3201cc-0.rm.y,x
+vsha512msg2 V3201cd-0.rm.y,y
+vsha512rnds2 V3201cb-0.rvm.y,y,x
+vshuff32x4 E130123-1.rvmi.y,y,y|m256,i.32b4kz E130223-1.rvmi.z,z,z|m512,i.64b4kz
+vshuff64x2 E131123-1.rvmi.y,y,y|m256,i.32b8kz E131223-1.rvmi.z,z,z|m512,i.64b8kz
+vshufi32x4 E130143-1.rvmi.y,y,y|m256,i.32b4kz E130243-1.rvmi.z,z,z|m512,i.64b4kz
+vshufi64x2 E131143-1.rvmi.y,y,y|m256,i.32b8kz E131243-1.rvmi.z,z,z|m512,i.64b8kz
+vshufpd V1100c6-1.rvmi.x,x,x|m128,i E1110c6-1.rvmi.x,x,x|m128,i.16b8kz V1101c6-1.rvmi.y,y,y|m256,i E1111c6-1.rvmi.y,y,y|m256,i.32b8kz E1112c6-1.rvmi.z,z,z|m512,i.64b8kz
+vshufps V0100c6-1.rvmi.x,x,x|m128,i E0100c6-1.rvmi.x,x,x|m128,i.16b4kz V0101c6-1.rvmi.y,y,y|m256,i E0101c6-1.rvmi.y,y,y|m256,i.32b4kz E0102c6-1.rvmi.z,z,z|m512,i.64b4kz
+vsm3msg1 V0200da-0.rvm.x,x,x|m128
+vsm3msg2 V1200da-0.rvm.x,x,x|m128
+vsm3rnds2 V1300de-1.rvmi.x,x,x|m128,i
+vsm4key4 V2200da-0.rvm.x,x,x|m128 V2201da-0.rvm.y,y,y|m256
+vsm4rnds4 V3200da-0.rvm.x,x,x|m128 V3201da-0.rvm.y,y,y|m256
+vsqrtpd V110051-0.rm.x,x|m128 E111051-0.rm.x,x|m128.16b8kz V110151-0.rm.y,y|m256 E111151-0.rm.y,y|m256.32b8kz E111251-0.rm.z,z|m512.64b8Rkz
+vsqrtph E050051-0.rm.x,x|m128.16b2kz E050151-0.rm.y,y|m256.32b2kz E050251-0.rm.z,z|m512.64b2Rkz
+vsqrtps V010051-0.rm.x,x|m128 E010051-0.rm.x,x|m128.16b4kz V010151-0.rm.y,y|m256 E010151-0.rm.y,y|m256.32b4kz E010251-0.rm.z,z|m512.64b4Rkz
+vsqrtsd V310051-0.rvm.x,x,x|m64 E311051-0.rvm.x,x,x|m64.8Rkz
+vsqrtsh E250051-0.rvm.x,x,x|m16.2Rkz
+vsqrtss V210051-0.rvm.x,x,x|m32 E210051-0.rvm.x,x,x|m32.4Rkz
+vstmxcsr V0100ae30.m.m32
+vsubpd V11005c-0.rvm.x,x,x|m128 E11105c-0.rvm.x,x,x|m128.16b8kz V11015c-0.rvm.y,y,y|m256 E11115c-0.rvm.y,y,y|m256.32b8kz E11125c-0.rvm.z,z,z|m512.64b8Rkz
+vsubph E05005c-0.rvm.x,x,x|m128.16b2kz E05015c-0.rvm.y,y,y|m256.32b2kz E05025c-0.rvm.z,z,z|m512.64b2Rkz
+vsubps V01005c-0.rvm.x,x,x|m128 E01005c-0.rvm.x,x,x|m128.16b4kz V01015c-0.rvm.y,y,y|m256 E01015c-0.rvm.y,y,y|m256.32b4kz E01025c-0.rvm.z,z,z|m512.64b4Rkz
+vsubsd V31005c-0.rvm.x,x,x|m64 E31105c-0.rvm.x,x,x|m64.8Rkz
+vsubsh E25005c-0.rvm.x,x,x|m16.2Rkz
+vsubss V21005c-0.rvm.x,x,x|m32 E21005c-0.rvm.x,x,x|m32.4Rkz
+vtestpd V12000f-0.rm.x,x|m128 V12010f-0.rm.y,y|m256
+vtestps V12000e-0.rm.x,x|m128 V12010e-0.rm.y,y|m256
+vucomisd V11002e-0.rm.x,x|m64 E11102e-0.rm.x,x|m64.8S
+vucomish E05002e-0.rm.x,x|m16.2S
+vucomiss V01002e-0.rm.x,x|m32 E01002e-0.rm.x,x|m32.4S
+vunpckhpd V110015-0.rvm.x,x,x|m128 E111015-0.rvm.x,x,x|m128.16b8kz V110115-0.rvm.y,y,y|m256 E111115-0.rvm.y,y,y|m256.32b8kz E111215-0.rvm.z,z,z|m512.64b8kz
+vunpckhps V010015-0.rvm.x,x,x|m128 E010015-0.rvm.x,x,x|m128.16b4kz V010115-0.rvm.y,y,y|m256 E010115-0.rvm.y,y,y|m256.32b4kz E010215-0.rvm.z,z,z|m512.64b4kz
+vunpcklpd V110014-0.rvm.x,x,x|m128 E111014-0.rvm.x,x,x|m128.16b8kz V110114-0.rvm.y,y,y|m256 E111114-0.rvm.y,y,y|m256.32b8kz E111214-0.rvm.z,z,z|m512.64b8kz
+vunpcklps V010014-0.rvm.x,x,x|m128 E010014-0.rvm.x,x,x|m128.16b4kz V010114-0.rvm.y,y,y|m256 E010114-0.rvm.y,y,y|m256.32b4kz E010214-0.rvm.z,z,z|m512.64b4kz
+vxorpd V110057-0.rvm.x,x,x|m128 E111057-0.rvm.x,x,x|m128.16b8kz V110157-0.rvm.y,y,y|m256 E111157-0.rvm.y,y,y|m256.32b8kz E111257-0.rvm.z,z,z|m512.64b8kz
+vxorps V010057-0.rvm.x,x,x|m128 E010057-0.rvm.x,x,x|m128.16b4kz V010157-0.rvm.y,y,y|m256 E010157-0.rvm.y,y,y|m256.32b4kz E010257-0.rvm.z,z,z|m512.64b4kz
+vzeroall V010177-0..
+vzeroupper V010077-0..
+wbinvd R0f09
+wbnoinvd Rf30f09
+wrfsbase L2100ae20.m.d L2110ae20.m.q
+wrgsbase L2100ae30.m.d L2110ae30.m.q
+wrmsr R0f30
+wrssd L0200f6-0.mr.m32,d
+wrssq L0210f6-0.mr.m64,q
+wrussd L1200f5-0.mr.m32,d
+wrussq L1210f5-0.mr.m64,q
+xadd L0100c0-0.mr.b|m8,b L1100c1-0.mr.w|m16,w L0100c1-0.mr.d|m32,d L0110c1-0.mr.q|m64,q
+xchg L000086-0.mr.b|m8,b L000086-0.rm.b,m8 L100087-0.mr.w|m16,w L100087-0.rm.w,m16 L000087-0.mr.d|m32,d L000087-0.rm.d,m32 L001087-0.mr.q|m64,q L001087-0.rm.q,m64
+xend R0f01d5
+xgetbv R0f01d0
+xlatb Rd7
+xor L000030-0.mr.b|m8,b L000032-0.rm.b,m8 L00008061.mi.b|m8,i L100031-0.mr.w|m16,w L100033-0.rm.w,m16 L10008361.mi.w|m16,i L10008162.mi.w|m16,i L000031-0.mr.d|m32,d L000033-0.rm.d,m32 L00008361.mi.d|m32,i L00008164.mi.d|m32,i L001031-0.mr.q|m64,q L001033-0.rm.q,m64 L00108361.mi.q|m64,i L00108164.mi.q|m64,i
+xorpd L110057-0.rm.x,m128 L110057-0.rm.x,x
+xorps L010057-0.rm.x,m128 L010057-0.rm.x,x
+xrstor L0100ae50.m.m
+xrstor64 L0110ae50.m.m
+xrstors L0100c730.m.m
+xrstors64 L0110c730.m.m
+xsave L0100ae40.m.m
+xsave64 L0110ae40.m.m
+xsavec L0100c740.m.m
+xsavec64 L0110c740.m.m
+xsaveopt L0100ae60.m.m
+xsaveopt64 L0110ae60.m.m
+xsaves L0100c750.m.m
+xsaves64 L0110c750.m.m
+xsetbv R0f01d1
+xtest R0f01d6

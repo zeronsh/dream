@@ -244,3 +244,25 @@ fn mistakes_in_what_std_does_without_locks_are_found() {
     }
     assert!(missed.is_empty(), "{missed}");
 }
+
+#[test]
+fn a_queue_that_others_steal_from_needs_each_of_its_fences() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let whole = std::fs::read_to_string(root.join("bench/expert/stealing.dream")).unwrap();
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("stealing");
+    std::fs::create_dir_all(&dir).unwrap();
+    let broken = [
+        ("whole", "", ""),
+        ("pop", "fence()\n        let top", "let top"),
+        ("steal", "observe()\n        fence()", "observe()"),
+        ("push", "publish(bottom + 1)\n        true", "put(bottom + 1)\n        true"),
+        ("change", "self.bottom.publish(bottom)\n", "self.bottom.put(bottom)\n"),
+    ];
+    for (name, from, to) in broken {
+        assert!(whole.contains(from));
+        let file = dir.join(format!("{name}.dream"));
+        std::fs::write(&file, whole.replacen(from, to, 1)).unwrap();
+        let (said, passed) = orders(file.to_str().unwrap(), &["--orders"]);
+        assert_eq!(passed, name == "whole", "{name}: {said}");
+    }
+}

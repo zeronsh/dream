@@ -5,6 +5,7 @@
 #include <string.h>
 #include <stdlib.h>
 static int32_t twice(int32_t v){ return add(v, v); }
+static void* visitor(void* a){ visit(); visit(); *(int64_t*)a=visit(); return 0; }
 static void* work(void* a){
     long id=(long)a; uint8_t room[64];
     for(int i=0;i<3000;i++){
@@ -16,6 +17,25 @@ static void* work(void* a){
     }
     return 0;
 }
+#ifdef __linux__
+#include <unistd.h>
+extern int __cxa_thread_atexit_impl(void (*)(void*), void*, void*);
+extern void* __dso_handle;
+static void late(void* a){ int64_t* seen=a; for(int i=0;i<3;i++) assert(visits_here()==100 && visit()==101); seen[1]++; }
+static void* ends_late(void* a){ __cxa_thread_atexit_impl(late,a,&__dso_handle); assert(visits_here()==100); visit(); *(int64_t*)a=visit(); return 0; }
+static long pages(void){ long n=0; FILE* f=fopen("/proc/self/statm","r"); assert(f && fscanf(f,"%ld",&n)==1); fclose(f); return n; }
+static void calls_after_the_end_of_a_thread(void){
+    int64_t seen[2]={0,0}; long before=0;
+    for(int i=0;i<200;i++){
+        pthread_t t; pthread_create(&t,0,ends_late,seen); pthread_join(t,0);
+        assert(seen[0]==102 && seen[1]==i+1);
+        if(i==20) before=pages();
+    }
+    assert(pages()-before<(4L<<30)/sysconf(_SC_PAGESIZE));
+}
+#else
+static void calls_after_the_end_of_a_thread(void){}
+#endif
 int main(){
     setenv("LAST_OF_ALL","some words",1);
     assert(variable("LAST_OF_ALL","/there/is/no/such/folder/there/is/no/such/folder/there/is/no/such/folder")==10);
@@ -31,5 +51,11 @@ int main(){
     for(int round=0;round<20;round++){ pthread_t th[16];
     for(long i=0;i<16;i++) pthread_create(&th[i],0,work,(void*)i);
     for(long i=0;i<16;i++) pthread_join(th[i],0);}
+    moves=10; last_row.all[1]=7; assert(count_a_move()==18 && moves==11 && (uintptr_t)&last_row%64==0);
+    visit(); int64_t seen[4]; pthread_t v2[4];
+    for(int i=0;i<4;i++) pthread_create(&v2[i],0,visitor,&seen[i]);
+    for(int i=0;i<4;i++){ pthread_join(v2[i],0); assert(seen[i]==103); }
+    assert(visit()==102);
+    calls_after_the_end_of_a_thread();
     puts("ok"); return 0;
 }

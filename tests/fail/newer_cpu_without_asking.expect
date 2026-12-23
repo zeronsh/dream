@@ -1,0 +1,12 @@
+error[E0700]: cannot prove what `fast` requires
+  --> tests/fail/newer_cpu_without_asking.dream:15:5
+   |
+ 3 | @newer_cpu
+   | ---------- required here
+...
+15 |     fast(n)
+   |     ^^^^^^^
+   = missing: `on_newer_cpu()`
+   = counterexample, as far as is known here: on_newer_cpu() = false
+
+1 error; `dream explain E0700` tells more

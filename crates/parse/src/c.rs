@@ -2,7 +2,7 @@ use super::*;
 use dream_ast::attribute::{C_IMPORT, C_NUMBER, C_OPAQUE, C_STRUCT, C_UNION};
 use token::link_brackets;
 
-const INTRINSICS: &str = "std.intrinsics";
+pub(crate) const INTRINSICS: &str = "std.intrinsics";
 const C: &str = "std.c";
 const LAST_ERRORS: [(&str, &str); 3] = [("Errno", "last_errno"), ("WinError", "last_win_error"), (THROWN, "last_thrown")];
 const THROWN: &str = "Thrown";
@@ -28,7 +28,7 @@ pub(crate) struct Library {
 }
 
 #[derive(Clone, Copy)]
-enum Given {
+pub(crate) enum Given {
     Value,
     Address,
     Changed,
@@ -43,12 +43,15 @@ struct Failure {
     cond: ExprId,
 }
 
-struct Weave {
+pub(crate) struct Weave {
     toks: Vec<Token>,
     span: Span,
 }
 impl Weave {
-    fn text(&mut self, text: &str) -> &mut Weave {
+    pub(crate) fn new(span: Span) -> Weave {
+        Weave { toks: vec![], span }
+    }
+    pub(crate) fn text(&mut self, text: &str) -> &mut Weave {
         let lexed = lexer::lex(text, 0).tokens;
         self.toks.extend(lexed.into_iter().filter(|t| t.kind != Eof).enumerate().map(|(i, mut t)| {
             t.nl &= i > 0 || text.starts_with('\n');
@@ -61,28 +64,28 @@ impl Weave {
         }));
         self
     }
-    fn written(&mut self, toks: &[Token]) -> &mut Weave {
+    pub(crate) fn written(&mut self, toks: &[Token]) -> &mut Weave {
         self.toks.extend(toks.iter().map(|t| Token { nl: false, ..*t }));
         self
     }
-    fn string(&mut self, text: Symbol) -> &mut Weave {
+    pub(crate) fn string(&mut self, text: Symbol) -> &mut Weave {
         self.toks.push(Token::synth(Str, text, self.span));
         self
     }
-    fn name(&mut self, name: Name) -> &mut Weave {
+    pub(crate) fn name(&mut self, name: Name) -> &mut Weave {
         self.toks.push(Token::synth(Ident, name.sym, name.span));
         self
     }
 }
 
-fn at_home(name: &str, home: &str) -> Symbol {
+pub(crate) fn at_home(name: &str, home: &str) -> Symbol {
     Symbol::intern(&format!("{name}#{home}"))
 }
 
 impl Parser<'_> {
     pub(crate) fn at_foreign(&self, i: usize) -> bool {
         let (t, next) = (self.token_at(i), self.token_at(i + 1));
-        t.kind == Ident && t.val == sym::FOREIGN.0 && !next.nl && (matches!(next.kind, Str | KwFn | LBrace) || self.at_type_of_c(i + 1))
+        t.kind == Ident && t.val == sym::FOREIGN.0 && !next.nl && ((matches!(next.kind, Str | KwFn | LBrace) || next.kind == KwLet && self.token_at(i + 2).kind == Ident) || self.at_type_of_c(i + 1))
     }
     fn at_type_of_c(&self, i: usize) -> bool {
         let t = self.token_at(i);
@@ -155,15 +158,25 @@ impl Parser<'_> {
     }
     fn member(&mut self, library: Library, (attrs, is_pub, start, s): (List<Attr>, bool, usize, Span), out: &mut Vec<ItemId>) -> R<()> {
         let t = self.tok();
-        let mut mark = None;
+        let (mut mark, mut known) = (None, None);
         let (name, kind) = match t.kind {
             KwFn => {
                 mark = Some(C_IMPORT);
-                self.foreign_fn(library, attrs)?
+                let (name, kind, place) = self.foreign_fn(library, attrs)?;
+                known = place;
+                (name, kind)
             }
             KwStruct => {
                 mark = Some(C_STRUCT);
-                self.strukt(false)?
+                let (name, kind) = self.strukt(false)?;
+                if let ItemKind::Struct { fields, .. } = kind
+                    && !self.as_written
+                    && self.has_bits(fields)
+                {
+                    let is_packed = self.ast.attrs[attrs].iter().any(|a| a.name.sym == sym::PACKED);
+                    return self.with_bits(name, fields, is_packed, (attrs, is_pub, start, s), out);
+                }
+                (name, kind)
             }
             KwType => {
                 self.bump();
@@ -192,7 +205,11 @@ impl Parser<'_> {
             _ => return self.unexpected("what C has: `fn`, `type`, `struct`, `union`, `enum`, `const` or `let`"),
         };
         let attrs = match mark {
-            Some(mark) if !self.as_written => self.marked(attrs, mark, name.span),
+            Some(mark) if !self.as_written => {
+                let args = known.map(|(symbol, by_address)| [ExprKind::Str(symbol), ExprKind::Int { value: by_address, suffix: sym::EMPTY }].map(|e| self.made(e, name.span)));
+                let args = self.ast.expr_lists.extend(args.into_iter().flatten().collect::<Vec<_>>());
+                self.marked_with(attrs, mark, args, name.span)
+            }
             _ => attrs,
         };
         let tokens = TokenRange { start: start as u32, end: self.i as u32 };
@@ -200,24 +217,27 @@ impl Parser<'_> {
         Ok(())
     }
     pub(crate) fn marked(&mut self, attrs: List<Attr>, mark: Symbol, span: Span) -> List<Attr> {
-        let mark = Attr { name: Name { sym: mark, span }, args: List::EMPTY, arguments: TokenRange::default(), applied: true, span };
+        self.marked_with(attrs, mark, List::EMPTY, span)
+    }
+    fn marked_with(&mut self, attrs: List<Attr>, mark: Symbol, args: List<ExprId>, span: Span) -> List<Attr> {
+        let mark = Attr { name: Name { sym: mark, span }, args, arguments: TokenRange::default(), applied: true, span };
         let all: Vec<Attr> = self.ast.attrs[attrs].iter().copied().chain([mark]).collect();
         self.ast.attrs.extend(all)
     }
 
-    fn made(&mut self, kind: ExprKind, span: Span) -> ExprId {
+    pub(crate) fn made(&mut self, kind: ExprKind, span: Span) -> ExprId {
         self.ast.exprs.push(Expr { kind, span })
     }
-    fn made_path(&mut self, name: Symbol, span: Span) -> Path {
+    pub(crate) fn made_path(&mut self, name: Symbol, span: Span) -> Path {
         let start = self.ast.segs.raw.len() as u32;
         self.ast.segs.raw.push(PathSeg { name: Name { sym: name, span }, args: List::EMPTY });
         Path { segs: List::new(start, 1), span }
     }
-    fn made_name(&mut self, name: Symbol, span: Span) -> ExprId {
+    pub(crate) fn made_name(&mut self, name: Symbol, span: Span) -> ExprId {
         let path = self.made_path(name, span);
         self.made(ExprKind::Path(path), span)
     }
-    fn made_call(&mut self, name: Symbol, args: &[(Mode, ExprId)], span: Span) -> ExprId {
+    pub(crate) fn made_call(&mut self, name: Symbol, args: &[(Mode, ExprId)], span: Span) -> ExprId {
         let callee = self.made_name(name, span);
         let args = self.ast.args.extend(args.iter().map(|(mode, value)| Arg { name: Name::NONE, mode: *mode, value: *value }));
         self.made(ExprKind::Call { callee, args }, span)
@@ -226,7 +246,7 @@ impl Parser<'_> {
         let pat = self.ast.pats.push(Pat { kind: PatKind::Bind { name, mode: Mode::Read, sub: PatId::NONE }, span: name.span });
         Stmt { kind: StmtKind::Let { pat, mutable, ty, init, els: ExprId::NONE, ghost: false }, span: name.span }
     }
-    fn made_block(&mut self, stmts: Vec<Stmt>, tail: ExprId, span: Span) -> ExprId {
+    pub(crate) fn made_block(&mut self, stmts: Vec<Stmt>, tail: ExprId, span: Span) -> ExprId {
         let stmts = self.ast.stmts.extend(stmts);
         self.made(ExprKind::Block { stmts, tail }, span)
     }
@@ -301,7 +321,7 @@ impl Parser<'_> {
         Ok((name, ItemKind::Fn(decl)))
     }
 
-    fn foreign_fn(&mut self, library: Library, attrs: List<Attr>) -> R<(Name, ItemKind)> {
+    fn foreign_fn(&mut self, library: Library, attrs: List<Attr>) -> R<(Name, ItemKind, Option<(Symbol, u64)>)> {
         self.expect(KwFn)?;
         let name = self.ident()?;
         let mut generics = self.generics()?;
@@ -462,11 +482,14 @@ impl Parser<'_> {
             let requires = self.ast.expr_lists.extend(requires.into_iter().chain(failures.iter().map(|f| f.cond)));
             let ensures = self.ast.expr_lists.extend(ensures);
             let needs = needs.unwrap_or(List::EMPTY);
-            return Ok((name, ItemKind::Fn(FnDecl { flavor: FnFlavor::Normal, generics, params, ret: result, from, needs, fails, requires, ensures, body: ExprId::NONE, body_tokens: TokenRange::default() })));
+            return Ok((name, ItemKind::Fn(FnDecl { flavor: FnFlavor::Normal, generics, params, ret: result, from, needs, fails, requires, ensures, body: ExprId::NONE, body_tokens: TokenRange::default() }), None));
         }
         if is_optional {
-            return self.function_that_may_miss(name, symbol, &given, &written, result);
+            let (name, kind) = self.function_that_may_miss(name, symbol, &given, &written, result)?;
+            return Ok((name, kind, None));
         }
+        let is_plain = variadic.is_none() && outs.is_empty() && failures.is_empty() && requires.is_empty() && !given.iter().any(|g| matches!(g.1, Given::Callback(_) | Given::User(_)));
+        let by_address = given.iter().take(64).enumerate().map(|(i, g)| (matches!(g.1, Given::Address) as u64) << i).sum();
         let (ret, body) = self.crossing(name, symbol, &given, variadic, waits, &outs, result, &failures);
         let from = if ret.is_some() { from } else { List::EMPTY };
         let needs = needs.unwrap_or_else(|| {
@@ -476,7 +499,7 @@ impl Parser<'_> {
         let fails = self.ast.ty_lists.extend(failures.iter().map(|f| f.ty).collect::<Vec<_>>());
         let requires = self.ast.expr_lists.extend(requires);
         let ensures = self.ast.expr_lists.extend(ensures);
-        Ok((name, ItemKind::Fn(FnDecl { flavor: FnFlavor::Normal, generics, params, ret, from, needs, fails, requires, ensures, body, body_tokens: TokenRange::default() })))
+        Ok((name, ItemKind::Fn(FnDecl { flavor: FnFlavor::Normal, generics, params, ret, from, needs, fails, requires, ensures, body, body_tokens: TokenRange::default() }), is_plain.then_some((symbol, by_address))))
     }
 
     fn without_user(&mut self, ty: TyId, params: List<FnTyParam>) -> R<(u32, TyId)> {
@@ -504,14 +527,7 @@ impl Parser<'_> {
         [a, b].into_iter().any(|e| matches!(self.ast.exprs[e].kind, ExprKind::Path(p) if self.ast.single_ident(p).is_some_and(|n| n.sym == sym::RESULT)))
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn crossing(&mut self, name: Name, symbol: Symbol, given: &[(Name, Given)], variadic: Option<Span>, waits: bool, outs: &[Param], result: TyId, failures: &[Failure]) -> (TyId, ExprId) {
-        let s = name.span;
-        let mut stmts = vec![];
-        for o in outs {
-            let zero = self.made_call(at_home("zeroed", INTRINSICS), &[], o.name.span);
-            stmts.push(self.made_let(o.name, true, o.ty, zero));
-        }
+    pub(crate) fn handed(&mut self, given: &[(Name, Given)]) -> Vec<ExprId> {
         let mut args = vec![];
         for &(name, how) in given {
             let s = name.span;
@@ -535,6 +551,17 @@ impl Parser<'_> {
                 }
             });
         }
+        args
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn crossing(&mut self, name: Name, symbol: Symbol, given: &[(Name, Given)], variadic: Option<Span>, waits: bool, outs: &[Param], result: TyId, failures: &[Failure]) -> (TyId, ExprId) {
+        let s = name.span;
+        let mut stmts = vec![];
+        for o in outs {
+            let zero = self.made_call(at_home("zeroed", INTRINSICS), &[], o.name.span);
+            stmts.push(self.made_let(o.name, true, o.ty, zero));
+        }
+        let args = self.handed(given);
         let args = self.ast.expr_lists.extend(args);
         let args = self.made(ExprKind::Tuple(args), s);
         let symbol = self.made(ExprKind::Str(symbol), s);
@@ -585,6 +612,56 @@ impl Parser<'_> {
         (ty, self.made_block(stmts, tail, s))
     }
 
+    pub(crate) fn at_own_variable(&self) -> bool {
+        self.at_foreign(self.i) && self.nth(1).kind == KwLet
+    }
+    fn word_of(&self, attrs: List<Attr>, name: &str) -> String {
+        let all = &self.ast.attrs[attrs];
+        let Some(a) = all.iter().find(|a| a.name.sym.as_str() == name) else { return String::new() };
+        match self.ast.expr_lists[a.args] {
+            [] => "yes".into(),
+            [e] => match self.ast.exprs[e].kind {
+                ExprKind::Str(s) => s.to_string(),
+                ExprKind::Int { value, .. } => value.to_string(),
+                _ => String::new(),
+            },
+            _ => String::new(),
+        }
+    }
+    pub(crate) fn own_variable(&mut self, attrs: List<Attr>, is_pub: bool) -> R<(Name, ItemKind)> {
+        self.bump();
+        self.ast.speaks_c = true;
+        self.bump();
+        let name = self.ident()?;
+        self.expect(Colon)?;
+        let ty = self.ty()?;
+        self.expect(Eq)?;
+        let value = self.expr()?;
+        if self.as_written {
+            return Ok((name, ItemKind::Const { ty, value }));
+        }
+        let s = name.span;
+        let mut words = vec![if is_pub { "pub".to_string() } else { String::new() }];
+        words.extend(["symbol", "thread", "weak", "align", "section"].map(|w| self.word_of(attrs, w).replace('|', "")));
+        if words[1].is_empty() {
+            words[1] = name.sym.to_string();
+        }
+        let symbol = self.made(ExprKind::Str(Symbol::intern(&words.join("|"))), s);
+        let of_thread = !words[2].is_empty();
+        let place = self.made_call(at_home(if of_thread { "own_place_of_thread" } else { "own_place" }, INTRINSICS), &[(Mode::Read, symbol), (Mode::Read, value)], s);
+        let ensures = if of_thread {
+            List::EMPTY
+        } else {
+            let (result, one) = (self.made_name(sym::RESULT, s), self.made(ExprKind::Int { value: 1, suffix: sym::EMPTY }, s));
+            let lasting = self.made_call(at_home("lasting", "std.memory"), &[(Mode::Read, result), (Mode::Read, one)], s);
+            self.ast.expr_lists.extend([lasting])
+        };
+        let body = self.made_block(vec![], place, s);
+        let ret = self.made_ty(sym::PTR, &[ty], s);
+        let decl = FnDecl { flavor: FnFlavor::Normal, generics: Generics::default(), params: List::EMPTY, ret, from: List::EMPTY, needs: List::EMPTY, fails: List::EMPTY, requires: List::EMPTY, ensures, body, body_tokens: TokenRange::default() };
+        Ok((name, ItemKind::Fn(decl)))
+    }
+
     fn variable(&mut self, library: Library, attrs: List<Attr>) -> R<(Name, ItemKind)> {
         self.expect(KwLet)?;
         let name = self.ident()?;
@@ -604,7 +681,7 @@ impl Parser<'_> {
         Ok((name, ItemKind::Fn(decl)))
     }
 
-    fn woven(&mut self, mut w: Weave, tokens: TokenRange, attrs: &[(usize, Symbol)], out: &mut Vec<ItemId>) {
+    pub(crate) fn woven(&mut self, mut w: Weave, tokens: TokenRange, attrs: &[(usize, Symbol)], out: &mut Vec<ItemId>) {
         w.toks.push(Token::synth(Eof, sym::EMPTY, w.span));
         let n = w.toks.len();
         link_brackets(&mut w.toks, 0..n);
@@ -614,7 +691,7 @@ impl Parser<'_> {
         let from = out.len();
         p.items(out);
         self.diags.extend(p.diags);
-        self.ast.attrs.raw[first_attr..].iter_mut().for_each(|a| a.applied = true);
+        self.ast.attrs.raw[first_attr..].iter_mut().for_each(|a| (a.applied, a.arguments) = (true, TokenRange::default()));
         for i in &mut self.ast.items.raw[first..] {
             i.tokens = tokens;
             if let ItemKind::Fn(f) = &mut i.kind {

@@ -58,6 +58,8 @@ dream_start_begin:
 .set SAVED_SP, 248
 .set SAVED_PC, 256
 
+.set ATTACH_FRAME, 32 + 16 * LINUX
+
 .macro FIND_THREAD_SLOT register, label
 \label:
     .inst 0x90000000 | \register
@@ -280,13 +282,20 @@ Lno_calls_are_refused:
 
 .if FORM != 0
 Lattach:
-    stp x29, x30, [sp, #-32]!
+    stp x29, x30, [sp, #-ATTACH_FRAME]!
     stp x19, x20, [sp, #16]
     mov x29, sp
     mov x19, x0
     bl Lset_thread
     mov w20, #1
+.if LINUX
+    ldr w10, [x9, #8]
+    str w10, [sp, #32]
+    mov w10, #2
+    cbz x19, Lremember
+.else
     cbz x19, Lattached
+.endif
 .if LINUX
     ldr x11, [x19, #WORD_FEATURES]
     bl Lcheck_needs
@@ -339,15 +348,25 @@ Ltake_handlers:
 .endif
 Lattached:
     mov w0, w20
+.if LINUX
+    ldr w9, [sp, #32]
+    orr w0, w0, w9
+.endif
     ldp x19, x20, [sp, #16]
-    ldp x29, x30, [sp], #32
+    ldp x29, x30, [sp], #ATTACH_FRAME
     ret
+.if LINUX
+Lremember:
+    str w10, [x9, #8]
+    b Lattached
+.endif
 
 Lset_thread:
 .if LINUX
     mrs x9, tpidr_el0
     FIND_THREAD_SLOT 10, Lslot_to_set
-    str x0, [x9, x10]
+    add x9, x9, x10
+    str x0, [x9]
     mov x27, x0
     ret
 .else

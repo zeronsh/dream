@@ -63,17 +63,19 @@ fn shared_dependents(shared: &Shared, t: &mut Tables, add: &mut impl FnMut(&[Rea
 
 fn with_summaries(shared: &mut Arc<Shared>, p: &Program, target: Target, changed: &[Read]) -> Option<Vec<Read>> {
     let mut all = changed.to_vec();
-    let summaries = &mut Arc::get_mut(shared)?.infos;
-    for r in changed {
-        if let What::Body(d) = r.what()
-            && let Some(old) = summaries.get(d.0 as usize)
-        {
-            let new = crate::scan::scan(p, p, target, d);
-            if !old.looks_like(&new) {
-                all.push(Read::summary(d));
-            }
-            if *old != new {
-                summaries.replace(d.0 as usize, new);
+    let shared = Arc::get_mut(shared)?;
+    for (summaries, target) in [(&mut shared.infos, target), (&mut shared.infos_while_compiling, Target::for_comptime(target.is_narrow()))] {
+        for r in changed {
+            if let What::Body(d) = r.what()
+                && let Some(old) = summaries.get(d.0 as usize)
+            {
+                let new = crate::scan::scan(p, p, target, d);
+                if !old.looks_like(&new) {
+                    all.push(Read::summary(d));
+                }
+                if *old != new {
+                    summaries.replace(d.0 as usize, new);
+                }
             }
         }
     }

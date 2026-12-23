@@ -47,18 +47,39 @@ pub fn has_aes() -> bool { all(AES) }
 @inline
 pub fn has_sha256() -> bool { all(SHA256) }
 
-@inline
-pub fn has_newer_cpu() -> bool { !on_arm() && all(NEWER) }
+@lang("on_newer_cpu")
+pub ghost fn on_newer_cpu() -> bool
 
 @inline
-pub fn has_wide_aes() -> bool { !on_arm() && all(NEWER | AES_IN_VECTORS) }
+pub fn has_newer_cpu() -> bool
+    ensures result implies on_newer_cpu()
+{
+    let has = !on_arm() && all(NEWER)
+    assume has implies on_newer_cpu()
+    has
+}
+
+@inline
+pub fn has_wide_aes() -> bool
+    ensures result implies on_newer_cpu()
+{
+    has_newer_cpu() && all(AES_IN_VECTORS)
+}
 
 const WORTH_ASKING: usize = 16384
 
 @inline
-pub fn has_newer_cpu_for(bytes: usize) -> bool {
+pub fn has_newer_cpu_for(bytes: usize) -> bool
+    ensures result implies on_newer_cpu()
+{
     (bytes >= WORTH_ASKING || cpu_features() != 0) && has_newer_cpu()
 }
 
 @inline
-pub fn is_known_newer_cpu() -> bool { !on_arm() && cpu_features() & NEWER == NEWER }
+pub fn is_known_newer_cpu() -> bool
+    ensures result implies on_newer_cpu()
+{
+    let is_known = !on_arm() && cpu_features() & NEWER == NEWER
+    assume is_known implies on_newer_cpu()
+    is_known
+}

@@ -1,0 +1,25 @@
+@trusted
+
+foreign struct A {
+    @bits(33) kind: u32
+}
+
+foreign struct B {
+    @bits(0) kind: u32
+}
+
+foreign struct C {
+    @bits(2) kind: f32
+}
+
+foreign struct D {
+    a: A
+    @bits(2) kind: u32
+}
+
+foreign struct E {
+    @bits(2) kind: u8
+    @bits(2) _: u32
+}
+
+fn main() {}

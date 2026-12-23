@@ -1,4 +1,4 @@
-use crate::image::{ADDRESS_LIMIT, Addresses, Buffer, Home, Placed, Places, Plan, Position, START_NAME, blobs_of_debug_info, fill, fill_globals, largest_alignment, plan, text_alignment};
+use crate::image::{ADDRESS_LIMIT, Addresses, Buffer, Home, Placed, Places, Plan, Position, START_NAME, blobs_of_debug_info, fill, fill_globals, largest_alignment, no_sections, plan, text_alignment};
 use crate::pieces::Pieces;
 use crate::dynamic::{Tables, interpreter};
 use crate::{LinkError, Options, Program, start};
@@ -145,6 +145,7 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     let base = if is_library { 0 } else { BASE_ADDRESS };
     let plan = plan(p, pieces, |g| if is_library && !g.relocs.is_empty() { Home::Rebased } else { Home::Readonly })?;
     let Plan { live, ref text, readonly_size, .. } = plan;
+    no_sections(p, &plan)?;
     let tables = if p.target.form == Form::Static { None } else { Some(Tables::new(p, &plan)?) };
     let (writable_size, zeroed_size) = (plan.globals.size(Home::Writable), plan.globals.size(Home::Zeroed));
     let count_of_segments = STATIC_SEGMENTS + [0, 5, 3][p.target.form as usize];
@@ -226,7 +227,7 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     if let Some((start, size)) = relocated {
         let whole = |kind, flags, at: Position, size, align| Segment { kind, flags, offset: at.offset, address: at.address, file_size: size, memory_size: size, align };
         segments.push(whole(PT_DYNAMIC, PF_R | PF_W, Position { offset: dynamic.offset, address: dynamic.address }, dynamic.size, 16));
-        segments.push(Segment { file_size: 0, memory_size: SIZE_OF_THREAD_SLOT, ..whole(PT_TLS, PF_R, start, 0, SIZE_OF_THREAD_SLOT) });
+        segments.push(Segment { file_size: 0, memory_size: start::SIZE_OF_THREAD_PLACE, ..whole(PT_TLS, PF_R, start, 0, SIZE_OF_THREAD_SLOT) });
         segments.push(whole(PT_GNU_RELRO, PF_R, start, size, 1));
         if !is_library {
             let named = Position { offset: file.sections[1].offset, address: file.sections[1].address };
@@ -305,8 +306,9 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
         if !is_library {
             image[file.sections[1].offset as usize..][..interpreter.len()].copy_from_slice(interpreter);
         }
-        tables.put(p, &plan, &addresses, homes, text_section, &placed_tables, slots.address, &mut image);
-        let entries = tables.dynamic(&placed_tables);
+        let section_at = |at: u64| file.sections.iter().position(|s| s.flags & SHF_ALLOC != 0 && (s.address..s.address + s.size).contains(&at)).expect("what is shown lies in a section") as u16;
+        tables.put(p, &plan, &addresses, homes, &section_at, &placed_tables, slots.address, &mut image);
+        let entries = tables.dynamic(p, &plan, &addresses, &placed_tables);
         image[dynamic.offset as usize..][..entries.len()].copy_from_slice(&entries);
         for (i, slot) in tables.slots.iter().enumerate() {
             let at = i as u64 * stub_size;

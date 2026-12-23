@@ -227,7 +227,7 @@ pub fn run_functions(m: &mut Module, opts: &Opts, timing: &mut Timing, pipelines
     let n = m.bodies.len();
     let bodies = std::mem::replace(&mut m.bodies, dream_base::IndexVec::from_raw((0..n).map(|_| None).collect()));
     let bodies: Vec<Mutex<Option<Function>>> = bodies.raw.into_iter().map(Mutex::new).collect();
-    let (spent, summaries) = (Mutex::new(std::mem::take(timing)), Summaries::unknown(n));
+    let (spent, summaries) = (Mutex::new(std::mem::take(timing)), Summaries::of_declared(m));
     par::par_for(n, 4, |i| {
         let mut slot = bodies[i].lock().unwrap();
         if let Some(f) = slot.take() {

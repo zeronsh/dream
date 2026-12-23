@@ -1,0 +1,14 @@
+@trusted
+
+foreign struct Flags {
+    @bits(3) kind: u32
+    @bits(4) level: i32
+}
+
+fn made(kind: u32) -> Flags { Flags.new(kind: kind, level: 0) }
+
+fn main() {
+    var f = made(7)
+    f.set_level(-8)
+    f.set_level(8)
+}

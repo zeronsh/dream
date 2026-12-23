@@ -366,7 +366,7 @@ impl<'p> Shared<'p> {
             ExprKind::Call { callee: Callee::Fn { def, .. }, args, .. } if self.runs_where_it_lies(b, def, args).is_some() => Loses::Nothing,
             ExprKind::Intrinsic { op: Intrinsic::PtrLoad, targs, .. } if !matches!(e.ty.kind(), TyKind::MutRef(_) | TyKind::View(_)) => values(targs[0]),
             ExprKind::Intrinsic { op: Intrinsic::PtrCopy | Intrinsic::PtrMove, targs, .. } => values(targs[0]),
-            ExprKind::Intrinsic { op: Intrinsic::Foreign | Intrinsic::ForeignWaits | Intrinsic::ForeignVariadic | Intrinsic::ForeignPointer | Intrinsic::SwitchStack | Intrinsic::SwitchTask | Intrinsic::CallAddr | Intrinsic::CallCode, .. } => Loses::Everything,
+            ExprKind::Intrinsic { op: Intrinsic::Foreign | Intrinsic::ForeignWaits | Intrinsic::ForeignVariadic | Intrinsic::ForeignPointer | Intrinsic::Machine | Intrinsic::SwitchStack | Intrinsic::SwitchTask | Intrinsic::CallAddr | Intrinsic::CallCode, .. } => Loses::Everything,
             ExprKind::Call { callee, .. } => match callee {
                 Callee::Fn { def, args } => self.loses(def, given(args), bounds, seen),
                 Callee::Trait { method, args, .. } => {
@@ -2948,6 +2948,7 @@ impl<'p> Exec<'_, 'p> {
                 let b = self.fr.body;
                 let first = args.first().map(|a| (caller.expr(*a).0, &b.exprs[*a].kind));
                 self.asked.last_mut().unwrap().outside = Some(match (self.o.sh.p.fns[&s.def].intrinsic, first) {
+                    (Some(Intrinsic::Machine | Intrinsic::MachinePure), Some((_, ExprKind::Str(text)))) => format!("asm {} {:08x}", self.o.sh.p.defs[self.fr.def].name, dream_base::hash::hash_bytes(text.as_str().as_bytes()) as u32),
                     (Some(_), Some((_, ExprKind::Str(name)))) => name.as_str().to_owned(),
                     (Some(Intrinsic::Syscall), Some((number, _))) => format!("syscall {number}"),
                     (Some(op), _) => op.name().to_owned(),
@@ -3931,10 +3932,11 @@ impl<'p> Exec<'_, 'p> {
                 self.o.recast(v[0], of, to)
             }
             PtrToInt => self.o.address(v[0], of),
-            ThreadPtr => {
-                let r = self.o.prim("thread_ptr", Ty::UNIT, &[], K::VAL);
-                if let Some(def) = self.o.sh.condition_of(op, false) {
-                    let s = Source { def, body: self.o.sh.p.contract(def).unwrap(), targs: &[], requires: false, skip: 0, own_words: false };
+            ThreadPtr | OwnPlace => {
+                let r = if op == ThreadPtr { self.o.prim("thread_ptr", Ty::UNIT, &[], K::VAL) } else { self.o.prim("own_place", of, &v[..1], K::VAL) };
+                if let Some(def) = self.o.sh.condition_of(op, false).filter(|_| op == ThreadPtr || self.o.stays(of)) {
+                    let targs: Vec<Ty> = targs.iter().map(|t| self.fr.subst(*t)).collect();
+                    let s = Source { def, body: self.o.sh.p.contract(def).unwrap(), targs: intern_tys(&targs), requires: false, skip: 0, own_words: false };
                     self.told_after(&[s], v, r);
                 }
                 r
@@ -4007,7 +4009,7 @@ impl<'p> Exec<'_, 'p> {
                 }
                 self.o.unit()
             }
-            Foreign | ForeignWaits | ForeignVariadic | ForeignPointer | SwitchStack | SwitchTask | CallAddr | CallCode => {
+            Foreign | ForeignWaits | ForeignVariadic | ForeignPointer | Machine | SwitchStack | SwitchTask | CallAddr | CallCode => {
                 self.memory_elsewhere();
                 return None;
             }

@@ -1,0 +1,103 @@
+@trusted
+
+use std.fmt.{Debug, Fmt}
+use std.intrinsics.{
+    foreign_pointer, int_to_ptr, mut_slice_from_raw, on_arm, on_wasm, slice_from_raw
+}
+use std.memory.agreed
+use std.rt.panic
+use std.sys
+
+pub use std.c.Foreign
+
+@derive(Debug, Eq)
+pub enum CodeError {
+    NoMemory
+    Forbidden
+}
+
+const PAGE: usize = if on_arm() { 65536 } else { 4096 }
+const TRAP: u8 = if on_arm() { 0 } else { 0xcc }
+
+@sealed
+pub linear struct Code {
+    place: usize
+    room: usize
+}
+
+@sealed
+pub struct Entry<A, R> {
+    of: view Code
+    place: usize
+    takes: [A; 0]
+    gives: [R; 0]
+}
+
+impl Code {
+    pub fn from(bytes: [u8]) -> Code
+        needs Foreign
+        fails CodeError
+    {
+        var code = Code.with_room(bytes.len)?
+        code.change(|to| to[..bytes.len].copy_from(bytes)) catch {
+            e => {
+                code.free()
+                fail e
+            }
+        }
+        code
+    }
+    pub fn with_room(size: usize) -> Code
+        needs Foreign
+        fails CodeError
+    {
+        if on_wasm() { fail Forbidden }
+        if size == 0 || size > isize.MAX as usize - PAGE { fail NoMemory }
+        let room = (size + PAGE - 1) / PAGE * PAGE
+        let at = sys.map_private(room)
+        if sys.failed(at) { fail NoMemory }
+        let place = at as usize
+        mut_slice_from_raw(int_to_ptr<u8>(place), room).fill(TRAP)
+        let code = Code { place, room }
+        if !code.seal() {
+            code.free()
+            fail Forbidden
+        }
+        code
+    }
+    pub fn len(self) -> usize { self.room }
+    pub fn bytes(self) -> [u8] { slice_from_raw(int_to_ptr<u8>(self.place), self.room) }
+    pub fn change<R>(mut self, f: fn(mut [u8]) -> R) -> R
+        needs Foreign
+        fails CodeError
+    {
+        if sys.failed(sys.make_changeable(self.place, self.room)) { fail Forbidden }
+        let result = f(mut mut_slice_from_raw(int_to_ptr<u8>(self.place), self.room))
+        if !self.seal() { fail Forbidden }
+        result
+    }
+    fn seal(self) -> bool { !sys.failed(sys.make_executable(self.place, self.room)) }
+    @raw
+    @inline
+    pub fn entry<A, R>(self, at: usize = 0) -> Entry<A, R>
+        requires agreed()
+    {
+        if at >= self.room { panic("a function begins behind the end of the code") }
+        Entry { of: self, place: self.place + at, takes: [], gives: [] }
+    }
+    pub fn free(move self) {
+        let Code { place, room } = move self
+        sys.unmap(place, room)
+    }
+}
+
+impl<A, R> Entry<A, R> {
+    @inline
+    pub fn call(self, args: A) -> R
+        needs Foreign
+    {
+        foreign_pointer<A, R>(int_to_ptr<u8>(self.place), args)
+    }
+    @inline
+    pub fn address(self) -> usize { self.place }
+}

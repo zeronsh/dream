@@ -1,5 +1,5 @@
 use crate::debug::{PrologueStep, prologue_step};
-use crate::image::{ADDRESS_LIMIT, Addresses, Buffer, Home, Placed, Places, Plan, Position, START_NAME, blobs_of_debug_info, fill, fill_globals, largest_alignment, plan, text_alignment};
+use crate::image::{ADDRESS_LIMIT, Addresses, Buffer, Home, Placed, Places, Plan, Position, START_NAME, blobs_of_debug_info, fill, fill_globals, largest_alignment, no_sections, plan, text_alignment};
 use crate::pieces::{Pieces, code_of};
 use crate::start::{self, IMPORTS_ON_WINDOWS};
 use crate::{LinkError, Options, Program};
@@ -286,6 +286,7 @@ fn put_symbol(out: &mut [u8], name: u32, value: u32) {
 pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8>, LinkError> {
     const BASE: u64 = BASE_OF_WINDOWS_PROGRAMS;
     let plan = plan(p, pieces, |_| Home::Readonly)?;
+    no_sections(p, &plan)?;
     let Plan { live, ref text, readonly_size, .. } = plan;
     let imports = Imports::new(p, &live.externs)?;
     let (writable_size, zeroed_size) = (plan.globals.size(Home::Writable), plan.globals.size(Home::Zeroed));

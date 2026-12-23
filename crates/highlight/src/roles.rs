@@ -282,6 +282,24 @@ impl<'a> Roles<'a> {
         }
     }
 
+    fn machine(&mut self, it: &Item, f: FnDecl) {
+        let body = f.body_tokens.range();
+        let words = [sym::PURE, sym::READS, sym::CHANGES, sym::STACK];
+        for i in it.tokens.range().start..body.start {
+            if self.ast.tokens[i].nl {
+                self.word_at(Some(i), &words, Class::Attribute);
+            }
+        }
+        for i in body.start + 1..body.end {
+            let t = self.ast.tokens[i];
+            if t.kind == TokenKind::Ident && self.marks[i].class != Class::Number {
+                let starts = t.nl || i == body.start + 1 || self.ast.tokens[i - 1].kind == TokenKind::Semi;
+                let is_label = self.ast.tokens[i + 1].kind == Colon;
+                self.marks[i] = if starts && !is_label { Class::Function } else { Class::Variable }.into();
+            }
+        }
+    }
+
     fn items(&mut self) {
         for it in &self.ast.items.raw {
             self.attributes(it.attrs);
@@ -290,6 +308,9 @@ impl<'a> Roles<'a> {
             }
             match it.kind {
                 ItemKind::Fn(f) => {
+                    if f.body.is_none() && !f.body_tokens.is_empty() {
+                        self.machine(it, f);
+                    }
                     self.declare(it.name, if f.flavor == FnFlavor::Macro { Class::Macro } else { Class::Function }, Modifiers::NONE);
                     self.generics(f.generics);
                     self.params(f.params);

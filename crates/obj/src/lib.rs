@@ -11,6 +11,38 @@ pub const THREAD_SLOT: i32 = -8;
 pub const SELECTORS: &str = "objc selector";
 pub const SELECTOR_PREFIX: &str = "objc.selector.";
 
+pub const OWN_VARIABLES: &str = "variables_of_the_program";
+pub const AT_LOAD: &str = ".init_array";
+pub const AT_UNLOAD: &str = ".fini_array";
+pub const THREAD_START: &str = "threads.start";
+pub const THREAD_SIZES: &str = "threads.sizes";
+const OWN_PREFIX: &str = "own.";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OwnPlace<'a> {
+    pub symbol: &'a str,
+    pub section: &'a str,
+    pub is_weak: bool,
+    pub of_thread: bool,
+}
+impl<'a> OwnPlace<'a> {
+    pub fn read(name: &'a str) -> Option<OwnPlace<'a>> {
+        let mut parts = name.strip_prefix(OWN_PREFIX)?.splitn(4, '|');
+        let (flags, symbol, section) = (parts.next()?, parts.next()?, parts.next()?);
+        Some(OwnPlace { symbol, section, is_weak: flags.contains('w'), of_thread: flags.contains('t') })
+    }
+    pub fn is_shown(&self) -> bool {
+        !self.symbol.is_empty() || self.is_called()
+    }
+    pub fn is_called(&self) -> bool {
+        [AT_LOAD, AT_UNLOAD].contains(&self.section)
+    }
+    pub fn name(&self, path: &str) -> String {
+        let flags = [if self.is_weak { "w" } else { "" }, if self.of_thread { "t" } else { "" }].concat();
+        format!("{OWN_PREFIX}{flags}|{}|{}|{path}", self.symbol, self.section)
+    }
+}
+
 pub fn extern_name(symbol: &str, library: &str) -> String {
     format!("{EXTERN_PREFIX}{symbol}@{library}")
 }

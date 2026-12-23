@@ -1,4 +1,4 @@
-use dream_base::{FxHashMap, FxHashSet, SourceMap, sym};
+use dream_base::{FxHashMap, FxHashSet, SourceMap, Symbol, sym};
 use dream_obj::Target;
 use dream_thir::{CFn, CKind, DefId, FloatTy, IntTy, Mode, Program, Ty, TyKind};
 use std::fmt::Write;
@@ -143,13 +143,18 @@ impl Header<'_> {
 }
 
 pub fn write(p: &Program, sources: &SourceMap, target: Target, file: &Path) -> String {
-    let exports: Vec<_> = p.defs.ids().filter_map(|d| Some((d, p.export(d)?))).collect();
-    let mut h = Header { p, names: FxHashMap::default(), taken: exports.iter().map(|e| e.1.as_str().to_owned()).collect(), order: vec![], seen: FxHashSet::default() };
+    let exports: Vec<_> = p.defs.ids().filter_map(|d| Some((d, Symbol::intern(p.export(d)?.as_str().trim_end_matches(dream_obj::MAY_BE_MISSING))))).collect();
+    let places: Vec<_> = p.defs.ids().filter_map(|d| {
+        let symbol = p.shown_place(d)?;
+        if let TyKind::Ptr(ty) = p.sig(d).ret.kind() { Some((symbol, ty)) } else { None }
+    }).collect();
+    let mut h = Header { p, names: FxHashMap::default(), taken: exports.iter().map(|e| e.1).chain(places.iter().map(|e| e.0)).map(|s| s.as_str().to_owned()).collect(), order: vec![], seen: FxHashSet::default() };
     for (d, _) in &exports {
         let sig = p.sig(*d);
         sig.params.iter().for_each(|x| h.meet(x.ty));
         h.meet(sig.ret);
     }
+    places.iter().for_each(|(_, ty)| h.meet(*ty));
     let guard: String = file.file_name().map(|n| n.to_string_lossy().to_uppercase()).unwrap_or_default().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
     let guard = format!("DREAM_{guard}");
     let mut out = format!("#ifndef {guard}\n#define {guard}\n\n#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\n\n");
@@ -180,6 +185,9 @@ pub fn write(p: &Program, sources: &SourceMap, target: Target, file: &Path) -> S
         if matches!(kind(&d), Some(CKind::Struct | CKind::Packed | CKind::Union)) {
             h.definition(d, &mut out);
         }
+    }
+    for (name, ty) in &places {
+        _ = writeln!(out, "extern {};", h.declared(*ty, name.as_str()));
     }
     for (d, name) in &exports {
         let sig = p.sig(*d);

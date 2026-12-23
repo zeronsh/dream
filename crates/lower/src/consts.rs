@@ -153,6 +153,7 @@ impl Shapes<'_, '_> {
         let elements = |s: &mut Self, t: Ty, d: i64| Field::Ptr { to: s.of(t), count: Count::At(d) };
         match (l.ty.kind(), &l.kind) {
             (TyKind::Fn(f), _) if f.kind == FnKind::Address => out.push((at, Field::Func)),
+            (TyKind::Ptr(_), _) => out.push((at, Field::Null)),
             (TyKind::Str, _) => out.push((at, elements(self, Ty::U8, self.cx.word()))),
             (TyKind::Slice(t), _) => out.push((at, elements(self, t, self.cx.word()))),
             (TyKind::View(t), _) if !self.cx.layout(t).ssa => {

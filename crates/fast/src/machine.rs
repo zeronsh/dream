@@ -65,6 +65,7 @@ pub trait Assembler {
     fn line(&mut self, span: Span);
     fn trap(&mut self, code: TrapCode, span: Span);
     fn jump(&mut self, l: Label);
+    fn code(&mut self, code: &[u8]);
     fn finish_from(&mut self, skip: u32) -> Code;
 }
 
@@ -80,6 +81,7 @@ pub trait Machine: Sized + 'static {
     type State: Default;
     type Case: Copy;
     const NO_BYTES: Self::Bytes;
+    const FILES: [u8; 3];
     const GPRS: u64;
     const VECS: u64;
     const CALLEE: u64;

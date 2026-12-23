@@ -321,7 +321,7 @@ impl Glue {
             match p.fns.get(&d).and_then(|s| s.c) {
                 Some(CFn::Imported) => glue.imports.extend(Import::of(p, d, &is_asked)?),
                 Some(CFn::Called { .. }) => glue.exports.extend(p.export(d).map(|symbol| Export::of(p, d, symbol))),
-                None => {}
+                Some(CFn::Own { .. }) | None => {}
             }
         }
         Ok(glue)

@@ -1,13 +1,13 @@
 mod macho;
 
-use crate::dynamic::{LIBC, exported};
-use crate::image::{Addresses, Home, Places, Plan, Position, fill, fill_globals, largest_alignment, plan, text_alignment};
+use crate::dynamic::{Exported, LIBC, exported};
+use crate::image::{Addresses, Home, Places, Plan, Position, fill, fill_globals, largest_alignment, no_sections, plan, text_alignment};
 use crate::elf::{EHDR_SIZE, machine, SHDR_SIZE, SYMBOL_SIZE, Section, put_ehdr, put_shdr, put_symbol};
 use crate::pieces::{Pieces, code_of};
 use crate::{LinkError, Options, Program, start};
 use dream_base::FxHashMap;
-use dream_ir::{FuncId, Sym};
-use dream_obj::{Arch, Os, Reloc, RelocKind, RelocTarget, extern_of, may_be_missing};
+use dream_ir::{FuncId, GlobalId, Sym};
+use dream_obj::{AT_LOAD, AT_UNLOAD, Arch, Os, OwnPlace, Reloc, RelocKind, RelocTarget, extern_of, may_be_missing};
 
 const ET_REL: u16 = 1;
 const MEMBER: &str = "dream.o/";
@@ -57,6 +57,7 @@ fn kind_on_arm(r: &Reloc, word: u32) -> u32 {
 
 const RELOCATION_SIZE: usize = 24;
 
+const OBJECT: u8 = 1;
 const FUNCTION: u8 = 2;
 const SECTION: u8 = 3;
 const THREAD_LOCAL: u8 = 6;
@@ -66,6 +67,9 @@ const WEAK: u8 = 2 << 4;
 const TEXT: u16 = 1;
 const THREAD_SLOT_SECTION: u16 = 6;
 const SECTIONS_IN_MEMORY: usize = 6;
+const SHT_INIT_ARRAY: u32 = 14;
+const SHT_FINI_ARRAY: u32 = 15;
+const FIRST_OWN_SECTION: usize = 13;
 const HOMES: [u16; 4] = [2, 3, 4, 5];
 const THREAD_SLOT_SYMBOL: u32 = SECTIONS_IN_MEMORY as u32;
 
@@ -97,9 +101,12 @@ impl Symbols {
 pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8>, LinkError> {
     let plan = plan(p, pieces, |g| if g.relocs.is_empty() { Home::Readonly } else { Home::Rebased })?;
     let exports = exported(p, &plan);
-    let names: Vec<&str> = exports.iter().map(|e| &*e.0).collect();
+    let names: Vec<&str> = exports.iter().map(|e| &*e.name).collect();
     Ok(match p.target.os {
-        Os::MacOs | Os::Ios | Os::IosSimulator => macho::archive(&names, &macho::object(p, pieces, options, &plan)?),
+        Os::MacOs | Os::Ios | Os::IosSimulator => {
+            no_sections(p, &plan)?;
+            macho::archive(&names, &macho::object(p, pieces, options, &plan)?)
+        }
         _ => archive(&names, &object(p, pieces, options, &plan, &exports)?),
     })
 }
@@ -134,7 +141,7 @@ fn addressed(p: &Program<'_>, plan: &Plan<'_>) -> Vec<FuncId> {
     all
 }
 
-fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_>, exports: &[(String, FuncId)]) -> Result<Vec<u8>, LinkError> {
+fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_>, exports: &[Exported]) -> Result<Vec<u8>, LinkError> {
     let text = &plan.text;
     let alignment = largest_alignment(p, plan.live).max(64);
     let sizes = [Home::Readonly, Home::Rebased, Home::Writable, Home::Zeroed].map(|h| if h == Home::Readonly { plan.readonly_size } else { plan.globals.size(h) });
@@ -155,7 +162,7 @@ fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_>, e
     for s in 1..SECTIONS_IN_MEMORY as u16 {
         symbols.add("", SECTION, s, 0, 0);
     }
-    let thread_slot = symbols.add("dream_thread_slot", THREAD_LOCAL, THREAD_SLOT_SECTION, 0, 8);
+    let thread_slot = symbols.add("dream_thread_slot", THREAD_LOCAL, THREAD_SLOT_SECTION, 0, start::SIZE_OF_THREAD_PLACE);
     assert_eq!(thread_slot, THREAD_SLOT_SYMBOL);
     let start_size = start::code(p.target).len() as u64;
     let offsets: FxHashMap<FuncId, u64> = text.functions.iter().map(|f| (f.function, f.offset as u64)).collect();
@@ -166,8 +173,24 @@ fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_>, e
         }
     }
     let locals = symbols.table.len() / SYMBOL_SIZE;
-    for (name, f) in exports {
-        symbols.add(name, GLOBAL | FUNCTION, TEXT, offsets[f], pieces.shape(*f).code as u64);
+    let mut of_globals = vec![(0u32, 0u64); p.module.globals.len()];
+    for &(id, home, at) in &plan.globals.homes {
+        of_globals[id.0 as usize] = (HOMES[home as usize] as u32, at);
+    }
+    let section_of = |g: GlobalId| OwnPlace::read(&p.module.globals[g].name).map_or("", |own| own.section);
+    let own_sections: Vec<(GlobalId, Home, u64)> = plan.globals.homes.iter().copied().filter(|g| !section_of(g.0).is_empty()).collect();
+    for (i, (g, ..)) in own_sections.iter().enumerate() {
+        of_globals[g.0 as usize] = ((FIRST_OWN_SECTION + 2 * i) as u32, 0);
+    }
+    for e in exports {
+        let binding = if e.is_weak { WEAK } else { GLOBAL };
+        match e.is {
+            Sym::Func(f) => _ = symbols.add(&e.name, binding | FUNCTION, TEXT, offsets[&f], pieces.shape(f).code as u64),
+            Sym::Global(g) => {
+                let (d, (section, at)) = (&p.module.globals[g], of_globals[g.0 as usize]);
+                of_globals[g.0 as usize] = (symbols.add(&e.name, binding | OBJECT, section as u16, at, d.data.len() as u64 + d.zeroed), 0);
+            }
+        }
     }
     let mut addresses = Addresses::new(p, 0, plan, text_at, homes);
     addresses.thread_slot = slot;
@@ -210,10 +233,6 @@ fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_>, e
     fill(p, pieces, plan, &Places { text: position(text_at), readonly: position(homes[0]), lines: None, frames: None, symbol: None }, &addresses, &mut image)?;
     fill_globals(p, plan, &addresses, &mut image, homes, |_, _| {})?;
 
-    let mut of_globals = vec![(0u16, 0u64); p.module.globals.len()];
-    for &(id, home, at) in &plan.globals.homes {
-        of_globals[id.0 as usize] = (HOMES[home as usize], at);
-    }
     let is_arm = p.target.arch == Arch::A64;
     let mut in_text = Relocations(vec![]);
     let on_page_of_slot = |place: u64, symbol: u32, kinds: [u32; 2], in_text: &mut Relocations| {
@@ -274,7 +293,7 @@ fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_>, e
                 },
                 RelocTarget::Sym(Sym::Global(g)) => {
                     let (section, at) = of_globals[g.0 as usize];
-                    add(near, section as u32, at as i64 + r.addend);
+                    add(near, section, at as i64 + r.addend);
                 }
                 RelocTarget::Rodata(o) => add(near, HOMES[0] as u32, f.rodata as i64 + o as i64 + r.addend),
                 RelocTarget::Code(o) if is_arm && r.kind != RelocKind::Branch26 => add(near, TEXT as u32, f.offset as i64 + o as i64 + r.addend),
@@ -290,12 +309,17 @@ fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_>, e
         on_page_of_slot(place, *symbol, [ARM_PAGE_OF_SLOT, ARM_LOW_OF_SLOT], &mut in_text);
     }
     let mut in_globals = [Home::Rebased, Home::Writable].map(|_| Relocations(vec![]));
+    let mut in_own_sections: Vec<Relocations> = own_sections.iter().map(|_| Relocations(vec![])).collect();
     for &(id, home, at) in &plan.globals.homes {
+        let own = own_sections.iter().position(|s| s.0 == id);
         for &(offset, target, addend) in &p.module.globals[id].relocs {
-            let list = &mut in_globals[home as usize - Home::Rebased as usize];
+            let (list, at) = match own {
+                Some(i) => (&mut in_own_sections[i], 0),
+                None => (&mut in_globals[home as usize - Home::Rebased as usize], at),
+            };
             let (symbol, base) = match target {
                 Sym::Func(f) => externs.get(&f).map_or((TEXT as u32, offsets.get(&f).copied().unwrap_or(0)), |s| (*s, 0)),
-                Sym::Global(g) => (of_globals[g.0 as usize].0 as u32, of_globals[g.0 as usize].1),
+                Sym::Global(g) => of_globals[g.0 as usize],
             };
             list.add(at + offset as u64, if is_arm { ARM_64 } else { R_64 }, symbol, base as i64 + addend);
         }
@@ -316,7 +340,7 @@ fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_>, e
         memory(".data.rel.ro", SHT_PROGBITS, read | SHF_WRITE, homes[1], sizes[1], alignment),
         memory(".data", SHT_PROGBITS, read | SHF_WRITE, homes[2], sizes[2], alignment),
         memory(".bss", SHT_NOBITS, read | SHF_WRITE, in_file, sizes[3], alignment),
-        memory(".tbss", SHT_NOBITS, read | SHF_WRITE | SHF_TLS, in_file, 8, 8),
+        memory(".tbss", SHT_NOBITS, read | SHF_WRITE | SHF_TLS, in_file, start::SIZE_OF_THREAD_PLACE, 8),
         extra(".rela.text", SHT_RELA, relocations, 8, symbol_table, TEXT as u32, RELOCATION_SIZE),
         extra(".rela.data.rel.ro", SHT_RELA, globals, 8, symbol_table, HOMES[1] as u32, RELOCATION_SIZE),
         extra(".rela.data", SHT_RELA, writable, 8, symbol_table, HOMES[2] as u32, RELOCATION_SIZE),
@@ -326,15 +350,32 @@ fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_>, e
     ];
     let mut names = vec![0u8];
     let mut name_offsets = vec![0];
-    for name in sections[1..].iter().map(|s| s.0.name).chain([".shstrtab"]) {
+    let of_own = own_sections.iter().flat_map(|s| [section_of(s.0).to_string(), format!(".rela{}", section_of(s.0))]);
+    for name in sections[1..].iter().map(|s| s.0.name.to_string()).chain(of_own).chain([".shstrtab".to_string()]) {
         name_offsets.push(names.len() as u32);
         names.extend(name.as_bytes());
         names.push(0);
     }
+    assert_eq!(sections.len(), FIRST_OWN_SECTION);
+    for ((g, home, at), relocations) in own_sections.iter().zip(in_own_sections) {
+        let d = &p.module.globals[*g];
+        let size = d.data.len() + d.zeroed as usize;
+        let bytes = if *home == Home::Zeroed { vec![0; size] } else { image[(homes[*home as usize] + at) as usize..][..size].to_vec() };
+        let number = sections.len() as u32;
+        sections.push(extra("", SHT_PROGBITS, bytes, 1 << d.align_log2, 0, 0, 0));
+        let section = &mut sections.last_mut().expect("it was just added").0;
+        section.flags = SHF_ALLOC | SHF_WRITE;
+        section.kind = match section_of(*g) {
+            AT_LOAD => SHT_INIT_ARRAY,
+            AT_UNLOAD => SHT_FINI_ARRAY,
+            _ => SHT_PROGBITS,
+        };
+        sections.push(extra("", SHT_RELA, relocations.0, 8, symbol_table, number, RELOCATION_SIZE));
+    }
     sections.push(extra(".shstrtab", SHT_STRTAB, names, 1, 0, 0, 0));
     for (s, bytes) in &mut sections {
         let Some(bytes) = bytes else { continue };
-        image.resize(image.len().next_multiple_of(8), 0);
+        image.resize(image.len().next_multiple_of(s.align.max(8) as usize), 0);
         s.offset = image.len() as u64;
         image.append(bytes);
     }

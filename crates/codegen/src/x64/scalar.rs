@@ -582,6 +582,9 @@ impl Isel<'_, X64> {
         {
             return c;
         }
+        if let Some(c) = self.whole_test(k, a, b) {
+            return c;
+        }
         if ty == Type::B1 {
             let k = match k {
                 Cc::Slt => Cc::Ugt,

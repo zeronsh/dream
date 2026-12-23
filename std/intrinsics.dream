@@ -501,9 +501,31 @@ pub fn foreign_variadic<A, V, R>(name: str, args: A, more: V) -> R
 pub fn foreign_pointer<A, R>(function: ptr<u8>, args: A) -> R
     requires agreed()
 
+@intrinsic("machine")
+@raw
+pub fn machine<A, C, R>(text: str, args: A, consts: C) -> R
+    requires agreed()
+
+@intrinsic("machine_pure")
+@raw
+pub fn machine_pure<A, C, R>(text: str, args: A, consts: C) -> R
+
 @intrinsic("foreign_place")
 @raw
 pub fn foreign_place<T>(name: str) -> ptr<T>
+
+@intrinsic("own_place")
+@raw
+pub fn own_place<T>(words: str, value: T) -> ptr<T>
+    ensures lasting(result, 1)
+
+@intrinsic("own_place_of_thread")
+@raw
+pub fn own_place_of_thread<T>(words: str, value: T) -> ptr<T>
+
+@intrinsic("own_places_of_threads")
+@raw
+pub fn own_places_of_threads() -> (ptr<u8>, ptr<usize>)
 
 @intrinsic("foreign_entry")
 @raw
@@ -564,6 +586,9 @@ pub fn memory_size() -> usize
 pub fn host_call<A, R>(name: str, args: A) -> R
     requires agreed()
 
+@intrinsic("on_x64")
+pub fn on_x64() -> bool
+
 @intrinsic("thread_ptr")
 pub fn thread_ptr() -> ptr<usize>
     ensures lasting(result, 256)
@@ -586,6 +611,7 @@ pub fn switch_task(save: ptr<usize>, to: usize, arg: usize, block: ptr<usize>) -
     requires agreed()
 
 @intrinsic("fn_addr")
+@raw
 pub fn fn_addr<F>(f: F) -> usize
 
 @intrinsic("call_addr")

@@ -1,0 +1,13 @@
+@trusted
+
+asm x64 fn f(a: u64) -> (b: u64 in rbx)
+    pure
+{
+    test a, a
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{f(3)}")
+}

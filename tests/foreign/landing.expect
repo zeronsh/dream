@@ -1,0 +1,9 @@
+Some("round 0") Ok(55) 0.5
+Some("round 1") Err(1) 0.25
+Some("round 2") Ok(55) 0.125
+Some("round 3") Ok(55) 0.0625
+Some("round 4") Err(4) 0.03125
+Some("round 5") Ok(55) 0.015625
+Ok((Err(5), Ok(55)))
+Some(2) None
+5

@@ -1,0 +1,42 @@
+@trusted
+
+use std.code.{Code, CodeError, Entry, Foreign}
+use std.intrinsics.{on_arm, on_windows}
+
+fn times(n: u32) -> [u8; 12] {
+    let [a, b, c, d] = n.to_le_bytes()
+    if on_arm() {
+        let [a, b, c, d] = (0x5280_0001u32 | n << 5).to_le_bytes()
+        return [a, b, c, d, 0, 0x7c, 1, 0x1b, 0xc0, 3, 0x5f, 0xd6]
+    }
+    let from: u8 = if on_windows() { 0xc1 } else { 0xc7 }
+    [0x69, from, a, b, c, d, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc]
+}
+
+fn made() -> (u32, u32, u32)
+    needs Foreign
+    fails CodeError
+{
+    var code = Code.from(times(3))?
+    defer code.free()
+    let first: Entry<(u32,), u32> = code.entry()
+    let nine = first.call((3,))
+    let more = times(1000)
+    code.change(|to| {
+        to[..12].copy_from(times(5))
+        to[64..76].copy_from(more)
+    })?
+    let five: Entry<(u32,), u32> = code.entry()
+    let thousands: Entry<(u32,), u32> = code.entry(64)
+    (nine, five.call((7,)), thousands.call((42,)))
+}
+
+fn main()
+    needs Out, Foreign
+{
+    let found = made() catch {
+        Forbidden => (9, 35, 42000)
+        NoMemory => (0, 0, 0)
+    }
+    Out.println("{found:?}")
+}

@@ -1,0 +1,75 @@
+use flow.{Giver, Rooms}
+use std.context.NoRoom
+
+struct Node { left: u32, right: u32, value: u64 }
+
+fn plant(mut nodes: Vec<Node>, depth: u32, mut seed: u64) -> u32
+    needs Alloc
+{
+    if depth == 0 { return 0 }
+    let left = plant(mut nodes, depth - 1, mut seed)
+    seed = seed *% 6364136223846793005 +% 1442695040888963407
+    let at = nodes.len
+    nodes.push(Node { left, right: 0, value: seed >> 40 })
+    nodes[at].right = plant(mut nodes, depth - 1, mut seed)
+    at as u32
+}
+
+fn walk(nodes: [Node], at: u32, mut to: Giver<u64>) {
+    if at == 0 { return }
+    let n = nodes[at as usize]
+    walk(nodes, n.left, mut to)
+    to.give(n.value)
+    walk(nodes, n.right, mut to)
+}
+
+fn main()
+    needs Alloc, Out
+{
+    work() catch { NoRoom => Out.println("no memory") }
+}
+
+fn work()
+    needs Alloc, Out
+    fails NoRoom
+{
+    var rooms = Rooms.new()
+    defer rooms.free()
+    var nodes: Vec<Node> = [Node { left: 0, right: 0, value: 0 }]
+    var seed = 12345u64
+    let root = plant(mut nodes, 16, mut seed)
+    var sum = 0u64
+    for _ in 0..100 {
+        sum = rooms.flow(|mut to| walk(nodes, root, mut to), |mut values| {
+            var sum = sum
+            while values.next() is Some(v) { sum = sum *% 31 +% v }
+            sum
+        })?
+    }
+    Out.println("{sum}")
+
+    let turned = rooms.flows(
+        1000,
+        |mut to: Giver<u64>| {
+            var mine = to.index() as u64
+            for i in 0..5000u64 {
+                mine = mine *% 31 +% i
+                to.give(mine)
+            }
+        },
+        |mut all| {
+            var sum = 0u64
+            for _ in 0..5000 {
+                for mut f in mut all { sum ^= f.next() else { 0 } }
+            }
+            sum
+        }
+    )?
+    Out.println("{turned}")
+
+    var begun = 0u64
+    for i in 0..300000u64 {
+        begun += rooms.flow(|mut to| to.give(i), |mut one| one.next() else { 0 })?
+    }
+    Out.println("{begun}")
+}

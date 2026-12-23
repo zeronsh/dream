@@ -324,7 +324,7 @@ impl Isel<'_, X64> {
             return;
         }
         let widened = if o == BinOp::Mul && sb == 8 { self.widened_mul(a, b) } else { None };
-        let (a, b) = if widened == Some(vop::VPMULUDQ) { (self.low_halves(a), self.low_halves(b)) } else { (a, b) };
+        let (a, b) = if widened.is_some() { (self.low_halves(a), self.low_halves(b)) } else { (a, b) };
         let foldable = shift_count.is_none() && (ty.is_vector() && o.is_float() && o != BinOp::FCopysign || int_op(o, sb).is_some());
         let source = if foldable && self.parts_of(ty) > 1 && ty.bytes() % 32 == 0 { self.fold_load(b) } else { None };
         for k in 0..self.parts_of(ty) {
@@ -405,12 +405,53 @@ impl Isel<'_, X64> {
     fn low_halves(&self, v: Value) -> Value {
         match self.def(v) {
             Some(Inst::Bin(BinOp::And, x, m)) if self.splat_const(m) == Some(u32::MAX as i64) => x,
-            _ => v,
+            _ => self.extended_in_place(v).unwrap_or(v),
         }
+    }
+    fn extended_in_place(&self, v: Value) -> Option<Value> {
+        let Some(Inst::Bin(BinOp::AShr, up, down)) = self.def(v) else { return None };
+        let Some(Inst::Bin(BinOp::Shl, x, by)) = self.def(up) else { return None };
+        (self.splat_const(down) == Some(32) && self.splat_const(by) == Some(32)).then_some(x)
+    }
+    pub fn whole_test(&mut self, c: Cc, a: Value, b: Value) -> Option<u8> {
+        if !matches!(c, Cc::Eq | Cc::Ne) {
+            return None;
+        }
+        let taken = |s: &Self, v: Value| s.single(v) && !s.needed(v);
+        let (Some(Inst::Un(UnOp::MoveMask, m)), Some(bits)) = (self.def(a), self.iconst(b)) else { return None };
+        let Some(Inst::Cmp(each, x, y)) = self.def(m) else { return None };
+        let ty = self.ty(x);
+        let full = (ty.lanes() < 64).then(|| (1u64 << ty.lanes()) - 1).unwrap_or(u64::MAX);
+        let bits = if self.ty(a) == Type::I32 { bits as u32 as u64 } else { bits as u64 };
+        let is_whole = each == Cc::Ne && bits == 0 || each == Cc::Eq && bits == full;
+        if !is_whole || !taken(self, a) || !taken(self, m) || ty.scalar() == Type::B1 || !matches!(ty.bytes(), 16 | 32) || self.parts_of(ty) != 1 {
+            return None;
+        }
+        let w = self.width(ty);
+        if self.is_zero(y) {
+            let (p, q) = match self.def(x) {
+                Some(Inst::Bin(BinOp::And, p, q)) if taken(self, x) => (p, q),
+                _ => (x, x),
+            };
+            let (p, q) = (self.reg(p), self.reg(q));
+            self.push(MInst { vop: vop::VPTEST, ..MInst::new(Op::VCmp, w) }, &[], &[Opnd::reg(p), Opnd::reg(q)]);
+        } else if each == Cc::Ne || ty.scalar_bytes() == 2 {
+            let (x, y) = if self.load_foldable(x) && !self.load_foldable(y) { (y, x) } else { (x, y) };
+            let (t, bits) = (self.vec(w), self.gpr());
+            let x = self.reg(x);
+            let y = self.vrm(y, w);
+            self.v3m(vop::VPCMPEQB, w, t, x, y);
+            self.v2(vop::VPMOVMSKB, w, bits, t);
+            self.cmp_imm(bits, 4, if w == 32 { -1 } else { 0xffff });
+        } else {
+            return None;
+        }
+        Some(if c == Cc::Eq { Cond::E } else { Cond::Ne } as u8)
     }
     fn widened_mul(&self, a: Value, b: Value) -> Option<Vop> {
         let from = |v: Value| match self.def(v) {
             Some(Inst::Cast(o @ (CastOp::Sext | CastOp::Zext), _, x)) => Some((o == CastOp::Sext, self.ty(x).scalar_bits())),
+            _ if self.extended_in_place(v).is_some() => Some((true, 32)),
             Some(Inst::Bin(BinOp::And, _, m)) => self.splat_const(m).filter(|m| (0..1 << 32).contains(m)).map(|m| (false, 64 - m.leading_zeros())),
             _ => None,
         };

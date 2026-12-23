@@ -85,6 +85,7 @@ const MACROS: &[(&[&str], &str)] = &[
     (&["panic", "todo", "unimplemented", "unreachable"], "a program is stopped with `panic(\"..\")`"),
     (&["assert", "debug_assert"], "a check at run time is written `if !ok { panic(\"..\") }`, in a test `expect ok`; `assert ok` is proven when compiling"),
     (&["assert_eq", "assert_ne", "debug_assert_eq"], "a test checks with `expect a == b`; other code with `if a != b { panic(\"..\") }`"),
+    (&["asm", "llvm_asm", "global_asm"], "assembly is a function of its own, in a module marked `@trusted`: `asm x64 fn name(a: u64) -> u64 { .. }`; `dream guide assembly`"),
     (&["matches"], "whether a value matches a pattern is written `value is pattern`"),
 ];
 

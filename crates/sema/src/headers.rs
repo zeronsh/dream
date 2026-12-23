@@ -593,6 +593,12 @@ impl Cx<'_> {
             ..plain_sig()
         };
         let mut native = false;
+        let given = || {
+            a.attrs[it.attrs].iter().find(|x| x.name.sym == sym::SYMBOL).and_then(|x| match a.expr_lists[x.args] {
+                [e] => if let ExprKind::Str(s) = a.exprs[e].kind { Some(s) } else { None },
+                _ => None,
+            })
+        };
         for at in &a.attrs[it.attrs] {
             match at.name.sym {
                 sym::INLINE => sig.inline = InlineHint::Always,
@@ -602,15 +608,26 @@ impl Cx<'_> {
                 sym::NEWER_CPU => sig.newer = true,
                 sym::CHECKED => sig.checked = true,
                 sym::FOREIGN if at.applied => {
-                    let given = a.attrs[it.attrs].iter().find(|x| x.name.sym == sym::SYMBOL).and_then(|x| match a.expr_lists[x.args] {
-                        [e] => if let ExprKind::Str(s) = a.exprs[e].kind { Some(s) } else { None },
-                        _ => None,
-                    });
+                    let is_weak = a.attrs[it.attrs].iter().any(|x| x.name.sym == sym::WEAK);
+                    let symbol = given().unwrap_or(it.name.sym);
+                    let symbol = if is_weak { Symbol::intern(&format!("{symbol}?")) } else { symbol };
                     let is_view = |p: &ast::Param| p.ty.is_some() && matches!(a.tys[p.ty].kind, ast::TyKind::View(_));
                     let by_address = a.params[f.params].iter().take(32).enumerate().map(|(i, p)| (is_view(p) as u32) << i).sum();
-                    sig.c = Some(CFn::Called { symbol: given.unwrap_or(it.name.sym), by_address });
+                    let has = |s: Symbol| a.attrs[it.attrs].iter().any(|x| x.name.sym == s);
+                    let moment = if has(sym::AT_LOAD) { Moment::Loaded } else if has(sym::AT_UNLOAD) { Moment::Unloaded } else { Moment::Any };
+                    sig.c = Some(CFn::Called { symbol, by_address, moment });
                 }
-                sym::C_IMPORT if at.applied => sig.c = Some(CFn::Imported),
+                sym::C_OWN if at.applied => sig.c = Some(CFn::Own { symbol: given().unwrap_or(it.name.sym) }),
+                sym::C_IMPORT if at.applied => {
+                    sig.c = Some(CFn::Imported);
+                    sig.place = match a.expr_lists[at.args] {
+                        [symbol, by_address] => match (a.exprs[symbol].kind, a.exprs[by_address].kind) {
+                            (ExprKind::Str(symbol), ExprKind::Int { value, .. }) => Some((symbol, value)),
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                }
                 sym::OVERLAPPING => sig.callbacks = Callbacks::Overlapping,
                 sym::PARALLEL => sig.callbacks = Callbacks::Parallel,
                 sym::KEEPS => sig.keeps = true,
@@ -1304,5 +1321,6 @@ pub fn plain_sig() -> FnSig {
         has_contracts: false,
         checked: false,
         c: None,
+        place: None,
     }
 }

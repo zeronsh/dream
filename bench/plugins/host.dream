@@ -1,0 +1,112 @@
+@trusted
+
+use std.c.{CStr, Foreign, Function, Library, NotLoaded}
+use std.intrinsics.int_to_ptr
+use std.time.Duration
+
+foreign "c" {
+    fn strlen(text: ptr<u8>) -> usize
+        needs ()
+}
+
+type Run = foreign fn(ptr<u8>, i64) -> i64
+
+struct Command {
+    name: usize
+    run: usize
+    state: usize
+}
+
+struct Registry {
+    commands: [Command; 64]
+    count: usize
+    asked: i64
+}
+
+foreign struct Host {
+    version: u32
+    user: ptr<Registry>?
+    add: foreign fn(ptr<Registry>, ptr<u8>, Run, ptr<u8>) -> i32
+    ask: foreign fn(ptr<Registry>, i64) -> i64
+}
+
+foreign let registry: Registry = Registry {
+    commands: [Command { name: 0, run: 0, state: 0 }; 64],
+    count: 0,
+    asked: 0
+}
+
+foreign let host: Host = Host { version: 3, user: None, add, ask }
+
+foreign fn add(user: ptr<Registry>, name: ptr<u8>, run: Run, state: ptr<u8>) -> i32 {
+    var r = user.place()
+    if r.count == 64 { return -1 }
+    r.commands[r.count] = Command {
+        name: name.address(),
+        run: run.address(),
+        state: state.address()
+    }
+    r.count += 1
+    0
+}
+
+foreign fn ask(mut user: Registry, number: i64) -> i64 {
+    user.asked += number & 1
+    user.asked
+}
+
+struct Times { loading: Duration, calling: Duration }
+
+fn main(args: [str])
+    needs Alloc, Out, Err, Foreign, Clock
+{
+    let (rounds, calls) = (args[2].to_i64() else { 0 }, args[3].to_i64() else { 0 })
+    host().place().user = Some(registry())
+    let r = registry()
+    var times = Times { loading: Duration.ZERO, calling: Duration.ZERO }
+    var sum = 0i64
+    for _ in 0..rounds {
+        let start = Clock.now()
+        r.place().count = 0
+        loaded(args[1], calls, 0, mut sum, mut times) catch { e => panic("{e}") }
+        times.loading += Clock.now().since(start)
+    }
+    Out.println("{sum} {r.peek().asked}")
+    let calling = times.calling.as_nanos() as f64 / 1e6
+    Err.println("{times.loading.as_nanos() as f64 / 1e6 - calling:.3} {calling:.3}")
+}
+
+fn loaded(name: str, calls: i64, i: usize, mut sum: i64, mut times: Times)
+    needs Alloc, Foreign, Clock
+    fails NotLoaded
+{
+    if i == 8 {
+        let start = Clock.now()
+        sum = called(registry().peek(), calls, sum)
+        times.calling += Clock.now().since(start)
+        let r = registry().peek()
+        for c in r.commands[..r.count] { sum +%= strlen(int_to_ptr(c.name)) as i64 }
+        return
+    }
+    let library = Library.open("./{name}{i}.so")?
+    defer library.close()
+    let start: foreign fn(ptr<Host>) -> i32 = library.function("plugin_start") else {
+        panic("no plugin_start")
+    }
+    if start(host()) != 0 { panic("a plug-in does not start") }
+    loaded(name, calls, i + 1, mut sum, mut times)?
+    let stop: foreign fn() -> i64 = library.function("plugin_stop") else { panic("no plugin_stop") }
+    sum +%= stop()
+}
+
+fn called(r: Registry, calls: i64, sum: i64) -> i64
+    needs Foreign
+{
+    var sum = sum
+    for i in 0..calls {
+        let c = r.commands[i as usize % r.count]
+        let run: Run = Function.at(int_to_ptr(c.run))
+        sum = sum *% 31 +% run(int_to_ptr(c.state), i)
+    }
+    sum
+}

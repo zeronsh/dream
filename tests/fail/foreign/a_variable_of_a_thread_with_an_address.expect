@@ -1,0 +1,8 @@
+error[E0909]: the first value of a variable of a thread cannot hold an address
+ --> tests/fail/foreign/a_variable_of_a_thread_with_an_address.dream:4:13
+  |
+4 | foreign let name: str = "main"
+  |             ^^^^
+  = begin with `None` or 0 and fill it at the first use
+
+1 error; `dream explain E0909` tells more

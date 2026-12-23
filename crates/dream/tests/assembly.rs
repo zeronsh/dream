@@ -1,0 +1,69 @@
+#![cfg(target_os = "linux")]
+
+mod common;
+
+use dream_base::par::par_map;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+const MODES: [&[&str]; 2] = [&[], &["-O"]];
+
+fn cases(folder: &str) -> Vec<PathBuf> {
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/asm").join(folder);
+    let mut all: Vec<PathBuf> = std::fs::read_dir(from).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "dream")).collect();
+    all.sort();
+    all
+}
+
+fn built(name: &str, source: &Path, more: &[&str]) -> (PathBuf, Output) {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("assembly").join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(source, dir.join("a.dream")).unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", "--accept-assume", "a.dream", "-o", "program"]).args(more).current_dir(&dir).output().unwrap();
+    (dir.join("program"), o)
+}
+
+fn good(o: Output, what: &str) -> String {
+    assert!(o.status.success(), "{what}: {}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    String::from_utf8(o.stdout).unwrap()
+}
+
+fn agree(folder: &str, target: &str) {
+    let all = cases(folder);
+    assert!(!all.is_empty());
+    par_map(all.len() * 2, 1, |i| {
+        let (source, mode) = (&all[i / 2], MODES[i % 2]);
+        let name = source.file_stem().unwrap().to_str().unwrap();
+        let (program, o) = built(&format!("{folder}-{name}-{}", i % 2), source, &[mode, &[target]].concat());
+        good(o, name);
+        let said = good(Command::new(program).env("QEMU_CPU", "max").output().unwrap(), name);
+        assert_eq!(said, std::fs::read_to_string(source.with_extension("expect")).unwrap(), "{name} {mode:?}");
+    });
+}
+
+#[test]
+fn assembly_of_x64_does_what_it_says() {
+    if cfg!(target_arch = "x86_64") {
+        agree("x64", "--target=x86_64-linux");
+    }
+}
+
+#[test]
+fn assembly_of_arm_does_what_it_says() {
+    if cfg!(target_arch = "aarch64") || Path::new("/proc/sys/fs/binfmt_misc/qemu-aarch64").exists() {
+        agree("arm64", "--target=aarch64-linux");
+    }
+}
+
+#[test]
+fn what_would_break_the_code_around_is_refused() {
+    let all = cases("refused");
+    par_map(all.len(), 1, |i| {
+        let name = all[i].file_stem().unwrap().to_str().unwrap();
+        let (_, o) = built(&format!("refused-{name}"), &all[i], &["--target=x86_64-linux"]);
+        let said = String::from_utf8_lossy(&o.stderr);
+        let wanted = std::fs::read_to_string(all[i].with_extension("expect")).unwrap();
+        assert!(!o.status.success() && said.contains("E0908") && said.contains(wanted.trim()), "{name}: {said}");
+    });
+}

@@ -297,11 +297,20 @@ pub struct FnSig {
     pub has_contracts: bool,
     pub checked: bool,
     pub c: Option<CFn>,
+    pub place: Option<(Symbol, u64)>,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Moment {
+    #[default]
+    Any,
+    Loaded,
+    Unloaded,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CFn {
     Imported,
-    Called { symbol: Symbol, by_address: u32 },
+    Called { symbol: Symbol, by_address: u32, moment: Moment },
+    Own { symbol: Symbol },
 }
 #[derive(Clone, Debug)]
 pub struct Param {
@@ -472,6 +481,15 @@ impl Program {
     pub fn export(&self, d: DefId) -> Option<Symbol> {
         match self.fns.get(&d)? {
             FnSig { c: Some(CFn::Called { symbol, .. }), generics, .. } if self.defs[d].is_pub && generics.params.is_empty() => Some(*symbol),
+            _ => None,
+        }
+    }
+    pub fn is_called_by_the_system(&self, d: DefId) -> bool {
+        self.fns.get(&d).is_some_and(|s| matches!(s.c, Some(CFn::Called { moment: Moment::Loaded | Moment::Unloaded, .. })))
+    }
+    pub fn shown_place(&self, d: DefId) -> Option<Symbol> {
+        match self.fns.get(&d)?.c {
+            Some(CFn::Own { symbol }) if self.defs[d].is_pub => Some(symbol),
             _ => None,
         }
     }

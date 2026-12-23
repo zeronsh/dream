@@ -1,0 +1,116 @@
+@trusted
+
+use std.intrinsics.{addr_of, addr_of_mut}
+
+asm arm64 fn plus(a: u64, b: u64) -> u64
+    pure
+{
+    add result, a, b
+}
+
+asm arm64 fn total(p: ptr<u64>, n: u64, sum: u64) -> (sum: u64, n: u64)
+    reads
+    changes x9, p
+{
+    cbz n, done
+again:
+    ldr x9, [p], #8
+    add sum, sum, x9
+    subs n, n, #1
+    b.ne again
+done:
+}
+
+asm arm64 fn swapped(
+    p: ptr<Pair>,
+    low: u64 in x0,
+    high: u64 in x1,
+    to_low: u64 in x2,
+    to_high: u64 in x3
+) -> (low: u64, high: u64) {
+    caspal low, high, to_low, to_high, [p]
+}
+
+asm arm64 fn least(a: Simd<i32, 4>, b: Simd<i32, 4>) -> Simd<i32, 4>
+    pure
+{
+    smin result.4s, a.4s, b.4s
+}
+
+asm arm64 fn turned<const N: u32>(a: u64) -> (a: u64)
+    pure
+{
+    ror a, a, N
+}
+
+asm arm64 fn counted(x: u32) -> u32
+    pure
+    changes v0
+{
+    fmov s0, x
+    cnt v0.8b, v0.8b
+    addv b0, v0.8b
+    fmov result, s0
+}
+
+asm arm64 fn kept(a: u64 in x20) -> (b: u64 in x21)
+    pure
+    changes x19, x26
+{
+    mov x19, a
+    mov x26, x19
+    add b, x26, #1
+}
+
+asm arm64 fn time() -> u64 {
+    isb
+    mrs result, cntvct_el0
+}
+
+asm arm64 fn all_of(p: ptr<u8>) -> (low: Simd<u8, 16>, high: Simd<u8, 16>)
+    reads
+{
+    ldp low, high, [p]
+}
+
+@align(16)
+struct Pair {
+    both: [u64; 2]
+}
+
+asm arm64 fn next(a: u64) -> u64
+    pure
+{
+    add result, a, 1
+}
+
+asm arm64 fn put(at: ptr<u64>, value: u64) { str value, [at] }
+
+@noinline
+fn ends_with_it(a: u64) -> u64 { next(a) }
+
+@noinline
+fn becomes_it(a: u64) -> u64 { become next(a) }
+
+@noinline
+fn puts(at: ptr<u64>, value: u64) { put(at, value) }
+
+fn main()
+    needs Out
+{
+    Out.println("{plus(40, 2)}")
+    var xs = [1u64, 2, 3, 4, 5]
+    let (s, n) = total(addr_of(xs[0]), 5, 100)
+    Out.println("{s} {n}")
+    Out.println("{turned<8>(0x1122334455667788)}")
+    Out.println("{least(Simd.splat(1), Simd.splat(2)):?} {counted(0xf0f1)} {kept(4)}")
+    let bytes = [3u8; 32]
+    let (low, high) = all_of(addr_of(bytes[0]))
+    Out.println("{(low + high).sum()} {time() > 0}")
+    var pair = Pair { both: [7u64, 8] }
+    Out.println("{swapped(addr_of(pair), 7, 8, 1, 2):?}")
+    Out.println("{swapped(addr_of(pair), 7, 8, 1, 2):?} {pair.both:?}")
+    var n = 0u64
+    puts(addr_of_mut(mut n), 5)
+    Out.println("{ends_with_it(3)} {becomes_it(4)} {n}")
+}

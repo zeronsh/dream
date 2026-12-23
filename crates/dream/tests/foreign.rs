@@ -122,6 +122,90 @@ fn c_and_rust_use_a_library_of_dream() {
     });
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_in_c_defines_what_is_weak_and_finds_the_sections() {
+    if !has("cc") {
+        return;
+    }
+    const LIBRARY: &str = "@trusted\n\n@weak\npub foreign let level: i32 = 3\n\n@section(\"registry\")\npub foreign let one: str = \"one\"\n\n@section(\"registry\")\npub foreign let two: str = \"two\"\n\npub foreign fn level_here() -> i32 { level().load() }\n\n@weak\npub foreign fn hook() -> i32 { 1 }\n";
+    const PROGRAM: &str = "#include <stdint.h>\n#include <stdio.h>\nint32_t level_here(void);\nextern int32_t level;\nint32_t hook(void);\nstruct entry { const char *text; size_t len; };\nextern struct entry __start_registry[], __stop_registry[];\n#ifdef OWN\nint32_t level = 77;\nint32_t hook(void) { return 99; }\n#endif\nint main() {\n    printf(\"%d %d %d\", level, level_here(), hook());\n    for (struct entry *e = __start_registry; e < __stop_registry; e++) printf(\" %.*s\", (int)e->len, e->text);\n}\n";
+    par_map(2, 1, |i| {
+        let dir = folder(&format!("weak-{i}"), &repository().join("tests/foreign/library"));
+        std::fs::write(dir.join("w.dream"), LIBRARY).unwrap();
+        std::fs::write(dir.join("p.c"), PROGRAM).unwrap();
+        let mut args = vec!["build", "--accept-assume", "w.dream", "-o", "libw.a"];
+        args.extend(MODES[i]);
+        good(dream(&dir, &args), "libw.a");
+        for (own, said) in [("-DNONE", "3 3 1 one two"), ("-DOWN", "77 77 99 one two")] {
+            good(run("cc", &["-Wall", own, "p.c", "libw.a", "-o", "p"], &dir), "cc");
+            assert_eq!(good(run("./p", &[], &dir), "the program"), said);
+        }
+        let shared = dream(&dir, &["build", "--accept-assume", "w.dream", "-o", "libw.so"]);
+        assert!(!shared.status.success() && String::from_utf8_lossy(&shared.stderr).contains("only a static library"));
+    });
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn functions_run_when_a_library_is_loaded_and_unloaded() {
+    if !has("cc") {
+        return;
+    }
+    const LIBRARY: &str = "@trusted\n\nforeign let state: i32 = 1\n\n@at_load\nforeign fn begin() { state().store(state().load() + 10) }\n\n@at_load\nforeign fn begin_too() { state().store(state().load() * 2) }\n\n@at_unload\nforeign fn finish()\n    needs Out\n{\n    Out.println(\"goes with {state().load()}\")\n}\n\npub foreign fn seen() -> i32 { state().load() }\n";
+    const PROGRAM: &str = "#include <stdio.h>\nint seen(void);\nint main() {\n    printf(\"%d\\n\", seen());\n    fflush(stdout);\n}\n";
+    par_map(4, 1, |i| {
+        let dir = folder(&format!("load-{i}"), &repository().join("tests/foreign/library"));
+        std::fs::write(dir.join("w.dream"), LIBRARY).unwrap();
+        std::fs::write(dir.join("p.c"), PROGRAM).unwrap();
+        let library = ["libw.so", "libw.a"][i / 2];
+        let mut args = vec!["build", "--accept-assume", "w.dream", "-o", library];
+        args.extend(MODES[i % 2]);
+        good(dream(&dir, &args), library);
+        good(run("cc", &["-Wall", "p.c", library, BESIDE_IT, "-o", "p"], &dir), "cc");
+        assert_eq!(good(run("./p", &[], &dir), "the program"), "22\ngoes with 22\n");
+    });
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_library_leaves_nothing_behind_when_it_is_unloaded() {
+    if !has("cc") {
+        return;
+    }
+    const LIBRARY: &str = "@trusted\n\nforeign let state: i32 = 1\n\n@at_unload\nforeign fn finish()\n    needs Out\n{\n    Out.println(\"goes with {state().load()}\")\n}\n\n@thread\nforeign let calls: i32 = 6\n\npub foreign fn call() -> i32 {\n    state().store(2)\n    calls().store(calls().load() + 1)\n    calls().load()\n}\n";
+    const PROGRAM: &str = "#include <dlfcn.h>\n#include <pthread.h>\n#include <stdio.h>\n#include <stdlib.h>\nstatic long pages(void) { long n = 0; FILE *f = fopen(\"/proc/self/statm\", \"r\"); if (fscanf(f, \"%ld\", &n) != 1) abort(); fclose(f); return n; }\nstatic void *run(void *f) { if (((int (*)(void))f)() != 7 || ((int (*)(void))f)() != 8) abort(); return 0; }\nstatic void *go(void *calls) {\n    void *l = dlopen(\"./libu.so\", RTLD_NOW);\n    if (!l) { puts(dlerror()); abort(); }\n    for (int i = 0; calls && i < 3; i++) {\n        pthread_t t[6];\n        for (int k = 0; k < 6; k++) pthread_create(&t[k], 0, run, dlsym(l, \"call\"));\n        for (int k = 0; k < 6; k++) pthread_join(t[k], 0);\n    }\n    dlclose(l);\n    if (dlopen(\"./libu.so\", RTLD_NOW | RTLD_NOLOAD)) abort();\n    fflush(stdout);\n    return 0;\n}\nint main() {\n    pthread_t t;\n    pthread_create(&t, 0, go, 0);\n    pthread_join(t, 0);\n    go(0);\n    go(\"\");\n    long before = pages();\n    for (int i = 0; i < 5; i++) go(\"\");\n    if (pages() - before > 100000) abort();\n}\n";
+    par_map(2, 1, |i| {
+        let dir = folder(&format!("unload-{i}"), &repository().join("tests/foreign/library"));
+        std::fs::write(dir.join("u.dream"), LIBRARY).unwrap();
+        std::fs::write(dir.join("p.c"), PROGRAM).unwrap();
+        let mut args = vec!["build", "--accept-assume", "u.dream", "-o", "libu.so"];
+        args.extend(MODES[i % 2]);
+        good(dream(&dir, &args), "libu.so");
+        good(run("cc", &["-Wall", "-pthread", "p.c", "-ldl", "-o", "p"], &dir), "cc");
+        assert_eq!(good(run("./p", &[], &dir), "the program"), "goes with 1\n".repeat(2) + &"goes with 2\n".repeat(6));
+    });
+}
+
+#[test]
+fn bits_lie_where_c_puts_them() {
+    const FILES_OF_ARM: &str = "/usr/aarch64-linux-gnu";
+    if cfg!(windows) || !has("cc") || !has("python3") {
+        return;
+    }
+    let root = repository();
+    let kept = Path::new(env!("CARGO_TARGET_TMPDIR")).join("bits");
+    let programs = std::env::var("DREAM_ROUNDS").unwrap_or("6".into());
+    let judge = |target: &str| {
+        let o = Command::new("python3").args(["crates/dreamfuzz/bits.py", "1", &programs, "4"]).current_dir(&root).env("DREAM", env!("CARGO_BIN_EXE_dream")).env("DREAM_FUZZ_KEEP", kept.join(target)).env("DREAM_FUZZ_TARGET", target).env("QEMU_LD_PREFIX", FILES_OF_ARM).output().unwrap();
+        assert!(o.status.success(), "{target}: {}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    };
+    judge("");
+    if cfg!(all(target_os = "linux", target_arch = "x86_64")) && has("aarch64-linux-gnu-gcc") && Path::new(FILES_OF_ARM).exists() && Path::new("/proc/sys/fs/binfmt_misc/qemu-aarch64").exists() {
+        judge("aarch64-linux");
+    }
+}
+
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
 fn programs_and_libraries_for_arm_linux_meet_c() {

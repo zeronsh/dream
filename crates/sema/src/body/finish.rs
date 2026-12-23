@@ -18,6 +18,7 @@ impl<'a> Fcx<'a> {
             let t = self.s.infer.shallow(t);
             self.counts(t, span, what);
         }
+        self.close_those_without_an_end();
         self.report_open();
         self.zonk_body();
         self.lend_choices();
@@ -324,6 +325,14 @@ impl<'a> Fcx<'a> {
         }
     }
 
+    fn close_those_without_an_end(&mut self) {
+        for i in 0..self.body.closures.len() {
+            let (ret, body) = (self.body.closures[ClosureId(i as u32)].ret, self.body.closures[ClosureId(i as u32)].body);
+            if body.is_some() && self.shallow_ty(body) == Ty::NEVER && matches!(self.s.infer.shallow(ret).kind(), TyKind::Infer(_)) {
+                self.s.infer.unify(ret, Ty::NEVER);
+            }
+        }
+    }
     fn zonk_body(&mut self) {
         for i in 0..self.body.exprs.len() {
             let id = ExprId(i as u32);

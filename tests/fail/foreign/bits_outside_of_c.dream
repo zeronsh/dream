@@ -1,0 +1,5 @@
+struct Flags {
+    @bits(3) kind: u32
+}
+
+fn main() {}

@@ -17,6 +17,7 @@ pub enum Role {
     TightBrace
     InnerClause
     Quoted
+    Machine
 }
 
 pub fn ends_operand(kind: Kind) -> bool {
@@ -128,6 +129,11 @@ pub fn roles_of(ast: Ast) -> Vec<Role>
         } else {
             r.angles_after(item.name)
         }
+        if item.kind is Function(f) {
+            for i in f.assembly.start as usize + 1..f.assembly.end as usize -| 1 {
+                r.of[i] = Machine
+            }
+        }
     }
     move r.of
 }
@@ -222,10 +228,30 @@ impl Roles {
     }
 }
 
+fn in_assembly(tokens: [Token], i: usize) -> bool {
+    let (p, t) = (tokens[i - 1], tokens[i])
+    if p.kind == Colon || p.kind == Comma && t.kind == Colon || p.kind == Int && t.kind == Ident {
+        return t.spaced
+    }
+    match t.kind {
+        Comma | RBracket | RParen | RBrace | Colon | Bang | Dot => return false
+        _ => {}
+    }
+    match p.kind {
+        LBracket | LParen | LBrace | Dot | Hash => false
+        Minus => {
+            let before = tokens[i - 2].kind
+            before != Hash && before != LBracket && before != Comma
+        }
+        _ => true
+    }
+}
+
 pub fn spaced(tokens: [Token], roles: [Role], i: usize) -> bool {
     let (p, t) = (tokens[i - 1], tokens[i])
     let (was, role) = (roles[i - 1], roles[i])
     if was == Quoted || role == Quoted { return t.spaced }
+    if role == Machine { return was != Machine || in_assembly(tokens, i) }
     if p.kind == StrHead ||
         p.kind == StrMid ||
         t.kind == StrMid ||

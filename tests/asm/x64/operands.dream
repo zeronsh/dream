@@ -1,0 +1,173 @@
+@trusted
+
+use std.intrinsics.{addr_of, addr_of_mut}
+
+asm x64 fn cpuid(leaf: u32 in eax, part: u32 in ecx) -> (
+    a: u32 in eax,
+    b: u32 in ebx,
+    c: u32 in ecx,
+    d: u32 in edx
+)
+    pure
+{
+    cpuid
+}
+
+asm x64 fn plus(a: u64, b: u64) -> u64
+    pure
+{
+    lea result, [a + b]
+}
+
+asm x64 fn total(p: ptr<u64>, n: u64, sum: u64) -> (sum: u64)
+    reads
+    changes rax, n
+{
+    test n, n
+    jz done
+again:
+    mov rax, [p + n * 8 - 8]
+    add sum, rax
+    dec n
+    jnz again
+done:
+}
+
+asm x64 fn total_of(p: [u64], n: usize, sum: u64) -> (sum: u64)
+    reads
+    changes rcx
+{
+    xor ecx, ecx
+again:
+    cmp rcx, n
+    jae done
+    add sum, [p + rcx * 8]
+    inc rcx
+    jmp again
+done:
+}
+
+@align(16)
+struct Pair {
+    both: [u64; 2]
+}
+
+asm x64 fn swapped(
+    p: ptr<Pair>,
+    low: u64 in rax,
+    high: u64 in rdx,
+    to_low: u64 in rbx,
+    to_high: u64 in rcx
+) -> (low: u64, high: u64, done: bool) {
+    lock cmpxchg16b [p]
+    sete done
+}
+
+asm x64 fn blend(a: Simd<i32, 8>, b: Simd<i32, 8>) -> Simd<i32, 8>
+    pure
+{
+    vpblendd result, a, b, 0x55
+}
+
+asm x64 fn rotated<const N: u32>(a: u64) -> (a: u64)
+    pure
+{
+    rol a, N
+}
+
+asm x64 fn pushed(a: u64) -> u64
+    stack 16
+{
+    push a
+    push a
+    pop result
+    add result, [rsp]
+    add rsp, 8
+}
+
+asm x64 fn root(x: f64) -> f64
+    pure
+{
+    sqrtsd result, x
+}
+
+asm x64 fn filled(at: ptr<u8> in rdi, byte: u8 in al, count: usize in rcx)
+    changes count, at
+{
+    rep stosb
+}
+
+asm x64 fn low_byte(a: u32) -> u8
+    pure
+{
+    mov result, a.b
+}
+
+asm x64 fn is_even(a: u32) -> bool
+    pure
+{
+    test a, 1
+    setz result
+}
+
+asm x64 fn many(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64) -> (a: u64)
+    pure
+    changes rbx, rbp, r12, r13
+{
+    mov rbx, 1
+    mov rbp, 2
+    mov r12, 3
+    mov r13, 4
+    add a, b
+    add a, c
+    add a, d
+    add a, e
+    add a, f
+    add a, g
+    lea a, [a + h * 2]
+}
+
+fn sums(xs: [u64]) -> u64 {
+    var all = 0u64
+    for x in xs { all += many(x, x + 1, x + 2, x + 3, x + 4, x + 5, x + 6, x + 7) ^ x }
+    all
+}
+
+asm x64 fn next(a: u64) -> u64
+    pure
+{
+    lea result, [a + 1]
+}
+
+asm x64 fn put(at: ptr<u64>, value: u64) { mov qword ptr [at], value }
+
+@noinline
+fn ends_with_it(a: u64) -> u64 { next(a) }
+
+@noinline
+fn becomes_it(a: u64) -> u64 { become next(a) }
+
+@noinline
+fn puts(at: ptr<u64>, value: u64) { put(at, value) }
+
+fn main()
+    needs Out
+{
+    let (_, b, c, _) = cpuid(0, 0)
+    Out.println("{b != 0 && c != 0}")
+    Out.println("{plus(40, 2)}")
+    let xs = [1u64, 2, 3, 4, 5]
+    Out.println("{total(addr_of(xs[0]), 5, 100)} {total_of(xs[1..], 4, 0)}")
+    Out.println("{rotated<8>(0x1122334455667788)} {pushed(21)} {root(2.0)}")
+    Out.println("{blend(Simd.splat(1), Simd.splat(2)):?}")
+    var pair = Pair { both: [7, 8] }
+    Out.println("{swapped(addr_of(pair), 7, 8, 1, 2):?}")
+    Out.println("{swapped(addr_of(pair), 7, 8, 3, 4):?} {pair.both:?}")
+    var bytes = [0u8; 32]
+    filled(addr_of_mut(mut bytes[3]), 7, 9)
+    Out.println("{bytes:?}")
+    Out.println("{low_byte(0x1234)} {is_even(3)} {is_even(4)} {sums(xs)}")
+    var n = 0u64
+    puts(addr_of_mut(mut n), 5)
+    Out.println("{ends_with_it(3)} {becomes_it(4)} {n}")
+}

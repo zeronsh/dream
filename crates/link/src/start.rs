@@ -20,6 +20,7 @@ pub const SIGNAL_STACK_SIZE: u64 = 0x10000;
 pub const IMPORTS_ON_WINDOWS: [&str; 7] = ["VirtualAlloc", "VirtualQuery", "AddVectoredExceptionHandler", "SetThreadStackGuarantee", "GetStdHandle", "WriteFile", "TerminateProcess"];
 pub const IMPORTS: [&str; 7] = ["mmap", "mprotect", "getrlimit", "sigaltstack", "sigaction", "write", "_exit"];
 const IMPORTS_BESIDE_C: [&str; 11] = ["mmap", "mprotect", "getrlimit", "sigaltstack", "sigaction", "write", "_exit", "pthread_key_create", "pthread_setspecific", "pthread_key_delete", "abort"];
+pub const SIZE_OF_THREAD_PLACE: u64 = 16;
 pub const SLOT_ALWAYS_EMPTY: u64 = 48;
 
 const NEEDS_SIZE: usize = 384;
@@ -40,9 +41,9 @@ pub const CALL_WRITE_ON_ARM: u64 = 5;
 pub const ATTACH_IN_HOSTED: u64 = 0x2ea;
 pub const ATTACH_IN_HOSTED_ON_ARM: u64 = 496;
 pub const ATTACH_IN_HOSTED_ON_ARM_LINUX: u64 = 0x280;
-pub const SLOTS_IN_LIBRARY: [u64; 3] = [0x164, 0x208, 0x380];
-pub const SLOTS_IN_HOSTED_ON_ARM_LINUX: [u64; 2] = [0x2dc, 0x488];
-pub const SLOTS_IN_LIBRARY_ON_ARM_LINUX: [u64; 2] = [0xb4, 0x284];
+pub const SLOTS_IN_LIBRARY: [u64; 3] = [0x164, 0x217, 0x38f];
+pub const SLOTS_IN_HOSTED_ON_ARM_LINUX: [u64; 2] = [0x2f8, 0x4a8];
+pub const SLOTS_IN_LIBRARY_ON_ARM_LINUX: [u64; 2] = [0xd0, 0x2a4];
 
 pub fn thread_block_size(target: Target) -> u64 {
     match target {

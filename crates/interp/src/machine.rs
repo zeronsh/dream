@@ -22,6 +22,7 @@ pub trait Host {
     fn call(&mut self, _mem: &mut dyn HostMem, _f: FuncId, name: &str, _args: &[Val]) -> Res<Result<Vec<Val>, Vec<Val>>> {
         Err(Stop::Unsupported(match name.strip_prefix("extern.").map(|n| n.split_once('#').map_or(n, |n| n.0)) {
             Some(function) => match function.split_once('@') {
+                Some((variable, "variables_of_the_program")) => format!("the program uses the variable `{variable}`, which exists only while it runs"),
                 Some((function, library)) => format!("the program calls the C function `{function}` of the library `{library}`, which only a compiled program can do"),
                 None => format!("the program calls the C function `{function}`, which only a compiled program can do"),
             },

@@ -1,6 +1,6 @@
 use format.comments.{Comment, comments}
 use format.plan.{
-    BLANK, BODY, COMMENT, Form, Group, HARD, MACRO, NEVER, NONE, OPENS, Plan, QUOTED, ROOT, ROW,
+    BLANK, BODY, COMMENT, Form, Group, HARD, LABEL, MACRO, NEVER, NONE, OPENS, Plan, QUOTED, ROOT, ROW,
     SPACE, TALL, assigns, is_clause, plan
 }
 use source.Source
@@ -374,6 +374,7 @@ impl Layout {
         let g = self.plan.groups[owner]
         match g.form {
             Root => 0
+            Braces if flags & LABEL != 0 => scope.close
             Braces | Branches | Items => scope.inside
             Fill if self.tokens[g.start].kind.is_open() => scope.inside
             Attributes | Stacked => base

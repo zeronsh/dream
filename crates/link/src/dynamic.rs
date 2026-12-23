@@ -5,7 +5,7 @@ use crate::signature::Seal;
 use crate::{LinkError, Program};
 use dream_base::FxHashMap;
 use dream_ir::{FuncId, Sym};
-use dream_obj::{Arch, EXPORT_PREFIX, Form, extern_of, may_be_missing};
+use dream_obj::{AT_LOAD, AT_UNLOAD, Arch, EXPORT_PREFIX, Form, MAY_BE_MISSING, OwnPlace, extern_of, may_be_missing};
 
 const INTERPRETER: &[u8] = b"/lib64/ld-linux-x86-64.so.2\0";
 const INTERPRETER_ON_ARM: &[u8] = b"/lib/ld-linux-aarch64.so.1\0";
@@ -31,6 +31,8 @@ const SHF_ALLOC: u64 = 2;
 
 const GLOBAL_FUNCTION: u8 = 1 << 4 | 2;
 const WEAK_FUNCTION: u8 = 2 << 4 | 2;
+const GLOBAL_OBJECT: u8 = 1 << 4 | 1;
+const WEAK_OBJECT: u8 = 2 << 4 | 1;
 
 struct Kinds {
     slot: u64,
@@ -47,6 +49,10 @@ fn kinds(arch: Arch) -> Kinds {
 }
 
 const DT_NEEDED: u64 = 1;
+const DT_INIT_ARRAY: u64 = 25;
+const DT_FINI_ARRAY: u64 = 26;
+const DT_INIT_ARRAYSZ: u64 = 27;
+const DT_FINI_ARRAYSZ: u64 = 28;
 const DT_STRTAB: u64 = 5;
 const DT_SYMTAB: u64 = 6;
 const DT_RELA: u64 = 7;
@@ -102,7 +108,7 @@ pub struct Tables {
     texts: Vec<u8>,
     imports: Vec<(u32, bool)>,
     pub slots: Vec<Option<u32>>,
-    exports: Vec<(u32, FuncId)>,
+    exports: Vec<(u32, Sym, bool)>,
     hash: Vec<u8>,
     versions: Vec<u8>,
     needed_versions: Vec<u8>,
@@ -127,32 +133,45 @@ fn words(out: &mut Vec<u8>, words: &[u32]) {
     out.extend(words.iter().flat_map(|w| w.to_le_bytes()));
 }
 
-pub fn exported(p: &Program<'_>, plan: &Plan<'_>) -> Vec<(String, FuncId)> {
+pub struct Exported {
+    pub name: String,
+    pub is: Sym,
+    pub is_weak: bool,
+}
+
+pub fn exported(p: &Program<'_>, plan: &Plan<'_>) -> Vec<Exported> {
     let named = plan.text.functions.iter().filter_map(|f| {
         let d = &p.module.decls[f.function];
-        d.name.strip_prefix(EXPORT_PREFIX).filter(|_| d.attrs.export).map(|name| (name.to_string(), f.function))
+        d.name.strip_prefix(EXPORT_PREFIX).filter(|_| d.attrs.export).map(|name| {
+            let weak = name.strip_suffix(MAY_BE_MISSING);
+            Exported { name: weak.unwrap_or(name).to_string(), is: Sym::Func(f.function), is_weak: weak.is_some() }
+        })
     });
-    let mut all: Vec<_> = named.collect();
-    all.sort();
+    let places = plan.globals.homes.iter().filter_map(|g| {
+        let own = OwnPlace::read(&p.module.globals[g.0].name).filter(|own| !own.symbol.is_empty())?;
+        Some(Exported { name: own.symbol.to_string(), is: Sym::Global(g.0), is_weak: own.is_weak })
+    });
+    let mut all: Vec<_> = named.chain(places).collect();
+    all.sort_by(|a, b| a.name.cmp(&b.name));
     all
 }
 
-fn table_of_hashes(exports: &mut [(String, FuncId)], first: usize) -> Vec<u8> {
+fn table_of_hashes(exports: &mut [Exported], first: usize) -> Vec<u8> {
     let buckets = (exports.len() / 4).max(1) as u32;
     let filter_words = (exports.len() / 8).next_power_of_two().max(1);
-    exports.sort_by_key(|e| gnu_hash(&e.0) % buckets);
+    exports.sort_by_key(|e| gnu_hash(&e.name) % buckets);
     let mut filter = vec![0u64; filter_words];
     let mut starts = vec![0u32; buckets as usize];
     let mut chains = vec![0u32; exports.len()];
     const SHIFT: u32 = 6;
-    for (i, (name, _)) in exports.iter().enumerate() {
-        let h = gnu_hash(name);
+    for (i, e) in exports.iter().enumerate() {
+        let h = gnu_hash(&e.name);
         filter[(h / 64) as usize % filter_words] |= 1 << (h % 64) | 1 << ((h >> SHIFT) % 64);
         let b = &mut starts[(h % buckets) as usize];
         if *b == 0 {
             *b = (first + i) as u32;
         }
-        let is_last = exports.get(i + 1).is_none_or(|n| gnu_hash(&n.0) % buckets != h % buckets);
+        let is_last = exports.get(i + 1).is_none_or(|n| gnu_hash(&n.name) % buckets != h % buckets);
         chains[i] = h & !1 | is_last as u32;
     }
     let mut out = vec![];
@@ -245,7 +264,7 @@ impl Tables {
         if !p.needs.search.is_empty() {
             entries.push((DT_RUNPATH, texts.add(&p.needs.search.join(":")) as u64));
         }
-        let exports = exports.iter().map(|(name, f)| (texts.add(name), *f)).collect();
+        let exports = exports.iter().map(|e| (texts.add(&e.name), e.is, e.is_weak)).collect();
         let of_import: FxHashMap<FuncId, u32> = plan.live.externs.iter().zip(&slots).filter_map(|(f, s)| Some((*f, (*s)?))).collect();
         let pointers = plan.globals.homes.iter().filter(|g| g.1 != Home::Zeroed).flat_map(|g| &p.module.globals[g.0].relocs);
         let relocated = pointers.filter(|r| form == Form::Library || matches!(r.1, Sym::Func(f) if of_import.contains_key(&f))).count();
@@ -277,7 +296,7 @@ impl Tables {
         slots + self.imports.len() as u64 * SLOT_SIZE
     }
     pub fn dynamic_size(&self) -> u64 {
-        ((self.entries.len() + 16) * ENTRY_SIZE) as u64
+        ((self.entries.len() + 20) * ENTRY_SIZE) as u64
     }
 
     pub fn sections(&self, first: u32) -> [Section; 6] {
@@ -293,15 +312,25 @@ impl Tables {
         ]
     }
 
-    pub fn put(&self, p: &Program<'_>, plan: &Plan<'_>, addresses: &Addresses, homes: [u64; 4], text_section: u16, placed: &[Section], slots: u64, image: &mut [u8]) {
+    pub fn put(&self, p: &Program<'_>, plan: &Plan<'_>, addresses: &Addresses, homes: [u64; 4], section_at: &dyn Fn(u64) -> u16, placed: &[Section], slots: u64, image: &mut [u8]) {
         let [symbols, texts, hash, versions, needed, relocations] = placed else { unreachable!() };
         let at = |s: &Section| s.offset as usize;
         for (i, (name, is_weak)) in self.imports.iter().enumerate() {
             put_symbol(&mut image[at(symbols) + (i + 1) * SYMBOL_SIZE..], *name, if *is_weak { WEAK_FUNCTION } else { GLOBAL_FUNCTION }, 0, 0, 0);
         }
-        for (i, (name, f)) in self.exports.iter().enumerate() {
-            let size = p.code[f.0 as usize].as_ref().map_or(0, |c| c.bytes.len());
-            put_symbol(&mut image[at(symbols) + (1 + self.imports.len() + i) * SYMBOL_SIZE..], *name, GLOBAL_FUNCTION, text_section, addresses.of(Sym::Func(*f)), size as u64);
+        let mut exported_places = FxHashMap::default();
+        for (i, (name, is, is_weak)) in self.exports.iter().enumerate() {
+            let number = 1 + self.imports.len() + i;
+            let (kind, size) = match is {
+                Sym::Func(f) => (if *is_weak { WEAK_FUNCTION } else { GLOBAL_FUNCTION }, p.code[f.0 as usize].as_ref().map_or(0, |c| c.bytes.len()) as u64),
+                Sym::Global(g) => {
+                    exported_places.insert(*g, number as u64);
+                    let g = &p.module.globals[*g];
+                    (if *is_weak { WEAK_OBJECT } else { GLOBAL_OBJECT }, g.data.len() as u64 + g.zeroed)
+                }
+            };
+            let address = addresses.of(*is);
+            put_symbol(&mut image[at(symbols) + number * SYMBOL_SIZE..], *name, kind, section_at(address), address, size);
         }
         for (s, bytes) in [(texts, &self.texts), (hash, &self.hash), (versions, &self.versions), (needed, &self.needed_versions)] {
             image[at(s)..][..bytes.len()].copy_from_slice(bytes);
@@ -310,9 +339,12 @@ impl Tables {
         for &(id, home, start) in plan.globals.homes.iter().filter(|g| g.1 != Home::Zeroed) {
             for &(offset, target, addend) in &p.module.globals[id].relocs {
                 let place = homes[home as usize] + start + offset as u64;
-                let import = if let Sym::Func(f) = target { self.of_import.get(&f) } else { None };
-                let entry = match import {
-                    Some(i) => [place, (*i as u64 + 1) << 32 | self.kinds.pointer, addend as u64],
+                let symbol = match target {
+                    Sym::Func(f) => self.of_import.get(&f).map(|i| *i as u64 + 1),
+                    Sym::Global(g) => exported_places.get(&g).copied(),
+                };
+                let entry = match symbol {
+                    Some(i) => [place, i << 32 | self.kinds.pointer, addend as u64],
                     None if self.form == Form::Library => [place, self.kinds.from_base, addresses.of(target).wrapping_add_signed(addend)],
                     None => continue,
                 };
@@ -329,7 +361,7 @@ impl Tables {
         image[at(relocations)..][..out.len()].copy_from_slice(&out);
     }
 
-    pub fn dynamic(&self, placed: &[Section]) -> Vec<u8> {
+    pub fn dynamic(&self, p: &Program<'_>, plan: &Plan<'_>, addresses: &Addresses, placed: &[Section]) -> Vec<u8> {
         let [symbols, texts, hash, versions, needed, relocations] = placed else { unreachable!() };
         let mut all = self.entries.clone();
         if !self.hash.is_empty() {
@@ -339,6 +371,15 @@ impl Tables {
         all.extend([(DT_RELA, relocations.address), (DT_RELASZ, relocations.size), (DT_RELAENT, RELOCATION_SIZE as u64)]);
         if !self.needed_versions.is_empty() {
             all.extend([(DT_VERSYM, versions.address), (DT_VERNEED, needed.address), (DT_VERNEEDNUM, self.files_with_versions as u64)]);
+        }
+        for (id, ..) in &plan.globals.homes {
+            let g = &p.module.globals[*id];
+            let [start, size] = match OwnPlace::read(&g.name).map(|own| own.section) {
+                Some(AT_LOAD) => [DT_INIT_ARRAY, DT_INIT_ARRAYSZ],
+                Some(AT_UNLOAD) => [DT_FINI_ARRAY, DT_FINI_ARRAYSZ],
+                _ => continue,
+            };
+            all.extend([(start, addresses.of(Sym::Global(*id))), (size, g.data.len() as u64)]);
         }
         if self.form == Form::Hosted {
             all.push((DT_DEBUG, 0));

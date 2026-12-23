@@ -1,0 +1,69 @@
+@trusted
+
+use std.c.{CStr, Foreign, landing}
+use std.intrinsics.{addr_of_mut, slice_ptr}
+
+foreign "c" {
+    fn _longjmp(buffer: ptr<u8>, value: i32)
+    fn strcmp(a: CStr, b: CStr) -> i32
+        needs ()
+    fn strlen(text: CStr) -> usize
+        needs ()
+    fn bsearch(
+        key: CStr,
+        base: [u8],
+        count: usize,
+        size: usize,
+        order: foreign fn(CStr, CStr) -> i32
+    ) -> ptr<u8>?
+}
+
+struct Room { bytes: [u8; 512] }
+
+fn deeper(mut room: Room, depth: i32, why: i32) -> i32
+    needs Foreign
+{
+    if depth == 0 {
+        if why != 0 { _longjmp(addr_of_mut(mut room.bytes).cast<u8>(), why) }
+        return 0
+    }
+    deeper(mut room, depth - 1, why) + depth
+}
+
+fn asked(mut room: Room, why: i32) -> Result<i32, i32>
+    needs Foreign
+{
+    let buffer = addr_of_mut(mut room.bytes).cast<u8>()
+    landing(buffer, || deeper(mut room, 10, why))
+}
+
+fn place(names: [u8], name: CStr) -> usize?
+    needs Foreign
+{
+    let found = bsearch(name, names, names.len / 8, 8, strcmp)?
+    Some((found.address() - slice_ptr(names).address()) / 8)
+}
+
+fn main()
+    needs Out, Foreign, Alloc
+{
+    var room = Room { bytes: [0; 512] }
+    var kept: Vec<String> = []
+    var half = 1.0
+    for i in 0..6i32 {
+        kept.push("round {i}")
+        half /= 2.0
+        let got = asked(mut room, if i % 3 == 1 { i } else { 0 })
+        Out.println("{kept.last():?} {got:?} {half}")
+    }
+    let inner = landing(addr_of_mut(mut room.bytes).cast<u8>(), || {
+        var other = Room { bytes: [0; 512] }
+        (asked(mut other, 5), asked(mut other, 0))
+    })
+    Out.println("{inner:?}")
+
+    let names = b"ant\0\0\0\0\0bee\0\0\0\0\0cat\0\0\0\0\0dog\0\0\0\0\0"
+    Out.println("{place(names, "cat"):?} {place(names, "cow"):?}")
+    let long: foreign fn(CStr) -> usize = strlen
+    Out.println("{long.call(("seven",))}")
+}

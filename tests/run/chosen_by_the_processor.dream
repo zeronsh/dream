@@ -1,0 +1,43 @@
+use std.cpu.{has_newer_cpu, has_newer_cpu_for}
+
+@newer_cpu
+fn total_newer(xs: [u32]) -> u64 { added(xs) }
+
+@inline
+fn added(xs: [u32]) -> u64 {
+    var sum = 0u64
+    for x in xs { sum +%= (x as u64) *% (x as u64) }
+    sum
+}
+
+fn total(xs: [u32]) -> u64 {
+    if xs.len >= 64 && has_newer_cpu() { return total_newer(xs) }
+    added(xs)
+}
+
+struct Table {
+    rows: [u32; 100]
+}
+
+impl Table {
+    @newer_cpu
+    fn largest_newer(self) -> u32 { self.largest_plain() }
+    @inline
+    fn largest_plain(self) -> u32 {
+        var most = 0u32
+        for r in self.rows { most = max(most, r) }
+        most
+    }
+    fn largest(self) -> u32 {
+        let known = has_newer_cpu_for(self.rows.len * 4)
+        if known { self.largest_newer() } else { self.largest_plain() }
+    }
+}
+
+fn main()
+    needs Out
+{
+    var t = Table { rows: [0; 100] }
+    for i in 0..100 { t.rows[i] = (i as u32 *% 2_654_435_761) >> 7 }
+    Out.println("{total(t.rows)} {total(t.rows[..10])} {t.largest()}")
+}

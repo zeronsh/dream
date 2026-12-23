@@ -1,0 +1,11 @@
+@trusted
+
+foreign let count: u64 = 0
+
+const FIRST: u64 = count().load()
+
+fn main()
+    needs Out
+{
+    Out.println("{FIRST}")
+}

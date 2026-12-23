@@ -14,24 +14,28 @@ outside std.appkit: object_getIndexedIvars@objc
 outside std.appkit: sel_getName@objc
 outside std.appkit: sel_registerName@objc
 outside std.appkit: std.runloop.begin
-outside std.c: __cxa_thread_atexit_impl@c
+outside std.attached: __cxa_thread_atexit_impl@c
+outside std.attached: _tlv_atexit@c
+outside std.attached: asm fill_on_arm 5af4b0ab
+outside std.attached: asm swap_on_arm 54cb11ae
+outside std.attached: attach@
+outside std.attached: getauxval
+outside std.attached: getauxval@c
 outside std.c: __errno_location@c
 outside std.c: __error@c
 outside std.c: _errno@c
-outside std.c: _tlv_atexit@c
-outside std.c: attach@
 outside std.c: dlclose@c
 outside std.c: dlerror@c
 outside std.c: dlopen@c
 outside std.c: dlsym@c
 outside std.c: failed@dream
 outside std.c: foreign_pointer
-outside std.c: getauxval
-outside std.c: getauxval@c
 outside std.c: problem@dream
 outside std.c: std.c.foreign fn(..) -> R.at
 outside std.c: thrown@dream
+outside std.code: foreign_pointer
 outside std.com: std.c.foreign fn(..) -> R.at
+outside std.context: call_code
 outside std.cores: call_addr
 outside std.cores: switch_task
 outside std.cpu: call_addr
@@ -93,7 +97,13 @@ outside std.gpu: gpu_take@dream
 outside std.gpu: gpu_texture@dream
 outside std.gpu: gpu_vertices@dream
 outside std.gpu: gpu_write@dream
+outside std.intrinsics: own_place ensures lasting(result, 1)
 outside std.intrinsics: thread_ptr ensures lasting(result, 256)
+outside std.landing: _setjmp@c
+outside std.landing: asm landed_on_arm 976b467f
+outside std.landing: asm landed_on_windows 45c87ba3
+outside std.landing: asm landed_on_x64 4d3e8db7
+outside std.landing: std.c.Callback<T>.lend
 outside std.metal: MTLCreateSystemDefaultDevice@Metal.framework
 outside std.metal: calloc@c
 outside std.metal: free@c
@@ -210,6 +220,8 @@ outside std.sys: _exit
 outside std.sys: accept
 outside std.sys: access
 outside std.sys: alarm
+outside std.sys: asm cache_lines_on_arm d795f1b1
+outside std.sys: asm renew_on_arm 7b0f54e3
 outside std.sys: bind
 outside std.sys: call_addr
 outside std.sys: chdir
@@ -336,6 +348,7 @@ outside std.sys: stat
 outside std.sys: statfs
 outside std.sys: strlen
 outside std.sys: symlink
+outside std.sys: sys_icache_invalidate
 outside std.sys: syscall 21
 outside std.sys: syscall 220
 outside std.sys: syscall 233
@@ -465,6 +478,7 @@ outside std.windows: FlsAlloc@kernel32
 outside std.windows: FlsFree@kernel32
 outside std.windows: FlsSetValue@kernel32
 outside std.windows: FlushFileBuffers@kernel32
+outside std.windows: FlushInstructionCache@kernel32
 outside std.windows: FormatMessageW@kernel32
 outside std.windows: FreeAddrInfoExW@ws2_32
 outside std.windows: FreeEnvironmentStringsW@kernel32
@@ -571,6 +585,7 @@ outside std.windows: UnregisterWaitEx@kernel32
 outside std.windows: UpdateProcThreadAttribute@kernel32
 outside std.windows: VirtualAlloc@kernel32
 outside std.windows: VirtualFree@kernel32
+outside std.windows: VirtualProtect@kernel32
 outside std.windows: WSAGetLastError@ws2_32
 outside std.windows: WSAIoctl@ws2_32
 outside std.windows: WSASocketW@ws2_32
@@ -1155,6 +1170,37 @@ std.appkit.wait_for_answer: ready(p, 1)
 std.appkit.waiting_of: within(p, 1)
 std.appkit.window_of: ready(pane_at(at), 1)
 std.appkit.window_of: ready(window, 1)
+std.attached.attach: aligned(known)
+std.attached.attach: inside(ptr_add(block, FIRST_FREE_WORD + 2 + i), 1)
+std.attached.attach: lent(ptr_add(block, FIRST_FREE_WORD + 3 + count), 1)
+std.attached.attach: ready(ptr_add(int_to_ptr(known), i), 1)
+std.attached.attach: within(block, FIRST_FREE_WORD + 2 + i)
+std.attached.attach: within(block, FIRST_FREE_WORD + 3 + count)
+std.attached.attach: within(int_to_ptr(known), i)
+std.attached.block_at_rest: aligned(found)
+std.attached.block_at_rest: inside(ptr_add(old, OWN_PLACES_WORD), 1)
+std.attached.block_at_rest: inside(ptr_cast(old), bytes)
+std.attached.block_at_rest: ready(int_to_ptr(found), 1)
+std.attached.block_at_rest: ready(ptr_add(old, OWN_PLACES_WORD), 1)
+std.attached.block_at_rest: within(old, OWN_PLACES_WORD)
+std.attached.describe_the_system: inside(ptr_add(block, CPU_FEATURES_WORD), 1)
+std.attached.describe_the_system: inside(ptr_add(block, PAGE_WORD), 1)
+std.attached.describe_the_system: within(block, CPU_FEATURES_WORD)
+std.attached.describe_the_system: within(block, PAGE_WORD)
+std.attached.end_the_rest: aligned(found)
+std.attached.forget_scratch: ready(int_to_ptr(ptr_to_int(block)), 1)
+std.attached.prepare_block: inside(int_to_ptr(own), 1)
+std.attached.sit: aligned(seat(i))
+std.attached.sit: ready(int_to_ptr(seat(i)), 1) && inside(int_to_ptr(seat(i)), 1)
+std.attached.take_seat: aligned(seat(i))
+std.attached.take_seat: ready(int_to_ptr(seat(i)), 1) && inside(int_to_ptr(seat(i)), 1)
+std.attached.tell_where_the_clock_is: inside(ptr_add(at, 1), 1)
+std.attached.unmap_block: mine(int_to_ptr(head.own), head.bytes)
+std.attached.unmap_block: mine(int_to_ptr(head.start), (head.middle -% head.start) *% 2)
+std.attached.unmap_block: ready(int_to_ptr(ptr_to_int(block)), 1)
+std.attached.variables: ready(environ(), 1)
+std.attached.variables: ready(ptr_add(start, count), 1)
+std.attached.variables: within(start, count)
 std.btree.BTree<K, V>.before: Node keeps `aligned(at) && aligned(at) && aligned(at)` when built
 std.btree.BTree<K, V>.before: Node keeps `at != 0 && standing(int_to_ptr(at), layout().leaf)` when built
 std.btree.BTree<K, V>.before: index <= CAPACITY && aligned(node.at)
@@ -1274,29 +1320,11 @@ std.bytes.str.from_utf8_lossy: is_text(bytes)
 std.c.CStr.as_bytes: ready(int_to_ptr(self.place), self.len())
 std.c.CStr.len: ready(ptr_add(start, n), 1)
 std.c.CStr.len: within(start, n)
-std.c.attach: aligned(known)
-std.c.attach: inside(ptr_add(block, 14), 1)
-std.c.attach: lent(ptr_add(block, FIRST_FREE_WORD + 3 + count), 1)
-std.c.attach: ready(ptr_add(int_to_ptr(known), i), 1)
-std.c.attach: within(block, 14)
-std.c.attach: within(block, FIRST_FREE_WORD + 3 + count)
-std.c.attach: within(int_to_ptr(known), i)
 std.c.call_beside: aligned(at)
 std.c.call_beside: ready(helper, 1)
 std.c.call_beside: within(helper, 1)
 std.c.change_member: aligned(ptr_to_int(addr_of(u)))
 std.c.change_member: inside(ptr_cast(addr_of(u)), 1)
-std.c.describe_the_system: inside(ptr_add(block, CPU_FEATURES_WORD), 1)
-std.c.describe_the_system: inside(ptr_add(block, PAGE_WORD), 1)
-std.c.describe_the_system: within(block, CPU_FEATURES_WORD)
-std.c.describe_the_system: within(block, PAGE_WORD)
-std.c.detach: mine(int_to_ptr(ptr_to_int(block)), bytes)
-std.c.detach: mine(int_to_ptr(start), end - start)
-std.c.detach: ready(ptr_add(block, 11), 1)
-std.c.detach: ready(ptr_add(block, 2), 1)
-std.c.detach: ready(ptr_add(block, BYTES_WORD), 1)
-std.c.detach: within(block, 11)
-std.c.detach: within(block, BYTES_WORD)
 std.c.dismiss_helpers: aligned(at)
 std.c.dismiss_helpers: inside(addr_of(ptr_load(helper).2), 1)
 std.c.dismiss_helpers: ready(helper, 1)
@@ -1307,10 +1335,6 @@ std.c.last_errno: ready(errno_place(), 1)
 std.c.member_of: aligned(ptr_to_int(addr_of(u)))
 std.c.member_of: ready(ptr_cast(addr_of(u)), 1)
 std.c.opened_on_windows: ready(ptr_cast(addr_of(words)), len)
-std.c.tell_where_the_clock_is: inside(ptr_add(at, 1), 1)
-std.c.variables: ready(environ(), 1)
-std.c.variables: ready(ptr_add(start, count), 1)
-std.c.variables: within(start, count)
 std.cells.block_at: aligned(at)
 std.cells.cell_at: aligned(at)
 std.cells.close_cells: mine(int_to_ptr(at), BLOCK_BYTES)
@@ -1330,6 +1354,11 @@ std.cells.take_cell: ready(cell_at(cell), 1)
 std.cells.take_cell: within(block_at(at), 1)
 std.changes.Watching.listen: aligned(at)
 std.changes.Watching.listen: ready(int_to_ptr(at), 1)
+std.code.Code.bytes: ready(int_to_ptr(self.place), self.room)
+std.code.Code.change: alone(int_to_ptr(self.place), self.room)
+std.code.Code.change: ready(int_to_ptr(self.place), self.room)
+std.code.Code.free: mine(int_to_ptr(place), room)
+std.code.Code.with_room: alone(int_to_ptr(place), room)
 std.collections.Deque<T>.as_slices: ready(ptr_add(self.ptr, self.head), first)
 std.collections.Deque<T>.as_slices: ready(self.ptr, self.len - first)
 std.collections.Deque<T>.at: ready(ptr_add(self.ptr, self.head +% index &% self.mask), 1)
@@ -1355,6 +1384,17 @@ std.com.method: aligned(ptr_load(int_to_ptr(object)))
 std.com.method: ready(int_to_ptr(object), 1)
 std.com.method: ready(ptr_add(table, index), 1)
 std.com.method: within(table, index)
+std.context.Room.begin: aligned(texts - HEAD)
+std.context.Room.begin: aligned_to(texts - HEAD, 16) && inside(int_to_ptr(texts - HEAD - 160), 20)
+std.context.Room.begin: inside(int_to_ptr(texts - HEAD), 1)
+std.context.Room.free: mine(int_to_ptr(self.base), guard_bytes() + self.stack + FOR_TEXTS)
+std.context.Room.new: mine(int_to_ptr(base), bytes)
+std.context.enter: inside(head(), 1)
+std.context.enter: ready(head(), 1)
+std.context.given: ready(head(), 1)
+std.context.head: aligned(ptr_load(ptr_add(thread_ptr(), 2)) + guard_bytes() - FOR_TEXTS - HEAD)
+std.context.switch: ready(to, 1)
+std.context.switch: within(from, 1)
 std.cores.Cores.activate: Floor keeps `first == 0 || lasting(worker_at(first), 1)` when a field is written
 std.cores.Cores.activate: lasting(f, 1) && 0 < MOST_CORES
 std.cores.Cores.activate: lasting(w, 1)
@@ -1564,6 +1604,8 @@ std.cores.with_limit: Timer keeps `(up == 0 || lasting(timer_at(up), 1)) && fibe
 std.cores.work_in_model: lasting(f, 1)
 std.cores.worker: ensures lasting(result, 1)
 std.cores.worker_at: aligned(at)
+std.cpu.has_newer_cpu: has implies on_newer_cpu()
+std.cpu.is_known_newer_cpu: is_known implies on_newer_cpu()
 std.crew.append: within(errand_at(at), 1)
 std.crew.break_off: aligned(ptr_peek(c).threads[i]) && lasting(int_to_ptr(ptr_peek(c).threads[i]), 256)
 std.crew.break_off: ready(c, 1)
@@ -4180,6 +4222,21 @@ std.tls.outgoing: ready(int_to_ptr(at + 4096 + IN_ROOM), OUT_ROOM)
 std.users.group_of_macos: aligned(words[3] as usize)
 std.users.group_of_macos: ready(at, 1)
 std.users.group_of_macos: within(at, 1)
+std.variables.drop_places: mine(int_to_ptr(at), room_for_places())
+std.variables.drop_places: ready(ptr_add(block, OWN_PLACES_WORD), 1)
+std.variables.drop_places: within(block, OWN_PLACES_WORD)
+std.variables.fill_places: apart(to, ptr_add(first, bytes), bytes)
+std.variables.fill_places: inside(ptr_add(block, PLACES_WORD), 1)
+std.variables.fill_places: inside(to, bytes)
+std.variables.fill_places: inside(to, bytes)
+std.variables.fill_places: ready(ptr_add(first, bytes), bytes)
+std.variables.fill_places: ready(ptr_add(sizes, 1), 1)
+std.variables.fill_places: ready(sizes, 1)
+std.variables.fill_places: within(block, PLACES_WORD)
+std.variables.fill_places: within(first, bytes)
+std.variables.make_places: inside(ptr_add(block, OWN_PLACES_WORD), 1)
+std.variables.make_places: within(block, OWN_PLACES_WORD)
+std.variables.room_for_places: ready(sizes, 1)
 std.vdso.half: aligned(at)
 std.vdso.half: ready(int_to_ptr(at), 1)
 std.vdso.small: aligned(at)

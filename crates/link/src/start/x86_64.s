@@ -57,7 +57,11 @@ dream_start_begin:
 dream_start_slot:
     mov qword ptr fs:[rax], r15
     test r15, r15
-    jz .Lattached
+    jnz .Lset_block
+    mov byte ptr fs:[rax + 8], 2
+    jmp .Lattached
+.Lset_block:
+    movzx r14d, byte ptr fs:[rax + 8]
     mov qword ptr [r15 + 128], r13
     lea rax, [rip + .Lstart_thread]
     mov qword ptr [r15 + 104], rax
@@ -83,7 +87,7 @@ dream_start_slot:
     call .Lhandle_signal
     add rsp, 32
 .Lattached:
-    mov eax, r13d
+    lea eax, [r13 + r14]
     pop r15
     pop r14
     pop r13
@@ -284,8 +288,11 @@ dream_start_attach:
     mov qword ptr [rdi + 104], rcx
     mov rcx, qword ptr [rax + 80]
     mov qword ptr [rdi + 80], rcx
-.Lset_free:
     mov eax, 1
+    or eax, dword ptr fs:[-16]
+    ret
+.Lset_free:
+    mov dword ptr fs:[-16], 2
     ret
 .endif
 

@@ -1,0 +1,7 @@
+error[E0104]: only a field of a `foreign struct` has a number of bits, because C decides where they lie; a type of your own keeps them in a number, with functions that read and write its parts
+ --> tests/fail/foreign/bits_outside_of_c.dream:2:6
+  |
+2 |     @bits(3) kind: u32
+  |      ^^^^
+
+1 error; `dream explain E0104` tells more

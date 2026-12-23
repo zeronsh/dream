@@ -2,10 +2,9 @@ use std.memory.{aligned_to, lasting, lent}
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, atomic_sub, black_box,
     call_addr, call_code, fn_addr, int_to_ptr, is_associative, on_libc, on_macos, on_wasm,
-    on_windows, publish, size_of, slice_ptr, thread_ptr, pause
+    on_windows, pause, publish, size_of, slice_ptr, thread_ptr
 }
 use std.alloc.empty_cache
-use std.memory.lasting
 use std.option.Option
 use std.orders
 use std.rt.{cpu_count, map_memory, patience, refuse, unmap_memory, write_pending_output}
@@ -14,6 +13,7 @@ use std.crew.{Slip, drop_in}
 use std.os.{IoError, check}
 use std.sys
 use std.task.{inbox_of_loop, rest, task_here}
+use std.variables.{fill_places, room_for_places}
 use std.vec.Vec
 use std.windows
 
@@ -242,11 +242,11 @@ fn make_room(stack_bytes: usize, scratch_bytes: usize) -> Room {
     if sys.failed(reserved) { return Room {} }
     let base = reserved as usize
     let block_at = base + own_stack(stack_bytes) + guard - SIGNAL_BYTES
-    if on_windows() && windows.commit(base, block_at + 2 * SIGNAL_BYTES - base) < 0 {
+    if on_windows() && windows.commit(base, scratch_beside(block_at) - base) < 0 {
         unmap_memory(base, size_of_room(stack_bytes, scratch_bytes))
         return Room {}
     }
-    let scratch = block_at + 2 * SIGNAL_BYTES
+    let scratch = scratch_beside(block_at)
     sys.forbid(base, guard)
     sys.forbid(scratch + scratch_bytes / 2 - guard, guard)
     sys.forbid(scratch + scratch_bytes, guard)
@@ -257,7 +257,11 @@ fn make_room(stack_bytes: usize, scratch_bytes: usize) -> Room {
 }
 
 fn size_of_room(stack_bytes: usize, scratch_bytes: usize) -> usize {
-    own_stack(stack_bytes) + SIGNAL_BYTES + scratch_bytes + 2 * sys.guard_bytes()
+    own_stack(stack_bytes) +
+        SIGNAL_BYTES +
+        room_for_places() +
+        scratch_bytes +
+        2 * sys.guard_bytes()
 }
 
 fn refuse_thread() -> never {
@@ -308,7 +312,7 @@ fn give_room(room: Room)
     }
     let guard = sys.guard_bytes()
     let stack = base + guard
-    let scratch = block_at + 2 * SIGNAL_BYTES
+    let scratch = scratch_beside(block_at)
     if !on_windows() { sys.forget_pages(stack, block_at - WARM_BYTES - stack) }
     sys.forget_pages(scratch + WARM_BYTES, base + total - guard - scratch - WARM_BYTES)
     if on_windows() {
@@ -347,7 +351,7 @@ fn furnish(room: Room, stack_bytes: usize, scratch_bytes: usize)
     let (block, block_at) = (room.words(), room.at)
     let guard = sys.guard_bytes()
     let base = block_at + SIGNAL_BYTES - guard - own_stack(stack_bytes)
-    let scratch = block_at + 2 * SIGNAL_BYTES
+    let scratch = scratch_beside(block_at)
     let limit = scratch + scratch_bytes
     block.store(block_at)
     block.add(1).store(scratch)
@@ -362,7 +366,10 @@ fn furnish(room: Room, stack_bytes: usize, scratch_bytes: usize)
     block.add(STACK_SIZE_WORD).store(stack_bytes)
     block.add(STACK_SIZE_WORD + 1).store(scratch_bytes)
     block.add(MAPPED_WORD + 1).store(size_of_room(stack_bytes, scratch_bytes))
+    fill_places(block, block_at + 2 * SIGNAL_BYTES)
 }
+
+fn scratch_beside(block_at: usize) -> usize { block_at + 2 * SIGNAL_BYTES + room_for_places() }
 
 fn begin(room: Room, code: usize, arg: usize) -> bool
     requires room.at != 0

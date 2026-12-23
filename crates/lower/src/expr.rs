@@ -15,6 +15,7 @@ const WORTH_BUILDING_IN_PLACE: u64 = 128;
 pub fn on_target(op: Intrinsic, target: Target) -> Option<bool> {
     match op {
         Intrinsic::OnWindows => Some(target.os == Os::Windows),
+        Intrinsic::OnX64 => Some(target.arch == Arch::X64 && !target.is_wasm()),
         Intrinsic::OnMacos => Some(target.os.is_apple()),
         Intrinsic::OnIos => Some(target.os.is_ios()),
         Intrinsic::OnArm => Some(target.arch == Arch::A64),
@@ -919,7 +920,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             ExprKind::Intrinsic { op, args, .. } if of_types(op) => (op, self.body().expr_lists[args].first().copied()),
             ExprKind::Call { callee: Callee::Fn { def, .. }, args, .. } if self.cx.p.fns.get(&def)?.intrinsic.is_some_and(of_types) => (self.cx.p.fns[&def].intrinsic?, self.body().args[args].first().map(|a| a.value)),
             ExprKind::Unary(UnOp::Not, _, a) => return Some(!self.known(a)?),
-            _ => return self.cx.settled(self.body(), e, 4),
+            _ => return self.cx.settled(self.frames[self.fr].def, self.body(), e, 4),
         };
         if op == Intrinsic::ByCores {
             return Some(self.is_by_cores());

@@ -118,6 +118,11 @@ impl Assembler for Asm {
     fn jump(&mut self, l: Label) {
         self.b(l);
     }
+    fn code(&mut self, code: &[u8]) {
+        for w in code.chunks(4) {
+            self.word(u32::from_le_bytes(w.try_into().unwrap()));
+        }
+    }
     fn finish_from(&mut self, skip: u32) -> Code {
         self.finish_from(skip)
     }
@@ -130,6 +135,7 @@ impl Machine for A64 {
     type Asm = Asm;
     type Cnd = Cnd;
     type Assigner = Assigner;
+    const FILES: [u8; 3] = [0, 32, 0];
     type State = State;
     type Case = Reg;
     const NO_BYTES: [u8; 64] = [0; 64];

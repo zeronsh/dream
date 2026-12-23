@@ -57,7 +57,7 @@ def main():
     p.add_argument("--rounds", type=int, default=5)
     p.add_argument("--dream", default=str(ROOT / "target/fastrel/dream"))
     options = p.parse_args()
-    names = [n for n in sorted([f.stem for f in HERE.glob("*.c")] + [f.name for f in HERE.glob("*_raw")]) if re.search(options.pattern, n)]
+    names = [n for n in sorted([f.stem for f in HERE.glob("*.c") if f.with_suffix(".dream").exists()] + [f.name for f in HERE.glob("*_raw")]) if re.search(options.pattern, n)]
     if platform.machine() == "arm64":
         names = [n for n in names if not re.search(r"immintrin\.h|__builtin_ia32", (HERE / f"{n.removesuffix('_raw')}.c").read_text())]
     perf = find_perf()

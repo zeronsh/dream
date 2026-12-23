@@ -59,7 +59,7 @@ lang_ids! {
     float_rem = "float.rem", fmt = "Fmt", fmt_write = "Fmt.write", fmt_pad_left = "Fmt.pad_left", spec = "Spec",
     vec_with_len = "Vec.with_len", vec_zeroed = "Vec.zeroed", vec_drop = "Vec.drop", vec_dispose = "Vec.dispose", map_dispose = "Map.dispose", deque_dispose = "Deque.dispose", slice_dispose = "Slice.dispose", dispose_apart = "dispose_apart", map_drop = "Map.drop", deque = "Deque", deque_drop = "Deque.drop", vec_grow_for = "Vec.grow_for", vec_into_iter = "Vec.into_iter", vec_repeat = "Vec.repeat", vec_repeat_clones = "Vec.repeat_clones",
     fmt_to_string = "fmt.to_string", fmt_check_room = "fmt.check_room", fmt_begin_in = "fmt.begin_in", fmt_end_in = "fmt.end_in", string_push_str = "String.push_str", ghost = "Ghost",
-    rt_args = "rt.args", rt_trapped = "rt.trapped", attach = "c.attach", through = "c.through", free_stack = "c.free_stack", beside = "c.beside", rt_exit = "rt.exit", report = "rt.report", cut_inside = "str.cut_inside", fail_display = "rt.fail_display", fail_debug = "rt.fail_debug", fail_name = "rt.fail_name",
+    rt_args = "rt.args", rt_trapped = "rt.trapped", attach = "c.attach", detach = "c.detach", through = "c.through", free_stack = "c.free_stack", beside = "c.beside", rt_exit = "rt.exit", report = "rt.report", cut_inside = "str.cut_inside", fail_display = "rt.fail_display", fail_debug = "rt.fail_debug", fail_name = "rt.fail_name",
     host_ticket = "task.host_ticket", wait_for_ticket = "task.wait_for_ticket", has_thrown = "c.has_thrown",
     page_told_display = "c.page_told_display", page_told_debug = "c.page_told_debug", page_told_name = "c.page_told_name", c_region = "c.region",
     run_tests = "rt.run_tests", refuse_test = "rt.refuse_test", tests_place = "rt.tests_place", expect_failed = "rt.expect_failed", runs_code = "sample.runs_code", says_nothing = "sample.says_nothing", beyond = "sample.beyond",
@@ -124,6 +124,7 @@ pub struct Shared {
     handlers: BitSet,
     pub(crate) laws: crate::laws::Known,
     pub(crate) infos: dream_base::Slots<crate::scan::Info>,
+    pub(crate) infos_while_compiling: dream_base::Slots<crate::scan::Info>,
     pub images: Mutex<FxHashMap<ConstKey, (Image, Arc<Reads>)>>,
 }
 
@@ -187,6 +188,8 @@ pub struct Cx<'a> {
     pub diags: Mutex<Vec<Diag>>,
     pub turns: crate::turns::Turns<'a>,
     pub only_names: bool,
+    pub is_child: bool,
+    pub built_for: Target,
 }
 
 pub type Fill<'f> = dyn Fn(DefId, Tys) -> Option<Tys> + 'f;
@@ -231,6 +234,7 @@ impl Shared {
     pub(crate) fn take_in(&mut self, p: &Program, sources: &SourceMap, opts: Opts) -> Vec<DefId> {
         self.handlers = handlers(p);
         self.infos.grow(p.defs.len());
+        self.infos_while_compiling.grow(p.defs.len());
         if !opts.laws {
             return vec![];
         }
@@ -242,22 +246,22 @@ impl Shared {
 }
 
 impl<'a> Cx<'a> {
-    pub fn settled(&self, body: &Body, e: ExprId, deeper: u32) -> Option<bool> {
-        let of_system = |op: Intrinsic| crate::expr::on_target(op, self.opts.target);
+    pub fn settled(&self, of: DefId, body: &Body, e: ExprId, deeper: u32) -> Option<bool> {
+        let of_system = |op: Intrinsic| crate::expr::on_target(op, self.target_of(of));
         match body.exprs[e].kind {
-            ExprKind::Unary(UnOp::Not, _, a) => Some(!self.settled(body, a, deeper)?),
-            ExprKind::Logic(op, a, b) => match (op, self.settled(body, a, deeper)?) {
+            ExprKind::Unary(UnOp::Not, _, a) => Some(!self.settled(of, body, a, deeper)?),
+            ExprKind::Logic(op, a, b) => match (op, self.settled(of, body, a, deeper)?) {
                 (LogicOp::And, false) => Some(false),
                 (LogicOp::Or, true) | (LogicOp::Implies, false) => Some(true),
-                _ => self.settled(body, b, deeper),
+                _ => self.settled(of, body, b, deeper),
             },
-            ExprKind::Block { stmts, tail } if stmts.is_empty() && tail.is_some() => self.settled(body, tail, deeper),
+            ExprKind::Block { stmts, tail } if stmts.is_empty() && tail.is_some() => self.settled(of, body, tail, deeper),
             ExprKind::Intrinsic { op, .. } => of_system(op),
             ExprKind::Call { callee: Callee::Fn { def, .. }, args, .. } => match self.p.fns.get(&def)?.intrinsic {
                 Some(op) => of_system(op),
                 None if deeper > 0 && args.is_empty() => {
                     let called = self.bodies.body(def)?;
-                    self.settled(called, called.value.0, deeper - 1)
+                    self.settled(def, called, called.value.0, deeper - 1)
                 }
                 None => None,
             },
@@ -271,13 +275,14 @@ impl<'a> Cx<'a> {
             handlers: handlers(p),
             laws: if opts.laws { crate::laws::Known::new(p, sources) } else { Default::default() },
             infos: dream_base::Slots::new(p.defs.len()),
+            infos_while_compiling: dream_base::Slots::new(p.defs.len()),
             images: Mutex::default(),
         };
         Cx::with(p, bodies, sources, opts, LangIds::load(p), Arc::new(shared), Tables::default())
     }
     pub fn child(cx: &Cx<'a>, only_names: bool) -> Cx<'a> {
         let opts = Opts { target: Target::for_comptime(cx.opts.target.is_narrow()), returning: Returning::Never, ..cx.opts };
-        Cx { only_names, ..Cx::with(cx.p, cx.bodies, cx.sources, opts, cx.lang, cx.shared.clone(), Tables::default()) }
+        Cx { only_names, is_child: true, built_for: cx.built_for, ..Cx::with(cx.p, cx.bodies, cx.sources, opts, cx.lang, cx.shared.clone(), Tables::default()) }
     }
     pub(crate) fn with(p: &'a Program, bodies: &'a dyn Bodies, sources: &'a SourceMap, opts: Opts, lang: LangIds, shared: Arc<Shared>, t: Tables) -> Cx<'a> {
         assert_eq!(opts.target.is_narrow(), dream_base::word::bits() == 32, "the types of this process have words of another size than {}", opts.target);
@@ -296,6 +301,8 @@ impl<'a> Cx<'a> {
             diags: Mutex::default(),
             turns: crate::turns::Turns::new(p, bodies),
             only_names: false,
+            is_child: false,
+            built_for: opts.target,
         }
     }
     pub fn pointer(&self) -> Type {
@@ -429,7 +436,14 @@ impl<'a> Cx<'a> {
         &self.scanned(d).face
     }
     fn scanned(&self, d: DefId) -> &crate::scan::Info {
-        self.shared.infos.get_or_init(d.0 as usize, || separately(|| crate::scan::scan(self.p, self.bodies, self.opts.target, d)).0)
+        let infos = if self.runs_while_compiling(d) { &self.shared.infos_while_compiling } else { &self.shared.infos };
+        infos.get_or_init(d.0 as usize, || separately(|| crate::scan::scan(self.p, self.bodies, self.target_of(d), d)).0)
+    }
+    fn runs_while_compiling(&self, d: DefId) -> bool {
+        self.is_child && (d.is_none() || self.p.is_std(d) && self.p.defs[d].kind != DefKind::Const)
+    }
+    pub fn target_of(&self, d: DefId) -> Target {
+        if self.runs_while_compiling(d) { self.opts.target } else { self.built_for }
     }
 
     pub fn layout(&self, ty: Ty) -> Lay {
@@ -567,7 +581,13 @@ impl<'a> Cx<'a> {
                     false if is_address => Layout { niche: NONNULL.map(|(first, step, count)| Niche { ty: Type::int_of_bytes(self.word() as u32), off: 0, first, step, count }), ..structure(ty, &vs[0]) },
                     true => enumeration(ty, &vs, Tagging::Any),
                     false if d == self.lang.vec => holding(Holds::Header, structure(ty, &vs[0])),
-                    false if let Some(kind) = a.c => as_in_c(ty, &vs[0], kind, a.align),
+                    false if let Some(kind) = a.c => {
+                        if self.opts.target.os == dream_obj::Os::Windows && a.variants[0].fields.iter().any(|f| f.name.as_str().ends_with(dream_base::word::OTHER_BITS_ON_WINDOWS)) {
+                            let d = &self.p.defs[d];
+                            self.error("E0718", d.span, format!("C on Windows puts the bits of `{}` elsewhere than C on other systems, and the compiler only knows the others", d.name));
+                        }
+                        as_in_c(ty, &vs[0], kind, a.align)
+                    }
                     false if a.ordered || a.align > 1 => arranged(ty, &vs[0], a.ordered, a.align),
                     false if self.p.lang.items.get(&sym::LOOSE) == Some(&d) => opaque_bytes(ty, vs[0][0].size, 1),
                     false if self.p.lang.items.get(&sym::BLANK) == Some(&d) => opaque_bytes(ty, vs[0][0].size, vs[0][0].align),
@@ -958,6 +978,10 @@ impl<'a> Cx<'a> {
     pub fn exports(&self) -> impl Iterator<Item = (DefId, Symbol)> {
         self.p.defs.ids().filter_map(|d| Some((d, self.exported(d)?)))
     }
+    pub fn places(&self) -> impl Iterator<Item = (DefId, Symbol)> {
+        let is_library = self.opts.target.form == Form::Library;
+        self.p.defs.ids().filter_map(move |d| Some((d, self.p.shown_place(d).filter(|_| is_library)?)))
+    }
     pub fn name_of(&self, k: &InstKey) -> String {
         let mut s = if k.def.is_some() { self.p.path(k.def) } else { String::new() };
         let n = if k.def.is_some() { self.generic_count(k.def) } else { 0 };
@@ -990,6 +1014,7 @@ impl<'a> Cx<'a> {
             Part::Attaches(None) => s += ".called.first",
             Part::Attaches(Some((user, by_address))) => s = format!("{}.served{user}.{by_address}.first", self.p.ty_str(k.args[0])),
             Part::Served { user, by_address } => s = format!("{}.served{user}.{by_address}", self.p.ty_str(k.args[0])),
+            Part::Import(name, _) if dream_asm::Template::is_name(name.as_str()) => s = name.to_string(),
             Part::Import(name, _) => s = format!("{EXTERN_PREFIX}{name}"),
             Part::Extern(name, _) => s = format!("{EXTERN_PREFIX}{name}"),
         }

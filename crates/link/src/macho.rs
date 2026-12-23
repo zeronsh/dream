@@ -1,5 +1,5 @@
 use crate::dynamic::{ATTACH, exported};
-use crate::image::{ADDRESS_LIMIT, Addresses, Buffer, Home, Placed, Places, Plan, Position, START_NAME, blobs_of_debug_info, fill, fill_globals, largest_alignment, plan, text_alignment};
+use crate::image::{ADDRESS_LIMIT, Addresses, Buffer, Home, Placed, Places, Plan, Position, START_NAME, blobs_of_debug_info, fill, fill_globals, largest_alignment, no_sections, plan, text_alignment};
 use crate::pieces::Pieces;
 use crate::unwind::{Ranges, of_function};
 use crate::{LinkError, Options, Program, signature, start};
@@ -65,6 +65,7 @@ const LOCAL_SYMBOL: u8 = 0x0e;
 const UNDEFINED_SYMBOL: u8 = 0x01;
 const EXPORTED_SYMBOL: u8 = 0x0f;
 pub const WEAK_REFERENCE: u16 = 0x40;
+pub const WEAK_DEFINITION: u16 = 0x80;
 const TEXT_SECTION: u8 = 1;
 
 const STUB: [u32; 3] = [0x9000_0010, 0xf940_0210, 0xd61f_0200];
@@ -404,6 +405,7 @@ fn chain_of(p: &Program<'_>, plan: &Plan<'_>, home: Home, start: u64) -> Vec<u64
 
 pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8>, LinkError> {
     let plan = plan(p, pieces, |g| if g.relocs.is_empty() { Home::Readonly } else { Home::Rebased })?;
+    no_sections(p, &plan)?;
     let Plan { live, ref text, readonly_size, .. } = plan;
     let is_library = p.target.form == Form::Library;
     let base = if is_library { 0 } else { BASE_OF_PROGRAMS };
@@ -503,7 +505,17 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     let fixups_size = fixups_size(segments.len() + 1, &chains, &imports);
     let fixups_at = file.place(fixups_size as u64, 8);
     let text_offsets: FxHashMap<FuncId, u64> = if is_library { text.functions.iter().map(|f| (f.function, f.offset as u64)).collect() } else { FxHashMap::default() };
-    let exports: Vec<(String, u64)> = exports.into_iter().map(|(name, f)| (format!("_{name}"), text_at + text_offsets[&f])).collect();
+    let homes = [readonly_at, rebased_at, data_at, zeroed_at];
+    let exports: Vec<(String, u64)> = exports
+        .into_iter()
+        .map(|e| {
+            let at = match e.is {
+                Sym::Func(f) => text_at + text_offsets[&f],
+                Sym::Global(g) => plan.globals.homes.iter().find(|h| h.0 == g).map(|h| homes[h.1 as usize] + h.2).expect("an exported place is live"),
+            };
+            (format!("_{}", e.name), at)
+        })
+        .collect();
     let trie = trie(&exports);
     let trie_at = file.place(trie.len() as u64, 8);
     let texts_of_exports: Vec<u8> = exports.iter().flat_map(|e| e.0.bytes().chain([0])).collect();
@@ -554,7 +566,6 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     start.extend(header);
     image[..start.len()].copy_from_slice(&start);
 
-    let homes = [readonly_at, rebased_at, data_at, zeroed_at];
     let mut addresses = Addresses::new(p, base, &plan, base + text_at, homes.map(|h| base + h));
     addresses.thread_slot = base + data_at;
     for (f, _) in live.externs.iter().zip(&imports.slots).filter(|e| e.1.is_none()) {

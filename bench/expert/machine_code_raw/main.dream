@@ -1,0 +1,75 @@
+@trusted
+
+use formula.{Compiler, FormulaError}
+use std.code.{Code, CodeError, Entry, Foreign}
+
+const FORMULAS: usize = 20000
+const CALLS: u64 = 1000
+
+type Compute = Entry<(u64, u64, u64, u64), u64>
+
+struct Dice { state: u64 }
+
+impl Dice {
+    fn throw(mut self, sides: u64) -> u64
+        requires sides > 0
+    {
+        self.state = self.state *% 6364136223846793005 +% 1442695040888963407
+        (self.state >> 33) % sides
+    }
+    fn formula(mut self, mut to: String, depth: u32)
+        needs Alloc
+    {
+        for i in 0..2 + self.throw(3) {
+            if i > 0 {
+                to.push_str(
+                    ["+", "-", "*", "^", "&", "|", "<", ">"][self.throw(8) as usize]
+                )
+            }
+            match self.throw(if depth < 3 { 4 } else { 3 }) {
+                0 | 1 => to.push_str(["a", "b", "c", "d"][self.throw(4) as usize])
+                2 => to.push_str("{self.throw(1000)}")
+                _ => {
+                    to.push_str("(")
+                    self.formula(mut to, depth + 1)
+                    to.push_str(")")
+                }
+            }
+        }
+    }
+}
+
+fn work()
+    needs Alloc, Out, Foreign
+    fails CodeError
+{
+    var dice = Dice { state: 12345 }
+    var compiler = Compiler.new(4000000)
+    var starts: Vec<usize> = []
+    var text = String.new()
+    var failed = 0
+    var letters = 0
+    for _ in 0..FORMULAS {
+        text.clear()
+        dice.formula(mut text, 0)
+        letters += text.len
+        match try compiler.add(text) {
+            Ok(at) => starts.push(at)
+            Err(_) => failed += 1
+        }
+    }
+    let code = Code.from(compiler.code)?
+    defer code.free()
+    var sum = 0u64
+    for at in starts {
+        let compute: Compute = code.entry(at)
+        for i in 0..CALLS { sum = sum *% 31 +% compute.call((i, sum, i *% i, 7)) }
+    }
+    Out.println("{letters} {failed} {compiler.code.len} {sum}")
+}
+
+fn main()
+    needs Alloc, Out, Foreign
+{
+    work() catch { _ => Out.println("no memory for code") }
+}

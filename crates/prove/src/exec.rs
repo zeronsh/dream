@@ -2174,7 +2174,7 @@ impl<'a, 'p> Exec<'a, 'p> {
         }
     }
     fn reads_contents(&self, t: T) -> bool {
-        matches!(self.o.ar.op(t), Op::Sel | Op::Sorted | Op::Perm | Op::Cnt | Op::Rank | Op::Forall) || self.o.ar.op(t) == Op::App && !self.o.is_measure(t) && !self.of_numbers(t) || self.o.ar.op(t) == Op::Eq && self.o.ar.is_seq(self.o.ar.arg(t, 0)) || self.o.ar.args(t).iter().any(|a| self.reads_contents(*a))
+        matches!(self.o.ar.op(t), Op::Sel | Op::Sorted | Op::Perm | Op::Cnt | Op::Rank | Op::Forall) || self.o.ar.op(t) == Op::App && !self.o.ar.args(t).is_empty() && !self.o.is_measure(t) && !self.of_numbers(t) || self.o.ar.op(t) == Op::Eq && self.o.ar.is_seq(self.o.ar.arg(t, 0)) || self.o.ar.args(t).iter().any(|a| self.reads_contents(*a))
     }
     fn of_numbers(&self, t: T) -> bool {
         let given = self.o.ar.args(t);

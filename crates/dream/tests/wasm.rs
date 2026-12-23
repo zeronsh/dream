@@ -21,6 +21,9 @@ fn lacking(said: &str) -> Option<String> {
     if said.contains("is from the C library of a system") {
         return Some("functions of C".into());
     }
+    if said.contains("this is assembly of") {
+        return Some("instructions of another processor".into());
+    }
     (!all.is_empty() && said.lines().all(|l| !l.starts_with("error[") || l.starts_with("error[E0261]"))).then(|| all.join(", "))
 }
 

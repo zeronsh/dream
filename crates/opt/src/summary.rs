@@ -1,5 +1,5 @@
-use dream_ir::FuncId;
-use dream_ir::TrapCode;
+use dream_asm::{Template, Touches};
+use dream_ir::{FuncId, Module, TrapCode};
 use std::sync::OnceLock;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -52,13 +52,22 @@ pub struct Summary {
 impl Summary {
     pub const UNKNOWN: Summary =
         Summary { reads: Touch::Anything, writes: Touch::Anything, captures: u64::MAX, io: true, fails: Codes::ANY, diverges: true, hints: true, returns: true, removable: false, harmless: false };
+    pub fn of_machine(name: &str) -> Option<Summary> {
+        let reads = match Template::touches(name)? {
+            Touches::Nothing => Touch::Nothing,
+            Touches::Reads => Touch::Anything,
+            Touches::Everything => return None,
+        };
+        let harmless = reads == Touch::Nothing && Template::never_stops(name);
+        Some(Summary { reads, writes: Touch::Nothing, captures: u64::MAX, io: false, fails: Codes::default(), diverges: false, hints: false, returns: true, removable: true, harmless })
+    }
 }
 
 #[derive(Clone, Default)]
 pub struct Summaries(Vec<OnceLock<Summary>>);
 impl Summaries {
-    pub fn unknown(n: usize) -> Summaries {
-        Summaries((0..n).map(|_| OnceLock::new()).collect())
+    pub fn of_declared(m: &Module) -> Summaries {
+        Summaries(m.decls.iter().map(|d| Summary::of_machine(&d.name).map_or_else(OnceLock::new, OnceLock::from)).collect())
     }
     pub fn get(&self, g: FuncId) -> &Summary {
         static UNKNOWN: Summary = Summary::UNKNOWN;

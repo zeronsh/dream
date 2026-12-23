@@ -15,3 +15,5 @@ pub fn set_bits(bits: u32) {
     assert!(bits == 32 || bits == 64);
     BITS.store(bits, Ordering::Relaxed);
 }
+
+pub const OTHER_BITS_ON_WINDOWS: &str = "_not_on_windows";

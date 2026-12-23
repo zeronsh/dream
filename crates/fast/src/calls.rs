@@ -3,6 +3,7 @@ use crate::analyze::*;
 use crate::edges::*;
 use crate::machine::*;
 use crate::regs::*;
+use dream_asm::Template;
 use dream_base::List;
 use dream_ir::*;
 use dream_obj::Label;
@@ -221,7 +222,67 @@ where
         }
         self.bury_args(vals);
     }
+    fn machine(&mut self, t: &Template, args: List<Value>, n: &InstNode) {
+        let f = self.f;
+        let regs = t.some_registers();
+        let place = |r: dream_asm::Reg| M::Reg::new(r.n + M::FILES[r.file as usize]);
+        self.makes_calls = true;
+        self.machine_stack = self.machine_stack.max(t.stack);
+        self.unlock();
+        let vals = &f.vals[args];
+        let mut moves = std::mem::take(&mut self.moves);
+        moves.clear();
+        for (k, v) in t.inputs().zip(vals) {
+            let m = self.move_from(*v, place(regs[k]).n(), -1);
+            if m.src != m.dst {
+                moves.push(m);
+            }
+        }
+        self.settle_args(vals);
+        self.moves = moves;
+        let lost = regs.iter().chain(&t.changes).fold(0, |all, r| all | bit(place(*r)));
+        let mut m = self.r.occ & lost;
+        while m != 0 {
+            let r = M::Reg::new(m.trailing_zeros() as u8);
+            m &= m - 1;
+            let v = Value(self.r.v.get(r.n() as usize));
+            let i = *self.inf(v);
+            if i.uses > 0 || i.last > self.cur * 2 {
+                self.spill(r);
+            }
+            self.r.occ &= !bit(r);
+        }
+        self.used |= lost & M::CALLEE;
+        let frame = M::FRAME.filter(|r| self.realign != 0 && lost & bit(*r) != 0).map(|r| {
+            let slot = self.new_slot(0);
+            self.store_slot(slot, Type::I64, r);
+            (r, slot)
+        });
+        self.run_moves();
+        let code = t.encode(&regs).unwrap_or_else(|e| panic!("assembly that was checked is refused: {}", e.message));
+        self.a.code(&code);
+        self.bury_args(vals);
+        let mut results: Vec<(Value, M::Reg)> = t.outputs().zip(n.results()).map(|(k, v)| (v, place(regs[k]))).collect();
+        if let Some((r, slot)) = frame {
+            if let Some(result) = results.iter_mut().find(|p| p.1 == r) {
+                self.locked |= lost;
+                let to = self.alloc(self.gprs);
+                self.copy(to, r, self.inf(result.0).ty);
+                result.1 = to;
+            }
+            self.load_slot(r, Type::I64, slot);
+            self.free_slots[0].push(slot);
+        }
+        for (v, r) in results {
+            self.define(v, r);
+        }
+    }
     pub fn call_inst(&mut self, callee: Callee, args: List<Value>, n: &InstNode) {
+        if let Callee::Func(id) = callee
+            && let Some(t) = Template::read(&self.m.decls[id].name)
+        {
+            return self.machine(&t, args, n);
+        }
         self.call(callee, args);
         let mut a = M::Assigner::of(self.m.callee_sig(callee).conv);
         for v in n.results() {

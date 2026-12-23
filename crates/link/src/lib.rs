@@ -64,6 +64,8 @@ pub enum LinkError {
     RelocationOutOfRange { function: String },
     TooLarge,
     UnknownStackNeedTarget { function: String },
+    NoSections { section: String },
+    NotCalled,
     UnknownLibrary { library: String },
     UnknownSymbol { symbol: String, library: String },
 }
@@ -73,6 +75,8 @@ impl std::fmt::Display for LinkError {
             LinkError::NoEntry => write!(f, "the program has no entry function"),
             LinkError::MissingCode { function, used_by } => write!(f, "`{function}` is used by `{used_by}` but has no code"),
             LinkError::RelocationOutOfRange { function } => write!(f, "an address in `{function}` does not fit its field"),
+            LinkError::NotCalled => write!(f, "only on Linux are functions called when a library is loaded or unloaded (`@at_load`, `@at_unload`): call one from the program that uses the library"),
+            LinkError::NoSections { section } => write!(f, "only a static library for Linux (`-o liba.a`) has sections of its own, and `@section(\"{section}\")` asks for one"),
             LinkError::TooLarge => write!(f, "the program does not fit in 2 GiB of address space"),
             LinkError::UnknownLibrary { library } => write!(f, "the library `{library}` was not given to the linker"),
             LinkError::UnknownSymbol { symbol, library } => write!(f, "the library `{library}` has no function `{symbol}`"),

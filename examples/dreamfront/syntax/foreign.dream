@@ -29,6 +29,7 @@ impl Parser {
             !next.first_on_line &&
             (next.kind == Str ||
                 next.kind == KwFn ||
+                next.kind == KwLet && self.token_at(i + 2).kind == Ident ||
                 next.kind == LBrace ||
                 self.at_type_of_c(i + 1))
     }
@@ -53,6 +54,13 @@ impl Parser {
         self.bump()
         if of_c { return self.member_kind(start, attributes)? }
         if self.at(KwFn) { return self.function(Normal)? }
+        if self.eat(KwLet) {
+            let name = self.ident()?
+            self.expect_token(Colon)?
+            let declared = self.type_node()?
+            self.expect_token(Eq)?
+            return (name, Const { declared, value: self.expr()? })
+        }
         if self.at(LBrace) { self.wrong(17, word, "a `foreign` block names its library")? }
         let library = self.cur.name()
         self.bump()
@@ -103,7 +111,11 @@ impl Parser {
     {
         match self.cur.kind {
             KwFn => self.imported()?
-            KwStruct => self.structure(false)?
+            KwStruct => {
+                let made = self.structure(false)?
+                if made.1 is Struct { fields, .. } { self.bits(fields)? }
+                made
+            }
             KwType => {
                 self.bump()
                 let name = self.ident()?
@@ -166,6 +178,45 @@ impl Parser {
             }
             _ => self.unexpected("what C has")?
         }
+    }
+    fn bits(mut self, fields: List<Field>)
+        needs Alloc, Names, Report
+        fails Syntax
+    {
+        for f in self.ast.fields.of(fields).to_vec() {
+            for a in self.ast.attributes.of(f.attributes).to_vec() {
+                if Names.text(a.name.symbol) != "bits" { continue }
+                let most = self.bits_of_number(f.declared) else {
+                    self.wrong(17, f.name.span, "bits are read as a whole number or a `bool`")?
+                }
+                let width = match self.ast.expr_lists.of(a.args) {
+                    [e] => if self.ast.exprs.at(e).kind is Int { value, .. } {
+                        value
+                    } else {
+                        u64.MAX
+                    }
+                    _ => u64.MAX
+                }
+                if width > most { self.wrong(17, a.span, "C gives the field fewer bits")? }
+                if width == 0 && Names.text(f.name.symbol) != "_" {
+                    self.wrong(17, f.name.span, "0 bits begin a new unit and hold nothing")?
+                }
+            }
+        }
+    }
+    fn bits_of_number(self, id: TypeId) -> u64?
+        needs Names
+    {
+        let Named(path) = self.ast.types.at(id).kind else { return None }
+        let [part] = self.ast.segments.of(path.segments) else { return None }
+        Some(match Names.text(part.name.symbol) {
+            "bool" => 1
+            "i8" | "u8" => 8
+            "i16" | "u16" => 16
+            "i32" | "u32" => 32
+            "i64" | "u64" | "isize" | "usize" => 64
+            _ => return None
+        })
     }
     fn numbers(mut self) -> (Name, ItemKind)
         needs Alloc, Names, Report

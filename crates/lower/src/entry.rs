@@ -9,6 +9,7 @@ use crate::layout::*;
 use crate::ssa::*;
 use dream_base::{FxHashMap, IndexVec};
 use dream_ir::{BlockOp, FuncDecl, FuncId, Function, Sig, Sym, Type};
+use dream_obj::{AT_LOAD, AT_UNLOAD, OwnPlace};
 use dream_thir::reads::{Reads, separately};
 use dream_thir::*;
 
@@ -40,6 +41,20 @@ pub fn compile(cx: &Cx, cache: &mut Cache, key: InstKey) -> Compiled {
     }
     if key.part == Part::TestEntry && cx.opts.target.is_wasm() {
         uses.push(dream_ir::Sym::Func(cx.inst(InstKey { def: DefId::NONE, part: Part::TestsPlace, args: &[] }).0));
+    }
+    if key.part == Part::Exports {
+        for (moment, section) in [(Moment::Loaded, AT_LOAD), (Moment::Unloaded, AT_UNLOAD)] {
+            let called = cx.p.fns.iter().filter(|(_, s)| matches!(s.c, Some(CFn::Called { moment: m, .. }) if m == moment)).map(|f| *f.0);
+            let mut called: Vec<DefId> = called.collect();
+            if called.is_empty() {
+                continue;
+            }
+            called.sort();
+            let relocs: Vec<_> = called.iter().enumerate().map(|(i, def)| (i as u32 * 8, dream_ir::Sym::Func(cx.inst(InstKey { def: *def, part: Part::Called, args: &[] }).0), 0)).collect();
+            let name = OwnPlace { section, ..OwnPlace::default() }.name("called");
+            uses.push(dream_ir::Sym::Global(cx.global(dream_ir::Global { name, data: vec![0; 8 * called.len()], align_log2: 3, writable: true, relocs, ..Default::default() })));
+        }
+        uses.extend(cx.places().map(|(def, _)| dream_ir::Sym::Func(cx.inst(InstKey { def, part: Part::Fn, args: &[] }).0)));
     }
     Compiled { reads, uses, ..c }
 }

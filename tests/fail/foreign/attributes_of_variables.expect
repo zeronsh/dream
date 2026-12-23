@@ -1,0 +1,25 @@
+error[E0104]: only a variable declared with `foreign let` can be `@thread`
+ --> tests/fail/foreign/attributes_of_variables.dream:3:2
+  |
+3 | @thread
+  |  ^^^^^^
+
+error[E0104]: only a function or variable that C can see is `@weak`
+ --> tests/fail/foreign/attributes_of_variables.dream:6:2
+  |
+6 | @weak
+  |  ^^^^
+
+error[E0104]: `@section` takes the name of a section, as in `@section("registry")`
+ --> tests/fail/foreign/attributes_of_variables.dream:9:1
+  |
+9 | @section
+  | ^^^^^^^^
+
+error[E0104]: `@align` takes one power of two up to 4096, as in `@align(64)`
+  --> tests/fail/foreign/attributes_of_variables.dream:12:1
+   |
+12 | @align(3)
+   | ^^^^^^^^^
+
+4 errors; `dream explain E0104` tells more

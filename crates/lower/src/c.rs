@@ -6,7 +6,7 @@ use crate::ssa::*;
 use dream_base::{FxHashSet, Symbol};
 use dream_ir::foreign::{Agreement, Piece as Word, Refusal, Shape, Way, agree};
 use dream_ir::{BinOp, Callee, CastOp, Cc, Conv, Global, Hint, Inst, Mem, Param, Sig, Sym, Type, Value};
-use dream_obj::{Arch, Form, Os, SELECTORS, SELECTOR_PREFIX, Target};
+use dream_obj::{Arch, Form, Os, OWN_VARIABLES, OwnPlace, SELECTORS, SELECTOR_PREFIX, THREAD_SIZES, THREAD_START, Target};
 use dream_thir::order;
 use dream_thir::*;
 use std::sync::{Mutex, OnceLock};
@@ -15,6 +15,7 @@ const WORD: u64 = 8;
 const EACH_IN_ENV: u64 = 64;
 const CURRENT_WORD: i32 = 3;
 const STACK_WORD: i32 = 17;
+const AREA_WORD: i32 = 235;
 
 const DEEP: u32 = 3;
 const TOO_DEEP: u64 = u64::MAX;
@@ -279,6 +280,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.unsupported("the address of this function");
             return Place::Val(Vals::dead(1));
         };
+        if let Some((symbol, _)) = self.cx.p.sig(def).place {
+            let Place::Val(at) = self.place_of_import(symbol) else { return Place::Val(Vals::dead(1)) };
+            return Place::Val(Vals::of(&[self.b.cast(CastOp::PtrToInt, self.b.word(), at[0])]));
+        }
         let args = self.mono_list(args);
         self.address_of_c(InstKey { def, part: Part::Called, args })
     }
@@ -469,10 +474,21 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn attaches(&mut self, key: InstKey) {
         let given: Vec<Value> = (0..self.abi.sig.params.len()).map(|i| self.b.param(i)).collect();
         let rets = self.abi.sig.rets.clone();
-        let unit = self.lay(Ty::UNIT);
-        self.call_def(self.cx.lang.attach, &[], vec![], unit, None, 0);
+        let (unit, truth) = (self.lay(Ty::UNIT), self.lay(Ty::BOOL));
+        let for_this_call = self.b.iconst(Type::B1, self.cx.p.is_called_by_the_system(key.def) as i64);
+        let for_this_call = Operand { place: Place::Val(Vals::of(&[for_this_call])), lay: truth, mode: Mode::Read };
+        let is_short = self.call_def(self.cx.lang.attach, &[], vec![for_this_call], truth, None, 0);
+        let is_short = self.read(is_short, truth)[0];
         let (again, _) = self.cx.inst(entered(key));
+        let (short, lasting) = (self.b.join(0), self.b.join(0));
+        self.b.set_cold(short);
+        self.b.branch(is_short, short, lasting, Hint::Unlikely);
+        self.b.seal(lasting);
         let r = self.b.call(Callee::Func(again), &given, &rets);
+        self.b.ret(&r);
+        self.b.seal(short);
+        let r = self.b.call(Callee::Func(again), &given, &rets);
+        self.call_def(self.cx.lang.detach, &[], vec![], unit, None, 0);
         self.b.ret(&r);
     }
 
@@ -485,7 +501,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             _ => v,
         }
     }
-    fn narrowed(&mut self, l: Lay, v: Value) -> Value {
+    pub fn narrowed(&mut self, l: Lay, v: Value) -> Value {
         match l.comps[0].ty {
             Type::B1 => {
                 let byte = if self.b.ty(v) == Type::I8 { v } else { self.b.cast(CastOp::Trunc, Type::I8, v) };
@@ -560,7 +576,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         Place::Mem(d)
     }
 
-    fn given(&mut self, e: ExprId, out: &mut Vec<(Place, Lay)>) {
+    pub fn given(&mut self, e: ExprId, out: &mut Vec<(Place, Lay)>) {
         let parts = match self.kind(e) {
             ExprKind::Tuple(l) => l,
             _ => {
@@ -804,6 +820,80 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
     }
 
+    pub fn own_place(&mut self, args: &[ExprId], l: Lay) -> Place {
+        let ExprKind::Str(words) = self.kind(args[0]) else {
+            self.unsupported("an own variable whose name is not written out");
+            return self.dead_place(l);
+        };
+        let def = self.frames[self.fr].def;
+        let path = self.cx.p.path(def);
+        let pointer = |v| Place::Val(Vals::of(&[v]));
+        if self.cx.is_child {
+            let sig = Sig { rets: [self.cx.pointer()].into_iter().collect(), ..Sig::default() };
+            let name = Symbol::intern(&format!("{path}@{OWN_VARIABLES}"));
+            let r = self.call_c_here(None, name, kept(sig), &[]);
+            return pointer(r[0]);
+        }
+        let TyKind::Ptr(ty) = l.ty.kind() else { unreachable!("an own variable is a place") };
+        let value = self.lay(ty);
+        let words: Vec<&str> = words.as_str().split('|').collect();
+        let [is_pub, symbol, of_thread, weak, align, section] = words[..] else { unreachable!("the parser writes six words") };
+        let of_thread = !of_thread.is_empty();
+        let is_seen = !is_pub.is_empty() && self.cx.opts.target.form == Form::Library;
+        let problem = if is_seen && of_thread {
+            Some(("C cannot see a variable of a thread of Dream".to_string(), Some("write a `pub foreign fn` that gives its value or its address")))
+        } else if !section.is_empty() && !is_seen {
+            Some(("only a variable that a library shows to C can stand in a section of its own".to_string(), Some("write `pub foreign let` and build a static library")))
+        } else if value.zero() {
+            Some((format!("`{}` takes no memory, so it has no address", self.cx.p.ty_str(ty)), None))
+        } else {
+            None
+        };
+        if let Some((what, advice)) = problem {
+            self.refuse_foreign("E0909", self.cx.p.defs[def].span, what, advice);
+            return self.dead_place(l);
+        }
+        let Some(first) = crate::consts::global_of(self.cx, (def, &[], args[1].0), ty, self.b.span) else {
+            self.errors += 1;
+            self.b.trap(dream_ir::TrapCode::Unreachable);
+            return self.dead_place(l);
+        };
+        let mut g = self.cx.t.globals.lock().unwrap().list[first.0 as usize].clone();
+        if of_thread && !g.relocs.is_empty() {
+            self.refuse_foreign("E0909", self.cx.p.defs[def].span, "the first value of a variable of a thread cannot hold an address".into(), Some("begin with `None` or 0 and fill it at the first use"));
+            return self.dead_place(l);
+        }
+        if g.relocs.is_empty() && g.data.iter().all(|b| *b == 0) {
+            g.zeroed += g.data.len() as u64;
+            g.data.clear();
+        }
+        g.align_log2 = g.align_log2.max(align.parse::<u32>().map_or(0, |a| a.trailing_zeros() as u8));
+        g.writable = true;
+        g.name = OwnPlace { symbol: if is_seen { symbol } else { "" }, section, is_weak: !weak.is_empty(), of_thread }.name(&path);
+        let g = self.cx.global(g);
+        if is_seen {
+            let cell = self.cx.global(Global { name: format!("place.{path}"), data: vec![0; 8], align_log2: 3, writable: true, relocs: vec![(0, Sym::Global(g), 0)], ..Global::default() });
+            let cell = self.b.ins(Inst::GlobalAddr(cell, 0));
+            let p = self.b.load(Type::PTR, cell, 0, Mem::natural(Type::PTR));
+            return pointer(p);
+        }
+        let p = self.b.ins(Inst::GlobalAddr(g, 0));
+        if !of_thread || self.cx.opts.target.is_wasm() {
+            return pointer(p);
+        }
+        let block = self.b.ins(Inst::ThreadPtr);
+        let away = self.b.load(Type::I64, block, 8 * AREA_WORD, Mem::natural(Type::I64));
+        let p = self.b.cast(CastOp::PtrToInt, Type::I64, p);
+        let p = self.b.bin(BinOp::Add, p, away);
+        let p = self.b.cast(CastOp::IntToPtr, Type::PTR, p);
+        pointer(p)
+    }
+    pub fn own_places_of_threads(&mut self) -> Place {
+        let start = self.cx.global(Global { name: THREAD_START.into(), writable: true, ..Global::default() });
+        let sizes = self.cx.global(Global { name: THREAD_SIZES.into(), data: vec![0; 16], align_log2: 3, writable: true, ..Global::default() });
+        let places = [start, sizes].map(|g| self.b.ins(Inst::GlobalAddr(g, 0)));
+        Place::Val(Vals::of(&places))
+    }
     pub fn place_of_c(&mut self, args: &[ExprId], l: Lay) -> Place {
         let ExprKind::Str(name) = self.kind(args[0]) else {
             self.unsupported("a C variable whose name is not written out");
@@ -816,6 +906,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let g = self.cx.global(Global { name: format!("{SELECTOR_PREFIX}{selector}"), data: vec![0; 8], align_log2: 3, writable: true, ..Global::default() });
             return Place::Val(Vals::of(&[self.b.ins(Inst::GlobalAddr(g, 0))]));
         }
+        self.place_of_import(name)
+    }
+    fn place_of_import(&mut self, name: Symbol) -> Place {
         let sig = Sig { conv: conv_of(self.cx.opts.target), ..Sig::default() };
         let (f, _) = self.cx.inst(InstKey { def: DefId::NONE, part: Part::Import(name, kept(sig)), args: &[] });
         if self.cx.opts.target.os == Os::Windows {

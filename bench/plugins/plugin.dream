@@ -1,0 +1,45 @@
+@trusted
+
+use std.c.{CStr, Foreign}
+use std.intrinsics.addr_of
+
+foreign struct Host {
+    version: u32
+    user: ptr<u8>
+    add: foreign fn(ptr<u8>, CStr, foreign fn(ptr<i64>, i64) -> i64, ptr<i64>) -> i32
+    ask: foreign fn(ptr<u8>, i64) -> i64
+}
+
+foreign let host: ptr<Host>? = None
+foreign let total: i64 = 0
+foreign let factor: i64 = 7
+
+foreign fn scale(state: ptr<i64>, given: i64) -> i64 { given *% state.load() +% total().load() }
+
+foreign fn count(state: ptr<i64>, given: i64) -> i64 {
+    let now = total().load() +% (given & 3)
+    total().store(now)
+    now
+}
+
+foreign fn asks(state: ptr<i64>, given: i64) -> i64
+    needs Foreign
+{
+    let Some(h) = host().load() else { return 0 }
+    let ask = h.peek().ask
+    ask(h.peek().user, given) +% 1
+}
+
+pub foreign fn plugin_start(h: ptr<Host>) -> i32
+    needs Foreign
+{
+    let Host { version, user, add, .. } = h.peek()
+    if version != 3 { return -1 }
+    host().store(Some(h))
+    total().store(0)
+    if add(user, "scale", scale, factor()) != 0 { return -2 }
+    if add(user, "count", count, total()) != 0 { return -2 }
+    if add(user, "ask", asks, total()) != 0 { -2 } else { 0 }
+}
+
+pub foreign fn plugin_stop() -> i64 { total().load() }

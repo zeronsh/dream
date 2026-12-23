@@ -1,0 +1,44 @@
+use std.intrinsics.{int_to_ptr, own_places_of_threads, ptr_set}
+use std.sys
+
+const PLACES_WORD: usize = 235
+@internal
+pub const OWN_PLACES_WORD: usize = 238
+const UNIT: usize = 65536
+
+@internal
+pub fn room_for_places() -> usize {
+    let (_, sizes) = own_places_of_threads()
+    (sizes.load() + UNIT - 1) & ~(UNIT - 1)
+}
+
+@internal
+pub fn fill_places(block: ptr<usize>, at: usize) {
+    let (first, sizes) = own_places_of_threads()
+    let bytes = sizes.load()
+    if bytes == 0 { return }
+    let to = int_to_ptr<u8>(at)
+    if sizes.add(1).load() != 0 {
+        to.copy_from(first.add(bytes), bytes)
+    } else {
+        ptr_set(to, 0, bytes)
+    }
+    block.add(PLACES_WORD).store(at -% first.address())
+}
+
+@internal
+pub fn make_places(block: ptr<usize>) -> bool {
+    let bytes = room_for_places()
+    if bytes == 0 { return true }
+    let mapped = sys.map_private(bytes)
+    if sys.failed(mapped) { return false }
+    fill_places(block, mapped as usize)
+    block.add(OWN_PLACES_WORD).store(mapped as usize)
+    true
+}
+
+@internal
+pub fn drop_places(block: ptr<usize>) {
+    let at = block.add(OWN_PLACES_WORD).load()
+    if at != 0 { sys.unmap(at, room_for_places()) }
+}

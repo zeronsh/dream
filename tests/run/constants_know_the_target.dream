@@ -1,0 +1,16 @@
+@trusted
+
+use std.intrinsics.{on_arm, on_macos, on_windows}
+
+fn name() -> str { if on_windows() { "windows" } else if on_macos() { "macos" } else { "other" } }
+fn machine() -> [u32; 3] { if on_arm() { [1, 2, 3] } else { [7, 8, 9] } }
+
+const NAME: str = name()
+const MACHINE: [u32; 3] = machine()
+const WIDE: [u8; 2] = if on_arm() { [1, 2] } else { [3, 4] }
+
+fn main()
+    needs Out
+{
+    Out.println("{NAME == name()} {MACHINE == machine()} {WIDE[1] == if on_arm() { 2 } else { 4 }}")
+}

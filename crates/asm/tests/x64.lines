@@ -1,0 +1,107 @@
+mov rax, rbx
+mov eax, 5
+mov rax, 5
+mov rax, -5
+mov rax, 0x123456789abcdef0
+mov byte ptr [rax], 5
+mov dword ptr [rax + 4], 0xffffffff
+mov ah, 3
+mov bl, dh
+add eax, 0xffffffff
+add rax, 127
+add rcx, 128
+add cx, 0xffff
+and dl, 0xf0
+and edx, 0xfffffff0
+cmp eax, 0x80000000
+cmp al, 0xff
+sub rsp, 16
+lea rax, [rbx + rcx*4 + 16]
+lea rax, [rbp]
+lea rax, [r13 + r12]
+lea rax, [rsp + 8]
+lea rax, [r12]
+lea rax, [rsp + rax]
+lea r8, [rax*8]
+mov rax, fs:[0]
+mov rax, qword ptr gs:[rbx + 8]
+mov eax, [0x1000]
+lock xadd [rdi], rax
+lock cmpxchg16b [rdi]
+lock cmpxchg [rdi], ecx
+xchg [rdi], eax
+rep movsb
+repne scasb
+rep stosq
+cpuid
+rdtsc
+rdtscp
+lfence
+mfence
+sfence
+pause
+shl eax, 1
+shl rax, 5
+shl rax, cl
+sar byte ptr [rax], 7
+bt rax, 63
+bt qword ptr [rax], 9
+bsf rax, rcx
+tzcnt eax, ecx
+imul rax, rbx
+imul rax, rbx, 10
+imul rax, rbx, 1000
+mul rcx
+div r8
+push rbx
+pop r12
+push 5
+push 5000
+movzx eax, byte ptr [rdi]
+movsx rax, cl
+movsxd rax, ecx
+seta al
+cmovb rax, rcx
+xgetbv
+movq xmm1, rax
+movq rax, xmm9
+movd xmm1, eax
+pshufb xmm1, xmm2
+vpshufb ymm1, ymm2, [rdi]
+vpaddd zmm1{k1}{z}, zmm2, zmm3
+vpaddd zmm1, zmm2, [rdi + 64]
+vpaddd zmm1, zmm2, dword ptr [rdi]{1to16}
+vfmadd231ps zmm1, zmm2, zmm3, {rn-sae}
+vgatherdps ymm1, [rdi + ymm2*4], ymm3
+vcmpps k1, zmm1, zmm2, 3
+kmovw eax, k1
+crc32 rax, qword ptr [rdi]
+pclmulqdq xmm1, xmm2, 0x11
+aesenc xmm1, xmm2
+sha256rnds2 xmm1, xmm2
+bswap rax
+bswap r9d
+prefetcht0 [rdi + 64]
+clflushopt [rdi]
+movnti [rdi], rax
+syscall
+fld qword ptr [rdi]
+fxsave [rdi]
+fxrstor64 [rdi]
+xsave [rdi]
+xrstor64 [rdi]
+xsaveopt [rdi]
+xsavec [rdi]
+xsaves64 [rdi]
+xrstors [rdi]
+clwb [rdi]
+invlpg [rdi]
+lgdt [rdi]
+lidt [rdi]
+sgdt [rdi]
+sidt [rdi]
+prefetchw [rdi]
+cldemote [rdi]
+blsr rax, rcx
+fucomip
+faddp

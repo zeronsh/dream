@@ -1,0 +1,8 @@
+error[E0909]: only a variable that a library shows to C can stand in a section of its own
+ --> tests/fail/foreign/a_section_nobody_sees.dream:4:13
+  |
+4 | foreign let entry: u64 = 0
+  |             ^^^^^
+  = write `pub foreign let` and build a static library
+
+1 error; `dream explain E0909` tells more

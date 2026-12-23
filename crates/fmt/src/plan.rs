@@ -1,8 +1,8 @@
 use dream_parse::comments::comments;
-use crate::roles::{Role, Roles, Tokens, spaced};
+use crate::roles::{Role, Roles, Tokens, is_machine, spaced};
 use dream_ast::TokenKind::*;
 use dream_ast::*;
-use dream_base::{List, Span};
+use dream_base::{List, Span, sym};
 use dream_parse::binding_strength;
 
 pub mod flag {
@@ -18,6 +18,7 @@ pub mod flag {
     pub const QUOTED: u16 = 1 << 9;
     pub const RAW: u16 = 1 << 10;
     pub const MACRO: u16 = 1 << 11;
+    pub const LABEL: u16 = 1 << 12;
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -84,6 +85,7 @@ fn prefer_newline(k: TokenKind) -> bool {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Body {
     AtEnd,
+    OfMachine,
     NextBrace,
     Absent,
 }
@@ -267,7 +269,7 @@ impl Planner<'_> {
                 found = Some(i);
                 break;
             }
-            if is_clause(t.kind) && role != Role::InnerClause && angles <= 0 {
+            if (is_clause(t.kind) || body == Body::OfMachine && self.is_machine_clause(i)) && role != Role::InnerClause && angles <= 0 {
                 self.own(i, group);
                 self.set(i, flag::CLAUSE | flag::HARD);
                 has_clauses = true;
@@ -286,7 +288,7 @@ impl Planner<'_> {
         }
         self.close_clause(clause, i.min(end));
         self.plan.groups[group as usize].end = i.min(end) as u32;
-        if body == Body::AtEnd {
+        if matches!(body, Body::AtEnd | Body::OfMachine) {
             found = Some(end);
         }
         if let Some(open) = found {
@@ -336,9 +338,12 @@ impl Planner<'_> {
                     self.own(at, group);
                 }
                 let close = self.toks.all[open].close_index();
-                let has_body = f.body.is_some() && !f.body_tokens.is_empty();
+                let has_body = !f.body_tokens.is_empty();
+                if is_machine(&f) {
+                    self.machine(close, f.body_tokens);
+                }
                 let body = if has_body { f.body_tokens.start as usize } else { end };
-                self.head(after_attrs, close + 1, body, if has_body { Body::AtEnd } else { Body::Absent });
+                self.head(after_attrs, close + 1, body, if is_machine(&f) { Body::OfMachine } else if has_body { Body::AtEnd } else { Body::Absent });
             }
             ItemKind::Struct { fields, invariants, tuple, .. } => {
                 if tuple {
@@ -424,6 +429,37 @@ impl Planner<'_> {
                 self.head(after_attrs, close + 1, body, Body::AtEnd);
             }
             ItemKind::Test { .. } | ItemKind::TypeAlias { .. } | ItemKind::MacroCall { .. } | ItemKind::Error => {}
+        }
+    }
+    fn is_machine_clause(&self, i: usize) -> bool {
+        let t = self.toks.all[i];
+        t.kind == Ident && [sym::PURE, sym::READS, sym::CHANGES, sym::STACK].contains(&t.sym()) && !matches!(self.kind(i - 1), Comma | KwIn | Arrow) && self.toks.all[i - 1].val != sym::CHANGES.0
+    }
+    fn machine(&mut self, params: usize, body: TokenRange) {
+        let toks = self.toks.all;
+        if self.kind(params + 1) == Arrow && self.kind(params + 2) == LParen {
+            let open = params + 2;
+            let group = self.bracket(Kind::List, open);
+            let mut i = open + 1;
+            while i < toks[open].close_index() {
+                if self.kind(i) == Comma {
+                    self.own(i + 1, group);
+                }
+                i = if self.kind(i).is_open() { toks[i].close_index() } else { i } + 1;
+            }
+        }
+        let body = body.range();
+        let group = self.braces(body.start);
+        let mut i = body.start + 1;
+        while i < body.end - 1 {
+            if toks[i].nl {
+                self.own(i, group);
+                self.set(i, flag::HARD);
+                if self.kind(i) == Ident && self.kind(i + 1) == Colon {
+                    self.set(i, flag::LABEL);
+                }
+            }
+            i = if self.kind(i).is_open() { toks[i].close_index() } else { i } + 1;
         }
     }
     fn impl_head(&mut self, start: usize, open: usize) {

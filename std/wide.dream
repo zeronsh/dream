@@ -4,8 +4,8 @@ use std.fmt.{Fmt, Spec}
 use std.intrinsics.black_box
 use std.limbs
 use std.limbs.{
-    Divisor, add_block, divide_short, multiply_fixed, power, reciprocal_of_two, sub_block,
-    times_block, value
+    Divisor, add_block, divide_short, divide_two, multiply_fixed, power, reciprocal,
+    reciprocal_of_two, sub_block, times_block, value
 }
 
 pub struct Wide<const N: usize> {
@@ -38,13 +38,20 @@ impl<const N: usize> Wide<N> {
     @inline
     pub fn limbs(self) -> [u64; N] { self.limbs }
     @inline
+    fn of_two(limbs: [u64; 2]) -> Wide<N> {
+        var r = [0u64; N]
+        for i in 0..min(N, 2) { r[i] = limbs[i] }
+        Wide { limbs: r }
+    }
+    @inline
     pub fn zero() -> Wide<N> { Wide { limbs: [0; N] } }
     @inline
     pub fn largest() -> Wide<N> { Wide { limbs: [u64.MAX; N] } }
 
     @inline
     pub fn carrying_add(self, other: Wide<N>, carry: bool) -> (Wide<N>, bool)
-        ensures value(result.0.limbs) + result.1 as u64 * power(N) == value(self.limbs) + value(other.limbs) + carry as u64
+        ensures value(result.0.limbs) + result.1 as u64 * power(N) ==
+            value(self.limbs) + value(other.limbs) + carry as u64
     {
         var r = [0u64; N]
         let c = add_block<N>(mut r, self.limbs, other.limbs, 0, carry, carry)
@@ -52,7 +59,8 @@ impl<const N: usize> Wide<N> {
     }
     @inline
     pub fn borrowing_sub(self, other: Wide<N>, borrow: bool) -> (Wide<N>, bool)
-        ensures value(result.0.limbs) + value(other.limbs) + borrow as u64 == value(self.limbs) + result.1 as u64 * power(N)
+        ensures value(result.0.limbs) + value(other.limbs) + borrow as u64 ==
+            value(self.limbs) + result.1 as u64 * power(N)
     {
         var r = [0u64; N]
         let c = sub_block<N>(mut r, self.limbs, other.limbs, 0, borrow, borrow)
@@ -85,7 +93,8 @@ impl<const N: usize> Wide<N> {
     @inline
     pub fn mul_full(self, other: Wide<N>) -> (Wide<N>, Wide<N>)
         requires N > 0
-        ensures value(result.0.limbs) + value(result.1.limbs) * power(N) == value(self.limbs) * value(other.limbs)
+        ensures value(result.0.limbs) + value(result.1.limbs) * power(N) ==
+            value(self.limbs) * value(other.limbs)
     {
         var low = [0u64; N]
         var high = [0u64; N]
@@ -125,13 +134,24 @@ impl<const N: usize> Wide<N> {
         n
     }
     @inline
-    pub fn bit(self, index: usize) -> bool { index / 64 < N && self.limbs[index / 64] >> (index % 64) as u32 & 1 == 1 }
+    pub fn bit(self, index: usize) -> bool {
+        index / 64 < N && self.limbs[index / 64] >> (index % 64) as u32 & 1 == 1
+    }
 
     @checked
     pub fn divide(self, by: Wide<N>) -> (Wide<N>, Wide<N>)
         requires N <= 64
     {
         let (a, d) = (self.limbs, by.limbs)
+        if N == 2 {
+            if d[0] | d[1] == 0 { panic("division by zero") }
+            let (q, r) = if d[1] == 0 {
+                divide_two_by_one([a[0], a[1]], d[0])
+            } else {
+                divide_two_by_two([a[0], a[1]], [d[0], d[1]])
+            }
+            return (Wide.of_two(q), Wide.of_two(r))
+        }
         let (n, m) = (limbs.significant(a), limbs.significant(d))
         if m == 0 { panic("division by zero") }
         var q = [0u64; N]
@@ -155,7 +175,12 @@ impl<const N: usize> Wide<N> {
             u[n] = limbs.shift_up(mut u[..n], a[..n], s)
             _ = limbs.shift_up_here(mut e[..m], s)
         }
-        _ = divide_short(mut q[..n - m + 1], mut u[..n + 1], e[..m], reciprocal_of_two(e[m - 1], e[m - 2]))
+        _ = divide_short(
+            mut q[..n - m + 1],
+            mut u[..n + 1],
+            e[..m],
+            reciprocal_of_two(e[m - 1], e[m - 2])
+        )
         if s > 0 { limbs.shift_down_here(mut u[..m], s) }
         r[..m].copy_from(u[..m])
         (Wide { limbs: q }, Wide { limbs: r })
@@ -182,7 +207,12 @@ impl<const N: usize> Wide<N> {
             _ = limbs.shift_up_here(mut e[..n], s)
         }
         var q = [0u64; 129]
-        _ = divide_short(mut q[..2 * N + 1 - n], mut u[..2 * N + 1], e[..n], reciprocal_of_two(e[n - 1], e[n - 2]))
+        _ = divide_short(
+            mut q[..2 * N + 1 - n],
+            mut u[..2 * N + 1],
+            e[..n],
+            reciprocal_of_two(e[n - 1], e[n - 2])
+        )
         if s > 0 { limbs.shift_down_here(mut u[..n], s) }
         var r = [0u64; N]
         r[..n].copy_from(u[..n])
@@ -257,7 +287,9 @@ impl<const N: usize> Wide<N> {
     @inline
     pub fn nothing(self) -> Flag { self.same(Wide.zero()) }
     @inline
-    pub fn less(self, other: Wide<N>) -> Flag { Flag.of_bit(self.borrowing_sub(other, false).1 as u64) }
+    pub fn less(self, other: Wide<N>) -> Flag {
+        Flag.of_bit(self.borrowing_sub(other, false).1 as u64)
+    }
     @inline
     pub fn chosen(flag: Flag, yes: Wide<N>, no: Wide<N>) -> Wide<N> {
         var r = [0u64; N]
@@ -305,9 +337,18 @@ impl Flag {
 }
 
 impl<const N: usize> Default for Wide<N> { fn default() -> Wide<N> { Wide.zero() } }
-impl<const N: usize> Eq for Wide<N> { fn eq(self, other: Wide<N>) -> bool { self.limbs == other.limbs } }
-impl<const N: usize> Ord for Wide<N> { fn cmp(self, other: Wide<N>) -> Ordering { limbs.compare(self.limbs, other.limbs) } }
-impl<const N: usize> Hash for Wide<N> { fn hash(self, mut h: Hasher) { for x in self.limbs { h.word(x) } } }
+
+impl<const N: usize> Eq for Wide<N> {
+    fn eq(self, other: Wide<N>) -> bool { self.limbs == other.limbs }
+}
+
+impl<const N: usize> Ord for Wide<N> {
+    fn cmp(self, other: Wide<N>) -> Ordering { limbs.compare(self.limbs, other.limbs) }
+}
+
+impl<const N: usize> Hash for Wide<N> {
+    fn hash(self, mut h: Hasher) { for x in self.limbs { h.word(x) } }
+}
 
 impl<const N: usize> Add for Wide<N> {
     @inline
@@ -317,6 +358,7 @@ impl<const N: usize> Add for Wide<N> {
         r
     }
 }
+
 impl<const N: usize> Sub for Wide<N> {
     @inline
     fn sub(self, other: Wide<N>) -> Wide<N> {
@@ -325,6 +367,7 @@ impl<const N: usize> Sub for Wide<N> {
         r
     }
 }
+
 impl<const N: usize> Mul for Wide<N> {
     @inline
     fn mul(self, other: Wide<N>) -> Wide<N> {
@@ -333,6 +376,7 @@ impl<const N: usize> Mul for Wide<N> {
         r
     }
 }
+
 impl<const N: usize> Mul<u64> for Wide<N> {
     @inline
     fn mul(self, other: u64) -> Wide<N> {
@@ -341,8 +385,14 @@ impl<const N: usize> Mul<u64> for Wide<N> {
         r
     }
 }
-impl<const N: usize> Div for Wide<N> { fn div(self, other: Wide<N>) -> Wide<N> { self.divide(other).0 } }
-impl<const N: usize> Rem for Wide<N> { fn rem(self, other: Wide<N>) -> Wide<N> { self.divide(other).1 } }
+
+impl<const N: usize> Div for Wide<N> {
+    fn div(self, other: Wide<N>) -> Wide<N> { self.divide(other).0 }
+}
+
+impl<const N: usize> Rem for Wide<N> {
+    fn rem(self, other: Wide<N>) -> Wide<N> { self.divide(other).1 }
+}
 
 impl<const N: usize> BitAnd for Wide<N> {
     @inline
@@ -352,6 +402,7 @@ impl<const N: usize> BitAnd for Wide<N> {
         Wide { limbs: r }
     }
 }
+
 impl<const N: usize> BitOr for Wide<N> {
     @inline
     fn bit_or(self, other: Wide<N>) -> Wide<N> {
@@ -360,6 +411,7 @@ impl<const N: usize> BitOr for Wide<N> {
         Wide { limbs: r }
     }
 }
+
 impl<const N: usize> BitXor for Wide<N> {
     @inline
     fn bit_xor(self, other: Wide<N>) -> Wide<N> {
@@ -368,6 +420,7 @@ impl<const N: usize> BitXor for Wide<N> {
         Wide { limbs: r }
     }
 }
+
 impl<const N: usize> Not for Wide<N> {
     @inline
     fn not(self) -> Wide<N> {
@@ -376,25 +429,68 @@ impl<const N: usize> Not for Wide<N> {
         Wide { limbs: r }
     }
 }
+
+fn divide_two_by_one(a: [u64; 2], d: u64) -> ([u64; 2], [u64; 2]) {
+    let (low, high) = (a[0], a[1])
+    if high == 0 { return ([low / d, 0], [low % d, 0]) }
+    let s = d.leading_zeros() & 63
+    let whole = d << s
+    let v = reciprocal(whole | 1 << 63)
+    let (middle, last) = (high << s | low >> 1 >> 63 - s, low << s)
+    let (above, rest) = if high < d {
+        (0u64, middle)
+    } else {
+        divide_two(high >> 1 >> 63 - s, middle, whole, v)
+    }
+    let (q, r) = divide_two(rest, last, whole, v)
+    ([q, above], [r >> s, 0])
+}
+
+fn divide_two_by_two(a: [u64; 2], d: [u64; 2]) -> ([u64; 2], [u64; 2]) {
+    let s = d[1].leading_zeros() & 63
+    let top = d[1] << s | d[0] >> 1 >> 63 - s
+    let (guess, _) = divide_two(a[1] >> 1, a[1] << 63 | a[0] >> 1, top, reciprocal(top | 1 << 63))
+    let q = (guess >> 63 - s) -| 1
+    let (low, high) = q.mul_full(d[0])
+    let (r0, borrow) = a[0].overflowing_sub(low)
+    let r1 = a[1] -% high -% q *% d[1] -% borrow as u64
+    let (e0, less) = r0.overflowing_sub(d[0])
+    let (e1, under) = r1.borrowing_sub(d[1], less)
+    if under { ([q, 0], [r0, r1]) } else { ([q +% 1, 0], [e0, e1]) }
+}
+
 impl<const N: usize> Shl<u32> for Wide<N> {
     fn shl(self, by: u32) -> Wide<N> {
         if by as usize >= N * 64 { panic("the shift is too wide") }
         let (whole, s) = (by as usize / 64, by % 64)
         var r = [0u64; N]
+        if N == 2 {
+            let (low, high) = (self.limbs[0], self.limbs[1])
+            let up = low << s
+            if whole == 1 { return Wide.of_two([0, up]) }
+            return Wide.of_two([up, high << s | low >> 1 >> 63 - s])
+        }
         for i in whole..N {
-            let low = if s > 0 && i > whole { self.limbs[i - whole - 1] >> 64 - s } else { 0 }
+            let low = if i > whole { self.limbs[i - whole - 1] >> 1 >> 63 - s } else { 0 }
             r[i] = self.limbs[i - whole] << s | low
         }
         Wide { limbs: r }
     }
 }
+
 impl<const N: usize> Shr<u32> for Wide<N> {
     fn shr(self, by: u32) -> Wide<N> {
         if by as usize >= N * 64 { panic("the shift is too wide") }
         let (whole, s) = (by as usize / 64, by % 64)
         var r = [0u64; N]
+        if N == 2 {
+            let (low, high) = (self.limbs[0], self.limbs[1])
+            let down = high >> s
+            if whole == 1 { return Wide.of_two([down, 0]) }
+            return Wide.of_two([low >> s | high << 1 << 63 - s, down])
+        }
         for i in 0..N - whole {
-            let high = if s > 0 && i + whole + 1 < N { self.limbs[i + whole + 1] << 64 - s } else { 0 }
+            let high = if i + whole + 1 < N { self.limbs[i + whole + 1] << 1 << 63 - s } else { 0 }
             r[i] = self.limbs[i + whole] >> s | high
         }
         Wide { limbs: r }
@@ -411,10 +507,15 @@ impl<const N: usize> Display for Wide<N> {
         Display.fmt_with(self.to_natural(), mut out, spec)
     }
 }
-impl<const N: usize> Debug for Wide<N> { fn debug(self, mut out: Fmt) { Display.fmt(self, mut out) } }
+
+impl<const N: usize> Debug for Wide<N> {
+    fn debug(self, mut out: Fmt) { Display.fmt(self, mut out) }
+}
 
 test "fixed widths" {
-    let a: U256 = Wide.parse("115792089237316195423570985008687907853269984665640564039457584007913129639935") else { U256.zero() }
+    let a: U256 = Wide.parse("115792089237316195423570985008687907853269984665640564039457584007913129639935") else {
+        U256.zero()
+    }
     expect a == U256.largest() && a.bit_length() == 256 && a.count_ones() == 256
     let (low, high) = a.mul_full(a)
     expect low == U256.of(1) && high == a - U256.of(1)
@@ -428,11 +529,39 @@ test "fixed widths" {
     expect "{b:x}" == "1d6329f1c35ca4bfabb9f5610000000000"
 }
 
+test "two limbs against three" {
+    var seed = 1u64
+    let any = || {
+        seed = seed *% 6364136223846793005 +% 1442695040888963407
+        let x = seed ^ seed >> 29
+        let cut = x >> (seed >> 58) as u32
+        if seed & 7 == 0 { ~cut } else { cut }
+    }
+    for i in 0..20000 {
+        let a = [any(), any()]
+        let d = [any() | 1, if i % 3 == 0 { 0 } else { any() }]
+        let (q, r) = U128.from_limbs(a).divide(U128.from_limbs(d))
+        let (x, y) = U192.from_limbs([a[0], a[1], 0]).divide(U192.from_limbs([d[0], d[1], 0]))
+        expect q.limbs() == [x.limbs()[0], x.limbs()[1]] && x.limbs()[2] == 0
+        expect r.limbs() == [y.limbs()[0], y.limbs()[1]] && y.limbs()[2] == 0
+        let by = i % 128
+        let up = U192.from_limbs([a[0], a[1], 0]) << by as u32
+        let down = U192.from_limbs([a[0], a[1], 0]) >> by as u32
+        expect (U128.from_limbs(a) << by as u32).limbs() == [up.limbs()[0], up.limbs()[1]]
+        expect (U128.from_limbs(a) >> by as u32).limbs() == [down.limbs()[0], down.limbs()[1]]
+    }
+}
+
 test "what does not depend on the values" {
     let (a, b) = (U256.of(5), U256.of(7) << 200)
-    expect a.less(b).reveal() && !b.less(a).reveal() && !a.less(a).reveal() && a.same(a).reveal() && !a.same(b).reveal()
+    expect a.less(b).reveal() &&
+        !b.less(a).reveal() &&
+        !a.less(a).reveal() &&
+        a.same(a).reveal() &&
+        !a.same(b).reveal()
     expect Wide.chosen(a.less(b), a, b) == a && Wide.chosen(b.less(a), a, b) == b
     let m = U256.largest() - U256.of(188)
-    expect (m - U256.of(1)).add_modulo(U256.of(3), m) == U256.of(2) && U256.of(2).sub_modulo(U256.of(3), m) == m - U256.of(1)
+    expect (m - U256.of(1)).add_modulo(U256.of(3), m) == U256.of(2) &&
+        U256.of(2).sub_modulo(U256.of(3), m) == m - U256.of(1)
     expect (m - U256.of(1)).times_modulo(m - U256.of(1), m) == U256.of(1)
 }

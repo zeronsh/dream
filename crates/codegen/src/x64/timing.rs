@@ -177,7 +177,7 @@ pub fn reaches_high_registers(i: &MInst) -> bool {
     match i.op {
         Op::V3 if matches!(i.vop, VAESENC | VAESENCLAST | VAESDEC | VAESDECLAST | VPCLMULQDQ) => i.size == 64,
         Op::V2 | Op::V3 | Op::VStore | Op::VTernary | Op::VCmp => i.vop.is_mask_op() || i.vop.evex_form().is_some(),
-        Op::V4 | Op::Sha => false,
+        Op::V4 | Op::Sha | Op::Machine | Op::MachineOnStack => false,
         _ => true,
     }
 }

@@ -301,7 +301,7 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
         Part::Exports => build(cx, Shape { params: &[], ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[] }, FuncAttrs::default()),
         Part::Called | Part::Served { .. } | Part::Attaches(_) => {
             let (is_first, k) = (matches!(k.part, Part::Attaches(_)), crate::c::entered(k));
-            let attrs = FuncAttrs { inline: Inline::Never, cold: is_first, export: !is_first && k.part == Part::Called && cx.exported(k.def).is_some(), ..FuncAttrs::default() };
+            let attrs = FuncAttrs { inline: Inline::Never, cold: is_first, export: !is_first && k.part == Part::Called && (cx.exported(k.def).is_some() || cx.p.is_called_by_the_system(k.def)), ..FuncAttrs::default() };
             FnAbi { sig: crate::c::called(cx, k).sig(cx, k.def), ..build(cx, Shape { params: &[], ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[] }, attrs) }
         }
         Part::ConstEval(_) => build(cx, Shape { params: &[(Mode::Read, Ty::ptr(Ty::U8), Role::Plain)], ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[] }, FuncAttrs::default()),

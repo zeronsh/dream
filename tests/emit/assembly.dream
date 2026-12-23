@@ -1,0 +1,47 @@
+@trusted
+
+asm x64 fn mixed(a: u64) -> (a: u64)
+    pure
+{
+    crc32 a, a
+}
+
+asm x64 fn scaled(a: u64, b: u64) -> u64
+    pure
+{
+    lea result, [a + b * 4 + 7]
+}
+
+@noinline
+fn unused(a: u64) -> u64 {
+    let _ = mixed(a)
+    a
+}
+
+@noinline
+fn twice(a: u64) -> u64 {
+    mixed(a) + mixed(a)
+}
+
+@noinline
+fn hoisted(xs: [u64], k: u64) -> u64 {
+    var s = 0u64
+    for x in xs { s ^= x *% mixed(k) }
+    s
+}
+
+@noinline
+fn chain(xs: [u64]) -> u64 {
+    var s = 0u64
+    for x in xs { s = scaled(s, x) }
+    s
+}
+
+fn main(args: [str])
+    needs Alloc, Out
+{
+    let n = args.len as u64
+    var xs: Vec<u64> = []
+    for i in 0..3 + n { xs.push(i + 1) }
+    Out.println("{unused(3 + n)} {twice(4 + n)} {hoisted(xs, 5 + n)} {chain(xs)}")
+}

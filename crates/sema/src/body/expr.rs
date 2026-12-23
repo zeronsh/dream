@@ -1278,18 +1278,24 @@ impl<'a> Fcx<'a> {
         let Some(super::path::Value::Fn(d)) = self.function_value(e) else { return None };
         let sig = &self.cx.p.fns[&d];
         let name = self.cx.name(d);
-        let Some(CFn::Called { by_address, .. }) = sig.c else {
-            let what = if sig.c.is_some() { "is imported from C; its address is not known to Dream" } else { "is a function of Dream, which C cannot call" };
-            let d = Diag::error("E0720", span, format!("`{name}` {what}")).label(def_span(self.cx, d), "defined here");
-            self.diags.push(if sig.c.is_some() { d } else { d.note(format!("write `foreign fn {name}(..)` where it is defined")) });
-            return Some(self.error(span));
+        let by_address = match (&sig.c, sig.place) {
+            (Some(CFn::Called { by_address, .. }), _) => *by_address as u64,
+            (Some(CFn::Imported), Some((_, by_address))) => by_address,
+            (c, _) => {
+                let is_import = *c == Some(CFn::Imported);
+                let what = if is_import { "says more in its declaration than the type of a C function can" } else { "is a function of Dream, which C cannot call" };
+                let note = if is_import { "`out`, `fails`, `requires`, `...` and a callback with `user` belong to the call: declare it a second time without them, under another name with `@symbol`".to_string() } else { format!("write `foreign fn {name}(..)` where it is defined") };
+                self.diags.push(Diag::error("E0720", span, format!("`{name}` {what}")).label(def_span(self.cx, d), "defined here").note(note));
+                return Some(self.error(span));
+            }
         };
         let inst = self.fresh_args(&sig.generics);
         self.require_bounds(sig, &inst, span);
         let given: Vec<Ty> = sig.params.iter().enumerate().map(|(i, p)| {
             let t = p.ty.subst(&inst);
             match t.kind() {
-                TyKind::View(x) => Ty::ptr(x),
+                TyKind::View(x) | TyKind::Slice(x) => Ty::ptr(x),
+                TyKind::Str => Ty::ptr(Ty::U8),
                 _ if p.mode == Mode::Mut || by_address >> i & 1 != 0 => Ty::ptr(t),
                 _ => t,
             }

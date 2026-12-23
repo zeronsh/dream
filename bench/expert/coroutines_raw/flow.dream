@@ -1,0 +1,105 @@
+@trusted
+
+use std.context.{Context, NoRoom, Room, given, switch}
+use std.intrinsics.{addr_of, addr_of_mut, fn_addr, int_to_ptr}
+use std.traits.Owned
+
+const STACK: usize = 32768
+
+pub struct Flow<T> {
+    mine: Context
+    caller: Context
+    value: Option<T>
+    is_done: bool
+    index: usize
+}
+
+pub struct Giver<T> { at: ptr<Flow<T>> }
+
+impl<T> Giver<T> {
+    @inline
+    pub fn give(mut self, move value: T) {
+        addr_of(self.at.place().value).store(Some(move value))
+        switch(addr_of(self.at.place().mine), addr_of(self.at.place().caller))
+    }
+    pub fn index(self) -> usize { addr_of(self.at.place().index).load() }
+    fn end(self) -> never {
+        addr_of(self.at.place().is_done).store(true)
+        loop { switch(addr_of(self.at.place().mine), addr_of(self.at.place().caller)) }
+    }
+}
+
+impl<T> Flow<T> {
+    fn new(room: Room, code: usize, data: usize, index: usize) -> Flow<T> {
+        Flow {
+            mine: room.begin(code, data),
+            caller: Context.empty(),
+            value: None,
+            is_done: false,
+            index
+        }
+    }
+    @inline
+    pub fn next(mut self) -> T? {
+        if self.is_done { return None }
+        let at = addr_of_mut(mut self)
+        switch(addr_of(at.place().caller), addr_of(at.place().mine), at.address())
+        self.value.take()
+    }
+}
+
+pub linear struct Rooms { free: Vec<Room> }
+
+impl Rooms {
+    pub fn new() -> Rooms { Rooms { free: [] } }
+    fn take(mut self) -> Room
+        fails NoRoom
+    {
+        if self.free.pop() is Some(r) { return r }
+        Room.new(STACK)?
+    }
+    pub fn free(move self) {
+        let Rooms { free } = move self
+        for r in free { r.free() }
+    }
+    pub fn flow<T, R>(mut self, body: fn(mut Giver<T>), use_it: fn(mut Flow<T>) -> R) -> R
+        needs Alloc
+        fails NoRoom
+    {
+        let run = || {
+            var giver = Giver<T> { at: int_to_ptr(given()) }
+            body(mut giver)
+            giver.end()
+        }
+        let room = self.take()?
+        var one = Flow<T>.new(room, fn_addr(run), addr_of(run).address(), 0)
+        let result = use_it(mut one)
+        self.free.push(room)
+        result
+    }
+    pub fn flows<T, R>(
+        mut self,
+        count: usize,
+        body: fn(mut Giver<T>),
+        use_them: fn(mut [Flow<T>]) -> R
+    ) -> R
+        needs Alloc
+        fails NoRoom
+    {
+        let run = || {
+            var giver = Giver<T> { at: int_to_ptr(given()) }
+            body(mut giver)
+            giver.end()
+        }
+        var rooms: Vec<Room> = []
+        var flows: Vec<Flow<T>> = []
+        for index in 0..count {
+            let room = self.take()?
+            rooms.push(room)
+            flows.push(Flow.new(room, fn_addr(run), addr_of(run).address(), index))
+        }
+        let result = use_them(mut flows)
+        self.free.extend(rooms)
+        result
+    }
+}

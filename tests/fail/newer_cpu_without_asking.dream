@@ -1,0 +1,18 @@
+use std.cpu.has_newer_cpu
+
+@newer_cpu
+fn fast(n: u32) -> u32 { n + 1 }
+
+fn asked(n: u32) -> u32
+    requires n < 100
+{
+    if has_newer_cpu() { fast(n) } else { n + 1 }
+}
+
+fn not_asked(n: u32) -> u32
+    requires n < 100
+{
+    fast(n)
+}
+
+fn main() {}

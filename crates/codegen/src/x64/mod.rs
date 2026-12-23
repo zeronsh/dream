@@ -90,6 +90,8 @@ pub enum Op {
     TailCall,
     TailCallInd,
     Syscall,
+    Machine,
+    MachineOnStack,
     Xchg,
     Xadd,
     CmpXchg,
@@ -123,6 +125,8 @@ impl Operation for Op {
     const TAIL_CALL_IND: Op = Op::TailCallInd;
     const SYSCALL: Op = Op::Syscall;
     const SWITCH_STACK: Op = Op::SwitchStack;
+    const MACHINE: Op = Op::Machine;
+    const MACHINE_ON_STACK: Op = Op::MachineOnStack;
     const JMP: Op = Op::Jmp;
     const JCC: Op = Op::Jcc;
     const TABLE: Op = Op::Table;
@@ -194,6 +198,13 @@ impl Machine for X64 {
     fn moves_whole_lines(cpu: &Cpu) -> bool {
         cpu.vector_bytes() == 64 && wide::has_masks(cpu)
     }
+    fn of_machine(r: dream_asm::Reg) -> Reg {
+        Reg(r.n + match r.file {
+            dream_asm::File::General => 0,
+            dream_asm::File::Vector => 16,
+            dream_asm::File::Mask => 48,
+        })
+    }
     fn reaches_high_registers(i: &MInst) -> bool {
         timing::reaches_high_registers(i)
     }
@@ -249,7 +260,7 @@ impl Machine for X64 {
         use Op::*;
         match i.op {
             Alu | Carry | MAlu | MAluImm | AddImm | Add | Cmp | CmpImm | MCmp | Test | TestImm | Imul | ImulImm | Mul1 | Div1 | ShiftImm | ShiftCl | Neg | Popcnt | Lzcnt | Tzcnt | BtImm | Bt | Bls | VCmp => true,
-            Call | CallInd | Syscall | Xadd | CmpXchg | LockAlu | LockAluImm | RmwLoop | RepMovs | RepStos | SwitchStack | Mfence => true,
+            Call | CallInd | Syscall | Xadd | CmpXchg | LockAlu | LockAluImm | RmwLoop | RepMovs | RepStos | SwitchStack | Mfence | Machine | MachineOnStack => true,
             Bmi3 => i.vop == vop::ANDN,
             BmiShift => matches!(i.vop, vop::BZHI | vop::BEXTR),
             _ => false,

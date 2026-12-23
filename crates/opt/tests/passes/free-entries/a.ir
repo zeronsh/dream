@@ -45,3 +45,46 @@ b2:
   v7 = load.i32 v6+8
   ret v7
 }
+
+func @shares_the_pointer_with_the_check(v0: i32) sysv -> i32 {
+b0:
+  v1 = threadptr
+  v2 = ptrtoint.i64 v1
+  v3 = iconst.i64 0
+  v4 = cmp.eq v2, v3
+  br v4, b1, b2
+b1:
+  v5 = call @first(v0)
+  ret v5
+b2:
+  v6 = load.i32 v1+8
+  ret v6
+}
+
+func @shares_the_address_with_the_check(v0: i32) sysv -> i64 {
+b0:
+  v1 = threadptr
+  v2 = ptrtoint.i64 v1
+  v3 = iconst.i64 0
+  v4 = cmp.eq v2, v3
+  br v4, b1, b2
+b1:
+  ret v3
+b2:
+  ret v2
+}
+
+declare @"asm.n.x64.0.a`g8`-`i,result`g8`-`o0|||blsr`result,`a"(i64) -> i64
+
+func @has_an_instruction_of_its_own(v0: i64) sysv -> i64 {
+b0:
+  v1 = threadptr
+  v2 = iconst.ptr 0
+  v3 = cmp.eq v1, v2
+  br v3, b1, b2
+b1:
+  ret v0
+b2:
+  v4 = call @"asm.n.x64.0.a`g8`-`i,result`g8`-`o0|||blsr`result,`a"(v0)
+  ret v4
+}

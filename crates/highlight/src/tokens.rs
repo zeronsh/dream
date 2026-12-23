@@ -63,11 +63,12 @@ pub fn is_word_of_c(before: &[Token], name: Symbol, after: &[Token]) -> bool {
     let kind = |i: usize| after.get(i).map_or(Eof, |t| t.kind);
     let is_union = |i: usize| kind(i) == Ident && kind(i + 1) == LBrace && !after[i].nl;
     match name {
-        sym::FOREIGN => matches!(kind(0), Str | KwFn | KwStruct | KwEnum | KwType) && !after[0].nl || kind(0) == Ident && after[0].sym() == sym::UNION && is_union(1),
+        sym::FOREIGN => matches!(kind(0), Str | KwFn | KwStruct | KwEnum | KwType | KwLet) && !after[0].nl || kind(0) == Ident && after[0].sym() == sym::UNION && is_union(1),
+        sym::ASM => kind(0) == Ident && kind(1) == KwFn && !after[0].nl,
         sym::UNION => is_union(0),
         sym::OUT_WORD => kind(0) == Ident && kind(1) == Colon && matches!(before.last().map(|t| t.kind), Some(LParen | Comma)),
         sym::WHEN => kind(0) == Ident && in_clause(before) == Some(Class::Error),
-        _ => false,
+        _ => kind(0) == KwFn && before.last().is_some_and(|p| p.kind == Ident && p.sym() == sym::ASM) && !after[0].nl,
     }
 }
 

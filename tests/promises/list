@@ -16,6 +16,10 @@ address std.btree.Node.at by std/btree.dream
 address std.c.CStr.place by tests/foreign/zlib.dream
 address std.c.Function.place by tests/foreign/conventions.dream
 address std.c.Library.place by tests/foreign/loaded_at_run_time.dream
+address std.code.Code.place by tests/foreign/code_made_at_run_time.dream
+address std.code.Entry.place by tests/foreign/code_made_at_run_time.dream
+address std.context.Room.base by std/context.dream
+address std.context.Room.stack by std/context.dream
 address std.cores.Alarm.heap by std/cores.dream
 address std.cores.Asked.order by std/cores.dream
 address std.cores.Floor.blocks by std/cores.dream
@@ -339,12 +343,16 @@ sealed std.c.Library by tests/foreign/loaded_at_run_time.dream
 sealed std.cells.Block by std/cells.dream
 sealed std.cells.Cell by std/cells.dream
 sealed std.changes.Watching by std/changes.dream
+sealed std.code.Code by tests/foreign/code_made_at_run_time.dream
+sealed std.code.Entry by tests/foreign/code_made_at_run_time.dream
 sealed std.collections.Deque by tests/run/collection_models.dream
 sealed std.cores.Cores by tests/std/cores.dream
 sealed std.cores.FakeCores by tests/std/cores_sim.dream
 sealed std.cores.Ready by tests/std/cores.dream
 sealed std.cores.ReadyHeap by tests/std/cores.dream
 sealed std.cores.ReadyList by tests/std/cores.dream
+sealed std.context.Context by std/context.dream
+sealed std.context.Room by std/context.dream
 sealed std.crew.Errand by std/crew.dream
 sealed std.crew.Inbox by std/crew.dream
 sealed std.crew.Slip by std/crew.dream

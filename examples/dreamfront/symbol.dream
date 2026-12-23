@@ -8,7 +8,7 @@ pub struct Symbol {
 
 pub const KEYWORD_COUNT: u32 = 50
 
-const KNOWN: [str; 108] = [
+const KNOWN: [str; 113] = [
     "as", "assert", "assume", "break", "catch", "comptime", "const", "continue", "defer", "else",
     "ensures", "enum", "fail", "fails", "false", "fn", "for", "ghost", "if", "impl", "implies",
     "in", "invariant", "is", "let", "loop", "match", "move", "mut", "needs", "provide", "pub",
@@ -18,7 +18,8 @@ const KNOWN: [str; 108] = [
     "f64", "i8", "i16", "i32", "i64", "isize", "u8", "u16", "u32", "u64", "usize", "bool", "char",
     "str", "never", "std", "prelude", "main", "len", "old", "derive", "lang", "intrinsic", "Simd",
     "Iter", "new", "next", "sorted", "permutation", "native", "trusted", "foreign", "union", "user",
-    "out", "when", "Io", "from", "static", "become", "like", "Thrown", "has_thrown#std.c"
+    "out", "when", "Io", "from", "static", "become", "like", "Thrown", "has_thrown#std.c", "asm",
+    "pure", "reads", "changes", "stack"
 ]
 
 fn known(text: str) -> Symbol {
@@ -38,6 +39,12 @@ pub const ONCE: Symbol = comptime known("once")
 pub const STATIC: Symbol = comptime known("static")
 pub const BECOME: Symbol = comptime known("become")
 pub const LIKE: Symbol = comptime known("like")
+pub const STR: Symbol = comptime known("str")
+pub const ASM: Symbol = comptime known("asm")
+pub const PURE: Symbol = comptime known("pure")
+pub const READS: Symbol = comptime known("reads")
+pub const CHANGES: Symbol = comptime known("changes")
+pub const STACK: Symbol = comptime known("stack")
 pub const VIEW: Symbol = comptime known("view")
 pub const COMES_FROM: Symbol = comptime known("from")
 pub const ANY: Symbol = comptime known("any")

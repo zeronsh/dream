@@ -4,7 +4,7 @@ use crate::{LinkError, Options, Program, STACK_NEED_PREFIX, archive, debug, elf,
 use dream_base::par::par_for;
 use dream_base::{BitSet, FxHashMap, SourceMap};
 use dream_ir::{FuncId, Global, GlobalId, Sym};
-use dream_obj::{EXTERN_PREFIX, SELECTOR_PREFIX, Form, Os, Reloc, RelocTarget};
+use dream_obj::{EXTERN_PREFIX, Form, Os, OwnPlace, Reloc, RelocTarget, SELECTOR_PREFIX, THREAD_SIZES, THREAD_START};
 use std::ops::Range;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -49,11 +49,13 @@ pub(crate) fn reachable(p: &Program<'_>, pieces: &Pieces) -> Result<Reachable, L
     if entry.is_none() && (p.target.form != Form::Library || exported.peek().is_none()) {
         return Err(LinkError::NoEntry);
     }
-    for root in entry.into_iter().chain(exported) {
-        if !seen.insert(root.0 as usize) {
+    let is_shown = |g: &Global| OwnPlace::read(&g.name).is_some_and(|own| own.is_shown());
+    let shown = m.globals.iter_enumerated().filter(|g| is_shown(g.1)).map(|(g, _)| functions + g.0);
+    for root in entry.into_iter().chain(exported).map(|f| f.0).chain(shown) {
+        if !seen.insert(root as usize) {
             continue;
         }
-        let mut found = Some(root.0);
+        let mut found = Some(root);
         loop {
             if let Some(node) = found {
                 let f = FuncId(node);
@@ -167,6 +169,7 @@ pub struct Globals {
     pub homes: Vec<(GlobalId, Home, u64)>,
     pub sizes: [u64; 4],
     pub selectors: usize,
+    pub threads: ThreadArea,
 }
 impl Globals {
     pub fn selectors(&self) -> &[(GlobalId, Home, u64)] {
@@ -185,6 +188,35 @@ impl Globals {
     pub fn size(&self, home: Home) -> u64 {
         self.sizes[home as usize]
     }
+    fn place_threads(&mut self, p: &Program<'_>, threads: &[GlobalId]) -> Result<(), LinkError> {
+        let global = |id: &GlobalId| &p.module.globals[*id];
+        let has_values = threads.iter().any(|id| !global(id).data.is_empty());
+        let home = if has_values { Home::Writable } else { Home::Zeroed };
+        let align = threads.iter().map(|id| 1 << global(id).align_log2).max().unwrap_or(1).max(THREAD_ALIGN);
+        let start = self.sizes[home as usize].next_multiple_of(align);
+        let mut size = 0u64;
+        for id in threads {
+            let d = global(id);
+            let at = if d.name == THREAD_START { 0 } else { size.next_multiple_of(1 << d.align_log2) };
+            self.homes.push((*id, home, start + at));
+            size = (d.data.len() as u64 + d.zeroed).checked_add(at).filter(|s| *s < ADDRESS_LIMIT).ok_or(LinkError::TooLarge)?.max(size);
+        }
+        if !threads.is_empty() {
+            size = size.next_multiple_of(align);
+            self.threads = ThreadArea { start, size, has_values };
+            self.sizes[home as usize] = start + if has_values { 2 * size } else { size };
+        }
+        Ok(())
+    }
+}
+
+const THREAD_ALIGN: u64 = 64;
+
+#[derive(Clone, Copy, Default)]
+pub struct ThreadArea {
+    pub start: u64,
+    pub size: u64,
+    pub has_values: bool,
 }
 
 pub fn largest_alignment(p: &Program<'_>, live: &Reachable) -> u64 {
@@ -202,8 +234,11 @@ fn place_globals(p: &Program<'_>, order: &[GlobalId], readonly_start: u64, reado
     sizes[Home::Zeroed as usize] = start::THREAD_BLOCK_SIZE + SIGNAL_STACK_SIZE;
     let is_selector = |id: &GlobalId| p.module.globals[*id].name.starts_with(SELECTOR_PREFIX);
     let selectors: Vec<GlobalId> = if start::slot_in_data(p.target) > 0 { order.iter().copied().filter(is_selector).collect() } else { vec![] };
-    let mut g = Globals { homes: Vec::with_capacity(order.len()), sizes, selectors: selectors.len() };
+    let mut g = Globals { homes: Vec::with_capacity(order.len()), sizes, selectors: selectors.len(), threads: ThreadArea::default() };
     let others = order.iter().copied().filter(|id| selectors.is_empty() || !is_selector(id));
+    let of_threads = |id: &GlobalId| OwnPlace::read(&p.module.globals[*id].name).is_some_and(|own| own.of_thread);
+    let is_start = |id: &GlobalId| p.module.globals[*id].name == THREAD_START;
+    let (threads, others): (Vec<GlobalId>, Vec<GlobalId>) = others.partition(|id| of_threads(id) || is_start(id));
     for id in selectors.iter().copied().chain(others) {
         let d = &p.module.globals[id];
         if d.align_log2 > LARGEST_ALIGNMENT_LOG2 {
@@ -221,6 +256,7 @@ fn place_globals(p: &Program<'_>, order: &[GlobalId], readonly_start: u64, reado
         *size = at.checked_add(d.data.len() as u64).and_then(|s| s.checked_add(d.zeroed)).filter(|s| *s < ADDRESS_LIMIT).ok_or(LinkError::TooLarge)?;
         g.homes.push((id, home, at));
     }
+    g.place_threads(p, &threads)?;
     Ok(g)
 }
 
@@ -322,6 +358,11 @@ pub struct Plan<'a> {
     pub traps_in_readonly: u64,
     pub names_in_readonly: u64,
     pub readonly_size: u64,
+}
+
+pub fn no_sections(p: &Program<'_>, plan: &Plan<'_>) -> Result<(), LinkError> {
+    let named = plan.globals.homes.iter().filter_map(|g| OwnPlace::read(&p.module.globals[g.0].name)).find(|own| !own.section.is_empty() && !(own.is_called() && p.target.os == Os::Linux));
+    named.map_or(Ok(()), |own| Err(if own.is_called() { LinkError::NotCalled } else { LinkError::NoSections { section: own.section.into() } }))
 }
 
 pub fn plan<'a>(p: &Program<'_>, pieces: &'a Pieces, readonly_home: impl Fn(&Global) -> Home) -> Result<Plan<'a>, LinkError> {
@@ -435,6 +476,14 @@ pub fn fill_globals(p: &Program<'_>, plan: &Plan<'_>, addresses: &Addresses, ima
             let target = by_name.get(function).ok_or_else(|| LinkError::UnknownStackNeedTarget { function: function.into() })?;
             let need = needs[p.module.home(*target).0 as usize].unwrap_or(0) as u64;
             bytes[..8].copy_from_slice(&need.to_le_bytes());
+        }
+        let threads = plan.globals.threads;
+        if g.name == THREAD_SIZES {
+            bytes[..16].copy_from_slice(&[threads.size, threads.has_values as u64].map(u64::to_le_bytes).concat());
+        }
+        if threads.has_values && home == Home::Writable && (threads.start..threads.start + threads.size).contains(&at) && !g.data.is_empty() {
+            let copy = offsets[home as usize] + at + threads.size;
+            image[copy as usize..][..g.data.len()].copy_from_slice(&g.data);
         }
     }
     Ok(())

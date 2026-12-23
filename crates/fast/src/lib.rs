@@ -105,6 +105,7 @@ pub(crate) struct Compiler<'a, M: Machine> {
     makes_calls: bool,
     indirect: bool,
     asks_system: bool,
+    machine_stack: u32,
     keeps_flags: bool,
     packs_args: bool,
     tables: bool,
@@ -164,6 +165,7 @@ where
             makes_calls: false,
             indirect: false,
             asks_system: false,
+            machine_stack: 0,
             keeps_flags: false,
             packs_args: false,
             tables: true,
@@ -200,6 +202,7 @@ where
         self.makes_calls = false;
         self.indirect = false;
         self.asks_system = false;
+        self.machine_stack = 0;
         self.keeps_flags = self.f.sig.errs.is_some();
         self.shares_epilogue = false;
         self.returns_at_end = false;
@@ -243,7 +246,7 @@ where
         }
         self.settle_origins(frame.skip);
         let mut code = self.a.finish_from(frame.skip);
-        code.frame_size = frame.size;
+        code.frame_size = frame.size + self.machine_stack;
         code.unwind = frame.unwind;
         code.callees = self.callees.as_slice().into();
         code.has_indirect_calls = self.indirect;

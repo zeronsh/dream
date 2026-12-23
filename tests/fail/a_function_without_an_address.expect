@@ -13,7 +13,7 @@ error[E0212]: a borrowed callback can only be a parameter
    |
 14 |     let b: static fn([u64], fn(u64)) = each
    |                             ^^^^^^^
-   = write `move fn(..)` for an owned callback, which can be stored
+   = write `static fn(..)` for the address of a function, as in a table of functions, or `move fn(..)` for an owned callback; both can be stored
 
 error[E0308]: `each` takes a callback, so it has no single address
   --> tests/fail/a_function_without_an_address.dream:14:40

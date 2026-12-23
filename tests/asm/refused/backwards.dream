@@ -1,0 +1,14 @@
+@trusted
+
+asm x64 fn f(a: u64) -> (a: u64)
+    pure
+{
+    std
+    inc a
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{f(3)}")
+}

@@ -1,4 +1,5 @@
 use std.checksum.from_hex
+use std.cpu.on_newer_cpu
 use std.digest.{Digest, HashKind, Hasher}
 use std.intrinsics.mul_wide
 use std.limbs.add_times
@@ -338,6 +339,7 @@ pub struct RsaSecret {
 struct Fast {
     rings: [Powers; 2]
     q_inverse: [u64; 80]
+    invariant on_newer_cpu()
 }
 
 impl RsaSecret {

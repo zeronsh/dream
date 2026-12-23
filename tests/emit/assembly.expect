@@ -1,0 +1,10 @@
+== release asm assembly.unused
+lacks crc32
+== release asm assembly.twice
+count 1 crc32
+== release asm assembly.hoisted
+count 1 crc32
+has vpmuludq
+== release asm assembly.chain
+has *4+0x7]
+lacks mov    rdi

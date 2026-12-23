@@ -171,7 +171,7 @@ impl Cx<'_> {
                 Ty::ERROR
             }
             TyKind::Fn(f) if f.kind.is_borrowed() => {
-                s.diags.push(Diag::error("E0212", a.tys[t].span, "a borrowed callback can only be a parameter").note("write `move fn(..)` for an owned callback, which can be stored"));
+                s.diags.push(Diag::error("E0212", a.tys[t].span, "a borrowed callback can only be a parameter").note("write `static fn(..)` for the address of a function, as in a table of functions, or `move fn(..)` for an owned callback; both can be stored"));
                 Ty::ERROR
             }
             _ => r,

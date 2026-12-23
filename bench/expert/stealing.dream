@@ -1,0 +1,123 @@
+use std.orders.every_order
+use std.sync.{Atomic, Atomics, Order, fence}
+use std.thread.threads
+
+const ITEMS: u64 = 20000000
+const THIEVES: usize = 2
+
+struct Deque {
+    top: Atomic<u64>
+    bottom: Atomic<u64>
+    items: Atomics<u64>
+    mask: usize
+}
+
+impl Deque {
+    fn new(bits: u32) -> Deque
+        needs Alloc
+        requires bits < 32
+    {
+        let room = 1usize << bits
+        Deque {
+            top: Atomic.apart(1u64),
+            bottom: Atomic.apart(1u64),
+            items: Atomics.new(room, 0u64),
+            mask: room - 1
+        }
+    }
+    @inline
+    fn at(self, i: u64) -> Atomic<u64> { self.items.at((i & self.mask as u64) as usize) }
+    @inline
+    fn push(self, item: u64) -> bool {
+        let bottom = self.bottom.peek()
+        if bottom - self.top.observe() > self.mask as u64 { return false }
+        self.at(bottom).put(item)
+        self.bottom.publish(bottom + 1)
+        true
+    }
+    @inline
+    fn pop(self) -> u64? {
+        let bottom = self.bottom.peek() - 1
+        self.bottom.publish(bottom)
+        fence()
+        let top = self.top.peek()
+        if top < bottom { return Some(self.at(bottom).peek()) }
+        var item: Option<u64> = None
+        if top == bottom {
+            let last = self.at(bottom).peek()
+            if self.top.replace(top, top + 1) { item = Some(last) }
+        }
+        self.bottom.publish(bottom + 1)
+        item
+    }
+    @inline
+    fn steal(self) -> u64? {
+        let top = self.top.observe()
+        fence()
+        if top >= self.bottom.observe() { return None }
+        let item = self.at(top).peek()
+        if self.top.replace(top, top + 1) { Some(item) } else { None }
+    }
+}
+
+fn main()
+    needs Alloc, Out
+{
+    let work = Deque.new(12)
+    let is_over = Atomic.new(0u32)
+    let sum = Atomic.new(0u64)
+    let count = Atomic.new(0u64)
+    threads(|t| {
+        for _ in 0..THIEVES {
+            t.start(|| {
+                var (mine, seen) = (0u64, 0u64)
+                loop {
+                    if work.steal() is Some(x) {
+                        mine +%= x
+                        seen += 1
+                    } else if is_over.observe() == 1 {
+                        break
+                    }
+                }
+                sum.add(mine)
+                count.add(seen)
+            })
+        }
+        var (mine, seen) = (0u64, 0u64)
+        for i in 0..ITEMS {
+            let item = i *% i
+            while !work.push(item) {
+                if work.pop() is Some(x) {
+                    mine +%= x
+                    seen += 1
+                }
+            }
+            if i % 3 == 0 && work.pop() is Some(x) {
+                mine +%= x
+                seen += 1
+            }
+        }
+        while work.pop() is Some(x) {
+            mine +%= x
+            seen += 1
+        }
+        is_over.publish(1)
+        sum.add(mine)
+        count.add(seen)
+    })
+    Out.println("{sum.load()} {count.load()}")
+}
+
+test "each item is taken once, in every order of the threads" {
+    every_order(|| {
+        let work = Deque.new(1)
+        let taken = Atomic.new(0u64)
+        threads(|t| {
+            t.start(|| { for _ in 0..2 { if work.steal() is Some(x) { taken.add(x) } } })
+            for x in [1u64, 100] { expect work.push(x) }
+            for _ in 0..2 { if work.pop() is Some(x) { taken.add(x) } }
+        })
+        while work.steal() is Some(x) { taken.add(x) }
+        expect taken.load() == 101
+    })
+}

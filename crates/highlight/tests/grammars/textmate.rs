@@ -84,6 +84,7 @@ pub fn grammar() -> Json {
     ];
     let declarations = list(vec![
         declares("fn", NAME, Function),
+        parts(&format!("\\b(foreign)\\s+(let)\\s+({LOWER})"), &[Keyword, Keyword, Function]),
         declares("struct|enum|type", NAME, Type),
         declares("trait", NAME, Trait),
         declares("service", NAME, Effect),
@@ -99,9 +100,10 @@ pub fn grammar() -> Json {
         one("\\blike\\b(?= +[a-z_])(?! +(?:as|else|implies|in|is)\\b)", Keyword),
         one("\\bview\\b(?=\\s+[\\w(\\[])", Keyword),
         one("\\bany\\b(?=\\s+[a-z_])(?!\\s+(?:as|in)\\b)", Contract),
-        one("\\bforeign\\b(?=\\s+(?:\"|(?:fn|struct|enum|type)\\b|union\\s+\\w+\\s*\\{))", Keyword),
+        one("\\bforeign\\b(?=\\s+(?:\"|(?:fn|struct|enum|type|let)\\b|union\\s+\\w+\\s*\\{))", Keyword),
         parts(&format!("(?<!\\.)\\b(union)\\s+({NAME})(?=\\s*\\{{)"), &[Keyword, Type]),
         one("\\bout\\b(?=\\s+[a-z_]\\w*\\s*:)", Keyword),
+        one("\\basm\\s+(?:x64|arm64)\\b(?=\\s+fn\\b)", Keyword),
         one("\\bwhen\\b(?=\\s+result\\b)", Keyword),
         one("\\bby\\b(?=\\s+[\\w{(])(?!\\s+(?:as|in)\\b)", Contract),
         one("\\bfrom\\b(?=\\s+[a-z_(])(?!\\s+(?:as|else|implies|in|is)\\b)", Keyword),

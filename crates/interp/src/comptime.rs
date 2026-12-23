@@ -13,6 +13,7 @@ pub struct Shape {
 #[derive(Clone, Debug)]
 pub enum Field {
     Func,
+    Null,
     Ptr { to: usize, count: Count },
     Array { of: usize, count: u64 },
     Variant { tag: Type, at: u64, cases: Vec<(i64, Option<usize>)>, other: Option<usize> },
@@ -144,6 +145,8 @@ pub fn extract(vm: &Vm, root: u64, shapes: &[Shape], shape: usize) -> Result<Ima
                     t @ Target::Func(_) => links.push((here, t)),
                     _ => return bad("a function pointer does not point to a function"),
                 },
+                Field::Null if word(here)? == 0 => {}
+                Field::Null => return bad("a pointer that is known while compiling can only be the null pointer"),
                 Field::Ptr { to, count } => {
                     let p = word(here)?;
                     let n = match count {

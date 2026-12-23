@@ -1,0 +1,23 @@
+error[E0700]: cannot prove what `new` requires
+ --> tests/fail/foreign/bits_too_large.dream:8:31
+  |
+3 | foreign struct Flags {
+  |                ------- required here
+...
+8 | fn made(kind: u32) -> Flags { Flags.new(kind: kind, level: 0) }
+  |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = missing: `kind < 8`
+  = counterexample, as far as is known here: kind = 8
+
+error[E0700]: cannot prove what `set_level` requires
+  --> tests/fail/foreign/bits_too_large.dream:13:5
+   |
+ 3 | foreign struct Flags {
+   |                ------- required here
+...
+13 |     f.set_level(8)
+   |     ^^^^^^^^^^^^^^
+   = missing: `8 < 8`
+   = it is false whenever this point is reached
+
+2 errors; `dream explain E0700` tells more

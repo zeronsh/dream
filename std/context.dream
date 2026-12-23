@@ -1,0 +1,138 @@
+@trusted
+
+use std.intrinsics.{
+    addr_of, addr_of_mut, call_code, fn_addr, int_to_ptr, on_wasm, on_windows, switch_stack,
+    thread_ptr
+}
+use std.memory.agreed
+use std.rt.panic
+use std.sys
+use std.windows
+
+const FOR_TEXTS: usize = 1048576
+const HEAD: usize = 64
+
+@sealed
+pub struct Context {
+    stack_at: usize
+    texts: [usize; 4]
+}
+
+@derive(Debug, Eq)
+pub struct NoRoom {}
+
+@sealed
+pub struct Room {
+    base: usize
+    stack: usize
+}
+
+impl Context {
+    pub fn empty() -> Context { Context { stack_at: 0, texts: [0; 4] } }
+}
+
+@raw
+@inline
+pub fn switch(from: ptr<Context>, to: ptr<Context>, value: usize = 0) -> usize
+    requires agreed()
+{
+    let block = thread_ptr()
+    let next = to.peek().texts
+    addr_of(from.place().texts).store([
+        block.add(1).load(),
+        block.add(2).load(),
+        block.add(6).load(),
+        block.add(12).load()
+    ])
+    block.add(1).store(next[0])
+    block.add(2).store(next[1])
+    block.add(6).store(next[2])
+    block.add(12).store(next[3])
+    switch_stack(addr_of(from.place().stack_at), to.peek().stack_at, value)
+}
+
+impl Room {
+    pub fn new(size: usize) -> Room
+        fails NoRoom
+    {
+        const PAGE: usize = 65536
+        if on_wasm() || size > isize.MAX as usize / 2 { fail NoRoom {} }
+        let guard = sys.guard_bytes()
+        let stack = (size + HEAD + PAGE - 1) / PAGE * PAGE
+        let bytes = guard + stack + FOR_TEXTS
+        let at = sys.map_reserved(bytes)
+        if sys.failed(at) { fail NoRoom {} }
+        let base = at as usize
+        if on_windows() && windows.commit(base, bytes) < 0 {
+            sys.unmap(base, bytes)
+            fail NoRoom {}
+        }
+        let texts = base + guard + stack
+        sys.forbid(base, guard)
+        sys.forbid(texts + FOR_TEXTS / 2 - guard, guard)
+        sys.forbid(texts + FOR_TEXTS - guard, guard)
+        Room { base, stack }
+    }
+    @raw
+    pub fn begin(self, code: usize, data: usize) -> Context
+        requires agreed()
+    {
+        let guard = sys.guard_bytes()
+        let texts = self.base + guard + self.stack
+        int_to_ptr<[usize; 3]>(texts - HEAD).store([code, data, 0])
+        let first = sys.prepare_stack(texts - HEAD, texts - HEAD, self.base + guard, fn_addr(enter))
+        let middle = texts + FOR_TEXTS / 2
+        Context { stack_at: first, texts: [texts, texts + FOR_TEXTS - guard, middle, middle] }
+    }
+    @raw
+    pub fn free(self)
+        requires agreed()
+    {
+        sys.unmap(self.base, sys.guard_bytes() + self.stack + FOR_TEXTS)
+    }
+}
+
+@inline
+fn head() -> ptr<[usize; 3]> {
+    int_to_ptr(thread_ptr().add(2).load() + sys.guard_bytes() - FOR_TEXTS - HEAD)
+}
+
+@raw
+pub fn given() -> usize
+    requires agreed()
+{
+    head().load()[2]
+}
+
+fn enter(value: usize) -> usize {
+    let [code, env, _] = head().load()
+    head().store([code, env, value])
+    call_code(code, env)
+    panic("what runs in a context of its own cannot return: switch to another one")
+}
+
+test "two flows of control take turns, and each keeps its texts and its stack" {
+    if on_wasm() { return }
+    let room = Room.new(16384) else { return }
+    var main = Context.empty()
+    var other = Context.empty()
+    var told: Vec<String> = []
+    let (here, there) = (addr_of_mut(mut main), addr_of_mut(mut other))
+    let run = || {
+        var turn = given()
+        loop {
+            let text = "turn {turn}"
+            let next = switch(there, here, text.len)
+            told.push("{text}, then {next}")
+            turn = next
+        }
+    }
+    there.store(room.begin(fn_addr(run), addr_of(run).address()))
+    for i in 0..4usize {
+        let mine = "before {i}"
+        expect switch(here, there, i * 9) == if i < 2 { 6 } else { 7 }
+        expect mine == "before {i}"
+    }
+    expect told == ["turn 0, then 9", "turn 9, then 18", "turn 18, then 27"]
+    room.free()
+}

@@ -1397,6 +1397,15 @@ impl Simplifier<'_> {
                     let address = self.konst(Type::I64, mask(from.scalar_bits()));
                     Some(self.bin(BinOp::And, x, address))
                 }
+                Inst::Addr { base, index: Value::NONE, disp, .. } if from == Type::PTR => {
+                    let x = match (self.k(base), self.def(base)) {
+                        (Some(k), _) => self.konst(Type::I64, k),
+                        (None, Inst::Cast(IntToPtr, _, x)) if self.single(a) => x,
+                        _ => return None,
+                    };
+                    let k = self.konst(Type::I64, disp as i64 as u64);
+                    Some(self.bin(BinOp::Add, x, k))
+                }
                 _ => None,
             },
             IntToPtr => match inner {
@@ -1788,6 +1797,13 @@ impl Simplifier<'_> {
             }
         }
         let (ka, kb) = (self.k(a), self.k(b));
+        if let Inst::Cmp(cc @ (Cc::Eq | Cc::Ne), x, k) = self.def(c) {
+            let (when_equal, otherwise) = if cc == Cc::Eq { (ka, b) } else { (kb, a) };
+            let is_x = otherwise == x || matches!(self.def(otherwise), Inst::Cast(CastOp::PtrToInt | CastOp::IntToPtr, _, y) if y == x) || matches!(self.def(x), Inst::Cast(CastOp::PtrToInt | CastOp::IntToPtr, _, y) if y == otherwise);
+            if is_x && when_equal.is_some() && when_equal == self.k(k) {
+                return Some(otherwise);
+            }
+        }
         if ty == Type::B1 {
             return match (ka, kb) {
                 (Some(1), _) => Some(self.bin(Or, c, b)),

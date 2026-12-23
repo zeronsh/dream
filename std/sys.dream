@@ -490,6 +490,55 @@ pub fn guard(at: usize, bytes: usize) {
     }
 }
 
+pub fn make_executable(at: usize, bytes: usize) -> isize {
+    if on_wasm() { return -1 }
+    if on_windows() { return windows.make_executable(at, bytes) }
+    if on_macos() {
+        c_call("sys_icache_invalidate", at, bytes, 0, 0, 0, 0)
+        return short(c_call("mprotect", at, bytes, 5, 0, 0, 0))
+    }
+    if on_arm() {
+        let sizes = cache_lines_on_arm()
+        renew_on_arm(at as u64, bytes as u64, 4 << (sizes & 15), 4 << (sizes >> 16 & 15))
+    }
+    linux(10, at, bytes, 5, 0, 0, 0)
+}
+
+pub fn make_changeable(at: usize, bytes: usize) -> isize {
+    if on_wasm() { return -1 }
+    if on_windows() { return windows.make_changeable(at, bytes) }
+    if on_macos() {
+        short(c_call("mprotect", at, bytes, READ_WRITE, 0, 0, 0))
+    } else {
+        linux(10, at, bytes, READ_WRITE, 0, 0, 0)
+    }
+}
+
+asm arm64 fn cache_lines_on_arm() -> u64 {
+    mrs result, ctr_el0
+}
+
+asm arm64 fn renew_on_arm(from: u64, bytes: u64, of_code: u64, of_data: u64)
+    changes x9, bytes
+{
+    add bytes, bytes, from
+    mov x9, from
+data:
+    dc cvau, x9
+    add x9, x9, of_data
+    cmp x9, bytes
+    b.lo data
+    dsb ish
+    mov x9, from
+code:
+    ic ivau, x9
+    add x9, x9, of_code
+    cmp x9, bytes
+    b.lo code
+    dsb ish
+    isb
+}
+
 @inline
 pub fn forbid(at: usize, bytes: usize) -> isize {
     if on_wasm() { return 0 }

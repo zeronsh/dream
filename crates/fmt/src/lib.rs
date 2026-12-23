@@ -72,7 +72,7 @@ fn format_piece(id: FileId, file: &SourceFile, limit: usize) -> Result<Piece, Di
 }
 
 fn pieces(file: &SourceFile) -> Vec<Range<usize>> {
-    const STARTS: [&str; 13] = ["foreign ", "pub foreign ", "fn ", "pub fn ", "struct ", "pub struct ", "enum ", "pub enum ", "impl ", "impl<", "trait ", "test \"", "@"];
+    const STARTS: [&str; 15] = ["asm ", "pub asm ", "foreign ", "pub foreign ", "fn ", "pub fn ", "struct ", "pub struct ", "enum ", "pub enum ", "impl ", "impl<", "trait ", "test \"", "@"];
     let text = &*file.text;
     let mut out = vec![];
     let mut start = 0;

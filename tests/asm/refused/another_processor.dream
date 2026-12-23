@@ -1,0 +1,13 @@
+@trusted
+
+asm arm64 fn f(a: u64) -> (a: u64)
+    pure
+{
+    add a, a, 1
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{f(3)}")
+}

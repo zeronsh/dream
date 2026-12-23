@@ -1,0 +1,59 @@
+@trusted
+
+use std.intrinsics.{addr_of, on_arm}
+
+asm x64 fn high_x64(a: u64 in rax, b: u64) -> (low: u64 in rax, high: u64 in rdx)
+    pure
+{
+    mul b
+}
+
+asm arm64 fn high_arm(a: u64, b: u64) -> u64
+    pure
+{
+    umulh result, a, b
+}
+
+asm x64 fn sum_x64(from: ptr<u32>, count: usize) -> u32
+    reads
+    changes from, count
+    requires count > 0
+{
+    xor result, result
+again:
+    add result, [from]
+    add from, 4
+    dec count
+    jnz again
+}
+
+asm arm64 fn sum_arm(from: ptr<u32>, count: usize) -> u32
+    reads
+    changes from, count, x9
+    requires count > 0
+{
+    mov result, wzr
+again:
+    ldr w9, [from], 4
+    add result, result, w9
+    subs count, count, 1
+    b.ne again
+}
+
+fn high(a: u64, b: u64) -> u64 {
+    if on_arm() { return high_arm(a, b) }
+    let (_, high) = high_x64(a, b)
+    high
+}
+
+fn sum(xs: [u32]) -> u32 {
+    if xs.is_empty() { return 0 }
+    let from = addr_of(xs[0])
+    if on_arm() { sum_arm(from, xs.len) } else { sum_x64(from, xs.len) }
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{high(1 << 63, 6)} {sum([1, 2, 3, 4])}")
+}

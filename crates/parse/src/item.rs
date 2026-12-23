@@ -137,6 +137,7 @@ impl Parser<'_> {
                 word::LINEAR => next() == KwStruct,
                 word::TEST => next() == Str,
                 sym::FOREIGN => self.at_foreign(i),
+                sym::ASM => self.at_asm(i),
                 word::LAW => next() == Ident && self.token_at(i + 2).kind == LBrace,
                 _ => false,
             },
@@ -157,13 +158,31 @@ impl Parser<'_> {
             self.restricted_pub();
         }
         let word = self.span();
-        let is_foreign = self.at_foreign(self.i);
+        let (is_foreign, is_asm) = (self.at_foreign(self.i), self.at_asm(self.i));
         if let Some((name, kind)) = self.foreign_type(attrs, is_pub, start, s)? {
             let tokens = TokenRange { start: start as u32, end: self.i as u32 };
             return Ok(self.ast.items.push(Item { kind, name, span: self.spanning(s), is_pub: is_pub && self.as_written, attrs: if self.as_written { attrs } else { List::EMPTY }, tokens }));
         }
-        let (name, kind) = self.item_kind(s)?;
-        let attrs = if is_foreign && !self.as_written && matches!(kind, ItemKind::Fn(_)) { self.marked(attrs, sym::FOREIGN, word) } else { attrs };
+        let is_own = self.at_own_variable();
+        let (name, mut kind) = if is_own { self.own_variable(attrs, is_pub)? } else { self.item_kind(s)? };
+        if let ItemKind::Fn(f) = &mut kind
+            && !self.as_written
+            && let Some(a) = self.ast.attrs[attrs].iter().find(|a| a.name.sym == sym::NEWER_CPU).copied()
+        {
+            let asked = self.made_call(c::at_home("on_newer_cpu", "std.cpu"), &[], a.span);
+            let all: Vec<ExprId> = self.ast.expr_lists[f.requires].iter().copied().chain([asked]).collect();
+            f.requires = self.ast.expr_lists.extend(all);
+        }
+        let attrs = if is_own && !self.as_written {
+            let marked = self.marked(attrs, sym::C_OWN, word);
+            self.marked(marked, sym::INLINE, word)
+        } else if is_foreign && !self.as_written && matches!(kind, ItemKind::Fn(_)) {
+            self.marked(attrs, sym::FOREIGN, word)
+        } else if is_asm && !self.as_written {
+            self.marked(attrs, sym::INLINE, word)
+        } else {
+            attrs
+        };
         let tokens = TokenRange { start: start as u32, end: self.i as u32 };
         Ok(self.ast.items.push(Item { kind, name, span: self.spanning(s), is_pub, attrs, tokens }))
     }
@@ -287,6 +306,7 @@ impl Parser<'_> {
                 Ok((u.alias, ItemKind::Use(u)))
             }
             Ident if self.at_foreign(self.i) => self.foreign_block_or_fn(s),
+            Ident if self.at_asm(self.i) => self.asm_fn(),
             Ident if t.sym() == word::LAW => {
                 self.bump();
                 let name = self.ident()?;

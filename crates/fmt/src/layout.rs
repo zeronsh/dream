@@ -310,6 +310,7 @@ impl<'a> Layout<'a> {
         }
         match self.plan.groups[owner].kind {
             Kind::Root => 0,
+            Kind::Braces if flags & flag::LABEL != 0 => scope.close,
             Kind::Braces | Kind::Branches | Kind::List => scope.inside,
             Kind::Fill if self.toks[self.plan.groups[owner].start as usize].kind.is_open() => scope.inside,
             Kind::Attributes | Kind::Stacked => base,

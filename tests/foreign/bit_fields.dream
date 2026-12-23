@@ -1,0 +1,54 @@
+@trusted
+
+use std.c.Foreign
+use std.intrinsics.size_of
+
+foreign struct Packet {
+    @bits(4) length: u8
+    @bits(4) version: u8
+    kind: u8
+    total: u16
+    id: u16
+    @bits(13) fragment: u16
+    @bits(1) more: bool
+    @bits(1) whole: bool
+    @bits(1) _: u16
+}
+
+foreign struct Reading {
+    @bits(5) channel: u32
+    @bits(11) level: i32
+    @bits(0) _: u32
+    @bits(40) at: u64
+}
+
+fn with_level(channel: u32, level: i32) -> Option<Reading> {
+    if channel >= 32 || level < -1024 || level >= 1024 { return None }
+    Some(Reading.new(channel: channel, level: level, at: 1 << 39))
+}
+
+fn main()
+    needs Out
+{
+    var p = Packet.new(
+        length: 5,
+        version: 4,
+        kind: 0,
+        total: 60,
+        id: 7,
+        fragment: 100,
+        more: false,
+        whole: true
+    )
+    Out.println("{p.version()} {p.length()} {p.total} {p.fragment()} {p.more()} {p.whole()} {size_of<Packet>()}")
+    p.set_more(true)
+    p.set_fragment(8191)
+    Out.println("{p.version()} {p.length()} {p.total} {p.fragment()} {p.more()} {p.whole()}")
+    for (channel, level) in [(3u32, -1024i32), (31, 1023), (32, 0), (0, 1024)] {
+        if with_level(channel, level) is Some(r) {
+            Out.println("{r.channel()} {r.level()} {r.at()} {size_of<Reading>()}")
+        } else {
+            Out.println("no")
+        }
+    }
+}

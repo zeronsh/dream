@@ -52,6 +52,8 @@ pub enum Op {
     TailCall,
     TailCallInd,
     Syscall,
+    Machine,
+    MachineOnStack,
     SwitchStack,
     Exclusive,
     FillLines,
@@ -76,6 +78,8 @@ impl Operation for Op {
     const TAIL_CALL_IND: Op = Op::TailCallInd;
     const SYSCALL: Op = Op::Syscall;
     const SWITCH_STACK: Op = Op::SwitchStack;
+    const MACHINE: Op = Op::Machine;
+    const MACHINE_ON_STACK: Op = Op::MachineOnStack;
     const JMP: Op = Op::Jmp;
     const JCC: Op = Op::Jcc;
     const TABLE: Op = Op::Table;
@@ -264,6 +268,9 @@ impl Machine for A64 {
     fn also_saved(conv: Conv) -> RegSet {
         RegSet((abi::is_entered_by_c(conv) as u64) << abi::THREAD.0)
     }
+    fn of_machine(r: dream_asm::Reg) -> Reg {
+        Reg(r.n + if r.file == dream_asm::File::Vector { 32 } else { 0 })
+    }
     fn reads_flags(i: &MInst) -> bool {
         match i.op {
             Op::Plain => i.has(TESTS),
@@ -276,7 +283,7 @@ impl Machine for A64 {
         match i.op {
             Op::Plain => i.has(SETS),
             Op::Carry => true,
-            Op::Call | Op::CallInd | Op::Syscall | Op::SwitchStack | Op::Exclusive | Op::FillLines | Op::CopyLines => true,
+            Op::Call | Op::CallInd | Op::Syscall | Op::SwitchStack | Op::Exclusive | Op::FillLines | Op::CopyLines | Op::Machine | Op::MachineOnStack => true,
             _ => false,
         }
     }

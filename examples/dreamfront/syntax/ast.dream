@@ -204,7 +204,10 @@ pub struct Function {
     conditions: List<ExprId>
     promises: List<ExprId>
     body: ExprId
+    assembly: TokenRange = NOTHING
 }
+
+const NOTHING: TokenRange = TokenRange { start: 0, end: 0 }
 
 @derive(Eq)
 pub enum Flavor {

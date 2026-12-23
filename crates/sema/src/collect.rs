@@ -27,7 +27,8 @@ pub(crate) struct Use {
 
 pub const PROOF_FILE: &str = ".proof.dream";
 pub const PROOF: &str = "#proof";
-const HARMLESS_INTRINSICS: [&str; 9] = ["on_ios", "pause", "size_of", "align_of", "type_name", "is_copy", "likely", "unlikely", "cycle_count"];
+const NO_BITS: &str = "only a field of a `foreign struct` has a number of bits, because C decides where they lie; a type of your own keeps them in a number, with functions that read and write its parts";
+const HARMLESS_INTRINSICS: [&str; 13] = ["on_ios", "on_arm", "on_x64", "on_macos", "on_windows", "pause", "size_of", "align_of", "type_name", "is_copy", "likely", "unlikely", "cycle_count"];
 
 fn works_with_pointers(a: &Ast, item: &ItemKind) -> bool {
     let ItemKind::Fn(f) = item else { return false };
@@ -271,7 +272,7 @@ impl<'a> Collector<'a> {
         }
         self.cx.p.defs[d].internal |= in_std && self.cx.p.defs[parent].kind == DefKind::Module && self.cx.is_inside_of_std(parent);
         let of_c = |s: Symbol| a.attrs[it.attrs].iter().any(|x| x.applied && x.name.sym == s);
-        if of_c(sym::FOREIGN) {
+        if of_c(sym::FOREIGN) || of_c(sym::C_OWN) {
             self.foreign(a, it, parent);
         }
         for at in &a.attrs[it.attrs] {
@@ -302,7 +303,7 @@ impl<'a> Collector<'a> {
             if name == sym::CASE && !matches!(it.kind, ItemKind::Test { params, .. } if !params.is_empty()) {
                 self.complain(d, Diag::error("E0104", at.name.span, "`@case` gives values to the parameters of a test"));
             }
-            if [sym::ORDERED, sym::ALIGN, sym::LENDS].contains(&name) && !matches!(it.kind, ItemKind::Struct { .. }) {
+            if [sym::ORDERED, sym::ALIGN, sym::LENDS].contains(&name) && !matches!(it.kind, ItemKind::Struct { .. }) && !(name == sym::ALIGN && of_c(sym::C_OWN)) {
                 self.complain(d, Diag::error("E0104", at.name.span, format!("only a `struct` can be `@{name}`")));
             }
             if name == sym::FOLDED && !matches!(it.kind, ItemKind::Fn(f) if f.flavor == ast::FnFlavor::Ghost) {
@@ -313,6 +314,24 @@ impl<'a> Collector<'a> {
             }
             if name == sym::OPTIONAL && !of_c(sym::C_IMPORT) {
                 self.complain(d, Diag::error("E0104", at.name.span, "only a function in a `foreign` block can be `@optional`"));
+            }
+            if [sym::THREAD, sym::SECTION].contains(&name) && !of_c(sym::C_OWN) {
+                self.complain(d, Diag::error("E0104", at.name.span, format!("only a variable declared with `foreign let` can be `@{name}`")));
+            }
+            if [sym::AT_LOAD, sym::AT_UNLOAD].contains(&name) && !of_c(sym::FOREIGN) {
+                self.complain(d, Diag::error("E0104", at.name.span, format!("only a `foreign fn` can be `@{name}`")));
+            }
+            if name == sym::BITS {
+                self.complain(d, Diag::error("E0104", at.name.span, NO_BITS));
+            }
+            if name == sym::WEAK && !of_c(sym::C_OWN) && !of_c(sym::FOREIGN) {
+                self.complain(d, Diag::error("E0104", at.name.span, "only a function or variable that C can see is `@weak`"));
+            }
+            if name == sym::SECTION && !matches!(a.expr_lists[at.args], [e] if matches!(a.exprs[e].kind, ExprKind::Str(_))) {
+                self.complain(d, Diag::error("E0104", at.span, "`@section` takes the name of a section, as in `@section(\"registry\")`"));
+            }
+            if name == sym::ALIGN && of_c(sym::C_OWN) && !matches!(a.expr_lists[at.args], [e] if matches!(a.exprs[e].kind, ExprKind::Int { value, .. } if value.is_power_of_two() && value <= 4096)) {
+                self.complain(d, Diag::error("E0104", at.span, "`@align` takes one power of two up to 4096, as in `@align(64)`"));
             }
             if name == sym::SYMBOL && !matches!(a.expr_lists[at.args], [e] if matches!(a.exprs[e].kind, ExprKind::Str(_))) {
                 self.complain(d, Diag::error("E0104", at.span, "`@symbol` takes the name that C knows, as in `@symbol(\"compress2\")`"));
@@ -336,6 +355,10 @@ impl<'a> Collector<'a> {
                 }
             }
             ItemKind::Struct { fields, invariants, .. } => {
+                let has_a_macro = a.attrs[it.attrs].iter().any(|x| x.name.sym == sym::DERIVE || !ast::attribute::is_of_the_language(x.name.sym));
+                for at in a.fields[fields].iter().filter(|_| !has_a_macro).filter_map(|f| a.attrs[f.attrs].iter().find(|at| at.name.sym == sym::BITS)) {
+                    self.complain(d, Diag::error("E0104", at.name.span, NO_BITS));
+                }
                 self.field_thunks(src, d, fields);
                 if let [first, ..] = a.expr_lists[invariants] {
                     self.thunk(src, d, ast::Ident { sym: sym::KW_INVARIANT, span: a.exprs[first].span }, first, ast::TyId::NONE);

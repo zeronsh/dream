@@ -4,7 +4,7 @@
 ["assert" "assume" "ensures" "ghost" "implies" "invariant" "requires" "forall" "exists" "decreases"] @keyword.directive
 ["false" "true"] @boolean
 ["law" "any" "by"] @keyword.directive
-["from" "expect" "test" "linear" "once" "static" "become" "like" "view" "foreign" "union" "out" "when"] @keyword
+["from" "expect" "test" "linear" "once" "static" "become" "like" "view" "foreign" "union" "out" "when" (assembly)] @keyword
 [(string) (string_content) (raw_string) (character)] @string
 (escape_sequence) @string.escape
 (format) @string.special
@@ -39,6 +39,7 @@
 (method_call name: (identifier) @function.method)
 (method_call name: (type_identifier) @constructor @variant)
 (function_declaration name: [(identifier) (type_identifier)] @function)
+(variable_declaration name: (identifier) @function)
 (struct_declaration name: [(identifier) (type_identifier)] @type)
 (enum_declaration name: [(identifier) (type_identifier)] @type)
 (union_declaration name: (type_identifier) @type)

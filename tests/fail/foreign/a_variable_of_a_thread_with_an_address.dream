@@ -1,0 +1,10 @@
+@trusted
+
+@thread
+foreign let name: str = "main"
+
+fn main()
+    needs Out
+{
+    assert name().address() != 0
+}

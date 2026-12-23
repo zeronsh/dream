@@ -1,0 +1,536 @@
+@trusted
+
+use std.intrinsics.{
+    addr_of, atomic_cas, atomic_load, atomic_peek, atomic_put, atomic_xchg, int_to_ptr, likely,
+    ptr_set, size_of, unlikely
+}
+use std.sys
+
+const SEGMENT: usize = 4194304
+const UNIT: usize = 65536
+const UNITS: usize = 64
+const SMALL: usize = 1024
+const LARGEST: usize = 1048576
+const CLASSES: usize = 104
+const LOOKS: usize = 8
+const KEPT: usize = 33554432
+const PLACES: usize = 8
+const FIRST_SPAN: usize = 64
+const OPEN: usize = 520
+
+struct Block { next: usize }
+
+struct Span {
+    free: usize
+    given_back: usize
+    used: u32
+    low: u32
+    size: u32
+    class: u32
+    fresh: u32
+    room: u32
+    units: u32
+    back: u32
+    next: usize
+    previous: usize
+}
+
+struct Segment {
+    owner: usize
+    bytes: usize
+    free: u64
+    next: usize
+    previous: usize
+    rest: [usize; 3]
+    spans: [Span; UNITS]
+}
+
+struct Row { first: usize, last: usize }
+
+struct Heap {
+    small: [usize; 65]
+    open: [Row; CLASSES]
+    full: [Row; CLASSES]
+    segments: usize
+    empty: usize
+    next: usize
+}
+
+@thread
+foreign let mine: usize = 0
+
+foreign let idle: usize = 0
+
+@align(64)
+foreign let kept: [usize; PLACES] = [0; PLACES]
+
+foreign let turn: usize = 0
+
+foreign "c"
+    needs ()
+{
+    fn __cxa_thread_atexit_impl(
+        release: foreign fn(ptr<Heap>),
+        heap: ptr<Heap>,
+        image: ptr<u8>
+    ) -> i32
+    fn __errno_location() -> ptr<i32>
+}
+
+@inline
+fn class_of(size: usize) -> usize {
+    if size <= SMALL { return if size == 0 { 0 } else { (size - 1) / 16 } }
+    let e = 63 - (size - 1).leading_zeros() as usize
+    min(64 + (e -% 10) *% 4 +% ((size - 1) >> (e -% 2) & 3), CLASSES - 1)
+}
+
+fn size_of_class(class: usize) -> usize {
+    if class < 64 { return (class + 1) * 16 }
+    let k = class - 64
+    (5 + (k & 3)) << (k / 4 + 8 & 31)
+}
+
+fn map_aligned(bytes: usize) -> usize {
+    let at = sys.map_private(bytes)
+    if sys.failed(at) { return 0 }
+    if at as usize & (SEGMENT - 1) == 0 { return at as usize }
+    sys.unmap(at as usize, bytes)
+    let wide = sys.map_private(bytes +% SEGMENT)
+    if sys.failed(wide) { return 0 }
+    let from = wide as usize
+    let start = (from +% SEGMENT -% 1) & ~(SEGMENT - 1)
+    if start > from { sys.unmap(from, start - from) }
+    let (end, whole) = (start + bytes, from + bytes + SEGMENT)
+    if whole > end { sys.unmap(end, whole - end) }
+    start
+}
+
+@inline
+fn segment_of(p: usize) -> ptr<Segment> { int_to_ptr(p & ~(SEGMENT - 1)) }
+
+@inline
+fn span_of(g: ptr<Segment>, p: usize) -> ptr<Span> {
+    let s = g.address() +% FIRST_SPAN +% (p & (SEGMENT - 1)) / UNIT *% 64
+    int_to_ptr(s -% int_to_ptr<Span>(s).peek().back as usize)
+}
+
+fn put_first(row: ptr<Row>, s: ptr<Span>) {
+    let old = row.peek().first
+    s.place().previous = 0
+    s.place().next = old
+    if old != 0 { span(old).place().previous = s.address() } else { row.place().last = s.address() }
+    row.place().first = s.address()
+}
+
+fn put_last(row: ptr<Row>, s: ptr<Span>) {
+    let old = row.peek().last
+    s.place().next = 0
+    s.place().previous = old
+    if old != 0 { span(old).place().next = s.address() } else { row.place().first = s.address() }
+    row.place().last = s.address()
+}
+
+fn take_out(row: ptr<Row>, s: ptr<Span>) {
+    let (next, previous) = (s.peek().next, s.peek().previous)
+    if previous != 0 { span(previous).place().next = next } else { row.place().first = next }
+    if next != 0 { span(next).place().previous = previous } else { row.place().last = previous }
+}
+
+fn row(h: ptr<Heap>, class: usize) -> ptr<Row> {
+    int_to_ptr(h.address() +% OPEN +% class *% 16)
+}
+
+fn full_row(h: ptr<Heap>, class: usize) -> ptr<Row> {
+    int_to_ptr(h.address() +% OPEN +% (CLASSES + class) *% 16)
+}
+
+@inline
+fn span(at: usize) -> ptr<Span> { int_to_ptr(at) }
+
+@inline
+fn block(at: usize) -> ptr<Block> { int_to_ptr(at) }
+
+@inline
+fn segment(at: usize) -> ptr<Segment> { int_to_ptr(at) }
+
+fn make_known(h: ptr<Heap>, class: usize) {
+    if class >= 64 { return }
+    let first = row(h, class).peek().first
+    h.place().small[class + 1] = first
+    if class == 0 { h.place().small[0] = first }
+}
+
+fn collect(s: ptr<Span>) {
+    let given = addr_of(s.place().given_back)
+    if atomic_peek(given) == 0 { return }
+    let first = atomic_xchg(given, 0)
+    var last = first
+    var count = 1u32
+    while block(last).peek().next != 0 {
+        last = block(last).peek().next
+        count +%= 1
+    }
+    block(last).place().next = s.peek().free
+    s.place().free = first
+    s.place().used -%= count
+}
+
+fn carve(g: ptr<Segment>, s: ptr<Span>) {
+    let size = s.peek().size as usize
+    let start = g.address() +% (s.address() -% g.address() -% 64) / 64 *% UNIT
+    let (from, room) = (s.peek().fresh as usize, s.peek().room as usize)
+    let to = min(from +% max(4096 / max(size, 1), 1), room)
+    var next = s.peek().free
+    for i in (from..to).rev() {
+        let b = start +% i *% size
+        block(b).store(Block { next })
+        next = b
+    }
+    s.place().free = next
+    s.place().fresh = to as u32
+}
+
+fn run_of(free: u64, units: usize) -> usize? {
+    var (x, left, step) = (free, units -% 1, 1usize)
+    while left > 0 && x != 0 {
+        let by = min(step, left)
+        x &= x >> (by & 63)
+        left -%= by
+        step *%= 2
+    }
+    if x == 0 { None } else { Some(x.trailing_zeros() as usize) }
+}
+
+fn link_segment(h: ptr<Heap>, g: ptr<Segment>) {
+    let old = h.peek().segments
+    g.place().next = old
+    g.place().previous = 0
+    if old != 0 { segment(old).place().previous = g.address() }
+    h.place().segments = g.address()
+}
+
+fn unlink_segment(h: ptr<Heap>, g: ptr<Segment>) {
+    let (next, previous) = (g.peek().next, g.peek().previous)
+    if previous != 0 { segment(previous).place().next = next } else { h.place().segments = next }
+    if next != 0 { segment(next).place().previous = previous }
+}
+
+fn new_span(h: ptr<Heap>, class: usize) -> usize {
+    let size = size_of_class(class)
+    let units = max(min((size * 8 + UNIT - 1) / UNIT, 16), 1)
+    let mask = (1u64 << (units & 63)) - 1
+    var at = h.peek().segments
+    var found = 0usize
+    while at != 0 {
+        if run_of(segment(at).peek().free, units) is Some(i) {
+            found = i
+            break
+        }
+        at = segment(at).peek().next
+    }
+    if at == 0 {
+        at = map_aligned(SEGMENT)
+        if at == 0 { return 0 }
+        segment(at).place().owner = h.address()
+        segment(at).place().free = ~1u64
+        link_segment(h, segment(at))
+        found = 1
+    }
+    let g = segment(at)
+    if h.peek().empty == at { h.place().empty = 0 }
+    g.place().free &= ~(mask << (found & 63))
+    if g.peek().free == 0 { unlink_segment(h, g) }
+    let s = at +% FIRST_SPAN +% found *% 64
+    span(s).store(Span {
+        free: 0,
+        given_back: 0,
+        used: 0,
+        low: 0,
+        size: size as u32,
+        class: class as u32,
+        fresh: 0,
+        room: (units * UNIT / max(size, 1)) as u32,
+        units: units as u32,
+        back: 0,
+        next: 0,
+        previous: 0
+    })
+    for i in 1..units { addr_of(g.place().spans[(found + i) % UNITS].back).store((i * 64) as u32) }
+    s
+}
+
+fn end_span(h: ptr<Heap>, s: ptr<Span>) {
+    let g = segment_of(s.address())
+    let i = (s.address() -% g.address() -% 64) / 64
+    let units = s.peek().units as usize
+    for k in 0..units { addr_of(g.place().spans[(i +% k) % UNITS].back).store(0) }
+    if g.peek().free == 0 { link_segment(h, g) }
+    g.place().free |= ((1u64 << (units & 63)) - 1) << (i & 63)
+    if g.peek().free != ~1u64 { return }
+    let old = h.peek().empty
+    if old != 0 {
+        unlink_segment(h, segment(old))
+        sys.unmap(old, SEGMENT)
+    }
+    h.place().empty = g.address()
+}
+
+@noinline
+fn new_heap() -> usize {
+    var at = atomic_xchg(idle(), 0)
+    if at == 0 {
+        let fresh = sys.map_private(size_of<Heap>())
+        if sys.failed(fresh) { return 0 }
+        at = fresh as usize
+    } else if int_to_ptr<Heap>(at).peek().next != 0 {
+        rest_heaps(int_to_ptr<Heap>(at).peek().next)
+        int_to_ptr<Heap>(at).place().next = 0
+    }
+    mine().store(at)
+    __cxa_thread_atexit_impl(leave, int_to_ptr(at), idle().cast<u8>())
+    at
+}
+
+fn rest_heaps(first: usize) {
+    var last = first
+    while int_to_ptr<Heap>(last).peek().next != 0 { last = int_to_ptr<Heap>(last).peek().next }
+    let next = addr_of(int_to_ptr<Heap>(last).place().next)
+    loop {
+        let old = atomic_load(idle())
+        next.store(old)
+        if atomic_cas(idle(), old, first).1 { return }
+    }
+}
+
+foreign fn leave(h: ptr<Heap>) {
+    mine().store(0)
+    h.place().next = 0
+    rest_heaps(h.address())
+}
+
+fn no_memory() -> usize {
+    __errno_location().store(12)
+    0
+}
+
+@noinline
+fn take(class: usize) -> usize {
+    var heap = mine().load()
+    if heap == 0 { heap = new_heap() }
+    if heap == 0 { return no_memory() }
+    let h = int_to_ptr<Heap>(heap)
+    let (open, full) = (row(h, class), full_row(h, class))
+    var looked = 0
+    loop {
+        var at = open.peek().first
+        if at == 0 {
+            while looked < LOOKS && full.peek().first != 0 {
+                looked += 1
+                let f = full.peek().first
+                take_out(full, span(f))
+                if atomic_peek(addr_of(span(f).place().given_back)) != 0 {
+                    at = f
+                    break
+                }
+                put_last(full, span(f))
+            }
+            if at == 0 { at = new_span(h, class) }
+            if at == 0 { return no_memory() }
+            span(at).place().low = 0
+            put_first(open, span(at))
+        }
+        let s = span(at)
+        collect(s)
+        if s.peek().free == 0 && s.peek().fresh < s.peek().room {
+            carve(segment_of(s.address()), s)
+        }
+        let b = s.peek().free
+        if b != 0 {
+            make_known(h, class)
+            s.place().free = block(b).peek().next
+            s.place().used +%= 1
+            return b
+        }
+        take_out(open, s)
+        s.place().low = u32.MAX
+        put_last(full, s)
+    }
+}
+
+@noinline
+fn mostly_free(h: ptr<Heap>, s: ptr<Span>) {
+    let class = s.peek().class as usize
+    let open = row(h, class)
+    if s.peek().low != 0 {
+        s.place().low = 0
+        take_out(full_row(h, class), s)
+        put_last(open, s)
+        make_known(h, class)
+    }
+    if s.peek().used != 0 || s.peek().next == 0 && s.peek().previous == 0 { return }
+    take_out(open, s)
+    make_known(h, class)
+    end_span(h, s)
+}
+
+@inline
+fn place(i: usize) -> ptr<usize> { int_to_ptr(kept().address() +% i % PLACES *% 8) }
+
+fn keep(at: usize) {
+    var old = at
+    if segment(at).peek().bytes <= KEPT {
+        for i in 0..PLACES {
+            if atomic_peek(place(i)) == 0 && atomic_cas(place(i), 0usize, at).1 { return }
+        }
+        let next = atomic_peek(turn())
+        atomic_put(turn(), next +% 1)
+        old = atomic_xchg(place(next), at)
+        if old == 0 { return }
+    }
+    sys.unmap(old, segment(old).peek().bytes)
+}
+
+fn kept_of(bytes: usize) -> usize {
+    for i in 0..PLACES {
+        if atomic_peek(place(i)) != 0 {
+            let at = atomic_xchg(place(i), 0)
+            if at != 0 {
+                let room = segment(at).peek().bytes
+                if room >= bytes && room / 2 <= bytes { return at }
+                keep(at)
+            }
+        }
+    }
+    0
+}
+
+@noinline
+fn free_elsewhere(g: ptr<Segment>, p: usize) {
+    if g.peek().bytes != 0 { return keep(g.address()) }
+    let given = addr_of(span_of(g, p).place().given_back)
+    let b = int_to_ptr<usize>(p)
+    var old = atomic_peek(given)
+    loop {
+        b.store(old)
+        let (seen, done) = atomic_cas(given, old, p)
+        if done { return }
+        old = seen
+    }
+}
+
+@noinline
+fn take_large(size: usize, align: usize, clean: bool) -> usize {
+    let off = max(align, UNIT)
+    if size > isize.MAX as usize / 2 || off >= SEGMENT { return no_memory() }
+    let bytes = (size + off + UNIT - 1) & ~(UNIT - 1)
+    let old = kept_of(bytes)
+    if old != 0 {
+        if clean { ptr_set(int_to_ptr<u8>(old +% off), 0, size) }
+        return old +% off
+    }
+    let at = map_aligned(bytes)
+    if at == 0 { return no_memory() }
+    int_to_ptr<Segment>(at).place().bytes = bytes
+    at +% off
+}
+
+@inline
+fn given(size: usize) -> usize {
+    let h = mine().load()
+    if likely(size <= SMALL && h != 0) {
+        let s = int_to_ptr<Heap>(h).peek().small[(size + 15) / 16]
+        if likely(s != 0) {
+            let b = span(s).peek().free
+            if likely(b != 0) {
+                span(s).place().free = block(b).peek().next
+                span(s).place().used +%= 1
+                return b
+            }
+        }
+    }
+    if size > LARGEST { take_large(size, 16, false) } else { take(class_of(size)) }
+}
+
+@inline
+fn end(p: usize) {
+    if p == 0 { return }
+    let g = segment_of(p)
+    let h = mine().load()
+    if unlikely(g.peek().owner != h || h == 0) { return free_elsewhere(g, p) }
+    let s = span_of(g, p)
+    let b = int_to_ptr<Block>(p)
+    b.place().next = s.peek().free
+    s.place().free = p
+    let used = s.peek().used -% 1
+    s.place().used = used
+    if unlikely(used <= s.peek().low) { mostly_free(int_to_ptr(h), s) }
+}
+
+fn room_of(p: usize) -> usize {
+    let g = segment_of(p)
+    if g.peek().bytes != 0 { return g.address() +% g.peek().bytes -% p }
+    span_of(g, p).peek().size as usize
+}
+
+fn aligned_to(align: usize, size: usize) -> usize {
+    if align <= 16 { return given(size) }
+    let wanted = max(size, align)
+    if wanted > LARGEST || align > UNIT { return take_large(size, align, false) }
+    given(1usize << (64 - (wanted - 1).leading_zeros() & 63))
+}
+
+@inline
+fn pointer(at: usize) -> ptr<u8>? { if at == 0 { None } else { Some(int_to_ptr(at)) } }
+
+@inline
+fn number(p: ptr<u8>?) -> usize { if p is Some(p) { p.address() } else { 0 } }
+
+pub foreign fn malloc(size: usize) -> ptr<u8>? { pointer(given(size)) }
+
+pub foreign fn free(p: ptr<u8>?) { end(number(p)) }
+
+pub foreign fn calloc(count: usize, size: usize) -> ptr<u8>? {
+    let bytes = count.checked_mul(size) else { return pointer(no_memory()) }
+    if bytes > LARGEST { return pointer(take_large(bytes, 16, true)) }
+    let at = given(bytes)
+    if at != 0 { ptr_set(int_to_ptr<u8>(at), 0, bytes) }
+    pointer(at)
+}
+
+pub foreign fn realloc(p: ptr<u8>?, size: usize) -> ptr<u8>? {
+    let old = number(p)
+    if old == 0 { return pointer(given(size)) }
+    if size == 0 {
+        end(old)
+        return None
+    }
+    let room = room_of(old)
+    if size <= room && size >= room / 2 { return pointer(old) }
+    let fresh = given(size)
+    if fresh != 0 {
+        int_to_ptr<u8>(fresh).copy_from(int_to_ptr<u8>(old), min(room, size))
+        end(old)
+    }
+    pointer(fresh)
+}
+
+pub foreign fn aligned_alloc(align: usize, size: usize) -> ptr<u8>? {
+    pointer(aligned_to(align, size))
+}
+
+pub foreign fn memalign(align: usize, size: usize) -> ptr<u8>? { pointer(aligned_to(align, size)) }
+
+pub foreign fn valloc(size: usize) -> ptr<u8>? { pointer(aligned_to(4096, size)) }
+
+pub foreign fn posix_memalign(to: ptr<ptr<u8>?>, align: usize, size: usize) -> i32 {
+    if align < 8 || align & align - 1 != 0 { return 22 }
+    let at = aligned_to(align, size)
+    if at == 0 { return 12 }
+    to.store(pointer(at))
+    0
+}
+
+pub foreign fn malloc_usable_size(p: ptr<u8>?) -> usize {
+    let at = number(p)
+    if at == 0 { 0 } else { room_of(at) }
+}

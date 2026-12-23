@@ -1,4 +1,4 @@
-use std.intrinsics.{addr_of, addr_of_mut, int_to_ptr}
+use std.intrinsics.{addr_of, addr_of_mut, align_of, int_to_ptr, loose_cast}
 use std.memory.{aligned, alone, apart, inside, ready, within}
 use std.traits.{Copy, Eq}
 
@@ -63,6 +63,18 @@ impl<T> ptr<T> {
     {
         f(mut self.place())
     }
+    @raw
+    @inline
+    pub fn container<W>(self, part: fn(ptr<W>) -> ptr<T>) -> ptr<W> {
+        loose_cast<u8, W>(int_to_ptr<u8>(self.address() -% offset_of(part)))
+    }
+}
+
+@raw
+@inline
+pub fn offset_of<W, T>(part: fn(ptr<W>) -> ptr<T>) -> usize {
+    let whole = int_to_ptr<W>(align_of<W>())
+    part(whole).address() -% whole.address()
 }
 
 impl<T> Eq for ptr<T> {
@@ -110,4 +122,25 @@ test "accesses that are never left out" {
     p.store_volatile(6)
     p.store_volatile(p.load_volatile() + 1)
     expect p.load_volatile() == 7 && n == 7
+}
+
+struct Link {
+    next: usize
+}
+
+struct Waiting {
+    id: u64
+    name: [u8; 13]
+    links: [Link; 3]
+    last: Link
+}
+
+test "the whole of which a field is a part" {
+    let w = Waiting { id: 7, name: [1; 13], links: [Link { next: 3 }; 3], last: Link { next: 9 } }
+    expect addr_of(w.last).container<Waiting>(|w| addr_of(w.place().last)).peek().id == 7
+    let second = addr_of(w.links[1]).container<Waiting>(|w| addr_of(w.place().links[1]))
+    expect second == addr_of(w) && second.peek().last.next == 9
+    let last = offset_of<Waiting, Link>(|w| addr_of(w.place().last))
+    expect last == addr_of(w.last).address() - addr_of(w).address()
+    expect offset_of<Waiting, u64>(|w| addr_of(w.place().id)) == 0
 }

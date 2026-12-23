@@ -1,0 +1,27 @@
+error[E0720]: `abs` says more in its declaration than the type of a C function can
+  --> tests/fail/foreign/import_that_says_more.dream:18:39
+   |
+ 6 |     fn abs(n: i32) -> i32
+   |        --- defined here
+...
+18 |     let one: foreign fn(i32) -> i32 = abs
+   |                                       ^^^
+   = `out`, `fails`, `requires`, `...` and a callback with `user` belong to the call: declare it a second time without them, under another name with `@symbol`
+
+error[E0720]: `frexp` says more in its declaration than the type of a C function can
+  --> tests/fail/foreign/import_that_says_more.dream:19:49
+   |
+ 9 |     fn frexp(x: f64, out power: i32) -> f64
+   |        ----- defined here
+...
+19 |     let two: foreign fn(f64, ptr<i32>) -> f64 = frexp
+   |                                                 ^^^^^
+   = `out`, `fails`, `requires`, `...` and a callback with `user` belong to the call: declare it a second time without them, under another name with `@symbol`
+
+error[E0200]: expected `foreign fn(i32) -> i32`, found `foreign fn(i64) -> i64`
+  --> tests/fail/foreign/import_that_says_more.dream:20:41
+   |
+20 |     let three: foreign fn(i32) -> i32 = labs
+   |                                         ^^^^
+
+3 errors; `dream explain E0720` tells more

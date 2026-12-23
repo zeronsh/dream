@@ -1,5 +1,6 @@
 use crate::Ctx;
 use crate::mir::*;
+use dream_asm::{Template, Touches};
 use dream_base::{BitSet, FxHashMap, IndexVec, List, Span};
 use dream_ir::cfg::{Cfg, Loops};
 use dream_ir::*;
@@ -113,7 +114,7 @@ pub struct Isel<'a, M: Machine> {
 }
 
 fn needs_thread(m: &Module, f: &Function) -> bool {
-    let is_own = |c: Callee| m.callee_sig(c).conv.is_own();
+    let is_own = |c: Callee| m.callee_sig(c).conv.is_own() && !matches!(c, Callee::Func(g) if Template::is_name(&m.decls[g].name));
     f.blocks.iter().any(|b| {
         let ends = matches!(b.term, Term::Invoke { callee, .. } | Term::TailCall(callee, _) if is_own(callee));
         ends || b.insts.iter().any(|i| match f.insts[*i].op {
@@ -122,6 +123,17 @@ fn needs_thread(m: &Module, f: &Function) -> bool {
             _ => false,
         })
     })
+}
+
+fn upper_halves(f: &Function) -> UpperHalves {
+    let has = |what: fn(&Inst) -> bool| f.blocks.iter().any(|b| b.insts.iter().any(|i| what(&f.insts[*i].op)));
+    if f.sig.conv.is_own() || f.sig.rets.iter().any(|t| t.bytes() > 16) {
+        UpperHalves::Kept
+    } else if f.values.iter().any(|v| v.ty.bytes() > 16) || has(|op| matches!(op, Inst::MemCopy(..) | Inst::MemMove(..) | Inst::MemSet(..) | Inst::MemEq(..) | Inst::MemCmp(..) | Inst::SwitchStack { .. })) {
+        UpperHalves::Cleared
+    } else {
+        UpperHalves::ClearedAfterCalls
+    }
 }
 
 pub fn select<M: Machine>(m: &Module, f: &Function, wide: bool, cx: &Ctx) -> MFunc<M>
@@ -137,7 +149,7 @@ where
         m,
         f,
         cx,
-        out: MFunc { conv: f.sig.conv, fallible: f.sig.errs.is_some(), own_stack: f.attrs.own_stack, also_saved: if f.sig.conv.is_own() || needs_thread(m, f) { M::also_saved(f.sig.conv) } else { M::also_saved(f.sig.conv).minus(M::SET_ON_ENTRY) }, returns_to_c: !f.sig.conv.is_own() && f.sig.rets.iter().all(|t| t.bytes() <= 16), wide, alias: f.alias.clone(), ..Default::default() },
+        out: MFunc { conv: f.sig.conv, fallible: f.sig.errs.is_some(), own_stack: f.attrs.own_stack, also_saved: if f.sig.conv.is_own() || needs_thread(m, f) { M::also_saved(f.sig.conv) } else { M::also_saved(f.sig.conv).minus(M::SET_ON_ENTRY) }, upper_halves: upper_halves(f), wide, alias: f.alias.clone(), ..Default::default() },
         vmap: vec![VReg::NONE; nv],
         kmap: if wide { vec![VReg::NONE; nv] } else { vec![] },
         masks: if wide { Isel::<M>::mask_values(f) } else { BitSet::new(0) },
@@ -1233,7 +1245,85 @@ where
         self.push(i, &[], &uses);
     }
 
+    fn machine(&mut self, i: InstId, mut template: Template, args: List<Value>) {
+        let f = self.f;
+        let is_tied = |o: &dream_asm::Operand| o.input && o.output.is_some() && o.reg.is_none();
+        let ties = template.operands.iter().filter(|o| is_tied(o)).count();
+        if ties > 1 {
+            let some = template.some_registers();
+            template.operands.iter_mut().zip(some).filter(|(o, _)| is_tied(o)).for_each(|(o, r)| o.reg = Some(r));
+        }
+        let outputs: Vec<usize> = template.outputs().collect();
+        let inputs: Vec<usize> = template.inputs().collect();
+        let shares = template.check().unwrap_or(false);
+        let own = |r: Option<dream_asm::Reg>| r.map(M::of_machine);
+        let mut kept = RegSet::default();
+        let mut clobbers = RegSet::default();
+        for r in &template.changes {
+            let r = M::of_machine(*r);
+            if !template.operands.iter().any(|o| o.output.is_some() && own(o.reg) == Some(r)) {
+                if M::CALLEE_SAVED.minus(M::HALF_SAVED).has(r) { kept.add(r) } else { clobbers.add(r) }
+            }
+        }
+        let taken = |r: Reg| kept.has(r) || clobbers.has(r) || template.operands.iter().any(|o| o.output.is_some() && own(o.reg) == Some(r));
+        let mut places = vec![0; template.operands.len()];
+        let (mut defs, mut uses) = (vec![], vec![]);
+        let results: Vec<Value> = f.insts[i].results().collect();
+        let first_use = outputs.len() + kept.count() as usize;
+        for (k, v) in inputs.iter().zip(&f.vals[args]) {
+            let mut x = self.reg(*v);
+            if uses.iter().any(|u: &Opnd| u.v == x) {
+                let again = self.out.vreg(class_of(self.ty(*v)), self.part_bytes(self.ty(*v)));
+                self.copy(again, x);
+                x = again;
+            }
+            let o = &template.operands[*k];
+            places[*k] = (first_use + uses.len()) as u8;
+            uses.push(match own(o.reg) {
+                Some(r) if taken(r) => Opnd::fixed(x, r),
+                Some(r) => Opnd::fixed(x, r).late(),
+                None if o.output.is_some() || shares && ties == 0 => Opnd::reg(x),
+                None => Opnd::reg(x).late(),
+            });
+        }
+        for (n, k) in outputs.iter().enumerate() {
+            let (o, v) = (&template.operands[*k], results[n]);
+            let x = if self.needed(v) { self.reg(v) } else { self.out.vreg(class_of(self.ty(v)), self.part_bytes(self.ty(v))) };
+            let from = inputs.iter().position(|i| i == k);
+            places[*k] = n as u8;
+            defs.push(match (own(o.reg), from) {
+                (Some(r), _) => Opnd::fixed(x, r),
+                (None, Some(from)) => Opnd::tied(x, 1 << from),
+                (None, None) if shares => Opnd::reg(x),
+                (None, None) => Opnd::reg(x).early(),
+            });
+        }
+        if let Some(first) = defs.iter().position(|d: &Opnd| d.con == Con::Tied) {
+            defs.swap(0, first);
+            for p in places.iter_mut().filter(|p| (**p as usize) < outputs.len()) {
+                *p = if *p as usize == first { 0 } else if *p == 0 { first as u8 } else { *p };
+            }
+        }
+        for r in kept.iter() {
+            let x = self.gpr();
+            defs.push(Opnd::fixed(x, r));
+        }
+        let effects = match template.touches {
+            Touches::Nothing => 0,
+            Touches::Reads => MInst::<M>::READS,
+            Touches::Everything => MInst::<M>::EFFECT | MInst::<M>::READS | MInst::<M>::WRITES,
+        };
+        let op = if template.stack > 0 { M::Op::MACHINE_ON_STACK } else { M::Op::MACHINE };
+        self.out.machined.push(Machined { template, clobbers, places });
+        let imm = self.out.machined.len() as i32 - 1;
+        self.push(MInst { imm, flags: effects, ..MInst::new(op, 8) }, &defs, &uses);
+    }
     pub fn call_inst(&mut self, i: InstId, callee: Callee, args: List<Value>) {
+        if let Callee::Func(id) = callee
+            && let Some(t) = Template::read(&self.m.decls[id].name)
+        {
+            return self.machine(i, t, args);
+        }
         let sig = self.m.callee_sig(callee);
         let pl = M::rets(sig.conv, &sig.rets);
         let mut defs = vec![];

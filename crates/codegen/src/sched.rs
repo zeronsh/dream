@@ -302,7 +302,7 @@ impl<M: Machine> Scheduler<M> {
         let most = f.pressure();
         let range = f.blocks[b].insts.clone();
         let insts = &f.insts[range.start as usize..range.end as usize];
-        if !BALANCED_BLOCK.contains(&insts.len()) || insts.iter().any(|i| i.op.is_call() || i.op == M::Op::SYSCALL) {
+        if !BALANCED_BLOCK.contains(&insts.len()) || insts.iter().any(|i| i.op.is_call() || i.op.is_machine() || i.op == M::Op::SYSCALL) {
             return false;
         }
         let mut timer = Timer::new(f, cpu);
@@ -414,7 +414,7 @@ impl<M: Machine> Scheduler<M> {
         let insts: Vec<MInst<M>> = ranges.iter().flat_map(|r| f.insts[r.start as usize..r.end as usize].iter().copied()).collect();
         let slow = |i: &MInst<M>| f.opnds(i).iter().any(|o| f.class(o.v) == Class::Vec) && M::latency(i, cpu) > 1;
         let busy = insts.iter().filter(|i| slow(i)).count() as u32;
-        if busy < SLOW_TURN || insts.iter().any(|i| i.op.is_call() || i.op == M::Op::SYSCALL) {
+        if busy < SLOW_TURN || insts.iter().any(|i| i.op.is_call() || i.op.is_machine() || i.op == M::Op::SYSCALL) {
             return false;
         }
         let latch = *turn.last().unwrap();

@@ -1,0 +1,116 @@
+use std.c.{Callback, Foreign}
+use std.intrinsics.{addr_of_mut, on_arm, on_windows, thread_ptr}
+use std.memory.agreed
+use std.rt.panic
+
+foreign "c"
+    needs ()
+{
+    fn _setjmp(buffer: ptr<u8>, frame: usize) -> i32
+}
+
+asm x64 fn landed_on_x64(
+    buffer: ptr<u8> in rdi,
+    mark: usize in rax,
+    run: usize in rbx,
+    result: ptr<u8> in r12,
+    user: ptr<u8> in r13
+) -> (jumped: i32 in rax)
+    stack 32768
+    changes buffer, rcx, rdx, rsi, r8, r9, r10, r11, r14, xmm0, xmm1, xmm2, xmm3, xmm4, xmm5, xmm6,
+        xmm7, xmm8, xmm9, xmm10, xmm11, xmm12, xmm13, xmm14, xmm15, xmm16, xmm17, xmm18, xmm19,
+        xmm20, xmm21, xmm22, xmm23, xmm24, xmm25, xmm26, xmm27, xmm28, xmm29, xmm30, xmm31, k0, k1,
+        k2, k3, k4, k5, k6, k7
+{
+    mov r14, rsp
+    and rsp, -16
+    call rax
+    test eax, eax
+    jnz landed
+    mov rdi, result
+    mov rsi, user
+    call run
+    xor eax, eax
+landed:
+    mov rsp, r14
+}
+
+asm x64 fn landed_on_windows(
+    buffer: ptr<u8> in rcx,
+    mark: usize in rax,
+    run: usize in rbx,
+    result: ptr<u8> in r12,
+    user: ptr<u8> in r13
+) -> (jumped: i32 in rax)
+    stack 32768
+    changes buffer, rdi, rdx, rsi, r8, r9, r10, r11, r14, xmm0, xmm1, xmm2, xmm3, xmm4, xmm5, xmm6,
+        xmm7, xmm8, xmm9, xmm10, xmm11, xmm12, xmm13, xmm14, xmm15, xmm16, xmm17, xmm18, xmm19,
+        xmm20, xmm21, xmm22, xmm23, xmm24, xmm25, xmm26, xmm27, xmm28, xmm29, xmm30, xmm31, k0, k1,
+        k2, k3, k4, k5, k6, k7
+{
+    mov r14, rsp
+    sub rsp, 32
+    and rsp, -16
+    xor edx, edx
+    call rax
+    test eax, eax
+    jnz landed
+    mov rcx, result
+    mov rdx, user
+    call run
+    xor eax, eax
+landed:
+    mov rsp, r14
+}
+
+asm arm64 fn landed_on_arm(
+    buffer: ptr<u8> in x0,
+    mark: usize in x1,
+    run: usize in x20,
+    result: ptr<u8> in x21,
+    user: ptr<u8> in x22
+) -> (jumped: i32 in x0)
+    stack 32768
+    changes mark, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x30, v0,
+        v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20,
+        v21, v22, v23, v24, v25, v26, v27, v28, v29, v30, v31
+{
+    blr x1
+    cbnz w0, landed
+    mov x0, result
+    mov x1, user
+    blr run
+    mov w0, 0
+landed:
+}
+
+@raw
+pub fn landing<R>(buffer: ptr<u8>, during: fn() -> R) -> Result<R, i32>
+    needs Foreign
+    requires agreed()
+{
+    var result: Option<R> = None
+    let block = thread_ptr()
+    let (one, other) = (block.add(1).load(), block.add(6).load())
+    let jumped = Callback.lend(|mut r: Option<R>| r = Some(during()), |c| {
+        let mark: foreign fn(ptr<u8>, usize) -> i32 = _setjmp
+        let run = c.code.address()
+        let to = addr_of_mut(mut result).cast<u8>()
+        if on_arm() {
+            landed_on_arm(buffer, mark.address(), run, to, c.user)
+        } else if on_windows() {
+            landed_on_windows(buffer, mark.address(), run, to, c.user)
+        } else {
+            landed_on_x64(buffer, mark.address(), run, to, c.user)
+        }
+    })
+    if jumped != 0 {
+        block.add(1).store(one)
+        block.add(6).store(other)
+        return Err(jumped)
+    }
+    match result.take() {
+        Some(r) => Ok(move r)
+        None => panic("a call under a landing left nothing")
+    }
+}

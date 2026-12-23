@@ -51,8 +51,8 @@ fn symbols(names: &[&str]) -> Vec<Json> {
     names.iter().map(|n| sym(n)).collect()
 }
 
-const DECLARATIONS: [&str; 13] = [
-    "function_declaration", "struct_declaration", "enum_declaration", "type_declaration", "trait_declaration", "service_declaration", "macro_declaration", "const_declaration", "impl_block", "use_declaration", "law_declaration", "union_declaration", "foreign_block",
+const DECLARATIONS: [&str; 14] = [
+    "function_declaration", "struct_declaration", "enum_declaration", "type_declaration", "trait_declaration", "service_declaration", "macro_declaration", "const_declaration", "impl_block", "use_declaration", "law_declaration", "union_declaration", "foreign_block", "variable_declaration",
 ];
 const START_ITEMS: [&str; 11] = ["fn", "struct", "enum", "type", "trait", "service", "macro", "const", "impl", "use", "pub"];
 const WORDS: [&str; 10] = ["law", "test", "linear", "once", "static", "any", "view", "foreign", "union", "out"];
@@ -76,7 +76,7 @@ pub fn grammar() -> Json {
     let other = symbols(&shared);
     let mut code = other.clone();
     code.extend(symbols(&DECLARATIONS));
-    code.extend(symbols(&["test_declaration", "quantified", "by_clause", "expect_clause", "attribute", "block", "unknown", "foreign_item", "out_parameter"]));
+    code.extend(symbols(&["test_declaration", "quantified", "by_clause", "expect_clause", "attribute", "block", "unknown", "foreign_item", "out_parameter", "assembly"]));
     code.extend(words.iter().filter(|k| !["needs", "fails", "ensures"].contains(k)).map(|k| prec(-4, text(k))));
     code.push(as_text(sym("_last_dot"), "."));
     code.push(prec(-4, alias(sym("_quote"), "unknown")));
@@ -107,8 +107,10 @@ pub fn grammar() -> Json {
         ("union_declaration", prec(2, seq(vec![text("union"), field("name", sym("type_identifier")), block()]))),
         ("foreign_block", prec(2, seq(vec![text("foreign"), field("library", sym("string")), optional(sym("needs_clause")), optional(sym("parenthesized")), block()]))),
         ("foreign_item", prec(2, seq(vec![text("foreign"), choice([vec![alias(sym("_foreign_function"), "function_declaration")], symbols(&["struct_declaration", "enum_declaration", "type_declaration", "union_declaration"])].concat())]))),
+        ("variable_declaration", prec(3, seq(vec![text("foreign"), text("let"), field("name", sym("identifier"))]))),
         ("_failure", prec(2, seq(vec![as_text(sym("_when"), "when"), sym("identifier")]))),
         ("_foreign_function", right(-3, seq(vec![prec(3, seq(vec![text("fn"), field("name", name())])), repeat(sym("_head")), optional(block())]))),
+        ("assembly", token(prec(1, pattern("asm[ \\t]+(x64|arm64)")))),
         ("foreign_type", prec(1, seq(vec![text("foreign"), text("fn")]))),
         ("out_parameter", prec(2, seq(vec![as_text(sym("_out"), "out"), field("name", sym("identifier")), text(":")]))),
         ("enum_declaration", named("enum")),

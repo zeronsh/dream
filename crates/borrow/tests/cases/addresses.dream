@@ -1,0 +1,25 @@
+@trusted
+
+use std.intrinsics.{addr_of, addr_of_mut, int_to_ptr}
+
+struct Inner { next: usize, many: [u8; 4] }
+struct Outer { id: u64, inner: Inner }
+
+fn of_a_field(t: ptr<Outer>) -> ptr<Inner> { addr_of(t.place().inner) }
+fn of_a_field_that_is_read(t: ptr<Outer>) -> ptr<Inner> { addr_of(t.peek().inner) }
+fn that_may_be_written(t: ptr<Outer>) -> ptr<Inner> { addr_of_mut(mut t.place().inner) }
+fn of_an_element(t: ptr<Outer>) -> ptr<u8> { addr_of(t.place().inner.many[2]) }
+fn kept_in_a_local(t: ptr<Outer>) -> ptr<usize> {
+    let p = addr_of(t.place().inner)
+    let q = addr_of(p.place().next)
+    q
+}
+fn from_a_number(at: usize) -> ptr<Inner> { addr_of(int_to_ptr<Outer>(at).place().inner) }
+fn e0504_of_a_local() -> ptr<Inner> {
+    let t = Outer { id: 1, inner: Inner { next: 2, many: [0; 4] } }
+    addr_of(addr_of(t).place().inner)
+}
+fn e0504_of_a_local_field() -> ptr<Inner> {
+    let t = Outer { id: 1, inner: Inner { next: 2, many: [0; 4] } }
+    addr_of(t.inner)
+}

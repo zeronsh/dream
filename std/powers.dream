@@ -1,4 +1,4 @@
-use std.cpu.has_newer_cpu
+use std.cpu.{has_newer_cpu, on_newer_cpu}
 use std.intrinsics.{mul_wide, multiply_high_52, multiply_low_52}
 use std.modular.{is_same, mask_of}
 use std.option.Option
@@ -19,6 +19,7 @@ pub struct Powers {
     factor: u64
     words: usize
     invariant words <= MOST_WORDS
+    invariant on_newer_cpu()
 }
 
 fn digits_in(words: usize) -> usize { (words * 64 + 2 + BITS - 1) / BITS }
@@ -374,7 +375,9 @@ impl Powers {
 }
 
 @internal
-pub fn both_powers(rings: [Powers; 2], x: [u64], mut exponents: [[u64; 64]; 2], n: [[u64]; 2]) {
+pub fn both_powers(rings: [Powers; 2], x: [u64], mut exponents: [[u64; 64]; 2], n: [[u64]; 2])
+    requires on_newer_cpu()
+{
     let words = rings[0].words
     assert rings[1].words == words
     assert words <= 32

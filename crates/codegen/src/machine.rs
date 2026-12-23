@@ -76,6 +76,8 @@ pub trait Operation: Copy + PartialEq + Debug + 'static {
     const TAIL_CALL_IND: Self;
     const SYSCALL: Self;
     const SWITCH_STACK: Self;
+    const MACHINE: Self;
+    const MACHINE_ON_STACK: Self;
     const JMP: Self;
     const JCC: Self;
     const TABLE: Self;
@@ -91,7 +93,10 @@ pub trait Operation: Copy + PartialEq + Debug + 'static {
         self == Self::TAIL_CALL || self == Self::TAIL_CALL_IND
     }
     fn enters_callee(self) -> bool {
-        self.is_call() || self == Self::SWITCH_STACK
+        self.is_call() || self == Self::SWITCH_STACK || self == Self::MACHINE_ON_STACK
+    }
+    fn is_machine(self) -> bool {
+        self == Self::MACHINE || self == Self::MACHINE_ON_STACK
     }
 }
 
@@ -132,6 +137,7 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     const JUMPS_THROUGH_MEMORY: bool = false;
     const CASES_OF_A_TABLE: usize = 4;
     const SET_ON_ENTRY: RegSet = RegSet(0);
+    fn of_machine(r: dream_asm::Reg) -> Reg;
     fn registers(c: Class) -> RegSet {
         [Self::GPRS, Self::VECS, Self::MASK_REGS][c as usize]
     }

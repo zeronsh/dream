@@ -3,6 +3,7 @@ use crate::edit::Emitter;
 use crate::fold;
 use crate::ipo::summarize::classify;
 use crate::pm::{Body, Change, Pass};
+use dream_asm::Template;
 use dream_base::{FxHashMap, List, Span};
 use dream_ir::*;
 
@@ -59,7 +60,7 @@ fn enters(f: &Function, t: Target, lead: usize, results: &mut FxHashMap<Value, u
 fn site(f: &Function, m: &Module, b: Block) -> Option<Site> {
     let returns_alike = |c: Callee| {
         let s = m.callee_sig(c);
-        s.rets == f.sig.rets && s.errs == f.sig.errs && s.conv == f.sig.conv
+        s.rets == f.sig.rets && s.errs == f.sig.errs && s.conv == f.sig.conv && !matches!(c, Callee::Func(g) if Template::is_name(&m.decls[g].name))
     };
     let bd = &f.blocks[b];
     match bd.term {

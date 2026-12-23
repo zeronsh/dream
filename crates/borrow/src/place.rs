@@ -115,13 +115,30 @@ impl<'a> Checker<'a> {
     }
     pub fn place_or_temp(&mut self, e: ExprId) -> Place {
         let projection = matches!(self.b.exprs[e].kind, ExprKind::Field(..) | ExprKind::Index(..) | ExprKind::Slice { .. });
-        if projection || self.is_place(e) {
+        let leads_to_the_pointer = matches!(self.b.exprs[e].kind, ExprKind::Coerce(c, b) if b == self.addressed && self.reborrows(c, e, b));
+        if projection || leads_to_the_pointer || self.is_place(e) {
             self.place(e)
         } else if self.is_static(e) {
             self.static_place(e)
+        } else if self.addressed == e
+            && let ExprKind::Intrinsic { args, .. } = self.b.exprs[e].kind
+        {
+            let pointer = self.read(self.b.expr_lists[args][0]);
+            Place { reach: Reach::Exclusive, ..self.pointee(pointer, self.ty(e), e) }
         } else {
             self.temp(e)
         }
+    }
+    pub fn addressed_through_a_pointer(&self, mut e: ExprId) -> ExprId {
+        while let ExprKind::Field(b, _) | ExprKind::Index(b, _) | ExprKind::Coerce(_, b) = self.b.exprs[e].kind {
+            e = b;
+        }
+        let lends = match self.b.exprs[e].kind {
+            ExprKind::Intrinsic { op: Intrinsic::PtrPeek, .. } => true,
+            ExprKind::Intrinsic { op: Intrinsic::PtrLoad, .. } => matches!(self.ty(e).kind(), TyKind::MutRef(_) | TyKind::View(_)),
+            _ => false,
+        };
+        if lends { e } else { ExprId::NONE }
     }
     fn static_place(&self, e: ExprId) -> Place {
         Place { root: NOWHERE, path: Path::ROOT, skipped: Some(0), lent: Set::EMPTY, val: Val::NONE, reach: Reach::Shared, behind: false, viewed: false, sliced: false, expr: e }

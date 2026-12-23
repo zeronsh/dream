@@ -67,3 +67,11 @@ b2:
   call @halves(v7, v1, v6)
   ret
 }
+
+declare @"asm.e.x64.0.k`g8`-`i|||kmovw`k1,`k.d"(i64)
+
+func @ends_with_assembly(v0: i64) {
+b0:
+  call @"asm.e.x64.0.k`g8`-`i|||kmovw`k1,`k.d"(v0)
+  ret
+}

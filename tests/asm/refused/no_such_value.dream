@@ -1,0 +1,13 @@
+@trusted
+
+asm x64 fn f(a: u64) -> char
+    pure
+{
+    mov result, a.d
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{f(3)}")
+}

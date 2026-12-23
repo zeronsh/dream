@@ -74,3 +74,46 @@ b2:
     let c = compile_all(&m, Target::host().baseline(), 0)[0].clone().unwrap();
     assert!(c.prologue > 0, "the frame is built before the path is chosen");
 }
+
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn a_path_without_vectors_and_calls_returns_to_c_at_once() {
+    let text = "
+func @dream(v0: i64) -> i64 {
+b0:
+  ret v0
+}
+
+func @short(v0: i64) sysv -> i64 {
+b0:
+  v1 = add v0, v0
+  ret v1
+}
+
+func @calls_on_one_path(v0: i64) sysv -> i64 {
+b0:
+  v1 = iconst.i64 0
+  v2 = cmp.eq v0, v1
+  br v2, b1, b2
+b1:
+  ret v1
+b2:
+  v3 = call @dream(v0)
+  v4 = call @dream(v3)
+  v5 = add v3, v4
+  ret v5
+}
+
+func @has_vectors(v0: ptr) sysv {
+b0:
+  v1 = load.i64x4 v0 + 0 align 8
+  v2 = add v1, v1
+  store v2, v0 + 0 align 8
+  ret
+}
+";
+    let m = parse_module(text).unwrap();
+    let code = compile_all(&m, Target::host().baseline(), 0);
+    let clears = |name: &str| code[m.find(name).unwrap().0 as usize].as_ref().unwrap().bytes.windows(3).filter(|w| *w == [0xc5, 0xf8, 0x77]).count();
+    assert_eq!(["short", "calls_on_one_path", "has_vectors"].map(clears), [0, 1, 1]);
+}

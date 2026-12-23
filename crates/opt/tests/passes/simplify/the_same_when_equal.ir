@@ -1,0 +1,44 @@
+func @none_is_zero(v0: i64) -> ptr {
+b0:
+  v1 = iconst.i64 0
+  v2 = cmp.eq v0, v1
+  v3 = iconst.ptr 0
+  v4 = inttoptr.ptr v0
+  v5 = select v2, v3, v4
+  ret v5
+}
+
+func @zero_is_none(v0: ptr) -> i64 {
+b0:
+  v1 = iconst.ptr 0
+  v2 = cmp.ne v0, v1
+  v3 = iconst.i64 0
+  v4 = ptrtoint.i64 v0
+  v5 = select v2, v4, v3
+  ret v5
+}
+
+func @a_number(v0: i32) -> i32 {
+b0:
+  v1 = iconst.i32 7
+  v2 = cmp.eq v0, v1
+  v3 = select v2, v1, v0
+  ret v3
+}
+
+func @another_number(v0: i32) -> i32 {
+b0:
+  v1 = iconst.i32 7
+  v2 = iconst.i32 8
+  v3 = cmp.eq v0, v1
+  v4 = select v3, v2, v0
+  ret v4
+}
+
+func @the_other_way(v0: i32) -> i32 {
+b0:
+  v1 = iconst.i32 7
+  v2 = cmp.ne v0, v1
+  v3 = select v2, v1, v0
+  ret v3
+}

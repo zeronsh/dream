@@ -1,0 +1,1 @@
+`pure` says that the result depends on the operands alone, and this reads memory: say `reads`

@@ -1,14 +1,18 @@
 std.actor 108
 std.alloc 170
 std.appkit 203
+std.attached 31
 std.btree 109
 std.bytes 7
-std.c 40
+std.c 18
 std.cells 17
 std.changes 2
+std.code 5
 std.collections 20
 std.com 5
+std.context 11
 std.cores 209
+std.cpu 2
 std.crew 25
 std.dice 22
 std.direct 23
@@ -70,6 +74,7 @@ std.thread 79
 std.tickets 10
 std.tls 32
 std.users 3
+std.variables 15
 std.vdso 6
 std.vec 8
 std.vulkan 33

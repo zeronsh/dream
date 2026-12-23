@@ -1,3 +1,5 @@
+assembly.sum_arm: agreed()
+assembly.sum_x64: agreed()
 foreign.div: agreed()
 foreign.fclose: agreed()
 foreign.fgetc: agreed()

@@ -115,6 +115,15 @@ impl<M: Machine> Emitter<'_, M>
 where
     Self: Emit<M>,
 {
+    pub fn machine(&mut self, i: &MInst<M>) -> Vec<u8> {
+        let m = &self.f.machined[i.imm as usize];
+        self.extra_stack = self.extra_stack.max(m.template.stack);
+        let regs: Vec<dream_asm::Reg> = m.places.iter().zip(&m.template.operands).map(|(p, o)| {
+            let Loc::Reg(r) = self.loc[*p as usize] else { unreachable!("an operand of assembly is in a register") };
+            dream_asm::Reg { file: o.file, n: r.0 - M::of_machine(dream_asm::Reg { file: o.file, n: 0 }).0 }
+        }).collect();
+        m.template.encode(&regs).unwrap_or_else(|e| panic!("assembly that was checked is refused: {}", e.message))
+    }
     pub fn leave_program(&mut self, call: i32) {
         let to_system = self.f.calls[call as usize].asks_system;
         *(if to_system { &mut self.asks_system } else { &mut self.indirect }) = true;

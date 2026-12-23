@@ -241,6 +241,21 @@ pub fn forbid(at: usize, bytes: usize) -> isize {
     done(windows_call("VirtualAlloc@kernel32", [at, bytes, COMMIT, NO_ACCESS]))
 }
 
+const EXECUTE_READ: usize = 0x20
+
+pub fn make_executable(at: usize, bytes: usize) -> isize {
+    var before = 0u32
+    let old = addr_of_mut(mut before).address()
+    windows_call("FlushInstructionCache@kernel32", [THIS_PROCESS, at, bytes])
+    done(windows_call("VirtualProtect@kernel32", [at, bytes, EXECUTE_READ, old]))
+}
+
+pub fn make_changeable(at: usize, bytes: usize) -> isize {
+    var before = 0u32
+    let old = addr_of_mut(mut before).address()
+    done(windows_call("VirtualProtect@kernel32", [at, bytes, READ_WRITE, old]))
+}
+
 @inline
 pub fn commit(at: usize, bytes: usize) -> isize {
     address_or_error(windows_call("VirtualAlloc@kernel32", [at, bytes, COMMIT, READ_WRITE]))

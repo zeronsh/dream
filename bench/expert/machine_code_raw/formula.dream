@@ -1,0 +1,264 @@
+use std.intrinsics.{on_arm, on_windows}
+
+pub enum FormulaError {
+    Unexpected(usize)
+    TooDeep
+}
+
+@derive(Eq)
+enum Op { Or, Xor, And, Left, Right, Add, Sub, Mul }
+
+enum Place {
+    Given(u8)
+    Number(u64)
+    Made(u8)
+}
+
+const MOST: u8 = 5
+const MADE: [u8; 5] = if on_arm() { [0x10, 9, 10, 11, 12] } else { [0, 8, 9, 10, 11] }
+
+const GIVEN: [u8; 4] = if on_arm() {
+    [0, 1, 2, 3]
+} else if on_windows() {
+    [1, 2, 8, 9]
+} else {
+    [7, 6, 2, 1]
+}
+
+pub struct Compiler { pub code: Vec<u8> }
+
+struct Formula {
+    text: [u8]
+    at: usize
+}
+
+fn register(p: Place) -> u8 {
+    match p {
+        Given(i) => GIVEN[(i & 3) as usize]
+        Made(i) => MADE[min(i, MOST - 1) as usize]
+        Number(_) => MADE[0]
+    }
+}
+
+fn strength(op: Op) -> u32 {
+    match op {
+        Or => 1
+        Xor => 2
+        And => 3
+        Left | Right => 4
+        Add | Sub => 5
+        Mul => 6
+    }
+}
+
+impl Formula {
+    fn next(self) -> u8 { self.text.at(self.at) else { 0 } }
+    fn operator(self) -> Op? {
+        Some(match self.next() {
+            b'|' => Or
+            b'^' => Xor
+            b'&' => And
+            b'<' => Left
+            b'>' => Right
+            b'+' => Add
+            b'-' => Sub
+            b'*' => Mul
+            _ => return None
+        })
+    }
+}
+
+impl Compiler {
+    pub fn new(room: usize) -> Compiler
+        needs Alloc
+    {
+        Compiler { code: Vec.with_capacity(room) }
+    }
+    pub fn add(mut self, text: str) -> usize
+        needs Alloc
+        fails FormulaError
+    {
+        while self.code.len & 15 != 0 { self.code.push(0) }
+        let start = self.code.len
+        var f = Formula { text: text.bytes(), at: 0 }
+        let result = self.sum(mut f, 0, 0)?
+        if f.at < f.text.len { fail Unexpected(f.at) }
+        self.bring(result, 0)
+        if on_arm() {
+            self.word(0xaa10_03e0)
+            self.word(0xd65f_03c0)
+        } else {
+            self.code.push(0xc3)
+        }
+        start
+    }
+    fn sum(mut self, mut f: Formula, least: u32, depth: u8) -> Place
+        needs Alloc
+        fails FormulaError
+    {
+        var left = self.leaf(mut f, depth)?
+        while f.operator() is Some(op) && strength(op) > least {
+            f.at += 1
+            left = self.bring(left, depth)
+            let right = self.sum(mut f, strength(op), depth + 1)?
+            self.apply(op, depth, right)
+        }
+        left
+    }
+    fn leaf(mut self, mut f: Formula, depth: u8) -> Place
+        needs Alloc
+        fails FormulaError
+    {
+        if depth >= MOST { fail TooDeep }
+        let first = f.next()
+        if first == b'(' {
+            f.at += 1
+            let inner = self.sum(mut f, 0, depth)?
+            if f.next() != b')' { fail Unexpected(f.at) }
+            f.at += 1
+            return inner
+        }
+        if first >= b'a' && first <= b'd' {
+            f.at += 1
+            return Given(first - b'a')
+        }
+        if first < b'0' || first > b'9' { fail Unexpected(f.at) }
+        var n = 0u64
+        while f.next() >= b'0' && f.next() <= b'9' {
+            n = n *% 10 +% (f.next() - b'0') as u64
+            f.at += 1
+        }
+        Number(n)
+    }
+    @inline
+    fn word(mut self, w: u32)
+        needs Alloc
+    {
+        self.code.extend(w.to_le_bytes())
+    }
+    fn number(mut self, to: u8, n: u64)
+        needs Alloc
+    {
+        if on_arm() {
+            self.word(0xd280_0000 | (n as u16) as u32 << 5 | to as u32)
+            for i in 1..4u32 {
+                let part = (n >> 16 * i) as u16
+                if part != 0 { self.word(0xf280_0000 | i << 21 | part as u32 << 5 | to as u32) }
+            }
+        } else if n >> 32 == 0 {
+            if to > 7 { self.code.push(0x41) }
+            self.code.push(0xb8 | to & 7)
+            self.word(n as u32)
+        } else {
+            self.code.extend([0x48 | to >> 3, 0xb8 | to & 7])
+            self.code.extend(n.to_le_bytes())
+        }
+    }
+    fn bring(mut self, from: Place, depth: u8) -> Place
+        needs Alloc
+    {
+        let to = register(Made(depth))
+        match from {
+            Number(n) => self.number(to, n)
+            _ => {
+                let from = register(from)
+                if from != to {
+                    if on_arm() {
+                        self.word(0xaa00_03e0 | from as u32 << 16 | to as u32)
+                    } else {
+                        self.pair(0x89, to, from)
+                    }
+                }
+            }
+        }
+        Made(depth)
+    }
+    @inline
+    fn pair(mut self, code: u8, to: u8, from: u8)
+        needs Alloc
+    {
+        self.code.extend([0x48 | from >> 3 << 2 | to >> 3, code, 0xc0 | (from & 7) << 3 | to & 7])
+    }
+    fn apply(mut self, op: Op, depth: u8, right: Place)
+        needs Alloc
+    {
+        let to = register(Made(depth))
+        if (op == Left || op == Right) && right is Number(n) {
+            let n = n as u32 & 63
+            if on_arm() {
+                let (turn, last) = if op == Left { (64 - n & 63, 63 - n) } else { (n, 63) }
+                self.word(0xd340_0000 | turn << 16 | last << 10 | to as u32 << 5 | to as u32)
+            } else {
+                self.code.extend([
+                    0x48 | to >> 3,
+                    0xc1,
+                    (if op == Left { 0xe0u8 } else { 0xe8 }) | to & 7,
+                    n as u8
+                ])
+            }
+            return
+        }
+        if !on_arm() && right is Number(n) && n < 0x8000_0000 && op != Left && op != Right {
+            if op == Mul {
+                self.code.extend([
+                    0x48 | to >> 3 << 2 | to >> 3,
+                    0x69,
+                    0xc0 | (to & 7) << 3 | to & 7
+                ])
+            } else {
+                self.code.extend([0x48 | to >> 3, 0x81, 0xc0 | digit(op) << 3 | to & 7])
+            }
+            self.word(n as u32)
+            return
+        }
+        let from = register(self.bring_number(right, depth + 1))
+        if on_arm() {
+            let code: u32 = match op {
+                Or => 0xaa00_0000
+                Xor => 0xca00_0000
+                And => 0x8a00_0000
+                Add => 0x8b00_0000
+                Sub => 0xcb00_0000
+                Mul => 0x9b00_7c00
+                Left => 0x9ac0_2000
+                Right => 0x9ac0_2400
+            }
+            self.word(code | from as u32 << 16 | to as u32 << 5 | to as u32)
+        } else {
+            match op {
+                Mul => self.code.extend([
+                    0x48 | to >> 3 << 2 | from >> 3,
+                    0x0f,
+                    0xaf,
+                    0xc0 | (to & 7) << 3 | from & 7
+                ])
+                Left | Right => {
+                    let kind: u8 = if op == Left { 1 } else { 3 }
+                    self.code.extend([
+                        0xc4,
+                        0xe2 & ~(to >> 3 << 7) & ~(to >> 3 << 5),
+                        0x80 | (~from & 15) << 3 | kind,
+                        0xf7,
+                        0xc0 | (to & 7) << 3 | to & 7
+                    ])
+                }
+                _ => self.pair(digit(op) << 3 | 1, to, from)
+            }
+        }
+    }
+    fn bring_number(mut self, p: Place, depth: u8) -> Place
+        needs Alloc
+    {
+        if p is Number(_) { self.bring(p, min(depth, MOST - 1)) } else { p }
+    }
+}
+
+fn digit(op: Op) -> u8 {
+    match op {
+        Or => 1
+        And => 4
+        Sub => 5
+        Xor => 6
+        _ => 0
+    }
+}

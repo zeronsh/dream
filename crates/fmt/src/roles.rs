@@ -16,6 +16,7 @@ pub enum Role {
     TightBrace,
     InnerClause,
     Quoted,
+    Machine,
 }
 
 pub struct Tokens<'a> {
@@ -55,6 +56,10 @@ pub fn ends_operand(k: TokenKind) -> bool {
 
 pub fn keyword_as_name(toks: &[Token], i: usize) -> bool {
     i > 0 && toks[i].kind.is_keyword() && matches!(toks[i - 1].kind, Dot | KwFn)
+}
+
+pub fn is_machine(f: &FnDecl) -> bool {
+    f.body.is_none() && !f.body_tokens.is_empty()
 }
 
 pub struct Roles<'a> {
@@ -132,6 +137,11 @@ impl<'a> Roles<'a> {
                     }
                 }
                 ItemKind::Use(tree) => r.import(ast, &tree),
+                ItemKind::Fn(f) if is_machine(&f) => {
+                    r.angles_after(i.name);
+                    let body = f.body_tokens.range();
+                    r.of[body.start + 1..body.end - 1].fill(Role::Machine);
+                }
                 _ => r.angles_after(i.name),
             }
         }
@@ -221,11 +231,24 @@ impl<'a> Roles<'a> {
     }
 }
 
+fn in_assembly(toks: &[Token], i: usize) -> bool {
+    let (p, t) = (toks[i - 1], toks[i]);
+    match (p.kind, t.kind) {
+        (Comma, Colon) | (Int, Ident) | (Colon, _) => t.ws,
+        (_, Comma | RBracket | RParen | RBrace | Colon | Bang | Dot) | (LBracket | LParen | LBrace | Dot | Hash, _) => false,
+        (Minus, _) => !matches!(toks[i - 2].kind, Hash | LBracket | Comma),
+        _ => true,
+    }
+}
+
 pub fn spaced(toks: &[Token], roles: &[Role], i: usize) -> bool {
     let (p, t) = (toks[i - 1], toks[i]);
     let (was, role) = (roles[i - 1], roles[i]);
     if was == Role::Quoted || role == Role::Quoted {
         return t.ws;
+    }
+    if role == Role::Machine {
+        return was != Role::Machine || in_assembly(toks, i);
     }
     if matches!(p.kind, StrHead | StrMid) || matches!(t.kind, StrMid | StrTail | FmtSpec) || was == Role::TightBrace && p.kind == LBrace || role == Role::TightBrace {
         return false;

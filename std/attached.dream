@@ -1,0 +1,262 @@
+@trusted
+
+use std.alloc.empty_cache
+use std.c.dismiss_helpers
+use std.intrinsics.{
+    atomic_cas, atomic_load, atomic_store, atomic_xchg, c_call, int_to_ptr, on_arm, on_macos,
+    on_windows, ptr_set, thread_ptr, trap
+}
+use std.memory.lent
+use std.sys
+use std.thread.give_up_rooms
+use std.variables.{OWN_PLACES_WORD, drop_places, fill_places, make_places}
+use std.windows
+
+const SCRATCH_BYTES: usize = 1073741824
+const LEAST_SCRATCH_BYTES: usize = 1048576
+const FIRST_FREE_WORD: usize = 256
+const CPU_FEATURES_WORD: usize = 16
+const KERNEL_LIBRARY: usize = 33
+const BLOCKS_AT_REST: usize = 4
+const KEPT_AT_REST: usize = 65536
+
+foreign let resting: [usize; BLOCKS_AT_REST] = [0; BLOCKS_AT_REST]
+
+foreign let unloads: usize = 0
+
+foreign ""
+    needs ()
+{
+    @symbol("attach")
+    fn set_block(block: ptr<usize>?) -> i32
+}
+
+foreign "c"
+    needs ()
+{
+    let environ: ptr<ptr<usize>>?
+    fn getauxval(kind: usize) -> usize
+    fn __cxa_thread_atexit_impl(
+        release: foreign fn(ptr<usize>),
+        value: ptr<usize>,
+        image: ptr<u8>
+    ) -> i32
+    fn _tlv_atexit(release: foreign fn(ptr<usize>), value: ptr<usize>)
+}
+
+@internal
+@lang("c.attach")
+@cold
+@noinline
+pub fn attach(for_this_call: bool) -> bool {
+    if on_windows() {
+        attach_on_windows()
+        return false
+    }
+    let (known, count) = variables()
+    let block = block_at_rest(count)
+    for i in 0..count {
+        block.add(FIRST_FREE_WORD + 2 + i).store(int_to_ptr<usize>(known).add(i).load())
+    }
+    if on_arm() && !on_macos() { describe_the_system(block) }
+    let is_short = set_block(Some(block)) & 2 != 0 || for_this_call
+    if !is_short { detach_at_end(block) }
+    if !on_macos() { tell_where_the_clock_is(block.add(FIRST_FREE_WORD + 3 + count)) }
+    is_short
+}
+
+struct Head {
+    own: usize
+    first: usize
+    end: usize
+    others: [usize; 3]
+    second: usize
+    more: [usize; 3]
+    free: usize
+    start: usize
+    middle: usize
+    rest: [usize; 6]
+    bytes: usize
+}
+
+asm arm64 fn swap_on_arm(at: usize, value: usize) -> usize
+    changes x9
+{
+again:
+    ldaxr result, [at]
+    stlxr w9, value, [at]
+    cbnz w9, again
+}
+
+asm arm64 fn fill_on_arm(at: usize, value: usize) -> usize
+    changes x9
+{
+again:
+    ldaxr result, [at]
+    cbnz result, taken
+    stlxr w9, value, [at]
+    cbnz w9, again
+taken:
+}
+
+fn seat(i: usize) -> usize { resting().address() + i % BLOCKS_AT_REST * 8 }
+
+fn take_seat(i: usize) -> usize {
+    if on_arm() && !on_macos() { return swap_on_arm(seat(i), 0) }
+    atomic_xchg(int_to_ptr(seat(i)), 0usize)
+}
+
+fn sit(i: usize, block: usize) -> bool {
+    if on_arm() && !on_macos() { return fill_on_arm(seat(i), block) == 0 }
+    atomic_cas(int_to_ptr(seat(i)), 0usize, block).1
+}
+
+fn block_at_rest(count: usize) -> ptr<usize> {
+    let bytes = (FIRST_FREE_WORD + 6 + count) * 8
+    for i in 0..BLOCKS_AT_REST {
+        let found = take_seat(i)
+        if found == 0 { continue }
+        let old = int_to_ptr<usize>(found)
+        let head = int_to_ptr<Head>(found).peek()
+        let places = old.add(OWN_PLACES_WORD).load()
+        if head.bytes != bytes {
+            unmap_block(old)
+            continue
+        }
+        ptr_set(old.cast<u8>(), 0, bytes)
+        prepare_block(old, head.start, head.middle, head.end, bytes)
+        if places != 0 {
+            fill_places(old, places)
+            old.add(OWN_PLACES_WORD).store(places)
+        }
+        return old
+    }
+    new_block(bytes)
+}
+
+fn new_block(bytes: usize) -> ptr<usize> {
+    var size = min(SCRATCH_BYTES, sys.most_addresses() / 64)
+    var scratch = sys.map_reserved(size)
+    while sys.failed(scratch) && size > LEAST_SCRATCH_BYTES {
+        size /= 2
+        scratch = sys.map_reserved(size)
+    }
+    if sys.failed(scratch) { trap() }
+    let (start, guard) = (scratch as usize, sys.guard_bytes())
+    sys.forbid(start + size / 2 - guard, guard)
+    sys.forbid(start + size - guard, guard)
+    let mapped = sys.map_private(bytes)
+    if sys.failed(mapped) { trap() }
+    let block = int_to_ptr<usize>(mapped as usize)
+    prepare_block(block, start, start + size / 2, start + size - guard, bytes)
+    if !make_places(block) { trap() }
+    block
+}
+
+fn prepare_block(block: ptr<usize>, start: usize, middle: usize, end: usize, bytes: usize) {
+    let own = block.address()
+    int_to_ptr<Head>(own).store(Head {
+        own,
+        first: start,
+        end,
+        others: [0; 3],
+        second: middle,
+        more: [0; 3],
+        free: own +% FIRST_FREE_WORD * 8,
+        start,
+        middle,
+        rest: [0; 6],
+        bytes
+    })
+}
+
+fn unmap_block(block: ptr<usize>) {
+    let head = int_to_ptr<Head>(block.address()).peek()
+    drop_places(block)
+    sys.unmap(head.start, (head.middle -% head.start) *% 2)
+    sys.unmap(head.own, head.bytes)
+}
+
+fn forget_scratch(block: ptr<usize>) {
+    let head = int_to_ptr<Head>(block.address()).peek()
+    let unused = head.middle -% head.start -% sys.guard_bytes() -% KEPT_AT_REST
+    if unused as isize <= 0 { return }
+    sys.forget_pages(head.start +% KEPT_AT_REST, unused)
+    sys.forget_pages(head.middle +% KEPT_AT_REST, unused)
+}
+
+fn let_rest(block: ptr<usize>) {
+    if atomic_load(unloads()) == 0 {
+        for i in 0..BLOCKS_AT_REST { if sit(i, block.address()) { return } }
+    }
+    unmap_block(block)
+}
+
+@at_unload
+foreign fn end_the_rest() {
+    atomic_store(unloads(), 1usize)
+    for i in 0..BLOCKS_AT_REST {
+        let found = take_seat(i)
+        if found != 0 { unmap_block(int_to_ptr(found)) }
+    }
+}
+
+@internal
+@lang("c.detach")
+@cold
+@noinline
+pub fn detach_after_the_call() { detach(thread_ptr()) }
+
+@noinline
+fn attach_on_windows() {
+    let block = thread_ptr()
+    let release: foreign fn(ptr<usize>) = detach
+    if !windows.prepare_thread_of_c(block, release.address()) { trap() }
+    if !make_places(block) { trap() }
+    block.store(block.address())
+}
+
+fn describe_the_system(block: ptr<usize>) {
+    let told = |kind: usize| c_call("getauxval", kind, 0, 0, 0, 0, 0) as usize
+    block.add(CPU_FEATURES_WORD).store(told(16) | told(26) << 32)
+    block.add(sys.PAGE_WORD).store(told(6))
+}
+
+@noinline
+fn tell_where_the_clock_is(at: ptr<usize>)
+    requires lent(at, 1)
+{
+    at.add(1).store(getauxval(KERNEL_LIBRARY))
+    at.store(KERNEL_LIBRARY)
+}
+
+@noinline
+fn detach_at_end(block: ptr<usize>) {
+    let release: foreign fn(ptr<usize>) = detach
+    if on_macos() {
+        _tlv_atexit(release, block)
+    } else {
+        __cxa_thread_atexit_impl(release, block, int_to_ptr<u8>(release.address()))
+    }
+}
+
+fn variables() -> (usize, usize) {
+    let Some(list) = environ().load() else { return (0, 0) }
+    let start = list.cast<usize>()
+    var count = 0usize
+    while start.add(count).load() != 0 { count += 1 }
+    (start.address(), count)
+}
+
+foreign fn detach(block: ptr<usize>) {
+    empty_cache()
+    if on_windows() {
+        drop_places(block)
+        return windows.forget_thread_of_c(block)
+    }
+    dismiss_helpers()
+    give_up_rooms()
+    forget_scratch(block)
+    set_block(None)
+    let_rest(block)
+}
