@@ -55,3 +55,6 @@ const WORTH_ASKING: usize = 16384
 pub fn has_newer_cpu_for(bytes: usize) -> bool {
     (bytes >= WORTH_ASKING || cpu_features() != 0) && has_newer_cpu()
 }
+
+@inline
+pub fn is_known_newer_cpu() -> bool { !on_arm() && cpu_features() & NEWER == NEWER }

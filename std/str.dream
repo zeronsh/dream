@@ -1,6 +1,6 @@
 use std.alloc.Alloc
 use std.char.is_space_byte
-use std.cpu.has_newer_cpu_for
+use std.cpu.is_known_newer_cpu
 use std.float.{digits, digits_in, eight_digits}
 use std.hash.{Hash, Hasher}
 use std.intrinsics.{
@@ -56,8 +56,7 @@ impl Pattern for char {
             }
         }
         let found = self.matches_in(text).first()
-        assume found is Some(r) implies
-            r.0 <= r.1 && text.is_boundary(r.0) && text.is_boundary(r.1)
+        assume found is Some(r) implies r.0 <= r.1 && text.is_boundary(r.0) && text.is_boundary(r.1)
         found
     }
     fn count_in(self, text: str) -> usize {
@@ -987,7 +986,7 @@ fn check_utf8(b: [u8], from: usize) -> (usize, bool)
 {
     let p = slice_ptr(b)
     var i = from
-    if b.len - from >= 256 && has_newer_cpu_for(b.len) {
+    if b.len - from >= 256 && is_known_newer_cpu() {
         let (end, is_right) = check_wide(b, from)
         if !is_right { return (end, false) }
         i = end
