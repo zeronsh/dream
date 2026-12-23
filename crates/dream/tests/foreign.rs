@@ -1,4 +1,4 @@
-#![cfg(any(all(target_os = "linux", target_arch = "x86_64"), all(target_os = "macos", target_arch = "aarch64")))]
+#![cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
 
 #[path = "common/foreign.rs"]
 mod shared;
@@ -13,7 +13,11 @@ fn has(program: &str) -> bool {
 }
 #[cfg(target_os = "linux")]
 fn has_library(name: &str) -> bool {
-    const PLACES: [&str; 6] = ["/lib/x86_64-linux-gnu", "/usr/lib/x86_64-linux-gnu", "/lib64", "/usr/lib64", "/usr/lib", "/usr/local/lib"];
+    const PLACES: [&str; 6] = if cfg!(target_arch = "aarch64") {
+        ["/lib/aarch64-linux-gnu", "/usr/lib/aarch64-linux-gnu", "/lib64", "/usr/lib64", "/usr/lib", "/usr/local/lib"]
+    } else {
+        ["/lib/x86_64-linux-gnu", "/usr/lib/x86_64-linux-gnu", "/lib64", "/usr/lib64", "/usr/lib", "/usr/local/lib"]
+    };
     let (exact, versioned) = (format!("lib{name}.so"), format!("lib{name}.so."));
     PLACES.iter().filter_map(|p| std::fs::read_dir(p).ok()).flatten().flatten().any(|e| e.file_name().to_str().is_some_and(|f| f == exact || f.starts_with(&versioned)))
 }
@@ -29,9 +33,11 @@ fn has_library(name: &str) -> bool {
     let file = std::ffi::CString::new(file).unwrap();
     !unsafe { dlopen(file.as_ptr(), 1) }.is_null()
 }
+fn libraries_of(source: &str) -> impl Iterator<Item = &str> {
+    source.lines().filter_map(|l| l.strip_prefix("foreign \"").and_then(|l| l.split_once('"'))).map(|x| x.0)
+}
 fn is_here(source: &str) -> bool {
-    let named = |l: &str| l.strip_prefix("foreign \"").and_then(|l| l.split_once('"')).map(|x| x.0.to_owned());
-    source.lines().filter_map(named).all(|n| n == "c" || has_library(&n))
+    libraries_of(source).all(|n| n == "c" || has_library(n))
 }
 
 const MODES: [&[&str]; 2] = [&[], &["-O"]];
@@ -110,6 +116,38 @@ fn c_and_rust_use_a_library_of_dream() {
             good(run("rustc", &["--edition=2024", "use.rs", "-L", ".", "-C", &format!("link-arg={BESIDE_IT}"), "-o", "in_rust"], &dir), "rustc");
             assert_eq!(good(run("./in_rust", &[], &dir), "the program in Rust"), "rust ok\n");
         }
+    });
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn programs_and_libraries_for_arm_linux_meet_c() {
+    const FILES_OF_ARM: &str = "/usr/aarch64-linux-gnu";
+    let cc = "aarch64-linux-gnu-gcc";
+    if !has(cc) || !Path::new(FILES_OF_ARM).exists() || !Path::new("/proc/sys/fs/binfmt_misc/qemu-aarch64").exists() {
+        return println!("skipped: this system has no C compiler for ARM or runs no programs for it (the packages gcc-aarch64-linux-gnu and qemu-user-binfmt do)");
+    }
+    let run_on_arm = |program: &str, dir: &Path| good(Command::new(program).current_dir(dir).env("QEMU_LD_PREFIX", FILES_OF_ARM).output().unwrap(), program);
+    let from = repository().join("tests/foreign");
+    let is_dream = |p: &PathBuf| p.extension().is_some_and(|x| x == "dream") && libraries_of(&std::fs::read_to_string(p).unwrap()).all(|n| n == "c");
+    let programs: Vec<PathBuf> = std::fs::read_dir(&from).unwrap().map(|e| e.unwrap().path()).filter(is_dream).collect();
+    assert!(programs.len() >= 10);
+    par_map(programs.len() * 2 + 4, 1, |i| {
+        let mut args = vec!["build", "--accept-assume", "--target=aarch64-linux"];
+        args.extend(MODES[i % 2]);
+        if let Some(program) = programs.get(i / 2) {
+            let file = program.file_name().unwrap().to_str().unwrap();
+            let dir = folder(&format!("arm-{file}-{}", i % 2), &from);
+            args.extend([file, "-o", "program"]);
+            good(dream(&dir, &args), file);
+            return assert_eq!(run_on_arm("./program", &dir), std::fs::read_to_string(program.with_extension("expect")).unwrap(), "{file} {:?}", MODES[i % 2]);
+        }
+        let dir = folder(&format!("arm-library-{i}"), &from.join("library"));
+        let library = ["libshapes.so", "libshapes.a"][i / 2 - programs.len()];
+        args.extend(["shapes.dream", "-o", library]);
+        good(dream(&dir, &args), library);
+        good(run(cc, &["-Wall", "-Wextra", "-Werror", "-pthread", "use.c", library, BESIDE_IT, "-o", "in_c"], &dir), cc);
+        assert_eq!(run_on_arm("./in_c", &dir), "ok\n");
     });
 }
 
