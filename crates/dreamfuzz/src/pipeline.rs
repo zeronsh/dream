@@ -120,7 +120,7 @@ impl Checked {
         Ok(module)
     }
     pub fn run_native(&self, module: &Module, engine: Engine, cpu: &'static Cpu, validate: bool, processor_time: u64) -> Behaviour {
-        let code = backend::compile(module, dream_obj::Target::host(), engine, dream_cpu::CpuName::of(cpu), None).expect("both backends generate code");
+        let code = backend::compile(module, dream_obj::Target::host(), engine, dream_cpu::CpuName::of(cpu), false, None).expect("both backends generate code");
         let is_validated = validate && instructions(module) < MOST_VALIDATED;
         if is_validated {
             crate::isolate::take_time_to_validate();
