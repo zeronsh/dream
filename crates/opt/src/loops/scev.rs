@@ -1419,9 +1419,6 @@ impl<'a> Scev<'a> {
                     return None;
                 }
             }
-            if num.as_const() == Some(-1) {
-                return None;
-            }
             if self.prove(l, cc, &t0, &n) {
                 if num.as_const() == Some(-1) {
                     return None;
