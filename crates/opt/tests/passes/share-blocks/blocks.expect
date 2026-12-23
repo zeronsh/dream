@@ -50,22 +50,40 @@ b0:
   call @bytes.copy(v0, v1, v2)
   jump b1
 b1:
-  call @bytes.copy(v0, v1, v2)
-  jump b2
+  v3 = iconst.i64 32
+  v4 = cmp.ult v2, v3
+  br v4, b2, b3
 b2:
-  call @bytes.copy(v0, v1, v2)
-  jump b3
-b3:
   memcopy v0, v1, v2 align 1
-  v3 = load.b1 v0 + 0 align 1
-  br v3, b3, b4
+  jump b4
+b3:
+  call @bytes.copy(v0, v1, v2)
+  jump b4
 b4:
-  v4 = load.b1 v0 + 1 align 1
-  br v4, b2, b5
+  jump b5
 b5:
-  v5 = load.b1 v0 + 2 align 1
-  br v5, b1, b6
+  v5 = iconst.i64 32
+  v6 = cmp.ult v2, v5
+  br v6, b6, b7
 b6:
+  memcopy v0, v1, v2 align 1
+  jump b8
+b7:
+  call @bytes.copy(v0, v1, v2)
+  jump b8
+b8:
+  jump b9
+b9:
+  memcopy v0, v1, v2 align 1
+  v7 = load.b1 v0 + 0 align 1
+  br v7, b9, b10
+b10:
+  v8 = load.b1 v0 + 1 align 1
+  br v8, b5, b11
+b11:
+  v9 = load.b1 v0 + 2 align 1
+  br v9, b1, b12
+b12:
   ret
 }
 
@@ -81,9 +99,41 @@ b0:
   jump b1
 b1:
   memcopy v0, v4, v2 align 1
-  call @bytes.copy(v0, v6, v2)
-  v7 = load.b1 v0 + 0 align 1
-  br v7, b1, b2
+  v7 = iconst.i64 32
+  v8 = cmp.ult v2, v7
+  br v8, b2, b3
 b2:
+  memcopy v0, v6, v2 align 1
+  jump b4
+b3:
+  call @bytes.copy(v0, v6, v2)
+  jump b4
+b4:
+  v9 = load.b1 v0 + 0 align 1
+  br v9, b1, b5
+b5:
+  ret
+}
+
+func @texts_in_a_loop(v0: ptr, v1: ptr, v2: i64, v3: i64) export {
+b0:
+  v4 = iconst.i64 3
+  jump b1
+b1:
+  v5 = iconst.i64 32
+  v6 = cmp.ult v2, v5
+  br v6, b2, b3
+b2:
+  memcopy v0, v1, v2 align 1
+  jump b4
+b3:
+  call @bytes.copy(v0, v1, v2)
+  jump b4
+b4:
+  v7 = shl v3, v4
+  call @bytes.copy(v1, v0, v7)
+  v8 = load.b1 v0 + 0 align 1
+  br v8, b1, b5
+b5:
   ret
 }

@@ -86,3 +86,17 @@ b1:
 b2:
   ret
 }
+
+func @texts_in_a_loop(v0: ptr, v1: ptr, v2: i64, v3: i64) export {
+b0:
+  v4 = iconst.i64 3
+  jump b1
+b1:
+  memcopy v0, v1, v2 align 1
+  v5 = shl v3, v4
+  memcopy v1, v0, v5 align 1
+  v6 = load.b1 v0 + 0
+  br v6, b1, b2
+b2:
+  ret
+}

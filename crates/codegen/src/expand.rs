@@ -13,13 +13,14 @@ pub fn expand_ops<M: Machine>(f: &Function, cpu: &Cpu, wide: bool) -> Option<Fun
     if work.is_empty() {
         return None;
     }
+    let short = short_lengths(f);
     let mut f = f.clone();
     for b in work {
         let d = &mut f.blocks[b];
         let (insts, term, span, cold) = (std::mem::take(&mut d.insts), std::mem::replace(&mut d.term, Term::None), d.term_span, d.cold);
         let first = Block(f.blocks.len() as u32);
         let mut answer = None;
-        let mut x = Expander { b: Builder::at(&mut f, b), cpu, wide, machine: PhantomData::<M> };
+        let mut x = Expander { b: Builder::at(&mut f, b), cpu, wide, short: short.iter().find(|s| s.0 == b).map(|s| s.1), machine: PhantomData::<M> };
         for i in insts {
             let op = x.b.f.insts[i].op;
             if M::needs_expansion(x.b.f, cpu, wide, cold, &op) {
@@ -46,6 +47,23 @@ pub fn expand_ops<M: Machine>(f: &Function, cpu: &Cpu, wide: bool) -> Option<Fun
         }
     }
     Some(f)
+}
+
+fn short_lengths(f: &Function) -> Vec<(Block, Value)> {
+    let below = |b: &BlockData| match b.term {
+        Term::Br { cond, then, els, .. } if then.block != els.block => match f.def_inst(cond)? {
+            Inst::Cmp(Cc::Ult, n, most) if f.as_iconst(most) == Some(32) => Some((then.block, n)),
+            _ => None,
+        },
+        _ => None,
+    };
+    let mut found: Vec<(Block, Value)> = f.blocks.iter().filter_map(below).collect();
+    if !found.is_empty() {
+        let mut ways = vec![0u32; f.blocks.len()];
+        f.blocks.ids().for_each(|b| f.successors(b, |t| ways[t.block.0 as usize] += 1));
+        found.retain(|s| ways[s.0.0 as usize] == 1);
+    }
+    found
 }
 
 fn branch_at_once(f: &mut Function, first: Block, last: Block, i: InstId) {
@@ -99,6 +117,7 @@ struct Expander<'a, M> {
     b: Builder<'a>,
     cpu: &'a Cpu,
     wide: bool,
+    short: Option<Value>,
     machine: PhantomData<M>,
 }
 
@@ -377,7 +396,7 @@ impl<M: Machine> Expander<'_, M> {
         self.b.br(c, yes, &[], no, &[]);
     }
 
-    fn below_32(&mut self, n: Value, large: Block, done: Block, f: &mut dyn FnMut(&mut Self, Type)) {
+    fn below_32(&mut self, n: Value, large: Option<Block>, done: Block, f: &mut dyn FnMut(&mut Self, Type)) {
         let mut part = |e: &mut Self, ty, at| {
             e.b.switch_to(at);
             f(e, ty);
@@ -385,10 +404,13 @@ impl<M: Machine> Expander<'_, M> {
                 e.b.jump(done, &[]);
             }
         };
-        let (middle, half, mut small) = (self.b.block(), self.b.block(), self.b.block());
+        let (half, mut small) = (self.b.block(), self.b.block());
+        let middle = if large.is_some() { self.b.block() } else { half };
         self.at_least(n, 16, middle, small);
-        self.b.switch_to(middle);
-        self.at_least(n, 32, large, half);
+        if let Some(large) = large {
+            self.b.switch_to(middle);
+            self.at_least(n, 32, large, half);
+        }
         part(self, BYTES16, half);
         for ty in [Type::I64, Type::I32, Type::I16] {
             self.b.switch_to(small);
@@ -413,7 +435,7 @@ impl<M: Machine> Expander<'_, M> {
 
     fn copy_bytes(&mut self, d: Value, s: Value, n: Value, overlap: bool) -> Inst {
         let done = self.b.block();
-        let large = self.b.block();
+        let large = (self.short != Some(n)).then(|| self.b.block());
         let zero = self.b.i64(0);
         self.below_32(n, large, done, &mut |e, ty| {
             let w = ty.bytes() as i32;
@@ -430,6 +452,10 @@ impl<M: Machine> Expander<'_, M> {
         self.put(v, d);
         self.b.jump(done, &[]);
 
+        let Some(large) = large else {
+            self.b.switch_to(done);
+            return Inst::Nop;
+        };
         self.b.switch_to(large);
         if !overlap {
             self.left_whole(M::COPIES, n, Inst::MemCopy(d, s, n, 0), done);
@@ -573,7 +599,7 @@ impl<M: Machine> Expander<'_, M> {
 
     fn set_bytes(&mut self, d: Value, c: Value, n: Value) -> Inst {
         let done = self.b.block();
-        let large = self.b.block();
+        let large = (self.short != Some(n)).then(|| self.b.block());
         let v = self.b.ins(Inst::Splat(BYTES32, c));
         self.below_32(n, large, done, &mut |e, ty| {
             let part = if ty == BYTES16 {
@@ -593,6 +619,10 @@ impl<M: Machine> Expander<'_, M> {
         self.b.switch_to(one);
         self.put(c, d);
         self.b.jump(done, &[]);
+        let Some(large) = large else {
+            self.b.switch_to(done);
+            return Inst::Nop;
+        };
         self.b.switch_to(large);
         self.left_whole(M::FILLS, n, Inst::MemSet(d, c, n, 0), done);
         let dt = self.at(d, n, 32);
@@ -616,7 +646,7 @@ impl<M: Machine> Expander<'_, M> {
     fn equal_bytes(&mut self, p: Value, q: Value, n: Value) -> Inst {
         let done = self.b.block();
         let r = self.b.f.add_param(done, Type::B1);
-        let large = self.b.block();
+        let large = (self.short != Some(n)).then(|| self.b.block());
         let (zero, yes, no) = (self.b.i64(0), self.b.iconst(Type::B1, 1), self.b.iconst(Type::B1, 0));
         self.below_32(n, large, done, &mut |e, ty| {
             let w = ty.bytes() as i32;
@@ -647,6 +677,10 @@ impl<M: Machine> Expander<'_, M> {
         let k = self.b.cmp(Cc::Eq, a, c);
         self.b.jump(done, &[k]);
 
+        let Some(large) = large else {
+            self.b.switch_to(done);
+            return self.copy(r);
+        };
         self.b.switch_to(large);
         let last = self.b.i64(32);
         let last = self.b.bin(BinOp::Sub, n, last);

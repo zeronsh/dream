@@ -375,7 +375,7 @@ fn some_left(s: &mut Scev, l: LoopId, v: Value) -> bool {
     s.prove(l, Cc::Ule, &Poly::konst(least), &x)
 }
 
-fn multiple(f: &Function, v: Value, of: i64) -> bool {
+pub fn multiple(f: &Function, v: Value, of: i64) -> bool {
     match f.def_inst(v) {
         Some(Inst::Bin(BinOp::And, _, k)) => f.as_iconst(k).is_some_and(|k| k % of == 0),
         Some(Inst::Bin(BinOp::Shl, _, k)) => f.as_iconst(k).is_some_and(|k| (0..32).contains(&k) && (1i64 << k) % of == 0),
