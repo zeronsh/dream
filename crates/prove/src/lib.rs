@@ -374,6 +374,9 @@ pub fn prove_each<'p>(sh: &'p Shared<'p>, defs: &[DefId], options: Options, cach
     let (keys, closures) = cache.map_or_else(Default::default, |_| separately(|| keys::keys(sh, &work, options.optimize as u64)).0);
     let known = |prover: &mut Prover<'p>, i: usize| {
         let d = work[i];
+        if sh.p.defs[d].kind == DefKind::Law && keys::rests_on_what_is_left_out(sh, d) {
+            return (Proof { facts: vec![0; sh.p.body(d).map_or(0, |b| b.exprs.len())], ..Proof::default() }, None);
+        }
         let Some(cache) = cache else { return (prover.prove(d), None) };
         let key = &keys[i];
         if let Some(proof) = cache.get(key.hash).and_then(|data| Proof::decode(&data, &key.mentions, sh.p.body(d)?.exprs.len())) {

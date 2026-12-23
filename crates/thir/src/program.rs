@@ -396,6 +396,7 @@ pub struct Program {
     pub main: Option<DefId>,
     pub lang: Lang,
     pub unlawful: FxHashSet<DefId>,
+    pub left_out: FxHashSet<DefId>,
     pub changeable: Changeable,
 }
 #[derive(Clone, Copy, Debug)]

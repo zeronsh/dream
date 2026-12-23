@@ -285,6 +285,7 @@ impl Damage {
             std::mem::forget(p.bodies[*d].take());
         }
         self.left_out.extend(&unsound);
+        p.left_out.clone_from(&self.left_out);
         unsound
     }
 

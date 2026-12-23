@@ -1064,6 +1064,34 @@ fn only_what_an_edit_touches_is_proven_again() {
 }
 
 #[test]
+fn a_law_is_not_tried_while_a_function_it_rests_on_is_damaged() {
+    let dir = fresh("edits-damaged-law");
+    let text = |key: &str, seal: &str| format!("fn key() -> u32 {{\n    {key}\n}}\nfn seal(n: u32) -> u32 {{\n    {seal}\n}}\nfn open(n: u32) -> u32 {{ n ^ key() }}\n\nlaw sealed {{\n    any n: u32\n    open(seal(n)) == n\n}}\n\nfn main() {{}}\n");
+    let whole = text("77", "n ^ key()");
+    let steps = [
+        (whole.clone(), true, ""),
+        (text("77", "n ^ kez()"), false, "E0111"),
+        (text("77", "n ^ 77 +"), false, "E00"),
+        (text("seventy", "n ^ key()"), false, "E0111"),
+        (text("78", "n ^ 77"), true, "E0704"),
+        (text("78", "n ^ missing"), false, "E0111"),
+        (text("78", "n ^ 78"), true, ""),
+    ];
+    for (text, is_tried, code) in steps {
+        save(&dir, &vec![("main.dream".into(), text.clone())]);
+        for cache in ["--no-cache", "--cache=store"] {
+            let run = command(&COMPILER, &dir, &["check", "main.dream", cache, "--time"]).output().unwrap();
+            let told = String::from_utf8(run.stderr).unwrap();
+            let checks = told.lines().find(|l| l.starts_with("prove")).map_or(0, |line| line.split_whitespace().nth(3).unwrap().parse::<usize>().unwrap());
+            assert!((checks > 0) == is_tried, "{checks} checks, {cache}\n{text}\n{told}");
+            let errors = told.matches("error[E").count();
+            assert!(run.status.success() == code.is_empty() && errors == usize::from(!code.is_empty()) && told.contains(code), "{cache}\n{text}\n{told}");
+        }
+    }
+    remove(&dir);
+}
+
+#[test]
 fn warnings_are_repeated_and_a_failed_build_keeps_the_proofs_that_held() {
     let dir = fresh("edits-kept");
     let source = |last: &str| (0..20).map(|i| format!("fn held_{i}(n: u32) -> u32\n    requires n < 9\n    ensures result == n + {i}\n{{\n    n + {i}\n}}\n")).collect::<String>() + last + "fn main() {\n    var unused = 1\n}\n";
