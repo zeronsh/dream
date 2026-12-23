@@ -132,6 +132,9 @@ fn leave(f: &mut Function, s: &Site, term: Term) {
 }
 
 fn form(body: &mut Body) -> Change {
+    if body.f.attrs.own_stack {
+        return Change::None;
+    }
     let found: Vec<Site> = sites(body, |s| s.pending.is_none()).into_iter().filter(|s| !matches!(body.f.blocks[s.block].term, Term::TailCall(..))).collect();
     for s in &found {
         leave(&mut body.f, s, Term::TailCall(s.callee, s.args));
