@@ -488,12 +488,20 @@ ghost fn same_share(
     boxes_alike_fit_alike(styles, others, wide, count[p], p)
     let room = final_size(styles, wide, x, given, p) as i64 - edges(styles[p], wide, count[p])
     assert room == final_size(others, wide, z, gave, p) as i64 - edges(others[p], wide, counts[p])
+    let (one, other) = (span(styles[s], wide), span(others[s], wide))
+    assert identical(one, other)
     if is_line(styles[p], wide) {
         assert is_highest(a, styles, wide, x, p, room, level[p]) &&
             is_highest(b, others, wide, z, p, room, levels[p])
         they_look_the_same(a, b, styles, others, count, counts, wide, x, z, p)
         same_level(a, b, styles, others, wide, x, z, p, room, level[p], levels[p])
         assert level[p] == levels[p]
+        assert given[s] == pulled(x[s], one.pull, one.least, one.most, level[p])
+        assert gave[s] == pulled(z[s], other.pull, other.least, other.most, levels[p])
+    } else {
+        assert !is_line(others[p], wide) &&
+            given[s] == within(one.least, one.most, room) &&
+            gave[s] == within(other.least, other.most, room)
     }
 }
 
