@@ -1,0 +1,27 @@
+struct Key<T> { at: usize }
+
+struct Store<T> { all: Vec<T?> }
+
+impl<T> Store<T> {
+    fn put(mut self, move item: T) -> Key<T>
+        needs Alloc
+    {
+        self.all.push(Some(move item))
+        Key { at: self.all.len - 1 }
+    }
+}
+
+impl<T> Key<T> {
+    fn take(self, mut from: Store<T>) -> T? { from.all[self.at].take() }
+    fn none(self) -> T? { None }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var names: Store<String> = Store { all: [] }
+    let first = names.put("first".to_string())
+    let second = names.put("second".to_string())
+    Out.println("{first.take(mut names):?} {first.take(mut names):?}")
+    Out.println("{second.none():?} {second.take(mut names):?}")
+}

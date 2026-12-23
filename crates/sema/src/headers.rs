@@ -663,7 +663,7 @@ impl Cx<'_> {
             }
             let has = |t: Ty| t.any(&mut |x| x == me);
             let from_ptr = |t: Ty| t.any(&mut |x| matches!(x.kind(), TyKind::Ptr(y) if has(y)));
-            let borrowed = sig.params.iter().any(|q| q.mode == Mode::Read && has(q.ty));
+            let borrowed = sig.params.iter().any(|q| q.mode == Mode::Read && self.mentions_held(q.ty, i, &mut vec![]));
             let given = sig.params.iter().any(|q| q.mode != Mode::Read && has(q.ty) || from_ptr(q.ty));
             let called = sig.generics.params.iter().any(|q| match q.kind {
                 GenericKind::Implicit(b) => match b.kind() {
