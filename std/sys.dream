@@ -756,6 +756,7 @@ pub fn own_usage(into: usize) -> isize {
 }
 
 pub fn own_user() -> u32 {
+    if on_windows() { return windows.own_user() }
     if on_macos() {
         c_call("geteuid", 0, 0, 0, 0, 0, 0) as u32
     } else {
@@ -764,6 +765,7 @@ pub fn own_user() -> u32 {
 }
 
 pub fn own_group() -> u32 {
+    if on_windows() { return windows.own_group() }
     if on_macos() {
         c_call("getegid", 0, 0, 0, 0, 0, 0) as u32
     } else {
@@ -772,11 +774,16 @@ pub fn own_group() -> u32 {
 }
 
 pub fn own_groups(into: usize, most: usize) -> isize {
+    if on_windows() { return windows.own_groups(int_to_ptr<u32>(into), most) }
     if on_macos() {
         short(c_call("getgroups", most, into, 0, 0, 0, 0))
     } else {
         linux(115, most, into, 0, 0, 0, 0)
     }
+}
+
+pub fn own_name_on_windows(into: usize, room: usize) -> isize {
+    if on_windows() { windows.own_name(into, room) } else { -38 }
 }
 
 pub fn look_up_on_macos(what: usize, key: usize, into: usize, room: usize, bytes: usize) -> isize {
@@ -2883,6 +2890,7 @@ pub fn send_message_at_once(fd: usize, message: usize, flags: usize) -> isize {
 }
 
 pub fn create_local_socket(kind: usize) -> isize {
+    if on_windows() { return windows.create_local_socket(kind) }
     if on_macos() {
         let fd = short(c_call("socket", 1, kind, 0, 0, 0, 0))
         if fd >= 0 { prepare_socket(fd as usize) }
@@ -2904,7 +2912,7 @@ pub fn is_local_name(word: u64) -> bool {
 
 pub fn is_inet_name(word: u64) -> bool {
     let family = if on_macos() { word >> 8 & 0xff } else { word & 0xffff }
-    family == 2 || family == if on_macos() { 30 } else { 10 }
+    family == 2 || family == if on_macos() { 30 } else if on_windows() { 23 } else { 10 }
 }
 
 pub const PASSES_CLOSED_ON_EXEC: u32 = 0x4000_0000
@@ -3024,7 +3032,47 @@ fn is_left_by_peer(fd: usize) -> bool {
     short(c_call("getpeername", fd, into, bytes, 0, 0, 0)) == INVALID
 }
 
+fn tune_on_windows(fd: usize, which: Tuning, v6: bool, at: usize) -> isize {
+    const ANY: usize = 0xffff
+    const TCP: usize = 6
+    const V6: usize = 41
+    let given = int_to_ptr<u32>(at)
+    let level = if v6 { V6 } else { 0 }
+    let (level, option) = match which {
+        SendsAtOnce => (TCP, 1usize)
+        KeepsAlive => (ANY, 8)
+        AliveAfter => (TCP, 3)
+        AliveEvery => (TCP, 17)
+        AliveCount => (TCP, 16)
+        AnswerLimit => (TCP, 5)
+        SendRoom => (ANY, 0x1001)
+        ReceiveRoom => (ANY, 0x1002)
+        Broadcasts => (ANY, 0x20)
+        Lingers => {
+            let halves = [given.load() | given.add(1).load() << 16]
+            return windows.choose(fd, ANY, 0x80, slice_ptr(halves).address(), 4)
+        }
+        Hops => (level, 4)
+        Class => return NOT_SUPPORTED
+        MulticastEcho => (level, 11)
+        MulticastHops => (level, 10)
+        MulticastFrom if v6 => (level, 9)
+        MulticastFrom => {
+            let interface = [given.add(2).load().swap_bytes()]
+            return windows.choose(fd, 0, 9, slice_ptr(interface).address(), 4)
+        }
+        JoinsGroup | LeavesGroup => {
+            let option = if which is JoinsGroup { 12usize } else { 13 }
+            if v6 { return windows.choose(fd, V6, option, at, 20) }
+            let member = [given.load(), given.add(2).load().swap_bytes()]
+            return windows.choose(fd, 0, option, slice_ptr(member).address(), 8)
+        }
+    }
+    windows.choose(fd, level, option, at, 4)
+}
+
 pub fn tune(fd: usize, which: Tuning, v6: bool, at: usize, len: usize) -> isize {
+    if on_windows() { return tune_on_windows(fd, which, v6, at) }
     let (level, option) = place_of_tuning(which, v6)
     if on_macos() {
         if !v6 && (which is JoinsGroup || which is LeavesGroup) {
@@ -3044,10 +3092,12 @@ pub fn tune(fd: usize, which: Tuning, v6: bool, at: usize, len: usize) -> isize 
     }
 }
 
-pub fn unit_of_answer_limit() -> i64 { if on_macos() { 1_000_000_000 } else { 1_000_000 } }
+pub fn unit_of_answer_limit() -> i64 {
+    if on_macos() || on_windows() { 1_000_000_000 } else { 1_000_000 }
+}
 
 pub struct InterfaceFacts {
-    name: [u8; 16] = [0; 16]
+    name: [u8; 64] = [0; 64]
     number: u32
     flags: u32 = 0
     mtu: u32 = 0
@@ -3076,7 +3126,7 @@ fn interfaces_on_macos(visit: fn(InterfaceFacts)) -> isize {
         while length < 15 && int_to_ptr<u8>(entry[1] + length).load() != 0 { length += 1 }
         let number = c_call("if_nametoindex", entry[1], 0, 0, 0, 0, 0) as u32
         var facts = InterfaceFacts {
-            name: bytes_from<16>(entry[1], length),
+            name: bytes_from<64>(entry[1], length),
             number,
             flags: entry[2] as u32
         }
@@ -3141,7 +3191,7 @@ fn hear_of_interfaces(fd: usize, question: u32, visit: fn(InterfaceFacts)) -> is
                 let data = length - 4
                 if is_link {
                     if what == 1 && data == 6 { facts.hardware = Some(bytes_from<6>(part + 4, 6)) }
-                    if what == 3 { facts.name = bytes_from<16>(part + 4, min(data, 15)) }
+                    if what == 3 { facts.name = bytes_from<64>(part + 4, min(data, 15)) }
                     if what == 4 { facts.mtu = int_to_ptr<u32>(part + 4).load() }
                 } else if what == 2 || what == 1 && facts.address is None {
                     let bytes = bytes_from<16>(part + 4, data)
@@ -3155,7 +3205,35 @@ fn hear_of_interfaces(fd: usize, question: u32, visit: fn(InterfaceFacts)) -> is
     }
 }
 
+fn interfaces_on_windows(visit: fn(InterfaceFacts)) -> isize {
+    windows.each_interface(|name, facts, hardware, address, prefix| {
+        var short = [0u8; 64]
+        let len = min(name.len, 63)
+        short[..len].copy_from(name[..len])
+        let place = if address == 0 {
+            None
+        } else if is_ipv4(int_to_ptr<u16>(address).load() as u64) {
+            Some((true, bytes_from<16>(address + 4, 4), prefix))
+        } else {
+            Some((false, bytes_from<16>(address + 8, 16), prefix))
+        }
+        visit(InterfaceFacts {
+            name: short,
+            number: facts[0],
+            flags: facts[1],
+            mtu: facts[2],
+            hardware,
+            address: place
+        })
+    })
+}
+
+pub fn each_root(visit: fn([u8])) -> isize {
+    if on_windows() { windows.each_root(visit) } else { -38 }
+}
+
 pub fn each_interface(visit: fn(InterfaceFacts)) -> isize {
+    if on_windows() { return interfaces_on_windows(visit) }
     const LINKS: u32 = 18
     const ADDRESSES: u32 = 22
     if on_macos() { return interfaces_on_macos(visit) }
@@ -3189,6 +3267,7 @@ pub fn accept_at_once(fd: usize, name: usize, len: usize, flags: usize) -> isize
 
 @inline
 pub fn connect_at_once(fd: usize, name: usize, len: usize) -> isize {
+    if on_windows() { return windows.connect_at_once(fd, name, len) }
     if on_macos() {
         short(c_call("connect", fd, name, len, 0, 0, 0))
     } else {
@@ -3270,6 +3349,7 @@ use std.intrinsics.fn_addr
 use std.task.{on_own_stack, stands_on_own_stack}
 
 pub fn place_of_roots(turn: usize) -> Option<str> {
+    if on_windows() { return None }
     if on_macos() { return if turn == 0 { Some("/etc/ssl/cert.pem") } else { None } }
     match turn {
         0 => Some("/etc/ssl/certs/ca-certificates.crt")

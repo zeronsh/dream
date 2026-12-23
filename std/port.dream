@@ -6,6 +6,7 @@ use std.windows
 pub const STARTED: isize = 1 << 62
 const MOST_AT_ONCE: usize = 1 << 20
 const NAMES_AT_ACCEPT: usize = 44
+const LOCAL_NAME_AT_ACCEPT: usize = 128
 const CUT_OFF: usize = 0x20
 
 @sealed
@@ -107,16 +108,28 @@ pub fn length_of_message(at: usize) -> usize {
 }
 
 fn start_accepting(fd: usize, op: ptr<Operation>) -> isize {
-    let socket = sys.create_socket(!windows.is_ipv6(fd), 1)
+    let is_local = windows.is_local(fd)
+    let socket = if is_local {
+        sys.create_local_socket(1)
+    } else {
+        sys.create_socket(!windows.is_ipv6(fd), 1)
+    }
     if socket < 0 { return socket }
+    let size = if is_local { LOCAL_NAME_AT_ACCEPT } else { NAMES_AT_ACCEPT }
+    let names = if is_local {
+        windows.give(2 * LOCAL_NAME_AT_ACCEPT)
+    } else {
+        addr_of(op.place().names).address()
+    }
+    if is_local { addr_of(op.place().names).cast<usize>().store(names) }
     addr_of(op.place().socket).store(socket as usize)
     let ok = windows_call("AcceptEx@mswsock", [
         fd,
         socket as usize,
-        addr_of(op.place().names).address(),
+        names,
         0,
-        NAMES_AT_ACCEPT,
-        NAMES_AT_ACCEPT,
+        size,
+        size,
         addr_of(op.place().flags).address(),
         op.address()
     ])
@@ -128,17 +141,20 @@ fn accepted(fd: usize, op: ptr<Operation>, result: isize) -> isize {
     const GONE_ALREADY: isize = -104
     if result == STARTED { return result }
     let socket = op.peek().socket
+    let is_local = windows.is_local(fd)
+    if is_local { windows.give_back(addr_of(op.place().names).cast<usize>().load()) }
     if result < 0 {
         sys.close(socket)
         return if result == GONE_ALREADY { sys.aborted() } else { result }
     }
     let listener = [fd]
     windows.choose(socket, 0xffff, TAKES_AFTER_LISTENER, slice_ptr(listener).address(), 8)
-    windows.choose_no_delay(socket)
+    if !is_local { windows.choose_no_delay(socket) }
     socket as isize
 }
 
 fn start_connecting(fd: usize, request: Request, op: ptr<Operation>) -> isize {
+    if windows.is_local(fd) { return windows.connect_at_once(fd, request.at, request.extra) }
     let code = windows.connect_function(fd)
     if code == 0 { return -95 }
     let any = [sys.name_start(!windows.is_ipv6(fd)), 0, 0, 0]

@@ -3,6 +3,8 @@ use std.process.OsProc
 use std.task.TaskIo
 use std.time.{millis, seconds}
 
+fn on_windows() -> bool { OsFs {}.exists("C:/Windows") }
+
 fn bytes_of(size: usize) -> Vec<u8>
     needs Alloc
 {
@@ -13,7 +15,7 @@ test "temporary folders are for us alone, never the same and gone afterwards" {
     provide Fs = OsFs {}
     let (a, b) = Fs.with_temporary_dir(|a| {
         let b = Fs.with_temporary_dir(|b| {
-            expect a != b && Fs.info(a)?.mode == 0o700
+            expect a != b && Fs.info(a)?.mode == if on_windows() { 0o755 } else { 0o700 }
             Fs.write_text("{b}/x", "1")?
             b.to_string()
         })?
@@ -37,7 +39,7 @@ test "a temporary file has no name" {
     var read = [0u8; 16]
     expect Fs.read_from(file, 0, mut read)? == 6 && read[..6] == b"hidden"
     let info = Fs.info_of(file)?
-    expect info.links == 0 && info.mode & 0o77 == 0
+    expect info.links == 0 && (info.mode & 0o77 == 0 || on_windows())
 }
 
 test "replacing keeps the permissions, follows links and leaves nothing behind" {
@@ -47,17 +49,21 @@ test "replacing keeps the permissions, follows links and leaves nothing behind" 
         Fs.replace(path, b"one")?
         expect Fs.read_text(path)? == "one"
         Fs.set_mode(path, 0o640)?
-        Fs.create_link(link, "settings")?
-        Fs.replace(link, b"two")?
-        expect Fs.read_text(path)? == "two" && Fs.info(path)?.mode == 0o640
-        expect Fs.read_link(link)? == "settings"
+        let has_links = try Fs.create_link(link, "settings") is Ok(_)
+        expect has_links || on_windows()
+        let private = if on_windows() { 0o644u32 } else { 0o640 }
+        Fs.replace(if has_links { link } else { path }, b"two")?
+        expect Fs.read_text(path)? == "two" && Fs.info(path)?.mode == private
+        if has_links { expect Fs.read_link(link)? == "settings" }
         let failing = try Fs.replace_with(path, |file| {
             Fs.write_all(file, b"three")?
-            expect Fs.read_text(path)? == "two" && Fs.info_of(file)?.mode == 0o600
+            expect Fs.read_text(path)? == "two" &&
+                Fs.info_of(file)?.mode == if on_windows() { 0o644 } else { 0o600 }
             fail IoError.TimedOut
         })
         expect failing is Err(TimedOut)
-        expect Fs.list(root)? == ["link", "settings"] && Fs.read_text(path)? == "two"
+        expect Fs.list(root)?.join(" ") == if has_links { "link settings" } else { "settings" }
+        expect Fs.read_text(path)? == "two"
         let long = "n".repeat(255)
         Fs.replace("{root}/{long}", b"x")?
         expect Fs.read_text("{root}/{long}")? == "x"
@@ -121,7 +127,7 @@ test "holes take no space and are skipped" {
         expect Fs.read_from(file, 5000, mut read)? == 32 && read.iter().all(|b| b == 0)
         if Fs.next_data(file, 4096)? is Some((start, end)) {
             expect start <= 201 * 4096 && end <= 1048576 && start < end
-            if Fs.info_of(file)?.space() < 1048576 { expect start == 201 * 4096 }
+            if Fs.info_of(file)?.space() < 1048576 && !on_windows() { expect start == 201 * 4096 }
         }
         expect Fs.next_data(file, 1048576)? is None
     })?
@@ -142,9 +148,12 @@ test "copies are whole, keep the mode and never empty their source" {
         expect Fs.load(to)? == b"short"
         Fs.remove(to)?
         Fs.copy(from, to)?
-        expect Fs.info(to)?.mode == 0o700
-        Fs.create_link("{root}/same", "from")?
-        Fs.copy(from, "{root}/same")?
+        expect Fs.info(to)?.mode == if on_windows() { 0o644 } else { 0o700 }
+        if try Fs.create_link("{root}/same", "from") is Ok(_) {
+            Fs.copy(from, "{root}/same")?
+        } else {
+            expect on_windows()
+        }
         Fs.copy(from, from)?
         expect Fs.load(from)? == b"short"
         expect try Fs.copy(root, to) is Err(IsADirectory)
@@ -190,8 +199,12 @@ test "space, owners and names that are free" {
         Fs.write_text(a, "a")?
         Fs.write_text(b, "b")?
         let info = Fs.info(a)?
-        Fs.set_owner(a, None, Some(info.group))?
-        Fs.set_owner(a, Some(info.owner))?
+        if on_windows() {
+            expect try Fs.set_owner(a, None, Some(info.group)) is Err(NotSupported)
+        } else {
+            Fs.set_owner(a, None, Some(info.group))?
+            Fs.set_owner(a, Some(info.owner))?
+        }
         if info.owner != 0 { expect try Fs.set_owner(a, Some(0)) is Err(PermissionDenied) }
         expect try Fs.rename_to_free(a, b) is Err(AlreadyExists)
         expect Fs.read_text(b)? == "b"

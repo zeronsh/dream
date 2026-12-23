@@ -35,8 +35,8 @@ const ONLY_READ: u32 = 1
 const ATTRIBUTES_ONLY: usize = 0x10_0080
 const TO_DELETE: usize = 0x11_0000
 const TO_READ: usize = 0x12_0089
-const TO_WRITE: usize = 0x12_0116
-const TO_APPEND: usize = 0x12_0114
+const TO_WRITE: usize = 0x12_0196
+const TO_APPEND: usize = 0x12_0194
 const SHARED_WITH_ALL: usize = 7
 const OPEN: usize = 1
 const CREATE: usize = 2
@@ -959,7 +959,7 @@ pub fn close(fd: usize) -> isize {
 const HIGHEST_FILE: usize = 1 << 24
 const IS_SOCKET: u32 = 1
 const IS_IPV6: u32 = 2
-const NEVER_WAITS: u32 = 4
+const IS_LOCAL: u32 = 4
 const FIRST_OF_PORT: u32 = 8
 
 fn facts_of_file(fd: usize) -> ptr<u32> {
@@ -983,6 +983,9 @@ fn net_error() -> isize { error_of(windows_call("WSAGetLastError@ws2_32", []) as
 @internal
 pub fn is_ipv6(fd: usize) -> bool { atomic_load(facts_of_file(fd)) & IS_IPV6 != 0 }
 
+@internal
+pub fn is_local(fd: usize) -> bool { atomic_load(facts_of_file(fd)) & IS_LOCAL != 0 }
+
 fn start_sockets() -> isize {
     let is_ready = word_of_process(SOCKETS_READY)
     if atomic_load(is_ready) != 0 { return 0 }
@@ -993,16 +996,18 @@ fn start_sockets() -> isize {
     0
 }
 
-pub fn create_socket(v4: bool, kind: usize) -> isize {
+pub fn create_local_socket(kind: usize) -> isize {
+    const LOCAL: usize = 1
+    const STREAM: usize = 1
+    if kind & 15 != STREAM { return NOT_SUPPORTED }
+    open_socket(LOCAL, STREAM, IS_SOCKET | IS_LOCAL)
+}
+
+fn open_socket(family: usize, kind: usize, facts: u32) -> isize {
     const OVERLAPPING_AND_OWN: usize = 0x81
     const NO_SOCKET: isize = -1
-    const DATAGRAMS: usize = 2
-    const ONLY_IPV6: usize = 27
-    const REPORTS_RESETS: usize = 0x9800_000c
     let ready = start_sockets()
     if ready < 0 { return ready }
-    let kind = kind & 15
-    let family = if v4 { 2usize } else { 23 }
     let socket = windows_call("WSASocketW@ws2_32", [family, kind, 0, 0, 0, OVERLAPPING_AND_OWN])
     if socket == NO_SOCKET { return net_error() }
     let fd = socket as usize
@@ -1010,7 +1015,19 @@ pub fn create_socket(v4: bool, kind: usize) -> isize {
         windows_call("closesocket@ws2_32", [fd])
         return -24
     }
-    atomic_store(facts_of_file(fd), IS_SOCKET | if v4 { 0 } else { IS_IPV6 })
+    atomic_store(facts_of_file(fd), facts)
+    socket
+}
+
+pub fn create_socket(v4: bool, kind: usize) -> isize {
+    const DATAGRAMS: usize = 2
+    const ONLY_IPV6: usize = 27
+    const REPORTS_RESETS: usize = 0x9800_000c
+    let kind = kind & 15
+    let socket =
+        open_socket(if v4 { 2 } else { 23 }, kind, IS_SOCKET | if v4 { 0 } else { IS_IPV6 })
+    if socket < 0 { return socket }
+    let fd = socket as usize
     let off = [0u32]
     if !v4 { choose(fd, 41, ONLY_IPV6, slice_ptr(off).address(), 4) }
     if kind == DATAGRAMS { change_socket(fd, REPORTS_RESETS, slice_ptr(off).address(), 4) }
@@ -1820,9 +1837,13 @@ impl Known {
         const LINK: u64 = 0o120777
         const PLAIN: u64 = 0o100644
         const WRITING: u64 = 0o222
-        const CHARACTERS: u64 = 0o020666
+        const SOCKET: u64 = 0o140666
+        const TAG_OF_SOCKET: u32 = 0x8000_0023
         if self.words[9] != 0 { return self.words[9] }
         if self.is_link() { return LINK }
+        if self.attributes() & POINTS_ELSEWHERE != 0 && self.tag() == TAG_OF_SOCKET {
+            return SOCKET
+        }
         let mode = if self.attributes() & A_FOLDER != 0 { FOLDER } else { PLAIN }
         if self.attributes() & ONLY_READ != 0 && mode == PLAIN { mode & ~WRITING } else { mode }
     }
@@ -2491,12 +2512,14 @@ struct Child {
 fn child_at(at: usize) -> Child { int_to_ptr<Child>(at).load() }
 pub fn id_of_child(child: usize) -> u32 { child_at(child).id as u32 }
 
-fn give(bytes: usize) -> usize {
+@internal
+pub fn give(bytes: usize) -> usize {
     let heap = windows_call("GetProcessHeap@kernel32", []) as usize
     windows_call("HeapAlloc@kernel32", [heap, 0, bytes]) as usize
 }
 
-fn give_back(at: usize) {
+@internal
+pub fn give_back(at: usize) {
     let heap = windows_call("GetProcessHeap@kernel32", []) as usize
     windows_call("HeapFree@kernel32", [heap, 0, at])
 }
@@ -3610,4 +3633,221 @@ pub fn forget_changes(at: usize, is_listening: bool) {
     }
     close(folder)
     unmap(at)
+}
+
+@internal
+pub fn connect_at_once(fd: usize, name: usize, len: usize) -> isize {
+    done_on_net(windows_call("connect@ws2_32", [fd, name, len]))
+}
+
+pub fn socket_pair(ends: ptr<i32>) -> isize {
+    const NOT_SHARED: usize = 0xffff_fffb
+    const LOOPBACK: u64 = 0x0100_007f_0000_0002
+    let door = create_socket(true, 1)
+    if door < 0 { return door }
+    let door = door as usize
+    let alone = [1u32]
+    choose(door, 0xffff, NOT_SHARED, slice_ptr(alone).address(), 4)
+    var name = [LOOPBACK, 0]
+    let at = addr_of_mut(mut name)
+    let size = [16u32]
+    let len = slice_ptr(size).address()
+    var result = bind(door, at.address(), 16)
+    if result == 0 { result = listen(door) }
+    if result == 0 { result = name_of_socket(door, false, at.address(), len) }
+    let near = if result == 0 { create_socket(true, 1) } else { result }
+    if near >= 0 {
+        result = connect_at_once(near as usize, at.address(), 16)
+        if result == 0 { result = name_of_socket(near as usize, false, at.address(), len) }
+        while result == 0 {
+            var from = [0u64; 2]
+            let caller = addr_of_mut(mut from)
+            let far = windows_call("accept@ws2_32", [door, caller.address(), len])
+            if far == -1 {
+                result = net_error()
+                break
+            }
+            atomic_store(facts_of_file(far as usize), IS_SOCKET)
+            if caller.load()[0] == at.load()[0] {
+                choose_no_delay(near as usize)
+                choose_no_delay(far as usize)
+                ends.store(near as i32)
+                ends.add(1).store(far as i32)
+                break
+            }
+            close(far as usize)
+        }
+        if result < 0 { close(near as usize) }
+    }
+    close(door)
+    min(result, 0)
+}
+
+pub fn each_interface(visit: fn([u8], [u32; 4], Option<[u8; 6]>, usize, u8)) -> isize {
+    const ONLY_ADDRESSES: usize = 14
+    const TOO_LITTLE: u32 = 111
+    const NOTHING_FOUND: u32 = 232
+    const LOOPBACK: u32 = 24
+    var size = [0x8000u32, 0]
+    let into = addr_of_mut(mut size)
+    loop {
+        let bytes = into.load()[0] as usize
+        let room = map_private(bytes)
+        if room < 0 { return room }
+        let first = room as usize
+        let code = windows_call("GetAdaptersAddresses@iphlpapi", [
+            0,
+            ONLY_ADDRESSES,
+            0,
+            first,
+            into.address()
+        ]) as u32
+        if code == TOO_LITTLE {
+            unmap(first)
+            continue
+        }
+        if code != 0 {
+            unmap(first)
+            return if code == NOTHING_FOUND { 0 } else { error_of(code) }
+        }
+        var at = first
+        while at != 0 {
+            let words = int_to_ptr<usize>(at)
+            let halves = int_to_ptr<u32>(at)
+            let name = int_to_ptr<u16>(words.add(9).load())
+            var count = 0usize
+            while count < 256 && name.add(count).load() != 0 { count += 1 }
+            var text = [0u8; 768]
+            let place = addr_of_mut(mut text).cast<u8>()
+            let named = slice_from_raw(place, narrow(name, count, place))
+            let number = halves.add(1).load()
+            let is_loopback = halves.add(25).load() == LOOPBACK
+            let facts = [
+                if number != 0 { number } else { halves.add(27).load() },
+                (halves.add(26).load() == 1) as u32 | if is_loopback { 8 } else { 0 },
+                halves.add(24).load(),
+                0
+            ]
+            let hardware = if halves.add(22).load() == 6 {
+                Some(int_to_ptr<[u8; 6]>(at + 80).load())
+            } else {
+                None
+            }
+            visit(named, facts, hardware, 0, 0)
+            var address = words.add(3).load()
+            while address != 0 {
+                let about = int_to_ptr<usize>(address)
+                visit(named, facts, None, about.add(2).load(), int_to_ptr<u8>(address + 56).load())
+                address = about.add(1).load()
+            }
+            at = words.add(1).load()
+        }
+        unmap(first)
+        return 0
+    }
+}
+
+pub fn each_root(visit: fn([u8])) -> isize {
+    const THE_SAME: usize = 0xd_0000
+    let (trusted, refused) = ([82u16, 79, 79, 84, 0], b"D\0i\0s\0a\0l\0l\0o\0w\0e\0d\0\0\0")
+    let store = windows_call("CertOpenSystemStoreW@crypt32", [0, slice_ptr(trusted).address()])
+    if store == 0 { return last_error() }
+    let bad = windows_call("CertOpenSystemStoreW@crypt32", [0, slice_ptr(refused).address()])
+    var at = 0usize
+    loop {
+        at = windows_call("CertEnumCertificatesInStore@crypt32", [store as usize, at]) as usize
+        if at == 0 { break }
+        if bad != 0 {
+            let found = windows_call("CertFindCertificateInStore@crypt32", [
+                bad as usize,
+                1,
+                0,
+                THE_SAME,
+                at,
+                0
+            ])
+            if found != 0 {
+                windows_call("CertFreeCertificateContext@crypt32", [found as usize])
+                continue
+            }
+        }
+        let size = int_to_ptr<u32>(at + 16).load() as usize
+        visit(slice_from_raw(int_to_ptr<u8>(int_to_ptr<usize>(at + 8).load()), size))
+    }
+    if bad != 0 { windows_call("CertCloseStore@crypt32", [bad as usize, 0]) }
+    windows_call("CertCloseStore@crypt32", [store as usize, 0])
+    0
+}
+
+const USER_OF_TOKEN: usize = 1
+const GROUPS_OF_TOKEN: usize = 2
+const GROUP_OF_TOKEN: usize = 5
+
+fn number_of_account_at(account: usize) -> u32 {
+    let count = int_to_ptr<u8>(account + 1).load() as usize
+    if count == 0 { return 0 }
+    int_to_ptr<u32>(account + 8 + (count - 1) * 4).load()
+}
+
+fn ask_token(what: usize, into: usize, room: usize) -> isize {
+    const TO_ASK: usize = 8
+    var token = [0usize; 2]
+    let at = addr_of_mut(mut token)
+    let result =
+        done(windows_call("OpenProcessToken@advapi32", [THIS_PROCESS, TO_ASK, at.address()]))
+    if result < 0 { return result }
+    let held = at.load()[0]
+    let answer = done(windows_call("GetTokenInformation@advapi32", [
+        held,
+        what,
+        into,
+        room,
+        at.address() + 8
+    ]))
+    close(held)
+    answer
+}
+
+fn own_account(what: usize) -> u32 {
+    var about: [u64; 32] = blank()
+    let at = addr_of_mut(mut about).address()
+    if ask_token(what, at, 256) < 0 { return 0xffff_ffff }
+    number_of_account_at(int_to_ptr<usize>(at).load())
+}
+
+pub fn own_user() -> u32 { own_account(USER_OF_TOKEN) }
+
+pub fn own_group() -> u32 { own_account(GROUP_OF_TOKEN) }
+
+pub fn own_groups(into: ptr<u32>, most: usize) -> isize {
+    const ROOM: usize = 65536
+    let room = map_private(ROOM)
+    if room < 0 { return room }
+    let result = ask_token(GROUPS_OF_TOKEN, room as usize, ROOM)
+    let count = int_to_ptr<u32>(room as usize).load() as usize
+    if result == 0 && most > 0 {
+        for i in 0..min(count, most) {
+            let account = int_to_ptr<usize>(room as usize + 8 + i * 16).load()
+            into.add(i).store(number_of_account_at(account))
+        }
+    }
+    unmap(room as usize)
+    if result < 0 {
+        result
+    } else if most > 0 && count > most {
+        NOT_VALID
+    } else {
+        count as isize
+    }
+}
+
+pub fn own_name(into: usize, room: usize) -> isize {
+    const MOST_UNITS: usize = 257
+    var units: [u16; MOST_UNITS] = blank()
+    var count = [MOST_UNITS as u32]
+    let at = addr_of_mut(mut units).cast<u16>()
+    let size = addr_of_mut(mut count)
+    let result = done(windows_call("GetUserNameW@advapi32", [at.address(), size.address()]))
+    if result < 0 { return result }
+    narrow_path(at, size.load()[0] as usize - 1, into, room)
 }

@@ -1,5 +1,5 @@
 use std.intrinsics.{addr_of_mut, int_to_ptr, on_macos, slice_ptr, on_windows}
-use std.os.{IoError, OsFs, check}
+use std.os.{IoError, OsEnv, OsFs, check}
 use std.rt.c_str
 use std.sys
 
@@ -63,6 +63,7 @@ impl Users for OsUsers {
         fails IoError
     {
         if on_macos() { return user_of_macos(0, id as usize)? }
+        if on_windows() { return this_user(|u| u.id == id)? }
         user_in(file("/etc/passwd")?, |u| u.id == id)
     }
     fn user_named(self, name: str) -> Option<User>
@@ -70,12 +71,14 @@ impl Users for OsUsers {
         fails IoError
     {
         if on_macos() { return user_of_macos(1, slice_ptr("{name}\0".bytes()).address())? }
+        if on_windows() { return this_user(|u| u.name == name)? }
         user_in(file("/etc/passwd")?, |u| u.name == name)
     }
     fn group(self, id: u32) -> Option<Group>
         needs Alloc
         fails IoError
     {
+        if on_windows() { fail NotSupported }
         if on_macos() { return group_of_macos(2, id as usize)? }
         group_in(file("/etc/group")?, |g| g.id == id)
     }
@@ -83,9 +86,30 @@ impl Users for OsUsers {
         needs Alloc
         fails IoError
     {
+        if on_windows() { fail NotSupported }
         if on_macos() { return group_of_macos(3, slice_ptr("{name}\0".bytes()).address())? }
         group_in(file("/etc/group")?, |g| g.name == name)
     }
+}
+
+fn this_user(is_wanted: fn(User) -> bool) -> Option<User>
+    needs Alloc
+    fails IoError
+{
+    var name = [0u8; 1024]
+    let size = check(sys.own_name_on_windows(addr_of_mut(mut name).address(), 1024))?
+    let env = OsEnv {}
+    let folder = env.get("USERPROFILE").or("").replace("\\", "/")
+    let user = User {
+        id: sys.own_user(),
+        name: String.from_utf8_lossy(name[..size].to_vec()),
+        group: sys.own_group(),
+        about: String.new(),
+        home: move folder,
+        shell: String.new()
+    }
+    if is_wanted(user) { return Some(move user) }
+    fail NotSupported
 }
 
 struct Entry {
@@ -199,6 +223,16 @@ test "entries of users and groups" {
     let groups = "wheel:x:10:ann,bob\nempty:x:11:\n"
     expect group_in(groups, |g| g.id == 10).unwrap().members == ["ann", "bob"]
     expect group_in(groups, |g| g.name == "empty").unwrap().members.len == 0
+}
+
+test "who runs a program on Windows" {
+    if !on_windows() { return }
+    provide Users = OsUsers {}
+    let me = Users.user(Users.me())?.unwrap()
+    expect me.id == Users.me() && me.id > 0 && me.name != "" && me.home.contains(":/")
+    expect Users.user_named(me.name)? == Some(move me)
+    expect Users.my_groups()?.len > 1
+    expect try Users.user_named("nobody has such a name") is Err(NotSupported)
 }
 
 test "root exists and we have a number and groups" {

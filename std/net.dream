@@ -427,7 +427,7 @@ fn is_left_behind(name: LocalName) -> bool {
     let into = addr_of_mut(mut stat)
     if sys.describe_entry(sys.HERE, name.path(), into.address()) < 0 { return false }
     if sys.mode_of(into.load()) >> 12 & 15 != SOCKETS { return false }
-    let fd = sys.create_local_socket(DATAGRAMS)
+    let fd = sys.create_local_socket(if on_windows() { STREAM } else { DATAGRAMS })
     if fd < 0 { return false }
     defer sys.close(fd as usize)
     let result = sys.connect_at_once(fd as usize, name.address(), name.len)
@@ -527,7 +527,7 @@ fn note_interface(mut found: Vec<Interface>, facts: sys.InterfaceFacts)
     var place = found.len
     for i in 0..found.len { if found[i].number == facts.number { place = i } }
     if place == found.len {
-        let end = facts.name.iter().position(|b| b == 0).or(16)
+        let end = facts.name.iter().position(|b| b == 0).or(facts.name.len)
         found.push(Interface {
             name: String.from_utf8_lossy(facts.name[..end].to_vec()),
             number: facts.number,
@@ -733,7 +733,9 @@ impl Net for OsNet {
             sys.remove(name.path())
             bound = sys.bind(fd, name.address(), name.len)
         }
-        if bound == 0 && permissions != 0o777 { bound = sys.set_mode(name.path(), permissions) }
+        if bound == 0 && permissions != 0o777 && !on_windows() {
+            bound = sys.set_mode(name.path(), permissions)
+        }
         if bound == 0 { bound = sys.listen(fd) }
         if bound < 0 { blame(path.bytes(), IoError.from_errno(-bound as i32)) }
         end_on_failure(fd, bound)?
@@ -760,7 +762,11 @@ impl Net for OsNet {
         fails IoError
     {
         var ends = [0i32; 2]
-        checked(sys.socket_pair(addr_of_mut(mut ends).address()))?
+        checked(if on_windows() {
+            windows.socket_pair(addr_of_mut(mut ends).cast<i32>())
+        } else {
+            sys.socket_pair(addr_of_mut(mut ends).address())
+        })?
         (Socket { fd: ends[0] }, Socket { fd: ends[1] })
     }
     fn peer(self, socket: Socket) -> Peer
@@ -774,6 +780,7 @@ impl Net for OsNet {
         needs Io
         fails IoError
     {
+        if on_windows() { fail NotSupported }
         Io.start()
         let part = [slice_ptr(note).address(), note.len]
         var control = [0u64; 3]
@@ -796,6 +803,7 @@ impl Net for OsNet {
         needs Io
         fails IoError
     {
+        if on_windows() { fail NotSupported }
         Io.start()
         let part = [slice_ptr(note).address(), note.len]
         var control = [0u64; 3]

@@ -3,7 +3,8 @@ use std.calendar.seconds_of
 use std.curve25519.{ed25519_public, ed25519_sign, ed25519_verify}
 use std.digest.{Digest, HashKind}
 use std.nist.NistCurve
-use std.os.IoError
+use std.intrinsics.on_windows
+use std.os.{IoError, check}
 use std.rand.Random
 use std.rsa.{Padding, RsaPublic, RsaSecret}
 use std.sys
@@ -565,6 +566,11 @@ impl Roots {
         needs Fs, Alloc
         fails IoError
     {
+        if on_windows() {
+            var roots = Roots.new()
+            check(sys.each_root(|der| roots.add(der)))?
+            return if roots.list.len > 0 { roots } else { fail NotFound }
+        }
         var turn = 0usize
         while sys.place_of_roots(turn) is Some(path) {
             turn += 1

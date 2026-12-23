@@ -5,11 +5,13 @@ use std.process.OsProc
 use std.task.TaskIo
 use std.time.{millis, seconds}
 
+fn on_windows() -> bool { OsFs {}.exists("C:/Windows") }
+
 fn greet(listener: Listener, path: str)
     needs Net, Io, Fs
     fails IoError
 {
-    expect Fs.info(path)?.mode == 0o600
+    if !on_windows() { expect Fs.info(path)?.mode == 0o600 }
     expect try Net.listen_at(path) is Err(AddressInUse)
     Io.both(
         || {
@@ -18,8 +20,12 @@ fn greet(listener: Listener, path: str)
             var block = [0u8; 16]
             let n = Net.read(far, mut block)?
             Net.write_all(far, block[..n])?
-            let peer = Net.peer(far)?
-            expect peer.process == None || peer.process == Some(OsProc {}.id())
+            if on_windows() {
+                expect try Net.peer(far) is Err(NotSupported)
+            } else {
+                let peer = Net.peer(far)?
+                expect peer.process == None || peer.process == Some(OsProc {}.id())
+            }
         },
         || {
             let near = Net.connect_at(path)?
@@ -82,6 +88,10 @@ test "an open file goes to another process" {
     let passed = try Net.pass(near, file, b"take this")
     Fs.close(move file)
     written?
+    if on_windows() {
+        expect passed is Err(NotSupported)
+        return
+    }
     passed?
     var note = [0u8; 32]
     let (n, got) = Net.take_passed(far, mut note)?
@@ -121,11 +131,12 @@ test "settings of sockets" {
             LingerFor(Some(seconds(1))),
             LingerFor(None),
             SendRoom(50000),
-            Hops(9),
-            Class(16)
+            Hops(9)
         ] {
             Net.set(Stream(socket), setting)?
         }
+        let class = try Net.set(Stream(socket), Class(16))
+        expect if on_windows() { class is Err(NotSupported) } else { class is Ok(_) }
         expect try Net.set(Stream(socket), MulticastFrom(9999999)) is Err(_)
     }
 }
@@ -222,7 +233,8 @@ test "a file goes nowhere when nobody listens any more" {
     Net.close(move far)
     let sent = try Net.send_file(near, file, 0, 100000)
     Net.close(move near)
-    expect sent is Err(BrokenPipe)
+    expect sent is Err(BrokenPipe) || on_windows() && sent is Err(ConnectionReset)
+    if on_windows() { return }
     provide Proc = OsProc {}
     let child = Proc.run(["sh", "-c", "kill -PIPE $$; echo no"])?
     expect child.ending is Signal(13) && child.out == ""
