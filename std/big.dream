@@ -13,6 +13,7 @@ pub struct Natural {
 const TEXT_IN_HALVES: usize = 30
 const PARSE_IN_HALVES: usize = 60
 const GCD_IN_HALVES: usize = 150
+const WIDE_TURN: usize = 64
 const HALVES_BY_WORDS: usize = 4800
 
 @noinline
@@ -1337,15 +1338,22 @@ struct Turn {
     odd: bool
 }
 
-fn turn_of(top: (u64, u64)) -> Turn {
-    let (high, low) = top
-    var (x, y) = (high, low)
+fn turn_of_one(top: (u64, u64, u64, u64)) -> Turn {
+    var (x, y) = (top.0, top.2)
     var (a, b, c, d) = (1u64, 0u64, 0u64, 1u64)
     var odd = false
     while y >= 1 << 32 {
-        let q = x / y
-        let r = x - q * y
-        if q >= 1 << 31 { break }
+        var q = 1u64
+        var r = x - y
+        while q < 4 && r >= y {
+            r -= y
+            q += 1
+        }
+        if r >= y {
+            q = x / y
+            r = x - q * y
+            if q >= 1 << 31 { break }
+        }
         let (e, f) = (a + q * c, b + q * d)
         if e >= 1 << 31 || f >= 1 << 31 { break }
         x = y
@@ -1359,22 +1367,74 @@ fn turn_of(top: (u64, u64)) -> Turn {
     Turn { a, b, c, d, odd }
 }
 
-@checked
-fn tops(u: [u64], v: [u64]) -> (u64, u64)
-    requires u.len >= 2 && v.len <= u.len
-{
-    let n = u.len
-    let shift = u[n - 1].leading_zeros()
-    let high = u[n - 1] <<% shift | if shift == 0 { 0 } else { u[n - 2] >> 64 - shift }
-    let m = v.len
-    let low = if m == n {
-        v[n - 1] <<% shift | if shift == 0 { 0 } else { v[n - 2] >> 64 - shift }
-    } else if m == n - 1 && shift > 0 {
-        v[m - 1] >> 64 - shift
-    } else {
-        0
+fn turn_for(n: usize, top: (u64, u64, u64, u64)) -> Turn { if n >= WIDE_TURN { turn_of(top) } else { turn_of_one(top) } }
+
+fn turn_of(top: (u64, u64, u64, u64)) -> Turn {
+    var (xh, xl, yh, yl) = top
+    var (a, b, c, d) = (1u64, 0u64, 0u64, 1u64)
+    var odd = false
+    while yh >= 2 {
+        let (l, f) = xl.borrowing_sub(yl, false)
+        var (rh, low) = (xh - yh - f as u64, l)
+        var q = 1u64
+        while q < 4 && (rh > yh || rh == yh && low >= yl) {
+            let (e, f) = low.borrowing_sub(yl, false)
+            rh = rh - yh - f as u64
+            low = e
+            q += 1
+        }
+        if rh > yh || rh == yh && low >= yl {
+            let guess = (rh as f64 * 18446744073709551616.0 + low as f64) / (yh as f64 * 18446744073709551616.0 + yl as f64)
+            if guess >= 1099511627776.0 { break }
+            var p = guess as u64
+            loop {
+                let (l0, h0) = p.mul_full(yl)
+                let (l1, h1) = p.mul_full(yh)
+                let (w1, c1) = h0.carrying_add(l1, false)
+                if h1 == 0 && !c1 && (w1 < rh || w1 == rh && l0 <= low) { break }
+                p -= 1
+            }
+            let (l0, h0) = p.mul_full(yl)
+            let (e, under) = low.borrowing_sub(l0, false)
+            rh = rh -% (h0 +% p *% yh) -% under as u64
+            low = e
+            q += p
+            while rh > yh || rh == yh && low >= yl {
+                let (e, f) = low.borrowing_sub(yl, false)
+                rh = rh - yh - f as u64
+                low = e
+                q += 1
+            }
+        }
+        if rh < 2 { break }
+        let (e, f) = (a + q * c, b + q * d)
+        xh = yh
+        xl = yl
+        yh = rh
+        yl = low
+        a = c
+        b = d
+        c = e
+        d = f
+        odd = !odd
     }
-    (high, low)
+    Turn { a, b, c, d, odd }
+}
+
+fn word_at(a: [u64], i: usize, below: usize) -> u64 { if i >= below && i - below < a.len { a[i - below] } else { 0 } }
+
+fn top_of(a: [u64], n: usize, shift: u32) -> (u64, u64) {
+    let (x2, x1, x0) = (word_at(a, n + 1, 2), word_at(a, n + 1, 3), word_at(a, n + 1, 4))
+    if shift == 0 { return (x2, x1) }
+    (x2 << shift | x1 >> 64 - shift, x1 << shift | x0 >> 64 - shift)
+}
+
+fn tops(u: [u64], v: [u64]) -> (u64, u64, u64, u64) {
+    let n = u.len
+    let shift = if n == 0 { 0 } else { u[n - 1].leading_zeros() }
+    let (xh, xl) = top_of(u, n, shift)
+    let (yh, yl) = top_of(v, n, shift)
+    (xh, xl, yh, yl)
 }
 
 struct Matrix {
@@ -1455,7 +1515,7 @@ fn halved_by_words(a: Natural, b: Natural, s: usize) -> Halved
     loop {
         if v.bit_length() > s + 96 {
             let n = u.far.len
-            let w = turn_of(tops(u.far, v.limbs()))
+            let w = turn_for(n, tops(u.far, v.limbs()))
             if w.b != 0 {
                 v.far.resize(n, 0)
                 if turned_both(mut x[..n + 1], mut y[..n + 1], u.far, v.far, w) {
@@ -1588,7 +1648,7 @@ impl Natural {
         var t: Vec<u64> = [0; u.limbs().len + 1]
         while v.far.len > 0 {
             let n = u.far.len
-            let w = turn_of(tops(u.far, v.limbs()))
+            let w = turn_for(n, tops(u.far, v.limbs()))
             if w.b == 0 {
                 let r = u % v
                 u = move v
@@ -1753,7 +1813,7 @@ fn extended(a: Natural, b: Natural) -> (Natural, Natural, bool)
     }
     while f.v.far.len > 0 {
         let n = f.u.far.len
-        let w = turn_of(tops(f.u.far, f.v.limbs()))
+        let w = turn_for(n, tops(f.u.far, f.v.limbs()))
         if w.b == 0 {
             f.divided()
             continue
