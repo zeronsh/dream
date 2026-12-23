@@ -4,9 +4,13 @@ pub const PLACES: usize = 0x0800_0000
 
 pub const BLOCKS: usize = 0x0100_0000
 
+pub const WIDEST: i32 = LIMIT / 2
+
 pub const PULL: i32 = 1000
 
 pub const ALL_GAPS: i64 = PLACES as i64 * LIMIT as i64
+
+pub const ALL_EDGES: i64 = ALL_GAPS + 2 * LIMIT as i64
 
 @derive(Eq)
 pub enum Kids { Row, Column }
@@ -21,24 +25,89 @@ pub struct Span {
 }
 
 @derive(Eq)
+pub struct Size {
+    width: i32
+    height: i32
+
+    invariant 0 <= width && width <= WIDEST && 0 <= height && height <= WIDEST
+}
+
+pub const NOTHING: Size = Size { width: 0, height: 0 }
+
+@derive(Eq)
+pub enum Place { Start, Center, End }
+
+@derive(Eq)
 pub struct Style {
     width: Span
     height: Span
+    words: Size
+    margin: i32
     padding: i32
     gap: i32
     kids: Kids
+    along: Place
+    across: Place
 
-    invariant 0 <= padding && padding <= LIMIT / 2 && 0 <= gap && gap <= LIMIT
+    invariant width.most <= WIDEST && height.most <= WIDEST
+    invariant 0 <= margin &&
+        margin <= WIDEST / 2 &&
+        0 <= padding &&
+        padding <= WIDEST / 2 &&
+        0 <= gap &&
+        gap <= LIMIT
 }
 
-pub const ANY: Span = Span { least: 0, most: LIMIT, pull: 0 }
+pub const ANY: Span = Span { least: 0, most: WIDEST, pull: 0 }
 
-pub const FILL: Span = Span { least: 0, most: LIMIT, pull: 1 }
+pub const FILL: Span = Span { least: 0, most: WIDEST, pull: 1 }
 
 pub fn fixed(size: i32) -> Span
-    requires 0 <= size && size <= LIMIT
+    requires 0 <= size && size <= WIDEST
 {
     Span { least: size, most: size, pull: 0 }
+}
+
+pub fn resized(style: Style, width: i32, height: i32) -> Style
+    requires 0 <= width && width <= WIDEST && 0 <= height && height <= WIDEST
+{
+    Style {
+        width: fixed(width),
+        height: fixed(height),
+        words: style.words,
+        margin: style.margin,
+        padding: style.padding,
+        gap: style.gap,
+        kids: style.kids,
+        along: style.along,
+        across: style.across
+    }
+}
+
+pub ghost fn filled(style: Style, words: Size) -> Style {
+    Style {
+        width: style.width,
+        height: style.height,
+        words: words,
+        margin: style.margin,
+        padding: style.padding,
+        gap: style.gap,
+        kids: style.kids,
+        along: style.along,
+        across: style.across
+    }
+}
+
+pub fn own_words(style: Style, wide: bool) -> i32 {
+    if wide { style.words.width } else { style.words.height }
+}
+
+pub ghost fn is_alike(a: Style, b: Style, wide: bool) -> bool {
+    identical(span(a, wide), span(b, wide)) &&
+        a.kids == b.kids &&
+        a.gap == b.gap &&
+        frame(a) == frame(b) &&
+        own_words(a, wide) == own_words(b, wide)
 }
 
 pub fn gaps(gap: i32, kids: usize) -> i64
@@ -54,14 +123,26 @@ pub fn within(least: i32, most: i32, v: i64) -> i32 {
     max(least as i64, min(v, most as i64)) as i32
 }
 
-pub fn span(style: Style, wide: bool) -> Span { if wide { style.width } else { style.height } }
+pub fn span(style: Style, wide: bool) -> Span {
+    let own = if wide { style.width } else { style.height }
+    Span { least: own.least + 2 * style.margin, most: own.most + 2 * style.margin, pull: own.pull }
+}
 
 pub fn is_line(style: Style, wide: bool) -> bool { (style.kids == Row) == wide }
 
+pub fn frame(style: Style) -> i64 { 2 * (style.margin + style.padding) as i64 }
+
 pub fn edges(style: Style, wide: bool, kids: usize) -> i64
     requires kids <= PLACES
+    ensures result ==
+        frame(style) +
+            own_words(style, wide) as i64 +
+            if is_line(style, wide) { gaps(style.gap, kids) } else { 0 }
+    ensures 0 <= result && result <= ALL_EDGES
 {
-    2 * style.padding as i64 + if is_line(style, wide) { gaps(style.gap, kids) } else { 0 }
+    frame(style) +
+        own_words(style, wide) as i64 +
+        if is_line(style, wide) { gaps(style.gap, kids) } else { 0 }
 }
 
 pub ghost fn together(parent: [usize], size: [i32], p: usize, boxes: usize) -> i64
@@ -254,5 +335,13 @@ pub ghost fn start(
         start(kids, styles, wide, natural, given, gap, i - 1) +
             (if s < natural.len { final_size(styles, wide, natural, given, s) as i64 } else { 0 }) +
             gap as i64
+    }
+}
+
+pub fn shift(place: Place, spare: i64) -> i64 {
+    match place {
+        Start => 0
+        Center => spare >> 1
+        End => spare
     }
 }

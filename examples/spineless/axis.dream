@@ -1,9 +1,13 @@
+use side.is_told
+use share.who_asks_is_told
+use side.all_are_told
+use share.whole
 use blocks.{Rule, laid_out}
 use marks.Marks
-use rules.PULL
+use rules.{BLOCKS, PULL}
 use share.{
-    Share, fitting, is_fine, is_fine_or_late, is_passed_on, is_same_kid, same_kids_same_share,
-    share, shared, who_was_not_told_is_fine
+    Share, all_known, fitting, is_listening, is_fine, is_fine_or_late, is_passed_on, is_told_of,
+    is_same_kid, same_kids_same_share, share, shared, who_was_not_told_is_fine
 }
 use side.{Side, how_many, lists_only, only_what_changed, ready, restyle, settle}
 use tree.Tree
@@ -24,6 +28,92 @@ pub ghost fn in_order<S: Marks>(a: Axis<S>, t: Tree) -> bool {
             a.side.size,
             s
         )
+}
+
+pub ghost fn as_roomy<S: Marks>(was: Axis<S>, now: Axis<S>) -> bool {
+    now.side.late.most() == was.side.late.most() &&
+        now.share.low.most() == was.share.low.most() &&
+        now.share.asked.most() == was.share.asked.most()
+}
+
+pub ghost fn is_roomy<S: Marks>(a: Axis<S>) -> bool {
+    a.side.late.most() >= BLOCKS && a.share.low.most() >= BLOCKS && a.share.asked.most() >= BLOCKS
+}
+
+pub ghost fn is_heard<S: Marks>(was: Axis<S>, now: Axis<S>, s: usize) -> bool {
+    s < was.side.size.len &&
+        s < was.share.pull.len &&
+        s < was.share.given.len &&
+        s < was.share.asks.len &&
+        s < now.side.size.len &&
+        s < now.share.pull.len &&
+        s < now.share.given.len &&
+        s < now.share.asks.len &&
+        (now.share.asks[s] implies
+            was.share.asks[s] &&
+                (was.share.asked.has(s / 8) implies now.share.asked.has(s / 8)) &&
+                (now.share.asked.has(s / 8) ||
+                    whole(now.side.size, now.share.pull, now.share.given, s) ==
+                        whole(was.side.size, was.share.pull, was.share.given, s)))
+}
+
+pub ghost fn all_heard<S: Marks>(was: Axis<S>, now: Axis<S>, places: usize) -> bool {
+    as_roomy(was, now) && forall s in 0..places: is_heard(was, now, s)
+}
+
+pub ghost fn heard_twice<S: Marks>(was: Axis<S>, mid: Axis<S>, now: Axis<S>, places: usize)
+    requires all_heard(was, mid, places) && all_heard(mid, now, places)
+    ensures all_heard(was, now, places)
+{
+    assert forall s in 0..places: is_heard(was, mid, s) && is_heard(mid, now, s) implies
+        is_heard(was, now, s)
+}
+
+pub ghost fn texts_stay<S: Marks>(was: Axis<S>, now: Axis<S>) -> bool {
+    forall s in 0..now.share.asks.len: now.share.asks[s] implies
+        s < was.share.asks.len && is_heard(was, now, s)
+}
+
+pub ghost fn texts_stay_twice<S: Marks>(was: Axis<S>, mid: Axis<S>, now: Axis<S>)
+    requires texts_stay(was, mid) && texts_stay(mid, now)
+    ensures texts_stay(was, now)
+{
+    assert forall s in 0..now.share.asks.len: now.share.asks[s] implies
+        s < mid.share.asks.len &&
+            is_heard(mid, now, s) &&
+            s < was.share.asks.len &&
+            is_heard(was, mid, s) &&
+            is_heard(was, now, s)
+}
+
+pub ghost fn what_is_heard_stays<S: Marks>(was: Axis<S>, now: Axis<S>, places: usize)
+    requires all_heard(was, now, places) &&
+        now.share.asks.len == places &&
+        was.share.asks.len == places
+    ensures texts_stay(was, now)
+{}
+
+ghost fn a_new_size_is_heard<S: Marks>(was: Axis<S>, mid: Share<S>, now: Axis<S>, t: Tree, s: usize)
+    requires fitting(was.share, t, was.side.rules, was.side.size) &&
+        fitting(now.share, t, now.side.rules, now.side.size) &&
+        s < t.first.len
+    requires identical(now.share.pull, was.share.pull) &&
+        identical(now.share.asks, was.share.asks) &&
+        identical(now.share.bends, was.share.bends)
+    requires all_are_told(mid.low, was.share.bends, t, was.side.size, now.side.size) &&
+        identical(mid.given, was.share.given) &&
+        identical(mid.asked, was.share.asked) &&
+        identical(mid.asks, was.share.asks)
+    requires who_asks_is_told(mid, now.share, t.first.len) &&
+        (now.side.size[s] != was.side.size[s] implies t.first[s] != 0)
+    requires now.share.asks[s] && t.first[s] != 0 && mid.low.has(t.first[s]) implies
+        now.share.asked.has(s / 8)
+    ensures is_heard(was, now, s)
+{
+    assert is_told_of(mid, now.share, s) && now.share.asks[s] implies was.share.bends[s]
+    if now.side.size[s] != was.side.size[s] {
+        assert is_told(mid.low, was.share.bends, t, s) && t.owner[t.first[s]] == s
+    }
 }
 
 pub ghost fn had_a_reason_to_share<S: Marks>(
@@ -63,6 +153,7 @@ pub fn lay_out<S: Marks>(mut a: Axis<S>, t: Tree)
         a.share.bends,
         a.share.level
     )
+    ensures all_heard(old(a), a, t.first.len) && identical(a.share.asks, old(a).share.asks)
 {
     ghost let was = a.share
     ghost let before = a.side.size
@@ -76,9 +167,17 @@ pub fn lay_out<S: Marks>(mut a: Axis<S>, t: Tree)
         s
     ) by who_was_not_told_is_fine(was, a.share, late, t, a.side.rules, before, a.side.size, s)
     ghost let low = a.share.low
+    ghost let mid = a.share
     share(mut a.share, t, a.side.rules, a.side.size)
     assert forall b in 0..t.owner.len: a.share.trace.seen[b] implies
         is_passed_on(low, t, was.given, a.share.given, b) && had_a_reason_to_share(old(a), a, t, b)
+    assert forall s in 0..t.first.len: is_heard(old(a), a, s) by a_new_size_is_heard(
+        old(a),
+        mid,
+        a,
+        t,
+        s
+    )
 }
 
 pub ghost fn all_but(box: usize, a: [Rule], b: [Rule]) -> bool {
@@ -125,7 +224,7 @@ ghost fn the_rest_is_fine<S: Marks>(was: Axis<S>, a: Axis<S>, t: Tree, box: usiz
                     a.side.rules,
                     box
                 )
-    requires forall p in 0..t.first.len: p != t.owner[box / 8] implies
+    requires forall p in 0..t.first.len: p != t.owner[box / 8] && p != box implies
         a.share.bends[p] == was.share.bends[p]
     ensures is_fine_or_late(a.share, a.side.late, t, a.side.rules, a.side.size, s)
 {
@@ -178,8 +277,9 @@ pub fn dress<S: Marks>(mut a: Axis<S>, t: Tree, box: usize, rule: Rule, pull: i3
         rule.most == old(a).side.rules[box].most implies
         forall p in 0..t.first.len: a.share.bends[p] == old(a).share.bends[p]
     ensures pull != 0 && pull != old(a).share.pull[box] implies a.share.bends[t.owner[box / 8]]
-    ensures a.side.late.most() == old(a).side.late.most() &&
-        a.share.low.most() == old(a).share.low.most()
+    ensures all_heard(old(a), a, t.first.len) &&
+        identical(a.share.asks, old(a).share.asks) &&
+        (a.share.asks[box] implies a.share.asked.has(box / 8))
 {
     assert a.side.rules.len == t.first.len &&
         a.share.pull.len == t.first.len &&
@@ -195,9 +295,15 @@ pub fn dress<S: Marks>(mut a: Axis<S>, t: Tree, box: usize, rule: Rule, pull: i3
         if a.share.bends[p] { a.share.low.mark(t.first[p]) }
     }
     assert a.share.bends.len == t.first.len
-    if a.share.bends[box] && t.first[box] != 0 { a.share.low.mark(t.first[box]) }
+    assert a.share.asks.len == t.first.len
+    if a.share.bends[box] {
+        if t.first[box] != 0 { a.share.low.mark(t.first[box]) }
+        if a.share.asks[box] { a.share.asked.mark(box / 8) }
+    }
     assert box >= 8 implies t.owner[box / 8] < t.first.len && t.first[t.owner[box / 8]] != 0
     assert lists_only(a.share.low, t.owner, t.first)
+    assert all_known(t.owner, a.side.rules, a.side.size, a.share.pull, a.share.given)
+    assert is_listening(a.share, t.owner.len)
     assert fitting(a.share, t, a.side.rules, a.side.size)
     assert forall i in 0..t.first.len: i != box implies
         is_same_kid(
@@ -224,14 +330,18 @@ pub fn let_go<S: Marks>(mut a: Axis<S>, t: Tree, box: usize)
     ensures in_order(a, t) &&
         identical(a.side, old(a).side) &&
         identical(a.share.pull, old(a).share.pull) &&
-        a.share.low.most() == old(a).share.low.most()
+        all_heard(old(a), a, t.first.len)
+    ensures a.share.asks.len == t.first.len &&
+        forall s in 0..t.first.len: a.share.asks[s] == (s != box && old(a).share.asks[s])
     ensures a.share.bends.len == t.first.len &&
         forall p in 0..t.first.len: a.share.bends[p] == (p != box && old(a).share.bends[p])
 {
     assert a.side.rules.len == t.first.len &&
         a.share.pull.len == t.first.len &&
-        a.share.bends.len == t.first.len
+        a.share.bends.len == t.first.len &&
+        a.share.asks.len == t.first.len
     a.share.bends[box] = false
+    a.share.asks[box] = false
     assert fitting(a.share, t, a.side.rules, a.side.size)
     assert forall s in 0..t.first.len: is_fine_or_late(
         old(a).share,
@@ -241,4 +351,58 @@ pub fn let_go<S: Marks>(mut a: Axis<S>, t: Tree, box: usize)
         a.side.size,
         s
     ) implies is_fine_or_late(a.share, a.side.late, t, a.side.rules, a.side.size, s)
+}
+
+pub fn ask<S: Marks>(mut a: Axis<S>, t: Tree, box: usize)
+    requires in_order(a, t) && box < t.first.len
+    ensures in_order(a, t) &&
+        identical(a.side, old(a).side) &&
+        identical(a.share.pull, old(a).share.pull) &&
+        identical(a.share.given, old(a).share.given) &&
+        as_roomy(old(a), a)
+    ensures a.share.bends.len == t.first.len &&
+        forall p in 0..t.first.len: a.share.bends[p] == (p == box || old(a).share.bends[p])
+    ensures forall s in 0..t.first.len: a.share.asks[s] == (s == box || old(a).share.asks[s])
+    ensures a.share.asks.len == t.first.len && a.share.asks[box] && a.share.asked.has(box / 8)
+    ensures forall s in 0..t.first.len: s != box implies is_heard(old(a), a, s)
+{
+    assert a.side.rules.len == t.first.len &&
+        a.share.pull.len == t.first.len &&
+        a.share.bends.len == t.first.len &&
+        a.share.asks.len == t.first.len
+    a.share.bends[box] = true
+    a.share.asks[box] = true
+    a.share.asked.mark(box / 8)
+    if t.first[box] != 0 { a.share.low.mark(t.first[box]) }
+    assert lists_only(a.share.low, t.owner, t.first)
+    assert fitting(a.share, t, a.side.rules, a.side.size)
+    assert forall s in 0..t.first.len: is_fine_or_late(
+        a.share,
+        a.side.late,
+        t,
+        a.side.rules,
+        a.side.size,
+        s
+    ) by the_rest_is_fine(old(a), a, t, box, s)
+}
+
+pub ghost fn who_heard_is_in_order<S: Marks>(was: Axis<S>, now: Axis<S>, t: Tree)
+    requires in_order(was, t) && identical(now.side, was.side)
+    requires identical(now.share.pull, was.share.pull) &&
+        identical(now.share.given, was.share.given) &&
+        identical(now.share.bends, was.share.bends) &&
+        identical(now.share.asks, was.share.asks) &&
+        identical(now.share.low, was.share.low) &&
+        identical(now.share.level, was.share.level) &&
+        now.share.asked.end() == was.share.asked.end()
+    ensures in_order(now, t)
+{
+    assert forall s in 0..t.first.len: is_fine_or_late(
+        now.share,
+        now.side.late,
+        t,
+        now.side.rules,
+        now.side.size,
+        s
+    ) == is_fine_or_late(was.share, was.side.late, t, was.side.rules, was.side.size, s)
 }

@@ -29,13 +29,18 @@ const BROKEN: &[(&str, &str, &str)] = &[
     ("side.dream", "    a.late.clear(list)\n", ""),
     ("side.dream", "    size[box] = v\n", "    size[box] = size[box]\n"),
     ("side.dream", "ghost a.trace.turns = trace.turns + 1\n", "\n"),
-    ("share.dream", "if r.bends[s] && t.first[s] != 0 { r.low.mark(t.first[s]) }\n", "\n"),
-    ("share.dream", "        b = t.next[b]\n", "        b = 0\n"),
+    ("share.dream", "if t.first[s] != 0 { r.low.mark(t.first[s]) }\n", "\n"),
+    ("share.dream", "if r.asks[s] { r.asked.mark(s / 8) }\n", "\n"),
     ("level.dream", "if used <= room { low = t }", "if used < room { low = t }"),
     ("axis.dream", "if pull != 0 { a.share.bends[p] = true }", ""),
     ("styling.dream", "if kids == 0 || !a.side.rules[p].along { return }", "if !a.side.rules[p].along { return }"),
     ("marks.dream", "(63 - w.leading_zeros()) as usize", "w.trailing_zeros() as usize"),
-    ("marks.dream", "if old_bits == 0 { self.above.mark(w) }", ""),
+    ("places.dream", "look.padding as i64 + margin as i64 + at\n", "look.padding as i64 + at\n"),
+    ("layout.dream", "look.words.height,\n", "look.words.width,\n"),
+    ("page.dream", "        self.seen[s] = room\n", ""),
+    ("page.dream", "        self.measure()\n", ""),
+    ("page.dream", "max(0, width - 2 * (look.margin + look.padding))", "max(0, width - 2 * look.padding)"),
+    ("print.dream", "if next <= room as i64 {", "if next < room as i64 {"),
 ];
 
 #[test]

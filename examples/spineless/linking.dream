@@ -320,7 +320,12 @@ ghost fn a_kid_is_ranked(
     } else {
         parent[s] != p
     }
-{}
+{
+    if owner[s / 8] == p {
+        assert parent[s] == p implies wears(rules[s], pull[s], styles[s], wide, count[s], s)
+        assert parent[s] == p implies identical(rules[s], rule_of(styles[s], wide, count[s]))
+    }
+}
 
 ghost fn a_block_is_ranked(
     owner: [usize],

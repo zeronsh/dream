@@ -150,6 +150,17 @@ impl Boxes {
         if s != 0 { assert !is_box(self.tree.used, s) }
     }
 
+    pub ghost fn a_parent_comes_first(self, s: usize)
+        requires s < self.tree.first.len
+        ensures self.order.parent[s] == usize.MAX || self.order.parent[s] < s
+    {
+        if s < 8 {
+            self.the_first_block_is_empty(s)
+        } else {
+            assert self.tree.owner[s / 8] < 8 * (s / 8)
+        }
+    }
+
     pub ghost fn is_free(self, s: usize, p: usize) -> bool {
         p < s &&
             s < self.tree.first.len &&
