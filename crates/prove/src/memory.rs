@@ -455,17 +455,23 @@ impl<'p> Shared<'p> {
     fn does_with_memory(&self, b: &Body, stated: impl Fn(DefId) -> bool) -> bool {
         b.exprs.raw.iter().any(|e| match e.kind {
             ExprKind::Intrinsic { op, .. } => self.condition_of(op, e.ty).is_some(),
+            ExprKind::Call { args, .. } if b.args[args].iter().any(|a| a.mode == Mode::Mut && self.changes_a_part(b, a.value)) => true,
             ExprKind::Call { callee: Callee::Fn { def, .. } | Callee::Service { method: def, .. }, .. } => stated(def),
             ExprKind::Adt { .. } => self.promises_memory(e.ty),
             ExprKind::Assign { place, .. } | ExprKind::AssignOp { place, .. } => self.changes_a_part(b, place),
-            ExprKind::Match { scrut, mode: Mode::Mut, .. } => self.promises_memory(b.exprs[scrut].ty) || self.changes_a_part(b, scrut),
-            ExprKind::Call { args, .. } if b.args[args].iter().any(|a| a.mode == Mode::Mut && self.changes_a_part(b, a.value)) => true,
+            ExprKind::Match { scrut, mode: Mode::Mut, arms } => self.changes_a_part(b, scrut) || b.arms[arms].iter().any(|a| self.opens_a_part(b, a.pat)),
+            ExprKind::For { pat, mode: Mode::Mut, .. } => self.opens_a_part(b, pat),
             _ => false,
         })
     }
     fn promises_memory(&self, t: Ty) -> bool {
         let t = if let TyKind::View(x) | TyKind::MutRef(x) = t.kind() { x } else { t };
         t.as_adt().is_some_and(|(d, _)| self.raw_promises(d).is_some())
+    }
+    fn opens_a_part(&self, b: &Body, p: PatId) -> bool {
+        let mut found = false;
+        pat_nodes(b, p, &mut |q| found |= matches!(b.pats[q].kind, PatKind::Struct { .. } | PatKind::Variant { .. }) && self.promises_memory(b.pats[q].ty));
+        found
     }
     fn changes_a_part(&self, b: &Body, mut place: ExprId) -> bool {
         while let ExprKind::Field(x, _) | ExprKind::Index(x, _) = b.exprs[place].kind {
@@ -3794,6 +3800,24 @@ impl<'p> Exec<'_, 'p> {
         self.flush();
         out.into_iter().for_each(|x| self.assume(x.0));
     }
+    pub fn keep_pointers(&mut self, old: T, new: T, t: Ty, at: Span) {
+        self.told_already(|x| x.trust_pointers(old, t));
+        let (mut had, mut has) = (vec![], vec![]);
+        self.o.pointers_in(old, t, 0, &mut had);
+        self.o.pointers_in(new, t, 0, &mut has);
+        let had: Vec<T> = had.into_iter().map(|p| self.o.origin(p)).collect();
+        let brings = has.into_iter().any(|p| !had.contains(&self.o.origin(p)));
+        let lent = self.o.memory.lent.clone();
+        self.o.memory.lent.retain(|x| !had.contains(&x.0));
+        self.giving(brings, |x| x.owe_pointers(new, t, at, if brings { When::Passed } else { When::Left }));
+        self.o.memory.lent = lent;
+    }
+    fn ask_of_part(&mut self, goal: T, of: DefId, c: ExprId, at: Span, when: When) {
+        let p = self.o.sh.p;
+        let body = p.contract(of).unwrap();
+        let what = format!("{} keeps `{}` when {}", p.defs[p.defs[of].parent].name, Words { p, b: body, names: &Names::default() }.whole(c), format!("{when:?}").to_lowercase());
+        self.ask(goal, Asker::Invariant, at, what);
+    }
     pub fn owe_pointers(&mut self, v: T, t: Ty, at: Span, when: When) {
         let mut out = vec![];
         let now = self.o.memory.now;
@@ -3801,10 +3825,7 @@ impl<'p> Exec<'_, 'p> {
         let then = std::mem::replace(&mut self.o.memory.now, now);
         self.flush();
         for (goal, of, c) in out {
-            let p = self.o.sh.p;
-            let body = p.contract(of).unwrap();
-            let what = format!("{} keeps `{}` when {}", p.defs[p.defs[of].parent].name, Words { p, b: body, names: &Names::default() }.whole(c), format!("{when:?}").to_lowercase());
-            self.ask(goal, Asker::Invariant, at, what);
+            self.ask_of_part(goal, of, c, at, when);
         }
         if then != now && std::mem::take(&mut self.gives) {
             self.told_already(|x| x.trust_pointers(v, t));

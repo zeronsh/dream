@@ -1,0 +1,121 @@
+@trusted
+
+use std.memory.{inside, owned, ready}
+
+pub struct P {
+    p: ptr<u64>,
+    n: usize
+    invariant ready(p, n)
+}
+
+struct A { v: B }
+struct B { v: C }
+struct C { v: P }
+struct Two { all: [P; 2] }
+struct Maybe { one: Option<P> }
+enum Held { Nothing, One(P) }
+fn bad1(mut x: A) { x.v.v.v.n = 100 }
+fn bad2(mut x: Two) { x.all[0].n = 100 }
+
+fn bad3(mut x: [P])
+    requires x.len > 0
+{
+    x[0].n = 100
+}
+
+fn bad4(mut x: Vec<P>)
+    requires x.len > 0
+{
+    x[0].n = 100
+}
+
+fn bad5(mut x: (P, P)) { x.0.n = 100 }
+fn bad6(mut x: Maybe) { match mut x.one { Some(mut q) => { q.n = 100 }, None => {} } }
+fn bad7(mut x: Held) { match mut x { One(mut q) => { q.n = 100 }, Nothing => {} } }
+fn bad8(mut x: [P; 2]) { for mut q in mut x { q.n = 100 } }
+
+fn bad12(mut x: Vec<A>)
+    requires x.len > 0
+{
+    x[0].v.v.v.n = 100
+}
+
+fn bad13(mut x: Vec<(u8, [P; 2])>)
+    requires x.len > 0
+{
+    x[0].1[1].n = 100
+}
+
+fn bad14(mut x: [A; 2], i: usize) { if i < 2 { x[i].v.v.v.n += 1 } }
+fn bad15(mut x: P) { let f = |mut q: P| { q.n = 100 }; f(mut x) }
+fn bad16(mut x: P) { let f = || { x.n = 100 }; f() }
+fn bad17(mut x: Two) { x.all = [P { p: x.all[0].p, n: 100 }, P { p: x.all[1].p, n: 0 }] }
+fn good(x: P) -> u64 { if x.n == 0 { 0 } else { x.p.load() } }
+
+pub struct O {
+    p: ptr<u64>,
+    n: usize
+    invariant owned(p, 8) && inside(p, 1) && ready(p, 1)
+}
+
+fn drop_one(p: ptr<u64>)
+    needs Alloc
+    requires owned(p, 8) && inside(p, 1)
+{
+    Alloc.free(p.cast<u8>(), 64, 8)
+}
+
+fn made() -> O
+    needs Alloc
+{
+    let p = Alloc.alloc(64, 8).cast<u64>()
+    p.store(1)
+    O { p, n: 0 }
+}
+
+fn bad_owner1(mut xs: [O])
+    needs Alloc
+{
+    if xs.len > 0 { drop_one(xs[0].p) }
+}
+
+fn bad_owner2(mut xs: [O])
+    needs Alloc
+{
+    if xs.len > 0 { drop_one(xs[0].p); xs[0].n = 5 }
+}
+
+fn bad_owner3(mut xs: [O]) -> u64
+    needs Alloc
+{
+    if xs.len > 0 { drop_one(xs[0].p); xs[0].n = 5; xs[0].p.load() } else { 0 }
+}
+
+fn bad_owner4(mut xs: [O]) { if xs.len > 1 { xs[0].p = xs[1].p } }
+
+fn bad_owner6(mut xs: [O])
+    needs Alloc
+{
+    if xs.len > 1 { drop_one(xs[0].p); xs[0].p = xs[1].p }
+}
+
+struct Few { all: [O; 2] }
+struct Many { all: Vec<O> }
+fn bad_owner7(mut t: Few) { t.all[0].p = t.all[1].p }
+fn bad_owner8(mut t: Many) { if t.all.len > 1 { t.all[0].p = t.all[1].p } }
+fn bad_owner9(mut xs: [O], b: O) { if xs.len > 0 { xs[0].p = b.p } }
+fn bad_owner10(mut xs: [O], mut b: O) { if xs.len > 0 { xs[0].p = b.p } }
+fn bad_owner11(mut xs: [O], i: usize, j: usize) { if i < xs.len && j < xs.len && i != j { xs[i].p = xs[j].p } }
+fn bad_owner12(mut xs: [O]) { if xs.len > 1 { let q = xs[1].p; xs[0].p = q } }
+
+fn good_owner1(mut xs: [O])
+    needs Alloc
+{
+    if xs.len > 0 { let fresh = made(); xs[0] = move fresh }
+}
+
+fn good_owner2(mut xs: [O]) { if xs.len > 0 { xs[0].n = 5 } }
+fn good_owner3(mut xs: [O]) { if xs.len > 0 && xs[0].n > 3 { xs[0].n -= 1 } }
+fn good_owner4(mut xs: [O]) { if xs.len > 1 { swap(mut xs[0], mut xs[1]) } }
+fn good_owner5(mut a: O, mut b: O) { let q = b.p; b.p = a.p; a.p = q }
+fn main() {}

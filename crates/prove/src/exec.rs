@@ -619,6 +619,7 @@ impl<'a, 'p> Exec<'a, 'p> {
     }
     fn write(&mut self, p: &Place, v: T, at: Span) {
         let v = self.o.ranged(&self.fr, v, p);
+        self.keep_elements(p, v, at);
         self.o.write(&mut self.fr, p, v);
         if self.o.memory.on && (p.proj.iter().any(|x| matches!(x, Proj::VecSeq(_) | Proj::VecRep(..) | Proj::Sub(..))) || self.may_be_seen(p.root)) {
             self.contents_change();
@@ -627,6 +628,33 @@ impl<'a, 'p> Exec<'a, 'p> {
         self.flush();
         if self.guarded {
             self.keep_views(p, at);
+        }
+    }
+    fn within(&mut self, bare: Ty, step: Proj) -> Option<Ty> {
+        Some(match (step, bare.kind()) {
+            (Proj::Field { variant, i, .. }, _) => self.o.field_ty(bare, variant, i),
+            (Proj::VecSeq(_), TyKind::Adt(_, args)) if !args.is_empty() => Ty::slice(args[0]),
+            (Proj::Index(_), TyKind::Slice(x) | TyKind::Array(x, _)) => x,
+            (Proj::Sub(..), _) => bare,
+            _ => return None,
+        })
+    }
+    fn keep_elements(&mut self, p: &Place, new: T, at: Span) {
+        if !self.o.memory.on || self.o.memory.only_asks {
+            return;
+        }
+        let mut t = self.fr.local_ty(p.root);
+        let mut here = Place { root: p.root, proj: vec![] };
+        for (i, step) in p.proj.iter().enumerate() {
+            let bare = self.o.bare(t);
+            let Some(x) = self.within(bare, *step) else { return };
+            t = x;
+            here = here.then(*step);
+            if matches!(step, Proj::Index(_)) && self.o.points(t) {
+                let old = self.o.read(&self.fr, &here);
+                let new = self.o.put(old, &p.proj[i + 1..], new);
+                self.keep_pointers(old, new, t, at);
+            }
         }
     }
     fn keep_views(&mut self, p: &Place, at: Span) {
@@ -643,13 +671,8 @@ impl<'a, 'p> Exec<'a, 'p> {
             view = false;
             let Some(step) = steps.next() else { return };
             let bare = self.o.bare(t);
-            t = match (*step, bare.kind()) {
-                (Proj::Field { variant, i, .. }, _) => self.o.field_ty(bare, variant, i),
-                (Proj::VecSeq(_), TyKind::Adt(_, args)) if !args.is_empty() => Ty::slice(args[0]),
-                (Proj::Index(_), TyKind::Slice(x) | TyKind::Array(x, _)) => x,
-                (Proj::Sub(..), _) => bare,
-                _ => return,
-            };
+            let Some(x) = self.within(bare, *step) else { return };
+            t = x;
             here = here.then(*step);
         }
     }
