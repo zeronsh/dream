@@ -29,6 +29,7 @@ pub enum Remat {
     Func(FuncId),
     Import(FuncId),
     Slot(u32, i32),
+    Table(u32),
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum ConstLoad {

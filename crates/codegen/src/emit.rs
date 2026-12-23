@@ -45,6 +45,7 @@ pub struct Emitter<'a, M: Machine> {
     pub extra_stack: u32,
     pub notes: M::Notes,
     tables: Vec<(MBlock, u32)>,
+    addresses: Vec<(u32, Label)>,
     rest: std::ops::Range<u32>,
     tails: Vec<Tail>,
 }
@@ -58,6 +59,8 @@ pub trait Emit<M: Machine> {
     fn branch(&mut self, last: &MInst<M>, t: u32, e: u32, next: Option<u32>);
     fn table(&mut self, x: Reg, targets: Vec<Label>) -> u32;
     fn table_again(&mut self, x: Reg, table: u32) -> bool;
+    fn jump_from(&mut self, x: Reg, table: Reg);
+    fn lay_table(&mut self, at: Label, targets: Vec<Label>);
     fn finish(&mut self) -> Code;
 }
 
@@ -93,6 +96,7 @@ where
         extra_stack: 0,
         notes: M::Notes::default(),
         tables: vec![],
+        addresses: vec![],
         rest: 0..0,
         tails: vec![],
     };
@@ -253,6 +257,18 @@ where
             Terminal::Table => {
                 let Loc::Reg(x) = a.loc[last().ops as usize] else { unreachable!() };
                 let b = node.block.unwrap();
+                if last().nuses == 2 {
+                    let at = last().ops as usize + 1;
+                    let Loc::Reg(base) = a.loc[at] else { unreachable!() };
+                    self.jump_from(x, base);
+                    if !self.tables.iter().any(|t| t.0 == b) {
+                        let label = self.table_label(f.vregs[f.ops[at].v].remat);
+                        let targets = f.blocks[b].succs.range().map(|s| self.label(lay.target[s])).collect();
+                        self.lay_table(label, targets);
+                        self.tables.push((b, label.0));
+                    }
+                    return;
+                }
                 let known = self.tables.iter().rfind(|t| t.0 == b).map(|t| t.1);
                 if !known.is_some_and(|table| self.table_again(x, table)) {
                     let targets: Vec<Label> = f.blocks[b].succs.range().map(|s| self.label(lay.target[s])).collect();
@@ -261,6 +277,14 @@ where
                 }
             }
         }
+    }
+    pub fn table_label(&mut self, k: u32) -> Label {
+        if let Some(known) = self.addresses.iter().find(|a| a.0 == k) {
+            return known.1;
+        }
+        let label = self.asm.label();
+        self.addresses.push((k, label));
+        label
     }
     fn only_returns(&self, n: &Node) -> bool {
         let bare = !self.framed || self.frame.size == 0 && !self.frame.calls && self.frame.saved.is_empty();

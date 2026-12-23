@@ -72,6 +72,7 @@ pub trait Select<M: Machine> {
 }
 
 const FULL_TABLE: usize = 8;
+const MOST_BESIDE_A_TABLE: usize = 4_000;
 const COLD_ARM: f32 = 0.005;
 const LAST_SIGN: i64 = 47;
 const ABOVE_SIGNS: f32 = 0.6;
@@ -1398,13 +1399,21 @@ where
         (0..=255).contains(&most).then_some(most)
     }
 
+    fn jump_through_table(&mut self, y: VReg) {
+        if !M::TABLES_HAVE_ADDRESSES || self.loops.depth(self.cur) == 0 || self.f.insts.len() > MOST_BESIDE_A_TABLE {
+            return self.push(MInst::new(M::Op::TABLE, 8), &[], &[Opnd::reg(y)]);
+        }
+        let table = self.constant(Remat::Table(self.out.remats.len() as u32), 8);
+        self.push(MInst::new(M::Op::TABLE, 8), &[], &[Opnd::reg(y), Opnd::reg(table)]);
+    }
+
     fn full_table(&mut self, x: VReg, clean: bool, size: u8, cs: &[(i64, Succ)], d: Succ, most: i64) -> List<Succ> {
         let y = self.gpr();
         let mut left = cs.iter().peekable();
         let mut ts: Vec<Succ> = (0..=most).map(|v| left.next_if(|c| c.0 == v).map_or(d, |c| c.1)).collect();
         shares(&mut ts);
         self.less(size, clean, y, x, 0);
-        self.push(MInst::new(M::Op::TABLE, 8), &[], &[Opnd::reg(y)]);
+        self.jump_through_table(y);
         self.out.succs.extend(ts)
     }
 
@@ -1457,10 +1466,10 @@ where
             shares(&mut ts);
             if impossible {
                 self.less(size, clean, y, x, lo);
-                self.push(MInst::new(M::Op::TABLE, 8), &[], &[Opnd::reg(y)]);
+                self.jump_through_table(y);
                 return self.out.succs.extend(ts);
             }
-            self.push(MInst::new(M::Op::TABLE, 8), &[], &[Opnd::reg(y)]);
+            self.jump_through_table(y);
             let table = self.extra_block(&ts);
             self.less(size, clean, y, x, lo);
             self.jump_compared(y, size, Cc::Ugt, span as i64);

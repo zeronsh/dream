@@ -565,6 +565,12 @@ impl Emit<X64> for Emitter<'_> {
         self.table_again(x, table);
         table
     }
+    fn jump_from(&mut self, _: crate::mir::Reg, _: crate::mir::Reg) {
+        unreachable!("tables have no addresses of their own")
+    }
+    fn lay_table(&mut self, _: Label, _: Vec<Label>) {
+        unreachable!("tables have no addresses of their own")
+    }
     fn table_again(&mut self, x: crate::mir::Reg, table: u32) -> bool {
         self.asm.jmp_rm(Mem::index(Reg(x.0), 8, 0).linked_rodata(table));
         true
@@ -674,6 +680,7 @@ impl Emitter<'_> {
             Remat::Global(g, o) => self.asm.mov_addr(d, RelocTarget::Sym(Sym::Global(g)), o as i64),
             Remat::Func(g) => self.asm.mov_addr(d, RelocTarget::Sym(Sym::Func(g)), 0),
             Remat::Import(g) => self.asm.mov(Sz::Q, d, Mem::sym(Sym::Func(g), 0)),
+            Remat::Table(_) => unreachable!("tables have no addresses of their own"),
             Remat::Slot(s, o) => {
                 let o = self.frame.slots[s as usize].unwrap() as i32 + o;
                 if o == 0 {
@@ -722,6 +729,7 @@ impl Emitter<'_> {
     }
     fn materialize_pushed(&mut self, t: Reg, k: u32) {
         match self.f.remats[k as usize] {
+            Remat::Table(_) => unreachable!("tables have no addresses of their own"),
             Remat::Slot(s, o) => {
                 let o = self.frame.slots[s as usize].unwrap() as i32 + o + 8;
                 self.asm.lea(Sz::Q, t, Mem::base(Reg::RSP, o));

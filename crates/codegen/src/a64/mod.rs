@@ -199,6 +199,7 @@ impl Machine for A64 {
     const EXCHANGES_VECTORS: bool = true;
     const MASKS: bool = false;
     const CASES_OF_A_TABLE: usize = 7;
+    const TABLES_HAVE_ADDRESSES: bool = true;
     const FILLS: Option<i64> = Some(64);
     const COPIES: Option<i64> = Some(64);
     const SET_ON_ENTRY: RegSet = RegSet(1 << abi::THREAD.0);
@@ -217,7 +218,7 @@ impl Machine for A64 {
                 let parts = |skipped: u64| (0..4).filter(|k| (c as u64) >> (16 * k) & 0xffff != skipped).count();
                 parts(0).min(parts(0xffff)) > 1 && dream_a64::imm::logical(c as u64, 64).is_none()
             }
-            Remat::Rodata { .. } | Remat::Global(..) | Remat::Func(_) => true,
+            Remat::Rodata { .. } | Remat::Global(..) | Remat::Func(_) | Remat::Table(_) => true,
             _ => false,
         }
     }

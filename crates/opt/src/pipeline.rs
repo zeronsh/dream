@@ -58,6 +58,7 @@ pub const ALL: &[Pass] = &[
     words::FORGET_EXACT,
     words::NARROW_WORDS,
     words::SHORTEN_WORDS,
+    words::COUNT_IN_WORDS,
 ];
 
 const TIDY: &[Pass] = &[promote::PROMOTE, words::WIDEN_WORDS, simplify::SIMPLIFY, control::CLEAN_CFG];
@@ -98,6 +99,7 @@ const LATE: &[Pass] = &[
     control::CLEAN_CFG,
     control::IF_CONVERT_LATE,
     control::FORM_SWITCHES,
+    words::COUNT_IN_WORDS,
     ranges::RANGES_LATE,
     guards::JOIN_GUARDS,
     words::SHORTEN_WORDS,

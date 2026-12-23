@@ -261,6 +261,16 @@ impl Emit<A64> for Emitter<'_> {
         }
         near
     }
+    fn jump_from(&mut self, x: crate::mir::Reg, table: crate::mir::Reg) {
+        self.asm.load(LDRSW, FAR, Mem::Index(Reg(table.0), Reg(x.0), Extend::Uxtw, true));
+        self.asm.alu(ADD, Width::X, Reg::X16, Reg(table.0), FAR);
+        self.asm.br(Reg::X16);
+    }
+    fn lay_table(&mut self, at: Label, targets: Vec<Label>) {
+        self.asm.room(targets.len() + 4);
+        self.asm.bind(at);
+        self.asm.jump_table(targets.len(), targets.into_iter());
+    }
     fn finish(&mut self) -> Code {
         let prologue = self.asm.prologue;
         let mut changes = std::mem::take(&mut self.asm.changes);
@@ -542,6 +552,10 @@ impl Emitter<'_> {
             Remat::Func(g) => self.asm.address(d, Sym::Func(g), 0),
             Remat::Import(_) => unreachable!("only programs for Windows call through slots"),
             Remat::Lanes(_) => unreachable!("no mask registers"),
+            Remat::Table(_) => {
+                let table = self.table_label(k);
+                self.asm.adr(d, table);
+            }
             Remat::Slot(s, o) => {
                 let at = self.frame.slots[s as usize].unwrap() as i64 + o as i64;
                 self.add_far(d, Reg::SP, at);

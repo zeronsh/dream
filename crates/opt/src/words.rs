@@ -13,6 +13,7 @@ pub const WIDEN_WORDS: Pass = Pass { name: "widen-words", run: widen };
 pub const FORGET_EXACT: Pass = Pass { name: "forget-exact", run: forget };
 pub const NARROW_WORDS: Pass = Pass { name: "narrow-words", run: |b| narrow(b, &BitSet::new(0)) };
 pub const SHORTEN_WORDS: Pass = Pass { name: "shorten-words", run: shorten };
+pub const COUNT_IN_WORDS: Pass = Pass { name: "count-in-words", run: count_in_words };
 
 pub const ONLY_NARROW: [&str; 4] = [WIDEN_WORDS.name, FORGET_EXACT.name, NARROW_WORDS.name, SHORTEN_WORDS.name];
 
@@ -382,4 +383,101 @@ pub fn multiple(f: &Function, v: Value, of: i64) -> bool {
         Some(Inst::Iconst(_, k)) => k % of == 0,
         _ => false,
     }
+}
+
+fn beyond_the_wrap(f: &Function, cc: Cc, c: Value, k: i64, whole: i64) -> Option<i64> {
+    let c = f.as_iconst(c)? & (whole - 1);
+    let least_wrapped = whole - k;
+    let holds = match cc {
+        Cc::Ult | Cc::Uge => c <= least_wrapped,
+        Cc::Ule | Cc::Ugt | Cc::Eq | Cc::Ne => c < least_wrapped,
+        _ => false,
+    };
+    holds.then_some(c)
+}
+
+fn count_in_words(body: &mut Body) -> Change {
+    let f = &mut body.f;
+    let from_memory = |f: &Function, v: Value| matches!(f.def_inst(v), Some(Inst::Load(..)));
+    let mut found: FxHashMap<Value, (Value, i64, i64)> = FxHashMap::default();
+    for d in f.blocks.iter() {
+        for &i in &d.insts {
+            let Inst::Bin(op @ (BinOp::Sub | BinOp::Add), x, k) = f.insts[i].op else { continue };
+            let ty = f.ty(x);
+            if !matches!(ty, Type::I8 | Type::I16) || !from_memory(f, x) {
+                continue;
+            }
+            let whole = 1i64 << ty.scalar_bits();
+            if let Some(k) = f.as_iconst(k).map(|k| if op == BinOp::Sub { k } else { -k } & (whole - 1)).filter(|k| *k != 0) {
+                found.insert(f.insts[i].first, (x, k, whole));
+            }
+        }
+    }
+    if found.is_empty() {
+        return Change::None;
+    }
+    let mut compared: FxHashMap<Value, u32> = FxHashMap::default();
+    for d in f.blocks.iter() {
+        for &i in &d.insts {
+            if let Inst::Cmp(cc, x, c) = f.insts[i].op
+                && let Some(&(_, k, whole)) = found.get(&x)
+                && beyond_the_wrap(f, cc, c, k, whole).is_some()
+            {
+                *compared.entry(x).or_insert(0) += 1;
+            }
+        }
+    }
+    found.retain(|v, _| compared.contains_key(v));
+    if found.is_empty() {
+        return Change::None;
+    }
+    let mut wide: FxHashMap<Value, Value> = FxHashMap::default();
+    let blocks: Vec<Block> = f.blocks.ids().collect();
+    for &b in &blocks {
+        let mut insts = vec![];
+        for i in std::mem::take(&mut f.blocks[b].insts) {
+            insts.push(i);
+            let r = f.insts[i].first;
+            let Some(&(x, k, _)) = found.get(&r).filter(|_| f.insts[i].count == 1) else { continue };
+            let span = f.spans[i];
+            let mut make = |f: &mut Function, op: Inst| {
+                let j = f.make_inst(op, &[Type::I32], span);
+                insts.push(j);
+                f.insts[j].first
+            };
+            let whole = make(f, Inst::Cast(CastOp::Zext, Type::I32, x));
+            let by = make(f, Inst::Iconst(Type::I32, k));
+            let less = make(f, Inst::Bin(BinOp::Sub, whole, by));
+            wide.insert(r, less);
+        }
+        f.blocks[b].insts = insts;
+    }
+    for &b in &blocks {
+        let mut insts = vec![];
+        for i in std::mem::take(&mut f.blocks[b].insts) {
+            let span = f.spans[i];
+            let mut make = |f: &mut Function, op: Inst, ty: Type| {
+                let j = f.make_inst(op, &[ty], span);
+                insts.push(j);
+                f.insts[j].first
+            };
+            match f.insts[i].op {
+                Inst::Cmp(cc, x, c) if let Some(&(_, k, whole)) = found.get(&x) => {
+                    if let Some(c) = beyond_the_wrap(f, cc, c, k, whole) {
+                        let c = make(f, Inst::Iconst(Type::I32, c), Type::I32);
+                        f.insts[i].op = Inst::Cmp(cc, wide[&x], c);
+                    }
+                }
+                Inst::Cast(CastOp::Zext, to @ (Type::I32 | Type::I64), x) if let Some(&(_, _, whole)) = found.get(&x) => {
+                    let less = if to == Type::I64 { make(f, Inst::Cast(CastOp::Zext, to, wide[&x]), to) } else { wide[&x] };
+                    let mask = make(f, Inst::Iconst(to, whole - 1), to);
+                    f.insts[i].op = Inst::Bin(BinOp::And, less, mask);
+                }
+                _ => {}
+            }
+            insts.push(i);
+        }
+        f.blocks[b].insts = insts;
+    }
+    Change::Insts
 }
