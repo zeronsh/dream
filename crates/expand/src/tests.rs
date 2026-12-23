@@ -641,7 +641,7 @@ fn damaged_types_are_read_as_far_as_they_go() {
                 let fields = || read.fields.iter().chain(read.variants.iter().flat_map(|v| &v.fields));
                 let attrs = read.attrs.iter().chain(fields().flat_map(|f| &f.attrs)).chain(read.variants.iter().flat_map(|v| &v.attrs));
                 for range in attrs.map(|a| a.1).chain(fields().flat_map(|f| [f.ty, f.default])) {
-                    assert!(ast.tokens.get(range.range()).is_some(), "{}", sm.file(id).text);
+                    assert!(ast.tokens.get(range.range()).is_some(), "{}", &*sm.file(id).text);
                 }
             }
         }
