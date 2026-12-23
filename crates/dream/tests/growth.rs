@@ -6,14 +6,19 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-const LIMIT: Duration = Duration::from_secs(40);
+const LIMIT: Duration = Duration::from_secs(600);
+const PROCESSOR_SECONDS: &str = "25";
 
 fn compiles_in_time(name: &str, before: &str, body: &str) {
     let directory = std::env::temp_dir().join(format!("dream-growth-{}-{name}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
     let (source, program): (PathBuf, PathBuf) = (directory.join("main.dream"), directory.join("program"));
     std::fs::write(&source, format!("{before}\nfn main(args: [str])\n    needs Out\n{{\n    let seed = args.len as u32\n{body}}}\n")).unwrap();
-    let mut compiler = Command::new(env!("CARGO_BIN_EXE_dream"));
+    let dream = env!("CARGO_BIN_EXE_dream");
+    let mut compiler = Command::new(if cfg!(unix) { "sh" } else { dream });
+    if cfg!(unix) {
+        compiler.args(["-c", "ulimit -t $0; exec \"$@\"", PROCESSOR_SECONDS, dream]);
+    }
     compiler.args(["build", &modes(&["--release"])[0], "--no-cache", "-o"]).arg(&program).arg(&source).stdout(Stdio::null());
     let start = Instant::now();
     let mut child = compiler.spawn().unwrap();
@@ -28,7 +33,7 @@ fn compiles_in_time(name: &str, before: &str, body: &str) {
         }
         std::thread::sleep(Duration::from_millis(5));
     };
-    assert!(status.success(), "{name} does not compile");
+    assert!(status.success(), "{name} does not compile within {PROCESSOR_SECONDS} s of processor time: {status}");
     assert!(Command::new(&program).stdout(Stdio::null()).status().unwrap().success(), "{name} fails");
     std::fs::remove_dir_all(directory).unwrap();
 }
