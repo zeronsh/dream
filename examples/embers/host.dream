@@ -118,6 +118,9 @@ impl Host {
             self.seats[seat].take(number, steps[i])
         }
     }
+    pub fn steer(mut self, seat: usize, step: Step) {
+        if seat < PLAYERS { self.world.players[seat].step = step }
+    }
     pub fn advance(mut self)
         needs Alloc, Rand
     {

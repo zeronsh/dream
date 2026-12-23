@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Embers</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%23ff7a2f'/%3E%3Ccircle cx='8' cy='8' r='3.5' fill='%23fff0d8'/%3E%3C/svg%3E">
+<style>
+html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0b12; color: #f2ece4; font: 16px/1.5 system-ui, sans-serif; overscroll-behavior: none }
+canvas { display: block; width: 100vw; height: 100dvh; touch-action: none; outline: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none }
+form { position: fixed; inset: 0; z-index: 1; display: grid; place-content: center; justify-items: center; gap: 18px; padding: 24px; text-align: center; background: radial-gradient(circle at 50% 42%, #3a1a0c 0, #0b0b12 62%) }
+h1 { margin: 0; font-size: 64px; letter-spacing: -0.03em; line-height: 1; color: #ffb070 }
+form p { margin: 0; max-width: 34em; color: #cfc4b8 }
+form div { display: flex; gap: 10px; align-items: center }
+input, button { font: inherit; font-size: 18px; border: 0; border-radius: 10px; padding: 10px 16px }
+#name { width: 11em; background: #ffffff16; color: inherit }
+#hue { width: 11em; padding: 0; accent-color: hsl(var(--hue) 90% 60%) }
+#dot { width: 26px; height: 26px; border-radius: 50%; background: hsl(var(--hue) 90% 60%); box-shadow: 0 0 22px hsl(var(--hue) 90% 60%) }
+button { background: #ff8a3c; color: #1c0d04; font-weight: 600; cursor: pointer }
+button:focus-visible, input:focus-visible { outline: 2px solid #ffd9b8; outline-offset: 2px }
+kbd { font: inherit; color: #ffb070 }
+#problem { position: fixed; inset: 0; z-index: 2; margin: 0; padding: 32px; white-space: pre-wrap; background: #101014 }
+</style>
+<body>
+<form>
+  <h1>Embers</h1>
+  <p>Gather sparks and grow. Shots cost a spark, and knock a quarter of theirs out of whom they hit. Rushing leaves sparks behind.</p>
+  <div><input id="name" name="name" maxlength="12" placeholder="your name" autocomplete="off" aria-label="your name"><button>Play</button></div>
+  <div><span id="dot"></span><input id="hue" type="range" min="0" max="255" aria-label="your color"></div>
+  <p><kbd>mouse</kbd>, <kbd>W A S D</kbd> or a finger to steer. <kbd>click</kbd>, <kbd>space</kbd> or a second finger to shoot. <kbd>shift</kbd> or the <kbd>right button</kbd> to rush.</p>
+</form>
+<script type="module">
+import { start } from "./page.js"
+
+let problem = ""
+const form = document.querySelector("form"), name = document.querySelector("#name"), hue = document.querySelector("#hue")
+const show = text => document.body.append(Object.assign(document.createElement("p"), { id: "problem", textContent: text }))
+const say = (text, is_error) => {
+  if (is_error) problem = text
+  ;(is_error ? console.error : console.log)(text)
+}
+const paint = () => document.documentElement.style.setProperty("--hue", hue.value * 360 / 256)
+const kept = (key, value) => {
+  try {
+    if (value !== undefined) localStorage.setItem(key, value)
+    return localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+const play = async () => {
+  form.remove()
+  try {
+    const app = await start({ say, args: [name.value, hue.value] })
+    if (await app.done !== 0) show(problem)
+  } catch (stopped) {
+    show(stopped.message)
+    throw stopped
+  }
+}
+name.value = kept("name") ?? ""
+hue.value = kept("hue") ?? Math.floor(Math.random() * 256)
+paint()
+hue.addEventListener("input", paint)
+form.addEventListener("submit", event => {
+  event.preventDefault()
+  kept("name", name.value)
+  kept("hue", hue.value)
+  play()
+})
+const asked = new URLSearchParams(location.search)
+if (asked.has("play")) {
+  name.value = asked.get("play")
+  play()
+} else name.focus()
+</script>

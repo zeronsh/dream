@@ -1,0 +1,72 @@
+use paint.{paint_on_canvas, play_with_gpu}
+use play.{Game, News, run}
+use std.alloc.Heap
+use std.gpu.Gpu
+use std.http.HttpError
+use std.os.IoError
+use std.page
+use std.sound.Sound
+use std.task.{Cancelled, Channel}
+use std.time.seconds
+use std.web.{Canvas, Screen}
+use std.websocket.{SocketSettings, connect}
+use wire.Look
+
+const OTHER_VERSION: u16 = 4001
+
+fn talk(address: str, news: Channel<News>, sayings: Channel<Vec<u8>>) -> u16
+    needs Net, Io, Rand, Alloc
+    fails IoError, HttpError, Cancelled
+{
+    var code = 1006u16
+    connect(address, SocketSettings {}, |mut inbox, mut outbox| {
+        while sayings.receive_now() is Some(_) {}
+        news.send(Opened) else {}
+        let hear = || {
+            while inbox.receive()? is Some(Binary(bytes)) {
+                news.send(Heard(bytes.to_vec())) else { return }
+            }
+            code = inbox.code()
+        }
+        let tell = || while sayings.receive()? is Some(bytes) { outbox.binary(bytes)? }
+        Io.race(hear, tell)?
+    })?
+    code
+}
+
+fn stay_connected(address: str, news: Channel<News>, sayings: Channel<Vec<u8>>)
+    needs Net, Io, Rand, Alloc
+    fails Cancelled
+{
+    loop {
+        let code = talk(address, news, sayings) catch {
+            Cancelled.Cancelled => fail Cancelled.Cancelled
+            _ => 1006
+        }
+        news.send(Closed(code)) else {}
+        if code == OTHER_VERSION { return }
+        Io.sleep(seconds(2))?
+    }
+}
+
+fn main(args: [str])
+    needs Screen, Canvas, Gpu, Sound, Net, Io, Rand
+{
+    provide Alloc = Heap {}
+    Screen.set_title("Embers")
+    let name = if args.len > 1 { args[1] } else { "" }
+    let hue = if args.len > 2 { args[2].to_u8() else { 20 } } else { 20 }
+    let news: Channel<News> = Channel.new(256)
+    let sayings: Channel<Vec<u8>> = Channel.new(4)
+    let address: String = page.address().replace("http", "ws")
+    let talks = Io.spawn(|| stay_connected("{address}/play", news, sayings)?)
+    var game = Game { look: Look { name: name.to_string(), hue }, news, sayings }
+    play_with_gpu(game) catch {
+        e => {
+            game.without_gpu = Some("{e}".to_string())
+            run(game, |stage, frame| paint_on_canvas(stage, frame))
+        }
+    }
+    Io.cancel(talks)
+    try Io.wait(move talks)
+}

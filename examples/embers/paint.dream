@@ -1,0 +1,311 @@
+use play.{Game, run}
+use stage.{FIELD_WIDE, LIGHTS, Light, Sprite, Stage}
+use std.gpu
+use std.gpu.{
+    Buffer, DrawPipeline, Drawing, Gpu, GpuError, Slot, Vertex, Wgsl, render
+}
+use std.sound.Sound
+use std.web.{Canvas, Color, Disc, Frame, Screen}
+
+const MOST_SPRITES: usize = 6000
+
+@derive(Wgsl)
+@ordered
+struct Settings {
+    size: [f32; 2]
+    camera: [f32; 2]
+    scale: f32
+    time: f32
+    lights: f32
+    field: f32
+}
+
+fn floor_shader() -> String
+    needs Alloc
+{
+    "{Settings.wgsl()}{Light.wgsl()}
+@group(0) @binding(0) var<uniform> s: Settings;
+@group(0) @binding(1) var<storage, read> lights: array<Light>;
+
+@vertex
+fn vertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f \{
+    return vec4f(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 0.0, 1.0);
+\}
+
+fn chance(at: vec2f) -> f32 \{
+    return fract(sin(dot(at, vec2f(127.1, 311.7))) * 43758.5453);
+\}
+
+fn stones(at: vec2f) -> vec4f \{
+    let base = floor(at);
+    let inside = fract(at);
+    var near = 9.0;
+    var next = 9.0;
+    var middle = vec2f(0.0);
+    var name = vec2f(0.0);
+    for (var y = -1; y <= 1; y++) \{
+        for (var x = -1; x <= 1; x++) \{
+            let cell = vec2f(f32(x), f32(y));
+            let id = base + cell;
+            let point = cell + vec2f(chance(id), chance(id + 17.3)) * 0.8 + 0.1 - inside;
+            let far = dot(point, point);
+            if (far < near) \{ next = near; near = far; middle = point; name = id; \}
+            else if (far < next) \{ next = far; \}
+        \}
+    \}
+    return vec4f(sqrt(next) - sqrt(near), middle, chance(name + 3.7));
+\}
+
+@fragment
+fn fragment(@builtin(position) spot: vec4f) -> @location(0) vec4f \{
+    let world = (spot.xy - s.size * 0.5) / s.scale + s.camera;
+    let stone = stones(world / 74.0);
+    let edge = smoothstep(0.02, 0.16, stone.x);
+    let tilt = vec3f((stone.w - 0.5) * 0.5 - stone.y * 0.35, (fract(stone.w * 7.0) - 0.5) * 0.5 - stone.z * 0.35, 1.0);
+    let bend = normalize(tilt);
+    let own = mix(vec3f(0.020, 0.021, 0.032), vec3f(0.052, 0.050, 0.066), edge * (0.55 + 0.45 * stone.w));
+    let matter = mix(vec3f(0.10, 0.09, 0.11), vec3f(0.46, 0.43, 0.47) * (0.7 + 0.3 * stone.w), edge);
+    var shine = vec3f(0.0);
+    for (var i = 0u; i < u32(s.lights); i++) \{
+        let light = lights[i];
+        let away = light.place - world;
+        let far = length(away) / light.radius;
+        if (far >= 1.0) \{ continue; \}
+        let fades = (1.0 - far * far) * (1.0 - far * far) / (1.0 + 7.0 * far * far);
+        let toward = normalize(vec3f(away, 46.0));
+        let glint = pow(max(0.0, dot(bend, normalize(toward + vec3f(0.0, 0.0, 1.0)))), 40.0);
+        shine += light.color.rgb * light.power * fades * (max(0.0, dot(bend, toward)) + glint * 0.6 * edge);
+    \}
+    var color = own + matter * shine;
+    let out = max(max(-world.x, world.x - s.field), max(-world.y, world.y - s.field));
+    if (out > 0.0) \{ color *= 0.18 * exp(-out / 160.0); \}
+    color += vec3f(1.0, 0.36, 0.12) * exp(-abs(out) / 7.0) * (0.55 + 0.2 * sin(s.time * 2.0 + (world.x + world.y) / 60.0));
+    let far = (spot.xy / s.size - 0.5) * vec2f(1.0, 0.9);
+    color *= 1.0 - 0.95 * dot(far, far);
+    color = color / (1.0 + 0.35 * color);
+    return vec4f(pow(color, vec3f(0.82)) + (chance(spot.xy) - 0.5) / 255.0, 1.0);
+\}
+"
+}
+
+fn sprite_shader() -> String
+    needs Alloc
+{
+    "{Settings.wgsl()}
+@group(0) @binding(0) var<uniform> s: Settings;
+
+struct Seen \{
+    @builtin(position) place: vec4f,
+    @location(0) corner: vec2f,
+    @location(1) color: vec4f,
+    @location(2) @interpolate(flat) kind: u32,
+    @location(3) @interpolate(flat) seed: f32,
+    @location(4) @interpolate(flat) heat: f32,
+    @location(5) @interpolate(flat) blur: f32,
+\}
+
+@vertex
+fn vertex(@builtin(vertex_index) i: u32, @location(0) place: vec2f, @location(1) axis: vec2f, @location(2) color: vec4f,
+    @location(3) radius: f32, @location(4) kind: f32, @location(5) seed: f32, @location(6) heat: f32) -> Seen \{
+    let corner = vec2f(f32(i & 1u) * 2.0 - 1.0, f32(i >> 1u) * 2.0 - 1.0);
+    let turned = axis * corner.x + vec2f(-axis.y, axis.x) * corner.y;
+    let at = ((place + turned * radius - s.camera) * s.scale) / s.size * 2.0;
+    return Seen(vec4f(at.x, -at.y, 0.0, 1.0), corner, color, u32(kind + 0.5), seed, heat, 1.5 / (radius * s.scale));
+\}
+
+fn chance(at: vec2f) -> f32 \{ return fract(sin(dot(at, vec2f(127.1, 311.7))) * 43758.5453); \}
+fn noise(at: vec2f) -> f32 \{
+    let base = floor(at);
+    let f = fract(at);
+    let u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(chance(base), chance(base + vec2f(1.0, 0.0)), u.x), mix(chance(base + vec2f(0.0, 1.0)), chance(base + vec2f(1.0, 1.0)), u.x), u.y);
+\}
+
+@fragment
+fn fragment(seen: Seen) -> @location(0) vec4f \{
+    let at = seen.corner;
+    let far = length(at);
+    let color = seen.color.rgb;
+    var light = vec3f(0.0);
+    var covers = 0.0;
+    switch seen.kind \{
+        case 0u: \{
+            let soft = max(0.0, 1.0 - far);
+            light = color * soft * soft;
+        \}
+        case 1u: \{
+            let body = 0.8;
+            let inside = smoothstep(body + seen.blur, body - seen.blur, far);
+            let flow = noise(at * 3.2 + vec2f(-s.time * (0.6 + 2.2 * seen.heat), seen.seed * 40.0)) * 0.6 + noise(at * 7.0 + vec2f(-s.time * 3.0 * seen.heat, seen.seed * 11.0)) * 0.4;
+            let round = sqrt(max(0.0, 1.0 - far * far / (body * body)));
+            let hot = smoothstep(0.35, 0.85, flow * 0.75 + round * 0.45 + at.x * 0.18 * seen.heat);
+            var skin = mix(color * 0.32, color * 1.15, hot);
+            skin = mix(skin, vec3f(1.0, 0.94, 0.82), smoothstep(0.72, 1.05, hot * 0.7 + round * 0.42));
+            skin += color * pow(1.0 - round, 3.0) * 0.9;
+            let halo = max(0.0, 1.0 - far) * (1.0 - inside);
+            light = skin * inside + color * halo * 1.6;
+            covers = inside;
+        \}
+        case 2u: \{
+            let beat = 0.75 + 0.25 * sin(s.time * 3.0 + seen.seed * 40.0);
+            let soft = max(0.0, 1.0 - far);
+            let core = smoothstep(0.30, 0.16, far);
+            let rays = max(0.0, 1.0 - 9.0 * abs(at.x * at.y) - far) * 0.5;
+            light = color * (soft * soft * 0.55 + rays) * beat + mix(color, vec3f(1.0), 0.6) * core;
+        \}
+        case 3u: \{
+            let ring = smoothstep(0.16, 0.0, abs(far - 0.82));
+            light = color * ring * ring;
+        \}
+        default: \{
+            let tail = clamp((at.x + 1.0) * 0.5, 0.0, 1.0);
+            let wide = 0.05 + 0.13 * tail;
+            let line = smoothstep(wide, 0.0, abs(at.y)) * tail * tail * smoothstep(1.0, 0.8, at.x);
+            light = color * line * 1.2 + vec3f(1.0) * line * line * tail;
+        \}
+    \}
+    return vec4f(light * seen.color.a, covers * seen.color.a);
+\}
+"
+}
+
+fn copies<T: Clone>(of: T, count: usize) -> Vec<T>
+    needs Alloc
+{
+    (0..count).iter().map(|_| of.clone()).collect()
+}
+
+pub fn play_with_gpu(game: Game)
+    needs Gpu, Screen, Canvas, Sound, Io, Alloc
+    fails GpuError
+{
+    Gpu.open()?
+    let empty = Sprite {
+        place: [0.0; 2],
+        axis: [0.0; 2],
+        color: [0.0; 4],
+        radius: 0.0,
+        kind: 0.0,
+        seed: 0.0,
+        heat: 0.0
+    }
+    let dark = Light { place: [0.0; 2], radius: 1.0, power: 0.0, color: [0.0; 4] }
+    let none = Settings {
+        size: [1.0; 2]
+        camera: [0.0; 2]
+        scale: 1.0
+        time: 0.0
+        lights: 0.0
+        field: FIELD_WIDE
+    }
+    let sprites = Buffer.vertices(copies(empty, MOST_SPRITES), "sprites")
+    defer sprites.destroy()
+    let lights = Buffer.storage(copies(dark, LIGHTS), "lights")
+    defer lights.destroy()
+    let settings = Buffer.uniform(none, "settings")
+    defer settings.destroy()
+    let floor = DrawPipeline.new(Drawing { shader: floor_shader() })?
+    defer floor.release()
+    let shapes = DrawPipeline.new(Drawing {
+        shader: sprite_shader()
+        slots: [Slot.instances<Sprite>()]
+        shape: Strip
+        blend: Premultiplied
+    })?
+    defer shapes.release()
+    let of_floor = floor.bind([settings.binding(), lights.binding()])?
+    defer of_floor.release()
+    let of_shapes = shapes.bind([settings.binding()])?
+    defer of_shapes.release()
+    run(game, |stage, frame| {
+        let count = min(stage.sprites.len, MOST_SPRITES)
+        settings.set(Settings {
+            size: [frame.width, frame.height]
+            camera: [stage.camera.0, stage.camera.1]
+            scale: stage.scale
+            time: stage.time
+            lights: stage.lights.len as f32
+            field: FIELD_WIDE
+        })
+        if stage.lights.len > 0 { lights.write(stage.lights) }
+        if count > 0 { sprites.write(stage.sprites[..count]) }
+        render(gpu.Target {}, |mut pass| {
+            pass.use(floor)
+            pass.bind(of_floor)
+            pass.draw(0..3)
+            pass.use(shapes)
+            pass.bind(of_shapes)
+            pass.vertices(sprites)
+            pass.draw(0..4, 0..count as u32)
+        })
+    })
+}
+
+fn color_of(parts: [f32; 4], share: f32) -> Color {
+    Color.rgb(parts[0], parts[1], parts[2]).alpha(min(1.0, parts[3] * share))
+}
+
+pub fn paint_on_canvas(stage: Stage, frame: Frame)
+    needs Canvas, Alloc
+{
+    Canvas.clear(Color.hex(0x0b0b12))
+    let gap = 128.0f32
+    let (left, top) = (
+        stage.camera.0 - frame.width * 0.5 / stage.scale,
+        stage.camera.1 - frame.height * 0.5 / stage.scale
+    )
+    let line = Color.hex(0x1a1a26)
+    let (from_x, from_y) = (stage.on_screen(max(0.0, left), 0.0, frame).0, stage.on_screen(0.0, max(0.0, top), frame).1)
+    let (to_x, to_y) = stage.on_screen(FIELD_WIDE, FIELD_WIDE, frame)
+    let (to_x, to_y) = (min(to_x, frame.width), min(to_y, frame.height))
+    var x = max(0.0, (left / gap).ceil() * gap)
+    while x <= FIELD_WIDE && stage.on_screen(x, 0.0, frame).0 < frame.width {
+        Canvas.rect(stage.on_screen(x, 0.0, frame).0, from_y, 1.0, to_y - from_y, line)
+        x += gap
+    }
+    var y = max(0.0, (top / gap).ceil() * gap)
+    while y <= FIELD_WIDE && stage.on_screen(0.0, y, frame).1 < frame.height {
+        Canvas.rect(from_x, stage.on_screen(0.0, y, frame).1, to_x - from_x, 1.0, line)
+        y += gap
+    }
+    var discs: Vec<Disc> = []
+    for light in stage.lights {
+        let (x, y) = stage.on_screen(light.place[0], light.place[1], frame)
+        discs.push(Disc { x, y, radius: light.radius * 0.42 * stage.scale, color: color_of(light.color, 0.05 * light.power) })
+        discs.push(Disc { x, y, radius: light.radius * 0.24 * stage.scale, color: color_of(light.color, 0.06 * light.power) })
+    }
+    for s in stage.sprites {
+        let (x, y) = stage.on_screen(s.place[0], s.place[1], frame)
+        let radius = s.radius * stage.scale
+        match s.kind as u32 {
+            0 => discs.push(Disc { x, y, radius: radius * 0.5, color: color_of(s.color, 0.35) })
+            1 => {
+                discs.push(Disc { x, y, radius: radius * 0.8, color: color_of(s.color, 1.0) })
+                let ahead = radius * 0.16 * s.heat
+                discs.push(Disc {
+                    x: x + s.axis[0] * ahead
+                    y: y + s.axis[1] * ahead
+                    radius: radius * 0.42
+                    color: Color.hex(0xfff0d8).alpha(0.85)
+                })
+            }
+            2 => {
+                discs.push(Disc { x, y, radius: radius * 0.42, color: color_of(s.color, 0.3) })
+                discs.push(Disc { x, y, radius: radius * 0.2, color: color_of(s.color, 1.0) })
+            }
+            3 => discs.push(Disc { x, y, radius: radius * 0.82, color: color_of(s.color, 0.18) })
+            _ => {
+                for k in 0..4 {
+                    let back = k as f32 * 0.42 - 0.8
+                    discs.push(Disc {
+                        x: x - s.axis[0] * back * radius
+                        y: y - s.axis[1] * back * radius
+                        radius: radius * (0.2 - 0.04 * k as f32)
+                        color: color_of(s.color, 0.95 - 0.25 * k as f32)
+                    })
+                }
+            }
+        }
+    }
+    Canvas.discs(discs)
+}

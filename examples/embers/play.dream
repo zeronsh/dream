@@ -1,0 +1,274 @@
+use guest.Guest
+use rules.{DASH, FIRE, Step, direction, radius}
+use stage.{FIELD_WIDE, Stage, px}
+use std.alloc.Arena
+use std.fmt.Fmt
+use std.sound.{Sound, Tone}
+use std.task.Channel
+use std.web.{Align, Button, Canvas, Color, Event, Frame, Gamepad, Key, Pointer, Screen, Tool}
+use wire.{IS_ALIVE, Look}
+
+const TICKS: f32 = 30.0
+const PATIENCE: f32 = 1.5
+const SLOW_WITHIN: f32 = 70.0
+
+pub enum News {
+    Opened
+    Heard(Vec<u8>)
+    Closed(u16)
+}
+
+pub struct Game {
+    look: Look
+    news: view Channel<News>
+    sayings: view Channel<Vec<u8>>
+    without_gpu: Option<String> = None
+}
+
+struct Hands {
+    mouse: Option<(f32, f32)> = None
+    steers: u32 = 0
+    keys: u32 = 0
+    fires: bool = false
+    dashes: bool = false
+    touch_fires: bool = false
+    second: u32 = 0
+}
+
+const LEFT: u32 = 1
+const RIGHT: u32 = 2
+const UP: u32 = 4
+const DOWN: u32 = 8
+const SHOOT: u32 = 16
+const RUSH: u32 = 32
+
+fn bit_of(key: Key) -> u32 {
+    match key {
+        ArrowLeft | A => LEFT
+        ArrowRight | D => RIGHT
+        ArrowUp | W => UP
+        ArrowDown | S => DOWN
+        Space => SHOOT
+        ShiftLeft | ShiftRight => RUSH
+        _ => 0
+    }
+}
+
+impl Hands {
+    fn take(mut self, event: Event) {
+        match event {
+            Moved(p) => if p.tool == Mouse || p.id == self.steers { self.mouse = Some((p.x, p.y)) }
+            Pressed(p, button) => self.press(p, button)
+            Released(p, button) => self.release(p, button)
+            KeyDown(key) => {
+                self.keys |= bit_of(key)
+                if bit_of(key) & 15 != 0 { self.mouse = None }
+            }
+            KeyUp(key) => self.keys &= ~bit_of(key)
+            FocusLost => self = Hands {}
+            _ => {}
+        }
+    }
+    fn press(mut self, p: Pointer, button: Button) {
+        if p.tool == Mouse {
+            self.mouse = Some((p.x, p.y))
+            if button == Right { self.dashes = true } else { self.fires = true }
+        } else if self.steers == 0 {
+            self.steers = p.id
+            self.mouse = Some((p.x, p.y))
+        } else {
+            self.second = p.id
+            self.touch_fires = true
+        }
+    }
+    fn release(mut self, p: Pointer, button: Button) {
+        if p.tool == Mouse {
+            if button == Right { self.dashes = false } else { self.fires = false }
+        } else if p.id == self.steers {
+            self.steers = 0
+            self.mouse = None
+        } else if p.id == self.second {
+            self.touch_fires = false
+        }
+    }
+    fn step(self, frame: Frame, pad: Option<Gamepad>) -> Step {
+        var (x, y) = (0.0f32, 0.0f32)
+        var acts = 0u8
+        if self.keys & LEFT != 0 { x -= 1.0 }
+        if self.keys & RIGHT != 0 { x += 1.0 }
+        if self.keys & UP != 0 { y -= 1.0 }
+        if self.keys & DOWN != 0 { y += 1.0 }
+        if self.keys & 15 == 0 && self.mouse is Some((to_x, to_y)) {
+            let near = SLOW_WITHIN * frame.ratio
+            (x, y) = ((to_x - frame.width * 0.5) / near, (to_y - frame.height * 0.5) / near)
+        }
+        if self.fires || self.touch_fires || self.keys & SHOOT != 0 { acts |= FIRE }
+        if self.dashes || self.keys & RUSH != 0 { acts |= DASH }
+        if pad is Some(pad) {
+            if pad.left != (0.0, 0.0) { (x, y) = pad.left }
+            if pad.is_down(South) || pad.is_down(TriggerRight) { acts |= FIRE }
+            if pad.is_down(East) || pad.is_down(TriggerLeft) { acts |= DASH }
+        }
+        let long = (x * x + y * y).sqrt()
+        if long > 1.0 { (x, y) = (x / long, y / long) }
+        Step { x: (x * 127.0) as i8, y: (y * 127.0) as i8, acts }
+    }
+}
+
+@derive(Default)
+struct Meter {
+    since: f32 = 0.0
+    frames: u32 = 0
+    heard: u32 = 0
+    worst: f32 = 0.0
+    shown: (u32, u32, u32) = (0, 0, 0)
+}
+
+impl Meter {
+    fn pass(mut self, step: f32) {
+        self.since += step
+        self.frames += 1
+        self.worst = max(self.worst, step)
+        if self.since < 1.0 { return }
+        self.shown = (
+            (self.frames as f32 / self.since + 0.5) as u32,
+            (self.heard as f32 / self.since) as u32,
+            (self.worst * 1000.0) as u32
+        )
+        self = Meter { shown: self.shown }
+    }
+}
+
+pub fn run(game: Game, paint: fn(Stage, Frame))
+    needs Screen, Canvas, Sound, Io, Alloc
+{
+    var guest = Guest.new(game.look)
+    var stage = Stage {}
+    var hands = Hands {}
+    var meter = Meter {}
+    var fired = 0u32
+    var trouble: Option<str> = Some("looking for the server")
+    var shows_meter = false
+    while Screen.next_frame() is Some(frame) {
+        while Screen.next_event() is Some(event) {
+            if event == KeyDown(F3) { shows_meter = !shows_meter }
+            hands.take(event)
+        }
+        while game.news.receive_now() is Some(news) {
+            match news {
+                Opened => {
+                    guest = Guest.new(game.look)
+                    trouble = None
+                }
+                Heard(bytes) => {
+                    meter.heard += bytes.len as u32
+                    stage.hear(mut guest, bytes)
+                }
+                Closed(code) => trouble = Some(match code {
+                    4000 => "the field is full, trying again"
+                    4001 => "this page is older than the server: load it again"
+                    _ => "the server is gone, trying again"
+                })
+            }
+        }
+        let step = hands.step(frame, Screen.gamepad(0))
+        stage.clock = min(stage.clock + frame.step * TICKS * guest.pace(), 4.0)
+        while stage.clock >= 1.0 {
+            stage.clock -= 1.0
+            guest.act(step)
+            if game.sayings.len() < 4 { game.sayings.send(guest.say()) else {} }
+        }
+        fired = sound_of_shots(guest, fired)
+        stage.pass(frame.step, if guest.now() is Some(view) { view.tick } else { 0 })
+        meter.pass(frame.step)
+        stage.compose(guest, frame)
+        paint(stage, frame)
+        {
+            provide Alloc = Arena {}
+            if game.without_gpu is None { Canvas.clear(Color.CLEAR) }
+            stage.write_names(guest, frame)
+            write_board(guest, frame)
+            write_state(guest, frame)
+            if game.without_gpu is Some(why) {
+                note(frame, 1, "drawn without the GPU: {why}")
+            }
+            if shows_meter {
+                let (frames, bytes, worst) = meter.shown
+                note(frame, 0, "{frames} frames a second, the longest {worst} ms; {bytes} bytes a second; {guest.steps.len} steps ahead, others {stage.delay:.1} behind")
+            }
+            if trouble is Some(text) {
+                middle(frame, text)
+            } else if stage.arrived > PATIENCE {
+                middle(frame, "nothing is heard from the server")
+            }
+        }
+    }
+}
+
+fn sound_of_shots(guest: Guest, fired: u32) -> u32
+    needs Sound, Alloc
+{
+    let Some(ahead) = guest.ahead() else { return fired }
+    let Some((shot, _)) = ahead.shots.last() else { return fired }
+    if shot.born <= fired && fired - shot.born < 60 { return fired }
+    Sound.tone(Tone { from: 1100.0, to: Some(380.0), seconds: 0.1, volume: 0.14, wave: Triangle })
+    shot.born
+}
+
+fn note(frame: Frame, line: u32, text: str)
+    needs Canvas
+{
+    let y = frame.height - (14.0 + 18.0 * line as f32) * frame.ratio
+    Canvas.text(text, 14.0 * frame.ratio, y, 12.0 * frame.ratio, Color.WHITE.alpha(0.5))
+}
+
+fn middle(frame: Frame, text: str)
+    needs Canvas
+{
+    let size = 22.0 * frame.ratio
+    let wide = Canvas.text_width(text, size) + 48.0 * frame.ratio
+    let (x, y) = (frame.width * 0.5, frame.height * 0.32)
+    Canvas.round_rect(x - wide * 0.5, y - size * 1.5, wide, size * 2.2, 10.0 * frame.ratio, Color.BLACK.alpha(0.6))
+    Canvas.text(text, x, y, size, Color.WHITE, Center)
+}
+
+fn write_board(guest: Guest, frame: Frame)
+    needs Canvas, Alloc
+{
+    let Some(board) = guest.board else { return }
+    let unit = frame.ratio
+    let right = frame.width - 18.0 * unit
+    var y = 30.0 * unit
+    Canvas.text("{board.players} on the field", right, y, 12.0 * unit, Color.WHITE.alpha(0.5), Align.End)
+    for rank in board.best {
+        y += 21.0 * unit
+        let is_me = rank.id == guest.me.id
+        let shade = Color.WHITE.alpha(if is_me { 1.0 } else { 0.72 })
+        Canvas.text("{rank.points}", right, y, 14.0 * unit, shade, Align.End)
+        Canvas.text(rank.look.name, right - 54.0 * unit, y, 14.0 * unit, shade, Align.End)
+        Canvas.disc(right - 42.0 * unit, y - 5.0 * unit, 4.0 * unit, Color.hsl(rank.look.hue as f32 / 256.0, 0.9, 0.6))
+    }
+}
+
+fn write_state(guest: Guest, frame: Frame)
+    needs Canvas, Alloc
+{
+    let Some(me) = guest.mine() else { return }
+    let unit = frame.ratio
+    if !me.is(IS_ALIVE) { middle(frame, "you went out, a new spark is on its way") }
+    let color = Color.hsl(me.look.hue as f32 / 256.0, 0.9, 0.66)
+    Canvas.text("{me.points}", 20.0 * unit, 50.0 * unit, 40.0 * unit, color)
+    Canvas.text(me.look.name, 21.0 * unit, 70.0 * unit, 13.0 * unit, Color.WHITE.alpha(0.6))
+    let wide = 92.0 * unit
+    let (left, top) = (frame.width - wide - 16.0 * unit, frame.height - wide - 16.0 * unit)
+    Canvas.rect(left, top, wide, wide, Color.WHITE.alpha(0.07))
+    if guest.now() is Some(view) {
+        for p in view.players {
+            if !p.is(IS_ALIVE) || p.id == me.id { continue }
+            let (x, y) = (px(p.spot.x) / FIELD_WIDE * wide, px(p.spot.y) / FIELD_WIDE * wide)
+            Canvas.disc(left + x, top + y, 1.6 * unit, Color.WHITE.alpha(0.5))
+        }
+    }
+    let (x, y) = (px(me.spot.x) / FIELD_WIDE * wide, px(me.spot.y) / FIELD_WIDE * wide)
+    Canvas.disc(left + x, top + y, 3.0 * unit, color)
+}

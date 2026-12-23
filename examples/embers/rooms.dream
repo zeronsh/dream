@@ -1,0 +1,201 @@
+use brain.Brain
+use host.{Host, Refusal}
+use rules.{PLAYERS, Step, TICKS}
+use std.alloc.Arena
+use std.http.{HttpError, Reply, Request}
+use std.os.IoError
+use std.task.{Cancelled, Channel}
+use std.time.{Duration, millis, nanos, seconds}
+use std.websocket.{Inbox, Outbox, SocketSettings}
+use view.View
+use wire.Look
+
+const TICK: Duration = nanos(1_000_000_000 / TICKS as i64)
+const MOST_LATE: Duration = millis(-250)
+const LINES: usize = PLAYERS + 20
+const MOST_BEHIND: usize = 3
+const THINKS_EVERY: u32 = 6
+const LONGEST_SAYING: usize = 256
+const NAMES: [str; 12] = [
+    "cinder", "ash", "flint", "coal", "spark", "soot", "tinder", "blaze", "smoke", "char", "kiln",
+    "wick"
+]
+
+pub const FULL: u16 = 4000
+pub const OTHER_VERSION: u16 = 4001
+pub const UNREADABLE: u16 = 4002
+
+enum Order {
+    Says { line: usize, bytes: Vec<u8> }
+    Leaves(usize)
+}
+
+enum Word {
+    News(Vec<u8>)
+    Refused(Refusal)
+}
+
+struct Bot {
+    seat: usize
+    brain: Brain
+    step: Step = Step {}
+}
+
+pub struct Rooms {
+    free: Channel<usize>
+    orders: Channel<Order>
+    words: Vec<Channel<Word>>
+    invariant words.len == LINES
+}
+
+@derive(Default)
+pub struct Tally {
+    ticks: u32 = 0
+    busy: Duration = Duration.ZERO
+    worst: Duration = Duration.ZERO
+    told: u64 = 0
+    letters: u64 = 0
+    held_back: u64 = 0
+}
+
+fn parting(why: Refusal) -> (u16, str) {
+    match why {
+        NoRoom => (FULL, "the field is full")
+        OtherVersion => (OTHER_VERSION, "this page is older than the server")
+        Unreadable => (UNREADABLE, "that was no message of this game")
+    }
+}
+
+impl Rooms {
+    pub fn new() -> Rooms
+        needs Io, Alloc
+    {
+        let free: Channel<usize> = Channel.new(LINES)
+        var words: Vec<Channel<Word>> = []
+        for line in 0..LINES
+            invariant words.len == line
+        {
+            words.push(Channel.new(MOST_BEHIND))
+            free.send(line) else {}
+        }
+        Rooms { move free, orders: Channel.new(4096), move words }
+    }
+    pub fn play(self, request: Request, mut reply: Reply)
+        needs Net, Io, Alloc, Rand
+        fails IoError, HttpError, Cancelled
+    {
+        let settings = SocketSettings {
+            message: LONGEST_SAYING,
+            quiet: seconds(10),
+            write_time: seconds(5)
+        }
+        reply.websocket(request, settings, |mut inbox, mut outbox| {
+            let Some(line) = self.free.receive_now() else {
+                outbox.close(FULL, "the field is full")?
+                return
+            }
+            defer self.orders.send(Leaves(line)) else {}
+            let hear = || while inbox.receive()? is Some(Binary(bytes)) {
+                self.orders.send(Says { line, bytes: bytes.to_vec() }) else { return }
+            }
+            let tell = || while self.words[line].receive()? is Some(word) {
+                match word {
+                    News(bytes) => outbox.binary(bytes)?
+                    Refused(why) => {
+                        let (code, text) = parting(why)
+                        outbox.close(code, text)?
+                        return
+                    }
+                }
+            }
+            Io.race(hear, tell)?
+        })?
+    }
+    pub fn run(self, mut host: Host, bots: usize, watch: fn(Tally, usize))
+        needs Io, Clock, Alloc, Rand
+        fails Cancelled
+    {
+        var seats: Vec<Option<usize>> = [None; LINES]
+        var players: Vec<Bot> = []
+        var tally = Tally {}
+        var next_tick = Io.now()
+        loop {
+            let begin = Clock.now()
+            while self.orders.receive_now() is Some(order) {
+                match order {
+                    Leaves(line) => {
+                        if seats[line] is Some(seat) { host.leave(seat) }
+                        seats[line] = None
+                        while self.words[line].receive_now() is Some(_) {}
+                        self.free.send(line) else {}
+                    }
+                    Says { line, bytes } => {
+                        let said = if seats[line] is Some(seat) {
+                            try host.hear(seat, bytes)
+                        } else {
+                            match try host.welcome(bytes) {
+                                Ok(seat) => { seats[line] = Some(seat); Ok(()) }
+                                Err(why) => Err(why)
+                            }
+                        }
+                        if said is Err(why) && self.words[line].len() < MOST_BEHIND {
+                            self.words[line].send(Refused(why)) else {}
+                        }
+                    }
+                }
+            }
+            let humans = seats.iter().filter(|s| s is Some(_)).count()
+            if host.world.tick % (TICKS / 3) == 0 {
+                crowd(mut host, mut players, bots -| humans)
+            }
+            for i in 0..players.len {
+                let seat = players[i].seat
+                if seat >= PLAYERS { continue }
+                if (host.world.tick + i as u32) % THINKS_EVERY == 0 {
+                    provide Alloc = Arena {}
+                    let view = View.of(host.world, seat)
+                    players[i].step = players[i].brain.choose(view, seat as u8)
+                }
+                host.steer(seat, players[i].step)
+            }
+            host.advance()
+            for line in 0..LINES {
+                let Some(seat) = seats[line] else { continue }
+                if seat >= PLAYERS { continue }
+                if self.words[line].len() >= MOST_BEHIND {
+                    tally.held_back += 1
+                    continue
+                }
+                let bytes = host.tell(seat)
+                tally.told += bytes.len as u64
+                tally.letters += 1
+                self.words[line].send(News(move bytes)) else {}
+            }
+            let took = Clock.now().since(begin)
+            tally.ticks += 1
+            tally.busy += took
+            if took > tally.worst { tally.worst = took }
+            if tally.ticks == TICKS * 5 {
+                watch(tally, humans)
+                tally = Tally {}
+            }
+            next_tick = next_tick.after(TICK)
+            let wait = next_tick.since(Io.now())
+            if wait < MOST_LATE { next_tick = Io.now() }
+            Io.sleep(max(wait, Duration.ZERO))?
+        }
+    }
+}
+
+fn crowd(mut host: Host, mut players: Vec<Bot>, wanted: usize)
+    needs Alloc, Rand
+{
+    if players.len > wanted {
+        if players.pop() is Some(bot) { host.leave(bot.seat) }
+    } else if players.len < wanted {
+        let name = NAMES[Rand.below(NAMES.len as u64) as usize]
+        let look = Look { name: name.to_string(), hue: Rand.below(256) as u8 }
+        let seat = host.join(look) else { return }
+        players.push(Bot { seat, brain: Brain { courage: 1.0 + Rand.float() as f32 } })
+    }
+}

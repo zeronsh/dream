@@ -549,6 +549,7 @@ pub enum Blend {
     Replace
     Over
     Add
+    Premultiplied
 }
 
 pub struct Drawing {
@@ -601,6 +602,8 @@ fn settings_of(d: Drawing) -> String
         Replace => None
         Over => Some((part("src-alpha", "one-minus-src-alpha"), part("one", "one-minus-src-alpha")))
         Blend.Add => Some((part("src-alpha", "one"), part("one", "one")))
+        Premultiplied =>
+            Some((part("one", "one-minus-src-alpha"), part("one", "one-minus-src-alpha")))
     }
     let blend: String = match mixing {
         Some((color, alpha)) => "\"blend\":\{\"color\":{color},\"alpha\":{alpha}\}"

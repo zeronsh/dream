@@ -1,0 +1,83 @@
+use rules.{ACROSS, CELL, DASH, FIRE, Step, UNIT, direction, length}
+use view.{Known, View}
+use wire.{COLUMNS, IS_ALIVE, IS_SHELTERED, SEEN}
+
+const WAYS: usize = 16
+const NEAR: i32 = 900 * UNIT
+const SHY: i32 = 420 * UNIT
+
+pub struct Brain {
+    way: usize = 0
+    courage: f32 = 1.3
+}
+
+fn way_of(x: i32, y: i32) -> usize {
+    let turn = (y as f64).atan2(x as f64) / 6.283185307179586 + 1.0
+    (turn * WAYS as f64 + 0.5) as usize % WAYS
+}
+
+fn step_to(way: usize, acts: u8) -> Step {
+    let turn = way as f64 / WAYS as f64 * 6.283185307179586
+    Step { x: (turn.cos() * 127.0) as i8, y: (turn.sin() * 127.0) as i8, acts }
+}
+
+fn toward(x: i32, y: i32, acts: u8) -> Step {
+    let (x, y) = direction(x, y, 127)
+    Step { x: x as i8, y: y as i8, acts }
+}
+
+impl Brain {
+    pub fn choose(mut self, view: View, id: u8) -> Step
+        needs Rand
+    {
+        let Some(me) = view.player(id) else { return Step {} }
+        if !me.is(IS_ALIVE) { return Step {} }
+        if nearest(view, me) is Some(other) {
+            let (x, y) = (other.spot.x - me.spot.x, other.spot.y - me.spot.y)
+            let far = length(x, y)
+            let is_weak = other.points as f32 * self.courage < me.points as f32 + 12.0
+            if is_weak && me.points > 6 && far < NEAR {
+                let soon = far / (34 * UNIT)
+                let lead = (x + other.spot.vx * soon, y + other.spot.vy * soon)
+                return toward(lead.0, lead.1, if Rand.chance(0.7) { FIRE } else { 0 })
+            }
+            if !is_weak && far < SHY {
+                return toward(-x, -y, if me.points > 12 && far < SHY / 2 { DASH } else { 0 })
+            }
+        }
+        self.way = self.richest(view, me)
+        step_to(self.way, 0)
+    }
+    fn richest(self, view: View, me: Known) -> usize
+        needs Rand
+    {
+        var gain = [0.0f32; WAYS]
+        for i in 0..SEEN {
+            let left = (view.region.left as i32 + (i % COLUMNS) as i32) * CELL - me.spot.x
+            let top = (view.region.top as i32 + (i / COLUMNS) as i32) * CELL - me.spot.y
+            for lit in view.cells[i] {
+                let (x, y) = (left + lit.x as i32 * UNIT, top + lit.y as i32 * UNIT)
+                let far = length(x, y) as f32 / UNIT as f32
+                gain[way_of(x, y)] += lit.worth as f32 / (far + 40.0) / (far + 40.0)
+            }
+        }
+        gain[self.way] *= 1.3
+        var best = 0usize
+        for way in 1..WAYS { if gain[way] > gain[best] { best = way } }
+        if gain[best] == 0.0 { Rand.below(WAYS as u64) as usize } else { best }
+    }
+}
+
+fn nearest(view: View, me: Known) -> Option<view Known> from view {
+    var best: Option<view Known> = None
+    var distance = i32.MAX
+    for p in view.players {
+        if p.id == me.id || !p.is(IS_ALIVE) || p.is(IS_SHELTERED) { continue }
+        let far = length(p.spot.x - me.spot.x, p.spot.y - me.spot.y)
+        if far < distance {
+            distance = far
+            best = Some(p)
+        }
+    }
+    best
+}

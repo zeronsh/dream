@@ -1,0 +1,304 @@
+use host.Host
+use rooms.{Rooms, Tally}
+use std.address.{Address, Ip}
+use std.alloc.Heap
+use std.certificates.Identity
+use std.http.{HttpError, Reply, Request, Settings, serve}
+use std.os.IoError
+use std.task.Cancelled
+use std.time.Duration
+use std.tls.Tls
+use world.World
+
+const HELP: str =
+    "embers: a game for many players in the browser
+
+    dream run -O examples/embers/main.dream             play on this machine
+    dream run -O examples/embers/main.dream --friends   and let others in
+
+  --friends              listen on every address of this machine, with https next to http
+  --port N               http on this port, https on the one above it (8018)
+  --name HOST            another name or address the machine is reached by, for the certificate
+  --certificate FILE     a certificate that browsers trust, as PEM, and its key
+  --key FILE
+  --bots N               how many bots fill the field while there are few players (24)
+  --stats                say every five seconds what the server does
+  --page FOLDER          serve this built page instead of building one
+"
+
+const DAY: i64 = 86400
+
+struct Wish {
+    port: u16 = 8018
+    is_open: bool = false
+    names: Vec<String> = []
+    certificate: Option<String> = None
+    key: Option<String> = None
+    bots: usize = 24
+    stats: bool = false
+    page: Option<String> = None
+}
+
+pub enum StartError {
+    Unclear(String)
+    NoPage(String)
+    BadCertificate(String)
+}
+
+impl Display for StartError {
+    fn fmt(self, mut out: Fmt) {
+        match self {
+            Unclear(word) => out.write("`{word}` is no option of this program or misses its value; `--help` lists them")
+            NoPage(why) => out.write("the page could not be built: {why}")
+            BadCertificate(why) => out.write("the certificate cannot be used: {why}")
+        }
+    }
+}
+
+fn wish_of(args: [str]) -> Wish
+    needs Alloc
+    fails StartError
+{
+    var wish = Wish {}
+    var i = 1usize
+    while i < args.len {
+        let word = args[i]
+        i += 1
+        match word {
+            "--friends" => { wish.is_open = true; continue }
+            "--stats" => { wish.stats = true; continue }
+            _ => {}
+        }
+        if i >= args.len { fail Unclear(word.to_string()) }
+        let value = args[i]
+        i += 1
+        match word {
+            "--port" => wish.port = value.to_u16() else { fail Unclear(word.to_string()) }
+            "--bots" => wish.bots = value.to_usize() else { fail Unclear(word.to_string()) }
+            "--name" => wish.names.push(value.to_string())
+            "--certificate" => wish.certificate = Some(value.to_string())
+            "--key" => wish.key = Some(value.to_string())
+            "--page" => wish.page = Some(value.to_string())
+            _ => fail Unclear(word.to_string())
+        }
+    }
+    wish
+}
+
+struct Page {
+    html: Vec<u8>
+    script: Vec<u8>
+    module: Vec<u8>
+}
+
+fn bytes_of(path: str) -> Vec<u8>
+    needs Fs, Alloc
+    fails IoError
+{
+    let file = Fs.open(path)?
+    defer Fs.close(move file)
+    Fs.read_bytes(file)?
+}
+
+fn own_folder() -> String
+    needs Fs, Env, Alloc
+    fails IoError
+{
+    let base: String = if Env.get("XDG_CACHE_HOME") is Some(folder) {
+        folder.to_string()
+    } else if Env.get("HOME") is Some(home) {
+        "{home}/.cache"
+    } else {
+        Env.get("LOCALAPPDATA").or(".").to_string()
+    }
+    let folder: String = "{base}/embers"
+    Fs.create_dirs(folder)?
+    folder
+}
+
+fn read_page(folder: str, own: str) -> Page
+    needs Fs, Alloc
+    fails IoError
+{
+    Page {
+        html: bytes_of("{own}/page.html")?
+        script: bytes_of("{folder}/page.js")?
+        module: bytes_of("{folder}/page.wasm")?
+    }
+}
+
+fn build_page(folder: str) -> Page
+    needs Fs, Env, Proc, Alloc, Out
+    fails IoError, StartError
+{
+    let places = ["examples/embers", ".", "embers"]
+    let own = places.iter().find(|p| Fs.exists("{p}/page.dream")) else {
+        fail NoPage("page.dream is not here: start in the folder of the game or above examples".to_string())
+    }
+    let compiler = Env.get("DREAM_COMPILER").or("dream")
+    Out.println("building the page")
+    Out.flush()
+    let module: String = "{folder}/page.wasm"
+    let source: String = "{own}/page.dream"
+    let child = Proc.start([
+        compiler, "build", "-O", "--target=wasm32-web", "--accept-assume", "-o", module, source
+    ])?
+    if !Proc.wait(move child)?.is_good() { fail NoPage("the compiler says why".to_string()) }
+    read_page(folder, own)?
+}
+
+fn own_names(wish: Wish) -> Vec<String>
+    needs Net, Alloc
+{
+    var names: Vec<String> = ["localhost".to_string(), "127.0.0.1".to_string(), "::1".to_string()]
+    for ip in addresses() { names.push("{ip}".to_string()) }
+    for name in wish.names { names.push(name.clone()) }
+    names
+}
+
+fn addresses() -> Vec<Ip>
+    needs Net, Alloc
+{
+    var found: Vec<Ip> = []
+    let all = Net.interfaces() else { return found }
+    for one in all {
+        if !one.is_up || one.is_loopback { continue }
+        for (ip, _) in one.addresses {
+            if ip is V6(b) && b[0] == 0xfe { continue }
+            found.push(ip)
+        }
+    }
+    found
+}
+
+fn identity_for(wish: Wish, folder: str) -> Identity
+    needs Net, Fs, Clock, Alloc
+    fails IoError, StartError
+{
+    if wish.certificate is Some(certificate) {
+        let key = if wish.key is Some(key) { key.as_str() } else { certificate.as_str() }
+        return read_identity(Fs.read_text(certificate)?, Fs.read_text(key)?)?
+    }
+    let (path, names, now) = ("{folder}/own.pem".to_string(), own_names(wish), Clock.time())
+    let kept = Fs.read_text(path) else { "".to_string() }
+    if try read_identity(kept, kept) is Ok(identity) {
+        let lasts = identity.ends() is Some(end) && end.seconds > now.seconds + 7 * DAY
+        if lasts && names.iter().all(|n| identity.is_for(n)) { return identity }
+    }
+    let views: Vec<str> = names.iter().map(|n| n.as_str()).collect()
+    let (certificate, key) = Identity.self_signed(views, now)
+    keep_secret(path, "{certificate}{key}")?
+    read_identity(certificate, key)?
+}
+
+fn read_identity(certificate: str, key: str) -> Identity
+    needs Alloc
+    fails StartError
+{
+    Identity.from_pem(certificate, key) catch { e => fail BadCertificate("{e}".to_string()) }
+}
+
+fn keep_secret(path: str, text: str)
+    needs Fs, Alloc
+    fails IoError
+{
+    Fs.remove(path) else {}
+    let file = Fs.open_with(path, CreateNew, 0o600)?
+    defer Fs.close(move file)
+    Fs.write_all(file, text.bytes())?
+}
+
+fn answer(rooms: Rooms, page: Page, request: Request, mut reply: Reply)
+    needs Net, Io, Rand, Clock, Alloc
+    fails IoError, HttpError
+{
+    reply.header("cache-control", "no-store")?
+    match request.path {
+        "/play" => rooms.play(request, mut reply) catch {
+            Cancelled.Cancelled => fail IoError.Cancelled
+            e @ IoError => fail e
+            e @ HttpError => fail e
+        }
+        "/" => reply.send("text/html; charset=utf-8", page.html)?
+        "/page.js" => reply.send("text/javascript; charset=utf-8", page.script)?
+        "/page.wasm" => reply.send("application/wasm", page.module)?
+        _ => fail Refuse(404)
+    }
+}
+
+fn say_where(wish: Wish, identities: [Identity])
+    needs Net, Alloc, Out
+{
+    Out.println("\nplay here:     http://localhost:{wish.port}/")
+    if identities.first() is Some(own) {
+        let secure = wish.port + 1
+        for name in wish.names { Out.println("let others in: https://{name}:{secure}/") }
+        for ip in addresses() {
+            let name: String = if ip is V6(_) { "[{ip}]" } else { "{ip}" }
+            Out.println("let others in: https://{name}:{secure}/")
+            Out.println("     or plain: http://{name}:{wish.port}/  (no warning, drawn without WebGPU)")
+        }
+        if wish.certificate is None {
+            Out.println("\nThis machine signs its certificate itself, so a browser warns once.")
+            Out.println("It is the right one when its SHA-256 fingerprint is\n{own.fingerprint()}")
+        }
+    }
+    Out.println("\nControl-C ends the game.")
+    Out.flush()
+}
+
+fn say_tally(tally: Tally, humans: usize)
+    needs Out
+{
+    let ticks = max(tally.ticks, 1) as f64
+    let mean = tally.busy.nanos as f64 / ticks / 1e6
+    let each = tally.told as f64 / ticks * 30.0 / max(humans, 1) as f64
+    Out.println("{humans} players  tick {mean:.3} ms, worst {tally.worst.nanos as f64 / 1e6:.3} ms  {each:.0} bytes a second to each  {tally.held_back} held back")
+    Out.flush()
+}
+
+fn start(args: [str])
+    needs Net, Io, Fs, Clock, Alloc, Rand, Out, Err, Env, Proc
+    fails IoError, StartError, Cancelled
+{
+    let wish = wish_of(args)?
+    let folder = own_folder()?
+    let page = if wish.page is Some(built) { read_page(built, built)? } else { build_page(folder)? }
+    let identities: Vec<Identity> = if wish.is_open { [identity_for(wish, folder)?] } else { [] }
+    let is_secure = identities.len > 0
+    let ip = if wish.is_open { Ip.ANY } else { Ip.LOCAL }
+    let rooms = Rooms.new()
+    let plain = Net.listen(Address.new(ip, wish.port))?
+    defer Net.unlisten(move plain)
+    say_where(wish, identities)
+    provide Net = Tls { move identities }
+    let play = || rooms.run(mut Host.new(World.new()), wish.bots, |tally, humans| {
+        if wish.stats { say_tally(tally, humans) }
+    })?
+    let open = || serve(plain, Settings {}, |request, mut reply| {
+        answer(rooms, page, request, mut reply)?
+    })?
+    let open_secure = || {
+        if !is_secure { return Io.sleep(Duration.MAX)? }
+        let secure = Net.listen_secure(Address.new(ip, wish.port + 1))?
+        defer Net.unlisten(move secure)
+        serve(secure, Settings {}, |request, mut reply| {
+            answer(rooms, page, request, mut reply)?
+        })?
+    }
+    Io.race(play, || Io.race(open, open_secure)?)?
+}
+
+fn main(args: [str])
+    needs Net, Io, Fs, Clock, Rand, Out, Err, Env, Proc
+{
+    if args.contains("--help") {
+        Out.print(HELP)
+        return
+    }
+    provide Alloc = Heap {}
+    start(args) catch {
+        AddressInUse => Err.println("another program listens there already: choose another `--port`")
+        e => Err.println("{e}")
+    }
+}

@@ -62,7 +62,8 @@ def program(seed):
         rng.shuffle(order)
         inline = rng.choice(["", "@noinline\n", "@noinline\n"])
         out.append(f"{inline}fn f{f}(n: u32) -> u64\n    needs Alloc\n    fails {', '.join(f'E{e}' for e in order)}\n{{\n" + "\n".join(body) + "\n}\n")
-    arms = "\n".join(f'            e @ E{e} => {{ Out.println("{e} {{e:?}}"); 0 }}' for e in known)
+    pattern = lambda e: f"e @ E{e}" if len(known) > 1 else "e"
+    arms = "\n".join(f'            {pattern(e)} => {{ Out.println("{e} {{e:?}}"); 0 }}' for e in known)
     count = len(cases) + 1
     out.append(f"fn main()\n    needs Alloc, Out\n{{\n    for n in 0..{count}u32 {{\n        let got = f{f}(n) catch {{\n{arms}\n        }}\n        Out.println(\"{{got}}\")\n    }}\n}}\n")
     for e, shown in cases:
