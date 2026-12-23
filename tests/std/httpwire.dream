@@ -456,3 +456,81 @@ test "where the bytes are cut does not matter" {
 test "text of bytes that are no text" {
     expect text_of(b"ab\xf0", 0, 3) == "" && text_of(b"ab\xf0", 0, 2) == "ab"
 }
+
+test "whatever is asked, both parsers say the same"(
+    which: u8,
+    edits: Vec<(u16, u8, Vec<u8>)>,
+    cuts: [u8]
+) {
+    let seeds = [
+        b"GET /a?b=c HTTP/1.1\r\nHost: example.org:80\r\nAccept: */*\r\n\r\n",
+        b"POST /x HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n\r\nhello",
+        b"POST /x HTTP/1.1\r\nTransfer-Encoding: chunked\r\nHost: a\r\n\r\n0\r\n\r\n",
+        b"GET / HTTP/1.0\r\nX:\r\nY: \t z \r\n\r\n",
+        b""
+    ]
+    var text = seeds[(which % 5) as usize].to_vec()
+    for (at, gone, put) in edits {
+        let from = at as usize % (text.len + 1)
+        text.drain(from, min(text.len, from + (gone % 16) as usize))
+        text.insert_all(from, put)
+    }
+    let (a, b) = (ours(text), naive(text))
+    if !(a == "bad" && b == "none" ||
+        text.starts_with(b"\r\n") ||
+        text.starts_with(b"\n") ||
+        a.contains(" http") ||
+        b == "bad" && text.starts_with(b"OPTIONS"))
+    {
+        expect a == b
+    }
+    var head = Head {}
+    head.begin(Kind.Request)
+    var said = "more".to_string()
+    var (n, turn) = (0usize, 0usize)
+    while n < text.len && said == "more" {
+        let step = if turn < cuts.len { cuts[turn] as usize } else { text.len }
+        turn += 1
+        n = min(text.len, n + 1 + step)
+        said = match try head.read(text[..n], Limits {}) {
+            Err(e) => "{e.status}"
+            Ok(false) => "more".to_string()
+            Ok(true) => describe(head, text)
+        }
+    }
+    if text.len > 0 { expect said == verdict(text) }
+}
+
+test "whatever is answered, it is read or refused"(bytes: [u8], cuts: [u8]) {
+    for start in [b"", b"HTTP/1.1 200 OK\r\n"] {
+        let text = start.concat(bytes)
+        var head = Head {}
+        head.begin(Kind.Response)
+        if (try head.read(text, Limits {})) is Ok(true) {
+            expect head.at as usize <= text.len && head.status >= 100
+            for f in head.fields {
+                expect f.name <= f.name_end && f.name_end <= f.value
+                expect f.value <= f.value_end && f.value_end as usize <= text.len
+            }
+        }
+    }
+}
+
+test "whatever comes in chunks, cuts do not matter"(bytes: [u8], cuts: [u8]) {
+    if str.from_utf8(bytes) is None { return }
+    var (at, other) = (0usize, 0usize)
+    let one = decode(Body.chunked(), bytes, || 1000, || 64)
+    let two = decode(
+        Body.chunked(),
+        bytes,
+        || {
+            at += 1
+            1 + if cuts.len > 0 { cuts[at % cuts.len] as usize } else { 0 }
+        },
+        || {
+            other += 1
+            1 + if cuts.len > 0 { cuts[(other * 7) % cuts.len] as usize % 64 } else { 0 }
+        }
+    )
+    expect one == two
+}

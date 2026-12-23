@@ -517,3 +517,23 @@ fn ask_over_stream(server: Address, question: [u8], id: u16, name: str, kind: u1
     Net.read_exact(socket, mut reply)?
     read_reply(reply, id, name, kind)
 }
+
+test "whatever a server answers, it is read or refused"(rest: [u8], marks: u8, count: u8, which: u8) {
+    const KINDS: [u16; 10] = [1, 28, 2, 5, 6, 12, 15, 16, 33, 257]
+    let kind = KINDS[(which % 10) as usize]
+    let whole = encode_question(7, "a.example.org", kind)
+    var bytes = whole.clone()
+    bytes[2] = 0x80
+    bytes[3] = marks & 15
+    bytes[7] = count
+    bytes.extend(rest)
+    match read_reply(bytes, 7, "a.example.org", kind) {
+        Found(list) => expect list.len <= count as usize && list.len * 4 <= rest.len
+        Other(list) => expect list.len <= count as usize && list.len <= rest.len
+        Unrelated => expect false
+        _ => {}
+    }
+    let _ = read_reply(rest, 7, "a.example.org", kind)
+    let text = str.from_utf8(rest).or("")
+    let _ = Resolver.parse(text, text, 53)
+}
