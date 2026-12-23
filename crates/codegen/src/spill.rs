@@ -171,6 +171,7 @@ struct Spiller<'a, M: Machine> {
     next: Vec<u32>,
     in_home: Vec<bool>,
     entered: Vec<MBlock>,
+    needed_each_turn: Vec<MBlock>,
     left: Vec<MBlock>,
     touched: [bool; CLASSES],
     homes_in_loops: bool,
@@ -207,6 +208,7 @@ pub fn plan<M: Machine>(f: &MFunc<M>, fl: &Flow, live: &Live, pressure: &Pressur
         next: vec![NEVER; nv],
         in_home,
         entered: vec![MBlock::NONE; nv],
+        needed_each_turn: vec![MBlock::NONE; nv],
         left: vec![MBlock::NONE; nv],
         touched: [true; CLASSES],
         homes_in_loops: false,
@@ -405,14 +407,16 @@ impl<M: Machine> Spiller<'_, M> {
             return picks;
         }
         let mut cands: [Vec<(bool, u32, VReg)>; CLASSES] = Default::default();
+        let header = self.fl.loops.get(self.fl.loop_of[b] as usize).map_or(MBlock::NONE, |l| MBlock(l.start));
         for (v, dist, param) in first_uses {
             if dist == NEVER {
                 continue;
             }
+            let each_turn = header.is_some() && self.needed_each_turn[v.0 as usize] == header;
             let s = if param { 1.0 } else { share(v) };
             let c = f.class(v) as usize;
             let far = dist > f.blocks[b].insts.len() as u32;
-            let take = if self.is_remat(v) { s > 0.99 || s > 0.5 && !far } else { s > 0.99 || s >= 0.5 || s > 0.0 && !far };
+            let take = if self.is_remat(v) { s > 0.99 || s > 0.5 && (!far || each_turn) } else { s > 0.99 || s >= 0.5 || s > 0.0 && !far };
             if take {
                 cands[c].push((self.is_remat(v), dist, v));
             }
@@ -535,6 +539,9 @@ impl<M: Machine> Spiller<'_, M> {
             }
         }
         entry.retain(|e| self.plan.frags[e.1 as usize].end > start);
+        if self.fl.is_header(b) {
+            entry.iter().for_each(|(v, _)| self.needed_each_turn[v.0 as usize] = b);
+        }
         self.plan.entry[b.0 as usize] = entry;
         self.plan.exit[b.0 as usize] = exit;
         self.clear_annotations(b);
