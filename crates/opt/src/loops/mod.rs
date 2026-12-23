@@ -25,6 +25,9 @@ use known::Known;
 
 pub const EARLY: Pass = Pass { name: "loops-early", run: |b| with_loops(b, |b, k| early(&mut b.f, k, b.cx.m)) };
 pub const MAIN: Pass = Pass { name: "loops", run: |b| with_loops(b, |b, k| {
+        if b.cx.opts.small {
+            return small(&mut b.f, k, b.cx.m);
+        }
         let cpu = b.cpu();
         main(&mut b.f, k, b.cx.m, cpu)
     }) };
@@ -47,6 +50,14 @@ pub fn early(f: &mut Function, k: &mut Known, m: &Module) -> bool {
 
 const CHECKS_IN_A_ROW: usize = 4;
 const LEVELS_UNROLLED: usize = 3;
+
+fn small(f: &mut Function, k: &mut Known, m: &Module) -> bool {
+    let mut c = canon::run(f, k);
+    c |= small::run(f, k);
+    c |= licm::run(f, k, m);
+    c |= forms::run(f, k, m);
+    c | canon::simplify(f, k)
+}
 
 pub fn main(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu) -> bool {
     let mut c = canon::run(f, k);

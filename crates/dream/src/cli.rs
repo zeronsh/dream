@@ -165,6 +165,7 @@ pub struct Options {
     pub time: bool,
     pub debug_info: Option<bool>,
     pub strip: bool,
+    pub small: bool,
     pub check_all: bool,
     pub check_proofs: bool,
     pub check_facts: bool,
@@ -229,6 +230,7 @@ const MORE_OPTIONS: &str = "more options:
   --rpath=DIR       where the program looks for its shared libraries first when it starts: from `/` or from `$ORIGIN` (`@loader_path` on macOS)
   -j N              use at most N threads
   -g, --no-debug    include or leave out line tables (default: included unless optimizing)
+  --small           optimize for the size of the program instead of its speed
   --strip           leave out the symbol table too
   --emit=KIND,..    print tokens, ast, thir, ir or asm, or the run-time checks that are left
   --diagnostics=KIND   brief (default when not on a terminal), text (with excerpts) or json (one object per line)
@@ -380,6 +382,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
         time: false,
         debug_info: None,
         strip: false,
+        small: false,
         check_all: false,
         check_proofs: false,
         check_facts: false,
@@ -442,6 +445,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
         let mut value = || inline.clone().map(OsString::from).or_else(|| args.next()).ok_or_else(|| format!("`{name}` needs a value"));
         match name {
             "-O" | "--release" | "--opt" => o.engine = Engine::Optimizing,
+            "--small" => (o.engine, o.small) = (Engine::Optimizing, true),
             "--debug" | "--fast" => o.engine = Engine::Fast,
             "--interp" => o.engine = Engine::Interpreter,
             "--seed" | "--seeds" => {

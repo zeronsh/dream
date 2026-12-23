@@ -56,7 +56,7 @@ pub fn instruction_count(m: &Module) -> usize {
 }
 
 pub fn opt_options(o: &Options) -> dream_opt::Opts<'_> {
-    dream_opt::Opts { cpu: o.cpu.get(), check_laws: o.check_facts, traps_have_handler: o.target.form != Form::Library, ..dream_opt::Opts::from_env() }
+    dream_opt::Opts { cpu: o.cpu.get(), small: o.small, check_laws: o.check_facts, traps_have_handler: o.target.form != Form::Library, ..dream_opt::Opts::from_env() }
 }
 
 pub fn optimize(o: &Options, module: &mut Module, timings: &mut Timings, keep: bool) -> Option<Kept> {
@@ -79,7 +79,7 @@ pub fn optimize(o: &Options, module: &mut Module, timings: &mut Timings, keep: b
 
 pub fn executable(o: &Options, module: &Module, sources: &SourceMap, store: Option<&Store>, output: &Path, timings: &mut Timings) -> Result<(Stamp, Vec<Option<Code>>, Pieces), String> {
     let linked = Linked::of(o, module, output)?;
-    let code = timings.phase("codegen", || backend::compile(module, o.target, o.engine, o.cpu, store.filter(|_| !o.validate)))?;
+    let code = timings.phase("codegen", || backend::compile(module, o.target, o.engine, o.cpu, o.small, store.filter(|_| !o.validate)))?;
     timings.measured(|| code.iter().flatten().map(|c| c.bytes.len()).sum(), "bytes");
     if o.validate {
         let report = timings.phase("validate", || backend::validate(module, o.engine, o.cpu.get(), &code))?;

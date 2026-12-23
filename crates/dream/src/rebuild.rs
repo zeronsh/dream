@@ -649,7 +649,7 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
         (Some(optimized), Some((functions_in_order, globals))) => {
             let order = dream_opt::Order { functions: functions_in_order, globals };
             let again = timings.phase("optimize", || optimized.redo(module, &generate::opt_options(o), functions, &order));
-            let changed = timings.phase("codegen", || backend::optimized_again(module, optimized, &again, code, o.target, o.cpu.get()));
+            let changed = timings.phase("codegen", || backend::optimized_again(module, optimized, &again, code, o.target, o.cpu.get(), o.small));
             timings.work(changed.len(), "functions");
             changed
         }

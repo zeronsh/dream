@@ -33,12 +33,13 @@ pub struct Ctx<'a> {
     pub clobbers: &'a (dyn Fn(FuncId) -> Option<u64> + Sync),
     pub check: bool,
     pub cpu: &'a Cpu,
+    pub small: bool,
     pub withheld_registers: u32,
     pub target: Target,
 }
 impl Default for Ctx<'_> {
     fn default() -> Self {
-        Ctx { clobbers: &|_| None, check: cfg!(debug_assertions), cpu: Cpu::baseline(), withheld_registers: 0, target: Target::X64_LINUX }
+        Ctx { clobbers: &|_| None, check: cfg!(debug_assertions), cpu: Cpu::baseline(), small: false, withheld_registers: 0, target: Target::X64_LINUX }
     }
 }
 
@@ -88,7 +89,7 @@ where
     let allocation = allocate(&mf, &fl, &live, &pressure, wanted, cx).unwrap_or_else(|e| panic!("register allocation of @{} failed: {e}", m.decls[id].name));
     M::idle().with_borrow_mut(|asm| {
         M::set_target(asm, cx.target);
-        Code { makes_no_texts: texts::makes_none(f), ..emit::emit(&mf, &fl, &allocation, cx.cpu, asm) }
+        Code { makes_no_texts: texts::makes_none(f), ..emit::emit(&mf, &fl, &allocation, cx.cpu, cx.small, asm) }
     })
 }
 

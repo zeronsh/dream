@@ -4,6 +4,7 @@ use dream_ir::*;
 pub const SHARE_BLOCKS: Pass = Pass { name: "share-blocks", run };
 
 const LAID_OUT: i64 = 256;
+const LAID_OUT_IF_SMALL: i64 = 64;
 const HOT_DEPTH: u32 = 3;
 const HOT_DEPTH_OF_ORDER: u32 = 2;
 
@@ -29,17 +30,19 @@ fn run(body: &mut Body) -> Change {
         return Change::None;
     }
     let loops = body.loops();
+    let small = body.cx.opts.small;
+    let most = if small { LAID_OUT_IF_SMALL } else { LAID_OUT };
     let mut changed = false;
     for b in body.f.blocks.ids() {
         let cold = body.f.blocks[b].cold;
         for k in 0..body.f.blocks[b].insts.len() {
             let i = body.f.blocks[b].insts[k];
             let Some((op, args)) = BlockOp::of(&body.f.insts[i].op) else { continue };
-            let laid_out = body.f.as_iconst(args[2]).is_some_and(|n| (0..=LAID_OUT).contains(&n));
+            let laid_out = body.f.as_iconst(args[2]).is_some_and(|n| (0..=most).contains(&n));
             let repeated = cold && matches!(op, BlockOp::Copy | BlockOp::Fill);
             let id = body.cx.shared.0[op as usize];
             let hot = if op == BlockOp::Order { HOT_DEPTH_OF_ORDER } else { HOT_DEPTH };
-            if laid_out || repeated || id.is_none() || loops.depth(b) >= hot {
+            if laid_out || repeated || id.is_none() || !small && loops.depth(b) >= hot {
                 continue;
             }
             let args = body.f.vals.extend(args);

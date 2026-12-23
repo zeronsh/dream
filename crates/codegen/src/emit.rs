@@ -30,6 +30,7 @@ pub struct Emitter<'a, M: Machine> {
     pub f: &'a MFunc<M>,
     pub a: &'a Allocation,
     pub cpu: &'a Cpu,
+    small: bool,
     pub asm: &'a mut M::Asm,
     pub frame: Frame,
     blocks: Label,
@@ -64,7 +65,7 @@ fn flags_are_live<M: Machine>(coming: &[MInst<M>]) -> bool {
     coming.iter().find(|i| i.reads_flags() || i.writes_flags()).is_some_and(|i| i.reads_flags())
 }
 
-pub fn emit<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, cpu: &Cpu, asm: &mut M::Asm) -> Code
+pub fn emit<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, cpu: &Cpu, small: bool, asm: &mut M::Asm) -> Code
 where
     for<'a> Emitter<'a, M>: Emit<M>,
 {
@@ -77,6 +78,7 @@ where
         f,
         a,
         cpu,
+        small,
         asm,
         frame,
         blocks,
@@ -124,7 +126,7 @@ where
             let n = lay.order[k];
             let node = &lay.nodes[n as usize];
             let next = lay.order.get(k + 1).copied();
-            if node.place != Place::Any {
+            if node.place != Place::Any && !self.small {
                 let log2 = if node.place == Place::Aligned { self.cpu.align_loop.trailing_zeros() as u8 } else { 0 };
                 if node.repeats == NONE {
                     self.asm.align(log2);
@@ -224,7 +226,7 @@ where
             Terminal::None => {}
             Terminal::Jump(t) if next != Some(t) && self.only_returns(&lay.nodes[t as usize]) => self.node(&lay.nodes[t as usize], None, lay),
             Terminal::Jump(t) => {
-                self.tails.push(Tail { target: t, end: self.asm.here(), jumps: next != Some(t), rare: node.freq <= RARE });
+                self.tails.push(Tail { target: t, end: self.asm.here(), jumps: next != Some(t), rare: self.small || node.freq <= RARE });
                 self.jump(t, next);
             }
             Terminal::Branch(t, e) if t == e => self.jump(t, next),

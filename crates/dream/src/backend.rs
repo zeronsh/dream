@@ -15,7 +15,7 @@ use std::sync::OnceLock;
 
 const FUNCTIONS_PER_TASK: usize = 8;
 
-pub fn compile(module: &Module, target: Target, engine: Engine, cpu: CpuName, store: Option<&Store>) -> Result<Vec<Option<Code>>, String> {
+pub fn compile(module: &Module, target: Target, engine: Engine, cpu: CpuName, small: bool, store: Option<&Store>) -> Result<Vec<Option<Code>>, String> {
     match engine {
         Engine::Fast => Ok(par_map(module.bodies.len(), FUNCTIONS_PER_TASK, |i| {
             let id = FuncId(i as u32);
@@ -24,8 +24,8 @@ pub fn compile(module: &Module, target: Target, engine: Engine, cpu: CpuName, st
         Engine::Optimizing => {
             let cpu = cpu.get();
             Ok(callees_first(module, |id, f, clobbers| {
-                let cx = dream_codegen::Ctx { clobbers, cpu, target, check: dream_opt::checks_itself(), ..Default::default() };
-                cached(module, f, tuned_for(target, cpu), store, clobbers, || dream_codegen::compile(module, id, f, &cx))
+                let cx = dream_codegen::Ctx { clobbers, cpu, small, target, check: dream_opt::checks_itself(), ..Default::default() };
+                cached(module, f, tuned_for(target, cpu, small), store, clobbers, || dream_codegen::compile(module, id, f, &cx))
             }))
         }
         Engine::Interpreter => Err("the interpreter does not produce code".into()),
@@ -49,7 +49,7 @@ pub fn compile_again(module: &Module, target: Target, functions: &[(FuncId, Func
     par_map(functions.len(), FUNCTIONS_PER_TASK, |i| dream_fast::compile_for(target, module, functions[i].0, &functions[i].1))
 }
 
-pub fn optimized_again(module: &Module, kept: &Kept, again: &Again, code: &mut Vec<Option<Code>>, target: Target, cpu: &Cpu) -> Vec<FuncId> {
+pub fn optimized_again(module: &Module, kept: &Kept, again: &Again, code: &mut Vec<Option<Code>>, target: Target, cpu: &Cpu, small: bool) -> Vec<FuncId> {
     let n = module.decls.len();
     code.resize_with(n, || None);
     let old = &*code;
@@ -84,7 +84,7 @@ pub fn optimized_again(module: &Module, kept: &Kept, again: &Again, code: &mut V
                 continue;
             }
             anew = true;
-            let cx = dream_codegen::Ctx { clobbers: &clobbers, cpu, target, ..Default::default() };
+            let cx = dream_codegen::Ctx { clobbers: &clobbers, cpu, small, target, ..Default::default() };
             let _ = done[i].set(Some(dream_codegen::compile(module, id, kept.body(finished[i]), &cx)));
         }
     });
@@ -116,9 +116,12 @@ fn callees_first(module: &Module, generate: impl Fn(FuncId, &Function, &(dyn Fn(
     done.into_iter().map(OnceLock::into_inner).collect()
 }
 
-fn tuned_for(target: Target, cpu: &Cpu) -> u64 {
+fn tuned_for(target: Target, cpu: &Cpu, small: bool) -> u64 {
     let mut h = StableHasher::default();
     h.u64(Engine::Optimizing as u64).str(target.name()).str(&cpu.name);
+    if small {
+        h.str("small");
+    }
     if target.form != Form::Static {
         h.u64(target.form as u64);
     }

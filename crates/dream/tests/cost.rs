@@ -10,6 +10,20 @@ const LARGE: u64 = 224;
 const ENTRY_ALLOWANCE: f64 = 12.0;
 const ATTEMPTS: usize = 3;
 const EXACTNESS: f64 = 0.01;
+const LEAST_OF_BUDGET: f64 = 0.9;
+const SIZES: [(&str, &str, u64); 11] = [
+    ("tests/run/hello", "-O", 6_700),
+    ("apps/dfd/main", "-O", 924_000),
+    ("apps/djq/main", "-O", 1_079_000),
+    ("apps/dgrep/main", "-O", 1_216_000),
+    ("apps/dawk/main", "-O", 1_074_000),
+    ("apps/ddu/main", "-O", 581_000),
+    ("bench/programs/json", "-O", 113_500),
+    ("bench/programs/word_count", "-O", 49_500),
+    ("bench/large/database", "-O", 277_000),
+    ("apps/dfd/main", "--small", 651_000),
+    ("apps/djq/main", "--small", 874_000),
+];
 const TRACE_ME: i64 = 0;
 const PEEK_TEXT: i64 = 1;
 const PEEK_USER: i64 = 3;
@@ -136,4 +150,24 @@ fn chains_cost_what_loops_cost() {
     let table = format!("{:<24} {:>17} {:>17}\n{}", "instructions", "per element", "per call", table.join("\n"));
     println!("{table}");
     assert!(rows.iter().all(|r| !r.1), "a chain is wrong or costs more than its loop\n{table}");
+}
+
+#[test]
+fn programs_do_not_grow() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("sizes");
+    std::fs::create_dir_all(&dir).unwrap();
+    let rows = par_map(SIZES.len(), 1, |i| {
+        let (name, how, budget) = SIZES[i];
+        let output = dir.join(name.replace('/', "-") + how);
+        let built = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", how, "--target=x86_64-linux", "--no-cache", "-j1", "-o"]).arg(&output).arg(root.join(name).with_extension("dream")).output().unwrap();
+        assert!(built.status.success(), "{name} does not compile\n{}", String::from_utf8_lossy(&built.stderr));
+        let size = std::fs::metadata(&output).unwrap().len();
+        let verdict = if size > budget { "LARGER" } else if (size as f64) < budget as f64 * LEAST_OF_BUDGET { "much smaller: lower its budget" } else { "" };
+        (format!("{name:<26} {how:<8} {size:>9} {budget:>9} {verdict}"), !verdict.is_empty())
+    });
+    let table: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
+    let table = format!("{:<35} {:>9} {:>9}\n{}", "bytes of a program", "used", "allowed", table.join("\n"));
+    println!("{table}");
+    assert!(rows.iter().all(|r| !r.1), "a program has another size than tests/cost.rs allows\n{table}");
 }
