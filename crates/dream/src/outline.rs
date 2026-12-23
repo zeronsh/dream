@@ -490,7 +490,8 @@ impl Edited<'_> {
             }
             if diags.is_empty() || is_root && next.is_none() {
                 let own = ast.root.len();
-                return self.stands_alone(&ast, region, None).then_some(Parsed { ast, diags, own });
+                let is_right = self.stands_alone(&ast, region, None) && self.end_is_judged_alike(&ast, &diags, region, is_root && next.is_none());
+                return is_right.then_some(Parsed { ast, diags, own });
             }
         }
         let next = next.filter(|_| is_root)?;
@@ -505,7 +506,7 @@ impl Edited<'_> {
         let seen = |d: &Diag, from: u32| (d.span.lo.wrapping_sub(from), d.code, d.msg.clone());
         let before: Vec<_> = self.diags.iter().filter(|d| next.lo <= d.span.lo && d.span.lo <= next.hi).map(|d| seen(d, next.lo)).collect();
         let now: Vec<_> = diags.iter().filter(|d| d.span.lo >= at).map(|d| seen(d, at)).collect();
-        if !follows || before != now || diags.iter().any(|d| d.code == NEVER_CLOSED) || !self.stands_alone(&ast, region, Some(at)) {
+        if !follows || before != now || diags.iter().any(|d| d.code == NEVER_CLOSED) || !self.stands_alone(&ast, region, Some(at)) || !self.end_is_judged_alike(&ast, &diags, region, false) {
             return None;
         }
         let own = ast.root.len() - 1;
@@ -522,6 +523,19 @@ impl Edited<'_> {
         let base = self.damaged();
         let elsewhere = !base.is_none() && (base.lo < region.left || base.lo >= region.right);
         !elsewhere && !ast.sites.iter().any(is_macro) && next.is_none_or(|at| damaged.hi <= at)
+    }
+
+    fn end_is_judged_alike(&self, ast: &Ast, diags: &[Diag], region: &Region, reaches_end: bool) -> bool {
+        let base = self.damaged();
+        let elsewhere = !base.is_none() && (base.lo < region.left || base.lo >= region.right);
+        if reaches_end {
+            let end = ast.tokens.last().map_or(u32::MAX, |t| t.lo);
+            return !elsewhere || diags.iter().all(|d| d.span.lo < end);
+        }
+        let is_damaged = elsewhere || !ast.damaged.is_none();
+        let after = self.outline.root.last().map_or(self.old.base, |s| s.hi);
+        let is_whole = self.outline.root.last().is_none_or(|s| s.is_closed) && self.old.text[(after - self.old.base) as usize..].trim().is_empty();
+        is_damaged != base.is_none() || is_whole
     }
 
     fn pieces(&self, region: &Region, slots: &[Slot], from: u32, moves: &mut Vec<Move>, edit: Edit, by_units: bool) -> Option<(Change, u32)> {
