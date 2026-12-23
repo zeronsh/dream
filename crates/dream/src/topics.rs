@@ -183,5 +183,6 @@ pub const TOPICS: &[Topic] = &[
     told!("E0904", "a program without `main`", "A program starts in `fn main()`. Files without one can be checked with `dream check`, and their tests can be run with `dream test`."),
     told!("E0905", "a function that would be compiled forever", "Generic code is compiled once for every set of types it is used with. A function that calls itself with a new closure around its callback, or with its type wrapped in another, needs one more copy at every step. Pass the same callback on, take a `move fn(..)`, or use the same type arguments again."),
     told!("E0906", "a vector no register holds", "`Simd<T, N>` has 2, 4, 8, 16, 32 or 64 numbers and at most 64 bytes, for example `Simd<f64, 4>` or `Simd<u8, 32>`. Work on longer data in several vectors."),
+    told!("E0907", "forbidden on this system", "The system the program is for never allows this: an app on an iPhone or iPad is one process, and only code that was signed can run in it. Do the work in a thread or a task, or keep this part for other systems: `use std.intrinsics.on_ios` and `if on_ios() { .. }` are decided while compiling."),
     told!("E0999", "a fault of the compiler", "This is a bug in the compiler, not in the program. The message names the part that failed. Changing the code near the place it names often avoids it."),
 ];

@@ -8,7 +8,6 @@ use dream_a64::op::*;
 use dream_a64::{Encode, imm};
 use dream_base::List;
 use dream_ir::*;
-use dream_obj::Os;
 
 const FULL_MASK: u64 = u64::MAX;
 
@@ -218,7 +217,7 @@ impl Isel<'_, A64> {
             uses.push(Opnd::fixed(x, p));
         }
         let d = self.reg(r);
-        let i = MInst { flags: EVERYTHING, imm: (self.cx.target.os == Os::MacOs) as i32, ..MInst::new(Op::Syscall, 8) };
+        let i = MInst { flags: EVERYTHING, imm: (self.cx.target.os.is_apple()) as i32, ..MInst::new(Op::Syscall, 8) };
         self.push(i, &[Opnd::fixed(d, R::X0)], &uses);
     }
 

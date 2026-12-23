@@ -35,7 +35,7 @@ pub fn form(o: &Options, asts: &[Ast]) -> Form {
 
 pub fn formed(o: &Options, asts: &[Ast]) -> Result<Options, String> {
     let form = form(o, asts);
-    if form != Form::Static && ![Target::X64_LINUX, Target::A64_LINUX, Target::X64_WINDOWS, Target::A64_MACOS].contains(&o.target.with(Form::Static)) {
+    if form != Form::Static && ![Target::X64_LINUX, Target::A64_LINUX, Target::X64_WINDOWS, Target::A64_MACOS, Target::A64_IOS, Target::A64_IOS_SIMULATOR].contains(&o.target.with(Form::Static)) {
         return Err(format!("programs for {} that use or are libraries of C are not part of this compiler yet", o.target));
     }
     if form == Form::Library && o.target.os == Os::Windows {
@@ -53,15 +53,15 @@ pub fn libraries(asts: &[Ast]) -> Vec<Symbol> {
 }
 
 pub fn stamps(o: &Options, asts: &[Ast]) -> Vec<Stamp> {
-    if form(o, asts) == Form::Static || o.target.with(Form::Static) != Target::host() {
+    if form(o, asts) == Form::Static || o.target.with(Form::Static) != Target::host() && !o.target.os.is_ios() {
         return vec![];
     }
     let find = match o.target.os {
-        Os::MacOs => macos::find,
+        Os::MacOs | Os::Ios | Os::IosSimulator => macos::find,
         Os::Windows => windows::find,
         _ => linux::find,
     };
-    let found = |name: Symbol| find(&o.library_path, name.as_str(), o.target.arch);
+    let found = |name: Symbol| find(&o.library_path, name.as_str(), o.target);
     let mut all: Vec<Stamp> = libraries(asts).into_iter().chain([Symbol::intern(LIBC)]).filter_map(found).map(|p| Stamp::of(&p)).collect();
     all.extend(o.library_path.iter().map(|d| Stamp::of(d)));
     all
@@ -81,9 +81,9 @@ impl Linked {
         }
         let imports = module.decls.iter().filter_map(|d| Some((extern_of(&d.name)?, may_be_missing(&d.name))));
         let imports: Vec<Wanted> = imports.map(|((symbol, from), may_miss)| (symbol, from.unwrap_or(LIBC), may_miss)).filter(|i| i.0 != ATTACH || !i.1.is_empty()).collect();
-        let is_macos = o.target.os == Os::MacOs;
+        let is_macos = o.target.os.is_apple();
         let library = match o.target.os {
-            Os::MacOs => macos::library,
+            Os::MacOs | Os::Ios | Os::IosSimulator => macos::library,
             Os::Windows => windows::library,
             _ => linux::library,
         };
@@ -150,7 +150,7 @@ fn search(o: &Options) -> Result<Vec<String>, String> {
     if o.target.os == Os::Windows {
         return if o.rpath.is_empty() { Ok(all) } else { Err("programs for Windows find their libraries in the folder of the program, in the folders of the system and in PATH; `--rpath` cannot add a folder".into()) };
     }
-    let (allowed, here) = if o.target.os == Os::MacOs { (macos::folder_at_start as fn(&str) -> Option<String>, "@loader_path") } else { (linux::folder_at_start as _, "$ORIGIN") };
+    let (allowed, here) = if o.target.os.is_apple() { (macos::folder_at_start as fn(&str) -> Option<String>, "@loader_path") } else { (linux::folder_at_start as _, "$ORIGIN") };
     for folder in &o.rpath {
         let known = allowed(folder).filter(|f| !f.contains(':'));
         all.push(known.ok_or_else(|| format!("`--rpath={folder}` would load whatever lies in the folder where the program is started; name a folder from `/`, or from `{here}`, where the program is"))?);

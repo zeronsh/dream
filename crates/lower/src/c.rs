@@ -49,7 +49,7 @@ pub fn conv_of(t: Target) -> Conv {
         (Arch::X64, Os::Windows) => Conv::Win64,
         (Arch::X64, _) => Conv::SysV,
         (Arch::Wasm32, _) => Conv::Wasm,
-        (Arch::A64, Os::MacOs) => Conv::Apple,
+        (Arch::A64, os) if os.is_apple() => Conv::Apple,
         (Arch::A64, _) => Conv::Aapcs,
     }
 }
@@ -760,7 +760,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return self.dead_place(l);
         };
         if let Some((selector, SELECTORS)) = name.as_str().split_once('@') {
-            if self.cx.opts.target.os != Os::MacOs {
+            if !self.cx.opts.target.os.is_apple() {
                 self.cx.error("E0900", self.b.span, "only macOS has the runtime of Objective-C".to_string());
             }
             let g = self.cx.global(Global { name: format!("{SELECTOR_PREFIX}{selector}"), data: vec![0; 8], align_log2: 3, writable: true, ..Global::default() });

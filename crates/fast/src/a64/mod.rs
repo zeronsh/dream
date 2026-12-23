@@ -642,7 +642,7 @@ impl Control<A64> for Compiler64<'_> {
         let f = self.f;
         let vals = &f.vals[args];
         self.fixed_args(vals, &REGS, 0xffff);
-        if self.own.os == Os::MacOs {
+        if self.own.os.is_apple() {
             self.a.mov(Width::X, Reg::X16, Reg::X8);
             self.a.svc(0x80);
             self.a.sel(CSNEG, Width::X, Reg::X0, Reg::X0, Reg::X0, Cond::Lo);

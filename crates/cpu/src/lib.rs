@@ -133,7 +133,7 @@ pub struct Cpu {
     costs: Vec<[Option<Cost>; 3]>,
 }
 
-const TABLES: [(&str, &str); 17] = [
+const TABLES: [(&str, &str); 18] = [
     ("x86-64-v3", include_str!("../tables/x86-64-v3.cost")),
     (WASM, include_str!("../tables/wasm.cost")),
     ("znver3", include_str!("../tables/znver3.cost")),
@@ -151,10 +151,12 @@ const TABLES: [(&str, &str); 17] = [
     ("neoverse-v1", include_str!("../tables/neoverse-v1.cost")),
     ("neoverse-v2", include_str!("../tables/neoverse-v2.cost")),
     (ICELAKE, include_str!("../tables/icelake.cost")),
+    (APPLE_A12, include_str!("../tables/apple-a12.cost")),
 ];
 const ICELAKE: &str = "icelake";
 pub const ARMV8: &str = "armv8-a";
 pub const WASM: &str = "wasm";
+pub const APPLE_A12: &str = "apple-a12";
 pub const APPLE_M1: &str = "apple-m1";
 static PARSED: [OnceLock<Cpu>; TABLES.len()] = [const { OnceLock::new() }; TABLES.len()];
 
@@ -165,6 +167,7 @@ impl CpuName {
     pub const WASM: CpuName = CpuName(1);
     pub const ARMV8: CpuName = CpuName(9);
     pub const APPLE_M1: CpuName = CpuName(10);
+    pub const APPLE_A12: CpuName = CpuName(TABLES.len() as u8 - 1);
     pub fn of(cpu: &Cpu) -> CpuName {
         CpuName(TABLES.iter().position(|t| t.0 == cpu.name).unwrap() as u8)
     }

@@ -302,7 +302,7 @@ pub fn link_pieces(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result
     assert!(pieces.has_debug_info() || !options.debug_info);
     match p.target.os {
         Os::Linux => elf::link(p, pieces, options),
-        Os::MacOs => macho::link(p, pieces, options),
+        Os::MacOs | Os::Ios | Os::IosSimulator => macho::link(p, pieces, options),
         Os::Windows => pe::link(p, pieces, options),
         Os::Web | Os::Wasi => unreachable!("a WebAssembly module is not written by this part of the compiler"),
     }

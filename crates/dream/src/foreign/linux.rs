@@ -21,7 +21,8 @@ fn is_elf(path: &Path, arch: Arch) -> bool {
     std::fs::File::open(path).is_ok_and(|mut f| f.read_exact(&mut head).is_ok() && head.starts_with(b"\x7fELF") && head[NUMBER_OF_MACHINE..] == u16::to_le_bytes(number))
 }
 
-pub fn find(folders: Folders<'_>, name: &str, arch: Arch) -> Option<PathBuf> {
+pub fn find(folders: Folders<'_>, name: &str, target: Target) -> Option<PathBuf> {
+    let arch = target.arch;
     let known = KNOWN_FILES.iter().find(|k| k.0 == name).map(|k| k.1);
     let start = file_of(name);
     let own = if arch == Arch::A64 { &FOLDERS_OF_ARM[..] } else { &FOLDERS_OF_X64 };
@@ -49,7 +50,7 @@ fn file_of(name: &str) -> String {
 }
 
 pub fn library(folders: Folders<'_>, name: &str, target: Target) -> Result<SharedLibrary, String> {
-    if let Some(path) = find(folders, name, target.arch) {
+    if let Some(path) = find(folders, name, target) {
         let bytes = std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
         let file = path.file_name().and_then(|f| f.to_str()).ok_or("the file of a library needs a name in UTF-8")?;
         return SharedLibrary::read(name, file, &bytes, target.arch).ok_or_else(|| format!("{} is no shared library for this target", path.display()));

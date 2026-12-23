@@ -26,7 +26,7 @@ pub(crate) struct Use {
 
 pub const PROOF_FILE: &str = ".proof.dream";
 pub const PROOF: &str = "#proof";
-const HARMLESS_INTRINSICS: [&str; 8] = ["pause", "size_of", "align_of", "type_name", "is_copy", "likely", "unlikely", "cycle_count"];
+const HARMLESS_INTRINSICS: [&str; 9] = ["on_ios", "pause", "size_of", "align_of", "type_name", "is_copy", "likely", "unlikely", "cycle_count"];
 
 pub fn blocks_with_items(a: &Ast) -> impl Iterator<Item = (Span, ast::ExprId, dream_base::List<ast::Stmt>)> {
     a.exprs.iter_enumerated().filter_map(|(e, x)| match x.kind {

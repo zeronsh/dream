@@ -449,7 +449,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 return Self::unit();
             }
 
-            I::Syscall if self.cx.opts.target.os == Os::MacOs => {
+            I::Syscall if self.cx.opts.target.os.is_apple() => {
                 const NO_SUCH_CALL_ON_MACOS: i64 = -78;
                 self.b.iconst(ty, NO_SUCH_CALL_ON_MACOS)
             }
@@ -469,10 +469,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let is = self.cx.opts.target.form != Form::Static;
                 self.b.iconst(Type::B1, is as i64)
             }
-            I::OnMacos | I::OnArm | I::OnWindows => {
+            I::OnMacos | I::OnIos | I::OnArm | I::OnWindows => {
                 let target = self.cx.opts.target;
                 let is = match op {
-                    I::OnMacos => target.os == Os::MacOs,
+                    I::OnMacos => target.os.is_apple(),
+                    I::OnIos => target.os.is_ios(),
                     I::OnWindows => target.os == Os::Windows,
                     _ => target.arch == Arch::A64,
                 };
@@ -481,7 +482,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             I::ThreadPtr => self.b.ins(Inst::ThreadPtr),
             I::WatchTable => self.watch_table(),
             I::CoverTable => self.cover_table(),
-            I::CpuFeatures if self.cx.opts.target.arch == Arch::A64 && self.cx.opts.target.os == Os::MacOs => self.b.iconst(ty, EVERY_APPLE_PROCESSOR),
+            I::CpuFeatures if self.cx.opts.target.arch == Arch::A64 && self.cx.opts.target.os.is_apple() => self.b.iconst(ty, EVERY_APPLE_PROCESSOR),
             I::CpuFeatures => {
                 let t = self.b.ins(Inst::ThreadPtr);
                 self.b.load(ty, t, CPU_FEATURES_WORD * 8, Mem::natural(ty).with(Mem::DEREF))

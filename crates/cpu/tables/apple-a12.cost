@@ -1,0 +1,3 @@
+like apple-m1
+name apple-a12
+features rcpc lse crc32 armaes sha2 armfp16 rdm
