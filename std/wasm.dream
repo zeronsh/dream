@@ -14,13 +14,11 @@ const NOT_OFFERED: isize = -38
 const INVALID: isize = -22
 const NO_SUCH_FILE: isize = -9
 
-const WRITE_WORD: usize = 1
-const OTHER_WORD: usize = 6
 const SCRATCH_START_WORD: usize = 11
 const MIDDLE_WORD: usize = 12
-const END_WORD: usize = 2
 const LIMIT_WORD: usize = 5
 const PENDING_WORD: usize = 7
+const FIRST_BUFFER_WORD: usize = 217
 const FREE_WORD: usize = 226
 const SAID_WORD: usize = 227
 
@@ -30,7 +28,8 @@ pub const ROOM_FOR_TEXTS: usize = 4194304
 const CYCLES_WORD: usize = 232
 const PROCESS_WORD: usize = 254
 const LAST_STACK: usize = 16384
-const TELLER_WORD: usize = 224
+const MESSAGE_WORD: usize = 224
+const ROOM_FOR_MESSAGES: usize = 65536
 const TOLD_WORD: usize = 225
 @internal
 pub const LEFT_OVER: usize = 131072
@@ -233,35 +232,15 @@ pub fn move_mapping(at: usize, old: usize, new: usize) -> isize
 }
 
 @internal
-@noinline
-pub fn start(trapped: usize) {
-    let words = thread_ptr()
-    if !on_wasm() || words.add(SCRATCH_START_WORD).load() != 0 { return }
-    const ALL: usize = 3 * ROOM_FOR_TEXTS
-    let here = memory_size() * PAGE
-    let first = (here + ROOM_FOR_TEXTS - 1) & ~(ROOM_FOR_TEXTS - 1)
-    var bytes = if here == 0 { ALL } else { first + 2 * ROOM_FOR_TEXTS - here }
-    var at = memory_grow(bytes / PAGE)
-    if has_failed(at) { trap() }
-    if at * PAGE != here && here != 0 {
-        give(at * PAGE, bytes, at * PAGE)
-        bytes = ALL
-        at = memory_grow(bytes / PAGE)
-        if has_failed(at) { trap() }
+pub fn page_for_output() -> usize {
+    let first = thread_ptr().add(FIRST_BUFFER_WORD)
+    let at = first.load()
+    if at != 0 {
+        first.store(int_to_ptr<usize>(at).load())
+        return at
     }
-    at *= PAGE
-    let scratch = (at + ROOM_FOR_TEXTS - 1) & ~(ROOM_FOR_TEXTS - 1)
-    let end = scratch + 2 * ROOM_FOR_TEXTS
-    if scratch > at { give(at, scratch - at, at) }
-    if end < at + bytes { give(end, at + bytes - end, end) }
-    words.add(TELLER_WORD).store(trapped)
-    words.add(LIMIT_WORD).store(words.add(LIMIT_WORD).load() + LAST_STACK)
-    words.add(FLOOR_WORD).store(words.add(LIMIT_WORD).load())
-    words.add(WRITE_WORD).store(scratch)
-    words.add(OTHER_WORD).store(scratch + ROOM_FOR_TEXTS)
-    words.add(SCRATCH_START_WORD).store(scratch)
-    words.add(END_WORD).store(scratch + 2 * ROOM_FOR_TEXTS - 65536)
-    words.add(MIDDLE_WORD).store(scratch + ROOM_FOR_TEXTS)
+    let page = memory_grow(1)
+    if page >= MOST_PAGES { 0 } else { page *% PAGE }
 }
 
 @internal
@@ -568,7 +547,7 @@ pub fn end_process(code: usize) -> isize {
     } else {
         host_call<(usize,), ()>("proc_exit@wasi_snapshot_preview1", (code & 0xff,))
     }
-    trap()
+    0
 }
 
 @internal
@@ -597,17 +576,17 @@ struct Letters {
 }
 
 impl Letters {
-    fn text(mut self, text: str) {
-        let n = min(text.len, self.room - self.len)
-        self.at.add(self.len).copy_from(slice_ptr(str_bytes(text)), n)
-        self.len += n
+    @noinline
+    fn put(mut self, bytes: [u8]) {
+        let n = min(bytes.len, self.room -% self.len)
+        self.at.add(self.len).copy_from(slice_ptr(bytes), n)
+        self.len +%= n
     }
+    fn text(mut self, text: str) { self.put(str_bytes(text)) }
     fn number(mut self, x: u32) {
         if x >= 10 { self.number(x / 10) }
-        if self.len < self.room {
-            self.at.add(self.len).store(b'0' + (x % 10) as u8)
-            self.len += 1
-        }
+        let digit = [b'0' + (x % 10) as u8]
+        self.put(digit[..])
     }
 }
 
@@ -645,10 +624,8 @@ fn tell_apart(at: ptr<Record>, was_said: bool) {
     } else {
         reason(place.column >> 24)
     }
-    let room = said.len + place.file.len + 64
-    let memory = map(room, false)
-    if memory == NONE_LEFT { return }
-    var all = Letters { at: int_to_ptr<u8>(memory as usize), len: 0, room }
+    let memory = int_to_ptr<u8>(words.add(MESSAGE_WORD).load())
+    var all = Letters { at: memory, len: 0, room: ROOM_FOR_MESSAGES }
     all.text("panic: ")
     all.text(said)
     if place.file.len > 0 {

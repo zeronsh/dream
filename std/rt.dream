@@ -1,7 +1,7 @@
 use std.fmt.{Debug, Display}
 use std.intrinsics.{
-    addr_of, addr_of_mut, atomic_add, atomic_load, cover_table, ctz, fn_addr, int_to_ptr, simd_eq,
-    simd_load, simd_mask, slice_from_raw, str_bytes, str_from_bytes, on_macos, on_wasm, on_windows,
+    addr_of, addr_of_mut, atomic_add, atomic_load, cover_table, ctz, int_to_ptr, simd_eq, simd_load,
+    simd_mask, slice_from_raw, str_bytes, str_from_bytes, on_macos, on_wasm, on_web, on_windows,
     slice_ptr, thread_ptr, trap, watch_table
 }
 use std.memory.{aligned, mine, ready}
@@ -24,10 +24,7 @@ pub fn exit(code: i32) -> never {
     loop { sys.end_process(sys.leaving(code as u32 as usize)) }
 }
 
-@lang("rt.start")
-@internal
-pub fn start() { if on_wasm() { wasm.start(fn_addr(trapped)) } }
-
+@lang("rt.trapped")
 @cold
 @noinline
 fn trapped(at: ptr<wasm.Record>) {
@@ -39,6 +36,10 @@ pub fn write_all(fd: i32, text: str) -> bool { write_bytes(fd, str_bytes(text)) 
 
 @internal
 pub fn write_bytes(fd: i32, bytes: [u8]) -> bool {
+    if on_web() {
+        wasm.write(fd as usize, slice_ptr(bytes).address(), bytes.len)
+        return true
+    }
     var at = slice_ptr(bytes).address()
     var left = bytes.len
     while left > 0 {

@@ -240,6 +240,7 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
                 newer: sig.newer,
                 grows: if k.def == cx.lang.vec_grow_for && needs.iter().all(|n| cx.is_arena(n.1)) { cx.layout(k.args[0]).size.min(u32::MAX as u64) as u32 } else { 0 },
                 laws: crate::laws::of(cx, k),
+                export: k.def == cx.lang.rt_trapped,
                 ..FuncAttrs::default()
             };
             build_as(cx, Shape { params: &params, ret: cx.mono_inside(k.def, sig.ret, k.args), errs: Ty::error_set(&fn_errors(cx, k.def, k.args)), needs: &needs }, attrs, if chained { Conv::Chain } else { Conv::Dream })

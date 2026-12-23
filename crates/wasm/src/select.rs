@@ -8,6 +8,7 @@ use dream_ir::{BinOp, Block, Callee, Def, Function, Inst, InstId, Mem, Module, S
 const DEEPEST_TREE: u32 = 256;
 pub const LARGEST_FREE_OFFSET: i64 = 1 << 16;
 pub const STACK_ALIGN: u32 = 16;
+const LARGEST_FRAME_OF_AN_ENTRY: u32 = 1 << 12;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Place {
@@ -59,6 +60,7 @@ pub struct Select<'a> {
     pub m: &'a Module,
     pub f: &'a Function,
     pub trace: bool,
+    is_entry: bool,
     pub refused: Option<String>,
     pub body: Body,
     pub ops: Vec<Op>,
@@ -73,7 +75,7 @@ pub struct Select<'a> {
     moves_stack: bool,
 }
 
-pub fn select(m: &Module, f: &Function, trace: bool) -> Result<Body, String> {
+pub fn select(m: &Module, f: &Function, trace: bool, is_entry: bool) -> Result<Body, String> {
     let mut uses = IndexVec::from_elem(0, f.values.len());
     for b in f.blocks.iter() {
         for &i in &b.insts {
@@ -86,6 +88,7 @@ pub fn select(m: &Module, f: &Function, trace: bool) -> Result<Body, String> {
         m,
         f,
         trace,
+        is_entry,
         refused: None,
         body: Body { pieces: IndexVec::from_raw(vec![None; f.blocks.len()]), ..Body::default() },
         ops: vec![],
@@ -202,13 +205,15 @@ impl<'a> Select<'a> {
         }
         let size = size.next_multiple_of(STACK_ALIGN);
         self.body.frame = size;
-        self.op(Op::GetStack);
-        self.op(Op::StackLimit);
-        self.put(i32_sub);
-        self.i32(size.saturating_add(align - STACK_ALIGN) as i32);
-        self.put(i32_lt_u);
-        let place = self.f.spans.iter().copied().find(|s| !s.is_none()).unwrap_or(Span::NONE);
-        self.op(Op::TrapIf(TrapCode::StackOverflow, place));
+        if !self.is_entry || size > LARGEST_FRAME_OF_AN_ENTRY {
+            self.op(Op::GetStack);
+            self.op(Op::StackLimit);
+            self.put(i32_sub);
+            self.i32(size.saturating_add(align - STACK_ALIGN) as i32);
+            self.put(i32_lt_u);
+            let place = self.f.spans.iter().copied().find(|s| !s.is_none()).unwrap_or(Span::NONE);
+            self.op(Op::TrapIf(TrapCode::StackOverflow, place));
+        }
         self.op(Op::GetStack);
         if align > STACK_ALIGN {
             self.before = Some(self.keep(Num::I32));

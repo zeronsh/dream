@@ -232,3 +232,29 @@ b2:
         assert!(!bytes[start..].windows(2).any(|w| w == [0xfd, built_in_place]));
     }
 }
+
+#[test]
+fn a_module_without_a_function_in_its_table_can_call_by_it() {
+    answers(
+        r#"narrow
+sig 0 (i64) -> i64
+
+func @main(v0: ptr32) -> i64 export {
+b0:
+  v1 = load.i32 v0 + 0 align 4
+  v2 = iconst.i32 0
+  v3 = cmp.eq v1, v2
+  br v3, b1, b2
+b1:
+  v4 = iconst.i64 5
+  ret v4
+b2:
+  v5 = load.ptr32 v0 + 0 align 4
+  v6 = iconst.i64 1
+  v7 = call v5:sig0(v6)
+  ret v7
+}
+"#,
+        5,
+    );
+}

@@ -13,7 +13,7 @@ use dream_base::par::par_map_large;
 use dream_base::{IndexVec, SourceMap, Span};
 use dream_ir::{Callee, FuncId, Function, GlobalId, Inst, Module, Sym, THREAD_BLOCK_WORDS, Term, TrapCode};
 use dream_link::{LineIndex, STACK_NEED_PREFIX};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 pub const TRAPPED: &str = "std.rt.trapped";
 pub const START: &str = "start";
@@ -21,6 +21,13 @@ pub const COMMAND: &str = "_start";
 const PAGE: u32 = 1 << 16;
 const FIRST_STACK_ADDRESS: u32 = 1 << 16;
 const STACK_LIMIT_WORD: u32 = 5;
+const STACK_FLOOR_WORD: u32 = 242;
+const LAST_STACK: u32 = 1 << 14;
+const ROOM_FOR_TEXTS: u64 = 4 << 20;
+const EDGE_OF_TEXTS: u64 = 65536;
+const TEXT_WORDS: [(u32, u64); 5] = [(1, 0), (6, ROOM_FOR_TEXTS), (11, 0), (12, ROOM_FOR_TEXTS), (2, 2 * ROOM_FOR_TEXTS - EDGE_OF_TEXTS)];
+const OUTPUT_WORDS: [u32; 2] = [217, 224];
+const ROOM_FOR_OUTPUT: u64 = 1 << 16;
 const LONGEST_GAP: usize = 8;
 
 #[derive(Clone, Copy, Debug)]
@@ -71,12 +78,12 @@ impl Types {
     }
 }
 
-fn compile(m: &Module, f: &Function, trace: bool) -> Result<Compiled, String> {
+fn compile(m: &Module, f: &Function, trace: bool, is_entry: bool) -> Result<Compiled, String> {
     if let Some(op) = unknown_to_engines(f) {
         return Err(format!("{op} has no instruction in WebAssembly"));
     }
     let f = prepare(f);
-    let mut body = select(m, &f, trace)?;
+    let mut body = select(m, &f, trace, is_entry)?;
     let (cfg, loops) = loops(&f);
     let mut locals = locals::assign(&mut body, &cfg, &loops);
     let shaped = shape(&mut body, &cfg, &loops);
@@ -173,17 +180,29 @@ pub fn write(p: &Program, options: Options) -> Result<Written, String> {
     let trapped = m.find(TRAPPED);
     let mut roots: Vec<FuncId> = exports.iter().map(|e| e.0).collect();
     roots.extend(m.entry);
-    roots.extend(trapped);
-    let reached = reach(m, roots);
-    let (defined, declared): (Vec<FuncId>, Vec<FuncId>) = reached.functions.iter().partition(|f| m.bodies[**f].is_some());
-    let compiled = par_map_large(defined.len(), |k| {
-        let id = defined[k];
-        compile(m, m.bodies[id].as_ref().unwrap(), options.map.is_some()).map_err(|why| format!("`{}`: {why}", m.decls[id].name))
-    });
     let mut code: Vec<(Fun, Compiled)> = vec![];
-    for (id, c) in defined.iter().zip(compiled) {
-        code.push((Fun::Module(*id), c?));
+    let compile_all = |functions: &[FuncId], code: &mut Vec<(Fun, Compiled)>| -> Result<(), String> {
+        let done: HashSet<Fun> = code.iter().map(|c| c.0).collect();
+        let new: Vec<FuncId> = functions.iter().copied().filter(|f| m.bodies[*f].is_some() && !done.contains(&Fun::Module(*f))).collect();
+        let compiled = par_map_large(new.len(), |k| {
+            let id = new[k];
+            compile(m, m.bodies[id].as_ref().unwrap(), options.map.is_some(), m.entry == Some(id)).map_err(|why| format!("`{}`: {why}", m.decls[id].name))
+        });
+        for (id, c) in new.iter().zip(compiled) {
+            code.push((Fun::Module(*id), c?));
+        }
+        Ok(())
+    };
+    let has_std = trapped.is_some();
+    let mut reached = reach(m, roots.clone());
+    compile_all(&reached.functions, &mut code)?;
+    if trapped.is_some() && code.iter().any(|(_, c)| c.ops.iter().any(|op| matches!(op, Op::Trap(..) | Op::TrapIf(..)))) {
+        roots.extend(trapped);
+        reached = reach(m, roots);
+        compile_all(&reached.functions, &mut code)?;
     }
+    let trapped = trapped.filter(|t| reached.functions.contains(t));
+    let declared: Vec<FuncId> = reached.functions.iter().copied().filter(|f| m.bodies[*f].is_none()).collect();
 
     let mut done = 0;
     while done < code.len() {
@@ -196,19 +215,20 @@ pub fn write(p: &Program, options: Options) -> Result<Written, String> {
         wanted.dedup();
         for h in wanted {
             if !code.iter().any(|c| c.0 == Fun::Helper(h)) {
-                code.push((Fun::Helper(h), compile(m, &Helper::ALL[h as usize].body(), false)?));
+                code.push((Fun::Helper(h), compile(m, &Helper::ALL[h as usize].body(), false, false)?));
             }
         }
     }
 
     let mut calls: HashMap<Fun, u32> = HashMap::new();
     let (mut hidden, mut table) = (vec![], vec![]);
-    let (mut uses_thread, mut spans) = (false, vec![]);
+    let (mut uses_thread, mut calls_by_table, mut spans) = (false, false, vec![]);
     for (_, c) in &code {
         for op in &c.ops {
             match *op {
                 Op::Call(f) | Op::ReturnCall(f) => *calls.entry(f).or_default() += 1,
                 Op::Func(f) => table.push(f),
+                Op::CallIndirect(_) | Op::ReturnCallIndirect(_) => calls_by_table = true,
                 Op::ThreadBlock | Op::StackLimit => uses_thread = true,
                 Op::TrapIf(code, span) | Op::Trap(code, span) if trapped.is_some() => spans.push((span, code)),
                 Op::GetHidden(n) if !hidden.contains(&n) => hidden.push(n),
@@ -221,6 +241,7 @@ pub fn write(p: &Program, options: Options) -> Result<Written, String> {
     }
     table.sort_unstable();
     table.dedup();
+    let has_table = calls_by_table || !table.is_empty();
     code.sort_by_key(|c| std::cmp::Reverse(calls.get(&c.0).copied().unwrap_or(0)));
 
     let mut types = Types::default();
@@ -288,7 +309,10 @@ pub fn write(p: &Program, options: Options) -> Result<Written, String> {
     if uses_thread {
         places.thread = data.place(&[0; THREAD_BLOCK_WORDS * 8], 64);
         data.write(places.thread, &places.thread.to_le_bytes());
-        data.write(places.thread + STACK_LIMIT_WORD * 4, &FIRST_STACK_ADDRESS.to_le_bytes());
+        let floor = FIRST_STACK_ADDRESS + if has_std { LAST_STACK } else { 0 };
+        for word in [STACK_LIMIT_WORD, STACK_FLOOR_WORD] {
+            data.write(places.thread + word * 4, &floor.to_le_bytes());
+        }
     }
     records(p.sources, spans, &mut data, &mut places);
     let mut end = data.base as u64 + data.bytes.len() as u64;
@@ -297,6 +321,16 @@ pub fn write(p: &Program, options: Options) -> Result<Written, String> {
         end = end.next_multiple_of(1 << v.align_log2);
         places.globals[g] = end as u32;
         end += v.data.len() as u64 + v.zeroed;
+        if end > u32::MAX as u64 {
+            return Err("the static data does not fit into 4 GB".into());
+        }
+    }
+    if uses_thread && has_std {
+        let output = end.next_multiple_of(16);
+        OUTPUT_WORDS.iter().for_each(|w| data.write(places.thread + w * 4, &(output as u32).to_le_bytes()));
+        let texts = (output + ROOM_FOR_OUTPUT).next_multiple_of(ROOM_FOR_TEXTS);
+        TEXT_WORDS.iter().for_each(|(w, at)| data.write(places.thread + w * 4, &((texts + at) as u32).to_le_bytes()));
+        end = texts + 2 * ROOM_FOR_TEXTS;
         if end > u32::MAX as u64 {
             return Err("the static data does not fit into 4 GB".into());
         }
@@ -331,7 +365,7 @@ pub fn write(p: &Program, options: Options) -> Result<Written, String> {
         whole.section(2, &s);
     }
     whole.section(3, &functions);
-    if !table.is_empty() {
+    if has_table {
         let mut s = Bytes::default();
         s.0.extend_from_slice(&[1, 0x70, 0]);
         s.u32(table.len() as u32 + 1);
@@ -355,10 +389,10 @@ pub fn write(p: &Program, options: Options) -> Result<Written, String> {
 
     let mut s = Bytes::default();
     let starts: &[&str] = if options.is_command { &[START, COMMAND] } else { &[START] };
-    s.u32((1 + !table.is_empty() as usize + if start.is_some() { starts.len() } else { 0 } + exports.len()) as u32);
+    s.u32((1 + has_table as usize + if start.is_some() { starts.len() } else { 0 } + exports.len()) as u32);
     s.name("memory");
     s.0.extend_from_slice(&[2, 0]);
-    if !table.is_empty() {
+    if has_table {
         s.name("table");
         s.0.extend_from_slice(&[1, 0]);
     }

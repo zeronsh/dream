@@ -1,7 +1,7 @@
 use std.alloc.Alloc
 use std.fmt.{Debug, Display, Fmt}
 use std.intrinsics.{
-    addr_of_mut, int_to_ptr, publish, slice_from_raw, slice_ptr, thread_ptr
+    addr_of_mut, int_to_ptr, on_wasm, publish, slice_from_raw, slice_ptr, thread_ptr
 }
 use std.rt.{exit, map_memory, unmap_memory, write_all, write_bytes}
 use std.room.Space
@@ -9,6 +9,7 @@ use std.str.broken_part
 use std.string.String
 use std.sync.{end_turn, take_turn}
 use std.traits.{Eq, Release}
+use std.wasm
 
 @lang("Out")
 pub service Out {
@@ -59,23 +60,34 @@ pub struct OsOut {
 
 impl OsOut {
     fn link(self) -> ptr<usize> {
-        let base = self.buffer - 16
+        let base = self.buffer -% 16
         var link = thread_ptr().add(PENDING_WORD)
         while link.load() > 1 && link.load() != base { link = int_to_ptr<usize>(link.load()) }
         link
     }
+    fn register(mut self, base: usize) {
+        let word = thread_ptr().add(PENDING_WORD)
+        let link = int_to_ptr<usize>(base)
+        link.store(word.load())
+        link.add(1).store(addr_of_mut(mut self).address())
+        word.store(base)
+    }
     fn widen(mut self, len: usize) {
+        if on_wasm() {
+            let base = wasm.page_for_output()
+            if base == 0 { return }
+            self.register(base)
+            self.buffer = base +% 16
+            self.room = ROOM
+            return
+        }
         let first = thread_ptr().add(FIRST_BUFFER_WORD)
         let is_new = self.buffer == 0
         let is_enough = is_new && first.load() != 0 && len <= FIRST_ROOM
         let base = if is_enough { first.load() } else { map_memory(BUFFER_SIZE) }
         if is_new {
-            let word = thread_ptr().add(PENDING_WORD)
             if is_enough { first.store(0) }
-            let link = int_to_ptr<usize>(base)
-            link.store(word.load())
-            link.add(1).store(addr_of_mut(mut self).address())
-            word.store(base)
+            self.register(base)
         } else {
             let before = self.buffer - 16
             let link = self.link()
@@ -90,7 +102,7 @@ impl OsOut {
     fn spill(mut self, bytes: [u8]) {
         if self.room != ROOM { self.widen(bytes.len) }
         if bytes.len > self.room -% self.used { self.flush() }
-        if bytes.len >= ROOM {
+        if bytes.len >= ROOM || on_wasm() && self.buffer == 0 {
             if !write_bytes(1, bytes) { exit(1) }
             return
         }
@@ -110,11 +122,16 @@ impl OsOut {
     }
     @noinline
     fn leave(self) {
-        let base = self.buffer - 16
+        let base = self.buffer -% 16
+        let own = int_to_ptr<usize>(base)
         let link = self.link()
-        if link.load() > 1 { link.store(int_to_ptr<usize>(base).load()) }
-        if self.room == FIRST_ROOM {
-            thread_ptr().add(FIRST_BUFFER_WORD).store(base)
+        if link.load() > 1 { link.store(own.load()) }
+        let first = thread_ptr().add(FIRST_BUFFER_WORD)
+        if on_wasm() {
+            own.store(first.load())
+            first.store(base)
+        } else if self.room == FIRST_ROOM {
+            first.store(base)
         } else {
             unmap_memory(base, BUFFER_SIZE)
         }
