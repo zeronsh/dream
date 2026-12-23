@@ -1,5 +1,5 @@
 use super::Grow;
-use super::scope::Bind;
+use super::scope::{Bind, State};
 use crate::helpers::helper;
 use crate::model::tree::*;
 use crate::model::walk::{Uses, never};
@@ -188,7 +188,7 @@ impl Grow {
             return self.leaf(ty, demand);
         }
         for _ in 0..4 {
-            let made = match self.d.weighted(&[22, 16, 8, 7, 4, 5, 44, 1, if self.f.effects.io { 7 } else { 0 }]) {
+            let made = match self.d.weighted(&[22, 16, 8, 7, 4, 5, 44, 1, if self.f.effects.io { 7 } else { 0 }, 5]) {
                 0 => Some(self.leaf(ty, demand)),
                 1 => self.call(ty, demand, d - 1),
                 2 => Some(self.choose(ty, demand, d - 1)),
@@ -197,6 +197,7 @@ impl Grow {
                 5 => self.fallback(ty, demand, d - 1),
                 7 => self.replaced(ty),
                 8 => self.tasks(ty, demand, d - 1),
+                9 => self.held(ty, demand, d - 1),
                 _ => self.special(ty, demand, d - 1),
             };
             if let Some(e) = made
@@ -291,6 +292,8 @@ impl Grow {
                 let base = if copies && self.d.chance(15) { let all = self.paths(false, &|t| t == ty); self.d.maybe(&all) } else { None };
                 let (mut given_fields, mut held) = (vec![], vec![]);
                 let backwards = args.is_empty() && self.d.chance(20);
+                let kept: Vec<usize> = base.iter().map(|p| p.root).collect();
+                kept.iter().for_each(|l| self.f.locals[*l].frozen += 1);
                 for k in 0..tys.len() {
                     let i = if backwards { tys.len() - 1 - k } else { k };
                     let (t, default) = &tys[i];
@@ -300,6 +303,7 @@ impl Grow {
                     given_fields.push((i, self.own_beside(&mut held, t, given, d)));
                 }
                 self.thaw(held);
+                kept.iter().for_each(|l| self.f.locals[*l].frozen -= 1);
                 let (fields, mut values): (Vec<usize>, Vec<Expr>) = given_fields.into_iter().unzip();
                 self.in_order(&mut values, true, false);
                 let given_fields: Vec<(usize, Expr)> = fields.into_iter().zip(values).collect();
@@ -629,6 +633,43 @@ impl Grow {
         let l = self.frozen(&all, |g| g.lambda(params, origins, false, Some(ret), d));
         (self.f.effects, self.f.provided) = (effects, provided);
         l
+    }
+    fn held(&mut self, ty: &Ty, demand: bool, d: usize) -> Option<Expr> {
+        if self.p.views(ty) || self.mentions_param(ty) || self.f.calm > 0 || !demand && self.undecided(ty) {
+            return None;
+        }
+        let around = self.f.locals.len();
+        let movable: Vec<bool> = (0..around).map(|l| self.movable(l)).collect();
+        let loops = std::mem::take(&mut self.f.loops);
+        self.f.lambdas += 1;
+        let n = self.d.below(3);
+        let mut pointed_into: Vec<usize> = self.f.locals.iter().filter(|l| l.state == State::Live).flat_map(|l| l.origins.iter().copied()).filter(|l| *l < around).collect();
+        pointed_into.sort();
+        pointed_into.dedup();
+        let body = self.frozen(&pointed_into, |g| {
+            g.scoped(|g| {
+                let mut stmts = vec![];
+                let given: Vec<usize> = (0..around).filter(|l| g.movable(*l) && g.f.visible.contains(l) && g.heapless(&g.f.locals[*l].ty)).collect();
+                if g.d.chance(60) && let Some(l) = g.d.maybe(&given) {
+                    g.take_and_change(&mut stmts, l);
+                }
+                g.stmts(&mut stmts, n, d.min(1));
+                let e = g.own(ty, false, d);
+                Block { stmts, tail: Some(Box::new(g.surviving(e, ty, false))) }
+            })
+        });
+        self.f.lambdas -= 1;
+        self.f.loops = loops;
+        let held = Rc::new(Lambda { params: vec![], body, annotated: false });
+        let uses = Uses::of(&node(ty, Kind::Called { moves: false, varies: false, held: held.clone(), takes: vec![] }));
+        let mut taken: Vec<usize> = uses.named.iter().copied().filter(|l| *l < around).collect();
+        taken.sort();
+        taken.dedup();
+        let goes_along = |g: &Self, l: usize| !uses.changed.contains(&l) && (movable[l] && !pointed_into.contains(&l) || g.f.state.is_none() && g.p.copies(&g.f.locals[l].ty));
+        let moves = self.f.effects.alloc && taken.iter().all(|l| goes_along(self, *l)) && self.d.chance(70);
+        let takes: Vec<usize> = taken.into_iter().filter(|l| moves && movable[*l]).collect();
+        takes.iter().for_each(|l| _ = self.taken(*l));
+        Some(node(ty, Kind::Called { moves, varies: self.d.chance(60), held, takes }))
     }
     pub fn tasks(&mut self, ty: &Ty, demand: bool, d: usize) -> Option<Expr> {
         if self.p.views(ty) || self.mentions_param(ty) || !demand && self.undecided(ty) {

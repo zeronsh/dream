@@ -610,6 +610,7 @@ pub enum Kind {
     ElseValue(Box<Expr>, Block),
     Propagate(Box<Expr>),
     Both(Rc<Lambda>, Rc<Lambda>),
+    Called { moves: bool, varies: bool, held: Rc<Lambda>, takes: Vec<usize> },
     Spawned(Rc<Lambda>, Block),
     MapTasks(Box<Expr>, usize, Rc<Lambda>),
     Chain(Box<Chain>, Box<Sink>),

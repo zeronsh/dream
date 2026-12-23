@@ -247,13 +247,22 @@ impl Grow {
     }
     fn copy_and_change(&mut self, out: &mut Vec<Stmt>, from: &Path) -> usize {
         let init = self.calmly(|g| g.place(from));
-        let l = self.declare(&from.ty, Bind::Var, vec![]);
+        self.keep_and_change(out, init, vec![])
+    }
+    pub fn take_and_change(&mut self, out: &mut Vec<Stmt>, root: usize) -> usize {
+        let origins = self.f.locals[root].origins.clone();
+        let init = self.taken(root);
+        self.keep_and_change(out, init, origins)
+    }
+    fn keep_and_change(&mut self, out: &mut Vec<Stmt>, init: Expr, origins: Vec<usize>) -> usize {
+        let l = self.declare(&init.ty, Bind::Var, origins);
         out.push(Stmt::Let { pat: Pat::Bind(l), ty: None, init, mutable: true, otherwise: None });
         for _ in 0..1 + self.d.below(3) {
             let parts: Vec<Path> = self.paths(true, &|t| self.heapless(t) && !matches!(t, Ty::Slice(_))).into_iter().filter(|p| p.root == l).collect();
             let Some(part) = self.d.maybe(&parts) else { break };
             let place = self.calmly(|g| g.place(&part));
-            let value = self.leaf(&part.ty, true);
+            let named = Uses::of(&place).named;
+            let value = self.frozen(&named, |g| g.leaf(&part.ty, true));
             out.push(Stmt::Assign { place, op: None, value });
         }
         l

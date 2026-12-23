@@ -106,6 +106,7 @@ fn hoisted(e: &Expr) -> Vec<Expr> {
         Kind::If(_, a, b) => blocks(std::iter::once(a).chain(b).collect()),
         Kind::Match(_, arms) => blocks(arms.iter().map(|a| &a.body).collect()),
         Kind::Block(b) | Kind::ElseValue(_, b) => blocks(vec![b]),
+        Kind::Called { held, .. } => vec![Expr { ty: e.ty.clone(), kind: Kind::Block(held.body.clone()) }],
         Kind::Binary(_, a, b) => vec![(**a).clone(), (**b).clone()],
         Kind::Unary(_, a) | Kind::Clone(a) => vec![(**a).clone()],
         Kind::Std(_, args) => args.iter().filter_map(|a| if let Arg::Read(e) = a { Some(e.clone()) } else { None }).collect(),

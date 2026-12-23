@@ -826,6 +826,7 @@ impl<'p> Eval<'p> {
                 let a = self.beside(|s| s.apply(a, vec![]))?;
                 Value::Tuple(vec![a, self.beside(|s| s.apply(b, vec![]))?])
             }
+            Kind::Called { held, .. } => self.apply(held, vec![])?,
             Kind::Spawned(l, b) => {
                 let v = self.beside(|s| s.apply(l, vec![]))?;
                 self.beside(|s| s.plain_block(b))?;

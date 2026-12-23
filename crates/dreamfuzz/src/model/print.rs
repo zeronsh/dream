@@ -819,7 +819,7 @@ impl Printer<'_> {
             }
             self.out.push_str(" => ");
             match &a.body.tail {
-                Some(e) if a.body.stmts.is_empty() && !matches!(e.kind, Kind::Block(_) | Kind::Spawned(..)) => self.expr(e, 0),
+                Some(e) if a.body.stmts.is_empty() && !matches!(e.kind, Kind::Block(_) | Kind::Spawned(..) | Kind::Called { .. }) => self.expr(e, 0),
                 _ => self.block(&a.body),
             }
         }
@@ -893,7 +893,7 @@ impl Printer<'_> {
             Kind::Binary(op, ..) => op.level(),
             Kind::Cast(_) => CAST,
             Kind::Is(..) => COMPARISON,
-            Kind::If(..) | Kind::Match(..) | Kind::Block(_) | Kind::Spawned(..) => 0,
+            Kind::If(..) | Kind::Match(..) | Kind::Block(_) | Kind::Spawned(..) | Kind::Called { .. } => 0,
             Kind::ElseValue(..) | Kind::MapTasks(..) => HANDLED,
             Kind::Struct(..) | Kind::Variant(..) if self.head => 0,
             Kind::Call(callee, args, handle) => match handle {
@@ -1066,6 +1066,20 @@ impl Printer<'_> {
                     p.out.push_str(", ");
                     p.lambda(b);
                 });
+            }
+            Kind::Called { moves, varies, held, .. } => {
+                self.tasks += 1;
+                let name = format!("held{}", self.tasks);
+                self.out.push('{');
+                self.depth += 1;
+                self.line();
+                let _ = write!(self.out, "{} {name} = {}", if *varies { "var" } else { "let" }, if *moves { "move " } else { "" });
+                self.free("", "", |p| p.lambda(held));
+                self.line();
+                let _ = write!(self.out, "{name}()");
+                self.depth -= 1;
+                self.line();
+                self.out.push('}');
             }
             Kind::Spawned(l, b) => {
                 self.tasks += 1;

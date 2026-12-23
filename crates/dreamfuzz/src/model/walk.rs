@@ -184,6 +184,7 @@ pub fn expr(e: &mut Expr, v: &mut dyn Visit) {
             lambda(a, v);
             lambda(b, v);
         }
+        Kind::Called { held, .. } => lambda(held, v),
         Kind::Spawned(l, b) => {
             lambda(l, v);
             block(b, v);
@@ -330,6 +331,7 @@ impl Visit for Uses {
                 self.named.push(*l);
                 self.moved.push(*l);
             }
+            Kind::Called { takes, .. } => self.moved.extend(takes),
             Kind::Call(_, args, _) | Kind::Std(_, args) => self.changed_by(args),
             _ => {}
         }
