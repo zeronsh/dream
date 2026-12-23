@@ -20,7 +20,7 @@ std.fonts 7
 std.fuzz 345
 std.hall 6
 std.http 13
-std.http2 15
+std.http2 17
 std.httpwire 1
 std.io 28
 std.journal 23
@@ -64,9 +64,9 @@ std.str 16
 std.string 3
 std.sync 5
 std.sys 241
-std.tape 34
-std.task 351
-std.thread 191
+std.tape 23
+std.task 198
+std.thread 186
 std.tickets 13
 std.tls 28
 std.users 3
