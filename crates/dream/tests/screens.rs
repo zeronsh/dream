@@ -34,7 +34,7 @@ struct Server {
 
 fn x_server() -> Option<Server> {
     if !has("Xvfb") {
-        println!("skipped: this system has no Xvfb");
+        skipped("screens", "this system has no Xvfb");
         return None;
     }
     let mut run = Command::new("Xvfb").args(["-displayfd", "1", "-screen", "0", "800x600x24", "-ac", "-noreset", "-nolisten", "tcp"]).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
@@ -65,8 +65,8 @@ fn programs_draw_with_vulkan() {
         let name = "vulkan";
         let program = built(name, i);
         let said = good(on(&program, &server.name).output().unwrap(), name);
-        if said.starts_with("skipped") {
-            return println!("{name}: {said}");
+        if is_skipped(name, &said) {
+            return;
         }
         assert_eq!(said, std::fs::read_to_string(program.with_file_name(format!("{name}.expect"))).unwrap(), "{name} {:?}", MODES[i]);
     });
@@ -75,7 +75,7 @@ fn programs_draw_with_vulkan() {
 fn draws_on_when_no_picture_was_free(command: Command) {
     let run = Watched::start(command);
     let said = run.lines.recv_timeout(Duration::from_secs(60)).expect("no frame came after none of the pictures was free");
-    assert!(said.starts_with("skipped") || said == include_str!("../../../tests/foreign/linux/frames.expect").trim_end(), "{said}");
+    assert!(is_skipped("frames", &said) || said == include_str!("../../../tests/foreign/linux/frames.expect").trim_end(), "{said}");
 }
 
 #[test]
@@ -113,7 +113,7 @@ impl Watched {
 #[test]
 fn a_window_of_x11_shows_and_hears() {
     if !has("xdotool") || !has("import") {
-        return println!("skipped: this system has no xdotool or no import of ImageMagick");
+        return skipped("screens", "this system has no xdotool or no import of ImageMagick");
     }
     par_map(2, 1, |mode| {
         let Some(server) = x_server() else { return };
@@ -212,7 +212,7 @@ fn a_window_at_rest_costs_nothing() {
 #[test]
 fn a_window_of_wayland_shows() {
     if !has("weston") {
-        return println!("skipped: this system has no weston");
+        return skipped("screens", "this system has no weston");
     }
     let place = PathBuf::from(format!("/tmp/dream-screen-{}", std::process::id()));
     std::fs::create_dir_all(&place).unwrap();
@@ -254,7 +254,7 @@ fn shaders_of_std_are_their_sources() {
     let version = |c: &str| Command::new(c).arg("--version").output().is_ok_and(|o| o.status.success());
     let same = Command::new("glslangValidator").arg("--version").output().is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("11:15.1.0"));
     if !same || !version("spirv-opt") {
-        return println!("skipped: this system has no glslang 15.1 with spirv-opt");
+        return skipped("screens", "this system has no glslang 15.1 with spirv-opt");
     }
     let dir = folder("shaders", &from);
     for (file, name) in [("paint.vert", "CORNER"), ("paint.frag", "PAINT")] {

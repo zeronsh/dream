@@ -25,6 +25,10 @@ fn runs_in_every_mode(path: &Path, command: &[&str], wanted: &[&str]) -> Verdict
         if built.exit != 0 {
             return Verdict::Failed(format!("{relative} {mode}: does not compile\n{}{}", built.stdout, built.stderr));
         }
+        if let Some(why) = lacks(&output) {
+            std::fs::remove_file(&output).unwrap();
+            return Verdict::Skipped(why);
+        }
         let args: Vec<&str> = e.args.iter().map(String::as_str).collect();
         let ran = execute(&output, &args, &e.stdin);
         std::fs::remove_file(&output).unwrap();
@@ -112,8 +116,7 @@ fn programs_hold_what_was_proven_and_never_see_what_died() {
 }
 
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
-const BEYOND_THE_EMULATOR: [(&str, &str); 5] = [
-    ("std/objc.dream", "it is linked with the C library, which is not there for ARM"),
+const BEYOND_THE_EMULATOR: [(&str, &str); 4] = [
     ("tests/run/atomic_orders.dream", "it lets a load pass an earlier store of another place, whatever the instructions ask"),
     ("tests/run/children_that_do_not_start.dream", "its children do not share the memory of the parent"),
     ("std/process.dream", "its children do not share the memory of the parent"),
@@ -124,7 +127,7 @@ const BEYOND_THE_EMULATOR: [(&str, &str); 5] = [
 #[test]
 fn programs_and_std_run_on_arm_linux() {
     if !Path::new("/proc/sys/fs/binfmt_misc/qemu-aarch64").exists() {
-        return println!("skipped: this system runs no programs for ARM (the package qemu-user-binfmt does)");
+        return skipped("programs for ARM Linux", "this system runs no programs for ARM (the package qemu-user-binfmt does)");
     }
     let is_known = |path: &PathBuf| !BEYOND_THE_EMULATOR.iter().any(|(name, _)| path.ends_with(name));
     let programs = ["tests/run", "tests/programs", "examples"].into_iter().flat_map(|d| cases(d, "dream", true)).filter(is_known);
@@ -143,6 +146,10 @@ fn programs_and_std_run_on_arm_linux() {
         }
         if !output.exists() {
             return Verdict::Passed;
+        }
+        if let Some(why) = lacks(&output) {
+            std::fs::remove_file(&output).unwrap();
+            return Verdict::Skipped(why);
         }
         let ran = execute(&output, &[], "");
         let _ = std::fs::remove_file(&output);

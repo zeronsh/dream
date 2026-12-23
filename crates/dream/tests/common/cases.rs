@@ -1,5 +1,10 @@
 #![allow(dead_code)]
+#[path = "skipped.rs"]
+mod told;
+pub use told::skipped;
+
 use dream_base::par::par_map;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -75,6 +80,9 @@ pub fn execute(program: &Path, args: &[&str], stdin: &str) -> Ran {
     input.write_all(stdin.as_bytes()).unwrap();
     input.rewind().unwrap();
     let mut command = Command::new(program);
+    if let Loader::At(place) = loader_of(program) {
+        command.env("QEMU_LD_PREFIX", place);
+    }
     command.args(args).current_dir(repository()).stdin(Stdio::from(input)).env("NO_COLOR", "1").env("DREAM_DIAGNOSTICS", "text");
     let output = loop {
         match command.output() {
@@ -91,6 +99,26 @@ pub fn execute(program: &Path, args: &[&str], stdin: &str) -> Ran {
         stdout: String::from_utf8_lossy(&output.stdout).into(),
         stderr: String::from_utf8_lossy(&output.stderr).into(),
     }
+}
+
+enum Loader {
+    Own,
+    At(&'static str),
+    Missing,
+}
+
+fn loader_of(program: &Path) -> Loader {
+    const NAME: &str = "lib/ld-linux-aarch64.so.1";
+    let needs_it = || std::fs::read(program).is_ok_and(|bytes| bytes.starts_with(b"\x7fELF") && bytes[..bytes.len().min(4096)].windows(NAME.len()).any(|w| w == NAME.as_bytes()));
+    if !cfg!(all(target_arch = "x86_64", target_os = "linux")) || program == Path::new(env!("CARGO_BIN_EXE_dream")) || Path::new("/").join(NAME).exists() || !needs_it() {
+        return Loader::Own;
+    }
+    const OF_THE_CROSS_COMPILER: &str = "/usr/aarch64-linux-gnu";
+    if Path::new(OF_THE_CROSS_COMPILER).join(NAME).exists() { Loader::At(OF_THE_CROSS_COMPILER) } else { Loader::Missing }
+}
+
+pub fn lacks(program: &Path) -> Option<String> {
+    matches!(loader_of(program), Loader::Missing).then(|| "this system has no C library for ARM (the package libc6-arm64-cross does)".into())
 }
 
 pub fn tempfile() -> std::fs::File {
@@ -115,6 +143,7 @@ pub fn compiler(args: &[&str]) -> Ran {
 pub enum Verdict {
     Passed,
     Pending,
+    Skipped(String),
     Failed(String),
 }
 
@@ -138,7 +167,17 @@ pub fn summarize(what: &str, cases: &[PathBuf], check: impl Fn(&Path) -> Verdict
     let verdicts = par_map(cases.len(), 1, |i| check(cases[i]));
     let pending = verdicts.iter().filter(|v| matches!(v, Verdict::Pending)).count();
     let failures: Vec<&str> = verdicts.iter().filter_map(|v| if let Verdict::Failed(m) = v { Some(m.as_str()) } else { None }).collect();
-    println!("{what}: {} passed, {} failed, {pending} waiting for unfinished phases", cases.len() - pending - failures.len(), failures.len());
+    let mut left_out: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for (case, verdict) in cases.iter().zip(&verdicts) {
+        if let Verdict::Skipped(why) = verdict {
+            left_out.entry(why).or_default().push(case.strip_prefix(repository()).unwrap().to_str().unwrap());
+        }
+    }
+    for (why, names) in &left_out {
+        skipped(&format!("{} of {} {what}", names.len(), cases.len()), &format!("{why}: {}", names.join(" ")));
+    }
+    let missing: usize = left_out.values().map(Vec::len).sum();
+    println!("{what}: {} passed, {} failed, {missing} skipped, {pending} waiting for unfinished phases", cases.len() - pending - missing - failures.len(), failures.len());
     assert!(failures.is_empty(), "{} of {} {what} failed\n\n{}", failures.len(), cases.len(), failures.join("\n\n"));
 }
 

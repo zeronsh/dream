@@ -75,7 +75,7 @@ fn programs_use_libraries_of_c() {
         args.extend([file.as_str(), "-o", "program"]);
         good(dream(&dir, &args), file);
         let said = good(run("./program", &[], &dir), name);
-        if said.starts_with("skipped") {
+        if is_skipped(name, &said) {
             return false;
         }
         assert_eq!(said, std::fs::read_to_string(expected).unwrap(), "{name} {:?}", MODES[i % 2]);
@@ -128,7 +128,7 @@ fn programs_and_libraries_for_arm_linux_meet_c() {
     const FILES_OF_ARM: &str = "/usr/aarch64-linux-gnu";
     let cc = "aarch64-linux-gnu-gcc";
     if !has(cc) || !Path::new(FILES_OF_ARM).exists() || !Path::new("/proc/sys/fs/binfmt_misc/qemu-aarch64").exists() {
-        return println!("skipped: this system has no C compiler for ARM or runs no programs for it (the packages gcc-aarch64-linux-gnu and qemu-user-binfmt do)");
+        return skipped("libraries of C on ARM", "this system has no C compiler for ARM or runs no programs for it (the packages gcc-aarch64-linux-gnu and qemu-user-binfmt do)");
     }
     let run_on_arm = |program: &str, dir: &Path| good(Command::new(program).current_dir(dir).env("QEMU_LD_PREFIX", FILES_OF_ARM).output().unwrap(), program);
     let from = repository().join("tests/foreign");
@@ -143,7 +143,11 @@ fn programs_and_libraries_for_arm_linux_meet_c() {
             let dir = folder(&format!("arm-{file}-{}", i % 2), &from);
             args.extend([file, "-o", "program"]);
             good(dream(&dir, &args), file);
-            return assert_eq!(run_on_arm("./program", &dir), std::fs::read_to_string(program.with_extension("expect")).unwrap(), "{file} {:?}", MODES[i % 2]);
+            let said = run_on_arm("./program", &dir);
+            if let Some(why) = said.strip_prefix("skipped: ") {
+                return skipped(&format!("{file} on ARM"), why.trim_end());
+            }
+            return assert_eq!(said, std::fs::read_to_string(program.with_extension("expect")).unwrap(), "{file} {:?}", MODES[i % 2]);
         }
         let dir = folder(&format!("arm-library-{i}"), &from.join("library"));
         let library = ["libshapes.so", "libshapes.a"][i / 2 - programs.len()];

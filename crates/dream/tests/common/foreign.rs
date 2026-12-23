@@ -2,6 +2,22 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+#[path = "skipped.rs"]
+mod told;
+pub use told::skipped;
+
+fn draws_without_a_gpu() -> bool {
+    let has = |places: &[&str], start: &str| places.iter().filter_map(|p| std::fs::read_dir(p).ok()).flatten().flatten().any(|e| e.file_name().to_str().is_some_and(|f| f.starts_with(start)));
+    cfg!(target_os = "linux") && has(&["/usr/share/vulkan/icd.d", "/etc/vulkan/icd.d"], "lvp_icd") && has(&["/usr/lib/x86_64-linux-gnu", "/usr/lib/aarch64-linux-gnu", "/usr/lib64", "/usr/lib"], "libvulkan.so.1")
+}
+
+pub fn is_skipped(name: &str, said: &str) -> bool {
+    let Some(why) = said.strip_prefix("skipped: ") else { return false };
+    assert!(!why.contains("no GPU") || !draws_without_a_gpu(), "{name} finds no GPU, but lavapipe is installed and draws on every machine");
+    skipped(name, why.trim_end());
+    true
+}
+
 pub fn repository() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
 }
