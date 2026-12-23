@@ -1,4 +1,4 @@
-use rules.{ALL_GAPS, LIMIT, PLACES, Style, edges, greatest, is_line, span, together}
+use rules.{ALL_EDGES, LIMIT, PLACES, Style, edges, greatest, is_line, span, together}
 
 @derive(Eq)
 pub struct Rule {
@@ -7,17 +7,15 @@ pub struct Rule {
     most: i32
     along: bool
 
-    invariant 0 <= own &&
-        own <= ALL_GAPS + LIMIT as i64 &&
-        0 <= least &&
-        least <= most &&
-        most <= LIMIT
+    invariant 0 <= own && own <= ALL_EDGES && 0 <= least && least <= most && most <= LIMIT
 }
 
 pub const GONE: Rule = Rule { own: 0, least: 0, most: 0, along: false }
 
 pub fn rule_of(style: Style, wide: bool, kids: usize) -> Rule
     requires kids <= PLACES
+    ensures result.own == edges(style, wide, kids) && result.along == is_line(style, wide)
+    ensures result.least == span(style, wide).least && result.most == span(style, wide).most
 {
     let one = span(style, wide)
     Rule {

@@ -153,6 +153,9 @@ ghost fn same_natural_sizes(
             from + 1
         )
         if lives(a, from) {
+            assert lives(b, from) && count[from] == counts[from]
+            assert x[from] == natural_size(styles[from], wide, a, count[from], x, from)
+            assert z[from] == natural_size(others[from], wide, b, counts[from], z, from)
             same_natural_size(a, b, styles, others, count, counts, wide, x, z, from)
         }
     }

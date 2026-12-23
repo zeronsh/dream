@@ -12,7 +12,9 @@ pub struct Share<S: Marks> {
     pull: Vec<i32>
     given: Vec<i32>
     bends: Vec<bool>
+    asks: Vec<bool>
     low: S
+    asked: S
     ghost level: [i64; 0x0800_0000]
     ghost trace: Trace
 }
@@ -60,10 +62,42 @@ pub ghost fn gets_its_share(
     }
 }
 
+pub ghost fn is_listening<S: Marks>(r: Share<S>, blocks: usize) -> bool {
+    blocks <= r.asked.end() &&
+        r.asks.len == r.bends.len &&
+        forall s in 0..r.asks.len: r.asks[s] implies r.bends[s]
+}
+
+pub ghost fn is_told_of<S: Marks>(was: Share<S>, now: Share<S>, s: usize) -> bool {
+    s < now.asks.len &&
+        s < was.given.len &&
+        s < now.given.len &&
+        (now.asks[s] && now.given[s] != was.given[s] implies now.asked.has(s / 8))
+}
+
+pub ghost fn who_asks_is_told<S: Marks>(was: Share<S>, now: Share<S>, places: usize) -> bool {
+    identical(now.asks, was.asks) &&
+        now.asked.end() == was.asked.end() &&
+        now.asked.most() == was.asked.most() &&
+        (forall b in 0..now.asked.end(): was.asked.has(b) implies now.asked.has(b)) &&
+        forall s in 0..places: is_told_of(was, now, s)
+}
+
+ghost fn who_asked_stays_told<S: Marks>(was: Share<S>, mid: Share<S>, now: Share<S>, places: usize)
+    requires who_asks_is_told(was, mid, places) &&
+        who_asks_is_told(mid, now, places) &&
+        places <= 8 * now.asked.end()
+    ensures who_asks_is_told(was, now, places)
+{
+    assert forall s in 0..places: is_told_of(was, mid, s) && is_told_of(mid, now, s) implies
+        is_told_of(was, now, s)
+}
+
 pub ghost fn fitting<S: Marks>(r: Share<S>, t: Tree, rules: [Rule], size: [i32]) -> bool {
     size.len == t.first.len &&
         all_known(t.owner, rules, size, r.pull, r.given) &&
         r.bends.len == size.len &&
+        is_listening(r, t.owner.len) &&
         lists_only(r.low, t.owner, t.first) &&
         forall s in 0..size.len: r.pull[s] != 0 implies s >= 8
 }
@@ -157,6 +191,8 @@ fn hand_out<S: Marks>(mut r: Share<S>, t: Tree, rules: [Rule], size: [i32], s: u
         identical(r.bends, old(r).bends) &&
         identical(r.level, old(r).level)
     ensures r.given[s] == v && forall i in 0..size.len: i != s implies r.given[i] == old(r).given[i]
+    ensures who_asks_is_told(old(r), r, size.len) &&
+        forall b in 0..r.low.end(): old(r).low.has(b) implies r.low.has(b)
     ensures r.low.end() == old(r).low.end() && r.low.most() == old(r).low.most()
     ensures forall b in 0..s / 8 + 1: r.low.has(b) == old(r).low.has(b)
     ensures forall b in 0..r.low.end(): r.low.has(b) implies
@@ -167,7 +203,10 @@ fn hand_out<S: Marks>(mut r: Share<S>, t: Tree, rules: [Rule], size: [i32], s: u
     assert r.given.len == size.len
     if v != r.given[s] {
         r.given[s] = v
-        if r.bends[s] && t.first[s] != 0 { r.low.mark(t.first[s]) }
+        if r.bends[s] {
+            if t.first[s] != 0 { r.low.mark(t.first[s]) }
+            if r.asks[s] { r.asked.mark(s / 8) }
+        }
         assert small(r.given)
         assert lists_only(r.low, t.owner, t.first)
         assert all_known(t.owner, rules, size, r.pull, r.given)
@@ -258,6 +297,8 @@ fn share_block<S: Marks>(
         identical(r.level, old(r).level)
     ensures r.low.end() == old(r).low.end() && r.low.most() == old(r).low.most()
     ensures forall i in 0..size.len: i / 8 != b implies r.given[i] == old(r).given[i]
+    ensures who_asks_is_told(old(r), r, size.len) &&
+        forall c in 0..r.low.end(): old(r).low.has(c) implies r.low.has(c)
     ensures forall c in 0..b + 1: r.low.has(c) == old(r).low.has(c)
     ensures forall c in 0..r.low.end(): r.low.has(c) implies
         is_passed_on(old(r).low, t, old(r).given, r.given, c)
@@ -272,6 +313,8 @@ fn share_block<S: Marks>(
             identical(r.level, old(r).level)
         invariant r.low.end() == old(r).low.end() && r.low.most() == old(r).low.most()
         invariant forall i in 0..size.len: i / 8 != b implies r.given[i] == old(r).given[i]
+        invariant who_asks_is_told(old(r), r, size.len) &&
+            forall c in 0..r.low.end(): old(r).low.has(c) implies r.low.has(c)
         invariant forall c in 0..b + 1: r.low.has(c) == old(r).low.has(c)
         invariant forall i in 8 * b + k..8 * b + 8: r.given[i] == old(r).given[i]
         invariant forall c in 0..r.low.end(): r.low.has(c) implies
@@ -288,6 +331,12 @@ fn share_block<S: Marks>(
                 held(room, rules[s])
             })
             assert gets_its_share(t.owner, rules, size, r.pull, r.given, r.level, s)
+            assert who_asks_is_told(old(r), r, size.len) by who_asked_stays_told(
+                old(r),
+                mid,
+                r,
+                size.len
+            )
             assert forall c in 0..r.low.end(): r.low.has(c) && mid.low.has(c) implies
                 is_passed_on(old(r).low, t, old(r).given, r.given, c) by it_stays_passed_on(
                     old(r).low,
@@ -356,6 +405,8 @@ fn open_list<S: Marks>(mut r: Share<S>, t: Tree, rules: [Rule], size: [i32], lis
         identical(r.pull, old(r).pull) &&
         identical(r.bends, old(r).bends) &&
         identical(r.given, old(r).given)
+    ensures who_asks_is_told(old(r), r, size.len) &&
+        (r.asks[t.owner[list]] implies r.asked.has(t.owner[list] / 8))
     ensures r.low.end() == old(r).low.end() && r.low.most() == old(r).low.most()
     ensures 1 <= list &&
         list < t.owner.len &&
@@ -379,6 +430,7 @@ fn open_list<S: Marks>(mut r: Share<S>, t: Tree, rules: [Rule], size: [i32], lis
     assert 1 <= list && list < t.owner.len && p < size.len && t.first[p] == list
     assert rules.len == size.len && r.pull.len == size.len && r.given.len == size.len
     r.low.clear(list)
+    if r.asks[p] { r.asked.mark(p / 8) }
     let t0 = if rules[p].along {
         level(t, size, r.pull, rules, p, whole(size, r.pull, r.given, p) as i64 - rules[p].own)
     } else {
@@ -426,6 +478,9 @@ fn share_list<S: Marks>(mut r: Share<S>, t: Tree, rules: [Rule], size: [i32], li
     ensures forall c in 0..r.low.end(): r.low.has(c) implies
         is_passed_on(old(r).low, t, old(r).given, r.given, c)
     ensures t.owner[list] < size.len && t.first[t.owner[list]] == list
+    ensures who_asks_is_told(old(r), r, size.len) &&
+        (r.asks[t.owner[list]] implies r.asked.has(t.owner[list] / 8))
+    ensures forall b in 0..r.low.end(): b != list && old(r).low.has(b) implies r.low.has(b)
     ensures forall i in 0..size.len: is_fine(r, t, rules, size, i)
 {
     let lvl = open_list(mut r, t, rules, size, list)
@@ -443,6 +498,8 @@ fn share_list<S: Marks>(mut r: Share<S>, t: Tree, rules: [Rule], size: [i32], li
         invariant b < t.owner.len &&
             seen <= t.owner.len &&
             if b == 0 { seen == t.owner.len } else { seen == b && t.owner[b] == p && list <= b }
+        invariant who_asks_is_told(old(r), r, size.len) && (r.asks[p] implies r.asked.has(p / 8))
+        invariant forall c in 0..r.low.end(): c != list && old(r).low.has(c) implies r.low.has(c)
         invariant room == whole(size, r.pull, r.given, p) as i64 - rules[p].own
         invariant forall c in 0..list + 1: !r.low.has(c)
         invariant forall i in 0..size.len: r.given[i] != old(r).given[i] implies
@@ -454,6 +511,12 @@ fn share_list<S: Marks>(mut r: Share<S>, t: Tree, rules: [Rule], size: [i32], li
     {
         ghost let mid = r
         share_block(mut r, t, rules, size, b, room, lvl)
+        assert who_asks_is_told(old(r), r, size.len) by who_asked_stays_told(
+            old(r),
+            mid,
+            r,
+            size.len
+        )
         assert forall c in 0..r.low.end(): r.low.has(c) &&
             is_passed_on(old(r).low, t, old(r).given, mid.given, c) implies
             is_passed_on(old(r).low, t, old(r).given, r.given, c) by it_stays_passed_on(
@@ -520,6 +583,9 @@ pub fn share<S: Marks>(mut r: Share<S>, t: Tree, rules: [Rule], size: [i32])
     ensures r.low.end() == old(r).low.end() && r.low.most() == old(r).low.most()
     ensures shared(t.owner, rules, size, r.pull, r.given, r.bends, r.level) &&
         forall b in 0..r.low.end(): !r.low.has(b)
+    ensures who_asks_is_told(old(r), r, size.len) &&
+        forall p in 0..size.len: r.asks[p] && t.first[p] != 0 && old(r).low.has(t.first[p]) implies
+            r.asked.has(p / 8)
     ensures only_what_was_passed_on(old(r).low, t, old(r).given, r.given, r.trace)
 {
     ghost var trace = NEVER
@@ -532,6 +598,10 @@ pub fn share<S: Marks>(mut r: Share<S>, t: Tree, rules: [Rule], size: [i32])
         invariant r.low.end() == old(r).low.end() && r.low.most() == old(r).low.most()
         invariant bottom <= t.owner.len && forall b in 0..min(bottom, r.low.end()): !r.low.has(b)
         invariant forall i in 0..size.len: is_fine(r, t, rules, size, i)
+        invariant who_asks_is_told(old(r), r, size.len)
+        invariant forall p in 0..size.len: r.asks[p] &&
+            t.first[p] != 0 &&
+            old(r).low.has(t.first[p]) implies r.low.has(t.first[p]) || r.asked.has(p / 8)
         invariant forall b in bottom..t.owner.len: !trace.seen[b]
         invariant trace.turns == how_many(trace.seen, t.owner.len)
         invariant forall i in 0..size.len: r.given[i] != old(r).given[i] implies
@@ -543,6 +613,12 @@ pub fn share<S: Marks>(mut r: Share<S>, t: Tree, rules: [Rule], size: [i32])
         ghost let had = trace
         ghost let mid = r
         share_list(mut r, t, rules, size, list)
+        assert who_asks_is_told(old(r), r, size.len) by who_asked_stays_told(
+            old(r),
+            mid,
+            r,
+            size.len
+        )
         assert forall b in 0..t.owner.len: r.low.has(b) || had.seen[b] || b == list implies
             is_passed_on(old(r).low, t, old(r).given, r.given, b) by a_list_passes_on(
                 old(r).low,
@@ -567,7 +643,9 @@ pub fn share<S: Marks>(mut r: Share<S>, t: Tree, rules: [Rule], size: [i32])
     }
     assert forall i in 0..size.len: r.pull[i] != 0 implies
         is_fine(r, t, rules, size, i) && !r.low.has(t.first[t.owner[i / 8]])
+    ghost let done = r
     ghost r.trace = trace
+    assert forall i in 0..size.len: is_told_of(old(r), done, i) implies is_told_of(old(r), r, i)
 }
 
 pub ghost fn is_fine_or_late<S: Marks>(

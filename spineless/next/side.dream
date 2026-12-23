@@ -407,6 +407,7 @@ pub fn settle<S: Marks>(mut a: Side<S>, t: Tree, bends: [bool], mut low: S)
     ensures forall b in 0..t.owner.len: old(a).late.has(b) implies knows(low, bends, t, b)
     ensures forall b in 0..a.late.end(): !a.late.has(b)
     ensures ready(a, t) && laid_out(a.rules, t.owner, a.size)
+    ensures forall s in 0..a.size.len: a.size[s] != old(a).size[s] implies t.first[s] != 0
     ensures identical(a.rules, old(a).rules) &&
         a.late.end() == old(a).late.end() &&
         a.late.most() == old(a).late.most()
@@ -425,6 +426,7 @@ pub fn settle<S: Marks>(mut a: Side<S>, t: Tree, bends: [bool], mut low: S)
         invariant forall b in 0..top: b < BLOCKS implies !a.trace.seen[b]
         invariant a.trace.turns == how_many(a.trace.seen, t.owner.len)
         invariant only_seen_ones_changed(t, old(a).size, a.size, a.trace.seen)
+        invariant forall s in 0..a.size.len: a.size[s] != old(a).size[s] implies t.first[s] != 0
         invariant all_had_reasons(old(a).late, a.late, t, old(a).size, a.size, a.trace)
         invariant lists_only(low, t.owner, t.first) &&
             low.end() == old(low).end() &&

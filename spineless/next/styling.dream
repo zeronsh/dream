@@ -1,8 +1,11 @@
-use axis.{Axis, all_but, dress, in_order, let_go}
+use axis.{Axis, all_but, all_heard, dress, heard_twice, in_order, is_roomy, let_go}
 use blocks.{GONE, Rule, rule_of}
 use marks.Set
 use order.Order
-use rules.{ALL_GAPS, BLOCKS, LIMIT, PLACES, Style, edges, gaps, is_line, span}
+use rules.{
+    ALL_EDGES, BLOCKS, LIMIT, PLACES, Size, Style, edges, filled, frame, gaps, is_line, own_words,
+    span
+}
 use tree.Tree
 use widening.one_axis
 
@@ -169,7 +172,7 @@ pub ghost fn only_these(a: Axis<Set>, b: Axis<Set>, p: usize, s: usize, q: usize
 }
 
 fn with_gap(r: Rule, gap: i32) -> Rule
-    requires 0 <= gap && r.own + gap as i64 <= ALL_GAPS + LIMIT as i64
+    requires 0 <= gap && r.own + gap as i64 <= ALL_EDGES
 {
     Rule { own: r.own + gap as i64, least: r.least, most: r.most, along: r.along }
 }
@@ -205,8 +208,7 @@ pub fn gain_a_kid(mut a: Axis<Set>, t: Tree, p: usize, gap: i32, kids: usize)
         0 <= gap &&
         gap <= LIMIT &&
         (p < 8 implies a.share.pull[p] == 0)
-    requires kids > 0 && a.side.rules[p].along implies
-        a.side.rules[p].own + gap as i64 <= ALL_GAPS + LIMIT as i64
+    requires kids > 0 && a.side.rules[p].along implies a.side.rules[p].own + gap as i64 <= ALL_EDGES
     ensures in_order(a, t) &&
         a.side.rules.len == t.first.len &&
         a.share.pull.len == t.first.len &&
@@ -219,8 +221,7 @@ pub fn gain_a_kid(mut a: Axis<Set>, t: Tree, p: usize, gap: i32, kids: usize)
     } else {
         old(a).side.rules[p]
     })
-    ensures a.side.late.most() == old(a).side.late.most() &&
-        a.share.low.most() == old(a).share.low.most()
+    ensures all_heard(old(a), a, t.first.len) && identical(a.share.asks, old(a).share.asks)
 {
     assert a.side.rules.len == t.first.len &&
         a.share.pull.len == t.first.len &&
@@ -246,8 +247,7 @@ pub fn lose_a_kid(mut a: Axis<Set>, t: Tree, p: usize, gap: i32, kids: usize)
     } else {
         old(a).side.rules[p]
     })
-    ensures a.side.late.most() == old(a).side.late.most() &&
-        a.share.low.most() == old(a).share.low.most()
+    ensures all_heard(old(a), a, t.first.len) && identical(a.share.asks, old(a).share.asks)
 {
     assert a.side.rules.len == t.first.len &&
         a.share.pull.len == t.first.len &&
@@ -261,7 +261,7 @@ pub fn lose_a_kid(mut a: Axis<Set>, t: Tree, p: usize, gap: i32, kids: usize)
 pub ghost fn can_gain(rule: Rule, gap: i32, style: Style, wide: bool, kids: usize) -> bool {
     kids < PLACES && if kids > 0 && rule.along {
         0 <= gap &&
-            rule.own + gap as i64 <= ALL_GAPS + LIMIT as i64 &&
+            rule.own + gap as i64 <= ALL_EDGES &&
             identical(with_gap(rule, gap), rule_of(style, wide, kids + 1))
     } else {
         identical(rule, rule_of(style, wide, kids + 1))
@@ -273,7 +273,85 @@ pub ghost fn a_gap_fits(rule: Rule, style: Style, wide: bool, kids: usize)
     ensures can_gain(rule, style.gap, style, wide, kids)
 {
     if kids > 0 { one_more_edge(style, wide, kids) }
-    assert rule_of(style, wide, kids + 1).own <= ALL_GAPS + LIMIT as i64
+    assert rule_of(style, wide, kids + 1).own <= ALL_EDGES
+}
+
+pub ghost fn a_gain_is_worn(
+    was: Rule,
+    now: Rule,
+    pull: i32,
+    style: Style,
+    wide: bool,
+    kids: usize,
+    p: usize
+)
+    requires wears(was, pull, style, wide, kids, p) && kids < PLACES
+    requires identical(now, if kids > 0 && was.along { with_gap(was, style.gap) } else { was })
+    ensures wears(now, pull, style, wide, kids + 1, p)
+{
+    a_gap_fits(was, style, wide, kids)
+    assert can_gain(was, style.gap, style, wide, kids)
+    if kids > 0 && was.along {
+        assert identical(now, rule_of(style, wide, kids + 1))
+    } else {
+        assert identical(now, rule_of(style, wide, kids + 1))
+    }
+}
+
+pub ghost fn new_words_are_worn(
+    rule: Rule,
+    pull: i32,
+    style: Style,
+    words: Size,
+    wide: bool,
+    kids: usize,
+    s: usize
+)
+    requires wears(rule, pull, style, wide, kids, s)
+    ensures 0 <=
+        rule.own + own_words(filled(style, words), wide) as i64 - own_words(style, wide) as i64
+    ensures rule.own +
+        own_words(filled(style, words), wide) as i64 -
+        own_words(style, wide) as i64 <= ALL_EDGES
+    ensures wears(
+        Rule {
+            own: rule.own +
+                own_words(filled(style, words), wide) as i64 -
+                own_words(style, wide) as i64,
+            least: rule.least,
+            most: rule.most,
+            along: rule.along
+        },
+        pull,
+        filled(style, words),
+        wide,
+        kids,
+        s
+    )
+{
+    let more = filled(style, words)
+    assert identical(span(more, wide), span(style, wide)) &&
+        is_line(more, wide) == is_line(style, wide) &&
+        frame(more) == frame(style)
+    assert more.gap == style.gap && gaps(more.gap, kids) == gaps(style.gap, kids)
+    assert edges(more, wide, kids) ==
+        edges(style, wide, kids) + own_words(more, wide) as i64 - own_words(style, wide) as i64
+}
+
+pub ghost fn other_words_are_worn(
+    rule: Rule,
+    pull: i32,
+    style: Style,
+    words: Size,
+    wide: bool,
+    kids: usize,
+    s: usize
+)
+    requires wears(rule, pull, style, wide, kids, s) &&
+        own_words(filled(style, words), wide) == own_words(style, wide)
+    ensures wears(rule, pull, filled(style, words), wide, kids, s)
+{
+    new_words_are_worn(rule, pull, style, words, wide, kids, s)
 }
 
 pub ghost fn can_lose(rule: Rule, gap: i32, style: Style, wide: bool, kids: usize) -> bool {
@@ -300,8 +378,9 @@ pub fn put_on(mut a: Axis<Set>, t: Tree, s: usize, style: Style, wide: bool, kid
         (old(a).share.bends[s] implies a.share.bends[s])
     ensures a.share.pull[s] != 0 && a.share.pull[s] != old(a).share.pull[s] implies
         a.share.bends[t.owner[s / 8]]
-    ensures a.side.late.most() == old(a).side.late.most() &&
-        a.share.low.most() == old(a).share.low.most()
+    ensures all_heard(old(a), a, t.first.len) &&
+        identical(a.share.asks, old(a).share.asks) &&
+        (a.share.asks[s] implies a.share.asked.has(s / 8))
 {
     dress(mut a, t, s, rule_of(style, wide, kids), if s < 8 { 0 } else { span(style, wide).pull })
 }
@@ -317,7 +396,9 @@ pub fn a_first_box(t: Tree, style: Style, wide: bool) -> Axis<Set>
     ensures forall s in 1..8: result.side.rules[s].most == 0 &&
         result.share.pull[s] == 0 &&
         !result.share.bends[s]
-    ensures result.side.late.most() >= BLOCKS && result.share.low.most() >= BLOCKS
+    ensures is_roomy(result) &&
+        result.share.asks.len == 8 &&
+        forall s in 0..8: !result.share.asks[s]
 {
     var a = one_axis<Set>(t)
     ghost let bare = a
@@ -331,11 +412,16 @@ pub fn take_off(mut a: Axis<Set>, t: Tree, s: usize)
     requires in_order(a, t) && s < t.first.len
     ensures in_order(a, t) && a.side.rules[s].most == 0 && a.share.pull[s] == 0 && !a.share.bends[s]
     ensures only_these(old(a), a, s, s, usize.MAX)
-    ensures a.side.late.most() == old(a).side.late.most() &&
-        a.share.low.most() == old(a).share.low.most()
+    ensures all_heard(old(a), a, t.first.len) &&
+        a.share.asks.len == t.first.len &&
+        forall i in 0..t.first.len: a.share.asks[i] == (i != s && old(a).share.asks[i])
 {
     let_go(mut a, t, s)
+    ghost let mid = a
+    assert only_these(old(a), mid, s, s, usize.MAX)
     dress(mut a, t, s, GONE, 0)
+    assert only_these(mid, a, s, s, usize.MAX)
+    assert all_heard(old(a), a, t.first.len) by heard_twice(old(a), mid, a, t.first.len)
 }
 
 pub ghost fn is_worn(a: Axis<Set>, o: Order, styles: [Style], wide: bool) -> bool {
@@ -591,8 +677,7 @@ pub fn take_a_kid(
         0 <= gap &&
         gap <= LIMIT &&
         (p < 8 implies a.share.pull[p] == 0)
-    requires kids > 0 && a.side.rules[p].along implies
-        a.side.rules[p].own + gap as i64 <= ALL_GAPS + LIMIT as i64
+    requires kids > 0 && a.side.rules[p].along implies a.side.rules[p].own + gap as i64 <= ALL_EDGES
     ensures in_order(a, t) && only_these(old(a), a, p, s, p) && a.side.rules.len == t.first.len
     ensures wears(a.side.rules[s], a.share.pull[s], style, wide, 0, s) &&
         (a.share.pull[s] != 0 && old(a).share.pull[s] == 0 implies a.share.bends[p])
@@ -603,11 +688,12 @@ pub fn take_a_kid(
     })
     ensures a.share.pull[p] == old(a).share.pull[p] &&
         (old(a).share.bends[p] implies a.share.bends[p])
-    ensures a.side.late.most() == old(a).side.late.most() &&
-        a.share.low.most() == old(a).share.low.most()
+    ensures all_heard(old(a), a, t.first.len) && identical(a.share.asks, old(a).share.asks)
 {
     gain_a_kid(mut a, t, p, gap, kids)
+    ghost let mid = a
     put_on(mut a, t, s, style, wide, 0)
+    assert all_heard(old(a), a, t.first.len) by heard_twice(old(a), mid, a, t.first.len)
 }
 
 pub fn drop_a_kid(mut a: Axis<Set>, t: Tree, p: usize, s: usize, gap: i32, kids: usize)
@@ -628,9 +714,12 @@ pub fn drop_a_kid(mut a: Axis<Set>, t: Tree, p: usize, s: usize, gap: i32, kids:
         old(a).side.rules[p]
     })
     ensures a.share.pull[p] == old(a).share.pull[p] && a.share.bends[p] == old(a).share.bends[p]
-    ensures a.side.late.most() == old(a).side.late.most() &&
-        a.share.low.most() == old(a).share.low.most()
+    ensures all_heard(old(a), a, t.first.len) &&
+        a.share.asks.len == t.first.len &&
+        forall i in 0..t.first.len: a.share.asks[i] == (i != s && old(a).share.asks[i])
 {
     lose_a_kid(mut a, t, p, gap, kids)
+    ghost let mid = a
     take_off(mut a, t, s)
+    assert all_heard(old(a), a, t.first.len) by heard_twice(old(a), mid, a, t.first.len)
 }

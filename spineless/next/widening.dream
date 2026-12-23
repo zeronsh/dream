@@ -1,3 +1,5 @@
+use axis.is_heard
+use axis.texts_stay
 use axis.{Axis, in_order}
 use blocks.{GONE, Rule}
 use level.{all_pull, eight, four, is_level, spread}
@@ -156,12 +158,18 @@ pub ghost fn share_widened<S: Marks>(from: Share<S>, to: Share<S>) -> bool {
     to.pull.len == from.pull.len + 8 &&
         to.given.len == from.given.len + 8 &&
         to.bends.len == from.bends.len + 8 &&
+        to.asks.len == from.asks.len + 8 &&
         identical(to.level, from.level) &&
         (forall s in 0..to.pull.len: to.pull[s] ==
             if s < from.pull.len { from.pull[s] } else { 0 }) &&
         (forall s in 0..to.given.len: to.given[s] ==
             if s < from.given.len { from.given[s] } else { 0 }) &&
         (forall s in 0..to.bends.len: to.bends[s] == (s < from.bends.len && from.bends[s])) &&
+        (forall s in 0..to.asks.len: to.asks[s] == (s < from.asks.len && from.asks[s])) &&
+        to.asked.most() == from.asked.most() &&
+        from.asked.end() <= to.asked.end() &&
+        (forall b in 0..to.asked.end(): to.asked.has(b) ==
+            (b < from.asked.end() && from.asked.has(b))) &&
         to.low.most() == from.low.most() &&
         from.low.end() <= to.low.end() &&
         forall b in 0..to.low.end(): to.low.has(b) == (b < from.low.end() && from.low.has(b))
@@ -169,26 +177,36 @@ pub ghost fn share_widened<S: Marks>(from: Share<S>, to: Share<S>) -> bool {
 
 fn widen_share<S: Marks>(mut r: Share<S>, blocks: usize)
     needs Alloc
-    requires blocks <= BLOCKS && r.low.most() >= BLOCKS && blocks <= r.low.end() + 1
-    ensures share_widened(old(r), r) && blocks <= r.low.end()
+    requires blocks <= BLOCKS &&
+        r.low.most() >= BLOCKS &&
+        blocks <= r.low.end() + 1 &&
+        blocks <= r.asked.end() + 1 &&
+        r.asked.most() >= BLOCKS
+    ensures share_widened(old(r), r) && blocks <= r.low.end() && blocks <= r.asked.end()
 {
     for n in 0..8
         invariant r.pull.len == old(r).pull.len + n &&
             r.given.len == old(r).given.len + n &&
-            r.bends.len == old(r).bends.len + n
-        invariant identical(r.low, old(r).low) && identical(r.level, old(r).level)
+            r.bends.len == old(r).bends.len + n &&
+            r.asks.len == old(r).asks.len + n
+        invariant identical(r.low, old(r).low) &&
+            identical(r.asked, old(r).asked) &&
+            identical(r.level, old(r).level)
         invariant forall s in 0..r.pull.len: r.pull[s] ==
             if s < old(r).pull.len { old(r).pull[s] } else { 0 }
         invariant forall s in 0..r.given.len: r.given[s] ==
             if s < old(r).given.len { old(r).given[s] } else { 0 }
         invariant forall s in 0..r.bends.len: r.bends[s] ==
             (s < old(r).bends.len && old(r).bends[s])
+        invariant forall s in 0..r.asks.len: r.asks[s] == (s < old(r).asks.len && old(r).asks[s])
     {
         r.pull.push(0)
         r.given.push(0)
         r.bends.push(false)
+        r.asks.push(false)
     }
     if r.low.size() < blocks { r.low.grow() }
+    if r.asked.size() < blocks { r.asked.grow() }
 }
 
 pub fn widen_axis<S: Marks>(mut a: Axis<S>, blocks: usize)
@@ -199,10 +217,12 @@ pub fn widen_axis<S: Marks>(mut a: Axis<S>, blocks: usize)
         a.side.size.len <= 8 * BLOCKS &&
         a.side.rules.len <= 8 * BLOCKS
     requires a.share.low.most() >= BLOCKS && blocks <= a.share.low.end() + 1
+    requires a.share.asked.most() >= BLOCKS && blocks <= a.share.asked.end() + 1
     ensures widened(old(a).side, a.side) &&
         share_widened(old(a).share, a.share) &&
         blocks <= a.side.late.end() &&
-        blocks <= a.share.low.end()
+        blocks <= a.share.low.end() &&
+        blocks <= a.share.asked.end()
 {
     widen(mut a.side, blocks)
     widen_share(mut a.share, blocks)
@@ -213,7 +233,8 @@ ghost fn a_wide_axis_fits<S: Marks>(from: Tree, to: Tree, a: Axis<S>, b: Axis<S>
         same_lists(from, to) &&
         widened(a.side, b.side) &&
         share_widened(a.share, b.share) &&
-        to.owner.len <= b.share.low.end()
+        to.owner.len <= b.share.low.end() &&
+        to.owner.len <= b.share.asked.end()
     requires fitting(a.share, from, a.side.rules, a.side.size)
     ensures fitting(b.share, to, b.side.rules, b.side.size)
     ensures all_same_kids(
@@ -238,6 +259,11 @@ ghost fn a_wide_axis_fits<S: Marks>(from: Tree, to: Tree, a: Axis<S>, b: Axis<S>
     assert small(b.side.size) && small(b.share.given)
     assert all_pull(b.side.size, b.share.pull, b.side.rules)
 }
+
+ghost fn a_mark_is_kept<S: Marks>(a: Share<S>, b: Share<S>, list: usize)
+    requires share_widened(a, b) && list < a.low.end()
+    ensures list < b.low.end() && (a.low.has(list) implies b.low.has(list))
+{}
 
 ghost fn its_owner_stays(from: Tree, to: Tree, s: usize)
     requires grown(from.owner, to.owner) && same_lists(from, to) && 8 <= s && s < from.first.len
@@ -284,7 +310,8 @@ ghost fn a_wide_box_is_fine<S: Marks>(from: Tree, to: Tree, a: Axis<S>, b: Axis<
         assert forall i in 0..a.side.size.len: b.share.given[i] == a.share.given[i] &&
             identical(b.side.rules[i], a.side.rules[i])
         assert a.side.late.has(from.first[p]) implies b.side.late.has(to.first[p])
-        assert a.share.low.has(from.first[p]) implies b.share.low.has(to.first[p])
+        assert a.share.low.has(from.first[p]) implies
+            b.share.low.has(to.first[p]) by a_mark_is_kept(a.share, b.share, from.first[p])
         assert is_fine_or_late(a.share, a.side.late, from, a.side.rules, a.side.size, s)
         if gets_its_share(
             from.owner,
@@ -325,7 +352,8 @@ pub ghost fn an_axis_stays_in_order<S: Marks>(from: Tree, to: Tree, a: Axis<S>, 
         share_widened(a.share, b.share)
     requires in_order(a, from) &&
         to.owner.len <= b.side.late.end() &&
-        to.owner.len <= b.share.low.end()
+        to.owner.len <= b.share.low.end() &&
+        to.owner.len <= b.share.asked.end()
     ensures in_order(b, to)
 {
     a_side_stays_ready(from, to, a.side, b.side)
@@ -363,6 +391,7 @@ pub fn one_axis<S: Marks>(t: Tree) -> Axis<S>
     ensures forall s in 0..8: identical(result.side.rules[s], GONE) &&
         result.share.pull[s] == 0 &&
         !result.share.bends[s]
+    ensures result.share.asks.len == 8 && forall s in 0..8: !result.share.asks[s]
 {
     let side = one_box<S>(t)
     let a = Axis {
@@ -371,6 +400,8 @@ pub fn one_axis<S: Marks>(t: Tree) -> Axis<S>
             pull: [0; 8],
             given: [0; 8],
             bends: [false; 8],
+            asks: [false; 8],
+            asked: S.none(),
             low: S.none(),
             level: [0; 0x0800_0000],
             trace: NEVER
@@ -378,4 +409,16 @@ pub fn one_axis<S: Marks>(t: Tree) -> Axis<S>
     }
     assert fitting(a.share, t, a.side.rules, a.side.size)
     a
+}
+
+pub ghost fn texts_stay_when_widened<S: Marks>(was: Axis<S>, now: Axis<S>)
+    requires widened(was.side, now.side) &&
+        share_widened(was.share, now.share) &&
+        was.share.pull.len == was.side.size.len &&
+        was.share.given.len == was.side.size.len &&
+        was.share.asks.len == was.side.size.len &&
+        was.side.size.len <= 8 * was.share.asked.end()
+    ensures texts_stay(was, now)
+{
+    assert forall s in 0..was.share.asks.len: now.share.asks[s] implies is_heard(was, now, s)
 }

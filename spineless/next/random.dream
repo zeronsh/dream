@@ -1,6 +1,6 @@
 use layout.Layout
 use living.is_inside
-use rules.{Kids, LIMIT, Place, Span, Style, WIDEST, is_line, shift, span}
+use rules.{Kids, LIMIT, NOTHING, Place, Span, Style, WIDEST, is_line, shift, span}
 
 struct Dice { state: u64 }
 
@@ -52,6 +52,7 @@ impl Dice {
         Style {
             width: width,
             height: height,
+            words: NOTHING,
             margin: margin,
             padding: padding,
             gap: gap,

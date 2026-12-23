@@ -1,5 +1,5 @@
 use blocks.Rule
-use rules.{ALL_GAPS, BLOCKS, LIMIT, PULL, pulled}
+use rules.{ALL_EDGES, BLOCKS, LIMIT, PULL, pulled}
 use tree.Tree
 
 pub ghost fn all_pull(size: [i32], pull: [i32], rules: [Rule]) -> bool {
@@ -171,7 +171,7 @@ fn guess(low: i64, high: i64, t: i64, spare: i64, down: i64) -> i64
         high <= LIMIT as i64 + 1 &&
         -(LIMIT as i64) <= t &&
         t <= LIMIT as i64
-    requires 1 <= down && -2 * ALL_GAPS - LIMIT as i64 <= spare && spare <= LIMIT as i64
+    requires 1 <= down && -2 * ALL_EDGES <= spare && spare <= LIMIT as i64
     ensures low <= result && result < high
 {
     max(low, min(t + spare / down, high - 1))
@@ -203,7 +203,7 @@ pub fn level(tree: Tree, size: [i32], pull: [i32], rules: [Rule], box: usize, ro
     requires all_pull(size, pull, rules) &&
         size.len == tree.first.len &&
         box < size.len &&
-        -ALL_GAPS - LIMIT as i64 <= room &&
+        -ALL_EDGES <= room &&
         room <= LIMIT as i64
     ensures is_level(tree.owner, size, pull, rules, box, room, result)
 {

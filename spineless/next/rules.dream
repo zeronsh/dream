@@ -10,6 +10,8 @@ pub const PULL: i32 = 1000
 
 pub const ALL_GAPS: i64 = PLACES as i64 * LIMIT as i64
 
+pub const ALL_EDGES: i64 = ALL_GAPS + 2 * LIMIT as i64
+
 @derive(Eq)
 pub enum Kids { Row, Column }
 
@@ -23,12 +25,23 @@ pub struct Span {
 }
 
 @derive(Eq)
+pub struct Size {
+    width: i32
+    height: i32
+
+    invariant 0 <= width && width <= WIDEST && 0 <= height && height <= WIDEST
+}
+
+pub const NOTHING: Size = Size { width: 0, height: 0 }
+
+@derive(Eq)
 pub enum Place { Start, Center, End }
 
 @derive(Eq)
 pub struct Style {
     width: Span
     height: Span
+    words: Size
     margin: i32
     padding: i32
     gap: i32
@@ -61,6 +74,7 @@ pub fn resized(style: Style, width: i32, height: i32) -> Style
     Style {
         width: fixed(width),
         height: fixed(height),
+        words: style.words,
         margin: style.margin,
         padding: style.padding,
         gap: style.gap,
@@ -68,6 +82,24 @@ pub fn resized(style: Style, width: i32, height: i32) -> Style
         along: style.along,
         across: style.across
     }
+}
+
+pub ghost fn filled(style: Style, words: Size) -> Style {
+    Style {
+        width: style.width,
+        height: style.height,
+        words: words,
+        margin: style.margin,
+        padding: style.padding,
+        gap: style.gap,
+        kids: style.kids,
+        along: style.along,
+        across: style.across
+    }
+}
+
+pub fn own_words(style: Style, wide: bool) -> i32 {
+    if wide { style.words.width } else { style.words.height }
 }
 
 pub fn gaps(gap: i32, kids: usize) -> i64
@@ -90,10 +122,18 @@ pub fn span(style: Style, wide: bool) -> Span {
 
 pub fn is_line(style: Style, wide: bool) -> bool { (style.kids == Row) == wide }
 
+pub fn frame(style: Style) -> i64 { 2 * (style.margin + style.padding) as i64 }
+
 pub fn edges(style: Style, wide: bool, kids: usize) -> i64
     requires kids <= PLACES
+    ensures result ==
+        frame(style) +
+            own_words(style, wide) as i64 +
+            if is_line(style, wide) { gaps(style.gap, kids) } else { 0 }
+    ensures 0 <= result && result <= ALL_EDGES
 {
-    2 * (style.margin + style.padding) as i64 +
+    frame(style) +
+        own_words(style, wide) as i64 +
         if is_line(style, wide) { gaps(style.gap, kids) } else { 0 }
 }
 

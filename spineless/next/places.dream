@@ -1,5 +1,7 @@
 use order.{Order, was_kid}
-use rules.{Kids, LIMIT, PLACES, Place, Style, WIDEST, edges, final_size, is_line, shift, start}
+use rules.{
+    Kids, LIMIT, PLACES, Place, Size, Style, WIDEST, final_size, frame, is_line, shift, start
+}
 use share.whole
 
 ghost fn a_step_back(o: Order, s: usize)
@@ -132,6 +134,7 @@ pub fn offset(o: Order, size: [i32], pull: [i32], given: [i32], gap: i32, s: usi
 
 @derive(Eq)
 pub struct Look {
+    words: Size
     margin: i32
     padding: i32
     gap: i32
@@ -149,6 +152,7 @@ pub struct Look {
 
 pub fn look_of(style: Style) -> Look {
     Look {
+        words: style.words,
         margin: style.margin,
         padding: style.padding,
         gap: style.gap,
@@ -187,7 +191,7 @@ pub ghost fn place_of(
         o.parent[s] < min(natural.len, PLACES)
 {
     let p = o.parent[s]
-    let room = final_size(styles, wide, natural, given, p) as i64 - edges(styles[p], wide, 0)
+    let room = final_size(styles, wide, natural, given, p) as i64 - frame(styles[p])
     styles[p].padding as i64 + styles[s].margin as i64 + if is_line(styles[p], wide) {
         start(o.kid[p], styles, wide, natural, given, styles[p].gap, o.index[s]) +
             shift(
@@ -346,7 +350,7 @@ pub ghost fn that_is_at(
     ensures is_at(o, styles, wide, size, given, s, at)
 {
     assert is_measured(o, styles, wide, size, pull, given, s) && o.index[s] < o.count[p]
-    assert edges(styles[p], wide, 0) == 2 * (styles[p].margin + styles[p].padding) as i64
+    assert frame(styles[p]) == 2 * (styles[p].margin + styles[p].padding) as i64
     what_is_reached_is_the_start(o, styles, wide, size, pull, given, styles[p].gap, p, o.index[s])
     what_is_reached_is_the_start(o, styles, wide, size, pull, given, styles[p].gap, p, o.count[p])
 }
