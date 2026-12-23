@@ -59,7 +59,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.ask(*clause, TrapCode::Unreachable, None);
             } else {
                 let promised = self.cx.sources.written(body.exprs[*clause].span);
-                let why = args.iter().find(|t| !self.cx.p.is_lawful(**t)).map_or(String::new(), |t| format!(", which relies on laws that `{}` breaks", self.cx.p.ty_str(*t)));
+                let why = self.cx.lawless(args).map_or(String::new(), |t| format!(", which relies on laws that `{}` breaks", self.cx.p.ty_str(t)));
                 self.ask(*clause, TrapCode::Assert, Some(&format!("`{}` promises `{promised}`{why}", self.cx.p.defs[def].name)));
             }
         }

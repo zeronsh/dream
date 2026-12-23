@@ -119,6 +119,8 @@ pub struct Ops<'p> {
     pub in_math: bool,
     pub layered: bool,
     pub raw: bool,
+    pub lawless: Vec<u32>,
+    pub partly_lawless: bool,
     pub proving: Option<DefId>,
     pub in_body: bool,
     pub ghost_calls: bool,
@@ -168,7 +170,7 @@ impl<'p> Ops<'p> {
             depth: 0,
             in_math: false,
             layered: false,
-            raw: false,
+            raw: false, lawless: vec![], partly_lawless: false,
             proving: None,
             in_body: false,
             ghost_calls: false,
@@ -196,6 +198,8 @@ impl<'p> Ops<'p> {
         self.path.clear();
         self.depth = 0;
         self.raw = raw;
+        self.lawless.clear();
+        self.partly_lawless = false;
         self.proving = None;
         self.family.clear();
         self.memory = Default::default();
@@ -816,7 +820,7 @@ impl<'p> Ops<'p> {
             TyKind::Slice(x) | TyKind::Array(x, _) => self.order(x, total),
             TyKind::Tuple(ts) => ts.iter().try_fold(true, |s, x| self.order(*x, total).map(|y| y && s)),
             TyKind::Param(..) | TyKind::Assoc { .. } => {
-                let t = self.has_trait(t, if total { self.sh.ids.ord } else { self.sh.ids.eq });
+                let t = self.lawless.is_empty() && self.has_trait(t, if total { self.sh.ids.ord } else { self.sh.ids.eq });
                 t.then_some(false)
             }
             TyKind::Adt(d, args) => {
@@ -847,7 +851,9 @@ impl<'p> Ops<'p> {
         }
         let tr = &p.traits[&of.def];
         let given = intern_tys(&[&[t], of.args].concat());
-        depth < DEEPEST
+        let is_open = !self.lawless.is_empty() && matches!(self.bare(t).kind(), TyKind::Param(..) | TyKind::Assoc { .. });
+        !is_open
+            && depth < DEEPEST
             && resolve::find_impl_in(p, &self.bounds, of.def, self.bare(t), of.args, 0).is_none_or(|(im, iargs)| {
                 p.impls[&im].generics.bounds.iter().all(|b| self.orders_of(b.ty.subst(iargs), TraitRef { def: b.trait_.def, args: dream_thir::subst_tys(b.trait_.args, iargs) }, depth + 1, found))
             })

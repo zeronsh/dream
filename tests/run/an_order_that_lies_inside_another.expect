@@ -2,4 +2,4 @@
 == stdout
 3
 
-== stderr panic: index out of bounds
+== stderr panic: `place` promises `result < 3`, which relies on laws that `Around<Ranked>` breaks

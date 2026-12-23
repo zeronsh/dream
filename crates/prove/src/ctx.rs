@@ -64,6 +64,7 @@ pub enum Why {
     Exists { at: ExprId, lack: Lack, within: ExprId },
     Inherited { clause: Span, promised: DefId },
     Unsupported(Span, &'static str),
+    Handled { at: Span, service: dream_thir::Ty, by: dream_thir::Ty },
     Valid { at: Span, clause: Span, of: DefId, path: Symbol, when: When },
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

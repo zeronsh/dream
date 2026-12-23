@@ -70,6 +70,7 @@ pub mod fact {
     pub const CAST_EXACT: u8 = 64;
     pub const REQUIREMENTS_MET: u8 = 128;
     pub const BETWEEN_CHARS: u8 = CAST_EXACT;
+    pub const NEEDS_LAWS: u8 = NONZERO | SHIFT_OK;
 }
 
 #[derive(Clone, Debug)]

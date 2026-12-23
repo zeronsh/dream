@@ -710,22 +710,45 @@ impl<'a> Cx<'a> {
     }
     pub fn facts_hold(&self, d: DefId, args: Tys) -> bool {
         let Some(sig) = self.p.fns.get(&d) else { return true };
-        let mut promising = sig.generics.bounds.iter().filter(|b| self.p.promises_something(b.trait_.def)).peekable();
-        promising.peek().is_none() || args.iter().all(|t| self.p.is_lawful(*t)) && promising.all(|b| self.parts_are_lawful(d, args, b.ty, b.trait_, 0))
+        let promising = |b: &&Bound| self.p.promises_something(b.trait_.def);
+        let is_given = |b: &Bound| self.is_lawful(self.mono_inside(d, b.ty, args), self.promised_trait(b.trait_, &|t| self.mono_inside(d, t, args)), 0);
+        let mut promised = sig.generics.bounds.iter().filter(promising).peekable();
+        let own = promised.peek().is_none() || args.iter().all(|t| self.p.is_lawful(*t)) && promised.all(is_given);
+        own && (args.len() <= self.generic_count(d) || self.needs(d, args).into_iter().zip(&args[self.generic_count(d)..]).all(|(s, h)| self.handles_lawfully(s, *h, 0)))
     }
-    fn parts_are_lawful(&self, d: DefId, args: Tys, t: Ty, of: TraitRef, depth: usize) -> bool {
+    pub fn lawless(&self, args: Tys) -> Option<Ty> {
+        let t = *args.iter().find(|t| !self.p.is_lawful(**t))?;
+        Some(if let TyKind::Closure(DefId::NONE, _, [handler, ..]) = t.kind() { *handler } else { t })
+    }
+    fn promised_trait(&self, of: TraitRef, mono: &dyn Fn(Ty) -> Ty) -> TraitRef {
+        TraitRef { def: of.def, args: intern_tys(&of.args.iter().map(|t| mono(*t)).collect::<Vec<_>>()) }
+    }
+    fn is_lawful(&self, t: Ty, of: TraitRef, depth: usize) -> bool {
         const DEEPEST: usize = 8;
-        if t.has(flags::ASSOC) && !self.p.is_lawful(self.mono_inside(d, t, args)) {
+        let Some(tr) = self.p.traits.get(&of.def).filter(|_| self.p.promises_something(of.def)) else { return true };
+        if depth == DEEPEST || !self.p.is_lawful(t) || !of.args.iter().all(|t| self.p.is_lawful(*t)) {
             return false;
         }
-        let Some(tr) = self.p.traits.get(&of.def).filter(|_| self.p.promises_something(of.def)) else { return true };
         let given = intern_tys(&[&[t], of.args].concat());
-        depth < DEEPEST
-            && tr.supers.iter().all(|s| self.parts_are_lawful(d, args, t, TraitRef { def: s.def, args: subst_tys(s.args, given) }, depth + 1))
+        let inside = |t: Ty| self.mono(t, given);
+        resolve::find_impl(self.p, of.def, t, of.args).is_none_or(|(im, iargs)| self.is_impl_lawful(im, iargs, depth))
+            && tr.supers.iter().all(|s| self.is_lawful(t, self.promised_trait(*s, &inside), depth + 1))
             && tr.promises.iter().all(|(name, promised)| {
-                let part = Ty::new(TyKind::Assoc { of: t, trait_: of.def, args: of.args, name: *name });
-                self.parts_are_lawful(d, args, part, TraitRef { def: promised.def, args: subst_tys(promised.args, given) }, depth + 1)
+                let part = self.mono(Ty::new(TyKind::Assoc { of: t, trait_: of.def, args: of.args, name: *name }), &[]);
+                self.is_lawful(part, self.promised_trait(*promised, &inside), depth + 1)
             })
+    }
+    fn is_impl_lawful(&self, im: DefId, args: Tys, depth: usize) -> bool {
+        self.p.impls[&im].generics.bounds.iter().filter(|b| self.p.promises_something(b.trait_.def)).all(|b| self.is_lawful(self.mono(b.ty, args), self.promised_trait(b.trait_, &|t| self.mono(t, args)), depth + 1))
+    }
+    fn handles_lawfully(&self, service: Ty, record: Ty, depth: usize) -> bool {
+        const DEEPEST: usize = 8;
+        let TyKind::Closure(_, _, [handler, inner @ ..]) = record.kind() else { return true };
+        if !self.p.service_promises(service) {
+            return true;
+        }
+        let Some((im, args)) = resolve::find_handler(self.p, service, *handler) else { return true };
+        depth < DEEPEST && self.is_impl_lawful(im, args, 0) && self.handler_needs(service, *handler).into_iter().zip(inner).all(|(s, r)| self.handles_lawfully(s, *r, depth + 1))
     }
     pub fn mono_inside(&self, d: DefId, t: Ty, args: Tys) -> Ty {
         self.mono_with(t, args, &|i, a| self.held_handlers(d, args, i, a))

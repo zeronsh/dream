@@ -1,0 +1,46 @@
+struct Odd { a: i64, b: i64 }
+impl Eq for Odd {
+    fn eq(self, other: Odd) -> bool { self.a == other.a && self.b == other.b }
+}
+impl Ord for Odd {
+    fn cmp(self, other: Odd) -> Ordering { self.a.cmp(other.a) }
+}
+trait Keyed {
+    type Key: Ord
+    fn key(self) -> Self.Key
+}
+impl Keyed for i64 {
+    type Key = Odd
+    fn key(self) -> Odd { Odd { a: 1, b: self } }
+}
+struct Spot { at: usize, n: u32
+    invariant at < 3
+}
+struct Free<K> { x: K, at: usize
+    invariant at < 3
+}
+fn made<T: Ord>(x: T, y: T) -> Spot {
+    Spot { n: 0, at: if x < y { 0 } else if y < x { 1 } else if x == y { 2 } else { 4000000000 } }
+}
+fn changed<T: Ord>(mut s: Spot, x: T, y: T) {
+    s.at = if x < y { 0 } else if y < x { 1 } else if x == y { 2 } else { 4000000000 }
+}
+fn counted<T: Ord>(mut s: Spot, x: T, y: T) {
+    if x < y { s.n += 1 }
+    if s.at < 2 { s.at += 1 }
+}
+fn free<K: Keyed + Copy>(p: K, q: K) -> Free<K> {
+    let (x, y) = (p.key(), q.key())
+    Free { x: p, at: if x < y { 0 } else if y < x { 1 } else if x == y { 2 } else { 4000000000 } }
+}
+fn main() needs Out {
+    let table = [10i64, 20, 30]
+    let (x, y) = (Odd { a: 1, b: 1 }, Odd { a: 1, b: 2 })
+    var s = made(1, 2)
+    changed(mut s, 1, 2)
+    counted(mut s, 1.0, 2.0)
+    counted(mut s, x, y)
+    Out.println("{table[s.at]}")
+    changed(mut s, x, y)
+    Out.println("{table[s.at]} {table[made(x, y).at]} {table[free(1i64, 2).at]}")
+}

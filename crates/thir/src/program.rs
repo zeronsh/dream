@@ -640,6 +640,10 @@ impl Program {
         let has_contracts = |t: &Trait| t.methods.iter().any(|m| self.fns.get(&m.1).is_some_and(|s| s.has_contracts));
         self.promises(trait_, &has_contracts, &mut vec![])
     }
+    pub fn service_promises(&self, service: Ty) -> bool {
+        let TyKind::Service(s, _) = service.kind() else { return false };
+        self.services.get(&s).is_some_and(|s| s.methods.iter().any(|m| self.fns.get(&m.1).is_some_and(|f| f.has_contracts)))
+    }
     pub fn promises_order(&self, trait_: DefId) -> bool {
         self.promises(trait_, &|_| false, &mut vec![])
     }

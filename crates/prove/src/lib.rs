@@ -59,10 +59,25 @@ pub struct Proof {
 pub struct Prover<'p> {
     ops: Ops<'p>,
     engine: Engine,
+    owes_values: bool,
 }
 
 fn bounds_of(p: &Program, def: DefId) -> Vec<Bound> {
     p.fns.get(&def).map_or(vec![], |s| s.generics.bounds.clone())
+}
+fn promising_params(p: &Program, bounds: &[Bound]) -> Vec<u32> {
+    let mut open = vec![];
+    for b in bounds.iter().filter(|b| p.promises_something(b.trait_.def)) {
+        b.ty.any(&mut |t| {
+            if let TyKind::Param(i, _) = t.kind()
+                && !open.contains(&i)
+            {
+                open.push(i);
+            }
+            false
+        });
+    }
+    open
 }
 fn uses_pointers(b: &Body) -> bool {
     b.exprs.iter().any(|e| matches!(e.ty.kind(), TyKind::Ptr(_)))
@@ -108,14 +123,25 @@ impl<'p> Prover<'p> {
         engine.asks = options.asks;
         let mut ops = Ops::new(sh);
         ops.ar.made = options.check_proofs.then(FxHashSet::default);
-        Prover { ops, engine }
+        Prover { ops, engine, owes_values: false }
     }
 
     pub fn prove(&mut self, def: DefId) -> Proof {
+        self.owes_values = false;
         let mut out = self.reason(def);
-        if !self.engine.certify {
-            return out;
+        if self.engine.certify {
+            self.decide(def, &mut out);
         }
+        if self.owes_values
+            && out.diags.iter().all(|d| !d.is_error())
+            && let Some(body) = self.ops.sh.p.body(def)
+            && self.needs_laws(def, body)
+        {
+            out.facts[body.value.0.0 as usize] |= fact::NEEDS_LAWS;
+        }
+        out
+    }
+    fn decide(&mut self, def: DefId, out: &mut Proof) {
         let sh = self.ops.sh;
         if let Err(e) = self.engine.judge.decide(&mut self.ops.ar, def.0 as u64) {
             panic!("the proof of `{}` is wrong: {e}", sh.p.path(def));
@@ -124,7 +150,6 @@ impl<'p> Prover<'p> {
             let what = format!("a fact about `{}` is known, but no proof of it can be checked", sh.p.defs[def].name);
             out.diags.push(Diag::error("E0712", sh.p.defs[def].span, what).note(format!("{}: {}", t.what, show::raw(&self.ops.ar, t.goal))));
         }
-        out
     }
     fn reason(&mut self, def: DefId) -> Proof {
         let sh = self.ops.sh;
@@ -174,7 +199,35 @@ impl<'p> Prover<'p> {
             }
             out.diags.push(report::diagnose(&mut self.ops, &mut self.engine, &mut ground, body, &f, &scenes));
         }
+        self.owes_values = !sh.is_std(def) && obligations.iter().any(|o| matches!(o.why, Why::Valid { .. }));
         out
+    }
+    fn needs_laws(&mut self, def: DefId, body: &'p Body) -> bool {
+        let sh = self.ops.sh;
+        let bounds = bounds_of(sh.p, def);
+        let open = promising_params(sh.p, &bounds);
+        if open.is_empty() {
+            return false;
+        }
+        let raw = self.ops.raw;
+        self.ops.reset(bounds, raw);
+        self.ops.home = Some(sh.p.module_of(def));
+        self.ops.lawless = open;
+        self.engine.reset();
+        let mut frame = Frame::new(def, body, &[]);
+        if raw {
+            frame.lent_out = self.ops.lent_out(&frame);
+        }
+        let mut x = Exec::new(&mut self.ops, frame);
+        x.run();
+        let Exec { tree, mut loops, obligations, expected, .. } = x;
+        let failures = self.engine.run(&mut self.ops, &tree, &mut loops, &obligations, &expected, &mut vec![0; body.exprs.len()]);
+        let matters = |why: Why| match why {
+            Why::Valid { .. } | Why::Entry(_) | Why::Preserved(_) | Why::Unsupported(..) | Why::Handled { .. } => true,
+            Why::Assert(e) => !report::checkable(sh, body, e),
+            _ => false,
+        };
+        self.ops.partly_lawless || failures.iter().any(|f| matters(f.obligation.why))
     }
     fn stated_alone(&mut self, def: DefId, body: &'p Body, out: &mut Proof) {
         if !self.ops.sh.speaks_of_parts(body) {

@@ -326,6 +326,10 @@ fn what_is_missing<'p>(o: &mut Ops<'p>, engine: &mut Engine, ground: &mut Ground
             return in_general(o, d, f, scene).note("a statement must say when its parts exist, before it speaks about them: `i < v.len && ..`, `i < v.len implies ..` or an earlier clause");
         }
         Why::Unsupported(s, what) => return Diag::error("E0708", s, what),
+        Why::Handled { at, service, by } => {
+            let (service, by) = (p.ty_str(service), p.ty_str(by));
+            return Diag::error("E0701", at, format!("`{by}` cannot promise what `{service}` ensures")).note("this handler is only proven for types whose order keeps its laws, and one of its types breaks them: `a < b` and `b < a` never hold both, `a == b` holds where neither is less, and what is less than something small is less than something large");
+        }
         Why::Check(..) | Why::Unreachable(_) | Why::Exact(_) | Why::Checked(_) => unreachable!(),
     };
     let (clause, asked) = match f.obligation.why {

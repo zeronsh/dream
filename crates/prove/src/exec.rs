@@ -1582,7 +1582,10 @@ impl<'a, 'p> Exec<'a, 'p> {
             StmtKind::Expr(e) => {
                 self.ex(e);
             }
-            StmtKind::Provide { handler, value, .. } => {
+            StmtKind::Provide { service, handler, value } => {
+                if !self.is_handled(service, self.fr.ty(value)) {
+                    self.oblige(Arena::FALSE, Why::Handled { at: b.exprs[value].span, service, by: self.fr.ty(value) });
+                }
                 let place = self.place(value);
                 let v = match &place {
                     Some(p) => self.o.read(&self.fr, p),
@@ -2278,6 +2281,15 @@ impl<'a, 'p> Exec<'a, 'p> {
     fn trusted(&mut self, def: DefId, targs: Tys) -> bool {
         let Some(sig) = self.o.sh.p.fns.get(&def) else { return true };
         self.o.orders_are_kept(&sig.generics.bounds, targs)
+    }
+    fn is_handled(&mut self, service: Ty, by: Ty) -> bool {
+        let p = self.o.sh.p;
+        let TyKind::Service(s, args) = service.kind() else { return true };
+        if !p.service_promises(service) {
+            return true;
+        }
+        let by = self.o.bare(by);
+        resolve::find_impl_in(p, &self.o.bounds, s, by, args, 0).is_none_or(|(im, args)| self.o.orders_are_kept(&p.impls[&im].generics.bounds, args))
     }
     fn dispatch(&mut self, method: DefId, args: Tys) -> (DefId, Tys) {
         let p = self.o.sh.p;

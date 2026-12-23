@@ -1,0 +1,41 @@
+struct Odd { a: i64, b: i64 }
+impl Eq for Odd {
+    fn eq(self, other: Odd) -> bool { self.a == other.a && self.b == other.b }
+}
+impl Ord for Odd {
+    fn cmp(self, other: Odd) -> Ordering { self.a.cmp(other.a) }
+}
+service Place {
+    fn place() -> usize
+        ensures result < 3
+}
+struct Held<T> { x: T, y: T }
+impl<T: Ord> Place for Held<T> {
+    fn place(self) -> usize {
+        if self.x < self.y { 0 } else if self.y < self.x { 1 } else if self.x == self.y { 2 } else { 4000000000 }
+    }
+}
+service Outer {
+    fn outer() -> usize
+        ensures result < 3
+}
+struct Through { n: u8 }
+impl Outer for Through {
+    fn outer(self) -> usize needs Place { Place.place() }
+}
+@noinline
+fn here() -> i64
+    needs Outer
+{
+    let table = [10i64, 20, 30]
+    table[Outer.outer()]
+}
+fn with<T: Ord>(move x: T, move y: T) -> i64 {
+    provide Place = Held { x: move x, y: move y }
+    provide Outer = Through { n: 1 }
+    here()
+}
+fn main() needs Out {
+    Out.println("{with(1, 2)} {with(Odd { a: 1, b: 1 }, Odd { a: 1, b: 1 })}")
+    Out.println("{with(Odd { a: 1, b: 1 }, Odd { a: 1, b: 2 })}")
+}

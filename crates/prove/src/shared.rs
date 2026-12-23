@@ -287,7 +287,12 @@ impl<'p> Shared<'p> {
             return true;
         }
         let promises = || !self.contracts(d, &[]).is_empty();
-        b.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Assert { .. } | StmtKind::Assume(_) | StmtKind::Ghost(_)))
+        let states = |s: &Stmt| match s.kind {
+            StmtKind::Assert { .. } | StmtKind::Assume(_) | StmtKind::Ghost(_) => true,
+            StmtKind::Provide { service, .. } => self.p.service_promises(service),
+            _ => false,
+        };
+        b.stmts.raw.iter().any(states)
             || b.exprs.raw.iter().any(|e| match e.kind {
                 ExprKind::Call { callee: Callee::Fn { def: d, .. } | Callee::Trait { method: d, .. } | Callee::Service { method: d, .. }, .. } => self.demands(d) && !self.p.sig(d).checked,
                 ExprKind::FnItem(d, _) => self.demands(d) || model_of(e.ty).is_some_and(|m| !self.contracts(m, &[]).is_empty()),
