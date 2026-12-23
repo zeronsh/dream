@@ -996,16 +996,11 @@ fn word(b: [u8], at: usize, name: [u8]) -> usize
 
 fn stop_of(b: [u8], from: usize) -> usize {
     if from > b.len { return b.len }
-    scan(
-        b,
-        from,
-        |v| v.lanes_eq(Simd.splat(b'"')) | v.lanes_eq(Simd.splat(b'\\')),
-        |x| x == b'"' || x == b'\\'
-    )
+    scan(b, from, |v| v.lanes_eq(Simd.splat(b'"')) | v.lanes_eq(Simd.splat(b'\\')))
 }
 
 fn has_control(b: [u8]) -> bool {
-    scan(b, 0, |v| v.min(Simd.splat(0x1f)).lanes_eq(v), |x| x < 32) < b.len
+    scan(b, 0, |v| v.min(Simd.splat(0x1f)).lanes_eq(v)) < b.len
 }
 
 fn escape_end(b: [u8], at: usize) -> (usize, bool)

@@ -94,10 +94,7 @@ fn next_special(bytes: [u8], from: usize) -> usize
     scan(
         bytes,
         from,
-        |v| (v | one).lanes_eq(ampersand | one) |
-            (v | two).lanes_eq(angle) |
-            v.lanes_eq(quote_mark),
-        |b| is_special(b)
+        |v| (v | one).lanes_eq(ampersand | one) | (v | two).lanes_eq(angle) | v.lanes_eq(quote_mark)
     )
 }
 

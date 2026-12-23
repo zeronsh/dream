@@ -1500,12 +1500,6 @@ std.fmt.fmt_end: is_text(slice_from_raw(start, end -% ptr_to_int(start)))
 std.fmt.fmt_end: ready(start, end -% ptr_to_int(start))
 std.fmt.fmt_end_in: Vec keeps `inside(ptr, cap) && len <= cap` when left
 std.fmt.fmt_end_in: Vec keeps `ready(ptr, len)` when left
-std.fmt.put_digits: inside(ptr_add(to, at -% 1), 1)
-std.fmt.put_digits: inside(ptr_add(to, at -% 2), 2) && x < 100
-std.fmt.put_digits: inside(ptr_add(to, at), 2) && x -% q *% 100 < 100
-std.fmt.put_digits: within(to, at -% 1)
-std.fmt.put_digits: within(to, at -% 2)
-std.fmt.put_digits: within(to, at)
 std.fmt.put_hex_digits: inside(loose_cast(ptr_add(to, at)), 1)
 std.fmt.put_hex_digits: inside(to, 1)
 std.fmt.put_hex_digits: within(to, at)
@@ -1963,7 +1957,7 @@ std.json.Reader.string_at: is_text(found)
 std.json.Reader.unescaped: is_text(part)
 std.json.Reader.unescaped: is_text(part[..from])
 std.json.Reader.unescaped: is_text(part[min(end, from)..from])
-std.json.Writer.string: is_text(b[at..end])
+std.json.Writer.string_with_escapes: is_text(b[at..end])
 std.lock.Cradle: several threads may use it at once
 std.lock.Gate: several threads may use it at once
 std.lock.Lock: several threads may use it at once

@@ -299,7 +299,7 @@ impl Eq for u8 {
     fn ne(self, other: u8) -> bool { self != other }
     fn first_place(self, items: [u8]) -> usize {
         let all: Simd<u8, 32> = Simd.splat(self)
-        scan(items, 0, |v| v.lanes_eq(all), |b| b == self)
+        scan(items, 0, |v| v.lanes_eq(all))
     }
     fn every_place(self, items: [u8]) -> Iter<usize> {
         for i in byte_positions(items, self) { yield i }

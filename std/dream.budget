@@ -13,7 +13,7 @@ std.dice 22
 std.fakedisk 27
 std.fakenet 77
 std.float 30
-std.fmt 24
+std.fmt 18
 std.fonts 13
 std.fuzz 345
 std.hall 6

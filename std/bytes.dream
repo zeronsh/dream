@@ -17,7 +17,7 @@ impl [u8] {
     }
     fn is_below_80(self) -> bool {
         let n = self.len
-        if n >= 32 { return scan(self, 0, |v| v, |b| b >= 0x80) == n }
+        if n >= 32 { return scan(self, 0, |v| v) == n }
         if n >= 8 {
             var all = self.read_be<u64>(n - 8) | self.read_be<u64>(0)
             if n > 16 { all |= self.read_be<u64>(8) | self.read_be<u64>(n - 16) }
@@ -35,7 +35,7 @@ impl [u8] {
     }
     pub fn char_count(self) -> usize {
         if self.is_ascii() { return self.len }
-        let start = scan(self, 0, |v| v, |b| b >= 0x80)
+        let start = scan(self, 0, |v| v)
         let rest = self[start..]
         if is_utf8(rest) { return start + count_starts(rest) }
         var n = start
@@ -53,7 +53,7 @@ impl [u8] {
     {
         let near = self[..min(count, self.len)]
         if near.is_ascii() { return near }
-        let start = scan(near, 0, |v| v, |b| b >= 0x80)
+        let start = scan(near, 0, |v| v)
         let rest = self[start..min(self.len, count.saturating_mul(4))]
         if count >= 32 {
             var whole = rest
@@ -78,7 +78,7 @@ impl [u8] {
         ensures result.len <= self.len
     {
         let (zero, nine): (Simd<u8, 32>, Simd<u8, 32>) = (Simd.splat(b'0'), Simd.splat(9))
-        self[..scan(self, 0, |v| (v - zero).lanes_gt(nine), |b| !b.is_digit())]
+        self[..scan(self, 0, |v| (v - zero).lanes_gt(nine))]
     }
     pub fn trim_start(self) -> [u8] {
         var i = 0usize

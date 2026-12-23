@@ -39,8 +39,7 @@ pub fn plain_end(b: [u8], from: usize) -> usize
         |v| v.lanes_eq(quote_mark) |
             v.lanes_eq(slash) |
             v.min(control).lanes_eq(v) |
-            v.lanes_eq(del),
-        |x| x == b'"' || x == b'\\' || x < 0x20 || x == 0x7f
+            v.lanes_eq(del)
     )
 }
 

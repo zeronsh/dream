@@ -256,15 +256,10 @@ fn next_mark(b: [u8], from: usize) -> usize
         Simd.splat(b'\}'),
         Simd.splat(32)
     )
-    scan(
-        b,
-        from,
-        |v| {
-            let folded = v | fold
-            v.lanes_eq(mark) | folded.lanes_eq(open) | folded.lanes_eq(close)
-        },
-        |x| x == b'"' || x | 32 == b'\{' || x | 32 == b'\}'
-    )
+    scan(b, from, |v| {
+        let folded = v | fold
+        v.lanes_eq(mark) | folded.lanes_eq(open) | folded.lanes_eq(close)
+    })
 }
 
 fn text_end(b: [u8], from: usize) -> usize
@@ -272,7 +267,7 @@ fn text_end(b: [u8], from: usize) -> usize
     ensures from <= result && result <= b.len
 {
     let (mark, escape): (Simd<u8, 32>, Simd<u8, 32>) = (Simd.splat(b'"'), Simd.splat(b'\\'))
-    scan(b, from, |v| v.lanes_eq(mark) | v.lanes_eq(escape), |x| x == b'"' || x == b'\\')
+    scan(b, from, |v| v.lanes_eq(mark) | v.lanes_eq(escape))
 }
 
 pub struct Writer {
@@ -381,6 +376,17 @@ impl Writer {
         needs Alloc
     {
         let b = value.bytes()
+        if plain_end(b, 0) == b.len {
+            self.text.push_between(b'"', value, b'"')
+        } else {
+            self.string_with_escapes(value)
+        }
+    }
+    @noinline
+    fn string_with_escapes(mut self, value: str)
+        needs Alloc
+    {
+        let b = value.bytes()
         self.text.reserve(b.len + 2)
         self.text.push_byte(b'"')
         var at = 0usize
@@ -416,12 +422,7 @@ fn plain_end(b: [u8], from: usize) -> usize
     let quote_mark: Simd<u8, 32> = Simd.splat(b'"')
     let slash: Simd<u8, 32> = Simd.splat(b'\\')
     let control: Simd<u8, 32> = Simd.splat(0x1f)
-    scan(
-        b,
-        from,
-        |v| v.lanes_eq(quote_mark) | v.lanes_eq(slash) | v.min(control).lanes_eq(v),
-        |x| x == b'"' || x == b'\\' || x < 0x20
-    )
+    scan(b, from, |v| v.lanes_eq(quote_mark) | v.lanes_eq(slash) | v.min(control).lanes_eq(v))
 }
 
 struct Number {

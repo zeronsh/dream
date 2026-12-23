@@ -54,6 +54,20 @@ impl String {
     {
         self.bytes.push(b)
     }
+    @inline
+    @internal
+    pub fn push_between(mut self, before: u8, text: str, after: u8)
+        needs Alloc
+        requires before < 0x80 && after < 0x80
+    {
+        self.bytes.reserve(text.len + 2)
+        self.bytes.spare().store(before)
+        self.bytes.len +%= 1
+        self.bytes.spare().copy_from(slice_ptr(text.bytes()), text.len)
+        self.bytes.len +%= text.len
+        self.bytes.spare().store(after)
+        self.bytes.len +%= 1
+    }
     pub fn push(mut self, c: char)
         needs Alloc
     {

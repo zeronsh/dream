@@ -69,8 +69,7 @@ pub fn is_value(bytes: [u8]) -> bool {
     let end = scan(
         bytes,
         0,
-        |v| v.lanes_lt(space).and_not(v.lanes_eq(tab)) | v.lanes_eq(delete) | v.lanes_gt(delete),
-        |b| b < 0x20 && b != 9 || b >= 127
+        |v| v.lanes_lt(space).and_not(v.lanes_eq(tab)) | v.lanes_eq(delete) | v.lanes_gt(delete)
     )
     if end == bytes.len { return true }
     for b in bytes[end..] { if b < 0x20 && b != 9 || b == 127 { return false } }

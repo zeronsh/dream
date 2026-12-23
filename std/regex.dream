@@ -57,10 +57,7 @@ fn skip_ahead(skip: Skip, bytes: [u8], from: usize) -> usize
         |v| {
             let (a, b, c) = (v - low_a, v - low_b, v - low_c)
             a.min(width_a).lanes_eq(a) | b.min(width_b).lanes_eq(b) | c.min(width_c).lanes_eq(c)
-        },
-        |x| x -% skip.low[0] <= skip.width[0] ||
-            x -% skip.low[1] <= skip.width[1] ||
-            x -% skip.low[2] <= skip.width[2]
+        }
     )
 }
 

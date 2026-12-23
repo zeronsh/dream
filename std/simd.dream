@@ -517,15 +517,11 @@ impl<T: Debug + Copy, const N: usize> Debug for Simd<T, N> {
 }
 
 @inline
-pub fn scan(
-    bytes: [u8],
-    from: usize,
-    wide: fn(Simd<u8, 32>) -> Simd<u8, 32>,
-    single: fn(u8) -> bool
-) -> usize
+pub fn scan(bytes: [u8], from: usize, wide: fn(Simd<u8, 32>) -> Simd<u8, 32>) -> usize
     requires from <= bytes.len
     ensures from <= result && result <= bytes.len
 {
+    if bytes.len < 32 { return scan_short(bytes, from, wide) }
     let p = slice_ptr(bytes)
     var i = from
     while bytes.len - i >= 32
@@ -537,17 +533,48 @@ pub fn scan(
         }
         i += 32
     }
-    if i < bytes.len && bytes.len >= 32 {
-        let last = simd_mask(wide(simd_load<u8, 32>(p.add(bytes.len - 32))))
-        return min(i + ctz(last >> (32 - (bytes.len - i)) as u32) as usize, bytes.len)
+    if i == bytes.len { return i }
+    let last = simd_mask(wide(simd_load<u8, 32>(p.add(bytes.len - 32))))
+    min(i + ctz(last >> (32 - (bytes.len - i)) as u32) as usize, bytes.len)
+}
+
+@inline
+fn scan_short(bytes: [u8], from: usize, wide: fn(Simd<u8, 32>) -> Simd<u8, 32>) -> usize
+    requires from <= bytes.len && bytes.len < 32
+    ensures from <= result && result <= bytes.len
+{
+    let n = bytes.len
+    let words: [u64; 4] = if n >= 16 {
+        [bytes.read<u64>(0), bytes.read<u64>(8), bytes.read<u64>(n - 16), bytes.read<u64>(n - 8)]
+    } else if n >= 8 {
+        [bytes.read<u64>(0), bytes.read<u64>(n - 8), 0, 0]
+    } else {
+        [few_bytes(bytes), 0, 0, 0]
     }
-    while i < bytes.len
-        invariant i <= bytes.len
-    {
-        if single(bytes[i]) { return i }
-        i += 1
+    let all: Simd<u64, 4> = Simd.load(words)
+    let hits = simd_mask(wide(all.view_as<u8, 32>()))
+    let hits = if n >= 16 {
+        hits & 0xffff | hits >> 16 << (n - 16) as u32
+    } else if n >= 8 {
+        hits & 0xff | (hits >> 8 & 0xff) << (n - 8) as u32
+    } else {
+        hits
     }
-    i
+    min(from + ctz(hits >> from as u32) as usize, n)
+}
+
+@inline
+fn few_bytes(bytes: [u8]) -> u64
+    requires bytes.len < 8
+{
+    let n = bytes.len
+    if n >= 4 {
+        return bytes.read<u32>(0) as u64 | (bytes.read<u32>(n - 4) as u64) << (8 * (n - 4)) as u32
+    }
+    if n == 0 { return 0 }
+    bytes[0] as u64 |
+        (bytes[n / 2] as u64) << (8 * (n / 2)) as u32 |
+        (bytes[n - 1] as u64) << (8 * (n - 1)) as u32
 }
 
 test "lanes" {
@@ -574,8 +601,7 @@ test "scanning" {
         bytes[n] = b'x'
         for from in 0..100usize {
             let wanted: Simd<u8, 32> = Simd.splat(b'x')
-            expect scan(bytes, from, |v| v.lanes_eq(wanted), |b| b == b'x') ==
-                if from <= n { n } else { 100 }
+            expect scan(bytes, from, |v| v.lanes_eq(wanted)) == if from <= n { n } else { 100 }
         }
         bytes[n] = b'a'
     }
@@ -584,7 +610,7 @@ test "scanning" {
             bytes[n] = b'x'
             for from in 0..=len {
                 let wanted: Simd<u8, 32> = Simd.splat(b'x')
-                expect scan(bytes[..len], from, |v| v.lanes_eq(wanted), |b| b == b'x') ==
+                expect scan(bytes[..len], from, |v| v.lanes_eq(wanted)) ==
                     if from <= n { n } else { len }
             }
             bytes[n] = b'a'

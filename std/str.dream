@@ -179,7 +179,7 @@ pub fn find_byte(bytes: [u8], wanted: u8) -> Option<usize>
     ensures result is Some(i) implies i < bytes.len && bytes[i] == wanted
 {
     let all: Simd<u8, 32> = Simd.splat(wanted)
-    let i = scan(bytes, 0, |v| v.lanes_eq(all), |b| b == wanted)
+    let i = scan(bytes, 0, |v| v.lanes_eq(all))
     if i < bytes.len {
         assume bytes[i] == wanted
         Some(i)
@@ -816,7 +816,7 @@ pub fn broken_part(b: [u8]) -> usize {
 pub fn utf8_prefix(b: [u8]) -> usize
     ensures result <= b.len
 {
-    var i = scan(b, 0, |v| v, |x| x >= 0x80)
+    var i = scan(b, 0, |v| v)
     if b.len - i >= 64 {
         while i < 3 {
             let (_, n) = decode_char(b, i)
@@ -838,7 +838,7 @@ pub fn utf8_prefix(b: [u8]) -> usize
         invariant i <= b.len
     {
         if b[i] < 0x80 {
-            i = scan(b, i, |v| v, |x| x >= 0x80)
+            i = scan(b, i, |v| v)
         } else {
             let (_, n) = decode_char(b, i)
             if n == 1 { return i }
