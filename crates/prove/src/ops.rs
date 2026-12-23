@@ -105,6 +105,7 @@ pub struct Ops<'p> {
     pub recursive: FxHashMap<Ty, bool>,
     pub keys: Vec<Key>,
     key_ids: FxHashMap<Key, u32>,
+    unfolded: FxHashMap<T, T>,
     pub side: Vec<T>,
     pub bound: Vec<T>,
     pub needs: Option<Vec<(Need, T)>>,
@@ -154,6 +155,7 @@ impl<'p> Ops<'p> {
             recursive: FxHashMap::default(),
             keys: vec![],
             key_ids: FxHashMap::default(),
+            unfolded: FxHashMap::default(),
             side: vec![],
             bound: vec![],
             needs: None,
@@ -184,6 +186,7 @@ impl<'p> Ops<'p> {
         self.recursive.clear();
         self.keys.clear();
         self.key_ids.clear();
+        self.unfolded.clear();
         self.side.clear();
         self.bound.clear();
         self.needs = None;
@@ -1310,6 +1313,9 @@ impl Unfold for Unfolder<'_, '_> {
         };
         let sig = self.sh.p.fns.get(&def)?;
         let info = self.sh.info(def);
+        if let Some(known) = self.ops.unfolded.get(&app) {
+            return Some(*known);
+        }
         if !info.recursive && !info.heavy || !info.inline || info.recursive && !crate::law::terminates(self.sh, def) || !self.ops.runs(def, targs) {
             return None;
         }
@@ -1339,6 +1345,7 @@ impl Unfold for Unfolder<'_, '_> {
         self.ops.side = side;
         self.ops.bound = bound;
         std::mem::swap(ar, &mut self.ops.ar);
+        self.ops.unfolded.insert(app, r);
         Some(r)
     }
 }

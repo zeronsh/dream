@@ -532,7 +532,8 @@ impl Engine {
                 self.judge.hear(&mut ar, &p);
                 for (app, eq) in checked.unfoldings {
                     let again = crate::smt::Unfold::unfold(&mut Unfolder { sh, ops: o }, &mut ar, app);
-                    assert_eq!(again, Some(eq), "unfolding differs");
+                    let show = |t: Option<T>| t.map(|t| crate::show::raw(&ar, t).chars().take(2000).collect::<String>());
+                    assert!(again == Some(eq), "unfolding of {:?} differs:\n{:?}\n{:?}", show(Some(app)), show(Some(eq)), show(again));
                 }
             }
             v
