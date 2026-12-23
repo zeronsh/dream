@@ -1,0 +1,75 @@
+struct Small {
+    v: i32
+
+    invariant v <= 1000
+}
+
+struct Many {
+    r0: Small
+    r1: Small
+    r2: Small
+    r3: Small
+    r4: Small
+    r5: Small
+    r6: Small
+    r7: Small
+    r8: Small
+    r9: Small
+    r10: Small
+    r11: Small
+    r12: Small
+    r13: Small
+    r14: Small
+    r15: Small
+    r16: Small
+    r17: Small
+    r18: Small
+    r19: Small
+    r20: Small
+    r21: Small
+    r22: Small
+    r23: Small
+    r24: Small
+    r25: Small
+    r26: Small
+    r27: Small
+    r28: Small
+    r29: Small
+    r30: Small
+    r31: Small
+    r32: Small
+    r33: Small
+    r34: Small
+    r35: Small
+    r36: Small
+    r37: Small
+    r38: Small
+    r39: Small
+    r40: Small
+    r41: Small
+    r42: Small
+    r43: Small
+    r44: Small
+    r45: Small
+    r46: Small
+    r47: Small
+    r48: Small
+    r49: Small
+    count: i32
+}
+
+fn change(mut m: Many) {
+    if m.count < 5 { m.count += 1 }
+}
+
+fn often(mut m: Many, n: usize) {
+    for _ in 0..n { change(mut m) }
+}
+
+fn broken(mut m: Many, n: usize)
+    ensures m.r49.v <= 999
+{
+    for _ in 0..n { change(mut m) }
+}
+
+fn main() {}

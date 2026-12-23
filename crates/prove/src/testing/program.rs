@@ -83,11 +83,28 @@ pub fn describe(p: &Program, sm: &SourceMap, diags: &[Diag], assumptions: &[Assu
     s
 }
 
+fn prove_only_the_program(p: &mut Program, options: Options) -> (Vec<Diag>, Vec<Assumption>) {
+    let work: Vec<DefId> = p.bodies.iter_enumerated().filter(|b| b.1.is_some() && !p.is_std(b.0)).map(|b| b.0).collect();
+    let results = crate::prove_each(&Shared::new(p), &work, options, None).0;
+    let (mut diags, mut assumptions) = (vec![], vec![]);
+    for (d, proof, _) in results {
+        diags.extend(proof.diags);
+        assumptions.extend(proof.assumptions);
+        if let Some(b) = p.bodies[d].as_mut() {
+            b.facts = proof.facts;
+        }
+        if let (Some(l), Some(slot)) = (proof.law, p.laws.get_mut(&d)) {
+            *slot = l;
+        }
+    }
+    (diags, assumptions)
+}
+
 pub fn run(name: &str, text: &str) -> (String, String) {
     let (mut p, sm, diags) = load(name, text, false);
     let rendered = |d: &[Diag]| d.iter().map(|d| d.render(&sm, false)).collect::<String>();
     assert!(diags.is_empty(), "{}", rendered(&diags));
-    let (mut diags, mut assumptions, _) = prove_all(&mut p, Options { check_proofs: true, optimize: true, ..Options::default() }, None);
+    let (mut diags, mut assumptions) = prove_only_the_program(&mut p, Options { check_proofs: true, optimize: true, ..Options::default() });
     let user = |s: dream_base::Span| sm.loc(s.lo).is_some_and(|l| l.file.module == "main");
     diags.retain(|d| user(d.span));
     assumptions.retain(|a| user(a.span));

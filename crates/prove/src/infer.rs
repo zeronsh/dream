@@ -346,7 +346,7 @@ pub fn candidates(o: &mut Ops, tree: &Tree, loops: &[Loop], at: usize) -> (Vec<T
     });
     let mut unique = FxHashSet::default();
     out.retain(|c| unique.insert(*c));
-    out.truncate(CANDIDATES);
+    out.truncate(CANDIDATES.max(l.whole.len()));
     (out, wanted)
 }
 fn weaker(ar: &mut Arena, a: T) -> Vec<T> {
