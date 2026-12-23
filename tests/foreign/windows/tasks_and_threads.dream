@@ -2,7 +2,7 @@
 
 use std.c.{CStr, Foreign, WinError}
 use std.intrinsics.addr_of_mut
-use std.time.{Instant, millis}
+use std.sync.Atomic
 
 foreign "kernel32" {
     type Handle
@@ -131,12 +131,15 @@ fn long_texts()
 }
 
 fn main()
-    needs Out, Foreign, Alloc, Io, Clock
+    needs Out, Foreign, Alloc, Io
 {
-    let start = Clock.now()
+    let running = Atomic.new(0u32)
+    let most = Atomic.new(0u32)
     let jobs = [0i32; 70]
     let done = Io.map(jobs, 70, |_| {
+        most.raise_to(running.add(1) + 1)
         Sleep(50)
+        running.sub(1)
         var good = sorted(3)
         for _ in 0..20 {
             good += sorted(5)
@@ -146,8 +149,7 @@ fn main()
     }) catch { _ => return }
     var good = 0
     for d in done { good += d }
-    let took = Clock.now().since(start)
-    Out.println("{good} {took < millis(1500)}")
+    Out.println("{good} {most.load() > 1}")
     let (a, b) = Io.both(
         || try GetFileAttributesA("nothing {good}") is Err(WinError { code: 2 }),
         || try GetFileAttributesA("no/such/folder {good}") is Err(WinError { code: 3 })

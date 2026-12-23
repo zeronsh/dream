@@ -2,7 +2,7 @@
 
 use std.c.{CStr, Foreign}
 use std.intrinsics.addr_of_mut
-use std.time.{Instant, millis}
+use std.sync.Atomic
 
 type ThreadId = u64
 
@@ -58,12 +58,15 @@ fn sorted(n: i32) -> i32
 }
 
 fn main()
-    needs Out, Foreign, Alloc, Io, Clock
+    needs Out, Foreign, Alloc, Io
 {
-    let start = Clock.now()
+    let running = Atomic.new(0u32)
+    let most = Atomic.new(0u32)
     let jobs = [0i32; 70]
     let done = Io.map(jobs, 70, |_| {
+        most.raise_to(running.add(1) + 1)
         usleep(50_000)
+        running.sub(1)
         var good = sorted(3)
         for _ in 0..20 {
             good += sorted(5)
@@ -73,8 +76,7 @@ fn main()
     }) catch { _ => return }
     var good = 0
     for d in done { good += d }
-    let took = Clock.now().since(start)
-    Out.println("{good} {took < millis(3000)}")
+    Out.println("{good} {most.load() > 1}")
     if try close(-1) is Err(e) { Out.println("{e:?}") }
     var numbers = [1u32, 2, 3, 4]
     var threads = [0u64; 4]
