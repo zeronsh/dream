@@ -318,6 +318,49 @@ fn pass_quiet(bytes: [u8], from: usize, first: u8, final: u8, apart: usize) -> u
     i
 }
 
+fn commonness(b: u8) -> u8 {
+    const OF_LETTERS: [u8; 26] = [
+        248, 160, 200, 205, 255, 180, 170, 190, 244, 60, 110, 210, 185, 242, 246, 175, 40, 235, 238,
+        250, 195, 130, 165, 80, 168, 50
+    ]
+    match b {
+        b'a'..=b'z' => OF_LETTERS[(b - b'a') as usize]
+        b' ' | 0 | 255 => 255
+        b'0'..=b'9' => 172
+        b'\n' | b',' | b'.' | b'"' => 174
+        b'A'..=b'Z' => 100
+        _ => 120
+    }
+}
+
+fn rarest_two(word: [u8]) -> (usize, usize)
+    requires word.len > 1
+    ensures result.0 < result.1 && result.1 < word.len
+{
+    var (a, b) = (0usize, word.len - 1)
+    var (x, y) = (commonness(word[a]), commonness(word[b]))
+    for i in 1..min(word.len - 1, 32)
+        invariant a < i && a < b && b < word.len && (b < i || b == word.len - 1)
+    {
+        let z = commonness(word[i])
+        if x <= y && z < y {
+            b = i
+            y = z
+        } else if y < x && z < x {
+            if b < i {
+                a = b
+                x = y
+                b = i
+                y = z
+            } else {
+                a = i
+                x = z
+            }
+        }
+    }
+    (a, b)
+}
+
 pub fn find_bytes(bytes: [u8], wanted: [u8]) -> Option<usize>
     ensures result is Some(i) implies i + wanted.len <= bytes.len
 {
@@ -325,15 +368,20 @@ pub fn find_bytes(bytes: [u8], wanted: [u8]) -> Option<usize>
     if wanted.len > bytes.len { return None }
     let last = bytes.len - wanted.len
     let p = slice_ptr(bytes)
-    let first: Simd<u8, 32> = Simd.splat(wanted[0])
-    let final: Simd<u8, 32> = Simd.splat(wanted[wanted.len - 1])
+    let (a, b) = if wanted.len > 2 && last >= 256 {
+        rarest_two(wanted)
+    } else {
+        (0, wanted.len - 1)
+    }
+    let one: Simd<u8, 32> = Simd.splat(wanted[a])
+    let other: Simd<u8, 32> = Simd.splat(wanted[b])
     var i = 0usize
     var wasted = 0usize
     while i + 31 <= last {
-        i = pass_quiet(bytes, i, wanted[0], wanted[wanted.len - 1], wanted.len - 1)
+        i = pass_quiet(bytes[a..], i, wanted[a], wanted[b], b - a)
         if i + 31 > last { break }
-        let starts = simd_load<u8, 32>(p.add(i)).lanes_eq(first)
-        let ends = simd_load<u8, 32>(p.add(i + wanted.len - 1)).lanes_eq(final)
+        let starts = simd_load<u8, 32>(p.add(i + a)).lanes_eq(one)
+        let ends = simd_load<u8, 32>(p.add(i + b)).lanes_eq(other)
         var hits = simd_mask(starts & ends)
         while hits != 0 {
             let at = i + hits.trailing_zeros() as usize
@@ -1216,7 +1264,7 @@ test "words that nearly occur" {
             })
         }
         var text: Vec<u8> = []
-        let size = next() % 400
+        let size = next() % 900
         while text.len < size {
             if next() % 3 == 0 {
                 text.push(b'a' + (next() % letters) as u8)
