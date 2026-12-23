@@ -1,0 +1,136 @@
+namespace app
+
+struct Dice { state: u64 }
+
+@inline(always) @overflow(wrap)
+fn Dice.next(mut d: Dice) -> u64 {
+    d.state = d.state * 6364136223846793005 + 1442695040888963407
+    d.state
+}
+
+@inline(always)
+fn Dice.roll(mut d: Dice, sides: u64) -> u64 { (d.next() >> 33) % sides }
+
+fn say(text: str) needs { std.sys.Stdio } {
+    try { std.sys.Stdio.write_out(text)? } catch { std.sys.IoError { .. } => {} }
+}
+
+fn report(name: str, mut each: Vec<u32>, from: u64) needs { std.sys.Stdio } {
+    let total = (std.perf.now_ns() - from).to_f64()
+    let n = each.len()
+    each.sort()
+    say("$name/mean ${total / n.to_f64()} ns\n")
+    say("$name/one_in_1000 ${each[n - 1 - n / 1000]} ns\n")
+    say("$name/one_in_1000000 ${each[n - 1 - n / 1000000]} ns\n")
+    say("$name/worst ${each[n - 1].to_f64() / 1000.0} us\n")
+}
+
+fn maps() needs { std.sys.Stdio } {
+    let each = Vec.filled<u32>(2000000, 1)
+    let map: Map<u64, u64> = Map.new()
+    let dice = Dice { state: 1 }
+    let from = std.perf.now_ns()
+    let before = from
+    for i in 0..each.len() {
+        map.insert(dice.next() >> 20, 1)
+        let now = std.perf.now_ns()
+        each[i] = (now - before).to_u32()
+        before = now
+    }
+    report("map_insert", mut each, from)
+    if map.len() == 0 { say("empty\n") }
+}
+
+fn lists() needs { std.sys.Stdio } {
+    let each = Vec.filled<u32>(4000000, 1)
+    let list: Vec<u64> = Vec.new()
+    let from = std.perf.now_ns()
+    let before = from
+    for i in 0..each.len() {
+        list.push(before)
+        let now = std.perf.now_ns()
+        each[i] = (now - before).to_u32()
+        before = now
+    }
+    report("list_push", mut each, from)
+    if list.len() == 0 { say("empty\n") }
+}
+
+fn size(mut dice: Dice) -> u64 {
+    if dice.roll(1000) == 0 { return 65536 + dice.roll(1048576) }
+    let kind = 16u64 << dice.roll(9)
+    kind + dice.roll(kind)
+}
+
+fn allocs() needs { std.sys.Stdio } {
+    let each = Vec.filled<u32>(2000000, 1)
+    let held: Vec<std.bytes.Bytes> = Vec.new()
+    for _ in 0..100000 { held.push(std.bytes.Bytes.new()) }
+    let dice = Dice { state: 7 }
+    let from = std.perf.now_ns()
+    let before = from
+    for i in 0..each.len() {
+        let at = dice.roll(100000)
+        let block = std.bytes.Bytes.with_capacity(size(mut dice))
+        block.push_byte(1)
+        held[at] = move block
+        let now = std.perf.now_ns()
+        each[i] = (now - before).to_u32()
+        before = now
+    }
+    report("allocate_and_free", mut each, from)
+}
+
+fn sleeps() needs { std.sys.Stdio, std.sys.Clock } {
+    let each: Vec<u64> = Vec.new()
+    for _ in 0..300 {
+        let before = std.perf.now_ns()
+        std.sys.Clock.sleep(std.time.millis(1))
+        each.push(std.perf.now_ns() - before - 1000000)
+    }
+    each.sort()
+    say("sleep_late/typical ${each[150].to_f64() / 1000.0} us\n")
+    say("sleep_late/one_in_100 ${each[297].to_f64() / 1000.0} us\n")
+}
+
+fn filled(mut dice: Dice, round: u64) -> std.bytes.Bytes {
+    let kind = 16u64 << ((dice.roll(5) + round) % 7)
+    let block = std.bytes.Bytes.new()
+    block.resize(kind + dice.roll(kind), 1)
+    block
+}
+
+fn resident(name: str) needs { std.sys.Stdio, std.sys.Fs } {
+    let text = try { std.sys.Fs.read_text("/proc/self/statm")? } catch { _ => "" }
+    let words = text.split(" ")
+    let pages = std.num.parse_u64(words[1]) ?? 0
+    say("$name ${pages.to_f64() * 4096.0 / 1048576.0} MB\n")
+}
+
+fn change() needs { std.sys.Stdio, std.sys.Clock, std.sys.Fs } {
+    let dice = Dice { state: 5 }
+    let held: Vec<std.bytes.Bytes> = Vec.new()
+    for _ in 0..500000 { held.push(filled(mut dice, 0)) }
+    resident("filled")
+    let from = std.perf.now_ns()
+    for round in 1..13u64 {
+        for _ in 0..250000 {
+            let at = dice.roll(500000)
+            held[at] = filled(mut dice, round)
+        }
+    }
+    say("change_time ${(std.perf.now_ns() - from).to_f64() / 3000000.0} ns\n")
+    resident("after_change")
+    for i in 0..held.len() { if i % 10 != 0 { held[i] = std.bytes.Bytes.new() } }
+    resident("a_tenth_kept")
+    held = Vec.new()
+    std.sys.Clock.sleep(std.time.millis(300))
+    resident("all_freed")
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Fs } {
+    let args = std.os.args()
+    let what = if args.len() == 0 { "" } else { args[0] }
+    if what == "map" { maps() } else if what == "list" { lists() } else if what == "alloc" { allocs() } else if what == "sleep" { sleeps() } else { change() }
+    0
+}

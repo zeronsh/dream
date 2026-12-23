@@ -1,0 +1,44 @@
+namespace app
+
+const NONE: u32 = 4294967295
+
+@derive(Copy)
+struct Node { left: u32, right: u32 }
+
+fn build(mut nodes: Vec<Node>, depth: u32) -> u32 {
+    let node = Node { left: NONE, right: NONE }
+    if depth > 0 {
+        node.left = build(mut nodes, depth - 1)
+        node.right = build(mut nodes, depth - 1)
+    }
+    nodes.push(node)
+    nodes.len().to_u32() - 1
+}
+
+fn count(nodes: [Node], at: u32) -> u32 {
+    let n = nodes[at.to_u64()]
+    if n.left == NONE { 1 } else { 1 + count(nodes, n.left) + count(nodes, n.right) }
+}
+
+fn tree(depth: u32) -> u32 {
+    let nodes: Vec<Node> = []
+    let root = build(mut nodes, depth)
+    count(nodes, root)
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let deepest = common.size(18).to_u32()
+    common.say("stretch tree of depth ${deepest + 1}: ${tree(deepest + 1)}\n")
+    let long: Vec<Node> = []
+    let root = build(mut long, deepest)
+    let depth: u32 = 4
+    while depth <= deepest {
+        let rounds = 1u32 << (deepest - depth + 4)
+        let total: u32 = 0
+        for _ in 0..rounds { total += tree(depth) }
+        common.say("$rounds trees of depth $depth: $total\n")
+        depth += 2
+    }
+    common.say("long lived tree of depth $deepest: ${count(long, root)}\n")
+    0
+}

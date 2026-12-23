@@ -1,0 +1,58 @@
+namespace app
+
+@derive(std.Json)
+struct Position { x: f64, y: f64 }
+
+@derive(std.Json)
+struct Address { street: str, number: u32, position: Position }
+
+@derive(std.Json)
+struct Account { id: u64, name: str, email: str, active: bool, balance: f64, tags: Vec<str>, home: Address }
+
+const NAMES: [str; 8] = ["Ada", "Grace", "Edsger", "Barbara", "Donald", "Tony", "Leslie", "Frances"]
+const TAGS: [str; 6] = ["admin", "staff", "beta", "partner", "trial", "archived \"old\""]
+
+fn accounts(count: u64) -> Vec<Account> {
+    let dice = common.Dice { state: 11 }
+    let list = Vec.with_capacity<Account>(count)
+    for id in 0..count {
+        let name = NAMES[dice.roll(8)]
+        let tags: Vec<str> = []
+        for _ in 0..dice.roll(4) { tags.push(TAGS[dice.roll(6)].clone()) }
+        let balance = dice.roll(1000000).to_f64() / 100.0
+        let number = dice.roll(300).to_u32()
+        let x = dice.roll(36000).to_f64() / 100.0 - 180.0
+        let y = dice.roll(18000).to_f64() / 100.0 - 90.0
+        list.push(Account {
+            id,
+            name: name.clone(),
+            email: "$name$id@example.com",
+            active: dice.roll(2) == 1,
+            balance,
+            tags,
+            home: Address { street: "Main Street", number, position: Position { x, y } },
+        })
+    }
+    list
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let text = std.json.encode(accounts(common.size(100000)))
+    let total: f64 = 0.0
+    let tags: u64 = 0
+    let east: u64 = 0
+    let length: u64 = 0
+    for _ in 0..4u32 {
+        let parsed: Vec<Account> = std.json.decode<Vec<Account>>(text) catch { std.json.Bad { .. } => [] }
+        for a in parsed {
+            if a.active { total += a.balance }
+            tags += a.tags.len()
+            if a.home.position.x > 0.0 { east += 1 }
+        }
+        length += std.json.encode(parsed).len()
+    }
+    let sum = ""
+    sum.push_f64(total, 2)
+    common.say("$length $sum $tags $east\n")
+    0
+}

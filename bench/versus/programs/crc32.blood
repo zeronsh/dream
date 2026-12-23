@@ -1,0 +1,41 @@
+namespace app
+
+const TABLES: [[u32; 256]; 8] = make_tables()
+
+fn make_tables() -> [[u32; 256]; 8] {
+    let t = [[0u32; 256]; 8]
+    for i in 0..256u64 {
+        let c = i.to_u32()
+        for _ in 0..8u32 { c = if c & 1 != 0 { (c >> 1) ^ 0xedb88320 } else { c >> 1 } }
+        t[0][i] = c
+    }
+    for i in 0..256u64 {
+        for k in 1..8u64 { t[k][i] = (t[k - 1][i] >> 8) ^ t[0][(t[k - 1][i] & 255).to_u64()] }
+    }
+    t
+}
+
+fn crc32(data: [u8]) -> u32 {
+    let c: u32 = 0xffffffff
+    let at: u64 = 0
+    while at + 8 <= data.len() {
+        let a = c ^ std.bytes.load_u32_le(data, at)
+        let b = std.bytes.load_u32_le(data, at + 4)
+        c = TABLES[7][(a & 255).to_u64()] ^ TABLES[6][(a >> 8 & 255).to_u64()] ^ TABLES[5][(a >> 16 & 255).to_u64()] ^ TABLES[4][(a >> 24).to_u64()] ^ TABLES[3][(b & 255).to_u64()] ^ TABLES[2][(b >> 8 & 255).to_u64()] ^ TABLES[1][(b >> 16 & 255).to_u64()] ^ TABLES[0][(b >> 24).to_u64()]
+        at += 8
+    }
+    while at < data.len() {
+        c = TABLES[0][((c ^ data[at].to_u32()) & 255).to_u64()] ^ (c >> 8)
+        at += 1
+    }
+    ~c
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let data = std.Vec.zeroed_u8(common.size(200000000))
+    for i in 0..data.len() { data[i] = (i.wrapping_mul(31).wrapping_add(i >> 8) & 255).to_u8() }
+    let out = std.bytes.Bytes.new()
+    out.push_hex(crc32(data).to_u64(), 8, .Lower)
+    common.say("${out.to_str() ?? ""}\n")
+    0
+}

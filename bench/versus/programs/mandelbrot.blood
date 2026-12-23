@@ -1,0 +1,31 @@
+namespace app
+
+fn escapes(cr: f64, ci: f64, most: u32) -> u32 {
+    let zr: f64 = 0.0
+    let zi: f64 = 0.0
+    for i in 0..most {
+        let rr = zr * zr
+        let ii = zi * zi
+        if rr + ii > 4.0 { return i }
+        zi = 2.0 * zr * zi + ci
+        zr = rr - ii + cr
+    }
+    most
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let n = common.size(1200)
+    let scale = 2.0 / n.to_f64()
+    let inside: u32 = 0
+    let total: u64 = 0
+    for y in 0..n {
+        let ci = y.to_f64() * scale - 1.0
+        for x in 0..n {
+            let steps = escapes(x.to_f64() * scale - 1.5, ci, 100)
+            if steps == 100 { inside += 1 }
+            total += steps.to_u64()
+        }
+    }
+    common.say("$inside $total\n")
+    0
+}

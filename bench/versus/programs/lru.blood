@@ -1,0 +1,77 @@
+namespace app
+
+const NONE: u32 = 4294967295
+
+@derive(Copy)
+struct Entry { key: u64, value: u64, before: u32, after: u32 }
+
+struct Lru {
+    entries: Vec<Entry>
+    places: Map<u64, u32>
+    capacity: u64
+    newest: u32
+    oldest: u32
+}
+
+fn Lru.unlink(mut c: Lru, at: u32) {
+    let Entry { before, after, .. } = c.entries[at.to_u64()]
+    if before == NONE { c.newest = after } else { c.entries[before.to_u64()].after = after }
+    if after == NONE { c.oldest = before } else { c.entries[after.to_u64()].before = before }
+}
+
+fn Lru.link_newest(mut c: Lru, at: u32) {
+    c.entries[at.to_u64()].before = NONE
+    c.entries[at.to_u64()].after = c.newest
+    if c.newest == NONE { c.oldest = at } else { c.entries[c.newest.to_u64()].before = at }
+    c.newest = at
+}
+
+fn Lru.find(mut c: Lru, key: u64) -> Option<u64> {
+    let .Some(at) = c.places.lookup(key) else { return .None }
+    if at != c.newest {
+        c.unlink(at)
+        c.link_newest(at)
+    }
+    .Some(c.entries[at.to_u64()].value)
+}
+
+fn Lru.put(mut c: Lru, key: u64, value: u64) {
+    if c.places.lookup(key) is .Some(at) {
+        c.entries[at.to_u64()].value = value
+        c.unlink(at)
+        c.link_newest(at)
+        return
+    }
+    let entry = Entry { key, value, before: NONE, after: NONE }
+    let at = c.entries.len().to_u32()
+    if c.entries.len() == c.capacity {
+        at = c.oldest
+        c.unlink(at)
+        c.places.remove(c.entries[at.to_u64()].key)
+        c.entries[at.to_u64()] = entry
+    } else {
+        c.entries.push(entry)
+    }
+    c.places.insert(key, at)
+    c.link_newest(at)
+}
+
+@overflow(wrap)
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let cache = Lru { entries: Vec.with_capacity(20000), places: Map.with_capacity(20000), capacity: 20000, newest: NONE, oldest: NONE }
+    let dice = common.Dice { state: 3 }
+    let hits: u64 = 0
+    let sum: u64 = 0
+    for i in 0..common.size(5000000) {
+        let wide = dice.roll(100000)
+        let key = wide * wide / 100000
+        if cache.find(key) is .Some(v) {
+            hits += 1
+            sum += v
+        } else {
+            cache.put(key, i)
+        }
+    }
+    common.say("$hits $sum\n")
+    0
+}

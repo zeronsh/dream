@@ -1,0 +1,21 @@
+namespace app
+
+fn primes(limit: u64) -> u64 {
+    let composite = Vec.filled(limit + 1, false)
+    let count: u64 = 0
+    for i in 2..=limit {
+        if composite[i] { continue }
+        count += 1
+        let k = i * i
+        while k <= limit {
+            composite[k] = true
+            k += i
+        }
+    }
+    count
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    common.say("${primes(common.size(20000000))}\n")
+    0
+}

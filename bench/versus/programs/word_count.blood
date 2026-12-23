@@ -1,0 +1,31 @@
+namespace app
+
+const SYLLABLES: [str; 16] = ["ka", "lo", "mi", "ter", "ran", "su", "vel", "o", "den", "pha", "ri", "quo", "ax", "ne", "bur", "yl"]
+
+struct Word { text: str, count: u32 }
+
+fn write_text(size: u64) -> str {
+    let dice = common.Dice { state: 42 }
+    let text = std.bytes.Bytes.with_capacity(size + 64)
+    while text.len() < size {
+        let rarity = dice.roll(4) + 1
+        for _ in 0..rarity { text.push_str(SYLLABLES[dice.roll(16)]) }
+        text.push_byte(if dice.roll(12) == 0 { '\n' } else { ' ' })
+    }
+    text.into_str() ?? ""
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let text = write_text(common.size(16000000))
+    let counts: Map<str, u32> = Map.new()
+    for word in text.words_views() {
+        let at = counts.ensure_str(word, 0)
+        counts.with_value_mut(at) { mut n => n += 1 }
+    }
+    let words = Vec.with_capacity<Word>(counts.len())
+    for (text, count) in move counts.into_entries() { words.push(Word { text, count }) }
+    words.sort_by { a, b => if a.count == b.count { a.text.cmp(b.text) } else { b.count.cmp(a.count) } }
+    common.say("${words.len()} different words\n")
+    for i in 0..std.num.min(words.len(), 10) { common.say("${words[i].count} ${words[i].text}\n") }
+    0
+}

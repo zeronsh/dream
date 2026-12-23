@@ -1,0 +1,36 @@
+namespace app
+
+fn filled(n: u64, seed: f64) -> Vec<f64> {
+    let m = Vec.with_capacity<f64>(n * n)
+    for i in 0..n {
+        for j in 0..n { m.push(seed * (i.to_f64() - j.to_f64()) * (i + j).to_f64()) }
+    }
+    m
+}
+
+fn multiply(a: [f64], b: [f64], mut c: [f64], n: u64) {
+    for i in 0..n {
+        for k in 0..n {
+            let x = a[i * n + k]
+            let other = b[k * n..(k + 1) * n]
+            for j in 0..n { c[i * n + j] += x * other[j] }
+        }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let n = common.size(500)
+    let seed = 1.0 / n.to_f64() / n.to_f64()
+    let a = filled(n, seed)
+    let b = filled(n, seed)
+    let c = Vec.filled(n * n, 0.0f64)
+    multiply(a, b, mut c, n)
+    let trace: f64 = 0.0
+    for i in 0..n { trace += c[i * n + i] }
+    let out = ""
+    out.push_f64(c[n / 2 * n + n / 2], 9)
+    out.push(" ")
+    out.push_f64(trace, 9)
+    common.say("$out\n")
+    0
+}

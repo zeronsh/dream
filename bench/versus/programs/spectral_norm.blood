@@ -1,0 +1,43 @@
+namespace app
+
+@inline(always)
+fn entry(i: u64, j: u64) -> f64 { 1.0 / ((i + j) * (i + j + 1) / 2 + i + 1).to_f64() }
+
+fn times(x: [f64], mut out: [f64]) {
+    for i in 0..out.len() {
+        let sum: f64 = 0.0
+        for j in 0..x.len() { sum += entry(i, j) * x[j] }
+        out[i] = sum
+    }
+}
+
+fn times_transposed(x: [f64], mut out: [f64]) {
+    for i in 0..out.len() {
+        let sum: f64 = 0.0
+        for j in 0..x.len() { sum += entry(j, i) * x[j] }
+        out[i] = sum
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let n = common.size(2000)
+    let u = Vec.filled(n, 1.0f64)
+    let v = Vec.filled(n, 0.0f64)
+    let between = Vec.filled(n, 0.0f64)
+    for _ in 0..10u32 {
+        times(u, mut between)
+        times_transposed(between, mut v)
+        times(v, mut between)
+        times_transposed(between, mut u)
+    }
+    let uv: f64 = 0.0
+    let vv: f64 = 0.0
+    for i in 0..n {
+        uv += u[i] * v[i]
+        vv += v[i] * v[i]
+    }
+    let out = ""
+    out.push_f64((uv / vv).sqrt(), 9)
+    common.say("$out\n")
+    0
+}

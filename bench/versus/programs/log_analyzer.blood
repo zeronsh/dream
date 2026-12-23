@@ -1,0 +1,78 @@
+namespace app
+
+@derive(Copy, std.Json, Default)
+struct Stats { count: u64, total_ms: u64, max_ms: u32, slow: u64 }
+
+@derive(std.Json)
+struct Path { path: str, stats: Stats }
+
+@derive(std.Json)
+struct Report { skipped: u64, all: Stats, paths: Vec<Path> }
+
+fn Stats.add(mut s: Stats, ms: u32) {
+    s.count += 1
+    s.total_ms += ms.to_u64()
+    s.max_ms = std.num.max(s.max_ms, ms)
+    if ms >= 900 { s.slow += 1 }
+}
+
+struct BadLine {}
+
+fn parse(line: view str) -> (view str, u32) from { line } fails { BadLine } {
+    let bytes: [u8] = line
+    let n = bytes.len()
+    let first = std.bytes.find_byte(bytes, 0, n, ' ')
+    if first == n { fail BadLine {} }
+    let second = std.bytes.find_byte(bytes, first + 1, n, ' ')
+    if second == n { fail BadLine {} }
+    let ms = std.num.parse_u64(line[second + 1..]) catch { _ => fail BadLine {} }
+    (line[first + 1..second], ms.to_u32())
+}
+
+fn analyze(text: str) -> Report {
+    let report = Report { skipped: 0, all: Stats.default(), paths: [] }
+    let paths: Map<str, Stats> = Map.new()
+    for line in text.lines_views() {
+        try {
+            let (path, ms) = parse(line)?
+            report.all.add(ms)
+            let at = paths.ensure_str(path, Stats.default())
+            paths.with_value_mut(at) { mut s => s.add(ms) }
+        } catch {
+            BadLine {} => if line.len() > 0 { report.skipped += 1 }
+        }
+    }
+    for (path, stats) in move paths.into_entries() { report.paths.push(Path { path, stats }) }
+    report.paths.sort_by { a, b => a.path.cmp(b.path) }
+    report
+}
+
+const METHODS: [str; 4] = ["GET", "POST", "PUT", "DELETE"]
+const PARTS: [str; 8] = ["users", "orders", "cart", "search", "login", "items", "static", "health"]
+
+fn write_log(lines: u64) -> str {
+    let dice = common.Dice { state: 7 }
+    let text = ""
+    for _ in 0..lines {
+        text.push(METHODS[dice.roll(4)])
+        text.push(" /")
+        text.push(PARTS[dice.roll(8)])
+        text.push("/")
+        text.push(PARTS[dice.roll(8)])
+        if dice.roll(100) == 0 {
+            text.push(" broken\n")
+        } else {
+            text.push(" ")
+            text.push_u64(dice.roll(1000))
+            text.push("\n")
+        }
+    }
+    text
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let text = write_log(common.size(1500000))
+    common.say(std.json.encode(analyze(text)))
+    common.say("\n")
+    0
+}

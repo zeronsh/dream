@@ -1,0 +1,18 @@
+namespace app
+
+@overflow(wrap)
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let count = common.size(300000)
+    let dice = common.Dice { state: 9 }
+    let words = Vec.with_capacity<str>(count)
+    for _ in 0..count {
+        let w = std.bytes.Bytes.with_capacity(20)
+        for _ in 0..dice.roll(16) + 4 { w.push_byte(97u8 + dice.roll(26).to_u8()) }
+        words.push(w.to_str_ascii() ?? "")
+    }
+    words.sort()
+    let h: u64 = 0
+    for w in words { h = h * 31 + (w.byte(0).to_u64() * 256 + w.byte(3).to_u64()) + w.len() }
+    common.say("${words[0]} ${words[count / 2]} ${words[count - 1]} $h\n")
+    0
+}

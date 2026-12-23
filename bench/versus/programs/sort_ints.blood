@@ -1,0 +1,29 @@
+namespace app
+
+@overflow(wrap)
+fn digest(xs: [i64]) -> u64 {
+    let h: u64 = 0
+    for x in xs { h = h * 31 + x.cast_unsigned() }
+    h
+}
+
+fn next(mut dice: common.Dice) -> u64 {
+    let state = dice.next()
+    state ^ (state >> 29)
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let count = common.size(1000000)
+    let dice = common.Dice { state: 5 }
+    let wide = Vec.with_capacity<i64>(count)
+    let narrow = Vec.with_capacity<i64>(count)
+    let nearly = Vec.with_capacity<i64>(count)
+    for _ in 0..count { wide.push(next(mut dice).cast_signed()) }
+    for _ in 0..count { narrow.push((next(mut dice) % 1000000).to_i64()) }
+    for i in 0..count { nearly.push(if i % 100 == 0 { (next(mut dice) % 1000000).to_i64() } else { i.to_i64() }) }
+    wide.sort_unstable()
+    narrow.sort_unstable()
+    nearly.sort_unstable()
+    common.say("${digest(wide)} ${digest(narrow)} ${digest(nearly)}\n")
+    0
+}

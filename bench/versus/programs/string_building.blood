@@ -1,0 +1,42 @@
+namespace app
+
+fn page(rows: u64, seed: u64) -> std.bytes.Bytes {
+    let dice = common.Dice { state: seed }
+    let out = std.bytes.Bytes.new()
+    out.push_str("<table>\n")
+    for i in 0..rows {
+        let state = dice.next()
+        out.push_str("<tr class=\"")
+        out.push_str(if (state >> 40) & 1 == 0 { "even" } else { "odd" })
+        out.push_str("\"><td>")
+        out.push_u64(i)
+        out.push_str("</td><td>")
+        out.push_u64(state >> 33)
+        out.push_str("</td><td>")
+        for k in 0..4u64 {
+            if k > 0 { out.push_byte(',') }
+            out.push_hex((state >> (k * 8)) & 255, 2, .Lower)
+        }
+        out.push_str("</td></tr>\n")
+    }
+    out.push_str("</table>\n")
+    out
+}
+
+@overflow(wrap)
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let rows = common.size(200000)
+    let length: u64 = 0
+    let commas: u64 = 0
+    let h: u64 = 0
+    for seed in 1..=10u64 {
+        let text = page(rows, seed)
+        length += text.len()
+        for b in text.view_of() {
+            if b == ',' { commas += 1 }
+            h = h * 31 + b.to_u64()
+        }
+    }
+    common.say("$length $commas $h\n")
+    0
+}

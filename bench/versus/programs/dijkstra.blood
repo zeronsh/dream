@@ -1,0 +1,65 @@
+namespace app
+
+@derive(Copy)
+struct Edge { to: u32, cost: u32 }
+
+@derive(Copy, Eq)
+struct Step { distance: u64, node: u32 }
+
+impl std.Ord for Step {
+    fn cmp(a: Step, b: Step) -> Ordering {
+        if a.distance == b.distance { b.node.cmp(a.node) } else { b.distance.cmp(a.distance) }
+    }
+
+    fn unordered(v: Step) -> bool { false }
+}
+
+struct Graph { first: Vec<u32>, edges: Vec<Edge> }
+
+fn random_graph(nodes: u64, degree: u64) -> Graph {
+    let dice = common.Dice { state: 17 }
+    let g = Graph { first: Vec.with_capacity(nodes + 1), edges: Vec.with_capacity(nodes * degree) }
+    for node in 0..nodes {
+        g.first.push(g.edges.len().to_u32())
+        for k in 0..degree {
+            let state = dice.next()
+            let to = if k == 0 { (node + 1) % nodes } else { (state >> 33) % nodes }
+            g.edges.push(Edge { to: to.to_u32(), cost: ((state >> 20) & 0xffffffff).to_u32() % 1000 + 1 })
+        }
+    }
+    g.first.push(g.edges.len().to_u32())
+    g
+}
+
+fn distances(g: Graph, start: u64) -> Vec<u64> {
+    let best = Vec.filled(g.first.len() - 1, std.u64.MAX)
+    let todo: std.BinaryHeap<Step> = std.BinaryHeap.new()
+    best[start] = 0
+    todo.push(Step { distance: 0, node: start.to_u32() })
+    while todo.pop() is .Some(step) {
+        let node = step.node.to_u64()
+        if step.distance > best[node] { continue }
+        for edge in g.edges.view_of()[g.first[node].to_u64()..g.first[node + 1].to_u64()] {
+            let through = step.distance + edge.cost.to_u64()
+            if through < best[edge.to.to_u64()] {
+                best[edge.to.to_u64()] = through
+                todo.push(Step { distance: through, node: edge.to })
+            }
+        }
+    }
+    best
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let g = random_graph(common.size(200000), 6)
+    let sum: u64 = 0
+    let furthest: u64 = 0
+    for start in 0..3u64 {
+        for d in distances(g, start) {
+            sum += d
+            furthest = std.num.max(furthest, d)
+        }
+    }
+    common.say("$sum $furthest\n")
+    0
+}

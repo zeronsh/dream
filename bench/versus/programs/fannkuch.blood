@@ -1,0 +1,55 @@
+namespace app
+
+fn flips(perm: [u8; 16]) -> u32 {
+    let p = perm
+    let count: u32 = 0
+    while p[0] != 0 {
+        let lo: u64 = 0
+        let hi = p[0].to_u64()
+        while lo < hi {
+            let x = p[lo]
+            p[lo] = p[hi]
+            p[hi] = x
+            lo += 1
+            hi -= 1
+        }
+        count += 1
+    }
+    count
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let n = common.size(10)
+    let perm = [0u8; 16]
+    for i in 0..n { perm[i] = i.to_u8() }
+    let count = [0u64; 16]
+    let most: u32 = 0
+    let checksum: i64 = 0
+    let index: u32 = 0
+    let r = n
+    let busy = true
+    while busy {
+        while r > 1 {
+            count[r - 1] = r
+            r -= 1
+        }
+        let f = flips(perm)
+        most = std.num.max(most, f)
+        checksum += if index % 2 == 0 { f.to_i64() } else { -f.to_i64() }
+        index += 1
+        while true {
+            if r == n {
+                busy = false
+                break
+            }
+            let first = perm[0]
+            for i in 0..r { perm[i] = perm[i + 1] }
+            perm[r] = first
+            count[r] -= 1
+            if count[r] > 0 { break }
+            r += 1
+        }
+    }
+    common.say("$checksum\nPfannkuchen($n) = $most\n")
+    0
+}

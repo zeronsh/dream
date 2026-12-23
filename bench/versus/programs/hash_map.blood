@@ -1,0 +1,33 @@
+namespace app
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let size = common.size(1000000)
+    let entries: Map<u64, u64> = Map.new()
+    let dice = common.Dice { state: 1 }
+    for i in 0..size { entries.insert(dice.next() >> 20, i) }
+    let found: u64 = 0
+    let sum: u64 = 0
+    for round in 0..4u64 {
+        dice.state = 1 + round % 2
+        for _ in 0..size {
+            if entries.lookup(dice.next() >> 20) is .Some(v) {
+                found += 1
+                sum += v
+            }
+        }
+    }
+    dice.state = 1
+    for i in 0..size {
+        let key = dice.next() >> 20
+        if i % 2 == 0 {
+            entries.remove(key)
+        } else {
+            let at = entries.ensure(key, 0)
+            entries.with_value_mut(at) { mut v => v += 1 }
+        }
+    }
+    let left: u64 = 0
+    entries.for_each { k, v => left = left.wrapping_add(k ^ v) }
+    common.say("$found $sum ${entries.len()} $left\n")
+    0
+}

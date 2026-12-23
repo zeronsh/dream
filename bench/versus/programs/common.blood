@@ -1,0 +1,24 @@
+namespace common
+
+pub fn size(usual: u64) -> u64 needs { std.sys.Env } {
+    let args = std.os.args()
+    if args.len() == 0 { return usual }
+    std.num.parse_u64(args[0]) ?? usual
+}
+
+pub fn say(text: str) needs { std.sys.Stdio } {
+    try { std.sys.Stdio.write_out(text)? } catch { std.sys.IoError { .. } => {} }
+}
+
+pub struct Dice { state: u64 }
+
+@inline(always) @overflow(wrap)
+pub fn Dice.next(mut d: Dice) -> u64 {
+    d.state = d.state * 6364136223846793005 + 1442695040888963407
+    d.state
+}
+
+@inline(always)
+pub fn Dice.roll(mut d: Dice, sides: u64) -> u64 {
+    (d.next() >> 33) % sides
+}

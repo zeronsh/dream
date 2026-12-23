@@ -1,0 +1,20 @@
+namespace app
+
+@overflow(wrap)
+fn place(all: u32, columns: u32, left: u32, right: u32) -> u64 {
+    if columns == all { return 1 }
+    let free = all & ~(columns | left | right)
+    let found: u64 = 0
+    while free != 0 {
+        let bit = free & (0 - free)
+        free ^= bit
+        found += place(all, columns | bit, (left | bit) << 1, (right | bit) >> 1)
+    }
+    found
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let n = common.size(13).to_u32()
+    common.say("${place((1u32 << n) - 1, 0, 0, 0)}\n")
+    0
+}

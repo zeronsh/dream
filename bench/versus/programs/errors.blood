@@ -1,0 +1,51 @@
+namespace app
+
+struct Bad { at: u64 }
+struct Zero { at: u64 }
+struct Big { at: u64 }
+
+@inline(never) @overflow(wrap)
+fn leaf(x: u64) -> u64 fails { Bad } {
+    if x == 0x1234567 { fail Bad { at: x } }
+    x * 0x9E3779B97F4A7C15
+}
+
+@inline(never) @overflow(wrap)
+fn mid(x: u64) -> u64 fails { Bad } {
+    let a = leaf(x)?
+    let b = leaf(a ^ 1)?
+    a + b
+}
+
+@inline(never) @overflow(wrap)
+fn top(x: u64) -> u64 fails { Bad } {
+    let a = mid(x)?
+    let b = mid(x + 1)?
+    a ^ b
+}
+
+@inline(never)
+fn risky(x: u64) -> u64 fails { Zero, Big } {
+    if x % 3 == 0 { fail Zero { at: x } }
+    if x % 3 == 1 { fail Big { at: x } }
+    x
+}
+
+@inline(never) @overflow(wrap)
+fn pass(x: u64) -> u64 fails { Zero, Big } {
+    risky(x)? + 1
+}
+
+@overflow(wrap)
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let h: u64 = 1
+    if common.size(0) > 0 {
+        for i in 0..200000000u64 {
+            h += pass(i) catch { Zero { at } => at, Big { at } => at ^ 1 }
+        }
+    } else {
+        for _ in 0..50000000u64 { h = top(h) catch { Bad { at } => at } }
+    }
+    common.say("$h\n")
+    0
+}

@@ -1,0 +1,68 @@
+import json, math, pathlib
+
+from build import RIVALS
+from measure import Row
+from setup import PLACE
+
+ORDER = ["dream", *RIVALS]
+
+
+def short(v):
+    if v == 0:
+        return "0"
+    return f"{v:.0f}" if v >= 1000 else f"{v:.1f}" if v >= 100 else f"{v:.2f}" if v >= 1 else f"{v:.3f}"
+
+
+def weight(row):
+    return math.log(max(row.ratio(row.best()), 1)) * row.felt * row.touch
+
+
+def line(row):
+    cells = "".join(f"{short(row.value(w)) if w in row.samples else '-':>9}" for w in ORDER)
+    if row.verdict() in ("missing", "alone"):
+        return f"{row.group + '/' + row.name:<44}{row.unit:>6}{cells}  {row.verdict()}"
+    best = row.best()
+    noise = 100 * (row.spread("dream") + row.spread(best))
+    extra = "".join(f"  {w} {short(row.value(w))}" for w in row.samples if w not in ORDER)
+    return f"{row.group + '/' + row.name:<44}{row.unit:>6}{cells}{row.ratio(best):>8.2f} {row.verdict():<5}{best:<6}±{noise:.0f}%{extra}"
+
+
+def head():
+    return f"{'row':<44}{'unit':>6}" + "".join(f"{w:>9}" for w in ORDER) + f"{'ratio':>8} against the best"
+
+
+def show(rows):
+    kinds = {k: [r for r in rows if r.verdict() == k] for k in ("lost", "even", "won", "missing", "alone")}
+    for kind, order in (("lost", lambda r: -weight(r)), ("even", None), ("won", lambda r: r.ratio(r.best())), ("missing", None), ("alone", None)):
+        chosen = sorted(kinds[kind], key=order) if order else kinds[kind]
+        if chosen:
+            print(f"\n{kind}: {len(chosen)}\n{head()}")
+            print("\n".join(line(r) for r in chosen))
+    judged = kinds["lost"] + kinds["even"] + kinds["won"]
+    print()
+    for who in RIVALS:
+        both = [r for r in judged if who in r.samples]
+        if both:
+            mean = math.exp(sum(math.log(max(r.ratio(who), 1e-6)) for r in both) / len(both))
+            print(f"against {who:<6} {len(both):>4} rows, geometric mean {mean:.2f}, behind in {sum(r.ratio(who) > 1.03 for r in both)}")
+    print(f"against the best {len(judged)} rows: {len(kinds['won'])} won, {len(kinds['even'])} even, {len(kinds['lost'])} lost")
+
+
+def keep(rows, name):
+    folder = PLACE / "results"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{name}.json"
+    old = json.loads(path.read_text()) if path.exists() else {}
+    old.update({f"{r.group}/{r.name}": r.kept() for r in rows})
+    path.write_text(json.dumps(old, indent=1))
+    return path
+
+
+def load(path):
+    rows = []
+    for key, k in json.loads(pathlib.Path(path).read_text()).items():
+        group, name = key.split("/", 1)
+        row = Row(group, name, k["unit"], k["felt"], k["touch"], k["typical"])
+        row.samples = k["samples"]
+        rows.append(row)
+    return rows

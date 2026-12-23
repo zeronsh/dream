@@ -1,0 +1,161 @@
+use std.time.{Duration, Instant, millis}
+use std.task.TaskIo
+
+struct Dice { state: u64 }
+
+impl Dice {
+    fn next(mut self) -> u64 {
+        self.state = self.state *% 6364136223846793005 +% 1442695040888963407
+        self.state
+    }
+    fn roll(mut self, sides: u64) -> u64
+        requires sides > 0
+    {
+        (self.next() >> 33) % sides
+    }
+}
+
+fn report(name: str, mut each: [u32], from: Instant)
+    needs Out, Clock, Alloc
+{
+    let total = Clock.now().since(from).nanos as f64
+    let n = each.len
+    each.sort()
+    if n < 1000 { return }
+    Out.println("{name}/mean {total / n as f64:.3} ns")
+    Out.println("{name}/one_in_1000 {each[n - 1 - n / 1000]} ns")
+    if n >= 1_000_000 { Out.println("{name}/one_in_1000000 {each[n - 1 - n / 1_000_000]} ns") }
+    Out.println("{name}/worst {each[n - 1] as f64 / 1000.0:.1} us")
+}
+
+fn maps()
+    needs Alloc, Out, Clock
+{
+    var each: Vec<u32> = [1; 2_000_000]
+    var map: Map<u64, u64> = Map.new()
+    var dice = Dice { state: 1 }
+    let from = Clock.now()
+    var before = from
+    for mut slot in mut each {
+        map.insert(dice.next() >> 20, 1)
+        let now = Clock.now()
+        slot = now.since(before).nanos as u32
+        before = now
+    }
+    report("map_insert", mut each, from)
+    if map.len == 0 { Out.println("empty") }
+}
+
+fn lists()
+    needs Alloc, Out, Clock
+{
+    var each: Vec<u32> = [1; 4_000_000]
+    var list: Vec<u64> = []
+    let from = Clock.now()
+    var before = from
+    for mut slot in mut each {
+        list.push(before.nanos)
+        let now = Clock.now()
+        slot = now.since(before).nanos as u32
+        before = now
+    }
+    report("list_push", mut each, from)
+    if list.len == 0 { Out.println("empty") }
+}
+
+fn size(mut dice: Dice) -> usize {
+    if dice.roll(1000) == 0 { return (65536 + dice.roll(1 << 20)) as usize }
+    let kind = 16u64 << dice.roll(9)
+    (kind + dice.roll(max(kind, 1))) as usize
+}
+
+fn allocs()
+    needs Alloc, Out, Clock
+{
+    var each: Vec<u32> = [1; 2_000_000]
+    var held: Vec<Vec<u8>> = (0..100_000).map(|_| Vec.new()).collect()
+    var dice = Dice { state: 7 }
+    let from = Clock.now()
+    var before = from
+    for mut slot in mut each {
+        let at = dice.roll(100_000) as usize
+        var block: Vec<u8> = Vec.with_capacity(size(mut dice))
+        block.push(1)
+        held[at] = move block
+        let now = Clock.now()
+        slot = now.since(before).nanos as u32
+        before = now
+    }
+    report("allocate_and_free", mut each, from)
+}
+
+fn sleeps()
+    needs Alloc, Out, Clock
+{
+    provide Io = TaskIo.new()
+    var each: Vec<i64> = []
+    for _ in 0..300 {
+        let before = Clock.now()
+        Io.sleep(millis(1)) catch { _ => {} }
+        each.push(Clock.now().since(before).nanos - 1_000_000)
+    }
+    each.sort()
+    Out.println("sleep_late/typical {each[150] as f64 / 1000.0:.1} us")
+    Out.println("sleep_late/one_in_100 {each[297] as f64 / 1000.0:.1} us")
+}
+
+fn block(mut dice: Dice, round: u64) -> Vec<u8>
+    needs Alloc
+{
+    let kind = 16u64 << ((dice.roll(5) + round) % 7)
+    [1; (kind + dice.roll(max(kind, 1))) as usize]
+}
+
+fn resident(name: str)
+    needs Out, Proc
+{
+    Out.println("{name} {Proc.memory() as f64 / 1048576.0:.1} MB")
+}
+
+fn change()
+    needs Alloc, Out, Clock, Proc
+{
+    var dice = Dice { state: 5 }
+    var held: Vec<Vec<u8>> = (0..500_000).map(|_| block(mut dice, 0)).collect()
+    resident("filled")
+    let from = Clock.now()
+    for round in 1..=12u64 {
+        for _ in 0..250_000 {
+            let at = dice.roll(500_000) as usize
+            held[at] = block(mut dice, round)
+        }
+    }
+    Out.println("change_time {Clock.now().since(from).nanos as f64 / 3e6:.2} ns")
+    resident("after_change")
+    for i in 0..held.len {
+        if i % 10 != 0 { held[i] = [] }
+    }
+    resident("a_tenth_kept")
+    held = []
+    Clock.pause(millis(300))
+    resident("all_freed")
+}
+
+fn main(args: [str])
+    needs Alloc, Out, Clock, Proc
+{
+    match args.at(1) else { "" } {
+        "map" => maps()
+        "list" => lists()
+        "alloc" => {
+            provide Alloc = Heap {}
+            allocs()
+        }
+        "sleep" => sleeps()
+        "arena" => change()
+        _ => {
+            provide Alloc = Heap {}
+            change()
+        }
+    }
+}
