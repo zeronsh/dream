@@ -250,7 +250,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.b.resize(r, ty, false)
             }
             I::MulWide => return self.mul_wide(t0, v[0], v[1]),
-            I::AddCarry | I::SubBorrow => return self.carry(op == I::SubBorrow, v[0], v[1], v[2]),
+            I::AddCarry | I::SubBorrow => return self.carry(targs[0], op == I::SubBorrow, v[0], v[1], v[2]),
             I::AddOverflow | I::SubOverflow | I::MulOverflow => {
                 let k = match (op, signed(t0)) {
                     (I::AddOverflow, true) => CkOp::SAdd,
@@ -588,17 +588,23 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         debug_assert_eq!(l.n(), 2);
         Place::Val(Vals::of(&[a, b]))
     }
-    fn carry(&mut self, subtracts: bool, a: Value, b: Value, c: Value) -> Place {
+    fn carry(&mut self, t: Ty, subtracts: bool, a: Value, b: Value, c: Value) -> Place {
         let ty = self.b.ty(a);
-        if ty == Type::I64 {
+        let s = signed(t);
+        if ty == Type::I64 && !s {
             let (sum, out) = self.b.ins2(Inst::Carry(subtracts, a, b, c));
             return Place::Val(Vals::of(&[sum, out]));
         }
-        let k = if subtracts { CkOp::USub } else { CkOp::UAdd };
+        let k = match (subtracts, s) {
+            (false, false) => CkOp::UAdd,
+            (false, true) => CkOp::SAdd,
+            (true, false) => CkOp::USub,
+            (true, true) => CkOp::SSub,
+        };
         let (part, once) = self.b.ins2(Inst::Ovf(k, a, b));
         let c = self.b.resize(c, ty, false);
         let (sum, again) = self.b.ins2(Inst::Ovf(k, part, c));
-        let out = self.b.bin(B::Or, once, again);
+        let out = self.b.bin(if s { B::Xor } else { B::Or }, once, again);
         Place::Val(Vals::of(&[sum, out]))
     }
     fn mul_wide(&mut self, t: Ty, a: Value, b: Value) -> Place {

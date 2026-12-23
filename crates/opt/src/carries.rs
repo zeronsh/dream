@@ -57,34 +57,91 @@ fn whole(f: &Function, x: Value, y: Value, near: &[InstId]) -> Option<(Inst, Val
     Some((Inst::Carry(first.subtracts, first.a, first.b, c), second.result))
 }
 
-fn run(body: &mut Body) -> Change {
-    let flags = |f: &Function, op: &Inst| matches!(*op, Inst::Bin(BinOp::Or, a, _) if f.ty(a) == Type::B1);
-    let f = &body.f;
-    if !f.blocks.iter().flat_map(|b| &b.insts).any(|i| flags(f, &f.insts[*i].op)) {
-        return Change::None;
+fn started(f: &Function, c: Value, near: &[InstId]) -> Option<(Inst, Value)> {
+    if !matches!(f.def_inst(c)?, Inst::Cmp(..)) {
+        return None;
     }
+    let l = link(f, c, near)?;
+    Some((Inst::Ovf(if l.subtracts { CkOp::USub } else { CkOp::UAdd }, l.a, l.b), l.result))
+}
+
+fn ended(f: &Function, x: Value, y: Value, uses: &[u32]) -> Option<Inst> {
+    let c = carried(f, y)?;
+    let Def::Inst(from, 1) = f.values[c].def else { return None };
+    if !matches!(f.insts[from].op, Inst::Carry(..) | Inst::Ovf(CkOp::UAdd | CkOp::USub, ..)) || uses[x.0 as usize] != 1 {
+        return None;
+    }
+    match f.def_inst(x)? {
+        Inst::Bin(BinOp::Add, a, b) if carried(f, a).is_none() && carried(f, b).is_none() => Some(Inst::Carry(false, a, b, c)),
+        _ => None,
+    }
+}
+
+fn run(body: &mut Body) -> Change {
+    let joined = apply(body, |f, i, near, _| match f.insts[i].op {
+        Inst::Bin(BinOp::Or, x, y) if f.ty(x) == Type::B1 => {
+            let (op, sum) = whole(f, x, y, near).or_else(|| whole(f, y, x, near))?;
+            Some(Joined { op, sum, flag: Some(f.insts[i].first) })
+        }
+        _ => None,
+    });
+    let has_carries = body.f.blocks.iter().flat_map(|b| &b.insts).any(|i| matches!(body.f.insts[*i].op, Inst::Carry(..)));
+    if !has_carries {
+        return joined;
+    }
+    let begun = apply(body, |f, i, near, _| match f.insts[i].op {
+        Inst::Carry(_, _, _, c) => {
+            let (op, sum) = started(f, c, near)?;
+            Some(Joined { op, sum, flag: Some(c) })
+        }
+        _ => None,
+    });
+    let ends = apply(body, |f, i, _, uses| match f.insts[i].op {
+        Inst::Bin(BinOp::Add, x, y) if f.ty(x) == Type::I64 => {
+            let op = ended(f, x, y, uses).or_else(|| ended(f, y, x, uses))?;
+            Some(Joined { op, sum: f.insts[i].first, flag: None })
+        }
+        _ => None,
+    });
+    if [joined, begun, ends].iter().all(|c| matches!(c, Change::None)) { Change::None } else { Change::Insts }
+}
+
+struct Joined {
+    op: Inst,
+    sum: Value,
+    flag: Option<Value>,
+}
+
+fn apply(body: &mut Body, joins: impl Fn(&Function, InstId, &[InstId], &[u32]) -> Option<Joined>) -> Change {
     let cfg = body.cfg();
     let f = &mut body.f;
+    let mut uses = vec![0u32; f.values.len()];
+    for &b in &cfg.rpo {
+        for &i in &f.blocks[b].insts {
+            f.operands(&f.insts[i].op, |v| uses[v.0 as usize] += 1);
+        }
+        f.term_operands(&f.blocks[b].term, |v| uses[v.0 as usize] += 1);
+    }
     let mut repl: FxHashMap<Value, Value> = FxHashMap::default();
     for &b in &cfg.rpo {
         let mut k = 0;
         while k < f.blocks[b].insts.len() {
             let i = f.blocks[b].insts[k];
             k += 1;
-            let node = f.insts[i];
-            if !flags(f, &node.op) {
+            let near = &f.blocks[b].insts[..k];
+            let Some(j) = joins(f, i, near, &uses) else { continue };
+            if repl.contains_key(&j.sum) {
                 continue;
             }
-            let Inst::Bin(_, x, y) = node.op else { unreachable!() };
-            let near = &f.blocks[b].insts[..k];
-            let Some((op, sum)) = whole(f, x, y, near).or_else(|| whole(f, y, x, near)) else { continue };
-            let Some(at) = near.iter().position(|j| f.insts[*j].results().any(|v| v == sum)) else { continue };
-            let made = f.make_inst(op, &[Type::I64, Type::B1], f.spans[i]);
+            let Some(at) = near.iter().position(|n| f.insts[*n].results().any(|v| v == j.sum)) else { continue };
+            let made = f.make_inst(j.op, &[Type::I64, Type::B1], f.spans[i]);
             f.blocks[b].insts.insert(at, made);
             k += 1;
             let first = f.insts[made].first;
-            repl.insert(sum, first);
-            repl.insert(node.first, Value(first.0 + 1));
+            repl.insert(j.sum, first);
+            if let Some(flag) = j.flag {
+                repl.insert(flag, Value(first.0 + 1));
+            }
         }
     }
     if repl.is_empty() {

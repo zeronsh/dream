@@ -1,0 +1,127 @@
+fn both<T: Int + Eq + Debug>(a: T, b: T, c: bool, wide: i64) needs Out {
+    let (sum, over) = a.carrying_add(b, c)
+    let (rest, under) = a.borrowing_sub(b, c)
+    let up = a.widen() as i64 + b.widen() as i64 + c as i64
+    let down = a.widen() as i64 - b.widen() as i64 - c as i64
+    let low = T.min_value().widen() as i64
+    if over != (up >= low + wide || up < low) || under != (down < low || down >= low + wide) { Out.println("flag of {a:?} {b:?} {c}") }
+    if (sum.widen() as i64) != fold(up, low, wide) || (rest.widen() as i64) != fold(down, low, wide) { Out.println("number of {a:?} {b:?} {c}") }
+}
+
+fn fold(x: i64, low: i64, wide: i64) -> i64 {
+    if x < low { x + wide } else if x >= low + wide { x - wide } else { x }
+}
+
+@noinline
+fn sum_of(mut r: [u64], a: [u64], b: [u64], start: bool) -> bool
+    requires a.len == r.len && b.len == r.len
+{
+    var c = start
+    for i in 0..r.len {
+        let (x, d) = a[i].carrying_add(b[i], c)
+        r[i] = x
+        c = d
+    }
+    c
+}
+
+@noinline
+fn four(mut r: [u64; 4], a: [u64; 4], b: [u64; 4], c: bool) -> bool {
+    let (x0, c0) = a[0].carrying_add(b[0], c)
+    let (x1, c1) = a[1].carrying_add(b[1], c0)
+    let (x2, c2) = a[2].carrying_add(b[2], c1)
+    let (x3, c3) = a[3].carrying_add(b[3], c2)
+    r = [x0, x1, x2, x3]
+    c3
+}
+
+@noinline
+fn four_less(mut r: [u64; 4], a: [u64; 4], b: [u64; 4], c: bool) -> bool {
+    let (x0, c0) = a[0].borrowing_sub(b[0], c)
+    let (x1, c1) = a[1].borrowing_sub(b[1], c0)
+    let (x2, c2) = a[2].borrowing_sub(b[2], c1)
+    let (x3, c3) = a[3].borrowing_sub(b[3], c2)
+    r = [x0, x1, x2, x3]
+    c3
+}
+
+@noinline
+fn by_hand(a: [u64; 4], b: [u64; 4], c: bool) -> ([u64; 4], bool) {
+    var r = [0u64; 4]
+    var c = c
+    for i in 0..4 {
+        let part = a[i] +% b[i]
+        let whole = part +% c as u64
+        c = part < a[i] || whole < part
+        r[i] = whole
+    }
+    (r, c)
+}
+
+@noinline
+fn times(mut r: [u64], a: [u64], f: u64) -> u64
+    requires a.len == r.len
+{
+    var high = 0u64
+    var i = 0
+    while i + 2 <= r.len {
+        let (l0, h0) = a[i].mul_full(f)
+        let (p0, c0) = l0.overflowing_add(high)
+        let (l1, h1) = a[i + 1].mul_full(f)
+        let (p1, c1) = l1.carrying_add(h0, c0)
+        let top = h1 +% c1 as u64
+        let (s0, d0) = p0.overflowing_add(r[i])
+        r[i] = s0
+        let (s1, d1) = p1.carrying_add(r[i + 1], d0)
+        r[i + 1] = s1
+        high = top +% d1 as u64
+        i += 2
+    }
+    high
+}
+
+fn main()
+    needs Alloc, Out
+{
+    for a in 0..256 {
+        for b in 0..256 {
+            for c in [false, true] {
+                both(a as u8, b as u8, c, 256)
+                both((a as i64 - 128) as i8, (b as i64 - 128) as i8, c, 256)
+            }
+        }
+    }
+    let edges = [0i64, 1, 2, 0x7fff_ffff, 0x8000_0000, 0x8000_0001, 0xffff_fffe, 0xffff_ffff]
+    for a in edges {
+        for b in edges {
+            for c in [false, true] {
+                both(a as u32, b as u32, c, 1 << 32)
+                both((a - 0x8000_0000) as i32, (b - 0x8000_0000) as i32, c, 1 << 32)
+            }
+        }
+    }
+    let words = [0u64, 1, 2, u64.MAX, u64.MAX - 1, 1 << 63, (1 << 63) - 1]
+    var kept = 0u64
+    for a in words {
+        for b in words {
+            for c in [false, true] {
+                let x = [a, b, a, b]
+                let y = [b, u64.MAX, ~a, b]
+                var sum = [0u64; 4]
+                let over = four(mut sum, x, y, c)
+                let (want, too) = by_hand(x, y, c)
+                if sum != want || over != too { Out.println("four of {a} {b} {c}") }
+                var back = [0u64; 4]
+                let under = four_less(mut back, sum, y, c)
+                if back != x || under != over { Out.println("back from {a} {b} {c}") }
+                var slow = [0u64; 4]
+                if sum_of(mut slow, x, y, c) != over || slow != sum { Out.println("a loop over {a} {b} {c}") }
+                let high = times(mut slow, x, b)
+                kept = (kept ^ high ^ slow[0] ^ slow[3]).rotate_left(7)
+            }
+        }
+    }
+    let (x, c) = i64.MAX.carrying_add(0, true)
+    let (y, d) = i64.MIN.borrowing_sub(-1, true)
+    Out.println("{x} {c} {y} {d} {kept}")
+}

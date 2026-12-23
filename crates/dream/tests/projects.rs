@@ -309,7 +309,8 @@ fn cached_programs_are_byte_identical_to_clean_ones() {
             succeeds(&dir, &["build", "--release", "--target=x86_64-linux", "main.dream", cache, "-o", output]);
             std::fs::read(dir.join(output)).unwrap()
         };
-        let added = format!("fn added_before(x: i64) -> i64 {{ x * 3 + 1 }}\n\n{text}");
+        let (first, rest) = text.split_once('\n').filter(|(l, _)| *l == "@trusted").map_or((String::new(), &text[..]), |(l, r)| (format!("{l}\n"), r));
+        let added = format!("{first}\nfn added_before(x: i64) -> i64 {{ x * 3 + 1 }}\n\n{rest}");
         let build_text = |version: &str, cache: &str, output: &str| {
             std::fs::write(dir.join("main.dream"), version).unwrap();
             build(cache, output)

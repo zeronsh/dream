@@ -1,0 +1,8 @@
+error[E0240]: `Nat` does not implement `Add<Nat>` for generic code
+  --> tests/fail/operator_with_a_service_behind_a_bound.dream:12:13
+   |
+12 |     let c = twice(a)
+   |             ^^^^^
+   = its operator needs `Alloc`: that works where the type is written, but code that only knows the bound `Add<Nat>` does not hand on a service
+
+1 error; `dream explain E0240` tells more

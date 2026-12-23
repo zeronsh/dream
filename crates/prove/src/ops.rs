@@ -1000,7 +1000,7 @@ impl<'p> Ops<'p> {
                 let (w, over) = (self.ar.wrap(i, r), self.ar.not(ok));
                 self.ar.mk(0, 1, &[w, over])
             }
-            (Intrinsic::AddCarry | Intrinsic::SubBorrow, Some(i)) if !i.signed() => {
+            (Intrinsic::AddCarry | Intrinsic::SubBorrow, Some(i)) => {
                 let (zero, one) = (self.ar.int(0), self.ar.int(1));
                 let carried = self.ar.ite(a[2], one, zero);
                 let part = if op == Intrinsic::AddCarry { self.ar.add(a[0], a[1]) } else { self.ar.sub(a[0], a[1]) };

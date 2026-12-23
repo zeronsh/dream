@@ -236,7 +236,7 @@ impl Machine for X64 {
         RegSet(abi::clobbers(conv).bits())
     }
     fn reads_flags(i: &MInst) -> bool {
-        matches!(i.op, Op::TrapIf | Op::Setcc | Op::Cmov | Op::VCmov | Op::Jcc) || i.op == Op::Alu && matches!(i.sub, 2 | 3) || i.op == Op::Ret && i.sub == 3
+        matches!(i.op, Op::TrapIf | Op::Setcc | Op::Cmov | Op::VCmov | Op::Jcc) || matches!(i.op, Op::Alu | Op::MAlu | Op::MAluImm) && matches!(i.sub, 2 | 3) || i.op == Op::Ret && i.sub == 3
     }
     fn writes_flags(i: &MInst) -> bool {
         use Op::*;

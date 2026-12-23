@@ -44,8 +44,9 @@ pub use std.string.String
 pub use std.task.{Cancelled, Channel, Io}
 pub use std.thread
 pub use std.traits.{
-    Add, BitAnd, BitOr, BitXor, Clone, Copy, Default, Div, Eq, From, Mul, Neg, Not, Ord, Ordering,
-    Owned, Release, Rem, Shl, Shr, Sub, max, min
+    Add, AddAssign, BitAnd, BitAndAssign, BitOr, BitOrAssign, BitXor, BitXorAssign, Clone, Copy,
+    Default, Div, DivAssign, Eq, From, Mul, MulAssign, Neg, Not, Ord, Ordering, Owned, Release, Rem,
+    RemAssign, Shl, ShlAssign, Shr, ShrAssign, Sub, SubAssign, max, min
 }
 pub use std.traits.Ordering.{Equal, Greater, Less}
 pub use std.vec.Vec

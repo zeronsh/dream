@@ -229,6 +229,7 @@ impl<'a> Fcx<'a> {
         match self.select(ty, trait_) {
             Sel::Unknown => self.pending.push(Obligation { ty, trait_, span, depth: 0 }),
             Sel::None => self.unsatisfied(ty, trait_, span),
+            Sel::Impl(d, _) if resolve::asks_more(&self.cx.p, d).is_some() => self.unsatisfied(ty, trait_, span),
             _ => {}
         }
     }
@@ -258,6 +259,13 @@ impl<'a> Fcx<'a> {
         let name = self.cx.name(t.def);
         let shown = if args.is_empty() { name.to_string() } else { format!("{name}<{}>", args.iter().map(|a| self.show(*a)).collect::<Vec<_>>().join(", ")) };
         let d = Diag::error("E0240", span, format!("`{}` does not implement `{shown}`", shortened(self.show(ty))));
+        if let Some((im, _)) = resolve::find_impl_in(&self.cx.p, &self.generics.bounds, t.def, ty, args, 0)
+            && let Some(service) = resolve::asks_more(&self.cx.p, im)
+        {
+            let why = format!("its operator needs `{}`: that works where the type is written, but code that only knows the bound `{shown}` does not hand on a service", self.show(service));
+            self.diags.push(Diag::error("E0240", span, format!("`{}` does not implement `{shown}` for generic code", shortened(self.show(ty)))).note(why));
+            return;
+        }
         let stopped = resolve::why_stopped(&self.cx.p, &self.generics.bounds, ty, TraitRef { def: t.def, args });
         let d = match ty.kind() {
             _ if let Some(why) = stopped => d.note(why),
@@ -298,6 +306,10 @@ impl<'a> Fcx<'a> {
                 }
                 match if matches!(ty.kind(), TyKind::Infer(_)) { Sel::Unknown } else { self.select(ty, o.trait_) } {
                     Sel::Unknown => self.pending.push(o),
+                    Sel::Impl(d, _) if resolve::asks_more(&self.cx.p, d).is_some() => {
+                        solved = true;
+                        self.unsatisfied(ty, o.trait_, o.span);
+                    }
                     Sel::None => {
                         solved = true;
                         self.unsatisfied(ty, o.trait_, o.span);

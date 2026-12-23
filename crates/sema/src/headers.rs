@@ -1183,7 +1183,7 @@ impl Cx<'_> {
             }
         }
         let releases = self.p.lang.get("Release") == Some(self.p.defs[want].parent);
-        if !is_service && !releases {
+        if !is_service && !releases && !crate::resolve::is_operator(&self.p, self.p.defs[want].parent) {
             for s in &h.needs {
                 if !w.needs.iter().any(|x| sub(*x) == norm(*s)) {
                     return fail(diags, format!("`{name}` needs `{}`, which its declaration does not list", self.show(*s)));

@@ -944,36 +944,52 @@ impl Isel<'_, X64> {
         if self.needed(v) || !self.single(v) || m.has(Mem::VOLATILE) {
             return false;
         }
-        let Some(Inst::Bin(o, a, b)) = self.def(v) else { return false };
         if self.ty(v) == Type::B1 {
             return false;
         }
-        let o = match o {
-            BinOp::Add => Alu::Add,
-            BinOp::Sub => Alu::Sub,
-            BinOp::And => Alu::And,
-            BinOp::Or => Alu::Or,
-            BinOp::Xor => Alu::Xor,
+        let Def::Inst(i, 0) = self.f.values[v].def else { return false };
+        let (o, a, b, carry) = match self.f.insts[i].op {
+            Inst::Bin(BinOp::Add, a, b) | Inst::Ovf(CkOp::UAdd, a, b) => (Alu::Add, a, b, None),
+            Inst::Bin(BinOp::Sub, a, b) | Inst::Ovf(CkOp::USub, a, b) => (Alu::Sub, a, b, None),
+            Inst::Bin(BinOp::And, a, b) => (Alu::And, a, b, None),
+            Inst::Bin(BinOp::Or, a, b) => (Alu::Or, a, b, None),
+            Inst::Bin(BinOp::Xor, a, b) => (Alu::Xor, a, b, None),
+            Inst::Carry(false, a, b, c) => (Alu::Adc, a, b, Some(c)),
+            Inst::Carry(true, a, b, c) => (Alu::Sbb, a, b, Some(c)),
             _ => return false,
         };
+        let flag = Value(v.0 + 1);
+        let sets_flag = !matches!(self.f.insts[i].op, Inst::Bin(..)) && self.uses[flag.0 as usize] > 0;
+        if sets_flag && !(self.single(flag) && self.needed(flag) && self.def_block(v) == self.cur) || self.done.contains(i.0 as usize) {
+            return false;
+        }
         let same = |s: &Self, x: Value| {
             let Some((i, ..)) = s.load_source(x) else { return false };
             matches!(s.f.insts[i].op, Inst::Load(_, q, qo, qm) if q == p && qo == off && !qm.has(Mem::VOLATILE))
         };
         let (x, y) = if same(self, a) {
             (a, b)
-        } else if o != Alu::Sub && same(self, b) {
+        } else if !matches!(o, Alu::Sub | Alu::Sbb) && same(self, b) {
             (b, a)
         } else {
             return false;
         };
+        let joined = sets_flag && self.joins_carry(flag);
+        self.mark_done(i);
         let k = self.imm32(y);
         let r = if k.is_none() { Some(self.reg(y)) } else { None };
         let am = self.fold_load(x).unwrap();
-        let flags = MInst::READS | MInst::WRITES;
+        if let Some(c) = carry {
+            self.into_carry(c);
+        }
+        let flags = MInst::READS | MInst::WRITES | if carry.is_some() || sets_flag { MInst::FLAGS_USED } else { 0 };
         match r {
             Some(r) => self.push_mem(MInst { sub: o as u8, flags, ..MInst::new(Op::MAlu, size) }, &[], &[Opnd::reg(r)], am),
             None => self.push_mem(MInst { sub: o as u8, imm: k.unwrap(), flags: flags | MInst::HAS_IMM, ..MInst::new(Op::MAluImm, size) }, &[], &[], am),
+        }
+        if sets_flag && !joined {
+            let d = self.reg(flag);
+            self.setcc(Cond::B as u8, d);
         }
         true
     }
