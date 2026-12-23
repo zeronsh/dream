@@ -1,0 +1,431 @@
+@trusted
+
+use std.memory.{inside, owned, ready}
+use std.intrinsics.{addr_of, addr_of_mut, int_to_ptr}
+
+pub struct O {
+    p: ptr<u64>
+    n: usize
+    invariant owned(p, 8) && inside(p, 1) && ready(p, 1)
+}
+
+pub struct Q {
+    p: ptr<u64>
+    n: usize
+    invariant ready(p, n)
+}
+
+pub struct W { o: O, k: usize }
+
+fn drop_one(p: ptr<u64>)
+    needs Alloc
+    requires owned(p, 8) && inside(p, 1)
+{
+    Alloc.free(p.cast<u8>(), 64, 8)
+}
+
+fn eat(move o: O)
+    needs Alloc
+{
+    drop_one(o.p)
+}
+
+fn look(p: ptr<O>) {}
+
+fn see(p: ptr<O>) -> u64
+    requires ready(p, 1)
+{
+    p.peek().p.load()
+}
+
+fn show(p: ptr<Q>) -> u64
+    requires ready(p, 1)
+{
+    let q = p.peek()
+    if q.n > 50 { q.p.add(50).load() } else { 0 }
+}
+
+fn bad1(mut h: O)
+    needs Alloc
+{
+    let p = addr_of_mut(mut h);
+    drop_one(p.load().p)
+}
+
+fn bad2(mut h: O)
+    needs Alloc
+{
+    let p = addr_of_mut(mut h);
+    eat(p.load())
+}
+
+fn bad3(mut h: O)
+    needs Alloc
+{
+    let p = addr_of_mut(mut h);
+    let a = p.load();
+    eat(move a)
+}
+
+fn bad4(mut h: O)
+    needs Alloc
+{
+    drop_one(h.p)
+}
+
+fn bad5(mut h: O, move x: O)
+    needs Alloc
+{
+    h = move x;
+    drop_one(h.p)
+}
+
+fn bad6(mut h: O)
+    needs Alloc
+{
+    let p = addr_of_mut(mut h);
+    let a = p.load()
+}
+
+fn bad7(mut h: O)
+    needs Alloc
+{
+    eat(addr_of_mut(mut h).load())
+}
+
+fn bad8(p: ptr<O>)
+    needs Alloc
+    requires ready(p, 1)
+{
+    eat(p.load());
+    eat(p.load())
+}
+
+fn bad9()
+    needs Alloc
+{
+    let q = Alloc.alloc(64, 8).cast<u64>();
+    q.store(1)
+    var h = O { p: q, n: 1 }
+    let p = addr_of_mut(mut h)
+    eat(p.load())
+    eat(move h)
+}
+
+fn bad10(move h: O)
+    needs Alloc
+{
+    var g = move h
+    let p = addr_of_mut(mut g)
+    eat(p.load())
+    eat(p.load())
+}
+
+fn bad11(mut h: O, mut x: O) { let p = addr_of_mut(mut h); x.p = p.peek().p }
+
+fn bad12(mut h: O)
+    needs Alloc
+{
+    let p = addr_of_mut(mut h);
+    drop_one(p.peek().p)
+}
+
+fn bad13(mut h: O)
+    needs Alloc
+{
+    let p = addr_of_mut(mut h);
+    drop_one(p.load().p)
+}
+
+fn bad14(mut h: O, move x: O)
+    needs Alloc
+{
+    let p = addr_of_mut(mut h);
+    p.store(move x);
+    drop_one(h.p)
+}
+
+fn bad15(mut h: O, move x: O)
+    needs Alloc
+{
+    let p = addr_of_mut(mut h);
+    p.store(move x);
+    let a = p.load();
+    drop_one(h.p)
+}
+
+fn bad16(move h: O, move x: O)
+    needs Alloc
+{
+    var h = move h
+    let p = addr_of_mut(mut h);
+    p.store(move x);
+    let a = p.load();
+    drop_one(h.p);
+    drop_one(a.p)
+}
+
+fn bad17(mut hs: [O], move x: O)
+    needs Alloc
+{
+    if hs.len > 1 { let p = addr_of_mut(mut hs[0]); p.store(move x); drop_one(hs[0].p) }
+}
+
+fn bad18(mut hs: [O], mut x: O) {
+    if hs.len > 1 { let p = addr_of_mut(mut hs[0]); x.p = p.peek().p }
+}
+
+fn bad19(mut h: O)
+    needs Alloc
+{
+    let p = addr_of_mut(mut h);
+    drop_one(h.p)
+}
+
+fn bad20(move x: O)
+    needs Alloc
+{
+    var h = move x
+    let p = addr_of_mut(mut h);
+    drop_one(h.p);
+    drop_one(h.p)
+}
+
+fn bad21(move x: O)
+    needs Alloc
+{
+    var h = move x
+    let p = addr_of_mut(mut h);
+    loop { drop_one(h.p) }
+}
+
+fn bad22(move x: O)
+    needs Alloc
+{
+    var h = move x
+    let p = addr_of_mut(mut h);
+    drop_one(h.p);
+    look(p);
+    drop_one(h.p)
+}
+
+fn bad23(move x: O)
+    needs Alloc
+{
+    var h = move x
+    let p = addr_of_mut(mut h);
+    look(p);
+    drop_one(h.p);
+    drop_one(p.load().p)
+}
+
+fn bad24(move x: O, move y: O)
+    needs Alloc
+{
+    var h = move x
+    var g = move y
+    let p = addr_of_mut(mut h);
+    let q = addr_of_mut(mut g);
+    drop_one(h.p);
+    look(q);
+    drop_one(h.p)
+}
+
+fn bad25(mut h: O) {
+    let p = addr_of_mut(mut h);
+    let old = h.p;
+    h.p = int_to_ptr<u64>(8);
+    let a = p.load();
+    let b = a.p.load();
+    h.p = old
+}
+
+fn bad26(mut h: Q) {
+    let p = addr_of_mut(mut h);
+    let old = h.n;
+    h.n = 100;
+    let a = p.load();
+    let b = a.p.add(50).load();
+    h.n = old
+}
+
+fn bad27(mut h: Q) {
+    let p = addr_of_mut(mut h);
+    let old = h.n;
+    h.n = 100;
+    let b = p.peek().p.add(50).load();
+    h.n = old
+}
+
+fn bad28(mut h: Q) {
+    let p = addr_of_mut(mut h);
+    let old = h.n;
+    h.n = 100;
+    let b = show(p);
+    h.n = old
+}
+
+fn bad29(mut h: Q) { let old = h.n; h.n = 100; let b = show(addr_of_mut(mut h)); h.n = old }
+
+fn bad30(mut h: Q) { let old = h.n; h.n = 100; let b = show(addr_of(h)); h.n = old }
+
+fn bad31(mut h: Q) { let p = addr_of(h); let old = h.n; h.n = 100; let b = show(p); h.n = old }
+
+fn bad32(mut h: O)
+    needs Alloc
+{
+    let p = addr_of(h);
+    let old = h.p;
+    drop_one(old);
+    let z = p.peek().p.load();
+    h.p = Alloc.alloc(64, 8).cast<u64>();
+    h.p.store(1)
+}
+
+fn good1(mut h: Q) { let p = addr_of(h); let b = show(p); }
+
+fn good2(mut h: Q) {
+    h.n = 0;
+    let p = addr_of_mut(mut h);
+    let b = show(p);
+    h.n = 0;
+    let c = show(p)
+}
+
+fn bad33(move x: O)
+    needs Alloc
+{
+    var h = move x
+    var g = O { p: addr_of(h).peek().p, n: 1 }
+    let q = addr_of_mut(mut g)
+    eat(q.load());
+    eat(move h)
+}
+
+fn bad34(move x: O, c: bool)
+    needs Alloc
+{
+    var h = move x
+    let p = addr_of_mut(mut h)
+    if c { drop_one(h.p) }
+    let z = see(p)
+}
+
+fn bad35(move x: O, c: bool)
+    needs Alloc
+{
+    var h = move x
+    let p = addr_of_mut(mut h)
+    if c { drop_one(h.p) }
+    if !c { eat(p.load()) } else { eat(p.load()) }
+}
+
+fn bad36(move x: O, n: usize)
+    needs Alloc
+{
+    var h = move x
+    let p = addr_of_mut(mut h)
+    var i = 0usize
+    while i < n { i += 1; if i == 3 { drop_one(h.p); continue }; let z = see(p) }
+}
+
+fn bad37(move x: W)
+    needs Alloc
+{
+    var h = move x
+    let p = addr_of_mut(mut h.o)
+    drop_one(h.o.p)
+    let z = see(p)
+}
+
+fn bad38(move x: W)
+    needs Alloc
+{
+    var h = move x
+    let p = addr_of_mut(mut h)
+    drop_one(h.o.p)
+    let z = p.peek().o.p.load()
+}
+
+fn bad39(move x: W)
+    needs Alloc
+{
+    var h = move x
+    let p = addr_of_mut(mut h)
+    let a = p.load()
+    h.k = 3
+    drop_one(a.o.p)
+    let z = p.peek().o.p.load()
+}
+
+fn bad40(move x: O)
+    needs Alloc
+{
+    var h = move x
+    let p = addr_of_mut(mut h)
+    let f = || { drop_one(h.p) }
+    f()
+    let z = see(p)
+}
+
+fn bad41(move x: O)
+    needs Alloc
+{
+    var h = move x
+    let p = addr_of_mut(mut h)
+    let f = || { drop_one(h.p) }
+    f();
+    f()
+}
+
+fn bad42(move x: O)
+    needs Alloc
+{
+    var h = move x
+    let p = addr_of_mut(mut h)
+    defer { let z = see(p) }
+    drop_one(h.p)
+}
+
+fn bad43(move x: O, move y: O)
+    needs Alloc
+{
+    var h = move x
+    let p = addr_of_mut(mut h)
+    let old = h.p
+    h = move y
+    drop_one(old)
+    drop_one(old)
+}
+
+fn bad44(move x: O)
+    needs Alloc
+{
+    var h = move x
+    let p = addr_of_mut(mut h)
+    let q = h.p.cast<u8>()
+    Alloc.free(q, 64, 8)
+    let z = see(p)
+}
+
+fn good3(move x: O, n: usize)
+    needs Alloc
+{
+    var h = move x
+    let p = addr_of_mut(mut h)
+    var i = 0usize
+    while i < n { i += 1; let z = see(p) }
+    drop_one(h.p)
+}
+
+fn good4(move x: W)
+    needs Alloc
+{
+    var h = move x
+    let p = addr_of_mut(mut h.o)
+    h.k = 3
+    let z = see(p)
+    eat(p.load())
+}
+
+fn main() {}

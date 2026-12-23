@@ -15,12 +15,28 @@ error[E0714]: `what_is_looked_at_stays_where_it_lies.bad1` needs `owned(ptr_peek
    = `owned(...)` says that the memory was allocated with this size and is not freed yet
    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
 
+error[E0714]: `what_is_looked_at_stays_where_it_lies.bad1` needs `inside(p, 1)`, which is not proven
+  --> tests/fail/what_is_looked_at_stays_where_it_lies.dream:29:9
+   |
+29 |     eat(p.load())
+   |         ^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
 error[E0714]: `what_is_looked_at_stays_where_it_lies.bad1` needs `ready(p, 1)`, which is not proven
   --> tests/fail/what_is_looked_at_stays_where_it_lies.dream:29:9
    |
 29 |     eat(p.load())
    |         ^^^^^^^^
    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_looked_at_stays_where_it_lies.bad2` needs `inside(p, 1)`, which is not proven
+  --> tests/fail/what_is_looked_at_stays_where_it_lies.dream:37:9
+   |
+37 |     eat(p.load())
+   |         ^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
 
 error[E0714]: `what_is_looked_at_stays_where_it_lies.bad2` needs `ready(p, 1)`, which is not proven
@@ -65,12 +81,52 @@ error[E0714]: `what_is_looked_at_stays_where_it_lies.bad4` needs `apart(q, p, 1)
    = `apart(...)` says that the two parts of memory have no place in common
    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
 
+error[E0714]: `what_is_looked_at_stays_where_it_lies.bad4` needs `inside(p, 1)`, which is not proven
+  --> tests/fail/what_is_looked_at_stays_where_it_lies.dream:54:5
+   |
+54 |     q.copy_from(p, 1);
+   |     ^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_looked_at_stays_where_it_lies.bad4` needs `inside(p, 1)`, which is not proven
+  --> tests/fail/what_is_looked_at_stays_where_it_lies.dream:55:9
+   |
+55 |     eat(p.load());
+   |         ^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_looked_at_stays_where_it_lies.bad4` needs `ready(p, 1)`, which is not proven
+  --> tests/fail/what_is_looked_at_stays_where_it_lies.dream:55:9
+   |
+55 |     eat(p.load());
+   |         ^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_looked_at_stays_where_it_lies.bad4` needs `inside(q, 1)`, which is not proven
+  --> tests/fail/what_is_looked_at_stays_where_it_lies.dream:56:9
+   |
+56 |     eat(q.load())
+   |         ^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
 error[E0714]: `what_is_looked_at_stays_where_it_lies.bad4` needs `ready(q, 1)`, which is not proven
   --> tests/fail/what_is_looked_at_stays_where_it_lies.dream:56:9
    |
 56 |     eat(q.load())
    |         ^^^^^^^^
    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_looked_at_stays_where_it_lies.bad5` needs `inside(p, 1)`, which is not proven
+  --> tests/fail/what_is_looked_at_stays_where_it_lies.dream:63:25
+   |
+63 |     for i in 0..n { eat(p.load()) }
+   |                         ^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
 
 error[E0714]: `what_is_looked_at_stays_where_it_lies.bad5` needs `ready(p, 1)`, which is not proven
@@ -89,11 +145,43 @@ error[E0714]: `what_is_looked_at_stays_where_it_lies.bad6` needs `within(p, i / 
    = `within(...)` says that the places of the pointer up to there belong to one object that is alive
    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
 
+error[E0714]: `what_is_looked_at_stays_where_it_lies.bad6` needs `inside(ptr_add(p, i / 2), 1)`, which is not proven
+  --> tests/fail/what_is_looked_at_stays_where_it_lies.dream:70:25
+   |
+70 |     for i in 0..n { eat(p.add(i / 2).load()) }
+   |                         ^^^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
 error[E0714]: `what_is_looked_at_stays_where_it_lies.bad6` needs `ready(ptr_add(p, i / 2), 1)`, which is not proven
   --> tests/fail/what_is_looked_at_stays_where_it_lies.dream:70:25
    |
 70 |     for i in 0..n { eat(p.add(i / 2).load()) }
    |                         ^^^^^^^^^^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_looked_at_stays_where_it_lies.bad7` needs `inside(p, 1)`, which is not proven
+  --> tests/fail/what_is_looked_at_stays_where_it_lies.dream:77:13
+   |
+77 |     let a = p.load();
+   |             ^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_looked_at_stays_where_it_lies.bad7` needs `inside(p, 1)`, which is not proven
+  --> tests/fail/what_is_looked_at_stays_where_it_lies.dream:78:13
+   |
+78 |     let b = p.load();
+   |             ^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_looked_at_stays_where_it_lies.bad7` needs `ready(p, 1)`, which is not proven
+  --> tests/fail/what_is_looked_at_stays_where_it_lies.dream:78:13
+   |
+78 |     let b = p.load();
+   |             ^^^^^^^^
    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
 
@@ -160,4 +248,4 @@ error[E0714]: `what_is_looked_at_stays_where_it_lies.bad13` needs `ready(p, 1)`,
     = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
     = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
 
-19 errors; `dream explain E0714` tells more
+30 errors; `dream explain E0714` tells more

@@ -70,10 +70,22 @@ pub struct Shown {
     pub ty: Ty,
     pub at: T,
     pub may_be_gone: bool,
+    pub broken: bool,
+    pub unsettled: bool,
+}
+
+#[derive(Clone, Copy)]
+pub struct Whole {
+    pub of: Ty,
+    pub memory: T,
+    pub node: u32,
+    pub surely: bool,
 }
 
 pub struct Exec<'a, 'p> {
+    pub whole: FxHashMap<T, Vec<Whole>>,
     pub shown: Vec<Shown>,
+    pub heads: FxHashMap<T, T>,
     pub pointed_at: Option<(DefId, dream_base::hash::FxHashSet<LocalId>)>,
     pub owners: Option<(DefId, dream_base::hash::FxHashSet<ExprId>, bool)>,
     pub o: &'a mut Ops<'p>,
@@ -170,6 +182,8 @@ impl<'a, 'p> Exec<'a, 'p> {
             guarded,
             gives: false,
             shown: vec![],
+            heads: FxHashMap::default(),
+            whole: FxHashMap::default(),
             pointed_at: None,
             owners: None,
             runs_with: ExprId::NONE,
@@ -453,6 +467,8 @@ impl<'a, 'p> Exec<'a, 'p> {
         let mut locals: Vec<LocalId> = last.delta.iter().chain(exits.iter().flat_map(|e| &e.delta)).map(|d| d.0).collect();
         locals.sort();
         locals.dedup();
+        let slot = self.memory_slot();
+        let mut whole = vec![];
         for l in locals {
             let old = self.fr.env[l.0 as usize];
             let of = |e: &Exit| e.delta.iter().find(|d| d.0 == l).map_or(old, |d| d.1);
@@ -467,6 +483,11 @@ impl<'a, 'p> Exec<'a, 'p> {
                     self.o.choose(e.cond, x, v)
                 };
             }
+            if l < slot && self.o.memory.on {
+                let left = |e: &Exit| e.delta.iter().find(|d| d.0 == slot).map_or(self.fr.env[slot.0 as usize], |d| d.1);
+                let all: Vec<(T, u32, T)> = exits.iter().chain([&last]).map(|e| (of(e), e.at, left(e))).collect();
+                whole.extend(self.whole_in_all(l, &all).map(|surely| (l, v, surely)));
+            }
             if v != old {
                 self.fr.set(l, v);
             }
@@ -479,6 +500,9 @@ impl<'a, 'p> Exec<'a, 'p> {
         }
         self.goes_on_at(if plain { base } else { last.at });
         self.sync_memory();
+        for (l, v, surely) in whole {
+            self.is_whole(v, self.fr.local_ty(l), surely);
+        }
         last.value
     }
     fn stepped(&mut self, place: &Place, v: T, t: Ty, span: Span) -> T {
@@ -625,6 +649,7 @@ impl<'a, 'p> Exec<'a, 'p> {
             self.contents_change();
         }
         self.lies_there_again(p);
+        self.unsettles(p);
         self.flush();
         if self.guarded {
             self.keep_views(p, at);
@@ -1938,11 +1963,12 @@ impl<'a, 'p> Exec<'a, 'p> {
             self.havoc(l, c, &from);
             self.trust_local(l);
         }
+        self.settles();
         self.memory_elsewhere();
         self.contents_go();
         let first = T(self.o.ar.len() as u32);
         if self.o.memory.on && cl.kind != FnKind::Once {
-            self.memory_in_a_loop(cl.body);
+            self.memory_in_a_loop(cl.body, first);
             cl.captures.iter().filter(|x| x.mode == Mode::Mut).for_each(|x| self.trust_local(x.local));
         }
         for p in &cl.params {
@@ -2089,6 +2115,7 @@ impl<'a, 'p> Exec<'a, 'p> {
             let (used, looked) = self.captured_by(&given);
             passed.extend(used);
             given.truncate(args.len());
+            self.settles();
             self.looks_beside(&passed);
             for s in &stated {
                 if s.requires {
@@ -2675,6 +2702,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                 self.passing(|x| x.owe_local(cell.local, x.fr.body.exprs[e].span, When::Passed));
             }
         }
+        self.settles();
         let before = self.at;
         let entry: Vec<T> = cells.iter().map(|c| self.cell(c.0)).collect();
         self.at = self.tree.push(self.at, NodeKind::Head(index as u32));
@@ -2704,7 +2732,7 @@ impl<'a, 'p> Exec<'a, 'p> {
         }
         self.flush();
         if self.o.memory.on {
-            self.memory_in_a_loop(e);
+            self.memory_in_a_loop(e, first);
             for (cell, ..) in &cells {
                 self.trust_local(cell.local);
             }

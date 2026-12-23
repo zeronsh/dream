@@ -1,0 +1,443 @@
+error[E0714]: `a_value_broken_by_hand.bad1` needs `O keeps `owned(p, 8) && inside(p, 1) && ready(p, 1)` when left`, which is not proven
+  --> tests/fail/a_value_broken_by_hand.dream:50:1
+   |
+50 | {
+   | ^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad2` needs `O keeps `owned(p, 8) && inside(p, 1) && ready(p, 1)` when left`, which is not proven
+  --> tests/fail/a_value_broken_by_hand.dream:57:1
+   |
+57 | {
+   | ^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad3` needs `O keeps `owned(p, 8) && inside(p, 1) && ready(p, 1)` when left`, which is not proven
+  --> tests/fail/a_value_broken_by_hand.dream:64:1
+   |
+64 | {
+   | ^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad4` needs `O keeps `owned(p, 8) && inside(p, 1) && ready(p, 1)` when left`, which is not proven
+  --> tests/fail/a_value_broken_by_hand.dream:72:1
+   |
+72 | {
+   | ^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad5` needs `O keeps `owned(p, 8) && inside(p, 1) && ready(p, 1)` when left`, which is not proven
+  --> tests/fail/a_value_broken_by_hand.dream:78:1
+   |
+78 | {
+   | ^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad6` needs `O keeps `owned(p, 8) && inside(p, 1) && ready(p, 1)` when left`, which is not proven
+  --> tests/fail/a_value_broken_by_hand.dream:85:1
+   |
+85 | {
+   | ^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad7` needs `O keeps `owned(p, 8) && inside(p, 1) && ready(p, 1)` when left`, which is not proven
+  --> tests/fail/a_value_broken_by_hand.dream:92:1
+   |
+92 | {
+   | ^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad8` needs `inside(p, 1)`, which is not proven
+   --> tests/fail/a_value_broken_by_hand.dream:100:9
+    |
+100 |     eat(p.load());
+    |         ^^^^^^^^
+    = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad8` needs `inside(p, 1)`, which is not proven
+   --> tests/fail/a_value_broken_by_hand.dream:101:9
+    |
+101 |     eat(p.load())
+    |         ^^^^^^^^
+    = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad8` needs `ready(p, 1)`, which is not proven
+   --> tests/fail/a_value_broken_by_hand.dream:101:9
+    |
+101 |     eat(p.load())
+    |         ^^^^^^^^
+    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad9` needs `O keeps `owned(p, 8) && inside(p, 1) && ready(p, 1)` when passed`, which is not proven
+   --> tests/fail/a_value_broken_by_hand.dream:112:14
+    |
+112 |     eat(move h)
+    |              ^
+    = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+    = `owned(...)` says that the memory was allocated with this size and is not freed yet
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad10` needs `ready(p, 1)`, which is not proven
+   --> tests/fail/a_value_broken_by_hand.dream:121:9
+    |
+121 |     eat(p.load())
+    |         ^^^^^^^^
+    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad11` needs `O keeps `owned(p, 8) && inside(p, 1) && ready(p, 1)` when left`, which is not proven
+   --> tests/fail/a_value_broken_by_hand.dream:124:30
+    |
+124 | fn bad11(mut h: O, mut x: O) { let p = addr_of_mut(mut h); x.p = p.peek().p }
+    |                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+    = `owned(...)` says that the memory was allocated with this size and is not freed yet
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad12` needs `owned(ptr_peek(p).p, 8) && inside(ptr_peek(p).p, 1)`, which is not proven
+   --> tests/fail/a_value_broken_by_hand.dream:130:5
+    |
+130 |     drop_one(p.peek().p)
+    |     ^^^^^^^^^^^^^^^^^^^^
+    = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+    = `owned(...)` says that the memory was allocated with this size and is not freed yet
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad13` needs `O keeps `owned(p, 8) && inside(p, 1) && ready(p, 1)` when left`, which is not proven
+   --> tests/fail/a_value_broken_by_hand.dream:135:1
+    |
+135 | {
+    | ^
+    = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+    = `owned(...)` says that the memory was allocated with this size and is not freed yet
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad14` needs `O keeps `owned(p, 8) && inside(p, 1) && ready(p, 1)` when left`, which is not proven
+   --> tests/fail/a_value_broken_by_hand.dream:142:1
+    |
+142 | {
+    | ^
+    = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+    = `owned(...)` says that the memory was allocated with this size and is not freed yet
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad15` needs `O keeps `owned(p, 8) && inside(p, 1) && ready(p, 1)` when left`, which is not proven
+   --> tests/fail/a_value_broken_by_hand.dream:150:1
+    |
+150 | {
+    | ^
+    = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+    = `owned(...)` says that the memory was allocated with this size and is not freed yet
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad15` needs `owned(h.p, 8) && inside(h.p, 1)`, which is not proven
+   --> tests/fail/a_value_broken_by_hand.dream:154:5
+    |
+154 |     drop_one(h.p)
+    |     ^^^^^^^^^^^^^
+    = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+    = `owned(...)` says that the memory was allocated with this size and is not freed yet
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad16` needs `owned(h.p, 8) && inside(h.p, 1)`, which is not proven
+   --> tests/fail/a_value_broken_by_hand.dream:164:5
+    |
+164 |     drop_one(h.p);
+    |     ^^^^^^^^^^^^^
+    = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+    = `owned(...)` says that the memory was allocated with this size and is not freed yet
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad17` needs `owned(hs[0].p, 8) && inside(hs[0].p, 1)`, which is not proven
+   --> tests/fail/a_value_broken_by_hand.dream:171:70
+    |
+171 |     if hs.len > 1 { let p = addr_of_mut(mut hs[0]); p.store(move x); drop_one(hs[0].p) }
+    |                                                                      ^^^^^^^^^^^^^^^^^
+    = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+    = `owned(...)` says that the memory was allocated with this size and is not freed yet
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad18` needs `O keeps `owned(p, 8) && inside(p, 1) && ready(p, 1)` when left`, which is not proven
+   --> tests/fail/a_value_broken_by_hand.dream:174:33
+    |
+174 | fn bad18(mut hs: [O], mut x: O) {
+    |                                 ^
+    = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+    = `owned(...)` says that the memory was allocated with this size and is not freed yet
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad19` needs `O keeps `owned(p, 8) && inside(p, 1) && ready(p, 1)` when left`, which is not proven
+   --> tests/fail/a_value_broken_by_hand.dream:180:1
+    |
+180 | {
+    | ^
+    = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+    = `owned(...)` says that the memory was allocated with this size and is not freed yet
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad20` needs `owned(h.p, 8) && inside(h.p, 1)`, which is not proven
+   --> tests/fail/a_value_broken_by_hand.dream:191:5
+    |
+191 |     drop_one(h.p)
+    |     ^^^^^^^^^^^^^
+    = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+    = `owned(...)` says that the memory was allocated with this size and is not freed yet
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad21` needs ``h` is whole again in the next turn of this loop`, which is not proven
+   --> tests/fail/a_value_broken_by_hand.dream:199:5
+    |
+199 |     loop { drop_one(h.p) }
+    |     ^^^^^^^^^^^^^^^^^^^^^^
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad22` needs `owned(h.p, 8) && inside(h.p, 1)`, which is not proven
+   --> tests/fail/a_value_broken_by_hand.dream:209:5
+    |
+209 |     drop_one(h.p)
+    |     ^^^^^^^^^^^^^
+    = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+    = `owned(...)` says that the memory was allocated with this size and is not freed yet
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad23` needs `ready(p, 1)`, which is not proven
+   --> tests/fail/a_value_broken_by_hand.dream:219:14
+    |
+219 |     drop_one(p.load().p)
+    |              ^^^^^^^^
+    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad24` needs `owned(h.p, 8) && inside(h.p, 1)`, which is not proven
+   --> tests/fail/a_value_broken_by_hand.dream:231:5
+    |
+231 |     drop_one(h.p)
+    |     ^^^^^^^^^^^^^
+    = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+    = `owned(...)` says that the memory was allocated with this size and is not freed yet
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad25` needs `ready(p, 1)`, which is not proven
+   --> tests/fail/a_value_broken_by_hand.dream:238:13
+    |
+238 |     let a = p.load();
+    |             ^^^^^^^^
+    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad26` needs `ready(p, 1)`, which is not proven
+   --> tests/fail/a_value_broken_by_hand.dream:247:13
+    |
+247 |     let a = p.load();
+    |             ^^^^^^^^
+    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad26` needs `within(a.p, 50)`, which is not proven
+   --> tests/fail/a_value_broken_by_hand.dream:248:13
+    |
+248 |     let b = a.p.add(50).load();
+    |             ^^^^^^^^^^^
+    = `within(...)` says that the places of the pointer up to there belong to one object that is alive
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad26` needs `ready(ptr_add(a.p, 50), 1)`, which is not proven
+   --> tests/fail/a_value_broken_by_hand.dream:248:13
+    |
+248 |     let b = a.p.add(50).load();
+    |             ^^^^^^^^^^^^^^^^^^
+    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad27` needs `ready(p, 1)`, which is not proven
+   --> tests/fail/a_value_broken_by_hand.dream:256:13
+    |
+256 |     let b = p.peek().p.add(50).load();
+    |             ^^^^^^^^
+    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad27` needs `within(ptr_peek(p).p, 50)`, which is not proven
+   --> tests/fail/a_value_broken_by_hand.dream:256:13
+    |
+256 |     let b = p.peek().p.add(50).load();
+    |             ^^^^^^^^^^^^^^^^^^
+    = `within(...)` says that the places of the pointer up to there belong to one object that is alive
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad27` needs `ready(ptr_add(ptr_peek(p).p, 50), 1)`, which is not proven
+   --> tests/fail/a_value_broken_by_hand.dream:256:13
+    |
+256 |     let b = p.peek().p.add(50).load();
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^
+    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad28` needs `ready(p, 1)`, which is not proven
+   --> tests/fail/a_value_broken_by_hand.dream:264:13
+    |
+264 |     let b = show(p);
+    |             ^^^^^^^
+    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad29` needs `ready(addr_of(h), 1)`, which is not proven
+   --> tests/fail/a_value_broken_by_hand.dream:268:56
+    |
+268 | fn bad29(mut h: Q) { let old = h.n; h.n = 100; let b = show(addr_of_mut(mut h)); h.n = old }
+    |                                                        ^^^^^^^^^^^^^^^^^^^^^^^^
+    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad30` needs `ready(addr_of(h), 1)`, which is not proven
+   --> tests/fail/a_value_broken_by_hand.dream:270:56
+    |
+270 | fn bad30(mut h: Q) { let old = h.n; h.n = 100; let b = show(addr_of(h)); h.n = old }
+    |                                                        ^^^^^^^^^^^^^^^^
+    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad31` needs `ready(p, 1)`, which is not proven
+   --> tests/fail/a_value_broken_by_hand.dream:272:76
+    |
+272 | fn bad31(mut h: Q) { let p = addr_of(h); let old = h.n; h.n = 100; let b = show(p); h.n = old }
+    |                                                                            ^^^^^^^
+    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad32` needs `ready(p, 1)`, which is not proven
+   --> tests/fail/a_value_broken_by_hand.dream:280:13
+    |
+280 |     let z = p.peek().p.load();
+    |             ^^^^^^^^
+    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad33` needs `O keeps `owned(p, 8) && inside(p, 1) && ready(p, 1)` when built`, which is not proven
+   --> tests/fail/a_value_broken_by_hand.dream:299:13
+    |
+299 |     var g = O { p: addr_of(h).peek().p, n: 1 }
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+    = `owned(...)` says that the memory was allocated with this size and is not freed yet
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad34` needs `ready(p, 1)`, which is not proven
+   --> tests/fail/a_value_broken_by_hand.dream:311:13
+    |
+311 |     let z = see(p)
+    |             ^^^^^^
+    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad35` needs `ready(p, 1)`, which is not proven
+   --> tests/fail/a_value_broken_by_hand.dream:320:40
+    |
+320 |     if !c { eat(p.load()) } else { eat(p.load()) }
+    |                                        ^^^^^^^^
+    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad36` needs ``h` is whole again in the next turn of this loop`, which is not proven
+   --> tests/fail/a_value_broken_by_hand.dream:329:5
+    |
+329 |     while i < n { i += 1; if i == 3 { drop_one(h.p); continue }; let z = see(p) }
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad37` needs `ready(p, 1)`, which is not proven
+   --> tests/fail/a_value_broken_by_hand.dream:338:13
+    |
+338 |     let z = see(p)
+    |             ^^^^^^
+    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad38` needs `ready(p, 1)`, which is not proven
+   --> tests/fail/a_value_broken_by_hand.dream:347:13
+    |
+347 |     let z = p.peek().o.p.load()
+    |             ^^^^^^^^
+    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad39` needs `ready(p, 1)`, which is not proven
+   --> tests/fail/a_value_broken_by_hand.dream:358:13
+    |
+358 |     let z = p.peek().o.p.load()
+    |             ^^^^^^^^
+    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad40` needs ``h` is whole again in the next run of this closure`, which is not proven
+   --> tests/fail/a_value_broken_by_hand.dream:366:16
+    |
+366 |     let f = || { drop_one(h.p) }
+    |                ^^^^^^^^^^^^^^^^^
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad41` needs ``h` is whole again in the next run of this closure`, which is not proven
+   --> tests/fail/a_value_broken_by_hand.dream:376:16
+    |
+376 |     let f = || { drop_one(h.p) }
+    |                ^^^^^^^^^^^^^^^^^
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad42` needs `ready(p, 1)`, which is not proven
+   --> tests/fail/a_value_broken_by_hand.dream:386:21
+    |
+386 |     defer { let z = see(p) }
+    |                     ^^^^^^
+    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad43` needs `owned(old, 8) && inside(old, 1)`, which is not proven
+   --> tests/fail/a_value_broken_by_hand.dream:398:5
+    |
+398 |     drop_one(old)
+    |     ^^^^^^^^^^^^^
+    = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+    = `owned(...)` says that the memory was allocated with this size and is not freed yet
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_value_broken_by_hand.bad44` needs `ready(p, 1)`, which is not proven
+   --> tests/fail/a_value_broken_by_hand.dream:408:13
+    |
+408 |     let z = see(p)
+    |             ^^^^^^
+    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+51 errors; `dream explain E0714` tells more
