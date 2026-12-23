@@ -1,0 +1,77 @@
+use order.Row
+use std.mem.replace
+
+const PAGE: usize = 64
+
+struct Page<T> {
+    cells: Vec<T?>
+    free: u64
+    next: u32
+    is_listed: bool
+    lives: [u8; 64]
+}
+
+pub struct Items<T> {
+    pages: Vec<Page<T>>
+    open: u32
+}
+
+impl<T> Items<T> {
+    pub fn new() -> Items<T> { Items { pages: [], open: 0 } }
+    pub fn add(mut self, move item: T) -> Row
+        needs Alloc
+    {
+        if self.open == 0 {
+            let first = self.pages.len == 0
+            self.pages.push(Page { cells: [], free: if first { ~1u64 } else { ~0u64 }, next: 0, is_listed: true, lives: [0; 64] })
+            self.open = self.pages.len as u32
+        }
+        let page = self.open as usize - 1
+        if self.pages[page].cells.len == 0 {
+            self.pages[page].cells = Vec.with_capacity(PAGE)
+            for _ in 0..PAGE { self.pages[page].cells.push(None) }
+        }
+        let at = self.pages[page].free.trailing_zeros() as usize
+        self.pages[page].cells[at] = Some(move item)
+        let left = self.pages[page].free & (self.pages[page].free - 1)
+        self.pages[page].free = left
+        if left == 0 {
+            self.open = self.pages[page].next
+            self.pages[page].is_listed = false
+        }
+        Row.new(page * PAGE + at, self.pages[page].lives[at])
+    }
+    @inline
+    pub fn get(self, row: Row) -> view T? from self {
+        let page = row.slot() / PAGE
+        if page >= self.pages.len { return None }
+        let page = self.pages[page]
+        let at = row.slot() % PAGE
+        if at >= page.cells.len || page.lives[at] != row.life() { return None }
+        if page.cells[at] is Some(item) { Some(item) } else { None }
+    }
+    pub fn change<R>(mut self, row: Row, body: once fn(mut T) -> R) -> R? {
+        if self.get(row) is None { return None }
+        match mut self.pages[row.slot() / PAGE].cells[row.slot() % PAGE] {
+            Some(mut item) => Some(body(mut item))
+            None => None
+        }
+    }
+    pub fn take(mut self, row: Row) -> T? {
+        if self.get(row) is None { return None }
+        let (page, at) = (row.slot() / PAGE, row.slot() % PAGE)
+        let item = replace(mut self.pages[page].cells[at], None)
+        let life = self.pages[page].lives[at]
+        if life < 255 {
+            self.pages[page].lives[at] = life + 1
+            self.pages[page].free |= 1u64 << at
+        }
+        if self.pages[page].cells.iter().all(|cell| cell is None) { self.pages[page].cells = [] }
+        if self.pages[page].free != 0 && !self.pages[page].is_listed {
+            self.pages[page].is_listed = true
+            self.pages[page].next = self.open
+            self.open = page as u32 + 1
+        }
+        item
+    }
+}

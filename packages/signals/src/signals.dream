@@ -1,6 +1,6 @@
 @trusted
 
-use std.intrinsics.{addr_of, align_of, dispose, owns_memory, size_of}
+use std.intrinsics.{align_of, cycle_count, dispose, owns_memory, size_of}
 use std.hash.{Hash, hash_of}
 use std.map.Set
 use std.memory.{aligned, inside, ready}
@@ -35,6 +35,7 @@ const BURIED: u32 = 2
 struct Core {
     keeps: [Vec<u8>; 0]
     scratch: usize
+    graph: u64
     observer: u32
     now: u32
     scope: u32
@@ -150,34 +151,19 @@ pub struct Graph<W> {
     pub world: W
 }
 
-@exclusive
-pub struct Signal<T> {
-    slot: ptr<T>
+struct Id {
+    graph: u64
+    at: u32
     key: u32
 }
-impl<T> Copy for Signal<T> {}
 
-@exclusive
-pub struct Memo<T> {
-    slot: ptr<T>
-    key: u32
-}
-impl<T> Copy for Memo<T> {}
-
-@exclusive
-pub struct Read<T> {
-    slot: ptr<T>
-    key: u32
+pub struct Signal<T: Owned> { id: Id }
+pub struct Memo<T: Owned> { id: Id }
+pub struct Read<T: Owned> {
+    id: Id
     is_memo: bool
 }
-impl<T> Copy for Read<T> {}
-
-@exclusive
-pub struct Area {
-    slot: ptr<u8>
-    key: u32
-}
-impl Copy for Area {}
+pub struct Area { id: Id }
 
 @ordered
 struct Topics {
@@ -194,17 +180,15 @@ struct Topic {
     hash: u64
 }
 
-pub struct Choice<K> {
+pub struct Choice<K: Owned> {
     chosen: Signal<K>
     topics: Signal<Topics>
 }
-impl<K> Copy for Choice<K> {}
 
-pub struct Marks<K> {
+pub struct Marks<K: Owned> {
     marked: Signal<Set<K>>
     topics: Signal<Topics>
 }
-impl<K> Copy for Marks<K> {}
 
 @inline
 fn up(n: u32, to: u32) -> u32 { (n +% to -% 1) & ~(to -% 1) }
@@ -224,6 +208,11 @@ fn granules_of(class: usize) -> usize {
     if class < 4 { return class + 1 }
     let top = (class - 4) / 2 + 2
     (3 + (class - 4) % 2) << (top - 1)
+}
+
+fn mix(n: u64) -> u64 {
+    let once = (n ^ n >> 32) *% 0xd6e8feb86659fd93
+    once ^ once >> 32
 }
 
 @cold
@@ -275,23 +264,16 @@ impl Base {
     @inline
     fn scope_of(self, offset: u32) -> u32 { self.mark(offset).peek().scope & ~LEFT }
     @inline
-    fn holds<T>(self, slot: ptr<T>, key: u32) -> bool {
-        let offset = slot.address() -% self.core.address()
-        offset < self.hot().peek().top as usize && self.key(offset as u32) == key
-    }
+    fn id(self, at: u32) -> Id { Id { graph: self.hot().peek().graph, at, key: self.key(at) } }
     @inline
-    fn found<T>(self, slot: ptr<T>, key: u32) -> u32 {
-        let offset = slot.address() -% self.core.address()
-        if offset >= self.hot().peek().top as usize { astray() }
-        if self.key(offset as u32) != key { outlived() }
-        offset as u32
+    fn holds(self, id: Id) -> bool { id.graph == self.hot().peek().graph && self.key(id.at) == id.key }
+    @inline
+    fn found(self, id: Id) -> u32 {
+        if id.graph != self.hot().peek().graph { astray() }
+        if self.key(id.at) != id.key { outlived() }
+        id.at
     }
-
-    fn lives<T>(self, slot: ptr<T>, key: u32) -> bool {
-        if !self.holds(slot, key) { return false }
-        let scope = self.scope_of((slot.address() -% self.core.address()) as u32)
-        self.at<Scope>(scope).peek().flags & ENDED == 0
-    }
+    fn lives(self, id: Id) -> bool { self.holds(id) && self.at<Scope>(self.scope_of(id.at)).peek().flags & ENDED == 0 }
 
     fn take(self, granules: u32, scope: u32) -> (u32, u32) {
         let (class, count) = class_of(granules)
@@ -821,82 +803,74 @@ const STEP: u32 = 32
 const BODY: usize = 40
 
 pub trait Source: Copy {
-    type Value
-    fn slot<W>(self, g: Graph<W>) -> ptr<Self.Value>
-        ensures ready(result, 1)
-    fn peeked<W>(self, g: Graph<W>) -> ptr<Self.Value>
-        ensures ready(result, 1)
+    type Value: Owned
+    fn slot<W>(self, g: Graph<W>) -> u32
+    fn peeked<W>(self, g: Graph<W>) -> u32
     fn node<W>(self, g: Graph<W>) -> u32
     fn is_alive<W>(self, g: Graph<W>) -> bool
 }
 
 @inline
-fn signal_slot<W, T>(g: Graph<W>, slot: ptr<T>, key: u32) -> ptr<T>
-    ensures ready(result, 1)
-{
-    let value = g.base.found(slot, key)
+fn signal_slot<W, T>(g: Graph<W>, id: Id) -> u32 {
+    let value = g.base.found(id)
     if g.base.hot().peek().observer != 0 { g.base.track(value -% value_at<T>(4)) }
-    at<T>(g.base.core, value)
+    value
 }
 @inline
-fn memo_slot<W, T>(g: Graph<W>, slot: ptr<T>, key: u32, is_tracked: bool) -> ptr<T>
-    ensures ready(result, 1)
-{
-    let value = g.base.found(slot, key)
+fn memo_slot<W, T>(g: Graph<W>, id: Id, is_tracked: bool) -> u32 {
+    let value = g.base.found(id)
     let me = value -% value_at<T>(BODY)
     if g.base.at<Comp>(me).peek().flags & (STATE | RUNNING) != 0 { g.renew(me) }
     if is_tracked && g.base.hot().peek().observer != 0 { g.base.track(me | MEMO) }
-    at<T>(g.base.core, value)
+    value
 }
 
-impl<T> Source for Signal<T> {
+impl<T: Owned> Source for Signal<T> {
     type Value = T
     @inline
-    fn slot<W>(self, g: Graph<W>) -> ptr<T> { signal_slot(g, self.slot, self.key) }
+    fn slot<W>(self, g: Graph<W>) -> u32 { signal_slot<W, T>(g, self.id) }
     @inline
-    fn peeked<W>(self, g: Graph<W>) -> ptr<T> { at<T>(g.base.core, g.base.found(self.slot, self.key)) }
-    fn node<W>(self, g: Graph<W>) -> u32 { g.base.found(self.slot, self.key) - value_at<T>(4) }
-    fn is_alive<W>(self, g: Graph<W>) -> bool { g.base.lives(self.slot, self.key) }
+    fn peeked<W>(self, g: Graph<W>) -> u32 { g.base.found(self.id) }
+    fn node<W>(self, g: Graph<W>) -> u32 { g.base.found(self.id) - value_at<T>(4) }
+    fn is_alive<W>(self, g: Graph<W>) -> bool { g.base.lives(self.id) }
 }
-impl<T> Source for Memo<T> {
+impl<T: Owned> Source for Memo<T> {
     type Value = T
     @inline
-    fn slot<W>(self, g: Graph<W>) -> ptr<T> { memo_slot(g, self.slot, self.key, true) }
+    fn slot<W>(self, g: Graph<W>) -> u32 { memo_slot<W, T>(g, self.id, true) }
     @inline
-    fn peeked<W>(self, g: Graph<W>) -> ptr<T> { memo_slot(g, self.slot, self.key, false) }
+    fn peeked<W>(self, g: Graph<W>) -> u32 { memo_slot<W, T>(g, self.id, false) }
     fn node<W>(self, g: Graph<W>) -> u32 {
-        (g.base.found(self.slot, self.key) - value_at<T>(BODY)) | MEMO
+        (g.base.found(self.id) - value_at<T>(BODY)) | MEMO
     }
-    fn is_alive<W>(self, g: Graph<W>) -> bool { g.base.lives(self.slot, self.key) }
+    fn is_alive<W>(self, g: Graph<W>) -> bool { g.base.lives(self.id) }
 }
-impl<T> Source for Read<T> {
+impl<T: Owned> Source for Read<T> {
     type Value = T
-    fn slot<W>(self, g: Graph<W>) -> ptr<T> {
-        if self.is_memo { return memo_slot(g, self.slot, self.key, true) }
-        signal_slot(g, self.slot, self.key)
+    fn slot<W>(self, g: Graph<W>) -> u32 {
+        if self.is_memo { memo_slot<W, T>(g, self.id, true) } else { signal_slot<W, T>(g, self.id) }
     }
-    fn peeked<W>(self, g: Graph<W>) -> ptr<T> {
-        if self.is_memo { return memo_slot(g, self.slot, self.key, false) }
-        at<T>(g.base.core, g.base.found(self.slot, self.key))
+    fn peeked<W>(self, g: Graph<W>) -> u32 {
+        if self.is_memo { memo_slot<W, T>(g, self.id, false) } else { g.base.found(self.id) }
     }
     fn node<W>(self, g: Graph<W>) -> u32 {
-        let value = g.base.found(self.slot, self.key)
+        let value = g.base.found(self.id)
         if self.is_memo { (value - value_at<T>(BODY)) | MEMO } else { value - value_at<T>(4) }
     }
-    fn is_alive<W>(self, g: Graph<W>) -> bool { g.base.lives(self.slot, self.key) }
+    fn is_alive<W>(self, g: Graph<W>) -> bool { g.base.lives(self.id) }
 }
 
-impl<T> Signal<T> {
-    pub fn read(self) -> Read<T> { Read { slot: self.slot, key: self.key, is_memo: false } }
+impl<T: Owned> Signal<T> {
+    pub fn read(self) -> Read<T> { Read { id: self.id, is_memo: false } }
 }
-impl<K> Choice<K> {
+impl<K: Owned> Choice<K> {
     pub fn now(self) -> Read<K> { self.chosen.read() }
 }
-impl<K> Marks<K> {
+impl<K: Owned> Marks<K> {
     pub fn all(self) -> Read<Set<K>> { self.marked.read() }
 }
-impl<T> Memo<T> {
-    pub fn read(self) -> Read<T> { Read { slot: self.slot, key: self.key, is_memo: true } }
+impl<T: Owned> Memo<T> {
+    pub fn read(self) -> Read<T> { Read { id: self.id, is_memo: true } }
 }
 
 @inline
@@ -924,6 +898,19 @@ fn recompute<W, T: Eq, F: move fn(Graph<W>) -> T, const OWNS: bool>(g: Graph<W>,
     let subs = base.at<Comp>(me).peek().subs & ~HELD
     if subs != 0 { base.tell_changed(subs) }
 }
+fn refold<W, T, F: move fn(Graph<W>, mut T) -> bool>(g: Graph<W>, me: u32) {
+    let base = g.base
+    let flags = base.at<Comp>(me).peek().flags
+    let observer = base.hot().peek().observer
+    base.at<Comp>(me).place().flags = flags & ~STATE | RUNNING
+    g.begin(me)
+    let is_new = (base.at<F>(me +% after_value<T, F>()).peek())(g, mut base.at<T>(me +% value_at<T>(BODY)).place())
+    base.hot().place().observer = observer
+    g.end(me)
+    base.at<Comp>(me).place().flags = flags & ~STATE | if is_new { CHANGED } else { 0 }
+    let subs = base.at<Comp>(me).peek().subs & ~HELD
+    if is_new && subs != 0 { base.tell_changed(subs) }
+}
 fn run_effect<W, F: move fn(mut Graph<W>)>(mut g: Graph<W>, me: u32) {
     (g.base.at<F>(me +% up(BODY as u32, align_of<F>() as u32)).peek())(mut g)
 }
@@ -947,6 +934,7 @@ impl<W> Graph<W> {
         core.store(Core {
             keeps: [],
             scratch: 0,
+            graph: mix(cycle_count() ^ core.address() as u64),
             observer: 0,
             now: 0,
             scope: 0,
@@ -978,9 +966,9 @@ impl<W> Graph<W> {
     }
 
     @inline
-    pub fn get<S: Source>(self, source: S) -> view S.Value { source.slot(self).peek() }
+    pub fn get<S: Source>(self, source: S) -> view S.Value from self { self.base.at<S.Value>(source.slot(self)).peek() }
     @inline
-    pub fn peek<S: Source>(self, source: S) -> view S.Value { source.peeked(self).peek() }
+    pub fn peek<S: Source>(self, source: S) -> view S.Value from self { self.base.at<S.Value>(source.peeked(self)).peek() }
     pub fn untracked<R>(self, body: once fn(g: Graph<W>) -> R from g) -> R {
         let base = self.base
         let observer = base.hot().peek().observer
@@ -1008,7 +996,7 @@ impl<W> Graph<W> {
             body(mut g, now)
         })
     }
-    pub fn for_good<T>(mut self, move value: T) -> Signal<T>
+    pub fn for_good<T: Owned>(mut self, move value: T) -> Signal<T>
         needs Alloc
     {
         let base = self.base
@@ -1036,7 +1024,7 @@ impl<W> Graph<W> {
         used
     }
 
-    pub fn signal<T>(mut self, move value: T) -> Signal<T>
+    pub fn signal<T: Owned>(mut self, move value: T) -> Signal<T>
         needs Alloc
     {
         let base = self.base
@@ -1045,14 +1033,14 @@ impl<W> Graph<W> {
         base.word(slot).store(0)
         base.at<T>(slot +% head).store(move value)
         if owns_memory<T>() { base.keep<T>(slot +% head, 0) }
-        Signal { slot: at<T>(base.core, slot +% head), key: base.key(slot +% head) }
+        Signal { id: base.id(slot +% head) }
     }
     @inline
-    pub fn set<T: Eq>(mut self, signal: Signal<T>, move value: T)
+    pub fn set<T: Eq + Owned>(mut self, signal: Signal<T>, move value: T)
         needs Alloc
     {
         let base = self.base
-        let at = base.found(signal.slot, signal.key)
+        let at = base.found(signal.id)
         if base.at<T>(at).peek() == value {
             dispose(value)
             return
@@ -1060,14 +1048,17 @@ impl<W> Graph<W> {
         dispose(base.at<T>(at).peek())
         base.at<T>(at).store(move value)
         let subs = base.word(at -% value_at<T>(4)).load()
-        if subs != 0 { base.tell(at -% value_at<T>(4), signal.key) }
+        if subs != 0 { base.tell(at -% value_at<T>(4), signal.id.key) }
     }
-    pub fn change<T, R>(mut self, signal: Signal<T>, body: once fn(mut T) -> R) -> R {
+    pub fn change<T: Owned, R>(mut self from self, signal: Signal<T>, body: once fn(mut T) -> R) -> R from (self, body) {
         let base = self.base
-        let at = base.found(signal.slot, signal.key)
+        let at = base.found(signal.id)
         let r = body(mut base.at<T>(at).place())
-        self.changed<T>(at, signal.key)
+        self.changed<T>(at, signal.id.key)
         r
+    }
+    pub fn alter<S: Source, R>(mut self from self, source: S, body: once fn(mut S.Value) -> R) -> R from (self, body) {
+        body(mut self.base.at<S.Value>(source.peeked(self)).place())
     }
     @inline
     fn changed<T>(self, at: u32, key: u32) {
@@ -1080,60 +1071,60 @@ impl<W> Graph<W> {
     {
         self.signal(Topics { buckets: 0, count: 0, room: 0, free: 0 })
     }
-    pub fn choice<K: Hash + Eq>(mut self, move start: K) -> Choice<K>
+    pub fn choice<K: Hash + Eq + Owned>(mut self, move start: K) -> Choice<K>
         needs Alloc
     {
         Choice { chosen: self.signal(move start), topics: self.topics() }
     }
-    pub fn is_chosen<K: Hash + Eq>(self, choice: Choice<K>, key: K) -> bool {
+    pub fn is_chosen<K: Hash + Eq + Owned>(self, choice: Choice<K>, key: K) -> bool {
         self.asks(choice.topics, key)
         self.peek(choice.chosen) == key
     }
     fn asks<K: Hash>(self, topics: Signal<Topics>, key: K) {
         let base = self.base
-        let at = base.found(topics.slot, topics.key)
+        let at = base.found(topics.id)
         if base.hot().peek().observer != 0 { base.track(base.topic(at, hash_of(key))) }
     }
-    pub fn choose<K: Hash + Eq>(mut self, choice: Choice<K>, move key: K)
+    pub fn choose<K: Hash + Eq + Owned>(mut self, choice: Choice<K>, move key: K)
         needs Alloc
     {
         let old = hash_of(self.peek(choice.chosen))
         let new = hash_of(key)
         if self.peek(choice.chosen) == key { return }
         self.set(choice.chosen, move key)
-        let topics = self.base.found(choice.topics.slot, choice.topics.key)
+        let topics = self.base.found(choice.topics.id)
         self.base.tell_topic(topics, old)
         if new != old { self.base.tell_topic(topics, new) }
     }
-    pub fn marks<K: Hash + Eq>(mut self) -> Marks<K>
+    pub fn marks<K: Hash + Eq + Owned>(mut self) -> Marks<K>
         needs Alloc
     {
         Marks { marked: self.signal(Set.new()), topics: self.topics() }
     }
-    pub fn is_marked<K: Hash + Eq>(self, marks: Marks<K>, key: K) -> bool {
+    pub fn is_marked<K: Hash + Eq + Owned>(self, marks: Marks<K>, key: K) -> bool {
         self.asks(marks.topics, key)
         self.peek(marks.marked).contains(key)
     }
-    pub fn mark<K: Hash + Eq>(mut self, marks: Marks<K>, move key: K) -> bool
+    pub fn mark<K: Hash + Eq + Owned>(mut self, marks: Marks<K>, move key: K) -> bool
         needs Alloc
     {
         if self.peek(marks.marked).contains(key) { return false }
         let hash = hash_of(key)
-        let at = self.base.found(marks.marked.slot, marks.marked.key)
+        let at = self.base.found(marks.marked.id)
         self.base.at<Set<K>>(at).place().insert(move key)
-        self.changed<Set<K>>(at, marks.marked.key)
-        self.base.tell_topic(self.base.found(marks.topics.slot, marks.topics.key), hash)
+        self.changed<Set<K>>(at, marks.marked.id.key)
+        self.base.tell_topic(self.base.found(marks.topics.id), hash)
         true
     }
     pub fn unmark<K: Hash + Eq + Owned>(mut self, marks: Marks<K>, key: K) -> bool {
         if !self.peek(marks.marked).contains(key) { return false }
         self.change(marks.marked, |mut all| all.remove(key))
-        self.base.tell_topic(self.base.found(marks.topics.slot, marks.topics.key), hash_of(key))
+        self.base.tell_topic(self.base.found(marks.topics.id), hash_of(key))
         true
     }
-    pub fn unmark_all<K: Hash + Eq>(mut self, marks: Marks<K>) {
+    pub fn unmark_all<K: Hash + Eq + Owned>(mut self, marks: Marks<K>) {
         if self.peek(marks.marked).is_empty() { return }
-        let topics = self.base.found(marks.topics.slot, marks.topics.key)
+        let topics = self.base.found(marks.topics.id)
         for key in self.peek(marks.marked).iter() { self.base.tell_topic(topics, hash_of(key)) }
         self.change(marks.marked, |mut all| all.clear())
     }
@@ -1148,7 +1139,7 @@ impl<W> Graph<W> {
         scope.place().comps = me
         me
     }
-    pub fn memo<T: Eq, F: move fn(Graph<W>) -> T>(mut self, move body: F) -> Memo<T>
+    pub fn memo<T: Eq + Owned, F: move fn(Graph<W>) -> T>(mut self, move body: F) -> Memo<T>
         needs Alloc
     {
         let base = self.base
@@ -1160,7 +1151,21 @@ impl<W> Graph<W> {
         base.at<static fn(Graph<W>, u32)>(me +% STEP).store(step)
         if owns_memory<F>() { base.keep<F>(me +% inner, 0) }
         if owns_memory<T>() { base.at<Comp>(me).place().scope = base.keep<T>(value, me) }
-        Memo { slot: at<T>(base.core, value), key: base.key(value) }
+        Memo { id: base.id(value) }
+    }
+    pub fn fold<T: Owned, F: move fn(Graph<W>, mut T) -> bool>(mut self, move start: T, move body: F) -> Memo<T>
+        needs Alloc
+    {
+        let base = self.base
+        let inner = after_value<T, F>()
+        let me = self.comp(inner +% size_of<F>() as u32, max(align_of<T>(), align_of<F>()) as u32, DIRTY)
+        base.at<F>(me +% inner).store(move body)
+        let value = me +% value_at<T>(BODY)
+        base.at<T>(value).store(move start)
+        base.at<static fn(Graph<W>, u32)>(me +% STEP).store(refold<W, T, F>)
+        if owns_memory<F>() { base.keep<F>(me +% inner, 0) }
+        if owns_memory<T>() { base.keep<T>(value, 0) }
+        Memo { id: base.id(value) }
     }
     pub fn effect<F: move fn(mut Graph<W>)>(mut self, move body: F)
         needs Alloc
@@ -1193,7 +1198,7 @@ impl<W> Graph<W> {
         let slot = node & ~MEMO
         if node & MEMO != 0 && base.at<Comp>(slot).peek().flags & STATE != 0 { self.renew(slot) }
         let put: Put<W> = if node & MEMO != 0 { put_memo<W, S.Value, P> } else { put_signal<W, S.Value, P> }
-        P.put(mut self.world, target, source.peeked(self).peek())
+        P.put(mut self.world, target, base.at<S.Value>(source.peeked(self)).peek())
         let made = base.place(size_of<Binding>() as u32, 4)
         let head = base.word(slot).load()
         let first = head & ~HELD
@@ -1381,14 +1386,38 @@ impl<W> Graph<W> {
         base.hot().place().observer = observer
         base.hot().place().level = level
         base.back_to(scope)
-        (Area { slot: at<u8>(base.core, made), key: base.key(made) }, move r)
+        (Area { id: base.id(made) }, move r)
     }
-    pub fn lives(self, area: Area) -> bool { self.base.lives(area.slot, area.key) }
+    pub fn here(mut self) -> Area {
+        let base = self.base
+        if base.hot().peek().scope == 0 { base.enter(base.open(base.hot().peek().parent, base.hot().peek().level)) }
+        let scope = base.hot().peek().scope
+        Area { id: base.id(scope) }
+    }
+    pub fn within<R>(mut self, area: Area, body: once fn(mut g: Graph<W>) -> R from g) -> R
+        needs Alloc
+    {
+        let base = self.base
+        let inner = base.found(area.id)
+        if base.at<Scope>(inner).peek().flags & ENDED != 0 { outlived() }
+        let (scope, level, observer) = (base.hot().peek().scope, base.hot().peek().level, base.hot().peek().observer)
+        base.leave()
+        base.enter(inner)
+        base.hot().place().level = base.at<Scope>(inner).peek().level
+        base.hot().place().observer = 0
+        let r = body(mut self)
+        base.leave()
+        base.hot().place().observer = observer
+        base.hot().place().level = level
+        base.back_to(scope)
+        r
+    }
+    pub fn lives(self, area: Area) -> bool { self.base.lives(area.id) }
     pub fn dispose(mut self, area: Area)
         needs Alloc
     {
-        if !self.base.holds(area.slot, area.key) { return }
-        self.close(self.base.found(area.slot, area.key))
+        if !self.base.holds(area.id) { return }
+        self.close(self.base.found(area.id))
         if self.base.hot().peek().running == 0 && self.base.hot().peek().grave != 0 { self.empty_grave() }
     }
     fn close(mut self, scope: u32)

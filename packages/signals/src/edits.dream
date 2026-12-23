@@ -1,0 +1,250 @@
+use flow.Delta
+use lists.{List, Reader, View, list}
+use order.{END, Order, Row}
+use signals.{Graph, Memo, Signal}
+use std.rand.Random
+
+const SESSIONS: u64 = 60
+const ROUNDS: usize = 120
+const ROWS: usize = 5000
+const BULK: usize = 400
+const EDITS: usize = 500
+
+@derive(Eq, Debug)
+struct Item {
+    key: u32
+    size: i64
+}
+
+struct Mirror {
+    order: Order
+    copies: Vec<Item?>
+    count: usize
+}
+
+struct World {
+    list: List<Item>
+    least: Signal<i64>
+    falling: Signal<bool>
+    views: Vec<View<Item>>
+    total: Memo<i64>
+    model: Vec<Item>
+    keys: u32
+}
+
+fn below(n: usize) -> usize
+    needs Rand
+{
+    (Rand.next() >> 11) as usize % n
+}
+
+impl Mirror {
+    fn new() -> Mirror { Mirror { order: Order.new(), copies: [], count: 0 } }
+    fn follow(mut self, reader: Reader<Item>, view: View<Item>, mut g: Graph<()>)
+        needs Alloc
+    {
+        self.count = 0
+        reader.each(mut g, |mut g, delta| {
+            self.count += 1
+            match delta {
+                Reset => {
+                    self.order = Order.new()
+                    self.copies.clear()
+                }
+                Remove(row) => {
+                    self.order.remove(row)
+                    self.copies[row.slot()] = None
+                }
+                Insert(row, before) => {
+                    expect before.is_end() || self.order.contains(before)
+                    self.order.insert(row, before)
+                    if self.copies.len <= row.slot() { self.copies.resize(row.slot() + 1, None) }
+                    expect self.copies[row.slot()] is None
+                    self.copies[row.slot()] = Some(view.get(g, row).unwrap())
+                }
+                Move(row, before) => {
+                    self.order.remove(row)
+                    self.order.insert(row, before)
+                }
+                Update(row) => {
+                    expect self.copies[row.slot()] is Some(_)
+                    self.copies[row.slot()] = Some(view.get(g, row).unwrap())
+                }
+            }
+        })
+    }
+    fn items(self) -> Vec<Item>
+        needs Alloc
+    {
+        self.order.iter().map(|row| self.copies[row.slot()].unwrap()).collect()
+    }
+}
+
+impl World {
+    fn new(mut g: Graph<()>) -> World
+        needs Alloc
+    {
+        let list: List<Item> = list(mut g)
+        let least = g.signal(3i64)
+        let falling = g.signal(false)
+        let kept = list.view().filter(mut g, move |g| g.get(least), move |least, item| item.size >= least)
+        let sorted = kept.sort(mut g, move |g| g.get(falling), move |is_falling, a, b| if is_falling { b.size.cmp(a.size) } else { a.size.cmp(b.size) })
+        let total = kept.sum(mut g, move |item| item.size)
+        World { list, least, falling, views: [list.view(), kept, sorted], total, model: [], keys: 0 }
+    }
+    fn item(mut self) -> Item
+        needs Rand
+    {
+        self.keys += 1
+        Item { key: self.keys, size: below(8) as i64 }
+    }
+    fn items(mut self, n: usize) -> Vec<Item>
+        needs Alloc, Rand
+    {
+        var all: Vec<Item> = []
+        for _ in 0..n { all.push(self.item()) }
+        all
+    }
+    fn row(self, g: Graph<()>, index: usize) -> Row { self.list.order(g).at(index) }
+    fn edit(mut self, mut g: Graph<()>)
+        needs Alloc, Rand
+    {
+        let n = self.model.len
+        match below(if n == 0 { 2 } else { 14 }) {
+            0 => self.extend(mut g, below(30), below(n + 1))
+            12 => self.extend(mut g, below(BULK), if below(2) == 0 { n } else { below(n + 1) })
+            13 => {
+                let from = below(n + 1)
+                let to = from + below(n + 1 - from)
+                let (first, end) = (self.row(g, from), self.row(g, to))
+                var part = self.model[from..to].to_vec()
+                for _ in 0..below(4) {
+                    let at = below(part.len + 1)
+                    match below(4) {
+                        0 => part.insert(at, self.item())
+                        1 if at < part.len => part[at].size += 1
+                        2 if at < part.len => { let _ = part.remove(at) }
+                        _ => part.rotate_left(at)
+                    }
+                }
+                self.list.splice(mut g, first, end, part.clone(), |item| item.key)
+                let _ = self.model.drain(from, to)
+                self.model.insert_all(from, part)
+            }
+            1..=3 => {
+                let at = below(n + 1)
+                let item = self.item()
+                let _ = self.list.insert(mut g, self.row(g, at), item)
+                self.model.insert(at, item)
+            }
+            4 | 5 => {
+                let at = below(n)
+                expect self.list.remove(mut g, self.row(g, at)) == Some(self.model.remove(at))
+            }
+            6 | 7 => {
+                let at = below(n)
+                let size = below(8) as i64
+                let _ = self.list.change(mut g, self.row(g, at), |mut item| item.size = size)
+                self.model[at].size = size
+            }
+            8 | 9 => {
+                let (a, b) = (below(n), below(n + 1))
+                self.list.shift(mut g, self.row(g, a), self.row(g, b))
+                let item = self.model.remove(a)
+                self.model.insert(if b > a { b - 1 } else { b }, item)
+            }
+            10 => if below(8) == 0 {
+                self.list.clear(mut g)
+                self.model.clear()
+            } else {
+                g.set(self.least, below(7) as i64)
+                g.set(self.falling, below(2) == 0)
+            }
+            _ => {
+                let keeps_none = below(8) == 0
+                var next: Vec<Item> = []
+                for item in self.model { if !keeps_none && below(5) != 0 { next.push(item) } }
+                for _ in 0..below(6) { next.insert(below(next.len + 1), self.item()) }
+                if below(2) == 0 && next.len > 2 {
+                    let (a, b) = (below(next.len), below(next.len))
+                    next.swap(a, b)
+                    next[a].size = below(8) as i64
+                }
+                self.list.assign(mut g, next.clone(), |item| item.key)
+                self.model = move next
+            }
+        }
+    }
+    fn extend(mut self, mut g: Graph<()>, count: usize, at: usize)
+        needs Alloc, Rand
+    {
+        let fresh = self.items(count)
+        self.list.extend(mut g, self.row(g, at), fresh.clone())
+        self.model.insert_all(at, fresh)
+    }
+    fn expected(self, g: Graph<()>) -> [Vec<Item>; 3]
+        needs Alloc
+    {
+        let least = g.peek(self.least)
+        let kept: Vec<Item> = self.model.iter().filter(|item| item.size >= least).collect()
+        var sorted = kept.clone()
+        if g.peek(self.falling) { sorted.sort_by_key(|item| -item.size) } else { sorted.sort_by_key(|item| item.size) }
+        [self.model.clone(), move kept, move sorted]
+    }
+}
+
+test "deltas rebuild every view" {
+    for seed in 1..SESSIONS {
+        provide Alloc = Heap {}
+        provide Rand = Random.new(seed)
+        var g = Graph.new(())
+        var w = World.new(mut g)
+        var mirrors: Vec<(usize, Reader<Item>, Mirror)> = []
+        for i in 0..5 { mirrors.push((i % 3, w.views[i % 3].cursor(mut g), Mirror.new())) }
+        for _ in 0..ROUNDS {
+            for _ in 0..below(6) { w.edit(mut g) }
+            let expected = w.expected(g)
+            for n in 0..5 {
+                if n >= 3 && below(4) != 0 { continue }
+                let (view, reader) = (mirrors[n].0, mirrors[n].1)
+                mirrors[n].2.follow(reader, w.views[view], mut g)
+                let shown: Vec<Row> = w.views[view].order(g).iter().collect()
+                let mirrored: Vec<Row> = mirrors[n].2.order.iter().collect()
+                expect mirrored == shown
+                expect mirrors[n].2.items() == expected[view]
+            }
+            expect g.get(w.total) == expected[1].iter().map(|item| item.size).sum()
+        }
+    }
+}
+
+test "small edits report small deltas" {
+    provide Alloc = Heap {}
+    provide Rand = Random.new(99)
+    var g = Graph.new(())
+    var w = World.new(mut g)
+    let items = w.items(ROWS)
+    w.list.extend(mut g, END, move items)
+    var mirrors: Vec<(Reader<Item>, Mirror)> = []
+    for view in w.views { mirrors.push((view.cursor(mut g), Mirror.new())) }
+    expect most(mut mirrors, w, mut g) == ROWS
+    for _ in 0..EDITS {
+        let row = w.row(g, below(ROWS))
+        let _ = w.list.change(mut g, row, |mut item| item.size = (item.size + 1) % 8)
+        expect most(mut mirrors, w, mut g) <= 2
+        w.list.shift(mut g, w.row(g, below(ROWS)), w.row(g, below(ROWS)))
+        expect most(mut mirrors, w, mut g) <= 1
+    }
+}
+
+fn most(mut mirrors: Vec<(Reader<Item>, Mirror)>, w: World, mut g: Graph<()>) -> usize
+    needs Alloc
+{
+    var n = 0usize
+    for i in 0..mirrors.len {
+        let reader = mirrors[i].0
+        mirrors[i].1.follow(reader, w.views[i], mut g)
+        n = max(n, mirrors[i].1.count)
+    }
+    n
+}
