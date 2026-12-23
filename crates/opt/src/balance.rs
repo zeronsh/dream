@@ -228,7 +228,8 @@ fn balance(f: &mut Function, cfg: &Cfg, loops: &Loops, l: LoopId, uses: &[u32], 
             }
             if direct != FREE
                 && returns.contains(v.0 as usize)
-                && let Some((Inst::Addr { base, scale, disp, .. }, x, y)) = place(f, v)
+                && let Some((Inst::Addr { base, index, scale, disp }, x, y)) = place(f, v)
+                && once(uses, index)
                 && ready[base.0 as usize] == FREE
                 && (ready[x.0 as usize] == FREE) != (ready[y.0 as usize] == FREE)
             {

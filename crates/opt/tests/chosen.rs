@@ -87,8 +87,9 @@ fn a_place_chosen_of_two_that_were_read_is_not_read_again() {
 
 #[test]
 fn what_a_walk_carries_is_added_last_to_a_place() {
-    for (state, input) in [(8, 9), (9, 8)] {
+    for (state, input, shared) in [(8, 9, false), (9, 8, false), (8, 9, true), (9, 8, true)] {
         for size in [1, 2, 4] {
+            let kept = if shared { "v17 = zext.i64 v12\n v13 = and v17, v10" } else { "v13 = zext.i64 v12" };
             let ty = format!("i{}", size * 8);
             let text = format!(
                 "func @f(v0: ptr, v1: ptr, v2: i64) -> i64 {{
@@ -103,7 +104,7 @@ b1(v4: i64, v5: i64):
  v10 = add v{state}, v{input}
  v11 = addr v0 + v10 * {size} + 0
  v12 = load.{ty} v11 + 0
- v13 = zext.i64 v12
+ {kept}
  v14 = iconst.i64 1
  v15 = add v4, v14
  v16 = cmp.ne v15, v2
@@ -118,8 +119,8 @@ b2:
             let mut after = m.clone();
             optimize_with(&mut after, &Opts { verify: true, ..Opts::default() }, &[SIMPLIFY, BALANCE, DCE]);
             let shown = after.to_string();
-            assert_eq!(shown.matches(" = addr ").count(), 3, "{after}");
-            assert_eq!(shown.matches(" = add ").count(), 1, "{after}");
+            assert_eq!(shown.matches(" = addr ").count(), 3 - shared as usize, "{after}");
+            assert_eq!(shown.matches(" = add ").count(), 1 + shared as usize, "{after}");
             let f = m.find("f").unwrap();
             let r = &mut Rng::new(size);
             let table: Vec<u8> = (0..512 * size).map(|k| if k % size == 0 { r.below(200) as u8 } else { 0 }).collect();
