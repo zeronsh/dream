@@ -644,11 +644,13 @@ impl<'a> Split<'a> {
         if gated {
             let mut all: Vec<Value> = defs.keys().copied().collect();
             all.sort_unstable();
+            let term = std::mem::replace(&mut f.blocks[Function::ENTRY].term, Term::None);
             for v in all {
                 let ty = f.ty(v);
                 let none = zero(&mut Builder::at(&mut f, Function::ENTRY), ty);
                 defs.get_mut(&v).unwrap().push((Function::ENTRY, none));
             }
+            f.blocks[Function::ENTRY].term = term;
         }
         repair(&mut f, &cfg, &defs);
         drop_needless_params(&mut f);
