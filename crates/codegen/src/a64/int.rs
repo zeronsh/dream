@@ -1002,6 +1002,16 @@ impl Isel<'_, A64> {
             _ => all,
         }
     }
+    fn taken_mask(&self, a: Value) -> Option<Value> {
+        let a = match self.takes(a)? {
+            Inst::Cast(CastOp::Zext, _, x) => self.takes(x)?,
+            i => i,
+        };
+        match a {
+            Inst::Un(UnOp::MoveMask, m) if matches!(self.ty(m).bytes(), 8 | 16) => Some(m),
+            _ => None,
+        }
+    }
     fn or(&mut self, d: VReg, a: Value, b: Value, size: u8, bits: u32) {
         let w = width_of(size);
         if bits >= 32 && self.joined_masks(d, a, b, bits) {
@@ -1425,6 +1435,7 @@ impl Isel<'_, A64> {
                 self.test(Kind::AluImm, word(|e| e.alu_imm12(SUBS, w, O, O, 0)), &[x]);
                 self.put_if(Kind::Cmov, word(|e| e.sel(CSNEG, w, O, O, O, Cond::Pl)), d, &[x, x]);
             }
+            UnOp::Popcnt if let Some(m) = self.taken_mask(a) => self.count_of_mask(d, m),
             UnOp::Popcnt => {
                 let x = if bits < 32 { self.ext(a, false) } else { self.reg(a) };
                 let (v, c, s) = (self.vec(8), self.vec(8), self.vec(8));

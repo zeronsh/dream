@@ -919,7 +919,7 @@ impl Isel<'_, A64> {
                 }
             }
         }
-        if o == FMul && self.multiplied_by_lane(d, ty, a, b) {
+        if o == FMul && (self.quotient_of_ints(d, ty, a, b) || self.quotient_of_ints(d, ty, b, a) || self.multiplied_by_lane(d, ty, a, b)) {
             return;
         }
         let (x, y) = (self.reg(a), self.reg(b));
@@ -1102,15 +1102,27 @@ impl Isel<'_, A64> {
     pub fn joined_masks(&mut self, d: VReg, a: Value, b: Value, bits: u32) -> bool {
         let mut parts = vec![];
         let free = |v: Value| self.takes(v).is_some();
-        let found = leaves(self.f, a, 16, &free, &mut parts).and_then(|_| leaves(self.f, b, 16, &free, &mut parts));
+        let found = leaves(self.f, a, 4, &free, &mut parts).and_then(|_| leaves(self.f, b, 4, &free, &mut parts));
         parts.sort_by_key(|p| p.1);
-        if found.is_none() || !matches!(parts.len(), 2 | 4) || parts.iter().enumerate().any(|(k, p)| p.1 != 16 * k as u32) {
+        let Some(&(first, 0)) = parts.first().filter(|_| found.is_some()) else { return false };
+        let lanes = self.ty(first).lanes();
+        let all = lanes * parts.len() as u32;
+        let alike = |(k, p): (usize, &(Value, u32))| p.1 == lanes * k as u32 && self.ty(p.0).lanes() == lanes && self.ty(p.0).bytes() == 16;
+        if !matches!(all, 16 | 32 | 64) || !parts.iter().enumerate().all(alike) {
             return false;
         }
         let weights = self.rodata(&[1, 2, 4, 8, 16, 32, 64, 128].repeat(2));
+        let mut whole: Vec<VReg> = parts.iter().map(|p| self.whole_lanes(p.0)).collect();
+        for size in (0..(16 / lanes).ilog2()).rev() {
+            whole = whole.chunks(2).map(|p| (p[0], p[1])).collect::<Vec<_>>().into_iter().map(|(x, y)| {
+                let t = self.vec(16);
+                self.put(Kind::VPack, word(|e| e.permute(UZP1, Arr::new(size, true), V, V, V)), t, &[x, y]);
+                t
+            }).collect();
+        }
         let mut sums = vec![];
-        for (a, _) in &parts {
-            let (m, w) = (self.whole_lanes(*a), self.vec(16));
+        for m in whole {
+            let w = self.vec(16);
             self.v3(Kind::VLogic, AND_V, ALL, w, m, weights);
             sums.push(w);
         }
@@ -1122,7 +1134,11 @@ impl Isel<'_, A64> {
                 t
             }).collect();
         }
-        let w = if parts.len() == 4 && bits == 64 { Width::X } else { Width::W };
+        if all == 16 {
+            self.put(Kind::VExtractLane, word(|e| e.umov(1, O, V, 0)), d, &[sums[0]]);
+            return true;
+        }
+        let w = if all == 64 && bits == 64 { Width::X } else { Width::W };
         self.put(Kind::VToGpr, word(|e| e.fmov(w, O, V)), d, &[sums[0]]);
         true
     }
@@ -1135,6 +1151,23 @@ impl Isel<'_, A64> {
         let m = self.vec(16);
         if ty.scalar() == Type::B1 { self.v2(Kind::VAdd, NEG, arr(ty), m, x) } else { self.put(Kind::VShiftImm, word(|e| e.v_shr(SSHR, arr(ty), V, V, ty.scalar_bits())), m, &[x]) }
         m
+    }
+    pub fn count_of_mask(&mut self, d: VReg, a: Value) {
+        let ty = self.ty(a);
+        let (form, bits) = (arr(ty), 8 * ty.scalar_bytes());
+        let mut ones = self.reg(a);
+        if ty.scalar() != Type::B1 {
+            let t = self.vec(16);
+            self.put(Kind::VShiftImm, word(|e| e.v_shr(USHR, form, V, V, bits - 1)), t, &[ones]);
+            ones = t;
+        }
+        let t = self.vec(16);
+        if ty.lanes() == 2 {
+            self.v3(Kind::VAdd, ADDP, form, t, ones, ones);
+        } else {
+            self.put(Kind::VSad, word(|e| e.across(ADDV, form, V, V)), t, &[ones]);
+        }
+        self.put(Kind::VToGpr, word(|e| e.fmov(Width::W, O, V)), d, &[t]);
     }
     fn move_mask(&mut self, r: Value, a: Value) {
         let ty = self.ty(a);
@@ -1176,10 +1209,29 @@ impl Isel<'_, A64> {
             let (d, x) = (self.reg(r), self.reg(a));
             return self.copy(d, x);
         }
+        let d = self.reg(r);
+        self.lanes_cast(d, o, to, a, 0);
+    }
+    fn quotient_of_ints(&mut self, d: VReg, ty: Type, a: Value, b: Value) -> bool {
+        let Some(Inst::Cast(o @ (CastOp::SiToFp | CastOp::UiToFp), _, x)) = self.takes(a) else { return false };
+        let Some(factor) = self.splat_bits(b) else { return false };
+        let (mantissa, one) = if ty.scalar() == Type::F64 { (52, 1023) } else { (23, 127) };
+        let bits = ty.scalar_bits();
+        let factor = factor & u64::MAX >> (64 - bits);
+        let by = one - (factor >> mantissa) as i64;
+        let from = self.ty(x);
+        if factor << (64 - mantissa) != 0 || !(1..=bits as i64).contains(&by) || from.scalar() == Type::B1 || lane_log2(from) > lane_log2(ty) {
+            return false;
+        }
+        self.lanes_cast(d, o, ty, x, by as u32);
+        true
+    }
+    fn lanes_cast(&mut self, d: VReg, o: CastOp, to: Type, a: Value, by: u32) {
+        use CastOp::*;
+        let from = self.ty(a);
         let (s, t) = (lane_log2(from), lane_log2(to));
         let truth = from.scalar() == Type::B1;
         let full = to.bytes() == 16;
-        let d = self.reg(r);
         match o {
             Zext | Sext | SiToFp | UiToFp => {
                 let signed = matches!(o, Sext | SiToFp);
@@ -1212,7 +1264,9 @@ impl Isel<'_, A64> {
                     self.put(Kind::VExtend, word(|e| e.v_shl(if signed { SSHLL } else { USHLL }, Arr::new(k, false), V, V, 0)), to, &[cur]);
                     cur = to;
                 }
-                if floats {
+                if by > 0 {
+                    self.put(Kind::FConvert, word(|e| e.v_shr(if signed { SCVTF_FIX } else { UCVTF_FIX }, Arr::new(t, full), V, V, by)), d, &[cur]);
+                } else if floats {
                     self.v2(Kind::FConvert, if signed { SCVTF } else { UCVTF }, Arr::new(t, full), d, cur);
                 } else if cur != d {
                     self.copy(d, cur);

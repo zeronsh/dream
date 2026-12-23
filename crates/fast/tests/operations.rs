@@ -842,3 +842,59 @@ b0:
         agree(m, main, vec![7; 1024]).unwrap();
     }
 }
+
+#[test]
+fn masks_put_together_and_counted() {
+    for lanes in [2, 4, 8, 16] {
+        for ty in integers(8 * lanes).into_iter().chain(integers(16)).filter(|t| t.lanes() == lanes && t.bytes() <= 16) {
+            patterns("masks", 40, ty, 4, &|b, v, r| {
+                let sorted = r.chance(50);
+                let mut masks: Vec<Value> = v
+                    .iter()
+                    .map(|&x| {
+                        let x = if sorted { b.cmp([Cc::Slt, Cc::Ne, Cc::Uge][r.below(3)], x, v[r.below(4)]) } else { x };
+                        b.un(UnOp::MoveMask, x)
+                    })
+                    .collect();
+                let wide = lanes * 4 > 32;
+                if wide {
+                    masks.iter_mut().for_each(|m| *m = b.cast(CastOp::Zext, Type::I64, *m));
+                }
+                let ty = if wide { Type::I64 } else { Type::I32 };
+                let used = [2, 4][r.below(2)];
+                let shuffled = r.chance(10);
+                let mut all = masks[0];
+                for (k, m) in masks.iter().enumerate().take(used).skip(1) {
+                    let by = b.iconst(ty, (lanes as usize * if shuffled { r.below(4) } else { k }) as i64);
+                    let m = b.bin(BinOp::Shl, *m, by);
+                    all = b.bin(BinOp::Or, all, m);
+                }
+                let count = b.un(UnOp::MoveMask, v[3]);
+                let count = if r.chance(50) { b.cast(CastOp::Zext, Type::I64, count) } else { count };
+                let count = b.un(UnOp::Popcnt, count);
+                let count = if b.f.ty(count) == Type::I32 { b.cast(CastOp::Zext, Type::I64, count) } else { count };
+                let all = if wide { all } else { b.cast(CastOp::Zext, Type::I64, all) };
+                let k = b.i64(8);
+                let count = b.bin(BinOp::Mul, count, k);
+                b.bin(BinOp::Add, all, count)
+            });
+        }
+    }
+}
+
+#[test]
+fn quotients_of_integers() {
+    for (from, to) in [(Type::I32.vec(4), Type::F32.vec(4)), (Type::I16.vec(4), Type::F32.vec(4)), (Type::I8.vec(4), Type::F32.vec(4)), (Type::I32.vec(2), Type::F64.vec(2)), (Type::I64.vec(2), Type::F64.vec(2)), (Type::I64.vec(4), Type::F32.vec(4))] {
+        patterns("quotients", 60, from, 1, &|b, v, r| {
+            let x = b.cast([CastOp::SiToFp, CastOp::UiToFp][r.below(2)], to, v[0]);
+            let k = 1 - r.below(40) as i32;
+            let mut k = if to.scalar() == Type::F64 { 2f64.powi(2 * k).to_le_bytes().to_vec() } else { 2f32.powi(k).to_le_bytes().to_vec() };
+            if r.chance(20) {
+                let last = k.len() - 1;
+                k[r.below(last)..].iter_mut().take(1).for_each(|b| *b ^= 128);
+            }
+            let k = b.vconst(to, &k.repeat(to.lanes() as usize));
+            b.bin(BinOp::FMul, x, k)
+        });
+    }
+}
