@@ -1,0 +1,37 @@
+use std.c.Foreign
+use std.gpu.{Gpu, Pipeline, Texture}
+use std.pixels.Pixels
+use std.screen.{Screen, Window}
+
+fn asks_on_threads(window: Window, gpu: Gpu)
+    needs Alloc, Foreign, Screen
+{
+    [1, 2].par_each(|_| { Screen.state(window).scale })
+    [1, 2].par_each(|_| { gpu.wait() })
+}
+
+fn used_after_the_end(move window: Window, move gpu: Gpu, into: Texture)
+    needs Foreign, Screen
+{
+    Screen.close(move window)
+    Screen.ask_frame(window)
+    let pass = gpu.begin().draw(into, None)
+    gpu.close()
+    pass.end().send()
+}
+
+fn left_open(window: Window, gpu: Gpu, plain: Pipeline, into: Texture)
+    needs Foreign, Screen
+{
+    var pixels = Pixels.new(window)
+    var pass = gpu.begin().draw(into, None)
+    pass.use_pipeline(plain)
+}
+
+fn never_sent(gpu: Gpu, into: Texture)
+    needs Foreign
+{
+    let commands = gpu.begin().draw(into, None).end()
+}
+
+fn main() {}
