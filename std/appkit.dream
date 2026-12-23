@@ -1169,7 +1169,7 @@ pub fn ask_frame(at: usize)
     needs Foreign
 {
     let p = pane_at(at)
-    if p.peek().wants_frame || p.peek().waiting.frame is Some(_) { return }
+    if !p.peek().is_open || p.peek().wants_frame || p.peek().waiting.frame is Some(_) { return }
     p.change(|mut p| p.wants_frame = true)
     let v = p.peek().view.peek()
     if p.peek().is_hidden {
@@ -1194,6 +1194,13 @@ pub fn ask_frame(at: usize)
         link.setPaused(false)
         if CACurrentMediaTime() - p.peek().last_frame > every(p) { frame_now(p) }
     }
+}
+
+@internal
+pub fn ask_again(surface: view Object)
+    needs Foreign
+{
+    ask_frame(pane_in(addr_of(surface)).address())
 }
 
 fn window_of(at: usize) -> view NSWindow {

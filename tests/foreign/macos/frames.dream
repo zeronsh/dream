@@ -1,0 +1,49 @@
+@trusted
+
+use std.c.{CStr, Foreign, Function}
+use std.graphics.Gpu
+use std.objc.{Object, Selector}
+use std.screen.{Screen, ScreenError, Size, Wish}
+
+foreign "objc" {
+    fn objc_getClass(name: CStr) -> usize
+    fn sel_registerName(name: CStr) -> ptr<Selector>
+    fn class_replaceMethod(
+        class: usize,
+        name: ptr<Selector>,
+        code: Function<(ptr<Object>, ptr<Selector>), ptr<Object>?>,
+        types: CStr
+    ) -> Function<(ptr<Object>, ptr<Selector>), ptr<Object>?>
+}
+
+foreign fn nothing(me: ptr<Object>, name: ptr<Selector>) -> ptr<Object>? { None }
+
+fn main()
+    needs Out, Foreign, Screen, Alloc
+    fails ScreenError, Cancelled
+{
+    let Some(gpu) = Gpu.open() else {
+        Out.println("skipped, there is no GPU")
+        return
+    }
+    defer gpu.close()
+    let window = Screen.open(Wish { size: Size { width: 200.0, height: 100.0 }, is_hidden: true })?
+    defer Screen.close(move window)
+    var layer = gpu.layer(window)
+    defer layer.close()
+    let name = sel_registerName("nextDrawable")
+    let class = objc_getClass("CAMetalLayer")
+    let usual = class_replaceMethod(class, name, nothing, "@@:")
+    var waits = 0
+    Screen.ask_frame(window)
+    loop {
+        let Frame(_) = Screen.next(window)? else { continue }
+        if layer.next(200, 100, 1.0) is Some(picture) {
+            gpu.begin().draw_picture(picture, Some([0.0, 0.5, 1.0, 1.0])).end().show(move picture)
+            break
+        }
+        waits += 1
+        if waits == 3 { class_replaceMethod(class, name, usual, "@@:") }
+    }
+    Out.println("{waits} times no picture was free, and a frame came when one was")
+}

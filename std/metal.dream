@@ -1,10 +1,11 @@
 @trusted
 
+use std.appkit
 use std.c.Foreign
 use std.intrinsics.{addr_of, addr_of_mut, int_to_ptr, size_of, slice_from_raw, slice_ptr}
 use std.mem.Plain
 use std.memory.agreed
-use std.objc.{NSString, Own, Problem, keep, objc}
+use std.objc.{NSString, Object, Own, Problem, keep, objc, seen_as}
 use std.rt.panic
 use std.screen.{Screen, Window}
 
@@ -244,6 +245,7 @@ pub linear struct Work {
 @sealed
 pub linear struct Layer {
     own: Own<CAMetalLayer>
+    view: Own<NSView>
     width: usize
     height: usize
 }
@@ -435,7 +437,7 @@ impl Gpu {
         let v = Screen.surface(window).cast<NSView>().peek()
         v.setLayer(own.get())
         v.setWantsLayer(true)
-        Layer { own: move own, width: 0, height: 0 }
+        Layer { own: move own, view: keep(v), width: 0, height: 0 }
     }
     pub fn begin(self) -> Commands
         needs Foreign
@@ -536,14 +538,18 @@ impl Layer {
         self.own.setPresentsWithTransaction(in_step)
         self.width = width
         self.height = height
-        let own = self.own.nextDrawable()?
+        let Some(own) = self.own.nextDrawable() else {
+            appkit.ask_again(seen_as<NSView, Object>(self.view.get()))
+            return None
+        }
         Some(Picture { own: move own, in_step })
     }
     pub fn close(move self)
         needs Foreign
     {
-        let Layer { own, width, height } = move self
+        let Layer { own, view, width, height } = move self
         own.release()
+        view.release()
     }
 }
 
