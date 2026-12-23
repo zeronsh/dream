@@ -222,6 +222,9 @@ impl<'p> Prover<'p> {
         x.run();
         let Exec { tree, mut loops, obligations, expected, .. } = x;
         let failures = self.engine.run(&mut self.ops, &tree, &mut loops, &obligations, &expected, &mut vec![0; body.exprs.len()]);
+        if self.engine.certify {
+            self.decide(def, &mut Proof::default());
+        }
         let matters = |why: Why| match why {
             Why::Valid { .. } | Why::Entry(_) | Why::Preserved(_) | Why::Unsupported(..) | Why::Handled { .. } => true,
             Why::Assert(e) => !report::checkable(sh, body, e),

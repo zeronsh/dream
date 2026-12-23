@@ -60,7 +60,7 @@ impl<'p> Shown<'_, 'p> {
             return;
         }
         let names: Vec<String> = match bare.kind() {
-            TyKind::Adt(d, _) => self.o.sh.p.adts.get(&d).map_or(vec![], |a| a.variants[0].fields.iter().map(|f| f.name.to_string()).collect()),
+            TyKind::Adt(d, _) => self.o.sh.p.adts.get(&d).and_then(|a| a.variants.first()).map_or(vec![], |v| v.fields.iter().map(|f| f.name.to_string()).collect()),
             TyKind::Tuple(ts) => (0..ts.len()).map(|i| i.to_string()).collect(),
             _ => vec![],
         };
