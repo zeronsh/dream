@@ -5,7 +5,6 @@ use crate::layout::*;
 use crate::scan::{self, Until};
 use crate::ssa::*;
 use dream_ir::{BinOp as B, CastOp, Cc, CkOp, Fcc, Hint, Inst, TrapCode, Type, UnOp as U, Value};
-use dream_obj::{Arch, Os};
 use dream_thir::order::{self, Turn};
 use dream_thir::*;
 
@@ -859,7 +858,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
     }
     fn known(&mut self, e: ExprId) -> Option<bool> {
-        let (op, first) = match self.kind(e) {
+        let first = match self.kind(e) {
             ExprKind::Binary(op, _, a, b) => {
                 let (a, b) = (self.known_number(a)?, self.known_number(b)?);
                 return match op {
@@ -872,22 +871,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     _ => None,
                 };
             }
-            ExprKind::Intrinsic { op, args, .. } => (op, self.body().expr_lists[args].first().copied()),
-            ExprKind::Call { callee: Callee::Fn { def, .. }, args, .. } => (self.cx.p.fns.get(&def)?.intrinsic?, self.body().args[args].first().map(|a| a.value)),
+            ExprKind::Intrinsic { op: Intrinsic::IsAssociative, args, .. } => self.body().expr_lists[args].first().copied(),
+            ExprKind::Call { callee: Callee::Fn { def, .. }, args, .. } if self.cx.p.fns.get(&def)?.intrinsic == Some(Intrinsic::IsAssociative) => self.body().args[args].first().map(|a| a.value),
             ExprKind::Unary(UnOp::Not, _, a) => return Some(!self.known(a)?),
-            _ => return None,
+            _ => return self.cx.settled(self.body(), e, 4),
         };
-        match op {
-            Intrinsic::OnWindows => Some(self.cx.opts.target.os == Os::Windows),
-            Intrinsic::OnMacos => Some(self.cx.opts.target.os.is_apple()),
-            Intrinsic::OnIos => Some(self.cx.opts.target.os.is_ios()),
-            Intrinsic::OnArm => Some(self.cx.opts.target.arch == Arch::A64),
-            Intrinsic::IsAssociative => {
-                let of = self.type_of(first?);
-                Some(crate::laws::associative(self.cx, of))
-            }
-            _ => None,
-        }
+        let of = self.type_of(first?);
+        Some(crate::laws::associative(self.cx, of))
     }
     pub fn cond(&mut self, e: ExprId, t: JoinId, f: JoinId) {
         if self.b.dead() {

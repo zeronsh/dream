@@ -147,7 +147,7 @@ pub fn copy_of_file(file: i32) -> i32 { sys.duplicate_above(file as usize, 3) as
 @sealed
 pub linear struct SharedBytes {
     fd: i32
-    at: ptr<u8>
+    at: usize
     len: usize
 }
 
@@ -166,22 +166,22 @@ impl SharedBytes {
             sys.close(fd as usize)
             return None
         }
-        Some(SharedBytes { fd: fd as i32, at: int_to_ptr<u8>(at as usize), len: whole })
+        Some(SharedBytes { fd: fd as i32, at: at as usize, len: whole })
     }
     pub fn of_file(file: i32, len: usize) -> SharedBytes? {
         let at = sys.map_file(file as usize, len)
         if sys.failed(at) { return None }
-        Some(SharedBytes { fd: file, at: int_to_ptr<u8>(at as usize), len })
+        Some(SharedBytes { fd: file, at: at as usize, len })
     }
     pub fn file(self) -> i32 { self.fd }
     pub fn len(self) -> usize { self.len }
-    pub fn bytes(self) -> [u8] { slice_from_raw(self.at, self.len) }
-    pub fn change<R>(mut self, f: once fn(mut [u8]) -> R) -> R { f(mut mut_slice_from_raw(self.at, self.len)) }
+    pub fn bytes(self) -> [u8] { slice_from_raw(self.start(), self.len) }
+    pub fn change<R>(mut self, f: once fn(mut [u8]) -> R) -> R { f(mut mut_slice_from_raw(self.start(), self.len)) }
     @raw
-    pub fn start(self) -> ptr<u8> { self.at }
+    pub fn start(self) -> ptr<u8> { int_to_ptr<u8>(self.at) }
     pub fn close(move self) {
         let SharedBytes { fd, at, len } = move self
-        sys.unmap(at.address(), len)
+        sys.unmap(at, len)
         sys.close(fd as usize)
     }
 }

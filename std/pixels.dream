@@ -1,0 +1,84 @@
+@trusted
+
+use std.intrinsics.mut_slice_from_raw
+use std.linuxscreen
+use std.screen.{Screen, Window, pane_of}
+use std.sync.Confined
+use std.wire.SharedBytes
+
+const SHEETS: usize = 3
+
+@sealed
+pub linear struct Pixels {
+    pane: usize
+    bytes: SharedBytes? = None
+    buffers: [u32; SHEETS] = [0; SHEETS]
+    width: u32 = 0
+    height: u32 = 0
+    last: usize = 0
+    thread: Confined = Confined {}
+}
+
+impl Pixels {
+    pub fn new(window: Window) -> Pixels { Pixels { pane: pane_of(window) } }
+
+    pub fn draw(mut self, window: Window, paint: once fn(mut [u32], u32, u32))
+        needs Screen
+    {
+        let state = Screen.state(window)
+        let width = max((state.size.width * state.scale).round() as u32, 1)
+        let height = max((state.size.height * state.scale).round() as u32, 1)
+        if width != self.width || height != self.height { self.make(width, height) }
+        let sheet = self.free_sheet()
+        let count = width as usize * height as usize
+        let Some(bytes) = self.bytes else { return }
+        let start = bytes.start().cast<u32>().add(sheet * count)
+        paint(mut mut_slice_from_raw(start, count), width, height)
+        self.last = sheet
+        linuxscreen.show(self.pane, self.buffers[sheet], width, height)
+    }
+
+    fn free_sheet(self) -> usize {
+        for step in 1..SHEETS {
+            let i = (self.last + step) % SHEETS
+            if !linuxscreen.is_busy(self.pane, self.buffers[i]) { return i }
+        }
+        (self.last + 1) % SHEETS
+    }
+
+    fn make(mut self, width: u32, height: u32) {
+        self.drop_all()
+        let one = width as usize * height as usize * 4
+        let bytes = SharedBytes.new(one * SHEETS) else { return }
+        for i in 0..SHEETS {
+            self.buffers[i] = linuxscreen.plain_buffer(
+                self.pane,
+                bytes.file(),
+                one * SHEETS,
+                one * i,
+                width,
+                height,
+                width * 4
+            )
+        }
+        if replace(mut self.bytes, Some(move bytes)) is Some(old) { old.close() }
+        self.width = width
+        self.height = height
+    }
+
+    fn drop_all(mut self) {
+        let bytes = replace(mut self.bytes, None) else { return }
+        for b in self.buffers { linuxscreen.drop_buffer(self.pane, b) }
+        bytes.close()
+    }
+
+    pub fn release(move self) {
+        var own = move self
+        own.drop_all()
+        let Pixels { bytes, .. } = move own
+        match move bytes {
+            Some(b) => b.close()
+            None => {}
+        }
+    }
+}

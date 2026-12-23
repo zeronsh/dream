@@ -1,4 +1,4 @@
-use std.clips.{best_kind, bytes_of, kinds_in}
+use std.clips.{best_of, bytes_of, kind_at, kinds_in}
 use std.pane.Pane
 use std.screen.{Area, Board, Button, Clip, Cursor, Event, Phase, Place, Size, State, Wish}
 use std.task.now_nanos
@@ -39,6 +39,13 @@ enum Kind {
     Words
     Pinch
     Formats
+}
+
+enum Stroke {
+    Press(u32)
+    Release(u32)
+    Again
+    Stop
 }
 
 struct Args {
@@ -173,12 +180,12 @@ pub struct Wayland {
     words_count: u32 = 0
     words_into: u32? = None
     composing: Composing? = None
-    committed: String = ""
+    committed: String = String.new()
     erases: (u32, u32) = (0, 0)
     was_composing: bool = false
     busy: Vec<u32> = []
     layouts: Vec<(u32, u64)> = []
-    problem: String = ""
+    problem: String = String.new()
     pinched: f64 = 1.0
     has_dropped: bool = false
     gifts: Vec<Gift> = []
@@ -263,7 +270,7 @@ impl Wayland {
     fn send_text(mut self, id: u32, op: u32, before: [u32], text: str, after: [u32] = [])
         needs Alloc
     {
-        let text = text.first_part(4000)
+        let text = str.from_utf8_prefix(text.bytes()[..min(text.len, 4000)])
         let len = before.len * 4 + 4 + padded(text.len + 1) + after.len * 4 + 8
         self.wire.out.extend([id, (len as u32) << 16 | op].as_bytes())
         self.wire.out.extend(before.as_bytes())
@@ -290,6 +297,9 @@ impl Wayland {
 
     pub fn wakes_at(self) -> u64 { self.typist.next_at }
 
+    pub fn file(self) -> i32 { self.wire.fd }
+    pub fn close(mut self) { self.wire.close() }
+
     pub fn wait(mut self, limit: u64)
         needs Alloc
         fails IoError
@@ -303,17 +313,17 @@ impl Wayland {
     {
         if self.typist.next_at <= now_nanos() {
             if self.typed_into is Some(n) {
-                self.type_into(n, |mut t, tell| t.repeat(tell))
+                self.strike(n, Again)
             } else {
                 self.typist.stop_repeating()
             }
         }
         self.wire.fill()
-        var held = replace(mut self.wire.held, [])
+        let held = replace(mut self.wire.held, [])
         var at = self.wire.taken
         while at + 8 <= held.len {
-            let id = held.read<u32>(at)
-            let word = held.read<u32>(at + 4)
+            let id = held[..].read<u32>(at)
+            let word = held[..].read<u32>(at + 4)
             let size = (word >> 16) as usize
             if size < 8 || at + size > held.len { break }
             self.hear(id, word & 0xffff, Args { bytes: held[at + 8..at + size] })
@@ -323,11 +333,16 @@ impl Wayland {
         self.wire.taken = at
     }
 
-    fn type_into(mut self, number: u32, act: once fn(mut Typist, fn(Event)))
+    fn strike(mut self, number: u32, stroke: Stroke)
         needs Alloc
     {
         var events: Vec<Event> = []
-        act(mut self.typist, |e| events.push(e.clone()))
+        match stroke {
+            Press(code) => self.typist.press(code, |e| events.push(e.clone()))
+            Release(code) => self.typist.release(code, |e| events.push(e.clone()))
+            Again => self.typist.repeat(|e| events.push(e.clone()))
+            Stop => self.typist.stop_composing(|e| events.push(e.clone()))
+        }
         for e in events { self.tell(number, e.clone()) }
     }
 
@@ -335,7 +350,7 @@ impl Wayland {
         needs Alloc
     {
         if number as usize >= self.shown.len { return }
-        if mut self.shown[number as usize] is Some(mut s) { s.pane.tell(move event) }
+        self.change_in(number, |mut s| s.pane.tell(move event))
     }
 
     fn change<R>(mut self, number: u32, act: once fn(mut Shown) -> R) -> R? {
@@ -717,10 +732,13 @@ impl Wayland {
                 self.send(g.scaler, 1, [s.scaler, surface])
             }
         }
-        if !wish.is_hidden { self.send(surface, 6, []) }
+        if wish.is_hidden { s.pane.is_ready = true } else { self.send(surface, 6, []) }
         self.shown[number] = Some(move s)
         n
     }
+
+    pub fn windows(self) -> usize { self.shown.len }
+    pub fn has_window(self, number: usize) -> bool { self.shown[number] is Some(_) }
 
     pub fn is_met(self, number: u32) -> bool { self.is_gone() || self.pane(number).is_ready }
 
@@ -772,6 +790,7 @@ impl Wayland {
     pub fn show(mut self, number: u32, buffer: u32, width: u32, height: u32)
         needs Alloc
     {
+        if self.pane(number).is_hidden { return self.change_in(number, |mut s| s.pane.has_drawn = true) }
         let Some(s) = self.shown[number as usize] else { return }
         let (surface, shell, port, serial, owes) = (s.surface, s.shell, s.port, s.serial, s.owes_answer)
         let (state, sent) = (s.pane.state(), s.sent_scale)
@@ -896,7 +915,8 @@ impl Wayland {
                 self.at = Place { x: args.f(), y: args.f() }
                 self.over = self.number_of(surface)
                 if self.over is Some(n) {
-                    self.show_cursor(self.pane(n).cursor)
+                    let cursor = self.pane(n).cursor
+                    self.show_cursor(cursor)
                     self.tell_moved(n)
                 }
             }
@@ -1092,10 +1112,8 @@ impl Wayland {
                 self.serial = args.u()
                 self.typist.stop_repeating()
                 if self.typed_into is Some(n) {
-                    self.type_into(n, |mut t, tell| {
-                        t.stop_composing(tell)
-                        t.hold(0, 0)
-                    })
+                    self.strike(n, Stop)
+                    self.typist.hold(0, 0)
                 }
                 self.typed_into = None
             }
@@ -1105,7 +1123,7 @@ impl Wayland {
                 let (code, is_down) = (args.u(), args.u() == 1)
                 let n = self.typed_into else { return }
                 self.typist.takes_text = self.pane(n).takes_text
-                self.type_into(n, |mut t, tell| if is_down { t.press(code, tell) } else { t.release(code, tell) })
+                self.strike(n, if is_down { Press(code) } else { Release(code) })
             }
             4 => {
                 self.serial = args.u()
@@ -1131,10 +1149,11 @@ impl Wayland {
             if caret is Some(c) { p.caret = c }
         })
         if caret is None && self.typed_into == Some(number) {
-            self.type_into(number, |mut t, tell| t.stop_composing(tell))
+            self.strike(number, Stop)
         }
-        if had == caret is Some(_) && (caret is None || caret == Some(before)) { return }
-        if self.words_into == Some(number) { self.tell_words(number, had != caret is Some(_)) }
+        let takes = caret is Some(_)
+        if had == takes && (caret is None || caret == Some(before)) { return }
+        if self.words_into == Some(number) { self.tell_words(number, had != takes) }
         self.flush()
     }
 
@@ -1259,20 +1278,15 @@ impl Wayland {
         let n = self.drop_over else { return }
         if self.drop == 0 { return }
         let kind = self.best_kind(self.drop)
-        if !self.pane(n).takes_drops || kind == "" {
-            self.send_nothing(self.drop, 0)
+        let takes = self.pane(n).takes_drops
+        let Some(kind) = (if takes { kind } else { None }) else {
+            self.send(self.drop, 0, [self.drop_serial, 0])
             self.send(self.drop, 4, [0, 0])
             return
         }
-        self.send_text(self.drop, 0, [self.drop_serial], kind)
+        self.send_text(self.drop, 0, [self.drop_serial], kind_at(kind))
         self.send(self.drop, 4, [COPIES, COPIES])
         self.tell(n, DragOver { at: self.drop_at })
-    }
-
-    fn send_nothing(mut self, offer: u32, op: u32)
-        needs Alloc
-    {
-        self.send(offer, op, [self.drop_serial, 0])
     }
 
     fn leave_drop(mut self)
@@ -1286,19 +1300,16 @@ impl Wayland {
         }
     }
 
-    fn kinds_of(self, offer: u32) -> Vec<String>
+    pub fn kinds_of(self, offer: u32) -> Vec<String>
         needs Alloc
     {
         for o in self.offers { if o.id == offer { return o.kinds.clone() } }
         []
     }
 
-    fn best_kind(self, offer: u32) -> str {
-        for o in self.offers {
-            if o.id != offer { continue }
-            return best_kind(o.kinds)
-        }
-        ""
+    fn best_kind(self, offer: u32) -> usize? {
+        for o in self.offers { if o.id == offer { return best_of(o.kinds) } }
+        None
     }
 
     fn hear_source(mut self, id: u32, op: u32, mut args: Args)
@@ -1322,14 +1333,13 @@ impl Wayland {
     fn hand_over(mut self, source: u32, kind: str, file: i32)
         needs Alloc
     {
-        let clip = if source == self.source {
-            self.given
+        let bytes = if source == self.source {
+            bytes_of(self.given, kind)
         } else if source == self.drag {
-            self.dragged
+            bytes_of(self.dragged, kind)
         } else {
-            self.chosen
+            bytes_of(self.chosen, kind)
         }
-        let bytes = bytes_of(clip, kind)
         self.gifts.push(Gift { file, move bytes })
     }
 
@@ -1381,13 +1391,14 @@ impl Wayland {
     pub fn ask_for(mut self, offer: u32, kind: str, into: i32)
         needs Alloc
     {
-        let is_choice = offer == self.choice && offer != 0
+        let is_choice = offer == self.choice
+        if !self.offers.iter().any(|o| o.id == offer) { return close_file(into) }
         self.wire.give_file(into)
         self.send_text(offer, if is_choice { 0 } else { 1 }, [], kind)
         self.flush()
     }
 
-    pub fn take_dropped(mut self) -> (u32, Place, u32, Vec<String>)?
+    pub fn take_dropped(mut self) -> (u32, Place, u32)?
         needs Alloc
     {
         if !self.has_dropped { return None }
@@ -1403,7 +1414,7 @@ impl Wayland {
             self.forget_offer(offer)
             return None
         }
-        Some((n, self.drop_at, offer, self.kinds_of(offer)))
+        Some((n, self.drop_at, offer))
     }
 
     pub fn finish_drop(mut self, offer: u32, number: u32, at: Place, move clip: Clip)
@@ -1436,10 +1447,32 @@ impl Wayland {
         self.flush()
     }
 
-    pub fn next_gift(mut self) -> Gift? { self.gifts.pop() }
+    pub fn give(mut self, write: fn(i32, [u8]) -> isize) {
+        var i = 0
+        while i < self.gifts.len {
+            if self.gifts[i].goes_on(write) {
+                i += 1
+            } else {
+                close_file(self.gifts[i].file)
+                self.gifts.remove(i)
+            }
+        }
+    }
 }
 
 pub struct Gift {
     file: i32
     bytes: Vec<u8>
+    sent: usize = 0
+}
+
+impl Gift {
+    fn goes_on(mut self, write: fn(i32, [u8]) -> isize) -> bool {
+        while self.sent < self.bytes.len {
+            let n = write(self.file, self.bytes[self.sent..])
+            if n <= 0 { return n == 0 }
+            self.sent += n as usize
+        }
+        false
+    }
 }

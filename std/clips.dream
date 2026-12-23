@@ -14,12 +14,13 @@ pub fn kinds_in(clip: Clip) -> Vec<str>
     kinds
 }
 
-pub fn best_kind(kinds: [String]) -> str {
-    for wanted in [FILES, PNG, TEXTS[0], TEXTS[1], TEXTS[2], TEXTS[3], TEXTS[4]] {
-        if kinds.iter().any(|k| k == wanted) { return wanted }
-    }
-    ""
+const WANTED: [str; 7] = [FILES, PNG, TEXTS[0], TEXTS[1], TEXTS[2], TEXTS[3], TEXTS[4]]
+
+pub fn best_of(kinds: [String]) -> usize? {
+    (0..WANTED.len).find(|i| kinds.iter().any(|k| k == WANTED[i]))
 }
+
+pub fn kind_at(place: usize) -> str { WANTED[place] }
 
 pub fn text_kind(kinds: [String]) -> str? {
     for wanted in TEXTS { if kinds.iter().any(|k| k == wanted) { return Some(wanted) } }
