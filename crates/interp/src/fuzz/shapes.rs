@@ -714,6 +714,55 @@ impl Gen<'_> {
         self.mult = outer;
         self.open(out);
     }
+    fn long_before_its_count(&mut self) {
+        let room = self.c.dynamic.saturating_sub(self.cost) / self.mult;
+        if room < 200 || self.f.blocks.len() > 120 {
+            return;
+        }
+        let Some(r) = self.region(false, 64) else { return };
+        let ty = self.data_ty();
+        let ty = if ty.bytes() > 16 || ty.scalar() == Type::B1 { Type::I32 } else { ty };
+        let scale = ty.scalar_bytes();
+        let step = self.r.pick(&[1i64, 1, ty.lanes() as i64, 2]);
+        let last = (r.size - ty.bytes()) as i64 / (step * scale as i64);
+        let turns = self.r.range(1, last.clamp(1, 12) as usize + 1) as i64;
+        let turns = turns.min(last);
+        let (first, step) = if self.r.chance(30) { (turns * step, -step) } else { (0, step) };
+        let around = (1u64 << (64 - scale.trailing_zeros().max(1))) as i64;
+        let near = turns + self.r.range(0, 4) as i64 - 2;
+        let end = match self.r.below(4) {
+            0 => first.wrapping_add(step << 40),
+            1 => first.wrapping_add(around >> 1).wrapping_add(near * step),
+            _ => first.wrapping_add(around).wrapping_add(near * step),
+        };
+        let (from, end, turns_left) = (self.iconst(Type::I64, first), self.iconst(Type::I64, end), self.iconst(Type::I64, turns));
+        let (zero, one) = (self.iconst(Type::I64, 0), self.iconst(Type::I64, 1));
+        let end = if self.r.chance(60) { self.raw(Inst::BlackBox(end)) } else { end };
+        let c = self.val(Type::B1);
+        let x = self.clean(ty);
+        let (before, head, out) = (self.f.add_block(), self.block_with(&[Type::I64, ty, Type::I64]), self.block_with(&[ty]));
+        self.b().br(c, before, &[], out, &[x]);
+        self.cur = before;
+        self.b().jump(head, &[from, x, turns_left]);
+        let mark = self.vals.len();
+        let outer = self.mult;
+        self.mult *= turns as u64 + 1;
+        self.open(head);
+        let (i, sum, left) = (self.f.blocks[head].params[0], self.f.blocks[head].params[1], self.f.blocks[head].params[2]);
+        let early = self.raw(Inst::Cmp(Cc::Ne, left, zero));
+        self.eff(Inst::Check(early, TrapCode::Bounds));
+        let p = self.raw(Inst::Addr { base: r.ptr, index: i, scale, disp: 0 });
+        let v = self.raw(Inst::Load(ty, p, 0, Mem::align(1)));
+        let sum = self.raw(Inst::Bin(if ty.is_float() { BinOp::FMax } else { BinOp::Xor }, sum, v));
+        let by = self.iconst(Type::I64, step);
+        let next = self.raw(Inst::Bin(BinOp::Add, i, by));
+        let done = self.raw(Inst::Cmp(Cc::Eq, next, end));
+        let left = self.raw(Inst::Bin(BinOp::Sub, left, one));
+        self.b().br(done, out, &[sum], head, &[next, sum, left]);
+        self.vals.truncate(mark);
+        self.mult = outer;
+        self.open(out);
+    }
     fn varied_switch(&mut self, depth: usize) -> bool {
         let ty = self.int_ty();
         let bits = ty.scalar_bits();
@@ -1001,7 +1050,7 @@ impl Gen<'_> {
         let c = self.c;
         let on = |b: bool, w: usize| if b { w } else { 0 };
         let nest = depth < 4 && self.f.blocks.len() < 120;
-        let w = [16, 16, on(c.memory, 5), on(c.memory, 4), on(c.memory, 8), on(c.memory, 3), on(c.memory, 5), on(c.memory && c.atomics, 5), 1, on(c.loops, 3), on(c.loops, 1), on(nest, 3), on(c.vectors, 18), on(c.floats, 6), on(c.vectors && c.masks, 14)];
+        let w = [16, 16, on(c.memory, 5), on(c.memory, 4), on(c.memory, 8), on(c.memory, 3), on(c.memory, 5), on(c.memory && c.atomics, 5), 1, on(c.loops, 3), on(c.loops, 1), on(c.loops && c.memory && c.traps, 1), on(nest, 3), on(c.vectors, 18), on(c.floats, 6), on(c.vectors && c.masks, 14)];
         match self.r.weighted(&w) {
             0 => return self.use_condition(depth),
             1 => self.arithmetic_shape(),
@@ -1014,9 +1063,10 @@ impl Gen<'_> {
             8 => self.machine_shape(),
             9 => self.rotation(),
             10 => self.two_entry_cycle(),
-            11 => return self.varied_switch(depth),
-            12 => self.vector_shape(),
-            13 => self.float_shape(),
+            11 => self.long_before_its_count(),
+            12 => return self.varied_switch(depth),
+            13 => self.vector_shape(),
+            14 => self.float_shape(),
             _ => self.masks(),
         }
         true
