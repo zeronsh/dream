@@ -1,6 +1,7 @@
 use crate::cx::did_you_mean;
 use dream_ast::{self as ast, Ast, Ident};
 use dream_base::similar::Closest;
+use dream_base::written::base_name;
 use dream_base::{Diag, List, Span, Symbol, sym};
 use dream_thir::{Origin, DefKind, ImplOf, Mode};
 use dream_thir::{DefId, Program};
@@ -26,7 +27,7 @@ pub(crate) fn clauses(a: &Ast, params: &[Stated], result: List<Ident>, of_servic
         let mut from = 0u32;
         let is_handler = |n: &Ident| of_service && s.into == Origin::RESULT && n.sym == sym::SELF_VALUE;
         for (i, n) in names.iter().enumerate() {
-            match params.iter().find(|p| p.name == n.sym) {
+            match params.iter().find(|p| p.name == n.sym).or_else(|| params.iter().find(|p| base_name(p.name) == base_name(n.sym))) {
                 Some(p) if p.into == s.into && names.len() > 1 => diags.push(Diag::error("E0254", n.span, format!("`{}` always keeps what it holds, `from` lists the other parameters", n.sym)).note("its own name alone says that nothing else is stored in it")),
                 Some(p) if p.into as usize >= Origin::MOST => {}
                 Some(p) if from >> p.into & 1 != 0 => diags.push(Diag::error("E0254", n.span, format!("`{}` is listed twice", n.sym))),

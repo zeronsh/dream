@@ -286,7 +286,7 @@ impl Evaluator<'_> {
         for step in steps {
             let attribute = ast.attrs[ast.items[item.item].attrs][step.attribute];
             let name = base_name(attribute.name.sym);
-            if now.attribute(name).next().is_none() {
+            if now.attribute(name.rsplit_once('.').map_or(name, |p| p.1)).next().is_none() {
                 continue;
             }
             self.site = attribute.span;

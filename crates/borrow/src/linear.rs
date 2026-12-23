@@ -85,8 +85,10 @@ impl Checker<'_> {
         };
         impls.into_iter().flatten().filter_map(|d| self.p.impls.get(d)).filter(|i| fits(i.ty)).any(|i| {
             i.methods.get(&name).is_some_and(|m| {
-                let params = self.p.fns.get(m).map_or(0, |s| s.generics.params.len());
-                (0..params).any(|j| self.p.sig(*m).generics.params[j].kind == GenericKind::Type && may_lose(self.p, self.flows, *m, j as u32))
+                let Some(sig) = self.p.fns.get(m) else { return false };
+                let g = &sig.generics;
+                let can_be_linear = |j: usize| g.params[j].kind == GenericKind::Type && !dream_sema::resolve::is_copy_in(self.p, &g.bounds, Ty::param(j as u32, g.params[j].name));
+                (0..g.params.len()).any(|j| can_be_linear(j) && may_lose(self.p, self.flows, *m, j as u32))
             })
         })
     }

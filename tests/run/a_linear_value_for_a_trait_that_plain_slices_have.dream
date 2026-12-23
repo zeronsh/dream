@@ -1,0 +1,18 @@
+use std.mem.Plain
+
+linear struct B<T> { n: usize, of: [T; 0] }
+
+trait Sized { fn many(self) -> usize }
+impl<T: Plain> Sized for [T] { fn many(self) -> usize { self.len } }
+impl<T: Plain> Sized for Vec<T> { fn many(self) -> usize { self[..].many() } }
+impl<T: Plain, const N: usize> Sized for [T; N] { fn many(self) -> usize { self[..].many() } }
+impl<T> Sized for B<T> { fn many(self) -> usize { self.n } }
+fn w4<H: Sized>(h: H) -> usize { h.many() }
+
+fn main()
+    needs Out
+{
+    let b = B { n: 3, of: [1.0f32; 0] }
+    Out.println("{w4(b)}")
+    let B { .. } = move b
+}

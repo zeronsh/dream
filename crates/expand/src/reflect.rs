@@ -276,9 +276,14 @@ impl Evaluator<'_> {
                     name = sym::OPTION;
                     vec![(0, code.hi - 1)]
                 }
-                TyKind::Slice(_) | TyKind::Array(..) => {
-                    let end = code.items().iter().rposition(|t| t.kind == TokenKind::Semi).unwrap_or(code.hi as usize - 1);
-                    vec![(1, end as u32)]
+                TyKind::Slice(_) => vec![(1, code.hi - 1)],
+                TyKind::Array(..) => {
+                    let mut depth = 0i32;
+                    let end = code.items().iter().position(|t| {
+                        depth += t.kind.is_open() as i32 - t.kind.is_close() as i32;
+                        depth == 1 && t.kind == TokenKind::Semi
+                    });
+                    vec![(1, end.map_or(code.hi - 1, |e| e as u32))]
                 }
                 TyKind::Tuple(_) => split_commas(&code, 1, code.hi - 1),
                 _ => vec![],

@@ -1373,11 +1373,12 @@ impl<'c, 'w> Compiler<'c, 'w> {
                 }
                 let plain = t.kind != TokenKind::Ident || matches!(t.sym(), sym::SELF_VALUE | sym::SELF_TYPE | sym::UNDERSCORE | sym::RESULT | sym::OLD);
                 let word = !t.kind.is_open() && dream_parse::word::ALL.contains(&t.sym());
+                let of_several = word && i + 1 < end && t.sym() == sym::COMES_FROM && toks[i + 1].kind == TokenKind::LParen && toks[i + 1].ws;
                 let contextual = word && i + 1 < end && matches!(toks[i + 1].kind, TokenKind::Ident | TokenKind::KwFn | TokenKind::Str | TokenKind::KwStruct | TokenKind::KwEnum | TokenKind::LBracket | TokenKind::Dollar);
                 let pointer = !plain && t.sym() == sym::PTR && i + 1 < end && toks[i + 1].kind == TokenKind::Lt && !toks[i + 1].ws;
                 let member = i > range.start as usize && toks[i - 1].kind == TokenKind::Dot;
                 let of_c = !plain && matches!(t.sym(), sym::SYMBOL | sym::OPTIONAL | sym::FLAGS) && i > range.start as usize && toks[i - 1].kind == TokenKind::At;
-                out.push(if plain || contextual || pointer || member || of_c { Op::Token(t) } else { Op::Name(t) });
+                out.push(if plain || contextual || of_several || pointer || member || of_c { Op::Token(t) } else { Op::Name(t) });
                 i += 1;
                 continue;
             }
