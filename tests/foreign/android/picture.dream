@@ -1,0 +1,53 @@
+use std.c.Foreign
+use std.graphics.{Gpu, Problem}
+use std.paint.{Color, Look, Painter}
+use std.screen.{Area, Event, Screen, ScreenError, Wish}
+
+const SHOWN: u32 = 5
+
+fn main()
+    needs Foreign, Out, Alloc, Screen
+    fails Problem, ScreenError, Cancelled
+{
+    let Some(gpu) = Gpu.open() else {
+        Out.println("this device has no Vulkan 1.3")
+        return
+    }
+    defer gpu.close()
+    var painter = Painter.new(gpu)?
+    defer painter.close()
+    let window = Screen.open(Wish { title: "Picture" })?
+    defer Screen.close(move window)
+    var layer = gpu.layer(window)
+    defer layer.close()
+    var count = 0u32
+    loop {
+        match Screen.next(window)? {
+            Closing => return
+            Frame(_) => {
+                let s = Screen.state(window)
+                let (w, h) = ((s.size.width * s.scale).round(), (s.size.height * s.scale).round())
+                let Some(picture) = layer.next(w as usize, h as usize, s.scale) else { continue }
+                painter.begin(gpu, s.size, s.scale)
+                let half = s.size.height / 2.0
+                painter.fill(Area.of(0.0, 0.0, s.size.width, half), Look {
+                    fill: Color.of(0xff2010)
+                })
+                painter.fill(Area.of(0.0, half, s.size.width / 2.0, half), Look {
+                    fill: Color.of(0x1020ff)
+                })
+                var pass = gpu.begin().draw_picture(picture, Some([0.0, 0.0, 0.0, 1.0]))
+                painter.finish(mut pass)
+                pass.end().show(move picture)
+                count += 1
+                if count < SHOWN {
+                    Screen.ask_frame(window)
+                } else if count == SHOWN {
+                    Out.println("shown")
+                }
+            }
+            Changed(_) => Screen.ask_frame(window)
+            _ => {}
+        }
+    }
+}

@@ -2,8 +2,73 @@ outside std.android: __android_log_write
 outside std.android: __system_property_get
 outside std.android: android_get_device_api_level
 outside std.android: android_set_abort_message
+outside std.android: call_addr
 outside std.android: std.c.Library.function
 outside std.android: syscall if on_arm() { 79 } else { 262 }
+outside std.androidscreen: AChoreographer_getInstance@android
+outside std.androidscreen: AChoreographer_postFrameCallback64@android
+outside std.androidscreen: AHardwareBuffer_allocate@android
+outside std.androidscreen: AHardwareBuffer_describe@android
+outside std.androidscreen: AHardwareBuffer_lock@android
+outside std.androidscreen: AHardwareBuffer_release@android
+outside std.androidscreen: AHardwareBuffer_unlock@android
+outside std.androidscreen: AInputEvent_getDeviceId@android
+outside std.androidscreen: AInputEvent_getSource@android
+outside std.androidscreen: AInputEvent_getType@android
+outside std.androidscreen: AInputQueue_attachLooper@android
+outside std.androidscreen: AInputQueue_detachLooper@android
+outside std.androidscreen: AInputQueue_finishEvent@android
+outside std.androidscreen: AInputQueue_getEvent@android
+outside std.androidscreen: AInputQueue_preDispatchEvent@android
+outside std.androidscreen: AKeyEvent_getAction@android
+outside std.androidscreen: AKeyEvent_getFlags@android
+outside std.androidscreen: AKeyEvent_getKeyCode@android
+outside std.androidscreen: AKeyEvent_getMetaState@android
+outside std.androidscreen: AKeyEvent_getRepeatCount@android
+outside std.androidscreen: AKeyEvent_getScanCode@android
+outside std.androidscreen: ALooper_addFd@android
+outside std.androidscreen: ALooper_forThread@android
+outside std.androidscreen: AMotionEvent_getAction@android
+outside std.androidscreen: AMotionEvent_getAxisValue@android
+outside std.androidscreen: AMotionEvent_getButtonState@android
+outside std.androidscreen: AMotionEvent_getMetaState@android
+outside std.androidscreen: AMotionEvent_getPointerCount@android
+outside std.androidscreen: AMotionEvent_getPointerId@android
+outside std.androidscreen: AMotionEvent_getX@android
+outside std.androidscreen: AMotionEvent_getY@android
+outside std.androidscreen: ANativeWindow_getHeight@android
+outside std.androidscreen: ANativeWindow_getWidth@android
+outside std.androidscreen: ANativeWindow_lock@android
+outside std.androidscreen: ANativeWindow_setBuffersGeometry@android
+outside std.androidscreen: ANativeWindow_unlockAndPost@android
+outside std.androidscreen: ASurfaceControl_createFromWindow@android
+outside std.androidscreen: ASurfaceControl_release@android
+outside std.androidscreen: ASurfaceTransactionStats_getPreviousReleaseFenceFd@android
+outside std.androidscreen: ASurfaceTransaction_apply@android
+outside std.androidscreen: ASurfaceTransaction_create@android
+outside std.androidscreen: ASurfaceTransaction_delete@android
+outside std.androidscreen: ASurfaceTransaction_reparent@android
+outside std.androidscreen: ASurfaceTransaction_setBuffer@android
+outside std.androidscreen: ASurfaceTransaction_setBufferTransparency@android
+outside std.androidscreen: ASurfaceTransaction_setOnComplete@android
+outside std.androidscreen: ASurfaceTransaction_setVisibility@android
+outside std.androidscreen: _exit
+outside std.androidscreen: chdir
+outside std.androidscreen: dup2
+outside std.androidscreen: eventfd
+outside std.androidscreen: fflush
+outside std.androidscreen: free
+outside std.androidscreen: getpid
+outside std.androidscreen: malloc
+outside std.androidscreen: open
+outside std.androidscreen: pipe2
+outside std.androidscreen: std.c.CStr.at
+outside std.androidscreen: std.jni.Own<T>.of
+outside std.androidscreen: std.jni.cast
+outside std.androidscreen: std.jni.enter
+outside std.androidscreen: std.jni.new_text
+outside std.androidscreen: std.jni.text_from
+outside std.androidscreen: usleep
 outside std.appkit: CACurrentMediaTime@QuartzCore.framework
 outside std.appkit: NSAccessibilityPostNotification@AppKit.framework
 outside std.appkit: class_addMethod@objc
@@ -1217,6 +1282,164 @@ std.alloc.wake_rest: inside(ptr_add(int_to_ptr(chunk), USED_MARK), 1)
 std.alloc.wake_rest: mine(int_to_ptr(rest.at), rest.bytes)
 std.alloc.wake_rest: mine(int_to_ptr(rest.at), rest.bytes)
 std.alloc.wake_rest: within(int_to_ptr(chunk), USED_MARK)
+std.android.leave_by: ready(leave_cell(), 1) && inside(leave_cell(), 1)
+std.android.leaves: ready(leave_cell(), 1)
+std.androidscreen.Answers.new: ready(jni_Answers_class(), 1)
+std.androidscreen.Builder.new: ready(place, 1)
+std.androidscreen.Builder.setAdapter: ready(place, 1)
+std.androidscreen.Builder.setMessage: ready(place, 1)
+std.androidscreen.Builder.setNegativeButton: ready(place, 1)
+std.androidscreen.Builder.setNeutralButton: ready(place, 1)
+std.androidscreen.Builder.setOnDismissListener: ready(place, 1)
+std.androidscreen.Builder.setPositiveButton: ready(place, 1)
+std.androidscreen.Builder.setTitle: ready(place, 1)
+std.androidscreen.Builder.show: ready(place, 1)
+std.androidscreen.CharSequence.toString: ready(place, 1)
+std.androidscreen.Choices.new: ready(jni_Choices_class(), 1)
+std.androidscreen.ClipData.getDescription: ready(place, 1)
+std.androidscreen.ClipData.getItemAt: ready(place, 1)
+std.androidscreen.ClipData.getItemCount: ready(place, 1)
+std.androidscreen.ClipData.newPlainText: ready(place, 1)
+std.androidscreen.ClipDescription.getLabel: ready(place, 1)
+std.androidscreen.ClipItem.coerceToText: ready(place, 1)
+std.androidscreen.ClipboardManager.getPrimaryClip: ready(place, 1)
+std.androidscreen.ClipboardManager.setPrimaryClip: ready(place, 1)
+std.androidscreen.Configuration.densityDpi: ready(place, 1)
+std.androidscreen.Configuration.uiMode: ready(place, 1)
+std.androidscreen.Dialog.dismiss: ready(place, 1)
+std.androidscreen.Display.getRefreshRate: ready(place, 1)
+std.androidscreen.DisplayCutout.getSafeInsetBottom: ready(place, 1)
+std.androidscreen.DisplayCutout.getSafeInsetLeft: ready(place, 1)
+std.androidscreen.DisplayCutout.getSafeInsetRight: ready(place, 1)
+std.androidscreen.DisplayCutout.getSafeInsetTop: ready(place, 1)
+std.androidscreen.Edges.new: ready(jni_Edges_class(), 1)
+std.androidscreen.EditorInfo.imeOptions: ready(place, 1)
+std.androidscreen.EditorInfo.inputType: ready(place, 1)
+std.androidscreen.EditorInfo.set_imeOptions: ready(place, 1)
+std.androidscreen.EditorInfo.set_inputType: ready(place, 1)
+std.androidscreen.InputMethodManager.hideSoftInputFromWindow: ready(place, 1)
+std.androidscreen.InputMethodManager.restartInput: ready(place, 1)
+std.androidscreen.InputMethodManager.showSoftInput: ready(place, 1)
+std.androidscreen.InsetsType.displayCutout: ready(place, 1)
+std.androidscreen.InsetsType.ime: ready(place, 1)
+std.androidscreen.InsetsType.statusBars: ready(place, 1)
+std.androidscreen.InsetsType.systemBars: ready(place, 1)
+std.androidscreen.JavaMenu.add: ready(place, 1)
+std.androidscreen.JavaMenu.setGroupDividerEnabled: ready(place, 1)
+std.androidscreen.JavaString.new: ready(place, 1)
+std.androidscreen.JavaWindow.getAttributes: ready(place, 1)
+std.androidscreen.JavaWindow.getDecorView: ready(place, 1)
+std.androidscreen.JavaWindow.getInsetsController: ready(place, 1)
+std.androidscreen.JavaWindow.setAttributes: ready(place, 1)
+std.androidscreen.JavaWindow.setDecorFitsSystemWindows: ready(place, 1)
+std.androidscreen.KeyCharacterMap.get: ready(place, 1)
+std.androidscreen.KeyCharacterMap.getDeadChar: ready(place, 1)
+std.androidscreen.KeyCharacterMap.load: ready(place, 1)
+std.androidscreen.LayoutParams.new: ready(place, 1)
+std.androidscreen.Line.new: ready(jni_Line_class(), 1)
+std.androidscreen.ListOfRows.add: ready(place, 1)
+std.androidscreen.ListOfRows.new: ready(place, 1)
+std.androidscreen.Main.addContentView: ready(place, 1)
+std.androidscreen.Main.finish: ready(place, 1)
+std.androidscreen.Main.getResources: ready(place, 1)
+std.androidscreen.Main.getSystemService: ready(place, 1)
+std.androidscreen.Main.getWindow: ready(place, 1)
+std.androidscreen.Main.getWindowManager: ready(place, 1)
+std.androidscreen.Main.setTheme: ready(place, 1)
+std.androidscreen.MenuItem.getItemId: ready(place, 1)
+std.androidscreen.MenuItem.setCheckable: ready(place, 1)
+std.androidscreen.MenuItem.setChecked: ready(place, 1)
+std.androidscreen.MenuItem.setEnabled: ready(place, 1)
+std.androidscreen.PopupMenu.getMenu: ready(place, 1)
+std.androidscreen.PopupMenu.new: ready(place, 1)
+std.androidscreen.PopupMenu.setOnMenuItemClickListener: ready(place, 1)
+std.androidscreen.PopupMenu.show: ready(place, 1)
+std.androidscreen.Resources.getConfiguration: ready(place, 1)
+std.androidscreen.Sides.bottom: ready(place, 1)
+std.androidscreen.Sides.left: ready(place, 1)
+std.androidscreen.Sides.right: ready(place, 1)
+std.androidscreen.Sides.top: ready(place, 1)
+std.androidscreen.Typist.new: ready(jni_Typist_class(), 1)
+std.androidscreen.View.getWindowToken: ready(place, 1)
+std.androidscreen.View.onApplyWindowInsets: ready(place, 1)
+std.androidscreen.View.requestFocus: ready(place, 1)
+std.androidscreen.View.setFocusable: ready(place, 1)
+std.androidscreen.View.setFocusableInTouchMode: ready(place, 1)
+std.androidscreen.View.setOnApplyWindowInsetsListener: ready(place, 1)
+std.androidscreen.View.setSystemUiVisibility: ready(place, 1)
+std.androidscreen.View.setX: ready(place, 1)
+std.androidscreen.View.setY: ready(place, 1)
+std.androidscreen.WindowInsets.getDisplayCutout: ready(place, 1)
+std.androidscreen.WindowInsets.getInsets: ready(place, 1)
+std.androidscreen.WindowInsets.getStableInsetBottom: ready(place, 1)
+std.androidscreen.WindowInsets.getSystemWindowInsetBottom: ready(place, 1)
+std.androidscreen.WindowInsets.getSystemWindowInsetLeft: ready(place, 1)
+std.androidscreen.WindowInsets.getSystemWindowInsetRight: ready(place, 1)
+std.androidscreen.WindowInsets.getSystemWindowInsetTop: ready(place, 1)
+std.androidscreen.WindowInsets.isVisible: ready(place, 1)
+std.androidscreen.WindowInsetsController.hide: ready(place, 1)
+std.androidscreen.WindowInsetsController.setSystemBarsAppearance: ready(place, 1)
+std.androidscreen.WindowInsetsController.setSystemBarsBehavior: ready(place, 1)
+std.androidscreen.WindowInsetsController.show: ready(place, 1)
+std.androidscreen.WindowLook.layoutInDisplayCutoutMode: ready(place, 1)
+std.androidscreen.WindowLook.set_layoutInDisplayCutoutMode: ready(place, 1)
+std.androidscreen.WindowManager.getDefaultDisplay: ready(place, 1)
+std.androidscreen.activity: aligned(with(_))
+std.androidscreen.activity_object: aligned(ptr_peek(activity()).object)
+std.androidscreen.activity_object: ready(activity(), 1)
+std.androidscreen.activity_object: ready(int_to_ptr(ptr_peek(activity()).object), 1)
+std.androidscreen.begins: aligned(at)
+std.androidscreen.begins: inside(ptr_peek(activity).callbacks, 1)
+std.androidscreen.begins: ready(activity, 1)
+std.androidscreen.begins: ready(activity, 1)
+std.androidscreen.begins: ready(app_cell(), 1) && inside(app_cell(), 1)
+std.androidscreen.has_app: ready(app_cell(), 1)
+std.androidscreen.heap: within(place(), 1)
+std.androidscreen.is_called: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.androidscreen.is_called: Vec keeps `owned(ptr, cap)` when passed
+std.androidscreen.is_called: Vec keeps `ready(ptr, len)` when passed
+std.androidscreen.jni_Typist_2_called: aligned(ptr_to_int(this))
+std.androidscreen.jni_Typist_2_called: ready(ptr_cast(this), 1)
+std.androidscreen.keep_log: within(place(), 1)
+std.androidscreen.leave: within(place(), 1)
+std.androidscreen.mark: Vec keeps `inside(ptr, cap) && len <= cap` when returned
+std.androidscreen.mark: Vec keeps `owned(ptr, cap)` when returned
+std.androidscreen.mark: Vec keeps `ready(ptr, len)` when returned
+std.androidscreen.new_desk: ready(app_cell(), 1)
+std.androidscreen.next: within(place(), 1)
+std.androidscreen.offer: aligned(typist)
+std.androidscreen.offer: ready(int_to_ptr(typist), 1)
+std.androidscreen.on_shown: aligned(told)
+std.androidscreen.on_shown: ready(int_to_ptr(told), 1)
+std.androidscreen.paint: aligned(place[0])
+std.androidscreen.paint: inside(ptr_add(row, x), 1)
+std.androidscreen.paint: within(int_to_ptr(place[0]), y * about.stride as usize)
+std.androidscreen.paint: within(row, x)
+std.androidscreen.place: aligned(atomic_load(app_cell()))
+std.androidscreen.place: ready(app_cell(), 1)
+std.androidscreen.prepare_entry: ready(activity, 1)
+std.androidscreen.prepare_entry: ready(activity, 1)
+std.androidscreen.prepare_entry: ready(each, 1)
+std.androidscreen.prepare_entry: ready(each, 1)
+std.androidscreen.prepare_entry: ready(environ(), 1)
+std.androidscreen.prepare_entry: within(each, 1)
+std.androidscreen.prepare_window: aligned(before)
+std.androidscreen.run: within(place(), 1)
+std.androidscreen.show: aligned(told)
+std.androidscreen.show: inside(int_to_ptr(told), 1)
+std.androidscreen.show_keyboard: aligned(typist)
+std.androidscreen.show_keyboard: ready(int_to_ptr(typist), 1)
+std.androidscreen.show_question: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.androidscreen.show_question: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.androidscreen.show_question: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.androidscreen.show_question: Vec keeps `owned(ptr, cap)` when passed
+std.androidscreen.show_question: Vec keeps `owned(ptr, cap)` when passed
+std.androidscreen.show_question: Vec keeps `owned(ptr, cap)` when passed
+std.androidscreen.show_question: Vec keeps `ready(ptr, len)` when passed
+std.androidscreen.show_question: Vec keeps `ready(ptr, len)` when passed
+std.androidscreen.show_question: Vec keeps `ready(ptr, len)` when passed
+std.androidscreen.stop_asking: aligned(at)
+std.androidscreen.with: within(place(), 1)
 std.appkit.act: ready(p, 1)
 std.appkit.answered: alone(p, 1)
 std.appkit.answered: ptr_peek(p).asker != 0 && lasting(fiber_at(ptr_peek(p).asker), 1)
@@ -3227,9 +3450,9 @@ std.paging.split: ready(place, 1)
 std.paging.split: within(int_to_ptr(table), i)
 std.pixels.Pixels.draw: aligned(ptr_to_int(bytes.start()))
 std.pixels.Pixels.draw: aligned(self.plain)
-std.pixels.Pixels.draw: alone(place, width as usize * height as usize)
+std.pixels.Pixels.draw: alone(place, count)
 std.pixels.Pixels.draw: alone(start, count)
-std.pixels.Pixels.draw: ready(place, width as usize * height as usize)
+std.pixels.Pixels.draw: ready(place, count)
 std.pixels.Pixels.draw: ready(start, count)
 std.pixels.Pixels.draw: within(ptr_cast(bytes.start()), sheet * count)
 std.pixels.Pixels.drop_all: mine(int_to_ptr(self.plain), self.width as usize * self.height as usize * 4)

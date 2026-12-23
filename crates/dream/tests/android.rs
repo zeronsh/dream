@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 const MODES: [&[&str]; 3] = [&[], &["-O"], &["-O", "--small"]];
 const PAGE: u64 = 16384;
 const PROGRAMS: [&str; 10] = [
-    "apps/dawk/main", "apps/dfd/main", "apps/dgrep/main", "apps/djq/main", "examples/actors/main", "examples/chess/main", "examples/get", "examples/kv/main", "examples/quorum/main", "examples/search/main",
+    "apps/dawk/main", "apps/dfd/main", "apps/dgrep/main", "apps/djq/main", "examples/archive/main", "examples/chess/main", "examples/get", "examples/kv/main", "examples/quorum/main", "examples/search/main",
 ];
 const LOAD: u32 = 1;
 const DYNAMIC: u32 = 2;

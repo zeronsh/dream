@@ -213,6 +213,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 return Self::unit();
             }
             I::FnAddr | I::StackNeed => return self.code_address(op, args[0], l),
+            I::MainAddr => {
+                let Some(main) = self.cx.p.main else {
+                    self.cx.error("E0904", dream_base::Span::NONE, "the app has no `main` function".to_string());
+                    return self.dead_place(l);
+                };
+                return self.address_of(I::FnAddr, InstKey { def: main, part: Part::Entry, args: &[] });
+            }
             I::WaitsElsewhere => {
                 let is = crate::crossing::waits_elsewhere(self.cx, self.type_of(args[0]));
                 return one(self.b.iconst(Type::B1, is as i64));
@@ -735,7 +742,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.unsupported("a compile-time operation in running code");
                 return self.dead_place(l);
             }
-            I::Zeroed | I::Blank | I::OrderNumber | I::OrderText | I::RefPlace | I::RefLoad | I::PtrLoad | I::PtrPeek | I::PtrStore | I::AddrOf | I::AddrOfMut | I::SpentBuffer | I::Dispose | I::FnAddr | I::StackNeed | I::CrossesCores | I::WaitsElsewhere | I::Machine | I::MachinePure | I::Privileged | I::InterruptAddr | I::CCall | I::WindowsCall | I::WindowsCallAt | I::HostCall | I::CardCall | I::CardMade | I::MemoryGrow | I::MemorySize | I::Foreign | I::ForeignWaits | I::ForeignVariadic | I::ForeignPointer | I::ForeignPlace | I::OwnPlace | I::OwnPlaceOfThread | I::OwnPlacesOfThreads | I::ForeignEntry | I::ForeignClosure => unreachable!(),
+            I::Zeroed | I::Blank | I::OrderNumber | I::OrderText | I::RefPlace | I::RefLoad | I::PtrLoad | I::PtrPeek | I::PtrStore | I::AddrOf | I::AddrOfMut | I::SpentBuffer | I::Dispose | I::FnAddr | I::MainAddr | I::StackNeed | I::CrossesCores | I::WaitsElsewhere | I::Machine | I::MachinePure | I::Privileged | I::InterruptAddr | I::CCall | I::WindowsCall | I::WindowsCallAt | I::HostCall | I::CardCall | I::CardMade | I::MemoryGrow | I::MemorySize | I::Foreign | I::ForeignWaits | I::ForeignVariadic | I::ForeignPointer | I::ForeignPlace | I::OwnPlace | I::OwnPlaceOfThread | I::OwnPlacesOfThreads | I::ForeignEntry | I::ForeignClosure => unreachable!(),
         };
         one(r)
     }

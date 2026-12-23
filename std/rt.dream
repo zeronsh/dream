@@ -23,6 +23,7 @@ const SCRATCH_START_WORD: usize = 11
 
 @lang("rt.exit")
 pub fn exit(code: i32) -> never {
+    if on_android() { android.leaves(code as u32 as usize) }
     loop { sys.end_process(sys.leaving(code as u32 as usize)) }
 }
 

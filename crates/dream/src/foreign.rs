@@ -3,7 +3,7 @@ mod linux;
 mod macos;
 mod windows;
 
-use crate::bundle;
+use crate::{apk, bundle};
 use crate::cli::Options;
 use crate::modules::{Stamp, imports};
 use dream_ast::{Ast, Sheet, ItemId, ItemKind};
@@ -12,6 +12,7 @@ use dream_base::{FxHashSet, SourceMap, Symbol};
 use dream_ir::Module;
 use dream_link::{ATTACH, LIBC, Needs, Seal, SharedLibrary};
 use dream_obj::{Form, Os, Target, extern_of, may_be_missing};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 const MOST_NAMED: usize = 8;
@@ -29,7 +30,7 @@ pub fn is_library(output: &Path) -> bool {
 
 pub fn form(o: &Options, asts: &[Sheet]) -> Form {
     let of_windows = |f: &Path| o.target.os == Os::Windows && f.extension().is_some_and(|e| e == "dll" || e == "lib");
-    if o.output.as_deref().is_some_and(|f| is_library(f) || of_windows(f)) {
+    if apk::is_app(o) || o.output.as_deref().is_some_and(|f| is_library(f) || of_windows(f)) {
         return Form::Library;
     }
     if !o.target.is_wasm() && !o.target.is_bare() && asts.iter().any(|a| a.speaks_c) || o.target.os == Os::Android { Form::Hosted } else { Form::Static }
@@ -53,6 +54,7 @@ pub fn formed(o: &Options, asts: &[Sheet], sources: &SourceMap) -> Result<Option
 fn exports_of_std(o: &Options, form: Form, asts: &[Sheet], sources: &SourceMap) -> &'static [&'static str] {
     let speaks_java = || asts.iter().any(|a| names(a, &a.root, sources, &["std", "jni"]));
     match form {
+        Form::Library if apk::is_app(o) => &["ANativeActivity_onCreate"],
         Form::Library if o.target.os == Os::Android && speaks_java() => &["JNI_OnLoad"],
         _ => &[],
     }
@@ -84,7 +86,7 @@ pub fn libraries(asts: &[Sheet]) -> Vec<Symbol> {
 }
 
 pub fn stamps(o: &Options, asts: &[Sheet]) -> Vec<Stamp> {
-    let of_bundle = bundle::stamps(o);
+    let of_bundle = bundle::stamps(o).into_iter().chain(apk::stamps(o)).collect();
     if form(o, asts) == Form::Static || o.target.plain() != Target::host() && !o.target.os.is_ios() && o.target.os != Os::Android {
         return of_bundle;
     }
@@ -141,7 +143,8 @@ impl Linked {
             android::check_functions(&libraries, &imports)?;
         }
         missing(&libraries, &imports)?;
-        let name = output.file_name().filter(|_| o.target.form == Form::Library).map(|n| n.to_string_lossy().into_owned());
+        let own = if apk::is_app(o) { Some(OsStr::new(apk::PROGRAM)) } else { output.file_name() };
+        let name = own.filter(|_| o.target.form == Form::Library).map(|n| n.to_string_lossy().into_owned());
         Ok(Linked { libraries, search: search(o)?, name, seal })
     }
     pub fn needs(&self) -> Needs<'_> {

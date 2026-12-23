@@ -688,6 +688,9 @@ pub fn switch_task(save: ptr<usize>, to: usize, arg: usize, block: ptr<usize>) -
 @raw
 pub fn fn_addr<F>(f: F) -> usize
 
+@intrinsic("main_addr")
+pub fn main_addr() -> usize
+
 @intrinsic("call_addr")
 pub fn call_addr(address: usize, arg: usize) -> usize
     requires agreed()

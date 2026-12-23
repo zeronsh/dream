@@ -125,6 +125,7 @@ open std.x11
 open std.xkbmap
 open std.zstd
 raw std.android
+raw std.androidscreen
 raw std.appkit
 raw std.cells
 raw std.crew

@@ -1,4 +1,6 @@
 std.alloc 181
+std.android 2
+std.androidscreen 156
 std.appkit 203
 std.attached 31
 std.bare 54
@@ -26,8 +28,8 @@ std.io 26
 std.jni 58
 std.json 5
 std.jsonindex 9
-std.linuxscreen 17
 std.line 1
+std.linuxscreen 17
 std.lock 28
 std.map 28
 std.mem 3
@@ -60,7 +62,7 @@ std.states 31
 std.str 16
 std.string 3
 std.sync 5
-std.sys 192
+std.sys 191
 std.tape 23
 std.task 197
 std.thread 79

@@ -1,5 +1,8 @@
 use std.c.{CStr, Foreign, Function, Library, Outside}
-use std.intrinsics.{addr_of_mut, c_call, int_to_ptr, on_android, on_arm, slice_ptr, syscall}
+use std.intrinsics.{
+    addr_of_mut, atomic_load, atomic_store, c_call, call_addr, int_to_ptr, on_android, on_arm,
+    slice_ptr, syscall
+}
 use std.memory.{aligned, inside}
 use std.option.Option
 use std.string.String
@@ -9,6 +12,22 @@ const LONGEST_PROPERTY: usize = 92
 const LONGEST_PIECE: usize = 4000
 const LONGEST_END: usize = 1024
 const HAS_NO_BIRTH: u64 = 0x7ff
+
+foreign "jni"
+    needs ()
+{
+    @symbol("leave")
+    let leave_cell: usize
+}
+
+@internal
+pub fn leave_by(code: usize) { atomic_store(leave_cell(), code) }
+
+@internal
+pub fn leaves(code: usize) {
+    let leave = atomic_load(leave_cell())
+    if leave != 0 { call_addr(leave, code) }
+}
 
 @internal
 @inline

@@ -1,4 +1,5 @@
 mod api;
+mod apk;
 pub mod analysis;
 pub mod backend;
 mod bench;

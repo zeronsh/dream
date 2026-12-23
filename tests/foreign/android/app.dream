@@ -1,0 +1,93 @@
+use std.c.Foreign
+use std.pixels.Pixels
+use std.screen.{Area, Choice, Clip, Event, Place, Screen, ScreenError, State, Window, Wish}
+
+const FIRST: f64 = 80.0
+const HIGH: f64 = 40.0
+const COLORS: [u32; 2] = [0xffff_2020, 0xff20_40ff]
+
+fn paint(mut pixels: Pixels, window: Window)
+    needs Foreign, Screen
+{
+    let scale = Screen.state(window).scale
+    pixels.draw(window, |mut all, width, _| {
+        let width = width as usize
+        for y in 0..all.len / width {
+            let row = ((y as f64 / scale - FIRST) / HIGH).floor() as i64
+            all[y * width..][..width].fill(COLORS[(row & 1) as usize])
+        }
+    })
+}
+
+fn told(s: State) -> String
+    needs Alloc
+{
+    let c = s.covered
+    let sides = "{c.left.round()} {c.top.round()} {c.right.round()} {c.bottom.round()}"
+    "{s.size.width.round()}x{s.size.height.round()} full {s.is_full} focus {s.is_focused} seen {s.is_visible} dark {s.is_dark} covered {sides}"
+}
+
+fn act(window: Window, row: i64) -> bool
+    needs Screen, Alloc, Out
+    fails Cancelled
+{
+    match row {
+        0 => Screen.take_text(window, Some(Area.of(10.0, 90.0, 1.0, 20.0)))
+        1 => Screen.take_text(window, None)
+        2 => {
+            Screen.copy(Clip { text: Some("from the app é😀") })
+            Out.println("clip {Screen.paste().text.or("nothing")}")
+        }
+        3 => Out.println("answer {Screen.ask(window, "Keep it?", "It is new.", ["Keep", "Drop", "Cancel"])?}")
+        4 => Out.println("answer {Screen.ask(window, "Which?", "One of these.", ["One", "Two", "Three", "Four"])?}")
+        5 => Screen.pop_up(window, Place { x: 60.0, y: 200.0 }, [
+            Choice { id: 7, title: "Seven" },
+            Choice {},
+            Choice { id: 8, title: "Eight", is_on: true }
+        ])
+        6 => Screen.set_full(window, true)
+        7 => Screen.set_full(window, false)
+        8 => return false
+        _ => {}
+    }
+    true
+}
+
+fn main()
+    needs Foreign, Screen, Out, Alloc
+    fails ScreenError, Cancelled
+{
+    let window = Screen.open(Wish { title: "App" })?
+    defer Screen.close(move window)
+    defer Out.println("closed")
+    var pixels = Pixels.new(window)
+    defer pixels.release()
+    var frames = 0
+    loop {
+        match Screen.next(window)? {
+            Frame(f) => {
+                paint(mut pixels, window)
+                frames += 1
+                if frames == 1 {
+                    Out.println("frame {f.every.as_millis() > 0} {told(Screen.state(window))}")
+                }
+            }
+            Changed(s) => {
+                Out.println("state {told(s)}")
+                Screen.ask_frame(window)
+            }
+            Pushed { at, button, .. } =>
+                Out.println("pushed {at.x.round()} {at.y.round()} {button:?}")
+            Released { at, .. } => {
+                Out.println("released {at.x.round()} {at.y.round()}")
+                if !act(window, ((at.y - FIRST) / HIGH).floor() as i64)? { return }
+            }
+            Moved { .. } => {}
+            Closing => {
+                Out.println("closing")
+                return
+            }
+            e => Out.println("{e:?}")
+        }
+    }
+}

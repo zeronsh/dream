@@ -24,6 +24,8 @@ address std.alloc.Linked.chunk by std/alloc.dream
 address std.alloc.Linked.link by std/alloc.dream
 address std.alloc.Slot.pos by std/alloc.dream
 address std.alloc.Spare.at by std/alloc.dream
+address std.androidscreen.Activity.inside by std/androidscreen.dream
+address std.androidscreen.Activity.object by std/androidscreen.dream
 address std.appkit.Pane.desk by std/appkit.dream
 address std.bare.Layout.traps by std/bare.dream
 address std.bare.State.layout by std/bare.dream
