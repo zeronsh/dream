@@ -1,125 +1,31 @@
-use random.play
 use layout.Layout
-use rules.{ANY, FILL, Kids, NOTHING, Place, Span, Style, final_size, fixed}
-use living.is_inside
-use one_layout.{it_lives_in_both, same_tree, there_is_one_layout}
+use page.{Page, all_live_on}
+use print.Print
+use random.play
+use rules.{ANY, FILL, Kids, NOTHING, Place, Span, Style, fixed}
 
-ghost fn holds_the_same(a: Layout, b: Layout) -> bool {
-    a.boxes.tree.first.len == b.boxes.tree.first.len &&
-        same_tree(
-            a.boxes.order.parent,
-            b.boxes.order.parent,
-            a.styles,
-            b.styles,
-            a.boxes.order.count,
-            b.boxes.order.count,
-            a.boxes.tree.first.len
-        )
-}
-
-ghost fn is_its_final_size(a: Layout, s: usize)
-    requires a.has(s)
-    ensures a.width(s) == final_size(a.styles, true, a.x.side.size, a.x.share.given, s)
-    ensures a.height(s) == final_size(a.styles, false, a.y.side.size, a.y.share.given, s)
-{}
-
-ghost fn it_is_as_wide(a: Layout, b: Layout, s: usize)
-    requires holds_the_same(a, b) && a.is_right(true) && b.is_right(true)
-    requires a.has(s)
-    ensures b.has(s) && a.width(s) == b.width(s)
-{
-    let boxes = a.boxes.tree.first.len
-    assert a.x.side.size.len == boxes && b.x.side.size.len == boxes
-    there_is_one_layout(
-        a.boxes.order.parent,
-        b.boxes.order.parent,
-        a.styles,
-        b.styles,
-        a.boxes.order.count,
-        b.boxes.order.count,
-        true,
-        a.x.side.size,
-        b.x.side.size,
-        a.x.share.given,
-        b.x.share.given,
-        a.x.share.level,
-        b.x.share.level
-    )
-    it_lives_in_both(
-        a.boxes.order.parent,
-        b.boxes.order.parent,
-        a.styles,
-        b.styles,
-        a.boxes.order.count,
-        b.boxes.order.count,
-        boxes,
-        s
-    )
-    is_its_final_size(a, s)
-    is_its_final_size(b, s)
-}
-
-ghost fn it_is_as_tall(a: Layout, b: Layout, s: usize)
-    requires holds_the_same(a, b) && a.is_right(false) && b.is_right(false)
-    requires a.has(s)
-    ensures b.has(s) && a.height(s) == b.height(s)
-{
-    let boxes = a.boxes.tree.first.len
-    assert a.y.side.size.len == boxes && b.y.side.size.len == boxes
-    there_is_one_layout(
-        a.boxes.order.parent,
-        b.boxes.order.parent,
-        a.styles,
-        b.styles,
-        a.boxes.order.count,
-        b.boxes.order.count,
-        false,
-        a.y.side.size,
-        b.y.side.size,
-        a.y.share.given,
-        b.y.share.given,
-        a.y.share.level,
-        b.y.share.level
-    )
-    it_lives_in_both(
-        a.boxes.order.parent,
-        b.boxes.order.parent,
-        a.styles,
-        b.styles,
-        a.boxes.order.count,
-        b.boxes.order.count,
-        boxes,
-        s
-    )
-    is_its_final_size(a, s)
-    is_its_final_size(b, s)
-}
-
-ghost fn equal_trees_look_equal(a: Layout, b: Layout)
-    requires holds_the_same(a, b) &&
-        a.is_right(true) &&
-        a.is_right(false) &&
-        b.is_right(true) &&
-        b.is_right(false)
-    ensures forall s in 0..a.boxes.tree.first.len: a.has(s) implies
-        b.has(s) && a.width(s) == b.width(s) && a.height(s) == b.height(s)
-{
-    assert forall s in 0..a.boxes.tree.first.len: a.has(s) implies
-        b.has(s) && a.width(s) == b.width(s) by it_is_as_wide(a, b, s)
-    assert forall s in 0..a.boxes.tree.first.len: a.has(s) implies
-        b.has(s) && a.height(s) == b.height(s) by it_is_as_tall(a, b, s)
-}
-
-fn show(l: Layout, name: str, s: usize)
+fn show(page: Page<Print>, name: str, s: usize)
     needs Out
-    requires s != 0 && l.has(s)
+    requires s != 0 && page.layout.has(s)
 {
-    let (w, h) = l.size(s)
-    let (x, y) = l.position(s)
+    let (w, h) = page.layout.size(s)
+    let (x, y) = page.layout.position(s)
     Out.println("{name} {w} x {h} at {x}, {y}")
 }
 
-const LINE: Style = Style {
+const PAGE: Style = Style {
+    width: Span { least: 400, most: 400, pull: 0 },
+    height: ANY,
+    words: NOTHING,
+    margin: 0,
+    padding: 10,
+    gap: 5,
+    kids: Column,
+    along: Start,
+    across: Start
+}
+
+const HEAD: Style = Style {
     width: FILL,
     height: ANY,
     words: NOTHING,
@@ -129,6 +35,18 @@ const LINE: Style = Style {
     kids: Row,
     along: End,
     across: Center
+}
+
+const TEXT: Style = Style {
+    width: FILL,
+    height: ANY,
+    words: NOTHING,
+    margin: 0,
+    padding: 0,
+    gap: 0,
+    kids: Row,
+    along: Start,
+    across: Start
 }
 
 fn icon(size: i32) -> Style
@@ -147,61 +65,84 @@ fn icon(size: i32) -> Style
     }
 }
 
-fn without_the_head(mut page: Layout, head: usize, body: usize)
-    needs Out, Alloc
-    requires head != 0 && body != 0 && body != head && page.has(head) && page.has(body)
-    requires page.boxes.order.parent[head] == 0 && page.boxes.order.parent[body] == 0
+fn a_print() -> Print
+    needs Alloc
 {
-    assert !is_inside(page.boxes.order.parent, 0, head) &&
-        !is_inside(page.boxes.order.parent, body, head)
-    page.remove(head)
-    page.relayout()
-    show(page, "body", body)
-    let Some(foot) = page.add(0, body, icon(20)) else { return }
-    page.relayout()
-    show(page, "foot", foot)
+    Print {
+        words: [[60, 80], [30, 55, 20, 70, 45, 90, 15, 60, 35, 50, 80, 25]],
+        space: 5,
+        line: 16
+    }
 }
 
-fn with_a_head(mut page: Layout, head: usize, logo: usize, title: usize)
-    needs Out, Alloc
-    requires page.has(head) &&
-        page.has(logo) &&
-        page.has(title) &&
-        head != 0 &&
-        logo != 0 &&
-        title != 0 &&
-        page.boxes.order.parent[head] == 0
+struct Parts { head: usize, logo: usize, title: usize, body: usize }
+
+ghost fn holds(layout: Layout, parts: Parts) -> bool {
+    layout.has(parts.head) &&
+        layout.has(parts.logo) &&
+        layout.has(parts.title) &&
+        layout.has(parts.body) &&
+        parts.head != 0 &&
+        parts.title != 0 &&
+        parts.body != 0
+}
+
+ghost fn they_live_on(was: Layout, now: Layout, parts: Parts)
+    requires holds(was, parts) && all_live_on(was, now)
+    ensures holds(now, parts)
+{}
+
+fn show_all(mut page: Page<Print>, parts: Parts)
+    needs Out
+    requires holds(page.layout, parts)
+    ensures holds(page.layout, parts)
 {
-    let Some(body) = page.add(0, head, icon(300)) else { return }
     page.relayout()
-    show(page, "head", head)
-    show(page, "title", title)
-    show(page, "body", body)
-    page.style(logo, icon(200))
-    page.relayout()
-    show(page, "title", title)
-    show(page, "body", body)
-    without_the_head(mut page, head, body)
+    assert holds(page.layout, parts) by they_live_on(old(page).layout, page.layout, parts)
+    show(page, "head", parts.head)
+    show(page, "title", parts.title)
+    show(page, "body", parts.body)
+}
+
+fn narrow(mut page: Page<Print>, parts: Parts)
+    needs Out
+    requires holds(page.layout, parts)
+    ensures holds(page.layout, parts)
+{
+    Out.println("a narrow window")
+    page.resize(200, 1000)
+    assert holds(page.layout, parts) by they_live_on(old(page).layout, page.layout, parts)
+    show_all(mut page, parts)
+}
+
+fn with_a_larger_logo(mut page: Page<Print>, parts: Parts)
+    needs Out
+    requires holds(page.layout, parts)
+{
+    Out.println("a larger logo")
+    page.style(parts.logo, icon(100))
+    assert holds(page.layout, parts) by they_live_on(old(page).layout, page.layout, parts)
+    show_all(mut page, parts)
 }
 
 fn main()
     needs Out, Alloc
 {
-    var page = Layout.new(Style {
-        width: ANY,
-        height: ANY,
-        words: NOTHING,
-        margin: 0,
-        padding: 10,
-        gap: 5,
-        kids: Column,
-        along: Start,
-        across: Start
-    })
-    let Some(head) = page.add(0, 0, LINE) else { return }
+    var page = Page.new(a_print(), PAGE)
+    let Some(head) = page.add(0, 0, HEAD) else { return }
     let Some(logo) = page.add(head, 0, icon(16)) else { return }
-    let Some(title) = page.add(head, logo, icon(120)) else { return }
-    with_a_head(mut page, head, logo, title)
+    let Some(title) = page.add(head, logo, TEXT) else { return }
+    assert page.layout.has(head) && page.layout.has(logo) && page.layout.has(title)
+    let Some(body) = page.add(0, head, TEXT) else { return }
+    let parts = Parts { head: head, logo: logo, title: title, body: body }
+    assert holds(page.layout, parts)
+    page.write(title, 0)
+    assert holds(page.layout, parts)
+    page.write(body, 1)
+    assert holds(page.layout, parts)
+    show_all(mut page, parts)
+    narrow(mut page, parts)
+    with_a_larger_logo(mut page, parts)
 }
 
 test "a relayout gives what a layout from scratch gives" {

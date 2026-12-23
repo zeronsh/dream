@@ -1,3 +1,6 @@
+use one_layout.it_is_laid_out_still
+use axis.who_heard_is_in_order
+use rules.is_alike
 use axis.{
     all_but, ask, dress, is_heard, Axis, in_order, is_roomy, lay_out, looked_only_where_needed,
     texts_stay, texts_stay_twice, what_is_heard_stays
@@ -247,6 +250,9 @@ impl Layout {
         ensures result.has(0) &&
             identical(result.styles[0], style) &&
             forall s in 1..result.boxes.tree.first.len: !result.has(s)
+        ensures result.boxes.tree.first.len == 8 &&
+            result.x.share.asks.len == 8 &&
+            forall s in 0..8: !result.x.share.asks[s]
     {
         let boxes = Boxes.new()
         assert forall s in 1..8: !is_held(boxes.order.parent, s) by nobody_is_held(boxes.order, s)
@@ -732,7 +738,8 @@ impl Layout {
                 forall i in 0..old(self).boxes.tree.first.len: old(self).has(i) implies
                     self.has(i) && self.boxes.order.parent[i] == old(self).boxes.order.parent[i]
         }
-        ensures texts_stay(old(self).x, self.x)
+        ensures texts_stay(old(self).x, self.x) &&
+            old(self).boxes.tree.first.len <= self.boxes.tree.first.len
         ensures match result {
             None => true
             Some(s) => !self.x.share.asks[s]
@@ -1143,6 +1150,32 @@ impl Layout {
         )
     }
 
+    ghost fn is_as_wide_still(self, before: [Style])
+        requires is_laid_out(
+            self.boxes.order.parent,
+            before,
+            self.boxes.order.count,
+            true,
+            self.x.side.size,
+            self.x.share.given,
+            self.x.share.level
+        )
+        requires before.len == self.styles.len &&
+            forall i in 0..before.len: is_alike(before[i], self.styles[i], true)
+        ensures self.is_right(true)
+    {
+        it_is_laid_out_still(
+            self.boxes.order.parent,
+            before,
+            self.styles,
+            self.boxes.order.count,
+            true,
+            self.x.side.size,
+            self.x.share.given,
+            self.x.share.level
+        )
+    }
+
     pub fn fill_height(mut self, s: usize, v: i32)
         requires self.boxes.has(s) && 0 <= v && v <= WIDEST
         ensures identical(self.boxes, old(self).boxes) &&
@@ -1156,6 +1189,7 @@ impl Layout {
             )
         ensures forall i in 0..self.styles.len: i != s implies
             identical(self.styles[i], old(self).styles[i])
+        ensures old(self).is_right(true) implies self.is_right(true)
     {
         ghost let kids = self.boxes.order.count[s]
         assert self.looks.len == self.boxes.tree.first.len &&
@@ -1249,6 +1283,17 @@ impl Layout {
             false,
             s
         )
+        assert old(self).is_right(true) implies self.is_right(true) by self.is_as_wide_still(
+            old(self).styles
+        )
+    }
+
+    pub ghost fn who_asks_is_there(self, s: usize)
+        requires s < self.x.share.asks.len && self.x.share.asks[s]
+        ensures self.boxes.has(s) && identical(self.looks[s], look_of(self.styles[s]))
+    {
+        assert is_worn_by(self.x, self.boxes.order, self.styles, true, s) && self.x.share.bends[s]
+        assert is_held(self.boxes.order.parent, s)
     }
 
     pub fn listen(mut self, s: usize)
@@ -1272,11 +1317,36 @@ impl Layout {
         )
     }
 
+    pub fn heard(mut self, b: usize)
+        requires b < self.x.share.asked.end()
+        ensures identical(self.boxes, old(self).boxes) &&
+            identical(self.styles, old(self).styles) &&
+            identical(self.looks, old(self).looks) &&
+            identical(self.y, old(self).y) &&
+            identical(self.x.side, old(self).x.side)
+        ensures identical(self.x.share.pull, old(self).x.share.pull) &&
+            identical(self.x.share.given, old(self).x.share.given) &&
+            identical(self.x.share.asks, old(self).x.share.asks) &&
+            self.x.share.asked.end() == old(self).x.share.asked.end()
+        ensures forall j in 0..self.x.share.asked.end(): self.x.share.asked.has(j) ==
+            (j != b && old(self).x.share.asked.has(j))
+        ensures old(self).is_right(true) implies self.is_right(true)
+    {
+        self.x.share.asked.clear(b)
+        assert in_order(self.x, self.boxes.tree) by who_heard_is_in_order(
+            old(self).x,
+            self.x,
+            self.boxes.tree
+        )
+    }
+
     pub fn resize(mut self, width: i32, height: i32)
         requires 0 <= width && width <= WIDEST && 0 <= height && height <= WIDEST
         ensures identical(self.boxes, old(self).boxes) &&
             forall i in 1..self.styles.len: identical(self.styles[i], old(self).styles[i])
         ensures identical(self.styles[0], resized(old(self).styles[0], width, height))
+        ensures texts_stay(old(self).x, self.x) &&
+            identical(self.x.share.asks, old(self).x.share.asks)
     {
         let look = self.looks[0]
         assert is_held(self.boxes.order.parent, 0) && identical(look, look_of(self.styles[0]))
@@ -1424,12 +1494,10 @@ impl Layout {
             is_worn_by(self.y, self.boxes.order, self.styles, false, i)
     }
 
-    ghost fn is_whole(self, s: usize)
+    pub ghost fn is_whole(self, s: usize)
         requires self.has(s)
-        ensures whole(self.x.side.size, self.x.share.pull, self.x.share.given, s) ==
-            self.width(s)
-        ensures whole(self.y.side.size, self.y.share.pull, self.y.share.given, s) ==
-            self.height(s)
+        ensures whole(self.x.side.size, self.x.share.pull, self.x.share.given, s) == self.width(s)
+        ensures whole(self.y.side.size, self.y.share.pull, self.y.share.given, s) == self.height(s)
     {
         if s != 0 { lives_is_held(self.boxes.order, s) }
         assert is_worn_by(self.x, self.boxes.order, self.styles, true, s) &&
@@ -1505,8 +1573,7 @@ impl Layout {
                 self.y.share.given,
                 i
             ) by self.all_measured(i)
-        assert whole(self.x.side.size, self.x.share.pull, self.x.share.given, p) ==
-            self.width(p) &&
+        assert whole(self.x.side.size, self.x.share.pull, self.x.share.given, p) == self.width(p) &&
             whole(self.y.side.size, self.y.share.pull, self.y.share.given, p) ==
                 self.height(p) by self.is_whole(p)
         let left = place_on(

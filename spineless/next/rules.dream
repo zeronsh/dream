@@ -102,6 +102,14 @@ pub fn own_words(style: Style, wide: bool) -> i32 {
     if wide { style.words.width } else { style.words.height }
 }
 
+pub ghost fn is_alike(a: Style, b: Style, wide: bool) -> bool {
+    identical(span(a, wide), span(b, wide)) &&
+        a.kids == b.kids &&
+        a.gap == b.gap &&
+        frame(a) == frame(b) &&
+        own_words(a, wide) == own_words(b, wide)
+}
+
 pub fn gaps(gap: i32, kids: usize) -> i64
     requires 0 <= gap && gap <= LIMIT && kids <= PLACES
     ensures 0 <= result &&

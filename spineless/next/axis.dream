@@ -295,6 +295,7 @@ pub fn dress<S: Marks>(mut a: Axis<S>, t: Tree, box: usize, rule: Rule, pull: i3
         if a.share.bends[p] { a.share.low.mark(t.first[p]) }
     }
     assert a.share.bends.len == t.first.len
+    assert a.share.asks.len == t.first.len
     if a.share.bends[box] {
         if t.first[box] != 0 { a.share.low.mark(t.first[box]) }
         if a.share.asks[box] { a.share.asked.mark(box / 8) }
@@ -335,7 +336,8 @@ pub fn let_go<S: Marks>(mut a: Axis<S>, t: Tree, box: usize)
 {
     assert a.side.rules.len == t.first.len &&
         a.share.pull.len == t.first.len &&
-        a.share.bends.len == t.first.len
+        a.share.bends.len == t.first.len &&
+        a.share.asks.len == t.first.len
     a.share.bends[box] = false
     a.share.asks[box] = false
     assert fitting(a.share, t, a.side.rules, a.side.size)
@@ -379,4 +381,25 @@ pub fn ask<S: Marks>(mut a: Axis<S>, t: Tree, box: usize)
         a.side.size,
         s
     ) by the_rest_is_fine(old(a), a, t, box, s)
+}
+
+pub ghost fn who_heard_is_in_order<S: Marks>(was: Axis<S>, now: Axis<S>, t: Tree)
+    requires in_order(was, t) && identical(now.side, was.side)
+    requires identical(now.share.pull, was.share.pull) &&
+        identical(now.share.given, was.share.given) &&
+        identical(now.share.bends, was.share.bends) &&
+        identical(now.share.asks, was.share.asks) &&
+        identical(now.share.low, was.share.low) &&
+        identical(now.share.level, was.share.level) &&
+        now.share.asked.end() == was.share.asked.end()
+    ensures in_order(now, t)
+{
+    assert forall s in 0..t.first.len: is_fine_or_late(
+        now.share,
+        now.side.late,
+        t,
+        now.side.rules,
+        now.side.size,
+        s
+    ) == is_fine_or_late(was.share, was.side.late, t, was.side.rules, was.side.size, s)
 }
