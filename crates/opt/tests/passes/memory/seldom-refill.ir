@@ -1,0 +1,18 @@
+
+declare @refill(ptr) -> i64 fails i64
+
+func @next(v0: ptr noalias nonnull deref 32 align 8) -> i64 fails i64 export {
+b0:
+  v1 = load.i64 v0 + 0 align 8
+  v2 = iconst.i64 0
+  v3 = cmp.eq v1, v2
+  br v3, b1, b2(v2) unlikely
+b1:
+  invoke @refill(v0) ok b2 err b3
+b2(v4: i64):
+  v5 = load.i64 v0 + 0 align 8
+  v6 = add v5, v4
+  ret v6
+b3(v7: i64) cold:
+  fail v7
+}

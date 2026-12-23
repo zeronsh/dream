@@ -63,9 +63,36 @@ struct Memory<'a> {
     homes: Vec<Block>,
     cyclic: bool,
     headers: Vec<u64>,
+    crossing: Vec<Block>,
 }
 
 fn run(b: &mut Body) -> Change {
+    let (change, crossing) = settled(b);
+    if crossing.is_empty() {
+        return change;
+    }
+    crossing.iter().for_each(|&p| returns_alone(&mut b.f, p));
+    b.invalidate(Change::Cfg);
+    settled(b);
+    Change::Cfg
+}
+
+fn returns_alone(f: &mut Function, p: Block) {
+    let Term::Invoke { callee, args, ok, err } = f.blocks[p].term else { return };
+    let given = f.vals[ok.args].to_vec();
+    let results = f.blocks[ok.block].params.len() - given.len();
+    let types: Vec<Type> = f.blocks[ok.block].params[..results].iter().map(|v| f.ty(*v)).collect();
+    let between = f.add_block();
+    f.blocks[between].cold = f.blocks[p].cold;
+    f.blocks[between].term_span = f.blocks[p].term_span;
+    let mut passed: Vec<Value> = types.into_iter().map(|t| f.add_param(between, t)).collect();
+    passed.extend(given);
+    let passed = f.vals.extend(passed);
+    f.blocks[between].term = Term::Jump(Target { block: ok.block, args: passed });
+    f.blocks[p].term = Term::Invoke { callee, args, ok: Target { block: between, args: List::default() }, err };
+}
+
+fn settled(b: &mut Body) -> (Change, Vec<Block>) {
     let cfg = b.cfg();
     let mut accesses = 0;
     for &x in &cfg.rpo {
@@ -74,7 +101,7 @@ fn run(b: &mut Body) -> Change {
         }
     }
     if accesses < 1 {
-        return Change::None;
+        return (Change::None, vec![]);
     }
     let ptrs = Pointers::compute(&b.f, &cfg, b.cx);
     let mut m = Memory {
@@ -101,12 +128,13 @@ fn run(b: &mut Body) -> Change {
         homes: vec![],
         cyclic: false,
         headers: vec![],
+        crossing: vec![],
     };
     if !m.collect() {
-        return Change::None;
+        return (Change::None, vec![]);
     }
     let changed = m.forward();
-    Change::insts(m.dead_stores() | changed)
+    (Change::insts(m.dead_stores() | changed), m.crossing)
 }
 
 fn has(row: &[u64], l: u32) -> bool {
@@ -529,8 +557,18 @@ impl Memory<'_> {
                 Def::Inst(d, _) => self.homes[d.0 as usize],
                 Def::Param(h, _) => h,
             };
-            if !matches!(self.f.blocks[p].term, Term::Jump(_)) || cfg.dominates(b, p) || !cfg.dominates(home, p) || inserted.get(&p).is_some_and(|n| n.len() == MAX_INSERTED) {
+            if cfg.dominates(b, p) || !cfg.dominates(home, p) || inserted.get(&p).is_some_and(|n| n.len() == MAX_INSERTED) {
                 continue;
+            }
+            match self.f.blocks[p].term {
+                Term::Jump(_) => {}
+                Term::Invoke { ok, err, .. } if ok.block == b && err.block != b => {
+                    if !self.crossing.contains(&p) {
+                        self.crossing.push(p);
+                    }
+                    continue;
+                }
+                _ => continue,
             }
             let mem = if early && b == user { mem } else { speculative(mem) };
             let n = self.f.make_inst(Inst::Load(ty, ptr, off, mem), &[ty], self.f.spans[i]);
