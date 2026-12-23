@@ -1095,16 +1095,22 @@ fn only_what_an_edit_touches_is_proven_again() {
 }
 
 #[test]
-fn a_law_is_not_tried_while_a_function_it_rests_on_is_damaged() {
-    let dir = fresh("edits-damaged-law");
-    let text = |key: &str, seal: &str| format!("fn key() -> u32 {{\n    {key}\n}}\nfn seal(n: u32) -> u32 {{\n    {seal}\n}}\nfn open(n: u32) -> u32 {{ n ^ key() }}\n\nlaw sealed {{\n    any n: u32\n    open(seal(n)) == n\n}}\n\nfn main() {{}}\n");
+fn nothing_is_proven_that_rests_on_a_damaged_function() {
+    let law = "law sealed {\n    any n: u32\n    open(seal(n)) == n\n}\n";
+    let check = "fn sealed(n: u32) {\n    assert open(seal(n)) == n\n}\n";
+    par_for(2, 1, |i| proven_only_while_all_is_whole(["law", "check"][i], [law, check][i], ["E0704", "E07"][i]));
+}
+
+fn proven_only_while_all_is_whole(name: &str, claim: &str, refused: &str) {
+    let dir = fresh(&format!("edits-damaged-{name}"));
+    let text = |key: &str, seal: &str| format!("ghost fn key() -> u32 {{\n    {key}\n}}\nghost fn seal(n: u32) -> u32 {{\n    {seal}\n}}\nghost fn open(n: u32) -> u32 {{ n ^ key() }}\n\n{claim}\nfn main() {{}}\n");
     let whole = text("77", "n ^ key()");
     let steps = [
         (whole.clone(), true, ""),
         (text("77", "n ^ kez()"), false, "E0111"),
         (text("77", "n ^ 77 +"), false, "E00"),
         (text("seventy", "n ^ key()"), false, "E0111"),
-        (text("78", "n ^ 77"), true, "E0704"),
+        (text("78", "n ^ 77"), true, refused),
         (text("78", "n ^ missing"), false, "E0111"),
         (text("78", "n ^ 78"), true, ""),
     ];

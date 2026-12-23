@@ -297,11 +297,11 @@ fn rests(k: &Keys, root: DefId, on: &FxHashSet<DefId>, mentioned: &mut FxHashMap
     }
     false
 }
-pub fn rests_on_what_is_left_out(sh: &Shared, law: DefId) -> bool {
+pub fn rests_on_what_is_left_out(sh: &Shared, d: DefId) -> bool {
     let left_out = &sh.p.left_out;
-    let does = !left_out.is_empty() && rests(&unhashed(sh), law, left_out, &mut FxHashMap::default());
+    let does = !left_out.is_empty() && rests(&unhashed(sh), d, left_out, &mut FxHashMap::default());
     if does {
-        left_out.iter().for_each(|d| sh.p.changeable.note(*d));
+        left_out.iter().for_each(|l| sh.p.changeable.note(*l));
     }
     does
 }

@@ -394,7 +394,7 @@ pub fn prove_each<'p>(sh: &'p Shared<'p>, defs: &[DefId], options: Options, cach
     let groups = large_first(&work.iter().map(|d| sh.p.body(*d).map_or(0, |b| b.exprs.len())).collect::<Vec<_>>());
     let known = |prover: &mut Prover<'p>, i: usize| {
         let d = work[i];
-        if sh.p.defs[d].kind == DefKind::Law && keys::rests_on_what_is_left_out(sh, d) {
+        if keys::rests_on_what_is_left_out(sh, d) {
             return (Proof { facts: vec![0; sh.p.body(d).map_or(0, |b| b.exprs.len())], ..Proof::default() }, None);
         }
         let Some(cache) = cache else { return (prover.prove(d), None) };
