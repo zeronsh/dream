@@ -5,7 +5,7 @@ use dream_base::similar::Closest;
 use dream_base::{FxHashSet, Symbol};
 use dream_ir::Module;
 use dream_link::{ATTACH, LIBC, Needs, SharedLibrary};
-use dream_obj::{Arch, Form, Os, Target, extern_of};
+use dream_obj::{Form, Target, extern_of};
 use std::path::{Path, PathBuf};
 
 const FOLDERS: [&str; 8] = ["/usr/local/lib/x86_64-linux-gnu", "/usr/local/lib", "/lib/x86_64-linux-gnu", "/usr/lib/x86_64-linux-gnu", "/lib64", "/usr/lib64", "/usr/lib", "/lib"];
@@ -20,9 +20,6 @@ pub fn is_library(output: &Path) -> bool {
 }
 
 pub fn form(o: &Options, asts: &[Ast]) -> Form {
-    if o.target.os != Os::Linux {
-        return Form::Static;
-    }
     if o.output.as_deref().is_some_and(is_library) {
         return Form::Library;
     }
@@ -31,9 +28,8 @@ pub fn form(o: &Options, asts: &[Ast]) -> Form {
 
 pub fn formed(o: &Options, asts: &[Ast]) -> Result<Options, String> {
     let form = form(o, asts);
-    let is_missing = o.target.os == Os::Windows && asts.iter().any(|a| a.speaks_c);
-    if is_missing || form != Form::Static && o.target.arch != Arch::X64 {
-        return Err(format!("programs for {} cannot use or be libraries of C yet", o.target));
+    if form != Form::Static && o.target.with(Form::Static) != Target::X64_LINUX {
+        return Err(format!("programs for {} that use or are libraries of C are not part of this compiler yet", o.target));
     }
     Ok(Options { target: o.target.with(form), ..o.clone() })
 }
