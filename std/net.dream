@@ -1,6 +1,6 @@
 use std.address.{Address, Ip}
 use std.dns.{Failure, Record, RecordKind, Resolver, is_name, reverse_name}
-use std.intrinsics.{addr_of, addr_of_mut, int_to_ptr, on_macos, on_web, on_windows, slice_ptr}
+use std.intrinsics.{addr_of, addr_of_mut, int_to_ptr, on_bsd, on_web, on_windows, slice_ptr}
 use std.os.{File, Fs, IoError, OsEnv, blame}
 use std.ring.{ACCEPT, CONNECT, RECEIVE, RECEIVE_MESSAGE, Request, SEND, SEND_MESSAGE}
 use std.room.Space
@@ -862,7 +862,7 @@ impl Net for OsNet {
         let fd = checked(sys.create_socket(is_v4(to), STREAM))?
         sys.choose(fd, NoDelay)
         let name = encode(to)
-        if !on_macos() && !on_windows() && limit.nanos > 0 && is_alone_in_real_time() {
+        if !on_bsd() && !on_windows() && limit.nanos > 0 && is_alone_in_real_time() {
             let (at, nanos) = (slice_ptr(name.words).address(), limit.nanos as u64)
             end_on_failure(fd, sys.connect_within(fd, at, name.len, nanos))?
             return Socket { fd: fd as i32 }

@@ -19,6 +19,8 @@ outside std.attached: _tlv_atexit@c
 outside std.attached: asm fill_on_arm 5af4b0ab
 outside std.attached: asm swap_on_arm 54cb11ae
 outside std.attached: attach@
+outside std.attached: elf_aux_info
+outside std.attached: elf_aux_info@c
 outside std.attached: getauxval
 outside std.attached: getauxval@c
 outside std.bare: call_code
@@ -96,6 +98,13 @@ outside std.fonts: CTRunGetGlyphs@CoreText.framework
 outside std.fonts: CTRunGetPositions@CoreText.framework
 outside std.fonts: CTRunGetStringIndices@CoreText.framework
 outside std.fonts: objc_msgSend@objc
+outside std.freebsd: __sysctl
+outside std.freebsd: clock_gettime
+outside std.freebsd: cpuset_getaffinity
+outside std.freebsd: cpuset_setaffinity
+outside std.freebsd: fcntl
+outside std.freebsd: mmap
+outside std.freebsd: openat
 outside std.fuzz: call_code
 outside std.gpu: drop@dream
 outside std.gpu: gpu_begin@dream
@@ -248,9 +257,17 @@ outside std.store: store_remove@dream
 outside std.store: store_take@dream
 outside std.sys: __errno_location
 outside std.sys: __error
+outside std.sys: __getcwd
 outside std.sys: __getdirentries64
+outside std.sys: __realpathat
+outside std.sys: __specialfd
+outside std.sys: __sysctl
+outside std.sys: __sysctlbyname
 outside std.sys: _exit
+outside std.sys: _umtx_op
+outside std.sys: a call of Linux
 outside std.sys: accept
+outside std.sys: accept4
 outside std.sys: access
 outside std.sys: alarm
 outside std.sys: asm cache_lines_on_arm d795f1b1
@@ -258,34 +275,45 @@ outside std.sys: asm renew_on_arm 7b0f54e3
 outside std.sys: bind
 outside std.sys: call_addr
 outside std.sys: chdir
-outside std.sys: chmod
 outside std.sys: clock_gettime_nsec_np
 outside std.sys: clonefile
 outside std.sys: close
+outside std.sys: close_range
 outside std.sys: confstr
 outside std.sys: connect
+outside std.sys: copy_file_range
 outside std.sys: dup2
+outside std.sys: execve
 outside std.sys: exit
+outside std.sys: extattr_delete_file
+outside std.sys: extattr_get_file
+outside std.sys: extattr_list_file
+outside std.sys: extattr_set_file
 outside std.sys: faccessat
 outside std.sys: fchmod
+outside std.sys: fchmodat
 outside std.sys: fchownat
 outside std.sys: fcntl
 outside std.sys: fcopyfile
+outside std.sys: fdatasync
 outside std.sys: flock
 outside std.sys: fork
 outside std.sys: freeifaddrs
+outside std.sys: fspacectl
 outside std.sys: fstat
 outside std.sys: fstatat
 outside std.sys: fsync
 outside std.sys: ftruncate
 outside std.sys: getattrlistbulk
 outside std.sys: getcwd
+outside std.sys: getdirentries
 outside std.sys: getegid
 outside std.sys: getentropy
 outside std.sys: geteuid
 outside std.sys: getgrgid_r
 outside std.sys: getgrnam
 outside std.sys: getgrnam_r
+outside std.sys: getgroups
 outside std.sys: getgroups$DARWIN_EXTSN
 outside std.sys: getifaddrs
 outside std.sys: getloadavg
@@ -296,6 +324,7 @@ outside std.sys: getpid
 outside std.sys: getpwnam
 outside std.sys: getpwnam_r
 outside std.sys: getpwuid_r
+outside std.sys: getrandom
 outside std.sys: getrlimit
 outside std.sys: getrusage
 outside std.sys: getsockname
@@ -304,12 +333,18 @@ outside std.sys: getxattr
 outside std.sys: grantpt
 outside std.sys: host_statistics64
 outside std.sys: if_nametoindex
+outside std.sys: inotify_add_watch_at
+outside std.sys: inotify_rm_watch
 outside std.sys: ioctl
 outside std.sys: isatty
 outside std.sys: kevent
 outside std.sys: kill
 outside std.sys: kqueue
-outside std.sys: link
+outside std.sys: kqueuex
+outside std.sys: ktimer_create
+outside std.sys: ktimer_delete
+outside std.sys: ktimer_settime
+outside std.sys: linkat
 outside std.sys: listen
 outside std.sys: listxattr
 outside std.sys: lseek
@@ -317,6 +352,7 @@ outside std.sys: mach_host_self
 outside std.sys: mach_task_self
 outside std.sys: madvise
 outside std.sys: mkdir
+outside std.sys: mkdirat
 outside std.sys: mkostemp
 outside std.sys: mmap
 outside std.sys: mprotect
@@ -329,7 +365,9 @@ outside std.sys: os_sync_wait_on_address_with_timeout
 outside std.sys: os_sync_wake_by_address_all
 outside std.sys: os_sync_wake_by_address_any
 outside std.sys: pipe
+outside std.sys: pipe2
 outside std.sys: poll
+outside std.sys: posix_fallocate
 outside std.sys: posix_spawn
 outside std.sys: posix_spawn_file_actions_addchdir_np
 outside std.sys: posix_spawn_file_actions_adddup2
@@ -358,29 +396,41 @@ outside std.sys: pwrite
 outside std.sys: pwritev
 outside std.sys: read
 outside std.sys: readlink
+outside std.sys: readlinkat
 outside std.sys: realpath
 outside std.sys: recv
+outside std.sys: recvfrom
 outside std.sys: recvmsg
 outside std.sys: removexattr
 outside std.sys: rename
+outside std.sys: renameat
+outside std.sys: renameat2
 outside std.sys: renamex_np
 outside std.sys: rmdir
+outside std.sys: sched_getcpu
 outside std.sys: sched_yield
 outside std.sys: send
 outside std.sys: sendfile
 outside std.sys: sendmsg
+outside std.sys: sendto
+outside std.sys: setitimer
+outside std.sys: setpgid
 outside std.sys: setsid
 outside std.sys: setsockopt
 outside std.sys: setxattr
+outside std.sys: shm_open2
 outside std.sys: shutdown
+outside std.sys: sigaction
 outside std.sys: sigaltstack
 outside std.sys: signal
+outside std.sys: sigprocmask
+outside std.sys: sigtimedwait
 outside std.sys: socket
 outside std.sys: socketpair
 outside std.sys: stat
 outside std.sys: statfs
 outside std.sys: strlen
-outside std.sys: symlink
+outside std.sys: symlinkat
 outside std.sys: sys_icache_invalidate
 outside std.sys: syscall 21
 outside std.sys: syscall 220
@@ -402,11 +452,15 @@ outside std.sys: sysctlbyname
 outside std.sys: task_info
 outside std.sys: tcgetattr
 outside std.sys: tcsetattr
+outside std.sys: thr_exit
+outside std.sys: thr_self
+outside std.sys: thr_set_name
 outside std.sys: uname
 outside std.sys: unlink
 outside std.sys: unlinkat
 outside std.sys: unlockpt
 outside std.sys: utimensat
+outside std.sys: vfork
 outside std.sys: vsyslog
 outside std.sys: wait4
 outside std.sys: write
@@ -1911,6 +1965,23 @@ std.fonts.Faces.line: Vec keeps `owned(ptr, cap)` when passed
 std.fonts.Faces.line: Vec keeps `ready(ptr, len)` when left
 std.fonts.Faces.line: Vec keeps `ready(ptr, len)` when passed
 std.fonts.Faces.line: ready(kCTFontAttributeName(), 1)
+std.freebsd.described: aligned(into)
+std.freebsd.described: inside(int_to_ptr(into), 1)
+std.freebsd.end_names_with_zero: inside(here, 1)
+std.freebsd.end_names_with_zero: inside(here, 1)
+std.freebsd.end_names_with_zero: ready(int_to_ptr(at + i), 1)
+std.freebsd.end_names_with_zero: ready(int_to_ptr(at), 1)
+std.freebsd.holds_file: aligned(at)
+std.freebsd.holds_file: ready(int_to_ptr(at), 1)
+std.freebsd.load_and_memory: inside(facts, 1)
+std.freebsd.place_of_folder: apart(int_to_ptr(into), slice_ptr(file.place), size)
+std.freebsd.place_of_folder: inside(int_to_ptr(into), size)
+std.freebsd.read_hands: aligned(into)
+std.freebsd.read_hands: inside(int_to_ptr(into), 1)
+std.freebsd.seen: aligned(at)
+std.freebsd.seen: ready(int_to_ptr(at), 1)
+std.freebsd.word: aligned(at)
+std.freebsd.word: ready(int_to_ptr(at), 1)
 std.fuzz.Shared.add: within(self.board(), 1)
 std.fuzz.Shared.board: aligned(self.table)
 std.fuzz.Shared.count: within(self.board(), 1)
@@ -3779,18 +3850,8 @@ std.sync.Atomics<T>.at: Atomic keeps `lasting(cell, 1)` when built
 std.sys.be_child: aligned(at)
 std.sys.be_child: within(launch, 1)
 std.sys.bytes_from: ready(int_to_ptr(at + i), 1)
-std.sys.describe_as_linux_does: inside(ptr_add(words, 17), 1)
-std.sys.describe_as_linux_does: inside(ptr_add(words, 2), 1)
-std.sys.describe_as_linux_does: inside(ptr_add(words, 3), 1)
-std.sys.describe_as_linux_does: inside(ptr_add(words, 4), 1)
-std.sys.describe_as_linux_does: inside(ptr_add(words, 5), 1)
-std.sys.describe_as_linux_does: inside(ptr_add(words, 6), 1)
-std.sys.describe_as_linux_does: inside(ptr_add(words, to + 1), 1)
-std.sys.describe_as_linux_does: inside(ptr_add(words, to), 1)
+std.sys.describe_as_linux_does: inside(int_to_ptr(into), 1)
 std.sys.describe_as_linux_does: ready(int_to_ptr(name), 1)
-std.sys.describe_as_linux_does: within(words, 17)
-std.sys.describe_as_linux_does: within(words, 2)
-std.sys.describe_as_linux_does: within(words, to)
 std.sys.event_at: aligned(at + 8)
 std.sys.event_at: aligned(at)
 std.sys.event_at: aligned(base + i * stride + number)
@@ -3826,8 +3887,8 @@ std.sys.kind_of_entry: ready(int_to_ptr(entry + (if on_macos() { 20 } else { 18 
 std.sys.last_error: aligned(place as usize)
 std.sys.last_error: ready(int_to_ptr(place as usize), 1)
 std.sys.launch: ready(plan, 1)
-std.sys.launch_on_linux: aligned_to(top &% ~15, 16) && inside(int_to_ptr((top &% ~15) - 160), 20)
-std.sys.launch_on_linux: ready(launch, 1)
+std.sys.launch_beside: aligned_to(top &% ~15, 16) && inside(int_to_ptr((top &% ~15) - 160), 20)
+std.sys.launch_beside: ready(launch, 1)
 std.sys.launch_on_macos: aligned(plan.files)
 std.sys.launch_on_macos: inside(step, 1)
 std.sys.launch_on_macos: ready(launch, 1)
@@ -3842,10 +3903,11 @@ std.sys.launch_on_screen_of_macos: ready(launch, 1)
 std.sys.launch_on_screen_of_macos: within(launch, 1)
 std.sys.launch_on_windows: ready(plan, 1)
 std.sys.launch_on_windows: within(plan, 1)
-std.sys.length_of_name: aligned(entry + 18)
+std.sys.length_of_name: aligned(entry + (if on_macos() { 18 } else { 20 }))
 std.sys.length_of_name: aligned(entry + size - 8)
-std.sys.length_of_name: ready(int_to_ptr(entry + 18), 1)
+std.sys.length_of_name: ready(int_to_ptr(entry + (if on_macos() { 18 } else { 20 })), 1)
 std.sys.length_of_name: ready(int_to_ptr(entry + size - 8), 1)
+std.sys.length_of_text: ready(int_to_ptr(at + size), 1)
 std.sys.load_and_memory: inside(ptr_add(words, 5), 1)
 std.sys.load_and_memory: inside(ptr_add(words, 8), 1)
 std.sys.load_and_memory: inside(ptr_add(words, 9), 1)
@@ -3877,9 +3939,9 @@ std.sys.open_screen: within(into, 1)
 std.sys.own_groups: aligned(into)
 std.sys.part: within(launch, 1)
 std.sys.prepare_child: aligned(plan.files)
-std.sys.prepare_child: inside(addr_of(ptr_load(launch).10), 1)
-std.sys.prepare_child: inside(addr_of(ptr_load(launch).10), 1)
 std.sys.prepare_child: ready(launch, 1)
+std.sys.prepare_child: within(launch, 1)
+std.sys.prepare_child: within(launch, 1)
 std.sys.raise_files: inside(ptr_add(files, i), 1)
 std.sys.raise_files: ready(ptr_add(files, i), 1)
 std.sys.raise_files: within(files, i)
@@ -3888,10 +3950,7 @@ std.sys.read_folder_fully: ready(int_to_ptr(entry), 1)
 std.sys.read_passed_file: aligned(control)
 std.sys.read_passed_file: ready(int_to_ptr(control), 1)
 std.sys.read_passed_file: ready(ptr_add(message, 5), 1)
-std.sys.read_passed_file: ready(ptr_add(message, 5), 1)
 std.sys.read_passed_file: within(message, 5)
-std.sys.read_passed_file: within(message, 5)
-std.sys.real_path: ready(int_to_ptr(into + size), 1)
 std.sys.receive_message: aligned(message)
 std.sys.receive_message: aligned(ptr_load(ptr_add(words, 2)))
 std.sys.receive_message: inside(ptr_add(words, 6), 1)
@@ -3904,6 +3963,7 @@ std.sys.receive_message: within(part, 1)
 std.sys.receive_message: within(words, 4)
 std.sys.receive_message: within(words, 6)
 std.sys.replace_process: inside(addr_of(ptr_load(plan).10), 1)
+std.sys.replace_process: ready(plan, 1)
 std.sys.replace_process: ready(plan, 1)
 std.sys.rewrite_entry: aligned(at)
 std.sys.rewrite_entry: aligned(entry + 12)

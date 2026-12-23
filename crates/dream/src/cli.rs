@@ -246,9 +246,9 @@ const OPTIONS: &str = "options (`dream help options` lists all):
   --json            for `check`: one JSON object per error
 ";
 const MORE_OPTIONS: &str = "more options:
-  --target=NAME     the machine to write programs for: x86_64-linux, x86_64-windows, aarch64-macos, aarch64-linux,
-                    aarch64-ios, aarch64-ios-sim, wasm32-web, wasm32-wasi, or without a system x86_64-none and
-                    aarch64-none (default: this one)
+  --target=NAME     the machine to write programs for: x86_64-linux, x86_64-windows, x86_64-freebsd, aarch64-macos,
+                    aarch64-linux, aarch64-freebsd, aarch64-ios, aarch64-ios-sim, wasm32-web, wasm32-wasi, or without a
+                    system x86_64-none and aarch64-none (default: this one)
   --cpu=NAME        with `-O`: tune for one CPU and use all its instructions; `native` is this one
                     (x86-64-v3 (default), znver3, znver4, znver5, skylake, cascadelake, alderlake, sapphirerapids;
                     on ARM armv8-a (default on Linux), cortex-a72, cortex-a76, neoverse-n1, neoverse-v1, neoverse-v2,

@@ -5,16 +5,22 @@ use crate::signature::Seal;
 use crate::{LinkError, Program};
 use dream_base::FxHashMap;
 use dream_ir::{FuncId, Sym};
-use dream_obj::{AT_LOAD, AT_UNLOAD, Arch, EXPORT_PREFIX, Form, MAY_BE_MISSING, OwnPlace, extern_of, may_be_missing};
+use dream_obj::{AT_LOAD, AT_UNLOAD, Arch, EXPORT_PREFIX, Form, MAY_BE_MISSING, Os, OwnPlace, Target, WORDS_OF_LIBC_ON_FREEBSD, extern_of, may_be_missing};
 
 const INTERPRETER: &[u8] = b"/lib64/ld-linux-x86-64.so.2\0";
 const INTERPRETER_ON_ARM: &[u8] = b"/lib/ld-linux-aarch64.so.1\0";
-pub fn interpreter(arch: Arch) -> &'static [u8] {
-    if arch == Arch::A64 { INTERPRETER_ON_ARM } else { INTERPRETER }
+const INTERPRETER_ON_FREEBSD: &[u8] = b"/libexec/ld-elf.so.1\0";
+pub fn interpreter(target: Target) -> &'static [u8] {
+    match target.arch {
+        _ if target.os == Os::FreeBsd => INTERPRETER_ON_FREEBSD,
+        Arch::A64 => INTERPRETER_ON_ARM,
+        _ => INTERPRETER,
+    }
 }
 pub const LIBC: &str = "c";
 pub const ATTACH: &str = "attach";
 const START_MAIN: &str = "__libc_start_main";
+const START_MAIN_ON_FREEBSD: &str = "__libc_start1";
 
 pub const SLOT_SIZE: u64 = 8;
 const SYMBOL_SIZE: usize = 24;
@@ -190,7 +196,7 @@ impl Tables {
         let mut names: Vec<(&str, &SharedLibrary, bool)> = vec![];
         let library = |name: &str| p.needs.libraries.iter().find(|l| l.name == name).ok_or_else(|| LinkError::UnknownLibrary { library: name.into() });
         if form == Form::Hosted {
-            names.push((START_MAIN, library(LIBC)?, false));
+            names.push((if p.target.os == Os::FreeBsd { START_MAIN_ON_FREEBSD } else { START_MAIN }, library(LIBC)?, false));
         }
         let mut known: FxHashMap<(&str, &str), u32> = names.iter().enumerate().map(|(i, n)| ((n.0, &*n.1.name), i as u32)).collect();
         let mut slots = vec![];
@@ -255,8 +261,11 @@ impl Tables {
                 words(&mut needed_versions, &[texts.add(name), if k + 1 == versions.len() { 0 } else { 16 }]);
             }
         }
-        let mut exports = if form == Form::Library { exported(p, plan) } else { vec![] };
-        let hash = if form == Form::Library { table_of_hashes(&mut exports, names.len() + 1) } else { vec![] };
+        let mut exports = exported(p, plan);
+        if form != Form::Library {
+            exports.retain(|e| p.target.os == Os::FreeBsd && WORDS_OF_LIBC_ON_FREEBSD.contains(&&*e.name));
+        }
+        let hash = if form == Form::Library || !exports.is_empty() { table_of_hashes(&mut exports, names.len() + 1) } else { vec![] };
         versions.extend(exports.iter().map(|_| UNVERSIONED));
         if let Some(name) = p.needs.name {
             entries.push((DT_SONAME, texts.add(name) as u64));

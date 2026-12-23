@@ -764,11 +764,15 @@ impl Control<X64> for Compiler64<'_> {
         self.a.jmp_rm(Mem::index(t, 8, 0).linked_rodata(table));
     }
     fn syscall(&mut self, args: List<Value>, result: Value) {
-        const REGS: [Reg; 7] = [Reg::RAX, Reg::RDI, Reg::RSI, Reg::RDX, Reg::R10, Reg::R8, Reg::R9];
+        const REGS: [Reg; 8] = [Reg::RAX, Reg::RDI, Reg::RSI, Reg::RDX, Reg::R10, Reg::R8, Reg::R9, Reg::RCX];
         let f = self.f;
         let vals = &f.vals[args];
         self.fixed_args(vals, &REGS, SYSCALL_CLOBBERS.bits());
-        self.a.syscall();
+        if vals.len() == REGS.len() {
+            self.a.syscall_with_last_on_stack(Reg::RCX);
+        } else {
+            self.a.syscall();
+        }
         self.bury_args(vals);
         self.define(result, Reg::RAX);
     }

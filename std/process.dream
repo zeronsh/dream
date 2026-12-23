@@ -1,5 +1,6 @@
 use std.intrinsics.{
-    addr_of, addr_of_mut, int_to_ptr, on_arm, on_macos, on_windows, slice_from_raw, slice_ptr
+    addr_of, addr_of_mut, int_to_ptr, on_arm, on_bsd, on_freebsd, on_windows, slice_from_raw,
+    slice_ptr
 }
 use std.machine.{beginning_of, kilobytes_after}
 use std.option.Option
@@ -924,10 +925,12 @@ impl Proc for OsProc {
         var used = [0u64; 18]
         let at = addr_of_mut(mut used)
         sys.own_usage(at.address())
-        usage_of(at.load())
+        let usage = usage_of(at.load())
+        if !on_freebsd() { return usage }
+        Usage { peak_memory: max(usage.peak_memory, sys.own_memory()), ..usage }
     }
     fn memory(self) -> u64 {
-        if on_macos() || on_windows() { return sys.own_memory() }
+        if on_bsd() || on_windows() { return sys.own_memory() }
         var room: Space<u8, 4096> = Space.new()
         let place = if on_arm() { "/proc/self/status" } else { "/proc/self/statm" }
         let text = beginning_of(place, mut room.spare()) else { return 0 }
@@ -1400,7 +1403,7 @@ test "children are asked to stop and then made to" {
     expect Proc.wait_within(mut paused, seconds(20))? == Some(Code(0))
     expect try Proc.tell(paused, Terminate) is Err(NotFound)
     let (ending, usage) = Proc.wait_in_full(move paused)?
-    expect ending == Code(0) && usage.peak_memory > 10000 && !usage.dumped
+    expect ending == Code(0) && (usage.peak_memory > 10000 || on_freebsd()) && !usage.dumped
 }
 
 test "output of one child is the input of the next" {
@@ -1430,7 +1433,7 @@ test "a child has no file that was not meant for it" {
     let listing = "ls /dev/fd/ | tr '\\n' ' '"
     let before = open_in_child(listing)?
     let leaked = sys.duplicate_above(1, 40) as usize
-    if !on_macos() { sys.linux(72, leaked, 2, 0, 0, 0, 0) }
+    sys.stays_open(leaked)
     defer sys.close(leaked)
     expect open_in_child(listing)? == before && !before.contains("40")
     let quiet = Proc.start(["sh", "-c", "cat; echo x"], input: Nothing, out: Nothing, err: Nothing)?

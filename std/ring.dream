@@ -1,6 +1,6 @@
 @raw
 use std.intrinsics.{
-    addr_of_mut, atomic_load, atomic_store, int_to_ptr, on_macos, on_wasm, on_windows, ptr_set,
+    addr_of_mut, atomic_load, atomic_store, int_to_ptr, on_bsd, on_wasm, on_windows, ptr_set,
     slice_ptr, syscall
 }
 
@@ -73,6 +73,13 @@ pub const OPEN_NAMELESS: u32 = 85
 pub const REMOVE_INSIDE: u32 = 86
 pub const OPEN_FOLDER_INSIDE: u32 = 87
 pub const CALL: u32 = 88
+pub const OPEN_BENEATH: u32 = 89
+pub const OPEN_WITHOUT_LINKS: u32 = 90
+pub const CREATE_FOLDER_INSIDE: u32 = 91
+pub const RENAME_INSIDE: u32 = 92
+pub const MAKE_LINK_INSIDE: u32 = 93
+pub const TARGET_OF_LINK_INSIDE: u32 = 94
+pub const DESCRIBE_INSIDE: u32 = 95
 
 pub const AMONG_FILES: u32 = 0
 pub const OUT_OF_A_FILE: u32 = 1
@@ -135,7 +142,7 @@ fn map_queue(fd: usize, size: usize, offset: usize) -> usize {
 
 impl Ring {
     pub fn open(mut self) -> bool {
-        if on_wasm() { return false }
+        if on_wasm() || on_bsd() { return false }
         var parameters = [0u32; 30]
         parameters[1] = COMPLETIONS
         parameters[2] = SETUP_FLAGS
@@ -192,7 +199,7 @@ impl Ring {
         self.is_kept = BY_ITS_PLACE
     }
     pub fn close(mut self) {
-        if on_wasm() { return }
+        if on_wasm() || on_bsd() { return }
         if self.is_kept != 0 {
             let place = [self.place as u64, 0]
             syscall(SYS_RING_REGISTER, self.fd, FORGET_RING, slice_ptr(place).address(), 1, 0, 0)
@@ -280,7 +287,7 @@ impl Ring {
         }
     }
     fn enter(mut self, wanted: usize, limit: u64) {
-        if on_wasm() { return }
+        if on_wasm() || on_bsd() { return }
         let timeout = [limit / 1_000_000_000, limit % 1_000_000_000]
         let bounded = wanted > 0 && limit != FOREVER
         let argument = [0u64, 0, if bounded { slice_ptr(timeout).address() as u64 } else { 0 }]
@@ -391,6 +398,7 @@ impl Request {
     @noinline
     pub fn rarely(self) -> isize {
         let fd = self.fd as isize as usize
+        let flags = self.flags as usize
         match self.code {
             SET_OWNER => sys.set_owner(self.at, self.len as u32, self.extra as u32, self.flags != 0)
             SPACE => sys.space_at(self.at, self.extra)
@@ -404,6 +412,17 @@ impl Request {
             OPEN_NAMELESS => sys.open_nameless(self.at)
             REMOVE_INSIDE => sys.remove_inside(fd, self.at, self.flags == A_FOLDER)
             OPEN_FOLDER_INSIDE => sys.open_folder_inside(fd, self.at)
+            OPEN_BENEATH => {
+                sys.open_beneath(fd, self.at, flags, self.payload, self.extra, self.len)
+            }
+            OPEN_WITHOUT_LINKS => {
+                sys.open_without_links(fd, self.at, flags, self.payload, self.extra, self.len)
+            }
+            CREATE_FOLDER_INSIDE => sys.create_folder_inside(fd, self.at, self.len)
+            RENAME_INSIDE => sys.rename_inside(fd, self.at, self.len, self.extra)
+            MAKE_LINK_INSIDE => sys.make_link_inside(self.extra, fd, self.at)
+            TARGET_OF_LINK_INSIDE => sys.target_of_link_inside(fd, self.at, self.extra, self.len)
+            DESCRIBE_INSIDE => sys.describe_entry(fd, self.at, self.extra)
             _ => panic("an operation without a system call")
         }
     }
@@ -454,7 +473,7 @@ impl Request {
 
 test "operations come back with their owner and their result" {
     var ring = Ring {}
-    if on_macos() || !ring.open() { return }
+    if !ring.open() { return }
     var ends = [0i32; 2]
     sys.socket_pair(addr_of_mut(mut ends).address())
     var into = [0u8; 8]
@@ -490,7 +509,7 @@ test "operations come back with their owner and their result" {
 
 test "where many operations are under way they leave in shares" {
     var ring = Ring {}
-    if on_macos() || !ring.open() { return }
+    if on_bsd() || !ring.open() { return }
     var ends = [0i32; 2]
     sys.socket_pair(addr_of_mut(mut ends).address())
     var into = [0u8; 256]

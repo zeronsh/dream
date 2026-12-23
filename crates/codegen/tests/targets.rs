@@ -1,4 +1,4 @@
-#![cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#![cfg(all(target_arch = "x86_64", any(target_os = "linux", target_os = "freebsd")))]
 
 mod common;
 use common::{compile_all, execute_on, run_code, runnable};

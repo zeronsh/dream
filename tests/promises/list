@@ -371,6 +371,8 @@ sealed std.fakedisk.FakeFiles by std/fakedisk.dream
 sealed std.fakenet.FakeNet by tests/std/net.dream
 sealed std.fakenet.FakeNetHandler by std/fakenet.dream
 sealed std.fakenet.Kept by std/fakenet.dream
+sealed std.folder.Folder by std/folder.dream
+sealed std.folder.FolderFs by std/folder.dream
 sealed std.fmt.Fmt by tests/run/formatting.dream
 sealed std.fmt.Spec by std/fmt.dream
 sealed std.fonts.Fonts by tests/fail/on_aarch64-macos/pictures_made_by_hand.dream

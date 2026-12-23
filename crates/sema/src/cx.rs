@@ -9,7 +9,7 @@ use std::sync::Mutex;
 newtype_index!(pub struct ScopeId, "scope");
 
 const INSIDE_OF_STD: [&str; 2] = ["hall", "http2"];
-const MODULES_OF_SYSTEM_CALLS: [&str; 5] = ["sys", "windows", "vdso", "wasm", "wasi"];
+const MODULES_OF_SYSTEM_CALLS: [&str; 6] = ["sys", "windows", "freebsd", "vdso", "wasm", "wasi"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Names {

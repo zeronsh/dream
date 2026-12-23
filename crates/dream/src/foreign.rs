@@ -36,7 +36,7 @@ pub fn form(o: &Options, asts: &[Ast]) -> Form {
 
 pub fn formed(o: &Options, asts: &[Ast], sources: &SourceMap) -> Result<Options, String> {
     let form = form(o, asts);
-    if form != Form::Static && ![Target::X64_LINUX, Target::A64_LINUX, Target::X64_WINDOWS, Target::A64_MACOS, Target::A64_IOS, Target::A64_IOS_SIMULATOR].contains(&o.target.plain()) {
+    if form != Form::Static && ![Target::X64_LINUX, Target::A64_LINUX, Target::X64_FREEBSD, Target::A64_FREEBSD, Target::X64_WINDOWS, Target::A64_MACOS, Target::A64_IOS, Target::A64_IOS_SIMULATOR].contains(&o.target.plain()) {
         return Err(format!("programs for {} that use or are libraries of C are not part of this compiler yet", o.target));
     }
     if form == Form::Library && o.target.os == Os::Windows {
@@ -109,7 +109,7 @@ impl Linked {
             Os::Windows => windows::library,
             _ => linux::library,
         };
-        let mut names: Vec<&str> = imports.iter().map(|i| i.1).chain((o.target.os == Os::Linux).then_some(LIBC)).collect();
+        let mut names: Vec<&str> = imports.iter().map(|i| i.1).chain(matches!(o.target.os, Os::Linux | Os::FreeBsd).then_some(LIBC)).collect();
         names.sort_unstable();
         names.dedup();
         let mut libraries = vec![];

@@ -19,6 +19,8 @@ pub fn on_target(op: Intrinsic, target: Target, card: bool) -> Option<bool> {
         Intrinsic::OnX64 => Some(target.arch == Arch::X64 && !target.is_wasm()),
         Intrinsic::OnMacos => Some(target.os.is_apple()),
         Intrinsic::OnIos => Some(target.os.is_ios()),
+        Intrinsic::OnFreebsd => Some(target.os == Os::FreeBsd),
+        Intrinsic::OnBsd => Some(target.os.is_bsd()),
         Intrinsic::OnArm => Some(target.arch == Arch::A64),
         Intrinsic::OnWasm => Some(target.arch == Arch::Wasm32),
         Intrinsic::OnWeb => Some(target.os == Os::Web),

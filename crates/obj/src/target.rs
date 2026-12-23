@@ -14,8 +14,15 @@ pub enum Os {
     Web,
     Wasi,
     None,
+    FreeBsd,
 }
 impl Os {
+    pub fn is_bsd(self) -> bool {
+        self.is_apple() || self == Os::FreeBsd
+    }
+    pub fn has_static_programs(self) -> bool {
+        matches!(self, Os::Linux | Os::FreeBsd)
+    }
     pub fn is_apple(self) -> bool {
         matches!(self, Os::MacOs | Os::Ios | Os::IosSimulator)
     }
@@ -70,12 +77,14 @@ impl Target {
     pub const A64_IOS: Target = Target { arch: Arch::A64, os: Os::Ios, form: Form::Static, moves_tasks: false };
     pub const A64_IOS_SIMULATOR: Target = Target { arch: Arch::A64, os: Os::IosSimulator, form: Form::Static, moves_tasks: false };
     pub const X64_WINDOWS: Target = Target { arch: Arch::X64, os: Os::Windows, form: Form::Static, moves_tasks: false };
+    pub const X64_FREEBSD: Target = Target { arch: Arch::X64, os: Os::FreeBsd, form: Form::Static, moves_tasks: false };
+    pub const A64_FREEBSD: Target = Target { arch: Arch::A64, os: Os::FreeBsd, form: Form::Static, moves_tasks: false };
     pub const WASM32_WEB: Target = Target { arch: Arch::Wasm32, os: Os::Web, form: Form::Static, moves_tasks: false };
     pub const WASM32_WASI: Target = Target { arch: Arch::Wasm32, os: Os::Wasi, form: Form::Static, moves_tasks: false };
     pub const X64_NONE: Target = Target { arch: Arch::X64, os: Os::None, form: Form::Static, moves_tasks: false };
     pub const A64_NONE: Target = Target { arch: Arch::A64, os: Os::None, form: Form::Static, moves_tasks: false };
-    pub const MACHINES: [Target; 6] = [Target::X64_LINUX, Target::A64_MACOS, Target::A64_LINUX, Target::X64_WINDOWS, Target::A64_IOS, Target::A64_IOS_SIMULATOR];
-    pub const ALL: [Target; 10] = [Target::X64_LINUX, Target::A64_MACOS, Target::A64_LINUX, Target::X64_WINDOWS, Target::A64_IOS, Target::A64_IOS_SIMULATOR, Target::WASM32_WEB, Target::WASM32_WASI, Target::X64_NONE, Target::A64_NONE];
+    pub const MACHINES: [Target; 8] = [Target::X64_LINUX, Target::A64_MACOS, Target::A64_LINUX, Target::X64_WINDOWS, Target::A64_IOS, Target::A64_IOS_SIMULATOR, Target::X64_FREEBSD, Target::A64_FREEBSD];
+    pub const ALL: [Target; 12] = [Target::X64_LINUX, Target::A64_MACOS, Target::A64_LINUX, Target::X64_WINDOWS, Target::A64_IOS, Target::A64_IOS_SIMULATOR, Target::WASM32_WEB, Target::WASM32_WASI, Target::X64_NONE, Target::A64_NONE, Target::X64_FREEBSD, Target::A64_FREEBSD];
 
     pub const fn host() -> Target {
         Target {
@@ -84,6 +93,8 @@ impl Target {
                 Os::MacOs
             } else if cfg!(windows) {
                 Os::Windows
+            } else if cfg!(target_os = "freebsd") {
+                Os::FreeBsd
             } else {
                 Os::Linux
             },
@@ -133,7 +144,7 @@ impl Target {
         self.arch == Arch::A64 || self.form != Form::Library
     }
     pub fn has_libc(self) -> bool {
-        !self.is_wasm() && !self.is_bare() && (self.os != Os::Linux || self.form != Form::Static)
+        !self.is_wasm() && !self.is_bare() && (!self.os.has_static_programs() || self.form != Form::Static)
     }
     pub fn calls_through_slots(self) -> bool {
         self.os == Os::Windows
@@ -157,6 +168,7 @@ impl Target {
             (Arch::X64, Os::Ios) => "x86_64-ios",
             (Arch::X64, Os::IosSimulator) => "x86_64-ios-sim",
             (Arch::X64, Os::Windows) => "x86_64-windows",
+            (Arch::X64, Os::FreeBsd) => "x86_64-freebsd",
             (Arch::A64, Os::Linux) => "aarch64-linux",
             (Arch::A64, Os::MacOs) => "aarch64-macos",
             (Arch::A64, Os::Ios) => "aarch64-ios",
@@ -164,6 +176,7 @@ impl Target {
             (Arch::A64, Os::Windows) => "aarch64-windows",
             (Arch::X64, Os::None) => "x86_64-none",
             (Arch::A64, Os::None) => "aarch64-none",
+            (Arch::A64, Os::FreeBsd) => "aarch64-freebsd",
             (Arch::Wasm32, Os::Wasi) => "wasm32-wasi",
             (Arch::Wasm32, _) => "wasm32-web",
             (_, Os::Web | Os::Wasi) => "unknown",

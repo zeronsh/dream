@@ -159,6 +159,7 @@ impl Cond {
     }
 }
 
+const FAILURE_BELOW_ZERO: [u8; 5] = [0x73, 0x03, 0x48, 0xf7, 0xd8];
 const STACK_PAGE: i32 = 4096;
 const UNROLLED_PROBES: i32 = 4;
 pub const LOOP_OF_PROBES: u32 = 27;
@@ -1314,6 +1315,16 @@ impl Asm {
     }
     pub fn syscall(&mut self) {
         self.bytes(&[0x0f, 0x05]);
+        if self.os == Os::FreeBsd {
+            self.bytes(&FAILURE_BELOW_ZERO);
+        }
+    }
+    pub fn syscall_with_last_on_stack(&mut self, last: Reg) {
+        self.push(last);
+        self.push(last);
+        self.syscall();
+        self.pop(Reg::RCX);
+        self.pop(Reg::RCX);
     }
     pub fn mfence(&mut self) {
         self.bytes(&[0x0f, 0xae, 0xf0]);

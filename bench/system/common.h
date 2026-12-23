@@ -3,7 +3,6 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <linux/futex.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <poll.h>
@@ -23,6 +22,17 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef __FreeBSD__
+#include <sys/cpuset.h>
+#include <sys/umtx.h>
+#define CLOCK_MONOTONIC_COARSE CLOCK_MONOTONIC_FAST
+#define MADV_HUGEPAGE MADV_NORMAL
+#define MAP_POPULATE MAP_PREFAULT_READ
+#define FUTEX_WAIT_PRIVATE UMTX_OP_WAIT_UINT_PRIVATE
+#define FUTEX_WAKE_PRIVATE UMTX_OP_WAKE_PRIVATE
+#else
+#include <linux/futex.h>
+#endif
 
 #define LINE "a line of text of forty bytes, no more.\n"
 #define IS(name) (!strcmp(what, name))
@@ -127,7 +137,13 @@ static struct {
     size_t workers;
 } team;
 
-static void futex(uint32_t *at, int op, uint32_t value) { syscall(SYS_futex, at, op, value, 0, 0, 0); }
+static void futex(uint32_t *at, int op, uint32_t value) {
+#ifdef __FreeBSD__
+    _umtx_op(at, op, value, 0, 0);
+#else
+    syscall(SYS_futex, at, op, value, 0, 0, 0);
+#endif
+}
 
 static void share(size_t k) {
     for (size_t i = 64 * k / team.workers; i < 64 * (k + 1) / team.workers; i++) team.to[i] = team.from[i] + team.more;
@@ -210,7 +226,7 @@ static uint64_t captured(char *const *command, int *code) {
 }
 
 static uint64_t children(const char *what, size_t reps) {
-    char *const nothing[] = {"/bin/true", 0}, *const hello[] = {"/bin/echo", "hello", 0};
+    char *const nothing[] = {"/usr/bin/true", 0}, *const hello[] = {"/bin/echo", "hello", 0};
     uint64_t sum = 0;
     int code;
     if (IS("run_true")) TIMES captured(nothing, &code), sum += code;

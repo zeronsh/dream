@@ -18,6 +18,8 @@ pub const THREAD_START: &str = "threads.start";
 pub const THREAD_SIZES: &str = "threads.sizes";
 const OWN_PREFIX: &str = "own.";
 
+pub const WORDS_OF_LIBC_ON_FREEBSD: [&str; 2] = ["__progname", "environ"];
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct OwnPlace<'a> {
     pub symbol: &'a str,

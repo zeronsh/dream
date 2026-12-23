@@ -126,6 +126,18 @@ impl SharedLibrary {
         SharedLibrary { name: name.into(), file: file.into(), symbols: Symbols::Table(functions.map(|f| (f.into(), (SymbolKind::Function, 0))).collect()), ..Default::default() }
     }
 
+    pub fn with_versions<'a>(name: &str, file: &str, versions: impl Iterator<Item = (&'a str, &'a str)>) -> SharedLibrary {
+        let mut library = SharedLibrary::with_functions(name, file, std::iter::empty());
+        let mut known = FxHashMap::default();
+        for (i, (version, functions)) in versions.enumerate() {
+            let index = FIRST_NAMED_VERSION + i as u16;
+            library.versions.push((index, version.into()));
+            known.extend(functions.split(' ').map(|f| (f.into(), (SymbolKind::Function, index))));
+        }
+        library.symbols = Symbols::Table(known);
+        library
+    }
+
     pub fn read(name: &str, file: &str, bytes: &[u8], arch: Arch) -> Option<SharedLibrary> {
         if !bytes.starts_with(b"\x7fELF") {
             return dylib::read(name, file, bytes);

@@ -1,4 +1,4 @@
-use std.intrinsics.{addr_of_mut, on_macos, slice_ptr, on_windows}
+use std.intrinsics.{addr_of_mut, on_freebsd, on_macos, slice_ptr, on_windows}
 use std.net.LocalName
 use std.os.{Fs, IoError, OsFs, check, on_path}
 use std.process.{OsProc, Proc}
@@ -41,8 +41,9 @@ pub service SystemLog {
 const DATAGRAMS: usize = 2
 const NOT_FOUND: isize = -2
 const QUIET: usize = 0x4000
-const PLACE: str = "/dev/log"
 const STARTS: [str; 8] = ["<8>", "<9>", "<10>", "<11>", "<12>", "<13>", "<14>", "<15>"]
+
+fn usual_place() -> str { if on_freebsd() { "/var/run/log" } else { "/dev/log" } }
 
 fn connect_to(path: str) -> isize {
     let name = LocalName.of(path) else { return NOT_FOUND }
@@ -57,7 +58,7 @@ fn connect_to(path: str) -> isize {
 @sealed
 pub struct OsSystemLog {
     fd: i32 = -1
-    place: str = PLACE
+    place: str = ""
     start: String
 }
 
@@ -66,7 +67,7 @@ impl OsSystemLog {
         needs Alloc
         fails IoError
     {
-        OsSystemLog.open_at(PLACE, name)?
+        OsSystemLog.open_at(usual_place(), name)?
     }
     fn open_at(place: str, name: str) -> OsSystemLog
         needs Alloc

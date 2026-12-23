@@ -1,0 +1,550 @@
+use std.intrinsics.{addr_of_mut, on_macos, on_wasm, on_windows}
+use std.os.{
+    DirEntry, File, Fs, Info, IoError, Mode, OsFs, RawEntry, attempt_rarely, blame, entries_of_open,
+    parse_info
+}
+use std.ring.{
+    A_FOLDER, CREATE_FOLDER_INSIDE, DESCRIBE_INSIDE, HERE, MAKE_LINK_INSIDE, OPEN_BENEATH,
+    OPEN_FOLDER_INSIDE, OPEN_WITHOUT_LINKS, REMOVE_INSIDE, RENAME_INSIDE, Request,
+    TARGET_OF_LINK_INSIDE
+}
+use std.space.{LONGEST_PATH, SystemPath}
+use std.string.String
+use std.sys
+use std.vec.Vec
+
+const LEAVES_IT: isize = -18
+
+struct Flags {
+    x64: u32
+    arm: u32
+    bsd: u32
+}
+
+const ANY_FOLDER: Flags = Flags { x64: 0o200000, arm: 0o40000, bsd: 0x2_0000 }
+const ONLY_A_PLACE: Flags = Flags { x64: 0o10000000, arm: 0o10000000, bsd: 0x40_0000 }
+
+fn flags_of(mode: Mode) -> Flags {
+    let (linux, bsd) = match mode {
+        Read => (0u32, 0u32)
+        Write => (0o1101, 0x601)
+        Append => (0o2101, 0x209)
+        ReadWrite => (0o102, 0x202)
+        CreateNew => (0o302, 0xa02)
+    }
+    Flags { x64: linux, arm: linux, bsd }
+}
+
+struct Place {
+    fd: i32
+    is_own: bool
+    name: SystemPath
+}
+
+impl Place {
+    fn leave(self) { if self.is_own { sys.close(self.fd as usize) } }
+}
+
+fn next_part(path: [u8], from: usize) -> (usize, usize) {
+    var at = from
+    while at < path.len && path[at] == b'/' { at += 1 }
+    var end = at
+    while end < path.len && path[end] != b'/' { end += 1 }
+    (at, end)
+}
+
+fn is_link(folder: i32, name: SystemPath) -> bool {
+    var stat = [0u64; 18]
+    let extra = addr_of_mut(mut stat).address()
+    let request = Request { code: DESCRIBE_INSIDE, fd: folder, at: name.address(), extra }
+    attempt_rarely(request) >= 0 && parse_info(stat).kind is Link
+}
+
+fn error_of(result: isize) -> IoError {
+    if result == LEAVES_IT { PermissionDenied } else { IoError.from_errno(-result as i32) }
+}
+
+@sealed
+pub linear struct Folder {
+    fd: i32
+}
+
+impl Folder {
+    pub fn open(path: str) -> Folder
+        fails IoError
+    {
+        if on_windows() || on_wasm() { fail NotSupported }
+        let place = SystemPath.of(path.bytes())?
+        let fd = attempt_rarely(Request {
+            code: OPEN_FOLDER_INSIDE,
+            fd: HERE,
+            at: place.address()
+        })
+        if fd >= 0 { return Folder { fd: fd as i32 } }
+        let error = IoError.from_errno(-fd as i32)
+        blame(path.bytes(), error)
+        fail error
+    }
+    pub fn close(move self) {
+        let Folder { fd } = move self
+        sys.close(fd as usize)
+    }
+    pub fn files(self) -> FolderFs from self { FolderFs { folder: self, walks: on_macos() } }
+}
+
+@sealed
+pub struct FolderFs {
+    folder: view Folder
+    walks: bool
+}
+
+impl FolderFs {
+    fn beneath(self, path: [u8], flags: Flags, permissions: u32) -> i32
+        fails IoError
+    {
+        if path.starts_with(b"/") { fail PermissionDenied }
+        if !self.walks {
+            let place = SystemPath.of(path)?
+            let result = attempt_rarely(Request {
+                code: OPEN_BENEATH,
+                fd: self.folder.fd,
+                at: place.address(),
+                len: permissions as usize,
+                extra: flags.bsd as usize,
+                payload: flags.arm as usize,
+                flags: flags.x64
+            })
+            if result >= 0 { return result as i32 }
+            if !sys.has_no_beneath(result) { fail error_of(result) }
+        }
+        self.walked(path, flags, permissions)?
+    }
+    fn walked(self, path: [u8], flags: Flags, permissions: u32) -> i32
+        fails IoError
+    {
+        if path.len == 0 { fail NotFound }
+        var (above, is_own) = (self.folder.fd, false)
+        defer { if is_own { sys.close(above as usize) } }
+        var (at, end) = next_part(path, 0)
+        loop {
+            let (next, next_end) = next_part(path, end)
+            let part = path[at..end]
+            if part == b".." { fail PermissionDenied }
+            let name = SystemPath.of(if part.len == 0 { b"." } else { part })?
+            let is_last = next == path.len
+            let wanted = if !is_last || end < path.len { ANY_FOLDER } else { flags }
+            let result = attempt_rarely(Request {
+                code: OPEN_WITHOUT_LINKS,
+                fd: above,
+                at: name.address(),
+                len: permissions as usize,
+                extra: if wanted.bsd == ANY_FOLDER.bsd { 0x10_0000 } else { wanted.bsd as usize },
+                payload: wanted.arm as usize,
+                flags: wanted.x64
+            })
+            if result < 0 {
+                if is_link(above, name) { fail PermissionDenied }
+                fail IoError.from_errno(-result as i32)
+            }
+            if is_last { return result as i32 }
+            if is_own { sys.close(above as usize) }
+            above = result as i32
+            is_own = true
+            (at, end) = (next, next_end)
+        }
+    }
+    fn place_of(self, path: [u8]) -> Place
+        fails IoError
+    {
+        if path.starts_with(b"/") { fail PermissionDenied }
+        var end = path.len
+        while end > 0 && path[end - 1] == b'/' { end -= 1 }
+        var at = end
+        while at > 0 && path[at - 1] != b'/' { at -= 1 }
+        let last = path[at..end]
+        if last.len == 0 { fail NotFound }
+        if last == b"." || last == b".." { fail PermissionDenied }
+        let name = SystemPath.of(last)?
+        if at == 0 { return Place { fd: self.folder.fd, is_own: false, move name } }
+        Place { fd: self.beneath(path[..at], ANY_FOLDER, 0)?, is_own: true, move name }
+    }
+    fn on_place(self, path: [u8], act: fn(Place) -> isize) -> usize
+        fails IoError
+    {
+        let place = self.place_of(path) catch e {
+            blame(path, e)
+            fail e
+        }
+        defer place.leave()
+        let result = act(place)
+        if result >= 0 { return result as usize }
+        let error = IoError.from_errno(-result as i32)
+        blame(path, error)
+        fail error
+    }
+    fn opened(self, path: [u8], flags: Flags, permissions: u32) -> i32
+        fails IoError
+    {
+        self.beneath(path, flags, permissions) catch e {
+            blame(path, e)
+            fail e
+        }
+    }
+    fn remove_as(self, path: [u8], flags: u32)
+        fails IoError
+    {
+        self.on_place(
+            path,
+            |p| attempt_rarely(Request {
+                code: REMOVE_INSIDE,
+                fd: p.fd,
+                at: p.name.address(),
+                flags
+            })
+        )?
+    }
+    fn whole_entries(self, path: [u8]) -> Vec<RawEntry>
+        needs Alloc
+        fails IoError
+    {
+        let fd = self.opened(if path.len == 0 { b"." } else { path }, ANY_FOLDER, 0)?
+        defer sys.close(fd as usize)
+        entries_of_open(fd)?
+    }
+}
+
+impl Fs for FolderFs {
+    fn on_disk(self) -> bool { true }
+    fn only_fills(self) -> bool { true }
+    fn unguessable(self) -> u64 { (OsFs {}).unguessable() }
+    fn open(self, path: str, mode: Mode) -> File
+        fails IoError
+    {
+        self.open_with(path, mode, 0o666)?
+    }
+    fn open_with(self, path: str, mode: Mode, permissions: u32) -> File
+        fails IoError
+    {
+        File { fd: self.opened(path.bytes(), flags_of(mode), permissions)? }
+    }
+    fn open_raw(self, path: [u8], mode: Mode) -> File
+        fails IoError
+    {
+        File { fd: self.opened(path, flags_of(mode), 0o666)? }
+    }
+    fn close(self, move file: File) { (OsFs {}).close(move file) }
+    fn read(self, file: File, mut into: [u8]) -> usize
+        fails IoError
+    {
+        (OsFs {}).read(file, mut into)?
+    }
+    fn read_from(self, file: File, position: u64, mut into: [u8]) -> usize
+        fails IoError
+    {
+        (OsFs {}).read_from(file, position, mut into)?
+    }
+    fn write(self, file: File, bytes: [u8]) -> usize
+        fails IoError
+    {
+        (OsFs {}).write(file, bytes)?
+    }
+    fn write_to(self, file: File, position: u64, bytes: [u8]) -> usize
+        fails IoError
+    {
+        (OsFs {}).write_to(file, position, bytes)?
+    }
+    fn write_synced(self, file: File, parts: [[u8]], position: Option<u64>)
+        fails IoError
+    {
+        (OsFs {}).write_synced(file, parts, position)?
+    }
+    fn seek(self, file: File, position: u64)
+        fails IoError
+    {
+        (OsFs {}).seek(file, position)?
+    }
+    fn size(self, file: File) -> u64
+        fails IoError
+    {
+        (OsFs {}).size(file)?
+    }
+    fn info_of(self, file: File) -> Info
+        fails IoError
+    {
+        (OsFs {}).info_of(file)?
+    }
+    fn sync(self, file: File)
+        fails IoError
+    {
+        (OsFs {}).sync(file)?
+    }
+    fn sync_data(self, file: File)
+        fails IoError
+    {
+        (OsFs {}).sync_data(file)?
+    }
+    fn allocate(self, file: File, size: u64)
+        fails IoError
+    {
+        (OsFs {}).allocate(file, size)?
+    }
+    fn cut(self, file: File, size: u64)
+        fails IoError
+    {
+        (OsFs {}).cut(file, size)?
+    }
+    fn set_mode_of(self, file: File, mode: u32)
+        fails IoError
+    {
+        (OsFs {}).set_mode_of(file, mode)?
+    }
+    fn lock(self, file: File, shared: bool)
+        fails IoError
+    {
+        (OsFs {}).lock(file, shared)?
+    }
+    fn try_lock(self, file: File, shared: bool) -> bool
+        fails IoError
+    {
+        (OsFs {}).try_lock(file, shared)?
+    }
+    fn unlock(self, file: File)
+        fails IoError
+    {
+        (OsFs {}).unlock(file)?
+    }
+    fn make_hole(self, file: File, from: u64, len: u64)
+        fails IoError
+    {
+        (OsFs {}).make_hole(file, from, len)?
+    }
+    fn next_data(self, file: File, from: u64) -> Option<(u64, u64)>
+        fails IoError
+    {
+        (OsFs {}).next_data(file, from)?
+    }
+    fn info(self, path: str) -> Info
+        fails IoError
+    {
+        self.info_raw(path.bytes())?
+    }
+    fn info_raw(self, path: [u8]) -> Info
+        fails IoError
+    {
+        if self.walks {
+            let found = self.link_info_raw(path) catch {
+                PermissionDenied => {
+                    let folder = File { fd: self.opened(path, ANY_FOLDER, 0)? }
+                    defer (OsFs {}).close(move folder)
+                    return (OsFs {}).info_of(folder)?
+                }
+                e => fail e
+            }
+            if found.kind is Link { fail PermissionDenied }
+            return found
+        }
+        let file = File { fd: self.opened(path, ONLY_A_PLACE, 0)? }
+        defer (OsFs {}).close(move file)
+        (OsFs {}).info_of(file)?
+    }
+    fn link_info(self, path: str) -> Info
+        fails IoError
+    {
+        self.link_info_raw(path.bytes())?
+    }
+    fn link_info_raw(self, path: [u8]) -> Info
+        fails IoError
+    {
+        var stat = [0u64; 18]
+        let into = addr_of_mut(mut stat).address()
+        self.on_place(
+            path,
+            |p| attempt_rarely(Request {
+                code: DESCRIBE_INSIDE,
+                fd: p.fd,
+                at: p.name.address(),
+                extra: into
+            })
+        )?
+        parse_info(stat)
+    }
+    fn read_link(self, path: str) -> String
+        needs Alloc
+        fails IoError
+    {
+        var target = [0u8; LONGEST_PATH]
+        let into = addr_of_mut(mut target).address()
+        let size = self.on_place(
+            path.bytes(),
+            |p| attempt_rarely(Request {
+                code: TARGET_OF_LINK_INSIDE,
+                fd: p.fd,
+                at: p.name.address(),
+                len: LONGEST_PATH,
+                extra: into
+            })
+        )?
+        String.from_utf8(target[..min(size, LONGEST_PATH)].to_vec()) else { fail NotText }
+    }
+    fn create_link(self, path: str, target: str)
+        fails IoError
+    {
+        let text = SystemPath.of(target.bytes())?
+        self.on_place(
+            path.bytes(),
+            |p| attempt_rarely(Request {
+                code: MAKE_LINK_INSIDE,
+                fd: p.fd,
+                at: p.name.address(),
+                extra: text.address()
+            })
+        )?
+    }
+    fn create_dir(self, path: str)
+        fails IoError
+    {
+        self.on_place(
+            path.bytes(),
+            |p| attempt_rarely(Request {
+                code: CREATE_FOLDER_INSIDE,
+                fd: p.fd,
+                at: p.name.address(),
+                len: 0o777
+            })
+        )?
+    }
+    fn remove(self, path: str)
+        fails IoError
+    {
+        self.remove_as(path.bytes(), 0)?
+    }
+    fn remove_raw(self, path: [u8])
+        fails IoError
+    {
+        self.remove_as(path, 0)?
+    }
+    fn remove_dir(self, path: str)
+        fails IoError
+    {
+        self.remove_as(path.bytes(), A_FOLDER)?
+    }
+    fn remove_dir_raw(self, path: [u8])
+        fails IoError
+    {
+        self.remove_as(path, A_FOLDER)?
+    }
+    fn rename(self, from: str, to: str)
+        fails IoError
+    {
+        let target = self.place_of(to.bytes()) catch e {
+            blame(to.bytes(), e)
+            fail e
+        }
+        defer target.leave()
+        self.on_place(
+            from.bytes(),
+            |p| attempt_rarely(Request {
+                code: RENAME_INSIDE,
+                fd: p.fd,
+                at: p.name.address(),
+                len: target.fd as usize,
+                extra: target.name.address()
+            })
+        )?
+    }
+    fn entries(self, path: str) -> Vec<DirEntry>
+        needs Alloc
+        fails IoError
+    {
+        var all: Vec<DirEntry> = []
+        for e in self.whole_entries(path.bytes())? {
+            all.push(DirEntry { name: String.from_utf8_lossy(e.name.clone()), kind: e.kind })
+        }
+        all
+    }
+    fn entries_raw(self, path: [u8]) -> Vec<RawEntry>
+        needs Alloc
+        fails IoError
+    {
+        self.whole_entries(path)?
+    }
+    fn sync_folder(self, path: str)
+        fails IoError
+    {
+        let folder = File { fd: self.opened(path.bytes(), ANY_FOLDER, 0)? }
+        defer (OsFs {}).close(move folder)
+        (OsFs {}).sync(folder)?
+    }
+}
+
+fn exercise(walks: bool)
+    needs Alloc
+    fails IoError
+{
+    let system = OsFs {}
+    provide Fs = system
+    Fs.with_temporary_dir(|outside| {
+        let root: String = "{outside}/root"
+        Fs.create_dir(root)?
+        Fs.write_text("{outside}/secret", "nobody reads this")?
+        Fs.create_link("{root}/leads_out", "../secret")?
+        Fs.create_link("{root}/leads_far", "{outside}/secret")?
+        Fs.create_link("{root}/leads_up", "..")?
+        {
+            let folder = Folder.open(root)?
+            defer folder.close()
+            provide Fs = if walks { FolderFs { folder, walks } } else { folder.files() }
+            Fs.create_dirs("a/b")?
+            Fs.write_text("a/b/c.txt", "inside")?
+            expect Fs.read_text("a/b/c.txt")? == "inside" &&
+                Fs.read_text("a//b/./c.txt")? == "inside"
+            expect Fs.info("a/b/c.txt")?.size == 6 && Fs.info("a/b")?.kind == Directory
+            expect Fs.info(".")?.kind == Directory && Fs.exists("a") && !Fs.exists("b")
+            for path in [
+                "../secret",
+                "leads_out",
+                "leads_far",
+                "leads_up/secret",
+                "a/../../secret",
+                "/etc/passwd",
+                "a/b/../../../secret",
+                outside
+            ] {
+                expect try Fs.read_text(path) is Err(PermissionDenied)
+                expect try Fs.info(path) is Err(PermissionDenied)
+                expect try Fs.write_text(path, "changed") is Err(PermissionDenied)
+            }
+            for path in ["../made", "leads_up/made", "/made", ".."] {
+                expect try Fs.create_dir(path) is Err(PermissionDenied)
+                expect try Fs.remove(path) is Err(PermissionDenied)
+                expect try Fs.rename("a/b/c.txt", path) is Err(PermissionDenied)
+                expect try Fs.create_link(path, "a") is Err(PermissionDenied)
+            }
+            expect try Fs.entries("leads_up") is Err(PermissionDenied)
+            expect Fs.link_info("leads_out")?.kind == Link &&
+                Fs.read_link("leads_out")? == "../secret"
+            Fs.rename("a/b/c.txt", "a/d.txt")?
+            Fs.replace("a/d.txt", b"replaced")?
+            expect Fs.read_text("a/d.txt")? == "replaced" &&
+                try Fs.read_text("a/b/c.txt") is Err(NotFound)
+            Fs.remove("leads_out")?
+            Fs.remove_all("a")?
+            var names: Vec<String> = []
+            for e in Fs.entries("")? { names.push(e.name.clone()) }
+            names.sort()
+            expect names == ["leads_far", "leads_up"]
+        }
+        expect Fs.read_text("{outside}/secret")? == "nobody reads this"
+        expect try Folder.open("{outside}/secret") is Err(NotADirectory)
+    })?
+}
+
+test "nothing leads out of the folder" {
+    if on_windows() || on_wasm() { return }
+    exercise(false)?
+}
+
+test "nothing leads out of the folder where the system does not watch over it" {
+    if on_windows() || on_wasm() { return }
+    exercise(true)?
+}

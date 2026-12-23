@@ -15,6 +15,7 @@ use crate::machine::{Assignment, Effects, Machine, Operation, Place, Reg, RegSet
 use crate::mir::CLASSES;
 use dream_cpu::{Cost, Cpu};
 use dream_ir::{Conv, Function, Inst, Param, Type};
+use dream_obj::Os;
 use dream_x64::abi::{self, Reg as R};
 use dream_x64::asm::{Asm, Vop, vop};
 use std::borrow::Cow;
@@ -281,7 +282,7 @@ impl Machine for X64 {
     }
     fn clobbers(i: &MInst) -> RegSet {
         match i.op {
-            Op::Syscall => RegSet::of(regs([R::RCX, R::R11])),
+            Op::Syscall => RegSet(abi::lost_in_system(if i.imm == 0 { Os::Linux } else { Os::FreeBsd }).bits()),
             Op::Privileged => RegSet(dream_x64::abi::MACHINE_CLOBBERS.bits()).minus(RegSet::of(regs([R::RAX]))),
             Op::SwitchStack => Self::CALLER_SAVED,
             _ => RegSet::default(),

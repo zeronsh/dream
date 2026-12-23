@@ -1,4 +1,4 @@
-#![cfg(any(all(target_arch = "x86_64", target_os = "linux"), all(target_arch = "aarch64", any(target_os = "linux", target_os = "macos"))))]
+#![cfg(any(all(target_arch = "x86_64", any(target_os = "linux", target_os = "freebsd")), all(target_arch = "aarch64", any(target_os = "linux", target_os = "macos"))))]
 #![allow(dead_code)]
 
 mod common;

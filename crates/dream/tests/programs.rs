@@ -383,7 +383,7 @@ fn every_word_of_the_block_of_a_thread_has_one_use() {
 
 #[test]
 fn what_std_asks_of_linux_has_a_side_for_macos() {
-    let only_on_linux = ["linux", "open_wide_pipe", "move_between", "answer_broken_pipes", "change_blocked", "watch_folder", "unwatch_folder", "end_by_signal_after", "stop_waiting_for_end", "set_up_streams", "set_up_files", "join_group", "run_first", "prepare_child", "be_child", "part", "launch_on_linux", "connect_within", "hear_of_interfaces"];
+    let only_on_linux = ["linux", "open_wide_pipe", "move_between", "answer_broken_pipes", "set_timer", "change_blocked", "watch_folder", "unwatch_folder", "end_by_signal_after", "stop_waiting_for_end", "new_count", "put_at", "join_group", "run_first", "take_screen", "close_from", "be_child", "part"];
     let text = std::fs::read_to_string(repository().join("std/sys.dream")).unwrap();
     let starts = |l: &str| l.starts_with("fn ") || l.starts_with("pub fn ");
     let mut functions: Vec<(&str, String)> = vec![];
@@ -396,7 +396,7 @@ fn what_std_asks_of_linux_has_a_side_for_macos() {
         }
     }
     let calls_linux = |body: &str| ["linux(", "syscall("].iter().any(|call| body.contains(call));
-    let one_sided: Vec<&str> = functions.iter().filter(|(_, body)| calls_linux(body) && !body.contains("on_macos()")).map(|(name, _)| *name).collect();
+    let one_sided: Vec<&str> = functions.iter().filter(|(_, body)| calls_linux(body) && !["on_macos()", "on_bsd()"].iter().any(|side| body.contains(side))).map(|(name, _)| *name).collect();
     assert_eq!(one_sided, only_on_linux, "a function of std/sys.dream that calls Linux by number answers \"no such call\" on macOS: give it a side for macOS, or name it here when only the Linux side of others calls it");
 }
 

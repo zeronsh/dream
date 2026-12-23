@@ -62,7 +62,10 @@ fn modules_of_std_and_threads_and_conditions_of_memory_are_covered() {
 #[test]
 fn many_can_measure_the_same_file_at_once() {
     std::thread::scope(|s| {
-        let all: Vec<_> = (0..8).map(|_| s.spawn(|| (0..2).for_each(|_| assert_eq!(coverage("tests/coverage/parts.dream", &[]).1, Some(0))))).collect();
+        let all: Vec<_> = (0..8).map(|_| s.spawn(|| (0..2).for_each(|_| {
+            let (said, code) = coverage("tests/coverage/parts.dream", &[]);
+            assert_eq!(code, Some(0), "{said}");
+        }))).collect();
         all.into_iter().for_each(|t| t.join().unwrap());
     });
 }

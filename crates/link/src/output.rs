@@ -118,7 +118,7 @@ mod system {
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
     use std::path::Path;
 
-    pub const RUNNING_PROGRAMS_KEEP_THEIR_FILE: bool = cfg!(target_os = "linux");
+    pub const RUNNING_PROGRAMS_KEEP_THEIR_FILE: bool = cfg!(any(target_os = "linux", target_os = "freebsd"));
 
     pub fn create_program(path: &Path) -> Result<File> {
         File::options().read(true).write(true).create_new(true).mode(0o755).open(path)

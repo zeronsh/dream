@@ -9,7 +9,7 @@ use crate::layout::*;
 use crate::ssa::*;
 use dream_base::{FxHashMap, IndexVec};
 use dream_ir::{BlockOp, FuncDecl, FuncId, Function, Mem, Sig, Sym, Type};
-use dream_obj::{AT_LOAD, AT_UNLOAD, OwnPlace};
+use dream_obj::{AT_LOAD, AT_UNLOAD, Form, Os, OwnPlace, WORDS_OF_LIBC_ON_FREEBSD};
 use dream_thir::reads::{Reads, separately};
 use dream_thir::*;
 
@@ -41,6 +41,12 @@ pub fn compile(cx: &Cx, cache: &mut Cache, key: InstKey) -> Compiled {
     }
     if key.part == Part::TestEntry && cx.opts.target.is_wasm() {
         uses.push(dream_ir::Sym::Func(cx.inst(InstKey { def: DefId::NONE, part: Part::TestsPlace, args: &[] }).0));
+    }
+    if matches!(key.part, Part::Entry | Part::TestEntry) && cx.built_for.os == Os::FreeBsd && cx.built_for.form == Form::Hosted {
+        uses.extend(WORDS_OF_LIBC_ON_FREEBSD.map(|symbol| {
+            let name = OwnPlace { symbol, ..OwnPlace::default() }.name("libc");
+            dream_ir::Sym::Global(cx.global(dream_ir::Global { name, zeroed: 8, align_log2: 3, writable: true, ..Default::default() }))
+        }));
     }
     if key.part == Part::Exports {
         for (moment, section) in [(Moment::Loaded, AT_LOAD), (Moment::Unloaded, AT_UNLOAD)] {

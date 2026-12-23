@@ -1,8 +1,8 @@
 use std.memory.{lasting, lent}
 use std.intrinsics.{
     addr_of, addr_of_mut, blank, by_cores, call_addr, call_code, crosses_cores, cycle_count,
-    fn_addr, int_to_ptr, pause as hold_on, publish, size_of, slice_ptr, on_arm, on_bare, on_cores,
-    on_libc, on_macos, on_wasm, on_windows, stack_need, switch_stack, thread_ptr, unlikely,
+    fn_addr, int_to_ptr, on_arm, on_bare, on_bsd, on_cores, on_libc, on_macos, on_wasm, on_windows,
+    pause as hold_on, publish, size_of, slice_ptr, stack_need, switch_stack, thread_ptr, unlikely
     waits_elsewhere
 }
 use std.bare
@@ -758,7 +758,7 @@ impl Loop {
             self.driver = Completion
             return
         }
-        if !on_macos() {
+        if !on_bsd() {
             if !self.prefers_epoll && !epoll_is_wanted() && self.ring.open() {
                 self.driver = Completion
                 return
@@ -3162,7 +3162,8 @@ test "a task that ends keeps to its stack while it looks for the next one" {
     if on_wasm() || on_windows() { return }
     for by_epoll in [false, true] {
         provide Io = if by_epoll { TaskIo.on_epoll() } else { TaskIo.new() }
-        Io.start()
+        let first = Io.spawn(|| {})
+        Io.wait(move first)
         var ends = [0i32; 2]
         expect sys.open_pipe(addr_of_mut(mut ends).cast<i32>()) == 0
         let (out, into) = (ends[0], ends[1] as usize)
@@ -3177,7 +3178,9 @@ test "a task that ends keeps to its stack while it looks for the next one" {
         let need = stack_need(pass_on)
         if need == 0 { return }
         let l = active_loop()
-        var taken = [(0usize, 0u32); 4]
+        const TASKS: usize = 4
+        const PAGES_OF_A_TASK: usize = 3
+        var taken = [(0usize, 0u32); TASKS * PAGES_OF_A_TASK]
         for i in 0..taken.len {
             let (memory, class) = l.change(|mut s| s.stack_for(need))
             for k in 0..(1usize << class) / 8 { int_to_ptr<usize>(memory).add(k).store(UNTOUCHED) }
@@ -3186,11 +3189,15 @@ test "a task that ends keeps to its stack while it looks for the next one" {
         for (memory, class) in taken { l.change(|mut s| s.free_stack(memory, class)) }
         var group = Group { first: 0, live: 0, waiting: Queue { first: 0, last: 0 } }
         let g = addr_of_mut(mut group)
-        for _ in 0..taken.len { begin(g, fn_addr(pass_on), addr_of(pass_on).address(), need) }
+        var stacks = [0usize; TASKS]
+        for i in 0..TASKS {
+            begin(g, fn_addr(pass_on), addr_of(pass_on).address(), need)
+            stacks[i] = fiber_at(group.first).peek().floor
+        }
         expect sys.write(into, slice_ptr(b"1").address(), 1) == 1
         finish_group(g)
-        for (memory, class) in taken {
-            let words = (1usize << class) / 8
+        let words = (1usize << taken[0].1) / 8
+        for memory in stacks {
             var free = 0
             while free < words && int_to_ptr<usize>(memory).add(free).load() == UNTOUCHED {
                 free += 1
@@ -3263,7 +3270,7 @@ test "operations that never wait take one turn for each of a task that gives way
     let no_socket = l.peek().events as i32 - 1
     let byte = [0u8]
     let request = Request { code: SEND, fd: no_socket, at: slice_ptr(byte).address(), len: 1 }
-    let refused = if on_macos() { -38 } else if on_windows() { -9 } else { -88 }
+    let refused = if on_bsd() { -38 } else if on_windows() { -9 } else { -88 }
     let ended = Channel<bool>.new(1)
     let (operations, _) = Io.both(
         || {

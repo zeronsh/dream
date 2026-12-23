@@ -1,3 +1,19 @@
+.ifndef BSD
+.set BSD, 0
+.endif
+.macro ASK linux, bsd
+.if BSD
+    mov eax, \bsd
+    syscall
+    jnc 9f
+    neg rax
+9:
+.else
+    mov eax, \linux
+    syscall
+.endif
+.endm
+
 .macro READ_CPU_AND_NEEDS
     sub rsp, 0x800
     mov eax, 1

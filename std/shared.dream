@@ -1,8 +1,8 @@
 @trusted
 
 use std.intrinsics.{
-    addr_of, atomic_cas, atomic_load, atomic_store, atomic_xchg, int_to_ptr, pause, size_of,
-    unlikely
+    addr_of, atomic_cas, atomic_load, atomic_store, atomic_xchg, int_to_ptr, on_freebsd, pause,
+    size_of, unlikely
 }
 use std.lock.{during, holds, refuse_second_time}
 use std.mem.Plain
@@ -76,6 +76,7 @@ fn prepare<T: Plain>(file: File, start: T)
 fn sit_down(fd: usize) -> u32
     fails IoError
 {
+    if on_freebsd() { return check(sys.own_seat(fd))? as u32 }
     var seat = sys.process_id() % SEATS + 1
     loop {
         let result = sys.take_seat(fd, seat)

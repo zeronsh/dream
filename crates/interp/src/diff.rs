@@ -31,7 +31,7 @@ pub struct Run {
 }
 
 pub const MISSING_SYSCALL: i64 = 1 << 20;
-const NO_SUCH_CALL: i64 = -38;
+const NO_SUCH_CALL: i64 = if cfg!(target_os = "freebsd") { -78 } else { -38 };
 struct NoCalls;
 impl Host for NoCalls {
     fn syscall(&mut self, mem: &mut dyn HostMem, args: &[i64]) -> Res<i64> {

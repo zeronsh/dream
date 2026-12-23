@@ -337,7 +337,7 @@ pub fn link_pieces(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result
     assert_eq!(p.code.len(), p.module.decls.len());
     assert!(pieces.has_debug_info() || !options.debug_info);
     match p.target.os {
-        Os::Linux => elf::link(p, pieces, options),
+        Os::Linux | Os::FreeBsd => elf::link(p, pieces, options),
         Os::MacOs | Os::Ios | Os::IosSimulator => macho::link(p, pieces, options),
         Os::Windows => pe::link(p, pieces, options),
         Os::None => bare::link(p, pieces, options),

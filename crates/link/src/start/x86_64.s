@@ -6,6 +6,16 @@ dream_start_begin:
 .Lbegin:
 .if FORM == 1
     xor ebp, ebp
+.if BSD
+    mov rax, rdi
+    mov rcx, rsi
+    mov edi, dword ptr [rax]
+    lea rsi, [rax + 8]
+    lea rdx, [rsi + rdi * 8 + 8]
+    and rsp, -16
+    lea r8, [rip + .Lmain]
+    xor r9d, r9d
+.else
     mov r9, rdx
     pop rsi
     mov rdx, rsp
@@ -15,6 +25,7 @@ dream_start_begin:
     lea rdi, [rip + .Lmain]
     xor ecx, ecx
     xor r8d, r8d
+.endif
     mov eax, dword ptr [rip + .Limports]
     call qword ptr [rax]
     ud2
@@ -39,11 +50,9 @@ dream_start_begin:
     READ_CPU_AND_NEEDS
     sub rdx, rsi
     mov edi, 2
-    mov eax, 1
-    syscall
+    ASK 1, 4
     mov edi, 132
-    mov eax, 231
-    syscall
+    ASK 231, 1
     ud2
 .Lcpu_is_sufficient:
     FEATURES_IN_R13
@@ -76,8 +85,13 @@ dream_start_slot:
     lea rax, [rip + .Lon_signal]
     lea rcx, [rip + .Lleave_handler]
     push 0
+.if BSD
+    push 0
+    push 0x41
+.else
     push rcx
     push 0x0c000004
+.endif
     push rax
     mov edi, 4
     lea rdx, [rbp + 8]
@@ -98,8 +112,7 @@ dream_start_slot:
 .Lhandle_signal:
     lea rsi, [rsp + 8]
     mov r10d, 8
-    mov eax, 13
-    syscall
+    ASK 13, 416
     ret
 .Lleave_handler:
     mov eax, 15
@@ -108,6 +121,8 @@ dream_start_slot:
 .else
 .if FORM == 1
     mov rbx, r14
+.elseif BSD
+    mov rbx, rdi
 .else
     mov rbx, rsp
 .endif
@@ -124,6 +139,12 @@ dream_start_slot:
 .endif
 .if FORM == 1
     mov qword ptr fs:[-8], rbp
+.elseif BSD
+    push rbp
+    mov rsi, rsp
+    mov edi, 129
+    ASK 0, 165
+    pop rax
 .else
     mov rsi, rbp
     mov edi, 0x1002
@@ -135,8 +156,7 @@ dream_start_slot:
     push -1
     mov rsi, rsp
     mov edi, 3
-    mov eax, 97
-    syscall
+    ASK 97, 194
     pop r13
     push -1
     mov eax, 0x40000000
@@ -154,9 +174,8 @@ dream_start_slot:
     je .Lno_texts
 .endif
     mov rsi, rsp
-    mov edi, 9
-    mov eax, 97
-    syscall
+    mov edi, 9 + BSD
+    ASK 97, 194
     pop rax
     pop rcx
     mov r12, qword ptr [rip + .Lscratch_size]
@@ -171,11 +190,14 @@ dream_start_slot:
     xor edi, edi
     mov rsi, r12
     mov edx, 3
+.if BSD
+    mov r10d, 0x1002
+.else
     mov r10d, 0x4022
+.endif
     or r8, -1
     xor r9d, r9d
-    mov eax, 9
-    syscall
+    ASK 9, 477
     cmp rax, -4096
     jb .Lscratch_reserved
 .Lreserve_less:
@@ -198,41 +220,52 @@ dream_start_slot:
     sub rdi, 4096
     mov esi, 4096
     xor edx, edx
-    mov eax, 10
-    syscall
+    ASK 10, 74
     shr r12, 1
     add rdi, r12
     mov qword ptr [rbp + 16], rdi
-    mov eax, 10
-    syscall
+.if BSD
+    xor edx, edx
+.endif
+    ASK 10, 74
 
 .Lno_texts:
     lea rdi, [rip + .Lstart_thread]
     mov qword ptr [rbp + 104], rdi
     mov qword ptr [rbp + 80], rbx
 
+.if BSD
+    push 0
+    push 0x10000
+.else
     push 0x10000
     push 0
+.endif
     mov eax, dword ptr [rip + .Lsignal_stack]
     push rax
     mov rdi, rsp
     xor esi, esi
-    mov eax, 131
-    syscall
+    ASK 131, 53
 
     lea rax, [rip + .Lon_signal]
     push 0
+.if BSD
+    push 0
+    push 0x41
+    push rax
+    mov r13d, 0x0b080a04
+.else
     push rax
     push 0x0c000004
     push rax
     mov r13d, 0x0b080704
+.endif
 .Lnext_signal:
     movzx edi, r13b
     mov rsi, rsp
     xor edx, edx
     mov r10d, 8
-    mov eax, 13
-    syscall
+    ASK 13, 416
     shr r13d, 8
     jnz .Lnext_signal
 
@@ -315,6 +348,36 @@ dream_start_other_slot:
     xor eax, eax
     pop rcx
     ret
+.elseif BSD
+    xor eax, eax
+    mov ecx, 8
+.Lclear_wishes:
+    push rax
+    dec ecx
+    jnz .Lclear_wishes
+    push qword ptr [rdi + 8]
+    push 4096
+    mov rsi, qword ptr [rdi]
+    lea rcx, [rsi - 4096]
+    push rcx
+    push rsi
+    lea rax, [rip + .Lin_thread]
+    push rax
+    mov rdi, rsp
+    mov esi, 104
+    ASK 0, 455
+    add rsp, 104
+    test rax, rax
+    jnz .Lno_thread
+    mov eax, 1
+.Lno_thread:
+    ret
+.Lin_thread:
+    mov rsp, rdi
+    pop rax
+    pop rdi
+    call rax
+    ud2
 .else
     mov rsi, qword ptr [rdi]
     mov r8, qword ptr [rdi + 8]
@@ -368,11 +431,9 @@ dream_start_other_slot:
 .Lsay_what_is_missing:
     sub rdx, rsi
     mov edi, 2
-    mov eax, 1
-    syscall
+    ASK 1, 4
     mov edi, 132
-    mov eax, 231
-    syscall
+    ASK 231, 1
     ud2
 .Lcpu_is_sufficient:
     mov rsp, r12
@@ -392,7 +453,7 @@ dream_start_other_slot:
 
 .Lon_signal:
 .if FORM == 0
-    mov rcx, qword ptr [rdx + 168]
+    mov rcx, qword ptr [rdx + 168 + 8 * BSD]
     lea rax, [rip + .Lprobe]
     cmp rcx, rax
     jb .Lnot_probing
@@ -407,9 +468,9 @@ dream_start_other_slot:
     push rdx
 .endif
     mov r12d, edi
-    mov r13, qword ptr [rsi + 16]
+    mov r13, qword ptr [rsi + 16 + 8 * BSD]
     mov r14, rdx
-    mov rbp, qword ptr [rdx + 168]
+    mov rbp, qword ptr [rdx + 168 + 8 * BSD]
     sub rsp, 0x2000
     mov rdi, rsp
 .if FORM == 2
@@ -477,8 +538,7 @@ dream_start_other_slot:
     mov rsi, qword ptr [rax]
     mov rdx, qword ptr [rax + 8]
     mov edi, 1
-    mov eax, 1
-    syscall
+    ASK 1, 4
     jmp .Lwrite_outputs
 .Lno_pending_output:
     mov rdi, r12
@@ -486,9 +546,16 @@ dream_start_other_slot:
     mov rdx, rdi
     sub rdx, rsi
     mov edi, 2
-    mov eax, 1
-    syscall
+    ASK 1, 4
 .if FORM == 2
+.if BSD
+    push 0
+    mov rdi, rsp
+    ASK 0, 432
+    pop rdi
+    mov esi, 6
+    ASK 0, 433
+.else
     mov eax, 39
     syscall
     mov ebp, eax
@@ -500,9 +567,9 @@ dream_start_other_slot:
     mov eax, 234
     syscall
 .endif
+.endif
     mov edi, ebx
-    mov eax, 231
-    syscall
+    ASK 231, 1
     ud2
 
 .if FORM != 0
@@ -541,8 +608,7 @@ dream_start_last_slot:
     mov rsi, r9
     xor edx, edx
     mov r10d, 8
-    mov eax, 13
-    syscall
+    ASK 13, 416
     ret
 .Lother_handler:
     jmp rax
@@ -568,7 +634,7 @@ dream_start_last_slot:
     cmp rax, -4096
     jae .Llong_text
 .Lnot_a_long_text:
-    mov rax, qword ptr [r14 + 160]
+    mov rax, qword ptr [r14 + 160 + 40 * BSD]
     sub rax, r13
     add rax, 0x100000
     cmp rax, 0x200000
