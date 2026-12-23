@@ -51,7 +51,7 @@ fn yields(ast: &Ast, tokens: TokenRange) -> bool {
 fn has_plain_body(ast: &Ast, item: ItemId) -> bool {
     let plain = match ast.items[item].kind {
         ItemKind::Fn(f) => f.flavor == FnFlavor::Normal,
-        ItemKind::Test { .. } => true,
+        ItemKind::Test { params, .. } => params.is_empty(),
         _ => false,
     };
     plain && !has_macros(ast, ast.items[item].tokens)

@@ -1,6 +1,6 @@
 use crate::analysis::{Texts, module_name, program_around};
 use crate::damage::Damage;
-use crate::cli::{Cache, Command, Emit, Engine, Options};
+use crate::cli::{Cache, Command, Emit, Engine, Options, Style};
 use crate::library::Library;
 use crate::modules::{Loaded, Loader, Stamp, package_of};
 use crate::timing::Timings;
@@ -103,7 +103,7 @@ impl Project {
         let suffix = if o.target.os == Os::Windows && o.engine != Engine::Interpreter { "exe" } else { "" };
         match (&o.output, self.cache_directory(o)) {
             (Some(out), _) => out.clone(),
-            (None, Some(cache)) if o.command != Command::Build => cache.join(o.command.name()).join(&self.name).with_added_extension(suffix),
+            (None, Some(cache)) if o.command != Command::Build => cache.join(if o.fuzz { "fuzzing" } else { o.command.name() }).join(&self.name).with_added_extension(suffix),
             (None, None) if o.command != Command::Build => process::passing_place(&self.name).with_added_extension(suffix),
             (None, _) => PathBuf::from(&self.name).with_added_extension(suffix),
         }
@@ -153,10 +153,25 @@ fn compile(o: &Options) -> Result<ExitCode, String> {
             process::forget_program(o, &program.path);
             ended
         }
-        (Built::Program(program), Command::Run | Command::Test) if !o.no_run => debugger::run(o, &program.path),
+        (Built::Program(program), Command::Run | Command::Test) if !o.no_run => {
+            if o.command == Command::Test {
+                tell_tests(o);
+            }
+            debugger::run(o, &program.path)
+        }
         (Built::Counted(status), _) => Ok(status),
         (Built::Nothing, _) => Ok(ExitCode::from(if diagnostics::found_internal_error() { EXIT_INTERNAL } else { EXIT_FAILURE })),
         _ => Ok(ExitCode::SUCCESS),
+    }
+}
+
+fn tell_tests(o: &Options) {
+    if o.diagnostics == Some(Style::Json) {
+        unsafe { std::env::set_var("DREAM_JSON", "1") };
+    }
+    let found = o.corpus.clone().or_else(|| Some(Project::locate(o).ok()?.cache_directory(o)?.join("fuzz")));
+    if let Some(directory) = found {
+        unsafe { std::env::set_var("DREAM_CORPUS", directory) };
     }
 }
 
@@ -194,7 +209,7 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
     let files = project.files(o)?;
     let texts = Texts::default();
     let library = if project.reads_std(o) { Library::default() } else { timings.phase("std", Library::std)? };
-    let place = library.made.zip(build_key).zip(project.cache_directory(o)).filter(|_| o.engine == Engine::Fast || generate::opt_options(o).are_plain()).and_then(|((made, key), directory)| state::Place::new(&directory, key, made));
+    let place = library.made.zip(build_key).zip(project.cache_directory(o)).filter(|_| !o.fuzz && (o.engine == Engine::Fast || generate::opt_options(o).are_plain())).and_then(|((made, key), directory)| state::Place::new(&directory, key, made));
     let ledger = project.modules_root.join("dream.assume");
     let next = refresh.as_ref().map(|_| process::input_as_file());
     let (output, ledger_kept) = match &next {
@@ -431,7 +446,7 @@ pub fn returning(o: &Options) -> dream_lower::Returning {
 pub fn lower_options(o: &Options, program: &dream_thir::Program) -> dream_lower::Opts {
     let target = if o.engine == Engine::Interpreter { Target::X64_LINUX } else { o.target };
     let trusts = program.trusts() || o.command == Command::Test && o.inputs.iter().any(|f| f.parent().is_some_and(is_std));
-    dream_lower::Opts { target, tests: o.command == Command::Test, check_facts: o.check_facts, returning: returning(o), laws: o.engine == Engine::Optimizing, contracts: o.engine == Engine::Optimizing, homes: debugger::watches(o), choices: o.engine == Engine::Fast && !debugger::watches(o), watched: o.engine != Engine::Optimizing && trusts, inline: o.engine != Engine::Interpreter, ..Default::default() }
+    dream_lower::Opts { target, tests: o.command == Command::Test, check_facts: o.check_facts, returning: returning(o), laws: o.engine == Engine::Optimizing, contracts: o.engine == Engine::Optimizing, homes: debugger::watches(o), choices: o.engine == Engine::Fast && !debugger::watches(o), watched: (o.engine != Engine::Optimizing || o.fuzz) && trusts, covered: o.fuzz, inline: o.engine != Engine::Interpreter, ..Default::default() }
 }
 
 pub struct Whole<'a> {
@@ -528,7 +543,12 @@ impl Whole<'_> {
         self.show();
         verify(|| dream_ir::verify::module(&module))?;
         let apart = if keep { Zone::Scratch } else { image::current() };
+        let words = if o.fuzz { crate::cover::words(&module) } else { vec![] };
         let optimized = image::within(apart, || generate::optimize(o, &mut module, timings, keep));
+        if o.fuzz {
+            timings.phase("cover", || crate::cover::insert(&mut module, words, sources));
+            verify(|| dream_ir::verify::module(&module))?;
+        }
         if o.emit.contains(&Emit::Checks) && o.engine == Engine::Optimizing {
             print!("{}", checks::remaining(&module, sources));
         }

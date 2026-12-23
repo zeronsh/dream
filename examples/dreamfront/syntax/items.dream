@@ -14,9 +14,9 @@ use syntax.lexer.{Lexed, lex}
 use syntax.parser.{Context, Parser, Syntax}
 use syntax.token.{Kind, Token, TokenRange}
 
-pub const ATTRIBUTES: [str; 14] = [
-    "inline", "cold", "noinline", "parallel", "overlapping", "keeps", "checked", "moves", "ordered",
-    "align", "lends", "packed", "flags", "symbol"
+pub const ATTRIBUTES: [str; 15] = [
+    "case", "inline", "cold", "noinline", "parallel", "overlapping", "keeps", "checked", "moves",
+    "ordered", "align", "lends", "packed", "flags", "symbol"
 ]
 
 pub const STD_ATTRIBUTES: [str; 11] = [
@@ -292,7 +292,15 @@ impl Parser {
                 self.bump()
                 let title = Name { symbol: self.cur.name(), span: self.cur.span() }
                 self.bump()
-                (title, Test { body: self.block()? })
+                let params = if self.at(LParen) {
+                    self.parameters()?
+                } else {
+                    List<Param>.empty()
+                }
+                var conditions: Vec<ExprId> = []
+                while !params.is_empty() && self.eat(KwRequires) { conditions.push(self.head()?) }
+                let conditions = self.ast.expr_lists.add(conditions)
+                (title, Test { params, conditions, body: self.block()? })
             }
             Ident => {
                 let path = self.path(true)?

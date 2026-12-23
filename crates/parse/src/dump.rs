@@ -246,7 +246,13 @@ impl Dump<'_> {
                     d.params(params);
                     d.expr(body);
                 }
-                ItemKind::Test { body } => d.opt_expr("body", body),
+                ItemKind::Test { params, requires, body } => {
+                    if !params.is_empty() {
+                        d.params(params);
+                    }
+                    d.ast.expr_lists[requires].iter().for_each(|e| d.opt_expr("requires", *e));
+                    d.opt_expr("body", body);
+                }
                 ItemKind::Use(u) => d.use_tree(&u),
                 ItemKind::MacroCall { path, tokens } => d.macro_call(path, tokens),
             }

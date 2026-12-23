@@ -209,7 +209,7 @@ fn check<'a>(cx: &'a Cx<'a>, owner: DefId, s: Scratch<'a>) -> Checked<'a> {
             f.done(v)
         }
         (DefKind::Law, ItemKind::Law { body, .. }) => f.law(sig.unwrap(), body),
-        (DefKind::Test, ItemKind::Test { body }) => {
+        (DefKind::Test, ItemKind::Test { body, .. }) => {
             f.enter(Ty::UNIT, &[], NO);
             f.provide_roots();
             f.start_services = f.services.len();

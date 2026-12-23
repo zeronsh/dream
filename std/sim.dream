@@ -1,15 +1,18 @@
 @trusted
 
-use std.dice.{chance_at, put_dice, roll_at, taken_at}
+use std.dice.{MOST_STEPS, Step, chance_at, put_dice, roll_at, taken_at}
 use std.address.Ip
 use std.fakedisk.{FakeDisk, FakeFiles, Wear}
 use std.fakenet.{FakeNet, FakeNetHandler, Weather}
+use std.hash.Hash
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, int_to_ptr, on_windows,
-    size_of, slice_ptr, thread_ptr
+    ptr_copy, ptr_move, size_of, slice_ptr, thread_ptr, call_addr, fn_addr
 }
 use std.rand.Random
-use std.rt.{c_str, cpu_count, env_block, exit, write_err}
+use std.rt.{c_str, cpu_count, env_block, exit, write_all, write_err}
+use std.states
+use std.states.{choose_place, count_states, look_at_code, new_archive, steps_to, watch_states}
 use std.sys
 use std.windows
 use std.task.{Cancelled, TaskIo}
@@ -34,6 +37,8 @@ pub struct World {
     dice: usize
     seed: u64
 }
+
+pub fn saw<K: Hash>(who: usize, doing: K, numbers: [u64]) { states.saw(who, doing, numbers) }
 
 pub struct FakeTime {
     start: Time = Time { seconds: 1_700_000_000, nanos: 0 }
@@ -91,11 +96,17 @@ impl Machine {
         fails E, Cancelled
     {
         let host = self.host()
-        let limit = some_time(self.disk, within)
-        let end = Io.now().after(limit)
-        self.disk.lose_power_at(end)
-        host.lose_power_at(end)
-        let outcome = try Io.within(limit, body)
+        var end = Instant { nanos: u64.MAX }
+        let outcome = try until_the_end(
+            self.disk.dice,
+            within,
+            addr_of_mut(mut end),
+            |moment| {
+                self.disk.lose_power_at(moment)
+                host.lose_power_at(moment)
+            },
+            body
+        )
         if Io.now().nanos >= end.nanos {
             Io.sleep(some_time(self.disk, off_for))?
             self.disk.start_again()
@@ -110,6 +121,50 @@ impl Machine {
 
 fn some_time(disk: FakeDisk, most: Duration) -> Duration {
     nanos(1 + roll_at(disk.dice, max(most.nanos, 1) as u64) as i64)
+}
+
+const SLICES: i64 = 8
+
+@raw
+fn until_the_end<T, E>(
+    dice: usize,
+    within: Duration,
+    end: ptr<Instant>,
+    announce: fn(Instant),
+    body: once fn() -> T fails E
+) -> Option<T>
+    needs Io
+    fails E, Cancelled
+{
+    let slice = nanos(max(within.nanos / SLICES, 1))
+    let clock = || {
+        for left in (1..=SLICES).rev() {
+            if left == 1 || chance_at(dice, 1.0 / left as f64) {
+                let wait = nanos(1 + roll_at(dice, slice.nanos as u64) as i64)
+                end.store(Io.now().after(wait))
+                announce(end.load())
+                Io.sleep(wait)?
+                return None
+            }
+            Io.sleep(slice)?
+        }
+        None
+    }
+    var outcome: Option<Result<T, E>> = None
+    let slot = addr_of_mut(mut outcome)
+    let run = || slot.store(Some(try body()))
+    let (address, environment) = (fn_addr(run), addr_of(run).address())
+    let ended = Io.race(
+        || {
+            call_addr(address, environment)
+            Some(())
+        },
+        clock
+    )?
+    match (ended, slot.load()) {
+        (Some(_), Some(got)) => Some(got?)
+        _ => None
+    }
 }
 
 impl Clock for FakeTime {
@@ -138,10 +193,14 @@ pub fn until_power_fails<T, E>(
     needs Io, Alloc
     fails E, Cancelled
 {
-    let limit = some_time(disk, within)
-    let end = Io.now().after(limit)
-    disk.lose_power_at(end)
-    let outcome = try Io.within(limit, body)
+    var end = Instant { nanos: u64.MAX }
+    let outcome = try until_the_end(
+        disk.dice,
+        within,
+        addr_of_mut(mut end),
+        |moment| disk.lose_power_at(moment),
+        body
+    )
     if Io.now().nanos >= end.nanos {
         disk.start_again()
         return None
@@ -155,13 +214,18 @@ struct Board {
     first_bad: usize = NONE
     running: [usize; 16] = [NONE; 16]
     status: [u8; 16] = [0; 16]
-    dice: [[u64; 8]; 16] = [[0; 8]; 16]
+    dice: [[u64; 16]; 16] = [[0; 16]; 16]
+    seen: [[u64; 128]; 16] = [[0; 128]; 16]
+    steps: [[Step; 64]; 16] = [[Step { seed: 0 }; 64]; 16]
+    counts: [usize; 16] = [0; 16]
+    archive: usize = 0
+    stop: usize = 0
     job: Job = Job {}
     section: usize = 0
 }
 
 struct Run {
-    seed: u64
+    count: usize = 1
     calm_after: u64 = u64.MAX
 }
 
@@ -170,7 +234,8 @@ struct Job {
     count: usize = 0
     is_quiet: bool = true
     limit: usize = LONGEST_RUN
-    run: Run = Run { seed: 0 }
+    until: u64 = 0
+    run: Run = Run {}
 }
 
 fn setting(name: str) -> Option<str> {
@@ -183,15 +248,37 @@ fn setting(name: str) -> Option<str> {
     None
 }
 
-fn wanted_run() -> Option<Run> {
+fn wanted_run(board: ptr<Board>) -> Option<Run> {
     let text = setting("DREAM_SEED=")?
-    let Some((seed, calm)) = text.split_once(":") else { return Some(Run { seed: text.to_u64()? }) }
-    Some(Run { seed: seed.to_u64()?, calm_after: calm.to_u64()? })
+    let (chain, calm) = text.split_once(":") else { (text, "") }
+    let calm_after = if calm == "" { u64.MAX } else { calm.to_u64()? }
+    var count = 0usize
+    for part in chain.split(",") {
+        if count == MOST_STEPS { return None }
+        let (seed, until) = part.split_once("@") else { (part, "") }
+        let until = if until == "" { u64.MAX } else { until.to_u64()? }
+        addr_of(board.place().steps[0][count]).store(Step { seed: seed.to_u64()?, until })
+        count += 1
+    }
+    Some(Run { count, calm_after })
 }
 
-fn attempt<E>(at: usize, run: Run, body: fn(World) fails E) {
-    put_dice(at, run.seed, run.calm_after)
-    if try body(World { dice: at, seed: run.seed }) is Err(_) {
+fn write_run(board: ptr<Board>, run: Run) {
+    for i in 0..run.count {
+        let step = board.peek().steps[0][i]
+        if i > 0 { write_err(",") }
+        write_err("{step.seed}")
+        if step.until != u64.MAX { write_err("@{step.until}") }
+    }
+    if run.calm_after != u64.MAX { write_err(":{run.calm_after}") }
+}
+
+fn attempt<E>(board: ptr<Board>, worker: usize, run: Run, body: fn(World) fails E) {
+    let steps = addr_of(board.place().steps[worker])
+    let dice = addr_of(board.place().dice[worker]).address()
+    put_dice(dice, steps.address(), run.count, run.calm_after)
+    let seed = steps.cast<Step>().load().seed
+    if try body(World { dice, seed }) is Err(_) {
         fail_test("the run ended with an error that nobody handled\n")
     }
 }
@@ -211,12 +298,11 @@ fn silence() {
     sys.become(file as usize, 2)
 }
 
-fn begin_child(board: ptr<Board>, worker: usize) -> usize {
+fn begin_child(board: ptr<Board>, worker: usize) {
     let status = addr_of(board.place().status[worker])
     status.store(TEST_RUNNING)
     thread_ptr().add(TEST_WORD).store(status.address())
     thread_ptr().add(POOL_WORD).store(0)
-    addr_of(board.place().dice[worker]).address()
 }
 
 fn start_child<E>(board: ptr<Board>, worker: usize, job: Job, body: fn(World) fails E) -> isize {
@@ -232,17 +318,43 @@ fn start_child<E>(board: ptr<Board>, worker: usize, job: Job, body: fn(World) fa
 
 fn work<E>(board: ptr<Board>, worker: usize, job: Job, body: fn(World) fails E) -> never {
     if job.is_quiet { silence() }
-    let dice = begin_child(board, worker)
-    if job.count != 0 { look_for_bad(board, worker, dice, job.count, body) }
+    begin_child(board, worker)
+    if job.until != 0 { wander(board, worker, job.until, body) }
+    if job.count != 0 { look_for_bad(board, worker, job.count, body) }
     sys.alarm(job.limit)
-    attempt(dice, job.run, body)
+    attempt(board, worker, job.run, body)
     exit(if board.peek().status[worker] == TEST_FAILED { 1 } else { 0 })
+}
+
+fn wander<E>(board: ptr<Board>, worker: usize, until: u64, body: fn(World) fails E) -> never {
+    let archive = board.peek().archive
+    let seen = addr_of(board.place().seen[worker]).address()
+    int_to_ptr<usize>(seen).add(1).store(addr_of(board.place().dice[worker]).address())
+    var random = Random.new(sys.nanos(Steady) ^ (worker as u64 << 56))
+    let end = min(until, sys.nanos(Steady) + 1_000_000_000)
+    loop {
+        if atomic_load(addr_of(board.place().stop)) != 0 { exit(0) }
+        let now = sys.nanos(Steady)
+        if now >= until { exit(0) }
+        if now >= end { exit(WANTS_MORE) }
+        let fresh = random.next() % 8 == 0
+        let from = if fresh { u32.MAX } else { choose_place(archive, mut random) }
+        let steps = addr_of(board.place().steps[worker]).address()
+        let count = steps_to(archive, from, random.next() >> 34, steps, seen)
+        addr_of(board.place().counts[worker]).store(count)
+        atomic_add(addr_of(board.place().next), 1usize)
+        sys.alarm(LONGEST_RUN)
+        watch_states(seen)
+        attempt(board, worker, Run { count }, body)
+        watch_states(0)
+        if board.peek().status[worker] == TEST_FAILED { exit(1) }
+        look_at_code(seen, random.next())
+    }
 }
 
 fn look_for_bad<E>(
     board: ptr<Board>,
     worker: usize,
-    dice: usize,
     count: usize,
     body: fn(World) fails E
 ) -> never {
@@ -251,7 +363,8 @@ fn look_for_bad<E>(
         if i >= count || i > atomic_load(addr_of(board.place().first_bad)) { exit(0) }
         atomic_store(addr_of(board.place().running[worker]), i)
         sys.alarm(LONGEST_RUN)
-        attempt(dice, Run { seed: i as u64 }, body)
+        put_seed(board, worker, i)
+        attempt(board, worker, Run {}, body)
         atomic_store(addr_of(board.place().running[worker]), NONE)
         if board.peek().status[worker] == TEST_FAILED {
             note_bad(board, i)
@@ -259,6 +372,10 @@ fn look_for_bad<E>(
         }
     }
     exit(WANTS_MORE)
+}
+
+fn put_seed(board: ptr<Board>, worker: usize, seed: usize) {
+    addr_of(board.place().steps[worker][0]).store(Step { seed: seed as u64 })
 }
 
 fn note_bad(board: ptr<Board>, i: usize) {
@@ -307,13 +424,13 @@ fn is_bad<E>(board: ptr<Board>, run: Run, quietly: bool, body: fn(World) fails E
     code != 0
 }
 
-fn calmest<E>(board: ptr<Board>, seed: u64, body: fn(World) fails E) -> u64 {
-    if !is_bad(board, Run { seed }, true, body) { return u64.MAX }
+fn calmest<E>(board: ptr<Board>, count: usize, body: fn(World) fails E) -> u64 {
+    if !is_bad(board, Run { count }, true, body) { return u64.MAX }
     var (low, high) = (0u64, taken_at(addr_of(board.place().dice[0]).address()))
-    if !is_bad(board, Run { seed, calm_after: high }, true, body) { return u64.MAX }
+    if !is_bad(board, Run { count, calm_after: high }, true, body) { return u64.MAX }
     while low < high {
         let middle = low + (high - low) / 2
-        if is_bad(board, Run { seed, calm_after: middle }, true, body) {
+        if is_bad(board, Run { count, calm_after: middle }, true, body) {
             high = middle
         } else {
             low = middle + 1
@@ -322,10 +439,35 @@ fn calmest<E>(board: ptr<Board>, seed: u64, body: fn(World) fails E) -> u64 {
     high
 }
 
+fn with_fewer_steps<E>(board: ptr<Board>, count: usize, body: fn(World) fails E) -> usize {
+    let steps = addr_of(board.place().steps[0]).cast<Step>()
+    let until = sys.nanos(Steady) + 5_000_000_000
+    var count = count
+    var i = 0usize
+    while i + 1 < count && sys.nanos(Steady) < until {
+        let step = steps.add(i).load()
+        ptr_move(steps.add(i), steps.add(i + 1), count - i - 1)
+        if is_bad(board, Run { count: count - 1 }, true, body) {
+            count -= 1
+        } else {
+            ptr_move(steps.add(i + 1), steps.add(i), count - i - 1)
+            steps.add(i).store(step)
+            i += 1
+        }
+    }
+    count
+}
+
+fn steps_before(board: ptr<Board>, count: usize, calm: u64) -> usize {
+    for i in 0..count { if board.peek().steps[0][i].until >= calm { return i + 1 } }
+    count
+}
+
 fn one_after_the_other<E>(board: ptr<Board>, count: usize, body: fn(World) fails E) {
     let status = thread_ptr().add(TEST_WORD).load()
     for i in 0..count {
-        attempt(addr_of(board.place().dice[0]).address(), Run { seed: i as u64 }, body)
+        put_seed(board, 0, i)
+        attempt(board, 0, Run {}, body)
         if status != 0 && int_to_ptr<u8>(status).load() == TEST_FAILED {
             write_err("seed {i} of {count} fails\n")
             return
@@ -352,15 +494,25 @@ pub fn each_seed<E>(count: usize, body: fn(World) fails E)
     let shared = if shared != 0 { shared } else { sys.map_shared(bytes) as usize }
     let board = int_to_ptr<Board>(shared)
     board.store(Board { job: Job { call }, section })
-    if wanted_run() is Some(run) {
-        attempt(addr_of(board.place().dice[0]).address(), run, body)
-        return
-    }
+    if wanted_run(board) is Some(run) { return attempt(board, 0, run, body) }
     let count = if setting("DREAM_SEEDS=") is Some(n) { n.to_u64().or(0) as usize } else { count }
-    let workers = min(min(cpu_count(), count), MOST_WORKERS)
+    let start = sys.nanos(Steady)
+    let seconds = if setting("DREAM_FUZZ=") is Some(n) { n.to_u64().or(10) } else { u64.MAX }
+    let until = if seconds == u64.MAX || on_windows() {
+        0
+    } else if seconds == 0 {
+        u64.MAX
+    } else {
+        start + seconds * 1_000_000_000
+    }
+    if until != 0 { addr_of(board.place().archive).store(new_archive()) }
+    let job = Job { call, count, until: if board.peek().archive == 0 { 0 } else { until } }
+    let workers =
+        min(if job.until != 0 { cpu_count() } else { min(cpu_count(), count) }, MOST_WORKERS)
     var children = [0isize; 16]
+    var bad = NONE
     for w in 0..workers {
-        children[w] = start_child(board, w, Job { call, count }, body)
+        children[w] = start_child(board, w, job, body)
         if children[w] < 0 && w == 0 { return one_after_the_other(board, count, body) }
     }
     loop {
@@ -371,20 +523,49 @@ pub fn each_seed<E>(count: usize, body: fn(World) fails E)
         let Some(w) = children.iter().position(|c| c == child) else { continue }
         children[w] = 0
         if code == WANTS_MORE << 8 {
-            children[w] = start_child(board, w, Job { call, count }, body)
+            children[w] = start_child(board, w, job, body)
+        } else if code != 0 && job.until != 0 {
+            if bad == NONE { bad = w }
+            atomic_store(addr_of(board.place().stop), 1usize)
         } else if code != 0 {
             note_bad(board, board.peek().running[w])
         }
     }
+    if job.until != 0 {
+        let took = (sys.nanos(Steady) - start) / 1_000_000
+        let (runs, states) = (board.peek().next, count_states(board.peek().archive))
+        if setting("DREAM_JSON=") is Some(_) {
+            write_all(1, "\{\"runs\":{runs},\"millis\":{took},\"states\":{states}\}\n")
+        } else {
+            write_all(1, "{runs} runs of a simulated world in {took} ms, {states} states\n")
+        }
+    }
     let first = board.peek().first_bad
-    if first == NONE { return }
-    let calm = calmest(board, first as u64, body)
-    let name: str = if calm == u64.MAX { "{first}" } else { "{first}:{calm}" }
-    write_err("seed {first} of {count} fails; `dream test --seed {name} ..` runs it again")
+    if first == NONE && bad == NONE { return }
+    if bad == NONE {
+        put_seed(board, 0, first)
+    } else {
+        ptr_copy(addr_of(board.place().steps[0]), addr_of(board.place().steps[bad]), 1)
+    }
+    let steps = if bad == NONE {
+        1
+    } else {
+        with_fewer_steps(board, board.peek().counts[bad], body)
+    }
+    let calm = calmest(board, steps, body)
+    let run = Run { count: steps_before(board, steps, calm), calm_after: calm }
+    if bad == NONE {
+        write_err("seed {first} of {count} fails")
+    } else {
+        write_err("run {board.peek().next} fails")
+    }
+    write_err("; `dream test --seed ")
+    write_run(board, run)
+    write_err(" ..` runs it again")
     write_err(
         if calm == u64.MAX { ":\n" } else { ", with chance only in its first {calm} decisions:\n" }
     )
-    if !is_bad(board, Run { seed: first as u64, calm_after: calm }, false, body) {
+    if !is_bad(board, run, false, body) {
         write_err("it does not fail when it runs alone: something outside of the simulated world decides\n")
     }
     fail_test("")

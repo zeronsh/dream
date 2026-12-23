@@ -284,6 +284,9 @@ impl Lexer<'_> {
                     if c == b'{' && self.out.last().is_some_and(|t| t.kind == Bang) {
                         self.sites.push(at - 1);
                     }
+                    if c == b'(' && matches!(self.out[..], [.., test, name] if name.kind == Str && test.kind == Ident && test.sym() == sym::TEST) {
+                        self.sites.push(at - 2);
+                    }
                     self.open.push(at);
                     emit!(SINGLE[c as usize], 1, u32::MAX);
                 }

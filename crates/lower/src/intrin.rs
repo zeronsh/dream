@@ -464,6 +464,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
             I::ThreadPtr => self.b.ins(Inst::ThreadPtr),
             I::WatchTable => self.watch_table(),
+            I::CoverTable => self.cover_table(),
             I::CpuFeatures if self.cx.opts.target.arch == Arch::A64 => {
                 let known = if self.cx.opts.target.os == Os::MacOs { CARRYLESS | CRC32C } else { 0 };
                 self.b.iconst(ty, known)

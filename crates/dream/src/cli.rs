@@ -144,6 +144,8 @@ pub struct Options {
     pub limit: usize,
     pub says: Option<String>,
     pub chance: Vec<(&'static str, String)>,
+    pub fuzz: bool,
+    pub corpus: Option<PathBuf>,
     pub engine: Engine,
     pub cpu: CpuName,
     pub target: Target,
@@ -239,8 +241,13 @@ const MORE_OPTIONS: &str = "more options:
   --run             for `ir`: run the program after building it
   --seeds=N         for `test`: run every simulated world with N seeds
   --seed=SEED[:N]   for `test`: run simulated worlds only with this seed, with chance only in the first N decisions
+  --fuzz[=SECONDS]  for `test`: look for values of the parameters of a test that make it fail, that long for each test
+                    (default 10, 0 is without end), and keep those that reach new code in `.dream/fuzz`
+  --corpus=DIR      for `test`: keep them in DIR
+  --replay=FILE     for `test`: run a test with parameters only with the values in this file
   --no-run          for `test`: only build the program that runs the tests, also for another machine
 ";
+const FUZZ_SECONDS: &str = "10";
 const EXIT_STATUS: &str = "exit status:
   0    success
   1    the program has errors, a test failed, or something could not be read or written
@@ -345,6 +352,8 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
         limit: crate::debugger::MOST_LINES,
         says: None,
         chance: vec![],
+        fuzz: false,
+        corpus: None,
         engine: if command == Command::Bench { Engine::Optimizing } else { Engine::Fast },
         cpu: CpuName::BASELINE,
         target: Target::host(),
@@ -413,7 +422,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
             None if text.starts_with("-j") && text.len() > 2 => ("-j", Some(text[2..].to_owned())),
             None => (&text[..], None),
         };
-        let takes_value = matches!(name, "-o" | "--output" | "--cpu" | "--target" | "-j" | "--jobs" | "--emit" | "--cache" | "--diagnostics" | "--color" | "--range" | "--format" | "--trace" | "--limit" | "--says" | "--no-assume" | "--seed" | "--seeds" | "--library-path" | "--rpath");
+        let takes_value = matches!(name, "-o" | "--output" | "--cpu" | "--target" | "-j" | "--jobs" | "--emit" | "--cache" | "--diagnostics" | "--color" | "--range" | "--format" | "--trace" | "--limit" | "--says" | "--no-assume" | "--seed" | "--seeds" | "--library-path" | "--rpath" | "--fuzz" | "--corpus" | "--replay");
         if inline.is_some() && !takes_value {
             return Err(format!("`{name}` does not take a value"));
         }
@@ -431,6 +440,18 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
                 }
                 o.chance.push((if name == "--seed" { "DREAM_SEED" } else { "DREAM_SEEDS" }, v));
             }
+            "--fuzz" if command == Command::Test => {
+                let seconds = inline.clone().unwrap_or_else(|| FUZZ_SECONDS.into());
+                let number = seconds.trim_end_matches('s');
+                if number.parse::<u64>().is_err() {
+                    return Err(format!("`--fuzz` needs a number of seconds, as in `--fuzz=60`, not `{seconds}`"));
+                }
+                o.fuzz = true;
+                o.engine = Engine::Optimizing;
+                o.chance.push(("DREAM_FUZZ", number.to_owned()));
+            }
+            "--corpus" if command == Command::Test => o.corpus = Some(value()?.into()),
+            "--replay" if command == Command::Test => o.chance.push(("DREAM_REPLAY", value()?.to_string_lossy().into_owned())),
             "--says" => o.says = Some(value()?.to_string_lossy().into_owned()),
             "--trace" | "--limit" => {
                 let v = value()?.to_string_lossy().into_owned();

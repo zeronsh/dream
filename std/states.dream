@@ -1,0 +1,222 @@
+@trusted
+
+use std.dice.{MOST_STEPS, Step, taken_at}
+use std.fuzz.reaches_new_code
+use std.hash.{Hash, Hasher, hash_of}
+use std.intrinsics.{
+    addr_of, atomic_add, atomic_cas, atomic_load, atomic_store, int_to_ptr, size_of, thread_ptr
+}
+use std.rand.Random
+use std.sys
+
+const SEEN_WORD: usize = 215
+const MOST_PLACES: usize = 1 << 20
+const MOST_STATES: usize = 1 << 22
+const MOST_WHO: usize = 16
+const TRIES: usize = 12
+const NOWHERE: u32 = u32.MAX
+const NONE: usize = usize.MAX
+
+struct Place {
+    seed: u64
+    until: u64
+    parent: u32
+    depth: u32
+    state: u32
+    chosen: u32
+}
+
+struct Head {
+    places: usize = 0
+    states: usize = 0
+}
+
+@internal
+pub struct Seen {
+    archive: usize = 0
+    dice: usize = 0
+    seed: u64 = 0
+    from: u64 = 0
+    parent: u32 = NOWHERE
+    depth: u32 = 0
+    kinds: [u64; 16] = [0; 16]
+    numbers: [[u64; 6]; 16] = [[0; 6]; 16]
+}
+
+pub const MOST_NUMBERS: usize = 6
+
+const PLACES_AT: usize = 4096
+const VISITS_AT: usize = PLACES_AT + MOST_PLACES * 32
+const KEYS_AT: usize = VISITS_AT + MOST_STATES * 4
+const CODE_AT: usize = KEYS_AT + MOST_STATES * 8
+const CODE_BYTES: usize = 1 << 20
+const ARCHIVE_BYTES: usize = CODE_AT + CODE_BYTES
+
+@internal
+pub fn new_archive() -> usize {
+    let at = sys.map_shared(ARCHIVE_BYTES)
+    if sys.failed(at) { 0 } else { at as usize }
+}
+
+fn head(archive: usize) -> ptr<Head> { int_to_ptr<Head>(archive) }
+
+fn place(archive: usize, i: usize) -> ptr<Place> { int_to_ptr<Place>(archive + PLACES_AT).add(i) }
+
+fn visits(archive: usize, i: usize) -> ptr<u32> { int_to_ptr<u32>(archive + VISITS_AT).add(i) }
+
+@internal
+pub fn count_places(archive: usize) -> usize {
+    min(atomic_load(addr_of(head(archive).place().places)), MOST_PLACES)
+}
+
+@internal
+pub fn count_states(archive: usize) -> usize {
+    atomic_load(addr_of(head(archive).place().states))
+}
+
+fn enter_state(archive: usize, hash: u64) -> (usize, bool) {
+    let keys = int_to_ptr<u64>(archive + KEYS_AT)
+    let hash = if hash == 0 { 1 } else { hash }
+    var i = (hash >> 20) as usize % MOST_STATES
+    for _ in 0..64 {
+        let key = atomic_load(keys.add(i))
+        if key == hash {
+            atomic_add(visits(archive, i), 1u32)
+            return (i, false)
+        }
+        if key == 0 {
+            if atomic_cas(keys.add(i), 0u64, hash).1 {
+                atomic_add(visits(archive, i), 1u32)
+                atomic_add(addr_of(head(archive).place().states), 1usize)
+                return (i, true)
+            }
+            continue
+        }
+        i = (i + 1) % MOST_STATES
+    }
+    (i, false)
+}
+
+@internal
+pub fn watch_states(seen: usize) { thread_ptr().add(SEEN_WORD).store(seen) }
+
+@inline
+pub fn saw<K: Hash>(who: usize, doing: K, numbers: [u64]) {
+    let seen = thread_ptr().add(SEEN_WORD).load()
+    if seen != 0 { note(int_to_ptr<Seen>(seen), who % MOST_WHO, hash_of(doing) | 1, numbers) }
+}
+
+fn bucket(x: u64) -> u64 { if x < 2 { x } else { 65 - (x - 1).leading_zeros() as u64 } }
+
+fn compared(seen: ptr<Seen>, n: usize, with_distance: bool, mut hash: Hasher) {
+    for w in 0..MOST_WHO {
+        if seen.peek().kinds[w] == 0 { continue }
+        let mine = seen.peek().numbers[w][n]
+        var (below, least) = (0u64, u64.MAX)
+        for v in 0..MOST_WHO {
+            let other = seen.peek().numbers[v][n]
+            if seen.peek().kinds[v] != 0 && other < mine {
+                below += 1
+                least = min(least, mine - other)
+            }
+        }
+        if below != 0 && with_distance { below = below << 8 | bucket(least) }
+        hash.word(below)
+    }
+}
+
+@cold
+@noinline
+fn note(seen: ptr<Seen>, who: usize, kind: u64, numbers: [u64]) {
+    var is_same = seen.peek().kinds[who] == kind
+    addr_of(seen.place().kinds[who]).store(kind)
+    for i in 0..min(numbers.len, MOST_NUMBERS) {
+        let at = addr_of(seen.place().numbers[who][i])
+        if at.load() != numbers[i] { is_same = false }
+        at.store(numbers[i])
+    }
+    if is_same { return }
+    var kinds = Hasher.seeded(1)
+    for w in 0..MOST_WHO { kinds.word(seen.peek().kinds[w]) }
+    let archive = seen.peek().archive
+    let (at, is_new) = enter_state(archive, kinds.finish())
+    var state = if is_new { at } else { NONE }
+    for i in 0..min(numbers.len, MOST_NUMBERS) {
+        for j in i..min(numbers.len, MOST_NUMBERS) {
+            var hash = Hasher { ..kinds }
+            hash.word((i * MOST_NUMBERS + j) as u64)
+            compared(seen, i, i == j, mut hash)
+            if i != j { compared(seen, j, false, mut hash) }
+            let (at, is_new) = enter_state(archive, hash.finish())
+            if is_new { state = at }
+        }
+    }
+    if state != NONE { keep_place(seen, state, taken_at(seen.peek().dice)) }
+}
+
+fn keep_place(seen: ptr<Seen>, state: usize, until: u64) {
+    if until <= seen.peek().from || seen.peek().depth as usize + 2 > MOST_STEPS { return }
+    let archive = seen.peek().archive
+    let i = atomic_add(addr_of(head(archive).place().places), 1usize)
+    if i >= MOST_PLACES { return }
+    let new = place(archive, i)
+    new.store(Place {
+        seed: seen.peek().seed,
+        until: 0,
+        parent: seen.peek().parent,
+        depth: seen.peek().depth + 1,
+        state: state as u32,
+        chosen: 0
+    })
+    atomic_store(addr_of(new.place().until), until)
+}
+
+@internal
+pub fn look_at_code(seen: usize, chance: u64) {
+    let seen = int_to_ptr<Seen>(seen)
+    let archive = seen.peek().archive
+    if !reaches_new_code(archive + CODE_AT, CODE_BYTES) { return }
+    let (state, _) = enter_state(archive, hash_of((seen.peek().seed, seen.peek().from)))
+    let (from, taken) = (seen.peek().from, taken_at(seen.peek().dice))
+    if taken > from + 1 { keep_place(seen, state, from + 1 + chance % (taken - from - 1)) }
+}
+
+fn score(archive: usize, i: usize) -> u64 {
+    let p = place(archive, i)
+    if atomic_load(addr_of(p.place().until)) == 0 { return u64.MAX }
+    let visits = atomic_load(visits(archive, p.peek().state as usize)) as u64
+    visits + 4 * atomic_load(addr_of(p.place().chosen)) as u64
+}
+
+@internal
+pub fn choose_place(archive: usize, mut random: Random) -> u32 {
+    let count = count_places(archive)
+    if count == 0 { return NOWHERE }
+    var (best, lowest) = (NOWHERE, u64.MAX)
+    for turn in 0..TRIES {
+        let among = if turn % 2 == 0 { count } else { min(count, 1000) }
+        let i = count - 1 - (random.next() % among as u64) as usize
+        let s = score(archive, i)
+        if s < lowest { (best, lowest) = (i as u32, s) }
+    }
+    if best != NOWHERE { atomic_add(addr_of(place(archive, best as usize).place().chosen), 1u32) }
+    best
+}
+
+@internal
+pub fn steps_to(archive: usize, from: u32, seed: u64, steps: usize, seen: usize) -> usize {
+    let s = int_to_ptr<Seen>(seen)
+    let depth = if from == NOWHERE { 0 } else { place(archive, from as usize).peek().depth }
+    let until = if from == NOWHERE { 0 } else { place(archive, from as usize).peek().until }
+    s.store(Seen { archive, dice: s.peek().dice, seed, from: until, parent: from, depth })
+    var at = from
+    var k = depth as usize
+    int_to_ptr<Step>(steps).add(k).store(Step { seed })
+    while k > 0 && at != NOWHERE {
+        k -= 1
+        let p = place(archive, at as usize).peek()
+        int_to_ptr<Step>(steps).add(k).store(Step { seed: p.seed, until: p.until })
+        at = p.parent
+    }
+    depth as usize + 1
+}

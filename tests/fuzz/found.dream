@@ -1,0 +1,55 @@
+use std.sample.Sample
+
+@derive(Sample)
+enum Op {
+    Push(i32)
+    Pop
+    Clear
+}
+
+@derive(Sample)
+struct Order {
+    count: u16
+    price: i64
+    note: Option<String>
+}
+
+fn is_password(d: [u8]) -> bool {
+    if d.len < 14 { return false }
+    if d[..8] != "DREAMBOX".bytes() { return false }
+    let v = d[8] as u32 | d[9] as u32 << 8 | d[10] as u32 << 16 | d[11] as u32 << 24
+    if v != 0xdead_beef { return false }
+    d[12] as u32 << 8 | d[13] as u32 == v % 65521
+}
+
+test "bytes that must match a number made of others"(d: [u8]) {
+    expect !is_password(d)
+}
+
+test "a list of steps"(ops: Vec<Op>) {
+    var v: Vec<i32> = []
+    for op in ops {
+        match op {
+            Push(x) => v.push(x)
+            Pop => _ = v.pop()
+            Clear => v.clear()
+        }
+        expect v.len < 5
+    }
+}
+
+@case("abc", 3)
+test "a text and a number"(text: str, x: i32)
+    requires x > 0
+{
+    expect x > 0
+    expect x != 77123 || text != "magic"
+}
+
+test "a trap"(order: Order) {
+    expect order.count as i64 * order.price != 1 || order.note is None
+}
+
+test "a panic"(x: u32, y: u32) {
+    if x > 1000 && y == x + 7 { panic("seven apart") }
+}

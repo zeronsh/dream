@@ -3,17 +3,54 @@
 use std.intrinsics.{addr_of, addr_of_mut, int_to_ptr, size_of}
 use std.rand.Random
 
+pub const MOST_STEPS: usize = 64
+const PLAIN: u64 = 0
+
+@internal
+pub struct Step {
+    seed: u64
+    until: u64 = u64.MAX
+}
+
 struct State {
     random: Random
     taken: u64 = 0
     calm_after: u64
+    until: u64 = u64.MAX
+    next: usize
+    left: usize
+    style: u64 = PLAIN
+    order: u64 = 0
+    born: u32 = 0
 }
 
 fn state_at(at: usize) -> ptr<State> { int_to_ptr<State>(at) }
 
+fn mix(x: u64) -> u64 {
+    let z = (x ^ x >> 30) *% 0xbf58_476d_1ce4_e5b9
+    let z = (z ^ z >> 27) *% 0x94d0_49bb_1331_11eb
+    z ^ z >> 31
+}
+
 @internal
-pub fn put_dice(at: usize, seed: u64, calm_after: u64) {
-    state_at(at).store(State { random: Random.new(seed), calm_after })
+pub fn put_dice(at: usize, steps: usize, count: usize, calm_after: u64) {
+    state_at(at).store(State { random: Random.new(0), calm_after, next: steps, left: count })
+    turn_to_next(state_at(at))
+}
+
+fn turn_to_next(s: ptr<State>) {
+    if s.peek().left == 0 {
+        addr_of(s.place().until).store(u64.MAX)
+        return
+    }
+    let step = int_to_ptr<Step>(s.peek().next).load()
+    addr_of(s.place().random).store(Random.new(step.seed))
+    addr_of(s.place().until).store(step.until)
+    addr_of(s.place().next).store(s.peek().next + size_of<Step>())
+    addr_of(s.place().left).store(s.peek().left - 1)
+    let style = if step.seed & 1 == 0 { PLAIN } else { mix(step.seed) | 1 }
+    addr_of(s.place().style).store(style)
+    addr_of(s.place().order).store(if style & 6 == 0 { 0 } else { mix(style) | 1 })
 }
 
 @internal
@@ -22,8 +59,31 @@ pub fn taken_at(at: usize) -> u64 { state_at(at).peek().taken }
 fn next_at(at: usize) -> u64 {
     let s = state_at(at)
     if s.peek().taken >= s.peek().calm_after { return 0 }
+    if s.peek().taken >= s.peek().until { turn_to_next(s) }
     addr_of(s.place().taken).store(s.peek().taken + 1)
     addr_of(s.place().random).change(|mut r| r.next())
+}
+
+@internal
+pub fn has_order_at(at: usize) -> bool { state_at(at).peek().order != 0 }
+
+@internal
+pub fn order_at(at: usize) -> u64 {
+    let number = next_at(at)
+    if number == 0 { return 0 }
+    let s = state_at(at)
+    if number >> 59 == 0 || s.peek().order == 0 { addr_of(s.place().order).store(number | 1) }
+    s.peek().order
+}
+
+@internal
+pub fn rank_of(number: i32, order: u64) -> u64 { mix(number as u64 ^ order) }
+
+@internal
+pub fn next_number_at(at: usize) -> i32 {
+    let born = addr_of(state_at(at).place().born)
+    born.store(born.load() + 1)
+    born.load() as i32
 }
 
 @internal
@@ -35,19 +95,32 @@ pub fn roll_at(at: usize, sides: u64) -> u64
     number % sides
 }
 
+fn usual(style: u64, p: f64) -> f64 {
+    if style == PLAIN || style & 24 == 0 || p >= 1.0 { return p }
+    match mix(style ^ p.to_bits()) % 8 {
+        0 | 1 => 0.0
+        2 => p * 0.25
+        3 => min(p * 4.0, 0.8)
+        4 => min(p * 16.0, 0.8)
+        _ => p
+    }
+}
+
 @internal
 pub fn chance_at(at: usize, p: f64) -> bool {
     if p <= 0.0 { return false }
     let number = next_at(at)
+    let p = usual(state_at(at).peek().style, p)
     number != 0 && (number >> 11) as f64 * 1.1102230246251565e-16 < p
 }
 
 test "the same seed gives the same numbers until it is calm" {
-    var room = [[0u64; 8]; 2]
+    var room = [[0u64; 16]; 2]
+    let steps = [Step { seed: 8 }, Step { seed: 8, until: 50 }, Step { seed: 10 }]
     let one = addr_of_mut(mut room).address()
-    let two = one + size_of<[u64; 8]>()
-    put_dice(one, 7, 3)
-    put_dice(two, 7, u64.MAX)
+    let two = one + size_of<[u64; 16]>()
+    put_dice(one, addr_of(steps).address(), 1, 3)
+    put_dice(two, addr_of(steps[1]).address(), 2, u64.MAX)
     for i in 0..100 {
         let (a, b) = (roll_at(one, 1 << 60), roll_at(two, 1 << 60))
         expect if i < 3 { a == b } else { a == 0 && b > 0 }

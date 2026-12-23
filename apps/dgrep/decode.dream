@@ -105,6 +105,20 @@ fn from_wide(text: [u8], little: bool, mut out: Vec<u8>)
     if i < text.len { put(mut out, 0xfffd) }
 }
 
+fn whole_until(text: [u8], from: usize, end: usize) -> usize {
+    for back in 1..min(end - from, 3) + 1 {
+        let b = text[end - back]
+        if b & 0xc0 == 0x80 { continue }
+        let len = if b >= 0xf0 { 4usize } else if b >= 0xe0 { 3 } else if b >= 0xc0 { 2 } else { 1 }
+        if len <= back { return end }
+        if end - back > from { return end - back }
+        var all = end
+        while all < text.len && all < from + len && text[all] & 0xc0 == 0x80 { all += 1 }
+        return all
+    }
+    end
+}
+
 pub fn decode_pieces(text: [u8], form: Form, mut out: Vec<u8>, mut ends: Vec<usize>)
     needs Alloc
 {
@@ -113,9 +127,7 @@ pub fn decode_pieces(text: [u8], form: Form, mut out: Vec<u8>, mut ends: Vec<usi
     while at < text.len {
         let first = if form is Wide { .. } { 4usize } else { 3 }
         var end = min(text.len, if at == 0 { first } else { at + 8192 })
-        if form is Checked { .. } {
-            while end < text.len && end > at + 1 && text[end] & 0xc0 == 0x80 { end -= 1 }
-        }
+        if form is Checked { .. } && end < text.len { end = whole_until(text, at, end) }
         if at == 0 && end < text.len && form is Wide { skip: 3, .. } { end += 1 }
         if end < text.len && end > at + 1 && form is Wide { little, skip: _ } {
             let high = text[if little { end - 1 } else { end - 2 }]
@@ -167,4 +179,22 @@ test "other encodings become UTF-8" {
     expect decoded([0xef, 0xbb, 0xbf, b'a'], Raw).len == 4
     expect decoded([0xef, 0xbb, 0xbf, b'a', 0xff, 0xe2, 0x82, b'b', 0xe2], Utf8) ==
         "a\u{fffd}\u{fffd}b\u{fffd}".bytes()
+}
+
+@case([231, 163, 131, 131], 4)
+@case([240, 152, 128, 237, 128], 4)
+test "texts decoded in pieces are what they are at once"(text: [u8], kind: u8) {
+    let form = match kind % 5 {
+        0 => Form.Plain { skip: 0 }
+        1 => Form.Wide { little: true, skip: 0 }
+        2 => Form.Wide { little: false, skip: 0 }
+        3 => Form.Single { skip: 0 }
+        _ => Form.Checked { skip: 0 }
+    }
+    var once: Vec<u8> = []
+    var pieces: Vec<u8> = []
+    var ends: Vec<usize> = []
+    decode(text, form, mut once)
+    decode_pieces(text, form, mut pieces, mut ends)
+    expect once == pieces
 }

@@ -607,7 +607,7 @@ fn long_int<T: Int>(text: [u8], start: usize, negative: bool) -> Option<T>
     requires start <= text.len
 {
     let (x, end) = long_u64(text, start)?
-    if end != text.len || end - start > 40 { return None }
+    if end != text.len { return None }
     fit_int<T>(x, negative)
 }
 
@@ -670,7 +670,8 @@ pub fn fit_int<T: Int>(magnitude: u64, negative: bool) -> Option<T> {
 
 pub fn parse_radix<T: Int>(text: [u8], radix: u32) -> Option<T> {
     let negative = text.len > 0 && text[0] == b'-'
-    let digits = text[negative as usize..]
+    let signed = text.len > 0 && (text[0] == b'-' || text[0] == b'+')
+    let digits = text[signed as usize..]
     if digits.len == 0 { return None }
     var x = 0u64
     for b in digits {
@@ -1263,5 +1264,16 @@ test "counting" {
         expect text.count(',') == size && text.count('é') == size && text.count('x') == 0
         expect text.rfind('a') == if size == 0 { None } else { Some(text.len - 4) }
         expect text.rfind('x') == None
+    }
+}
+
+test "a sign and zeros in front of a number" {
+    for (text, value) in [("+0", 0i64), ("+17", 17), ("-17", -17), ("007", 7)] {
+        expect text.to_i64() == Some(value) && text.to_int<i64>(10) == Some(value)
+        let long = "{text.trim_matches(|c| c.is_digit())}{"0".repeat(50)}{value.abs()}"
+        expect long.to_i64() == Some(value) && long.to_int<i64>(10) == Some(value)
+    }
+    for text in ["", "+", "-", "+-1", "--1"] {
+        expect text.to_i64() == None && text.to_int<i64>(10) == None
     }
 }

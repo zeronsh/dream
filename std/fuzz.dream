@@ -1,0 +1,2042 @@
+@trusted
+
+use std.alloc.Arena
+use std.intrinsics.{
+    addr_of, addr_of_mut, atomic_add, atomic_load, atomic_or, atomic_publish, atomic_store,
+    call_addr, cover_table, fn_addr, int_to_ptr, mul_wide, ptr_copy, ptr_eq_bytes, ptr_move,
+    ptr_set, slice_from_raw, slice_ptr, str_bytes, str_from_bytes, thread_ptr
+}
+use std.macros.{Code, MacroError, Module, Parser, Tokens}
+use std.rand.{Random, system_seed}
+use std.rt.{wants_json, write_json, c_str, cpu_count, env_block, exit, write_all, write_err}
+use std.sample.{Sample, write_text}
+use std.sys
+use std.tape.{Tape, Taken, head_of_bytes, is_bytes, is_signed, tape_address, use_tape, words_of}
+
+const TEST_WORD: usize = 9
+const TEST_RUNNING: u8 = 1
+const TEST_FAILED: u8 = 3
+const NONE: usize = 0xffff_ffff_ffff_ffff
+const ANY_CHILD: usize = 0xffff_ffff_ffff_ffff
+const INTERRUPTED: isize = -4
+const SIGNAL_OF_ALARM: i32 = 14
+const ALREADY: usize = 0
+
+const MOST_WORKERS: usize = 64
+const TAPE_WORDS: usize = 131072
+const MOST_ENTRIES: usize = 262144
+const LOG_BYTES: usize = 1 << 30
+const LONGEST_CASE: usize = 5
+const FOUND: i32 = 3
+const AGAIN: i32 = 9
+const TURN_NANOS: u64 = 2_000_000_000
+const QUICK_CASES: usize = 200
+const QUICK_NANOS: u64 = 100_000_000
+const FIRST_LIMIT: usize = 4096
+const MOST_WORDS: usize = 512
+const MOST_GIVEN: usize = 384
+const MOST_TOLD: usize = 4096
+const MOST_OF_A_SITE: usize = 6
+const SITES: usize = 4096
+const MOST_ATTEMPTS: usize = 6000
+const MOST_SHRINKING: u64 = 20_000_000_000
+const SIZE_OF_SAMPLES: usize = 24
+const LONGEST_FILLING: usize = 64
+const MOST_CLIMBING: usize = 20000
+const MOST_GOALS: usize = 64
+const BETWEEN_CLIMBS: usize = 128
+
+const WORDS: usize = 5
+const WORD_BYTES: usize = 6
+const ASKS: usize = 2
+const NUMBERS: usize = 3
+const TEXTS: usize = 4
+
+const MAGIC: u64 = 0x3165_7061_746d_6165
+
+struct Entry {
+    at: usize
+    len: usize
+    found: usize
+    chosen: usize
+    traced: usize
+    ready: usize
+    from_disk: usize
+    kept: usize
+}
+
+struct Board {
+    entries: usize = 0
+    log: usize = 0
+    stop: usize = 0
+    next: usize = 0
+    loaded: usize = 0
+    failing: usize = NONE
+    done: [usize; 64] = [0; 64]
+    left_out: [usize; 64] = [0; 64]
+    status: [u8; 64] = [0; 64]
+    case: usize = 0
+    shows: bool = false
+    is_left_out: bool = false
+    message: usize = 0
+}
+
+struct Shared {
+    table: usize
+    seen: usize
+    met: usize
+    slots: usize
+    index: usize
+    log: usize
+}
+
+struct Slot {
+    tape: Tape
+    words: usize
+}
+
+struct Coverage {
+    at: usize
+    len: usize
+}
+
+fn coverage() -> Coverage {
+    let table = cover_table()
+    if table.address() == 0 { return Coverage { at: 0, len: 0 } }
+    Coverage { at: table.load(), len: table.add(1).load() }
+}
+
+const SLOT_BYTES: usize = 256 + TAPE_WORDS * 8
+
+impl Shared {
+    fn board(self) -> ptr<Board> { int_to_ptr<Board>(self.table) }
+    fn new() -> Shared {
+        let n = round(coverage().len, 64) + 64
+        let head = round(4096 + n + SITES, 4096)
+        let slots = head
+        let index = slots + (MOST_WORKERS + 2) * SLOT_BYTES
+        let log = index + MOST_ENTRIES * 64
+        let at = sys.map_shared(log + LOG_BYTES)
+        if sys.failed(at) { panic("there is no memory for the cases of a test") }
+        let at = at as usize
+        int_to_ptr<Board>(at).store(Board {})
+        Shared {
+            table: at,
+            seen: at + 4096,
+            met: at + 4096 + n,
+            slots: at + slots,
+            index: at + index,
+            log: at + log
+        }
+    }
+    fn slot(self, i: usize) -> ptr<Tape> { int_to_ptr<Tape>(self.slots + i * SLOT_BYTES) }
+    fn words(self, i: usize) -> usize { self.slots + i * SLOT_BYTES + 256 }
+    fn entry(self, i: usize) -> ptr<Entry> { int_to_ptr<Entry>(self.index).add(i) }
+    fn count(self) -> usize {
+        min(atomic_load(addr_of(self.board().place().entries)), MOST_ENTRIES)
+    }
+    fn add(self, words: usize, len: usize, found: usize, from_disk: bool) -> usize {
+        let at = atomic_add(addr_of(self.board().place().log), len * 8)
+        if at + len * 8 > LOG_BYTES { return NONE }
+        let i = atomic_add(addr_of(self.board().place().entries), 1usize)
+        if i >= MOST_ENTRIES { return NONE }
+        ptr_copy(int_to_ptr<u64>(self.log + at), int_to_ptr<u64>(words), len)
+        let e = self.entry(i)
+        e.store(Entry {
+            at: self.log + at,
+            len,
+            found,
+            chosen: 0,
+            traced: 0,
+            ready: 0,
+            from_disk: from_disk as usize,
+            kept: 0
+        })
+        atomic_store(addr_of(e.place().ready), 1usize)
+        i
+    }
+}
+
+fn round(n: usize, to: usize) -> usize { (n + to - 1) / to * to }
+
+fn setting(name: str) -> Option<str> {
+    let block = env_block()
+    var i = 0usize
+    while block.add(i).load() != 0 {
+        if c_str(block.add(i).load()).strip_prefix(name) is Some(value) { return Some(value) }
+        i += 1
+    }
+    None
+}
+
+fn now() -> u64 { sys.nanos(Steady) }
+
+fn status() -> u8 {
+    let at = thread_ptr().add(TEST_WORD).load()
+    if at == 0 { TEST_RUNNING } else { int_to_ptr<u8>(at).load() }
+}
+
+fn fail_test(text: str) {
+    write_err(text)
+    let at = thread_ptr().add(TEST_WORD).load()
+    if at == 0 { panic("a test with parameters failed") }
+    int_to_ptr<u8>(at).store(TEST_FAILED)
+}
+
+fn silence() {
+    let name = [b'/', b'd', b'e', b'v', b'/', b'n', b'u', b'l', b'l', 0]
+    let file = sys.open(slice_ptr(name).address(), 2, 2, 2, 0)
+    if file < 0 { return }
+    sys.become(file as usize, 1)
+    sys.become(file as usize, 2)
+}
+
+const BOARD_WORD: usize = 213
+
+fn board() -> ptr<Board> { int_to_ptr<Board>(thread_ptr().add(BOARD_WORD).load()) }
+
+@internal
+pub fn case() -> usize { board().peek().case }
+
+@internal
+pub fn shows() -> bool { board().peek().shows }
+
+@internal
+@noinline
+pub fn leave_out() { addr_of(board().place().is_left_out).store(true) }
+
+@internal
+pub fn drawn<T: Sample>() -> T
+    needs Alloc
+{
+    let tape = tape_address()
+    provide Rand = Taken {}
+    let value = T.sample(SIZE_OF_SAMPLES)
+    use_tape(0)
+    use_tape(tape)
+    value
+}
+
+@internal
+pub fn show(name: str, first: bool, last: bool, write: fn(mut String))
+    needs Alloc
+{
+    var text = String.new()
+    if first { text.push_str("    @case(") } else { text.push_str(", ") }
+    write(mut text)
+    if last { text.push_str(")\n") }
+    write_err(text)
+}
+
+@internal
+pub fn write_items<T: Sample>(items: [T], mut out: String)
+    needs Alloc
+{
+    T.write_many(items, mut out)
+}
+
+struct Entered {
+    address: usize
+    environment: usize
+}
+
+@noinline
+fn enter_case(e: Entered) { call_addr(e.address, e.environment) }
+
+struct Worker {
+    shared: Shared
+    me: usize
+    enter: Entered
+    random: Random
+    cover: Coverage
+    status: ptr<u8>
+    scratch: usize
+    used: usize = 0
+    pieces: ptr<usize>
+    count: usize = 0
+    open: usize = NONE
+    open_room: usize = 0
+    limit: usize = FIRST_LIMIT
+    words: ptr<[u64; 5]>
+    word_count: usize = 0
+    given: usize = 0
+    done: usize = 0
+    often: usize = 1
+    looked: u64 = 0
+    rung: u64 = 0
+    until: u64 = u64.MAX
+    noted: usize = 0
+    goal: usize = NONE
+    climbed: usize = 0
+    hash: u64 = 0
+    is_quick: bool = false
+}
+
+const SCRATCH_BYTES: usize = 4 * TAPE_WORDS * 8
+const CLIMB_AT: usize = SCRATCH_BYTES + TAPE_WORDS * 8
+const GOALS_AT: usize = CLIMB_AT + 2 * TAPE_WORDS * 8
+const TRIED_AT: usize = GOALS_AT + SITES
+const WORN_AT: usize = TRIED_AT + SITES
+const OF_WORKER: usize = WORN_AT + SITES * 4
+const MOST_PIECES: usize = TAPE_WORDS / 2
+
+fn below(mut r: Random, n: usize) -> usize { mul_wide(r.next(), n as u64).1 as usize }
+
+struct Told {
+    count: usize = 0
+    sites: [u8; 4096] = [0; 4096]
+    met: [u8; 4096] = [0; 4096]
+    list: [Pair; 4096] = [Pair {}; 4096]
+}
+
+@derive(Clone)
+struct Pair {
+    size: usize = 0
+    site: usize = 0
+    is_text: bool = false
+    a: [u64; 4] = [0; 4]
+    b: [u64; 4] = [0; 4]
+}
+
+const TOLD_WORD: usize = 214
+
+fn told() -> ptr<Told> { int_to_ptr<Told>(thread_ptr().add(TOLD_WORD).load()) }
+
+fn forget_told(t: ptr<Told>) {
+    addr_of(t.place().count).store(0)
+    ptr_set(addr_of(t.place().sites).cast<u8>(), 0, SITES)
+    ptr_set(addr_of(t.place().met).cast<u8>(), 0, SITES)
+}
+
+fn is_wanted(t: ptr<Told>, site: usize) -> bool {
+    if t.address() == 0 || t.peek().count >= MOST_TOLD { return false }
+    let times = addr_of(t.place().sites[site % SITES])
+    if times.load() as usize >= MOST_OF_A_SITE { return false }
+    times.store(times.load() + 1)
+    true
+}
+
+fn site_of_text(at: usize, n: usize) -> usize {
+    hash_of_words([int_to_ptr<u8>(at).load() as u64, n as u64]) as usize
+}
+
+fn note_met(site: usize) {
+    let t = told()
+    if t.address() != 0 { addr_of(t.place().met[site % SITES]).store(1) }
+}
+
+@noinline
+fn tell_numbers(kind: usize, a: usize, b: usize) {
+    if a == b { return note_met(kind >> 8) }
+    let t = told()
+    if !is_wanted(t, kind >> 8) { return }
+    let p = addr_of(t.place().list[t.peek().count])
+    p.store(Pair {
+        size: kind & 255,
+        site: (kind >> 8) % SITES,
+        a: [a as u64, 0, 0, 0],
+        b: [b as u64, 0, 0, 0]
+    })
+    addr_of(t.place().count).store(t.peek().count + 1)
+}
+
+@noinline
+fn tell_texts(a: usize, b: usize, n: usize) {
+    if n == 0 { return }
+    if ptr_eq_bytes(int_to_ptr<u8>(a), int_to_ptr<u8>(b), n) {
+        return note_met(site_of_text(a, n))
+    }
+    let t = told()
+    let site = site_of_text(b, n)
+    if !is_wanted(t, site) { return }
+    let p = addr_of(t.place().list[t.peek().count])
+    let size = min(n, 32)
+    p.store(Pair { size, site: site % SITES, is_text: true })
+    ptr_copy(addr_of(p.place().a).cast<u8>(), int_to_ptr<u8>(a), size)
+    ptr_copy(addr_of(p.place().b).cast<u8>(), int_to_ptr<u8>(b), size)
+    addr_of(t.place().count).store(t.peek().count + 1)
+}
+
+@inline
+@internal
+pub fn reaches_new_code(mask: usize, room: usize) -> bool {
+    let c = coverage()
+    let counters = int_to_ptr<u64>(c.at)
+    let seen = int_to_ptr<u64>(mask)
+    var found = false
+    for i in 0..(min(c.len, room) + 7) / 8 {
+        let x = counters.add(i).load()
+        if x == 0 { continue }
+        counters.add(i).store(0)
+        let now = classes(x)
+        if now & ~atomic_or(seen.add(i), now) != 0 { found = true }
+    }
+    found
+}
+
+fn classes(x: u64) -> u64 {
+    var out = 0u64
+    var rest = x
+    var shift = 0u64
+    while rest != 0 {
+        let n = rest & 255
+        if n != 0 {
+            let class = if n < 4 {
+                [0u64, 1, 2, 4][n as usize]
+            } else if n < 32 {
+                if n < 8 { 8 } else if n < 16 { 16 } else { 32 }
+            } else {
+                if n < 128 { 64 } else { 128 }
+            }
+            out |= class << shift
+        }
+        rest >>= 8
+        shift += 8
+    }
+    out
+}
+
+impl Worker {
+    fn clear(self) {
+        if self.cover.len > 0 { ptr_set(int_to_ptr<u8>(self.cover.at), 0, self.cover.len) }
+    }
+    fn note_done(mut self) {
+        let done = addr_of(self.shared.board().place().done[self.me % MOST_WORKERS])
+        done.store(done.load() + self.done - self.noted)
+        self.noted = self.done
+    }
+    fn wind_up(mut self) {
+        let t = now()
+        self.often = if t - self.looked > 1_000_000 {
+            max(self.often / 8, 1)
+        } else {
+            min(self.often * 2, 64)
+        }
+        self.looked = t
+        if t >= self.until {
+            self.note_done()
+            exit(0)
+        }
+        if t - self.rung > 500_000_000 {
+            sys.alarm(LONGEST_CASE)
+            self.rung = t
+        }
+    }
+    fn play(mut self) {
+        if self.done & (self.often - 1) == 0 { self.wind_up() }
+        let t = self.shared.slot(self.me)
+        addr_of(t.place().at).store(0)
+        addr_of(t.place().used).store(0)
+        addr_of(t.place().wants_more).store(false)
+        addr_of(self.shared.board().place().is_left_out).store(false)
+        enter_case(self.enter)
+        self.done += 1
+        if self.status.load() == TEST_FAILED { exit(FOUND) }
+    }
+    fn news(mut self) -> usize {
+        var found = 0usize
+        let n = self.cover.len
+        let counters = int_to_ptr<u64>(self.cover.at)
+        let seen = int_to_ptr<u64>(self.shared.seen)
+        for i in 0..(n + 7) / 8 {
+            let x = counters.add(i).load()
+            if x == 0 { continue }
+            counters.add(i).store(0)
+            let c = classes(x)
+            if c & ~seen.add(i).load() != 0 {
+                let before = atomic_or(seen.add(i), c)
+                found += (c & ~before).count_ones() as usize
+            }
+        }
+        found
+    }
+    fn summary(mut self) -> u64 {
+        var hash = 0u64
+        let counters = int_to_ptr<u64>(self.cover.at)
+        for i in 0..(self.cover.len + 7) / 8 {
+            let x = counters.add(i).load()
+            if x == 0 { continue }
+            counters.add(i).store(0)
+            hash = (hash ^ classes(x) ^ i as u64).rotate_left(23) *% 0x9e37_79b9_7f4a_7c15
+        }
+        hash
+    }
+    fn set(mut self, words: usize, len: usize, fresh: bool) {
+        let t = self.shared.slot(self.me)
+        ptr_copy(int_to_ptr<u64>(self.shared.words(self.me)), int_to_ptr<u64>(words), len)
+        addr_of(t.place().len).store(len)
+        addr_of(t.place().is_fresh).store(fresh)
+        if fresh { addr_of(t.place().random).store(Random.new(self.random.next())) }
+    }
+    fn consider(mut self) -> usize {
+        self.clear()
+        self.play()
+        let found = self.news()
+        if found == 0 { return NONE }
+        self.keep_shorter(found)
+    }
+    fn keep_shorter(mut self, found: usize) -> usize {
+        let used = self.shared.slot(self.me).peek().used
+        let words = self.shared.words(self.me)
+        self.shorten(words, used)
+        let used = self.shared.slot(self.me).peek().used
+        self.shared.add(words, used, found, false)
+    }
+    fn shorten(mut self, words: usize, used: usize) {
+        self.set(words, used, false)
+        self.clear()
+        self.play()
+        let wanted = self.summary()
+        let backup = self.scratch + SCRATCH_BYTES
+        ptr_copy(int_to_ptr<u64>(backup), int_to_ptr<u64>(words), used)
+        var best = used
+        if used > 0 &&
+            is_bytes(int_to_ptr<u64>(backup).load()) &&
+            words_of(int_to_ptr<u64>(backup).load()) == used
+        {
+            var len = (int_to_ptr<u64>(backup).load() >> 8) as usize
+            var part = len / 2
+            var tries = 0
+            while part > 0 && tries < 64 {
+                var at = 0usize
+                while at + part <= len && tries < 64 {
+                    tries += 1
+                    let slot = self.shared.words(self.me)
+                    int_to_ptr<u64>(slot).store(head_of_bytes(len - part))
+                    ptr_copy(int_to_ptr<u8>(slot + 8), int_to_ptr<u8>(backup + 8), at)
+                    ptr_copy(
+                        int_to_ptr<u8>(slot + 8 + at),
+                        int_to_ptr<u8>(backup + 8 + at + part),
+                        len - part - at
+                    )
+                    let size = words_of(head_of_bytes(len - part))
+                    addr_of(self.shared.slot(self.me).place().len).store(size)
+                    self.clear()
+                    self.play()
+                    if self.summary() == wanted {
+                        ptr_copy(int_to_ptr<u64>(backup), int_to_ptr<u64>(slot), size)
+                        len -= part
+                        best = size
+                    } else {
+                        at += part
+                    }
+                }
+                part /= 2
+            }
+        }
+        self.set(backup, best, false)
+        addr_of(self.shared.slot(self.me).place().used).store(best)
+    }
+    fn take_scratch(mut self, words: usize) -> usize {
+        let at = self.scratch + self.used * 8
+        self.used += words
+        at
+    }
+    fn unpack(mut self, words: usize, len: usize) {
+        self.used = 0
+        self.count = 0
+        self.open = NONE
+        var at = 0usize
+        while at < len && self.count < MOST_PIECES {
+            self.pieces.add(self.count).store(words + at * 8)
+            self.count += 1
+            at += words_of(int_to_ptr<u64>(words + at * 8).load())
+        }
+    }
+    fn pack(mut self) {
+        let out = self.shared.words(self.me)
+        var at = 0usize
+        for i in 0..self.count {
+            let piece = int_to_ptr<u64>(self.pieces.add(i).load())
+            let size = words_of(piece.load())
+            if at + size > TAPE_WORDS - 8 { break }
+            ptr_copy(int_to_ptr<u64>(out + at * 8), piece, size)
+            at += size
+        }
+        let t = self.shared.slot(self.me)
+        addr_of(t.place().len).store(at)
+        let fresh = self.count != 1 && below(mut self.random, 4) == 0
+        addr_of(t.place().is_fresh).store(fresh)
+        if fresh { addr_of(t.place().random).store(Random.new(self.random.next())) }
+    }
+    fn choose(mut self) -> usize {
+        let n = self.shared.count()
+        if n == 0 { return NONE }
+        var best = NONE
+        var best_cost = 0u64
+        for k in 0..3 {
+            let i = if k == 0 && n > 16 {
+                n - 1 - below(mut self.random, 16)
+            } else {
+                below(mut self.random, n)
+            }
+            let e = self.shared.entry(i)
+            if atomic_load(addr_of(e.place().ready)) == 0 { continue }
+            let cost = (e.peek().chosen as u64 + 1) *
+                (64 + e.peek().len as u64) /
+                (e.peek().found as u64 + 1)
+            if best == NONE || cost < best_cost {
+                best = i
+                best_cost = cost
+            }
+        }
+        if best != NONE { atomic_add(addr_of(self.shared.entry(best).place().chosen), 1usize) }
+        best
+    }
+    fn mutate(mut self, e: Entry) {
+        self.unpack(e.at, e.len)
+        let rounds = 1usize << below(mut self.random, 5)
+        for _ in 0..rounds { self.change_something() }
+        self.pack()
+    }
+    fn change_something(mut self) {
+        if self.count == 0 { return }
+        if self.count > 1 && below(mut self.random, 3) == 0 { return self.change_order() }
+        let i = below(mut self.random, self.count)
+        let head = int_to_ptr<u64>(self.pieces.add(i).load()).load()
+        if is_bytes(head) { self.change_bytes(i) } else { self.change_number(i) }
+    }
+    fn change_order(mut self) {
+        let n = self.count
+        let from = below(mut self.random, n)
+        let len = 1 + below(mut self.random, min(n - from, 1usize << below(mut self.random, 5)))
+        match below(mut self.random, 5) {
+            0 | 1 => {
+                ptr_move(self.pieces.add(from), self.pieces.add(from + len), n - from - len)
+                self.count = n - len
+                self.open = NONE
+            }
+            2 => {
+                if n + len > MOST_PIECES { return }
+                let to = below(mut self.random, n + 1)
+                let room = self.take_scratch(len)
+                ptr_copy(int_to_ptr<usize>(room), self.pieces.add(from), len)
+                ptr_move(self.pieces.add(to + len), self.pieces.add(to), n - to)
+                ptr_copy(self.pieces.add(to), int_to_ptr<usize>(room), len)
+                self.count = n + len
+                self.open = NONE
+            }
+            3 => {
+                let i = self.choose()
+                if i == NONE { return }
+                let e = self.shared.entry(i).peek()
+                if e.len == 0 { return }
+                self.count = below(mut self.random, n + 1)
+                self.open = NONE
+                var skip = below(mut self.random, 32)
+                var at = 0usize
+                while at < e.len && self.count < MOST_PIECES {
+                    let piece = e.at + at * 8
+                    at += words_of(int_to_ptr<u64>(piece).load())
+                    if skip > 0 && at < e.len {
+                        skip -= 1
+                        continue
+                    }
+                    self.pieces.add(self.count).store(piece)
+                    self.count += 1
+                }
+            }
+            _ => {
+                let to = below(mut self.random, n)
+                let one = self.pieces.add(from).load()
+                self.pieces.add(from).store(self.pieces.add(to).load())
+                self.pieces.add(to).store(one)
+                self.open = NONE
+            }
+        }
+    }
+    fn change_number(mut self, i: usize) {
+        let old = int_to_ptr<u64>(self.pieces.add(i).load())
+        let new = int_to_ptr<u64>(self.take_scratch(3))
+        ptr_copy(new, old, 3)
+        self.pieces.add(i).store(new.address())
+        let limit = new.add(1).load()
+        let x = new.add(2).load()
+        let r = below(mut self.random, 8)
+        var y = if r == 0 {
+            x +% 1 +% below(mut self.random, 16) as u64
+        } else if r == 1 {
+            x -% 1 -% below(mut self.random, 16) as u64
+        } else if r == 2 {
+            x ^ 1u64 << below(mut self.random, 64)
+        } else if r == 3 {
+            0u64 -% below(mut self.random, 4) as u64
+        } else if r == 4 {
+            (1u64 << below(mut self.random, 64)) +% below(mut self.random, 3) as u64 -% 1
+        } else if r == 5 && self.word_count > 0 {
+            let word = self.words.add(below(mut self.random, self.word_count)).peek()
+            if is_signed(new.load()) { zigzag(word[1], word[0] as usize) } else { word[1] }
+        } else if r == 6 && self.count > 1 {
+            let other = int_to_ptr<u64>(self.pieces.add(below(mut self.random, self.count)).load())
+            if is_bytes(other.load()) { x } else { other.add(2).load() }
+        } else {
+            self.random.next() >> below(mut self.random, 64)
+        }
+        if limit != 0 && y >= limit {
+            y = if r == 3 { limit -% 1 -% (0 -% y) % limit } else { y % limit }
+        }
+        new.add(2).store(y)
+    }
+    fn change_bytes(mut self, i: usize) {
+        let piece = int_to_ptr<u64>(self.pieces.add(i).load())
+        var len = (piece.load() >> 8) as usize
+        if self.open != i {
+            let room = min(max(len * 2, len + 256), max(self.limit, len))
+            if (self.used + room / 8 + 2) * 8 > SCRATCH_BYTES { return }
+            let place = self.take_scratch(room / 8 + 2)
+            ptr_copy(int_to_ptr<u64>(place), piece, words_of(piece.load()))
+            self.pieces.add(i).store(place)
+            self.open = i
+            self.open_room = room
+        }
+        let head = int_to_ptr<u64>(self.pieces.add(i).load())
+        let data = head.add(1).cast<u8>()
+        len = self.change_text(data, len, self.open_room)
+        head.store(head_of_bytes(len))
+    }
+    fn change_text(mut self, data: ptr<u8>, len: usize, room: usize) -> usize {
+        let kind = if len == 0 { 1 + below(mut self.random, 2) } else { below(mut self.random, 14) }
+        match kind {
+            0 => {
+                let n = 1 + below(mut self.random, min(len, 1usize << below(mut self.random, 7)))
+                let at = below(mut self.random, len - n + 1)
+                ptr_move(data.add(at), data.add(at + n), len - at - n)
+                len - n
+            }
+            1 => {
+                let n =
+                    min(1 + below(mut self.random, 1usize << below(mut self.random, 5)), room - len)
+                if n == 0 { return len }
+                let at = below(mut self.random, len + 1)
+                ptr_move(data.add(at + n), data.add(at), len - at)
+                let same = below(mut self.random, 2) == 0
+                let b = self.some_byte()
+                for k in 0..n { data.add(at + k).store(if same { b } else { self.some_byte() }) }
+                len + n
+            }
+            2 | 3 => {
+                if self.word_count == 0 { return len }
+                let word = self.words.add(below(mut self.random, self.word_count))
+                let n = word.cast<u64>().load() as usize
+                let from = word.cast<u64>().add(1).cast<u8>()
+                let inserts = len < n || kind == 2
+                if inserts && len + n > room { return len }
+                let at = below(mut self.random, if inserts { len + 1 } else { len - n + 1 })
+                if inserts { ptr_move(data.add(at + n), data.add(at), len - at) }
+                ptr_copy(data.add(at), from, n)
+                if inserts { len + n } else { len }
+            }
+            4 | 5 => {
+                data.add(below(mut self.random, len)).store(self.some_byte())
+                len
+            }
+            6 => {
+                let p = data.add(below(mut self.random, len))
+                p.store(p.load() ^ 1u8 << below(mut self.random, 8))
+                len
+            }
+            7 => self.change_digits(data, len, room)
+            8 | 9 => {
+                let size = 1usize << below(mut self.random, 4)
+                if size > len { return len }
+                let p = data.add(below(mut self.random, len - size + 1))
+                var x = 0u64
+                for k in 0..size { x |= p.add(k).load() as u64 << (8 * k) }
+                let backwards = below(mut self.random, 2) == 0
+                if backwards { x = x.swap_bytes() >> (64 - 8 * size) }
+                x = if kind == 8 {
+                    x +% below(mut self.random, 64) as u64 -% 32
+                } else {
+                    (1u64 << below(mut self.random, 8 * size)) -% below(mut self.random, 3) as u64
+                }
+                if backwards { x = (x << (64 - 8 * size)).swap_bytes() }
+                for k in 0..size { p.add(k).store((x >> (8 * k)) as u8) }
+                len
+            }
+            10 => {
+                let n = 1 + below(mut self.random, min(len, 1usize << below(mut self.random, 7)))
+                let from = below(mut self.random, len - n + 1)
+                let to = below(mut self.random, len - n + 1)
+                ptr_move(data.add(to), data.add(from), n)
+                len
+            }
+            11 => {
+                let n = min(
+                    1 + below(mut self.random, min(len, 1usize << below(mut self.random, 7))),
+                    room - len
+                )
+                if n == 0 { return len }
+                let from = below(mut self.random, len - n + 1)
+                let to = below(mut self.random, len + 1)
+                let part = self.take_scratch(n / 8 + 1)
+                if self.used * 8 > SCRATCH_BYTES { return len }
+                ptr_copy(int_to_ptr<u8>(part), data.add(from), n)
+                ptr_move(data.add(to + n), data.add(to), len - to)
+                ptr_copy(data.add(to), int_to_ptr<u8>(part), n)
+                len + n
+            }
+            12 => {
+                let n = 1 + below(mut self.random, min(len, 1usize << below(mut self.random, 7)))
+                let b = if below(mut self.random, 4) == 0 { self.some_byte() } else { 0 }
+                ptr_set(data.add(below(mut self.random, len - n + 1)), b, n)
+                len
+            }
+            _ => self.cross(data, len, room)
+        }
+    }
+    fn cross(mut self, data: ptr<u8>, len: usize, room: usize) -> usize {
+        let i = self.choose()
+        if i == NONE { return len }
+        let e = self.shared.entry(i).peek()
+        if e.len == 0 { return len }
+        let other = int_to_ptr<u64>(e.at)
+        if !is_bytes(other.load()) { return len }
+        let size = (other.load() >> 8) as usize
+        if size == 0 { return len }
+        let from = below(mut self.random, size)
+        let to = below(mut self.random, len + 1)
+        let n = 1 + below(mut self.random, size - from)
+        if below(mut self.random, 2) == 0 {
+            let n = min(n, room - to)
+            ptr_copy(data.add(to), other.add(1).cast<u8>().add(from), n)
+            max(len, to + n)
+        } else {
+            let n = min(n, room - len)
+            ptr_move(data.add(to + n), data.add(to), len - to)
+            ptr_copy(data.add(to), other.add(1).cast<u8>().add(from), n)
+            len + n
+        }
+    }
+    fn some_byte(mut self) -> u8 {
+        const LIKELY: [u8; 32] = [
+            0, 1, 255, 127, 128, b' ', b'\n', b'0', b'1', b'9', b'a', b'z', b'A', b'"', b'\'',
+            b'\\', b'/', b'.', b',', b':', b';', b'-', b'+', b'_', b'(', b')', b'[', b']', b'{',
+            b'}', b'<', b'='
+        ]
+        let x = self.random.next()
+        if x & 1 == 0 { (x >> 8) as u8 } else { LIKELY[(x >> 8) as usize % 32] }
+    }
+    fn change_digits(mut self, data: ptr<u8>, len: usize, room: usize) -> usize {
+        var at = below(mut self.random, len)
+        let is_digit = |b: u8| b >= b'0' && b <= b'9'
+        while at < len && !is_digit(data.add(at).load()) { at += 1 }
+        if at == len { return len }
+        while at > 0 && is_digit(data.add(at - 1).load()) { at -= 1 }
+        var end = at
+        var x = 0u64
+        while end < len && is_digit(data.add(end).load()) {
+            x = x *% 10 +% (data.add(end).load() - b'0') as u64
+            end += 1
+        }
+        let y = match below(mut self.random, 6) {
+            0 => x +% 1
+            1 => x -% 1
+            2 => x / 2
+            3 => x *% 2
+            4 => 1u64 << below(mut self.random, 64)
+            _ => self.random.next() >> below(mut self.random, 64)
+        }
+        let size = if y == 0 { 1 } else { digits_of(y) }
+        let rest = len - end
+        if at + size + rest > room { return len }
+        ptr_move(data.add(at + size), data.add(end), rest)
+        put_digits(data.add(at), y, size)
+        at + size + rest
+    }
+    fn remember(mut self, bytes: ptr<u8>, size: usize) {
+        if size == 0 || size > 32 { return }
+        let at = if self.word_count < MOST_WORDS {
+            self.word_count
+        } else {
+            self.given + below(mut self.random, MOST_WORDS - self.given)
+        }
+        var word = [0u64; 5]
+        word[0] = size as u64
+        ptr_copy(addr_of_mut(mut word).cast<u64>().add(1).cast<u8>(), bytes, size)
+        for i in 0..self.word_count { if self.words.add(i).peek() == word { return } }
+        self.words.add(at).store(word)
+        self.word_count = max(self.word_count, at + 1)
+    }
+    fn read_words(mut self) {
+        let table = cover_table()
+        if table.address() == 0 { return }
+        let (from, size) = (table.add(WORDS).load(), table.add(WORD_BYTES).load())
+        var at = 0usize
+        while at < size && self.word_count < MOST_GIVEN {
+            let n = int_to_ptr<u8>(from + at).load() as usize
+            self.remember(int_to_ptr<u8>(from + at + 1), n)
+            at += n + 1
+        }
+        self.given = self.word_count
+    }
+    fn learn(mut self, i: usize, list: ptr<Told>) {
+        let table = cover_table()
+        if table.address() == 0 { return }
+        let e = self.shared.entry(i).peek()
+        self.set(e.at, e.len, false)
+        forget_told(list)
+        thread_ptr().add(TOLD_WORD).store(list.address())
+        table.add(NUMBERS).store(fn_addr(tell_numbers))
+        table.add(TEXTS).store(fn_addr(tell_texts))
+        table.add(ASKS).store(1)
+        self.play()
+        table.add(ASKS).store(0)
+        self.meets(list)
+        let count = list.peek().count
+        addr_of(list.place().count).store(MOST_TOLD)
+        for k in 0..count {
+            if self.shared.board().peek().stop != 0 { break }
+            self.follow_both(e, addr_of(list.place().list[k]))
+        }
+        self.climb(e, list)
+    }
+    fn climb(mut self, e: Entry, list: ptr<Told>) {
+        let table = cover_table()
+        if table.address() == 0 { return }
+        thread_ptr().add(TOLD_WORD).store(list.address())
+        table.add(NUMBERS).store(fn_addr(tell_numbers))
+        table.add(TEXTS).store(fn_addr(tell_texts))
+        let (tape, goals) = (self.scratch + CLIMB_AT, self.scratch + GOALS_AT)
+        ptr_copy(int_to_ptr<u64>(tape), int_to_ptr<u64>(e.at), e.len)
+        ptr_set(int_to_ptr<u8>(goals), 0, SITES)
+        var e = e
+        e.at = tape
+        let end = self.done + MOST_CLIMBING
+        let skipped = self.random.next() & self.random.next() | 1
+        for _ in 0..MOST_GOALS {
+            forget_told(list)
+            self.set(e.at, e.len, false)
+            table.add(ASKS).store(1)
+            self.play()
+            table.add(ASKS).store(0)
+            let count = list.peek().count
+            addr_of(list.place().count).store(MOST_TOLD)
+            self.climbed = 0
+            ptr_set(int_to_ptr<u8>(self.scratch + TRIED_AT), 0, SITES)
+            while self.climbed == 0 {
+                self.goal = self.least_worn(list, count, skipped)
+                if self.goal == NONE { break }
+                for k in 0..count {
+                    let pair = addr_of(list.place().list[k])
+                    if pair.peek().site != self.goal { continue }
+                    self.follow_both(e, pair)
+                    if self.climbed != 0 { break }
+                    if self.done > end || self.shared.board().peek().stop != 0 { break }
+                }
+                if self.climbed != 0 { int_to_ptr<u8>(goals + self.goal).store(1) }
+                if self.done > end || self.shared.board().peek().stop != 0 { break }
+            }
+            self.goal = NONE
+            if self.climbed == 0 { break }
+            e.len = self.climbed
+            ptr_copy(int_to_ptr<u64>(tape), int_to_ptr<u64>(tape + TAPE_WORDS * 8), self.climbed)
+        }
+        thread_ptr().add(TOLD_WORD).store(0)
+    }
+    fn least_worn(mut self, list: ptr<Told>, count: usize, skipped: u64) -> usize {
+        let climbed = int_to_ptr<u8>(self.scratch + GOALS_AT)
+        let tried = int_to_ptr<u8>(self.scratch + TRIED_AT)
+        let worn = int_to_ptr<u32>(self.scratch + WORN_AT)
+        let first = below(mut self.random, max(count, 1))
+        var best = NONE
+        for k in 0..count {
+            let site = addr_of(list.place().list[(first + k) % count]).peek().site
+            if climbed.add(site).load() != 0 || tried.add(site).load() != 0 { continue }
+            if skipped >> (site % 64) & 1 != 0 { continue }
+            if best == NONE || worn.add(site).load() < worn.add(best).load() { best = site }
+        }
+        if best != NONE {
+            tried.add(best).store(1)
+            worn.add(best).store(worn.add(best).load() +% 1)
+        }
+        best
+    }
+    fn note_climbed(mut self, list: ptr<Told>) {
+        let met = addr_of(list.place().met).cast<u8>()
+        if self.climbed != 0 || met.add(self.goal).load() == 0 { return }
+        let goals = int_to_ptr<u64>(self.scratch + GOALS_AT)
+        for i in 0..SITES / 8 {
+            if goals.add(i).load() & ~met.cast<u64>().add(i).load() != 0 { return }
+        }
+        self.climbed = self.shared.slot(self.me).peek().used
+        ptr_copy(
+            int_to_ptr<u64>(self.scratch + CLIMB_AT + TAPE_WORDS * 8),
+            int_to_ptr<u64>(self.shared.words(self.me)),
+            self.climbed
+        )
+    }
+    fn follow_both(mut self, e: Entry, pair: ptr<Pair>) {
+        self.follow(
+            e,
+            addr_of(pair.place().a),
+            addr_of(pair.place().b),
+            pair.peek().size,
+            pair.peek().is_text
+        )
+        self.follow(
+            e,
+            addr_of(pair.place().b),
+            addr_of(pair.place().a),
+            pair.peek().size,
+            pair.peek().is_text
+        )
+    }
+    fn meets(mut self, list: ptr<Told>) -> usize {
+        var found = 0usize
+        let met = addr_of(list.place().met).cast<u64>()
+        let before = int_to_ptr<u64>(self.shared.met)
+        for i in 0..SITES / 8 {
+            let x = met.add(i).load()
+            if x == 0 { continue }
+            met.add(i).store(0)
+            if x & ~before.add(i).load() != 0 {
+                found += (x & ~atomic_or(before.add(i), x)).count_ones() as usize
+            }
+        }
+        found
+    }
+    fn try_told(mut self) {
+        let asks = cover_table().add(ASKS)
+        self.clear()
+        asks.store(1)
+        self.play()
+        asks.store(0)
+        if self.goal != NONE { self.note_climbed(told()) }
+        let met = self.meets(told())
+        let found = self.news()
+        if found != 0 {
+            self.keep_shorter(found)
+        } else if met != 0 {
+            let t = self.shared.slot(self.me).peek()
+            self.shared.add(self.shared.words(self.me), t.used, met, false)
+        }
+    }
+    fn follow(
+        mut self,
+        e: Entry,
+        was: ptr<[u64; 4]>,
+        wanted: ptr<[u64; 4]>,
+        size: usize,
+        text: bool
+    ) {
+        let a = was.cast<u64>().load()
+        let b = wanted.cast<u64>().load()
+        var piece = 0usize
+        while piece < e.len {
+            let head = int_to_ptr<u64>(e.at + piece * 8)
+            if is_bytes(head.load()) {
+                let len = (head.load() >> 8) as usize
+                let data = head.add(1).cast<u8>()
+                if text {
+                    if size > 1 || k_is_useful(wanted.cast<u8>().load()) {
+                        self.remember(wanted.cast<u8>(), size)
+                    }
+                    self.swap_text(
+                        e,
+                        piece,
+                        data,
+                        len,
+                        was.cast<u8>(),
+                        size,
+                        wanted.cast<u8>(),
+                        size
+                    )
+                } else {
+                    if a == len as u64 && b != a { self.with_length(e, piece, data, len, b) }
+                    self.swap_numbers(e, piece, data, len, a, b, size)
+                }
+            } else if !text {
+                let v = head.add(2).load()
+                let limit = head.add(1).load()
+                let signed = is_signed(head.load())
+                let (from, to) = if signed { (zigzag(a, size), zigzag(b, size)) } else { (a, b) }
+                if v == from {
+                    for d in [0u64, 1, 0xffff_ffff_ffff_ffff] {
+                        let y = to +% d
+                        if limit != 0 && y >= limit { continue }
+                        self.set(e.at, e.len, false)
+                        int_to_ptr<u64>(self.shared.words(self.me)).add(piece + 2).store(y)
+                        self.try_told()
+                    }
+                    self.remember(wanted.cast<u8>(), min(size, 8))
+                }
+            }
+            piece += words_of(head.load())
+        }
+    }
+    fn swap_numbers(
+        mut self,
+        e: Entry,
+        piece: usize,
+        data: ptr<u8>,
+        len: usize,
+        a: u64,
+        b: u64,
+        size: usize
+    ) {
+        var width = size
+        while width > 2 && a >> (4 * width) == 0 && b >> (4 * width) == 0 { width /= 2 }
+        if width >= 2 && b > 255 { self.remember(addr_of(b).cast<u8>(), width) }
+        for d in [0u64, 1, 0xffff_ffff_ffff_ffff] {
+            var x = [a, 0, 0, 0]
+            var y = [b +% d, 0, 0, 0]
+            let one = addr_of_mut(mut x).cast<u8>()
+            let two = addr_of_mut(mut y).cast<u8>()
+            self.swap_text(e, piece, data, len, one, width, two, width)
+            if width > 1 {
+                x[0] = a.swap_bytes() >> (64 - 8 * width)
+                y[0] = (b +% d).swap_bytes() >> (64 - 8 * width)
+                self.swap_text(e, piece, data, len, one, width, two, width)
+            }
+            if a > 9 || b > 9 {
+                let n = max(digits_of(a), 1)
+                let m = max(digits_of(b +% d), 1)
+                put_digits(one, a, n)
+                put_digits(two, b +% d, m)
+                if n <= 20 && m <= 20 { self.swap_text(e, piece, data, len, one, n, two, m) }
+            }
+        }
+    }
+    fn swap_text(
+        mut self,
+        e: Entry,
+        piece: usize,
+        data: ptr<u8>,
+        len: usize,
+        was: ptr<u8>,
+        n: usize,
+        wanted: ptr<u8>,
+        m: usize
+    ) {
+        if n == 0 || n > len { return }
+        let first = was.load()
+        var times = 0
+        for at in 0..len - n + 1 {
+            if data.add(at).load() != first || !ptr_eq_bytes(data.add(at), was, n) { continue }
+            times += 1
+            if times > 8 { return }
+            self.put_text(e, piece, data, len, at, n, wanted, m)
+        }
+    }
+    fn with_length(mut self, e: Entry, piece: usize, data: ptr<u8>, len: usize, new: u64) {
+        if new > len as u64 + LONGEST_FILLING as u64 { return }
+        let new = new as usize
+        var filling = [b' '; 64]
+        self.put_text(
+            e,
+            piece,
+            data,
+            len,
+            min(len, new),
+            len - min(len, new),
+            addr_of_mut(mut filling).cast<u8>(),
+            new - min(len, new)
+        )
+    }
+    fn put_text(
+        mut self,
+        e: Entry,
+        piece: usize,
+        data: ptr<u8>,
+        len: usize,
+        at: usize,
+        n: usize,
+        wanted: ptr<u8>,
+        m: usize
+    ) {
+        let new = len - n + m
+        let size = words_of(head_of_bytes(new))
+        let old = words_of(head_of_bytes(len))
+        if e.len - old + size > TAPE_WORDS - 8 { return }
+        let out = self.shared.words(self.me)
+        ptr_copy(int_to_ptr<u64>(out), int_to_ptr<u64>(e.at), piece)
+        let place = int_to_ptr<u64>(out + piece * 8)
+        place.store(head_of_bytes(new))
+        let to = place.add(1).cast<u8>()
+        ptr_copy(to, data, at)
+        ptr_copy(to.add(at), wanted, m)
+        ptr_copy(to.add(at + m), data.add(at + n), len - at - n)
+        ptr_copy(
+            int_to_ptr<u64>(out).add(piece + size),
+            int_to_ptr<u64>(e.at).add(piece + old),
+            e.len - piece - old
+        )
+        let t = self.shared.slot(self.me)
+        addr_of(t.place().len).store(e.len - old + size)
+        addr_of(t.place().is_fresh).store(false)
+        self.try_told()
+    }
+}
+
+fn k_is_useful(b: u8) -> bool { b > 32 }
+
+fn zigzag(x: u64, size: usize) -> u64 {
+    let up = 64 - 8 * min(size, 8) as u32
+    let s = if up >= 64 { x as i64 } else { (x << up) as i64 >> up }
+    let bits = 8 * min(size, 8)
+    let z = (s << 1 ^ s >> 63) as u64
+    if bits >= 64 { z } else { z & (1u64 << bits) - 1 }
+}
+
+fn digits_of(x: u64) -> usize {
+    var n = 0usize
+    var rest = x
+    while rest != 0 {
+        n += 1
+        rest /= 10
+    }
+    n
+}
+
+fn put_digits(at: ptr<u8>, x: u64, size: usize) {
+    var rest = x
+    var i = size
+    while i > 0 {
+        i -= 1
+        at.add(i).store(b'0' + (rest % 10) as u8)
+        rest /= 10
+    }
+}
+
+fn new_worker(shared: Shared, me: usize, enter: Entered, seed: u64) -> Worker {
+    let at = sys.map_private(OF_WORKER + MOST_PIECES * 8 + MOST_WORDS * 40)
+    if sys.failed(at) { panic("there is no memory for the cases of a test") }
+    let at = at as usize
+    let pieces = at + OF_WORKER
+    let status = int_to_ptr<u8>(addr_of(shared.board().place().status[me % MOST_WORKERS]).address())
+    status.store(TEST_RUNNING)
+    thread_ptr().add(TEST_WORD).store(status.address())
+    thread_ptr().add(BOARD_WORD).store(shared.board().address())
+    let slot = shared.slot(me)
+    slot.store(Tape { words: shared.words(me), room: TAPE_WORDS - 16 })
+    use_tape(slot.address())
+    Worker {
+        shared: shared,
+        me,
+        enter,
+        random: Random.new(seed),
+        cover: coverage(),
+        status,
+        scratch: at,
+        pieces: int_to_ptr<usize>(pieces),
+        words: int_to_ptr<[u64; 5]>(pieces + MOST_PIECES * 8)
+    }
+}
+
+fn hunt(shared: Shared, me: usize, enter: Entered, seed: u64, until: u64) -> never {
+    var w = new_worker(shared, me, enter, seed)
+    let list = int_to_ptr<Told>(sys.map_private(4 * 1024 * 1024) as usize)
+    let start = now()
+    w.until = until
+    w.looked = start
+    w.read_words()
+    let board = shared.board()
+    sys.alarm(LONGEST_CASE)
+    let loaded = board.peek().loaded
+    loop {
+        let i = atomic_add(addr_of(board.place().next), 1usize)
+        if i >= loaded { break }
+        let e = shared.entry(i).peek()
+        w.set(e.at, e.len, false)
+        w.clear()
+        w.play()
+        w.news()
+    }
+    loop {
+        w.note_done()
+        let t = now()
+        if t >= until || atomic_load(addr_of(board.place().stop)) != 0 { exit(0) }
+        if t - start > TURN_NANOS { exit(AGAIN) }
+        let n = shared.count()
+        var untold = NONE
+        for k in 0..min(n, 64) {
+            let e = shared.entry(n - 1 - k)
+            if atomic_load(addr_of(e.place().ready)) != 0 && e.peek().traced == 0 {
+                addr_of(e.place().traced).store(1)
+                untold = n - 1 - k
+                break
+            }
+        }
+        if untold != NONE {
+            w.learn(untold, list)
+            continue
+        }
+        if n < 4 || below(mut w.random, 64) == 0 {
+            for _ in 0..16 {
+                w.set(w.scratch, 0, true)
+                w.consider()
+            }
+            continue
+        }
+        let i = w.choose()
+        if i == NONE { continue }
+        let e = shared.entry(i).peek()
+        w.limit = max(FIRST_LIMIT, e.len * 8)
+        if below(mut w.random, BETWEEN_CLIMBS) == 0 {
+            w.climb(e, list)
+            continue
+        }
+        let begun = w.looked
+        for _ in 0..64 {
+            if w.looked - begun > 4_000_000 { break }
+            w.mutate(e)
+            w.consider()
+        }
+    }
+}
+
+fn try_some(shared: Shared, enter: Entered, seed: u64) -> never {
+    var w = new_worker(shared, 0, enter, seed)
+    let board = shared.board()
+    sys.alarm(LONGEST_CASE)
+    for i in 0..board.peek().loaded {
+        let e = shared.entry(i).peek()
+        w.set(e.at, e.len, false)
+        w.play()
+        sys.alarm(LONGEST_CASE)
+    }
+    let start = now()
+    var good = 0usize
+    for i in 0..20 * QUICK_CASES {
+        w.set(w.scratch, 0, true)
+        w.play()
+        if !board.peek().is_left_out { good += 1 }
+        w.note_done()
+        if good >= QUICK_CASES || now() - start > QUICK_NANOS { break }
+        sys.alarm(LONGEST_CASE)
+    }
+    addr_of(board.place().left_out[0]).store(good)
+    exit(0)
+}
+
+struct Outcome {
+    code: i32
+    says: u64 = 0
+}
+
+fn run_child(run: fn() -> never) -> isize {
+    let child = sys.fork()
+    if child == 0 { run() }
+    if child < 0 { panic("no process can be started for the cases of a test") }
+    child
+}
+
+fn wait_for(child: usize) -> i32 {
+    var code = 0i32
+    while sys.wait_for_child(child, addr_of_mut(mut code).address()) == INTERRUPTED {}
+    code
+}
+
+fn what_it_says(file: usize) -> u64 {
+    let size = sys.end_of(file)
+    if size <= 0 { return 0 }
+    let at = sys.map_file(file, size as usize)
+    if sys.failed(at) { return 0 }
+    var hash = 1u64
+    for i in 0..min(size as usize, 400) {
+        let b = int_to_ptr<u8>(at as usize + i).load()
+        if b == b'\n' { break }
+        if b >= b'0' && b <= b'9' { continue }
+        hash = (hash ^ b as u64) *% 0x100_0000_01b3
+    }
+    sys.unmap(at as usize, size as usize)
+    hash
+}
+
+fn attempt(shared: Shared, enter: Entered, words: usize, len: usize, log: usize) -> Outcome {
+    if log != NONE {
+        sys.cut(log, 0)
+    }
+    let child = run_child(|| {
+        if log != NONE {
+            sys.become(log, 1)
+            sys.become(log, 2)
+        }
+        var w = new_worker(shared, MOST_WORKERS, enter, 0)
+        w.set(words, len, false)
+        sys.alarm(LONGEST_CASE)
+        w.play()
+        exit(0)
+    })
+    let code = wait_for(child as usize)
+    Outcome { code, says: if log != NONE && code != 0 { what_it_says(log) } else { 0 } }
+}
+
+struct Shrinking {
+    shared: Shared
+    enter: Entered
+    wanted: Outcome
+    best: Vec<u64>
+    log: usize
+    attempts: usize = 0
+    steps: usize = 0
+    until: u64
+}
+
+impl Shrinking {
+    fn attempt(mut self, next: [u64]) -> bool
+        needs Alloc
+    {
+        if self.attempts >= MOST_ATTEMPTS || now() > self.until { return false }
+        self.attempts += 1
+        let got = attempt(self.shared, self.enter, slice_ptr(next).address(), next.len, self.log)
+        if got.code != self.wanted.code || got.says != self.wanted.says { return false }
+        let slot = self.shared.slot(MOST_WORKERS)
+        let used = slot.peek().used
+        let words = self.shared.words(MOST_WORKERS)
+        let found: Vec<u64> =
+            (0..used).iter().map(|i| int_to_ptr<u64>(words).add(i).load()).collect()
+        if !is_simpler(found, self.best) { return false }
+        self.best = move found
+        self.steps += 1
+        true
+    }
+    fn pieces(self) -> Vec<usize>
+        needs Alloc
+    {
+        var all: Vec<usize> = []
+        var at = 0usize
+        while at < self.best.len {
+            all.push(at)
+            at += words_of(self.best[at])
+        }
+        all.push(self.best.len)
+        all
+    }
+    fn without_pieces(mut self)
+        needs Alloc
+    {
+        var size = max((self.pieces().len - 1) / 2, 1)
+        loop {
+            var end = self.pieces().len - 1
+            while end >= size && end > 0 {
+                let pieces = self.pieces()
+                if end < pieces.len {
+                    var next = self.best[..pieces[end - size]].to_vec()
+                    next.extend(self.best[pieces[end]..])
+                    if self.attempt(next) {
+                        end = min(end, self.pieces().len - 1)
+                        if size > end { break }
+                        continue
+                    }
+                }
+                end -= 1
+            }
+            if size == 1 { return }
+            size = if size <= 6 { size - 1 } else { size / 2 }
+        }
+    }
+    fn bytes_at(self, at: usize) -> Vec<u8>
+        needs Alloc
+    {
+        let from = slice_ptr(self.best[at + 1..]).cast<u8>()
+        slice_from_raw(from, (self.best[at] >> 8) as usize).to_vec()
+    }
+    fn with_bytes(self, at: usize, bytes: [u8]) -> Vec<u64>
+        needs Alloc
+    {
+        var next = self.best[..at].to_vec()
+        next.push(head_of_bytes(bytes.len))
+        for part in bytes.chunks(8) {
+            var x = 0u64
+            for (i, b) in part.iter().enumerate() { x |= b as u64 << (8 * i as u64) }
+            next.push(x)
+        }
+        next.extend(self.best[at + words_of(self.best[at])..])
+        next
+    }
+    fn less_bytes(mut self, at: usize)
+        needs Alloc
+    {
+        var size = max((self.best[at] >> 8) as usize, 1)
+        while size > 0 {
+            var end = (self.best[at] >> 8) as usize
+            while end >= size {
+                let all = self.bytes_at(at)
+                if end > all.len {
+                    end = all.len
+                    continue
+                }
+                var next = all[..end - size].to_vec()
+                next.extend(all[end..])
+                if self.attempt(self.with_bytes(at, next)) {
+                    if at >= self.best.len || !is_bytes(self.best[at]) { return }
+                    end -= size
+                } else {
+                    end -= min(end, max(size / 2, 1))
+                }
+            }
+            size /= 2
+        }
+        var i = 0usize
+        loop {
+            if at >= self.best.len || !is_bytes(self.best[at]) { return }
+            let all = self.bytes_at(at)
+            if i >= all.len { return }
+            for b in [b'a', b'0', b' ', 0u8] {
+                if plainness(all[i]) <= plainness(b) { break }
+                var next = all.clone()
+                next[i] = b
+                if self.attempt(self.with_bytes(at, next)) { break }
+            }
+            i += 1
+        }
+    }
+    fn less_number(mut self, at: usize)
+        needs Alloc
+    {
+        for cut in [56u32, 48, 40, 32, 24, 16, 8] {
+            if at >= self.best.len || is_bytes(self.best[at]) { return }
+            let x = self.best[at + 2]
+            if x >> cut << cut == x { continue }
+            if self.attempt(self.with_number(at, x >> cut << cut)) { break }
+        }
+        var low = 0u64
+        while at < self.best.len && !is_bytes(self.best[at]) && low < self.best[at + 2] {
+            let middle = low + (self.best[at + 2] - low) / 2
+            if !self.attempt(self.with_number(at, middle)) { low = middle + 1 }
+        }
+    }
+    fn less_together(mut self, one: usize, two: usize)
+        needs Alloc
+    {
+        if is_bytes(self.best[one]) || is_bytes(self.best[two]) { return }
+        let (a, b) = (self.best[one + 2], self.best[two + 2])
+        if a == 0 || b == 0 || max(a, b) < 256 { return }
+        var low = 0u64
+        var high = min(a, b)
+        while low < high {
+            let less = high - (high - low) / 2
+            var next = self.best.clone()
+            next[one + 2] = a - less
+            next[two + 2] = b - less
+            if self.attempt(next) { low = less } else { high = less - 1 }
+            if two + 2 >= self.best.len { return }
+        }
+    }
+    fn with_number(self, at: usize, x: u64) -> Vec<u64>
+        needs Alloc
+    {
+        var next = self.best.clone()
+        next[at + 2] = x
+        next
+    }
+    fn run(mut self)
+        needs Alloc
+    {
+        loop {
+            let before = self.steps
+            self.without_pieces()
+            var i = 0usize
+            loop {
+                let pieces = self.pieces()
+                if i + 1 >= pieces.len { break }
+                if is_bytes(self.best[pieces[i]]) {
+                    self.less_bytes(pieces[i])
+                } else {
+                    self.less_number(pieces[i])
+                    let pieces = self.pieces()
+                    for k in i + 1..min(i + 5, pieces.len) {
+                        if pieces[k] < self.best.len { self.less_together(pieces[i], pieces[k]) }
+                    }
+                }
+                i += 1
+            }
+            if self.steps == before || self.attempts >= MOST_ATTEMPTS || now() > self.until {
+                return
+            }
+        }
+    }
+}
+
+fn plainness(b: u8) -> u32 {
+    if b == b'a' {
+        0
+    } else if b == b'0' {
+        1
+    } else if b == b' ' {
+        2
+    } else if b == 0 {
+        3
+    } else {
+        4 + b as u32
+    }
+}
+
+fn is_simpler(a: [u64], b: [u64]) -> bool {
+    let (la, lb) = (weight(a), weight(b))
+    la < lb || la == lb && sum(a) < sum(b)
+}
+
+fn weight(a: [u64]) -> u64 {
+    var all = 0u64
+    var at = 0usize
+    while at < a.len {
+        all += if is_bytes(a[at]) { 1 + (a[at] >> 8) } else { 8 }
+        at += words_of(a[at])
+    }
+    all
+}
+
+fn sum(a: [u64]) -> f64 {
+    var all = 0.0
+    var at = 0usize
+    while at < a.len {
+        if is_bytes(a[at]) {
+            let bytes = slice_from_raw(slice_ptr(a).add(at + 1).cast<u8>(), (a[at] >> 8) as usize)
+            for b in bytes { all += plainness(b) as f64 }
+        } else {
+            all += a[at + 2] as f64
+        }
+        at += words_of(a[at])
+    }
+    all
+}
+
+fn hash_of_words(words: [u64]) -> u64 {
+    var h = 0x9e37_79b9_7f4a_7c15u64
+    for w in words { h = (h ^ w).rotate_left(29) *% 0xbf58_476d_1ce4_e5b9 }
+    h ^ h >> 32
+}
+
+fn to_file(words: [u64]) -> [u8] {
+    if words.len > 0 && is_bytes(words[0]) && words_of(words[0]) == words.len {
+        return slice_from_raw(slice_ptr(words).add(1).cast<u8>(), (words[0] >> 8) as usize)
+    }
+    slice_from_raw(slice_ptr(words).cast<u8>(), words.len * 8)
+}
+
+fn from_file(bytes: [u8]) -> Vec<u64>
+    needs Alloc
+{
+    var words: Vec<u64> = []
+    let packed = bytes.len >= 8 &&
+        bytes.len % 8 == 0 &&
+        int_to_ptr<u64>(slice_ptr(bytes).address()).load() == MAGIC
+    if !packed { words.push(head_of_bytes(bytes.len)) }
+    for part in bytes.chunks(8) {
+        var x = 0u64
+        for (i, b) in part.iter().enumerate() { x |= b as u64 << (8 * i as u64) }
+        words.push(x)
+    }
+    if packed { words.remove(0) }
+    words
+}
+
+fn save(folder: str, name: str, words: [u64])
+    needs Alloc, Fs
+{
+    if folder.len == 0 { return }
+    Fs.create_dirs(folder) else { return }
+    let bytes = to_file(words)
+    let one_blob = words.len > 0 && is_bytes(words[0]) && words_of(words[0]) == words.len
+    var out: Vec<u8> = []
+    if !one_blob { out.extend(slice_from_raw(addr_of(MAGIC).cast<u8>(), 8)) }
+    out.extend(bytes)
+    Fs.save("{folder}/{name}", out) else {}
+}
+
+fn load_corpus(shared: Shared, folder: str)
+    needs Alloc, Fs
+{
+    if folder.len == 0 { return }
+    var names = Fs.list(folder) else { return }
+    names.sort()
+    for name in names {
+        let bytes = Fs.load("{folder}/{name}") else { continue }
+        let words = from_file(bytes)
+        if words.len < TAPE_WORDS - 16 {
+            shared.add(slice_ptr(words).address(), words.len, 1, true)
+        }
+    }
+    addr_of(shared.board().place().loaded).store(shared.count())
+}
+
+fn distill(shared: Shared, enter: Entered) -> never {
+    var w = new_worker(shared, MOST_WORKERS + 1, enter, 0)
+    ptr_set(int_to_ptr<u8>(shared.seen), 0, w.cover.len)
+    provide Alloc = Arena {}
+    var order: Vec<usize> = (0..shared.count()).iter().collect()
+    order.sort_by_key(|i| shared.entry(i).peek().len)
+    for i in order {
+        let e = shared.entry(i)
+        if e.peek().ready == 0 { continue }
+        sys.alarm(LONGEST_CASE)
+        w.set(e.peek().at, e.peek().len, false)
+        w.clear()
+        w.play()
+        if w.news() > 0 { addr_of(e.place().kept).store(1) }
+    }
+    exit(0)
+}
+
+fn keep_corpus(shared: Shared, enter: Entered, folder: str) -> usize
+    needs Alloc, Fs
+{
+    let quiet = run_child(|| {
+        silence()
+        distill(shared, enter)
+    })
+    if wait_for(quiet as usize) != 0 { return shared.count() }
+    var kept = 0usize
+    var names: Set<String> = Set.new()
+    for i in 0..shared.count() {
+        let e = shared.entry(i).peek()
+        if e.kept == 0 { continue }
+        kept += 1
+        let words = slice_from_raw(int_to_ptr<u64>(e.at), e.len)
+        let name = "{hash_of_words(words):016x}".to_string()
+        if folder.len > 0 && !Fs.exists("{folder}/{name}") { save(folder, name, words) }
+        names.insert(move name)
+    }
+    if folder.len > 0 && (try Fs.list(folder)) is Ok(there) {
+        for old in there {
+            let ours = old.len == 16 &&
+                old.bytes().iter().all(|b| b >= b'0' && b <= b'9' || b >= b'a' && b <= b'f')
+            if ours && !names.contains(old) { Fs.remove("{folder}/{old}") else {} }
+        }
+    }
+    kept
+}
+
+fn report(
+    shared: Shared,
+    enter: Entered,
+    worker: usize,
+    code: i32,
+    name: str,
+    folder: str,
+    says: bool
+)
+    needs Alloc, Fs
+{
+    let slot = shared.slot(worker)
+    let words = shared.words(worker)
+    let len = max(slot.peek().used, slot.peek().at)
+    let all: Vec<u64> =
+        (0..max(slot.peek().used, 0)).iter().map(|i| int_to_ptr<u64>(words).add(i).load()).collect()
+    let log = sys.memory_file(slice_ptr(str_bytes("case\0")).address())
+    let log = if log < 0 { NONE } else { log as usize }
+    let wanted = attempt(shared, enter, slice_ptr(all).address(), all.len, log)
+    if wanted.code == 0 {
+        let how = if code & 127 == SIGNAL_OF_ALARM {
+            "it took longer than {LONGEST_CASE} seconds".to_string()
+        } else if code & 127 != 0 {
+            "signal {code & 127}".to_string()
+        } else if code >> 8 == FOUND {
+            "`expect`".to_string()
+        } else {
+            "exit status {code >> 8}".to_string()
+        }
+        write_err("  a case failed ({how}), but not when it ran alone: the test keeps something between two cases, or something outside of it decides\n")
+        save(folder, "failed-{hash_of_words(all):016x}", all)
+        return fail_test("")
+    }
+    var small = Shrinking {
+        shared: shared,
+        enter: Entered { address: enter.address, environment: enter.environment },
+        wanted,
+        best: move all,
+        log,
+        until: now() + MOST_SHRINKING
+    }
+    small.run()
+    let file = "failed-{hash_of_words(small.best):016x}"
+    save(folder, file, small.best)
+    if says {
+        write_err("  a case fails, found after {cases_done(shared)} cases, made smaller in {small.steps} steps:\n")
+    } else {
+        write_err("  a case fails, made smaller in {small.steps} steps:\n")
+    }
+    addr_of(shared.board().place().shows).store(true)
+    let last = attempt(shared, enter, slice_ptr(small.best).address(), small.best.len, log)
+    addr_of(shared.board().place().shows).store(false)
+    let text = text_of(log)
+    write_err(text)
+    if last.code & 127 == SIGNAL_OF_ALARM {
+        write_err("  it takes longer than {LONGEST_CASE} seconds\n")
+    }
+    if folder.len > 0 {
+        write_err("  `dream test --replay={folder}/{file} ..` runs it again\n")
+    }
+    if wants_json() {
+        write_all(1, "\{")
+        write_json("fails", name)
+        for line in text.lines() {
+            if line.strip_prefix("    @case(") is None { continue }
+            write_all(1, ",")
+            write_json("case", line.trim())
+        }
+        if folder.len > 0 {
+            write_all(1, ",")
+            write_json("replay", "{folder}/{file}")
+        }
+        write_all(1, ",\"steps\":{small.steps}\}\n")
+    }
+    fail_test("")
+}
+
+fn text_of(file: usize) -> str {
+    let size = if file == NONE { 0 } else { sys.end_of(file) }
+    if size <= 0 { return "" }
+    let at = sys.map_file(file, size as usize)
+    if sys.failed(at) { return "" }
+    str.from_utf8_prefix(slice_from_raw(int_to_ptr<u8>(at as usize), size as usize))
+}
+
+fn cases_done(shared: Shared) -> usize {
+    var all = 0usize
+    for i in 0..MOST_WORKERS { all += shared.board().peek().done[i] }
+    all
+}
+
+fn folder_of(module: str, name: str) -> String
+    needs Alloc
+{
+    let Some(root) = setting("DREAM_CORPUS=") else { return "".to_string() }
+    var out = "{root}/{module}/".to_string()
+    for b in name.bytes() {
+        let plain = b >= b'a' && b <= b'z' || b >= b'A' && b <= b'Z' || b >= b'0' && b <= b'9'
+        out.push(if plain { b as char } else { '_' })
+    }
+    out
+}
+
+@internal
+pub fn tried<E>(check: once fn() fails E) {
+    if try check() is Err(_) { fail_test("  the test ended with an error that nobody handled\n") }
+}
+
+@internal
+@keeps
+pub fn run(module: str, name: str, cases: usize, enter: fn())
+    needs Alloc, Fs
+{
+    let guarded = || enter()
+    let entered = Entered { address: fn_addr(guarded), environment: addr_of(guarded).address() }
+    let shared = Shared.new()
+    let board = shared.board()
+    let test = thread_ptr().add(TEST_WORD).load()
+    if setting("DREAM_REPLAY=") is Some(path) {
+        let root = setting("DREAM_CORPUS=").or("")
+        if root.len > 0 &&
+            path.starts_with(root) &&
+            !path.starts_with(folder_of(module, name).as_str())
+        {
+            return
+        }
+        let bytes = Fs.load(path) else { return fail_test("  cannot read {path}\n") }
+        let words = from_file(bytes)
+        addr_of(board.place().case).store(cases)
+        addr_of(board.place().shows).store(true)
+        thread_ptr().add(BOARD_WORD).store(board.address())
+        let slot = shared.slot(0)
+        slot.store(Tape { words: shared.words(0), room: TAPE_WORDS - 16, len: words.len })
+        ptr_copy(int_to_ptr<u64>(shared.words(0)), slice_ptr(words), words.len)
+        use_tape(slot.address())
+        enter_case(entered)
+        use_tape(0)
+        return
+    }
+    thread_ptr().add(BOARD_WORD).store(board.address())
+    for i in 0..cases {
+        addr_of(board.place().case).store(i)
+        enter_case(entered)
+        if status() == TEST_FAILED {
+            write_err("  this is `@case` number {i + 1} of the test\n")
+            return
+        }
+    }
+    addr_of(board.place().case).store(cases)
+    let folder = folder_of(module, name)
+    load_corpus(shared, folder)
+    let seed = if setting("DREAM_SEED=") is Some(s) { s.to_u64().or(0) } else { 0 }
+    let Some(seconds) = setting("DREAM_FUZZ=") else {
+        let child = run_child(|| {
+            silence()
+            try_some(shared, entered, seed)
+        })
+        let code = wait_for(child as usize)
+        if code != 0 { return report(shared, entered, 0, code, name, folder, false) }
+        let (good, all) = (board.peek().left_out[0], cases_done(shared))
+        if good * 100 < all {
+            fail_test("  only {good} of {all} random cases meet the `requires` of the test\n")
+        }
+        return
+    }
+    let seconds = seconds.to_u64().or(10)
+    let start = now()
+    let until = if seconds == 0 { u64.MAX } else { start + seconds * 1_000_000_000 }
+    let workers = min(max(cpu_count(), 1), MOST_WORKERS)
+    var children = [0isize; 64]
+    var turn = if setting("DREAM_SEED=") is Some(_) { seed } else { system_seed() }
+    let begin = |w: usize, seed: u64| run_child(|| {
+        silence()
+        hunt(shared, w, entered, seed, until)
+    })
+    for w in 0..workers {
+        turn = turn *% 0x5851_f42d_4c95_7f2d +% 1
+        children[w] = begin(w, turn)
+    }
+    var bad = NONE
+    var ended = 0i32
+    var live = workers
+    while live > 0 {
+        var code = 0i32
+        let child = sys.wait_for_child(ANY_CHILD, addr_of_mut(mut code).address())
+        if child == INTERRUPTED { continue }
+        if child < 0 { break }
+        let Some(w) = children.iter().position(|c| c == child) else { continue }
+        children[w] = 0
+        if code == AGAIN << 8 && board.peek().stop == 0 {
+            turn = turn *% 0x5851_f42d_4c95_7f2d +% 1
+            children[w] = begin(w, turn)
+            continue
+        }
+        if code & 127 == SIGNAL_OF_ALARM && board.peek().stop == 0 {
+            let slot = shared.slot(w).peek()
+            if attempt(shared, entered, shared.words(w), max(slot.used, slot.at), NONE).code == 0 {
+                turn = turn *% 0x5851_f42d_4c95_7f2d +% 1
+                children[w] = begin(w, turn)
+                continue
+            }
+        }
+        live -= 1
+        if code != 0 && code != AGAIN << 8 && bad == NONE {
+            bad = w
+            ended = code
+            atomic_store(addr_of(board.place().stop), 1usize)
+        }
+    }
+    let took = max(now() - start, 1)
+    let all = cases_done(shared)
+    let kept = keep_corpus(shared, entered, folder)
+    var places = 0usize
+    for i in 0..coverage().len { if int_to_ptr<u8>(shared.seen).add(i).load() != 0 { places += 1 } }
+    let speed = (all as f64 * 1e9 / took as f64) as u64
+    if wants_json() {
+        write_all(1, "\{")
+        write_json("fuzzed", name)
+        write_all(1, ",\"cases\":{all},\"millis\":{took / 1_000_000},\"per_second\":{speed}")
+        write_all(1, ",\"places\":{places},\"kept\":{kept}\}\n")
+    } else {
+        write_all(1, "{name}: {all} cases in {took / 1_000_000} ms, {speed} a second; ")
+        write_all(1, "{places} places reached, {kept} cases kept\n")
+    }
+    if bad != NONE { report(shared, entered, bad, ended, name, folder, true) }
+    thread_ptr().add(TEST_WORD).store(test)
+}
+
+struct Given {
+    name: Code
+    ty: Code
+    owned: Code
+    mode: Code
+    changes: bool
+    kind: str
+}
+
+comptime fn parameter(mut p: Parser) -> Given
+    fails MacroError
+{
+    var mode = Code.empty()
+    let changes = p.at("mut")
+    if p.eat("mut") { mode = quote { mut } } else if p.eat("move") { mode = quote { move } }
+    let name = p.ident()?
+    p.expect(":")?
+    if p.at("str") {
+        return Given {
+            name: name.code(),
+            ty: p.ty()?,
+            owned: quote { String },
+            mode,
+            changes,
+            kind: "text"
+        }
+    }
+    if p.at("[") {
+        let part = p.group()?
+        let ty = quote { [$(part.code())] }
+        if part.parts(";").len == 1 {
+            return Given {
+                name: name.code(),
+                ty,
+                owned: quote { Vec<$(part.code())> },
+                mode,
+                changes,
+                kind: "list"
+            }
+        }
+        return Given { name: name.code(), ty, owned: ty, mode, changes, kind: "" }
+    }
+    let ty = p.ty()?
+    Given { name: name.code(), ty, owned: ty, mode, changes, kind: "" }
+}
+
+comptime fn start_of_body(rest: Tokens) -> usize {
+    var i = 0usize
+    while i < rest.len {
+        if rest[i].is("\{") && rest.close(i) + 1 == rest.len { return i }
+        i = if rest[i].is("(") || rest[i].is("[") || rest[i].is("\{") {
+            rest.close(i) + 1
+        } else {
+            i + 1
+        }
+    }
+    0
+}
+
+pub comptime fn fuzzed(test: Tokens) -> Code
+    fails MacroError
+{
+    var p = Parser.new(test)
+    var cases: Vec<Code> = []
+    while p.eat("@") {
+        p.expect("case")?
+        cases.push(p.group()?.code())
+    }
+    p.expect("test")?
+    let name = p.next().unwrap()
+    var inside = Parser.new(p.group()?)
+    var given: Vec<Given> = []
+    while !inside.is_empty() {
+        given.push(parameter(mut inside)?)
+        if !inside.eat(",") { break }
+    }
+    var wanted: Vec<Code> = []
+    let last = start_of_body(p.rest())
+    if p.eat("requires") {
+        for part in p.take(last - 1).parts("requires") { wanted.push(part.code()) }
+    }
+    let body = p.block()?
+    let params = given.iter().map(|g| quote { $(g.mode) $(g.name): $(g.ty) }).collect()
+    let values = given.iter().map(|g| quote { $(g.mode) $(g.name) }).collect()
+    let n = given.len
+    quote {
+        test $(name.code()) {
+            run($(Module.here().name), $(name.code()), $(cases.len)usize, || {
+                provide Alloc = Arena {}
+                let checked = |$(params.join(","))| tried(|| {
+                    $for w in wanted { if !($w) { return leave_out() } }
+                    let _ = $body
+                })
+                $for i in 0..cases.len { if case() == $(i)usize { return checked($(cases[i])) } }
+                $for g in given { $(if g.changes { quote { var } } else { quote { let } }) $(g.name) = drawn<$(g.owned)>() }
+                if shows() {
+                    $for i in 0..n {
+                        show($("{given[i].name}"), $(i == 0), $(i + 1 == n), |mut out| {
+                            $if given[i].kind == "text" {
+                                write_text($(given[i].name), mut out)
+                            } else if given[i].kind == "list" {
+                                write_items($(given[i].name), mut out)
+                            } else {
+                                $(given[i].name).write_code(mut out)
+                            }
+                        })
+                    }
+                }
+                checked($(values.join(",")))
+            })
+        }
+    }
+}

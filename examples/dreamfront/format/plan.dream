@@ -409,7 +409,14 @@ impl Planner {
             }
             Const { value, .. } => self.value(value)
             Use(tree) => self.import(tree)
-            Test { .. } | Alias { .. } | MacroCall { .. } => {}
+            Test { params, body, .. } => {
+                if params.is_empty() { return }
+                let open = name + 1
+                let group = self.bracket(Items, open)
+                for p in ast.params.of(params) { self.own(self.element(p.name.span.lo), group) }
+                self.head(after, self.tokens[open].closing() + 1, self.first_of(body), AtEnd)
+            }
+            Alias { .. } | MacroCall { .. } => {}
         }
     }
     fn impl_head(mut self, start: usize, open: usize)

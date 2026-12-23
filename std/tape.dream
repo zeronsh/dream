@@ -1,0 +1,182 @@
+@trusted
+
+use std.intrinsics.{addr_of, int_to_ptr, mul_wide, slice_from_raw, slice_ptr, thread_ptr}
+use std.rand.{Rand, Random}
+
+const TAPE_WORD: usize = 212
+const KIND: u64 = 15
+const NUMBER: u64 = 1
+const SIGNED: u64 = 2
+const BYTES: u64 = 3
+const WORDS_OF_NUMBER: usize = 3
+const LONGEST_RUN: u64 = 64
+
+@internal
+@sealed
+pub struct Tape {
+    words: usize
+    room: usize
+    len: usize = 0
+    at: usize = 0
+    used: usize = 0
+    is_fresh: bool = false
+    wants_more: bool = false
+    random: Random = Random {}
+}
+
+@internal
+@inline
+pub fn tape_address() -> usize { thread_ptr().add(TAPE_WORD).load() }
+
+@internal
+pub fn use_tape(at: usize) { thread_ptr().add(TAPE_WORD).store(at) }
+
+@inline
+fn word(base: usize, i: usize) -> ptr<u64> { int_to_ptr<u64>(base).add(i) }
+
+@internal
+@inline
+pub fn words_of(head: u64) -> usize {
+    if head & KIND == BYTES { 1 + ((head >> 8) as usize + 7) / 8 } else { WORDS_OF_NUMBER }
+}
+
+@internal
+@inline
+pub fn is_bytes(head: u64) -> bool { head & KIND == BYTES }
+
+@internal
+@inline
+pub fn is_signed(head: u64) -> bool { head & KIND == SIGNED }
+
+@internal
+pub fn head_of_bytes(len: usize) -> u64 { BYTES | (len as u64) << 8 }
+
+fn seek(t: ptr<Tape>, bytes: bool) -> bool {
+    let end = t.peek().len
+    let words = t.peek().words
+    var at = t.peek().at
+    if bytes {
+        var ahead = at
+        while ahead < end && !is_bytes(word(words, ahead).load()) {
+            ahead += words_of(word(words, ahead).load())
+        }
+        if ahead >= end { return false }
+        at = ahead
+    } else {
+        while at < end && is_bytes(word(words, at).load()) {
+            at += words_of(word(words, at).load())
+        }
+    }
+    addr_of(t.place().at).store(at)
+    at < end
+}
+
+fn take(t: ptr<Tape>, kind: u64, limit: u64, likely: fn(mut Random) -> u64) -> u64 {
+    let words = t.peek().words
+    let used = t.peek().used
+    let there = seek(t, false)
+    if !there {
+        addr_of(t.place().wants_more).store(true)
+        if !t.peek().is_fresh || used + WORDS_OF_NUMBER > t.peek().room { return 0 }
+    }
+    let value = if there {
+        let given = word(words, t.peek().at + 2).load()
+        if limit != 0 && given >= limit { given % limit } else { given }
+    } else {
+        addr_of(t.place().random).change(|mut r| likely(mut r))
+    }
+    word(words, used).store(kind)
+    word(words, used + 1).store(limit)
+    word(words, used + 2).store(value)
+    addr_of(t.place().used).store(used + WORDS_OF_NUMBER)
+    if there {
+        addr_of(t.place().at).store(t.peek().at + WORDS_OF_NUMBER)
+    } else {
+        addr_of(t.place().at).store(used + WORDS_OF_NUMBER)
+        addr_of(t.place().len).store(used + WORDS_OF_NUMBER)
+    }
+    value
+}
+
+@internal
+pub fn take_below(limit: u64) -> u64 {
+    take(int_to_ptr<Tape>(tape_address()), NUMBER, limit, |mut r| {
+        let any = r.next()
+        if limit == 0 { any } else { mul_wide(any, limit).1 }
+    })
+}
+
+@internal
+pub fn take_chance(p: f64) -> bool {
+    take(int_to_ptr<Tape>(tape_address()), NUMBER, 2, |mut r| {
+        ((r.next() >> 11) as f64 * 1.1102230246251565e-16 < p) as u64
+    }) == 1
+}
+
+@internal
+pub fn take_number(bits: u32, signed: bool) -> u64 {
+    let limit = if bits >= 64 { 0 } else { 1u64 << bits }
+    let kind = (if signed { SIGNED } else { NUMBER }) | (bits as u64) << 8
+    take(int_to_ptr<Tape>(tape_address()), kind, limit, |mut r| {
+        let wanted = mul_wide(r.next(), bits as u64 + 1).1
+        let any = r.next()
+        if wanted == 0 { 0 } else { any >> (64 - min(wanted, 64)) }
+    })
+}
+
+@internal
+pub fn take_bytes() -> [u8] {
+    let t = int_to_ptr<Tape>(tape_address())
+    let words = t.peek().words
+    let used = t.peek().used
+    if !seek(t, true) {
+        addr_of(t.place().wants_more).store(true)
+        if !t.peek().is_fresh || used + 1 + LONGEST_RUN as usize / 8 > t.peek().room {
+            return slice_from_raw(int_to_ptr<u8>(words), 0)
+        }
+        let len = addr_of(t.place().random).change(|mut r| mul_wide(r.next(), LONGEST_RUN + 1).1)
+        word(words, used).store(head_of_bytes(len as usize))
+        let size = words_of(head_of_bytes(len as usize))
+        for i in 1..size {
+            word(words, used + i).store(addr_of(t.place().random).change(|mut r| r.next()))
+        }
+        addr_of(t.place().used).store(used + size)
+        addr_of(t.place().at).store(used + size)
+        addr_of(t.place().len).store(used + size)
+        return slice_from_raw(int_to_ptr<u8>(words).add((used + 1) * 8), len as usize)
+    }
+    let at = t.peek().at
+    let head = word(words, at).load()
+    let size = words_of(head)
+    if used != at { ptr_copy_words(words, used, at, size) }
+    addr_of(t.place().used).store(used + size)
+    addr_of(t.place().at).store(at + size)
+    slice_from_raw(int_to_ptr<u8>(words).add((used + 1) * 8), (head >> 8) as usize)
+}
+
+@internal
+pub fn take_text() -> str {
+    let bytes = take_bytes()
+    var at = str.from_utf8_prefix(bytes).len
+    while at < bytes.len {
+        let wrong = slice_ptr(bytes).add(at)
+        wrong.store(wrong.load() & 127)
+        at += str.from_utf8_prefix(bytes[at..]).len
+    }
+    str.from_utf8_prefix(bytes)
+}
+
+fn ptr_copy_words(words: usize, to: usize, from: usize, size: usize) {
+    for i in 0..size { word(words, to + i).store(word(words, from + i).load()) }
+}
+
+@internal
+pub struct Taken {}
+
+impl Rand for Taken {
+    fn next(self) -> u64 { take_number(64, false) }
+    fn below(self, limit: u64) -> u64 {
+        let x = take_below(limit)
+        if x < limit { x } else { 0 }
+    }
+}

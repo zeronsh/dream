@@ -316,7 +316,11 @@ impl Tree {
                 self.params(params)
                 self.expr(body)
             }
-            Test { body } => self.optional_expr("body", body)
+            Test { params, conditions, body } => {
+                if !params.is_empty() { self.params(params) }
+                for e in self.ast.expr_lists.of(conditions) { self.optional_expr("requires", e) }
+                self.optional_expr("body", body)
+            }
             Use(tree) => self.use_tree(tree)
             MacroCall { path, tokens } => self.macro_call(path, tokens)
         }

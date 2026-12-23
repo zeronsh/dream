@@ -31,6 +31,7 @@ mod watch;
 
 pub use cx::{Opts, Returning};
 use cx::{Cx, InstKey, Part, StackNeeds};
+pub use watch::COVER_TABLE;
 pub use homes::{Home, Inside, Mark, Record, scopes};
 pub use kept::{Checked, Kept};
 pub use show::{Memory, Recorded};
@@ -375,6 +376,7 @@ pub(crate) fn assemble(cx: &Cx, bodies: Lowered, root: FuncId) -> Assembled {
         }
         d.name = match needs.function(*g) {
             Some(f) => need_name(&m.decls[func[f.0 as usize]].name),
+            None if d.name == COVER_TABLE => d.name,
             None => format!("data{k}"),
         };
         m.globals.push(d);

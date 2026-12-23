@@ -4,6 +4,7 @@ pub mod backend;
 mod bench;
 mod checks;
 pub mod cli;
+mod cover;
 mod damage;
 mod debugger;
 pub mod diagnostics;

@@ -295,8 +295,14 @@ impl Parser<'_> {
             Ident if t.sym() == word::TEST && self.nth(1).kind == Str => {
                 self.bump();
                 let n = self.bump();
-                let body = if self.can_skip_body() { self.skip_body() } else { self.block()? };
-                Ok((Name { sym: n.sym(), span: n.span() }, ItemKind::Test { body }))
+                let params = if self.at(LParen) { self.params()? } else { List::EMPTY };
+                let mut requires = vec![];
+                while !params.is_empty() && self.eat(KwRequires) {
+                    requires.push(self.in_head(|p| p.expr())?);
+                }
+                let requires = self.ast.expr_lists.extend(requires);
+                let body = if params.is_empty() && self.can_skip_body() { self.skip_body() } else { self.block()? };
+                Ok((Name { sym: n.sym(), span: n.span() }, ItemKind::Test { params, requires, body }))
             }
             Ident => {
                 let at = self.i;

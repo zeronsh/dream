@@ -164,7 +164,7 @@ enums! {
     TyKind { Error Infer } { Path(a) Slice(a) Array(a, b) Tuple(a) Option(a) Mut(a) View(a) } { Fn { kind, params, ret, from, needs, fails } MacroCall { path, tokens } }
     ItemKind { Error } { Fn(a) Use(a) } {
         Struct { generics, fields, invariants, linear, tuple } Enum { generics, variants } TypeAlias { generics, ty, bounds } Const { ty, value } Trait { generics, supers, items }
-        Service { generics, items } Impl { generics, of, ty, items } Foreign { library, alone, items } Law { params, body } Test { body } MacroCall { path, tokens }
+        Service { generics, items } Impl { generics, of, ty, items } Foreign { library, alone, items } Law { params, body } Test { params, requires, body } MacroCall { path, tokens }
     }
     PatKind { Error Wild } { Lit(a) Tuple(a) Path(a) Or(a) } {
         Bind { name, mode, sub } Range { lo, hi, inclusive } Seq { before, rest, after } TupleVariant { path, pats } Record { path, fields, rest } MacroCall { path, tokens }

@@ -148,7 +148,11 @@ impl Resolver {
                 self.parameters(self.tree.params.of(params))
                 self.expr(body)
             }
-            Test { body } => self.expr(body)
+            Test { params, conditions, body } => {
+                self.parameters(self.tree.params.of(params))
+                for e in self.tree.expr_lists.of(conditions) { self.expr(e) }
+                self.expr(body)
+            }
             Use(_) | MacroCall { .. } => {}
         }
         self.locals.clear()

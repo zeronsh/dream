@@ -487,6 +487,9 @@ pub fn thread_ptr() -> ptr<usize>
 @intrinsic("watch_table")
 pub fn watch_table() -> ptr<usize>
 
+@intrinsic("cover_table")
+pub fn cover_table() -> ptr<usize>
+
 @intrinsic("switch_stack")
 pub fn switch_stack(save: ptr<usize>, to: usize, arg: usize) -> usize
     requires agreed()

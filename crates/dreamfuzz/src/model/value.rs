@@ -89,6 +89,13 @@ impl Value {
     }
 }
 
+fn is_invisible(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x7f..=0x9f | 0xad | 0x61c | 0x115f | 0x1160 | 0x180e | 0x200b..=0x200f | 0x2028..=0x202e | 0x2060..=0x206f | 0x3164 | 0xe000..=0xf8ff | 0xfe00..=0xfe0f | 0xfeff | 0xfff0..=0xfffb | 0xe0000..
+    )
+}
+
 fn escaped(out: &mut String, c: char, delimiter: char) {
     match c {
         '\n' => out.push_str("\\n"),
@@ -100,7 +107,7 @@ fn escaped(out: &mut String, c: char, delimiter: char) {
             out.push('\\');
             out.push(c);
         }
-        _ if c < ' ' || c == '\u{7f}' => {
+        _ if c < ' ' || is_invisible(c) => {
             let _ = write!(out, "\\u{{{:x}}}", c as u32);
         }
         _ => out.push(c),

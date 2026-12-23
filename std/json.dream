@@ -799,7 +799,8 @@ fn number_at(b: [u8], at: usize) -> Number
         if i < b.len && (b[i] == b'+' || b[i] == b'-') { i += 1 }
         let (e, end) = digits(b, i, 0)
         if end == i { fail BadNumber { at } }
-        n.exponent += if minus { -(e as i64) } else { e as i64 }
+        let e = if end - i <= 9 { e as i64 } else { 0 }
+        n.exponent += if minus { -e } else { e }
         n.exact = n.exact && end - i <= 9
         n.whole = false
         n.end = end
@@ -1863,4 +1864,19 @@ test "what is skipped may be longer than a window" {
     }
     let deep = "{"[".repeat(400)}{"]".repeat(400)}"
     expect parse<Pick>("\{\"x\":{deep},\"id\":1,\"name\":\"a\",\"y\":{deep}\}")?.id == 1
+}
+
+test "exponents of any length" {
+    for text in [
+        "0.0e9223372036854775808",
+        "1.5e-9223372036854775809",
+        "1.5e99999999999999999999",
+        "12e9999999999"
+    ] {
+        let sure = try parse<f64>(text)
+        let value = try parse<Value>(text)
+        expect (sure is Ok(_)) == (value is Ok(_))
+    }
+    expect parse<f64>("0.0e9223372036854775808")? == 0.0 &&
+        parse<f64>("1.5e-9223372036854775809")? == 0.0
 }

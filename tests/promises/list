@@ -9,9 +9,22 @@ address std.c.CStr.place by tests/foreign/zlib.dream
 address std.c.Function.place by tests/foreign/conventions.dream
 address std.c.Library.place by tests/foreign/loaded_at_run_time.dream
 address std.crew.Errand.request by std/crew.dream
+address std.dice.State.next by std/dice.dream
 address std.fakenet.World.boxes by std/fakenet.dream
 address std.fakenet.World.doors by std/fakenet.dream
 address std.fakenet.World.pipes by std/fakenet.dream
+address std.fuzz.Coverage.at by std/fuzz.dream
+address std.fuzz.Entry.at by std/fuzz.dream
+address std.fuzz.Shared.index by std/fuzz.dream
+address std.fuzz.Shared.log by std/fuzz.dream
+address std.fuzz.Shared.met by std/fuzz.dream
+address std.fuzz.Shared.seen by std/fuzz.dream
+address std.fuzz.Shared.slots by std/fuzz.dream
+address std.fuzz.Shared.table by std/fuzz.dream
+address std.fuzz.Worker.cover by std/fuzz.dream
+address std.fuzz.Worker.goal by std/fuzz.dream
+address std.fuzz.Worker.scratch by std/fuzz.dream
+address std.fuzz.Worker.shared by std/fuzz.dream
 address std.http.Block.at by std/http.dream
 address std.io.OsOut.buffer by std/io.dream
 address std.io.OsOut.used by std/io.dream
@@ -41,6 +54,7 @@ address std.roster.Roster.slots by std/roster.dream
 address std.roster.Span.free by std/roster.dream
 address std.sys.Launch.files by std/process.dream
 address std.sys.Launch.programs by std/process.dream
+address std.tape.Tape.words by std/tape.dream
 address std.task.Apart.start by std/task.dream
 address std.task.Fiber.home by std/task.dream
 address std.task.Fiber.kept by std/task.dream
@@ -76,6 +90,8 @@ address std.walk.Worker.shared by std/walk.dream
 address std.windows.Place.attributes by std/windows.dream
 address std.windows.Start.programs by std/windows.dream
 callback std.c.Callback<T>.lend by tests/foreign/expat.dream
+callback std.fuzz.run by std/fuzz.dream
+callback std.sim.until_the_end by std/sim.dream
 callback std.task.Io.both by std/task.dream
 callback std.task.Io.each by tests/run/promises/linear_values_come_out_once.dream
 callback std.task.Io.race by std/task.dream
@@ -187,6 +203,7 @@ hidden_type std.actor.Actors.A by tests/fail/an_actor_outside_its_host.dream
 hidden_type std.actor.One.A by tests/fail/an_actor_outside_its_host.dream
 hidden_type std.task.Task.E by tests/run/promises/linear_values_come_out_once.dream
 hidden_type std.task.Task.T by tests/run/promises/linear_values_come_out_once.dream
+keeps std.fuzz.run by std/fuzz.dream
 keeps std.task.Io.spawn by tests/run/promises/linear_values_come_out_once.dream, tests/run/closures_inside_closures.dream
 keeps std.task.Tasks<E>.spawn by std/task.dream
 keeps std.thread.Threads<E>.start by tests/std/threads_and_locks.dream
@@ -307,7 +324,6 @@ sealed std.roster.Roster by std/roster.dream
 sealed std.shared.Shared by std/shared.dream
 sealed std.signal.Watched by std/signal.dream
 sealed std.sim.World by tests/std/sim.dream
-sealed std.sim.World by tests/std/sim.dream
 sealed std.space.SystemPath by std/space.dream
 sealed std.string.String by tests/fail/bytes_of_a_string_are_not_changed.dream
 sealed std.sync.Atomic by std/sync.dream
@@ -315,6 +331,7 @@ sealed std.sync.Atomics by tests/run/atomic_orders.dream, tests/fail/atomic_cell
 sealed std.sync.Confined by std/sync.dream
 sealed std.sys.Launch by std/process.dream
 sealed std.systemlog.OsSystemLog by std/systemlog.dream
+sealed std.tape.Tape by std/fuzz.dream, std/tape.dream
 sealed std.task.Apart by std/task.dream
 sealed std.task.Channel by tests/run/buffers_through_channels.dream
 sealed std.task.Io by std/task.dream

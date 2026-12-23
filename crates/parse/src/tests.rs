@@ -255,7 +255,7 @@ fn lazy_bodies_match_eager_ones() {
                 skipped += 1;
                 let b = crate::parse_body(&lazy, l);
                 assert!(b.diags.is_empty());
-                let (ItemKind::Fn(FnDecl { body, .. }) | ItemKind::Test { body }) = eager.items[e].kind else { panic!() };
+                let (ItemKind::Fn(FnDecl { body, .. }) | ItemKind::Test { body, .. }) = eager.items[e].kind else { panic!() };
                 assert_eq!(b.ast.exprs[b.root].span, eager.exprs[body].span);
             }
         }

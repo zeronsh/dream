@@ -1,6 +1,6 @@
 use dream_base::{Symbol, sym};
 
-pub const FOR_ALL: [Symbol; 14] = [sym::LENDS, sym::PACKED, sym::OPTIONAL, sym::SYMBOL, sym::ORDERED, sym::ALIGN, sym::SAMPLED, sym::INLINE, sym::COLD, sym::NOINLINE, sym::PARALLEL, sym::OVERLAPPING, sym::KEEPS, sym::CHECKED];
+pub const FOR_ALL: [Symbol; 15] = [sym::LENDS, sym::PACKED, sym::OPTIONAL, sym::SYMBOL, sym::ORDERED, sym::ALIGN, sym::SAMPLED, sym::CASE, sym::INLINE, sym::COLD, sym::NOINLINE, sym::PARALLEL, sym::OVERLAPPING, sym::KEEPS, sym::CHECKED];
 pub const FOR_STD: [Symbol; 11] = [sym::RAW, sym::SHARED, sym::INTRINSIC, sym::LANG, sym::ROOT, sym::NATIVE, sym::INTERNAL, sym::SEALED, sym::MOVES, sym::NEVER_LOSES, sym::EMPTIES];
 
 pub const FOR_TRUSTED: [Symbol; 3] = [sym::SEALED, sym::SHARED, sym::EMPTIES];

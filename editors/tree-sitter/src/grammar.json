@@ -1211,15 +1211,40 @@
     },
     "test_declaration": {
       "type": "PREC_RIGHT",
-      "value": 2,
+      "value": -3,
       "content": {
         "type": "SEQ",
         "members": [
-          { "type": "STRING", "value": "test" },
           {
-            "type": "FIELD",
-            "name": "name",
-            "content": { "type": "SYMBOL", "name": "string" }
+            "type": "PREC",
+            "value": 3,
+            "content": {
+              "type": "SEQ",
+              "members": [
+                { "type": "STRING", "value": "test" },
+                {
+                  "type": "FIELD",
+                  "name": "name",
+                  "content": { "type": "SYMBOL", "name": "string" }
+                }
+              ]
+            }
+          },
+          {
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "SEQ",
+                "members": [
+                  { "type": "SYMBOL", "name": "parenthesized" },
+                  {
+                    "type": "REPEAT",
+                    "content": { "type": "SYMBOL", "name": "_head" }
+                  }
+                ]
+              },
+              { "type": "BLANK" }
+            ]
           },
           {
             "type": "CHOICE",

@@ -121,7 +121,7 @@ pub fn grammar() -> Json {
         ("_bound", choice([symbols(&["_name", "number", "parenthesized", "bracketed", "view_type", "_repeated"]), vec![alias(sym("type_parameters"), "type_arguments")], one_of(&["const", "fn", ":", ",", ".", "->"]), ["+", "="].map(|o| alias(text(o), "operator")).to_vec()].concat())),
         ("_repeated", seq(vec![text("$"), choice(one_of(&["for", "if"])), repeat(sym("_head")), sym("block")])),
         ("law_declaration", right(2, seq(vec![text("law"), field("name", sym("identifier")), block()]))),
-        ("test_declaration", right(2, seq(vec![text("test"), field("name", sym("string")), optional(block())]))),
+        ("test_declaration", right(-3, seq(vec![prec(3, seq(vec![text("test"), field("name", sym("string"))])), optional(seq(vec![sym("parenthesized"), repeat(sym("_head"))])), optional(block())]))),
         ("use_declaration", right(2, seq(vec![text("use"), field("path", sym("path")), optional(seq(vec![text("as"), field("name", name())]))]))),
         ("path", right(2, seq(vec![name(), repeat(seq(vec![text("."), name()])), optional(seq(vec![text("."), sym("block")]))]))),
         ("quantified", prec(2, seq(vec![text("any"), field("name", sym("identifier"))]))),

@@ -3,7 +3,7 @@ use std.intrinsics.{
     slice_ptr, on_arm, on_libc, on_macos, on_windows, stack_need, switch_stack, thread_ptr, unlikely
 }
 use std.cells.close_cells
-use std.dice.roll_at
+use std.dice.{has_order_at, next_number_at, order_at, rank_of, roll_at}
 use std.os.IoError
 use std.crew.{
     Errand, HEARS_BELL, Slip, bell_of, break_off, close_inbox, errand_at, falls_asleep, has_bell,
@@ -362,8 +362,25 @@ impl Loop {
         }
         self.expire()
     }
+    fn pick_by_rank(mut self) -> usize {
+        let order = order_at(self.dice)
+        var (best, highest) = (0usize, 0u64)
+        for q in [self.ready.first, self.later.first] {
+            var at = q
+            while at != 0 {
+                let number = addr_of(fiber_at(at).place().synced)
+                if number.load() == 0 { number.store(next_number_at(self.dice)) }
+                let rank = if order == 0 { 0 } else { rank_of(number.load(), order) }
+                if best == 0 || rank > highest { (best, highest) = (at, rank) }
+                at = fiber_at(at).peek().next
+            }
+        }
+        unlink(best)
+        best
+    }
     @noinline
     fn pick(mut self) -> usize {
+        if has_order_at(self.dice) { return self.pick_by_rank() }
         var count = 0u64
         for q in [self.ready.first, self.later.first] {
             var at = q

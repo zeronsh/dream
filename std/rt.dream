@@ -212,6 +212,39 @@ fn wanted_processors() -> usize {
     0
 }
 
+fn is_set(name: str) -> bool {
+    let block = env_block()
+    var i = 0usize
+    while block.add(i).load() != 0 {
+        if c_str(block.add(i).load()).strip_prefix(name) is Some(_) { return true }
+        i += 1
+    }
+    false
+}
+
+@internal
+pub fn wants_json() -> bool { is_set("DREAM_JSON=") }
+
+@internal
+pub fn write_json(name: str, text: str) {
+    write_all(1, "\"{name}\":\"")
+    let bytes = text.bytes()
+    var from = 0usize
+    for i in 0..bytes.len {
+        let b = bytes[i]
+        if b >= 32 && b != b'"' && b != b'\\' { continue }
+        write_all(1, str_from_bytes(bytes[from..i]))
+        if b < 32 {
+            write_all(1, "\\u{b:04x}")
+        } else {
+            write_all(1, if b == b'"' { "\\\"" } else { "\\\\" })
+        }
+        from = i + 1
+    }
+    write_all(1, str_from_bytes(bytes[from..]))
+    write_all(1, "\"")
+}
+
 pub fn cpu_count() -> usize {
     if on_macos() || on_windows() {
         let wanted = wanted_processors()
@@ -239,14 +272,19 @@ fn new_log() -> usize {
     if file < 0 { 2 } else { file as usize }
 }
 
-fn show_output(file: usize, from: usize, to: usize) {
+fn show_output(file: usize, from: usize, to: usize, json: bool) {
     if file == 2 || to <= from { return }
     let at = sys.map_file(file, to)
     if sys.failed(at) { return }
     let shown = min(to - from, MOST_TEST_OUTPUT)
     let text = str_from_bytes(slice_from_raw(int_to_ptr<u8>(at as usize + from), shown))
-    write_err(text)
-    if shown < to - from { write_err("\n.. {to - from - shown} more bytes\n") }
+    if json {
+        write_all(1, ",")
+        write_json("output", text)
+    } else {
+        write_err(text)
+    }
+    if !json && shown < to - from { write_err("\n.. {to - from - shown} more bytes\n") }
     unmap_memory(at as usize, to)
 }
 
@@ -324,7 +362,8 @@ pub fn run_tests(names: [str], run: fn(usize)) -> never {
         (sys.map_shared(bytes), 0)
     }
     let all = tests_at(shared as usize, names)
-    let workers = min(min(cpu_count(), names.len), MOST_TEST_WORKERS)
+    let most = if is_set("DREAM_FUZZ=") { 1 } else { MOST_TEST_WORKERS }
+    let workers = min(min(cpu_count(), names.len), most)
     var children = [0isize; MOST_TEST_WORKERS]
     var logs = [2usize; MOST_TEST_WORKERS]
     for w in 0..workers {
@@ -368,21 +407,29 @@ pub fn run_tests(names: [str], run: fn(usize)) -> never {
     }
     var failed = 0usize
     var passed = 0usize
+    let json = wants_json()
     for i in 0..names.len {
         let state = all.status.add(i).load()
         if state == TEST_PASSED { passed += 1 }
-        if state == TEST_LEFT_OUT || state == TEST_PASSED { continue }
-        failed += 1
-        write_err("FAILED {names[i]}\n")
-        let place = all.logs.add(i * 3)
-        show_output(place.load(), place.add(1).load(), place.add(2).load())
+        if json && state != TEST_LEFT_OUT {
+            write_all(1, "\{")
+            write_json("test", names[i])
+            write_all(1, ",\"passed\":{state == TEST_PASSED}")
+        }
+        if state != TEST_LEFT_OUT && state != TEST_PASSED {
+            failed += 1
+            if !json { write_err("FAILED {names[i]}\n") }
+            let place = all.logs.add(i * 3)
+            show_output(place.load(), place.add(1).load(), place.add(2).load(), json)
+        }
+        if json && state != TEST_LEFT_OUT { write_all(1, "\}\n") }
     }
     if passed + failed == 0 && names.len > 0 {
         write_err("no test has this in its name; there are:\n")
         for name in names { write_err("  {name}\n") }
         exit(1)
     }
-    write_err("{passed} passed, {failed} failed\n")
+    if !json { write_err("{passed} passed, {failed} failed\n") }
     exit(if failed == 0 { 0 } else { 1 })
 }
 

@@ -1,11 +1,12 @@
-use std.derive.rebuild
+use std.derive.{rebuild, variant_pattern}
 use std.intrinsics.{addr_of_mut, int_to_ptr, mul_wide, on_windows, slice_ptr, str_bytes, thread_ptr}
-use std.macros.{Code, MacroError, Parser, Tokens, Type}
+use std.macros.{Code, Field, MacroError, Parser, Tokens, Type}
 use std.map.{Map, Set}
 use std.rand.{Rand, Random}
 use std.rt.{exit, write_err}
 use std.sys
 use std.windows
+use std.tape.{Taken, take_below, take_bytes, take_chance, take_number, take_text, tape_address}
 
 const TEST_WORD: usize = 9
 const HEADER: usize = 16
@@ -41,11 +42,42 @@ const CRASHED: usize = 0x5341_4d50_4c45_0007
 pub trait Sample {
     fn sample(size: usize) -> Self
         needs Alloc, Rand
+    fn sample_many(size: usize) -> Vec<Self>
+        needs Alloc, Rand
+    {
+        var all: Vec<Self> = []
+        if size == 0 { return all }
+        if tape_address() != 0 {
+            while take_chance(MORE) { all.push(Self.sample(size / 3)) }
+            return all
+        }
+        let often = Rand.below(size as u64 + 1) + 1
+        while Rand.below(often) != 0 { all.push(Self.sample(size / 3)) }
+        all
+    }
+    fn write_code(self, mut out: String)
+        needs Alloc
+    {
+        out.push_str("_")
+    }
+    fn write_many(items: [Self], mut out: String)
+        needs Alloc
+    {
+        out.push_str("[")
+        for (i, x) in items.iter().enumerate() {
+            if i > 0 { out.push_str(", ") }
+            x.write_code(mut out)
+        }
+        out.push_str("]")
+    }
 }
 
-fn number(bits: u32) -> u64
+const MORE: f64 = 0.8
+
+fn number(bits: u32, signed: bool) -> u64
     needs Rand
 {
+    if tape_address() != 0 { return take_number(bits, signed) }
     let wanted = Rand.below(bits as u64 + 1) as u32
     let raw = Rand.next()
     if wanted == 0 { 0 } else { raw >> (64 - min(wanted, 64)) }
@@ -65,8 +97,30 @@ macro whole_numbers(input: Tokens) -> Code
                 fn sample(size: usize) -> $t
                     needs Alloc, Rand
                 {
-                    let n = number($bits)
+                    let n = number($bits, $signed)
                     $if signed { (n >> 1) as $t ^ -((n & 1) as $t) } else { n as $t }
+                }
+                $if t.text == "u8" {
+                    fn sample_many(size: usize) -> Vec<u8>
+                        needs Alloc, Rand
+                    {
+                        if tape_address() != 0 { return take_bytes().to_vec() }
+                        var all: Vec<u8> = []
+                        if size == 0 { return all }
+                        let often = Rand.below(size as u64 + 1) + 1
+                        while Rand.below(often) != 0 { all.push(u8.sample(size / 3)) }
+                        all
+                    }
+                    fn write_many(items: [u8], mut out: String)
+                        needs Alloc
+                    {
+                        write_bytes(items, mut out)
+                    }
+                }
+                fn write_code(self, mut out: String)
+                    needs Alloc
+                {
+                    out.push_str("{self}")
                 }
             }
         })
@@ -85,6 +139,11 @@ impl Sample for bool {
     {
         Rand.below(2) == 1
     }
+    fn write_code(self, mut out: String)
+        needs Alloc
+    {
+        out.push_str("{self}")
+    }
 }
 
 impl Sample for () {
@@ -93,17 +152,31 @@ impl Sample for () {
     {
         ()
     }
+    fn write_code(self, mut out: String)
+        needs Alloc
+    {
+        out.push_str("()")
+    }
 }
 
 impl Sample for char {
     fn sample(size: usize) -> char
         needs Alloc, Rand
     {
+        if tape_address() != 0 {
+            let n = take_number(21, false) as u32
+            return char.from_u32(n).or((b'a' + (n % 26) as u8) as char)
+        }
         const LIKELY: str = "a0 bA_-/.,\"\\\n\t\0é€😀"
         let n = Rand.below(64)
         if n < 32 { return (b'a' + (n % 26) as u8) as char }
         if n < 56 { return LIKELY.chars().nth((n - 32) as usize).or('a') }
-        char.from_u32(number(21) as u32).or('b')
+        char.from_u32(number(21, false) as u32).or('b')
+    }
+    fn write_code(self, mut out: String)
+        needs Alloc
+    {
+        out.push_str("{self:?}")
     }
 }
 
@@ -114,11 +187,24 @@ impl Sample for f64 {
         const SPECIAL: [f64; 8] = [
             -0.0, 0.5, f64.INFINITY, -f64.INFINITY, f64.NAN, f64.MAX, 5e-324, 0.1
         ]
+        if tape_address() != 0 {
+            if take_below(2) == 0 { return i32.sample(size) as f64 }
+            return f64.from_bits(take_number(64, false))
+        }
         let kind = Rand.below(8)
         if kind < 4 { return i16.sample(size) as f64 }
         if kind == 4 { return SPECIAL[Rand.below(8) as usize] }
         if kind == 5 { return i64.sample(size) as f64 / 1024.0 }
         f64.from_bits(Rand.next())
+    }
+    fn write_code(self, mut out: String)
+        needs Alloc
+    {
+        if self.is_finite() {
+            out.push_str("{self:?}")
+        } else {
+            out.push_str("f64.from_bits(0x{self.to_bits():x})")
+        }
     }
 }
 
@@ -126,7 +212,16 @@ impl Sample for f32 {
     fn sample(size: usize) -> f32
         needs Alloc, Rand
     {
+        if tape_address() != 0 {
+            if take_below(2) == 0 { return i16.sample(size) as f32 }
+            return f32.from_bits(take_number(32, false) as u32)
+        }
         f64.sample(size) as f32
+    }
+    fn write_code(self, mut out: String)
+        needs Alloc
+    {
+        out.push_str("f32.from_bits(0x{self.to_bits():x})")
     }
 }
 
@@ -134,7 +229,22 @@ impl<T: Sample> Sample for Option<T> {
     fn sample(size: usize) -> Option<T>
         needs Alloc, Rand
     {
+        if tape_address() != 0 {
+            return if take_below(2) == 0 { None } else { Some(T.sample(size)) }
+        }
         if Rand.below(4) == 0 { None } else { Some(T.sample(size)) }
+    }
+    fn write_code(self, mut out: String)
+        needs Alloc
+    {
+        match self {
+            None => out.push_str("None")
+            Some(x) => {
+                out.push_str("Some(")
+                x.write_code(mut out)
+                out.push_str(")")
+            }
+        }
     }
 }
 
@@ -142,11 +252,12 @@ impl<T: Sample> Sample for Vec<T> {
     fn sample(size: usize) -> Vec<T>
         needs Alloc, Rand
     {
-        var all: Vec<T> = []
-        if size == 0 { return all }
-        let often = Rand.below(size as u64 + 1) + 1
-        while Rand.below(often) != 0 { all.push(T.sample(size / 3)) }
-        all
+        T.sample_many(size)
+    }
+    fn write_code(self, mut out: String)
+        needs Alloc
+    {
+        T.write_many(self[..], mut out)
     }
 }
 
@@ -157,15 +268,27 @@ impl<T: Sample, const N: usize> Sample for [T; N] {
         let all = (0..N).iter().map(|_| T.sample(size)).collect()
         int_to_ptr<[T; N]>(slice_ptr(all.leak()).address()).load()
     }
+    fn write_code(self, mut out: String)
+        needs Alloc
+    {
+        T.write_many(self[..], mut out)
+    }
 }
 
 impl Sample for String {
     fn sample(size: usize) -> String
         needs Alloc, Rand
     {
+        if tape_address() != 0 { return take_text().to_string() }
         var text = String.new()
         for c in Vec<char>.sample(size) { text.push(c) }
         text
+    }
+    fn write_code(self, mut out: String)
+        needs Alloc
+    {
+        write_text(self, mut out)
+        out.push_str(".to_string()")
     }
 }
 
@@ -175,6 +298,15 @@ impl<A: Sample, B: Sample> Sample for (A, B) {
     {
         (A.sample(size), B.sample(size))
     }
+    fn write_code(self, mut out: String)
+        needs Alloc
+    {
+        out.push_str("(")
+        self.0.write_code(mut out)
+        out.push_str(", ")
+        self.1.write_code(mut out)
+        out.push_str(")")
+    }
 }
 
 impl<A: Sample, B: Sample, C: Sample> Sample for (A, B, C) {
@@ -182,6 +314,17 @@ impl<A: Sample, B: Sample, C: Sample> Sample for (A, B, C) {
         needs Alloc, Rand
     {
         (A.sample(size), B.sample(size), C.sample(size))
+    }
+    fn write_code(self, mut out: String)
+        needs Alloc
+    {
+        out.push_str("(")
+        self.0.write_code(mut out)
+        out.push_str(", ")
+        self.1.write_code(mut out)
+        out.push_str(", ")
+        self.2.write_code(mut out)
+        out.push_str(")")
     }
 }
 
@@ -191,6 +334,71 @@ impl<A: Sample, B: Sample, C: Sample, D: Sample> Sample for (A, B, C, D) {
     {
         (A.sample(size), B.sample(size), C.sample(size), D.sample(size))
     }
+    fn write_code(self, mut out: String)
+        needs Alloc
+    {
+        out.push_str("(")
+        self.0.write_code(mut out)
+        out.push_str(", ")
+        self.1.write_code(mut out)
+        out.push_str(", ")
+        self.2.write_code(mut out)
+        out.push_str(", ")
+        self.3.write_code(mut out)
+        out.push_str(")")
+    }
+}
+
+fn write_bytes(items: [u8], mut out: String)
+    needs Alloc
+{
+    let readable = items.iter().filter(|b| b >= 32 && b < 127 || b == b'\n').count()
+    if readable * 3 < items.len || items.len == 0 {
+        out.push_str("[")
+        for (i, b) in items.iter().enumerate() {
+            if i > 0 { out.push_str(", ") }
+            out.push_str("{b}")
+        }
+        out.push_str("]")
+        return
+    }
+    out.push_str("b\"")
+    for b in items {
+        match b {
+            b'\n' => out.push_str("\\n")
+            b'"' => out.push_str("\\\"")
+            b'\\' => out.push_str("\\\\")
+            32..127 => out.push(b as char)
+            _ => out.push_str("\\x{b:02x}")
+        }
+    }
+    out.push_str("\"")
+}
+
+@internal
+pub fn write_text(text: str, mut out: String)
+    needs Alloc
+{
+    out.push_str("{text:?}")
+}
+
+comptime fn write_fields(name: str, fields: [Field], value: fn(Field) -> Code) -> Code {
+    if fields.len == 0 { return quote { out.push_str($(Code.str(name))) } }
+    let tuple = fields[0].name == "0"
+    quote {
+        $for f in fields {
+            out.push_str($(Code.str(if f.index > 0 { ", " } else if tuple { "{name}(" } else { "{name} \{ " })))
+            $if !tuple { out.push_str($(Code.str("{f.name}: "))) }
+            $(value(f)).write_code(mut out)
+        }
+        out.push_str($(Code.str(if tuple { ")" } else { " \}" })))
+    }
+}
+
+pub fn sample_as<T: Sample>(size: usize) -> T
+    needs Alloc, Rand
+{
+    T.sample(size)
 }
 
 pub comptime fn derive_sample(t: Type) -> Code {
@@ -203,7 +411,18 @@ pub comptime fn derive_sample(t: Type) -> Code {
                     match Rand.below($(t.variants.len)) {
                         $for v in t.variants {
                             $(if v.index + 1 == t.variants.len { quote { _ } } else { quote { $(v.index) } }) =>
-                                $(rebuild(t, v, v.fields.iter().map(|f| quote { $(f.ty).sample(size) }).collect()))
+                                $(rebuild(t, v, v.fields.iter().map(|f| quote { sample_as<$(f.ty)>(size) }).collect()))
+                        }
+                    }
+                }
+                fn write_code(self, mut out: String)
+                    needs Alloc
+                {
+                    match self {
+                        $for v in t.variants {
+                            $(variant_pattern(v, "a")) => {
+                                $(write_fields("{t.name}.{v.name}", v.fields, |f| Code.ident("a{f.index}")))
+                            }
                         }
                     }
                 }
@@ -215,7 +434,12 @@ pub comptime fn derive_sample(t: Type) -> Code {
             fn sample(size: usize) -> $t
                 needs Alloc, Rand
             {
-                $t { $for f in t.fields { $(Code.ident(f.name)): $(f.ty).sample(size), } }
+                $t { $for f in t.fields { $(Code.ident(f.name)): sample_as<$(f.ty)>(size), } }
+            }
+            fn write_code(self, mut out: String)
+                needs Alloc
+            {
+                $(write_fields(t.name, t.fields, |f| quote { self.$(Code.ident(f.name)) }))
             }
         }
     }

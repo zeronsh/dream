@@ -108,7 +108,7 @@ pub struct Body {
 pub fn is_unparsed(item: &Item) -> bool {
     match item.kind {
         ItemKind::Fn(f) => f.body.is_none() && !f.body_tokens.is_empty(),
-        ItemKind::Test { body } => body.is_none(),
+        ItemKind::Test { body, .. } => body.is_none(),
         _ => false,
     }
 }
@@ -142,7 +142,7 @@ pub fn parse_body_in_place(ast: &mut Ast, item: ItemId) -> Vec<Diag> {
     ast.tokens = tokens;
     match &mut ast.items[item].kind {
         ItemKind::Fn(f) => f.body = root,
-        ItemKind::Test { body } => *body = root,
+        ItemKind::Test { body, .. } => *body = root,
         _ => {}
     }
     diags

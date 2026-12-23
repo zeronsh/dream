@@ -275,6 +275,9 @@ pub fn imports(ast: &Ast, items: &[ItemId]) -> Vec<Vec<&'static str>> {
     if ast.speaks_c {
         paths.push(vec!["std", "c"]);
     }
+    if items.iter().any(|i| matches!(ast.items[*i].kind, ItemKind::Test { params, .. } if !params.is_empty())) {
+        paths.push(vec!["std", "fuzz"]);
+    }
     for item in items {
         if let ItemKind::Use(tree) = &ast.items[*item].kind {
             use_path(ast, tree, &mut vec![], &mut paths);

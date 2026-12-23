@@ -172,7 +172,7 @@ pub enum ItemKind {
     Impl { generics: Generics, of: TyId, ty: TyId, items: List<ItemId> },
     Foreign { library: Symbol, alone: bool, items: List<ItemId> },
     Law { params: List<Param>, body: ExprId },
-    Test { body: ExprId },
+    Test { params: List<Param>, requires: List<ExprId>, body: ExprId },
     Use(UseTree),
     MacroCall { path: Path, tokens: TokenRange },
 }

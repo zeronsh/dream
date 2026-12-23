@@ -426,6 +426,16 @@ impl Debug for str {
     }
 }
 
+@cold
+fn is_invisible(c: u32) -> bool {
+    match c {
+        0x7f..=0x9f | 0xad | 0x61c | 0x115f | 0x1160 | 0x180e => true
+        0x200b..=0x200f | 0x2028..=0x202e | 0x2060..=0x206f | 0x3164 => true
+        0xe000..=0xf8ff | 0xfe00..=0xfe0f | 0xfeff | 0xfff0..=0xfffb => true
+        _ => c >= 0xe0000
+    }
+}
+
 fn write_escaped(mut out: Fmt, c: char, delimiter: char) {
     match c {
         '\n' => out.write("\\n")
@@ -434,7 +444,7 @@ fn write_escaped(mut out: Fmt, c: char, delimiter: char) {
         '\0' => out.write("\\0")
         '\\' => out.write("\\\\")
         _ if c == delimiter => { out.byte(b'\\'); out.char(c) }
-        _ if c < ' ' || c == '\u{7f}' => {
+        _ if c < ' ' || c >= '\u{7f}' && is_invisible(c as u32) => {
             out.write("\\u\{")
             write_radix(mut out, c as u64, 4, b'a')
             out.write("\}")
@@ -721,6 +731,8 @@ test "nested interpolation" {
 }
 
 test "debug" {
+    expect "{"a\u{85}é\u{200b}😀\u{7f}\u{feff}":?}" ==
+        "\"a\\u\{85\}é\\u\{200b\}😀\\u\{7f\}\\u\{feff\}\""
     expect "{"a\"\n":?} {'x':?} {[1, 2]:?} {(1, "b"):?} {Some(3):?}" ==
         "\"a\\\"\\n\" 'x' [1, 2] (1, \"b\") Some(3)"
 }

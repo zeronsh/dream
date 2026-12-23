@@ -412,6 +412,17 @@ impl Planner<'_> {
             }
             ItemKind::Const { value, .. } => self.assign(value),
             ItemKind::Use(tree) => self.import(&tree),
+            ItemKind::Test { params, body, .. } if !params.is_empty() => {
+                let open = name + 1;
+                let group = self.bracket(Kind::List, open);
+                for p in &ast.params[params] {
+                    let at = self.element(p.name.span.lo);
+                    self.own(at, group);
+                }
+                let close = self.toks.all[open].close_index();
+                let body = self.first_of(body);
+                self.head(after_attrs, close + 1, body, Body::AtEnd);
+            }
             ItemKind::Test { .. } | ItemKind::TypeAlias { .. } | ItemKind::MacroCall { .. } | ItemKind::Error => {}
         }
     }

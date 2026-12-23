@@ -5,6 +5,7 @@ use std.json.Json
 use std.net.Net
 use std.os.{File, IoError}
 use std.path.parent
+use std.sim
 use std.task.{Cancelled, Channel, SendError}
 use std.time.{Duration, Instant, micros, millis}
 
@@ -315,6 +316,15 @@ impl Replica {
         self.put(self.log.len, Entry { term: self.term, number, text: text.to_string() })
         for i in 0..self.nodes.len { self.send_entries(i) }
     }
+    fn show(self) {
+        let role = match self.role { Follower => 0, Candidate { .. } => 1, Leader { .. } => 2 }
+        sim.saw(self.me, role, [
+            self.term,
+            self.last_term(),
+            self.log.len as u64,
+            self.confirmed as u64
+        ])
+    }
     pub fn apply(mut self, out: Channel<Applied>)
         needs Alloc, Io
         fails SendError
@@ -393,6 +403,7 @@ pub fn run(me: usize, nodes: [Address], path: str, out: Channel<Applied>)
             None => node.time_is_up(Io.now())
         }
         node.save()?
+        node.show()
         node.apply(out)?
         node.answer()
         for letter in node.outbox { Net.send(post, letter.message.to_json().bytes(), letter.to)? }

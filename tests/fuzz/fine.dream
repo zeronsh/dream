@@ -1,0 +1,21 @@
+@case(b"\x00\xff", 0.5, [None, Some('a')], true)
+@case([1, 2, 3], -1.0, [], false)
+test "every kind of value"(data: [u8], x: f64, marks: Vec<Option<char>>, yes: bool) {
+    expect data.len + marks.len < 1000000
+    expect x != x + 1.0 || x.abs() > 1.0 || x.is_nan() || yes || !yes
+}
+
+test "parts that are changed or taken"(mut all: Vec<u16>, move other: Vec<u16>)
+    requires all.len < 100
+    requires other.len < 100
+{
+    let n = all.len + other.len
+    all.extend(other)
+    all.sort()
+    expect all.len == n
+    for i in 1..all.len { expect all[i - 1] <= all[i] }
+}
+
+test "plain" {
+    expect 1 + 1 == 2
+}

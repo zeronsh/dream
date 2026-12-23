@@ -21,6 +21,7 @@ pub enum Site {
     Item(ItemId),
     Derive(ItemId, ExprId),
     Sampled(ItemId, Span),
+    Fuzzed(ItemId),
     Attributes(ItemId),
 }
 impl Site {
@@ -30,17 +31,18 @@ impl Site {
             Site::Pat(p) => ast.pats[p].span,
             Site::Ty(t) => ast.tys[t].span,
             Site::Item(i) => ast.items[i].span,
+            Site::Fuzzed(i) => ast.items[i].name.span,
             Site::Sampled(_, s) => s,
             Site::Attributes(i) => ast.attrs[ast.items[i].attrs].iter().find(|a| !a.applied && !is_of_the_language(a.name.sym)).map_or(ast.items[i].span, |a| a.span),
         }
     }
     pub fn may_make_macros(self) -> bool {
-        matches!(self, Site::Item(_) | Site::Attributes(_))
+        matches!(self, Site::Item(_) | Site::Fuzzed(_) | Site::Attributes(_))
     }
     fn token(self, ast: &Ast) -> u32 {
         match (self, self.call(ast)) {
             (_, Some((_, tokens))) => tokens.start,
-            (Site::Derive(i, _) | Site::Sampled(i, _) | Site::Attributes(i) | Site::Item(i), _) => ast.items[i].tokens.start,
+            (Site::Derive(i, _) | Site::Sampled(i, _) | Site::Attributes(i) | Site::Item(i) | Site::Fuzzed(i), _) => ast.items[i].tokens.start,
             _ => 0,
         }
     }
@@ -62,7 +64,7 @@ impl Site {
                 ItemKind::MacroCall { path, tokens } => Some((path, tokens)),
                 _ => None,
             },
-            Site::Derive(..) | Site::Sampled(..) | Site::Attributes(_) => None,
+            Site::Derive(..) | Site::Sampled(..) | Site::Fuzzed(_) | Site::Attributes(_) => None,
         }
     }
 }
@@ -145,6 +147,9 @@ fn find_sites(ast: &Ast, from: &Sizes) -> Vec<Site> {
         if matches!(it.kind, ItemKind::MacroCall { .. }) {
             out.push(Site::Item(id));
         }
+        if matches!(it.kind, ItemKind::Test { params, .. } if !params.is_empty()) {
+            out.push(Site::Fuzzed(id));
+        }
         for a in &ast.attrs[it.attrs] {
             if a.name.sym == sym::DERIVE {
                 out.extend(ast.expr_lists[a.args].iter().map(|e| Site::Derive(id, *e)));
@@ -171,7 +176,7 @@ pub fn silence(ast: &mut Ast, site: Site) {
         Site::Expr(e) => ast.exprs[e].kind = ExprKind::Error,
         Site::Pat(p) => ast.pats[p].kind = PatKind::Error,
         Site::Ty(t) => ast.tys[t].kind = TyKind::Error,
-        Site::Item(i) => ast.items[i].kind = ItemKind::Error,
+        Site::Item(i) | Site::Fuzzed(i) => ast.items[i].kind = ItemKind::Error,
         Site::Attributes(i) => {
             let attrs = ast.items[i].attrs;
             ast.attrs.raw[attrs.start as usize..][..attrs.len as usize].iter_mut().for_each(|a| a.applied = true);
@@ -419,6 +424,12 @@ pub fn evaluate(ev: &mut Evaluator, state: &FileState, range: std::ops::Range<us
                 let tokens = TokenRange { start: name as u32, end: it.tokens.end };
                 (Symbol::intern("@sampled"), "`@sampled`".to_string(), ev.run_macro(*r, Value::Tokens(input(&old.tokens, tokens, it.span))))
             }
+            None if let Site::Fuzzed(item) = site => {
+                let of = Symbol::intern("fuzzed");
+                let Some(r) = world.module_named("std.fuzz").and_then(|m| world.module(m).items.get(&of)) else { continue };
+                let it = &old.items[item];
+                (Symbol::intern("a test with parameters"), "a test with parameters".to_string(), ev.run_macro(*r, Value::Tokens(input(&old.tokens, it.tokens, it.span))))
+            }
             None => {
                 if let Site::Attributes(item) = site {
                     let steps = &state.steps[&item];
@@ -654,7 +665,7 @@ impl Builder<'_, '_> {
                     self.again.push(m.site);
                 }
             }
-            Site::Item(i) => {
+            Site::Item(i) | Site::Fuzzed(i) => {
                 let Some(items) = self.parse(m, |p| p.root_items()) else { return };
                 self.items.insert(i, items);
             }
