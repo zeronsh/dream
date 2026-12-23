@@ -1,3 +1,4 @@
+import json
 import os
 import shutil
 import subprocess
@@ -15,7 +16,8 @@ def rustc(*args):
 
 
 def build(host, where, flag):
-    flags = f'target.{host}.rustflags=["{flag}"]'
+    without_places = [f"--remap-path-prefix={ROOT}=dream", f"--remap-path-prefix={Path.home()}=home"]
+    flags = f"target.{host}.rustflags={json.dumps([flag, *without_places])}"
     command = ["cargo", "build", "--release", "-p", "dream", "--bin", "dream", "--target", host, "--config", flags]
     subprocess.run([*command, "--target-dir", str(where)], cwd=ROOT, check=True)
     return where / host / "release" / "dream"
@@ -23,7 +25,7 @@ def build(host, where, flag):
 
 def train(compiler, profiles):
     programs = [*ROOT.glob("tests/run/*.dream"), *ROOT.glob("bench/programs/*.dream"), *ROOT.glob("examples/*/main.dream")]
-    env = {**os.environ, "LLVM_PROFILE_FILE": str(profiles / "%m.profraw")}
+    env = {**os.environ, "DREAM_WAITS_FOR_STD": "1", "LLVM_PROFILE_FILE": str(profiles / "%m.profraw")}
     with tempfile.TemporaryDirectory() as scratch:
         first = Path(scratch) / "first.dream"
         first.write_text("fn main() {}\n")
