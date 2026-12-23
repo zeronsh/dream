@@ -78,12 +78,34 @@ test "readers of a file that is replaced see the old one or the new one" {
         let path = "{root}/value"
         let (old, new) = (bytes_of(100000), bytes_of(70000))
         Fs.replace(path, old)?
-        let script = "for i in $(seq 200); do wc -c < \"$0\" || exit 1; done"
+        let miss = if on_windows() { ":" } else { "exit 1" }
+        let script = "for i in $(seq 200); do wc -c < \"$0\" 2>/dev/null || {miss}; done"
         let reader = Proc.start(["sh", "-c", script, path], out: Piped)?
         for i in 0..100 { Fs.replace(path, if i % 2 == 0 { new } else { old }) else { break } }
         let seen = try Fs.read_all(reader.out())
         expect Proc.wait(move reader)?.is_good()
         for line in seen?.lines() { expect ["100000", "70000"].contains(line.trim()) }
+    })?
+}
+
+test "a file that is replaced is there at every moment" {
+    provide Fs = OsFs {}
+    provide Io = TaskIo.new()
+    Fs.with_temporary_dir(|root| {
+        let path = "{root}/value"
+        let (old, new) = (bytes_of(5000), bytes_of(3000))
+        Fs.replace(path, old)?
+        let (_, others) = Io.both(
+            || {
+                for i in 0..300 { Fs.replace(path, if i % 2 == 0 { new } else { old })? }
+            },
+            || {
+                var others = 0
+                for _ in 0..2000 { if ![3000, 5000].contains(Fs.load(path)?.len) { others += 1 } }
+                others
+            }
+        )?
+        expect others == 0
     })?
 }
 

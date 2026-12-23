@@ -1342,6 +1342,28 @@ impl OsFs {
     }
 }
 
+const LARGE: u64 = 1 << 20
+
+fn pour_in_large_blocks(source: File, target: File) -> u64
+    fails IoError
+{
+    const ROOM: usize = 1 << 20
+    let extra = AT_ITS_PLACE
+    let room = map_memory(ROOM)
+    var copied = 0u64
+    defer unmap_memory(room, ROOM)
+    loop {
+        let n = run(Request { code: READ, fd: source.fd, at: room, len: ROOM, extra })?
+        if n == 0 { return copied }
+        var done = 0usize
+        while done < n {
+            let (at, len) = (room + done, n - done)
+            done += run(Request { code: WRITE, fd: target.fd, at, len, extra })?
+        }
+        copied += n as u64
+    }
+}
+
 fn pour(source: File, target: File, size: u64) -> u64
     fails IoError
 {
@@ -1363,6 +1385,7 @@ fn pour(source: File, target: File, size: u64) -> u64
         copied += done as u64
         if copied == size { return copied }
     }
+    if on_windows() && size > LARGE { return copied + pour_in_large_blocks(source, target)? }
     var block: Blank<u8, 65536> = Blank.new()
     loop {
         let n = Fs.read(source, mut block.spare())?
@@ -1743,7 +1766,7 @@ impl Fs for OsFs {
             code: DESCRIBE,
             fd: HERE,
             at: buffer.address(),
-            extra: stat.start().address()
+            extra: if on_windows() { 0 } else { stat.start().address() }
         }) == 0
     }
     fn info_raw(self, path: [u8]) -> Info
@@ -1845,6 +1868,7 @@ impl Fs for OsFs {
     fn size(self, file: File) -> u64
         fails IoError
     {
+        if on_windows() { return retrying(|| sys.size_of_open(file.fd as usize))? as u64 }
         var stat: Blank<u64, 18> = Blank.new()
         let into = stat.start().cast<[u64; 18]>()
         retrying(|| sys.describe_file(file.fd as usize, into.address()))?
@@ -2546,10 +2570,9 @@ fn value_of(entry: usize, name: [u8]) -> Option<usize> {
 impl Env for OsEnv {
     fn get(self, name: str) -> Option<str> {
         if on_windows() {
-            for (key, value) in self.all() {
-                if sys.is_same_variable(key, name) { return Some(value) }
-            }
-            return None
+            let (at, len) = sys.variable_on_windows(name)
+            if at == 0 { return None }
+            return Some(str_from_bytes(slice_from_raw(int_to_ptr<u8>(at), len)))
         }
         for b in name.bytes() { if b == b'=' || b == 0 { return None } }
         if name.is_empty() { return None }
@@ -3018,6 +3041,15 @@ test "all of the input" {
     expect In.read_all()? == "a\nb"
 }
 
+test "a recent time is close to now and never after it" {
+    provide Clock = OsClock {}
+    for _ in 0..1000 {
+        let recent = Clock.recent()
+        let now = Clock.now()
+        expect recent <= now && now.since(recent).as_secs() == 0
+    }
+}
+
 test "environment" {
     let fake = FakeEnv { entries: [("HOME", "/root"), ("EMPTY", "")] }
     expect fake.get("HOME") == Some("/root") &&
@@ -3028,6 +3060,10 @@ test "environment" {
         expect !name.is_empty() && (OsEnv {}).get(name) is Some(_) && value.len < 1 << 20
     }
     expect (OsEnv {}).get("NO=SUCH") is None
+    if on_windows() {
+        let env = OsEnv {}
+        expect env.get("pAtH").or("x") == env.get("PATH").or("") && env.get("PAT") is None
+    }
 }
 
 test "real paths" {

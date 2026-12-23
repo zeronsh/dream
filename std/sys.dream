@@ -579,7 +579,11 @@ pub fn clock(which: Clocks) -> (i64, u32) {
         return match which {
             Wall => windows.time()
             RecentWall => windows.recent_time()
-            Steady | RecentSteady => windows.steady_clock()
+            Steady => windows.steady_clock()
+            RecentSteady => {
+                let now = windows.recent_nanos()
+                ((now / 1_000_000_000) as i64, (now % 1_000_000_000) as u32)
+            }
         }
     }
     if on_macos() {
@@ -600,7 +604,8 @@ pub fn clock(which: Clocks) -> (i64, u32) {
 
 @inline
 pub fn nanos(which: Clocks) -> u64 {
-    if on_windows() && (which is Steady || which is RecentSteady) { return windows.steady_nanos() }
+    if on_windows() && which is Steady { return windows.steady_nanos() }
+    if on_windows() && which is RecentSteady { return windows.recent_nanos() }
     if on_macos() { return nanos_on_macos(which) }
     let (seconds, rest) = clock(which)
     seconds as u64 *% 1_000_000_000 +% rest as u64
@@ -1206,7 +1211,13 @@ pub fn describe_file(fd: usize, into: usize) -> isize {
 
 @inline
 pub fn describe_path(path: usize, into: usize) -> isize {
-    if on_windows() { return windows.describe(HERE, path, true, into) }
+    if on_windows() {
+        return if into == 0 {
+            windows.is_there(path)
+        } else {
+            windows.describe(HERE, path, true, into)
+        }
+    }
     if on_macos() {
         short(c_call("stat", path, into, 0, 0, 0, 0))
     } else {
@@ -1632,6 +1643,11 @@ pub fn mode_of(stat: [u64; 18]) -> u32 {
 }
 
 @inline
+pub fn size_of_open(fd: usize) -> isize {
+    if on_windows() { windows.size_of_open(fd) } else { -38 }
+}
+
+@inline
 pub fn size_of_file(stat: [u64; 18]) -> u64 {
     if on_macos() { stat[12] } else { stat[6] }
 }
@@ -1997,6 +2013,11 @@ pub fn remove_folder(path: usize) -> isize {
     } else {
         syscall(84, path, 0, 0, 0, 0, 0)
     }
+}
+
+@inline
+pub fn variable_on_windows(name: str) -> (usize, usize) {
+    if on_windows() { windows.variable(name) } else { (0, 0) }
 }
 
 @inline

@@ -151,6 +151,7 @@ const CALLS_OF_TEST: usize = 18
 const ERRNO_FUNCTION: usize = 19
 const ENDS_OF_THREADS_OF_C: usize = 20
 const HEARINGS: usize = 21
+const RECENT_GAP: usize = 22
 
 @cold
 @noinline
@@ -357,6 +358,28 @@ pub fn steady_nanos() -> u64 {
     let (count, per_second) = count_and_speed()
     if per_second == TICKS_PER_SECOND as u64 { return count *% 100 }
     count / per_second *% 1_000_000_000 +% (count % per_second) *% 1_000_000_000 / per_second
+}
+
+@cold
+@noinline
+fn learn_recent_gap(gap: ptr<u64>) -> u64 {
+    var now = [0u64]
+    let at = addr_of_mut(mut now)
+    let steady = steady_nanos() / 100
+    windows_call("QueryInterruptTimePrecise@api-ms-win-core-realtime-l1-1-1", [at.address()])
+    let found = (steady -% at.load()[0] -% 2) | 1
+    atomic_store(gap, found)
+    found
+}
+
+@inline
+pub fn recent_nanos() -> u64 {
+    var now = [0u64]
+    let at = addr_of_mut(mut now)
+    windows_call("QueryInterruptTime@api-ms-win-core-realtime-l1-1-1", [at.address()])
+    let gap = word_of_process(RECENT_GAP).cast<u64>()
+    let known = atomic_load(gap)
+    (at.load()[0] +% if known == 0 { learn_recent_gap(gap) } else { known }) *% 100
 }
 
 pub fn sleep(wait: usize) -> isize {
@@ -1967,6 +1990,25 @@ pub fn describe_file(fd: usize, into: usize) -> isize {
     result
 }
 
+pub fn is_there(name: usize) -> isize {
+    if int_to_ptr<u8>(name).load() == b'/' {
+        let device = open_device(name)
+        if device >= 0 { return close(device as usize) }
+    }
+    var place: Place = blank()
+    let found = place.find(HERE, name)
+    if found < 0 { return found }
+    var facts: [u64; 5] = blank()
+    let status = windows_call("NtQueryAttributesFile@ntdll", [
+        addr_of(place.attributes).address(),
+        addr_of_mut(mut facts).address()
+    ])
+    if is_final(status as u32) { return NOT_FOUND }
+    if status as i32 >= 0 && facts[4] as u32 & POINTS_ELSEWHERE == 0 { return 0 }
+    var known: Known = blank()
+    describe_place(HERE, name, true, mut known)
+}
+
 pub fn describe(folder: usize, name: usize, follow: bool, into: usize) -> isize {
     var known: Known = blank()
     let result = describe_place(folder, name, follow, mut known)
@@ -2248,10 +2290,28 @@ pub fn rename(from: usize, to: usize) -> isize {
                 remove_folder(to)
             }
             if result == 0 { result = rename_open(file as usize, to, RENAME, how) }
+        } else if result == DENIED {
+            result = rename_when_others_let(file as usize, to, how)
         }
     }
     close(file as usize)
     result
+}
+
+@cold
+fn rename_when_others_let(file: usize, to: usize, how: usize) -> isize {
+    const TURNS_WITHOUT_SLEEP: usize = 20
+    const TURNS: usize = 120
+    for turn in 0..TURNS {
+        if turn < TURNS_WITHOUT_SLEEP {
+            give_way()
+        } else {
+            windows_call("Sleep@kernel32", [1])
+        }
+        let result = rename_open(file, to, RENAME, how)
+        if result != DENIED { return result }
+    }
+    DENIED
 }
 
 fn remove_with(folder: usize, path: usize, options: usize) -> isize {
@@ -2346,11 +2406,27 @@ fn change_facts_of(file: usize, facts: [u64; 5]) -> isize {
 
 pub fn lock_file(fd: usize, alone: bool, at_once: bool) -> isize {
     let place = [0usize, 0, PLACE_OF_LOCK, 0]
-    unlock_file(fd)
+    if is_marked(fd, IS_LOCKED) { unlock_file(fd) }
     let how = if alone { 2usize } else { 0 } | if at_once { 1 } else { 0 }
     let at = slice_ptr(place).address()
     let result = done(windows_call("LockFileEx@kernel32", [handle_of(fd), how, 0, 1, 0, at]))
+    if result >= 0 { mark(fd, IS_LOCKED) }
     if result == DENIED && at_once { -11 } else { result }
+}
+
+const IS_LOCKED: u32 = 2
+const HAS_HOLES: u32 = 4
+
+@inline
+fn is_marked(fd: usize, mark: u32) -> bool {
+    fd < HIGHEST_FILE && atomic_load(facts_of_file(fd)) & mark != 0
+}
+
+@inline
+fn mark(fd: usize, mark: u32) {
+    if fd >= HIGHEST_FILE { return }
+    let facts = facts_of_file(fd)
+    atomic_store(facts, atomic_load(facts) | mark)
 }
 
 const PLACE_OF_LOCK: usize = 0x7fff_ffff_ffff_fffe
@@ -2360,6 +2436,10 @@ pub fn unlock_file(fd: usize) -> isize {
     let place = [0usize, 0, PLACE_OF_LOCK, 0]
     let at = slice_ptr(place).address()
     let result = done(windows_call("UnlockFileEx@kernel32", [handle_of(fd), 0, 1, 0, at]))
+    if is_marked(fd, IS_LOCKED) {
+        let facts = facts_of_file(fd)
+        atomic_store(facts, atomic_load(facts) & ~IS_LOCKED)
+    }
     if result == NOT_LOCKED || result == DENIED { 0 } else { result }
 }
 
@@ -2478,11 +2558,11 @@ pub fn environment() -> ptr<usize> {
         size += 1
         count += 1
     }
-    let bytes = (count + 1) * 8 + size * 3
+    let bytes = (count + 2) * 8 + size * 3
     let made = map_private(bytes)
     if made < 0 { trap() }
     let list = int_to_ptr<usize>(made as usize)
-    var out = int_to_ptr<u8>(made as usize + (count + 1) * 8)
+    var out = int_to_ptr<u8>(made as usize + (count + 2) * 8)
     var (at, n) = (0usize, 0usize)
     while at < size {
         let start = at
@@ -2496,11 +2576,50 @@ pub fn environment() -> ptr<usize> {
         }
         at += 1
     }
+    list.add(n + 1).store(out.address())
     windows_call("FreeEnvironmentStringsW@kernel32", [block])
     let (before, mine) = atomic_cas(known, 0usize, list.address())
     if mine { return list }
     unmap(list.address())
     int_to_ptr<usize>(before)
+}
+
+pub fn variable(name: str) -> (usize, usize) {
+    let list = environment()
+    var i = 0usize
+    loop {
+        let entry = list.add(i).load()
+        if entry == 0 { return (0, 0) }
+        i += 1
+        let value = value_of_variable(entry, name)
+        if value == 0 { continue }
+        let next = list.add(i).load()
+        let end = if next == 0 { list.add(i + 1).load() } else { next }
+        return (value, end - value - 1)
+    }
+}
+
+fn value_of_variable(entry: usize, name: str) -> usize {
+    let text = int_to_ptr<u8>(entry)
+    let wanted = name.bytes()
+    for i in 0..wanted.len {
+        let (a, b) = (text.add(i).load(), wanted[i])
+        if a == 0 || b == b'=' { return 0 }
+        if a == b { continue }
+        if a >= 128 || b >= 128 { return value_by_folding(entry, name) }
+        if a.to_lower() != b.to_lower() { return 0 }
+    }
+    if text.add(wanted.len).load() == b'=' { entry + wanted.len + 1 } else { 0 }
+}
+
+@cold
+@noinline
+fn value_by_folding(entry: usize, name: str) -> usize {
+    let text = int_to_ptr<u8>(entry)
+    var len = 0usize
+    while text.add(len).load() != 0 && text.add(len).load() != b'=' { len += 1 }
+    let key = str_from_bytes(slice_from_raw(text, len))
+    if text.add(len).load() != 0 && key.eq_ignore_case(name) { entry + len + 1 } else { 0 }
 }
 
 struct Child {
@@ -3512,7 +3631,17 @@ fn control_file(fd: usize, code: usize, given: [usize], into: usize, room: usize
     if result < 0 { result } else { at.load()[0] as isize }
 }
 
-fn size_of_open(fd: usize) -> isize {
+@inline
+pub fn size_of_open(fd: usize) -> isize {
+    var size = [0u64]
+    let at = addr_of_mut(mut size)
+    let ok = windows_call("GetFileSizeEx@kernel32", [handle_of(fd), at.address()])
+    if ok as i32 != 0 { at.load()[0] as isize } else { described_size(fd) }
+}
+
+@cold
+@noinline
+fn described_size(fd: usize) -> isize {
     var known: Known = blank()
     let described = describe_open(handle_of(fd), mut known)
     if described < 0 { described } else { known.size() as isize }
@@ -3525,8 +3654,11 @@ pub fn make_hole(fd: usize, from: usize, len: usize) -> isize {
     if size < 0 { return size }
     let end = min(from +| len, size as usize)
     if from >= end { return 0 }
-    let result = control_file(fd, MAY_HAVE_HOLES, [], 0, 0)
-    if result < 0 { return result }
+    if !is_marked(fd, HAS_HOLES) {
+        let result = control_file(fd, MAY_HAVE_HOLES, [], 0, 0)
+        if result < 0 { return result }
+        mark(fd, HAS_HOLES)
+    }
     min(control_file(fd, FILL_WITH_ZEROS, [from, end], 0, 0), 0)
 }
 
