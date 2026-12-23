@@ -59,6 +59,7 @@ pub struct Engine {
     pub budget: Limits,
     pub testable: FxHashSet<ExprId>,
     settles: usize,
+    helped: Option<Limits>,
     hasty: bool,
     claimed: Vec<(u32, T)>,
     pub trusted: Vec<Trusted>,
@@ -103,6 +104,7 @@ impl Engine {
         self.testable.clear();
         self.claimed.clear();
         self.trusted.clear();
+        self.helped = None;
     }
 
     pub fn run(&mut self, o: &mut Ops, tree: &Tree, loops: &mut [Loop], obligations: &[Obligation], expected: &[(ExprId, u8)], facts: &mut [u8]) -> Vec<Failure> {
@@ -485,26 +487,32 @@ impl Engine {
         first
     }
     pub fn solve(&mut self, o: &mut Ops, facts: &[T], limits: Limits) -> Verdict {
-        if limits.depth > Limits::NEAR.depth && self.follows_from_little(o, facts) {
+        let deeper = limits.depth > Limits::LIKE.depth;
+        let little: Vec<T> = facts.iter().enumerate().filter(|(i, f)| i + 1 == facts.len() || has_at_most(&o.ar, **f, LITTLE)).map(|(_, f)| *f).collect();
+        let some = deeper && little.len() < facts.len();
+        let last = self.helped.filter(|l| deeper && [Limits::LIKE, Limits::OPEN].contains(l) && facts.last().is_none_or(|goal| undecided(&o.ar, *goal).is_none()));
+        if let Some(way) = last
+            && matches!(self.attempt(o, facts, way), Verdict::Unsat)
+        {
             return Verdict::Unsat;
         }
-        self.by_cases(o, facts, limits, MOST_CASES)
+        if some && matches!(self.attempt(o, &little, Limits::LITTLE), Verdict::Unsat) {
+            self.helped = Some(Limits::LITTLE);
+            return Verdict::Unsat;
+        }
+        self.by_cases(o, facts, limits, MOST_CASES, some)
     }
-    fn follows_from_little(&mut self, o: &mut Ops, facts: &[T]) -> bool {
-        let little: Vec<T> = facts.iter().enumerate().filter(|(i, f)| i + 1 == facts.len() || has_at_most(&o.ar, **f, LITTLE)).map(|(_, f)| *f).collect();
-        little.len() < facts.len() && matches!(self.attempt(o, &little, Limits::LITTLE), Verdict::Unsat)
-    }
-    fn by_cases(&mut self, o: &mut Ops, facts: &[T], limits: Limits, more: u32) -> Verdict {
-        let (deeper, layered) = (limits.depth > Limits::NEAR.depth, o.layered);
+    fn by_cases(&mut self, o: &mut Ops, facts: &[T], limits: Limits, more: u32, bare: bool) -> Verdict {
+        let (deeper, layered) = (limits.depth > Limits::LIKE.depth, o.layered);
         let split = facts.last().filter(|_| deeper && more > 0).and_then(|goal| undecided(&o.ar, *goal));
-        for first in [Limits::BARE, Limits::LIKE, Limits::NEAR, Limits::OPEN, Limits::DEEP].into_iter().filter(|l| deeper && (layered || [Limits::LIKE, Limits::NEAR, Limits::DEEP].contains(l))) {
-            if first.depth > Limits::NEAR.depth
+        for first in [Limits::BARE, Limits::LIKE, Limits::OPEN, Limits::DEEP].into_iter().filter(|l| deeper && (layered || [Limits::LIKE, Limits::DEEP].contains(l)) && !(bare && *l == Limits::BARE)) {
+            if first.depth > Limits::LIKE.depth
                 && let Some(c) = split
             {
                 let other = o.ar.not(c);
                 let (here, there) = (given(&mut o.ar, facts, c), given(&mut o.ar, facts, other));
-                let verdict = self.by_cases(o, &here, limits, more - 1);
-                return if matches!(verdict, Verdict::Unsat) { self.by_cases(o, &there, limits, more - 1) } else { verdict };
+                let verdict = self.by_cases(o, &here, limits, more - 1, bare);
+                return if matches!(verdict, Verdict::Unsat) { self.by_cases(o, &there, limits, more - 1, bare) } else { verdict };
             }
             let work = if layered && split.is_some() { first.work.min(SPLIT_AFTER) } else { first.work };
             let verdict = self.attempt(o, facts, Limits { work, ..first });
@@ -514,10 +522,17 @@ impl Engine {
                 Verdict::Exhausted => false,
             };
             if done {
+                if deeper && matches!(verdict, Verdict::Unsat) {
+                    self.helped = Some(first);
+                }
                 return verdict;
             }
         }
-        self.attempt(o, facts, limits)
+        let verdict = self.attempt(o, facts, limits);
+        if deeper && matches!(verdict, Verdict::Unsat) {
+            self.helped = Some(limits);
+        }
+        verdict
     }
     fn goes_farther(&self, o: &mut Ops) -> bool {
         if self.solver.stopped_early.get() {
