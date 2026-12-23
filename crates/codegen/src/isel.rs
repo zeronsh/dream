@@ -393,6 +393,9 @@ where
     pub fn repeats(&self) -> bool {
         self.loops.of[self.cur].is_some()
     }
+    pub fn is_from_outside_the_loop(&self, v: Value) -> bool {
+        self.loops.depth(self.def_block(v)) < self.loops.depth(self.cur)
+    }
     pub fn splat_const(&self, v: Value) -> Option<i64> {
         match self.def(v)? {
             Inst::Splat(_, x) => self.iconst(x),

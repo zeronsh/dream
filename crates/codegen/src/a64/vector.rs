@@ -78,7 +78,7 @@ fn across_op(o: RedOp) -> Option<(Across, Vec3)> {
 }
 
 #[derive(Clone, Copy)]
-enum Turn {
+pub enum Turn {
     Permute(Permute),
     Ext(u32),
     Rev(Vec2, u32),
@@ -202,8 +202,23 @@ impl Isel<'_, A64> {
             self.v2(Kind::VLogic, NOT, ALL, d, out);
         }
     }
+    fn no_less_than_nothing(&self, c: Value, a: Value, b: Value) -> Option<(Value, Value)> {
+        let Some(Inst::Cmp(k, p, q)) = self.takes(c) else { return None };
+        let (difference, k) = if self.is_zero_vector(b) { (a, k) } else if self.is_zero_vector(a) { (b, k.negate()) } else { return None };
+        let (more, less) = match k {
+            Cc::Ugt | Cc::Uge => (p, q),
+            Cc::Ult | Cc::Ule => (q, p),
+            _ => return None,
+        };
+        let same = self.ty(difference) == self.ty(more) && more != less && matches!(self.takes(difference), Some(Inst::Bin(BinOp::Sub, x, y)) if (x, y) == (more, less));
+        (same && self.ty(more).scalar() != Type::B1).then_some((more, less))
+    }
     pub fn vec_select(&mut self, r: Value, c: Value, a: Value, b: Value) {
         let d = self.reg(r);
+        if let Some((x, y)) = self.no_less_than_nothing(c, a, b) {
+            let (arr, x, y) = (arr(self.ty(x)), self.reg(x), self.reg(y));
+            return self.v3(Kind::VAddSat, UQSUB, arr, d, x, y);
+        }
         let (mut m, x, y) = (self.reg(c), self.reg(a), self.reg(b));
         let ty = self.ty(c);
         if ty.scalar() == Type::B1 {
@@ -323,6 +338,13 @@ impl Isel<'_, A64> {
                 return self.copy(d, x);
             }
         }
+        if n == 16
+            && a != b
+            && let Some((p, q)) = self.cut_in_half(a, b, mask)
+            && self.shifted_halves(d, p, q, lane_log2(ty))
+        {
+            return;
+        }
         if let (Some(Inst::Cast(CastOp::Trunc, _, p)), Some(Inst::Cast(CastOp::Trunc, _, q))) = (self.takes(a), self.takes(b))
             && a != b
             && n == 16
@@ -439,6 +461,28 @@ impl Isel<'_, A64> {
             if k == 0 { self.put(Kind::VShufB, word(|e| e.tbl(true, false, V, V, 1, V)), to, &[x, t]) } else { self.change(Kind::VShufB, word(|e| e.tbl(true, true, V, V, 1, V)), to, out, &[x, t]) }
             out = to;
         }
+        true
+    }
+    fn cut_in_half(&self, a: Value, b: Value, mask: &[u8]) -> Option<(Value, Value)> {
+        let ty = self.ty(a);
+        let step = match ty.bytes() {
+            8 => 1,
+            16 => 2,
+            _ => return None,
+        };
+        let wide = |v: Value| match self.takes(v)? {
+            Inst::Cast(CastOp::Trunc, _, x) if step == 1 && self.ty(x).scalar_bytes() == 2 * ty.scalar_bytes() => Some(x),
+            Inst::Cast(CastOp::Bitcast, _, x) if step == 2 && self.ty(x).is_vector() && self.ty(x).scalar_bytes() == 2 * ty.scalar_bytes() => Some(x),
+            _ => None,
+        };
+        let whole = ty.scalar() != Type::B1 && ty.scalar().is_gpr() && mask.iter().enumerate().all(|(k, m)| *m as usize == step * k);
+        whole.then_some((wide(a)?, wide(b)?))
+    }
+    fn shifted_halves(&mut self, d: VReg, p: Value, q: Value, narrow: u32) -> bool {
+        let (Some((o, x, k)), Some((u, y, l))) = (self.shifted_down(p, narrow), self.shifted_down(q, narrow)) else { return false };
+        let (x, y, low) = (self.reg(x), self.reg(y), self.vec(16));
+        self.put(Kind::VShiftImm, word(|e| e.v_shr(o, Arr::new(narrow, false), V, V, k)), low, &[x]);
+        self.change(Kind::VShiftImm, word(|e| e.v_shr(u, Arr::new(narrow, true), V, V, l)), d, low, &[y]);
         true
     }
     fn upper_half(&mut self, d: VReg, a: Value, b: Value) -> bool {
@@ -645,6 +689,9 @@ impl Isel<'_, A64> {
         if let Some(found) = self.long_product_with_one(a, b) {
             return Some(found);
         }
+        if let Some(found) = self.product_of_lower_halves(a, b) {
+            return Some(found);
+        }
         let ((s, x), (t, y)) = (self.widened(a)?, self.widened(b)?);
         if s != t {
             return None;
@@ -657,6 +704,57 @@ impl Isel<'_, A64> {
         };
         let (x, y) = (self.reg(x), self.reg(y));
         Some((word(|e| e.long3(long, narrow, V, V, V)), word(|e| e.long3(sum, narrow, V, V, V)), x, y))
+    }
+    fn lanes_in_pairs(&self, a: Value, b: Value) -> Option<(Vec2, Value)> {
+        let half = self.ty(a).scalar_bits() / 2;
+        let by_half = |k: Value| self.splat_bits(k).is_some_and(|k| k == half as u64);
+        [(a, b), (b, a)].into_iter().find_map(|(low, high)| match (self.takes(low)?, self.takes(high)?) {
+            (Inst::Bin(BinOp::And, x, m), Inst::Bin(BinOp::LShr, y, k)) if x == y && by_half(k) && self.splat_bits(m)? == u64::MAX >> (64 - half) => Some((UADDLP, x)),
+            (Inst::Bin(BinOp::AShr, up, l), Inst::Bin(BinOp::AShr, y, k)) if by_half(k) && by_half(l) => match self.takes(up)? {
+                Inst::Bin(BinOp::Shl, x, n) if x == y && by_half(n) => Some((SADDLP, x)),
+                _ => None,
+            },
+            _ => None,
+        })
+    }
+    fn distance(&self, a: Value, b: Value) -> Option<(Vec3, Value, Value)> {
+        let (Some(Inst::Bin(most, x, y)), Some(Inst::Bin(least, p, q))) = (self.takes(a), self.takes(b)) else { return None };
+        let o = match (most, least) {
+            (BinOp::UMax, BinOp::UMin) => UABD,
+            (BinOp::SMax, BinOp::SMin) => SABD,
+            _ => return None,
+        };
+        (self.ty(a).scalar() != Type::B1 && ((x, y) == (p, q) || (x, y) == (q, p))).then_some((o, x, y))
+    }
+    fn lower_half(&self, v: Value) -> Option<(bool, Value)> {
+        if let Some((false, x)) = self.widened(v) {
+            return Some((true, x));
+        }
+        const LOWER: u64 = u32::MAX as u64;
+        match self.def(v)? {
+            Inst::Bin(BinOp::And, x, k) if self.splat_bits(k).is_some_and(|k| k == LOWER) => Some((false, if self.takes(v).is_some() { x } else { v })),
+            Inst::Bin(BinOp::And, _, k) if self.splat_bits(k).is_some_and(|k| k < LOWER) => Some((false, v)),
+            Inst::Bin(BinOp::LShr, _, k) if self.splat_bits(k).is_some_and(|k| (32..64).contains(&k)) => Some((false, v)),
+            Inst::Cast(CastOp::Zext, _, _) => Some((false, v)),
+            Inst::Vconst(..) | Inst::Splat(..) if self.splat_bits(v).is_some_and(|k| k <= LOWER) => Some((false, v)),
+            _ => None,
+        }
+    }
+    fn product_of_lower_halves(&mut self, a: Value, b: Value) -> Option<(Code, Code, VReg, VReg)> {
+        if self.ty(a).bytes() != 16 || self.ty(a).scalar_bytes() != 8 || self.widened(a).is_some() && self.widened(b).is_some() {
+            return None;
+        }
+        let sides = [self.lower_half(a)?, self.lower_half(b)?];
+        let [x, y] = sides.map(|(narrow, v)| {
+            let x = self.reg(v);
+            if narrow {
+                return x;
+            }
+            let t = self.vec(16);
+            self.v2(Kind::VPack, XTN, Arr::S2, t, x);
+            t
+        });
+        Some((word(|e| e.long3(UMULL_V, Arr::S2, V, V, V)), word(|e| e.long3(UMLAL, Arr::S2, V, V, V)), x, y))
     }
     pub fn vec_bin(&mut self, r: Value, o: BinOp, a: Value, b: Value) {
         use BinOp::*;
@@ -672,6 +770,13 @@ impl Isel<'_, A64> {
         {
             let (x, y) = (self.reg(x), self.reg(y));
             return self.put(Kind::VAdd, word(|e| e.v3(URHADD, arr, V, V, V)), d, &[x, y]);
+        }
+        if o == Sub
+            && size < 3
+            && let Some((o, x, y)) = self.distance(a, b)
+        {
+            let (x, y) = (self.reg(x), self.reg(y));
+            return self.v3(Kind::VAbs, o, arr, d, x, y);
         }
         if matches!(o, Add | Sub) {
             let sides = if o == Add { [(a, b), (b, a)] } else { [(a, b), (a, b)] };
@@ -707,6 +812,13 @@ impl Isel<'_, A64> {
                     }
                 }
             }
+        }
+        if o == Add
+            && size > 0
+            && let Some((o, x)) = self.lanes_in_pairs(a, b)
+        {
+            let x = self.reg(x);
+            return self.v2(Kind::VSad, o, Arr::new(size - 1, arr.q() != 0), d, x);
         }
         if o == Add {
             for (p, q) in [(a, b), (b, a)] {
@@ -1166,7 +1278,7 @@ impl Isel<'_, A64> {
     }
 }
 
-fn turned(wanted: &[(u32, u32)], have: u32) -> Option<(Turn, Arr, u32, u32)> {
+pub fn turned(wanted: &[(u32, u32)], have: u32) -> Option<(Turn, Arr, u32, u32)> {
     let n = wanted.len() as u32;
     let fits = |t: Turn, arr: Arr, x: u32, y: u32| {
         wanted.iter().enumerate().all(|(k, w)| {

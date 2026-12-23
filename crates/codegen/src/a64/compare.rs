@@ -397,6 +397,18 @@ impl Isel<'_, A64> {
                 None => {}
             }
         }
+        if bits >= 32
+            && let Def::Inst(i, 0) = self.f.values[a].def
+            && let Inst::Bin(BinOp::Add, x, k) = self.f.insts[i].op
+            && let Some((o, field)) = self.iconst(k).and_then(|k| add_field(size, k))
+            && self.can_sink(i)
+        {
+            self.mark_done(i);
+            let (d, x) = (self.reg(a), self.reg(x));
+            self.put(Kind::AluImm, word(|e| e.alu_imm12(if o == ADD { ADDS } else { SUBS }, width_of(size), O, O, field)), d, &[x]);
+            self.group.last_mut().unwrap().flags |= SETS;
+            return is;
+        }
         if bits < 32 && !self.upper_zero(a) {
             let reg = self.reg(a);
             let field = imm::logical((1 << bits) - 1, 32).unwrap();

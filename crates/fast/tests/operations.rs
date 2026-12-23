@@ -387,3 +387,359 @@ fn long_fills() {
         }
     }
 }
+
+fn patterns(name: &str, at_least: usize, ty: Type, count: usize, make: &dyn Fn(&mut Builder, &[Value], &mut Rng) -> Value) {
+    let mut r = Rng::new(name.len() as u64 * 131 + at_least as u64);
+    let mut agreed = 0;
+    for _ in 0..at_least {
+        let mut m = Module::default();
+        let sig = Sig { params: vec![Param::new(Type::PTR)], rets: vec![Type::I64], errs: None, conv: Conv::Dream };
+        let main = m.declare("main", sig.clone(), FuncAttrs::default());
+        let mut f = Function { sig, ..Default::default() };
+        let mut b = Builder::start(&mut f);
+        let mem = b.param(0);
+        let mut data = vec![0u8; 1024];
+        let operands: Vec<Value> = (0..count)
+            .map(|k| {
+                let v = bytes(&mut r, ty, Fill::Any);
+                data[k * 32..][..v.len()].copy_from_slice(&v);
+                b.load(ty, mem, k as i32 * 32)
+            })
+            .collect();
+        let v = make(&mut b, &operands, &mut r);
+        b.store(v, mem, RESULTS);
+        let zero = b.i64(0);
+        b.ret(&[zero]);
+        m.define(main, f);
+        verify::module(&m).unwrap_or_else(|e| panic!("{name}: {e}"));
+        for _ in 0..12 {
+            let _ = r.chance(50).then(|| (0..count).for_each(|k| data[k * 32..][..ty.bytes() as usize].copy_from_slice(&bytes(&mut r, ty, Fill::Any))));
+            agreed += agree(m.clone(), main, data.clone()).is_ok() as usize;
+        }
+    }
+    assert!(agreed > at_least * 6, "{name}: {agreed}");
+}
+fn integers(bytes: u32) -> Vec<Type> {
+    [Type::I8, Type::I16, Type::I32, Type::I64].into_iter().map(|s| s.vec(bytes / s.bytes())).filter(|t| t.is_vector()).collect()
+}
+fn every_lane(b: &mut Builder, ty: Type, k: u64) -> Value {
+    let size = ty.scalar_bytes() as usize;
+    b.vconst(ty, &k.to_le_bytes()[..size].repeat(ty.lanes() as usize))
+}
+
+#[test]
+fn differences_that_stop_at_zero() {
+    for ty in integers(16).into_iter().chain(integers(8)).chain(integers(32)) {
+        patterns("differences", 60, ty, 2, &|b, v, r| {
+            let cc = Cc::ALL[r.below(Cc::ALL.len())];
+            let (x, y) = if r.chance(50) { (v[0], v[1]) } else { (v[1], v[0]) };
+            let c = b.cmp(cc, v[0], v[1]);
+            let d = b.bin(BinOp::Sub, x, y);
+            let zero = every_lane(b, ty, 0);
+            let (p, q) = if r.chance(50) { (d, zero) } else { (zero, d) };
+            b.ins(Inst::Select(c, p, q))
+        });
+    }
+}
+#[test]
+fn distances() {
+    for ty in integers(16).into_iter().chain(integers(8)) {
+        patterns("distances", 60, ty, 3, &|b, v, r| {
+            let (most, least) = if r.chance(50) { (BinOp::UMax, BinOp::UMin) } else { (BinOp::SMax, BinOp::SMin) };
+            let least = if r.chance(80) { least } else { BinOp::UMin };
+            let (p, q) = if r.chance(50) { (v[0], v[1]) } else { (v[1], v[0]) };
+            let more = b.bin(most, v[0], v[1]);
+            let less = b.bin(least, p, if r.chance(80) { q } else { v[2] });
+            if r.chance(80) { b.bin(BinOp::Sub, more, less) } else { b.bin(BinOp::Sub, less, more) }
+        });
+    }
+}
+#[test]
+fn products_of_lower_halves() {
+    let ty = Type::I64.vec(2);
+    patterns("lower halves", 500, ty, 3, &|b, v, r| {
+        let mut side = |b: &mut Builder, v: Value| match r.below(7) {
+            0 | 1 => {
+                let k = every_lane(b, ty, [0xffff_ffff, 0xffff_fffe, 0x1_0000_0000, 0x1_ffff_ffff][r.below(4)]);
+                b.bin(BinOp::And, v, k)
+            }
+            2 | 3 => {
+                let k = every_lane(b, ty, [31, 32, 33, 63][r.below(4)]);
+                b.bin(if r.chance(80) { BinOp::LShr } else { BinOp::AShr }, v, k)
+            }
+            4 | 5 => {
+                let words = b.cast(CastOp::Bitcast, Type::I32.vec(4), v);
+                let first = 2 * r.below(2) as u8;
+                let half = b.f.consts.push(vec![first, first + 1].into());
+                let half = b.ins(Inst::Shuffle(words, words, half));
+                b.cast(if r.chance(80) { CastOp::Zext } else { CastOp::Sext }, ty, half)
+            }
+            _ => every_lane(b, ty, [0xffff_ffff, 1 << 32, 12345][r.below(3)]),
+        };
+        let (x, y) = (side(b, v[0]), side(b, v[1]));
+        let product = b.bin(BinOp::Mul, x, y);
+        match r.below(4) {
+            0 => b.bin(BinOp::Add, v[2], product),
+            1 => b.bin(BinOp::Sub, v[2], product),
+            2 => b.bin(BinOp::Xor, x, product),
+            _ => product,
+        }
+    });
+}
+#[test]
+fn sizes_of_widened_lanes() {
+    for ty in integers(16).into_iter().filter(|t| t.scalar() != Type::I64) {
+        patterns("sizes", 100, ty, 2, &|b, v, r| {
+            let lanes = ty.lanes() as u8;
+            let wide = [Type::I16, Type::I32, Type::I64].into_iter().find(|t| t.bytes() == 2 * ty.scalar_bytes()).unwrap().vec(lanes as u32 / 2);
+            let mut sum = every_lane(b, wide, r.next());
+            for half in 0..2 {
+                let from = r.below(2) as u8 * lanes / 2 + if r.chance(10) { 1 } else { 0 };
+                let m = b.f.consts.push((0..lanes / 2).map(|k| (from + k) % lanes + if half == 1 && r.chance(3) { lanes } else { 0 }).collect::<Vec<u8>>().into());
+                let part = b.ins(Inst::Shuffle(v[0], v[1], m));
+                let part = b.cast(if r.chance(90) { CastOp::Sext } else { CastOp::Zext }, wide, part);
+                let size = b.un(UnOp::Abs, part);
+                sum = b.bin(BinOp::Add, sum, size);
+            }
+            sum
+        });
+    }
+}
+#[test]
+fn shifts_into_narrow_lanes() {
+    for ty in integers(16).into_iter().filter(|t| t.scalar() != Type::I8) {
+        let bits = ty.scalar_bits();
+        patterns("narrow lanes", 200, ty, 2, &|b, v, r| {
+            let lanes = ty.lanes();
+            let narrow = [Type::I8, Type::I16, Type::I32].into_iter().find(|t| 2 * t.bytes() == ty.scalar_bytes()).unwrap().vec(lanes);
+            let shift = 1 + r.below(bits as usize - 1) as u32;
+            let (same, whole) = (r.chance(80), r.chance(50));
+            let mut part = |b: &mut Builder, v: Value| {
+                let shift = if same { shift } else { 1 + r.below(bits as usize - 1) as u32 };
+                let half = every_lane(b, ty, 1u64 << (shift - r.below(2).min(shift as usize) as u32));
+                let v = if r.chance(60) { b.bin(BinOp::Add, v, half) } else { v };
+                let k = every_lane(b, ty, shift as u64);
+                let v = b.bin(if r.chance(50) { BinOp::LShr } else { BinOp::AShr }, v, k);
+                if whole { b.cast(CastOp::Bitcast, narrow.scalar().vec(2 * lanes), v) } else { b.cast(CastOp::Trunc, narrow, v) }
+            };
+            let (x, y) = (part(b, v[0]), part(b, v[1]));
+            let step = 1 + whole as u8;
+            let all = b.f.consts.push((0..2 * lanes as u8).map(|k| k * step).collect::<Vec<u8>>().into());
+            b.ins(Inst::Shuffle(x, y, all))
+        });
+    }
+}
+#[test]
+fn moves_of_moved_lanes() {
+    let types: Vec<Type> = integers(16).into_iter().chain([Type::F32.vec(4), Type::F64.vec(2)]).collect();
+    let start = Type::I8.vec(16);
+    patterns("moved lanes", 4000, start, 3, &|b, v, r| {
+        let mut all = v.to_vec();
+        for _ in 0..2 + r.below(6) {
+            let ty = types[r.below(types.len())];
+            let mut pick = |b: &mut Builder, r: &mut Rng| {
+                let v = all[all.len() - 1 - r.below(all.len().min(4))];
+                if b.f.ty(v) == ty { v } else { b.cast(CastOp::Bitcast, ty, v) }
+            };
+            let (x, y) = (pick(b, r), pick(b, r));
+            let n = ty.lanes() as usize;
+            let kind = r.below(9);
+            let start = r.below(2 * n);
+            let next = if kind == 8 && !ty.is_float() {
+                let k = every_lane(b, ty, 8 * r.below(ty.scalar_bytes() as usize) as u64 + if r.chance(10) { 1 } else { 0 });
+                b.bin([BinOp::Shl, BinOp::LShr, BinOp::AShr][r.below(3)], x, k)
+            } else {
+                let mask: Vec<u8> = (0..n)
+                    .map(|i| match kind {
+                        0 => 2 * i,
+                        1 => 2 * i + 1,
+                        2 => i / 2 + i % 2 * n,
+                        3 => n / 2 + i / 2 + i % 2 * n,
+                        4 => (start + i) % (2 * n),
+                        5 => i,
+                        6 => (i & !1) + i % 2 * n,
+                        _ => r.below(2 * n),
+                    } as u8)
+                    .collect();
+                let mask = b.f.consts.push(mask.into());
+                b.ins(Inst::Shuffle(x, y, mask))
+            };
+            all.push(next);
+        }
+        let last = *all.last().unwrap();
+        if b.f.ty(last) == start { last } else { b.cast(CastOp::Bitcast, start, last) }
+    });
+}
+
+fn counting_program(r: &mut Rng) -> (Module, FuncId, Vec<u8>) {
+    let mut m = Module::default();
+    let sig = Sig { params: vec![Param::new(Type::PTR)], rets: vec![Type::I64], errs: None, conv: Conv::Dream };
+    let main = m.declare("main", sig.clone(), FuncAttrs::default());
+    let mut f = Function { sig, ..Default::default() };
+    let mut b = Builder::start(&mut f);
+    let mem = b.param(0);
+    let step = [1i64, 2, 4, -1, -3][r.below(5)];
+    let rounds = 1 + r.below(12) as i64;
+    let first = r.below(20) as i64 + if step < 0 { 90 } else { 0 };
+    let mut data: Vec<u8> = (0..1024).map(|_| r.next() as u8).collect();
+    data[..8].copy_from_slice(&(first + step * rounds).to_le_bytes());
+    data[8..16].copy_from_slice(&first.to_le_bytes());
+    let known = |b: &mut Builder, r: &mut Rng, k: i64, at: i32| if r.chance(30) { b.i64(k) } else { b.load(Type::I64, mem, at) };
+    let mut end = known(&mut b, r, first + step * rounds, 0);
+    let mut start = known(&mut b, r, first, 8);
+    let mut total = b.i64(7);
+    for _ in 0..1 + r.below(3) {
+        let (body, after) = (b.block(), b.block());
+        b.jump(body, &[total, start]);
+        let (sum, counter) = (b.f.add_param(body, Type::I64), b.f.add_param(body, Type::I64));
+        b.switch_to(body);
+        let mut now = sum;
+        for _ in 0..1 + r.below(3) {
+            let scale = [1, 2, 4][r.below(3)];
+            let base = b.addr(mem, Value::NONE, 1, 256);
+            let base = if r.chance(50) { mem } else { base };
+            let p = b.addr(base, counter, scale, 128 * r.below(2) as i32);
+            let v = b.load(Type::I8, p, r.below(9) as i32);
+            let v = b.cast(CastOp::Zext, Type::I64, v);
+            now = b.bin(BinOp::Add, now, v);
+            if r.chance(30) {
+                let q = b.addr(mem, counter, scale, 520);
+                let low = b.cast(CastOp::Trunc, Type::I8, now);
+                b.store(low, q, 0);
+            }
+        }
+        if r.chance(15) {
+            now = b.bin(BinOp::Xor, now, counter);
+        }
+        let by = b.i64(step);
+        let next = b.bin(BinOp::Add, counter, by);
+        if r.chance(10) {
+            now = b.bin(BinOp::Add, now, next);
+        }
+        let (x, y) = if r.chance(50) { (next, end) } else { (end, next) };
+        let hands = r.chance(50);
+        let left = if hands { b.f.add_param(after, Type::I64) } else { next };
+        let out = if hands { vec![next] } else { vec![] };
+        if r.chance(50) {
+            let again = b.cmp(Cc::Ne, x, y);
+            b.br(again, body, &[now, next], after, &out);
+        } else {
+            let done = b.cmp(Cc::Eq, x, y);
+            b.br(done, after, &out, body, &[now, next]);
+        }
+        b.switch_to(after);
+        total = b.bin(BinOp::Add, now, left);
+        start = left;
+        let more = b.i64(step * (1 + r.below(6) as i64));
+        end = b.bin(BinOp::Add, if r.chance(50) { left } else { next }, more);
+    }
+    b.ret(&[total]);
+    m.define(main, f);
+    verify::module(&m).unwrap();
+    (m, main, data)
+}
+#[test]
+fn counters_that_only_find_places() {
+    let mut r = Rng::new(77);
+    let mut agreed = 0;
+    for _ in 0..3000 {
+        let (m, main, data) = counting_program(&mut r);
+        agreed += agree(m, main, data).is_ok() as usize;
+    }
+    assert!(agreed > 2000, "{agreed}");
+}
+
+#[test]
+fn sums_of_widened_lanes() {
+    let mut r = Rng::new(78);
+    let mut agreed = 0;
+    for turn in 0..1500 {
+        let mut m = Module::default();
+        let sig = Sig { params: vec![Param::new(Type::PTR)], rets: vec![Type::I64], errs: None, conv: Conv::Dream };
+        let main = m.declare("main", sig.clone(), FuncAttrs::default());
+        let mut f = Function { sig, ..Default::default() };
+        let mut b = Builder::start(&mut f);
+        let mem = b.param(0);
+        let from = [Type::I8, Type::I16, Type::I32][turn % 3].vec(16 >> (turn % 3));
+        let to = if turn % 3 == 2 || r.chance(50) { Type::I64.vec(2) } else { Type::I32.vec(4) };
+        let signed = r.chance(40);
+        let pieces = (from.lanes() / to.lanes()) as usize;
+        let sources = 1 + r.below(2);
+        let zero = b.i64(0);
+        let mut all: Vec<Value> = (0..pieces * sources).map(|k| if r.chance(70) { every_lane(&mut b, to, 0) } else { b.load(to, mem, 512 + 16 * (k as i32 % 8)) }).collect();
+        all.push(zero);
+        let (body, after) = (b.block(), b.block());
+        b.jump(body, &all);
+        let sums: Vec<Value> = (0..pieces * sources).map(|_| b.f.add_param(body, to)).collect();
+        let at = b.f.add_param(body, Type::I64);
+        b.switch_to(body);
+        let (mut next, mut order) = (vec![Value::NONE; sums.len()], (0..sums.len()).collect::<Vec<_>>());
+        if r.chance(30) {
+            order.reverse();
+        }
+        for source in 0..sources {
+            let p = b.addr(mem, at, 1, 128 * source as i32);
+            let v = b.load(from, p, 0);
+            let mut parts = vec![v];
+            while b.f.ty(parts[0]) != to {
+                parts = parts
+                    .into_iter()
+                    .flat_map(|v| {
+                        let ty = b.f.ty(v);
+                        let (half, lane) = (ty.lanes() / 2, [Type::I16, Type::I32, Type::I64][ty.scalar_bytes().ilog2() as usize]);
+                        [0, half].map(|first| {
+                            let first = if r.chance(1) { 1 } else { first };
+                            let m = b.f.consts.push((0..half).map(|k| (first + k) as u8).collect::<Vec<u8>>().into());
+                            let part = b.ins(Inst::Shuffle(v, v, m));
+                            let odd = r.chance(1);
+                            b.cast(if signed != odd { CastOp::Sext } else { CastOp::Zext }, lane.vec(half), part)
+                        })
+                    })
+                    .collect();
+            }
+            for (k, v) in parts.into_iter().enumerate() {
+                let to = order[source * pieces + k];
+                let sum = sums[to];
+                next[to] = if r.chance(50) { b.bin(BinOp::Add, sum, v) } else { b.bin(BinOp::Add, v, sum) };
+            }
+        }
+        let step = b.i64(16);
+        let place = b.bin(BinOp::Add, at, step);
+        let end = b.i64(16 * (1 + r.below(8)) as i64);
+        let more = b.cmp(Cc::Ne, place, end);
+        let mut args = next.clone();
+        args.push(place);
+        b.br(more, body, &args, after, &[]);
+        b.switch_to(after);
+        let mut left = next.clone();
+        if r.chance(10) {
+            left.push(next[0]);
+        }
+        let total = |b: &mut Builder, some: &[Value]| {
+            let v = some[1..].iter().fold(some[0], |x, y| b.bin(BinOp::Add, x, *y));
+            let v = b.ins(Inst::Reduce(RedOp::Add, v));
+            if b.f.ty(v) == Type::I64 { v } else { b.cast(CastOp::Zext, Type::I64, v) }
+        };
+        let apart = r.below(left.len());
+        let result = if r.chance(80) {
+            total(&mut b, &left)
+        } else {
+            let first = total(&mut b, &left[..apart + 1]);
+            if apart + 1 < left.len() {
+                let rest = total(&mut b, &left[apart + 1..]);
+                b.bin(BinOp::Xor, first, rest)
+            } else {
+                first
+            }
+        };
+        if r.chance(10) {
+            b.store(next[0], mem, 768);
+        }
+        b.ret(&[result]);
+        m.define(main, f);
+        verify::module(&m).unwrap();
+        let data: Vec<u8> = (0..1024).map(|_| r.next() as u8).collect();
+        agreed += agree(m, main, data).is_ok() as usize;
+    }
+    assert!(agreed > 1400, "{agreed}");
+}

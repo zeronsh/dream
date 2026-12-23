@@ -244,7 +244,7 @@ impl Isel<'_, A64> {
                     }
                     let mut scale = scale;
                     let direct = |s: &Self, total: i64, scale: u32, idx: Value| log2 != NO_INDEX && total == 0 && (scale == 1 || scale == 1 << log2) && s.iconst(idx).is_none();
-                    if !self.single(v) && !direct(self, total, scale, index) {
+                    if (!self.single(v) || self.is_from_outside_the_loop(v)) && !direct(self, total, scale, index) {
                         break;
                     }
                     let mut total = total;

@@ -1,5 +1,7 @@
 mod address;
+mod bytes;
 mod compare;
+mod counted;
 pub mod emit;
 mod expand;
 mod factors;
@@ -8,6 +10,7 @@ mod int;
 mod masks;
 pub mod memory;
 mod share;
+mod sums;
 mod tests;
 pub mod timing;
 mod vector;

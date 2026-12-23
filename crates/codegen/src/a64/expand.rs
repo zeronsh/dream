@@ -14,7 +14,11 @@ pub fn expand(f: &Function, cpu: &Cpu) -> Option<Function> {
     let expanded = super::tests::in_one_step(expanded.as_ref().unwrap_or(f)).or(expanded);
     let expanded = super::tests::without_bits(expanded.as_ref().unwrap_or(f)).or(expanded);
     let expanded = super::masks::spread(expanded.as_ref().unwrap_or(f)).or(expanded);
-    super::factors::narrow(expanded.as_ref().unwrap_or(f)).or(expanded)
+    let expanded = super::sums::in_pairs(expanded.as_ref().unwrap_or(f)).or(expanded);
+    let expanded = super::bytes::in_one_move(expanded.as_ref().unwrap_or(f)).or(expanded);
+    let expanded = super::bytes::narrow_sizes(expanded.as_ref().unwrap_or(f)).or(expanded);
+    let expanded = super::factors::narrow(expanded.as_ref().unwrap_or(f)).or(expanded);
+    super::counted::up_to_zero(expanded.as_ref().unwrap_or(f)).or(expanded)
 }
 
 pub fn needed(f: &Function, op: &Inst) -> bool {

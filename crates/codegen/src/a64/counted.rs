@@ -1,0 +1,163 @@
+use dream_base::FxHashMap;
+use dream_ir::build::Builder;
+use dream_ir::*;
+
+const MOST_PLACES: usize = 8;
+
+struct Counted {
+    block: Block,
+    before: Block,
+    at: usize,
+    counter: Value,
+    next: Value,
+    end: Value,
+    cmp: InstId,
+    places: Vec<(Value, u32)>,
+    fine: bool,
+}
+
+pub fn up_to_zero(f: &Function) -> Option<Function> {
+    let mut found: Vec<Counted> = f.blocks.ids().filter_map(|b| counted(f, b)).collect();
+    if found.is_empty() {
+        return None;
+    }
+    look_around(f, &mut found);
+    found.retain(|c| c.fine && c.places.len() <= MOST_PLACES);
+    if found.is_empty() {
+        return None;
+    }
+    let ends: FxHashMap<Value, (Block, Value)> = found.iter().map(|c| (c.next, (c.block, c.end))).collect();
+    let last = |v: Value| std::iter::successors(Some(v), |v| ends.get(v).map(|e| e.1)).last().unwrap();
+    let mut f = f.clone();
+    for b in f.blocks.ids().collect::<Vec<_>>() {
+        let outside = |v: Value| if ends.get(&v).is_some_and(|e| e.0 != b) { last(v) } else { v };
+        for k in 0..f.blocks[b].insts.len() {
+            f.map_operands(f.blocks[b].insts[k], outside);
+        }
+        f.map_term_operands(b, outside);
+    }
+    for c in &found {
+        rewrite(&mut f, c, last(c.end));
+    }
+    Some(f)
+}
+
+fn defined_in(f: &Function, block: Block, v: Value) -> bool {
+    match f.values[v].def {
+        Def::Param(b, _) => b == block,
+        Def::Inst(i, _) => f.blocks[block].insts.contains(&i),
+    }
+}
+fn counted(f: &Function, block: Block) -> Option<Counted> {
+    let Term::Br { cond, then, els, .. } = f.blocks[block].term else { return None };
+    let (again, wanted) = match (then.block == block, els.block == block) {
+        (true, false) => (then, Cc::Ne),
+        (false, true) => (els, Cc::Eq),
+        _ => return None,
+    };
+    let Def::Inst(cmp, _) = f.values[cond].def else { return None };
+    let Inst::Cmp(k, x, y) = f.insts[cmp].op else { return None };
+    if k != wanted || !defined_in(f, block, cond) {
+        return None;
+    }
+    [(x, y), (y, x)].into_iter().find_map(|(next, end)| {
+        let Some(Inst::Bin(BinOp::Add, counter, by)) = f.def_inst(next) else { return None };
+        let at = f.blocks[block].params.iter().position(|p| *p == counter)?;
+        let steps = f.ty(next) == Type::I64 && f.vals[again.args][at] == next && f.as_iconst(by).is_some_and(|k| k != 0);
+        (steps && defined_in(f, block, next) && !defined_in(f, block, end) && f.as_iconst(end) != Some(0)).then(|| Counted { block, before: Block::NONE, at, counter, next, end, cmp, places: vec![], fine: true })
+    })
+}
+
+fn look_around(f: &Function, found: &mut [Counted]) {
+    let of: FxHashMap<Value, usize> = found.iter().enumerate().flat_map(|(k, c)| [(c.counter, k), (c.next, k)]).collect();
+    let at: FxHashMap<Block, usize> = found.iter().enumerate().map(|(k, c)| (c.block, k)).collect();
+    let mut entered = vec![0u32; found.len()];
+    for (b, d) in f.blocks.iter_enumerated() {
+        for i in &d.insts {
+            let node = &f.insts[*i];
+            if let Inst::Addr { base, index, scale, .. } = node.op
+                && let Some(&k) = of.get(&index)
+                && found[k].counter == index
+                && found[k].block == b
+                && !of.contains_key(&base)
+            {
+                let c = &mut found[k];
+                if !c.places.contains(&(base, scale)) {
+                    c.fine &= !defined_in(f, b, base);
+                    c.places.push((base, scale));
+                }
+                continue;
+            }
+            f.operands(&node.op, |v| {
+                if let Some(&k) = of.get(&v) {
+                    let c = &mut found[k];
+                    c.fine &= if v == c.counter { node.first == c.next } else { b != c.block || *i == c.cmp };
+                }
+            });
+        }
+        f.term_operands(&d.term, |v| {
+            if let Some(&k) = of.get(&v) {
+                found[k].fine &= v != found[k].counter;
+            }
+        });
+        f.successors(b, |t| {
+            let Some(&k) = at.get(&t.block) else { return };
+            entered[k] += 1;
+            let c = &mut found[k];
+            if b == c.block {
+                c.fine &= f.vals[t.args].iter().filter(|v| **v == c.next).count() == 1;
+            } else {
+                c.before = b;
+            }
+        });
+    }
+    for (c, n) in found.iter_mut().zip(entered) {
+        c.fine &= n == 2 && c.before.is_some() && c.block != Function::ENTRY && matches!(f.blocks[c.before].term, Term::Jump(_));
+    }
+}
+
+fn rewrite(f: &mut Function, c: &Counted, end: Value) {
+    let Term::Br { then, els, .. } = f.blocks[c.block].term else { unreachable!() };
+    let out = if then.block == c.block { els } else { then };
+    f.vals[out.args].iter_mut().filter(|v| **v == c.next).for_each(|v| *v = end);
+    let term = std::mem::replace(&mut f.blocks[c.before].term, Term::None);
+    let Term::Jump(to) = term else { unreachable!() };
+    let mut e = Builder::at(f, c.before);
+    let start = e.f.vals[to.args][c.at];
+    let from = match (e.f.as_iconst(start), e.f.as_iconst(end)) {
+        (Some(x), Some(y)) => e.i64(x.wrapping_sub(y)),
+        _ => e.bin(BinOp::Sub, start, end),
+    };
+    let ends: Vec<Value> = c.places.iter().map(|(base, scale)| e.addr(*base, end, *scale, 0)).collect();
+    let zero = e.i64(0);
+    let unit = c.places.iter().map(|p| p.1).min().filter(|unit| unit.is_power_of_two() && c.places.iter().all(|p| p.1 % unit == 0)).unwrap_or(1);
+    let step = match e.f.def_inst(c.next) {
+        Some(Inst::Bin(_, _, by)) => e.f.as_iconst(by).unwrap(),
+        _ => unreachable!(),
+    };
+    let unit = if step.checked_mul(unit as i64).is_some() { unit } else { 1 };
+    let from = if unit > 1 { times(&mut e, from, unit as i64) } else { from };
+    let step = e.i64(step * unit as i64);
+    e.f.vals[to.args][c.at] = from;
+    let Def::Inst(next, _) = e.f.values[c.next].def else { unreachable!() };
+    e.f.insts[next].op = Inst::Bin(BinOp::Add, c.counter, step);
+    for k in 0..f.blocks[c.block].insts.len() {
+        let i = f.blocks[c.block].insts[k];
+        if let Inst::Addr { base, index, scale, .. } = &mut f.insts[i].op
+            && *index == c.counter
+        {
+            *base = ends[c.places.iter().position(|p| *p == (*base, *scale)).unwrap()];
+            *scale /= unit;
+        }
+    }
+    let Inst::Cmp(k, ..) = f.insts[c.cmp].op else { unreachable!() };
+    f.insts[c.cmp].op = Inst::Cmp(k, c.next, zero);
+    f.blocks[c.before].term = term;
+}
+fn times(e: &mut Builder, x: Value, by: i64) -> Value {
+    if let Some(k) = e.f.as_iconst(x) {
+        return e.i64(k.wrapping_mul(by));
+    }
+    let by = e.i64(by.trailing_zeros() as i64);
+    e.bin(BinOp::Shl, x, by)
+}

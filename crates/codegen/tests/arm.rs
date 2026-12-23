@@ -174,3 +174,62 @@ fn what_c_calls_looks_for_its_thread_before_it_asks_it() {
         assert!(asks(&all).unwrap() > found, "{all:#?}");
     }
 }
+
+fn body(cpu: &str, params: &str, lines: &str) -> Vec<String> {
+    let all = names(cpu, &format!("func @main({params}) {{\nb0:\n  {}\n  ret\n}}\n", lines.trim().replace("; ", "\n  ")));
+    all.iter().map(|l| l.split(' ').next().unwrap().to_string()).filter(|l| !matches!(l.as_str(), "ldr" | "ldp" | "str" | "stp" | "ret" | "nop" | "mov")).collect()
+}
+
+#[test]
+fn what_one_instruction_does_takes_one() {
+    let two = "v0: ptr";
+    let bytes = "v1 = load.i8x16 v0 + 0; v2 = load.i8x16 v0 + 16; ";
+    let words = "v1 = load.i32x4 v0 + 0; v2 = load.i32x4 v0 + 16; ";
+    let longs = "v1 = load.i64x2 v0 + 0; v2 = load.i64x2 v0 + 16; ";
+    let halves = "v1 = load.i16x8 v0 + 0; v2 = load.i16x8 v0 + 16; ";
+    let cases: [(&str, &str, &[&str]); 9] = [
+        (bytes, "v3 = cmp.ult v1, v2; v4 = sub v2, v1; v5 = vconst.i8x16 x00000000000000000000000000000000; v6 = select v3, v4, v5; store v6, v0 + 32", &["uqsub"]),
+        (bytes, "v3 = umax v1, v2; v4 = umin v2, v1; v5 = sub v3, v4; store v5, v0 + 32", &["uabd"]),
+        (words, "v3 = smax v1, v2; v4 = smin v1, v2; v5 = sub v3, v4; store v5, v0 + 32", &["sabd"]),
+        (longs, "v3 = vconst.i64x2 x20000000000000002000000000000000; v4 = lshr v1, v3; v5 = lshr v2, v3; v6 = mul v4, v5; store v6, v0 + 32", &["ushr", "ushr", "xtn", "xtn", "umull"]),
+        (longs, "v3 = vconst.i64x2 xffffffff00000000ffffffff00000000; v4 = and v1, v3; v5 = and v2, v3; v6 = mul v4, v5; store v6, v0 + 32", &["xtn", "xtn", "umull"]),
+        (words, "v3 = shuffle v1, v1, x0001; v4 = shuffle v1, v1, x0203; v5 = sext.i64x2 v3; v6 = sext.i64x2 v4; v7 = abs v5; v8 = abs v6; v9 = load.i64x2 v0 + 32; v10 = add v9, v7; v11 = add v10, v8; store v11, v0 + 48", &["abs", "uaddw", "uaddw2"]),
+        (words, "v3 = vconst.i32x4 x00400000004000000040000000400000; v4 = vconst.i32x4 x0f0000000f0000000f0000000f000000; v5 = add v1, v3; v6 = add v2, v3; v7 = ashr v5, v4; v8 = ashr v6, v4; v9 = trunc.i16x4 v7; v10 = trunc.i16x4 v8; v11 = shuffle v9, v10, x0001020304050607; store v11, v0 + 32", &["rshrn", "rshrn2"]),
+        (halves, "v3 = vconst.i16x8 x02000200020002000200020002000200; v4 = lshr v1, v3; v5 = lshr v2, v3; v6 = bitcast.i8x16 v4; v7 = bitcast.i8x16 v5; v8 = shuffle v6, v7, x00020406080a0c0e10121416181a1c1e; store v8, v0 + 32", &["shrn", "shrn2"]),
+        (bytes, "v3 = shuffle v1, v2, x00020406080a0c0e10121416181a1c1e; v4 = shuffle v1, v2, x01030507090b0d0f11131517191b1d1f; v5 = shuffle v3, v4, x00100111021203130414051506160717; store v5, v0 + 32", &[]),
+    ];
+    for (before, lines, want) in cases {
+        let lines = format!("{before}{lines}");
+        assert_eq!(body("apple-m1", two, &lines), want, "{lines}");
+    }
+}
+
+#[test]
+fn a_counter_that_only_finds_places_runs_to_zero() {
+    let all = names(
+        "apple-m1",
+        "func @main(v0: ptr, v1: ptr, v2: i64) {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 8
+  jump b1(v3)
+b1(v5: i64):
+  v6 = addr v0 + v5 * 4 + 0
+  v7 = load.i32x4 v6 + 0 align 4
+  v8 = load.i32x4 v6 + 16 align 4
+  v9 = addr v1 + v5 * 4 + 0
+  store v7, v9 + 0 align 4
+  store v8, v9 + 16 align 4
+  v10 = add v5, v4
+  v11 = cmp.ne v10, v2
+  br v11, b1(v10), b2
+b2:
+  ret
+}
+",
+    );
+    let from = all.iter().position(|l| l.contains("ldp")).unwrap() - 1;
+    let names: Vec<&str> = all[from..].iter().map(|l| l.split(' ').next().unwrap()).take(6).collect();
+    assert_eq!(names, ["add", "ldp", "add", "stp", "adds", "b.ne"], "{all:#?}");
+    assert!(!all[from].contains("lsl"), "{all:#?}");
+}
