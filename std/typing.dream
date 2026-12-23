@@ -158,7 +158,7 @@ impl Typist {
     {
         let held = self.held()
         let plain = self.symbol(code, self.held & 0xf0 & ~self.alt & ~self.logo, self.group)
-        var key = key_of(plain)
+        var key = key_of(plain).or_try(key_of(self.symbol(code, self.held, self.group)))
         if key is None && char_of(plain) is None && key_of(self.symbol(code, 0, 0)) is Some(k) { key = Some(k) }
         let key = match key {
             Some(k) => k
