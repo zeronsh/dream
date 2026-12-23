@@ -125,8 +125,13 @@ pub trait Ord: Eq {
     }
     @inline
     @internal
-    fn equal_is_same() -> bool {
+    fn is_text() -> bool {
         false
+    }
+    @inline
+    @internal
+    fn sort_text(self) -> str {
+        ""
     }
 }
 
