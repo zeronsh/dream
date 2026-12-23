@@ -990,6 +990,9 @@ impl Matcher {
                 return cache.walkers[0].fill(program, bytes, start, end, mut slots)
             }
         }
+        if slots.len > 2 && self.group_count() > 1 {
+            panic("a pattern keeps its groups only when it is made with the option `groups`")
+        }
         slots.fill(usize.MAX)
         if slots.len > 1 {
             slots[0] = start
