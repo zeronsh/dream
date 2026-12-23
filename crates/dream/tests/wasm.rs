@@ -130,3 +130,32 @@ fn a_made_up_case_that_fails_is_shown() {
         assert_eq!((count("a case fails, found after"), count("    @case("), count("expected xs.len < 5"), count("panic: index out of bounds")), (2, 2, 1, 1), "{system} {mode}: {}", ran.stderr);
     }
 }
+
+#[test]
+fn many_pauses_with_many_values_stay_small() {
+    let (values, pauses) = (60, 120);
+    let mut text = String::from("use std.task.{Cancelled, TaskIo}\nuse std.time.millis\n\nfn main(args: [str])\n    needs Out, Io\n    fails Cancelled\n{\n    provide Io = TaskIo.with_fake_time()\n");
+    (0..values).for_each(|i| text += &format!("    var v{i} = args.len + {i}\n"));
+    text += "    for round in 0..2usize {\n";
+    for i in 0..pauses {
+        let (to, from) = (i * 7 % values, i * 11 % values);
+        text += &format!("        if v{from} % 3 != round {{ Io.sleep(millis(1))?; v{to} = v{to} *% 31 ^ v{from} }}\n");
+    }
+    text += "    }\n    var all = 0usize\n";
+    (0..values).for_each(|i| text += &format!("    all = all *% 31 +% v{i}\n"));
+    text += "    Out.println(\"{all as u32}\")\n}\n";
+    let source = scratch().join("many-pauses.dream");
+    std::fs::write(&source, text).unwrap();
+    let native = compiler(&["run", source.to_str().unwrap()]);
+    assert_eq!((native.exit, native.stderr.as_str()), (0, ""));
+    for mode in ["--debug", "--release"] {
+        let output = scratch().join(format!("many-pauses{mode}.wasm"));
+        let built = compiler(&["build", source.to_str().unwrap(), mode, "--target=wasm32-wasi", "-o", output.to_str().unwrap()]);
+        assert_eq!(built.exit, 0, "{}", built.stderr);
+        let size = std::fs::metadata(&output).unwrap().len();
+        println!("{mode}: {size} bytes");
+        assert!(size < 500_000, "{mode}: {size} bytes");
+        let ran = execute(Path::new("node"), &["--stack-size=3900", "--no-warnings", "--input-type=module", "-e", NODE, "--", output.to_str().unwrap()], "");
+        assert_eq!((ran.exit, &ran.stdout), (0, &native.stdout), "{}", ran.stderr);
+    }
+}
