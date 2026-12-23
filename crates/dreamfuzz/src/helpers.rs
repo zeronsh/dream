@@ -547,6 +547,65 @@ fn run_steps(start: u64, kinds: [u64]) -> u64
             }),
         },
         Helper {
+            name: "named_steps".into(),
+            text: "struct Step<F> { body: F, name: String, runs: u64 }
+
+impl<F: move fn(u64) -> u64> Step<F> {
+    fn run(mut self, x: u64) -> u64 {
+        self.runs += 1
+        (self.body)(x) ^ self.name.len as u64
+    }
+}
+
+fn step<F: move fn(u64) -> u64>(name: str, move body: F) -> Step<F>
+    needs Alloc
+{
+    Step { move body, name: name.to_string(), runs: 0 }
+}
+
+fn again<F: move fn(u64) -> u64>(body: F, times: usize, start: u64) -> u64 {
+    var x = start
+    for _ in 0..times { x = body(x) }
+    x
+}
+
+fn joined<F: move fn(u64) -> u64, G: move fn(u64) -> u64>(move first: F, move last: G, xs: [u64]) -> Vec<u64>
+    needs Alloc
+{
+    xs.iter().map(|x| last(first(x))).collect()
+}
+
+fn named_steps(xs: [u64], by: u64) -> Vec<u64>
+    needs Alloc
+{
+    let own = xs.to_vec()
+    var looked = step(\"looked\", move |x| if own.len == 0 { x } else { x *% 31 +% own[(x % own.len as u64) as usize] })
+    let wide = (by, by >> 3, [by ^ 5; 3])
+    var mixed = step(\"m\", move |x| (x +% wide.0).rotate_left(7) ^ wide.2[(x % 3) as usize])
+    var all: Vec<u64> = []
+    for x in xs { all.push(looked.run(mixed.run(x))) }
+    all.push(again(move |x| x *% 3 +% by, xs.len & 7, by))
+    let text = \"{by}\".to_string()
+    for x in joined(move |x| x +% text.len as u64, move |x| x ^ wide.1, xs) { all.push(x) }
+    all.push(looked.runs << 32 | mixed.runs)
+    all
+}".into(),
+            params: || vec![(Mode::Read, u64s()), (Mode::Read, Ty::U64)],
+            ret: || Ty::U64.vec(),
+            allocates: true,
+            run: Box::new(|v| {
+                let own: Vec<u64> = ints(&v[0]).into_iter().map(|x| x as u64).collect();
+                let by = v[1].int() as u64;
+                let looked = |x: u64| if own.is_empty() { x ^ 6 } else { x.wrapping_mul(31).wrapping_add(own[(x % own.len() as u64) as usize]) ^ 6 };
+                let mixed = |x: u64| x.wrapping_add(by).rotate_left(7) ^ by ^ 5 ^ 1;
+                let mut all: Vec<u64> = own.iter().map(|x| looked(mixed(*x))).collect();
+                all.push((0..own.len() & 7).fold(by, |x, _| x.wrapping_mul(3).wrapping_add(by)));
+                all.extend(own.iter().map(|x| x.wrapping_add(by.to_string().len() as u64) ^ by >> 3));
+                all.push((own.len() as u64) << 32 | own.len() as u64);
+                Ok(list(all.into_iter().map(i128::from).collect::<Vec<i128>>()))
+            }),
+        },
+        Helper {
             name: "all_accepted".into(),
             text: "struct TooLow { by: i64 }
 struct Uneven { digits: String }
