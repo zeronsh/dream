@@ -18,10 +18,17 @@ struct Printer<'p> {
     method: bool,
     head: bool,
     tasks: usize,
+    asked: usize,
+    passed_on: u64,
 }
 
+const PLACES: [(&str, &str); 3] = [("same", "x"), ("paired", "let (_, mut y) = (1, mut x); y"), ("chosen", "match Some(mut x) { Some(mut y) => y, None => panic(\"no place\") }")];
+
 pub fn program(p: &Program) -> String {
-    let mut x = Printer { p, out: String::new(), depth: 0, method: false, head: false, tasks: 0 };
+    let mut x = Printer { p, out: String::new(), depth: 0, method: false, head: false, tasks: 0, asked: 0, passed_on: 0 };
+    for (name, body) in PLACES {
+        let _ = write!(x.out, "fn {name}<T>(mut x: T) -> mut T {{ {body} }}\n\n");
+    }
     for h in &p.helpers {
         x.out.push_str(&helper(*h).text);
         x.out.push_str("\n\n");
@@ -36,6 +43,7 @@ pub fn program(p: &Program) -> String {
     }
     for (i, t) in p.traits.iter().enumerate() {
         x.trait_def(i, t);
+        x.behind(i, t);
     }
     for i in &p.impls {
         x.impl_def(i);
@@ -79,7 +87,7 @@ pub fn program(p: &Program) -> String {
 }
 
 pub fn one(p: &Program, e: &Expr) -> String {
-    let mut x = Printer { p, out: String::new(), depth: 0, method: false, head: false, tasks: 0 };
+    let mut x = Printer { p, out: String::new(), depth: 0, method: false, head: false, tasks: 0, asked: 0, passed_on: 0 };
     x.expr(e, 0);
     x.out
 }
@@ -312,6 +320,16 @@ impl Printer<'_> {
         self.depth -= 1;
         self.line();
         self.out.push_str("}\n\n");
+    }
+
+    fn behind(&mut self, i: usize, t: &TraitDef) {
+        for (m, method) in t.methods.iter().enumerate() {
+            let params: String = method.params.iter().enumerate().map(|(k, t)| format!(", v{}: {}", k + 1, self.ty(t))).collect();
+            let given: Vec<String> = (1..=method.params.len()).map(|k| format!("v{k}")).collect();
+            let (given, ret) = (given.join(", "), self.ty(&method.ret));
+            let _ = write!(self.out, "fn lent{i}x{m}(v0: any Tr{i}{params}) -> {ret} {{ v0.m{i}x{m}({given}) }}\n\n");
+            let _ = write!(self.out, "fn listed{i}x{m}<T: Tr{i}>(v0: T{params}) -> {ret} {{\n    let all: [view any Tr{i}; 2] = [v0, v0]\n    all[1].m{i}x{m}({given})\n}}\n\n");
+        }
     }
 
     fn impl_def(&mut self, i: &ImplDef) {
@@ -836,12 +854,20 @@ impl Printer<'_> {
     fn args(&mut self, args: &[Arg]) {
         let trailing = args.last().and_then(|a| if let Arg::Lambda(l) = a { Some(l.clone()) } else { None }).filter(|l| !self.head && !l.body.stmts.is_empty());
         let inside = &args[..args.len() - trailing.is_some() as usize];
+        let passed_on = std::mem::take(&mut self.passed_on);
         self.free("(", ")", |p| {
             for (i, a) in inside.iter().enumerate() {
                 if i > 0 {
                     p.out.push_str(", ");
                 }
-                p.arg(a);
+                if let (Arg::Mut(e), 1) = (a, passed_on.checked_shr(i as u32).unwrap_or(0) & 1) {
+                    p.asked += 1;
+                    let _ = write!(p.out, "mut {}(mut ", PLACES[p.asked % PLACES.len()].0);
+                    p.expr(e, POSTFIX);
+                    p.out.push(')');
+                } else {
+                    p.arg(a);
+                }
             }
         });
         if let Some(l) = trailing {
@@ -1224,6 +1250,11 @@ impl Printer<'_> {
                     let tys: Vec<String> = tys.iter().map(|t| self.ty(t)).collect();
                     let _ = write!(self.out, "<{}>", tys.join(", "));
                 }
+                let called = &self.p.functions[*f];
+                self.asked += 1;
+                if called.requires.is_none() && self.asked % 4 != 0 {
+                    self.passed_on = called.params.iter().enumerate().filter(|(i, q)| *i < 64 && !matches!(q.ty, Ty::Slice(_) | Ty::Callback(..))).map(|(i, _)| 1 << i).sum();
+                }
                 self.args(args);
             }
             Callee::Local(l) => {
@@ -1249,9 +1280,15 @@ impl Printer<'_> {
             }
             Callee::Method(t, m) => {
                 let Arg::Read(receiver) = &args[0] else { panic!("trait methods borrow their receiver") };
-                self.expr(receiver, POSTFIX);
-                let _ = write!(self.out, ".m{t}x{m}");
-                self.args(&args[1..]);
+                self.asked += 1;
+                if let 0 | 1 = self.asked % 4 {
+                    let _ = write!(self.out, "{}{t}x{m}", if self.asked % 4 == 0 { "lent" } else { "listed" });
+                    self.args(args);
+                } else {
+                    self.expr(receiver, POSTFIX);
+                    let _ = write!(self.out, ".m{t}x{m}");
+                    self.args(&args[1..]);
+                }
             }
         }
         match handle {
