@@ -269,20 +269,24 @@ impl Export {
             let passed: Vec<String> = self.given.iter().map(|(name, kind, _)| if *kind == Kind::Truth { format!("{name} ? 1 : 0") } else { name.clone() }).collect();
             return self.write_plain(&params, &format!("f{at}({})", passed.join(", ")), out);
         }
-        _ = writeln!(out, "  app[{:?}] = ({params}) => d.enter(() => {{", self.symbol);
+        _ = writeln!(out, "  app[{:?}] = ({params}) => {{\n    if (d.broken) throw d.broken\n    const room$ = d.room, used$ = d.used", self.symbol);
+        if self.fails {
+            out.push_str("    const failure$ = d.failure\n    d.failure = null\n");
+        }
+        out.push_str("    try {\n");
         let mut passed = vec![];
         let mut after = String::new();
         for (name, kind, is_changed) in &self.given {
             match kind {
                 Kind::Text => {
-                    _ = writeln!(out, "    const {name}$ = d.lend_text({name}), {name}$n = d.lent");
+                    _ = writeln!(out, "      const {name}$ = d.lend_text({name}), {name}$n = d.lent");
                     passed.extend([format!("{name}$"), format!("{name}$n")]);
                 }
                 Kind::List(list) => {
-                    _ = writeln!(out, "    const {name}$ = d.lend_list({list}, {name}), {name}$n = {name}.length");
+                    _ = writeln!(out, "      const {name}$ = d.lend_list({list}, {name}), {name}$n = {name}.length");
                     passed.extend([format!("{name}$"), format!("{name}$n")]);
                     if *is_changed {
-                        _ = writeln!(after, "    d.give_back({list}, {name}$, {name})");
+                        _ = writeln!(after, "      d.give_back({list}, {name}$, {name})");
                     }
                 }
                 Kind::Truth => passed.push(format!("{name} ? 1 : 0")),
@@ -291,14 +295,18 @@ impl Export {
         }
         let call = format!("f{at}({})", passed.join(", "));
         if self.fails {
-            after.push_str("    d.leave()\n");
+            after.push_str("      d.leave()\n");
         }
         match self.answers {
-            Kind::Nothing => _ = write!(out, "    {call}\n{after}"),
-            Kind::Text | Kind::List(_) => _ = writeln!(out, "    {call}\n{after}    return d.taken()"),
-            k => _ = writeln!(out, "    const answer = {call}\n{after}    return {}", k.from_dream("answer")),
+            Kind::Nothing => _ = write!(out, "      {call}\n{after}"),
+            Kind::Text | Kind::List(_) => _ = writeln!(out, "      {call}\n{after}      return d.taken()"),
+            k => _ = writeln!(out, "      const answer = {call}\n{after}      return {}", k.from_dream("answer")),
         }
-        out.push_str("  })\n");
+        out.push_str("    } catch (problem) {\n      throw d.breaks(problem)\n    } finally {\n      d.back(room$, used$)\n");
+        if self.fails {
+            out.push_str("      d.failure = failure$\n");
+        }
+        out.push_str("    }\n  }\n");
     }
     fn type_line(&self) -> String {
         let params: Vec<String> = self.given.iter().map(|(name, kind, _)| format!("{name}: {}", kind.in_types())).collect();

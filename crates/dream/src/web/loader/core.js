@@ -19,7 +19,6 @@ class Program {
   said = ["", "", ""]
   readers = [null, new TextDecoder(), new TextDecoder()]
   timer = 0
-  running = 0
   ended = null
   broken = null
   room = 0
@@ -53,7 +52,7 @@ class Program {
     this.f64 = new Float64Array(all)
   }
   see() {
-    if (this.u8.buffer !== this.memory.buffer) this.look()
+    if (this.u8.byteLength === 0) this.look()
     return this
   }
   bytes(at, count) {
@@ -134,20 +133,8 @@ class Program {
   list(List, at, count) {
     return new List(this.memory.buffer, at >>> 0, count)
   }
-  enter(work) {
-    if (this.broken) throw this.broken
-    const { room, used, failure } = this
-    this.failure = null
-    this.running++
-    try {
-      return work()
-    } catch (problem) {
-      throw this.breaks(problem)
-    } finally {
-      this.running--
-      this.failure = failure
-      this.used = this.room === room ? used : this.room
-    }
+  back(room, used) {
+    this.used = this.room === room ? used : this.room
   }
   leave() {
     if (this.failure !== null) throw new Failure(this.failure)
@@ -187,14 +174,11 @@ class Program {
   }
   call(work) {
     if (this.ended) return
-    this.running++
     try {
       return work()
     } catch (problem) {
       this.stop(problem)
       if (!(problem instanceof Exit)) throw problem
-    } finally {
-      this.running--
     }
   }
   breaks(problem) {
