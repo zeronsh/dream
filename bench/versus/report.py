@@ -5,6 +5,18 @@ from measure import Row
 from setup import PLACE
 
 ORDER = ["dream", *RIVALS]
+HERE = "every program written for this comparison"
+CRATES = "Rust also uses the crates people take: base64-simd, bumpalo, crc32fast, crossbeam-channel, fast-float2, flate2 with zlib-rs, foldhash, hashbrown, itoa, memchr, rayon, regex, serde, sha2, simdutf8, sonic-rs, zmij, zstd"
+WRITTEN = {
+    "programs": "Dream, Rust and C from bench/programs, the others written for this comparison after them",
+    "arm": "the programs of the groups programs and patterns",
+    "library": f"{HERE}; C calls libdeflate, zstd, yyjson, xxHash, simdutf, Verstable and klib; {CRATES}",
+    "documents": f"{HERE}; C calls yyjson and PCRE2 with its JIT; {CRATES}",
+    "tails": f"{HERE}; C with Verstable, clang-mimalloc with the allocator of Daan Leijen",
+    "change": f"{HERE}; C with Verstable, clang-mimalloc with the allocator of Daan Leijen",
+    "net": "servers written for this comparison over what each language has: hyper and tokio, http.zig of Karl Seguin, odin-http of Laytan Laats, std of Blood",
+    "people": "all by the authors of the tools: ripgrep of Andrew Gallant, fd of David Peter, jaq of Michael Faerber, jq of Stephen Dolan and others, bgrep, bfd and bjq of the makers of Blood, GNU grep and find, mawk, gawk; Dream: apps/ of this repository",
+}
 
 
 def short(v):
@@ -45,6 +57,8 @@ def show(rows):
         if both:
             mean = math.exp(sum(math.log(max(r.ratio(who), 1e-6)) for r in both) / len(both))
             print(f"against {who:<6} {len(both):>4} rows, geometric mean {mean:.2f}, behind in {sum(r.ratio(who) > 1.03 for r in both)}")
+    for group in dict.fromkeys(r.group for r in rows):
+        print(f"{group}: {WRITTEN.get(group, HERE)}")
     print(f"against the best {len(judged)} rows: {len(kinds['won'])} won, {len(kinds['even'])} even, {len(kinds['lost'])} lost")
 
 

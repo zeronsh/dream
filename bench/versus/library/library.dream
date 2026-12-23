@@ -137,7 +137,7 @@ fn sorts(what: str, folder: str, mut from: Instant) -> u64
     if what == "sort_floats" {
         var all: Vec<f64> = (0..n).map(|_| dice.next() as f64 / 1e9).collect()
         from = Clock.now()
-        all.sort_floats()
+        all.sort_unstable_by(|a, b| a.total_cmp(b))
         return all[n / 2] as u64
     }
     var all: Vec<u64> = (0..n)
