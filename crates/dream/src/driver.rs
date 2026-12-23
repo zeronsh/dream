@@ -1,6 +1,7 @@
 use crate::analysis::{Texts, module_name, program_around};
 use crate::damage::Damage;
 use crate::cli::{Cache, Command, Emit, Engine, Options, Style};
+use crate::coverage::Coverage;
 use crate::library::Library;
 use crate::modules::{Loaded, Loader, Stamp, package_of};
 use crate::timing::Timings;
@@ -108,7 +109,7 @@ impl Project {
         };
         match (&o.output, self.cache_directory(o)) {
             (Some(out), _) => bundle::program_in(o, out.clone()),
-            (None, Some(cache)) if o.command != Command::Build => cache.join(if o.fuzz { "fuzzing" } else if o.orders { "orders" } else { o.command.name() }).join(&self.name).with_added_extension(suffix),
+            (None, Some(cache)) if o.command != Command::Build => cache.join(if o.fuzz { "fuzzing" } else if o.orders { "orders" } else if o.coverage { "coverage" } else { o.command.name() }).join(&self.name).with_added_extension(suffix),
             (None, None) if o.command != Command::Build => process::passing_place(&self.name).with_added_extension(suffix),
             (None, _) => PathBuf::from(&self.name).with_added_extension(suffix),
         }
@@ -201,7 +202,7 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
     let output = project.output(o);
     let mut store = project.cache_directory(o).zip(dream_store::compiler_identity()).map(|(d, id)| Store::open(d.join("store"), id));
     let began = now();
-    let build_key = if o.emit.is_empty() && o.engine != Engine::Interpreter && !o.count_checks && !o.validate && o.command != Command::Expand { fingerprint::build_key(o, &project.file, &output) } else { None };
+    let build_key = if o.emit.is_empty() && o.engine != Engine::Interpreter && !o.count_checks && !o.coverage && !o.validate && o.command != Command::Expand { fingerprint::build_key(o, &project.file, &output) } else { None };
     let (always, refresh) = refresh_asked();
     if let (Some(store), Some(key), None) = (&store, build_key, &refresh)
         && let Some(shown) = fingerprint::current(store, key)
@@ -545,7 +546,8 @@ impl Whole<'_> {
             let built = if diagnostics::hold(settled(diags), &real) { Built::Nothing } else { Built::Printed };
             return Ok((built, kept.map_or(Lowered::Nothing, Lowered::Checked)));
         }
-        let (mut module, lowered, diags) = timings.phase("lower", || dream_lower::lower_and_keep(program, program, sources, lower_options(o, program)));
+        let coverage = o.coverage.then(|| Coverage::of(program));
+        let (mut module, lowered, diags) = timings.phase("lower", || dream_lower::lower_and_keep(program, program, sources, dream_lower::Opts { points: coverage.as_ref().map(Coverage::points), ..lower_options(o, program) }));
         timings.measured(|| generate::instruction_count(&module), "insts");
         if diagnostics::hold(settled(diags), &real) {
             return Ok((Built::Nothing, Lowered::Nothing));
@@ -582,6 +584,14 @@ impl Whole<'_> {
             let made = generate::web_assembly(o, &module, sources, output, timings)?;
             return Ok((Built::Program(made), Lowered::Nothing));
         }
+        if let Some(coverage) = coverage {
+            generate::executable(o, &module, sources, None, output, timings)?;
+            if o.no_run {
+                return Ok((Built::Printed, Lowered::Nothing));
+            }
+            tell_tests(o);
+            return Ok((Built::Counted(coverage.run(output, &o.program_args, sources, o.diagnostics == Some(Style::Json))?), Lowered::Nothing));
+        }
         if o.count_checks {
             let counters = checks::Counters::insert(&mut module);
             generate::executable(o, &module, sources, None, output, timings)?;
@@ -615,5 +625,5 @@ pub fn verify(check: impl FnOnce() -> Result<(), String>) -> Result<(), String> 
 }
 
 pub fn prove_options(o: &Options, first: usize) -> dream_prove::Options {
-    dream_prove::Options { check_proofs: o.check_proofs, optimize: o.engine != Engine::Fast, first }
+    dream_prove::Options { check_proofs: o.check_proofs, optimize: o.engine != Engine::Fast || o.coverage, first }
 }

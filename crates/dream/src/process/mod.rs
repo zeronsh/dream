@@ -9,9 +9,14 @@ pub use system::*;
 
 use crate::cli::Options;
 use dream_base::kept::Restart;
+use std::convert::Infallible;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::io::ErrorKind;
 use std::process::{Command, ExitCode};
+use std::time::{Duration, Instant};
+
+const PATIENCE: Duration = Duration::from_secs(5);
 
 fn with_directory(program: &Path) -> PathBuf {
     if program.components().count() == 1 { Path::new(".").join(program) } else { program.into() }
@@ -23,8 +28,18 @@ pub fn command(program: &Path, args: &[OsString]) -> Command {
     command
 }
 
+pub fn when_written<T>(mut start: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    let begin = Instant::now();
+    loop {
+        match start() {
+            Err(e) if e.kind() == ErrorKind::ExecutableFileBusy && begin.elapsed() < PATIENCE => std::thread::sleep(Duration::from_millis(1)),
+            other => return other,
+        }
+    }
+}
+
 pub fn replace_with(program: &Path, args: &[OsString]) -> String {
-    let error = become_program(&mut command(program, args));
+    let Err(error) = when_written(|| Err::<Infallible, _>(become_program(&mut command(program, args))));
     format!("cannot run {}: {error}", program.display())
 }
 
@@ -95,7 +110,7 @@ pub fn disassemble(program: &Path) -> Result<String, String> {
 }
 
 pub fn run_once(program: &Path, args: &[OsString]) -> Result<ExitCode, String> {
-    let status = command(program, args).status();
+    let status = when_written(|| command(program, args).status());
     after_its_end(|| std::fs::remove_file(program)).map_err(|e| format!("cannot remove {}: {e}", program.display()))?;
     let status = status.map_err(|e| format!("cannot run {}: {e}", program.display()))?;
     Ok(ExitCode::from(status_of(status) as u8))

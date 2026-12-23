@@ -1,8 +1,8 @@
 use std.fmt.{Debug, Display}
 use std.intrinsics.{
-    addr_of, addr_of_mut, atomic_add, atomic_load, ctz, int_to_ptr, simd_eq, simd_load, simd_mask,
-    slice_from_raw, str_bytes, str_from_bytes, on_macos, on_windows, slice_ptr, thread_ptr, trap,
-    watch_table
+    addr_of, addr_of_mut, atomic_add, atomic_load, cover_table, ctz, int_to_ptr, simd_eq, simd_load,
+    simd_mask, slice_from_raw, str_bytes, str_from_bytes, on_macos, on_windows, slice_ptr,
+    thread_ptr, trap, watch_table
 }
 use std.memory.{aligned, mine, ready}
 use std.room.Space
@@ -376,14 +376,16 @@ fn wanted_processors() -> usize {
     0
 }
 
-fn is_set(name: str) -> bool {
+fn is_set(name: str) -> bool { setting(name).is_some() }
+
+fn setting(name: str) -> Option<str> {
     let block = env_block()
     var i = 0usize
     while block.add(i).load() != 0 {
-        if text_of_system(block.add(i).load()).strip_prefix(name) is Some(_) { return true }
+        if text_of_system(block.add(i).load()).strip_prefix(name) is Some(value) { return Some(value) }
         i += 1
     }
-    false
+    None
 }
 
 @internal
@@ -428,6 +430,7 @@ const TEST_PASSED: u8 = 2
 const TEST_FAILED: u8 = 3
 const TEST_LEFT_OUT: u8 = 4
 const MOST_TEST_WORKERS: usize = 64
+const POINTS_FILE: usize = 200
 const MOST_TEST_OUTPUT: usize = 16384
 const NAME_WORD: usize = 222
 
@@ -524,6 +527,17 @@ fn run_waiting_tests(all: Tests, run: fn(usize), log: usize) {
     }
 }
 
+fn share_points() {
+    if setting("DREAM_POINTS=") is Some(text) && text.to_usize() is Some(bytes) {
+        let at = sys.share_file(bytes, POINTS_FILE)
+        if sys.failed(at) {
+            write_err("the counters of what the tests cover cannot be shared\n")
+            exit(1)
+        }
+        cover_table().store(at as usize)
+    }
+}
+
 @lang("rt.run_tests")
 @internal
 pub fn run_tests(names: [str], run: fn(usize)) -> never {
@@ -531,6 +545,7 @@ pub fn run_tests(names: [str], run: fn(usize)) -> never {
         let (shared, log, _) = windows.given_to_worker()
         if shared != 0 { test_worker(tests_at(shared, names), run, log) }
     }
+    share_points()
     let bytes = 4096 + names.len * 32
     let (shared, section) = if on_windows() {
         windows.share_with_workers(bytes)

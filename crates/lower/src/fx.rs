@@ -334,9 +334,12 @@ where
     pub fn fact(&self, e: ExprId, f: u8) -> bool {
         self.frames[self.fr].proven && self.body().has_fact(e, f)
     }
-    pub fn guard(&self, e: ExprId, f: u8, code: TrapCode) -> Option<TrapCode> {
+    pub fn guard(&mut self, e: ExprId, f: u8, code: TrapCode) -> Option<TrapCode> {
         match self.fact(e, f) {
-            false => Some(code),
+            false => {
+                self.reach(e.0, crate::Event::Checked(f));
+                Some(code)
+            }
             true => self.cx.opts.check_facts.then_some(TrapCode::Unreachable),
         }
     }

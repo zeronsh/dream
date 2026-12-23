@@ -1,0 +1,3 @@
+memory.second: all.len > 1
+memory.third: ready(ptr_add(slice_ptr(all), 2), 1)
+memory.third: within(slice_ptr(all), 2)

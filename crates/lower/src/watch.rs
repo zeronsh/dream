@@ -26,6 +26,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
 
     pub fn cover_table(&mut self) -> Value {
+        if self.cx.opts.points.is_some() {
+            return self.points_table();
+        }
         if !self.cx.opts.covered {
             let none = self.b.i64(0);
             return self.b.cast(CastOp::IntToPtr, Type::PTR, none);

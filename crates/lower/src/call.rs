@@ -286,7 +286,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         Place::Val(self.b.seal(out))
     }
 
-    fn unmet(&self, e: ExprId, def: DefId, args: Tys) -> Option<(DefId, Tys)> {
+    fn unmet(&mut self, e: ExprId, def: DefId, args: Tys) -> Option<(DefId, Tys)> {
+        let unmet = self.requirements_left(e, def, args);
+        if unmet.is_some() {
+            self.reach(e.0, crate::Event::Met);
+        }
+        unmet
+    }
+    fn requirements_left(&self, e: ExprId, def: DefId, args: Tys) -> Option<(DefId, Tys)> {
         if self.cx.p.sig(def).checked {
             return (!self.fact(e, fact::REQUIREMENTS_MET)).then_some((def, args));
         }

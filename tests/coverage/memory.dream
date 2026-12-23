@@ -1,0 +1,23 @@
+@trusted
+
+use std.intrinsics.{addr_of, slice_ptr}
+
+fn second(all: [u32]) -> u32 {
+    assume all.len > 1
+    slice_ptr(all).add(1).load()
+}
+
+fn third(all: [u32]) -> u32 { slice_ptr(all).add(2).load() }
+
+pub fn half(n: u32) -> u32
+    requires n % 2 == 0
+    ensures result * 2 == n
+{
+    let r = n / 2
+    assert r * 2 == n
+    r
+}
+
+test "second" { expect second([1, 2]) == 2 && half(4) == 2 }
+
+test "fails" { expect second([1, 3]) == 2 }

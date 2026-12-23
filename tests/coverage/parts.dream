@@ -1,0 +1,51 @@
+enum Shape { Round(u32), Flat { a: u32, b: u32 }, None }
+
+fn area(s: Shape) -> u32 {
+    match s {
+        Round(r) => r * r * 3
+        Flat { a, b } if a == b => {
+            a * a
+        }
+        Flat { a, b } => a * b
+        None => 0
+    }
+}
+
+fn old(x: u32) -> u32 {
+    let y = x + 1
+    y * 2
+}
+
+fn pick(all: [u32], at: usize, near: bool) -> Option<u32> {
+    if at >= all.len || near && at == 3 { return None }
+    let got = all[at]
+    Some(got)
+}
+
+fn risky(all: [u32], at: usize) -> u32 {
+    all[at]
+}
+
+fn first_big(all: [u32]) -> u32 {
+    var i = 0usize
+    while i < all.len && all[i] < 10 { i += 1 }
+    let Some(x) = pick(all, i, false) else { return 0 }
+    x
+}
+
+fn doubled(all: [u32]) -> u32 {
+    var sum = 0u32
+    for x in all.iter().map(|x| x * 2) { sum += x }
+    sum
+}
+
+test "shapes" {
+    expect area(Round(2)) == 12
+    expect area(Flat { a: 2, b: 3 }) == 6
+}
+test "pick" {
+    expect pick([1, 2, 3], 1, false) == Some(2)
+    expect pick([1, 2, 3], 7, false) == None
+    expect first_big([1, 2]) == 0
+    expect doubled([1, 2]) == 6
+}

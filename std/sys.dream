@@ -399,6 +399,9 @@ pub fn map_shared(bytes: usize) -> isize
 }
 
 @inline
+pub fn share_file(bytes: usize, fd: usize) -> isize { map(bytes, READ_WRITE, 1, 1, fd) }
+
+@inline
 pub fn map_reserved(bytes: usize) -> isize {
     if on_windows() { return windows.map_reserved(bytes) }
     map(bytes, READ_WRITE, 0x4022, 0x1042, NO_FILE)

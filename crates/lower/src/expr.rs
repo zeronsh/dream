@@ -2,6 +2,7 @@ use crate::homes::Mark;
 use crate::fx::*;
 use crate::cx::Returning;
 use crate::layout::*;
+use crate::points::Event;
 use crate::scan::{self, Until};
 use crate::ssa::*;
 use dream_ir::{BinOp as B, CastOp, Cc, CkOp, Fcc, Hint, Inst, TrapCode, Type, UnOp as U, Value};
@@ -40,6 +41,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let x = &self.body().exprs[e];
         let old = self.enter(x.span);
+        self.reach(e.0, Event::Runs);
         if self.cx.opts.check_facts && self.fact(e, fact::UNREACHABLE) {
             let never = self.b.iconst(Type::B1, 0);
             self.b.emit(Inst::Check(never, TrapCode::Unreachable));
@@ -556,6 +558,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let here = self.body().exprs[e].span;
         let old = self.enter(here);
+        self.reach(e.0, Event::Runs);
         let p = match self.kind(e) {
             ExprKind::Local(l) => {
                 self.note_taken(l, e);
@@ -808,7 +811,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
 
     fn joins_values(&self, a: ExprId, b: ExprId) -> bool {
-        self.trivial(b) && self.gives_no_names(a)
+        self.cx.opts.points.is_none() && self.trivial(b) && self.gives_no_names(a)
     }
     fn gives_no_names(&self, e: ExprId) -> bool {
         match self.kind(e) {
@@ -910,6 +913,16 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.cond(b, t, f);
             }
             ExprKind::Unary(UnOp::Not, _, a) => self.cond(a, f, t),
+            _ => {
+                let ways = (self.reach_way(e, true, t), self.reach_way(e, false, f));
+                self.one_cond(e, ways.0, ways.1);
+                self.pass_way(e, true, ways.0, t);
+                self.pass_way(e, false, ways.1, f);
+            }
+        }
+    }
+    fn one_cond(&mut self, e: ExprId, t: JoinId, f: JoinId) {
+        match self.kind(e) {
             ExprKind::Is(x, pat) => {
                 let (p, l) = self.operand(x);
                 self.test_pattern(p, l, pat, t, f, false);
@@ -962,6 +975,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 break;
             }
             self.enter(s.span);
+            self.reach(s.span.lo, Event::Step);
             self.direct = (self.fr, if let StmtKind::Expr(x) = s.kind { x } else { ExprId::NONE });
             let loose = self.loose.len();
             match built {
@@ -1216,9 +1230,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
             StmtKind::Assume(cond) => {
                 let relied_on = self.cx.opts.contracts && !self.cx.opts.check_facts && !self.cx.opts.tests;
+                let at = cond.0;
                 if !relied_on && crate::scan::runs(self.cx.p, self.cx.bodies, self.body(), cond, &mut vec![]) {
                     let said = self.cx.sources.written(self.body().exprs[cond].span);
                     self.require(cond, TrapCode::Assert, Some(&format!("`assume {said}` does not hold")));
+                    self.reach(at, Event::Assumed);
                 }
             }
             StmtKind::Ghost(_) => {}

@@ -1,5 +1,5 @@
 use dream_cpu::{Cpu, CpuName};
-use dream_obj::Target;
+use dream_obj::{Os, Target};
 use dream_base::Symbol;
 use dream_base::similar::Closest;
 use std::ffi::OsString;
@@ -150,6 +150,7 @@ pub struct Options {
     pub chance: Vec<(&'static str, String)>,
     pub fuzz: bool,
     pub orders: bool,
+    pub coverage: bool,
     pub corpus: Option<PathBuf>,
     pub engine: Engine,
     pub cpu: CpuName,
@@ -250,6 +251,7 @@ const MORE_OPTIONS: &str = "more options:
   --seed=SEED[:N]   for `test`: run simulated worlds only with this seed, with chance only in the first N decisions
   --orders[=SECONDS] for `test`: only the tests with `every_order`, which go through all orders in which threads can run,
                     that long for each (default 10, 0 is without end)
+  --coverage        for `test`: which lines and branches the tests reach, and which conditions are proven, tested or only assumed
   --fuzz[=SECONDS]  for `test`: look for values of the parameters of a test that make it fail, that long for each test
                     (default 10, 0 is without end), and keep those that reach new code in `.dream/fuzz`
   --corpus=DIR      for `test`: keep them in DIR
@@ -363,6 +365,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
         chance: vec![],
         fuzz: false,
         orders: false,
+        coverage: false,
         corpus: None,
         engine: if command == Command::Bench { Engine::Optimizing } else { Engine::Fast },
         cpu: CpuName::BASELINE,
@@ -470,6 +473,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
                 o.orders = true;
                 o.engine = Engine::Optimizing;
             }
+            "--coverage" if command == Command::Test => o.coverage = true,
             "--corpus" if command == Command::Test => o.corpus = Some(value()?.into()),
             "--replay" if command == Command::Test => o.chance.push(("DREAM_REPLAY", value()?.to_string_lossy().into_owned())),
             "--says" => o.says = Some(value()?.to_string_lossy().into_owned()),
@@ -541,6 +545,12 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
     }
     if o.engine == Engine::Interpreter {
         o.target = Target::X64_LINUX;
+    }
+    if o.fuzz as u8 + o.orders as u8 + o.coverage as u8 > 1 {
+        return Err("`--fuzz`, `--orders` and `--coverage` are three different ways to run the tests: choose one".into());
+    }
+    if o.coverage && (o.engine == Engine::Interpreter || o.target.os == Os::Windows) {
+        return Err("`--coverage` needs a program that runs here: it knows neither `--interp` nor Windows".into());
     }
     o.cpu = cpu.map_or(Ok(o.target.baseline_name()), |name| cpu_named(&name, o.target))?;
     if command == Command::Guide {
@@ -620,7 +630,7 @@ mod tests {
 
     #[test]
     fn rejects_mistakes() {
-        for line in ["bild", "build --fsat", "build -j 0", "build -j", "build --emit=foo", "build --time=3", "check --diagnostics=xml", "check --color=red", "explain E0001 E0002", "help bild", "fmt --range=3 a.dream", "fmt --range=0:2 a.dream", "fmt --range=4:2 a.dream", "check --range=1:2 a.dream"] {
+        for line in ["bild", "build --fsat", "build -j 0", "build -j", "build --emit=foo", "build --time=3", "check --diagnostics=xml", "check --color=red", "explain E0001 E0002", "help bild", "fmt --range=3 a.dream", "fmt --range=0:2 a.dream", "fmt --range=4:2 a.dream", "check --range=1:2 a.dream", "test --coverage --fuzz a.dream", "test --coverage --interp a.dream"] {
             assert!(parse(line.split(' ').map(OsString::from)).is_err(), "{line}");
         }
     }

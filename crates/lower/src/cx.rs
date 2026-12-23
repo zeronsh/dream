@@ -31,11 +31,12 @@ pub struct Opts {
     pub watched: bool,
     pub covered: bool,
     pub ordered: bool,
+    pub points: Option<&'static crate::Points>,
     pub returning: Returning,
 }
 impl Default for Opts {
     fn default() -> Self {
-        Opts { target: Target::X64_LINUX, tests: false, inline: true, check_facts: false, laws: false, contracts: false, homes: false, record: false, choices: false, watched: false, covered: false, ordered: false, returning: Returning::Useful }
+        Opts { target: Target::X64_LINUX, tests: false, inline: true, check_facts: false, laws: false, contracts: false, homes: false, record: false, choices: false, watched: false, covered: false, ordered: false, points: None, returning: Returning::Useful }
     }
 }
 
