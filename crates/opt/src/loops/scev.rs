@@ -1420,6 +1420,9 @@ impl<'a> Scev<'a> {
                 }
             }
             if self.prove(l, cc, &t0, &n) {
+                if num.as_const() == Some(-1) {
+                    return None;
+                }
                 let known = num.as_const().map(|c| c as u64 + 1);
                 return Some(Trip { num: num.plus(1), den: 1, clamp: None, known });
             }
