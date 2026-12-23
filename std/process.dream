@@ -880,7 +880,7 @@ impl Proc for OsProc {
         usage_of(at.load())
     }
     fn memory(self) -> u64 {
-        if on_macos() { return sys.own_memory() }
+        if on_macos() || on_windows() { return sys.own_memory() }
         var room: Space<u8, 4096> = Space.new()
         let place = if on_arm() { "/proc/self/status" } else { "/proc/self/statm" }
         let text = beginning_of(place, mut room.spare()) else { return 0 }
@@ -1092,7 +1092,6 @@ impl Proc for OsProc {
 
 test "what this program used" {
     provide Proc = OsProc {}
-    if on_windows() { return }
     let before = Proc.usage()
     let much: Vec<u64> = [7; 8_000_000]
     let (after, memory) = (Proc.usage(), Proc.memory())

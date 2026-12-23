@@ -50,7 +50,7 @@ impl Machine for OsMachine {
     }
     fn cores(self) -> usize { cpu_count() }
     fn memory(self) -> Memory {
-        if on_macos() {
+        if on_macos() || on_windows() {
             let f = facts()
             return Memory { total: f[4], available: f[5], swap: f[8], free_swap: f[9] }
         }
@@ -65,6 +65,7 @@ impl Machine for OsMachine {
         }
     }
     fn load(self) -> Option<(f64, f64, f64)> {
+        if on_windows() { return None }
         let f = facts()
         let share = |x: u64| x as f64 / 65536.0
         Some((share(f[1]), share(f[2]), share(f[3])))
@@ -88,7 +89,6 @@ pub fn kilobytes_after(text: str, name: str) -> Option<u64> {
 }
 
 test "the machine has a name, memory and a load" {
-    if on_windows() { return }
     provide Machine = OsMachine {}
     let about = Machine.about()
     expect about.host.len > 0 && about.system.len > 0 && about.release.len > 0
@@ -96,6 +96,6 @@ test "the machine has a name, memory and a load" {
     expect memory.available > 0 && memory.available <= memory.total && memory.total > 1 << 26
     expect memory.free_swap <= memory.swap
     expect Machine.up() > Duration.ZERO && Machine.cores() > 0
-    let (one, five, fifteen) = Machine.load().unwrap()
+    let (one, five, fifteen) = Machine.load() else { return }
     expect one >= 0.0 && five >= 0.0 && fifteen >= 0.0 && one < 100000.0
 }

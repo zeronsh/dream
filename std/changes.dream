@@ -3,7 +3,7 @@ use std.os.{FileKind, Info, IoError, OsFs, blame, check}
 use std.path.{file_name, join, parent}
 use std.room.Space
 use std.rt.c_str
-use std.space.SystemPath
+use std.space.{LONGEST_PATH, SystemPath}
 use std.sys
 use std.task.{Channel, TaskIo, close_file, pause, wait_ready, wait_ready_within}
 use std.time.{Duration, Time, millis, seconds}
@@ -39,6 +39,7 @@ pub linear struct Watching {
     deep: bool
     fd: i32 = -1
     all_have_events: bool = true
+    work: usize = 0
     folders: Map<i32, String> = Map.new()
     seen: Map<String, Seen> = Map.new()
     waiting: Vec<Change> = []
@@ -89,7 +90,8 @@ impl Watching {
         }
     }
     pub fn close(move self) {
-        let Watching { fd, seen, .. } = move self
+        let Watching { fd, seen, work, .. } = move self
+        if work != 0 { sys.forget_changes(work, true) }
         for (_, s) in seen.iter() { if s.fd >= 0 { sys.close(s.fd as usize) } }
         close_file(fd)
     }
@@ -227,6 +229,68 @@ impl Watching {
         }
     }
 
+    fn hear_from_windows(mut self, action: u32, name: str)
+        needs Alloc
+    {
+        const NEW: u32 = 1
+        const OTHER: u32 = 3
+        const NEW_NAME: u32 = 5
+        if !self.is_meant(name) { return }
+        let folder = self.folder.clone()
+        let path = self.path_of(folder, name)
+        if action != NEW && action != OTHER && action != NEW_NAME { return self.say(path, Removed) }
+        let fs = OsFs {}
+        let is_folder = try fs.link_info(path) is Ok(info) && info.kind is Directory
+        if action == OTHER { return if !is_folder { self.say(path, Changed) } }
+        self.say(path, Created)
+        if is_folder && self.deep { self.announce(path) }
+    }
+    fn announce(mut self, folder: str)
+        needs Alloc
+    {
+        let fs = OsFs {}
+        for entry in fs.entries(folder) else { return } {
+            let path = join(folder, entry.name)
+            self.say(path, Created)
+            if entry.kind is Directory { self.announce(path) }
+        }
+    }
+
+    fn listen_on_windows(mut self)
+        needs Alloc
+        fails IoError
+    {
+        while self.work != 0 {
+            let count = sys.heard_changes(self.work)
+            if count == sys.again() { return }
+            if count == 0 { self.lose() }
+            var at = 0usize
+            while (at as isize) < count {
+                var room: Space<u8, LONGEST_PATH> = Space.new()
+                let into = room.start().address()
+                let (action, size, step) = sys.change_at(self.work, at, into, LONGEST_PATH)
+                if size < 0 {
+                    self.lose()
+                } else {
+                    self.hear_from_windows(
+                        action,
+                        String.from_utf8_lossy(room.filled(size as usize).to_vec())
+                    )
+                }
+                if step == 0 { break }
+                at += step
+            }
+            let result = if count < 0 { count } else { sys.listen_for_changes(self.work) }
+            if result >= 0 { continue }
+            sys.forget_changes(self.work, false)
+            self.work = 0
+            let fs = OsFs {}
+            if try fs.info(self.folder) is Ok(_) { check(result)? }
+            let path = self.path.clone()
+            self.say(path, Removed)
+        }
+    }
+
     fn look(mut self, mut found: Map<String, Seen>, folder: str)
         needs Alloc
     {
@@ -240,6 +304,7 @@ impl Watching {
             if is_folder && self.deep { self.look(mut found, path) }
         }
     }
+
     fn compare(mut self, announces: bool)
         needs Alloc
         fails IoError
@@ -282,6 +347,7 @@ impl Watching {
         }
         self.seen = move found
     }
+
     fn open_for_events(mut self, mut found: Map<String, Seen>, path: str) {
         let buffer = SystemPath.of(path.bytes()) else { return }
         let fd = sys.open_to_watch(buffer.address())
@@ -305,6 +371,22 @@ impl Changes for OsChanges {
         fails IoError
     {
         var watching = Watching.new(path, deep)?
+        if on_windows() {
+            let buffer = SystemPath.of(watching.folder.bytes()) catch {
+                e => {
+                    watching.close()
+                    fail e
+                }
+            }
+            let (fd, work) = sys.watch_changes(buffer.address(), watching.deep)
+            if fd < 0 {
+                watching.close()
+                fail IoError.from_errno(-fd as i32)
+            }
+            watching.fd = fd as i32
+            watching.work = work
+            return watching
+        }
         let fd = sys.new_watch()
         if fd < 0 {
             watching.close()
@@ -331,6 +413,8 @@ impl Changes for OsChanges {
             if on_macos() {
                 sys.drop_watched_events(watching.fd as usize)
                 watching.compare(true)?
+            } else if on_windows() {
+                watching.listen_on_windows()?
             } else {
                 watching.listen()?
             }
@@ -338,6 +422,8 @@ impl Changes for OsChanges {
             if any && quiet.nanos <= 0 { return watching.take() }
             let is_gone = if on_macos() {
                 watching.only is None && watching.seen.is_empty()
+            } else if on_windows() {
+                watching.work == 0
             } else {
                 watching.folders.is_empty()
             }
@@ -495,7 +581,6 @@ fn exercise_file(root: str)
 }
 
 test "changes in a tree" {
-    if on_windows() { return }
     provide Fs = OsFs {}
     provide Changes = OsChanges {}
     Fs.with_temporary_dir(|root| exercise(root)?)?
@@ -504,21 +589,18 @@ test "changes in a tree" {
 }
 
 test "changes of a file that may not be there yet" {
-    if on_windows() { return }
     provide Fs = OsFs {}
     provide Changes = OsChanges {}
     Fs.with_temporary_dir(|root| exercise_file(root)?)?
 }
 
 test "changes found by looking" {
-    if on_windows() { return }
     provide Fs = OsFs {}
     provide Changes = ChangesByLooking { every: millis(5) }
     Fs.with_temporary_dir(|root| { exercise(root)?; exercise_file(root)? })?
 }
 
 test "whoever waits for changes can be cancelled and loses none" {
-    if on_windows() { return }
     provide Fs = OsFs {}
     provide Changes = OsChanges {}
     provide Io = TaskIo.new()
@@ -533,7 +615,6 @@ test "whoever waits for changes can be cancelled and loses none" {
 }
 
 test "a tree that goes away ends the watching" {
-    if on_windows() { return }
     provide Fs = OsFs {}
     provide Changes = OsChanges {}
     Fs.with_temporary_dir(|root| {
@@ -549,10 +630,9 @@ test "a tree that goes away ends the watching" {
 }
 
 test "changes that were lost are said to be lost" {
-    if on_windows() { return }
     provide Fs = OsFs {}
     provide Changes = OsChanges {}
-    if on_macos() { return }
+    if on_macos() || on_windows() { return }
     let most = Fs.read_text("/proc/sys/fs/inotify/max_queued_events") else { return }
     let count = most.trim().to_u32().or(16384)
     Fs.with_temporary_dir(|root| {

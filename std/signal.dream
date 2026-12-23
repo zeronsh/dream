@@ -102,8 +102,8 @@ impl Signals for OsSignals {
     }
     fn unwatch(self, move watched: Watched) {
         let Watched { signals, fd } = move watched
-        close_file(fd)
         sys.answer_signals_as_usual(signals)
+        close_file(fd)
     }
     fn insist(self, watched: Watched, signal: Signal, grace: Duration) -> usize {
         let (nanos, number) = (max(grace.nanos, 1) as u64, signal.number() as usize)
@@ -162,9 +162,7 @@ impl Signals for FakeSignalsHandler {
     fn relent(self, insisting: usize) {}
 }
 
-fn tell_self(signal: Signal) {
-    sys.tell_process(OsProc {}.id() as usize, false, signal.number() as usize)
-}
+fn tell_self(signal: Signal) { sys.tell_self(signal.number() as usize) }
 
 fn told_in(watched: Watched, limit: Duration) -> Option<Signal>
     needs Signals, Io
@@ -174,29 +172,32 @@ fn told_in(watched: Watched, limit: Duration) -> Option<Signal>
 }
 
 test "signals wait until they are asked for" {
-    if on_windows() { return }
     provide Signals = OsSignals {}
-    let watched = Signals.watch([Interrupt, Resized, User1])?
+    let (user, resized) = if on_windows() {
+        (Signal.Hangup, Signal.Terminate)
+    } else {
+        (Signal.User1, Signal.Resized)
+    }
+    let watched = Signals.watch([Interrupt, resized, user])?
     defer Signals.unwatch(move watched)
-    tell_self(User1)
-    expect Signals.next(watched)? == User1
-    tell_self(Resized)
+    tell_self(user)
+    expect Signals.next(watched)? == user
+    tell_self(resized)
     tell_self(Interrupt)
     provide Io = TaskIo.new()
     let first = Signals.next(watched)?
     let second = Signals.next(watched)?
-    expect first != second && first != User1 && second != User1
+    expect first != second && first != user && second != user
     expect told_in(watched, millis(1))? is None
-    Io.both(|| { Io.sleep(millis(5))?; tell_self(User1) }, || {
-        expect Signals.next(watched)? == User1
+    Io.both(|| { Io.sleep(millis(5))?; tell_self(user) }, || {
+        expect Signals.next(watched)? == user
     })?
 }
 
 test "a signal is watched once, and only one that can be" {
-    if on_windows() { return }
     provide Signals = OsSignals {}
     let watched = Signals.watch([Interrupt])?
-    match move try Signals.watch([Interrupt, Resized]) {
+    match move try Signals.watch([Interrupt, Terminate]) {
         Ok(again) => { Signals.unwatch(move again); expect false }
         Err(e) => expect e is AlreadyExists
     }
@@ -229,13 +230,21 @@ test "work that is told to stop runs its ends" {
 }
 
 test "threads take no signal away from whoever waits for it" {
-    if on_windows() { return }
     provide Signals = OsSignals {}
-    let watched = Signals.watch([User1, User2])?
+    let (one, other) = if on_windows() {
+        (Signal.Interrupt, Signal.Terminate)
+    } else {
+        (Signal.User1, Signal.User2)
+    }
+    let watched = Signals.watch([one, other])?
     defer Signals.unwatch(move watched)
     for _ in 0..50 {
-        par_ranges(64, 1, |start, end| for i in start..end { if i % 16 == 3 { tell_self(User2) } })
-        tell_self(User1)
+        par_ranges(
+            64,
+            1,
+            |start, end| for i in start..end { if i % 16 == 3 { tell_self(other) } }
+        )
+        tell_self(one)
         let (first, second) = (Signals.next(watched)?, Signals.next(watched)?)
         expect first != second
     }
