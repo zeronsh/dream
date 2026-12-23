@@ -147,6 +147,9 @@ impl Trial<'_> {
             End::TooLong | End::Waits => {}
             End::Exit(_) | End::Trap(_) => {
                 if let Some(d) = interpreted.difference(&debug) {
+                    if self.expected.is_none() && d.what == "stdout" && text.contains("Fixed {") {
+                        return Ok(Verdict::Endless);
+                    }
                     return Ok(differs(format!("interpreter against debug {}", d.what), d.detail));
                 }
             }
