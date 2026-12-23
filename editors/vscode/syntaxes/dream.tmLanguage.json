@@ -303,7 +303,7 @@
         { "match": "\\blinear\\b(?=\\s+struct\\b)", "name": "keyword.control.dream" },
         { "match": "\\bonce\\b(?=\\s+fn\\b)", "name": "keyword.control.dream" },
         { "match": "\\bview\\b(?=\\s+[\\w(\\[])", "name": "keyword.control.dream" },
-        { "match": "\\bany\\b(?=\\s+[a-z_])", "name": "keyword.other.contract.dream" },
+        { "match": "\\bany\\b(?=\\s+[a-z_])(?!\\s+(?:as|in)\\b)", "name": "keyword.other.contract.dream" },
         {
           "match": "\\bforeign\\b(?=\\s+(?:\"|(?:fn|struct|enum|type)\\b|union\\s+\\w+\\s*\\{))",
           "name": "keyword.control.dream"
