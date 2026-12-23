@@ -16,6 +16,7 @@ const MOST_TURNS: u64 = 8;
 const MOST_TURNS_SIZE: usize = 80;
 const LOOP_WEIGHT: usize = 2;
 const SMALL_TURN: usize = 16;
+const BRANCHING_TURN: usize = 16;
 const PARTIAL_FACTOR: usize = 4;
 const TURNED_FACTOR: usize = 8;
 const TURNED_SIZE: usize = 400;
@@ -308,7 +309,7 @@ fn counts(f: &Function, p: Value, next: Value) -> bool {
     }
 }
 
-fn growth_per_turn(f: &Function, n: &Nest, l: LoopId, cpu: &Cpu, least: usize) -> usize {
+fn growth_per_turn(f: &Function, n: &Nest, l: LoopId, cpu: &Cpu, least: usize, join: fn(usize, usize) -> usize) -> usize {
     let shape = n.shape[l].as_ref().unwrap();
     let next = edge_args(f, shape.latch, shape.header);
     let turn = |first: &[usize]| -> Vec<usize> {
@@ -324,10 +325,9 @@ fn growth_per_turn(f: &Function, n: &Nest, l: LoopId, cpu: &Cpu, least: usize) -
             }
             f.successors(*b, |t| {
                 for (k, v) in f.vals[t.args].iter().enumerate() {
-                    if let (true, Some(d)) = (t.block != shape.header && n.loops.contains(l, t.block), depth.get(v).copied()) {
-                        let p = f.blocks[t.block].params[k];
-                        let known = depth.get(&p).copied().unwrap_or(0);
-                        depth.insert(p, known.max(d));
+                    if t.block != shape.header && n.loops.contains(l, t.block) {
+                        let d = depth.get(v).copied().unwrap_or(0);
+                        depth.entry(f.blocks[t.block].params[k]).and_modify(|p| *p = join(*p, d)).or_insert(d);
                     }
                 }
             });
@@ -344,7 +344,7 @@ fn growth_per_turn(f: &Function, n: &Nest, l: LoopId, cpu: &Cpu, least: usize) -
 pub fn is_bound_by_latency(f: &Function, n: &Nest, l: LoopId, cpu: &Cpu) -> bool {
     let insts = || n.loops.loops[l].blocks.iter().flat_map(|b| f.blocks[*b].insts.iter().copied());
     let size: usize = insts().map(|i| weight(f, i)).sum();
-    let critical = growth_per_turn(f, n, l, cpu, 2);
+    let critical = growth_per_turn(f, n, l, cpu, 2, usize::max);
     critical * 2 >= size.div_ceil(cpu.dispatch as usize).max(1) * 3 && critical > 1 && !insts().any(|i| matches!(f.insts[i].op, Inst::Call(..)))
 }
 
@@ -375,7 +375,8 @@ pub fn factor(f: &Function, n: &Nest, l: LoopId, removed: &[InstId], cpu: &Cpu) 
     let lp = &n.loops.loops[l];
     let shape = n.shape[l].as_ref().unwrap();
     let forwards = |b: &&Block| f.blocks[**b].insts.is_empty() && matches!(f.blocks[**b].term, Term::Jump(_));
-    if lp.blocks.len() - lp.blocks.iter().filter(forwards).count() > 3 {
+    let parts = lp.blocks.len() - lp.blocks.iter().filter(forwards).count();
+    if parts > 4 {
         return 1;
     }
     let insts: Vec<InstId> = lp.blocks.iter().flat_map(|b| f.blocks[*b].insts.iter().copied()).filter(|i| !matches!(f.insts[*i].op, Inst::Check(..)) || !removed.contains(i)).collect();
@@ -383,9 +384,12 @@ pub fn factor(f: &Function, n: &Nest, l: LoopId, removed: &[InstId], cpu: &Cpu) 
         return 1;
     }
     let size: usize = insts.iter().map(|i| weight(f, *i)).sum();
+    if parts == 4 && size > BRANCHING_TURN {
+        return 1;
+    }
     let issue = cpu.dispatch as usize;
     let cycles = (size + issue).div_ceil(issue).max(2);
-    let growth = growth_per_turn(f, n, l, cpu, cycles);
+    let growth = growth_per_turn(f, n, l, cpu, cycles, if parts == 4 { usize::min } else { usize::max });
     if growth > 0 && (size > SMALL_TURN || growth * issue * 5 > (size + LOOP_WEIGHT) * 4) {
         return turns_until_new(f, shape, size);
     }

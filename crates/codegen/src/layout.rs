@@ -1,4 +1,4 @@
-use crate::flow::Flow;
+use crate::flow::{Flow, NO_LOOP};
 use crate::frame::{Needs, is_short_tail};
 use crate::mir::*;
 use crate::resolve::Allocation;
@@ -53,6 +53,10 @@ const BACK_EDGE_BONUS: f32 = 1.5;
 const FEWEST_HANDLERS: usize = 4;
 const LONGEST_DISPATCH: usize = 32;
 const MOST_REPEATED: usize = 4096;
+const LONGEST_TEST: usize = 6;
+const LONGEST_TESTS: usize = 12;
+const SMALL_CHANCE: f32 = 0.2;
+const REPEAT_FREQUENCY: f32 = 1.0;
 
 pub fn layout<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, needs: &Needs) -> Layout {
     let nb = f.blocks.len();
@@ -110,6 +114,7 @@ pub fn layout<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, needs: &Needs
     }
     place_frame(f, fl, &mut nodes, &mut target, needs);
     repeat_dispatch(f, fl, &mut nodes, &target);
+    repeat_tests(f, fl, &mut nodes, &target);
     let mut edges: Vec<(f32, u32, u32)> = vec![];
     for (b, d) in f.blocks.iter_enumerated() {
         let last = &f.insts[d.insts.end as usize - 1];
@@ -121,7 +126,7 @@ pub fn layout<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, needs: &Needs
         };
         edges.extend(s.zip(to).map(|(k, t)| {
             let back = last.op == M::Op::JMP && t <= b.0;
-            (d.freq * f.succs.raw[k].prob * if back { BACK_EDGE_BONUS } else { 1.0 }, b.0, t)
+            (nodes[b.0 as usize].freq * f.succs.raw[k].prob * if back { BACK_EDGE_BONUS } else { 1.0 }, b.0, t)
         }));
     }
     for (i, n) in nodes.iter().enumerate().skip(nb) {
@@ -283,6 +288,58 @@ fn repeat_dispatch<M: Machine>(f: &MFunc<M>, fl: &Flow, nodes: &mut Vec<Node>, t
                 }
                 nodes.push(Node { freq, ..nodes[table.0 as usize].clone() });
             }
+        }
+    }
+}
+
+fn repeat_tests<M: Machine>(f: &MFunc<M>, fl: &Flow, nodes: &mut Vec<Node>, target: &[u32]) {
+    let size = |n: &Node| n.block.map_or(0, |b| f.blocks[b].insts.len());
+    let is_test = |n: &Node| {
+        let Some(b) = n.block.filter(|_| matches!(n.term, Terminal::Branch(t, e) if t != e)) else { return false };
+        let l = fl.loop_of[b];
+        let goes_on = || f.succs.raw[f.blocks[b].succs.range()].iter().all(|s| fl.loop_of[s.block] == l && !fl.is_header(s.block));
+        n.enter.is_none() && n.frame != FrameState::Starts && size(n) <= LONGEST_TEST && l != NO_LOOP && fl.loops.iter().all(|x| x.parent != l) && goes_on()
+    };
+    let count = nodes.len();
+    if !(1..count).any(|i| nodes[i].freq >= REPEAT_FREQUENCY && matches!(nodes[i].term, Terminal::Jump(t) if is_test(&nodes[t as usize]))) {
+        return;
+    }
+    let reached = reachable(nodes, f, target);
+    let mut falls = vec![false; count];
+    let mut best = vec![NONE; count];
+    for i in (0..count).filter(|i| reached[*i]) {
+        match nodes[i].term {
+            Terminal::Branch(t, e) => [t, e].into_iter().for_each(|t| falls[t as usize] = true),
+            Terminal::Jump(t) if best[t as usize] == NONE || nodes[best[t as usize] as usize].freq < nodes[i].freq => best[t as usize] = i as u32,
+            _ => {}
+        }
+    }
+    for i in (0..count).filter(|i| reached[*i]) {
+        let Terminal::Jump(mut t) = nodes[i].term else { continue };
+        let freq = nodes[i].freq;
+        if freq < REPEAT_FREQUENCY || falls[t as usize] || best[t as usize] == i as u32 {
+            continue;
+        }
+        let (mut from, mut total) = (i, 0);
+        loop {
+            let test = &nodes[t as usize];
+            total += size(test);
+            if !is_test(test) || total > LONGEST_TESTS || test.frame != nodes[i].frame {
+                break;
+            }
+            let Terminal::Branch(x, y) = test.term else { break };
+            let probability = f.succs.raw[f.blocks[test.block.unwrap()].succs.range().start].prob;
+            let copy = nodes.len() as u32;
+            nodes.push(Node { freq, ..test.clone() });
+            nodes[t as usize].freq = (nodes[t as usize].freq - freq).max(0.0);
+            nodes[from].term = match nodes[from].term {
+                Terminal::Branch(a, b) => Terminal::Branch(if a == t { copy } else { a }, if b == t { copy } else { b }),
+                _ => Terminal::Jump(copy),
+            };
+            from = copy as usize;
+            let next = [(x, probability), (y, 1.0 - probability)].into_iter().filter(|(t, p)| *p >= SMALL_CHANCE && is_test(&nodes[*t as usize])).max_by(|a, b| a.1.total_cmp(&b.1));
+            let Some(next) = next else { break };
+            t = next.0;
         }
     }
 }
