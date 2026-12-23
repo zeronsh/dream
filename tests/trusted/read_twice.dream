@@ -1,0 +1,146 @@
+@trusted
+
+use std.intrinsics.{addr_of, addr_of_mut}
+use std.memory.{inside, lent, ready}
+
+struct Pair {
+    first: u64
+    second: u64
+}
+
+fn alike(p: ptr<u64>, a: u64, b: u64)
+    requires a == b && ready(p, 1)
+{
+    if a != b { panic("read twice") }
+}
+
+fn change(p: ptr<u64>, to: u64)
+    requires lent(p, 1)
+{
+    p.store(to)
+}
+
+fn sum(p: ptr<u64>, q: ptr<u64>) -> u64
+    requires lent(p, 1)
+    requires lent(q, 1)
+{
+    p.peek() +% q.peek()
+}
+
+fn known(p: ptr<Pair>)
+    requires lent(p, 1)
+{
+    let first = addr_of(p.place().first)
+    let second = addr_of(p.place().second)
+    let a = first.peek()
+    alike(first, a, first.peek())
+    let _ = sum(first, second)
+    alike(first, a, p.peek().first)
+    second.store(7)
+    alike(first, a, first.peek())
+    alike(second, 7, p.peek().second)
+    first.store(9)
+    alike(first, 9, p.peek().first)
+    var n = 0u64
+    while n < 3 { n += sum(first, second) }
+    alike(first, 9, first.peek())
+}
+
+fn by_a_call(p: ptr<u64>)
+    requires lent(p, 1)
+{
+    let a = p.peek()
+    change(p, a +% 1)
+    alike(p, a, p.peek())
+}
+
+fn by_a_callback(p: ptr<u64>, work: fn())
+    requires lent(p, 1)
+{
+    let a = p.peek()
+    work()
+    alike(p, a, p.peek())
+}
+
+fn by_another_name(p: ptr<u64>, q: ptr<u64>)
+    requires lent(p, 1)
+    requires lent(q, 1)
+{
+    let a = p.peek()
+    q.store(a +% 1)
+    alike(p, a, p.peek())
+}
+
+fn by_a_part(p: ptr<Pair>)
+    requires lent(p, 1)
+{
+    let a = p.peek()
+    p.cast<u64>().add(1).store(a.second +% 1)
+    alike(addr_of(p.place().second), a.second, p.peek().second)
+}
+
+fn in_a_loop(p: ptr<u64>)
+    requires lent(p, 1)
+{
+    let a = p.peek()
+    for i in 0..2 {
+        alike(p, a, p.peek())
+        p.store(a +% i as u64 +% 1)
+    }
+    alike(p, a, p.peek())
+}
+
+fn by_a_branch(p: ptr<u64>, really: bool)
+    requires lent(p, 1)
+{
+    let a = p.peek()
+    if really { p.store(a +% 1) }
+    alike(p, a, p.peek())
+}
+
+fn by_a_variable() {
+    var x = 1u64
+    let p = addr_of_mut(mut x)
+    let a = p.peek()
+    x = 2
+    alike(p, a, p.peek())
+}
+
+fn by_a_list()
+    needs Alloc
+{
+    var list: Vec<u64> = [1, 2]
+    let p = addr_of_mut(mut list[0])
+    let a = p.peek()
+    list[0] = 5
+    alike(p, a, p.peek())
+}
+
+fn by_a_copy(p: ptr<u64>, q: ptr<u64>)
+    requires lent(p, 1)
+    requires lent(q, 1)
+{
+    let a = p.peek()
+    if p != q { p.copy_from(q, 1) }
+    alike(p, a, p.peek())
+}
+
+fn main()
+    needs Alloc
+{
+    var pair = Pair { first: 1, second: 2 }
+    let p = addr_of_mut(mut pair)
+    known(p)
+    let first = addr_of_mut(mut pair.first)
+    let second = addr_of_mut(mut pair.second)
+    by_a_call(first)
+    by_a_callback(first, || change(first, 77))
+    by_another_name(first, first)
+    by_a_part(p)
+    in_a_loop(first)
+    by_a_branch(first, true)
+    by_a_variable()
+    by_a_list()
+    second.store(1234)
+    by_a_copy(first, second)
+}

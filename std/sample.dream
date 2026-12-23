@@ -2,6 +2,7 @@ use std.derive.{rebuild, variant_pattern}
 use std.intrinsics.{addr_of_mut, int_to_ptr, mul_wide, on_windows, slice_ptr, str_bytes, thread_ptr}
 use std.macros.{Code, Field, MacroError, Parser, Tokens, Type}
 use std.map.{Map, Set}
+use std.memory.lasting
 use std.rand.{Rand, Random}
 use std.rt.{exit, write_err}
 use std.sys
@@ -25,6 +26,7 @@ const QUIET: usize = 15
 const DRAWS: usize = 0
 const SHRINKS: usize = 0xffff_ffff
 const MOST_CHOICES: usize = 65536
+const WORDS: usize = HEADER + 2 * MOST_CHOICES
 const MOST_ZEROS: usize = 4096
 const WANTED: usize = 1000
 const MOST_CASES: usize = 20000
@@ -499,6 +501,7 @@ pub comptime fn sampled(law: Tokens) -> Code
 
 struct Choices {
     block: ptr<usize>
+    invariant lasting(block, WORDS)
 }
 
 impl Rand for Choices {
@@ -521,16 +524,22 @@ impl Rand for Choices {
     fn below(mut self, limit: u64) -> u64 { mul_wide(self.next(), limit).1 }
 }
 
+fn block_at_work() -> ptr<usize>
+    ensures lasting(result, WORDS)
+{
+    int_to_ptr<usize>(thread_ptr().add(TEST_WORD).load())
+}
+
 pub fn drawn<T: Sample>() -> T
     needs Alloc
 {
-    let block = int_to_ptr<usize>(thread_ptr().add(TEST_WORD).load())
+    let block = block_at_work()
     provide Rand = Choices { block }
     T.sample(block.add(SIZE).load())
 }
 
 fn leave_out() -> never {
-    let block = int_to_ptr<usize>(thread_ptr().add(TEST_WORD).load())
+    let block = block_at_work()
     if state() == RUNNING && block.add(ALONE).load() == 0 {
         mark(LEFT_OUT)
         exit(0)
@@ -540,17 +549,15 @@ fn leave_out() -> never {
 
 fn state() -> usize {
     let at = thread_ptr().add(TEST_WORD).load()
-    if at == 0 { 0 } else { int_to_ptr<usize>(at).load() }
+    if at == 0 { 0 } else { block_at_work().load() }
 }
 
-fn mark(state: usize) {
-    int_to_ptr<usize>(thread_ptr().add(TEST_WORD).load()).store(state)
-}
+fn mark(state: usize) { block_at_work().store(state) }
 
 @lang("sample.runs_code")
 fn runs_code(yes: bool) {
     if state() == RUNNING {
-        int_to_ptr<usize>(thread_ptr().add(TEST_WORD).load()).add(IN_CODE).store(yes as usize)
+        block_at_work().add(IN_CODE).store(yes as usize)
     }
 }
 
@@ -580,6 +587,7 @@ struct Trial {
     block: ptr<usize>
     seed: u64
     section: usize
+    invariant lasting(block, WORDS)
 }
 
 impl Trial {
@@ -663,7 +671,7 @@ impl Trial {
     fn fails(self, draws: [u64], wanted: usize, here: bool, law: fn()) -> bool
         needs Alloc
     {
-        for (i, d) in draws.iter().enumerate() { self.block.add(HEADER + i).store(d as usize) }
+        self.write(HEADER, draws)
         self.block.store(RUNNING)
         let known = max(draws.len, 1)
         if here {
@@ -673,9 +681,7 @@ impl Trial {
         self.outcome(true, known, law) == wanted
     }
     fn keep(self, best: [u64]) {
-        for (i, d) in best.iter().enumerate() {
-            self.block.add(HEADER + MOST_CHOICES + i).store(d as usize)
-        }
+        self.write(HEADER + MOST_CHOICES, best)
         self.block.add(KEPT).store(best.len)
     }
     fn kept(self) -> Vec<u64>
@@ -683,10 +689,17 @@ impl Trial {
     {
         self.copy(HEADER + MOST_CHOICES, self.block.add(KEPT).load())
     }
+    fn write(self, from: usize, all: [u64]) {
+        assert(from <= WORDS && all.len <= WORDS - from)
+        for i in 0..all.len { self.block.add(from + i).store(all[i] as usize) }
+    }
     fn copy(self, from: usize, count: usize) -> Vec<u64>
         needs Alloc
     {
-        (0..count).iter().map(|i| self.block.add(from + i).load() as u64).collect()
+        assert(from <= WORDS && count <= WORDS - from)
+        var all: Vec<u64> = []
+        for i in 0..count { all.push(self.block.add(from + i).load() as u64) }
+        all
     }
     fn made(self) -> Vec<u64>
         needs Alloc
@@ -786,9 +799,15 @@ fn of_seats(bytes: usize) -> (usize, usize) {
 }
 
 fn block_of_choices() -> (usize, usize) {
-    let bytes = (HEADER + 2 * MOST_CHOICES) * 8
+    let bytes = WORDS * 8
     if on_windows() { return of_seats(bytes) }
     (sys.map_shared(bytes) as usize, 0)
+}
+
+fn new_trial(seed: u64) -> Trial {
+    let (shared, section) = block_of_choices()
+    if sys.failed(shared as isize) { panic("out of memory") }
+    Trial { block: int_to_ptr<usize>(shared), seed, section }
 }
 
 fn works_if_asked(seed: u64, law: fn())
@@ -796,9 +815,9 @@ fn works_if_asked(seed: u64, law: fn())
 {
     let (at, _) = windows.begin_seat(windows.FOR_A_LAW)
     if at == 0 { return }
-    let block = int_to_ptr<usize>(at)
-    if block.add(QUIET).load() != 0 { sys.become(silence(), 2) }
     thread_ptr().add(TEST_WORD).store(at)
+    let block = block_at_work()
+    if block.add(QUIET).load() != 0 { sys.become(silence(), 2) }
     Trial { block, seed, section: 0 }.works(block.add(WORK).load(), law)
     exit(0)
 }
@@ -809,9 +828,8 @@ pub fn run(name: str, law: fn())
     var seed = 0u64
     for b in name.bytes() { seed = seed *% 31 +% b as u64 }
     if on_windows() { works_if_asked(seed, law) }
-    let (shared, section) = block_of_choices()
-    let block = int_to_ptr<usize>(shared)
-    let trial = Trial { block, seed, section }
+    let trial = new_trial(seed)
+    let block = trial.block
     var left_out = 0usize
     var outcome = LEFT_OUT
     while outcome == LEFT_OUT && left_out < MOST_LEFT_OUT {
@@ -827,7 +845,7 @@ pub fn run(name: str, law: fn())
         if said * 100 < cases {
             panic("the law `{name}` says something about only {said} of {cases} random cases")
         }
-        if on_windows() { windows.forget_board(shared, section) }
+        if on_windows() { windows.forget_board(block.address(), trial.section) }
         return
     }
     trial.keep(trial.made())

@@ -1,0 +1,28 @@
+@trusted
+
+use std.memory.{inside, owned, ready}
+
+pub struct One {
+    p: ptr<u64>
+    invariant inside(p, 1) && owned(p, 1) && ready(p, 1)
+}
+
+struct A { x: One }
+struct B { x: A }
+struct C { x: B }
+struct D { x: C }
+struct E { x: D }
+struct F { x: E }
+
+fn read(f: F) -> u64 { f.x.x.x.x.x.x.p.peek() }
+
+fn main()
+    needs Out, Alloc
+{
+    let p = Alloc.alloc(8, 8).cast<u64>()
+    p.store(3)
+    let f = F { x: E { x: D { x: C { x: B { x: A { x: One { p } } } } } } }
+    let first = read(f)
+    Alloc.free(p.cast<u8>(), 8, 8)
+    Out.println("{first} {read(f)}")
+}

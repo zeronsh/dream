@@ -1,5 +1,6 @@
 @trusted
 
+use std.memory.lent
 use std.alloc.Arena
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_load, atomic_or, atomic_publish, atomic_store,
@@ -379,7 +380,9 @@ const TOLD_WORD: usize = 214
 
 fn told() -> ptr<Told> { int_to_ptr<Told>(thread_ptr().add(TOLD_WORD).load()) }
 
-fn forget_told(t: ptr<Told>) {
+fn forget_told(t: ptr<Told>)
+    requires lent(t, 1)
+{
     addr_of(t.place().count).store(0)
     ptr_set(addr_of(t.place().sites).cast<u8>(), 0, SITES)
     ptr_set(addr_of(t.place().met).cast<u8>(), 0, SITES)
@@ -953,7 +956,9 @@ impl Worker {
         }
         self.given = self.word_count
     }
-    fn learn(mut self, i: usize, list: ptr<Told>) {
+    fn learn(mut self, i: usize, list: ptr<Told>)
+        requires lent(list, 1)
+    {
         let table = cover_table()
         if table.address() == 0 { return }
         let e = self.shared.known(i)
@@ -974,7 +979,9 @@ impl Worker {
         }
         self.climb(e, list)
     }
-    fn climb(mut self, e: Entry, list: ptr<Told>) {
+    fn climb(mut self, e: Entry, list: ptr<Told>)
+        requires lent(list, 1)
+    {
         let table = cover_table()
         if table.address() == 0 { return }
         thread_ptr().add(TOLD_WORD).store(list.address())
@@ -1191,7 +1198,9 @@ impl Worker {
         n: usize,
         wanted: ptr<u8>,
         m: usize
-    ) {
+    )
+        requires lent(was, 1)
+    {
         if n == 0 || n > len { return }
         let first = was.load()
         var times = 0

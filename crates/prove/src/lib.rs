@@ -522,7 +522,7 @@ impl Kept {
         let mut seen: Vec<DefId> = seen.collect();
         seen.sort_unstable();
         seen.dedup();
-        self.deeds = seen.into_iter().filter_map(|d| Some((d, shared::deeds(p.body(d)?)))).collect();
+        self.deeds = seen.into_iter().filter_map(|d| Some((d, shared::deeds(p, p.body(d)?)))).collect();
     }
     fn on(&self, r: Read) -> impl Iterator<Item = Dependent> {
         let first = self.dependents.partition_point(|d| d.0 < r);
@@ -534,7 +534,7 @@ impl Kept {
         let around: Vec<Read> = reshaped.into_iter().flatten().map(|d| Read::around(*d)).collect();
         let mut reads: Vec<Read> = changed.iter().map(|d| Read::body(*d)).chain(around.iter().copied()).collect();
         let summaries_on = |r: Read| self.on(r).filter_map(|d| if let Dependent::Summary(i) = d { Some(i) } else { None });
-        let does_the_same = |d: DefId| !is_reshaped && self.deeds.binary_search_by_key(&d, |x| x.0).is_ok_and(|i| p.body(d).is_some_and(|b| shared::deeds(b) == self.deeds[i].1));
+        let does_the_same = |d: DefId| !is_reshaped && self.deeds.binary_search_by_key(&d, |x| x.0).is_ok_and(|i| p.body(d).is_some_and(|b| shared::deeds(p, b) == self.deeds[i].1));
         let mut touched: FxHashSet<u32> = FxHashSet::default();
         for d in changed {
             let is_same = does_the_same(*d);

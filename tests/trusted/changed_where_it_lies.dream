@@ -1,0 +1,77 @@
+@trusted
+
+use std.intrinsics.{addr_of_mut, align_of, size_of, slice_ptr}
+use std.memory.{lasting, ready}
+
+struct Held { bytes: Vec<u8>, count: usize }
+
+@sealed
+struct Kept {
+    at: ptr<Held>
+    invariant lasting(at, 1)
+}
+
+fn keep(move held: Held) -> Kept
+    needs Alloc
+{
+    let at = Alloc.alloc(size_of<Held>(), align_of<Held>()).cast<Held>()
+    at.store(move held)
+    Kept { at }
+}
+
+fn read(p: ptr<u8>) -> u8
+    requires ready(p, 1)
+{
+    p.load()
+}
+
+fn others_stay(k: Kept, mut other: Vec<u8>)
+    needs Alloc
+{
+    k.at.change(|mut h| h.bytes.push(1))
+    other.push(2)
+}
+
+fn frees(k: Kept)
+    needs Alloc
+{
+    k.at.change(|mut h| {
+        h.count = 0
+        addr_of_mut(mut h.bytes).load().free()
+    })
+}
+
+fn moves_away(k: Kept, mut other: Vec<u8>) -> u8
+    needs Alloc
+{
+    other.push(3)
+    let first = slice_ptr(other)
+    k.at.change(|mut h| {
+        other.push(4)
+        h.count += 1
+    })
+    read(first)
+}
+
+fn stays(k: Kept, mut other: Vec<u8>) -> u8 {
+    if other.len == 0 { return 0 }
+    let first = slice_ptr(other)
+    k.at.change(|mut h| h.count += 1)
+    read(first)
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let k = keep(Held { bytes: [], count: 0 })
+    var other = [9u8, 8].to_vec()
+    others_stay(k, mut other)
+    Out.println("{stays(k, mut other)} {k.at.peek().bytes.len}")
+    for _ in 0..40 { other.push(5) }
+    var full = 0u8
+    while other.len < other.cap { other.push(6) }
+    full = moves_away(k, mut other)
+    Out.println("{full}")
+    frees(k)
+    frees(k)
+}

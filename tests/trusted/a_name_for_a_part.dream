@@ -1,0 +1,25 @@
+@trusted
+
+use std.intrinsics.addr_of_mut
+
+fn below(i: usize)
+    requires i < 5
+{}
+
+fn a_name_for_a_part(mut o: Option<usize>) {
+    match mut o {
+        Some(y) => {
+            let p = addr_of_mut(mut y)
+            if y < 5 {
+                p.store(900)
+                below(y)
+            }
+        }
+        None => {}
+    }
+}
+
+fn main() {
+    var o: Option<usize> = Some(1)
+    a_name_for_a_part(mut o)
+}

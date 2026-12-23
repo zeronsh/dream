@@ -18,9 +18,7 @@ address std.c.Function.place by tests/foreign/conventions.dream
 address std.c.Library.place by tests/foreign/loaded_at_run_time.dream
 address std.crew.Errand.request by std/crew.dream
 address std.dice.State.next by std/dice.dream
-address std.fakenet.World.boxes by std/fakenet.dream
-address std.fakenet.World.doors by std/fakenet.dream
-address std.fakenet.World.pipes by std/fakenet.dream
+address std.fakenet.Kept.address by std/fakenet.dream
 address std.fonts.Face.at by std/fonts.dream
 address std.fonts.Font.number by std/fonts.dream
 address std.fonts.Fonts.faces by tests/fail/on_aarch64-macos/pictures_made_by_hand.dream
@@ -48,7 +46,6 @@ address std.logbook.Buffer.len by std/logbook.dream
 address std.logbook.Logbook.segments by std/logbook.dream
 address std.mail.Waiter.line by std/mail.dream
 address std.metal.Gpu.ring by tests/fail/on_aarch64-macos/pictures_made_by_hand.dream
-address std.net.Post.fd by std/net.dream
 address std.objc.First.begins by std/objc.dream
 address std.orders.Engine.bottom by std/orders.dream
 address std.orders.Engine.exchange by std/orders.dream
@@ -235,6 +232,7 @@ empties std.map.Set<K>.clear by tests/run/promises/what_clear_forgets.dream
 empties std.vec.Vec<T>.clear by tests/run/promises/what_clear_forgets.dream
 hidden_type std.actor.Actors.A by tests/fail/an_actor_outside_its_host.dream
 hidden_type std.actor.One.A by tests/fail/an_actor_outside_its_host.dream
+hidden_type std.fakenet.Kept.T by std/fakenet.dream
 hidden_type std.map.Beside.K by std/map.dream
 hidden_type std.task.Task.E by tests/run/promises/linear_values_come_out_once.dream
 hidden_type std.task.Task.T by tests/run/promises/linear_values_come_out_once.dream
@@ -307,6 +305,7 @@ sealed std.fakedisk.FakeDisk by tests/std/sim.dream
 sealed std.fakedisk.FakeFiles by std/fakedisk.dream
 sealed std.fakenet.FakeNet by tests/std/net.dream
 sealed std.fakenet.FakeNetHandler by std/fakenet.dream
+sealed std.fakenet.Kept by std/fakenet.dream
 sealed std.fmt.Fmt by tests/run/formatting.dream
 sealed std.fmt.Spec by std/fmt.dream
 sealed std.fonts.Fonts by tests/fail/on_aarch64-macos/pictures_made_by_hand.dream
@@ -375,6 +374,7 @@ sealed std.roster.Den by std/roster.dream
 sealed std.roster.Entry by std/roster.dream
 sealed std.roster.InDen by std/roster.dream
 sealed std.roster.InHeap by std/roster.dream
+sealed std.roster.Pile by std/roster.dream
 sealed std.roster.Rooms by std/roster.dream
 sealed std.roster.Roster by std/roster.dream
 sealed std.screen.FakeScreen by std/screen.dream

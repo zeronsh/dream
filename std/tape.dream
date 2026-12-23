@@ -1,5 +1,6 @@
 @trusted
 
+use std.memory.{lasting, lent}
 use std.intrinsics.{addr_of, int_to_ptr, mul_wide, slice_from_raw, slice_ptr, thread_ptr}
 use std.rand.{Rand, Random}
 
@@ -28,6 +29,13 @@ pub struct Tape {
 @inline
 pub fn tape_address() -> usize { thread_ptr().add(TAPE_WORD).load() }
 
+@inline
+fn tape_here() -> ptr<Tape>
+    ensures lasting(result, 1)
+{
+    int_to_ptr<Tape>(tape_address())
+}
+
 @internal
 pub fn use_tape(at: usize) { thread_ptr().add(TAPE_WORD).store(at) }
 
@@ -51,7 +59,9 @@ pub fn is_signed(head: u64) -> bool { head & KIND == SIGNED }
 @internal
 pub fn head_of_bytes(len: usize) -> u64 { BYTES | (len as u64) << 8 }
 
-fn seek(t: ptr<Tape>, bytes: bool) -> bool {
+fn seek(t: ptr<Tape>, bytes: bool) -> bool
+    requires lent(t, 1)
+{
     let end = t.peek().len
     let words = t.peek().words
     var at = t.peek().at
@@ -71,7 +81,9 @@ fn seek(t: ptr<Tape>, bytes: bool) -> bool {
     at < end
 }
 
-fn take(t: ptr<Tape>, kind: u64, limit: u64, likely: fn(mut Random) -> u64) -> u64 {
+fn take(t: ptr<Tape>, kind: u64, limit: u64, likely: fn(mut Random) -> u64) -> u64
+    requires lent(t, 1)
+{
     let words = t.peek().words
     let used = t.peek().used
     let there = seek(t, false)
@@ -100,7 +112,7 @@ fn take(t: ptr<Tape>, kind: u64, limit: u64, likely: fn(mut Random) -> u64) -> u
 
 @internal
 pub fn take_below(limit: u64) -> u64 {
-    take(int_to_ptr<Tape>(tape_address()), NUMBER, limit, |mut r| {
+    take(tape_here(), NUMBER, limit, |mut r| {
         let any = r.next()
         if limit == 0 { any } else { mul_wide(any, limit).1 }
     })
@@ -108,7 +120,7 @@ pub fn take_below(limit: u64) -> u64 {
 
 @internal
 pub fn take_chance(p: f64) -> bool {
-    take(int_to_ptr<Tape>(tape_address()), NUMBER, 2, |mut r| {
+    take(tape_here(), NUMBER, 2, |mut r| {
         ((r.next() >> 11) as f64 * 1.1102230246251565e-16 < p) as u64
     }) == 1
 }
@@ -117,7 +129,7 @@ pub fn take_chance(p: f64) -> bool {
 pub fn take_number(bits: u32, signed: bool) -> u64 {
     let limit = if bits >= 64 { 0 } else { 1u64 << bits }
     let kind = (if signed { SIGNED } else { NUMBER }) | (bits as u64) << 8
-    take(int_to_ptr<Tape>(tape_address()), kind, limit, |mut r| {
+    take(tape_here(), kind, limit, |mut r| {
         let wanted = mul_wide(r.next(), bits as u64 + 1).1
         let any = r.next()
         if wanted == 0 { 0 } else { any >> (64 - min(wanted, 64)) }
@@ -126,7 +138,7 @@ pub fn take_number(bits: u32, signed: bool) -> u64 {
 
 @internal
 pub fn take_bytes() -> [u8] {
-    let t = int_to_ptr<Tape>(tape_address())
+    let t = tape_here()
     let words = t.peek().words
     let used = t.peek().used
     if !seek(t, true) {

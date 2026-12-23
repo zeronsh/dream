@@ -663,6 +663,7 @@ pub fn run_tests(names: [str], run: fn(usize)) -> never {
     } else {
         (sys.map_shared(bytes), 0)
     }
+    if sys.failed(shared) { panic("out of memory") }
     let all = tests_at(shared as usize, names)
     let most = if is_set("DREAM_FUZZ=") || is_set("DREAM_ORDERS=") { 1 } else { MOST_TEST_WORKERS }
     let workers = min(min(cpu_count(), names.len), most)

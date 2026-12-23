@@ -1,9 +1,11 @@
 use std.intrinsics.int_to_ptr
 use std.mem.replace
+use std.memory.lasting
 use std.net.{Listener, Net, Socket}
 use std.os.IoError
 use std.task.{
-    Cancelled, call_back, cancel_run, enter_scope, is_cancelled, leave_scope, rest, task_here
+    Cancelled, call_back, cancel_run, enter_scope, fiber_at, is_cancelled, leave_scope, rest,
+    task_here
 }
 use std.time.{Duration, millis}
 
@@ -16,6 +18,8 @@ pub struct Hall {
     is_closing: bool = false
     is_empty: bool = false
     first: usize = 0
+    invariant host == 0 || lasting(fiber_at(host), 1)
+    invariant door == 0 || lasting(fiber_at(door), 1)
 }
 
 pub struct Guest {
@@ -24,6 +28,7 @@ pub struct Guest {
     depth: u32 = 0
     next: usize = 0
     previous: usize = 0
+    invariant task == 0 || lasting(fiber_at(task), 1)
 }
 
 @inline

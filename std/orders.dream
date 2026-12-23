@@ -1,5 +1,6 @@
 @trusted
 
+use std.memory.lasting
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_sub, atomic_load, atomic_store, black_box,
     call_addr, cycle_count, fence, fn_addr, int_to_ptr, on_macos, on_windows, order_table, pause,
@@ -1392,7 +1393,9 @@ pub fn task_note(at: usize, writes: bool) {
 }
 
 @internal
-pub fn task_next_ready(l: ptr<Loop>) -> usize {
+pub fn task_next_ready(l: ptr<Loop>) -> usize
+    requires lasting(l, 1)
+{
     if !is_active() { return next_ready(l) }
     let e = engine()
     let t = addr_of(e.place().tasks)

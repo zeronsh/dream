@@ -35,7 +35,7 @@ fn folder(name: &str) -> PathBuf {
 #[test]
 fn a_wrong_module_is_refused_and_stops_when_its_conditions_are_accepted() {
     let all = wrong_modules();
-    assert!(all.len() >= 27);
+    assert!(all.len() >= 33);
     let wrong = par_map(all.len(), 1, |i| {
         let name = all[i].file_stem().unwrap().to_str().unwrap();
         let dir = folder(name);

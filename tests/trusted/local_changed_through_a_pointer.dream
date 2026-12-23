@@ -1,0 +1,84 @@
+@trusted
+
+use std.intrinsics.{addr_of_mut, slice_ptr}
+use std.memory.{inside, ready}
+
+struct Held { bytes: Vec<u8>, count: usize }
+
+fn frees_a_field(mut h: Held)
+    needs Alloc
+{
+    addr_of_mut(mut h.bytes).load().free()
+}
+
+fn frees_its_own()
+    needs Alloc
+{
+    var h = [1u8, 2].to_vec()
+    addr_of_mut(mut h).load().free()
+    h.push(1)
+}
+
+fn frees_in_a_later_turn(mut h: Vec<u8>)
+    needs Alloc
+{
+    let p = addr_of_mut(mut h)
+    for i in 0..3usize {
+        h.push(1)
+        if i == 1 { p.load().free() }
+    }
+}
+
+fn sets(p: ptr<usize>)
+    requires inside(p, 1)
+{
+    p.store(900)
+}
+
+fn read_too_far(xs: [u8]) -> u8
+    requires xs.len > 5
+{
+    var n = 3usize
+    sets(addr_of_mut(mut n))
+    slice_ptr(xs).add(n).load()
+}
+
+fn exchanged(mut h: Vec<u8>, move other: Vec<u8>)
+    needs Alloc
+{
+    let p = addr_of_mut(mut h)
+    let old = p.load()
+    p.store(move other)
+    old.free()
+    h.push(1)
+}
+
+fn freed_and_made_again(mut h: Vec<u8>)
+    needs Alloc
+{
+    addr_of_mut(mut h).load().free()
+    h = []
+    h.push(1)
+}
+
+fn one_in_each_turn()
+    needs Alloc
+{
+    for i in 0..3usize {
+        var h: Vec<u8> = []
+        h.push(i as u8)
+        addr_of_mut(mut h).load().free()
+    }
+}
+
+fn main()
+    needs Alloc
+{
+    var v = [1u8, 2].to_vec()
+    exchanged(mut v, [3u8].to_vec())
+    freed_and_made_again(mut v)
+    one_in_each_turn()
+    var h = Held { bytes: move v, count: 1 }
+    frees_a_field(mut h)
+    frees_a_field(mut h)
+}

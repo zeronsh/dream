@@ -6,7 +6,7 @@ use std.intrinsics.{
     foreign_closure, foreign_pointer, int_to_ptr, on_arm, on_macos, on_windows, ptr_cast,
     slice_from_raw, slice_ptr, str_bytes, str_from_bytes, thread_ptr, trap, zeroed
 }
-use std.memory.agreed
+use std.memory.{agreed, lent}
 use std.option.Option
 use std.rt.panic
 use std.string.String
@@ -477,7 +477,9 @@ fn describe_the_system(block: ptr<usize>) {
 }
 
 @noinline
-fn tell_where_the_clock_is(at: ptr<usize>) {
+fn tell_where_the_clock_is(at: ptr<usize>)
+    requires lent(at, 1)
+{
     at.add(1).store(getauxval(KERNEL_LIBRARY))
     at.store(KERNEL_LIBRARY)
 }

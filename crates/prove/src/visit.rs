@@ -1,6 +1,11 @@
 use dream_base::{FxHashMap, List};
 use dream_thir::*;
 
+pub fn any_within(b: &Body, e: ExprId, is: &dyn Fn(ExprId) -> bool) -> bool {
+    let mut found = is(e);
+    children(b, e, &mut |x| found = found || any_within(b, x, is));
+    found
+}
 pub fn children(b: &Body, e: ExprId, f: &mut dyn FnMut(ExprId)) {
     let mut opt = |x: ExprId| {
         if x.is_some() {

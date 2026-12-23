@@ -277,8 +277,10 @@ impl<'p> Ops<'p> {
             }
             ExprKind::Old(a) => {
                 let was = std::mem::replace(&mut fr.in_old, true);
+                let blind = std::mem::replace(&mut self.memory.blind, true);
                 let v = self.eval(fr, a);
                 fr.in_old = was;
+                self.memory.blind = blind;
                 v
             }
             ExprKind::Comptime(a) => self.eval(fr, a),

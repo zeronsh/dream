@@ -1,6 +1,7 @@
 use std.address.{Address, Ip}
 use std.dice.{chance_at, roll_at}
 use std.intrinsics.{int_to_ptr, size_of}
+use std.memory.lasting
 use std.net.{Listener, Net, Post, Socket}
 use std.os.IoError
 use std.rand.Random
@@ -118,10 +119,10 @@ struct World {
     strays: Vec<Stray> = []
     faults: Vec<Fault>
     names: Vec<(String, Ip)>
-    pipes: Vec<usize>
+    pipes: Vec<Kept<Pipe>>
     ends: Vec<End>
-    doors: Vec<usize>
-    boxes: Vec<usize>
+    doors: Vec<Kept<Door>>
+    boxes: Vec<Kept<Box>>
     next_port: u16
     cut_after: u64
     written: u64
@@ -132,6 +133,7 @@ struct World {
 pub struct FakeNet {
     world: ptr<World>
     thread: Confined = Confined {}
+    invariant lasting(world, 1)
 }
 
 @sealed
@@ -140,12 +142,28 @@ pub struct FakeNetHandler {
     ip: Ip
 }
 
-fn keep<T>(move value: T) -> ptr<T>
+@sealed
+struct Kept<T> {
+    address: usize
+    invariant lasting(int_to_ptr<T>(address), 1)
+}
+
+impl<T> Kept<T> {
+    fn at(self) -> ptr<T>
+        ensures lasting(result, 1)
+    {
+        int_to_ptr<T>(self.address)
+    }
+}
+
+impl<T> Copy for Kept<T> {}
+
+fn keep<T>(move value: T) -> Kept<T>
     needs Alloc
 {
     let at = Alloc.alloc(size_of<T>(), 16).cast<T>()
     at.store(move value)
-    at
+    Kept { address: at.address() }
 }
 
 const MOST_CALLS: u32 = 7
@@ -284,14 +302,14 @@ impl World {
     }
     fn door_for(self, from: Ip, to: Address) -> Option<usize> {
         for i in 0..self.doors.len {
-            let d: view Door = int_to_ptr<Door>(self.doors[i]).peek()
+            let d: view Door = self.doors[i].at().peek()
             if d.open && self.hears(d.host, d.at, from, to) { return Some(i) }
         }
         None
     }
     fn box_for(self, from: Ip, to: Address) -> Option<usize> {
         for i in 0..self.boxes.len {
-            let b: view Box = int_to_ptr<Box>(self.boxes[i]).peek()
+            let b: view Box = self.boxes[i].at().peek()
             if b.open && self.hears(b.host, b.at, from, to) { return Some(i) }
         }
         None
@@ -308,7 +326,7 @@ impl World {
     {
         let host = host_of(from, to.ip)
         if self.box_for(from, to) is Some(i) && !self.is_off(host, datagram.at) {
-            int_to_ptr<Box>(self.boxes[i]).change(|mut b| b.held.push(move datagram))
+            self.boxes[i].at().change(|mut b| b.held.push(move datagram))
             return Some(i)
         }
         if datagram.at > now && self.has_host(host) {
@@ -319,7 +337,7 @@ impl World {
     fn close_box(mut self, i: usize, now: u64)
         needs Alloc
     {
-        let (at, host, held) = int_to_ptr<Box>(self.boxes[i]).change(|mut b| {
+        let (at, host, held) = self.boxes[i].at().change(|mut b| {
             b.open = false
             (b.at, b.host, replace(mut b.held, []))
         })
@@ -341,9 +359,9 @@ impl World {
         for stray in move strays {
             if stray.datagram.at < now { continue }
             let Stray { to, host, datagram } = move stray
-            let b: view Box = int_to_ptr<Box>(self.boxes[i]).peek()
+            let b: view Box = self.boxes[i].at().peek()
             if self.hears(b.host, b.at, host, to) {
-                int_to_ptr<Box>(self.boxes[i]).change(|mut b| b.held.push(move datagram))
+                self.boxes[i].at().change(|mut b| b.held.push(move datagram))
             } else {
                 self.strays.push(Stray { to, host, datagram: move datagram })
             }
@@ -378,7 +396,7 @@ impl FakeNet {
                 cut_after: u64.MAX,
                 written: 0,
                 changed_at: u64.MAX
-            })
+            }).at()
         }
     }
     pub fn handler(self) -> FakeNetHandler {
@@ -400,8 +418,8 @@ impl FakeNet {
     {
         self.world.change(|mut w| w.cuts.clear())
         for p in self.world.peek().pipes {
-            signal(int_to_ptr<Pipe>(p).peek().arrived)
-            signal(int_to_ptr<Pipe>(p).peek().drained)
+            signal(p.at().peek().arrived)
+            signal(p.at().peek().drained)
         }
     }
     pub fn fail_at(self, step: Step, after: u32, error: IoError)
@@ -431,8 +449,8 @@ impl FakeNet {
         let w = self.world.peek()
         var count = 0usize
         for e in w.ends { count += e.open as usize }
-        for d in w.doors { count += int_to_ptr<Door>(d).peek().open as usize }
-        for b in w.boxes { count += int_to_ptr<Box>(b).peek().open as usize }
+        for d in w.doors { count += d.at().peek().open as usize }
+        for b in w.boxes { count += b.at().peek().open as usize }
         count
     }
 }
@@ -505,9 +523,21 @@ impl FakeNetHandler {
             self.hang_up(i)
         }
     }
-    fn pipe(self, i: usize) -> ptr<Pipe> { int_to_ptr<Pipe>(self.net.world.peek().pipes[i]) }
-    fn door(self, i: usize) -> ptr<Door> { int_to_ptr<Door>(self.net.world.peek().doors[i]) }
-    fn box(self, i: usize) -> ptr<Box> { int_to_ptr<Box>(self.net.world.peek().boxes[i]) }
+    fn pipe(self, i: usize) -> ptr<Pipe>
+        ensures lasting(result, 1)
+    {
+        self.net.world.peek().pipes[i].at()
+    }
+    fn door(self, i: usize) -> ptr<Door>
+        ensures lasting(result, 1)
+    {
+        self.net.world.peek().doors[i].at()
+    }
+    fn box(self, i: usize) -> ptr<Box>
+        ensures lasting(result, 1)
+    {
+        self.net.world.peek().boxes[i].at()
+    }
     fn end_after(self, i: usize)
         needs Io
     {
@@ -568,9 +598,7 @@ impl Net for FakeNetHandler {
         let made = self.net.world.change(|mut w| {
             let at = w.place_for(self.ip, at)?
             if w.door_for(self.ip, at) is Some(_) { fail IoError.AddressInUse }
-            w.doors.push(
-                keep(Door { host: self.ip, at, open: true, waiting: Channel.new(128) }).address()
-            )
+            w.doors.push(keep(Door { host: self.ip, at, open: true, waiting: Channel.new(128) }))
             w.doors.len - 1
         })?
         Listener { fd: made as i32 }
@@ -604,8 +632,8 @@ impl Net for FakeNetHandler {
                     ip: self.near_ip(to.ip),
                     port: w.free_port()
                 }
-                w.pipes.push(keep(Pipe.new()).address())
-                w.pipes.push(keep(Pipe.new()).address())
+                w.pipes.push(keep(Pipe.new()))
+                w.pipes.push(keep(Pipe.new()))
                 let first = w.pipes.len - 2
                 w.ends.push(End {
                     incoming: first,
@@ -621,7 +649,7 @@ impl Net for FakeNetHandler {
                     near: to,
                     far: near,
                     open: true,
-                    host: int_to_ptr<Door>(w.doors[door]).peek().host
+                    host: w.doors[door].at().peek().host
                 })
                 w.ends.len - 2
             })
@@ -765,10 +793,13 @@ impl Net for FakeNetHandler {
         let made = self.net.world.change(|mut w| {
             let at = w.place_for(self.ip, at)?
             if w.box_for(self.ip, at) is Some(_) { fail IoError.AddressInUse }
-            w.boxes.push(
-                keep(Box { host: self.ip, at, open: true, held: [], arrived: Channel.new(1) })
-                    .address()
-            )
+            w.boxes.push(keep(Box {
+                host: self.ip,
+                at,
+                open: true,
+                held: [],
+                arrived: Channel.new(1)
+            }))
             if !w.strays.is_empty() { w.collect_strays(w.boxes.len - 1, now) }
             w.boxes.len - 1
         })?
@@ -785,7 +816,7 @@ impl Net for FakeNetHandler {
             if w.chance(w.weather.loss) || w.is_cut(self.ip, host_of(self.ip, to.ip)) {
                 return targets
             }
-            var from = int_to_ptr<Box>(w.boxes[post.fd as usize]).peek().at
+            var from = w.boxes[post.fd as usize].at().peek().at
             if from.ip == Ip.ANY || from.ip == Ip.ANY_V6 { from.ip = self.near_ip(to.ip) }
             let copies = if w.chance(w.weather.repeats) { 2usize } else { 1 }
             for i in 0..copies {

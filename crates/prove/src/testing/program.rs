@@ -162,6 +162,9 @@ fn show_conditions() {
     let c = crate::conditions(&p, |d| p.path(d).contains(&only));
     for a in &c.assumed {
         println!("{}: {}", p.path(a.owner), a.what);
+        if std::env::var_os("PROVE_LINES").is_some() {
+            println!("LINE {} {}", sm.loc(a.span.lo).map_or(0, |l| l.line), a.what);
+        }
     }
     println!("stated {:?} proven {:?} assumed {} in {:?}", c.stated, c.proven, c.assumed.len(), start.elapsed());
     if only.is_empty() {

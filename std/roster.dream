@@ -3,6 +3,7 @@
 use std.alloc.Heap
 use std.hash.Hasher
 use std.intrinsics.{addr_of, addr_of_mut, int_to_ptr, ptr_set, size_of}
+use std.memory.{aligned, inside, lasting, lent, mine, ready, standing}
 use std.rt.{map_memory, unmap_memory}
 use std.sys.forget_pages
 
@@ -20,15 +21,27 @@ pub struct Entry {
     base: u64
 }
 
+impl Copy for Entry {}
+
 @sealed
 pub struct Roster {
-    slots: usize = 0
-    room: usize = 0
+    slots: usize
+    room: usize
     len: usize = 0
+    invariant room > 0 &&
+        aligned<Entry>(slots) &&
+        ready(int_to_ptr<Entry>(slots), room) &&
+        mine(int_to_ptr<Entry>(slots), room)
 }
 
 @inline
-fn entry_at(r: ptr<Roster>, i: usize) -> ptr<Entry> { int_to_ptr<Entry>(r.peek().slots).add(i) }
+fn entry_at(r: ptr<Roster>, i: usize) -> ptr<Entry>
+    requires lent(r, 1)
+    requires i < r.peek().room && aligned<Entry>(r.peek().slots)
+    ensures ready(result, 1) && inside(result, 1)
+{
+    int_to_ptr<Entry>(r.peek().slots).add(i)
+}
 
 @internal
 pub fn hash_name(secret: u64, name: str) -> u64 {
@@ -43,15 +56,22 @@ pub fn new_roster() -> Roster {
 }
 
 @internal
-pub fn drop_roster(r: ptr<Roster>) {
+pub fn drop_roster(r: ptr<Roster>)
+    requires lent(r, 1)
+{
     unmap_memory(r.peek().slots, r.peek().room * size_of<Entry>())
 }
 
 @inline
-fn slot_of(r: ptr<Roster>, hash: u64) -> usize {
+fn slot_of(r: ptr<Roster>, hash: u64) -> usize
+    requires lent(r, 1)
+    ensures result < r.peek().room && aligned<Entry>(r.peek().slots)
+{
     let mask = r.peek().room - 1
     var i = hash as usize & mask
-    loop {
+    loop
+        invariant i < r.peek().room && aligned<Entry>(r.peek().slots)
+    {
         let e = entry_at(r, i).peek()
         if e.last == 0 || e.hash == hash { return i }
         i = (i + 1) & mask
@@ -60,26 +80,38 @@ fn slot_of(r: ptr<Roster>, hash: u64) -> usize {
 
 @internal
 @inline
-pub fn card_of(r: ptr<Roster>, hash: u64) -> usize {
+pub fn card_of(r: ptr<Roster>, hash: u64) -> usize
+    requires lent(r, 1)
+{
     let e = entry_at(r, slot_of(r, hash)).peek()
     if e.last & AWAKE == 0 { 0 } else { (e.last & PLACE) as usize }
 }
 
 @internal
-pub fn asleep_at(r: ptr<Roster>, hash: u64) -> (u64, u64, u32) {
+pub fn asleep_at(r: ptr<Roster>, hash: u64) -> (u64, u64, u32)
+    requires lent(r, 1)
+{
     let e = entry_at(r, slot_of(r, hash)).peek()
     (e.last & PLACE, e.base, (e.last >> 48) as u32)
 }
 
 @internal
-pub fn put_asleep(r: ptr<Roster>, hash: u64, last: u64, base: u64, count: u32) {
+pub fn put_asleep(r: ptr<Roster>, hash: u64, last: u64, base: u64, count: u32)
+    requires lent(r, 1)
+{
     set(r, hash, last | (min(count, 0x7fff) as u64) << 48, base)
 }
 
 @internal
-pub fn put_awake(r: ptr<Roster>, hash: u64, card: usize) { set(r, hash, card as u64 | AWAKE, 0) }
+pub fn put_awake(r: ptr<Roster>, hash: u64, card: usize)
+    requires lent(r, 1)
+{
+    set(r, hash, card as u64 | AWAKE, 0)
+}
 
-fn set(r: ptr<Roster>, hash: u64, last: u64, base: u64) {
+fn set(r: ptr<Roster>, hash: u64, last: u64, base: u64)
+    requires lent(r, 1)
+{
     let e = entry_at(r, slot_of(r, hash))
     if e.peek().last == 0 {
         if (r.peek().len + 1) * 8 > r.peek().room * 7 {
@@ -92,11 +124,15 @@ fn set(r: ptr<Roster>, hash: u64, last: u64, base: u64) {
 }
 
 @noinline
-fn grow(r: ptr<Roster>) {
+fn grow(r: ptr<Roster>)
+    requires lent(r, 1)
+{
     let (old, room) = (r.peek().slots, r.peek().room)
     let len = r.peek().len
     r.store(Roster { slots: map_memory(room * 2 * size_of<Entry>()), room: room * 2, len })
-    for i in 0..room {
+    for i in 0..room
+        invariant lent(r, 1)
+    {
         let e = int_to_ptr<Entry>(old).add(i).load()
         if e.last != 0 { entry_at(r, slot_of(r, e.hash)).store(move e) }
     }
@@ -104,12 +140,20 @@ fn grow(r: ptr<Roster>) {
 }
 
 @internal
-pub fn strike(r: ptr<Roster>, hash: u64) {
+pub fn strike(r: ptr<Roster>, hash: u64)
+    requires lent(r, 1)
+{
     let mask = r.peek().room - 1
     var hole = slot_of(r, hash)
     if entry_at(r, hole).peek().last == 0 { return }
     var i = (hole + 1) & mask
-    while entry_at(r, i).peek().last != 0 {
+    while entry_at(r, i).peek().last != 0
+        invariant i <= mask &&
+            hole <= mask &&
+            mask == r.peek().room - 1 &&
+            aligned<Entry>(r.peek().slots)
+        invariant lent(r, 1)
+    {
         let home = entry_at(r, i).peek().hash as usize & mask
         if (i -% home) & mask >= (i -% hole) & mask {
             entry_at(r, hole).store(entry_at(r, i).load())
@@ -122,7 +166,10 @@ pub fn strike(r: ptr<Roster>, hash: u64) {
 }
 
 @internal
-pub fn slot(r: ptr<Roster>, i: usize) -> (u64, usize, u64) {
+pub fn slot(r: ptr<Roster>, i: usize) -> (u64, usize, u64)
+    requires lent(r, 1)
+    requires i < r.peek().room && aligned<Entry>(r.peek().slots)
+{
     let e = entry_at(r, i).peek()
     if e.last & AWAKE != 0 { (e.hash, (e.last & PLACE) as usize, 0) } else { (e.hash, 0, e.base) }
 }
@@ -137,17 +184,30 @@ pub struct Alarms {
     at: usize = 0
     room: usize = 0
     len: usize = 0
+    invariant aligned<Alarm>(at) &&
+        len <= room &&
+        (room == 0 || ready(int_to_ptr<Alarm>(at), room) && mine(int_to_ptr<Alarm>(at), room))
 }
 
-fn alarm_at(a: ptr<Alarms>, i: usize) -> ptr<Alarm> { int_to_ptr<Alarm>(a.peek().at).add(i) }
+fn alarm_at(a: ptr<Alarms>, i: usize) -> ptr<Alarm>
+    requires lent(a, 1)
+    requires i < a.peek().room && aligned<Alarm>(a.peek().at)
+    ensures ready(result, 1) && inside(result, 1)
+{
+    int_to_ptr<Alarm>(a.peek().at).add(i)
+}
 
 @internal
-pub fn next_alarm(a: ptr<Alarms>) -> u64 {
+pub fn next_alarm(a: ptr<Alarms>) -> u64
+    requires lent(a, 1)
+{
     if a.peek().len == 0 { u64.MAX } else { alarm_at(a, 0).peek().time }
 }
 
 @internal
-pub fn put_alarm(a: ptr<Alarms>, time: u64, hash: u64) {
+pub fn put_alarm(a: ptr<Alarms>, time: u64, hash: u64)
+    requires lent(a, 1)
+{
     if a.peek().len == a.peek().room {
         let (old, room) = (a.peek().at, a.peek().room)
         let wanted = max(room * 2, 256)
@@ -161,7 +221,9 @@ pub fn put_alarm(a: ptr<Alarms>, time: u64, hash: u64) {
     }
     var i = a.peek().len
     addr_of(a.place().len).store(i + 1)
-    while i > 0 {
+    while i > 0
+        invariant i < a.peek().room && aligned<Alarm>(a.peek().at)
+    {
         let above = (i - 1) / 2
         if alarm_at(a, above).peek().time <= time { break }
         alarm_at(a, i).store(alarm_at(a, above).load())
@@ -171,7 +233,9 @@ pub fn put_alarm(a: ptr<Alarms>, time: u64, hash: u64) {
 }
 
 @internal
-pub fn take_alarm(a: ptr<Alarms>) -> Option<u64> {
+pub fn take_alarm(a: ptr<Alarms>) -> Option<u64>
+    requires lent(a, 1)
+{
     if a.peek().len == 0 { return None }
     let hash = alarm_at(a, 0).peek().hash
     let len = a.peek().len - 1
@@ -179,7 +243,9 @@ pub fn take_alarm(a: ptr<Alarms>) -> Option<u64> {
     if len == 0 { return Some(hash) }
     let last = alarm_at(a, len).load()
     var i = 0usize
-    loop {
+    loop
+        invariant i <= len && len < a.peek().room && aligned<Alarm>(a.peek().at)
+    {
         var below = 2 * i + 1
         if below >= len { break }
         if below + 1 < len && alarm_at(a, below + 1).peek().time < alarm_at(a, below).peek().time {
@@ -194,7 +260,9 @@ pub fn take_alarm(a: ptr<Alarms>) -> Option<u64> {
 }
 
 @internal
-pub fn drop_alarms(a: ptr<Alarms>) {
+pub fn drop_alarms(a: ptr<Alarms>)
+    requires lent(a, 1)
+{
     if a.peek().room > 0 { unmap_memory(a.peek().at, a.peek().room * size_of<Alarm>()) }
     a.store(Alarms {})
 }
@@ -230,10 +298,14 @@ struct Large {
     bytes: usize
 }
 
+@sealed
 struct Pile {
     at: usize = 0
     room: usize = 0
     len: usize = 0
+    invariant aligned<usize>(at) &&
+        len <= room &&
+        (room == 0 || ready(int_to_ptr<usize>(at), room) && mine(int_to_ptr<usize>(at), room))
 }
 
 @sealed
@@ -247,14 +319,29 @@ pub struct Rooms {
     fresh_end: usize = 0
 }
 
-fn rooms_at(at: usize) -> ptr<Rooms> { int_to_ptr<Rooms>(at) }
+fn rooms_at(at: usize) -> ptr<Rooms>
+    requires aligned<Rooms>(at)
+{
+    int_to_ptr<Rooms>(at)
+}
 
-fn span_at(at: usize) -> ptr<Span> { int_to_ptr<Span>(at) }
+fn span_at(at: usize) -> ptr<Span>
+    requires aligned<Span>(at)
+{
+    int_to_ptr<Span>(at)
+}
 
-fn large_at(at: usize) -> ptr<Large> { int_to_ptr<Large>(at) }
+fn large_at(at: usize) -> ptr<Large>
+    requires aligned<Large>(at)
+{
+    int_to_ptr<Large>(at)
+}
 
 @inline
-fn class_of(size: usize) -> usize {
+fn class_of(size: usize) -> usize
+    requires size <= LARGEST_CELL
+    ensures result < CLASSES
+{
     if size <= 512 { return (max(size, 1) + 15) / 16 - 1 }
     if size <= 2048 { return 32 + (size - 512 + 63) / 64 - 1 }
     56 + (size - 2048 + 511) / 512 - 1
@@ -268,11 +355,15 @@ fn cell_of(class: usize) -> usize {
 }
 
 @inline
-fn kind_of(class: usize) -> usize {
+fn kind_of(class: usize) -> usize
+    ensures result < KINDS
+{
     if class < 16 { 0 } else if class < 40 { 1 } else { 2 }
 }
 
-fn put_on(pile: ptr<Pile>, value: usize) {
+fn put_on(pile: ptr<Pile>, value: usize)
+    requires lent(pile, 1)
+{
     let (at, room, len) = (pile.peek().at, pile.peek().room, pile.peek().len)
     if len == room {
         let wanted = max(room * 2, 512)
@@ -287,31 +378,50 @@ fn put_on(pile: ptr<Pile>, value: usize) {
     addr_of(pile.place().len).store(len + 1)
 }
 
-fn take_from(pile: ptr<Pile>) -> usize {
+fn take_from(pile: ptr<Pile>) -> usize
+    requires lent(pile, 1)
+{
     let len = pile.peek().len
     if len == 0 { return 0 }
     addr_of(pile.place().len).store(len - 1)
     int_to_ptr<usize>(pile.peek().at).add(len - 1).load()
 }
 
-fn drop_pile(pile: ptr<Pile>) {
+fn drop_pile(pile: ptr<Pile>)
+    requires lent(pile, 1)
+{
     if pile.peek().room > 0 { unmap_memory(pile.peek().at, pile.peek().room * 8) }
     pile.store(Pile {})
 }
 
-fn empty_at(r: ptr<Rooms>, kind: usize) -> ptr<usize> {
+fn empty_at(r: ptr<Rooms>, kind: usize) -> ptr<usize>
+    requires lent(r, 1)
+    requires kind < KINDS
+    ensures ready(result, 1) && inside(result, 1)
+{
     int_to_ptr<usize>(addr_of(r.place().empty).address()).add(kind)
 }
 
-fn with_room_at(r: ptr<Rooms>, class: usize) -> ptr<usize> {
+fn with_room_at(r: ptr<Rooms>, class: usize) -> ptr<usize>
+    requires lent(r, 1)
+    requires class < CLASSES
+    ensures ready(result, 1) && inside(result, 1)
+{
     int_to_ptr<usize>(addr_of(r.place().with_room).address()).add(class)
 }
 
-fn given_back_at(r: ptr<Rooms>, kind: usize) -> ptr<Pile> {
+fn given_back_at(r: ptr<Rooms>, kind: usize) -> ptr<Pile>
+    requires lent(r, 1)
+    requires kind < KINDS
+    ensures lent(result, 1)
+{
     int_to_ptr<Pile>(addr_of(r.place().given_back).address()).add(kind)
 }
 
-fn new_span(r: ptr<Rooms>, kind: usize) -> usize {
+fn new_span(r: ptr<Rooms>, kind: usize) -> usize
+    requires lent(r, 1)
+    requires kind < KINDS
+{
     let empty = empty_at(r, kind).load()
     if empty != 0 {
         empty_at(r, kind).store(span_at(empty).peek().next)
@@ -333,7 +443,10 @@ fn new_span(r: ptr<Rooms>, kind: usize) -> usize {
     first
 }
 
-fn link_span(r: ptr<Rooms>, span: usize, class: usize) {
+fn link_span(r: ptr<Rooms>, span: usize, class: usize)
+    requires lent(r, 1)
+    requires class < CLASSES
+{
     let first = with_room_at(r, class)
     let next = first.load()
     addr_of(span_at(span).place().next).store(next)
@@ -342,7 +455,10 @@ fn link_span(r: ptr<Rooms>, span: usize, class: usize) {
     first.store(span)
 }
 
-fn unlink_span(r: ptr<Rooms>, span: usize, class: usize) {
+fn unlink_span(r: ptr<Rooms>, span: usize, class: usize)
+    requires lent(r, 1)
+    requires class < CLASSES
+{
     let (next, previous) = (span_at(span).peek().next, span_at(span).peek().previous)
     if previous == 0 {
         with_room_at(r, class).store(next)
@@ -352,7 +468,9 @@ fn unlink_span(r: ptr<Rooms>, span: usize, class: usize) {
     if next != 0 { addr_of(span_at(next).place().previous).store(previous) }
 }
 
-fn take_large(r: ptr<Rooms>, size: usize) -> usize {
+fn take_large(r: ptr<Rooms>, size: usize) -> usize
+    requires lent(r, 1)
+{
     let bytes = (size + LARGE_HEAD + 4095) & ~4095
     let at = map_memory(bytes)
     let next = r.peek().large
@@ -362,7 +480,9 @@ fn take_large(r: ptr<Rooms>, size: usize) -> usize {
     at + LARGE_HEAD
 }
 
-fn give_large(r: ptr<Rooms>, at: usize) {
+fn give_large(r: ptr<Rooms>, at: usize)
+    requires lent(r, 1)
+{
     let (next, previous) = (large_at(at).peek().next, large_at(at).peek().previous)
     if previous == 0 {
         addr_of(r.place().large).store(next)

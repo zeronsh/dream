@@ -64,7 +64,18 @@ struct Cell {
     proj: Option<Proj>,
 }
 
+#[derive(Clone)]
+pub struct Shown {
+    pub place: Place,
+    pub ty: Ty,
+    pub at: T,
+    pub may_be_gone: bool,
+}
+
 pub struct Exec<'a, 'p> {
+    pub shown: Vec<Shown>,
+    pub pointed_at: Option<(DefId, dream_base::hash::FxHashSet<LocalId>)>,
+    pub owners: Option<(DefId, dream_base::hash::FxHashSet<ExprId>, bool)>,
     pub o: &'a mut Ops<'p>,
     pub fr: Frame<'p>,
     pub tree: Tree,
@@ -83,7 +94,7 @@ pub struct Exec<'a, 'p> {
     reasons: bool,
     fail_at: Option<Failing>,
     leaving: Span,
-    guarded: bool,
+    pub guarded: bool,
     pub gives: bool,
     runs_with: ExprId,
     items: FxHashMap<T, Items>,
@@ -139,6 +150,9 @@ impl<'a, 'p> Exec<'a, 'p> {
             leaving: Span::NONE,
             guarded,
             gives: false,
+            shown: vec![],
+            pointed_at: None,
+            owners: None,
             runs_with: ExprId::NONE,
             items: FxHashMap::default(),
             asked: vec![],
@@ -447,7 +461,7 @@ impl<'a, 'p> Exec<'a, 'p> {
         self.o.write(&mut self.fr, &place, v);
         self.flush();
     }
-    fn changed(&mut self, cur: T, t: Ty, c: Change, name: Symbol) -> T {
+    pub fn changed(&mut self, cur: T, t: Ty, c: Change, name: Symbol) -> T {
         if let Some(x) = self.o.sh.ghost(t) {
             return if c == Change::Elements { self.changed(cur, x, c, name) } else { self.o.fresh(t, name) };
         }
@@ -473,7 +487,7 @@ impl<'a, 'p> Exec<'a, 'p> {
     fn like(&mut self, cur: T, t: Ty, name: Symbol) -> T {
         if self.o.ar.is_seq(cur) && matches!(self.o.bare(t).kind(), TyKind::Array(..)) { self.same_length(cur) } else { self.o.fresh(t, name) }
     }
-    fn lent(&self, t: Ty) -> Change {
+    pub fn lent(&self, t: Ty) -> Change {
         if matches!(self.o.bare(t).kind(), TyKind::Slice(_)) { Change::Elements } else { Change::Whole }
     }
     fn same_length(&mut self, old: T) -> T {
@@ -531,7 +545,7 @@ impl<'a, 'p> Exec<'a, 'p> {
         }
         self.trust_values(v, t);
     }
-    fn owe_local(&mut self, l: LocalId, at: Span, when: When) {
+    pub fn owe_local(&mut self, l: LocalId, at: Span, when: When) {
         let t = self.fr.local_ty(l);
         if self.guarded && (self.o.memory.on || self.o.carries(t)) {
             let v = self.o.local(&self.fr, l);
@@ -541,6 +555,10 @@ impl<'a, 'p> Exec<'a, 'p> {
     fn write(&mut self, p: &Place, v: T, at: Span) {
         let v = self.o.ranged(&self.fr, v, p);
         self.o.write(&mut self.fr, p, v);
+        if self.o.memory.on && (p.proj.iter().any(|x| matches!(x, Proj::VecSeq(_) | Proj::VecRep(..) | Proj::Sub(..))) || self.may_be_seen(p.root)) {
+            self.contents_change();
+        }
+        self.lies_there_again(p);
         self.flush();
         if self.guarded {
             self.keep_views(p, at);
@@ -816,6 +834,13 @@ impl<'a, 'p> Exec<'a, 'p> {
         (v, l, h, n)
     }
     pub fn ex(&mut self, e: ExprId) -> T {
+        let v = self.carry_out(e);
+        if self.o.memory.on && crate::shared::makes_room(self.fr.body, e) {
+            self.contents_change();
+        }
+        v
+    }
+    fn carry_out(&mut self, e: ExprId) -> T {
         if self.reasons && !matches!(self.fr.body.exprs[e].kind, ExprKind::Block { .. } | ExprKind::If { .. } | ExprKind::Match { .. }) {
             if let ExprKind::Call { callee: Callee::Fn { def, .. }, .. } = self.fr.body.exprs[e].kind
                 && self.o.sh.p.fns.get(&def).is_some_and(|f| f.flavor == FnFlavor::Ghost && f.ret == Ty::UNIT)
@@ -1057,6 +1082,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                 }
                 self.o.fresh(ty, sym::EMPTY)
             }
+            ExprKind::Call { callee: Callee::Fn { def, args: targs }, args, .. } if let Some(v) = self.runs_here(e, def, targs, args) => v,
             ExprKind::Call { callee, args, fails, .. } => self.call(e, callee, &b.args[args], fails, ty),
             ExprKind::Intrinsic { op, targs, args } => {
                 if self.o.memory.on
@@ -1081,6 +1107,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                         self.deferred.truncate(depth);
                         return JUNK;
                     }
+                    self.freed_after(s);
                 }
                 let v = if tail.is_some() { self.ex(tail) } else { self.o.unit() };
                 if !self.dead {
@@ -1448,6 +1475,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                             self.fr.set(local, v);
                         }
                     });
+                    self.begins(pat);
                     return self.flush();
                 }
                 let mut borrows = false;
@@ -1461,6 +1489,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                     return;
                 }
                 let c = self.o.pattern(&mut self.fr, pat, v, place.as_ref());
+                self.begins(pat);
                 self.flush();
                 if els.is_some() {
                     let base = self.at;
@@ -2069,7 +2098,12 @@ impl<'a, 'p> Exec<'a, 'p> {
         }
     }
     fn reads_contents(&self, t: T) -> bool {
-        matches!(self.o.ar.op(t), Op::Sel | Op::Sorted | Op::Perm | Op::Cnt | Op::Rank | Op::Forall) || self.o.ar.op(t) == Op::App && !self.o.is_measure(t) || self.o.ar.op(t) == Op::Eq && self.o.ar.is_seq(self.o.ar.arg(t, 0)) || self.o.ar.args(t).iter().any(|a| self.reads_contents(*a))
+        matches!(self.o.ar.op(t), Op::Sel | Op::Sorted | Op::Perm | Op::Cnt | Op::Rank | Op::Forall) || self.o.ar.op(t) == Op::App && !self.o.is_measure(t) && !self.of_numbers(t) || self.o.ar.op(t) == Op::Eq && self.o.ar.is_seq(self.o.ar.arg(t, 0)) || self.o.ar.args(t).iter().any(|a| self.reads_contents(*a))
+    }
+    fn of_numbers(&self, t: T) -> bool {
+        let given = self.o.ar.args(t);
+        let raw = self.o.sh.p.is_trusted(self.fr.def) || self.o.sh.p.is_std(self.fr.def);
+        raw && self.o.is_a_call(t) && !given.is_empty() && given.iter().all(|a| self.o.ar.sort(*a) == Sort::Int)
     }
     fn trusted(&mut self, def: DefId, targs: Tys) -> bool {
         let Some(sig) = self.o.sh.p.fns.get(&def) else { return true };
@@ -2224,6 +2258,7 @@ impl<'a, 'p> Exec<'a, 'p> {
         let mut delta: Vec<(LocalId, T)> = cells.iter().map(|c| (c.local, self.fr.env[c.local.0 as usize])).collect();
         if self.o.memory.on {
             delta.push((self.memory_slot(), self.o.memory.now));
+            delta.push((self.contents_slot(), self.o.memory.contents));
         }
         Exit { cond, at: self.at, delta, value, plain: false }
     }
@@ -2254,6 +2289,7 @@ impl<'a, 'p> Exec<'a, 'p> {
         }
     }
     fn run_deferred(&mut self, depth: usize) {
+        self.freed_on_leaving();
         for k in (depth..self.deferred.len()).rev() {
             let d = self.deferred[k].clone();
             if self.o.memory.on {
@@ -2346,7 +2382,7 @@ impl<'a, 'p> Exec<'a, 'p> {
         };
         let changed: Vec<(LocalId, Change)> = changes.of(e).into_iter().map(|(l, c)| self.fr.alias.get(&l).map_or((l, c), |p| (p.root, Change::Whole))).collect();
         self.changes = Some(changes);
-        let spec;
+        let mut spec;
         let mut iter = None;
         match b.exprs[e].kind {
             ExprKind::Loop { id, invariants, decreases, body } | ExprKind::While { id, invariants, decreases, body, .. } => spec = (id, body, b.expr_lists[invariants].to_vec(), b.expr_lists[decreases].to_vec()),
@@ -2404,6 +2440,9 @@ impl<'a, 'p> Exec<'a, 'p> {
         let entry_counter = counter.as_ref().and_then(|c| c.2.map(|p| (p, c.0)));
         let mark = self.fr.log.len();
         let known = self.o.memory.now;
+        if !self.o.memory.on {
+            spec.2.retain(|c| !self.is_read_from_memory(*c));
+        }
         self.invariants(entry_counter, &spec.2, Why::Entry);
         let then = self.o.memory.now;
         self.undo(mark);

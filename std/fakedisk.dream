@@ -3,6 +3,7 @@
 use std.dice.{chance_at, roll_at}
 use std.intrinsics.{int_to_ptr, size_of}
 use std.map.Map
+use std.memory.lasting
 use std.os.{DirEntry, File, FileKind, Info, IoError, Mode}
 use std.string.String
 use std.sync.Confined
@@ -93,6 +94,7 @@ pub struct FakeDisk {
     state: ptr<State>
     dice: usize
     thread: Confined = Confined {}
+    invariant lasting(state, 1)
 }
 
 @sealed
@@ -416,7 +418,11 @@ impl FakeDisk {
 }
 
 impl FakeFiles {
-    fn state(self) -> ptr<State> { self.disk.state }
+    fn state(self) -> ptr<State>
+        ensures lasting(result, 1)
+    {
+        self.disk.state
+    }
     fn begin(self)
         needs Io
         fails IoError

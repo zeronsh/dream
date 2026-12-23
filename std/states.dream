@@ -1,5 +1,6 @@
 @trusted
 
+use std.memory.lent
 use std.dice.{MOST_STEPS, Step, taken_at}
 use std.fuzz.reaches_new_code
 use std.hash.{Hash, Hasher, hash_of}
@@ -103,7 +104,9 @@ pub fn saw<K: Hash>(who: usize, doing: K, numbers: [u64]) {
 
 fn bucket(x: u64) -> u64 { if x < 2 { x } else { 65 - (x - 1).leading_zeros() as u64 } }
 
-fn compared(seen: ptr<Seen>, n: usize, with_distance: bool, mut hash: Hasher) {
+fn compared(seen: ptr<Seen>, n: usize, with_distance: bool, mut hash: Hasher)
+    requires lent(seen, 1)
+{
     for w in 0..MOST_WHO {
         if seen.peek().kinds[w] == 0 { continue }
         let mine = seen.peek().numbers[w][n]
@@ -122,7 +125,9 @@ fn compared(seen: ptr<Seen>, n: usize, with_distance: bool, mut hash: Hasher) {
 
 @cold
 @noinline
-fn note(seen: ptr<Seen>, who: usize, kind: u64, numbers: [u64]) {
+fn note(seen: ptr<Seen>, who: usize, kind: u64, numbers: [u64])
+    requires lent(seen, 1)
+{
     var is_same = seen.peek().kinds[who] == kind
     addr_of(seen.place().kinds[who]).store(kind)
     for i in 0..min(numbers.len, MOST_NUMBERS) {
@@ -149,7 +154,9 @@ fn note(seen: ptr<Seen>, who: usize, kind: u64, numbers: [u64]) {
     if state != NONE { keep_place(seen, state, taken_at(seen.peek().dice)) }
 }
 
-fn keep_place(seen: ptr<Seen>, state: usize, until: u64) {
+fn keep_place(seen: ptr<Seen>, state: usize, until: u64)
+    requires lent(seen, 1)
+{
     if until <= seen.peek().from || seen.peek().depth as usize + 2 > MOST_STEPS { return }
     let archive = seen.peek().archive
     let i = atomic_add(addr_of(head(archive).place().places), 1usize)

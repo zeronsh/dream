@@ -1,0 +1,65 @@
+@trusted
+
+use std.intrinsics.{align_of, size_of, slice_ptr}
+use std.memory.{lasting, owned, ready}
+
+struct Stays { text: String }
+
+struct Leaves { text: String }
+
+struct Goes { text: String }
+
+struct Inner { text: String }
+
+pub struct Outer { inner: Inner }
+
+@sealed
+struct Kept<T> {
+    at: ptr<T>
+    invariant lasting(at, 1)
+}
+
+fn keep<T>(move value: T) -> Kept<T>
+    needs Alloc
+{
+    let at = Alloc.alloc(size_of<T>(), align_of<T>()).cast<T>()
+    at.store(move value)
+    Kept { at }
+}
+
+fn take<T>(p: ptr<T>) -> T
+    requires ready(p, 1) && owned(p, 1)
+{
+    p.load()
+}
+
+fn stays(k: Kept<Stays>) -> usize { k.at.peek().text.len() }
+
+fn leaves(k: Kept<Leaves>) -> u8 { slice_ptr(k.at.peek().text.bytes()).load() }
+
+fn takes_directly(k: Kept<Leaves>)
+    needs Alloc
+{
+    k.at.load().text.free()
+}
+
+fn goes(k: Kept<Goes>) -> usize { k.at.peek().text.len() }
+
+fn takes_by_a_function(k: Kept<Goes>) -> usize { take(k.at).text.len() }
+
+fn inside_a_public_one(k: Kept<Inner>) -> usize { k.at.peek().text.len() }
+
+fn main()
+    needs Out, Alloc
+{
+    let s = keep(Stays { text: "one".to_string() })
+    Out.println("{stays(s)}")
+    let l = keep(Leaves { text: "a text ".repeat(9) })
+    let g = keep(Goes { text: "two".to_string() })
+    Out.println("{goes(g)} {takes_by_a_function(g)}")
+    let i = keep(Inner { text: "three".to_string() })
+    Out.println("{inside_a_public_one(i)}")
+    Out.println("{leaves(l)}")
+    takes_directly(l)
+    Out.println("{leaves(l)}")
+}

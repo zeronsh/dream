@@ -1,5 +1,6 @@
 @trusted
 
+use std.memory.{lasting, lent}
 use std.dice.{MOST_STEPS, Step, chance_at, put_dice, roll_at, taken_at}
 use std.address.Ip
 use std.fakedisk.{FakeDisk, FakeFiles, Wear}
@@ -135,6 +136,7 @@ fn until_the_end<T, E>(
 ) -> Option<T>
     needs Io
     fails E, Cancelled
+    requires lent(end, 1)
 {
     let slice = nanos(max(within.nanos / SLICES, 1))
     let clock = || {
@@ -253,7 +255,9 @@ fn setting(name: str) -> Option<str> {
     None
 }
 
-fn wanted_run(board: ptr<Board>) -> Option<Run> {
+fn wanted_run(board: ptr<Board>) -> Option<Run>
+    requires lent(board, 1)
+{
     let text = setting("DREAM_SEED=")?
     let (chain, calm) = text.split_once(":") else { (text, "") }
     let calm_after = if calm == "" { u64.MAX } else { calm.to_u64()? }
@@ -268,7 +272,9 @@ fn wanted_run(board: ptr<Board>) -> Option<Run> {
     Some(Run { count, calm_after })
 }
 
-fn write_run(board: ptr<Board>, run: Run) {
+fn write_run(board: ptr<Board>, run: Run)
+    requires lent(board, 1)
+{
     for i in 0..run.count {
         let step = board.peek().steps[0][i]
         if i > 0 { write_err(",") }
@@ -303,14 +309,18 @@ fn silence() {
     sys.become(file as usize, 2)
 }
 
-fn begin_child(board: ptr<Board>, worker: usize) {
+fn begin_child(board: ptr<Board>, worker: usize)
+    requires lent(board, 1)
+{
     let status = addr_of(board.place().status[worker])
     status.store(TEST_RUNNING)
     thread_ptr().add(TEST_WORD).store(status.address())
     thread_ptr().add(POOL_WORD).store(0)
 }
 
-fn start_child<E>(board: ptr<Board>, worker: usize, job: Job, body: fn(World) fails E) -> isize {
+fn start_child<E>(board: ptr<Board>, worker: usize, job: Job, body: fn(World) fails E) -> isize
+    requires lent(board, 1)
+{
     if on_windows() {
         if board.peek().section == 0 { return -1 }
         addr_of(board.place().job).store(job)
@@ -325,7 +335,9 @@ fn start_child<E>(board: ptr<Board>, worker: usize, job: Job, body: fn(World) fa
     child
 }
 
-fn work<E>(board: ptr<Board>, worker: usize, job: Job, body: fn(World) fails E) -> never {
+fn work<E>(board: ptr<Board>, worker: usize, job: Job, body: fn(World) fails E) -> never
+    requires lent(board, 1)
+{
     if job.is_quiet { silence() }
     begin_child(board, worker)
     if job.until != 0 { wander(board, worker, job.until, body) }
@@ -335,7 +347,9 @@ fn work<E>(board: ptr<Board>, worker: usize, job: Job, body: fn(World) fails E) 
     exit(if board.peek().status[worker] == TEST_FAILED { 1 } else { 0 })
 }
 
-fn wander<E>(board: ptr<Board>, worker: usize, until: u64, body: fn(World) fails E) -> never {
+fn wander<E>(board: ptr<Board>, worker: usize, until: u64, body: fn(World) fails E) -> never
+    requires lent(board, 1)
+{
     let archive = archive_of(board)
     let seen = addr_of(board.place().seen[worker]).address()
     int_to_ptr<usize>(seen).add(1).store(addr_of(board.place().dice[worker]).address())
@@ -366,7 +380,9 @@ fn look_for_bad<E>(
     worker: usize,
     count: usize,
     body: fn(World) fails E
-) -> never {
+) -> never
+    requires lent(board, 1)
+{
     for _ in 0..RUNS_OF_A_WORKER {
         let i = atomic_add(addr_of(board.place().next), 1usize)
         if i >= count || i > atomic_load(addr_of(board.place().first_bad)) { exit(0) }
@@ -387,7 +403,9 @@ fn put_seed(board: ptr<Board>, worker: usize, seed: usize) {
     addr_of(board.place().steps[worker][0]).store(Step { seed: seed as u64 })
 }
 
-fn note_bad(board: ptr<Board>, i: usize) {
+fn note_bad(board: ptr<Board>, i: usize)
+    requires lent(board, 1)
+{
     let first = addr_of(board.place().first_bad)
     loop {
         let before = atomic_load(first)
@@ -417,7 +435,9 @@ fn wait_for(child: isize) -> i32 {
     code
 }
 
-fn is_bad<E>(board: ptr<Board>, run: Run, quietly: bool, body: fn(World) fails E) -> bool {
+fn is_bad<E>(board: ptr<Board>, run: Run, quietly: bool, body: fn(World) fails E) -> bool
+    requires lent(board, 1)
+{
     let limit = if quietly { LONGEST_CALM_RUN } else { LONGEST_RUN }
     let child = start_child(
         board,
@@ -434,7 +454,9 @@ fn is_bad<E>(board: ptr<Board>, run: Run, quietly: bool, body: fn(World) fails E
     code != 0
 }
 
-fn calmest<E>(board: ptr<Board>, count: usize, body: fn(World) fails E) -> u64 {
+fn calmest<E>(board: ptr<Board>, count: usize, body: fn(World) fails E) -> u64
+    requires lent(board, 1)
+{
     if !is_bad(board, Run { count }, true, body) { return u64.MAX }
     var (low, high) = (0u64, taken_at(addr_of(board.place().dice[0]).address()))
     if !is_bad(board, Run { count, calm_after: high }, true, body) { return u64.MAX }
@@ -468,7 +490,9 @@ fn with_fewer_steps<E>(board: ptr<Board>, count: usize, body: fn(World) fails E)
     count
 }
 
-fn steps_before(board: ptr<Board>, count: usize, calm: u64) -> usize {
+fn steps_before(board: ptr<Board>, count: usize, calm: u64) -> usize
+    requires lent(board, 1)
+{
     for i in 0..count { if board.peek().steps[0][i].until >= calm { return i + 1 } }
     count
 }
@@ -485,12 +509,18 @@ fn one_after_the_other<E>(board: ptr<Board>, count: usize, body: fn(World) fails
     }
 }
 
+fn board_at(at: usize) -> ptr<Board>
+    ensures lasting(result, 1)
+{
+    int_to_ptr<Board>(at)
+}
+
 pub fn each_seed<E>(count: usize, body: fn(World) fails E)
     needs Alloc
 {
     let call = if on_windows() { windows.next_call_of_test() } else { 0 }
     if on_windows() && windows.is_seat(windows.FOR_SEEDS) {
-        let board = int_to_ptr<Board>(windows.board_of_seat())
+        let board = board_at(windows.board_of_seat())
         if call < board.peek().job.call { return }
         let (_, worker) = windows.begin_seat(windows.FOR_SEEDS)
         work(board, worker, board.peek().job, body)
@@ -510,8 +540,9 @@ pub fn each_seed<E>(count: usize, body: fn(World) fails E)
         (0usize, 0usize)
     }
     let shared = if shared != 0 { shared } else { sys.map_shared(bytes) as usize }
-    let board = int_to_ptr<Board>(shared)
-    board.store(Board { job: Job { call }, section })
+    if sys.failed(shared as isize) { panic("out of memory") }
+    int_to_ptr<Board>(shared).store(Board { job: Job { call }, section })
+    let board = board_at(shared)
     if wanted_run(board) is Some(run) { return attempt(board, 0, run, body) }
     let count = if setting("DREAM_SEEDS=") is Some(n) { n.to_u64().or(0) as usize } else { count }
     let job = Job { call, count, until }

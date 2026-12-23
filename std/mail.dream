@@ -8,7 +8,7 @@ use std.intrinsics.{
     atomic_xchg, int_to_ptr, size_of, slice_ptr
 }
 use std.macros.{Code, Field, Type}
-use std.memory.Passes
+use std.memory.{Passes, lasting, lent}
 use std.os.IoError
 use std.rt.cpu_count
 use std.sync.{Atomic, end_turn, take_turn}
@@ -16,8 +16,8 @@ use std.orders
 use std.thread.{runs_beside_others, threads}
 use std.time.millis
 use std.task.{
-    Cancelled, SendError, TaskIo, call_back, cells_of_loop, inbox_of_loop, is_cancelled, loop_here,
-    rest, task_here
+    Cancelled, SendError, TaskIo, call_back, cells_of_loop, fiber_at, inbox_of_loop, is_cancelled,
+    loop_here, rest, task_here
 }
 
 const OPEN: u32 = 0
@@ -180,6 +180,7 @@ struct Waiter {
     home: usize
     inbox: usize
     called: bool = false
+    invariant slip.owner != 1 && lasting(fiber_at(slip.owner -% 1), 1)
 }
 
 @shared
@@ -197,7 +198,9 @@ struct Office<M> {
 
 fn waiter_at(at: usize) -> ptr<Waiter> { int_to_ptr<Waiter>(at) }
 
-fn line_up(line: ptr<Line>, at: usize) {
+fn line_up(line: ptr<Line>, at: usize)
+    requires lent(line, 1)
+{
     let last = line.peek().last
     let w = waiter_at(at)
     addr_of(w.place().previous).store(last)
@@ -238,7 +241,7 @@ fn call(at: usize) {
     if at == 0 { return }
     let w = waiter_at(at)
     if w.peek().home == loop_here() {
-        let task = w.peek().slip.owner & ~1
+        let task = w.peek().slip.owner -% 1
         addr_of(w.place().called).store(true)
         call_back(task)
     } else {
@@ -246,7 +249,9 @@ fn call(at: usize) {
     }
 }
 
-fn all_out(line: ptr<Line>) -> usize {
+fn all_out(line: ptr<Line>) -> usize
+    requires lent(line, 1)
+{
     let first = line.peek().first
     var at = first
     while at != 0 {
@@ -266,7 +271,11 @@ fn call_all(first: usize) {
     }
 }
 
-fn is_called(w: ptr<Waiter>) -> bool { w.peek().called || w.peek().slip.owner == 0 }
+fn is_called(w: ptr<Waiter>) -> bool
+    requires lent(w, 1)
+{
+    w.peek().called || w.peek().slip.owner == 0
+}
 
 @sealed
 @shared
@@ -308,7 +317,7 @@ impl<M: Letter> Mailbox<M> {
         needs Io
     {
         var waiter = Waiter {
-            slip: Slip { owner: task_here() | 1 },
+            slip: Slip { owner: task_here() +% 1 },
             home: loop_here(),
             inbox: inbox_of_loop()
         }

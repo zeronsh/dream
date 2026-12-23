@@ -1160,14 +1160,18 @@ pub fn place_at(at: usize, place: usize) -> view Stream {
     addr_of(place).peek()
 }
 
+fn call(task: usize) { if task != 0 { call_back(task) } }
+
+fn stop(task: usize) { if task != 0 { cancel_run(task, 0) } }
+
 pub fn stir(at: usize) {
     let writer = ask(at, |l| if l.out.len > 0 || l.is_done() { l.writer } else { 0 })
-    if writer != 0 { call_back(writer) }
+    call(writer)
 }
 
 fn wake(at: usize, place: usize) {
     let task = ask(at, |l| if l.on[place].waits { l.on[place].task } else { 0 })
-    if task != 0 { call_back(task) }
+    call(task)
 }
 
 fn wake_all(at: usize) {
@@ -1211,7 +1215,7 @@ pub fn write_out(at: usize, socket: Socket, limit: Duration)
         if sent is None { fail IoError.TimedOut }
         wake_all(at)
         let reader = ask(at, |l| l.reader)
-        if reader != 0 { call_back(reader) }
+        call(reader)
     }
 }
 
@@ -1336,7 +1340,7 @@ fn act(at: usize, event: Event) {
         Moved(i) => wake(at, i)
         Cut(i) => {
             let task = ask(at, |l| l.on[i].task)
-            if task != 0 { cancel_run(task, 0) }
+            stop(task)
         }
         Opened => wake_all(at)
         _ => {}
@@ -1464,7 +1468,7 @@ pub fn finish(at: usize, stops: bool) {
             change(at, |mut l| l.release(i))
         } else if stops && task != 0 {
             change(at, |mut l| l.on[i].cut = true)
-            cancel_run(task, 0)
+            stop(task)
         }
     }
     stir(at)

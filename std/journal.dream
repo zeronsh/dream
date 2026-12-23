@@ -1,10 +1,11 @@
 @trusted
 
+use std.memory.{lasting, lent}
 use std.intrinsics.{addr_of, addr_of_mut, int_to_ptr, size_of, slice_from_raw, slice_ptr}
 use std.os.{File, IoError}
 use std.rt.{map_memory, unmap_memory}
 use std.sync.Confined
-use std.task.{TaskIo, call_back, is_cancelled, let_others_first, rest, task_here}
+use std.task.{TaskIo, call_back, fiber_at, is_cancelled, let_others_first, rest, task_here}
 
 const FIRST_ROOM: usize = 65536
 
@@ -14,6 +15,7 @@ struct Waiter {
     next: usize = 0
     previous: usize = 0
     called: bool = false
+    invariant task != 0 && lasting(fiber_at(task), 1)
 }
 
 struct Batch {
@@ -42,7 +44,9 @@ pub linear struct Journal {
 
 fn waiter_at(at: usize) -> ptr<Waiter> { int_to_ptr<Waiter>(at) }
 
-fn line_up(d: ptr<Desk>, at: usize) {
+fn line_up(d: ptr<Desk>, at: usize)
+    requires lent(d, 1)
+{
     let last = d.peek().last
     addr_of(waiter_at(at).place().previous).store(last)
     if last == 0 {
@@ -53,7 +57,9 @@ fn line_up(d: ptr<Desk>, at: usize) {
     addr_of(d.place().last).store(at)
 }
 
-fn step_out(d: ptr<Desk>, at: usize) {
+fn step_out(d: ptr<Desk>, at: usize)
+    requires lent(waiter_at(at), 1)
+{
     let (next, previous) = (waiter_at(at).peek().next, waiter_at(at).peek().previous)
     if previous == 0 {
         addr_of(d.place().first).store(next)
@@ -73,9 +79,15 @@ fn call(d: ptr<Desk>, at: usize) {
     call_back(waiter_at(at).peek().task)
 }
 
-fn call_first(d: ptr<Desk>) { if d.peek().first != 0 { call(d, d.peek().first) } }
+fn call_first(d: ptr<Desk>)
+    requires lent(d, 1)
+{
+    if d.peek().first != 0 { call(d, d.peek().first) }
+}
 
-fn call_settled(d: ptr<Desk>) {
+fn call_settled(d: ptr<Desk>)
+    requires lent(d, 1)
+{
     let everybody = d.peek().broken is Some(_)
     var at = d.peek().first
     while at != 0 {
@@ -86,7 +98,9 @@ fn call_settled(d: ptr<Desk>) {
     call_first(d)
 }
 
-fn make_room(b: ptr<Batch>, more: usize) {
+fn make_room(b: ptr<Batch>, more: usize)
+    requires lent(b, 1)
+{
     let (at, room, len) = (b.peek().at, b.peek().room, b.peek().len)
     if more <= room - len { return }
     var wanted = max(room, FIRST_ROOM)
