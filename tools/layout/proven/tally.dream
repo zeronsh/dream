@@ -1,3 +1,4 @@
+use lanes.{get2, get4}
 use batch.{
     Batch, DEEP, FULL, HIGH, LINK, LONG, LOW, MOST, NAME, ORDER, RANK, SHAPE, even, has_empty_holes,
     in_order, is_batch, is_filled, is_in_order, is_in_range, is_live, is_ordered, is_room, is_shown,
@@ -7,7 +8,7 @@ use change.{
     a_live_one_is_in_the_room, deep_of, high_of, is_seat, link_of, long_of, low_of, name_of,
     rank_of, shape_of, slot_of, told
 }
-use edit.{only_one_constant, only_this, put}
+use edit.{a_new_constant, only_one_constant, only_this, put}
 use heap.is_apart_from_spare
 use pool.{
     more_of_it, FAR, REACH, a_place_fits, column_fits, from, is_fit, is_plan, lane, seen, total,
@@ -59,6 +60,22 @@ pub ghost fn all_are_alike(b: Batch, v: i64, r: usize)
 {
     if r > 0 { assert reached(b, r - 1) == v * (r - 1) as i64 by all_are_alike(b, v, r - 1) }
 }
+
+pub ghost fn a_sum_is_bounded(b: Batch, r: usize)
+    requires is_in_range(b) && r <= 64
+    ensures 0 <= reached(b, r) && reached(b, r) <= FAR * r as i64
+{
+    if r > 0 {
+        assert 0 <= reached(b, r - 1) &&
+            reached(b, r - 1) <= FAR * (r - 1) as i64 by a_sum_is_bounded(b, r - 1)
+        assert 0 <= picked(b, r - 1) && picked(b, r - 1) <= FAR
+    }
+}
+
+pub ghost fn a_product_fits(v: i64, r: i64)
+    requires 0 <= v && v <= MOST as i64 && 0 <= r && r <= 64
+    ensures 0 <= v * r && v * r <= MOST as i64 * 64
+{}
 
 pub ghost fn is_summed(b: Batch) -> bool {
     if b.count as usize > FULL {
@@ -174,6 +191,8 @@ pub fn before(b: Batch, cells: [u8], r: usize) -> i64
     assert is_ordered(b) by in_order(b)
     if k == 0 {
         assert reached(b, r) == b.long as i64 * r as i64 by all_are_alike(b, b.long as i64, r)
+        assert 0 <= b.long as i64 * r as i64 &&
+            b.long as i64 * r as i64 <= MOST as i64 * 64 by a_product_fits(b.long as i64, r as i64)
         return b.long as i64 * r as i64
     }
     if r == b.count as usize { return b.sum }
@@ -183,7 +202,9 @@ pub fn before(b: Batch, cells: [u8], r: usize) -> i64
             invariant all == reached(b, i) && 0 <= all && all <= FAR * i as i64
         {
             assert reached(b, i + 1) == reached(b, i) + picked(b, i)
-            all += long_of(b, cells, slot_of(b, cells, i))
+            let v = long_of(b, cells, slot_of(b, cells, i))
+            assert 0 <= v && v < FAR && all + v <= FAR * 64
+            all += v
         }
         return all
     }
@@ -201,19 +222,40 @@ pub fn before(b: Batch, cells: [u8], r: usize) -> i64
     if k == 1 {
         var some = 0u32
         for i in 0..r
-            invariant some as i64 == reached(b, i) && some as usize <= 255 * i
+            invariant some as i64 == reached(b, i) && some as usize <= 255 * i && s + r <= cells.len
         {
             assert reached(b, i + 1) == reached(b, i) + picked(b, i)
+            assert s + i < cells.len
             some += cells[s + i] as u32
         }
         return some as i64
     }
-    for i in 0..r
-        invariant all == reached(b, i) && 0 <= all && all <= FAR * i as i64
-    {
-        assert reached(b, i + 1) == reached(b, i) + picked(b, i)
-        assert width(k) * i + width(k) <= width(k) * room by more_of_it(width(k), i, room)
-        all += lane(cells, s, k, i) as i64
+    if k == 2 {
+        assert s + 2 * room <= cells.len
+        for i in 0..r
+            invariant all == reached(b, i) &&
+                0 <= all &&
+                all <= FAR * i as i64 &&
+                s + 2 * r <= cells.len
+        {
+            assert reached(b, i + 1) == reached(b, i) + picked(b, i)
+            let v = get2(cells, s + 2 * i) as i64
+            assert v == seen(cells, s, k, i)
+            all += v
+        }
+    } else {
+        assert s + 4 * room <= cells.len
+        for i in 0..r
+            invariant all == reached(b, i) &&
+                0 <= all &&
+                all <= FAR * i as i64 &&
+                s + 4 * r <= cells.len
+        {
+            assert reached(b, i + 1) == reached(b, i) + picked(b, i)
+            let v = get4(cells, s + 4 * i) as i64
+            assert v == seen(cells, s, k, i)
+            all += v
+        }
     }
     all
 }
@@ -227,6 +269,16 @@ pub ghost fn only_long(b: Batch, now: Batch, j: usize) -> bool
         b.high == now.high &&
         b.shape == now.shape &&
         b.link == now.link
+}
+
+ghost fn the_only_one(b: Batch, cells: [u8], j: usize)
+    requires is_batch(b, cells) && b.count == 1 && is_live(b, j) && kind(b, LONG) == 0
+    ensures reached(b, 1) == b.cell[LONG][j] && b.cell[LONG][j] == b.long as i64
+{
+    assert is_ordered(b) by in_order(b)
+    assert b.cell[ORDER][b.cell[RANK][j] as usize] == j as i64
+    assert reached(b, 0) == 0
+    assert reached(b, 1) == reached(b, 0) + picked(b, 0)
 }
 
 pub fn set_long(
@@ -252,6 +304,48 @@ pub fn set_long(
     ensures b.sum == old(b).sum + v - old(b).cell[LONG][j]
     ensures is_safe(old(spare), spare, old(cells), cells, old(b), b)
 {
+    if b.count == 1 && b.plan[LONG] % 8 == 0 && v <= MOST as i64 {
+        ghost let alone = b
+        assert reached(b, 1) == b.cell[LONG][j] && b.cell[LONG][j] == b.long as i64 by the_only_one(
+            b,
+            cells,
+            j
+        )
+        if b.long as i64 == v {
+            assert is_safe(spare, spare, cells, cells, b, b) by nothing_moved(
+                spare,
+                cells,
+                cells,
+                b,
+                b
+            )
+            return false
+        }
+        b.long = v as u32
+        ghost b.cell[LONG][j] = v
+        ghost let mid = b
+        assert is_batch(b, cells) by a_new_constant(alone, b, cells, LONG, j, v)
+        b.sum = v
+        assert is_batch(b, cells) by new_sums(mid, b, cells)
+        assert is_safe(spare, spare, cells, cells, alone, b) by nothing_moved(
+            spare,
+            cells,
+            cells,
+            alone,
+            b
+        )
+        assert reached(b, 1) == reached(alone, 1) + v - alone.cell[LONG][j] by a_new_long(
+            alone,
+            b,
+            j,
+            1
+        )
+        assert b.cell[DEEP] == alone.cell[DEEP] &&
+            b.cell[LOW] == alone.cell[LOW] &&
+            b.cell[HIGH] == alone.cell[HIGH]
+        assert size(b) == size(alone)
+        return true
+    }
     let was = long_of(b, cells, j)
     let sum = b.sum
     ghost let first = b
@@ -259,6 +353,7 @@ pub fn set_long(
     ghost let start = cells
     put(mut b, mut cells, mut spare, LONG, j, v)
     ghost let mid = b
+    assert 0 <= first.sum && first.sum <= FAR * 64 by a_sum_is_bounded(first, first.count as usize)
     b.sum = sum + (v - was)
     assert is_batch(b, cells) by new_sums(mid, b, cells)
     assert is_safe(before, spare, start, cells, first, b) by it_stays_there(
@@ -310,7 +405,7 @@ pub ghost fn only_reach(b: Batch, now: Batch, j: usize) -> bool
         b.long == now.long
 }
 
-ghost fn the_sum_stays(b: Batch, now: Batch, r: usize)
+pub ghost fn the_sum_stays(b: Batch, now: Batch, r: usize)
     requires r <= 64 && now.cell[ORDER] == b.cell[ORDER] && now.cell[LONG] == b.cell[LONG]
     ensures reached(now, r) == reached(b, r)
 {
@@ -343,8 +438,35 @@ pub fn set_deep(
     ghost let first = b
     ghost let before = spare
     ghost let start = cells
-    let was = deep_of(b, cells, j)
     let peak = b.peak
+    if b.count == 1 && b.plan[DEEP] % 8 == 0 {
+        if peak == v {
+            assert is_safe(before, spare, start, cells, first, b) by nothing_moved(
+                spare,
+                start,
+                cells,
+                first,
+                b
+            )
+            return false
+        }
+        b.peak = v
+        ghost b.cell[DEEP][j] = v as i64
+        assert is_batch(b, cells) by a_new_constant(first, b, cells, DEEP, j, v as i64)
+        assert is_top(b.cell[DEEP], v as i64) by an_even_top(b, cells, j)
+        assert is_safe(before, spare, start, cells, first, b) by nothing_moved(
+            spare,
+            start,
+            cells,
+            first,
+            b
+        )
+        assert reached(b, 1) == reached(first, 1) by the_sum_stays(first, b, 1)
+        assert b.cell[LOW] == first.cell[LOW] && b.cell[HIGH] == first.cell[HIGH]
+        assert size(b) == size(first)
+        return true
+    }
+    let was = deep_of(b, cells, j)
     if was == v {
         assert is_safe(before, spare, start, cells, first, b) by nothing_moved(
             spare,

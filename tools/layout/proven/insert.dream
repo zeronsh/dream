@@ -14,7 +14,7 @@ use pool.{FAR, REACH, a_place_fits, column_fits, from, is_fit, is_plan, seen, to
 use respace.{can_be, is_home, new_sums, respace, same_head, same_place, same_sums, value_of}
 use safe.{is_safe, it_stays_there, nothing_moved, one_after_another}
 use sums.{a_filled_hole, a_filled_low_hole, is_bottom, is_top, unsealed}
-use tally.{is_summed, picked, reached}
+use tally.{a_sum_is_bounded, is_summed, picked, reached}
 use seat.{opened, opened_is}
 use turn.{
     a_rank_turns_in, the_order_is_written, is_turned_in, is_turned_out, it_is_turned_in,
@@ -684,6 +684,7 @@ pub fn insert(
     assert forall k in 0..8: k != ORDER implies b.cell[k][j] == entered(e, k)
     ghost let full = b
     let (peak, low, high) = (max(b.peak, e.deep), max(b.low, e.low), min(b.high, e.high))
+    assert 0 <= first.sum && first.sum <= FAR * 64 by a_sum_is_bounded(first, first.count as usize)
     b.sum += e.long
     b.peak = peak
     b.low = low

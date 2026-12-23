@@ -13,7 +13,7 @@ use pool.{FAR, REACH, a_place_fits, column_fits, from, is_fit, is_plan, seen, to
 use respace.{can_be, is_home, new_sums, respace, same_head, same_place, same_sums}
 use safe.{is_safe, it_stays_there, nothing_moved, one_after_another}
 use sums.{is_bottom, is_top, unsealed}
-use tally.{an_even_top, is_summed, lowest, picked, reached, top}
+use tally.{a_sum_is_bounded, an_even_top, is_summed, lowest, picked, reached, top}
 use turn.{
     a_rank_turns_out, is_turned_out, it_is_turned_out, shift_out, the_order_is_closed, turn_out
 }
@@ -436,7 +436,10 @@ pub fn remove(mut b: Batch, mut cells: Vec<u8>, mut spare: Vec<Vec<u32>>, r: usi
     ghost let closed = b
     assert is_one_less(first, b, r, j) by one_less_too(first, cleared, b, r, j)
     assert holds_without(b, deep, low, high) by the_rest_holds(first, b, r, j, deep, low, high)
-    find_tops(mut b, cells, deep, low, high, b.sum - long)
+    assert 0 <= first.sum && first.sum <= FAR * 64 by a_sum_is_bounded(first, first.count as usize)
+    assert b.sum == first.sum && 0 <= long && long < FAR
+    let sum = b.sum - long
+    find_tops(mut b, cells, deep, low, high, sum)
     assert is_one_less(first, b, r, j)
     assert reached(b, c - 1) == reached(first, c) - long by it_moved_down(first, b, r, j, c - 1)
     assert is_safe(s1, spare, c1, cells, wide, b) by nothing_moved(spare, c1, cells, wide, b)

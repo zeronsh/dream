@@ -1,0 +1,115 @@
+use batch.{
+    shown, still_in_order, Batch, DEEP, FULL, HIGH, LINK, LONG, LOW, MOST, NAME, ORDER, RANK, SHAPE,
+    even, has_empty_holes, is_batch, is_in_order, is_in_range, is_live, is_ordered, is_room,
+    is_shown, kind, ordered, sealed, size
+}
+use pool.{FAR, REACH, is_plan, total}
+use respace.{same_head, same_place, same_sums}
+use sums.{is_bottom, is_top}
+use tally.{the_sum_stays, all_are_alike, an_even_top, is_summed, picked, reached}
+
+pub const MANY: usize = 0x0800_0000
+
+pub ghost fn is_run(b: Batch) -> bool {
+    1 <= b.count &&
+        b.count as usize <= MANY &&
+        (forall c in 0..8: b.plan[c] == 0) &&
+        is_room(b.room as usize) &&
+        (b.count as usize <= FULL implies b.count as usize <= b.room as usize) &&
+        b.name < 0x7fff_ff00 &&
+        b.sum == b.long as i64 * b.count as i64
+}
+
+pub ghost fn run_cell(b: Batch, c: usize, j: usize) -> i64 {
+    if c == ORDER || c == RANK {
+        j as i64
+    } else if j < b.count as usize {
+        even(b, c, j)
+    } else {
+        0
+    }
+}
+
+pub ghost fn is_even_run(b: Batch) -> bool {
+    is_run(b) &&
+        (b.count as usize <= FULL implies
+            forall c in 0..9, j in 0..64: b.cell[c][j] == run_cell(b, c, j))
+}
+
+pub fn spread(mut b: Batch)
+    requires is_run(b)
+    ensures is_even_run(b) && same_head(old(b), b) && same_sums(old(b), b) && same_place(old(b), b)
+{
+    ghost let first = b
+    for c in 0..9usize
+        invariant same_head(first, b) && same_sums(first, b) && same_place(first, b)
+        invariant forall d in 0..9, j in 0..64: d < c implies b.cell[d][j] == run_cell(first, d, j)
+    {
+        for j in 0..64usize
+            invariant same_head(first, b) && same_sums(first, b) && same_place(first, b)
+            invariant forall d in 0..9, i in 0..64: d < c || d == c && i < j implies
+                b.cell[d][i] == run_cell(first, d, i)
+        {
+            ghost b.cell[c][j] = run_cell(first, c, j)
+        }
+    }
+}
+
+pub ghost fn a_run_is_a_batch(b: Batch, cells: [u8])
+    requires is_even_run(b) && b.at as usize <= cells.len
+    ensures is_batch(b, cells) && is_summed(b)
+{
+    if b.count as usize <= FULL {
+        assert is_ordered(b)
+        assert is_in_order(b) by ordered(b)
+        assert is_in_range(b)
+        assert has_empty_holes(b)
+        assert is_shown(b, cells)
+        assert is_live(b, 0)
+        assert is_batch(b, cells)
+        assert is_top(b.cell[DEEP], b.peak as i64) &&
+            is_top(b.cell[LOW], b.low as i64) &&
+            is_bottom(b.cell[HIGH], b.high as i64) by an_even_top(b, cells, 0)
+        assert reached(b, b.count as usize) == b.long as i64 * b.count as i64 by all_are_alike(
+            b,
+            b.long as i64,
+            b.count as usize
+        )
+    }
+}
+
+pub ghost fn new_marks(b: Batch, now: Batch, cells: [u8])
+    requires is_batch(b, cells) &&
+        is_summed(b) &&
+        same_place(b, now) &&
+        same_sums(b, now) &&
+        now.cell == b.cell &&
+        b.count == now.count &&
+        b.name == now.name
+    ensures is_batch(now, cells) && is_summed(now)
+{
+    if b.count as usize <= FULL {
+        assert is_in_order(now) by still_in_order(b, now)
+        assert is_in_range(now) && has_empty_holes(now)
+        assert forall c in 0..8, j in 0..64: even(b, c, j) == even(now, c, j) &&
+            shown(b, cells, c, j) == shown(now, cells, c, j) by it_tells_the_same(
+                b,
+                now,
+                cells,
+                c,
+                j
+            )
+        assert is_shown(now, cells)
+        assert is_batch(now, cells)
+        assert reached(now, b.count as usize) == reached(b, b.count as usize) by the_sum_stays(
+            b,
+            now,
+            b.count as usize
+        )
+    }
+}
+
+ghost fn it_tells_the_same(b: Batch, now: Batch, cells: [u8], c: usize, j: usize)
+    requires same_place(b, now) && same_sums(b, now) && b.name == now.name && c < 8 && j < 64
+    ensures even(b, c, j) == even(now, c, j) && shown(b, cells, c, j) == shown(now, cells, c, j)
+{}

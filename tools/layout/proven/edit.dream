@@ -160,7 +160,7 @@ pub ghost fn only_one_constant(b: Batch, now: Batch, c: usize, v: i64) -> bool {
         now.long as i64 == if c == LONG && b.long != now.long { v } else { b.long as i64 }
 }
 
-ghost fn a_new_constant(b: Batch, now: Batch, cells: [u8], c: usize, j: usize, v: i64)
+pub ghost fn a_new_constant(b: Batch, now: Batch, cells: [u8], c: usize, j: usize, v: i64)
     requires is_batch(b, cells) &&
         b.count == 1 &&
         is_live(b, j) &&

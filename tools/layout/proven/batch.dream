@@ -343,6 +343,11 @@ pub fn write_in(mut cells: [u8], at: usize, room: usize, plan: [u8; 8], c: usize
             )
 }
 
+ghost fn put_together(k: usize, before: usize, p: u8)
+    requires k < 8 && before < 32 && p as usize == k + 8 * before
+    ensures p as usize % 8 == k && p as usize / 8 == before
+{}
+
 pub fn planned(kinds: [u32; 8]) -> [u8; 8]
     requires (forall c in 0..7: kinds[c] <= 3) && kinds[7] <= 4
     ensures is_plan(result) && forall c in 0..8: result[c] as u32 % 8 == kinds[c]
@@ -360,7 +365,11 @@ pub fn planned(kinds: [u32; 8]) -> [u8; 8]
     {
         let k = kinds[c] as usize
         plan[c] = (k + 8 * before) as u8
-        assert plan[c] as usize % 8 == k && plan[c] as usize / 8 == before
+        assert plan[c] as usize % 8 == k && plan[c] as usize / 8 == before by put_together(
+            k,
+            before,
+            plan[c]
+        )
         before += width(k)
     }
     plan

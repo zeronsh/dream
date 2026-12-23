@@ -1,0 +1,824 @@
+use batch.{
+    is_in_order, Batch, DEEP, FULL, HIGH, LINK, LONG, LOW, MOST, NAME, ORDER, RANK, SHAPE, even,
+    is_live
+}
+use change.{is_seat, told}
+use insert.{Entry, entered, is_one_more, is_sound, it_is_all_in, who_is_live}
+use names.{Names, SEATS}
+use pool.{FAR, REACH}
+use remove.{it_is_out, who_is_left}
+use respace.{same_head, same_sums}
+use store.{BATCHES, Store, is_seat_of, only_batch, only_owner, same_marks}
+
+pub const NONE: u32 = 0
+pub const GROUP: u32 = 0
+pub const TOP: u32 = 0xffff_ffff
+
+pub ghost fn is_right_name(
+    b: Batch,
+    names: Names,
+    out: [bool; 0x8000_0000],
+    n: usize,
+    j: usize
+) -> bool
+    requires j < 64
+{
+    if b.count as usize > FULL {
+        forall i in 0..b.count as usize: b.name as usize + i < 16 * names.dir.len &&
+            names.used[b.name as usize + i] &&
+            !out[b.name as usize + i] &&
+            names.seat[b.name as usize + i] / 64 == n as i64
+    } else {
+        0 <= told(b, NAME, j) &&
+            told(b, NAME, j) < 16 * names.dir.len as i64 &&
+            names.used[told(b, NAME, j) as usize] &&
+            !out[told(b, NAME, j) as usize] &&
+            names.seat[told(b, NAME, j) as usize] == 64 * n as i64 + j as i64
+    }
+}
+
+pub ghost fn is_open(open: [bool], b: Batch, j: usize) -> bool
+    requires j < 64
+{
+    0 <= told(b, SHAPE, j) &&
+        told(b, SHAPE, j) < open.len as i64 &&
+        open[told(b, SHAPE, j) as usize] &&
+        told(b, LINK, j) != 0
+}
+
+pub ghost fn is_holding(
+    store: Store,
+    level: [i64; 0x01ff_0000],
+    depth: [i64; 0x01ff_0000],
+    loose: [bool; 0x01ff_0000],
+    n: usize,
+    j: usize
+) -> bool
+    requires n < store.batches.len && n < BATCHES && j < 64
+{
+    let l = told(store.batches[n], LINK, j)
+    store.batches[n].count as usize <= FULL &&
+        0 < l &&
+        l < store.batches.len as i64 &&
+        l < BATCHES as i64 &&
+        store.batches[l as usize].count > 0 &&
+        store.batches[l as usize].owner as i64 == 64 * n as i64 + j as i64 &&
+        !loose[l as usize] &&
+        if told(store.batches[n], SHAPE, j) == 0 {
+            level[n] == level[l as usize] + 1 && depth[n] == depth[l as usize]
+        } else {
+            depth[l as usize] == depth[n] + 1
+        }
+}
+
+pub ghost fn is_right_seat(
+    store: Store,
+    open: [bool],
+    level: [i64; 0x01ff_0000],
+    depth: [i64; 0x01ff_0000],
+    loose: [bool; 0x01ff_0000],
+    n: usize,
+    j: usize
+) -> bool
+    requires n < store.batches.len && n < BATCHES && j < 64
+{
+    let b = store.batches[n]
+    0 <= told(b, SHAPE, j) &&
+        told(b, SHAPE, j) < open.len as i64 &&
+        level[n] >= 0 &&
+        (told(b, SHAPE, j) == 0 implies told(b, LINK, j) != 0) &&
+        (told(b, SHAPE, j) == 0) == (level[n] > 0) &&
+        (is_open(open, b, j) implies is_holding(store, level, depth, loose, n, j))
+}
+
+pub ghost fn is_held(store: Store, open: [bool], loose: [bool; 0x01ff_0000], n: usize) -> bool
+    requires n < store.batches.len && n < BATCHES
+{
+    let x = store.batches[n].owner
+    loose[n] ||
+        (if n == 0 {
+            x == TOP
+        } else {
+            is_seat_of(store, x as usize / 64, x as usize % 64) &&
+                is_open(open, store.batches[x as usize / 64], x as usize % 64) &&
+                told(store.batches[x as usize / 64], LINK, x as usize % 64) == n as i64
+        })
+}
+
+pub ghost fn is_attached(
+    a: Store,
+    b: Store,
+    n: usize,
+    r: usize,
+    e: Entry,
+    j: usize,
+    held: bool
+) -> bool {
+    a.batches.len == b.batches.len &&
+        n < a.batches.len &&
+        j < 64 &&
+        a.batches[n].count < 64 &&
+        1 <= a.batches[n].count &&
+        r <= a.batches[n].count as usize &&
+        it_is_all_in(a.batches[n], b.batches[n], e, r, j) &&
+        same_marks(a.batches[n], b.batches[n]) &&
+        (held implies
+            (e.link as usize) < a.batches.len &&
+                e.link as usize != n &&
+                b.batches[e.link as usize].owner as i64 == 64 * n as i64 + j as i64 &&
+                only_owner(a.batches[e.link as usize], b.batches[e.link as usize])) &&
+        forall m in 0..a.batches.len: m != n && (!held || m != e.link as usize) implies
+            identical(b.batches[m], a.batches[m])
+}
+
+ghost fn what_is_told(
+    a: Store,
+    b: Store,
+    n: usize,
+    r: usize,
+    e: Entry,
+    j: usize,
+    held: bool,
+    m: usize,
+    i: usize,
+    c: usize
+)
+    requires is_attached(a, b, n, r, e, j, held) &&
+        m < a.batches.len &&
+        i < 64 &&
+        c < 8 &&
+        c != ORDER
+    ensures is_seat_of(b, m, i) == (m == n && i == j || is_seat_of(a, m, i)) && !is_seat_of(a, n, j)
+    ensures m != n || i != j && is_seat_of(a, m, i) implies
+        told(b.batches[m], c, i) == told(a.batches[m], c, i)
+    ensures m == n && i == j implies told(b.batches[m], c, i) == entered(e, c)
+    ensures m != n implies
+        b.batches[m].count == a.batches[m].count && b.batches[m].name == a.batches[m].name
+    ensures b.batches[m].owner == a.batches[m].owner || held && m == e.link as usize
+    ensures (b.batches[m].count > 0) == (a.batches[m].count > 0)
+{
+    if m == n {
+        assert is_in_order(a.batches[n])
+        assert is_live(b.batches[n], i) == (i == j || is_live(a.batches[n], i)) &&
+            !is_live(a.batches[n], j) by who_is_live(a.batches[n], b.batches[n], r, j, i)
+    }
+}
+
+ghost fn the_names_hold(
+    a: Store,
+    b: Store,
+    names: Names,
+    now: Names,
+    out: [bool; 0x8000_0000],
+    still: [bool; 0x8000_0000],
+    n: usize,
+    r: usize,
+    e: Entry,
+    j: usize,
+    held: bool,
+    m: usize,
+    i: usize
+)
+    requires is_attached(a, b, n, r, e, j, held) &&
+        m < a.batches.len &&
+        i < 64 &&
+        n < BATCHES &&
+        e.name < 0x7fff_ff00
+    requires now.dir.len == names.dir.len &&
+        now.used == names.used &&
+        (e.name as usize) < 16 * names.dir.len &&
+        names.used[e.name as usize] &&
+        out[e.name as usize]
+    requires now.seat[e.name as usize] == 64 * n as i64 + j as i64 &&
+        forall x in 0..16 * names.dir.len: x != e.name as usize implies now.seat[x] == names.seat[x]
+    requires !still[e.name as usize] &&
+        forall x in 0..0x8000_0000: x != e.name as usize implies still[x] == out[x]
+    requires is_seat_of(a, m, i) implies is_right_name(a.batches[m], names, out, m, i)
+    ensures is_seat_of(b, m, i) implies is_right_name(b.batches[m], now, still, m, i)
+{
+    assert is_seat_of(b, m, i) == (m == n && i == j || is_seat_of(a, m, i)) &&
+        !is_seat_of(a, n, j) &&
+        (m != n || i != j && is_seat_of(a, m, i) implies
+            told(b.batches[m], NAME, i) == told(a.batches[m], NAME, i)) &&
+        (m == n && i == j implies told(b.batches[m], NAME, i) == entered(e, NAME)) &&
+        (m != n implies
+            b.batches[m].count == a.batches[m].count &&
+                b.batches[m].name == a.batches[m].name) by what_is_told(
+                    a,
+                    b,
+                    n,
+                    r,
+                    e,
+                    j,
+                    held,
+                    m,
+                    i,
+                    NAME
+                )
+}
+
+ghost fn the_seats_hold(
+    a: Store,
+    b: Store,
+    open: [bool],
+    level: [i64; 0x01ff_0000],
+    depth: [i64; 0x01ff_0000],
+    loose: [bool; 0x01ff_0000],
+    now: [bool; 0x01ff_0000],
+    n: usize,
+    r: usize,
+    e: Entry,
+    j: usize,
+    held: bool,
+    m: usize,
+    i: usize
+)
+    requires is_attached(a, b, n, r, e, j, held) &&
+        m < a.batches.len &&
+        i < 64 &&
+        n < BATCHES &&
+        a.batches.len <= BATCHES &&
+        (e.shape as usize) < open.len &&
+        0 < open.len &&
+        open[0]
+    requires held == (open[e.shape as usize] && e.link != 0) &&
+        (e.shape == 0 implies e.link != 0) &&
+        (e.shape == 0) == (level[n] > 0) &&
+        level[n] >= 0
+    requires held implies
+        loose[e.link as usize] && !now[e.link as usize] && a.batches[e.link as usize].count > 0
+    requires held implies if e.shape == 0 {
+        level[n] == level[e.link as usize] + 1 && depth[n] == depth[e.link as usize]
+    } else {
+        depth[e.link as usize] == depth[n] + 1
+    }
+    requires forall x in 0..a.batches.len: !held || x != e.link as usize implies now[x] == loose[x]
+    requires is_seat_of(a, m, i) implies is_right_seat(a, open, level, depth, loose, m, i)
+    ensures is_seat_of(b, m, i) implies is_right_seat(b, open, level, depth, now, m, i)
+{
+    assert is_seat_of(b, m, i) == (m == n && i == j || is_seat_of(a, m, i)) &&
+        !is_seat_of(a, n, j) &&
+        (m != n || i != j && is_seat_of(a, m, i) implies
+            told(b.batches[m], SHAPE, i) == told(a.batches[m], SHAPE, i)) &&
+        (m == n && i == j implies told(b.batches[m], SHAPE, i) == entered(e, SHAPE)) &&
+        (m != n implies b.batches[m].count == a.batches[m].count) by what_is_told(
+            a,
+            b,
+            n,
+            r,
+            e,
+            j,
+            held,
+            m,
+            i,
+            SHAPE
+        )
+    assert (m != n || i != j && is_seat_of(a, m, i) implies
+            told(b.batches[m], LINK, i) == told(a.batches[m], LINK, i)) &&
+        (m == n && i == j implies told(b.batches[m], LINK, i) == entered(e, LINK)) by what_is_told(
+            a,
+            b,
+            n,
+            r,
+            e,
+            j,
+            held,
+            m,
+            i,
+            LINK
+        )
+    let l = told(b.batches[m], LINK, i)
+    if is_seat_of(b, m, i) && is_open(open, b.batches[m], i) && 0 < l && l < a.batches.len as i64 {
+        assert (b.batches[l as usize].count > 0) == (a.batches[l as usize].count > 0) &&
+            (b.batches[l as usize].owner == a.batches[l as usize].owner ||
+                held && l as usize == e.link as usize) by what_is_told(
+                    a,
+                    b,
+                    n,
+                    r,
+                    e,
+                    j,
+                    held,
+                    l as usize,
+                    i,
+                    LINK
+                )
+    }
+}
+
+pub ghost fn back_again(x: usize, n: usize, j: usize)
+    requires x as i64 == 64 * n as i64 + j as i64 && j < 64 && n < BATCHES
+    ensures x / 64 == n && x % 64 == j
+{
+    assert x / 64 == n
+}
+
+ghost fn it_is_still_held(
+    a: Store,
+    b: Store,
+    open: [bool],
+    loose: [bool; 0x01ff_0000],
+    now: [bool; 0x01ff_0000],
+    n: usize,
+    r: usize,
+    e: Entry,
+    j: usize,
+    held: bool,
+    m: usize
+)
+    requires is_attached(a, b, n, r, e, j, held) &&
+        m < a.batches.len &&
+        n < BATCHES &&
+        a.batches.len <= BATCHES &&
+        (e.shape as usize) < open.len
+    requires held == (open[e.shape as usize] && e.link != 0) && (held implies e.link != 0)
+    requires held implies
+        loose[e.link as usize] && !now[e.link as usize] && a.batches[e.link as usize].count > 0
+    requires forall x in 0..a.batches.len: !held || x != e.link as usize implies now[x] == loose[x]
+    requires a.batches[m].count > 0 implies is_held(a, open, loose, m)
+    ensures b.batches[m].count > 0 implies is_held(b, open, now, m)
+{
+    assert (b.batches[m].owner == a.batches[m].owner || held && m == e.link as usize) &&
+        (b.batches[m].count > 0) == (a.batches[m].count > 0) by what_is_told(
+            a,
+            b,
+            n,
+            r,
+            e,
+            j,
+            held,
+            m,
+            0,
+            LINK
+        )
+    let (p, q) = (b.batches[m].owner as usize / 64, b.batches[m].owner as usize % 64)
+    if held && m == e.link as usize {
+        assert b.batches[m].owner as i64 == 64 * n as i64 + j as i64
+        assert p == n && q == j by back_again(b.batches[m].owner as usize, n, j)
+    }
+    if p < a.batches.len {
+        assert is_seat_of(b, p, q) == (p == n && q == j || is_seat_of(a, p, q)) &&
+            !is_seat_of(a, n, j) &&
+            (p != n || q != j && is_seat_of(a, p, q) implies
+                told(b.batches[p], LINK, q) == told(a.batches[p], LINK, q)) &&
+            (p == n && q == j implies
+                told(b.batches[p], LINK, q) == entered(e, LINK)) by what_is_told(
+                    a,
+                    b,
+                    n,
+                    r,
+                    e,
+                    j,
+                    held,
+                    p,
+                    q,
+                    LINK
+                )
+        assert (p != n || q != j && is_seat_of(a, p, q) implies
+                told(b.batches[p], SHAPE, q) == told(a.batches[p], SHAPE, q)) &&
+            (p == n && q == j implies
+                told(b.batches[p], SHAPE, q) == entered(e, SHAPE)) by what_is_told(
+                    a,
+                    b,
+                    n,
+                    r,
+                    e,
+                    j,
+                    held,
+                    p,
+                    q,
+                    SHAPE
+                )
+    }
+}
+
+pub ghost fn is_detached(a: Store, b: Store, n: usize, r: usize, j: usize) -> bool {
+    a.batches.len == b.batches.len &&
+        n < a.batches.len &&
+        j < 64 &&
+        r < 64 &&
+        2 <= a.batches[n].count &&
+        a.batches[n].count <= 64 &&
+        it_is_out(a.batches[n], b.batches[n], r, j) &&
+        forall m in 0..a.batches.len: m != n implies identical(b.batches[m], a.batches[m])
+}
+
+ghost fn what_is_left(
+    a: Store,
+    b: Store,
+    n: usize,
+    r: usize,
+    j: usize,
+    m: usize,
+    i: usize,
+    c: usize
+)
+    requires is_detached(a, b, n, r, j) && m < a.batches.len && i < 64 && c < 8 && c != ORDER
+    ensures is_seat_of(b, m, i) == ((m != n || i != j) && is_seat_of(a, m, i)) &&
+        is_seat_of(a, n, j)
+    ensures m != n || i != j && is_seat_of(a, m, i) implies
+        told(b.batches[m], c, i) == told(a.batches[m], c, i)
+    ensures m != n implies
+        b.batches[m].count == a.batches[m].count && b.batches[m].name == a.batches[m].name
+    ensures b.batches[m].owner == a.batches[m].owner &&
+        (b.batches[m].count > 0) == (a.batches[m].count > 0)
+{
+    if m == n {
+        assert is_in_order(a.batches[n])
+        assert is_live(b.batches[n], i) == (i != j && is_live(a.batches[n], i)) &&
+            is_live(a.batches[n], j) by who_is_left(a.batches[n], b.batches[n], r, j, i)
+    } else {
+        assert is_live(a.batches[n], j) by who_is_left(a.batches[n], b.batches[n], r, j, j)
+    }
+}
+
+ghost fn the_other_names_hold(
+    a: Store,
+    b: Store,
+    names: Names,
+    out: [bool; 0x8000_0000],
+    still: [bool; 0x8000_0000],
+    n: usize,
+    r: usize,
+    j: usize,
+    m: usize,
+    i: usize
+)
+    requires is_detached(a, b, n, r, j) &&
+        m < a.batches.len &&
+        i < 64 &&
+        n < BATCHES &&
+        a.batches.len <= BATCHES
+    requires forall x in 0..0x8000_0000: x as i64 != told(a.batches[n], NAME, j) implies
+        still[x] == out[x]
+    requires is_seat_of(a, n, j) implies is_right_name(a.batches[n], names, out, n, j)
+    requires is_seat_of(a, m, i) implies is_right_name(a.batches[m], names, out, m, i)
+    ensures is_seat_of(b, m, i) implies is_right_name(b.batches[m], names, still, m, i)
+{
+    assert is_seat_of(b, m, i) == ((m != n || i != j) && is_seat_of(a, m, i)) &&
+        is_seat_of(a, n, j) &&
+        (m != n || i != j && is_seat_of(a, m, i) implies
+            told(b.batches[m], NAME, i) == told(a.batches[m], NAME, i)) &&
+        (m != n implies
+            b.batches[m].count == a.batches[m].count &&
+                b.batches[m].name == a.batches[m].name) by what_is_left(a, b, n, r, j, m, i, NAME)
+    if is_seat_of(b, m, i) && a.batches[m].count as usize <= FULL {
+        let (x, y) = (told(a.batches[n], NAME, j), told(a.batches[m], NAME, i))
+        assert names.seat[x as usize] == 64 * n as i64 + j as i64
+        assert names.seat[y as usize] == 64 * m as i64 + i as i64
+        assert x != y
+    }
+    if is_seat_of(b, m, i) && a.batches[m].count as usize > FULL {
+        let x = told(a.batches[n], NAME, j)
+        assert names.seat[x as usize] == 64 * n as i64 + j as i64
+        assert names.seat[x as usize] / 64 == n as i64
+    }
+}
+
+ghost fn the_other_seats_hold(
+    a: Store,
+    b: Store,
+    open: [bool],
+    level: [i64; 0x01ff_0000],
+    depth: [i64; 0x01ff_0000],
+    loose: [bool; 0x01ff_0000],
+    now: [bool; 0x01ff_0000],
+    n: usize,
+    r: usize,
+    j: usize,
+    m: usize,
+    i: usize
+)
+    requires is_detached(a, b, n, r, j) &&
+        m < a.batches.len &&
+        i < 64 &&
+        n < BATCHES &&
+        a.batches.len <= BATCHES
+    requires is_right_seat(a, open, level, depth, loose, n, j)
+    requires forall x in 0..a.batches.len: !is_open(open, a.batches[n], j) ||
+        x as i64 != told(a.batches[n], LINK, j) implies now[x] == loose[x]
+    requires is_seat_of(a, m, i) implies is_right_seat(a, open, level, depth, loose, m, i)
+    ensures is_seat_of(b, m, i) implies is_right_seat(b, open, level, depth, now, m, i)
+{
+    assert is_seat_of(b, m, i) == ((m != n || i != j) && is_seat_of(a, m, i)) &&
+        is_seat_of(a, n, j) &&
+        (m != n || i != j && is_seat_of(a, m, i) implies
+            told(b.batches[m], SHAPE, i) == told(a.batches[m], SHAPE, i)) &&
+        (m != n implies b.batches[m].count == a.batches[m].count) by what_is_left(
+            a,
+            b,
+            n,
+            r,
+            j,
+            m,
+            i,
+            SHAPE
+        )
+    assert m != n || i != j && is_seat_of(a, m, i) implies
+        told(b.batches[m], LINK, i) == told(a.batches[m], LINK, i) by what_is_left(
+            a,
+            b,
+            n,
+            r,
+            j,
+            m,
+            i,
+            LINK
+        )
+    let l = told(b.batches[m], LINK, i)
+    if is_seat_of(b, m, i) && is_open(open, b.batches[m], i) && 0 < l && l < a.batches.len as i64 {
+        assert (b.batches[l as usize].count > 0) == (a.batches[l as usize].count > 0) &&
+            b.batches[l as usize].owner == a.batches[l as usize].owner by what_is_left(
+                a,
+                b,
+                n,
+                r,
+                j,
+                l as usize,
+                i,
+                LINK
+            )
+    }
+}
+
+ghost fn it_is_held_without(
+    a: Store,
+    b: Store,
+    open: [bool],
+    loose: [bool; 0x01ff_0000],
+    now: [bool; 0x01ff_0000],
+    n: usize,
+    r: usize,
+    j: usize,
+    m: usize
+)
+    requires is_detached(a, b, n, r, j) &&
+        m < a.batches.len &&
+        n < BATCHES &&
+        a.batches.len <= BATCHES
+    requires is_open(open, a.batches[n], j) &&
+        0 <= told(a.batches[n], LINK, j) &&
+        told(a.batches[n], LINK, j) < a.batches.len as i64 implies
+        now[told(a.batches[n], LINK, j) as usize]
+    requires forall x in 0..a.batches.len: !is_open(open, a.batches[n], j) ||
+        x as i64 != told(a.batches[n], LINK, j) implies now[x] == loose[x]
+    requires a.batches[m].count > 0 implies is_held(a, open, loose, m)
+    ensures b.batches[m].count > 0 implies is_held(b, open, now, m)
+{
+    assert b.batches[m].owner == a.batches[m].owner &&
+        (b.batches[m].count > 0) == (a.batches[m].count > 0) by what_is_left(
+            a,
+            b,
+            n,
+            r,
+            j,
+            m,
+            0,
+            LINK
+        )
+    let (p, q) = (a.batches[m].owner as usize / 64, a.batches[m].owner as usize % 64)
+    if p < a.batches.len {
+        assert is_seat_of(b, p, q) == ((p != n || q != j) && is_seat_of(a, p, q)) &&
+            (p != n || q != j && is_seat_of(a, p, q) implies
+                told(b.batches[p], LINK, q) == told(a.batches[p], LINK, q)) by what_is_left(
+                    a,
+                    b,
+                    n,
+                    r,
+                    j,
+                    p,
+                    q,
+                    LINK
+                )
+        assert p != n || q != j && is_seat_of(a, p, q) implies
+            told(b.batches[p], SHAPE, q) == told(a.batches[p], SHAPE, q) by what_is_left(
+                a,
+                b,
+                n,
+                r,
+                j,
+                p,
+                q,
+                SHAPE
+            )
+    }
+}
+
+pub struct Tree {
+    store: Store
+    names: Names
+    open: Vec<bool>
+    ghost level: [i64; 0x01ff_0000]
+    ghost depth: [i64; 0x01ff_0000]
+    ghost loose: [bool; 0x01ff_0000]
+    ghost out: [bool; 0x8000_0000]
+
+    invariant 0 < open.len && open[0]
+    invariant forall n in 0..0x01ff_0000: level[n] >= 0
+    invariant forall n in 0..store.batches.len, j in 0..64: is_seat_of(store, n, j) implies
+        is_right_name(store.batches[n], names, out, n, j)
+    invariant forall n in 0..store.batches.len, j in 0..64: is_seat_of(store, n, j) implies
+        is_right_seat(store, open, level, depth, loose, n, j)
+    invariant forall n in 0..store.batches.len: store.batches[n].count > 0 implies
+        is_held(store, open, loose, n)
+}
+
+impl Tree {
+    pub fn attach(mut self, n: usize, r: usize, e: Entry) -> usize
+        needs Alloc
+        requires n < self.store.batches.len &&
+            1 <= self.store.batches[n].count &&
+            self.store.batches[n].count < 64 &&
+            r <= self.store.batches[n].count as usize &&
+            is_sound(e)
+        requires (e.shape as usize) < self.open.len &&
+            (e.shape == GROUP implies e.link != NONE) &&
+            (e.shape == GROUP) == (self.level[n] > 0)
+        requires (e.name as usize) < 16 * self.names.dir.len &&
+            self.names.used[e.name as usize] &&
+            self.out[e.name as usize]
+        requires self.open[e.shape as usize] && e.link != NONE implies
+            (e.link as usize) < self.store.batches.len &&
+                self.store.batches[e.link as usize].count > 0 &&
+                self.loose[e.link as usize] &&
+                e.link as usize != n
+        requires self.open[e.shape as usize] && e.link != NONE implies if e.shape == GROUP {
+            self.level[n] == self.level[e.link as usize] + 1 &&
+                self.depth[n] == self.depth[e.link as usize]
+        } else {
+            self.depth[e.link as usize] == self.depth[n] + 1
+        }
+        ensures self.store.batches.len == old(self).store.batches.len &&
+            is_live(self.store.batches[n], result) &&
+            it_is_all_in(old(self).store.batches[n], self.store.batches[n], e, r, result)
+    {
+        ghost let before = self
+        let j = self.store.insert(n, r, e)
+        if !self.names.set(e.name as usize, (64 * n + j) as u32) {
+            panic("a layout has at most 134,217,728 names")
+        }
+        ghost self.out[e.name as usize] = false
+        if self.open[e.shape as usize] && e.link != NONE {
+            self.store.set_owner(e.link as usize, (64 * n + j) as u32)
+            ghost self.loose[e.link as usize] = false
+        }
+        ghost let held = self.open[e.shape as usize] && e.link != NONE
+        assert is_attached(before.store, self.store, n, r, e, j, held)
+        assert forall m in 0..self.store.batches.len, i in 0..64: is_seat_of(
+            self.store,
+            m,
+            i
+        ) implies
+            is_right_name(self.store.batches[m], self.names, self.out, m, i) by the_names_hold(
+                before.store,
+                self.store,
+                before.names,
+                self.names,
+                before.out,
+                self.out,
+                n,
+                r,
+                e,
+                j,
+                held,
+                m,
+                i
+            )
+        assert forall m in 0..self.store.batches.len, i in 0..64: is_seat_of(
+            self.store,
+            m,
+            i
+        ) implies
+            is_right_seat(
+                self.store,
+                self.open,
+                self.level,
+                self.depth,
+                self.loose,
+                m,
+                i
+            ) by the_seats_hold(
+                before.store,
+                self.store,
+                self.open,
+                self.level,
+                self.depth,
+                before.loose,
+                self.loose,
+                n,
+                r,
+                e,
+                j,
+                held,
+                m,
+                i
+            )
+        assert forall m in 0..self.store.batches.len: self.store.batches[m].count > 0 implies
+            is_held(self.store, self.open, self.loose, m) by it_is_still_held(
+                before.store,
+                self.store,
+                self.open,
+                before.loose,
+                self.loose,
+                n,
+                r,
+                e,
+                j,
+                held,
+                m
+            )
+        j
+    }
+
+    pub fn detach(mut self, n: usize, r: usize) -> usize
+        needs Alloc
+        requires n < self.store.batches.len &&
+            2 <= self.store.batches[n].count &&
+            self.store.batches[n].count as usize <= FULL &&
+            r < self.store.batches[n].count as usize
+        ensures is_detached(old(self).store, self.store, n, r, result) &&
+            result as i64 == old(self).store.batches[n].cell[ORDER][r]
+        ensures self.out[told(old(self).store.batches[n], NAME, result) as usize]
+    {
+        ghost let before = self
+        let j = self.store.remove(n, r)
+        assert is_seat_of(before.store, n, j) by what_is_left(
+            before.store,
+            self.store,
+            n,
+            r,
+            j,
+            n,
+            j,
+            NAME
+        )
+        ghost let x = told(before.store.batches[n], NAME, j)
+        ghost let l = told(before.store.batches[n], LINK, j)
+        ghost let held = is_open(self.open, before.store.batches[n], j)
+        ghost self.out[x as usize] = true
+        ghost self.loose[if held { l as usize } else { n }] = held || self.loose[n]
+        assert forall m in 0..self.store.batches.len, i in 0..64: is_seat_of(
+            self.store,
+            m,
+            i
+        ) implies
+            is_right_name(
+                self.store.batches[m],
+                self.names,
+                self.out,
+                m,
+                i
+            ) by the_other_names_hold(
+                before.store,
+                self.store,
+                self.names,
+                before.out,
+                self.out,
+                n,
+                r,
+                j,
+                m,
+                i
+            )
+        assert forall m in 0..self.store.batches.len, i in 0..64: is_seat_of(
+            self.store,
+            m,
+            i
+        ) implies
+            is_right_seat(
+                self.store,
+                self.open,
+                self.level,
+                self.depth,
+                self.loose,
+                m,
+                i
+            ) by the_other_seats_hold(
+                before.store,
+                self.store,
+                self.open,
+                self.level,
+                self.depth,
+                before.loose,
+                self.loose,
+                n,
+                r,
+                j,
+                m,
+                i
+            )
+        assert forall m in 0..self.store.batches.len: self.store.batches[m].count > 0 implies
+            is_held(self.store, self.open, self.loose, m) by it_is_held_without(
+                before.store,
+                self.store,
+                self.open,
+                before.loose,
+                self.loose,
+                n,
+                r,
+                j,
+                m
+            )
+        j
+    }
+}
