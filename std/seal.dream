@@ -365,7 +365,7 @@ fn stream(key: [u32; 8], nonce: [u32; 3], count: u32, mut into: [u8; 512]) {
         quarter(mut x, 3, 4, 9, 14)
     }
     for i in 0..16usize { x[i] = x[i] + before[i] }
-    let p: ptr<u32> = ptr_cast(slice_ptr(into))
+    let p = slice_ptr(into)
     for half in 0..2usize {
         var rows = [Words.splat(0); 8]
         for i in 0..8usize { rows[i] = x[half * 8 + i] }
@@ -376,7 +376,7 @@ fn stream(key: [u32; 8], nonce: [u32; 3], count: u32, mut into: [u8; 512]) {
                 rows[i * 2 + 1] = r[i].interleave_high(r[i + 4])
             }
         }
-        for i in 0..8usize { simd_store(p.add(i * 16 + half * 8), rows[i]) }
+        for i in 0..8usize { simd_store(p.add(i * 64 + half * 32), rows[i].view_as<u8, 32>()) }
     }
 }
 

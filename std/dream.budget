@@ -53,7 +53,7 @@ std.shared 34
 std.sim 33
 std.simd 4
 std.slice 8
-std.sort 55
+std.sort 54
 std.states 34
 std.str 16
 std.string 3

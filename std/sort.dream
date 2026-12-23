@@ -778,7 +778,7 @@ fn sort_digits<T, F>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, order: F)
                 let home = p.add(heads[e] as usize)
                 heads[e] +%= 1
                 let held = at.load()
-                at.copy_from(home, 1)
+                at.move_from(home, 1)
                 home.store(held)
             }
         }
