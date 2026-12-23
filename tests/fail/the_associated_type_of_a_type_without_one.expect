@@ -1,0 +1,50 @@
+error[E0215]: `String` has no associated type `Name`
+  --> tests/fail/the_associated_type_of_a_type_without_one.dream:19:15
+   |
+19 | struct Many { a: String.Name, b: NameOf<Vec<u32>>, c: u32.Name }
+   |               ^
+   = it needs an `impl` of a trait which declares it
+
+error[E0215]: `Vec<u32>` has no associated type `Name`
+  --> tests/fail/the_associated_type_of_a_type_without_one.dream:19:31
+   |
+19 | struct Many { a: String.Name, b: NameOf<Vec<u32>>, c: u32.Name }
+   |                               ^
+   = it needs an `impl` of a trait which declares it
+
+error[E0241]: `Place` is ambiguous: several traits give `u32` such a type
+  --> tests/fail/the_associated_type_of_a_type_without_one.dream:21:16
+   |
+21 | fn both(x: u32.Place) {}
+   |                ^^^^^
+
+error[E0215]: `String` has no associated type `Place`
+  --> tests/fail/the_associated_type_of_a_type_without_one.dream:23:19
+   |
+23 | fn none(x: String.Place) {}
+   |                   ^^^^^
+   = it needs an `impl` of a trait which declares it
+
+error[E0200]: expected `u64`, found `u32`
+  --> tests/fail/the_associated_type_of_a_type_without_one.dream:25:32
+   |
+25 | fn known(x: u32.Name) -> u64 { x }
+   |                                ^
+   = convert it explicitly with `as u64`
+   = try: fn known(x: u32.Name) -> u64 { x as u64 }
+
+error[E0215]: `String` has no associated type `Name`
+  --> tests/fail/the_associated_type_of_a_type_without_one.dream:28:12
+   |
+28 |     let a: NameOf<String> = 1
+   |            ^^^^^^^^^^^^^^
+   = it needs an `impl` of a trait which declares it
+
+error[E0215]: `u64` has no associated type `Name`
+  --> tests/fail/the_associated_type_of_a_type_without_one.dream:29:16
+   |
+29 |     let b: u64.Name = 1
+   |                ^^^^
+   = it needs an `impl` of a trait which declares it
+
+7 errors; `dream explain E0215` tells more

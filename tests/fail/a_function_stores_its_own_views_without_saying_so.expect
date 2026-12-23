@@ -1,0 +1,31 @@
+error[E0505]: this stores a view from `self` in `self`, which the caller keeps
+ --> tests/fail/a_function_stores_its_own_views_without_saying_so.dream:4:45
+  |
+4 |     fn put(mut self from line, line: str) { self.0 = self.1 }
+  |                                             ^^^^^^^^^^^^^^^
+  = the declaration of the method has to say that `self` may hold views of it: `from (self, line)`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+
+error[E0505]: this stores a view from `p` in `p`, which the caller keeps
+ --> tests/fail/a_function_stores_its_own_views_without_saying_so.dream:7:54
+  |
+7 | fn own(mut p: (mut str, str) from line, line: str) { p.0 = p.1 }
+  |                                                      ^^^^^^^^^
+  = the signature has to say it: `from (p, line)` after the type of `p`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+  = try: fn own(mut p: (mut str, str) from (p, line), line: str) { p.0 = p.1 }
+
+error[E0505]: this stores a view from `p` in `p`, which the caller keeps
+  --> tests/fail/a_function_stores_its_own_views_without_saying_so.dream:14:59
+   |
+14 | fn given_on(mut p: (mut str, str) from line, line: str) { both(mut p, line) }
+   |                                                           ^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from (p, line)` after the type of `p`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn given_on(mut p: (mut str, str) from (p, line), line: str) { both(mut p, line) }
+
+error[E0254]: `out` always keeps what it holds, `from` lists the other parameters
+  --> tests/fail/a_function_stores_its_own_views_without_saying_so.dream:16:33
+   |
+16 | fn list(mut out: Vec<str> from (out, line), line: str)
+   |                                 ^^^
+   = its own name alone says that nothing else is stored in it
+
+4 errors; `dream explain E0505` tells more

@@ -430,10 +430,12 @@ impl<'a> Checker<'a> {
         if self.checks_contract && into == 0 && flow::Flows::contract(self.p, self.def).1 {
             return d.note(format!("a handler keeps only what is moved into it: `move {}` in the service and here; otherwise {copy}", name(source)));
         }
+        let listed = self.flow.filter(|_| source as u32 == into).and_then(|f| f.sources(into)).unwrap_or(0);
+        let clause = self.clause(listed | 1 << source);
         if self.checks_contract {
-            return d.note(format!("the declaration of the method has to say that {what} may hold views of it: `from {}`; otherwise {copy}", name(source)));
+            return d.note(format!("the declaration of the method has to say that {what} may hold views of it: `{}`; otherwise {copy}", clause.trim_start()));
         }
-        d.note(format!("the signature has to say it: `from {}` after the type of {what}; otherwise {copy}", name(source)))
+        d.note(format!("the signature has to say it: `{}` after the type of {what}; otherwise {copy}", clause.trim_start()))
     }
     fn report_unannounced(&mut self, d: Diag, into: u32, t: u32) {
         let known = self.diags.len();
@@ -487,7 +489,7 @@ impl<'a> Checker<'a> {
             let Some(at) = self.b.sinks.iter().find(|s| s.into == into).map(|s| s.at) else { continue };
             let own = if into == Origin::RESULT { 0 } else { 1 << into };
             let listed = self.flow.and_then(|f| f.sources(into)).unwrap_or(0);
-            let own = if source == into || listed & own != 0 { 0 } else { own };
+            let own = if source == into || listed & own != 0 && listed != own { 0 } else { own };
             let sources = (listed | Origin::of(&self.stored, into).unwrap_or(0) | 1 << source) & !own;
             let text = self.clause(if sources == 0 { 1 << into } else { sources });
             self.diags[k].fix.push((at, text));
