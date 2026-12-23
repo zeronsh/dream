@@ -385,3 +385,103 @@ pub ghost fn a_group_says(at: Spot, e: Seen, h: Head)
         h.row == at.row &&
         (at.bent || !h.bent)
 {}
+
+pub ghost fn what_is_broad<F: Font>(
+    font: F,
+    s: Shape,
+    e: Seen,
+    h: Head,
+    gw: [i64; 4096],
+    wide: [i64; 4096]
+)
+    requires are_broad(font, s, e, h, gw, wide)
+    ensures is_filled(s.parts, gw) &&
+        all_sizes(wide, s.parts.len) &&
+        is_natural(s.parts, true, gw, wide) &&
+        (s.open == NO_PART implies
+            forall i in 0..s.holes.len: gw[s.holes[i].part as usize % 4096] ==
+                font.wide_of(e.link, i)) &&
+        (s.open < 4096 implies if e.link == 0 {
+            gw[s.open] == 0
+        } else {
+            (h.row || h.known) && gw[s.open] == content(h, gap_of(s), true)
+        })
+{}
+
+pub ghost fn what_its_width_is<F: Font>(
+    font: F,
+    s: Shape,
+    at: Spot,
+    e: Seen,
+    h: Head,
+    gw: [i64; 4096],
+    wide: [i64; 4096]
+)
+    requires is_broad(font, s, at, e, h, gw, wide)
+    ensures (needs_arrays(s, at, e, h) implies are_broad(font, s, e, h, gw, wide)) &&
+        (at.row || at.known implies (if at.row { e.long } else { e.deep }) == broad(s, wide))
+{}
+
+pub ghost fn what_is_high<F: Font>(
+    font: F,
+    s: Shape,
+    at: Spot,
+    e: Seen,
+    h: Head,
+    wide: [i64; 4096],
+    gh: [i64; 4096],
+    tall: [i64; 4096],
+    gr: [i64; 4096],
+    w: i64
+)
+    requires is_high(font, s, at, e, h, wide, gh, tall, gr) &&
+        0 - FAR <= w &&
+        w <= FAR &&
+        is_offer(at, w) &&
+        allows(e.low, e.high, w)
+    ensures is_filled(s.parts, gh) &&
+        all_sizes(tall, s.parts.len) &&
+        is_natural(s.parts, false, gh, tall) &&
+        (if at.row { e.deep } else { e.long }) == tall[0] &&
+        (s.open < 4096 implies
+            gh[s.open] == if e.link == 0 { 0 } else { content(h, gap_of(s), false) }) &&
+        (s.open == NO_PART implies texts_are_right(font, s, e, gh, gr, own_of(s, at, e, wide, w)))
+{}
+
+pub ghost fn what_is_meant(
+    s: Shape,
+    at: Spot,
+    e: Seen,
+    h: Head,
+    held: i64,
+    wide: [i64; 4096],
+    gr: [i64; 4096],
+    w: i64
+)
+    requires is_meant(s, at, e, h, held, wide, gr) &&
+        0 - FAR <= w &&
+        w <= FAR &&
+        is_offer(at, w) &&
+        allows(e.low, e.high, w)
+    ensures s.open < 4096 && e.link != 0 && !is_free(h) implies
+        (s.stiff || own_of(s, at, e, wide, w) == gr[0]) &&
+            takes(h, held, room_for(s, gr, own_of(s, at, e, wide, w)))
+{}
+
+pub ghost fn what_a_text_is<F: Font>(
+    font: F,
+    s: Shape,
+    e: Seen,
+    gh: [i64; 4096],
+    gr: [i64; 4096],
+    own: i64,
+    i: usize,
+    q: usize
+)
+    requires texts_are_right(font, s, e, gh, gr, own) &&
+        i < s.holes.len &&
+        !s.stiff &&
+        q == s.holes[i].part as usize
+    ensures own == gr[0] &&
+        gh[q % 4096] == font.tall_of(e.link, i, max(0, gr[q % 4096] - frame(s.parts[q].look)))
+{}

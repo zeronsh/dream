@@ -2095,3 +2095,25 @@ pub ghost fn a_rule_says(s: Sense, m: usize, c: i64, q: i64, l: usize, o: i64)
         end_of(s, l as i64) == s.base[l] + s.size[l] &&
         (q == c - 1 implies end_of(s, l as i64) == s.base[m] + s.size[m])
 {}
+
+pub ghost fn a_leaf_says(
+    open: [bool],
+    s: Sense,
+    m: usize,
+    c: i64,
+    q: i64,
+    shape: i64,
+    l: usize,
+    name: i64
+)
+    requires m < BATCHES &&
+        l < BATCHES &&
+        l != 0 &&
+        0 <= q &&
+        q < 64 &&
+        leaf_rule(open, s, m, c, q, shape, l as i64, name) &&
+        0 < shape &&
+        shape < open.len as i64 &&
+        open[shape as usize]
+    ensures s.list[l] >= 0 && s.base[l] == 0
+{}

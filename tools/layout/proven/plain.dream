@@ -314,3 +314,105 @@ pub ghost fn a_box_is_plain<F: Font>(
 {
     assert is_box_plain(font, shapes, shapes[d.shape[z] as usize], d, p, z)
 }
+
+pub ghost fn what_is_wide<F: Font>(font: F, s: Shape, d: Doc, p: Plain, z: usize)
+    requires z < 0x8000_0000 && is_wide(font, s, d, p, z)
+    ensures is_filled(s.parts, p.w.given[z]) &&
+        all_sizes(p.w.size[z], s.parts.len) &&
+        is_natural(s.parts, true, p.w.given[z], p.w.size[z]) &&
+        (s.open == NO_PART implies
+            forall i in 0..s.holes.len: p.w.given[z][s.holes[i].part as usize % 4096] ==
+                font.wide_of(d.text[z], i)) &&
+        (s.open < 4096 && s.open < s.parts.len implies
+            p.w.given[z][s.open] == holds_in(d, p.w, z, s.parts[s.open].look, true))
+{}
+
+pub ghost fn what_is_tall<F: Font>(font: F, s: Shape, d: Doc, p: Plain, z: usize)
+    requires z < 0x8000_0000 && is_tall(font, s, d, p, z)
+    ensures is_filled(s.parts, p.h.given[z]) &&
+        all_sizes(p.h.size[z], s.parts.len) &&
+        is_natural(s.parts, false, p.h.given[z], p.h.size[z]) &&
+        (s.open == NO_PART implies
+            forall i in 0..s.holes.len: p.h.given[z][s.holes[i].part as usize % 4096] ==
+                font.tall_of(
+                    d.text[z],
+                    i,
+                    max(
+                        0,
+                        p.w.grown[z][s.holes[i].part as usize % 4096] -
+                            frame(s.parts[s.holes[i].part as usize].look)
+                    )
+                )) &&
+        (s.open < 4096 && s.open < s.parts.len implies
+            p.h.given[z][s.open] == holds_in(d, p.h, z, s.parts[s.open].look, false))
+{}
+
+pub ghost fn what_is_shared(shapes: [Shape], s: Shape, d: Doc, p: Side, z: usize, wide: bool)
+    requires z < 0x8000_0000 && is_shared(shapes, s, d, p, z, wide)
+    ensures is_grown(s.parts, wide, p.size[z], p.grown[z][0], p.grown[z]) &&
+        0 <= p.grown[z][0] &&
+        p.grown[z][0] <= LIMIT
+    ensures s.open < 4096 && s.open < s.parts.len && 0 <= d.list[z] implies
+        is_its_level(
+            shapes,
+            d,
+            p.size,
+            d.kid[kids_of(d, z)],
+            wide,
+            s.parts[s.open].look.gap as i64,
+            count_of(d, z),
+            room_inside(s, p, z),
+            p.level[kids_of(d, z)]
+        )
+{}
+
+pub ghost fn what_a_kid_gets(
+    shapes: [Shape],
+    s: Shape,
+    d: Doc,
+    p: Side,
+    z: usize,
+    wide: bool,
+    i: usize
+)
+    requires z < 0x8000_0000 &&
+        is_shared(shapes, s, d, p, z, wide) &&
+        s.open < 4096 &&
+        s.open < s.parts.len &&
+        0 <= d.list[z] &&
+        i < 0x0800_0000_0000_0000 &&
+        (i as i64) < count_of(d, z)
+    ensures first(p.grown, d.kid[kids_of(d, z)][i]) ==
+        handed_to(
+            shapes,
+            d,
+            p,
+            s.parts[s.open].look,
+            wide,
+            room_inside(s, p, z),
+            p.level[kids_of(d, z)],
+            d.kid[kids_of(d, z)][i]
+        )
+{}
+
+pub ghost fn what_it_holds(
+    d: Doc,
+    p: Side,
+    z: usize,
+    l: Look,
+    wide: bool,
+    id: usize,
+    n: i64,
+    row: bool
+)
+    requires z < 0x8000_0000 &&
+        0 <= d.list[z] &&
+        id == kids_of(d, z) &&
+        n == count_of(d, z) &&
+        row == (l.kids == Row)
+    ensures holds_in(d, p, z, l, wide) == if row == wide {
+        max(0, adds(p.size, d.kid[id], l.gap as i64, n) - l.gap as i64)
+    } else {
+        most(p.size, d.kid[id], n)
+    }
+{}

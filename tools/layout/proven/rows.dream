@@ -231,3 +231,29 @@ ghost fn a_kid_stays(
         it_takes_the_same(shapes, now, a[x as usize], b[x as usize], true, t)
     }
 }
+
+pub ghost fn what_a_row_is(
+    shapes: [Shape],
+    kid: [i64; 0x0800_0000_0000_0000],
+    note: [Seen; 0x8000_0000],
+    home: [i64; 0x8000_0000],
+    id: i64,
+    gap: i64,
+    n: i64,
+    held: i64,
+    t: i64,
+    i: usize
+)
+    requires is_row_right(shapes, kid, note, home, id, gap, n, held, t)
+    ensures is_level(shapes, kid, note, true, gap, n, held, t)
+    ensures i < 0x0800_0000_0000_0000 && (i as i64) < n implies
+        allows(
+            noted(note, kid[i]).low,
+            noted(note, kid[i]).high,
+            takes_up(shapes, noted(note, kid[i]), true, t)
+        )
+{
+    if i < 0x0800_0000_0000_0000 && (i as i64) < n {
+        assert is_seated(shapes, kid[i], note, home, id, t)
+    }
+}

@@ -619,3 +619,122 @@ pub ghost fn it_grows_with_the_level(
             frame(parts[p].look) -
             max(0, many(parts, p, parts.len) - 1) * parts[p].look.gap as i64
 {}
+
+ghost fn the_same_spread(parts: [Part], wide: bool, x: [i64], y: [i64], p: usize, t: i64, q: usize)
+    requires q <= parts.len &&
+        all_sizes(x, parts.len) &&
+        all_sizes(y, parts.len) &&
+        NARROW <= t &&
+        t <= LIMIT + 1 &&
+        forall i in 0..parts.len: x[i] == y[i]
+    ensures spread(parts, wide, x, p, t, q) == spread(parts, wide, y, p, t, q)
+{
+    if q > 0 { the_same_spread(parts, wide, x, y, p, t, q - 1) }
+}
+
+ghost fn the_same_up_to(
+    parts: [Part],
+    wide: bool,
+    x: [i64],
+    y: [i64],
+    p: usize,
+    room: i64,
+    n: usize
+)
+    requires n <= 0x7fff_ffff &&
+        all_sizes(x, parts.len) &&
+        all_sizes(y, parts.len) &&
+        forall i in 0..parts.len: x[i] == y[i]
+    ensures level_up_to(parts, wide, x, p, room, n) == level_up_to(parts, wide, y, p, room, n)
+{
+    if n > 0 && n as i64 <= 2 * LIMIT {
+        the_same_spread(parts, wide, x, y, p, NARROW + n as i64, parts.len)
+        the_same_up_to(parts, wide, x, y, p, room, n - 1)
+    }
+}
+
+pub ghost fn it_grows_the_same(parts: [Part], wide: bool, x: [i64], y: [i64], own: i64, size: [i64])
+    requires 0 <= own &&
+        own <= LIMIT &&
+        is_grown(parts, wide, y, own, size) &&
+        all_sizes(x, parts.len) &&
+        forall i in 0..parts.len: x[i] == y[i]
+    ensures is_grown(parts, wide, x, own, size)
+{
+    assert forall q in 0..parts.len: q > 0 implies
+        size[q] == grown_at(parts, wide, x, size, q) by it_grows_one(
+            parts,
+            wide,
+            x,
+            y,
+            own,
+            size,
+            q
+        )
+}
+
+ghost fn it_grows_one(
+    parts: [Part],
+    wide: bool,
+    x: [i64],
+    y: [i64],
+    own: i64,
+    size: [i64],
+    q: usize
+)
+    requires 0 <= own &&
+        own <= LIMIT &&
+        is_grown(parts, wide, y, own, size) &&
+        all_sizes(x, parts.len) &&
+        forall i in 0..parts.len: x[i] == y[i]
+    ensures 0 < q && q < parts.len implies size[q] == grown_at(parts, wide, x, size, q)
+{
+    if 0 < q && q < parts.len {
+        assert (parts[q].up as usize) < parts.len && size[q] == grown_at(parts, wide, y, size, q)
+        it_is_in_range(parts, wide, y, own, size, parts[q].up as usize)
+        it_grows_alike(parts, wide, x, y, size, q)
+    }
+}
+
+ghost fn the_same_level(parts: [Part], wide: bool, x: [i64], y: [i64], p: usize, room: i64)
+    requires all_sizes(x, parts.len) &&
+        all_sizes(y, parts.len) &&
+        forall i in 0..parts.len: x[i] == y[i]
+    ensures level_of(parts, wide, x, p, room) == level_of(parts, wide, y, p, room)
+{
+    the_same_up_to(parts, wide, x, y, p, room, 0x7fff_fffe)
+}
+
+ghost fn it_grows_alike(parts: [Part], wide: bool, x: [i64], y: [i64], size: [i64], q: usize)
+    requires q < parts.len &&
+        parts.len <= PARTS &&
+        (parts[q].up as usize) < parts.len &&
+        parts.len <= size.len &&
+        0 <= size[parts[q].up as usize] &&
+        size[parts[q].up as usize] <= LIMIT &&
+        0 < q &&
+        q < parts.len &&
+        parts.len <= size.len &&
+        (parts[q].up as usize) < parts.len &&
+        all_sizes(x, parts.len) &&
+        all_sizes(y, parts.len) &&
+        forall i in 0..parts.len: x[i] == y[i]
+    ensures grown_at(parts, wide, x, size, q) == grown_at(parts, wide, y, size, q)
+{
+    let p = parts[q].up as usize
+    let none: [i64; 4096] = [0; 4096]
+    assert 0 <= many(parts, p, parts.len) &&
+        many(parts, p, parts.len) <= PARTS as i64 by it_is_small(parts, none, p, parts.len)
+    let room = room_in(parts, wide, size, p)
+    the_same_level(parts, wide, x, y, p, room)
+    assert x[q] == y[q] && level_of(parts, wide, x, p, room) == level_of(parts, wide, y, p, room)
+}
+
+pub ghost fn it_is_in_range(parts: [Part], wide: bool, y: [i64], own: i64, size: [i64], q: usize)
+    requires 0 <= own && own <= LIMIT && is_grown(parts, wide, y, own, size) && q < parts.len
+    ensures 0 <= size[q] && size[q] <= LIMIT
+{
+    if q > 0 {
+        assert (parts[q].up as usize) < parts.len && size[q] == grown_at(parts, wide, y, size, q)
+    }
+}
