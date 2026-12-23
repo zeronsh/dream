@@ -438,6 +438,8 @@ impl<M: Machine> Expander<'_, M> {
         let (head, tail) = (self.get(BYTES32, s), self.get(BYTES32, st));
         let width = self.b.i64(32);
         let limit = self.b.bin(BinOp::Sub, n, width);
+        let lines = M::moves_whole_lines(self.cpu);
+        let line = if lines { 64 } else { 32 };
         let forward = self.b.block();
         if overlap {
             let backward = self.b.block();
@@ -446,15 +448,23 @@ impl<M: Machine> Expander<'_, M> {
             let c = self.b.cmp(Cc::Uge, gap, n);
             self.b.br(c, forward, &[], backward, &[]);
             self.b.switch_to(backward);
-            let (top, body, last) = (self.b.block(), self.b.block(), self.b.block());
-            self.in_fours(limit, limit, top, BinOp::Sub, &mut |e, at| e.copy_all(d, s, at));
+            let (more, top, body, last) = (self.b.block(), self.b.block(), self.b.block(), self.b.block());
+            let inner = lines.then(|| {
+                let second = self.b.bin(BinOp::Sub, limit, width);
+                let second = self.b.bin(BinOp::SMax, second, zero);
+                self.held(d, s, second)
+            });
+            self.more_than(limit, line, more, last);
+            let end = self.b.bin(BinOp::Add, x, n);
+            let over = self.beyond_a_multiple(end, line);
+            let start = self.b.bin(BinOp::Sub, limit, over);
+            self.in_fours(line, start, limit, top, BinOp::Sub, &mut |e, at| e.copy_lines(d, s, at, line));
             self.b.switch_to(top);
             let i = self.b.f.add_param(top, Type::I64);
             let c = self.b.cmp(Cc::Sgt, i, zero);
             self.b.br(c, body, &[], last, &[]);
             self.b.switch_to(body);
-            let step = self.b.i64(32);
-            let below = self.b.bin(BinOp::Sub, i, step);
+            let below = self.b.bin(BinOp::Sub, i, width);
             let below = self.b.bin(BinOp::SMax, below, zero);
             self.copy_all(d, s, &[(i, 0), (below, 0)]);
             let step = self.b.i64(64);
@@ -462,20 +472,44 @@ impl<M: Machine> Expander<'_, M> {
             self.b.jump(top, &[i]);
             self.b.switch_to(last);
             self.put(head, d);
+            if let Some((v, p)) = inner {
+                self.put(v, p);
+            }
+            self.put(tail, dt);
             self.b.jump(done, &[]);
         } else {
             self.b.jump(forward, &[]);
         }
         self.b.switch_to(forward);
-        if !overlap && M::COPIES == Some(TWO) {
-            self.put(head, d);
-        } else {
-            self.up_to(limit, &mut |e, at| e.copy_all(d, s, at));
+        let inner = lines.then(|| {
+            let second = self.b.bin(BinOp::UMin, width, limit);
+            self.held(d, s, second)
+        });
+        if overlap || M::COPIES != Some(TWO) {
+            self.up_to(d, line, limit, &mut |e, at, size| e.copy_lines(d, s, at, size));
+        }
+        self.put(head, d);
+        if let Some((v, p)) = inner {
+            self.put(v, p);
         }
         self.put(tail, dt);
         self.b.jump(done, &[]);
         self.b.switch_to(done);
         Inst::Nop
+    }
+    fn held(&mut self, d: Value, s: Value, at: Value) -> (Value, Value) {
+        let (p, q) = (self.b.addr(s, at, 1, 0), self.b.addr(d, at, 1, 0));
+        (self.get(BYTES32, p), q)
+    }
+    fn copy_lines(&mut self, d: Value, s: Value, at: &[(Value, i32)], size: i32) {
+        if size == 32 {
+            return self.copy_all(d, s, at);
+        }
+        let size = self.b.i64(size as i64);
+        for &(i, k) in at {
+            let (p, q) = (self.b.addr(s, i, 1, k), self.b.addr(d, i, 1, k));
+            self.b.emit(Inst::MemMove(q, p, size, 0));
+        }
     }
     fn copy_all(&mut self, d: Value, s: Value, at: &[(Value, i32)]) {
         let read: Vec<Value> = at
@@ -490,34 +524,46 @@ impl<M: Machine> Expander<'_, M> {
             self.put(v, q);
         }
     }
-    fn in_fours(&mut self, start: Value, room: Value, rest: Block, on: BinOp, f: &mut dyn FnMut(&mut Self, &[(Value, i32)])) {
+    fn beyond_a_multiple(&mut self, p: Value, of: i32) -> Value {
+        let k = self.b.i64(of as i64 - 1);
+        self.b.bin(BinOp::And, p, k)
+    }
+    fn more_than(&mut self, n: Value, k: i32, more: Block, out: Block) {
+        let k = self.b.i64(k as i64);
+        let c = self.b.cmp(Cc::Ugt, n, k);
+        self.b.br(c, more, &[], out, &[]);
+        self.b.switch_to(more);
+    }
+    fn in_fours(&mut self, line: i32, start: Value, room: Value, rest: Block, on: BinOp, f: &mut dyn FnMut(&mut Self, &[(Value, i32)])) {
         let body = self.b.block();
-        let turn = self.b.i64(128);
+        let (turn, least) = (self.b.i64(4 * line as i64), self.b.i64(5 * line as i64));
         let last = if on == BinOp::Sub { turn } else { self.b.bin(BinOp::Sub, room, turn) };
-        let c = self.b.cmp(Cc::Uge, room, turn);
+        let c = self.b.cmp(Cc::Uge, room, least);
         self.b.br(c, body, &[start], rest, &[start]);
         self.b.switch_to(body);
         let i = self.b.f.add_param(body, Type::I64);
-        let back = if on == BinOp::Sub { -1 } else { 1 };
-        f(self, &[0, 32, 64, 96].map(|k| (i, back * k)));
+        f(self, &[0, 1, 2, 3].map(|k| (i, if on == BinOp::Sub { 32 - line * (k + 1) } else { line * k })));
         let next = self.b.bin(on, i, turn);
         let c = self.b.cmp(if on == BinOp::Sub { Cc::Uge } else { Cc::Ule }, next, last);
         self.b.br(c, body, &[next], rest, &[next]);
     }
-    fn up_to(&mut self, limit: Value, f: &mut dyn FnMut(&mut Self, &[(Value, i32)])) {
-        let (rest, body, out) = (self.b.block(), self.b.block(), self.b.block());
-        let zero = self.b.i64(0);
-        self.in_fours(zero, limit, rest, BinOp::Add, f);
+    fn up_to(&mut self, d: Value, line: i32, limit: Value, f: &mut dyn FnMut(&mut Self, &[(Value, i32)], i32)) {
+        let (more, rest, body, out) = (self.b.block(), self.b.block(), self.b.block(), self.b.block());
+        self.more_than(limit, line, more, out);
+        let (half, whole) = (self.b.i64(32), self.b.i64(line as i64));
+        let place = self.b.cast(CastOp::PtrToInt, Type::I64, d);
+        let over = self.beyond_a_multiple(place, line);
+        let start = self.b.bin(BinOp::Sub, whole, over);
+        self.in_fours(line, start, limit, rest, BinOp::Add, &mut |e, at| f(e, at, line));
         self.b.switch_to(rest);
         let first = self.b.f.add_param(rest, Type::I64);
         let c = self.b.cmp(Cc::Ult, first, limit);
         self.b.br(c, body, &[first], out, &[]);
         self.b.switch_to(body);
         let i = self.b.f.add_param(body, Type::I64);
-        let half = self.b.i64(32);
         let above = self.b.bin(BinOp::Add, i, half);
         let above = self.b.bin(BinOp::UMin, above, limit);
-        f(self, &[(i, 0), (above, 0)]);
+        f(self, &[(i, 0), (above, 0)], 32);
         let step = self.b.i64(64);
         let next = self.b.bin(BinOp::Add, i, step);
         let c = self.b.cmp(Cc::Ult, next, limit);
@@ -550,18 +596,17 @@ impl<M: Machine> Expander<'_, M> {
         self.b.switch_to(large);
         self.left_whole(M::FILLS, n, Inst::MemSet(d, c, n, 0), done);
         let dt = self.at(d, n, 32);
-        let back = self.b.i64(32);
-        if M::FILLS == Some(TWO) {
-            self.put(v, d);
-        } else {
+        if M::FILLS != Some(TWO) {
+            let back = self.b.i64(32);
             let limit = self.b.bin(BinOp::Sub, n, back);
-            self.up_to(limit, &mut |e, at| {
+            self.up_to(d, 32, limit, &mut |e, at, _| {
                 for &(i, k) in at {
                     let q = e.b.addr(d, i, 1, k);
                     e.put(v, q);
                 }
             });
         }
+        self.put(v, d);
         self.put(v, dt);
         self.b.jump(done, &[]);
         self.b.switch_to(done);

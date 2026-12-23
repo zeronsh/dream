@@ -191,6 +191,9 @@ impl Machine for X64 {
     fn wide(f: &Function, cpu: &Cpu) -> bool {
         f.has_wide_or_masked() && wide::has_masks(cpu)
     }
+    fn moves_whole_lines(cpu: &Cpu) -> bool {
+        cpu.vector_bytes() == 64 && wide::has_masks(cpu)
+    }
     fn reaches_high_registers(i: &MInst) -> bool {
         timing::reaches_high_registers(i)
     }

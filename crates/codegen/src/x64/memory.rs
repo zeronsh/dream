@@ -74,7 +74,8 @@ impl Isel<'_, X64> {
             return;
         }
         let (dm, sm) = (self.amode(d, 0), self.amode(s, 0));
-        let loaded: Vec<(VReg, u32, u32)> = chunks(k as u32, self.widest_copy()).into_iter().map(|(o, size)| (self.load_chunk(sm.offset(o as i32), size), o, size)).collect();
+        let widest = if k == 64 && X64::moves_whole_lines(self.cx.cpu) { 64 } else { self.widest_copy() };
+        let loaded: Vec<(VReg, u32, u32)> = chunks(k as u32, widest).into_iter().map(|(o, size)| (self.load_chunk(sm.offset(o as i32), size), o, size)).collect();
         for (t, o, size) in loaded {
             self.store_chunk(t, dm.offset(o as i32), size);
         }

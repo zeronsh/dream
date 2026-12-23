@@ -277,6 +277,10 @@ where
                         addr_uses[p.0 as usize] += 1;
                         addr_uses[q.0 as usize] += 1;
                     }
+                    Inst::MemMove(p, q, n, _) if self.iconst(n) == Some(64) => {
+                        addr_uses[p.0 as usize] += 1;
+                        addr_uses[q.0 as usize] += 1;
+                    }
                     Inst::Addr { .. } => addrs.push(i),
                     _ => {}
                 }
