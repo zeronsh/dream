@@ -385,6 +385,7 @@ fn end_on_failure(fd: usize, result: isize)
 fn name_at(fd: i32, far: bool) -> Address
     fails IoError
 {
+    if on_windows() && windows.is_local(fd as usize) { fail NotSupported }
     var words = [0u64; 4]
     var len = [32u32]
     checked(sys.name_of_socket(

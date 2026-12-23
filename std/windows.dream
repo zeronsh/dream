@@ -3637,7 +3637,13 @@ pub fn forget_changes(at: usize, is_listening: bool) {
 
 @internal
 pub fn connect_at_once(fd: usize, name: usize, len: usize) -> isize {
-    done_on_net(windows_call("connect@ws2_32", [fd, name, len]))
+    const REFUSED: isize = -111
+    let result = done_on_net(windows_call("connect@ws2_32", [fd, name, len]))
+    if result == REFUSED && is_local(fd) && attributes_of(HERE, name + 2) is None {
+        NOT_FOUND
+    } else {
+        result
+    }
 }
 
 pub fn socket_pair(ends: ptr<i32>) -> isize {

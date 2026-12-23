@@ -13,6 +13,10 @@ fn greet(listener: Listener, path: str)
 {
     if !on_windows() { expect Fs.info(path)?.mode == 0o600 }
     expect try Net.listen_at(path) is Err(AddressInUse)
+    if on_windows() {
+        let looked = Net.accept(listener)?
+        Net.close(move looked)
+    }
     Io.both(
         || {
             let far = Net.accept(listener)?

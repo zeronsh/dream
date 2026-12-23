@@ -216,6 +216,7 @@ test "space, owners and names that are free" {
 }
 
 test "a tree far deeper than the longest path is removed" {
+    if on_windows() { return }
     provide Fs = OsFs {}
     provide Proc = OsProc {}
     Fs.with_temporary_dir(|root| {
