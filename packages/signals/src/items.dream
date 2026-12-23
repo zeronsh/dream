@@ -17,6 +17,7 @@ pub struct Items<T> {
     pages: Vec<Page<T>>
     open: u32
     idle: u32
+    bare: u32
 }
 
 impl<T> Items<T> {
@@ -25,7 +26,7 @@ impl<T> Items<T> {
         for page in self.pages { sum += page.cells.capacity() * size_of<T?>() }
         sum
     }
-    pub fn new() -> Items<T> { Items { pages: [], open: 0, idle: 0 } }
+    pub fn new() -> Items<T> { Items { pages: [], open: 0, idle: 0, bare: 0 } }
     pub fn add(mut self, move item: T) -> Row
         needs Alloc
     {
@@ -34,6 +35,7 @@ impl<T> Items<T> {
             if first { self.pages = Vec.with_capacity(1) }
             self.pages.push(Page { cells: [], free: if first { ~1u64 } else { ~0u64 }, count: 0, next: 0, is_listed: true, lives: [0; 64] })
             self.open = self.pages.len as u32
+            self.bare += 1
         }
         let page = self.open as usize - 1
         let at = self.pages[page].free.trailing_zeros() as usize
@@ -98,7 +100,9 @@ impl<T> Items<T> {
             None => None
         }
     }
-    pub fn take(mut self, row: Row) -> T? {
+    pub fn take(mut self, row: Row) -> T?
+        needs Alloc
+    {
         if self.get(row) is None { return None }
         let (page, at) = (row.slot() / PAGE, row.slot() % PAGE)
         let item = replace(mut self.pages[page].cells[at], None)
@@ -123,13 +127,19 @@ impl<T> Items<T> {
     {
         let size = max((at + 1).next_power_of_two(), 8)
         let had = self.pages[page].cells.len
+        if had == 0 { self.bare -= 1 }
         self.pages[page].cells.reserve(size - had)
         for _ in had..size { self.pages[page].cells.push(None) }
     }
     @noinline
-    fn rest(mut self, page: usize) {
+    fn rest(mut self, page: usize)
+        needs Alloc
+    {
         let idle = self.idle as usize
         self.idle = page as u32 + 1
-        if idle != 0 && idle != page + 1 && self.pages[idle - 1].count == 0 { self.pages[idle - 1].cells = [] }
+        if idle == 0 || idle == page + 1 || self.pages[idle - 1].count != 0 { return }
+        self.pages[idle - 1].cells = []
+        self.bare += 1
+        if self.bare as usize > self.pages.len / 2 { self.pages.shrink_to_fit() }
     }
 }

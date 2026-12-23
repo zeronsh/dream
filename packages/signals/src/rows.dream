@@ -73,7 +73,7 @@ test "a list gives back what its rows took" {
             left = move rows
             for row in left[1..] { let _ = s.all.remove(mut g, row) }
             left.truncate(1)
-            expect s.bytes(g) < quiet + 70 * PAGE + peak / 200
+            expect s.bytes(g) < quiet + 45 * PAGE + peak / 200
         }
     }
 }

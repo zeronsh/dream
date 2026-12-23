@@ -164,6 +164,7 @@ pub struct Read<T: Owned> {
     is_memo: bool
 }
 pub struct Area { id: Id }
+pub struct Handler<E: Owned> { id: Id }
 
 @ordered
 struct Topics {
@@ -917,6 +918,7 @@ fn run_effect<W, F: move fn(mut Graph<W>)>(mut g: Graph<W>, me: u32) {
 fn run_cleanup<W, F: move fn(mut Graph<W>)>(mut g: Graph<W>, body: u32) {
     (g.base.at<F>(body).peek())(mut g)
 }
+fn run_handler<W, E, F: move fn(mut Graph<W>, E)>(mut g: Graph<W>, body: u32, event: E) { (g.base.at<F>(body).peek())(mut g, event) }
 fn run_end<F: move fn(Base)>(base: Base, body: u32) { (base.at<F>(body).peek())(base) }
 
 impl<W> Graph<W> {
@@ -1190,6 +1192,32 @@ impl<W> Graph<W> {
         base.at<Cleanup<W>>(at).store(Cleanup { next: scope.peek().cleanups, body: inner, run: run_cleanup<W, F> })
         scope.place().cleanups = at
         if owns_memory<F>() { base.keep<F>(inner, 0) }
+    }
+    pub fn handler<E: Owned, F: move fn(mut Graph<W>, E)>(mut self, move body: F) -> Handler<E>
+        needs Alloc
+    {
+        let base = self.base
+        if align_of<F>() > 8 { panic("a handler keeps nothing wider than 8 bytes apart") }
+        let at = base.place(8 + size_of<F>() as u32, 8)
+        let inner = at +% 8
+        base.at<static fn(mut Graph<W>, u32, E)>(at).store(run_handler<W, E, F>)
+        base.at<F>(inner).store(move body)
+        if owns_memory<F>() { base.keep<F>(inner, 0) }
+        Handler { id: base.id(at) }
+    }
+    pub fn call<E: Owned>(mut self, handler: Handler<E>, event: E) -> bool
+        needs Alloc
+    {
+        let base = self.base
+        if !base.lives(handler.id) { return false }
+        let observer = base.hot().peek().observer
+        base.hot().place().observer = 0
+        base.hot().place().running += 1
+        (base.at<static fn(mut Graph<W>, u32, E)>(handler.id.at).load())(mut self, handler.id.at +% 8, event)
+        base.hot().place().running -= 1
+        base.hot().place().observer = observer
+        if base.hot().peek().running == 0 && base.hot().peek().grave != 0 { self.empty_grave() }
+        true
     }
 
     pub fn bind<S: Source, P: Port<W, S.Value>>(mut self, port: P, source: S, target: u32) {

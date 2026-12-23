@@ -1,6 +1,7 @@
-use flow.{Cursor, Delta, Flow, cut_zeros}
+use flow.{Cursor, Delta, Flow}
 use items.Items
 use order.{END, Order, Row}
+use sheet.Sheet
 use signals.{Area, Graph, Memo, Read, Signal}
 use std.hash.Hash
 use std.map.Map
@@ -228,14 +229,14 @@ impl<T: Owned> View<T> {
     {
         self.is_read(mut g)
         let (items, source) = (self.items, self.flow)
-        let sums = g.fold(Sum { cursor: Cursor.new(), shares: [], total: 0 }, move |g, mut sum| {
+        let sums = g.fold(Sum { cursor: Cursor.new(), shares: Sheet.new(), total: 0 }, move |g, mut sum| {
             let items = g.peek(items)
             sum.cursor.read(g.get(source))
             let was = sum.total
             for i in 0..sum.cursor.deltas.len {
                 let (row, share) = match sum.cursor.deltas[i] {
                     Reset => {
-                        sum.shares.clear()
+                        sum.shares = Sheet.new()
                         sum.total = 0
                         continue
                     }
@@ -243,12 +244,11 @@ impl<T: Owned> View<T> {
                     Remove(row) => (row, 0i64)
                     Insert(row, _) | Update(row) => (row, if items.get(row) is Some(item) { measure(item) } else { 0 })
                 }
-                if row.slot() >= sum.shares.len { sum.shares.resize(max(row.slot() + 1, sum.shares.len * 2), 0) }
-                sum.total += share - sum.shares[row.slot()]
-                sum.shares[row.slot()] = share
+                sum.total += share - sum.shares.of(row.slot())
+                sum.shares.set(row.slot(), share)
             }
             let rows = g.get(source).order.len
-            if sum.shares.len > 64 * (rows + 16) { cut_zeros(mut sum.shares, 0) }
+            if sum.shares.is_sparse(rows) { sum.shares.trim() }
             sum.total != was
         })
         g.memo(move |g| g.get(sums).total)
@@ -306,7 +306,7 @@ impl<T: Owned> View<T> {
 
 struct Sum {
     cursor: Cursor
-    shares: Vec<i64>
+    shares: Sheet<i64>
     total: i64
 }
 

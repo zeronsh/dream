@@ -1,3 +1,11 @@
+post.Common: it changes only through mut
+post.Common: several threads may use it at once
+post.Common<T>.change: within(self.held, 1)
+post.Common<T>.change_in_turn: alone(self.held, 1)
+post.Common<T>.change_in_turn: ready(self.held, 1)
+post.Common<T>.hear: within(self.held, 1)
+post.Common<T>.hush: within(self.held, 1)
+post.Common<T>.ring: within(self.held, 1)
 signals.Base: it changes only through mut
 signals.Graph<W>.alter: alone(self.base.at(source.peeked(self)), 1)
 signals.Graph<W>.change: alone(base.at(at), 1)

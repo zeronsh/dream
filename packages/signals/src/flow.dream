@@ -1,4 +1,5 @@
 use order.{END, Order, Row}
+use sheet.Sheet
 use std.intrinsics.size_of
 use std.mem.replace
 
@@ -53,7 +54,7 @@ impl Log {
             let old = max(self.entries.len / 2, self.entries.len - most)
             for i in 0..old { self.base += (self.entries[i].run & COUNT) as u64 }
             self.entries.drain_front(old)
-            if self.entries.capacity() > most * 4 { self.entries = self.entries.to_vec() }
+            if self.entries.capacity() > most * 2 { self.entries.shrink_to_fit() }
         }
         self.entries.push(Entry { first: row.name, run: kind << 30 | run })
     }
@@ -241,22 +242,15 @@ fn longest_rise(ranks: [u32]) -> Vec<u32>
 
 pub struct Cursor {
     at: u64
-    states: Vec<u8>
+    states: Sheet<u8>
     touched: Vec<u32>
     pub deltas: Vec<Delta>
 }
 
 impl Cursor {
-    pub fn new() -> Cursor { Cursor { at: u64.MAX, states: [], touched: [], deltas: [] } }
+    pub fn new() -> Cursor { Cursor { at: u64.MAX, states: Sheet.new(), touched: [], deltas: [] } }
     pub fn bytes(self) -> usize {
-        self.states.capacity() + self.touched.capacity() * 4 + self.deltas.capacity() * size_of<Delta>()
-    }
-    fn state(self, slot: usize) -> u8 { if slot < self.states.len { self.states[slot] } else { 0 } }
-    fn set(mut self, slot: usize, state: u8)
-        needs Alloc
-    {
-        if slot >= self.states.len { self.states.resize((slot + 64) & ~63, 0) }
-        self.states[slot] = state
+        self.states.bytes() + self.touched.capacity() * 4 + self.deltas.capacity() * size_of<Delta>()
     }
     pub fn read(mut self, flow: Flow)
         needs Alloc
@@ -266,10 +260,10 @@ impl Cursor {
         self.at = flow.log.end
         if from == u64.MAX || from < flow.log.base { return self.reload(flow, from != u64.MAX) }
         if from == flow.log.end { return }
-        if flow.log.end - from == 1 && self.states.len <= 64 * (flow.order.len + 16) { return self.take_one(flow) }
+        if flow.log.end - from == 1 && !self.states.is_sparse(flow.order.len) { return self.take_one(flow) }
         self.gather(flow, from)
         self.settle(flow)
-        if self.states.len > 64 * (flow.order.len + 16) { cut_zeros(mut self.states, 0) }
+        if self.states.is_sparse(flow.order.len) { self.states.trim() }
     }
     @inline
     fn take_one(mut self, flow: Flow)
@@ -279,12 +273,12 @@ impl Cursor {
         let row = Row { name: entry.first + (entry.run & COUNT) - 1 }
         let kind = entry.run >> 30
         if kind == INSERT {
-            self.set(row.slot(), HAD)
+            self.states.set(row.slot(), HAD)
             self.deltas.push(Insert(row, flow.order.next(row)))
         } else if kind == MOVE {
             self.deltas.push(Move(row, flow.order.next(row)))
         } else if kind == REMOVE {
-            self.states[row.slot()] = 0
+            self.states.put(row.slot(), 0)
             self.deltas.push(Remove(row))
         } else {
             self.deltas.push(Update(row))
@@ -295,10 +289,10 @@ impl Cursor {
         needs Alloc
     {
         if is_again { self.deltas.push(Reset) }
-        self.states = []
+        self.states = Sheet.new()
         self.deltas.reserve(flow.order.len)
         for row in flow.order.iter() {
-            self.set(row.slot(), HAD)
+            self.states.set(row.slot(), HAD)
             self.deltas.push(Insert(row, END))
         }
     }
@@ -325,7 +319,7 @@ impl Cursor {
         needs Alloc
     {
         let slot = row.slot()
-        var state = self.state(slot)
+        var state = self.states.of(slot)
         if state & TOUCHED == 0 {
             self.touched.push(slot as u32)
             state |= TOUCHED
@@ -338,7 +332,7 @@ impl Cursor {
         } else if kind == UPDATE {
             state |= UPDATED
         }
-        self.set(slot, state)
+        self.states.set(slot, state)
     }
     @noinline
     fn settle(mut self, flow: Flow)
@@ -346,54 +340,45 @@ impl Cursor {
     {
         for i in 0..self.touched.len {
             let slot = self.touched[i] as usize
-            let state = self.states[slot]
+            let state = self.states.of(slot)
             if flow.order.dweller(slot).is_end() {
-                self.states[slot] = 0
+                self.states.put(slot, 0)
             } else if state & HAD == 0 || state & MOVED != 0 {
-                self.states[slot] = state | HOMELESS
+                self.states.put(slot, state | HOMELESS)
             }
         }
         for i in 0..self.touched.len {
             let slot = self.touched[i] as usize
-            if self.states[slot] & HOMELESS == 0 { continue }
+            if self.states.of(slot) & HOMELESS == 0 { continue }
             let start = flow.order.place(flow.order.dweller(slot))
             var before = END
             for row in flow.order.iter_at(start) {
-                if self.state(row.slot()) & HOMELESS == 0 {
+                if self.states.of(row.slot()) & HOMELESS == 0 {
                     before = row
                     break
                 }
             }
             for row in flow.order.iter_at(start) {
                 if row == before { break }
-                let state = self.states[row.slot()]
+                let state = self.states.of(row.slot())
                 if state & HAD == 0 {
                     self.deltas.push(Insert(row, before))
-                    self.states[row.slot()] = HAD | TOUCHED
+                    self.states.put(row.slot(), HAD | TOUCHED)
                 } else {
                     self.deltas.push(Move(row, before))
                     if state & UPDATED != 0 { self.deltas.push(Update(row)) }
-                    self.states[row.slot()] = state & ~(HOMELESS | UPDATED)
+                    self.states.put(row.slot(), state & ~(HOMELESS | UPDATED))
                 }
             }
         }
         for i in 0..self.touched.len {
             let slot = self.touched[i] as usize
-            let state = self.states[slot]
+            let state = self.states.of(slot)
             if state & UPDATED != 0 { self.deltas.push(Update(flow.order.dweller(slot))) }
-            self.states[slot] = state & HAD
+            self.states.put(slot, state & HAD)
         }
         if self.touched.capacity() > KEPT { self.touched = [] } else { self.touched.clear() }
     }
-}
-
-pub fn cut_zeros<T: Copy + Eq>(mut all: Vec<T>, zero: T)
-    needs Alloc
-{
-    var len = all.len
-    while len > 0 && all[len - 1] == zero { len -= 1 }
-    all.truncate(len)
-    if all.capacity() > 4 * len + 64 { all = all.to_vec() }
 }
 
 struct Stale { row: Row, is_placed: bool, is_updated: bool }
