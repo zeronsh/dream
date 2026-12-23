@@ -1,0 +1,34 @@
+struct Box {
+    name: String
+}
+
+linear struct Tag<T> {
+    at: i64,
+    kind: [T; 0] = []
+}
+
+impl<T> Tag<T> {
+    fn close(move self) -> i64 {
+        let Tag { at, .. } = move self
+        at
+    }
+}
+
+fn tagged<T>(x: view T, at: i64) -> Tag<T> {
+    Tag { at }
+}
+
+fn handed_on(x: view Box) -> Tag<Box> {
+    tagged(x, x.name.len as i64)
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let b = Box { name: "a name".to_string() }
+    let first = handed_on(b)
+    let second = tagged(b, 7)
+    let a = first.close()
+    let c = second.close()
+    Out.println("{a} {c} {b.name}")
+}

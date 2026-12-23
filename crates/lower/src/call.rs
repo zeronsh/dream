@@ -551,7 +551,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.open_frame(def, args, NO_ENV, 0, 0, Binds::of_part)
     }
     fn open_frame(&mut self, def: DefId, args: Tys, env: u32, ret: usize, fail: usize, binds: fn(usize) -> Binds) -> usize {
-        let body: &'a Body = self.cx.bodies.body(def).expect("function without a body");
+        let body: &'a Body = self.cx.bodies.body(def).unwrap_or_else(|| panic!("the function {} has no body", self.cx.p.path(def)));
         let info = self.cx.info(def);
         let site = match self.frames.get(self.fr) {
             Some(caller) if self.cx.p.is_std(def) => if caller.site.is_none() && !self.cx.p.is_std(caller.def) { self.b.span } else { caller.site },

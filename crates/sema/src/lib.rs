@@ -414,6 +414,7 @@ fn check_bodies(cx: &mut Cx, asts: &[Sheet], opts: Options, diags: &mut Vec<(Def
         work.extend(lang);
         let called: Vec<Ty> = cx.p.of_c().filter(|(_, s)| matches!(s.c, Some(CFn::Called { .. }))).flat_map(|(_, s)| s.needs.iter().copied()).collect();
         start_handlers(cx, called, &mut seen, &mut work);
+        work.extend(cx.new_defs().filter(|d| (cx.p.export(*d).is_some() || cx.p.is_called_by_the_system(*d)) && seen.insert(d.0 as usize)));
         let stated = cx.p.fns.iter_from(cx.old.fns).filter(|(_, s)| s.intrinsic.is_some() && s.has_contracts).map(|(d, _)| *d);
         work.extend(stated.filter(|d| seen.insert(d.0 as usize)));
     }

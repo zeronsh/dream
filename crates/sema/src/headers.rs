@@ -709,6 +709,7 @@ impl Cx<'_> {
             TyKind::Tuple(ts) => ts.iter().any(|t| self.owns(*t, x)),
             TyKind::Adt(..) if self.is_always_copy(t) => false,
             TyKind::Adt(d, ts) => ts.iter().enumerate().any(|(i, t)| self.owns(*t, x) && self.holds_argument(d, i as u32, &mut vec![])),
+            TyKind::Array(_, n) if n.kind() == TyKind::ConstInt(0) => false,
             TyKind::Array(t, _) => self.owns(t, x),
             _ => false,
         }
@@ -726,6 +727,7 @@ impl Cx<'_> {
             TyKind::Param(j, _) => i == j,
             TyKind::Adt(d, ts) => ts.iter().enumerate().any(|(j, t)| self.mentions_held(*t, i, seen) && self.holds_argument(d, j as u32, seen)),
             TyKind::Tuple(ts) => ts.iter().any(|t| self.mentions_held(*t, i, seen)),
+            TyKind::Array(_, n) if n.kind() == TyKind::ConstInt(0) => false,
             TyKind::Array(t, _) | TyKind::Slice(t) | TyKind::View(t) | TyKind::MutRef(t) | TyKind::Ptr(t) => self.mentions_held(t, i, seen),
             _ => t.any(&mut |x| matches!(x.kind(), TyKind::Param(j, _) if i == j)),
         }
