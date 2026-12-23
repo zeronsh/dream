@@ -252,6 +252,18 @@ fn a_place_beside_an_index_is_one_access() {
 }
 
 #[test]
+fn a_size_that_is_known_is_not_compared() {
+    for (op, longest) in [("memcopy v0, v1, v2", 4000), ("memmove v0, v1, v2", 256), ("memset v0, v3, v2", 4000)] {
+        for size in [144, 200, 256, longest] {
+            let text = format!("func @main(v0: ptr, v1: ptr) {{\nb0:\n  v2 = iconst.i64 {size}\n  v3 = iconst.i8 0\n  {op}\n  ret\n}}\n");
+            let all = names("apple-m1", &text);
+            let branches = all.iter().filter(|l| l.starts_with("b.")).count();
+            assert_eq!(branches, if size > 256 { 2 } else { 0 }, "{op} {size}: {all:#?}");
+        }
+    }
+}
+
+#[test]
 fn a_counter_that_only_finds_places_runs_to_zero() {
     let all = names(
         "apple-m1",

@@ -1,5 +1,5 @@
 use super::A64;
-use super::memory::{INLINE_COPY, INLINE_EQ};
+use super::memory::{INLINE_EQ, INLINE_MOVE};
 use super::vector::b1_op;
 use crate::expand::expand_ops;
 use dream_a64::abi::PART;
@@ -27,7 +27,8 @@ pub fn needed(f: &Function, op: &Inst) -> bool {
     use BinOp::*;
     let known = |n: Value, limit: i64| f.as_iconst(n).is_some_and(|k| (0..=limit).contains(&k));
     match *op {
-        Inst::MemCopy(_, _, n, _) | Inst::MemSet(_, _, n, _) | Inst::MemMove(_, _, n, _) => !known(n, INLINE_COPY),
+        Inst::MemCopy(_, _, n, _) | Inst::MemSet(_, _, n, _) => !known(n, i64::MAX),
+        Inst::MemMove(_, _, n, _) => !known(n, INLINE_MOVE),
         Inst::MemEq(_, _, n) => !known(n, INLINE_EQ),
         Inst::MemCmp(_, _, n) => !f.as_iconst(n).is_some_and(|k| matches!(k, 0 | 1 | 2 | 4 | 8)),
         Inst::Bin(o, a, _) => {

@@ -8,7 +8,8 @@ use dream_a64::op::*;
 use dream_cpu::Feature;
 use dream_ir::*;
 
-pub const INLINE_COPY: i64 = 128;
+pub const INLINE_COPY: i64 = 256;
+pub const INLINE_MOVE: i64 = 256;
 pub const INLINE_EQ: i64 = 64;
 pub const LINE: u32 = 64;
 pub const MANY_LINES: u32 = 1 << 15;
