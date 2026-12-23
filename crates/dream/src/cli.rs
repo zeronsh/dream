@@ -216,7 +216,7 @@ const MORE_OPTIONS: &str = "more options:
                     (x86-64-v3 (default), znver3, znver4, znver5, skylake, cascadelake, alderlake, sapphirerapids;
                     on ARM armv8-a (default on Linux), apple-m1 (default on macOS))
   --library-path=DIR   also look for the shared libraries of `foreign` blocks in DIR
-  --rpath=DIR       where the program looks for its shared libraries first when it starts: from `/` or from `$ORIGIN`
+  --rpath=DIR       where the program looks for its shared libraries first when it starts: from `/` or from `$ORIGIN` (`@loader_path` on macOS)
   -j N              use at most N threads
   -g, --no-debug    include or leave out line tables (default: included unless optimizing)
   --strip           leave out the symbol table too

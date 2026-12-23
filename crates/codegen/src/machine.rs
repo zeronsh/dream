@@ -125,6 +125,7 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     const RETURN_ADDRESS: u32;
     const EXCHANGES_VECTORS: bool;
     const MASKS: bool;
+    const SET_ON_ENTRY: RegSet = RegSet(0);
     fn registers(c: Class) -> RegSet {
         [Self::GPRS, Self::VECS, Self::MASK_REGS][c as usize]
     }

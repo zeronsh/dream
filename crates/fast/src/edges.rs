@@ -334,6 +334,10 @@ where
             if m.dst != ON_STACK {
                 continue;
             }
+            if self.packs_args {
+                self.store_packed(m);
+                continue;
+            }
             if m.src != ON_STACK {
                 self.store_slot(m.dst_slot, m.ty, M::Reg::new(m.src));
             } else if m.src_slot >= 0 {
@@ -345,6 +349,7 @@ where
             }
         }
         self.free_slots[M::WIDEST_SLOT].extend(&borrowed[..n]);
+        self.packs_args = false;
     }
 
     pub fn enter_block(&mut self, b: u32) {

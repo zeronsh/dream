@@ -22,7 +22,7 @@ pub fn size(signed: usize) -> usize {
     BLOB_HEADER + DIRECTORY_HEADER + IDENTIFIER.len() + pages(signed) * size_of::<Digest>()
 }
 
-pub fn sign(image: &mut [u8], signed: usize, text_segment: u64, uuid: usize) {
+pub fn sign(image: &mut [u8], signed: usize, text_segment: u64, uuid: usize, is_program: bool) {
     let page = |image: &[u8], i: usize| sha256(&image[i << PAGE_LOG2..signed.min((i + 1) << PAGE_LOG2)]);
     let count = pages(signed);
     let mut digests: Vec<Digest> = par_map(count.div_ceil(PAGES_AT_ONCE), 1, |i| (i * PAGES_AT_ONCE..count.min((i + 1) * PAGES_AT_ONCE)).map(|i| page(image, i)).collect::<Vec<_>>()).concat();
@@ -41,7 +41,7 @@ pub fn sign(image: &mut [u8], signed: usize, text_segment: u64, uuid: usize) {
     out.extend(numbers.map(u32::to_be_bytes).concat());
     out.extend([size_of::<Digest>() as u8, SHA256, 0, PAGE_LOG2 as u8]);
     out.extend([0u32; 4].map(u32::to_be_bytes).concat());
-    out.extend([0, 0, text_segment, MAIN_BINARY].map(u64::to_be_bytes).concat());
+    out.extend([0, 0, text_segment, if is_program { MAIN_BINARY } else { 0 }].map(u64::to_be_bytes).concat());
     assert_eq!(out.len(), BLOB_HEADER + DIRECTORY_HEADER);
     out.extend(IDENTIFIER);
     out.extend(digests.as_flattened());

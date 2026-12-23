@@ -1,4 +1,5 @@
-use crate::abi::{Reg, STACK_PAGE, TRAP};
+use crate::abi::{Reg, STACK_PAGE, THREAD, TRAP};
+use crate::imm;
 use crate::obj::{Code, Label, Reloc, RelocKind, RelocTarget};
 use crate::insts::Encode;
 use crate::op::{self, Access, Cond, Extend, Mem, Width};
@@ -394,6 +395,22 @@ impl Asm {
             Some(l) if l.0 == at => l.1 = span,
             _ => self.lines.push((at, span)),
         }
+    }
+    pub fn find_thread(&mut self) {
+        self.mrs(THREAD, op::TPIDRRO_EL0);
+        self.logic_field(op::AND, Width::X, THREAD, THREAD, imm::logical(!7, 64).unwrap());
+        self.adrp(Reg::X16, RelocTarget::ThreadSlot, 0);
+        self.access_low(op::LDR_X, Reg::X16, Reg::X16, RelocTarget::ThreadSlot, 0);
+        self.load(op::LDR_X, THREAD, Mem::Index(THREAD, Reg::X16, Extend::Uxtx, false));
+    }
+    pub fn take_stack(&mut self, top: Reg) {
+        self.mov_sp(Reg::X16, Reg::SP);
+        self.store(op::STR_X, Reg::X16, Mem::Pre(top, -16));
+        self.mov_sp(Reg::SP, top);
+    }
+    pub fn give_stack_back(&mut self) {
+        self.load(op::LDR_X, Reg::X16, Mem::base(Reg::SP));
+        self.mov_sp(Reg::SP, Reg::X16);
     }
     pub fn probe_stack(&mut self, size: u32) {
         let pages = size / STACK_PAGE;

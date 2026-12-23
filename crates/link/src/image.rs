@@ -4,7 +4,7 @@ use crate::{LinkError, Options, Program, STACK_NEED_PREFIX, archive, debug, elf,
 use dream_base::par::par_for;
 use dream_base::{BitSet, FxHashMap, SourceMap};
 use dream_ir::{FuncId, Global, GlobalId, Sym};
-use dream_obj::{EXTERN_PREFIX, Form, Os, Reloc, RelocKind, RelocTarget};
+use dream_obj::{EXTERN_PREFIX, Form, Os, Reloc, RelocTarget};
 use std::ops::Range;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -184,6 +184,7 @@ pub fn text_alignment(live: &Reachable, pieces: &Pieces) -> u32 {
 fn place_globals(p: &Program<'_>, order: &[GlobalId], readonly_start: u64, readonly_home: impl Fn(&Global) -> Home) -> Result<Globals, LinkError> {
     let mut sizes = [0; 4];
     sizes[Home::Readonly as usize] = readonly_start;
+    sizes[Home::Writable as usize] = start::slot_in_data(p.target);
     sizes[Home::Zeroed as usize] = start::thread_block_size(p.target) + SIGNAL_STACK_SIZE;
     let mut g = Globals { homes: Vec::with_capacity(order.len()), sizes };
     for &id in order {
@@ -251,10 +252,10 @@ fn relocate(bytes: &mut [u8], address: u64, relocs: &[Reloc], code: u64, rodata:
     let mut fits = true;
     for r in relocs {
         let target = match r.target {
-            _ if r.kind == RelocKind::ThreadSlot => addresses.thread_slot,
             RelocTarget::Sym(s) => addresses.of(s),
             RelocTarget::Rodata(o) => rodata + o as u64,
             RelocTarget::Code(o) => code + o as u64,
+            RelocTarget::ThreadSlot => addresses.thread_slot,
         };
         let value = target as i64 + r.addend;
         let at = r.offset as usize;

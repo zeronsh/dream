@@ -183,6 +183,7 @@ impl Machine for A64 {
     const RETURN_ADDRESS: u32 = 0;
     const EXCHANGES_VECTORS: bool = true;
     const MASKS: bool = false;
+    const SET_ON_ENTRY: RegSet = RegSet(1 << abi::THREAD.0);
     fn expand(f: &Function, cpu: &Cpu) -> Option<Function> {
         expand::expand(f, cpu)
     }
@@ -243,6 +244,9 @@ impl Machine for A64 {
     }
     fn clobbered_by(_: Conv) -> RegSet {
         Self::CALLER_SAVED
+    }
+    fn also_saved(conv: Conv) -> RegSet {
+        RegSet((abi::is_entered_by_c(conv) as u64) << abi::THREAD.0)
     }
     fn reads_flags(i: &MInst) -> bool {
         match i.op {

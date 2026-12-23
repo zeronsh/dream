@@ -1,3 +1,5 @@
+use crate::dylib;
+use crate::stubs::Stubs;
 use dream_base::FxHashMap;
 
 const PT_LOAD: u32 = 1;
@@ -8,6 +10,7 @@ const SHARED_OBJECT: u16 = 3;
 const X86_64: u16 = 62;
 const HIDDEN: u16 = 0x8000;
 const FIRST_NAMED_VERSION: u16 = 2;
+const ANY_VERSION: u32 = 1 << 16;
 
 const DT_HASH: u64 = 4;
 const DT_STRTAB: u64 = 5;
@@ -25,11 +28,23 @@ pub enum SymbolKind {
 }
 
 #[derive(Clone, Debug, Default)]
+pub enum Symbols {
+    #[default]
+    Unknown,
+    Table(FxHashMap<Box<str>, (SymbolKind, u16)>),
+    Stubs(Stubs),
+    Asked(usize, fn(usize, &str) -> bool),
+}
+
+#[derive(Clone, Debug, Default)]
 pub struct SharedLibrary {
     pub name: String,
     pub file: String,
-    symbols: Option<FxHashMap<Box<str>, (SymbolKind, u16)>>,
-    versions: Vec<(u16, String)>,
+    pub(crate) symbols: Symbols,
+    pub(crate) versions: Vec<(u16, String)>,
+    pub(crate) current: [u32; 2],
+    pub reexported: Vec<String>,
+    pub also: Vec<SharedLibrary>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -89,10 +104,20 @@ fn count_of_symbols(image: &Image<'_>, hash: Option<usize>, gnu: Option<usize>) 
 
 impl SharedLibrary {
     pub fn unchecked(name: &str, file: &str) -> SharedLibrary {
-        SharedLibrary { name: name.into(), file: file.into(), ..Default::default() }
+        SharedLibrary { name: name.into(), file: file.into(), current: [ANY_VERSION; 2], ..Default::default() }
+    }
+    pub fn asked(name: &str, file: &str, handle: usize, has: fn(usize, &str) -> bool) -> SharedLibrary {
+        SharedLibrary { symbols: Symbols::Asked(handle, has), ..SharedLibrary::unchecked(name, file) }
+    }
+    pub fn of_stubs(name: &str, text: String) -> Option<SharedLibrary> {
+        let s = Stubs::read(text)?;
+        Some(SharedLibrary { file: s.install_name.clone(), current: s.versions, reexported: s.reexported.clone(), symbols: Symbols::Stubs(s), ..SharedLibrary::unchecked(name, "") })
     }
 
     pub fn read(name: &str, file: &str, bytes: &[u8]) -> Option<SharedLibrary> {
+        if !bytes.starts_with(b"\x7fELF") {
+            return dylib::read(name, file, bytes);
+        }
         let mut image = Image { bytes, segments: vec![] };
         if !bytes.starts_with(&[0x7f, b'E', b'L', b'F', 2, 1]) || image.u16(16)? != SHARED_OBJECT || image.u16(18)? != X86_64 {
             return None;
@@ -156,18 +181,39 @@ impl SharedLibrary {
             }
         }
         let own = entries.get(&DT_SONAME).and_then(|o| text(*o));
-        Some(SharedLibrary { name: name.into(), file: own.unwrap_or(file).into(), symbols: Some(known), versions })
+        Some(SharedLibrary { name: name.into(), file: own.unwrap_or(file).into(), symbols: Symbols::Table(known), versions, ..Default::default() })
     }
 
     pub fn is_checked(&self) -> bool {
-        self.symbols.is_some()
+        !matches!(self.symbols, Symbols::Unknown)
+    }
+    pub fn named(self, name: &str) -> SharedLibrary {
+        SharedLibrary { name: name.into(), ..self }
+    }
+    pub fn knows_all(&self) -> bool {
+        matches!(self.symbols, Symbols::Stubs(_))
     }
     pub fn find(&self, symbol: &str) -> Option<Found<'_>> {
-        let Some(symbols) = &self.symbols else { return Some(Found { kind: SymbolKind::Function, version: None }) };
-        let (kind, version) = symbols.get(symbol)?;
-        Some(Found { kind: *kind, version: self.versions.iter().find(|v| v.0 == *version).map(|v| &*v.1) })
+        let is_there = match &self.symbols {
+            Symbols::Unknown => true,
+            Symbols::Asked(handle, has) => has(*handle, symbol),
+            Symbols::Stubs(s) => s.has(symbol),
+            Symbols::Table(symbols) => {
+                if let Some((kind, version)) = symbols.get(symbol) {
+                    return Some(Found { kind: *kind, version: self.versions.iter().find(|v| v.0 == *version).map(|v| &*v.1) });
+                }
+                false
+            }
+        };
+        if is_there { Some(Found { kind: SymbolKind::Function, version: None }) } else { self.also.iter().find_map(|l| l.find(symbol)) }
     }
     pub fn functions(&self) -> impl Iterator<Item = &str> {
-        self.symbols.iter().flatten().filter(|s| s.1.0 == SymbolKind::Function).map(|s| &**s.0)
+        let (table, stubs) = match &self.symbols {
+            Symbols::Table(t) => (Some(t), None),
+            Symbols::Stubs(s) => (None, Some(s)),
+            _ => (None, None),
+        };
+        let of_table = table.into_iter().flatten().filter(|s| s.1.0 == SymbolKind::Function).map(|s| &**s.0);
+        of_table.chain(stubs.into_iter().flat_map(Stubs::functions))
     }
 }

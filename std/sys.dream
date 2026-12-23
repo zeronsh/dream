@@ -2114,8 +2114,15 @@ test "events are waited for with any limit" {
 }
 
 @internal
-pub fn counter() -> isize {
-    syscall(290, 0, 0x80800, 0, 0, 0, 0)
+pub fn counter() -> (isize, isize) {
+    if on_macos() {
+        var ends = [0i32; 2]
+        let result = open_pipe(addr_of_mut(mut ends).cast<i32>())
+        (if result < 0 { result } else { ends[0] as isize }, ends[1] as isize)
+    } else {
+        let one = syscall(290, 0, 0x80800, 0, 0, 0, 0)
+        (one, one)
+    }
 }
 
 @internal

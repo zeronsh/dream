@@ -6,7 +6,7 @@ use crate::process;
 use crate::timing::Timings;
 use dream_base::SourceMap;
 use dream_ir::Module;
-use dream_obj::{Arch, Form, Os, Target};
+use dream_obj::{Arch, Form, Target};
 use dream_opt::Kept;
 use dream_link::{Pieces, Program};
 use dream_store::Store;
@@ -17,8 +17,13 @@ pub fn check_target(o: &Options) -> Result<(), String> {
     let target = o.target;
     let runs = matches!(o.command, Command::Run | Command::Test | Command::Bench) && !o.no_run || o.run;
     if let Some(file) = o.output.as_deref().filter(|f| is_library(f)) {
-        if target.os != Os::Linux || target.arch != Arch::X64 {
-            return Err(format!("libraries are only made for {} yet", Target::X64_LINUX));
+        let known: &[&str] = match target.with(Form::Static) {
+            Target::X64_LINUX => &["so", "a"],
+            Target::A64_MACOS => &["dylib", "so", "a"],
+            _ => &[],
+        };
+        if !file.extension().is_some_and(|e| known.iter().any(|k| e == *k)) {
+            return Err(format!("this compiler does not make such a library for {target}: {}", file.display()));
         }
         if o.engine == Engine::Interpreter || runs {
             return Err(format!("{} is a library, and only `dream build` makes one", file.display()));

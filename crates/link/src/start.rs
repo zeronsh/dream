@@ -7,6 +7,8 @@ static X86_64_HOSTED: &[u8] = include_bytes!("start/x86_64_hosted.bin");
 static X86_64_LIBRARY: &[u8] = include_bytes!("start/x86_64_library.bin");
 static X86_64_WINDOWS: &[u8] = include_bytes!("start/x86_64_windows.bin");
 static AARCH64: &[u8] = include_bytes!("start/aarch64.bin");
+static AARCH64_HOSTED: &[u8] = include_bytes!("start/aarch64_hosted.bin");
+static AARCH64_LIBRARY: &[u8] = include_bytes!("start/aarch64_library.bin");
 
 const SCRATCH_SIZE: u64 = 64 << 30;
 pub const THREAD_BLOCK_SIZE: u64 = dream_ir::THREAD_BLOCK_WORDS as u64 * 8;
@@ -14,6 +16,8 @@ pub const HOSTED_THREAD_BLOCK_SIZE: u64 = 256;
 pub const SIGNAL_STACK_SIZE: u64 = 0x10000;
 pub const IMPORTS_ON_WINDOWS: [&str; 7] = ["VirtualAlloc", "VirtualQuery", "AddVectoredExceptionHandler", "SetThreadStackGuarantee", "GetStdHandle", "WriteFile", "TerminateProcess"];
 pub const IMPORTS: [&str; 7] = ["mmap", "mprotect", "getrlimit", "sigaltstack", "sigaction", "write", "_exit"];
+const IMPORTS_BESIDE_C: [&str; 11] = ["mmap", "mprotect", "getrlimit", "sigaltstack", "sigaction", "write", "_exit", "pthread_key_create", "pthread_setspecific", "pthread_key_delete", "abort"];
+pub const SLOT_ALWAYS_EMPTY: u64 = 48;
 
 const NEEDS_SIZE: usize = 384;
 const X86_64_PARAMS: usize = 32 + NEEDS_SIZE;
@@ -21,6 +25,7 @@ const X86_64_HOSTED_PARAMS: usize = X86_64_PARAMS + 8;
 pub const X86_64_LIBRARY_PARAMS: usize = 24 + NEEDS_SIZE;
 const X86_64_WINDOWS_PARAMS: usize = 32 + NEEDS_SIZE;
 const AARCH64_PARAMS: usize = 40 + 96;
+const THREAD_SLOT_PARAM: usize = 8;
 const SAVED_REGISTERS: u8 = 6;
 const YMM_SAVED: u8 = 2;
 const ZMM_SAVED: u8 = 7;
@@ -31,6 +36,7 @@ pub const LEAVE_ON_ARM: u64 = 1220;
 pub const CALL_WRITE_ON_ARM: u64 = 5;
 
 pub const ATTACH_IN_HOSTED: u64 = 0x2d9;
+pub const ATTACH_IN_HOSTED_ON_ARM: u64 = 696;
 pub const SLOTS_IN_LIBRARY: [u64; 3] = [0x153, 0x1f7, 0x36f];
 
 pub fn thread_block_size(target: Target) -> u64 {
@@ -38,7 +44,22 @@ pub fn thread_block_size(target: Target) -> u64 {
 }
 
 pub fn attach(target: Target) -> u64 {
-    if target.form == Form::Hosted { ATTACH_IN_HOSTED } else { 0 }
+    match (target.form, target.arch) {
+        (Form::Hosted, Arch::X64) => ATTACH_IN_HOSTED,
+        (Form::Hosted, Arch::A64) => ATTACH_IN_HOSTED_ON_ARM,
+        _ => 0,
+    }
+}
+
+pub fn params_on_arm() -> usize {
+    AARCH64_PARAMS + THREAD_SLOT_PARAM
+}
+
+pub fn imports(target: Target) -> &'static [&'static str] {
+    if target.form == Form::Static { &IMPORTS } else { &IMPORTS_BESIDE_C }
+}
+pub fn slot_in_data(target: Target) -> u64 {
+    if target.os == Os::MacOs && target.form != Form::Static { 8 } else { 0 }
 }
 
 pub struct Places {
@@ -56,7 +77,7 @@ pub fn code(target: Target) -> &'static [u8] {
     match target.arch {
         Arch::X64 if target.os == Os::Windows => X86_64_WINDOWS,
         Arch::X64 => [X86_64, X86_64_HOSTED, X86_64_LIBRARY][target.form as usize],
-        Arch::A64 => AARCH64,
+        Arch::A64 => [AARCH64, AARCH64_HOSTED, AARCH64_LIBRARY][target.form as usize],
     }
 }
 
@@ -106,6 +127,10 @@ pub fn put(target: Target, p: &Places, options: &Options, out: &mut [u8]) {
             params.extend(needs(target.arch, options));
             assert!(params.len() <= AARCH64_PARAMS);
             params.resize(AARCH64_PARAMS, 0);
+            if target.form != Form::Static {
+                params.extend((from_text(p.thread_slot) as i64).to_le_bytes());
+                assert_eq!(params.len(), AARCH64_PARAMS + THREAD_SLOT_PARAM);
+            }
             params
         }
     };
@@ -147,7 +172,7 @@ mod tests {
     #[cfg(target_arch = "x86_64")]
     std::arch::global_asm!(concat!(".set FORM, 0\n", include_str!("start/x86_64_common.s"), include_str!("start/x86_64.s")), options(raw));
     #[cfg(target_arch = "aarch64")]
-    std::arch::global_asm!(include_str!("start/aarch64.s"), options(raw));
+    std::arch::global_asm!(concat!(".set FORM, 0\n", include_str!("start/aarch64.s")), options(raw));
 
     #[cfg(target_arch = "x86_64")]
     fn assembled() -> (&'static [u8], usize) {

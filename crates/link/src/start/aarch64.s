@@ -20,6 +20,10 @@ dream_start_begin:
 .set CALL_SIGACTION, 4
 .set CALL_WRITE, 5
 .set CALL_EXIT, 6
+.set CALL_KEY_CREATE, 7
+.set CALL_SET_SPECIFIC, 8
+.set CALL_KEY_DELETE, 9
+.set CALL_ABORT, 10
 
 .set WORD_SCRATCH, 8
 .set WORD_SCRATCH_LIMIT, 16
@@ -30,12 +34,18 @@ dream_start_begin:
 .set WORD_SCRATCH_START, 88
 .set WORD_OTHER_SCRATCH_START, 96
 .set WORD_THREAD_STARTER, 104
+.set SLOT_ALWAYS_EMPTY, 48
+.set HANDLERS_SET, 8
+.set OLD_HANDLER, 16
 
 .set SAVED_X27, 216
 .set SAVED_SP, 248
 .set SAVED_PC, 256
 
 Lstart:
+.if FORM == 2
+    b Lattach
+.else
     adr x25, Lstart
     adr x26, Lparams
     ldr w24, [x26, #MACOS]
@@ -46,6 +56,10 @@ Lstart:
     ldrsw x27, [x26, #THREAD_BLOCK]
     add x27, x25, x27
     str x27, [x27]
+.if FORM == 1
+    mov x0, x27
+    bl Lset_thread
+.endif
     cbnz w24, Lcpu_is_sufficient
 
     ldr x9, [x19]
@@ -229,6 +243,97 @@ Lsignals_handled:
     mov x30, #0
     blr x9
     brk #0xd004
+.endif
+
+.if FORM != 0
+Lattach:
+    stp x29, x30, [sp, #-32]!
+    stp x19, x20, [sp, #16]
+    mov x29, sp
+    mov x19, x0
+    bl Lset_thread
+    mov w20, #1
+    cbz x19, Lattached
+    adr x9, Lin_pthread
+    str x9, [x19, #WORD_THREAD_STARTER]
+    adr x10, Lstart
+    adr x9, Lparams
+    ldrsw x9, [x9, #THREAD_BLOCK]
+    add x10, x10, x9
+.if FORM == 1
+    ldr x9, [x10, #WORD_ENTRY_STACK]
+    str x9, [x19, #WORD_ENTRY_STACK]
+.else
+    add x9, x10, #HANDLERS_SET
+    swpal x20, x20, [x9]
+    cbnz x20, Lattached
+    adr x9, Lon_signal
+    mov x10, #0x41
+    lsl x10, x10, #32
+    stp x9, x10, [sp, #-16]!
+    mov w0, #5
+    mov x1, sp
+    adr x2, Lstart
+    adr x9, Lparams
+    ldrsw x9, [x9, #THREAD_BLOCK]
+    add x2, x2, x9
+    add x2, x2, #OLD_HANDLER
+    mov w9, #CALL_SIGACTION
+    bl Lsystem
+    add sp, sp, #16
+.endif
+Lattached:
+    mov w0, w20
+    ldp x19, x20, [sp, #16]
+    ldp x29, x30, [sp], #32
+    ret
+
+Lset_thread:
+    stp x29, x30, [sp, #-48]!
+    stp x19, x20, [sp, #16]
+    mov x29, sp
+    mov x19, x0
+    adr x20, Lstart
+    adr x9, Lthread_slot
+    ldrsw x9, [x9]
+    add x20, x20, x9
+Lread_key:
+    ldar x0, [x20]
+    cmp x0, #SLOT_ALWAYS_EMPTY
+    b.ne Lkey_is_known
+    add x0, sp, #32
+    mov x1, #0
+    mov w9, #CALL_KEY_CREATE
+    bl Lsystem
+    cbnz w0, Lno_key
+    ldr x0, [sp, #32]
+    lsl x9, x0, #3
+    mov x10, #SLOT_ALWAYS_EMPTY
+    casal x10, x9, [x20]
+    cmp x10, #SLOT_ALWAYS_EMPTY
+    b.eq Lread_key
+    mov w9, #CALL_KEY_DELETE
+    bl Lsystem
+    b Lread_key
+Lkey_is_known:
+    lsr x0, x0, #3
+    mov x1, x19
+    mov w9, #CALL_SET_SPECIFIC
+    bl Lsystem
+    cbnz w0, Lno_key
+    mrs x9, tpidrro_el0
+    and x9, x9, #0xfffffffffffffff8
+    ldr x10, [x20]
+    ldr x9, [x9, x10]
+    cmp x9, x19
+    b.ne Lno_key
+    mov x27, x19
+    ldp x19, x20, [sp, #16]
+    ldp x29, x30, [sp], #48
+    ret
+Lno_key:
+    brk #0xd004
+.endif
 
 Lsystem:
     adr x16, Lparams
@@ -249,7 +354,14 @@ Lin_pthread:
     stp x29, x30, [sp, #-32]!
     stp x27, x28, [sp, #16]
     mov x29, sp
+.if FORM == 0
     ldr x27, [x0]
+.else
+    mov x28, x0
+    ldr x0, [x0]
+    bl Lset_thread
+    mov x0, x28
+.endif
     ldp x9, x0, [x0, #8]
     mov x28, #0
     blr x9
@@ -279,6 +391,17 @@ Lin_clone:
     brk #0xd004
 
 Lon_signal:
+.if FORM == 2
+    stp x29, x30, [sp, #-128]!
+    stp x19, x20, [sp, #16]
+    stp x21, x22, [sp, #32]
+    stp x23, x24, [sp, #48]
+    stp x25, x26, [sp, #64]
+    stp x27, x28, [sp, #80]
+    stp x0, x1, [sp, #96]
+    str x2, [sp, #112]
+    mov x29, sp
+.endif
     mov w19, w0
     adr x25, Lstart
     adr x26, Lparams
@@ -289,7 +412,16 @@ Lon_signal:
     ldr x21, [x2, #48]
     ldr x20, [x21], #16
 Lcontext_found:
+.if FORM == 0
     ldr x27, [x21, #SAVED_X27]
+.else
+    adr x9, Lthread_slot
+    ldrsw x9, [x9]
+    ldr x9, [x25, x9]
+    mrs x27, tpidrro_el0
+    and x27, x27, #0xfffffffffffffff8
+    ldr x27, [x27, x9]
+.endif
     ldr x23, [x21, #SAVED_SP]
     ldr x22, [x21, #SAVED_PC]
     sub sp, sp, #0x2000
@@ -297,7 +429,9 @@ Lcontext_found:
     sub x10, x22, x25
     ldr w9, [x26, #TEXT_SIZE]
     cmp x10, x9
+.if FORM == 0
     csel x27, x27, xzr, lo
+.endif
     b.hs Lnot_a_known_trap
     ldrsw x1, [x26, #TRAP_TABLE]
     add x1, x25, x1
@@ -328,9 +462,15 @@ Ltrap_entry:
     b.ne Lnext_entry
 
     mov w11, w0
+.if FORM != 0
+    cbz x27, Lreason_missing
+.endif
     ldr x9, [x27, #WORD_PENDING]
     cmp x9, #1
     b.eq Lreason_written
+.if FORM != 0
+Lreason_missing:
+.endif
     adr x1, Lpanic
     bl Lput_text
     adr x1, Lreasons
@@ -384,12 +524,41 @@ Lno_pending_output:
     mov w9, #CALL_WRITE
     bl Lsystem
 Lleave:
+.if FORM == 2
+    mov w9, #CALL_ABORT
+.else
     mov w0, w19
     mov w9, #CALL_EXIT
+.endif
     bl Lsystem
     brk #0xd004
 
 Lnot_a_known_trap:
+.if FORM == 2
+    mov sp, x29
+    ldrsw x9, [x26, #THREAD_BLOCK]
+    add x9, x25, x9
+    ldr x16, [x9, #OLD_HANDLER]
+    cmp x16, #1
+    b.hi Lhandler_known
+    ldr w0, [sp, #96]
+    add x1, x9, #OLD_HANDLER
+    mov x2, #0
+    mov w9, #CALL_SIGACTION
+    bl Lsystem
+    mov x16, #0
+Lhandler_known:
+    ldp x0, x1, [sp, #96]
+    ldr x2, [sp, #112]
+    ldp x19, x20, [sp, #16]
+    ldp x21, x22, [sp, #32]
+    ldp x23, x24, [sp, #48]
+    ldp x25, x26, [sp, #64]
+    ldp x27, x28, [sp, #80]
+    ldp x29, x30, [sp], #128
+    cbz x16, Lreturn
+    br x16
+.else
     cmp w19, #11
     b.eq Lmemory_fault
     mov w9, #10
@@ -444,6 +613,7 @@ Lnot_stack_overflow:
     bl Lput_hex
     add w19, w19, #128
     b Lfinish
+.endif
 
 Lread_varint:
     mov w0, #0
@@ -564,6 +734,10 @@ Lparams:
     .quad 0
 Lneeds:
     .zero 96
+.if FORM != 0
+Lthread_slot:
+    .quad 0
+.endif
 Lend:
 .p2align 3
 .globl _dream_start_sizes
@@ -574,3 +748,6 @@ dream_start_sizes:
     .long Lend - Lparams
     .long Lsystem - Lstart
     .long Lleave - Lstart
+.if FORM != 0
+    .long Lattach - Lstart
+.endif

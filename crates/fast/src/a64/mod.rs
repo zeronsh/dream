@@ -5,7 +5,7 @@ mod vector;
 
 use crate::Compiler;
 use crate::analyze::*;
-use crate::edges::Jump;
+use crate::edges::{Jump, Move};
 use crate::machine::*;
 use crate::regs::*;
 use dream_a64::abi::{self, Assigner, CTX, SAVED_PAIRS, THREAD};
@@ -256,8 +256,11 @@ fn slot_bytes(ty: Type) -> u32 {
 }
 
 impl Compiler64<'_> {
+    fn is_entered_by_c(&self) -> bool {
+        abi::is_entered_by_c(self.f.sig.conv)
+    }
     fn pairs(&self) -> impl DoubleEndedIterator<Item = usize> + Clone + use<> {
-        let used = self.used & A64::CALLEE;
+        let used = self.used & A64::CALLEE | if self.is_entered_by_c() { bit(THREAD) } else { 0 };
         (0..SAVED_PAIRS.len()).filter(move |k| {
             let (a, b) = SAVED_PAIRS[*k];
             used & (bit(a) | bit(b)) != 0
@@ -268,8 +271,14 @@ impl Compiler64<'_> {
             if self.frame_bytes != 0 {
                 self.move_sp(ADD, Reg::SP, self.frame_bytes as u32);
             }
-            return;
+        } else {
+            self.leave_record();
         }
+        if self.f.attrs.own_stack {
+            self.a.give_stack_back();
+        }
+    }
+    fn leave_record(&mut self) {
         let pairs = self.pairs();
         if self.frame_bytes + self.realign != 0 {
             self.a.alu_imm12(SUB, Width::X, Reg::SP, Reg::FP, pairs.clone().count() as u32 * 16);
@@ -319,8 +328,12 @@ impl Compiler64<'_> {
     #[inline]
     fn slot_at(&mut self, form: Access, slot: i32) -> At {
         let (base, off) = if slot >= INCOMING { (Reg::FP, slot - INCOMING + 16) } else { (Reg::SP, slot) };
-        if form.scaled(off as i64) {
+        if form.scaled(off as i64) || (-256..256).contains(&off) {
             return At::Off(base, off);
+        }
+        if off & ((1 << form.log2()) - 1) != 0 {
+            self.add_far(FAR, base, off as i64, FAR);
+            return At::base(FAR);
         }
         self.add_far(FAR, base, off as i64 & !0xfff, FAR);
         At::Off(FAR, off & 0xfff)
@@ -388,7 +401,7 @@ impl Frames<A64> for Compiler64<'_> {
             || self.realign != 0
             || self.incoming_bytes != 0
             || size > LARGEST_FRAMELESS;
-        let restores = framed || size != 0;
+        let restores = framed || size != 0 || self.f.attrs.own_stack;
         if self.shares_epilogue || self.returns_at_end {
             let at = self.a.pos();
             self.leave_frame(framed);
@@ -429,8 +442,12 @@ impl Frames<A64> for Compiler64<'_> {
         }
         self.a.room(2 * PROLOGUE_ROOM);
         let end = self.a.buf.len();
+        let relocs = self.a.relocs.len();
         let count = pairs.clone().count() as i32;
         let mut unwind = if framed { abi::UNWIND_FRAME } else { abi::UNWIND_FRAMELESS | (size as u32 / 16) << 12 };
+        if self.f.attrs.own_stack {
+            self.a.take_stack(Reg::X1);
+        }
         if framed {
             self.a.pair(STP_X, Reg::FP, Reg::LR, At::Pre(Reg::SP, -16));
             self.a.mov_sp(Reg::FP, Reg::SP);
@@ -449,10 +466,14 @@ impl Frames<A64> for Compiler64<'_> {
             self.add_far(FAR, Reg::SP, self.realign as i64, TEMP);
             self.a.logic_field(AND, Width::X, Reg::SP, FAR, imm::logical(-(self.realign as i64) as u64, 64).unwrap());
         }
+        if self.is_entered_by_c() {
+            self.a.find_thread();
+        }
         let n = self.a.buf.len() - end;
         assert!(n <= PROLOGUE_ROOM);
         let skip = PROLOGUE_ROOM - n;
         self.a.buf.copy_within(end.., skip);
+        self.a.relocs[relocs..].iter_mut().for_each(|r| r.offset -= 4 * (end - skip) as u32);
         self.a.buf.truncate(end);
         let above = if framed { 16 + count * 16 } else { 0 };
         Frame {
@@ -476,6 +497,18 @@ impl Frames<A64> for Compiler64<'_> {
         let form = store_form(r.is_vec(), slot_bytes(ty));
         let m = self.slot_at(form, slot);
         self.a.store(form, r, m);
+    }
+    fn store_packed(&mut self, m: &Move) {
+        let r = if m.src != ON_STACK {
+            Reg(m.src)
+        } else {
+            let t = if m.ty.is_gpr() { TEMP } else { V31 };
+            if m.src_slot >= 0 { self.load_slot(t, m.ty, m.src_slot) } else { self.materialize(Value(m.val), t) }
+            t
+        };
+        let form = store_form(!m.ty.is_gpr(), m.ty.bytes());
+        let at = self.slot_at(form, m.dst_slot);
+        self.a.store(form, r, at);
     }
     fn store_remat(&mut self, slot: i32, v: Value) {
         let i = *self.inf(v);

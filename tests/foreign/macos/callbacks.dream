@@ -1,0 +1,51 @@
+@trusted
+
+use std.c.{CStr, Foreign}
+use std.intrinsics.{addr_of_mut, slice_ptr}
+
+foreign "c" {
+    fn qsort(
+        mut base: [i32],
+        count: usize,
+        size: usize,
+        compare: foreign fn(ptr<i32>, ptr<i32>) -> i32
+    )
+    fn qsort_r(
+        mut base: [i32],
+        count: usize,
+        size: usize,
+        user,
+        compare: fn(user, view i32, view i32) -> i32
+    )
+}
+
+foreign fn compare(a: ptr<i32>, b: ptr<i32>) -> i32 {
+    a.load() - b.load()
+}
+
+foreign fn backwards(a: view i32, b: view i32) -> i32
+    needs Out
+{
+    Out.println("{a} {b}")
+    b - a
+}
+
+fn main()
+    needs Out, Foreign, Alloc
+{
+    var list = [5, 3, 9, 1, 7]
+    qsort(mut list, list.len, 4, compare)
+    Out.println("{list:?}")
+    qsort(mut list, 3, 4, backwards)
+    Out.println("{list:?}")
+    var steps = 0
+    let sign = -1
+    qsort_r(mut list, list.len, 4, |a, b| {
+        steps += 1
+        sign * (a - b)
+    })
+    Out.println("{list:?} {steps > 3}")
+    let f: foreign fn(ptr<i32>, ptr<i32>) -> i32 = compare
+    var (x, y) = (3, 5)
+    Out.println("{f(addr_of_mut(mut x), addr_of_mut(mut y))}")
+}

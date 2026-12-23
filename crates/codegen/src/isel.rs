@@ -65,7 +65,7 @@ pub trait Select<M: Machine> {
     fn switch_key(&mut self, v: Value, size: u8, x: VReg);
     fn is_clean(&self, v: Value, size: u8) -> bool;
     fn less(&mut self, size: u8, clean: bool, d: VReg, x: VReg, lo: i64);
-    fn store_out(&mut self, v: VReg, at: u32);
+    fn store_out(&mut self, v: VReg, at: u32, packed: Option<Type>);
     fn callee(&mut self, v: Value, in_memory: bool) -> Src;
     fn load_callee(&mut self, d: VReg, am: Am);
 }
@@ -1022,7 +1022,7 @@ where
         self.push(MInst { sub: mode, ..MInst::new(M::Op::RET, 8) }, &[], &uses);
     }
 
-    fn call_uses(&mut self, callee: Callee, args: List<Value>) -> (Vec<Opnd>, MInst<M>, Option<Src>, Vec<(VReg, u32)>, u32) {
+    fn call_uses(&mut self, callee: Callee, args: List<Value>) -> (Vec<Opnd>, MInst<M>, Option<Src>, Vec<(VReg, u32, Option<Type>)>, u32) {
         let f = self.f;
         let sig = self.m.callee_sig(callee);
         let asg = M::args(sig.conv, &sig.params);
@@ -1033,7 +1033,7 @@ where
             let x = self.reg(v);
             match *p {
                 Place::Reg(r) => uses.push(Opnd::fixed(x, r)),
-                Place::Stack(o) => stack.push((x, o)),
+                Place::Stack(o) => stack.push((x, o, (sig.conv == Conv::Apple).then(|| self.ty(v)))),
             }
         }
         let clobbers = match callee {
@@ -1052,9 +1052,9 @@ where
     fn is_import(&self, f: FuncId) -> bool {
         self.cx.target.calls_through_slots() && self.m.decls[f].name.starts_with(dream_obj::EXTERN_PREFIX)
     }
-    fn store_args(&mut self, stack: &[(VReg, u32)]) {
-        for &(v, o) in stack {
-            self.store_out(v, o);
+    fn store_args(&mut self, stack: &[(VReg, u32, Option<Type>)]) {
+        for &(v, o, packed) in stack {
+            self.store_out(v, o, packed);
         }
     }
     pub fn call(&mut self, callee: Callee, args: List<Value>, defs: &[Opnd]) {

@@ -1,6 +1,7 @@
 import concurrent.futures
 import os
 import pathlib
+import platform
 import random
 import shutil
 import subprocess
@@ -9,6 +10,10 @@ import sys
 DREAM = os.environ.get("DREAM") or sys.exit("DREAM must name the compiler")
 KEEP = pathlib.Path(os.environ.get("DREAM_FUZZ_KEEP") or sys.exit("DREAM_FUZZ_KEEP must name a directory for the programs"))
 SIGNATURES = 150
+ARM = platform.machine() == "arm64"
+SHARED = "dylib" if ARM else "so"
+HERE = "@loader_path" if ARM else "$ORIGIN"
+COMPILERS = ["clang"] if ARM else ["gcc", "clang"]
 INTS = {"i8": ("int8_t", 8, True), "i16": ("int16_t", 16, True), "i32": ("int32_t", 32, True), "i64": ("int64_t", 64, True), "isize": ("ptrdiff_t", 64, True), "u8": ("uint8_t", 8, False), "u16": ("uint16_t", 16, False), "u32": ("uint32_t", 32, False), "u64": ("uint64_t", 64, False), "usize": ("size_t", 64, False)}
 SAVED = ["rbx", "rbp", "r12", "r13", "r14", "r15"]
 
@@ -284,7 +289,7 @@ class Batch:
         self.wide = r.random() < 0.15
         self.library = r.random() < 0.4
         self.optimized = r.random() < 0.6
-        self.compiler = r.choice(["gcc", "clang"])
+        self.compiler = r.choice(COMPILERS)
         self.c_level = r.choice(["-O0", "-O2", "-O2"])
         self.lets, self.names = [], 0
         self.scalars = [Int(n) for n in INTS] + [Float(32), Float(64), Float(32), Float(64), Bool(), Pointer(False), Pointer(True)]
@@ -316,14 +321,14 @@ class Batch:
                 t = r.choice(self.vectors[:4])
             elif kind == 6:
                 t = r.choice(self.numbers)
-            if union and (t.align > 16 or most > 16 and has_vector(t) or isinstance(t, Bool) or isinstance(t, Array) and isinstance(t.of, Bool)):
+            if union and (not ARM and (t.align > 16 or most > 16 and has_vector(t)) or isinstance(t, Bool) or isinstance(t, Array) and isinstance(t.of, Bool)):
                 continue
             if at + t.size > most:
                 continue
             at += t.size
             fields.append((f"f{k}", t))
         fields = fields or [("f", r.choice([Int("i32"), Float(32), Int("u8")]))]
-        if union and clang_loses_half(fields):
+        if union and not ARM and clang_loses_half(fields):
             fields = fields[:1]
         return Struct(name, fields, packed and not union, r.choice([1] * 18 + [16, 16 if union else 32]), union)
 
@@ -333,7 +338,7 @@ class Batch:
         if kind < 7:
             return r.choice(self.structs)
         if kind == 7:
-            return r.choice(self.vectors[:4] if result else self.vectors)
+            return r.choice(self.vectors[:4] if result and not ARM else self.vectors)
         if kind == 8:
             return r.choice(self.numbers)
         if kind == 9:
@@ -346,7 +351,7 @@ class Batch:
         ret = None if r.random() < 0.1 else self.ty(True)
         args = [self.ty() for _ in range(count)]
         regs = 0
-        for i, t in enumerate(args):
+        for i, t in enumerate(args if not ARM else []):
             if isinstance(t, Struct) and t.align > 16:
                 args[i] = Float(32)
             if isinstance(t, Vector) and t.size == 32:
@@ -366,7 +371,7 @@ class Batch:
         for i in range(SIGNATURES):
             args, ret = self.signature()
             values, result = [t.value(r) for t in args], ret and ret.value(r)
-            variadic = r.random() < 0.15 and args and not any(isinstance(t, Vector) and t.size == 32 or isinstance(t, Struct) and t.align >= 16 for t in args)
+            variadic = r.random() < 0.15 and args and not any(isinstance(t, Vector) and t.size == 32 and not ARM or isinstance(t, Struct) and t.align >= (32 if ARM else 16) for t in args)
             fixed = r.randrange(1, len(args) + 1) if variadic else len(args)
             c_ret = ret.c if ret else "void"
             params = ", ".join([f"{t.c} a{k}" for k, t in enumerate(args[:fixed])] + ["..."] * bool(variadic)) or "void"
@@ -375,7 +380,7 @@ class Batch:
                 body += f"    {t.c} a{k} = ({t.c})va_arg(more, {t.promoted()});\n" if not isinstance(t, (Struct, Vector)) else f"    {t.c} a{k} = va_arg(more, {t.c});\n"
             body += "".join(f"    if (!({x})) wrong({i}, {k}, {n});\n" for k, (t, v) in enumerate(zip(args, values)) for n, x in enumerate(t.c_tests(f"a{k}", v)))
             body += "    va_end(more);\n" * bool(variadic) + (f"    return {ret.in_c(result)};\n" if ret else "")
-            c.append(f'__asm__(".globl f{i}\\n.type f{i},@function\\nf{i}: leaq real_f{i}(%rip), %r11\\n movq %r11, target(%rip)\\n jmp probing\\n");\n__attribute__((visibility("hidden"))) {c_ret} real_f{i}({params}) {{\n{body}}}\n')
+            c.append(f'__asm__("{ENTRY.format(i=i)}");\n__attribute__((visibility("hidden"))) {c_ret} real_f{i}({params}) {{\n{body}}}\n')
             by_mode = ", ".join([f"a{k}: {t.dream}" for k, t in enumerate(args[:fixed])] + ["..."] * bool(variadic))
             imports.append(f"    fn f{i}({by_mode})" + (f" -> {ret.dream}" if ret else "") + "\n")
             lets = "".join(f"    let a{k}: {t.dream} = {t.in_dream(v)}\n" for k, (t, v) in enumerate(zip(args, values)))
@@ -435,7 +440,8 @@ class Batch:
         types = "".join(t.declared() + "\n" for t in self.types())
         chunks = [runs[k:k + 25] for k in range(0, len(runs), 25)]
         parts += [f"fn part{k}()\n    needs Foreign\n{{\n{''.join(c)}}}\n" for k, c in enumerate(chunks)]
-        parts.append(f"fn all()\n    needs Foreign\n{{\n{''.join(f'    part{k}()\n' for k in range(len(chunks)))}}}\n")
+        every = "".join(f"    part{k}()\n" for k in range(len(chunks)))
+        parts.append(f"fn all()\n    needs Foreign\n{{\n{every}}}\n")
         if self.library:
             parts.append("pub foreign fn all_calls()\n    needs Foreign\n{\n    all()\n}\n")
         else:
@@ -472,7 +478,8 @@ __attribute__((visibility("hidden"))) void changed(void) { wrong(-1, 0, 0); }
 __attribute__((visibility("hidden"))) void askew(void) { wrong(-2, 0, 0); }
 __asm__(".globl probe\\n.type probe,@function\\nprobe:\\nprobing:\\n"
 """
-PROBE += "".join(f'"{line}\\n"\n' for line in [
+ENTRY = ".globl f{i}\\n.type f{i},@function\\nf{i}: leaq real_f{i}(%rip), %r11\\n movq %r11, target(%rip)\\n jmp probing\\n"
+ON_X86 = [
     "leaq 8(%rsp), %r11", "testb $15, %r11b", "jz 1f", "pushq %rax", "pushq %rdi", "pushq %rsi", "pushq %rdx", "pushq %rcx", "pushq %r8", "pushq %r9", "movq %rsp, %r11", "andq $-16, %rsp", "pushq %r11", "subq $8, %rsp", "call askew", "ud2", "1:",
     "movq top(%rip), %r10", "addq $56, top(%rip)", *[f"movq %{r}, {8 * k}(%r10)" for k, r in enumerate(SAVED)], "popq 48(%r10)",
     *[f"movabsq ${v}, %{r}" for r, v in VALUES.items()],
@@ -481,7 +488,36 @@ PROBE += "".join(f'"{line}\\n"\n' for line in [
     "movq top(%rip), %r10", "subq $56, %r10", "movq %r10, top(%rip)", *[f"movq {8 * k}(%r10), %{r}" for k, r in enumerate(SAVED)],
     *[f"movabsq $0x5a5a5a5a5a5a5a5a, %{r}" for r in SPOILED], *[f"movq %r8, %xmm{k}" for k in range(2, 16)],
     "pushq 48(%r10)", "movq %r8, %r10", "movq %r8, %r11", "ret", "2: andq $-16, %rsp", "call changed", "ud2",
-]) + ");\n"
+]
+
+
+def global_on_arm(op, register, name, through="x16"):
+    return [f"adrp {through}, _{name}@PAGE", f"{op} {register}, [{through}, _{name}@PAGEOFF]"]
+
+
+def pairs_on_arm(op, base):
+    names = [f"x{k}" for k in range(19, 31)] + [f"d{k}" for k in range(8, 16)]
+    return [f"{op} {names[k]}, {names[k + 1]}, [{base}, #{8 * k}]" for k in range(0, 20, 2)]
+
+
+def number_on_arm(register, k):
+    return [f"mov {register}, #{0x1111 * (k - 18) + k}", f"movk {register}, #{0x2222 + k}, lsl #32"]
+
+
+ON_ARM = [
+    "mov x16, sp", "tst x16, #15", "b.eq 1f", "and x16, x16, #-16", "mov sp, x16", "bl _askew", "brk #1", "1:",
+    *global_on_arm("ldr", "x17", "top"), "add x10, x17, #160", *global_on_arm("str", "x10", "top"), *pairs_on_arm("stp", "x17"),
+    *[line for k in range(19, 30) for line in number_on_arm(f"x{k}", k)], *[f"fmov d{k}, x{k + 11}" for k in range(8, 16)],
+    *global_on_arm("ldr", "x9", "target"), "blr x9",
+    *[line for k in range(19, 30) for line in (*number_on_arm("x9", k), f"cmp x{k}, x9", "b.ne 2f")], *[line for k in range(8, 16) for line in (f"fmov x9, d{k}", f"cmp x9, x{k + 11}", "b.ne 2f")],
+    *global_on_arm("ldr", "x17", "top"), "sub x17, x17, #160", *global_on_arm("str", "x17", "top"), *pairs_on_arm("ldp", "x17"),
+    "mov x9, #0x5a5a", "movk x9, #0x5a5a, lsl #32", *[f"mov x{k}, x9" for k in [*range(2, 9), *range(10, 18)]], *[f"dup v{k}.2d, x9" for k in [*range(4, 8), *range(16, 32)]],
+    "ret", "2: bl _changed", "brk #1",
+]
+if ARM:
+    ENTRY = ".globl _f{i}\\n.p2align 2\\n_f{i}: adrp x16, _real_f{i}@PAGE\\n add x16, x16, _real_f{i}@PAGEOFF\\n adrp x17, _target@PAGE\\n str x16, [x17, _target@PAGEOFF]\\n b probing\\n"
+    PROBE = PROBE.replace(".globl probe\\n.type probe,@function\\nprobe:", ".globl _probe\\n.p2align 2\\n_probe:").replace("shadow[7 * 1000]", "shadow[20 * 1000]")
+PROBE += "".join(f'"{line}\\n"\n' for line in (ON_ARM if ARM else ON_X86)) + ");\n"
 DREAM_HEAD = """@trusted
 
 use std.c.{CStr, Foreign}
@@ -526,14 +562,14 @@ def judge(seed):
     c, dream, main = b.written()
     (folder / "fuzzed.c").write_text(c)
     (folder / "made.dream").write_text(dream)
-    flags = ["-w", b.c_level, "-Wno-psabi"] + ["-mavx2"] * b.wide
-    made = [DREAM, "build", "made.dream", "--accept-assume", "--no-cache", "--library-path=.", "--rpath=$ORIGIN"] + ["-O"] * b.optimized + ["--cpu=x86-64-v3"] * b.wide
-    steps = [[b.compiler, *flags, "-shared", "-fPIC", "fuzzed.c", "-o", "libfuzzed.so"]]
+    flags = ["-w", b.c_level, "-Wno-psabi"] + ["-mavx2"] * (b.wide and not ARM)
+    made = [DREAM, "build", "made.dream", "--accept-assume", "--no-cache", "--library-path=.", f"--rpath={HERE}"] + ["-O"] * b.optimized + ["--cpu=x86-64-v3"] * (b.wide and not ARM)
+    steps = [[b.compiler, *flags, "-shared", "-fPIC", "fuzzed.c", "-o", f"libfuzzed.{SHARED}"]]
     if b.library:
         (folder / "main.c").write_text(main)
         static = b.r.random() < 0.5
-        name = "libmade.a" if static else "libmade.so"
-        steps += [[*made, "-o", name], [b.r.choice(["gcc", "clang"]), *flags, "main.c", name, "libfuzzed.so", "-Wl,-rpath,$ORIGIN", "-pthread", "-o", "run"]]
+        name = "libmade.a" if static else f"libmade.{SHARED}"
+        steps += [[*made, "-o", name], [b.r.choice(COMPILERS), *flags, "main.c", name, f"libfuzzed.{SHARED}", f"-Wl,-rpath,{HERE}", "-pthread", "-o", "run"]]
     else:
         steps += [[*made, "-o", "run"]]
     steps += [["./run"]]
