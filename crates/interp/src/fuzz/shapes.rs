@@ -986,22 +986,27 @@ impl Gen<'_> {
             self.keep(v);
         }
         let n = ty.lanes() as usize;
-        let mut order = [0, 1, 2];
+        let mut order = vec![0, 1, 2];
         for k in 0..3 {
             order.swap(k, self.r.below(3));
         }
-        if self.r.chance(10) {
-            order[0] = order[1];
+        if self.r.chance(50) {
+            order.push(self.r.below(3));
         }
+        let at = |which: usize, j: usize| 3 * j + which;
+        let start = |g: &mut Self, which: usize| {
+            let lanes = (0..n).map(|j| if at(which, j) < 2 * n { at(which, j) as u8 } else { 0 }).collect();
+            let lanes = g.f.consts.push(lanes);
+            g.raw(Inst::Shuffle(from[0], from[1], lanes))
+        };
+        let started: Option<[Value; 3]> = self.r.chance(60).then(|| std::array::from_fn(|which| start(self, which)));
         let mut parts: Vec<Value> = vec![];
         for which in order {
-            let at = |j: usize| 3 * j + which;
-            let first: Box<[u8]> = (0..n).map(|j| if at(j) < 2 * n { at(j) as u8 } else { 0 }).collect();
-            let last: Box<[u8]> = (0..n).map(|j| if at(j) < 2 * n { j as u8 } else { (at(j) - n) as u8 }).collect();
-            let (first, last) = (self.f.consts.push(first), self.f.consts.push(last));
-            let part = self.raw(Inst::Shuffle(from[0], from[1], first));
-            let part = self.raw(Inst::Shuffle(part, from[2], last));
-            if self.r.chance(15) {
+            let first = started.map_or_else(|| start(self, which), |s| s[which]);
+            let lanes = (0..n).map(|j| if at(which, j) < 2 * n { j as u8 } else { (at(which, j) - n) as u8 }).collect();
+            let lanes = self.f.consts.push(lanes);
+            let part = self.raw(Inst::Shuffle(first, from[2], lanes));
+            if self.r.chance(30) {
                 let other = parts.last().copied().unwrap_or(part);
                 let v = self.bin(if s.is_float() { BinOp::FMin } else { BinOp::Add }, part, other);
                 self.keep(v);
@@ -1104,30 +1109,49 @@ impl Gen<'_> {
         self.keep(v);
     }
 
+    fn float_const(&mut self, ty: Type, x: f64) -> Value {
+        let s = ty.scalar();
+        let bits = if s == Type::F32 { (x as f32).to_bits() as u64 } else { x.to_bits() };
+        if ty.is_vector() { self.lanes_const(ty, |_| bits) } else { self.b().ins(Inst::Fconst(s, bits)) }
+    }
     fn clamped(&mut self) {
         let mut s = self.r.pick(&[Type::F32, Type::F64]);
         let to = self.r.pick(&[Type::I8, Type::I16, Type::I32, Type::I32, Type::I32, Type::I64, Type::I64]);
         let signed = self.r.chance(60);
         let lanes = if self.c.vectors && signed && to == Type::I32 && self.r.chance(50) { self.r.pick(&[2, 4]) } else { 1 };
         let mut v = self.operand(s.vec(lanes));
-        for _ in 0..1 + self.r.below(5) {
+        if self.r.chance(20) {
+            let special = self.r.pick(&[f64::NAN, f64::NAN, 1e20, -1e20]);
+            let c = self.float_const(s.vec(lanes), special);
+            v = self.raw(Inst::BlackBox(c));
+        }
+        let exact = 2f64.powi(to.scalar_bits() as i32 - signed as i32);
+        let mut held = 0;
+        for _ in 0..1 + self.r.below(6) {
             let ty = s.vec(lanes);
             v = match self.r.below(12) {
-                0 => {
+                0..=2 => {
                     let op = self.r.pick(&[UnOp::FNeg, UnOp::FAbs, UnOp::FFloor, UnOp::FCeil, UnOp::FTrunc, UnOp::FRound]);
                     self.raw(Inst::Un(op, v))
                 }
-                1 => {
+                3 => {
                     let (op, to) = if s == Type::F32 { (CastOp::FpExt, Type::F64) } else { (CastOp::FpTrunc, Type::F32) };
                     s = to;
                     self.raw(Inst::Cast(op, to.vec(lanes), v))
                 }
                 k => {
-                    let top = 2f64.powi(self.r.pick(&[to.scalar_bits() as i32 - signed as i32, to.scalar_bits() as i32 - 1, 31, 7, 3, 0]));
-                    let near = self.r.pick(&[top, -top, top - 1.0, top - 0.5, 1.0 - top, -1.0 - top, 0.0, -0.75, 2.5, top * 1.0001, 1e30, -1e30]);
-                    let bits = if s == Type::F32 { (near as f32).to_bits() as u64 } else { near.to_bits() };
-                    let c = if lanes > 1 { self.lanes_const(ty, |_| bits) } else { self.b().ins(Inst::Fconst(s, bits)) };
-                    let op = if k < 4 { self.r.pick(&[BinOp::FAdd, BinOp::FSub, BinOp::FMul]) } else { self.r.pick(&[BinOp::FMin, BinOp::FMax]) };
+                    let edge = if self.r.chance(80) { exact } else { 2f64.powi(self.r.pick(&[31, 7, 3])) };
+                    let near = self.r.pick(&[0.0, -0.5, -0.5, -1.0, 1.0, 3.0, -3.0]);
+                    held = if self.r.chance(75) { 1 - held } else { held };
+                    let above = if self.r.chance(85) { held == 1 } else { self.r.chance(50) };
+                    let c = match self.r.below(10) {
+                        0..=5 if above => edge + near,
+                        0..=5 => near - if signed { edge } else { 0.0 },
+                        6 | 7 => near,
+                        _ => self.r.pick(&[1e30, -1e30, edge * 1.0001]),
+                    };
+                    let op = if k < 6 { self.r.pick(&[BinOp::FAdd, BinOp::FSub, BinOp::FMul]) } else { [BinOp::FMax, BinOp::FMin][held] };
+                    let c = self.float_const(ty, c);
                     let (a, b) = if self.r.chance(50) { (v, c) } else { (c, v) };
                     self.raw(Inst::Bin(op, a, b))
                 }
