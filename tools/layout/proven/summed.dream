@@ -758,7 +758,7 @@ ghost fn the_leaf_adds_up<F: Font>(
     }
 }
 
-ghost fn a_part_starts(t: Tree, s: Sense, m: usize, r: usize, l: usize)
+pub ghost fn a_part_starts(t: Tree, s: Sense, m: usize, r: usize, l: usize)
     requires all_hold(t, s, no_gap()) &&
         m < t.store.batches.len &&
         t.level[m] > 0 &&
