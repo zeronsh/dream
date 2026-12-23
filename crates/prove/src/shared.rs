@@ -61,7 +61,7 @@ pub struct Shared<'p> {
     pub ids: Ids,
     infos: Slots<(FnInfo, Reads)>,
     demands: Slots<bool>,
-    stirring: Slots<(bool, Reads)>,
+    own: Slots<(Own, Reads)>,
     pub conditions: OnceLock<FxHashMap<(Intrinsic, bool), DefId>>,
     shared: Mutex<FxHashMap<Ty, bool>>,
     pub lawful: Mutex<FxHashMap<DefId, crate::law::Answer>>,
@@ -128,7 +128,7 @@ impl<'p> Shared<'p> {
             system_memory: ["rt.map_memory", "rt.unmap_memory"].map(|n| id(Symbol::intern(n))),
         };
         let any_invariant = p.adts.iter().any(|a| a.1.invariant.is_some_and(|i| p.contract(i).is_none_or(|b| !b.requires.is_empty())));
-        Shared { p, any_invariant, any_ghost: OnceLock::new(), lending: Mutex::default(), handing_out: Mutex::default(), staying: Mutex::default(), std_modules: OnceLock::new(), ids, infos: Slots::new(p.defs.len()), demands: Slots::new(p.defs.len()), stirring: Slots::new(p.defs.len()), shared: Mutex::default(), lawful: Mutex::default(), terminates: Mutex::default(), conditions: OnceLock::new(), before: None }
+        Shared { p, any_invariant, any_ghost: OnceLock::new(), lending: Mutex::default(), handing_out: Mutex::default(), staying: Mutex::default(), std_modules: OnceLock::new(), ids, infos: Slots::new(p.defs.len()), demands: Slots::new(p.defs.len()), own: Slots::new(p.defs.len()), shared: Mutex::default(), lawful: Mutex::default(), terminates: Mutex::default(), conditions: OnceLock::new(), before: None }
     }
     pub fn any_ghost(&self) -> bool {
         let ghost = self.ids.ghost;
@@ -165,20 +165,21 @@ impl<'p> Shared<'p> {
             return FnInfo { deterministic: steady(op), acts: touch == Touch::Acts, varies: matches!(touch, Touch::Acts | Touch::Varies), still: !changes_contents(op), ..FnInfo::default() };
         }
         let Some(b) = self.p.body(d) else { return FnInfo::default() };
-        let mut reach = Reach { sh: self, target: d, seen: FxHashSet::default(), recursive: false, deterministic: true, acts: false, varies: false, reads: false, writes: false, shared: false, stirs: false };
+        let mut reach = Reach { sh: self, target: d, seen: FxHashSet::default(), recursive: false, doing: Doing::default() };
         reach.visit(d);
+        let doing = reach.doing;
         let shape = sig.needs.is_empty()
             && sig.generator.is_none()
             && !sig.ret.has(flags::OPAQUE)
             && sig.params.iter().all(|p| p.mode != Mode::Mut && !p.ty.any(&mut |t| matches!(t.kind(), TyKind::Fn(_) | TyKind::MutRef(_) | TyKind::Closure(..) | TyKind::Opaque(..))))
             && !sig.generics.params.iter().any(|g| matches!(g.kind, GenericKind::Implicit(_)));
-        let deterministic = shape && reach.deterministic;
+        let deterministic = shape && !doing.unsteady;
         let inline = deterministic && !self.p.laws.contains_key(&d) && b.value.0.is_some() && (sig.flavor == FnFlavor::Ghost || b.exprs.len() <= INLINE_LIMIT) && sig.fails.is_empty() && simple(b, b.value.0, sig.flavor == FnFlavor::Ghost);
         let cost = if inline && !reach.recursive { self.cost(b) } else { 0 };
         let folded = sig.folded && sig.flavor == FnFlavor::Ghost;
         let heavy = !folded && cost > HEAVY && self.comparison_impl(d).is_none();
-        let acts = reach.acts || reach.shared && reach.writes;
-        FnInfo { deterministic, inline, recursive: reach.recursive, heavy, folded, cost: if heavy || folded { 1 } else { cost as u32 }, acts, varies: acts || reach.varies || reach.shared && reach.reads, still: !reach.stirs }
+        let acts = doing.acts || doing.shared && doing.writes;
+        FnInfo { deterministic, inline, recursive: reach.recursive, heavy, folded, cost: if heavy || folded { 1 } else { cost as u32 }, acts, varies: acts || doing.varies || doing.shared && doing.reads, still: !doing.stirs }
     }
     fn cost(&self, b: &Body) -> usize {
         let called = |e: &Expr| match e.kind {
@@ -261,11 +262,6 @@ impl<'p> Shared<'p> {
         }
     }
 
-    fn stirs(&self, d: DefId, b: &Body) -> bool {
-        let known = self.stirring.get_or_init(d.0 as usize, || separately(|| any_stirs_alone(self.p, b)));
-        replay(&known.1);
-        known.0
-    }
     pub fn demands(&self, d: DefId) -> bool {
         *self.demands.get_or_init(d.0 as usize, || self.contracts(d, &[]).iter().any(|s| !s.body.requires.is_empty()))
     }
@@ -469,16 +465,9 @@ pub fn stirs_alone(p: &Program, b: &Body, e: ExprId) -> bool {
     }
 }
 
-fn any_stirs_alone(p: &Program, b: &Body) -> bool {
-    (0..b.exprs.len()).any(|i| stirs_alone(p, b, ExprId(i as u32)))
-}
-
-struct Reach<'a, 'p> {
-    sh: &'a Shared<'p>,
-    target: DefId,
-    seen: FxHashSet<DefId>,
-    recursive: bool,
-    deterministic: bool,
+#[derive(Clone, Copy, Default)]
+struct Doing {
+    unsteady: bool,
     acts: bool,
     varies: bool,
     reads: bool,
@@ -486,10 +475,10 @@ struct Reach<'a, 'p> {
     shared: bool,
     stirs: bool,
 }
-impl Reach<'_, '_> {
+impl Doing {
     fn touch(&mut self, op: Intrinsic) {
         self.stirs |= changes_contents(op);
-        self.deterministic &= steady(op);
+        self.unsteady |= !steady(op);
         match touch(op) {
             Touch::Nothing => {}
             Touch::Reads => self.reads = true,
@@ -498,69 +487,107 @@ impl Reach<'_, '_> {
             Touch::Acts => self.acts = true,
         }
     }
+    fn also(&mut self, o: Doing) {
+        self.unsteady |= o.unsteady;
+        self.acts |= o.acts;
+        self.varies |= o.varies;
+        self.reads |= o.reads;
+        self.writes |= o.writes;
+        self.shared |= o.shared;
+        self.stirs |= o.stirs;
+    }
+}
+
+enum Next {
+    Goes(DefId),
+    Ends(DefId),
+    OneOf(DefId, Tys),
+}
+struct Own {
+    doing: Doing,
+    next: Vec<Next>,
+}
+impl Own {
+    fn of(sh: &Shared, sig: Option<&FnSig>, b: &Body) -> Own {
+        let mut doing = Doing { shared: sig.is_some_and(|s| s.params.iter().any(|p| sh.is_shared(p.ty))), ..Doing::default() };
+        let (mut next, mut seen, mut asked) = (vec![], FxHashSet::default(), FxHashSet::default());
+        for (i, e) in b.exprs.raw.iter().enumerate() {
+            doing.stirs = doing.stirs || stirs_alone(sh.p, b, ExprId(i as u32));
+            match e.kind {
+                ExprKind::Call { callee: Callee::Fn { def, .. }, .. } if sh.p.states_of_memory(def) => doing.unsteady = true,
+                ExprKind::Call { callee: Callee::Fn { def, .. }, .. } | ExprKind::FnItem(def, _) => {
+                    let ends = matches!(e.kind, ExprKind::Call { .. }) && sh.p.fns.get(&def).is_some_and(|s| s.ret == Ty::NEVER);
+                    if seen.insert((def, ends)) {
+                        next.push(if ends { Next::Ends(def) } else { Next::Goes(def) });
+                    }
+                }
+                ExprKind::Call { callee: Callee::Trait { method, args, .. }, .. } => {
+                    if asked.insert((method, args)) {
+                        next.push(Next::OneOf(method, args));
+                    }
+                }
+                ExprKind::Call { callee: Callee::Service { service, .. }, .. } => doing.also(Doing { unsteady: true, stirs: true, varies: !sh.is_alloc(service), ..Doing::default() }),
+                ExprKind::Call { callee: Callee::Value(f), .. } => doing.also(Doing { unsteady: true, stirs: true, varies: !given(b, f), ..Doing::default() }),
+                ExprKind::Intrinsic { op, .. } => doing.touch(op),
+                _ => {}
+            }
+        }
+        Own { doing, next }
+    }
+}
+
+struct Reach<'a, 'p> {
+    sh: &'a Shared<'p>,
+    target: DefId,
+    seen: FxHashSet<DefId>,
+    recursive: bool,
+    doing: Doing,
+}
+impl Reach<'_, '_> {
     fn visit(&mut self, d: DefId) {
         if !self.seen.insert(d) || [self.sh.ids.permutation, self.sh.ids.identical].contains(&d) {
             return;
         }
         if self.sh.ids.system_memory.contains(&d) {
-            self.deterministic = false;
+            self.doing.unsteady = true;
             return;
         }
         if self.seen.len() > 200 {
             self.recursive = true;
-            self.deterministic = false;
-            self.varies = true;
-            self.stirs = true;
+            self.doing.also(Doing { unsteady: true, varies: true, stirs: true, ..Doing::default() });
             return;
         }
         let sh = self.sh;
         let sig = sh.p.fns.get(&d);
         if let Some(op) = sig.and_then(|s| s.intrinsic) {
-            return self.touch(op);
+            return self.doing.touch(op);
         }
         let Some(b) = sh.p.body(d) else {
-            self.deterministic = false;
-            self.stirs = true;
+            self.doing.also(Doing { unsteady: true, stirs: true, ..Doing::default() });
             return;
         };
-        self.shared = self.shared || sig.is_some_and(|s| s.params.iter().any(|p| sh.is_shared(p.ty)));
-        self.stirs = self.stirs || sh.stirs(d, b);
-        for e in &b.exprs.raw {
-            match e.kind {
-                ExprKind::Call { callee: Callee::Fn { def, .. }, .. } if sh.p.states_of_memory(def) => self.deterministic = false,
-                ExprKind::Call { callee, .. } => match callee {
-                    Callee::Fn { def, .. } => {
-                        self.recursive |= def == self.target;
-                        if sh.p.fns.get(&def).is_none_or(|s| s.ret != Ty::NEVER) {
-                            self.visit(def);
-                        }
+        let (own, reads) = sh.own.get_or_init(d.0 as usize, || separately(|| Own::of(sh, sig, b)));
+        replay(reads);
+        self.doing.also(own.doing);
+        for next in &own.next {
+            match *next {
+                Next::Goes(def) => {
+                    self.recursive |= def == self.target;
+                    self.visit(def);
+                }
+                Next::Ends(def) => self.recursive |= def == self.target,
+                Next::OneOf(method, args) => {
+                    let all = sh.may_run(method, args);
+                    let acts = self.doing.acts;
+                    self.doing.stirs |= all.len() != 1;
+                    for def in &all {
+                        self.recursive |= *def == self.target;
+                        self.visit(*def);
                     }
-                    Callee::Trait { method, args, .. } => {
-                        let all = sh.may_run(method, args);
-                        let acts = self.acts;
-                        self.stirs |= all.len() != 1;
-                        for def in &all {
-                            self.recursive |= *def == self.target;
-                            self.visit(*def);
-                        }
-                        if all.len() > 1 && self.acts && !acts {
-                            (self.acts, self.varies) = (false, true);
-                        }
+                    if all.len() > 1 && self.doing.acts && !acts {
+                        (self.doing.acts, self.doing.varies) = (false, true);
                     }
-                    Callee::Service { service, .. } => {
-                        self.deterministic = false;
-                        self.stirs = true;
-                        self.varies |= !sh.is_alloc(service);
-                    }
-                    Callee::Value(f) => {
-                        self.deterministic = false;
-                        self.stirs = true;
-                        self.varies |= !given(b, f);
-                    }
-                },
-                ExprKind::FnItem(def, _) => self.visit(def),
-                ExprKind::Intrinsic { op, .. } => self.touch(op),
-                _ => {}
+                }
             }
         }
     }
@@ -568,7 +595,8 @@ impl Reach<'_, '_> {
 
 pub fn deeds(p: &Program, b: &Body) -> Hash128 {
     let mut h = StableHasher::default();
-    h.u32(any_stirs_alone(p, b) as u32);
+    let stirs = (0..b.exprs.len()).any(|i| stirs_alone(p, b, ExprId(i as u32)));
+    h.u32(stirs as u32);
     for e in &b.exprs.raw {
         match e.kind {
             ExprKind::Call { callee: Callee::Fn { def, .. }, .. } => _ = h.u32(1).u32(def.0),
