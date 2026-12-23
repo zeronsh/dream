@@ -1937,6 +1937,7 @@ impl Isel<'_, X64> {
         let n = ty.bytes() as u8;
         let commutes = matches!(o, CkOp::SAdd | CkOp::UAdd | CkOp::SMul | CkOp::UMul);
         let (a, b) = if commutes && self.iconst(a).is_some() { (b, a) } else { (a, b) };
+        let most = u64::MAX >> (64 - ty.bytes() * 8);
         match o {
             CkOp::SAdd | CkOp::UAdd | CkOp::SSub | CkOp::USub => {
                 let op = if matches!(o, CkOp::SAdd | CkOp::UAdd) { Alu::Add } else { Alu::Sub };
@@ -1975,6 +1976,19 @@ impl Isel<'_, X64> {
                 self.movsx(1, 4, t, Src::R(d));
                 self.push(MInst::new(Op::Cmp, 4), &[], &[Opnd::reg(t), Opnd::reg(d)]);
                 Cond::Ne as u8
+            }
+            CkOp::UMul if self.iconst(b).is_some_and(|k| k as u64 & most >= 2) => {
+                let k = self.iconst(b).unwrap() as u64 & most;
+                let (x, wide) = if n >= 4 { (self.reg(a), n) } else { (self.ext(a, false), 4) };
+                self.mul_const(wide, d, x, k as i64);
+                if n == 8 && k.is_power_of_two() {
+                    let lost = self.gpr();
+                    self.shift_imm(Shift::Shr, 8, lost, x, 64 - k.trailing_zeros() as u8);
+                    self.cmp_imm(lost, 8, 0);
+                    return Cond::Ne as u8;
+                }
+                self.cmp_imm(x, wide, (most / k) as i64);
+                Cond::A as u8
             }
             CkOp::UMul if n >= 4 => {
                 let x = self.reg(a);

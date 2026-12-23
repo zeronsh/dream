@@ -1,0 +1,22 @@
+@noinline
+fn eighths(x: u32) -> u32 { x * 8 }
+
+@noinline
+fn tens(x: u16) -> u16 { x * 10 }
+
+@noinline
+fn records(n: usize) -> usize { n * 24 }
+
+@noinline
+fn number(text: [u8]) -> u64 {
+    var n = 0u64
+    for b in text { n = n * 10 + (b - b'0') as u64 }
+    n
+}
+
+fn main(args: [str])
+    needs Out
+{
+    let n = args[0].len
+    Out.println("{eighths(n as u32)} {tens(n as u16)} {records(n)} {number(args[0].bytes())}")
+}

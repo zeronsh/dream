@@ -1,0 +1,11 @@
+== release asm products.eighths
+has ja 
+lacks mul
+== release asm products.tens
+has ja 
+lacks mul
+== release asm products.records
+has ja 
+lacks mul
+== release asm products.number
+lacks mul

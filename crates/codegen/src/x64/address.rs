@@ -322,7 +322,7 @@ impl Isel<'_, X64> {
         }
     }
 
-    fn cmp_imm(&mut self, x: VReg, size: u8, c: i64) {
+    pub fn cmp_imm(&mut self, x: VReg, size: u8, c: i64) {
         if c == 0 {
             self.push(MInst::new(Op::Test, size), &[], &[Opnd::reg(x), Opnd::reg(x)]);
         } else if let Ok(c) = i32::try_from(c) {

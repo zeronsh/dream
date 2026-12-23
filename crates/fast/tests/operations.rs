@@ -188,6 +188,45 @@ fn scalar_arithmetic() {
     });
 }
 #[test]
+fn products_with_constants_at_their_limits() {
+    for ty in [Type::I8, Type::I16, Type::I32, Type::I64] {
+        let most = u64::MAX >> (64 - ty.bytes() * 8);
+        for k in [2, 3, 5, 7, 8, 10, 24, 40, 100, 127, 128, 255, 1 << 15, 65535, 1 << 31, 0xffff_ffff, 1 << 63, u64::MAX] {
+            let k = k & most;
+            if k < 2 {
+                continue;
+            }
+            for (op, near) in [(CkOp::UMul, most / k), (CkOp::SMul, (most >> 1) / k), (CkOp::SMul, most - (most >> 1) / k)] {
+                for x in [0, 1, near.wrapping_sub(1), near, near.wrapping_add(1), near.wrapping_add(2), most] {
+                    for asks in [false, true] {
+                        let mut m = Module::default();
+                        let sig = Sig { params: vec![Param::new(Type::PTR)], rets: vec![Type::I64], errs: None, conv: Conv::Dream };
+                        let main = m.declare("main", sig.clone(), FuncAttrs::default());
+                        let mut f = Function { sig, ..Default::default() };
+                        let mut b = Builder::start(&mut f);
+                        let mem = b.param(0);
+                        let v = b.load(ty, mem, 0);
+                        let c = constant(&mut b, ty, &k.to_le_bytes());
+                        let id = b.emit(if asks { Inst::Ovf(op, v, c) } else { Inst::Ck(op, v, c) });
+                        let results: Vec<Value> = b.f.insts[id].results().collect();
+                        for (i, r) in results.iter().enumerate() {
+                            b.store(*r, mem, RESULTS + i as i32 * 32);
+                        }
+                        b.store(v, mem, RESULTS + 64);
+                        let zero = b.i64(0);
+                        b.ret(&[zero]);
+                        m.define(main, f);
+                        verify::module(&m).unwrap();
+                        let mut data = vec![0; 1024];
+                        data[..8].copy_from_slice(&x.to_le_bytes());
+                        let _ = agree(m, main, data);
+                    }
+                }
+            }
+        }
+    }
+}
+#[test]
 fn lanes() {
     check("lanes", 500, |go| {
         for ty in types().into_iter().filter(|t| t.is_vector()) {
