@@ -4,11 +4,12 @@ use dream_ir::Module;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const TARGET: &str = if cfg!(target_arch = "aarch64") { "--target=aarch64-macos" } else { "--target=x86_64-linux" };
+const OWN: &str = if cfg!(target_arch = "aarch64") { "--target=aarch64-macos" } else { "--target=x86_64-linux" };
 
 struct Bench {
     dir: PathBuf,
     mode: &'static str,
+    target: &'static str,
 }
 
 impl Bench {
@@ -17,7 +18,7 @@ impl Bench {
         let output = self.dir.join("program");
         std::fs::write(&source, module).unwrap();
         let _ = std::fs::remove_file(&output);
-        let run = Command::new(env!("CARGO_BIN_EXE_dream")).arg("ir").arg(&source).args([self.mode, TARGET]).args(options).arg("-o").arg(&output).output().unwrap();
+        let run = Command::new(env!("CARGO_BIN_EXE_dream")).arg("ir").arg(&source).args([self.mode, self.target]).args(options).arg("-o").arg(&output).output().unwrap();
         assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
         std::fs::read(&output).unwrap()
     }
@@ -40,7 +41,7 @@ fn cached_builds_are_byte_identical_to_clean_ones() {
     let _ = std::fs::remove_dir_all(&root);
     par_for(48, 1, |i| {
         let seed = i as u64;
-        let bench = Bench { dir: root.join(i.to_string()), mode: ["--opt", "--opt", "--fast"][i % 3] };
+        let bench = Bench { dir: root.join(i.to_string()), mode: ["--opt", "--opt", "--fast"][i % 3], target: OWN };
         std::fs::create_dir_all(&bench.dir).unwrap();
         let cache = format!("--cache={}", bench.dir.join("store").display());
         let case = generate(seed, &Config { functions: 8, shuffle_blocks: false, digests: false, ..Config::varied(seed) });
@@ -61,7 +62,7 @@ fn cached_builds_are_byte_identical_to_clean_ones() {
 fn code_for_one_cpu_is_never_used_for_another() {
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("cpus");
     let _ = std::fs::remove_dir_all(&root);
-    let bench = Bench { dir: root.clone(), mode: "--opt" };
+    let bench = Bench { dir: root.clone(), mode: "--opt", target: "--target=x86_64-linux" };
     std::fs::create_dir_all(&root).unwrap();
     let cache = format!("--cache={}", root.join("store").display());
     let module = include_str!("../../codegen/examples/kernels/kernels.ir").replacen("func @dot_i32", "func @main() export {\nb0:\n  ret\n}\nfunc @dot_i32", 1) + "\nentry @main\n";

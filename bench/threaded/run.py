@@ -1,8 +1,10 @@
-import concurrent.futures, os, pathlib, shutil, subprocess, sys
+import concurrent.futures, os, pathlib, platform, re, shutil, subprocess, sys, time
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 OUT = ROOT / "bench/out/threaded"
+MACOS = sys.platform == "darwin"
+CPU = "-mcpu=native" if platform.machine() == "arm64" else "-march=native"
 TURNS = 20_000_000
 STEPS = 8
 LOOPS = ["raw", "rest", "direct", "chain", "match", "c_direct", "c_tail_none", "c_tail", "c_switch"]
@@ -21,7 +23,7 @@ def clang():
 
 def compile_all(dream, cc):
     build = [dream, "build", "--release", "--no-cache", "--cpu=native"]
-    c = [cc, "-O3", "-march=native"]
+    c = [cc, "-O3", CPU]
     jobs = [([*build, f"{n}.dream", "-o", OUT / n], HERE) for n in ["rest", "direct", "chain", "match"]]
     jobs += [([*build, "--accept-assume", "raw.dream", "-o", OUT / "raw"], HERE / "raw"), ([*build, "--accept-assume", "main.dream", "-o", OUT / "script"], HERE / "script")]
     jobs += [([*build, "--accept-assume", "main.dream", "-o", OUT / "floor"], HERE / "floor"), ([*c, "floor/floor.c", "-o", OUT / "c_floor"], HERE)]
@@ -34,7 +36,18 @@ def compile_all(dream, cc):
                 sys.exit(f"{' '.join(map(str, job))}\n{done.stdout}{done.stderr}")
 
 
+def one_run_on_macos(command):
+    began = time.perf_counter()
+    done = subprocess.run(["/usr/bin/time", "-l", *command], capture_output=True, text=True)
+    ns = (time.perf_counter() - began) * 1e9
+    counted = [float(re.search(rf"(\d+)\s+{what}", done.stderr)[1]) for what in ("cycles elapsed", "instructions retired")]
+    return [*counted, ns], done.stdout.strip()
+
+
 def measured(program, args, runs):
+    if MACOS:
+        found = [one_run_on_macos([program, *map(str, args)]) for _ in range(runs)]
+        return min(numbers for numbers, _ in found), found[-1][1]
     command = ["taskset", "-c", "3", "perf", "stat", "-x,", "-e", "cycles:u,instructions:u,duration_time", program, *map(str, args)]
     best = None
     for _ in range(runs):
