@@ -1,4 +1,4 @@
-import os, signal, socket, subprocess, time
+import json, os, signal, socket, subprocess, time
 
 import data
 from build import BUILT, ENV, ENDINGS, HERE, ROOT, build_all, job
@@ -12,7 +12,7 @@ MODULES = {
     "build": (HERE / "server/build_options.zig", []),
 }
 NET = {
-    "dream": (ROOT / "bench/net/server.dream", {}),
+    "dream": (HERE / "server/server.dream", {}),
     "clang": (ROOT / "bench/net/epoll_server.c", {}),
     "gcc": (ROOT / "bench/net/epoll_server.c", {}),
     "rust": (HERE / "crates/src/bin/server.rs", {"crate": "crates"}),
@@ -33,7 +33,7 @@ def helper(name, source):
     out = BUILT / name
     if not out.exists() or out.stat().st_mtime < source.stat().st_mtime:
         out.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run(["cc", "-O2", "-pthread", source, "-o", out], check=True)
+        subprocess.run(["cc", "-O2", "-pthread", source, "-o", out, "-lssl", "-lcrypto"], check=True)
     return out
 
 
@@ -74,14 +74,17 @@ def run(o):
             try:
                 with Running(out, "0") as server:
                     for name, connections, together in SETTINGS:
-                        job = [load, "-p", server.port, "-c", connections, "-t", min(connections, 2), "-C", 2, "-d", "0.7", "-P", together, "-s", server.process.pid]
+                        job = [load, "-p", server.port, "-c", connections, "-t", min(connections, 2), "-C", 2, "-d", "0.7", "-P", together]
                         said = subprocess.run([str(x) for x in job], capture_output=True, text=True, timeout=30)
                         if said.returncode:
                             print(f"{who} {name}: {said.stderr.strip()}")
                             continue
-                        w = said.stdout.split()
-                        add(f"{name}/answers", "answers/s", who, float(w[0]), 4, 4)
-                        add(f"{name}/one_in_100", "us", who, float(w[w.index("p99") + 1]), 4, 4, True)
+                        found = json.loads(said.stdout)
+                        if not found["rate"]:
+                            print(f"{who} {name}: no answers")
+                            continue
+                        add(f"{name}/answers", "answers/s", who, found["rate"], 4, 4)
+                        add(f"{name}/one_in_100", "us", who, found["p99"], 4, 4, True)
                     add("memory", "MB", who, server.peak(), 3, 3)
             except (RuntimeError, subprocess.TimeoutExpired) as e:
                 print(f"{who}: {e}")

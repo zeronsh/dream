@@ -1,0 +1,20 @@
+use std.address.Address
+use std.http.{HttpError, Settings, serve}
+use std.net.Net
+use std.os.IoError
+use std.task.Cancelled
+
+fn main(args: [str])
+    needs Net, Io, Clock, Out, Err, Alloc
+    fails IoError, Cancelled
+{
+    let listener = Net.listen(Address.local(args[1].to_u16() else { 8080 }))?
+    defer Net.unlisten(move listener)
+    serve(listener, Settings {}, |request, mut reply| {
+        if request.path == "/plaintext" {
+            reply.text("Hello, World!")?
+        } else {
+            fail HttpError.Refuse(404)
+        }
+    })?
+}

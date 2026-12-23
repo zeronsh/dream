@@ -1,6 +1,6 @@
 import copy, json, re, sys, time
 
-from build import HERE
+from build import HERE, RIVALS
 
 WON = HERE / "won.json"
 SLOW = {"memory", "size", "build", "debug", "tails"}
@@ -29,7 +29,8 @@ def run(groups, o):
     chosen = [g for g in groups if (not o.groups or g in o.groups) and any(k.startswith(f"{g}/") for k in known)]
     for group in chosen:
         names = [k.split("/", 1)[1] for k in known if k.startswith(f"{group}/") and re.search(o.row, k.split("/", 1)[1])]
-        rivals = {n: known[f"{group}/{n}"][0] for n in names}
+        best = {n: known[f"{group}/{n}"][0] for n in names}
+        rivals = {n: w if w in RIVALS else "clang" for n, w in best.items()}
         found = measure(groups, o, group, names, ["dream", *sorted(set(rivals.values()))], 2)
         again = [n for n in names if f"{group}/{n}" not in found or "dream" not in found[f"{group}/{n}"].samples or found[f"{group}/{n}"].verdict() == "lost"]
         if again:

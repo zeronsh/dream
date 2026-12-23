@@ -1,4 +1,4 @@
-import hashlib, pathlib, subprocess
+import hashlib, pathlib, re, subprocess
 
 import data
 from build import BUILT, ENV, ROOT, build_all, job
@@ -54,7 +54,7 @@ def run(o):
     where = {RECORDS: data.records(), TREE: data.tree(), WORDS: data.DATA / "words.txt", TABLE: data.DATA / "table.txt"}
     rows = []
     for name, known in ROWS.items():
-        if o.row and o.row not in name:
+        if not re.search(o.row, name):
             continue
         ready = {}
         for who, command in known.items():
