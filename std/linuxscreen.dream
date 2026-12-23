@@ -1,6 +1,6 @@
 @trusted
 
-use std.alloc.{Arena, Heap}
+use std.alloc.Heap
 use std.cards.{Card, Heed}
 use std.clips.{PNG, FILES, has_kind, kinds_in, put_into, text_kind}
 use std.desktop.{Desktop, Request, Stroke, Told}
@@ -683,12 +683,9 @@ fn paint_card(at: usize, card: Card, before: u32) -> u32 {
     let height = max((state.size.height * state.scale).round() as u32, 1)
     let count = width as usize * height as usize
     var colors: Vec<u32> = [0; count]
-    {
-        provide Alloc = Arena {}
-        var shelf = Shelf {}
-        card.paint(mut colors, width as usize, state.scale, state.is_dark, mut shelf)
-        shelf.close()
-    }
+    var shelf = Shelf {}
+    card.paint(mut colors, width as usize, state.scale, state.is_dark, mut shelf)
+    shelf.close()
     var bytes = SharedBytes.new(count * 4) else { return before }
     bytes.change(|mut b| b[..count * 4].copy_from(colors[..].as_bytes()))
     let buffer = plain_buffer(at, bytes.file(), count * 4, 0, width, height, width * 4)
@@ -706,8 +703,8 @@ fn block(at: usize, is_blocked: bool) {
 pub fn ask(at: usize, question: str, about: str, answers: [str]) -> usize
     fails Cancelled
 {
-    provide Alloc = Arena {}
     let d = sheet(at).desk
+    provide Alloc = in_heap(heap_of(d))
     var shelf = Shelf {}
     var card = Card.question(mut shelf, question, about, answers)
     shelf.close()

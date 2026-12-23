@@ -1293,7 +1293,7 @@ impl<T> Buffer<T> {
 }
 
 impl Texture {
-    pub fn write(mut self, x: usize, y: usize, width: usize, height: usize, bytes: [u8])
+    pub fn write(self, x: usize, y: usize, width: usize, height: usize, bytes: [u8])
         needs Foreign
     {
         if width == 0 || height == 0 { return }
@@ -1410,7 +1410,7 @@ fn size_chain(core: usize, number: usize, width: usize, height: usize) -> bool
 }
 
 impl Layer {
-    pub fn next(mut self, width: usize, height: usize, scale: f64) -> Picture?
+    pub fn next(self, width: usize, height: usize, scale: f64) -> Picture?
         needs Foreign
     {
         if width == 0 || height == 0 { return None }

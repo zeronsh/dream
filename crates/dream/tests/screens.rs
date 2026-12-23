@@ -113,8 +113,10 @@ fn a_window_of_x11_shows_and_hears() {
         tell(&["windowfocus", "--sync", &id]);
         tell(&["type", "aB"]);
         assert_eq!(window.until("up Char('b')").iter().filter(|l| l.starts_with("text")).collect::<Vec<_>>(), ["text a", "text B"]);
-        tell(&["key", "Return", "udiaeresis"]);
+        tell(&["key", "Return"]);
         window.until("down Enter false");
+        good(on(Path::new("/usr/bin/env"), &server.name).args(["setxkbmap", "de"]).output().unwrap(), "setxkbmap");
+        tell(&["key", "udiaeresis"]);
         window.until("text ü");
         tell(&["keydown", "x"]);
         window.until("down Char('x') true");

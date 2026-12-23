@@ -240,6 +240,7 @@ pub struct X11 {
     sheets: Vec<Sheet> = []
     layouts: Vec<u64> = []
     typist: Typist = Typist {}
+    late: Vec<u8> = []
     down: u32 = 0
     typed_into: u32? = None
     has_methods: bool = false
@@ -507,11 +508,34 @@ impl X11 {
             match kind {
                 0 => self.hear_error(b)
                 1 => self.hear_reply(b)
-                _ => self.hear(kind as u32, b)
+                _ => if self.late.len > 0 || self.awaits_map() {
+                    self.late.extend(b)
+                } else {
+                    self.hear(kind as u32, b)
+                }
             }
+            if self.late.len > 0 { self.hear_late() }
         }
         self.wire.held = move held
         self.wire.taken = at
+    }
+
+    fn awaits_map(self) -> bool { self.expects.iter().any(|e| e.1 is Map) }
+
+    fn hear_late(mut self)
+        needs Alloc
+    {
+        if self.awaits_map() { return }
+        let late = replace(mut self.late, [])
+        var at = 0usize
+        while at + 32 <= late.len && !self.awaits_map() {
+            let kind = late[at] & 0x7f
+            let size = 32 + if kind == 35 { four(late, at + 4) as usize * 4 } else { 0 }
+            if at + size > late.len { break }
+            self.hear(kind as u32, late[at..at + size])
+            at += size
+        }
+        self.late.extend(late[at..])
     }
 
     fn start(mut self, b: [u8])

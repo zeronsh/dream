@@ -284,8 +284,9 @@ examples/marbles is an app with touch, Metal and sound.", [
 Nothing runs and nothing is drawn while nothing changes: a `Frame` comes only after `Screen.ask_frame`, when the screen takes it; asking again in each one makes a film. `Down` and `Up` are keys, `Text`, `Composing` and `Edit` are what the layout,
 dead keys and input methods make of them; they come after `Screen.take_text(window, Some(caret))`. `Closing` is a wish: go on, `Screen.ask` first, or leave the loop. `Screen.describe` tells a screen reader what there is; it answers with `Act`.
 `Screen.copy`, `paste`, `set_menus`, `pick_files`, `take_drops` and `drag` are what they are called. `FakeScreen` stands in for all of it in tests.
-On macOS `std.metal` draws: `gpu.begin().draw_picture(..)` gives a pass, and commands, passes and pictures are linear, so a pass that is not ended does not compile. `std.fonts` lays out text in the fonts of the system,
-`std.paint` puts boxes, shadows and text into one pass. Other systems have no windows yet: `Screen.open` fails with `NoScreen`. examples/spineless/planner.dream uses all of it.", [
+`std.gpu` draws on every system: `gpu.begin().draw_picture(..)` gives a pass, and commands, passes and pictures are linear, so a pass that is not ended does not compile. `std.fonts` lays out text in the fonts of the system,
+`std.paint` puts boxes, shadows and text into one pass. Under `std.gpu` lie `std.metal`, `std.vulkan` and `std.direct` (Direct3D 12), with compute and the shaders of each; `std.pixels` draws without a GPU.
+On Linux and Windows menus are their shortcuts only and screen readers hear nothing yet. examples/spineless/planner.dream uses all of it.", [
         ("provide Screen = fake.handler()", "without this line it is a real window"),
         ("Closing => return count", "`defer` closes the window"),
     ]),
