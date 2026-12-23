@@ -828,6 +828,40 @@ fn aligned_slots_without_calls() {
 }
 
 #[test]
+fn slots_smaller_than_their_alignment() {
+    for size in [1, 4, 8] {
+        let often: String = (0..12).map(|k| format!("  store v0, v1 + 0 align 8 volatile\n  v{} = load.i64 v1 + 0 align 8 volatile\n", 30 + k)).collect();
+        let also = "  store v3, v2 + 0 align 16 volatile\n".repeat(6);
+        agrees(&format!(
+            "func @main(v0: ptr) -> i64 {{
+  slot s0 8 align 8
+  slot s1 16 align 16
+  slot s2 {size} align 16
+b0:
+  v1 = slotaddr s0+0
+{often}  v2 = slotaddr s1+0
+  v3 = load.i8x16 v0 + 0 align 1
+{also}  v4 = slotaddr s2+0
+  v5 = iconst.i8 7
+  store v5, v4 + 0 align 1 volatile
+  v6 = ptrtoint.i64 v2
+  v7 = ptrtoint.i64 v4
+  v8 = or v6, v7
+  v9 = iconst.i64 15
+  v10 = and v8, v9
+  v11 = load.i8 v4 + 0 align 1 volatile
+  v12 = zext.i64 v11
+  v13 = add v10, v12
+  v14 = load.i64 v2 + 8 align 8 volatile
+  v15 = xor v13, v14
+  ret v15
+}}
+"
+        ));
+    }
+}
+
+#[test]
 fn every_trap() {
     for &code in TrapCode::ALL {
         let text = format!(
