@@ -30,7 +30,7 @@ fn whole(path: str) -> Mapped
 {
     let file = Fs.open(path)?
     defer Fs.close(move file)
-    Mapped.open(file)?
+    Mapped.open(file, whole: true)?
 }
 
 fn files(what: str, reps: usize, folder: str) -> u64

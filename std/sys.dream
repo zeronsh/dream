@@ -359,9 +359,10 @@ pub fn map_reserved(bytes: usize) -> isize {
 }
 
 @inline
-pub fn map_file(fd: usize, len: usize) -> isize {
+pub fn map_file(fd: usize, len: usize, whole: bool = false) -> isize {
+    const AT_ONCE: usize = 0x8000
     if on_windows() { return windows.map_file(fd) }
-    map(len, 1, 2, 2, fd)
+    map(len, 1, if whole { 2 | AT_ONCE } else { 2 }, 2, fd)
 }
 
 @inline
@@ -1311,8 +1312,8 @@ pub fn length_of_name(entry: usize) -> usize {
     const BEFORE_A_SHORT_NAME: u64 = 0xff_ffff
     if on_macos() { return int_to_ptr<u16>(entry + 18).load() as usize }
     let size = size_of_entry(entry)
-    let word = int_to_ptr<u64>(entry + size - 8).load() |
-        if size == 24 { BEFORE_A_SHORT_NAME } else { 0 }
+    let word =
+        int_to_ptr<u64>(entry + size - 8).load() | if size == 24 { BEFORE_A_SHORT_NAME } else { 0 }
     let ends = (word -% 0x0101_0101_0101_0101) & ~word & 0x8080_8080_8080_8080
     size + ends.trailing_zeros() as usize / 8 - 27
 }

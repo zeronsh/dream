@@ -971,8 +971,11 @@ impl Reader {
             self.block.reserve(max(left, BLOCK))
             self.filled = left
         }
-        let known = max(self.filled, left) - left
-        if !Fs.only_fills() { self.filled = max(self.filled, left + BLOCK) }
+        var known = max(self.filled, left) - left
+        if !Fs.only_fills() && self.filled < left + BLOCK {
+            known = 0
+            self.filled = left + BLOCK
+        }
         let n = read_block(self.file, mut self.block.spare_slice(), known)?
         self.block.set_len(left + n)
         self.filled = max(self.filled, left + n)
@@ -1339,7 +1342,7 @@ impl OsFs {
     }
 }
 
-fn pour(source: File, target: File, size: u64)
+fn pour(source: File, target: File, size: u64) -> u64
     fails IoError
 {
     const AT_ONCE: usize = 0x4000_0000
@@ -1352,19 +1355,20 @@ fn pour(source: File, target: File, size: u64)
             extra: target.fd as usize,
             len: AT_ONCE
         })
-        if done == 0 && (copied > 0 || on_macos()) { return }
+        if done == 0 && (copied > 0 || on_macos()) { return copied }
         if done <= 0 {
             if done < 0 && !sys.cannot_copy_between(done) { check(done)? }
             break
         }
         copied += done as u64
-        if copied == size { return }
+        if copied == size { return copied }
     }
     var block: Blank<u8, 65536> = Blank.new()
     loop {
         let n = Fs.read(source, mut block.spare())?
-        if n == 0 { return }
+        if n == 0 { return copied }
         Fs.write_all(target, block.filled(n))?
+        copied += n as u64
     }
 }
 
@@ -1649,8 +1653,16 @@ impl Fs for OsFs {
         defer self.close(move target)
         let before = self.info_of(target)?
         if before.is_same_file(about) { return }
-        if before.kind is Regular && before.size > 0 { self.cut(target, 0)? }
-        pour(source, target, about.size)?
+        let had = if before.kind is Regular { before.size } else { 0 }
+        if on_macos() && had > 0 { self.cut(target, 0)? }
+        let copied = match try pour(source, target, about.size) {
+            Ok(n) => n
+            Err(e) => {
+                if had > 0 { let _ = try self.cut(target, 0) }
+                fail e
+            }
+        }
+        if !on_macos() && had > copied { self.cut(target, copied)? }
     }
     fn remove_all_raw(self, path: [u8])
         needs Alloc
@@ -1738,15 +1750,15 @@ impl Fs for OsFs {
         fails IoError
     {
         let buffer = SystemPath.of(path)?
-        var stat = [0u64; 18]
-        let into = addr_of_mut(mut stat)
+        var stat: Blank<u64, 18> = Blank.new()
+        let into = stat.start().cast<[u64; 18]>()
         run_on(Request {
             code: DESCRIBE,
             fd: HERE,
             at: buffer.address(),
             extra: into.address()
         })?
-        parse_info(into.load())
+        parse_info(into.peek())
     }
     fn link_info(self, path: str) -> Info
         fails IoError
@@ -1757,23 +1769,23 @@ impl Fs for OsFs {
         fails IoError
     {
         let buffer = SystemPath.of(path)?
-        var stat = [0u64; 18]
-        let into = addr_of_mut(mut stat)
+        var stat: Blank<u64, 18> = Blank.new()
+        let into = stat.start().cast<[u64; 18]>()
         run_on(Request {
             code: DESCRIBE_LINK,
             fd: HERE,
             at: buffer.address(),
             extra: into.address()
         })?
-        parse_info(into.load())
+        parse_info(into.peek())
     }
     fn info_of(self, file: File) -> Info
         fails IoError
     {
-        var stat = [0u64; 18]
-        let into = addr_of_mut(mut stat)
+        var stat: Blank<u64, 18> = Blank.new()
+        let into = stat.start().cast<[u64; 18]>()
         retrying(|| sys.describe_file(file.fd as usize, into.address()))?
-        parse_info(into.load())
+        parse_info(into.peek())
     }
     fn set_mode(self, path: str, mode: u32)
         fails IoError
@@ -1833,8 +1845,8 @@ impl Fs for OsFs {
     fn size(self, file: File) -> u64
         fails IoError
     {
-        var stat = [0u64; 18]
-        let into = addr_of_mut(mut stat)
+        var stat: Blank<u64, 18> = Blank.new()
+        let into = stat.start().cast<[u64; 18]>()
         retrying(|| sys.describe_file(file.fd as usize, into.address()))?
         sys.size_of_file(into.load())
     }
@@ -2169,7 +2181,7 @@ struct Listing {
 
 @inline
 fn key_of(name_at: usize, len: usize, is_folder: bool) -> u64 {
-    let start = int_to_ptr<u64>(name_at).load()
+    let start = slice_from_raw(int_to_ptr<u8>(name_at), 8).read<u64>(0)
     if len >= 8 { return start.swap_bytes() }
     let bits = 8 * len as u32
     let end = if is_folder { b'/' as u64 << bits } else { 0 }
@@ -2273,11 +2285,7 @@ impl Tour {
         needs Alloc
         fails IoError
     {
-        let (first, start, above) = (
-            self.listing.found.len,
-            self.listing.names.len,
-            self.path.len
-        )
+        let (first, start, above) = (self.listing.found.len, self.listing.names.len, self.path.len)
         self.listing.read(fd)?
         for i in first..self.listing.found.len {
             let f = self.listing.found[i]
@@ -2327,14 +2335,19 @@ pub struct Mapped {
 }
 
 impl Mapped {
-    pub fn open(file: File) -> Mapped
+    pub fn open(file: File, whole: bool = false) -> Mapped
         needs Fs
         fails IoError
     {
+        const MOST_AT_ONCE: usize = 0x1000_0000
         let len = Fs.size(file)? as usize
         if len == 0 { return Mapped {} }
         Mapped {
-            at: int_to_ptr<u8>(check(sys.map_file(file.fd as usize, len))?),
+            at: int_to_ptr<u8>(check(sys.map_file(
+                file.fd as usize,
+                len,
+                whole && len <= MOST_AT_ONCE
+            ))?),
             len
         }
     }
@@ -3196,7 +3209,13 @@ test "a walk is in the order of the paths, and a listing in the order of the nam
     paths.sort()
     expect Fs.walk(root)? == paths
     let own = [
-        "a", "a-b", "a.b", "a0", "b", "long-name-of-a-file", "long-name-of-a-folder",
+        "a",
+        "a-b",
+        "a.b",
+        "a0",
+        "b",
+        "long-name-of-a-file",
+        "long-name-of-a-folder",
         "long-name-of-a-folder.txt"
     ]
     expect Fs.list(root)?.iter().map(|n| n.as_str()).collect() == own

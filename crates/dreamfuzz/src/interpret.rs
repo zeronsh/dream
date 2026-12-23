@@ -89,7 +89,7 @@ pub fn run(module: &Module, fuel: u64) -> Behaviour {
     let entry = module.entry.expect("an executable module has an entry");
     let args: Vec<Val> = module.decls[entry].sig.params.iter().map(|_| machine.buffer(&[0; 64], 16).expect("a small buffer fits")).collect();
     let block = machine.thread_block().expect("a thread block fits");
-    let name = machine.buffer(b"program\0", 16).expect("a small buffer fits");
+    let name = machine.buffer(b"program\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0", 32).expect("a small buffer fits");
     let mut words = [0; 64];
     words[0] = 1;
     let arguments = machine.buffer(&words, 16).expect("a small buffer fits");

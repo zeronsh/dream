@@ -36,7 +36,6 @@ address std.logbook.Buffer.len by std/logbook.dream
 address std.logbook.Logbook.segments by std/logbook.dream
 address std.mail.Waiter.line by std/mail.dream
 address std.net.Post.fd by std/net.dream
-address std.os.OsIn.at by std/os.dream
 address std.os.OsIn.buffer by std/os.dream
 address std.ring.Request.at by std/ring.dream
 address std.ring.Ring.completion_mask by std/ring.dream
