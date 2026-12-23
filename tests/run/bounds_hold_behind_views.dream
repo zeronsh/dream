@@ -1,0 +1,29 @@
+fn first<T>(all: [T]) -> Option<view T> { all.first() }
+fn starts_lower<T: Ord>(a: [T], b: [T]) -> bool { first(a) < first(b) }
+fn starts_alike<T: Eq>(a: [T], b: [T]) -> bool { first(a) == first(b) }
+struct Held<T: Ord> { x: T }
+
+fn below_the_next<T: Ord>(a: [T]) -> bool {
+    let h: Held<view T> = Held { x: a[0] }
+    h.x < a[1]
+}
+
+fn asked<T>(f: fn(i64) -> T, n: i64) -> T { f(n) }
+
+fn number_after_a_loop(n: i64) -> i64 {
+    asked(
+        |n| {
+            loop { if n > 0 { return n } }
+            5
+        },
+        n
+    )
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let (a, b) = (["ann".to_string(), "bob".to_string()], ["bob".to_string()])
+    Out.println("{starts_lower(a, b)} {starts_lower(b, a)} {starts_alike(a, a)} {starts_alike(a, b)} {below_the_next(a)}")
+    Out.println("{starts_lower<i32>([], [1])} {number_after_a_loop(3)}")
+}
