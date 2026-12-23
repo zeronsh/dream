@@ -21,6 +21,7 @@ pub enum Field {
 pub enum Count {
     Fixed(u64),
     At(i64),
+    ToZero,
 }
 
 pub enum Returns<'a> {
@@ -147,6 +148,14 @@ pub fn extract(vm: &Vm, root: u64, shapes: &[Shape], shape: usize) -> Result<Ima
                     let n = match count {
                         Count::Fixed(n) => *n,
                         Count::At(d) => word(here.wrapping_add(*d as u64))?,
+                        Count::ToZero if p == 0 => 0,
+                        Count::ToZero => {
+                            let mut n = 1;
+                            while vm.mem.slice(p + n - 1, 1).map_err(stopped)?[0] != 0 {
+                                n += 1;
+                            }
+                            n
+                        }
                     };
                     let len = n.checked_mul(shapes[*to].size).filter(|l| *l < 1 << 31);
                     let Some(len) = len else { return bad("a length is out of range") };

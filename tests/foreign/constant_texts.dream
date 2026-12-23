@@ -1,0 +1,27 @@
+@trusted
+
+use std.c.{CStr, Foreign, Library}
+
+struct Named {
+    name: CStr
+    more: CStr? = None
+}
+
+const ONE: CStr = "getpid"
+const LIST: [CStr; 3] = ["a", "", "drei"]
+const NAMED: [Named; 2] = [Named { name: "first" }, Named { name: ONE, more: Some("behind") }]
+
+fn main()
+    needs Out, Foreign, Alloc
+{
+    Out.println("{ONE.len()} {ONE.to_string()}")
+    for text in LIST { Out.println("{text.len()} {text.to_string()}") }
+    let picked = [LIST[2], ONE]
+    Out.println("{picked[..].iter().all(|t| t.len() > 3)}")
+    for n in NAMED {
+        let more = if n.more is Some(m) { m.to_string() } else { "nothing".to_string() }
+        Out.println("{n.name.to_string()} {more}")
+    }
+    let Ok(program) = try Library.of_program() else { return }
+    Out.println("{program.find(ONE) is Some(_)}")
+}
