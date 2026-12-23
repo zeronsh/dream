@@ -696,6 +696,18 @@ impl Program {
         }
     }
 
+    @inline
+    pub fn class_of(self, classes: [u16], bytes: [u8], at: usize) -> usize {
+        let b = bytes[at] as usize
+        if b < 128 || !self.wide_looks { return classes[b] as usize }
+        let group = match self.wide_kind(bytes, at) {
+            WIDE_WORD => 256usize
+            WIDE_OTHER => 512
+            _ => 768
+        }
+        classes[group + b] as usize
+    }
+
     pub fn kind_before(self, bytes: [u8], at: usize) -> u8 {
         if at == 0 || at > bytes.len { return EDGE }
         let b = bytes[at - 1]
@@ -1025,7 +1037,7 @@ impl Walker {
     }
 }
 
-fn tell(known: [usize], start: usize, end: usize, mut slots: [usize]) {
+pub fn tell(known: [usize], start: usize, end: usize, mut slots: [usize]) {
     slots.fill(UNSET)
     for k in 0..min(known.len, slots.len) { slots[k] = known[k] }
     if slots.len > 1 {

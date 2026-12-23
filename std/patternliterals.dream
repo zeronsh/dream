@@ -1151,25 +1151,50 @@ pub fn stretch_of(tree: Tree) -> Option<Stretch> {
     }
     let outside = members.words[2] == u64.MAX && members.words[3] == u64.MAX
     if !outside && (members.words[2] | members.words[3]) != 0 { return None }
-    var s = Stretch { low: [0; 32], high: [0; 32], outside, members, once }
-    for b in 0..128u8 {
-        if members.has(b) == outside { continue }
-        for half in [0usize, 16] {
-            s.low[half + (b & 15) as usize] |= 1u8 << (b >> 4) as u32
-            s.high[half + (b >> 4) as usize] |= 1u8 << (b >> 4) as u32
-        }
-    }
-    Some(s)
+    Some(Stretch.of(members, once))
 }
 
 impl Stretch {
-    fn next(self, bytes: [u8], from: usize, member: bool) -> usize {
+    fn of(members: ByteSet, once: bool) -> Stretch {
+        let outside = members.words[2] == u64.MAX && members.words[3] == u64.MAX
+        var s = Stretch { low: [0; 32], high: [0; 32], outside, members, once }
+        for b in 0..128u8 {
+            if members.has(b) == outside { continue }
+            for half in [0usize, 16] {
+                s.low[half + (b & 15) as usize] |= 1u8 << (b >> 4) as u32
+                s.high[half + (b >> 4) as usize] |= 1u8 << (b >> 4) as u32
+            }
+        }
+        s
+    }
+
+    pub fn until(set: ByteSet) -> Option<Stretch> {
+        var stops = ByteSet { words: set.words }
+        if (stops.words[2] | stops.words[3]) != 0 {
+            stops.words[2] = u64.MAX
+            stops.words[3] = u64.MAX
+        }
+        if stops.count() > 0 && stops.share() > 0.1 { return None }
+        Some(Stretch.of(stops, false))
+    }
+
+    pub fn next(self, bytes: [u8], from: usize, member: bool) -> usize {
         let p = slice_ptr(bytes)
         let nibble: Simd<u8, 32> = simd_splat(15u8)
         let zero: Simd<u8, 32> = simd_splat(0u8)
         let low = simd_load<u8, 32>(slice_ptr(self.low))
         let high = simd_load<u8, 32>(slice_ptr(self.high))
         let flip = if member == self.outside { 0u32 } else { u32.MAX }
+        let others = |at: usize| {
+            let v = simd_load<u8, 32>(p.add(at))
+            simd_eq(
+                simd_and(
+                    simd_shuffle_bytes(low, simd_and(v, nibble)),
+                    simd_shuffle_bytes(high, simd_shr(v, 4))
+                ),
+                zero
+            )
+        }
         var i = from
         var skipped = 0u32
         while i < bytes.len && bytes.len >= 32 {
@@ -1177,16 +1202,20 @@ impl Stretch {
                 skipped = (i + 32 - bytes.len) as u32
                 i = bytes.len - 32
             }
-            let v = simd_load<u8, 32>(p.add(i))
-            let above = simd_shr(v, 4)
-            let bits = simd_and(
-                simd_shuffle_bytes(low, simd_and(v, nibble)),
-                simd_shuffle_bytes(high, above)
-            )
-            let mask = (simd_mask(simd_eq(bits, zero)) ^ flip) & (u32.MAX << skipped)
+            let mask = (simd_mask(others(i)) ^ flip) & (u32.MAX << skipped)
             if mask != 0 { return i + ctz(mask) as usize }
             if skipped > 0 { return bytes.len }
             i += 32
+            while i + 128 <= bytes.len {
+                let (a, b, c, d) = (others(i), others(i + 32), others(i + 64), others(i + 96))
+                let more = if flip == 0 {
+                    simd_mask(simd_or(simd_or(a, b), simd_or(c, d)))
+                } else {
+                    ~simd_mask(simd_and(simd_and(a, b), simd_and(c, d)))
+                }
+                if more != 0 { break }
+                i += 128
+            }
         }
         while i < bytes.len {
             if self.members.has(bytes[i]) == member { return i }
@@ -1194,6 +1223,44 @@ impl Stretch {
         }
         bytes.len
     }
+
+    pub fn back(self, bytes: [u8], from: usize, to: usize) -> usize {
+        let p = slice_ptr(bytes)
+        let nibble: Simd<u8, 32> = simd_splat(15u8)
+        let zero: Simd<u8, 32> = simd_splat(0u8)
+        let low = simd_load<u8, 32>(slice_ptr(self.low))
+        let high = simd_load<u8, 32>(slice_ptr(self.high))
+        let flip = if self.outside { 0u32 } else { u32.MAX }
+        let others = |at: usize| {
+            let v = simd_load<u8, 32>(p.add(at))
+            simd_eq(
+                simd_and(
+                    simd_shuffle_bytes(low, simd_and(v, nibble)),
+                    simd_shuffle_bytes(high, simd_shr(v, 4))
+                ),
+                zero
+            )
+        }
+        var i = from
+        while i >= to + 32 && i <= bytes.len {
+            let mask = simd_mask(others(i - 32)) ^ flip
+            if mask != 0 { return i - mask.leading_zeros() as usize }
+            i -= 32
+            while i >= to + 128 {
+                let (a, b, c, d) = (others(i - 32), others(i - 64), others(i - 96), others(i - 128))
+                let more = if flip == 0 {
+                    simd_mask(simd_or(simd_or(a, b), simd_or(c, d)))
+                } else {
+                    ~simd_mask(simd_and(simd_and(a, b), simd_and(c, d)))
+                }
+                if more != 0 { break }
+                i -= 128
+            }
+        }
+        while i > to && !self.members.has(bytes[i - 1]) { i -= 1 }
+        i
+    }
+
     pub fn first(self, bytes: [u8], from: usize) -> Option<usize> {
         let at = self.next(bytes, from, true)
         if at == bytes.len { None } else { Some(at) }
@@ -1397,5 +1464,30 @@ test "finders find what a slow search finds" {
                 panic("{text} in {str.from_utf8(bytes):?} from {from}: {finder.next(bytes, from):?} for {slowly(all, bytes, from):?}")
             }
         }
+    }
+}
+
+test "stretches end where a slow search ends them" {
+    provide Rand = Random.new(11)
+    for round in 0..400usize {
+        var stops = ByteSet {}
+        let kind = Rand.below(3)
+        for _ in 0..Rand.below(4) { stops.add(Rand.below(if kind == 0 { 256 } else { 128 }) as u8) }
+        let Some(stretch) = Stretch.until(stops) else { continue }
+        var bytes: Vec<u8> = []
+        for _ in 0..Rand.below(700) {
+            let b = Rand.below(256) as u8
+            bytes.push(if stretch.members.has(b) && Rand.below(8) != 0 { b'a' } else { b })
+        }
+        let from = Rand.below(bytes.len as u64 + 1) as usize
+        for member in [true, false] {
+            var right = from
+            while right < bytes.len && stretch.members.has(bytes[right]) != member { right += 1 }
+            expect stretch.next(bytes, from, member) == right
+        }
+        let to = Rand.below(from as u64 + 1) as usize
+        var right = from
+        while right > to && !stretch.members.has(bytes[right - 1]) { right -= 1 }
+        expect stretch.back(bytes, from, to) == right
     }
 }
