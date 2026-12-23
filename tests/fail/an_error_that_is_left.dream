@@ -1,0 +1,22 @@
+enum Refusal { TooLittle, TooMuch }
+enum Broken { Disk, Wire }
+
+fn take(n: u64) -> u64
+    fails Refusal, Broken
+{
+    if n == 1 { fail TooLittle }
+    if n == 3 { fail Disk }
+    n
+}
+
+fn one_is_forgotten(n: u64) -> u64
+    fails Broken
+{
+    take(n) catch { TooLittle => 5, e => fail e }
+}
+
+fn only_sometimes(n: u64) -> u64
+    fails Broken
+{
+    take(n) catch { Refusal if n > 2 => 5, e => fail e }
+}

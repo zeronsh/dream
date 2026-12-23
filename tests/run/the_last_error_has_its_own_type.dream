@@ -1,0 +1,51 @@
+enum Refusal { TooLittle { has: u64 }, TooMuch }
+enum Broken { Disk(u32), Wire }
+
+fn take(n: u64) -> u64
+    fails Refusal, Broken
+{
+    if n == 1 { fail TooLittle { has: 5 } }
+    if n == 2 { fail TooMuch }
+    if n == 3 { fail Disk(7) }
+    if n == 4 { fail Wire }
+    n
+}
+
+fn passes_on(n: u64) -> u64
+    fails Broken
+{
+    take(n) catch { TooLittle { has } => has, TooMuch => 100, e => fail e }
+}
+
+fn by_name(n: u64) -> u32 {
+    let got = take(n) catch {
+        Refusal => return 1
+        e => return match e { Disk(k) => k, Wire => 2 }
+    }
+    got as u32
+}
+
+fn by_result(n: u64) -> u64
+    fails Refusal
+{
+    let r = try take(n)
+    r catch { Disk(k) => k as u64, Wire => 9, e => fail e }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    for n in 0..6 {
+        let a = match try passes_on(n) {
+            Ok(v) => "{v}",
+            Err(Disk(k)) => "disk {k}",
+            Err(Wire) => "wire"
+        }
+        let b = match try by_result(n) {
+            Ok(v) => "{v}",
+            Err(TooLittle { has }) => "has {has}",
+            Err(TooMuch) => "much"
+        }
+        Out.println("{a}, {by_name(n)}, {b}")
+    }
+}

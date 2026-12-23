@@ -56,10 +56,10 @@ impl<'a> Fcx<'a> {
             self.check_unsealed(e);
         }
         for (place, made) in lost {
-            let d = Diag::error("E0208", self.body.exprs[place].span, "this would change only a copy that nobody keeps");
+            let error = |text: &str| Diag::error("E0208", self.body.exprs[place].span, text);
             let d = match self.advice_on(made) {
-                Some(said) => d.note(said),
-                None => d.note("put the value into a `var`, change that and store it where it belongs"),
+                Some(said) => error("this cannot be changed here").note(said),
+                None => error("this would change only a copy that nobody keeps").note("put the value into a `var`, change that and store it where it belongs"),
             };
             self.diags.push(d);
         }

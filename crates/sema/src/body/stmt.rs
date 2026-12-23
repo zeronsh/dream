@@ -1,3 +1,4 @@
+use super::exhaust::{Coverer, Gap};
 use super::select::Sel;
 use super::*;
 use dream_ast::{ExprKind as E, StmtKind as S};
@@ -321,7 +322,13 @@ impl<'a> Fcx<'a> {
         let mut ids = self.take_ids();
         for a in &self.ast.arms[arms] {
             let mark = self.undo.len();
-            let pat = self.pattern(a.pat, t, by);
+            let pat = match self.only_error_left(a.pat, t, &out) {
+                Some(one) => {
+                    let pat = self.pattern(a.pat, one, by);
+                    self.body.pats.push(Pat { kind: PatKind::ErrorCase { ty: one, pat }, ty: t, span: self.ast.pats[a.pat].span })
+                }
+                None => self.pattern(a.pat, t, by),
+            };
             let guard = if a.guard.is_some() { self.cond(a.guard) } else { ExprId::NONE };
             ids.push(j.add(self, a.body));
             self.unbind(mark);
@@ -336,6 +343,23 @@ impl<'a> Fcx<'a> {
         out.iter_mut().zip(&ids).for_each(|(a, b)| a.body = *b);
         self.give_ids(ids);
         (self.body.arms.extend(out), ty)
+    }
+
+    fn only_error_left(&self, p: ast::PatId, t: Ty, before: &[Arm]) -> Option<Ty> {
+        let ast::PatKind::Bind { sub, .. } = self.ast.pats[p].kind else { return None };
+        let TyKind::ErrorSet(set) = self.s.infer.shallow(t).kind() else { return None };
+        let is_handled = |one: &Ty| {
+            let arms: Vec<Arm> = before.iter().filter_map(|a| match self.body.pats[a.pat].kind {
+                PatKind::ErrorCase { ty, pat } if ty == *one => Some(Arm { pat, ..*a }),
+                _ => None,
+            }).collect();
+            !arms.is_empty() && matches!(Coverer::new(&self.cx.p, &self.body).arms(&arms, *one).0, Gap::None)
+        };
+        let mut left = set.iter().filter(|one| !is_handled(one));
+        match (left.next(), left.next()) {
+            (Some(one), None) if set.len() > 1 && sub.is_none() => Some(*one),
+            _ => None,
+        }
     }
 
     pub fn begin_loop(&mut self, label: ast::Ident, want: Ty, takes_value: bool) -> LoopId {

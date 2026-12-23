@@ -2,7 +2,7 @@ use std.derive.{rebuild, variant_pattern}
 use std.macros.{Code, Field, Tokens, Type, Variant}
 use std.map.{Map, Set}
 use std.mem.Plain
-use std.time.{Date, Duration, Time}
+use std.time.{Duration, Time}
 
 pub enum PackError {
     TooShort { at: usize }
@@ -150,7 +150,7 @@ impl Unpacker {
 
 pub struct Shape {
     text: String
-    met: Vec<String> = []
+    inside: Vec<String> = []
 }
 
 impl Shape {
@@ -159,16 +159,36 @@ impl Shape {
     {
         self.text.push_str(text)
     }
-    pub fn meets(mut self, name: str) -> bool
+    pub fn enter(mut self, name: str) -> bool
         needs Alloc
     {
-        if self.met.iter().position(|m| m == name) is Some(i) {
-            self.write("#{i}")
-            return true
+        if self.inside.iter().position(|m| m == name) is Some(i) {
+            self.write("#{self.inside.len - i}")
+            return false
         }
-        self.met.push(name.to_string())
-        false
+        self.inside.push(name.to_string())
+        true
     }
+    pub fn leave(mut self) { self.inside.pop() }
+}
+
+pub fn still_reads(new: str, old: str) -> bool {
+    var (i, j) = (0usize, 0usize)
+    while i < new.len && j < old.len {
+        if new[i] == old[j] {
+            i += 1
+            j += 1
+            continue
+        }
+        if old[j] != b']' || new[i] != b'|' { return false }
+        var depth = 0usize
+        while i < new.len && (depth > 0 || new[i] != b']') {
+            if new[i] == b'[' { depth += 1 }
+            if new[i] == b']' { depth -= 1 }
+            i += 1
+        }
+    }
+    i == new.len && j == old.len
 }
 
 macro numbers(input: Tokens) -> Code {
@@ -536,6 +556,26 @@ impl Pack for Duration {
     }
 }
 
+impl Pack for Time {
+    fn pack(self, mut out: Packer)
+        needs Alloc
+    {
+        out.put(self.seconds)
+        out.put(self.nanos)
+    }
+    fn unpack(mut from: Unpacker) -> Time
+        fails PackError
+    {
+        let seconds = from.take<i64>(8)?
+        Time { seconds, nanos: from.take<u32>(4)? }
+    }
+    fn shape(mut out: Shape)
+        needs Alloc
+    {
+        out.write("time")
+    }
+}
+
 comptime fn unpack_fields(fields: [Field], build: fn(Vec<Code>) -> Code) -> Code {
     let slots = fields.iter().map(|f| Code.ident("part{f.index}")).collect()
     quote {
@@ -590,14 +630,15 @@ pub comptime fn derive_pack(t: Type) -> Code {
                 fn shape(mut out: Shape)
                     needs Alloc
                 {
-                    if out.meets($whole) { return }
-                    out.write("[")
+                    if !out.enter($whole) { return }
+                    out.write($(if size == 1 { "[" } else { "[wide " }))
                     $for v in t.variants {
                         $if v.index > 0 { out.write("|") }
                         out.write($(v.name))
                         $(shape_of_fields(v.fields))
                     }
                     out.write("]")
+                    out.leave()
                 }
             }
         }
@@ -618,9 +659,10 @@ pub comptime fn derive_pack(t: Type) -> Code {
             fn shape(mut out: Shape)
                 needs Alloc
             {
-                if out.meets($whole) { return }
+                if !out.enter($whole) { return }
                 $if t.fields.len == 0 { out.write("\{\}") }
                 $(shape_of_fields(t.fields))
+                out.leave()
             }
         }
     }
@@ -652,7 +694,10 @@ fn garden() -> Garden
 {
     var trees: Map<String, Tree> = Map.new()
     let leaf = |n: u16| Leaf { name: "leaf {n}", size: n }
-    trees.insert("oak", Fork { sides: [Tip(leaf(1)), Nothing, Fork { sides: [], weight: -0.5 }], weight: 2.25 })
+    trees.insert("oak", Fork {
+        sides: [Tip(leaf(1)), Nothing, Fork { sides: [], weight: -0.5 }],
+        weight: 2.25
+    })
     trees.insert("elm", Nothing)
     Garden {
         trees: move trees,
@@ -680,7 +725,9 @@ test "what is too short or no value is an error" {
     expect try from_bytes<Garden>(longer) is Err(NotRead { left: 1 })
     expect try from_bytes<Tree>([3]) is Err(NoSuchValue { at: 0 })
     expect try from_bytes<bool>([2]) is Err(NoSuchValue { at: 0 })
-    expect try from_bytes<Vec<u64>>([255, 255, 255, 255, 255, 255, 255, 255, 255]) is Err(TooShort { .. })
+    expect try from_bytes<Vec<u64>>([255, 255, 255, 255, 255, 255, 255, 255, 255]) is Err(TooShort {
+        ..
+    })
     for i in 0..bytes.len {
         var damaged = bytes.clone()
         damaged[i] ^= 0x55
@@ -690,6 +737,17 @@ test "what is too short or no value is an error" {
 
 test "a shape says what the bytes mean" {
     expect shape_of<Leaf>() == "\{name:str,size:u16\}"
-    expect shape_of<Tree>() == "[Nothing|Tip(\{name:str,size:u16\})|Fork\{sides:list #0,weight:f64\}]"
+    expect shape_of<Tree>() ==
+        "[Nothing|Tip(\{name:str,size:u16\})|Fork\{sides:list #1,weight:f64\}]"
     expect shape_of<Vec<Option<(u8, usize)>>>() == "list (u8,u64)?"
+}
+
+test "a shape with more variants still reads what fewer wrote" {
+    expect still_reads("[A|B(u8)]", "[A|B(u8)]")
+    expect still_reads("[A|B(u8)|C([X|Y])]", "[A|B(u8)]")
+    expect still_reads("\{why:[X|Y|Z\{n:u8\}],n:u8\}", "\{why:[X|Y],n:u8\}")
+    expect !still_reads("[A|B(u8)]", "[A|B(u8)|C]")
+    expect !still_reads("[A|C|B(u8)]", "[A|B(u8)]")
+    expect !still_reads("[A|B(u16)]", "[A|B(u8)]")
+    expect !still_reads("\{a:u8,b:u8\}", "\{a:u8\}")
 }
