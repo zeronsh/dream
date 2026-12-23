@@ -1,0 +1,127 @@
+enum Large {
+    First([u64; 3], u64)
+    Last(u64, [u64; 3])
+}
+
+enum Small {
+    P(u64, u64)
+    Q(u64, u64)
+    N
+}
+
+@noinline
+fn grow(mut s: Small, by: u64) -> bool {
+    match mut s {
+        P(mut x, _) | Q(_, mut x) => {
+            x += by
+            if x > 50 { return true }
+            x *= 2
+        }
+        N => {}
+    }
+    false
+}
+
+@noinline
+fn local(n: u64) -> u64 {
+    var s = if n % 2 == 0 { Small.P(n, 7) } else { Small.Q(7, n) }
+    var rounds = 0
+    loop {
+        match mut s {
+            P(mut x, _) | Q(_, mut x) => {
+                x += 3
+                if x > 20 { break }
+            }
+            N => {}
+        }
+        rounds += 1
+    }
+    match s {
+        P(x, y) => x * 100 + y + rounds * 10_000
+        Q(x, y) => x * 100 + y + rounds * 10_000
+        N => 0
+    }
+}
+
+@noinline
+fn both(mut pair: (Small, Small)) {
+    match mut pair {
+        (P(mut x, _) | Q(_, mut x), P(_, mut y) | Q(mut y, _)) => {
+            x += 10
+            y = x * y
+        }
+        _ => {}
+    }
+}
+
+fn large(n: u64) -> Iter<u64> {
+    var e = if n % 2 == 0 { Large.First([n; 3], n) } else { Large.Last(n, [n; 3]) }
+    match mut e {
+        First(mut x, _) | Last(_, mut x) => {
+            x[0] += 1
+            yield x[0]
+            x[1] += 100
+            yield x[1]
+        }
+    }
+    match e {
+        First(x, y) => yield x[1] + y
+        Last(y, x) => yield x[1] * y
+    }
+}
+
+fn small(n: u64) -> Iter<u64> {
+    var s = if n % 2 == 0 { Small.P(n, 7) } else { Small.Q(7, n) }
+    match mut s {
+        P(mut x, _) | Q(_, mut x) => {
+            x += 1
+            yield x
+            x += 100
+            yield x
+        }
+        N => {}
+    }
+    match s {
+        P(x, y) => yield x * 1000 + y
+        Q(x, y) => yield x * 1000 + y
+        N => {}
+    }
+}
+
+fn shown(s: Small) -> (u64, u64) {
+    match s {
+        P(x, y) => (x, y)
+        Q(x, y) => (x, y)
+        N => (0, 0)
+    }
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var all: Vec<Small> = [Small.P(1, 2), Small.Q(3, 4), Small.N, Small.P(48, 6)]
+    for mut s in mut all { Out.print("{grow(mut s, 5)} ") }
+    let sums = all.iter().map(|s| shown(s)).collect()
+    Out.println("{sums:?}")
+    Out.println("{local(1)} {local(2)} {local(20)}")
+    var pair = (Small.P(1, 2), Small.Q(3, 4))
+    both(mut pair)
+    Out.println("{shown(pair.0):?} {shown(pair.1):?}")
+    pair = (Small.Q(1, 2), Small.P(3, 4))
+    both(mut pair)
+    Out.println("{shown(pair.0):?} {shown(pair.1):?}")
+    for n in 0..4u64 {
+        Out.println("{large(n).collect():?} {small(n).collect():?}")
+    }
+    var s = all[1]
+    var add = |by: u64| {
+        match mut s {
+            P(mut x, _) | Q(_, mut x) => x += by
+            N => {}
+        }
+    }
+    add(5)
+    add(7)
+    Out.println("{shown(s):?}")
+}

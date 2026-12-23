@@ -65,7 +65,13 @@ struct Match<'m> {
     room: usize,
 }
 
-type Shared = (LocalId, Lay, Place);
+#[derive(Clone)]
+struct Shared {
+    local: LocalId,
+    lay: Lay,
+    vars: Place,
+    shown: bool,
+}
 
 struct Twins {
     variants: Vec<(u32, u32)>,
@@ -213,32 +219,33 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let t = self.body().locals[*x].ty;
             let t = self.mono(t);
             let lay = self.lay(t);
-            let vars = if lay.ssa {
-                self.new_vars(lay, &[])
-            } else {
-                let v = self.b.new_var(self.b.pointer(), Value::NONE);
-                Place::Vars(v)
-            };
-            shared.push((*x, lay, vars));
+            let shown = !lay.ssa || self.body().locals[*x].kind == LocalKind::MutBorrow && !lay.zero();
+            let vars = if shown { Place::Vars(self.b.new_var(self.b.pointer(), Value::NONE)) } else { self.new_vars(lay, &[]) };
+            shared.push(Shared { local: *x, lay, vars, shown });
         }
         shared
     }
     fn set_shared(&mut self, shared: &[Shared]) {
-        for (local, lay, vars) in shared {
-            let b = self.bind_of(*local);
-            if lay.ssa {
-                let v = self.read(b.place, b.lay);
-                self.write(*vars, lay, &v);
-            } else if let (Place::Mem(a), Place::Vars(v)) = (b.place, *vars) {
-                let q = self.pointer(a);
-                self.b.set(v, q);
+        for x in shared {
+            let b = self.bind_of(x.local);
+            match (x.shown, b.place, x.vars) {
+                (false, place, vars) => {
+                    let v = self.read(place, b.lay);
+                    self.write(vars, x.lay, &v);
+                }
+                (true, Place::Mem(a), Place::Vars(v)) => {
+                    let q = self.pointer(a);
+                    self.b.set(v, q);
+                }
+                _ if self.b.dead() => {}
+                _ => self.start_over_in_memory(),
             }
         }
     }
     fn take_shared(&mut self, shared: Vec<Shared>) {
-        for (local, lay, vars) in shared {
+        for Shared { local, lay, vars, shown } in shared {
             let place = match vars {
-                Place::Vars(v) if !lay.ssa => Place::Mem(Addr::ptr(self.b.get(v))),
+                Place::Vars(v) if shown => Place::Mem(Addr::ptr(self.b.get(v))),
                 _ if self.body().locals[local].mutable => vars,
                 _ => Place::Val(self.read(vars, lay)),
             };
